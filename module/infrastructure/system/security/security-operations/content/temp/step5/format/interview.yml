@@ -1,0 +1,463 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phạm vi Security Operations và Kiểm kê tài sản"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định phạm vi và mục tiêu của chương trình Security Operations cho một tổ chức như thế nào?"
+        knowledge: "Cần nắm cách gắn kết sứ mệnh của Security Operations (SOC/SecOps) với rủi ro kinh doanh, tài sản trọng yếu (Crown Jewels), bề mặt tấn công thực tế và yêu cầu tuân thủ/pháp lý của tổ chức. Việc xác định phạm vi cần làm rõ hệ thống nào được giám sát 24/7, mức SLA phát hiện và phản ứng (MTTD/MTTR) mục tiêu, ranh giới trách nhiệm giữa SOC với IT/SRE/DevOps/Cloud (RACI), và phạm vi tích hợp giữa giám sát phòng thủ, điều tra sự cố, threat hunting và quản lý lỗ hổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào xây dựng inventory tài sản có thể hỗ trợ SOC biết hệ thống, dữ liệu và dịch vụ nào cần được giám sát?"
+        knowledge: "Cần hiểu vai trò nền tảng của Asset Inventory đối với SOC (\"không thể bảo vệ và giám sát thứ mình không biết tồn tại\"): inventory phục vụ SecOps phải liên kết được định danh kỹ thuật (hostname, IP, cloud ARN/ID, container/cluster, identity/service account) với ngữ cảnh nghiệp vụ (dịch vụ nào, chứa dữ liệu nhạy cảm gì, mức độ trọng yếu, thuộc môi trường `prod` hay `dev`). Dữ liệu này phải được đồng bộ tự động từ Cloud API, EDR, IdP, CMDB và CI/CD thay vì bảng tính tĩnh nhanh chóng lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xác định owner, mức độ quan trọng, môi trường và mức phơi lộ của từng tài sản ra sao?"
+        knowledge: "Cần nắm mô hình phân loại tài sản phục vụ phân tích cảnh báo (Asset Criticality & Exposure Tagging): áp dụng chuẩn gắn thẻ bắt buộc từ hạ tầng/IaC và đối chiếu với nhật ký tạo tài nguyên/IdP để xác định **owner** (đội kỹ thuật trực tiếp vận hành và chủ sở hữu nghiệp vụ để liên hệ khi có sự cố), **criticality** (dựa trên phân loại dữ liệu PII/tài chính/bí mật và tác động gián đoạn dịch vụ), **environment** (`prod`, `staging`, `dev`), và **exposure** (Internet-facing, đối tác B2B hay nội bộ cô lập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những nguồn nào giúp phát hiện tài sản mới, tài sản không được quản lý hoặc hệ thống đã ngừng sử dụng nhưng vẫn có kết nối?"
+        knowledge: "Cần nắm các nguồn dữ liệu đối chiếu chéo để phát hiện **Shadow/Unmanaged Assets** và **Zombie Systems**: nhật ký cấp phát Cloud Control Plane (CloudTrail/Activity Log), dữ liệu quét mạng nội bộ và EASM bên ngoài, DHCP/DNS logs và Certificate Transparency, bảng ARP/NetFlow/VPC Flow Logs (nhận diện IP đang giao tiếp nhưng không có EDR agent hay chưa đăng ký CMDB), và log xác thực từ IdP/AD (phát hiện máy chủ hoặc tài khoản dịch vụ vẫn phát sinh phiên dù đã đánh dấu ngừng hoạt động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị ưu tiên đưa endpoint, máy chủ, workload cloud, danh tính, thiết bị mạng và ứng dụng vào phạm vi giám sát theo tiêu chí nào?"
+        knowledge: "Cần nắm phương pháp phân tầng độ ưu tiên tích hợp giám sát (Risk-Based Onboarding) khi nguồn lực và ngân sách SIEM có hạn: ưu tiên hàng đầu cho **Tier-0 & Crown Jewels** (IdP/Active Directory/SSO, secret manager, control plane cloud, hệ thống chứa dữ liệu cốt lõi), tiếp theo là **điểm vào Internet-facing** (VPN, bastion, WAF, API gateway, public workload), **endpoint của nhân sự đặc quyền**, rồi mới mở rộng sang tầng mạng nội bộ, ứng dụng phụ trợ và môi trường non-prod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào liên kết asset inventory với vulnerability management, SIEM và quy trình ứng phó sự cố để tránh dữ liệu phân mảnh?"
+        knowledge: "Cần hiểu kiến trúc hợp nhất ngữ cảnh tài sản (Unified Asset Context): dùng một khóa định danh chung hoặc bảng đối chiếu thực thể (như `asset_id`, `host_id`, `cloud_resource_id`) để đồng bộ hai chiều giữa Asset Inventory với **Vulnerability Scanner** (biết ngay lỗ hổng nghiêm trọng nằm trên máy chủ Internet-facing nào), **SIEM/SOAR** (tự động enrichment độ quan trọng và owner vào mọi alert) và **Incident Management** (truy xuất nhanh lịch sử lỗ hổng, cấu hình và liên hệ chủ sở hữu ngay khi mở ticket sự cố)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thu thập, chuẩn hóa và bảo vệ Log & Telemetry"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định những nguồn log và telemetry tối thiểu cần thu thập để phát hiện hoạt động bất thường trên từng loại tài sản như thế nào?"
+        knowledge: "Cần nắm khung lựa chọn telemetry tối thiểu theo bề mặt tấn công của từng lớp tài sản (mapping với các chiến thuật MITRE ATT&CK): **Identity/IdP** (đăng nhập, MFA, cấp/thu hồi quyền, token grant); **Endpoint/Server** (tạo tiến trình kèm command line, tải thư viện, kết nối mạng, thay đổi persistence/tài khoản); **Cloud Control Plane** (API IAM, mạng, storage, KMS); **Network Edge** (firewall, DNS query, proxy/HTTP access, VPC flow); và **Application** (xác thực, phân quyền, lỗi truy vấn, thao tác dữ liệu nhạy cảm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những rủi ro nào xuất hiện khi một nguồn log quan trọng bị mất, trễ, sai định dạng hoặc ngừng gửi dữ liệu?"
+        knowledge: "Cần nhận diện tác động trực tiếp đến năng lực phòng thủ khi log suy giảm: **mù điểm phát hiện** (silent failure — các detection rule phụ thuộc nguồn đó không bao giờ kích hoạt dù đang bị tấn công); **lệch thời gian tương quan** (log đến quá trễ vượt cửa sổ correlation window của SIEM); **lỗi phân tích cú pháp** (parser lỗi khiến trường IP/user bị rỗng nên rule bỏ sót); và **mất bằng chứng điều tra pháp y (forensics)** khiến không thể dựng lại timeline khi incident xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị thiết kế pipeline thu thập, truyền tải, chuẩn hóa và lưu trữ log để bảo đảm tính đầy đủ và khả năng truy vết ra sao?"
+        knowledge: "Cần nắm kiến trúc **Security Data Pipeline** tin cậy từ đầu nguồn tới lưu trữ: thu thập qua agent/collector nhẹ có bộ đệm đĩa (local disk buffering/spooling) chống mất dữ liệu khi nghẽn mạng; truyền tải qua kênh mã hóa và xác thực (TLS/mTLS); đi qua lớp xử lý/hàng đợi phân tán (như message broker) để lọc nhiễu, tách nhánh lưu bản thô (raw archive) phục vụ forensics/tuân thủ trước khi chuẩn hóa schema và đẩy vào lớp nóng (hot tier) của SIEM phục vụ truy vấn nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào đồng bộ timestamp và xử lý sai lệch múi giờ giữa endpoint, cloud service, ứng dụng và thiết bị mạng?"
+        knowledge: "Cần nắm yêu cầu chuẩn hóa thời gian phục vụ tương quan đa nguồn: bắt buộc toàn bộ hạ tầng đồng bộ đồng hồ qua NTP/Chrony tới nguồn thời gian tin cậy nội bộ; chuẩn hóa lưu trữ và truyền tải timestamp ở định dạng **ISO 8601 chuẩn UTC** (kèm độ phân giải mili/micro giây) thay vì giờ địa phương dễ lẫn DST; và tại tầng thu thập/SIEM giữ cả `event.created` (thời điểm sinh sự kiện ở nguồn) lẫn `@timestamp`/`event.ingested` (thời điểm nhận) để phát hiện độ trễ đường truyền hoặc nguồn đồng hồ bị lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định schema và trường dữ liệu chuẩn để tương quan sự kiện từ nhiều nguồn khác nhau như thế nào?"
+        knowledge: "Cần hiểu tầm quan trọng của **Common Information Model / Normalized Schema** (như Elastic Common Schema - ECS, OCSF hoặc CIM): thay vì viết lại nhiều bản rule cho cùng một hành vi trên Windows, Linux, firewall của nhiều hãng khác nhau, cần ánh xạ tên trường về chuẩn thống nhất (`source.ip`, `destination.ip`, `user.name`, `process.command_line`, `event.action`, `event.outcome`). Chuẩn hóa ngữ nghĩa trường giúp viết detection rule và playbook truy vấn chéo nguồn (cross-source correlation) chính xác và dễ bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những biện pháp nào giúp bảo vệ tính toàn vẹn, quyền truy cập và thời hạn lưu giữ của log phục vụ điều tra?"
+        knowledge: "Cần nắm yêu cầu bảo vệ **Log Integrity, Confidentiality & Retention**: đẩy log ngay lập tức ra khỏi máy nguồn sang kho tập trung tách biệt quyền quản trị (kẻ chiếm được server không thể xóa vết cũ); lưu bản thô trên hạ tầng bất biến/append-only (WORM / Object Lock) kèm checksum/ký số theo lô để chứng minh không bị chỉnh sửa; phân quyền truy cập chặt theo vai trò (RBAC) vì log chứa thông tin kiến trúc và hành vi người dùng; và phân tầng lưu trữ hot/warm/cold theo đúng quy định pháp lý và nhu cầu điều tra dài hạn (phát hiện APT có dwell time dài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị giảm dữ liệu nhạy cảm trong log mà vẫn giữ đủ ngữ cảnh cần thiết cho detection và incident investigation ra sao?"
+        knowledge: "Cần nắm nguyên tắc cân bằng giữa **Privacy/Secret Protection** và **Investigative Utility**: không ghi bí mật xác thực (mật khẩu, bearer token, session cookie, API key, khóa riêng) ở dạng rõ tại bất kỳ tầng nào; che mờ hoặc băm một chiều có salt/HMAC (tokenization/pseudonymization) đối với PII nhạy cảm (số thẻ, căn cước) ngay tại ứng dụng hoặc tầng collector trước khi vào SIEM, trong khi vẫn giữ các định danh tương quan (user ID, IP, session ID, mã lỗi, hành động) để SOC truy vết chuỗi tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào giám sát chính pipeline logging để phát hiện mất nguồn, giảm lưu lượng bất thường hoặc lỗi parser?"
+        knowledge: "Cần nắm tư duy **\"Giám sát hệ thống giám sát\" (Log Pipeline Observability)**: theo dõi chỉ số sức khỏe collector/agent (heartbeat), lưu lượng sự kiện theo từng `source_type`/host (phát hiện sụt giảm đột ngột về 0 hoặc thấp bất thường so với baseline theo giờ trong ngày), tỷ lệ lỗi parse/drop tại tầng ingest (`parse_failure` tags), độ trễ ingest (`ingested_time - event_time`) và cảnh báo hàng đợi đầy/tắc nghẽn. Các lỗi pipeline phải tạo ticket vận hành ngay để không tạo điểm mù kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiến trúc SIEM và Detection Engineering"
+    questions:
+      - index: 0
+        question: "Anh/chị lựa chọn kiến trúc SIEM, nguồn dữ liệu và chiến lược lưu trữ dựa trên quy mô, độ trễ và nhu cầu điều tra như thế nào?"
+        knowledge: "Cần hiểu cách thiết kế kiến trúc **SIEM / Security Data Lake** theo bài toán kỹ thuật và chi phí: đánh giá sản lượng ingest (GB/ngày, EPS), nhu cầu độ trễ phát hiện (real-time streaming vs scheduled search), mô hình triển khai (cloud SIEM, on-prem, hay tách riêng Security Data Lake giá rẻ cho log khối lượng lớn như DNS/Flow và chỉ đẩy sự kiện bảo mật giá trị cao vào SIEM đắt tiền). Kết hợp phân tầng lưu trữ **Hot** (truy vấn nhanh vài tuần–tháng), **Warm/Cold** (tìm kiếm/khôi phục điều tra 1–2 năm) để tối ưu TCO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những tiêu chí nào giúp xác định use case SIEM cần triển khai trước dựa trên rủi ro và mức độ quan trọng của tài sản?"
+        knowledge: "Cần nắm phương pháp ưu tiên **Detection Use Case Roadmap**: xuất phát từ mô hình đe dọa (threat modeling) của chính tổ chức thay vì bật hàng loạt rule mặc định gây nhiễu. Ưu tiên theo giao điểm của: (1) kịch bản tác động cao tới Crown Jewels (chiếm quyền quản trị IdP/cloud, ransomware trên server lõi, đánh cắp dữ liệu); (2) chiến thuật/kỹ thuật phổ biến nhắm vào công nghệ đang dùng (tham chiếu MITRE ATT&CK); (3) dữ liệu log thực tế đã có sẵn và đủ chất lượng; và (4) bài học từ lỗ hổng/sự cố quá khứ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị chuyển threat scenario thành detection logic với điều kiện, cửa sổ thời gian và ngữ cảnh phù hợp như thế nào?"
+        knowledge: "Cần nắm quy trình **Detection Engineering** từ kịch bản tấn công tới rule cụ thể (ví dụ chuẩn Sigma hoặc ngôn ngữ truy vấn SIEM): phân rã hành vi của kẻ tấn công thành các dấu hiệu quan sát được (observables) trên nguồn log cụ thể; xác định điều kiện lọc chính xác (parent–child process, hành động API nhạy cảm, nguồn kết nối); chọn cửa sổ thời gian (`timeframe`) và ngưỡng hợp lý; ghép thêm ngữ cảnh loại trừ hành vi bình thường (allowlist có kiểm soát) và tài liệu hóa rõ giả định, giới hạn cùng hướng dẫn triage đi kèm rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào kết hợp correlation rule, threshold, sequence và behavioral analytics để phát hiện hành vi nhiều bước?"
+        knowledge: "Cần hiểu các kỹ thuật phát hiện nâng cao vượt lên trên single-event signature: **Threshold/Aggregation** phát hiện bất thường tần suất (ví dụ quét cổng, brute force/password spraying từ nhiều IP); **Sequence/Stateful Correlation** nối chuỗi sự kiện liên tiếp theo cùng thực thể (`entity`) trong một khoảng thời gian (ví dụ đăng nhập lạ + tạo access key + cấp quyền admin); và **Behavioral Analytics / Anomaly & Risk-Based Alerting (RBA)** tích lũy điểm rủi ro từ nhiều tín hiệu yếu trên cùng user/host để phát hiện tấn công tinh vi nhiều bước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định các nguồn dữ liệu cần thiết cho một detection và cách xử lý khi một nguồn chưa có coverage ra sao?"
+        knowledge: "Cần nắm cách phân tích yêu cầu telemetry cho từng detection (tham chiếu MITRE ATT&CK Data Sources & Data Components): xác định rõ trường dữ liệu nào là bắt buộc để rule chạy đúng (ví dụ Sysmon Event ID 1/Process Creation kèm CommandLine, hay CloudTrail Data Events cho S3). Khi nguồn dữ liệu chưa có coverage, phải ghi nhận tường minh trạng thái **\"blind spot / blocked by telemetry gap\"** trong ma trận bao phủ, mở yêu cầu onboarding log hoặc tìm tín hiệu thay thế tạm thời ở lớp khác (như network/DNS/IdP) thay vì bật rule chạy rỗng gây cảm giác an toàn giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những cách nào giúp phát hiện hành vi đáng ngờ mà không phụ thuộc hoàn toàn vào indicator tĩnh hoặc chữ ký đã biết?"
+        knowledge: "Cần hiểu vị trí trên **Pyramid of Pain** — IOC tĩnh (IP, domain, file hash) rất dễ bị kẻ tấn công thay đổi chỉ trong vài phút, trong khi **TTPs (Tactics, Techniques, and Procedures)** khó thay đổi hơn nhiều. Để phát hiện bền vững cần tập trung vào: giám sát hành vi bất thường của tiến trình và cây tiến trình (Living-off-the-Land binaries - LOLBins, shell sinh ra từ web server), thay đổi persistence/privilege, giao tiếp mạng lạ (beaconing, bất thường User-Agent/DNS entropy) và lệch chuẩn hành vi danh tính (impossible travel, thay đổi MFA/role ngoài giờ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị kiểm thử detection rule bằng dữ liệu lịch sử, mô phỏng an toàn hoặc purple-team exercise như thế nào?"
+        knowledge: "Cần nắm quy trình kiểm chứng **Detection Validation** trước và sau khi đưa rule lên production: (1) Kiểm thử cú pháp và chạy thử trên **dữ liệu lịch sử (historical backtesting)** để đo khối lượng cảnh báo dự kiến và tìm false positive thực tế; (2) Chạy **mô phỏng tấn công có kiểm soát (Atomic Red Team / Breach & Attack Simulation)** trên môi trường lab hoặc canary để xác nhận telemetry sinh ra khớp logic phát hiện; (3) Tổ chức **Purple Team Exercise** phối hợp Red Team thực thi kỹ thuật thực tế còn Blue Team tinh chỉnh rule ngay tại chỗ cho đến khi phát hiện được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào đo precision, recall, false positive và false negative của một detection trong điều kiện vận hành thực tế?"
+        knowledge: "Cần nắm ý nghĩa thống kê đánh giá chất lượng detection trong SOC: **True Positive (TP)**, **False Positive (FP - báo nhầm)**, **False Negative (FN - bỏ sót)**; **Precision** (`TP / (TP + FP)`) phản ánh tỷ lệ cảnh báo có giá trị thực sự giúp chống quá tải analyst; **Recall** (`TP / (TP + FN)`) phản ánh khả năng không bỏ lọt tấn công thật. Trong vận hành thực tế, tính Precision thông qua nhãn đóng alert (verdict `TP/Benign-TP/FP`) trong case management, và ước lượng Recall/FN thông qua mô phỏng tấn công định kỳ, threat hunting và phân tích sự cố bị lọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị điều chỉnh detection để giảm alert fatigue mà không làm mất khả năng phát hiện các hành vi nghiêm trọng ra sao?"
+        knowledge: "Cần nắm kỹ thuật **Detection Tuning** an toàn tránh \"tuning mù\" (tắt bừa cả rule hoặc whitelist quá rộng): phân tích nguyên nhân gốc của false positive theo nhóm thực thể (script triển khai hợp lệ, scanner nội bộ, tài khoản dịch vụ); thu hẹp điều kiện loại trừ bằng nhiều thuộc tính gắn chặt (kết hợp cả `user` + `source_process` + `signed_binary` + `command_line_regex` thay vì chỉ loại trừ theo một tên host); chuyển các tín hiệu độ tin cậy thấp sang mức thông tin/RBA tích điểm thay vì tạo alert khẩn cấp; và đặt lịch rà soát lại mọi ngoại lệ định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi một detection rule thay đổi, anh/chị quản lý phiên bản, lý do thay đổi, kiểm thử hồi quy và phê duyệt như thế nào?"
+        knowledge: "Cần nắm mô hình **Detection-as-Code (DaC)**: lưu trữ toàn bộ detection rule (dạng YAML/Sigma/code) trong kho Git có quản lý phiên bản; mỗi thay đổi logic hoặc exception phải qua Pull Request ghi rõ lý do/ticket liên quan, vượt qua pipeline CI tự động (kiểm tra schema, unit test với cả mẫu log dương tính và âm tính để tránh hồi quy làm hỏng phát hiện cũ), được đồng nghiệp review độc lập (peer review) trước khi deploy tự động sang SIEM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Anh/chị ưu tiên phát triển detection dựa trên threat intelligence, incident đã xảy ra và kỹ thuật tấn công quan sát được ra sao?"
+        knowledge: "Cần nắm vòng phản hồi **Threat-Informed Defense**: ưu tiên phát triển detection mới khi (1) có post-incident gap từ sự cố thật hoặc red team/penetration test tại chính tổ chức (bằng chứng xác thực lỗ hổng giám sát); (2) có Threat Intelligence cảnh báo chiến dịch nhắm đúng ngành nghề/công nghệ hạ tầng của tổ chức (đặc biệt CVE khai thác diện rộng hoặc TTP mới của nhóm đe dọa liên quan); và (3) phát hiện kỹ thuật mới từ các chiến dịch threat hunting."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Alert Enrichment, Triage và Escalation"
+    questions:
+      - index: 0
+        question: "Những thông tin nào cần được enrichment cho một alert để analyst đánh giá nhanh danh tính, tài sản, tiến trình và mức độ phơi lộ?"
+        knowledge: "Cần hiểu mục tiêu của **Automated Alert Enrichment** là rút ngắn thời gian điều tra thủ công ngay khi alert vừa xuất hiện: đính kèm thông tin **Asset** (owner, OS, environment, criticality, Internet-facing hay không, các CVE nghiêm trọng đang mở); thông tin **Identity** (chức danh, phòng ban, quản lý, trạng thái nghỉ việc/phép, nhóm đặc quyền từ IdP/HR); thông tin **Process/Host** (cây tiến trình cha–con, chữ ký số, độ phổ biến binary); và thông tin **External Context** (uy tín IP/domain/hash từ CTI, vị trí địa lý, lịch sử alert gần đây của cùng đối tượng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị thiết kế quy trình triage để phân biệt sự kiện thông thường, cảnh báo cần theo dõi và incident thực sự như thế nào?"
+        knowledge: "Cần nắm quy trình **Alert Triage** có cấu trúc: (1) Xác minh tính hợp lệ của dữ liệu và ngưỡng cảnh báo (không bị lỗi parser hay hoạt động bảo trì theo lịch); (2) Kiểm tra ngữ cảnh thực thể liên quan (user/host có khớp baseline hành vi bình thường hay không); (3) Truy tìm bằng chứng xác thực từ các nguồn log lân cận (tìm sự kiện trước và sau để phân biệt hành vi cô lập vô hại với chuỗi tấn công); (4) Phân loại kết quả rõ ràng thành **False Positive** (cần tuning), **Benign True Positive** (hoạt động hợp lệ nhưng đúng logic cảnh báo, như pentest/admin job), **Suspicious / Watchlist**, hoặc **Confirmed Incident** kích hoạt quy trình ứng phó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào xác định severity và priority của alert dựa trên độ tin cậy, tác động, asset criticality và khả năng lan rộng?"
+        knowledge: "Cần phân biệt **Severity** (mức độ nghiêm trọng kỹ thuật của mối đe dọa) với **Priority** (thứ tự xử lý khẩn cấp trong hàng đợi SOC): Priority phải là hàm kết hợp của bốn yếu tố — độ tin cậy của phát hiện (fidelity/confidence), mức độ quan trọng và phơi lộ của tài sản bị tác động (asset criticality), giai đoạn trong chuỗi tấn công (ví dụ exfiltration/ransomware ưu tiên cao hơn port scan), và **blast radius / khả năng lan rộng** (tài khoản bị nghi là admin hay user thường, máy chủ có đường tới production hay cô lập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị xử lý alert trùng lặp hoặc nhiều cảnh báo cùng bắt nguồn từ một hoạt động như thế nào để giữ được bức tranh sự cố?"
+        knowledge: "Cần nắm kỹ thuật **Alert Deduplication & Case Correlation**: thay vì để analyst xử lý rời rạc hàng chục alert từ cùng một nguyên nhân gốc, hệ thống SIEM/SOAR cần nhóm các cảnh báo có cùng thực thể (`host`, `user`, `source_ip`, `campaign_id`) trong một cửa sổ thời gian vào chung một **Case/Incident** duy nhất. Việc gom nhóm (clustering) vừa giảm nhiễu hàng đợi, vừa ghép các mảnh rời rạc (ví dụ email phishing + thực thi macro + kết nối C2) thành câu chuyện tấn công hoàn chỉnh để không đánh giá sai mức độ nguy hiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những điều kiện nào khiến một alert cần được escalation ngay tới incident commander hoặc nhóm chuyên trách?"
+        knowledge: "Cần nắm bộ tiêu chí kích hoạt **Immediate Escalation** (bỏ qua hàng đợi thông thường): có bằng chứng xâm nhập đang hoạt động (active hands-on-keyboard / C2 / mã độc lan truyền/ransomware); liên quan đến tài sản Tier-0 hoặc dữ liệu mật/PII quy mô lớn; nghi ngờ lộ tài khoản đặc quyền tối cao (Global Admin, Cloud Root, Vault/CI-CD admin); phát hiện rò rỉ dữ liệu ra ngoài (data exfiltration); nhiều hệ thống cùng bị ảnh hưởng đồng thời; hoặc sự cố vượt quá khả năng xử lý kỹ thuật/thẩm quyền containment của ca trực hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị ghi nhận quyết định đóng alert để bảo đảm có đủ lý do, bằng chứng và khả năng review sau này như thế nào?"
+        knowledge: "Cần nắm tiêu chuẩn **Audit-Ready Alert Closure**: nghiêm cấm đóng alert chỉ với một dòng \"false positive\" chung chung; mọi quyết định đóng phải đi kèm phân loại chuẩn hóa (verdict taxonomy: `True Positive`, `Benign True Positive`, `False Positive`), tóm tắt điều tra ngắn gọn (ai làm gì, khi nào, xác minh với nguồn log nào/ai đã xác nhận), ảnh chụp hoặc liên kết truy vấn bằng chứng cụ thể, và đề xuất hành động tiếp theo (ví dụ tạo ticket tuning rule nếu là FP lặp lại) để phục vụ kiểm tra chất lượng (QA) và audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào phối hợp giữa Tier 1, Tier 2, Tier 3 và nhóm chuyên môn để tránh mất ngữ cảnh khi chuyển ca hoặc escalation?"
+        knowledge: "Cần hiểu quy trình bàn giao có cấu trúc (**Structured Handoff & Case Management**): mọi thông tin điều tra phải được cập nhật tập trung vào hệ thống quản lý case (SOAR/ITSM) theo mẫu chuẩn gồm Tóm tắt sự cố, Thực thể liên quan (IOCs, hosts, users), Timeline các mốc đã xác nhận, Các giả thuyết đã loại trừ, Hành động containment đã làm và Bước tiếp theo cần xử lý. Khi chuyển ca hoặc escalate lên Tier 2/3 hay nhóm Cloud/App owner, tránh giao tiếp chỉ qua chat rời rạc không lưu vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Điều tra sự cố, Containment, Eradication và Khôi phục"
+    questions:
+      - index: 0
+        question: "Anh/chị phân loại incident theo loại hình, phạm vi ảnh hưởng, mức độ nghiêm trọng và nghĩa vụ thông báo như thế nào?"
+        knowledge: "Cần nắm khung phân loại sự cố (Incident Taxonomy & Severity Matrix — tham chiếu NIST SP 800-61): phân loại theo **loại hình kỹ thuật** (Malware/Ransomware, Account Compromise, Data Breach, Availability/DDoS, Insider Threat, Supply Chain); đánh giá **phạm vi** (số host/tài khoản/tenant/dữ liệu bị ảnh hưởng); ấn định **mức độ nghiêm trọng (SEV-1..SEV-4)** dựa trên tác động chức năng và bảo mật; và ánh xạ ngay với **nghĩa vụ pháp lý/hợp đồng** (thời hạn thông báo cơ quan quản lý, khách hàng khi lộ PII/PCI/GDPR, bảo hiểm mạng) để kích hoạt nhóm Pháp chế/Truyền thông kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những bước đầu tiên nào giúp bảo toàn bằng chứng số khi nghi ngờ một endpoint, tài khoản hoặc workload bị xâm nhập?"
+        knowledge: "Cần nắm nguyên tắc **Order of Volatility & Evidence Preservation** trong phản ứng ban đầu: không tắt nguồn ngay lập tức hoặc vội vã xóa tệp/cài lại máy trước khi thu thập bằng chứng dễ mất (RAM/memory dump, kết nối mạng đang mở, danh sách tiến trình, biến môi trường, session/token đang hoạt động). Đối với cloud/container, thực hiện chụp **snapshot ổ đĩa/trạng thái VM** trước khi chấm dứt instance (hoặc giữ container cô lập thay vì `kill`), giữ nguyên log xác thực/CloudTrail/EDR và bảo đảm bằng chứng thu thập được băm hash (SHA-256) ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xây dựng timeline sự cố bằng cách tương quan log xác thực, endpoint telemetry, network flow và hoạt động cloud ra sao?"
+        knowledge: "Cần nắm phương pháp **Super-Timeline Construction**: chuẩn hóa toàn bộ dấu thời gian về UTC và ghép nối các sự kiện từ điểm xâm nhập ban đầu (Initial Access) qua từng chặng chuỗi tấn công: log IdP/email/VPN (tài khoản nào đăng nhập từ đâu), endpoint telemetry (tiến trình gì thực thi, tải file nào, sửa persistence nào), network/DNS/proxy flows (kết nối ra IP/domain lạ nào, lượng byte truyền đi), và cloud audit logs (tạo role/key/snapshot hay truy xuất bucket nào). Đặt điểm neo (pivot) theo `user`, `host`, `session_id` và `source_ip` để kiểm chứng quan hệ nhân quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào phân biệt hoạt động quản trị hợp lệ với hành vi sử dụng công cụ quản trị cho mục đích độc hại?"
+        knowledge: "Cần nắm cách nhận diện kỹ thuật **Living off the Land (LotL)** và lạm dụng công cụ hợp pháp (PowerShell, SSH, WMI, curl, Terraform, AWS CLI): phân tích **ngữ cảnh thực thi** thay vì chỉ nhìn tên công cụ — kiểm tra tiến trình cha bất thường (ví dụ script chạy từ web server/tệp Office), tài khoản thực thi có đúng nhóm admin phụ trách hệ thống đó không, thời điểm chạy (ngoài giờ hay ngoài cửa sổ change ticket), nguồn IP/thiết bị khởi tạo (máy trạm quen thuộc hay một server khác vừa bị nghi ngờ), và chuỗi tham số/mục tiêu (mã hóa base64, tắt agent bảo vệ, xuất hàng loạt secret)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định phạm vi ảnh hưởng và blast radius khi một danh tính, thiết bị hoặc secret có dấu hiệu bị chiếm quyền như thế nào?"
+        knowledge: "Cần nắm kỹ thuật **Scoping & Blast Radius Assessment**: với **danh tính**, liệt kê toàn bộ ứng dụng, nhóm quyền, role cloud, session/refresh token đang mở và mọi hành động đã thực hiện kể từ thời điểm nghi ngờ bị chiếm (kể cả tìm xem có tạo thêm user/MFA device/API key phụ hay không); với **thiết bị**, kiểm tra các phiên kết nối ngang sang máy khác và kiểm tra xem có credential/secret nào từng lưu trên bộ nhớ/đĩa của máy đó không; với **secret**, truy vết toàn bộ lịch sử sử dụng token/key đó trên audit log để đánh giá dữ liệu có thể đã bị đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những nguyên tắc nào giúp quyết định containment mà không gây gián đoạn không cần thiết cho dịch vụ trọng yếu?"
+        knowledge: "Cần nắm nghệ thuật cân bằng **Containment Precision vs Business Continuity**: chọn biện pháp cô lập có độ chính xác cao (surgical containment) trước khi ngắt toàn bộ hệ thống (như cô lập mạng mức host qua EDR chỉ cho phép kênh quản trị điều tra, chặn đúng tài khoản/session bị chiếm thay vì khóa toàn bộ ứng dụng, ngắt đúng subnet/security group bị ảnh hưởng). Luôn đánh giá trước tác động nghiệp vụ của hành động containment (phụ thuộc của hệ thống thanh toán/sản xuất), phối hợp với Service Owner/Incident Commander và ưu tiên giải pháp có thể đảo ngược nhanh nếu phát hiện sai sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị lựa chọn giữa cô lập endpoint, chặn chỉ dấu mạng, vô hiệu hóa danh tính hoặc thu hồi credential dựa trên tiêu chí nào?"
+        knowledge: "Cần nắm ma trận lựa chọn biện pháp containment phù hợp với vectơ tấn công: **Cô lập endpoint (Host Isolation)** khi mã độc đang chạy hoặc có dấu hiệu lateral movement/ransomware từ máy trạm/server; **Vô hiệu hóa danh tính & thu hồi session/refresh token** khi tài khoản SSO/VPN/Cloud bị chiếm quyền từ xa (chặn mạng đơn thuần không hiệu quả nếu kẻ tấn công đổi IP); **Thu hồi/xoay vòng credential** khi API key/DB password/SSH key bị lộ; **Chặn chỉ dấu mạng (Firewall/DNS sinkhole/WAF)** khi cần cắt kết nối C2 hoặc dập lưu lượng khai thác lỗ hổng Web/API tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào bảo đảm hành động containment được phê duyệt, ghi nhận, có thể đảo ngược khi phù hợp và không phá hủy bằng chứng?"
+        knowledge: "Cần nắm kỷ luật thực thi containment (Controlled Containment Governance): phân định trước trong runbook ngưỡng hành động nào analyst được làm ngay (như cô lập máy trạm nghi nhiễm) và hành động tác động lớn cần phê duyệt nhanh của Incident Commander/Service Owner (như tắt cụm production); ghi lại chính xác thời gian UTC, người thực hiện, lý do và trạng thái trước khi thay đổi (để rollback nếu cần); và ưu tiên cô lập mạng/thu hồi quyền truy cập thay vì reboot, format hay chạy script dọn dẹp làm mất dấu vết trên RAM/ổ đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị xác định khi nào cần eradication, rebuild, credential rotation hoặc loại bỏ persistence khỏi môi trường như thế nào?"
+        knowledge: "Cần hiểu giai đoạn **Eradication (Triệt tiêu tận gốc)** để không bị tái nhiễm ngay sau khi mở lại dịch vụ: nếu máy chủ bị chiếm quyền mức root/kernel hoặc không thể chắc chắn đã tìm hết backdoor/webshell/scheduled task/SSH key cấy vào, **rebuild từ gold image sạch** luôn an toàn hơn dọn dẹp thủ công. Đồng thời thực hiện **credential rotation toàn diện** cho mọi mật khẩu, API token, khóa ký và secret mà hệ thống bị xâm nhập từng chạm tới, vá lỗ hổng gốc (initial access vector) và xác minh không còn persistence trong IAM/CI-CD/cloud."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Những điều kiện nào cần được xác nhận trước khi khôi phục hệ thống và đưa tài sản trở lại mạng production?"
+        knowledge: "Cần nắm checklist **Return-to-Production Readiness (Recovery Verification)**: (1) Lỗ hổng hoặc cấu hình sai ban đầu đã được vá/khắc phục hoàn toàn; (2) Toàn bộ backdoor, persistence và tài khoản trái phép đã bị loại bỏ (ưu tiên hệ thống dựng mới sạch sẽ); (3) Các credential/secret liên quan đã được xoay vòng; (4) Công cụ giám sát (EDR, logging agent, alert rule mới) đã bật và gửi dữ liệu bình thường; (5) Dữ liệu khôi phục từ backup đã được quét kiểm tra không chứa mã độc; và (6) Có chế độ theo dõi tăng cường (hypercare monitoring) trong giai đoạn đầu sau khi mở lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Runbook, diễn tập, truyền thông và Post-Incident"
+    questions:
+      - index: 0
+        question: "Anh/chị xây dựng runbook cho các tình huống như ransomware, credential compromise, data exfiltration và cloud account takeover ra sao?"
+        knowledge: "Cần nắm cấu trúc chuẩn của **Incident Response Runbook / Playbook** theo từng kịch bản: mục tiêu và dấu hiệu nhận diện ban đầu; câu hỏi triage bắt buộc và nguồn truy vấn dữ liệu tương ứng; ma trận phân loại mức độ nghiêm trọng; bước bảo toàn bằng chứng; các hành động containment theo thứ tự ưu tiên (ví dụ với cloud takeover phải thu hồi session, khóa IAM role/user tạo mới và kiểm tra cross-account trust; với ransomware ưu tiên ngắt chia sẻ mạng/AD/backup); thẩm quyền phê duyệt, kênh liên lạc leo thang và tiêu chí chuyển sang eradication/recovery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào kiểm tra runbook có đủ rõ để người trực ca thực hiện trong điều kiện áp lực và thiếu thông tin?"
+        knowledge: "Cần nắm phương pháp kiểm chứng tính thực thi của runbook (Usability & Readiness Testing): đưa runbook cho người ít kinh nghiệm nhất trong đội trực ca thực hiện thử trong diễn tập mô phỏng áp lực thời gian (không có người viết runbook đứng nhắc); kiểm tra xem các lệnh/truy vấn mẫu, đường dẫn công cụ, thông tin liên hệ và quyền truy cập khẩn cấp có hoạt động thực tế không; loại bỏ các chỉ dẫn mơ hồ kiểu \"kiểm tra xem có bất thường không\" bằng tiêu chí quyết định cụ thể, và cập nhật ngay sau mỗi lần dùng thật hoặc diễn tập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị tổ chức tabletop exercise và diễn tập kỹ thuật để kiểm tra phối hợp giữa SOC, IT, pháp chế, truyền thông và lãnh đạo như thế nào?"
+        knowledge: "Cần phân biệt và phối hợp hai hình thức diễn tập: **Tabletop Exercise (TTX)** là buổi mô phỏng tình huống theo từng chặng (injects) trên bàn họp, tập trung kiểm tra quy trình ra quyết định, vai trò chỉ huy, phối hợp liên phòng ban (SOC, IT/SRE, Pháp chế, PR/Truyền thông, Nhân sự, Lãnh đạo) và xử lý nghĩa vụ pháp lý; còn **Technical/Live Fire Exercise** kiểm tra năng lực kỹ thuật thực tế (phát hiện trên SIEM, thực thi containment, khôi phục từ backup). Sau mỗi buổi đều phải ghi nhận khoảng trống (gaps) có chủ sở hữu và hạn khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những thông tin nào cần được truyền đạt cho các bên liên quan trong incident mà không làm lộ dữ liệu điều tra hoặc gây nhiễu?"
+        knowledge: "Cần nắm nguyên tắc **Out-of-Band & Need-to-Know Incident Communication**: thiết lập kênh liên lạc sự cố tách biệt đề phòng kẻ tấn công đang đọc email/chat nội bộ; phân chia đối tượng nhận tin (Ban điều hành/Pháp chế nhận tóm tắt tác động kinh doanh, mốc thời gian khôi phục và nghĩa vụ báo cáo; đội vận hành nhận hướng dẫn kỹ thuật phục vụ containment; người dùng chung chỉ nhận hướng dẫn hành động an toàn ngắn gọn). Tuyệt đối không chia sẻ IOC thô chưa kiểm chứng, giả thuyết suy đoán hay lỗ hổng chi tiết ra kênh rộng để tránh gây hoảng loạn hoặc đánh động kẻ tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị quản lý chain of custody và quyền truy cập evidence để kết quả điều tra có thể được kiểm tra độc lập như thế nào?"
+        knowledge: "Cần nắm chuẩn mực **Digital Forensics Chain of Custody**: mọi bằng chứng thu thập (disk image, memory dump, log export) phải được tính mã băm toàn vẹn (`SHA-256`) ngay tại thời điểm thu thập, đóng gói vào kho lưu trữ chỉ-đọc (immutable evidence vault) có mã hóa và phân quyền chặt chỉ cho nhóm điều tra được ủy quyền. Duy trì nhật ký truy cập chi tiết ghi rõ ai đã thu thập, thời gian UTC, phương pháp thu thập, mỗi lần chuyển giao hoặc sao chép để chứng minh bằng chứng không bị làm giả nếu cần phục vụ kiểm toán độc lập hoặc cơ quan pháp luật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào xác định nguyên nhân gốc, điều kiện tạo thuận lợi và khoảng trống kiểm soát sau khi incident được xử lý?"
+        knowledge: "Cần nắm tư duy **Blameless Post-Incident Review (Root Cause & Control Gap Analysis)**: không chỉ dừng ở việc chỉ ra lỗi cá nhân (như \"nhân viên bấm link phishing\" hay \"dev cấu hình sai\"), mà đào sâu theo phương pháp *5 Whys* / phân tích chuỗi sự kiện qua ba góc độ: (1) **Root Cause / Initial Access** (vì sao lỗ hổng hoặc điểm vào tồn tại?); (2) **Enabling Conditions** (vì sao kẻ tấn công leo thang/lan rộng được — thiếu MFA, mạng phẳng, quyền thừa?); và (3) **Detection & Response Gaps** (vì sao không phát hiện sớm hơn hoặc containment mất nhiều thời gian?)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị chuyển lessons learned thành detection mới, thay đổi control, cập nhật runbook và backlog remediation như thế nào?"
+        knowledge: "Cần hiểu cách biến bài học sau sự cố thành cải tiến có thể đo lường (Actionable Remediation Loop): mỗi khoảng trống phát hiện trong Post-Mortem phải chuyển thành **action items** cụ thể có người chịu trách nhiệm (owner), mức độ ưu tiên và hạn hoàn thành rõ ràng trên hệ thống quản lý công việc (Jira/backlog) — chia theo nhóm: bổ sung **Prevention/Guardrails** (CI policy, MFA, segmentation), viết/tinh chỉnh **Detection Rule**, bổ sung **Log Source**, và cập nhật **Runbook**. Lãnh đạo SecOps theo dõi tỷ lệ hoàn thành các mục sau sự cố thay vì chỉ viết báo cáo cất ngăn kéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Threat Hunting và Threat Intelligence"
+    questions:
+      - index: 0
+        question: "Anh/chị xây dựng chương trình threat hunting dựa trên giả thuyết từ threat intelligence, telemetry và các khoảng trống detection ra sao?"
+        knowledge: "Cần nắm quy trình **Hypothesis-Driven Threat Hunting** (trái ngược với việc chỉ tìm kiếm IOC thụ động): xây dựng giả thuyết cụ thể (\"nếu kẻ tấn công dùng kỹ thuật X để vượt qua kiểm soát Y trên hệ thống Z, dấu vết sẽ xuất hiện ở đâu trong telemetry?\") dựa trên Threat Intelligence nhắm vào ngành, các vùng thiếu detection rule (MITRE ATT&CK gaps), hoặc thay đổi hạ tầng mới. Tổ chức hunt theo từng chu kỳ ngắn (sprint), xác định phạm vi tài sản, viết truy vấn khám phá dữ liệu lớn và phân tích ngoại lệ thống kê (stacking/long-tail analysis)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những nguồn dữ liệu nào cần có để hunt hành vi bất thường của tài khoản, tiến trình, persistence và di chuyển ngang?"
+        knowledge: "Cần nắm bộ dữ liệu cốt lõi phục vụ hunt các hành vi hậu xâm nhập (post-exploitation hunting): **Account & Identity** (IdP sign-in/MFA/OAuth consent logs, AD Kerberos/NTLM/privilege group changes, CloudTrail IAM/STS); **Process & Persistence** (EDR process creation kèm command-line, DLL/module load, tạo scheduled task/service/cron/SSH authorized_keys/registry run keys); và **Lateral Movement** (kết nối nội bộ SMB/WinRM/RDP/SSH, VPC Flow Logs, DNS queries nội bộ, truy cập share/API quản trị bất thường giữa các máy trạm hoặc server)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào phân biệt một phát hiện từ threat hunting với hoạt động bất thường hợp lệ hoặc hành vi chưa đủ bằng chứng?"
+        knowledge: "Cần nắm phương pháp kiểm chứng phát hiện trong hunting để tránh báo động giả tốn nguồn lực điều tra: đối chiếu hành vi lạ với baseline lịch sử của cùng nhóm tài sản/phòng ban (peer group comparison), kiểm tra chữ ký số và đường dẫn chuẩn của tiến trình, xác minh với change ticket/tác vụ tự động hóa hợp lệ, và tìm **corroborating evidence** (bằng chứng củng cố độc lập trên nguồn dữ liệu khác — như một lệnh lạ đi kèm kết nối mạng ra ngoài bất thường). Nếu chưa đủ kết luận thì đánh dấu theo dõi sâu hơn hoặc nâng cấp lên incident triage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị ghi nhận giả thuyết, truy vấn, phạm vi, kết quả âm tính và phát hiện của mỗi hunt để người khác tái lập ra sao?"
+        knowledge: "Cần nắm chuẩn tài liệu hóa **Hunt Report / Notebook** để tri thức không bị thất truyền và kết quả âm tính cũng có giá trị: mỗi phiên hunt phải ghi rõ ID, giả thuyết ban đầu (gắn mã MITRE ATT&CK), phạm vi tài sản và khoảng thời gian dữ liệu, các truy vấn cụ thể đã chạy, **kết quả âm tính** (những gì đã kiểm tra nhưng không thấy — chứng minh kiểm soát hiện tại hoặc xác nhận telemetry thiếu hụt), các phát hiện bất thường/sự cố tìm được, và các lỗ hổng logging phát hiện trong lúc hunt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những tiêu chí nào giúp quyết định chuyển kết quả hunting thành detection rule hoặc yêu cầu bổ sung telemetry?"
+        knowledge: "Cần hiểu cách **Operationalize** kết quả Threat Hunting: một truy vấn hunt nên được chuyển thành detection rule tự động khi hành vi đó đủ đặc hiệu (tỷ lệ false positive thấp sau khi tinh chỉnh), đại diện cho TTP có khả năng lặp lại của kẻ tấn công và nguồn log đã ổn định; ngược lại, nếu truy vấn quá nhiễu, có thể chuyển thành tín hiệu chấm điểm rủi ro (RBA) hoặc tiếp tục hunt định kỳ. Nếu quá trình hunt thất bại vì thiếu trường dữ liệu (ví dụ thiếu command-line logging hoặc CloudTrail data events), lập tức tạo yêu cầu bổ sung telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị tích hợp threat intelligence vào hoạt động SOC mà không tạo quá nhiều cảnh báo từ indicator lỗi thời hoặc thiếu ngữ cảnh như thế nào?"
+        knowledge: "Cần nắm thực hành **Contextual CTI Integration** (tránh nhồi hàng triệu IOC thô vào rule đối chiếu trực tiếp gây nổ false positive): áp dụng vòng đời hết hạn (TTL/aging) cho IOC vì IP/domain độc hại nhanh chóng bị tái sử dụng cho mục đích sạch; ưu tiên đưa IOC có độ tin cậy cao vào bước **enrichment** và **retrospective search** trước khi tạo alert trực tiếp; phân biệt mục đích sử dụng (IP scanner đại trà chỉ dùng để tham khảo chứ không bật alert P1); và tập trung tiêu thụ CTI ở mức TTP/hành vi thay vì chỉ feed IP/hash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào đánh giá mức độ liên quan và độ tin cậy của nguồn threat intelligence trước khi dùng để chặn hoặc điều tra?"
+        knowledge: "Cần nắm khung đánh giá nguồn CTI theo chuẩn phân loại (như Admiralty Scale — đánh giá độ tin cậy nguồn và độ chính xác thông tin): kiểm tra tỷ lệ false positive lịch sử của feed (có từng gắn cờ nhầm IP cloud/CDN sạch không?), tính kịp thời (tốc độ cập nhật và gỡ bỏ IOC cũ), mức độ **relevance** với ngành nghề, khu vực địa lý và tech stack của tổ chức, cùng ngữ cảnh đi kèm (IOC có gắn với nhóm đe dọa, malware family, TTP và khung thời gian hoạt động hay chỉ là danh sách IP vô danh). Chỉ dùng chế độ auto-block cho nguồn đã kiểm chứng độ chính xác rất cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quản lý lỗ hổng, cấu hình sai và giám sát đặc quyền"
+    questions:
+      - index: 0
+        question: "Anh/chị tổ chức vulnerability management dựa trên tài sản, mức phơi lộ, khả năng khai thác và tác động kinh doanh như thế nào?"
+        knowledge: "Cần nắm mô hình **Risk-Based Vulnerability Management (RBVM)** vượt lên trên cách vá lỗi theo thứ tự CVSS thuần túy: kết hợp kết quả quét lỗ hổng (agent/network/container/SCA) với ngữ cảnh từ Asset Inventory (tài sản có Internet-facing không, chứa dữ liệu trọng yếu không, có WAF/network segmentation bảo vệ không) và ngữ cảnh đe dọa (khả năng bị khai thác thực tế). Từ đó lập SLA khắc phục phân tầng theo rủi ro thực tế thay vì làm kiệt sức đội vận hành với hàng nghìn CVE mức High nhưng không thể tiếp cận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những nguồn nào giúp xác định lỗ hổng đang bị khai thác thực tế và cách ưu tiên so với điểm CVSS đơn thuần ra sao?"
+        knowledge: "Cần hiểu sự khác biệt giữa **CVSS Base Score** (đo mức độ nghiêm trọng lý thuyết nếu khai thác thành công) với xác suất và thực tế bị khai thác ngoài tự nhiên: cần kết hợp danh mục **CISA KEV (Known Exploited Vulnerabilities)** (xác nhận đã bị khai thác thực tế), điểm **EPSS (Exploit Prediction Scoring System)** (dự báo xác suất bị khai thác trong 30 ngày tới), thông tin PoC công khai/Metasploit/Nuclei và báo cáo CTI. Một CVE điểm CVSS 7.5 nhưng nằm trong KEV và nằm trên VPN Internet-facing phải được ưu tiên cao hơn nhiều so với CVE 9.8 chưa có mã khai thác trên máy cô lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị theo dõi thời gian từ phát hiện lỗ hổng đến xác nhận khắc phục và xử lý các trường hợp quá hạn như thế nào?"
+        knowledge: "Cần nắm quy trình theo dõi vòng đời lỗ hổng khép kín (Closed-Loop Remediation Tracking): định nghĩa rõ đồng hồ SLA từ thời điểm phát hiện (`first_detected`) theo mức rủi ro (ví dụ Critical KEV Internet-facing trong vài ngày); tự động mở ticket gửi đúng asset owner; yêu cầu **quét xác minh lại (re-scan/verification)** để đóng ticket thay vì tin lời xác nhận miệng; và thiết lập quy trình ngoại lệ/quá hạn (overdue escalation tới cấp quản lý hoặc yêu cầu đơn xin chấp nhận rủi ro có thời hạn kèm biện pháp bù trừ bắt buộc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào phối hợp SOC với đội sở hữu hệ thống để xác minh bản vá, biện pháp bù trừ và rủi ro còn lại?"
+        knowledge: "Cần hiểu cơ chế phối hợp SecOps–Infrastructure/Engineering khi không thể vá ngay lập tức (như hệ thống legacy hoặc chờ cửa sổ bảo trì): SOC và chủ sở hữu hệ thống cùng thống nhất **compensating controls** (bật rule WAF/IPS chặn chữ ký khai thác, hạn chế nguồn IP truy cập qua firewall, tắt module/tính năng bị lỗi); SOC thiết lập detection rule đặc thù nhắm vào dấu hiệu khai thác CVE đó để giám sát chặt trong thời gian chờ vá; và ghi nhận rõ phần **rủi ro còn lại (residual risk)** với ngày hết hạn xem xét lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị phát hiện cấu hình sai hoặc tài sản phơi lộ mới trong cloud và hạ tầng bằng telemetry nào?"
+        knowledge: "Cần nắm cách kết hợp **CSPM/CNAPP** với giám sát sự kiện theo thời gian thực để bắt lỗi cấu hình ngay khi phát sinh: theo dõi **Cloud Audit Logs** (CloudTrail/Activity Log) đối với các API rủi ro cao (mở Security Group `0.0.0.0/0`, đặt public ACL/policy cho object storage/snapshot, tắt logging/encryption, sửa IAM trust policy); đối chiếu trạng thái quét định kỳ từ Cloud Config/CSPM; và kiểm tra nhật ký mạng/EASM bên ngoài để phát hiện tài sản vô tình lộ ra Internet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những kiểm soát nào giúp giám sát danh tính đặc quyền, service account và hoạt động truy cập dữ liệu nhạy cảm hiệu quả?"
+        knowledge: "Cần nắm nguyên tắc giám sát chặt nhóm danh tính rủi ro cao (**Privileged & Non-Human Identity Monitoring**): tách biệt tài khoản quản trị khỏi tài khoản làm việc hàng ngày và áp dụng cấp quyền tạm thời (JIT/PAM); giám sát 100% phiên đặc quyền (audit log đầy đủ lệnh chạy, thay đổi IAM/policy, sử dụng tài khoản break-glass phải bật alert P1 tức thì); lập baseline hành vi cho **service account** (chỉ được đăng nhập từ IP/workload cố định, không bao giờ đăng nhập tương tác UI); và bật Data Access Audit trên database/storage/KMS chứa dữ liệu mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tự động hóa phản ứng (SOAR)"
+    questions:
+      - index: 0
+        question: "Anh/chị thiết kế playbook automation hoặc SOAR để tự động enrichment và containment mà vẫn kiểm soát được rủi ro thao tác như thế nào?"
+        knowledge: "Cần nắm nguyên tắc kiến trúc **SOAR Playbook** an toàn (Automation with Guardrails): tự động hóa triệt để các bước **read-only enrichment & deduplication** (tra cứu CMDB, IdP, CTI, lịch sử alert) vì không gây tác động vận hành; với các bước thay đổi trạng thái (**containment**), phải tích hợp kiểm tra điều kiện an toàn trước khi thực thi (kiểm tra allowlist không bao giờ tự chặn Tier-0 DC, gateway, firewall lõi, tài khoản break-glass hay dịch vụ trọng yếu; giới hạn tốc độ/số lượng thực thi tối đa — circuit breaker) và lưu audit log chi tiết mọi bước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nào một hành động phản ứng nên tự động hoàn toàn, cần phê duyệt của analyst hoặc phải chuyển cho incident commander?"
+        knowledge: "Cần nắm mô hình phân cấp tự chủ phản ứng theo **Confidence × Blast Radius**: (1) **Tự động hoàn toàn (Fully Automated)** khi độ tin cậy cực cao và rủi ro gián đoạn thấp/dễ đảo ngược (enrichment, chặn hash mã độc đã xác nhận trên EDR, thu hồi token bị lộ rõ ràng, cô lập máy trạm nhân viên nhiễm mã độc rõ ràng ngoài giờ); (2) **Human-in-the-Loop (Cần Analyst duyệt một chạm)** cho hành động có thể ảnh hưởng công việc người dùng/dịch vụ phụ (khóa tài khoản VIP, chặn IP/domain có thể dùng chung); (3) **Incident Commander phê duyệt** cho hành động tác động hạ tầng rộng (tắt service production, ngắt liên kết đối tác, khóa toàn bộ dải mạng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào kiểm thử automation để tránh chặn nhầm tài khoản, cô lập nhầm hệ thống hoặc tạo vòng lặp hành động?"
+        knowledge: "Cần nắm quy trình kiểm thử và vận hành an toàn cho SOAR (Safe Automation Lifecycle): phát triển playbook qua môi trường staging/sandbox với dữ liệu mô phỏng trước; chạy chế độ **Dry-Run / Shadow Mode** trên production (ghi log \"sẽ chặn đối tượng X\" để đo độ chính xác trước khi bật thực thi thật); cài đặt **Idempotency & Loop Prevention** (theo dõi trạng thái đã xử lý, chặn playbook tự kích hoạt lại chính nó qua alert mới sinh ra); và thiết lập giới hạn ngưỡng (rate/blast-radius cap — tự ngắt playbook nếu định cô lập quá N máy trong M phút)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Vận hành SOC, chỉ số hiệu quả và cải tiến liên tục"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định SLA, lịch trực, escalation path và mô hình phối hợp cho SOC theo mức độ nghiêm trọng của incident ra sao?"
+        knowledge: "Cần nắm thiết kế mô hình vận hành SOC theo ca và mức độ nghiêm trọng: xây dựng bảng **SLA/OLA** cụ thể cho từng mức độ (`SEV-1` Critical đến `SEV-4` Low) quy định thời gian tiếp nhận ban đầu (MTTA), tần suất cập nhật trạng thái và ngưỡng thời gian kích hoạt leo thang nếu quá hạn; thiết kế lịch trực (24/7 follow-the-sun hoặc ca xoay vòng kèm on-call Tier 2/3, Incident Commander và đại diện SRE/Cloud/Legal); và quy định rõ **escalation matrix** theo từng loại sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những chỉ số nào phản ánh hiệu quả SOC ngoài số lượng alert đã đóng hoặc số incident đã xử lý?"
+        knowledge: "Cần phân biệt **Vanity Metrics** (chỉ số đếm số lượng thuần túy dễ bị thao túng như \"đóng 10.000 alert/tháng\") với **Outcome & Quality Metrics** phản ánh năng lực bảo vệ thực sự: thời gian phát hiện và phản ứng (MTTD/MTTR), thời gian ẩn náu của kẻ tấn công (Dwell Time), tỷ lệ cảnh báo có hành động giá trị (Signal-to-Noise / True Positive Rate), độ bao phủ phát hiện theo khung MITRE ATT&CK trên các tài sản trọng yếu, tỷ lệ phát hiện chủ động trước khi bên ngoài báo cáo, và tỷ lệ tái diễn sự cố cùng nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị sử dụng MTTD, MTTA, MTTR, false positive rate và dwell time để tìm điểm nghẽn vận hành như thế nào?"
+        knowledge: "Cần nắm cách phân tích chẩn đoán từng chỉ số thời gian và chất lượng: **MTTD cao / Dwell Time dài** chỉ ra thiếu log source, detection logic yếu hoặc mù điểm giám sát; **MTTA (Mean Time to Acknowledge) cao** báo hiệu thiếu nhân sự trực, hàng đợi ngập cảnh báo nhiễu hoặc quy trình phân bổ alert kém; **MTTR (Mean Time to Respond/Contain) cao** chỉ ra thiếu enrichment tự động, runbook mơ hồ, thiếu quyền containment hoặc phối hợp chậm với đội hạ tầng/cloud; **False Positive Rate cao** báo hiệu rule chưa được tuning tốt gây kiệt sức analyst."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào đo coverage của tài sản, log source và detection use case để nhận diện vùng mù của SOC?"
+        knowledge: "Cần nắm mô hình đo **SOC Visibility & Detection Coverage Matrix**: đo lường ba lớp liên kết chặt chẽ: (1) **Asset Coverage** (% tài sản trong inventory đã cài đặt EDR/agent bảo vệ và đang gửi log bình thường, đặc biệt trên Tier-0 và Internet-facing); (2) **Telemetry/Log Coverage** (% nguồn log thiết yếu đang đổ dữ liệu đầy đủ, đúng schema và không bị trễ trên SIEM); và (3) **Detection Coverage** (đối chiếu tập rule đang bật với ma trận kỹ thuật tấn công MITRE ATT&CK cho từng nền tảng OS/Cloud/Identity để khoanh vùng kỹ thuật chưa có phát hiện)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị đánh giá chất lượng bàn giao ca, độ đầy đủ của case notes và tính nhất quán trong quyết định triage ra sao?"
+        knowledge: "Cần nắm chương trình **SOC Quality Assurance (QA)**: định kỳ lấy mẫu ngẫu nhiên các alert đã đóng (đặc biệt nhóm đóng nhanh với nhãn False Positive) và các phiên chuyển ca để kiểm tra chéo (peer/lead review) theo rubric chuẩn: case note có đủ 5W1H và bằng chứng log/query kèm theo không; hai analyst khác nhau có đưa ra cùng mức verdict/severity cho cùng một loại cảnh báo không (inter-rater consistency); và biên bản bàn giao ca có liệt kê rõ case đang mở, trạng thái containment và đầu việc chờ xử lý tiếp không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những yếu tố nào giúp xác định SOC cần cải thiện con người, quy trình, công cụ hay chất lượng dữ liệu trước tiên?"
+        knowledge: "Cần nắm khung chẩn đoán bốn trụ cột **People – Process – Technology – Data** để đầu tư đúng nút thắt cổ chai thay vì mua thêm công cụ theo phong trào: nếu SIEM chạy chậm, rule viết không được vì thiếu trường/log mất thường xuyên -> ưu tiên sửa **Data Quality** trước; nếu analyst lúng túng không biết làm gì tiếp hoặc chuyển ca lộn xộn -> sửa **Process & Runbook**; nếu công việc thủ công lặp lại tốn nhiều giờ triage/enrichment -> đầu tư **Tools/SOAR**; nếu thiếu kỹ năng phân tích cloud/forensics hay kiệt sức do ca trực -> đầu tư đào tạo và phân bổ **People**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị lập kế hoạch cải tiến Security Operations từ xu hướng incident, kết quả hunting, audit và diễn tập như thế nào?"
+        knowledge: "Cần nắm mô hình **Continuous SecOps Improvement Roadmap** theo chu kỳ quý/năm: tổng hợp tất cả đầu vào gồm phân tích xu hướng incident thực tế (loại tấn công tăng lên, điểm yếu lặp lại), kết quả tìm thấy từ Threat Hunting và Purple Team/Red Team, phát hiện từ Audit tuân thủ, chỉ số sức khỏe telemetry/detection và điểm nghẽn từ diễn tập TTX. Chuyển hóa thành lộ trình ưu tiên theo tác động giảm rủi ro (onboarding log mới, xây dựng Detection-as-Code, tự động hóa playbook lặp lại và đào tạo chuyên sâu theo khoảng trống kỹ năng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

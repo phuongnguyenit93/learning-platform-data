@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Sự kiện Git, Pipeline-as-Code và build tái tạo"
+    questions:
+      - index: 0
+        question: "Khi mở pull request vào nhánh chính, hành động CI nào phù hợp để phát hiện lỗi sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Triển khai bản thay đổi lên production trước khi merge."
+            explanation: "Sai. Triển khai thẳng code chưa qua kiểm thử và review trên pull request lên production có nguy cơ gây sự cố trực tiếp cho người dùng cuối."
+          - id: B
+            answer: "Chỉ chạy kiểm thử sau khi thay đổi được gộp nhánh."
+            explanation: "Sai. Đợi gộp vào nhánh chính mới chạy kiểm thử khiến mã lỗi lọt vào nhánh chung, làm tắc nghẽn hoặc hỏng build của các thành viên khác."
+          - id: C
+            answer: "Chạy build và test cho thay đổi trước khi gộp nhánh."
+            explanation: "Đúng. Kích hoạt pipeline CI trên sự kiện pull request để build, lint và chạy kiểm thử tự động trước khi merge giúp phát hiện lỗi sớm ngay trên nhánh thay đổi và bảo vệ chất lượng nhánh chính."
+          - id: D
+            answer: "Tạo tag phát hành trước khi chạy pipeline kiểm tra."
+            explanation: "Sai. Tạo tag phát hành khi mã nguồn trên pull request chưa được kiểm chứng và chưa gộp vào nhánh chính sẽ đánh dấu sai các mốc phát hành."
+        correctAnswerId: C
+      - index: 1
+        question: "Lợi ích thực tế của pipeline-as-code được lưu cùng repository là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình pipeline được version và review cùng mã."
+            explanation: "Đúng. Lưu định nghĩa pipeline (ví dụ YAML/Jenkinsfile) trong cùng kho Git giúp mọi thay đổi quy trình build/deploy được theo dõi lịch sử, review qua pull request và đồng bộ theo từng nhánh/commit với mã nguồn."
+          - id: B
+            answer: "Pipeline tự lấy quyền truy cập production từ Git."
+            explanation: "Sai. Kho Git chỉ chứa mã định nghĩa quy trình chứ không tự cấp quyền truy cập hạ tầng production; bí mật và quyền triển khai vẫn phải cấu hình riêng trong hệ thống CI/CD và IAM."
+          - id: C
+            answer: "Thao tác build không cần khai báo môi trường runner."
+            explanation: "Sai. Pipeline-as-code vẫn phải khai báo rõ image, hệ điều hành hoặc nhãn runner thực thi thì tác vụ build mới chạy ổn định."
+          - id: D
+            answer: "Mỗi lần chạy sẽ tự sửa file pipeline trong nhánh."
+            explanation: "Sai. Pipeline chạy ở chế độ đọc cấu hình từ commit tương ứng chứ không tự sửa file pipeline trong nhánh Git sau mỗi lần thực thi."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong CI, thao tác nào tăng khả năng tái tạo cùng kết quả build giữa các runner?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa phiên bản dependency và toolchain sử dụng khi build."
+            explanation: "Đúng. Sử dụng lockfile cố định phiên bản thư viện phụ thuộc cùng container image hoặc phiên bản toolchain xác định giúp loại bỏ sai lệch môi trường giữa các runner khác nhau."
+          - id: B
+            answer: "Tải phiên bản mới nhất của mọi dependency mỗi lần build."
+            explanation: "Sai. Luôn kéo bản mới nhất khiến kết quả build thay đổi theo thời điểm bên ngoài phát hành gói mới, dễ gây hỏng build bất ngờ trên cùng một commit."
+          - id: C
+            answer: "Sử dụng cache chung và bỏ qua kiểm tra checksum."
+            explanation: "Sai. Bỏ qua kiểm tra checksum làm mất đảm bảo tính toàn vẹn gói tải về, còn cache dùng chung không kiểm soát có thể gây nhiễm bẩn trạng thái giữa các lần build."
+          - id: D
+            answer: "Biên dịch bằng toolchain có sẵn tùy theo runner."
+            explanation: "Sai. Phụ thuộc toolchain cài sẵn trên từng máy runner dẫn đến khác biệt phiên bản trình biên dịch hoặc thư viện hệ thống giữa các lần chạy."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong pipeline có ngân sách runner hạn chế, cách nào giúp phản hồi lỗi nhanh hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ưu tiên test đòi môi trường đầy đủ trước các test đơn vị."
+            explanation: "Sai. Test đòi môi trường đầy đủ tốn thời gian khởi tạo và tài nguyên runner lớn; chạy trước sẽ làm chậm phản hồi nếu mã nguồn đã sai ngay ở mức logic đơn vị."
+          - id: B
+            answer: "Ưu tiên test chậm nhất trước để kết thúc toàn bộ sớm."
+            explanation: "Sai. Chạy các kiểm thử chậm nhất trước giữ chân runner lâu trước khi phát hiện lỗi cú pháp hay lỗi unit test đơn giản (vi phạm nguyên tắc fail fast)."
+          - id: C
+            answer: "Ưu tiên test end-to-end trước để tiết kiệm lượt chạy."
+            explanation: "Sai. Kiểm thử end-to-end chậm và phụ thuộc nhiều thành phần; chạy trước không giúp tiết kiệm runner khi hầu hết lỗi sớm có thể bị chặn ngay ở lint và unit test."
+          - id: D
+            answer: "Ưu tiên test nhanh, ít phụ thuộc trước test tích hợp."
+            explanation: "Đúng. Sắp xếp các bước kiểm tra nhẹ và nhanh (lint, compile, unit test) chạy trước giúp thất bại sớm (fail fast), trả phản hồi nhanh cho lập trình viên và tiết kiệm tài nguyên runner cho test tích hợp nặng hơn."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Quản lý artifact, kiểm thử và bảo vệ bí mật"
+    questions:
+      - index: 0
+        question: "Cách nào giữ bản production là chính artifact đã vượt qua kiểm thử staging?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Build lại cùng commit trên runner của production."
+            explanation: "Sai. Build lại lần nữa trên runner khác hoặc tại thời điểm khác có thể tạo ra artifact khác byte so với bản đã kiểm thử trên staging."
+          - id: B
+            answer: "Promote đúng artifact theo digest của bản đã test."
+            explanation: "Đúng. Thăng hạng (promote) chính artifact đã kiểm thử ở staging bằng digest bất biến đảm bảo nguyên tắc build once, deploy many và không có sai lệch giữa môi trường test và production."
+          - id: C
+            answer: "Build lại mã từ nhánh main và gắn tag của release."
+            explanation: "Sai. Nhánh main có thể đã nhận thêm commit mới và việc build lại cũng phá vỡ tính đồng nhất của artifact đã nghiệm thu ở staging."
+          - id: D
+            answer: "Cài lại dependency và đóng gói theo version cũ."
+            explanation: "Sai. Cài lại dependency và đóng gói lại có thể kéo nhầm bản vá phụ thuộc khác và làm thay đổi gói artifact đã qua kiểm thử."
+        correctAnswerId: B
+      - index: 1
+        question: "Một job test bắt buộc thất bại. Bước deploy phụ thuộc vào job này nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiếp tục deploy nếu bước build trước đó thành công."
+            explanation: "Sai. Build thành công chỉ chứng minh mã biên dịch được, không đảm bảo hành vi đúng; bỏ qua test bắt buộc sẽ đẩy lỗi trực tiếp lên môi trường."
+          - id: B
+            answer: "Bỏ qua test và đánh dấu deploy thành công có điều kiện."
+            explanation: "Sai. Việc lờ đi job test bắt buộc bị thất bại làm vô hiệu hóa cổng kiểm soát chất lượng của pipeline CI/CD."
+          - id: C
+            answer: "Chặn deploy cho đến khi test được chạy lại và đạt."
+            explanation: "Đúng. Khi job kiểm thử bắt buộc thất bại, pipeline phải dừng bước triển khai phụ thuộc và chỉ cho phép deploy tiếp sau khi nguyên nhân được khắc phục và job test đạt chuẩn."
+          - id: D
+            answer: "Tạo release tag trước rồi báo lỗi ở môi trường đích."
+            explanation: "Sai. Gắn release tag và đưa mã lỗi tới môi trường đích gây nhiễu lịch sử phát hành và mất ổn định môi trường."
+        correctAnswerId: C
+      - index: 2
+        question: "Một bài test đôi khi fail trên cùng commit rồi pass khi rerun. Đội CI nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt hẳn test để pipeline ổn định số liệu."
+            explanation: "Sai. Tắt hẳn bài test làm mất độ phủ kiểm thử đối với tính năng liên quan và có thể bỏ sót lỗi thật trong tương lai."
+          - id: B
+            answer: "Điều tra nguyên nhân flaky, sửa test và theo dõi."
+            explanation: "Đúng. Test không ổn định (flaky test) làm giảm niềm tin vào CI; cần tìm nguyên nhân gốc (như race condition, phụ thuộc thời gian, dữ liệu dùng chung), sửa dứt điểm và theo dõi tỷ lệ ổn định."
+          - id: C
+            answer: "Đặt job luôn thành công để không ảnh hưởng deploy."
+            explanation: "Sai. Ép job luôn báo thành công (continue-on-error) che giấu lỗi thật và khiến bài test đó trở nên vô nghĩa."
+          - id: D
+            answer: "Tăng số lượt rerun và coi pass một lần là đủ."
+            explanation: "Sai. Rerun liên tục chỉ che lấp triệu chứng, tiêu tốn tài nguyên runner và để lọt lỗi bất định vào production."
+        correctAnswerId: B
+      - index: 3
+        question: "Job triển khai cần truy cập cloud trong vài phút. Cách cấp xác thực nào giảm rủi ro lộ secret?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa access key dài hạn vào biến YAML của pipeline."
+            explanation: "Sai. Đặt access key dài hạn trực tiếp vào file YAML của pipeline làm lộ bí mật cho bất kỳ ai đọc được repository và kéo dài rủi ro khi khóa không tự hết hạn."
+          - id: B
+            answer: "Đưa token vào tên artifact để runner có thể tải."
+            explanation: "Sai. Tên artifact hiển thị công khai trong nhật ký build, giao diện CI và registry nên nhúng token vào đó sẽ làm rò rỉ thông tin xác thực."
+          - id: C
+            answer: "Lưu access key dùng chung trong file cấu hình của repo."
+            explanation: "Sai. Commit access key vào kho mã nguồn Git là lỗ hổng bảo mật nghiêm trọng khiến khóa bị lưu vĩnh viễn trong lịch sử commit."
+          - id: D
+            answer: "Dùng OIDC để đổi lấy credential ngắn hạn theo job."
+            explanation: "Đúng. Liên kết danh tính qua OIDC cho phép job CI chứng minh ngữ cảnh chạy (repo, nhánh, môi trường) để nhận credential tạm thời chỉ có hiệu lực vài phút, loại bỏ hoàn toàn khóa tĩnh dài hạn."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Cổng chất lượng, truy vết và phát hành đa môi trường"
+    questions:
+      - index: 0
+        question: "Cổng chất lượng trước release có ngưỡng lỗ hổng nghiêm trọng. Job quét báo vượt ngưỡng thì làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho deploy và lên lịch sửa ở chu kỳ kế tiếp."
+            explanation: "Sai. Đưa bản chứa lỗ hổng nghiêm trọng vượt ngưỡng lên phát hành khiến hệ thống đối mặt rủi ro bảo mật ngay lập tức."
+          - id: B
+            answer: "Chỉ đánh dấu warning nhưng vẫn publish artifact."
+            explanation: "Sai. Để pipeline vẫn publish artifact phát hành khi đã vi phạm ngưỡng chặn của quality gate sẽ làm mất tác dụng kiểm soát bảo mật tự động."
+          - id: C
+            answer: "Bỏ kết quả quét nếu build và unit test đã pass."
+            explanation: "Sai. Build và unit test đạt không thay thế được kiểm tra an ninh; lỗ hổng phụ thuộc hoặc cấu hình vẫn tồn tại ngay cả khi unit test xanh."
+          - id: D
+            answer: "Chặn release và báo kết quả vi phạm chính sách."
+            explanation: "Đúng. Quality gate tự động phải làm bước phát hành thất bại (fail pipeline), chặn đưa artifact vượt ngưỡng lỗ hổng nghiêm trọng ra release và trả chi tiết vi phạm để đội ngũ xử lý."
+        correctAnswerId: D
+      - index: 1
+        question: "Để truy vết artifact đang chạy tới mã nguồn và job CI, metadata nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Commit SHA, build run ID và digest artifact đã deploy."
+            explanation: "Đúng. Bộ ba commit SHA, build run ID và digest bất biến của artifact tạo liên kết hai chiều chính xác từ bản đang chạy trên môi trường về đúng nhật ký job CI và phiên bản mã nguồn đã tạo ra nó."
+          - id: B
+            answer: "Tên người merge, thời gian build và tag `latest`."
+            explanation: "Sai. Tag `latest` bị ghi đè liên tục, còn tên người merge hay thời gian build không định danh duy nhất được mã nguồn và artifact đang chạy."
+          - id: C
+            answer: "Tên nhánh, thời gian server khởi động và build log."
+            explanation: "Sai. Tên nhánh luôn thay đổi khi có commit mới và thời điểm server khởi động không chứng minh artifact đó được build từ commit nào."
+          - id: D
+            answer: "Tên release, thời gian tải và trạng thái runner."
+            explanation: "Sai. Thời gian tải hay trạng thái runner không liên kết trực tiếp artifact đang chạy về đúng commit mã nguồn và lần chạy CI cụ thể."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao production thường yêu cầu approval cho bước promote sau staging?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để thay thế hoàn toàn kết quả kiểm thử của CI."
+            explanation: "Sai. Phê duyệt thủ công không thay thế được kiểm thử tự động và quality gate; bước này chỉ diễn ra sau khi kiểm thử ở CI và staging đã đạt."
+          - id: B
+            answer: "Để bỏ yêu cầu xác thực với môi trường production."
+            explanation: "Sai. Môi trường production vẫn bắt buộc cơ chế xác thực và phân quyền chặt chẽ cho job triển khai; approval là lớp kiểm soát bổ sung về con người và quy trình."
+          - id: C
+            answer: "Để xác nhận quyền và thời điểm phát hành lên production."
+            explanation: "Đúng. Cổng phê duyệt (manual approval) trước production giúp kiểm soát phân tách trách nhiệm (người có thẩm quyền xác nhận) và chọn đúng khung thời gian phát hành phù hợp với vận hành, tránh phát hành ngoài kế hoạch."
+          - id: D
+            answer: "Để build lại artifact bằng quyền của người phê duyệt."
+            explanation: "Sai. Người phê duyệt chỉ cấp phép cho bước promote triển khai artifact đã build và kiểm thử sẵn, không dùng quyền cá nhân để biên dịch lại mã."
+        correctAnswerId: C
+      - index: 3
+        question: "Một thư viện hỗ trợ hai phiên bản JDK. Cách kiểm thử CI nào giúp xác minh khả năng tương thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy test trên JDK mặc định rồi phát hành cả hai profile."
+            explanation: "Sai. Chỉ kiểm thử trên một phiên bản JDK không phát hiện được lỗi API hoặc khác biệt hành vi runtime ở phiên bản JDK còn lại."
+          - id: B
+            answer: "Build một lần rồi đổi nhãn JDK của artifact đóng gói."
+            explanation: "Sai. Đổi nhãn metadata không kiểm chứng được mã biên dịch và bài test có chạy đúng trên cả hai phiên bản JDK hay không."
+          - id: C
+            answer: "Chạy test theo ma trận với từng phiên bản JDK hỗ trợ."
+            explanation: "Đúng. Cấu hình test matrix chạy song song bộ kiểm thử trên từng phiên bản JDK được hỗ trợ giúp xác minh trực tiếp tính tương thích của mã và phụ thuộc trên mọi môi trường cam kết."
+          - id: D
+            answer: "Chạy unit test trên môi trường có JDK mới nhất."
+            explanation: "Sai. Kiểm thử trên JDK mới nhất không đảm bảo thư viện không dùng nhầm API mới khiến bản chạy trên JDK thấp hơn bị lỗi."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Triển khai canary, xác minh sau deploy và rollback"
+    questions:
+      - index: 0
+        question: "Khi rollout canary, điều kiện nào nên dẫn tới mở rộng lưu lượng sang phiên bản mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Image đã được push lên registry và tag hợp lệ."
+            explanation: "Sai. Đẩy image lên registry mới chỉ là điều kiện tiền triển khai, không phản ánh phiên bản mới có hoạt động ổn định dưới lưu lượng thật hay không."
+          - id: B
+            answer: "Chỉ số lỗi, độ trễ và sức khỏe canary đạt ngưỡng."
+            explanation: "Đúng. Triển khai canary chỉ nên tăng dần tỷ lệ lưu lượng khi các chỉ số quan sát (tỷ lệ lỗi 5xx/4xx, độ trễ p95/p99, trạng thái health check và tài nguyên) của nhóm canary đạt ngưỡng an toàn trong cửa sổ theo dõi."
+          - id: C
+            answer: "Bước deploy ban đầu đã ghi log không có exception."
+            explanation: "Sai. Không có exception lúc khởi tạo chưa đủ đảm bảo dịch vụ không bị chậm bất thường hay lỗi nghiệp vụ khi tiếp nhận request người dùng."
+          - id: D
+            answer: "Tất cả pod đã được cấp phát dù request còn lỗi."
+            explanation: "Sai. Nếu các pod canary đã lên nhưng request vẫn trả lỗi, việc mở rộng thêm lưu lượng sẽ làm sự cố lan rộng ra toàn bộ người dùng."
+        correctAnswerId: B
+      - index: 1
+        question: "Sau deploy, cách nào phát hiện lỗi mà smoke test đơn giản có thể bỏ sót?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác nhận container kéo image và mở cổng dịch vụ."
+            explanation: "Sai. Container kéo được image và mở cổng chỉ kiểm tra hạ tầng khởi chạy cơ bản, không phát hiện suy giảm hiệu năng hay lỗi luồng nghiệp vụ dưới tải thật."
+          - id: B
+            answer: "Kiểm tra mã thoát 0 của job CI và log khởi tạo."
+            explanation: "Sai. Mã thoát 0 của job triển khai và log khởi động sạch chưa phản ánh hành vi của ứng dụng khi xử lý các kịch bản người dùng thực tế sau deploy."
+          - id: C
+            answer: "Xem trạng thái hoàn tất trên công cụ triển khai."
+            explanation: "Sai. Công cụ triển khai báo hoàn tất thường chỉ xác nhận rollout tài nguyên xong, không theo dõi được suy thoái tỷ lệ chuyển đổi hay lỗi ngầm sau đó."
+          - id: D
+            answer: "Theo dõi tỷ lệ lỗi, độ trễ và chỉ số nghiệp vụ."
+            explanation: "Đúng. Giám sát liên tục sau triển khai (post-deploy verification) qua tỷ lệ lỗi, độ trễ và các chỉ số nghiệp vụ (như số giao dịch thành công) giúp phát hiện sớm lỗi suy giảm hiệu năng hoặc lệch logic mà smoke test vài request đơn giản bỏ sót."
+        correctAnswerId: D
+      - index: 2
+        question: "Nếu bản vừa deploy gây tăng lỗi, rollback nên dựa vào thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Digest của artifact phát hành trước đã được xác minh."
+            explanation: "Đúng. Quay lui bằng đúng digest bất biến của bản phát hành ổn định trước đó đã được lưu vết đảm bảo triển khai lại chính xác phiên bản cũ đáng tin cậy trong thời gian nhanh nhất."
+          - id: B
+            answer: "Tag `latest` được resolve lại tại thời điểm rollback."
+            explanation: "Sai. Tag `latest` thường đang trỏ tới chính bản vừa gây lỗi hoặc một bản mới khác, không trỏ về phiên bản ổn định trước đó."
+          - id: C
+            answer: "Commit trên nhánh main tại thời điểm rollback."
+            explanation: "Sai. Commit mới nhất trên nhánh main chính là mã vừa gây lỗi hoặc đã thay đổi thêm, hơn nữa việc phải build lại từ commit làm kéo dài thời gian gián đoạn dịch vụ."
+          - id: D
+            answer: "Image mới nhất theo thời gian push vào registry."
+            explanation: "Sai. Image mới nhất theo thời gian push là bản vừa phát hành gây sự cố hoặc bản thử nghiệm chưa qua kiểm chứng, không phải bản ổn định cần quay lui."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao thay đổi schema DB không tương thích có thể làm rollback ứng dụng thất bại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bởi pipeline có thể bỏ qua bước smoke test ở staging."
+            explanation: "Sai. Nguyên nhân thất bại khi rollback nằm ở sự lệch cấu trúc dữ liệu giữa mã ứng dụng cũ và lược đồ cơ sở dữ liệu đã thay đổi, không phải do bước smoke test ở staging."
+          - id: B
+            answer: "Bởi mã cũ không còn đọc được dữ liệu theo schema mới."
+            explanation: "Đúng. Nếu migration đã xóa cột, đổi kiểu hoặc sửa ràng buộc một chiều không tương thích ngược (breaking schema change), khi rollback mã ứng dụng về bản cũ, các truy vấn cũ sẽ lỗi vì schema và dữ liệu mới không còn khớp."
+          - id: C
+            answer: "Bởi artifact rollback mất chữ ký khi chạy phiên bản cũ."
+            explanation: "Sai. Chữ ký gắn với digest artifact bất biến nên không bị mất đi khi quay lui sang phiên bản cũ."
+          - id: D
+            answer: "Bởi tag phiên bản cũ có thể trỏ đến digest mới."
+            explanation: "Sai. Vấn đề ở đây là tương thích dữ liệu/schema DB; ngay cả khi rollback đúng digest cũ thì mã cũ vẫn lỗi nếu DB đã bị thay đổi cấu trúc phá vỡ tương thích ngược."
+        correctAnswerId: B

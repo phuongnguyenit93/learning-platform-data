@@ -1,0 +1,1323 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu hình OTLP Receiver, Kết nối Mạng và Giao thức Tiếp nhận"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java gửi traces qua OTLP gRPC tới cổng 4317 nhưng Collector chỉ mở OTLP HTTP trên cổng 4318; client liên tục báo connection refused dù pod Collector ở trạng thái Ready."
+        resolve: "Khai báo thêm protocol `grpc` với `endpoint: 0.0.0.0:4317` trong cấu hình `receivers.otlp.protocols` của OpenTelemetry Collector và mở cổng 4317 trong Kubernetes Service/ContainerPort (hoặc đổi cấu hình `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` trỏ tới cổng 4318 ở phía Java SDK). Kiểm tra bằng `otelcol` logs lúc khởi động xem cả hai listener đã bind thành công."
+        knowledge: "OTLP receiver trong OpenTelemetry Collector hỗ trợ hai giao thức độc lập trên các cổng mặc định riêng: `grpc` ở cổng 4317 và `http` ở cổng 4318. Nếu chỉ bật một giao thức trong YAML, cổng còn lại không được mở socket nên client kết nối sẽ gặp `connection refused` ngay cả khi pod vẫn Ready."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng gửi OTLP HTTP tới /v1/traces nhưng endpoint receiver chỉ được expose qua reverse proxy với path prefix khác; health check của Collector thành công còn trace request nhận 404."
+        resolve: "Cấu hình reverse proxy/ingress thực hiện rewrite path bỏ prefix trước khi chuyển tiếp vào `/v1/traces` (và `/v1/metrics`, `/v1/logs`), hoặc cấu hình `traces_url_path` trong `receivers.otlp.protocols.http` khớp với đường dẫn proxy chuyển tới. Kiểm tra log truy cập của proxy và thử gửi request HTTP POST kiểm chứng."
+        knowledge: "OTLP/HTTP receiver mặc định lắng nghe trên các đường dẫn chuẩn `/v1/traces`, `/v1/metrics` và `/v1/logs`. Nếu reverse proxy gắn thêm tiền tố đường dẫn (như `/otel/v1/traces`) mà không rewrite URL hoặc điều chỉnh `traces_url_path` ở Collector, request sẽ trả mã lỗi HTTP 404."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Collector lắng nghe OTLP trên localhost bên trong container; pod khác kết nối tới Pod IP bị timeout dù lệnh kiểm tra ngay trong container Collector gọi được endpoint."
+        resolve: "Đổi địa chỉ bind trong `receivers.otlp.protocols.grpc.endpoint` (và `http.endpoint`) từ `localhost:4317` hoặc `127.0.0.1:4317` sang `0.0.0.0:4317` (hoặc `${env:MY_POD_IP}:4317`). Chỉ giữ `localhost` khi Collector chạy ở chế độ sidecar cùng pod hoặc `hostNetwork` chỉ phục vụ tiến trình cục bộ."
+        knowledge: "Trong không gian mạng cô lập của container, giao diện loopback (`127.0.0.1`/`localhost`) chỉ tiếp nhận lưu lượng phát sinh từ bên trong cùng pod. Để các pod khác hoặc Kubernetes Service định tuyến tới Collector qua Pod IP, receiver bắt buộc phải bind vào `0.0.0.0` hoặc IP giao diện mạng của pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cụm ứng dụng gửi đồng thời logs, metrics và traces tới cùng OTLP receiver, nhưng cấu hình chỉ khai báo traces pipeline; logs và metrics không được xử lý dù receiver nhận kết nối."
+        resolve: "Khai báo bổ sung đầy đủ pipeline `logs` và `metrics` trong mục `service.pipelines`, nối cùng `otlp` receiver vào các processor và exporter tương ứng của từng signal. Sau khi reload Collector, kiểm tra các metric nội bộ `otelcol_receiver_accepted_log_records` và `otelcol_receiver_accepted_metric_points` để xác nhận cả ba luồng đều thông."
+        knowledge: "Một `otlp` receiver có thể tiếp nhận cả ba loại tín hiệu trên cùng cổng 4317/4318, nhưng Collector chỉ khởi tạo đường xử lý cho những signal nào được liệt kê tường minh dưới `service.pipelines`. Các tín hiệu không có pipeline tương ứng sẽ bị từ chối hoặc bỏ qua tại điểm nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "OTLP receiver bật TLS với chứng chỉ do CA nội bộ cấp; một nhóm service chưa cập nhật trust bundle nên chỉ traces từ các pod cũ bị từ chối trong handshake."
+        resolve: "Cập nhật truststore/CA bundle chứa CA nội bộ vào image hoặc Secret mount cho các pod cũ (qua `OTEL_EXPORTER_OTLP_CERTIFICATE`), đồng thời theo dõi log lỗi handshake ở Collector receiver để kiểm kê toàn bộ client chưa cập nhật chứng chỉ tin cậy trước khi ép buộc TLS toàn bộ."
+        knowledge: "Khi `receivers.otlp.protocols.*.tls` được bật với chứng chỉ từ CA riêng, phía client SDK bắt buộc phải cấu hình tin cậy Root/Intermediate CA đó; nếu không, quá trình TLS handshake sẽ thất bại ngay ở bước xác minh chứng chỉ máy chủ trước khi truyền bất kỳ dữ liệu OTLP nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Client OTLP yêu cầu mTLS nhưng Collector chỉ xác thực server certificate; kết nối từ workload không có chứng chỉ client vẫn được chấp nhận ngoài chính sách."
+        resolve: "Bổ sung `client_ca_file` vào block `tls` của `receivers.otlp` trong cấu hình Collector để bật chế độ xác thực chứng chỉ client bắt buộc (mTLS), sau đó kiểm thử từ một client không mang client certificate để xác nhận Collector từ chối handshake."
+        knowledge: "Trong cấu hình TLS của OpenTelemetry Collector, việc chỉ khai báo `cert_file` và `key_file` mới bật TLS một chiều (xác thực server). Chỉ khi khai báo thêm `client_ca_file`, TLS listener của Collector mới yêu cầu và kiểm tra chữ ký client certificate (mTLS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng gửi OTLP với compression gzip nhưng Collector hoặc proxy trung gian không xử lý đúng header encoding; request bị từ chối trước khi dữ liệu vào pipeline."
+        resolve: "Kiểm tra cấu hình reverse proxy/ingress để bảo đảm chuyển tiếp nguyên vẹn header `Content-Encoding: gzip` (HTTP) hoặc `grpc-encoding: gzip` (gRPC) và không chặn payload nén; đồng thời kiểm tra giới hạn `max_recv_msg_size_mib` trên `otlp` receiver đủ lớn cho kích thước payload sau khi giải nén."
+        knowledge: "OTLP receiver của Collector hỗ trợ sẵn giải nén `gzip` và `zstd` theo chuẩn header gRPC/HTTP. Lỗi từ chối thường xuất phát từ proxy trung gian cắt/sửa header encoding, giới hạn kích thước body sau giải nén hoặc thiết lập thuật toán nén không khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Collector nhận OTLP qua HTTP/2 từ SDK nhưng load balancer phía trước chuyển kết nối thành HTTP/1.1 không tương thích; các request lớn thất bại còn request nhỏ đôi khi thành công."
+        resolve: "Cấu hình load balancer giữ nguyên kết nối HTTP/2 end-to-end tới backend cổng 4317 (bật gRPC/HTTP2 upstream và TLS ALPN h2 nếu cần), hoặc chuyển ứng dụng sang sử dụng OTLP/HTTP (`http/protobuf` trên cổng 4318) để tương thích hoàn toàn với proxy HTTP/1.1."
+        knowledge: "OTLP gRPC đòi hỏi HTTP/2 đầy đủ bao gồm binary framing và gRPC trailers cuối luồng; khi proxy hạ cấp xuống HTTP/1.1 hoặc đóng kết nối giữa chừng, các frame lớn dễ mất trailers và lỗi ngay trong khi một số gói nhỏ có thể lọt qua thất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một gateway Collector có nhiều replicas nhưng OTLP receiver không được đặt sau service load balancing đúng cách; một số SDK giữ kết nối lâu tới replica đã quá tải trong khi replica khác gần như nhàn rỗi."
+        resolve: "Đặt gateway sau L7 gRPC load balancer (như Envoy/Nginx hỗ trợ HTTP/2 request multiplexing), hoặc cấu hình `max_connection_age` và `max_connection_age_grace` trong `keepalive.server_parameters` của `otlp` gRPC receiver để buộc client định kỳ đóng và thiết lập lại kết nối qua Kubernetes Service headless."
+        knowledge: "Vì HTTP/2 gộp nhiều RPC trên một kết nối TCP duy nhất, L4 load balancer chỉ phân phối lúc mở kết nối ban đầu nên dễ gây lệch tải dài hạn. Tham số `max_connection_age` phía gRPC server của Collector ép client xoay vòng kết nối để tái cân bằng tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng ghi endpoint OTLP bằng DNS service name cũ sau khi Collector chuyển namespace; DNS trả NXDOMAIN ở một nhóm pod còn các ứng dụng khác đã dùng tên mới."
+        resolve: "Cập nhật cấu hình biến môi trường `OTEL_EXPORTER_OTLP_ENDPOINT` sang FQDN mới (`<service>.<new-namespace>.svc.cluster.local:4317`) hoặc tạo Kubernetes `ExternalName` Service ở namespace cũ trỏ sang namespace mới làm cầu nối tạm thời trong khi chờ rollout hết các pod cũ."
+        knowledge: "Tên DNS ngắn trong Kubernetes chỉ phân giải trong cùng namespace; khi Collector di chuyển sang namespace khác, các ứng dụng khác namespace bắt buộc phải dùng tên đầy đủ kèm namespace hoặc một bản ghi chuyển tiếp tạm thời để tránh lỗi NXDOMAIN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Collector agent trên node nhận OTLP từ ứng dụng qua localhost nhưng ứng dụng chạy hostNetwork; port trùng với tiến trình khác và chỉ các pod trên một số node gặp lỗi bind."
+        resolve: "Cấp cổng OTLP riêng biệt không xung đột với dịch vụ host hoặc chuyển endpoint giao tiếp cục bộ sang Unix Domain Socket (UDS) gắn qua `hostPath` cho các pod trên node, đồng thời kiểm tra xung đột cổng qua `ss`/`netstat` trên các node lỗi để chuẩn hóa bảng phân bổ cổng."
+        knowledge: "Pod chạy `hostNetwork: true` dùng chung không gian cổng mạng với hệ điều hành host nên mọi cổng lắng nghe trên `localhost` đều có thể đụng độ với tiến trình hệ thống hoặc pod `hostNetwork` khác trên cùng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một hệ thống gửi traces và metrics đến cùng cổng OTLP qua gateway; proxy ingress giới hạn body size thấp khiến batch traces lớn bị 413 còn metrics request nhỏ vẫn được nhận."
+        resolve: "Tăng giới hạn kích thước body tối đa trên ingress/proxy (như `proxy-body-size`) và đồng bộ `max_recv_msg_size_mib` ở `otlp` receiver của gateway, đồng thời giới hạn `send_batch_max_size` trên Collector agent phía trước để không tạo batch vượt quá ngưỡng trần của proxy."
+        knowledge: "Một batch trace spans có kích thước lớn hơn nhiều so với batch metric points tương đương. Nếu ngưỡng body của ingress thấp hơn kích thước batch tối đa từ agent/SDK, lỗi HTTP 413 Payload Too Large chỉ xảy ra chọn lọc với tín hiệu có payload nặng như traces hoặc logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "SDK gửi nhiều resource attributes nhưng Collector receiver nhận dữ liệu hợp lệ; exporter phía sau từ chối một số resource do giới hạn kích thước request, làm mất telemetry của những service có metadata dài."
+        resolve: "Cấu hình `batch` processor đặt `send_batch_max_size` phù hợp với trần kích thước payload của exporter backend, đồng thời dùng `attributes`/`resource` hoặc `transform` processor để cắt gọn hoặc loại bỏ các thuộc tính quá dài/không cần thiết trước khi đẩy vào queue exporter."
+        knowledge: "Collector receiver thường có giới hạn nhận mặc định lớn hơn giới hạn ghi của backend lưu trữ. Khi một resource mang quá nhiều metadata hoặc kích thước batch gom vượt trần của đích nhận, exporter sẽ bị từ chối theo từng lô dữ liệu có thuộc tính cồng kềnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Ứng dụng gửi OTLP với temporality cumulative cho counter nhưng một thành phần trung gian mong delta; dashboard downstream xuất hiện reset hoặc giá trị tăng không đúng sau khi đổi tuyến collector."
+        resolve: "Chèn `cumulativetodelta` processor vào pipeline metrics trước exporter yêu cầu dữ liệu delta (hoặc cấu hình `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` tại SDK khớp với yêu cầu của backend), đồng thời đảm bảo không chạy song song nhiều replica không đồng bộ trạng thái cho cùng chuỗi metric trước processor chuyển đổi."
+        knowledge: "OTLP hỗ trợ hai kiểu biểu diễn tích lũy cho Counter/Histogram là `Cumulative` (cộng dồn từ lúc khởi động) và `Delta` (chênh lệch theo khoảng thời gian). Khi tuyến pipeline chuyển đổi làm lệch kỳ vọng temporality giữa nguồn và đích, backend tính toán tỷ lệ hoặc tổng sẽ hiển thị sai lệch hoặc giật về 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một service sử dụng OTLP gRPC với deadline 2 giây, trong khi gateway đang xử lý batch lớn và cần lâu hơn; SDK retry làm số request tới Collector tăng thêm khi gateway đã gần bão hòa."
+        resolve: "Tăng timeout exporter trên SDK lên mức an toàn (ví dụ 10-30 giây) vượt trên độ trễ xử lý p99 của gateway, giảm kích thước batch gửi từ SDK và đảm bảo gateway bật `sending_queue` để phản hồi nhanh cho receiver ngay khi đưa batch vào hàng đợi bất đồng bộ thay vì giữ kết nối chờ exporter cuối."
+        knowledge: "Nếu receiver của Collector chờ exporter đồng bộ (không bật queue) hoặc gateway bị nghẽn xử lý, việc SDK đặt deadline quá ngắn (2s) sẽ liên tục hủy RPC đang xử lý và kích hoạt retry dồn dập, tạo hiệu ứng khuếch đại tải lên gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Filelog, Hostmetrics, Prometheus, Syslog và Kafka Receivers"
+    cases:
+      - index: 0
+        situation: "Collector nhận logs qua filelog receiver nhưng include pattern chỉ khớp đường dẫn cũ của container runtime; sau khi node chuyển sang containerd, log mới không được đọc dù agent vẫn hoạt động."
+        resolve: "Cập nhật `receivers.filelog.include` theo đường dẫn chuẩn của Kubernetes/containerd (`/var/log/pods/*/*/*.log`) kèm mount đúng `/var/log/pods` vào DaemonSet collector, sau đó dùng operator `container` parser trong `filelog` để tách định dạng log CRI của containerd."
+        knowledge: "Khi Kubernetes chuyển từ Docker shim sang containerd, định dạng đường dẫn tệp log và cấu trúc dòng log thay đổi sang chuẩn CRI (`/var/log/pods/<namespace>_<pod>_<uid>/<container>/*.log`). Nếu `include` của `filelog` còn trỏ đường dẫn Docker cũ, receiver sẽ không khớp tệp mới nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Filelog receiver theo dõi file container bị rotate; cấu hình fingerprint hoặc cơ chế nhận diện file không phù hợp khiến một số dòng đầu của file mới bị bỏ qua hoặc đọc lại."
+        resolve: "Kiểm tra kích thước `fingerprint_size` trong `filelog` receiver (đủ dài để phân biệt phần đầu khác nhau của các tệp log, thường >= 1KB nếu các tệp có header giống nhau), bảo đảm cấu hình `include` bao phủ cả tệp vừa xoay vòng ngắn hạn trong lúc đọc nốt và giữ `start_at: beginning` cho các tệp mới phát hiện."
+        knowledge: "`filelog` receiver nhận dạng danh tính tệp xuyên qua quá trình đổi tên/rotate bằng `fingerprint` (hash của N byte đầu tiên). Nếu N byte đầu giữa hai tệp giống hệt nhau hoặc `fingerprint_size` quá nhỏ, receiver có thể nhận nhầm tệp mới là tệp cũ đã đọc tới offset cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Collector agent restart và mất checkpoint của filelog receiver do storage extension chưa được cấu hình bền vững; sau khởi động lại, log lịch sử bị gửi trùng hoặc một đoạn bị bỏ sót."
+        resolve: "Khai báo `extensions.file_storage` trỏ vào thư mục được mount `hostPath` bền vững trên node (ví dụ `/var/lib/otelcol/file_storage`) và gắn `storage: file_storage` vào cấu hình `receivers.filelog`, đồng thời đặt `start_at: beginning` để đọc nối tiếp chính xác từ offset đã lưu khi DaemonSet pod khởi động lại."
+        knowledge: "Không có `storage` extension, `filelog` receiver chỉ lưu offset vị trí đọc trong RAM và mất sạch khi pod restart; tùy thuộc vào `start_at` (`beginning` hay `end`), Collector sẽ đọc lại toàn bộ tệp cũ gây trùng dữ liệu hoặc bỏ qua đoạn log phát sinh trong lúc khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Filelog receiver đọc file application log có nhiều dòng stack trace nhưng multiline recombine rule không nhận diện prefix của framework mới; mỗi dòng thành một log record riêng."
+        resolve: "Cập nhật operator `recombine` trong `receivers.filelog.operators` với biểu thức `is_first_entry` (hoặc `is_last_entry`) khớp đúng định dạng dòng đầu log của framework mới (ví dụ regex timestamp hoặc JSON prefix), đặt trước bước parse nội dung JSON/regex và kiểm thử bằng các mẫu stack trace nhiều dòng."
+        knowledge: "Operator `recombine` trong `filelog` dùng điều kiện `is_first_entry` để nhận biết ranh giới bắt đầu một sự kiện log mới và gom các dòng tiếp theo (như stack trace) vào cùng bản ghi cho tới khi gặp dòng mở đầu kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng ghi JSON vào stdout và container runtime thêm CRI timestamp, stream và flag; parser filelog không tách đúng prefix nên JSON parse lỗi ở một phần record."
+        resolve: "Đặt `container` parser (hoặc `regex_parser` khớp chuẩn CRI `^(?P<time>[^ ^Z]+) (?P<stream>stdout|stderr) (?P<logtag>[^ ]*) ?(?P<log>.*)$`) làm operator đầu tiên trong `filelog.operators`, sau đó mới nối `json_parser` để parse phần nội dung `attributes.log` hoặc `body` đã tách sạch prefix."
+        knowledge: "Container runtime chuẩn CRI (containerd/CRI-O) bọc mỗi dòng stdout bằng tiền tố `<timestamp> <stream> <P|F> `. Đưa thẳng dòng log vào `json_parser` mà chưa qua `container` parser sẽ làm lỗi cú pháp JSON; đặc biệt cờ `P` (partial) cần được ghép nối lại thành dòng hoàn chỉnh `F` trước khi parse JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Filelog receiver đọc cả file active và file archive đã nén; parser chỉ xử lý văn bản thuần và log cũ trong archive bị lỗi hoặc tiêu tốn CPU khi retry."
+        resolve: "Bổ sung danh sách `exclude` trong `receivers.filelog` để loại trừ các tệp nén và tệp lưu trữ xoay vòng cũ (ví dụ `*.gz`, `*.zip`, `*.bz2`, `*.tar`), chỉ theo dõi các tệp log văn bản đang hoạt động khớp mẫu `include`."
+        knowledge: "`filelog` receiver đọc byte thô tuần tự theo văn bản thuần (text lines) chứ không tự giải nén tệp archive nhị phân như `.gz`. Việc đưa tệp nén vào vùng quét khiến parser gặp ký tự nhị phân lỗi liên tục và lãng phí chu kỳ CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng ghi log với encoding UTF-16 nhưng filelog receiver giả định UTF-8; ký tự tiếng Việt bị hỏng và một số dòng không parse được JSON."
+        resolve: "Thiết lập thuộc tính `encoding: utf-16le` (hoặc `utf-16be` tùy BOM/ứng dụng) ngay trong cấu hình `receivers.filelog` (hoặc tách một receiver `filelog/utf16` riêng cho nguồn ứng dụng đó), sau đó xác nhận ký tự tiếng Việt và cấu trúc JSON được đọc chuẩn trước khi qua processor."
+        knowledge: "`filelog` receiver mặc định giải mã luồng byte theo `utf-8`. Nếu tệp nguồn dùng bảng mã `utf-16`, sự khác biệt về độ rộng byte và byte null chèn giữa ký tự ASCII sẽ phá vỡ cả hiển thị Unicode tiếng Việt lẫn cú pháp JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Collector agent chạy dưới quyền user không có quyền đọc /var/log/pods; DaemonSet Ready nhưng filelog receiver không thu thập log của các namespace ứng dụng."
+        resolve: "Cấu hình `securityContext` cho DaemonSet pod với `runAsGroup` / `supplementalGroups` khớp nhóm sở hữu thư mục log trên node (hoặc quyền tối thiểu đọc log được phép theo chính sách cụm), đồng thời bật cảnh báo khi log nội bộ của Collector báo `permission denied` từ `filelog`."
+        knowledge: "Health probe của Collector chỉ kiểm tra tiến trình chính và HTTP server nội bộ, không đánh dấu fail khi `filelog` receiver thiếu quyền OS đọc tệp. Thiếu quyền đọc `/var/log/pods` khiến receiver bỏ qua lặng lẽ toàn bộ log container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hostmetrics receiver chạy trong container nhưng chỉ nhìn filesystem namespace của container; dashboard báo dung lượng đĩa nhỏ và thiếu thông tin mount cùng CPU của host node."
+        resolve: "Mount thư mục gốc của host ở chế độ chỉ đọc vào container (ví dụ `/:/hostfs:ro`) và cấu hình `root_path: /hostfs` trong `receivers.hostmetrics`, kết hợp bật `hostPID: true` và `hostNetwork: true` (hoặc mount `/proc`, `/sys`) trên DaemonSet pod để đọc đúng số liệu phần cứng của host."
+        knowledge: "Bên trong container, hệ thống tệp `/proc`, `/sys` và `/` mặc định phản ánh namespace cô lập của chính container đó. Tham số `root_path` của `hostmetrics` receiver chỉ dẫn Collector đọc số liệu hệ thống từ thư mục mount của host node thay vì container root."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Hostmetrics receiver không mount các đường dẫn host cần thiết sau khi chuyển sang image distroless; metric CPU và memory chỉ phản ánh container Collector thay vì máy chủ."
+        resolve: "Kiểm tra lại manifest DaemonSet để bảo đảm các volumeMounts `/proc`, `/sys` và `/hostfs` cùng tham số `root_path: /hostfs` vẫn được gắn đầy đủ và cấp quyền truy cập đọc cho UID của image distroless mới, đồng thời kiểm thử xác nhận `system.memory.usage` khớp dung lượng RAM vật lý của node."
+        knowledge: "Image distroless thường thay đổi UID chạy mặc định sang non-root (`65532`) và tối giản thư mục nội bộ, khiến các cấu hình mount hoặc biến môi trường `HOST_PROC`/`root_path` nếu không đồng bộ sẽ khiến `hostmetrics` rơi về đọc `/proc` của chính container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Hostmetrics receiver scrape quá nhiều filesystem mount ảo và thiết bị loop; số series tăng mạnh, trong khi đội vận hành chỉ cần phân tích các filesystem chứa dữ liệu ứng dụng."
+        resolve: "Cấu hình `exclude_fs_types` (loại bỏ `tmpfs`, `devtmpfs`, `overlay`, `squashfs`, `proc`, `sysfs`) và `exclude_mount_points` (hoặc `include_mount_points` với `match_type: regexp`) trong scraper `filesystem` của `receivers.hostmetrics` để chỉ giữ các phân vùng vật lý thực tế."
+        knowledge: "Môi trường Kubernetes tạo ra hàng loạt điểm mount ảo (overlayfs của từng container, tmpfs cho Secret/ConfigMap, loop device của snap). Không lọc ở scraper `filesystem` sẽ tạo ra lượng lớn chuỗi thời gian rác không có giá trị vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Prometheus receiver scrape endpoint của ứng dụng qua ServiceMonitor nhưng Collector không có quyền truy cập Kubernetes endpoints; một số target mới không xuất hiện sau scale out."
+        resolve: "Cấp `ClusterRole` với quyền `get`, `list`, `watch` trên các tài nguyên `nodes`, `nodes/metrics`, `services`, `endpoints`, `pods` (và `ingresses` nếu dùng) cho `ServiceAccount` của Collector, rồi kiểm tra log `kubernetes_sd_configs` trong `receivers.prometheus` xác nhận service discovery không báo lỗi Forbidden."
+        knowledge: "`prometheus` receiver dùng cơ chế Kubernetes Service Discovery (`kubernetes_sd_configs`) truy vấn API server để tự động phát hiện pod/endpoint mới khi scale. Thiếu quyền RBAC watch `endpoints`/`pods` khiến danh sách target bị đóng băng hoặc trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Prometheus receiver scrape cùng target với Prometheus server đang chạy trong cluster; số request scrape và số lượng mẫu tăng gấp đôi, làm backend metrics nhận dữ liệu trùng."
+        resolve: "Phân tách rạch ròi phạm vi scrape bằng annotation/relabel hoặc tắt job scrape trùng ở một trong hai hệ thống (chỉ giữ Collector scrape rồi đẩy qua remote write, hoặc để Prometheus server scrape các target nội bộ còn Collector chỉ thu OTLP), tránh hai scraper cùng nhắm vào một bộ target đổ về chung backend."
+        knowledge: "`prometheus` receiver hoạt động tương đương một bộ máy scrape Prometheus độc lập. Khi chạy song song với Prometheus server cùng cấu hình service discovery và cùng ghi về một TSDB, tải HTTP `/metrics` trên ứng dụng bị nhân đôi và chuỗi dữ liệu bị xung đột hoặc trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Prometheus receiver dùng cấu hình relabeling chỉ giữ job=production nhưng target thực tế gắn job=prod; không có sample nào được đưa vào metrics pipeline dù target vẫn truy cập được."
+        resolve: "Sửa biểu thức `regex` trong `relabel_configs` (`action: keep`) cho khớp chính xác nhãn thực tế (`prod` hoặc `^(prod|production)$`), chuẩn hóa nhãn `job` trên manifest/annotation của service, và bật kiểm tra metric mục tiêu `up` trong Collector để phát hiện khi danh sách target bị relabel lọc sạch về 0."
+        knowledge: "Trong `prometheus` receiver, `relabel_configs` với `action: keep` chạy trước khi thực hiện HTTP scrape; nếu quy tắc regex không khớp nhãn nguồn nào, toàn bộ target sẽ bị loại bỏ im lặng khỏi danh sách scrape mà không phát sinh lỗi kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Receiver syslog nhận dữ liệu UDP từ firewall nhưng receive buffer của node không đủ trong đợt burst; số packet bị drop tăng trước khi Collector tạo được log record."
+        resolve: "Chuyển giao thức syslog từ UDP sang TCP (hoặc TLS/TCP) trên `receivers.syslog` nếu thiết bị nguồn hỗ trợ; nếu bắt buộc dùng UDP, tăng tham số kernel `net.core.rmem_max` và `net.core.rmem_default` trên node kết hợp scale hoặc đặt Collector gần nguồn phát để giảm mất gói ở socket buffer."
+        knowledge: "Syslog qua UDP không có cơ chế điều tiết luồng hay xác nhận nhận gói; khi tốc độ datagram đến vượt quá tốc độ đọc của receiver vào giờ cao điểm, nhân hệ điều hành sẽ drop gói ngay tại hàng đợi nhận socket (UDP receive buffer) trước khi Collector kịp thấy dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Receiver Kafka đọc topic telemetry nhưng consumer group dùng lại tên group với một ứng dụng khác; partition assignment thay đổi và một phần message không còn được xử lý bởi Collector dự kiến."
+        resolve: "Đặt `group_id` riêng biệt và duy nhất cho `receivers.kafka` (ví dụ `otelcol-<cluster>-<signal>`), tách biệt hoàn toàn với consumer group của bất kỳ ứng dụng hay pipeline khác, sau đó khởi động lại để Collector được cấp phát lại toàn bộ các partition của topic."
+        knowledge: "Trong Kafka, các consumer chia sẻ cùng `group_id` trên cùng topic sẽ tham gia cơ chế chia tải partition (consumer group rebalancing): mỗi partition chỉ giao cho một consumer duy nhất trong nhóm, khiến Collector bị mất một phần phân vùng dữ liệu nếu trùng `group_id` với tiến trình khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Receiver Kafka bắt đầu lại từ offset mới nhất sau khi pod được thay thế; log tồn đọng trước thời điểm restart không được đọc dù topic vẫn còn retention."
+        resolve: "Cấu hình `initial_offset: earliest` (chỉ áp dụng khi consumer group chưa có offset đã commit) và bảo đảm `group_id` cố định kèm bật `autocommit` hợp lý (commit sau khi xử lý thành công) để khi pod Collector mới thay thế sẽ tiếp tục đọc từ đúng offset cuối đã commit của consumer group thay vì nhảy tới cuối topic."
+        knowledge: "Tham số `initial_offset: latest` khiến consumer mới chưa từng commit offset (hoặc đổi `group_id` động theo tên pod) bỏ qua toàn bộ dữ liệu tồn đọng trước thời điểm khởi động. Duy trì `group_id` tĩnh và thiết lập chính sách offset chuẩn là điều kiện để nối tiếp backlog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Receiver OTLP và filelog cùng tạo log record nhưng schema khác nhau; pipeline downstream giả định mọi record có severity_text và body dạng chuỗi nên dữ liệu filelog bị xử lý sai."
+        resolve: "Chuẩn hóa cấu trúc log ở ngay bước `filelog.operators` (dùng `severity_parser` ánh xạ mức log sang `severity_text`/`severity_number` chuẩn và định dạng `body`) hoặc dùng `transform` processor kiểm tra kiểu dữ liệu/sự tồn tại của trường trước khi biến đổi chung cho cả OTLP và filelog."
+        knowledge: "`otlp` receiver nhận log đã cấu trúc theo mô hình OpenTelemetry Logs Data Model, trong khi `filelog` receiver ban đầu đưa dòng log thô vào `body` và thuộc tính parse được vào `attributes`. Nếu thiếu bước chuẩn hóa `severity` và kiểu `body`, các processor phía sau sẽ xử lý lệch hoặc báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Một Collector nhận traces qua Jaeger receiver và OTLP receiver trong giai đoạn migration; cùng một request được gửi theo cả hai giao thức, tạo trace trùng ở backend."
+        resolve: "Gắn thuộc tính phân biệt nguồn nhận (ví dụ `receiver_protocol`) hoặc định tuyến tách biệt trong giai đoạn kiểm thử chuyển đổi, kiểm kê các ứng dụng đã cấu hình gửi kép để giữ duy nhất một exporter (OTLP) trên mỗi service và chỉ tắt `jaeger` receiver sau khi lưu lượng Jaeger về 0."
+        knowledge: "Collector xử lý độc lập dữ liệu đi vào từ từng receiver (`jaeger` và `otlp`) và không tự động khử trùng lặp (deduplicate) các span có cùng `trace_id`/`span_id` gửi qua hai giao thức khác nhau trong quá trình chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Nhóm dùng receiver tạo dữ liệu tổng hợp từ file audit nhưng file có thể được cập nhật đồng thời; Collector đọc file giữa lúc truncate và ghi mới, dẫn tới record thiếu phần cuối."
+        resolve: "Cấu hình tiến trình ghi file audit theo cơ chế ghi nguyên tử (ghi vào tệp tạm rồi đổi tên atomic rename sang tệp đích hoặc chỉ ghi nối tiếp append-only và xoay vòng file theo chuẩn logrotate `create` thay vì `copytruncate`), đồng thời cấu hình `poll_interval` và nhận diện rotation phù hợp trên `filelog` receiver."
+        knowledge: "Cơ chế `copytruncate` hoặc ghi đè trực tiếp trên tệp đang mở tạo ra cửa sổ tranh chấp (race condition) khiến `filelog` đọc phải dòng bị cắt cụt hoặc đặt lại offset sai lệch. Ghi append-only kết hợp atomic rename là chuẩn an toàn cho thu thập file log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        situation: "Collector có nhiều receivers trong một service instance nhưng chỉ một receiver cần credential riêng; cấu hình xác thực đặt ở sai tầng khiến tất cả nguồn gửi dùng chung quyền truy cập."
+        resolve: "Khai báo nhiều instance authenticator extension độc lập (ví dụ `bearertokenauth/teamA`, `oidc/teamB`) trong mục `extensions` và gắn `auth.authenticator` trực tiếp vào từng receiver cụ thể (hoặc tách thành hai named receiver như `otlp/internal` và `otlp/external` trên hai cổng khác nhau) thay vì dùng chung một cấu hình xác thực."
+        knowledge: "Trong OpenTelemetry Collector, các authenticator là extension có thể được đặt tên định danh riêng và tham chiếu theo từng receiver hoặc exporter cụ thể. Đặt tên phân tách theo nguồn/mục đích giúp cô lập chính sách xác thực ngay trong cùng một instance Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Memory Limiter, Batch, Enrichment (k8sattributes) và Redaction/Transform"
+    cases:
+      - index: 0
+        situation: "Nhóm triển khai memory_limiter processor sau batch processor; batch giữ nhiều record trong bộ nhớ trước khi limiter có thể từ chối dữ liệu và Collector bị OOM khi burst."
+        resolve: "Sắp xếp lại danh sách `processors` trong tất cả `service.pipelines` để đặt `memory_limiter` ở vị trí đầu tiên ngay sau receiver và trước `batch` processor, kết hợp cấu hình `check_interval: 1s` và `limit_mib` dưới ngưỡng container memory limit."
+        knowledge: "Trong OpenTelemetry Collector, các processor chạy tuần tự theo thứ tự khai báo trong pipeline. Nếu `batch` đặt trước, dữ liệu đã kịp tích tụ vào hàng đợi nội bộ của `batch` trước khi `memory_limiter` kiểm tra và trả backpressure về receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Memory_limiter được cấu hình ngưỡng gần bằng memory limit của container; runtime và exporter buffers không còn headroom, pod bị OOMKilled trước khi processor kịp giảm áp lực."
+        resolve: "Đặt `limit_mib` trong `processors.memory_limiter` ở mức khoảng 75-80% giới hạn bộ nhớ container (hoặc dùng `limit_percentage: 80` và `spike_limit_percentage: 20` để tự co giãn theo cgroup), chừa khoảng trống cho bộ đệm exporter, runtime Go và biến động GC."
+        knowledge: "`memory_limiter` chỉ đánh giá và từ chối dữ liệu mới khi đạt `soft_limit` (limit trừ spike_limit) hoặc kích hoạt GC ở `hard_limit`. Nếu không chừa headroom (~20-25%) cho phần bộ nhớ đang nằm trong exporter queue và cấu trúc mạng, tiến trình sẽ vượt cgroup limit và bị kernel OOMKill."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Collector có memory_limiter nhưng không có GOMEMLIMIT phù hợp với giới hạn container; Go runtime chỉ phản ứng sau khi RSS tăng cao và pod bị kill trong giờ cao điểm."
+        resolve: "Thiết lập biến môi trường `GOMEMLIMIT` bằng khoảng 80-85% memory limit của container (ví dụ container 2GiB thì `GOMEMLIMIT=1700MiB`) song song với `memory_limiter` đặt ở ngưỡng thấp hơn một chút (ví dụ 75%), giúp Go GC dọn rác chủ động trước khi cạn RAM."
+        knowledge: "OpenTelemetry Collector viết bằng Go; mặc định Go GC hoạt động theo tỷ lệ tăng trưởng heap (`GOGC=100`) chứ không nhận biết giới hạn bộ nhớ container nếu thiếu `GOMEMLIMIT`. Kết hợp `GOMEMLIMIT` với `memory_limiter` giúp điều hòa thu hồi heap mượt mà hơn khi tải đỉnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Memory_limiter từ chối telemetry khi bộ nhớ vượt ngưỡng nhưng đội vận hành không theo dõi refused records; dashboard cho thấy collector vẫn Ready trong khi số log đến backend giảm."
+        resolve: "Thu thập bộ đếm `otelcol_processor_refused_log_records`, `otelcol_processor_refused_spans` và `otelcol_processor_refused_metric_points` từ endpoint metrics nội bộ của Collector (:8888), đồng thời đặt cảnh báo ngay khi bất kỳ giá trị nào lớn hơn 0 trong vài phút liên tiếp."
+        knowledge: "Khi `memory_limiter` kích hoạt bảo vệ bộ nhớ, nó trả lỗi từ chối cho receiver và tăng bộ đếm `refused` chứ không làm sập tiến trình hay fail health probe. Không giám sát các metric `refused` của processor sẽ làm hiện tượng drop dữ liệu bị che khuất hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Batch processor gom dữ liệu theo timeout dài để tăng hiệu suất nén; ứng dụng cần cảnh báo gần thời gian thực nhưng log và alert telemetry chỉ xuất hiện sau vài chục giây."
+        resolve: "Hạ tham số `timeout` trong `processors.batch` xuống mức phù hợp với yêu cầu độ tươi (ví dụ `200ms` đến `2s`), hoặc tách các luồng dữ liệu nhạy cảm với độ trễ sang một pipeline riêng có `batch/fast` với timeout ngắn trong khi giữ `batch/bulk` timeout dài cho log lưu trữ thông thường."
+        knowledge: "`batch` processor xả lô theo điều kiện nào tới trước giữa `send_batch_size` và `timeout`. Khi lưu lượng chưa đạt `send_batch_size`, dữ liệu sẽ nằm chờ đủ khoảng thời gian `timeout` trước khi được chuyển xuống exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Batch processor đặt send_batch_size quá lớn; backend OTLP nhận request vượt giới hạn payload và từ chối, trong khi Collector liên tục retry cùng batch."
+        resolve: "Thiết lập `send_batch_max_size` trên `processors.batch` để ép kích thước lô tối đa luôn nhỏ hơn giới hạn request của backend (sau khi trừ hao kích thước span/log lớn nhất), vì `send_batch_size` đơn thuần không chặn các lô vượt trần."
+        knowledge: "Trong `batch` processor, `send_batch_size` là ngưỡng kích hoạt xả lô mềm, còn `send_batch_max_size` mới là giới hạn cứng cắt chia những lô quá khổ. Thiếu `send_batch_max_size` khiến các lô nhận lớn tạo ra request vượt giới hạn (HTTP 413/gRPC ResourceExhausted) và gây tắc queue retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Batch processor chia batch theo metadata của tenant làm số batch đang chờ tăng nhanh; mỗi tenant ít traffic tạo batch nhỏ và tốn overhead hơn dự kiến."
+        resolve: "Kiểm tra danh sách khóa trong `metadata_keys` của `batch` processor và đặt `metadata_cardinality_limit` ở mức an toàn để tránh tạo hàng nghìn hàng đợi batch nhỏ rời rạc; với tenant lưu lượng thấp không cần giữ header tách biệt ở exporter thì gom chung batch và dùng thuộc tính resource thay cho phân tách metadata."
+        knowledge: "Khi bật `metadata_keys` trên `batch` processor, Collector duy trì một bộ đệm batch độc lập cho mỗi giá trị tổ hợp metadata riêng biệt. Cardinality cao ở `metadata_keys` làm phình số lượng batch dở dang trong RAM và giảm hiệu quả gom lô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Batch processor đặt timeout ngắn và batch size nhỏ; số request export tăng mạnh, backend bị quá tải bởi nhiều request nhỏ dù tổng lượng telemetry không đổi."
+        resolve: "Tăng `send_batch_size` (ví dụ 1024-8192 tùy loại signal) và nới `timeout` (ví dụ 1-5s) kết hợp bật nén `compression: gzip` hoặc `zstd` trên `otlp` exporter để gom nhiều bản ghi hơn vào ít RPC hơn, giảm áp lực kết nối và giải mã tại backend."
+        knowledge: "Chi phí xử lý trên mạng và tại ingest gateway tỷ lệ lớn nằm ở số lượng RPC/HTTP request (per-request overhead). Tối ưu cặp `send_batch_size` và `timeout` giúp cân bằng giữa thông lượng nén và độ trễ chấp nhận được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Attributes processor dùng action upsert cho service.name dựa trên trường app_name; các SDK đã gửi service.name chính xác bị ghi đè và dashboard gộp workload sai."
+        resolve: "Đổi `action: upsert` thành `action: insert` trong `resource`/`attributes` processor để chỉ bổ sung `service.name` khi thuộc tính này chưa tồn tại, đồng thời kiểm tra lại cấp độ đặt thuộc tính đúng (`resource` processor cho `service.name` thay vì `attributes` processor cấp record)."
+        knowledge: "Trong `attributes` và `resource` processor, `upsert` luôn ghi đè giá trị hiện có nếu khóa đã tồn tại, còn `insert` chỉ chèn vào khi khóa còn thiếu. Ngoài ra `service.name` là resource attribute chuẩn nên cần xử lý bằng `resource` hoặc `transform` trên ngữ cảnh resource."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Resource processor xóa cloud.region để giảm số chiều nhưng nhóm vận hành cần phân tích sự cố theo vùng; sau triển khai không còn khả năng xác định zone gây latency cao."
+        resolve: "Loại bỏ rule xóa `cloud.region` và `cloud.availability_zone` khỏi `resource` processor (chỉ xóa những thuộc tính thật sự có cardinality quá cao cấp pod/container nếu không cần thiết), sau đó kiểm tra lại cấu hình để bảo đảm nhãn vùng địa lý được giữ nguyên cho cả metrics, logs và traces."
+        knowledge: "`cloud.region` và `cloud.availability_zone` là các chiều phân tích hạ tầng có cardinality rất thấp nhưng giá trị chẩn đoán rất cao. Cắt giảm cardinality cần nhắm vào các khóa biến đổi theo từng request hoặc từng pod ngắn hạn chứ không nên xóa các chiều phân vùng địa lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Resourcedetection processor được cấu hình phát hiện metadata cloud nhưng không có quyền truy cập metadata endpoint; resource attributes thiếu cloud provider và instance ID mà pipeline vẫn tiếp tục."
+        resolve: "Kiểm tra kết nối mạng từ pod Collector tới IMDS (`169.254.169.254` hoặc metadata endpoint của nhà cung cấp cloud, đảm bảo NetworkPolicy và hop limit IMDSv2 cho phép truy cập), hoặc chuyển `resourcedetection` xuống tầng DaemonSet agent chạy gần host kèm cấu hình fallback từ biến môi trường/`system` detector."
+        knowledge: "`resourcedetection` processor được thiết kế fail-open: nếu detector không truy cập được IMDS hoặc hết timeout, Collector chỉ ghi cảnh báo và bỏ qua việc gắn thuộc tính cloud để không làm gián đoạn pipeline. Riêng AWS IMDSv2 trên container thường đòi hỏi `http-put-response-hop-limit >= 2`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Kubernetes attributes processor không xác định được pod IP khi traffic đi qua NAT; log và spans không được gắn namespace, pod và deployment nên dashboard theo workload bị thiếu dữ liệu."
+        resolve: "Chạy `k8sattributes` processor tại tầng DaemonSet agent trên mỗi node thay vì ở gateway từ xa (nơi IP nguồn đã bị SNAT qua Service/Ingress), và cấu hình `pod_association` ưu tiên khớp theo `k8s.pod.uid` hoặc `k8s.pod.ip` do SDK truyền qua biến môi trường Downward API hoặc trích xuất từ đường dẫn `/var/log/pods`."
+        knowledge: "`k8sattributes` processor mặc định ghép metadata dựa vào địa chỉ IP kết nối mạng hoặc thuộc tính resource sẵn có. Khi traffic đi qua Kubernetes Service SNAT tới gateway, địa chỉ IP gốc của pod bị mất, khiến tầng agent cục bộ hoặc thuộc tính `k8s.pod.uid` từ Downward API trở thành cách liên kết tin cậy duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Kubernetes attributes processor có quyền get pods nhưng thiếu quyền watch namespaces; metadata cập nhật chậm sau khi workload đổi namespace hoặc được thay thế."
+        resolve: "Bổ sung đầy đủ quyền `get`, `list`, `watch` cho cả `pods`, `namespaces`, `replicasets` (và `nodes` nếu trích xuất node metadata) trong `ClusterRole` của Collector `ServiceAccount`, đồng thời kiểm tra log khởi động của `k8sattributes` bảo đảm không còn lỗi reflector/watch permissions."
+        knowledge: "`k8sattributes` dùng cơ chế Kubernetes informer (`list` + `watch`) để duy trì bộ nhớ đệm cục bộ cập nhật gần như tức thời khi pod hoặc nhãn namespace thay đổi. Thiếu quyền `watch` làm bộ đệm không nhận sự kiện cập nhật mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Collector gateway nhận telemetry từ nhiều cluster nhưng k8sattributes processor chạy ở gateway không còn thông tin pod IP nguồn; các record bị gắn nhầm metadata của cluster gateway."
+        resolve: "Gỡ bỏ `k8sattributes` processor khỏi gateway trung tâm và đặt nó ở tầng DaemonSet agent trong từng cluster (nơi nhìn thấy trực tiếp API server và pod cùng cụm), sau đó dùng `resource` processor trên agent để gắn cố định `k8s.cluster.name` trước khi chuyển tiếp OTLP về gateway."
+        knowledge: "Một `k8sattributes` processor chỉ giao tiếp với một Kubernetes API server của cụm chứa nó. Chạy `k8sattributes` ở gateway tập trung cho lưu lượng đa cluster sẽ hoặc không tìm thấy pod, hoặc khớp nhầm với một pod tình cờ trùng IP bên trong cluster gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Groupbyattrs processor được dùng để gom telemetry theo resource attributes nhưng có quá nhiều tổ hợp thuộc tính duy nhất; số nhóm tăng cao và làm memory usage của Collector tăng mạnh."
+        resolve: "Thu hẹp danh sách `keys` khai báo trong `processors.groupbyattrs` chỉ giữ các khóa có cardinality thấp thực sự cần thăng cấp lên `resource` (như `service.name`, `k8s.namespace.name`), loại bỏ mọi khóa biến đổi theo từng request/user trước khi chạy `groupbyattrs`."
+        knowledge: "`groupbyattrs` processor tạo một khối `Resource` mới cho mỗi tổ hợp giá trị duy nhất của các khóa được chỉ định. Nếu đưa thuộc tính high-cardinality vào danh sách gom nhóm, số khối `Resource` nhân lên theo từng bản ghi và làm tăng mạnh cả RAM Collector lẫn kích thước payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Transform processor đổi tên trường http.status_code nhưng các downstream exporter và backend vẫn tham chiếu tên cũ; dashboard lỗi sau khi rollout cấu hình mới."
+        resolve: "Sử dụng `transform` processor với phép sao chép song song (`set(attributes[\"http.response.status_code\"], attributes[\"http.status_code\"])` mà chưa vội `delete_key` trường cũ) trong giai đoạn chuyển tiếp, cập nhật toàn bộ dashboard/alert ở backend sang tên mới rồi mới xóa khóa cũ."
+        knowledge: "Đổi tên trực tiếp (copy + delete) trên pipeline là thay đổi schema phá vỡ tương thích ngược đối với mọi thành phần tiêu thụ phía sau. Duy trì song song khóa cũ và mới có thời hạn là thực hành an toàn khi nâng cấp Semantic Conventions."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "OTTL transform expression giả định attributes['http.route'] luôn tồn tại; một số span từ gRPC không có trường này và processor ghi evaluation error trong giờ cao điểm."
+        resolve: "Bổ sung điều kiện phòng vệ `where attributes[\"http.route\"] != nil` (hoặc kiểm tra `IsMatch` / `HasPrefix` an toàn) vào câu lệnh OTTL trong `processors.transform` và đặt `error_mode: ignore` hoặc `silent` tùy mức độ nghiêm trọng để tránh tràn log lỗi trên các signal khác loại như gRPC."
+        knowledge: "Ngôn ngữ OTTL trong `transform` và `filter` processor đánh giá biểu thức trên từng bản ghi; nếu thao tác chuỗi hoặc ép kiểu trên thuộc tính trả về `nil`, bộ máy OTTL có thể phát sinh lỗi đánh giá liên tục ở `error_mode: propagate/ignore` khi gặp span không phải HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Filter processor loại mọi span có status code bằng 200; các request chậm nhưng thành công biến mất khỏi traces và nhóm không thể điều tra p99 latency."
+        resolve: "Xóa quy tắc lọc đơn giản theo `status_code == 200` khỏi `filter` processor; nếu cần giảm chi phí lưu trữ trace thành công nhanh, hãy chuyển sang `tail_sampling` processor kết hợp hai policy: giữ 100% trace lỗi/chậm (vượt ngưỡng latency) và chỉ lấy mẫu một tỷ lệ phần trăm nhỏ đối với trace 200 OK bình thường."
+        knowledge: "`filter` processor ở tầng span đánh giá cục bộ từng span một cách tuyệt đối (drop 100%) và không nhận biết được toàn cục hay độ trễ tổng thể của giao dịch như `tail_sampling`. Loại bỏ toàn bộ request HTTP 200 sẽ làm mất hoàn toàn phân phối độ trễ bình thường và các sự cố chậm nhưng vẫn trả 200."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Filter processor được đặt trong traces pipeline nhưng nhóm kỳ vọng nó cũng loại log records có cùng trường; logs pipeline độc lập tiếp tục export dữ liệu nhạy cảm."
+        resolve: "Khai báo điều kiện lọc `logs` trong cấu hình `filter` processor và gắn processor đó vào danh sách `processors` của pipeline `logs` trong `service.pipelines`, sau đó kiểm chứng cả hai luồng traces và logs đều thực thi đúng bộ lọc."
+        knowledge: "Trong OpenTelemetry Collector, mỗi pipeline signal (`traces`, `metrics`, `logs`) vận hành độc lập; `filter` processor cấu hình riêng cho `traces` không có tác dụng trên `logs` và ngược lại nếu không được khai báo trong pipeline tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Attributes processor xóa http.request.header.authorization ở span attributes nhưng log body vẫn chứa cùng token; dữ liệu nhạy cảm đi qua logs pipeline không được bảo vệ."
+        resolve: "Kết hợp `redaction` hoặc `transform` processor trong pipeline `logs` dùng hàm OTTL `replace_pattern` / `replace_all_matches` trên `body` của log (ngoài việc xóa các khóa header trong `attributes`), bảo đảm làm sạch cả văn bản thô lẫn cấu trúc JSON trong thân log trước khi xuất."
+        knowledge: "`attributes` processor chỉ thao tác trên bản đồ thuộc tính key-value của bản ghi, không chạm vào trường `body` của `LogRecord`. Bảo vệ token và PII trong logs bắt buộc phải quét làm sạch cả `body` lẫn `attributes`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        situation: "Redaction processor chỉ mask email ở top-level attributes; một số SDK gửi email trong nested map và span events nên thông tin vẫn được export."
+        resolve: "Bổ sung quy tắc xử lý đệ quy hoặc đường dẫn đầy đủ trong `transform` processor tác động trực tiếp tới `span.events` (`context: spanevent`) và các khóa lồng nhau bên trong map (hoặc chuẩn hóa làm phẳng JSON trước khi chạy `redaction` processor), kèm bài kiểm thử với dữ liệu chứa email ở cả span event lẫn nested map."
+        knowledge: "`redaction` processor theo tên khóa chỉ kiểm tra trực tiếp các khóa cấp một của attributes mà có thể bỏ sót trường lồng sâu trong nested map hoặc bên trong `span.events`. OTTL trong `transform` processor hỗ trợ nhiều ngữ cảnh (`span`, `spanevent`, `log`) để xử lý triệt để mọi cấu trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        situation: "Transform processor thay giá trị user.id bằng hash ổn định để giả danh; nhóm quên xử lý cùng định danh trong baggage và log body nên có thể liên kết lại dữ liệu từ các signal."
+        resolve: "Áp dụng đồng bộ hàm băm chuẩn (ví dụ `SHA256` kèm salt hoặc khóa bí mật quản lý tập trung trong OTTL `transform`) cho `user.id` trên tất cả các vị trí có thể chứa định danh gồm `resource`, `span`, `spanevent`, `log.attributes`, `log.body` (qua regex/JSON parse) và lọc bỏ khóa nhạy cảm khỏi W3C `baggage` ngay tại biên."
+        knowledge: "Khử định danh một phần (partial pseudonymization) sẽ vô nghĩa nếu định danh gốc vẫn tồn tại ở trường văn bản tự do hoặc signal khác cùng `trace_id`, vì kẻ đọc có thể đối chiếu chéo để khôi phục danh tính thực. Chính sách ẩn danh phải bao phủ toàn bộ bề mặt thuộc tính và nội dung liên thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tail Sampling, Group-by-Trace và Connectors (Routing, Spanmetrics, Servicegraph)"
+    cases:
+      - index: 0
+        situation: "Tail sampling processor giữ trace có lỗi nhưng decision_wait quá ngắn; child spans tới muộn sau quyết định bị loại và trace được lưu không đầy đủ."
+        resolve: "Đo phân vị p99 thời gian hoàn tất trace đầu-cuối (kể cả độ trễ batch từ SDK và agent) rồi tăng `decision_wait` trong `processors.tail_sampling` lớn hơn mức đó (ví dụ 10s-30s tùy đặc thù giao dịch), đồng thời cấu hình `num_traces` đủ lớn để chứa số trace đang mở trong cửa sổ chờ mới."
+        knowledge: "`tail_sampling` processor chỉ giữ span trong bộ nhớ tối đa bằng khoảng `decision_wait` kể từ lúc nhận span đầu tiên của trace. Mọi child span đến muộn sau khi đã chốt quyết định DROP đều bị loại bỏ dựa trên decision cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tail sampling processor chạy trên nhiều Collector replicas nhưng các span của cùng trace không được route tới cùng replica; mỗi replica đưa ra sampling decision dựa trên phần trace riêng."
+        resolve: "Triển khai kiến trúc gateway hai lớp: lớp gateway nhận (stateless) chạy `loadbalancing` exporter với `routing_key: traceID` trỏ tới headless Service của lớp gateway `tail_sampling` phía sau, đảm bảo mọi span cùng `trace_id` hội tụ về đúng một replica xử lý."
+        knowledge: "`tail_sampling` là processor có trạng thái (stateful) lưu toàn bộ span đang mở của một trace trong RAM cục bộ của từng instance. Không có cơ chế băm định tuyến theo `traceID`, dữ liệu bị xé lẻ qua các replica và làm sai lệch quyết định giữ/bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Load balancing exporter chọn gateway theo endpoint hash không dựa trên trace ID; các spans của cùng trace được gửi tới nhiều tail-sampling collectors và trace bị chia tách."
+        resolve: "Cấu hình tường minh `routing_key: traceID` trong `exporters.loadbalancing` và sử dụng resolver `dns` (hoặc `k8s`) trỏ tới đúng headless service của cụm tail-sampling gateway, đồng thời kiểm tra lại bằng cách truy vấn một trace đa dịch vụ xác nhận toàn bộ span đi qua cùng pod gateway."
+        knowledge: "Mặc định `loadbalancing` exporter hỗ trợ các khóa định tuyến như `traceID` hoặc `service`; nếu cấu hình nhầm sang `service` hoặc dùng cân bằng tải thông thường theo kết nối/IP, các microservice khác nhau trong cùng một giao dịch sẽ bị đẩy tới các collector khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Tail sampling giữ tất cả trace có status ERROR nhưng một service trả lỗi nghiệp vụ trong HTTP 200; các trace cần giữ không thỏa điều kiện status và bị loại."
+        resolve: "Bổ sung thêm policy kiểu `string_attribute` hoặc `ottl_condition` vào danh sách `policies` của `tail_sampling` để giữ các trace có thuộc tính lỗi nghiệp vụ (ví dụ `app.error == true` hoặc `error.code != \"\"`), kết hợp hướng dẫn team ứng dụng thiết lập `SpanStatus.ERROR` hoặc gắn thuộc tính chuẩn khi xảy ra lỗi logic."
+        knowledge: "Policy `status_code` trong `tail_sampling` kiểm tra trường trạng thái `StatusCode` của OpenTelemetry span (`ERROR`, `OK`, `UNSET`), không tự hiểu mã lỗi nghiệp vụ nằm trong payload JSON hay HTTP 200 nếu SDK không ánh xạ sang span status hoặc span attribute."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Tail sampling giữ trace chậm dựa vào latency, nhưng clock skew giữa các spans khiến duration tính sai; một số trace vượt ngưỡng giả và một số trace thực sự chậm bị bỏ."
+        resolve: "Đồng bộ thời gian hệ thống (NTP/chrony) chặt chẽ trên tất cả các node sinh span, và trong cấu hình policy `latency` của `tail_sampling`, đánh giá ngưỡng độ trễ kết hợp với duration nội bộ từng root/server span đơn lẻ (vốn tính trên cùng một đồng hồ máy) thay vì chỉ dựa vào tổng khoảng thời gian lệch giữa nhiều máy."
+        knowledge: "Policy `latency` tính thời lượng dựa trên hiệu số thời điểm kết thúc lớn nhất và thời điểm bắt đầu nhỏ nhất trong tập span thu được; khi các máy chủ bị lệch đồng hồ (clock skew), khoảng thời gian liên máy bị giãn rộng hoặc co ngắn giả tạo dẫn tới lấy mẫu sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Tail sampling có nhiều policy chồng lấn; một policy giữ trace theo service còn policy khác loại trace theo attribute, kết quả cuối không như nhóm thiết kế ban đầu."
+        resolve: "Rà soát logic kết hợp giữa các policy trong `tail_sampling` (vốn đánh giá theo phép OR: chỉ cần một policy trả `Sampled` là trace được giữ, hoặc dùng `and` / `drop` composite policy nếu muốn kết hợp/loại trừ), dùng policy `drop` hoặc `ottl_condition` rõ ràng cho ngoại lệ và kiểm thử trên tập trace mẫu."
+        knowledge: "Trong `tail_sampling`, các policy ở cấp cao nhất mặc định kết hợp theo logic OR (ưu tiên giữ nếu bất kỳ policy nào khớp `Sampled`), trừ khi sử dụng kiểu `and` hoặc `drop` để ép điều kiện giao hoặc phủ định tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Probabilistic sampling được áp dụng ở SDK rồi Collector tiếp tục tail sampling; tỷ lệ trace giữ lại thấp hơn dự kiến và trace lỗi hiếm thường không đến được nơi có thể quyết định giữ."
+        resolve: "Chuyển SDK sang `AlwaysOn` sampler (100%) nếu hạ tầng Collector đủ tải, để toàn bộ quyết định lọc giảm lưu lượng diễn ra tại một tầng duy nhất (ở SDK bằng head sampling hoặc ở gateway bằng tail sampling); nếu bắt buộc giữ head sampling ở SDK cho một số dịch vụ lớn, tính lại tỷ lệ hiệu dụng tích lũy và dùng `spanmetrics` trước lấy mẫu cho số liệu tổng."
+        knowledge: "Áp dụng hai lớp lấy mẫu nối tiếp nhân xác suất giảm dần (`rate_SDK * rate_Gateway`), đồng thời mọi quyết định bỏ ở tầng head sampling tại SDK đều diễn ra trước khi lỗi xảy ra nên triệt tiêu lợi thế bắt lỗi 100% của tail sampling ở Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Collector nhận trace đã được head-sampled từ SDK; đội bật tail sampling ở gateway nhưng không nhận ra các spans đã bị bỏ trước khi tới gateway nên trace không thể phục hồi đầy đủ."
+        resolve: "Kiểm tra và tắt head-based sampling (trên SDK và các agent trung gian) đối với những dịch vụ muốn áp dụng tail sampling toàn diện, đồng thời dùng `ParentBased` sampler nhất quán nếu có head sampling để không làm đứt đoạn giữa span cha được giữ và span con bị bỏ."
+        knowledge: "Tail sampling tại Collector chỉ hoạt động trên tập dữ liệu thực tế tới được gateway. Các span đã bị SDK drop từ bước head sampling không tồn tại trong luồng mạng và không thể được khôi phục ở tầng Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Group-by-trace processor cần giữ trạng thái trong bộ nhớ; khi traffic tăng và trace kéo dài, số trace đang mở vượt giới hạn và Collector bị memory pressure."
+        resolve: "Cấu hình thông số `num_traces` trong `processors.groupbytrace` khớp với lượng RAM cấp phát (tính theo tốc độ trace/s x `wait_duration`), giảm `wait_duration` xuống mức hợp lý, đặt `memory_limiter` đứng ngay trước `groupbytrace` và mở rộng thêm replica gateway qua `loadbalancing` exporter."
+        knowledge: "`groupbytrace` processor đệm toàn bộ span của từng trace trong RAM trong suốt thời gian `wait_duration` trước khi phát xuống processor tiếp theo. Nếu lượng trace đồng thời vượt quá `num_traces`, processor sẽ đẩy sớm hoặc gây áp lực bộ nhớ nghiêm trọng lên Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Group-by-trace timeout quá thấp so với thời gian xử lý bất đồng bộ; spans consumer tới sau khi trace đã được phát ra và không được ghép vào trace hoàn chỉnh."
+        resolve: "Tăng `wait_duration` của `groupbytrace` bao phủ độ trễ của các nhánh xử lý đồng bộ mục tiêu, hoặc chấp nhận tách các tác vụ hàng đợi bất đồng bộ dài ngày thành span liên kết qua `SpanLink` thay vì kéo dài `wait_duration` quá mức gây cạn RAM."
+        knowledge: "Khi `wait_duration` kết thúc, `groupbytrace` phát hành tập span đã gom và giải phóng trace khỏi bảng theo dõi; các span thuộc tác vụ bất đồng bộ đến muộn sẽ bị xử lý thành một nhóm rời rạc phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Routing connector định tuyến logs theo resource attribute tenant nhưng một số SDK đặt tenant_id ở record attributes; các record đi vào nhánh mặc định và được lưu sai vùng dữ liệu."
+        resolve: "Dùng `groupbyattrs` hoặc `transform` processor sao chép `attributes[\"tenant_id\"]` lên `resource.attributes[\"tenant\"]` trước khi đi vào `routing` connector, hoặc viết biểu thức điều kiện OTTL trong bảng `table` của `routing` connector kiểm tra cả `resource.attributes` lẫn `attributes` của record."
+        knowledge: "`routing` connector mặc định đánh giá điều kiện định tuyến dựa trên ngữ cảnh được chỉ định (`context: resource` hay `context: log`/`span`). Sai lệch vị trí lưu thuộc tính giữa `resource` và `record` khiến câu lệnh định tuyến không khớp và rơi về `default_pipelines`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Routing connector có bảng route không có nhánh mặc định; một service mới gửi giá trị environment chưa khai báo và telemetry không có pipeline đích."
+        resolve: "Khai báo `default_pipelines` trong cấu hình `connectors.routing` trỏ tới một pipeline dự phòng (ví dụ ghi vào kho mặc định kèm cảnh báo hoặc debug/dead-letter monitoring), đồng thời thiết lập alert trên metric của pipeline mặc định đó để phát hiện ngay các giá trị `environment` mới chưa khai báo route."
+        knowledge: "Thiếu `default_pipelines` trong `routing` connector khiến mọi dữ liệu không khớp bất kỳ `condition` nào trong `table` bị loại bỏ âm thầm tại connector mà không chuyển tới bất kỳ exporter nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Spanmetrics connector tạo metrics từ traces nhưng số route và status labels không được chuẩn hóa; cardinality tăng mạnh khi URL có ID động."
+        resolve: "Sử dụng `transform` processor đứng ngay trước `spanmetrics` connector để chuẩn hóa thuộc tính đường dẫn thành mẫu route (hoặc xóa `url.path`/`http.target` có ID động và chỉ đưa `http.route` đã tham số hóa vào `dimensions` của `spanmetrics`), kết hợp đặt `metrics_flush_interval` và kiểm soát `dimensions_cache_size`."
+        knowledge: "`spanmetrics` connector sinh chuỗi thời gian Prometheus/OTLP cho mỗi tổ hợp giá trị duy nhất của các `dimensions` được cấu hình. Đưa đường dẫn URL chưa tham số hóa vào `dimensions` sẽ tạo bùng nổ high cardinality trong TSDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Servicegraph connector cần span client và server tương ứng; một gateway lọc span client trước connector nên đồ thị phụ thuộc hiển thị nhiều cạnh một chiều hoặc thiếu service."
+        resolve: "Đặt `servicegraph` connector nhận dữ liệu trước mọi bước `filter` hoặc `tail_sampling` (hoặc bảo đảm không lọc bỏ span có `SpanKind == CLIENT` hay `SERVER` trước connector), đồng thời dùng `loadbalancing` theo `traceID` nếu chạy nhiều gateway replica để cặp client-server của cùng cạnh gặp nhau trên cùng instance Collector."
+        knowledge: "`servicegraph` connector xây dựng cạnh quan hệ `client -> server` bằng cách ghép đôi span `CLIENT` và span `SERVER` có cùng `span_id`/`parent_span_id` trong một cửa sổ `store.ttl`. Mất một phía của cặp span hoặc bị chia tách qua các replica khác nhau sẽ làm đứt cạnh trên service graph."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Connector tạo metrics từ traces được đặt sau một processor chỉ giữ sampled spans; số request và error rate ở metrics thấp hơn traffic thật vì connector chỉ thấy trace được lấy mẫu."
+        resolve: "Tách luồng ngay tại đầu pipeline `traces` để `spanmetrics` / `servicegraph` connector tiêu thụ 100% luồng span thô (từ `otlp` receiver sau `memory_limiter` và `transform` chuẩn hóa), còn nhánh `tail_sampling` đi song song tới exporter traces, nhờ đó metrics phản ánh chính xác 100% lưu lượng thực."
+        knowledge: "Connector hoạt động như một exporter ở cuối pipeline đầu vào và như một receiver ở đầu pipeline đầu ra. Đặt connector ở phía sau bộ lấy mẫu khiến số liệu tổng hợp bị sai lệch theo tỷ lệ lấy mẫu của trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cấu hình Exporters, Sending Queue, Retry và Fan-out Pipeline"
+    cases:
+      - index: 0
+        situation: "Collector pipeline logs, metrics và traces dùng chung một exporter nhưng endpoint backend chỉ nhận OTLP traces; logs và metrics liên tục bị từ chối do sai loại signal."
+        resolve: "Tách riêng các named exporter trong mục `exporters` (ví dụ `otlp/traces`, `otlphttp/logs`, `prometheusremotewrite/metrics`) trỏ đúng vào từng backend chuyên biệt, rồi ghép nối chuẩn xác vào từng pipeline tương ứng trong `service.pipelines`."
+        knowledge: "Mặc dù `otlp` exporter hỗ trợ cả 3 tín hiệu về mặt giao thức, backend tiếp nhận (như Tempo chỉ nhận traces hoặc Prometheus chỉ nhận metrics) sẽ từ chối loại signal không hỗ trợ nếu dùng chung một endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Exporter OTLP được cấu hình endpoint gRPC nhưng dùng port HTTP của backend; TLS có thể kết nối nhưng export request không đúng giao thức và nhận lỗi."
+        resolve: "Kiểm tra lại loại exporter khớp với giao thức và cổng của backend: dùng `otlp` exporter với cổng gRPC (thường 4317) hoặc chuyển sang `otlphttp` exporter kèm `endpoint: https://<host>:4318` (tránh nhầm lẫn tên component `otlp` vs `otlphttp`)."
+        knowledge: "Trong OpenTelemetry Collector, `otlp` exporter luôn dùng gRPC (HTTP/2), còn `otlphttp` exporter mới dùng OTLP/HTTP (Protobuf hoặc JSON). Nhầm lẫn giữa hai exporter với cổng 4317/4318 sẽ qua được bước TLS nhưng lỗi ngay ở mức giao thức RPC/HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "OTLP exporter dùng TLS với CA nội bộ nhưng Collector image không chứa CA bundle mới; exporter báo x509 unknown authority sau khi chứng chỉ backend được thay."
+        resolve: "Mount file CA certificate mới của backend qua Kubernetes Secret/ConfigMap vào container Collector và chỉ định đường dẫn trong `exporters.otlp.tls.ca_file` (hoặc bật `reload_interval` cho chứng chỉ), thay vì tắt kiểm tra bằng `insecure_skip_verify: true`."
+        knowledge: "Exporter sử dụng TLS mặc định xác minh chuỗi tin cậy dựa trên system truststore của container image; với các image tối giản hoặc CA nội bộ vừa xoay vòng, `tls.ca_file` là tham số chuẩn để cung cấp chứng chỉ CA tin cậy riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "OTLP HTTP exporter gửi traces qua proxy yêu cầu authentication; cấu hình headers authenticator chỉ được gắn cho một pipeline nên logs pipeline nhận 401."
+        resolve: "Đưa thông tin xác thực (`auth.authenticator` hoặc `headers.authorization`) trực tiếp vào định nghĩa exporter mà cả hai pipeline dùng chung, hoặc tạo named exporter cho logs (ví dụ `otlphttp/logs`) có gắn đầy đủ `auth.authenticator` giống bản traces."
+        knowledge: "Thông tin xác thực của exporter nằm trong khối khai báo từng component ở mục `exporters`, không tự kế thừa sang các exporter đặt tên riêng cho signal khác dù trỏ cùng domain proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Exporter Prometheus mở endpoint metrics nhưng bind localhost trong pod; Prometheus server ở namespace khác không thể scrape dù curl nội bộ Collector thành công."
+        resolve: "Đổi tham số `exporters.prometheus.endpoint` từ `localhost:8889` sang `0.0.0.0:8889` và mở `containerPort: 8889` trong manifest Pod/Service để Prometheus server từ namespace khác có thể truy cập endpoint `/metrics`."
+        knowledge: "`prometheus` exporter của Collector hoạt động như một HTTP server thụ động chờ bị scrape. Nếu bind trên `127.0.0.1`/`localhost`, kernel container chặn mọi kết nối TCP đi vào từ Pod IP bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Prometheus exporter chuyển metrics OTLP sang Prometheus exposition; hai nguồn cùng phát metric name nhưng khác unit và type, gây xung đột hoặc series không nhất quán."
+        resolve: "Chuẩn hóa tên, đơn vị và loại metric bằng `transform` processor trước `prometheus` exporter (hoặc cấu hình `add_metric_suffixes: true` trên `prometheus` exporter để tự động gắn hậu tố chuẩn như `_total`, `_seconds` theo đơn vị và kiểu dữ liệu nhằm tách bạch xung đột)."
+        knowledge: "`prometheus` exporter ánh xạ mô hình metric OTLP sang quy ước đặt tên Prometheus; nếu hai nguồn khác đơn vị dùng cùng tên mà tắt hậu tố đơn vị hoặc chưa quy đổi đơn vị, các chuỗi thời gian mâu thuẫn ngữ nghĩa sẽ bị gộp hoặc từ chối khi scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Prometheus remote write exporter nhận histogram native từ pipeline nhưng backend đích chưa bật hỗ trợ tương ứng; các sample histogram bị từ chối trong khi counter vẫn ghi được."
+        resolve: "Kiểm tra hỗ trợ Native Histograms trên backend đích (bật flag phía server nếu dùng Prometheus/Mimir hỗ trợ), hoặc cấu hình `transform` / `metricstransform` ở Collector chuyển đổi hoặc xuất kèm classic explicit bucket histogram tương thích với `prometheusremotewrite` exporter."
+        knowledge: "Exponential/Native Histogram trong OTLP yêu cầu backend remote write hỗ trợ định dạng native histogram schema mới; nếu backend chỉ hỗ trợ classic histogram buckets, mọi điểm dữ liệu native histogram sẽ bị từ chối cục bộ trong khi Gauge/Counter vẫn ghi bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Kafka exporter gửi logs với partition key là service.name; một service có lưu lượng lớn chiếm một partition và consumer lag tăng trong khi các partition khác nhàn rỗi."
+        resolve: "Điều chỉnh chiến lược phân vùng trên `exporters.kafka` sang `partition_logs_by_resource_attributes` kết hợp thuộc tính phân tán đều hơn (hoặc bỏ khóa partition cố định theo `service.name` để dùng round-robin/random trên các batch không đòi hỏi thứ tự nghiêm ngặt theo service) và tăng số partition của topic."
+        knowledge: "Trong Kafka, chọn khóa partition (partition key) có độ lệch lưu lượng lớn (hot key như một microservice khổng lồ) làm toàn bộ lưu lượng của service đó dồn vào một partition duy nhất, tạo nút thắt ở đúng một consumer instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Kafka exporter ghi message thành công nhưng consumer downstream xử lý chậm; Collector queue không tăng nên dashboard Collector xanh trong khi độ trễ end-to-end tiếp tục tăng."
+        resolve: "Bổ sung giám sát `kafka_consumergroup_lag` (lag theo offset và theo thời gian) cùng metric của tầng Collector consumer đọc từ Kafka ở phía sau, thay vì chỉ nhìn vào `sending_queue` của Collector producer ở phía trước Kafka."
+        knowledge: "Khi chèn Kafka làm bộ đệm giữa hai tầng Collector, trách nhiệm lưu trữ tồn đọng chuyển sang topic Kafka ngay khi producer nhận ACK từ broker. Do đó exporter queue phía trước luôn bằng 0 dù consumer phía sau đang bị tụt hậu nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "File exporter ghi telemetry vào volume ephemeral của pod; khi pod bị reschedule, dữ liệu xuất ra chưa được đồng bộ và mất cùng filesystem cũ."
+        resolve: "Gắn đường dẫn đích của `exporters.file` vào một PersistentVolume bền vững (hoặc dùng `file` exporter kết hợp sidecar/agent đồng bộ liên tục lên object storage) và thiết lập chính sách `rotation` kích thước/thời gian hợp lý trước khi xóa tệp đã chuyển."
+        knowledge: "`file` exporter ghi dữ liệu trực tiếp ra hệ thống tệp cục bộ; nếu đường dẫn nằm trên `emptyDir` hoặc container writable layer, mọi dữ liệu sẽ bị xóa ngay khi Kubernetes reschedule hoặc xóa pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Debug exporter được bật ở mức verbose trong production để điều tra một trace; nội dung span attributes chứa token và dữ liệu người dùng xuất hiện trong stdout của Collector."
+        resolve: "Gỡ bỏ ngay `debug` exporter (hoặc hạ `verbosity: basic`) khỏi cấu hình pipeline production, chỉ giữ `verbosity: detailed` khi kiểm thử dữ liệu giả lập ở staging hoặc đặt sau các bước `redaction`/`transform` đã xác minh loại bỏ sạch thông tin nhạy cảm."
+        knowledge: "`debug` exporter với `verbosity: detailed` in toàn bộ nội dung resource, attributes và body ra `stdout` của pod, vô tình đẩy dữ liệu thô chưa che lọc vào luồng log container của chính cụm Kubernetes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Exporter load balancing dùng DNS resolver cache cũ sau khi gateway scale; một số request vẫn được gửi tới địa chỉ gateway đã bị xóa và queue retry tăng."
+        resolve: "Cấu hình `resolver.dns` (hoặc `resolver.k8s` với watch endpoint trực tiếp từ API server) trong `exporters.loadbalancing` kèm `interval` làm mới ngắn (ví dụ `5s-15s`) và hạ TTL của headless service, để exporter tự động cập nhật danh sách IP replica mới ngay khi gateway scale."
+        knowledge: "`loadbalancing` exporter sử dụng các `resolver` (`static`, `dns`, `k8s`) để biết tập endpoint gateway đích. Dùng `k8s` resolver hoặc `dns` với chu kỳ resolve ngắn giúp đồng bộ kịp thời thay đổi pod khi autoscaling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Exporter OTLP có sending_queue tắt; khi backend ngừng hoạt động ngắn hạn, request export thất bại ngay và không có lớp đệm để chờ backend phục hồi."
+        resolve: "Bật `sending_queue.enabled: true` kèm `queue_size` và `num_consumers` phù hợp kết hợp `retry_on_failure.enabled: true` trong cấu hình `exporters.otlp`, giúp exporter hấp thụ và thử lại các batch khi backend gặp gián đoạn ngắn."
+        knowledge: "Khi `sending_queue` bị tắt, exporter gửi đồng bộ trực tiếp trong luồng xử lý của pipeline; bất kỳ lỗi mạng ngắn hạn nào cũng ngay lập tức làm thất bại lô dữ liệu hoặc gây backpressure ngược lên receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Sending queue của exporter được bật nhưng queue size quá nhỏ; backend bảo trì vài phút làm queue đầy và các record mới bị từ chối."
+        resolve: "Tính toán `sending_queue.queue_size` theo tốc độ batch gửi mỗi giây nhân với thời gian gián đoạn tối đa cần chịu đựng (kết hợp kiểm tra RAM khả dụng hoặc gắn `storage: file_storage`), đồng thời bật `otelcol_exporter_queue_size` cảnh báo sớm khi queue vượt 70%."
+        knowledge: "`queue_size` quy định số lượng batch tối đa nằm chờ trong hàng đợi exporter; khi số batch vượt ngưỡng này, lời gọi `enqueue` trả lỗi ngay lập tức và làm tăng bộ đếm `otelcol_exporter_enqueue_failed`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Sending queue lưu dữ liệu trong memory và Collector bị OOMKilled; các telemetry đã được nhận nhưng chưa export mất theo process."
+        resolve: "Chuyển hàng đợi exporter sang chế độ bền vững bằng cách khai báo `extensions.file_storage` trên PersistentVolume và gắn `sending_queue.storage: file_storage` cho các exporter quan trọng, đồng thời đảm bảo `memory_limiter` đứng đầu pipeline để tránh OOM trước khi queue kịp xả ra đĩa."
+        knowledge: "Mặc định `sending_queue` lưu toàn bộ batch trong bộ nhớ RAM nên dữ liệu đang chờ gửi sẽ mất hoàn toàn khi tiến trình bị OOMKill hoặc restart. Gắn `storage: file_storage` giúp tuần tự hóa các batch chờ xuống đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "File storage extension được cấu hình cho queue bền vững nhưng thư mục chưa mount PersistentVolume; pod restart làm queue trở về trạng thái rỗng."
+        resolve: "Gắn `volumeMounts` trỏ tới đúng đường dẫn `directory` của `extensions.file_storage` với một `PersistentVolumeClaim` bền vững (dùng `StatefulSet` với `volumeClaimTemplates` cho gateway hoặc `hostPath` cho DaemonSet agent), sau đó kiểm chứng bằng bài test tắt pod giữa lúc queue còn dữ liệu."
+        knowledge: "`file_storage` extension chỉ ghi tệp dữ liệu xuống đường dẫn cục bộ được khai báo; nếu thư mục đó nằm trong container filesystem tạm thời, Kubernetes sẽ tạo lớp filesystem mới trống rỗng mỗi khi pod khởi tạo lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Exporter retry_on_failure có thời gian retry giới hạn; backend gián đoạn lâu hơn giới hạn khiến queue bị giải phóng và telemetry chưa gửi bị mất."
+        resolve: "Điều chỉnh `retry_on_failure.max_elapsed_time` lớn hơn cửa sổ bảo trì/sự cố mục tiêu (kết hợp cấu hình `sending_queue.storage: file_storage` đủ lớn để không tràn RAM), hoặc chuyển các dữ liệu cần giữ lâu hơn sang message broker như Kafka trước khi đẩy ra backend cuối."
+        knowledge: "Khi một batch vượt quá thời gian `max_elapsed_time` (mặc định 300 giây) trong `retry_on_failure`, exporter ngừng thử lại, loại bỏ batch đó khỏi hàng đợi và ghi nhận thất bại vĩnh viễn để nhường chỗ cho dữ liệu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Retry policy không phân biệt lỗi tạm thời với lỗi cấu hình 400; Collector retry vô hạn những request không thể thành công và queue bị chiếm bởi dữ liệu lỗi."
+        resolve: "Kiểm tra phiên bản Collector và cấu hình exporter đảm bảo lỗi 4xx vĩnh viễn (400 Bad Request, 401, 403, 404, InvalidArgument) được xử lý như permanent error không retry, đặt `max_elapsed_time` hữu hạn (không đặt `0` vô hạn) và sửa nguyên nhân schema sai ở processor."
+        knowledge: "Trong OpenTelemetry Collector, các mã lỗi không thể phục hồi (non-retryable) theo chuẩn gRPC/HTTP phải bị loại ngay thay vì đưa lại vào vòng retry; việc đặt `max_elapsed_time: 0` (vô hạn) khiến các batch lỗi kẹt vĩnh viễn và gây tắc nghẽn đầu hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Backend trả 429 khi ingest vượt quota; Collector retry với backoff ngắn và nhiều replicas đồng thời retry, tạo thêm đợt tải làm backend tiếp tục từ chối."
+        resolve: "Tăng `initial_interval` (ví dụ `5s`) và `max_interval` (ví dụ `60s`) trong `retry_on_failure` (vốn có sẵn exponential backoff kèm randomization/jitter mặc định ở Collector), giảm `num_consumers` của `sending_queue` để hạn chế đồng thời hóa và nâng hạn mức ingest hoặc lọc bớt dữ liệu nhiễu."
+        knowledge: "Thử lại quá nhanh khi nhận HTTP 429 (Too Many Requests) từ nhiều replica Collector cùng lúc tạo ra retry storm cộng hưởng lên giới hạn rate limit của backend. Backoff giãn cách lớn kết hợp giới hạn `num_consumers` giúp làm mượt lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Exporter gửi một batch tới backend, backend ghi thành công nhưng kết nối bị reset trước ACK; Collector retry và dữ liệu downstream xuất hiện duplicate."
+        resolve: "Nâng `timeout` của exporter đủ dài để backend kịp phản hồi ACK, kiểm tra độ ổn định mạng/idle timeout proxy giữa Collector và backend, và nếu hệ thống đích yêu cầu không trùng bản ghi thì bổ sung `event_id` duy nhất (hoặc dùng khóa `trace_id`+`span_id`) để backend thực hiện deduplication."
+        knowledge: "Mô hình gửi nhận có retry của Collector đảm bảo ngữ nghĩa `at-least-once`: khi gói phản hồi ACK bị mất hoặc timeout trên đường mạng, exporter buộc phải coi lô đó chưa an toàn và gửi lại, dẫn tới bản ghi trùng ở phía nhận nếu đích không idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        situation: "Collector có queue lớn nhưng consumer export chậm hơn tốc độ nhận liên tục; queue không đầy trong một đợt ngắn nhưng tăng đều qua nhiều giờ và cuối cùng chạm giới hạn."
+        resolve: "Tăng thông lượng xuất bằng cách tăng `num_consumers` trong `sending_queue`, tăng `send_batch_size` ở `batch` processor và bật nén `gzip`/`zstd` (nếu nút thắt là mạng/CPU giải mã backend), đồng thời theo dõi tốc độ biến thiên của `otelcol_exporter_queue_size` để phát hiện tình trạng mất cân bằng nhập-xuất sớm."
+        knowledge: "Theo nguyên lý hàng đợi, nếu tốc độ xả trung bình của exporter thấp hơn tốc độ nhận liên tục, việc nới `queue_size` chỉ trì hoãn thời điểm tràn chứ không giải quyết được tắc nghẽn dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        situation: "Batch processor và exporter queue cùng giữ bản sao dữ liệu lớn; khi tăng batch size, memory usage tăng nhiều hơn dự kiến dù số record đầu vào không đổi."
+        resolve: "Tính toán lại tổng mức tiêu thụ RAM của cả chuỗi gồm bộ đệm `batch` processor lẫn `sending_queue.queue_size * send_batch_size` để điều chỉnh `memory_limiter` và giới hạn tài nguyên container phù hợp, hoặc chuyển `sending_queue` sang `file_storage` để đẩy các batch chờ ra khỏi RAM."
+        knowledge: "Tăng kích thước lô trong `batch` processor làm mỗi phần tử trong `sending_queue` (tính theo đơn vị số lượng batch) chiếm nhiều bộ nhớ gấp bội, khiến RAM đỉnh của tiến trình tăng mạnh dù lưu lượng đầu vào không thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        situation: "Collector có nhiều exporters cho nội bộ và SaaS; một exporter ngoài bị chậm nhưng pipeline fan-out chờ cả hai nhánh, khiến telemetry nội bộ cũng trễ theo."
+        resolve: "Bật `sending_queue` bất đồng bộ độc lập trên từng exporter (hoặc tách thành hai pipeline riêng nối qua `routing`/`forward` connector với `sending_queue` riêng cho nhánh nội bộ và nhánh SaaS), bảo đảm đích SaaS chậm chỉ làm đầy queue riêng của nó chứ không chặn nhánh nội bộ."
+        knowledge: "Khi hai exporter nằm chung trong một pipeline fan-out mà không có queue bất đồng bộ độc lập, Collector gọi tuần tự hoặc đồng bộ chờ cả hai hoàn tất, khiến độ trễ của exporter chậm nhất chi phối toàn bộ pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        situation: "Nhóm tách pipeline logs và traces nhưng dùng chung exporter queue; backlog logs chiếm toàn bộ queue và traces cảnh báo lỗi không được gửi kịp thời."
+        resolve: "Khai báo hai instance exporter tách biệt trong `exporters` (ví dụ `otlp/logs` và `otlp/traces`) để mỗi exporter sở hữu một `sending_queue` và pool `num_consumers` riêng, gắn tương ứng vào pipeline `logs` và pipeline `traces` để cô lập hoàn toàn hàng đợi giữa hai tín hiệu."
+        knowledge: "Các thành phần được đặt cùng tên trong YAML sẽ dùng chung một instance duy nhất trong bộ nhớ Collector. Tách tên định danh exporter (`type/name`) là cách tách rời hoàn toàn tài nguyên hàng đợi và worker giữa các signal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        situation: "Collector exporter trả lỗi cho một signal nhưng service health endpoint chỉ báo process đang sống; nhóm trực không nhận ra traces pipeline đã ngừng export."
+        resolve: "Bổ sung cảnh báo riêng trên các metric nội bộ theo từng exporter và signal gồm `otelcol_exporter_send_failed_spans`, `otelcol_exporter_send_failed_log_records` và `otelcol_exporter_enqueue_failed_spans`, kết hợp chạy synthetic trace canary kiểm tra khả năng ghi tới tận backend APM."
+        knowledge: "`health_check` extension mặc định phản ánh trạng thái sống của pipeline lúc khởi động chứ không đổi sang lỗi khi một exporter cụ thể bị từ chối bởi backend đích. Chỉ metric lỗi theo từng exporter mới phát hiện sự cố cục bộ theo signal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Self-Observability, Health Probes, Agent-Gateway Topology và Auth/TLS"
+    cases:
+      - index: 0
+        situation: "Collector tự giám sát metrics nhưng Prometheus scrape endpoint của Collector bị cấu hình filter loại bỏ; đội vận hành mất các số đo queue size và refused spans ngay khi cần điều tra."
+        resolve: "Kiểm tra `service.telemetry.metrics.address` (mặc định `:8888`) và cấu hình `relabel_configs` / `metric_relabel_configs` trên Prometheus hoặc Collector scraping job để đảm bảo không lọc bỏ nhóm metric tiền tố `otelcol_*`, sau đó xác nhận dữ liệu `otelcol_exporter_queue_size` xuất hiện trên hệ thống giám sát."
+        knowledge: "Self-observability của OpenTelemetry Collector phát hành qua endpoint Prometheus nội bộ (cổng `8888`, path `/metrics`) với các metric bắt đầu bằng `otelcol_*`. Lọc nhầm nhóm metric này làm mất toàn bộ tầm nhìn vào sức khỏe nội tại của pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Metric otelcol_exporter_send_failed_spans tăng nhưng dashboard chỉ hiển thị CPU và memory; sự cố export kéo dài mà không có cảnh báo dựa trên số span thất bại."
+        resolve: "Tạo Prometheus alert rule cảnh báo trực tiếp trên tốc độ tăng của `otelcol_exporter_send_failed_spans`, `otelcol_exporter_send_failed_log_records`, `otelcol_exporter_send_failed_metric_points` và tỷ lệ `queue_size / queue_capacity`, đưa lên dashboard tổng quan sức khỏe pipeline."
+        knowledge: "Khi backend từ chối dữ liệu hoặc ngắt kết nối, Collector thường tiêu thụ ít CPU hơn bình thường. Các bộ đếm lỗi nội bộ (`otelcol_exporter_send_failed_*` và `enqueue_failed_*`) là chỉ báo sớm chính xác nhất cho tình trạng mất hoặc kẹt dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Collector scrape metrics self-observability qua endpoint riêng nhưng endpoint bind sai địa chỉ; dashboard cho thấy không có collector metrics và nhóm nhầm với việc Collector không phát sinh hoạt động."
+        resolve: "Cấu hình `service.telemetry.metrics.address: 0.0.0.0:8888` (hoặc `:8888` tùy phiên bản/reader address trong `service.telemetry.metrics.readers`) để cho phép Prometheus bên ngoài pod scrape, đồng thời cấu hình cảnh báo `up{job=\"otel-collector\"} == 0` để phân biệt ngay mất kết nối scrape với Collector nhàn rỗi."
+        knowledge: "Trong một số cấu hình mặc định hoặc mẫu cũ, `service.telemetry.metrics.address` có thể bind `localhost:8888` khiến Prometheus từ pod khác không truy cập được. Theo dõi metric `up` là bước cơ bản để biết scraper có đọc được target hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Collector process còn sống nhưng receiver accepted logs không tăng dù ứng dụng đang phát log; input plugin bị lỗi cấu hình và health check chỉ kiểm tra PID."
+        resolve: "Đặt cảnh báo phát hiện sụt giảm đột ngột (anomaly/absence alert) khi `rate(otelcol_receiver_accepted_log_records[5m]) == 0` trên các node có workload hoạt động, kết hợp theo dõi log lỗi nội bộ của Collector ở mức `warn`/`error` để phát hiện lỗi receiver không đọc được nguồn."
+        knowledge: "Tiến trình Collector vẫn chạy và trả lời health check ngay cả khi một receiver (như `filelog` hoặc `syslog`) không nhận được dữ liệu do sai pattern hay lỗi quyền. Theo dõi thông lượng `otelcol_receiver_accepted_*` xác nhận dữ liệu thực sự đang đi vào pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm theo dõi exporter queue size nhưng không theo dõi queue capacity hoặc oldest item age; queue mới tăng 20% đã gần hết thời gian SLA nhưng dashboard vẫn xanh."
+        resolve: "Tính toán và cảnh báo cả tỷ lệ phần trăm lấp đầy (`otelcol_exporter_queue_size / otelcol_exporter_queue_capacity`) lẫn tốc độ tăng trưởng hàng đợi và độ trễ ước tính (`queue_size / export_rate` hoặc event age qua synthetic canary), đặt ngưỡng cảnh báo theo thời gian SLA thực tế thay vì chờ queue đầy 100%."
+        knowledge: "Một `queue_size` lớn (ví dụ 100.000 batch) có thể chứa lượng dữ liệu tương đương hàng giờ; nếu chỉ cảnh báo ở ngưỡng 80% capacity thì độ trễ dữ liệu đã vượt xa SLA cảnh báo vận hành từ rất lâu trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một Collector gateway nhận traffic từ 200 agent; CPU còn thấp nhưng network egress bị giới hạn và exporter send latency tăng, làm backlog tập trung tại gateway."
+        resolve: "Bật nén `compression: zstd` hoặc `gzip` trên `otlp` exporter của gateway để giảm mạnh băng thông egress, tăng băng thông mạng hoặc phân tán lưu lượng qua nhiều gateway node hơn, và bật `batch` processor tối ưu kích thước lô trước khi gửi qua liên kết mạng hạn chế."
+        knowledge: "Nút thắt ở tầng gateway thường xảy ra ở I/O mạng (network egress bandwidth hoặc RTT tới backend) chứ không phải CPU tính toán. Nén payload và tăng kích thước batch là hai biện pháp hiệu quả nhất khi băng thông đầu ra bị giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Collector agent có CPU thấp nhưng filelog receiver không đọc thêm file vì permission denied; dashboard chỉ theo dõi resource usage và không phát hiện input throughput bằng không."
+        resolve: "Cấp quyền đọc thư mục `/var/log/pods` qua `securityContext` phù hợp cho pod DaemonSet, đồng thời thiết lập cảnh báo khi `otelcol_receiver_accepted_log_records` về 0 trên bất kỳ node nào có pod đang chạy và thu thập log nội bộ của Collector về lỗi OS permission."
+        knowledge: "Các lỗi I/O từ chối quyền ở tầng OS làm receiver dừng đọc ngay trước khi tốn CPU phân tích hay đóng gói. Do đó giám sát CPU/RAM đơn thuần sẽ thấy agent rất khỏe trong khi hoàn toàn mất dữ liệu log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Memory limiter refused data tăng trong một khoảng ngắn nhưng không có log hoặc metric phân biệt signal nào bị từ chối; nhóm không xác định được logs, metrics hay traces bị ảnh hưởng."
+        resolve: "Kiểm tra tách biệt cả ba bộ đếm chuẩn của Collector là `otelcol_processor_refused_spans`, `otelcol_processor_refused_log_records` và `otelcol_processor_refused_metric_points` theo nhãn `processor` trên dashboard (tốt hơn là đặt tên riêng `memory_limiter/logs`, `memory_limiter/traces` cho từng pipeline)."
+        knowledge: "OpenTelemetry Collector xuất metric `refused` tách biệt cho từng loại signal và gắn nhãn theo tên instance processor. Đặt tên processor theo signal giúp định vị chính xác pipeline nào đang chịu áp lực bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Collector bật health_check extension và liveness probe chỉ kiểm tra endpoint HTTP; pipeline exporter đã bị kẹt nhưng endpoint vẫn trả 200 nên Kubernetes không restart pod."
+        resolve: "Giữ `health_check` HTTP ở mức nhẹ cho liveness/readiness nhằm tránh vòng lặp restart pod vô ích khi backend ngoài gặp sự cố (vì restart sẽ làm mất in-memory queue), đồng thời phát hiện tình trạng exporter kẹt thông qua metric `otelcol_exporter_send_failed_*` và `queue_size` để cảnh báo hoặc xử lý theo runbook."
+        knowledge: "`health_check` extension cố ý không gắn trạng thái lỗi tạm thời của backend đích vào liveness probe vì việc Kubernetes tiêu diệt pod Collector lúc backend chậm sẽ làm mất sạch dữ liệu đang đệm và tăng tải khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Readiness probe đánh giá Collector chưa sẵn sàng khi một exporter phụ bị lỗi; toàn bộ agent ngừng gửi tới gateway dù pipeline chính vẫn có thể xử lý telemetry nội bộ."
+        resolve: "Loại bỏ kiểm tra trạng thái exporter phụ khỏi `readinessProbe` của gateway, giữ `health_check` extension chỉ đánh giá trạng thái sẵn sàng nhận dữ liệu của receiver và tiến trình chính, đồng thời dùng `sending_queue` cô lập cho exporter phụ để lỗi nhánh phụ không ngắt Service endpoint của gateway."
+        knowledge: "Nếu `readinessProbe` trả fail khi một đích phụ gặp sự cố, Kubernetes Endpoints sẽ gỡ pod gateway ra khỏi Service, vô tình cắt đứt toàn bộ lưu lượng hợp lệ của các pipeline chính còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Collector gateway chạy nhiều replicas nhưng không có load balancing exporter; các trace spans cùng trace ID có thể vào nhiều gateway và tail sampling đưa ra quyết định không đồng nhất."
+        resolve: "Đặt một lớp Collector stateless phía trước chạy `loadbalancing` exporter với `routing_key: traceID` (phân giải địa chỉ các replica phía sau qua `k8s` hoặc `dns` headless service) để định tuyến mọi span cùng `trace_id` tới cùng một pod gateway chạy `tail_sampling`."
+        knowledge: "Phân phối ngẫu nhiên hoặc round-robin vào cụm nhiều replica `tail_sampling` khiến từng pod chỉ nhìn thấy một mảnh của trace. Lớp `loadbalancing` exporter theo `traceID` là thành phần bắt buộc để mở rộng ngang `tail_sampling` trong OpenTelemetry Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Kiến trúc agent-gateway gửi OTLP từ agent tới gateway; agent bật sampling và filter trước khi gửi, khiến gateway không thể giữ lại trace lỗi đã bị loại ở tầng node."
+        resolve: "Gỡ bỏ các bước lấy mẫu xác suất và lọc bớt span ở tầng agent; chỉ để agent làm nhiệm vụ thu thập, làm giàu `k8sattributes`/`resourcedetection`, redaction PII và gom batch nhẹ rồi gửi toàn bộ trace về gateway để `tail_sampling` quyết định tập trung khi đã có đầy đủ mọi span."
+        knowledge: "Trong mô hình Agent-Gateway, agent trên node chỉ nhìn thấy dữ liệu cục bộ của các pod trên node đó chứ không thấy toàn cảnh giao dịch phân tán. Quyết định tail sampling chỉ chính xác khi thực hiện tại tầng gateway nơi mọi span của trace hội tụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Agent Collector chạy trên mỗi node nhưng cấu hình hostmetrics chỉ mount namespace của container; dữ liệu CPU, memory và filesystem host bị thiếu ở mọi node."
+        resolve: "Bổ sung `hostPID: true` (hoặc mount `/proc` và `/sys` của host vào `/hostfs/proc`, `/hostfs/sys`, `/` vào `/hostfs` ở chế độ `readOnly: true`) và cấu hình `root_path: /hostfs` trong `receivers.hostmetrics` của DaemonSet agent trên mọi node."
+        knowledge: "Nếu không gắn `root_path` trỏ tới root filesystem của host đã mount vào container, `hostmetrics` receiver chỉ đọc số liệu cgroup/namespace hạn chế của chính container Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Gateway Collector nhận telemetry từ nhiều cluster nhưng không gắn cluster identity; dashboard tổng hợp trộn resource cùng service.name và không xác định được nguồn khi một cluster lỗi."
+        resolve: "Cấu hình `resource` processor (với `action: upsert` cho thuộc tính `k8s.cluster.name`) tại tầng Collector agent hoặc cluster-local collector trong từng cụm Kubernetes trước khi đẩy dữ liệu về gateway tập trung."
+        knowledge: "Gateway tập trung phục vụ đa cụm không tự phân biệt được nguồn gốc cluster của gói tin OTLP sau khi đi qua NAT/Load Balancer. Thuộc tính `k8s.cluster.name` phải được gắn ngay từ trong ranh giới từng cluster nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Nhóm scale gateway bằng HPA dựa trên CPU nhưng bottleneck là exporter queue và network egress; replica tăng mà queue vẫn không giảm do backend đích đang throttling."
+        resolve: "Ngừng scale gateway vô ích theo CPU khi nguyên nhân là backend throttling; cấu hình HPA dựa trên metric tùy chỉnh như độ dài queue hoặc lưu lượng receiver nếu cần thêm buffer, đồng thời giảm `num_consumers` kết hợp tăng `retry` backoff trên gateway hoặc giảm tải trước khi gửi bằng `tail_sampling`/`filter` để giải quyết nút thắt ở backend."
+        knowledge: "Scale ngang số lượng gateway Collector khi backend đích đang bị throttling (trả 429/chậm) thậm chí có thể làm tình hình tệ hơn vì tăng tổng số kết nối và consumer bắn vào backend đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Load balancer phân phối OTLP gRPC theo connection, còn SDK giữ HTTP/2 connection lâu; một gateway nhận hầu hết spans từ client có traffic lớn và các gateway khác nhàn rỗi."
+        resolve: "Cấu hình `keepalive.server_parameters.max_connection_age` (ví dụ `1m-5m`) trên `otlp` gRPC receiver của gateway kết hợp dùng headless service (gRPC client-side round-robin) hoặc L7 Envoy proxy cân bằng tải ở mức HTTP/2 request thay vì mức TCP connection."
+        knowledge: "HTTP/2 multiplexing tái sử dụng một kết nối TCP duy nhất cho hàng nghìn RPC liên tiếp. Thiếu cơ chế giới hạn tuổi kết nối phía server (`max_connection_age`) hoặc L7 proxy khiến việc phân phối tải gRPC bị kẹt vĩnh viễn vào các replica được mở kết nối đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Collector gateway được triển khai sau Kubernetes Service nhưng session affinity theo client IP; các agent cùng NAT tập trung vào một replica và gây lệch tải."
+        resolve: "Chuyển cấu hình `sessionAffinity` của Kubernetes Service từ `ClientIP` về `None` (mặc định), kết hợp cấu hình `max_connection_age` trên OTLP gRPC receiver hoặc đặt headless service cho client gRPC tự cân bằng tải đều qua mọi pod gateway."
+        knowledge: "Cơ chế `sessionAffinity: ClientIP` của kube-proxy ép toàn bộ kết nối từ cùng một IP nguồn (hoặc cùng NAT gateway) luôn đi về một pod đích cố định, phá vỡ khả năng phân tán tải ngang của cụm gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Collector agent và gateway cùng áp batch processor với timeout dài; độ trễ tổng cộng tăng vì mỗi tầng chờ đủ batch trước khi export."
+        resolve: "Tối ưu ngân sách độ trễ giữa hai tầng: đặt `batch` ở agent với `timeout` ngắn (ví dụ `200ms-1s`) để chuyển nhanh dữ liệu lên gateway, và chỉ gom batch lớn với `timeout` dài hơn một chút ở tầng gateway (hoặc nơi nén gửi qua WAN tới backend)."
+        knowledge: "Độ trễ qua pipeline đa tầng là tổng cộng dồn thời gian chờ batch tại mỗi tầng (`timeout_agent + timeout_gateway`). Vì agent chỉ truyền trong mạng nội bộ tốc độ cao, không cần giữ `timeout` dài ở tầng agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Agent gửi dữ liệu theo resource attributes nhưng gateway thêm resource attributes khác bằng upsert; service.name của workload bị ghi đè thành tên gateway và truy vấn theo service sai."
+        resolve: "Loại bỏ thao tác `upsert` ghi đè `service.name` ở gateway (chuyển sang `insert` nếu chỉ muốn điền giá trị dự phòng khi thiếu `service.name`), và bảo đảm `resourcedetection` nếu chạy trên gateway không ghi đè các thuộc tính định danh dịch vụ đã có từ tầng agent."
+        knowledge: "Thao tác `upsert` trên `resource` processor ở tầng gateway sẽ xóa mất thông tin `service.name` thực sự của ứng dụng nguồn nếu không giới hạn điều kiện, làm mọi telemetry hòa chung dưới danh tính của gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Gateway resourcedetection processor chạy trong pod Kubernetes và nhận metadata của node gateway thay vì workload nguồn; mọi telemetry được gắn cloud instance ID giống nhau."
+        resolve: "Gỡ bỏ `resourcedetection` với các detector cấp máy chủ (`system`, `ec2`, `gcp`, `azure`) khỏi pipeline nhận dữ liệu ứng dụng tại gateway tập trung và chuyển xuống chạy tại DaemonSet agent trên từng node nguồn (hoặc cấu hình `override: false` ở gateway nếu chỉ dùng để gắn metadata cho chính self-telemetry của gateway)."
+        knowledge: "`resourcedetection` đọc thông tin môi trường nơi bản thân tiến trình Collector đang chạy. Chạy `resourcedetection` ở gateway từ xa sẽ gán nhầm ID máy chủ của pod gateway vào toàn bộ telemetry của các node khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        situation: "Collector gateway nhận spans từ nhiều tenant nhưng authentication extension chỉ xác thực token mà không gắn danh tính tenant vào resource; dữ liệu có thể bị trộn trong cùng backend."
+        resolve: "Cấu hình receiver bật `include_metadata: true` để chuyển thông tin xác thực từ authenticator (như claim JWT hoặc client cert CN/SAN từ `auth.*` metadata) vào pipeline, rồi dùng `transform` processor hoặc `routing` connector đọc `context` metadata đó ghi đè lên `resource.attributes[\"tenant.id\"]` trước khi phân nhánh xuất."
+        knowledge: "Xác thực tại receiver chỉ quyết định cho phép hay từ chối kết nối (401/403). Để phân tách dữ liệu đa tenant ở phía sau, Collector phải bật `include_metadata: true` và trích xuất danh tính đã xác thực vào thuộc tính dữ liệu hoặc header định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        situation: "Receiver OTLP dùng authentication extension nhưng một số pipeline phụ không gắn authenticator; workload có thể gửi dữ liệu vào endpoint phụ không có xác thực."
+        resolve: "Kiểm tra toàn bộ các receiver khai báo trong mục `receivers` (kể cả `otlp/internal`, `otlphttp`, `jaeger`...) để gắn `auth.authenticator` đồng bộ cho mọi listener tiếp nhận lưu lượng mạng, và chặn bằng NetworkPolicy mọi cổng không được phép truy cập từ ngoài."
+        knowledge: "Mỗi receiver hoặc từng giao thức (`grpc`, `http`) bên trong OTLP receiver có cấu hình `auth` độc lập; việc bật `auth` trên `otlp/main` không tự động bảo vệ các receiver phụ hay cổng phụ khác cùng chạy trong Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        situation: "Collector sử dụng OAuth2 client credentials để export tới backend; token hết hạn và token refresh endpoint không truy cập được do egress policy, khiến exporter retry liên tục."
+        resolve: "Mở quy tắc egress firewall / NetworkPolicy cho phép pod Collector truy cập tới `token_url` của Authorization Server ngoài endpoint dữ liệu backend, đồng thời giám sát lỗi 401 hoặc lỗi làm mới token của `oauth2clientauth` extension trong log nội bộ Collector."
+        knowledge: "`oauth2clientauth` extension thực hiện luồng xin và làm mới access token định kỳ tới `token_url` riêng biệt với endpoint xuất dữ liệu. Nếu chính sách egress chỉ mở cổng tới backend ingest mà chặn máy chủ OAuth2, exporter sẽ tê liệt ngay khi token đầu tiên hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        situation: "Secret TLS được mount từ Kubernetes Secret nhưng Collector không reload certificate khi Secret được rotate; kết nối export tiếp tục dùng chứng chỉ cũ cho tới lần restart."
+        resolve: "Cấu hình tham số `reload_interval` (ví dụ `1h` hoặc `15m`) bên trong block `tls` của receiver/exporter để Collector định kỳ đọc lại tệp chứng chỉ từ đĩa khi Kubernetes cập nhật symlink của Secret mount, kết hợp theo dõi hạn chứng chỉ qua exporter/monitoring."
+        knowledge: "Mặc dù kubelet tự động cập nhật nội dung Kubernetes Secret được mount dưới dạng volume sau ít phút, nhiều thành phần mạng nếu không đặt `tls.reload_interval` chỉ đọc tệp chứng chỉ một lần duy nhất lúc khởi động tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        situation: "Collector chạy trên nhiều node với đồng hồ lệch nhau; resource timestamps và span timestamps không đồng nhất, làm duration và thứ tự trace khó phân tích."
+        resolve: "Triển khai đồng bộ thời gian NTP/chrony chuẩn hóa trên mọi node hạ tầng chạy ứng dụng và Collector, tuyệt đối không dùng `transform` ở Collector để ghi đè thời gian sự kiện gốc bằng đồng hồ node gateway trung gian trừ khi cần bổ sung một trường phụ `observed_timestamp`."
+        knowledge: "OpenTelemetry sử dụng dấu thời gian UTC ở độ phân giải nanosecond gắn từ máy phát sinh sự kiện. Lệch đồng hồ giữa các node làm đảo thứ tự span cha-con và sai lệch phép tính thời gian thực thi qua mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo mật Pipeline, Thứ tự Processor, Phân phối (Distribution) và GitOps"
+    cases:
+      - index: 0
+        situation: "OTLP receiver chấp nhận telemetry có resource attributes chứa dữ liệu không đáng tin cậy; một client gửi service.name giả và làm dashboard gộp dữ liệu của workload khác."
+        resolve: "Bật `include_metadata: true` trên `otlp` receiver kết hợp authentication extension, sau đó dùng `transform` hoặc `k8sattributes` processor tại agent/gateway để ghi đè hoặc kiểm chứng `service.name` và `k8s.namespace.name` từ danh tính đã xác thực thay vì tin giá trị client tự gửi."
+        knowledge: "Các resource attributes trong gói OTLP đầu vào thuộc vùng dữ liệu không tin cậy; nếu không đối chiếu hoặc ghi đè từ metadata hạ tầng tin cậy (Kubernetes API, mTLS identity), một workload có thể mạo danh làm nhiễm độc chỉ số của dịch vụ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Collector dùng transform processor xóa http.request.header.authorization khỏi spans nhưng không xử lý log body và span events; credential vẫn có thể bị export qua signal khác."
+        resolve: "Mở rộng bộ quy tắc OTTL trong `transform` processor bao phủ ngữ cảnh `spanevent` (`delete_key(attributes, ...)`), `span`, `log` và áp dụng hàm `replace_pattern` che chuỗi Bearer/token trong `log.body`, đồng thời gắn processor bảo mật này vào cả hai pipeline `traces` và `logs`."
+        knowledge: "Ngữ cảnh thực thi OTTL phân tách giữa `span`, `spanevent` và `log`. Xóa header trên span attributes không ảnh hưởng tới `span.events` (nơi hay ghi exception kèm header) hay phần thân `body` của log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Filter processor được đặt ở traces pipeline nhưng logs pipeline có cùng payload nhạy cảm; nhóm bảo mật kiểm tra trace backend và kết luận an toàn trong khi log exporter vẫn nhận dữ liệu thô."
+        resolve: "Khai báo và gắn các processor lọc/che dữ liệu nhạy cảm (`redaction`/`transform`/`filter`) vào đầy đủ mọi pipeline đang chạy trong `service.pipelines` (`traces`, `logs`, `metrics`), đồng thời kiểm thử xác nhận trên cả ba hệ lưu trữ đầu ra chứ không chỉ kiểm tra một signal."
+        knowledge: "Mỗi pipeline trong OpenTelemetry Collector có danh sách `processors` độc lập; việc bảo vệ dữ liệu trên pipeline `traces` hoàn toàn không tạo lớp bảo vệ nào cho pipeline `logs` hoặc `metrics`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm dùng OTTL để mask email trong log attributes nhưng SDK mới chuyển email vào body dạng map; điều kiện cũ không xử lý trường mới sau nâng cấp semantic conventions."
+        resolve: "Cập nhật biểu thức OTTL trong `transform` processor để quét và che email ở cả `attributes` lẫn `body` dạng map (`body[\"user\"][\"email\"]`) và chuỗi văn bản (`replace_pattern` trên `body`), đồng thời bổ sung bộ test mẫu cho cả cấu trúc SDK cũ và mới trong CI trước khi nâng cấp."
+        knowledge: "Khi phiên bản SDK hoặc Semantic Conventions thay đổi vị trí lưu thuộc tính từ `attributes` sang cấu trúc lồng trong `body`, các quy tắc OTTL gắn cứng đường dẫn cũ sẽ bỏ lọt dữ liệu nhạy cảm mà không báo lỗi cú pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Tail sampling giữ toàn bộ trace lỗi nhưng error event chứa dữ liệu thanh toán; dữ liệu nhạy cảm được giữ lâu hơn và gửi tới backend bên ngoài do policy retention chưa tách theo classification."
+        resolve: "Đặt `redaction`/`transform` processor làm sạch thông tin thanh toán (PCI/PII) ngay trước `tail_sampling` và trước `routing` connector, đồng thời dùng `routing` phân tách các trace thuộc luồng thanh toán nhạy cảm sang backend nội bộ có kiểm soát truy cập và thời hạn lưu ngắn hơn."
+        knowledge: "Chính sách giữ 100% trace lỗi của `tail_sampling` làm tăng xác suất lưu trữ lâu dài các exception mang payload nhạy cảm. Do đó bước redaction bắt buộc phải chạy trước bước lấy mẫu và định tuyến ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Collector nhận PII ở receiver trước khi áp redaction processor; debug exporter hoặc telemetry internal log ghi raw record trong quá trình lỗi parser."
+        resolve: "Tắt `debug` exporter chi tiết trên production, đặt mức `service.telemetry.logs.level: warn` (hoặc `error`) và thực hiện lọc/che dữ liệu nhạy cảm ở tầng gần nguồn nhất (SDK hoặc agent node) trước khi gửi tới các bước parser phức tạp hay gateway tập trung."
+        knowledge: "Log nội bộ của Collector khi parser lỗi hoặc `debug` exporter ở mức chi tiết có thể in ra bản ghi thô trước khi bản ghi đó đi tới `redaction` processor phía sau, tạo đường rò rỉ phụ qua stdout của pod Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm muốn loại span health check để giảm chi phí; health check bị loại trước spanmetrics connector nên metrics availability và request count của endpoint không còn khớp với load balancer."
+        resolve: "Đặt `spanmetrics` connector tiêu thụ luồng span trước khi chạy bước `filter` loại bỏ health check (hoặc cấu hình nhánh `filter` chỉ áp dụng cho nhánh xuất trace ra storage còn nhánh nối vào `spanmetrics` giữ toàn bộ span), giúp tổng số request trên metrics khớp hoàn toàn với load balancer."
+        knowledge: "`spanmetrics` connector tính tổng lượng request, lỗi và độ trễ từ mọi span đi vào nó; lọc bỏ span trước connector sẽ làm thiếu hụt số liệu tỷ lệ lưu lượng và độ sẵn sàng của các endpoint bị lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Collector lọc span có status OK nhưng span thành công có duration dài vượt SLO; hệ thống chỉ còn trace lỗi và không thể điều tra latency tail."
+        resolve: "Gỡ bỏ rule lọc cứng `status == OK` trong `filter` processor; thay bằng `tail_sampling` processor cấu hình song song policy `status_code: ERROR` và policy `latency: {threshold_ms: ...}` (cộng thêm lấy mẫu xác suất nhỏ cho các giao dịch nhanh bình thường) để giữ đủ dữ liệu phân tích tail latency."
+        knowledge: "Độ trễ cao (p99 tail latency) thường xảy ra ở các request thành công (`OK`) do nghẽn tài nguyên hoặc khóa cơ sở dữ liệu. Dùng `filter` loại hết span `OK` sẽ đánh mất toàn bộ bằng chứng điều tra hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Transform processor đổi tên attribute theo quy ước mới nhưng sampling policy chạy trước transform; tail sampling không thấy trường service tier cần thiết và đưa trace vào policy mặc định."
+        resolve: "Đảo lại thứ tự khai báo trong `service.pipelines.traces.processors` sao cho `transform` (chuẩn hóa thuộc tính, tên dịch vụ, tier) chạy trước `tail_sampling`, sau đó kiểm tra lại phân bố giữ mẫu theo từng policy."
+        knowledge: "Thứ tự khai báo trong mảng `processors` quyết định luồng dữ liệu chạy từ trên xuống dưới. Các processor phụ thuộc thuộc tính đã chuẩn hóa như `tail_sampling` hay `routing` connector phải luôn đứng sau `transform` và `k8sattributes`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Memory limiter đặt sau groupbytrace processor; state của trace chưa hoàn chỉnh tích tụ trước khi limiter hoạt động và Collector vượt giới hạn bộ nhớ."
+        resolve: "Đưa `memory_limiter` lên vị trí đầu tiên trong mảng `processors` (ngay sau receiver và trước `groupbytrace` cũng như `tail_sampling`/`batch`), để Collector từ chối sớm các batch đầu vào ngay khi RAM chạm `soft_limit` thay vì tiếp tục nạp vào bộ đệm trạng thái của `groupbytrace`."
+        knowledge: "`groupbytrace` và `tail_sampling` giữ trạng thái lớn trong bộ nhớ; đặt `memory_limiter` phía sau các processor có trạng thái này khiến cơ chế bảo vệ kích hoạt quá muộn khi RAM đã bị chiếm gần hết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Batch processor đặt trước tail sampling; spans của cùng trace nằm trong các batch khác nhau và quyết định lấy mẫu ở gateway không còn đầy đủ context khi trace kéo dài."
+        resolve: "Loại bỏ `batch` processor ở phía trước `tail_sampling` (hoặc chỉ đặt `batch` ngay trước `exporter` ở cuối pipeline sau khi `tail_sampling` đã quyết định giữ trace), đồng thời điều chỉnh `decision_wait` của `tail_sampling` phù hợp với độ trễ gom lô từ các agent phía trước."
+        knowledge: "`batch` processor cắt gom ngẫu nhiên theo số lượng và thời gian, không phải theo `trace_id`, đồng thời giữ dữ liệu chờ trong bộ đệm trước khi chuyển tiếp; đặt `batch` trước `tail_sampling` làm tăng độ trễ đến của span cuối và dễ khiến `tail_sampling` chốt quyết định thiếu span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Collector config khai báo processor nhưng không gắn vào traces pipeline; cấu hình tải thành công nhưng dữ liệu không đi qua bước redaction như nhóm triển khai kỳ vọng."
+        resolve: "Bổ sung tên processor redaction vào danh sách `service.pipelines.traces.processors` ở đúng vị trí trước `batch` và exporter, đồng thời tích hợp kiểm thử tự động (hoặc `otelcol validate` kết hợp unit test pipeline) xác minh mọi processor bảo mật đã được nối vào pipeline."
+        knowledge: "Trong cấu hình YAML của Collector, mục `processors` chỉ là nơi định nghĩa thành phần; Collector không báo lỗi khi một processor được khai báo nhưng không được tham chiếu trong `service.pipelines` (chỉ bỏ qua không chạy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một processor được khai báo trong pipeline metrics nhưng cấu hình chỉ hỗ trợ logs; Collector không khởi động sau khi deploy config mới vì component không tương thích signal."
+        resolve: "Kiểm tra tài liệu hỗ trợ signal của processor đó và di chuyển nó sang đúng pipeline `logs` (hoặc thay bằng processor hỗ trợ `metrics` như `metricstransform`/`transform`), đồng thời chạy `otelcol validate` trong CI trước khi triển khai."
+        knowledge: "Không phải mọi component đều hỗ trợ cả 3 signal; ví dụ một số processor chỉ cài đặt interface cho `logs` hoặc `traces`. Khi gắn component vào pipeline có signal không được hỗ trợ, Collector sẽ báo lỗi `telemetry type is not supported` lúc khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Collector config tham chiếu exporter tên otlp nhưng chỉ khai báo exporter otlphttp; pipeline không khởi động dù cả hai component đều có trong image."
+        resolve: "Sửa tên exporter trong `service.pipelines.*.exporters` thành `otlphttp` khớp chính xác với khóa khai báo dưới mục `exporters` (hoặc khai báo khối `exporters.otlp` tương ứng), và chạy lệnh `otelcol validate --config=...` để bắt lỗi tham chiếu tên trước khi deploy."
+        knowledge: "Collector đối chiếu tên định danh chính xác (`type` hoặc `type/name`) giữa mục `service.pipelines` và các mục khai báo `receivers`, `processors`, `exporters`. Khác biệt tên như `otlp` và `otlphttp` làm quá trình dựng đồ thị pipeline thất bại ngay khi boot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Nhóm chuyển từ Collector core sang contrib distribution nhưng image mới thiếu filelog receiver; cấu hình hợp lệ với image cũ không còn chạy khi pod khởi động."
+        resolve: "Kiểm tra danh sách component tích hợp sẵn của image đích (qua lệnh `otelcol components`), chọn đúng distribution chứa `filelog` receiver (`otel/opentelemetry-collector-contrib` hoặc build custom distribution bằng OpenTelemetry Collector Builder - OCB) trước khi deploy."
+        knowledge: "OpenTelemetry Collector phân phối theo nhiều bản (core tối giản, contrib đầy đủ, k8s, hoặc custom OCB build); nếu binary không biên dịch kèm module `filelogreceiver`, cấu hình YAML hợp lệ vẫn sẽ lỗi `unknown type` lúc khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một Collector custom distribution được build để thêm exporter nội bộ nhưng thiếu extension health_check; liveness probe gọi endpoint không tồn tại và pod bị restart liên tục."
+        resolve: "Bổ sung `healthcheckextension` vào tệp manifest `builder-config.yaml` của OpenTelemetry Collector Builder (OCB) để build lại custom binary, hoặc tạm thời cấu hình probe kiểm tra cổng metrics nội bộ (`:8888/metrics`) trong lúc chờ cập nhật image."
+        knowledge: "Khi tự đóng gói Collector bằng OCB, chỉ những thành phần được liệt kê tường minh trong `extensions`, `receivers`, `processors`, `exporters` của builder manifest mới có mặt trong binary; thiếu `healthcheckextension` khiến `health_check` cấu hình trong YAML không chạy được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "ConfigMap chứa cấu hình Collector có lỗi indent YAML; rollout khiến tất cả pod gateway crash và agent tiếp tục retry vào endpoint không có backend."
+        resolve: "Thiết lập bước kiểm tra cú pháp YAML + `otelcol validate` bắt buộc trong CI pipeline, cấu hình `Deployment.spec.strategy.rollingUpdate.maxUnavailable: 0` (hoặc triển khai canary 1 pod) để Kubernetes giữ nguyên các pod cũ khỏe mạnh nếu pod mới CrashLoopBackOff."
+        knowledge: "Collector parse toàn bộ YAML cấu hình lúc khởi động và thoát ngay với exit code khác 0 nếu sai thụt lề (indent). Chiến lược rollout thay thế an toàn kết hợp CI validation ngăn chặn lỗi cú pháp đánh sập đồng loạt cả cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Nhóm cập nhật cấu hình qua GitOps nhưng một số Collector replica chưa reconcile; telemetry cùng service được xử lý bởi hai pipeline khác nhau trong giai đoạn chuyển tiếp."
+        resolve: "Sử dụng chiến lược triển khai đồng bộ như gắn hash nội dung ConfigMap vào pod annotation (hoặc dùng OpenTelemetry Operator / Stakater Reloader) để buộc RollingUpdate đồng đều tất cả pod, kết hợp thiết kế thay đổi cấu hình tương thích ngược trong suốt thời gian chuyển tiếp."
+        knowledge: "Collector không tự động đọc lại ConfigMap khi chỉ cập nhật nội dung ConfigMap mà pod không restart (trừ khi có sidecar reloader). Việc reconcile không đồng đều giữa các replica tạo ra cửa sổ mixed-config xử lý dữ liệu thiếu nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Collector config được reload nhưng không có kiểm tra config validate trong CI; một lỗi tên processor chỉ phát hiện khi production pod restart."
+        resolve: "Thêm job CI chạy `otelcol validate --config=<path>` sử dụng chính phiên bản container image đang dùng ở production cho mọi Pull Request sửa đổi cấu hình, kết hợp chạy smoke test với `telemetrygen` trước khi hợp nhất."
+        knowledge: "Lệnh `otelcol validate` thực hiện giải mã YAML, kiểm tra kiểu component tồn tại trong binary và xác minh cấu trúc liên kết pipeline mà không cần mở cổng mạng hay kết nối backend thật, giúp bắt lỗi cấu hình ngay từ môi trường CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Đội bật zpages và pprof để chẩn đoán Collector nhưng endpoint debug mở trên interface công khai; thông tin pipeline và profiling có thể bị truy cập ngoài phạm vi vận hành."
+        resolve: "Cấu hình `extensions.zpages.endpoint: localhost:55679` và `extensions.pprof.endpoint: localhost:1777` (chỉ truy cập qua `kubectl port-forward` khi điều tra sự cố), hoặc tắt hoàn toàn hai extension này trên cấu hình production mặc định và dùng NetworkPolicy chặn cổng debug."
+        knowledge: "`zpages` hiển thị thông tin chi tiết về các pipeline, độ trễ và mẫu trace đang xử lý, còn `pprof` cho phép dump heap/CPU profile của tiến trình; phơi bày các cổng này trên `0.0.0.0` tạo rủi ro rò rỉ thông tin nội bộ và có thể bị khai thác gây tải CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        situation: "Collector internal telemetry được export về chính Collector qua OTLP receiver; pipeline tạo vòng lặp telemetry và số log/metric internal tăng liên tục."
+        resolve: "Cấu hình `service.telemetry.metrics` và `logs` xuất qua một kênh độc lập ngoài chính Collector đó (ví dụ để Prometheus scrape trực tiếp cổng `:8888`, hoặc đẩy OTLP self-telemetry sang một cụm Collector meta-monitoring tách biệt hẳn)."
+        knowledge: "Nếu cấu hình `service.telemetry` đẩy log/metric nội bộ vào đúng endpoint OTLP của chính nó đang nhận, mỗi log/metric xuất ra lại đi qua pipeline và phát sinh thêm log/metric nội bộ mới, tạo ra vòng lặp tự khuếch đại vô hạn (telemetry feedback loop)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        situation: "Exporter debug gửi dữ liệu trở lại cùng OTLP endpoint mà Collector đang nhận; một cấu hình test bị giữ trong production và tạo vòng lặp export."
+        resolve: "Gỡ bỏ exporter test/chuyển tiếp vòng lặp khỏi `service.pipelines.*.exporters`, áp dụng kiểm tra trong CI phát hiện mọi exporter có `endpoint` trùng với IP/Service/port của chính Collector hiện tại, và sử dụng môi trường staging cô lập cho kiểm thử."
+        knowledge: "Chuyển tiếp đầu ra của một exporter quay lại chính receiver của cùng pipeline hoặc cùng tầng gateway tạo thành chu trình kín, nhanh chóng làm đầy `sending_queue` và cạn bộ nhớ vì dữ liệu cũ liên tục quay vòng và được nhân bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm soát Cardinality, Chuyển đổi Signal và Partial Success"
+    cases:
+      - index: 0
+        situation: "Collector nhận telemetry từ một service có hàng triệu resource attributes khác nhau; memory và series count tăng dù request volume ổn định."
+        resolve: "Kiểm tra và loại bỏ các khóa biến thiên theo từng request/phiên (như `request_id`, `user_id`, `session_id`) khỏi `resource.attributes` bằng `resource`/`transform` processor (chuyển chúng xuống cấp record attributes hoặc xóa bỏ nếu không cần cho metric), và yêu cầu đội phát triển sửa lại cấu hình `Resource` trong SDK."
+        knowledge: "Resource attributes là khóa định danh thực thể nguồn được lưu giữ dài hạn trong cache nội bộ của Collector và thường chuyển thành label trên toàn bộ metrics sinh ra. Đặt giá trị high-cardinality ở `Resource` làm phình RAM ở `batch`, `spanmetrics` và bùng nổ số series tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm bật spanmetrics connector trên trace có URL path chứa order ID; metric labels tạo cardinality gần bằng số giao dịch và backend Prometheus tăng dung lượng nhanh."
+        resolve: "Cấu hình `transform` processor chạy trước `spanmetrics` connector để chuẩn hóa `url.path`/`http.target` (dùng regex thay thế UUID/số ID bằng placeholder như `/orders/{id}` hoặc chỉ giữ `http.route`), và chỉ đưa các trường có cardinality thấp vào `connectors.spanmetrics.dimensions`."
+        knowledge: "`spanmetrics` connector tạo một chuỗi thời gian Prometheus riêng cho mỗi tổ hợp giá trị của danh sách `dimensions`. Nếu một dimension chứa tham số động theo từng giao dịch (như order ID), số active time series sẽ tăng tuyến tính không giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Servicegraph connector xử lý nhiều cặp service và dimension tùy chỉnh; số edge và series tăng mạnh khi thêm tenant_id làm dimension."
+        resolve: "Gỡ bỏ `tenant_id` (hoặc các thuộc tính high-cardinality) khỏi danh sách `dimensions` của `connectors.servicegraph` nếu đồ thị phụ thuộc chỉ cần ở mức service-to-service, hoặc giới hạn `dimensions` chỉ gồm các khóa ít giá trị như `deployment.environment` và áp đặt `store.max_items` bảo vệ RAM."
+        knowledge: "Số chuỗi thời gian của `servicegraph` connector tăng theo tích Đề-các của `(số cạnh client-server) x (số tổ hợp dimensions)`. Thêm chiều phân mảnh như `tenant_id` nhân cấp số lượng edge series lên theo số lượng tenant và nhanh chóng làm quá tải TSDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Collector tail sampling dùng decision cache quá nhỏ so với số trace đồng thời; decision cho trace cũ bị mất và span đến muộn được xử lý như trace mới."
+        resolve: "Tăng kích thước `decision_cache.non_sampled_cache_size` (và `sampled_cache_size` nếu có tách riêng) cũng như `num_traces` trong `processors.tail_sampling` lớn hơn nhiều lần số trace mới phát sinh trong khoảng `decision_wait + max_late_span_delay`, đồng thời theo dõi metric eviction của `tail_sampling`."
+        knowledge: "`tail_sampling` sử dụng bộ đệm quyết định LRU (`decision_cache`) để nhớ kết quả Sampled/NotSampled cho các span đến muộn sau khi hết `decision_wait`. Khi cache quá nhỏ, các quyết định cũ bị đẩy ra sớm khiến span đến sau tạo thành một trace cụt mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một trace có hàng nghìn spans do instrumentation lặp ở client và server; Collector giữ toàn bộ spans trong tail sampling window và bị memory pressure trong giờ cao điểm."
+        resolve: "Sửa lỗi instrumentation lặp (hoặc dùng `filter` processor cắt bỏ các internal/noisy child spans vô nghĩa trước `tail_sampling`), giảm `decision_wait` xuống ngưỡng cần thiết, đặt `memory_limiter` trước `tail_sampling` và phân tán tải bằng `loadbalancing` exporter tới nhiều replica."
+        knowledge: "Mức tiêu thụ RAM của `tail_sampling` phụ thuộc vào tổng số span nằm trong các trace đang mở chứ không chỉ số lượng trace ID. Một lượng nhỏ các 'mega-trace' chứa hàng nghìn span có thể chiếm hết bộ nhớ của bộ đệm `tail_sampling`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "SDK gửi spans với trace ID không hợp lệ từ một thư viện legacy; Collector nhận record nhưng exporter từ chối hoặc backend không thể hiển thị trace, trong khi số received spans vẫn tăng."
+        resolve: "Kiểm tra log lỗi của exporter và dùng `filter` hoặc `transform` processor phát hiện/loại bỏ hoặc sinh lại hợp lệ các span có `trace_id == TraceID(0x00...)` (all-zero) hoặc sai định dạng, đồng thời nâng cấp thư viện instrumentation legacy để sinh TraceID 128-bit chuẩn W3C."
+        knowledge: "Receiver OTLP chấp nhận cấu trúc protobuf miễn đúng kiểu byte, nhưng nhiều backend tracing từ chối hoặc không liên kết được trace nếu `trace_id` toàn số 0 hoặc `span_id` không hợp lệ theo chuẩn W3C Trace Context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Collector nhận metrics delta nhưng exporter backend chỉ hỗ trợ cumulative; sau restart gateway, giá trị counter bắt đầu lại và dashboard hiển thị spike hoặc reset không đúng."
+        resolve: "Thêm `deltatocumulative` processor vào pipeline `metrics` trước exporter (và chỉ giữ trạng thái trên một gateway cố định qua routing theo resource/metric nếu nhiều replica), hoặc chuyển SDK phát trực tiếp dạng `Cumulative` tương thích với backend đích."
+        knowledge: "Chuyển đổi từ `Delta` sang `Cumulative` đòi hỏi Collector phải lưu giữ tổng tích lũy theo từng chuỗi thời gian trong RAM. Khi Collector restart hoặc chạy nhiều replica không định tuyến dính, bộ đếm tích lũy bị đặt lại về 0 và gây nhiễu biểu đồ `rate()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Collector chuyển histogram exponential sang backend chỉ hỗ trợ classic histogram; bucket bị chuyển đổi không tương đương và p99 trên Grafana thay đổi sau khi migration."
+        resolve: "Hiệu chỉnh lại ranh giới `explicit buckets` của classic histogram trên SDK (hoặc kiểm tra cấu hình chuyển đổi bucket) khớp sát với dải phân bố độ trễ thực tế của dịch vụ (đặc biệt quanh vùng p95-p99), hoặc nâng cấp backend hỗ trợ Native/Exponential Histogram trực tiếp qua `prometheusremotewrite`."
+        knowledge: "Exponential histogram dùng công thức tăng trưởng lũy thừa động nên đạt độ chính xác cao ở nhiều dải giá trị mà không cần cấu hình tay, còn classic histogram nội suy tuyến tính trong các bucket cố định. Chênh lệch độ mịn bucket quanh vùng tail làm thay đổi kết quả hàm `histogram_quantile`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Metrics pipeline dùng cumulative-to-delta processor nhưng state không được lưu bền vững qua restart; sau khi pod thay thế, delta đầu tiên không phản ánh đúng lượng tăng."
+        resolve: "Cấu hình `initial_value: drop` (hoặc `keep` tùy ngữ nghĩa) phù hợp trong `processors.cumulativetodelta` để tránh coi toàn bộ giá trị tích lũy trước restart là một cú tăng đột biến trong một chu kỳ (hoặc tránh sai lệch điểm đầu), đồng thời dùng `StatefulSet` kết hợp định tuyến nhất quán cho gateway chạy `cumulativetodelta`."
+        knowledge: "`cumulativetodelta` giữ giá trị điểm trước đó trong bộ nhớ để tính hiệu `current - previous`. Sau khi pod thay thế mất trạng thái cũ trong RAM, điểm dữ liệu đầu tiên nhận được sẽ thiếu mốc tham chiếu trước đó để tính đúng phần gia tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm dùng attributes processor thêm tenant label vào mọi datapoint; số chuỗi thời gian tăng theo tenant và exporter Prometheus bắt đầu chậm."
+        resolve: "Đánh giá các metric hạ tầng/dùng chung không cần tách theo tenant để không gắn `tenant` label lên chúng (chỉ giữ `tenant` cho nhóm metric nghiệp vụ thực sự cần), kết hợp dùng `filter`/`metricstransform` cắt bớt nhãn dư thừa và tăng tài nguyên hoặc tách cụm Prometheus/Mimir theo tenant."
+        knowledge: "Thêm một label mới có N giá trị vào mọi metric point có thể nhân tổng số active series trong TSDB lên tới N lần. Mức độ gia tăng cardinality làm chậm cả bước chuyển đổi của `prometheus` exporter lẫn quá trình ghi/truy vấn của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Collector chuyển metric name theo quy ước mới nhưng recording rules vẫn truy vấn tên cũ; metrics vẫn được ingest nhưng dashboard và alerts hiển thị No data."
+        resolve: "Áp dụng chiến lược xuất song song hai tên metric trong giai đoạn chuyển đổi (giữ metric cũ và tạo bản sao mang tên mới bằng `metricstransform` / `transform` processor), cập nhật toàn bộ PromQL recording rules, alert rules và Grafana dashboards sang tên mới trước khi tắt tên cũ."
+        knowledge: "Thay đổi tên metric trực tiếp tại pipeline làm đứt ngay lập tức các recording rules và cảnh báo đang tham chiếu tên cũ ở backend, dù dữ liệu mới vẫn đang được ghi vào hệ thống bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Exporter Prometheus trong Collector scrape được nhưng không có target labels cluster và region; dữ liệu từ nhiều gateway bị gộp và không thể khoanh vùng."
+        resolve: "Gắn `cluster` và `region` vào `resource` attributes của Collector (qua `resource` hoặc `resourcedetection` processor) và cấu hình `resource_to_telemetry_conversion.enabled: true` trên `exporters.prometheus`, hoặc bổ sung `relabel_configs`/external_labels tại Prometheus server khi scrape từng gateway."
+        knowledge: "Mặc định `prometheus` exporter không chuyển toàn bộ `resource.attributes` thành metric labels (ngoại trừ một số nhãn như `service.name` đưa vào `target_info`). Bật `resource_to_telemetry_conversion` hoặc cấu hình `target_labels` ở phía scraper giúp bảo toàn chiều `cluster`/`region`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Collector dùng prometheusremotewrite exporter nhưng remote endpoint yêu cầu tenant header; cấu hình header không được gắn cho một pipeline và chỉ metrics của pipeline đó bị 401."
+        resolve: "Khai báo rõ `headers` (ví dụ `X-Scope-OrgID: <tenant>`) hoặc `auth.authenticator` trong từng khối exporter `prometheusremotewrite/<tenant>` tương ứng, hoặc dùng cấu trúc `routing` connector tách từng tenant ra đúng instance exporter có header xác thực riêng."
+        knowledge: "Các TSDB đa tenant (như Mimir, Cortex, Thanos) dựa vào HTTP header (như `X-Scope-OrgID`) trên từng request `prometheusremotewrite` để xác định tenant đích. Thiếu header ở một named exporter sẽ bị từ chối 401/400 ngay tại đầu endpoint nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Remote write queue tích tụ khi backend metrics chậm; Collector tiếp tục nhận OTLP và memory limiter bắt đầu từ chối dữ liệu dù backend cuối cùng vẫn đang hoạt động."
+        resolve: "Cấu hình `remote_write_queue` với `queue_size` hợp lý kết hợp `batch` processor và `max_samples_per_send` tối ưu cho `prometheusremotewrite` exporter, gắn `file_storage` nếu cần đệm qua đợt chậm kéo dài và hạ mức cảnh báo để phát hiện backend metrics chậm trước khi `memory_limiter` phải từ chối dữ liệu."
+        knowledge: "Khi tốc độ ghi của `prometheusremotewrite` giảm xuống do backend chậm, hàng đợi xuất dữ liệu giữ lại các `TimeSeries` trong RAM cho tới khi đầy và gây áp lực lên `memory_limiter`, khiến processor này phải chủ động từ chối đầu vào OTLP để tránh OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Logs pipeline dùng batch processor nhưng exporter file ghi theo từng record; cấu hình batch không cải thiện throughput và làm tăng thời gian chờ log trước khi xuất."
+        resolve: "Điều chỉnh `batch` processor cho pipeline `logs` có `timeout` ngắn hơn hoặc loại bỏ `batch` không cần thiết nếu đích là `file` exporter ghi cục bộ có cơ chế flush riêng (hoặc bật `flush_interval` phù hợp trên `file` exporter), vì gom lô ở `batch` chỉ tối ưu cho các exporter truyền mạng như OTLP/HTTP/Kafka."
+        knowledge: "`batch` processor tối ưu hiệu suất bằng cách giảm số lượng lời gọi RPC/HTTP qua mạng. Với exporter ghi tuần tự ra đĩa cục bộ theo từng bản ghi (`file` exporter), việc giữ chờ ở `batch` chỉ làm tăng độ trễ xuất hiện log trên tệp mà không giảm số lần ghi I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một Collector có logs và traces pipeline cùng ghi tới Kafka nhưng topic và partition key không tách; lưu lượng log lớn chiếm partition và consumer xử lý trace bị chậm."
+        resolve: "Khai báo hai exporter Kafka tách biệt trong `exporters` (ví dụ `kafka/logs` xuất vào `topic: otel-logs` và `kafka/traces` xuất vào `topic: otel-traces`) với cấu hình partition key và số partition riêng cho từng tín hiệu."
+        knowledge: "Dùng chung một Kafka topic cho cả logs khối lượng lớn và traces làm consumer trace phải đọc lọc qua toàn bộ log không liên quan và chịu chung nghẽn partition (head-of-line blocking). Tách topic theo signal là thực hành chuẩn khi đệm qua Kafka."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Exporter OTLP trả lỗi partial success với rejected data points; nhóm chỉ theo dõi HTTP status 200 nên không phát hiện backend đã từ chối một phần telemetry."
+        resolve: "Kiểm tra `partial_success` warning trong log nội bộ của Collector exporter, thiết lập giám sát và cảnh báo trực tiếp trên metric `otelcol_exporter_send_failed_*` (vốn ghi nhận số lượng span/log/metric point bị từ chối trong partial success dù HTTP trả 200) để phát hiện mất dữ liệu một phần."
+        knowledge: "Theo đặc tả OTLP, backend có thể trả về phản hồi thành công (gRPC OK / HTTP 200) kèm trường `partial_success` ghi số lượng bản ghi bị từ chối (`rejected_spans`/`rejected_data_points`). Chỉ theo dõi HTTP 200 sẽ bỏ sót hoàn toàn tình trạng mất dữ liệu từng phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Collector nhận OTLP request lớn và backend trả partial success; SDK không nhận được số record bị reject vì Collector chỉ log tổng số export failure mà không ghi signal cụ thể."
+        resolve: "Tách riêng exporter theo signal và theo dõi bộ đếm tách biệt `otelcol_exporter_send_failed_spans`, `otelcol_exporter_send_failed_log_records` và `otelcol_exporter_send_failed_metric_points` kết hợp thu thập log cảnh báo exporter ở mức `warn` để biết chính xác loại signal và lô dữ liệu nào bị backend từ chối một phần."
+        knowledge: "Vì Collector hoạt động bất đồng bộ qua `batch` và `sending_queue` sau khi đã ACK cho SDK đầu vào, phản hồi `partial_success` từ backend cuối không thể truyền ngược về SDK gốc. Do đó trách nhiệm giám sát và cảnh báo thuộc về lớp telemetry nội bộ của Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Nhóm cấu hình queue và retry giống nhau cho audit logs và debug traces; khi backend chậm, telemetry ít quan trọng chiếm queue khiến audit events bị trễ hoặc drop."
+        resolve: "Tách thành hai pipeline và hai exporter độc lập (`otlp/audit` với `file_storage` persistent queue dung lượng lớn và `retry_on_failure` dài hạn; `otlp/debug-traces` với queue nhỏ hơn hoặc `tail_sampling`/`filter` giảm tải), đảm bảo debug traces không dùng chung hàng đợi hay bộ nhớ đệm với audit logs."
+        knowledge: "Chia sẻ chung queue và chính sách retry giữa dữ liệu tuân thủ (audit) và dữ liệu chẩn đoán khối lượng lớn (debug traces) khiến dữ liệu giá trị thấp chiếm dụng hết tài nguyên đệm trong sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Collector có hai exporters, một backend nội bộ và một SaaS; exporter SaaS bị rate limit và retry lâu, làm shared pipeline queue ảnh hưởng đến dữ liệu nội bộ."
+        resolve: "Tách luồng fan-out sang hai pipeline/exporter riêng biệt có `sending_queue` và `retry_on_failure` độc lập (ví dụ dùng `routing` hoặc `forward` connector chia từ receiver ra hai nhánh pipeline với cấu hình exporter riêng), ngăn lỗi 429 từ SaaS lan ngược sang backend nội bộ."
+        knowledge: "Trong kiến trúc đa đích (multi-destination fan-out), mỗi backend có độ trễ, giới hạn rate limit và SLA khác nhau; chỉ khi mỗi exporter chạy với `sending_queue` riêng biệt thì lỗi chậm của đích ngoài mới không kéo chậm đích nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Độ tin cậy, Tài nguyên Hệ thống, Vận hành và Kiểm thử Pipeline"
+    cases:
+      - index: 0
+        situation: "Gateway nhận log với timestamp gốc nhưng transform processor ghi đè bằng observed timestamp; sau outage, dữ liệu backlog xuất hiện như mới và không còn đo được event age."
+        resolve: "Sửa câu lệnh `transform` processor để giữ nguyên trường `time_unix_nano` (thời điểm sự kiện gốc từ log) và chỉ ghi thời gian gateway tiếp nhận vào `observed_time_unix_nano` hoặc một thuộc tính riêng (`gateway.observed_at`), giúp backend đo chính xác độ trễ xử lý backlog sau sự cố."
+        knowledge: "Mô hình OpenTelemetry LogRecord phân tách rõ `Timestamp` (thời điểm sự kiện xảy ra) và `ObservedTimestamp` (thời điểm collector đọc/nhận bản ghi). Ghi đè `Timestamp` ở gateway làm sai lệch mốc lịch sử sự kiện và xóa mất dấu hiệu backlog delay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm kiểm tra Collector bằng số records accepted nhưng không so với exported, refused và dropped; pipeline báo nhận đủ dữ liệu trong khi backend thiếu hàng triệu spans."
+        resolve: "Thiết lập bảng đối soát luồng qua các metric chuẩn `otelcol_receiver_accepted_*`, `otelcol_processor_refused_*`, `otelcol_processor_dropped_*` (từ `filter`/`tail_sampling`), `otelcol_exporter_enqueue_failed_*` và `otelcol_exporter_sent_*`, đối chiếu đầu vào với đầu ra tại từng hop."
+        knowledge: "Chỉ số `receiver_accepted` chỉ xác nhận receiver đã tiếp nhận batch vào pipeline, chưa chứng minh bản ghi vượt qua `memory_limiter`, `filter` hay được `exporter` gửi thành công. Cần phương trình cân bằng từng tầng để phát hiện thất thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Collector exporter retry làm tăng số bản ghi ở backend sau timeout; nhóm so accepted với stored mà không tính at-least-once delivery và không có event ID để deduplicate."
+        resolve: "Tăng `timeout` trên exporter lớn hơn p99 thời gian phản hồi của backend để giảm retry giả, tính toán tỷ lệ trùng lặp bằng metric số lần retry và triển khai định danh duy nhất (như `log.record.uid` hoặc cặp `trace_id`+`span_id`) nếu backend cần khử trùng lặp sau giao nhận `at-least-once`."
+        knowledge: "Collector sử dụng cơ chế truyền nhận `at-least-once` khi bật `retry_on_failure`; mọi gói tin timeout trước khi nhận ACK đều có thể được gửi lại dù backend đã ghi thành công, khiến số bản ghi lưu trữ có thể lớn hơn số bản ghi đầu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội muốn xác minh cấu hình mới giảm 30% chi phí telemetry; họ chỉ đo số byte export nhưng không so mức độ đầy đủ của trace, tỷ lệ lỗi bị giữ và khả năng điều tra sau một bài diễn tập."
+        resolve: "Thiết lập bộ tiêu chí đánh giá song song gồm: phần trăm giảm byte/records xuất ra kết hợp kiểm chứng qua diễn tập sự cố (tỷ lệ giữ 100% trace lỗi/chậm ở `tail_sampling`, giữ đầy đủ log ERROR/audit và không mất các metric SLO cốt lõi), thay vì chỉ tối ưu mù quáng theo dung lượng."
+        knowledge: "Giảm chi phí ingest dễ dẫn đến mất khả năng quan sát nếu cắt nhầm dữ liệu có giá trị chẩn đoán cao. Kiểm thử thay đổi cấu hình lọc/lấy mẫu bắt buộc phải gắn với bài diễn tập điều tra sự cố thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong một đợt mất mạng tới backend, Collector gateway queue tăng và pod được autoscale; khi mạng phục hồi, tất cả replica xả backlog cùng lúc làm backend quá tải lần hai."
+        resolve: "Cấu hình `retry_on_failure` với `initial_interval`, `max_interval` và randomization jitter đủ giãn cách, giới hạn `sending_queue.num_consumers` hợp lý trên mỗi replica và áp dụng cơ chế rate limiting đầu ra (hoặc giảm `maxReplicas` HPA khi nghẽn backend) để làm mượt tốc độ xả bù."
+        knowledge: "Nhiều replica cùng giữ backlog trong queue sẽ đồng loạt mở lại kết nối và bắn toàn bộ tồn đọng với công suất tối đa khi backend vừa hồi phục (thundering herd recovery), dễ đánh sập backend lần thứ hai nếu không có backoff jitter và điều tiết concurrency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Collector agent bị mất kết nối gateway trong 45 phút; file storage extension chưa được cấu hình và agent chỉ có memory queue, nên telemetry trong thời gian outage biến mất khi pod restart."
+        resolve: "Bật `extensions.file_storage` gắn vào `hostPath` bền vững trên mỗi node cho DaemonSet agent và khai báo `sending_queue.storage: file_storage` trên exporter gửi về gateway, tính toán dung lượng đĩa dự phòng đủ cho ít nhất 1-2 giờ mất kết nối."
+        knowledge: "Hàng đợi mặc định trong RAM của Collector agent mất sạch toàn bộ dữ liệu tồn đọng mỗi khi container khởi động lại hoặc bị node thu hồi bộ nhớ; `file_storage` giúp agent đệm bền vững qua các chu kỳ restart trong thời gian gateway mất kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một cụm Collector chạy active-active nhưng hai replica không chia sẻ state của tail sampling; cùng trace được gửi qua hai đường và backend nhận quyết định sampling không nhất quán."
+        resolve: "Loại bỏ việc gửi trực tiếp vào hai replica `tail_sampling` độc lập; đặt lớp gateway stateless sử dụng `loadbalancing` exporter với `routing_key: traceID` phía trước để định tuyến tất cả span của cùng một trace về duy nhất một replica `tail_sampling` xử lý."
+        knowledge: "`tail_sampling` không đồng bộ trạng thái giữa các pod Collector; khi chạy active-active ngang hàng không có lớp điều phối theo `traceID`, hai replica có thể giữ một nửa trace ở nơi này và bỏ nửa còn lại ở nơi kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội nâng cấp Collector version và một số component contrib đổi cấu hình; file config vẫn parse được nhưng component không còn hỗ trợ option cũ và pipeline không chạy như trước."
+        resolve: "Kiểm tra mục Breaking Changes và Deprecations trong release notes của phiên bản Collector mới, chạy `otelcol validate` kèm bài test smoke thực tế trên môi trường staging dùng `telemetrygen` đối chiếu đầu ra trước và sau nâng cấp trước khi rollout production."
+        knowledge: "Trong hệ sinh thái OpenTelemetry Collector contrib, các component đang phát triển có thể thay đổi hành vi mặc định hoặc ngưng hỗ trợ một số tham số cấu hình cũ (hoặc đổi sang connector/OTTL mới) mà không làm gãy ngay cú pháp YAML cơ bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một Collector dùng health_check extension nhưng readiness chỉ xác nhận process và receiver; exporter queue đã đầy và mọi dữ liệu mới bị từ chối mà pod vẫn Ready."
+        resolve: "Giữ `health_check` đánh giá trạng thái tiến trình và thiết lập hệ thống cảnh báo chủ động trên `otelcol_exporter_queue_size`, `otelcol_exporter_enqueue_failed_*` và `otelcol_processor_refused_*`, kết hợp quy trình điều tra/xử lý backend hoặc định tuyến failover thay vì để Kubernetes rút pod khỏi Service làm ngắt kết nối toàn bộ agent."
+        knowledge: "Khi `sending_queue` đầy do lỗi backend chung, đánh dấu pod `NotReady` chỉ khiến các pod còn lại gánh dồn tải và nhanh chóng đầy theo; do đó giám sát queue và cảnh báo tự động là cơ chế phản ứng đúng đắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội trực theo dõi CPU Collector và không thấy tăng, nhưng metric exporter_enqueue_failed tăng nhanh; network backend bị chặn và telemetry đang mất dù resource usage thấp."
+        resolve: "Kiểm tra ngay kết nối mạng, TLS và firewall/NetworkPolicy tới endpoint backend từ pod Collector, bật cảnh báo mức Critical khi `rate(otelcol_exporter_enqueue_failed_spans[1m]) > 0` (hoặc `_log_records`, `_metric_points`), đồng thời tăng `queue_size` gắn `file_storage` để tránh mất dữ liệu trong các lần gián đoạn mạng ngắn."
+        knowledge: "`otelcol_exporter_enqueue_failed_*` tăng khi hàng đợi `sending_queue` đã đầy 100% và mọi batch mới đi tới exporter đều bị loại bỏ ngay lập tức; quá trình từ chối này tiêu tốn rất ít CPU nên biểu đồ CPU sẽ giảm hoặc đi ngang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Collector memory usage ổn định nhưng file descriptor tăng dần do exporter không đóng kết nối; sau vài giờ process không mở được socket mới và pipeline dừng export."
+        resolve: "Kiểm tra cấu hình HTTP/gRPC connection pool trên exporter (`max_idle_conns`, `idle_conn_timeout`, `read_buffer_size`) và `filelog` receiver (`max_concurrent_files`, đóng handle tệp đã rotate/xóa), nâng giới hạn `ulimit -n` cho container và theo dõi `process_open_fds` để phát hiện rò rỉ file descriptor sớm."
+        knowledge: "Mỗi kết nối mạng mở hoặc tệp log đang giữ handle đều tiêu tốn một file descriptor (FD) của hệ điều hành. Khi đạt trần `nofile` (`ulimit -n`), Collector không thể mở socket xuất dữ liệu hoặc đọc tệp mới dù RAM và CPU vẫn còn dư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một gateway nhận nhiều client gRPC HTTP/2 giữ kết nối lâu; giới hạn connection và stream không phù hợp làm một số client mới không thiết lập được phiên dù CPU còn dư."
+        resolve: "Điều chỉnh tham số `max_concurrent_streams` và `keepalive.server_parameters` (`max_connection_idle`, `max_connection_age`) trong `receivers.otlp.protocols.grpc`, kết hợp tăng giới hạn FD và mở rộng thêm replica gateway hoặc đặt các agent qua một lớp gom tải để giảm số kết nối trực tiếp."
+        knowledge: "gRPC server trong Collector giới hạn số lượng stream đồng thời trên mỗi kết nối và chịu trần tài nguyên socket của container; khi hàng nghìn client mở giữ kết nối dài hạn không đóng, các client mới có thể bị từ chối hoặc treo kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Collector chạy trên node có disk pressure; file storage extension không ghi được checkpoint và queue persistent, nhưng pipeline tiếp tục nhận record cho tới khi mất dữ liệu."
+        resolve: "Đặt cảnh báo sớm dung lượng đĩa của node và `PersistentVolume` ở ngưỡng 75%, giới hạn kích thước tối đa của `file_storage` (`compaction`, đặt `queue_size` khớp dung lượng đĩa cấp phát), và kiểm tra cấu hình xử lý lỗi I/O để không để `DiskPressure` làm kubelet evict toàn bộ pod Collector."
+        knowledge: "`file_storage` extension ghi trạng thái bbolt/tệp xuống đĩa liên tục; khi đĩa đầy hoặc node rơi vào trạng thái `DiskPressure`, thao tác ghi checkpoint và persistent queue thất bại và pod Collector có nguy cơ bị kubelet thu hồi (evicted)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm triển khai Collector bằng DaemonSet nhưng không cấu hình tolerations cho node có workload nhạy cảm; log của các pod trên node đó không được thu thập."
+        resolve: "Bổ sung `tolerations` khớp với các `taints` của node chuyên dụng (hoặc toleration `operator: Exists` có kiểm soát theo chính sách cụm) vào `DaemonSet` manifest của Collector agent để bảo đảm agent được lập lịch trên 100% node cần thu thập."
+        knowledge: "Trong Kubernetes, DaemonSet không tự động bỏ qua taints trên các node chuyên dụng (như node GPU, node database hoặc control-plane). Thiếu `tolerations` phù hợp làm agent Collector không chạy trên các node đó và tạo điểm mù thu thập log/hostmetrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Agent Collector gắn metadata pod bằng IP nhưng pod network dùng hostPort và NAT; k8sattributes processor liên kết nhầm record với workload khác có cùng địa chỉ sau tái sử dụng."
+        resolve: "Truyền trực tiếp `k8s.pod.uid` qua Kubernetes Downward API vào biến môi trường `OTEL_RESOURCE_ATTRIBUTES` của ứng dụng và cấu hình `pod_association` trong `k8sattributes` ưu tiên khớp theo `resource_attribute: k8s.pod.uid` thay vì chỉ dựa vào IP nguồn kết nối."
+        knowledge: "Địa chỉ IP pod có thể bị tái sử dụng nhanh hoặc bị che khuất bởi `hostNetwork`/`hostPort`/NAT khiến `k8sattributes` liên kết sai pod trong bộ nhớ đệm. `k8s.pod.uid` là khóa định danh duy nhất tuyệt đối theo vòng đời từng pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một gateway nhận OTLP từ cluster staging và production nhưng route dựa trên resource.environment do client tự gửi; client production có thể khai báo staging và dữ liệu đi nhầm backend."
+        resolve: "Tách riêng gateway/endpoint theo môi trường (hoặc xác thực từng cluster qua mTLS/token riêng kèm `include_metadata: true`) để gateway ghi đè cứng `deployment.environment` dựa trên danh tính kết nối tin cậy của cluster trước khi chạy `routing` connector."
+        knowledge: "Thuộc tính `deployment.environment` trong payload từ client có thể bị gán nhầm trong file cấu hình ứng dụng. Định tuyến phân tách môi trường tin cậy phải dựa vào ranh giới mạng hoặc danh tính xác thực ở tầng thu nhận thay vì thuộc tính tự khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Collector xử lý telemetry của nhiều tenant nhưng không áp quota theo tenant; một tenant gửi burst lớn chiếm memory và exporter queue của gateway chung."
+        resolve: "Áp dụng định tuyến cô lập hoặc đặt lớp rate limiting theo tenant (tách pool collector/gateway riêng cho tenant lớn hoặc dùng `routing` connector chia vào các exporter có `sending_queue` riêng cho từng tenant) để tránh một tenant gây cạn tài nguyên bộ đệm chung."
+        knowledge: "Khi mọi tenant dùng chung một pipeline và một `memory_limiter`/`sending_queue`, xung tải từ một tenant duy nhất sẽ đẩy `memory_limiter` sang trạng thái từ chối toàn cục và làm mất telemetry của tất cả tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Trong quá trình drain node, Collector DaemonSet bị terminate trước khi flush queue; terminationGracePeriodSeconds ngắn hơn thời gian drain và telemetry cuối cùng không được gửi."
+        resolve: "Tăng `terminationGracePeriodSeconds` trên PodSpec của Collector (ví dụ lên 60-120 giây) lớn hơn tổng thời gian xả batch và flush `sending_queue` khi nhận tín hiệu `SIGTERM`, kết hợp bật `file_storage` persistent queue để phần dữ liệu chưa kịp đẩy vẫn còn an toàn trên đĩa."
+        knowledge: "Khi nhận `SIGTERM`, Collector ngừng nhận kết nối mới và cố gắng flush các batch đang nằm trong processor và `sending_queue`. Nếu Kubernetes gửi `SIGKILL` trước khi quá trình shutdown hoàn tất, dữ liệu còn trong RAM sẽ mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Đội triển khai config mới có filter bỏ span thành công nhưng không chạy regression test cho trace hoàn chỉnh; sau phát hành, lỗi latency chỉ có ở response 200 không còn đủ dữ liệu điều tra."
+        resolve: "Xây dựng bộ regression test tự động cho cấu hình Collector (dùng `telemetrygen` hoặc fixture trace OTLP mẫu gồm cả span 200 chậm, span lỗi, span health-check) chạy qua Collector với `file`/`debug` exporter trong CI để kiểm chứng đầu ra trước mỗi lần sửa `filter` hoặc `tail_sampling`."
+        knowledge: "Thay đổi cấu hình `filter` hoặc `tail_sampling` rất dễ gây hệ quả ngoài ý muốn trên cấu trúc toàn vẹn của trace. Kiểm thử hồi quy trên bộ dữ liệu mẫu đầu-cuối là cách hiệu quả để phát hiện sai sót logic trước khi ra production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Nhóm bật verbose logging của Collector trong incident và gửi log nội bộ sang cùng pipeline; các thông báo exporter retry tạo thêm lượng log lớn và làm tăng áp lực lên chính Collector."
+        resolve: "Tắt ngay chế độ log `debug` của Collector (`service.telemetry.logs.level: info` hoặc `warn`), và tách kênh thu thập log nội bộ của chính Collector ra đường quan sát độc lập (không đẩy vòng ngược lại qua pipeline đang bị nghẽn của Collector đó)."
+        knowledge: "Khi exporter lỗi hàng loạt, mức log `debug` nội bộ sinh ra lượng lớn log retry mỗi giây; nếu luồng log này lại đi vào chính pipeline đang nghẽn (như DaemonSet thu stdout chính nó), hệ thống sẽ rơi vào vòng xoáy tự khuếch đại tải (positive feedback overload)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

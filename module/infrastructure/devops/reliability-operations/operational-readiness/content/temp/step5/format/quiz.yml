@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Quyền sở hữu, bảo mật vận hành và SLI/SLO"
+    questions:
+      - index: 0
+        question: "Dịch vụ mới có dashboard và kiểm thử chức năng đạt, nhưng chưa có nhóm chịu trách nhiệm ngoài giờ. Quyết định ORR nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phát hành khi pipeline CI/CD không còn lỗi kiểm thử và lịch đã chốt."
+            explanation: "Sai vì pipeline đạt kiểm thử chức năng không đảm bảo dịch vụ có người tiếp nhận và xử lý khi sự cố xảy ra ngoài giờ hành chính."
+          - id: B
+            answer: "Chuyển việc nhận cảnh báo cho đội phát triển sau ngày go-live."
+            explanation: "Sai vì chỉ định người nhận cảnh báo sau khi đã phát hành tạo khoảng trống trách nhiệm ngay từ thời điểm dịch vụ nhận traffic thật."
+          - id: C
+            answer: "Ghi số điện thoại hỗ trợ vào wiki rồi xem như đã bàn giao."
+            explanation: "Sai vì một số điện thoại tĩnh trên wiki không bảo đảm cơ chế trực xoay vòng, cam kết thời gian phản hồi hay lộ trình leo thang khi người đó bận."
+          - id: D
+            answer: "Chốt owner, lịch trực và đường escalation trước khi phát hành."
+            explanation: "Đúng vì Operational Readiness Review yêu cầu xác định rõ chủ sở hữu dịch vụ, lịch trực on-call và tuyến leo thang (escalation path) trước khi go-live."
+        correctAnswerId: D
+      - index: 1
+        question: "API có SLO thành công 99,9% đối với các yêu cầu hợp lệ. SLI nào phản ánh trực tiếp mục tiêu này khi đánh giá sẵn sàng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tỷ lệ VM hoạt động trên tổng số VM của cụm hạ tầng hiện tại."
+            explanation: "Sai vì VM đang chạy không chứng minh API xử lý đúng các yêu cầu nghiệp vụ; tiến trình có thể treo hoặc trả lỗi 5xx dù VM vẫn sống."
+          - id: B
+            answer: "Tỷ lệ yêu cầu hợp lệ thành công trên tổng yêu cầu hợp lệ."
+            explanation: "Đúng vì SLI này đo trực tiếp tỷ lệ good events / valid events theo đúng định nghĩa độ sẵn sàng và thành công mà người dùng API trải nghiệm."
+          - id: C
+            answer: "Tỷ lệ thời gian CPU dưới 80% của máy chạy API."
+            explanation: "Sai vì mức CPU là chỉ số tài nguyên nội bộ, không phản ánh tỷ lệ request thành công hay thất bại ở tầng API."
+          - id: D
+            answer: "Tỷ lệ ổ đĩa còn dung lượng trên tổng dung lượng cấp phát."
+            explanation: "Sai vì dung lượng đĩa trống chỉ là chỉ số hạ tầng phòng ngừa bão hòa lưu trữ, không đo trực tiếp chất lượng phản hồi API."
+        correctAnswerId: B
+      - index: 2
+        question: "Workload trên cloud dùng khóa quản trị cố định để đọc database, lưu trong cấu hình triển khai. Điều gì cần làm trước khi chấp thuận vận hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên khóa quản trị để khó đoán khi bị lộ trong log."
+            explanation: "Sai vì đổi tên không thu hẹp quyền hạn quá mức hay giải quyết việc lưu secret tĩnh dạng văn bản rõ trong cấu hình triển khai."
+          - id: B
+            answer: "Bật thêm audit log nhưng giữ quyền quản trị để tránh lỗi quyền sau nâng cấp."
+            explanation: "Sai vì audit log chỉ giúp phát hiện sau khi đã bị lạm dụng chứ không ngăn được thiệt hại diện rộng nếu khóa quản trị bị rò rỉ."
+          - id: C
+            answer: "Chuyển sang danh tính/quyền tối thiểu, quản lý và xoay secret an toàn."
+            explanation: "Đúng vì chuẩn sẵn sàng bảo mật vận hành đòi hỏi áp dụng nguyên tắc đặc quyền tối thiểu (như IAM role/tài khoản chỉ đọc khi chỉ cần đọc), tách secret khỏi file cấu hình bằng secret manager và hỗ trợ xoay vòng định kỳ."
+          - id: D
+            answer: "Chỉ mã hóa đường truyền, không đổi quyền của khóa đã cấp."
+            explanation: "Sai vì TLS bảo vệ dữ liệu trên đường truyền nhưng không giảm rủi ro khi bản thân khóa quản trị cố định nằm trong cấu hình bị lộ."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Năng lực hệ thống, chịu lỗi và triển khai an toàn"
+    questions:
+      - index: 0
+        question: "Dự kiến lượt truy cập tăng ba lần vào đợt mở bán; hệ thống chưa được thử tại mức tải này. Bằng chứng nào cần có trước go-live?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết quả thử tải gần mức dự báo, điểm nghẽn và khả năng mở rộng."
+            explanation: "Đúng vì ORR dựa trên bằng chứng thực nghiệm: phải có kết quả load test đạt hoặc vượt mức tải dự báo gấp ba, kèm phân tích nút thắt cổ chai và chứng minh cơ chế scale đáp ứng kịp."
+          - id: B
+            answer: "Số VM hiện tại cùng giả định mỗi VM đáp ứng mọi mức tăng tải."
+            explanation: "Sai vì khả năng chịu tải không tăng tuyến tính vô hạn và dễ vấp phải giới hạn kết nối DB, I/O hoặc lock khi tăng lưu lượng gấp ba."
+          - id: C
+            answer: "Báo cáo CPU của tuần ít người dùng để ngoại suy dịp mở bán."
+            explanation: "Sai vì ngoại suy tuyến tính từ tuần thấp tải bỏ qua hiện tượng bão hòa phi tuyến và tranh chấp tài nguyên ở mức tải cao."
+          - id: D
+            answer: "Danh sách instance dự phòng chưa kiểm chứng khả năng khởi tạo."
+            explanation: "Sai vì instance dự phòng chưa được kiểm thử cấp phát, gắn load balancer và nhận tải thực tế có thể thất bại đúng lúc cao điểm do quota hoặc cấu hình."
+        correctAnswerId: A
+      - index: 1
+        question: "Sự kiện dồn vào queue làm consumer xử lý chậm; ORR cần chứng minh hệ thống chịu được đợt tăng tải. Cách đánh giá nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi CPU của producer và bỏ qua backlog của hàng đợi."
+            explanation: "Sai vì bỏ qua backlog và chỉ nhìn CPU producer sẽ che lấp việc consumer bị tụt hậu và message tồn đọng quá hạn."
+          - id: B
+            answer: "Thử tải đột biến, đo tuổi message, backlog và năng lực xử lý."
+            explanation: "Đúng vì bài spike test kết hợp đo độ sâu backlog, độ tuổi message cũ nhất (message age) và tốc độ tiêu thụ thực tế của consumer chứng minh hệ thống xử lý hết tồn đọng trong ngưỡng cho phép."
+          - id: C
+            answer: "Đếm tổng message đã gửi từ đầu tháng để ước tính throughput cao nhất."
+            explanation: "Sai vì tổng lượng message cộng dồn cả tháng chỉ phản ánh trung bình dài hạn, không đo được khả năng chịu đựng đột biến trong thời gian ngắn."
+          - id: D
+            answer: "Tăng thời gian lưu message thay cho kiểm thử tốc độ consumer."
+            explanation: "Sai vì tăng retention chỉ giữ message lâu hơn trên queue, không chứng minh consumer có đủ tốc độ giải tỏa backlog hay tránh hết hạn xử lý nghiệp vụ."
+        correctAnswerId: B
+      - index: 2
+        question: "Checkout phụ thuộc cổng thanh toán bên ngoài; nhà cung cấp này thường timeout. ORR cần bằng chứng nào về khả năng chịu lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm tỷ lệ CPU của checkout vẫn thấp trong điều kiện bình thường."
+            explanation: "Sai vì CPU thấp lúc bình thường không phản ánh việc thread hoặc connection có bị kẹt hàng loạt khi đối tác thanh toán phản hồi chậm hay không."
+          - id: B
+            answer: "Tăng số lần retry không giới hạn để tránh bỏ giao dịch khi cổng thanh toán chậm."
+            explanation: "Sai vì retry vô hạn gây nghẽn tài nguyên nội bộ, làm trầm trọng hơn tình trạng quá tải của đối tác (retry storm) và tăng nguy cơ trừ tiền trùng."
+          - id: C
+            answer: "Thay cổng thanh toán bằng kết nối trực tiếp ở mọi môi trường."
+            explanation: "Sai vì kết nối trực tiếp không loại bỏ được sự cố timeout từ mạng hoặc máy chủ đối tác bên ngoài."
+          - id: D
+            answer: "Thử lỗi phụ thuộc, xác nhận timeout, retry có giới hạn và xử lý an toàn."
+            explanation: "Đúng vì fault injection/chaos testing chứng minh timeout được cấu hình chặt, retry có backoff và giới hạn kèm idempotency/circuit breaker để bảo vệ luồng checkout."
+        correctAnswerId: D
+      - index: 3
+        question: "Ứng dụng được triển khai canary; phiên bản mới có thể khiến lỗi thanh toán tăng. Điều kiện go-live nào cần chứng minh trước khi tăng lưu lượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Canary có ít request nhưng toàn bộ pod khởi động thành công."
+            explanation: "Sai vì pod khởi động thành công chỉ chứng minh container chạy, không đảm bảo logic thanh toán không phát sinh lỗi khi tăng tỷ lệ traffic."
+          - id: B
+            answer: "Có ngưỡng lỗi/độ trễ để dừng canary và rollback đã thử nghiệm."
+            explanation: "Đúng vì triển khai canary an toàn cần tiêu chí định lượng rõ ràng (error rate, latency) để tự động hoặc chủ động dừng tăng tải và quy trình rollback đã được kiểm chứng thực tế."
+          - id: C
+            answer: "Đã chuẩn bị lịch phát hành, nên bỏ giám sát trong thời gian chuyển."
+            explanation: "Sai vì thời điểm chuyển lưu lượng canary là lúc nhạy cảm nhất cần theo dõi sát chỉ số thời gian thực để phát hiện hồi quy."
+          - id: D
+            answer: "Có đủ tài liệu thiết kế để hoàn tác bằng sửa mã trong ngày sau."
+            explanation: "Sai vì chờ sửa mã vào ngày hôm sau khiến lỗi thanh toán kéo dài quá lâu, vi phạm mục tiêu phản ứng nhanh của cơ chế canary."
+        correctAnswerId: B
+      - index: 4
+        question: "Phát hành mới thêm cột bắt buộc vào CSDL khi phiên bản ứng dụng cũ và mới có thể chạy song song. Cách triển khai nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng expand-contract, giữ tương thích giữa phiên bản và thử rollback."
+            explanation: "Đúng vì chiến lược expand-contract (thêm cột cho phép null hoặc có giá trị mặc định trước, backfill rồi mới siết ràng buộc sau khi bản cũ tắt hết) bảo đảm cả bản cũ lẫn mới chạy an toàn khi rolling deploy hoặc rollback."
+          - id: B
+            answer: "Đổi schema trước và giả định mọi instance đã nhận bản ứng dụng mới trong một đợt."
+            explanation: "Sai vì trong quá trình rolling update luôn có khoảng thời gian bản cũ vẫn đang chạy và ghi dữ liệu thiếu cột bắt buộc mới, gây lỗi SQL."
+          - id: C
+            answer: "Xóa cột cũ ngay lập tức vì quá trình rollout sẽ hoàn tất nhanh."
+            explanation: "Sai vì xóa cột cũ ngay làm các phiên bản ứng dụng đang chạy hoặc cần rollback bị lỗi truy vấn ngay lập tức."
+          - id: D
+            answer: "Tắt kiểm tra tương thích schema để rút ngắn thời gian chuyển đổi."
+            explanation: "Sai vì bỏ kiểm tra tương thích làm tăng nguy cơ sập dịch vụ hàng loạt khi rollout gặp sự cố và mất khả năng hoàn tác an toàn."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Quan sát, cảnh báo, runbook và ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Request đi qua gateway và ba microservice nhưng khi tăng độ trễ không lần ra chỗ chậm. Năng lực quan sát nào nên là tiêu chí ORR?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thu CPU trung bình của gateway và số pod đang hoạt động."
+            explanation: "Sai vì CPU trung bình của gateway và số pod không thể chỉ ra microservice hay truy vấn nào ở phía sau đang chiếm thời gian xử lý."
+          - id: B
+            answer: "Thu log riêng từng dịch vụ mà không liên kết ID yêu cầu."
+            explanation: "Sai vì log rời rạc không có correlation ID/trace ID khiến người trực không ghép nối được hành trình của cùng một request qua nhiều dịch vụ."
+          - id: C
+            answer: "Có tracing xuyên dịch vụ và liên kết trace với log, metric."
+            explanation: "Đúng vì distributed tracing truyền ngữ cảnh xuyên qua gateway và ba microservice, kết hợp liên kết với log và metric giúp định vị chính xác span gây chậm."
+          - id: D
+            answer: "Đo tổng băng thông hằng ngày của mạng giữa các vùng."
+            explanation: "Sai vì tổng lưu lượng mạng theo ngày quá thô, không giúp truy vết nút thắt độ trễ ở cấp độ từng request."
+        correctAnswerId: C
+      - index: 1
+        question: "CPU tăng lên 95% trong vài giây mỗi đêm, nhưng API không lỗi và vẫn đạt SLO. Chính sách cảnh báo nào hợp lý cho production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Page đội trực mỗi lần CPU vượt 90% dù dịch vụ không bị lỗi API."
+            explanation: "Sai vì đánh thức đội trực cho các đợt tăng CPU thoáng qua không gây tác động tới người dùng hay SLO sẽ tạo nhiễu cảnh báo (alert fatigue)."
+          - id: B
+            answer: "Tắt hết cảnh báo vì API chưa từng vi phạm SLO trong một tuần."
+            explanation: "Sai vì tắt toàn bộ cảnh báo khiến đội vận hành mất khả năng phát hiện sự cố thực sự khi lưu lượng hoặc hành vi hệ thống thay đổi."
+          - id: C
+            answer: "Chỉ gửi email khi CPU trung bình cả tháng vượt 90%."
+            explanation: "Sai vì trung bình cả tháng che lấp hoàn toàn các sự cố suy giảm hiệu năng kéo dài nhiều giờ trong thực tế."
+          - id: D
+            answer: "Ưu tiên page theo burn rate SLO, theo dõi CPU bằng ngưỡng phù hợp."
+            explanation: "Đúng vì cảnh báo đánh thức (paging) nên gắn với triệu chứng ảnh hưởng người dùng qua tốc độ đốt ngân sách lỗi (SLO burn rate), còn tài nguyên như CPU chỉ cảnh báo mức thông tin/cảnh giác khi bão hòa kéo dài."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi cache lỗi, người trực mới chưa biết xác định ảnh hưởng hay khôi phục dịch vụ. Runbook nào đạt yêu cầu bàn giao vận hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sơ đồ kiến trúc chi tiết kèm tên tác giả từng microservice."
+            explanation: "Sai vì sơ đồ và tên tác giả chỉ mang tính tham khảo tổng quan, không hướng dẫn thao tác cụ thể để chẩn đoán và khôi phục khi cache gặp sự cố."
+          - id: B
+            answer: "Các biểu đồ CPU, RAM và chi phí thu thập trong quý trước."
+            explanation: "Sai vì dữ liệu lịch sử tài nguyên và chi phí quý trước không giúp xử lý tình huống sự cố đang diễn ra."
+          - id: C
+            answer: "Điều kiện kích hoạt, bước chẩn đoán, giảm tác động và leo thang."
+            explanation: "Đúng vì một runbook vận hành đạt chuẩn phải cho người trực mới biết khi nào áp dụng (trigger), cách xác định phạm vi ảnh hưởng, các lệnh/bước khắc phục kèm kiểm chứng và điểm leo thang khi chưa xử lý được."
+          - id: D
+            answer: "Danh sách lệnh khởi động lại mà không có cách kiểm tra kết quả."
+            explanation: "Sai vì chỉ chạy lệnh restart mù quáng mà không chẩn đoán hay kiểm tra hậu kiểm có thể không sửa được gốc lỗi hoặc làm mất trạng thái cần điều tra."
+        correctAnswerId: C
+      - index: 3
+        question: "Hai đội cùng xử lý sự cố nhưng chưa thống nhất ai chỉ huy và ai cập nhật khách hàng. Bài kiểm tra ORR nào phát hiện lỗ hổng này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo băng thông giữa các máy để bảo đảm luồng thông tin ổn định."
+            explanation: "Sai vì băng thông mạng giữa máy chủ không kiểm tra được sự phối hợp quy trình và phân công vai trò giữa hai đội."
+          - id: B
+            answer: "Chạy kiểm thử hiệu năng cho endpoint không liên quan tới sự cố."
+            explanation: "Sai vì kiểm thử hiệu năng kỹ thuật không bộc lộ khoảng trống về vai trò Incident Commander hay truyền thông sự cố."
+          - id: C
+            answer: "Diễn tập tình huống, phân vai chỉ huy và thử quy trình liên lạc."
+            explanation: "Đúng vì diễn tập ứng phó sự cố (game day / tabletop exercise) giữa các đội kiểm chứng thực tế việc phân công chỉ huy, kênh phối hợp và luồng cập nhật trạng thái cho khách hàng."
+          - id: D
+            answer: "Đọc danh sách thành viên hai đội để xác nhận nhân sự đầy đủ."
+            explanation: "Sai vì có đủ danh sách nhân sự trên giấy không chứng minh hai đội biết cách phối hợp, ai ra quyết định và ai phát thông báo khi sự cố xảy ra."
+        correctAnswerId: C
+      - index: 4
+        question: "Runbook đã được viết nhưng nhóm trực chưa có quyền thao tác và chưa nhận thử alert. Việc nào phải hoàn tất trước bàn giao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi tài liệu qua email, coi quyền truy cập là việc sau go-live."
+            explanation: "Sai vì đến lúc xảy ra sự cố ban đêm mới đi xin cấp quyền truy cập sẽ làm kéo dài thời gian khôi phục (MTTR)."
+          - id: B
+            answer: "Chỉ định một người viết runbook thay cho người trực ban đêm."
+            explanation: "Sai vì đổi người viết tài liệu không giải quyết việc người trực thiếu quyền thực thi và chưa kiểm chứng đường đi của alert."
+          - id: C
+            answer: "Thêm dashboard hiển thị trạng thái mà chưa kiểm tra cảnh báo."
+            explanation: "Sai vì có dashboard nhưng không xác nhận alert bắn đúng kênh tới người trực và người trực thao tác được thì bàn giao vẫn chưa sẵn sàng."
+          - id: D
+            answer: "Kiểm tra quyền người trực, page thử và thực hành bước xử lý."
+            explanation: "Đúng vì bàn giao vận hành đòi hỏi kiểm chứng từ đầu đến cuối: người trực nhận được test page, có đủ quyền RBAC để thực hiện runbook và đã chạy thử quy trình xử lý."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Khôi phục dữ liệu, bằng chứng và quyết định ORR"
+    questions:
+      - index: 0
+        question: "Dịch vụ đặt RPO 15 phút, RTO 1 giờ nhưng hiện chỉ có snapshot hằng ngày và chưa thử restore. Cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết lập bảo vệ dữ liệu đáp ứng RPO rồi diễn tập đo thời gian phục hồi."
+            explanation: "Đúng vì snapshot hằng ngày chỉ cho RPO tối đa 24 giờ, không đạt RPO 15 phút; cần bổ sung cơ chế sao lưu liên tục/PITR đạt RPO 15 phút rồi diễn tập restore thực tế để chứng minh RTO dưới 1 giờ."
+          - id: B
+            answer: "Số snapshot đã tạo thành công trong tháng và dung lượng từng bản sao lưu."
+            explanation: "Sai vì số lượng và dung lượng snapshot hằng ngày vẫn không đáp ứng mục tiêu RPO 15 phút và chưa chứng minh phục hồi thành công trong 1 giờ."
+          - id: C
+            answer: "Thời gian tạo snapshot hằng ngày mà không phục hồi dữ liệu thử."
+            explanation: "Sai vì thời gian tạo snapshot khác hoàn toàn với thời gian khôi phục dữ liệu thực tế (RTO) và cũng không giải quyết khoảng cách RPO."
+          - id: D
+            answer: "Số replica ứng dụng có thể chạy khi database mất toàn bộ dữ liệu."
+            explanation: "Sai vì thêm replica stateless của ứng dụng không thể khôi phục dữ liệu đã mất trong database."
+        correctAnswerId: A
+      - index: 1
+        question: "Hồ sơ ORR ghi 'đã thử phục hồi' nhưng không nêu phiên bản, thời điểm hay kết quả. Bằng chứng nào giúp người duyệt đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản tự khai rằng đội phát triển đã chạy mọi phép thử quan trọng."
+            explanation: "Sai vì lời khẳng định chung chung không có dữ liệu kiểm chứng độc lập không đáp ứng tiêu chuẩn bằng chứng có thể kiểm toán của ORR."
+          - id: B
+            answer: "Kết quả restore có thời điểm, phạm vi, RTO/RPO và người xác nhận."
+            explanation: "Đúng vì bằng chứng ORR hợp lệ phải cụ thể và truy vết được: ghi rõ phiên bản/môi trường thử, thời điểm chạy, phạm vi dữ liệu, chỉ số RTO/RPO đo được và người kiểm chứng."
+          - id: C
+            answer: "Số lượng ticket đóng trong sprint gần nhất của đội dự án."
+            explanation: "Sai vì số ticket đóng phản ánh tiến độ công việc sprint chứ không chứng minh hệ thống có thể phục hồi dữ liệu đạt yêu cầu."
+          - id: D
+            answer: "Bản tổng hợp đường dẫn dashboard mà không có kết quả khôi phục."
+            explanation: "Sai vì danh sách đường dẫn dashboard chỉ cho thấy có công cụ giám sát, hoàn toàn không thay thế kết quả diễn tập restore."
+        correctAnswerId: B
+      - index: 2
+        question: "ORR phát hiện thiếu thử nghiệm phục hồi dữ liệu và chưa có phương án rollback, trong khi ngày phát hành đã công bố. Quyết định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạm hoãn go-live đến khi khắc phục và chứng minh khả năng phục hồi."
+            explanation: "Đúng vì thiếu cả phương án rollback lẫn bằng chứng khôi phục dữ liệu là rủi ro nghiêm trọng không thể chấp nhận khi lên production; quyết định ORR phải giữ cổng an toàn (No-Go) đến khi có bằng chứng khắc phục."
+          - id: B
+            answer: "Triển khai đúng lịch rồi xây rollback khi có sự cố production."
+            explanation: "Sai vì chờ đến lúc xảy ra sự cố mới thiết kế rollback sẽ kéo dài thời gian gián đoạn và có thể không còn khả năng hoàn tác do thay đổi dữ liệu."
+          - id: C
+            answer: "Phát hành nếu các bài kiểm thử chức năng hiện đều thành công."
+            explanation: "Sai vì kiểm thử chức năng đạt không bảo vệ được hệ thống trước rủi ro mất dữ liệu hoặc lỗi triển khai cần quay lui trên production."
+          - id: D
+            answer: "Chuyển trách nhiệm phục hồi sang nhóm trực sau khi phát hành."
+            explanation: "Sai vì bàn giao một dịch vụ chưa có quy trình rollback và chưa thử phục hồi đẩy nhóm trực vào thế bị động khi gặp sự cố nghiêm trọng."
+        correctAnswerId: A

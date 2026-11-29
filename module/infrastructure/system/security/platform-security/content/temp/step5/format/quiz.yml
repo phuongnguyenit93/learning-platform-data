@@ -1,0 +1,685 @@
+quiz:
+  - groupID: 1
+    groupName: "Hardening hệ điều hành, tiến trình và kiểm soát truy cập"
+    questions:
+      - index: 0
+        question: "Nguyên tắc defense in depth được áp dụng hiệu quả nhất theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tập trung toàn bộ bảo vệ vào một firewall biên mạnh."
+            explanation: "Sai. Dồn mọi bảo vệ vào một firewall biên tạo ra điểm lỗi đơn (single point of failure); nếu kẻ tấn công vượt qua được biên hoặc đi từ bên trong, toàn bộ hệ thống sẽ không còn lớp phòng vệ."
+          - id: B
+            answer: "Chỉ dựa vào phần mềm antivirus trên máy người dùng."
+            explanation: "Sai. Antivirus trên máy người dùng không bảo vệ được lớp mạng, dịch vụ máy chủ, quyền truy cập danh tính hay sai cấu hình hạ tầng."
+          - id: C
+            answer: "Ẩn sơ đồ hạ tầng để người ngoài khó dò tìm."
+            explanation: "Sai. Security through obscurity (che giấu sơ đồ) không giải quyết lỗ hổng thực sự và dễ dàng bị vượt qua bằng quét mạng hay thu thập thông tin."
+          - id: D
+            answer: "Kết hợp kiểm soát độc lập ở nhiều tầng hệ thống."
+            explanation: "Đúng. Defense in depth kết hợp nhiều lớp kiểm soát độc lập (mạng, định danh, hệ điều hành, ứng dụng, dữ liệu, giám sát) sao cho nếu một lớp bị vượt qua, các lớp kế tiếp vẫn chặn hoặc phát hiện kịp thời."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi harden một máy chủ mới, bước nào tạo baseline bảo mật phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt dịch vụ không cần thiết và áp dụng cấu hình đã phê duyệt."
+            explanation: "Đúng. Tạo baseline bảo mật cho máy chủ mới bắt đầu bằng việc giảm bề mặt tấn công (gỡ hoặc tắt dịch vụ, cổng mạng không dùng) và áp dụng cấu hình chuẩn đã kiểm chứng (như CIS Benchmark) thông qua tự động hóa."
+          - id: B
+            answer: "Cài mọi tiện ích quản trị để đội vận hành linh hoạt hơn."
+            explanation: "Sai. Cài dư tiện ích quản trị làm tăng số phần mềm có thể chứa lỗ hổng và cung cấp sẵn công cụ cho kẻ tấn công hậu khai thác (living off the land)."
+          - id: C
+            answer: "Giữ cấu hình mặc định để tránh ảnh hưởng tương thích ứng dụng."
+            explanation: "Sai. Cấu hình mặc định của hệ điều hành và phần mềm thường ưu tiên tính dễ dùng hơn là an toàn, dễ để mở các cổng, giao thức cũ hoặc tài khoản mặc định rủi ro."
+          - id: D
+            answer: "Chỉ đổi mật khẩu tài khoản quản trị trước khi đưa vào mạng."
+            explanation: "Sai. Chỉ đổi mật khẩu quản trị không xử lý được các dịch vụ thừa, quyền file lỏng lẻo, cấu hình SSH hay tham số kernel thiếu bảo mật."
+        correctAnswerId: A
+      - index: 2
+        question: "Đội vận hành cần ưu tiên bản vá cho một lỗ hổng; tiêu chí nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cài bản vá theo thứ tự ngày phát hành của nhà cung cấp."
+            explanation: "Sai. Vá theo ngày phát hành bỏ qua mức độ nghiêm trọng thực tế: một lỗ hổng mới hơn đang bị khai thác tích cực trên dịch vụ mở ra Internet cần được xử lý trước lỗ hổng cũ ít rủi ro."
+          - id: B
+            answer: "Chỉ ưu tiên lỗi có điểm CVSS cao nhất trong mọi trường hợp."
+            explanation: "Sai. Điểm CVSS phản ánh mức độ nghiêm trọng chung nhưng chưa xét bối cảnh hệ thống (máy chủ có phơi nhiễm Internet không, có mã khai thác công khai không, giá trị tài sản ra sao)."
+          - id: C
+            answer: "Xét khả năng khai thác, mức phơi nhiễm và tác động."
+            explanation: "Đúng. Ưu tiên vá dựa trên rủi ro (risk-based patching) kết hợp xác suất/khả năng khai thác thực tế (như có exploit công khai hoặc đang bị tấn công), mức độ phơi nhiễm mạng và tác động nghiệp vụ."
+          - id: D
+            answer: "Chờ đến đợt bảo trì định kỳ tiếp theo cho tất cả máy chủ."
+            explanation: "Sai. Chờ đợt bảo trì cố định cho mọi lỗ hổng khiến hệ thống phơi nhiễm lâu trước các lỗ hổng khẩn cấp đang bị khai thác ngoài thực tế."
+        correctAnswerId: C
+      - index: 3
+        question: "Một tiến trình chỉ cần đọc một thư mục dữ liệu; quyền nào nên được cấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền quản trị cục bộ để tránh lỗi truy cập sau này."
+            explanation: "Sai. Cấp quyền quản trị cục bộ cho một tiến trình chỉ cần đọc file vi phạm nguyên tắc đặc quyền tối thiểu (least privilege), khiến lỗ hổng trong tiến trình dẫn tới chiếm toàn bộ máy."
+          - id: B
+            answer: "Cấp quyền ghi toàn bộ ổ đĩa để tiến trình tự chọn đường dẫn."
+            explanation: "Sai. Cấp quyền ghi toàn ổ đĩa cho phép tiến trình sửa đổi file hệ thống, nhị phân thực thi hoặc dữ liệu của dịch vụ khác nếu bị khai thác."
+          - id: C
+            answer: "Dùng chung tài khoản root với các tiến trình nền khác."
+            explanation: "Sai. Chạy bằng tài khoản root cùng các tiến trình nền khác xóa bỏ ranh giới cô lập tiến trình và trao toàn quyền hệ điều hành cho ứng dụng."
+          - id: D
+            answer: "Chỉ cấp quyền đọc trên đúng thư mục cần cho tác vụ."
+            explanation: "Đúng. Theo nguyên tắc đặc quyền tối thiểu, tiến trình chỉ được cấp quyền đọc (read-only) trên đúng thư mục dữ liệu cần thiết, không có quyền ghi hoặc truy cập phần còn lại của hệ thống."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao dịch vụ nên chạy bằng service account riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn ảnh hưởng và truy vết hoạt động theo dịch vụ."
+            explanation: "Đúng. Tách mỗi dịch vụ ra một service account riêng giúp cô lập bán kính ảnh hưởng (blast radius) khi một dịch vụ bị xâm nhập và cho phép log hệ điều hành/audit quy kết chính xác hoạt động của từng dịch vụ."
+          - id: B
+            answer: "Cho phép nhiều dịch vụ dùng chung một mật khẩu dễ quản lý."
+            explanation: "Sai. Service account phục vụ chạy dịch vụ nền nên ưu tiên không cho phép đăng nhập tương tác và không dùng chung thông tin xác thực giữa nhiều dịch vụ."
+          - id: C
+            answer: "Tránh phải rà soát quyền sau khi cập nhật phần mềm."
+            explanation: "Sai. Rà soát quyền sau cập nhật phần mềm vẫn cần thiết để bảo đảm các thay đổi mới không mở rộng đặc quyền ngoài ý muốn."
+          - id: D
+            answer: "Bảo đảm tiến trình luôn có quyền cao hơn người dùng thường."
+            explanation: "Sai. Service account thường được thiết kế với quyền hạn hẹp (ít hơn cả người dùng thường ở những phần không liên quan) chứ không nhằm mục đích nâng quyền cao hơn."
+        correctAnswerId: A
+      - index: 5
+        question: "SELinux hoặc AppArmor hỗ trợ bảo vệ nền tảng bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa mọi file trên máy bằng một khóa dùng chung."
+            explanation: "Sai. SELinux và AppArmor không phải cơ chế mã hóa file hàng loạt; chúng kiểm soát quyền truy cập ở tầng kernel."
+          - id: B
+            answer: "Áp dụng chính sách kiểm soát truy cập bắt buộc."
+            explanation: "Đúng. SELinux và AppArmor là các mô-đun bảo mật nhân Linux thực thi kiểm soát truy cập bắt buộc (MAC - Mandatory Access Control), giới hạn tài nguyên, file, socket mà từng tiến trình được phép chạm tới ngay cả khi tiến trình gặp lỗi."
+          - id: C
+            answer: "Thay thế xác thực người dùng khi đăng nhập hệ điều hành."
+            explanation: "Sai. Xác thực người dùng khi đăng nhập thuộc phạm vi PAM/IdP chứ không phải nhiệm vụ thay thế của SELinux/AppArmor."
+          - id: D
+            answer: "Tự động vá mọi lỗ hổng trong kernel và ứng dụng."
+            explanation: "Sai. MAC không tự động vá lỗ hổng trong mã nguồn kernel hay ứng dụng mà chỉ kiềm chế tác hại khi tiến trình bị khai thác."
+        correctAnswerId: B
+      - index: 6
+        question: "Secure Boot giúp bảo vệ giai đoạn khởi động bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh chữ ký các thành phần khởi động."
+            explanation: "Đúng. UEFI Secure Boot kiểm tra chữ ký mật mã của bootloader, nhân hệ điều hành và driver khởi động đối chiếu với khóa tin cậy trong firmware, ngăn mã độc bootkit/rootkit chạy trước khi OS khởi động."
+          - id: B
+            answer: "Chặn mọi tiến trình chưa được cấp quyền root sau đăng nhập."
+            explanation: "Sai. Secure Boot chỉ kiểm tra chuỗi khởi động trước khi hệ điều hành vận hành hoàn chỉnh, không giám sát quyền root của từng tiến trình ứng dụng sau đăng nhập."
+          - id: C
+            answer: "Mã hóa dữ liệu người dùng trước khi hệ điều hành tải lên."
+            explanation: "Sai. Mã hóa dữ liệu người dùng do cơ chế mã hóa ổ đĩa/hệ thống tệp (FDE) thực hiện chứ không phải chức năng của Secure Boot."
+          - id: D
+            answer: "Thay thế cập nhật firmware bằng kiểm tra cấu hình mạng."
+            explanation: "Sai. Firmware vẫn cần được cập nhật vá lỗ hổng định kỳ; Secure Boot không thay thế cập nhật firmware bằng kiểm tra mạng."
+        correctAnswerId: A
+      - index: 7
+        question: "Tổ chức muốn giảm nguy cơ nạp kernel module độc hại; kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho mọi quản trị viên nạp module tùy ý khi cần xử lý lỗi."
+            explanation: "Sai. Cho phép nạp module tùy ý tạo đường dễ dàng để kẻ tấn công có đặc quyền cài kernel rootkit bền vững."
+          - id: B
+            answer: "Chỉ nạp module có chữ ký từ nguồn tin cậy."
+            explanation: "Đúng. Kích hoạt kiểm tra chữ ký kernel module (kernel module signing) và khóa nạp module không rõ nguồn gốc bảo đảm nhân hệ điều hành chỉ nạp các module được ký bởi khóa tin cậy."
+          - id: C
+            answer: "Tắt audit kernel để giảm lượng log khi khởi động."
+            explanation: "Sai. Tắt audit kernel làm mất khả năng phát hiện sự kiện nạp module hoặc thay đổi trạng thái hệ thống bất thường."
+          - id: D
+            answer: "Lưu module trong thư mục tạm để dễ thay thế khi cập nhật."
+            explanation: "Sai. Đặt kernel module trong thư mục tạm có quyền ghi rộng mở dễ bị tráo đổi file; module hợp lệ phải nằm ở thư mục hệ thống được bảo vệ và có chữ ký."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Bảo vệ lưu trữ, credential cục bộ và sao lưu"
+    questions:
+      - index: 0
+        question: "Một file chứa credential được tạo trên máy chủ; cách đặt quyền nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho mọi người dùng đọc để ứng dụng không gặp lỗi quyền."
+            explanation: "Sai. Cho phép mọi người dùng đọc (world-readable) khiến bất kỳ tài khoản cục bộ hoặc tiến trình dịch vụ khác trên cùng máy đều đọc được credential."
+          - id: B
+            answer: "Đặt quyền ghi cho tất cả để hỗ trợ cập nhật tự động."
+            explanation: "Sai. Đặt quyền ghi cho tất cả (world-writable) vừa làm lộ credential vừa cho phép tiến trình khác sửa đổi hoặc chèn cấu hình độc hại."
+          - id: C
+            answer: "Chỉ owner và nhóm dịch vụ được duyệt mới có quyền."
+            explanation: "Đúng. File chứa credential cần giới hạn quyền chặt nhất có thể (như `0600` hoặc `0400` cho owner, hoặc `0640`/`0440` cho đúng nhóm dịch vụ được duyệt), loại bỏ hoàn toàn quyền truy cập của nhóm người dùng khác."
+          - id: D
+            answer: "Chuyển file vào thư mục public nhưng đổi tên khó đoán."
+            explanation: "Sai. Đổi tên khó đoán trong thư mục public chỉ là che giấu (obscurity), bất kỳ ai liệt kê thư mục đều tìm thấy ngay file credential."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi lưu dữ liệu nhạy cảm trên volume dùng chung, kiểm soát nào bổ sung cho mã hóa at-rest?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng cùng khóa giải mã cho mọi workload trong môi trường."
+            explanation: "Sai. Dùng chung một khóa giải mã trên volume dùng chung khiến bất kỳ workload nào truy cập được volume cũng giải mã được dữ liệu của workload khác."
+          - id: B
+            answer: "Tách khóa, giới hạn quyền giải mã theo workload."
+            explanation: "Đúng. Bên cạnh mã hóa at-rest ở tầng lưu trữ, cần tách riêng khóa hoặc namespace/prefix dữ liệu cho từng workload và áp dụng kiểm soát truy cập chặt ở tầng KMS/ACL để chỉ workload đúng chủ thể mới giải mã được phần dữ liệu của mình."
+          - id: C
+            answer: "Lưu khóa giải mã cạnh dữ liệu để thuận tiện phục hồi."
+            explanation: "Sai. Lưu khóa giải mã dạng rõ ngay cạnh dữ liệu vô hiệu hóa hoàn toàn lớp bảo vệ của mã hóa at-rest."
+          - id: D
+            answer: "Cho mọi tiến trình cùng host đọc volume sau khi mount."
+            explanation: "Sai. Khi volume đã mount lên host dùng chung mà không phân quyền tệp/tiến trình hoặc mã hóa riêng theo ứng dụng, mọi tiến trình đủ quyền trên host đều có thể đọc dữ liệu."
+        correctAnswerId: B
+      - index: 2
+        question: "Một laptop bị thất lạc khi đang tắt máy và bật full-disk encryption; lợi ích chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn malware đọc file khi người dùng đăng nhập trở lại."
+            explanation: "Sai. Khi máy đã mở khóa và người dùng đăng nhập chạy hệ điều hành, dữ liệu trên ổ đĩa đã ở trạng thái giải mã sẵn cho các tiến trình hợp lệ (kể cả malware chạy dưới quyền người dùng)."
+          - id: B
+            answer: "Bảo vệ dữ liệu khỏi mọi tài khoản quản trị hợp lệ."
+            explanation: "Sai. Khi hệ điều hành đang chạy và tài khoản quản trị hợp lệ đăng nhập, dữ liệu giải mã vẫn truy cập được theo phân quyền hệ điều hành."
+          - id: C
+            answer: "Giảm khả năng đọc dữ liệu khi không có khóa mở ổ đĩa."
+            explanation: "Đúng. Full-disk encryption (FDE) bảo vệ dữ liệu at-rest khi thiết bị đang tắt nguồn: kẻ nhặt được máy hoặc tháo ổ đĩa ra gắn sang máy khác sẽ không đọc được dữ liệu nếu không có khóa/PIN/TPM mở ổ đĩa."
+          - id: D
+            answer: "Thay thế việc khóa màn hình và xác thực lúc đăng nhập."
+            explanation: "Sai. FDE chỉ bảo vệ lúc tắt máy (hoặc ngủ đông tùy cấu hình); khi máy đang bật, vẫn bắt buộc phải khóa màn hình và xác thực lúc đăng nhập."
+        correctAnswerId: C
+      - index: 3
+        question: "Chiến lược backup nào tăng khả năng phục hồi trước ransomware?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đồng bộ liên tục vào thư mục mạng đang được ghi."
+            explanation: "Sai. Đồng bộ liên tục vào thư mục mạng đang mở quyền ghi khiến ransomware mã hóa file trên máy chính sẽ đồng bộ luôn bản đã bị mã hóa đè lên bản backup."
+          - id: B
+            answer: "Cho máy chủ production quyền xóa mọi bản backup."
+            explanation: "Sai. Nếu máy chủ production có quyền xóa hoặc sửa backup, kẻ tấn công chiếm được máy chủ sẽ phá hủy toàn bộ bản sao lưu trước khi đòi tiền chuộc."
+          - id: C
+            answer: "Lưu bản sao duy nhất trên cùng ổ đĩa dữ liệu chính."
+            explanation: "Sai. Lưu bản sao trên cùng ổ đĩa chính khiến ransomware hoặc lỗi phần cứng làm mất đồng thời cả dữ liệu gốc lẫn bản sao lưu."
+          - id: D
+            answer: "Giữ bản sao tách biệt, bất biến và thử khôi phục."
+            explanation: "Đúng. Chiến lược chống ransomware hiệu quả cần tuân theo mô hình tách biệt ranh giới tin cậy (air-gap/tài khoản quản trị riêng), bật tính năng bất biến (immutability/WORM) để không thể sửa/xóa sớm và kiểm thử khôi phục định kỳ."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Phân đoạn mạng và kiểm soát đặc quyền quản trị"
+    questions:
+      - index: 0
+        question: "Phân đoạn mạng giữa vùng người dùng và vùng máy chủ giúp đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng băng thông giữa mọi subnet mà không cần định tuyến."
+            explanation: "Sai. Phân đoạn mạng nhằm tạo ranh giới kiểm soát lưu lượng theo chính sách chứ không nhằm bỏ qua định tuyến để tăng băng thông."
+          - id: B
+            answer: "Hạn chế di chuyển ngang khi một endpoint bị xâm nhập."
+            explanation: "Đúng. Tách biệt vùng người dùng cuối khỏi vùng máy chủ và các tầng dữ liệu nhạy cảm (qua VLAN, firewall, ACL) giúp chặn hoặc làm chậm đáng kể khả năng di chuyển ngang (lateral movement) khi một máy trạm bị nhiễm mã độc."
+          - id: C
+            answer: "Cho phép mọi máy trong nội bộ tin cậy lẫn nhau."
+            explanation: "Sai. Phân đoạn mạng hướng tới kiến trúc không tin cậy mặc định giữa các vùng (zero trust / least privilege) chứ không để mọi máy nội bộ tin nhau hoàn toàn."
+          - id: D
+            answer: "Loại bỏ nhu cầu xác thực khi truy cập dịch vụ nội bộ."
+            explanation: "Sai. Lưu lượng đi qua các phân đoạn mạng vẫn phải đi kèm xác thực và ủy quyền ở tầng ứng dụng/dịch vụ."
+        correctAnswerId: B
+      - index: 1
+        question: "Chính sách firewall cho máy chủ thường nên bắt đầu từ nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép toàn bộ outbound để tránh gián đoạn dịch vụ."
+            explanation: "Sai. Cho phép toàn bộ outbound tạo điều kiện cho mã độc dễ dàng thiết lập kênh C2 (command & control) hoặc tuồn dữ liệu ra ngoài."
+          - id: B
+            answer: "Mở mọi port nội bộ vì lưu lượng không đi qua Internet."
+            explanation: "Sai. Mạng nội bộ không đồng nghĩa an toàn; mở mọi port nội bộ giúp kẻ tấn công tự do quét cổng và di chuyển ngang khi đã xâm nhập được một điểm trong mạng."
+          - id: C
+            answer: "Chỉ lọc theo địa chỉ nguồn mà không xét cổng đích."
+            explanation: "Sai. Chỉ lọc theo IP nguồn mà mở mọi cổng đích vẫn cho phép truy cập vào các dịch vụ quản trị hoặc cổng nội bộ không được phép."
+          - id: D
+            answer: "Chặn mặc định, chỉ mở luồng đã phê duyệt."
+            explanation: "Đúng. Chính sách firewall an toàn áp dụng nguyên tắc default-deny (chặn mặc định cả chiều vào và kiểm soát chặt chiều ra), chỉ mở tường minh đúng cặp nguồn–đích, giao thức và cổng đã được phê duyệt."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao giao diện quản trị hạ tầng nên nằm trong management network riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cô lập mặt phẳng quản trị khỏi người dùng và workload."
+            explanation: "Đúng. Tách riêng management network (out-of-band hoặc mạng quản trị cô lập kèm bastion/VPN/MFA) giúp ngăn người dùng thông thường và các workload ứng dụng tiếp cận trực tiếp giao diện quản trị nhạy cảm như SSH, BMC/IPMI hay bảng điều khiển thiết bị."
+          - id: B
+            answer: "Tăng khả năng public hóa giao diện quản trị để dễ hỗ trợ."
+            explanation: "Sai. Giao diện quản trị hạ tầng tuyệt đối không nên phơi bày công khai ra Internet mà phải thu hẹp điểm truy cập tối đa."
+          - id: C
+            answer: "Cho phép dùng cùng credential quản trị trên mọi subnet."
+            explanation: "Sai. Không được dùng chung credential quản trị trên mọi subnet; ngoài cô lập mạng vẫn cần danh tính riêng và xác thực mạnh."
+          - id: D
+            answer: "Tránh cần ghi log các thao tác trên thiết bị mạng."
+            explanation: "Sai. Mọi thao tác trên mặt phẳng quản trị càng phải được ghi nhật ký kiểm toán đầy đủ và tập trung."
+        correctAnswerId: A
+      - index: 3
+        question: "Một kỹ sư cần quyền admin production trong thời gian ngắn; cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm kỹ sư vào nhóm domain admin vô thời hạn."
+            explanation: "Sai. Cấp quyền admin thường trực vô thời hạn (standing privilege) làm tăng rủi ro nếu tài khoản kỹ sư bị lộ hoặc bị lạm dụng ngoài thời gian xử lý công việc."
+          - id: B
+            answer: "Cấp quyền JIT kèm MFA, thời hạn và audit."
+            explanation: "Đúng. Cơ chế Just-In-Time (JIT) access chỉ nâng quyền tạm thời khi có yêu cầu hợp lệ/phê duyệt, bắt buộc MFA, tự động thu hồi khi hết thời hạn và ghi audit đầy đủ toàn bộ phiên thao tác."
+          - id: C
+            answer: "Dùng chung tài khoản root của nhóm vận hành."
+            explanation: "Sai. Dùng chung tài khoản root làm mất khả năng quy kết trách nhiệm cá nhân (non-repudiation) và khó thu hồi khi có thay đổi nhân sự."
+          - id: D
+            answer: "Lưu mật khẩu admin trong wiki nội bộ để truy cập nhanh."
+            explanation: "Sai. Lưu mật khẩu admin trên wiki nội bộ khiến bất kỳ ai có quyền đọc wiki đều lấy được quyền kiểm soát production."
+        correctAnswerId: B
+      - index: 4
+        question: "Tài khoản break-glass nên được quản lý theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn người dùng và rà soát sau mỗi lần dùng."
+            explanation: "Đúng. Tài khoản break-glass chỉ dành cho tình huống khẩn cấp mất kênh IdP/SSO thông thường; phải lưu giữ credential cực kỳ chặt (dual control/két sắt số), phát cảnh báo tức thì khi đăng nhập và kiểm toán/xoay mật khẩu sau mỗi lần sử dụng."
+          - id: B
+            answer: "Dùng hằng ngày để tránh quên quy trình đăng nhập khẩn cấp."
+            explanation: "Sai. Dùng tài khoản break-glass hằng ngày biến quyền khẩn cấp thành quyền thường trực và làm mờ cảnh báo bất thường khi có sự cố thật."
+          - id: C
+            answer: "Chia sẻ mật khẩu trong nhóm chat để luôn có người truy cập."
+            explanation: "Sai. Chia sẻ mật khẩu qua nhóm chat làm lộ bí mật đặc quyền cao nhất cho nhiều người và lưu dấu vết dạng rõ trên hệ thống nhắn tin."
+          - id: D
+            answer: "Loại bỏ MFA và audit để giảm thời gian xử lý sự cố."
+            explanation: "Sai. Tài khoản break-glass vẫn cần kiểm soát xác thực phù hợp và bắt buộc phải bật cảnh báo, audit mức cao nhất."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Bảo mật container, runtime và Kubernetes"
+    questions:
+      - index: 0
+        question: "Trước khi triển khai container image vào production, nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên tag có chữ latest để luôn nhận bản mới nhất."
+            explanation: "Sai. Tag `latest` là nhãn có thể ghi đè (mutable), không bảo đảm tính toàn vẹn hay tái lập chính xác phiên bản mã đã kiểm duyệt."
+          - id: B
+            answer: "Xác minh nguồn build, chữ ký và digest được duyệt."
+            explanation: "Đúng. Trước khi đưa vào production, cần xác minh image xuất phát từ pipeline build tin cậy, kiểm tra chữ ký mật mã của image và ghim theo digest bất biến (`sha256:...`) đã qua quét lỗ hổng và phê duyệt."
+          - id: C
+            answer: "Image chạy được trên máy cá nhân của người phát triển."
+            explanation: "Sai. Chạy được trên máy cá nhân không chứng minh image sạch, không bị chèn mã độc hay đã tuân thủ baseline bảo mật production."
+          - id: D
+            answer: "Kích thước image nhỏ hơn mọi image đang chạy."
+            explanation: "Sai. Kích thước nhỏ giúp giảm bề mặt phần mềm thừa nhưng không thay thế được việc xác minh nguồn gốc, chữ ký và digest."
+        correctAnswerId: B
+      - index: 1
+        question: "Biện pháp nào giảm tác động khi container bị khai thác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy privileged để container tự quản lý namespace."
+            explanation: "Sai. Chế độ `privileged` trao cho container gần như toàn bộ quyền trên kernel host, khiến việc thoát container (container escape) trở nên dễ dàng."
+          - id: B
+            answer: "Mount toàn bộ filesystem host để hỗ trợ chẩn đoán."
+            explanation: "Sai. Mount toàn bộ filesystem host (`/` hoặc `/var/run/docker.sock`) cho phép tiến trình trong container đọc bí mật và sửa đổi trực tiếp máy chủ host."
+          - id: C
+            answer: "Chạy non-root và bỏ capability không cần thiết."
+            explanation: "Đúng. Chạy tiến trình với user non-root và loại bỏ các Linux capabilities không cần thiết (`drop: ALL`, chỉ giữ tối thiểu nếu cần) thu hẹp đáng kể khả năng leo thang đặc quyền hoặc tác động lên host nếu ứng dụng bị khai thác."
+          - id: D
+            answer: "Dùng chung user ID 0 cho mọi container trong cluster."
+            explanation: "Sai. User ID `0` chính là root; dùng UID 0 cho mọi container làm tăng rủi ro đặc quyền bên trong container lẫn khi ánh xạ quyền với host."
+        correctAnswerId: C
+      - index: 2
+        question: "Linux namespace và cgroup phục vụ hai mục tiêu khác nhau nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Namespace cô lập góc nhìn; cgroup giới hạn mức dùng."
+            explanation: "Đúng. Linux namespaces cô lập tầm nhìn tài nguyên hệ điều hành (PID, mạng, mount, IPC, user) khiến mỗi container thấy môi trường riêng, còn cgroups (control groups) giới hạn và đo lường mức tiêu thụ tài nguyên phần cứng (CPU, RAM, I/O) để chống cạn kiệt tài nguyên."
+          - id: B
+            answer: "Namespace mã hóa file; cgroup xác minh chữ ký container image."
+            explanation: "Sai. Namespace và cgroup là cơ chế cô lập và giới hạn tài nguyên của nhân Linux, không làm nhiệm vụ mã hóa file hay xác minh chữ ký image."
+          - id: C
+            answer: "Namespace quản lý bản vá; cgroup phân quyền người dùng hệ điều hành."
+            explanation: "Sai. Quản lý bản vá và phân quyền người dùng không phải chức năng phân chia giữa namespace và cgroup."
+          - id: D
+            answer: "Namespace giám sát mạng; cgroup cấp danh tính cho workload."
+            explanation: "Sai. Cgroup quản lý hạn mức tài nguyên (CPU/memory), không cấp phát danh tính mật mã cho workload."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao nên dùng read-only root filesystem cho container khi khả thi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm container không thể gửi lưu lượng mạng ra ngoài."
+            explanation: "Sai. Read-only root filesystem chỉ kiểm soát thao tác ghi lên hệ thống tệp gốc của container, không chặn lưu lượng mạng đi ra ngoài."
+          - id: B
+            answer: "Tự động mã hóa volume ghi dữ liệu của ứng dụng."
+            explanation: "Sai. Read-only root filesystem không tự động mã hóa các volume được gắn vào để ghi dữ liệu."
+          - id: C
+            answer: "Giảm khả năng ghi file và duy trì persistence."
+            explanation: "Đúng. Thiết lập `readOnlyRootFilesystem: true` (kết hợp mount volume tạm nhỏ cho các đường dẫn bắt buộc ghi như `/tmp`) ngăn kẻ tấn công ghi đè binary, tải thêm công cụ độc hại hoặc duy trì mã độc trên lớp writable của container."
+          - id: D
+            answer: "Thay thế kiểm soát quyền và cập nhật image định kỳ."
+            explanation: "Sai. Đây là lớp phòng vệ runtime bổ trợ, không thay thế kiểm soát truy cập hay việc vá và build lại image định kỳ."
+        correctAnswerId: C
+      - index: 4
+        question: "Seccomp profile giúp giảm bề mặt tấn công container bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số lượng pod có thể chạy trong một namespace."
+            explanation: "Sai. Giới hạn số lượng pod thuộc về ResourceQuota trong Kubernetes chứ không phải chức năng của seccomp."
+          - id: B
+            answer: "Mã hóa traffic giữa container và Kubernetes API server."
+            explanation: "Sai. Mã hóa lưu lượng tới API server do TLS đảm nhiệm, không phải seccomp profile."
+          - id: C
+            answer: "Giới hạn system call tiến trình được phép gọi."
+            explanation: "Đúng. Seccomp (Secure Computing Mode) lọc và giới hạn danh sách system call mà tiến trình trong container được phép gọi xuống nhân Linux, giúp chặn nhiều kỹ thuật khai thác nhân và leo thang đặc quyền."
+          - id: D
+            answer: "Quản lý danh tính người dùng đăng nhập vào registry."
+            explanation: "Sai. Xác thực người dùng đăng nhập container registry thuộc phạm vi quản lý danh tính registry."
+        correctAnswerId: C
+      - index: 5
+        question: "Cách nào phù hợp để cung cấp secret cho workload container?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng gói secret dài hạn trực tiếp trong image container."
+            explanation: "Sai. Đóng gói secret dài hạn vào image khiến bất kỳ ai pull hoặc kiểm tra các layer của image đều trích xuất được bí mật."
+          - id: B
+            answer: "Commit file secret vào repository private cùng mã nguồn."
+            explanation: "Sai. Commit secret vào Git repository (kể cả repo private) làm lộ secret trong lịch sử commit và cho mọi người/hệ thống có quyền clone."
+          - id: C
+            answer: "Đặt một credential chung trong manifest cho mọi namespace."
+            explanation: "Sai. Dùng chung một credential trong manifest cho mọi namespace vi phạm cô lập môi trường và gây khó khăn khi xoay vòng hay truy vết."
+          - id: D
+            answer: "Lấy secret từ manager với quyền hẹp, có rotation."
+            explanation: "Đúng. Secret nên được quản lý tập trung qua secret manager (hoặc tích hợp workload identity/CSI driver), cấp động theo quyền hẹp cho đúng workload và hỗ trợ xoay vòng định kỳ."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong Kubernetes, RBAC nên được cấu hình theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng cluster-admin cho mọi service account để đơn giản hóa."
+            explanation: "Sai. Gán `cluster-admin` cho mọi service account trao toàn quyền kiểm soát toàn bộ cluster cho bất kỳ pod nào bị xâm nhập."
+          - id: B
+            answer: "Cho phép mọi pod đọc mọi Secret trong toàn cluster."
+            explanation: "Sai. Cho phép mọi pod đọc toàn bộ Secret trong cluster khiến một pod ít quan trọng bị chiếm quyền có thể đánh cắp khóa và mật khẩu của mọi dịch vụ khác."
+          - id: C
+            answer: "Cấp quyền tối thiểu theo namespace và tác vụ."
+            explanation: "Đúng. RBAC trong Kubernetes phải tuân theo đặc quyền tối thiểu: dùng `Role`/`RoleBinding` giới hạn trong phạm vi namespace cần thiết, chỉ cấp đúng verb (`get`, `list`...) trên đúng resource cụ thể."
+          - id: D
+            answer: "Dùng tài khoản cá nhân của quản trị viên cho workload."
+            explanation: "Sai. Workload tự động cần dùng ServiceAccount riêng gắn danh tính máy chứ không dùng tài khoản cá nhân của con người."
+        correctAnswerId: C
+      - index: 7
+        question: "Admission policy giúp bảo vệ cluster trước cấu hình workload rủi ro ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động cấp quyền cluster-admin cho pod có nhãn hợp lệ."
+            explanation: "Sai. Admission policy dùng để kiểm soát và thu hẹp rủi ro cấu hình, không tự động leo thang cấp quyền `cluster-admin` cho pod."
+          - id: B
+            answer: "Từ chối manifest dùng privileged hoặc host namespace."
+            explanation: "Đúng. Admission controller/policy (như Pod Security Admission hoặc policy engine) kiểm tra manifest trước khi lưu vào etcd/tạo pod và từ chối ngay các cấu hình nguy hiểm như `privileged: true`, `hostNetwork`, `hostPID` hay mount `hostPath` trái phép."
+          - id: C
+            answer: "Thay thế việc quét image và quản lý lỗ hổng."
+            explanation: "Sai. Admission policy kiểm soát cấu hình triển khai (posture/manifest), vẫn cần song song quá trình quét lỗ hổng CVE bên trong image."
+          - id: D
+            answer: "Chỉ ghi log manifest sau khi workload đã chạy."
+            explanation: "Sai. Chỉ ghi log sau khi workload nguy hiểm đã chạy (audit mode đơn thuần) không ngăn chặn được việc triển khai cấu hình mất an toàn ở chế độ enforce."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Bảo mật cloud và định danh workload"
+    questions:
+      - index: 0
+        question: "Workload trên cloud cần truy cập object storage; lựa chọn nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhúng access key dài hạn vào source code của ứng dụng."
+            explanation: "Sai. Nhúng access key dài hạn vào source code làm lộ bí mật qua Git, build artifact và không thể xoay vòng linh hoạt."
+          - id: B
+            answer: "Dùng chung access key quản trị cho mọi môi trường."
+            explanation: "Sai. Dùng chung một access key quản trị qua các môi trường khiến một sự cố ở dev/test có thể phá hủy hoặc đánh cắp dữ liệu production."
+          - id: C
+            answer: "Lưu secret trong image để mọi replica đọc cùng lúc."
+            explanation: "Sai. Lưu secret trong image khiến mọi bên có quyền đọc image đều sở hữu credential dài hạn đó."
+          - id: D
+            answer: "Dùng workload identity và role tạm thời, quyền hẹp."
+            explanation: "Đúng. Sử dụng workload identity (như IAM role cho service account/VM/pod) để cấp token ngắn hạn tự động xoay vòng kèm policy quyền hẹp đúng bucket và thao tác cần thiết là cách an toàn nhất."
+        correctAnswerId: D
+      - index: 1
+        question: "Bảo vệ cloud instance metadata service giúp giảm nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn người dùng cuối truy cập website qua DNS công cộng."
+            explanation: "Sai. Bảo vệ instance metadata service (IMDS) diễn ra cục bộ trên máy ảo cloud, không liên quan tới việc chặn người dùng truy cập website qua DNS."
+          - id: B
+            answer: "Ngăn cloud provider thay đổi firmware của máy chủ vật lý."
+            explanation: "Sai. Quản lý firmware máy chủ vật lý thuộc trách nhiệm hạ tầng của nhà cung cấp cloud, không phải mục tiêu của cấu hình IMDS."
+          - id: C
+            answer: "Ngăn SSRF lấy credential từ metadata endpoint."
+            explanation: "Đúng. Lỗ hổng SSRF trong ứng dụng web thường bị lợi dụng để gửi request nội bộ tới địa chỉ metadata (`169.254.169.254`) nhằm đánh cắp credential tạm thời của IAM role; áp dụng IMDSv2 (yêu cầu session token qua PUT và giới hạn hop) hoặc chặn truy cập từ container giúp ngăn chặn rủi ro này."
+          - id: D
+            answer: "Ngăn mọi lưu lượng east-west giữa các subnet."
+            explanation: "Sai. Kiểm soát lưu lượng east-west giữa các subnet là nhiệm vụ của security group, NACL hoặc network policy."
+        correctAnswerId: C
+      - index: 2
+        question: "Cloud security group thường được dùng để kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền đọc và ghi file bên trong hệ điều hành khách."
+            explanation: "Sai. Quyền đọc/ghi file bên trong hệ điều hành do phân quyền filesystem và MAC (SELinux/AppArmor) quản lý, không phải security group."
+          - id: B
+            answer: "Chữ ký số của container image trong registry."
+            explanation: "Sai. Chữ ký số của container image được kiểm tra ở pipeline CI/CD và admission controller/runtime chứ không phải bởi security group."
+          - id: C
+            answer: "Lọc luồng mạng vào và ra của workload."
+            explanation: "Đúng. Cloud security group đóng vai trò firewall ảo có trạng thái (stateful) gắn vào giao diện mạng hoặc tài nguyên, dùng để lọc lưu lượng inbound/outbound theo IP/CIDR/security group, giao thức và cổng."
+          - id: D
+            answer: "Quyền phê duyệt thay đổi cấu hình tài khoản cloud."
+            explanation: "Sai. Phê duyệt thay đổi cấu hình tài khoản cloud thuộc phạm vi IAM policy, SCP/organization policy và quy trình quản trị thay đổi."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Phát hiện sai cấu hình, giám sát và ứng phó vận hành"
+    questions:
+      - index: 0
+        question: "Configuration drift xảy ra khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình thực tế lệch baseline đã phê duyệt."
+            explanation: "Đúng. Configuration drift là tình trạng cấu hình đang chạy thực tế trên máy chủ, container hoặc tài nguyên cloud bị thay đổi (thường do chỉnh tay hoặc sự cố) dẫn đến sai lệch so với baseline chuẩn hoặc mã Infrastructure-as-Code đã phê duyệt."
+          - id: B
+            answer: "Một máy chủ được khởi động lại theo lịch bảo trì."
+            explanation: "Sai. Khởi động lại theo lịch bảo trì là hoạt động vận hành bình thường, không định nghĩa là configuration drift nếu cấu hình vẫn khớp baseline."
+          - id: C
+            answer: "Một gói phần mềm được cập nhật đúng phiên bản mục tiêu."
+            explanation: "Sai. Cập nhật gói phần mềm đúng phiên bản mục tiêu theo kế hoạch là trạng thái tuân thủ baseline."
+          - id: D
+            answer: "Một hệ thống tạo thêm bản sao lưu theo retention policy."
+            explanation: "Sai. Tạo bản sao lưu theo chính sách lưu giữ là tác vụ vận hành định kỳ, không phải sai lệch cấu hình."
+        correctAnswerId: A
+      - index: 1
+        question: "Cách nào giúp phát hiện và xử lý configuration drift bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh cấu hình thực tế với baseline và khắc phục."
+            explanation: "Đúng. Để kiểm soát drift bền vững, cần định nghĩa cấu hình chuẩn dạng mã (IaC/policy-as-code), tự động quét đối chiếu trạng thái thực tế với baseline định kỳ và cảnh báo hoặc tự động đưa về trạng thái chuẩn (remediation)."
+          - id: B
+            answer: "Chỉ dựa vào trí nhớ của quản trị viên vận hành hệ thống."
+            explanation: "Sai. Dựa vào trí nhớ con người không thể kiểm soát chính xác hàng trăm tham số bảo mật trên nhiều máy chủ và dễ bỏ sót khi thay đổi nhân sự."
+          - id: C
+            answer: "Cho phép chỉnh tay mọi máy chủ mà không ghi nhận thay đổi."
+            explanation: "Sai. Cho phép chỉnh tay tự do mà không ghi nhận thay đổi chính là nguyên nhân trực tiếp gây ra configuration drift và mất kiểm soát."
+          - id: D
+            answer: "Tắt công cụ quản lý cấu hình sau khi triển khai ban đầu."
+            explanation: "Sai. Tắt công cụ quản lý cấu hình sau lần triển khai đầu tiên khiến hệ thống không thể phát hiện hay sửa các thay đổi phát sinh về sau."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao asset inventory là nền tảng của vulnerability management?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động chứng minh mọi tài sản đã được vá đầy đủ."
+            explanation: "Sai. Danh mục tài sản cho biết hệ thống đang có những gì, chứ tự nó không chứng minh tất cả đã được vá."
+          - id: B
+            answer: "Thay thế kiểm thử xâm nhập và rà soát cấu hình."
+            explanation: "Sai. Asset inventory là dữ liệu đầu vào thiết yếu cho quản lý lỗ hổng, không thay thế kiểm thử xâm nhập hay rà soát cấu hình."
+          - id: C
+            answer: "Ngăn thiết bị mới kết nối vào mạng doanh nghiệp."
+            explanation: "Sai. Ngăn thiết bị lạ kết nối là nhiệm vụ của kiểm soát truy cập mạng (NAC/802.1X), không phải chức năng tự động của bản danh mục."
+          - id: D
+            answer: "Cho biết tài sản, owner và phần mềm liên quan."
+            explanation: "Đúng. Không thể bảo vệ hay vá lỗ hổng cho thứ bạn không biết mình đang sở hữu; asset inventory cung cấp danh sách chính xác máy chủ/container/dịch vụ, chủ sở hữu (owner) và phiên bản phần mềm đang chạy để đối chiếu CVE và điều phối vá lỗi."
+        correctAnswerId: D
+      - index: 3
+        question: "Log bảo mật của máy chủ quan trọng nên được quản lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lưu cục bộ để người dùng máy chủ tự xem khi cần."
+            explanation: "Sai. Nếu chỉ lưu log cục bộ, kẻ tấn công chiếm được máy chủ có thể dễ dàng xóa hoặc sửa log để xóa dấu vết xâm nhập."
+          - id: B
+            answer: "Cho ứng dụng production quyền xóa log sau mỗi lần chạy."
+            explanation: "Sai. Ứng dụng production không được phép có quyền xóa hay chỉnh sửa nhật ký bảo mật của chính nó."
+          - id: C
+            answer: "Ghi plaintext secret để điều tra đầy đủ mọi sự kiện."
+            explanation: "Sai. Tuyệt đối không ghi plaintext secret (mật khẩu, token, private key) vào log để tránh biến hệ thống log thành nguồn lộ bí mật."
+          - id: D
+            answer: "Tập trung log, hạn chế sửa/xóa và đồng bộ giờ."
+            explanation: "Đúng. Log bảo mật cần được đẩy tức thì về hệ thống lưu trữ tập trung (SIEM/log server), áp dụng cơ chế chống sửa/xóa (append-only/immutability) và đồng bộ thời gian (NTP) giữa các máy để phục vụ điều tra sự cố chính xác."
+        correctAnswerId: D
+      - index: 4
+        question: "Endpoint detection and response hỗ trợ phát hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ các gói tin bị firewall từ chối ở ranh giới mạng."
+            explanation: "Sai. Gói tin bị firewall biên từ chối thuộc về log tường lửa mạng chứ không phải trọng tâm của EDR trên endpoint."
+          - id: B
+            answer: "Phát hiện hành vi tiến trình bất thường trên endpoint."
+            explanation: "Đúng. EDR (Endpoint Detection and Response) giám sát liên tục hoạt động ở tầng host/endpoint (tạo tiến trình, dòng lệnh, sửa file/registry, kết nối mạng từ tiến trình, tiêm mã bộ nhớ) để phát hiện hành vi bất thường và hỗ trợ cô lập, điều tra."
+          - id: C
+            answer: "Chỉ lỗi cấu hình trong manifest Kubernetes trước triển khai."
+            explanation: "Sai. Kiểm tra lỗi cấu hình trong manifest Kubernetes trước khi chạy là nhiệm vụ của công cụ quét IaC/policy tĩnh."
+          - id: D
+            answer: "Chỉ chứng thư TLS sắp hết hạn của dịch vụ công khai."
+            explanation: "Sai. Theo dõi hạn chứng thư TLS công khai thuộc về quản lý vòng đời chứng thư (CLM) hoặc giám sát hạ tầng."
+        correctAnswerId: B
+      - index: 5
+        question: "Kiểm soát nào giúp xác minh phần mềm triển khai không bị thay thế trên đường phát hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi tên file artifact sau mỗi lần build."
+            explanation: "Sai. Đổi tên file không ngăn được kẻ tấn công thay đổi nội dung bên trong artifact trên đường truyền hoặc kho lưu trữ."
+          - id: B
+            answer: "Chỉ tải artifact từ thư mục chia sẻ nội bộ."
+            explanation: "Sai. Thư mục chia sẻ nội bộ vẫn có thể bị ghi đè hoặc giả mạo nếu thiếu cơ chế kiểm chứng mật mã."
+          - id: C
+            answer: "Dùng tag mutable để cập nhật nội dung mà không cần build lại."
+            explanation: "Sai. Tag mutable cho phép ghi đè nội dung khác nhau dưới cùng một tên tag, tạo rủi ro thay thế mã âm thầm."
+          - id: D
+            answer: "Ký artifact và xác minh chữ ký trước khi triển khai."
+            explanation: "Đúng. Ký số artifact tại môi trường build tin cậy (kèm kiểm tra digest/provenance) và bắt buộc xác minh chữ ký trước khi triển khai bảo đảm tính toàn vẹn và nguồn gốc của phần mềm từ lúc build tới runtime."
+        correctAnswerId: D
+      - index: 6
+        question: "Sau khi áp dụng hardening baseline, cách nào xác minh hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ hỏi quản trị viên xem hệ thống có vẻ an toàn không."
+            explanation: "Sai. Đánh giá cảm tính bằng lời hỏi không chứng minh được các tham số kỹ thuật thực tế đã tuân thủ đúng baseline."
+          - id: B
+            answer: "Quét cấu hình và kiểm thử theo tiêu chí đã định."
+            explanation: "Đúng. Cần dùng công cụ quét tuân thủ cấu hình tự động (so với benchmark/baseline đã định) kết hợp kiểm thử xác minh độc lập để có bằng chứng định lượng rằng các kiểm soát đang hoạt động đúng."
+          - id: C
+            answer: "Chỉ kiểm tra máy chủ có khởi động thành công hay không."
+            explanation: "Sai. Máy chủ khởi động thành công chỉ kiểm tra khả năng vận hành cơ bản, không xác nhận trạng thái bảo mật."
+          - id: D
+            answer: "Dừng giám sát vì baseline đã được áp dụng một lần."
+            explanation: "Sai. Môi trường luôn thay đổi qua cập nhật và thao tác vận hành; nếu dừng giám sát, drift và lỗ hổng mới sẽ xuất hiện mà không được phát hiện."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi phát hiện máy chủ bị xâm nhập, hành động nào nên được ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cô lập máy, giữ bằng chứng và điều tra phạm vi."
+            explanation: "Đúng. Khi phát hiện xâm nhập, cần ưu tiên cô lập mạng (ngắt kết nối ra ngoài/ngăn di chuyển ngang) trong khi giữ nguyên trạng thái bộ nhớ, tiến trình và log để thu thập bằng chứng điều tra phạm vi ảnh hưởng trước khi làm sạch và xây dựng lại."
+          - id: B
+            answer: "Xóa ngay ổ đĩa để loại bỏ malware trước khi điều tra."
+            explanation: "Sai. Xóa ngay ổ đĩa làm mất toàn bộ bằng chứng pháp chứng (forensics), khiến đội ứng cứu không biết kẻ tấn công vào bằng đường nào và đã truy cập những gì."
+          - id: C
+            answer: "Khởi động lại nhiều lần để tiến trình độc hại tự biến mất."
+            explanation: "Sai. Khởi động lại xóa mất dữ liệu dễ bay hơi trong RAM (volatile memory) và thường không loại bỏ được cơ chế persistence của kẻ tấn công."
+          - id: D
+            answer: "Tắt toàn bộ logging để tránh ghi thêm dữ liệu nhạy cảm."
+            explanation: "Sai. Tắt logging trong lúc có sự cố làm mất khả năng theo dõi hành vi tiếp theo của kẻ tấn công."
+        correctAnswerId: A
+      - index: 8
+        question: "Trước khi thanh lý thiết bị từng lưu dữ liệu nhạy cảm, tổ chức nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa an toàn hoặc hủy khóa theo chính sách."
+            explanation: "Đúng. Trước khi thanh lý hoặc tái phân bổ thiết bị, phải thực hiện xóa an toàn dữ liệu (secure wipe/physical destruction theo chuẩn) hoặc tiêu hủy khóa mã hóa (crypto-erasure nếu dữ liệu đã được mã hóa mạnh từ đầu) kèm biên bản xác nhận."
+          - id: B
+            answer: "Xóa shortcut trên desktop và gỡ tài khoản người dùng."
+            explanation: "Sai. Xóa shortcut và tài khoản người dùng hoàn toàn không xóa dữ liệu thật nằm trên các sector ổ đĩa."
+          - id: C
+            answer: "Format nhanh phân vùng rồi chuyển thiết bị cho đơn vị khác."
+            explanation: "Sai. Quick format chỉ xóa bảng chỉ mục hệ thống tệp; dữ liệu cũ vẫn dễ dàng phục hồi bằng các công cụ khôi phục thông thường."
+          - id: D
+            answer: "Xóa tên thiết bị khỏi inventory mà không xử lý ổ lưu trữ."
+            explanation: "Sai. Xóa tên khỏi inventory chỉ xóa bản ghi quản lý, khiến thiết bị vẫn mang theo dữ liệu nhạy cảm rời khỏi tổ chức."
+        correctAnswerId: A

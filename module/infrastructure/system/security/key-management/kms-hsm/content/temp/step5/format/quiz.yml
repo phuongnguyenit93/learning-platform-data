@@ -1,0 +1,724 @@
+quiz:
+  - groupID: 1
+    groupName: "Vai trò KMS/HSM, Kiến trúc và Mô hình Trách nhiệm"
+    questions:
+      - index: 0
+        question: "Vai trò chính của một KMS trong hệ thống là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý khóa và thao tác mật mã theo policy."
+            explanation: "Đúng: Key Management Service (KMS) tập trung việc tạo, lưu giữ, phân quyền truy cập, luân chuyển, thu hồi khóa và thực thi/kiểm toán các phép mật mã theo chính sách."
+          - id: "B"
+            answer: "Lưu mọi plaintext dữ liệu để ứng dụng truy vấn."
+            explanation: "Sai: KMS chỉ quản lý khóa mật mã (hoặc bí mật nhỏ ở dịch vụ chuyên biệt), không phải kho lưu trữ dữ liệu nghiệp vụ plaintext."
+          - id: "C"
+            answer: "Thay thế toàn bộ hệ thống IAM của tổ chức."
+            explanation: "Sai: KMS phối hợp với hệ thống định danh và phân quyền (IAM) để kiểm tra danh tính người gọi, chứ không thay thế quản lý danh tính toàn tổ chức."
+          - id: "D"
+            answer: "Tự động loại bỏ mọi rủi ro từ ứng dụng sử dụng khóa."
+            explanation: "Sai: Nếu ứng dụng để lộ dữ liệu sau khi giải mã, chọn sai chế độ mã hóa hay cấp quyền quá rộng thì KMS không thể tự ngăn chặn thay ứng dụng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "HSM tạo ra ranh giới bảo vệ nào cho khóa mật mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một proxy mạng chỉ lọc request tới KMS."
+            explanation: "Sai: HSM là thiết bị/module phần cứng mật mã chuyên dụng, không phải tường lửa hay reverse proxy tầng mạng."
+          - id: "B"
+            answer: "Phần cứng bảo vệ key material và thao tác."
+            explanation: "Đúng: Hardware Security Module (HSM) cô lập key material trong phần cứng chống can thiệp vật lý/logic và thực hiện các phép toán mật mã ngay bên trong ranh giới bảo vệ đó."
+          - id: "C"
+            answer: "Một dịch vụ lưu metadata nhưng không xử lý khóa."
+            explanation: "Sai: HSM trực tiếp lưu giữ khóa và chạy các thuật toán ký, mã hóa, wrap bên trong bộ xử lý mật mã của nó."
+          - id: "D"
+            answer: "Một kho file mã hóa trên máy chủ ứng dụng."
+            explanation: "Sai: Tệp keystore trên đĩa máy chủ ứng dụng vẫn chia sẻ RAM và quyền hệ điều hành với tiến trình ứng dụng, không có ranh giới bảo vệ phần cứng như HSM."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Mối quan hệ phổ biến giữa KMS và HSM trong dịch vụ managed là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HSM chỉ sao lưu dữ liệu; KMS thực hiện mọi phép mã hóa."
+            explanation: "Sai: Mô tả này đảo ngược vai trò; chính HSM mới là phần cứng bảo vệ khóa gốc và thực hiện các thao tác mật mã nhạy cảm."
+          - id: "B"
+            answer: "HSM quản lý danh tính; KMS chỉ ghi audit log."
+            explanation: "Sai: HSM không quản lý danh tính người dùng/ứng dụng, còn KMS chịu trách nhiệm chính sách, vòng đời khóa và API điều phối."
+          - id: "C"
+            answer: "KMS thay thế HSM bằng kho lưu khóa dạng văn bản."
+            explanation: "Sai: KMS chuẩn sử dụng HSM làm nền tảng tin cậy phần cứng (root of trust), tuyệt đối không thay bằng tệp khóa dạng văn bản."
+          - id: "D"
+            answer: "KMS quản lý chính sách; HSM bảo vệ và xử lý khóa."
+            explanation: "Đúng: Trong dịch vụ managed KMS, lớp KMS xử lý xác thực, key policy, vòng đời khóa và ghi nhận audit, còn HSM bên dưới bảo vệ key material và thực thi thao tác mật mã."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong kiến trúc KMS, thành phần nào thường thuộc control plane?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo khóa, cấu hình policy và quản lý vòng đời."
+            explanation: "Đúng: Control plane đảm nhiệm các thao tác quản trị như khởi tạo khóa, gán/sửa policy, bật/tắt trạng thái, đặt lịch xoay và hủy khóa."
+          - id: "B"
+            answer: "Mã hóa payload theo từng request của ứng dụng."
+            explanation: "Sai: Thao tác mã hóa dữ liệu theo lưu lượng ứng dụng thuộc về data plane (luồng xử lý mật mã thông thường)."
+          - id: "C"
+            answer: "Giải mã DEK trong luồng xử lý dữ liệu nghiệp vụ."
+            explanation: "Sai: Giải mã khóa dữ liệu (DEK) phục vụ đọc dữ liệu theo thời gian thực là thao tác data plane, không phải quản trị control plane."
+          - id: "D"
+            answer: "Tính tag AEAD cho từng khối dữ liệu đầu vào."
+            explanation: "Sai: Việc tính toán mật mã trên dữ liệu nghiệp vụ diễn ra ở data plane (thường tại ứng dụng bằng DEK)."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để đảm bảo key material luôn nằm trong ranh giới bảo vệ của HSM, thiết lập nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Private key được lưu ở dạng plaintext trong backup."
+            explanation: "Sai: Lưu bản rõ ở bản sao lưu phá vỡ hoàn toàn ranh giới bảo vệ phần cứng của HSM."
+          - id: "B"
+            answer: "Mọi principal có quyền đọc trực tiếp byte của khóa."
+            explanation: "Sai: Nếu bất kỳ principal nào đọc được byte khóa thì khóa đã rời khỏi HSM và mất khả năng kiểm soát."
+          - id: "C"
+            answer: "Key material được xuất tự động khi ứng dụng gọi encrypt."
+            explanation: "Sai: Khi gọi thao tác encrypt qua KMS/HSM, dữ liệu được gửi vào hoặc DEK được cấp/bọc, không bao giờ xuất khóa chủ (root/KEK) của HSM ra ngoài."
+          - id: "D"
+            answer: "Key material được tạo bên trong và đặt non-exportable."
+            explanation: "Đúng: Sinh khóa trực tiếp trong HSM và gắn thuộc tính không thể trích xuất (non-exportable) bảo đảm key material không bao giờ lộ ra bộ nhớ ngoài ở dạng bản rõ."
+        correctAnswerId: "D"
+      - index: 5
+        question: "FIPS 140-3 validation của HSM cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhà cung cấp được chứng nhận cho mọi sản phẩm mật mã."
+            explanation: "Sai: Thẩm định FIPS 140-3 gắn với từng module, phiên bản firmware/phần cứng và cấu hình cụ thể, không phải chứng nhận chung cho mọi sản phẩm của hãng."
+          - id: "B"
+            answer: "Toàn bộ ứng dụng dùng HSM không còn lỗ hổng."
+            explanation: "Sai: FIPS 140-3 chỉ đánh giá module mật mã, không kiểm chứng logic nghiệp vụ, phân quyền IAM hay mã nguồn ứng dụng bên ngoài."
+          - id: "C"
+            answer: "Module mật mã cụ thể đã được thẩm định đạt chuẩn."
+            explanation: "Đúng: Chứng nhận FIPS 140-3 xác nhận một module mật mã cụ thể (ở mức Level 1–4) đã được phòng thí nghiệm độc lập thẩm định đáp ứng các yêu cầu thiết kế, chống can thiệp và thuật toán."
+          - id: "D"
+            answer: "Mọi cấu hình triển khai đều tự động đạt chuẩn."
+            explanation: "Sai: Để duy trì trạng thái tuân thủ, HSM phải được vận hành đúng chế độ FIPS-approved mode và bản firmware đã được thẩm định."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi dùng cloud KMS, trách nhiệm nào thường thuộc khách hàng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo trì vật lý máy chủ HSM trong data center."
+            explanation: "Sai: An ninh vật lý và bảo trì phần cứng HSM trong trung tâm dữ liệu thuộc trách nhiệm của nhà cung cấp cloud."
+          - id: "B"
+            answer: "Thay firmware HSM theo lịch của nhà cung cấp."
+            explanation: "Sai: Với dịch vụ cloud KMS đa thuê bao (managed), nhà cung cấp chịu trách nhiệm cập nhật và vá firmware nền tảng HSM."
+          - id: "C"
+            answer: "Kiểm soát nhân sự vận hành hạ tầng cloud."
+            explanation: "Sai: Quản lý nhân sự vận hành vật lý và hạ tầng lõi của đám mây là phần việc của nhà cung cấp dịch vụ."
+          - id: "D"
+            answer: "Quản lý principal, phân quyền và key policy."
+            explanation: "Đúng: Theo mô hình trách nhiệm chia sẻ, khách hàng chịu trách nhiệm thiết kế key policy, phân quyền IAM, lựa chọn chế độ xoay khóa và giám sát audit log truy cập khóa của mình."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "BYOK, HYOK, Partition, Key Ceremony và Key Wrapping"
+    questions:
+      - index: 0
+        question: "Bring Your Own Key (BYOK) thường có nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhà cung cấp tạo khóa rồi gửi plaintext cho khách hàng."
+            explanation: "Sai: Mô tả này đi ngược hoàn toàn với BYOK; khóa phải do khách hàng khởi tạo nguồn gốc chứ không phải nhà cung cấp sinh rồi phát bản rõ."
+          - id: "B"
+            answer: "KMS tự động đồng bộ private key sang mọi ứng dụng."
+            explanation: "Sai: KMS bảo vệ khóa bên trong dịch vụ thay vì phân phát private key đi khắp các ứng dụng."
+          - id: "C"
+            answer: "Khách hàng tạo key material rồi import vào KMS."
+            explanation: "Đúng: Trong BYOK, khách hàng tự sinh key material tại HSM/hệ thống của mình (thường dùng key wrapping theo khóa công khai của KMS) rồi nạp vào KMS để vận hành và kiểm soát thu hồi."
+          - id: "D"
+            answer: "Khách hàng giữ key ngoài hệ thống và tự xử lý mọi crypto."
+            explanation: "Sai: Tự giữ khóa hoàn toàn bên ngoài ranh giới cloud KMS thuộc mô hình Hold Your Own Key (HYOK), không phải BYOK."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Hold Your Own Key (HYOK) thường khác BYOK ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khách hàng tự giữ khóa ngoài dịch vụ KMS."
+            explanation: "Đúng: Khác với BYOK (import khóa vào cloud KMS), HYOK giữ key material hoàn toàn trên HSM/hệ thống do khách hàng kiểm soát bên ngoài cloud, các thao tác giải mã/ký phải gọi về điểm quản lý của khách hàng."
+          - id: "B"
+            answer: "KMS giữ plaintext key còn HSM chỉ lưu bản sao."
+            explanation: "Sai: Trong cả BYOK lẫn HYOK, khóa không được giữ ở dạng plaintext ngoài ranh giới bảo vệ mật mã của HSM."
+          - id: "C"
+            answer: "Khóa được import vào KMS nhưng không cần policy."
+            explanation: "Sai: Mọi khóa nằm trong KMS (như BYOK) đều bắt buộc gắn key policy để kiểm soát quyền sử dụng."
+          - id: "D"
+            answer: "Nhà cung cấp giữ khóa và khách hàng chỉ quản lý alias."
+            explanation: "Sai: Nhà cung cấp tự giữ khóa là mô hình provider-managed key mặc định, mức tự chủ thấp hơn cả BYOK lẫn HYOK."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Partition trong HSM chủ yếu hỗ trợ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng dung lượng ổ đĩa để lưu ciphertext ứng dụng."
+            explanation: "Sai: HSM lưu trữ khóa mật mã, không phải thiết bị lưu trữ khối lượng lớn cho dữ liệu đã mã hóa của ứng dụng."
+          - id: "B"
+            answer: "Chia một private key thành nhiều file plaintext."
+            explanation: "Sai: Partition không cắt khóa thành các tệp bản rõ; mỗi partition là một không gian mật mã độc lập bên trong HSM."
+          - id: "C"
+            answer: "Tạo miền quản trị và truy cập được cách ly logic."
+            explanation: "Đúng: Partition chia một HSM vật lý thành nhiều không gian riêng biệt với thông tin xác thực, vai trò quản trị (Crypto Officer/User) và tập khóa được cô lập logic cho từng ứng dụng hoặc tenant."
+          - id: "D"
+            answer: "Thay thế kiểm soát quyền của từng ứng dụng gọi HSM."
+            explanation: "Sai: Partition hỗ trợ cách ly ở tầng HSM, nhưng ứng dụng vẫn cần xác thực, phân quyền và quản lý danh tính gọi API ở tầng trên."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một key ceremony an toàn thường cần kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia sẻ PIN quản trị qua email cho nhóm vận hành."
+            explanation: "Sai: Gửi PIN hoặc bí mật khởi tạo qua email làm lộ thông tin xác thực và phá vỡ tính bảo mật của lễ tạo khóa."
+          - id: "B"
+            answer: "Bỏ audit để tránh lưu thông tin nhạy cảm về khóa."
+            explanation: "Sai: Key ceremony bắt buộc phải có biên bản, video/log chứng kiến để kiểm toán tính toàn vẹn quy trình (mà vẫn không ghi lại secret thô)."
+          - id: "C"
+            answer: "Quy trình có ghi nhận và dual control."
+            explanation: "Đúng: Nghi thức tạo khóa chuẩn đòi hỏi kịch bản kiểm chứng trước, phân tách trách nhiệm (dual control / M-of-N quorum giữ thẻ thông minh hoặc phân mảnh bí mật), môi trường sạch và lưu bằng chứng kiểm toán."
+          - id: "D"
+            answer: "Một quản trị viên tự tạo và giữ mọi bí mật khởi tạo."
+            explanation: "Sai: Tập trung toàn bộ bí mật vào một cá nhân tạo ra điểm lỗi đơn lẻ và rủi ro nội gián không kiểm soát."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Vì sao nên tạo private key không thể export ngay trong HSM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ nhu cầu xác thực người gọi thao tác ký."
+            explanation: "Sai: Khóa đặt trong HSM vẫn yêu cầu xác thực và phân quyền chặt chẽ với mọi chủ thể gửi yêu cầu ký."
+          - id: "B"
+            answer: "Ngăn private key bị lộ hoặc trích xuất ra ngoài thiết bị."
+            explanation: "Đúng: Sinh khóa nội bộ kèm cờ non-exportable bảo đảm private key chưa từng tồn tại bên ngoài HSM, giúp loại trừ nguy cơ sao chép bí mật qua bộ nhớ hay ổ đĩa máy chủ."
+          - id: "C"
+            answer: "Giúp ứng dụng đọc private key để tự ký offline."
+            explanation: "Sai: Non-exportable ngăn ứng dụng đọc ra khóa riêng; mọi thao tác ký phải được gửi vào HSM thực thi."
+          - id: "D"
+            answer: "Cho phép sao chép private key sang mọi vùng triển khai."
+            explanation: "Sai: Việc sao chép giữa các HSM HA/backup chỉ diễn ra qua cơ chế đồng bộ/wrap bảo mật nội bộ của HSM, không cho phép export tùy ý."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi import key material vào HSM, biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi key plaintext qua email rồi xóa hộp thư."
+            explanation: "Sai: Truyền key material ở dạng bản rõ qua email để lại bản sao trên máy chủ thư và mạng, dễ bị đánh cắp."
+          - id: "B"
+            answer: "Dán key vào terminal dùng chung trong lúc bảo trì."
+            explanation: "Sai: Nhập key bản rõ trên terminal chia sẻ sẽ lưu dấu vết trong shell history, clipboard và màn hình giám sát."
+          - id: "C"
+            answer: "Import bằng key wrapping, kiểm tra nguồn gốc."
+            explanation: "Đúng: Bọc (wrap) key material bằng khóa công khai/khóa vận chuyển hợp lệ của HSM đích, dùng cơ chế xác thực nguồn gốc và xóa sạch bản sao tạm an toàn."
+          - id: "D"
+            answer: "Lưu key tạm trên ổ đĩa rồi import khi thuận tiện."
+            explanation: "Sai: Lưu tệp khóa bản rõ trên đĩa máy chủ tạo ra bề mặt rò rỉ lâu dài ngay cả sau khi xóa tệp thông thường."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Key wrapping được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo chữ ký số để xác minh người gửi thông điệp."
+            explanation: "Sai: Xác minh người gửi là chức năng của chữ ký số (digital signature), không phải key wrapping."
+          - id: "B"
+            answer: "Nén key material để giảm kích thước khi truyền mạng."
+            explanation: "Sai: Key wrapping là phép mã hóa bảo vệ khóa (thường dùng thuật toán chuyên dụng như AES-KW hoặc RSA-OAEP), không phải nén dữ liệu."
+          - id: "C"
+            answer: "Mã hóa key material bằng KEK khi lưu trữ hoặc truyền tải."
+            explanation: "Đúng: Key wrapping dùng một Key Encryption Key (KEK) để mã hóa bảo vệ tính bí mật và toàn vẹn của khóa đích (như DEK hoặc khóa đang di chuyển) khi lưu ngoài HSM hoặc truyền qua mạng."
+          - id: "D"
+            answer: "Mã hóa payload nghiệp vụ thay cho mọi data key."
+            explanation: "Sai: Payload dữ liệu được mã hóa bằng DEK, còn key wrapping dùng KEK để bảo vệ chính các khóa khác."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Envelope Encryption và Encryption Context"
+    questions:
+      - index: 0
+        question: "Trong envelope encryption, vai trò của DEK và KEK là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DEK và KEK cùng mã hóa payload theo hai lớp đối xứng."
+            explanation: "Sai: Payload dữ liệu chỉ được mã hóa trực tiếp bằng DEK; không dùng KEK để mã hóa toàn bộ payload kích thước lớn."
+          - id: "B"
+            answer: "KEK mã hóa payload; DEK xác minh chữ ký của dữ liệu."
+            explanation: "Sai: KEK dùng để bọc khóa, còn DEK dùng thuật toán đối xứng (như AES-GCM) để mã hóa dữ liệu kèm xác thực AEAD."
+          - id: "C"
+            answer: "DEK lưu audit; KEK xác thực principal gọi KMS."
+            explanation: "Sai: Audit và xác thực danh tính thuộc control/logging của KMS, không phải chức năng của DEK và KEK."
+          - id: "D"
+            answer: "DEK mã hóa dữ liệu; KEK wrap và bảo vệ DEK."
+            explanation: "Đúng: Mô hình mã hóa phong bì dùng Data Encryption Key (DEK) tốc độ cao để mã hóa dữ liệu cục bộ, còn Key Encryption Key (KEK) nằm an toàn trong KMS/HSM để wrap và unwrap DEK."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Encryption context trong một số KMS có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ bí mật metadata bằng cách mã hóa riêng context."
+            explanation: "Sai: Encryption context hoạt động như Additional Authenticated Data (AAD) — nó không được giữ bí mật mà cần cung cấp lại đúng nguyên văn khi giải mã."
+          - id: "B"
+            answer: "Thay thế key policy để cấp quyền decrypt tự động."
+            explanation: "Sai: Encryption context bổ sung điều kiện ràng buộc trong policy và xác thực mật mã, không tự động cấp quyền thay thế key policy."
+          - id: "C"
+            answer: "Ràng buộc ciphertext với metadata được xác thực."
+            explanation: "Đúng: KMS đưa cặp key-value của encryption context vào dữ liệu xác thực (AAD) và nhật ký kiểm toán, giúp ngăn tráo đổi ciphertext giữa các bản ghi hoặc tenant khác nhau."
+          - id: "D"
+            answer: "Tạo nonce ngẫu nhiên và lưu nonce trong HSM."
+            explanation: "Sai: Encryption context là tập thuộc tính ngữ cảnh do ứng dụng truyền vào (như tenant_id, record_id), không phải nonce ngẫu nhiên do HSM sinh và lưu giữ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi decrypt yêu cầu encryption context không khớp, hệ thống nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử lần lượt context của các tenant lân cận."
+            explanation: "Sai: Thử chéo context giữa các tenant sẽ phá vỡ ranh giới cách ly dữ liệu và làm lộ thông tin tenant khác."
+          - id: "B"
+            answer: "Giải mã rồi ghi context mới vào ciphertext."
+            explanation: "Sai: Về mặt mật mã AEAD, khi AAD/context không khớp thì phép giải mã phải thất bại ngay và không thể trích xuất dữ liệu hợp lệ."
+          - id: "C"
+            answer: "Bỏ qua context nếu principal có quyền decrypt."
+            explanation: "Sai: Cho phép giải mã khi thiếu hoặc sai context sẽ vô hiệu hóa lớp bảo vệ chống hoán đổi ciphertext (confused deputy / ciphertext substitution)."
+          - id: "D"
+            answer: "Từ chối giải mã khi context không khớp."
+            explanation: "Đúng: Phải thất bại an toàn (fail closed) và từ chối giải mã ngay khi encryption context không khớp chính xác với giá trị đã dùng lúc mã hóa."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Vì sao plaintext DEK trong ứng dụng cần có thời gian tồn tại ngắn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để mọi tiến trình khác có thể tái sử dụng DEK."
+            explanation: "Sai: Thời gian tồn tại ngắn nhằm hạn chế tái sử dụng và chia sẻ ngoài ý muốn chứ không phải để tiến trình khác dùng chung."
+          - id: "B"
+            answer: "Giảm thời gian key material nằm trong bộ nhớ."
+            explanation: "Đúng: Xóa nhanh (zeroize) plaintext DEK khỏi RAM ngay sau khi hoàn tất mã hóa/giải mã giúp giảm thiểu nguy cơ khóa bị trích xuất qua memory dump, core dump hoặc swap."
+          - id: "C"
+            answer: "Để tăng số lần gọi KMS trong mỗi request."
+            explanation: "Sai: Việc giảm thời gian sống của DEK là bài toán bảo mật bộ nhớ (có thể cân bằng với data key caching ngắn hạn có giới hạn nghiêm ngặt), không phải nhằm tăng tải gọi KMS."
+          - id: "D"
+            answer: "Để tránh phải lưu key version cùng ciphertext."
+            explanation: "Sai: Ciphertext và wrapped DEK vẫn luôn phải lưu kèm thông tin định danh/phiên bản KEK để phục vụ giải mã sau này."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Phân quyền, Separation of Duties và Multi-party Approval"
+    questions:
+      - index: 0
+        question: "Separation of duties trong quản trị KMS/HSM nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho một người toàn quyền tạo, dùng và xóa khóa."
+            explanation: "Sai: Gom toàn quyền vào một cá nhân là phản đề của separation of duties, tạo rủi ro lớn khi tài khoản đó bị chiếm đoạt hoặc lạm dụng."
+          - id: "B"
+            answer: "Cho ứng dụng tự phê duyệt quyền decrypt của chính nó."
+            explanation: "Sai: Một chủ thể tự cấp quyền giải mã cho mình sẽ vô hiệu hóa toàn bộ kiểm soát phân tách."
+          - id: "C"
+            answer: "Loại bỏ vai trò auditor khỏi quy trình vận hành khóa."
+            explanation: "Sai: Kiểm toán viên (auditor) là vai trò độc lập quan trọng để giám sát mà không có quyền sửa đổi khóa hay giải mã dữ liệu."
+          - id: "D"
+            answer: "Tách người quản trị policy khỏi người dùng khóa."
+            explanation: "Đúng: Phân tách nhiệm vụ chia rõ vai trò quản trị khóa/chính sách (key admin), vai trò sử dụng khóa mật mã (crypto user/workload) và vai trò kiểm toán để không một cá nhân đơn lẻ nào tự cấp quyền đọc dữ liệu nhạy cảm."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Key policy và IAM policy nên được thiết kế theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra tên hiển thị của ứng dụng gọi KMS."
+            explanation: "Sai: Tên hiển thị hoặc tag tùy ý dễ bị giả mạo nếu không xác thực danh tính mật mã/IAM của principal."
+          - id: "B"
+            answer: "Dùng quyền admin chung để tránh policy xung đột."
+            explanation: "Sai: Cấp quyền admin rộng để né cấu hình chi tiết vi phạm nguyên tắc đặc quyền tối thiểu và mở rộng bán kính nổ."
+          - id: "C"
+            answer: "Cho phép mọi principal trong tài khoản gọi mọi thao tác."
+            explanation: "Sai: Cho phép rộng rãi trong tài khoản cho phép bất kỳ dịch vụ bị xâm nhập nào cũng giải mã được dữ liệu của dịch vụ khác."
+          - id: "D"
+            answer: "Giới hạn principal, thao tác và tài nguyên theo nhu cầu."
+            explanation: "Đúng: Áp dụng least privilege bằng cách chỉ định chính xác principal được phép, tập hành động tối thiểu (ví dụ chỉ Encrypt hoặc chỉ Decrypt trên đúng Key ID) kèm điều kiện ngữ cảnh."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một workload chỉ cần ký dữ liệu nên được cấp quyền nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quyền sign trên đúng key được chỉ định."
+            explanation: "Đúng: Theo nguyên tắc đặc quyền tối thiểu, workload chỉ nhận quyền thực hiện thao tác Sign (và lấy public key nếu cần) trên duy nhất khóa ký được chỉ định."
+          - id: "B"
+            answer: "Quyền export key material để ký ngoài hệ thống."
+            explanation: "Sai: Xuất private key ra khỏi KMS/HSM làm mất bảo vệ phần cứng và không cần thiết khi KMS hỗ trợ thao tác ký trực tiếp."
+          - id: "C"
+            answer: "Quyền sign, decrypt và xóa mọi key trong project."
+            explanation: "Sai: Cấp thêm quyền decrypt hay schedule deletion trên mọi khóa tạo rủi ro phá hủy dữ liệu hoặc lạm dụng chéo."
+          - id: "D"
+            answer: "Quyền quản trị policy của toàn bộ HSM cluster."
+            explanation: "Sai: Workload nghiệp vụ không bao giờ được nắm quyền quản trị chính sách của HSM hay KMS."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Quorum hoặc multi-party approval phù hợp nhất với thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi request encrypt thông thường từ ứng dụng."
+            explanation: "Sai: Yêu cầu phê duyệt đa bên cho từng request mã hóa thời gian thực sẽ làm tắc nghẽn hoàn toàn hiệu năng hệ thống."
+          - id: "B"
+            answer: "Mọi lần đọc metadata công khai của một key."
+            explanation: "Sai: Đọc thông tin mô tả công khai hay public key không mang rủi ro phá hủy nên không cần quorum."
+          - id: "C"
+            answer: "Khôi phục hoặc hủy khóa có kiểm soát."
+            explanation: "Đúng: Các thao tác hiếm nhưng có tác động không thể đảo ngược hoặc rủi ro cực cao như hủy khóa (destroy/purge), khôi phục khóa từ backup HSM, hay xuất khóa đặc biệt cần quorum M-of-N người phê duyệt."
+          - id: "D"
+            answer: "Mọi lần xác minh chữ ký bằng public key."
+            explanation: "Sai: Xác minh chữ ký dùng khóa công khai là thao tác mở và thường xuyên, không cần phê duyệt thủ công."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Vòng đời Khóa, Luân chuyển, Xóa và Ứng phó Xâm phạm"
+    questions:
+      - index: 0
+        question: "Vì sao KMS cần lưu key version hoặc key identifier cùng ciphertext?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để chọn đúng phiên bản khóa khi giải mã dữ liệu cũ."
+            explanation: "Đúng: Sau nhiều lần rotation, KMS tồn tại nhiều key version; gắn định danh/phiên bản khóa vào header ciphertext (hoặc wrapped DEK) giúp xác định chính xác khóa cần dùng để giải mã dữ liệu lịch sử."
+          - id: "B"
+            answer: "Để bỏ qua kiểm tra policy khi dữ liệu đã lưu lâu."
+            explanation: "Sai: Chính sách truy cập vẫn luôn được kiểm tra theo principal gọi giải mã bất kể tuổi của dữ liệu."
+          - id: "C"
+            answer: "Để tự động chuyển ciphertext cũ sang thuật toán mới."
+            explanation: "Sai: Việc lưu metadata phiên bản khóa không tự động re-encrypt hay chuyển đổi thuật toán cho dữ liệu cũ."
+          - id: "D"
+            answer: "Để suy ra plaintext từ ciphertext mà không cần key."
+            explanation: "Sai: Định danh khóa không chứa key material bí mật và không thể dùng để giải mã nếu không có khóa trong KMS."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Automatic key rotation thường không tự thực hiện việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cập nhật trạng thái phiên bản hiện hành của khóa."
+            explanation: "Sai: Khi xoay khóa tự động, KMS sẽ đánh dấu phiên bản mới vừa sinh làm phiên bản chính (primary/current) cho các lệnh encrypt mới."
+          - id: "B"
+            answer: "Tạo phiên bản key material mới theo lịch cấu hình."
+            explanation: "Sai: Sinh vật liệu khóa mới định kỳ chính là chức năng cốt lõi của automatic key rotation."
+          - id: "C"
+            answer: "Mã hóa lại mọi ciphertext đã tạo bằng phiên bản cũ."
+            explanation: "Đúng: KMS không biết nơi ứng dụng đang lưu trữ toàn bộ ciphertext/wrapped DEK, nên xoay khóa tự động chỉ sinh phiên bản mới cho dữ liệu mới và không tự động quét re-encrypt hay rewrap dữ liệu cũ."
+          - id: "D"
+            answer: "Giữ khả năng dùng phiên bản cũ cho thao tác được phép."
+            explanation: "Sai: KMS tự động giữ lại các phiên bản cũ ở trạng thái hoạt động cho thao tác giải mã/xác minh dữ liệu đã mã hóa trước đó."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Rewrap DEK khác re-encrypt payload ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rewrap thay lớp bảo vệ DEK, giữ payload ciphertext."
+            explanation: "Đúng: Rewrap chỉ giải mã lớp bọc ngoài của DEK bằng KEK cũ rồi bọc lại DEK đó bằng KEK mới trong KMS, không cần tải hay mã hóa lại toàn bộ khối dữ liệu payload lớn."
+          - id: "B"
+            answer: "Rewrap giải mã toàn bộ dữ liệu rồi ghi plaintext mới."
+            explanation: "Sai: Không có thao tác nào ghi plaintext lâu dài ra đĩa; giải mã và mã hóa lại dữ liệu là quy trình re-encrypt payload, không phải rewrap DEK."
+          - id: "C"
+            answer: "Re-encrypt chỉ thay metadata mà không dùng khóa."
+            explanation: "Sai: Re-encrypt payload phải giải mã dữ liệu và mã hóa lại bằng DEK mới, tiêu tốn nhiều I/O và CPU."
+          - id: "D"
+            answer: "Hai thao tác luôn tạo ciphertext payload giống hệt nhau."
+            explanation: "Sai: Rewrap giữ nguyên ciphertext payload còn re-encrypt tạo ra một ciphertext payload mới với DEK/IV mới."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trước khi xóa key version cũ, cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ứng dụng mới đã gọi encrypt bằng key version mới."
+            explanation: "Sai: Ứng dụng đang mã hóa dữ liệu mới bằng khóa mới không bảo đảm dữ liệu lịch sử hoặc bản sao lưu cũ không còn phụ thuộc vào khóa cũ."
+          - id: "B"
+            answer: "Số lượng request encrypt của key cũ bằng không trong ngày."
+            explanation: "Sai: Khóa cũ chỉ ngừng dùng cho encrypt mới, nhưng vẫn có thể cần cho các tác vụ decrypt dữ liệu lưu trữ lâu năm ít truy cập."
+          - id: "C"
+            answer: "Alias đã được đổi tên trong giao diện quản trị."
+            explanation: "Sai: Alias chỉ là tên trỏ tiện ích, không phản ánh mức độ phụ thuộc dữ liệu vào một phiên bản khóa cụ thể."
+          - id: "D"
+            answer: "Không còn dữ liệu, backup hoặc archive phụ thuộc khóa."
+            explanation: "Đúng: Xóa khóa là thao tác hủy dữ liệu vĩnh viễn (crypto-shredding); phải kiểm kê chắc chắn mọi bản dữ liệu, snapshot, backup và archive cần giữ lại đều đã được rewrap/re-encrypt hoặc hết hạn lưu trữ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Disable key và schedule deletion khác nhau như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai trạng thái đều xóa ngay key material khỏi mọi bản sao."
+            explanation: "Sai: Cả hai đều không xóa ngay lập tức; disable chỉ tạm khóa sử dụng, còn schedule deletion có thời gian chờ (waiting window) trước khi hủy vĩnh viễn."
+          - id: "B"
+            answer: "Disable xóa key material; schedule deletion chỉ đổi alias."
+            explanation: "Sai: Disable giữ nguyên key material để có thể kích hoạt lại khi cần, trái ngược với mô tả này."
+          - id: "C"
+            answer: "Disable chỉ áp dụng cho public key; deletion cho private key."
+            explanation: "Sai: Trạng thái vòng đời áp dụng cho toàn bộ tài nguyên khóa (hoặc key version), không tách riêng public và private key."
+          - id: "D"
+            answer: "Disable chặn sử dụng; schedule deletion đặt lịch hủy."
+            explanation: "Đúng: Trạng thái Disabled tạm thời chặn mọi thao tác mật mã với khóa nhưng có thể bật lại tức thì, trong khi Schedule Deletion đưa khóa vào giai đoạn chờ (thường 7–30 ngày) để kiểm tra tác động và hủy bỏ lịch nếu nhầm lẫn trước khi tiêu hủy vĩnh viễn."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi nghi ngờ key bị xâm phạm, bước kiểm soát ban đầu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa audit log để tránh lộ thông tin về key."
+            explanation: "Sai: Xóa nhật ký làm mất bằng chứng điều tra truy vết kẻ tấn công đã dùng khóa vào việc gì."
+          - id: "B"
+            answer: "Chặn sử dụng mới và điều tra phạm vi bị ảnh hưởng."
+            explanation: "Đúng: Phải lập tức cô lập/thu hồi quyền hoặc disable khóa (ngừng phát hành/mã hóa mới mà vẫn giữ audit và cẩn trọng tác động gián đoạn giải mã), rà soát log xác định dữ liệu/phiên bản bị lộ và xoay khóa mới."
+          - id: "C"
+            answer: "Tiếp tục dùng key đến hết kỳ rotation định sẵn."
+            explanation: "Sai: Chờ đến lịch xoay định kỳ sẽ để kẻ tấn công tiếp tục giải mã dữ liệu hoặc giả mạo chữ ký trong suốt khoảng thời gian đó."
+          - id: "D"
+            answer: "Chỉ đổi alias nhưng giữ nguyên quyền và key material."
+            explanation: "Sai: Đổi alias không ngăn chặn việc sử dụng trực tiếp Key ID hoặc các bản sao khóa đã bị lộ."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Backup, HA, Replication và Khả năng Sẵn sàng"
+    questions:
+      - index: 0
+        question: "Backup HSM an toàn cần có thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản backup được bảo vệ, tách biệt và kiểm soát truy cập."
+            explanation: "Đúng: Bản sao lưu HSM phải được mã hóa bảo vệ (thường bọc bởi khóa riêng của domain sao lưu HSM), lưu tách biệt về vật lý/logic khỏi thiết bị chính và yêu cầu kiểm soát đa bên khi khôi phục."
+          - id: "B"
+            answer: "Bản sao không mã hóa để rút ngắn thời gian restore."
+            explanation: "Sai: Sao lưu không mã hóa khiến toàn bộ khóa mật mã bị lộ ngay tại kho lưu trữ backup."
+          - id: "C"
+            answer: "Một tài khoản admin chung có thể tải backup bất kỳ lúc nào."
+            explanation: "Sai: Tài khoản dùng chung không tách quyền cho phép một cá nhân tự ý trích xuất và khôi phục lén bản backup sang thiết bị khác."
+          - id: "D"
+            answer: "Bản plaintext key được lưu cạnh thiết bị chính."
+            explanation: "Sai: Lưu bản rõ cùng vị trí với thiết bị chính vừa mất an toàn bí mật vừa mất khả năng phục hồi khi xảy ra thảm họa tại phòng máy."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Kiểm thử restore HSM nên chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản trị viên có thể đăng nhập vào giao diện thiết bị."
+            explanation: "Sai: Đăng nhập được vào giao diện chưa chứng tỏ dữ liệu khóa có thể nạp lại và giải mã thành công."
+          - id: "B"
+            answer: "Khôi phục được key và thực hiện crypto operation cần thiết."
+            explanation: "Đúng: Diễn tập DR cho HSM chỉ đạt khi chứng minh có thể khôi phục đầy đủ key material, phân quyền partition và chạy thành công phép giải mã/ký thử nghiệm trên dữ liệu thực tế."
+          - id: "C"
+            answer: "Thiết bị mới bật nguồn và hiển thị trạng thái online."
+            explanation: "Sai: Thiết bị ở trạng thái online khi chưa nạp khóa và chạy phép kiểm thử mật mã không bảo đảm khả năng phục hồi dịch vụ."
+          - id: "D"
+            answer: "File backup tồn tại và có kích thước khác không."
+            explanation: "Sai: Tệp tồn tại có thể đã bị hỏng, sai phiên bản firmware hoặc thiếu thành phần xác thực quorum để giải mã khi restore."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong cụm HSM HA, điều gì cần được đồng bộ có kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Plaintext DEK của mọi ứng dụng trên tất cả node."
+            explanation: "Sai: Các DEK của ứng dụng do ứng dụng sinh ra theo phiên/dữ liệu, không đồng bộ plaintext DEK qua cụm HSM."
+          - id: "B"
+            answer: "Đồng bộ key state và policy giữa các node."
+            explanation: "Đúng: Cụm HSM sẵn sàng cao (HA) cần đồng bộ nhất quán key material (trong kênh bảo mật), key version, trạng thái khóa (active/disabled) và policy giữa các thành viên để failover không làm lỗi xác thực hay nới lỏng quyền."
+          - id: "C"
+            answer: "Mật khẩu người dùng cuối và session web của họ."
+            explanation: "Sai: Quản lý phiên web và mật khẩu người dùng thuộc tầng ứng dụng/IdP, không nằm trong đồng bộ cụm HSM."
+          - id: "D"
+            answer: "Toàn bộ dữ liệu nghiệp vụ đã được ứng dụng mã hóa."
+            explanation: "Sai: Dữ liệu nghiệp vụ nằm trong cơ sở dữ liệu hoặc object storage của ứng dụng, không lưu trên HSM."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi KMS replication đa vùng bị gián đoạn, rủi ro nào cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi key version cũ lập tức bị xóa khỏi vùng chính."
+            explanation: "Sai: Lỗi sao chép giữa các vùng không làm xóa các phiên bản khóa đang hoạt động ở vùng chính."
+          - id: "B"
+            answer: "Các request sign được chuyển thành request encrypt."
+            explanation: "Sai: Sai lệch đồng bộ không tự biến đổi loại thao tác mật mã hay mục đích sử dụng khóa."
+          - id: "C"
+            answer: "Vùng dự phòng có thể thiếu key version hoặc policy mới."
+            explanation: "Đúng: Nếu replication trễ hoặc đứt đoạn, vùng DR có thể thiếu phiên bản khóa mới nhất (không giải mã được dữ liệu mới tạo) hoặc còn giữ key policy cũ chưa kịp cập nhật thu hồi quyền."
+          - id: "D"
+            answer: "Ciphertext tự động trở thành plaintext ở vùng còn lại."
+            explanation: "Sai: Dữ liệu đã mã hóa vẫn ở dạng ciphertext; thiếu khóa chỉ khiến không giải mã được chứ không tự lộ bản rõ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "KMS không khả dụng và ứng dụng cần decrypt; hành vi nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry có giới hạn; fail closed khi cần."
+            explanation: "Đúng: Ứng dụng nên thử lại ngắn có giới hạn, dùng cache hợp lệ nếu được kiến trúc cho phép (đối với trường hợp kiểm soát chặt), và nếu vẫn thất bại thì từ chối yêu cầu an toàn (fail closed) kèm cảnh báo thay vì hạ cấp bảo mật."
+          - id: "B"
+            answer: "Gửi plaintext DEK qua kênh hỗ trợ để tiếp tục xử lý."
+            explanation: "Sai: Phát tán plaintext DEK qua kênh chat/email hỗ trợ làm lộ bí mật mã hóa dữ liệu vĩnh viễn."
+          - id: "C"
+            answer: "Chuyển sang key tĩnh yếu hơn được nhúng trong cấu hình."
+            explanation: "Sai: Hardcode khóa dự phòng yếu trong cấu hình mở ra cửa hậu cố định và cũng không giải mã được dữ liệu cũ đã bọc bởi KMS."
+          - id: "D"
+            answer: "Bỏ qua xác thực tag để duy trì khả năng đọc dữ liệu."
+            explanation: "Sai: Bỏ qua authentication tag của AEAD làm mất hoàn toàn kiểm tra toàn vẹn, cho phép dữ liệu bị giả mạo mà không thể giải mã đúng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi quota KMS cạn, client nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry liên tục không delay cho đến khi thành công."
+            explanation: "Sai: Thử lại tức thì không giãn cách tạo ra bão retry (retry storm), làm nghẽn KMS nặng thêm và kéo dài thời gian gián đoạn."
+          - id: "B"
+            answer: "Backoff có jitter và giới hạn retry theo ngân sách."
+            explanation: "Đúng: Kết hợp exponential backoff kèm jitter để tránh đồng bộ dồn request, đặt retry budget, dùng envelope encryption với cache DEK ngắn hạn hợp lệ để giảm số lần gọi KMS."
+          - id: "C"
+            answer: "Tạo thêm key mới cho mỗi request bị từ chối."
+            explanation: "Sai: Tạo khóa mới vừa tốn thêm quota control plane, vừa gây phình quản lý khóa và không giải mã được dữ liệu cũ."
+          - id: "D"
+            answer: "Tắt circuit breaker để mọi request tiếp tục tới KMS."
+            explanation: "Sai: Tắt circuit breaker khiến các luồng xử lý của client bị treo dồn ứ và tiếp tục dội tải vào dịch vụ KMS đang quá tải."
+        correctAnswerId: "B"
+  - groupID: 7
+    groupName: "Kiểm toán, Tampering, Chuẩn Tích hợp và Crypto-agility"
+    questions:
+      - index: 0
+        question: "Audit event của thao tác KMS nên ghi những trường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tên sản phẩm KMS mà không có principal gọi."
+            explanation: "Sai: Thiếu định danh chủ thể gọi khiến kiểm toán viên không thể xác định ai hoặc dịch vụ nào đã truy cập khóa."
+          - id: "B"
+            answer: "Principal, key, thao tác, thời điểm và kết quả."
+            explanation: "Đúng: Bản ghi audit chuẩn cần đầy đủ ai gọi (principal/IP nguồn), tác động vào khóa/phiên bản nào, hành động gì (Create/Decrypt/Disable/PolicyChange), thời điểm chính xác và kết quả thành công hay bị từ chối."
+          - id: "C"
+            answer: "Chỉ mã HTTP phản hồi mà không có key identifier."
+            explanation: "Sai: Thiếu mã định danh khóa thì không biết dữ liệu hay khóa nhạy cảm nào đã bị tác động."
+          - id: "D"
+            answer: "Plaintext key, secret token và dữ liệu đã giải mã."
+            explanation: "Sai: Ghi bí mật, token hay dữ liệu giải mã vào kho log biến hệ thống giám sát thành nguồn rò rỉ dữ liệu cực kỳ nguy hiểm."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Tín hiệu nào có thể cho thấy khóa đang bị lạm dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Decrypt tăng đột biến hoặc policy đổi bất thường."
+            explanation: "Đúng: Lưu lượng giải mã tăng vọt ngoài quy luật (dấu hiệu trích xuất hàng loạt), principal lạ gọi AccessDenied liên tục hoặc thay đổi key policy/lịch xóa khóa ngoài giờ là cảnh báo rủi ro cao."
+          - id: "B"
+            answer: "Backup được kiểm tra theo lịch DR định kỳ."
+            explanation: "Sai: Kiểm thử khôi phục có kế hoạch và ticket phê duyệt trước là hoạt động vận hành bình thường."
+          - id: "C"
+            answer: "Ứng dụng verify chữ ký theo lịch tải thông thường."
+            explanation: "Sai: Xác minh chữ ký bằng khóa công khai theo đúng lưu lượng chuẩn là hành vi hợp lệ."
+          - id: "D"
+            answer: "Key version mới được tạo theo rotation đã phê duyệt."
+            explanation: "Sai: Tạo phiên bản mới đúng chu kỳ cấu hình tự động là quy trình bảo mật chuẩn mực, không phải dấu hiệu lạm dụng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một HSM phát hiện tampering vật lý; phản ứng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cô lập thiết bị và kích hoạt quy trình ứng phó sự cố."
+            explanation: "Đúng: Khi cơ chế tamper detection (thường kèm zeroize khóa trong RAM thiết bị) kích hoạt, phải lập tức cô lập HSM khỏi mạng/cụm, bảo toàn nhật ký, điều tra tiếp cận vật lý và đánh giá nhu cầu thay khóa/phần cứng."
+          - id: "B"
+            answer: "Tiếp tục dùng thiết bị cho đến kỳ bảo trì tiếp theo."
+            explanation: "Sai: Vận hành tiếp thiết bị có dấu hiệu can thiệp vật lý có thể khiến hệ thống không khả dụng (nếu khóa đã zeroize) hoặc lộ lọt toàn bộ hoạt động mật mã."
+          - id: "C"
+            answer: "Tắt mọi audit để thiết bị không ghi thêm sự kiện."
+            explanation: "Sai: Tắt ghi nhận sự kiện làm mất bằng chứng pháp y quan trọng trong lúc điều tra sự cố an ninh vật lý."
+          - id: "D"
+            answer: "Xuất private key ra ngoài trước khi kiểm tra thiết bị."
+            explanation: "Sai: Cố gắng trích xuất private key ở dạng bản rõ sau cảnh báo xâm phạm vừa bất khả thi với khóa non-exportable vừa làm tăng nguy cơ rò rỉ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "PKCS#11 và KMIP thường được dùng để hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giao thức thay thế TLS để truyền dữ liệu ứng dụng."
+            explanation: "Sai: Cả PKCS#11 và KMIP đều không phải giao thức truyền tải bảo mật thay thế cho TLS của lưu lượng web/ứng dụng."
+          - id: "B"
+            answer: "Giao diện chuẩn để tích hợp thiết bị và quản lý khóa."
+            explanation: "Đúng: PKCS#11 chuẩn hóa giao diện lập trình gọi thao tác mật mã tới token/HSM, còn KMIP (Key Management Interoperability Protocol) chuẩn hóa giao thức trao đổi quản lý vòng đời khóa giữa ứng dụng và máy chủ KMS."
+          - id: "C"
+            answer: "Cơ chế xác minh danh tính người dùng qua passkey."
+            explanation: "Sai: Passkey sử dụng chuẩn WebAuthn/FIDO2 cho xác thực người dùng, không phải PKCS#11 hay KMIP."
+          - id: "D"
+            answer: "Định dạng lưu trữ ciphertext cho mọi thuật toán AEAD."
+            explanation: "Sai: Hai chuẩn này quy định giao diện/giao thức giao tiếp với thiết bị và hệ thống quản lý khóa, không phải định dạng đóng gói ciphertext AEAD."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Crypto-agility trong nền tảng KMS/HSM đòi hỏi khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa metadata thuật toán để tránh phụ thuộc nhà cung cấp."
+            explanation: "Sai: Thiếu metadata về thuật toán và phiên bản khóa sẽ khiến hệ thống không biết cách giải mã dữ liệu cũ khi nâng cấp mật mã."
+          - id: "B"
+            answer: "Thay thuật toán hoặc nhà cung cấp có kiểm soát."
+            explanation: "Đúng: Crypto-agility là khả năng nâng cấp thuật toán (ví dụ chuyển độ dài khóa hoặc sang mật mã hậu lượng tử), xoay khóa hoặc chuyển đổi hạ tầng KMS/HSM thông qua giao diện trừu tượng và metadata phiên bản mà không phải viết lại toàn bộ ứng dụng."
+          - id: "C"
+            answer: "Tự chấp nhận thuật toán do request bên ngoài chỉ định."
+            explanation: "Sai: Tin theo thuật toán do client bên ngoài chọn dễ dẫn tới tấn công hạ cấp (algorithm downgrade attack) về thuật toán yếu."
+          - id: "D"
+            answer: "Giữ một key version duy nhất cho toàn bộ dữ liệu lâu dài."
+            explanation: "Sai: Dồn toàn bộ dữ liệu vào một khóa duy nhất cản trở việc thay đổi thuật toán, mở rộng độ dài khóa hoặc thu hồi khi có rủi ro."
+        correctAnswerId: "B"

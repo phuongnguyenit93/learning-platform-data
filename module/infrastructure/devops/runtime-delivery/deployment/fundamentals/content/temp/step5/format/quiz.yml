@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Artifact, Cấu hình và Bí mật môi trường"
+    questions:
+      - index: 0
+        question: "Một image đã qua kiểm thử ở staging; nhóm muốn triển khai đúng cùng bộ byte sang production, tránh tag bị trỏ sang bản khác. Nên tham chiếu artifact thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Build lại image từ cùng Git commit khi phát hành."
+            explanation: "Sai. Build lại từ cùng Git commit vẫn có thể tạo ra artifact khác biệt (do dependency ngoài hoặc thời điểm build), đồng thời phá vỡ nguyên tắc build một lần và kiểm thử chính artifact đó."
+          - id: "B"
+            answer: "Kéo image theo tag latest trên môi trường đích."
+            explanation: "Sai. Tag `latest` có thể bị ghi đè liên tục, khiến môi trường production kéo nhầm bản chưa được kiểm thử ở staging."
+          - id: "C"
+            answer: "Triển khai image theo đúng digest đã kiểm thử."
+            explanation: "Đúng. Tham chiếu theo image digest (`@sha256:...`) cố định bất biến nội dung bytes của image đã vượt qua kiểm thử ở staging khi đưa lên production."
+          - id: "D"
+            answer: "Gắn tag production mới rồi build lại image."
+            explanation: "Sai. Build lại image rồi gắn tag mới tạo ra một artifact mới chưa được kiểm thử ở staging, không đảm bảo giống hệt từng byte."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Cùng một ứng dụng cần endpoint API khác nhau giữa staging và production nhưng phải dùng chung image đã build. Nên đặt cấu hình ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp cấu hình môi trường khi khởi chạy ứng dụng."
+            explanation: "Đúng. Tách cấu hình khỏi artifact bằng cách truyền qua biến môi trường, ConfigMap hoặc tham số khởi chạy giúp tái sử dụng cùng một image bất biến ở cả staging và production."
+          - id: "B"
+            answer: "Ghi endpoint riêng vào source trước mỗi lần build."
+            explanation: "Sai. Nhúng endpoint vào mã nguồn buộc phải build các image khác nhau cho từng môi trường, vi phạm yêu cầu dùng chung một image."
+          - id: "C"
+            answer: "Đóng endpoint vào image ở bước đóng gói artifact."
+            explanation: "Sai. Đóng cứng cấu hình môi trường vào bên trong image làm mất tính di động của artifact giữa staging và production."
+          - id: "D"
+            answer: "Sửa file bên trong container sau khi nó chạy."
+            explanation: "Sai. Chỉnh sửa thủ công trong container đang chạy dễ mất khi container tái tạo và gây lệch cấu hình giữa các replica."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Ứng dụng triển khai qua CI/CD cần mật khẩu DB ở production và đội bảo mật không cho lưu trong Git hay image. Phương án nào an toàn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng IAM lấy secret khi chạy từ secret manager."
+            explanation: "Đúng. Cấp danh tính IAM/workload identity để ứng dụng hoặc runtime truy xuất mật khẩu trực tiếp từ secret manager lúc khởi chạy giúp không lưu secret trong Git, pipeline log hay image."
+          - id: "B"
+            answer: "Mã hóa secret rồi commit cùng source của ứng dụng."
+            explanation: "Sai. Dù đã mã hóa, đội bảo mật yêu cầu không lưu secret trong Git; ngoài ra vẫn phát sinh bài toán phân phối khóa giải mã cho runtime."
+          - id: "C"
+            answer: "Đưa secret vào build argument khi tạo container."
+            explanation: "Sai. Giá trị `ARG` có thể lưu lại trong metadata và lịch sử build của image, không phù hợp để truyền bí mật runtime của production."
+          - id: "D"
+            answer: "Gắn mật khẩu vào tên artifact trong registry."
+            explanation: "Sai. Tên và tag artifact trong registry hiển thị công khai trong log triển khai và lịch sử registry, làm lộ mật khẩu trực tiếp."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Kiểm tra sức khỏe, Drain và Chiến lược Rollout"
+    questions:
+      - index: 0
+        question: "Một pod vừa khởi chạy nhưng đang nạp dữ liệu khởi tạo; tiến trình vẫn sống, chưa thể nhận request. Probe nào nên chưa đạt để tránh chuyển traffic vào pod?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Startup probe xác nhận quá trình boot đã xong."
+            explanation: "Sai. Startup probe dùng để bảo vệ ứng dụng khởi động chậm khỏi bị liveness probe giết sớm, không trực tiếp điều khiển việc load balancer ngừng gửi traffic trong vòng đời phục vụ."
+          - id: "B"
+            answer: "Readiness probe kiểm tra pod có thể nhận request."
+            explanation: "Đúng. Readiness probe quyết định thời điểm pod được thêm vào endpoints của Service/load balancer; khi readiness probe chưa đạt, orchestrator không định tuyến traffic vào pod trong lúc tiến trình vẫn nạp dữ liệu."
+          - id: "C"
+            answer: "Liveness probe kiểm tra tiến trình còn sống."
+            explanation: "Sai. Nếu liveness probe thất bại, kubelet sẽ khởi động lại container, gây vòng lặp restart trong khi ứng dụng đang cần thời gian nạp dữ liệu."
+          - id: "D"
+            answer: "TCP probe chỉ xác nhận cổng đang lắng nghe."
+            explanation: "Sai. Nếu cổng TCP mở trước khi nạp xong dữ liệu, TCP probe sẽ báo thành công sớm và khiến traffic đi vào pod chưa sẵn sàng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi thay phiên bản API, các kết nối đang xử lý cần hoàn thành thay vì bị cắt ngang lúc instance ngừng. Cách phối hợp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa instance ngay khi scheduler tạo pod thay thế."
+            explanation: "Sai. Ngắt tiến trình ngay lập tức khi có bản thay thế sẽ làm đứt ngang các request đang xử lý dở dang và gây lỗi phía client."
+          - id: "B"
+            answer: "Giữ instance trong load balancer đến khi hết timeout."
+            explanation: "Sai. Nếu vẫn giữ instance trong danh sách nhận tải của load balancer, traffic mới tiếp tục đổ vào và không thể drain sạch kết nối trước khi tắt."
+          - id: "C"
+            answer: "Tăng liveness timeout để không phải xóa instance."
+            explanation: "Sai. Liveness timeout kiểm tra sức khỏe tiến trình khi đang chạy, không có cơ chế rút instance khỏi load balancer hay đợi xử lý nốt request cũ khi shutdown."
+          - id: "D"
+            answer: "Ngừng nhận request mới rồi drain trước khi dừng."
+            explanation: "Đúng. Loại instance khỏi load balancer (dừng nhận kết nối mới), gửi `SIGTERM` để ứng dụng hoàn tất các request đang xử lý trong thời gian grace period rồi mới tắt hẳn tiến trình."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Dịch vụ đang chạy bốn replica và cần luôn có ít nhất bốn pod Ready trong rolling update; cluster còn đủ tài nguyên dự phòng. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ readiness probe để pod mới được tính ngay."
+            explanation: "Sai. Bỏ readiness probe khiến traffic đi vào pod mới khi ứng dụng chưa sẵn sàng phục vụ, làm tăng lỗi thực tế dù số lượng pod trông có vẻ đủ."
+          - id: "B"
+            answer: "Đặt maxUnavailable=0, maxSurge ít nhất một."
+            explanation: "Đúng. Đặt `maxUnavailable=0` bảo đảm không hạ bất kỳ pod cũ nào xuống dưới 4 replica sẵn sàng, kết hợp `maxSurge >= 1` cho phép tạo pod mới trước rồi đợi Ready xong mới chấm dứt pod cũ."
+          - id: "C"
+            answer: "Giữ tất cả pod cũ cho đến khi pipeline kết thúc."
+            explanation: "Sai. Rolling update thay thế cuốn chiếu theo từng bước; giữ nguyên tất cả pod cũ mà không quy định surge/unavailable chuẩn không thể hiện cơ chế rolling update của orchestrator."
+          - id: "D"
+            answer: "Tăng retry client thay cho kiểm soát số pod."
+            explanation: "Sai. Retry phía client chỉ che giấu tạm lỗi khi thiếu năng lực phục vụ và có thể tăng tải, không đảm bảo duy trì đủ 4 pod Ready ở phía server."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Phiên bản mới có nguy cơ tăng lỗi thanh toán. Nhóm muốn cho 5% traffic dùng bản mới trước khi mở rộng và dừng nếu lỗi tăng. Chọn chiến lược nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Recreate toàn bộ pod rồi kiểm tra lỗi sau đó."
+            explanation: "Sai. Recreate dừng toàn bộ bản cũ gây downtime và đưa 100% người dùng lên bản mới cùng lúc."
+          - id: "B"
+            answer: "Rolling thay từng pod theo thứ tự ngẫu nhiên."
+            explanation: "Sai. Rolling update thông thường mở rộng dần theo tỷ lệ replica mà không gắn cơ chế chia tỷ lệ traffic nhỏ (như 5%) kèm cổng kiểm định metric lỗi trước khi tiếp tục."
+          - id: "C"
+            answer: "Canary chia ít traffic, đo metric rồi mở rộng."
+            explanation: "Đúng. Chiến lược Canary định tuyến một phần nhỏ lưu lượng (5%) sang phiên bản mới để theo dõi các chỉ số như tỷ lệ lỗi thanh toán; nếu vượt ngưỡng thì dừng và hoàn tác ngay."
+          - id: "D"
+            answer: "Blue-green chuyển toàn bộ traffic ngay khi sẵn sàng."
+            explanation: "Sai. Blue-green chuyển 100% traffic sang môi trường mới trong một lần chuyển mạch, không cô lập thử nghiệm ở mức 5% người dùng."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Ứng dụng cần triển khai bản mới lên bộ server độc lập và chuyển toàn bộ traffic bằng một thao tác định tuyến, giữ bộ cũ để quay lại. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Recreate dừng bộ cũ trước khi triển khai bản mới."
+            explanation: "Sai. Recreate tắt hoàn toàn bộ cũ trước khi dựng bản mới nên có downtime và không giữ sẵn bộ cũ để chuyển ngược tức thì."
+          - id: "B"
+            answer: "Canary đưa một phần người dùng sang bản mới."
+            explanation: "Sai. Canary dịch chuyển lưu lượng từng phần theo tỷ lệ tăng dần chứ không chuyển toàn bộ traffic qua lại giữa hai môi trường độc lập."
+          - id: "C"
+            answer: "Rolling thay từng server trong cùng backend pool."
+            explanation: "Sai. Rolling update thay thế dần các server ngay trong cùng một pool nên không tách thành hai bộ server độc lập."
+          - id: "D"
+            answer: "Blue-green dùng hai môi trường, chuyển traffic."
+            explanation: "Đúng. Blue-green duy trì song song hai môi trường tách biệt (Blue và Green), chuyển toàn bộ traffic bằng một thao tác định tuyến tại router/load balancer và giữ bộ cũ sẵn sàng để rollback nhanh."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Thay đổi dữ liệu và Tương thích phiên bản"
+    questions:
+      - index: 0
+        question: "Cần đổi tên cột DB nhưng hai phiên bản ứng dụng sẽ chạy đồng thời vài giờ trong rolling rollout. Quy trình migration nào giảm rủi ro nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa ngay cột cũ rồi deploy toàn bộ bản mới."
+            explanation: "Sai. Xóa ngay cột cũ sẽ làm các instance phiên bản cũ đang chạy đồng thời bị lỗi truy vấn SQL ngay lập tức."
+          - id: "B"
+            answer: "Thêm cột, backfill/dual-write, bỏ cột cũ sau."
+            explanation: "Đúng. Mẫu Expand-and-Contract (thêm cột mới, ghi song song và backfill dữ liệu, chuyển hoàn toàn sang bản mới rồi mới xóa cột cũ ở bước sau) bảo đảm cả hai phiên bản chạy đồng thời đều tương thích với schema."
+          - id: "C"
+            answer: "Đổi cột bằng thao tác thủ công giữa hai lần deploy."
+            explanation: "Sai. Đổi tên trực tiếp cột thủ công vẫn làm một trong hai phiên bản ứng dụng (cũ hoặc mới) hỏng khi chạy song song và thiếu tính tự động, kiểm soát."
+          - id: "D"
+            answer: "Chỉ sửa ORM mapping mà giữ schema không đổi."
+            explanation: "Sai. Chỉ sửa ánh xạ ORM không thực hiện yêu cầu đổi tên cột trong cơ sở dữ liệu."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong rolling deployment, client cũ vẫn gọi API khi server mới được đưa vào phục vụ. Yêu cầu nào quan trọng nhất đối với hợp đồng API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc client nâng bản trước mỗi lần đổi server."
+            explanation: "Sai. Trong thực tế triển khai phân tán hoặc với ứng dụng di động/web cache, không thể ép mọi client nâng cấp đồng bộ trước khi server rolling update."
+          - id: "B"
+            answer: "Thay toàn bộ endpoint và chỉ giữ bản server mới."
+            explanation: "Sai. Xóa bỏ endpoint cũ khiến mọi yêu cầu từ client cũ gửi tới server mới bị lỗi ngay trong quá trình rolling deployment."
+          - id: "C"
+            answer: "Chấp nhận ngắt tạm các request từ client cũ."
+            explanation: "Sai. Gây lỗi hàng loạt cho client cũ đi ngược mục tiêu zero-downtime của rolling deployment."
+          - id: "D"
+            answer: "Giữ API tương thích ngược khi hai bản cùng chạy."
+            explanation: "Đúng. Bảo đảm tính tương thích ngược (backward compatibility) của hợp đồng API giúp server mới vẫn phục vụ chính xác các request theo định dạng cũ từ client chưa kịp cập nhật."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Release vừa lỗi sau khi migration đã xóa dữ liệu của một cột; nhóm muốn rollback container. Nhận định nào đúng về an toàn dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tag image sẽ tự phục hồi toàn bộ cột bị xóa."
+            explanation: "Sai. Đổi tag image chỉ chạy lại mã ứng dụng phiên bản cũ, không thể tái tạo dữ liệu đã bị câu lệnh DDL xóa khỏi cơ sở dữ liệu."
+          - id: "B"
+            answer: "Revert Git commit sẽ hoàn nguyên dữ liệu đã mất."
+            explanation: "Sai. Revert commit trong Git chỉ đảo ngược mã nguồn và tệp cấu hình, không khôi phục trạng thái bản ghi trong DB."
+          - id: "C"
+            answer: "Restart DB sẽ tự dựng lại schema cũ và dữ liệu."
+            explanation: "Sai. Cơ sở dữ liệu lưu bền vững thay đổi đã commit; khởi động lại DB không hoàn nguyên lệnh xóa cột trước đó."
+          - id: "D"
+            answer: "Rollback code không khôi phục dữ liệu đã bị xóa."
+            explanation: "Đúng. Rollback container/ứng dụng chỉ đưa mã thực thi về phiên bản trước; dữ liệu bị xóa bởi migration phá hủy chỉ có thể khôi phục từ backup/snapshot hoặc PITR."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "CI/CD, Xác minh phát hành và Hoàn tác an toàn"
+    questions:
+      - index: 0
+        question: "Một nhóm muốn CI tự kiểm thử artifact và chỉ CD triển khai lên production sau khi qua gate, có thể truy vết bản đã phát hành. Pipeline nên tổ chức thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Build/test, lưu artifact rồi duyệt trước prod."
+            explanation: "Đúng. Tách rõ bước CI build và kiểm thử một lần, lưu artifact có định danh phiên bản/digest truy vết được trong registry, rồi đưa qua cổng phê duyệt trước khi CD triển khai lên production."
+          - id: "B"
+            answer: "Build lại trong production để có cấu hình riêng."
+            explanation: "Sai. Build lại trực tiếp trên production vừa làm mất tính nhất quán với bản đã kiểm thử, vừa trộn lẫn công cụ build và quyền truy cập nhạy cảm ở môi trường thật."
+          - id: "C"
+            answer: "Chạy apply production rồi chạy kiểm thử sau đó."
+            explanation: "Sai. Triển khai thẳng lên production trước khi kiểm thử và qua gate khiến lỗi lọt thẳng tới người dùng cuối."
+          - id: "D"
+            answer: "Chỉ kiểm tra Git branch trước khi đổi tag latest."
+            explanation: "Sai. Kiểm tra tên nhánh và ghi đè tag `latest` không cung cấp artifact đã test bất biến, cổng kiểm soát trước production hay khả năng truy vết chính xác."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Sau khi triển khai xong, orchestrator báo tất cả pod Ready nhưng khách hàng vẫn gặp lỗi đặt hàng. Cần bổ sung xác minh phát hành nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Smoke test nghiệp vụ, theo dõi tỷ lệ lỗi."
+            explanation: "Đúng. `Pod Ready` chỉ chứng minh container khởi động và pass probe kỹ thuật; cần chạy smoke test theo luồng nghiệp vụ đặt hàng và giám sát chỉ số lỗi sau phát hành để phát hiện sớm hỏng chức năng."
+          - id: "B"
+            answer: "Kiểm tra lại hash của image trong registry."
+            explanation: "Sai. Kiểm tra hash image chỉ xác nhận đúng bản image được triển khai chứ không phát hiện được lỗi nghiệp vụ khi ứng dụng đang chạy."
+          - id: "C"
+            answer: "Xác nhận build log không có lỗi biên dịch."
+            explanation: "Sai. Ứng dụng đã build thành công và chạy được thành pod Ready, nên lỗi biên dịch không phải nguyên nhân gây lỗi đặt hàng ở runtime."
+          - id: "D"
+            answer: "Tăng số pod theo mức sử dụng CPU máy chủ."
+            explanation: "Sai. Thêm pod theo CPU không sửa được lỗi logic hoặc lỗi tích hợp nghiệp vụ trong luồng đặt hàng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một pipeline production cần chặn bản phát hành chưa được xác nhận thủ công mà vẫn tự động hóa phần còn lại. Kiểm soát nào đúng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép mọi commit tự apply rồi gửi báo cáo sau."
+            explanation: "Sai. Tự động apply toàn bộ lên production và chỉ báo cáo sau không ngăn được các bản phát hành chưa được phê duyệt."
+          - id: "B"
+            answer: "Tắt pipeline khi có thay đổi cấu hình môi trường."
+            explanation: "Sai. Tắt hoàn toàn pipeline làm mất tính tự động hóa các bước build, kiểm thử và triển khai sang môi trường thử nghiệm."
+          - id: "C"
+            answer: "Gate phê duyệt trước bước triển khai production."
+            explanation: "Đúng. Đặt manual approval gate ngay trước stage triển khai production cho phép toàn bộ luồng CI và staging chạy tự động, chỉ tạm dừng chờ xác nhận trước khi tác động production."
+          - id: "D"
+            answer: "Giới hạn người đọc log nhưng giữ deploy tự động."
+            explanation: "Sai. Phân quyền xem log không ngăn việc pipeline tự động đẩy bản phát hành chưa duyệt lên production."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Tính năng mới đã được deploy nhưng chưa muốn cho mọi khách hàng sử dụng; cần bật dần mà không build lại image. Cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo branch mới rồi deploy riêng cho từng user."
+            explanation: "Sai. Duy trì nhiều nhánh và bản deploy riêng cho từng người dùng gây phình hạ tầng, khó bảo trì và phải build lại image."
+          - id: "B"
+            answer: "Giảm số replica của ứng dụng trong production."
+            explanation: "Sai. Giảm số replica chỉ thu hẹp năng lực chịu tải, không kiểm soát được việc bật hay tắt tính năng cho từng nhóm khách hàng."
+          - id: "C"
+            answer: "Dùng feature flag bật tính năng theo nhóm."
+            explanation: "Đúng. Tách biệt việc triển khai mã (deploy) khỏi việc phát hành tính năng (release) bằng feature flag cho phép bật/tắt động theo tỷ lệ hoặc nhóm người dùng mà không cần build lại image."
+          - id: "D"
+            answer: "Đổi tag image theo mỗi nhóm khách hàng."
+            explanation: "Sai. Đổi tag image chỉ đổi nhãn tham chiếu chứ không thay đổi hành vi phân nhóm tính năng bên trong cùng một bản build."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Canary làm tỷ lệ HTTP 5xx vượt ngưỡng sau triển khai. Pipeline cần phản ứng thế nào để hạn chế ảnh hưởng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đợi hết lịch phát hành rồi mới đánh giá lỗi."
+            explanation: "Sai. Chờ đợi hết lịch phát hành sẽ tiếp tục đẩy lưu lượng lớn hơn vào phiên bản lỗi, làm sự cố lan rộng."
+          - id: "B"
+            answer: "Dừng rollout và trả traffic về bản ổn định."
+            explanation: "Đúng. Khi chỉ số `HTTP 5xx` vượt ngưỡng an toàn trong giai đoạn canary, pipeline/controller phải tự động dừng rollout và chuyển toàn bộ lưu lượng về phiên bản ổn định trước đó để giảm thiểu tác động."
+          - id: "C"
+            answer: "Tăng request timeout để che tỷ lệ lỗi tạm thời."
+            explanation: "Sai. Tăng timeout không khắc phục lỗi 5xx từ ứng dụng lỗi mà còn giữ kết nối treo lâu hơn, dễ gây nghẽn tài nguyên."
+          - id: "D"
+            answer: "Tắt cảnh báo và tiếp tục tăng canary traffic."
+            explanation: "Sai. Tắt cảnh báo và tiếp tục mở rộng lưu lượng cho bản đang sinh lỗi 5xx sẽ trực tiếp gây sập dịch vụ diện rộng."
+        correctAnswerId: "B"

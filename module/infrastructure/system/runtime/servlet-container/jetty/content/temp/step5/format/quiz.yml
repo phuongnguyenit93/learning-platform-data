@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Jetty, Standalone/Embedded, Connector và Thread Pool"
+    questions:
+      - index: 0
+        question: "Jetty đảm nhiệm vai trò nào trong một ứng dụng Java web?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reverse proxy chuyên định tuyến request giữa các cụm mà không chạy ứng dụng Java."
+            explanation: "Sai vì đó là vai trò của reverse proxy như Nginx hoặc HAProxy; Eclipse Jetty là HTTP server và Servlet Container dùng để trực tiếp chạy ứng dụng Java web."
+          - id: "B"
+            answer: "Message broker để lưu request và phân phối event tới consumer."
+            explanation: "Sai vì lưu trữ hàng đợi tin nhắn và phân phối sự kiện bất đồng bộ là nhiệm vụ của message broker (như Kafka hoặc RabbitMQ), không phải của Jetty."
+          - id: "C"
+            answer: "Tiếp nhận HTTP và thực thi web application theo Servlet API."
+            explanation: "Đúng vì Jetty tiếp nhận kết nối HTTP/HTTP2/WebSocket và vận hành các servlet, filter, listener cũng như ứng dụng WAR tuân theo chuẩn Jakarta/Java Servlet API."
+          - id: "D"
+            answer: "Build tool để biên dịch servlet và đóng gói WAR khi khởi động."
+            explanation: "Sai vì biên dịch mã nguồn và đóng gói tệp WAR là công việc của build tool như Maven hoặc Gradle trước bước triển khai."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong bản phân phối Jetty, `jetty-home` thường chứa thành phần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các binary và thành phần dùng chung của bản phân phối Jetty."
+            explanation: "Đúng vì thư mục `jetty-home` chứa `start.jar`, các thư viện lõi `lib/` và định nghĩa `modules/` chuẩn của bản phát hành Jetty, thường được giữ chỉ đọc và dùng chung."
+          - id: "B"
+            answer: "Toàn bộ cấu hình riêng và dữ liệu runtime của một instance."
+            explanation: "Sai vì cấu hình tùy chỉnh, file `.ini`, `webapps/` và dữ liệu runtime của từng instance thuộc về thư mục `JETTY_BASE`."
+          - id: "C"
+            answer: "Các file WAR đã triển khai cùng session của người dùng."
+            explanation: "Sai vì các tệp WAR ứng dụng và dữ liệu phiên làm việc nằm trong thư mục của từng `JETTY_BASE` cụ thể chứ không đặt trong `jetty-home`."
+          - id: "D"
+            answer: "Log và heap dump được tạo trong mỗi lần server khởi động."
+            explanation: "Sai vì file log và các tệp chẩn đoán runtime được ghi vào thư mục làm việc của instance (`JETTY_BASE/logs` hoặc đường dẫn cấu hình riêng)."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao nên tách `JETTY_HOME` và `JETTY_BASE` khi vận hành Jetty?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để mỗi web application bắt buộc chạy một JVM riêng."
+            explanation: "Sai vì một instance `JETTY_BASE` có thể triển khai nhiều web application trên cùng một tiến trình JVM; việc tách home/base nhằm tách mã cài đặt khỏi cấu hình."
+          - id: "B"
+            answer: "Để Jetty tự đồng bộ mọi cấu hình giữa các máy chủ."
+            explanation: "Sai vì Jetty không có cơ chế tự động đồng bộ cấu hình giữa nhiều host chỉ nhờ tách `JETTY_HOME` và `JETTY_BASE`."
+          - id: "C"
+            answer: "Giữ config và runtime state riêng với phần cài đặt."
+            explanation: "Đúng vì tách `JETTY_BASE` khỏi `JETTY_HOME` cho phép nâng cấp phiên bản Jetty trong `JETTY_HOME` sạch sẽ mà không ghi đè mất file `.ini`, keystore, WAR hay log của instance."
+          - id: "D"
+            answer: "Để chuyển toàn bộ log runtime vào thư mục chứa binary."
+            explanation: "Sai vì mục đích chính là giữ log và trạng thái runtime nằm ở `JETTY_BASE`, tách biệt hoàn toàn khỏi thư mục chứa binary dùng chung `JETTY_HOME`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong Jetty standalone, `start.jar` và các module cấu hình được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biên dịch source code của servlet trước mỗi request."
+            explanation: "Sai vì servlet đã được biên dịch thành bytecode `.class` trước khi đóng gói; `start.jar` không biên dịch lại mã nguồn servlet theo từng request."
+          - id: "B"
+            answer: "Tạo session store dùng chung cho mọi node Jetty."
+            explanation: "Sai vì `start.jar` là trình khởi chạy và lắp ráp classpath/XML cấu hình theo module của từng instance, không tự tạo session store phân tán cho mọi node nếu không cấu hình module session cụ thể."
+          - id: "C"
+            answer: "Tự động tạo WAR từ thư mục source của ứng dụng."
+            explanation: "Sai vì việc đóng gói WAR từ thư mục mã nguồn do Maven/Gradle thực hiện ở bước build."
+          - id: "D"
+            answer: "Kích hoạt module và cấu hình instance Jetty."
+            explanation: "Đúng vì `start.jar` đọc danh sách module được bật (qua `start.d/*.ini` hoặc tham số CLI như `--add-modules`), nạp các JAR/XML tương ứng và khởi chạy `Server` Jetty."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi nhúng Jetty vào ứng dụng Java, đối tượng nào thường đại diện cho server chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ServletContext` đại diện cho toàn bộ tiến trình JVM."
+            explanation: "Sai vì `ServletContext` là đối tượng chuẩn Servlet API đại diện cho một ngữ cảnh ứng dụng web cụ thể bên trong container, không phải thực thể Jetty server chính."
+          - id: "B"
+            answer: "`HttpServletRequest` mở listener và quản lý connector."
+            explanation: "Sai vì `HttpServletRequest` chỉ biểu diễn từng yêu cầu HTTP đến ứng dụng servlet, không mở cổng lắng nghe hay quản lý connector."
+          - id: "C"
+            answer: "`org.eclipse.jetty.server.Server` quản lý vòng đời server."
+            explanation: "Đúng vì `org.eclipse.jetty.server.Server` là lớp gốc của Jetty nhúng, giữ `ThreadPool`, danh sách `Connector`, cây `Handler` và cung cấp các phương thức `start()`, `stop()`, `join()`."
+          - id: "D"
+            answer: "`WebSocketSession` khởi tạo thread pool của server."
+            explanation: "Sai vì `WebSocketSession` chỉ đại diện cho một phiên kết nối WebSocket đang mở giữa client và endpoint, không khởi tạo thread pool của server."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Phương thức `join()` trong vòng đời Jetty embedded thường phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ connector hoàn tất TLS handshake trước khi start handler."
+            explanation: "Sai vì TLS handshake diễn ra sau này theo từng kết nối client đến, còn `join()` được gọi ngay sau `server.start()` để giữ tiến trình chính tiếp tục sống."
+          - id: "B"
+            answer: "Đợi toàn bộ session hết hạn rồi mới tạo server socket."
+            explanation: "Sai vì server socket đã được mở khi `start()` chạy; `join()` không chờ session hết hạn mới mở cổng."
+          - id: "C"
+            answer: "Chạy lại handler tree theo chu kỳ để kiểm tra health."
+            explanation: "Sai vì `join()` không thực thi vòng lặp health check trên handler tree."
+          - id: "D"
+            answer: "Chặn luồng main cho tới khi server kết thúc."
+            explanation: "Đúng vì các thread của Jetty thường chạy dưới dạng nền hoặc tách khỏi luồng `main`; gọi `server.join()` giữ cho luồng `main` đợi đến khi thread pool của `Server` dừng hẳn mới thoát chương trình."
+        correctAnswerId: "D"
+      - index: 6
+        question: "`ServerConnector` đảm nhiệm phần việc nào trong Jetty?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển servlet mapping thành URL pattern cho ứng dụng."
+            explanation: "Sai vì định tuyến URL pattern tới servlet là nhiệm vụ của `ServletHandler`/`ServletContextHandler` sau khi request HTTP đã được phân tích."
+          - id: "B"
+            answer: "Lưu session và đồng bộ chúng giữa các node."
+            explanation: "Sai vì lưu trữ và chia sẻ session thuộc về `SessionHandler` và các cấu hình `SessionDataStore`."
+          - id: "C"
+            answer: "Mở endpoint mạng và nhận kết nối đến Jetty."
+            explanation: "Đúng vì `ServerConnector` gắn với một `Server`, cấu hình cổng lắng nghe (host/port), giao thức (`HttpConnectionFactory`, `SslConnectionFactory`, `HTTP2ServerConnectionFactory`) để tiếp nhận kết nối TCP/TLS."
+          - id: "D"
+            answer: "Ghi access log sau khi response được gửi về client."
+            explanation: "Sai vì ghi access log do `RequestLog` / `CustomRequestLog` gắn trên `Server` đảm nhiệm, không phải chức năng chính của `ServerConnector`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Trong connector non-blocking, acceptor và selector có vai trò khác nhau ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Selector nhận socket; acceptor xử lý mọi servlet request."
+            explanation: "Sai vì mô tả bị đảo ngược và nhầm vai trò: acceptor chấp nhận kết nối TCP mới đến, còn xử lý servlet request là việc của worker thread."
+          - id: "B"
+            answer: "Acceptor chạy filter; selector thực hiện authentication."
+            explanation: "Sai vì cả filter lẫn authentication đều diễn ra ở tầng HTTP/Servlet trên worker thread sau khi socket đã được đọc dữ liệu."
+          - id: "C"
+            answer: "Selector quản lý session; acceptor ghi log request."
+            explanation: "Sai vì selector và acceptor là các thành phần tầng NIO socket của `ServerConnector`, không quản lý HTTP session hay ghi request log."
+          - id: "D"
+            answer: "Acceptor nhận socket; selector theo dõi I/O readiness."
+            explanation: "Đúng vì `Acceptor` chuyên chạy vòng lặp `accept()` các kết nối TCP mới đến từ `ServerSocketChannel`, rồi bàn giao socket cho `ManagedSelector` theo dõi sự kiện sẵn sàng đọc/ghi (NIO readiness)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "`QueuedThreadPool` của Jetty chủ yếu quản lý tài nguyên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảng route HTTP và danh sách virtual host của server."
+            explanation: "Sai vì định tuyến và virtual host do các `ContextHandler` / `ContextHandlerCollection` cấu hình, không nằm trong `QueuedThreadPool`."
+          - id: "B"
+            answer: "Session store và bộ nhớ cache của web application."
+            explanation: "Sai vì `QueuedThreadPool` quản lý luồng thực thi chứ không lưu trữ dữ liệu session hay cache."
+          - id: "C"
+            answer: "TLS certificate cùng trust anchor của connector."
+            explanation: "Sai vì chứng chỉ và trust anchor được nạp bởi `SslContextFactory.Server`."
+          - id: "D"
+            answer: "Worker thread và hàng đợi tác vụ xử lý của server."
+            explanation: "Đúng vì `QueuedThreadPool` là thread pool mặc định của Jetty dùng để giới hạn `minThreads`, `maxThreads`, `idleTimeout` và hàng đợi tác vụ cho các selector, acceptor và xử lý request."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Handler, Servlet, WAR và Idle Timeout"
+    questions:
+      - index: 0
+        question: "Handler tree trong Jetty được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo dependency Maven và thứ tự compile servlet."
+            explanation: "Sai vì khai báo dependency và thứ tự biên dịch là cấu hình của Maven `pom.xml`, không phải cấu trúc runtime của Jetty."
+          - id: "B"
+            answer: "Đồng bộ cookie và session giữa các trình duyệt."
+            explanation: "Sai vì cookie thuộc về từng trình duyệt riêng lẻ; handler tree không đồng bộ cookie giữa các trình duyệt."
+          - id: "C"
+            answer: "Tổ chức handler để định tuyến và xử lý request."
+            explanation: "Đúng vì Jetty tổ chức pipeline xử lý HTTP dưới dạng cây/chuỗi các `Handler` (như `HandlerCollection`, `ContextHandlerCollection`, `ServletContextHandler`, `ResourceHandler`) để bọc middleware và định tuyến request tới đích phù hợp."
+          - id: "D"
+            answer: "Lưu cấu hình connector vào cơ sở dữ liệu quan hệ."
+            explanation: "Sai vì cấu hình connector của Jetty được định nghĩa bằng code Java hoặc file XML/INI, không lưu qua handler tree vào cơ sở dữ liệu."
+        correctAnswerId: "C"
+      - index: 1
+        question: "`ServletContextHandler` cung cấp chức năng gì cho ứng dụng web?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý TLS certificate và thuật toán mã hóa connector."
+            explanation: "Sai vì chứng chỉ TLS và cipher suite được cấu hình ở `SslContextFactory.Server` gắn với `ServerConnector`, không phải ở `ServletContextHandler`."
+          - id: "B"
+            answer: "Gắn servlet, filter, listener và cấu hình context cho ứng dụng."
+            explanation: "Đúng vì `ServletContextHandler` tạo ngữ cảnh Servlet nhẹ (thường dùng trong Jetty embedded), cho phép đặt `contextPath`, đăng ký `ServletHolder`, `FilterHolder`, session và listener mà không cần đóng gói thành WAR."
+          - id: "C"
+            answer: "Tạo JDBC connection pool cho mọi servlet trong context."
+            explanation: "Sai vì `ServletContextHandler` không tự động khởi tạo JDBC connection pool; kết nối cơ sở dữ liệu phải được ứng dụng hoặc JNDI/DataSource cấu hình riêng."
+          - id: "D"
+            answer: "Tự động cân bằng tải giữa nhiều Jetty instance."
+            explanation: "Sai vì cân bằng tải giữa nhiều instance Jetty do load balancer/reverse proxy bên ngoài đảm nhiệm."
+        correctAnswerId: "B"
+      - index: 2
+        question: "`WebAppContext` thường được dùng để triển khai loại ứng dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một tập tin cấu hình TLS dùng chung cho mọi connector."
+            explanation: "Sai vì `WebAppContext` là một `ServletContextHandler` mở rộng để chạy web application chứ không phải cấu hình TLS cho connector."
+          - id: "B"
+            answer: "Triển khai web application từ WAR hoặc thư mục."
+            explanation: "Đúng vì `WebAppContext` hỗ trợ đầy đủ chuẩn cấu trúc web application (tệp `.war` hoặc thư mục bung sẵn chứa `WEB-INF/web.xml`, `WEB-INF/classes`, `WEB-INF/lib`, tài nguyên tĩnh và quét annotation)."
+          - id: "C"
+            answer: "Một bộ plugin Maven chạy trong giai đoạn compile."
+            explanation: "Sai vì `WebAppContext` là lớp runtime của Jetty để nạp và chạy ứng dụng web, không phải plugin chạy lúc biên dịch."
+          - id: "D"
+            answer: "Một kho lưu trữ log được truy vấn qua JMX."
+            explanation: "Sai vì lưu trữ log và JMX MBeans là phần quan sát vận hành của server, không phải mục đích của `WebAppContext`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Context path và servlet mapping khác nhau ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Context path chọn webapp; servlet mapping chọn servlet."
+            explanation: "Đúng vì Jetty dùng `contextPath` (tiền tố đường dẫn đầu tiên của URL, ví dụ `/orders`) để định tuyến tới đúng web application (`ContextHandler`/`WebAppContext`), sau đó dùng `servlet mapping` (ví dụ `/api/*`) trên phần path còn lại để chọn servlet xử lý."
+          - id: "B"
+            answer: "Context path chọn servlet; servlet mapping chọn virtual host của server."
+            explanation: "Sai vì virtual host được cấu hình qua `virtualHosts` trên context, còn `context path` chọn webapp và `servlet mapping` chọn servlet bên trong webapp."
+          - id: "C"
+            answer: "Context path chỉ áp dụng cho static file; servlet mapping chỉ cho WebSocket."
+            explanation: "Sai vì `context path` bao trùm toàn bộ tài nguyên (servlet, static file, WebSocket) thuộc webapp đó, còn `servlet mapping` ánh xạ URL pattern tới các servlet."
+          - id: "D"
+            answer: "Hai cấu hình cùng xác định port TCP mà connector sẽ mở."
+            explanation: "Sai vì port TCP được cấu hình trên `ServerConnector`, không liên quan đến `context path` hay `servlet mapping`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Servlet mapping quyết định điều gì khi Jetty nhận HTTP request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn servlet hoặc resource handler theo request path."
+            explanation: "Đúng vì sau khi request đi vào đúng context, bộ ánh xạ của `ServletHandler` so khớp đường dẫn tương đối (`pathSpec` như khớp chính xác, tiền tố `/api/*`, hậu tố `*.jsp`, hoặc mặc định `/`) để chọn servlet/default handler đích."
+          - id: "B"
+            answer: "Thread nào sẽ nhận TCP connection trước khi TLS handshake."
+            explanation: "Sai vì việc tiếp nhận TCP connection trước TLS handshake do `Acceptor` của `ServerConnector` thực hiện trước khi có dữ liệu HTTP path."
+          - id: "C"
+            answer: "Session nào được chia sẻ với các node trong cluster."
+            explanation: "Sai vì quản lý và chia sẻ session dựa vào session ID (`JSESSIONID`) và `SessionHandler`, không dựa vào servlet mapping."
+          - id: "D"
+            answer: "Certificate nào được chọn cho mọi host header."
+            explanation: "Sai vì chọn certificate theo tên miền diễn ra ở bước TLS SNI trong `SslContextFactory` trước khi giải mã HTTP request."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi WAR chứa thư viện trong `WEB-INF/lib`, Jetty sử dụng chúng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các thư viện được tự động thêm vào classpath của mọi JVM trên host."
+            explanation: "Sai vì thư viện trong `WEB-INF/lib` chỉ có phạm vi cục bộ bên trong đúng web application chứa nó, không ảnh hưởng tới các tiến trình JVM khác trên host."
+          - id: "B"
+            answer: "Các JAR được gửi về client để trình duyệt thực thi servlet."
+            explanation: "Sai vì servlet thực thi ở phía server bên trong Jetty; thư mục `WEB-INF/` thậm chí bị container bảo vệ không cho truy cập trực tiếp qua HTTP."
+          - id: "C"
+            answer: "Các thư viện được biên dịch lại thành module Jetty khi request đến."
+            explanation: "Sai vì các tệp JAR trong `WEB-INF/lib` là thư viện phụ thuộc của ứng dụng được nạp vào bộ nhớ khi webapp khởi động, không biên dịch thành module Jetty."
+          - id: "D"
+            answer: "Các class trong WAR được nạp theo cơ chế classloader của web application."
+            explanation: "Đúng vì Jetty tạo một `WebAppClassLoader` riêng cho mỗi WAR để nạp class từ `WEB-INF/classes` và `WEB-INF/lib`, giúp cô lập dependency giữa nhiều webapp triển khai chung trên một server."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Filter trong Servlet pipeline thường được thực thi ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong connector trước khi socket TCP được accept."
+            explanation: "Sai vì trước khi socket TCP được accept thì chưa có kết nối hay HTTP request để áp dụng Servlet Filter."
+          - id: "B"
+            answer: "Bao quanh xử lý request và response của servlet."
+            explanation: "Đúng vì `Filter` trong chuỗi `FilterChain` chạy trước khi gọi `servlet.service(...)` (để kiểm tra/sửa request, xác thực, ghi log) và chạy phần code sau `chain.doFilter(req, res)` khi response trả về."
+          - id: "C"
+            answer: "Trong storage backend sau khi response đã được ghi log."
+            explanation: "Sai vì Servlet Filter là một phần của luồng xử lý HTTP bên trong `ServletContextHandler`, không nằm ở storage backend."
+          - id: "D"
+            answer: "Trong classloader trước khi WAR được giải nén."
+            explanation: "Sai vì filter chỉ được khởi tạo và gọi ở runtime khi phục vụ request, sau khi WAR đã được nạp."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Thiết lập connector idle timeout nhằm kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn thời gian connection ở trạng thái idle."
+            explanation: "Đúng vì `idleTimeout` trên `ServerConnector` (hoặc cấu hình kết nối) xác định thời gian tối đa một kết nối mạng được phép không có hoạt động đọc/ghi dữ liệu trước khi Jetty đóng kết nối để giải phóng socket và file descriptor."
+          - id: "B"
+            answer: "Thời gian tối đa để một WAR được giải nén vào context."
+            explanation: "Sai vì việc giải nén WAR diễn ra lúc triển khai (`WebAppContext` startup), không chịu sự kiểm soát của `connector idle timeout`."
+          - id: "C"
+            answer: "Thời gian lưu session sau lần truy cập cuối cùng."
+            explanation: "Sai vì thời hạn hết hạn của HTTP session khi người dùng không tương tác được cấu hình bằng `maxInactiveInterval` trên `SessionHandler`/`web.xml`, không phải connector idle timeout."
+          - id: "D"
+            answer: "Thời gian chờ Maven tải dependency khi server start."
+            explanation: "Sai vì Jetty runtime không gọi Maven tải dependency khi khởi động server."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "HTTPS/TLS, ALPN và Servlet Bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Để cấu hình HTTPS cho Jetty, thành phần nào thường cung cấp TLS context phía server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`QueuedThreadPool` xử lý mã hóa cho kết nối đến."
+            explanation: "Sai vì `QueuedThreadPool` chỉ quản lý worker thread thực thi tác vụ, không tạo `SSLContext` hay xử lý cấu hình chứng chỉ mã hóa TLS."
+          - id: "B"
+            answer: "`WebAppContext` cung cấp khóa riêng cho ứng dụng."
+            explanation: "Sai vì `WebAppContext` quản lý ứng dụng web (servlet, static resource), còn TLS được thiết lập ở tầng connector bên ngoài trước khi giải mã HTTP."
+          - id: "C"
+            answer: "`SessionHandler` xác thực chứng thư của các kết nối."
+            explanation: "Sai vì `SessionHandler` quản lý vòng đời HTTP session (`JSESSIONID`), không đảm nhiệm bắt tay TLS hay kiểm tra chứng thư."
+          - id: "D"
+            answer: "`SslContextFactory.Server` cung cấp ngữ cảnh TLS server."
+            explanation: "Đúng vì trong Jetty, `SslContextFactory.Server` nạp keystore/truststore, giao thức TLS và cipher suite để gắn cùng `SslConnectionFactory` vào `ServerConnector` phục vụ HTTPS."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Keystore của HTTPS connector thường chứa loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách CA client được tin cậy khi xác thực mutual TLS."
+            explanation: "Sai vì danh sách chứng thư gốc/CA dùng để xác minh danh tính client trong mutual TLS được lưu trong `Truststore`, không phải `Keystore` của server."
+          - id: "B"
+            answer: "Danh sách servlet role được phép truy cập endpoint HTTPS."
+            explanation: "Sai vì phân quyền servlet theo role được khai báo trong security constraint (`web.xml` hoặc annotation) và `LoginService`, không lưu trong keystore."
+          - id: "C"
+            answer: "Các session cookie đã mã hóa của người dùng đang đăng nhập."
+            explanation: "Sai vì keystore chứa cặp khóa mật mã tĩnh của server, không lưu trữ session cookie động của người dùng."
+          - id: "D"
+            answer: "Chứng chỉ cùng private key của Jetty server."
+            explanation: "Đúng vì keystore (như PKCS12/JKS) lưu giữ khóa riêng tư (private key) và chuỗi chứng thư công khai của chính server để chứng minh danh tính với client khi bắt tay TLS."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Truststore có vai trò gì khi Jetty xác thực chứng chỉ client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Private key và server certificate dùng để trình bày danh tính server."
+            explanation: "Sai vì chứng chỉ và private key của chính máy chủ Jetty được chứa trong `Keystore`."
+          - id: "B"
+            answer: "Tin cậy CA/chứng chỉ client khi xác thực mutual TLS."
+            explanation: "Đúng vì khi bật `needClientAuth` hoặc `wantClientAuth` cho mTLS, `SslContextFactory.Server` đối chiếu chứng thư do client gửi lên dựa vào các CA/chứng thư đáng tin cậy nằm trong `Truststore`."
+          - id: "C"
+            answer: "Danh sách cipher suite mà trình duyệt hỗ trợ khi kết nối."
+            explanation: "Sai vì cipher suite do trình duyệt gửi trong thông điệp `ClientHello` và được đối chiếu với danh sách cipher được bật trên `SslContextFactory`."
+          - id: "D"
+            answer: "Các khóa ký session cookie được dùng cho mọi web application."
+            explanation: "Sai vì truststore chỉ chứa chứng thư công khai/CA tin cậy cho tầng xác thực TLS, không chứa khóa ký cookie ứng dụng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "ALPN được dùng trong cấu hình HTTP/2 qua TLS để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa HTTP header bằng certificate của server trước khi gửi."
+            explanation: "Sai vì nén/mã hóa dữ liệu trên kênh TLS sử dụng khóa phiên đối xứng đã thỏa thuận, còn ALPN chỉ là phần mở rộng thỏa thuận tên giao thức."
+          - id: "B"
+            answer: "Chọn servlet mapping dựa trên phiên bản HTTP của client."
+            explanation: "Sai vì servlet mapping chỉ dựa vào đường dẫn URI của request sau khi HTTP đã được giải mã, không phụ thuộc ALPN."
+          - id: "C"
+            answer: "Thương lượng HTTP/2 hoặc HTTP/1.1 trong TLS."
+            explanation: "Đúng vì Application-Layer Protocol Negotiation (ALPN) cho phép client và Jetty (`ALPNServerConnectionFactory`) thống nhất ngay trong pha TLS handshake xem kết nối sẽ dùng `h2` (HTTP/2) hay fallback về `http/1.1`."
+          - id: "D"
+            answer: "Đồng bộ session state giữa các connector trong cùng server."
+            explanation: "Sai vì ALPN là cơ chế ở mức giao thức mạng TLS, không liên quan tới đồng bộ trạng thái session."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Servlet asynchronous processing với `startAsync()` giúp ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mọi servlet request sang một JVM khác để chạy nền."
+            explanation: "Sai vì `startAsync()` vẫn xử lý ngay bên trong tiến trình JVM và `ServletContext` hiện tại của Jetty."
+          - id: "B"
+            answer: "Xử lý bất đồng bộ mà không giữ request thread lúc chờ."
+            explanation: "Đúng vì `request.startAsync()` tách vòng đời request/response khỏi thread container hiện tại, trả worker thread về `QueuedThreadPool` trong khi tác vụ nền/I/O chậm đang chờ kết quả."
+          - id: "C"
+            answer: "Bỏ qua response lifecycle để client tự đóng socket."
+            explanation: "Sai vì ứng dụng vẫn phải hoàn tất ghi response và gọi `AsyncContext.complete()` theo đúng vòng đời Servlet API."
+          - id: "D"
+            answer: "Tự động biến servlet đồng bộ thành WebSocket endpoint."
+            explanation: "Sai vì xử lý servlet bất đồng bộ vẫn tuân theo mô hình HTTP request-response chứ không nâng cấp kết nối thành WebSocket."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi một async servlet operation hoàn tất, ứng dụng cần thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `AsyncContext.complete()` để kết thúc vòng đời async."
+            explanation: "Đúng vì sau khi đã ghi xong dữ liệu phản hồi (hoặc gọi `dispatch()`), ứng dụng phải gọi `asyncContext.complete()` để báo cho Jetty hoàn tất chu kỳ xử lý request và thu hồi tài nguyên/kết thúc HTTP exchange."
+          - id: "B"
+            answer: "Gọi `Server.stop()` để giải phóng request thread."
+            explanation: "Sai vì `Server.stop()` sẽ tắt toàn bộ Jetty server chứ không chỉ kết thúc một request async."
+          - id: "C"
+            answer: "Gọi `HttpSession.invalidate()` để kết thúc async context."
+            explanation: "Sai vì `HttpSession.invalidate()` hủy phiên đăng nhập của người dùng chứ không kết thúc `AsyncContext`."
+          - id: "D"
+            answer: "Gọi `ServletContext.destroy()` sau mỗi async response."
+            explanation: "Sai vì `ServletContext` tồn tại xuyên suốt vòng đời toàn bộ ứng dụng web, không bao giờ bị hủy sau từng request."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Async timeout trong Servlet API nên được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng timeout vô hạn để tránh mọi async request bị kết thúc."
+            explanation: "Sai vì đặt timeout vô hạn khiến các tác vụ treo vĩnh viễn giữ `AsyncContext` và kết nối mở mãi, dẫn tới rò rỉ tài nguyên."
+          - id: "B"
+            answer: "Đăng ký xử lý timeout và hoàn tất hoặc hủy tác vụ phù hợp."
+            explanation: "Đúng vì cần cài đặt ngưỡng `asyncContext.setTimeout(...)` hợp lý và đăng ký `AsyncListener.onTimeout(...)` để trả mã lỗi (như 504/503), hủy tác vụ nền đang chờ và gọi `complete()` dứt điểm."
+          - id: "C"
+            answer: "Bỏ qua timeout vì Jetty tự tạo response hợp lệ cho ứng dụng."
+            explanation: "Sai vì nếu không có listener xử lý và đóng dứt điểm hoặc nếu logic nghiệp vụ không kiểm soát khi hết giờ, ứng dụng có thể trả lỗi mặc định không mong muốn hoặc ghi đè response gây tranh chấp."
+          - id: "D"
+            answer: "Khởi động lại connector mỗi khi async request hết thời gian."
+            explanation: "Sai vì khởi động lại connector sẽ ngắt toàn bộ các kết nối đang phục vụ khác trên server."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Quản lý Phiên, WebSocket và Bảo mật Servlet"
+    questions:
+      - index: 0
+        question: "Session HTTP mặc định thường được liên kết với client bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cookie session ID như `JSESSIONID` thường được gửi lại trong request."
+            explanation: "Đúng vì khi tạo `HttpSession`, Jetty sinh mã phiên duy nhất và trả về qua cookie `JSESSIONID` (theo cơ chế mặc định) để trình duyệt gửi kèm trong các request tiếp theo giúp ánh xạ lại đúng phiên phía server."
+          - id: "B"
+            answer: "Cookie lưu toàn bộ object session phía server trong trình duyệt."
+            explanation: "Sai vì theo mô hình Servlet chuẩn, dữ liệu attribute của `HttpSession` nằm ở session store phía server; cookie chỉ mang mã định danh session ID."
+          - id: "C"
+            answer: "Header `Host` chứa session ID và được Jetty dùng để tra session."
+            explanation: "Sai vì header `Host` chỉ cho biết tên miền/cổng đích của request (dùng cho virtual host), không mang session ID."
+          - id: "D"
+            answer: "TCP source port được dùng làm session ID ổn định cho người dùng."
+            explanation: "Sai vì source port TCP thay đổi theo từng kết nối hoặc qua NAT/proxy nên không thể dùng để định danh phiên HTTP."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong triển khai nhiều Jetty node, điều gì giúp session tồn tại khi request chuyển node hoặc node lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng connector acceptor để session tự chia sẻ giữa các node."
+            explanation: "Sai vì số lượng acceptor chỉ ảnh hưởng tới việc tiếp nhận socket cục bộ trên một node, không đồng bộ dữ liệu session sang các node khác."
+          - id: "B"
+            answer: "Dùng chung một port TCP để Jetty tự đồng bộ mọi session."
+            explanation: "Sai vì các node chạy trên các máy/container khác nhau dùng cùng số port (như 8080) vẫn có bộ nhớ JVM độc lập, không tự chia sẻ session."
+          - id: "C"
+            answer: "Dùng session store/replication phù hợp và cấu hình routing có chủ đích."
+            explanation: "Đúng vì để hỗ trợ chuyển node hoặc chịu lỗi node, cần lưu session ra kho chia sẻ bên ngoài (như Redis, JDBC, Hazelcast qua `SessionDataStore`) kết hợp cấu hình `SessionCache` và sticky session/routing hợp lý."
+          - id: "D"
+            answer: "Đổi context path giống nhau để các node tự đọc session của nhau."
+            explanation: "Sai vì trùng `contextPath` không tạo kênh lưu trữ chia sẻ trạng thái session giữa các tiến trình JVM khác nhau."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Sau khi người dùng đăng nhập thành công, biện pháp nào giúp giảm session fixation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên session ID trước và sau đăng nhập để không mất trạng thái."
+            explanation: "Sai vì giữ nguyên session ID từ lúc chưa đăng nhập cho phép kẻ tấn công cài sẵn ID đó trước khi nạn nhân đăng nhập và chiếm quyền phiên sau khi xác thực."
+          - id: "B"
+            answer: "Đổi session ID sau khi xác thực và cấu hình cookie an toàn."
+            explanation: "Đúng vì gọi `request.changeSessionId()` (hoặc tạo session mới) ngay sau khi đăng nhập thành công giúp vô hiệu hóa session ID cũ, kết hợp các cờ `HttpOnly`, `Secure` và `SameSite` cho cookie."
+          - id: "C"
+            answer: "Đưa session ID vào URL để trình duyệt luôn gửi lại chính xác."
+            explanation: "Sai vì đưa session ID vào URL (URL rewriting) dễ làm lộ session ID qua lịch sử trình duyệt, log proxy và header `Referer`."
+          - id: "D"
+            answer: "Tắt HttpOnly để JavaScript cập nhật session ID sau đăng nhập."
+            explanation: "Sai vì tắt `HttpOnly` làm tăng rủi ro bị đánh cắp session cookie qua lỗ hổng XSS."
+        correctAnswerId: "B"
+      - index: 3
+        question: "WebSocket khác HTTP request-response thông thường ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "WebSocket tạo một kết nối TCP mới cho từng message gửi đi."
+            explanation: "Sai vì WebSocket dùng chung một kết nối TCP bền vững đã được thiết lập sau khi nâng cấp từ HTTP để trao đổi liên tục nhiều message."
+          - id: "B"
+            answer: "WebSocket duy trì kết nối hai chiều sau bước HTTP Upgrade."
+            explanation: "Đúng vì phiên WebSocket bắt đầu bằng yêu cầu HTTP `Upgrade: websocket` (101 Switching Protocols) và chuyển sang kênh giao tiếp song công (full-duplex) lâu dài giữa client và Jetty server."
+          - id: "C"
+            answer: "WebSocket chỉ cho phép server gửi dữ liệu sau HTTP response."
+            explanation: "Sai vì sau khi nâng cấp thành công, cả client và server đều có thể chủ động đẩy frame dữ liệu cho nhau bất kỳ lúc nào một cách độc lập."
+          - id: "D"
+            answer: "WebSocket thay thế TLS và không thể chạy trên HTTPS."
+            explanation: "Sai vì WebSocket hoạt động hoàn toàn bình thường bên trên kênh TLS mã hóa thông qua giao thức `wss://` (nâng cấp từ HTTPS)."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi vận hành WebSocket lâu dài, vì sao cần heartbeat và xử lý backpressure?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện kết nối mất phản hồi và kiểm soát tốc độ gửi."
+            explanation: "Đúng vì các frame `ping`/`pong` heartbeat giúp phát hiện sớm kết nối bị treo nửa đóng qua NAT/firewall, còn xử lý backpressure tránh tràn bộ đệm khi gửi dữ liệu nhanh hơn tốc độ đọc của peer."
+          - id: "B"
+            answer: "Tự tăng số thread Jetty mỗi khi client gửi một frame mới."
+            explanation: "Sai vì Jetty dùng NIO selector để đọc frame WebSocket bất đồng bộ chứ không tăng số thread theo từng frame đến."
+          - id: "C"
+            answer: "Bảo đảm mọi message luôn được lưu bền vững trong session store."
+            explanation: "Sai vì heartbeat và backpressure kiểm soát sức khỏe và lưu lượng truyền dẫn của socket, không lưu bền vững mọi message vào HTTP session store."
+          - id: "D"
+            answer: "Thay thế xác thực handshake bằng ping frame định kỳ."
+            explanation: "Sai vì xác thực WebSocket phải thực hiện ngay từ bước HTTP handshake ban đầu (token/cookie/mTLS), không thể thay bằng ping frame."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Servlet security constraint có thể dùng để khai báo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng acceptor, selector và worker thread của connector."
+            explanation: "Sai vì số lượng acceptor, selector và worker thread thuộc cấu hình phần cứng/connector và `QueuedThreadPool` của Jetty."
+          - id: "B"
+            answer: "Thứ tự load class trong `WEB-INF/lib` của từng WAR."
+            explanation: "Sai vì thứ tự nạp class do `WebAppClassLoader` quyết định chứ không nằm trong security constraint."
+          - id: "C"
+            answer: "URL security theo role, authentication và transport."
+            explanation: "Đúng vì `<security-constraint>` (hoặc `@ServletSecurity`) cho phép chỉ định mẫu URL được bảo vệ, danh sách `role` hợp lệ, cơ chế xác thực và yêu cầu bảo vệ kênh truyền (`CONFIDENTIAL` để ép dùng HTTPS)."
+          - id: "D"
+            answer: "Thời gian retention của access log và heap dump."
+            explanation: "Sai vì chính sách lưu giữ log và heap dump do cấu hình logging/vận hành của server quản lý."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Quan sát, Vận hành và Khắc phục sự cố Hiệu năng"
+    questions:
+      - index: 0
+        question: "JMX trong Jetty hỗ trợ người vận hành công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động sửa source servlet khi phát hiện request trả về 500."
+            explanation: "Sai vì JMX là giao diện quản lý và quan sát runtime JVM/Jetty, không tự động chỉnh sửa mã nguồn servlet khi có lỗi HTTP 500."
+          - id: "B"
+            answer: "Phân phối WAR và dependency giữa các Jetty node."
+            explanation: "Sai vì triển khai gói WAR và thư viện lên các node là công việc của CI/CD hoặc công cụ quản lý cấu hình, không phải nhiệm vụ của JMX."
+          - id: "C"
+            answer: "Quan sát MBeans và runtime statistics của Jetty."
+            explanation: "Đúng vì khi bật module `jmx` (hoặc `MBeanContainer`), Jetty đăng ký các MBeans của `Server`, `QueuedThreadPool`, `ServerConnector` và thống kê xử lý để theo dõi tình trạng hoạt động theo thời gian thực."
+          - id: "D"
+            answer: "Thay thế TLS certificate mà không cần cấu hình connector."
+            explanation: "Sai vì chứng chỉ TLS phải được cấu hình thông qua `SslContextFactory.Server` trên connector (có thể kích hoạt reload qua cấu hình/API nhưng không thay thế hoàn toàn bước cấu hình connector)."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Jetty request log thường cung cấp bằng chứng gì khi điều tra request chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nội dung đầy đủ của mọi request body cùng mật khẩu người dùng."
+            explanation: "Sai vì request log (access log) ghi siêu dữ liệu từng lượt gọi HTTP theo mẫu định dạng chuẩn chứ không ghi toàn bộ request body hay mật khẩu nhạy cảm."
+          - id: "B"
+            answer: "Heap snapshot của từng thread trong lúc xử lý request."
+            explanation: "Sai vì heap snapshot/dump phải thu thập bằng công cụ chẩn đoán JVM (`jmap`/`jcmd`), không được ghi vào request log của từng request."
+          - id: "C"
+            answer: "Danh sách toàn bộ session attribute sau mỗi response."
+            explanation: "Sai vì request log không xuất toàn bộ dữ liệu riêng tư trong `HttpSession` sau mỗi phản hồi."
+          - id: "D"
+            answer: "Ghi method, path, status, latency và response size."
+            explanation: "Đúng vì `CustomRequestLog` của Jetty ghi lại phương thức HTTP, đường dẫn, mã trạng thái trả về, thời gian xử lý (latency) và kích thước phản hồi giúp khoanh vùng endpoint bị chậm hoặc lỗi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn theo dõi tình trạng thread pool và connector theo thời gian, nguồn nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách file WAR và manifest trong thư mục deploy."
+            explanation: "Sai vì file WAR và manifest chỉ phản ánh thông tin tĩnh lúc đóng gói/triển khai, không thể hiện số thread bận hay kết nối đang mở theo thời gian."
+          - id: "B"
+            answer: "DNS zone cùng certificate chain của máy client."
+            explanation: "Sai vì bản ghi DNS và chứng thư phía client không cung cấp số liệu nội bộ của `QueuedThreadPool` hay `ServerConnector`."
+          - id: "C"
+            answer: "Dùng Jetty MBeans và exported runtime metrics."
+            explanation: "Đúng vì thông qua Jetty JMX MBeans hoặc bộ thu thập metrics (như Micrometer/Prometheus exporter), người vận hành có thể vẽ biểu đồ số thread hoạt động, độ dài hàng đợi và số kết nối theo thời gian."
+          - id: "D"
+            answer: "Cookie jar của trình duyệt đang gửi request."
+            explanation: "Sai vì cookie ở trình duyệt chỉ phục vụ trạng thái phía client và không chứa thông số sức khỏe của server."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Jetty trả 503 khi tải tăng mạnh; hướng điều tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo queue, thread utilization, connector và downstream wait."
+            explanation: "Đúng vì mã 503 có thể xuất phát từ hàng đợi thread pool bị đầy, context chưa sẵn sàng, bộ lọc giới hạn tải (`QoSFilter`/`DoSFilter`) hoặc dịch vụ downstream chậm làm kẹt worker nên cần đo tổng thể các điểm nghẽn này."
+          - id: "B"
+            answer: "Tăng max threads ngay mà không kiểm tra tài nguyên hoặc dependency."
+            explanation: "Sai vì tăng `maxThreads` mù quáng khi downstream đang nghẽn hoặc CPU/DB đã bão hòa chỉ làm tăng lượng context switch và tiêu tốn RAM stack mà không giải quyết được 503."
+          - id: "C"
+            answer: "Tắt access log để Jetty không phải ghi status response."
+            explanation: "Sai vì tắt access log làm mất dữ liệu quan sát quan trọng và không giải quyết nguyên nhân gốc khiến server quá tải."
+          - id: "D"
+            answer: "Tăng idle timeout cho mọi connection để loại bỏ overload."
+            explanation: "Sai vì tăng idle timeout còn giữ các kết nối rảnh mở lâu hơn, làm tốn thêm file descriptor và bộ nhớ thay vì giảm quá tải."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Ứng dụng WAR trả 404 sau khi deploy; nên xác minh điều gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi port connector vì 404 luôn do port HTTP sai."
+            explanation: "Sai vì nếu sai port thì client sẽ nhận lỗi kết nối bị từ chối (`Connection refused`) chứ không nhận được mã HTTP 404 do Jetty trả về."
+          - id: "B"
+            answer: "Tăng thread pool vì Jetty trả 404 khi hết worker."
+            explanation: "Sai vì 404 (Not Found) nghĩa là Jetty đã tiếp nhận và xử lý request nhưng không tìm thấy context/servlet/resource khớp đường dẫn, không phải do hết worker."
+          - id: "C"
+            answer: "Tạo lại TLS keystore vì 404 biểu thị certificate không hợp lệ."
+            explanation: "Sai vì chứng thư TLS không hợp lệ gây lỗi ngay ở pha TLS handshake trước khi xử lý đường dẫn HTTP."
+          - id: "D"
+            answer: "Kiểm tra context path, deploy state, WAR và mapping."
+            explanation: "Đúng vì lỗi 404 sau deploy thường do gọi nhầm `contextPath` (tên file WAR hoặc XML context), ứng dụng gặp lỗi khi khởi động (`failed/unavailable`), thiếu tệp trong WAR hoặc sai `servlet mapping`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Graceful shutdown của Jetty hướng tới mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngừng nhận request mới và cho request đang chạy thời gian hoàn tất."
+            explanation: "Đúng vì khi cấu hình `stopTimeout` cùng `StatisticsHandler`, `server.stop()` đóng tiếp nhận kết nối mới (hoặc từ chối request mới), chờ các request đang xử lý dở hoàn tất trong thời hạn cấu hình trước khi đóng hẳn."
+          - id: "B"
+            answer: "Đóng JVM ngay lập tức để mọi request được retry từ đầu."
+            explanation: "Sai vì ngắt JVM đột ngột (như `kill -9`) làm cắt ngang kết nối đang xử lý giữa chừng và có thể gây lỗi dữ liệu ở client."
+          - id: "C"
+            answer: "Xóa session store và access log trước khi đóng connector."
+            explanation: "Sai vì graceful shutdown nhằm bảo toàn dữ liệu và hoàn tất các giao dịch đang chạy, không phải xóa session store hay access log."
+          - id: "D"
+            answer: "Giữ connector mở vô hạn cho tới khi mọi client đóng trình duyệt."
+            explanation: "Sai vì thời gian chờ phải có giới hạn (`stopTimeout`) và ngừng nhận kết nối mới chứ không giữ server sống vô hạn theo trình duyệt client."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi thread pool thường xuyên cạn worker, cách xử lý nào có cơ sở nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng max threads liên tục cho tới khi queue không còn tăng."
+            explanation: "Sai vì tăng vô tội vạ số thread vượt quá năng lực CPU hoặc giới hạn pool DB phía sau sẽ làm hệ thống chậm hơn do contention."
+          - id: "B"
+            answer: "Giảm số selector để worker thread có thêm thời gian chạy."
+            explanation: "Sai vì selector chỉ chiếm một số rất ít thread để polling I/O không chặn; giảm quá mức sẽ làm chậm tiếp nhận sự kiện mạng chứ không sửa được việc worker bị kẹt."
+          - id: "C"
+            answer: "Tắt async processing và tăng idle timeout cho tất cả request."
+            explanation: "Sai vì tắt async processing thực chất buộc giữ worker thread lâu hơn lúc chờ I/O, làm tình trạng cạn kiệt worker càng nghiêm trọng."
+          - id: "D"
+            answer: "Đo queue, thread dump và downstream trước khi tăng pool."
+            explanation: "Đúng vì lấy thread dump kết hợp xem độ dài queue và độ trễ downstream cho biết worker đang bị nghẽn do I/O chậm, deadlock/lock contention hay thực sự thiếu thread so với CPU trước khi chỉnh kích thước pool."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Để điều tra thread bị kẹt hoặc request chậm kéo dài, bằng chứng runtime nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xem file cấu hình WAR sau khi process đã restart."
+            explanation: "Sai vì sau khi restart tiến trình đã mất toàn bộ trạng thái stack trace và khóa đang tranh chấp tại thời điểm xảy ra sự cố."
+          - id: "B"
+            answer: "Thread dump và JMX/runtime metrics tại thời điểm bị chậm."
+            explanation: "Đúng vì chuỗi thread dump liên tiếp cho thấy chính xác stack trace, trạng thái (`BLOCKED`/`WAITING`/`RUNNABLE`) của từng worker trong `QueuedThreadPool`, kết hợp JMX/metrics để đối chiếu độ trễ và hàng đợi lúc sự cố."
+          - id: "C"
+            answer: "Danh sách cookie trong trình duyệt của người dùng bị ảnh hưởng."
+            explanation: "Sai vì cookie phía trình duyệt không cho biết thread bên trong JVM của Jetty đang bị kẹt ở hàm nào."
+          - id: "D"
+            answer: "Mã nguồn servlet mà không đối chiếu với thread đang chạy."
+            explanation: "Sai vì đọc mã nguồn tĩnh không chỉ ra được điều kiện tải, lock hay điểm nghẽn downstream thực tế ở runtime."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Biện pháp nào giúp giảm rủi ro khi Jetty phục vụ endpoint quản trị hoặc nội dung nhạy cảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công khai JMX và admin endpoint để dễ giám sát từ mọi mạng."
+            explanation: "Sai vì mở công khai JMX hoặc cổng quản trị ra mọi mạng tạo lỗ hổng nghiêm trọng cho phép kẻ tấn công đọc dữ liệu hoặc điều khiển server."
+          - id: "B"
+            answer: "Giới hạn quyền và mạng truy cập endpoint quản trị."
+            explanation: "Đúng vì cần tách riêng connector/cổng nội bộ hoặc dùng firewall/allowlist IP cho endpoint quản trị, kết hợp xác thực mạnh, phân quyền chặt chẽ và mã hóa TLS."
+          - id: "C"
+            answer: "Ghi token và session ID vào access log để hỗ trợ audit."
+            explanation: "Sai vì ghi thẳng bearer token hoặc `JSESSIONID` vào file access log dễ làm rò rỉ phiên người dùng qua hệ thống tập trung log."
+          - id: "D"
+            answer: "Cho phép mọi HTTP method trên admin path để tránh lỗi tương thích."
+            explanation: "Sai vì cần áp dụng nguyên tắc tối thiểu, chỉ cho phép đúng các HTTP method cần thiết trên đường dẫn quản trị."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi latency tăng nhưng Jetty vẫn nhận request, cách khoanh vùng nào hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách thời gian queue, xử lý servlet, downstream I/O và GC bằng metrics cùng log."
+            explanation: "Đúng vì phân tách latency theo từng chặng (chờ trong hàng đợi pool, thực thi code servlet/filter, gọi DB/API ngoài và các khoảng tạm dừng GC) giúp xác định chính xác khâu nào đang gây chậm thay vì đoán mò."
+          - id: "B"
+            answer: "Tăng connector idle timeout vì mọi latency đều do socket đóng sớm."
+            explanation: "Sai vì idle timeout chỉ đóng kết nối lúc không truyền dữ liệu; nó không phải nguyên nhân gây tăng thời gian xử lý request đang chạy."
+          - id: "C"
+            answer: "Đổi context path để request được phân phối sang handler khác."
+            explanation: "Sai vì đổi tên context path chỉ thay đổi URL định tuyến chứ không khắc phục nguyên nhân gây chậm bên trong hệ thống."
+          - id: "D"
+            answer: "Tắt request logging để giảm latency mà không đo lại hiệu năng."
+            explanation: "Sai vì tắt logging khi chưa chứng minh log gây nghẽn sẽ làm mất khả năng theo dõi mà không chắc cải thiện được độ trễ."
+        correctAnswerId: "A"

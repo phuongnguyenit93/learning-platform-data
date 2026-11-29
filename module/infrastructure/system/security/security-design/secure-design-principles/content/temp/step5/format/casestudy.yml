@@ -1,0 +1,385 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mặc định an toàn và đặc quyền tối thiểu"
+    cases:
+      - index: 0
+        situation: "Ứng dụng quản trị được triển khai công khai với một lớp đăng nhập bằng mật khẩu; nhóm kiến trúc cho rằng chỉ người biết URL mới tìm thấy giao diện quản trị nên không bổ sung kiểm soát truy cập theo vai trò."
+        resolve: "Loại bỏ tư duy bảo mật dựa vào che giấu URL: đưa giao diện quản trị vào mạng nội bộ/VPN hoặc sau Identity-Aware Proxy có kiểm soát IP/thiết bị, bắt buộc MFA chống lừa đảo (FIDO2/WebAuthn) và bổ sung kiểm soát truy cập theo vai trò (RBAC) kiểm tra tường minh ở phía máy chủ cho mọi thao tác quản trị. Thực hiện giám sát brute-force và cảnh báo truy cập bất thường tới trang quản trị."
+        knowledge: "Bảo mật bằng sự che giấu (Security through Obscurity) không phải là lớp kiểm soát an toàn vì URL quản trị có thể bị lộ qua log trình duyệt, Referer header, JavaScript bundle, Certificate Transparency hoặc công cụ dò quét tự động. Mọi điểm truy cập nhạy cảm phải được bảo vệ bằng xác thực mạnh, phân quyền chặt và thu hẹp bề mặt tiếp xúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Bản cài đặt mới tạo tài khoản quản trị với mật khẩu mặc định dùng chung; tài liệu triển khai yêu cầu đổi mật khẩu nhưng hệ thống vẫn cho phép đăng nhập trước khi hoàn tất bước này."
+        resolve: "Áp dụng nguyên tắc Mặc định An toàn (Secure by Default): thay mật khẩu mặc định dùng chung bằng mật khẩu khởi tạo ngẫu nhiên duy nhất cho từng lần cài đặt (hoặc buộc người vận hành thiết lập tài khoản quản trị qua kênh bootstrap an toàn có thời hạn ngắn), đồng thời ép buộc trạng thái khóa mọi endpoint nghiệp vụ/quản trị cho đến khi hoàn tất đổi mật khẩu và kích hoạt MFA. Bổ sung kiểm tra tự động trong pipeline triển khai để chặn release nếu phát hiện credential mặc định."
+        knowledge: "Không thể dựa vào tài liệu hướng dẫn hay kỷ luật thủ công của người triển khai để bảo đảm an toàn ban đầu; mật khẩu mặc định dùng chung luôn bị bot tự động khai thác ngay sau khi hệ thống trực tuyến. Thiết kế an toàn phải cưỡng chế trạng thái bảo vệ ở mức kỹ thuật trước khi dịch vụ chấp nhận lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ mới được cấu hình mặc định cho phép mọi principal trong cùng mạng gọi tất cả endpoint; nhóm triển khai dự định thu hẹp quyền sau khi đưa hệ thống vào production."
+        resolve: "Thiết lập chính sách mặc định từ chối (Deny by Default) ngay từ giai đoạn thiết kế và triển khai trên môi trường đầu tiên: mọi endpoint đều yêu cầu xác thực và chỉ mở cho danh sách principal/scope được khai báo tường minh trong Policy-as-Code. Chuyển việc mở quyền thành quy trình phê duyệt từng ngoại lệ cụ thể (allowlisting) thay vì phát hành rộng rồi hứa hẹn siết sau khi lên production."
+        knowledge: "Trì hoãn siết quyền sau khi đưa lên production thường tạo ra nợ bảo mật (security debt) kéo dài vì khi hệ thống đã chạy thật, việc thu hẹp quyền dễ vướng lo ngại làm gián đoạn các tích hợp ẩn chưa được thống kê. Nguyên tắc Fail-Safe Defaults yêu cầu mặc định từ chối nếu không có luật cho phép rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Toàn bộ microservice dùng chung một service account có quyền quản trị database; khi một dịch vụ ít quan trọng bị xâm nhập, kẻ tấn công có thể đọc và sửa dữ liệu của mọi miền nghiệp vụ."
+        resolve: "Phân tách database và service account theo từng microservice/miền nghiệp vụ (bounded context isolation): mỗi dịch vụ chỉ sở hữu một tài khoản DB riêng với quyền tối thiểu (ví dụ chỉ SELECT/INSERT/UPDATE trên đúng schema/bảng của mình, không có quyền DDL hoặc truy cập schema dịch vụ khác). Thu hồi ngay tài khoản quản trị DB dùng chung khỏi tất cả ứng dụng runtime và chuyển tác vụ thay đổi schema sang pipeline migration riêng có quyền kiểm soát."
+        knowledge: "Dùng chung tài khoản đặc quyền cao xuyên suốt nhiều microservice vi phạm cả nguyên tắc Đặc quyền Tối thiểu (Least Privilege) lẫn cô lập ranh giới (Compartmentalization). Khi một dịch vụ phụ bị lỗ hổng, bán kính ảnh hưởng (blast radius) lập tức mở rộng thành toàn bộ dữ liệu của hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm vận hành cấp quyền cluster-admin cho tài khoản CI để pipeline có thể triển khai mọi loại tài nguyên; pipeline build từ nhánh thử nghiệm cũng thừa hưởng quyền này."
+        resolve: "Thu hồi quyền `cluster-admin` khỏi tài khoản CI dùng chung; áp dụng RBAC chi tiết tách biệt pipeline theo môi trường (non-prod vs production) và nhánh nguồn (chỉ nhánh bảo vệ `main`/release đã review mới được assume vai trò triển khai production). Trong từng namespace, chỉ cấp cho công cụ triển khai đúng quyền tạo/cập nhật các loại tài nguyên ứng dụng cần thiết (Deployment, Service, Ingress) và chặn quyền sửa ClusterRole/RBAC lõi hoặc đọc secret của namespace khác."
+        knowledge: "Cấp quyền quản trị toàn cụm (`cluster-admin`) cho hệ thống CI/CD biến mọi lập trình viên có quyền sửa pipeline/branch thử nghiệm thành quản trị viên tuyệt đối của hạ tầng sản xuất. Tách quyền theo môi trường, nhánh tin cậy và loại tài nguyên hạn chế rủi ro leo thang đặc quyền từ chuỗi cung ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ranh giới tin cậy và kiểm soát ủy quyền phía máy chủ"
+    cases:
+      - index: 0
+        situation: "API nhận tenant ID từ request và dùng trực tiếp để truy vấn dữ liệu; backend không xác minh người dùng hiện tại có thuộc tenant được chỉ định hay không."
+        resolve: "Không lấy `tenant_id` từ tham số đường dẫn, query hoặc body làm căn cứ tin cậy duy nhất; trích xuất `tenant_id` đã được xác thực trực tiếp từ claim của token/session phía máy chủ, hoặc nếu API cho phép chọn tenant trong danh sách được ủy quyền thì bắt buộc kiểm tra đối chiếu quyền sở hữu/membership (`user -> tenant`) ở tầng xử lý dữ liệu trước mọi truy vấn (kể cả áp dụng Row-Level Security ở DB làm lớp bảo vệ thứ hai)."
+        knowledge: "Mọi dữ liệu đi qua ranh giới tin cậy từ phía client đều là đầu vào không đáng tin cậy (untrusted input), bao gồm cả ID định danh tenant hay đối tượng. Tin tưởng trực tiếp định danh từ request mà thiếu kiểm tra ủy quyền phía máy chủ tạo ra lỗ hổng BOLA/IDOR xuyên tenant (Cross-Tenant Data Access)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng chỉ ẩn nút quản trị trên giao diện theo role nhưng endpoint tương ứng không kiểm tra quyền ở phía server; người dùng có thể gọi trực tiếp API."
+        resolve: "Triển khai kiểm tra phân quyền tập trung (centralized server-side authorization enforcement) trên tất cả các endpoint API, đặc biệt các hành động quản trị, bảo đảm mọi route mặc định yêu cầu kiểm tra role/permission/policy hợp lệ trước khi chạy logic nghiệp vụ. Việc ẩn/hiện nút trên UI chỉ giữ vai trò cải thiện trải nghiệm người dùng, tuyệt đối không xem là biện pháp bảo mật; bổ sung kiểm thử tự động kiểm tra mã lỗi `403 Forbidden` cho các role không có quyền."
+        knowledge: "Giao diện client (trình duyệt hoặc mobile app) chạy hoàn toàn trong vùng kiểm soát của người dùng nên mọi logic ẩn nút hoặc kiểm tra ở frontend đều có thể bị bỏ qua bằng cách gọi HTTP trực tiếp. Ranh giới tin cậy bắt buộc nằm tại phía máy chủ (Server-Side Authorization Enforcement)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Reverse proxy ghi nhận địa chỉ client qua header forwarded nhưng backend chấp nhận header do Internet gửi trực tiếp; chính sách allowlist IP có thể bị giả mạo."
+        resolve: "Khóa đường mạng sao cho backend chỉ chấp nhận kết nối TCP trực tiếp từ địa chỉ IP của các reverse proxy/load balancer tin cậy (chặn truy cập thẳng từ Internet tới backend). Trên tầng proxy biên, xóa hoặc ghi đè hoàn toàn các header `X-Forwarded-For`, `Forwarded`, `X-Real-IP` do client gửi lên trước khi gắn IP nguồn TCP thực tế; tại backend chỉ cấu hình danh sách trusted proxy CIDR chính xác để trích xuất địa chỉ client tin cậy."
+        knowledge: "HTTP header là văn bản thuần có thể bị client tùy ý giả mạo trước khi tới máy chủ. Khi backend đọc IP từ header forwarded mà không xác nhận lưu lượng thực sự đi qua proxy tin cậy và không ghi đè header cũ tại biên, kẻ tấn công dễ dàng giả mạo IP nội bộ hoặc IP trong allowlist."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Backend tin header `X-User-Role` do gateway chuyển tiếp nhưng gateway vẫn giữ nguyên header cùng tên từ request bên ngoài; client có thể tự khai báo role cao hơn."
+        resolve: "Tại API gateway (điểm vượt ranh giới tin cậy từ ngoài vào trong), cấu hình bắt buộc loại bỏ (strip) mọi header danh tính nội bộ (`X-User-Role`, `X-User-Id`, `X-Auth-*`) đến từ request bên ngoài trước khi xác thực token và tự ghi lại giá trị đã xác minh. Hơn nữa, thiết kế kiến trúc xác thực sâu (Defense-in-Depth): dùng mTLS giữa gateway và backend hoặc truyền JWT/signed assertion nội bộ được ký số để backend tự xác minh chữ ký thay vì tin cậy header thuần túy."
+        knowledge: "Header nội bộ chưa được ký số chỉ có giá trị tin cậy khi đường truyền nội bộ được cô lập hoàn toàn và mọi điểm nhập biên đều xóa sạch header giả mạo từ client (header sanitization). Nếu thiếu bước strip ở gateway, ranh giới tin cậy bị thủng cho phép leo thang đặc quyền trực tiếp (Header Spoofing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phòng vệ chiều sâu và tránh điểm yếu đơn nhất"
+    cases:
+      - index: 0
+        situation: "Kiến trúc có firewall, WAF và IDS nhưng cả ba cùng dựa trên một danh sách allowlist lỗi thời; một thay đổi sai trong nguồn policy làm suy yếu đồng thời nhiều lớp phòng vệ."
+        resolve: "Tách biệt nguồn dữ liệu và cơ chế phòng vệ giữa các lớp để tránh lỗi chung nguyên nhân (Common-Mode Failure): firewall kiểm soát vùng mạng/5-tuple theo kiến trúc phân đoạn, WAF kiểm tra ngữ nghĩa HTTP/payload bất thường và bot, IDS/NDR phát hiện hành vi dựa trên signature và baseline lưu lượng độc lập. Thiết lập quy trình review thay đổi, kiểm thử mô phỏng và phát hiện drift riêng cho từng lớp chính sách cùng cơ chế rà soát định kỳ để loại bỏ IP/rule lỗi thời."
+        knowledge: "Phòng vệ chiều sâu (Defense-in-Depth) chỉ thực sự hiệu quả khi các lớp bảo vệ có tính độc lập về cơ chế phát hiện và điểm lỗi. Nếu nhiều lớp phụ thuộc vào cùng một danh sách cấu hình hoặc cùng một nguồn quyết định duy nhất, một sai sót cấu hình sẽ làm sụp đổ đồng loạt cả hệ thống phòng thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Các phòng ban được chia VLAN nhưng router core cho phép mọi VLAN giao tiếp mặc định; nhóm thiết kế nhầm phân đoạn logic với kiểm soát luồng truy cập thực tế."
+        resolve: "Áp dụng kiểm soát luồng liên VLAN (inter-VLAN ACL / stateful firewall policy) ngay tại ranh giới định tuyến tầng 3 giữa các phòng ban theo nguyên tắc mặc định từ chối (deny-all mặc định, chỉ mở đúng cổng dịch vụ cần thiết tới vùng máy chủ dùng chung). Kết hợp thêm kiểm soát ở tầng ứng dụng (xác thực người dùng, mTLS/host firewall) để mỗi phân vùng không phụ thuộc duy nhất vào sự phân tách địa chỉ mạng."
+        knowledge: "Phân tách VLAN chỉ chia miền quảng bá ở tầng 2 chứ không tạo ranh giới ngăn chặn truy cập khi router tầng 3 chuyển tiếp tự do giữa các subnet. Phân đoạn mạng bảo mật đúng nghĩa phải kết hợp tách vùng logic với bộ lọc chính sách chủ động tại điểm giao tiếp giữa các vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Rate limit chỉ được bật tại API gateway công khai; một đường gọi nội bộ và endpoint dự phòng không đi qua gateway nên vẫn có thể bị lạm dụng tài nguyên."
+        resolve: "Áp dụng bảo vệ giới hạn tần suất và tài nguyên ở nhiều tầng (Defense-in-Depth): ngoài rate limit tại API gateway công khai, triển khai thêm kiểm soát tần suất theo caller/tenant ở service mesh hoặc ngay trong tầng dịch vụ/endpoint dự phòng, đồng thời gỡ bỏ hoặc chặn truy cập bên ngoài tới các đường dự phòng không qua gateway. Thực thi nhất quán các chính sách bảo mật (auth, rate limit, validation) trên mọi điểm vào của dịch vụ."
+        knowledge: "Nếu các chính sách bảo vệ như rate limiting hay xác thực chỉ đặt ở một cổng biên duy nhất, bất kỳ đường truy cập vòng nào (secondary endpoint, internal service bị SSRF, cổng dự phòng) đều làm vô hiệu hóa hoàn toàn lớp bảo vệ đó. Bảo vệ đặt sát tài nguyên giúp loại bỏ điểm yếu đơn nhất ở tầng gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "WAF được xem là biện pháp duy nhất chống injection; ứng dụng vẫn ghép chuỗi truy vấn database từ input và không có kiểm soát tại tầng xử lý dữ liệu."
+        resolve: "Khắc phục triệt để tại tầng mã nguồn ứng dụng và truy xuất dữ liệu: thay thế toàn bộ câu truy vấn ghép chuỗi bằng Parameterized Queries / Prepared Statements (tách biệt hoàn toàn mã lệnh với dữ liệu), kết hợp validate chặt kiểu/định dạng đầu vào theo allowlist ở backend và áp dụng tài khoản DB tối thiểu quyền. Duy trì WAF như lớp phát hiện và giảm thiểu bổ sung bên ngoài chứ không bao giờ thay thế việc viết mã an toàn."
+        knowledge: "WAF chỉ hoạt động bằng signature hoặc heuristic ở tầng HTTP nên luôn có thể bị qua mặt bằng kỹ thuật mã hóa, biến thể cú pháp hoặc luồng dữ liệu gián tiếp (second-order injection). Chống injection căn bản theo nguyên lý Defense-in-Depth phải xử lý tại nơi diễn giải lệnh (Parameterized Queries / Output Encoding)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm dự án cho rằng HTTPS bảo vệ toàn bộ dữ liệu nên lưu bản export chứa thông tin nhạy cảm trên bucket công khai để người dùng tải thuận tiện."
+        resolve: "Chuyển ngay các tệp export nhạy cảm sang bucket riêng tư (private bucket có bật Block Public Access và mã hóa at-rest bằng KMS), vô hiệu hóa truy cập ẩn danh công khai. Khi người dùng hợp lệ yêu cầu tải báo cáo, thực hiện xác thực và kiểm tra ủy quyền phía backend rồi cấp phát liên kết tải tạm thời có chữ ký (pre-signed URL với thời hạn ngắn vài phút và kiểm soát scope) hoặc stream file qua endpoint có kiểm tra quyền; đồng thời thiết lập chính sách tự động xóa tệp export tạm theo vòng đời ngắn (lifecycle expiration)."
+        knowledge: "HTTPS (TLS) chỉ mã hóa dữ liệu trên đường truyền (data in transit) giữa client và server, hoàn toàn không cung cấp kiểm soát truy cập hay bảo vệ dữ liệu khi nằm yên trên kho lưu trữ (data at rest). Lưu file nhạy cảm ở bucket công khai khiến bất kỳ ai biết hoặc dò được URL đều tải được dữ liệu dù kết nối sử dụng HTTPS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xử lý lỗi an toàn và cơ chế Fail-Secure"
+    cases:
+      - index: 0
+        situation: "Dịch vụ authorization không phản hồi trong lúc sự cố mạng; ứng dụng chuyển sang mặc định Allow để giữ tính sẵn sàng và vô tình cấp quyền cho request chưa được đánh giá."
+        resolve: "Chuyển hành vi mặc định khi lỗi kiểm tra quyền sang Fail-Closed / Fail-Secure: nếu không liên lạc được với dịch vụ authorization hoặc nhận lỗi hệ thống, từ chối yêu cầu (trả `503 Service Unavailable` hoặc `403 Forbidden`) đối với mọi thao tác thay đổi trạng thái hoặc truy cập dữ liệu nhạy cảm. Để đảm bảo tính sẵn sàng mà không hy sinh an toàn, triển khai Policy Decision Point (PDP) cục bộ/sidecar có độ sẵn sàng cao (HA) hoặc đồng bộ bundle chính sách cục bộ thay vì fallback sang Allow."
+        knowledge: "Nguyên tắc Fail-Secure (Fail-Closed) quy định rằng khi một cơ chế kiểm soát bảo mật gặp sự cố, hệ thống phải rơi về trạng thái từ chối truy cập an toàn. Chế độ Fail-Open (mặc định Allow khi lỗi) tạo ra lỗ hổng nghiêm trọng vì kẻ tấn công chỉ cần gây quá tải hoặc ngắt kết nối tới dịch vụ authorization là vượt qua được mọi kiểm soát quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cache quyết định quyền truy cập được dùng vô thời hạn khi policy service mất kết nối; một quyền vừa bị thu hồi vẫn có hiệu lực trên các node đang chạy."
+        resolve: "Đặt thời gian sống tối đa (hard TTL / max-stale bound) ngắn cho cache quyết định phân quyền phù hợp mức độ rủi ro của tài nguyên: khi quá ngưỡng TTL tối đa mà vẫn mất kết nối tới policy service, chuyển về trạng thái Fail-Closed thay vì dùng dữ liệu cũ vô thời hạn. Đồng thời xây dựng cơ chế đẩy sự kiện thu hồi quyền chủ động (event-driven cache invalidation) qua message broker khi có sự kiện hạ vai trò, khóa tài khoản hoặc đổi policy khẩn cấp."
+        knowledge: "Stale cache vô thời hạn biến sự cố mạng thành tình trạng Fail-Open kéo dài đối với các quyền đã bị thu hồi (revocation bypass). Thiết kế cache an toàn luôn phải có giới hạn tuổi tối đa (bounded staleness) để cân bằng có kiểm soát giữa tính sẵn sàng và độ trễ thu hồi quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Khi gặp lỗi không mong đợi, API trả stack trace, câu truy vấn và đường dẫn nội bộ cho client; thông tin chẩn đoán giúp người ngoài suy luận cấu trúc hệ thống."
+        resolve: "Cấu hình bộ xử lý lỗi toàn cục (global exception handler) luôn trả về thông điệp lỗi chung chung, an toàn và nhất quán cho client kèm một `correlation_id` / `error_id` ngẫu nhiên (không chứa stack trace, tên bảng/câu SQL, phiên bản thư viện hay đường dẫn hệ thống tệp). Ghi chi tiết kỹ thuật phục vụ gỡ lỗi vào hệ thống log tập trung phía máy chủ gắn với `correlation_id` đó (có che lọc dữ liệu nhạy cảm) và tắt chế độ debug/verbose error trên tất cả môi trường ngoài local dev."
+        knowledge: "Lộ thông tin chẩn đoán nội bộ qua thông báo lỗi (Verbose Error Disclosure) cung cấp bản đồ chi tiết về công nghệ, cấu trúc DB và luồng xử lý để kẻ tấn công tối ưu hóa payload khai thác (như SQL injection hoặc path traversal). Xử lý lỗi an toàn tách biệt thông điệp hướng người dùng với dữ liệu chẩn đoán nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Middleware bắt exception và trả HTTP 200 cùng dữ liệu rỗng để tránh làm gián đoạn client; hệ thống giám sát không nhận ra thao tác bảo mật đã thất bại."
+        resolve: "Loại bỏ mẫu nuốt lỗi (swallowing exceptions) trả `200 OK` giả; phân biệt rõ lỗi nghiệp vụ thông thường với lỗi của các bước bảo mật (xác thực, phân quyền, kiểm tra chữ ký, kiểm tra quota) và trả về mã trạng thái HTTP phù hợp (`401`/`403`/`500`/`503`) khi kiểm tra bảo mật thất bại. Ghi nhận đầy đủ sự kiện lỗi bảo mật kèm metric cảnh báo về hệ thống giám sát để đội vận hành và SOC phát hiện bất thường ngay lập tức."
+        knowledge: "Nuốt ngoại lệ bảo mật và trả về trạng thái thành công (silent failure) gây ra hai hậu quả nghiêm trọng: có thể khiến luồng gọi tiếp tục thực thi trong trạng thái không được xác thực (fail-open ngầm) và tạo ra điểm mù giám sát hoàn toàn khiến sự cố tấn công hoặc hỏng hóc hệ thống phòng vệ không được phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Thiết kế coi mọi lỗi kiểm tra chữ ký là lỗi tạm thời và tiếp tục xử lý payload; request không xác thực vẫn có thể đi vào luồng nghiệp vụ."
+        resolve: "Tách biệt rành mạch lỗi xác minh mật mã (như chữ ký không khớp, token hết hạn, định dạng sai — phải từ chối cứng ngay lập tức và trả `401`/`403`, không retry và không xử lý payload) với lỗi hạ tầng (như tạm mất kết nối tới endpoint JWKS — chỉ được retry trong ngưỡng ngắn có giới hạn và vẫn từ chối nếu không xác minh được). Đảm bảo bước xác minh chữ ký là chốt chặn bắt buộc trước khi giải mã hoặc phân tích sâu nội dung payload (authenticate-before-parse)."
+        knowledge: "Xác minh chữ ký số là cổng kiểm tra tính toàn vẹn và nguồn gốc dữ liệu; bất kỳ ngoại lệ nào trong quá trình xác minh đều phải dẫn tới từ chối xử lý payload (Fail-Closed). Coi lỗi chữ ký như cảnh báo không chặn biến cơ chế ký số thành hình thức trang trí vô tác dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Giảm bề mặt tấn công và cô lập dữ liệu đầu vào"
+    cases:
+      - index: 0
+        situation: "Threat model chỉ xem xét kẻ tấn công Internet mà không xét nhân viên nội bộ, tài khoản dịch vụ hoặc nhà cung cấp có quyền truy cập từ xa."
+        resolve: "Mở rộng quy trình Threat Modeling theo tư duy Zero Trust và giả định xâm nhập từ bên trong: mô hình hóa đầy đủ các đối tượng đe dọa gồm kẻ tấn công bên ngoài, nhân sự nội bộ lạm quyền/bị đánh cắp phiên (insider threat), tài khoản dịch vụ (NHI) bị chiếm quyền và nhà cung cấp bên thứ ba. Bổ sung các biện pháp phòng vệ nội bộ như phân tách nhiệm vụ (SoD), phê duyệt đa bên cho thao tác nhạy cảm, micro-segmentation cho lưu lượng east-west và giám sát hành vi bất thường theo danh tính."
+        knowledge: "Ranh giới tin cậy không chỉ nằm ở firewall đối diện Internet; nhiều sự cố nghiêm trọng bắt nguồn từ tài khoản nội bộ bị lộ (phishing), tài khoản dịch vụ quá quyền hoặc kết nối nhà cung cấp. Thiết kế an toàn phải bảo vệ các tài sản lõi ngay cả trước các chủ thể đã đứng bên trong mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng giữ lại hàng chục endpoint thử nghiệm và API cũ không còn sử dụng; các endpoint vẫn được triển khai và không nằm trong quy trình kiểm tra bảo mật."
+        resolve: "Kiểm kê toàn bộ các endpoint đang hoạt động từ mã nguồn và cấu hình định tuyến (API Inventory), thực hiện quy trình loại bỏ có kiểm soát (API deprecation & decommissioning): theo dõi telemetry xem còn client nào gọi không, thông báo ngưng hỗ trợ rồi xóa hẳn mã nguồn và route của các API cũ/thử nghiệm khỏi bản build production. Tích hợp kiểm tra định tuyến gateway ở chế độ allowlist (chỉ expose các endpoint nằm trong đặc tả OpenAPI đã phê duyệt và kiểm thử bảo mật)."
+        knowledge: "Các API bị lãng quên hoặc thử nghiệm (Zombie/Shadow APIs) mở rộng bề mặt tấn công (attack surface) một cách vô ích vì chúng thường thiếu bản vá, thiếu kiểm tra phân quyền mới và không được giám sát bởi đội bảo mật. Giảm bề mặt tấn công bằng cách loại bỏ mã và endpoint dư thừa (Economy of Mechanism) giúp thu hẹp điểm yếu tiềm ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trang debug cho phép xem biến môi trường và trạng thái hệ thống được bật trên production để đội hỗ trợ dễ xử lý sự cố; trang không yêu cầu quyền quản trị riêng."
+        resolve: "Tắt ngay các trang debug, endpoint chẩn đoán lộ biến môi trường/heap/config khỏi cấu hình mặc định trên môi trường production (chỉ bật cục bộ hoặc trong mạng quản trị cô lập nếu thật sự cần). Chuyển nhu cầu chẩn đoán sự cố của đội hỗ trợ sang nền tảng observability tập trung (metrics, logs đã che bí mật, distributed tracing) có xác thực SSO, phân quyền RBAC và nhật ký kiểm toán truy cập thay vì mở endpoint trực tiếp trên ứng dụng."
+        knowledge: "Các trang debug và endpoint chẩn đoán cung cấp trực tiếp thông tin cấu hình, biến môi trường, chuỗi kết nối và trạng thái bộ nhớ — tạo thành kênh lộ thông tin nhạy cảm cực kỳ nghiêm trọng khi hiện diện trên production. Tách mặt phẳng quan sát (observability plane) khỏi mặt phẳng ứng dụng công khai là chuẩn mực giảm bề mặt tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Tài liệu API và giao diện khám phá endpoint được mở công khai trong production; các thao tác quản trị và tham số nội bộ cũng xuất hiện trong tài liệu."
+        resolve: "Tắt hoặc giới hạn truy cập giao diện khám phá tài liệu API (như Swagger UI/GraphQL Introspection/OpenAPI docs) trên môi trường production công khai (chỉ mở trong môi trường dev/staging hoặc cổng developer portal sau xác thực). Tách riêng đặc tả API công khai cho khách hàng với đặc tả API quản trị/nội bộ để không bao giờ rò rỉ thông tin về các endpoint nội bộ, tham số ẩn hoặc luồng quản trị ra ngoài."
+        knowledge: "Dù bảo mật không dựa vào sự che giấu, việc phơi bày công khai toàn bộ đặc tả endpoint nội bộ và quản trị trên production làm giảm đáng kể chi phí trinh sát (reconnaissance) cho kẻ tấn công, giúp chúng nhanh chóng xác định các tham số nhạy cảm, trường ẩn (mass assignment) hoặc endpoint ít được bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một endpoint quản trị phiên bản cũ bị ẩn khỏi menu nhưng vẫn hoạt động; endpoint mới đã kiểm tra MFA còn endpoint cũ chỉ kiểm tra session."
+        resolve: "Loại bỏ hoàn toàn endpoint quản trị phiên bản cũ khỏi bộ định tuyến và mã nguồn ngay sau khi chuyển sang endpoint mới có MFA; nếu cần thời gian chuyển tiếp ngắn cho đối tác nội bộ, bắt buộc áp dụng cùng chính sách xác thực mạnh (MFA step-up và kiểm tra phân quyền thống nhất ở tầng middleware/policy chung) cho cả phiên bản cũ lẫn mới. Thiết lập kiểm thử hồi quy bảo mật kiểm tra toàn bộ các phiên bản API cũ còn tồn tại."
+        knowledge: "Kẻ tấn công luôn tìm đường yếu nhất (weakest link) trong hệ thống: nếu một chức năng nhạy cảm tồn tại song song hai đường dẫn với mức kiểm soát khác nhau (endpoint mới có MFA, endpoint cũ không có MFA), lớp bảo vệ MFA mới thực chất đã bị vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "File upload được đưa vào vùng lưu trữ công khai ngay sau khi nhận; tiến trình quét malware chạy bất đồng bộ và chưa hoàn tất khi người dùng khác tải file."
+        resolve: "Áp dụng mô hình vùng cách ly (Quarantine Staging Bucket/Storage): mọi tệp tải lên ban đầu chỉ được ghi vào vùng lưu trữ cô lập không thể truy cập công khai. Chỉ sau khi tiến trình bất đồng bộ hoàn tất kiểm tra chữ ký định dạng file (magic bytes), kiểm tra kích thước, đổi tên tệp ngẫu nhiên và quét malware đạt trạng thái sạch (clean), hệ thống mới di chuyển tệp sang vùng lưu trữ phục vụ tải xuống (cấu hình `Content-Disposition: attachment` và domain riêng biệt để chống XSS); nếu phát hiện độc hại hoặc quá hạn quét thì xóa tệp và từ chối phát hành."
+        knowledge: "Khoảng trễ giữa thời điểm nhận tệp và thời điểm hoàn tất quét virus tạo ra lỗ hổng điều kiện tranh chấp (TOCTOU - Time-of-Check to Time-of-Use). Lưu trữ vào vùng cách ly trước khi kiểm duyệt hoàn tất (staged quarantine) là mẫu thiết kế bắt buộc cho xử lý tệp do người dùng tải lên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng giải nén file do người dùng gửi ngay trong tiến trình xử lý chính; một file nén có cấu trúc bất thường có thể làm cạn tài nguyên hoặc ghi ra ngoài thư mục dự kiến."
+        resolve: "Đẩy tác vụ giải nén và xử lý tệp không tin cậy sang một worker/sandbox cô lập (container không đặc quyền, không truy cập mạng nội bộ, giới hạn chặt CPU/RAM/disk quota) thay vì chạy trực tiếp trong tiến trình ứng dụng chính. Áp dụng kiểm tra an toàn trước và trong khi giải nén: giới hạn tổng số tệp, độ sâu lồng nhau và tổng dung lượng giải nén tối đa (chống Zip Bomb), đồng thời chuẩn hóa đường dẫn đích (`realpath`/canonical path check) để bảo đảm mọi entry nằm gọn bên trong thư mục cách ly (chống Zip Slip / Path Traversal)."
+        knowledge: "Xử lý định dạng phức tạp từ nguồn không tin cậy (như file nén, ảnh, PDF) chứa nhiều rủi ro cạn kiệt tài nguyên (Zip Bomb / Billion Laughs) và thoát đường dẫn (Zip Slip). Cô lập quá trình phân tích cú pháp trong sandbox tài nguyên hạn chế ngăn sự cố tệp độc hại làm sập hoặc chiếm quyền tiến trình phục vụ chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Cách ly đa tenant, bảo vệ bí mật và nhật ký kiểm toán"
+    cases:
+      - index: 0
+        situation: "Cache dùng khóa ghép từ object ID nhưng bỏ qua tenant ID; dữ liệu đã đọc của tenant này có thể được trả lại cho người dùng tenant khác."
+        resolve: "Cập nhật ngay cấu trúc khóa cache (cache key) trên toàn bộ hệ thống để bắt buộc bao gồm `tenant_id` đã xác thực từ ngữ cảnh phiên/token (ví dụ `tenant:{tenant_id}:obj:{object_id}`) hoặc tách phân vùng cache/namespace riêng cho từng tenant. Xóa trắng (flush) dữ liệu cache cũ bị trộn lẫn sau khi triển khai sửa lỗi và bổ sung kiểm thử tích hợp mô phỏng hai tenant truy cập cùng `object_id` để xác minh cách ly hoàn toàn."
+        knowledge: "Trong kiến trúc đa tenant dùng chung bộ nhớ đệm (shared cache), khóa cache là ranh giới phân tách dữ liệu thực tế ở tầng truy xuất nhanh. Thiếu `tenant_id` trong khóa cache gây ra lỗ hổng rò rỉ dữ liệu chéo tenant (cross-tenant data leakage) ngay cả khi tầng cơ sở dữ liệu đã phân tách đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhiều tenant dùng chung một encryption key và không có ràng buộc tenant trong metadata xác thực; sự cố lộ khóa làm tăng phạm vi dữ liệu bị ảnh hưởng."
+        resolve: "Chuyển sang mô hình mã hóa cô lập theo tenant (Per-Tenant Key Isolation): cấp KEK hoặc khóa dẫn xuất riêng theo từng tenant trong KMS/HSM (áp dụng policy KMS ràng buộc `tenant_id` trong `EncryptionContext` với danh tính workload), đồng thời dùng thuật toán AEAD truyền `tenant_id` vào Additional Authenticated Data (AAD) khi mã hóa dữ liệu. Điều này vừa thu hẹp phạm vi ảnh hưởng khi lộ khóa, vừa hỗ trợ xóa dữ liệu theo từng tenant (crypto-shredding) và ngăn tráo ciphertext giữa các tenant."
+        knowledge: "Mã hóa dùng chung một khóa cho toàn bộ khách hàng không tạo được ranh giới cách ly mật mã giữa các tenant. Kết hợp khóa riêng (hoặc context-bound KEK) và ràng buộc `tenant_id` vào AAD bảo vệ dữ liệu cả trước rủi ro lộ khóa lẫn tấn công hoán đổi bản mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Secret vận hành được đóng gói trong container image và image được chia sẻ qua registry cho nhiều nhóm; thay đổi quyền registry không thu hồi được bản secret đã phân phối."
+        resolve: "Thu hồi và xoay vòng ngay mọi secret đã từng bị đóng gói trong container image (vì các bản pull/cache trên node hoặc máy cá nhân vẫn giữ được dữ liệu cũ). Sửa Dockerfile và quy trình CI/CD để tuyệt đối không đưa secret vào image; thay thế bằng việc tiêm secret động lúc runtime từ Secret Manager (qua CSI driver/sidecar/tmpfs) hoặc dùng Workload Identity để mỗi môi trường và nhóm triển khai sử dụng bộ bí mật riêng biệt."
+        knowledge: "Container image là tạo tác tĩnh có thể bị kéo, lưu cache trên nhiều worker node và sao chép cục bộ. Thu hồi quyền truy cập registry chỉ ngăn kéo image mới chứ không vô hiệu hóa được các bản image đã tải về trước đó; do đó bí mật vận hành chỉ được phép cấp phát ở thời điểm chạy (runtime injection)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng ghi access token và thông tin xác thực vào log debug khi lỗi xảy ra; log được sao chép sang môi trường phân tích có phạm vi người xem rộng hơn."
+        resolve: "Sửa cấu hình logging ở cả tầng ứng dụng lẫn pipeline thu thập log (collector/SIEM) để áp dụng cơ chế che giấu dữ liệu nhạy cảm (redaction/masking) cho token, cookie, password, API key và PII; tuyệt đối không bật mức log dump toàn bộ HTTP header/payload trên production. Thu hồi các access token còn hạn đã xuất hiện trong log, xóa bỏ bản log chứa bí mật trên cả kho chính lẫn môi trường phân tích và rà soát quyền truy cập kho log."
+        knowledge: "Nhật ký hệ thống thường được sao chép sang nhiều kho phân tích, tìm kiếm hoặc môi trường hỗ trợ có vòng kiểm soát quyền rộng hơn hệ thống xác thực gốc. Ghi bí mật vào log làm phá vỡ ranh giới bảo mật của credential, tạo đường leo thang từ quyền đọc log sang quyền truy cập hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Quy trình rotation credential tạo khóa mới rồi xóa khóa cũ ngay lập tức; các consumer chưa cập nhật đồng loạt khiến dịch vụ gián đoạn và nhóm phải khôi phục bí mật cũ."
+        resolve: "Thiết kế lại quy trình xoay vòng credential theo mô hình chuyển đổi không gián đoạn gồm hai pha có giai đoạn gối đầu (Dual-Credential Overlap): (1) phát hành khóa/secret mới song song với khóa cũ còn hiệu lực, (2) cập nhật và xác minh qua telemetry tất cả các consumer đã chuyển sang dùng khóa mới (kể cả batch job định kỳ), (3) mới thu hồi/xóa khóa cũ sau khi lưu lượng dùng khóa cũ về 0. Tuyệt đối không khôi phục bí mật cũ nếu việc xoay vòng xuất phát từ nghi ngờ lộ bí mật."
+        knowledge: "Trong hệ thống phân tán, việc cập nhật bí mật trên tất cả consumer diễn ra bất đồng bộ. Thiếu giai đoạn overlap khiến xoay vòng định kỳ dễ gây mất sẵn sàng dịch vụ và tạo áp lực buộc đội vận hành phải làm hành động phản bảo mật là khôi phục lại bí mật cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Backup database chứa dữ liệu nhạy cảm được lưu ở cùng tài khoản lưu trữ với production và không mã hóa độc lập; một credential bị lộ mở đường truy cập cả bản sao."
+        resolve: "Cô lập hạ tầng sao lưu theo mô hình Cross-Account / Out-of-Band Immutable Backup: đẩy bản sao lưu sang một tài khoản/vùng lưu trữ tách biệt hoàn toàn với tài khoản production (chỉ cho phép ghi thêm, không cho phép tài khoản production sửa hoặc xóa bản sao lưu - WORM/Object Lock), mã hóa bản sao lưu bằng KMS key độc lập đặt tại tài khoản bảo mật riêng có kiểm soát truy cập đa bên. Thường xuyên diễn tập khôi phục từ bản sao lưu cô lập này."
+        knowledge: "Nếu bản sao lưu nằm chung vùng tin cậy và chung khóa/quyền với hệ thống chính, cả lỗi vận hành, tài khoản quản trị bị chiếm lẫn ransomware đều có thể phá hủy hoặc đánh cắp đồng thời dữ liệu sống lẫn bản dự phòng. Cô lập quyền lưu giữ (custody isolation) và tính bất biến là yêu cầu nền tảng của an toàn sao lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng có quyền sửa và xóa audit log của chính nó; khi tài khoản dịch vụ bị chiếm, kẻ tấn công có thể xóa dấu vết hoạt động."
+        resolve: "Thu hồi ngay quyền sửa (`UPDATE`) và xóa (`DELETE`/`TRUNCATE`) trên bảng hoặc tệp audit log khỏi tài khoản dịch vụ của ứng dụng; chuyển sang mô hình ghi chỉ nối thêm (append-only) đẩy log thời gian thực ra một hệ thống lưu trữ tập trung độc lập (SIEM / write-once bucket có Object Lock ở tài khoản bảo mật riêng). Bảo đảm ngay cả quản trị viên ứng dụng cũng không thể sửa đổi lịch sử audit log đã phát sinh."
+        knowledge: "Tính toàn vẹn của nhật ký kiểm toán (Audit Log Integrity) là điều kiện tiên quyết để điều tra sự cố và chống chối bỏ. Nếu chủ thể tạo ra sự kiện lại có quyền xóa hoặc sửa nhật ký của chính mình, giá trị bằng chứng của audit log bằng không ngay khi xảy ra xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Log bảo mật ghi username và kết quả đăng nhập nhưng không ghi principal thực hiện hành động, resource đích hoặc correlation ID; nhóm điều tra không thể dựng lại chuỗi sự kiện."
+        resolve: "Chuẩn hóa lược đồ (schema) ghi nhật ký bảo mật trên toàn bộ dịch vụ theo nguyên tắc 'Ai – Làm gì – Trên tài nguyên nào – Từ đâu – Khi nào – Kết quả ra sao': bắt buộc ghi rõ `actor/principal_id`, `delegated_user` (nếu có), `action`, `target_resource`, `source_ip`, `user_agent`, `timestamp` (UTC đồng bộ NTP), `status` và `correlation_id`/`trace_id` xuyên suốt các dịch vụ. Bổ sung kiểm tra schema log trong tiêu chuẩn nghiệm thu trước khi đưa tính năng mới lên production."
+        knowledge: "Nhật ký thiếu ngữ cảnh và thiếu mã tương quan (`correlation_id`) khiến đội SOC không thể nối chuỗi hành vi từ bước đăng nhập ban đầu qua các lời gọi microservice tới thao tác thay đổi dữ liệu đích. Thiết kế khả năng kiểm toán ngay từ giai đoạn kiến trúc (Auditability by Design) quyết định tốc độ điều tra và khắc phục sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "An toàn chuỗi cung ứng, triển khai và cấu hình"
+    cases:
+      - index: 0
+        situation: "Build pipeline tải dependency theo phiên bản trôi nổi và tự động cập nhật không qua kiểm tra; một bản phát hành độc hại có thể đi vào sản phẩm mà không có bước phê duyệt."
+        resolve: "Khóa cứng toàn bộ phiên bản dependency bằng lockfile kèm kiểm tra mã băm toàn vẹn (checksum/integrity hash verification) để bảo đảm tính tái lập bản build (reproducible builds). Đưa mọi bản cập nhật thư viện mới qua quy trình Pull Request có quét lỗ hổng/mã độc (SCA, kiểm tra package reputation), tạo SBOM cho từng bản build và sử dụng private artifact proxy/cache kiểm soát các gói được phép tải thay vì kéo trực tiếp trôi nổi từ registry công cộng."
+        knowledge: "Khai báo phụ thuộc phiên bản trôi nổi (floating version ranges / unpinned dependencies) khiến bản build hôm nay khác bản build ngày mai và mở cửa cho tấn công chuỗi cung ứng (dependency confusion / compromised package update) tự động xâm nhập production mà không qua kiểm duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Runner CI có quyền truy cập signing key production và quyền phát hành artifact; mã chạy trong bước kiểm thử có thể ký và phát hành gói ngoài quy trình."
+        resolve: "Tách biệt hoàn toàn môi trường kiểm thử/build không tin cậy khỏi giai đoạn ký số và phát hành production (Separate Build/Test from Sign/Release): đặt signing key production trong KMS/HSM cô lập chỉ có thể truy cập bởi một job phát hành riêng chạy trên runner chuyên dụng, chỉ kích hoạt từ nhánh bảo vệ sau khi vượt qua bước phê duyệt độc lập (peer review + environment gate). Không bao giờ nạp signing key vào bước chạy unit test hay PR."
+        knowledge: "Nếu bước kiểm thử (nơi mã nguồn chưa kiểm duyệt hoặc dependency bên thứ ba được thực thi) chia sẻ cùng runner và cùng quyền với bước ký phát hành, kẻ tấn công chỉ cần chèn mã vào bài test để đánh cắp signing key hoặc ký giả mạo artifact độc hại mang chữ ký hợp lệ của tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Pipeline triển khai cho phép commit từ bất kỳ nhánh nào cập nhật production; không có yêu cầu review độc lập hoặc xác minh nguồn artifact."
+        resolve: "Áp dụng Branch Protection Rules và Deployment Guardrails chặt chẽ: khóa nhánh production/release chỉ cho phép thay đổi qua Pull Request với tối thiểu một đến hai reviewer độc lập (không cho phép tác giả tự approve) và mọi kiểm tra CI/bảo mật đều đạt. Bắt buộc xác minh nguồn gốc artifact (artifact provenance/attestation và chữ ký số) tại cổng triển khai production để chỉ những gói được build từ pipeline chính thức trên nhánh bảo vệ mới được phép deploy."
+        knowledge: "Kiểm soát toàn vẹn chuỗi phát hành (Deployment Integrity) đòi hỏi bảo đảm nguyên tắc hai người kiểm soát (Two-Person Rule) từ lúc sửa mã tới lúc đưa lên production. Cho phép triển khai trực tiếp từ nhánh bất kỳ xóa bỏ hàng rào ngăn lỗi nội bộ lẫn mã độc lọt vào môi trường thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Feature flag có thể tắt toàn bộ kiểm tra authorization để hỗ trợ debug; cờ được bật trên production và không có giới hạn thời gian hoặc người phê duyệt."
+        resolve: "Loại bỏ hoàn toàn các feature flag hoặc công tắc cấu hình cho phép tắt kiểm tra xác thực/phân quyền (security bypass flags) khỏi mã nguồn ứng dụng; nếu cần bật log chẩn đoán thêm trong sự cố, chỉ mở mức quan sát chứ không bao giờ tắt cổng kiểm soát quyền. Đối với các ngoại lệ vận hành đặc thù khác, bắt buộc kiểm soát thay đổi qua phê duyệt bảo mật, gắn thời hạn tự động hoàn nguyên (TTL/auto-revert) và thiết lập cảnh báo tức thời khi cấu hình nhạy cảm bị bật trên production."
+        knowledge: "Cung cấp công tắc tắt bảo mật (backdoor/debug bypass switch) trong mã chạy production tạo ra rủi ro cực lớn vì một thay đổi cấu hình sai hoặc một lỗ hổng sửa config sẽ làm sụp đổ toàn bộ hệ thống phân quyền. Quy tắc an toàn là không tạo cơ chế bỏ qua xác thực/ủy quyền trên bản build phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Quy trình rollback tự động khôi phục cả cấu hình bảo mật cũ; sau khi rollback, endpoint quản trị mở lại và chính sách MFA bị hạ cấp."
+        resolve: "Tách biệt vòng đời triển khai mã ứng dụng (application artifact rollback) khỏi vòng đời cấu hình chính sách bảo mật (security policy/IAM/MFA config): không gộp cấu hình bảo mật nhạy cảm vào gói rollback tự động của ứng dụng mà quản lý riêng qua GitOps/Policy-as-Code với cơ chế chống hạ cấp (no-downgrade guardrails). Khi thực hiện rollback mã nguồn, giữ nguyên các chốt bảo mật đã siết chặt (MFA, đóng endpoint cũ) hoặc yêu cầu kiểm duyệt bảo mật tường minh nếu cần thay đổi chính sách."
+        knowledge: "Hạ cấp bảo mật ngoài ý muốn khi khôi phục phiên bản (Security Regression on Rollback) khiến các lỗ hổng đã được vá hoặc các endpoint cũ từng đóng bị mở lại một cách âm thầm. Phân tách rõ lớp ứng dụng với lớp chính sách bảo mật và kiểm tra baseline sau rollback giúp ngăn tái phát lỗ hổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Vòng đời phiên, xác thực mạnh và phân tách nhiệm vụ"
+    cases:
+      - index: 0
+        situation: "Người dùng bị hạ vai trò nhưng session và access token cũ vẫn còn hiệu lực; hệ thống chỉ cập nhật quyền trong directory mà không xử lý credential đã phát hành."
+        resolve: "Tích hợp bước thu hồi phiên và làm mới quyền trực tiếp vào sự kiện hạ vai trò/thay đổi quyền (role downgrade/revocation hook): ngay khi cập nhật quyền trong directory/database, đồng thời xóa toàn bộ active SSO session và refresh token của người dùng đó để ép xác thực lại theo quyền mới. Giữ thời hạn access token ngắn (1–5 phút), hoặc đối với thao tác nhạy cảm cao sử dụng kiểm tra quyền/phiên tức thời ở backend hoặc danh sách thu hồi (token revocation/epoch version check) để cắt hiệu lực token cũ ngay lập tức."
+        knowledge: "Cập nhật vai trò trong cơ sở dữ liệu hoặc directory chỉ ảnh hưởng tới các lần cấp token/session trong tương lai; session stateful hoặc JWT stateless đã phát hành trước đó vẫn mang quyền cũ cho tới khi hết hạn. Do đó thiết kế vòng đời phiên phải tính đến cơ chế thu hồi tức thời khi trạng thái ủy quyền thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Luồng đăng ký MFA cho phép người dùng thêm yếu tố mới chỉ bằng session hiện tại; kẻ đã chiếm session có thể đăng ký thiết bị của chính mình."
+        resolve: "Bắt buộc áp dụng xác thực tăng cường (Step-Up Authentication) trước mọi thao tác nhạy cảm đối với tài khoản như thêm/xóa thiết bị MFA, đổi mật khẩu, đổi email khôi phục hoặc tạo API key: yêu cầu người dùng xác thực lại bằng một yếu tố MFA hiện có (hoặc mật khẩu + xác nhận ngoài băng tần nếu chưa có MFA) trong một cửa sổ thời gian rất ngắn trước khi cho phép đăng ký yếu tố mới. Gửi thông báo tức thời tới mọi kênh liên hệ đã đăng ký khi có thiết bị MFA mới được thêm."
+        knowledge: "Nếu một phiên đăng nhập thông thường (session cookie hoặc access token cấp thấp) đủ quyền để tự gắn thêm thiết bị MFA mới, kẻ tấn công chiếm được session (ví dụ qua XSS hoặc đánh cắp cookie) có thể tự thiết lập quyền truy cập lâu dài vào tài khoản. Step-Up Authentication nâng mức tin cậy tương xứng với độ nhạy cảm của thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Account recovery cho phép bỏ qua MFA bằng cách trả lời câu hỏi bí mật dễ đoán; kênh khôi phục trở thành đường vòng yếu hơn đăng nhập chính."
+        resolve: "Loại bỏ hoàn toàn câu hỏi bí mật (KBA) và các cơ chế khôi phục yếu khỏi luồng account recovery; thiết kế kênh khôi phục có độ đảm bảo tương đương hoặc cao hơn đăng nhập chính: sử dụng mã khôi phục một lần (recovery codes) đã sinh an toàn từ lúc thiết lập MFA, yêu cầu xác minh thiết bị dự phòng thứ hai hoặc quy trình xác minh danh tính đa yếu tố ngoài băng tần (in-person/video verification kết hợp phê duyệt quản lý đối với tài khoản doanh nghiệp). Bắt buộc ghi audit và thông báo cho người dùng khi quy trình recovery được kích hoạt."
+        knowledge: "Nguyên tắc Liên kết Yếu nhất (Weakest Link Principle) chỉ ra rằng độ an toàn tổng thể của hệ thống xác thực bằng đúng độ an toàn của kênh yếu nhất dẫn tới tài khoản. Một kênh khôi phục dễ vượt qua (như câu hỏi cá nhân công khai trên mạng xã hội hoặc email đơn lẻ) sẽ vô hiệu hóa hoàn toàn lớp bảo vệ MFA mạnh ở luồng đăng nhập chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Cùng một người có thể yêu cầu và tự phê duyệt quyền truy cập production; quy trình không có separation of duties cho thao tác nhạy cảm."
+        resolve: "Áp dụng cứng nguyên tắc Phân tách Nhiệm vụ (Separation of Duties - SoD) trong hệ thống quản trị yêu cầu quyền (IAM/PAM/ticketing): cấu hình ràng buộc kỹ thuật cấm người tạo yêu cầu (requester) tự phê duyệt (approver) yêu cầu của chính mình, bắt buộc phải có sự phê duyệt độc lập từ quản lý trực tiếp hoặc chủ sở hữu tài nguyên/Security Approver. Mọi quyền truy cập production cấp cho con người phải theo cơ chế Just-In-Time có thời hạn tự thu hồi và ghi nhật ký phiên."
+        knowledge: "Phân tách nhiệm vụ ngăn chặn khả năng một cá nhân đơn lẻ (do cố ý gian lận hoặc do tài khoản bị chiếm đoạt) tự cấp đặc quyền cao cho chính mình mà không bị kiểm soát chéo. Kiểm soát SoD chỉ có hiệu lực khi được cưỡng chế bằng luật kỹ thuật trong hệ thống chứ không chỉ nằm trên quy định văn bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Tài khoản break-glass được bật thường trực và dùng cho công việc hàng ngày; tổ chức không nhận cảnh báo khi tài khoản này được sử dụng."
+        resolve: "Thu hồi ngay tài khoản break-glass khỏi mọi thao tác vận hành hàng ngày và xoay vòng thông tin xác thực của nó; tách bạch hoàn toàn tài khoản làm việc thường ngày của quản trị viên với tài khoản break-glass khẩn cấp. Bảo vệ tài khoản break-glass bằng khóa vật lý FIDO2/bí mật chia sẻ theo quorum (M-of-N) lưu giữ an toàn ngoại tuyến hoặc trong két bảo mật, cấu hình cảnh báo mức độ khẩn cấp (real-time high-severity alert gửi SOC, lãnh đạo kỹ thuật và hệ thống gọi trực) ngay tại thời điểm đăng nhập thành công hoặc thất bại, kèm quy trình hậu kiểm bắt buộc sau mỗi lần sử dụng."
+        knowledge: "Tài khoản break-glass là phương án cứu hộ cuối cùng khi hệ thống xác thực chính (IdP/SSO) gặp sự cố; dùng nó cho công việc hàng ngày vừa làm mất tính cô lập khẩn cấp vừa gây nhiễu khiến các cảnh báo lạm dụng bị bỏ qua. Giám sát tức thời và chỉ kích hoạt trong tình huống khẩn cấp giữ cho cửa dự phòng này luôn đáng tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm soát tài nguyên, SSRF, tính toàn vẹn và đánh giá kiến trúc"
+    cases:
+      - index: 0
+        situation: "API cho phép truy vấn báo cáo không giới hạn kích thước và thời gian; người dùng hợp lệ có thể tạo request tốn tài nguyên để làm suy giảm dịch vụ."
+        resolve: "Áp dụng kiểm soát hạn mức tài nguyên (Resource Quotas & Bounding) ở mọi tầng: bắt buộc phân trang (pagination) với `page_size` tối đa nghiêm ngặt, giới hạn khoảng thời gian lọc dữ liệu và số trường trả về, đặt query timeout ở database và request timeout ở API/gateway. Đối với báo cáo lớn, chuyển sang mô hình xử lý bất đồng bộ qua hàng đợi (async job queue) có giới hạn số job đồng thời theo từng user/tenant và rate limiting để cô lập tải nặng khỏi API trực tuyến."
+        knowledge: "Các lỗ hổng bất đối xứng tài nguyên (Asymmetric Resource Consumption / Application-layer DoS) cho phép một request hợp lệ nhỏ kích hoạt khối lượng tính toán hoặc truy vấn DB khổng lồ làm cạn kết nối và bộ nhớ của toàn hệ thống. Giới hạn kích thước đầu vào/đầu ra và cô lập tác vụ nặng là yêu cầu thiết kế sẵn sàng cao an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy chủ xử lý URL do người dùng cung cấp để lấy ảnh đại diện; thiết kế chỉ chặn domain công khai mà không ngăn truy cập metadata endpoint và địa chỉ nội bộ."
+        resolve: "Thiết kế phòng vệ SSRF đa tầng: (1) Áp dụng allowlist chặt chẽ về scheme (`https://` only), cổng (`443`), và domain/nguồn được phép nếu nghiệp vụ cho phép, (2) Phân giải DNS và chặn triệt để tất cả các dải IP không công cộng trước khi kết nối (loopback `127.0.0.0/8`, `::1`, private RFC 1918, link-local `169.254.0.0/16` chứa cloud metadata endpoint, multicast/reserved), (3) Tắt tự động theo dõi HTTP redirect hoặc kiểm tra lại đích sau mỗi bước redirect, và (4) Tách tác vụ fetch URL ra worker cô lập nằm trong subnet riêng chỉ có egress Internet (bị firewall chặn truy cập mạng nội bộ và metadata) kèm bật IMDSv2 yêu cầu session token trên hạ tầng cloud."
+        knowledge: "Chặn theo danh sách đen tên miền (denylist) rất dễ bị vượt qua bằng địa chỉ IP dạng số/hex/octal, bản ghi DNS trỏ về `127.0.0.1` hoặc `169.254.169.254`, hoặc chuyển hướng HTTP 302. Phòng chống SSRF hiệu quả đòi hỏi kiểm tra địa chỉ IP thực sau khi phân giải kết hợp cô lập mạng egress của dịch vụ thực hiện outbound request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dựa vào DNS nội bộ để xác định dịch vụ tin cậy nhưng không kiểm tra thay đổi địa chỉ sau khi resolve; DNS rebinding có thể chuyển request sang đích ngoài dự kiến."
+        resolve: "Loại bỏ lỗ hổng TOCTOU khi phân giải tên miền bằng cách thực hiện bước kiểm tra IP và thiết lập kết nối TCP trên cùng một địa chỉ IP đã kiểm chứng (resolve một lần, xác minh IP không thuộc dải nội bộ/cấm, rồi ghim thẳng IP đó vào socket/HTTP client kết nối kèm truyền header `Host` và SNI TLS phù hợp thay vì để thư viện tự phân giải DNS lần thứ hai). Đồng thời tắt DNS caching ngắn hoặc kết hợp lớp kiểm soát egress firewall/proxy phía mạng để tầng mạng chặn cứng mọi gói tới dải nội bộ dù DNS có đổi giá trị."
+        knowledge: "Tấn công DNS Rebinding khai thác khoảng cách giữa lúc ứng dụng kiểm tra tên miền (lần phân giải 1 trả về IP công cộng hợp lệ với TTL=0) và lúc thư viện HTTP thực sự mở kết nối (lần phân giải 2 trả về IP nội bộ như `127.0.0.1` hoặc metadata service). Ghim IP đã kiểm tra khi kết nối (resolve-validate-pin) kết hợp chặn ở tầng mạng ngăn chặn triệt để kỹ thuật này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Cơ chế cập nhật phần mềm tải gói từ máy chủ phân phối nhưng không xác minh chữ ký hoặc nguồn phát hành; kẻ kiểm soát đường truyền có thể thay gói cập nhật."
+        resolve: "Bắt buộc xác minh tính toàn vẹn và nguồn gốc của gói cập nhật bằng chữ ký số bất đối xứng (như Ed25519/RSA hoặc chuẩn TUF - The Update Framework) trước khi giải nén hay thực thi, với public key tin cậy được ghim sẵn trong phần mềm (không tải public key từ cùng kênh phân phối chưa xác thực). Thực hiện tải qua kênh HTTPS có xác minh chứng thư đầy đủ, kiểm tra chống tấn công hạ cấp phiên bản (rollback/freeze protection bằng version/timestamp metadata có ký) và tách biệt hạ tầng ký phát hành khỏi máy chủ phân phối CDN."
+        knowledge: "TLS chỉ bảo vệ đường truyền tới máy chủ phân phối, không bảo vệ trước kịch bản máy chủ lưu trữ/CDN bị xâm nhập hoặc bộ nhớ đệm trung gian bị đầu độc. Chữ ký số đầu-cuối (end-to-end artifact signing) bảo đảm gói cập nhật thực sự xuất phát từ tác giả hợp pháp và không bị chỉnh sửa từ lúc phát hành tới lúc cài đặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Quy trình xóa tài khoản chỉ xóa bản ghi chính mà không thu hồi token, API key, bản sao dữ liệu hoặc quyền ở hệ thống tích hợp; danh tính đã xóa vẫn có đường truy cập tồn tại."
+        resolve: "Thiết kế quy trình Offboarding / Account Deletion toàn diện theo mô hình điều phối sự kiện nhất quán (cascading deprovisioning): trước khi hoặc đồng thời với việc xóa/vô hiệu hóa bản ghi chính, thực thi danh sách thu hồi bắt buộc gồm hủy tất cả active session, refresh token, API key, OAuth consent/grant, chứng thư client, gỡ quyền trên các dịch vụ tích hợp (IdP, DB, cloud IAM, công cụ SaaS) và xử lý xóa/ẩn danh hóa các bản sao dữ liệu theo lịch retention. Kiểm chứng hoàn tất qua audit log đối chiếu trạng thái trên tất cả hệ thống con."
+        knowledge: "Trong hệ thống phân tán, danh tính người dùng thường để lại nhiều chứng thực phái sinh và bản sao phân quyền rải rác ở các dịch vụ phụ trợ. Nếu chỉ xóa bản ghi hồ sơ chính mà thiếu thu hồi dây chuyền (cascading revocation), các token và API key còn hiệu lực vẫn tiếp tục cấp quyền truy cập như một 'danh tính ma' (ghost access)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống dự phòng dùng cùng tài khoản quản trị và cùng secret với production; khi credential chính bị lộ, vùng dự phòng cũng bị xâm nhập."
+        resolve: "Cô lập ranh giới tin cậy giữa hạ tầng production chính và hạ tầng dự phòng (DR / Standby): cấp tài khoản quản trị, cặp khóa ký, API secret và chính sách truy cập hoàn toàn độc lập cho môi trường dự phòng (hoặc đặt khóa giải mã DR trong HSM/KMS riêng theo cơ chế bảo vệ đa bên). Thiết lập đường kiểm tra và quy trình ứng phó sự cố tính tới trường hợp phải xoay vòng tách rời hoặc kích hoạt vùng DR sạch mà không thừa hưởng credential đã bị lộ ở vùng chính."
+        knowledge: "Hạ tầng dự phòng (Disaster Recovery) là tuyến phòng thủ cuối cùng để khôi phục dịch vụ khi vùng chính gặp sự cố an ninh mạng hoặc phá hoại. Dùng chung tài khoản quản trị và bí mật với vùng chính biến một sự cố xâm nhập production thành sự cố mất cả hệ thống dự phòng (blast radius xuyên vùng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một kiến trúc mới được đánh giá bằng checklist thành phần bảo mật nhưng không xác định trust boundary, tài sản quan trọng và đường đi dữ liệu; các luồng liên dịch vụ bị bỏ sót trong threat model."
+        resolve: "Thực hiện Đánh giá Kiến trúc và Threat Modeling có cấu trúc trước khi triển khai (Design Review Gate): (1) vẽ Data Flow Diagram (DFD) đầy đủ chỉ rõ mọi thành phần, kho dữ liệu, tác nhân bên ngoài, luồng dữ liệu đồng bộ/bất đồng bộ và đường quản trị; (2) đánh dấu tường minh tất cả ranh giới tin cậy (Trust Boundaries) nơi dữ liệu đi qua giữa các mức đặc quyền khác nhau; (3) xác định tài sản trọng yếu (crown jewels) cần bảo vệ; và (4) áp dụng phương pháp có hệ thống (như STRIDE) tại từng điểm cắt qua trust boundary để định nghĩa biện pháp kiểm soát cụ thể, bổ sung vào checklist thành phần."
+        knowledge: "Checklist công nghệ (như 'đã bật HTTPS, đã dùng WAF') chỉ kiểm tra các thành phần đơn lẻ một cách tĩnh, không phát hiện được lỗ hổng xuất phát từ tương tác giữa các dịch vụ (design/architectural flaws). Xác định Data Flow và Trust Boundary mới làm lộ rõ những nơi dữ liệu chưa kiểm chứng vượt qua ranh giới tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []

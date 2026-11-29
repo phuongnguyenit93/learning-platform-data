@@ -1,0 +1,811 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý Service Discovery và DNS"
+    questions:
+      - index: 0
+        question: "Service discovery giải quyết nhu cầu chính nào trong hệ phân tán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi lại payload hiện tại của mọi request"
+            explanation: "Service discovery không lưu hay kiểm tra nội dung payload của request; việc ghi payload thuộc về logging hoặc tracing chứ không dùng để định vị endpoint."
+          - id: B
+            answer: "Đánh số transaction của từng service call"
+            explanation: "Đánh số hay theo dõi mã giao dịch thuộc về distributed tracing hoặc correlation ID, không phải nhiệm vụ xác định địa chỉ mạng của service."
+          - id: C
+            answer: "Tìm endpoint hiện tại từ tên dịch vụ logic"
+            explanation: "Chính xác. Trong hệ phân tán có nhiều instance thay đổi liên tục, service discovery ánh xạ tên dịch vụ logic sang danh sách địa chỉ IP và port đang hoạt động."
+          - id: D
+            answer: "Lưu cấu hình tĩnh của từng tiến trình chạy"
+            explanation: "Cấu hình tĩnh không phản ánh được các instance tự động thêm hoặc xóa; đó là việc của config management tĩnh chứ không phải mục tiêu của service discovery."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao hard-code IP của mỗi instance không phù hợp hệ thống tự co giãn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IP instance chỉ dùng được cho một request"
+            explanation: "Một địa chỉ IP có thể phục vụ nhiều request và kết nối liên tục cho đến khi instance dừng, nên nhận định chỉ dùng cho một request là sai."
+          - id: B
+            answer: "IP instance thay đổi khi scale và thay thế"
+            explanation: "Chính xác. Khi hệ thống auto-scale, restart hoặc thay thế container/VM, IP mới được cấp phát và IP cũ biến mất, khiến cấu hình IP cứng bị lỗi thời hoặc trỏ nhầm."
+          - id: C
+            answer: "IP instance luôn trùng với port của service"
+            explanation: "Địa chỉ IP định danh giao diện mạng ở tầng network, còn port định danh tiến trình ở tầng transport; hai giá trị này hoàn toàn độc lập."
+          - id: D
+            answer: "IP instance chỉ hợp lệ khi không có DNS"
+            explanation: "Địa chỉ IP vẫn là đích kết nối mạng thực tế dù có dùng DNS hay không; vấn đề của hard-code IP là tính bất biến khi topology thay đổi."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong client-side discovery, thành phần nào chọn endpoint cần gọi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gateway chọn instance từ danh sách discovery"
+            explanation: "Khi gateway đứng ra tra cứu registry và chọn backend thay cho caller, đó là mô hình server-side discovery chứ không phải client-side."
+          - id: B
+            answer: "DNS authoritative chọn instance theo RTT"
+            explanation: "DNS authoritative chỉ trả lời truy vấn phân giải tên miền và thường không đo RTT thời gian thực của từng kết nối client tới backend."
+          - id: C
+            answer: "Client chọn instance từ danh sách discovery"
+            explanation: "Chính xác. Trong client-side discovery, client tự truy vấn service registry để lấy danh sách instance khả dụng rồi tự áp dụng thuật toán chọn endpoint."
+          - id: D
+            answer: "Database chọn instance từ bảng transaction"
+            explanation: "Database lưu trữ dữ liệu nghiệp vụ, không đảm nhiệm việc tra cứu registry hay chọn instance dịch vụ để định tuyến lời gọi."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong server-side discovery, thành phần nào thường chọn instance đích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng client tự chọn backend từ registry"
+            explanation: "Việc ứng dụng client tự truy vấn registry và tự chọn backend là đặc trưng của mô hình client-side discovery."
+          - id: B
+            answer: "Proxy hoặc load balancer trước các backend"
+            explanation: "Chính xác. Ở server-side discovery, client chỉ gửi request tới một điểm truy cập chung, còn proxy hoặc load balancer sẽ tra cứu registry và chọn instance đích."
+          - id: C
+            answer: "DNS resolver tự mở TCP tới mỗi backend"
+            explanation: "DNS resolver chỉ thực hiện phân giải tên miền sang bản ghi DNS, không mở kết nối TCP tới backend để chuyển tiếp request ứng dụng."
+          - id: D
+            answer: "Service registry tự xử lý logic của backend"
+            explanation: "Service registry chỉ lưu trạng thái và địa chỉ các instance, không đóng vai trò proxy xử lý hay định tuyến logic nghiệp vụ của backend."
+        correctAnswerId: B
+      - index: 4
+        question: "Bản ghi DNS A hỗ trợ service discovery theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ánh xạ service tới khóa bí mật của host"
+            explanation: "Bản ghi DNS A không chứa khóa bí mật hay thông tin xác thực; dữ liệu chứng thực hoặc khóa thường nằm ở secret manager hoặc các bản ghi khác."
+          - id: B
+            answer: "Ánh xạ service tới health check script"
+            explanation: "DNS chuẩn chỉ lưu thông tin phân giải địa chỉ hoặc metadata cơ bản, không lưu hay thực thi health check script của service."
+          - id: C
+            answer: "Ánh xạ tên host tới một địa chỉ IPv6"
+            explanation: "Bản ghi ánh xạ tên host tới địa chỉ IPv6 là bản ghi AAAA, không phải bản ghi A."
+          - id: D
+            answer: "Ánh xạ tên host tới một địa chỉ IPv4"
+            explanation: "Chính xác. Bản ghi DNS A (Address) ánh xạ trực tiếp tên miền hoặc tên service sang một hoặc nhiều địa chỉ IPv4 của các instance."
+        correctAnswerId: D
+      - index: 5
+        question: "DNS SRV có thể giúp client tìm thông tin gì cho dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đích, cổng, độ ưu tiên và trọng số"
+            explanation: "Chính xác. Bản ghi DNS SRV cung cấp các trường target (host đích), port, priority (độ ưu tiên) và weight (trọng số) để client chọn endpoint."
+          - id: B
+            answer: "Đích, subnet mask, gateway và DNS TTL"
+            explanation: "Subnet mask và default gateway thuộc cấu hình định tuyến mạng cục bộ (như DHCP), không phải trường dữ liệu của bản ghi DNS SRV."
+          - id: C
+            answer: "Đích, session ID, latency và HTTP code"
+            explanation: "Session ID, latency thời gian thực và HTTP status code là thông tin động tầng ứng dụng, không được lưu trong bản ghi DNS SRV."
+          - id: D
+            answer: "Đích, checksum, thời hạn và khóa TLS"
+            explanation: "Bản ghi DNS SRV không mang khóa TLS hay checksum; chứng chỉ TLS được trao đổi trong quá trình TLS handshake."
+        correctAnswerId: A
+      - index: 6
+        question: "DNS TTL tác động thế nào đến việc đổi endpoint của dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache có thể giữ IP cũ tới khi TTL hết"
+            explanation: "Chính xác. DNS resolver và client thường lưu kết quả phân giải theo thời gian TTL, nên trong khoảng TTL đó lưu lượng vẫn có thể đi về IP cũ."
+          - id: B
+            answer: "Cache chuyển IP cũ thành IP mới trong TCP"
+            explanation: "DNS cache chỉ lưu ánh xạ tên miền–IP, không can thiệp hay dịch địa chỉ trong các kết nối TCP đang tồn tại."
+          - id: C
+            answer: "Cache ngừng phân giải khi endpoint được thêm"
+            explanation: "Việc thêm endpoint mới không làm DNS cache ngừng hoạt động; cache vẫn trả bản ghi cũ cho đến khi TTL hết hạn."
+          - id: D
+            answer: "Cache tự xóa IP cũ khi instance ngừng chạy"
+            explanation: "DNS cache không có kết nối đẩy (push) từ instance; nó không tự biết instance vừa dừng để xóa bản ghi trước khi TTL kết thúc."
+        correctAnswerId: A
+      - index: 7
+        question: "Nhược điểm nào có thể có khi dùng DNS nhiều bản ghi A để cân bằng tải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client bắt buộc chia tải theo lượng RAM"
+            explanation: "DNS round-robin không cung cấp thông số RAM của backend và client cũng không chia tải dựa trên dung lượng RAM."
+          - id: B
+            answer: "Client phải duyệt mọi endpoint trong cache"
+            explanation: "Thông thường client chỉ chọn một IP (như IP đầu tiên hoặc ngẫu nhiên) để kết nối, không bắt buộc gửi request tới toàn bộ endpoint trong cache."
+          - id: C
+            answer: "Client cache có thể làm phân phối tải lệch"
+            explanation: "Chính xác. Nhiều client hoặc thư viện mạng giữ nguyên IP đầu tiên được cache cho tới khi hết TTL hoặc giữ connection pool lâu, khiến một số backend nhận tải nhiều hơn hẳn."
+          - id: D
+            answer: "Client luôn hỏi DNS trước mọi TCP packet"
+            explanation: "Client phân giải DNS theo kết nối mới khi cache hết hạn, không truy vấn DNS trước từng gói tin TCP."
+        correctAnswerId: C
+      - index: 8
+        question: "DNS trả NXDOMAIN sau khi service mới bị xóa rồi tạo lại; vì sao client còn thấy lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proxy retry tự chuyển DNS sang IP cố định"
+            explanation: "Cơ chế retry của proxy không tự suy diễn ra một IP cố định khi DNS báo tên miền không tồn tại (NXDOMAIN)."
+          - id: B
+            answer: "TCP retransmission luôn giữ kết quả NXDOMAIN"
+            explanation: "TCP retransmission chỉ truyền lại các phân đoạn TCP bị mất khi đã có địa chỉ IP đích, không xử lý hay lưu trạng thái NXDOMAIN của DNS."
+          - id: C
+            answer: "Negative caching có thể giữ kết quả NXDOMAIN"
+            explanation: "Chính xác. Theo RFC 2308, resolver có thể cache phản hồi NXDOMAIN trong thời gian negative TTL (dựa trên SOA), nên client vẫn nhận lỗi dù service đã được tạo lại."
+          - id: D
+            answer: "UDP checksum tự lưu tên không tìm được"
+            explanation: "UDP checksum chỉ dùng để kiểm tra toàn vẹn gói tin truyền tải, không có bộ nhớ đệm lưu tên miền lỗi."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Service Registry, Đăng ký và Health Check"
+    questions:
+      - index: 0
+        question: "Service registry thường lưu loại thông tin nào cho instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Service ID, khóa chính của bảng nghiệp vụ"
+            explanation: "Khóa chính của bảng nghiệp vụ thuộc về cơ sở dữ liệu ứng dụng, không liên quan đến định danh mạng trong service registry."
+          - id: B
+            answer: "Service ID, câu SQL và kết quả transaction"
+            explanation: "Service registry quản lý danh bạ endpoint hạ tầng, không lưu truy vấn SQL hay dữ liệu giao dịch nghiệp vụ."
+          - id: C
+            answer: "Service ID, code nhị phân của mọi container"
+            explanation: "Code nhị phân container được lưu tại container registry (như Docker Hub), không lưu trong service registry."
+          - id: D
+            answer: "Service ID, endpoint và metadata instance"
+            explanation: "Chính xác. Service registry lưu tên/ID dịch vụ, địa chỉ IP/port (endpoint) cùng các metadata như zone, version, tags hoặc trạng thái sức khỏe."
+        correctAnswerId: D
+      - index: 1
+        question: "Health check của service discovery giúp giảm rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả endpoint chưa sẵn sàng nhận request"
+            explanation: "Chính xác. Health check xác minh instance đã khởi động xong và hoạt động bình thường trước khi đưa vào tập endpoint trả cho client."
+          - id: B
+            answer: "Trả endpoint có tên service dài hơn dự kiến"
+            explanation: "Độ dài tên service là quy ước đặt tên, không phải rủi ro vận hành được kiểm soát bởi health check."
+          - id: C
+            answer: "Trả endpoint khác version ứng dụng hiện tại"
+            explanation: "Phân tách phiên bản dựa trên metadata, tag hoặc selector định tuyến; health check thông thường chỉ kiểm tra trạng thái sống và sẵn sàng."
+          - id: D
+            answer: "Trả endpoint đang dùng thuật toán nén khác"
+            explanation: "Thuật toán nén HTTP được thương lượng qua header như Accept-Encoding giữa client và server, không phải mục tiêu lọc của health check discovery."
+        correctAnswerId: A
+      - index: 2
+        question: "Điểm khác nhau chủ yếu giữa readiness và liveness trong Kubernetes là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Readiness tạo Service, liveness tạo NetworkPolicy"
+            explanation: "Cả readinessProbe và livenessProbe đều là kiểm tra trên Pod/container do kubelet thực hiện, không tạo tài nguyên Service hay NetworkPolicy."
+          - id: B
+            answer: "Readiness điều khiển restart, liveness hỗ trợ nhận traffic"
+            explanation: "Nhận định này đảo ngược chức năng của hai probe: liveness mới kích hoạt khởi động lại container, còn readiness quyết định việc nhận traffic."
+          - id: C
+            answer: "Readiness cấp phát IP, liveness ghi các bản ghi DNS"
+            explanation: "Việc cấp IP Pod do CNI plugin thực hiện và ghi DNS do CoreDNS đảm nhiệm, không phải chức năng của các probe."
+          - id: D
+            answer: "Readiness điều khiển nhận traffic, liveness hỗ trợ restart"
+            explanation: "Chính xác. Khi readiness probe fail, Pod bị loại khỏi Endpoints/EndpointSlice để ngừng nhận traffic; khi liveness probe fail, kubelet sẽ restart container."
+        correctAnswerId: D
+      - index: 3
+        question: "Instance tự đăng ký với registry khi khởi động mang lại lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ hoàn toàn nhu cầu kiểm tra health check hoặc heartbeat."
+            explanation: "Tự đăng ký chỉ ghi nhận lúc khởi động; hệ thống vẫn cần heartbeat hoặc health check để phát hiện khi instance treo hoặc chết đột ngột."
+          - id: B
+            answer: "Tự động cập nhật endpoint mới vào pool mà không cần khai báo tĩnh."
+            explanation: "Chính xác. Mô hình self-registration giúp instance tự gửi thông tin IP/port lên registry khi lên mạng, cho phép mở rộng linh hoạt mà không cần sửa file cấu hình thủ công."
+          - id: C
+            answer: "Ngăn client giữ cache DNS cũ ngay cả khi TTL chưa hết hạn."
+            explanation: "Việc instance tự đăng ký vào registry không thể ép các DNS resolver bên ngoài xóa bản ghi trước khi TTL hết hạn."
+          - id: D
+            answer: "Tự động cân bằng lại kết nối TCP đang mở giữa các instance cũ."
+            explanation: "Đăng ký instance mới chỉ cập nhật danh sách endpoint cho các kết nối mới, không tự ngắt hay di chuyển các kết nối TCP đang thiết lập."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi một instance được dừng có kiểm soát, thao tác discovery nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi TTL DNS của mọi dịch vụ về bằng 0"
+            explanation: "Đặt TTL toàn hệ thống về 0 gây bão truy vấn DNS không cần thiết và không giúp rút riêng instance sắp dừng một cách có kiểm soát."
+          - id: B
+            answer: "Xóa toàn bộ registry trước khi dừng instance"
+            explanation: "Xóa toàn bộ registry sẽ làm gián đoạn discovery của mọi dịch vụ khác đang chạy bình thường trong hệ thống."
+          - id: C
+            answer: "Giữ endpoint hoạt động sau khi đóng socket"
+            explanation: "Nếu giữ endpoint trong danh sách healthy sau khi đóng socket, client vẫn gửi request tới và gặp lỗi connection refused."
+          - id: D
+            answer: "Hủy đăng ký hoặc đánh dấu không sẵn sàng"
+            explanation: "Chính xác. Trước khi tắt tiến trình (graceful shutdown), instance cần deregister hoặc chuyển trạng thái sang unhealthy/draining để ngừng nhận request mới."
+        correctAnswerId: D
+      - index: 5
+        question: "Lease hoặc heartbeat giúp registry phát hiện vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Instance có thể tăng số thread ứng dụng"
+            explanation: "Số lượng thread nội bộ của tiến trình không được phản ánh hay phát hiện qua cơ chế gia hạn lease/heartbeat cơ bản."
+          - id: B
+            answer: "Instance mất liên lạc mà không kịp deregister"
+            explanation: "Chính xác. Khi instance bị crash, mất điện hoặc đứt mạng đột ngột và không gửi được lệnh hủy đăng ký, lease hết hạn giúp registry loại bỏ endpoint chết."
+          - id: C
+            answer: "Instance đã trả HTTP response có mã 304"
+            explanation: "Mã HTTP 304 (Not Modified) là phản hồi hợp lệ của cache HTTP trong luồng nghiệp vụ, không liên quan đến lease của registry."
+          - id: D
+            answer: "Instance cần giảm dung lượng log trên đĩa"
+            explanation: "Heartbeat chỉ kiểm tra tín hiệu sống/kết nối của instance, không giám sát hay quản lý dung lượng file log trên đĩa."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Consul và Netflix Eureka"
+    questions:
+      - index: 0
+        question: "Consul catalog thường cung cấp chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu và truy vấn các service đã đăng ký"
+            explanation: "Chính xác. Consul catalog duy trì danh bạ tập trung gồm các node, service đã đăng ký và trạng thái health check để client hoặc DNS truy vấn."
+          - id: B
+            answer: "Lưu và truy vấn toàn bộ HTTP access log"
+            explanation: "Consul không phải hệ thống thu thập log tập trung; HTTP access log thường được đẩy về ELK, Loki hoặc hệ thống observability riêng."
+          - id: C
+            answer: "Lưu và truy vấn image của container build"
+            explanation: "Việc lưu trữ image container là nhiệm vụ của container registry, không phải chức năng của Consul catalog."
+          - id: D
+            answer: "Lưu và truy vấn schema của database chính"
+            explanation: "Schema cơ sở dữ liệu được quản lý trong database hoặc công cụ migration, không nằm trong Consul service catalog."
+        correctAnswerId: A
+      - index: 1
+        question: "Tra cứu `payment.service.consul` trong mô hình Consul DNS nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân giải tên service thành địa chỉ endpoint"
+            explanation: "Chính xác. Theo quy ước `<service>.service.consul`, Consul DNS trả về các bản ghi A/AAAA hoặc SRV trỏ tới những instance healthy của service `payment`."
+          - id: B
+            answer: "Phân giải tên service thành bản ghi trong Git"
+            explanation: "Consul DNS là giao diện phân giải mạng cho dịch vụ đang chạy, không liên kết tới commit hay bản ghi mã nguồn trong Git."
+          - id: C
+            answer: "Phân giải tên service thành phiên bản image"
+            explanation: "Truy vấn DNS chuẩn trả về IP hoặc SRV host/port của endpoint, không trả về tên hay tag của container image."
+          - id: D
+            answer: "Phân giải tên service thành quyền của ACL token"
+            explanation: "Quyền của ACL token được quản lý và kiểm tra qua Consul ACL API, không truy xuất thông qua tên miền `.service.consul`."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong Consul, service health check thất bại kéo dài thường ảnh hưởng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Instance được thêm port TCP phụ để dự phòng"
+            explanation: "Consul không tự động mở hay gán thêm port TCP mới cho ứng dụng khi health check thất bại."
+          - id: B
+            answer: "Instance được chuyển thành bản ghi DNS MX"
+            explanation: "Bản ghi DNS MX dùng cho định tuyến email (mail exchanger), hoàn toàn không liên quan đến trạng thái lỗi service trong Consul."
+          - id: C
+            answer: "Instance bị loại khỏi tập endpoint healthy"
+            explanation: "Chính xác. Khi check chuyển sang critical/failing, Consul không trả instance đó trong các truy vấn DNS hoặc API lọc theo trạng thái healthy."
+          - id: D
+            answer: "Instance bị nhân đôi thành nhiều endpoint mới"
+            explanation: "Health check thất bại làm loại bỏ endpoint khỏi pool phục vụ chứ không tạo thêm bản sao endpoint."
+        correctAnswerId: C
+      - index: 3
+        question: "Sự khác nhau giữa Consul KV và Consul service catalog là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "KV định tuyến request, catalog cấp phát CPU cho pod"
+            explanation: "Consul KV không định tuyến lưu lượng mạng trực tiếp và catalog cũng không làm nhiệm vụ lập lịch cấp phát CPU cho Pod như Kubernetes."
+          - id: B
+            answer: "KV lưu cặp khóa–giá trị, catalog quản lý service"
+            explanation: "Chính xác. Consul KV là kho lưu trữ phân tán dạng key-value dùng cho cấu hình động hoặc metadata, còn catalog theo dõi danh sách service, node và health."
+          - id: C
+            answer: "KV phát TLS certificate, catalog thực thi SQL DDL"
+            explanation: "Việc cấp chứng chỉ mTLS trong Consul do Connect CA đảm nhận và catalog không thực thi câu lệnh SQL DDL."
+          - id: D
+            answer: "KV quản lý endpoint, catalog lưu mã nguồn build"
+            explanation: "Vai trò bị hiểu sai: catalog mới là nơi quản lý endpoint service, còn cả KV lẫn catalog đều không lưu mã nguồn build."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong Netflix Eureka, ứng dụng service thường sử dụng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client đăng ký instance với database replica"
+            explanation: "Eureka hoạt động như một service registry độc lập qua HTTP REST, không yêu cầu service đăng ký trực tiếp vào database replica."
+          - id: B
+            answer: "Client đăng ký instance với node load balancer"
+            explanation: "Load balancer đứng ở lớp định tuyến; trong mô hình Eureka, chính các service instance đóng vai trò Eureka client để đăng ký với Eureka server."
+          - id: C
+            answer: "Client đăng ký instance với DNS root server"
+            explanation: "DNS root server chỉ phục vụ phân cấp tên miền Internet công cộng, không nhận đăng ký động từ microservice nội bộ."
+          - id: D
+            answer: "Client đăng ký instance với Eureka server"
+            explanation: "Chính xác. Theo mô hình client-side discovery của Eureka, mỗi instance dùng Eureka client gửi yêu cầu đăng ký và gia hạn tới Eureka server."
+        correctAnswerId: D
+      - index: 5
+        question: "Heartbeat của Eureka client chủ yếu có mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi HTTP port của instance theo từng phút"
+            explanation: "HTTP port của instance giữ ổn định trong suốt vòng đời tiến trình; heartbeat không dùng để thay đổi port."
+          - id: B
+            answer: "Gia hạn lease cho instance đã đăng ký"
+            explanation: "Chính xác. Eureka client gửi heartbeat định kỳ (mặc định mỗi 30 giây) để làm mới thời hạn lease, báo cho server biết instance vẫn còn hoạt động."
+          - id: C
+            answer: "Gửi lại payload đã thất bại của request"
+            explanation: "Việc thử lại request nghiệp vụ thất bại thuộc trách nhiệm của HTTP client hoặc retry policy phía caller, không phải heartbeat đăng ký."
+          - id: D
+            answer: "Tính lại DNS TTL cho instance đã đăng ký"
+            explanation: "Eureka giao tiếp trực tiếp qua HTTP API và cache ứng dụng thay vì tính toán lại DNS TTL cho từng instance."
+        correctAnswerId: B
+      - index: 6
+        question: "Cơ chế self-preservation của Eureka chủ yếu nhằm tránh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Evict hàng loạt instance khi mạng có vấn đề"
+            explanation: "Chính xác. Khi tỷ lệ heartbeat nhận được tụt xuống dưới ngưỡng cấu hình (thường do phân mảnh mạng giữa client và Eureka server), self-preservation tạm ngừng xóa instance để tránh mất sạch danh sách endpoint."
+          - id: B
+            answer: "Chạy health check hàng loạt sau mỗi request"
+            explanation: "Self-preservation liên quan đến ngưỡng gia hạn lease trên server, không kích hoạt health check theo từng request."
+          - id: C
+            answer: "Khởi động hàng loạt instance khi CPU tăng"
+            explanation: "Việc mở rộng số instance theo CPU là nhiệm vụ của auto-scaler hạ tầng, không phải cơ chế của Eureka server."
+          - id: D
+            answer: "Thay đổi hàng loạt endpoint khi image mới"
+            explanation: "Cập nhật endpoint khi triển khai image mới do rolling deployment kiểm soát, không liên quan đến chế độ tự bảo vệ của Eureka."
+        correctAnswerId: A
+      - index: 7
+        question: "Điểm cần lưu ý khi chọn Eureka trong sự cố network partition là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Registry tự chuyển client sang DNS authoritative"
+            explanation: "Eureka không tự động chuyển hướng client sang hệ thống DNS authoritative khi xảy ra chia cắt mạng."
+          - id: B
+            answer: "Registry có thể còn endpoint tạm thời cũ"
+            explanation: "Chính xác. Eureka ưu tiên tính sẵn sàng (AP trong định lý CAP) và dùng replication bất đồng bộ cùng self-preservation, nên khi phân mảnh mạng danh sách trả về có thể chứa endpoint cũ."
+          - id: C
+            answer: "Registry luôn trả thông tin tuyến tính mới nhất"
+            explanation: "Đảm bảo nhất quán tuyến tính (CP) khi có partition là đặc tính của hệ thống dùng consensus như Consul/etcd; Eureka chấp nhận eventual consistency."
+          - id: D
+            answer: "Registry bắt buộc dừng mọi phản hồi discovery"
+            explanation: "Thay vì dừng trả lời như hệ thống ưu tiên CP khi mất quorum, Eureka vẫn tiếp tục phục vụ truy vấn bằng dữ liệu hiện có."
+        correctAnswerId: B
+      - index: 8
+        question: "Eureka client thường giảm số lượt gọi server bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache DNS root hints rồi bỏ qua registry"
+            explanation: "Eureka client không dựa vào DNS root hints để tìm microservice nội bộ hay bỏ qua Eureka server."
+          - id: B
+            answer: "Cache session SQL và tạo index định kỳ"
+            explanation: "Session SQL và index là khái niệm của cơ sở dữ liệu quan hệ, không phải cơ chế tối ưu truy vấn discovery của Eureka client."
+          - id: C
+            answer: "Cache packet TCP và phát lại định kỳ"
+            explanation: "Việc lưu và phát lại gói tin TCP không có ý nghĩa trong việc giảm tải truy vấn danh bạ dịch vụ."
+          - id: D
+            answer: "Cache registry cục bộ và làm mới định kỳ"
+            explanation: "Chính xác. Eureka client lưu bản sao danh sách registry ngay trong bộ nhớ cục bộ và định kỳ đồng bộ thay đổi (delta/full fetch) từ server."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Kubernetes Service và DNS nội bộ"
+    questions:
+      - index: 0
+        question: "Kubernetes Service loại ClusterIP cung cấp gì cho ứng dụng nội bộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một địa chỉ Pod cố định cho từng lần rolling update"
+            explanation: "Pod là tài nguyên tạm thời và mỗi Pod mới tạo trong rolling update đều nhận IP mới; ClusterIP không cố định IP của Pod."
+          - id: B
+            answer: "Một địa chỉ Service ổn định để gọi trong cluster"
+            explanation: "Chính xác. ClusterIP cấp một IP ảo (virtual IP) nội bộ cố định gắn với Service, chuyển tiếp lưu lượng tới các Pod backend đang thay đổi phía sau."
+          - id: C
+            answer: "Một địa chỉ IP public dành riêng cho từng Pod"
+            explanation: "ClusterIP chỉ truy cập được từ bên trong cluster, không cấp IP public ra Internet cho từng Pod."
+          - id: D
+            answer: "Một địa chỉ node vật lý cố định cho mỗi container"
+            explanation: "Container chạy trong Pod và được lập lịch trên các node khác nhau; ClusterIP là IP ảo của Service chứ không phải IP node vật lý."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong Kubernetes, EndpointSlice biểu diễn thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các truy vấn DNS đã cache trên mỗi node"
+            explanation: "Cache DNS trên node do DNS daemon (như CoreDNS hoặc NodeLocal DNSCache) quản lý, không phải đối tượng EndpointSlice."
+          - id: B
+            answer: "Các giao dịch mạng giữa Pod và database"
+            explanation: "EndpointSlice không ghi lại lịch sử hay giao dịch dữ liệu giữa Pod và database."
+          - id: C
+            answer: "Các phiên đăng nhập vào Kubernetes API"
+            explanation: "Xác thực và phiên truy cập Kubernetes API thuộc về cơ chế token/RBAC, không lưu trong EndpointSlice."
+          - id: D
+            answer: "Các endpoint backend gắn với một Service"
+            explanation: "Chính xác. EndpointSlice lưu danh sách các địa chỉ IP, port và trạng thái sẵn sàng (ready/serving/terminating) của những Pod backend thuộc một Service."
+        correctAnswerId: D
+      - index: 2
+        question: "Service có selector thông thường chọn backend thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Qua phiên bản image ghi trong Deployment YAML"
+            explanation: "Service không đọc trường container image trong Deployment để liên kết backend; nó tách rời khỏi controller tạo Pod."
+          - id: B
+            answer: "Qua UID của namespace chứa Service object"
+            explanation: "UID của namespace chỉ định danh duy nhất cho namespace, không dùng để lọc xem Pod nào thuộc về Service."
+          - id: C
+            answer: "Qua thứ tự tạo Pod trong kubelet trên node"
+            explanation: "Thứ tự khởi tạo Pod trên node không quyết định việc Pod đó có nhận traffic của một Service hay không."
+          - id: D
+            answer: "Qua nhãn của Pod khớp với selector Service"
+            explanation: "Chính xác. EndpointSlice controller đối chiếu `spec.selector` của Service với tập `metadata.labels` trên các Pod trong cùng namespace."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong Kubernetes, tên DNS `api.team.svc.cluster.local` chỉ ra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Service api thuộc namespace team trong cluster"
+            explanation: "Chính xác. Theo định dạng FQDN chuẩn `<service>.<namespace>.svc.<cluster-domain>`, `api` là tên Service và `team` là namespace."
+          - id: B
+            answer: "Pod api thuộc namespace svc trong cluster team"
+            explanation: "Thành phần `svc` là subdomain mặc định biểu thị tài nguyên Service, không phải tên namespace; tên cluster domain ở đây là `cluster.local`."
+          - id: C
+            answer: "Node api thuộc domain team do cloud quản lý"
+            explanation: "Tên miền này thuộc CoreDNS nội bộ của Kubernetes dành cho Service, không phải tên node hay domain cloud bên ngoài."
+          - id: D
+            answer: "Ingress api thuộc namespace cluster nội bộ"
+            explanation: "Tài nguyên Ingress không tự động tạo bản ghi dạng `.svc.cluster.local`; hậu tố `.svc` đặc trưng cho Service."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi readiness của Pod chuyển sang false, kết quả thông thường đối với traffic Service là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pod bắt buộc bị xóa bởi kubelet ngay lập tức"
+            explanation: "Readiness probe thất bại không làm kubelet xóa hay restart Pod; chỉ liveness probe thất bại mới kích hoạt khởi động lại container."
+          - id: B
+            answer: "Pod tự thay DNS record thành tên Pod mới"
+            explanation: "Trạng thái readiness không làm thay đổi tên Pod hay tạo bản ghi DNS cho tên Pod mới."
+          - id: C
+            answer: "Pod không còn là endpoint sẵn sàng để nhận traffic"
+            explanation: "Chính xác. EndpointSlice cập nhật trạng thái của Pod thành not-ready và kube-proxy ngừng điều hướng kết nối Service mới tới Pod này."
+          - id: D
+            answer: "Pod tự chuyển sang NodePort để nhận traffic khác"
+            explanation: "NodePort vẫn định tuyến vào cùng tập endpoint sẵn sàng của Service, nên Pod không ready cũng không nhận traffic qua NodePort."
+        correctAnswerId: C
+      - index: 5
+        question: "Headless Service trong Kubernetes có đặc điểm DNS nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DNS có thể trả địa chỉ Pod thay vì virtual IP"
+            explanation: "Chính xác. Khi cấu hình `clusterIP: None`, Service không có IP ảo riêng; CoreDNS trả trực tiếp các bản ghi A/AAAA (và SRV) trỏ tới IP từng Pod sẵn sàng."
+          - id: B
+            answer: "Luôn trả IP node thay cho địa chỉ của các Pod"
+            explanation: "Headless Service trả IP của các Pod backend (hoặc target ngoài nếu cấu hình không selector), không trả IP của worker node."
+          - id: C
+            answer: "Luôn trả hostname public của Ingress controller"
+            explanation: "Ingress controller xử lý định tuyến HTTP/HTTPS từ bên ngoài, độc lập với phân giải DNS nội bộ của Headless Service."
+          - id: D
+            answer: "Luôn trả một virtual IP cân bằng tải duy nhất"
+            explanation: "Trả về một virtual IP duy nhất là hành vi của Service có ClusterIP thông thường, ngược lại với Headless Service (`clusterIP: None`)."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Cân bằng tải, Cache, Watcher và Độ tin cậy"
+    questions:
+      - index: 0
+        question: "Client-side load balancing cần dữ liệu nào từ discovery?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ cấu hình SQL để chọn khi gọi"
+            explanation: "Client cần biết địa chỉ mạng của dịch vụ đích, không cần tải cấu hình SQL nội bộ của backend để cân bằng tải."
+          - id: B
+            answer: "Toàn bộ mã nguồn backend để chọn khi gọi"
+            explanation: "Thuật toán chọn endpoint phía client dựa vào danh sách địa chỉ và metadata tải/vùng, không cần mã nguồn backend."
+          - id: C
+            answer: "Danh sách endpoint khả dụng để chọn khi gọi"
+            explanation: "Chính xác. Để tự cân bằng tải (round-robin, least-connections, random...), client phải nhận được tập các endpoint đang healthy từ registry."
+          - id: D
+            answer: "Toàn bộ packet capture để chọn khi gọi"
+            explanation: "Packet capture dùng cho phân tích sự cố mạng, quá nặng và không phải đầu vào để client chọn backend."
+        correctAnswerId: C
+      - index: 1
+        question: "Reverse proxy làm server-side load balancing sẽ đảm nhiệm công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn DNS TTL và đăng ký Pod với Eureka"
+            explanation: "Reverse proxy định tuyến request đến backend, không điều chỉnh TTL của hệ thống DNS hay tự đăng ký Pod khác lên Eureka."
+          - id: B
+            answer: "Chọn database schema và tối ưu SQL query"
+            explanation: "Xử lý schema và tối ưu truy vấn SQL là việc của lớp ứng dụng và cơ sở dữ liệu, không thuộc nhiệm vụ của reverse proxy."
+          - id: C
+            answer: "Chọn port client và cấp IP cho container"
+            explanation: "Port nguồn của client do hệ điều hành phía gọi cấp phát (ephemeral port), còn cấp IP container là việc của network plugin."
+          - id: D
+            answer: "Chọn backend và chuyển tiếp request client"
+            explanation: "Chính xác. Reverse proxy tiếp nhận kết nối từ client, chọn một backend phù hợp theo chiến lược cân bằng tải rồi forward request."
+        correctAnswerId: D
+      - index: 2
+        question: "Cân bằng tải theo round-robin có hạn chế nào khi các request không đồng đều?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không thể đổi endpoint sau khi backend mất kết nối"
+            explanation: "Round-robin vẫn có thể bỏ qua hoặc loại endpoint lỗi khi kết hợp với health check hoặc passive outlier detection."
+          - id: B
+            answer: "Không phản ánh chi phí xử lý khác nhau của request"
+            explanation: "Chính xác. Round-robin chia đều theo số lượng request tuần tự, nên một backend lỡ nhận nhiều request nặng vẫn tiếp tục bị chia thêm lượt mới mà không xét tải thực tế."
+          - id: C
+            answer: "Không hỗ trợ request chạy trên một giao thức TCP"
+            explanation: "Round-robin hoạt động tốt trên cả kết nối TCP tầng 4 lẫn request HTTP tầng 7."
+          - id: D
+            answer: "Không thể dùng với nhiều endpoint cùng một service"
+            explanation: "Mục đích chính của round-robin là xoay vòng phân phối qua nhiều endpoint của cùng một service."
+        correctAnswerId: B
+      - index: 3
+        question: "Sticky session có thể gây rủi ro gì khi instance bị thay thế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Registry bắt buộc đăng ký lại mọi service khác"
+            explanation: "Thay thế một instance chỉ ảnh hưởng đến đăng ký của riêng instance đó, không buộc toàn bộ các service khác phải đăng ký lại."
+          - id: B
+            answer: "Trạng thái phiên trên instance cũ có thể mất"
+            explanation: "Chính xác. Khi sticky session giữ dữ liệu phiên trong bộ nhớ cục bộ của một instance và instance đó bị thay thế hoặc tắt, người dùng mất phiên làm việc."
+          - id: C
+            answer: "DNS không còn phân giải được các tên máy chủ"
+            explanation: "Sticky session dựa trên cookie hoặc IP hashing tại load balancer, không làm hỏng cơ chế phân giải tên miền DNS."
+          - id: D
+            answer: "TCP không cho phép giữ nhiều socket đồng thời"
+            explanation: "Giao thức TCP cho phép duy trì hàng nghìn socket đồng thời qua bộ tứ (src IP, src port, dst IP, dst port), không bị giới hạn bởi sticky session."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi endpoint ngừng phản hồi, retry thiếu timeout có thể gây vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request tự hạ mức mã hóa TLS khi bị timeout"
+            explanation: "Lỗi mạng hoặc treo kết nối không làm client tự hạ cấp mã hóa TLS; kết nối chỉ chờ đến khi timeout hoặc ngắt."
+          - id: B
+            answer: "Request luôn thất bại tức thì không tốn tài nguyên"
+            explanation: "Thiếu timeout khiến lời gọi phải chờ rất lâu theo mặc định hệ điều hành thay vì thất bại nhanh (fail-fast), làm tiêu tốn tài nguyên."
+          - id: C
+            answer: "Request treo lâu và tích tụ tài nguyên phía gọi"
+            explanation: "Chính xác. Nếu không đặt timeout chặt chẽ trước khi retry, các thread, socket và bộ nhớ bị giữ chờ phản hồi, dẫn tới cạn kiệt tài nguyên (cascading failure)."
+          - id: D
+            answer: "Request tự chuyển sang trạng thái nhất quán mạnh"
+            explanation: "Hành vi retry hay timeout không tự biến đổi mô hình nhất quán dữ liệu sang nhất quán mạnh."
+        correctAnswerId: C
+      - index: 5
+        question: "Circuit breaker giúp client ứng phó backend lỗi lặp lại thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo replica mới bằng cách gọi Kubernetes API"
+            explanation: "Circuit breaker là mẫu bảo vệ phía client tại tầng ứng dụng, không can thiệp điều phối hạ tầng để tạo Pod replica."
+          - id: B
+            answer: "Buộc tăng số retry lên nhiều lần khi backend lỗi"
+            explanation: "Tăng retry khi backend đang quá tải sẽ làm tình trạng tồi tệ hơn; circuit breaker làm điều ngược lại là ngắt gọi tạm thời."
+          - id: C
+            answer: "Tạm ngừng gọi backend lỗi theo trạng thái breaker"
+            explanation: "Chính xác. Khi tỷ lệ lỗi vượt ngưỡng, circuit breaker chuyển sang trạng thái Open để trả lỗi nhanh (fail-fast), cho backend thời gian hồi phục."
+          - id: D
+            answer: "Chuyển backend lỗi sang một hostname DNS khác"
+            explanation: "Circuit breaker kiểm soát luồng gọi tới đích hiện tại chứ không tự sửa cấu hình hay đổi tên miền DNS của backend."
+        correctAnswerId: C
+      - index: 6
+        question: "Exponential backoff kết hợp jitter cải thiện retry ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giãn và phân tán thời điểm retry của các client"
+            explanation: "Chính xác. Exponential backoff tăng dần thời gian chờ giữa các lần thử lại, còn jitter thêm độ trễ ngẫu nhiên để tránh hàng loạt client retry cùng một lúc (thundering herd)."
+          - id: B
+            answer: "Đảm bảo mỗi retry được phục vụ trong cùng một RTT"
+            explanation: "RTT phụ thuộc vào độ trễ mạng vật lý và xử lý phía server; backoff chỉ điều chỉnh khoảng nghỉ trước khi gửi lại chứ không rút ngắn RTT."
+          - id: C
+            answer: "Giữ mọi retry gửi đồng thời để tăng throughput"
+            explanation: "Gửi retry đồng thời gây dồn tải đột biến lên backend đang yếu; mục tiêu của backoff và jitter là làm mượt và giãn tải."
+          - id: D
+            answer: "Thay đổi endpoint bằng cách mã hóa hostname"
+            explanation: "Backoff và jitter chỉ tính toán thời gian chờ trước lần gọi lại, không mã hóa hay thay đổi hostname."
+        correctAnswerId: A
+      - index: 7
+        question: "Chọn TTL cache discovery quá dài có đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm lượt lookup nhưng giữ endpoint cũ lâu"
+            explanation: "Chính xác. TTL dài giảm tải truy vấn lên registry/DNS, nhưng khi instance chết hoặc thay IP, client tiếp tục dùng danh sách cũ (stale data) lâu hơn."
+          - id: B
+            answer: "Tăng lượt lookup nhưng luôn giữ endpoint mới"
+            explanation: "Đây là mô tả ngược: TTL dài làm giảm tần suất lookup và tăng nguy cơ giữ endpoint lỗi thời."
+          - id: C
+            answer: "Tăng số bản ghi DNS nhưng giảm độ trễ mạng"
+            explanation: "TTL chỉ kiểm soát thời gian sống của bản ghi trong cache, không làm tăng số lượng bản ghi được cấu hình."
+          - id: D
+            answer: "Giảm số instance nhưng tăng tính tuyến tính"
+            explanation: "TTL cache không điều khiển số lượng instance chạy thực tế hay biến hệ thống thành nhất quán tuyến tính."
+        correctAnswerId: A
+      - index: 8
+        question: "Watcher thông báo registry thay đổi mang lợi ích nào so với chỉ polling chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client ngừng cần health check ở tất cả các backend"
+            explanation: "Watcher chỉ truyền sự kiện thay đổi trạng thái từ registry nhanh hơn; registry hoặc hệ thống vẫn cần health check để phát hiện sự cố backend."
+          - id: B
+            answer: "Client luôn bỏ được cơ chế cân bằng tải phía ứng dụng"
+            explanation: "Watcher cung cấp danh sách endpoint mới kịp thời, nhưng client (hoặc proxy) vẫn cần thuật toán cân bằng tải để chọn một endpoint cho mỗi request."
+          - id: C
+            answer: "Client nhận thay đổi endpoint nhanh hơn khi có sự kiện"
+            explanation: "Chính xác. Cơ chế watch/push (như gRPC xDS, Consul blocking queries hoặc Kubernetes watch) đẩy cập nhật gần như tức thì thay vì phải đợi chu kỳ polling tiếp theo."
+          - id: D
+            answer: "Client tự thực hiện TLS handshake thay cho backend"
+            explanation: "Cơ chế thông báo thay đổi discovery không thay thế vai trò xác thực TLS handshake của máy chủ backend."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi DNS endpoint mới đã cập nhật, vì sao một số client vẫn gọi IP cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Router cố định luôn giữ mọi TCP connection"
+            explanation: "Router định tuyến gói tin IP ở tầng mạng chứ không tự lưu giữ trạng thái phiên ứng dụng hay ép client phân giải lại tên miền."
+          - id: B
+            answer: "Registry buộc client gọi endpoint đầu tiên mãi"
+            explanation: "Service registry không ép client giữ mãi một endpoint sau khi thông tin đã cập nhật."
+          - id: C
+            answer: "Firewall luôn thay bản ghi DNS bằng bản ghi cũ"
+            explanation: "Firewall kiểm soát chính sách cho phép/chặn lưu lượng chứ không tự ý ghi đè dữ liệu DNS cũ vào phản hồi."
+          - id: D
+            answer: "Resolver hoặc ứng dụng còn cache bản ghi cũ"
+            explanation: "Chính xác. Bản ghi cũ có thể còn nằm trong cache của recursive resolver, OS hoặc JVM/HTTP client (thậm chí qua connection pool đang mở), khiến client chưa dùng IP mới."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "Bảo mật Registry, Đa vùng và Chẩn đoán sự cố"
+    questions:
+      - index: 0
+        question: "Đối với API service registry, biện pháp bảo mật nền tảng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chung token quản trị giữa mọi ứng dụng"
+            explanation: "Dùng chung token quản trị vi phạm nguyên tắc đặc quyền tối thiểu; nếu một ứng dụng lộ token, kẻ tấn công có thể thao túng toàn bộ registry."
+          - id: B
+            answer: "Tắt ghi audit log cho các thay đổi endpoint"
+            explanation: "Audit log giúp truy vết ai đã đăng ký, sửa hoặc xóa endpoint nào; tắt audit log làm mất khả năng điều tra sự cố và tấn công."
+          - id: C
+            answer: "Cho phép ghi registry từ mọi nguồn chưa xác thực"
+            explanation: "Cho phép ghi tự do tạo lỗ hổng chèn endpoint giả mạo (service spoofing), chuyển hướng lưu lượng nội bộ sang máy chủ độc hại."
+          - id: D
+            answer: "Áp dụng xác thực và phân quyền theo service"
+            explanation: "Chính xác. Mỗi service cần định danh riêng (qua mTLS hoặc token) kèm quyền hạn tối thiểu chỉ được đăng ký chính mình hoặc đọc những service được phép."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi dùng Consul ACL, thực hành nào phù hợp để cấp quyền đọc discovery?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token ghi service catalog cho mọi ứng dụng"
+            explanation: "Cấp quyền ghi catalog cho mọi ứng dụng giúp bất kỳ service nào cũng có thể ghi đè hoặc xóa đăng ký của service khác."
+          - id: B
+            answer: "Token chỉ có quyền đọc các service cần thiết"
+            explanation: "Chính xác. Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) bằng policy `service:read` giới hạn đúng các dịch vụ mà client cần tra cứu."
+          - id: C
+            answer: "Token trống rồi tắt xác thực ở môi trường thật"
+            explanation: "Tắt ACL ở production khiến toàn bộ API đăng ký, KV và catalog bị phơi bày cho bất kỳ tiến trình nào truy cập được mạng."
+          - id: D
+            answer: "Token quản trị toàn cluster cho mọi service"
+            explanation: "Token quản trị (`global-management`) cho phép sửa mọi cấu hình và ACL; không bao giờ nên cấp cho các ứng dụng thông thường."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong thiết kế đa vùng, điều nào giúp duy trì discovery khi một zone lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc mọi lookup đi qua một Pod đơn vùng duy nhất"
+            explanation: "Đặt toàn bộ truy vấn qua một Pod ở một zone tạo điểm lỗi đơn (single point of failure); nếu zone đó sập, discovery ngưng trệ."
+          - id: B
+            answer: "Chỉ cấu hình DNS TTL mà không có instance dự phòng"
+            explanation: "DNS TTL không tạo ra khả năng chịu lỗi nếu không có các node registry và instance backend dự phòng ở zone khác."
+          - id: C
+            answer: "Có registry dự phòng trải trên nhiều zone"
+            explanation: "Chính xác. Triển khai cụm registry (như Consul quorum hoặc Kubernetes control plane/CoreDNS) phân bổ trên nhiều availability zone giúp hệ thống vẫn đạt quorum và phục vụ lookup khi một zone gặp sự cố."
+          - id: D
+            answer: "Đặt toàn bộ registry trên một VM trong cùng zone"
+            explanation: "Chạy registry trên một VM đơn lẻ trong cùng một zone khiến cả dịch vụ và hệ thống discovery cùng mất khả dụng khi zone đó gặp sự cố."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi client không kết nối được dịch vụ, chuỗi kiểm tra nào hợp lý đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem DNS, endpoint healthy và port đích"
+            explanation: "Chính xác. Kiểm tra theo trình tự từ phân giải tên (DNS/registry), trạng thái endpoint healthy trong catalog/EndpointSlice tới kết nối mạng và port lắng nghe giúp khoanh vùng lỗi nhanh chóng."
+          - id: B
+            answer: "Bỏ health check để mọi instance được nhận request"
+            explanation: "Tắt health check sẽ đưa cả các instance chết hoặc chưa sẵn sàng vào pool, làm tăng tỷ lệ lỗi thay vì tìm ra nguyên nhân gốc."
+          - id: C
+            answer: "Tắt TLS để bỏ qua lỗi phân giải tên service"
+            explanation: "Lỗi phân giải tên hoặc kết nối mạng xảy ra trước bước TLS handshake hoặc ở tầng định danh; tắt TLS làm giảm an toàn mà không sửa được lỗi discovery."
+          - id: D
+            answer: "Xóa mọi registry record rồi khởi động lại toàn bộ"
+            explanation: "Xóa toàn bộ registry và restart hàng loạt gây gián đoạn diện rộng cho toàn hệ thống thay vì chẩn đoán đúng tầng đang gặp sự cố."
+        correctAnswerId: A

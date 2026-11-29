@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng phân quyền, RBAC và ABAC"
+    questions:
+      - index: 0
+        question: "Một người dùng đăng nhập thành công nhưng gọi API đọc hồ sơ của người khác; kiểm soát nào quyết định request có được phép?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Authorization quyết định quyền thực hiện hành động trên tài nguyên cụ thể."
+            explanation: "Sau khi biết người gọi là ai, authorization chịu trách nhiệm đánh giá xem chủ thể đó có được phép thực hiện hành động đọc trên hồ sơ mục tiêu hay không."
+          - id: B
+            answer: "Authentication xác minh danh tính nhưng không tự cấp quyền trên mọi tài nguyên."
+            explanation: "Authentication chỉ trả lời câu hỏi người gọi là ai chứ không quyết định họ được truy cập dữ liệu của người khác."
+          - id: C
+            answer: "Session management kiểm tra cookie còn hạn rồi quyết định quyền đọc hồ sơ."
+            explanation: "Quản lý phiên duy trì trạng thái đăng nhập của người dùng, không thay thế kiểm tra quyền trên từng đối tượng tài nguyên."
+          - id: D
+            answer: "Firewall lọc kết nối mạng theo địa chỉ mà không xét quyền nghiệp vụ."
+            explanation: "Firewall hoạt động ở tầng mạng/truyền tải và không hiểu quan hệ sở hữu hay quyền đọc hồ sơ ở tầng ứng dụng."
+        correctAnswerId: A
+      - index: 1
+        question: "Một quyết định truy cập cần mô tả ai đang làm gì trên đối tượng nào trong hoàn cảnh nào; bộ thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "User, password, session và authentication provider của người gọi."
+            explanation: "Mật khẩu, phiên và authentication provider thuộc bước xác thực danh tính, không mô tả đầy đủ hành động và đối tượng tài nguyên cần phân quyền."
+          - id: B
+            answer: "Subject, action, resource và environment context của request."
+            explanation: "Bốn thành phần chuẩn của một quyết định truy cập gồm Subject (ai), Action (làm gì), Resource (trên đối tượng nào) và Environment/Context (trong hoàn cảnh nào như thời gian, mạng, tenant)."
+          - id: C
+            answer: "Role, group, token và giao diện được hiển thị cho người dùng."
+            explanation: "Role hay token là thông tin đầu vào của chủ thể, còn giao diện hiển thị không phải thành phần cốt lõi để đánh giá quyết định phân quyền phía máy chủ."
+          - id: D
+            answer: "Request, response, status code và network route của kết nối."
+            explanation: "Đây là các khái niệm vận chuyển HTTP/mạng, không biểu diễn ngữ nghĩa chủ thể, hành động và tài nguyên trong policy."
+        correctAnswerId: B
+      - index: 2
+        question: "Một endpoint không có rule rõ ràng cho hành động nhạy cảm; chính sách mặc định nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép nếu người dùng đã đăng nhập và token còn hiệu lực."
+            explanation: "Mặc định cho phép mọi người dùng đã đăng nhập (fail-open) khiến bất kỳ endpoint mới hoặc thiếu cấu hình nào cũng trở thành lỗ hổng leo thang quyền."
+          - id: B
+            answer: "Cho phép tạm thời rồi ghi audit để quản trị viên xem lại sau."
+            explanation: "Audit chỉ phát hiện sau khi sự cố đã xảy ra, không ngăn chặn được hành động nhạy cảm trái phép tại thời điểm gọi."
+          - id: C
+            answer: "Dùng quyết định gần nhất trong cache dù policy đã thay đổi."
+            explanation: "Dùng quyết định cũ trong cache có thể tiếp tục cho phép truy cập đã bị thu hồi hoặc áp dụng sai ngữ cảnh endpoint."
+          - id: D
+            answer: "Từ chối khi chưa có policy cho phép rõ ràng và hợp lệ."
+            explanation: "Nguyên tắc deny-by-default (fail-closed) đảm bảo mọi truy cập chỉ được phép khi có quy tắc cho phép tường minh và hợp lệ."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong RBAC, cách liên kết quyền phổ biến nào mô tả đúng mô hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán role vào tài nguyên rồi để client tự chọn permission cần dùng."
+            explanation: "Trong RBAC, role đại diện cho chức năng công việc của người dùng và permission được server gán cho role, không phải do client tự chọn."
+          - id: B
+            answer: "Gán người dùng vào role và gán permission cho từng role."
+            explanation: "RBAC tách biệt người dùng và quyền hạn thông qua tầng trung gian là Role: người dùng được gán vào một hoặc nhiều role, và mỗi role sở hữu tập permission tương ứng."
+          - id: C
+            answer: "Gán permission vào session và suy ra role từ địa chỉ mạng."
+            explanation: "Suy ra role từ địa chỉ mạng hoặc gắn cứng permission vào session không phải cấu trúc chuẩn của mô hình RBAC."
+          - id: D
+            answer: "Gán quyền trực tiếp cho nhóm rồi bỏ qua vai trò người dùng."
+            explanation: "Gán quyền trực tiếp mà bỏ qua khái niệm role không phản ánh cơ chế phân vai đặc trưng của RBAC."
+        correctAnswerId: B
+      - index: 4
+        question: "Một policy cần xét phòng ban người dùng, mức phân loại tài liệu và thời điểm truy cập; mô hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RBAC thuần túy chỉ xét role tĩnh được gán cho người dùng."
+            explanation: "RBAC thuần túy không hỗ trợ trực tiếp các điều kiện động như mức phân loại tài liệu hay thời điểm truy cập nếu không tạo hàng loạt role phức tạp."
+          - id: B
+            answer: "ACL chỉ xét danh sách principal được ghi trực tiếp trên tài liệu."
+            explanation: "ACL gắn danh sách định danh trực tiếp vào từng tài liệu, thiếu cơ chế đánh giá thuộc tính động của phòng ban hay ngữ cảnh thời gian."
+          - id: C
+            answer: "ABAC đánh giá thuộc tính subject, resource, action và environment."
+            explanation: "Attribute-Based Access Control (ABAC) cho phép viết policy kết hợp linh hoạt thuộc tính của chủ thể (phòng ban), tài nguyên (phân loại), hành động và môi trường (thời điểm truy cập)."
+          - id: D
+            answer: "DAC chỉ xét chủ sở hữu tài liệu và bỏ qua điều kiện môi trường."
+            explanation: "Discretionary Access Control (DAC) tập trung vào quyền tự quyết của chủ sở hữu đối tượng, không đáp ứng ràng buộc theo phân loại và bối cảnh hệ thống."
+        correctAnswerId: C
+      - index: 5
+        question: "Một role cấp cao kế thừa quyền của role cấp thấp; rủi ro nào cần được đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Role hierarchy khiến mọi permission trở thành quyền tạm thời theo phiên."
+            explanation: "Phân cấp role chỉ là quan hệ kế thừa quyền tĩnh hoặc theo cấu trúc tổ chức, không làm permission tự biến thành quyền tạm thời."
+          - id: B
+            answer: "Quyền kế thừa tự động giới hạn theo tenant mà không cần policy."
+            explanation: "Kế thừa role không tự động tạo ranh giới cô lập tenant; phạm vi tenant vẫn phải được ràng buộc tường minh."
+          - id: C
+            answer: "Quyền kế thừa có thể mở rộng ngoài nhiệm vụ nếu hierarchy thiếu kiểm soát."
+            explanation: "Kế thừa bắc cầu qua nhiều tầng có thể khiến role cấp cao vô tình gom cả quyền nhạy cảm hoặc quyền xung đột vượt quá nguyên tắc đặc quyền tối thiểu."
+          - id: D
+            answer: "Role cấp cao không thể kiểm toán vì quyền được suy ra động."
+            explanation: "Tập quyền hiệu lực của một role phân cấp vẫn có thể tính toán và kiểm toán được bằng cách duyệt cây kế thừa."
+        correctAnswerId: C
+      - index: 6
+        question: "Một nhân viên có thể vừa tạo nhà cung cấp vừa phê duyệt thanh toán cho nhà cung cấp đó; kiểm soát nào giảm xung đột lợi ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Separation of duties tách nhiệm vụ xung đột giữa các chủ thể."
+            explanation: "Separation of Duties (SoD) ngăn một cá nhân nắm giữ đồng thời hai quyền nhạy cảm đối lập nhau (như tạo nhà cung cấp và duyệt chi), giảm nguy cơ gian lận nội bộ."
+          - id: B
+            answer: "Role hierarchy gom hai nhiệm vụ vào một role để giảm số lần cấp quyền."
+            explanation: "Gom cả hai nhiệm vụ vào một role làm tăng rủi ro xung đột lợi ích thay vì kiểm soát nó."
+          - id: C
+            answer: "Session timeout buộc người dùng đăng nhập lại giữa hai thao tác."
+            explanation: "Hết hạn phiên chỉ buộc xác thực lại chứ không ngăn cùng một nhân viên thực hiện cả hai bước xung đột."
+          - id: D
+            answer: "Resource tagging đánh dấu giao dịch đã tạo trước khi phê duyệt."
+            explanation: "Gắn thẻ phân loại tài nguyên không tự ngăn người tạo giao dịch tự phê duyệt giao dịch đó."
+        correctAnswerId: A
+      - index: 7
+        question: "Một hệ thống có hàng trăm role chỉ khác nhau theo từng dự án và tài liệu; dấu hiệu thiết kế nào đang xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Role inheritance do role cấp cao gom quyền của nhiều nhóm."
+            explanation: "Role inheritance là việc role cha thừa hưởng quyền từ role con, không phải hiện tượng phình to số lượng role theo từng thực thể tài nguyên."
+          - id: B
+            answer: "Permission caching do hệ thống lưu quyết định truy cập quá lâu."
+            explanation: "Cache quyết định truy cập liên quan tới hiệu năng và độ mới của quyền, không phải nguyên nhân sinh hàng trăm role theo dự án."
+          - id: C
+            answer: "Federated identity do nhiều provider cùng phát hành assertion."
+            explanation: "Liên kết danh tính liên quan đến cách xác thực giữa các hệ thống, không mô tả việc tạo quá nhiều role chi tiết."
+          - id: D
+            answer: "Role explosion do dùng role để biểu diễn quá nhiều biến thể thuộc tính."
+            explanation: "Khi cố nhồi nhét phạm vi dự án, phòng ban hoặc từng tài liệu vào tên role trong RBAC thuần túy, số lượng role tăng bùng nổ (role explosion) và trở nên khó quản trị; lúc này nên chuyển sang ABAC hoặc quyền theo phạm vi đối tượng."
+        correctAnswerId: D
+      - index: 8
+        question: "Một quyết định ABAC cần thuộc tính phân loại tài liệu nhưng nguồn thuộc tính không phản hồi; hành vi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối khi thiếu thuộc tính bắt buộc để đánh giá policy."
+            explanation: "Nếu thiếu thuộc tính thiết yếu để đánh giá điều kiện an toàn, engine không thể chắc chắn yêu cầu hợp lệ nên phải fail-closed (từ chối) nhằm tránh cho phép nhầm tài nguyên mật."
+          - id: B
+            answer: "Bỏ qua thuộc tính thiếu và áp dụng giá trị mặc định ít hạn chế hơn."
+            explanation: "Áp dụng giá trị ít hạn chế hơn (như coi tài liệu mật là công khai khi PIP lỗi) sẽ gây rò rỉ dữ liệu nghiêm trọng."
+          - id: C
+            answer: "Dùng giá trị cache gần nhất mà không xác minh độ mới dữ liệu."
+            explanation: "Cache cũ quá hạn có thể phản ánh phân loại lỗi thời (ví dụ tài liệu vừa được nâng mức bảo mật) dẫn đến cấp quyền sai."
+          - id: D
+            answer: "Chuyển sang allow nếu principal có role đăng nhập hợp lệ."
+            explanation: "Có role đăng nhập không thay thế được điều kiện phân loại tài liệu mà policy đang yêu cầu."
+        correctAnswerId: A
+      - index: 9
+        question: "Hai policy cùng khớp request, một allow và một deny; quy tắc nào thường an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Allow-overrides để một rule cho phép có thể chấp nhận request."
+            explanation: "Allow-overrides khiến một rule cho phép vô tình ghi đè lên các quy tắc chặn rõ ràng, làm mất hiệu lực các ngoại lệ cấm."
+          - id: B
+            answer: "First-match theo thứ tự file mà không xét độ nhạy tài nguyên."
+            explanation: "First-match phụ thuộc vào thứ tự sắp xếp cấu hình nên rất dễ vô hiệu hóa rule từ chối chỉ vì thứ tự khai báo."
+          - id: C
+            answer: "Deny-overrides để một rule từ chối có thể chặn request."
+            explanation: "Thuật toán kết hợp deny-overrides đảm bảo bất kỳ rule từ chối nào khớp đều thắng thế, giúp các chính sách cấm và bảo vệ ranh giới an toàn luôn được ưu tiên."
+          - id: D
+            answer: "Last-match theo thứ tự chạy để policy sau thay thế policy trước."
+            explanation: "Last-match cũng dễ bị lỗi do thứ tự nạp policy và có nguy cơ cho phép nhầm khi một rule cho phép chạy sau rule từ chối."
+        correctAnswerId: C
+      - index: 10
+        question: "Client có thể tự gửi department=Finance trong request để vượt policy; cách xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận thuộc tính client gửi nếu request được truyền qua TLS."
+            explanation: "TLS bảo vệ dữ liệu khỏi bị sửa đổi trên đường truyền, nhưng không ngăn chính người dùng hoặc kẻ tấn công tự điền giá trị giả mạo ở phía client."
+          - id: B
+            answer: "Dùng giá trị client gửi khi nó khớp tên role trong token."
+            explanation: "Khớp định dạng hoặc tên không chứng minh người gọi thực sự thuộc phòng ban đó nếu giá trị lấy từ input không tin cậy của client."
+          - id: C
+            answer: "Chỉ kiểm tra định dạng chuỗi trước khi đưa thuộc tính vào policy."
+            explanation: "Kiểm tra định dạng không ngăn được giá trị hợp lệ về cú pháp nhưng sai sự thật (ví dụ giả mạo phòng ban Finance)."
+          - id: D
+            answer: "Lấy thuộc tính từ nguồn tin cậy phía server và kiểm tra nguồn gốc."
+            explanation: "Mọi thuộc tính dùng để ra quyết định phân quyền phải được lấy từ nguồn tin cậy phía máy chủ (như claim đã ký trong token hoặc PIP/hệ thống danh bạ nội bộ), tuyệt đối không tin khai báo tự do từ client."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Quyền cấp đối tượng, đa tenant và thực thi ở server"
+    questions:
+      - index: 0
+        question: "API nhận documentId từ client và trả dữ liệu nếu người dùng đã đăng nhập; lỗ hổng nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "BOLA/IDOR nếu server không kiểm tra quyền trên đúng document."
+            explanation: "Broken Object Level Authorization (BOLA/IDOR) xảy ra khi API chỉ kiểm tra người dùng đã đăng nhập mà không xác minh người đó có quyền truy cập cụ thể đối với đối tượng documentId được yêu cầu."
+          - id: B
+            answer: "CSRF nếu server không mã hóa documentId trước khi truy vấn dữ liệu."
+            explanation: "CSRF là tấn công giả mạo yêu cầu liên trang, còn việc thiếu kiểm tra quyền trên ID đối tượng là lỗi phân quyền BOLA/IDOR chứ không phải lỗi không mã hóa ID."
+          - id: C
+            answer: "SSRF nếu documentId có dạng số và được gửi qua HTTPS."
+            explanation: "SSRF xảy ra khi máy chủ bị lừa gửi request mạng tới địa chỉ nội bộ hoặc ngoài ý muốn, không liên quan trực tiếp đến documentId dạng số."
+          - id: D
+            answer: "Replay nếu người dùng gọi cùng endpoint nhiều lần trong một phiên."
+            explanation: "Gọi API đọc tài nguyên nhiều lần bởi chính chủ thể hợp lệ là hành vi bình thường, không phải lỗ hổng truy cập trái phép đối tượng khác."
+        correctAnswerId: A
+      - index: 1
+        question: "Tài liệu thuộc Alice nhưng được chia sẻ cho Bob theo ACL; server nên quyết định quyền đọc dựa trên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép thành viên cùng nhóm với Bob đọc mọi tài liệu mặc định."
+            explanation: "Nếu quyền chia sẻ chỉ cấp cho riêng Bob theo ACL thì mở rộng mặc định cho cả nhóm sẽ gây lộ dữ liệu ngoài phạm vi được cấp."
+          - id: B
+            answer: "So sánh documentId với ID client gửi mà không kiểm tra quan hệ."
+            explanation: "Tồn tại documentId trùng khớp không chứng minh người gọi là chủ sở hữu hay nằm trong danh sách được chia sẻ."
+          - id: C
+            answer: "Xác minh ownership hoặc quyền chia sẻ được cấp cho đúng principal."
+            explanation: "Server phải đối chiếu quan hệ giữa tài liệu và principal đang gọi (là chủ sở hữu Alice hoặc nằm trong ACL được cấp quyền đọc như Bob) trước khi trả dữ liệu."
+          - id: D
+            answer: "Cho phép nếu Bob có role đăng nhập và tài liệu còn tồn tại."
+            explanation: "Role chung chỉ cho biết Bob là người dùng hệ thống, không thể hiện quyền truy cập ở cấp từng tài liệu cụ thể."
+        correctAnswerId: C
+      - index: 2
+        question: "Ứng dụng đa tenant nhận tenantId trong query parameter; kiểm soát nào ngăn người dùng đổi sang tenant khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ràng buộc tenant context với danh tính đã xác thực ở server."
+            explanation: "Server phải xác định hoặc kiểm chứng tenant hợp lệ dựa trên danh tính/phiên/token đã xác thực và xác nhận người dùng thực sự thuộc tenant đó, không tin mù quáng tenantId từ query parameter."
+          - id: B
+            answer: "Mã hóa tenant ID ở client để người dùng khó đọc giá trị thật."
+            explanation: "Ẩn giấu hay mã hóa phía client chỉ là security by obscurity; nếu thiếu kiểm tra ở server, kẻ tấn công vẫn có thể tái sử dụng hoặc thay thế giá trị của tenant khác."
+          - id: C
+            answer: "Ẩn tenant ID khỏi giao diện nhưng vẫn lấy từ request gửi lên."
+            explanation: "Kẻ tấn công có thể chỉnh sửa trực tiếp request HTTP qua proxy hoặc DevTools nên ẩn trên UI không có tác dụng bảo vệ."
+          - id: D
+            answer: "Chỉ kiểm tra tenant ID tồn tại trước khi truy vấn dữ liệu."
+            explanation: "Kiểm tra tenant tồn tại không ngăn người dùng truy cập vào một tenant khác cũng đang tồn tại trong hệ thống."
+        correctAnswerId: A
+      - index: 3
+        question: "Endpoint trả danh sách hóa đơn cho người dùng; cách nào bảo đảm không lộ hóa đơn ngoài phạm vi quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tải mọi bản ghi rồi để giao diện ẩn dòng người dùng không được xem."
+            explanation: "Nếu API đã trả về toàn bộ bản ghi trong payload phản hồi thì kẻ tấn công có thể đọc trực tiếp dữ liệu nhạy cảm từ network response."
+          - id: B
+            answer: "Lọc truy vấn hoặc kết quả ở server theo phạm vi được phép."
+            explanation: "Truy vấn dữ liệu hoặc hậu kiểm ở tầng máy chủ phải gắn chặt điều kiện lọc theo principal, role và tenant để chỉ trả về các hóa đơn mà người dùng thực sự được phép xem."
+          - id: C
+            answer: "Trả toàn bộ ID và chỉ kiểm tra quyền khi người dùng mở từng bản ghi."
+            explanation: "Trả về toàn bộ ID hóa đơn của người khác đã là một dạng rò rỉ thông tin (như số lượng, cấu trúc ID hoặc dữ liệu đính kèm)."
+          - id: D
+            answer: "Giới hạn số trang mà không lọc dữ liệu theo principal hay tenant."
+            explanation: "Phân trang chỉ giới hạn số lượng bản ghi mỗi lần trả, không ngăn người dùng xem hóa đơn thuộc tenant hoặc chủ thể khác."
+        correctAnswerId: B
+      - index: 4
+        question: "Thao tác hàng loạt cập nhật 20 object nhưng người dùng chỉ có quyền với 18; hệ thống nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép cả batch vì principal có quyền trên phần lớn object."
+            explanation: "Cho phép gộp sẽ tạo lỗ hổng cho phép attacker kèm thêm object trái phép vào cùng một batch với các object hợp lệ để vượt qua phân quyền."
+          - id: B
+            answer: "Áp dụng policy cho từng object và xử lý kết quả theo quy tắc rõ."
+            explanation: "Mọi phần tử trong batch đều phải được kiểm tra quyền riêng biệt; tùy thiết kế giao dịch, hệ thống hoặc từ chối toàn bộ batch (all-or-nothing) hoặc chỉ thực thi 18 object hợp lệ và báo lỗi rõ cho 2 object bị từ chối."
+          - id: C
+            answer: "Từ chối batch chỉ khi client tự khai báo object ngoài phạm vi."
+            explanation: "Không thể trông chờ client tự khai báo hành vi vi phạm quyền; server phải tự kiểm tra toàn bộ danh sách ID."
+          - id: D
+            answer: "Cập nhật tất cả rồi dựa vào audit để hoàn tác object không hợp lệ."
+            explanation: "Để dữ liệu bị sửa trái phép rồi mới hoàn tác sau gây mất toàn vẹn dữ liệu và vi phạm nguyên tắc kiểm soát truy cập chủ động."
+        correctAnswerId: B
+      - index: 5
+        question: "Người dùng có quyền đọc project nhưng không mặc nhiên có quyền đọc mọi secret trong đó; nguyên tắc nào áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi quyền trên project luôn áp dụng cho tất cả secret trong project."
+            explanation: "Áp đặt kế thừa mặc định xuống tài nguyên nhạy cảm như secret/key khiến người chỉ cần quyền xem thông tin chung lại đọc được bí mật."
+          - id: B
+            answer: "Cùng tenant đồng nghĩa mọi object con có cùng quyền truy cập."
+            explanation: "Ranh giới tenant chỉ tách biệt giữa các tổ chức khác nhau; bên trong một tenant vẫn cần phân tách quyền chi tiết theo độ nhạy từng tài nguyên."
+          - id: C
+            answer: "Chỉ kiểm tra quyền tài nguyên con khi người dùng tạo object mới."
+            explanation: "Thao tác đọc hoặc dùng secret còn nhạy cảm hơn cả lúc tạo, nên phải kiểm tra quyền ở mọi hành động truy cập."
+          - id: D
+            answer: "Không tự kế thừa quyền cha cho tài nguyên con nhạy cảm."
+            explanation: "Áp dụng nguyên tắc đặc quyền tối thiểu: tài nguyên con có mức độ nhạy cảm cao như secret cần chính sách tách biệt, không tự động kế thừa quyền đọc từ tài nguyên cha."
+        correctAnswerId: D
+      - index: 6
+        question: "Giao diện ẩn nút Delete với người dùng không có quyền nhưng API vẫn nhận lệnh xóa; lớp nào phải thực thi quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client-side rendering trước khi hiển thị nút Delete trên màn hình."
+            explanation: "Ẩn nút trên giao diện chỉ cải thiện trải nghiệm người dùng, hoàn toàn không ngăn được việc gọi trực tiếp endpoint API bằng curl hoặc công cụ kiểm thử."
+          - id: B
+            answer: "Ẩn đường dẫn trong menu và dựa vào router phía trình duyệt."
+            explanation: "Logic định tuyến phía trình duyệt nằm trong tầm kiểm soát của người dùng cuối nên có thể bị bỏ qua dễ dàng."
+          - id: C
+            answer: "Server-side enforcement tại điểm xử lý hành động xóa."
+            explanation: "Phân quyền bắt buộc phải được thực thi ở phía máy chủ trước khi thực hiện thao tác xóa, bất kể giao diện client hiển thị gì."
+          - id: D
+            answer: "Browser cache ghi nhớ lần từ chối để chặn lần gọi tiếp theo."
+            explanation: "Cache trình duyệt không phải cơ chế bảo mật và có thể bị xóa hoặc bỏ qua bằng yêu cầu HTTP trực tiếp."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Kiến trúc chính sách PEP/PDP/PAP/PIP và đa giao thức"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc authorization, thành phần nào thường chặn request và thực thi quyết định allow hoặc deny?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Policy Information Point (PIP) cung cấp thuộc tính chủ thể và tài nguyên."
+            explanation: "PIP đóng vai trò cung cấp dữ liệu thuộc tính phục vụ đánh giá policy, không trực tiếp chặn request."
+          - id: B
+            answer: "Policy Enforcement Point (PEP) chặn request và thực thi quyết định."
+            explanation: "PEP nằm trên đường đi của request (tại gateway, middleware hoặc service), trích xuất ngữ cảnh, hỏi PDP và thực thi kết quả cho phép hoặc từ chối."
+          - id: C
+            answer: "Policy Administration Point (PAP) quản lý vòng đời và phiên bản policy."
+            explanation: "PAP là nơi tạo, sửa và phát hành policy, không xử lý chặn request thời gian thực."
+          - id: D
+            answer: "Identity Provider (IdP) xác minh danh tính người gọi trước đăng nhập."
+            explanation: "IdP thực hiện xác thực và cấp token danh tính, không phải điểm thực thi quyết định truy cập chi tiết tại ứng dụng."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong kiến trúc policy-based access control, thành phần nào đưa ra quyết định dựa trên policy và thuộc tính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Policy Enforcement Point (PEP) chặn request và thực thi allow hoặc deny."
+            explanation: "PEP chặn request và áp đặt quyết định nhưng không phải bộ máy đánh giá logic policy."
+          - id: B
+            answer: "Policy Administration Point (PAP) quản lý phiên bản và phê duyệt policy."
+            explanation: "PAP quản trị và lưu trữ định nghĩa policy chứ không đánh giá từng request runtime."
+          - id: C
+            answer: "Policy Information Point (PIP) cung cấp thuộc tính từ nguồn dữ liệu."
+            explanation: "PIP chỉ truy xuất và trả về thuộc tính (như phòng ban, trạng thái tài liệu) cho quá trình đánh giá."
+          - id: D
+            answer: "Policy Decision Point (PDP) đánh giá policy và trả về quyết định."
+            explanation: "PDP là bộ máy tính toán nhận đầu vào từ PEP, đối chiếu tập policy từ PAP và thuộc tính từ PIP để đưa ra quyết định allow/deny."
+        correctAnswerId: D
+      - index: 2
+        question: "Hệ thống cần nơi quản trị viên tạo, sửa và phê duyệt policy; thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Policy Information Point thu thập thuộc tính từ hồ sơ và tài nguyên."
+            explanation: "PIP phục vụ đọc dữ liệu thuộc tính, không phải công cụ quản trị vòng đời policy."
+          - id: B
+            answer: "Policy Enforcement Point chặn request tại điểm truy cập tài nguyên."
+            explanation: "PEP thực thi quyết định tại runtime, không dùng để soạn thảo và phê duyệt policy."
+          - id: C
+            answer: "Policy Administration Point quản lý việc tạo, sửa và phê duyệt policy."
+            explanation: "PAP cung cấp giao diện hoặc quy trình quản trị để định nghĩa, chỉnh sửa, kiểm soát phiên bản và phát hành policy cho PDP."
+          - id: D
+            answer: "Policy Decision Point đánh giá rule đã cấu hình cho từng request."
+            explanation: "PDP tiêu thụ policy đã phát hành để ra quyết định chứ không trực tiếp làm nơi biên tập và phê duyệt policy."
+        correctAnswerId: C
+      - index: 3
+        question: "Một PDP cần biết chủ thể thuộc nhóm nào và tài liệu có nhãn gì; nguồn thuộc tính thường là thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Policy Enforcement Point lưu thuộc tính của mọi tài nguyên trong hệ thống."
+            explanation: "PEP chỉ biết ngữ cảnh tức thời của request đang chặn chứ không lưu kho dữ liệu thuộc tính của toàn bộ tài nguyên và nhóm."
+          - id: B
+            answer: "Policy Administration Point tự tạo thuộc tính mới cho từng request."
+            explanation: "PAP quản lý nội dung rule/policy, không truy vấn thuộc tính động của người dùng và tài nguyên."
+          - id: C
+            answer: "Identity Provider thay thế mọi nguồn thuộc tính tài nguyên và môi trường."
+            explanation: "IdP thường chỉ nắm thuộc tính danh tính người dùng chứ không lưu siêu dữ liệu của từng tài liệu hay bối cảnh nghiệp vụ."
+          - id: D
+            answer: "Policy Information Point cung cấp thuộc tính cần cho việc đánh giá."
+            explanation: "PIP kết nối tới thư mục danh tính, cơ sở dữ liệu tài nguyên hoặc dịch vụ ngữ cảnh để cung cấp thuộc tính tin cậy cho PDP."
+        correctAnswerId: D
+      - index: 4
+        question: "Ứng dụng chỉ kiểm tra quyền ở REST controller nhưng GraphQL và RPC truy cập cùng dữ liệu; rủi ro nào phát sinh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các đường gọi khác nhau có thể bỏ qua enforcement và tạo lỗ hổng."
+            explanation: "Khi kiểm tra phân quyền bị gắn rời rạc ở tầng giao thức REST thay vì tầng nghiệp vụ/dịch vụ dùng chung, kẻ tấn công có thể gọi qua GraphQL hoặc RPC để đi vòng qua lớp kiểm tra."
+          - id: B
+            answer: "Các giao thức tự động chia sẻ cùng policy decision khi dùng chung token."
+            explanation: "Dùng chung token xác thực không làm REST, GraphQL và RPC tự động chia sẻ code kiểm tra phân quyền nếu mỗi điểm vào triển khai riêng."
+          - id: C
+            answer: "GraphQL và RPC không thể truy cập dữ liệu được quản lý qua REST."
+            explanation: "Trong cùng ứng dụng, các endpoint REST, GraphQL và RPC thường dùng chung tầng domain hoặc cơ sở dữ liệu phía dưới."
+          - id: D
+            answer: "Authorization chỉ cần đặt ở gateway vì service không truy cập trực tiếp."
+            explanation: "Gateway thường thiếu ngữ cảnh đối tượng chi tiết và các lời gọi nội bộ giữa service có thể đi không qua gateway biên."
+        correctAnswerId: A
+      - index: 5
+        question: "Database hỗ trợ row-level security; cách sử dụng nào tạo lớp bảo vệ phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp dụng row policy ở database với context đã được xác minh an toàn."
+            explanation: "Row-level security (RLS) phát huy tốt vai trò phòng thủ theo chiều sâu khi tầng ứng dụng truyền xuống session context (như tenant_id, user_id) đã được xác thực tin cậy để DB ép lọc từng dòng dữ liệu."
+          - id: B
+            answer: "Dùng row-level security thay toàn bộ authorization ở API và service."
+            explanation: "Chỉ dựa vào RLS ở DB bỏ sót các quy tắc nghiệp vụ phức tạp ở tầng API/service, hành động không đụng trực tiếp bảng DB hoặc thông báo lỗi hợp lệ."
+          - id: C
+            answer: "Đặt tenant context từ client vào DB session mà không kiểm tra nguồn."
+            explanation: "Truyền thẳng giá trị do client gửi vào biến phiên DB cho phép kẻ tấn công đổi tenant context để đọc toàn bộ dữ liệu tenant khác."
+          - id: D
+            answer: "Bật row policy cho SELECT nhưng bỏ qua thao tác ghi dữ liệu."
+            explanation: "Nếu thiếu policy cho INSERT/UPDATE/DELETE, người dùng vẫn có thể sửa hoặc xóa nhầm dữ liệu của chủ thể hoặc tenant khác."
+        correctAnswerId: A
+      - index: 6
+        question: "Background job chạy nhiều giờ sau khi người dùng khởi tạo; cách nào giữ quyết định quyền có thể kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ access token ban đầu và tin cậy đến khi job kết thúc."
+            explanation: "Access token có thể hết hạn giữa chừng hoặc quyền của người dùng đã bị thu hồi trong thời gian chờ job thực thi."
+          - id: B
+            answer: "Giữ actor và delegation scope, rồi đánh giá quyền theo policy phù hợp."
+            explanation: "Job nên lưu định danh người khởi tạo (actor), ngữ cảnh tenant và phạm vi ủy quyền hẹp (delegation scope), đồng thời đánh giá lại trạng thái quyền/thu hồi tại thời điểm thực thi theo policy."
+          - id: C
+            answer: "Chạy job bằng tài khoản admin chung để tránh token người dùng hết hạn."
+            explanation: "Chạy bằng tài khoản admin toàn quyền dễ tạo lỗ hổng confused deputy, khiến người dùng thường nhờ job thực hiện việc vượt quá quyền của họ."
+          - id: D
+            answer: "Bỏ qua authorization vì request khởi tạo đã được chấp nhận."
+            explanation: "Quyền của người dùng hoặc trạng thái tài nguyên có thể thay đổi sau thời điểm khởi tạo nên vẫn cần kiểm soát khi job thực thi tác vụ nhạy cảm."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Token, cache, xử lý lỗi và ủy quyền tạm thời"
+    questions:
+      - index: 0
+        question: "Access token có scope orders.read nhưng ứng dụng có role BillingApprover; hai khái niệm nên được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Scope và role luôn đồng nghĩa nên có thể thay thế trực tiếp."
+            explanation: "OAuth scope và role nội bộ của ứng dụng khác nhau về bản chất ủy quyền nên không thể đồng nhất hoàn toàn."
+          - id: B
+            answer: "Scope giới hạn quyền ủy quyền trong token; role nhóm quyền nội bộ."
+            explanation: "Scope giới hạn những gì ứng dụng client được phép nhân danh người dùng thực hiện thông qua token đó, còn role là tập quyền gắn cho chủ thể bên trong hệ thống; quyết định cuối cùng phải thỏa mãn giao của cả hai."
+          - id: C
+            answer: "Role chỉ xác thực danh tính, còn scope quyết định quyền database."
+            explanation: "Role thuộc mô hình phân quyền RBAC chứ không phải bước xác thực danh tính, và scope OAuth không trực tiếp quy định quyền database."
+          - id: D
+            answer: "Scope mô tả thời hạn token, còn role mô tả loại người dùng."
+            explanation: "Thời hạn token được biểu diễn bằng claim exp hoặc expires_in, không phải bằng scope."
+        correctAnswerId: B
+      - index: 1
+        question: "Nhân viên bị thu hồi quyền nhưng JWT cũ còn hiệu lực và chứa role trước đó; biện pháp nào giảm cửa sổ quyền cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng thời hạn JWT để client không phải xin token sau khi đổi quyền."
+            explanation: "Tăng thời hạn JWT kéo dài thời gian nhân viên bị thu hồi vẫn giữ được quyền cũ trong claim."
+          - id: B
+            answer: "Xóa role khỏi giao diện vì claim đã ký không thể thay đổi."
+            explanation: "Thay đổi hiển thị trên giao diện không chặn được việc gọi API bằng JWT cũ còn hiệu lực."
+          - id: C
+            answer: "Dùng token ngắn hạn và kiểm tra thu hồi khi cần thiết."
+            explanation: "Rút ngắn thời gian sống của access token kết hợp cơ chế kiểm tra trạng thái thu hồi/phiên hoặc truy vấn quyền thời gian thực ở các hành động nhạy cảm giúp thu hẹp cửa sổ hiệu lực của quyền cũ."
+          - id: D
+            answer: "Tin claim cũ đến khi người dùng đóng trình duyệt hoặc đăng xuất."
+            explanation: "Nhân viên đã bị thu hồi quyền có thể giữ token và không chủ động đăng xuất, gây rủi ro truy cập trái phép."
+        correctAnswerId: C
+      - index: 2
+        question: "Permission vừa bị thu hồi nhưng cache authorization vẫn trả allow; kiểm soát nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng TTL cache để giảm tải cho policy decision point."
+            explanation: "Tăng TTL làm dữ liệu quyền cũ tồn tại lâu hơn, khiến việc thu hồi quyền bị trì hoãn nghiêm trọng."
+          - id: B
+            answer: "Cache theo URL mà không đưa principal hay resource vào cache key."
+            explanation: "Cache theo URL mà thiếu principal hoặc resource dẫn đến dùng chung quyết định truy cập giữa các người dùng khác nhau, gây rò rỉ quyền nghiêm trọng."
+          - id: C
+            answer: "Giữ allow cho phiên hiện tại để tránh thay đổi giữa request."
+            explanation: "Khi quyền đã bị thu hồi vì lý do bảo mật hoặc đổi vai trò, hệ thống cần áp dụng thay đổi sớm chứ không nên cố giữ quyền cũ."
+          - id: D
+            answer: "Invalidation hoặc versioning để cache phản ánh quyền mới."
+            explanation: "Kết hợp TTL ngắn với cơ chế chủ động xóa cache (invalidation) theo sự kiện đổi quyền hoặc gắn epoch/policy version vào cache key giúp đồng bộ quyền mới nhanh chóng."
+        correctAnswerId: D
+      - index: 3
+        question: "Policy engine trả Indeterminate vì không đọc được thuộc tính bắt buộc; cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép nếu chủ thể đã xác thực và có ít nhất một role hợp lệ."
+            explanation: "Chỉ kiểm tra đã xác thực và có role bất kỳ không thay thế được việc đánh giá đúng các điều kiện của policy."
+          - id: B
+            answer: "Bỏ qua thuộc tính lỗi và dùng quyết định của lần truy cập trước."
+            explanation: "Dùng lại kết quả của lần truy cập trước khi không xác định được trạng thái hiện tại có thể cho phép hành động bị cấm."
+          - id: C
+            answer: "Từ chối khi không thể đưa ra quyết định đáng tin cậy."
+            explanation: "Trạng thái Indeterminate nghĩa là xảy ra lỗi trong quá trình đánh giá policy; theo nguyên tắc fail-closed, PEP phải từ chối truy cập thay vì mạo hiểm cấp quyền sai."
+          - id: D
+            answer: "Chọn allow để duy trì sẵn sàng khi policy engine gặp lỗi."
+            explanation: "Fail-open khi policy engine lỗi tạo ra cách vượt qua phân quyền chỉ bằng cách làm gián đoạn nguồn thuộc tính hoặc gây lỗi đánh giá."
+        correctAnswerId: C
+      - index: 4
+        question: "PDP timeout khi xử lý request đọc dữ liệu nhạy cảm; PEP nên phản ứng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Allow request để duy trì sẵn sàng khi PDP không phản hồi."
+            explanation: "Mặc định cho phép đọc dữ liệu nhạy cảm khi PDP quá thời gian phản hồi là lỗi fail-open cực kỳ nguy hiểm."
+          - id: B
+            answer: "Deny hoặc dùng cache còn hiệu lực theo giới hạn policy rõ ràng."
+            explanation: "PEP cần áp dụng fail-closed (deny) đối với truy cập nhạy cảm, hoặc chỉ fallback sang quyết định cache còn hạn hợp lệ nếu chính sách an toàn cho phép rõ ràng."
+          - id: C
+            answer: "Chuyển kiểm tra quyền sang client khi server không gọi được PDP."
+            explanation: "Client không bao giờ được tin cậy để thay thế quyết định kiểm soát truy cập của máy chủ."
+          - id: D
+            answer: "Lặp request vô hạn đến khi PDP trả lời mà không đặt timeout."
+            explanation: "Thử lại vô hạn không timeout làm nghẽn luồng xử lý của PEP và dễ gây sập dây chuyền cho toàn dịch vụ."
+        correctAnswerId: B
+      - index: 5
+        question: "Ứng dụng cấp signed URL để tải tài liệu riêng tư; URL nên được ràng buộc như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho URL truy cập mọi object trong bucket đến khi user đăng xuất."
+            explanation: "Signed URL có phạm vi cả bucket và thời hạn theo phiên làm lộ toàn bộ kho tài liệu nếu URL bị rò rỉ."
+          - id: B
+            answer: "Ràng buộc URL với object, action và thời hạn sử dụng."
+            explanation: "Signed URL là một capability token nên phải giới hạn chặt vào đúng một đối tượng, đúng phương thức/hành động cho phép (ví dụ GET) và thời gian hết hạn ngắn."
+          - id: C
+            answer: "Chỉ ràng buộc URL với IP client mà không giới hạn hành động."
+            explanation: "Không giới hạn hành động và đối tượng có thể khiến liên kết bị lạm dụng cho thao tác ghi hoặc đọc sang tệp khác."
+          - id: D
+            answer: "Dùng URL chung cho tenant để giảm chi phí ký từng tài nguyên."
+            explanation: "Dùng URL chung bỏ qua ranh giới phân quyền giữa các tài liệu nhạy cảm khác nhau trong cùng một tenant."
+        correctAnswerId: B
+      - index: 6
+        question: "Quản trị viên cần quyền cao trong 30 phút để xử lý sự cố; mô hình nào kiểm soát tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền tạm thời có phê duyệt, phạm vi và thời hạn rõ."
+            explanation: "Mô hình Just-in-Time (JIT) access cấp đặc quyền theo yêu cầu cụ thể có lý do/phê duyệt, giới hạn phạm vi tối thiểu và tự động thu hồi sau 30 phút giúp loại bỏ quyền admin thường trực."
+          - id: B
+            answer: "Gán quyền admin vĩnh viễn rồi nhắc người dùng tự gỡ sau."
+            explanation: "Dựa vào việc tự gỡ thủ công dễ bị quên, để lại standing privilege tồn tại lâu dài."
+          - id: C
+            answer: "Chia sẻ tài khoản quản trị chung và đổi mật khẩu khi xử lý xong."
+            explanation: "Chia sẻ tài khoản chung làm mất khả năng truy vết cá nhân ai đã thực hiện thay đổi nào trong quá trình xử lý sự cố."
+          - id: D
+            answer: "Tạo role đặc quyền không hết hạn để tránh xin duyệt nhiều lần."
+            explanation: "Đặc quyền không hết hạn mở rộng bề mặt tấn công nếu tài khoản quản trị viên bị xâm phạm ngoài giờ xử lý sự cố."
+        correctAnswerId: A
+      - index: 7
+        question: "Một người quản lý ủy quyền cho trợ lý thực hiện một số thao tác; thông tin nào cần giữ trong quyết định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lưu danh tính trợ lý vì người ủy quyền không gọi API trực tiếp."
+            explanation: "Nếu chỉ ghi nhận trợ lý mà thiếu người ủy quyền, hệ thống không kiểm chứng được nguồn gốc quyền hợp lệ hay truy vết trách nhiệm giải trình."
+          - id: B
+            answer: "Chuyển toàn bộ quyền người quản lý sang trợ lý đến khi thu hồi."
+            explanation: "Chuyển toàn bộ quyền không giới hạn vi phạm nguyên tắc đặc quyền tối thiểu."
+          - id: C
+            answer: "Coi delegation là role cố định không cần giới hạn hành động."
+            explanation: "Ủy quyền cần ràng buộc đúng tập hành động và tài nguyên được phép thay mặt, không nên biến thành role vĩnh viễn không giới hạn."
+          - id: D
+            answer: "Lưu actor, principal ủy quyền, phạm vi và thời hạn delegation."
+            explanation: "Ghi nhận đầy đủ người thực hiện thực tế (actor/trợ lý), chủ thể ủy quyền (principal/quản lý), phạm vi hành động/tài nguyên và thời hạn hiệu lực giúp kiểm soát chặt và kiểm toán minh bạch."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Quản lý policy, kiểm thử truy cập và kiểm toán"
+    questions:
+      - index: 0
+        question: "Một nhóm quản lý policy bằng code và cần triển khai thay đổi an toàn; quy trình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Version control, review, test và rollout policy có giám sát."
+            explanation: "Policy-as-code kết hợp lưu trữ phiên bản, peer review, kiểm thử tự động (cả case allow và deny) và phát hành từng bước có giám sát giúp phát hiện lỗi trước khi ảnh hưởng toàn hệ thống."
+          - id: B
+            answer: "Sửa policy trực tiếp trên production để tránh lệch code và runtime."
+            explanation: "Chỉnh sửa trực tiếp trên production không qua kiểm thử và review dễ gây sập dịch vụ hoặc mở nhầm quyền nghiêm trọng."
+          - id: C
+            answer: "Triển khai mọi policy cùng lúc rồi chỉ theo dõi lỗi máy chủ."
+            explanation: "Chỉ theo dõi lỗi HTTP 5xx sẽ không phát hiện được lỗi logic phân quyền khiến truy cập trái phép trả về 200 OK."
+          - id: D
+            answer: "Cho từng service tự sửa policy cục bộ mà không đồng bộ phiên bản."
+            explanation: "Mỗi service tự sửa cục bộ tạo ra policy trôi dạt không nhất quán và mất khả năng kiểm toán tập trung."
+        correctAnswerId: A
+      - index: 1
+        question: "Một đội kiểm thử muốn phát hiện truy cập ngang quyền và vượt tenant; cách kiểm thử nào có giá trị nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra người dùng hợp lệ đọc được tài nguyên của chính họ."
+            explanation: "Positive test chỉ chứng minh chức năng chạy đúng với chủ sở hữu, không phát hiện được lỗ hổng BOLA/IDOR hay rò rỉ chéo tenant."
+          - id: B
+            answer: "Chỉ đo hiệu năng endpoint khi mọi request đều được cho phép."
+            explanation: "Đo hiệu năng không kiểm chứng tính đúng đắn của ranh giới phân quyền."
+          - id: C
+            answer: "Kiểm tra giao diện ẩn nút mà không gọi API trực tiếp."
+            explanation: "Kiểm tra giao diện bỏ sót hoàn toàn các endpoint API không kiểm tra quyền phía server."
+          - id: D
+            answer: "Ma trận negative test giữa principal, resource, action và tenant."
+            explanation: "Thử nghiệm có hệ thống các tổ hợp trái phép (user A đọc/sửa/xóa resource của user B cùng tenant hoặc khác tenant, role thấp gọi hành động cao) trực tiếp ở API giúp phát hiện chính xác lỗi ngang quyền và vượt tenant."
+        correctAnswerId: D
+      - index: 2
+        question: "Tổ chức muốn phát hiện authorization drift sau nhiều lần thay đổi policy; tín hiệu vận hành nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ theo dõi CPU và bộ nhớ của máy chủ xử lý request."
+            explanation: "Chỉ số tài nguyên hệ thống không cho biết liệu policy có đang cấp thừa quyền hay không."
+          - id: B
+            answer: "Chỉ đếm số người dùng đăng nhập thành công mỗi ngày."
+            explanation: "Lượt đăng nhập thành công chỉ phản ánh bước authentication, không phản ánh thay đổi trong quyết định authorization."
+          - id: C
+            answer: "Theo dõi allow, deny, policy change và truy cập bất thường theo phạm vi."
+            explanation: "Đối chiếu nhật ký quyết định allow/deny gắn với phiên bản policy thay đổi và giám sát biến động bất thường theo từng tenant/tài nguyên giúp phát hiện kịp thời sự sai lệch quyền (authorization drift)."
+          - id: D
+            answer: "Đếm endpoint mà không phân biệt principal, resource hoặc action."
+            explanation: "Số lượt gọi thô theo endpoint thiếu ngữ cảnh chủ thể và tài nguyên nên không thể phát hiện truy cập vượt phạm vi quyền."
+        correctAnswerId: C

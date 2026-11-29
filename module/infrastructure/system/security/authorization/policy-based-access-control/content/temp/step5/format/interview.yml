@@ -1,0 +1,475 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mô hình PBAC, Cấu trúc Chính sách và Ngữ nghĩa Quyết định"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt policy-based access control với RBAC và ABAC như thế nào về cách biểu diễn và đánh giá quyền?"
+        knowledge: "So sánh mô hình biểu diễn quyền: RBAC gắn quyền tĩnh qua vai trò (role), ABAC đánh giá thuộc tính động của các thực thể, còn PBAC tập trung tách logic phân quyền thành các chính sách khai báo độc lập (policy-as-code/rules) kết hợp dữ liệu thuộc tính, quan hệ và ngữ cảnh qua engine chuyên biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong một quyết định PBAC, subject, action, resource và context liên hệ với nhau ra sao?"
+        knowledge: "Mô hình bộ tứ quyết định truy cập trong PBAC: Subject (chủ thể yêu cầu như người dùng hoặc workload) thực hiện Action (thao tác cụ thể) lên Resource (tài nguyên đích kèm chủ sở hữu/thuộc tính) trong điều kiện Context (thời gian, vị trí, rủi ro phiên) để policy engine suy luận kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô hình hóa một access request sao cho policy engine có đủ thông tin nhưng không nhận dữ liệu thừa như thế nào?"
+        knowledge: "Nguyên tắc tối thiểu hóa dữ liệu đầu vào (input schema design): định nghĩa hợp đồng dữ liệu chặt chẽ chỉ gồm định danh và thuộc tính thực sự tham gia điều kiện policy, lọc bỏ PII/secret không cần thiết để giảm bề mặt rò rỉ log, chi phí truyền tải và độ phức tạp ghép nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt policy, rule, permission và entitlement trong một hệ thống kiểm soát truy cập ra sao?"
+        knowledge: "Phân tầng khái niệm kiểm soát truy cập: Rule là điều kiện đánh giá đơn lẻ; Policy tập hợp nhiều rule kèm mục tiêu và ngữ nghĩa kết hợp; Permission biểu diễn khả năng thực hiện hành động lên tài nguyên; Entitlement là tập quyền thực tế được cấp phát hoặc tổng hợp cho một chủ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những thuộc tính nào nên nằm trong định nghĩa policy và những thuộc tính nào nên được cung cấp ở thời điểm đánh giá?"
+        knowledge: "Tách biệt logic tĩnh và dữ liệu động: cấu trúc quy tắc, ngưỡng rủi ro và hằng số chính sách nằm trong định nghĩa policy có kiểm soát phiên bản; còn danh tính phiên, trạng thái tài nguyên hiện hành, quan hệ sở hữu và tín hiệu môi trường được nạp tại thời điểm đánh giá (evaluation time)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định ranh giới giữa policy decision và policy enforcement như thế nào trong kiến trúc hệ thống?"
+        knowledge: "Nguyên tắc tách rời quyết định (PDP - trả lời có được phép hay không kèm điều kiện ràng buộc) và thực thi (PEP - chặn yêu cầu, áp đặt kết quả, lọc dữ liệu trả về); tránh rò rỉ logic nghiệp vụ phức tạp vào policy engine hoặc nhúng luật phân quyền rải rác trong mã ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế default-deny để bảo đảm request không khớp policy nào sẽ được xử lý an toàn ra sao?"
+        knowledge: "Nguyên lý đóng mặc định (fail-safe defaults / default-deny): cấu hình ngữ nghĩa kết hợp sao cho kết quả cuối chỉ cho phép khi có bằng chứng Permit tường minh và không bị ghi đè bởi Deny; mọi trạng thái không khớp quy tắc (NotApplicable) đều được PEP xử lý thành từ chối truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt kết quả Permit, Deny, NotApplicable và Indeterminate trong một mô hình quyết định chính sách như thế nào?"
+        knowledge: "Ngữ nghĩa bốn giá trị quyết định chuẩn (như XACML): Permit cho phép tường minh, Deny từ chối tường minh, NotApplicable khi không có rule nào khớp phạm vi mục tiêu của request, và Indeterminate khi xảy ra lỗi đánh giá hoặc thiếu dữ liệu ngữ cảnh bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi nhiều policy cùng áp dụng cho một request, bạn chọn và giải thích thuật toán kết hợp kết quả ra sao?"
+        knowledge: "Cơ chế combining algorithms khi đánh giá đa chính sách: ưu tiên từ chối (deny-overrides) cho chính sách bảo mật nghiêm ngặt, ưu tiên cho phép (permit-overrides) cho danh sách ngoại lệ có kiểm soát, thứ tự ưu tiên (first-applicable) hoặc chỉ một khớp duy nhất (only-one-applicable), kèm tác động đến khả năng dự đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý xung đột giữa một policy cho phép và một policy từ chối như thế nào để kết quả nhất quán?"
+        knowledge: "Nguyên tắc giải quyết xung đột tất định (deterministic conflict resolution): thiết lập quy tắc bất kỳ quyết định cấm tường minh (explicit deny/forbid) luôn thắng thế trước mọi quyết định cho phép (permit), không phụ thuộc thứ tự nạp file hay cấu trúc thư mục chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn quyết định khi nào một lỗi dữ liệu ngữ cảnh phải dẫn tới Deny và khi nào có thể trả Indeterminate ra sao?"
+        knowledge: "Phân tách ngữ nghĩa trong bộ máy quyết định với hành vi tại điểm thực thi: PDP trả Indeterminate khi thiếu thuộc tính hoặc lỗi PIP để phân biệt với từ chối do chính sách và phục vụ kiểm toán/combining algorithm, còn PEP mặc định chuyển Indeterminate thành chặn truy cập (fail-closed) với tài nguyên nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Dữ liệu Ngữ cảnh, Tin cậy Thuộc tính và Quyền Tối thiểu"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế policy để thể hiện quyền theo thời gian, địa điểm, thiết bị và mức độ rủi ro như thế nào?"
+        knowledge: "Mô hình hóa điều kiện ngữ cảnh động trong PBAC: biểu diễn ràng buộc khoảng thời gian chuẩn hóa (UTC/lịch trực), vùng mạng/địa lý tin cậy, trạng thái tuân thủ thiết bị (device posture) và ngưỡng điểm rủi ro thành các biểu thức điều kiện kết hợp với quyền cơ sở của chủ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác minh độ tin cậy, nguồn gốc và độ mới của các thuộc tính ngữ cảnh trước khi dùng chúng trong quyết định ra sao?"
+        knowledge: "Quản trị chất lượng thuộc tính đầu vào (PIP attribute assurance): chỉ lấy thuộc tính từ nguồn xác thực có chữ ký hoặc kênh nội bộ tin cậy, gắn dấu thời gian/TTL cho dữ liệu dễ thay đổi (như trạng thái thiết bị, điểm rủi ro) và từ chối sử dụng thuộc tính quá hạn hoặc không rõ nguồn gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn ngăn client giả mạo tenant, nhóm, vai trò hoặc thuộc tính thiết bị trong access request bằng cách nào?"
+        knowledge: "Nguyên tắc không tin cậy thuộc tính tự khai báo từ phía client (untrusted client input): toàn bộ thông tin tenant, vai trò, nhóm và trạng thái thiết bị phải được trích xuất từ token đã xác minh chữ ký hoặc truy vấn trực tiếp từ PIP/IdP tin cậy phía máy chủ, bỏ qua hoặc ghi đè mọi trường tương tự trong payload/header client gửi lên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô hình hóa quan hệ giữa subject, resource và các thực thể liên quan để biểu diễn quyền truy cập phức tạp ra sao?"
+        knowledge: "Kết hợp thuộc tính với đồ thị quan hệ (ReBAC/entity hierarchy trong PBAC): biểu diễn liên kết phân cấp (tổ chức, thư mục, dự án) và vai trò cục bộ trên từng tài nguyên (owner, editor, reviewer) dưới dạng entity graph hoặc cấu trúc dữ liệu quan hệ để policy truy vấn bắc cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn áp dụng nguyên tắc least privilege khi tạo policy cho người dùng, nhóm và workload như thế nào?"
+        knowledge: "Thực thi quyền tối thiểu ở cấp chính sách: tránh dùng ký tự đại diện rộng (*) trên action hoặc resource; giới hạn tường minh danh sách thao tác cần thiết, ràng buộc phạm vi tài nguyên/tenant cụ thể, tách riêng vai trò người dùng với danh tính máy (workload) và gắn điều kiện ngữ cảnh bổ sung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện policy quá rộng hoặc vô tình cấp quyền cho nhiều tài nguyên hơn dự kiến bằng cách nào?"
+        knowledge: "Kỹ thuật kiểm chứng phạm vi chính sách: phân tích tĩnh phát hiện wildcard hoặc thiếu ràng buộc tenant/owner, chạy kiểm thử phản ví dụ (negative tests) và bộ dữ liệu chéo tài nguyên, kết hợp đối chiếu quyền thực tế (effective permissions) với nhật ký truy cập thực tế để phát hiện quyền dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế policy theo phạm vi tài nguyên cụ thể thay vì dựa trên tên hoặc ID do client tự cung cấp ra sao?"
+        knowledge: "Phòng chống giả mạo định danh và path traversal trong policy: tách bước phân giải tài nguyên thực từ hệ thống lưu trữ tin cậy (gắn kèm owner_id, tenant_id, classification) trước khi đưa vào PDP thay vì so khớp chuỗi URL hay tên hiển thị dễ bị biến đổi từ phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý quyền truy cập chéo tenant và bảo đảm tenant context được xác minh ở đâu trong luồng request như thế nào?"
+        knowledge: "Kiểm soát cô lập đa thuê bao (cross-tenant isolation): xác minh tenant context của chủ thể từ token/phiên tại tầng biên hoặc PEP, nạp tenant_id thực của tài nguyên từ nguồn dữ liệu gốc, bắt buộc điều kiện khớp tenant trong policy (trừ ngoại lệ chia sẻ có chủ đích được kiểm soát chặt) và kiểm chứng lại ở tầng truy vấn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn biểu diễn quyền đọc, tạo, sửa, xóa và chia sẻ tài nguyên thành các action riêng biệt ra sao?"
+        knowledge: "Phân rã action theo ngữ nghĩa rủi ro (action granularity): tách riêng thao tác chỉ đọc, tạo mới, cập nhật từng phần, xóa bỏ và cấp lại quyền/chia sẻ (nhất là hành động thay đổi ACL hoặc xuất dữ liệu), tránh gộp chung thành quyền write rộng khiến người có quyền sửa vô tình được phép chia sẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thực thi Quyền trên Tài nguyên, Quan hệ và Ủy quyền"
+    questions:
+      - index: 0
+        question: "Bạn kiểm soát quyền trên từng object khi một endpoint nhận resource ID từ request như thế nào?"
+        knowledge: "Phòng chống lỗ hổng BOLA/IDOR ở cấp đối tượng: PEP không chỉ kiểm tra quyền theo đường dẫn API mà phải nạp siêu dữ liệu/thuộc tính của đúng đối tượng tương ứng resource ID (chủ sở hữu, tenant, trạng thái) rồi gửi sang PDP quyết định trước khi trả dữ liệu hoặc thực thi thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn áp dụng policy cho truy vấn danh sách để tránh trả về các object nằm ngoài phạm vi được phép ra sao?"
+        knowledge: "Chiến lược lọc quyền cho truy vấn tập hợp (list/search authorization): đẩy điều kiện lọc của policy xuống câu truy vấn dữ liệu (như partial evaluation sinh biểu thức lọc) hoặc lọc hậu kiểm ở PEP kèm tính toán chính xác phân trang/tổng số bản ghi để không làm lộ sự tồn tại của bản ghi bị cấm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý request hàng loạt khi một phần tài nguyên được phép và phần còn lại bị từ chối như thế nào?"
+        knowledge: "Thiết kế ngữ nghĩa thực thi cho thao tác hàng loạt (batch/bulk authorization): lựa chọn rõ giữa mô hình all-or-nothing (từ chối toàn bộ nếu bất kỳ mục nào vi phạm để giữ tính toàn vẹn) hoặc partial success (đánh giá từng item qua PDP và trả kết quả/mã lỗi tách biệt cho từng phần tử) tùy yêu cầu nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá quyền kế thừa từ tài nguyên cha xuống tài nguyên con và kiểm soát ngoại lệ ra sao?"
+        knowledge: "Mô hình phân cấp tài nguyên (hierarchical inheritance): biểu diễn chuỗi cha-con (tổ chức -> dự án -> tài liệu) để quy tắc cấp phép lan truyền tự nhiên, kết hợp quy tắc deny/forbid tường minh hoặc cờ chặn kế thừa tại nút con để áp dụng ngoại lệ bảo mật mà không phá vỡ cây phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế policy cho quyền chia sẻ tạm thời, có thời hạn hoặc có thể thu hồi như thế nào?"
+        knowledge: "Mô hình hóa quyền ủy quyền ngắn hạn (ephemeral grants): gắn mốc thời gian hiệu lực (valid_from/expires_at) và trạng thái thu hồi trực tiếp trên thực thể chia sẻ hoặc dữ liệu quan hệ mà PDP kiểm tra tại thời điểm đánh giá, đối chiếu với thời gian chuẩn hệ thống để hết hạn và thu hồi có tác dụng tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt quyền của người dùng cuối với quyền của dịch vụ hành động thay mặt người dùng ra sao?"
+        knowledge: "Kiểm soát ngữ cảnh kép (dual principal / on-behalf-of): biểu diễn tách biệt danh tính người dùng gốc và danh tính dịch vụ gọi trung gian trong access request, áp dụng chính sách giao thoa (intersection of permissions) sao cho dịch vụ chỉ thực hiện được những gì cả người dùng lẫn dịch vụ đều được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý delegation và xác định danh tính chịu trách nhiệm cuối cùng cho một hành động như thế nào?"
+        knowledge: "Chuỗi ủy quyền và truy vết trách nhiệm (delegation & accountability): lưu giữ đầy đủ cặp định danh tác nhân ủy quyền (delegator/subject) và bên thực thi (actor/delegate) trong ngữ cảnh đánh giá chính sách lẫn audit log, giúp giới hạn phạm vi ủy quyền và quy kết trách nhiệm chính xác khi điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế policy cho workload identity và giao tiếp service-to-service theo least privilege ra sao?"
+        knowledge: "Phân quyền giao tiếp giữa các dịch vụ (zero-trust service authorization): xác thực danh tính mật mã của từng workload (chứng chỉ/workload token), thiết lập policy chỉ cho phép cặp nguồn-đích, phương thức/tác vụ và môi trường cụ thể giao tiếp với nhau thay vì tin cậy theo dải mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiến trúc PEP/PDP/PAP/PIP, Hiệu năng và Cache Quyết định"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức Policy Enforcement Point, Policy Decision Point, Policy Administration Point và Policy Information Point trong hệ thống như thế nào?"
+        knowledge: "Kiến trúc tham chiếu tách biệt trách nhiệm (separation of concerns): PAP quản trị vòng đời và lưu trữ chính sách, PIP cung cấp thuộc tính ngữ cảnh tin cậy, PDP đánh giá logic ra quyết định thuần túy, và PEP đặt sát ranh giới truy cập để chặn request, thu thập ngữ cảnh tối thiểu và thực thi quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn bảo đảm mọi giao thức và đường truy cập vào tài nguyên đều đi qua enforcement point phù hợp ra sao?"
+        knowledge: "Nguyên lý bao phủ hoàn toàn (complete mediation): kiểm kê mọi kênh đi vào tài nguyên (HTTP API, RPC, hàng đợi sự kiện, job nền, truy cập dữ liệu trực tiếp), đặt PEP tại các điểm giao cắt kiến trúc không thể đi vòng (API gateway kết hợp kiểm soát tại dịch vụ lõi) và xác minh cơ chế cô lập mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng policy engine tập trung trong khi vẫn duy trì khả năng thực thi quyền khi mạng bị gián đoạn như thế nào?"
+        knowledge: "Mô hình quản trị tập trung - đánh giá phân tán (centralized control plane, distributed data plane): quản lý và biên dịch chính sách tại PAP tập trung, phân phối bundle chính sách xuống các PDP biên/sidecar hoặc thư viện nhúng ngay cạnh PEP để đánh giá cục bộ không phụ thuộc kết nối mạng liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế giao thức trao đổi access request và decision giữa ứng dụng với policy engine như thế nào?"
+        knowledge: "Thiết kế hợp đồng giao tiếp PEP-PDP: chuẩn hóa cấu trúc request (principal, action, resource, context) và response (decision, reason/policy_id, obligations), sử dụng kênh truyền nội bộ được xác thực và mã hóa (mTLS/socket cục bộ), hỗ trợ đánh giá gộp (batch query) và thiết lập timeout chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bảo đảm policy engine không trở thành điểm lỗi đơn hoặc nút thắt hiệu năng của hệ thống ra sao?"
+        knowledge: "Thiết kế khả năng chịu lỗi và mở rộng cho PDP: triển khai PDP không trạng thái dạng sidecar/cụm phân tán gần PEP để giảm độ trễ mạng, tối ưu hóa cấu trúc dữ liệu/index của chính sách, tách đường nóng đánh giá khỏi tác vụ đồng bộ dữ liệu nặng và áp dụng cơ chế cô lập tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn giữa đánh giá policy trực tuyến và biên dịch hoặc phân phối policy đến điểm thực thi dựa trên tiêu chí nào?"
+        knowledge: "Đánh đổi giữa tính tức thời của dữ liệu tập trung và độ trễ/độ sẵn sàng: đánh giá trực tuyến phù hợp khi cần tra cứu đồ thị dữ liệu lớn thay đổi liên tục khó nhân bản; phân phối policy/bundle biên dịch xuống biên tối ưu cho độ trễ micro-giây và khả năng tự chủ khi mất kết nối trung tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cache cho quyết định policy và xử lý invalidation khi quyền hoặc thuộc tính thay đổi như thế nào?"
+        knowledge: "Cơ chế cache quyết định phân quyền an toàn: xây dựng khóa cache đầy đủ mọi thành phần ảnh hưởng quyết định (subject, action, resource, tenant, phiên bản policy, hash ngữ cảnh liên quan), tránh cache những điều kiện thời gian thực biến động nhanh, và kết hợp sự kiện hủy cache (event-driven invalidation) khi thay đổi quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giới hạn thời gian sống của decision cache để cân bằng hiệu năng và tốc độ thu hồi quyền ra sao?"
+        knowledge: "Quản trị TTL cho cache quyết định theo mức độ nhạy cảm: đặt TTL ngắn phù hợp với ngưỡng chấp nhận trễ khi thu hồi quyền (revocation SLA), bỏ qua cache đối với thao tác đặc quyền/quản trị hoặc hành động tài chính nhạy cảm, và tách riêng cache dữ liệu thuộc tính với cache kết quả cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế hành vi fail-closed khi policy engine timeout, không khả dụng hoặc trả kết quả không xác định như thế nào?"
+        knowledge: "Nguyên tắc fail-closed tại PEP: bất kỳ lỗi kết nối, vượt quá timeout, lỗi giải mã phản hồi hay quyết định Indeterminate từ PDP đều phải chuyển thành từ chối truy cập mặc định (HTTP 403/503 có kiểm soát), kèm ghi log sự cố và chỉ kích hoạt chế độ dự phòng giới hạn nếu có cơ chế phê duyệt đặc biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Triển khai Chính sách với OPA và Rego"
+    questions:
+      - index: 0
+        question: "Bạn xác định những dữ liệu nào cần được gửi vào OPA input và những dữ liệu nào nên nằm trong OPA data như thế nào?"
+        knowledge: "Phân định ranh giới dữ liệu trong OPA: `input` chứa thông tin động của từng request cụ thể (chủ thể từ token đã xác thực, hành động, tài nguyên mục tiêu, ngữ cảnh thời điểm gọi), còn `data` lưu tập dữ liệu tham chiếu chia sẻ ít biến đổi hơn theo từng request (bảng phân quyền, cấu hình tenant, quy tắc ánh xạ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức package, rule và dữ liệu trong Rego để policy dễ đọc, kiểm thử và tái sử dụng ra sao?"
+        knowledge: "Kiến trúc mô-đun hóa trong Rego: chia package theo miền chức năng hoặc dịch vụ, dùng quy tắc `default allow := false` làm chuẩn an toàn, tách các helper rule thuần túy (kiểm tra vai trò, sở hữu, tenant) khỏi rule quyết định chính và đặt tên rule phản ánh rõ ngữ nghĩa nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng test và công cụ kiểm tra policy Rego để phát hiện lỗi logic hoặc trường hợp quyền bị mở rộng ngoài dự kiến như thế nào?"
+        knowledge: "Kiểm chứng tĩnh và động cho Rego: viết unit test cho cả nhánh cho phép lẫn nhánh từ chối bằng cách mock `input` và `data` (`with input as ...`), kết hợp phân tích tĩnh/linter (như phát hiện biến không an toàn, rule không dùng hoặc phủ định sai) và kiểm tra độ bao phủ (coverage) của toàn bộ nhánh điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý OPA policy bundle, phiên bản, chữ ký và quá trình phân phối đến các điểm thực thi ra sao?"
+        knowledge: "Vòng đời phát hành OPA bundle an toàn: đóng gói mã Rego và dữ liệu tĩnh thành bundle gắn phiên bản bất biến, ký số bundle để OPA xác minh tính toàn vẹn trước khi nạp, phân phối qua máy chủ bundle hoặc kho artifact có cơ chế ETag/polling và theo dõi trạng thái đồng bộ phiên bản đang chạy trên từng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng partial evaluation hoặc policy decision logging trong OPA khi nào và cần cân nhắc điều gì?"
+        knowledge: "Hai tính năng nâng cao của OPA: partial evaluation giúp biên dịch trước phần điều kiện tĩnh theo ngữ cảnh (hoặc sinh điều kiện lọc cho truy vấn dữ liệu danh sách) nhưng tăng độ phức tạp tích hợp; decision logging ghi vết input/result phục vụ kiểm toán nhưng cần cấu hình masking dữ liệu nhạy cảm và giới hạn thông lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Triển khai Chính sách với Cedar"
+    questions:
+      - index: 0
+        question: "Bạn mô hình hóa principal, action, resource và context trong Cedar để policy phản ánh đúng mô hình miền như thế nào?"
+        knowledge: "Mô hình thực thể định kiểu của Cedar: ánh xạ đối tượng nghiệp vụ thành các Entity Type phân cấp (User, Group, Resource, Folder), định nghĩa tập Action gắn với loại principal/resource hợp lệ và cấu trúc Context chứa thuộc tính tạm thời của request để chính sách ngắn gọn, bám sát ngôn ngữ miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng Cedar schema để phát hiện tham chiếu entity, action hoặc thuộc tính không hợp lệ ra sao?"
+        knowledge: "Xác thực tĩnh bằng Cedar Schema: khai báo chặt chẽ kiểu dữ liệu của từng entity, thuộc tính bắt buộc/tùy chọn, quan hệ cha-con cho phép và chữ ký action; trình kiểm tra schema sẽ bắt sớm lỗi chính tả tên thuộc tính, sai kiểu dữ liệu hoặc so sánh vô nghĩa trước khi triển khai policy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích ngữ nghĩa permit và forbid trong Cedar khi nhiều policy cùng khớp như thế nào?"
+        knowledge: "Ngữ nghĩa đánh giá tất định của Cedar (forbid-wins & default-deny): một request chỉ được phép (Allow) khi có ít nhất một policy `permit` khớp và không có bất kỳ policy `forbid` nào khớp; mọi điều kiện `forbid` đều có quyền phủ quyết tuyệt đối bất kể thứ tự khai báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát việc tạo và cập nhật entity data để Cedar policy không dựa trên quan hệ hoặc thuộc tính sai lệch ra sao?"
+        knowledge: "Bảo toàn tính toàn vẹn kho dữ liệu entity (entity store integrity): chỉ cho phép luồng nghiệp vụ được ủy quyền cập nhật thuộc tính và cạnh quan hệ cha-con (parents), xác thực dữ liệu đối chiếu với schema trước khi nạp vào engine, chống tạo vòng lặp phân cấp hoặc gán nhầm entity thuộc tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm thử Cedar policy bằng các tình huống cho phép, từ chối và dữ liệu đầu vào không hợp lệ như thế nào?"
+        knowledge: "Quy trình kiểm thử và phân tích hình thức cho Cedar: kiểm chứng chính sách với bộ test vector gồm các trường hợp permit kỳ vọng, forbid ghi đè, không khớp (implicit deny) và đầu vào sai schema; tận dụng khả năng phân tích tĩnh/xác minh hình thức của Cedar để chứng minh bất biến bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiến trúc XACML và So sánh Policy Engine"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt các thành phần PDP, PEP, PAP và PIP trong kiến trúc XACML và mô tả luồng xử lý request ra sao?"
+        knowledge: "Luồng xử lý chuẩn XACML: ứng dụng gửi yêu cầu qua PEP; PEP chuẩn hóa thành XACML Request chuyển cho PDP; PDP tham chiếu tập chính sách từ PAP và gọi Context Handler/PIP để bổ sung thuộc tính còn thiếu; PDP tính toán và trả XACML Response để PEP thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích Target, Rule và PolicySet trong XACML được dùng để thu hẹp phạm vi áp dụng chính sách như thế nào?"
+        knowledge: "Cấu trúc phân tầng ba lớp của XACML: `PolicySet` nhóm các `Policy` hoặc `PolicySet` con, `Policy` chứa các `Rule`, còn `Target` ở mỗi cấp đóng vai trò bộ lọc nhanh theo Subject/Action/Resource/Environment để xác định chính sách nào thực sự áp dụng trước khi đánh giá `Condition` chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn deny-overrides, permit-overrides, first-applicable hoặc các combining algorithm khác theo yêu cầu bảo mật ra sao?"
+        knowledge: "Lựa chọn Rule/Policy Combining Algorithm trong XACML theo mục tiêu an toàn: dùng `deny-overrides` làm mặc định bảo vệ tài nguyên nhạy cảm để quy tắc cấm luôn thắng; dùng `ordered-deny-overrides` hoặc `first-applicable` khi cần ưu tiên thứ tự ngoại lệ tường minh; tránh lạm dụng `permit-overrides` ở cấp cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý kết quả Indeterminate và NotApplicable trong XACML để tránh vô tình cấp quyền như thế nào?"
+        knowledge: "Quản trị ngữ nghĩa ba/bốn giá trị ở biên XACML: hiểu rõ tác động của `Indeterminate{D}`, `Indeterminate{P}`, `Indeterminate{DP}` trong các thuật toán kết hợp mở rộng và cấu hình PEP theo nguyên tắc đóng chặt (chỉ cho phép thực thi khi kết quả cuối cùng là `Permit` tường minh, mọi trạng thái khác đều từ chối)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng obligation và advice để truyền yêu cầu bổ sung cho điểm thực thi mà vẫn giữ rõ ranh giới trách nhiệm ra sao?"
+        knowledge: "Cơ chế chỉ thị hậu quyết định của XACML: `Obligation` là yêu cầu bắt buộc PEP phải hiểu và thực hiện thành công (như che mờ trường dữ liệu, ghi audit đặc biệt, buộc step-up) nếu không phải hủy cho phép; `Advice` mang thông tin gợi ý tùy chọn (như thông báo lý do từ chối), giữ PDP thuần túy không tạo tác dụng phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn so sánh OPA/Rego, Cedar và XACML theo mô hình dữ liệu, ngữ nghĩa quyết định, khả năng kiểm tra và vận hành như thế nào?"
+        knowledge: "Đối chiếu ba hệ sinh thái PBAC: XACML chuẩn hóa doanh nghiệp dạng XML/JSON giàu obligation nhưng nặng cấu hình; OPA/Rego linh hoạt kiểu Datalog trên JSON tùy biến mạnh cho đa miền hạ tầng-ứng dụng nhưng đòi hỏi kỷ luật kiểm thử tránh lỗi logic; Cedar tối giản hóa vào phân quyền ứng dụng với schema chặt, ngữ nghĩa forbid-wins và khả năng phân tích hình thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn policy language và engine dựa trên yêu cầu về độ phức tạp, latency, khả năng phân phối và năng lực đội vận hành ra sao?"
+        knowledge: "Tiêu chí kiến trúc khi chọn công nghệ PBAC: đánh giá độ phức tạp luật nghiệp vụ (truy vấn JSON tùy ý hay mô hình principal-action-resource), ngân sách độ trễ tại PEP (nhúng thư viện/sidecar hay gọi tập trung), nhu cầu xác minh hình thức và đường cong học tập của đội phát triển/vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Policy-as-Code, Triển khai An toàn và Kiểm thử Chính sách"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức policy-as-code trong version control với review, phê duyệt và truy vết thay đổi như thế nào?"
+        knowledge: "Quy trình quản trị mã chính sách (Policy-as-Code SDLC): lưu trữ chính sách cùng bộ test và schema trong Git, áp dụng nhánh bảo vệ, bắt buộc peer review từ cả nhóm kỹ thuật và đại diện bảo mật/chủ sở hữu tài nguyên, chạy CI kiểm tra cú pháp/test tự động và gắn tag phát hành truy vết từng thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn triển khai phiên bản policy mới theo canary hoặc shadow evaluation để phát hiện quyết định sai trước khi áp dụng rộng rãi ra sao?"
+        knowledge: "Chiến lược phát hành an toàn cho chính sách: chạy song song chính sách mới ở chế độ shadow (đánh giá nhưng chưa chặn thật) để ghi nhận sai lệch quyết định so với bản hiện hành trên lưu lượng thực tế, sau đó mới chuyển sang áp dụng từng phần (canary) theo nhóm người dùng hoặc dịch vụ nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng bộ dữ liệu kiểm thử đại diện cho subject, action, resource và context như thế nào?"
+        knowledge: "Thiết kế ma trận kiểm thử phân quyền: bao phủ đầy đủ các tổ hợp vai trò/trạng thái chủ thể, toàn bộ action (đặc biệt hành động nhạy cảm), trạng thái vòng đời tài nguyên và các biến thiên ngữ cảnh (giờ giới nghiêm, IP ngoài, thiết bị không đạt chuẩn) nhằm tránh điểm mù cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế negative test để phát hiện quyền thừa, truy cập ngang quyền và vượt ranh giới tenant ra sao?"
+        knowledge: "Kiểm thử phủ định bảo mật (security negative testing): chủ động tạo các ca kiểm thử tấn công gồm người dùng A truy cập tài nguyên người dùng B cùng vai trò (horizontal escalation), vai trò thấp gọi action quản trị (vertical escalation), và request mang định danh thuộc tenant khác để chứng minh mọi ca đều bị Deny."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng property-based testing hoặc fuzzing để tìm tổ hợp thuộc tính có thể làm policy đưa ra quyết định không mong muốn như thế nào?"
+        knowledge: "Kiểm chứng bất biến chính sách bằng sinh dữ liệu ngẫu nhiên có hướng dẫn: định nghĩa các tính chất bất biến bảo mật (ví dụ nếu khác tenant thì không bao giờ Permit) và dùng property-based testing/fuzzing sinh hàng loạt tổ hợp input biên để phát hiện trường hợp hổng logic không lường trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm thử policy khi thuộc tính bị thiếu, sai kiểu, hết hạn hoặc mâu thuẫn giữa nhiều nguồn dữ liệu ra sao?"
+        knowledge: "Kiểm thử độ bền (resilience testing) với dữ liệu lỗi: mô phỏng trường hợp input thiếu field tùy chọn/bắt buộc, giá trị null/rỗng, sai kiểu dữ liệu, timestamp hết hạn hoặc mâu thuẫn thuộc tính giữa token và PIP để xác nhận policy không ném lỗi gây fail-open hay cấp quyền nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá tác động của thay đổi policy bằng cách so sánh quyết định cũ và mới trên cùng tập request như thế nào?"
+        knowledge: "Kỹ thuật kiểm định hồi quy quyết định (policy diff / replay testing): chạy lại tập request thực tế đã ẩn danh hoặc bộ golden dataset qua cả phiên bản policy cũ và mới, phân loại các cặp chuyển đổi (Permit->Deny có nguy cơ gián đoạn, Deny->Permit có nguy cơ mở rộng quyền) để rà soát trước khi duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm toán, Giám sát và Quản lý Vòng đời Chính sách"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế audit record cho mỗi quyết định policy để có thể giải thích ai được phép hoặc bị từ chối và vì sao ra sao?"
+        knowledge: "Cấu trúc bản ghi kiểm toán giải trình được (explainable audit trail): lưu mã tương quan request, định danh chủ thể và actor ủy quyền, action, resource, kết quả cuối, phiên bản/bundle policy đã dùng và danh sách rule/policy ID cụ thể khớp hoặc phủ quyết dẫn đến quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn mức chi tiết của policy decision log để hỗ trợ điều tra mà không làm lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Cân bằng khả năng điều tra và bảo mật nhật ký: tránh ghi toàn bộ payload thô hoặc thông tin cá nhân/bí mật trong context; áp dụng danh sách cho phép trường được log, băm hoặc che mờ PII (redaction/pseudonymization) và chỉ lưu mức chi tiết cao hơn khi debug có thời hạn hoặc với sự kiện Deny bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn theo dõi tỷ lệ Permit, Deny, Indeterminate và độ trễ đánh giá policy bằng những chỉ số nào?"
+        knowledge: "Hệ thống chỉ số quan sát PBAC (observability metrics): đo lưu lượng và tỷ lệ phân bổ theo từng loại kết quả (đặc biệt đột biến Deny hoặc bất kỳ sự xuất hiện nào của Indeterminate/lỗi PIP), phân vị độ trễ đánh giá PDP (p95/p99), tỷ lệ hit/miss decision cache và độ trễ đồng bộ bundle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện các mẫu truy cập bất thường hoặc hành vi dò policy mà không tạo ra quá nhiều dữ liệu giám sát như thế nào?"
+        knowledge: "Giám sát thông minh tiết kiệm dung lượng: tổng hợp và lấy mẫu (sampling) cho các lượt Permit thông thường ổn định, trong khi ghi đầy đủ các sự kiện Deny/Indeterminate và kết hợp đếm ngưỡng trượt (rate/window aggregation) theo chủ thể hoặc IP để phát hiện hành vi dò quyền/enumeration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tổ chức rà soát định kỳ policy không còn được dùng, policy chồng lấn và quyền đặc biệt như thế nào?"
+        knowledge: "Quy trình vệ sinh chính sách (policy lifecycle & access review): đối chiếu decision log dài hạn để nhận diện rule không từng khớp (dead/unused policies), phân tích xung đột/che khuất giữa các rule chồng lấn và thực hiện tái chứng nhận định kỳ (recertification) đối với các quyền ngoại lệ hoặc đặc quyền cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý yêu cầu khẩn cấp cần cấp quyền tạm thời mà vẫn có thời hạn, phê duyệt và hậu kiểm ra sao?"
+        knowledge: "Cơ chế cấp quyền khẩn cấp có kiểm soát (JIT / break-glass access): sử dụng quy trình phê duyệt nhanh có vết kiểm toán, cấp quyền gắn điều kiện `expires_at` tự động thu hồi trên policy/dữ liệu quan hệ thay vì sửa vĩnh viễn chính sách gốc, kích hoạt cảnh báo tức thời và bắt buộc hậu kiểm sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy trình thu hồi quyền để cập nhật policy, cache, token và các điểm thực thi trong hệ thống phân tán như thế nào?"
+        knowledge: "Điều phối thu hồi quyền đầu-cuối (end-to-end revocation): cập nhật nguồn sự thật thuộc tính/policy, phát sự kiện đồng bộ bundle hoặc vô hiệu hóa decision cache tại các PEP/PDP biên, kết hợp cơ chế thu hồi token/phiên tại lớp xác thực để tổng thời gian trễ thu hồi nằm trong cam kết bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Bảo vệ Hạ tầng Chính sách, Vận hành và Nghiệm thu PBAC"
+    questions:
+      - index: 0
+        question: "Bạn bảo vệ policy repository, policy bundle và kênh phân phối khỏi sửa đổi trái phép như thế nào?"
+        knowledge: "Bảo mật chuỗi cung ứng chính sách (policy supply chain security): áp dụng xác thực đa yếu tố và kiểm soát truy cập chặt trên kho Git/PAP, ký số commit và policy bundle bằng khóa quản lý trong KMS/HSM, truyền tải qua kênh TLS có xác thực và bắt buộc PDP chỉ nạp bundle đã xác minh chữ ký hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quản lý bí mật và dữ liệu nhạy cảm được policy tham chiếu mà không nhúng trực tiếp credential vào policy ra sao?"
+        knowledge: "Nguyên tắc không lưu bí mật trong mã chính sách: policy chỉ nên biểu diễn quy tắc so sánh trên thuộc tính/định danh thay vì chứa API key, mật khẩu hay khóa mã hóa; nếu cần dữ liệu xác thực hoặc gọi PIP ngoài, tách riêng sang cấu hình runtime lấy từ secret manager ở lớp hạ tầng thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định trách nhiệm giữa chủ sở hữu tài nguyên, người viết policy, người phê duyệt và đội vận hành như thế nào?"
+        knowledge: "Mô hình phân tách nhiệm vụ (Separation of Duties - SoD) trong quản trị PBAC: chủ sở hữu tài nguyên định nghĩa yêu cầu nghiệp vụ, người viết chính sách chuyển hóa thành mã/schema, bộ phận bảo mật/phê duyệt độc lập rà soát rủi ro và đội vận hành chịu trách nhiệm phân phối, giám sát hạ tầng PDP/PEP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý khác biệt giữa policy dự kiến và hành vi thực tế tại enforcement point bằng quy trình điều tra nào?"
+        knowledge: "Quy trình gỡ lỗi sai lệch phân quyền (authorization troubleshooting): thu thập correlation ID, kiểm tra phiên bản policy bundle thực tế đang nạp trên PDP mục tiêu, tái dựng chính xác bộ `input` và `data` (hoặc entity/context) mà PEP đã gửi để đánh giá lại cục bộ và xác định lỗi ở dữ liệu PIP, logic policy hay cách PEP diễn giải quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quy trình rollback khi policy mới gây từ chối nhầm hoặc cấp quyền ngoài ý muốn như thế nào?"
+        knowledge: "Cơ chế khôi phục nhanh cho chính sách: lưu trữ các phiên bản policy bundle đã ký trước đó để có thể chuyển trỏ phát hành về bản ổn định gần nhất ngay lập tức (immutable rollback), vô hiệu hóa khẩn cấp decision cache nếu vừa cấp quyền nhầm, và có kênh kiểm soát chặn tạm thời đối với sự cố mở rộng quyền nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá một hệ thống PBAC đã đáp ứng least privilege, tính nhất quán, khả năng kiểm toán và vận hành an toàn bằng tiêu chí nào?"
+        knowledge: "Bộ tiêu chí nghiệm thu toàn diện cho PBAC: chứng minh áp dụng default-deny và fail-closed nhất quán qua mọi đường truy cập (complete mediation), kiểm thử âm tính xác nhận cô lập tenant/object và least privilege, đầy đủ audit log giải trình được quyết định, cùng khả năng xoay vòng/rollback và đáp ứng SLA độ trễ-thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []

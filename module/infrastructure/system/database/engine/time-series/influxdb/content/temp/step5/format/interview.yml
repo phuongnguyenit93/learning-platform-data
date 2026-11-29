@@ -1,0 +1,712 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Time-Series Database và Lựa chọn InfluxDB"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá những đặc điểm nào của một bài toán để quyết định sử dụng cơ sở dữ liệu chuỗi thời gian như InfluxDB?"
+        knowledge: "Nhận diện đặc trưng tải chuỗi thời gian: dữ liệu phát sinh liên tục gắn dấu thời gian (append-mostly, hiếm khi cập nhật/xóa đơn lẻ), khối lượng ghi lớn theo luồng, truy vấn chủ yếu lọc theo khoảng thời gian gần nhất kết hợp tổng hợp theo cửa sổ thời gian, và nhu cầu tự động hết hạn dữ liệu (retention) hoặc nén giảm độ phân giải (downsampling)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Điều gì phân biệt truy vấn và lưu trữ dữ liệu chuỗi thời gian với dữ liệu giao dịch trong cơ sở dữ liệu quan hệ?"
+        knowledge: "Khác biệt cốt lõi ở mô hình ghi và phân cụm vật lý: RDBMS tối ưu cho giao dịch ACID cập nhật từng bản ghi và JOIN nhiều bảng chuẩn hóa, dẫn đến B-tree index phình to và chi phí xóa dữ liệu cũ cao khi bảng lên hàng tỷ điểm đo; trong khi TSDB sắp xếp/phân mảnh dữ liệu theo khối thời gian (shard/time blocks), nén chuyên biệt cho chuỗi số và thời gian, và hỗ trợ DROP khối dữ liệu hết hạn tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn chỉ số nào để đo hiệu quả của một hệ thống thu thập metrics có tần suất ghi cao?"
+        knowledge: "Bộ chỉ số đánh giá gồm thông lượng ghi (points/sec, values/sec, batches/sec), độ trễ đầu-cuối (ingest-to-queryable latency), tỷ lệ mất/lỗi ghi (4xx/5xx, dropped metrics), mức tiêu thụ tài nguyên trên mỗi triệu điểm đo (RAM cho series index, CPU nén, IOPS đĩa) và tỷ lệ nén lưu trữ (bytes/point)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả vòng đời của một điểm dữ liệu từ cảm biến gửi lên đến khi xuất hiện trên biểu đồ như thế nào?"
+        knowledge: "Chuỗi xử lý end-to-end: cảm biến phát sinh số đo và gắn timestamp, collector/Telegraf thu thập, biến đổi và gom batch đệm trước khi gửi qua HTTP Write API dưới dạng line protocol; InfluxDB xác thực, ghi WAL (Write-Ahead Log) và bộ nhớ đệm (cache/in-memory) để có thể truy vấn ngay, đồng thời nén tuần tự xuống tệp lưu trữ (TSM hoặc Parquet) trước khi dashboard gửi truy vấn tổng hợp theo cửa sổ thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn giữa InfluxDB, hệ thống giám sát metrics và kho dữ liệu phân tích dựa trên nhu cầu nào?"
+        knowledge: "Phân biệt phạm vi từng nhóm công cụ: hệ thống giám sát như Prometheus tối ưu mô hình pull cho hạ tầng động và cảnh báo ngắn hạn; InfluxDB linh hoạt hơn cho cả mô hình push IoT/cảm biến, sự kiện timestamp chính xác cao và pipeline Telegraf/downsampling; còn kho dữ liệu phân tích (OLAP) phù hợp khi cần JOIN đa bảng nghiệp vụ lớn và phân tích ad-hoc xuyên nhiều năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mô hình dữ liệu, Measurement, Tag, Field và Cardinality"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích khái niệm measurement trong mô hình dữ liệu InfluxDB bằng một ví dụ giám sát thiết bị như thế nào?"
+        knowledge: "Measurement đóng vai trò nhóm logic các chuỗi thời gian có cùng bản chất đo lường (tương đương khái niệm bảng trong SQL nhưng schema linh hoạt hơn). Trong ví dụ giám sát thiết bị, các chỉ số môi trường (nhiệt độ, độ ẩm) đặt chung vào một measurement thay vì tách mỗi cảm biến thành một measurement riêng để dễ tổng hợp chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt vai trò của tag, field và timestamp trong một điểm dữ liệu InfluxDB ra sao?"
+        knowledge: "Cấu trúc điểm dữ liệu InfluxDB: timestamp là trục thời gian bắt buộc; tag là cặp khóa-giá trị kiểu chuỗi được đánh chỉ mục (indexed) dùng để định danh nguồn đo và lọc/nhóm (GROUP BY); field chứa giá trị đo lường thực tế (float, integer, string, boolean) không được đánh chỉ mục để tìm kiếm nhanh nhưng lưu được dữ liệu biến thiên liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn thuộc tính nào làm tag và thuộc tính nào làm field cho hệ thống theo dõi hàng nghìn cảm biến?"
+        knowledge: "Nguyên tắc phân loại: đưa các siêu dữ liệu tĩnh hoặc ít biến đổi, thường xuyên dùng trong mệnh đề WHERE/GROUP BY (như sensor_id, zone, model, firmware_version) làm tag; còn các đại lượng đo biến thiên liên tục theo thời gian hoặc giá trị định danh quá nhiều giá trị duy nhất không dùng để nhóm (như temperature, voltage, error_message) làm field."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định series key và tác động của nó đến việc tổ chức dữ liệu như thế nào?"
+        knowledge: "Series key là tổ hợp duy nhất của (measurement + tập hợp toàn bộ cặp tag key=tag value đã sắp xếp). Mỗi series key đại diện cho một chuỗi thời gian độc lập trong chỉ mục; số lượng series key duy nhất (series cardinality) quyết định trực tiếp kích thước chỉ mục trên RAM/đĩa (đặc biệt ở InfluxDB 1.x/2.x), tốc độ nén và hiệu năng gom nhóm truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tính toán và dự báo cardinality khi kết hợp nhiều tag có số lượng giá trị khác nhau ra sao?"
+        knowledge: "Series cardinality bằng tích các tổ hợp thực tế xuất hiện giữa các tag (trong trường hợp xấu nhất là tích Đề-các |tag1| x |tag2| x ... x |tagN| nhân với số measurement và số bucket). Cần phân tích mối phụ thuộc giữa các tag (ví dụ device_id đã xác định duy nhất model và region) và dự báo thêm tỷ lệ luân chuyển (churn) khi thiết bị mới thay thế thiết bị cũ theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những rủi ro nào xuất hiện khi dùng user ID hoặc request ID làm tag và bạn sẽ thay đổi thiết kế như thế nào?"
+        knowledge: "Đưa giá trị không giới hạn (unbounded cardinality) như request_id, trace_id hoặc hàng triệu user_id vào tag gây bùng nổ series cardinality (cardinality explosion), làm cạn RAM, chậm ghi và treo truy vấn trên engine dùng series index truyền thống (1.x/2.x). Giải pháp là chuyển định danh chi tiết sang field, băm/nhóm thành bucket thô hơn hoặc tính toán tổng hợp trước trước khi ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chọn tên measurement, tag key và field key theo quy tắc nào để dễ quản lý nhiều nguồn dữ liệu?"
+        knowledge: "Quy ước đặt tên nhất quán (snake_case, tránh ký tự đặc biệt/khoảng trắng, tránh từ khóa dành riêng của SQL/InfluxQL như time hoặc field), đồng nhất đơn vị đo ngay trong tên hoặc metadata (ví dụ cpu_usage_pct, latency_ms) và tránh đặt tên tag trùng tên field trong cùng một measurement gây mơ hồ khi truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý trường hợp cùng một field key được ghi với kiểu dữ liệu không nhất quán như thế nào?"
+        knowledge: "Trong một shard/partition của InfluxDB, mỗi field key chỉ chấp nhận một kiểu dữ liệu duy nhất (float, integer, string hoặc boolean); nếu ghi một giá trị kiểu khác (ví dụ lúc ghi int 10, lúc ghi float 10.5 hoặc string), InfluxDB sẽ từ chối điểm đo hoặc cả batch (lỗi field type conflict). Cần chuẩn hóa ép kiểu rõ ràng ở client/Telegraf hoặc tách tên field khác nhau nếu ngữ nghĩa khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tổ chức nhiều loại metrics của một máy chủ vào measurements ra sao để truy vấn thuận tiện?"
+        knowledge: "Cân đối giữa mô hình nhiều field trong ít measurement (nhóm theo thực thể/hệ thống con như cpu, mem, disk — cho phép đọc nhiều chỉ số liên quan cùng lúc và giảm trùng lặp series key) với mô hình tách quá nhỏ khiến truy vấn ghép chỉ số phải JOIN tốn kém, hoặc gộp tất cả thành một measurement duy nhất gây schema loãng và khó áp dụng retention khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ dựa vào tiêu chí nào để quyết định có nên thêm tag về vị trí, phiên bản phần mềm hoặc môi trường triển khai?"
+        knowledge: "Đánh giá ba yếu tố: nhu cầu lọc/phân tách thực tế trên dashboard và alert; tính biến động của thuộc tính theo thời gian (ví dụ version đổi liên tục mỗi ngày tạo ra series churn mới cho cùng một thiết bị); và tác động lên tổng cardinality. Nếu một giá trị gắn chặt vòng đời thiết bị hoặc ít thay đổi (env, region), đặt làm tag rất hữu ích; nếu thay đổi liên tục có thể cân nhắc đặt làm field."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế dữ liệu sự kiện thưa và dữ liệu cảm biến liên tục để giữ đúng ý nghĩa khi thiếu điểm đo ra sao?"
+        knowledge: "Phân biệt bản chất chuỗi thời gian đều (regular gauge — khoảng trống nghĩa là mất tín hiệu/thiết bị offline) và chuỗi sự kiện rời rạc (irregular events/state changes — chỉ ghi khi có biến cố). Cần tách measurement riêng cho hai loại dữ liệu hoặc ghi kèm trường trạng thái/heartbeat để khi tổng hợp và vẽ biểu đồ biết rõ khi nào giữ nguyên giá trị trước (fill previous) và khi nào để trống (null)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Timestamp, Line Protocol và Cơ chế ghi dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn mức độ chính xác của timestamp theo giây, mili giây, micro giây hoặc nano giây dựa trên yêu cầu nào?"
+        knowledge: "Độ chính xác timestamp (precision: s, ms, us, ns) phải khớp với tần suất phát sinh sự kiện thực tế để tránh hai sự kiện hợp lệ bị trùng timestamp trên cùng series (dẫn đến ghi đè nhau), đồng thời cân nhắc chi phí nén/lưu trữ vì timestamp có độ phân giải càng thô và đều đặn thì nén delta càng hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải quyết sai lệch đồng hồ giữa các thiết bị ghi dữ liệu vào cùng một chuỗi thời gian như thế nào?"
+        knowledge: "Xử lý clock skew từ hai đầu: đồng bộ hóa thời gian trên thiết bị/máy chủ nguồn bằng NTP/chrony; với cảm biến IoT không tin cậy được đồng hồ nội bộ, cân nhắc gắn timestamp tại gateway/server lúc nhận hoặc lưu thêm một field chứa thời gian gốc của thiết bị để phát hiện độ lệch bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thống nhất múi giờ, thời gian UTC và hiển thị theo địa phương trong hệ thống báo cáo ra sao?"
+        knowledge: "Nguyên tắc bất biến của InfluxDB là mọi timestamp đều được lưu trữ dưới dạng Unix epoch theo chuẩn UTC. Hệ thống thu thập phải chuẩn hóa về UTC trước khi ghi, còn việc chuyển đổi sang múi giờ địa phương (ví dụ tz('Asia/Ho_Chi_Minh') trong InfluxQL/Flux hoặc xử lý ở Grafana/SQL) chỉ thực hiện ở tầng truy vấn và hiển thị để tránh lệch cửa sổ ngày/giờ hoặc lỗi giờ mùa hè."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý dữ liệu gửi trễ, ghi lệch thứ tự và điểm đo có timestamp trong tương lai như thế nào?"
+        knowledge: "Hiểu tác động của dữ liệu lệch thứ tự (out-of-order writes) tới hiệu năng compaction và nhiệm vụ downsampling/cảnh báo đã chạy qua cửa sổ cũ: dữ liệu quá cũ nằm ngoài retention sẽ bị từ chối hoặc xóa; dữ liệu nằm trong tương lai xa làm tạo ra shard ngoài ý muốn và sai lệch truy vấn hiện tại. Cần lọc kiểm tra biên thời gian hợp lệ ở tầng ingestion và thiết kế độ trễ bù (offset/lookback) cho task tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích cú pháp line protocol thông qua một điểm đo có measurement, tags, fields và timestamp như thế nào?"
+        knowledge: "Cấu trúc chuẩn của một dòng Line Protocol gồm bốn thành phần phân tách bởi đúng hai khoảng trắng: <measurement>[,<tag_key>=<tag_val>...] <field_key>=<field_val>[,...] [<timestamp>]. Trong đó measurement và tag set ngăn cách bằng dấu phẩy không khoảng trắng; field set bắt buộc có ít nhất một field; chuỗi trong field đặt trong dấu nháy kép, số nguyên kết thúc bằng hậu tố i (hoặc u cho unsigned)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra và xử lý lỗi escape ký tự, kiểu số hoặc timestamp khi tạo bản ghi line protocol ra sao?"
+        knowledge: "Quy tắc escape trong Line Protocol khác nhau theo từng vị trí: dấu phẩy và khoảng trắng phải escape trong measurement; dấu phẩy, dấu bằng và khoảng trắng phải escape trong tag key/tag value/field key; còn dấu nháy kép và backslash phải escape bên trong chuỗi field value. Nên dùng client SDK chính thức hoặc Telegraf serializer thay vì tự ghép chuỗi thủ công, và kiểm tra HTTP 400 partial write error."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế khóa nhận dạng điểm đo để nhận biết hành vi ghi lại cùng một series và timestamp như thế nào?"
+        knowledge: "Điểm định danh duy nhất một bản ghi trong InfluxDB chính là tổ hợp (measurement + toàn bộ tag set + timestamp). Nếu ghi một điểm mới có cùng tổ hợp này (dù tập field giống hay khác), InfluxDB sẽ thực hiện thao tác hợp nhất/ghi đè theo field (upsert/overwrite) thay vì tạo dòng thứ hai. Nếu cần giữ cả hai sự kiện xảy ra đồng thời, phải phân biệt bằng độ phân giải timestamp mịn hơn hoặc thêm tag phân biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đề xuất cách xử lý dữ liệu đo bị trùng khi thiết bị phải gửi lại batch sau lỗi mạng ra sao?"
+        knowledge: "Tận dụng tính chất idempotent tự nhiên của InfluxDB đối với việc ghi đè cùng series key + timestamp: miễn là thiết bị gắn cố định timestamp gốc lúc đo (không dùng timestamp lúc gửi lại của server) và giữ nguyên tag set, việc retry gửi lại cả batch sẽ tự động ghi đè đúng điểm cũ mà không làm nhân đôi số liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ chọn kích thước batch và chu kỳ flush cho luồng ghi liên tục dựa trên thông lượng và độ trễ như thế nào?"
+        knowledge: "Ghi từng điểm đơn lẻ qua HTTP tạo chi phí TCP/TLS, parse và ghi WAL cực lớn; trong khi gom batch quá lớn lại làm tăng độ trễ xuất hiện dữ liệu trên dashboard và rủi ro mất nhiều dữ liệu trong RAM khi client sập. Điểm cân bằng phổ biến là gom theo ngưỡng kép (ví dụ vài nghìn điểm hoặc mỗi 1–10 giây tùy cái nào đến trước) phù hợp với SLA độ tươi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm soát retry, backoff và bộ đệm khi InfluxDB tạm thời không nhận được dữ liệu như thế nào?"
+        knowledge: "Phân loại mã lỗi HTTP để quyết định hành động: lỗi 5xx/429/timeout mạng mới thực hiện retry kèm exponential backoff và jitter để tránh thundering herd; lỗi 4xx về cú pháp hoặc xung đột kiểu dữ liệu (400/422) phải tách ra log/DLQ vì retry vô ích. Đồng thời dùng bộ đệm có giới hạn kích thước (ưu tiên disk-backed buffer nếu yêu cầu chống mất dữ liệu) và chính sách đẩy dữ liệu cũ/mới rõ ràng khi đầy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phát hiện việc client ghi sai đơn vị timestamp khiến điểm dữ liệu nằm sai khoảng thời gian ra sao?"
+        knowledge: "Khi client truyền timestamp theo giây hoặc mili giây nhưng cấu hình precision của API ghi là nano giây (hoặc ngược lại), dữ liệu sẽ bị đẩy về năm 1970 hoặc năm rất xa trong tương lai nên không xuất hiện trên biểu đồ hiện tại dù API trả về thành công. Phát hiện bằng cách truy vấn không giới hạn thời gian gần nhất (hoặc kiểm tra dải min/max timestamp trên bucket/measurement và kiểm tra tham số precision của endpoint /api/v2/write)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế việc phân tách dữ liệu giữa nhiều tổ chức, ứng dụng hoặc môi trường theo khả năng của phiên bản InfluxDB đang dùng như thế nào?"
+        knowledge: "Cơ chế multi-tenancy và cô lập dữ liệu phụ thuộc vào thế hệ: InfluxDB 1.x phân tách qua database và retention policy; InfluxDB 2.x dùng Organization (cô lập hoàn toàn người dùng, token, task) và Bucket bên trong từng Org; InfluxDB 3.x tách theo database/namespace kết hợp phân quyền token. Việc tách biệt còn phục vụ áp đặt retention policy và giới hạn quyền truy cập độc lập cho dev/staging/prod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Các thế hệ InfluxDB, Ngôn ngữ truy vấn và Triển khai"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả những thay đổi quan trọng về mô hình lưu trữ và quản trị giữa InfluxDB 1.x, 2.x và 3.x như thế nào?"
+        knowledge: "Tiến hóa kiến trúc qua 3 thế hệ: 1.x dùng engine TSM + chỉ mục TSI, quản lý theo database/retention policy và InfluxQL; 2.x hợp nhất database+RP thành bucket trong Organization, dùng xác thực token và ngôn ngữ Flux cùng Task/UI tích hợp trên nền TSM/TSI; 3.x tái thiết kế hoàn toàn bằng Rust trên hệ sinh thái Apache Arrow/DataFusion/Parquet và lưu trữ đối tượng, bỏ giới hạn series cardinality cố hữu, chuyển sang hỗ trợ SQL và InfluxQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định ngôn ngữ truy vấn nào được hỗ trợ trong phiên bản và sản phẩm InfluxDB cụ thể trước khi triển khai ra sao?"
+        knowledge: "Kiểm tra ma trận hỗ trợ theo đúng phiên bản và phân nhánh (OSS, Enterprise, Cloud TSM, Cloud Serverless/Dedicated, Core/Enterprise v3): InfluxQL gốc ở 1.x (và qua DBRP mapping ở 2.x, có lại ở 3.x); Flux là mặc định ở 2.x nhưng không được đưa vào trọng tâm ở v3 (chế độ bảo trì); SQL chuẩn (DataFusion) là ngôn ngữ chủ đạo ở 3.x. Xác minh cả giao thức HTTP/gRPC Flight SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt InfluxQL, Flux và SQL theo phong cách truy vấn, thế hệ hỗ trợ và bài toán áp dụng như thế nào?"
+        knowledge: "So sánh ba ngôn ngữ: InfluxQL có cú pháp giống SQL (SELECT/GROUP BY time()) quen thuộc và nhẹ cho tổng hợp cơ bản nhưng hạn chế JOIN xuyên measurement; Flux là ngôn ngữ hàm dạng đường ống (pipe-forward |>) mạnh về biến đổi chuỗi phức tạp, pivot, join và task ở 2.x nhưng khó học và tốn tài nguyên CPU/RAM; SQL ở 3.x tận dụng hệ sinh thái chuẩn BI/JDBC/Arrow Flight SQL và xử lý JOIN/window function tối ưu cột trên Parquet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lập kế hoạch chuyển một truy vấn InfluxQL cũ sang cách truy vấn phù hợp ở phiên bản đích như thế nào?"
+        knowledge: "Quy trình chuyển đổi truy vấn giữa các thế hệ: ánh xạ nguồn dữ liệu (database.rp sang bucket hoặc bảng trong v3), kiểm tra lại tên hàm đặc thù (ví dụ non_negative_derivative(), difference(), fill() chuyển sang biểu thức Flux hoặc SQL window/LAG/date_bin tương ứng), kiểm tra sự khác biệt về xử lý khoảng thời gian đóng/mở và múi giờ trước khi đối chiếu kết quả trên tập dữ liệu mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra các khác biệt về bucket, database và retention policy giữa các thế hệ InfluxDB ra sao?"
+        knowledge: "Hiểu ánh xạ khái niệm lưu trữ: ở 1.x một database có thể chứa nhiều retention policy (ví dụ autogen, 7d, 365d); sang 2.x mỗi cặp database+RP được hợp nhất thành một Bucket riêng (và dùng bảng DBRP mapping nếu truy vấn bằng InfluxQL v1 API); sang 3.x khái niệm quay lại database/table gắn trực tiếp thời gian lưu giữ và phân tách bảng theo định hướng SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá giới hạn tương thích của client, API và công cụ trực quan hóa trước khi nâng cấp phiên bản như thế nào?"
+        knowledge: "Checklist kiểm tra tương thích trước khi nâng cấp: endpoint ghi (/write v1 vs /api/v2/write vs v3), cơ chế xác thực (username/password cơ bản vs Bearer/Token header), giao thức truy vấn của Grafana datasource (InfluxQL vs Flux vs Flight SQL), và phiên bản thư viện client SDK đang dùng trong ứng dụng để tránh đứt gãy cả luồng ghi lẫn dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích lợi ích và giới hạn của kiến trúc lưu trữ trong phiên bản InfluxDB bạn chọn ra sao?"
+        knowledge: "Đánh giá trung thực theo engine: TSM/TSI (1.x/2.x) tối ưu độ trễ ghi thấp trên một máy chủ với nén columnar theo series nhưng bị trần RAM theo series cardinality và khó scale-out bản OSS; còn kiến trúc v3 (WAL + Arrow/Parquet trên object storage) giải quyết triệt để vấn đề cardinality cao và tách biệt compute-storage nhưng phụ thuộc vào object store/cơ chế compaction tệp Parquet cho truy vấn lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chọn deployment phù hợp giữa các biến thể tự quản lý và dịch vụ được quản lý theo tải và chi phí như thế nào?"
+        knowledge: "Tiêu chí chọn mô hình triển khai (OSS tự vận hành, bản Enterprise/Cluster tự quản lý, hay Cloud Serverless/Dedicated): khối lượng ghi/truy vấn thực tế (high availability và sharding cần bản cluster/cloud thay vì OSS đơn nút), yêu cầu chủ quyền dữ liệu nội bộ (on-premise), năng lực đội ngũ vận hành sao lưu/nâng cấp và cơ cấu chi phí Cloud (tính theo lưu lượng ghi, dung lượng lưu trữ và số truy vấn/read)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Truy vấn cơ bản, Cửa sổ thời gian và Xử lý khoảng trống"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng truy vấn lấy các điểm nhiệt độ trong một khoảng thời gian và theo từng thiết bị ra sao?"
+        knowledge: "Cấu trúc truy vấn lọc chuỗi thời gian chuẩn: luôn chỉ định rõ measurement, giới hạn khoảng thời gian (time >= ... AND time < ... trong InfluxQL/SQL hoặc range(start:, stop:) trong Flux) để cắt tỉa phân vùng thời gian (shard/file pruning), kết hợp lọc theo tag thiết bị (device_id) và chọn đúng field nhiệt độ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng điều kiện lọc tag và field để giới hạn dữ liệu phải đọc như thế nào?"
+        knowledge: "Hiểu cơ chế lọc hai tầng: điều kiện trên tag (được đánh chỉ mục trong series index / metadata Parquet) thu hẹp ngay tập các series hoặc tệp cần mở; còn điều kiện trên giá trị field đòi hỏi phải giải nén và quét giá trị bên trong từng series đã khớp. Do đó cần ưu tiên lọc chặt bằng khoảng thời gian và tag trước khi lọc theo ngưỡng giá trị field."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý kết quả có nhiều series khi một truy vấn gom dữ liệu từ nhiều thiết bị ra sao?"
+        knowledge: "Hiểu cách trả về theo bảng/chuỗi (tables/series) của InfluxDB: nếu không gom nhóm đúng theo tag (GROUP BY tag hoặc group(columns: [...]) trong Flux), các series có thể bị gộp lẫn lộn làm sai giá trị trung bình/biểu đồ chồng chéo; ngược lại giữ quá nhiều series riêng lẻ trả về UI sẽ làm nghẽn trình duyệt. Cần phân biệt gom nhóm theo tag cụ thể với tổng hợp gộp toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế truy vấn lấy giá trị mới nhất của từng cảm biến để hiển thị trạng thái hiện tại như thế nào?"
+        knowledge: "Sử dụng hàm selector last() (InfluxQL/Flux) hoặc truy vấn giới hạn theo thời gian gần nhất kết hợp ORDER BY time DESC / arg_max trong SQL theo từng nhóm device_id. Quan trọng là luôn giới hạn khoảng thời gian nhìn lại (ví dụ 15m hoặc 24h gần nhất) thay vì quét toàn bộ lịch sử chỉ để lấy điểm cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tính trung bình, giá trị nhỏ nhất, lớn nhất và số lượng điểm đo theo từng cửa sổ thời gian ra sao?"
+        knowledge: "Kỹ thuật downsampling/tổng hợp theo bucket thời gian (GROUP BY time(5m) trong InfluxQL, aggregateWindow(every: 5m, fn: ...) trong Flux, hoặc DATE_BIN / time_bucket trong SQL v3). Khi cần đồng thời nhiều hàm (mean, min, max, count) trên cùng một tập dữ liệu, cần tránh quét lại nhiều lần bằng cách tính gộp trong một truy vấn hoặc tái sử dụng luồng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn cửa sổ thời gian cố định hoặc cửa sổ trượt cho báo cáo metrics dựa trên mục tiêu nào?"
+        knowledge: "Phân biệt hai loại cửa sổ: cửa sổ cố định không chồng lấn (tumbling/fixed window như mỗi 5 phút) phù hợp cho biểu đồ tổng quan, báo cáo lưu trữ downsampling và đếm sự kiện không trùng; cửa sổ trượt (sliding/moving window như trung bình trượt 15 phút mỗi 1 phút) giúp làm mượt nhiễu tức thời và phát hiện xu hướng sớm hơn nhưng tốn chi phí tính toán cao hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát khoảng thời gian truy vấn và độ phân giải biểu đồ để tránh tải lượng điểm quá lớn như thế nào?"
+        knowledge: "Nguyên tắc khớp độ phân giải biểu đồ với phạm vi thời gian: số pixel chiều ngang màn hình có giới hạn (vài trăm đến ~1500 điểm), nên xem dữ liệu 30 ngày không thể lấy từng điểm 10 giây (hàng trăm nghìn điểm mỗi series). Cần tự động tăng kích thước cửa sổ tổng hợp (như biến $__interval trong Grafana hoặc auto-window) tỷ lệ thuận với khoảng thời gian truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích sự khác nhau giữa tổng hợp theo cửa sổ thời gian và gom nhóm theo tag như thế nào?"
+        knowledge: "Hai chiều gom nhóm trực giao: gom nhóm theo tag (spatial/dimensional grouping) gộp hoặc tách dữ liệu theo thuộc tính thực thể (ví dụ theo region hay từng host); tổng hợp theo cửa sổ thời gian (temporal bucketing) nén nhiều điểm đo dọc theo trục thời gian thành một điểm đại diện cho mỗi khoảng. Cần xác định thứ tự hợp lý (nén theo thời gian trên từng series trước, hay tổng hợp chéo nhiều thiết bị trong từng mốc thời gian)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt giá trị bị thiếu, giá trị bằng không và số đo không hợp lệ khi tạo báo cáo ra sao?"
+        knowledge: "Ý nghĩa khác biệt giữa null (không có dữ liệu trong cửa sổ đo — thiết bị tắt hoặc mất mạng), giá trị 0 thực sự (thiết bị vẫn gửi và đo được mức 0) và giá trị sentinel không hợp lệ (như -999 hoặc NaN). Nếu ép điền 0 cho các khoảng trống sẽ kéo tụt giá trị trung bình (mean) xuống sai lệch hoặc kích hoạt sai cảnh báo ngưỡng thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn cách điền khoảng trống dữ liệu mà không làm sai lệch biểu đồ hoặc ngưỡng cảnh báo như thế nào?"
+        knowledge: "Các chiến lược fill trong InfluxQL/Flux/SQL: fill(null)/none để giữ trung thực khoảng mất dữ liệu trên biểu đồ; fill(previous) phù hợp với dữ liệu trạng thái hoặc gauge thay đổi chậm (kèm giới hạn thời gian timeout tối đa để không giữ mãi trạng thái cũ khi thiết bị đã chết); fill(0) chỉ hợp lý với bộ đếm sự kiện rời rạc khi biết chắc không có bản ghi nghĩa là không có sự kiện; và fill(linear) chỉ dùng cho hiển thị xu hướng liên tục, không dùng cho dữ liệu cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phân tích Counter, Percentile, Downsampling và Tối ưu truy vấn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tính tốc độ thay đổi của counter tích lũy và xử lý counter bị reset như thế nào?"
+        knowledge: "Counter đơn điệu tăng (như số byte mạng, tổng request) có thể về 0 khi dịch vụ khởi động lại (counter reset), khiến phép trừ thông thường (derivative/difference) ra số âm lớn. Cần dùng hàm chuyên biệt xử lý reset như non_negative_derivative() / non_negative_difference() trong InfluxQL hoặc increase()/derivative(nonNegative: true) trong Flux (hoặc kiểm tra điều kiện val < prev_val trong SQL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tính tỷ lệ lỗi từ các counter lỗi và tổng số yêu cầu qua nhiều máy chủ ra sao?"
+        knowledge: "Quy tắc toán học tránh sai số khi tính tỷ lệ trên nhiều series: phải tính mức tăng (non-negative rate/increase) trên từng máy chủ trước (để xử lý riêng từng counter reset), rồi cộng tổng tốc độ lỗi và cộng tổng tốc độ request qua các máy chủ, sau đó mới thực hiện phép chia (SUM(error_rate) / SUM(total_rate)), thay vì tính tỷ lệ từng máy rồi lấy trung bình cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế truy vấn phát hiện tăng đột biến về độ trễ so với đường cơ sở theo giờ như thế nào?"
+        knowledge: "Kỹ thuật phát hiện bất thường theo đường cơ sở (baseline comparison): tách cùng khung giờ trong quá khứ (ví dụ trung bình/p95 cùng khung giờ của 7 ngày trước hoặc cửa sổ trượt dài 1–6 giờ ngay trước đó) để tính độ lệch chuẩn hoặc tỷ lệ phần trăm thay đổi so với cửa sổ hiện tại, giúp phân biệt đột biến thật với biến động lưu lượng tự nhiên theo chu kỳ ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tính percentile hoặc các thống kê phân bố cho metrics có nhiều quan sát theo thời gian như thế nào?"
+        knowledge: "Sử dụng hàm percentile(field, N) (InfluxQL) hoặc quantile(q: 0.95) (Flux) / approx_percentile_cont (SQL v3) trên cửa sổ thời gian. Cần hiểu giới hạn không thể cộng gộp trực tiếp (non-additive): không được lấy trung bình các giá trị p95 đã downsampling trước; nếu cần tổng hợp nhiều cấp, phải lưu trữ cấu trúc histogram/t-digest hoặc bucket phân bố từ nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tránh kết luận sai khi biểu đồ trung bình che giấu các đỉnh bất thường như thế nào?"
+        knowledge: "Phép lấy trung bình (mean) làm phẳng các gai nhọn (spikes) ngắn hạn và che khuất trải nghiệm tệ nhất của nhóm nhỏ người dùng/thiết bị. Cách khắc phục là luôn hiển thị song song min/max (đặc biệt trên biểu đồ downsampling), dùng các phân vị cao (p95, p99) cho độ trễ, hoặc xem heatmap phân bố giá trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn tổng hợp trước dữ liệu hay truy vấn trực tiếp dựa trên tần suất sử dụng và yêu cầu độ chính xác ra sao?"
+        knowledge: "Đánh đổi giữa chi phí lưu trữ/độ trễ cập nhật và tốc độ truy vấn: truy vấn trực tiếp trên dữ liệu thô phù hợp cho điều tra sự cố chi tiết gần đây và câu hỏi ad-hoc đa chiều; tổng hợp trước (pre-aggregation/downsampling) phù hợp cho dashboard truy cập liên tục với phạm vi nhiều tuần/tháng hoặc bộ chỉ số cố định để tránh quét hàng triệu điểm mỗi lần tải trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác minh kết quả downsampling có giữ đúng ý nghĩa của tổng, trung bình và counter ra sao?"
+        knowledge: "Kiểm tra ngữ nghĩa phép toán khi nén dữ liệu: tổng (sum) phải cộng tổng các bucket con; trung bình (mean) trên các khoảng có số mẫu không đều phải tính bình quân gia quyền theo count (lưu cả sum và count thay vì lấy mean của các mean); còn counter phải lưu giá trị cuối (last) hoặc tổng increase/delta không âm thay vì mean để không mất số đếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế báo cáo so sánh cùng một chỉ số giữa hai giai đoạn thời gian khác nhau như thế nào?"
+        knowledge: "Kỹ thuật time-shift comparison: truy vấn hai lát cắt thời gian tách biệt (ví dụ hôm nay và cùng giờ tuần trước), dùng hàm dịch trục thời gian (timeShift() trong Flux hoặc cộng offset vào cột timestamp trong SQL) để căn chỉnh hai chuỗi về cùng trục thời gian hiển thị trước khi JOIN theo timestamp và tag để tính hiệu số hoặc phần trăm tăng trưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích vì sao truy vấn theo thời gian nhanh nhưng truy vấn lọc theo một thuộc tính cụ thể lại chậm ra sao?"
+        knowledge: "Cơ chế lọc vật lý: thời gian là khóa phân vùng chính (shard/time blocks) nên lọc theo thời gian hẹp cắt bỏ nhanh dữ liệu; nhưng nếu thuộc tính lọc là một field (không được đánh chỉ mục) thì engine phải đọc và giải nén toàn bộ chuỗi trong khoảng thời gian đó để kiểm tra điều kiện, hoặc nếu lọc bằng biểu thức regex lỏng trên tag có cardinality cực cao sẽ làm bùng nổ chi phí quét series index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ dùng các công cụ hoặc phương thức kiểm tra truy vấn phù hợp với phiên bản InfluxDB để tìm nút thắt như thế nào?"
+        knowledge: "Công cụ phân tích truy vấn theo thế hệ: trong 1.x dùng EXPLAIN / EXPLAIN ANALYZE của InfluxQL để xem số shard, số series và blocks đọc; trong 2.x dùng Flux profiler (import \"profiler\", profiler.enabledProfilers) để đo thời gian từng bước (Query, Queue, Compile, Execute); trong 3.x dùng EXPLAIN / EXPLAIN ANALYZE của DataFusion SQL để xem kế hoạch quét tệp Parquet và thời gian từng toán tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giới hạn số series, số điểm và độ rộng khoảng thời gian để bảo vệ hệ thống khỏi truy vấn nặng ra sao?"
+        knowledge: "Các rào cản bảo vệ truy vấn (query guardrails): giới hạn thời gian chạy tối đa (query-timeout / max-select-point / max-select-series trong 1.x, memory/concurrency limits trong 2.x/3.x), bắt buộc chọn khoảng thời gian tối đa ở lớp API/Grafana datasource, chặn regex wildcard mở rộng quá mức và dùng limit()/sample() khi thăm dò dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ tổ chức dashboard có hàng chục biểu đồ đồng thời để giảm lượng dữ liệu quét và độ trễ như thế nào?"
+        knowledge: "Tối ưu kiến trúc dashboard: dùng truy vấn chung (shared query / transform trong Grafana) khi nhiều panel cùng đọc chung một measurement nhưng chỉ khác field; thiết lập biến $__interval hợp lý và tắt auto-refresh quá dày (ví dụ 5s cho biểu đồ 7 ngày); trỏ các biểu đồ phạm vi dài (trên vài ngày) sang bucket/bảng đã downsampling sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra tính nhất quán của chỉ số giữa dashboard và dữ liệu gốc bằng những bước nào?"
+        knowledge: "Quy trình đối soát số liệu dashboard: trích xuất đúng câu truy vấn sinh ra từ panel (kèm giá trị biến template, khoảng thời gian UTC và độ rộng cửa sổ $__interval), chạy trực tiếp trên CLI/UI gốc so sánh với điểm thô chưa tổng hợp, kiểm tra khác biệt về hàm tổng hợp mặc định, múi giờ hiển thị hoặc quy tắc xử lý giá trị thiếu (fill)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiến trúc Plugin và Biến đổi dữ liệu trong Telegraf"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của Telegraf trong pipeline thu thập, biến đổi và đẩy dữ liệu vào InfluxDB như thế nào?"
+        knowledge: "Telegraf là agent thu thập metrics dạng plugin nhẹ (viết bằng Go), hoạt động theo mô hình pipeline bốn giai đoạn: thu thập dữ liệu từ nguồn (Inputs), chuẩn hóa/lọc/làm giàu tại chỗ (Processors), tính toán tổng hợp cục bộ theo chu kỳ (Aggregators) và đóng gói đệm batch đẩy về InfluxDB hoặc hệ thống đích (Outputs)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn input plugin của Telegraf để lấy CPU, bộ nhớ, đĩa và mạng từ máy chủ ra sao?"
+        knowledge: "Các input plugin hệ thống cốt lõi gồm inputs.cpu, inputs.mem, inputs.disk, inputs.diskio và inputs.net (cùng inputs.system/processes). Cần biết cấu hình chọn lọc như bỏ qua filesystem ảo (ignore_fs trong inputs.disk), lọc giao diện mạng thực (interfaces trong inputs.net) và chọn có thu thập per-cpu hay total-cpu để tránh tạo thừa series không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thu thập metrics từ một dịch vụ chỉ cung cấp HTTP endpoint bằng Telegraf như thế nào?"
+        knowledge: "Lựa chọn input plugin theo định dạng dữ liệu mà HTTP endpoint trả về: dùng inputs.http với data_format = 'json' / 'json_v2' (cấu hình json_query, tag_keys, timestamp_key) cho REST JSON API; dùng inputs.prometheus nếu endpoint xuất chuẩn Prometheus exposition (/metrics); hoặc inputs.http_response nếu chỉ cần đo thời gian phản hồi và mã trạng thái HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dựa vào tiêu chí nào để lựa chọn input plugin có sẵn hay phát triển nguồn thu thập tùy chỉnh?"
+        knowledge: "Tiêu chí đánh giá: kiểm tra danh sách plugin chính thức tích hợp sẵn trước để tận dụng tính ổn định và tối ưu tài nguyên trong cùng tiến trình Telegraf; nếu nguồn đặc thù chưa có plugin, cân nhắc dùng inputs.exec (chạy script ngắn nếu tần suất thưa) hoặc inputs.execd / Starlark / HTTP listener / Socket listener để tránh chi phí fork tiến trình liên tục ở tần suất cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cấu hình output plugin Telegraf tương thích với phiên bản InfluxDB, URL và phương thức xác thực như thế nào?"
+        knowledge: "Phân biệt hai plugin đầu ra chính: outputs.influxdb cho InfluxDB 1.x (dùng urls, database, retention_policy, username/password hoặc token mapping), và outputs.influxdb_v2 cho InfluxDB 2.x/3.x (dùng urls, token, organization, bucket). Lưu ý cấu hình TLS (tls_ca, insecure_skip_verify) và bộ lọc metric (namepass/tagpass) nếu đẩy vào nhiều bucket khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt vai trò của input, processor, aggregator và output plugin trong Telegraf ra sao?"
+        knowledge: "Thứ tự xử lý trong Telegraf: Input sinh ra từng metric; Processor xử lý từng metric đơn lẻ ngay trên luồng đi (đổi tên, ép kiểu, lọc bỏ, bổ sung tag); Aggregator gom nhiều metric trong khoảng period để tính thống kê mới (min, max, mean, quantiles) rồi có thể drop_original để giảm lưu lượng; Output nhận metric cuối cùng để đệm batch và gửi đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế pipeline Telegraf để đổi tên, loại bỏ hoặc bổ sung tags trước khi ghi dữ liệu như thế nào?"
+        knowledge: "Sử dụng các bộ lọc cấu hình chung trên mọi plugin (namedrop/namepass, fielddrop/fieldpass, taginclude/tagexclude) kết hợp các processor chuyên dụng như processors.rename, processors.enum, processors.regex hoặc processors.starlark cho logic điều kiện. Để định tuyến nhiều luồng xử lý khác nhau trong cùng một agent, cần gắn tag định tuyến tạm và kiểm soát order của processor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ dùng processor để loại bỏ dữ liệu nhạy cảm hoặc thuộc tính gây cardinality cao như thế nào?"
+        knowledge: "Dùng tagexclude / fielddrop hoặc processors.regex / processors.override để cắt bỏ hoặc ẩn các thuộc tính PII (email, IP, token trong URL) và thuộc tính động vô hạn (request_id, container_hash, query string) ngay tại edge trước khi gửi về InfluxDB, vừa đảm bảo tuân thủ bảo mật vừa chặn đứng nguy cơ bùng nổ series cardinality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Hiệu năng, Buffer, Giám sát và Quản lý Telegraf"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá ảnh hưởng của interval và collection jitter đến tải thu thập metrics đồng thời ra sao?"
+        knowledge: "Tham số interval quy định chu kỳ lấy mẫu định kỳ; nếu hàng trăm/nghìn máy chủ đồng bộ NTP cùng lấy mẫu và gửi tại đúng giây :00 sẽ tạo hiệu ứng đỉnh tải đồng thời (thundering herd) lên cả dịch vụ nguồn lẫn InfluxDB. Cấu hình collection_jitter (và flush_jitter) phân tán ngẫu nhiên thời điểm thu thập và đẩy dữ liệu trong khoảng cho phép để làm phẳng tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn flush interval, batch size và buffer limit của Telegraf dựa trên đặc điểm mạng và máy chủ như thế nào?"
+        knowledge: "Quan hệ giữa ba tham số trong [agent]: metric_batch_size (số metric tối đa mỗi lần gửi tới output), flush_interval (chu kỳ đẩy định kỳ kể cả khi chưa đầy batch) và metric_buffer_limit (sức chứa bộ đệm tối đa giữ các metric chưa gửi được). Cần đặt metric_buffer_limit đủ lớn cho thời gian mất kết nối ngắn nhưng nằm trong giới hạn RAM an toàn của máy chủ (hoặc bật disk buffer)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế cách Telegraf hoạt động khi InfluxDB không khả dụng trong một khoảng thời gian như thế nào?"
+        knowledge: "Khi output lỗi tạm thời, Telegraf giữ metric trong buffer theo cơ chế vòng tròn (ghi đè metric cũ nhất nếu vượt metric_buffer_limit trong bộ nhớ). Với sự cố kéo dài hoặc yêu cầu không mất dữ liệu khi agent khởi động lại, cần kích hoạt buffer_strategy = 'disk' (ghi đệm ra đĩa cục bộ với dung lượng giới hạn) kết hợp cảnh báo từ log/internal metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tìm nguyên nhân Telegraf thu thập thành công nhưng dữ liệu không xuất hiện trong measurement mong muốn ra sao?"
+        knowledge: "Quy trình gỡ lỗi theo từng chặng của pipeline: chạy thử với --test (in metric ra stdout mà không gửi output) để xác minh Input và Processor tạo đúng tên measurement/tags/fields; kiểm tra có bộ lọc namepass/namedrop hay tagexclude nào vô tình loại bỏ metric trước Output; kiểm tra cấu hình đích (bucket/database/precision) và các lỗi HTTP từ chối ở Output."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra lỗi parse, lỗi xác thực và lỗi timeout trong log Telegraf bằng quy trình nào?"
+        knowledge: "Theo dõi nhật ký Telegraf (bật debug = true tạm thời khi cần điều tra) để phân loại lỗi theo thành phần: [inputs.*] báo lỗi parse JSON/định dạng hoặc kết nối nguồn; [outputs.influxdb*] báo mã HTTP 401/403 (sai token/quyền bucket), 400/422 (lỗi line protocol hoặc field type conflict), 429/503 hoặc context deadline exceeded (quá tải/timeout mạng). Kết hợp inputs.internal để theo dõi metric lỗi tự thân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt sự khác nhau giữa push và pull khi tích hợp hệ thống cảm biến với Telegraf ra sao?"
+        knowledge: "Mô hình Pull (Telegraf chủ động gọi tới thiết bị/endpoint theo interval như SNMP, Modbus, HTTP, Prometheus) dễ kiểm soát nhịp thu thập và phát hiện thiết bị chết nhưng đòi hỏi mạng tới được thiết bị và khó thu sự kiện tức thời; mô hình Push (thiết bị gửi tới Telegraf qua MQTT, HTTP Listener, Socket/StatsD) phù hợp thiết bị sau NAT/tường lửa và sự kiện tức thì nhưng cần bộ đệm/rate-limit chống ngập tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quản lý cấu hình Telegraf cho hàng trăm máy chủ mà vẫn theo dõi được phiên bản và thay đổi như thế nào?"
+        knowledge: "Quản lý cấu hình tập trung theo hạ tầng như mã (IaC): lưu cấu hình trong Git, phân tách file chung và snippet theo vai trò trong thư mục telegraf.d/ (cùng biến môi trường cho host/env/token), triển khai tự động qua Ansible/Chef/DaemonSet Kubernetes hoặc tính năng nạp cấu hình từ xa HTTP (--config URL) và gắn version cấu hình qua global_tags."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm thử một thay đổi cấu hình Telegraf trước khi áp dụng cho toàn bộ hệ thống như thế nào?"
+        knowledge: "Quy trình kiểm thử an toàn nhiều bước: kiểm tra cú pháp và đầu ra line protocol cục bộ bằng telegraf --config ... --test (hoặc --once đẩy vào bucket staging), đối chiếu số lượng series và kiểu dữ liệu field phát sinh, sau đó triển khai thí điểm (canary rollout) trên một vài host đại diện để theo dõi RAM/CPU và log lỗi trước khi đồng bộ diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế nhãn tag để kết hợp metrics từ Telegraf với metadata máy chủ mà vẫn giới hạn cardinality ra sao?"
+        knowledge: "Sử dụng [global_tags] hoặc biến môi trường cấp host để gắn metadata ổn định (env, region, cluster, role, service) vào mọi metric từ Telegraf, nhưng tránh gắn các nhãn thay đổi liên tục theo từng phiên triển khai nhỏ lẻ (như git_commit_sha, pod_restart_count, PID) lên toàn bộ các measurement hệ thống để giữ tổng cardinality ở mức dự báo được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Retention, Downsampling và Ước tính dung lượng lưu trữ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định chính sách retention cho dữ liệu chi tiết theo giây so với dữ liệu tổng hợp theo giờ như thế nào?"
+        knowledge: "Phân tầng vòng đời dữ liệu theo giá trị sử dụng: dữ liệu độ phân giải cao (giây/10s) rất tốn dung lượng nhưng chủ yếu phục vụ điều tra sự cố nóng trong ngắn hạn (vài ngày đến vài tuần); dữ liệu đã tổng hợp (5m, 1h) giữ được xu hướng dung lượng, công suất theo mùa và báo cáo SLA dài hạn (nhiều tháng đến nhiều năm) với chi phí lưu trữ chỉ bằng một phần nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ triển khai retention theo cơ chế phù hợp với phiên bản InfluxDB đang sử dụng ra sao?"
+        knowledge: "Triển khai đúng cơ chế theo thế hệ: InfluxDB 1.x tạo nhiều Retention Policy (DURATION và SHARD DURATION) trong cùng database; InfluxDB 2.x thiết lập trực tiếp retention period trên từng Bucket riêng (ví dụ bucket raw_7d và bucket downsampled_1y); InfluxDB 3.x cấu hình retention theo database/table hoặc chính sách vòng đời lưu trữ dữ liệu trên object storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế downsampling từ dữ liệu thô sang dữ liệu theo phút và theo giờ để giảm chi phí lưu trữ như thế nào?"
+        knowledge: "Kiến trúc downsampling phân cấp: chạy tác vụ định kỳ đọc dữ liệu từ bucket/RP thô trong cửa sổ vừa kết thúc (kèm khoảng đệm lookback nhỏ tránh bỏ sót dữ liệu trễ), tính các hàm tổng hợp phù hợp (mean/min/max/sum/count/last tùy loại chỉ số) rồi ghi sang bucket/measurement dài hạn có retention lớn hơn, đồng thời giữ nguyên cấu trúc tag quan trọng cần cho truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn giữa continuous query, task hoặc cơ chế xử lý khác tùy thế hệ InfluxDB dựa trên điều kiện nào?"
+        knowledge: "Ánh xạ công cụ theo thế hệ: InfluxDB 1.x dùng Continuous Queries (CQ) cho phép tổng hợp InfluxQL định kỳ đơn giản (hoặc Kapacitor khi cần logic phức tạp); InfluxDB 2.x thay bằng Tasks viết bằng Flux với lịch chạy cron/every linh hoạt và quản lý offset; InfluxDB 3.x tách lớp xử lý, thường dùng Scheduled Queries/Processing Engine (tùy phân phối v3) hoặc trình lập lịch ngoài như Python/Airflow/Telegraf aggregator."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lập kế hoạch xóa dữ liệu quá hạn mà vẫn giữ được số liệu tổng hợp cho báo cáo dài hạn ra sao?"
+        knowledge: "Nguyên tắc tách rời lưu trữ thô và lưu trữ tổng hợp: tuyệt đối không dựa vào việc chạy DELETE thủ công từng dòng trên chuỗi thời gian lớn (vốn rất tốn I/O và chỉ đánh dấu tombstone); thay vào đó tách sẵn hai bucket/RP độc lập, để cơ chế downsampling sao chép số liệu tổng hợp sang bucket dài hạn trước khi bucket thô tự động DROP các shard/tệp hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ ước tính dung lượng lưu trữ theo tốc độ ghi, retention, số series và kích thước điểm đo như thế nào?"
+        knowledge: "Công thức ước tính dung lượng: tổng số điểm lưu = (số series hoạt động x tần suất ghi mỗi giây x thời gian retention tính bằng giây) nhân với kích thước trung bình sau nén mỗi giá trị (trong TSM thường khoảng 1–4 bytes cho số đều đặn, lớn hơn nhiều nếu timestamp ngẫu nhiên hoặc chuỗi text), cộng thêm dung lượng WAL, chỉ mục TSI và không gian trống dự phòng (~30–50%) cho quá trình compaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra rủi ro dữ liệu tăng nhanh khi một service bất ngờ phát sinh nhiều giá trị tag mới ra sao?"
+        knowledge: "Theo dõi sớm dấu hiệu cardinality spike thông qua các chỉ số nội tại của InfluxDB (như influxdb_tsm_series / storage_series_cardinality, dung lượng thư mục _series và tốc độ tạo shard/Parquet files), kết hợp kiểm tra SHOW SERIES CARDINALITY / truy vấn đếm giá trị tag mới theo từng measurement để khoanh vùng đúng tag key vừa bị gắn giá trị động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Cảnh báo (Alerting) và Giám sát ngưỡng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế ngưỡng cảnh báo cho CPU, dung lượng đĩa hoặc nhiệt độ cảm biến có xét đến nhiễu đo như thế nào?"
+        knowledge: "Xử lý nhiễu đo trong cảnh báo: phân biệt chỉ số có biên độ dao động nhanh (CPU, nhiệt độ) cần làm mượt trước khi so ngưỡng (trung bình trượt hoặc phân vị trong cửa sổ 5–10 phút) với chỉ số biến thiên chậm tích lũy (dung lượng đĩa) phù hợp ngưỡng phần trăm kèm dự báo thời gian đầy. Áp dụng vùng trễ (hysteresis — ngưỡng kích hoạt cao hơn ngưỡng hồi phục) để tránh bật/tắt cảnh báo liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn phương pháp cảnh báo theo ngưỡng cố định, tỷ lệ thay đổi hoặc đường cơ sở động ra sao?"
+        knowledge: "Phù hợp hóa thuật toán theo hành vi chỉ số: ngưỡng cố định (static threshold) hiệu quả cho giới hạn vật lý cứng (nhiệt độ tối đa, % đĩa đầy); tỷ lệ thay đổi (rate of change / derivative) bắt nhanh sự cố tăng đột ngột như đĩa sắp đầy trong 2 giờ tới hoặc tốc độ rò rỉ bộ nhớ; đường cơ sở động (baseline theo chu kỳ ngày/tuần hoặc Z-score) phù hợp cho lưu lượng người dùng và độ trễ biến thiên theo giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý trường hợp mất dữ liệu đo để phân biệt thiết bị ngừng gửi với chỉ số thực sự bằng không như thế nào?"
+        knowledge: "Nguyên lý kiểm tra sự hiện diện (Deadman check): một quy tắc ngưỡng giá trị (ví dụ temperature > 80) sẽ không kích hoạt nếu chuỗi dữ liệu trống hoàn toàn. Cần tách riêng quy tắc deadman đếm số điểm nhận được trong khoảng thời gian T (count == 0 hoặc thời gian từ điểm cuối > ngưỡng) để báo mất kết nối thiết bị, đồng thời không dùng fill(0) bên trong luật cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cửa sổ đánh giá và số lần vi phạm ngưỡng để tránh cảnh báo chập chờn như thế nào?"
+        knowledge: "Thiết kế chống nhiễu flapping: cấu hình khoảng thời gian duy trì điều kiện (for / pending duration trong Grafana/Alertmanager hoặc số chu kỳ vi phạm liên tiếp N lần trong Flux checks), đảm bảo cửa sổ đánh giá đủ dài so với chu kỳ thu thập (ví dụ >= 2–3 lần interval của Telegraf) cộng với khoảng trễ bù dữ liệu (offset) để không đánh giá trên cửa sổ chưa nhận đủ điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức thông báo, mức ưu tiên và quy trình xác nhận cảnh báo để người vận hành biết cần xử lý gì như thế nào?"
+        knowledge: "Thiết kế cảnh báo hành động được (actionable alerting): phân cấp mức độ nghiêm trọng (info/warn đi Slack/email, critical/page đánh thức trực ca), gom nhóm (grouping) theo cụm/vùng để tránh bão thông báo khi mất mạng diện rộng, đính kèm thông tin ngữ cảnh (host, tag, giá trị hiện tại, liên kết dashboard và runbook xử lý) cùng cơ chế ack/silence."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá và chọn cơ chế kiểm tra cảnh báo phù hợp với phiên bản InfluxDB và công cụ liên quan như thế nào?"
+        knowledge: "Lựa chọn công cụ theo kiến trúc tổng thể: InfluxDB 1.x truyền thống dùng Kapacitor (TICKscript); InfluxDB 2.x tích hợp sẵn Checks & Notification Rules (dùng Flux Tasks ghi trạng thái vào _monitoring bucket); trong khi các hệ thống đa nguồn và InfluxDB 3.x thường ưu tiên tách lớp cảnh báo sang Grafana Alerting (hỗ trợ InfluxQL/Flux/SQL) để thống nhất quản lý silence, routing và runbook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm thử một quy tắc cảnh báo bằng dữ liệu lịch sử hoặc kịch bản mô phỏng như thế nào?"
+        knowledge: "Phương pháp kiểm chứng trước khi bật chính thức: chạy thử câu truy vấn điều kiện của rule trên dữ liệu lịch sử có sự cố thật (backtesting) để kiểm tra tỷ lệ phát hiện đúng và báo giả (false positive), hoặc bơm luồng dữ liệu mô phỏng (ngưỡng vượt, dao động quanh biên, mất dữ liệu) vào bucket test và xác nhận trạng thái chuyển đổi từ OK -> CRIT -> OK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đo và giới hạn độ trễ từ lúc thiết bị phát số liệu đến lúc cảnh báo được phát ra như thế nào?"
+        knowledge: "Tổng độ trễ cảnh báo bằng tổng của: chu kỳ lấy mẫu (Telegraf interval) + chu kỳ flush/mạng + thời gian chạy task kiểm tra (evaluation frequency + lookback offset) + thời gian duy trì xác nhận vi phạm (for duration) + độ trễ gửi kênh thông báo. Muốn rút ngắn độ trễ phải tối ưu từng khâu mà vẫn giữ cân đối tải truy vấn kiểm tra liên tục lên InfluxDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Giám sát hiệu năng, Kiểm thử tải và Bảo mật InfluxDB"
+    questions:
+      - index: 0
+        question: "Bạn sẽ theo dõi ingestion rate, lỗi ghi, bộ nhớ, CPU và dung lượng đĩa để phát hiện nghẽn hệ thống như thế nào?"
+        knowledge: "Tận dụng bộ metric tự giám sát nội tại của InfluxDB (endpoints /metrics chuẩn Prometheus hoặc database _internal ở 1.x / scraper trong 2.x): theo dõi lưu lượng HTTP write (http_write_request_duration_seconds, write_errors), mức dùng RAM heap/RSS, CPU, I/O đĩa (WAL/compaction) và dung lượng trống để phát hiện sớm tắc nghẽn trước khi tràn bộ đệm client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra những chỉ số nào để xác định truy vấn chậm là do dữ liệu nhiều, cardinality cao hay tài nguyên thiếu?"
+        knowledge: "Phân tách nguyên nhân gốc qua dấu hiệu đặc trưng: cardinality cao biểu hiện qua RAM tăng vọt và số series trong series index lớn dù tổng số điểm ít; quét quá nhiều dữ liệu biểu hiện qua thời gian giải nén TSM/đọc Parquet lớn và số điểm đọc/trả về cao; thiếu tài nguyên biểu hiện qua hàng đợi truy vấn (queries queued), CPU bão hòa hoặc IOPS/disk wait cao khi có nhiều người dùng đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá tác động của các tác vụ nén, hợp nhất hoặc bảo trì lưu trữ tới độ trễ ghi và truy vấn như thế nào?"
+        knowledge: "Cơ chế compaction ở nền (gộp các tệp TSM cấp thấp thành tệp lớn ở 1.x/2.x hoặc gộp các tệp Parquet nhỏ ở 3.x) tiêu tốn CPU và băng thông đọc-ghi đĩa tuần tự đáng kể, đặc biệt khi có nhiều dữ liệu đến trễ (out-of-order) làm kích hoạt compaction lại các shard cũ. Cần theo dõi metric compaction đang chạy, disk I/O util và đối chiếu tương quan với p99 độ trễ ghi/truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế thử nghiệm tải với số lượng thiết bị, tần suất ghi và truy vấn giống môi trường thực tế ra sao?"
+        knowledge: "Nguyên tắc load testing chuỗi thời gian: mô phỏng đúng tỷ lệ series cardinality (số thiết bị x tổ hợp tag thực tế), đúng phân phối kiểu field và độ phân giải timestamp, tạo đồng thời cả luồng ghi liên tục (ví dụ bằng inch hoặc Telegraf/k6) lẫn các truy vấn dashboard/downsampling thực tế qua nhiều khung thời gian (1h, 24h, 7d) để đo độ trễ p95/p99 và ổn định RAM dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ điều chỉnh thiết kế measurement và tags sau khi nhận thấy độ trễ truy vấn hoặc tiêu thụ bộ nhớ tăng cao như thế nào?"
+        knowledge: "Các bước tái cấu trúc giảm cardinality và tối ưu đọc: xác định và chuyển các tag có độ phân tán cao hoặc biến thiên liên tục sang field; hợp nhất các measurement quá rời rạc hoặc tách riêng measurement có mật độ ghi/retention khác hẳn nhau; điều chỉnh shard group duration phù hợp với khoảng truy vấn phổ biến (1.x/2.x); và tạo bucket/measurement downsampling sẵn cho truy vấn dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đề xuất cách bảo vệ endpoint ghi dữ liệu, token truy cập và đường truyền khi thu thập từ thiết bị ngoài mạng nội bộ như thế nào?"
+        knowledge: "Kiến trúc thu thập biên an toàn (edge ingestion): không mở trực tiếp cổng InfluxDB ra Internet; đặt lớp trung gian/gateway (Telegraf Gateway, MQTT Broker hoặc reverse proxy có mTLS/rate-limit) ở vùng DMZ để xác thực thiết bị đầu cuối, lọc dữ liệu và giới hạn băng thông; bắt buộc TLS cho mọi kết nối truyền tải và tách token ghi riêng cho từng nhóm thiết bị với quyền tối thiểu (write-only trên một bucket)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân quyền người ghi dữ liệu, người xem dashboard và người quản trị theo các cơ chế của phiên bản InfluxDB như thế nào?"
+        knowledge: "Mô hình kiểm soát truy cập theo thế hệ: ở 1.x phân quyền READ/WRITE/ALL theo từng database cho user (kết hợp xác thực JWT/basic); ở 2.x áp dụng Token phân quyền chi tiết (Scoped API Tokens) gắn theo Organization, chỉ định rõ read/write trên từng Bucket hoặc tài nguyên cụ thể (telegrafs, tasks, dashboards); ở 3.x dùng token phân quyền theo database/vai trò read/write/admin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế quy trình xoay vòng thông tin xác thực của Telegraf mà không làm mất dữ liệu thu thập như thế nào?"
+        knowledge: "Quy trình zero-downtime token rotation: tạo token mới có cùng phạm vi quyền song song với token cũ (hai token cùng hợp lệ trong thời gian chuyển tiếp), cập nhật token mới vào secret store/cấu hình Telegraf và reload/restart cuốn chiếu (tận dụng buffer cục bộ giữ dữ liệu trong vài giây tải lại), xác minh toàn bộ agent đã chuyển sang ghi bằng token mới qua log/audit trước khi thu hồi (revoke) token cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Sao lưu, Khôi phục, Nâng cấp và Dự báo chi phí"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn cơ chế sao lưu dữ liệu và cấu hình dựa trên đặc điểm triển khai InfluxDB như thế nào?"
+        knowledge: "Lựa chọn phương pháp sao lưu theo thế hệ và môi trường: InfluxDB 1.x dùng influxd backup (-portable) hỗ trợ full/incremental trên từng database/shard; InfluxDB 2.x dùng influx backup (sao lưu cả dữ liệu TSM và metadata BoltDB chứa org, bucket, token, task); với 3.x trên object storage dựa vào snapshot/versioning của S3/object store kèm metadata catalog. Ngoài ra phải sao lưu riêng cấu hình Telegraf và dashboard Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ diễn tập khôi phục InfluxDB và kiểm chứng dữ liệu theo đúng thời điểm, measurement và retention ra sao?"
+        knowledge: "Quy trình diễn tập DR: phục hồi bản backup (influxd restore / influx restore) lên môi trường tách biệt, xác minh danh sách bucket/database, kiểm tra cấu hình retention và các task/CQ có được khôi phục nguyên vẹn không, đối chiếu số lượng điểm đo (count) và giá trị mẫu trên các measurement trọng yếu theo các mốc thời gian cũ và mới nhất, đồng thời đo tổng thời gian thực hiện so với RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định mục tiêu RPO và RTO cho một hệ thống giám sát vận hành và thiết kế phục hồi tương ứng như thế nào?"
+        knowledge: "Cân đối chi phí hạ tầng với mức độ quan trọng của dữ liệu: xác định RPO (lượng dữ liệu mất tối đa chấp nhận được — quyết định tần suất incremental backup hoặc ghi song song dual-write vào hai cụm độc lập / buffer Telegraf) và RTO (thời gian phục hồi tối đa — quyết định dùng cold backup restore, warm standby hoặc high-availability replication/cluster)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lên kế hoạch nâng cấp InfluxDB và Telegraf với bước kiểm tra tương thích API, câu truy vấn và dashboard ra sao?"
+        knowledge: "Lộ trình nâng cấp an toàn: đọc kỹ release notes để phát hiện thay đổi ngắt kết nối (breaking changes về API/query/plugin config), dựng bản sao staging kiểm thử cả pipeline Telegraf lẫn toàn bộ dashboard/alerting; sao lưu toàn bộ trước giờ nâng cấp (lưu ý định dạng metadata/TSM mới thường không hỗ trợ hạ cấp trực tiếp); nâng cấp InfluxDB trước rồi nâng cấp cuốn chiếu Telegraf."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức thử nghiệm di chuyển dữ liệu giữa các thế hệ InfluxDB để kiểm chứng số điểm, kiểu dữ liệu và truy vấn như thế nào?"
+        knowledge: "Kế hoạch migration kiểm soát chất lượng (ví dụ 1.x -> 2.x hoặc sang 3.x): phân tách quá trình dual-write cho dữ liệu mới và xuất/nạp theo lát cắt thời gian (line protocol/Parquet) cho dữ liệu lịch sử; kiểm chứng đối soát số lượng series, số điểm theo từng ngày/measurement, kiểm tra không phát sinh lỗi xung đột kiểu dữ liệu và chạy đối chiếu kết quả giữa truy vấn InfluxQL/Flux/SQL trên hai hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá lựa chọn mở rộng tài nguyên hoặc phân tách workload khi số lượng thiết bị tăng gấp nhiều lần ra sao?"
+        knowledge: "Chiến lược mở rộng theo ngưỡng nghẽn: với OSS đơn nút (1.x/2.x), tối ưu cardinality và nâng cấp RAM/NVMe SSD (scale up) trước, hoặc phân tách theo nhóm thiết bị/tenant sang nhiều instance độc lập (sharding ở tầng Telegraf/gateway) và tách tải truy vấn nặng bằng downsampling/dual-write. Khi cần mở rộng đàn hồi và độ sẵn sàng cao tập trung, cân nhắc kiến trúc cụm (Enterprise/v3 tách compute-storage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lập kế hoạch dự báo chi phí lưu trữ, tài nguyên truy vấn và thời gian lưu giữ trước khi đưa hệ thống vào sản xuất như thế nào?"
+        knowledge: "Mô hình dự báo TCO (Total Cost of Ownership): ước tính từ lưu lượng ghi thực tế (thiết bị x tần suất x số field x hệ số tăng trưởng theo quý), tính dung lượng đa tầng (dữ liệu thô ngắn hạn + dữ liệu downsampling dài hạn + bản sao backup), ước lượng RAM theo series cardinality (nếu dùng engine TSM/TSI) và chi phí đọc/API nếu triển khai trên dịch vụ Cloud quản lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Chẩn đoán sự cố và Thiết kế kiến trúc thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phát hiện nguyên nhân một dashboard không thấy dữ liệu trong 15 phút dù Telegraf vẫn đang chạy như thế nào?"
+        knowledge: "Khoanh vùng sự cố theo từng mắt xích: kiểm tra Telegraf log/internal metrics xem có thu thập và flush được hay đang tích tụ trong buffer do lỗi auth/HTTP từ InfluxDB; kiểm tra lệch đồng hồ/đơn vị timestamp khiến điểm rơi sai khoảng thời gian hiện tại; kiểm tra bucket/measurement và quyền token của dashboard; hoặc kiểm tra task downsampling bị trễ/lỗi nếu dashboard đang đọc từ bucket tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chẩn đoán một pipeline bị mất dữ liệu đúng vào thời điểm mạng không ổn định và đề xuất cách khắc phục ra sao?"
+        knowledge: "Phân tích nguyên nhân mất dữ liệu khi gián đoạn mạng: kiểm tra metric_buffer_limit trên Telegraf có bị tràn gây ghi đè điểm cũ khi mất kết nối lâu hơn sức chứa RAM không, kiểm tra chính sách retry/timeout của output plugin và xem client có gắn timestamp gốc lúc đo hay dùng timestamp server (khiến retry bị gộp sai thời điểm). Khắc phục bằng disk-backed buffer, tăng giới hạn đệm, kích hoạt retry có backoff và lưu nguyên timestamp gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu số series tăng đột biến sau một bản phát hành ứng dụng, bạn sẽ truy tìm tag gây vấn đề và khôi phục hiệu năng như thế nào?"
+        knowledge: "Quy trình ứng cứu cardinality explosion: truy vấn thống kê series cardinality theo từng measurement để xác định measurement tăng vọt, kiểm tra tag key nào có số tag value tăng bất thường (SHOW TAG VALUES CARDINALITY / truy vấn nhóm tag); chặn ngay ở nguồn hoặc dùng Telegraf tagexclude/processors.override để cắt bỏ tag lỗi; và cô lập/xóa dữ liệu hoặc thu ngắn retention của shard bị nhiễm để giải phóng RAM chỉ mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu biểu đồ nhiệt độ có khoảng trống khi thiết bị mất kết nối, bạn sẽ giải thích cách hiển thị và tổng hợp để tránh gây hiểu nhầm như thế nào?"
+        knowledge: "Giải thích cho các bên liên quan sự khác nhau giữa không có số đo (mất dữ liệu) và nhiệt độ bằng 0 hoặc không đổi: trên biểu đồ cần hiển thị đứt đoạn hoặc vùng đánh dấu mất kết nối (connect nulls: false / fill(null)) thay vì nối thẳng hay điền 0; khi tính thống kê báo cáo (mean, min, max) cần báo kèm chỉ số độ phủ dữ liệu (data completeness % = count thực tế / count kỳ vọng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu báo cáo theo giờ không khớp dữ liệu chi tiết, bạn sẽ kiểm tra timestamp, múi giờ, cửa sổ và downsampling ra sao?"
+        knowledge: "Checklist truy vết sai lệch báo cáo downsampling: kiểm tra căn chỉnh ranh giới cửa sổ thời gian (đầu/cuối giờ theo UTC hay múi giờ địa phương), kiểm tra dữ liệu đến trễ sau khi task theo giờ đã chạy qua (thiếu lookback/offset), kiểm tra phép toán tổng hợp (lấy mean của mean thay vì bình quân gia quyền, hoặc xử lý sai counter reset), và kiểm tra có điểm đo bị ghi đè hay lọc tag khác nhau không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu phải triển khai giám sát cho 10.000 cảm biến với dữ liệu chi tiết lưu một tuần và dữ liệu tổng hợp lưu một năm, bạn sẽ thiết kế kiến trúc InfluxDB và Telegraf như thế nào?"
+        knowledge: "Kiến trúc tham chiếu quy mô 10.000 cảm biến: tầng thu thập dùng cụm Telegraf Gateway/MQTT (hoặc phân mảnh theo khu vực) có collection/flush jitter, batching, disk buffer và kiểm soát tag cardinality chặt chẽ (sensor_id, zone, model); tầng InfluxDB tách hai bucket/database độc lập (raw retention 7 ngày và downsampled retention 1 năm theo 5m/1h giữ đủ mean/min/max/count), chạy task tổng hợp có lookback, giám sát nội tại kèm Grafana dashboard/alerting (bao gồm deadman check) và quy trình backup định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,343 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Bản chất các Yếu tố Xác thực (Knowledge, Possession, Inherence)"
+    cases:
+      - index: 0
+        situation: "Một cổng VPN yêu cầu mật khẩu và mã PIN do chính người dùng đặt, nhưng nhóm vận hành đang xem hai thông tin này là hai yếu tố độc lập."
+        resolve: "Thay thế mã PIN tự đặt bằng một yếu tố thuộc nhóm sở hữu hoặc sinh trắc học thực sự (như khóa bảo mật phần cứng FIDO2 hoặc ứng dụng TOTP/push trên thiết bị riêng). Chỉ giữ lại cơ chế hai bước cùng nhóm khi dùng để mở khóa nhanh phiên cục bộ sau khi đã hoàn tất xác thực đa yếu tố trước đó."
+        knowledge: "Xác thực đa yếu tố (MFA) thực thụ đòi hỏi ít nhất hai nhóm yếu tố độc lập: thứ bạn biết (knowledge), thứ bạn có (possession) và thứ bạn là (inherence). Mật khẩu và mã PIN đều thuộc nhóm knowledge nên chỉ là xác thực hai bước cùng loại, không chống được kịch bản lộ thông tin qua phishing hay keylogger."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng yêu cầu mật khẩu và câu hỏi bảo mật về tên trường cũ, trong khi cả hai thông tin đều có thể bị thu thập từ mạng xã hội."
+        resolve: "Loại bỏ câu hỏi bảo mật tĩnh khỏi luồng xác thực và khôi phục, thay bằng yếu tố sở hữu khó giả mạo như ứng dụng tạo mã (authenticator) hoặc passkey/FIDO2. Nếu bắt buộc cần câu hỏi dự phòng trong quy trình hỗ trợ thủ công, phải kết hợp thêm kênh xác minh ngoài băng (out-of-band) và bằng chứng sở hữu thiết bị."
+        knowledge: "Câu hỏi bảo mật dựa trên thông tin cá nhân dễ tra cứu qua OSINT thuộc nhóm yếu tố biết (knowledge) nhưng có entropy rất thấp và tính bí mật kém. Theo nguyên lý đánh giá độ mạnh yếu tố (như NIST SP 800-63B), thông tin công khai hoặc dễ suy đoán không đáp ứng yêu cầu độc lập và bí mật cho MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhân viên đăng nhập bằng mật khẩu rồi nhận OTP qua email công ty, nhưng hộp thư đó dùng cùng mật khẩu và chưa bật MFA."
+        resolve: "Tách biệt hoàn toàn kênh nhận OTP khỏi tài khoản dùng chung mật khẩu, đồng thời bật MFA bắt buộc bằng thiết bị sở hữu (FIDO2 hoặc TOTP) cho chính hộp thư công ty và cấm dùng lại mật khẩu giữa các dịch vụ. Chỉ xem email là kênh phụ khi hộp thư được bảo vệ độc lập ở mức đảm bảo cao hơn hoặc tương đương."
+        knowledge: "Yếu tố thứ hai chỉ có giá trị khi điểm lỗi đơn (single point of failure) bị loại bỏ; nếu mật khẩu chính mở được cả email nhận OTP thì kẻ tấn công chỉ cần một yếu tố để vượt qua cả hai bước. Đây là hiện tượng phụ thuộc vòng tròn (circular dependency) làm sụp đổ tính độc lập của cơ chế sở hữu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kênh Viễn thông (SMS và Voice OTP) và Rủi ro Đánh chặn"
+    cases:
+      - index: 0
+        situation: "Một khách hàng bị chiếm số điện thoại qua SIM swap và kẻ tấn công dùng SMS OTP để vượt qua bước xác minh tài khoản ngân hàng."
+        resolve: "Ngừng sử dụng SMS OTP cho tài khoản ngân hàng hoặc thao tác nhạy cảm, chuyển sang passkey/FIDO2 hoặc ứng dụng xác thực gắn thiết bị (app-based OTP/push có ký mật mã). Với khách hàng chưa kịp nâng cấp, áp dụng thời gian chờ làm mát (cooling-off period) và chặn phát hành OTP khi phát hiện sự kiện đổi SIM/IMSI từ nhà mạng."
+        knowledge: "SIM swap cho phép kẻ tấn công chuyển quyền kiểm soát số điện thoại sang SIM khác thông qua kỹ nghệ xã hội hoặc lỗ hổng quy trình nhà mạng, khiến SMS OTP mất tính bảo đảm của yếu tố sở hữu. Ngoài SIM swap, kênh PSTN/SMS còn dễ tổn thương trước đánh chặn giao thức SS7/Diameter và chuyển tiếp tin nhắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên thường xuyên công tác quốc tế nhận SMS OTP chậm hoặc không nhận được khi roaming, khiến họ không thể truy cập hệ thống đúng giờ."
+        resolve: "Cung cấp phương thức MFA không phụ thuộc mạng viễn thông di động như khóa bảo mật FIDO2 hoặc ứng dụng TOTP hoạt động ngoại tuyến (chỉ cần đồng hồ chính xác). Chỉ duy trì SMS ở mức dự phòng hạn chế và hướng dẫn nhân viên đăng ký sẵn phương thức ngoại tuyến trước khi đi công tác."
+        knowledge: "SMS phụ thuộc vào định tuyến giữa các nhà mạng quốc tế và kết nối roaming, dẫn đến độ trễ cao, rớt bản tin và rủi ro đi qua nhà mạng trung gian kém tin cậy. Các thuật toán ngoại tuyến như TOTP (RFC 6238) hoặc giao thức mật mã cục bộ FIDO2 loại bỏ hoàn toàn sự phụ thuộc vào hạ tầng viễn thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trung tâm chăm sóc khách hàng cho phép chuyển sang cuộc gọi thoại để nhận mã khi SMS thất bại, nhưng quy trình xác minh số điện thoại chưa được rà soát."
+        resolve: "Áp dụng kiểm tra tình trạng chuyển hướng cuộc gọi (call forwarding), phân loại số VoIP/số ảo và lịch sử thay đổi thuê bao trước khi cho phép chuyển sang voice OTP. Phương án bền vững hơn là thay kênh fallback qua thoại bằng ứng dụng xác thực hoặc quy trình xác minh danh tính đa bước có kiểm duyệt."
+        knowledge: "Fallback sang kênh yếu hơn tạo ra hiệu ứng mắt xích yếu nhất (weakest-link downgrade): kẻ tấn công có thể cố tình làm lỗi SMS để ép hệ thống chuyển sang voice OTP vốn dễ bị chuyển tiếp cuộc gọi hoặc khai thác hộp thư thoại. Rà soát loại thuê bao và trạng thái chuyển hướng là điều kiện tiên quyết nếu buộc phải dùng kênh thoại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "TOTP, HOTP và Push MFA"
+    cases:
+      - index: 0
+        situation: "Người dùng quét mã QR TOTP tại một máy tính công cộng và sau đó phát hiện có ảnh chụp màn hình mã thiết lập được lưu trong thư mục tải xuống."
+        resolve: "Thu hồi ngay secret seed hiện tại của người dùng, xóa vĩnh viễn tệp ảnh trên máy công cộng và yêu cầu đăng ký lại TOTP trên thiết bị cá nhân trong môi trường tin cậy; đồng thời tắt tính năng tải ảnh QR và rút ngắn thời gian hiệu lực của URI otpauth trong lúc thiết lập. Ưu tiên dùng FIDO2/passkey để tránh lộ khóa bí mật dưới dạng mã QR."
+        knowledge: "TOTP dựa trên khóa bí mật đối xứng (shared secret) được nhúng trực tiếp trong mã QR; bất kỳ ai sở hữu chuỗi bí mật này đều có thể nhân bản bộ tạo mã và sinh OTP hợp lệ vô thời hạn. Việc lưu ảnh chụp màn hình trên thiết bị dùng chung làm rò rỉ vĩnh viễn yếu tố sở hữu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm nhân viên nhập mã TOTP liên tục thất bại sau khi điện thoại mới bị lệch đồng hồ vài phút so với máy chủ xác thực."
+        resolve: "Hướng dẫn người dùng bật đồng bộ thời gian tự động qua mạng (NTP) trên điện thoại và kiểm tra đồng bộ NTP phía máy chủ xác thực. Chỉ mở rộng cửa sổ chấp nhận độ lệch (clock skew window) ở mức rất nhỏ (thường cộng trừ 1 bước 30 giây) hoặc dùng cơ chế hiệu chỉnh độ lệch có giới hạn tạm thời, tránh mở quá rộng gây giảm an toàn."
+        knowledge: "TOTP (RFC 6238) tính mã theo hàm HMAC dựa trên khóa bí mật và bộ đếm thời gian hiện tại chia cho bước thời gian (thường 30 giây). Nếu đồng hồ thiết bị lệch vài phút so với máy chủ, hai bên sẽ tính ở các khoảng thời gian khác nhau dẫn đến sai mã liên tục; mở rộng cửa sổ thời gian quá lớn lại tăng cơ hội dùng lại mã cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thiết bị tạo mã HOTP ngoại tuyến bị lệch bộ đếm sau nhiều lần người dùng bấm nút nhưng không gửi mã đến máy chủ."
+        resolve: "Thiết lập cửa sổ tìm kiếm phía trước (look-ahead window) hợp lý trên máy chủ (ví dụ 5 đến 10 bước) để tự đồng bộ lại bộ đếm khi nhận một mã hợp lệ trong khoảng đó; nếu lệch vượt ngưỡng, triển khai luồng tái đồng bộ yêu cầu nhập liên tiếp hai mã hợp lệ kế nhau hoặc cấp lại token mới."
+        knowledge: "HOTP (RFC 4226) sử dụng bộ đếm tăng đơn điệu thay cho đồng hồ thời gian thực: mỗi lần nhấn tạo mã trên token làm tăng bộ đếm cục bộ nhưng máy chủ chỉ tăng khi xác minh thành công. Nếu thiếu look-ahead window và quy trình tái đồng bộ hai mã liên tiếp, thiết bị và máy chủ sẽ mất đồng bộ vĩnh viễn (desynchronization)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhân viên nhận hàng chục thông báo push MFA trong đêm và cuối cùng bấm Approve để các thông báo ngừng xuất hiện."
+        resolve: "Chuyển từ nút bấm Approve/Deny đơn giản sang push MFA có number matching (bắt buộc nhập đúng con số hiển thị ở màn hình đăng nhập), áp dụng giới hạn tốc độ gửi push và tự động chặn tạm thời khi phát hiện nhiều lần từ chối hoặc yêu cầu liên tiếp. Đào tạo nhân viên không bao giờ duyệt thông báo không do mình khởi tạo và báo ngay cho bộ phận bảo mật."
+        knowledge: "Đây là kỹ thuật tấn công MFA fatigue (prompt bombing): kẻ tấn công dùng mật khẩu đã đánh cắp gửi liên tục yêu cầu push để gây phiền nhiễu và lợi dụng thói quen bấm nhầm hoặc mệt mỏi của nạn nhân. Cơ chế number matching buộc người dùng phải chứng kiến trực tiếp phiên đăng nhập đang chờ, triệt tiêu khả năng phê duyệt mù."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng đã bật number matching cho push MFA nhưng màn hình phê duyệt vẫn không hiển thị tên dịch vụ, vị trí hoặc thông tin phiên đăng nhập."
+        resolve: "Bổ sung ngữ cảnh đăng nhập đầy đủ lên thông báo push gồm tên ứng dụng/dịch vụ, địa chỉ IP hoặc vị trí ước lượng, loại thiết bị/trình duyệt và thời gian yêu cầu; hướng dẫn người dùng từ chối ngay nếu thấy thông tin sai lệch. Với nhóm rủi ro cao, chuyển sang FIDO2/WebAuthn vì push có ngữ cảnh vẫn có thể bị lừa nếu người dùng đang tương tác với trang giả theo thời gian thực."
+        knowledge: "Number matching chỉ chứng minh người dùng có mặt trước màn hình đang hiển thị con số đó, nhưng không tự chứng minh màn hình đó thuộc về dịch vụ hợp lệ hay trang proxy giả mạo. Hiển thị ngữ cảnh phiên giúp người dùng phát hiện vị trí, thiết bị hoặc ứng dụng bất thường trước khi xác nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xác thực Chống Phishing, FIDO2/Passkey và Sinh trắc học"
+    cases:
+      - index: 0
+        situation: "Kẻ tấn công dùng trang đăng nhập giả để chuyển tiếp mật khẩu và OTP TOTP theo thời gian thực trước khi mã hết hạn."
+        resolve: "Nâng cấp sang phương thức xác thực chống phishing có ràng buộc nguồn gốc (origin-bound) như FIDO2/WebAuthn hoặc passkey cho mọi tài khoản trọng yếu. Trong giai đoạn chuyển tiếp khi vẫn còn dùng TOTP, kết hợp kiểm tra ngữ cảnh thiết bị được quản lý, giới hạn mạng tin cậy và giám sát dấu hiệu đăng nhập qua proxy."
+        knowledge: "Tấn công Adversary-in-the-Middle (AiTM) dùng reverse proxy trung chuyển cả mật khẩu, OTP ngắn hạn và chiếm luôn session cookie sau khi xác thực thành công. Các mã OTP do người dùng đọc và nhập tay đều không kiểm chứng được tên miền, trong khi FIDO2/WebAuthn ký challenge gắn chặt với origin/RP ID nên không ký cho trang giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp triển khai passkey đồng bộ qua tài khoản cloud cá nhân, nhưng chưa đánh giá rủi ro khi tài khoản cloud bị chiếm."
+        resolve: "Phân loại hệ thống theo mức độ nhạy cảm: với tài khoản đặc quyền hoặc dữ liệu mật, bắt buộc dùng passkey gắn thiết bị phần cứng không đồng bộ (device-bound passkey / hardware security key) kèm kiểm tra attestation; với tài khoản phổ thông, yêu cầu tài khoản cloud đồng bộ phải bật MFA mạnh và thiết bị có khóa màn hình sinh trắc học/PIN."
+        knowledge: "Synced passkey cải thiện tính sẵn sàng và khôi phục nhưng biến tài khoản cloud đồng bộ thành điểm tin cậy mới (trust anchor): nếu tài khoản cloud bị chiếm, kẻ tấn công có thể đồng bộ khóa riêng sang thiết bị khác. Device-bound passkey giữ khóa riêng cố định trong chip bảo mật phần cứng, phù hợp môi trường yêu cầu mức đảm bảo cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quản trị viên làm mất khóa bảo mật FIDO2 duy nhất và cần khôi phục quyền truy cập vào hệ thống quản trị hạ tầng."
+        resolve: "Áp dụng chính sách bắt buộc đăng ký tối thiểu hai khóa bảo mật vật lý độc lập (một khóa dùng hằng ngày, một khóa dự phòng cất tại nơi an toàn) trước khi cấp quyền quản trị. Trong sự cố hiện tại, kích hoạt quy trình khôi phục có phê duyệt kép (dual-control) hoặc dùng tài khoản break-glass có kiểm toán để thu hồi khóa mất và cấp khóa mới."
+        knowledge: "Khóa FIDO2 thuần túy không cho phép trích xuất hay sao chép khóa riêng, nên mất khóa duy nhất sẽ dẫn đến tự khóa (lockout) nếu không có thiết bị dự phòng. Nguyên tắc vận hành an toàn yêu cầu dự phòng N+1 thiết bị phần cứng hoặc cơ chế break-glass kiểm soát chặt thay vì hạ cấp sang SMS hoặc email."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhân viên thời vụ không có điện thoại thông minh riêng nhưng chính sách MFA của công ty chỉ chấp nhận ứng dụng tạo mã trên smartphone."
+        resolve: "Cấp phát khóa bảo mật phần cứng FIDO2 (USB/NFC) hoặc hardware TOTP token thuộc tài sản doanh nghiệp cho nhân viên thời vụ sử dụng và thu hồi khi kết thúc hợp đồng. Không yêu cầu nhân viên dùng nhờ điện thoại của người khác hoặc tạo ngoại lệ tắt MFA vì thiếu smartphone cá nhân."
+        knowledge: "Chính sách MFA không thể giả định mọi người dùng đều có điện thoại thông minh cá nhân (BYOD). Các chuẩn xác thực hiện đại hỗ trợ đa dạng thiết bị sở hữu độc lập như security key vật lý hoặc token phần cứng chuyên dụng, vừa đảm bảo khả năng tiếp cận công bằng vừa giữ nguyên mức bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống dùng sinh trắc học trên điện thoại để mở khóa khóa riêng của passkey, nhưng tài liệu nội bộ mô tả dữ liệu khuôn mặt được gửi đến máy chủ."
+        resolve: "Kiểm tra lại luồng kỹ thuật thực tế và đính chính tài liệu nếu chỉ là hiểu nhầm thuật ngữ; nếu hệ thống đang thật sự truyền dữ liệu khuôn mặt thô lên máy chủ, phải thiết kế lại để đối chiếu sinh trắc học hoàn toàn cục bộ trên thiết bị theo chuẩn WebAuthn/FIDO2, chỉ gửi chữ ký mật mã và cờ xác minh người dùng (User Verified) về máy chủ."
+        knowledge: "Trong kiến trúc FIDO2/Passkey chuẩn, dữ liệu sinh trắc học không bao giờ rời khỏi thiết bị mà được xử lý cục bộ trong vùng bảo mật phần cứng (Secure Enclave/TEE) để mở khóa khóa riêng ký thử thách. Cơ chế này bảo vệ quyền riêng tư sinh trắc học khỏi nguy cơ lộ mẫu trên máy chủ đồng thời vẫn đạt xác thực hai yếu tố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thiết bị Đáng tin cậy, Phiên Sau MFA và MFA Thích ứng"
+    cases:
+      - index: 0
+        situation: "Người dùng đăng nhập trên máy kiosk dùng chung và trình duyệt vẫn giữ trạng thái thiết bị đáng tin cậy sau khi người trước đã rời đi."
+        resolve: "Cấm tùy chọn tin cậy thiết bị ('Remember this device') trên máy kiosk, máy công cộng hoặc thiết bị không do tổ chức quản lý; buộc đăng xuất hoàn toàn, xóa cookie/dữ liệu trình duyệt khi hết phiên và cấu hình chính sách bắt buộc thử thách MFA cho mọi lần đăng nhập từ thiết bị ngoài quản lý."
+        knowledge: "Trạng thái thiết bị đáng tin cậy dựa trên token lưu cục bộ trong trình duyệt để bỏ qua bước MFA ở các lần sau, coi trình duyệt đó như bằng chứng sở hữu thay thế. Trên thiết bị dùng chung, token này không còn gắn với một cá nhân duy nhất mà cho phép người dùng tiếp theo bỏ qua MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm bảo mật xem device fingerprint dựa trên trình duyệt và địa chỉ IP là yếu tố MFA thứ hai để thay thế khóa bảo mật."
+        resolve: "Loại bỏ việc coi device fingerprint và địa chỉ IP là yếu tố MFA thay thế; chỉ sử dụng chúng làm tín hiệu đánh giá rủi ro (risk signals) để điều chỉnh tần suất hoặc độ mạnh thử thách MFA. Mọi tài khoản vẫn phải xác thực bằng yếu tố sở hữu có kiểm chứng mật mã như FIDO2 hoặc TOTP."
+        knowledge: "Device fingerprint trình duyệt và địa chỉ IP là thuộc tính thụ động dễ bị giả mạo, sao chép hoặc thay đổi qua NAT/VPN/proxy và không chứng minh quyền kiểm soát khóa bí mật. Chúng chỉ phù hợp làm ngữ cảnh bổ trợ trong kiểm soát truy cập thích ứng, không đáp ứng tiêu chuẩn một yếu tố xác thực độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Cookie phiên của một nhân viên bị đánh cắp sau khi họ hoàn thành MFA, và kẻ tấn công dùng cookie đó truy cập mà không thấy thử thách mới."
+        resolve: "Rút ngắn thời gian sống của phiên, áp dụng cơ chế ràng buộc token với thiết bị hoặc kênh truyền (như DPoP, mTLS hoặc kiểm soát thiết bị được quản lý), theo dõi bất thường IP/vị trí trong suốt phiên và bắt buộc step-up MFA trước thao tác nhạy cảm. Thu hồi ngay phiên khi phát hiện dấu hiệu chuyển đổi môi trường bất thường."
+        knowledge: "MFA truyền thống chỉ bảo vệ thời điểm khởi tạo phiên (login-time); nếu phiên sau MFA chỉ dựa vào bearer cookie thuần túy thì kẻ chiếm cookie (session hijacking hoặc AiTM) sẽ kế thừa toàn bộ trạng thái đã qua MFA. Bảo mật phiên hiện đại đòi hỏi đánh giá truy cập liên tục (Continuous Access Evaluation) và xác thực tăng cường theo hành động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhân viên đăng nhập từ quốc gia và thiết bị chưa từng dùng, nhưng hệ thống chỉ kiểm tra mật khẩu vì chính sách MFA thích ứng chưa được cấu hình."
+        resolve: "Thiết lập chính sách MFA thích ứng (Adaptive MFA) tự động yêu cầu thử thách MFA mạnh (ưu tiên FIDO2 hoặc push number matching) hoặc chặn truy cập khi phát hiện tín hiệu rủi ro như quốc gia lạ, di chuyển bất khả thi (impossible travel), thiết bị mới hay IP ẩn danh. Kết hợp chính sách MFA cơ sở cho toàn bộ đăng nhập từ bên ngoài."
+        knowledge: "MFA thích ứng đánh giá ngữ cảnh mỗi yêu cầu truy cập (vị trí địa lý, uy tín IP, trạng thái thiết bị, thói quen người dùng) để nâng mức xác thực tương xứng với rủi ro. Không nên dùng adaptive policy để miễn MFA hoàn toàn cho hệ thống trọng yếu, mà dùng để siết chặt thử thách và chọn yếu tố mạnh hơn khi rủi ro tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng đã đăng nhập bình thường nhưng cần phê duyệt một khoản chuyển tiền lớn, trong khi ứng dụng chưa có quy tắc step-up authentication cho giao dịch rủi ro cao."
+        resolve: "Triển khai step-up authentication bắt buộc người dùng xác thực lại bằng yếu tố mạnh (kèm xác nhận chi tiết giao dịch) ngay tại thời điểm phê duyệt khoản chuyển tiền lớn hoặc thay đổi cấu hình bảo mật, bất kể phiên đăng nhập trước đó còn hạn. Giới hạn hiệu lực của lần xác thực tăng cường này chỉ cho đúng giao dịch đang thực hiện."
+        knowledge: "Step-up authentication thực thi nguyên tắc đảm bảo theo từng thao tác (per-action assurance) thay vì tin cậy mặc định vào phiên đăng nhập ban đầu. Biện pháp này ngăn chặn hiệu quả thiệt hại khi phiên bị chiếm đoạt sau đăng nhập hoặc khi người dùng rời máy mà chưa khóa màn hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Ràng buộc Giao dịch và Kiểm soát Vòng đời OTP"
+    cases:
+      - index: 0
+        situation: "Một cổng thanh toán chấp nhận OTP hợp lệ nhưng mã không gắn với số tiền và tài khoản thụ hưởng đang được xác nhận."
+        resolve: "Áp dụng cơ chế ràng buộc giao dịch (Dynamic Linking): liên kết mã OTP hoặc chữ ký phê duyệt trực tiếp với mã định danh giao dịch, số tiền và tài khoản thụ hưởng cụ thể, đồng thời hiển thị rõ các thông số này trên thiết bị xác nhận để người dùng kiểm tra trước khi duyệt. Từ chối giao dịch nếu tham số thực thi sai khác so với tham số đã gắn mã."
+        knowledge: "Nếu OTP không gắn với nội dung giao dịch (non-linked OTP), mã độc trên trình duyệt hoặc kẻ tấn công trung gian có thể âm thầm đổi số tiền và tài khoản nhận trong khi người dùng vẫn nhập OTP thật để phê duyệt. Chuẩn thanh toán an toàn (như PSD2 SCA) yêu cầu Dynamic Linking để đảm bảo yếu tố xác nhận chỉ hợp lệ cho đúng giao dịch đã hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Kẻ tấn công thử hàng nghìn OTP trên một tài khoản vì endpoint xác minh mã không có giới hạn tốc độ hoặc kiểm soát thử sai."
+        resolve: "Áp dụng giới hạn số lần nhập sai nghiêm ngặt gắn trực tiếp với mỗi mã OTP phát hành (ví dụ tối đa 3 đến 5 lần sai sẽ hủy mã đó), kết hợp rate limiting và độ trễ tăng dần (exponential backoff) theo tài khoản, phiên và IP nguồn. Đảm bảo OTP sinh từ bộ tạo số ngẫu nhiên mật mã (CSPRNG) với độ dài tối thiểu 6 chữ số."
+        knowledge: "OTP dạng số thường có không gian mẫu nhỏ (6 chữ số tương ứng 1 triệu khả năng), nên nếu thiếu giới hạn số lần thử và rate limiting, kẻ tấn công có thể dò vét thành công trước khi mã hết hạn. Bộ đếm thử sai phải gắn với vòng đời từng mã trên máy chủ để ngăn việc mở nhiều phiên song song nhằm thử lại vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người dùng yêu cầu nhiều OTP liên tiếp do tin nhắn đến chậm, và hệ thống chấp nhận cả mã cũ lẫn mã mới trong cùng khoảng thời gian."
+        resolve: "Cấu hình máy chủ vô hiệu hóa ngay OTP cũ cùng mục đích mỗi khi phát hành OTP mới (hoặc chỉ giữ cơ chế gửi lại có kiểm soát cực chặt nếu kênh truyền trễ), đồng thời áp đặt khoảng thời gian chờ tối thiểu (cooldown) giữa các lần yêu cầu gửi lại và buộc mỗi mã chỉ dùng một lần duy nhất."
+        knowledge: "Cho phép nhiều OTP cùng lúc còn hiệu lực làm mở rộng bề mặt tấn công (tăng xác suất đoán trúng hoặc đánh cắp một mã còn sống) và tạo điều kiện lạm dụng spam gửi mã. Nguyên tắc vòng đời OTP an toàn đòi hỏi tính dùng một lần (single-use) và thu hồi ngay mã trước đó khi cấp mã thay thế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Mã OTP vẫn được chấp nhận nhiều phút sau khi phát hành, dù người dùng đã yêu cầu mã mới và phiên đăng nhập ban đầu không còn hoạt động."
+        resolve: "Ràng buộc chặt chẽ OTP với cả thời gian sống ngắn (TTL khoảng 1 đến 5 phút tùy kênh) lẫn định danh phiên hoặc giao dịch gốc; khi phiên gốc kết thúc, hết hạn hoặc có yêu cầu mã mới, phải thu hồi OTP cũ ngay lập tức. Kiểm tra và tiêu thụ mã theo thao tác nguyên tử trên máy chủ để tránh race condition dùng lại mã."
+        knowledge: "Một OTP chỉ an toàn khi có vòng đời hữu hạn và gắn với đúng ngữ cảnh phiên khởi tạo. Nếu tách rời thời hạn mã khỏi trạng thái phiên hoặc không thu hồi khi người dùng hủy hay xin mã mới, kẻ tấn công có thể khai thác mã rò rỉ muộn sau khi thao tác ban đầu đã chấm dứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Recovery Codes, Di chuyển Thiết bị và Khôi phục Tài khoản"
+    cases:
+      - index: 0
+        situation: "Người dùng lưu recovery codes trong ảnh chụp màn hình đồng bộ lên dịch vụ lưu trữ cá nhân và sau đó làm mất quyền kiểm soát tài khoản cloud."
+        resolve: "Hướng dẫn người dùng lưu recovery codes trong trình quản lý mật khẩu có MFA riêng hoặc in ra giấy cất giữ vật lý an toàn thay vì ảnh chụp màn hình đồng bộ đám mây; thu hồi ngay bộ mã cũ và phát hành bộ mới nếu nghi ngờ tài khoản cloud bị xâm nhập. Phía hệ thống chỉ lưu bản băm của recovery codes và hủy từng mã sau một lần sử dụng."
+        knowledge: "Recovery codes là mã dự phòng cho phép vượt qua yếu tố MFA chính (MFA bypass token), nên độ nhạy cảm của chúng ngang bằng hoặc cao hơn mật khẩu. Lưu dạng văn bản hay ảnh rõ nét trên dịch vụ đồng bộ đám mây làm chuyển giao rủi ro sang một tài khoản bên thứ ba dễ bị chiếm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhân viên đổi điện thoại và chuyển ứng dụng authenticator bằng bản sao lưu không được mã hóa, trong khi thiết bị cũ vẫn còn đăng ký."
+        resolve: "Yêu cầu hủy đăng ký thiết bị cũ khỏi danh sách MFA ngay khi đổi máy và thực hiện cấp lại secret mới (re-enroll) trên thiết bị mới thay vì di chuyển qua bản sao lưu không mã hóa. Nếu ứng dụng hỗ trợ đồng bộ đám mây, bắt buộc bật mã hóa đầu cuối (E2EE) với khóa bảo vệ độc lập và kiểm tra định kỳ các thiết bị đã liên kết."
+        knowledge: "Bản sao lưu không mã hóa chứa nguyên văn khóa bí mật TOTP, cho phép bất kỳ ai tiếp cận bản sao lưu tạo ra mã OTP hợp lệ song song với chủ sở hữu. Việc giữ lại thiết bị cũ ở trạng thái hoạt động cũng để lại điểm truy cập dư thừa khi máy cũ bị bán, cho mượn hoặc thất lạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Khách hàng mất điện thoại và yêu cầu tổng đài tắt MFA sau khi chỉ cung cấp ngày sinh cùng bốn số cuối của giấy tờ tùy thân."
+        resolve: "Từ chối gỡ MFA nếu chỉ xác minh qua dữ liệu định danh tĩnh dễ lộ; áp dụng quy trình xác minh danh tính tăng cường (như đối chiếu giấy tờ gốc qua video trực tiếp/eKYC, xác minh lịch sử giao dịch hoặc yêu cầu recovery code) kèm thời gian chờ làm mát và gửi thông báo đa kênh trước khi đặt lại MFA."
+        knowledge: "Thông tin PII tĩnh như ngày sinh hoặc vài số cuối giấy tờ thường xuyên xuất hiện trong các tập dữ liệu rò rỉ và dễ bị kẻ tấn công thu thập để lừa tổng đài. Nếu quy trình khôi phục dễ vượt qua hơn bản thân MFA, kẻ tấn công sẽ nhắm vào kênh hỗ trợ để hạ cấp bảo mật (recovery downgrade attack)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Kẻ tấn công gọi helpdesk giả danh lãnh đạo cấp cao và yêu cầu đặt lại yếu tố MFA trước một cuộc họp khẩn."
+        resolve: "Thực thi quy trình xác minh chuẩn hóa không ngoại lệ cho mọi cấp bậc khi helpdesk nhận yêu cầu đặt lại MFA: xác minh lại qua kênh tin cậy đã đăng ký trước (video call trực tiếp hoặc xác nhận qua quản lý/đối soát nội bộ), yêu cầu phê duyệt kép và gửi cảnh báo tức thời tới thiết bị và email gốc của lãnh đạo. Tuyệt đối không bỏ bước vì áp lực khẩn cấp."
+        knowledge: "Kỹ nghệ xã hội (social engineering) nhắm vào bộ phận IT helpdesk thường kết hợp mạo danh người có quyền lực (pretexting) và tạo tình huống khẩn cấp giả tạo để ép nhân viên hỗ trợ bỏ qua bước kiểm tra. Đặt lại MFA là thao tác đặc quyền cao cần xác minh độc lập và quy trình chống áp lực tâm lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Địa chỉ email khôi phục tài khoản bị chiếm, và kẻ tấn công dùng luồng khôi phục email để xóa yếu tố MFA hiện tại."
+        resolve: "Không cho phép một liên kết qua email đơn lẻ tự động xóa hoặc tắt yếu tố MFA; yêu cầu bổ sung bước xác minh độc lập (như recovery code, thiết bị dự phòng hoặc xác minh danh tính ngoài băng) hoặc áp dụng độ trễ an toàn kèm cảnh báo trên nhiều kênh để chủ tài khoản kịp can thiệp. Đồng thời bắt buộc bảo vệ email khôi phục bằng MFA mạnh."
+        knowledge: "Nếu email khôi phục có thể vừa đặt lại mật khẩu vừa gỡ bỏ MFA, tài khoản chính thực chất chỉ an toàn bằng mức bảo vệ một yếu tố của email đó (single point of failure). Theo nguyên lý bảo toàn mức đảm bảo khi khôi phục, quá trình gỡ MFA không được làm sụp đổ tính đa yếu tố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Quản trị viên cần truy cập khẩn cấp khi tất cả yếu tố MFA cá nhân bị mất, nhưng tổ chức chưa có tài khoản break-glass được kiểm soát."
+        resolve: "Thiết lập sẵn từ một đến hai tài khoản break-glass (khẩn cấp) không gắn với danh tính cá nhân dùng hằng ngày, độc lập với hạ tầng bên ngoài nếu có thể, bảo vệ bằng mật khẩu rất dài và khóa phần cứng FIDO2 được chia tách lưu giữ vật lý (như két sắt an toàn). Mọi lần sử dụng phải phát cảnh báo mức khẩn cấp đến đội bảo mật và xoay vòng thông tin xác thực ngay sau sự cố."
+        knowledge: "Tài khoản break-glass đóng vai trò van an toàn cho tính sẵn sàng khi quản trị viên mất toàn bộ yếu tố cá nhân hoặc hệ thống IdP gặp sự cố, tránh phải tắt MFA toàn cục. Để không biến thành cửa hậu (backdoor), tài khoản này phải được niêm phong vật lý, chỉ dùng trong trường hợp khẩn cấp và có kiểm toán giám sát chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tích hợp SSO, Khả năng Sẵn sàng và Vòng đời Enrollment"
+    cases:
+      - index: 0
+        situation: "Nhà cung cấp SSO gửi assertion cho ứng dụng với thông tin người dùng đã xác thực, nhưng ứng dụng không kiểm tra mức assurance hoặc thời điểm MFA gần nhất."
+        resolve: "Cấu hình ứng dụng (Service Provider/Relying Party) kiểm tra bắt buộc các thuộc tính ngữ cảnh xác thực trong assertion/token (như AuthnContextClassRef trong SAML hoặc acr, amr, auth_time trong OIDC) để xác nhận người dùng đã qua MFA ở mức phù hợp và trong thời hạn cho phép. Từ chối cấp phiên nếu chỉ có xác thực một yếu tố hoặc auth_time quá cũ."
+        knowledge: "SSO truyền tải khẳng định danh tính từ Identity Provider (IdP) sang ứng dụng; nếu ứng dụng không kiểm chứng acr (Authentication Context Class Reference) và amr (Authentication Methods References), người dùng đăng nhập IdP chỉ bằng mật khẩu vẫn vào được hệ thống nhạy cảm. Bảo mật liên miền đòi hỏi IdP cấp chứng thực chính xác và ứng dụng thực thi kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng đã thực hiện MFA khi đăng nhập SSO buổi sáng, nhưng đến cuối ngày truy cập dữ liệu nhạy cảm mà ứng dụng không yêu cầu xác thực lại."
+        resolve: "Thiết lập chính sách thời hạn hiệu lực riêng cho MFA (MFA session lifetime hoặc max_age) ngắn hơn phiên SSO tổng thể, buộc người dùng xác thực lại MFA khi truy cập ứng dụng nhạy cảm hoặc sau một khoảng thời gian cố định (ví dụ 1 đến 4 giờ). Với tác vụ đặc biệt nhạy cảm, yêu cầu xác thực lại tức thì bất chấp trạng thái phiên SSO."
+        knowledge: "Phiên SSO kéo dài cả ngày cải thiện trải nghiệm nhưng không phù hợp cho mọi mức độ dữ liệu; nếu một lần MFA buổi sáng có hiệu lực quá lâu, nguy cơ lạm dụng phiên trên máy không khóa tăng cao. Các tiêu chuẩn xác thực phân tách rõ thời hạn phiên đăng nhập chung với chu kỳ xác thực lại (re-authentication interval) theo mức đảm bảo (AAL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong lúc dịch vụ MFA bên ngoài gặp sự cố, một hệ thống tự động bỏ qua thử thách MFA cho mọi người dùng để duy trì khả năng đăng nhập."
+        resolve: "Thay đổi cấu hình từ fail-open sang fail-closed cho mọi tài khoản đặc quyền, tài khoản nhạy cảm và truy cập từ ngoài mạng tin cậy; để duy trì khả năng vận hành khi nhà cung cấp MFA lỗi, triển khai phương thức MFA dự phòng độc lập nội bộ (như TOTP dự phòng cục bộ hoặc tài khoản break-glass có kiểm soát) thay vì tắt MFA."
+        knowledge: "Cơ chế fail-open khi dịch vụ MFA gặp sự cố biến lỗi khả dụng (availability) thành lỗ hổng bỏ qua xác thực toàn diện (authentication bypass), thậm chí kẻ tấn công có thể cố tình gây nghẽn dịch vụ MFA để đăng nhập chỉ bằng mật khẩu. Thiết kế an toàn kết hợp fail-closed với dự phòng đa phương thức độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhân viên làm việc tại khu vực không có kết nối mạng cần sử dụng TOTP ngoại tuyến, nhưng thiết bị và máy chủ thường xuyên lệch thời gian."
+        resolve: "Sử dụng phương thức xác thực ngoại tuyến không phụ thuộc đồng bộ đồng hồ chặt chẽ cho kịch bản mất mạng dài ngày như HOTP dựa trên bộ đếm (kèm cửa sổ look-ahead và quy trình tái đồng bộ) hoặc khóa phần cứng FIDO2/chứng thư cục bộ; nếu vẫn dùng TOTP, phải đồng bộ thời gian chính xác trước khi vào vùng mất mạng và không mở rộng cửa sổ lệch giờ quá mức an toàn."
+        knowledge: "TOTP dựa hoàn toàn vào việc đồng hồ thiết bị và máy chủ khớp nhau trong bước thời gian 30 giây; khi thiết bị ngoại tuyến lâu ngày không có NTP hay sóng mạng, hiện tượng trôi đồng hồ (clock drift) tất yếu làm hỏng mã. Với môi trường cô lập mạng kéo dài, HOTP theo bộ đếm hoặc mật mã bất đối xứng cục bộ ổn định hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Phiên enrollment MFA được mở ngay sau khi đặt lại mật khẩu và kẻ tấn công đang chiếm phiên trình duyệt đó để đăng ký thiết bị của họ."
+        resolve: "Siết chặt điều kiện tại luồng enrollment MFA: không cho phép tự do đăng ký thiết bị MFA đầu tiên chỉ dựa vào phiên sau reset mật khẩu nếu thiếu bằng chứng xác minh bổ sung (như mã kích hoạt tạm thời cấp qua kênh độc lập của quản lý/HR hoặc xác minh danh tính trước). Gửi thông báo tức thời khi có thiết bị mới đăng ký và thu hồi phiên nghi ngờ."
+        knowledge: "Giai đoạn đăng ký MFA lần đầu (onboarding/enrollment) là điểm nhạy cảm vì tài khoản chưa có yếu tố thứ hai bảo vệ: kẻ chiếm được liên kết đặt lại mật khẩu hoặc phiên trình duyệt có thể tự gắn thiết bị MFA của mình để chiếm quyền lâu dài. Do đó luồng enrollment phải được bảo vệ bằng chứng thực ngoài băng hoặc quyền cấp phát có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Người dùng có thể xóa yếu tố MFA hiện tại chỉ bằng một phiên đã đăng nhập lâu ngày mà không cần xác thực lại hoặc xác minh yếu tố thay thế."
+        resolve: "Bắt buộc xác thực lại tươi mới bằng yếu tố MFA mạnh hiện có (hoặc một phương thức dự phòng hợp lệ khác) ngay trước khi cho phép thêm, sửa hoặc xóa bất kỳ yếu tố MFA nào; đồng thời thu hồi các phiên đang hoạt động khác sau khi thay đổi và gửi thông báo xác nhận ngay đến người dùng."
+        knowledge: "Thay đổi cấu hình yếu tố MFA là hành động quản trị bảo mật cốt lõi của tài khoản: nếu cookie phiên cũ đủ quyền xóa MFA, kẻ chiếm phiên có thể hạ cấp hoặc thay thế hoàn toàn quyền kiểm soát tài khoản. Nguyên lý Re-authentication và Step-up yêu cầu xác minh lại tức thời cho mọi thay đổi liên quan đến xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức triển khai MFA bắt buộc trong một ngày cho toàn bộ nhân viên, bao gồm người làm việc từ xa và người chưa kịp đăng ký yếu tố dự phòng."
+        resolve: "Chuyển sang kế hoạch triển khai theo từng giai đoạn (phased rollout): truyền thông trước, mở giai đoạn đăng ký ân hạn (grace period) với hướng dẫn tự phục vụ cho nhân viên từ xa, yêu cầu đăng ký tối thiểu hai phương thức (chính và dự phòng) trước khi bật chế độ bắt buộc (enforcement), ưu tiên áp dụng trước cho nhóm đặc quyền rồi mới mở rộng toàn tổ chức."
+        knowledge: "Áp dụng MFA bắt buộc đột ngột toàn công ty (big-bang cutover) dễ gây khóa hàng loạt (mass lockout), làm quá tải bộ phận hỗ trợ và dẫn đến việc cấp ngoại lệ tắt MFA tràn lan gây mất an toàn. Triển khai theo pha kèm thời gian chuẩn bị và yếu tố dự phòng bảo đảm vừa nâng chuẩn bảo mật vừa duy trì vận hành ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chính sách Vận hành, Tiếp cận, Audit và Phân tầng Bảo mật"
+    cases:
+      - index: 0
+        situation: "Nhiều nhân viên dùng chung một tài khoản vận hành tại phòng điều khiển, khiến mỗi người không có yếu tố MFA và dấu vết xác thực riêng."
+        resolve: "Loại bỏ cơ chế dùng chung tài khoản vận hành; cấp cho mỗi nhân viên một tài khoản định danh cá nhân gắn yếu tố MFA riêng và phân quyền theo vai trò (RBAC), hoặc triển khai hệ thống quản lý truy cập đặc quyền (PAM) để cấp quyền truy cập tạm thời có gắn danh tính cá nhân vào tài khoản nền."
+        knowledge: "Tài khoản dùng chung (shared account) phá vỡ nguyên lý định danh duy nhất và tính không chối bỏ (non-repudiation), khiến người dùng phải chia sẻ thiết bị MFA hoặc tắt MFA và audit log không xác định được ai đã thực hiện thao tác. MFA chỉ phát huy đúng bản chất khi gắn chặt với một cá nhân riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng khiếm thính không thể sử dụng phương thức OTP qua cuộc gọi thoại, trong khi cổng hỗ trợ chưa cung cấp lựa chọn MFA thay thế phù hợp."
+        resolve: "Bổ sung các phương thức MFA không phụ thuộc thính giác như khóa bảo mật phần cứng FIDO2 (chạm nút vật lý), ứng dụng TOTP/push hiển thị trực quan trên màn hình hoặc hỗ trợ trình đọc màn hình cho thiết bị trợ giúp. Bảo đảm mọi phương thức thay thế đều giữ mức an toàn tương đương hoặc cao hơn kênh thoại."
+        knowledge: "Chính sách xác thực cần bảo đảm khả năng tiếp cận (accessibility) cho mọi nhóm người dùng mà không tạo ra ngoại lệ tắt MFA hay hạ cấp bảo mật. Cung cấp đa dạng yếu tố sở hữu độc lập về giác quan (vật lý, thị giác) giúp dung hòa giữa yêu cầu hòa nhập và mức đảm bảo an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tài khoản bị khóa sau nhiều lần nhập sai OTP và kẻ tấn công có thể cố tình kích hoạt khóa tài khoản của các nhân viên khác."
+        resolve: "Tách biệt cơ chế khóa theo từng thử thách/mã OTP hoặc áp dụng làm chậm lũy tiến (rate limiting và exponential backoff theo IP, thiết bị và phiên thử thách) thay vì khóa cứng hoàn toàn tài khoản người dùng chỉ vì nhập sai OTP vô danh. Đồng thời phân biệt rõ nguồn tin cậy của người dùng thật với lưu lượng tấn công từ bên ngoài."
+        knowledge: "Ngưỡng khóa tài khoản quá nhạy tại bước xác minh OTP tạo ra lỗ hổng từ chối dịch vụ (Account Lockout DoS), đặc biệt khi kẻ tấn công biết trước danh sách tài khoản hoặc mật khẩu đã lộ. Kiểm soát chống brute-force hiệu quả phải cô lập khả năng thử của nguồn tấn công và vô hiệu hóa từng mã OTP thay vì làm gián đoạn toàn bộ tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành phát hiện nhiều lần từ chối push MFA và đăng nhập thất bại nhưng audit log không ghi loại yếu tố, thiết bị hoặc kết quả thử thách."
+        resolve: "Chuẩn hóa cấu trúc audit log xác thực để ghi đầy đủ: định danh tài khoản, thời gian, IP nguồn, loại yếu tố MFA được thử thách (FIDO2, TOTP, Push, SMS), thông tin thiết bị/trình duyệt, kết quả chi tiết (thành công, sai mã, từ chối push, quá hạn) và chính sách đã kích hoạt; đẩy log tập trung về SIEM để phát hiện sớm hành vi tấn công."
+        knowledge: "Thiếu dữ liệu chi tiết ở tầng xác thực khiến đội bảo mật không phân biệt được lỗi thao tác thông thường của người dùng với các chiến dịch tấn công như credential stuffing hay MFA fatigue. Khả năng quan sát (observability) ở lớp MFA là nền tảng bắt buộc cho điều tra sự cố và phát hiện sớm chiếm đoạt tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhân viên mất đồng thời điện thoại, khóa bảo mật và recovery codes trong chuyến công tác, nhưng vẫn cần truy cập dữ liệu phục vụ hoạt động khẩn cấp."
+        resolve: "Kích hoạt quy trình cấp quyền khẩn cấp có kiểm soát: bộ phận hỗ trợ hoặc quản lý trực tiếp xác minh danh tính đa kênh (như video call đối chiếu trực tiếp kết hợp xác nhận từ quản lý), sau đó cấp mã truy cập tạm thời một lần (Temporary Access Pass) có thời hạn rất ngắn đủ để nhân viên thiết lập lại yếu tố MFA mới và thực hiện công việc khẩn với phạm vi quyền tối thiểu."
+        knowledge: "Khi toàn bộ yếu tố sở hữu và mã khôi phục bị mất cùng lúc, cơ chế tự phục vụ thông thường không còn dùng được và không được phép tắt MFA trực tiếp. Giải pháp an toàn là quy trình xác minh danh tính có sự tham gia của người xác nhận tin cậy (out-of-band identity proofing) kết hợp token tạm thời TTL ngắn để tái thiết lập MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng ngân hàng cho phép dùng SMS làm phương thức dự phòng dù khách hàng đã đăng ký passkey chống phishing và số điện thoại có nguy cơ bị chiếm."
+        resolve: "Loại bỏ SMS khỏi danh sách phương thức dự phòng cho những tài khoản đã kích hoạt passkey/FIDO2; thay phương thức dự phòng bằng một passkey thứ hai trên thiết bị khác, khóa bảo mật phần cứng dự phòng, hoặc quy trình xác minh danh tính trực tiếp/eKYC sinh trắc học nghiêm ngặt khi khách hàng mất toàn bộ thiết bị."
+        knowledge: "Mức độ an toàn thực tế của tài khoản luôn bị giới hạn bởi phương thức xác thực yếu nhất còn đang bật (downgrade to weakest factor). Nếu SMS vẫn tồn tại như kênh dự phòng mở khóa hoặc đăng nhập, kẻ tấn công chỉ cần thực hiện SIM swap để bỏ qua hoàn toàn khả năng chống phishing của passkey."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhân viên đã đăng ký nhiều yếu tố MFA nhưng chính sách không xác định yếu tố nào được phép dùng cho tài khoản đặc quyền và thao tác nhạy cảm."
+        resolve: "Xây dựng chính sách phân tầng độ mạnh xác thực (Authentication Strength / AAL tiers): bắt buộc sử dụng yếu tố chống phishing (FIDO2/WebAuthn phần cứng hoặc chứng thư số lưu trên thiết bị quản lý) cho tài khoản quản trị, hạ tầng trọng yếu và thao tác nhạy cảm; chỉ cho phép TOTP hoặc push ở nhóm ứng dụng rủi ro thấp hoặc trung bình."
+        knowledge: "Các yếu tố MFA không có khả năng chống chịu tấn công ngang nhau (ví dụ SMS yếu hơn TOTP/Push, và TOTP/Push yếu hơn FIDO2/WebAuthn chống phishing). Theo mô hình phân tầng mức đảm bảo (như NIST AAL2 và AAL3), hệ thống phải ánh xạ rõ từng cấp độ đặc quyền và độ nhạy cảm thao tác với nhóm yếu tố được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []

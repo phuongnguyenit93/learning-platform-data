@@ -1,0 +1,799 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Logstash Pipeline và mô hình Input–Filter–Output"
+    questions:
+      - index: 0
+        question: "Logstash giải quyết những nhu cầu nào trong pipeline thu thập, biến đổi và chuyển tiếp log của một hệ thống phân tán?"
+        knowledge: "Vai trò của Logstash là tầng ETL/ingestion trung tâm cho dữ liệu quan trắc: gom log từ nhiều nguồn dị biệt (file, Beats, Kafka, TCP/UDP, HTTP), chuẩn hóa cấu trúc và làm giàu (parsing, geoip, lookup) theo schema chung, rồi định tuyến tới nhiều đích như Elasticsearch hoặc kho lưu trữ. Cần nắm khả năng đệm hàng đợi chống mất dữ liệu khi đích chậm và tách biệt ứng dụng phát sinh log khỏi logic biến đổi phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả luồng xử lý một event qua input, filter và output trong Logstash như thế nào?"
+        knowledge: "Chu trình sống của một Logstash Event đi qua 3 giai đoạn: input plugin (kèm codec) giải mã dữ liệu thô thành Event object và đẩy vào internal queue (memory hoặc persistent queue); các pipeline worker kéo từng batch event từ queue để chạy tuần tự qua chuỗi filter theo thứ tự khai báo và điều kiện; cuối cùng output plugin gửi batch đã xử lý tới đích và xác nhận (ack) để giải phóng queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt trách nhiệm của input plugin, codec, filter plugin và output plugin ra sao?"
+        knowledge: "Input plugin chịu trách nhiệm giao tiếp giao thức/nguồn thu nhận (mở socket, đọc file, consume broker); codec gắn tại input/output thực hiện framing và serialize/deserialize định dạng luồng byte (plain, json, json_lines, multiline) thành event; filter plugin biến đổi, trích xuất, lọc và làm giàu trên event đã hình thành; output plugin định tuyến, batching, retry và ghi event ra hệ thống đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn Logstash thay vì Fluent Bit, Fluentd hoặc OpenTelemetry Collector dựa trên những yêu cầu xử lý dữ liệu nào?"
+        knowledge: "So sánh đánh đổi giữa các collector: Fluent Bit và OTel Collector (viết bằng C/Go) nhẹ, footprint bộ nhớ thấp, phù hợp chạy làm DaemonSet/sidecar chuyển tiếp tốc độ cao; Logstash (chạy trên JVM) tiêu tốn RAM/CPU cao hơn nhưng mạnh về biến đổi phức tạp (Grok phong phú, Ruby filter, lookup/enrichment, aggregate), hệ sinh thái plugin Elastic sâu và cơ chế Persistent Queue/DLQ tích hợp ở tầng aggregator."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định khi nào nên đặt logic parsing tại ứng dụng và khi nào nên tập trung xử lý ở Logstash như thế nào?"
+        knowledge: "Nguyên tắc phân bổ trách nhiệm giữa producer và aggregator: ứng dụng kiểm soát trực tiếp ngữ cảnh nghiệp vụ nên ưu tiên xuất log có cấu trúc (JSON chuẩn hóa) để giảm chi phí regex; Logstash phù hợp xử lý log kế thừa (legacy), log thiết bị/web server bên thứ ba không sửa được mã nguồn, hoặc thực hiện làm giàu tập trung (GeoIP, Threat Intel, chuẩn hóa liên dịch vụ) mà không phải triển khai lại từng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế ranh giới giữa thu nhận, chuẩn hóa, làm giàu và định tuyến log để pipeline dễ kiểm thử ra sao?"
+        knowledge: "Nguyên lý tách lớp (separation of concerns) trong cấu hình Logstash: tách riêng giai đoạn thu nhận/giải mã (input + codec), giai đoạn trích xuất và chuẩn hóa schema (dissect/grok/json/mutate/date), giai đoạn làm giàu ngoại vi (geoip/translate/jdbc) và nhánh định tuyến/output. Cấu trúc phân đoạn rõ ràng cùng cờ trạng thái/tag giúp cô lập lỗi và kiểm thử từng khối filter độc lập với dữ liệu mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức pipeline cấu hình theo từng nguồn log hoặc mục đích đầu ra để dễ bảo trì như thế nào?"
+        knowledge: "Cơ chế tổ chức cấu hình qua pipelines.yml và thư mục conf.d/: tách file cấu hình theo domain/nguồn dữ liệu hoặc kết hợp mô hình distributor–downstream pipeline. Cần nắm quy tắc đặt phạm vi path.config, tránh nhồi toàn bộ logic vào một pipeline khổng lồ dùng chung và hiểu tác động gộp file tự động theo thứ tự chữ cái khi trỏ tới cùng một thư mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt một pipeline đơn với nhiều pipeline độc lập trong Logstash về cách ly tải và vận hành như thế nào?"
+        knowledge: "Kiến trúc multi-pipeline trong một JVM Logstash: mỗi pipeline có hàng đợi nội bộ, pool worker (pipeline.workers), cấu hình batch và vòng đời reload riêng. So với single pipeline dễ bị hiệu ứng head-of-line blocking khi một nguồn chậm làm nghẽn toàn bộ event khác, multi-pipeline cô lập tài nguyên, cô lập backpressure, cho phép cấu hình Persistent Queue và reload độc lập theo từng luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng pipeline-to-pipeline communication trong trường hợp nào và kiểm soát phụ thuộc giữa các pipeline ra sao?"
+        knowledge: "Cơ chế pipeline input/output plugin truyền event nội bộ trong cùng tiến trình Logstash theo các mẫu Distributor (chia nhánh theo nguồn/loại log), Output Isolator (cô lập output chậm không chặn pipeline khác) và Collector (gom chung output). Cần nắm rủi ro ghép nối chặt, tắc nghẽn dây chuyền khi downstream queue đầy gây backpressure ngược và quy tắc tránh vòng lặp định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn pipeline ID và quy ước tên cấu hình để theo dõi nhiều pipeline trong cùng một tiến trình như thế nào?"
+        knowledge: "Ý nghĩa của pipeline.id trong pipelines.yml: định danh duy nhất cho pipeline trong log nội bộ, API monitoring (/_node/stats/pipelines/<id>), thư mục dữ liệu Persistent Queue/DLQ riêng biệt và cấu hình reload. Quy ước đặt tên nhất quán theo môi trường, nguồn hoặc đích giúp ánh xạ nhanh metric, sự cố backpressure và file cấu hình khi vận hành quy mô lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định thứ tự các filter ảnh hưởng đến kết quả parse và chuẩn hóa event ra sao?"
+        knowledge: "Cơ chế thực thi tuần tự từ trên xuống dưới trong khối filter: kết quả đầu ra (field mới, tag, @timestamp) của filter trước là đầu vào cho filter sau. Cần nắm các phụ thuộc điển hình như giải mã JSON/Dissect/Grok trước khi chạy date parse @timestamp, chuyển kiểu với mutate trước geoip hoặc xóa trường tạm sau khi ánh xạ ECS xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý một event đi qua nhiều nhánh điều kiện trong cùng pipeline để tránh biến đổi dữ liệu ngoài ý muốn như thế nào?"
+        knowledge: "Ngữ nghĩa khối điều kiện if / else if / else kết hợp metadata/tag đánh dấu: một event có thể khớp nhiều khối if độc lập nếu không dùng else if hoặc biến kiểm soát trạng thái. Cần nắm cách dùng @metadata cho trường trung gian (không xuất ra output), kiểm tra tồn tại field hoặc tag trước khi ghi đè, và phân biệt rẽ nhánh loại trừ lẫn nhau với chuỗi biến đổi nối tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sử dụng tag để đánh dấu trạng thái parsing, validation hoặc routing và tránh tạo quá nhiều tag không cần thiết ra sao?"
+        knowledge: "Cơ chế mảng tags (cùng mặc định tag_on_failure như _grokparsefailure, _dateparsefailure) và trường nội bộ @metadata: dùng tag hữu hạn, có kiểm soát (controlled vocabulary) để kích hoạt nhánh xử lý lỗi hoặc định tuyến, đồng thời ưu tiên @metadata cho cờ tạm nội bộ trong pipeline nhằm tránh phình kích thước tài liệu và bùng nổ cardinality khi lập chỉ mục ở Elasticsearch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Input Plugins, Codec, Multiline và xử lý Timestamp"
+    questions:
+      - index: 0
+        question: "Bạn chọn codec ở input dựa trên framing và định dạng message của nguồn gửi như thế nào?"
+        knowledge: "Vai trò của codec ngay tại tầng input là tách ranh giới thông điệp (framing theo dòng, EOF hoặc pattern) và giải mã định dạng (text thuần, JSON từng object, NDJSON). Cần căn cứ vào việc nguồn gửi đã gom frame hay gửi luồng byte liên tục (TCP/stdin/file) để chọn codec phù hợp, tránh cắt đôi bản ghi hoặc trễ flush event."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt codec json, json_lines, plain và multiline theo định dạng dữ liệu đầu vào như thế nào?"
+        knowledge: "Đặc tính từng codec: plain xử lý văn bản thô không định dạng cấu trúc (thường kèm delimiter theo dòng); json giải mã một chuỗi JSON hoàn chỉnh trong mỗi thông điệp/payload; json_lines đọc luồng nhiều JSON phân tách bởi ký tự xuống dòng (NDJSON); multiline gom nhiều dòng liên tiếp theo biểu thức chính quy và chính sách what (previous/next) thành một event duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý log multiline như Java stack trace để mỗi exception được nhận diện thành một event hoàn chỉnh ra sao?"
+        knowledge: "Nguyên lý cấu hình multiline codec: xác định mẫu nhận diện dòng đầu bản ghi (ví dụ timestamp đầu dòng) hoặc dòng nối tiếp (dấu cách/tab, Caused by:), chọn pattern, negate và what => previous để gộp phần stack trace vào event gốc. Cần chú ý auto_flush_interval để đẩy event cuối cùng ra khỏi buffer và giới hạn max_lines/max_bytes chống tràn bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro khi dùng multiline codec tại nhiều nơi trong pipeline và cách tránh ghép nhầm các sự kiện từ nhiều nguồn như thế nào?"
+        knowledge: "Rủi ro trạng thái (stateful buffer) của multiline codec: khi dùng trên input nhận luồng xen kẽ từ nhiều host/container (như một cổng TCP dùng chung) hoặc gộp lặp ở cả Filebeat lẫn Logstash, các dòng từ nhiều nguồn có thể bị trộn lẫn thành một event sai lệch, đồng thời buộc input xử lý tuần tự gây nghẽn. Giải pháp là ghép multiline gần nguồn nhất (tại Filebeat/agent theo từng file riêng) hoặc cô lập stream theo kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cấu hình input Beats, TCP, UDP hoặc file dựa trên độ tin cậy truyền tải và đặc điểm nguồn log ra sao?"
+        knowledge: "Đặc điểm độ tin cậy của từng giao thức input: beats (Lumberjack) hỗ trợ TLS, nén và cơ chế ACK cấp batch nên tin cậy và hỗ trợ backpressure; file theo dõi sincedb và xử lý log rotation nhưng chỉ đọc cục bộ; tcp đảm bảo truyền byte có kết nối nhưng dễ mất dữ liệu đang nằm trong buffer nếu crash; udp không kết nối, không đảm bảo thứ tự hay chống mất gói khi quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm soát giới hạn kết nối, kích thước message và timeout tại input để bảo vệ Logstash trước dữ liệu bất thường như thế nào?"
+        knowledge: "Các cơ chế phòng vệ tại tầng input chống cạn kiệt tài nguyên (OOM, file descriptor exhaustion): giới hạn số kết nối đồng thời hoặc worker nhận, thiết lập ngưỡng kích thước payload/line tối đa, cấu hình client_inactivity_timeout cho Beats/TCP để thu hồi socket treo, kết hợp kích thước buffer nhận mạng phù hợp tránh một nguồn lỗi làm sập toàn bộ tiến trình Logstash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định một nguồn log gửi trùng event hay Logstash xử lý lặp event bằng những dấu hiệu nào?"
+        knowledge: "Phân biệt nguyên nhân trùng lặp giữa phía gửi và tầng Logstash: kiểm tra trường nhận diện nguồn (log.offset, file.path, host.name, sequence/request ID), so sánh chênh lệch giữa @timestamp của sự kiện và thời điểm ingest, kiểm tra log retransmission/timeout ACK từ Beats, trạng thái sincedb bị reset do đổi inode/copytruncate khi log rotation, hoặc restart Logstash đột ngột chưa kịp ghi checkpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cách nhận diện nguồn gửi và gắn metadata như host, service, environment vào event như thế nào?"
+        knowledge: "Chiến lược gắn ngữ cảnh định danh nguồn (provenance): tận dụng metadata sẵn có từ agent gửi (như fields/agent/host của Beats), tách từ đường dẫn file/topic Kafka, hoặc phân bổ theo cổng/endpoint riêng kết hợp add_field / mutate tại input và filter. Cần lưu ý tránh tin tưởng tuyệt đối vào giá trị tự khai báo trong message thô nếu có thể làm giả hoặc xung đột giữa các nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt timestamp của sự kiện với timestamp Logstash tiếp nhận và quyết định trường nào dùng để phân tích thời gian ra sao?"
+        knowledge: "Ý nghĩa của @timestamp trong Logstash và Elastic stack: mặc định khi mới thu nhận, @timestamp mang thời điểm Logstash nhận event; sau khi dùng date filter phân tích thời gian sinh log gốc, @timestamp được ghi đè bằng thời gian sự kiện để phục vụ truy vấn/biểu đồ chính xác, còn thời điểm thu nhận nên lưu vào trường phụ (như event.ingested) để đo độ trễ pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng date filter để parse timestamp từ nhiều định dạng và xử lý timezone không thống nhất như thế nào?"
+        knowledge: "Cơ chế date filter: khai báo danh sách mẫu theo thứ tự trong match (ISO8601, yyyy-MM-dd HH:mm:ss,SSS theo chuẩn Joda-Time/Java time tùy phiên bản), chỉ định timezone tường minh khi chuỗi nguồn thiếu offset, xử lý chuyển đổi về UTC chuẩn trong @timestamp, và cấu hình target hoặc tag_on_failure (_dateparsefailure) khi gặp định dạng lạ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra các trường hợp timestamp không hợp lệ hoặc đến trễ để tránh làm sai thứ tự và truy vấn dữ liệu ra sao?"
+        knowledge: "Xử lý bất thường thời gian: bắt lỗi _dateparsefailure khi chuỗi thời gian sai định dạng/rỗng, phát hiện timestamp lệch tương lai hoặc quá khứ (clock skew / log cũ replay) bằng cách so sánh chênh lệch giữa @timestamp và event.ingested, cảnh báo sớm để tránh sự kiện rơi vào sai index theo ngày hoặc bị loại khỏi khoảng thời gian giám sát/alerting."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân tích và chuẩn hóa dữ liệu với Grok, Dissect và Filters"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn Grok khi cần phân tích log bán cấu trúc dựa trên những đặc điểm nào của dữ liệu?"
+        knowledge: "Điều kiện áp dụng grok: log có văn bản tự do xen kẽ dữ liệu có quy luật, các trường có độ dài biến thiên, chứa phần tùy chọn (optional fields), nhiều biến thể định dạng trong cùng một nguồn, hoặc cần kiểm tra định dạng chặt bằng regex (IP, số, UUID, HTTP verb) mà các bộ tách delimiter đơn giản không đáp ứng được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả cách Grok pattern kết hợp biểu thức chính quy và named capture để trích xuất field như thế nào?"
+        knowledge: "Cú pháp ánh xạ của Grok: dạng %{SYNTAX:SEMANTIC} hoặc %{SYNTAX:SEMANTIC:TYPE} (chuyển đổi kiểu int/float), trong đó SYNTAX tham chiếu tới một regex đặt tên sẵn (từ thư viện pattern mặc định hoặc file custom) và biên dịch thành Oniguruma named capture group (?<SEMANTIC>...) để gán kết quả khớp trực tiếp thành các field (hoặc nested field dạng [parent][child]) trên Event."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế pattern Grok cho access log có method, URI, status, bytes và thời gian xử lý như thế nào?"
+        knowledge: "Nguyên tắc xây dựng pattern cho web access log: kết hợp các pattern chuẩn (IPORHOST, WORD cho HTTP method, URIPATHPARAM hoặc pattern không tham lam cho URI, NUMBER/INT cho status, bytes và response time), xử lý giá trị thay thế khi thiếu dữ liệu (như dấu - cho bytes/user), neo đầu dòng ^ và chuyển kiểu số cho các trường đo lường để phục vụ tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn pattern có sẵn hay tự định nghĩa custom pattern để cân bằng khả năng tái sử dụng và độ chính xác ra sao?"
+        knowledge: "Đánh đổi giữa pattern tích hợp sẵn và patterns_dir / pattern_definitions: pattern chuẩn (như COMBINEDAPACHELOG, TIMESTAMP_ISO8601) tăng tốc phát triển nhưng đôi khi quá rộng (như DATA, GREEDYDATA) hoặc không khớp biến thể nội bộ; custom pattern đóng gói theo domain giúp dùng lại nhất quán, dễ đọc và thu hẹp tập ký tự khớp nhằm tối ưu hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý trường hợp Grok không match bằng tag, on_failure hoặc nhánh xử lý riêng như thế nào?"
+        knowledge: "Cơ chế xử lý lỗi của grok: mặc định gắn _grokparsefailure vào tags (có thể tùy chỉnh bằng tag_on_failure), hỗ trợ break_on_match khi thử nhiều pattern theo danh sách và add_tag / add_field khi thành công. Các nhánh sau kiểm tra sự tồn tại của tag lỗi để giữ lại bản gốc, bỏ qua filter phụ thuộc hoặc chuyển sang luồng kiểm tra/index riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chẩn đoán Grok parse failure khi dữ liệu có khoảng trắng, dấu ngoặc hoặc định dạng thay đổi giữa các phiên bản ra sao?"
+        knowledge: "Phương pháp phân tích lỗi Grok: lấy mẫu chuỗi gây lỗi (bảo đảm đã ẩn thông tin nhạy cảm), đối chiếu từng token từ trái sang phải để tìm điểm gãy khớp (dư/thiếu khoảng trắng, dấu ngoặc vuông/tròn chưa escape, ký tự xuống dòng không khớp dấu chấm, trường tùy chọn xuất hiện bất thường), và xác nhận thứ tự ưu tiên trong mảng match khi định dạng ứng dụng thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá tác động hiệu năng của regex backtracking và pattern quá rộng trong Grok như thế nào?"
+        knowledge: "Cơ chế gây chậm CPU và treo worker do catastrophic backtracking: sử dụng nhiều DATA (.*?) hoặc GREEDYDATA (.*) không neo biên trên chuỗi dài, đặc biệt khi dòng log không khớp toàn bộ pattern buộc engine regex thử mọi tổ hợp quay lui. Cách giảm thiểu là dùng anchor ^/$, thay thế bằng lớp ký tự phủ định (negated character class như [^ ]+) và thiết lập timeout_millis trên Grok."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm thử Grok pattern với dữ liệu thực tế đã ẩn thông tin nhạy cảm và các trường hợp biên ra sao?"
+        knowledge: "Quy trình kiểm thử Grok an toàn và toàn diện: làm sạch PII/credential trước khi đưa vào môi trường dev/test, chuẩn bị tập mẫu gồm trường hợp chuẩn, trường hợp thiếu optional field, ký tự đặc biệt, đa dòng và dòng sai định dạng; dùng Grok Debugger hoặc chạy Logstash với stdin/file mẫu để xác nhận đầu ra field, kiểu dữ liệu và không phát sinh _grokparsefailure ngoài dự kiến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt Grok với Dissect về cách phân tích log và chọn công cụ phù hợp với cấu trúc nguồn như thế nào?"
+        knowledge: "So sánh hai cơ chế: dissect tách chuỗi bằng thuật toán tìm kiếm dấu phân cách (delimiter) tuyến tính, không dùng regex nên tốc độ cao và ít tốn CPU, đòi hỏi thứ tự và cấu trúc phân cách lặp lại cố định; grok dùng regex linh hoạt cho cấu trúc biến đổi, tùy chọn hoặc cần khớp mẫu ngữ nghĩa phức tạp nhưng chi phí CPU lớn hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng Dissect để tách một dòng log có delimiter cố định và xác định giới hạn của phương pháp này ra sao?"
+        knowledge: "Cú pháp mapping trong dissect (ví dụ %{ts} %{+ts} [%{level}] %{msg}, toán tử bỏ qua %{} và ghép field %{+field}), cơ chế padding -> khi có khoảng trắng liên tiếp. Giới hạn của Dissect là không có khả năng biểu diễn nhánh tùy chọn (optional), không kiểm tra kiểu/định dạng bằng regex và sẽ lỗi (_dissectfailure) nếu cấu trúc delimiter thay đổi giữa các dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý trường hợp delimiter xuất hiện trong giá trị dữ liệu khiến Dissect tách sai field như thế nào?"
+        knowledge: "Khi giá trị trường (như URL, thông điệp tự do hoặc tên file có khoảng trắng) chứa đúng ký tự phân cách, Dissect sẽ cắt sai ranh giới các trường phía sau. Nguyên tắc xử lý gồm gộp phần đuôi biến động vào một trường cuối cùng bằng %{remainder} để parse tiếp bằng Grok/JSON/KV, dùng chuỗi delimiter nhiều ký tự ít trùng hơn ở nguồn, hoặc chuyển phần dễ lẫn delimiter sang Grok."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kết hợp Dissect để tách cấu trúc cố định và Grok để xử lý phần biến động trong cùng pipeline ra sao?"
+        knowledge: "Mẫu tối ưu hai tầng (Dissect-first pattern): dùng dissect bóc tách phần đầu cố định (timestamp, level, logger, host) và gom phần nội dung còn lại vào một trường tạm (thường đặt trong @metadata), sau đó chỉ chạy grok (hoặc json/kv) trên trường phần dư nhỏ hơn và chỉ cho những loại event thực sự cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lựa chọn thứ tự Dissect và Grok để giảm chi phí parse nhưng vẫn giữ khả năng xử lý dữ liệu không đồng nhất như thế nào?"
+        knowledge: "Nguyên tắc tối ưu thứ tự: chạy dissect trước để tách nhanh phần khung đồng nhất trên phần lớn lưu lượng; kiểm tra điều kiện thành công (không có _dissectfailure) hoặc dùng Grok làm nhánh fallback khi dissect thất bại trên các biến thể log bất quy tắc, giúp giảm đáng kể chu kỳ CPU so với chạy Grok toàn dòng ngay từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn dùng json filter để chuyển chuỗi JSON trong một field thành cấu trúc event và kiểm soát lỗi parse ra sao?"
+        knowledge: "Cơ chế json filter: phân tích chuỗi JSON nằm trong trường source thành các field cấu trúc gắn vào gốc event hoặc nhánh target (tránh ghi đè field cấp cao ngoài ý muốn), cấu hình skip_on_invalid_json hoặc bắt thẻ _jsonparsefailure qua tag_on_failure để chuyển luồng lỗi khi chuỗi bị cắt cụt hoặc không hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xử lý log chứa key-value không theo JSON bằng kv filter và xác định delimiter, quote hoặc field split như thế nào?"
+        knowledge: "Tham số điều khiển của kv filter: cấu hình field_split (ký tự tách giữa các cặp), value_split (ký tự tách key và value như = hoặc :), cơ chế nhận diện dấu nháy bao giá trị (trim_value, xử lý khoảng trắng trong dấu ngoặc kép), include_keys / exclude_keys để chặn rác hoặc field có cardinality cao, và target để gom nhóm an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn dùng mutate filter để rename, remove, convert, replace hoặc gộp field mà không phá vỡ dữ liệu gốc như thế nào?"
+        knowledge: "Thứ tự thực thi nội bộ cố định của các thao tác trong một block mutate (coerce/convert, rename, update, replace, gsub, uppercase/lowercase, split, join, merge, strip, remove_field): nếu phụ thuộc thứ tự khác mặc định phải tách thành nhiều khối mutate riêng; nên sao chép sang @metadata hoặc field mới trước khi biến đổi phá hủy và chỉ remove_field sau khi xác nhận parse thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sử dụng date, geoip hoặc useragent filter trong trường hợp nào và đánh giá chi phí làm giàu dữ liệu ra sao?"
+        knowledge: "Mục đích và chi phí tài nguyên của các filter làm giàu: date chuẩn hóa @timestamp; geoip tra cứu tọa độ/ASN từ cơ sở dữ liệu MaxMind nội bộ (tốn RAM cache và cần cập nhật định kỳ); useragent phân tích chuỗi UA bằng bộ regex lớn (chi phí CPU cao, cần cache LRU). Cần đánh giá chỉ kích hoạt chúng trên các sự kiện có trường IP/UA hợp lệ nhằm tránh lãng phí tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn lựa chọn cách xử lý field có kiểu dữ liệu thay đổi giữa string, integer và array để tránh lỗi mapping ở Elasticsearch như thế nào?"
+        knowledge: "Quy tắc nhất quán kiểu dữ liệu (schema stability) trước khi ghi Elasticsearch: một field trong cùng index/data stream chỉ có thể giữ một kiểu mapping duy nhất. Cần dùng mutate convert hoặc ruby/điều kiện kiểm tra kiểu, tách field xung đột sang tên phân biệt theo kiểu hoặc chuẩn hóa tất cả giá trị đơn thành mảng/chuỗi trước khi xuất ra output."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn thiết kế điều kiện kiểm tra field bắt buộc và đánh dấu event không hợp lệ trước khi chuyển tới output ra sao?"
+        knowledge: "Lớp validation sau bước parse: dùng biểu thức điều kiện kiểm tra sự tồn tại và không rỗng của các trường tối thiểu ([service][name], @timestamp, trường khóa định tuyến), kiểm tra giá trị hợp lệ (ví dụ miền giá trị status/level), gắn tag hoặc field trạng thái phân loại lỗi để điều hướng trước khi gửi xuống output."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn phân biệt lỗi parse với lỗi validation nghiệp vụ để có thể theo dõi và xử lý riêng từng loại như thế nào?"
+        knowledge: "Phân loại lỗi theo nguyên nhân gốc: lỗi parse (_grokparsefailure, _jsonparsefailure, _dateparsefailure) phản ánh cấu trúc/định dạng nguồn thay đổi khiến không trích xuất được dữ liệu; lỗi validation (thiếu tenant ID, enum sai quy ước, timestamp lệch ngưỡng) phản ánh vi phạm hợp đồng dữ liệu từ phía producer. Tách tag/error reason riêng giúp đo lường và giao việc khắc phục đúng đội ngũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn lưu lại raw message khi parsing thất bại để hỗ trợ điều tra mà không làm lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Cân bằng giữa khả năng chẩn đoán và bảo mật dữ liệu: giữ trường message gốc (hoặc gắn vào event.original theo chuẩn ECS) chỉ khi phát sinh tag lỗi hoặc tách sang index chẩn đoán giới hạn quyền truy cập, nhưng bắt buộc áp dụng bước redaction/masking (che token, mật khẩu, PII) trước khi lưu trữ hoặc trước cả bước đưa vào queue/DLQ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn quyết định khi nào nên drop event và khi nào nên giữ event lỗi trong một index hoặc luồng riêng như thế nào?"
+        knowledge: "Chính sách phân loại drop vs quarantine: drop chỉ áp dụng với dữ liệu nhiễu đã xác định rõ (healthcheck, heartbeat, log debug không giá trị) hoặc trùng lặp có chủ đích để tiết kiệm chi phí lưu trữ; các event lỗi parse/validation từ hệ thống nghiệp vụ/bảo mật cần được giữ ở luồng/index cách ly để điều tra, sửa parser và tái xử lý thay vì làm mất dấu sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn xây dựng quy tắc chuẩn hóa tên field, kiểu dữ liệu và cấu trúc event giữa nhiều ứng dụng như thế nào?"
+        knowledge: "Quản trị hợp đồng log đa dịch vụ (log contract governance): thống nhất quy ước đặt tên (snake_case hoặc cấu trúc phân cấp lồng nhau theo ECS), chuẩn hóa đơn vị đo lường (ms, bytes), định dạng timestamp UTC và kiểu dữ liệu cố định cho các trường dùng chung, kết hợp bộ quy tắc ánh xạ trong Logstash và index template ở Elasticsearch để thực thi nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chuẩn hóa dữ liệu theo Elastic Common Schema (ECS)"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục tiêu của Elastic Common Schema và lợi ích khi chuẩn hóa event theo ECS như thế nào?"
+        knowledge: "Mục tiêu của ECS là cung cấp một lược đồ mở, thống nhất tên field và kiểu dữ liệu cho mọi nguồn dữ liệu (log, metric, security event). Lợi ích cốt lõi gồm khả năng tương quan dữ liệu chéo giữa nhiều nguồn, tái sử dụng dashboard/alert/detection rule dựng sẵn và tránh xung đột mapping (field explosion) trong Elasticsearch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ánh xạ các field của access log, application log và security log sang ECS theo nguồn dữ liệu như thế nào?"
+        knowledge: "Nguyên tắc ánh xạ theo nhóm trường chuẩn ECS: access log dùng bộ source.*, destination.*, http.request.*, http.response.*, url.*, user_agent.*; application log dùng log.level, log.logger, service.*, error.*, message; security log dùng event.kind, event.category, event.type, event.outcome, user.*, host.*, giúp các nguồn khác nhau dùng chung từ vựng truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn field ECS phù hợp cho service name, host, event category, log level và trace context như thế nào?"
+        knowledge: "Các trường định danh cốt lõi trong ECS: tên dịch vụ đặt tại service.name (kèm service.environment, service.version); thông tin máy chủ tại host.name / host.ip; phân loại sự kiện qua bộ event.kind, event.category, event.type; mức độ log ở log.level; ngữ cảnh distributed tracing tuân theo trace.id, span.id, transaction.id."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra xung đột giữa field tự định nghĩa và field ECS khi nhiều nhóm ứng dụng cùng gửi log ra sao?"
+        knowledge: "Phòng tránh xung đột cấu trúc và kiểu dữ liệu trong ECS: không dùng trùng tên gốc (root field) chuẩn của ECS cho mục đích khác kiểu (ví dụ gán chuỗi cho host hoặc user vốn là object), đặt các trường nghiệp vụ đặc thù dưới namespace riêng (ví dụ labels.* hoặc tiền tố của nhóm/ứng dụng), và đối chiếu tự động với định nghĩa ECS/index template trước khi hợp nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn ecs_compatibility cho Grok và các filter liên quan dựa trên phiên bản ECS cùng khả năng tương thích của plugin như thế nào?"
+        knowledge: "Cơ chế ecs_compatibility (các mức disabled, v1, v8) ở cấp pipeline (pipeline.ecs_compatibility trong logstash.yml hoặc pipelines.yml) và cấp từng plugin (grok, geoip, useragent, date): khi bật v8, plugin xuất tên field mặc định theo chuẩn ECS thay vì tên legacy cũ (như clientip chuyển thành [source][address]). Cần đồng bộ phiên bản ECS giữa các plugin, dashboard và mapping đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn di chuyển schema log hiện hữu sang ECS mà không làm hỏng dashboard và truy vấn đang sử dụng như thế nào?"
+        knowledge: "Chiến lược chuyển đổi không gián đoạn (zero-downtime migration): áp dụng giai đoạn chuyển tiếp ghi song song (dual-write cả field legacy và ECS trong thời gian ngắn nếu dung lượng cho phép) hoặc dùng runtime field / alias field ở Elasticsearch để ánh xạ tên cũ sang trường ECS mới, cập nhật dần saved search, dashboard và alert rồi mới gỡ field cũ ở một phiên bản index mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm chứng event đã tuân theo ECS bằng bộ dữ liệu mẫu và những quy tắc mapping nào?"
+        knowledge: "Phương pháp xác thực tuân thủ ECS: chạy tập log mẫu qua pipeline Logstash ra output kiểm thử (stdout/file JSON) hoặc index thử nghiệm trên Elasticsearch có gắn ECS index template với dynamic: strict (hoặc kiểm tra qua schema validator), rà soát đúng tên field lồng nhau, kiểu dữ liệu (keyword, long, ip, date), giá trị enum của event.* và không phát sinh trường ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế chiến lược version hóa schema khi producer và consumer được triển khai không đồng thời như thế nào?"
+        knowledge: "Quản lý tương thích tiến/lùi khi nâng cấp schema không đồng bộ: gắn trường định danh phiên bản schema (như ecs.version hoặc metadata version riêng), đảm bảo thay đổi tương thích ngược (chỉ bổ sung field mới, không đổi kiểu field cũ trên cùng index/data stream), điều phối nâng cấp mapping/index template tại Elasticsearch trước khi triển khai parser Logstash mới và giữ nhánh xử lý song song cho phiên bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt field dùng để tìm kiếm, field dùng để tổng hợp và field chỉ phục vụ hiển thị trong schema event ra sao?"
+        knowledge: "Ánh xạ vai trò phân tích của field tới kiểu dữ liệu lưu trữ: trường tìm kiếm toàn văn dùng kiểu text (như message); trường lọc chính xác, nhóm và tổng hợp (aggregation) dùng keyword, ip, long/double, date (hoặc match_only_text/hạn chế doc_values khi không cần sort/agg); trường chỉ phục vụ hiển thị phụ trợ có thể đặt kiểu không lập chỉ mục (index: false) hoặc giữ ở dạng tối giản để giảm kích thước index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Định tuyến Event, Conditional Logic và Clone/Split/Aggregate"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng conditional expression để định tuyến event theo source, severity, environment hoặc kết quả parsing như thế nào?"
+        knowledge: "Cú pháp biểu thức điều kiện trong Logstash: dùng toán tử so sánh (==, !=, <, >), khớp mẫu regex (=~, !~), kiểm tra phần tử trong mảng/chuỗi (in, not in), toán tử logic (and, or, not) và truy cập trường lồng nhau [field][subfield] hoặc @metadata trong khối filter và output để phân luồng event."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức nhiều output trong một pipeline để gửi các nhóm event tới các đích khác nhau mà tránh gửi trùng ra sao?"
+        knowledge: "Nguyên tắc thiết kế khối output đa đích: mọi output không bọc điều kiện sẽ nhận toàn bộ event đi qua pipeline, do đó phải dùng khối if / else if / else loại trừ lẫn nhau hoặc cờ điều kiện tường minh để tách luồng; đồng thời lưu ý khi một output chậm/treo trong cùng pipeline có thể làm chậm cả các output khác, nên cân nhắc tách pipeline bằng pipeline-to-pipeline nếu yêu cầu cách ly độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế routing cho event lỗi parsing sang luồng riêng và event hợp lệ sang Elasticsearch như thế nào?"
+        knowledge: "Mô hình phân luồng cách ly dữ liệu lỗi (quarantine routing): kiểm tra sự có mặt của các tag lỗi (_grokparsefailure, _jsonparsefailure, _dateparsefailure hoặc tag validation tùy chỉnh) ngay đầu khối output (hoặc đặt biến đánh dấu trong @metadata) để gửi event lỗi sang index/data stream riêng, file hoặc topic Kafka phục vụ phân tích, tách biệt hoàn toàn với index dữ liệu sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát thứ tự điều kiện if, else if và else để một event không bị định tuyến sai hoặc bỏ sót ra sao?"
+        knowledge: "Nguyên lý đánh giá điều kiện từ đặc hiệu đến tổng quát: các điều kiện chồng chéo nếu viết thành nhiều if rời rạc sẽ khiến một event khớp nhiều nhánh và gửi trùng; cần ghép thành chuỗi if / else if / else theo thứ tự ưu tiên (ví dụ kiểm tra lỗi trước, rồi kiểm tra môi trường/nguồn đặc biệt) và luôn có nhánh else dự phòng (catch-all) để không làm rơi mất event không khớp nhánh nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng clone hoặc split filter trong tình huống nào và kiểm soát số lượng event phát sinh như thế nào?"
+        knowledge: "Phân biệt hai filter nhân bản/tách sự kiện: clone tạo thêm bản sao độc lập của cùng event (thường để xử lý theo hai schema khác nhau hoặc gửi bản ẩn danh và bản đầy đủ tới hai đích); split tách một mảng hoặc chuỗi nhiều phần tử trong một event thành nhiều event riêng lẻ. Cần kiểm soát kích thước mảng đầu vào, gắn giới hạn/điều kiện tránh khuếch đại lưu lượng đột biến gây quá tải queue và worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định khi nào cần aggregate filter để kết hợp nhiều event liên quan và những yêu cầu về pipeline worker của filter này ra sao?"
+        knowledge: "Cơ chế stateful của aggregate filter: gom thông tin từ nhiều dòng log liên quan qua task_id (ví dụ log bắt đầu và kết thúc của một tác vụ) theo thứ tự thời gian trong bộ nhớ cục bộ. Vì bản đồ trạng thái (map) không chia sẻ qua nhiều thread hoặc nhiều node, pipeline sử dụng aggregate bắt buộc cấu hình pipeline.workers: 1 (và đảm bảo toàn bộ event cùng task_id đi qua cùng một instance Logstash)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn cách đặt event ID hoặc fingerprint để nhận diện bản ghi trùng trước khi gửi tới kho lưu trữ như thế nào?"
+        knowledge: "Cơ chế fingerprint filter tạo mã băm tất định (SHA-256/SHA-1/Murmur3) từ tập trường ổn định của bản ghi (như timestamp gốc, host, message hoặc request ID, tránh đưa trường ngẫu nhiên hay thời điểm ingest vào hàm băm) và lưu vào @metadata để gán cho document_id ở output, giúp phát hiện trùng hoặc hỗ trợ ghi đè idempotent khi retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Elasticsearch Output, Data Stream, Mapping và Idempotency"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế output Elasticsearch để chọn index theo ngày, service hoặc loại event mà vẫn kiểm soát mapping ra sao?"
+        knowledge: "Cơ chế nội suy biến (sprintf format như %{[service][name]}-%{+YYYY.MM.dd}) trong tham số index của elasticsearch output: cần đảm bảo các trường dùng để ghép tên index luôn tồn tại, viết thường và không chứa ký tự cấm (bằng giá trị fallback hoặc kiểm tra ở filter) để tránh tạo index sai tên; đồng thời kết hợp Index Template / Component Template và ILM nhằm kiểm soát mapping thống nhất và giới hạn số lượng shard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt index output truyền thống với data stream output trong Elasticsearch và chọn mô hình phù hợp như thế nào?"
+        knowledge: "Sự khác biệt giữa ghi vào index theo ngày truyền thống (index => logs-%{+YYYY.MM.dd}) và Data Stream (data_stream => true, data_stream_type, data_stream_dataset, data_stream_namespace): Data Stream tự động quản lý chuỗi backing index theo ILM/rollover, bắt buộc có trường @timestamp và chỉ hỗ trợ thao tác append (create) theo mặc định; index truyền thống linh hoạt hơn khi cần update/delete hoặc tự kiểm soát tên index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình document ID ổn định để hỗ trợ idempotency khi event có thể được gửi lại như thế nào?"
+        knowledge: "Nguyên lý ghi idempotent (at-least-once delivery không tạo bản sao): sử dụng document_id => %{[@metadata][fingerprint]} (hoặc ID duy nhất tự nhiên từ nguồn) kết hợp action => index trên index truyền thống để các lần gửi lại cùng document_id sẽ ghi đè cùng một tài liệu. Lưu ý với Data Stream mặc định chỉ dùng create nên trùng document_id trên backing index đang ghi có thể trả lỗi conflict nếu không đổi chiến lược."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định khi nào dùng action index, create, update hoặc delete của Elasticsearch output plugin như thế nào?"
+        knowledge: "Ý nghĩa các giá trị action trong elasticsearch output: index (mặc định) tạo mới hoặc ghi đè tài liệu nếu trùng ID; create chỉ chèn mới và báo lỗi version conflict nếu ID đã tồn tại (bắt buộc với Data Stream và tối ưu tốc độ append); update (kèm doc_as_upsert) cập nhật từng phần tài liệu đã có; delete xóa tài liệu theo document_id khi xử lý luồng đồng bộ dữ liệu/CDC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát lỗi mapping, kiểu dữ liệu xung đột hoặc field không hợp lệ khi ghi event vào Elasticsearch ra sao?"
+        knowledge: "Cơ chế phòng ngừa và xử lý mapping conflict: chuẩn hóa kiểu dữ liệu trong filter Logstash (mutate convert, ép kiểu nhất quán), dùng Index Template rõ ràng (cân nhắc dynamic: false hoặc strict tùy nhu cầu kiểm soát field lạ, hạn chế ignore_malformed làm che giấu lỗi dữ liệu), và kích hoạt Dead Letter Queue (DLQ) để cô lập bản ghi bị Elasticsearch từ chối thay vì làm nghẽn toàn bộ bulk request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt lỗi HTTP 400 do dữ liệu không hợp lệ với lỗi kết nối hoặc timeout khi output Elasticsearch thất bại như thế nào?"
+        knowledge: "Cách elasticsearch output phân loại mã lỗi từ Bulk API: lỗi tầng vận chuyển/hạ tầng (HTTP 429 Too Many Requests, 502/503/504, timeout, mất kết nối) là lỗi tạm thời được plugin retry tự động với backoff (và giữ event trong queue); lỗi HTTP 400/404 do sai dữ liệu/mapping (mapper_parsing_exception, sai action) là lỗi vĩnh viễn không thể tự khỏi khi retry nên cần chuyển sang DLQ hoặc ghi log/drop theo cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cấu hình TLS, xác minh chứng chỉ và thông tin xác thực cho Elasticsearch output như thế nào?"
+        knowledge: "Bảo mật kênh truyền và xác thực tới Elasticsearch: bật ssl_enabled => true (hoặc ssl => true tùy phiên bản plugin), cung cấp chứng chỉ CA tin cậy (ssl_certificate_authorities / cacert) và chế độ xác minh hostname (ssl_verification_mode => full) để chống MITM; cấu hình xác thực bằng api_key (ưu tiên theo nguyên tắc quyền tối thiểu) hoặc user/password gắn với role chỉ có quyền ghi index/data stream cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý mật khẩu, API key và credential trong Logstash keystore thay vì ghi trực tiếp vào pipeline config ra sao?"
+        knowledge: "Cơ chế logstash-keystore: tạo keystore được mã hóa bảo vệ bằng biến môi trường LOGSTASH_KEYSTORE_PASS (hoặc không mật khẩu với phân quyền OS chặt chẽ), thêm khóa bí mật qua CLI bin/logstash-keystore add, rồi tham chiếu trong file cấu hình pipeline bằng cú pháp ${SECRET_KEY} nhằm tránh lộ credential dưới dạng văn bản thuần trong Git hay log cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế nhiều Elasticsearch output hoặc nhiều cluster đích mà vẫn kiểm soát việc gửi bản sao dữ liệu như thế nào?"
+        knowledge: "Thiết kế đa output/đa cluster: phân định rõ mục đích (chia tách theo tenant/domain hoặc sao lưu đồng thời sang 2 cluster); hiểu rằng nếu hai output chạy trong cùng pipeline thì tốc độ của output chậm hơn sẽ kéo chậm toàn bộ pipeline và gây retry lệch nhịp nhau. Do đó cần dùng pipeline-to-pipeline (distributor -> output isolator) để mỗi cụm Elasticsearch có queue và cơ chế retry độc lập, kết hợp document_id nhất quán nếu cần tránh trùng khi phát lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định cách xử lý event khi Elasticsearch tạm ngừng nhận dữ liệu hoặc phản hồi chậm như thế nào?"
+        knowledge: "Cơ chế phản ứng dây chuyền khi Elasticsearch quá tải (429/503) hoặc ngừng hoạt động: output plugin thực hiện retry với backoff theo batch, tạm dừng kéo thêm batch mới từ hàng đợi nội bộ; nếu bật Persistent Queue, event tiếp tục được đệm xuống đĩa tới ngưỡng queue.max_bytes trước khi lan truyền backpressure ngược lại làm chậm hoặc từ chối tại input, tránh mất dữ liệu hoặc sập OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Persistent Queue, Checkpoint và Backpressure"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vai trò của Persistent Queue trong việc bảo vệ event khi Logstash restart hoặc output tạm thời không khả dụng như thế nào?"
+        knowledge: "Vai trò bộ đệm bền vững trên đĩa của Persistent Queue (PQ): thay vì giữ event trong RAM dễ mất sạch khi tiến trình tắt đột ngột hoặc OOM, PQ ghi tuần tự event đã được input nhận xuống page file trên đĩa trước khi trả ACK cho nguồn gửi (như Beats), giúp bảo toàn event qua các lần khởi động lại Logstash hoặc khi output gián đoạn trong phạm vi dung lượng đĩa cấp phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt memory queue với Persistent Queue về độ bền, độ trễ và chi phí I/O như thế nào?"
+        knowledge: "Đánh đổi giữa Memory Queue và Persistent Queue: Memory Queue có độ trễ thấp, thông lượng tối đa và không tốn disk I/O nhưng mất toàn bộ dữ liệu đang chờ nếu tiến trình dừng đột ngột và bị giới hạn bởi kích thước heap nhỏ; PQ đảm bảo độ bền trên đĩa và dung lượng đệm lớn hơn nhiều nhưng phát sinh độ trễ ghi/đọc đĩa, phụ thuộc IOPS và cơ chế fsync/checkpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình queue.type: persisted và lựa chọn queue.max_bytes dựa trên tốc độ ingest cùng thời gian gián đoạn dự kiến ra sao?"
+        knowledge: "Cấu hình PQ trong logstash.yml hoặc pipelines.yml: đặt queue.type: persisted, chọn path.queue trên ổ đĩa tốc độ cao độc lập, cân chỉnh queue.page_capacity và queue.max_bytes. Công thức ước lượng dung lượng tối thiểu dựa trên băng thông ingest đỉnh (số event/giây × kích thước trung bình mỗi event sau serialize) nhân với thời gian gián đoạn output tối đa cần chịu đựng, cộng thêm biên an toàn không vượt dung lượng phân vùng đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ước tính dung lượng Persistent Queue cần thiết khi Elasticsearch có thể ngừng nhận dữ liệu trong một khoảng thời gian xác định như thế nào?"
+        knowledge: "Các yếu tố tính toán kích thước thực tế cho queue.max_bytes: cần đo kích thước serialized event thực tế trên đĩa trong page file (không chỉ kích thước dòng log gốc vì Event có thêm metadata/field), nhân với tốc độ ingest cao điểm trong suốt cửa sổ downtime/bảo trì (T), cộng thêm lưu lượng bù (catch-up) và giữ dung lượng đĩa trống an toàn (tránh đầy 100% filesystem gây lỗi toàn hệ thống)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích checkpoint và acknowledgement trong Persistent Queue ảnh hưởng đến độ bền dữ liệu và hiệu năng như thế nào?"
+        knowledge: "Cơ chế trang (page) và checkpoint.cnt trong PQ: dữ liệu được ghi vào head page và đánh dấu các event đã được output xử lý xong qua danh sách acknowledgement (ACK); file checkpoint ghi lại ranh giới trang/offset đã ghi và đã ACK (kèm fsync theo chu kỳ cấu hình). Checkpoint càng thường xuyên thì nguy cơ mất/trùng dữ liệu khi crash càng nhỏ nhưng chi phí I/O và độ trễ càng tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn queue.checkpoint.writes, queue.checkpoint.acks và queue.checkpoint.interval theo yêu cầu durability ra sao?"
+        knowledge: "Ý nghĩa các tham số đồng bộ đĩa của PQ: queue.checkpoint.writes quy định số event ghi mới tối đa trước khi tạo checkpoint; queue.checkpoint.acks quy định số event được output xác nhận tối đa trước khi cập nhật checkpoint; queue.checkpoint.interval là ngưỡng thời gian (ms) kích hoạt checkpoint định kỳ. Đặt giá trị bằng 1 tối đa độ bền nhưng giảm mạnh thông lượng, trong khi tăng ngưỡng giúp gom ghi tuần tự nhưng mở rộng cửa sổ rủi ro khi mất điện đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích nguy cơ mất event hoặc gửi trùng khi Logstash dừng đột ngột trong các thời điểm khác nhau của quá trình ghi queue như thế nào?"
+        knowledge: "Phân tích các cửa sổ rủi ro theo từng pha crash: crash sau khi input nhận nhưng trước khi ghi và fsync checkpoint vào PQ có thể mất event nếu input không hỗ trợ ACK/retry (như UDP/TCP không ACK); crash sau khi output đã ghi thành công tới Elasticsearch nhưng trước khi PQ kịp checkpoint ACK sẽ khiến PQ phát lại batch đó sau khi khởi động lại, dẫn tới gửi trùng (at-least-once) nếu thiếu document_id idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn theo dõi queue utilization và tốc độ tăng queue để phát hiện output đang chậm hơn input như thế nào?"
+        knowledge: "Các chỉ số giám sát PQ qua Node Stats API (/_node/stats/pipelines): theo dõi queue.events_count, queue.queue_size_in_bytes so với queue.max_queue_size_in_bytes (tỷ lệ lấp đầy), và tốc độ tăng/giảm (derivative) theo thời gian; khi tỷ lệ này tăng liên tục hoặc số page chưa purge tăng đồng nghĩa tốc độ output (events.out) đang thấp hơn tốc độ input (events.in)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định khi nào Persistent Queue đầy và cách backpressure lan truyền ngược tới input ra sao?"
+        knowledge: "Cơ chế bảo vệ khi queue_size_in_bytes chạm ngưỡng queue.max_bytes: PQ ngừng chấp nhận event mới từ input (push bị block), các input có cơ chế điều khiển luồng (như beats, kafka, tcp) sẽ dừng đọc hoặc ngừng gửi ACK về phía upstream (Filebeat, Kafka consumer group sẽ giữ offset/chậm đọc), làm backpressure lan ngược lên nguồn; ngược lại các input không có backpressure (như udp) sẽ bị rớt gói ở buffer mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Dead Letter Queue (DLQ), Replay và Giám sát lỗi ghi"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt vai trò của Persistent Queue với Dead Letter Queue trong việc xử lý các nhóm lỗi khác nhau như thế nào?"
+        knowledge: "Hai cơ chế phục vụ hai bản chất lỗi đối nghịch: Persistent Queue bảo vệ và giữ event chờ retry khi gặp lỗi tạm thời ở đích hoặc gián đoạn tiến trình (downtime, quá tải 429/503, restart); Dead Letter Queue lưu giữ riêng các event bị output từ chối vĩnh viễn do bản thân dữ liệu không hợp lệ (HTTP 400/404 từ Elasticsearch như sai kiểu mapping) để không làm tắc nghẽn PQ và cho phép sửa chữa rồi phát lại sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả những loại lỗi output nào có thể được đưa vào Dead Letter Queue và những lỗi nào cần retry hoặc xử lý ở tầng khác?"
+        knowledge: "Phạm vi hỗ trợ của DLQ trong Logstash (chủ yếu với elasticsearch / opensearch output): những lỗi phản hồi dạng rejected document (mã 400 mapper_parsing_exception, sai cấu trúc JSON, lỗi action/routing) được đẩy vào DLQ kèm metadata lý do lỗi; ngược lại lỗi mất mạng, timeout, 429/503 là lỗi tạm thời cần retry qua PQ, còn lỗi parse ở filter (như _grokparsefailure) không tự động vào DLQ mà phải xử lý bằng routing ở pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy trình đọc, kiểm tra và phát lại event từ Dead Letter Queue sau khi khắc phục lỗi mapping như thế nào?"
+        knowledge: "Chu trình vận hành DLQ: bật dead_letter_queue.enable: true, cấu hình path.dead_letter_queue; dùng một pipeline riêng đọc bằng dead_letter_queue input plugin (có thể chạy chế độ đọc một lần hoặc kiểm soát commit_offsets) để trích xuất event cùng trường metadata lỗi ([@metadata][dead_letter_queue][reason], plugin_id), đối chiếu tìm nguyên nhân (sai mapping hay sai filter), sửa template hoặc bổ sung filter chuyển đổi rồi mới định tuyến lại tới output."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát việc phát lại DLQ để tránh gửi event lỗi trở lại đúng output đang gây lỗi như thế nào?"
+        knowledge: "Phòng tránh vòng lặp lỗi vô tận (poison-pill loop) khi replay DLQ: tuyệt đối không nối thẳng dead_letter_queue input vào lại pipeline cũ nếu chưa khắc phục nguyên nhân gốc; trong pipeline replay phải kiểm tra [@metadata][dead_letter_queue][reason], áp dụng filter sửa/loại bỏ trường xung đột hoặc điều hướng sang index kiểm dịch, đồng thời không bật vòng lặp ghi đè lại vào chính DLQ của pipeline replay nếu không có giới hạn số lần thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định chính sách giới hạn dung lượng, thời gian lưu và dọn dẹp DLQ để không làm đầy đĩa ra sao?"
+        knowledge: "Quản trị dung lượng DLQ trong logstash.yml/pipelines.yml: thiết lập dead_letter_queue.max_bytes để giới hạn tổng dung lượng phân vùng cho mỗi pipeline, chọn dead_letter_queue.storage_policy (drop_newer giữ lại bản ghi cũ hoặc drop_older xoay vòng giữ bản ghi mới nhất) và dead_letter_queue.retain.age để tự động dọn phân đoạn quá hạn, đồng thời thiết lập flush_interval phù hợp và theo dõi không gian đĩa trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt event bị drop, event nằm trong Persistent Queue và event chuyển vào Dead Letter Queue bằng những chỉ số hoặc log nào?"
+        knowledge: "Hệ thống metric phân biệt số phận event qua /_node/stats/pipelines: event bị drop chủ động bằng drop filter thể hiện qua chênh lệch events.in / events.filtered và số liệu events.out của plugin drop; event kẹt trong PQ phản ánh qua queue.events_count và queue.queue_size_in_bytes; event đi vào DLQ theo dõi qua dlq.queue_size_in_bytes, dlq.dropped_documents và log cảnh báo mã lỗi 400 từ Elasticsearch output plugin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng cảnh báo cho DLQ tăng nhanh hoặc xuất hiện loại lỗi mới để nhóm vận hành xử lý kịp thời như thế nào?"
+        knowledge: "Thiết kế cảnh báo chủ động cho DLQ: giám sát tốc độ tăng dlq.queue_size_in_bytes hoặc số lượng sự kiện lỗi theo thời gian (alert khi vượt ngưỡng hoặc tăng đột biến sau deploy), theo dõi chỉ số dlq.dropped_documents (dấu hiệu DLQ đã đầy và đang mất bản ghi lỗi), kết hợp phân tích trường [@metadata][dead_letter_queue][reason] từ pipeline đọc DLQ để phân nhóm và phát hiện mã lỗi mapping mới phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn chiến lược replay DLQ có kiểm soát để không tạo duplicate document hoặc ghi đè dữ liệu mới ra sao?"
+        knowledge: "Kiểm soát tính toàn vẹn dữ liệu khi phát lại DLQ: ưu tiên giữ document_id gốc (hoặc hash ổn định) nếu cần idempotency, nhưng tránh dùng index ghi đè mù quáng nếu bản ghi mới hơn có thể đã được ghi với cùng ID; kiểm tra mốc thời gian gốc (@timestamp) để chọn đúng index lịch sử hoặc dùng action => create nhằm tránh ghi đè bản ghi mới, đồng thời giới hạn tốc độ replay (batch nhỏ) tránh gây nghẽn tải production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý trường hợp một event trong DLQ chứa dữ liệu nhạy cảm hoặc credential bị lộ trước khi phát lại như thế nào?"
+        knowledge: "Quy trình ứng phó bảo mật với DLQ: do DLQ lưu event ở trạng thái sau filter nhưng trước output (hoặc chứa giá trị trường lỗi chưa chuẩn hóa), cần giới hạn quyền truy cập hệ thống tệp thư mục DLQ; khi phát hiện chứa PII/credential phải chạy pipeline thanh lọc (redaction/masking hoặc mutate remove_field) trên luồng đọc DLQ trước khi replay, sau đó dọn/xóa hẳn các segment DLQ cũ chứa dữ liệu thô nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm thử Pipeline, Giám sát và Tối ưu hiệu năng Logstash"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế pipeline test với input mẫu, filter và output giả lập để xác nhận từng nhánh xử lý như thế nào?"
+        knowledge: "Phương pháp kiểm thử đơn vị và tích hợp cho cấu hình Logstash: tách riêng phần filter ra khỏi input/output thật, chạy Logstash với bộ dữ liệu đầu vào cố định (file/stdin/generator) và output giả lập (stdout với codec rubydebug có metadata => true hoặc file) hoặc dùng công cụ kiểm thử tự động (như logstash-filter-verifier) để so sánh từng field đầu ra, @metadata và tags với kỳ vọng cho từng nhánh điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng công cụ kiểm tra cấu hình Logstash trước khi reload hoặc deploy để phát hiện lỗi cú pháp ra sao?"
+        knowledge: "Cơ chế kiểm tra tĩnh trước khi chạy: sử dụng cờ CLI bin/logstash --config.test_and_exit (hoặc -t) kết hợp trỏ đúng -f / --path.settings để parser của Logstash kiểm tra lỗi cú pháp, thiếu ngoặc, sai tên plugin/tham số và xung đột cấu hình trước khi kích hoạt config.reload.automatic hoặc đưa cấu hình lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng bộ dữ liệu kiểm thử cho Grok, Dissect, JSON và timestamp bao gồm cả trường hợp hợp lệ lẫn lỗi như thế nào?"
+        knowledge: "Thiết kế test suite đa dạng cho tầng parser: bao gồm mẫu chuẩn (happy path), biến thể optional field, giá trị biên (chuỗi rỗng, số âm/lớn, ký tự Unicode/escape, chuỗi rất dài dễ gây backtracking), dữ liệu đa định dạng timestamp/timezone/năm nhuận và các mẫu cố ý sai (malformed JSON, sai delimiter Dissect, sai định dạng ngày) để xác nhận cả đường đi thành công lẫn tag lỗi (_grokparsefailure, _jsonparsefailure, _dateparsefailure)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cách đo tỷ lệ parse success, parse failure, dropped event và event được định tuyến tới từng output như thế nào?"
+        knowledge: "Đo lường hiệu quả xử lý và tỷ lệ chất lượng dữ liệu: tận dụng metrics của từng plugin qua /_node/stats/pipelines (plugins.filters[].events.in/out, plugins.outputs[].events.out), đếm event theo từng nhánh qua drop hoặc gắn metric/tag phân loại (đẩy thống kê hoặc đối chiếu số lượng document theo index sạch vs index lỗi ở Elasticsearch) để tính tỷ lệ parse lỗi trên tổng lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt lỗi pipeline config không hợp lệ với lỗi plugin không kết nối được nguồn hoặc đích bằng những dấu hiệu nào?"
+        knowledge: "Chẩn đoán hai lớp lỗi khởi động/vận hành qua log Logstash và exit code: lỗi config (syntax error, plugin không tồn tại, tham số sai kiểu) khiến pipeline không khởi tạo hoặc reload thất bại ngay lập tức kèm thông báo từ logstash.agent / ExecuteAction (ConfigurationError); lỗi kết nối nguồn/đích xảy ra sau khi pipeline đã khởi tạo thành công, biểu hiện qua thông điệp retry/unreachable/TLS handshake từ plugin cụ thể và hàng đợi bắt đầu tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng log nội bộ của Logstash và API monitoring để tìm pipeline hoặc plugin đang gặp vấn đề như thế nào?"
+        knowledge: "Hai nguồn chẩn đoán trực tiếp trên node Logstash: log nội bộ (logstash-plain.log, có thể bật cấp độ DEBUG/TRACE động qua API /_node/logging cho module cụ thể để thấy stack trace và plugin báo lỗi); và Monitoring API (/_node/stats, /_node/hot_threads) giúp kiểm tra trạng thái từng pipeline, queue size, tỷ lệ lỗi plugin và xác định chính xác thread/filter đang tiêu tốn CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn theo dõi event throughput, worker utilization, queue backpressure và thời gian xử lý filter để xác định bottleneck ra sao?"
+        knowledge: "Đọc hiểu chỉ số hiệu năng từ /_node/stats/pipelines: so sánh events.in với events.out để thấy tốc độ tích tụ, tính duration_in_millis / events.out ở cấp pipeline và từng filter/output plugin để phát hiện bước chậm nhất, theo dõi tỷ lệ sử dụng worker (so sánh tổng thời gian bận của worker với thời gian thực) và kiểm tra queue.events_count / trạng thái đẩy vào queue để nhận diện backpressure."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn pipeline.workers, pipeline.batch.size và pipeline.batch.delay dựa trên workload và kết quả benchmark như thế nào?"
+        knowledge: "Nguyên tắc tinh chỉnh 3 tham số lõi của pipeline: pipeline.workers mặc định bằng số CPU core (tăng nhẹ nếu pipeline bị I/O-bound khi chờ output, giữ cố định 1 nếu có filter stateful như aggregate); pipeline.batch.size cân đối kích thước gói gửi tới Elasticsearch (lớn hơn tăng throughput bulk nhưng tốn RAM hơn); pipeline.batch.delay (ms) quyết định thời gian chờ gom đủ batch trước khi đẩy đi, ảnh hưởng trực tiếp tới độ trễ khi lưu lượng thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của batch lớn đến throughput, bộ nhớ và độ trễ xử lý từng event như thế nào?"
+        knowledge: "Đánh đổi của pipeline.batch.size lớn: tăng kích thước batch giúp giảm số lần gọi mạng/bulk request tới Elasticsearch và tận dụng tốt hơn chu kỳ CPU/GC ở output, từ đó nâng throughput tối đa; nhưng đồng thời làm tăng mức tiêu thụ JVM heap (vì workers × batch.size event nằm đồng thời trong bộ nhớ), tăng nguy cơ OOM với event kích thước lớn và tăng tail latency cho từng event riêng lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định filter nào tiêu tốn CPU nhiều nhất khi một pipeline có nhiều bước Grok, JSON và enrichment như thế nào?"
+        knowledge: "Phương pháp profiling tầng filter: đọc bộ đếm events.duration_in_millis và events.out của từng plugin trong /_node/stats/pipelines để tính thời gian trung bình mỗi event cho từng filter (lưu ý gán id tường minh cho mỗi plugin để dễ định danh), kết hợp /_node/hot_threads để bắt stack trace các hàm regex/Grok hoặc ruby/geoip đang chiếm CPU cao nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn giảm chi phí parsing bằng cách lọc sớm, chọn pattern cụ thể và tránh chạy filter không cần thiết ra sao?"
+        knowledge: "Các kỹ thuật tối ưu CPU trong thiết kế filter: loại bỏ event nhiễu (drop) ngay đầu pipeline trước khi parse nặng; dùng dissect hoặc json thay cho grok ở nơi có cấu trúc cố định; sắp xếp nhánh match trong grok theo tần suất xuất hiện giảm dần với break_on_match => true; viết pattern regex chặt và có anchor thay vì GREEDYDATA; bọc các filter nặng trong điều kiện để chỉ chạy đúng loại event cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn cân nhắc chia pipeline thành nhiều pipeline độc lập khi một nhóm event nặng làm chậm các nhóm khác như thế nào?"
+        knowledge: "Cách ly tải theo phân loại workload (workload isolation): trong cùng một pipeline, mọi event dùng chung pool worker và queue nên một luồng log nặng (event lớn, Grok phức tạp hoặc output chậm) sẽ chiếm hết worker và làm tăng độ trễ cho log nhẹ/khẩn cấp. Chia thành nhiều pipeline độc lập qua pipelines.yml (hoặc distributor pattern) cho phép cấp riêng workers, batch.size và độ ưu tiên tài nguyên cho từng nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm soát số lượng pipeline worker và thread của plugin để tránh oversubscription CPU như thế nào?"
+        knowledge: "Quản trị đồng thời (concurrency) trên một node Logstash: tổng số thread thực thi không chỉ tính pipeline.workers của một pipeline mà là tổng worker của tất cả pipeline đang chạy cộng với các thread I/O của input/output plugin (Netty/HTTP/Kafka consumer). Thiết lập tổng worker vượt xa số vCPU vật lý gây tranh chấp CPU, tăng context switching và giảm thông lượng tổng thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định giới hạn bộ nhớ cho event lớn, trường lồng nhau và batch để tránh áp lực heap hoặc garbage collection ra sao?"
+        knowledge: "Quản lý JVM Heap cho Logstash: cấu hình -Xms bằng -Xmx trong jvm.options (thường giữ trong ngưỡng hợp lý, không vượt quá nửa RAM máy và tránh quá lớn gây GC pause dài); tính dung lượng đỉnh từ tổng (pipeline.workers × pipeline.batch.size × max_event_size), cắt bớt hoặc kiểm soát trường quá dài/lồng sâu ngay ở input/filter để tránh OutOfMemoryError hoặc Stop-The-World GC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra tác động của persistent queue checkpoint và ghi đĩa lên latency khi ingest tăng đột biến như thế nào?"
+        knowledge: "Đánh giá nút thắt I/O đĩa của Persistent Queue khi traffic spike: theo dõi chỉ số IOPS, disk await/latency ở tầng hệ điều hành song song với metric thời gian xử lý của input/queue trên Logstash; kiểm tra cấu hình queue.checkpoint.writes/acks/interval (tránh đặt quá thấp gây fsync liên tục), đảm bảo path.queue nằm trên SSD/NVMe riêng biệt không tranh chấp I/O với log hệ thống hoặc dữ liệu khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế load test để xác định thông lượng bền vững của Logstash với tỷ lệ event và độ phức tạp filter gần production ra sao?"
+        knowledge: "Nguyên tắc thiết kế bài kiểm tải thực tế (realistic load test): tái tạo phân phối log gần production (cả kích thước payload, tỷ lệ multiline, tỷ lệ match/miss của Grok và độ sâu làm giàu) bằng generator hoặc bản sao lưu lượng, chạy đủ dài để qua giai đoạn JVM JIT warmup và quan sát GC/PQ checkpoint ổn định, đo đồng thời throughput bền vững, CPU/heap và độ trễ phân vị (p95/p99) thay vì chỉ đo burst ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn phân biệt bottleneck ở input, filter, output, network và Elasticsearch bằng các phép đo nào?"
+        knowledge: "Phương pháp khoanh vùng điểm nghẽn theo chuỗi pipeline: nếu events.in thấp trong khi CPU và queue trống thì nghẽn ở nguồn gửi/mạng hoặc input plugin; nếu queue đầy/tăng và filter.duration chiếm phần lớn thời gian worker cùng CPU cao thì nghẽn ở tầng filter; nếu output.duration cao, CPU Logstash thấp/trung bình và queue tăng dần thì nghẽn ở mạng hoặc cụm Elasticsearch đích (bulk queue/thread pool/disk I/O của ES)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xử lý tình huống input tiếp tục nhận dữ liệu nhưng output bị nghẽn khiến queue tăng liên tục như thế nào?"
+        knowledge: "Chiến lược xử lý tích tụ queue (queue drain & shedding): trước hết chẩn đoán nguyên nhân nghẽn ở output/Elasticsearch (giảm áp lực ghi, mở rộng node ES hoặc cô lập pipeline chậm); kiểm soát tốc độ đẩy từ upstream thông qua backpressure (Beats/Kafka) hoặc đặt bộ đệm trung gian có sức chứa lớn hơn như Kafka trước Logstash; nếu khẩn cấp có thể tạm phân luồng hoặc lọc bớt log ít quan trọng để bảo vệ hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xác định cách scale Logstash theo chiều ngang và tránh nhiều instance cùng đọc một nguồn không hỗ trợ chia tải ra sao?"
+        knowledge: "Nguyên lý mở rộng ngang (horizontal scaling) cho tầng stateless và stateful: với nguồn hỗ trợ chia tải tự nhiên (như Kafka consumer group chia partition hoặc nhiều Beats kết nối qua Load Balancer tới cụm Logstash), có thể thêm node Logstash tuyến tính; ngược lại với nguồn đơn điểm hoặc đọc trạng thái cục bộ (như file trên shared filesystem, JDBC polling không phân đoạn, hoặc một cổng Syslog/TCP đơn không cân bằng tải), chạy nhiều instance cùng đọc sẽ gây đọc trùng hoặc tranh chấp sincedb/offset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn đánh giá khi nào nên tăng số worker, thêm pipeline hoặc thêm node Logstash dựa trên metric thực tế như thế nào?"
+        knowledge: "Cây quyết định mở rộng năng lực: tăng pipeline.workers khi CPU của node còn dư nhiều nhưng worker bị chờ I/O ở output hoặc filter chưa bão hòa core; tách thêm pipeline khi một luồng log nặng/chậm làm ảnh hưởng luồng khác trong cùng JVM; scale out thêm node Logstash khi CPU, JVM heap hoặc disk I/O (PQ) trên từng node đã chạm ngưỡng bão hòa dù đã tối ưu filter và batch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn thiết kế triển khai nhiều Logstash node để tăng tính sẵn sàng mà không làm mất hoặc nhân đôi event ra sao?"
+        knowledge: "Kiến trúc High Availability (HA) cho cụm Logstash: đặt bộ đệm bền vững có chia tải phía trước (như Kafka consumer group) hoặc cấu hình danh sách nhiều Logstash endpoint có cân bằng tải (load balancing) và ACK cấp batch trên Filebeat/Beats; mỗi node Logstash vận hành với PQ độc lập (không dùng chung thư mục path.queue trên NFS) kết hợp document_id tất định để khi một node sự cố, luồng tự chuyển sang node khác mà không mất dữ liệu và an toàn trước trùng lặp khi retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản trị cấu hình, Bảo mật Pipeline và Chẩn đoán sự cố"
+    questions:
+      - index: 0
+        question: "Bạn quản lý pipeline configuration qua Git, review và CI/CD để thay đổi filter hoặc output có thể kiểm soát được như thế nào?"
+        knowledge: "Quy trình GitOps/CI-CD cho cấu hình Logstash: lưu toàn bộ pipelines.yml, file .conf, custom Grok pattern và jvm.options trong Git; áp dụng code review bắt buộc; tích hợp pipeline CI tự động chạy logstash --config.test_and_exit, kiểm thử đơn vị parser với bộ dữ liệu mẫu và rà soát không chứa secret dạng văn bản thuần trước khi triển khai theo môi trường (dev/staging/prod)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn triển khai config reload tự động và kiểm soát rủi ro thay đổi pipeline trong lúc đang xử lý dữ liệu ra sao?"
+        knowledge: "Cơ chế config.reload.automatic và config.reload.interval (hoặc gửi tín hiệu SIGHUP): khi phát hiện thay đổi, Logstash kiểm tra hợp lệ cấu hình mới, đợi các batch đang chạy dở trên pipeline cũ hoàn tất rồi mới khởi tạo lại pipeline mới; rủi ro gồm lỗi cấu hình làm giữ pipeline cũ hoặc gián đoạn tạm thời các plugin đang giữ kết nối/state (như aggregate, socket TCP). Cần luôn test cú pháp trước và cân nhắc reload theo từng pipeline thay vì sửa hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn chiến lược rolling restart hoặc reload khi nâng cấp plugin và phiên bản Logstash như thế nào?"
+        knowledge: "Phân biệt reload cấu hình (chỉ áp dụng khi đổi .conf filter/output, không áp dụng được cho thay đổi logstash.yml, jvm.options, plugin hoặc nâng cấp core Logstash) với rolling restart: khi nâng cấp phiên bản/plugin phải rút từng node khỏi cân bằng tải (drain input/Beats), chờ Persistent Queue xử lý cạn hoặc đảm bảo shutdown sạch để ghi checkpoint trước khi khởi động lại, xác nhận sức khỏe node rồi mới chuyển sang node tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn bảo vệ input endpoint bằng TLS, xác thực và giới hạn nguồn gửi theo mô hình tin cậy nào?"
+        knowledge: "Phòng vệ nhiều lớp cho cổng thu nhận log: mã hóa truyền tải bằng TLS (kèm cấu hình cipher/protocol an toàn), xác thực hai chiều mTLS (ssl_verify_mode => force_peer trên Beats/TCP/HTTP) hoặc token/basic auth thay vì mở cổng tin cậy ngầm theo IP; kết hợp giới hạn mạng (firewall/NetworkPolicy/VPC security group) chỉ cho phép các subnet/agent hợp lệ kết nối tới input endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát quyền đọc pipeline config, log nội bộ, keystore và API monitoring của Logstash như thế nào?"
+        knowledge: "Nguyên tắc quyền tối thiểu cho tài sản vận hành Logstash: khóa chặt quyền truy cập hệ thống tệp (chmod/chown chỉ cho user chạy service logstash) đối với logstash.keystore, file cấu hình pipeline và thư mục PQ/DLQ/log nội bộ (vì log debug hoặc DLQ có thể chứa payload thô); ràng buộc Monitoring API (http.host, mặc định 127.0.0.1) chỉ lắng nghe nội bộ hoặc bảo vệ qua reverse proxy xác thực khi cần thu thập metric tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế redaction tại nguồn để token, password và dữ liệu cá nhân không đi vào Persistent Queue dưới dạng thô như thế nào?"
+        knowledge: "Nguyên lý bảo vệ dữ liệu trước khi chạm đĩa ở aggregator: thực hiện che giấu/lọc bỏ bí mật (secret, JWT, mật khẩu, PII) ngay tại tầng ứng dụng phát sinh log hoặc ở collector biên (sidecar/Filebeat processor) trước khi gửi qua mạng; nhờ đó dữ liệu thô nhạy cảm không bao giờ đi qua đường truyền hay lưu tạm trong Persistent Queue hoặc file log trung gian của Logstash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá nguy cơ dữ liệu nhạy cảm tồn tại trong Persistent Queue hoặc DLQ sau khi đã che ở filter như thế nào?"
+        knowledge: "Hiểu rõ thứ tự thực thi trong kiến trúc Logstash: Persistent Queue nằm giữa input và filter, nghĩa là event được ghi xuống đĩa trong PQ ở trạng thái nguyên bản trước khi các filter redaction (mutate gsub, prune, remove_field) kịp chạy; còn DLQ nằm sau filter, nên nếu một quy tắc che dữ liệu bị sót hoặc filter lỗi nhảy qua bước redaction, dữ liệu nhạy cảm vẫn có thể tồn đọng lâu dài trong DLQ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt việc che dữ liệu tại producer với việc redaction tại Logstash về ranh giới bảo mật và khả năng bỏ sót như thế nào?"
+        knowledge: "So sánh hai ranh giới kiểm soát bảo mật: che dữ liệu tại producer ngăn thông tin nhạy cảm thoát ra khỏi ứng dụng ngay từ gốc (bảo vệ cả mạng, PQ và collector) nhưng phân tán theo từng ngôn ngữ/dịch vụ; redaction tại Logstash giúp áp dụng chính sách tập trung nhanh cho các nguồn legacy nhưng mang rủi ro lộ lọt trước bước filter (trong mạng, input buffer, PQ) và dễ bỏ sót khi định dạng log của ứng dụng thay đổi bất ngờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý một sự cố Logstash gửi sai index hoặc sai tenant bằng cách lần theo input, filter condition và output như thế nào?"
+        knowledge: "Phương pháp truy vết sự cố định tuyến sai: lấy mẫu bản ghi bị ghi nhầm ở Elasticsearch để xem giá trị các field dùng trong index và tags; lần ngược từ khối output (kiểm tra biểu thức nội suy sprintf, giá trị mặc định/fallback và thứ tự if/else if) lên filter (kiểm tra logic ghi đè field/tag giữa nhiều điều kiện) và tới input (kiểm tra nguồn gửi thực tế hay giả mạo metadata tenant)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn điều tra tình huống event biến mất giữa pipeline bằng cách đối chiếu input count, filter result, queue và output acknowledgement ra sao?"
+        knowledge: "Kiểm toán bảo toàn số lượng event (event accounting) qua các chặng của /_node/stats/pipelines: so sánh events.in (vào pipeline) với events.filtered và events.out (ra output); kiểm tra xem event có bị giữ trong queue.events_count (chậm output), bị loại bởi drop filter, bị rẽ nhánh sang output khác/DLQ (dlq.dropped_documents), bị gộp bởi multiline/aggregate, hay bị mất ở input không ACK (UDP) hoặc do lệch bộ lọc thời gian (@timestamp parse sai khiến tìm không thấy trên UI)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định nguyên nhân Grok parse failure tăng đột biến ngay sau khi ứng dụng đổi format log như thế nào?"
+        knowledge: "Quy trình khoanh vùng lỗi parser sau release ứng dụng: theo dõi gia tăng đột biến số lượng event mang tag _grokparsefailure theo service.name hoặc host; trích xuất mẫu message (hoặc event.original) từ index/luồng lỗi để so sánh cấu trúc mới và cũ (thêm trường mới, đổi vị trí dấu phân cách, thay đổi định dạng timestamp hoặc xuống dòng), đối chiếu với phiên bản commit gần nhất của ứng dụng và chạy kiểm thử hồi quy cho pattern Grok."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý trường hợp Elasticsearch từ chối hàng loạt event do mapping conflict mà vẫn bảo toàn các event hợp lệ ra sao?"
+        knowledge: "Cách ly và giải cứu lưu lượng khi xảy ra mapping conflict: kích hoạt DLQ để output tự động đẩy các document bị mã lỗi 400 ra khỏi batch thay vì chặn các event hợp lệ khác (hoặc tách riêng từng luồng ứng dụng có nguy cơ xung đột sang index/pipeline riêng); phân tích nguyên nhân xung đột (cùng tên field nhưng đổi kiểu từ long sang text/object), áp dụng sửa kiểu/tách tên field ở Logstash filter hoặc rollover sang index mới có mapping chuẩn rồi replay DLQ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lập kế hoạch khôi phục sau khi Persistent Queue đầy và Logstash bắt đầu gây backpressure tới upstream như thế nào?"
+        knowledge: "Quy trình khắc phục nghẽn PQ toàn diện: ưu tiên giải phóng nút thắt ở output/Elasticsearch trước (tăng tài nguyên ES, sửa lỗi cấu hình output hoặc tạm chuyển hướng bớt lưu lượng ít quan trọng); tránh xóa bừa thư mục PQ nếu không chấp nhận mất dữ liệu (trừ khi thực sự cần xả tải khẩn cấp sau khi đã sao lưu); khi output thông trở lại, theo dõi tốc độ rút queue (queue drain) và áp lực tài nguyên trên ES để không gây quá tải lần hai cho tới khi upstream (Filebeat/Kafka) hết tồn đọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định nguyên nhân DLQ tăng nhanh sau một đợt release và chọn cách sửa dữ liệu hay sửa mapping dựa trên bằng chứng nào?"
+        knowledge: "Ra quyết định khắc phục dựa trên chứng cứ từ metadata DLQ (reason, plugin_id) và nội dung payload mẫu: nếu bản ghi mới chứa kiểu dữ liệu sai hợp đồng (ví dụ ứng dụng release làm trường status xuất thành chuỗi chữ thay vì số nguyên) thì sửa ở producer/filter Logstash để giữ schema sạch; nếu bản chất nghiệp vụ thực sự bổ sung kiểu/cấu trúc mới hợp lệ hoặc template cũ quá chật thì cập nhật Index Template và rollover backing index mới trước khi replay DLQ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xây dựng runbook để kiểm tra pipeline health, queue, DLQ, plugin error và khả năng ghi vào Elasticsearch như thế nào?"
+        knowledge: "Cấu trúc runbook kiểm tra sức khỏe Logstash theo thứ tự từ ngoài vào trong: kiểm tra tiến trình/JVM heap/GC pause; truy vấn /_node/stats/pipelines rà soát events.in vs events.out, tỷ lệ đầy queue và dlq; kiểm tra log logstash-plain.log tìm lỗi kết nối/TLS/400/429 của plugin; xác nhận khả năng kết nối và sức khỏe cụm Elasticsearch đích (trạng thái yellow/red, bulk rejections, hết đĩa/read-only index) kèm hành động xử lý tương ứng từng triệu chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác lập tiêu chí nghiệm thu end-to-end để chứng minh Logstash parse đúng, chuẩn hóa ECS, định tuyến chính xác và không mất event ngoài chính sách như thế nào?"
+        knowledge: "Bộ tiêu chí nghiệm thu E2E dựa trên bằng chứng định lượng: (1) Độ chính xác parser & ECS (0% lỗi parse ngoài danh sách ngoại lệ đã biết, mọi trường bắt buộc khớp ECS mapping không xung đột kiểu); (2) Định tuyến chính xác (100% event thử nghiệm từng loại rơi đúng index/data stream đích và nhánh lỗi hoạt động đúng); (3) Tính toàn vẹn dữ liệu (đối chiếu tổng số event phát hành từ nguồn mẫu bằng tổng số document ghi vào index sạch + index lỗi/DLQ + event drop có chủ đích sau khi chạy qua kịch bản tải và gián đoạn output)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

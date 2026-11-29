@@ -1,0 +1,415 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mô hình năng lực tính toán đám mây"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt điện toán đám mây với việc tự vận hành máy chủ ở trung tâm dữ liệu như thế nào?"
+        knowledge: "Cần nắm mô hình chi phí vốn đầu tư ban đầu (CapEx) so với chi phí vận hành theo mức dùng (OpEx), cơ chế cấp phát tài nguyên tự động theo nhu cầu (on-demand self-service), khả năng co giãn linh hoạt và mô hình chia sẻ trách nhiệm (Shared Responsibility Model) giữa hạ tầng vật lý của nhà cung cấp và lớp ứng dụng của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn giữa máy ảo, container và serverless dựa trên những đặc điểm nào của ứng dụng?"
+        knowledge: "Cần hiểu sự đánh đổi giữa mức độ kiểm soát hệ điều hành/hạ tầng, tốc độ khởi động, mật độ đóng gói tài nguyên và gánh nặng vận hành. Cần đối chiếu đặc tính workload như trạng thái lưu trữ, độ dài tác vụ, tần suất lưu lượng (ổn định hay đột biến) và yêu cầu tương thích môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Hypervisor đóng vai trò gì trong việc cấp phát và cô lập tài nguyên máy ảo?"
+        knowledge: "Cần hiểu cơ chế ảo hóa phần cứng (Type 1 bare-metal và Type 2 hosted) giúp hypervisor lập lịch CPU ảo (vCPU) lên nhân vật lý, ánh xạ bộ nhớ qua bảng trang hai lớp, ảo hóa I/O và cô lập không gian địa chỉ, ngắt, lỗi phần cứng giữa các máy ảo trên cùng máy chủ vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Sự khác nhau giữa hệ điều hành khách trong máy ảo và nhân hệ điều hành dùng chung trong container tác động thế nào đến vận hành?"
+        knowledge: "Cần phân biệt kiến trúc mỗi VM chạy một guest OS và kernel riêng với mô hình container chia sẻ chung host kernel. Từ đó phân tích tác động đến dung lượng khởi chạy, tốc độ boot, mức tiêu thụ RAM/CPU nền, quy trình vá lỗi nhân hệ điều hành và ranh giới bảo mật khi có lỗ hổng kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi nào ưu tiên máy ảo thay vì container cho một dịch vụ mới?"
+        knowledge: "Cần nắm các trường hợp cần ranh giới cô lập mức phần cứng/kernel riêng, yêu cầu chạy hệ điều hành khác với host hoặc nạp module kernel đặc thù, ứng dụng nguyên khối phụ thuộc dịch vụ nền mức OS (systemd, daemon) hoặc các ràng buộc tuân thủ yêu cầu tách biệt tenant ở lớp hypervisor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Các giới hạn namespaces và cgroups ảnh hưởng thế nào đến hành vi của container dưới tải?"
+        knowledge: "Cần hiểu vai trò tách biệt tầm nhìn tài nguyên của Linux namespaces (PID, net, mnt, user, ipc) và cơ chế giới hạn/đo đếm tài nguyên của cgroups (CPU quota/shares, memory limit, I/O). Khi chịu tải cao, cgroup gây CPU throttling (CFS quota) làm tăng độ trễ hoặc kích hoạt OOM killer nếu tiến trình vượt ngưỡng bộ nhớ cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức image và vòng đời container ra sao để môi trường chạy có thể tái lập?"
+        knowledge: "Cần nắm nguyên lý hạ tầng bất biến (immutable artifact), multi-stage build để tách công cụ build khỏi runtime, cố định phiên bản qua digest hoặc tag không đổi, tách cấu hình/trạng thái ra khỏi image (theo nguyên tắc Twelve-Factor App) và quản lý gắn thẻ, lưu trữ, dọn dẹp image trên registry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Mô hình xử lý theo sự kiện của serverless phù hợp với loại tác vụ nào?"
+        knowledge: "Cần hiểu kiến trúc hướng sự kiện (event-driven), mô hình tính phí theo số lần gọi và thời gian thực thi (pay-per-execution), khả năng tự co giãn về 0 và không trạng thái (stateless). Cần nắm đặc điểm các tác vụ ngắn hạn, tải không đều hoặc đột biến, xử lý thông điệp bất đồng bộ, webhook và chuyển đổi dữ liệu nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của cold start lên thời gian phản hồi serverless bằng cách nào?"
+        knowledge: "Cần hiểu chuỗi giai đoạn tạo môi trường thực thi mới (tải mã nguồn, khởi tạo container/microVM, nạp runtime và mã khởi động ứng dụng) dẫn tới độ trễ đuôi (tail latency ở P95/P99). Cần nắm các yếu tố ảnh hưởng như ngôn ngữ lập trình, kích thước gói triển khai, cấu hình VPC và cách đo lường tách biệt init duration với execution duration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi nào thời gian chạy và giới hạn đồng thời khiến serverless không còn phù hợp?"
+        knowledge: "Cần nắm các giới hạn cứng của nền tảng FaaS như thời gian thực thi tối đa (timeout), bộ nhớ/ephemeral disk tối đa, hạn mức thực thi đồng thời (concurrency limit) theo vùng và cơ chế giữ kết nối dài. Khi workload chạy liên tục ổn định hoặc xử lý luồng dài hạn, chi phí và rủi ro nghẽn đồng thời thường cao hơn container hoặc VM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Ứng dụng có trạng thái và không trạng thái cần các cách triển khai compute khác nhau ra sao?"
+        knowledge: "Cần hiểu tính chất thay thế tự do của workload stateless (dễ tự động co giãn, đặt sau load balancer, không phụ thuộc node cụ thể) so với workload stateful (yêu cầu danh tính mạng ổn định, lưu trữ bền vững gắn định danh, thứ tự khởi tạo/tắt và đồng bộ dữ liệu giữa các bản sao để tránh mất dữ liệu hoặc split-brain)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn khảo sát một ứng dụng cũ để quyết định rehost, container hóa hay viết lại phần xử lý thế nào?"
+        knowledge: "Cần nắm khung đánh giá di chuyển đám mây (các chiến lược 6R như Rehost, Replatform, Refactor), phân tích phụ thuộc hệ điều hành, trạng thái lưu cục bộ, cấu hình mã hóa cứng, mức độ gắn kết giữa các module và chi phí/rủi ro kỹ thuật so với giá trị kinh doanh trước khi chọn mức độ hiện đại hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lựa chọn CPU, bộ nhớ, lưu trữ và sizing mạng"
+    questions:
+      - index: 0
+        question: "Bạn dùng chỉ số nào để phát hiện ứng dụng đang bị giới hạn bởi CPU, bộ nhớ hay I/O?"
+        knowledge: "Cần nắm bộ chỉ số hệ thống cốt lõi: CPU utilization, load average, run queue/CPU wait và throttling để nhận diện CPU-bound; mức sử dụng RSS/working set, page cache, swap rate và major page fault cho memory-bound; và disk queue depth, I/O wait (iowait), độ trễ đọc/ghi hay socket buffer cho I/O-bound."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định số vCPU ban đầu cho một dịch vụ web chưa có lịch sử tải thế nào?"
+        knowledge: "Cần hiểu mối liên hệ giữa thông lượng kỳ vọng (RPS), thời gian xử lý trung bình trên mỗi yêu cầu (kể cả phần CPU-bound và chờ I/O), mô hình luồng/async của runtime và biên dự phòng cho đỉnh tải (headroom) cũng như chi phí context switching để ước lượng cấu hình khởi điểm trước khi kiểm chứng bằng load test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "CPU burst và credit ảnh hưởng đến lựa chọn cấu hình máy ảo ra sao?"
+        knowledge: "Cần hiểu cơ chế máy ảo dòng burstable (tích lũy CPU credit khi chạy dưới mức baseline và tiêu thụ khi vượt ngưỡng). Khi hết credit, hiệu năng bị giới hạn cứng về baseline hoặc phát sinh phụ phí burst; do đó cần phân biệt tải đột biến ngắn hạn với tải cao liên tục để chọn dòng máy phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện và xử lý tình trạng CPU steal hoặc tranh chấp tài nguyên giữa các máy ảo thế nào?"
+        knowledge: "Cần hiểu ý nghĩa chỉ số CPU steal time (%st) phản ánh thời gian vCPU sẵn sàng chạy nhưng phải chờ hypervisor cấp phát CPU vật lý do hàng xóm ồn ào (noisy neighbor) hoặc overcommit hạ tầng. Cần nắm hướng xử lý như chuyển sang dòng máy dedicated CPU, tăng kích thước hoặc di chuyển sang host/vùng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn ước lượng nhu cầu RAM cho ứng dụng có cache và garbage collector ra sao?"
+        knowledge: "Cần nắm cấu trúc bộ nhớ tiến trình gồm heap, off-heap/native memory, thread stack, bộ đệm in-memory và phần dự phòng cho bộ thu gom rác (GC). Với ngôn ngữ có GC, bộ nhớ cần dư đáng kể so với live dataset để tránh chu kỳ GC liên tục gây pause time, đồng thời vẫn chừa không gian cho hệ điều hành và page cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi pod hoặc tiến trình thường xuyên bị OOM, bạn điều tra nguyên nhân theo trình tự nào?"
+        knowledge: "Cần hiểu cơ chế cgroup OOM killer và Linux OOM killer (tín hiệu exit code 137), cách phân biệt rò rỉ bộ nhớ tăng dần (memory leak), đỉnh cấp phát đột biến theo tải, hay cấu hình memory limit/heap size không khớp với giới hạn container, thông qua việc đối chiếu biểu đồ RSS/working set, heap dump và nhật ký nhân hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Swapping và page fault có thể làm sai lệch đánh giá hiệu năng máy ảo thế nào?"
+        knowledge: "Cần phân biệt minor page fault (trang nhớ đã có trong RAM) và major page fault (phải đọc từ đĩa/swap). Khi hệ thống bị swap thrashing, CPU dành thời gian chờ I/O đĩa thay vì xử lý nghiệp vụ, khiến CPU utilization trông thấp giả tạo trong khi độ trễ ứng dụng tăng vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những yếu tố nào khiến bạn chọn kiến trúc x86, ARM hoặc GPU cho một workload?"
+        knowledge: "Cần nắm sự khác biệt về tập lệnh, hiệu năng đơn nhân, tỷ lệ hiệu năng/chi phí và mức tiêu thụ điện giữa x86_64 và ARM (như AWS Graviton), khả năng tương thích thư viện/nhị phân native, cũng như đặc tính xử lý song song hàng loạt của GPU phù hợp cho suy luận/huấn luyện AI, đồ họa và tính toán ma trận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn lưu trữ tạm thời hay lưu trữ bền vững gắn với máy tính toán bằng tiêu chí nào?"
+        knowledge: "Cần hiểu vòng đời dữ liệu gắn với vòng đời instance: ephemeral/instance store có độ trễ thấp và chi phí rẻ nhưng mất dữ liệu khi dừng/thay thế máy, phù hợp làm scratch disk hoặc cache; trong khi block/network storage bền vững tồn tại độc lập với VM, hỗ trợ snapshot và gắn lại khi phục hồi sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt IOPS, thông lượng và độ trễ khi xác định nút thắt lưu trữ thế nào?"
+        knowledge: "Cần nắm định nghĩa và mối quan hệ: IOPS là số thao tác đọc/ghi mỗi giây (quan trọng với I/O ngẫu nhiên kích thước nhỏ như OLTP), throughput là lượng dữ liệu truyền mỗi giây (MB/s, quan trọng với đọc/ghi tuần tự kích thước lớn), và latency là thời gian hoàn tất một thao tác (ảnh hưởng trực tiếp bởi kích thước khối I/O và độ sâu hàng đợi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Các giới hạn băng thông mạng, số gói tin và kết nối đồng thời ảnh hưởng tới sizing compute ra sao?"
+        knowledge: "Cần hiểu rằng trên cloud, băng thông mạng (Gbps), giới hạn gói tin mỗi giây (PPS) và bảng theo dõi kết nối (conntrack) thường tỷ lệ thuận với kích thước VM. Dịch vụ truyền nhiều gói nhỏ (như proxy, gRPC/DNS) hoặc giữ lượng lớn kết nối dài có thể chạm trần PPS hoặc conntrack trước khi chạm giới hạn CPU hay RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế mạng và cấu hình bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế dải mạng riêng và phân đoạn mạng cho các tầng ứng dụng trên đám mây như thế nào?"
+        knowledge: "Cần nắm quy hoạch địa chỉ IP (CIDR) tránh chồng lấn khi kết nối đa mạng, cách chia subnet theo mức độ phơi bày (public subnet cho cổng vào/NAT, private subnet cho tầng ứng dụng và isolated subnet cho cơ sở dữ liệu) cũng như phân bổ subnet trải đều qua nhiều Availability Zone để đảm bảo dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cấu hình quy tắc luồng vào và luồng ra để giảm bề mặt tấn công cho máy ảo hoặc container thế nào?"
+        knowledge: "Cần hiểu cơ chế tường lửa có trạng thái (stateful Security Group) và không trạng thái (stateless Network ACL), nguyên tắc chặn mặc định (default-deny) và chỉ mở đúng cổng, giao thức, nguồn/đích cần thiết (bao gồm cả kiểm soát egress để ngăn rò rỉ dữ liệu hoặc tải mã độc từ ngoài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nào một dịch vụ tính toán cần IP công khai, và phương án thay thế là gì?"
+        knowledge: "Cần nắm ranh giới giữa truy cập trực tiếp từ internet và kiến trúc đi qua tầng trung gian: hầu hết workload nội bộ chỉ cần IP riêng và giao tiếp qua Load Balancer/API Gateway ở chiều vào, NAT Gateway hoặc VPC Endpoint/PrivateLink ở chiều ra, và bastion host hoặc tunnel quản trị thay vì cấp Public IP trực tiếp cho máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn áp dụng nguyên tắc đặc quyền tối thiểu cho quyền của workload trên cloud ra sao?"
+        knowledge: "Cần hiểu cơ chế gán vai trò định danh tạm thời (IAM Role/Service Account) thay cho khóa truy cập tĩnh, giới hạn chính xác hành động (action), tài nguyên đích (resource ARN/ID) và điều kiện (condition) trong policy, đồng thời rà soát loại bỏ quyền dư thừa dựa trên nhật ký sử dụng thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt danh tính của người vận hành và danh tính của workload trong kiểm soát truy cập thế nào?"
+        knowledge: "Cần nắm sự khác biệt giữa danh tính con người (human identity qua SSO/federation, yêu cầu MFA, phiên ngắn hạn và dấu vết kiểm toán theo cá nhân) với danh tính máy (workload identity qua instance profile/OIDC federation tự cấp phát token ngắn hạn), tránh dùng chung tài khoản con người hoặc khóa dài hạn trong mã ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quản lý, phân phối và luân chuyển bí mật cho VM, container và function như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc tách bí mật (mật khẩu DB, API key, chứng chỉ) khỏi mã nguồn, image và biến môi trường dạng văn bản thuần dễ lộ; sử dụng dịch vụ quản lý bí mật tập trung (Secrets Manager/KMS) kết hợp kiểm soát truy cập theo IAM, nạp động lúc chạy và thiết lập cơ chế xoay vòng tự động (secret rotation) không gây gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát lỗ hổng trong base image và cập nhật bản vá mà vẫn bảo đảm khả năng khôi phục ra sao?"
+        knowledge: "Cần nắm quy trình quét lỗ hổng CVE trong pipeline CI/CD và registry, sử dụng base image tối giản (distroless/alpine hoặc golden image chuẩn hóa), chính sách tái build định kỳ thay vì vá nóng trực tiếp trên máy đang chạy, và giữ lại các phiên bản image cũ đã kiểm chứng để có thể quay lui nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng cấu hình bảo mật tối thiểu cho một máy ảo mới bằng cách nào?"
+        knowledge: "Cần hiểu các bước làm cứng hệ điều hành (OS hardening) theo chuẩn như CIS Benchmark: tắt dịch vụ/cổng không dùng, vô hiệu hóa đăng nhập mật khẩu và tài khoản root qua SSH, dùng khóa bất đối xứng hoặc session manager không cần mở cổng 22, bật cập nhật bảo mật tự động, giới hạn quyền sudo và bật ghi nhật ký kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý các rủi ro khi container chạy với quyền root hoặc có quyền truy cập host thế nào?"
+        knowledge: "Cần hiểu cơ chế leo thang đặc quyền từ container ra host khi chạy UID 0, chế độ privileged hoặc gắn socket điều khiển container/thư mục nhạy cảm của host. Cần nắm các lớp bảo vệ như chạy non-root user, drop Linux capabilities, bật seccomp/AppArmor, đặt root filesystem chỉ đọc và cấm leo thang đặc quyền (allowPrivilegeEscalation: false)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn hạn chế quyền truy cập mạng và tài nguyên của một serverless function đến mức nào?"
+        knowledge: "Cần nắm nguyên tắc cô lập từng function: mỗi function có vai trò IAM riêng chỉ đủ quyền truy cập đúng bảng/hàng đợi cần thiết, đặt function trong VPC private subnet kèm Security Group chặt chẽ khi chỉ giao tiếp tài nguyên nội bộ, và thiết lập giới hạn đồng thời/timeout để ngăn lạm dụng tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Triển khai ứng dụng, tự động hóa và phát hành"
+    questions:
+      - index: 0
+        question: "Bạn triển khai và cấu hình một ứng dụng trên máy ảo theo cách có thể tự động tái tạo ra sao?"
+        knowledge: "Cần hiểu mô hình hạ tầng bất biến kết hợp quy trình tạo golden image (Packer) và cấu hình lúc khởi tạo (cloud-init/user data hoặc công cụ quản lý cấu hình như Ansible) dưới sự quản lý mã nguồn, giúp mọi máy ảo mới tự động có đầy đủ phụ thuộc và cấu hình đồng nhất mà không cần thao tác thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đóng gói và chạy một dịch vụ trong container để bảo đảm hành vi nhất quán giữa các môi trường như thế nào?"
+        knowledge: "Cần nắm nguyên lý tách biệt artifact đóng gói bất biến (chốt phiên bản base image và thư viện phụ thuộc qua lockfile) với cấu hình thay đổi theo môi trường (truyền qua biến môi trường hoặc file mount lúc chạy), cùng quy tắc một tiến trình chính mỗi container và xuất log ra stdout/stderr."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế trigger, timeout và retry cho một serverless function xử lý sự kiện ra sao?"
+        knowledge: "Cần hiểu sự khác biệt giữa gọi đồng bộ (API Gateway) và bất đồng bộ (queue/stream/event bus), cách chọn timeout cân xứng với thời gian xử lý thực và giới hạn của hệ thống hạ nguồn, chiến lược retry với exponential backoff/jitter, yêu cầu tính lũy đẳng (idempotency) khi xử lý lặp và chuyển thông điệp lỗi về Dead-Letter Queue (DLQ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Infrastructure as Code giúp quản lý tài nguyên compute và phát hiện cấu hình trôi lệch như thế nào?"
+        knowledge: "Cần nắm mô hình khai báo trạng thái mong muốn (declarative IaC) với tệp state tập trung và cơ chế khóa state, quy trình xem trước thay đổi (plan/diff) trước khi áp dụng, và cách phát hiện configuration drift bằng cách đối chiếu định kỳ giữa state lưu trữ với trạng thái hạ tầng thực tế trên cloud."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng luồng CI/CD nào để kiểm tra, triển khai và xác nhận phiên bản ứng dụng?"
+        knowledge: "Cần hiểu cấu trúc pipeline từ kiểm tra tĩnh/unit test/quét bảo mật, đóng gói artifact có chữ ký hoặc digest duy nhất, triển khai tự động qua các môi trường (staging đến production) có cổng kiểm duyệt, và chạy kiểm tra hậu triển khai (smoke test, kiểm tra chỉ số sức khỏe) để xác nhận phát hành thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn rolling update, blue-green hay canary theo những rủi ro nào?"
+        knowledge: "Cần nắm đặc điểm đánh đổi của từng chiến lược: rolling update tiết kiệm tài nguyên nhưng có giai đoạn hai phiên bản chạy song song và rollback chậm; blue-green cô lập hoàn toàn và chuyển/quay lui tức thì nhưng tốn gấp đôi tài nguyên trong lúc chuyển; canary giảm bán kính ảnh hưởng bằng cách chia tỷ lệ lưu lượng nhỏ để kiểm chứng thực tế trước khi mở rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn triển khai rollback khi bản phát hành mới tăng tỷ lệ lỗi nhưng vẫn có thay đổi cấu trúc dữ liệu thế nào?"
+        knowledge: "Cần hiểu nguyên tắc tương thích ngược giữa mã ứng dụng và lược đồ dữ liệu thông qua mẫu Expand-and-Contract (thêm cột/bảng mới trước, giữ mã cũ vẫn đọc/ghi được, chỉ xóa cấu trúc cũ ở bản phát hành sau khi đã ổn định), giúp ứng dụng có thể quay lui phiên bản code ngay lập tức mà không mất dữ liệu hay gãy truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Readiness, liveness và startup probe cần được thiết kế khác nhau ra sao?"
+        knowledge: "Cần phân biệt mục đích từng probe trong Kubernetes/orchestrator: startup probe bảo vệ ứng dụng khởi động chậm khỏi bị liveness giết sớm; readiness probe quyết định pod có sẵn sàng nhận lưu lượng từ Service hay không (có thể thất bại tạm thời mà không khởi động lại pod); liveness probe phát hiện tiến trình bị treo/deadlock để khởi động lại container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý kết nối đang mở và tác vụ đang chạy khi một instance bị thu hồi thế nào?"
+        knowledge: "Cần hiểu quy trình graceful shutdown: bắt tín hiệu dừng (như SIGTERM), gỡ instance khỏi nhóm đích của load balancer và ngừng nhận yêu cầu mới trước (connection draining/deregistration delay), đồng thời chờ các yêu cầu hoặc tác vụ đang xử lý hoàn tất trong khoảng thời gian ân hạn trước khi nhận tín hiệu ép dừng (SIGKILL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Mở rộng tải, lập lịch và cân bằng tải"
+    questions:
+      - index: 0
+        question: "Khi nào nên mở rộng theo chiều dọc thay vì chiều ngang?"
+        knowledge: "Cần nắm giới hạn của kiến trúc phần mềm và phần cứng: mở rộng dọc (scale-up) phù hợp khi ứng dụng khó phân tán trạng thái hoặc dùng khóa toàn cục/cơ sở dữ liệu đơn nút, khi cần tăng ngưỡng băng thông/RAM đơn nút nhanh, hoặc khi chi phí/độ phức tạp quản lý phân tán chưa xứng đáng; tuy nhiên bị giới hạn bởi trần phần cứng và downtime khi đổi kích thước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn chỉ số kích hoạt autoscaling thế nào để phản ánh tải thực thay vì nhiễu ngắn hạn?"
+        knowledge: "Cần hiểu cách phân biệt chỉ số tài nguyên thô (CPU, RAM) với chỉ số sát tải nghiệp vụ (RPS mỗi instance, độ trễ xử lý, độ dài hàng đợi, mức sử dụng worker pool), kết hợp chọn cửa sổ trượt trung bình (rolling window) và ngưỡng mục tiêu có biên dự phòng phù hợp với thời gian khởi động của instance mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết lập giới hạn scale-out, scale-in và thời gian ổn định để tránh dao động công suất thế nào?"
+        knowledge: "Cần nắm nguyên nhân hiện tượng dao động co giãn liên tục (thrashing/flapping) và các cơ chế kiểm soát: đặt số bản sao tối thiểu/tối đa, kích thước bước tăng/giảm bất đối xứng (tăng nhanh để đáp ứng tải, giảm chậm để tránh hụt công suất), kết hợp thời gian chờ làm nguội (cooldown/stabilization window) trước khi ra quyết định mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng độ dài hàng đợi và thời gian chờ để tự động mở rộng worker nền ra sao?"
+        knowledge: "Cần hiểu công thức ước lượng công suất theo tỷ lệ tồn đọng trên mỗi worker (ví dụ backlog-per-instance hoặc độ tuổi của thông điệp cũ nhất trong queue), kết hợp chỉ số từ hệ thống điều phối (như KEDA hoặc autoscaling policy theo queue depth) và giới hạn trần để tránh quá tải cơ sở dữ liệu hay dịch vụ hạ nguồn khi worker tăng nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong container orchestration, requests và limits ảnh hưởng đến lập lịch và khả năng ổn định ứng dụng thế nào?"
+        knowledge: "Cần nắm cơ chế scheduler dùng resource requests để tính toán chỗ trống và đặt pod lên node, trong khi runtime dùng limits để ép trần qua cgroups. Từ đó hiểu ba lớp QoS (Guaranteed, Burstable, BestEffort), rủi ro bị CPU throttling khi đặt CPU limit quá chặt, và rủi ro OOMKill hoặc tranh chấp tài nguyên node khi đặt requests quá thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân bổ replica qua node hoặc availability zone để hạn chế rủi ro tập trung thế nào?"
+        knowledge: "Cần hiểu các cơ chế kiểm soát vị trí lập lịch như Pod Topology Spread Constraints, Pod Anti-Affinity và node affinity/taints-tolerations, giúp trải đều các bản sao giữa các node vật lý và Availability Zone khác nhau để tránh mất toàn bộ dịch vụ khi một máy chủ hoặc một zone gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn loại load balancer và thuật toán phân phối phù hợp với đặc điểm kết nối nào?"
+        knowledge: "Cần phân biệt Load Balancer tầng 4 (NLB - định tuyến theo TCP/UDP với độ trễ cực thấp và giữ IP nguồn) với tầng 7 (ALB - định tuyến theo HTTP path/header, kết thúc TLS và kiểm tra sức khỏe mức ứng dụng), cũng như đặc điểm các thuật toán round-robin, least connections, IP hash và tác động của keep-alive/WebSocket/gRPC tới phân phối tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tính sẵn sàng cao, khôi phục thảm họa và giám sát"
+    questions:
+      - index: 0
+        question: "Một availability zone mất kết nối sẽ tác động ra sao đến dịch vụ và bạn thiết kế failover thế nào?"
+        knowledge: "Cần hiểu kiến trúc cô lập lỗi theo từng Availability Zone, tác động khi mất một phần công suất compute hoặc nút chính của cơ sở dữ liệu, và cách thiết kế chịu lỗi: chạy dư công suất ở các AZ còn lại (chế độ N+1 hoặc thừa tải cho phép), bỏ qua cơ chế kiểm tra sức khỏe phụ thuộc chéo AZ và định tuyến tự động ra khỏi AZ lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nào việc triển khai đa vùng (multi-region) xứng đáng với độ phức tạp và chi phí bổ sung?"
+        knowledge: "Cần nắm sự đánh đổi lớn của kiến trúc multi-region: chi phí hạ tầng và truyền dữ liệu liên vùng tăng cao, độ trễ sao chép dữ liệu và bài toán nhất quán dữ liệu phân tán (định lý CAP), chỉ thực sự hợp lý khi có yêu cầu tuân thủ lưu trú dữ liệu địa phương, phục vụ người dùng toàn cầu cần độ trễ thấp hoặc SLA cực cao không chấp nhận mất cả một region."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chuyển mục tiêu RTO và RPO thành kiến trúc tính sẵn sàng, sao lưu và khôi phục như thế nào?"
+        knowledge: "Cần phân biệt RTO (thời gian gián đoạn tối đa chấp nhận được) quyết định tốc độ phục hồi compute/định tuyến (từ backup/restore, pilot light, warm standby đến active-active) và RPO (lượng dữ liệu mất mát tối đa chấp nhận được) quyết định tần suất sao lưu và cơ chế đồng bộ dữ liệu (snapshot định kỳ so với replication bất đồng bộ hoặc đồng bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thử nghiệm khôi phục dịch vụ có dữ liệu trạng thái bằng phương pháp nào để xác nhận phương án DR hoạt động?"
+        knowledge: "Cần hiểu nguyên lý kiểm thử thực tế thay vì chỉ tin vào bản sao lưu tồn tại: diễn tập định kỳ (Game Day/DR drill) trong môi trường cô lập, dựng lại compute từ backup/IaC, khôi phục dữ liệu trạng thái, kiểm tra tính toàn vẹn dữ liệu, đo thời gian thực tế so với cam kết RTO/RPO và cập nhật tài liệu vận hành (runbook)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng dashboard và cảnh báo nào để giám sát sức khỏe, hiệu năng và trải nghiệm người dùng?"
+        knowledge: "Cần nắm mô hình chỉ số theo tầng: bốn tín hiệu vàng (Golden Signals: độ trễ, lưu lượng, tỷ lệ lỗi, độ bão hòa) kết hợp phương pháp RED/USE, phân biệt triệu chứng tác động trực tiếp người dùng (SLI/SLO burn rate để phát cảnh báo đánh thức trực) với chỉ số nguyên nhân hạ tầng dùng để chẩn đoán nhằm tránh nhiễu cảnh báo (alert fatigue)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi độ trễ ứng dụng tăng đột ngột, bạn phân biệt nguyên nhân đến từ compute, mạng, database hay phụ thuộc ngoài thế nào?"
+        knowledge: "Cần hiểu phương pháp khoanh vùng từ trên xuống bằng dữ liệu quan sát hợp nhất (distributed tracing, metrics, logs): phân tách thời gian xử lý thành từng span (ứng dụng nội bộ, truy vấn DB, lời gọi mạng ngoài), đối chiếu với độ bão hòa CPU/memory/queue của compute, tỷ lệ mất gói/retransmit mạng và hàng đợi kết nối DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng kịch bản load test và stress test để tìm ngưỡng công suất an toàn ra sao?"
+        knowledge: "Cần phân biệt các dạng kiểm thử tải (load test ở tải kỳ vọng, stress test đẩy vượt ngưỡng tìm điểm gãy, spike test thử tải tăng đột ngột và soak test phát hiện rò rỉ dài hạn), cách mô phỏng phân phối lưu lượng thực tế, theo dõi đồng thời độ trễ đuôi (P95/P99), tỷ lệ lỗi và điểm bão hòa tài nguyên để xác định ngưỡng an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tối ưu chi phí vận hành"
+    questions:
+      - index: 0
+        question: "Bạn phân tích chi phí on-demand, cam kết sử dụng và instance tạm thời khi chọn mô hình mua tài nguyên thế nào?"
+        knowledge: "Cần hiểu đặc điểm giá và ràng buộc của ba mô hình mua tài nguyên (On-Demand linh hoạt giá cao nhất; Reserved/Savings Plans giảm giá sâu cho tải nền ổn định với cam kết 1–3 năm; Spot/Preemptible giá rất thấp nhưng có thể bị thu hồi bất ngờ), từ đó kết hợp theo tỷ trọng tải nền ổn định và tải co giãn/chịu ngắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi dùng Spot/Preemptible instance, bạn thiết kế xử lý ngắt đột ngột để tránh mất việc thế nào?"
+        knowledge: "Cần nắm cơ chế thông báo thu hồi trước (interruption notice khoảng 30–120 giây) của cloud provider, kết hợp với kiến trúc không trạng thái hoặc lưu checkpoint định kỳ cho tác vụ dài, tự động rút kết nối (drain) và trả thông điệp chưa xong về hàng đợi để instance khác xử lý tiếp, đồng thời đa dạng hóa nhiều loại máy và AZ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tìm và loại bỏ chi phí từ máy nhàn rỗi, tài nguyên cấp dư hoặc môi trường dùng theo giờ ra sao?"
+        knowledge: "Cần hiểu nguyên lý FinOps về tối ưu hóa sử dụng (rightsizing): thu thập dữ liệu mức dùng CPU/RAM/mạng dài hạn (như P95) để hạ cấu hình máy cấp dư, phát hiện tài nguyên mồ côi (unattached volume, IP tĩnh bỏ trống, load balancer không có target) và tự động bật/tắt môi trường phát triển/kiểm thử theo lịch làm việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng tagging và phân bổ chi phí để tìm chi phí compute cho từng dịch vụ và nhóm như thế nào?"
+        knowledge: "Cần nắm chiến lược gắn nhãn nhất quán (cost allocation tags như service, team, environment, cost-center) được ép buộc qua IaC/policy ngay lúc tạo tài nguyên, kết hợp cơ chế phân bổ chi phí dùng chung (shared compute như Kubernetes cluster/load balancer) theo tỷ trọng CPU/RAM yêu cầu hoặc lưu lượng để minh bạch chi phí theo sản phẩm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đo chi phí trên mỗi giao dịch hoặc mỗi request để đánh giá tối ưu hóa thực sự có hiệu quả ra sao?"
+        knowledge: "Cần hiểu khái niệm Unit Economics trong cloud: kết hợp dữ liệu hóa đơn compute (bao gồm máy chủ, cân bằng tải, lưu trữ đi kèm) với chỉ số nghiệp vụ/lưu lượng (tổng số request, đơn hàng hoặc người dùng hoạt động) theo thời gian, giúp phân biệt tổng chi phí tăng do tăng trưởng doanh thu với chi phí tăng do giảm hiệu suất hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tình huống kiến trúc tổng hợp và xử lý sự cố"
+    questions:
+      - index: 0
+        question: "Một hệ thống bán hàng có lưu lượng tăng gấp mười lần trong vài phút cần được chuẩn bị capacity và autoscaling như thế nào?"
+        knowledge: "Cần hiểu giới hạn tốc độ khởi tạo của reactive autoscaling khi lưu lượng tăng dựng đứng, từ đó kết hợp dự cấp công suất trước giờ cao điểm (pre-warming/scheduled scaling), dùng warm pool hoặc giảm thời gian khởi động artifact, bổ sung lớp đệm bất đồng bộ (queue/cache/rate limiting) và kiểm tra trước hạn mức tài nguyên (service quota) lẫn điểm nghẽn hạ nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế nền tảng chạy batch job theo đợt để cân bằng thời gian hoàn thành, khả năng retry và chi phí ra sao?"
+        knowledge: "Cần nắm cách chia nhỏ công việc thành các đơn vị độc lập có tính lũy đẳng (idempotent chunks) điều phối qua hàng đợi hoặc batch scheduler, cơ chế lưu checkpoint cho tác vụ dài để hỗ trợ retry một phần, chọn kết hợp Spot instance đa dạng cấu hình với dự phòng On-Demand để vừa tối ưu chi phí vừa đảm bảo hạn hoàn thành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu có yêu cầu lưu trú dữ liệu và kiểm toán nghiêm ngặt, bạn điều chỉnh kiến trúc compute và quyền truy cập thế nào?"
+        knowledge: "Cần hiểu các ràng buộc tuân thủ (compliance/data residency): khóa vùng triển khai (region pinning) qua policy quản trị, cô lập mạng riêng không phơi bày dữ liệu ra ngoài vùng, mã hóa dữ liệu lúc lưu và truyền với khóa tự quản (CMK), tắt sao chép/log ra vùng khác và bật lưu vết kiểm toán bất biến cho mọi truy cập vào compute lẫn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Sau sự cố quá tải gây gián đoạn dịch vụ, bạn thu thập bằng chứng và ưu tiên thay đổi nào để phòng ngừa tái diễn?"
+        knowledge: "Cần nắm quy trình xử lý hậu sự cố không đổ lỗi (blameless postmortem): khôi phục dòng thời gian dựa trên metric, log, trace và sự kiện autoscaling/khởi động lại trước khi dữ liệu bị ghi đè; xác định nguyên nhân gốc rễ (như thiếu circuit breaker, chậm scale, cạn connection pool) và xếp hạng hành động khắc phục theo mức độ giảm rủi ro và chi phí thực hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []

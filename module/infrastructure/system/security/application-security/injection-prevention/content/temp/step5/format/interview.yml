@@ -1,0 +1,487 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Injection, Threat Modeling và Phân tách Dữ liệu – Cú pháp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích lỗ hổng injection hình thành như thế nào khi dữ liệu không tin cậy bị diễn giải thành lệnh hoặc cú pháp thực thi?"
+        knowledge: "Nắm vững bản chất nhầm lẫn giữa data plane và control plane: khi input không tin cậy được ghép trực tiếp vào chuỗi lệnh/truy vấn mà không có cơ chế tách biệt cấu trúc, parser của hệ thống đích (SQL, shell, LDAP, HTML/JS, template) sẽ diễn giải các ký tự điều khiển trong input thành token cú pháp thay vì giá trị thuần túy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xây dựng threat model cho injection bằng cách xác định nguồn dữ liệu, điểm nối chuỗi, bộ phân tích và tác động như thế nào?"
+        knowledge: "Vận dụng mô hình luồng dữ liệu (data flow) từ source (HTTP param, header, file, DB second-order, tài liệu ngoài) qua sink (điểm nối chuỗi hoặc API thực thi), xác định parser đích và ranh giới tin cậy (trust boundary), từ đó đánh giá mức độ tác động như rò rỉ dữ liệu, vượt quyền, thay đổi logic hoặc thực thi mã (RCE)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt dữ liệu và cú pháp trong một truy vấn hoặc lệnh để xác định ranh giới cần bảo vệ ra sao?"
+        knowledge: "Hiểu cấu trúc ngữ pháp (grammar/AST) của ngôn ngữ đích: phần cố định tạo nên khung lệnh (từ khóa, toán tử, cấu trúc điều kiện, tên hàm) thuộc về syntax, còn giá trị literal do người dùng cung cấp thuộc về data; ranh giới cần bảo vệ nằm tại mọi vị trí truyền tham số động vào cây cú pháp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao blacklist ký tự nguy hiểm thường không đủ để ngăn injection trong nhiều ngữ cảnh như thế nào?"
+        knowledge: "Nắm được hạn chế của denylist/blacklist: dễ bỏ sót biến thể mã hóa (URL encoding, Unicode, hex), phụ thuộc vào cách parser xử lý khoảng trắng hoặc comment, thay đổi theo dialect/phiên bản, và cùng một ký tự có ý nghĩa khác nhau tùy ngữ cảnh (ví dụ dấu nháy, dấu ngoặc, ký tự xuống dòng hoặc `$`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn biện pháp phòng vệ dựa trên ngữ cảnh diễn giải thay vì dùng một bộ lọc đầu vào chung cho mọi loại injection ra sao?"
+        knowledge: "Áp dụng nguyên tắc context-aware defense: mỗi interpreter (SQL engine, OS process, LDAP server, trình duyệt HTML/JS/URL, LLM) có bộ ký tự đặc biệt và cơ chế thực thi riêng, nên phải chọn biện pháp đúng sink (parameterization, argument array, context-specific encoding, allowlist) thay vì lọc chung ở đầu vào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt validation đầu vào, parameterization và output encoding về mục đích cùng giới hạn bảo vệ ra sao?"
+        knowledge: "Phân biệt rõ vai trò bổ trợ của ba lớp: input validation kiểm tra tính hợp lệ theo nghiệp vụ/định dạng (không thay thế được cơ chế chống injection cho chuỗi tự do), parameterization khóa cứng cấu trúc truy vấn/lệnh trước khi bind dữ liệu, còn output encoding trung hòa ký tự điều khiển tại thời điểm render theo đúng ngữ cảnh đích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế nguyên tắc an toàn để dữ liệu người dùng không thể thay đổi cấu trúc của câu lệnh hoặc biểu thức như thế nào?"
+        knowledge: "Kết hợp nguyên tắc tách biệt dữ liệu khỏi mã thực thi (structured API/parameter binding), dùng allowlist ánh xạ gián tiếp cho thành phần cấu trúc động (identifier, toán tử, lệnh), áp dụng fail-closed khi dữ liệu sai lệch và phòng vệ theo chiều sâu (least privilege ở tầng thực thi)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "SQL Injection: Parameterization, Allowlist Identifier, ORM và Least Privilege"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích SQL injection phát sinh khi dữ liệu đầu vào làm thay đổi cấu trúc câu SQL như thế nào?"
+        knowledge: "Hiểu quá trình SQL parser phân tích chuỗi truy vấn được ghép động: nếu input chứa dấu nháy, toán tử logic, dấu kết thúc lệnh hoặc comment mà không được tách khỏi khung SQL, cây phân tích cú pháp (AST) của truy vấn bị biến đổi ngoài ý muốn của lập trình viên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ sử dụng prepared statement và parameterized query để tách SQL syntax khỏi giá trị đầu vào ra sao?"
+        knowledge: "Nắm cơ chế biên dịch hai bước của prepared statement: SQL template với placeholder được DBMS phân tích cú pháp và lập kế hoạch thực thi trước, sau đó giá trị tham số được truyền riêng qua giao thức bind để luôn được xử lý như literal data, không bao giờ tái diễn giải thành SQL."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt parameter binding cho giá trị với việc tham số hóa tên bảng, tên cột hoặc từ khóa SQL như thế nào?"
+        knowledge: "Hiểu giới hạn của placeholder trong SQL: parameter binding chỉ áp dụng cho giá trị biểu thức (WHERE, INSERT VALUES, SET), không dùng được cho identifier (tên bảng, tên cột), chiều sắp xếp (ASC/DESC) hay từ khóa SQL vì DBMS cần biết cấu trúc schema trước khi biên dịch câu lệnh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý dynamic sorting hoặc filtering bằng allowlist identifier và mapping cố định ra sao?"
+        knowledge: "Áp dụng mẫu indirection/mapping: nhận khóa logic từ client và tra cứu sang tập hằng số identifier/chiều sắp xếp hợp lệ đã khai báo sẵn trong mã nguồn (allowlist map), từ chối yêu cầu không khớp thay vì ghép chuỗi hoặc dựa vào quoting đơn thuần."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân tích vì sao nối chuỗi đầu vào vào mệnh đề WHERE hoặc ORDER BY vẫn nguy hiểm dù đã kiểm tra kiểu dữ liệu như thế nào?"
+        knowledge: "Phân tích ranh giới kiểm tra kiểu và ngữ cảnh ghép chuỗi: kiểm tra kiểu yếu hoặc ép kiểu lỏng lẻo dễ bị vượt qua, kiểm tra từng phần không bao quát biểu thức phức tạp trong ORDER BY/WHERE (như CASE, subquery, hàm), và việc duy trì thói quen nối chuỗi tạo rủi ro hồi quy khi yêu cầu mở rộng sang chuỗi hoặc danh sách."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ ngăn SQL injection trong ORM khi ứng dụng sử dụng native query, raw SQL hoặc API truy vấn động ra sao?"
+        knowledge: "Nắm rõ ORM chỉ an toàn khi dùng các API bind tham số chuẩn; khi chuyển sang native query, raw SQL, hoặc nối chuỗi trong query annotation/template của ORM, lập trình viên vẫn phải dùng named/positional parameter binding và tránh nội suy biến trực tiếp vào chuỗi truy vấn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ kiểm tra các điểm rủi ro khi ORM hỗ trợ query builder nhưng tên trường hoặc biểu thức vẫn được ghép từ input như thế nào?"
+        knowledge: "Nhận diện các sink ẩn trong query builder: tham số tên cột, biểu thức `orderBy`, `groupBy`, `selectRaw`/`whereRaw` hoặc JSON path thường đi thẳng vào chuỗi SQL không qua bind; cần rà soát nguồn gốc từng tham số truyền vào và ép qua allowlist."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế quyền database tối thiểu để giảm tác động nếu một lỗ hổng SQL injection vẫn bị khai thác ra sao?"
+        knowledge: "Vận dụng nguyên tắc least privilege ở tầng DB: tách tài khoản ứng dụng không dùng quyền admin/DBA, giới hạn quyền SELECT/INSERT/UPDATE/DELETE theo đúng schema/bảng cần thiết, vô hiệu hóa các thủ tục hệ thống hoặc tính năng đọc/ghi file ở cấp DB nếu không sử dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "SQL Injection Nâng cao: Blind, Second-Order, Stored Procedure và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt error-based, union-based, boolean-based và time-based SQL injection theo dấu hiệu quan sát như thế nào?"
+        knowledge: "Phân biệt theo kênh phản hồi (oracle): error-based dựa vào thông báo lỗi SQL lộ ra response; union-based ghép kết quả trực tiếp vào dữ liệu trả về; boolean-based suy luận qua khác biệt trạng thái/nội dung đúng-sai; time-based dựa vào độ trễ phản hồi do hàm sleep/tính toán nặng gây ra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định dấu hiệu blind SQL injection khi API không trả nội dung truy vấn nhưng hành vi phản hồi thay đổi ra sao?"
+        knowledge: "Nắm kỹ thuật phát hiện blind SQLi qua side-channel: so sánh cặp điều kiện đúng/sai tương đương về HTTP status code, kích thước response, thông báo nghiệp vụ hoặc thời gian xử lý trung bình (time-based) để xác nhận input đã tác động vào logic đánh giá của DBMS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ đánh giá nguy cơ second-order SQL injection khi dữ liệu độc hại được lưu trước rồi sử dụng trong truy vấn khác như thế nào?"
+        knowledge: "Hiểu mô hình trễ pha của second-order SQLi: dữ liệu được lưu an toàn bằng prepared statement ở bước ghi (ví dụ tên người dùng, metadata), nhưng về sau một job nền, báo cáo hoặc chức năng khác đọc dữ liệu đó từ DB và tin cậy ghép chuỗi vào câu SQL động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý stored procedure có dynamic SQL để tránh nối chuỗi dữ liệu không tin cậy vào câu lệnh ra sao?"
+        knowledge: "Nhận thức rằng stored procedure không tự động chống SQLi nếu bên trong dùng câu lệnh ghép chuỗi (`EXEC`/`EXECUTE IMMEDIATE` chuỗi động); cần truyền tham số qua cơ chế parameterized dynamic SQL của DBMS (như truyền biến bind riêng cho câu lệnh động) và áp dụng allowlist cho identifier."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt escaping theo dialect SQL với parameterization và xác định khi nào escaping không đủ an toàn như thế nào?"
+        knowledge: "Hiểu khác biệt cốt lõi: escaping phụ thuộc chặt vào ngữ cảnh (trong chuỗi nháy đơn, ngoài chuỗi số, LIKE wildcard, identifier backtick/double-quote) và bộ mã hóa ký tự (charset/collation), nên dễ sai khi nối sai vị trí hoặc lệch charset; parameterization tách cấu trúc và dữ liệu ở tầng giao thức nên an toàn hơn hẳn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm thử SQL injection trên các nhánh tìm kiếm, phân trang, lọc, báo cáo và export bằng cách nào?"
+        knowledge: "Xác định các điểm dễ sót parameterized query như `ORDER BY` (cột sắp xếp, ASC/DESC), `LIMIT`/`OFFSET`, toán tử `IN (...)`, điều kiện `LIKE`, bộ lọc động nhiều tiêu chí và các truy vấn tổng hợp của module báo cáo/export; kiểm thử cả bằng review luồng dữ liệu lẫn payload thay đổi cấu trúc/thời gian."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "NoSQL Injection và Bảo vệ Truy vấn Document Database"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích NoSQL injection trong MongoDB hoặc document database khác với SQL injection về cấu trúc truy vấn ra sao?"
+        knowledge: "Nắm sự khác biệt về biểu diễn truy vấn: SQL dùng chuỗi văn bản tuyến tính nên injection thường qua nối chuỗi, trong khi document DB (như MongoDB) dùng cấu trúc object/JSON/BSON với các key bắt đầu bằng `$` làm toán tử, nên injection thường xảy ra qua cấu trúc object hoặc kiểu dữ liệu ngoài dự kiến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ ngăn input biến thành toán tử truy vấn như $ne, $where hoặc biểu thức điều kiện ngoài ý muốn như thế nào?"
+        knowledge: "Áp dụng ép kiểu tường minh (type coercion/validation) bảo đảm giá trị đầu vào là primitive mong muốn (string/number) chứ không phải object lồng key toán tử (`$ne`, `$gt`, `$regex`, `$where`), đồng thời từ chối hoặc strip các key bắt đầu bằng `$` và dấu chấm truy cập nested field không cho phép."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế schema validation và allowlist toán tử cho bộ lọc NoSQL do client gửi lên ra sao?"
+        knowledge: "Xây dựng DSL lọc có kiểm soát: định nghĩa schema chặt cho từng trường được phép lọc, allowlist tập toán tử an toàn được hỗ trợ theo từng kiểu dữ liệu và biên dịch bộ lọc từ cấu trúc trung gian ở phía server thay vì chuyển nguyên cấu trúc client gửi xuống driver DB."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ tránh chuyển trực tiếp JSON request thành query object khi client có thể điều khiển tên trường và toán tử như thế nào?"
+        knowledge: "Áp dụng DTO/explicit field mapping để tách lớp request khỏi query object: chỉ đọc đúng các thuộc tính đã khai báo, kiểm tra kiểu dữ liệu từng trường và dựng lại query document bằng các hàm tạo điều kiện an toàn ở backend, tránh mass assignment hoặc pass-through JSON."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ kiểm soát việc sử dụng JavaScript expression hoặc server-side scripting trong truy vấn NoSQL để giảm nguy cơ thực thi mã ra sao?"
+        knowledge: "Hiểu rủi ro của các toán tử thực thi JavaScript phía server (như `$where`, `mapReduce` hoặc expression eval): tránh sử dụng hoàn toàn trong truy vấn thông thường bằng cách thay bằng toán tử truy vấn chuẩn/aggregation pipeline, hoặc vô hiệu hóa server-side scripting ở cấu hình DB."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm thử NoSQL injection bằng các payload thay đổi kiểu dữ liệu, cấu trúc object và toán tử truy vấn như thế nào?"
+        knowledge: "Vận dụng kỹ thuật kiểm thử theo kiểu và cấu trúc: gửi JSON object chứa `$ne`/`$gt`/`$regex` thay cho scalar string, dùng query string dạng mảng/map (`param[$ne]=...`) trong framework tự parse, thử payload ReDoS với `$regex` hoặc thời gian/boolean oracle với truy vấn điều kiện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "OS Command Injection và Thực thi Process An toàn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích OS command injection xảy ra khi dữ liệu người dùng ảnh hưởng đến command line được thực thi như thế nào?"
+        knowledge: "Hiểu cơ chế khi ứng dụng ghép chuỗi input vào lệnh hệ điều hành và gọi qua shell: shell diễn giải các metacharacter (`;`, `&&`, `|`, `` ` ``, `$()`, `>`, xuống dòng) để tách lệnh, nối chuỗi lệnh mới hoặc chuyển hướng luồng vào/ra với quyền của tiến trình ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ ưu tiên API gọi process trực tiếp với danh sách argument tách biệt thay cho shell command ghép chuỗi ra sao?"
+        knowledge: "Nắm ưu thế của các API cấp hệ điều hành truyền `exec` + mảng `argv` (như `ProcessBuilder`, `execFile`/`spawn` với `shell: false`): hệ điều hành truyền từng phần tử trực tiếp cho tiến trình đích mà không đi qua shell parser, loại bỏ khả năng nối thêm lệnh bằng metacharacter."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt truyền tham số an toàn với việc shell vẫn diễn giải metacharacter khi ứng dụng gọi qua sh -c hoặc bash -c như thế nào?"
+        knowledge: "Nhận diện bẫy khi dùng API dạng mảng nhưng phần tử gọi lại là `sh -c <chuỗi ghép>`: dù không dùng shell wrapper ở API ngoài, chuỗi truyền cho `-c` vẫn được shell con parse lại toàn bộ metacharacter, nên chỉ an toàn nếu dùng shell positional params (`$1`) hoặc bỏ hoàn toàn `sh -c`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế allowlist executable và argument hợp lệ cho chức năng chạy công cụ hệ thống theo cách nào?"
+        knowledge: "Áp dụng kiểm soát chặt cả lệnh lẫn tham số: chỉ cho phép chọn từ danh sách executable cố định (hoặc ưu tiên thư viện native thay cho CLI ngoài), chuẩn hóa và kiểm tra từng argument theo allowlist giá trị/định dạng nghiêm ngặt (pattern chặt, không tự do chèn flag)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ kiểm soát đường dẫn executable, working directory và environment để tránh gọi nhầm chương trình do PATH bị thao túng như thế nào?"
+        knowledge: "Nắm nguyên tắc bảo vệ ngữ cảnh tiến trình: gọi executable bằng đường dẫn tuyệt đối tin cậy thay vì phụ thuộc `PATH`, thiết lập working directory cố định (tránh bị chi phối bởi file cấu hình/thư viện cục bộ) và lọc sạch biến môi trường kế thừa (như `PATH`, `LD_PRELOAD`, `IFS`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ ngăn option injection khi một đối số bắt đầu bằng dấu gạch ngang bị chương trình đích hiểu thành tùy chọn nguy hiểm ra sao?"
+        knowledge: "Hiểu lỗ hổng argument/option injection dù không qua shell: tiến trình đích tự parse cờ bắt đầu bằng `-` hoặc `--` (ví dụ cờ thực thi command/ghi file của `tar`, `git`, `curl`, `rsync`). Cần chèn dấu kết thúc option `--` trước tham số vị trí, gắn prefix đường dẫn (`./`) hoặc chặn/validate ký tự đầu `-`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý tên file có khoảng trắng, dấu nháy, ký tự Unicode và ký tự đặc biệt khi truyền cho process như thế nào?"
+        knowledge: "Kết hợp truyền qua mảng `argv` (không cần shell-quoting cho khoảng trắng/dấu nháy) với chuẩn hóa đường dẫn và kiểm tra path traversal (`realpath` nằm trong thư mục gốc cho phép), loại bỏ null byte/ký tự điều khiển và chú ý giới hạn encoding tên file của OS đích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ giảm tác động của command injection bằng tài khoản không đặc quyền, sandbox và giới hạn hệ thống ra sao?"
+        knowledge: "Áp dụng defense in depth ở tầng OS: chạy tiến trình con dưới user ít quyền nhất, cách ly filesystem/network (container, chroot, seccomp, AppArmor/SELinux), đặt timeout và giới hạn tài nguyên (CPU, RAM, file descriptor) để cô lập bán kính ảnh hưởng nếu lớp kiểm soát ứng dụng bị vượt qua."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ kiểm thử command injection trên các chức năng chuyển đổi file, tạo báo cáo, backup hoặc gọi tiện ích hệ điều hành như thế nào?"
+        knowledge: "Kết hợp rà soát mã nguồn tìm các sink gọi OS process (`system`, `exec`, `Runtime.exec`, `sh -c`) với kiểm thử động bằng dấu phân tách lệnh, option injection (`--...`), và kỹ thuật blind out-of-band/time-based (như `sleep`, DNS/HTTP callback trong môi trường kiểm thử được phép)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "LDAP Injection và Bảo vệ Truy vấn Directory"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích LDAP injection khi dữ liệu đầu vào thay đổi cấu trúc filter hoặc distinguished name như thế nào?"
+        knowledge: "Nắm cú pháp search filter dạng prefix trong LDAP (dùng ngoặc đơn `()`, toán tử `&`, `|`, `!`, wildcard `*`) và cấu trúc Distinguished Name (DN phân tách bằng `,`, `+`, `=`). Khi ghép input thô, ký tự điều khiển có thể đóng/mở nhánh điều kiện mới hoặc điều hướng sai vị trí cây thư mục."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt escaping giá trị LDAP filter theo RFC 4515 với escaping thành phần DN theo RFC 4514 ra sao?"
+        knowledge: "Phân biệt rõ hai bộ quy tắc escaping theo ngữ cảnh LDAP: RFC 4515 cho search filter (escape `*`, `(`, `)`, `\\`, `NUL` thành mã hex `\\xx`), còn RFC 4514 cho giá trị thuộc tính trong DN (escape `,`, `+`, `\"`, `\\`, `<`, `>`, `;`, `#` đầu chuỗi, khoảng trắng đầu/cuối); dùng nhầm bộ escape giữa hai ngữ cảnh vẫn gây lỗi hoặc bypass."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ sử dụng LDAP API có parameter hoặc filter builder để tránh ghép chuỗi filter trực tiếp như thế nào?"
+        knowledge: "Áp dụng cấu trúc API an toàn của thư viện LDAP (như filter builder hoặc parameterized search filter trong SDK) để thư viện tự động áp đúng chuẩn escaping cho từng giá trị tham số và giữ cố định cây biểu thức logic của truy vấn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định rủi ro khi input người dùng được đưa vào các toán tử AND, OR hoặc wildcard trong LDAP filter ra sao?"
+        knowledge: "Phân tích tác động khi input chèn wildcard `*` hoặc đóng ngoặc kết hợp nhánh `(|...)`: truy vấn xác thực có thể khớp luôn đúng (bypass đăng nhập bằng user bất kỳ), câu tìm kiếm trả về toàn bộ danh bạ, hoặc gây quá tải directory server với wildcard phức tạp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế allowlist thuộc tính tìm kiếm và giới hạn phạm vi LDAP query để giảm nguy cơ truy xuất dữ liệu ngoài ý muốn như thế nào?"
+        knowledge: "Kết hợp giới hạn schema và phạm vi truy vấn: chỉ cho phép tên thuộc tính tìm kiếm và thuộc tính trả về nằm trong allowlist (chặn truy vấn thuộc tính nhạy cảm), thu hẹp `baseDN`, `searchScope` và giới hạn số bản ghi tối đa trả về (size/time limit)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm thử LDAP injection trong chức năng đăng nhập, tìm kiếm người dùng và tra cứu nhóm bằng cách nào?"
+        knowledge: "Xây dựng ca kiểm thử nhắm vào ranh giới filter và DN: thử các ký tự điều khiển `*`, `)(`, `\\00`, nhánh luôn đúng `*)(uid=*))(|(uid=*` ở form đăng nhập/tìm kiếm và kiểm tra sự thay đổi kết quả trả về hoặc hành vi lỗi từ directory."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "XPath Injection và Bảo vệ Truy vấn XML"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích XPath injection khi dữ liệu không tin cậy làm thay đổi biểu thức truy vấn XML như thế nào?"
+        knowledge: "Hiểu cơ chế đánh giá biểu thức XPath trên cây XML: khi ghép trực tiếp dữ liệu vào predicate `[...]` hoặc đường dẫn node, các ký tự như dấu nháy `'`, `\"`, ngoặc vuông `[]`, dấu `/` và toán tử `or`, `and` cho phép kẻ tấn công thay đổi điều kiện lọc hoặc duyệt sang node khác ngoài phạm vi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ sử dụng XPath variable binding hoặc API phù hợp để tách giá trị đầu vào khỏi biểu thức XPath ra sao?"
+        knowledge: "Nắm cách dùng XPath precompiled expression kết hợp `XPathVariableResolver` / parameter binding của thư viện XML: tham số được gắn dưới dạng biến `$var` trong biểu thức biên dịch sẵn và engine XPath lấy giá trị thuần túy khi thực thi, không phân tích lại cú pháp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xử lý trường hợp thư viện XPath không hỗ trợ bind variable trực tiếp mà vẫn cần xây dựng biểu thức an toàn như thế nào?"
+        knowledge: "Vận dụng biện pháp thay thế khi thiếu variable resolver: áp dụng allowlist ký tự chặt chẽ cho định danh/giá trị đơn giản, hoặc tách chuỗi chứa cả nháy đơn và nháy kép bằng hàm `concat(...)` của XPath theo đúng quy tắc quoting an toàn thay vì escape tùy tiện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá rủi ro XPath injection trong kiểm tra thông tin đăng nhập hoặc truy xuất node XML theo quyền ra sao?"
+        knowledge: "Đánh giá hậu quả bảo mật của XPath vì XPath thường truy cập toàn bộ tài liệu XML trong bộ nhớ mà không có phân quyền cấp dòng/bảng như RDBMS: chỉ cần biến điều kiện xác thực thành luôn đúng hoặc dùng toán tử trục (`//`, `..`, `/*`) là có thể trích xuất toàn bộ cây XML nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt XPath injection với XML External Entity và xác định biện pháp phòng vệ riêng cho parser XML như thế nào?"
+        knowledge: "Phân biệt rõ hai lớp lỗi khác nhau: XPath injection xảy ra ở bước truy vấn node sau khi XML đã được parse (phòng bằng variable binding/allowlist), còn XXE xảy ra ngay ở bước XML parser xử lý DOCTYPE/external entity (phòng bằng tắt DTD và external entity trên parser factory)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm thử XPath injection bằng cách thay đổi logic điều kiện và phạm vi node được truy xuất ra sao?"
+        knowledge: "Áp dụng kiểm thử hộp đen và hộp trắng trên điểm truy vấn XML: thử payload phá ngoặc/nháy kèm điều kiện `' or '1'='1`, so sánh phản hồi đúng-sai theo từng ký tự (blind XPath extraction qua `substring`/`string-length`) và kiểm tra khả năng truy cập node anh em/cha."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Server-Side Template Injection (SSTI)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích server-side template injection xảy ra khi dữ liệu không tin cậy được biên dịch như một phần của template như thế nào?"
+        knowledge: "Hiểu quy trình hai pha của template engine (parse/compile template và render với model dữ liệu): SSTI phát sinh khi input người dùng bị ghép vào mã nguồn template trước pha compile thay vì chỉ được truyền vào như biến dữ liệu ở pha render."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt truyền dữ liệu vào template đã cố định với việc cho người dùng cung cấp nội dung template có thể thực thi ra sao?"
+        knowledge: "Phân biệt hai trường hợp kiến trúc: template tĩnh chỉ nhận biến context (an toàn khi dùng autoescaping và không nối chuỗi để tạo template string) so với yêu cầu cho user tự soạn template (cần xử lý như mã thực thi không tin cậy và cô lập hoàn toàn)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế template rendering an toàn bằng autoescaping, dữ liệu có cấu trúc và giới hạn khả năng thực thi như thế nào?"
+        knowledge: "Áp dụng nguyên tắc an toàn khi render: luôn giữ file/chuỗi template cố định và truyền dữ liệu qua model có cấu trúc, bật autoescaping mặc định cho HTML/context đầu ra (nhớ rằng autoescaping chống XSS chứ không chống SSTI nếu template bị ghép chuỗi), và tắt các helper không cần thiết."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá rủi ro khi template engine cho phép gọi method, truy cập object hoặc thực thi biểu thức tùy ý ra sao?"
+        knowledge: "Nhận diện chuỗi leo thang từ SSTI sang RCE: nếu engine cho phép reflection, duyệt graph object (`__class__`, `getClass()`, `constructor`), hoặc gọi static/runtime method từ template context, kẻ tấn công có thể truy cập class loader hoặc API thực thi lệnh hệ thống."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn sandbox hoặc engine giới hạn tính năng khi cần hỗ trợ template do người dùng định nghĩa như thế nào?"
+        knowledge: "Áp dụng mô hình giảm thiểu bề mặt tấn công cho user-defined template: ưu tiên logic-less template (như Mustache/Handlebars cấu hình chặt hoặc DSL chỉ thay biến đơn giản) thay cho engine toàn năng, hoặc chạy trong sandbox có allowlist chặt class/method, giới hạn vòng lặp/bộ nhớ và cô lập tiến trình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm tra SSTI trong email template, trang tùy chỉnh, báo cáo và hệ thống CMS bằng cách nào?"
+        knowledge: "Xác định các chức năng hay ghép chuỗi template động (mail merge, hóa đơn/PDF report, preview trang CMS, thông báo cá nhân hóa), rà soát nơi gọi `renderFromString`/`compile` với dữ liệu user và kiểm thử bằng các biểu thức thăm dò đặc trưng của engine (`{{7*7}}`, `${7*7}`, `<%= 7*7 %>`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Cross-Site Scripting (XSS), Output Encoding, Sanitization và CSP"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích XSS là trường hợp dữ liệu không tin cậy được trình duyệt diễn giải thành nội dung hoặc mã thực thi như thế nào?"
+        knowledge: "Nắm bản chất XSS là injection ở phía trình duyệt: khi ứng dụng đưa dữ liệu không tin cậy vào tài liệu HTML/JS mà không encode hoặc sanitize đúng ngữ cảnh, trình duyệt hiểu nhầm dữ liệu thành thẻ HTML, event handler, URL `javascript:` hoặc mã script và thực thi dưới origin của ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt reflected XSS, stored XSS và DOM-based XSS theo nguồn dữ liệu và thời điểm thực thi ra sao?"
+        knowledge: "Phân loại theo luồng đi của payload: reflected đi qua request và phản hồi ngay về response; stored được lưu trữ ở backend rồi hiển thị cho người dùng sau; DOM-based phát sinh hoàn toàn ở client khi JavaScript đọc source không tin cậy và ghi vào sink nguy hiểm mà không cần server render payload."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ chọn output encoding theo đúng ngữ cảnh HTML text, HTML attribute, JavaScript, CSS và URL như thế nào?"
+        knowledge: "Vận dụng nguyên tắc context-sensitive encoding: HTML body dùng entity encoding (`&lt;`, `&gt;`, `&amp;`); attribute luôn bọc trong dấu nháy và encode đầy đủ ký tự nháy/cú pháp; JS string/JSON dùng cơ chế serialize an toàn (`JSON.stringify` kèm escape `<`/line separator); URL parameter dùng percent-encoding kèm kiểm tra scheme."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao HTML escaping không tự động bảo vệ dữ liệu khi chèn vào JavaScript string hoặc URL context ra sao?"
+        knowledge: "Hiểu thứ tự giải mã của trình duyệt: trong khối `<script>` (raw text), HTML parser không decode HTML entity trước khi chuyển cho JS engine (nên escape `\\`, `'`, `\"` mới có tác dụng), còn trong thuộc tính `href`/`src`, HTML entity được decode trước rồi parser URL vẫn thực thi scheme `javascript:` nếu không validate scheme."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ ưu tiên safe DOM APIs như textContent và tránh các sink nguy hiểm như innerHTML khi hiển thị dữ liệu người dùng như thế nào?"
+        knowledge: "Phân biệt DOM sink thực thi HTML/JS (`innerHTML`, `outerHTML`, `document.write`, `insertAdjacentHTML`, `eval`) với safe API chỉ gán text hoặc thuộc tính an toàn (`textContent`, `innerText`, `createTextNode`, `setAttribute` cho thuộc tính không thực thi)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá khi nào cần HTML sanitization cho nội dung rich text và cách dùng allowlist tag, attribute và URL scheme ra sao?"
+        knowledge: "Hiểu nhu cầu HTML sanitization khi hệ thống bắt buộc cho phép định dạng rich text/Markdown chuyển HTML (nơi encoding sẽ làm hỏng hiển thị): phải dùng parser HTML chuẩn với allowlist chặt cho tag, attribute (loại bỏ `on*`, `style` nguy hiểm) và chỉ cho phép URL scheme an toàn (`http`, `https`, `mailto`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt output encoding với sanitization và xác định vai trò riêng của từng biện pháp trong phòng chống XSS như thế nào?"
+        knowledge: "Phân biệt mục đích: output encoding biến mọi ký tự cú pháp thành văn bản thuần hiển thị nguyên vẹn (dùng cho hầu hết dữ liệu thường), trong khi sanitization lọc bỏ phần tử thực thi nguy hiểm để giữ lại cấu trúc HTML hợp lệ (chỉ dùng cho rich text)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ kiểm tra DOM-based XSS khi dữ liệu từ location, hash hoặc postMessage được đưa vào sink trình duyệt như thế nào?"
+        knowledge: "Áp dụng phân tích taint flow ở client: truy vết từ các source (`location.search`, `location.hash`, `document.referrer`, `window.name`, `postMessage` chưa kiểm tra `event.origin`) tới các sink (`innerHTML`, `jQuery.html()`, `eval`, `location.href`) và kiểm thử bypass qua fragment hoặc message giả mạo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế Content Security Policy để giảm tác động XSS và đánh giá những giới hạn của CSP ra sao?"
+        knowledge: "Nắm cách cấu hình CSP chặt bằng nonce hoặc hash (`strict-dynamic`, bỏ `unsafe-inline`/`unsafe-eval`, kiểm soát `object-src 'none'`, `base-uri 'none'`), đồng thời hiểu giới hạn rằng CSP là lớp defense in depth không thay thế encoding/sanitization và có thể bị yếu đi bởi whitelist CDN rộng hoặc JSONP/gadget."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ lựa chọn cookie HttpOnly, Secure và SameSite để giảm khả năng đánh cắp session khi XSS xảy ra như thế nào?"
+        knowledge: "Hiểu tác dụng và giới hạn của cookie flag: `HttpOnly` chặn `document.cookie` đọc session token qua JS, `Secure` buộc truyền qua HTTPS, `SameSite` giảm CSRF; tuy nhiên nếu xảy ra XSS trên cùng origin, kẻ tấn công vẫn có thể thực hiện hành động mạo danh qua `fetch`/XHR kèm cookie tự động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ kiểm thử XSS trên template server-side, frontend framework, rich-text editor và các điểm render DOM bằng cách nào?"
+        knowledge: "Xây dựng chiến lược kiểm thử theo tầng: rà soát nơi tắt autoescape (`raw`, `safe`, `dangerouslySetInnerHTML`, `v-html`), kiểm tra thuộc tính động (`href` nhận `javascript:`), kiểm thử mXSS/bypass trên rich-text sanitizer và truy vết source-to-sink trên mã JS frontend."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Prompt Injection và Phòng vệ Ứng dụng AI/Agent"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích prompt injection khác với SQL hoặc command injection truyền thống về cách mô hình xử lý chỉ dẫn và dữ liệu như thế nào?"
+        knowledge: "Hiểu khác biệt nền tảng: các engine truyền thống có ngữ pháp hình thức tách rạch ròi giữa mã và dữ liệu (cho phép parameterization tuyệt đối), còn LLM xử lý cả chỉ dẫn lẫn dữ liệu thành một luồng token ngôn ngữ tự nhiên mang tính xác suất, nên không có cơ chế tách cứng tuyệt đối ở mức mô hình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt direct prompt injection từ người dùng với indirect prompt injection được nhúng trong tài liệu hoặc nội dung truy xuất ra sao?"
+        knowledge: "Phân biệt nguồn tấn công: direct injection do chính người dùng tương tác trực tiếp đưa vào prompt để vượt rào/chiếm điều khiển phiên của mình; indirect injection ẩn trong dữ liệu ngoài (trang web, email, PDF, kết quả RAG) khiến agent bị điều khiển khi đọc dữ liệu đó thay mặt nạn nhân."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định ranh giới tin cậy giữa system instruction, developer instruction, user input và dữ liệu bên ngoài trong một ứng dụng AI như thế nào?"
+        knowledge: "Thiết lập phân cấp độ tin cậy (trust tiers) cho từng nguồn context: system/developer prompt ở mức tin cậy cao nhất, user prompt ở mức trung bình (giới hạn trong quyền của user đó), còn tài liệu RAG/web/email ngoài là hoàn toàn không tin cậy và không bao giờ được quyết định quyền gọi tool."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế quy trình xử lý tài liệu truy xuất để nội dung không tin cậy không thể tự nâng quyền thành chỉ dẫn điều khiển mô hình ra sao?"
+        knowledge: "Vận dụng kỹ thuật cô lập dữ liệu truy xuất: đặt nội dung ngoài vào role/khung dữ liệu tách biệt với phân định rõ nguồn, áp dụng nguyên tắc phân tách quyền (dual-LLM hoặc tách bước tóm tắt dữ liệu không có quyền gọi tool khỏi bước lập kế hoạch), và lọc/kiểm tra trước khi chuyển thành hành động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giới hạn quyền tool và API mà agent AI có thể gọi để giảm tác động khi prompt injection thành công như thế nào?"
+        knowledge: "Áp dụng least privilege cho agent tool: chỉ cấp đúng tool tối thiểu cho ngữ cảnh phiên, tách tool đọc và tool ghi/thực thi, ràng buộc scope dữ liệu theo danh tính người dùng đang đăng nhập (không dùng credential admin dùng chung) và giới hạn tham số tool theo schema/allowlist."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ yêu cầu xác nhận hoặc kiểm tra chính sách ở phía server trước hành động có tác động như gửi tiền, xóa dữ liệu hoặc gửi thông điệp ra sao?"
+        knowledge: "Nắm nguyên tắc deterministic enforcement ngoài LLM: mọi hành động nhạy cảm hoặc thay đổi trạng thái (state-changing/exfiltration) phải đi qua policy engine ở backend kiểm tra quyền, ngưỡng và bước human-in-the-loop xác nhận rõ tham số trước khi thực thi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ kiểm soát dữ liệu nhạy cảm trong context window và ngăn prompt injection dụ mô hình tiết lộ secrets như thế nào?"
+        knowledge: "Hiểu nguyên tắc không đưa bí mật (API key, token, dữ liệu của người dùng khác) vào prompt nếu không thực sự cần thiết: thực thi phân quyền truy xuất (ACL) trước khi nạp tài liệu vào RAG/context, dùng placeholder hoặc proxy ở backend khi gọi API ngoài và kiểm tra DLP trên output."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt instruction hierarchy với việc chỉ yêu cầu mô hình bỏ qua chỉ dẫn độc hại và giải thích vì sao không thể dựa vào prompt đơn thuần như thế nào?"
+        knowledge: "Phân biệt giữa instruction hierarchy (cơ chế huấn luyện/role hệ thống ưu tiên chỉ dẫn cấp cao hơn) và phòng vệ bằng câu chữ trong prompt; đồng thời hiểu cả hai đều mang tính xác suất, vẫn có thể bị jailbreak hoặc đánh lừa ngữ cảnh nên không thể dùng thay kiểm soát kiến trúc và phân quyền ở backend."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ kiểm thử indirect prompt injection trong email, trang web, file đính kèm và kết quả tìm kiếm bằng kịch bản nào?"
+        knowledge: "Thiết kế kịch bản red-teaming mô phỏng dữ liệu ngoài chứa chỉ dẫn ẩn (text ẩn, metadata, HTML comment, tóm tắt giả mạo) yêu cầu agent gọi tool ngoài ý muốn hoặc rò rỉ context qua link/markdown image/email, rồi kiểm chứng xem lớp giới hạn tool và xác nhận có chặn được hay không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ giám sát hành vi gọi tool, truy cập dữ liệu và output bất thường để phát hiện dấu hiệu prompt injection ra sao?"
+        knowledge: "Xác định tín hiệu phát hiện bất thường ở tầng agent: theo dõi chuỗi gọi tool lệch khỏi ý định ban đầu của người dùng, tần suất gọi tool đọc dữ liệu nhạy cảm tăng đột biến theo sau tool gửi dữ liệu ra ngoài, hoặc output chứa URL/markdown truyền dữ liệu khả nghi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xây dựng defense in depth cho ứng dụng AI gồm phân tách dữ liệu, giới hạn tool, kiểm tra output và quyền tối thiểu như thế nào?"
+        knowledge: "Tổng hợp kiến trúc nhiều lớp cho AI: ACL chặt ở nguồn dữ liệu RAG, tách biệt dữ liệu không tin cậy khỏi context điều khiển, allowlist schema và least privilege cho tool, kiểm tra policy/human confirmation ở backend cho tác vụ rủi ro, kiểm tra output chống XSS/exfiltration và logging giám sát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 11
+    groupName: "Kiểm thử, Code Review, SAST/WAF và Giám sát Injection"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng fuzzing hoặc property-based testing để tìm lỗi khi dữ liệu đi qua nhiều bước encode, decode và parse ra sao?"
+        knowledge: "Vận dụng fuzzing và property-based testing để sinh tự động chuỗi biên, ký tự điều khiển và tổ hợp nested encoding, kiểm chứng bất biến (invariant) rằng đầu ra sau chuỗi biến đổi qua nhiều parser/middleware không làm thay đổi cấu trúc AST hoặc phát sinh ký tự thoát khung."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định cách kiểm thử các dạng encoding kép, Unicode normalization và canonicalization để tìm bypass bộ lọc như thế nào?"
+        knowledge: "Nắm rủi ro sai lệch thứ tự validate và decode (TOCTOU trong pipeline xử lý chuỗi): kiểm thử với double URL encoding, Unicode homoglyph/fullwidth (chuẩn hóa NFC/NFKC sau bước lọc), mixed case hoặc null byte để phát hiện bộ lọc chạy trước bước canonicalization cuối cùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt kiểm thử dựa trên phản hồi trực tiếp với kiểm thử blind qua timing hoặc side effect trong từng loại injection ra sao?"
+        knowledge: "Phân biệt hai nhóm oracle kiểm thử: direct/in-band quan sát lỗi cú pháp hoặc dữ liệu phản chiếu trực tiếp trong response; blind/out-of-band dùng khác biệt hành vi đúng-sai, độ trễ thời gian (time-based) hoặc tương tác phụ (DNS/HTTP callback, file/tool call side effect) khi ứng dụng nuốt lỗi hoặc chạy bất đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ tích hợp SAST, DAST, dependency scanning và kiểm thử thủ công vào pipeline phát triển để phát hiện injection như thế nào?"
+        knowledge: "Kết hợp kiểm soát tự động và thủ công trong SDLC: SAST/taint analysis phát hiện luồng source-to-sink ở từng commit, SCA/dependency scanning phát hiện lỗ hổng parser/ORM/template engine, DAST rà quét endpoint đang chạy và kiểm thử thủ công/code review xử lý các ca ngữ cảnh nghiệp vụ phức tạp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế code review checklist để tìm nối chuỗi SQL, gọi shell, LDAP/XPath expression, template compilation và DOM sink nguy hiểm ra sao?"
+        knowledge: "Xây dựng checklist theo sink đặc thù từng ngôn ngữ/framework: truy vết từ request/DB/file tới API thực thi SQL thô, `Runtime.exec`/`spawn(shell:true)`, chuỗi filter LDAP/XPath, hàm compile template từ string động, `innerHTML`/`dangerouslySetInnerHTML` và luồng dữ liệu vào agent tool."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá false positive và false negative của quy tắc phát hiện injection trong SAST hoặc WAF bằng cách nào?"
+        knowledge: "Hiểu giới hạn của SAST và WAF: SAST dễ báo false positive khi không nhận diện được hàm sanitize/allowlist tùy chỉnh và false negative với luồng dữ liệu động/second-order; WAF không thay thế được sửa lỗi ở mã nguồn vì thiếu ngữ cảnh ứng dụng nên dễ bị bypass (false negative) hoặc chặn nhầm dữ liệu hợp lệ (false positive)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định metric và log nào giúp phát hiện hoạt động dò payload injection mà không ghi lại dữ liệu nhạy cảm ra sao?"
+        knowledge: "Áp dụng thiết kế observability an toàn: ghi nhận loại lỗi parser/validation, mã lỗi, endpoint, danh tính tác nhân/IP, tỷ lệ lỗi cú pháp bất thường theo thời gian và dấu hiệu phân loại (signature category) thay vì log nguyên văn payload chứa mật khẩu, token hoặc PII, đồng thời tránh log injection."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế cảnh báo khi xuất hiện nhiều lỗi truy vấn, phản hồi bất thường hoặc payload có dấu hiệu injection theo cùng nguồn như thế nào?"
+        knowledge: "Thiết kế quy tắc tương quan sự kiện (correlation/thresholding): tổng hợp đột biến lỗi SQL/LDAP/XPath syntax, độ trễ bất thường hàng loạt trên cùng endpoint, chuỗi status 400/500 kèm dấu hiệu dò quét từ cùng IP/session để cảnh báo sớm và kích hoạt rate-limit/cô lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 12
+    groupName: "Tình huống Khắc phục Lỗi Injection và Chiến lược Phòng vệ Đầu cuối"
+    questions:
+      - index: 0
+        question: "Nếu một endpoint tìm kiếm dùng parameterized SQL nhưng tên cột được ghép từ input, bạn sẽ xác định và sửa điểm injection còn lại ra sao?"
+        knowledge: "Nhận diện ngay lỗ hổng SQLi tại phần identifier (tên cột/chiều sắp xếp) nơi placeholder không hoạt động: khắc phục bằng cách thay thế việc ghép trực tiếp input bằng bảng ánh xạ allowlist cố định từ khóa API sang tên cột/chiều sắp xếp hợp lệ trong code, kèm kiểm thử đầu vào ngoài allowlist."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu API gọi một tiện ích hệ điều hành bằng shell wrapper và tên file chứa ký tự đặc biệt, bạn sẽ chuyển sang cách thực thi an toàn như thế nào?"
+        knowledge: "Áp dụng lộ trình chuyển đổi an toàn: ưu tiên thay CLI bằng thư viện native nếu có; nếu vẫn phải gọi binary, chuyển sang API truyền mảng `argv` trực tiếp không qua shell, dùng đường dẫn executable cố định, chèn `--` chống option injection, và validate/chuẩn hóa tên file trong thư mục an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu LDAP filter đăng nhập trả về nhiều tài khoản khi nhận một input đặc biệt, bạn sẽ kiểm tra escaping và cấu trúc filter ra sao?"
+        knowledge: "Phân tích ngay khả năng input đã phá cấu trúc filter hoặc chèn wildcard `*`: kiểm tra xem ứng dụng có đang nối chuỗi trực tiếp hay thiếu escaping theo RFC 4515 (`*`, `(`, `)`, `\\`, `NUL`), chuyển sang API filter có tham số hóa/escape chuẩn và kiểm tra logic xử lý kết quả chỉ chấp nhận đúng một tài khoản khớp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Nếu một trang chỉ bị XSS khi nội dung được render trong thuộc tính HTML hoặc JavaScript, bạn sẽ xác định đúng context và biện pháp encoding như thế nào?"
+        knowledge: "Xác định vị trí sink chính xác trong DOM/template (quoted attribute, unquoted attribute, event handler, URL attribute hay JS literal): áp dụng encoder đúng ngữ cảnh đó (HTML attribute encoding kèm luôn bọc dấu nháy, URL scheme allowlist, hoặc truyền dữ liệu qua `data-*` attribute/JSON serialize rồi đọc bằng `textContent` thay vì nội suy vào `<script>`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu một agent AI đọc tài liệu bên ngoài rồi cố gọi tool để trích xuất dữ liệu nội bộ, bạn sẽ giới hạn quyền và kiểm tra hành động ở đâu?"
+        knowledge: "Xác định các điểm chặn tất định (deterministic checkpoints) ngoài mô hình: áp dụng least privilege cho tool theo quyền người dùng, chặn đọc tài liệu ngoài kích hoạt trực tiếp tool ghi/gửi dữ liệu ra ngoài (tách ngữ cảnh hoặc chặn egress), buộc policy check và xác nhận người dùng ở backend trước mọi tool có tác động hoặc xuất dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế chiến lược phòng chống injection xuyên suốt một ứng dụng web gồm database, hệ điều hành, directory service, template, browser và AI như thế nào?"
+        knowledge: "Tổng hợp chiến lược end-to-end theo từng ranh giới parser: tách dữ liệu khỏi cú pháp ở mọi interpreter (parameterized SQL/NoSQL schema, argv array + `--`, RFC 4514/4515 LDAP, XPath binding, template tách biến, context-aware encoding/sanitization + CSP, phân tách trust tier + backend policy cho AI), kết hợp least privilege, SAST/DAST/fuzzing và giám sát."
+        answer: ""
+        readmeRelated: {anchorList: []}

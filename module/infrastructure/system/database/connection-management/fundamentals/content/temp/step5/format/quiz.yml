@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Vòng đời kết nối JDBC, DataSource và Transaction"
+    questions:
+      - index: 0
+        question: "Trong JDBC, khi khối try-with-resources quản lý Connection kết thúc thì điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tài nguyên được ghi log rồi giữ mở tới khi tiến trình dừng."
+            explanation: "Sai vì try-with-resources đóng tài nguyên ngay khi thoát khối try, không giữ mở đến khi tiến trình dừng và cũng không mặc định ghi log."
+          - id: B
+            answer: "Lệnh close() được gọi tự động khi thoát khỏi khối try."
+            explanation: "Đúng vì Connection kế thừa AutoCloseable, nên JVM tự động gọi close() theo thứ tự ngược khi khối try kết thúc (kể cả khi có ngoại lệ)."
+          - id: C
+            answer: "Giao dịch được tự động xác nhận bởi trình điều khiển JDBC."
+            explanation: "Sai vì việc thoát try-with-resources chỉ gọi close(); hành vi commit hay rollback khi đóng kết nối chưa commit phụ thuộc cấu hình autoCommit và driver, không phải tự động commit bởi try-with-resources."
+          - id: D
+            answer: "Kết nối vật lý được mở thêm để phục vụ lệnh tiếp theo."
+            explanation: "Sai vì kết thúc khối try là thời điểm giải phóng hoặc trả kết nối, không phải mở thêm kết nối vật lý mới."
+        correctAnswerId: B
+      - index: 1
+        question: "Đặc điểm nào khiến DataSource phù hợp để tách việc cấp kết nối khỏi mã truy cập dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DriverManager tự duy trì hàng đợi chờ mượn khi pool hết chỗ."
+            explanation: "Sai vì DriverManager tạo kết nối trực tiếp qua driver mỗi lần gọi và không cung cấp cơ chế hàng đợi hay connection pool."
+          - id: B
+            answer: "DataSource tự xác nhận giao dịch sau mỗi truy vấn được gọi."
+            explanation: "Sai vì DataSource là factory cấp Connection, không tự động xác nhận transaction sau mỗi truy vấn (việc đó thuộc chế độ autoCommit hoặc logic giao dịch)."
+          - id: C
+            answer: "DataSource cung cấp điểm cấp kết nối qua cấu hình riêng."
+            explanation: "Đúng vì DataSource trừu tượng hóa nguồn kết nối và thông số cấu hình (URL, thông tin xác thực, pooling) tách biệt khỏi mã nghiệp vụ hay tầng truy cập dữ liệu."
+          - id: D
+            answer: "DriverManager tự giới hạn số phiên kết nối rảnh của pool."
+            explanation: "Sai vì DriverManager không quản lý pool nên không có khái niệm giới hạn số phiên kết nối rảnh."
+        correctAnswerId: C
+      - index: 2
+        question: "Với pool kết nối thông dụng, gọi close() trên Connection đang mượn thường có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng hoàn toàn TCP socket của kết nối nền mỗi lần gọi."
+            explanation: "Sai vì với connection pool, Connection trả về cho ứng dụng là proxy/wrapper; gọi close() không đóng TCP socket vật lý ngay mỗi lần (trừ khi kết nối hỏng hoặc hết hạn)."
+          - id: B
+            answer: "Tạo ngay một kết nối vật lý mới để thay thế handle."
+            explanation: "Sai vì mục tiêu của pool là tái sử dụng kết nối vật lý sẵn có thay vì tạo mới mỗi lần trả về."
+          - id: C
+            answer: "Giữ handle cũ hoạt động để thực thi truy vấn tiếp theo."
+            explanation: "Sai vì sau khi gọi close(), handle wrapper bị đánh dấu đã đóng và không còn hợp lệ để ứng dụng dùng cho truy vấn tiếp theo."
+          - id: D
+            answer: "Trả handle về pool theo cơ chế tái sử dụng của pool."
+            explanation: "Đúng vì pool chặn lệnh close() trên proxy Connection, đặt lại trạng thái cần thiết và trả kết nối vật lý về hàng rảnh để tái sử dụng."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao nên truyền tham số qua PreparedStatement thay vì ghép giá trị vào chuỗi SQL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để giao dịch có thể sử dụng nhiều kết nối cùng lúc."
+            explanation: "Sai vì một PreparedStatement gắn với một Connection duy nhất, không làm giao dịch dùng nhiều kết nối cùng lúc."
+          - id: B
+            answer: "Để driver bỏ qua toàn bộ bước phân tích cú pháp SQL."
+            explanation: "Sai vì SQL vẫn phải được phân tích cú pháp (parse) ít nhất ở lần chuẩn bị câu lệnh trước khi có thể tái sử dụng kế hoạch thực thi, chứ không bỏ qua hoàn toàn."
+          - id: C
+            answer: "Để giá trị được truyền như dữ liệu thay vì mã SQL."
+            explanation: "Đúng vì bind parameter tách biệt dữ liệu đầu vào khỏi cấu trúc câu lệnh SQL, ngăn SQL injection và tránh lỗi định dạng ký tự đặc biệt."
+          - id: D
+            answer: "Để pool tăng giới hạn kết nối theo số lượng tham số."
+            explanation: "Sai vì số lượng tham số trong PreparedStatement không làm thay đổi giới hạn kết nối của pool."
+        correctAnswerId: C
+      - index: 4
+        question: "Với autoCommit=true, một lệnh DML độc lập hoàn tất thành công được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lệnh chỉ được ghi nhận sau khi ứng dụng gọi commit()."
+            explanation: "Sai vì ở chế độ autoCommit=true, ứng dụng không cần gọi commit() thủ công cho từng lệnh."
+          - id: B
+            answer: "Lệnh chờ được commit đến khi đối tượng Connection đóng."
+            explanation: "Sai vì kết quả được commit ngay sau khi câu lệnh DML hoàn tất chứ không chờ tới khi đóng Connection."
+          - id: C
+            answer: "Lệnh tự rollback khi ứng dụng mượn connection tiếp theo."
+            explanation: "Sai vì lệnh đã commit không thể tự rollback ở lần mượn connection tiếp theo."
+          - id: D
+            answer: "Lệnh được xác nhận như một giao dịch độc lập hoàn tất."
+            explanation: "Đúng vì mặc định JDBC với autoCommit=true coi mỗi câu lệnh SQL độc lập là một transaction riêng và tự commit ngay khi thực thi thành công."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi dùng setAutoCommit(false) và xử lý giao dịch gặp lỗi, ứng dụng cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng ResultSet để driver tự động commit mọi thay đổi."
+            explanation: "Sai vì đóng ResultSet chỉ giải phóng con trỏ kết quả đọc, không tự động commit hay hoàn tác giao dịch đang mở."
+          - id: B
+            answer: "Gọi executeUpdate thêm lần nữa để tự hủy giao dịch."
+            explanation: "Sai vì gọi thêm executeUpdate trong trạng thái lỗi không hủy giao dịch mà có thể gây lỗi tiếp hoặc ghi nhận dữ liệu sai lệch."
+          - id: C
+            answer: "Chủ động rollback giao dịch thất bại trước khi kết thúc."
+            explanation: "Đúng vì khi tắt autoCommit, ứng dụng phải gọi rollback() rõ ràng trong nhánh lỗi để hoàn tác các thay đổi dở dang và giải phóng khóa trước khi trả kết nối."
+          - id: D
+            answer: "Chuyển isolation level để driver tự xác nhận giao dịch."
+            explanation: "Sai vì thay đổi isolation level không hủy giao dịch thất bại và nhiều driver không cho phép đổi khi transaction đang hoạt động."
+        correctAnswerId: C
+      - index: 6
+        question: "Để nhiều thao tác JDBC thuộc cùng một giao dịch cục bộ, cách làm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy các thao tác trên cùng kết nối trong một giao dịch."
+            explanation: "Đúng vì phạm vi một local transaction gắn liền với một Connection vật lý cụ thể từ lúc bắt đầu đến khi commit() hoặc rollback()."
+          - id: B
+            answer: "Chạy mỗi thao tác trên một kết nối mới để giảm giữ khóa."
+            explanation: "Sai vì mở kết nối mới cho mỗi thao tác sẽ tách chúng thành các giao dịch độc lập, mất tính nguyên tử (atomicity) và có thể tự gây deadlock."
+          - id: C
+            answer: "Commit riêng sau từng thao tác để đảm bảo tính nguyên tử."
+            explanation: "Sai vì commit sau từng thao tác khiến các bước trước không thể rollback nếu bước sau thất bại, phá vỡ tính nguyên tử của giao dịch."
+          - id: D
+            answer: "Đổi kết nối giữa các thao tác để tận dụng mọi phiên DB."
+            explanation: "Sai vì đổi kết nối giữa chừng làm thao tác sau chạy ngoài giao dịch đang mở trên kết nối cũ và không nhìn thấy dữ liệu chưa commit."
+        correctAnswerId: A
+      - index: 7
+        question: "Mức cô lập READ COMMITTED thường bảo đảm điều nào trong giao dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi lần đọc cùng một dòng đều thấy đúng một giá trị."
+            explanation: "Sai vì ở READ COMMITTED, hai lần đọc cùng một dòng trong cùng transaction vẫn có thể cho giá trị khác nhau nếu giao dịch khác commit chen giữa (non-repeatable read)."
+          - id: B
+            answer: "Không đọc các thay đổi chưa commit từ giao dịch khác."
+            explanation: "Đúng vì READ COMMITTED ngăn chặn dirty read, bảo đảm giao dịch chỉ đọc được dữ liệu đã được các giao dịch khác commit."
+          - id: C
+            answer: "Mọi giao dịch được chạy nối tiếp theo thứ tự cấp phát."
+            explanation: "Sai vì tuần tự hóa hoàn toàn tương ứng mức SERIALIZABLE chứ không phải READ COMMITTED."
+          - id: D
+            answer: "Không có bản ghi mới xuất hiện trong truy vấn lặp lại."
+            explanation: "Sai vì READ COMMITTED không chặn phantom read nên truy vấn lặp lại với cùng điều kiện vẫn có thể thấy bản ghi mới được commit từ giao dịch khác."
+        correctAnswerId: B
+      - index: 8
+        question: "Vì sao nên đóng ResultSet và Statement đúng hạn, kể cả khi dùng connection pool?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để driver tự tăng mức isolation cho giao dịch kế tiếp."
+            explanation: "Sai vì việc đóng ResultSet và Statement không làm thay đổi cấu hình isolation level của giao dịch kế tiếp."
+          - id: B
+            answer: "Để JDBC bỏ kiểm tra tính hợp lệ của connection trong pool."
+            explanation: "Sai vì cơ chế validation kết nối của pool hoạt động độc lập, không bị bỏ qua chỉ vì ứng dụng đóng câu lệnh."
+          - id: C
+            answer: "Để DB phục hồi toàn bộ dữ liệu về lần commit trước."
+            explanation: "Sai vì đóng ResultSet hay Statement không thực hiện rollback dữ liệu về lần commit trước."
+          - id: D
+            answer: "Để giải phóng tài nguyên gắn với câu lệnh và cursor."
+            explanation: "Đúng vì với connection pool, Connection.close() chỉ trả kết nối về pool; nếu không đóng Statement và ResultSet đúng hạn, cursor và bộ nhớ trên cả ứng dụng lẫn DB có thể bị rò rỉ tới khi kết nối vật lý bị đóng hẳn."
+        correctAnswerId: D
+      - index: 9
+        question: "Phân biệt nào chính xác giữa handle Connection và kết nối vật lý khi có pool?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi handle được cấp luôn sở hữu một phiên vật lý mới."
+            explanation: "Sai vì pool tái sử dụng các phiên vật lý đã tạo sẵn thay vì luôn mở phiên mới cho mỗi handle được mượn."
+          - id: B
+            answer: "Pool chỉ lưu các chuỗi URL mà không duy trì phiên SQL."
+            explanation: "Sai vì pool duy trì chính các phiên kết nối vật lý đang mở tới DB chứ không chỉ lưu chuỗi URL."
+          - id: C
+            answer: "Handle có thể dùng lại một phiên vật lý sau lượt mượn."
+            explanation: "Đúng vì handle (proxy Connection) chỉ đại diện cho một lượt mượn; sau khi trả về pool, phiên vật lý bên dưới sẽ được gán lại cho handle ở lượt mượn sau."
+          - id: D
+            answer: "Phiên vật lý được tạo lại mỗi lần gọi getConnection()."
+            explanation: "Sai vì gọi getConnection() trên pooled DataSource lấy kết nối rảnh từ pool, chỉ tạo phiên vật lý mới khi pool cần mở rộng hoặc thay thế phiên cũ."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Cấu hình giới hạn, Timeout vòng đời và Ngân sách Pool"
+    questions:
+      - index: 0
+        question: "Trong cấu hình pool, maximumPoolSize chủ yếu giới hạn yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số kết nối vật lý mà pool được phép duy trì đồng thời."
+            explanation: "Đúng vì maximumPoolSize quy định trần tổng số kết nối vật lý (cả đang dùng lẫn đang rảnh) mà một pool được phép mở tới DB tại một thời điểm."
+          - id: B
+            answer: "Số luồng xử lý HTTP được phép tạo trong ứng dụng."
+            explanation: "Sai vì số luồng HTTP do web server hay servlet container quản lý, không phải thuộc tính của connection pool."
+          - id: C
+            answer: "Số truy vấn SQL được phép thực thi trong một phút."
+            explanation: "Sai vì pool giới hạn số kết nối đồng thời chứ không đếm hay giới hạn thông lượng câu SQL mỗi phút."
+          - id: D
+            answer: "Số cơ sở dữ liệu được phép đăng ký trong một ứng dụng."
+            explanation: "Sai vì một pool thường cấu hình cho một DataSource xác định, không giới hạn số lượng DB được đăng ký trong ứng dụng."
+        correctAnswerId: A
+      - index: 1
+        question: "Connection acquisition timeout đo khoảng thời gian nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian tối đa luồng chờ mượn một kết nối từ pool."
+            explanation: "Đúng vì acquisition timeout (như connectionTimeout trong HikariCP) là thời gian tối đa một luồng chấp nhận chờ khi pool hết kết nối rảnh trước khi ném ngoại lệ."
+          - id: B
+            answer: "Thời gian tối đa DB thực thi một câu lệnh SQL cụ thể."
+            explanation: "Sai vì thời gian tối đa DB thực thi câu SQL do query timeout (Statement.setQueryTimeout) hoặc statement timeout phía DB kiểm soát."
+          - id: C
+            answer: "Thời gian tối đa socket chờ dữ liệu phản hồi từ DB."
+            explanation: "Sai vì thời gian socket chờ gói tin phản hồi từ DB là socket read timeout ở tầng mạng và driver."
+          - id: D
+            answer: "Thời gian tối đa giao dịch có thể giữ khóa trước commit."
+            explanation: "Sai vì thời gian giữ khóa hay thời gian giao dịch do lock timeout hoặc transaction timeout quy định, không phải thời gian chờ mượn từ pool."
+        correctAnswerId: A
+      - index: 2
+        question: "Thuộc tính minimumIdle trong một pool thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số phiên đang chạy giao dịch phải luôn bằng ngưỡng đặt."
+            explanation: "Sai vì minimumIdle chỉ nói về kết nối đang rảnh (idle), không ép số kết nối đang chạy giao dịch (active) phải bằng ngưỡng này."
+          - id: B
+            answer: "Số truy vấn chưa commit trên một kết nối đang rảnh."
+            explanation: "Sai vì kết nối ở trạng thái rảnh trong pool không được mang theo truy vấn chưa commit."
+          - id: C
+            answer: "Số kết nối rảnh mà pool cố duy trì khi điều kiện cho phép."
+            explanation: "Đúng vì minimumIdle là số kết nối nhàn rỗi tối thiểu mà pool cố gắng duy trì sẵn (trong giới hạn maximumPoolSize) để đáp ứng nhanh khi có tải mới."
+          - id: D
+            answer: "Số luồng đang chờ cấp kết nối được phép có trong pool."
+            explanation: "Sai vì số luồng chờ cấp kết nối là hàng đợi yêu cầu đang đợi (pending), không bị giới hạn bởi minimumIdle."
+        correctAnswerId: C
+      - index: 3
+        question: "Idle timeout của pool thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian ứng dụng chờ mượn kết nối khi pool đầy."
+            explanation: "Sai vì thời gian chờ mượn khi pool đầy là connection acquisition timeout."
+          - id: B
+            answer: "Giới hạn thời gian SQL chờ khóa bảng từ giao dịch khác."
+            explanation: "Sai vì thời gian SQL chờ khóa bảng do lock timeout phía DB quyết định."
+          - id: C
+            answer: "Thu hồi kết nối rảnh dư sau một khoảng thời gian nhất định."
+            explanation: "Đúng vì idleTimeout xác định khoảng thời gian tối đa một kết nối rảnh dư thừa (vượt trên minimumIdle) được phép nằm chờ trước khi pool đóng bớt để giải phóng tài nguyên."
+          - id: D
+            answer: "Thu hồi giao dịch đang chạy sau khi vượt thời gian commit."
+            explanation: "Sai vì pool không dùng idleTimeout để thu hồi hay ngắt một giao dịch đang active."
+        correctAnswerId: C
+      - index: 4
+        question: "Ý nghĩa chính của maxLifetime đối với kết nối vật lý trong pool là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn tổng số câu SQL được chạy trên mỗi kết nối."
+            explanation: "Sai vì maxLifetime tính theo thời gian tồn tại của kết nối vật lý, không đếm số lượng câu SQL đã chạy."
+          - id: B
+            answer: "Giới hạn thời gian CPU cho từng truy vấn bên database."
+            explanation: "Sai vì pool không giới hạn thời gian CPU của truy vấn trên DB."
+          - id: C
+            answer: "Giới hạn số kết nối mới được tạo trong một chu kỳ tải."
+            explanation: "Sai vì maxLifetime không giới hạn tốc độ tạo kết nối mới trong một chu kỳ tải mà quy định vòng đời tối đa của từng kết nối vật lý."
+          - id: D
+            answer: "Giới hạn tuổi kết nối vật lý trước khi pool thay thế."
+            explanation: "Đúng vì maxLifetime đặt giới hạn tuổi sống cho mỗi kết nối vật lý trong pool; khi đến hạn và không còn đang được mượn, pool sẽ đóng và thay bằng phiên mới để tránh lỗi từ phía DB hoặc tường lửa."
+        correctAnswerId: D
+      - index: 5
+        question: "Việc validation một connection trước khi cấp cho ứng dụng nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra truy vấn có dùng đúng chỉ mục trong database."
+            explanation: "Sai vì bước validation chỉ kiểm tra kết nối sống (như Connection.isValid hoặc truy vấn nhẹ), không phân tích index của các câu SQL nghiệp vụ."
+          - id: B
+            answer: "Xác minh connection vẫn hoạt động và có thể sử dụng."
+            explanation: "Đúng vì một kết nối nằm rảnh trong pool có thể đã bị DB hoặc thiết bị mạng ngắt ngầm; validation giúp phát hiện kết nối chết trước khi giao cho ứng dụng."
+          - id: C
+            answer: "Kiểm tra tài khoản có quyền truy cập mọi bảng của DB."
+            explanation: "Sai vì bước validation không rà soát phân quyền trên toàn bộ các bảng trong database."
+          - id: D
+            answer: "Xác minh mọi giao dịch trước đó đều đã được commit."
+            explanation: "Sai vì trạng thái transaction sạch hay không phụ thuộc việc ứng dụng commit hoặc rollback và cơ chế reset của pool khi trả kết nối, không phải mục đích chính của validation trước lượt mượn."
+        correctAnswerId: B
+      - index: 6
+        question: "Nếu database thường đóng các phiên nhàn rỗi, biện pháp nào giúp hạn chế cấp kết nối hỏng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một pool mới cho từng lệnh SQL để tránh phiên cũ."
+            explanation: "Sai vì tạo pool mới cho từng lệnh SQL phá bỏ hoàn toàn lợi ích pooling, gây tốn kém bắt tay TCP/TLS và xác thực liên tục."
+          - id: B
+            answer: "Đặt isolation cao nhất trên mọi transaction của hệ thống."
+            explanation: "Sai vì nâng mức isolation làm tăng tranh chấp khóa, không ngăn được việc DB đóng phiên nhàn rỗi."
+          - id: C
+            answer: "Phối hợp kiểm tra kết nối sống với thời hạn giữ phù hợp."
+            explanation: "Đúng vì đặt maxLifetime (và idleTimeout) ngắn hơn giới hạn đóng phiên phía DB kết hợp validation hoặc keepalive giúp loại bỏ phiên sắp hết hạn trước khi ứng dụng mượn phải kết nối hỏng."
+          - id: D
+            answer: "Tắt hoàn toàn mọi timeout phía server cho các phiên DB."
+            explanation: "Sai vì tắt toàn bộ timeout phía server có thể khiến các phiên treo từ client chết tồn tại mãi, làm cạn tài nguyên DB."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi nhiều instance cùng truy cập một DB có giới hạn phiên, nên lập ngân sách kết nối ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho mỗi instance dùng toàn bộ hạn mức kết nối của DB."
+            explanation: "Sai vì nếu mỗi instance giữ tối đa bằng hạn mức DB, tổng kết nối khi nhân theo số instance sẽ vượt ngưỡng khiến DB từ chối kết nối hoặc quá tải."
+          - id: B
+            answer: "Lấy số CPU mỗi instance làm số phiên tối đa của pool."
+            explanation: "Sai vì lấy theo số CPU mỗi instance mà không cộng dồn số instance và trừ phần dự phòng có thể vẫn vượt giới hạn phiên của DB."
+          - id: C
+            answer: "Bỏ qua các kết nối giám sát và tác vụ nền khi tính toán."
+            explanation: "Sai vì kết nối từ monitoring, migration, admin hay các dịch vụ khác đều tiêu thụ slot phiên trên DB và cần được tính vào ngân sách."
+          - id: D
+            answer: "Tính tổng mức cấp cho các instance và phiên dành cho hệ khác."
+            explanation: "Đúng vì tổng maximumPoolSize của toàn bộ instance ứng dụng cộng với các kết nối nền, giám sát và hệ khác phải nằm an toàn dưới giới hạn phiên tối đa của DB."
+        correctAnswerId: D
+      - index: 8
+        question: "Điều gì có thể xảy ra nếu pool tạo quá nhiều kết nối so với năng lực DB?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng tranh chấp tài nguyên do nhiều phiên SQL chạy đồng thời."
+            explanation: "Đúng vì quá nhiều phiên hoạt động đồng thời gây cạnh tranh gay gắt CPU (context switching), I/O đĩa, bộ nhớ đệm và khóa (locks) trên DB, làm thông lượng giảm và độ trễ tăng."
+          - id: B
+            answer: "Giảm tranh chấp khóa vì mỗi truy vấn có phiên kết nối riêng."
+            explanation: "Sai vì nhiều phiên chạy cùng lúc truy cập chung dữ liệu càng làm tăng nguy cơ xung đột và chờ khóa thay vì giảm."
+          - id: C
+            answer: "Giảm hàng đợi vì DB tự mở thêm worker cho từng connection."
+            explanation: "Sai vì tài nguyên phần cứng DB hữu hạn; thêm connection hay worker chỉ đẩy điểm nghẽn vào CPU, I/O hoặc lock queue chứ không làm hàng đợi biến mất."
+          - id: D
+            answer: "Tăng hiệu quả cache vì mỗi phiên có vùng dữ liệu tách biệt."
+            explanation: "Sai vì mỗi phiên kết nối tốn thêm RAM riêng cho buffer, sort và trạng thái phiên, làm giảm bộ nhớ khả dụng cho cache dùng chung của DB."
+        correctAnswerId: A
+      - index: 9
+        question: "Cách chọn kích thước pool ban đầu nào có cơ sở hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn số gần bằng lượng request HTTP mỗi giây của dịch vụ."
+            explanation: "Sai vì số kết nối cần thiết phụ thuộc vào độ đồng thời thực tế khi truy vấn DB (RPS nhân thời gian giữ kết nối), không bằng trực tiếp số HTTP request mỗi giây."
+          - id: B
+            answer: "Đo nhu cầu kết nối đồng thời và giới hạn thực tế của DB."
+            explanation: "Đúng vì kích thước pool ban đầu phải dựa trên mức độ song song truy vấn thực tế của ứng dụng và năng lực xử lý (CPU, I/O, hạn mức phiên) của DB rồi tinh chỉnh qua tải thử nghiệm."
+          - id: C
+            answer: "Chọn số bằng tổng luồng xử lý của toàn bộ cụm ứng dụng."
+            explanation: "Sai vì không phải mọi luồng trong ứng dụng đều giữ kết nối DB cùng lúc; đặt bằng tổng số luồng thường gây cấp thừa kết nối so với sức chịu của DB."
+          - id: D
+            answer: "Đặt bằng hạn mức kết nối DB và tăng dần theo số instance."
+            explanation: "Sai vì đặt ngay bằng hạn mức DB và tăng thêm theo số instance sẽ nhanh chóng làm cạn slot kết nối của DB."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Giám sát, Phát hiện rò rỉ và Xử lý nghẽn, Timeout"
+    questions:
+      - index: 0
+        question: "Khi pool liên tục hết kết nối rảnh, nhận định nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng minimumIdle sẽ làm các câu truy vấn DB chạy nhanh hơn."
+            explanation: "Sai vì minimumIdle chỉ điều chỉnh số kết nối giữ sẵn khi rảnh; khi pool đang cạn do active tối đa thì tăng minimumIdle không làm SQL chạy nhanh hơn."
+          - id: B
+            answer: "Tăng thời gian chờ mượn sẽ rút ngắn giao dịch đang chạy."
+            explanation: "Sai vì tăng acquisition timeout chỉ cho phép request đứng chờ lâu hơn chứ không rút ngắn thời gian thực thi của giao dịch đang chiếm kết nối."
+          - id: C
+            answer: "Giảm idleTimeout sẽ ngắt các giao dịch đang giữ kết nối."
+            explanation: "Sai vì idleTimeout chỉ thu hồi kết nối đang rảnh dư, không ngắt các kết nối đang bận xử lý giao dịch."
+          - id: D
+            answer: "Giữ kết nối khi chờ API ngoài có thể làm cạn pool nhanh."
+            explanation: "Đúng vì giữ connection mở trong lúc chờ mạng hoặc API bên ngoài kéo dài thời gian giữ kết nối lên nhiều lần, khiến pool nhanh chóng hết kết nối rảnh dù DB không bận."
+        correctAnswerId: D
+      - index: 1
+        question: "Metrics cho thấy active bằng maximumPoolSize, idle bằng 0, pending lớn hơn 0. Điều này gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pool đã bão hòa và có yêu cầu đang chờ được cấp kết nối."
+            explanation: "Đúng vì toàn bộ kết nối trong pool đã được mượn (active = maximumPoolSize, idle = 0) và các request mới phải xếp hàng chờ (pending > 0)."
+          - id: B
+            answer: "Pool đã tạo vượt ngưỡng tối đa nên đang hủy bớt kết nối."
+            explanation: "Sai vì pool không được phép tạo vượt maximumPoolSize; trạng thái này cho thấy pool đang dùng hết hạn mức chứ không phải đang hủy bớt kết nối dư."
+          - id: C
+            answer: "DB vừa commit mọi giao dịch nên pool đang nhận phiên mới."
+            explanation: "Sai vì nếu DB vừa commit xong và ứng dụng đã trả kết nối thì idle sẽ tăng lên và pending giảm xuống chứ không bão hòa."
+          - id: D
+            answer: "Luồng xử lý đang chờ CPU và chưa yêu cầu lấy connection."
+            explanation: "Sai vì chỉ số pending > 0 chính là số luồng đã gọi yêu cầu mượn kết nối và đang bị chặn chờ tại pool."
+        correctAnswerId: A
+      - index: 2
+        question: "Nếu p95 thời gian mượn kết nối từ pool tăng, diễn giải nào sát nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều yêu cầu phải chờ lâu hơn để lấy được connection."
+            explanation: "Đúng vì acquisition time đo thời gian từ lúc yêu cầu mượn kết nối cho tới khi nhận được handle; p95 tăng nghĩa là phần đuôi các request phải chờ lâu hơn trong hàng đợi của pool."
+          - id: B
+            answer: "Thời gian thực thi mỗi câu SQL trên DB đều tăng tương ứng."
+            explanation: "Sai vì thời gian mượn có thể tăng do giữ kết nối lâu ở tầng ứng dụng (như chờ API ngoài) hoặc do cạn pool, không nhất thiết tương ứng trực tiếp với thời gian chạy từng câu SQL."
+          - id: C
+            answer: "Thời gian kết nối TCP của mỗi request đều tăng tương ứng."
+            explanation: "Sai vì phần lớn lượt mượn từ pool dùng lại kết nối đã thiết lập sẵn nên không phản ánh thời gian bắt tay TCP của mỗi request."
+          - id: D
+            answer: "Số hàng được trả trong mỗi ResultSet đều tăng tương ứng."
+            explanation: "Sai vì acquisition time hoàn toàn diễn ra trước khi truy vấn chạy và nhận ResultSet, nên không đo kích thước dữ liệu trả về."
+        correctAnswerId: A
+      - index: 3
+        question: "Cấu hình leakDetectionThreshold của pool thông dụng chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hủy transaction khi một câu SQL vượt thời gian cấu hình."
+            explanation: "Sai vì leakDetectionThreshold chỉ là cơ chế giám sát phát cảnh báo và stack trace, không tự động hủy transaction hay ngắt câu SQL."
+          - id: B
+            answer: "Rollback transaction khi số connection rảnh giảm quá thấp."
+            explanation: "Sai vì ngưỡng này theo dõi thời gian một connection bị giữ bởi một lượt mượn, không tự động rollback khi số connection rảnh giảm."
+          - id: C
+            answer: "Cảnh báo khi connection bị giữ quá thời gian ngưỡng đặt."
+            explanation: "Đúng vì nếu một kết nối bị giữ vượt quá leakDetectionThreshold mà chưa trả về pool, pool sẽ ghi log cảnh báo kèm stack trace điểm mượn để hỗ trợ điều tra rò rỉ."
+          - id: D
+            answer: "Cảnh báo khi CPU database dùng vượt ngưỡng trong truy vấn."
+            explanation: "Sai vì thông số này nằm ở pool phía ứng dụng theo dõi thời gian giữ handle, không đo mức sử dụng CPU trên máy chủ database."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao một cảnh báo nghi rò rỉ kết nối chưa đủ kết luận có leak thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cảnh báo tương tự cũng xuất hiện khi ứng dụng thiếu RAM."
+            explanation: "Sai vì thiếu RAM gây chậm hoặc OutOfMemoryError chứ không phải định nghĩa trực tiếp của thông điệp leak detection (trừ trường hợp GC pause kéo dài làm giao dịch vượt ngưỡng)."
+          - id: B
+            answer: "Cảnh báo tương tự cũng xuất hiện khi database hết ổ đĩa."
+            explanation: "Sai vì lỗi hết ổ đĩa trên DB sẽ gây lỗi ghi hay truy vấn phía DB, không phải định nghĩa của cảnh báo rò rỉ trên pool."
+          - id: C
+            answer: "Giao dịch hợp lệ chạy dài cũng có thể vượt ngưỡng cảnh báo."
+            explanation: "Đúng vì leakDetectionThreshold chỉ đếm thời gian handle chưa được trả về; một tác vụ batch hoặc giao dịch hợp lệ chạy lâu hơn ngưỡng này vẫn kích hoạt cảnh báo dù sau đó nó vẫn đóng kết nối đúng cách."
+          - id: D
+            answer: "Pool luôn xóa phiên vật lý ngay trước khi phát cảnh báo leak."
+            explanation: "Sai vì phát hiện leak chỉ ghi log cảnh báo để người vận hành kiểm tra, pool không tự xóa phiên vật lý ngay tại thời điểm phát cảnh báo."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi nghi ngờ connection leak, kiểm tra nào giúp xác định nguyên nhân trong ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo dung lượng bảng rồi tăng số kết nối trong pool lên."
+            explanation: "Sai vì tăng kích thước pool khi đang có rò rỉ chỉ trì hoãn thời điểm cạn pool và đẩy gánh nặng sang DB mà không tìm ra chỗ quên đóng kết nối."
+          - id: B
+            answer: "Xóa toàn bộ kết nối idle sau mỗi lần phát sinh cảnh báo."
+            explanation: "Sai vì xóa kết nối idle không giải quyết được các handle đang bị code ứng dụng giữ mà không trả về pool."
+          - id: C
+            answer: "Tắt chức năng theo dõi leak rồi so sánh số request lỗi."
+            explanation: "Sai vì tắt theo dõi leak chỉ làm mất dấu vết stack trace cần thiết cho việc gỡ lỗi."
+          - id: D
+            answer: "Đối chiếu đường mượn và trả kết nối ở các nhánh xử lý."
+            explanation: "Đúng vì đối chiếu điểm mượn (từ stack trace cảnh báo) với mọi nhánh trả hoặc đóng kết nối (try-with-resources, finally, nhánh lỗi) giúp xác định chính xác vị trí quên gọi close()."
+        correctAnswerId: D
+      - index: 6
+        question: "Tình huống nào dễ gây rò rỉ handle kết nối trong ứng dụng JDBC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhánh bắt ngoại lệ bỏ qua việc đóng connection đã mượn."
+            explanation: "Đúng vì nếu ngoại lệ xảy ra trước lệnh close() và không có khối finally hoặc try-with-resources, handle kết nối sẽ bị bỏ quên và không bao giờ trả về pool."
+          - id: B
+            answer: "Lệnh SQL dùng PreparedStatement với tham số dạng bind."
+            explanation: "Sai vì dùng PreparedStatement với bind parameter là thực hành chuẩn, không tự gây rò rỉ nếu được đóng đúng cách cùng Connection."
+          - id: C
+            answer: "Khối finally trả connection về pool sau khi xử lý xong."
+            explanation: "Sai vì đặt lệnh trả kết nối trong finally giúp bảo đảm kết nối luôn được đóng kể cả khi xảy ra ngoại lệ."
+          - id: D
+            answer: "Pool xác minh tính hợp lệ của connection trước lượt mượn."
+            explanation: "Sai vì kiểm tra tính hợp lệ trước lượt mượn là cơ chế nội bộ của pool nhằm loại bỏ kết nối hỏng, không gây rò rỉ handle phía ứng dụng."
+        correctAnswerId: A
+      - index: 7
+        question: "Nếu pool full, pending tăng và DB ghi nhận chờ khóa kéo dài, cần điều tra gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng maximumPoolSize mà không kiểm tra giao dịch trên DB."
+            explanation: "Sai vì tăng maximumPoolSize khi DB đang kẹt khóa chỉ đưa thêm phiên vào xếp hàng chờ khóa trên DB, làm tình trạng nghẽn tồi tệ hơn."
+          - id: B
+            answer: "Tắt timeout mượn để các request chờ không bị báo lỗi."
+            explanation: "Sai vì tắt timeout mượn khiến các luồng ứng dụng bị treo vô thời hạn, dễ kéo sập toàn bộ thread pool của ứng dụng."
+          - id: C
+            answer: "Giảm maxLifetime để các phiên đang giữ khóa được thay sớm."
+            explanation: "Sai vì maxLifetime không thu hồi kết nối đang được mượn hoặc đang giữ giao dịch và khóa trên DB."
+          - id: D
+            answer: "Kiểm tra transaction dài, truy vấn SQL và khóa đang chờ."
+            explanation: "Đúng vì tình trạng này thường bắt nguồn từ giao dịch chạy lâu hoặc xung đột khóa giữ chặt kết nối; cần kiểm tra transaction dài, câu SQL chậm và chuỗi khóa đang chặn trên DB trước tiên."
+        correctAnswerId: D
+      - index: 8
+        question: "Một transaction giữ connection trong lúc gọi dịch vụ HTTP chậm. Cách cải thiện nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số lời gọi HTTP bên trong transaction đang thực hiện."
+            explanation: "Sai vì tăng số lời gọi HTTP trong transaction càng kéo dài thời gian giữ kết nối và tăng nguy cơ cạn pool cũng như lỗi nhất quán dữ liệu khi mạng chậm."
+          - id: B
+            answer: "Đưa I/O bên ngoài ra khỏi khoảng thời gian giữ connection."
+            explanation: "Đúng vì tách các lời gọi mạng hay HTTP ra ngoài phạm vi transaction (gọi trước khi mở hoặc sau khi commit) giúp thời gian giữ connection chỉ giới hạn ở phần thao tác DB nhanh gọn."
+          - id: C
+            answer: "Mượn thêm connection dự phòng khi bắt đầu lời gọi HTTP."
+            explanation: "Sai vì mượn thêm kết nối khi gọi HTTP không giải phóng kết nối cũ đang giữ giao dịch mà còn tiêu tốn gấp đôi tài nguyên pool."
+          - id: D
+            answer: "Kéo dài timeout transaction để request có thêm thời gian."
+            explanation: "Sai vì kéo dài timeout transaction chỉ khiến kết nối bị chiếm giữ lâu hơn khi dịch vụ HTTP chậm, làm pool nhanh nghẽn hơn."
+        correctAnswerId: B
+      - index: 9
+        question: "Khi một giao dịch JDBC thủ công thất bại mà connection vẫn sử dụng được, nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả kết nối về pool rồi chờ lần mượn kế tiếp rollback."
+            explanation: "Sai vì trả kết nối còn giao dịch dở dang về pool mà không rollback có thể làm giao dịch sau kế thừa trạng thái bẩn hoặc giữ khóa trên DB nếu pool không tự reset kịp."
+          - id: B
+            answer: "Rollback giao dịch và hoàn trả connection đúng cách."
+            explanation: "Đúng vì khi giao dịch thủ công thất bại, ứng dụng cần gọi rollback() để hủy thay đổi dở dang và giải phóng khóa, rồi mới đóng để trả connection về pool."
+          - id: C
+            answer: "Chỉ đóng Statement để transaction đang lỗi tự biến mất."
+            explanation: "Sai vì đóng Statement không tự động rollback giao dịch đang mở trên Connection."
+          - id: D
+            answer: "Bỏ qua lỗi và gọi commit để giải phóng khóa đang giữ."
+            explanation: "Sai vì bỏ qua lỗi và gọi commit() sẽ ghi nhận dữ liệu sai lệch hoặc không nhất quán vào database."
+        correctAnswerId: B
+      - index: 10
+        question: "Với nhiều request xử lý đồng thời, mẫu dùng connection nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia sẻ một handle Connection đang mở cho mọi request."
+            explanation: "Sai vì Connection JDBC và trạng thái giao dịch gắn liền với nó không được thiết kế để nhiều luồng dùng chung đồng thời trên cùng một handle."
+          - id: B
+            answer: "Dùng một transaction chung cho tất cả luồng xử lý."
+            explanation: "Sai vì dùng chung một transaction cho mọi luồng làm các request độc lập trộn lẫn dữ liệu và commit hay rollback ảnh hưởng chéo nhau."
+          - id: C
+            answer: "Mỗi luồng mượn và trả handle trong phạm vi công việc."
+            explanation: "Đúng vì mẫu chuẩn là mỗi luồng hoặc request mượn handle từ pool ngay khi cần thao tác DB, giữ trong phạm vi ngắn nhất có thể và trả lại pool ngay khi xong."
+          - id: D
+            answer: "Tạo một pool riêng cho từng request để tránh chờ đợi."
+            explanation: "Sai vì tạo một pool riêng cho từng request đồng nghĩa với mở kết nối vật lý mới liên tục, làm mất hoàn toàn ý nghĩa tái sử dụng của pool."
+        correctAnswerId: C
+      - index: 11
+        question: "Trong JDBC, Statement.setQueryTimeout chủ yếu giới hạn thời gian nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian một luồng chờ lấy kết nối từ connection pool."
+            explanation: "Sai vì thời gian chờ lấy kết nối từ pool là connection acquisition timeout."
+          - id: B
+            answer: "Thời gian driver chờ lệnh SQL thực thi xong trên database."
+            explanation: "Đúng vì Statement.setQueryTimeout(seconds) đặt giới hạn thời gian driver chờ DB thực thi xong một câu lệnh SQL (nếu driver và DB hỗ trợ hủy lệnh khi quá hạn)."
+          - id: C
+            answer: "Thời gian kết nối rảnh có thể tồn tại trong connection pool."
+            explanation: "Sai vì thời gian tồn tại của kết nối rảnh trong pool thuộc cấu hình idleTimeout."
+          - id: D
+            answer: "Thời gian một phiên vật lý được giữ trước lúc thay thế."
+            explanation: "Sai vì thời gian giữ một phiên vật lý trước khi thay thế do maxLifetime quy định."
+        correctAnswerId: B
+      - index: 12
+        question: "Khi JDBC driver hỗ trợ socket read timeout, cấu hình này tác động chủ yếu đến gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian đọc toàn bộ ResultSet trong mã xử lý của ứng dụng."
+            explanation: "Sai vì socket read timeout chỉ áp dụng cho từng thao tác đọc gói tin ở tầng mạng, không đo tổng thời gian vòng lặp xử lý ResultSet trong code Java."
+          - id: B
+            answer: "Thời gian pool chờ cấp một handle Connection đang rảnh."
+            explanation: "Sai vì thời gian pool chờ cấp handle là acquisition timeout ở tầng pool, không phải socket timeout của driver."
+          - id: C
+            answer: "Thời gian tối đa transaction chờ tới lần gọi commit()."
+            explanation: "Sai vì thời gian tối đa từ lúc mở transaction đến lúc commit() là transaction timeout, không phải socket read timeout."
+          - id: D
+            answer: "Thời gian chờ nhận dữ liệu qua socket kết nối database."
+            explanation: "Đúng vì socket read timeout giới hạn thời gian một lệnh đọc trên TCP socket chờ dữ liệu phản hồi từ DB, giúp tránh treo luồng vô thời hạn khi mạng đứt ngầm hoặc DB không phản hồi."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Bảo mật kết nối và Chẩn đoán hiệu năng dưới tải thực tế"
+    questions:
+      - index: 0
+        question: "Cách quản lý thông tin đăng nhập database nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy thông tin từ nơi quản lý secret và giới hạn quyền đọc."
+            explanation: "Đúng vì lưu thông tin đăng nhập trong hệ thống quản lý secret kết hợp phân quyền tối thiểu giúp kiểm soát truy cập, xoay vòng mật khẩu và tránh lộ bí mật trong mã nguồn."
+          - id: B
+            answer: "Ghi thông tin vào git để các môi trường dùng cùng mật khẩu."
+            explanation: "Sai vì lưu mật khẩu trong Git dễ gây rò rỉ qua lịch sử commit và dùng chung một mật khẩu cho nhiều môi trường làm tăng rủi ro lan rộng khi bị lộ."
+          - id: C
+            answer: "Ghi thông tin vào log debug mỗi khi pool tạo connection."
+            explanation: "Sai vì ghi mật khẩu ra log debug làm lộ thông tin nhạy cảm cho bất kỳ ai hoặc hệ thống nào đọc được file log."
+          - id: D
+            answer: "Nhúng thông tin vào URL công khai để tiện giám sát pool."
+            explanation: "Sai vì nhúng thông tin đăng nhập vào URL công khai hoặc endpoint giám sát làm lộ trực tiếp tài khoản truy cập DB."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi yêu cầu bảo vệ dữ liệu trên đường truyền tới database, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật TLS nhưng vô hiệu hóa kiểm tra máy chủ ở mọi môi trường."
+            explanation: "Sai vì tắt xác minh chứng chỉ máy chủ khiến kết nối vẫn dễ bị tấn công trung gian (MITM) dù có mã hóa luồng dữ liệu."
+          - id: B
+            answer: "Chỉ mã hóa mật khẩu nhưng để dữ liệu truy vấn truyền dạng rõ."
+            explanation: "Sai vì nếu dữ liệu truy vấn và kết quả truyền dạng rõ, kẻ nghe lén trên mạng vẫn đọc và chỉnh sửa được dữ liệu nhạy cảm."
+          - id: C
+            answer: "Chỉ kiểm tra IP máy chủ rồi bỏ qua chuỗi chứng chỉ TLS."
+            explanation: "Sai vì kiểm tra IP không thay thế được việc xác thực danh tính máy chủ qua chuỗi chứng chỉ TLS tin cậy."
+          - id: D
+            answer: "Bật mã hóa TLS và xác minh chứng chỉ của máy chủ database."
+            explanation: "Đúng vì bật TLS vừa mã hóa toàn bộ lưu lượng giữa ứng dụng và DB, vừa xác minh chứng chỉ để bảo đảm ứng dụng kết nối đúng máy chủ DB hợp lệ."
+        correctAnswerId: D
+      - index: 2
+        question: "Nguyên tắc cấp quyền cho tài khoản ứng dụng truy cập database là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền quản trị hệ thống để tránh lỗi thiếu quyền ở DB."
+            explanation: "Sai vì cấp quyền quản trị (superuser hoặc DBA) khiến chỉ một lỗ hổng SQL injection hoặc lỗi thao tác ứng dụng cũng có thể xóa toàn bộ dữ liệu hoặc chiếm quyền hệ thống DB."
+          - id: B
+            answer: "Chỉ cấp những quyền cần thiết cho các tác vụ ứng dụng."
+            explanation: "Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) chỉ cấp đúng quyền đọc, ghi trên các đối tượng cần thiết, giúp thu hẹp thiệt hại nếu ứng dụng bị xâm nhập."
+          - id: C
+            answer: "Dùng chung tài khoản với quản trị viên để dễ luân chuyển."
+            explanation: "Sai vì dùng chung tài khoản quản trị gây khó truy vết kiểm toán (audit) và tạo rủi ro bảo mật nghiêm trọng khi tài khoản bị lộ hoặc thay đổi."
+          - id: D
+            answer: "Cấp quyền đọc mọi schema để tránh truy vấn bị từ chối."
+            explanation: "Sai vì cấp quyền đọc mọi schema cho phép ứng dụng truy cập dữ liệu ngoài phạm vi nghiệp vụ, làm tăng bề mặt lộ lọt thông tin."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi xoay vòng mật khẩu database, cần xử lý pool thế nào để phiên mới dùng secret mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi secret lưu trữ, các phiên DB hiện có tự đổi thông tin."
+            explanation: "Sai vì các phiên đã xác thực trước đó hoặc pool đang giữ cấu hình mật khẩu cũ sẽ không tự đọc lại secret mới nếu ứng dụng hoặc pool không nạp lại cấu hình."
+          - id: B
+            answer: "Cập nhật cấu hình xác thực rồi làm mới các phiên của pool."
+            explanation: "Đúng vì cần cập nhật thông tin xác thực mới cho DataSource hoặc pool rồi làm mới các kết nối để phiên mới xác thực bằng secret mới trước khi thu hồi secret cũ."
+          - id: C
+            answer: "Chỉ tăng maximumPoolSize, pool tự đọc secret mới từ server."
+            explanation: "Sai vì tăng maximumPoolSize chỉ mở rộng giới hạn số lượng kết nối chứ không giúp pool tự tải secret mới từ hệ thống quản lý mật khẩu."
+          - id: D
+            answer: "Chỉ giảm idleTimeout, phiên hiện có tự nhận mật khẩu mới."
+            explanation: "Sai vì giảm idleTimeout chỉ đóng kết nối rảnh theo thời gian; nếu pool chưa cập nhật cấu hình xác thực mới thì kết nối tạo lại vẫn dùng mật khẩu cũ và thất bại."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao tăng maximumPoolSize có thể phản tác dụng khi DB đã quá tải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều phiên chạy thêm có thể tăng tranh chấp tài nguyên DB."
+            explanation: "Đúng vì khi DB đã quá tải CPU, I/O hoặc khóa, mở thêm phiên chỉ làm tăng tranh chấp tài nguyên và chuyển đổi ngữ cảnh, khiến tổng thông lượng giảm mạnh hơn."
+          - id: B
+            answer: "JDBC không cho tạo pool lớn hơn số CPU trên máy ứng dụng."
+            explanation: "Sai vì JDBC và các pool phổ biến không ép buộc maximumPoolSize phải nhỏ hơn hoặc bằng số CPU của máy ứng dụng."
+          - id: C
+            answer: "Pool lớn tự động chuyển mọi giao dịch sang mức SERIALIZABLE."
+            explanation: "Sai vì kích thước pool không làm thay đổi mức cô lập (isolation level) của các giao dịch trên DB."
+          - id: D
+            answer: "Database chỉ có thể thực thi một câu SQL ở mỗi thời điểm."
+            explanation: "Sai vì các RDBMS hiện đại thực thi đồng thời nhiều câu SQL trên nhiều nhân hoặc worker, nhưng hiệu quả giảm dần khi số phiên vượt quá khả năng đáp ứng của phần cứng."
+        correctAnswerId: A
+      - index: 5
+        question: "Metric thời gian giữ connection trong pool đo khoảng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ lúc DB nhận câu SQL đến lúc trả hàng dữ liệu cuối cùng."
+            explanation: "Sai vì thời gian từ lúc DB nhận SQL đến lúc trả hàng cuối cùng chỉ là thời gian thực thi và truyền tải của một câu truy vấn, không tính các bước khác trong lúc ứng dụng giữ handle."
+          - id: B
+            answer: "Từ lúc ứng dụng mượn handle đến khi trả handle về pool."
+            explanation: "Đúng vì thời gian giữ (hold hoặc usage time) đo trọn khoảng thời gian từ khi ứng dụng mượn thành công Connection từ pool cho tới khi gọi close() trả handle về pool."
+          - id: C
+            answer: "Từ lúc request vào hàng đợi mượn đến khi được cấp handle."
+            explanation: "Sai vì khoảng thời gian từ lúc vào hàng đợi đến khi được cấp handle là thời gian chờ mượn (acquisition hoặc wait time), không phải thời gian giữ."
+          - id: D
+            answer: "Từ lúc DB mở phiên vật lý đến khi phiên đó bị đóng."
+            explanation: "Sai vì vòng đời từ lúc mở đến lúc đóng phiên vật lý đo tuổi thọ kết nối (maxLifetime hoặc session lifetime) qua nhiều lượt mượn khác nhau."
+        correctAnswerId: B
+      - index: 6
+        question: "Sau khi giảm thời gian giữ connection, pending về 0 nhưng p95 truy vấn SQL vẫn cao. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tích execution plan và tài nguyên DB của truy vấn chậm."
+            explanation: "Đúng vì pending = 0 và thời gian giữ giảm cho thấy nút thắt không còn nằm ở tranh chấp pool; độ trễ SQL p95 cao lúc này xuất phát từ bản thân câu truy vấn hoặc tài nguyên DB nên cần xem execution plan, index và tải DB."
+          - id: B
+            answer: "Tăng connectionTimeout để request được phép chờ lâu hơn."
+            explanation: "Sai vì khi pending đã về 0, request không phải đứng chờ mượn kết nối nên tăng connectionTimeout không cải thiện tốc độ thực thi SQL."
+          - id: C
+            answer: "Tăng minimumIdle bằng maximumPoolSize để giữ nhiều phiên."
+            explanation: "Sai vì đã không còn chờ đợi tại pool nên tăng minimumIdle không làm câu lệnh SQL chạy nhanh hơn trên DB."
+          - id: D
+            answer: "Tắt leak detection vì không còn request đứng chờ pool."
+            explanation: "Sai vì tắt leak detection chỉ bỏ công cụ giám sát rò rỉ trong tương lai, hoàn toàn không giúp chẩn đoán hay tối ưu câu truy vấn chậm."
+        correctAnswerId: A

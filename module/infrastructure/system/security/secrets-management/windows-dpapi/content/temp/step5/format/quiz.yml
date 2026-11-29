@@ -1,0 +1,667 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc DPAPI, CryptProtectData và phạm vi bảo vệ"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của DPAPI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo vệ dữ liệu theo ngữ cảnh Windows."
+            explanation: "Đúng. Windows DPAPI (Data Protection API) là giao diện lập trình giúp ứng dụng mã hóa và bảo vệ dữ liệu bí mật dựa trên khóa dẫn xuất từ ngữ cảnh tài khoản người dùng hoặc máy tính Windows mà không cần ứng dụng tự quản lý khóa đối xứng."
+          - id: B
+            answer: "Quản lý quyền truy cập mạng cho mọi tiến trình Windows."
+            explanation: "Sai. Quản lý quyền truy cập mạng của tiến trình thuộc về Windows Firewall và kiểm soát mạng của hệ điều hành, không phải chức năng của DPAPI."
+          - id: C
+            answer: "Thay thế mã hóa ổ đĩa cho toàn bộ thiết bị."
+            explanation: "Sai. Mã hóa toàn bộ ổ đĩa là nhiệm vụ của BitLocker / Full-Disk Encryption, còn DPAPI chỉ bảo vệ từng khối dữ liệu (blob) do ứng dụng truyền vào."
+          - id: D
+            answer: "Cấp và thu hồi chứng thư số cho ứng dụng desktop."
+            explanation: "Sai. Cấp phát và thu hồi chứng thư số thuộc về hạ tầng PKI / Certificate Services, không phải mục tiêu của DPAPI."
+        correctAnswerId: A
+      - index: 1
+        question: "CryptProtectData thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải mã blob và trả về dữ liệu ban đầu."
+            explanation: "Sai. Thao tác giải mã và trả về dữ liệu gốc thuộc về hàm `CryptUnprotectData`, không phải `CryptProtectData`."
+          - id: B
+            answer: "Tạo chứng thư X.509 cho tài khoản đăng nhập."
+            explanation: "Sai. `CryptProtectData` chỉ mã hóa dữ liệu nhị phân đầu vào thành DPAPI blob chứ không tạo chứng thư X.509."
+          - id: C
+            answer: "Sao lưu master key của user lên domain controller."
+            explanation: "Sai. Sao lưu master key lên Domain Controller là cơ chế nền của Windows trong môi trường Active Directory, không phải thao tác trực tiếp của hàm `CryptProtectData`."
+          - id: D
+            answer: "Mã hóa DATA_BLOB và trả về blob được bảo vệ."
+            explanation: "Đúng. `CryptProtectData` nhận một cấu trúc `DATA_BLOB` chứa plaintext (kèm tùy chọn cờ, mô tả và entropy phụ), mã hóa bằng khóa bảo vệ DPAPI và trả về `DATA_BLOB` đã được bảo vệ."
+        correctAnswerId: D
+      - index: 2
+        question: "CryptUnprotectData được dùng khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo blob mới từ dữ liệu plaintext."
+            explanation: "Sai. Tạo blob được bảo vệ từ plaintext là nhiệm vụ của `CryptProtectData`."
+          - id: B
+            answer: "Cấp quyền đọc file cho nhóm Windows."
+            explanation: "Sai. Cấp quyền đọc file cho nhóm Windows là cấu hình NTFS ACL, không phải chức năng của `CryptUnprotectData`."
+          - id: C
+            answer: "Giải mã blob đã được DPAPI bảo vệ."
+            explanation: "Đúng. `CryptUnprotectData` nhận DPAPI blob đầu vào (cùng optional entropy nếu lúc bảo vệ có dùng), xác minh ngữ cảnh hợp lệ và tính toàn vẹn rồi giải mã trả về plaintext ban đầu."
+          - id: D
+            answer: "Xoay vòng chứng thư TLS của máy chủ."
+            explanation: "Sai. Xoay vòng chứng thư TLS thuộc quản lý chứng thư dịch vụ/IIS hoặc ACME, không liên quan đến `CryptUnprotectData`."
+        correctAnswerId: C
+      - index: 3
+        question: "Nếu không đặt CRYPTPROTECT_LOCAL_MACHINE, DPAPI mặc định gắn bảo vệ với gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi tài khoản cục bộ trên cùng máy tính."
+            explanation: "Sai. Chỉ khi truyền cờ `CRYPTPROTECT_LOCAL_MACHINE` thì mọi tài khoản trên cùng máy có quyền đọc blob mới giải mã được; mặc định là giới hạn theo user."
+          - id: B
+            answer: "Ngữ cảnh user đã thực hiện thao tác bảo vệ."
+            explanation: "Đúng. Khi không đặt cờ `CRYPTPROTECT_LOCAL_MACHINE`, DPAPI mặc định dùng user scope: master key được bảo vệ gắn với ngữ cảnh bảo mật và thông tin xác thực của tài khoản user đã gọi `CryptProtectData`."
+          - id: C
+            answer: "Một nhóm Active Directory được chọn khi khởi tạo."
+            explanation: "Sai. DPAPI truyền thống không gắn vào một nhóm Active Directory tùy chọn khi gọi `CryptProtectData` (tính năng theo principal/nhóm thuộc DPAPI-NG)."
+          - id: D
+            answer: "Danh tính máy chủ DNS của mạng hiện tại."
+            explanation: "Sai. DPAPI không dựa vào danh tính máy chủ DNS của mạng hiện tại để khóa blob."
+        correctAnswerId: B
+      - index: 4
+        question: "CRYPTPROTECT_LOCAL_MACHINE thay đổi phạm vi giải mã ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "User trên máy có thể unprotect nếu đọc được blob."
+            explanation: "Đúng. Với cờ `CRYPTPROTECT_LOCAL_MACHINE`, DPAPI chuyển sang machine scope: khóa bảo vệ gắn với khóa cấp máy, nên bất kỳ tiến trình/user nào trên cùng máy tính đó nếu đọc được blob (và có đúng optional entropy nếu dùng) đều có thể gọi `CryptUnprotectData` thành công."
+          - id: B
+            answer: "Chỉ tài khoản tạo blob mới giải mã được trên máy."
+            explanation: "Sai. Hành vi chỉ tài khoản tạo blob mới giải mã được là của user scope mặc định, không phải khi đã bật `CRYPTPROTECT_LOCAL_MACHINE`."
+          - id: C
+            answer: "Cho phép mọi máy trong domain giải mã cùng blob."
+            explanation: "Sai. Machine scope gắn chặt với bí mật của máy cục bộ tạo ra blob, không cho phép các máy khác trong domain tự giải mã."
+          - id: D
+            answer: "Chỉ tài khoản SYSTEM mới giải mã được blob."
+            explanation: "Sai. Tài khoản SYSTEM không phải là chủ thể duy nhất giải mã được machine-scope blob; mọi user trên máy nếu tiếp cận được blob đều có thể unprotect."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi dùng machine scope, kiểm soát nào vẫn cần áp dụng cho file blob?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa lại blob bằng password riêng từng user."
+            explanation: "Sai. Nếu ứng dụng tự mã hóa lại bằng mật khẩu từng user thì không giải quyết được kịch bản chia sẻ bí mật cho dịch vụ chạy ngầm không tương tác."
+          - id: B
+            answer: "Đổi tên file theo SID của tài khoản đang chạy."
+            explanation: "Sai. Đổi tên file theo SID chỉ là quy ước đặt tên, không ngăn được tiến trình của tài khoản khác mở và đọc file nếu quyền hệ thống tệp còn mở."
+          - id: C
+            answer: "Đặt blob trong thư mục công khai cho mọi service."
+            explanation: "Sai. Đặt machine-scope blob trong thư mục công khai khiến mọi user hoặc tiến trình kém đặc quyền trên cùng máy đều đọc và giải mã được bí mật."
+          - id: D
+            answer: "ACL giới hạn tài khoản nào có thể đọc blob."
+            explanation: "Đúng. Vì mọi tài khoản trên cùng máy đều có thể unprotect machine-scope blob nếu cầm được dữ liệu blob, ứng dụng bắt buộc phải đặt NTFS ACL chặt trên file/registry chứa blob để chỉ tài khoản dịch vụ được phép mới đọc được."
+        correctAnswerId: D
+      - index: 6
+        question: "Optional entropy trong CryptProtectData có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế master key Windows dùng nội bộ."
+            explanation: "Sai. Optional entropy không thay thế được master key nội bộ của Windows mà chỉ kết hợp thêm vào quá trình dẫn xuất bảo vệ dữ liệu."
+          - id: B
+            answer: "Tạo salt tự động lưu trong blob để giải mã."
+            explanation: "Sai. Windows không tự động lưu optional entropy vào bên trong blob; nếu tự lưu công khai trong blob thì cơ chế entropy phụ của ứng dụng sẽ mất tác dụng rào chắn bổ sung."
+          - id: C
+            answer: "Bổ sung entropy do ứng dụng cung cấp."
+            explanation: "Đúng. Tham số `pOptionalEntropy` cho phép ứng dụng cung cấp thêm một chuỗi byte bí mật/phụ trợ để trộn vào quá trình bảo vệ, nâng cao rào cản giải mã đặc biệt hữu ích khi dùng machine scope."
+          - id: D
+            answer: "Đặt tên hiển thị cho blob trong giao diện."
+            explanation: "Sai. Nhãn mô tả của blob được truyền qua tham số `szDataDescr`, không phải optional entropy."
+        correctAnswerId: C
+      - index: 7
+        question: "Ứng dụng đã dùng optional entropy khi bảo vệ blob. Điều gì cần khi unprotect?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp đúng cùng giá trị entropy đã dùng."
+            explanation: "Đúng. Vì DPAPI không nhúng giá trị `pOptionalEntropy` vào blob đầu ra, ứng dụng bắt buộc phải truyền lại chính xác cùng chuỗi byte entropy đó khi gọi `CryptUnprotectData`, nếu sai thao tác giải mã sẽ thất bại."
+          - id: B
+            answer: "Tạo entropy mới có cùng độ dài với giá trị cũ."
+            explanation: "Sai. Chỉ cùng độ dài là không đủ; nội dung byte của optional entropy phải khớp chính xác tuyệt đối với giá trị đã dùng lúc gọi `CryptProtectData`."
+          - id: C
+            answer: "Để entropy rỗng vì Windows đã lưu giá trị đó."
+            explanation: "Sai. Windows không lưu giữ optional entropy hộ ứng dụng; để rỗng khi lúc protect có truyền entropy sẽ gây lỗi giải mã."
+          - id: D
+            answer: "Dùng password đăng nhập thay entropy ban đầu."
+            explanation: "Sai. Password đăng nhập đã tham gia ở tầng bảo vệ master key của user, không thể thay thế cho giá trị optional entropy riêng do ứng dụng truyền vào."
+        correctAnswerId: A
+      - index: 8
+        question: "Description của CryptProtectData nên được sử dụng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu khóa giải mã để người dùng khôi phục."
+            explanation: "Sai. Description (`szDataDescr`) được lưu ở dạng đọc được trong cấu trúc blob để nhận diện nội dung, tuyệt đối không dùng để chứa khóa giải mã hay dữ liệu nhạy cảm."
+          - id: B
+            answer: "Làm nhãn mô tả blob, không dùng như bí mật."
+            explanation: "Đúng. Tham số `szDataDescr` chỉ dùng làm nhãn mô tả mục đích của blob (ví dụ khi hệ thống cần hiển thị thông tin trong ngữ cảnh prompt/chẩn đoán) và không có tính bảo mật như một bí mật."
+          - id: C
+            answer: "Xác định principal duy nhất được unprotect blob."
+            explanation: "Sai. DPAPI truyền thống không phân quyền giải mã theo principal ghi trong trường description."
+          - id: D
+            answer: "Thay entropy phụ và làm khóa mật mã."
+            explanation: "Sai. Description không tham gia tạo khóa mật mã hay thay thế `pOptionalEntropy`."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Giới hạn ngữ cảnh user và dịch vụ Windows"
+    questions:
+      - index: 0
+        question: "DPAPI blob có thể được xem là cơ chế lưu trữ hoàn chỉnh không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; DPAPI tự quản lý database và vòng đời blob."
+            explanation: "Sai. DPAPI chỉ là API mã hóa/giải mã khối dữ liệu (`DATA_BLOB`), không cung cấp cơ sở dữ liệu, quản lý vòng đời xoay bí mật hay phân phối tự động."
+          - id: B
+            answer: "Có; blob tự đồng bộ tới mọi máy cùng domain."
+            explanation: "Sai. Bản thân DPAPI blob là chuỗi byte do ứng dụng tự lưu trữ; việc đồng bộ giữa các máy không tự diễn ra với mọi loại blob."
+          - id: C
+            answer: "Không; DPAPI chỉ bảo vệ dữ liệu truyền mạng."
+            explanation: "Sai. DPAPI được thiết kế để bảo vệ dữ liệu lưu trữ cục bộ (data at rest theo ngữ cảnh Windows), không phải giao thức bảo vệ dữ liệu truyền trên mạng."
+          - id: D
+            answer: "Không; ứng dụng vẫn tự lưu blob và đặt ACL."
+            explanation: "Đúng. Ứng dụng vẫn phải tự chịu trách nhiệm lưu trữ blob (trong file, registry hoặc store riêng), đặt NTFS ACL bảo vệ vị trí lưu và quản lý vòng đời của bí mật."
+        correctAnswerId: D
+      - index: 1
+        question: "DPAPI có bảo vệ bí mật trước malware chạy cùng user đã đăng nhập không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; chỉ tiến trình ký số mới được unprotect."
+            explanation: "Sai. DPAPI truyền thống không kiểm tra chữ ký số hay danh tính tệp thực thi của tiến trình gọi trong cùng một tài khoản user."
+          - id: B
+            answer: "Có; DPAPI yêu cầu MFA mỗi lần giải mã."
+            explanation: "Sai. DPAPI không bắt buộc xác thực đa yếu tố (MFA) mỗi lần ứng dụng gọi `CryptUnprotectData`."
+          - id: C
+            answer: "Không; malware cùng user có thể gọi unprotect."
+            explanation: "Đúng. Ranh giới bảo vệ của DPAPI user scope là ngữ cảnh tài khoản người dùng Windows, không phải ranh giới giữa từng tiến trình; bất kỳ malware nào chạy dưới quyền cùng user đã đăng nhập đều có thể gọi `CryptUnprotectData` trên blob của user đó."
+          - id: D
+            answer: "Có; blob chỉ giải mã sau khi khởi động lại máy."
+            explanation: "Sai. Khi user đang đăng nhập và master key đã sẵn sàng trong phiên, việc giải mã diễn ra trực tiếp mà không cần khởi động lại máy."
+        correctAnswerId: C
+      - index: 2
+        question: "Ứng dụng desktop lưu token bằng DPAPI user scope. Khi nào token thường có thể được unprotect?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi bất kỳ user nào đăng nhập trên máy đó."
+            explanation: "Sai. User khác đăng nhập trên cùng máy có SID và master key khác nên không thể unprotect blob user scope của user ban đầu."
+          - id: B
+            answer: "Khi ứng dụng chạy trong đúng ngữ cảnh user."
+            explanation: "Đúng. Với user scope, blob chỉ có thể được unprotect thành công khi tiến trình chạy trong đúng ngữ cảnh bảo mật của tài khoản user đã tạo blob (với user profile/master key hợp lệ và đúng optional entropy nếu có)."
+          - id: C
+            answer: "Khi tiến trình chạy bằng tài khoản mạng bất kỳ."
+            explanation: "Sai. Tài khoản mạng khác không sở hữu cùng master key của user đã mã hóa blob."
+          - id: D
+            answer: "Khi ứng dụng được sao chép sang máy bất kỳ."
+            explanation: "Sai. Nếu chỉ chép blob sang máy khác (không có user profile/master key hoặc cơ chế roaming/domain recovery đi kèm), máy mới không giải mã được."
+        correctAnswerId: B
+      - index: 3
+        question: "Windows service dùng DPAPI user scope nhưng không nạp user profile. Rủi ro nào cần điều tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DPAPI tự chuyển sang machine scope khi thiếu profile."
+            explanation: "Sai. DPAPI không tự động hạ cấp hoặc chuyển sang machine scope nếu ứng dụng không truyền cờ `CRYPTPROTECT_LOCAL_MACHINE`."
+          - id: B
+            answer: "Windows tự tạo domain backup key cho service."
+            explanation: "Sai. Domain backup key chỉ dùng trong môi trường Active Directory cho tài khoản domain khi khôi phục master key, không tự xử lý lỗi thiếu profile cục bộ trên service."
+          - id: C
+            answer: "Blob được giải mã bằng tài khoản tương tác gần nhất."
+            explanation: "Sai. Service chạy tách biệt trong session riêng và không mượn master key của tài khoản đăng nhập tương tác gần nhất."
+          - id: D
+            answer: "Profile chưa nạp có thể khiến user-scope DPAPI lỗi."
+            explanation: "Đúng. DPAPI user scope cần truy cập master key nằm trong user profile của tài khoản đang chạy; nếu Windows service chạy dưới tài khoản không nạp profile (hoặc tài khoản ảo/built-in chưa cấu hình phù hợp), lệnh bảo vệ/giải mã user scope có thể thất bại."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Master key, đổi mật khẩu, backup và phạm vi máy"
+    questions:
+      - index: 0
+        question: "Điều gì thường xảy ra khi user đổi password theo quy trình bình thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi DPAPI blob bị xóa ngay khi password thay đổi."
+            explanation: "Sai. Đổi mật khẩu bình thường không làm xóa các DPAPI blob đã lưu của người dùng."
+          - id: B
+            answer: "DPAPI tự chuyển tất cả blob sang machine scope."
+            explanation: "Sai. Blob không tự thay đổi phạm vi từ user scope sang machine scope khi đổi mật khẩu."
+          - id: C
+            answer: "Windows cập nhật bảo vệ master key khi đổi password."
+            explanation: "Đúng. Khi người dùng tự đổi mật khẩu theo quy trình chuẩn (biết cả mật khẩu cũ và mật khẩu mới), Windows tự động giải mã và mã hóa lại lớp bảo vệ của DPAPI master key bằng thông tin xác thực mới để mọi blob cũ vẫn đọc được bình thường."
+          - id: D
+            answer: "Mọi blob được mã hóa lại bằng password mới tại chỗ."
+            explanation: "Sai. DPAPI không quét toàn bộ ổ đĩa để mã hóa lại từng blob ứng dụng; chỉ master key trong hồ sơ người dùng được cập nhật lớp bảo vệ."
+        correctAnswerId: C
+      - index: 1
+        question: "Administrative password reset có thể ảnh hưởng DPAPI user data thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Reset admin có thể làm mất quyền giải mã."
+            explanation: "Đúng. Khi quản trị viên ép đặt lại mật khẩu (administrative reset) mà không có mật khẩu cũ, Windows không thể mở khóa bảo vệ master key hiện tại theo cách thông thường; nếu thiếu cơ chế khôi phục như domain backup key, dữ liệu DPAPI user scope cũ có thể không giải mã được nữa."
+          - id: B
+            answer: "Luôn giải mã và mã hóa lại mọi blob tự động."
+            explanation: "Sai. Quản trị viên reset mật khẩu không tự động mở khóa lại master key cục bộ trên máy workgroup nếu không có cơ chế backup/recovery hợp lệ."
+          - id: C
+            answer: "Không ảnh hưởng vì DPAPI chỉ dựa trên SID user."
+            explanation: "Sai. Tuy SID không đổi, master key của user được bảo vệ bằng khóa dẫn xuất từ thông tin xác thực/mật khẩu, nên bị ảnh hưởng trực tiếp khi admin reset mật khẩu."
+          - id: D
+            answer: "Chỉ ảnh hưởng machine-scope blob trên máy domain joined."
+            explanation: "Sai. Machine-scope blob gắn với khóa cấp máy, không phụ thuộc vào mật khẩu đăng nhập của từng user."
+        correctAnswerId: A
+      - index: 2
+        question: "Domain DPAPI backup key hỗ trợ tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục master key user trong domain."
+            explanation: "Đúng. Trong môi trường Active Directory, khi người dùng tạo master key, Windows có thể sao lưu bản được mã hóa bằng Domain DPAPI backup key lên Domain Controller, giúp khôi phục master key của user nếu xảy ra reset mật khẩu quản trị hoặc chuyển máy domain-joined."
+          - id: B
+            answer: "Khôi phục mọi password plaintext trong Active Directory."
+            explanation: "Sai. Active Directory không lưu và không dùng DPAPI backup key để khôi phục mật khẩu plaintext của người dùng."
+          - id: C
+            answer: "Giải mã mọi machine-scope blob từ bất kỳ máy nào."
+            explanation: "Sai. Domain backup key hỗ trợ khôi phục user master key trong domain, không dùng để giải mã machine-scope blob của máy khác."
+          - id: D
+            answer: "Thay private key TLS của domain controller."
+            explanation: "Sai. Domain DPAPI backup key là cặp khóa chuyên dụng cho DPAPI trên Domain Controller, không thay thế chứng thư TLS của máy chủ."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi backup dữ liệu DPAPI user scope, thành phần nào cần được tính đến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ file blob vì mọi key material nằm trong đó."
+            explanation: "Sai. File blob chỉ chứa dữ liệu đã mã hóa và GUID tham chiếu tới master key, không tự chứa bản thân master key để giải mã."
+          - id: B
+            answer: "Blob, user profile và recovery material."
+            explanation: "Đúng. Để khôi phục được dữ liệu DPAPI user scope sau sự cố, kế hoạch backup phải tính đủ cả file blob, thư mục master key trong user profile (`AppData/Roaming/Microsoft/Protect`) và vật liệu khôi phục phù hợp (như domain backup key hoặc mật khẩu/recovery credential)."
+          - id: C
+            answer: "Chỉ password hiện tại, không cần hồ sơ user."
+            explanation: "Sai. Chỉ có password mà mất toàn bộ master key trong user profile (và không có domain backup) thì không thể giải mã lại các blob cũ."
+          - id: D
+            answer: "Chỉ SID user vì Windows tái tạo mọi master key."
+            explanation: "Sai. Master key được sinh ngẫu nhiên chứ không suy diễn tất định từ SID; chỉ có SID không thể tái tạo lại master key cũ."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao machine-scope blob thường không giải mã được sau khi chuyển sang máy khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Blob chỉ hợp lệ trong cùng phiên đăng nhập tương tác."
+            explanation: "Sai. Machine-scope blob tồn tại qua các lần khởi động lại và không giới hạn trong một phiên đăng nhập duy nhất."
+          - id: B
+            answer: "Blob được mã hóa bằng địa chỉ MAC của card mạng."
+            explanation: "Sai. DPAPI machine scope không sử dụng địa chỉ MAC của card mạng làm khóa mã hóa."
+          - id: C
+            answer: "Blob chỉ giải mã nếu hostname không thay đổi."
+            explanation: "Sai. Ngay cả khi đặt cùng hostname cho máy mới, material khóa máy (LSA/machine master key) giữa hai máy là khác nhau."
+          - id: D
+            answer: "Blob gắn với material bảo vệ của máy đã tạo nó."
+            explanation: "Đúng. Machine-scope blob được bảo vệ bằng master key gắn với bí mật cấp máy (LSA secret / machine key material) duy nhất của máy tính đã tạo ra nó, nên không thể giải mã trên một máy khác."
+        correctAnswerId: D
+      - index: 5
+        question: "DPAPI machine scope phù hợp với tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia sẻ bí mật giữa máy không liên quan trên Internet."
+            explanation: "Sai. Machine scope chỉ hoạt động trên đúng một máy cục bộ đã tạo blob, không dùng để chia sẻ bí mật qua Internet giữa các máy khác nhau."
+          - id: B
+            answer: "Dùng chung blob giữa các service cùng máy."
+            explanation: "Đúng. Machine scope phù hợp khi một dịch vụ chạy dưới tài khoản hệ thống cục bộ không có user profile ổn định hoặc khi nhiều dịch vụ tin cậy trên cùng một máy cần đọc chung một blob (kết hợp ACL và optional entropy chặt chẽ)."
+          - id: C
+            answer: "Đồng bộ password người dùng giữa domain độc lập."
+            explanation: "Sai. Machine scope không đồng bộ dữ liệu hay mật khẩu giữa các domain độc lập."
+          - id: D
+            answer: "Phát hành credential dùng chung cho mọi máy trạm."
+            explanation: "Sai. Một blob tạo bằng machine scope trên một máy không thể phát hành cho mọi máy trạm khác giải mã."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Toàn vẹn blob, cờ UI, bộ nhớ và xử lý lỗi"
+    questions:
+      - index: 0
+        question: "DPAPI có cung cấp toàn vẹn cho blob được bảo vệ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; DPAPI chỉ mã hóa và bỏ qua sửa đổi."
+            explanation: "Sai. DPAPI có gắn kiểm tra toàn vẹn (MAC/HMAC) bên trong cấu trúc blob chứ không bỏ qua việc bị sửa đổi."
+          - id: B
+            answer: "Có; nhưng chỉ khi ứng dụng tự thêm CRC."
+            explanation: "Sai. Tính toàn vẹn được tích hợp sẵn trong định dạng DPAPI blob; CRC không phải cơ chế bảo đảm toàn vẹn mật mã."
+          - id: C
+            answer: "Có; sửa blob thường khiến unprotect thất bại."
+            explanation: "Đúng. DPAPI bảo vệ cả tính bí mật lẫn tính toàn vẹn mật mã của blob, nên nếu blob bị cắt xén hoặc chỉnh sửa byte trái phép, hàm `CryptUnprotectData` sẽ phát hiện lỗi xác thực và trả về thất bại."
+          - id: D
+            answer: "Không; ứng dụng phải ký blob bằng certificate."
+            explanation: "Sai. Ứng dụng không bắt buộc tự ký bằng certificate mới phát hiện được blob bị sửa đổi thông thường."
+        correctAnswerId: C
+      - index: 1
+        question: "CRYPTPROTECT_UI_FORBIDDEN hữu ích nhất trong môi trường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn UI prompt trong tác vụ chạy nền."
+            explanation: "Đúng. Cờ `CRYPTPROTECT_UI_FORBIDDEN` ngăn DPAPI bật hộp thoại giao diện tương tác (UI prompt) trong các tiến trình chạy nền hoặc kịch bản tự động không có người dùng ngồi trước màn hình."
+          - id: B
+            answer: "Ứng dụng bắt buộc user xác nhận mỗi lần protect."
+            explanation: "Sai. Để yêu cầu xác nhận người dùng khi truy cập khóa nhạy cảm phải dùng cơ chế prompt/cấu hình cho phép UI, hoàn toàn ngược với ý nghĩa của `CRYPTPROTECT_UI_FORBIDDEN`."
+          - id: C
+            answer: "Dịch vụ cần prompt khi không có desktop session."
+            explanation: "Sai. Khi dịch vụ không có desktop session, bất kỳ lời gọi UI prompt nào cũng sẽ treo hoặc lỗi chứ không thể hiển thị cho người dùng tương tác."
+          - id: D
+            answer: "Ứng dụng muốn user bỏ qua kiểm tra integrity."
+            explanation: "Sai. Không có tùy chọn nào dùng `CRYPTPROTECT_UI_FORBIDDEN` để tắt kiểm tra tính toàn vẹn của blob."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao prompt tương tác không phù hợp với Windows service chạy nền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Service không được phép gọi API mã hóa."
+            explanation: "Sai. Windows service hoàn toàn được phép gọi các API mật mã của hệ điều hành như DPAPI."
+          - id: B
+            answer: "Prompt tự chuyển service sang tài khoản LocalMachine."
+            explanation: "Sai. Việc hiển thị prompt không làm thay đổi ngữ cảnh bảo mật của service sang tài khoản khác."
+          - id: C
+            answer: "Service không thể đọc dữ liệu từ DATA_BLOB."
+            explanation: "Sai. Service đọc và xử lý cấu trúc `DATA_BLOB` trong bộ nhớ bình thường như mọi tiến trình Win32 khác."
+          - id: D
+            answer: "Service không có desktop session để trả lời prompt."
+            explanation: "Đúng. Windows service chạy trong Session 0 tách biệt không có desktop session tương tác với người dùng, nên không thể hiển thị hay nhận phản hồi từ hộp thoại UI prompt; vì vậy service thường bật cờ `CRYPTPROTECT_UI_FORBIDDEN`."
+        correctAnswerId: D
+      - index: 3
+        question: "Sau khi CryptUnprotectData trả plaintext trong output DATA_BLOB, ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ buffer vĩnh viễn để lần sau không cần unprotect."
+            explanation: "Sai. Giữ buffer chứa plaintext vĩnh viễn trong RAM làm tăng nguy cơ lộ bí mật nếu ứng dụng bị dump bộ nhớ hoặc đọc bộ nhớ tiến trình."
+          - id: B
+            answer: "Ghi plaintext vào log để xác minh kết quả."
+            explanation: "Sai. Tuyệt đối không ghi dữ liệu giải mã nhạy cảm (token, mật khẩu, khóa) vào file log."
+          - id: C
+            answer: "Giải phóng buffer output sau khi đọc xong."
+            explanation: "Đúng. Theo đặc tả Win32 API của `CryptUnprotectData`, hệ thống cấp phát bộ nhớ cho `pDataOut->pbData` bằng `LocalAlloc`; ứng dụng sau khi dùng xong nên xóa trắng vùng nhớ nhạy cảm (secure zero memory) rồi gọi `LocalFree` để giải phóng."
+          - id: D
+            answer: "Chuyển buffer cho tiến trình khác không kiểm soát."
+            explanation: "Sai. Truyền thẳng plaintext sang tiến trình khác không kiểm soát làm phá vỡ ranh giới bảo mật của bí mật vừa giải mã."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao nên giảm thời gian plaintext tồn tại trong bộ nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp DPAPI tự xoay vòng master key nhanh hơn."
+            explanation: "Sai. Thời gian ứng dụng giữ plaintext trong RAM không làm thay đổi chu kỳ xoay master key của DPAPI."
+          - id: B
+            answer: "Ngăn hệ điều hành tạo user profile cho ứng dụng."
+            explanation: "Sai. Việc giải phóng bộ nhớ plaintext không ngăn hay ảnh hưởng việc hệ điều hành quản lý user profile."
+          - id: C
+            answer: "Làm blob có thể giải mã trên máy khác."
+            explanation: "Sai. Dọn sạch bộ nhớ RAM cục bộ không làm thay đổi phạm vi giải mã của blob trên các máy khác."
+          - id: D
+            answer: "Giảm nguy cơ lộ plaintext qua memory dump."
+            explanation: "Đúng. Càng rút ngắn thời gian plaintext nằm trong bộ nhớ (kèm xóa trắng buffer ngay sau khi dùng xong), xác suất bí mật bị trích xuất qua crash dump, hibernation file, pagefile hoặc tiến trình đọc RAM càng giảm."
+        correctAnswerId: D
+      - index: 5
+        question: "Ứng dụng nên xử lý lỗi CryptUnprotectData như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Coi blob lỗi là plaintext và tiếp tục sử dụng."
+            explanation: "Sai. Khi `CryptUnprotectData` thất bại, output không chứa dữ liệu hợp lệ; dùng tiếp sẽ gây lỗi logic nghiêm trọng hoặc hỏng dữ liệu."
+          - id: B
+            answer: "Kiểm tra kết quả và lấy mã lỗi hệ thống để chẩn đoán."
+            explanation: "Đúng. Ứng dụng phải kiểm tra giá trị trả về boolean của `CryptUnprotectData`; khi thất bại thì gọi `GetLastError` để ghi nhận mã lỗi (như sai entropy, hỏng blob, sai ngữ cảnh/thiếu master key) mà không để lộ dữ liệu nhạy cảm, đồng thời từ chối thao tác."
+          - id: C
+            answer: "Thử lần lượt password của mọi user trên máy."
+            explanation: "Sai. Ứng dụng không có quyền và không nên brute-force mật khẩu các user khác trên máy."
+          - id: D
+            answer: "Bỏ qua lỗi rồi dùng output chưa xác thực."
+            explanation: "Sai. Bỏ qua mã lỗi và đọc tiếp buffer chưa xác thực là lỗi xử lý ngoại lệ nguy hiểm (fail-open)."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "DPAPI-NG và bảo vệ theo protection descriptor"
+    questions:
+      - index: 0
+        question: "DPAPI-NG mở rộng mô hình bảo vệ dữ liệu theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ mã hóa dữ liệu cho user đang đăng nhập."
+            explanation: "Sai. Chỉ bảo vệ cho user hiện tại trên máy cục bộ là giới hạn của DPAPI truyền thống, không phải điểm mở rộng của DPAPI-NG."
+          - id: B
+            answer: "Thay DPAPI bằng dịch vụ sao lưu Windows tự động."
+            explanation: "Sai. DPAPI-NG là phiên bản API bảo vệ dữ liệu thế hệ mới của Windows (CNG DPAPI), không phải dịch vụ sao lưu tự động."
+          - id: C
+            answer: "Bảo vệ dữ liệu cho principal được mô tả trong descriptor."
+            explanation: "Đúng. DPAPI-NG (CNG DPAPI) cho phép mã hóa dữ liệu dựa trên Protection Descriptor, xác định rõ danh sách chủ thể bảo mật (AD user, nhóm bảo mật, máy tính hoặc chứng thư) được phép giải mã mà không bị bó hẹp vào một tài khoản cục bộ duy nhất."
+          - id: D
+            answer: "Cấp quyền truy cập mạng dựa trên IP máy."
+            explanation: "Sai. DPAPI-NG kiểm soát quyền giải mã theo danh tính principal mật mã trong Active Directory/chứng thư, không cấp quyền truy cập mạng theo IP."
+        correctAnswerId: C
+      - index: 1
+        question: "API nào thuộc nhóm DPAPI-NG để bảo vệ và giải bảo vệ dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CryptProtectData và CryptUnprotectData với LocalMachine."
+            explanation: "Sai. `CryptProtectData` và `CryptUnprotectData` là các hàm thuộc DPAPI truyền thống (Win32 Crypt32)."
+          - id: B
+            answer: "NCryptProtectSecret và NCryptUnprotectSecret."
+            explanation: "Đúng. DPAPI-NG sử dụng bộ hàm CNG (`ncrypt.h`) gồm `NCryptCreateProtectionDescriptor`, `NCryptProtectSecret` và `NCryptUnprotectSecret` (cùng biến thể stream) để bảo vệ và giải bảo vệ dữ liệu theo protection descriptor."
+          - id: C
+            answer: "CertProtectData và CertUnprotectData trong certificate store."
+            explanation: "Sai. Không tồn tại cặp API chuẩn `CertProtectData` / `CertUnprotectData` thuộc DPAPI-NG trong Windows."
+          - id: D
+            answer: "EncryptFile và DecryptFile trong Windows file system."
+            explanation: "Sai. `EncryptFile` / `DecryptFile` thuộc nhóm API của EFS (Encrypting File System), không phải DPAPI-NG."
+        correctAnswerId: B
+      - index: 2
+        question: "Protection descriptor trong DPAPI-NG dùng để xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Principal hoặc nhóm được phép unprotect dữ liệu."
+            explanation: "Đúng. Protection descriptor (tạo từ chuỗi quy tắc như `SID=...` hoặc `LOCAL=user`) định nghĩa chính sách ai—tức principal, nhóm bảo mật AD, chứng thư hoặc ngữ cảnh nào—được phép gọi `NCryptUnprotectSecret` để giải mã dữ liệu."
+          - id: B
+            answer: "Thuật toán nén và định dạng file blob đầu ra."
+            explanation: "Sai. Protection descriptor quy định chủ thể được ủy quyền giải mã chứ không dùng để chọn thuật toán nén hay định dạng file."
+          - id: C
+            answer: "Thư mục mặc định lưu master key người dùng."
+            explanation: "Sai. Đường dẫn lưu master key người dùng do hệ điều hành cố định quản lý, không khai báo qua protection descriptor."
+          - id: D
+            answer: "Tên máy chủ sẽ chạy ứng dụng giải mã."
+            explanation: "Sai. Protection descriptor mô tả danh tính chủ thể nhận (principal/group/machine SID), không đơn thuần chỉ là tên máy chủ đặt cứng."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi cần chia sẻ secret cho một nhóm domain, DPAPI-NG có lợi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo vệ blob theo nhóm principal được chỉ định."
+            explanation: "Đúng. Với DPAPI-NG, người gửi có thể chỉ định một nhóm bảo mật Active Directory (ví dụ `SID=S-1-5-...`) trong protection descriptor; mọi thành viên hợp lệ trong nhóm đó trên các máy tham gia domain đều có thể giải mã blob khi kết nối với KDC/domain controller hỗ trợ."
+          - id: B
+            answer: "Mọi thành viên domain tự giải mã mọi blob không cần policy."
+            explanation: "Sai. Chỉ các principal thỏa mãn điều kiện trong protection descriptor mới giải mã được, không phải mọi thành viên domain mặc định đều đọc được."
+          - id: C
+            answer: "Không cần xác thực danh tính principal nhận dữ liệu."
+            explanation: "Sai. DPAPI-NG yêu cầu xác thực danh tính principal thông qua Active Directory (Key Distribution Service / KDC) khi lấy khóa giải mã."
+          - id: D
+            answer: "Tự phân phối plaintext tới mọi máy khi user đăng nhập."
+            explanation: "Sai. DPAPI-NG không phát tán plaintext sẵn tới mọi máy; dữ liệu vẫn ở dạng bảo vệ cho tới khi principal hợp lệ thực hiện unprotect."
+        correctAnswerId: A
+      - index: 4
+        question: "DPAPI-NG khác DPAPI truyền thống chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DPAPI-NG chỉ mã hóa file còn DPAPI mã hóa token."
+            explanation: "Sai. Cả DPAPI và DPAPI-NG đều bảo vệ dữ liệu nhị phân (secret/blob/stream) chứ không phân chia một bên chỉ file còn bên kia chỉ token."
+          - id: B
+            answer: "DPAPI-NG bỏ qua xác thực blob để tăng tốc."
+            explanation: "Sai. DPAPI-NG vẫn bảo đảm xác thực và toàn vẹn mật mã đầy đủ cho dữ liệu được bảo vệ."
+          - id: C
+            answer: "DPAPI-NG chỉ chạy khi ứng dụng có quyền LocalSystem."
+            explanation: "Sai. DPAPI-NG hoạt động được cho các tài khoản người dùng và dịch vụ domain phù hợp chứ không giới hạn chỉ cho LocalSystem."
+          - id: D
+            answer: "Chỉ định principal được phép giải mã blob."
+            explanation: "Đúng. Điểm khác biệt cốt lõi của DPAPI-NG so với DPAPI truyền thống là khả năng chỉ định tường minh danh sách principal được phép giải mã (nhóm AD, nhiều user, máy khác nhau) qua protection descriptor thay vì chỉ khóa chặt vào một user hoặc một máy cục bộ."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi chọn giữa DPAPI user scope và DPAPI-NG, yếu tố nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kích thước blob và số byte plaintext đầu vào."
+            explanation: "Sai. Kích thước blob ít quyết định bằng phạm vi chia sẻ và hạ tầng xác thực (workgroup cục bộ hay Active Directory)."
+          - id: B
+            answer: "Tên giao diện desktop và loại file được lưu trữ."
+            explanation: "Sai. Tên giao diện hay loại file không phải tiêu chí kiến trúc quyết định lựa chọn giữa DPAPI user scope và DPAPI-NG."
+          - id: C
+            answer: "Xét principal cần truy cập và môi trường."
+            explanation: "Đúng. Việc lựa chọn phụ thuộc vào bài toán chủ thể truy cập và môi trường vận hành: nếu chỉ một user cục bộ dùng trên một máy thì DPAPI user scope đơn giản, còn nếu cần chia sẻ bí mật cho nhiều user/nhóm hoặc giữa nhiều máy trong Active Directory (với KDS) thì DPAPI-NG phù hợp hơn."
+          - id: D
+            answer: "Số lượng cửa sổ UI ứng dụng cần hiển thị."
+            explanation: "Sai. Số lượng cửa sổ UI không liên quan đến mô hình bảo vệ dữ liệu của DPAPI hay DPAPI-NG."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Kiểm toán, phục hồi định kỳ và migration hệ thống"
+    questions:
+      - index: 0
+        question: "DPAPI có nên được dùng thay một secret manager tập trung không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; DPAPI tự cấp phát, rotate và audit mọi credential."
+            explanation: "Sai. DPAPI chỉ mã hóa dữ liệu cục bộ; nó không tự cấp phát bí mật động, không xoay vòng credential ứng dụng và không có hệ thống audit tập trung như secret manager."
+          - id: B
+            answer: "Có; DPAPI tự phân phối secret tới cloud workload."
+            explanation: "Sai. DPAPI gắn với ngữ cảnh Windows cục bộ hoặc AD domain, không phân phối bí mật tự động tới các cloud workload đa nền tảng."
+          - id: C
+            answer: "Không; DPAPI không thay secret manager."
+            explanation: "Đúng. DPAPI là cơ chế bảo vệ bí mật lưu trữ cục bộ theo ngữ cảnh Windows, không thể thay thế secret manager tập trung cho các nhu cầu cấp phát động, xoay vòng đa dịch vụ, thu hồi tức thời và kiểm toán tập trung."
+          - id: D
+            answer: "Không; DPAPI chỉ dùng để ký số tài liệu Office."
+            explanation: "Sai. DPAPI được dùng rộng rãi cho ứng dụng và dịch vụ Windows lưu cấu hình/token, không chỉ giới hạn cho tài liệu Office."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi thiết kế phục hồi DPAPI, điều gì cần kiểm thử định kỳ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra file blob có tồn tại sau backup."
+            explanation: "Sai. Chỉ thấy file blob tồn tại không chứng minh được còn đủ master key và vật liệu khôi phục để giải mã thành công."
+          - id: B
+            answer: "Khôi phục profile, master key cùng blob."
+            explanation: "Đúng. Kiểm thử phục hồi định kỳ phải diễn tập giải mã thực tế bằng cách khôi phục đầy đủ bộ ba phụ thuộc: user profile (chứa master key), vật liệu khôi phục (như domain backup key/mật khẩu) và file blob mục tiêu."
+          - id: C
+            answer: "Chỉ đăng nhập user bằng password trên máy nguồn."
+            explanation: "Sai. Đăng nhập trên máy nguồn ban đầu không kiểm chứng được kịch bản khôi phục sang máy mới hoặc sau thảm họa mất ổ đĩa."
+          - id: D
+            answer: "Chỉ kiểm tra app khởi động mà không giải mã."
+            explanation: "Sai. Ứng dụng có thể khởi động lên nhưng chỉ thất bại khi tới bước gọi `CryptUnprotectData`; cần xác minh giải mã được blob thực sự."
+        correctAnswerId: B
+      - index: 2
+        question: "DPAPI có tự giới hạn ứng dụng nào được gọi unprotect trong cùng user không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; chỉ app cùng tên file với blob được phép."
+            explanation: "Sai. DPAPI không kiểm tra tên file thực thi của tiến trình gọi để phân biệt ứng dụng này với ứng dụng khác trong cùng tài khoản user."
+          - id: B
+            answer: "Có; DPAPI kiểm tra publisher certificate của caller."
+            explanation: "Sai. DPAPI không tự động đối chiếu publisher certificate của caller trước khi cho phép `CryptUnprotectData`."
+          - id: C
+            answer: "Không; chỉ khi blob đặt trong thư mục Windows."
+            explanation: "Sai. Vị trí đặt file blob (kể cả trong thư mục Windows) không tạo cơ chế giới hạn ở tầng gọi hàm DPAPI."
+          - id: D
+            answer: "Không; cần ACL, isolation và kiểm soát tiến trình."
+            explanation: "Đúng. Mọi tiến trình chạy dưới cùng tài khoản user đều có quyền gọi DPAPI giải mã blob của user đó; vì vậy cần kết hợp thêm NTFS ACL chặt, chạy dịch vụ dưới tài khoản tách biệt (service isolation), AppLocker/WDAC và optional entropy khi cần phân tách giữa các ứng dụng."
+        correctAnswerId: D
+      - index: 3
+        question: "Ứng dụng cần bảo vệ blob nhưng cũng muốn audit ai đọc bí mật. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào blob DPAPI để tự ghi mọi lần unprotect."
+            explanation: "Sai. Bản thân DPAPI blob và lời gọi `CryptProtectData`/`CryptUnprotectData` không tự động xuất nhật ký chi tiết về danh tính nghiệp vụ ai đã đọc từng bí mật."
+          - id: B
+            answer: "Audit ở ứng dụng và kiểm soát truy cập storage."
+            explanation: "Đúng. Tổ chức cần thiết kế cơ chế audit ở tầng ứng dụng/dịch vụ quản lý bí mật (ghi nhận ai yêu cầu đọc, thời điểm, mục đích) kết hợp kiểm soát truy cập và object access auditing trên hệ thống lưu trữ file/registry chứa blob."
+          - id: C
+            answer: "Đưa plaintext vào Windows Event Log sau mỗi lần đọc."
+            explanation: "Sai. Tuyệt đối không ghi plaintext bí mật vào Windows Event Log vì làm lộ hoàn toàn dữ liệu được bảo vệ."
+          - id: D
+            answer: "Dùng description làm nhật ký truy cập đầy đủ."
+            explanation: "Sai. Trường `szDataDescr` chỉ là nhãn mô tả tĩnh nằm trong blob, không phải nhật ký ghi nhận các lần truy cập."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi chuyển ứng dụng sang máy mới, chiến lược nào an toàn cho DPAPI data?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Migration cần xét scope và khả năng khôi phục key."
+            explanation: "Đúng. Khi migrate sang máy mới, phải đánh giá trước phạm vi DPAPI đang dùng: machine-scope blob không mang sang máy khác được nên cần giải mã có kiểm soát bằng công cụ/kênh tin cậy ở máy cũ rồi bảo vệ lại trên máy mới (hoặc chuyển sang secret manager/DPAPI-NG); với user-scope trong domain thì cần bảo đảm đồng bộ/khôi phục được profile và master key."
+          - id: B
+            answer: "Chép blob sang máy mới và giả định giải mã thành công."
+            explanation: "Sai. Chép thẳng machine-scope blob hoặc user-scope blob thiếu master key sang máy mới sẽ làm thao tác giải mã thất bại hàng loạt."
+          - id: C
+            answer: "Đổi hostname máy mới thành hostname cũ để dùng blob."
+            explanation: "Sai. Đổi hostname máy mới giống máy cũ không sao chép được machine key material/LSA secret bên dưới nên vẫn không giải mã được."
+          - id: D
+            answer: "Đổi tên blob để Windows tạo master key tương thích."
+            explanation: "Sai. Đổi tên file blob không làm Windows tự sinh ra master key khớp với khóa cũ đã mã hóa blob."
+        correctAnswerId: A

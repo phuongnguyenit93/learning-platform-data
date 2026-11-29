@@ -1,0 +1,862 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc phân cấp, Resolver và Quy trình phân giải DNS"
+    questions:
+      - index: 0
+        question: "Những vấn đề nào được DNS giải quyết khi ứng dụng dùng tên miền thay cho địa chỉ IP để giao tiếp?"
+        knowledge: "DNS đóng vai trò lớp ánh xạ phân tán giữa định danh thân thiện với con người (tên miền) và địa chỉ định tuyến mạng (IPv4/IPv6). Nhờ lớp trừu tượng này, dịch vụ có thể thay đổi địa chỉ IP, chuyển nhà cung cấp, thực hiện failover hay phân tải địa lý mà không cần biên dịch lại mã nguồn hay cấu hình lại mọi client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả sự khác biệt giữa tên miền, hostname, nhãn DNS và fully qualified domain name qua một ví dụ như thế nào?"
+        knowledge: "Cấu trúc nhãn phân cấp từ phải sang trái trong DNS (ví dụ api.payments.example.com.): mỗi thành phần phân cách bởi dấu chấm là một nhãn (label, tối đa 63 ký tự); tên miền (domain) đại diện cho một nhánh trong cây DNS; hostname là tên trỏ tới một máy/dịch vụ cụ thể (thường có bản ghi A/AAAA/CNAME); còn FQDN kết thúc bằng dấu chấm gốc (root '.') để không phụ thuộc vào search domain cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt cấu trúc không gian tên phân cấp của DNS với cách tổ chức dữ liệu trong một cơ sở dữ liệu tập trung ra sao?"
+        knowledge: "Giới hạn của tệp tập trung thời kỳ đầu (HOSTS.TXT) về điểm lỗi đơn, nghẽn đồng bộ và thiếu phân quyền quản trị được DNS giải quyết bằng kiến trúc cây phân cấp phân tán (hierarchical distributed database). Mỗi nhánh có thể ủy quyền (delegate) quyền quản trị và lưu trữ độc lập cho từng tổ chức mà vẫn liên kết qua một không gian tên thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vai trò của root zone, top-level domain và các miền con trong quá trình phân giải tên như thế nào?"
+        knowledge: "Chuỗi phân cấp ba tầng chính: Root zone (.) lưu danh sách các TLD name server (.com, .org, .vn); TLD server lưu thông tin ủy quyền (NS) cho các tên miền cấp hai (second-level domain như example.com); và các Authoritative server cấp dưới quản lý trực tiếp các bản ghi hoặc tiếp tục ủy quyền cho subdomain sâu hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả hành trình phân giải một tên miền từ ứng dụng đến khi nhận được địa chỉ IP như thế nào?"
+        knowledge: "Chuỗi phân giải chuẩn từ tầng ứng dụng đến mạng: ứng dụng gọi thư viện hệ điều hành (getaddrinfo) kiểm tra cache cục bộ và tệp /etc/hosts (theo nsswitch.conf) -> stub resolver gửi truy vấn đệ quy tới recursive resolver -> recursive resolver kiểm tra cache, nếu miss sẽ hỏi lặp qua Root -> TLD -> Authoritative server, lưu cache theo TTL rồi trả IP về cho ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt stub resolver, recursive resolver và authoritative name server dựa trên trách nhiệm của từng thành phần ra sao?"
+        knowledge: "Phân vai rõ ràng trong hệ sinh thái DNS: Stub Resolver nằm trên máy client (thư viện OS), chỉ gửi truy vấn đơn giản (RD=1) tới resolver cấu hình sẵn; Recursive Resolver thực hiện toàn bộ công việc tra cứu lặp nhiều bước thay cho client và duy trì bộ nhớ đệm chung; Authoritative Name Server là nguồn sự thật cuối cùng lưu giữ dữ liệu zone chính thức cho tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích sự khác nhau giữa truy vấn recursive và iterative bằng cách theo dấu một tên miền chưa được cache như thế nào?"
+        knowledge: "Phân biệt hai chế độ hỏi: trong truy vấn Recursive (client -> recursive resolver, cờ RD=1), máy chủ được hỏi phải tự chịu trách nhiệm tìm ra câu trả lời cuối cùng (hoặc lỗi) trả về; trong truy vấn Iterative (recursive resolver -> Root/TLD/Authoritative, cờ RD=0), mỗi máy chủ chỉ trả câu trả lời tốt nhất nó biết (thường là referral trỏ tới NS cấp dưới gần đích hơn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định điều kiện nào khiến recursive resolver phải truy vấn lên hệ thống phân cấp DNS thay vì trả lời từ cache?"
+        knowledge: "Các trường hợp cache miss buộc resolver hỏi ra ngoài: tên miền chưa từng được truy vấn, bản ghi trong cache đã hết hạn TTL, loại bản ghi (RRtype như AAAA/TXT/MX) được hỏi khác với bản ghi đã cache, hoặc trong cấu hình có điều kiện bỏ qua cache (như lỗi xác thực cần kiểm tra lại hoặc prefetching trước khi TTL cạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích vai trò của root hints trong việc khởi động phân giải khi resolver chưa biết đường đến miền cần tìm như thế nào?"
+        knowledge: "Bài toán con gà và quả trứng khi resolver mới khởi động với cache rỗng: tệp Root Hints (danh sách 13 cụm root server logic từ a.root-servers.net đến m.root-servers.net kèm địa chỉ IPv4/IPv6) cung cấp điểm neo tĩnh ban đầu để resolver thực hiện truy vấn priming (lấy bản ghi NS mới nhất của root '.') và bắt đầu mọi chuỗi phân giải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân tích khác biệt giữa DNS resolver của hệ điều hành, của trình duyệt và của mạng nội bộ ra sao?"
+        knowledge: "Tác động của nhiều lớp phân giải trên cùng thiết bị: mạng nội bộ (DHCP/VPN) thường cung cấp recursive resolver nội bộ để phân giải tên miền riêng; hệ điều hành (systemd-resolved/Windows DNS Client) quản lý cache cục bộ và quy tắc split-DNS; còn trình duyệt hiện đại có thể bật DNS-over-HTTPS (DoH) riêng bỏ qua resolver của OS/mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra hệ thống đang dùng resolver nào khi cấu hình DNS trên máy và trong ứng dụng cho kết quả khác nhau như thế nào?"
+        knowledge: "Phương pháp đối chiếu cấu hình resolver theo tầng: kiểm tra /etc/resolv.conf, /etc/nsswitch.conf, lệnh resolvectl status / scutil --dns ở cấp OS; kiểm tra cấu hình riêng của runtime ứng dụng (như JVM DNS cache, Go netgo vs cgo resolver, Node.js c-ares hoặc file cấu hình DoH của trình duyệt); và dùng packet capture/dig để xác nhận gói tin DNS thực sự đi tới IP nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định khi nào một máy chủ DNS đóng vai trò forwarder thay vì trực tiếp thực hiện phân giải đệ quy ra sao?"
+        knowledge: "Phân biệt chế độ Forwarding (gửi truy vấn RD=1 sang một upstream resolver khác như 8.8.8.8/Cloud DNS rồi cache lại kết quả) với Full Recursive Resolution (tự hỏi trực tiếp từ Root -> TLD -> Auth). Forwarding thường dùng khi máy chủ nội bộ bị tường lửa chặn cổng 53 ra Internet trực tiếp, cần tập trung cache lớn hơn ở tầng trên, hoặc áp dụng split-horizon DNS theo domain về DNS nội bộ/cloud."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu trúc thông điệp, Cờ và Mã phản hồi DNS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cấu trúc của một thông điệp DNS gồm header, question, answer, authority và additional như thế nào?"
+        knowledge: "Định dạng thông điệp DNS (RFC 1035): Header (12 bytes cố định chứa Transaction ID, các cờ điều khiển và bộ đếm số lượng bản ghi của 4 phần sau); Question (tên miền, QTYPE, QCLASS); Answer (các bản ghi trả lời trực tiếp cho câu hỏi); Authority (bản ghi NS/SOA chỉ ra máy chủ có thẩm quyền hoặc chứng minh không tồn tại); Additional (bản ghi phụ trợ như glue record IP hoặc EDNS OPT)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích ý nghĩa của các cờ RD, RA và AA khi so sánh phản hồi từ resolver với máy chủ có thẩm quyền ra sao?"
+        knowledge: "Ý nghĩa ba cờ cốt lõi: RD (Recursion Desired) do client đặt để yêu cầu máy chủ phân giải đệ quy hộ; RA (Recursion Available) do máy chủ đặt trong phản hồi báo hiệu có hỗ trợ phân giải đệ quy hay không; AA (Authoritative Answer) chỉ bật (AA=1) khi phản hồi đến trực tiếp từ authoritative name server sở hữu zone đó (khi đi qua cache của recursive resolver, AA=0)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích sự khác nhau giữa câu trả lời authoritative và câu trả lời lấy từ cache về nguồn gốc dữ liệu như thế nào?"
+        knowledge: "Phân biệt dữ liệu gốc và dữ liệu đệm: Authoritative answer xuất phát trực tiếp từ dữ liệu zone chính thức trên máy chủ có thẩm quyền (cờ AA=1, TTL cố định theo cấu hình zone); Cached answer (non-authoritative, AA=0) lấy từ bộ nhớ đệm của recursive resolver với giá trị TTL đếm ngược còn lại tại thời điểm trả lời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt các mã phản hồi NOERROR, NXDOMAIN, SERVFAIL và REFUSED qua các nguyên nhân thực tế như thế nào?"
+        knowledge: "Ý nghĩa bốn RCODE thường gặp khi chẩn đoán: NOERROR (0) thành công (hoặc NODATA nếu tên tồn tại nhưng không có RRtype được hỏi); NXDOMAIN (3) tên miền hoàn toàn không tồn tại ở bất kỳ loại bản ghi nào; SERVFAIL (2) lỗi máy chủ phân giải không hoàn thành được truy vấn (authoritative timeout, hỏng DNSSEC, lỗi forwarding); REFUSED (5) máy chủ từ chối xử lý do chính sách ACL/tắt recursion/không quản lý zone."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt phản hồi NODATA với NXDOMAIN thông qua những ví dụ truy vấn nào?"
+        knowledge: "NODATA (thể hiện qua RCODE=NOERROR nhưng phần Answer rỗng và phần Authority có SOA) xảy ra khi tên miền có tồn tại trong zone (ví dụ có bản ghi A hoặc MX) nhưng không có bản ghi thuộc loại đang hỏi (ví dụ hỏi AAAA cho tên chỉ có A); ngược lại NXDOMAIN khẳng định tên miền đó hoàn toàn không tồn tại bất kỳ bản ghi nào (kể cả tên trung gian nếu không có bản ghi con)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ điều tra một truy vấn DNS timeout khác với một truy vấn nhận được phản hồi SERVFAIL bằng các bước nào?"
+        knowledge: "Khác biệt hướng điều tra: Timeout có nghĩa client/resolver không nhận được bất kỳ gói phản hồi nào (nguyên nhân ở tầng mạng, firewall chặn UDP/TCP 53, sai IP máy chủ DNS, hoặc gói phản hồi lớn bị drop/fragmentation); trong khi SERVFAIL có nghĩa recursive resolver vẫn phản hồi lại client nhưng báo nó thất bại khi hỏi lên authoritative server hoặc lỗi xác thực DNSSEC (cần kiểm tra dig trực tiếp lên authoritative và kiểm tra +cd)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Delegation, Quản trị Zone, SOA và Authoritative DNS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cơ chế delegation từ zone cha sang zone con và cách resolver nhận được danh sách name server như thế nào?"
+        knowledge: "Cơ chế ủy quyền phân cấp (Zone Delegation): zone cha khai báo các bản ghi NS tại điểm cắt (zone cut) trỏ sang tên các authoritative name server của zone con. Khi resolver hỏi zone cha về tên thuộc zone con, zone cha trả về phản hồi referral (Authority section chứa danh sách NS của zone con, kèm Additional section chứa IP nếu có) để resolver tự hỏi tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của bản ghi NS và glue record khi name server của zone nằm bên trong chính zone đó ra sao?"
+        knowledge: "Giải quyết vòng lặp phụ thuộc (Circular Dependency) bằng Glue Record: nếu bản ghi NS của example.com là ns1.example.com (in-bailiwick), resolver không thể phân giải ns1.example.com nếu chưa biết IP của chính authoritative server quản lý example.com. Do đó zone cha (.com) bắt buộc phải lưu thêm bản ghi A/AAAA (glue record) cho ns1.example.com để trả kèm trong phần Additional khi referral."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra một delegation bị cấu hình sai giữa registrar, zone cha và máy chủ DNS có thẩm quyền như thế nào?"
+        knowledge: "Kiểm tra Lame Delegation và lệch NS (NS Mismatch): đối chiếu danh sách NS khai báo ở registrar/zone cha (qua WHOIS hoặc dig NS lên TLD server) với bản ghi NS và SOA thực tế trên các authoritative server đích. Lỗi xảy ra khi zone cha trỏ sang server không giữ zone đó (trả REFUSED/lame), thiếu glue record cho in-bailiwick NS, hoặc hai phía lệch danh sách NS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt zone, domain và vùng quản trị DNS được ủy quyền bằng một hệ thống có nhiều subdomain ra sao?"
+        knowledge: "Phân biệt khái niệm logic và ranh giới quản trị vật lý: Domain là một nhánh trong cây tên miền (ví dụ example.com bao gồm cả api.example.com và dev.example.com); Zone là đơn vị tệp dữ liệu và quyền quản trị liên tục trên authoritative server — một domain có thể nằm gọn trong 1 zone hoặc bị cắt bớt bằng delegation để tách subdomain (như dev.example.com) thành một zone riêng do nhóm khác quản lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế cách phân chia zone và ủy quyền subdomain cho các nhóm vận hành độc lập như thế nào?"
+        knowledge: "Mô hình Delegation-based Autonomy: tách các miền con (ví dụ staging.example.com, k8s.example.com, team-a.example.com) bằng cách đặt bản ghi NS trên zone gốc trỏ tới máy chủ/tài khoản DNS riêng của từng nhóm. Nhờ đó các nhóm tự do thêm/xóa bản ghi hoặc chạy DNS-01 challenge tự động trong phạm vi subdomain mà không cần quyền sửa zone gốc của doanh nghiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích tác dụng của bản ghi SOA trong quản trị zone và các thông tin quan trọng cần kiểm tra như thế nào?"
+        knowledge: "Cấu trúc bản ghi Start of Authority (SOA) bắt buộc có đúng 1 bản ghi ở apex của mỗi zone: MNAME (primary name server chính), RNAME (email liên hệ quản trị với dấu @ thay bằng dấu chấm), Serial (số phiên bản đồng bộ), Refresh/Retry/Expire (chu kỳ secondary kiểm tra, thử lại và hết hạn zone nếu mất liên lạc primary) và Minimum/Negative TTL (thời gian cache cho phản hồi NXDOMAIN/NODATA)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng serial của SOA để hỗ trợ đồng bộ zone và phát hiện bản cập nhật chưa đến secondary server ra sao?"
+        knowledge: "Nguyên lý đồng bộ bằng SOA Serial (thường dùng định dạng YYYYMMDDnn): mỗi lần thay đổi zone trên primary, serial phải tăng lên để kích hoạt NOTIFY và cho secondary biết cần kéo bản cập nhật. Khi chẩn đoán cập nhật chậm hoặc bị sót, dùng dig SOA trực tiếp vào từng IP của primary và tất cả secondary server để so sánh xem số serial có khớp nhau hoàn toàn không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt primary và secondary authoritative DNS về nguồn dữ liệu và cách cập nhật zone như thế nào?"
+        knowledge: "Kiến trúc Primary–Secondary Authoritative DNS: Primary (Master) giữ bản sao gốc có quyền ghi (từ zone file, cơ sở dữ liệu hoặc API IaC) và phát thông báo NOTIFY khi có thay đổi; Secondary (Slave) giữ bản sao chỉ đọc nhận đồng bộ qua zone transfer (AXFR/IXFR) từ Primary (hoặc từ một hidden primary) và trả lời truy vấn khách với cờ AA=1 tương đương Primary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích khi nào dùng AXFR hoặc IXFR để truyền zone và cần giới hạn quyền truy cập ra sao?"
+        knowledge: "Phân biệt hai cơ chế Zone Transfer (chạy qua TCP cổng 53): AXFR truyền toàn bộ dữ liệu zone (dùng khi secondary khởi tạo mới hoặc lệch serial quá xa), còn IXFR chỉ truyền phần sai lệch (incremental) giúp tiết kiệm băng thông cho zone lớn cập nhật thường xuyên. Bắt buộc phải khóa ACL (allow-transfer) chỉ cho phép IP của các secondary server và xác thực bằng TSIG, vì để mở AXFR công khai sẽ lộ toàn bộ sơ đồ tên miền nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ ứng dụng TSIG để xác thực giao tiếp giữa các máy chủ DNS trong những hoạt động nào?"
+        knowledge: "TSIG (Transaction Signature - RFC 8945) sử dụng khóa đối xứng bí mật dùng chung (HMAC-SHA256) để xác thực nguồn gốc và toàn vẹn ở mức thông điệp giữa các máy chủ DNS. Ứng dụng phổ biến nhất trong xác thực zone transfer (AXFR/IXFR) giữa primary và secondary, thông báo DNS NOTIFY, và xác thực Dynamic DNS Update (RFC 2136) từ dịch vụ DHCP/cert-manager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế mạng authoritative DNS có nhiều máy chủ để duy trì khả năng phục vụ khi một máy chủ ngừng hoạt động như thế nào?"
+        knowledge: "Nguyên tắc thiết kế Authoritative DNS chịu lỗi cao: triển khai nhiều máy chủ đặt ở các mạng/ASN và vùng địa lý tách biệt (hoặc dùng Anycast kết hợp secondary từ nhà cung cấp DNS khác nếu cần chống sập toàn cục một nhà cung cấp), đồng bộ hóa qua Hidden Primary đẩy ra các secondary công khai và giám sát liên tục SOA serial cùng khả năng phản hồi từng NS IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ chọn cách triển khai authoritative DNS độc lập với recursive resolver để giảm rủi ro bảo mật và vận hành ra sao?"
+        knowledge: "Nguyên tắc tách vai trò (Role Separation): không chạy chung chức năng authoritative và open/internal recursive trên cùng một tiến trình/IP vì dễ tạo bề mặt tấn công (cache poisoning làm nhiễm bản ghi authoritative, tấn công DDoS khuếch đại làm sập phân giải tên miền công khai của công ty, hoặc lộ cấu trúc split-horizon). Nên chạy phần mềm/cụm chuyên biệt cho từng vai trò."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Các loại bản ghi DNS (A, AAAA, CNAME, MX, TXT, PTR, SRV, CAA, SVCB)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác nhau giữa bản ghi A và AAAA và cách client lựa chọn địa chỉ để kết nối như thế nào?"
+        knowledge: "Bản ghi A ánh xạ tên miền sang địa chỉ IPv4 (32-bit), còn AAAA ánh xạ sang IPv6 (128-bit). Client hỗ trợ dual-stack thường truy vấn đồng thời cả A và AAAA rồi áp dụng thuật toán Happy Eyeballs (RFC 8305) — ưu tiên thử kết nối IPv6 trước nhưng nhanh chóng fallback sang IPv4 sau vài trăm mili-giây nếu IPv6 chậm hoặc lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng CNAME để đặt bí danh tên miền và phân tích chi phí của một chuỗi CNAME nhiều bước ra sao?"
+        knowledge: "CNAME ánh xạ tên bí danh sang một tên miền chuẩn (canonical name) khác; khi tên đó trỏ về đích mới, resolver trả về chuỗi CNAME kèm bản ghi A/AAAA đích (nếu biết). Tuy nhiên chuỗi CNAME lồng nhiều cấp làm tăng số lần tra cứu đệ quy nếu đích nằm ở zone khác, tăng kích thước gói phản hồi và dễ gãy nếu một mắt xích bị xóa; cần giữ chuỗi CNAME ngắn tối đa 1–2 bước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích xung đột giữa CNAME tại zone apex và các bản ghi bắt buộc, rồi lựa chọn cách xử lý theo nền tảng DNS ra sao?"
+        knowledge: "Quy tắc RFC 1034/1912 cấm đặt bản ghi CNAME cùng tên với bất kỳ bản ghi nào khác (CNAME exclusivity). Vì zone apex (ví dụ example.com) bắt buộc phải có bản ghi SOA và NS (và thường cả MX/TXT), nên không thể đặt CNAME tại apex. Cách xử lý là dùng bản ghi ALIAS / ANAME (CNAME flattening do nhà cung cấp DNS như Cloudflare, Route53, NS1 tự phân giải trả về A/AAAA trực tiếp ở edge)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt các bản ghi MX và địa chỉ máy chủ nhận thư khi cấu hình dịch vụ email cho một domain ra sao?"
+        knowledge: "Bản ghi MX (Mail Exchange) gồm giá trị độ ưu tiên (preference số nhỏ ưu tiên cao) và hostname của mail server (bắt buộc phải là tên miền có bản ghi A/AAAA, tuyệt đối không được trỏ trực tiếp tới địa chỉ IP hay trỏ qua CNAME theo RFC 5321). Khi gửi thư, MTA truy vấn MX trước, chọn ưu tiên thấp nhất rồi mới phân giải A/AAAA của mail host đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng TXT record trong những tình huống xác minh sở hữu domain hoặc công bố chính sách email nào?"
+        knowledge: "Ứng dụng phổ biến của TXT record: chứng minh quyền sở hữu tên miền cho dịch vụ ngoài/CA (DNS-01 challenge ACME, Google/Cloud verification) và công bố bộ chính sách bảo mật email gồm SPF (v=spf1 liệt kê IP/host được phép gửi), DKIM (khóa công khai tại selector._domainkey) và DMARC (chính sách xử lý tại _dmarc). Lưu ý giới hạn 255 ký tự mỗi chuỗi con và tổng kích thước gói phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích ý nghĩa và giới hạn của bản ghi PTR khi thực hiện tra cứu DNS ngược như thế nào?"
+        knowledge: "Bản ghi PTR thực hiện ánh xạ ngược từ địa chỉ IP sang hostname (FcrDNS - Forward-Confirmed reverse DNS, rất quan trọng với chống spam email và audit log). Tuy nhiên PTR không tự đồng bộ với bản ghi A/AAAA (nhiều tên miền có thể trỏ vào cùng 1 IP shared/CDN) và quyền quản lý zone ngược thuộc về tổ chức sở hữu dải IP (ISP/Cloud Provider), không thuộc về chủ tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế reverse DNS cho một dải địa chỉ IPv4 hoặc IPv6 dưới quyền quản lý của tổ chức ra sao?"
+        knowledge: "Cấu trúc zone ngược chuẩn: đảo ngược các octet IPv4 gắn hậu tố .in-addr.arpa (hoặc đảo từng nibble hex 4-bit cho IPv6 gắn .ip6.arpa). Với dải mạng nhỏ hơn /24 IPv4 (ví dụ /26 hoặc /28), áp dụng kỹ thuật Classless IN-ADDR.ARPA Delegation (RFC 2317) để ISP ủy quyền các bản ghi PTR sang zone con do tổ chức quản lý thông qua CNAME."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn SRV record cho dịch vụ cần công bố host, cổng và mức ưu tiên truy cập như thế nào?"
+        knowledge: "Định dạng SRV (_service._proto.name) chứa 4 trường: Priority (ưu tiên số nhỏ), Weight (chia tải tỷ lệ giữa các target cùng priority), Port (cổng TCP/UDP dịch vụ) và Target (hostname chuẩn không qua CNAME). Rất phù hợp cho service discovery (như LDAP/Active Directory, SIP, XMPP, Kubernetes/Consul) nhưng lưu ý trình duyệt HTTP thông thường không tự truy vấn SRV."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra chính sách cấp chứng chỉ TLS thông qua bản ghi CAA trong một kịch bản thực tế ra sao?"
+        knowledge: "Bản ghi Certification Authority Authorization (CAA - RFC 8659) dùng các tag issue (cấp chứng chỉ đơn/SAN), issuewild (cấp wildcard) và iodef (địa chỉ báo cáo vi phạm) để giới hạn chỉ những CA được phép phát hành chứng chỉ cho domain. Khi kiểm tra, CA sẽ đi ngược từ subdomain lên zone cha để tìm bản ghi CAA gần nhất; cần dùng dig CAA để xác minh không bị chặn khi gia hạn Let's Encrypt hoặc đổi CA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá khi nào cần hỗ trợ bản ghi SVCB hoặc HTTPS và những giới hạn tương thích của client như thế nào?"
+        knowledge: "Bản ghi SVCB/HTTPS (RFC 9460) cho phép công bố siêu dữ liệu kết nối ngay ở bước phân giải DNS: hỗ trợ bí danh ở zone apex giống ALIAS, báo trước giao thức HTTP/3 (h3 ALPN), cổng thay thế và cấu hình ECH (Encrypted Client Hello) giúp giảm round-trip kết nối. Giới hạn là không phải tất cả client/OS cũ hay mọi nhà cung cấp DNS đều hỗ trợ đầy đủ nên vẫn phải duy trì song song bản ghi A/AAAA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích cơ chế wildcard DNS và những tên miền nào vẫn cần bản ghi cụ thể như thế nào?"
+        knowledge: "Quy tắc khớp wildcard (*.example.com): chỉ khớp với các tên chưa được định nghĩa tường minh ở cùng nhánh con (kể cả các nhãn con nhiều cấp như a.b.example.com nếu không có tên trung gian), và bị chặn ngay lập tức nếu tồn tại bất kỳ bản ghi nào (dù khác RRtype) tại một tên con cụ thể (Empty Non-Terminal / RFC 4592). Vì vậy các dịch vụ cốt lõi (apex, www, mail, api, bản ghi xác minh) nên khai báo tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cân bằng tải DNS, GeoDNS, Split-Horizon và Quản lý bản ghi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức bản ghi cho cùng một hostname có nhiều địa chỉ IP để hỗ trợ cân bằng tải đơn giản ra sao?"
+        knowledge: "Cơ chế Multiple A/AAAA Records (DNS Round Robin): khai báo nhiều bản ghi A/AAAA cho cùng một hostname để authoritative server trả về toàn bộ danh sách IP với thứ tự xoay vòng ở mỗi truy vấn, giúp phân phối lưu lượng thô qua nhiều địa chỉ IP điểm vào mà không cần lớp proxy trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích vì sao DNS round robin không bảo đảm các kết nối được phân phối đều giữa backend như thế nào?"
+        knowledge: "Các yếu tố làm DNS Round Robin lệch tải mạnh: recursive resolver cache câu trả lời theo TTL và có thể trả cùng một thứ tự hoặc ưu tiên IP đầu tiên cho hàng vạn người dùng phía sau cùng một ISP/NAT; hệ điều hành và trình duyệt cache kết nối dài (HTTP/2 connection reuse); và DNS thuần không biết tải CPU/RAM hay số kết nối thực tế của từng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định khi nào nên kết hợp DNS với load balancer thay vì đưa toàn bộ địa chỉ backend trực tiếp cho client ra sao?"
+        knowledge: "Nguyên tắc phân lớp chuẩn: dùng DNS để trỏ về các VIP/Anycast của Load Balancer (hoặc nhiều cụm vùng địa lý) thay vì trỏ thẳng về IP từng máy chủ backend. Load Balancer xử lý kiểm tra sức khỏe trong vài giây, cân bằng tải chính xác theo kết nối/độ trễ và rút tải (draining) khi deploy; còn DNS chỉ điều phối ở tầng vùng/cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích các giới hạn của DNS khi muốn ngừng gửi lưu lượng đến một backend đã hỏng như thế nào?"
+        knowledge: "Lý do DNS failover không tức thì: ngay cả khi hệ thống giám sát xóa IP hỏng khỏi zone hoặc hạ TTL về 30–60 giây, các bản ghi đang nằm trong cache của recursive resolver, stub resolver và pool kết nối ứng dụng (thậm chí một số resolver phớt lờ TTL quá thấp và ép minimum TTL) vẫn tiếp tục đưa client kết nối vào IP cũ cho tới khi cache hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế cơ chế trả lời DNS khác nhau theo khu vực địa lý mà vẫn kiểm soát tính chính xác và khả năng chịu lỗi như thế nào?"
+        knowledge: "Kỹ thuật GeoDNS / Latency-based Routing: authoritative DNS dựa vào IP nguồn của recursive resolver (hoặc EDNS Client Subnet - ECS RFC 7871) để trả IP cụm gần người dùng nhất. Cần thiết kế health check gắn với từng endpoint vùng để tự động fallback về vùng khác khi vùng gần nhất sập, và lưu ý rằng các resolver công cộng không gửi ECS có thể định tuyến người dùng lệch vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá tác động của split-horizon DNS khi cùng một tên có địa chỉ khác nhau trong mạng nội bộ và Internet như thế nào?"
+        knowledge: "Đánh đổi của Split-Horizon (Split-Brain) DNS: cho phép dùng cùng một tên miền (ví dụ api.example.com) trả IP private trong mạng nội bộ/VPN và IP public ngoài Internet, nhưng dễ gây rối loạn khi nhân sự di chuyển giữa VPN/nội bộ với mạng ngoài (cache cũ dính IP sai), tăng chi phí bảo trì đồng bộ hai bộ zone và dễ phát sinh lỗi DNSSEC nếu ký hai phiên bản zone khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý xung đột tên miền giữa DNS nội bộ và DNS công khai khi doanh nghiệp kết nối hybrid cloud ra sao?"
+        knowledge: "Giải quyết xung đột namespace trong Hybrid Cloud: tránh dùng tên miền nội bộ trùng TLD công khai (như .local gây xung đột mDNS hoặc tên miền công ty đã mua ngoài Internet mà không kiểm soát); tách rõ không gian tên riêng (ví dụ *.internal.example.com hoặc *.corp.example.com) cho tài nguyên mạng riêng, cấu hình conditional forwarding tường minh theo từng domain con giữa on-premises và cloud."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn cách tổ chức tên miền cho môi trường phát triển, thử nghiệm và sản xuất để tránh định tuyến nhầm như thế nào?"
+        knowledge: "Cô lập môi trường ở cấp zone/subdomain: tách thành các subdomain được ủy quyền riêng (như *.dev.example.com, *.staging.example.com) hoặc domain tách biệt cho môi trường phi sản xuất, không dùng chung một tên miền với split-DNS giữa staging và prod, và phân tách tài khoản quản lý DNS để tránh thao tác nhầm ở dev ghi đè bản ghi production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định các quy tắc đặt tên và quản lý bản ghi nhằm tránh trùng lặp, bản ghi mồ côi và thay đổi ngoài kiểm soát ra sao?"
+        knowledge: "Quản trị vòng đời bản ghi DNS (DNS Hygiene): quản lý mọi bản ghi qua Infrastructure as Code (Terraform/ExternalDNS) với code review, dọn dẹp bản ghi CNAME/A mồ côi khi xóa dịch vụ cloud (đặc biệt ngăn lỗ hổng Subdomain Takeover khi CNAME trỏ tới tài nguyên S3/Heroku/CDN đã bị giải phóng), và kiểm toán định kỳ các bản ghi không còn sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bộ nhớ đệm (Cache), TTL và Rollback thay đổi DNS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích TTL của một bản ghi DNS ảnh hưởng đến hiệu suất, tải máy chủ có thẩm quyền và độ mới dữ liệu như thế nào?"
+        knowledge: "Sự đánh đổi cốt lõi của TTL (Time To Live tính bằng giây): TTL cao (như 3600–86400s) giúp tỷ lệ cache hit tại recursive resolver rất cao, giảm độ trễ phân giải cho người dùng và giảm tải QPS/chi phí cho authoritative DNS, nhưng làm chậm thời gian lan truyền khi cần đổi địa chỉ IP hoặc xử lý sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn TTL cho tên miền dùng chung, API thường xuyên đổi địa chỉ và dịch vụ gần như cố định dựa trên những tiêu chí nào?"
+        knowledge: "Phân tầng TTL theo tần suất thay đổi và nhu cầu failover: bản ghi tĩnh ít đổi và chi phí tra cứu cao (NS, MX, TXT xác minh, bản ghi gốc) đặt TTL dài (vài giờ đến 24h); tên miền dịch vụ/API sau load balancer đặt TTL trung bình (300s); bản ghi phục vụ chuyển mạch failover nhanh hoặc CNAME trỏ tới tài nguyên động đặt TTL ngắn (30–60s) có cân nhắc chi phí truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu giảm TTL ngay lúc chuyển địa chỉ IP, các resolver đã cache bản ghi trước đó sẽ chịu ảnh hưởng gì và bạn sẽ xử lý ra sao?"
+        knowledge: "Hiểu quy luật TTL cũ vẫn có hiệu lực: giá trị TTL mới chỉ áp dụng cho các truy vấn phát sinh SAU khi bản ghi cũ trong cache hết hạn. Nếu bản ghi cũ đang có TTL 86400s (24h) mà mới hạ xuống 60s ngay tại thời điểm cắt chuyển, các resolver đã cache trước đó vẫn giữ IP cũ tới tối đa 24 giờ. Cách xử lý bắt buộc là hạ TTL xuống 60s trước thời điểm đổi IP ít nhất một khoảng thời gian bằng TTL cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lập kế hoạch thay đổi địa chỉ IP của dịch vụ có lưu lượng cao để hạn chế gián đoạn do DNS cache ra sao?"
+        knowledge: "Quy trình đổi IP không gián đoạn (Zero-Downtime DNS Cutover): (1) Hạ TTL xuống mức thấp (60s) trước tối thiểu bằng TTL cũ; (2) Vận hành song song cả IP cũ và IP mới (hoặc cấu hình proxy từ IP cũ sang IP mới) để không làm rơi bất kỳ client nào còn cache IP cũ; (3) Đổi bản ghi DNS sang IP mới; (4) Theo dõi lưu lượng truy cập vào IP cũ giảm về gần 0 rồi mới tắt hạ tầng cũ và nâng TTL trở lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích positive caching và negative caching giúp recursive resolver giảm số lượng truy vấn như thế nào?"
+        knowledge: "Hai cơ chế đệm của recursive resolver: Positive Caching lưu các bản ghi câu trả lời thành công (theo TTL của từng RRset) để trả ngay cho nhiều client khác; Negative Caching (RFC 2308) lưu các câu trả lời NXDOMAIN và NODATA để tránh việc client lặp lại truy vấn liên tục làm quá tải root/TLD/authoritative server cho các tên miền không tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định TTL của phản hồi NXDOMAIN dựa trên thông tin SOA và cơ chế negative caching ra sao?"
+        knowledge: "Quy tắc tính Negative Cache TTL (RFC 2308): khi authoritative server trả NXDOMAIN hoặc NODATA, nó đính kèm bản ghi SOA của zone trong phần Authority. Recursive resolver sẽ lấy giá trị nhỏ hơn giữa trường Minimum TTL (trường cuối cùng của SOA) và TTL của chính bản ghi SOA đó làm thời hạn cache âm (thường giới hạn thêm bởi trần cấu hình của resolver)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chẩn đoán tình huống một hostname mới tạo chưa phân giải được do kết quả không tồn tại đã bị cache như thế nào?"
+        knowledge: "Hiện tượng Negative Cache Poisoning tự nhiên (Premature Query): nếu có người dùng/script truy vấn hostname mới trước khi bản ghi kịp xuất hiện trên tất cả authoritative server, recursive resolver sẽ cache NXDOMAIN trong suốt thời gian SOA Minimum TTL. Chẩn đoán bằng cách dig trực tiếp lên authoritative NS (đã có bản ghi) so với dig vào resolver (vẫn trả NXDOMAIN với TTL đếm ngược), và xử lý bằng cách chờ hết SOA negative TTL hoặc flush cache trên resolver nội bộ/công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích vai trò của cache trên hệ điều hành, ứng dụng, trình duyệt và recursive resolver khi thay đổi DNS như thế nào?"
+        knowledge: "Chuỗi nhiều tầng DNS Cache độc lập từ client ra ngoài: Browser cache (Chrome/Firefox tự giữ host cache riêng) -> Application/Runtime cache (như JVM networkaddress.cache.ttl mặc định cache rất lâu nếu không cấu hình, hoặc connection pool giữ kết nối TCP cũ tới IP cũ) -> OS Stub Resolver cache (systemd-resolved/nscd/Windows) -> Local/ISP Recursive Resolver cache. Mỗi tầng có cơ chế lưu giữ và làm mới khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định cache nào cần kiểm tra khi hai máy trong cùng mạng nhận hai kết quả DNS khác nhau ra sao?"
+        knowledge: "Quy trình cô lập tầng cache lệch dữ liệu: kiểm tra xem hai máy có trỏ cùng một IP recursive resolver không; thử truy vấn bằng dig trực tiếp vào từng IP resolver (bỏ qua OS/browser cache) xem câu trả lời và TTL còn lại khác nhau không; kiểm tra tệp /etc/hosts cục bộ, bộ nhớ đệm OS (resolvectl statistics) và xem ứng dụng/trình duyệt có bật DoH riêng hay cache nội bộ không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá tác động của cơ chế serve-stale khi authoritative DNS tạm không khả dụng và dữ liệu trong cache đã quá TTL ra sao?"
+        knowledge: "Cơ chế Serve-Stale (RFC 8767): cho phép recursive resolver tiếp tục trả lại bản ghi đã hết hạn TTL (với TTL rất nhỏ như 30s) trong một khoảng thời gian ân hạn khi authoritative server không phản hồi/timeout (thay vì trả SERVFAIL làm sập hoàn toàn dịch vụ). Đánh đổi là tăng tính sẵn sàng chống sập DNS thượng nguồn nhưng có rủi ro trỏ về IP cũ nếu authoritative đang chuyển đổi đúng lúc bị lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt TTL trong DNS record với timeout của một kết nối HTTP hoặc TCP sau khi địa chỉ đã được phân giải như thế nào?"
+        knowledge: "Ranh giới giữa phân giải tên và vòng đời kết nối truyền tải: DNS TTL chỉ quy định thời gian cache địa chỉ IP trước khi thực hiện truy vấn phân giải mới; một khi socket TCP/HTTP keep-alive hoặc HTTP/2/gRPC connection pool đã kết nối tới IP cũ, kết nối đó vẫn tiếp tục truyền dữ liệu cho tới khi bị đóng bởi idle timeout, max-connection-age hoặc restart dù DNS TTL đã hết hạn từ lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế quy trình rollback thay đổi DNS khi một bản ghi mới gây lỗi nhưng cache còn lưu câu trả lời ra sao?"
+        knowledge: "Chiến lược Rollback DNS khẩn cấp: trước hết khôi phục ngay bản ghi cũ trên authoritative DNS (tăng SOA serial, giữ TTL ngắn trong suốt quá trình cutover để bản ghi lỗi hết hạn nhanh), xóa cache trên các recursive resolver công cộng (như Google/Cloudflare Flush Cache API) và resolver nội bộ nếu kiểm soát được, đồng thời chuyển hướng/proxy tạm ở tầng LB nếu cần phục hồi tức thì cho lượng người dùng còn dính cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra vì sao máy chủ trả TTL đúng nhưng một client vẫn tiếp tục kết nối đến địa chỉ cũ như thế nào?"
+        knowledge: "Các nguyên nhân phía client bám địa chỉ cũ dù authoritative/resolver đã trả IP mới với TTL đúng: (1) Ứng dụng dùng connection pooling giữ kết nối TCP/HTTP/2 hoặc gRPC dài không tái phân giải DNS; (2) Runtime ngôn ngữ (JVM Security/networkaddress.cache.ttl) tự cache vô thời hạn; (3) Trình duyệt giữ DoH/host cache riêng; (4) Tệp /etc/hosts cục bộ ghi đè hoặc có một lớp resolver trung gian phớt lờ TTL thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Truyền tải UDP, TCP, EDNS(0) và Phân mảnh gói"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả quá trình gửi truy vấn DNS qua UDP và giải thích ưu điểm của phương thức truyền tải này ra sao?"
+        knowledge: "Cơ chế phi kết nối (connectionless) của DNS trên UDP cổng 53: client gửi gói tin yêu cầu đơn lẻ chứa Transaction ID 16-bit và nhận gói phản hồi trực tiếp trong chỉ 1 RTT, không mất chi phí bắt tay TCP 3 bước hay duy trì trạng thái socket trên máy chủ, giúp resolver và authoritative server đạt thông lượng cực cao cho các truy vấn nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt những tình huống DNS sử dụng TCP ngay từ đầu với trường hợp cần thử lại qua TCP sau UDP ra sao?"
+        knowledge: "Phân loại sử dụng TCP cổng 53: DNS bắt buộc dùng TCP ngay từ đầu cho Zone Transfer (AXFR/IXFR) và khi client chủ động chọn TCP (dig +tcp) hoặc dùng DoT; còn trong truy vấn phân giải thông thường, client gửi qua UDP trước và chỉ tự động mở kết nối TCP thử lại khi nhận gói phản hồi UDP có bật cờ TC=1 (Truncated) do dữ liệu vượt quá giới hạn UDP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích ý nghĩa của cờ TC khi câu trả lời DNS vượt kích thước cho phép và client cần thử lại như thế nào?"
+        knowledge: "Vai trò cờ TC (Truncated - RFC 1035/6891): khi kích thước câu trả lời lớn hơn giới hạn UDP truyền thống (512 bytes) hoặc lớn hơn kích thước UDP payload mà client quảng bá qua EDNS(0), máy chủ đặt TC=1 và cắt bớt gói tin. Client/resolver nhận TC=1 không được dùng dữ liệu bị cắt mà phải mở kết nối TCP tới chính máy chủ đó để lấy toàn bộ phản hồi đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá tác động của EDNS(0) đến kích thước gói, khả năng gửi các tùy chọn mở rộng và tương thích mạng như thế nào?"
+        knowledge: "Cơ chế Extension Mechanisms for DNS (EDNS(0) - RFC 6891) thông qua bản ghi giả OPT ở phần Additional: cho phép nâng kích thước UDP payload vượt 512 bytes (khuyến nghị hiện đại 1232 bytes để vừa MTU IPv6 không phân mảnh), mở rộng không gian RCODE/cờ (như cờ DO cho DNSSEC) và mang các option như ECS, DNS Cookie; nhưng có thể gặp tương thích kém với firewall/middlebox cũ lọc gói DNS lớn hơn 512 bytes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích nguy cơ IP fragmentation đối với phản hồi DNS lớn và lựa chọn biện pháp hạn chế ra sao?"
+        knowledge: "Rủi ro của phân mảnh gói IP (IP Fragmentation) với phản hồi UDP DNS lớn (như DNSSEC, TXT SPF dài): nhiều firewall/router chặn các mảnh IP thứ hai trở đi (non-initial fragments) hoặc thiết bị NAT làm rơi mảnh gây timeout âm thầm, đồng thời dễ bị tấn công spoof mảnh ghép làm nhiễm cache. Biện pháp chuẩn (DNS Flag Day 2020) là giới hạn kích thước UDP buffer EDNS(0) ở 1232 bytes để tránh phân mảnh và fallback mượt sang TCP khi vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chẩn đoán trường hợp truy vấn bản ghi nhỏ thành công nhưng câu trả lời DNSSEC lớn lại timeout như thế nào?"
+        knowledge: "Khoanh vùng lỗi Path MTU / Firewall chặn gói DNS lớn hoặc chặn TCP: truy vấn bản ghi A nhỏ dưới 512 bytes đi qua UDP bình thường, nhưng khi bật DNSSEC (cờ DO=1) làm phản hồi DNSKEY/RRSIG vượt 1500 bytes (phân mảnh) hoặc buộc fallback sang TCP cổng 53 thì bị firewall/middlebox đánh rơi. Chẩn đoán bằng dig +bufsize=1232, dig +dnssec +tcp và kiểm tra bắt gói ICMP Fragmentation Needed / gói SYN TCP 53."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra firewall và network policy khi truy vấn DNS qua UDP hoạt động còn TCP cổng 53 bị chặn ra sao?"
+        knowledge: "Lỗi cấu hình tường lửa phổ biến chỉ mở UDP/53 mà quên TCP/53: hệ thống chạy ổn với truy vấn nhỏ nhưng hỏng đột ngột khi có bản ghi TXT nhiều chuỗi, câu trả lời có nhiều NS/A hoặc DNSSEC kích hoạt fallback TC=1 -> TCP. Kiểm tra bằng dig +tcp @server, nc -vz server 53 và rà soát Security Group/NetworkPolicy đảm bảo cho phép cả UDP và TCP trên cổng 53."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá giới hạn kích thước UDP payload ảnh hưởng đến phân mảnh gói và độ ổn định DNS trên các đường truyền ra sao?"
+        knowledge: "Quan hệ giữa MTU đường truyền (thường 1500 bytes Ethernet hoặc nhỏ hơn trên đường hầm VPN/PPPoE/GRE ~1400 bytes) và kích thước UDP DNS payload: nếu đặt EDNS buffer size quá lớn (4096 bytes), mọi phản hồi lớn trên đường hầm sẽ bị phân mảnh hoặc rớt gói; hạ xuống 1232 bytes (hoặc 1220–1280 bytes cho đường hầm) giúp tránh hoàn toàn IPv4/IPv6 fragmentation và ép những gói thật sự lớn chuyển sang TCP tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định nguyên nhân độ trễ DNS tăng khi resolver phải hỏi nhiều cấp authoritative server ra sao?"
+        knowledge: "Các yếu tố cộng dồn độ trễ khi cache miss: độ trễ RTT mạng tới TLD/authoritative ở vùng địa lý xa, chuỗi CNAME/NS delegation nhiều tầng không nằm cùng zone (out-of-bailiwick NS buộc resolver phân giải thêm tên của chính NS đó), các name server bị chậm hoặc hỏng khiến resolver phải chờ timeout rồi mới chuyển sang NS dự phòng, và bước xác thực chuỗi DNSSEC nhiều chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra các giới hạn timeout, retransmission và số lần thử lại của resolver theo hành vi ứng dụng như thế nào?"
+        knowledge: "Hành vi cấu hình stub resolver (như options timeout:N attempts:M rotate trong /etc/resolv.conf): mặc định glibc đợi tới 5 giây mỗi lần thử qua từng nameserver trong danh sách trước khi chuyển server kế tiếp, nên nếu server đầu tiên chết mà không có rotate/timeout ngắn sẽ gây nghẽn toàn bộ request ứng dụng. Cần đo kiểm độ trễ thực tế, cấu hình timeout hợp lý (1–2s), chạy local cache (NodeLocal/systemd-resolved) và kiểm tra trình tự ưu tiên server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo mật DNS: DNSSEC và Phòng chống tấn công DNS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích DNSSEC bảo vệ tính xác thực và toàn vẹn của phản hồi DNS thông qua những cơ chế nào?"
+        knowledge: "DNSSEC (Domain Name System Security Extensions) bổ sung chữ ký số mật mã khóa bất đối xứng vào dữ liệu DNS để validating resolver xác minh hai tính chất: nguồn gốc xác thực (data origin authentication — dữ liệu thực sự do chủ zone phát hành) và toàn vẹn dữ liệu (data integrity — không bị sửa đổi trên đường truyền bởi kẻ tấn công hay proxy giả mạo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt DNSSEC với mã hóa lưu lượng DNS theo nguy cơ bảo mật mà mỗi cơ chế giải quyết ra sao?"
+        knowledge: "Hai lớp bảo mật bổ sung cho nhau chứ không thay thế nhau: DNSSEC ký số dữ liệu ở authoritative server giúp chống giả mạo/cache poisoning dữ liệu DNS, nhưng toàn bộ truy vấn và câu trả lời vẫn truyền dạng rõ (ai nghe lén mạng cũng biết bạn truy vấn tên miền nào); trong khi DNS mã hóa (DoT/DoH/DoQ) bảo mật tính riêng tư và chống sửa đổi trên chặng client–resolver nhưng không tự chứng minh dữ liệu từ authoritative có bị giả trước đó hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả vai trò của DNSKEY, RRSIG và DS trong chuỗi tin cậy DNSSEC từ zone cha đến zone con như thế nào?"
+        knowledge: "Chuỗi tin cậy (Chain of Trust) bắt đầu từ khóa gốc (Root Trust Anchor) cài sẵn trên resolver: tại mỗi zone, RRSIG chứa chữ ký số của từng RRset được ký bằng khóa riêng; DNSKEY chứa khóa công khai dùng để kiểm tra RRSIG; và DS (Delegation Signer) lưu tại zone cha chứa mã băm (digest) của KSK DNSKEY của zone con, nối liền tin cậy từ root -> TLD -> domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích cách validating resolver kiểm tra chữ ký DNSSEC và xử lý trường hợp xác thực thất bại ra sao?"
+        knowledge: "Quy trình xác thực tại Validating Resolver: tải các bản ghi mục tiêu kèm RRSIG và DNSKEY, đối chiếu DNSKEY của zone con với bản ghi DS ở zone cha (tính ngược lên tới Root Trust Anchor) và kiểm tra thời hạn chữ ký (inception/expiration). Nếu bất kỳ chữ ký nào sai, hết hạn, hoặc có DS ở cha nhưng thiếu chữ ký/DNSKEY ở con (broken chain), resolver từ chối trả IP và trả về mã SERVFAIL (trừ khi client gửi cờ CD=1)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt vai trò của KSK và ZSK trong quản lý khóa DNSSEC và lựa chọn quy trình thay khóa như thế nào?"
+        knowledge: "Phân tách cặp khóa trong DNSSEC: ZSK (Zone Signing Key) ký toàn bộ các RRset dữ liệu trong zone, thay định kỳ thường xuyên hơn (rollover nội bộ qua Pre-Publish ZSK mà không cần đụng tới DS ở zone cha); KSK (Key Signing Key) chỉ ký tập DNSKEY (tạo độ tin cậy cho ZSK) và mã băm của nó được đẩy lên bản ghi DS ở zone cha, nên KSK rollover (Double-Signature/Double-DS) phức tạp hơn và phải tôn trọng TTL cache của DS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lên kế hoạch bật DNSSEC cho zone đang hoạt động mà vẫn bảo đảm DS ở zone cha được cập nhật đúng thời điểm ra sao?"
+        knowledge: "Trình tự bật DNSSEC an toàn không gây sập phân giải: (1) Ký hoàn chỉnh zone tại authoritative server (sinh DNSKEY và RRSIG cho mọi bản ghi) và kiểm tra xác thực nội bộ thành công; (2) Chỉ SAU KHI dữ liệu đã ký ổn định trên mọi primary/secondary server, mới gửi bản ghi DS tương ứng lên registrar/zone cha. Nếu đẩy DS lên cha trước khi zone con được ký, các validating resolver sẽ trả SERVFAIL ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phát hiện và khôi phục tình huống DNSSEC bị lỗi sau khi thay khóa hoặc đổi nhà cung cấp DNS như thế nào?"
+        knowledge: "Lỗi thường gặp khi chuyển DNS provider mà quên xóa/cập nhật DS ở registrar: zone mới chưa ký hoặc dùng khóa khác nhưng zone cha vẫn giữ DS cũ gây lỗi DNSSEC validation (SERVFAIL trên 1.1.1.1/8.8.8.8). Phát hiện bằng công cụ kiểm tra chuỗi tin cậy (DNSViz, Verisign DNSSEC Debugger, dig +cd vs không +cd); khôi phục nhanh bằng cách tạm gỡ DS tại registrar (đợi TTL DS hết hạn) hoặc nạp đúng cặp khóa/DS mới đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích NSEC và NSEC3 hỗ trợ xác thực phản hồi không tồn tại như thế nào?"
+        knowledge: "Authenticated Denial of Existence: vì DNSSEC không thể ký trước vô hạn tên không tồn tại, authoritative server trả về bản ghi NSEC (nối thành vòng tròn các tên tồn tại kế tiếp theo thứ tự chữ cái) hoặc NSEC3 (dùng giá trị băm SHA-1 có salt của tên miền) đã được ký RRSIG để chứng minh chắc chắn tên được hỏi nằm trong khoảng trống không có bản ghi. NSEC3 giúp chống hành vi quét liệt kê toàn bộ tên miền trong zone (zone walking) dễ dàng như NSEC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích các cờ DO, AD và CD khi dùng công cụ DNS để kiểm tra xác thực DNSSEC ra sao?"
+        knowledge: "Ý nghĩa ba cờ chẩn đoán DNSSEC: DO (DNSSEC OK — bit trong EDNS OPT header, client/resolver gửi đi để yêu cầu trả kèm RRSIG/NSEC); AD (Authenticated Data — resolver đặt trong phản hồi báo hiệu toàn bộ câu trả lời đã vượt qua xác thực DNSSEC thành công); CD (Checking Disabled — client gửi đi yêu cầu resolver bỏ qua kiểm tra DNSSEC, dùng cực kỳ hữu ích khi debug bằng dig +cd để xem dữ liệu gốc bị lỗi DNSSEC trả SERVFAIL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá rủi ro khi tắt kiểm tra DNSSEC chỉ để làm cho một tên miền đang lỗi phân giải trở lại như thế nào?"
+        knowledge: "Rủi ro bảo mật nghiêm trọng của việc tắt DNSSEC validation toàn cục trên resolver doanh nghiệp (hoặc ép client gửi CD=1): nó vô hiệu hóa lớp bảo vệ toàn vẹn cho TẤT CẢ các tên miền khác, mở cửa lại cho tấn công DNS cache poisoning/spoofing chèn IP độc hại để đánh cắp thông tin đăng nhập hoặc chuyển hướng email/API. Chỉ có thể tạo ngoại lệ tạm thời có thời hạn rất ngắn cho đúng một domain đang sự cố (NTA - Negative Trust Anchor) trong lúc phối hợp khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra sự khác nhau giữa DNS poisoning, spoofing và việc thay đổi bản ghi hợp lệ tại máy chủ có thẩm quyền ra sao?"
+        knowledge: "Phân biệt ba tình huống đổi IP bất ngờ: DNS Spoofing là giả mạo gói trả lời trên đường truyền hoặc tấn công MITM nhắm vào một truy vấn đơn lẻ; DNS Cache Poisoning chèn bản ghi giả thành công vào bộ nhớ đệm của recursive resolver khiến hàng loạt người dùng bị chuyển hướng trong suốt TTL; trong khi thay đổi hợp lệ tại authoritative sẽ đồng bộ đúng SOA serial và chữ ký RRSIG (DNSSEC AD=1) trên toàn bộ authoritative NS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích vì sao ngẫu nhiên hóa transaction ID và source port giúp giảm nguy cơ cache poisoning như thế nào?"
+        knowledge: "Cơ chế phòng thủ chống Off-Path Spoofing (lỗ hổng Kaminsky 2008): trước đây attacker chỉ cần đoán đúng Transaction ID 16-bit (65.536 khả năng) để giả mạo gói trả lời UDP tới cổng cố định 53 của resolver. Ngẫu nhiên hóa đồng thời cả 16-bit Transaction ID và ~16-bit Ephemeral Source Port mở rộng không gian đoán lên hàng tỷ tổ hợp (32-bit entropy), kết hợp 0x20 bit encoding và DNS Cookies làm cho tấn công đoán mù gần như bất khả thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế giới hạn recursion và kiểm soát truy cập để tránh biến DNS resolver thành open resolver ra sao?"
+        knowledge: "Ngăn chặn Open Resolver (vốn dễ bị lợi dụng làm công cụ khuếch đại DDoS và nhiễm độc cache): cấu hình nghiêm ngặt allow-recursion / access-control trên resolver nội bộ chỉ cho phép dải IP mạng nội bộ/VPN truy vấn đệ quy; chặn cổng 53 từ Internet vào resolver nội bộ ở firewall; và tắt hoàn toàn recursion (recursion no) trên các máy chủ authoritative công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích cách DNS amplification lợi dụng phản hồi lớn và đề xuất biện pháp giảm thiểu cho authoritative DNS như thế nào?"
+        knowledge: "Cơ chế DNS Amplification DDoS: kẻ tấn công gửi truy vấn rất nhỏ (~60 bytes, giả mạo IP nguồn là IP nạn nhân) hỏi loại bản ghi trả về gói cực lớn (ANY, TXT, DNSKEY/RRSIG lên tới vài nghìn bytes — hệ số khuếch đại 20x–50x). Biện pháp giảm thiểu ở authoritative server gồm bật Response Rate Limiting (RRL - RFC), hạn chế/thu gọn phản hồi truy vấn ANY (RFC 8482), hạ kích thước UDP payload và giữ zone sạch không chứa bản ghi TXT thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định cơ chế DNS rebinding có thể ảnh hưởng đến ứng dụng web và mạng nội bộ như thế nào?"
+        knowledge: "Kỹ thuật tấn công DNS Rebinding: tên miền độc hại ban đầu phân giải về IP công cộng của attacker (với TTL cực thấp 0–1s) để trình duyệt tải mã JavaScript trong cùng Origin; ngay sau đó attacker đổi bản ghi DNS sang IP nội bộ (127.0.0.1, 169.254.169.254 cloud metadata, 10.x) khiến script trên trình duyệt vượt qua Same-Origin Policy đọc dữ liệu dịch vụ nội bộ không có xác thực. Phòng chống bằng Host header validation trên dịch vụ nội bộ và cấu hình DNS Rebind Protection (chặn resolver công cộng trả về IP private)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế ghi log truy vấn DNS phục vụ điều tra sự cố mà vẫn bảo vệ thông tin nhạy cảm của người dùng ra sao?"
+        knowledge: "Cân bằng quan sát bảo mật và quyền riêng tư (DNS Query Logging & Privacy): cấu hình dnstap hiệu năng cao tránh nghẽn I/O ở QPS lớn; lọc/băm IP nguồn người dùng (hoặc cắt phần cuối IPv4/IPv6 khi lưu dài hạn) để không lập hồ sơ hành vi cá nhân, tránh giải mã hoặc lưu các nhãn con nhạy cảm nếu không phục vụ điều tra sự cố cụ thể, và áp dụng retention ngắn có phân quyền chặt chẽ cho log chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "DNS mã hóa (DoT, DoH, DoQ) và Bảo mật truyền tải"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt DNS over TLS, DNS over HTTPS và DNS over QUIC theo kết nối, triển khai và khả năng quản trị như thế nào?"
+        knowledge: "So sánh ba giao thức DNS mã hóa: DoT (RFC 7858) chạy trên TCP+TLS ở cổng riêng 853 (dễ nhận diện và quản lý ở firewall doanh nghiệp); DoH (RFC 8484) đóng gói DNS trong HTTPS trên cổng 443 (hòa lẫn với lưu lượng web thông thường, dễ vượt tường lửa và tận dụng HTTP/2/HTTP/3 nhưng khó kiểm soát/lọc mạng nội bộ); DoQ (RFC 9250) chạy trên QUIC (UDP+TLS 1.3, cổng 853) giảm RTT thiết lập kết nối, loại bỏ head-of-line blocking của TCP và hỗ trợ di chuyển mạng tốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn DoT hoặc DoH cho client doanh nghiệp dựa trên yêu cầu riêng tư, độ trễ và kiểm soát chính sách ra sao?"
+        knowledge: "Tiêu chí chọn DoT vs DoH trong doanh nghiệp: DoT thường được ưu tiên cho hệ điều hành, router và forwarder nội bộ vì chạy cổng riêng 853 giúp kiểm soát firewall rõ ràng và không mang overhead của HTTP headers; DoH phù hợp cho trình duyệt, ứng dụng di động hoặc môi trường bị hạn chế chỉ mở cổng 443. Cần gắn cấu hình thiết bị đầu cuối (MDM) trỏ về DoT/DoH resolver nội bộ của công ty thay vì resolver công cộng bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định phạm vi bảo vệ của DNS mã hóa trên kết nối client đến resolver và những đoạn truyền còn lại ra sao?"
+        knowledge: "Giới hạn 'First-Hop Encryption' của DoT/DoH/DoQ: các giao thức này chỉ mã hóa chặng truyền từ Stub Resolver (client) tới Recursive Resolver (ngăn ISP/Wi-Fi công cộng nghe lén hoặc chặn sửa gói tin); chặng từ Recursive Resolver hỏi ra Root/TLD/Authoritative Server phần lớn vẫn đi qua UDP/TCP cổng 53 không mã hóa (trừ một số triển khai ADoT đang mở rộng) và bản thân recursive resolver vẫn nhìn thấy toàn bộ lịch sử truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phát hiện tình huống trình duyệt sử dụng DoH riêng khiến chính sách phân giải DNS nội bộ bị bỏ qua ra sao?"
+        knowledge: "Hiện tượng Bypass DNS doanh nghiệp qua Browser DoH: khi trình duyệt tự bật DoH tới Cloudflare/Google, lưu lượng cổng 53 nội bộ biến mất (không phân giải được tên miền intranet nội bộ, bỏ qua DNS filtering/logging bảo mật), thay vào đó xuất hiện kết nối HTTPS cổng 443 tới các IP/domain của nhà cung cấp DoH. Phát hiện qua kiểm tra cài đặt trình duyệt/GPO, log firewall tới danh sách endpoint DoH công cộng và quan sát không có query nội bộ tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn cách quản lý resolver mã hóa trong mạng có chính sách lọc miền và yêu cầu giám sát truy cập như thế nào?"
+        knowledge: "Kiến trúc kiểm soát DNS mã hóa doanh nghiệp (Enterprise Encrypted DNS Governance): không nên chỉ chặn mù quáng mọi kết nối ra ngoài mà phải cung cấp chính thức dịch vụ DoT/DoH nội bộ có lọc bảo mật (RPZ/Threat Intel) và logging tập trung; triển khai chính sách trình duyệt/OS (MDM/GPO) ép dùng resolver nội bộ hoặc phát tín hiệu canary domain (như use-application-dns.net) để trình duyệt tự động tắt DoH ngoài khi đang ở mạng công ty."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá các rủi ro về quyền riêng tư khi tập trung toàn bộ truy vấn DNS của người dùng vào một nhà cung cấp resolver như thế nào?"
+        knowledge: "Rủi ro tập trung dữ liệu (DNS Centralization): dù mã hóa đường truyền bảo vệ khỏi ISP/mạng cục bộ, việc dồn toàn bộ truy vấn vào một nhà cung cấp DoH/DoT duy nhất tạo ra điểm tập trung dữ liệu hành vi duyệt web khổng lồ (ai truy cập gì lúc nào). Cách giảm thiểu gồm chọn resolver có chính sách không lưu log (no-logs audited), hoặc dùng Oblivious DoH (ODoH - RFC 9230) tách rời IP người dùng khỏi nội dung truy vấn qua proxy trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế giải pháp phát hiện truy vấn DNS bất thường mà không dựa hoàn toàn vào việc đọc nội dung của lưu lượng đã mã hóa ra sao?"
+        knowledge: "Phát hiện mối đe dọa khi DNS được mã hóa (TLS/HTTPS): thu thập log trực tiếp tại điểm cuối recursive resolver nội bộ (nơi giải mã truy vấn hợp pháp của công ty) để phát hiện DGA (Domain Generation Algorithms), DNS tunneling (tên miền dài bất thường, tỷ lệ TXT/NULL cao) hoặc C2 domain; đồng thời ở tầng mạng kết hợp phân tích lưu lượng/SNI/hành vi kết nối đích sau phân giải và endpoint EDR telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích sự khác biệt giữa DNSSEC, TLS certificate và xác minh HTTPS khi người dùng truy cập một website như thế nào?"
+        knowledge: "Ba lớp xác thực nối tiếp trong kết nối Web an toàn: (1) DNSSEC xác minh tính toàn vẹn của bản ghi DNS (chắc chắn IP nhận được đúng là do chủ zone công bố, nhưng không xác minh máy chủ ở IP đó có thật sự là web server hợp lệ hay mã hóa dữ liệu HTTP); (2) TLS Certificate + HTTPS xác minh danh tính máy chủ web khớp với tên miền qua chuỗi CA và mã hóa toàn bộ nội dung HTTP (nhưng cần DNS để tìm tới IP ban đầu); kết hợp DANE (TLSA) hoặc CAA giúp gắn kết chặt hơn tầng DNS với chứng chỉ TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Vận hành DNS trên Cloud và Hybrid Cloud"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế kiến trúc DNS public trên cloud có nhiều zone, tài khoản và nhóm chịu trách nhiệm ra sao?"
+        knowledge: "Mô hình quản trị đa tài khoản DNS trên Cloud: đặt tên miền gốc (apex zone) trong tài khoản nền tảng tập trung (Network/Shared Services Account) với kiểm soát thay đổi chặt chẽ, rồi ủy quyền (delegate qua bản ghi NS) từng subdomain theo môi trường/sản phẩm (dev, prod, team-a) sang các cloud account riêng của từng nhóm để tăng tự chủ và cô lập bán kính ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt public DNS zone và private DNS zone trong cloud khi một tên miền có thể dùng cho cả Internet và mạng riêng như thế nào?"
+        knowledge: "Cơ chế Public Hosted Zone vs Private Hosted Zone (gắn vào VPC/VNet cụ thể): resolver nội bộ của cloud VPC ưu tiên kiểm tra Private Zone trước nếu tên khớp với zone gắn vào VPC đó; nếu một tên miền vừa có trên Public Zone vừa khai báo Private Zone trùng tên (split-horizon), mọi bản ghi công khai khác không được khai báo lại trong Private Zone có thể không tự động fallback ra Public Zone tùy nhà cung cấp cloud (dẫn tới NXDOMAIN nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức phân giải DNS giữa mạng doanh nghiệp và cloud VPC/VNet qua forwarding rule hoặc resolver endpoint như thế nào?"
+        knowledge: "Kiến trúc Hybrid DNS hai chiều (ví dụ AWS Route 53 Resolver Inbound/Outbound Endpoints hoặc Azure Private DNS Resolver): đặt Inbound Endpoint trong VPC để DNS nội bộ on-premises chuyển tiếp truy vấn tên miền cloud vào giải quyết Private Hosted Zone; và đặt Outbound Endpoint kèm Conditional Forwarding Rules để các máy ảo trên cloud hỏi ngược về DNS doanh nghiệp cho tên miền nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra nguy cơ vòng lặp DNS forwarding giữa on-premises và cloud khi hai phía cùng chuyển tiếp truy vấn cho nhau ra sao?"
+        knowledge: "Lỗi Forwarding Loop trong Hybrid DNS: xảy ra khi hai phía cấu hình chuyển tiếp trùng cùng một domain hoặc wildcard rộng (ví dụ cloud forward example.com về on-prem, trong khi on-prem lại forward chính example.com về cloud VPC), khiến gói tin lặp vô hạn cho tới khi cạn tài nguyên/timeout và trả SERVFAIL. Cần kiểm tra chính xác phạm vi domain rule ở cả hai đầu, tách rõ subdomain và giám sát QPS/packet capture ở resolver endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá ảnh hưởng của alias record hoặc tính năng tương đương do cloud cung cấp tới cấu hình tại zone apex như thế nào?"
+        knowledge: "Lợi ích và giới hạn của Cloud Alias / CNAME Flattening (như Route 53 Alias, Azure Alias, Cloudflare Flattening): giải quyết được bài toán trỏ zone apex (example.com) sang Load Balancer/CDN có IP thay đổi động mà vẫn trả về bản ghi A/AAAA hợp lệ (không vi phạm quy tắc cấm CNAME ở apex) và tự động cập nhật khi LB mở rộng. Giới hạn là tính năng này đặc thù theo nhà cung cấp cloud, không di động nguyên vẹn qua zone file BIND chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế health check, failover DNS và TTL cho dịch vụ chạy trên nhiều vùng cloud với yêu cầu phục hồi nhanh ra sao?"
+        knowledge: "Kiến trúc Active-Active / Active-Passive Multi-Region DNS Failover: cấu hình DNS Health Check từ nhiều điểm quan sát toàn cầu kiểm tra endpoint readiness của từng vùng, đặt TTL bản ghi chính thấp (30–60s) để rút ngắn thời gian chuyển hướng khi một vùng sập, sử dụng chính sách Failover (Primary/Secondary) hoặc Weighted/Latency kèm failover dự phòng, và luôn lưu ý độ trễ đuôi cache của client không phải tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm chứng một thay đổi DNS qua infrastructure as code trước khi áp dụng lên môi trường production như thế nào?"
+        knowledge: "Quy trình GitOps cho DNS (Terraform/OpenTofu/OctoDNS/DNSControl): lưu toàn bộ bản ghi zone dưới dạng mã nguồn; trong PR chạy bước plan/preview để thấy rõ diff từng bản ghi thêm/sửa/xóa, kiểm tra lint phát hiện xung đột CNAME/apex, thiếu dấu chấm cuối FQDN, TTL bất thường hay xóa nhầm bản ghi cốt lõi (MX/NS/CAA/TXT xác minh); sau khi apply dùng dig kiểm tra trực tiếp trên authoritative server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tổ chức quyền thay đổi zone và audit log trên cloud để tránh sửa nhầm bản ghi quan trọng như thế nào?"
+        knowledge: "Quản trị truy cập và kiểm toán DNS Cloud: chỉ cấp quyền ghi zone production cho pipeline CI/CD và khóa sửa tay từ console (hoặc giới hạn quyền theo từng subdomain/zone tách biệt), bật CloudTrail/Activity Log ghi lại mọi thay đổi bản ghi, thiết lập cảnh báo tức thì khi có thay đổi lên bản ghi gốc (NS, SOA, MX, CAA, DS) hoặc có thay đổi ngoài pipeline IaC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý việc chuyển nhà cung cấp DNS có thay đổi danh sách authoritative name server mà vẫn giữ dịch vụ liên tục ra sao?"
+        knowledge: "Quy trình di chuyển DNS Provider không downtime (Zero-Downtime DNS Migration): (1) Nếu đang bật DNSSEC, tạm gỡ DS hoặc phối hợp quy trình đa ký (multi-signer) trước để không gãy chuỗi tin cậy; (2) Nhập và đối chiếu 100% bản ghi sang nhà cung cấp mới (kiểm tra bằng dig vào NS mới); (3) Hạ TTL của bản ghi NS và bản ghi chính nếu cần; (4) Đổi danh sách NS tại Registrar; (5) Duy trì nhà cung cấp cũ hoạt động đồng bộ song song thêm ít nhất 48–72 giờ (vượt qua TTL của TLD NS) trước khi tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "DNS trong Kubernetes và CoreDNS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách một Pod trong Kubernetes phân giải tên Service và gọi tới ứng dụng khác trong cluster như thế nào?"
+        knowledge: "Chuỗi phân giải nội bộ Kubernetes: Pod có tệp /etc/resolv.conf trỏ về ClusterIP của dịch vụ DNS (CoreDNS/kube-dns) kèm danh sách search domain theo namespace; khi ứng dụng gọi tên Service, stub resolver gửi truy vấn tới CoreDNS IP -> kube-proxy/CNI định tuyến gói tin tới một Pod CoreDNS khỏe mạnh -> CoreDNS tra cứu Kubernetes API cache trả về ClusterIP (hoặc Pod IPs với headless) -> client kết nối tới ClusterIP được kube-proxy/eBPF cân bằng tải về Pod đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của CoreDNS và cấu hình DNS của Pod trong quá trình phân giải tên miền nội bộ như thế nào?"
+        knowledge: "CoreDNS đóng vai trò máy chủ DNS trung tâm trong cluster thông qua chuỗi plugin (kubernetes để phục vụ zone cluster.local, cache để đệm kết quả, forward để đẩy tên miền ngoài ra upstream VPC/Internet). Trong mỗi Pod, trường dnsPolicy (mặc định ClusterFirst) quyết định cách kubelet sinh /etc/resolv.conf (nameserver, search, options ndots:5) định hình thứ tự và số lượng truy vấn phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt tên ngắn, tên theo namespace và fully qualified service name trong Kubernetes như thế nào?"
+        knowledge: "Ba dạng tên gọi Service theo quy chuẩn Kubernetes DNS: tên ngắn (<service>, chỉ hoạt động nếu gọi từ Pod trong cùng namespace nhờ search domain đầu tiên); tên theo namespace (<service>.<namespace>, cần thiết khi gọi xuyên namespace); và tên đầy đủ FQDN (<service>.<namespace>.svc.cluster.local., bỏ qua chuỗi tìm kiếm search domains giúp giảm số truy vấn thừa và tránh hiểu nhầm tên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng Service thông thường và headless Service để thay đổi cách DNS trả lời cho client như thế nào?"
+        knowledge: "Phân biệt bản ghi DNS trả về: Service thông thường (ClusterIP) trả về đúng 1 bản ghi A là địa chỉ Virtual IP (ClusterIP) cố định do kube-proxy định tuyến xuống các Pod; Headless Service (clusterIP: None) không cấp VIP mà CoreDNS trả về trực tiếp danh sách nhiều bản ghi A tương ứng với IP của từng Pod sẵn sàng (Endpoint/EndpointSlice), giúp client/driver (như Kafka, Cassandra, gRPC) tự cân bằng tải hoặc kết nối trực tiếp từng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả vai trò của DNS đối với StatefulSet khi ứng dụng cần tìm từng Pod theo tên ổn định như thế nào?"
+        knowledge: "Cơ chế Stable Network Identity của StatefulSet kết hợp Headless Service (serviceName): mỗi Pod được gán một tên miền cố định theo chỉ số thứ tự (<pod-name>-<ordinal>.<headless-svc>.<namespace>.svc.cluster.local). Ngay cả khi Pod bị khởi động lại và nhận IP mới, CoreDNS tự động cập nhật bản ghi A tương ứng để các node khác trong cụm cơ sở dữ liệu phân tán (PostgreSQL/ZooKeeper/MongoDB) luôn tìm đúng thành viên cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra bản ghi DNS cho một Service chưa có endpoint sẵn sàng và xác định hành vi mong đợi ra sao?"
+        knowledge: "Hành vi theo loại Service và cài đặt publishNotReadyAddresses: Service ClusterIP vẫn giữ ClusterIP cố định nên CoreDNS vẫn trả về IP của Service dù không có Pod Ready (kết nối sẽ bị timeout/connection refused ở tầng kube-proxy); trong khi Headless Service mặc định chỉ tạo bản ghi A cho các Pod Ready trong Endpoints/EndpointSlice, nên nếu chưa có Pod sẵn sàng, truy vấn sẽ trả NXDOMAIN/NODATA (trừ khi bật publishNotReadyAddresses: true)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích ý nghĩa của search domains và ndots trong resolv.conf của Pod đối với số lượng truy vấn và độ trễ như thế nào?"
+        knowledge: "Cơ chế khuếch đại truy vấn do ndots:5 mặc định của Kubernetes: bất kỳ tên miền nào có ít hơn 5 dấu chấm (ví dụ api.stripe.com chỉ có 2 dấu chấm) đều được stub resolver coi là chưa đầy đủ và tự động ghép lần lượt với 3–4 search domains nội bộ (<ns>.svc.cluster.local, svc.cluster.local, cluster.local, ec2.internal...) trước khi thử truy vấn tên gốc — biến 1 lần tra cứu thành 4–5 lần hỏi A+AAAA (8–10 gói tin), làm tăng đột biến tải CoreDNS và độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích nguy cơ truy vấn DNS tăng đột biến khi ứng dụng liên tục gọi hostname bên ngoài từ Kubernetes như thế nào?"
+        knowledge: "Tác động dây chuyền khi gọi domain ngoài với lưu lượng cao trong K8s: kết hợp ndots:5 + truy vấn song song A và AAAA + không tái sử dụng connection pool/DNS cache ở ứng dụng tạo ra bão NXDOMAIN/NODATA đổ dồn vào CoreDNS và upstream VPC resolver (dễ chạm giới hạn gói tin/giây của cloud VPC như 1024 packets/s per ENI trên AWS). Cách giảm triệt để gồm viết FQDN có dấu chấm cuối (api.stripe.com.), hạ ndots:2 qua dnsConfig, bật NodeLocal DNSCache và reuse HTTP connection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ chọn sử dụng NodeLocal DNSCache trong Kubernetes dựa trên những chỉ số về độ trễ và tải CoreDNS nào?"
+        knowledge: "Vai trò và tiêu chí triển khai NodeLocal DNSCache (DaemonSet chạy trên từng Worker Node): giảm tải CPU/RAM trên cụm CoreDNS trung tâm, tránh điểm nghẽn bảng conntrack (race condition UDP conntrack SNAT gây drop gói/chậm 5s trên Linux kernel cũ) khi đi qua ClusterIP kube-proxy, và hạ p99 DNS lookup latency từ vài mili-giây/vài giây xuống dưới 1ms tại node. Nên cân nhắc khi thấy CoreDNS CPU cao, lỗi conntrack drops hoặc p99 DNS latency tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ chẩn đoán việc Pod phân giải được tên Service nội bộ nhưng không phân giải được tên miền Internet bằng những bước nào?"
+        knowledge: "Khoanh vùng lỗi tầng Forward/Upstream của CoreDNS: nếu tên nội bộ cluster.local chạy tốt chứng tỏ Pod kết nối được tới CoreDNS và plugin kubernetes hoạt động; lỗi nằm ở chặng CoreDNS đẩy ra ngoài (plugin forward). Cần kiểm tra Corefile (forward . /etc/resolv.conf hay upstream IP nào), kiểm tra log Pod CoreDNS xem có timeout/REFUSED từ upstream không, kiểm tra NetworkPolicy/Security Group cho phép CoreDNS Pod ra cổng 53 UDP/TCP tới upstream DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xử lý trường hợp DNS hoạt động trong một namespace nhưng thất bại ở namespace khác do tên gọi hoặc network policy ra sao?"
+        knowledge: "Hai nguyên nhân phổ biến gây lỗi phân giải theo namespace: (1) Ứng dụng dùng tên ngắn <service> thay vì <service>.<namespace> khi gọi chéo namespace; (2) NetworkPolicy ở namespace bị lỗi có quy tắc Egress mặc định chặn (default-deny egress) mà quên mở ngoại lệ cho phép lưu lượng UDP/TCP cổng 53 tới namespace kube-system (nhãn k8s-app: kube-dns) hoặc tới NodeLocal DNSCache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt sự cố DNS với sự cố Service routing khi lookup trả địa chỉ thành công nhưng kết nối ứng dụng vẫn thất bại như thế nào?"
+        knowledge: "Phân tách ranh giới DNS và L4/L7 Service Routing: nếu nslookup/dig trong Pod trả về đúng ClusterIP/PodIP nhanh chóng, DNS đã hoàn thành nhiệm vụ. Lỗi kết nối sau đó (timeout/connection refused) thuộc về tầng mạng/Service: kiểm tra Endpoints/EndpointSlice có Pod Ready không, selector của Service có khớp label của Pod không, targetPort có khớp cổng lắng nghe của container không, hoặc kube-proxy/CNI/NetworkPolicy ingress có chặn lưu lượng tới Pod đích không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Công cụ truy vấn và Chẩn đoán DNS (dig, nslookup, Packet Capture)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng dig để truy vấn một loại bản ghi cụ thể và chỉ định máy chủ DNS cần kiểm tra ra sao?"
+        knowledge: "Cú pháp nền tảng của dig: dig @<server_ip_hoac_host> <ten_mien> <loai_ban_ghi> (ví dụ dig @1.1.1.1 example.com MX hoặc dig @ns1.example.com api.example.com AAAA +short). Việc chỉ định rõ @server giúp cô lập kiểm tra trực tiếp từng recursive resolver hoặc từng authoritative server cụ thể thay vì phụ thuộc vào resolver mặc định của hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đọc kết quả dig gồm status, flags, answer, authority, additional và query time để hình thành giả thuyết sự cố như thế nào?"
+        knowledge: "Đọc hiểu có hệ thống đầu ra dig: kiểm tra status (NOERROR/NXDOMAIN/SERVFAIL/REFUSED) và flags (aa cho biết trả lời trực tiếp từ authoritative, rd/ra cho recursion, tc cho gói bị cắt cần TCP, ad cho DNSSEC hợp lệ); kiểm tra Answer (giá trị, chuỗi CNAME, TTL còn lại); kiểm tra Authority (NS referral hoặc SOA khi NODATA/NXDOMAIN); và Query time + SERVER IP để đánh giá độ trễ và xác nhận đúng máy chủ trả lời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng dig +trace để tìm vị trí trong chuỗi delegation nơi tên miền bắt đầu thất bại ra sao?"
+        knowledge: "Cơ chế của dig +trace: bỏ qua cache của recursive resolver (chỉ hỏi resolver ban đầu lấy danh sách root '.' nếu không dùng +norecurse khác), sau đó chính dig tự thực hiện truy vấn lặp từ Root -> TLD -> Authoritative NS của từng cấp và in ra đầy đủ chuỗi referral. Nhờ đó phát hiện ngay mắt xích nào bị gãy (sai NS tại TLD, thiếu glue record, timeout ở một NS cụ thể hay lệch dữ liệu giữa các NS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh phản hồi trực tiếp từ authoritative DNS và từ recursive resolver để xác định dữ liệu bị cũ ở đâu như thế nào?"
+        knowledge: "Phương pháp đối chiếu Authoritative vs Recursive: truy vấn bản ghi SOA (kiểm tra serial) và bản ghi A/CNAME trực tiếp tới TẤT CẢ các IP của authoritative NS (@ns1, @ns2) xem chúng đã đồng bộ giá trị mới chưa; sau đó truy vấn qua các recursive resolver (@8.8.8.8, @1.1.1.1, resolver nội bộ) để xem TTL còn lại là bao nhiêu — giúp phân biệt lỗi đồng bộ giữa primary/secondary với độ trễ cache TTL thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng dig +tcp và các tùy chọn kiểm tra DNSSEC để khoanh vùng lỗi do truyền tải hoặc xác thực ra sao?"
+        knowledge: "Các cờ chẩn đoán chuyên sâu của dig: +tcp ép dùng TCP cổng 53 để kiểm tra lỗi rơi gói UDP lớn/fragmentation hay firewall chặn TCP; +dnssec bật cờ DO yêu cầu trả kèm RRSIG; +cd (Checking Disabled) yêu cầu resolver bỏ qua xác thực DNSSEC — nếu truy vấn bình thường trả SERVFAIL nhưng dig +cd trả NOERROR kèm IP thì 100% nguyên nhân là lỗi chữ ký/chuỗi tin cậy DNSSEC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kết hợp nslookup, resolvectl và công cụ hệ điều hành để kiểm tra cấu hình resolver đang được sử dụng như thế nào?"
+        knowledge: "Kiểm tra tầng cấu hình OS thực tế (vì dig đọc /etc/resolv.conf nhưng đôi khi bỏ qua nsswitch/systemd-resolved hoặc cache ứng dụng): dùng resolvectl status / resolvectl query trên Linux systemd-resolved, getent hosts <domain> (chạy đúng qua /etc/nsswitch.conf gồm cả /etc/hosts và mDNS), scutil --dns trên macOS hoặc ipconfig /displaydns trên Windows để thấy đúng luồng mà ứng dụng thật sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dùng packet capture để phân biệt DNS query bị chặn, DNS response bị mất và client retry nhiều lần ra sao?"
+        knowledge: "Phân tích gói tin (tcpdump/Wireshark bộ lọc port 53 hoặc port 853): bắt gói đồng thời ở client và resolver/firewall rồi đối chiếu theo Transaction ID (txid). Nếu thấy client gửi đi nhiều gói cùng txid (hoặc txid mới) mà không có gói về -> query bị chặn hoặc response rớt trên đường về (xem thêm ICMP unreachable/timeout); nếu thấy có gói về có cờ TC=1 nhưng gói SYN TCP 53 tiếp theo không có SYN-ACK -> firewall chặn TCP 53; nếu thấy nhiều query trùng từ conntrack/app -> phát hiện retry storm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Giám sát DNS, Phân tích sự cố và Thiết kế kiến trúc thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế phép đo DNS lookup latency theo percentile và phân tách cache hit với cache miss như thế nào?"
+        knowledge: "Đo lường độ trễ DNS chính xác tránh bị trung bình che khuất: thu thập histogram phân vị (p50, p95, p99) tại cả recursive resolver (như CoreDNS/Unbound metrics) lẫn synthetic probe từ ứng dụng/bên ngoài; phân tách rõ nhóm cache hit (độ trễ dưới 1–2ms phản ánh tốc độ cục bộ/mạng nội bộ) với cache miss (phản ánh độ trễ tra cứu đệ quy tới authoritative ngoài và sức khỏe đường truyền Internet)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn metric QPS, cache hit ratio, SERVFAIL, NXDOMAIN và timeout để giám sát recursive DNS ra sao?"
+        knowledge: "Bộ chỉ số cốt lõi cho Recursive Resolver: QPS phân theo protocol (UDP/TCP/DoT/DoH) và loại bản ghi để dự báo tải; Cache Hit Ratio (tụt đột ngột báo hiệu bão tên miền ngẫu nhiên hoặc cache quá nhỏ bị eviction); tỷ lệ RCODE (SERVFAIL tăng vọt báo lỗi upstream/DNSSEC, NXDOMAIN tăng báo lỗi cấu hình/ndots/DGA); và bộ đếm timeout/dropped queries cùng CPU/conntrack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích tỷ lệ NXDOMAIN tăng cao là dấu hiệu tên miền cấu hình sai, retry từ ứng dụng hay lưu lượng bất thường như thế nào?"
+        knowledge: "Kỹ thuật truy vết nguyên nhân tăng vọt NXDOMAIN: gom nhóm top domain trả NXDOMAIN và top client IP nguồn từ DNS query log/dnstap. Nếu tên miền có dạng <tên>.<namespace>.svc.cluster.local thì do ndots cấu hình ở Kubernetes; nếu là tên một service nội bộ vừa đổi tên thì do cấu hình sai ở một service client đang retry liên tục; nếu là hàng loạt tên miền chuỗi ký tự ngẫu nhiên từ một máy chủ thì là dấu hiệu mã độc DGA hoặc quét dò tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế cảnh báo cho authoritative DNS khi một hoặc nhiều name server không thể phản hồi từ các vị trí kiểm tra khác nhau ra sao?"
+        knowledge: "Giám sát tổng hợp đa điểm (Multi-Vantage Synthetic Monitoring): đặt các probe bên ngoài từ nhiều vùng địa lý và nhà mạng khác nhau (chứ không chỉ kiểm tra từ mạng nội bộ) thực hiện truy vấn trực tiếp vào từng IP name server riêng lẻ (không qua cache), kiểm tra tính đồng nhất của SOA serial, chữ ký DNSSEC (AD=1) và thời gian phản hồi qua cả UDP lẫn TCP 53 để phát hiện sớm mất một NS hoặc lệch zone trước khi người dùng toàn cầu bị ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định sự khác nhau giữa lỗi DNS, lỗi TCP connect và lỗi TLS khi người dùng báo website không truy cập được như thế nào?"
+        knowledge: "Phương pháp cô lập theo từng tầng kết nối (Connection Waterfall): bước 1 kiểm tra DNS (dig/nslookup) xem có trả đúng IP kịp thời không (nếu NXDOMAIN/SERVFAIL/timeout ở bước này là lỗi DNS); bước 2 kiểm tra kết nối TCP tới IP đó trên cổng 443 (curl -v / nc — nếu timeout/connection refused là lỗi routing, firewall hoặc LB/server chết); bước 3 kiểm tra TLS handshake (openssl s_client — nếu lỗi chứng chỉ hết hạn, sai SAN, lệch SNI hoặc sai giao thức là lỗi TLS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra trường hợp chỉ người dùng IPv6 gặp lỗi dù bản ghi A và IPv4 vẫn hoạt động bình thường ra sao?"
+        knowledge: "Chẩn đoán sự cố lệch cấu hình Dual-Stack (IPv6 Blackholing): kiểm tra xem tên miền có tồn tại bản ghi AAAA (hoặc CNAME trỏ tới CDN có AAAA) nhưng backend/LB tại địa chỉ IPv6 đó chưa mở cổng 443, thiếu chứng chỉ TLS trên listener IPv6 hoặc firewall chặn IPv6 khiến người dùng IPv6-only hoặc trình duyệt ưu tiên IPv6 bị treo trước khi Happy Eyeballs kịp fallback; kiểm tra bằng dig AAAA và curl -6 -v."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ điều tra tình huống cập nhật bản ghi A nhưng một số khu vực vẫn trả địa chỉ cũ sau nhiều giờ như thế nào?"
+        knowledge: "Truy tìm nguyên nhân dữ liệu DNS không đồng nhất theo vùng địa lý: (1) Kiểm tra TTL cũ trước khi đổi có quá dài (ví dụ 24h) hoặc có ISP resolver bỏ qua TTL ngắn hay không; (2) Dùng dig SOA/A trực tiếp tới tất cả IP authoritative NS (kể cả các node Anycast ở nhiều vùng) xem có secondary server nào chưa nhận zone transfer hoặc đồng bộ lỗi; (3) Kiểm tra cấu hình GeoDNS/Split-Horizon có bản ghi riêng theo từng vùng địa lý bị sót chưa cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu recursive resolver trả SERVFAIL còn truy vấn authoritative trực tiếp thành công, bạn sẽ ưu tiên kiểm tra những nguyên nhân nào?"
+        knowledge: "Danh sách ưu tiên điều tra khi Authoritative chạy bình thường nhưng Recursive Resolver trả SERVFAIL: (1) Lỗi xác thực DNSSEC (kiểm tra ngay bằng dig +cd — sai DS ở zone cha, RRSIG hết hạn, thiếu DNSKEY); (2) Lỗi đường truyền/firewall trên chặng resolver–authoritative (chặn EDNS gói lớn, chặn TCP 53 khi TC=1); (3) Lỗi delegation tại TLD/zone cha trỏ sai IP NS hoặc thiếu glue record (làm resolver tự hỏi vòng không tới được authoritative IP đúng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu thay đổi DNSSEC khiến website không truy cập được với một số resolver, bạn sẽ chẩn đoán chuỗi tin cậy và lập phương án khôi phục ra sao?"
+        knowledge: "Ứng cứu sự cố DNSSEC Validation Failure (khi một số validating resolver như 8.8.8.8/1.1.1.1 trả SERVFAIL còn resolver không validate vẫn chạy): dùng dig +dnssec và dig +cd kiểm tra RRSIG/DNSKEY ở zone con và bản ghi DS ở zone cha (hoặc DNSViz) để xác định mắt xích gãy (lệch key tag/algorithm giữa DS và KSK, RRSIG hết hạn, hoặc chuyển DNS provider chưa ký). Khôi phục nhanh nhất là xóa/sửa DS đúng tại registrar (hoặc nạp lại khóa cũ) và theo dõi quá trình hết hạn cache DS cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Nếu dịch vụ Kubernetes truy cập bằng IP thành công nhưng gọi qua tên Service bị timeout, bạn sẽ khoanh vùng cấu hình DNS và mạng như thế nào?"
+        knowledge: "Quy trình cô lập sự cố DNS trong Kubernetes: (1) Vào Pod kiểm tra /etc/resolv.conf (nameserver IP, search domains, ndots); (2) Chạy dig/nslookup trực tiếp vào ClusterIP của CoreDNS xem có nhận được phản hồi và query time bao lâu; (3) Kiểm tra trạng thái, CPU/RAM và log của các Pod CoreDNS; (4) Kiểm tra NetworkPolicy (egress port 53 tới kube-system), kube-proxy/CNI service routing tới CoreDNS Pod và hiện tượng UDP conntrack table đầy/drop trên node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Nếu hệ thống cloud phải chuyển dịch vụ giữa hai vùng trong thời gian ngắn, bạn sẽ thiết kế DNS failover và kiểm chứng tác động của cache ra sao?"
+        knowledge: "Thiết kế DNS Failover nhanh và kiểm chứng thực tế: đặt sẵn TTL bản ghi dịch vụ ở mức thấp hợp lý (30–60s) trước sự kiện, kết hợp chính sách Failover/Weighted gắn Active Health Check đa vùng (chỉ trả IP vùng khỏe mạnh), đồng thời tính trước tác động của các client/OS/JVM cache còn bám IP vùng cũ (dự phòng cơ chế thông báo client reconnect hoặc định tuyến proxy tạm nếu vùng cũ còn sống một phần) và diễn tập kiểm tra lưu lượng chuyển dịch từ nhiều resolver công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đề xuất kiến trúc DNS cho doanh nghiệp có public website, private cloud, Kubernetes và yêu cầu bảo mật, sẵn sàng cao cùng khả năng chẩn đoán sự cố như thế nào?"
+        knowledge: "Kiến trúc DNS doanh nghiệp toàn diện: tách biệt hoàn toàn Authoritative Public DNS (đa vùng Anycast/multi-provider, bật DNSSEC và CAA, quản lý qua GitOps/IaC có audit log) với tầng Recursive/Private DNS nội bộ (HA nhiều node, tách subdomain riêng *.internal để tránh xung đột split-horizon); liên kết on-premises và cloud qua Resolver Inbound/Outbound Endpoints có quy tắc forwarding rõ ràng tránh lặp; trong Kubernetes dùng CoreDNS + NodeLocal DNSCache + tối ưu ndots; áp dụng DoT/DoH nội bộ có lọc bảo mật và thu thập tập trung query log (ẩn danh hóa PII), metric RCODE/latency cùng giám sát tổng hợp đa điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []

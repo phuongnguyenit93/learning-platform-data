@@ -1,0 +1,83 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Trigger HTTP, hàng đợi, sự kiện lưu trữ và tính bất biến (Idempotency)"
+    cases:
+      - index: 0
+        situation: "Một công ty giao đồ ăn đưa API tạo đơn hàng viết bằng Java lên nền tảng Function as a Service, nhận HTTP qua API Gateway và xác thực người dùng bằng JWT. Sau khi ứng dụng di động phát hành phiên bản mới, nhiều yêu cầu trả lỗi 401 xen kẽ với 504, trong khi nhật ký cho thấy token hợp lệ nhưng một số lần gọi tới dịch vụ kiểm tra tồn kho vượt thời gian chờ của gateway; đội kỹ thuật cần phân biệt lỗi xác thực, lỗi phụ thuộc và giới hạn thời gian thực thi trước khi mở rộng lưu lượng."
+        resolve: "Tách biệt hai nhánh lỗi từ log của API Gateway và Java function: với lỗi 401 dù token hợp lệ ở tầng ứng dụng, đối chiếu cấu hình JWT Authorizer trên API Gateway (issuer, audience, thuật toán ký, độ lệch đồng hồ hoặc header Authorization bị app di động thay đổi). Với lỗi 504, đặt timeout kết nối và đọc (connect/read timeout) cho HTTP client gọi dịch vụ tồn kho nhỏ hơn rõ rệt so với hạn mức của API Gateway và timeout của function, kết hợp circuit breaker/fallback để trả phản hồi có kiểm soát thay vì treo đến khi gateway cắt kết nối."
+        knowledge: "API Gateway thường có giới hạn thời gian chờ đồng bộ ngắn (ví dụ 29 giây) và lớp xác thực JWT riêng ở biên, nên lỗi 401 có thể phát sinh tại Authorizer trước khi yêu cầu vào tới function còn lỗi 504 xảy ra khi function hoặc dịch vụ hạ nguồn chậm vượt ngưỡng gateway. Việc cấu hình timeout phân tầng (client timeout < function timeout < gateway timeout) giúp tránh giữ tài nguyên vô ích và trả mã lỗi đúng ngữ nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống thanh toán dùng Java function đọc thông điệp từ hàng đợi để ghi giao dịch vào cơ sở dữ liệu và gửi yêu cầu thu tiền sang cổng đối tác. Khi cổng thanh toán trả lời chậm, hàm đã thu tiền thành công nhưng hết thời gian thực thi trước khi xác nhận xử lý thông điệp; hàng đợi chuyển lại thông điệp khiến cùng một mã đơn bị thu tiền hai lần. Nhóm phát triển phải phân tích ranh giới giao dịch, cơ chế retry, khả năng nhận thông điệp trùng và yêu cầu idempotency khi vẫn giữ tốc độ xử lý giờ cao điểm."
+        resolve: "Cài đặt cơ chế idempotency ở hai lớp: gắn khóa bất biến (idempotency key theo mã đơn/giao dịch) khi gọi API cổng thanh toán đối tác và dùng bảng nhật ký giao dịch với ràng buộc duy nhất (unique constraint) trong cơ sở dữ liệu để kiểm tra trạng thái trước khi thu tiền. Đồng thời tăng Visibility Timeout của hàng đợi lớn hơn tối đa thời gian thực thi của function (ít nhất gấp 2-3 lần) và chuyển các bước chậm sang mô hình trạng thái bất đồng bộ hoặc Outbox pattern để tránh timeout giữa chừng. Bổ sung Dead-Letter Queue (DLQ) cho thông điệp lỗi quá số lần thử lại."
+        knowledge: "Hàng đợi phân tán trong kiến trúc serverless mặc định cung cấp ngữ nghĩa giao nhận ít nhất một lần (at-least-once delivery): nếu worker hết Visibility Timeout hoặc bị cắt bởi giới hạn thực thi trước khi ACK, thông điệp sẽ được phát lại cho phiên thực thi khác. Do không có giao dịch phân tán hai pha giữa DB và API đối tác, tính bất biến (idempotency) và quản lý Visibility Timeout là bắt buộc để tránh xử lý kép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng ảnh dùng sự kiện tạo đối tượng trong kho lưu trữ đám mây để kích hoạt Java function sinh ảnh thu nhỏ và ghi kết quả vào cùng bucket. Sau khi người dùng tải hàng loạt ảnh mới, số lần gọi hàm tăng bất thường, có ảnh thu nhỏ được tạo nhiều lần và đôi lúc phiên bản cũ ghi đè phiên bản mới vì sự kiện xử lý không theo đúng thứ tự; đội vận hành cần xem xét bộ lọc sự kiện, nhận dạng phiên bản đối tượng và đặc tính giao nhận trước khi mở rộng dịch vụ."
+        resolve: "Ngăn vòng lặp vô hạn (recursive invocation) bằng cách tách bucket đích riêng cho ảnh thu nhỏ hoặc cấu hình bộ lọc tiền tố/hậu tố (prefix/suffix filter) trên trigger sự kiện để bỏ qua hoàn toàn thư mục hoặc định dạng đầu ra. Để xử lý mất thứ tự và trùng lặp sự kiện, kích hoạt Object Versioning trên bucket và gắn thẻ siêu dữ liệu (generation/ETag hoặc timestamp nguồn) vào tên/metadata ảnh thu nhỏ, chỉ cho phép ghi đè nếu thế hệ đối tượng mới hơn giá trị đã lưu. Không chỉnh sửa trực tiếp đối tượng nguồn tại cùng đường dẫn được theo dõi trigger."
+        knowledge: "Sự kiện lưu trữ đối tượng (object storage event notification) có đặc tính gửi ít nhất một lần và không đảm bảo thứ tự toàn cục khi người dùng tải hàng loạt. Nếu function ghi đầu ra vào chính đường dẫn đang kích hoạt trigger, hệ thống sẽ rơi vào vòng lặp tự kích hoạt tốn kém; vì vậy cần tách phạm vi trigger và so sánh số phiên bản đối tượng (object generation/version) để bảo toàn dữ liệu mới nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý trạng thái, cold start, concurrency và mở rộng phụ thuộc"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp chạy Java function theo lịch mỗi đêm để tổng hợp hóa đơn của các cửa hàng ở nhiều múi giờ, đồng thời lưu tiến độ xử lý bằng biến tĩnh trong bộ nhớ tiến trình. Khi nền tảng khởi tạo thêm phiên thực thi và một lịch chạy bị thử lại sau lỗi kết nối, các cửa hàng bị tính thiếu hoặc tính trùng, đặc biệt vào ngày chuyển giờ mùa hè tại một số thị trường; nhóm phải đánh giá mô hình trạng thái của FaaS, cách xác định kỳ dữ liệu và xử lý các lần chạy chồng lấn."
+        resolve: "Loại bỏ hoàn toàn biến tĩnh trong bộ nhớ JVM dùng để lưu tiến độ; chuyển toàn bộ trạng thái checkpoint và khóa phân tán (distributed lock/lease theo mã cửa hàng và kỳ đối soát) sang kho lưu trữ bền vững bên ngoài như cơ sở dữ liệu hoặc Redis/DynamoDB. Chuẩn hóa toàn bộ mốc thời gian tính kỳ hóa đơn về UTC kết hợp bảng quy đổi múi giờ IANA chuẩn cho từng cửa hàng để xử lý chính xác ngày chuyển giờ mùa hè (DST). Đảm bảo mỗi lần chạy nhận tham số kỳ hóa đơn tường minh để việc retry hoặc chạy chồng lấn không tính thiếu hay tính trùng."
+        knowledge: "Môi trường FaaS là phi trạng thái (stateless) và phù du (ephemeral): nền tảng có thể tạo mới, tái sử dụng hoặc hủy container bất kỳ lúc nào nên biến static trên JVM chỉ tồn tại cục bộ trong vòng đời một sandbox và không chia sẻ giữa các phiên chạy song song. Bên cạnh đó, lịch chạy cron theo giờ địa phương dễ sai lệch một giờ khi chuyển DST nếu không neo logic nghiệp vụ theo mốc UTC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API tra cứu giá sản phẩm viết bằng Java chạy trên FaaS và đạt độ trễ p95 dưới 150 ms trong thử nghiệm với lưu lượng ổn định. Khi hệ thống nhận đợt truy cập bất ngờ sau quảng cáo, độ trễ p99 tăng vượt hai giây dù thời gian xử lý nghiệp vụ chỉ vài chục mili giây; số liệu cho thấy nhiều phiên thực thi khởi tạo JVM, nạp thư viện và thiết lập kết nối lần đầu, trong khi ngân sách hạn chế khả năng giữ sẵn năng lực. Nhóm cần đánh giá cold start, cấu hình bộ nhớ và mức đáp ứng SLO trong các kiểu tải khác nhau."
+        resolve: "Tối ưu thời gian khởi động nguội của Java bằng cách thu gọn dependency, loại bỏ reflection/classpath scanning nặng khi khởi tạo, sử dụng cơ chế snapshot khôi phục trạng thái JVM (như SnapStart/CRaC) hoặc biên dịch native image (GraalVM/Quarkus/Micronaut) nếu thư viện tương thích. Điều chỉnh mức bộ nhớ RAM hợp lý (trên FaaS tăng RAM đồng thời tăng tỷ lệ vCPU nên giúp rút ngắn đáng kể thời gian JIT/nạp lớp), tách khởi tạo client/connection ra giai đoạn init ngoài handler và chỉ bật lượng tối thiểu phiên giữ sẵn (provisioned concurrency) cho đúng khung giờ chiến dịch quảng cáo để khớp ngân sách."
+        knowledge: "Cold start trên Java function thường cao hơn ngôn ngữ thông dịch do chi phí khởi tạo JVM, nạp lớp, quét dependency injection và thiết lập kết nối mạng/TLS lần đầu. Trong khi Provisioned Concurrency triệt tiêu cold start nhưng phát sinh chi phí cố định theo giờ, các kỹ thuật tối ưu ảnh thực thi (snapshot/native), tối giản framework và tăng RAM hợp lý giúp giảm p99 ngay cả khi mở rộng tức thì từ 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ gửi thông báo nhận sự kiện thay đổi trạng thái đơn hàng từ luồng sự kiện và được cấu hình mở rộng số phiên Java function nhanh theo lưu lượng. Khi hệ thống bán hàng phát sinh 80.000 sự kiện trong vài phút, số phiên thực thi tăng mạnh nhưng cơ sở dữ liệu PostgreSQL đạt trần kết nối, nhiều yêu cầu bị từ chối rồi thử lại làm hàng đợi tồn đọng; đội kiến trúc phải đánh giá giới hạn concurrency, khả năng chịu tải của dịch vụ phụ thuộc và tác động của chính sách retry đối với độ trễ giao thông báo."
+        resolve: "Thiết lập giới hạn mức độ đồng thời tối đa (reserved/max concurrency) trên function tiêu thụ sự kiện để chặn tốc độ mở kết nối vượt ngưỡng chịu tải của PostgreSQL. Triển khai bộ gom kết nối trung gian (connection pooler như RDS Proxy/PgBouncer) và giới hạn kích thước pool trên mỗi sandbox Java xuống 1-2 kết nối thay vì mở pool lớn mặc định, đồng thời bật xử lý theo lô (batching) để giảm số lượt truy vấn trên mỗi sự kiện. Tinh chỉnh chính sách retry có giới hạn số lần và tách sự kiện thất bại sang DLQ để ngăn cơn bão thử lại."
+        knowledge: "FaaS mở rộng theo chiều ngang gần như tức thời trước luồng sự kiện lớn, dễ gây quá tải kết nối cho cơ sở dữ liệu quan hệ truyền thống (PostgreSQL) vốn bị giới hạn bởi tài nguyên tiến trình trên mỗi connection. Giới hạn concurrency ở tầng function kết hợp connection proxy và gom batch giúp đồng bộ tốc độ tiêu thụ của serverless với năng lực thực tế của hạ tầng có trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Giới hạn thực thi tác vụ dài và bảo mật quyền truy cập"
+    cases:
+      - index: 0
+        situation: "Một công ty truyền thông triển khai Java function xử lý video được kích hoạt khi người dùng tải tệp lên kho đối tượng, nhưng một số video 4K cần hơn 20 phút để mã hóa và tạo nhiều bản độ phân giải khác nhau. Những lần chạy dài vượt giới hạn thời gian của nền tảng FaaS, tệp đầu ra còn dở dang và các lượt thử lại làm tăng chi phí mà người dùng không thấy tiến độ; nhóm sản phẩm phải phân tích cách chia công việc, quản lý trạng thái nhiều bước và tiêu chí lựa chọn FaaS hay dịch vụ chạy tác vụ dài."
+        resolve: "Không cố ép tác vụ mã hóa video 4K kéo dài trên 20 phút vào một lệnh gọi FaaS duy nhất; thay vào đó chia nhỏ kiến trúc bằng công cụ điều phối quy trình (như Step Functions/Workflows) hoặc chuyển bước mã hóa nặng sang dịch vụ container/batch chuyên dụng (ECS/Cloud Run Jobs/AWS Batch). Java function chỉ giữ vai trò nhẹ ở biên như xác thực đầu vào, tách phân đoạn video, kích hoạt tác vụ xử lý dài và cập nhật tiến độ theo từng bước vào cơ sở dữ liệu trạng thái cho người dùng theo dõi. Ghi tệp tạm theo từng bước và chỉ công bố tệp hoàn chỉnh sau khi xác nhận thành công."
+        knowledge: "Nền tảng FaaS có trần thời gian thực thi cứng (thường từ 9 đến 15 phút cho một lượt gọi) và tính phí theo GB-giây bộ nhớ/CPU, nên không phù hợp với tác vụ đơn khối nặng CPU kéo dài. Nguyên tắc kiến trúc chuẩn là tách luồng điều phối trạng thái (state machine) với đơn vị xử lý nhỏ, hoặc chọn container/batch job cho khối lượng công việc chạy lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng quản lý hồ sơ y tế có Java function nhận HTTP để cấp đường dẫn tải tài liệu và một function khác xử lý sự kiện lưu trữ để trích xuất metadata. Cả hai cùng dùng danh tính thực thi có quyền đọc toàn bộ bucket, truy cập nhiều bí mật và ghi nhật ký chứa thông tin định danh của bệnh nhân; sau cảnh báo truy cập từ luồng xử lý ít sử dụng, đội bảo mật cần đánh giá phạm vi quyền của từng trigger, cách cấp quyền truy cập dữ liệu và mức lộ thông tin trong log mà vẫn duy trì xử lý tự động."
+        resolve: "Tách ngay thành hai danh tính thực thi (IAM role/service account) riêng biệt theo nguyên tắc đặc quyền tối thiểu: function cấp đường dẫn tải chỉ được phép tạo URL ký sẵn (pre-signed URL) cho đúng prefix/đối tượng thuộc quyền người dùng và không cần quyền đọc bí mật của luồng trích xuất; function xử lý metadata chỉ đọc đối tượng kích hoạt và ghi kết quả vào kho đích. Loại bỏ toàn bộ thông tin định danh bệnh nhân (PII/PHI) khỏi nhật ký ứng dụng bằng bộ lọc che giấu log (masking/redaction) và chỉ truy xuất đúng secret cần thiết cho từng hàm."
+        knowledge: "Trong kiến trúc serverless, mỗi function với trigger và mức độ phơi nhiễm mạng khác nhau là một ranh giới bảo mật độc lập. Dùng chung một vai trò IAM rộng cho nhiều function vi phạm nguyên tắc đặc quyền tối thiểu (least privilege), làm mở rộng bán kính thiệt hại nếu một hàm HTTP bị khai thác, đồng thời việc ghi PII vào log tập trung tạo ra rủi ro rò rỉ dữ liệu tuân thủ y tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phát hành phiên bản, đánh giá chi phí và lựa chọn FaaS"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát hành phiên bản mới của Java function xử lý thông điệp đổi trả hàng theo tỷ lệ lưu lượng tăng dần, đồng thời thay đổi cấu trúc trường trạng thái được ghi vào cơ sở dữ liệu. Trong lúc phát hành, thông điệp cũ vẫn nằm trong hàng đợi, phiên bản hàm cũ và mới có thể chạy cùng lúc, một số yêu cầu được retry sau khi lưu dữ liệu nhưng trước khi hoàn tất; đội kỹ thuật phải đánh giá tính tương thích của dữ liệu, khả năng quan sát lỗi theo phiên bản và điều kiện quay lui an toàn trong quá trình phát hành."
+        resolve: "Áp dụng chiến lược thay đổi lược đồ tương thích ngược và xuôi (expand-and-contract): ở giai đoạn phát hành song song, giữ cả trường trạng thái cũ và mới hoặc viết bộ chuyển đổi đọc được cả hai định dạng để phiên bản cũ vẫn xử lý an toàn thông điệp tồn đọng trong hàng đợi và các lượt retry. Gắn số phiên bản hàm (function version/alias) vào metric và log để theo dõi tỷ lệ lỗi theo từng nhánh lưu lượng trước khi tăng tỷ trọng canary. Chỉ dừng hoặc quay lui alias về phiên bản cũ ngay khi phát hiện lỗi logic hoặc sai lệch dữ liệu mà không cần sửa lại schema ngay lập tức."
+        knowledge: "Khi phát hành lũy tiến (canary/weighted alias) trên hệ thống hướng thông điệp, phiên bản cũ và mới đồng thời đọc cùng hàng đợi và cùng cơ sở dữ liệu, nên thay đổi cấu trúc dữ liệu phá vỡ tương thích (breaking schema change) sẽ khiến một trong hai phiên bản lỗi khi gặp dữ liệu của bản còn lại hoặc khi thông điệp được retry. Tương thích hai chiều ở tầng dữ liệu là điều kiện tiên quyết để rollback an toàn không mất thời gian dừng hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một startup cân nhắc chuyển tác vụ Java xử lý webhook từ dịch vụ container chạy thường trực sang FaaS vì ban đêm gần như không có yêu cầu, nhưng mỗi chiến dịch ban ngày tạo các đợt gọi đột biến ngắn. Bản dự toán ban đầu chỉ tính giá mỗi lượt gọi mà bỏ qua thời gian thực thi, bộ nhớ cấu hình, ghi log, lưu lượng mạng và kết nối tới cơ sở dữ liệu; CTO yêu cầu so sánh chi phí trên mỗi webhook xử lý thành công, độ trễ cao điểm và công sức vận hành trước khi quyết định mô hình triển khai."
+        resolve: "Xây dựng bảng mô hình chi phí toàn phần (TCO) cho cả hai phương án trên cùng đơn vị mỗi webhook thành công: với FaaS cộng đủ phí số lượt gọi, GB-giây thời gian thực thi (bao gồm cả thời gian chờ I/O và cold start), phí API Gateway, lưu lượng egress, lưu log và dịch vụ proxy kết nối DB; với container tính chi phí instance tối thiểu ban đêm cộng phần tự động mở rộng theo spike và chi phí nhân sự vận hành. Nếu spike ban ngày rất ngắn, thưa và độ trễ cold start chấp nhận được (hoặc tối ưu bằng snapshot/native), FaaS thường tối ưu hơn; ngược lại nếu mỗi webhook có I/O chờ lâu với thông lượng cao liên tục trong giờ hành chính hoặc đòi hỏi pool DB lớn, container serverless/managed có thể rẻ và ổn định hơn."
+        knowledge: "Chi phí FaaS tỷ lệ thuận với số lần gọi nhân thời gian thực thi nhân dung lượng RAM cấu hình (GB-s) cùng chi phí các dịch vụ bao quanh (API Gateway, CloudWatch/Logging, NAT/egress, DB proxy), không chỉ là giá mỗi triệu request. Quyết định chọn FaaS hay container phải cân bằng giữa đặc trưng tải (độ biến thiên, tỷ lệ nhàn rỗi, yêu cầu p99), thời gian chờ I/O và gánh nặng vận hành cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []

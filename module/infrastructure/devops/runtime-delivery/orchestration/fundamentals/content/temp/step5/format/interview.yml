@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên lý trạng thái mong muốn, Pod và vòng đời workload"
+    questions:
+      - index: 0
+        question: "Trong một cluster Kubernetes, bạn sẽ giải thích cách API server, etcd, scheduler và các controller phối hợp để đưa trạng thái thực tế về trạng thái mong muốn như thế nào khi một Pod thuộc Deployment bị xóa bất ngờ?"
+        knowledge: "Cần nắm kiến trúc Control Plane và vòng lặp đối chiếu trạng thái (reconciliation loop) theo mô hình hướng sự kiện (watch-based) trên Kubernetes: vai trò lưu trữ nguồn sự thật của `etcd`, cổng xác thực/cập nhật trạng thái qua `kube-apiserver`, phân cấp sở hữu Deployment -> ReplicaSet -> Pod, cách `ReplicaSet controller` tạo Pod mới khi số lượng thực tế lệch với spec, `kube-scheduler` gắn `nodeName` cho Pod đang Pending, và `kubelet` trên node thực thi tạo container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi đóng gói một ứng dụng cần khởi tạo cấu hình trước lúc chạy và thu thập log bằng tiến trình phụ trợ, bạn sẽ lựa chọn cách tổ chức Pod, init container và sidecar như thế nào để bảo đảm vòng đời cùng khả năng cô lập tài nguyên?"
+        knowledge: "Cần hiểu mô hình đa container trong một Pod dùng chung network namespace và volume lưu trữ, nhưng khác biệt rõ về thứ tự vòng đời: `initContainer` chạy tuần tự và hoàn tất thành công trước khi app container khởi động (phù hợp chuẩn bị cấu hình/chờ phụ thuộc), còn `sidecar` (hoặc native sidecar container) chạy song hành với app trong suốt vòng đời phục vụ để thu thập log/metrics. Đồng thời cần biết cách phân bổ resource requests/limits riêng cho từng container để tránh cạnh tranh tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn giữa Deployment, StatefulSet, DaemonSet, Job và CronJob cho dịch vụ web, cơ sở dữ liệu có danh tính ổn định, tác nhân giám sát trên từng node và tác vụ theo lịch dựa trên những khác biệt nào về vòng đời workload?"
+        knowledge: "Cần nắm đặc trưng thiết kế của từng workload controller theo tính chất trạng thái và vòng đời: `Deployment` cho ứng dụng phi trạng thái hoán đổi được, `StatefulSet` cho workload cần định danh mạng cố định, thứ tự khởi tạo/tắt và volume gắn kết bền vững theo từng ordinal, `DaemonSet` bảo đảm một bản sao trên mỗi node cho hạ tầng/agent, `Job` cho tác vụ chạy đến khi hoàn tất thành công và `CronJob` cho điều phối Job theo lịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Scheduling, tài nguyên và bố trí workload trên cluster"
+    questions:
+      - index: 0
+        question: "Nếu một Pod liên tục ở trạng thái Pending dù cluster vẫn có node đang hoạt động, bạn sẽ phân tích resource requests, khả năng cấp phát của node, resource limits và sự kiện scheduling như thế nào để tìm nguyên nhân?"
+        knowledge: "Cần hiểu cơ chế hai pha (Filtering và Scoring) của `kube-scheduler` và sự khác biệt giữa `requests` (cơ sở để scheduler đặt chỗ dựa trên dung lượng `Allocatable` còn lại của node) với `limits` (giới hạn thực thi lúc chạy của kubelet/cgroup, không dùng để xếp lịch nhưng ảnh hưởng QoS). Khi Pod kẹt ở `Pending`, cần biết đọc event `FailedScheduling` để phân biệt thiếu tài nguyên có thể cấp phát, ràng buộc volume/topology, hoặc xung đột taint/selector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Đối với dịch vụ cần phân tán replica qua nhiều zone và dành riêng một nhóm node cho workload nhạy cảm, bạn sẽ kết hợp node affinity, taint/toleration và topology spread constraints ra sao để đáp ứng cả tính sẵn sàng lẫn yêu cầu bố trí?"
+        knowledge: "Cần phân biệt cơ chế đẩy/chống (repel) và hút/chọn (attract) trong lập lịch Kubernetes: `Taint` trên node kết hợp `Toleration` trên Pod chỉ cho phép Pod đi vào node chuyên biệt chứ không tự động kéo Pod sang đó; `Node Affinity` (hard/soft) ràng buộc Pod chọn đúng nhóm node; còn `TopologySpreadConstraints` (hoặc `podAntiAffinity`) kiểm soát độ lệch phân bổ replica giữa các zone/node để bảo đảm tính sẵn sàng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Discovery, mạng, kiểm tra sức khỏe và lưu trữ dữ liệu"
+    questions:
+      - index: 0
+        question: "Khi các Pod backend thường xuyên thay địa chỉ IP sau khi được tạo lại, bạn sẽ thiết kế Service, label selector, DNS nội bộ và cơ chế đưa endpoint vào luồng truy cập như thế nào để frontend vẫn kết nối được tới các Pod sẵn sàng?"
+        knowledge: "Cần hiểu lớp trừu tượng mạng của Kubernetes `Service`: ổn định địa chỉ truy cập qua ClusterIP và tên miền CoreDNS nội bộ, tách rời vòng đời ngắn hạn của IP Pod bằng `label selector`. Trọng tâm là cơ chế đồng bộ `Endpoints`/`EndpointSlice` tự động theo trạng thái `Ready` của Pod (chỉ Pod vượt qua `readinessProbe` mới được `kube-proxy`/CNI đưa vào bảng định tuyến) để frontend không gửi request tới Pod đang khởi động hoặc lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với một API cần nhận lưu lượng HTTP từ bên ngoài cluster và giới hạn kết nối giữa các namespace, bạn sẽ phân biệt vai trò của Service, Ingress hoặc Gateway và NetworkPolicy trong việc định tuyến cùng kiểm soát truy cập như thế nào?"
+        knowledge: "Cần phân tách rõ chức năng từng tầng mạng Kubernetes: `Service` cung cấp định tuyến L4 nội bộ hoặc mở cổng node/load balancer; `Ingress` hoặc `Gateway API` xử lý định tuyến L7 HTTP/HTTPS (host/path, TLS termination) từ ngoài vào Service; còn `NetworkPolicy` là tường lửa L3/L4 ở mức Pod/namespace kiểm soát luồng ingress/egress được phép theo label selector (cần CNI plugin hỗ trợ thực thi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một ứng dụng khởi động chậm và cần hoàn tất yêu cầu đang xử lý trước lúc dừng Pod, bạn sẽ phối hợp startup probe, readiness probe, liveness probe và cơ chế graceful termination như thế nào để tránh gián đoạn không cần thiết?"
+        knowledge: "Cần hiểu vai trò riêng biệt của ba probe (`startupProbe` chặn liveness/readiness trong pha khởi động chậm, `readinessProbe` điều khiển trạng thái nhận traffic từ Service, `livenessProbe` kích hoạt restart khi tiến trình treo). Khi kết thúc Pod, cần nắm thứ tự đồng thời giữa gỡ Endpoint khỏi Service và gửi tín hiệu `SIGTERM`, từ đó dùng `preStop` hook cùng `terminationGracePeriodSeconds` để drain request đang chạy êm ái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu Pod có lưu trữ dữ liệu bị chuyển sang node khác sau sự cố, bạn sẽ đánh giá PersistentVolume, PersistentVolumeClaim, StorageClass, access mode và đặc tính của hệ thống lưu trữ như thế nào để dữ liệu còn truy cập được và không phát sinh lỗi gắn volume?"
+        knowledge: "Cần nắm mô hình cấp phát lưu trữ bền vững của Kubernetes (`PVC` tách yêu cầu dung lượng khỏi triển khai hạ tầng `PV` thông qua `StorageClass` dynamic provisioning). Trọng tâm là ràng buộc của `accessModes` (`ReadWriteOnce` vs `ReadWriteMany`), phạm vi topology/zone của cloud block volume và độ trễ giải phóng attachment (`Multi-Attach error`) khi Pod bị chuyển sang node khác sau sự cố đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Rollout, autoscaling, phân quyền và chẩn đoán sự cố"
+    questions:
+      - index: 0
+        question: "Khi phát hành phiên bản mới qua Deployment trên Kubernetes, bạn sẽ thiết kế Rolling Update, kiểm soát maxSurge và maxUnavailable, theo dõi tiến độ rollout và chuẩn bị rollback ra sao nếu bản mới gây lỗi dù Pod vẫn chạy?"
+        knowledge: "Cần nắm cách `Deployment` điều phối hai `ReplicaSet` trong quá trình `RollingUpdate` thông qua `maxSurge`, `maxUnavailable`, `minReadySeconds` và `progressDeadlineSeconds`. Đồng thời cần hiểu giới hạn của trạng thái Pod `Ready` khi ứng dụng gặp lỗi nghiệp vụ hoặc suy giảm logic dù tiến trình vẫn sống, đòi hỏi kết hợp kiểm chứng metrics/SLO ở tầng ứng dụng và cơ chế `rollout undo` qua `revisionHistoryLimit` để quay về phiên bản trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với một dịch vụ có tải tăng đột biến, bạn sẽ xác định khi nào sử dụng Horizontal Pod Autoscaler, cách chọn metric và resource requests, đồng thời phân biệt việc tăng số Pod với việc bổ sung năng lực node như thế nào?"
+        knowledge: "Cần hiểu cơ chế vòng lặp tính toán của `HorizontalPodAutoscaler` (tính tỷ lệ so với `resource requests` hoặc custom/external metrics theo ngưỡng mục tiêu, chịu ảnh hưởng bởi chu kỳ đồng bộ metrics và cửa sổ ổn định stabilization window). Đồng thời cần phân biệt mở rộng ngang cấp Pod (HPA) với mở rộng cấp hạ tầng (`Cluster Autoscaler`/Karpenter thêm node khi Pod mới tạo bị kẹt ở trạng thái `Pending` do hết tài nguyên cụm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một dịch vụ báo lỗi dù các Pod có trạng thái Running, bạn sẽ lần lượt kiểm tra log, event, readiness, Service endpoint, tài nguyên và quyền truy cập của ServiceAccount như thế nào để khoanh vùng lỗi ứng dụng, mạng hay phân quyền?"
+        knowledge: "Cần nắm quy trình chẩn đoán có hệ thống theo từng lớp từ trong ra ngoài trên Kubernetes khi Pod `Running` nhưng dịch vụ lỗi: kiểm tra container logs/exit code và `Pod events` (OOMKilled, throttling, probe failure), xác minh trạng thái `Ready` và danh sách địa chỉ trong `Endpoints/EndpointSlice` khớp selector/targetPort của `Service`, kiểm tra `NetworkPolicy`/DNS nội bộ, và đối chiếu quyền `RBAC` (`Role`/`RoleBinding`) hoặc IAM gắn với `ServiceAccount` của Pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,613 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc HAProxy, Chế độ TCP/HTTP và Cấu trúc cấu hình"
+    questions:
+      - index: 0
+        question: "HAProxy giải quyết những nhu cầu nào khi được đặt trước nhiều máy chủ ứng dụng trong hệ thống có lưu lượng cao?"
+        knowledge: "Kiến thức về kiến trúc event-driven đơn luồng/đa luồng bất đồng bộ của HAProxy, cơ chế phân tải kết nối và request ra nhiều backend server, tách điểm kết thúc TLS (SSL termination), kiểm tra sức khỏe chủ động (health check), đệm kết nối bảo vệ backend khỏi slow client và khả năng cô lập lỗi từng node để tăng tính sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt forward proxy, reverse proxy và bộ cân bằng tải dựa trên hướng kết nối và trách nhiệm của từng thành phần như thế nào?"
+        knowledge: "Nguyên lý phân loại theo hướng lưu lượng và phía đại diện: forward proxy đại diện cho client đi ra mạng ngoài (ẩn danh tính client, lọc truy cập), reverse proxy đại diện cho cụm server tiếp nhận request từ client (TLS, cache, định tuyến, ẩn topology nội bộ), còn load balancer tập trung phân phối tải và theo dõi sức khỏe giữa nhiều backend ngang hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả đường đi của một yêu cầu từ client qua HAProxy đến backend rồi quay lại như thế nào?"
+        knowledge: "Vòng đời kết nối qua HAProxy: client bắt tay TCP (và TLS nếu bật trên bind) với frontend, bộ phân tích sự kiện đọc buffer để áp dụng ACL/rule và chọn backend, bộ cân bằng tải chọn server đích, mở hoặc tái sử dụng kết nối tới server qua socket phía backend, chuyển tiếp dữ liệu hai chiều và ghi log khi phiên hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "HAProxy xử lý kết nối ở chế độ TCP và chế độ HTTP khác nhau về thông tin có thể kiểm tra và thao tác như thế nào?"
+        knowledge: "Sự khác biệt giữa Layer 4 (mode tcp) và Layer 7 (mode http): chế độ TCP chỉ chuyển tiếp luồng byte dựa trên thông tin kết nối (IP, port, hoặc inspect payload thô như SNI), trong khi chế độ HTTP phân tích đầy đủ thông điệp HTTP (method, URI, header, status, cookie) để định tuyến, biến đổi header và tái sử dụng kết nối (HTTP multiplexing/keep-alive)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chọn chế độ TCP thay vì HTTP trong những trường hợp triển khai nào?"
+        knowledge: "Tiêu chí chọn mode tcp: áp dụng cho giao thức phi HTTP (cơ sở dữ liệu, MQTT, gRPC không giải mã, SMTP, SSH) hoặc mô hình TLS passthrough nơi HAProxy không giữ chứng chỉ mà định tuyến theo SNI ở tầng TCP (tcp-request inspect-delay, req.ssl_sni) để bảo toàn mã hóa đầu cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vai trò của các phần global, defaults, frontend, backend và listen trong tệp cấu hình HAProxy như thế nào?"
+        knowledge: "Cấu trúc phân cấp của haproxy.cfg: global thiết lập tham số cấp tiến trình (maxconn, log, user, SSL tuning, nbthread); defaults định nghĩa giá trị mặc định kế thừa (mode, timeout, option) cho các khối sau; frontend định nghĩa cổng lắng nghe và luật định tuyến; backend định nghĩa pool server và thuật toán cân bằng tải; listen gộp nhanh frontend và backend cho dịch vụ đơn giản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức nhiều frontend và backend để phục vụ nhiều tên miền hoặc dịch vụ bằng một cụm HAProxy ra sao?"
+        knowledge: "Mô hình tổ chức đa dịch vụ: tách frontend theo cổng/giao thức hoặc nhóm kết nối (ví dụ HTTP/HTTPS công cộng và cổng nội bộ), kết hợp phân nhánh bằng ACL/map tới các backend độc lập cho từng microservice hoặc domain để cô lập timeout, health check, giới hạn kết nối và thuật toán cân bằng tải riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những tiêu chí nào giúp bạn quyết định đặt cấu hình trong defaults hay ghi riêng tại frontend hoặc backend?"
+        knowledge: "Nguyên tắc kế thừa và ghi đè trong HAProxy: đặt các thiết lập dùng chung mang tính chuẩn hóa (như mode, log global, timeout nền, option httplog) vào nhiều khối defaults theo ngữ cảnh (TCP vs HTTP), và chỉ ghi đè tại frontend hoặc backend cụ thể khi dịch vụ có SLA độ trễ, buffer, keep-alive hay cơ chế kiểm tra lỗi đặc thù."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cấu hình bind trên địa chỉ IP, cổng và giao thức phù hợp với mô hình mạng triển khai ra sao?"
+        knowledge: "Cách dùng chỉ thị bind trong frontend: chỉ định IP cụ thể hoặc wildcard (*, 0.0.0.0, ::), cổng hoặc dải cổng, tham số ssl crt kèm alpn cho HTTPS/HTTP2, v4v6/v6only cho dual-stack, accept-proxy khi đứng sau proxy khác và giới hạn quyền socket/namespace mạng theo ranh giới vùng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra một cấu hình HAProxy trước khi đưa vào vận hành để phát hiện lỗi cú pháp và tham chiếu backend không hợp lệ như thế nào?"
+        knowledge: "Quy trình kiểm chứng tĩnh với haproxy -c -f <file> (hoặc thư mục -f) để phát hiện lỗi cú pháp, ACL chưa khai báo, use_backend trỏ tới backend không tồn tại, cảnh báo xung đột tham số hoặc thiếu file chứng chỉ/map, kết hợp chạy thử với tùy chọn kiểm tra cảnh báo nghiêm ngặt trước khi nạp tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "ACL, Định tuyến, Map File và Biến đổi Header/URI"
+    questions:
+      - index: 0
+        question: "Bạn diễn giải thứ tự và phạm vi tác động của các quy tắc trong frontend khi một request đi qua HAProxy ra sao?"
+        knowledge: "Thứ tự đánh giá theo giai đoạn xử lý (processing phases) trong frontend: tcp-request connection, tcp-request content, tiếp theo là http-request (đánh giá tuần tự từ trên xuống, trừ khi gặp hành động kết thúc sớm như deny/redirect), rồi đến use_backend/default_backend để chọn backend và sau đó mới chạy các rule http-request trong backend và http-response khi trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "ACL trong HAProxy dùng những loại dữ liệu đầu vào và toán tử so khớp nào để đưa ra quyết định định tuyến?"
+        knowledge: "Cấu trúc một acl gồm tên, sample fetch (lấy dữ liệu từ tầng L4/L5 như src, dst_port hoặc L7 như req.hdr(Host), path, method, url_param, ssl_fc_sni), tùy chọn converter (như lower, map) và phương thức so khớp (-i không phân biệt hoa thường, -m beg, -m end, -m sub, -m reg, -m str, -m ip, -f đọc từ file)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế ACL để định tuyến theo Host header, path, phương thức HTTP hoặc một header nghiệp vụ như thế nào?"
+        knowledge: "Kỹ thuật viết ACL chuẩn xác cho từng thuộc tính HTTP: dùng hdr(host) kết hợp tách cổng hoặc -m beg/-i cho Host, dùng path_beg/path_reg cho đường dẫn, method cho phương thức HTTP, req.hdr(X-Tenant-Id) cho header nghiệp vụ và kết hợp các điều kiện logic AND (liệt kê cạnh nhau), OR (||), phủ định (!) trong use_backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn use_backend và default_backend khi nhiều điều kiện định tuyến có thể cùng đúng như thế nào?"
+        knowledge: "Nguyên tắc đánh giá first-match-wins của use_backend: HAProxy chọn use_backend đầu tiên có điều kiện đúng và bỏ qua các use_backend bên dưới; default_backend đóng vai trò nhánh dự phòng cuối cùng khi không rule nào khớp (nếu thiếu có thể trả 503)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát thứ tự các quy tắc ACL và use_backend để tránh request bị chuyển tới nhầm dịch vụ ra sao?"
+        knowledge: "Quy tắc sắp xếp độ ưu tiên định tuyến: đặt các điều kiện đặc hiệu nhất (exact match, path dài hơn, kết hợp Host + path + header) lên trước các rule tổng quát (prefix ngắn, wildcard domain), tránh dùng path_sub quá rộng gây trùng khớp chéo và đặt default_backend rõ ràng (hoặc backend từ chối) cho lưu lượng không mong muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng quy tắc tách lưu lượng theo phiên bản API hoặc tenant mà vẫn giữ cấu hình dễ đọc và kiểm thử như thế nào?"
+        knowledge: "Thiết kế định tuyến sạch cho multi-version/multi-tenant: trích xuất token phiên bản/tenant qua path prefix (/v2/...) hoặc header chuẩn hóa, tách định nghĩa ACL có tên gợi nghĩa rõ ràng, hoặc dùng use_backend động kết hợp converter/map lookup để tránh trùng lặp khối điều kiện và dễ kiểm thử đơn vị bằng request mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng map file để quản lý nhiều cặp hostname hoặc đường dẫn và backend thay vì viết quá nhiều ACL như thế nào?"
+        knowledge: "Cơ chế map file trong HAProxy: lưu ánh xạ khóa-giá trị (ví dụ host -> backend_name hoặc prefix -> backend) trong file văn bản ngoài, dùng sample converter map(<file>) hoặc map_beg(<file>) trong biểu thức use_backend %[req.hdr(host),lower,map_dom(hosts.map,bk_default)] để tra cứu nhanh và cập nhật nóng qua Runtime API (set map/add map/del map) không cần reload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý tình huống Host header hoặc path được chuẩn hóa khác kỳ vọng khiến ACL không khớp như thế nào?"
+        knowledge: "Các biến thể chuẩn hóa URL/Host gây trượt ACL: Host header có thể chứa chữ hoa hoặc hậu tố :port (example.com:443), path có thể chứa //, /./, /../, trailing slash hoặc ký tự percent-encoded; cần nắm các converter chuẩn hóa (lower, field(1,:)) và tùy chọn chuẩn hóa path/URI (http-request normalize-uri trong HAProxy mới hoặc path vs url) trước khi so khớp ACL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác minh một frontend đang hoạt động nhưng request trả mã lỗi vì không có backend hợp lệ bằng những kiểm tra nào?"
+        knowledge: "Kỹ thuật cô lập lỗi định tuyến no backend: kiểm tra cấu hình use_backend và default_backend (xem có nhánh nào rơi vào trạng thái không khớp ACL không), kiểm tra log HAProxy tìm termination state (như PR-- hoặc SC--) và tên backend - hoặc <NOSRV>, đồng thời kiểm tra trạng thái server UP/DOWN trong backend tương ứng qua stats/Runtime API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt chặn request tại HAProxy với trả lỗi từ ứng dụng backend thông qua log và response như thế nào?"
+        knowledge: "Dấu hiệu phân biệt nguồn gốc lỗi (HAProxy vs Backend): quan sát trường backend/server trong log (nếu là <NOSRV> hoặc không có kết nối server), bộ đếm thời gian (Tc=-1, Tr=-1), termination state (ví dụ PR-- do http-request deny hay LR-- do redirect/reject), mã trạng thái chuẩn mặc định của HAProxy và response body/header đặc trưng so với response từ upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn dùng các quy tắc thay đổi URI hoặc header để chuyển tiếp đúng hợp đồng HTTP mà backend mong đợi ra sao?"
+        knowledge: "Các chỉ thị thao tác HTTP tầng L7: dùng http-request set-path, replace-path, set-uri (lưu ý tách path và query để không mất query string), kết hợp http-request set-header, add-header, del-header và http-response tương ứng để điều chỉnh tiền tố đường dẫn hoặc bổ sung metadata trước khi đẩy xuống backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết lập thông tin X-Forwarded-For hoặc Forwarded để ứng dụng biết địa chỉ client thật mà tránh tin header giả mạo như thế nào?"
+        knowledge: "Xử lý tin cậy IP nguồn client: hiểu rủi ro client gửi giả mạo X-Forwarded-For/Forwarded từ ngoài; tại biên mạng (edge HAProxy) cần xóa hoặc ghi đè header cũ trước khi chèn src (hoặc dùng option forwardfor kết hợp http-request del-header khi không qua proxy tin cậy), còn nếu đứng sau CDN/proxy tin cậy thì chỉ chấp nhận danh sách IP tin cậy trước khi lấy địa chỉ client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lựa chọn dùng PROXY protocol để chuyển thông tin kết nối tới backend TCP khi nào và kiểm tra tính tương thích ra sao?"
+        knowledge: "Nguyên lý PROXY protocol (v1/v2): dùng ở tầng truyền tải (mode tcp hoặc HTTPS passthrough) khi cần truyền IP/port gốc của client tới backend mà không thể chèn HTTP header (X-Forwarded-For). Cần kích hoạt send-proxy / send-proxy-v2 trên dòng server chỉ khi xác nhận backend hỗ trợ và bật nhận PROXY protocol (tránh lỗi hỏng handshake) và bảo vệ cổng backend khỏi kết nối trực tiếp giả mạo header PROXY."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định có nên giữ nguyên Host header hay thay thế bằng tên backend dựa trên yêu cầu định tuyến nào?"
+        knowledge: "Quyết định giữ nguyên hay ghi đè Host header: mặc định giữ nguyên Host gốc để backend làm virtual hosting, tạo URL tuyệt đối hoặc kiểm tra CORS/cookie domain đúng; chỉ ghi đè bằng http-request set-header Host <target> khi backend dùng chung tên miền nội bộ, CDN/object storage hoặc dịch vụ cloud yêu cầu Host khớp endpoint upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế quy tắc redirect HTTP sang HTTPS sao cho không tạo vòng lặp khi HAProxy nằm sau một proxy khác như thế nào?"
+        knowledge: "Cơ chế tránh redirect loop sau upstream proxy/CDN: không chỉ dựa vào !{ ssl_fc } (vì kết nối từ CDN/ALB tới HAProxy có thể là HTTP thuần trong nội bộ), mà phải kiểm tra thêm header giao thức gốc tin cậy như X-Forwarded-Proto: https (hoặc Forwarded) chỉ từ IP proxy tin cậy trước khi kích hoạt http-request redirect scheme https code 301."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá những tác động của rewrite và redirect đến SEO, cache và hành vi client API ra sao?"
+        knowledge: "Phân tích hệ quả của redirect (301/302/307/308) và rewrite (set-path/set-uri): 301/308 được trình duyệt và CDN cache dài hạn giúp SEO chuẩn hóa canonical URL nhưng khó sửa sai nhanh; 301/302 có thể khiến một số HTTP client đổi method POST thành GET (trừ 307/308); rewrite nội bộ giữ nguyên URL phía client nhưng dễ làm lệch liên kết tương đối hoặc signature xác thực phụ thuộc URI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cân bằng tải, Giới hạn kết nối và Session Persistence"
+    questions:
+      - index: 0
+        question: "Bạn so sánh thuật toán roundrobin, leastconn và source hashing dựa trên đặc điểm thời gian xử lý request và phân bố tải như thế nào?"
+        knowledge: "Bản chất các thuật toán balance: roundrobin chia lượt tuần tự (hỗ trợ trọng số động) phù hợp request ngắn đồng đều; leastconn chọn server có ít kết nối đang mở nhất nên thích hợp request thời gian xử lý chênh lệch hoặc kết nối dài; source băm IP nguồn client (kết hợp hash-type consistent) giúp cố định backend nhưng dễ lệch tải nếu phân bố IP không đều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn thuật toán cân bằng tải cho hệ thống có nhiều kết nối dài thay vì nhiều request ngắn như thế nào?"
+        knowledge: "Tiêu chí chọn thuật toán cho kết nối dài (WebSocket, gRPC stream, database TCP, file upload/download): leastconn phản ánh số phiên đang giữ trực tiếp trên từng server và tự cân bằng khi một node phục hồi hoặc kết nối đóng chậm, tránh tình trạng roundrobin tiếp tục đẩy thêm kết nối mới vào node đang bị kẹt các phiên dài cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng trọng số của server để phân chia lưu lượng khi các backend có năng lực xử lý không đồng đều ra sao?"
+        knowledge: "Cơ chế tham số weight (1..256) trên khai báo server: HAProxy phân bổ xác suất/tần suất chọn server tỷ lệ thuận với weight trong các thuật toán động (roundrobin, leastconn) và phân bổ vị trí trên vòng băm (consistent hash). Cần gắn trọng số theo năng lực CPU/RAM thực tế và hiểu sự thay đổi động qua Runtime API không làm đứt kết nối hiện hữu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn điều chỉnh trọng số và trạng thái của backend để triển khai canary hoặc chuyển dần lưu lượng như thế nào?"
+        knowledge: "Kỹ thuật điều phối lưu lượng canary/blue-green bằng HAProxy: khởi tạo server mới với weight nhỏ hoặc tách pool bằng ACL tỷ lệ/cookie/header, tăng dần weight qua Runtime API (set server <bk>/<srv> weight <w>), hoặc chuyển trạng thái drain (giữ phiên cũ qua persistence nhưng không nhận phiên mới) và maint trước khi thay phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tác động của việc thêm hoặc bớt backend lên phân phối request và tính ổn định của phiên làm việc ra sao?"
+        knowledge: "Ảnh hưởng của biến động topology backend: với thuật toán tĩnh hoặc modulo hashing mặc định, thêm/bớt server làm tính lại toàn bộ bảng phân phối (gây miss cache hoặc rơi phiên diện rộng); chuyển sang hash-type consistent giảm tỷ lệ khóa bị ánh xạ lại, còn với kết nối đang chạy cần kết hợp drain/on-marked-down để không cắt ngang phiên hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nhiều backend đều khỏe nhưng một backend liên tục quá tải, bạn thu thập những bằng chứng nào trước khi chỉnh thuật toán?"
+        knowledge: "Phương pháp chẩn đoán lệch tải (skewed load): kiểm tra đồng thời thống kê scur/smax/stot và req_rate trên từng server trong HAProxy stats, kiểm tra cấu hình cookie/persistence hoặc source hash có đang gom nhiều traffic vào một node hay không, kiểm tra weight, slowstart hoặc lưu lượng giữ kết nối keep-alive dài làm lệch phân phối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Keep-alive và connection reuse ảnh hưởng thế nào đến việc phân phối kết nối và request HTTP giữa các backend?"
+        knowledge: "Cơ chế HTTP keep-alive và backend connection pooling (http-reuse safe/always/aggressive): một kết nối TCP giữ mở lâu ở frontend vẫn phân phối từng HTTP request theo thuật toán L7 nếu hoạt động ở mode http; ngược lại, ở mode tcp hoặc khi chỉ cân bằng tải cấp kết nối, keep-alive giữ nhiều request gắn chặt vào một backend duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định giới hạn số kết nối tới từng backend để không tạo quá nhiều request chờ xử lý như thế nào?"
+        knowledge: "Nguyên lý thiết lập maxconn ở mức server trong backend: dựa trên số worker/thread, connection pool DB hoặc điểm bão hòa (saturation point) trước khi latency của ứng dụng tăng vọt theo hàm mũ. Khi kết nối hoạt động đạt maxconn, HAProxy giữ request tại hàng đợi backend thay vì làm ngập ứng dụng, giúp kiểm soát tail latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng server backup hoặc các nhóm backend dự phòng để xử lý khi backend chính ngừng hoạt động ra sao?"
+        knowledge: "Cơ chế dự phòng phân tầng: đánh dấu backup trên server dự phòng (chỉ nhận tải khi toàn bộ server chính đều DOWN, kết hợp option allbackups nếu muốn chia tải giữa nhiều backup), hoặc dùng acl nbsrv(<primary_backend>) eq 0 kết hợp use_backend để chuyển toàn bộ lưu lượng sang cụm fallback hoặc trang bảo trì tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết lập slowstart hoặc cơ chế tăng dần lưu lượng cho backend vừa phục hồi nhằm tránh quá tải đột ngột như thế nào?"
+        knowledge: "Tác dụng của tham số slowstart <time> trên dòng server: khi một server chuyển từ DOWN sang UP (hoặc lúc khởi động), HAProxy tăng tuyến tính weight hiệu dụng từ 0 lên mức cấu hình trong khoảng slowstart, giúp ứng dụng có thời gian làm ấm JIT, cache và connection pool thay vì bị dồn toàn bộ tải ngay lập tức (thundering herd)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt tình huống cần session persistence với tình huống ứng dụng có thể vận hành stateless như thế nào?"
+        knowledge: "Phân tích kiến trúc trạng thái phiên: ứng dụng chỉ cần sticky session (session persistence) khi trạng thái phiên, giỏ hàng hoặc WebSocket stateful nằm trong bộ nhớ cục bộ từng instance; nếu đã ngoại hóa session sang store dùng chung (Redis, DB) hoặc dùng token tự chứa (JWT) không gắn trạng thái bộ nhớ máy chủ, mô hình stateless cho phép cân bằng tải tự do và chịu lỗi cao hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sử dụng cookie persistence để giữ một phiên HTTP trên backend đã chọn như thế nào?"
+        knowledge: "Cơ chế chỉ thị cookie <name> insert indirect nocache kết hợp thuộc tính cookie <value> trên từng server: HAProxy chèn hoặc đọc cookie định danh server để định tuyến mọi request cùng phiên về đúng backend ban đầu (chỉ hoạt động ở mode http và khi TLS được kết thúc tại proxy), đồng thời cần lưu ý bảo mật (httponly, secure) và maxidle/maxlife."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá rủi ro của source-based persistence khi nhiều người dùng cùng đi qua NAT hoặc proxy như thế nào?"
+        knowledge: "Hạn chế của balance source hoặc stick on src: khi nhiều người dùng thực đi qua cùng một cổng NAT doanh nghiệp, mạng di động CGNAT hoặc proxy trung gian, tất cả họ dùng chung một IP nguồn nên bị dồn toàn bộ vào một backend duy nhất, gây mất cân bằng tải nghiêm trọng (hotspot) và giảm hiệu quả mở rộng ngang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn chọn stick-table và khóa định danh phù hợp để duy trì phiên hoặc theo dõi hoạt động client như thế nào?"
+        knowledge: "Cấu trúc stick-table trong HAProxy: chọn kiểu khóa (type ip, ipv6, integer, string, binary) và kích thước (size, expire) dựa trên định danh sẵn có (src, req.hdr(Authorization), urlp(jsessionid), ssl_fc_session_id, cookie ứng dụng), kết hợp stick on hoặc stick store-response cho persistence và store counters (http_req_rate, conn_cur) cho giám sát/giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn giải quyết tình huống backend chứa trạng thái phiên bị loại khỏi pool nhưng client vẫn gửi cookie cũ ra sao?"
+        knowledge: "Hành vi fallback khi server gắn cookie bị DOWN: nếu thiếu option redispatch (hoặc cấu hình force-persist sai), request có thể bị kẹt hoặc lỗi 503; bật option redispatch cho phép HAProxy định tuyến lại sang server khỏe khác và ghi đè lại giá trị cookie mới (cookie ... insert), đồng thời ứng dụng cần xử lý mất phiên cục bộ (re-login hoặc khôi phục từ nguồn dự phòng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra liệu session persistence có làm phân phối tải mất cân bằng và tạo điểm nóng hay không bằng cách nào?"
+        knowledge: "Phương pháp kiểm chứng độ lệch tải do persistence: đối chiếu số phiên hoạt động (scur), tổng request (stot), tỷ lệ request/giây và lượng byte truyền qua từng server trên stats/metrics exporter, kết hợp kiểm tra phân bố kích thước bảng stick-table (show table) và tài nguyên CPU/latency từng backend để phát hiện node bị ghim nhiều heavy-user."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Health Check, Phân giải DNS và Kiểm thử Failover"
+    questions:
+      - index: 0
+        question: "Health check chủ động giúp HAProxy quyết định một server có sẵn sàng nhận lưu lượng như thế nào?"
+        knowledge: "Cơ chế máy trạng thái sức khỏe (health state machine) của HAProxy: tiến trình định kỳ gửi probe chủ động (check) độc lập với lưu lượng thật tới từng server, đếm chuỗi kết quả đạt/lỗi liên tiếp để chuyển trạng thái UP, DOWN hoặc chuyển tiếp (going down/going up), từ đó loại bỏ node lỗi khỏi vòng chọn cân bằng tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn health check TCP hay HTTP dựa trên mức độ kiểm chứng sức khỏe ứng dụng mong muốn ra sao?"
+        knowledge: "So sánh phạm vi kiểm tra của TCP check và HTTP check: mặc định check chỉ xác minh bắt tay TCP thành công ở Layer 4 (không biết app có treo hay lỗi 500 không); option httpchk gửi request HTTP/1.1 hoặc HTTP/2 cụ thể (method, URI, Host) và kiểm tra mã trạng thái (http-check expect) để xác nhận tầng ứng dụng thực sự phản hồi đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế endpoint health check để phản ánh khả năng xử lý thực tế nhưng không tạo tải không cần thiết như thế nào?"
+        knowledge: "Nguyên tắc thiết kế endpoint /health hoặc /ready: phân biệt liveness (tiến trình sống) với readiness (sẵn sàng nhận tải như kết nối DB/cache cần thiết hoạt động), tránh chạy truy vấn nặng gây quá tải ngược mỗi vài giây và cấu hình tần suất inter hợp lý (hoặc tách endpoint nhẹ kết hợp caching ngắn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cấu hình kỳ kiểm tra, ngưỡng lỗi và ngưỡng phục hồi để cân bằng phát hiện nhanh với nguy cơ dao động trạng thái ra sao?"
+        knowledge: "Cân chỉnh các tham số inter (chu kỳ bình thường), fastinter (chu kỳ khi đang chuyển trạng thái), downinter (khi đã DOWN), fall (số lần lỗi liên tiếp để đánh DOWN) và rise (số lần đạt liên tiếp để đánh UP), cùng timeout check nhằm cắt giảm thời gian phát hiện lỗi mà không gây trạng thái flapping khi mạng nhiễu nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt health check chủ động và theo dõi lỗi từ lưu lượng thực khi đánh giá tình trạng một backend như thế nào?"
+        knowledge: "Phân biệt active health check (check, inter) với passive health check (observe layer4/layer7, error-limit, on-error): active check kiểm tra định kỳ endpoint quy định nhưng có độ trễ chu kỳ và có thể bỏ sót lỗi trên luồng API khác; passive check phát hiện lỗi trực tiếp từ request thật của người dùng để phản ứng tức thời hoặc kết hợp cả hai nhằm tăng độ chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn điều tra tình huống health check báo khỏe nhưng request thực tế vẫn trả lỗi 5xx như thế nào?"
+        knowledge: "Các nguyên nhân lệch giữa kết quả health check và lưu lượng thật: endpoint /health quá đơn giản không kiểm tra phụ thuộc gây lỗi ở API nghiệp vụ, health check đi qua cổng/đường dẫn/TLS khác với traffic thật, timeout check dài hơn hoặc ngắn hơn SLA request, hoặc server chỉ lỗi khi tải cao/hết connection pool/hết file descriptor trên luồng nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt lỗi DNS, lỗi kết nối TCP, lỗi TLS handshake, lỗi timeout và lỗi HTTP status khi health check thất bại ra sao?"
+        knowledge: "Đọc mã trạng thái kiểm tra chi tiết của HAProxy (check_status trên stats/log như L4CON, L4TOUT, L6RSP, L7TOUT, L7STS, INI/DNS): L4CON là từ chối kết nối TCP/không tới được port, L4TOUT là hết giờ bắt tay TCP, L6RSP/L6TOUT liên quan tầng SSL/TLS, L7TOUT là hết giờ nhận HTTP response, L7STS là nhận HTTP status không khớp http-check expect, còn lỗi DNS biểu hiện qua trạng thái MAINT (resolution) hoặc không phân giải được IP trong khối resolvers."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng resolver hoặc cơ chế cập nhật địa chỉ server khi backend có IP thay đổi thường xuyên như thế nào?"
+        knowledge: "Cơ chế phân giải động với khối resolvers <name> và tùy chọn resolvers <name> resolve-prefer + init-addr trên server (hoặc server-template trong môi trường container/cloud): HAProxy truy vấn DNS bất đồng bộ theo chu kỳ (hold valid, timeout retry) trong runtime thay vì chỉ phân giải một lần duy nhất lúc khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra rủi ro DNS cache hoặc thay đổi DNS chậm làm lưu lượng tiếp tục đến địa chỉ cũ ra sao?"
+        knowledge: "Kiểm soát độ trễ cập nhật DNS: cấu hình hold valid và accepted_payload_size trong resolvers phù hợp TTL của bản ghi DNS nội bộ/service discovery, tránh DNS server trung gian cache quá lâu, kiểm tra trạng thái phân giải thực tế qua Runtime API (show servers state, show resolvers) và kết hợp health check để cắt sớm IP cũ đã tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thực hiện kiểm thử failover để xác định thời gian loại backend lỗi và thời gian đưa backend phục hồi trở lại pool như thế nào?"
+        knowledge: "Phương pháp đo kiểm thử failover có định lượng: mô phỏng lỗi đột ngột (drop gói bằng firewall hoặc tắt process để test cả trường hợp RST lẫn timeout), đo tổng thời gian cắt tải (fall * inter + timeout check nếu treo), ghi nhận tỷ lệ request lỗi trong cửa sổ chuyển đổi và đo thời gian phục hồi (rise * downinter + slowstart) khi khôi phục node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật TLS, SNI, mTLS và Xử lý Giao thức"
+    questions:
+      - index: 0
+        question: "Bạn quyết định điểm kết thúc TLS tại HAProxy hay tại backend dựa trên yêu cầu bảo mật và quan sát lưu lượng nào?"
+        knowledge: "Đánh đổi giữa TLS termination (giải mã tại HAProxy), TLS bridging/re-encryption (giải mã rồi mã hóa lại tới backend) và TLS passthrough (mode tcp): kết thúc TLS tại HAProxy cho phép kiểm tra L7, ACL theo path/header, chèn X-Forwarded-For, nén và tái sử dụng kết nối, nhưng đòi hỏi bảo mật đường truyền nội bộ hoặc bật re-encryption nếu chính sách tuân thủ yêu cầu mã hóa đầu cuối trong mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn triển khai nhiều chứng chỉ cho nhiều tên miền trên cùng listener TLS bằng SNI như thế nào?"
+        knowledge: "Cơ chế Server Name Indication (SNI) trên chỉ thị bind ... ssl crt <dir-or-crt-list>: HAProxy đọc tên miền client gửi trong TLS ClientHello để chọn chứng chỉ .pem (gồm cert + private key + intermediate chain) khớp CN/SAN, hoặc dùng file crt-list để chỉ định chính xác domain mapping, ALPN và tham số TLS riêng cho từng tên miền trên cùng một IP/port."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng quy trình gia hạn và thay chứng chỉ TLS để không làm gián đoạn kết nối mới ra sao?"
+        knowledge: "Kỹ thuật xoay vòng chứng chỉ không gián đoạn (zero-downtime cert rotation): chuẩn bị file PEM hợp nhất mới và kiểm chứng chuỗi chứng chỉ trước, sau đó sử dụng Runtime API (set ssl cert / commit ssl cert) để cập nhật trực tiếp chứng chỉ trong bộ nhớ cho kết nối TLS mới hoặc thực hiện seamless reload mà không đóng các kết nối hiện hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn phiên bản TLS và bộ thuật toán mã hóa nhằm cân bằng tương thích client với yêu cầu bảo mật như thế nào?"
+        knowledge: "Cấu hình chính sách mật mã an toàn trong global (ssl-default-bind-options, ssl-default-bind-ciphers, ssl-default-bind-ciphersuites) hoặc theo bind: loại bỏ giao thức lỗi thời (SSLv3, TLS 1.0, TLS 1.1), ưu tiên TLS 1.2 (với ECDHE + AEAD như AES-GCM/ChaCha20-Poly1305) và TLS 1.3 dựa trên ma trận client thực tế (trình duyệt hiện đại vs thiết bị cũ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác minh chứng chỉ của backend khi HAProxy dùng HTTPS tới upstream bằng những tiêu chí nào?"
+        knowledge: "Cấu hình bảo mật kết nối TLS phía backend (server ... ssl): dùng verify required kèm ca-file để buộc HAProxy xác thực chữ ký CA, thời hạn hiệu lực và chuỗi tin cậy của chứng chỉ backend (tránh verify none ở production gây rủi ro MITM), kết hợp sni và verifyhost để khớp hostname mong muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định khi nào nên sử dụng mTLS giữa các thành phần và cách kiểm tra danh tính hai đầu kết nối ra sao?"
+        knowledge: "Nguyên lý Mutual TLS (mTLS): áp dụng khi cần xác thực mạnh cả client lẫn server (B2B API, đối tác tin cậy, liên thông giữa HAProxy và dịch vụ nội bộ trong mô hình Zero Trust). Phía client-to-HAProxy dùng bind ... ssl crt ... ca-file ... verify required (kết hợp trích xuất thông tin cert như ssl_c_s_dn vào ACL/header); phía HAProxy-to-backend dùng server ... ssl crt <client_cert.pem> verify required ca-file ...."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá chi phí CPU do TLS handshake và ảnh hưởng của connection reuse đến thông lượng như thế nào?"
+        knowledge: "Hiệu năng tầng TLS trên HAProxy: chi phí CPU tập trung chủ yếu vào phép toán bất đối xứng trong TLS handshake mới (đặc biệt RSA so với ECDSA), trong khi mã hóa đối xứng luồng dữ liệu nhẹ hơn nhiều nhờ phần cứng AES-NI. Sử dụng TLS session resumption (session ID/ticket), HTTP/2 multiplexing phía frontend và http-reuse phía backend giúp giảm mạnh số lần handshake đầy đủ và tăng thông lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt xử lý HTTP/1.1, HTTP/2 và các kết nối TCP thuần trong HAProxy khi thiết kế frontend như thế nào?"
+        knowledge: "Kiến trúc đa giao thức của HAProxy: kích hoạt alpn h2,http/1.1 trên bind ssl (hoặc proto h2 cho h2c) để thương lượng HTTP/2 multiplexing với client và chuyển đổi minh bạch sang HTTP/1.1 hoặc HTTP/2 tới backend qua kết nối mux nội bộ; trong khi mode tcp bỏ qua tầng phân tích HTTP nên không xử lý được multiplexing hay header L7 mà chỉ chuyển byte L4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Timeout, Hàng đợi, Retry và Giới hạn lưu lượng"
+    questions:
+      - index: 0
+        question: "Bạn chọn timeout connect, timeout client và timeout server theo SLA và hành vi truy vấn backend như thế nào?"
+        knowledge: "Ý nghĩa và nguyên tắc đặt bộ ba timeout cốt lõi: timeout connect đặt ngắn (vài giây) đủ hoàn tất bắt tay TCP tới backend; timeout client là thời gian chờ client gửi hoặc nhận dữ liệu trên kết nối rảnh; timeout server phải lớn hơn mức xử lý p99/SLA tối đa của backend để không cắt oan request chậm hợp lệ nhưng đủ ngắn để giải phóng tài nguyên bị treo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt lỗi timeout khi chờ kết nối tới backend với lỗi timeout trong lúc chờ response như thế nào?"
+        knowledge: "Chẩn đoán loại timeout trong HAProxy: timeout kết nối (timeout connect) xảy ra trong pha thiết lập TCP tới server (log ghi Tc=-1, termination state thường là sC-- hoặc dẫn tới retry/503 nếu hết node), còn timeout chờ phản hồi (timeout server) xảy ra sau khi đã kết nối và gửi request xong (Tc >= 0, Tr=-1, termination state sH--) thường trả 504 Gateway Timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn điều chỉnh timeout cho WebSocket hoặc kết nối lâu dài sao cho không ngắt phiên hoạt động hợp lệ ra sao?"
+        knowledge: "Thiết lập timeout tunnel cho kết nối dài (WebSocket sau khi nâng cấp 101 Switching Protocols hoặc mode tcp): timeout tunnel ghi đè timeout client và timeout server sau khi kênh hai chiều được thiết lập, cần kết hợp cơ chế heartbeat/ping-pong từ ứng dụng hoặc keepalive TCP để phân biệt phiên rảnh hợp lệ với kết nối chết nửa vời (half-open)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát số kết nối tối đa tại HAProxy và ở từng backend theo khả năng tài nguyên như thế nào?"
+        knowledge: "Quy hoạch giới hạn kết nối phân tầng: maxconn trong global giới hạn tổng socket toàn tiến trình (phải khớp giới hạn file descriptor ulimit -n vì mỗi kết nối L7 dùng ít nhất 2 socket + bộ nhớ buffer), maxconn trong frontend bảo vệ cổng tiếp nhận cụ thể, và maxconn trên từng server trong backend bảo vệ ngưỡng đồng thời tối đa của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích hiện tượng request bị xếp hàng khi backend hết chỗ và các dấu hiệu cho thấy hàng đợi kéo dài như thế nào?"
+        knowledge: "Cơ chế hàng đợi nội bộ (qcur, qmax) khi tất cả server đạt maxconn: HAProxy giữ request trong bộ nhớ theo thứ tự FIFO ở mức server hoặc backend để điều hòa tải. Dấu hiệu hàng đợi kéo dài thể hiện qua Tw (thời gian chờ hàng đợi) tăng cao trong log, metric qcur liên tục khác 0 và qtime trung bình tăng dù thời gian xử lý Tr tại backend vẫn ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đặt giới hạn thời gian chờ hàng đợi để ứng dụng từ chối sớm khi không còn khả năng phục vụ ra sao?"
+        knowledge: "Tác dụng của timeout queue (và maxqueue trên server): giới hạn thời gian tối đa một request được phép nằm chờ slot trống trên backend; khi vượt quá, HAProxy hủy chờ và trả 503 Service Unavailable ngay lập tức (load shedding) để tránh client chờ vô ích quá SLA và ngăn tràn bộ nhớ khi lưu lượng dồn ứ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chọn các cấu hình retry và redispatch khi backend lỗi nhằm tăng tính sẵn sàng mà tránh lặp tác dụng phụ ra sao?"
+        knowledge: "Cơ chế kiểm soát retries và option redispatch kết hợp retry-on: mặc định HAProxy chỉ retry khi lỗi kết nối TCP chưa gửi dữ liệu (conn-failure); nếu mở rộng retry-on cho các lỗi sau khi đã gửi request (như empty-response, response-timeout, 500, 503), cần giới hạn phạm vi cho request an toàn hoặc phối hợp option redispatch để thử server khác nhằm tránh thực thi lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt retry an toàn cho yêu cầu idempotent và rủi ro khi retry POST đã được backend xử lý một phần như thế nào?"
+        knowledge: "Nguyên lý idempotency trong retry ở tầng proxy: các phương thức GET, HEAD, PUT, DELETE (khi thiết kế idempotent) có thể thử lại nếu lỗi mạng/timeout; ngược lại POST hoặc giao dịch thay đổi trạng thái (thanh toán, tạo đơn) có nguy cơ thực hiện trùng lặp nếu backend đã nhận và xử lý trước khi phản hồi kịp về HAProxy (cần cơ chế Idempotency-Key ở ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phát hiện retry storm khi nhiều client và HAProxy đồng thời thử lại trong lúc backend quá tải như thế nào?"
+        knowledge: "Cơ chế khuếch đại tải do retry chồng tầng (retry storm): khi client retry kết hợp với retries nhiều lần tại HAProxy trong lúc backend đang chậm/lỗi, tổng request tới backend bị nhân lên theo cấp số nhân. Nhận biết qua chỉ số retries tăng vọt trên stats/log (+ trong log), tổng request vào backend cao bất thường so với lưu lượng client thực, và hàng đợi qcur bão hòa kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định khi nào cần giới hạn tốc độ request theo địa chỉ client hoặc mã định danh nghiệp vụ ra sao?"
+        knowledge: "Tiêu chí thiết kế rate limiting theo đối tượng: giới hạn theo IP nguồn (src) ở tầng biên để chặn DDoS, brute-force đăng nhập hoặc quét lỗ hổng không xác thực; giới hạn theo khóa nghiệp vụ (API key, JWT sub, X-Tenant-Id, session cookie) ở tầng API gateway để thực thi quota công bằng cho từng tenant hoặc người dùng hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xây dựng stick-table để theo dõi tần suất request hoặc số kết nối và áp dụng ACL giới hạn lưu lượng như thế nào?"
+        knowledge: "Mẫu cấu hình rate limiting bằng stick-table trong HAProxy: khai báo bảng lưu các bộ đếm trượt (store http_req_rate(10s), conn_rate(10s), conn_cur, gpc0), dùng http-request track-sc0 (hoặc tcp-request content track-sc0) để gắn khóa theo dõi cho mỗi request/kết nối, rồi dùng sample fetch sc_http_req_rate(0)/sc_conn_cur(0) trong ACL để thực hiện deny (429/403) hoặc tarpit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn cân nhắc nguy cơ giới hạn theo IP làm ảnh hưởng nhiều client dùng chung NAT và đề xuất khóa phù hợp ra sao?"
+        knowledge: "Bài toán false-positive khi rate limit theo src IP: một địa chỉ IP NAT văn phòng, trường học hoặc CGNAT di động đại diện cho hàng trăm đến hàng nghìn người dùng thật, nên ngưỡng thấp theo IP sẽ chặn nhầm cả tổ chức. Giải pháp phân tầng: đặt ngưỡng IP đủ rộng chống flood, kết hợp khóa định danh người dùng/API key sau xác thực hoặc kết hợp (IP + User-Agent/endpoint) cho luồng công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xử lý các trường hợp burst hợp lệ, client lỗi và lưu lượng bất thường khi thiết kế chính sách rate limit như thế nào?"
+        knowledge: "Thiết kế chính sách kiểm soát lưu lượng phân bậc: chọn cửa sổ đo trong stick-table đủ dài để hấp thụ burst ngắn hợp lệ khi tải trang hoặc gọi batch API (hoặc kết hợp theo dõi http_err_rate để phạt riêng client liên tục sinh 4xx), phân tách luồng whitelist cho đối tác/health check và trả mã 429 Too Many Requests kèm header Retry-After rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phối hợp giới hạn request tại HAProxy với giới hạn tài nguyên ở backend như thế nào để tránh quá tải dây chuyền?"
+        knowledge: "Phối hợp bảo vệ đa tầng (defense in depth và backpressure): căn chỉnh tổng maxconn và maxqueue trên các HAProxy instance không vượt quá năng lực xử lý thực tế (worker pool, DB connection pool) của toàn cụm backend, kết hợp rate limit ở frontend để loại bỏ sớm lưu lượng dư thừa trước khi tiêu tốn CPU/RAM của tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn triển khai chính sách từ chối sớm khi backend quá tải mà vẫn trả response HTTP có ý nghĩa cho client ra sao?"
+        knowledge: "Kỹ thuật load shedding thân thiện với client: kiểm tra điều kiện bão hòa ngay tại frontend bằng ACL trạng thái backend (nbsrv(bk) eq 0, be_conn(bk), queue(bk)) kết hợp http-request return hoặc errorfile 503/429 tùy chỉnh (JSON/HTML chuẩn API cùng header Retry-After) thay vì để kết nối treo đến khi hết timeout queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm soát các header đầu vào, kích thước request và hành vi bất thường để giảm nguy cơ lạm dụng proxy như thế nào?"
+        knowledge: "Các lớp phòng vệ giao thức và dữ liệu đầu vào tại HAProxy: đặt giới hạn tune.bufsize/tune.maxrewrite hợp lý cho header lớn, dùng timeout http-request và timeout http-keep-alive chống Slowloris giữ socket, chặn phương thức/đường dẫn/User-Agent bất thường bằng ACL, xóa header nội bộ giả mạo từ ngoài và chống request smuggling qua chuẩn hóa phân tích HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Ghi Log, Metrics, Runtime API và Chẩn đoán lỗi"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình log HTTP và log TCP để có đủ dữ liệu chẩn đoán mà không làm lộ cookie hoặc thông tin xác thực ra sao?"
+        knowledge: "Thiết kế logging an toàn và đầy đủ: bật option httplog cho mode http và option tcplog cho mode tcp đẩy về syslog server (log trong global), dùng capture request header có chọn lọc và tránh log toàn bộ Cookie, Authorization hay query string chứa token/mật khẩu (hoặc lọc bỏ/mask trước khi lưu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích ý nghĩa của thời gian xếp hàng, thời gian kết nối backend, thời gian nhận response và tổng thời gian request trong log HAProxy như thế nào?"
+        knowledge: "Hệ thống bộ đếm thời gian (%Th/%Ti/%TR/%Tq/%Tw/%Tc/%Tr/%Ta/%Tt) trong HTTP log của HAProxy: hiểu rõ phân rã độ trễ từ lúc bắt tay TLS (Th), nhận đủ request header từ client (TR), chờ trong hàng đợi backend (Tw), bắt tay TCP tới server (Tc), chờ server xử lý trả header đầu tiên (Tr), đến tổng thời gian phiên (Tt) để định vị chính xác nút thắt nằm ở mạng client, hàng đợi, kết nối hay ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt mã trạng thái HTTP do HAProxy tạo với mã do backend trả về trong log như thế nào?"
+        knowledge: "Dấu hiệu nhận diện mã lỗi nội bộ HAProxy vs backend trong log: đối chiếu mã HTTP status (%ST) với tên server (%s) và các trường timer/termination state; khi HAProxy tự sinh lỗi (503 do không có server/ACL deny, 504 do timeout, 400 do request lỗi), trường server thường là <NOSRV> hoặc Tr=-1/Tc=-1, khác với trường hợp backend trả status (Tc >= 0, Tr >= 0, có tên server cụ thể)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng termination state và thông tin retry trong log để suy ra kết nối bị kết thúc ở giai đoạn nào ra sao?"
+        knowledge: "Giải mã chuỗi 4 ký tự termination state (%tsc, ví dụ CD--, sH--, SC--, PR--, LR--) và tiền tố dấu + hoặc số lần retry (%rc): ký tự thứ nhất chỉ tiến trình đầu tiên gây đóng/lỗi (C client, S server, P proxy rule, L local HAProxy), ký tự thứ hai chỉ trạng thái phiên lúc đóng (D data, H headers, C connecting, Q queue, R resource/rule), giúp tái hiện chính xác điểm đứt gãy kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế log format hoặc log JSON để liên kết request ID giữa proxy và ứng dụng backend như thế nào?"
+        knowledge: "Tích hợp distributed tracing qua HAProxy log: dùng unique-id-format và unique-id-header X-Request-ID để tự sinh hoặc kế thừa ID duy nhất cho mỗi request và chuyển tiếp xuống backend; đồng thời tùy biến log-format (dạng chuẩn hoặc JSON an toàn) đưa trường %ID (unique ID) cùng các timer %Tw/%Tc/%Tr/%Tt và %tsc vào hệ thống tập trung log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn những metric nào về request rate, active connections, backend queue, response codes và health check cho dashboard?"
+        knowledge: "Bộ chỉ số giám sát trọng tâm cho HAProxy (từ Prometheus exporter tích hợp hoặc stats): req_rate/scur ở frontend (tải vào và độ bão hòa kết nối), qcur/qtime và scur so với maxconn ở backend (nghẽn hàng đợi), phân bố hrsp_1xx..5xx tách biệt lỗi 5xx backend với lỗi nội bộ proxy, chkfail/downtime/status cho sức khỏe server và connect_time/response_time (p95/p99)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng statistics page, Runtime API hoặc metrics exporter để quan sát và điều chỉnh trạng thái backend như thế nào?"
+        knowledge: "Bộ công cụ vận hành thời gian thực của HAProxy: dùng web stats page để xem nhanh trực quan; dùng Prometheus exporter tích hợp (http-request use-service prometheus-exporter) để vẽ dashboard và cảnh báo dài hạn; dùng Runtime API qua UNIX socket (socat với các lệnh show stat, show info, show sess, set server ... state drain/maint/ready, set weight) để chẩn đoán sâu và thao tác nóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định các dấu hiệu nào cho thấy lỗi 502, 503 hoặc 504 xuất phát từ HAProxy thay vì từ ứng dụng?"
+        knowledge: "Phân loại nguyên nhân 502/503/504 tại HAProxy: 502 Bad Gateway từ proxy kèm SH--/PH-- xảy ra khi backend đóng kết nối đột ngột hoặc trả HTTP header sai chuẩn (Tc >= 0, Tr = -1); 503 kèm <NOSRV> và SC--/sQ-- do hết backend UP, quá timeout queue hoặc bị chặn ACL; 504 kèm sH-- do backend vượt quá timeout server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một API tăng p99 latency nhưng tỷ lệ lỗi thấp, bạn điều tra từ hàng đợi, TLS, kết nối và backend theo thứ tự nào?"
+        knowledge: "Quy trình phân tách độ trễ theo tầng dựa trên timer log của HAProxy: (1) kiểm tra Tw và qcur xem có xếp hàng do chạm ngưỡng maxconn không; (2) kiểm tra Th và TR xem chậm ở TLS handshake hay client gửi chậm; (3) kiểm tra Tc và retries xem có nghẽn mạng/SYN drop tới backend không; (4) kiểm tra Tr so với đo đạc bên trong ứng dụng để xác định nút thắt nằm ở backend hay mạng trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt HAProxy hết tài nguyên CPU, RAM hoặc file descriptor với backend bị nghẽn bằng những phép đo nào?"
+        knowledge: "Chỉ báo bão hòa tài nguyên trên chính host HAProxy vs nghẽn backend: theo dõi Idle_pct (show info), CPU từng luồng/worker (nbthread), tỷ lệ sử dụng Maxconn và ulimit -n (lỗi accept/socket khi cạn FD), mức chiếm RAM của buffer/stick-table và drop gói ở NIC/softirq trên máy chủ HAProxy; đối chiếu với Tw/Tr nếu CPU HAProxy rảnh nhưng Tr cao thì nghẽn nằm ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tính sẵn sàng cao, Vận hành Reload, Bảo mật và Kiểm thử tải"
+    questions:
+      - index: 0
+        question: "Bạn tính toán năng lực xử lý tổng thể khi có nhiều HAProxy instance cùng phân phối tải tới một nhóm backend như thế nào?"
+        knowledge: "Mô hình tính toán công suất cụm proxy (N+1/active-active): tổng thông lượng/RPS và băng thông là tổng các node khi hoạt động bình thường nhưng phải thiết kế theo ngưỡng N-1 (đủ tải khi mất ít nhất một HAProxy instance), đồng thời tính tổng giới hạn kết nối tới mỗi backend (số HAProxy * server maxconn) để không vượt quá sức chịu đựng của backend khi tất cả proxy đều đẩy tải cùng lúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức nhiều HAProxy instance trước backend để giảm điểm lỗi đơn và bảo đảm khả năng chuyển đổi khi proxy chết ra sao?"
+        knowledge: "Các mô hình High Availability cho tầng HAProxy: triển khai active-passive bằng VRRP/Keepalived chuyển Virtual IP (VIP) trong mạng on-premise/L2, hoặc mô hình active-active đặt nhiều HAProxy sau bộ cân bằng tải L4 đám mây, BGP/ECMP hoặc DNS đa bản ghi có health check để loại bỏ ngay instance hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kết hợp health check của bộ cân bằng tải phía trước hoặc cơ chế IP ảo với HAProxy để xử lý failover như thế nào?"
+        knowledge: "Phối hợp kiểm tra sức khỏe đa tầng: bộ cân bằng tải L4 phía trước hoặc script theo dõi Keepalived nên kiểm tra endpoint health riêng của chính HAProxy (monitor-uri hoặc kiểm tra cả tình trạng backend quan trọng qua nbsrv kết hợp monitor fail) để tránh trường hợp tiến trình HAProxy còn sống nhưng đã mất toàn bộ backend mà vẫn giữ VIP/nhận traffic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cân nhắc khi nào cần đồng bộ trạng thái stick-table giữa các HAProxy instance và rủi ro nếu trạng thái bị lệch ra sao?"
+        knowledge: "Cơ chế đồng bộ trạng thái bằng khối peers: chỉ cần bật peers đồng bộ stick-table giữa các HAProxy trong mô hình active-passive hoặc active-active khi lưu lượng cần giữ session persistence hoặc bộ đếm rate-limit thống nhất qua failover. Nếu trạng thái lệch hoặc trễ mạng đồng bộ peers, người dùng có thể bị rơi phiên khi chuyển node hoặc vượt ngưỡng rate limit phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn triển khai thay đổi cấu hình hoặc reload HAProxy sao cho hạn chế gián đoạn các kết nối đang xử lý như thế nào?"
+        knowledge: "Cơ chế reload không gián đoạn (hitless/seamless reload) của HAProxy: sử dụng tiến trình master-worker (-W kết hợp -S hoặc systemd reload) cùng tham số -x (chuyển giao listening socket FD từ tiến trình cũ sang tiến trình mới) để không rơi gói SYN, trong khi worker cũ tiếp tục phục vụ các kết nối đang mở tới khi xong hoặc chạm hard-stop-after."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra cấu hình mới, chứng chỉ và kết quả định tuyến trước khi reload HAProxy ở production như thế nào?"
+        knowledge: "Danh mục tiền kiểm (pre-flight check) trước khi reload: chạy haproxy -c -f xác thực cú pháp và tham chiếu file map/ACL, kiểm tra hạn dùng và chuỗi chứng chỉ PEM/SNI, chạy kiểm thử định tuyến/ACL trên môi trường staging hoặc bản chạy thử cổng phụ, và chuẩn bị sẵn cửa sổ giám sát log/metric ngay sau reload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định các bước rollback khi cấu hình ACL mới làm request chuyển sai backend ra sao?"
+        knowledge: "Quy trình khôi phục nhanh khi cấu hình định tuyến sai: giữ bản cấu hình tốt trước đó được đánh phiên bản, dùng Runtime API để sửa nóng map file hoặc trạng thái server nếu lỗi cục bộ, hoặc khôi phục ngay tệp cấu hình cũ đã kiểm chứng (haproxy -c) và thực hiện seamless reload, đồng thời xác minh lại tỷ lệ lỗi/mã HTTP trên log và metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm soát phân quyền file cấu hình, chứng chỉ và Runtime API để tránh thay đổi proxy trái phép như thế nào?"
+        knowledge: "Củng cố bảo mật vận hành HAProxy (hardening): chạy tiến trình dưới user không có đặc quyền (user/group riêng và chroot), khóa quyền đọc private key TLS (0600 cho root hoặc chủ sở hữu tối thiểu), tách quyền stats socket (mode 600, phân cấp level user/operator/admin chỉ mở admin cho kênh tự động tin cậy, tránh mở TCP socket Runtime API ra mạng ngoài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quản lý cấu hình HAProxy qua Git và pipeline triển khai với các kiểm tra tự động theo cách nào?"
+        knowledge: "Quy trình GitOps/CI-CD cho cấu hình HAProxy: quản lý haproxy.cfg, map file và template qua Git có code review; pipeline CI tự động chạy kiểm tra cú pháp (haproxy -c trong container đúng phiên bản production), kiểm thử đơn vị định tuyến ACL/map với bộ request giả lập, kiểm tra bảo mật chính sách TLS rồi mới triển khai theo từng node (canary rollout) kèm smoke test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế thử nghiệm tải để đo thông lượng TCP, request HTTP, p95/p99 latency và mức tiêu thụ tài nguyên của HAProxy ra sao?"
+        knowledge: "Phương pháp benchmark HAProxy chuẩn xác: tách biệt máy sinh tải (load generator) và máy HAProxy/backend để tránh nghẽn phía client, đo riêng kịch bản TCP vs HTTP/TLS (handshake mới vs keep-alive reuse), thu thập đồng thời thông lượng RPS/Mbps, phân vị độ trễ p95/p99 và tài nguyên CPU/RAM/FD của cả HAProxy lẫn backend để xác định điểm bão hòa thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra tình huống backend chập chờn, tăng độ trễ hoặc mất kết nối hoàn toàn để xác nhận hành vi proxy như thế nào?"
+        knowledge: "Thiết kế fault-injection/chaos testing cho HAProxy: chủ động tiêm lỗi mạng (tc/netem tăng trễ hoặc rớt gói), chặn cổng bằng firewall (drop vs reject để test timeout vs RST) và trả lỗi HTTP 5xx đột ngột trên một phần backend; đối chiếu thực tế cơ chế fall/rise, timeout connect/server, retries/redispatch và trạng thái log so với thiết kế SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn trình bày một phương án cải thiện tính sẵn sàng sau sự cố dựa trên log, metric, kết quả health check và kết quả kiểm thử ra sao?"
+        knowledge: "Phương pháp tổng hợp post-incident remediation có căn cứ: đối chiếu chuỗi thời gian từ log (%tsc, %Tw/%Tc/%Tr), metric hàng đợi/5xx/tài nguyên và lịch sử chuyển trạng thái health check để xác định nguyên nhân gốc (root cause), đề xuất chỉnh sửa cụ thể (timeout, maxconn, retries, slowstart, ACL, HA peers/VIP) và gắn kèm tiêu chí kiểm thử xác nhận trước/sau khi áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

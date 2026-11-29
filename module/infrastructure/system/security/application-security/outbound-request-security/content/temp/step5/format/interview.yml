@@ -1,0 +1,473 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan rủi ro Outbound Request và mô hình đe dọa SSRF"
+    questions:
+      - index: 0
+        question: "Bạn xác định những chức năng ứng dụng nào tạo ra outbound HTTP request và vì sao mỗi chức năng cần được xem xét dưới góc độ SSRF?"
+        knowledge: "Cần nắm nguyên lý nhận diện bề mặt tấn công outbound (webhook, URL preview, import file từ URL, OAuth/OIDC callback hoặc JWKS fetch, tích hợp API đối tác, chuyển đổi tài liệu HTML/PDF) và phân biệt mức độ tin cậy của nguồn URL (do người dùng cung cấp hoàn toàn, cấu hình quản trị hay dữ liệu bên thứ ba). Điểm cốt lõi là mọi chức năng khiến server tự phát sinh kết nối mạng dựa trên đầu vào bên ngoài đều có thể bị lợi dụng để thăm dò hoặc tương tác với mạng nội bộ và dịch vụ nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn mô tả SSRF và phân biệt server-side request forgery với client-side request forgery theo vị trí thực hiện request như thế nào?"
+        knowledge: "Cần hiểu cơ chế Server-Side Request Forgery (SSRF) là lỗ hổng khiến máy chủ ứng dụng tự khởi tạo request thay mặt kẻ tấn công, trong khi Client-Side Request Forgery (như CSRF hoặc các request do trình duyệt kích hoạt) diễn ra từ ngữ cảnh trình duyệt của nạn nhân. Sự khác biệt về vị trí thực thi quyết định ranh giới mạng bị vượt qua: SSRF tận dụng vị thế mạng, IP nội bộ và quyền tin cậy hạ tầng của server (VPC, loopback, cloud metadata), còn client-side dựa trên phiên đăng nhập và cookie của trình duyệt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân tích những rủi ro khi ứng dụng tải ảnh, tạo preview URL, nhập webhook hoặc đọc tài liệu từ địa chỉ do người dùng cung cấp như thế nào?"
+        knowledge: "Cần hiểu cách các tính năng xử lý nội dung từ URL (image/avatar fetcher, link unfurling, webhook delivery, document/PDF renderer) kết hợp rủi ro SSRF với rủi ro xử lý dữ liệu trả về hoặc tải tài nguyên phụ. Kiến thức cần vận dụng gồm khả năng rò rỉ dữ liệu nội bộ qua preview/ảnh trả về, quét cổng và dịch vụ nội bộ, tấn công phản hồi lớn hoặc compression bomb, và kích hoạt giao thức hay tài nguyên ngoài ý muốn trong bộ render (HTML, CSS, SVG, XML)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xây dựng mô hình đe dọa cho một tính năng fetch URL để xác định tài nguyên nội bộ hoặc dữ liệu nhạy cảm có thể bị truy cập ra sao?"
+        knowledge: "Cần vận dụng phương pháp threat modeling theo luồng dữ liệu (DFD) và ranh giới tin cậy (trust boundary) cho tính năng fetch URL: xác định đầu vào kiểm soát đích đến, điểm phân giải DNS, tầng HTTP client/proxy, mạng đích có thể tiếp cận và đường trả dữ liệu ra ngoài. Trọng tâm là liệt kê tài sản có giá trị (cloud metadata, endpoint quản trị nội bộ, datastore nội bộ, secret/token outbound) và các đường vượt qua kiểm soát ở parser, DNS, redirect và egress."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt SSRF có thể đọc response với SSRF blind chỉ quan sát được tác động phụ và lựa chọn tín hiệu phát hiện phù hợp như thế nào?"
+        knowledge: "Cần nắm sự khác biệt giữa In-band/Full-read SSRF (kẻ tấn công nhận trực tiếp body hoặc header phản hồi để trích xuất dữ liệu) và Blind SSRF (server không trả response về client nhưng vẫn gây tác động phụ). Với Blind SSRF, cần hiểu các kênh phụ để phát hiện và đánh giá rủi ro gồm tương tác out-of-band (DNS/HTTP callback tới máy chủ ngoài), sai lệch thời gian phản hồi (timing side-channel), thông báo lỗi kết nối khác nhau và thay đổi trạng thái ở hệ thống nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Phân tích cú pháp URL, Canonicalization và Allowlist đích đến"
+    questions:
+      - index: 0
+        question: "Bạn xác định vì sao kiểm tra URL bằng một biểu thức chính quy đơn giản không đủ để ngăn SSRF như thế nào?"
+        knowledge: "Cần hiểu hạn chế của regex trước độ phức tạp của cú pháp URL theo RFC 3986 và WHATWG URL Standard, khiến các biến thể hợp lệ hoặc biên giới ký tự dễ qua mặt bộ lọc. Các kỹ thuật vượt regex phổ biến gồm phần userinfo (@), dấu gạch chéo ngược (\\), encoding nhiều lớp, IP viết dạng thập phân/hex/octal/IPv6, chữ hoa-thường, IDN/Unicode và sự khác biệt diễn giải (parser differential) giữa regex và HTTP client thực tế."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn parser URL chuẩn và quy trình canonicalization để các lớp kiểm tra và HTTP client diễn giải cùng một đích đến như thế nào?"
+        knowledge: "Cần nắm nguyên tắc sử dụng parser URL chuẩn và chặt chẽ (ví dụ java.net.URI với kiểm tra nghiêm ngặt hoặc parser khớp chuẩn của HTTP client đang dùng) kết hợp bước canonicalization trước khi kiểm tra chính sách. Quy trình chuẩn hóa phải tách rõ từng thành phần (scheme, userinfo, host, port, path) về một dạng duy nhất và truyền chính đối tượng URL/URI đã chuẩn hóa xuống HTTP client thay vì phân tích lại chuỗi thô."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm tra parser mà lớp validation sử dụng có cùng cách diễn giải URL với HTTP client thực tế hay không bằng cách nào?"
+        knowledge: "Cần hiểu khái niệm parser differential giữa thành phần kiểm tra và thư viện gửi request (như cách xử lý khoảng trắng, ký tự điều khiển, userinfo @, dấu \\, port mặc định hoặc nhiều dấu /). Kiến thức cần vận dụng là đối chiếu đặc tả phân tích URL của HTTP client cụ thể và thiết kế kiểm thử chéo (differential testing) với các URL biên để bảo đảm host, port và scheme trích xuất ở bước validate trùng khớp tuyệt đối với đích mà client thực sự kết nối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý scheme, hostname, port, userinfo, path, query và fragment khi phân tích URL đầu vào như thế nào?"
+        knowledge: "Cần nắm cấu trúc các thành phần URL và vai trò bảo mật của từng phần: chỉ cho phép scheme hợp lệ, trích xuất và xác thực hostname cùng port tường minh (hoặc port mặc định theo scheme), từ chối hoặc loại bỏ userinfo bất thường, chuẩn hóa path tránh traversal/ambiguity, và hiểu rằng fragment (#) không được gửi trong HTTP request nhưng có thể làm sai lệch cách cắt chuỗi nếu parser xử lý không chuẩn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn kiểm soát URL chứa username hoặc password trước dấu @ để tránh nhầm lẫn giữa phần userinfo và hostname như thế nào?"
+        knowledge: "Cần hiểu cấu trúc scheme://userinfo@host khiến cách kiểm tra chuỗi ngây thơ tưởng phần trước @ (như allowed.com@127.0.0.1) là hostname hoặc bị đánh lừa bởi nhiều dấu @ hay ký tự phân tách. Nguyên tắc phòng vệ là từ chối dứt khoát mọi URL có userinfo vì outbound HTTP tích hợp hiếm khi cần nhúng thông tin đăng nhập trong URL, đồng thời chỉ lấy thuộc tính host do parser chuẩn tách riêng để đối chiếu chính sách."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn chuẩn hóa hostname về chữ thường, IDN hoặc punycode và xử lý dấu chấm cuối tên miền trước khi so khớp allowlist như thế nào?"
+        knowledge: "Cần nắm quy tắc chuẩn hóa tên miền trước khi so khớp: đưa ký tự ASCII về chữ thường (case-insensitive), chuyển tên miền quốc tế hóa (IDN) sang dạng Punycode (A-label) theo IDNA để tránh tấn công đồng hình (homograph) hoặc chuẩn hóa Unicode khác nhau ở tầng DNS, và xử lý dấu chấm cuối tên miền (trailing dot của FQDN như example.com.) một cách nhất quán để không làm lệch phép so sánh chính xác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định rủi ro từ URL có percent-encoding, dấu gạch chéo ngược hoặc ký tự Unicode khiến parser khác nhau diễn giải khác nhau như thế nào?"
+        knowledge: "Cần hiểu cơ chế giải mã không đồng nhất giữa các parser: percent-encoding trong hostname hoặc userinfo, dấu gạch chéo ngược (\\) được một số parser đổi thành / theo chuẩn WHATWG trong khi RFC 3986 giữ khác biệt, và chuẩn hóa Unicode (NFKC/NFKD) làm ký tự đặc biệt biến thành /, @ hoặc dấu chấm. Do đó cần từ chối ký tự điều khiển, dấu \\, encoding bất hợp lệ trong phần authority và thống nhất chuẩn hóa trước khi kiểm tra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt hostname chính xác với kiểm tra suffix để tránh cho phép nhầm tên miền có phần cuối giống domain tin cậy như thế nào?"
+        knowledge: "Cần hiểu lỗi logic khi dùng kiểm tra suffix kiểu endsWith(\"trusted.com\") khiến tên miền giả mạo như eviltrusted.com vượt qua bộ lọc. Để khớp subdomain an toàn, phải kiểm tra theo ranh giới nhãn DNS (label boundary): chỉ chấp nhận khớp chính xác trusted.com hoặc có dấu chấm ngăn cách .trusted.com (sau khi chuẩn hóa chữ thường và bỏ trailing dot), đồng thời ưu tiên danh sách host cụ thể thay vì wildcard rộng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn thiết kế allowlist hostname và port để hỗ trợ các dịch vụ đối tác cần thiết mà không cho phép toàn bộ domain hoặc cổng tùy ý như thế nào?"
+        knowledge: "Cần vận dụng nguyên tắc least privilege cho allowlist theo từng cặp (scheme, exact hostname, port) gắn với chức năng nghiệp vụ cụ thể thay vì cho phép wildcard domain hoặc mọi cổng (tránh quét port dịch vụ nội bộ như Redis, SSH, DB). Thiết kế allowlist cần mặc định từ chối (default-deny), chỉ mở cổng chuẩn cần thiết (như 443) và tránh phụ thuộc tên miền nền tảng quá rộng dùng chung nhiều tenant."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn lựa chọn scheme được phép cho outbound request và giải thích vì sao thường cần giới hạn vào HTTPS hoặc một tập giao thức rất nhỏ như thế nào?"
+        knowledge: "Cần hiểu rủi ro khi HTTP client hỗ trợ nhiều scheme ngoài ý muốn như file:// (đọc tệp cục bộ), gopher:// hoặc dict:// (gửi payload thô tới dịch vụ TCP nội bộ như Redis/SMTP), ftp:// hay jar:. Việc giới hạn nghiêm ngặt chỉ https (hoặc http trong trường hợp ngoại lệ có kiểm soát) giúp loại bỏ cả tấn công giao thức phi-HTTP lẫn nguy cơ truyền dữ liệu không mã hóa và giả mạo máy chủ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Kiểm tra IP, phân giải DNS, DNS Rebinding và chống TOCTOU"
+    questions:
+      - index: 0
+        question: "Bạn xử lý URL dùng IP literal thay vì hostname để bảo đảm chính sách đích đến vẫn được áp dụng như thế nào?"
+        knowledge: "Cần hiểu rằng kẻ tấn công có thể truyền trực tiếp IPv4 hoặc IPv6 literal (trong dấu ngoặc vuông [...]) để né kiểm tra theo tên miền. Chính sách outbound cần xác định rõ nghiệp vụ có cho phép IP literal hay không (thường ưu tiên từ chối nếu chỉ làm việc với domain trong allowlist), và nếu có bước kiểm tra IP thì phải phân tích/chuẩn hóa IP literal về dạng nhị phân chuẩn trước khi đối chiếu với danh sách dải IP bị cấm hoặc allowlist."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn nhận diện địa chỉ IPv4 private, loopback, link-local, multicast, unspecified và các dải không thể định tuyến công khai để từ chối truy cập như thế nào?"
+        knowledge: "Cần nắm đầy đủ các dải IPv4 đặc biệt theo IANA/RFC cần chặn khi bảo vệ SSRF: 0.0.0.0/8 (unspecified), 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 (private RFC 1918), 127.0.0.0/8 (loopback), 169.254.0.0/16 (link-local/cloud metadata), 100.64.0.0/10 (CGNAT RFC 6598), 224.0.0.0/4 (multicast), 240.0.0.0/4 (reserved/broadcast) và các dải đặc biệt khác. Nguyên tắc an toàn hơn là chỉ cho phép unicast định tuyến công khai toàn cầu thay vì chỉ liệt kê vài dải private phổ biến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn đánh giá các dải IPv6 loopback, link-local, unique-local, multicast và IPv4-mapped IPv6 trong chính sách chống SSRF như thế nào?"
+        knowledge: "Cần hiểu các dải IPv6 tương đương có nguy cơ SSRF gồm ::/128 (unspecified), ::1/128 (loopback), fe80::/10 (link-local), fc00::/7 (Unique Local Address), ff00::/8 (multicast), cùng các địa chỉ nhúng/chuyển tiếp IPv4 như IPv4-mapped (::ffff:0:0/96), IPv4-compatible, NAT64 (64:ff9b::/96), 6to4 (2002::/16) và Teredo (2001::/32). Nếu không bóc tách IPv4 nhúng bên trong IPv6 (ví dụ ::ffff:169.254.169.254), bộ lọc chỉ kiểm tra IPv4 sẽ bị vượt qua trên hệ thống dual-stack."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý địa chỉ IP biểu diễn ở dạng thập phân, bát phân, hexadecimal hoặc dạng rút gọn để tránh parser và validator hiểu khác nhau như thế nào?"
+        knowledge: "Cần hiểu cách hàm phân giải kiểu inet_aton trên nhiều hệ điều hành chấp nhận IPv4 dạng số nguyên 32-bit (2130706433), bát phân có số 0 đứng đầu (0177.0.0.1), thập lục phân (0x7f.0.0.1) hoặc dạng rút gọn (127.1), trong khi bộ kiểm tra chuỗi lại coi đó là hostname bình thường. Biện pháp chuẩn là từ chối biểu diễn IP phi chuẩn hoặc phân tích địa chỉ IP nghiêm ngặt thành giá trị byte chuẩn trước khi kiểm tra CIDR."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn quyết định cách xử lý hostname có nhiều bản ghi A hoặc AAAA khi chỉ một địa chỉ phân giải nằm trong dải bị cấm như thế nào?"
+        knowledge: "Cần nắm nguyên tắc fail-closed với kết quả phân giải DNS trả về nhiều bản ghi (round-robin A và AAAA): nếu bất kỳ địa chỉ IP nào trong tập kết quả thuộc dải không được phép, phải từ chối toàn bộ request thay vì chỉ kiểm tra địa chỉ đầu tiên. Nếu không, HTTP client có thể tự chọn địa chỉ khác trong danh sách hoặc fallback giữa IPv6 và IPv4 (Happy Eyeballs) và kết nối vào IP bị cấm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn kiểm tra toàn bộ chuỗi CNAME và kết quả DNS cuối cùng trước khi cho phép kết nối tới hostname như thế nào?"
+        knowledge: "Cần hiểu rằng một hostname công khai (hoặc thuộc domain đối tác có thể bị trỏ bản ghi) có thể dùng bản ghi CNAME dẫn qua một hoặc nhiều tên miền trung gian rồi trỏ tới địa chỉ nội bộ hoặc metadata. Việc kiểm tra không chỉ dừng ở so khớp tên miền ban đầu mà phải phân giải DNS đầy đủ để kiểm tra tập địa chỉ IP cuối cùng (A/AAAA), cũng như kiểm soát chính sách nếu CNAME trỏ ra ngoài phạm vi tin cậy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn giải thích DNS rebinding và vì sao kiểm tra hostname một lần trước request vẫn có thể bị vượt qua như thế nào?"
+        knowledge: "Cần hiểu cơ chế tấn công DNS rebinding: tên miền do kẻ tấn công kiểm soát trả về một IP công khai hợp lệ với TTL rất ngắn (hoặc 0) ở lần truy vấn đầu để vượt qua validator, sau đó trả về IP nội bộ (như 127.0.0.1 hoặc 169.254.169.254) ở lần truy vấn thứ hai khi HTTP client mở socket thực tế. Do đó, mọi mô hình \"validate trước rồi để client tự phân giải lại sau\" đều tồn tại lỗ hổng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn ngăn TOCTOU giữa thời điểm validate DNS và thời điểm HTTP client thực sự kết nối tới địa chỉ IP như thế nào?"
+        knowledge: "Cần hiểu bản chất lỗi Time-of-Check to Time-of-Use (TOCTOU) trong phân giải tên miền và nguyên tắc loại bỏ khoảng hở giữa hai bước bằng cách hợp nhất bước phân giải DNS, kiểm tra IP và mở kết nối TCP. Các kỹ thuật chính gồm dùng custom DNS resolver hoặc SocketFactory trong HTTP client để kiểm tra IP ngay tại thời điểm kết nối và pin đúng IP đã duyệt vào socket thay vì để client phân giải lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn thiết kế cơ chế pin kết quả DNS đã kiểm tra vào kết nối nhưng vẫn giữ đúng Host header, SNI và hostname verification của TLS như thế nào?"
+        knowledge: "Cần hiểu sự tách biệt giữa lớp truyền tải và lớp giao thức ứng dụng/TLS: khi ép HTTP client kết nối trực tiếp tới IP đã pin (hoặc truyền custom DnsResolver trả về đúng InetAddress đã xác thực), không được đổi URL sang IP thô một cách ngây thơ vì sẽ làm sai Host header, mất SNI (Server Name Indication) và hỏng đối chiếu SAN của chứng chỉ TLS. Cần gắn kết nối socket tới InetAddress đã kiểm tra trong khi giữ nguyên hostname gốc cho HTTP và TLS handshake."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xác định cách xử lý DNS cache, connection pool và DNS refresh để địa chỉ đích không thay đổi ngoài chính sách đã duyệt như thế nào?"
+        knowledge: "Cần hiểu tương tác giữa JVM/OS DNS cache, connection pool tái sử dụng kết nối (keep-alive) và việc làm mới DNS: nếu DNS được làm mới ngầm giữa các request trên một client hoặc resolver dùng cache độc lập, IP đích có thể đổi sau khi đã kiểm tra ban đầu. Cần gắn logic kiểm tra IP ngay trong tầng resolver mỗi khi phân giải mới, giới hạn vòng đời kết nối trong pool và bảo đảm không tái sử dụng kết nối ngoài chính sách."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn đánh giá rủi ro khi DNS resolver nội bộ, proxy hoặc service mesh phân giải hostname khác với resolver mà ứng dụng đã dùng để validate như thế nào?"
+        knowledge: "Cần nắm rủi ro split-horizon DNS và lệch vị trí phân giải: ứng dụng có thể validate qua resolver mặc định hoặc thư viện riêng, nhưng khi gửi qua HTTP proxy, egress gateway hoặc service mesh sidecar thì thành phần trung gian đó mới thực sự phân giải DNS (và thấy được tên miền nội bộ như .internal hoặc .svc.cluster.local). Do vậy, việc kiểm tra đích đến và chặn dải IP nội bộ phải diễn ra tại đúng điểm thực hiện kết nối cuối cùng hoặc thống nhất một DNS resolver tin cậy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Kiểm soát Egress mạng, Cloud Metadata và Proxy"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt kiểm tra địa chỉ đích trước kết nối với kiểm soát network egress ở tầng hạ tầng và giải thích vì sao cần phối hợp cả hai như thế nào?"
+        knowledge: "Cần hiểu nguyên lý phòng thủ theo chiều sâu (defense-in-depth): kiểm tra ở tầng ứng dụng nắm rõ ngữ cảnh nghiệp vụ (URL, scheme, header, redirect, tenant), nhưng dễ bị qua mặt bởi bug parser, DNS rebinding hoặc thư viện bên thứ ba; kiểm soát egress ở tầng hạ tầng (firewall, NetworkPolicy, egress gateway) chặn kết nối mức mạng bất kể ứng dụng làm gì, nhưng không hiểu ngữ cảnh URL hay redirect tầng 7. Phối hợp cả hai giúp một lớp bị vượt qua thì lớp kia vẫn cô lập được phạm vi truy cập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định các địa chỉ metadata của cloud, control plane, loopback và endpoint quản trị nào cần được bảo vệ khỏi outbound request do người dùng kích hoạt như thế nào?"
+        knowledge: "Cần nhận diện các tài sản hạ tầng nhạy cảm thường tiếp cận được từ máy chủ ứng dụng: Cloud Instance Metadata Service (169.254.169.254 trên AWS/GCP/Azure, 169.254.170.2 của ECS task credentials, fd00:ec2::254 IPv6 trên AWS, metadata.google.internal), Kubernetes API/control plane, kubelet port, service discovery nội bộ (Consul, etcd), hệ thống quản trị/metrics (/actuator, Prometheus) và các dịch vụ lắng nghe trên loopback."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế chính sách chặn truy cập tới metadata service và các mạng quản trị mà không làm gián đoạn workload hợp lệ như thế nào?"
+        knowledge: "Cần nắm nguyên tắc tách biệt luồng traffic do người dùng điều khiển với luồng nội bộ tin cậy của nền tảng (như SDK lấy IAM credential hoặc gửi telemetry). Giải pháp gồm cô lập tính năng fetch URL sang dịch vụ/worker riêng không có quyền truy cập metadata hoặc mạng quản trị, chặn IP link-local và RFC 1918 trong outbound client chuyên dụng cho user input, và gán IAM role/workload identity ở mức tối thiểu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kết hợp chặn egress tới metadata service với cơ chế bảo vệ metadata ở nền tảng cloud như token bắt buộc và hop limit như thế nào?"
+        knowledge: "Cần hiểu cơ chế bảo vệ IMDS hiện đại của nền tảng cloud như IMDSv2 trên AWS (yêu cầu request PUT lấy session token kèm header X-aws-ec2-metadata-token, giúp chặn SSRF chỉ gửi được GET đơn giản và ngăn qua các proxy không chuyển tiếp header) và cấu hình HttpPutResponseHopLimit=1 (khi chạy container qua bridge mạng, hop limit = 1 ngăn gói tin đi qua bridge tới container). Kết hợp cấu hình cloud hardening này với chặn egress ở tầng mạng và ứng dụng tạo thành nhiều lớp bảo vệ độc lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn lựa chọn network segmentation, firewall rule, egress gateway hoặc Kubernetes NetworkPolicy để giới hạn nơi ứng dụng được phép kết nối như thế nào?"
+        knowledge: "Cần hiểu năng lực và giới hạn của từng cơ chế kiểm soát egress ở hạ tầng: Security Group/Firewall và Kubernetes NetworkPolicy kiểm soát tốt theo CIDR/namespace/port ở tầng L3/L4 (nhưng không lọc theo domain động dùng chung IP/CDN); network segmentation tách vùng workload xử lý user-supplied URL khỏi mạng nội bộ; còn egress gateway/proxy L7 cho phép kiểm tra theo hostname, TLS SNI và chính sách từng ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt allowlist ở tầng ứng dụng với egress allowlist ở firewall hoặc service mesh về khả năng bao phủ và nguy cơ bypass như thế nào?"
+        knowledge: "Cần so sánh phạm vi kiểm soát giữa hai tầng: allowlist ở ứng dụng kiểm tra được URL, path, method và redirect nhưng chỉ áp dụng trên các HTTP client có tích hợp wrapper (dễ bị bỏ sót ở SDK khác hoặc tiến trình con); egress allowlist ở firewall hoặc service mesh bao phủ toàn bộ socket ra khỏi pod/VM (chống bypass từ thư viện bất kỳ), nhưng ở L3/L4 khó kiểm soát theo URL path hoặc có nguy cơ bị lợi dụng nếu cùng IP/CDN phục vụ nhiều tenant."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xử lý trường hợp ứng dụng dùng HTTP proxy hoặc proxy được cấu hình qua biến môi trường khiến kết nối thực tế đi qua một đường khác như thế nào?"
+        knowledge: "Cần hiểu rằng nhiều HTTP client mặc định đọc HTTP_PROXY, HTTPS_PROXY hoặc JVM system properties (http.proxyHost, https.proxyHost) và giao toàn bộ việc phân giải DNS lẫn kết nối TCP cho proxy thực hiện. Nếu proxy nằm trong mạng nội bộ và không áp dụng chính sách chống SSRF, mọi bước kiểm tra DNS/IP ở ứng dụng sẽ vô hiệu vì proxy vẫn kết nối được tới tài nguyên nội bộ. Cần kiểm soát rõ cấu hình proxy của client: tắt tự động đọc biến môi trường nếu không dùng, hoặc bắt buộc đi qua egress proxy đã khóa đích đến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn kiểm soát proxy bypass, NO_PROXY và cấu hình proxy theo từng môi trường để không tạo đường đi ngoài chính sách egress như thế nào?"
+        knowledge: "Cần nhận thức rủi ro của biến NO_PROXY (hoặc http.nonProxyHosts) khi chứa wildcard rộng, dải nội bộ hoặc domain doanh nghiệp khiến traffic thoát khỏi egress proxy kiểm soát và đi thẳng vào mạng nội bộ. Kiến thức cần áp dụng là quản lý cấu hình proxy tập trung theo từng môi trường dưới dạng code, giới hạn tối thiểu NO_PROXY và kết hợp chặn kết nối trực tiếp ở tầng mạng để đường bypass không thể định tuyến được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn thiết kế egress gateway tập trung để áp dụng allowlist hostname, logging và giới hạn lưu lượng cho nhiều dịch vụ như thế nào?"
+        knowledge: "Cần nắm kiến trúc egress gateway (như Envoy/Squid/managed egress proxy) đóng vai trò nút cổ chai bắt buộc cho lưu lượng ra ngoài: áp dụng allowlist theo hostname/SNI/port, tự thực hiện phân giải DNS và chặn IP private/link-local trước khi nối, ghi audit log tập trung, áp rate limit và thu thập metric đồng nhất. Để chống vòng qua gateway, hạ tầng mạng phải chặn toàn bộ egress trực tiếp từ các workload trừ đường đi tới gateway."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xác định cách ngăn ứng dụng truy cập trực tiếp mạng nội bộ khi outbound traffic bắt buộc phải đi qua proxy được kiểm soát như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc fail-closed network routing: không chỉ cấu hình proxy trong biến môi trường mà phải dùng NetworkPolicy, firewall hoặc route table chặn kết nối outbound trực tiếp từ pod/máy chủ ứng dụng tới mạng private và Internet, chỉ mở đường tới egress proxy. Tại egress proxy, áp dụng quy tắc lọc IP đích và chính sách xác thực/ACL để proxy không trở thành bàn đạp truy cập mạng nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn đánh giá rủi ro SSRF tới dịch vụ nội bộ dùng xác thực dựa trên network location hoặc trust nội bộ như thế nào?"
+        knowledge: "Cần nhận diện điểm yếu của mô hình bảo mật chu vi (perimeter-only trust), nơi dịch vụ nội bộ tin cậy mọi request xuất phát từ dải IP nội bộ hoặc VPC mà không cần xác thực từng caller. Khi có SSRF, kẻ tấn công mượn chính vị thế mạng của server để vượt qua lớp xác thực theo IP; do đó cần kết hợp chống SSRF với xác thực dịch vụ-tới-dịch vụ (Zero Trust, mTLS, service token có scope chặt)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Chính sách xử lý HTTP Redirect và ngăn vượt qua kiểm tra"
+    questions:
+      - index: 0
+        question: "Bạn xác định chính sách xử lý redirect khi HTTP client nhận mã 301, 302, 303, 307 hoặc 308 từ máy chủ bên ngoài như thế nào?"
+        knowledge: "Cần hiểu rằng phản hồi redirect (3xx) từ máy chủ ngoài là đầu vào không tin cậy có thể chuyển hướng request tới một đích hoàn toàn mới. Chính sách an toàn cần xác định rõ nghiệp vụ có thực sự cần theo redirect hay không (ví dụ webhook thường nên từ chối hoặc không tự động follow), và nếu cho phép thì phải áp dụng lại toàn bộ quy trình kiểm tra URL, scheme, allowlist và IP/DNS cho từng bước chuyển hướng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn kiểm tra lại scheme, hostname, port và DNS của từng Location redirect trước khi cho phép request tiếp theo như thế nào?"
+        knowledge: "Cần nắm quy trình xác thực lặp tại mỗi hop: trích xuất header Location, phân tích và chuẩn hóa URL đích mới, kiểm tra lại scheme (chỉ HTTPS hoặc tập cho phép), hostname/port theo allowlist hoặc chính sách, phân giải DNS và xác minh IP kết nối không nằm trong dải cấm trước khi phát hành request kế tiếp. Không bao giờ giả định đích sau redirect có cùng mức tin cậy với URL ban đầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn giới hạn số hop redirect và phát hiện redirect loop để tránh request kéo dài hoặc vượt khỏi phạm vi đích đã duyệt như thế nào?"
+        knowledge: "Cần hiểu rủi ro tài nguyên và vượt phạm vi từ chuỗi redirect dài hoặc vòng lặp (A -> B -> A): thiết lập giới hạn số hop tối đa nhỏ (ví dụ 3-5 hop), theo dõi các URL đã đi qua để phát hiện chu trình sớm, và áp dụng tổng deadline thời gian cho cả chuỗi chứ không cấp lại timeout đầy đủ cho mỗi hop."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý relative redirect và canonicalize URL đích mới trước khi áp dụng lại chính sách outbound như thế nào?"
+        knowledge: "Cần nắm cách giải quyết header Location tương đối (như /internal, //169.254.169.254 hoặc chuỗi chứa dấu gạch chéo ngược) dựa trên URL hiện tại theo RFC 3986. Đặc biệt lưu ý dạng protocol-relative URL (//host/path) có thể đổi hostname sang đích bất kỳ trong khi giữ nguyên scheme; do đó phải resolve Location thành URL tuyệt đối, canonicalize lại đầy đủ rồi mới chạy lại toàn bộ validator outbound."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn ngăn redirect từ một hostname công khai được cho phép sang địa chỉ loopback, private hoặc metadata như thế nào?"
+        knowledge: "Cần hiểu kịch bản tấn công kinh điển \"open redirect hoặc máy chủ ngoài được phép -> 302 Location: http://169.254.169.254/...\": dù URL ban đầu hoàn toàn hợp lệ và phân giải ra IP công khai, bước redirect lại trỏ về tài nguyên nội bộ. Nguyên tắc chặn là vô hiệu hóa tính năng tự động theo redirect mặc định (hoặc gắn interceptor kiểm tra ở tầng hop) để mọi Location đều qua bước chặn IP/DNS/scheme giống hệt request đầu tiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định khi nào nên tắt automatic redirect của HTTP client và tự điều khiển từng bước redirect để bảo đảm kiểm tra đích đến như thế nào?"
+        knowledge: "Cần hiểu lý do các thư viện HTTP client có cơ chế follow redirect nội bộ thường bỏ qua hook kiểm tra URL tầng ứng dụng hoặc không dễ gắn validator đầy đủ trước mỗi hop mới. Khi URL đầu vào không hoàn toàn tin cậy hoặc chính sách yêu cầu kiểm tra scheme, allowlist và credential theo từng origin, nên tắt automatic redirect ở cấu hình client và tự viết vòng lặp điều khiển từng hop một cách tường minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn rà soát cấu hình redirect, proxy và DNS của JDK HttpClient, Apache HttpClient hoặc Spring WebClient để bảo đảm chúng không bỏ qua outbound policy như thế nào?"
+        knowledge: "Cần nắm các hành vi mặc định khác nhau của từng thư viện HTTP trong hệ sinh thái Java: cơ chế followRedirects của java.net.http.HttpClient, RedirectStrategy và DnsResolver của Apache HttpClient, hay cấu hình Reactor Netty bên dưới Spring WebClient (như resolver mặc định dùng Netty DNS thay vì JVM DNS, xử lý proxy hệ thống). Khi rà soát phải kiểm tra rõ client có tự follow redirect, tự lấy proxy từ env/system property, hay tự phân giải DNS ngoài hook bảo vệ không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn kiểm soát việc chuyển tiếp Authorization header, cookie và custom credential khi redirect sang origin khác như thế nào?"
+        knowledge: "Cần hiểu nguy cơ rò rỉ credential khi HTTP client giữ nguyên header Authorization, Cookie hoặc API key tùy chỉnh trong lúc chuyển hướng sang một origin (scheme + host + port) khác với origin ban đầu. Chính sách chuẩn là đối chiếu origin tại mỗi hop và tự động tước bỏ mọi header nhạy cảm cùng cookie khi có sự thay đổi origin (cross-origin redirect), hoặc từ chối luôn redirect mang theo credential."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn phân biệt hành vi chuyển method và body giữa các mã redirect 301, 302, 303, 307 và 308 khi đánh giá tác động bảo mật như thế nào?"
+        knowledge: "Cần nắm quy chuẩn HTTP về bảo toàn method và body khi redirect: mã 301, 302 (theo thông lệ lịch sử của nhiều client) và 303 thường đổi POST thành GET và bỏ body, trong khi 307 và 308 bắt buộc giữ nguyên HTTP method và request body. Về bảo mật, giữ nguyên POST kèm body sang đích bị chuyển hướng có thể làm rò rỉ payload nhạy cảm sang máy chủ không tin cậy hoặc kích hoạt hành động ghi ngoài ý muốn trên dịch vụ nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn thiết kế policy để redirect không thể thay đổi đích đến hoặc phương thức ngoài ý định nghiệp vụ như thế nào?"
+        knowledge: "Cần vận dụng nguyên tắc kiểm soát chặt chẽ hợp đồng giao tiếp cho từng loại tích hợp: quy định rõ API nào cấm redirect hoàn toàn (như webhook hoặc API nhạy cảm có payload ghi), API nào chỉ cho phép redirect cùng origin/allowlist và chỉ hạ cấp về phương thức an toàn (GET/HEAD không body), kết hợp kiểm tra TLS và quyền sở hữu credential ở mỗi bước."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Xác thực TLS, quản lý Credential và chống rò rỉ dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn xác minh chứng chỉ TLS, hostname và chuỗi tin cậy cho outbound HTTPS request như thế nào?"
+        knowledge: "Cần nắm ba trụ cột của TLS server verification: kiểm tra tính hợp lệ thời gian và chữ ký chuỗi chứng chỉ dẫn tới một Root CA tin cậy trong trust store, kiểm tra trạng thái thu hồi nếu chính sách yêu cầu, và thực hiện hostname verification đối chiếu tên miền đích với Subject Alternative Name (SAN) của chứng chỉ lá."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn giải thích vì sao tắt certificate validation hoặc chấp nhận mọi hostname làm mất khả năng chống giả mạo máy chủ như thế nào?"
+        knowledge: "Cần hiểu rằng nếu dùng TrustManager tin cậy mọi chứng chỉ hoặc HostnameVerifier luôn trả về true, mã hóa vẫn có thể diễn ra nhưng tính xác thực hoàn toàn bị vô hiệu hóa. Kẻ tấn công ở vị trí Man-in-the-Middle (MitM) hoặc kiểm soát DNS/BGP có thể trình chứng chỉ tự ký hoặc chứng chỉ hợp lệ của một tên miền khác để nghe lén token hay sửa đổi dữ liệu phản hồi mà ứng dụng không phát hiện được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xử lý SNI, hostname verification và kết nối tới IP đã pin để vừa chống DNS rebinding vừa xác thực đúng máy chủ như thế nào?"
+        knowledge: "Cần hiểu sự phụ thuộc giữa TCP connect tới IP đã pin và TLS handshake: nếu thay thế hostname trong URL thành chuỗi IP rồi mới tạo kết nối, TLS client sẽ không gửi đúng SNI (khiến server dùng virtual hosting trả sai chứng chỉ) và hostname verification sẽ đối chiếu với IP thay vì domain. Cách đúng là giữ nguyên hostname đích ở tầng HTTP/TLS (SSLParameters/SNI/HostnameVerifier) trong khi chỉ ghi đè bước phân giải địa chỉ kết nối TCP sang InetAddress đã xác thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn lựa chọn trust store và quản lý CA nội bộ cho outbound request đến dịch vụ đối tác hoặc dịch vụ doanh nghiệp như thế nào?"
+        knowledge: "Cần hiểu rủi ro khi sửa đổi hoặc nới lỏng trust store toàn cục (cacerts) cho toàn bộ JVM/hệ thống, làm mọi kết nối ra ngoài đều tin cậy CA nội bộ hoặc CA tự ký của đối tác. Giải pháp an toàn là tách riêng trust store theo từng client hoặc tích hợp (custom SSLContext), chỉ nạp đúng CA cần thiết và tách biệt môi trường kiểm thử/dev khỏi production để chứng chỉ thử nghiệm không lọt vào cấu hình chạy thật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế mTLS cho outbound request khi dịch vụ đích yêu cầu xác thực client certificate như thế nào?"
+        knowledge: "Cần nắm cơ chế Mutual TLS (mTLS): ngoài việc xác minh chứng chỉ máy chủ qua trust store, client phải nạp cặp client certificate và private key vào key store riêng để gửi trong TLS handshake khi server yêu cầu. Thiết kế an toàn đòi hỏi tách key store theo từng tích hợp/đối tác, kết hợp xác minh đầy đủ chứng chỉ server và bảo vệ private key ở mức hạ tầng (KMS/Vault/Secret Manager)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn quản lý vòng đời client certificate, private key và secret dùng cho outbound request để tránh rò rỉ credential như thế nào?"
+        knowledge: "Cần nắm các nguyên tắc quản lý vòng đời secret và chứng chỉ: không lưu private key hoặc secret trong source code hay ảnh container, nạp động từ secret manager khi khởi chạy hoặc làm mới định kỳ, hỗ trợ xoay vòng (rotation) không gián đoạn với giai đoạn song song, theo dõi hạn sử dụng chứng chỉ và thu hồi ngay khi nghi ngờ lộ lọt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định cách giới hạn credential theo hostname, service hoặc audience để token của một đối tác không bị gửi sang đích khác như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc cô lập credential theo phạm vi đích (credential scoping): mỗi tích hợp dùng secret/token riêng gắn chặt với định danh dịch vụ/hostname cụ thể (và aud claim nếu dùng OAuth/JWT), tra cứu credential theo đối tác đã xác thực chứ không gắn chung vào client toàn cục. Phải kết hợp ngăn chặn chuyển tiếp credential khi redirect sang origin khác hoặc khi người dùng tùy biến URL đích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn ngăn token, API key, cookie hoặc thông tin xác thực bị rò rỉ qua URL query, redirect, exception message hoặc access log như thế nào?"
+        knowledge: "Cần nhận diện các kênh rò rỉ credential phổ biến trong ứng dụng outbound: đưa API key vào query string (dễ lưu lại trong proxy/server log và lịch sử URL), tự động gửi header nhạy cảm qua redirect đổi origin, in toàn bộ request URL/header vào exception stack trace hoặc debug log. Nguyên tắc phòng ngừa là đặt token trong header/body theo cơ chế an toàn, che mờ (mask/redact) trường nhạy cảm trước khi log/báo lỗi và kiểm soát chặt việc gửi header."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn lựa chọn header được phép gửi ra ngoài thay vì chuyển tiếp toàn bộ header từ inbound request để giảm nguy cơ credential leakage như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc allowlist cho HTTP header khi gọi outbound: không bao giờ sao chép mù quáng toàn bộ map header từ request nhận vào (inbound) sang request gửi ra (outbound), vì inbound có thể chứa session cookie, Authorization, JWT nội bộ hoặc CSRF token. Chỉ cho phép chuyển tiếp tường minh những header thực sự cần cho ngữ cảnh nghiệp vụ (ví dụ Accept, Content-Type hoặc correlation ID đã kiểm soát)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn kiểm soát việc forward X-Forwarded-For, Host, Authorization và các header do client tự cung cấp khi tạo outbound request như thế nào?"
+        knowledge: "Cần hiểu tác động bảo mật khi sao chép các header nhạy cảm hoặc header điều khiển định tuyến do client gửi vào: Authorization làm lộ thông tin xác thực của người dùng sang bên thứ ba, Host bị giả mạo có thể gây nhầm lẫn virtual host hoặc cache poisoning tại đích, còn X-Forwarded-For/X-Real-IP có thể bị lợi dụng để giả mạo IP nguồn nếu dịch vụ đích tin cậy header chuyển tiếp. Do đó cần loại bỏ hoặc tạo mới có kiểm soát ở phía server."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xác định khi nào cần xóa inbound cookies và headers trước khi gọi dịch vụ bên ngoài để tránh chuyển tiếp danh tính người dùng ngoài ý muốn như thế nào?"
+        knowledge: "Cần nắm nguyên tắc tách biệt ngữ cảnh xác thực giữa phía client-vào-ứng dụng và ứng dụng-ra-dịch vụ ngoài: trừ trường hợp ủy quyền có chủ đích theo chuẩn rõ ràng (như token exchange có kiểm soát audience), mọi cookie phiên và credential đăng nhập của người dùng phải bị loại bỏ hoàn toàn trước khi gọi ra bên ngoài, đồng thời tắt cookie jar mặc định trên HTTP client dùng chung để tránh rò rỉ cookie giữa các request của nhiều người dùng khác nhau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn thiết kế quản lý secret và token cho webhook hoặc tích hợp đối tác để credential không bị gắn cố định vào URL hoặc source code như thế nào?"
+        knowledge: "Cần hiểu mô hình quản lý cấu hình và xác thực an toàn cho webhook/tích hợp: lưu secret trong secret store mã hóa thay vì hardcode trong code hoặc nhúng vào URL đích của webhook; với webhook gửi ra, ưu tiên cơ chế ký payload bằng HMAC (ví dụ kèm timestamp chống replay) hoặc gắn token vào header xác thực riêng theo cấu hình tenant đã bảo vệ, có cơ chế xoay secret không downtime."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Bảo vệ Response, giới hạn tài nguyên, Timeout và khả năng chịu lỗi"
+    questions:
+      - index: 0
+        question: "Bạn giới hạn HTTP method, request body size và content type được phép khi ứng dụng gửi dữ liệu tới một URL được người dùng cấu hình như thế nào?"
+        knowledge: "Cần nắm nguyên lý thu hẹp bề mặt tác động của outbound request do người dùng cấu hình: chỉ cho phép tập HTTP method tối thiểu theo đúng chức năng (ví dụ chỉ GET/HEAD cho link preview hoặc chỉ POST cho webhook), giới hạn kích thước request body và kiểm soát Content-Type cố định do ứng dụng tạo để tránh biến server thành công cụ gửi payload giả mạo định dạng tới giao thức hoặc API nội bộ khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn kiểm tra nội dung response theo Content-Type và định dạng mong đợi trước khi chuyển cho parser hoặc thành phần xử lý tiếp theo như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc không tin cậy dữ liệu phản hồi từ máy chủ ngoài: kiểm tra HTTP status code, đối chiếu header Content-Type với whitelist định dạng nghiệp vụ cho phép, và xác thực cấu trúc/magic bytes thực tế của nội dung trước khi giải mã hoặc chuyển vào parser chuyên biệt (như bộ giải mã ảnh, JSON, PDF) nhằm tránh parser confusion và lỗ hổng trong thư viện xử lý file."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn cấu hình XML hoặc HTML parser để response không tin cậy không kích hoạt external entity resolution hoặc tải tài nguyên phụ ngoài chính sách như thế nào?"
+        knowledge: "Cần nắm các vector tấn công thứ cấp từ nội dung response: parser XML mặc định có thể giải quyết DTD/External Entity (XXE) dẫn tới đọc file cục bộ hoặc SSRF vòng hai; còn bộ render HTML/SVG/PDF có thể tự động tải <img src>, <iframe>, CSS @import hoặc font từ mạng nội bộ nếu không tắt external resource loading hoặc không ép đi qua cùng interceptor bảo mật của outbound client."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn giới hạn response body theo số byte thực tế sau giải nén để phòng response quá lớn hoặc compression bomb như thế nào?"
+        knowledge: "Cần hiểu rằng kiểm tra header Content-Length là không đủ vì server ngoài có thể bỏ qua header này (dùng Transfer-Encoding: chunked), khai báo sai hoặc trả về luồng gzip/deflate kích thước nhỏ nhưng giải nén ra hàng gigabyte (gzip bomb). Biện pháp chuẩn là đếm số byte đọc thực tế trên luồng dữ liệu sau bước giải nén và ngắt kết nối ngay khi vượt ngưỡng tối đa cho phép."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết lập connect timeout, read timeout, request deadline và tổng thời gian xử lý để outbound request không chiếm tài nguyên vô hạn như thế nào?"
+        knowledge: "Cần phân biệt các lớp timeout bắt buộc cho mọi HTTP client: connect timeout (giới hạn thời gian bắt tay TCP/TLS), socket/read timeout (giới hạn khoảng lặng giữa các gói dữ liệu), và request deadline/overall timeout (giới hạn tổng thời gian kết thúc toàn bộ request kể cả redirect hay server gửi dữ liệu kiểu nhỏ giọt - slowloris). Không bao giờ để giá trị timeout mặc định là vô hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn giới hạn số redirect, số kết nối đồng thời và tốc độ request theo người dùng hoặc tích hợp để chống cạn kiệt tài nguyên như thế nào?"
+        knowledge: "Cần vận dụng cơ chế kiểm soát tài nguyên nhiều lớp để chống DoS do chính outbound request gây ra: giới hạn số redirect mỗi request, cấu hình giới hạn kết nối tối đa trong connection pool (tổng và theo từng host), và áp dụng rate limiting/quota theo từng người dùng hoặc tenant nhằm ngăn một tác nhân chiếm hết socket, thread hoặc băng thông của hệ thống."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xử lý response stream lớn theo kiểu streaming có giới hạn và bảo đảm đóng body hoặc giải phóng connection khi xảy ra lỗi như thế nào?"
+        knowledge: "Cần nắm nguyên tắc quản lý bộ nhớ và connection pool khi đọc response: đọc theo luồng (streaming) với bộ đếm giới hạn byte thay vì nạp toàn bộ vào mảng byte/String trong bộ nhớ (tránh OutOfMemoryError), và luôn sử dụng cấu trúc đảm bảo giải phóng tài nguyên (try-with-resources, đóng response body và hủy stream khi vượt ngưỡng hoặc gặp ngoại lệ) để tránh rò rỉ connection làm treo pool."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt timeout kết nối, timeout đọc dữ liệu và timeout tổng thể để xác định đúng nguyên nhân một outbound request bị treo như thế nào?"
+        knowledge: "Cần hiểu ý nghĩa chẩn đoán của từng loại lỗi timeout: connect timeout cho thấy gói SYN không được phản hồi hoặc bị drop bởi firewall/route/máy chủ đích sập; read/socket timeout xảy ra sau khi TCP đã nối nhưng server xử lý chậm hoặc không gửi tiếp dữ liệu; còn overall request deadline bị vượt dù từng gói nhỏ vẫn về kịp cho thấy phản hồi quá lớn, truyền chậm kéo dài hoặc đi qua quá nhiều bước redirect/retry."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn đánh giá rủi ro khi retry outbound request có side effect và thiết kế idempotency hoặc retry policy an toàn như thế nào?"
+        knowledge: "Cần hiểu rủi ro lặp tác động nghiệp vụ (như trừ tiền hoặc ghi dữ liệu hai lần) khi tự động retry các request không có tính lũy đẳng (POST/PATCH) lúc kết nối đứt sau khi server đích đã nhận nhưng chưa kịp trả response. Chính sách an toàn chỉ tự động retry cho phương thức idempotent hoặc khi hệ thống tích hợp hỗ trợ tường minh Idempotency-Key, đồng thời không retry các lỗi chính sách bảo mật (như bị SSRF guard từ chối) hay lỗi client 4xx."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn giới hạn retry theo lỗi tạm thời, exponential backoff và retry budget để một sự cố đích đến không tạo request storm như thế nào?"
+        knowledge: "Cần nắm các thành phần của cơ chế retry an toàn: chỉ retry với tập lỗi tạm thời xác định (timeout kết nối, 502/503/504, 429 tôn trọng Retry-After), sử dụng exponential backoff kèm jitter ngẫu nhiên để tránh thundering herd, đặt số lần thử lại nhỏ và dùng retry budget toàn cục nhằm ngăn hiệu ứng khuếch đại lưu lượng (retry storm) làm sập thêm dịch vụ đích lẫn chính ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn thiết kế circuit breaker và bulkhead cho outbound integration để lỗi một đối tác không làm cạn thread hoặc connection của toàn ứng dụng như thế nào?"
+        knowledge: "Cần vận dụng hai mẫu thiết kế chịu lỗi cho tích hợp ngoài: Bulkhead cô lập thread pool, semaphore hoặc connection pool riêng theo từng đối tác/nhóm tích hợp để một đích chậm không làm nghẽn toàn bộ ứng dụng; Circuit Breaker ngắt nhanh (fail-fast) khi tỷ lệ lỗi hoặc timeout vượt ngưỡng, giúp hệ thống bảo toàn tài nguyên và cho phép dịch vụ đích có thời gian phục hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Quản trị Allowlist, Logging, Metrics và HTTP Client Wrapper"
+    questions:
+      - index: 0
+        question: "Bạn ghi log và audit outbound request đủ để điều tra đích đến, kết quả và thời gian mà không lưu token hoặc response nhạy cảm như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc cân bằng giữa khả năng điều tra sự cố (auditability) và bảo vệ bí mật dữ liệu: log cần ghi nhận timestamp, correlation/trace ID, chức năng/tenant khởi tạo, scheme, hostname và IP đã phân giải thực tế, trạng thái cho phép/từ chối của policy, HTTP status và độ trễ; đồng thời tuyệt đối loại bỏ hoặc redact query params nhạy cảm, Authorization, cookie, client secret và nội dung body request/response."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xây dựng metric theo hostname đã phân loại, status code, latency và lỗi kết nối mà không đưa URL hoặc dữ liệu người dùng vào label như thế nào?"
+        knowledge: "Cần nắm rủi ro high-cardinality và rò rỉ dữ liệu khi đưa full URL, query string hoặc user ID vào nhãn (label/tag) của time-series metrics. Cách thiết kế chuẩn là chuẩn hóa và gom nhóm đích đến theo tên tích hợp hoặc hostname hợp lệ đã phân loại (cùng nhãn \"blocked\"/\"other\" cho đích bị chặn), kết hợp phân loại kết quả (status group, loại lỗi DNS/TCP/TLS/policy) và histogram độ trễ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sử dụng trace để theo dõi outbound dependency và xác định request nội bộ nào đã kích hoạt kết nối tới đích ngoài như thế nào?"
+        knowledge: "Cần vận dụng nguyên lý distributed tracing (ví dụ OpenTelemetry): tạo client span cho mỗi outbound HTTP call kế thừa context từ inbound request/job nội bộ, gắn các thuộc tính an toàn (tên tích hợp, host đã chuẩn hóa, trạng thái policy, mã trạng thái, có redirect hay không) để truy vết ngược chuỗi gọi từ kết nối ra ngoài về đúng endpoint và tác nhân nội bộ đã kích hoạt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế allowlist theo chức năng nghiệp vụ và chủ sở hữu tích hợp để có thể rà soát, hết hạn và thu hồi quyền truy cập đích đến như thế nào?"
+        knowledge: "Cần hiểu cách quản trị vòng đời allowlist tránh tình trạng phình to và tồn tại domain bỏ hoang (dangling domain dễ bị takeover): mỗi mục trong allowlist cần gắn với mục đích nghiệp vụ, chủ sở hữu chịu trách nhiệm, phạm vi scheme/host/port cụ thể và ngày rà soát hoặc ngày hết hạn bắt buộc để định kỳ kiểm tra lại hoặc thu hồi khi tích hợp ngừng hoạt động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn quản lý ngoại lệ cho một endpoint đối tác mới với phạm vi hostname, port, path và thời hạn cụ thể như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc kiểm soát ngoại lệ bảo mật (security exception management): mọi ngoại lệ mở thêm đích đến phải giới hạn ở phạm vi hẹp nhất (exact hostname, port, thậm chí prefix path và method được phép), yêu cầu đánh giá rủi ro/phê duyệt độc lập, gắn thời hạn tự hết hiệu lực (TTL) và ghi nhận cảnh báo giám sát để tránh ngoại lệ tạm thời trở thành lỗ hổng vĩnh viễn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn kiểm soát thay đổi allowlist và egress policy qua review, version control và kiểm thử tự động như thế nào?"
+        knowledge: "Cần vận dụng thực hành Policy-as-Code: lưu cấu hình allowlist và egress policy trong hệ thống quản lý phiên bản (Git), yêu cầu code review (kèm phê duyệt bảo mật khi mở rộng phạm vi đích), kiểm tra cú pháp/schema tự động và chạy bộ test hồi quy SSRF trên CI/CD trước khi triển khai để ngăn cấu hình sai (như mở wildcard hoặc dải IP private) lọt lên production."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xây dựng outbound HTTP client wrapper dùng chung để mọi module áp dụng cùng URL validation, redirect policy, TLS và giới hạn tài nguyên như thế nào?"
+        knowledge: "Cần nắm tư duy thiết kế \"secure-by-default paved road\": đóng gói HTTP client dùng chung bắt buộc tích hợp sẵn bộ chuẩn hóa/kiểm tra URL, custom DNS resolver chống rebinding/TOCTOU, tắt automatic redirect (hoặc kiểm soát từng hop), xác thực TLS chặt chẽ, cắt header nhạy cảm, giới hạn timeout/kích thước body và emit log/metric chuẩn. Đồng thời kết hợp quy tắc kiểm tra mã nguồn (lint/ArchUnit) để ngăn các module tạo HTTP client thô vòng qua wrapper."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Kiểm thử tấn công SSRF, điều tra sự cố và nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn xác định cách kiểm thử URL parser differential bằng các bộ URL tổng hợp có encoding, IDN, IP literal và redirect mà không gửi request ra mạng thật như thế nào?"
+        knowledge: "Cần hiểu phương pháp unit/integration test cô lập (không phát sinh traffic ra ngoài) bằng cách nạp bộ test vector URL biên (userinfo @, dấu \\, percent-encoding nhiều lớp, ký tự Unicode/IDN, trailing dot, IP dạng decimal/hex/octal/IPv6-mapped) qua cả hàm validation lẫn lớp phân tích/dựng request của HTTP client giả lập, đối chiếu kết quả trích xuất scheme, host, port để phát hiện mọi sai lệch diễn giải."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xây dựng kiểm thử DNS rebinding bằng resolver và server giả lập để xác nhận địa chỉ kết nối luôn thuộc tập IP đã được phê duyệt như thế nào?"
+        knowledge: "Cần hiểu cách mô phỏng kịch bản DNS rebinding trong môi trường test khép kín: dùng mock/stub DNS resolver lập trình được để trả về IP công khai giả lập ở truy vấn thứ nhất và đổi sang IP loopback/private ở truy vấn thứ hai, kết hợp kiểm tra socket peer address thực tế hoặc xác nhận hàm kết nối chỉ dùng đúng IP đã kiểm tra mà không thực hiện phân giải lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm thử redirect chain có đích công khai, đích nội bộ và nhiều bước để chứng minh mọi hop đều được validate như thế nào?"
+        knowledge: "Cần biết cách dùng mock HTTP server cục bộ để dựng các chuỗi redirect nhiều bước (như allowed-public -> another-public -> 127.0.0.1, protocol-relative //169.254.169.254, đổi scheme sang file:// hoặc http://, và vòng lặp vượt quá giới hạn hop), từ đó xác minh client chặn ngay tại hop vi phạm trước khi bất kỳ kết nối TCP nào tới đích bị cấm được tạo ra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế kiểm thử chứng chỉ hết hạn, sai hostname, CA không tin cậy và mTLS thất bại để xác nhận TLS validation hoạt động như thế nào?"
+        knowledge: "Cần hiểu cách xây dựng test TLS âm tính (negative testing) trên mock TLS server cục bộ: tạo các chứng chỉ giả lập bị hết hạn, sai SAN/hostname, ký bởi CA không nằm trong trust store của client, hoặc server yêu cầu client certificate nhưng client thiếu/sai key; đồng thời kiểm thử trường hợp nối tới IP đã pin nhưng vẫn xác minh đúng hostname chứng chỉ và gửi SNI chính xác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn kiểm thử việc credential bị loại bỏ khi redirect đổi origin và xác minh token không xuất hiện trong log hoặc trace như thế nào?"
+        knowledge: "Cần nắm cách kiểm tra tính bảo mật của credential trong môi trường test: dựng hai mock server ở hai origin khác nhau (server 1 trả 302 trỏ sang server 2), kiểm tra request đến server 2 không còn mang header Authorization, Cookie hay API key; kết hợp thu thập output của logger/appender và trace span trong bài test để khẳng định không có giá trị secret nào bị ghi lại dưới dạng rõ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sử dụng mock HTTP server, DNS fixture và network sandbox để kiểm thử SSRF mà không truy cập hệ thống nội bộ thật như thế nào?"
+        knowledge: "Cần hiểu cách tổ chức môi trường kiểm thử SSRF an toàn và lặp lại được: thay thế mạng thật bằng mock HTTP server (như MockWebServer/WireMock), inject DNS fixture ánh xạ tên miền test sang IP mô phỏng trong phạm vi sandbox, chạy kiểm thử trong network namespace/sandbox cô lập không có đường ra mạng doanh nghiệp hoặc cloud metadata thật để kiểm chứng cả cơ chế chặn lẫn hành vi fail-closed."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn đánh giá các đường tấn công SSRF qua webhook, URL preview, PDF/image fetcher, import file và callback integration như thế nào?"
+        knowledge: "Cần vận dụng tư duy kiểm thử theo đặc thù từng tính năng: kiểm tra webhook ở khả năng nhận redirect và lộ header/timing; kiểm tra URL preview và image fetcher ở Content-Type, kích thước response, giải nén và định dạng SVG/XML; kiểm tra PDF/HTML renderer ở khả năng nhúng thẻ tải tài nguyên phụ (<iframe>, CSS, JS); và kiểm tra import/callback ở parser URL, đa giao thức và giới hạn phạm vi host."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn điều tra sự cố ứng dụng gọi được địa chỉ nội bộ dù URL allowlist chỉ chứa hostname công khai bằng cách kiểm tra parser, DNS, redirect và proxy như thế nào?"
+        knowledge: "Cần nắm quy trình phân tích nguyên nhân gốc (root cause analysis) theo đúng chuỗi xử lý của một outbound request: (1) kiểm tra parser/allowlist xem có bị vượt qua bởi userinfo, suffix hoặc encoding không; (2) đối chiếu DNS xem tên miền công khai có CNAME/A trỏ về IP nội bộ hoặc bị DNS rebinding/TOCTOU không; (3) kiểm tra chuỗi redirect 3xx từ đích công khai trỏ vào trong; và (4) kiểm tra cấu hình proxy, NO_PROXY hoặc service mesh có định tuyến/phân giải khác ứng dụng không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn phân biệt lỗi outbound do DNS, TCP connect, TLS handshake, HTTP status và response parser bằng những bằng chứng nào?"
+        knowledge: "Cần hiểu chữ ký lỗi và bằng chứng đặc trưng ở từng tầng giao thức: lỗi DNS thể hiện qua UnknownHostException hoặc không có bản ghi IP; lỗi TCP connect qua ConnectException, connection refused hoặc connect timeout; lỗi TLS handshake qua SSLHandshakeException, sai chứng chỉ/CA hoặc đóng kết nối ngay khi bắt tay; lỗi HTTP nằm ở status code 4xx/5xx và header phản hồi; còn lỗi response parser phát sinh sau khi đã nhận payload (lỗi giải mã JSON/XML/ảnh hoặc vượt giới hạn byte)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xác định vì sao request đã qua URL validation nhưng kết nối cuối cùng vẫn tới IP ngoài dự kiến bằng cách đối chiếu DNS answer và socket peer address như thế nào?"
+        knowledge: "Cần hiểu cách dùng bằng chứng tầng mạng và ứng dụng để phát hiện sai lệch giữa bước kiểm tra và bước kết nối: ghi nhận tập IP từ bản ghi DNS tại thời điểm validate rồi đối chiếu với địa chỉ peer address thực tế của socket đã mở (hoặc log của egress proxy/firewall/tcpdump). Nếu hai địa chỉ khác nhau, nguyên nhân thường nằm ở việc client tự phân giải DNS lần hai (DNS rebinding/TOCTOU), khác resolver/cache giữa validator và client, đi qua proxy phân giải riêng, hoặc có bước redirect ở giữa chưa được log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xây dựng runbook khi phát hiện outbound request truy cập metadata endpoint hoặc mạng private để chặn, xác định phạm vi và thu hồi credential như thế nào?"
+        knowledge: "Cần nắm quy trình ứng phó sự cố (incident response) chuẩn cho sự cố SSRF nghiêm trọng: bước (1) cô lập/chặn ngay đường tấn công (tắt tính năng, vá rule egress/WAF/NetworkPolicy chặn khẩn cấp); bước (2) xác định phạm vi qua log outbound, proxy, firewall và CloudTrail/audit log xem endpoint nào đã bị chạm tới và phản hồi có bị trả ra ngoài không; bước (3) giả định bí mật đã lộ để xoay vòng và thu hồi ngay IAM credentials, session token, API key hoặc certificate có thể bị truy cập; và bước (4) khắc phục tận gốc lỗ hổng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn xác lập tiêu chí nghiệm thu end-to-end để chứng minh outbound request chỉ tới đích được phép, xác minh TLS, giới hạn tài nguyên và không làm lộ dữ liệu như thế nào?"
+        knowledge: "Cần xây dựng bộ tiêu chí nghiệm thu có thể kiểm chứng đo lường được bao phủ toàn chuỗi outbound: mọi thư viện gọi ra ngoài đi qua client/egress policy chuẩn; kiểm thử tự động chứng minh chặn được URL biến dạng, IP nội bộ/IPv6-mapped, DNS rebinding và redirect độc hại; xác minh TLS và trust store bật đầy đủ (kể cả khi pin IP); timeout, giới hạn kích thước response sau giải nén, circuit breaker hoạt động đúng; và kiểm tra log/trace/proxy xác nhận không rò rỉ token hay header nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,1720 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc OpenTelemetry Collector, phân phối và mô hình Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vai trò của OpenTelemetry Collector trong kiến trúc thu thập và vận chuyển telemetry như thế nào?"
+        knowledge: "Vai trò trung gian bất phụ thuộc vendor (vendor-agnostic proxy) của OpenTelemetry Collector: thu nhận đa giao thức, chuẩn hóa theo mô hình OTLP nội bộ, xử lý tập trung (lọc, làm giàu, che bí mật, lấy mẫu) và xuất tới một hoặc nhiều backend quan sát mà không cần sửa mã nguồn ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt Collector với OpenTelemetry SDK được nhúng trong ứng dụng về phạm vi trách nhiệm ra sao?"
+        knowledge: "Phân định ranh giới trách nhiệm giữa OpenTelemetry SDK và Collector: SDK nhúng trong tiến trình ứng dụng để tạo ngữ cảnh, truyền trace context và xuất telemetry nhẹ; Collector chạy ngoài tiến trình để gom luồng đa nguồn, đệm, biến đổi tập trung, giữ bí mật backend và cô lập lỗi mạng khỏi ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích luồng dữ liệu từ receiver qua processor đến exporter trong một pipeline như thế nào?"
+        knowledge: "Cấu trúc luồng xử lý bên trong một pipeline Collector: receiver giải mã dữ liệu nguồn thành mô hình nội bộ (pdata), chuyển tuần tự qua danh sách processors (lọc, biến đổi, gom batch) rồi đẩy tới một hoặc nhiều exporters thực hiện hàng đợi, retry và xuất ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt component, pipeline và service trong cấu hình Collector như thế nào?"
+        knowledge: "Phân biệt ba khái niệm cấu hình cốt lõi trong YAML Collector: components (khai báo định nghĩa cụ thể trong receivers/processors/exporters/connectors/extensions), pipelines (nối dây các component theo từng loại tín hiệu) và khối service (kích hoạt thực sự các extensions và pipelines khi chạy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định một component đã được khai báo nhưng chưa được kích hoạt trong service bằng cách nào?"
+        knowledge: "Nguyên tắc kích hoạt component trong Collector: một receiver, processor, exporter hay extension chỉ được khởi tạo và chạy nếu tên định danh của nó xuất hiện trong service.pipelines hoặc service.extensions; khai báo ở khối cấp trên nhưng bỏ quên trong service sẽ không có hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn mô tả cách Collector có thể tiếp nhận và xuất traces, metrics và logs qua các pipeline độc lập ra sao?"
+        knowledge: "Cơ chế đa pipeline tách biệt trong service.pipelines: Collector cho phép định nghĩa các pipeline riêng cho traces, metrics và logs (kể cả nhiều pipeline cùng loại có tên phân biệt như traces/tail hoặc logs/audit), giúp dùng chung hoặc tách riêng receiver/processor/exporter theo từng tín hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định những yêu cầu nào khiến một tổ chức nên triển khai Collector thay vì gửi telemetry trực tiếp đến backend như thế nào?"
+        knowledge: "Động lực triển khai Collector thay vì SDK gửi thẳng backend: tránh khóa chặt vào SDK/exporter riêng của vendor, giảm số kết nối và giữ API key tập trung tại gateway, giảm tải xử lý trên ứng dụng, hỗ trợ tail sampling/làm giàu metadata hạ tầng và đệm chịu lỗi khi backend gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá các lợi ích về kiểm soát, chuẩn hóa và bảo mật khi đặt Collector ở giữa ứng dụng và backend ra sao?"
+        knowledge: "Lợi ích ba trụ cột của tầng trung gian Collector: kiểm soát tập trung chính sách giữ/bỏ và giới hạn lưu lượng; chuẩn hóa schema và nhãn ngữ nghĩa đồng nhất giữa nhiều ngôn ngữ/framework; bảo mật bằng cách chấm dứt TLS/mTLS, che PII trước khi rời biên và quản lý bí mật xuất tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định giới hạn của Collector trong vai trò xử lý telemetry so với một hệ thống message broker hoặc lưu trữ như thế nào?"
+        knowledge: "Giới hạn thiết kế của Collector: Collector là bộ thu thập và định tuyến luồng (stateless/short-buffer stream router) chứ không phải message broker lưu trữ dài hạn có khả năng replay nhiều ngày hay hệ thống storage lập chỉ mục phục vụ truy vấn tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn bản phân phối Collector phù hợp khi cần các receiver, processor và exporter khác nhau ra sao?"
+        knowledge: "Tiêu chí chọn bản phân phối (distribution) OpenTelemetry Collector: đối chiếu danh sách receivers, processors, exporters, connectors và extensions bắt buộc cho kiến trúc, mức độ ổn định của component, yêu cầu giảm bề mặt tấn công/kích thước image và nhu cầu tích hợp plugin riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt OpenTelemetry Collector core, contrib và các bản phân phối tùy biến theo thành phần được đóng gói như thế nào?"
+        knowledge: "Khác biệt giữa ba nhánh phân phối: otelcol-core chỉ chứa tập component nền tảng tối giản (OTLP, batch, memory_limiter, logging/debug); otelcol-contrib bổ sung hàng trăm component cộng đồng và vendor (filelog, k8sattributes, tail_sampling, prometheus...); bản custom dùng OpenTelemetry Collector Builder (ocb) chỉ đóng gói đúng component cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra component có sẵn trong binary đang triển khai trước khi tham chiếu trong cấu hình ra sao?"
+        knowledge: "Cách kiểm chứng thành phần được đóng gói sẵn trong binary: chạy lệnh kiểm tra danh sách component tích hợp của binary đang dùng (như otelcol components) hoặc đối chiếu manifest build của image/phiên bản phát hành trước khi đưa tên component vào cấu hình YAML."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá rủi ro khi cấu hình dùng component không được đóng gói trong phiên bản Collector đang chạy như thế nào?"
+        knowledge: "Rủi ro cấu hình tham chiếu component không tồn tại trong binary: Collector sẽ thất bại ngay khi khởi động với lỗi unknown type hoặc không tạo được factory, làm gián đoạn thu thập telemetry hoặc vòng lặp CrashLoopBackOff nếu không được kiểm thử trước bằng đúng binary đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn phiên bản Collector dựa trên yêu cầu tương thích, hỗ trợ và vòng đời nâng cấp ra sao?"
+        knowledge: "Tiêu chí chọn phiên bản Collector để vận hành lâu dài: xem xét mức độ ổn định component (alpha/beta/stable), chu kỳ phát hành và sửa lỗi bảo mật, các thay đổi phá vỡ cấu hình (breaking changes/feature gates) và lộ trình tương thích với hệ sinh thái Kubernetes/backend đang dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tổ chức cấu hình, Extensions và xác thực cấu hình Collector"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức cấu hình Collector để có thể review, tái sử dụng và triển khai nhất quán giữa các môi trường như thế nào?"
+        knowledge: "Quản trị cấu hình Collector theo Config-as-Code: lưu cấu hình trong Git, áp dụng code review và linter/validate tự động trong CI, tách phần khung dùng chung khỏi tham số môi trường (qua Helm/Kustomize hoặc biến môi trường) để triển khai nhất quán từ dev tới production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định ranh giới giữa cấu hình dùng chung và cấu hình riêng cho từng node hoặc gateway ra sao?"
+        knowledge: "Phân tách cấu hình agent (chạy trên node) và gateway (chạy tập trung): agent tập trung thu nhận cục bộ (filelog, hostmetrics, OTLP localhost), làm giàu metadata node/pod và làm sạch sớm; gateway tập trung thực thi chính sách liên dịch vụ, tail sampling, routing theo tenant và giữ credential xuất backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cách tách file cấu hình theo receiver, processor, exporter, extension và pipeline như thế nào?"
+        knowledge: "Tổ chức file cấu hình mô-đun hóa: tận dụng khả năng nạp nhiều nguồn cấu hình (--config nhiều file hoặc thư mục conf.d) của Collector để tách receivers, processors, exporters, extensions và service.pipelines theo trách nhiệm rõ ràng mà hệ thống tự hợp nhất khi khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra cấu hình Collector đã được nạp đúng file và đúng biến môi trường bằng cách nào?"
+        knowledge: "Kiểm chứng cấu hình đã nạp và nội suy biến môi trường thực tế: dùng lệnh/cơ chế kiểm tra cấu hình đã giải quyết (như print-config hoặc khởi động thử trong môi trường tách biệt) và kiểm tra log khởi động cùng zPages/extension config để xác minh giá trị biến môi trường đã được thay thế đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt lỗi parse YAML với lỗi component hoặc pipeline không hợp lệ khi khởi động Collector như thế nào?"
+        knowledge: "Phân biệt hai tầng lỗi khởi động cấu hình: lỗi parse/unmarshal YAML (sai thụt lề, sai kiểu trường, khóa không hợp lệ trong schema component) xảy ra ở bước đọc cấu hình; lỗi component/pipeline không hợp lệ (tham chiếu component chưa khai báo, sai loại tín hiệu của processor/exporter, thiếu file chứng chỉ) xảy ra ở bước dựng service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định cách xác thực cấu hình bằng công cụ phù hợp với phiên bản Collector đang sử dụng ra sao?"
+        knowledge: "Xác thực cấu hình gắn liền với đúng binary và phiên bản đích: chạy lệnh validate của chính binary Collector sẽ triển khai (ví dụ otelcol validate --config=...) vì chỉ chính binary đó mới biết đầy đủ schema của các component và feature gates được biên dịch bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích vai trò của extensions trong việc bổ sung chức năng quản trị hoặc xác thực cho Collector như thế nào?"
+        knowledge: "Vai trò của extensions trong kiến trúc Collector: extensions không trực tiếp xử lý luồng dữ liệu telemetry mà cung cấp năng lực hạ tầng bổ trợ cho Collector và các component khác như health check, xác thực (auth), lưu trữ trạng thái bền vững (file_storage), zPages hoặc profiling (pprof)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn extension cần thiết cho health check, authentication hoặc profiling theo nhu cầu vận hành ra sao?"
+        knowledge: "Lựa chọn extensions theo nhu cầu vận hành: dùng health_check cho probe sống/sẵn sàng của Kubernetes; zpages và pprof cho chẩn đoán nội bộ; file_storage cho offset filelog và persistent queue; bearertokenauth/oidc/basicauth cho xác thực receiver và exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra extension đã được khai báo nhưng chưa được bật trong service như thế nào?"
+        knowledge: "Kiểm tra kích hoạt extension: một extension dù được khai báo đầy đủ trong khối extensions vẫn không chạy (và các component tham chiếu tới nó sẽ báo lỗi không tìm thấy) nếu tên của nó không được liệt kê trong mảng service.extensions."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá ảnh hưởng của cấu hình sai một extension tới khả năng khởi động và giám sát Collector ra sao?"
+        knowledge: "Tác động khi cấu hình sai extension: vì extensions khởi tạo trước hoặc cùng pipeline trong khối service, lỗi cấu hình ở health_check, file_storage hay auth extension sẽ khiến toàn bộ tiến trình Collector không thể khởi động hoặc làm hỏng probe khiến orchestrator ngắt pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế quy trình kiểm thử cấu hình Collector trước khi áp dụng lên production như thế nào?"
+        knowledge: "Quy trình kiểm thử cấu hình trước production: kết hợp kiểm tra tĩnh YAML và otelcol validate trên binary đích, chạy kiểm thử chức năng với dữ liệu mẫu qua mock exporter để kiểm chứng transform/filter/redaction, và triển khai canary trên nhóm traffic đại diện trước khi rollout toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Receivers: OTLP, bảo mật kết nối và thu thập Log từ File"
+    questions:
+      - index: 0
+        question: "Bạn giải thích receiver chịu trách nhiệm tiếp nhận telemetry từ những nguồn và giao thức nào như thế nào?"
+        knowledge: "Vai trò tầng thu nhận của Collector: receivers đóng vai trò cổng vào chấp nhận dữ liệu push (OTLP, syslog, StatsD) hoặc chủ động pull/đọc nguồn (Prometheus scrape, filelog, hostmetrics), chuyển đổi dữ liệu giao thức ngoài sang định dạng pdata thống nhất để đưa vào pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn OTLP receiver khi các ứng dụng đã instrument bằng OpenTelemetry SDK theo những tiêu chí nào?"
+        knowledge: "Tiêu chí áp dụng OTLP receiver: là lựa chọn mặc định khi ứng dụng dùng OpenTelemetry SDK vì hỗ trợ đồng nhất cả traces, metrics và logs trên cùng chuẩn dữ liệu, bảo toàn nguyên vẹn resource/scope/context mà không cần bước dịch trung gian làm mất ngữ nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt OTLP/gRPC và OTLP/HTTP về cổng, đường dẫn, proxy và khả năng tương thích như thế nào?"
+        knowledge: "Khác biệt kỹ thuật giữa OTLP/gRPC và OTLP/HTTP trong cấu hình Collector: OTLP/gRPC dùng cổng mặc định 4317 chạy trên HTTP/2 protobuf (hiệu năng cao, kết nối dài, nhạy cảm L4 LB); OTLP/HTTP dùng cổng mặc định 4318 với các đường dẫn riêng /v1/traces, /v1/metrics, /v1/logs, hỗ trợ protobuf hoặc JSON và dễ đi qua HTTP proxy/firewall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cấu hình endpoint OTLP riêng cho mạng nội bộ và kiểm soát địa chỉ bind của receiver ra sao?"
+        knowledge: "Kiểm soát giao diện mạng lắng nghe (bind address) của OTLP receiver: cấu hình tường minh địa chỉ IP/interface trong endpoint (như 127.0.0.1:4317 cho chỉ cục bộ trên host, IP mạng nội bộ hoặc 0.0.0.0:4317 trong container kèm NetworkPolicy) để tránh vô tình phơi bày cổng thu nhận ra mạng công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định rủi ro khi receiver chỉ bind localhost trong mô hình agent/gateway như thế nào?"
+        knowledge: "Rủi ro bind sai 127.0.0.1 (localhost) trên Collector gateway hoặc DaemonSet nhận từ pod khác: khi receiver chỉ lắng nghe loopback, mọi kết nối từ ứng dụng ngoài container/node hoặc từ load balancer đi qua mạng pod/node đều bị từ chối kết nối (connection refused) dù tiến trình Collector vẫn đang chạy khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế TLS hoặc mTLS cho OTLP receiver để xác thực client gửi telemetry như thế nào?"
+        knowledge: "Cấu hình TLS và mTLS cho OTLP receiver: cung cấp cert_file và key_file phía server để mã hóa đường truyền; bổ sung client_ca_file (cùng tùy chọn kiểm tra danh tính) để bật mTLS bắt buộc client phải trình chứng chỉ hợp lệ do CA tin cậy cấp mới được gửi telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra lỗi TLS handshake, chứng chỉ hết hạn và hostname mismatch khi client không kết nối được ra sao?"
+        knowledge: "Chẩn đoán lỗi kết nối TLS trên OTLP receiver: đối chiếu chuỗi tin cậy CA (ca_file), thời hạn hiệu lực chứng chỉ, tên miền/IP trong SAN (Subject Alternative Name) khớp với endpoint client gọi tới, và kiểm tra log handshake từ cả phía SDK client lẫn receiver của Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt lỗi xác thực, lỗi phân quyền và lỗi kết nối mạng khi receiver từ chối dữ liệu như thế nào?"
+        knowledge: "Phân biệt ba lớp lỗi khi receiver từ chối dữ liệu: lỗi kết nối mạng (connection refused/timeout do bind sai hoặc firewall), lỗi xác thực (TLS handshake fail, Unauthenticated 401 do thiếu/sai token hoặc cert), và lỗi phân quyền/chính sách (PermissionDenied 403 hoặc ResourceExhausted 429/memory_limiter)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định giới hạn kích thước request hoặc message phù hợp với payload telemetry thực tế ra sao?"
+        knowledge: "Tinh chỉnh giới hạn kích thước bản tin đầu vào (như max_recv_msg_size_mib trên gRPC hoặc max_request_body_size trên HTTP): đo kích thước batch thực tế lớn nhất hợp lệ từ SDK để đặt ngưỡng đủ nhận, đồng thời chặn payload dị dạng quá lớn gây tăng vọt bộ nhớ khi giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm soát số kết nối đồng thời và tốc độ tiếp nhận để một nguồn không làm cạn tài nguyên Collector như thế nào?"
+        knowledge: "Kiểm soát tài nguyên đầu vào receiver trước lưu lượng lớn: cấu hình giới hạn kích thước thông điệp tối đa, giới hạn số luồng đồng thời/kết nối ở lớp LB/proxy hoặc receiver, kết hợp memory_limiter ở đầu pipeline để từ chối sớm khi áp lực RAM vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn receiver phù hợp để đọc log từ file khi ứng dụng không hỗ trợ OTLP như thế nào?"
+        knowledge: "Áp dụng filelog receiver cho ứng dụng không dùng OTLP: đọc liên tục các tệp log trên đĩa (tailing), hỗ trợ lọc đường dẫn include/exclude, gom log đa dòng (multiline cho stacktrace) và chuỗi operators phân tích regex/JSON để trích xuất timestamp, severity và attributes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý file rotation, inode thay đổi và checkpoint offset khi Collector đọc log bằng file receiver ra sao?"
+        knowledge: "Cơ chế bền vững khi theo dõi file log trong filelog receiver: dùng fingerprint nội dung đầu file (không phụ thuộc tên file) để nhận diện đúng tệp sau log rotation/đổi tên, kết hợp file_storage extension lưu checkpoint offset xuống đĩa giúp đọc tiếp đúng vị trí sau khi khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá nguy cơ đọc trùng hoặc bỏ sót log khi Collector khởi động lại giữa lúc file đang được ghi như thế nào?"
+        knowledge: "Rủi ro mất hoặc lặp log khi Collector restart giữa lúc file đang ghi hoặc xoay vòng nhanh: nếu offset chưa kịp đồng bộ xuống file_storage hoặc file bị copytruncate/xóa quá nhanh trước khi đọc hết, bản ghi có thể bị đọc lại từ đầu (trùng) hoặc mất phần cuối chưa kịp quét."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định quyền filesystem tối thiểu để Collector đọc log mà không cần chạy với quyền quản trị như thế nào?"
+        knowledge: "Nguyên tắc đặc quyền tối thiểu khi đọc file log: không chạy Collector với quyền root chỉ để đọc log; thay vào đó gắn volume thư mục log ở chế độ chỉ đọc (read-only), dùng user/group hệ thống có quyền đọc thư mục/file log và chỉ cấp quyền ghi cho thư mục checkpoint của file_storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Receivers: Host Metrics, Prometheus, Kubernetes và xử lý đầu vào"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn host metrics receiver để thu CPU, memory, filesystem và network metrics trên máy chủ ra sao?"
+        knowledge: "Cấu hình hostmetrics receiver thu chỉ số tài nguyên máy chủ: khai báo danh sách scrapers phù hợp (cpu, memory, disk, filesystem, network, load, processes) với collection_interval hợp lý và bộ lọc loại trừ thiết bị ảo/mount tạm để tránh sinh chuỗi metrics nhiễu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt metrics lấy từ host với metrics lấy từ container hoặc ứng dụng khi thiết kế receiver như thế nào?"
+        knowledge: "Phân tách tầng chỉ số host, container và ứng dụng: hostmetrics receiver phản ánh tài nguyên cấp node/VM; kubeletstats/docker_stats đo tiêu thụ từng pod/container từ runtime; còn ứng dụng phát metrics nghiệp vụ và runtime ngôn ngữ (JVM/Go) qua OTLP hoặc Prometheus endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra mount namespace và đường dẫn host khi Collector chạy trong container nhưng cần đọc thông tin node ra sao?"
+        knowledge: "Cấu hình đọc thông tin host khi Collector chạy trong container: phải mount hệ thống tệp thông tin hệ thống của host (như /proc, /sys, / vào /hostfs với chế độ read-only), thiết lập biến root_path trong hostmetrics receiver và bảo đảm pod có đủ namespace/quyền đọc cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế Prometheus receiver để scrape nhiều target mà tránh xung đột với Prometheus server hiện có như thế nào?"
+        knowledge: "Triển khai prometheus receiver không xung đột với hạ tầng hiện có: tránh để hai hệ thống scrape trùng cùng target gây nhân đôi tải lên ứng dụng và trùng dữ liệu ở backend; phân chia rõ phạm vi target hoặc dùng target allocator chia shard khi thay thế/bổ trợ Prometheus server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định scrape interval, scrape timeout và target discovery phù hợp cho một cụm nhiều dịch vụ ra sao?"
+        knowledge: "Thiết kế tham số scrape cho cụm lớn: căn chỉnh scrape_interval theo mức độ biến động của dịch vụ, đặt scrape_timeout luôn nhỏ hơn interval, tận dụng service discovery tự động (kubernetes_sd_configs) và relabel_configs để chỉ giữ những endpoint và metrics thực sự cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra target được phát hiện nhưng scrape liên tục thất bại do DNS, TLS hoặc quyền truy cập như thế nào?"
+        knowledge: "Gỡ lỗi target được phát hiện nhưng scrape thất bại: kiểm tra metric scrape tự sinh (up == 0, scrape_duration), xác minh khả năng phân giải DNS từ pod Collector tới pod target, kiểm tra cấu hình scheme HTTPS/TLS/bearer token trong scrape job và NetworkPolicy cho phép kết nối từ Collector tới cổng metrics của target."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn receiver cho Kubernetes events, kubelet metrics và metadata pod theo mục tiêu quan sát ra sao?"
+        knowledge: "Lựa chọn receiver chuyên biệt trong hệ sinh thái Kubernetes: dùng kubeletstats receiver đọc metrics CPU/RAM/volume của node/pod từ Kubelet API; dùng k8sobjects hoặc k8s_events receiver thu sự kiện cụm từ API server; kết hợp k8sattributes processor làm giàu nhãn pod/namespace/deployment cho telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt dữ liệu từ kubelet, Kubernetes API và host metrics khi tránh thu thập trùng lặp như thế nào?"
+        knowledge: "Tránh thu thập chồng chéo giữa các receiver hạ tầng Kubernetes: phân định rõ nguồn chuẩn cho từng lớp—ví dụ lấy metrics container từ kubeletstats, metrics phần cứng/disk/network cấp máy từ hostmetrics, và tránh bật đồng thời hai receiver hoặc cả Prometheus node-exporter cùng thu cùng một bộ chỉ số về chung một backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cấu hình quyền RBAC tối thiểu để Collector khám phá metadata Kubernetes ra sao?"
+        knowledge: "Cấu hình RBAC tối thiểu cho Collector trên Kubernetes: cấp ServiceAccount với ClusterRole chỉ có quyền get/list/watch trên đúng tài nguyên cần thiết (pods, nodes, namespaces, replicasets cho discovery/metadata; events cho k8sobjects; nodes/stats cho kubeletstats), tuyệt đối không cấp quyền chỉnh sửa hoặc đọc secrets toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý pod được tạo và xóa nhanh khiến metadata hoặc log source thay đổi liên tục như thế nào?"
+        knowledge: "Xử lý vòng đời pod biến động nhanh (ephemeral pods): giữ bộ đệm cục bộ thông tin metadata trên k8sattributes processor với watch stream thời gian thực, đặt thời gian giữ nhẹ cache sau khi pod xóa (grace period) để vẫn kịp gắn nhãn cho những span/log cuối cùng của pod vừa tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cách thu nhận telemetry từ cloud services khi không thể cài agent trực tiếp lên dịch vụ managed ra sao?"
+        knowledge: "Thu thập telemetry từ dịch vụ managed trên cloud: sử dụng các receiver/integration kết nối API dịch vụ cloud (như AWS CloudWatch/Kinesis, GCP Pub/Sub, Azure Event Hub) hoặc đẩy qua log/metric stream của nhà cung cấp về Collector gateway khi không thể cài agent lên máy chủ quản lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn receiver hoặc integration cho StatsD, syslog hay journald theo nguồn dữ liệu thực tế như thế nào?"
+        knowledge: "Lựa chọn receiver theo nguồn dữ liệu truyền thống: dùng statsd receiver cho ứng dụng phát UDP metrics kiểu StatsD; dùng syslog receiver nhận log mạng chuẩn RFC3164/RFC5424 qua TCP/UDP; dùng journald receiver đọc trực tiếp systemd journal trên Linux host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế pipeline tiếp nhận nhiều định dạng log mà vẫn giữ timestamp và severity gốc ra sao?"
+        knowledge: "Thiết kế pipeline phân tích log đa định dạng: phân tách theo nguồn/đường dẫn hoặc dùng toán tử điều kiện (router/switch operator trong filelog hay OTTL trong transform) để áp đúng parser (JSON, regex, logfmt) tương ứng, bảo toàn trường timestamp gốc và ánh xạ chuẩn severity_number/severity_text."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xử lý bản ghi đầu vào sai định dạng mà không làm receiver dừng tiếp nhận các bản ghi còn lại như thế nào?"
+        knowledge: "Xử lý an toàn bản ghi log sai định dạng (malformed records): cấu hình cơ chế on_error (như send/ignore) trên các operator phân tích của filelog hoặc dùng điều kiện kiểm tra an toàn trong transform để giữ nguyên raw body kèm nhãn đánh dấu lỗi parse, tránh dừng đọc toàn bộ tệp hoặc làm hỏng cả batch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt lỗi do nguồn gửi không đúng schema với lỗi do Collector không hỗ trợ loại dữ liệu đó ra sao?"
+        knowledge: "Phân biệt lỗi schema đầu vào với lỗi thiếu hỗ trợ loại dữ liệu: lỗi schema xảy ra khi receiver hỗ trợ giao thức nhưng payload hỏng, sai kiểu hoặc thiếu trường bắt buộc (trả InvalidArgument/400); lỗi không hỗ trợ xảy ra khi gửi loại tín hiệu chưa nối pipeline hoặc component không triển khai tín hiệu đó (trả Unimplemented/lỗi cấu hình)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định cách cô lập nguồn gửi có payload bất thường để tránh ảnh hưởng toàn bộ receiver như thế nào?"
+        knowledge: "Cô lập nguồn phát payload bất thường: tách receiver/endpoint riêng cho các nguồn có độ tin cậy thấp hoặc hay thay đổi định dạng, áp đặt giới hạn kích thước thông điệp, rate limit ở proxy phía trước và lọc/cắt ngắn payload quá cỡ ngay đầu pipeline để không gây nghẽn các nguồn ổn định khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Processors: thứ tự thực thi, Memory Limiter, Batch và Resource/Attributes"
+    questions:
+      - index: 0
+        question: "Bạn giải thích processor biến đổi hoặc kiểm soát telemetry sau khi tiếp nhận như thế nào?"
+        knowledge: "Vai trò tầng processors trong Collector: nằm giữa receivers và exporters để thực thi bảo vệ tài nguyên (memory_limiter), làm sạch dữ liệu nhạy cảm, lọc nhiễu, làm giàu metadata, biến đổi cấu trúc, lấy mẫu và gom lô (batch) trước khi xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định thứ tự processor cần dùng để validation, redaction, filtering, sampling và batching đáp ứng chính sách ra sao?"
+        knowledge: "Quy tắc chuẩn về thứ tự processors trong pipeline: đặt memory_limiter đầu tiên ngay sau receiver; tiếp theo là làm giàu/chuẩn hóa và redaction dữ liệu nhạy cảm trước khi phân nhánh/log; sau đó là filter và sampling để giảm volume sớm; cuối cùng đặt batch processor ngay trước exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích vì sao thứ tự processor có thể làm thay đổi ý nghĩa và mức độ an toàn của dữ liệu như thế nào?"
+        knowledge: "Tác động an toàn và ngữ nghĩa của thứ tự processor: đặt redaction sau bước ghi log/fan-out có thể làm lộ bí mật; đặt filter sau transform lãng phí CPU cho bản ghi sắp bị bỏ; đặt batch trước filter/sampling làm mất khả năng xử lý từng bản ghi đúng ý đồ hoặc giữ thừa dữ liệu trong bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn memory_limiter và vị trí của nó trong pipeline để giảm nguy cơ Collector hết RAM ra sao?"
+        knowledge: "Cơ chế bảo vệ RAM của memory_limiter: kiểm tra định kỳ mức dùng heap/RSS của Collector; khi chạm soft limit (limit_mib - spike_limit_mib) hoặc hard limit (limit_mib), memory_limiter ép chạy garbage collection và trả lỗi từ chối tiếp nhận (refuse) về receiver để tránh tiến trình bị OOMKill."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt memory_limiter với giới hạn bộ nhớ của container hoặc hệ điều hành như thế nào?"
+        knowledge: "Phân biệt memory_limiter với container memory limit (cgroup/Kubernetes): cgroup limit là trần cứng của nhân hệ điều hành—vượt qua sẽ bị OOMKill tức thì làm mất sạch dữ liệu đang nằm trong RAM; memory_limiter là chốt chặn chủ động trong ứng dụng đặt thấp hơn container limit (kèm GOMEMLIMIT) để kịp từ chối tải mới và xả hàng đợi an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định cách cấu hình batch processor theo kích thước batch và thời gian chờ để cân bằng throughput với latency ra sao?"
+        knowledge: "Cân chỉnh thông số batch processor (send_batch_size, send_batch_max_size, timeout): batch lớn giúp giảm số request mạng/TLS và tăng hiệu quả nén ở exporter nhưng tăng độ trễ và RAM giữ batch; đặt timeout nhỏ bảo đảm lưu lượng thấp vẫn được đẩy đi kịp thời thay vì chờ mãi không đủ batch size."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá ảnh hưởng của batch timeout tới số lần gửi và độ trễ telemetry như thế nào?"
+        knowledge: "Ảnh hưởng của batch timeout tới tần suất xuất và độ trễ: khi tốc độ nhận thấp hơn send_batch_size/timeout, mỗi khoảng timeout sẽ kích hoạt gửi một batch nhỏ, làm tăng số lượng HTTP/gRPC request nếu timeout quá ngắn, hoặc làm tăng độ trễ nhìn thấy dữ liệu ở backend nếu timeout quá dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra batch processor có làm tăng bộ nhớ khi đầu vào lớn hơn tốc độ xuất như thế nào?"
+        knowledge: "Tác động của batch processor khi đầu vào vượt tốc độ xuất: batch processor đẩy batch ra kênh nối tới exporter; nếu exporter gửi chậm và sending_queue đầy, áp lực bộ nhớ tích tụ ngược lại ở các batch đang chờ cấp phát và giữ lại trong RAM, đòi hỏi phải có memory_limiter và send_batch_max_size chặn kích thước lô quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng attributes processor để thêm, sửa hoặc xóa thuộc tính span và log trong trường hợp nào?"
+        knowledge: "Phạm vi sử dụng attributes processor: dùng để chèn (insert), cập nhật (update), gán hoặc thay thế (upsert), băm (hash) hoặc xóa (delete) các thuộc tính ở cấp từng span, log record hoặc điểm dữ liệu metric bằng các thao tác đơn giản theo danh sách khóa/regex."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt attributes processor với resource processor về phạm vi dữ liệu bị thay đổi như thế nào?"
+        knowledge: "Phân biệt attributes processor và resource processor: resource processor tác động lên phần Resource chung của cả nhóm telemetry (service, host, cloud, k8s metadata), còn attributes processor chỉ chỉnh sửa cặp khóa-giá trị thuộc từng bản ghi/span/metric riêng lẻ bên trong Resource đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế resource attributes chuẩn cho service, environment, region và cluster ra sao?"
+        knowledge: "Thiết kế bộ resource attributes chuẩn hóa đa tín hiệu: thống nhất các khóa theo OpenTelemetry Semantic Conventions như service.name, service.version, deployment.environment.name, cloud.region, k8s.cluster.name ở tầng Resource để mọi metrics, logs và traces tự động liên kết và lọc đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn quyết định nguồn metadata đáng tin cậy khi Collector nhận resource attributes do ứng dụng tự khai báo như thế nào?"
+        knowledge: "Đánh giá độ tin cậy của resource attributes từ ứng dụng: ứng dụng tự khai báo service.name hay phiên bản code là hợp lý, nhưng các thông tin hạ tầng, môi trường (production/staging) hoặc tenant_id có thể bị cấu hình nhầm hoặc giả mạo; cần ghi đè các trường nhạy cảm/hạ tầng bằng nguồn đáng tin ở agent/gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xử lý xung đột giữa resource attributes từ ứng dụng và metadata phát hiện từ host hoặc Kubernetes ra sao?"
+        knowledge: "Giải quyết xung đột giữa metadata từ ứng dụng và metadata phát hiện từ hạ tầng: cấu hình thứ tự ưu tiên ghi đè tường minh (override: true/false hoặc chọn insert thay upsert trong resource/k8sattributes/resourcedetection) tùy từng khóa—cho phép ứng dụng giữ service.name riêng nhưng ép dùng cluster/region/namespace thật từ hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sử dụng resourcedetection processor để bổ sung thông tin môi trường triển khai trong những trường hợp nào?"
+        knowledge: "Trường hợp dùng resourcedetection processor: tự động truy vấn môi trường chạy thực tế (AWS EC2/EKS/ECS, GCP, Azure, Docker, biến env hoặc system host) để điền thông tin host.name, host.id, cloud.provider, cloud.region, cloud.availability_zone mà ứng dụng không cần tự biết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định rủi ro ghi đè service.name hoặc cloud metadata sai khi cấu hình resourcedetection như thế nào?"
+        knowledge: "Rủi ro cấu hình sai resourcedetection: bật nhầm detector (như env hoặc system) ở tầng gateway dùng chung có thể ghi đè thông tin host/service của chính gateway lên telemetry của ứng dụng gửi qua; cần giới hạn chỉ chạy detector hạ tầng tại agent sát nguồn hoặc đặt override=false để không đè metadata đúng từ nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Processors: Transform, Filter và chiến lược Tail/Probabilistic Sampling"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn transform processor để chuẩn hóa schema hoặc đổi kiểu dữ liệu trong trường hợp nào?"
+        knowledge: "Áp dụng transform processor (dùng ngôn ngữ OTTL - OpenTelemetry Transformation Language): thích hợp khi cần thao tác có điều kiện phức tạp, đổi tên/kiểu dữ liệu, trích xuất chuỗi bằng regex/JSON, tính toán giá trị mới, chuyển đổi đơn vị hoặc thao tác xuyên suốt giữa resource, scope và bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt transform processor với attributes processor về khả năng biểu đạt phép biến đổi như thế nào?"
+        knowledge: "So sánh năng lực biểu đạt giữa transform processor và attributes processor: attributes processor chỉ hỗ trợ các thao tác khai báo đơn giản trên cặp key-value (insert/update/delete/hash); transform processor cung cấp ngôn ngữ lập trình OTTL với câu lệnh điều kiện where, hàm xử lý chuỗi/thời gian/toán học và truy cập mọi ngữ cảnh dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy tắc đổi tên attribute giữa các phiên bản schema mà không làm hỏng dashboard downstream ra sao?"
+        knowledge: "Chiến lược di trú tên attribute an toàn qua transform processor: trong giai đoạn chuyển đổi schema, sao chép giá trị sang tên khóa chuẩn mới trong khi vẫn giữ lại khóa cũ song song để dashboard và cảnh báo hiện có tiếp tục hoạt động, rồi mới xóa khóa cũ sau khi đã cập nhật hết các truy vấn downstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra transform có giữ đúng kiểu dữ liệu, đơn vị và ý nghĩa của metric sau xử lý như thế nào?"
+        knowledge: "Kiểm chứng toàn vẹn metric sau biến đổi OTTL: kiểm tra trường unit, kiểu dữ liệu (Sum/Gauge/Histogram), tính đơn điệu (is_monotonic) và tập nhãn nhóm bằng cách đối chiếu dữ liệu mẫu trước và sau transform processor qua file/debug exporter, bảo đảm phép đổi đơn vị hoặc gộp nhãn không làm sai lệch phép tính tốc độ hay phân vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng filter processor để loại bỏ health check hoặc telemetry không cần thiết dựa trên điều kiện nào?"
+        knowledge: "Tiêu chí cấu hình filter processor loại bỏ nhiễu: dùng biểu thức OTTL khớp chính xác endpoint health-check (/healthz, /readyz), user-agent của probe nội bộ hoặc span/log trạng thái OK độ trễ thấp, bảo đảm chỉ loại các tín hiệu không mang giá trị chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định nguy cơ filter xóa mất error spans hoặc audit logs quan trọng như thế nào?"
+        knowledge: "Rủi ro bộ lọc quá rộng tay: điều kiện filter chỉ khớp URL path mà không kiểm tra status.code != ERROR hoặc loại log dựa trên từ khóa dễ xóa mất chính xác các lỗi 5xx của health check hay các bản ghi audit bảo mật trùng mẫu; luôn phải loại trừ tường minh mức ERROR và sự kiện bảo mật khỏi quy tắc drop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm thử filter trên dữ liệu đại diện để chứng minh chỉ những bản ghi dự kiến bị loại bỏ ra sao?"
+        knowledge: "Kiểm thử hồi quy cho filter processor: xây dựng tập dữ liệu kiểm thử gồm cả bản ghi nhiễu cần drop lẫn các bản ghi hợp lệ dễ bị nhầm (health check lỗi, audit log, log chứa từ khóa giống đường dẫn health check), chạy qua Collector test và kiểm tra đầu ra giữ đúng 100% tập cần bảo toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt lọc telemetry với sampling khi mục tiêu là giảm dung lượng dữ liệu như thế nào?"
+        knowledge: "Phân biệt filter processor và sampling processor: filter loại bỏ tất định 100% các bản ghi thỏa điều kiện (không dùng cho suy luận thống kê nhóm bị lọc), còn sampling (probabilistic/tail) giữ lại một tập con đại diện theo tỷ lệ hoặc tiêu chí chẩn đoán để ước lượng hành vi chung với chi phí thấp hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn probabilistic sampling cho traces dựa trên lưu lượng và ngân sách lưu trữ như thế nào?"
+        knowledge: "Cấu hình probabilistic_sampler processor cho traces: xác định tỷ lệ phần trăm (sampling_percentage) dựa trên tổng throughput (spans/s), chi phí ingestion của backend và số lượng mẫu tối thiểu cần thiết mỗi phút cho các đường dẫn ít traffic, sử dụng băm nhất quán theo trace_id để đồng bộ giữ/bỏ cả trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế tail sampling để ưu tiên trace có lỗi, latency cao hoặc thuộc nghiệp vụ quan trọng ra sao?"
+        knowledge: "Thiết kế đa chính sách trong tail_sampling processor: kết hợp nhiều policy đồng thời—giữ 100% trace có status_code=ERROR, giữ trace có latency vượt ngưỡng chậm (latency policy), giữ trace chứa thuộc tính giao dịch trọng yếu (string_attribute), và chỉ áp dụng probabilistic cho phần trace thành công bình thường còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn giải thích vì sao tail sampling cần chờ các span của cùng trace trước khi đưa ra quyết định như thế nào?"
+        knowledge: "Bản chất có trạng thái của tail sampling: quyết định giữ hay bỏ trace phụ thuộc vào các span xảy ra ở cuối hoặc bất kỳ nhánh nào của request (như lỗi ở dịch vụ hạ lưu); Collector bắt buộc phải giữ tạm các span trong bộ nhớ theo trace_id suốt cửa sổ chờ để thấy đủ bức tranh trước khi quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định thời gian decision wait và bộ nhớ cần thiết cho tail sampling dựa trên tốc độ trace ra sao?"
+        knowledge: "Tính toán tham số decision_wait và num_traces cho tail_sampling: đặt decision_wait lớn hơn độ trễ tối đa (p99) của một request hoàn chỉnh từ span gốc đến span cuối; ước lượng num_traces tối thiểu bằng (số trace mới mỗi giây × decision_wait) cộng biên dự phòng burst để tránh trace bị đuổi sớm khỏi cache trước khi kịp đánh giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá ảnh hưởng của span đến muộn hoặc trace kéo dài tới độ đầy đủ khi tail sampling như thế nào?"
+        knowledge: "Hệ quả của span đến muộn (vượt quá decision_wait) hoặc trace chạy rất dài: khi hết decision_wait, bộ nhớ của trace đó được chốt quyết định và giải phóng; nếu quyết định là drop (hoặc cache đã xóa trạng thái), các span đến sau sẽ bị đánh giá độc lập hoặc bỏ rơi dẫn tới trace thiếu mảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế routing để tất cả span của cùng trace đến đúng tail-sampling Collector ra sao?"
+        knowledge: "Đảm bảo trace affinity trong kiến trúc nhiều gateway tail sampling: đặt một tầng Collector gateway phía trước dùng loadbalancing exporter cấu hình routing_key: traceID để băm nhất quán đẩy toàn bộ các span có cùng trace_id từ mọi dịch vụ về đúng một instance tail-sampling Collector xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt sampling ở SDK với sampling tại Collector về khả năng giữ trace lỗi hiếm gặp như thế nào?"
+        knowledge: "So sánh head sampling ở SDK với tail sampling ở Collector: head sampling tại SDK nhẹ và không tốn RAM ở Collector nhưng quyết định ngẫu nhiên trước khi biết request có lỗi hay chậm nên dễ bỏ lỡ lỗi hiếm; tail sampling ở Collector giữ được gần như toàn bộ lỗi và giao dịch chậm nhưng đòi hỏi RAM lớn, trace-ID routing và tăng độ trễ xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra trace bị thiếu span do sampling policy hay do lỗi vận chuyển bằng những bằng chứng nào?"
+        knowledge: "Bằng chứng phân biệt thiếu span do sampling với thiếu span do lỗi pipeline: kiểm tra metric của tail_sampling/probabilistic_sampler (số trace sampled vs not_sampled) và cấu hình decision_wait; đối chiếu với các chỉ số lỗi truyền tải như otelcol_processor_refused_spans (memory_limiter), otelcol_exporter_send_failed_spans hoặc lỗi mất context propagation ở dịch vụ nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn lựa chọn groupbytrace hoặc processor liên quan khi cần gom span theo trace ID dựa trên khả năng phiên bản ra sao?"
+        knowledge: "Vai trò và lưu ý khi dùng groupbytrace processor: groupbytrace gom các span cùng trace_id trong RAM theo wait_duration để các processor phía sau xử lý trên cả trace hoàn chỉnh (như lọc theo điều kiện toàn trace); cần đánh giá kỹ vì tail_sampling bản thân đã tự đệm gom theo trace_id và các phiên bản mới khuyến nghị kiểm tra tính tương thích/tài nguyên trước khi kết hợp thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Processors: chuẩn hóa Log, Redaction dữ liệu nhạy cảm và kiểm soát kích thước"
+    questions:
+      - index: 0
+        question: "Bạn xác định processor nào có thể làm tăng cardinality hoặc kích thước dữ liệu sau khi thêm attribute như thế nào?"
+        knowledge: "Nhận diện processor làm phình dữ liệu hoặc cardinality: resourcedetection, k8sattributes (khi gắn nhãn biến thiên cao như pod_uid/ip vào metric labels), transform/attributes sao chép chuỗi tự do hoặc spanmetrics connector đưa URL thô, user_id, request_id vào dimension của metrics đều có thể làm bùng nổ số chuỗi thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế giới hạn attributes, events và kích thước span để kiểm soát chi phí như thế nào?"
+        knowledge: "Kiểm soát kích thước và số lượng thuộc tính trong Collector: dùng transform/attributes processor cắt ngắn giá trị quá dài (truncate), giới hạn số lượng attributes/events (hoặc cấu hình limit tại SDK nguồn), loại bỏ thuộc tính dư thừa không dùng truy vấn trước khi gom batch để kiểm soát RAM và chi phí lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý dữ liệu có timestamp sai hoặc nằm ngoài khoảng thời gian hợp lệ trước khi xuất ra sao?"
+        knowledge: "Xử lý timestamp bất thường hoặc lệch ngoài cửa sổ chấp nhận của backend: phát hiện các bản ghi có timestamp bằng 0, tương lai quá xa hoặc quá cũ do lệch đồng hồ/thiếu múi giờ bằng OTTL transform; chuẩn hóa múi giờ về UTC, sửa hoặc gắn cờ/lọc bỏ bản ghi hỏng để tránh backend từ chối cả batch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cách giữ lại timestamp gốc và ghi nhận thời điểm Collector tiếp nhận để điều tra dữ liệu đến trễ như thế nào?"
+        knowledge: "Bảo toàn thời điểm sự kiện gốc đồng thời theo dõi độ trễ thu nhận: giữ nguyên trường time_unix_nano (event timestamp) của log/span qua mọi bước parse và buffering, đồng thời có thể ghi nhận observed_time_unix_nano (hoặc metadata thời điểm Collector nhận) để đo chính xác độ trễ truyền dẫn khi dữ liệu đến muộn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn processor để chuẩn hóa severity và body của log từ nhiều định dạng đầu vào ra sao?"
+        knowledge: "Chuẩn hóa log đa định dạng về mô hình OpenTelemetry Log: dùng filelog operators (json_parser, regex_parser, severity_parser) hoặc OTTL trong transform processor để trích xuất body sạch, chuẩn hóa mức độ về cặp severity_number (1–24) và severity_text (DEBUG/INFO/WARN/ERROR) thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định cách bỏ hoặc che thông tin nhạy cảm trong HTTP headers, SQL statements và log bodies như thế nào?"
+        knowledge: "Cơ chế che xóa dữ liệu nhạy cảm (redaction): kết hợp redaction processor (allowlist danh sách attribute được giữ, chặn khóa nhạy cảm như authorization/cookie/password) cùng transform processor dùng hàm thay thế regex/hashing để che JWT, Bearer token, số thẻ, email và tham số nhạy cảm trong SQL/URL/log body."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá vì sao redaction cần được thực hiện trước khi telemetry rời khỏi ranh giới tin cậy ra sao?"
+        knowledge: "Nguyên tắc đặt redaction trước ranh giới tin cậy: cần thực hiện che/xóa dữ liệu nhạy cảm ngay tại agent trên node hoặc tầng Collector đầu tiên nằm trong vùng mạng tin cậy, trước khi truyền qua mạng ngoài, gửi tới gateway đa tenant, ghi xuống persistent queue trên đĩa hay xuất tới bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế chính sách xóa token hoặc thông tin cá nhân mà vẫn giữ đủ thuộc tính phục vụ chẩn đoán như thế nào?"
+        knowledge: "Cân bằng giữa bảo mật và khả năng gỡ lỗi khi xóa bí mật: thay vì xóa sạch hoàn toàn ngữ cảnh, nên che phần giá trị bí mật bằng chuỗi cố định hoặc băm một chiều có salt (cho phép đối chiếu cùng một user/session trong điều tra sự cố), đồng thời giữ lại mã lỗi, tên endpoint chuẩn hóa và loại ngoại lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra dữ liệu nhạy cảm có còn xuất hiện trong exporter debug hoặc log nội bộ Collector như thế nào?"
+        knowledge: "Kiểm tra rò rỉ dữ liệu nhạy cảm sau redaction ở kênh phụ: kiểm tra thứ tự processor (redaction phải đứng trước mọi nhánh fan-out hoặc debug exporter), rà soát log nội bộ Collector ở mức INFO/WARN và kiểm nghiệm trực tiếp đầu ra của debug exporter (chỉ trên môi trường test) lẫn dữ liệu ghi trong persistent queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt xử lý lỗi của một processor với lỗi toàn bộ pipeline khi dữ liệu đầu vào không hợp lệ ra sao?"
+        knowledge: "Phạm vi tác động lỗi khi xử lý bản ghi không hợp lệ trong processor: tùy thuộc cấu hình error_mode (propagate vs ignore/silent trong transform/filter/OTTL và on_error trong filelog), một lỗi parse hoặc truy cập trường null có thể khiến cả batch bị từ chối/mất nếu propagate, hoặc chỉ bỏ qua thao tác trên bản ghi lỗi để pipeline chạy tiếp an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định tác động khi processor phát sinh exception hoặc tiêu thụ CPU cao tới receiver và exporter như thế nào?"
+        knowledge: "Hiệu ứng dây chuyền khi processor nặng CPU hoặc lỗi: trong chuỗi gọi đồng bộ của Collector, processor tiêu tốn quá nhiều CPU (như regex phức tạp trên log lớn) hoặc trả lỗi liên tục sẽ làm chậm tốc độ rút dữ liệu từ receiver (gây đầy buffer/backpressure ngược về nguồn) đồng thời làm sụt giảm hoặc gián đoạn thông lượng tới exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Exporters, định tuyến theo Tenant và xử lý phản hồi Backend"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn exporter để gửi OTLP tới backend quan sát theo giao thức và yêu cầu xác thực nào?"
+        knowledge: "Lựa chọn và cấu hình OTLP exporter (otlp hoặc otlphttp): chọn otlp (gRPC) khi backend hỗ trợ HTTP/2 và ưu tiên hiệu năng/protobuf; chọn otlphttp khi đi qua HTTP proxy/ALB không hỗ trợ gRPC đầy đủ; cấu hình endpoint, nén (gzip/zstd), TLS/mTLS và auth extension tương ứng yêu cầu của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt OTLP exporter với Prometheus exporter về chiều truyền và cách backend lấy dữ liệu ra sao?"
+        knowledge: "Khác biệt chiều truyền dữ liệu giữa OTLP exporter và Prometheus exporter: OTLP exporter chủ động đẩy (push) metrics, logs, traces tới endpoint đích; ngược lại prometheus exporter (không phải prometheusremotewrite) mở một cổng HTTP /metrics thụ động tại Collector để Prometheus server bên ngoài định kỳ đến scrape (pull)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình endpoint, TLS và authentication cho exporter mà không lưu secret trong file cấu hình được commit như thế nào?"
+        knowledge: "Quản lý endpoint và bí mật exporter an toàn: tách endpoint và token/API key ra khỏi file YAML tĩnh bằng cú pháp tham chiếu biến môi trường của Collector (${env:OTLP_ENDPOINT}, ${env:API_KEY}), kết hợp Secret/Vault mount file chứng chỉ TLS/token vào container khi chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra exporter có thực sự gửi đúng tín hiệu và đúng tenant tới backend như thế nào?"
+        knowledge: "Kiểm chứng exporter gửi đúng tín hiệu và đúng tenant: đối chiếu metric otelcol_exporter_sent_* theo từng tên exporter, kiểm tra header xác thực/tenant (như X-Scope-OrgID) hoặc resource attribute gắn trên payload bằng mock OTLP server trong môi trường test, và truy vấn xác nhận bản ghi xuất hiện đúng tenant trên backend đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế nhiều exporter trong một pipeline để gửi bản sao telemetry tới hai backend khi cần đối chiếu ra sao?"
+        knowledge: "Thiết kế dual-write từ một pipeline tới nhiều exporter: khai báo cả hai exporter trong mảng exporters của cùng một pipeline (ví dụ gửi song song sang hệ thống APM cũ và mới để đối chiếu); lưu ý Collector gửi bản sao dữ liệu theo cơ chế fan-out nên cần đánh giá tải CPU, băng thông và hành vi lỗi độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá rủi ro một exporter chậm làm ảnh hưởng exporter khác dùng chung pipeline như thế nào?"
+        knowledge: "Rủi ro nghẽn lan truyền trong fan-out cùng pipeline: khi nhiều exporter nằm chung một pipeline, nếu một exporter không bật sending_queue độc lập hoặc bị chặn lâu làm tràn bộ nhớ chung, backpressure có thể làm chậm vòng xử lý batch và kéo các exporter khác trong cùng pipeline bị trễ hoặc rớt gói theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định khi nào nên tách pipeline theo backend thay vì fan-out dữ liệu từ một pipeline chung ra sao?"
+        knowledge: "Tiêu chí tách pipeline theo backend thay vì fan-out chung: nên tách thành nhiều pipeline riêng (nối qua routing hoặc forward/routing connector) khi mỗi backend cần quy tắc lọc/tổng hợp/sampling khác nhau, cấu hình batch size khác nhau hoặc cần cô lập hoàn toàn queue và memory pressure giữa các đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế routing connector hoặc component định tuyến theo tenant và environment dựa trên điều kiện nào?"
+        knowledge: "Thiết kế routing connector điều tuyến theo tenant và environment: đặt routing connector làm exporter ở pipeline thu nhận đầu vào và làm receiver cho các pipeline nhánh đích; viết biểu thức OTTL trên context (resource/record attributes hoặc metadata kết nối) để đẩy đúng luồng dữ liệu về pipeline có credential và backend tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm soát trường hợp telemetry thiếu nhãn định tuyến bắt buộc để không gửi nhầm vào backend mặc định như thế nào?"
+        knowledge: "Kiểm soát dữ liệu thiếu nhãn định tuyến bắt buộc: cấu hình tường minh default_pipelines trong routing connector dẫn vào một nhánh cách ly (quarantine/drop kèm metric cảnh báo) thay vì trỏ nhầm vào pipeline production hay backend mặc định, tránh trộn dữ liệu rác hoặc rò rỉ giữa các tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt exporter gửi trực tiếp với exporter đẩy dữ liệu qua gateway tiếp theo về khả năng chịu lỗi ra sao?"
+        knowledge: "So sánh exporter đẩy thẳng backend với exporter đẩy qua tầng gateway tiếp theo: đẩy qua gateway tiếp theo bổ sung thêm một lớp đệm, tổng hợp, quản lý credential tập trung và cân bằng tải, nhưng tăng thêm hop mạng và độ trễ; đẩy thẳng backend ít hop hơn nhưng đòi hỏi mọi agent tự giữ bí mật đích và tự chịu tải retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cách cấu hình exporter tới Prometheus hoặc endpoint scrape khi backend chỉ hỗ trợ pull metrics như thế nào?"
+        knowledge: "Cấu hình xuất metrics cho backend chỉ hỗ trợ pull: sử dụng prometheus exporter trong Collector để phơi bày endpoint /metrics trên cổng nội bộ cho Prometheus server scrape, cấu hình đúng địa chỉ bind, namespace metric, chuyển đổi tên/nhãn phù hợp và thời gian giữ stale metrics (metric_expiration)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá rủi ro exporter debug làm lộ payload telemetry trong môi trường production ra sao?"
+        knowledge: "Rủi ro bảo mật và hiệu năng của debug exporter (trước đây là logging exporter) ở production: đặt verbosity: detailed làm in toàn bộ nội dung span, log body và header ra stdout của Collector—vừa gây rò rỉ dữ liệu nhạy cảm/PII vào hệ thống log nền tảng, vừa tiêu tốn cực lớn I/O và CPU làm nghẽn pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra khả năng tương thích của exporter với metric temporality, histogram và resource attributes như thế nào?"
+        knowledge: "Kiểm tra tương thích mô hình dữ liệu giữa exporter và backend: xác minh backend hỗ trợ OTLP native hay chuyển đổi định dạng (như Prometheus remote_write đòi hỏi cumulative temporality và quy tắc đặt tên nhãn khác OTLP, hoặc một số đích chỉ hỗ trợ exponential/explicit histogram nhất định), tránh âm thầm drop metric khi chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xử lý lỗi exporter do HTTP 429 hoặc phản hồi yêu cầu giảm tốc độ gửi như thế nào?"
+        knowledge: "Xử lý phản hồi HTTP 429 / gRPC ResourceExhausted tại exporter: exporter nhận diện đây là mã lỗi có thể retry (throttleable), tôn trọng header Retry-After từ backend, kích hoạt exponential backoff trong retry_on_failure, đồng thời giảm thông lượng gửi (sending_queue/num_consumers) và điều tiết bớt tải ở thượng nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt lỗi retry được với lỗi cấu hình hoặc xác thực cần can thiệp ngay trong exporter như thế nào?"
+        knowledge: "Phân biệt lỗi tạm thời (retryable) và lỗi vĩnh viễn (permanent) ở exporter: lỗi mạng, timeout, 429, 502/503/504 được đưa vào chu kỳ retry; lỗi cấu hình hoặc dữ liệu sai như 400 Bad Request, 401/403 Unauthorized/Forbidden, 404 Not Found hoặc payload vượt giới hạn là lỗi không thể tự khỏi khi retry nên Collector drop batch và ghi log lỗi để can thiệp ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Sending Queue, Persistent Queue và cơ chế Retry"
+    questions:
+      - index: 0
+        question: "Bạn giải thích sending queue của exporter giúp hấp thụ burst hoặc gián đoạn ngắn ra sao?"
+        knowledge: "Vai trò của sending_queue trong exporter: tạo bộ đệm hàng đợi tách biệt luồng xử lý processor khỏi thao tác gửi mạng đồng bộ của exporter, giúp hấp thụ các đợt lưu lượng tăng đột biến (burst) ngắn hoặc gián đoạn kết nối tạm thời mà không lập tức đẩy backpressure làm chậm receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn queue size dựa trên ingest rate và thời gian backend có thể ngừng nhận dữ liệu như thế nào?"
+        knowledge: "Định cỡ queue_size của sending_queue: ước lượng số batch trung bình phát sinh mỗi giây (ingest_rate / send_batch_size) nhân với khoảng thời gian mất kết nối tối đa cần chịu đựng (outage_window), bảo đảm kích thước toàn bộ queue nằm trong giới hạn RAM (nếu in-memory) hoặc dung lượng đĩa an toàn (nếu persistent)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tính thời gian backlog được giải phóng sau khi backend phục hồi từ export throughput và lượng dữ liệu chờ ra sao?"
+        knowledge: "Ước tính thời gian xả backlog (drain time) sau khi backend hồi phục: chia tổng số batch/MB đang tồn trong sending_queue cho hiệu số giữa thông lượng xuất bền vững tối đa của exporter (export_rate) và lưu lượng mới tiếp tục đổ vào (ingest_rate); nếu export_rate không lớn hơn ingest_rate thì backlog sẽ không thể tự xả hết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt queue trong bộ nhớ với persistent queue khi đánh giá khả năng sống sót qua restart như thế nào?"
+        knowledge: "So sánh memory queue và persistent queue về độ bền qua restart: memory queue mặc định giữ batch trên RAM nên toàn bộ dữ liệu đang chờ bị mất trắng khi Collector restart hoặc OOMKill; persistent queue ghi batch xuống đĩa thông qua storage extension giúp khôi phục và tiếp tục gửi lại sau khi Collector khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cấu hình persistent storage extension cho queue và xác định quyền truy cập thư mục dữ liệu ra sao?"
+        knowledge: "Cấu hình persistent queue an toàn trong Collector: khai báo file_storage extension với thư mục lưu trữ gắn volume bền vững (PVC tách riêng khỏi phân vùng hệ thống), kích hoạt extension trong service.extensions, trỏ exporter.sending_queue.storage tới ID của file_storage đó, và cấp quyền đọc/ghi tối thiểu cho đúng user chạy Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá rủi ro dữ liệu telemetry nhạy cảm nằm trên đĩa tạm khi sử dụng persistent queue như thế nào?"
+        knowledge: "Rủi ro bảo mật khi dùng persistent queue trên đĩa: dữ liệu telemetry chưa gửi sẽ nằm ở trạng thái nghỉ (data at rest) trên tệp tạm; nếu không chạy redaction trước bước xuất, bí mật/PII có thể bị ghi xuống đĩa—cần làm sạch dữ liệu trước khi vào queue, bật mã hóa ổ đĩa/volume và kiểm soát quyền truy cập thư mục lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định hành vi khi queue đầy và lựa chọn giữa drop, backpressure hoặc từ chối dữ liệu mới như thế nào?"
+        knowledge: "Hành vi khi sending_queue đầy (queue overflow): mặc định khi queue chạm queue_size, các lời gọi đẩy batch mới vào exporter sẽ bị từ chối/drop ngay hoặc đẩy backpressure ngược lại tùy thiết lập block_on_overflow; cần chọn drop có kiểm soát (kèm memory_limiter) nếu ưu tiên bảo vệ ứng dụng nguồn khỏi bị treo chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích retry với exponential backoff giúp tránh tạo thêm tải khi backend đang lỗi như thế nào?"
+        knowledge: "Cơ chế exponential backoff và jitter trong retry_on_failure: khi exporter gặp lỗi tạm thời, khoảng chờ giữa các lần thử lại tăng theo cấp số nhân (từ initial_interval lên tới max_interval) kết hợp biến thiên ngẫu nhiên (jitter) để tránh hàng loạt agent/gateway bắn request retry đồng thời gây sập lại backend vừa hồi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế giới hạn retry để không giữ dữ liệu vô hạn và không làm tăng backlog mất kiểm soát ra sao?"
+        knowledge: "Thiết lập trần giới hạn vòng đời retry (max_elapsed_time): đặt max_elapsed_time hợp lý (ví dụ vài phút đến vài giờ tùy mức chịu cũ của dữ liệu) để các batch quá hạn bị loại bỏ khỏi hàng đợi thay vì thử lại mãi mãi, ngăn dữ liệu cũ làm tắc nghẽn hoàn toàn dữ liệu thời gian thực mới phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt lỗi mất kết nối trước khi gửi với lỗi mất ACK sau khi backend đã nhận batch như thế nào?"
+        knowledge: "Phân biệt lỗi mất kết nối trước khi gửi với lỗi mất ACK sau khi backend đã ghi: nếu TCP/TLS hỏng trước khi truyền payload thì backend chưa nhận dữ liệu; nếu mạng đứt hoặc timeout đúng lúc backend đã lưu batch nhưng response ACK chưa về tới exporter, exporter coi như thất bại và retry lại batch đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá khả năng xuất hiện dữ liệu trùng khi retry một batch mà không có bảo đảm exactly-once ra sao?"
+        knowledge: "Hệ quả trùng lặp dữ liệu từ retry thiếu exactly-once: vì OTLP exporter hoạt động theo cơ chế retry theo batch không có giao dịch hai pha đầu-cuối, mọi lần thử lại sau lỗi timeout/mất ACK hoặc backend nhận một phần rồi báo lỗi đều có thể tạo ra bản sao log/span/metric tại backend nếu backend không có cơ chế deduplication."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Đảm bảo giao nhận, Backpressure và Drain Queue an toàn"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt at-most-once, at-least-once và exactly-once trong ngữ cảnh vận chuyển telemetry như thế nào?"
+        knowledge: "Ngữ nghĩa giao nhận thực tế trong OpenTelemetry Collector: at-most-once xảy ra khi tắt retry và dùng queue RAM (mất khi lỗi/restart); at-least-once đạt được khi bật retry_on_failure kết hợp persistent queue (ít mất nhưng có thể trùng khi mất ACK); exactly-once đầu-cuối hiếm khi tồn tại trọn vẹn nếu storage đích không hỗ trợ ghi idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các điểm acknowledgement giữa receiver, queue, exporter và backend để biết dữ liệu được coi là đã nhận ở đâu ra sao?"
+        knowledge: "Xác định ranh giới acknowledgement (ACK) dọc chuỗi Collector: receiver chỉ trả ACK cho SDK/client sau khi pipeline (gồm cả processor và việc đẩy vào sending_queue hoặc persistent storage) tiếp nhận thành công—không đồng nghĩa backend đích đã lưu bền; ACK thực sự từ storage chỉ dừng ở ranh giới exporter của chặng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cơ chế backpressure khi tốc độ ingest lớn hơn tốc độ export như thế nào?"
+        knowledge: "Cơ chế truyền dẫn backpressure khi ingest vượt export: khi sending_queue đầy và bật chế độ chờ (hoặc không kịp rút dữ liệu), áp lực ngược làm chậm chuỗi processor/receiver và khiến SDK nguồn nhận lỗi 429/Unavailable hoặc chậm TCP; cần phối hợp kích thước queue và memory_limiter để kiểm soát phạm vi lan truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn thời điểm từ chối telemetry mới để bảo vệ ứng dụng khỏi bị chậm do pipeline nghẽn ra sao?"
+        knowledge: "Điểm từ chối tải có kiểm soát để bảo vệ ứng dụng nguồn: ưu tiên để Collector fail-fast (qua memory_limiter trả lỗi nhanh hoặc drop tại queue đầy) và cấu hình SDK nguồn dùng bộ đệm bất đồng bộ không chặn (non-blocking drop khi đầy) để nghẽn pipeline quan sát không bao giờ làm treo luồng request nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định liệu một pipeline có thể làm chậm ứng dụng nguồn thông qua kết nối đồng bộ hoặc retry như thế nào?"
+        knowledge: "Đánh giá nguy cơ pipeline làm chậm ứng dụng nguồn: xảy ra khi ứng dụng dùng exporter đồng bộ trên luồng xử lý request, đặt timeout gửi quá dài, hoặc Collector tạo backpressure TCP kéo dài mà SDK không có giới hạn hàng đợi/bỏ qua khi quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế chính sách ưu tiên giữ error logs và traces quan trọng khi Collector sắp quá tải ra sao?"
+        knowledge: "Ưu tiên giữ dữ liệu trọng yếu khi Collector cận ngưỡng quá tải: tách pipeline và sending_queue riêng cho các luồng quan trọng (audit log, error log, SLO metrics) với ngưỡng drop riêng, đồng thời hạ cấp sớm (giảm sampling rate hoặc drop log DEBUG/INFO) ở nhánh thông thường trước khi memory_limiter phải cắt toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá ảnh hưởng của batch size và concurrency lên memory pressure khi exporter gửi dữ liệu song song như thế nào?"
+        knowledge: "Tác động của batch size và num_consumers (concurrency) tới RAM: mỗi worker consumer trong sending_queue giữ một batch trên RAM trong suốt quá trình serialize, nén và chờ I/O mạng; tăng đồng thời batch size lớn và nhiều num_consumers làm nhân bội lượng bộ nhớ đỉnh đang hoạt động, dễ kích hoạt memory_limiter hoặc OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra disk queue tăng liên tục dù exporter không báo lỗi bằng những chỉ số nào?"
+        knowledge: "Chẩn đoán persistent queue tăng âm thầm dù không thấy lỗi tường minh: theo dõi cặp metric otelcol_exporter_queue_size so với otelcol_exporter_queue_capacity cùng với độ trễ xuất (export latency) và retry count; queue tăng đều khi export_rate < ingest_rate do backend xử lý chậm (latency cao) hoặc số lượng worker gửi song song quá ít."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định thời gian gián đoạn backend tối đa mà queue hiện tại có thể hấp thụ như thế nào?"
+        knowledge: "Tính thời gian gián đoạn tối đa queue hấp thụ được: xác định dung lượng trống còn lại của queue (theo số batch hoặc dung lượng đĩa của file_storage) chia cho tốc độ lấp đầy thực tế tại thời điểm đỉnh (ingest_rate - export_rate, với export_rate = 0 khi backend sập hoàn toàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xây dựng quy trình drain queue trước khi nâng cấp hoặc dừng Collector như thế nào?"
+        knowledge: "Quy trình drain queue an toàn trước khi nâng cấp hoặc tắt Collector: tách Collector khỏi cân bằng tải (fail readiness probe của health_check để ngừng nhận traffic mới), chờ các batch đang gom hoàn tất và theo dõi otelcol_exporter_queue_size giảm về 0 trong khoảng terminationGracePeriodSeconds đủ dài trước khi gửi SIGKILL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra dữ liệu trong queue còn nguyên sau restart và được xuất hết khi backend phục hồi ra sao?"
+        knowledge: "Kiểm chứng khôi phục persistent queue qua restart: gửi chuỗi telemetry đánh số thứ tự trong lúc chặn kết nối backend để queue ghi xuống đĩa, khởi động lại Collector (kiểm tra file_storage giữ nguyên dữ liệu), mở lại kết nối backend và đối chiếu xác nhận toàn bộ bản ghi tồn đọng được xuất đủ tới đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Triển khai Agent/Gateway, Kubernetes và mở rộng quy mô Collector"
+    questions:
+      - index: 0
+        question: "Bạn mô tả mô hình agent và gateway của OpenTelemetry Collector trong triển khai thực tế như thế nào?"
+        knowledge: "Kiến trúc hai tầng Agent-Gateway của OpenTelemetry Collector: Agent chạy sát workload để thu thập cục bộ (filelog, hostmetrics, OTLP loopback), làm giàu metadata node/pod và đệm ngắn; Gateway chạy tập trung như cụm dịch vụ độc lập để xử lý chính sách chung, tail sampling, bảo mật và xuất đa đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn agent trên mỗi host hoặc node khi cần đọc file logs và host metrics như thế nào?"
+        knowledge: "Ứng dụng mô hình Agent trên mỗi host/node: bắt buộc khi cần truy cập hệ thống tệp cục bộ đọc log qua filelog, đọc /proc và /sys bằng hostmetrics, nhận UDP StatsD/syslog cục bộ hoặc tối ưu giữ một kết nối OTLP nén từ mỗi node lên gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn gateway tập trung khi cần chuẩn hóa, sampling hoặc định tuyến telemetry như thế nào?"
+        knowledge: "Ứng dụng mô hình Gateway tập trung: phù hợp để giữ tập trung API key/token backend, áp dụng chuẩn hóa/redaction/routing thống nhất toàn cụm, thực hiện tail_sampling/spanmetrics có trạng thái, và giảm số lượng kết nối trực tiếp tới backend quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro một gateway đơn lẻ trở thành điểm lỗi hoặc nút nghẽn của toàn hệ thống ra sao?"
+        knowledge: "Phân tích rủi ro điểm lỗi đơn (SPOF) và nghẽn ở Gateway đơn lẻ: nếu mọi agent đẩy về một gateway duy nhất, sự cố crash, OOM hoặc bảo trì gateway sẽ làm đồng loạt các agent tràn bộ đệm và mất dữ liệu; giải pháp là triển khai cụm gateway đa replica trải nhiều AZ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế nhiều gateway sau load balancer mà vẫn giữ trace affinity cho tail sampling như thế nào?"
+        knowledge: "Thiết kế cụm Gateway HA có trace affinity cho tail sampling: tách hai lớp gateway—lớp gateway đầu nhận kết nối qua LB chuẩn rồi dùng loadbalancing exporter băm nhất quán theo traceID đẩy sang lớp gateway tail-sampling phía sau để mọi span cùng trace luôn gặp nhau ở một worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt DaemonSet, Deployment và sidecar khi triển khai Collector trên Kubernetes ra sao?"
+        knowledge: "Phân biệt ba mô hình triển khai Kubernetes (DaemonSet, Deployment, Sidecar): DaemonSet đặt 1 agent trên mỗi node để thu filelog/hostmetrics; Deployment chạy cụm gateway scale ngang theo tải bằng HPA; Sidecar gắn sát vào từng pod khi cần cô lập tuyệt đối theo tenant hoặc môi trường serverless không có DaemonSet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn số replica gateway dựa trên ingest rate, CPU, memory và export latency như thế nào?"
+        knowledge: "Định cỡ số replica Gateway theo năng lực tải: tính toán từ tổng spans/logs/datapoints mỗi giây, chi phí CPU trên mỗi batch processor (transform/regex/nén), giới hạn RAM cho tail_sampling và sending_queue, cùng biên an toàn N+1 chịu lỗi và thời gian export latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra load balancing có phân phối đều request nhưng vẫn chia các span cùng trace ra nhiều gateway ra sao?"
+        knowledge: "Phát hiện lỗi cân bằng tải làm vỡ trace khi tail sampling: L4 LB hoặc HTTP/2 round-robin có thể chia đều request nhưng lại đưa các span khác nhau của cùng một trace_id tới các gateway replica khác nhau; dấu hiệu là trace bị phân mảnh nhiều phần hoặc chính sách lỗi chỉ giữ được một nhánh span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế routing theo trace ID hoặc consistent hashing để gom dữ liệu cùng trace vào một worker như thế nào?"
+        knowledge: "Cơ chế consistent hashing theo trace_id bằng loadbalancing exporter: cấu hình routing_key: traceID cùng resolver (dns hoặc k8s) liệt kê các pod của cụm tail-sampling gateway; khi số lượng pod ổn định, mọi span cùng trace_id được ánh xạ về đúng pod phụ trách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá khi một gateway bị loại khỏi cụm thì trace đang chờ tail sampling sẽ bị ảnh hưởng ra sao?"
+        knowledge: "Tác động khi một Gateway replica rời cụm lúc đang giữ trạng thái tail sampling: các trace đang mở nằm trong bộ nhớ của replica đó trong khoảng decision_wait sẽ bị mất nếu tắt đột ngột, đồng thời vòng băm consistent hash thay đổi làm các span đến sau của trace đang dở bị định tuyến sang node khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế rolling upgrade để không đồng thời dừng tất cả Collector đang tiếp nhận telemetry như thế nào?"
+        knowledge: "Quy trình rolling upgrade không gián đoạn cho Collector: cấu hình PodDisruptionBudget và maxUnavailable thấp (như 1 pod/lần), bật readiness probe để LB ngừng gửi tải mới trước khi tắt pod, chờ graceful shutdown xả queue xong mới nâng cấp node tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định điều kiện readiness và liveness phù hợp cho Collector agent và gateway ra sao?"
+        knowledge: "Thiết kế liveness và readiness probe bằng health_check extension: liveness kiểm tra tiến trình không bị treo deadlock; readiness kiểm tra Collector đã khởi tạo xong pipeline sẵn sàng nhận traffic (và có thể tách biệt kiểm tra kết nối/drain khi chuẩn bị tắt pod)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt health check process với kiểm tra khả năng thực sự nhận và xuất telemetry như thế nào?"
+        knowledge: "Giới hạn của process health check so với năng lực xử lý thực tế: cổng health_check trả HTTP 200 chỉ xác nhận Collector còn sống và pipeline đã khởi động—nó không bảo đảm receiver đang nhận được dữ liệu từ client hay exporter đang gửi thành công tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn tổ chức cấu hình và secret cho nhiều gateway theo môi trường mà tránh sai lệch giữa các replica ra sao?"
+        knowledge: "Đồng nhất cấu hình và bí mật cho cụm Gateway đa replica: lưu ConfigMap/Secret quản lý qua GitOps/Helm, tránh sửa tay từng instance, kích hoạt reload đồng bộ (như Reloader khi ConfigMap đổi) và dùng external secret operator đồng bộ credential nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá khi nào cần tách gateway theo tenant, vùng địa lý hoặc loại tín hiệu như thế nào?"
+        knowledge: "Tiêu chí tách cụm Gateway theo miền cô lập: tách riêng gateway theo tenant lớn để tránh noisy neighbor và cô lập bí mật; tách theo vùng địa lý để giảm băng thông WAN và tuân thủ data residency; tách theo tín hiệu (traces tail-sampling vs metrics/logs) để tránh nghẽn chéo tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm soát lưu lượng east-west giữa agent và gateway khi có nhiều cụm Kubernetes như thế nào?"
+        knowledge: "Kiểm soát lưu lượng east-west liên cụm (multi-cluster): nén OTLP (zstd/gzip) trước khi truyền giữa cụm Kubernetes agent và cụm gateway trung tâm, dùng mTLS qua gateway ingress/PrivateLink, và giới hạn băng thông/tần suất gửi từ các cụm biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định ảnh hưởng của network policy, firewall và service mesh tới giao thức OTLP ra sao?"
+        knowledge: "Tương tác giữa NetworkPolicy, Firewall, Service Mesh và OTLP: NetworkPolicy phải mở đúng cổng 4317/4318 (và cổng health/metrics riêng); với OTLP/gRPC qua service mesh (Istio/Envoy) cần khai báo đúng protocol HTTP2/gRPC trên Service port để mesh cân bằng tải từng request L7 thay vì ghim một kết nối TCP L4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn thiết kế gateway dự phòng liên vùng khi một vùng mất kết nối backend như thế nào?"
+        knowledge: "Thiết kế failover liên vùng khi backend vùng chính gặp sự cố: cấu hình exporter dự phòng hoặc tuyến gateway ở vùng khác với điều kiện kích hoạt rõ ràng, kết hợp persistent queue tại chỗ cho gián đoạn ngắn và cân nhắc chi phí egress cùng năng lực cụm dự phòng trước khi chuyển tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn kiểm tra telemetry được gửi tới gateway dự phòng có giữ nguyên resource attributes và trace context ra sao?"
+        knowledge: "Bảo toàn ngữ cảnh khi chuyển hướng sang gateway dự phòng: giữ nguyên resource attributes gốc của vùng nguồn (không để resourcedetection trên gateway dự phòng ghi đè cloud.region/cluster thành vùng dự phòng) và truyền nguyên vẹn W3C traceparent/tracestate cùng event timestamp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn đánh giá giới hạn của việc chuyển telemetry qua nhiều tầng gateway về độ trễ và khả năng chẩn đoán như thế nào?"
+        knowledge: "Đánh đổi của kiến trúc gateway quá nhiều tầng (multi-hop): mỗi chặng Collector trung gian cộng thêm độ trễ batch timeout, serialization/deserialization, nhân đôi tài nguyên RAM/CPU đệm và làm phức tạp hóa việc truy vết đường đi khi một bản ghi bị rớt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Connectors (SpanMetrics), Custom Components và Build/Nâng cấp Binary"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của connector trong việc nối pipeline hoặc chuyển đổi tín hiệu như thế nào?"
+        knowledge: "Vai trò của Connectors trong OpenTelemetry Collector: connector vừa đóng vai trò exporter ở cuối một pipeline đầu vào, vừa đóng vai trò receiver ở đầu một pipeline đầu ra khác, giúp nối mạch pipeline hoặc tổng hợp chuyển đổi dữ liệu từ loại tín hiệu này sang tín hiệu khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn connector phù hợp khi muốn tạo metrics từ spans hoặc liên kết dữ liệu giữa traces và metrics ra sao?"
+        knowledge: "Lựa chọn connector chuyển đổi tín hiệu (như spanmetrics, servicegraph, count): dùng spanmetrics connector khi cần sinh RED metrics (Rate, Errors, Duration) từ dữ liệu traces; dùng count connector để đếm số lượng span/log/metric datapoint theo điều kiện OTTL thành metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế span metrics connector để tổng hợp request count, error count và duration theo service như thế nào?"
+        knowledge: "Thiết kế spanmetrics connector tạo RED metrics: nối pipeline traces đầu vào vào spanmetrics connector và nối nó làm receiver của một pipeline metrics đầu ra; cấu hình histogram buckets phù hợp độ trễ dịch vụ, chọn dimensions tối thiểu (service, operation, status) và quyết định temporality (cumulative/delta) khớp backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá nguy cơ cardinality tăng khi tạo metrics từ span attributes ra sao?"
+        knowledge: "Rủi ro bùng nổ cardinality từ spanmetrics connector: nếu đưa các thuộc tính có tập giá trị lớn (http.url đầy đủ có ID, db.statement, user.id) vào danh sách dimensions của spanmetrics, mỗi giá trị duy nhất sẽ tạo thêm nhiều chuỗi thời gian histogram làm quá tải TSDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra metric được tạo từ traces có nhất quán với metric ứng dụng phát trực tiếp hay không bằng cách nào?"
+        knowledge: "Đối chiếu độ chính xác của metric sinh từ trace với metric ứng dụng trực tiếp: chỉ tính spanmetrics trước bước tail/probabilistic sampling (vì nếu đặt sau sampling, request count và error rate sẽ bị sai lệch theo tỷ lệ mẫu) và kiểm tra nhất quán định nghĩa span kind (SERVER vs CLIENT) với cách đếm của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định trường hợp connector cần pipeline đầu vào và đầu ra riêng theo từng signal như thế nào?"
+        knowledge: "Yêu cầu nối dây tín hiệu đầu vào và đầu ra cho connector: mỗi connector khai báo rõ cặp loại tín hiệu hỗ trợ (ví dụ traces-to-metrics cho spanmetrics, hoặc traces-to-traces cho routing/forward); phải gán connector vào đúng loại pipeline tương ứng ở phần exporters của nguồn và receivers của đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt connector với exporter khi component vừa nhận vừa phát dữ liệu giữa pipeline ra sao?"
+        knowledge: "Phân biệt connector và exporter thông thường: exporter chỉ đẩy dữ liệu ra khỏi Collector tới hệ thống ngoài (hoặc debug stdout) và kết thúc vòng đời xử lý trong instance đó; connector chuyển tiếp hoặc biến đổi dữ liệu nội bộ sang một pipeline khác ngay trong cùng Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra cấu hình connector bị thiếu pipeline đầu ra hoặc kết nối sai signal như thế nào?"
+        knowledge: "Phát hiện lỗi cấu hình thiếu hoặc sai đầu nối connector: nếu connector chỉ nằm ở exporters của pipeline nguồn mà quên đặt vào receivers của pipeline đích (hoặc nối sai kiểu signal), otelcol validate / lúc khởi động sẽ báo lỗi connector không được tiêu thụ hoặc sai loại tín hiệu pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế một pipeline tạo metrics từ traces nhưng vẫn xuất traces gốc tới backend như thế nào?"
+        knowledge: "Thiết kế pipeline song song vừa xuất traces gốc vừa tạo metrics từ traces: trong pipeline traces đầu vào, liệt kê cả exporter xuất trace đích lẫn spanmetrics connector trong mục exporters (hoặc dùng routing/fan-out); spanmetrics sẽ nhận bản sao chỉ đọc để tổng hợp sang pipeline metrics mà không làm mất traces gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá ảnh hưởng của connector tới thứ tự xử lý và khả năng phát sinh vòng lặp pipeline ra sao?"
+        knowledge: "Kiểm soát thứ tự thực thi và nguy cơ vòng lặp khi dùng connector: đặt bộ lọc/chuẩn hóa tên URL/thuộc tính trước connector để tránh sinh dimension rác, tránh tail_sampling trước spanmetrics, và tuyệt đối không nối connector từ pipeline B quay ngược lại pipeline A có cùng loại tín hiệu gây vòng lặp vô hạn (vốn bị Collector chặn khi validate)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cách ngăn dữ liệu bị xử lý hai lần khi nhiều pipeline liên kết qua connector như thế nào?"
+        knowledge: "Tránh xử lý lặp hai lần khi liên kết nhiều pipeline qua connector: thiết kế đồ thị pipeline có hướng không chu trình (DAG), tách rõ pipeline thu nhận thô và pipeline chuyên xuất để dữ liệu không đi qua cùng một processor nặng (như redaction regex hoặc sampling) hai lần ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn cách quản lý component tùy biến khi bản Collector chuẩn không có processor cần thiết ra sao?"
+        knowledge: "Quản lý component tùy biến bằng OpenTelemetry Collector Builder (ocb): khi bản core/contrib thiếu processor hoặc exporter đặc thù, tạo manifest builder chỉ định đúng danh sách component chính thức cộng module nội bộ để biên dịch thành một binary Collector thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra độ tương thích của custom component với API và phiên bản Collector như thế nào?"
+        knowledge: "Kiểm chứng tương thích API của custom component khi nâng cấp: bám sát phiên bản go.opentelemetry.io/collector/pdata, component, consumer và exporterhelper trong go.mod của bản Collector mục tiêu, chạy unit test và integration test của custom component trên mỗi đợt nâng cấp minor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá rủi ro tự build Collector binary với quá nhiều component không dùng đến ra sao?"
+        knowledge: "Rủi ro đóng gói thừa component không sử dụng (như dùng bản contrib khổng lồ hoặc tự build dư): làm tăng mạnh kích thước binary/container image, mở rộng bề mặt lỗ hổng bảo mật CVE từ thư viện bên thứ ba không dùng tới và tăng thời gian kiểm toán/cập nhật vá lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế quy trình build, ký và kiểm tra nguồn gốc binary Collector tùy biến như thế nào?"
+        knowledge: "Quy trình build an toàn chuỗi cung ứng (supply-chain security) cho Collector binary tùy biến: khóa phiên bản mọi dependency trong ocb manifest và go.sum, build trong CI tái lập được (reproducible build), quét lỗ hổng CVE (SBOM/Trivy), ký container image/binary bằng Cosign và xác minh chữ ký trước khi deploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm soát cập nhật component contrib khi một phiên bản thay đổi schema hoặc hành vi xử lý ra sao?"
+        knowledge: "Kiểm soát nâng cấp component từ contrib: theo dõi CHANGELOG từng phiên bản về thay đổi tên trường cấu hình, thay đổi mặc định feature gate hoặc định dạng metric đầu ra của receiver/processor contrib, kết hợp chạy kiểm thử golden-data trước khi nâng cấp sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định những component nào đang deprecated hoặc thay đổi trạng thái hỗ trợ trước khi nâng cấp bằng cách nào?"
+        knowledge: "Nhận diện component deprecated hoặc thay đổi độ ổn định (stability level): kiểm tra tài liệu phát hành, cảnh báo deprecated trong log khởi động Collector (khi chạy validate/dry-run trên staging) và bảng mức độ ổn định (deprecated/alpha/beta/stable) của từng component trong kho contrib."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn tổ chức kiểm thử cấu hình với phiên bản binary thực tế thay vì chỉ kiểm tra YAML bằng parser chung như thế nào?"
+        knowledge: "Kiểm thử cấu hình bằng chính binary đích thay vì parser YAML thuần: YAML hợp lệ về cú pháp vẫn có thể chứa tên trường sai của processor, feature gate bị tắt hoặc component thiếu trong bản phân phối; bắt buộc dùng lệnh validate của đúng container image sẽ chạy trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn phân biệt cấu hình hợp lệ về cú pháp với cấu hình component không thể khởi tạo do thiếu dependency ra sao?"
+        knowledge: "Phân biệt lỗi cú pháp YAML với lỗi thiếu dependency khi khởi tạo component: cấu hình đúng schema YAML vẫn có thể thất bại lúc khởi động service nếu component tham chiếu tới một extension không tồn tại (như file_storage chưa bật), thiếu biến môi trường bắt buộc, thiếu file chứng chỉ hoặc thiếu thư viện/quyền hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Giám sát nội bộ Collector (Self-Telemetry), zPages và chẩn đoán luồng"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng telemetry nội bộ của Collector để theo dõi số bản ghi nhận, gửi, lỗi và drop như thế nào?"
+        knowledge: "Sử dụng self-telemetry của OpenTelemetry Collector: Collector tự phát sinh bộ metrics nội bộ (tiền tố otelcol_*) và structured logs mô tả chính xác số lượng spans, metric_points và log_records được receiver tiếp nhận, processor xử lý/loại bỏ và exporter gửi thành công hay thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn các metric nội bộ để phát hiện receiver bị từ chối dữ liệu hoặc exporter đang thất bại ra sao?"
+        knowledge: "Chỉ số nội bộ trọng yếu phát hiện từ chối đầu vào và lỗi đầu ra: theo dõi otelcol_receiver_refused_* (tăng khi client gửi lỗi hoặc memory_limiter chặn) và otelcol_exporter_send_failed_* (tăng khi exporter hết retry hoặc gặp lỗi vĩnh viễn không gửi được tới backend)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế dashboard cho Collector với ingest rate, export rate, queue size, memory và dropped items như thế nào?"
+        knowledge: "Thiết kế dashboard giám sát sức khỏe Collector toàn diện: kết hợp tốc độ nhận (otelcol_receiver_accepted_*), tốc độ xuất (otelcol_exporter_sent_*), tỷ lệ lỗi/từ chối (refused/send_failed/dropped), độ đầy hàng đợi (otelcol_exporter_queue_size / capacity), mức dùng heap/RSS (process_runtime_memory / otelcol_process_memory_rss) và CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt số item accepted, refused, sent và failed để tính độ đầy đủ pipeline ra sao?"
+        knowledge: "Công thức kiểm tra độ đầy đủ luồng dữ liệu qua các metric nội bộ: đối chiếu accepted (đã vào pipeline) so với refused (bị chặn ngay đầu vào), so sánh với sent (đã đẩy ra) và send_failed/processor_dropped để tính tỷ lệ thất thoát thực tế tại từng chặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định nguyên nhân số liệu exporter gửi thấp hơn receiver nhận khi có filtering chủ đích như thế nào?"
+        knowledge: "Phân tích chênh lệch nhận-gửi khi có filtering hoặc sampling chủ ý: trong pipeline có filter hoặc tail_sampling, lượng sent sẽ thấp hơn accepted một cách bình thường; cần tách riêng metric loại bỏ chủ ý của processor (như otelcol_processor_dropped_* hoặc metric quyết định sampling) khỏi drop do lỗi/quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn theo dõi retry count, sending queue capacity và export latency để phát hiện backend chậm ra sao?"
+        knowledge: "Phát hiện backend chậm qua bộ chỉ số đầu ra: khi backend bị nghẽn hoặc giảm tốc độ tiếp nhận, otelcol_exporter_queue_size tăng dần tiến sát queue_capacity, số lần thử lại (retry) và thời gian chờ xuất tăng cao trước khi xuất hiện send_failed hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cảnh báo khi queue tăng liên tục dù CPU Collector vẫn còn thấp như thế nào?"
+        knowledge: "Thiết lập cảnh báo nghẽn I/O/mạng khi CPU thấp: đặt cảnh báo dựa trên tỷ lệ lấp đầy queue (queue_size / queue_capacity vượt ngưỡng kéo dài) và tốc độ tăng backlog dương (export_rate < ingest_rate), vì khi exporter bị treo chờ timeout mạng từ backend thì CPU Collector vẫn rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phát hiện memory limiter thường xuyên kích hoạt và xác định processor hoặc nguồn gây áp lực bộ nhớ ra sao?"
+        knowledge: "Phát hiện kích hoạt memory_limiter và truy tìm nguyên nhân: theo dõi số lần từ chối tại receiver hoặc metric áp lực bộ nhớ (otelcol_processor_refused_* / Go heap stats), kết hợp phân tích xem áp lực RAM đến từ batch/queue tích tụ khi backend chậm, cache tail_sampling phình to hay bản ghi log/span kích thước bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra Collector đang bỏ dữ liệu do memory pressure hay do filter rule bằng những metric nào?"
+        knowledge: "Phân biệt dữ liệu bị drop do quá tải RAM với do filter rule: drop do memory_limiter thể hiện qua metric từ chối (refused) ở đầu pipeline kèm áp lực RAM/GC tăng vọt; drop do filter thể hiện qua otelcol_processor_dropped_* gắn với tên filter processor cụ thể ngay cả khi RAM và queue hoàn toàn rảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn endpoint health_check và cách giám sát chính Collector khi backend telemetry không hoạt động ra sao?"
+        knowledge: "Giám sát Collector độc lập khi backend chính gặp sự cố: sử dụng health_check extension cho readiness/liveness và cấu hình service.telemetry.metrics để phơi bày endpoint Prometheus /metrics nội bộ cho một hệ thống giám sát hạ tầng độc lập scrape thay vì tự đẩy qua pipeline chính đang lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng zPages hoặc công cụ chẩn đoán tương ứng để điều tra trạng thái nội bộ Collector như thế nào?"
+        knowledge: "Dùng zPages extension điều tra trực tiếp trạng thái nội bộ: truy cập cổng zPages (chỉ trên mạng nội bộ/port-forward) để xem tracez (trạng thái thực thi và lỗi của từng chặng pipeline), pipelinez (sơ đồ nối dây các component đang hoạt động) và featurez (trạng thái các feature gate)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá rủi ro bật pprof hoặc debug endpoint trên mạng không tin cậy như thế nào?"
+        knowledge: "Rủi ro khi mở pprof hoặc zPages trên mạng không tin cậy: pprof cho phép trích xuất heap dump/CPU profile có thể vô tình chứa dữ liệu payload hoặc token đang nằm trên RAM và làm tốn CPU khi thu profile; zPages phơi bày cấu trúc pipeline nội bộ—bắt buộc chỉ bind localhost (127.0.0.1) hoặc mạng quản trị có xác thực chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt lỗi trong receiver, processor và exporter bằng log hoặc telemetry nội bộ ra sao?"
+        knowledge: "Khoanh vùng lỗi theo component bằng log và metric nội bộ: structured log của Collector luôn gắn tên thành phần (kind=receiver/processor/exporter, name=...) cùng thông báo lỗi cụ thể; kết hợp đối chiếu các metric có nhãn receiver/processor/exporter để biết chặng nào đang báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định cách gắn component name vào metric để khoanh vùng một pipeline cụ thể như thế nào?"
+        knowledge: "Tận dụng nhãn định danh component trên self-telemetry metrics: các metric nội bộ tự động gắn nhãn tên receiver, processor, exporter và pipeline (hoặc đặt tên component phân biệt theo tín hiệu/tenant như otlp/tenant_a, batch/logs) giúp truy vấn tách bạch từng nhánh trên dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế synthetic telemetry định kỳ đi qua Collector để đo độ trễ đầu-cuối ra sao?"
+        knowledge: "Đo độ trễ đầu-cuối bằng synthetic telemetry định kỳ: triển khai canary nhẹ định kỳ phát 1 span, 1 log và 1 metric mang nhãn synthetic và timestamp phát sinh vào receiver, sau đó truy vấn thời điểm xuất hiện trên backend đích để đo chính xác độ trễ qua toàn bộ Collector và storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra một Collector process vẫn sống nhưng không còn xuất dữ liệu bằng phép thử nào?"
+        knowledge: "Kiểm tra tình trạng tiến trình sống nhưng ngừng xuất dữ liệu (zombie/stalled exporter): không chỉ dựa vào health_check HTTP 200; kiểm tra tốc độ tăng của otelcol_exporter_sent_* phải > 0 khi otelcol_receiver_accepted_* > 0, đồng thời kiểm tra exporter_queue_size không bị đóng băng ở mức đầy hoặc canary vẫn tới đích đúng hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xây dựng cảnh báo về sự khác nhau bất thường giữa lượng telemetry nhận và lượng telemetry gửi ra sao?"
+        knowledge: "Thiết kế cảnh báo chênh lệch bất thường giữa ingest và export: lập biểu thức so sánh tỷ lệ (exporter_sent + intentional_dropped) / receiver_accepted trong cửa sổ trượt (như 5–10 phút); nếu tỷ lệ này tụt dưới ngưỡng an toàn (hoặc queue tích lũy liên tục) sẽ kích hoạt cảnh báo thất thoát/kẹt dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn thiết kế một đường giám sát độc lập để theo dõi Collector khi pipeline chính bị nghẽn như thế nào?"
+        knowledge: "Thiết kế đường giám sát ngoài băng (out-of-band observability) cho Collector: cấu hình service.telemetry.metrics mở cổng scrape riêng (mặc định 8888) cho cụm Prometheus vận hành nội bộ, và đẩy log stdout của Collector qua kênh log hạ tầng độc lập tách khỏi pipeline dữ liệu ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xác định những log nội bộ cần giữ để điều tra mất dữ liệu mà không ghi toàn bộ payload ra sao?"
+        knowledge: "Lựa chọn mức thông tin log nội bộ an toàn và hữu ích: giữ mức INFO/WARN/ERROR trong service.telemetry.logs để ghi nhận sự kiện khởi động, lỗi kết nối exporter, mã phản hồi HTTP/gRPC, số batch bị drop và tên component liên quan mà không ghi nội dung payload telemetry nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn phân tích tác động của log level debug lên CPU, I/O và bảo mật trong Collector như thế nào?"
+        knowledge: "Hệ quả bật log level debug ở production: làm tăng mạnh CPU và I/O đĩa/stdout cho việc định dạng hàng nghìn dòng log mỗi giây, có thể làm lộ thông tin nhạy cảm chưa làm sạch ra hệ thống log cụm, và gây vòng lặp tự khuếch đại nếu chính agent trên node lại thu thập stdout của Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn xây dựng runbook từ triệu chứng không có dữ liệu tại backend để lần ngược từng component như thế nào?"
+        knowledge: "Runbook điều tra ngược từ triệu chứng mất dữ liệu tại backend: kiểm tra canary/trạng thái backend -> kiểm tra otelcol_exporter_sent_* và send_failed -> kiểm tra sending_queue và retry -> kiểm tra processor dropped/refused -> kiểm tra receiver accepted/refused và kết nối/chứng chỉ từ SDK nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Bảo mật Collector: xác thực, mã hóa đường truyền và Redaction"
+    questions:
+      - index: 0
+        question: "Bạn mô tả các ranh giới tin cậy khi Collector tiếp nhận telemetry từ nhiều ứng dụng và tenant như thế nào?"
+        knowledge: "Xác định ranh giới tin cậy (trust boundaries) trong hạ tầng Collector: phân rõ vùng tin cậy giữa ứng dụng và agent trên cùng host/node, vùng mạng nội bộ giữa agent và gateway, ranh giới đa tenant trên gateway dùng chung, ranh giới đĩa tạm persistent queue và ranh giới xuất ra ngoài tới backend bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế TLS hoặc mTLS giữa ứng dụng, agent, gateway và backend theo yêu cầu xác thực nào?"
+        knowledge: "Thiết kế TLS/mTLS xuyên suốt các chặng Collector: bật TLS mã hóa trên mọi kết nối rời khỏi node/mạng nội bộ; áp dụng mTLS giữa agent và gateway (hoặc ứng dụng tới gateway) để xác thực danh tính hai chiều bằng client certificate, và xác minh chứng chỉ máy chủ backend bằng CA tin cậy ở exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt xác thực kết nối với phân quyền nguồn gửi được phép đưa dữ liệu vào tenant ra sao?"
+        knowledge: "Phân tách xác thực kết nối (Authentication) và phân quyền dữ liệu (Authorization): auth extension trên receiver xác minh danh tính client gửi (token/cert hợp lệ); phân quyền bảo đảm client đó chỉ được phép đẩy dữ liệu vào đúng tenant_id được cấp phép và không thể giả mạo định danh của tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn authentication extension phù hợp với mô hình token, client certificate hoặc proxy identity như thế nào?"
+        knowledge: "Chọn authentication extension phù hợp kiến trúc định danh: dùng bearertokenauth hoặc basicauth cho token/API key tĩnh xoay vòng; dùng oidc extension cho JWT/OIDC động; dùng thuộc tính chứng chỉ từ mTLS hoặc header đã được reverse proxy/ingress đáng tin xác thực ở phía trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý API key và credential exporter bằng secret manager hoặc cơ chế tương đương như thế nào?"
+        knowledge: "Quản trị bí mật và API key của exporter không lưu plaintext trên Git: dùng biến môi trường (${env:...}) hoặc file mount từ hệ thống quản lý bí mật (Vault, Kubernetes Secrets, KMS), kết hợp quyền RBAC hạn chế người đọc Secret chứa token xuất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định cách xoay vòng chứng chỉ và token mà không làm gián đoạn toàn bộ pipeline ra sao?"
+        knowledge: "Cơ chế xoay vòng chứng chỉ và token không gián đoạn: hỗ trợ nạp lại chứng chỉ động (reload_interval trên cấu hình TLS của Collector hoặc cert-manager kết hợp rolling restart tuần tự từng pod), và hỗ trợ khoảng chồng lấp chấp nhận đồng thời khóa/token cũ và mới trong thời gian chuyển giao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy tắc allowlist network để chỉ nguồn hợp lệ có thể truy cập OTLP receiver như thế nào?"
+        knowledge: "Kiểm soát truy cập mạng tới OTLP receiver bằng allowlist: cấu hình Kubernetes NetworkPolicy, security group hoặc firewall chỉ cho phép các namespace/IP của ứng dụng hoặc agent hợp lệ kết nối tới cổng 4317/4318 của gateway, chặn mọi kết nối ngang hàng không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá nguy cơ receiver bind ra mọi interface trong khi chưa bật authentication ra sao?"
+        knowledge: "Nguy cơ bảo mật khi receiver bind 0.0.0.0 mà không bật authentication: bất kỳ workload nào (kể cả pod bị xâm nhập hoặc ngoài ý muốn nếu lọt mạng) đều có thể bơm telemetry giả mạo, chèn nhãn sai làm nhiễu cảnh báo/tính phí hoặc gửi payload khổng lồ gây DoS làm tràn RAM Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt CORS với authentication và network access control khi bảo vệ endpoint quản trị Collector như thế nào?"
+        knowledge: "Phân biệt CORS, Authentication và Network Access Control trên các endpoint quản trị/OTLP: CORS chỉ là cơ chế trình duyệt kiểm soát cross-origin cho OTLP/HTTP từ browser, hoàn toàn không bảo vệ trước curl/service độc hại; cần kết hợp Network ACL chặn truy cập mạng và Authentication xác thực danh tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định thông tin nhạy cảm nào có thể nằm trong log body, span attributes, baggage hoặc resource metadata ra sao?"
+        knowledge: "Điểm ẩn chứa dữ liệu nhạy cảm trong telemetry: mật khẩu, API key, JWT, cookie, số thẻ và PII thường xuất hiện trong log body, http.request.header.*, url.full (query string), db.statement (SQL chưa tham số hóa), trace baggage và thậm chí trong resource attributes tùy biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế redaction để loại bỏ token, mật khẩu, email và dữ liệu định danh trước khi xuất telemetry như thế nào?"
+        knowledge: "Triển khai redaction chuẩn hóa trước khi xuất: kết hợp redaction processor (allow_all_keys: false với danh sách allowed_keys chặt chẽ, cộng blocked_values/summary) và transform processor OTTL để thay thế/xóa khóa nhạy cảm, che token trong body/SQL trước khi tới exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra dữ liệu đã bị redact ở processor nhưng vẫn xuất hiện trong debug logs hoặc persistent queue ra sao?"
+        knowledge: "Kiểm tra rò rỉ dữ liệu nhạy cảm còn sót ở tầng trung gian: bảo đảm redaction processor chạy trước mọi nhánh fan-out và trước exporter ghi persistent queue; tuyệt đối không bật debug exporter verbosity detailed và xác minh log nội bộ Collector không in nội dung bản ghi khi báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lựa chọn vị trí redaction ở SDK, agent hay gateway dựa trên ranh giới tin cậy như thế nào?"
+        knowledge: "Quyết định điểm đặt redaction theo ranh giới tin cậy: ưu tiên làm sạch ngay tại SDK/ứng dụng để bí mật không bao giờ lọt ra ngoài tiến trình; nếu không sửa được app, bắt buộc đặt redaction tại Collector agent trên cùng host/node trước khi telemetry đi qua mạng tới gateway dùng chung hoặc ra ngoài hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Bảo mật đa Tenant, kiểm soát thay đổi và phòng vệ đầu vào"
+    questions:
+      - index: 0
+        question: "Bạn kiểm soát việc client tự khai báo tenant hoặc environment attributes để không thể giả mạo quyền định tuyến ra sao?"
+        knowledge: "Ngăn giả mạo định danh tenant/environment từ phía client: không tin mù quáng resource attributes do client tự gắn trong payload OTLP; sử dụng thông tin xác thực đáng tin (client cert mTLS, token claims hoặc k8sattributes của agent) để ép ghi đè tenant_id/environment ở tầng gateway trước khi routing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế tách biệt dữ liệu giữa các tenant khi dùng chung Collector gateway như thế nào?"
+        knowledge: "Cô lập dữ liệu đa tenant trên gateway dùng chung: tách biệt endpoint/receiver hoặc xác thực nguồn theo tenant, dùng routing connector đẩy vào từng pipeline và sending_queue riêng cho mỗi tenant (tránh chung queue gây nghẽn chéo), đồng thời gắn credential backend riêng ở từng exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá rủi ro một filter hoặc routing rule sai khiến telemetry production sang backend thử nghiệm ra sao?"
+        knowledge: "Rủi ro sai sót định tuyến/lọc làm rò rỉ dữ liệu giữa các môi trường: một rule routing thiếu điều kiện hoặc mặc định fallback sai có thể đẩy telemetry chứa dữ liệu thật của production sang backend dev/staging có mức bảo mật thấp hơn; cần cô lập mạng egress và credential sao cho gateway production không có token ghi vào dev và ngược lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mã hóa dữ liệu trong queue hoặc buffer trên đĩa và quản lý quyền truy cập file như thế nào?"
+        knowledge: "Bảo vệ dữ liệu nghỉ trong persistent queue trên đĩa: chạy redaction trước khi dữ liệu vào exporter queue, gắn volume được mã hóa tầng hạ tầng (encrypted EBS/PV/LUKS) cho file_storage, và giới hạn quyền POSIX thư mục queue (0700) chỉ cho user chạy Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát thời gian lưu dữ liệu tạm trong persistent queue để không vi phạm retention policy ra sao?"
+        knowledge: "Kiểm soát vòng đời lưu giữ tạm thời trong persistent queue: cấu hình max_elapsed_time trong retry_on_failure và kiểm soát dung lượng tối đa thư mục file_storage (cùng cơ chế compaction/xóa bản ghi quá hạn) để dữ liệu tạm trên đĩa không tồn tại vượt quá chính sách retention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế audit log cho thay đổi cấu hình, chứng chỉ và quyền truy cập Collector như thế nào?"
+        knowledge: "Thiết kế audit trail cho vận hành Collector: quản lý mọi thay đổi cấu hình YAML/Helm qua Git với lịch sử commit và phê duyệt PR; ghi nhận audit log của Kubernetes API/Secret Manager khi cập nhật ConfigMap, xoay chứng chỉ TLS hoặc truy cập API key exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giới hạn quyền quản trị Collector và endpoint health hoặc profiling trong mạng vận hành ra sao?"
+        knowledge: "Thu hẹp truy cập vào các cổng quản trị và chẩn đoán Collector: chỉ bind zpages (55679) và pprof (1777) trên loopback 127.0.0.1 để dùng qua port-forward khi điều tra; giới hạn cổng /metrics (8888) và health_check (13133) chỉ cho IP của hệ thống giám sát và kubelet thông qua NetworkPolicy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá ảnh hưởng của việc một gateway nhận dữ liệu từ vùng khác tới yêu cầu residency và chủ quyền dữ liệu như thế nào?"
+        knowledge: "Tác động của gateway đa vùng tới tuân thủ chủ quyền dữ liệu (data residency): việc chuyển telemetry thô từ vùng địa lý này sang gateway vùng khác có thể vi phạm quy định lưu trữ dữ liệu tại chỗ; cần xử lý lọc/ẩn danh PII ngay tại gateway nội vùng hoặc giữ hoàn toàn pipeline và backend trong ranh giới pháp lý của vùng đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định quy trình xử lý khi phát hiện telemetry nhạy cảm đã được xuất tới backend không đúng chính sách ra sao?"
+        knowledge: "Quy trình ứng phó sự cố lộ dữ liệu nhạy cảm qua pipeline: cô lập ngay đường xuất/cập nhật quy tắc redaction hoặc tạm dừng nguồn phát rò rỉ, xác định phạm vi bản ghi và thời gian đã xuất sang backend, thực hiện xóa/purge dữ liệu tại backend đích, thu hồi/xoay vòng ngay mọi bí mật bị lộ và lưu hồ sơ kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra một thay đổi cấu hình có thể mở rộng phạm vi dữ liệu thu thập vượt mục đích ban đầu như thế nào?"
+        knowledge: "Kiểm soát phạm vi dữ liệu thu thập khi thay đổi cấu hình (privacy scope creep): áp dụng chính sách allowlist cho attributes/metrics, bắt buộc review cấu hình mới đối chiếu với phân loại dữ liệu được phép thu thập, và dùng kiểm thử CI so sánh schema đầu ra để phát hiện trường mới phát sinh ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế chính sách fail-open hoặc fail-closed khi authentication service tạm thời không truy cập được như thế nào?"
+        knowledge: "Lựa chọn chính sách fail-closed vs fail-open khi dịch vụ xác thực (như OIDC provider) gián đoạn: đa số trường hợp cần fail-closed (từ chối nhận từ nguồn chưa xác thực để giữ ranh giới bảo mật), đồng thời dùng cache xác thực ngắn hạn (token/JWKS cache) để giảm phụ thuộc tức thời vào dịch vụ auth mà không mở toang cổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xây dựng test bảo mật để xác minh nguồn không được phép không thể gửi telemetry hoặc invoke endpoint quản trị ra sao?"
+        knowledge: "Kiểm thử bảo mật chủ động cho cấu hình Collector: viết bài test gửi OTLP không có token/cert sai/cert hết hạn tới receiver để xác minh bị từ chối (401/403/TLS fail), thử gọi cổng quản trị từ pod/IP không nằm trong allowlist để xác nhận bị chặn kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định cách bảo vệ Collector trước payload quá lớn, burst bất thường hoặc kết nối gửi chậm như thế nào?"
+        knowledge: "Phòng vệ DoS ở tầng receiver trước payload dị thường: cấu hình max_recv_msg_size_mib và read_header_timeout/idle_timeout hợp lý trên receiver, giới hạn số kết nối và rate limit tại proxy/ingress phía trước, kết hợp memory_limiter chặn sớm để một client chậm hoặc gửi gói tin khổng lồ không làm treo cạn RAM Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Capacity Planning, hiệu năng, Chaos Test và nâng cấp an toàn"
+    questions:
+      - index: 0
+        question: "Bạn lập kế hoạch capacity từ số spans, log records và metric datapoints mỗi giây như thế nào?"
+        knowledge: "Lập kế hoạch dung lượng (capacity planning) theo thông lượng tín hiệu: quy đổi lưu lượng đỉnh thành spans/s, log_records/s và datapoints/s, nhân kích thước trung bình bản ghi sau chuẩn hóa, tính chi phí CPU của từng processor đang dùng và cộng RAM cần cho batch, tail_sampling và queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ước lượng CPU và memory từ batch size, processor count, queue length và số kết nối đồng thời ra sao?"
+        knowledge: "Ước lượng tài nguyên CPU và RAM từ tham số pipeline: batch size lớn và nhiều num_consumers ở sending_queue tăng mức dùng heap đỉnh; chuỗi nhiều transform/regex processor tăng vCPU; độ dài memory queue tăng RAM giữ backlog; số kết nối đồng thời tăng overhead buffer mạng và goroutine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đo overhead của parsing, regex transform, tail sampling và compression trong một phép thử tải như thế nào?"
+        knowledge: "Đo lường chi phí thực tế từng tính năng nặng trong phép thử tải: chạy benchmark đối chứng lần lượt bật/tắt regex parsing, OTTL transform, tail_sampling và nén gzip/zstd ở cùng mức ingest rate, theo dõi CPU usage, heap allocations (pprof) và độ trễ nội bộ để định lượng chính xác overhead từng thành phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ngưỡng bão hòa khi receiver vẫn nhận dữ liệu nhưng export latency và queue bắt đầu tăng ra sao?"
+        knowledge: "Xác định điểm bão hòa (saturation point) của Collector: khi tăng tải đến ngưỡng giới hạn, receiver vẫn báo accepted nhưng export latency và otelcol_exporter_queue_size bắt đầu tăng liên tục không kịp xả, tiếp theo là memory_limiter kích hoạt refusal hoặc OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế thử nghiệm tăng dần ingest rate để tìm throughput ổn định của một gateway như thế nào?"
+        knowledge: "Thiết kế bài thử tăng tải bậc thang (step-load test) cho gateway: tăng dần ingest rate theo từng nấc cố định (mỗi nấc giữ ổn định 5–10 phút) trên cấu hình thật kết nối mock backend tốc độ chuẩn, ghi nhận ngưỡng tải tối đa mà queue vẫn ổn định ở mức thấp và p99 latency đạt SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt giới hạn CPU của processor với giới hạn network hoặc backend khi thông lượng xuất giảm ra sao?"
+        knowledge: "Phân biệt nút thắt CPU tại processor với nghẽn mạng/backend ở exporter: nghẽn CPU thể hiện qua CPU chạm limit (CPU throttling tăng), thời gian xử lý nội bộ dài dù exporter không báo retry hay tăng round-trip time tới backend; nghẽn mạng/backend thể hiện qua CPU thấp nhưng queue đầy và export latency/retry tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá ảnh hưởng của số lượng exporter và pipeline song song lên memory footprint như thế nào?"
+        knowledge: "Tác động của nhiều exporter và pipeline song song lên footprint RAM: mỗi pipeline và exporter độc lập duy trì bộ đệm batch riêng, cấu trúc queue riêng và pool kết nối riêng; khi chạy fan-out nhiều đích trên dữ liệu lớn, bản sao pdata và buffer serialize làm tăng mạnh mức tiêu thụ bộ nhớ đỉnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn kích thước batch và concurrency theo payload thực tế thay vì chỉ dùng cấu hình mặc định như thế nào?"
+        knowledge: "Tinh chỉnh batch size và num_consumers theo kích thước bản ghi thực tế: với log record kích thước lớn (nhiều KB), cần giảm send_batch_size và đặt send_batch_max_size để tránh tạo lô hàng chục MB gây lỗi payload limit ở backend và tăng RAM; với metric/span nhỏ có thể dùng batch lớn hơn để tối ưu nén."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế quota và giới hạn theo tenant để một nguồn lớn không chiếm hết tài nguyên Collector ra sao?"
+        knowledge: "Ngăn hiệu ứng noisy neighbor giữa các tenant trên hạ tầng chung: áp dụng rate limit theo tenant tại ingress/proxy, hoặc tách pipeline/sending_queue riêng với queue_size giới hạn cho từng tenant để một tenant phát burst lớn không làm đầy RAM hay nghẽn queue của các tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định khi nào nên scale ngang gateway và khi nào cần tối ưu processor hoặc giảm dữ liệu đầu vào như thế nào?"
+        knowledge: "Quyết định giữa scale ngang gateway và tối ưu pipeline/giảm tải đầu vào: scale ngang hiệu quả khi Collector thiếu CPU xử lý đều hoặc cần chia RAM tail sampling; nhưng nếu nút thắt là backend từ chối tải hoặc chi phí cardinality/egress quá cao thì phải tối ưu regex, lọc nhiễu và tổng hợp/sampling sớm thay vì chỉ thêm pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn dự báo thời gian cần để xử lý backlog sau một đợt mất kết nối dài bằng dữ liệu nào?"
+        knowledge: "Dự báo thời gian xả backlog sau gián đoạn dài: đo tổng dung lượng đang chờ trong persistent queue (từ metric queue_size hoặc kích thước file_storage) và chia cho tốc độ xuất ròng tối đa (max_sustainable_export_rate - current_ingest_rate), đồng thời kiểm tra backend có chịu được tải xả bù đó không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra khả năng phục hồi khi backend trả 429 liên tục trong khi nguồn vẫn tiếp tục gửi như thế nào?"
+        knowledge: "Kiểm thử khả năng chống chịu trước phản hồi 429 liên tục: cấu hình mock backend trả HTTP 429 ổn định hoặc xen kẽ 200/429 trong khi vẫn bơm tải đều vào Collector; xác minh backoff giãn nhịp gửi hợp lý, persistent queue giữ bản ghi không mất trong thời gian giới hạn và tự động xả sạch khi 429 chấm dứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn mô phỏng queue đầy và xác minh Collector có bảo vệ ứng dụng nguồn khỏi bị block ra sao?"
+        knowledge: "Kiểm chứng bảo vệ ứng dụng nguồn khi queue đầy: cố ý chặn hoàn toàn mock backend để queue chạm trần queue_size và memory_limiter chạm ngưỡng; xác minh Collector chủ động drop/trả lỗi nhanh theo chính sách cấu hình và SDK phía ứng dụng nguồn không bị treo luồng request nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế chaos test cho gateway restart, network partition và backend outage đồng thời như thế nào?"
+        knowledge: "Thiết kế bài chaos test tổng hợp (compound failure): kết hợp đồng thời bơm tải burst kèm synthetic canary đánh số, tắt đột ngột một phần gateway replica trong cụm và ngắt kết nối backend trong vài phút; sau khi khôi phục, đo tỷ lệ mất dữ liệu, độ trùng lặp và khả năng tự cân bằng lại cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định các điều kiện để rollout một phiên bản Collector mới khi đang có persistent queue chưa được drain ra sao?"
+        knowledge: "Điều kiện rollout phiên bản mới khi có persistent queue chưa drain hết: bảo đảm định dạng lưu trữ dữ liệu của file_storage extension tương thích ngược giữa phiên bản cũ và mới, giữ nguyên PVC/đường dẫn lưu trữ qua rolling update, hoặc ưu tiên xả sạch queue trên instance cũ trước khi dừng hẳn nếu thay đổi lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn lựa chọn chính sách canary upgrade và chỉ số rollback dựa trên dropped items, memory và export errors như thế nào?"
+        knowledge: "Thiết kế Canary Upgrade và tiêu chí tự động rollback Collector: triển khai phiên bản/cấu hình mới lên 1–5% lưu lượng đại diện, so sánh trực tiếp tỷ lệ refused/dropped, mức RSS/heap memory, CPU và exporter send_failed với nhóm baseline; tự động rollback ngay nếu dropped hoặc export error vượt ngưỡng định sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế kiểm thử tương thích khi nâng cấp Collector làm thay đổi processor hoặc exporter behavior ra sao?"
+        knowledge: "Kiểm thử tương thích hành vi khi nâng cấp phiên bản Collector: chạy lại bộ kiểm thử golden data trên phiên bản binary mới để phát hiện thay đổi mặc định của feature gates, thay đổi tên/đơn vị metric tự sinh hay thay đổi cách OTTL/receiver xử lý edge case trước khi đưa lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "CI/CD, kiểm thử tự động và tiêu chí nghiệm thu Collector"
+    questions:
+      - index: 0
+        question: "Bạn quản lý thay đổi cấu hình theo Git và review để tránh một lỗi YAML làm dừng thu thập trên toàn cụm như thế nào?"
+        knowledge: "Quản trị cấu hình Collector bằng GitOps và quy trình review: khóa quyền sửa trực tiếp ConfigMap trên cụm, mọi thay đổi YAML phải qua Pull Request được CI kiểm tra tự động cú pháp và otelcol validate trước khi hợp nhất, tránh một lỗi thụt lề hoặc sai tên component làm sập toàn bộ cụm thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng CI pipeline kiểm tra config, component availability và test fixture trước khi deploy ra sao?"
+        knowledge: "Kiến trúc CI pipeline nhiều lớp cho cấu hình Collector: chạy YAML lint, chạy otelcol validate bằng đúng container image mục tiêu để kiểm tra component availability và schema, sau đó chạy container Collector ngắn hạn với test fixture đầu vào/đầu ra để xác nhận pipeline khởi động và xử lý đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra cấu hình trên đúng binary và đúng phiên bản Collector đích bằng cách nào?"
+        knowledge: "Xác thực cấu hình gắn với đúng phiên bản binary đích: chạy lệnh validate trực tiếp bên trong container image của phiên bản Collector dự kiến triển khai (chẳng hạn otelcol-contrib:x.y.z hoặc custom build image) kèm đầy đủ biến môi trường giả lập để phát hiện chính xác lỗi tương thích và feature gate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tạo dữ liệu mẫu cho traces, metrics và logs để kiểm chứng kết quả processor và routing như thế nào?"
+        knowledge: "Tạo bộ dữ liệu mẫu đa tín hiệu kiểm thử processor và routing: sử dụng công cụ tạo dữ liệu chuẩn OTLP (như telemetrygen hoặc payload JSON OTLP mẫu) chứa đủ traces, metrics, logs với các bộ resource/record attributes đại diện để kiểm chứng từng nhánh transform, filter và routing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế test cho receiver với payload thiếu field, sai type và vượt kích thước giới hạn ra sao?"
+        knowledge: "Kiểm thử biên phòng vệ receiver: gửi các payload sai cấu trúc protobuf/JSON, thiếu trường bắt buộc, sai kiểu dữ liệu (chuỗi vào trường số), vượt max_recv_msg_size_mib và kiểm tra receiver trả mã lỗi phù hợp mà vẫn tiếp tục xử lý bình thường các request hợp lệ gửi ngay sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm thử filter và redaction bằng dữ liệu chứa secret giả lập để chứng minh không còn trường nhạy cảm như thế nào?"
+        knowledge: "Kiểm thử tự động chứng minh hiệu quả filter và redaction: nạp dữ liệu thử nghiệm chứa token giả lập (Bearer, JWT, API key), mật khẩu trong SQL/URL, email và bản ghi health-check; đọc kết quả từ file/mock exporter ở đầu ra và chạy assertion khẳng định 0% chuỗi nhạy cảm còn sót lại và đúng bản ghi nhiễu bị loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác minh tail sampling giữ trace lỗi và trace chậm nhưng loại phần lớn trace thông thường như thế nào?"
+        knowledge: "Kiểm chứng logic tail_sampling bằng kịch bản đối chứng: phát hỗn hợp trace bình thường, trace có status ERROR và trace có span độ trễ vượt ngưỡng qua Collector cấu hình tail_sampling; xác nhận đầu ra giữ 100% trace lỗi/chậm và chỉ giữ đúng tỷ lệ kỳ vọng đối với trace bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra các span cùng trace được route về một tail-sampling instance trong môi trường nhiều gateway ra sao?"
+        knowledge: "Kiểm thử trace affinity trên cụm nhiều tail-sampling gateway: dựng mô phỏng ít nhất 2 gateway tail-sampling đứng sau tầng loadbalancing exporter, phát các span thuộc cùng trace_id xen kẽ qua nhiều client/đường dẫn khác nhau và kiểm tra toàn bộ span cùng trace hội tụ về cùng một instance đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế integration test từ OTLP client qua Collector đến một exporter kiểm thử như thế nào?"
+        knowledge: "Xây dựng integration test đầu-cuối (OTLP client -> Collector -> mock exporter/backend): khởi chạy Collector với cấu hình thật nối tới một OTLP test receiver/mock server, phát các tín hiệu mẫu từ client, rồi đối chiếu nội dung thực tế mock server nhận được (dữ liệu, TLS, headers, nén)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm chứng backend nhận đúng service attributes, timestamps và trace context sau các bước transform ra sao?"
+        knowledge: "Kiểm chứng bảo toàn ngữ nghĩa sau chuỗi transform: so sánh bản ghi đầu ra tại mock backend với kỳ vọng về tên dịch vụ, resource attributes, giá trị timestamp gốc (không bị ghi đè mất), trace_id/span_id/parent_span_id và cấu trúc histogram bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm thử retry khi backend trả timeout, 429, 5xx và lỗi xác thực bằng các kịch bản nào?"
+        knowledge: "Kiểm thử cơ chế retry bằng mock backend lập trình lỗi: cấu hình mock server lần lượt trả timeout, HTTP 429 (kèm Retry-After), HTTP 503 và HTTP 401/400; đo khoảng thời gian giữa các lần thử lại (kiểm chứng exponential backoff) và xác nhận lỗi 401/400 không bị retry vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định cách đo tỷ lệ mất hoặc trùng telemetry khi Collector restart giữa lúc xuất batch như thế nào?"
+        knowledge: "Đo lường mất mát và trùng lặp khi restart giữa lúc xuất batch: phát liên tục N bản ghi có ID tuần tự duy nhất qua Collector trong khi bóp chậm mock backend, kích hoạt SIGTERM và SIGKILL, sau đó đối chiếu tập ID nhận được ở đích để tính chính xác số ID thiếu (loss) và số ID xuất hiện nhiều hơn 1 lần (duplicate)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra persistent queue được khôi phục sau restart và backlog được gửi hết sau khi backend hoạt động lại ra sao?"
+        knowledge: "Kiểm thử bền vững persistent queue qua chu kỳ mất backend và restart: ngắt mock backend cho queue ghi xuống file_storage, restart pod Collector, bật lại mock backend và xác minh toàn bộ dữ liệu tồn trong volume được xả đủ sang đích rồi giải phóng dung lượng queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế load test có burst, traffic dài hạn và tenant mất cân bằng để xác định giới hạn pipeline như thế nào?"
+        knowledge: "Thiết kế load test đa kịch bản tìm giới hạn pipeline: chạy thử nghiệm gồm tải nền kéo dài (soak test phát hiện rò rỉ bộ nhớ), xung tải burst gấp nhiều lần trong vài phút và kịch bản một tenant gửi lưu lượng áp đảo để kiểm tra độ ổn định cô lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn lựa chọn tiêu chí nghiệm thu cho Collector dựa trên độ đầy đủ dữ liệu, độ trễ, khả năng chịu lỗi và chi phí ra sao?"
+        knowledge: "Xây dựng bộ tiêu chí nghiệm thu sản xuất (Acceptance Criteria) cho Collector: định lượng ngưỡng đạt rõ ràng cho 4 nhóm—độ đầy đủ (tỷ lệ mất dưới ngưỡng cam kết), độ trễ (p95/p99 đạt SLA), khả năng chịu lỗi (vượt qua test mất backend/restart với persistent queue) và hiệu quả chi phí (CPU/RAM/egress nằm trong hạn mức)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Gỡ lỗi thực chiến: Receiver, Queue, Bộ nhớ và Thu thập nguồn"
+    questions:
+      - index: 0
+        question: "Bạn điều tra trường hợp OTLP receiver không mở được cổng dù cấu hình đã khai báo endpoint như thế nào?"
+        knowledge: "Điều tra OTLP receiver không mở cổng dù đã khai báo endpoint: kiểm tra receiver đã được liệt kê trong service.pipelines chưa (nếu chưa, Collector không mở cổng), kiểm tra log khởi động có lỗi bind địa chỉ/xung đột cổng (address already in use) hay lỗi đọc cert TLS khiến receiver không khởi tạo được không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt lỗi receiver không bind được địa chỉ với lỗi firewall chặn client truy cập ra sao?"
+        knowledge: "Phân biệt lỗi receiver không bind được với lỗi firewall/mạng chặn client: kiểm tra trực tiếp trong container/host Collector bằng công cụ kiểm tra socket lắng nghe (lắng nghe trên 127.0.0.1 vs 0.0.0.0 và đúng cổng); nếu cổng đã mở đúng IP nhưng client timeout/refused từ xa thì nguyên nhân nằm ở NetworkPolicy, firewall hoặc Service port mapping."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định vì sao Collector khởi động thành công nhưng một pipeline không nhận bất kỳ telemetry nào như thế nào?"
+        knowledge: "Chẩn đoán pipeline khởi động thành công nhưng không nhận dữ liệu: kiểm tra client gửi đúng giao thức/cổng (4317 gRPC vs 4318 HTTP kèm path /v1/traces...), kiểm tra TLS/auth từ phía log SDK client, và kiểm tra receiver có nối vào đúng loại pipeline (ví dụ gửi logs nhưng chỉ bật pipeline traces) hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn điều tra cấu hình khai báo processor nhưng component không chạy vì thiếu trong service pipelines ra sao?"
+        knowledge: "Phát hiện processor khai báo nhưng không thực thi: kiểm tra mục service.pipelines.<signal>.processors xem tên chính xác của processor (bao gồm cả suffix như filter/drop_health) có được đưa vào mảng hay chưa, và xác minh bằng pipelinez trên zPages để thấy đồ thị thực thi thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra vì sao exporter báo success nhưng dữ liệu không xuất hiện ở backend bằng cách đối chiếu tenant, endpoint và query như thế nào?"
+        knowledge: "Điều tra exporter báo thành công nhưng backend không thấy dữ liệu: kiểm tra endpoint đích (có gửi nhầm sang staging/dev không), kiểm tra header xác thực/tenant (như X-Scope-OrgID) xem dữ liệu có rơi vào tenant khác không, kiểm tra timestamp sự kiện có bị lệch quá khứ/tương lai ngoài khung thời gian đang query ở UI backend không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích tình huống receiver accepted tăng nhưng exporter sent đứng yên và queue tăng liên tục ra sao?"
+        knowledge: "Phân tích tình huống receiver accepted tăng nhưng exporter sent đứng yên và queue tăng đều: nút thắt nằm ở bước xuất ra hạ lưu—kiểm tra log lỗi exporter (retry, timeout, 429/503, lỗi TLS/DNS tới backend), kiểm tra độ trễ mạng tới backend và kiểm tra xem số num_consumers quá nhỏ hoặc batch quá lớn có làm tắc luồng xuất không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định nguyên nhân Collector liên tục restart do memory pressure hoặc cấu hình processor sai bằng log và metric nào?"
+        knowledge: "Xác định nguyên nhân Collector restart liên tục (OOMKill/crash): kiểm tra exit code 137 (OOMKilled) ở Kubernetes/container runtime và dmesg, xem biểu đồ RAM/heap trước lúc sập, đối chiếu cấu hình memory_limiter so với container limit (cùng GOMEMLIMIT) và kiểm tra xem queue/tail_sampling/batch hay regex trên log khổng lồ đang ngốn RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý tình trạng memory limiter drop dữ liệu sau khi tăng batch size mà không thay đổi năng lực máy như thế nào?"
+        knowledge: "Xử lý memory_limiter drop dữ liệu sau khi tăng batch size: batch lớn giữ nhiều dữ liệu hơn trên RAM trong lúc chờ timeout/gửi mạng (nhân với số worker xuất song song); cần giảm send_batch_size/send_batch_max_size, đặt timeout hợp lý, kiểm tra num_consumers hoặc tăng container memory limit kèm điều chỉnh ngưỡng memory_limiter tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt exporter queue đầy với backend từ chối dữ liệu bằng những dấu hiệu nào?"
+        knowledge: "Phân biệt exporter queue đầy với backend chủ động từ chối dữ liệu: queue đầy do nghẽn thông lượng hoặc chậm kết nối thể hiện qua otelcol_exporter_queue_size chạm queue_capacity và tăng timeout/retry; backend từ chối thể hiện rõ trong log lỗi của exporter với mã HTTP 400/401/403/413/429 hoặc gRPC InvalidArgument/PermissionDenied khiến otelcol_exporter_send_failed_* tăng nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn điều tra log bị đọc lặp sau khi file rotation hoặc pod reschedule như thế nào?"
+        knowledge: "Điều tra log bị đọc trùng sau file rotation hoặc pod reschedule: kiểm tra xem filelog receiver đã bật file_storage extension lưu checkpoint bền vững xuống đĩa/hostPath chưa (nếu pod reschedule mất emptyDir thì đọc lại từ đầu), kiểm tra cấu hình fingerprint và phương thức rotation (copytruncate dễ gây đọc lặp hoặc mất đoạn) cùng khả năng hai agent cùng khớp một mẫu đường dẫn include."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định nguyên nhân host metrics thiếu dữ liệu khi Collector chạy trong container không mount đúng filesystem ra sao?"
+        knowledge: "Khắc phục hostmetrics thiếu dữ liệu khi chạy Collector trong container: kiểm tra xem container đã mount các thư mục hệ thống của host (/proc, /sys, /) vào mount path (như /hostfs) chưa, biến root_path trong hostmetrics receiver có trỏ đúng vào mount path đó chưa, và container có bị SELinux/AppArmor/securityContext chặn quyền đọc không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra vì sao Kubernetes attributes processor không gắn được namespace và pod metadata như mong đợi như thế nào?"
+        knowledge: "Chẩn đoán k8sattributes processor không gắn được pod/namespace metadata: kiểm tra RBAC của ServiceAccount (thiếu quyền get/list/watch pods/replicasets), kiểm tra cơ chế nhận diện kết nối nguồn (extract từ IP nguồn qua pod_association—nếu qua proxy/NAT/Service LB làm đổi IP nguồn thì k8sattributes không ánh xạ ngược được từ IP về pod)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Gỡ lỗi thực chiến: Tail Sampling, Transform, Routing và Runbook đầu-cuối"
+    questions:
+      - index: 0
+        question: "Bạn phân tích trace bị chia đôi sau khi qua nhiều gateway có tail sampling bằng cách nào?"
+        knowledge: "Khắc phục trace bị chia mảnh qua nhiều gateway dùng tail_sampling: nguyên nhân do tầng trước phân tải round-robin hoặc L4 kết nối dài khiến các span cùng trace_id rơi vào các gateway khác nhau; cần cấu hình tầng gateway trước dùng loadbalancing exporter với routing_key: traceID để mọi span cùng trace luôn về đúng một worker tail-sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định vì sao tail sampling loại bỏ trace có lỗi khi lỗi xuất hiện ở span đến muộn như thế nào?"
+        knowledge: "Xử lý tail_sampling bỏ sót trace lỗi do span lỗi đến muộn: nếu span lỗi từ nhánh bất đồng bộ hoặc dịch vụ chậm tới sau khi hết thời gian decision_wait, trace đã bị chốt quyết định drop từ các span đầu tiên; giải pháp là tăng decision_wait phù hợp với độ trễ đầu-cuối thực tế (p99) và tăng num_traces tương ứng với bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra các span bị mất do filter đặt trước hay sau groupbytrace và tail sampling ra sao?"
+        knowledge: "Kiểm tra ảnh hưởng thứ tự filter processor so với groupbytrace/tail_sampling: nếu filter đặt trước tail_sampling và xóa nhầm span lỗi hoặc span gốc, tail_sampling sẽ đánh giá sai hoặc dựng trace thiếu mảnh; ngược lại nếu đặt filter sau tail_sampling thì phần đã lọc vẫn tốn RAM giữ chờ suốt decision_wait—cần kiểm chứng chặt chẽ tác động của vị trí filter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn điều tra sự khác biệt giữa metric histogram trước và sau transform processor như thế nào?"
+        knowledge: "Điều tra sai lệch metric histogram sau transform processor: đối chiếu cấu trúc histogram (bounds, bucket_counts, sum, count, unit, temporality) trước và sau transform bằng file/debug exporter; kiểm tra xem lệnh OTTL có vô tình đổi giá trị mà không đổi unit, xóa nhãn bắt buộc gây gộp sai hoặc đổi kiểu điểm dữ liệu hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý một routing rule đưa logs đúng tenant nhưng traces lại sang exporter khác như thế nào?"
+        knowledge: "Gỡ lỗi routing rule đúng cho logs nhưng sai cho traces: kiểm tra cấu hình routing connector có được khai báo ở đúng cả pipeline logs và pipeline traces hay không, kiểm tra trường attribute dùng để định tuyến (ví dụ tenant nằm ở log record attribute trong khi ở trace lại nằm ở resource attribute) dẫn tới biểu thức OTTL không khớp ở nhánh traces."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định nguyên nhân OTLP/gRPC thất bại qua proxy trong khi OTLP/HTTP vẫn hoạt động ra sao?"
+        knowledge: "Chẩn đoán OTLP/gRPC thất bại qua proxy trong khi OTLP/HTTP vẫn chạy: OTLP/gRPC yêu cầu proxy/load balancer hỗ trợ đầy đủ HTTP/2 đầu-cuối và tiêu đề gRPC (không hạ cấp xuống HTTP/1.1 và không cắt idle stream quá ngắn); cần kiểm tra cấu hình h2c/ALPN của reverse proxy/ingress hoặc chuyển nhánh qua proxy dùng OTLP/HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra lỗi chứng chỉ hoặc authentication khi exporter chỉ thất bại ở một môi trường như thế nào?"
+        knowledge: "Kiểm tra lỗi TLS/authentication chỉ xảy ra ở một môi trường: đối chiếu biến môi trường chứa endpoint/token/CA file ở môi trường lỗi, kiểm tra hạn chứng chỉ và SAN khớp với domain môi trường đó, kiểm tra proxy egress/firewall nội bộ có chèn chứng chỉ tự ký (MITM proxy) khiến Collector không tin cậy CA hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích vì sao Collector CPU cao sau khi bật regex parsing cho toàn bộ access logs như thế nào?"
+        knowledge: "Phân tích Collector tốn CPU cao sau khi bật regex parsing cho access logs: regex phức tạp có backtracking chạy trên hàng nghìn dòng log/giây tiêu tốn rất nhiều chu kỳ CPU; cần dùng pprof CPU profile xác nhận hàm regex nóng, tối ưu chuyển sang json_parser/logfmt hoặc cấu trúc regex không backtracking và lọc bỏ log nhiễu trước bước parse."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phát hiện cardinality tăng mạnh sau khi thêm resource detection hoặc Kubernetes attributes bằng cách nào?"
+        knowledge: "Truy tìm bùng nổ cardinality sau khi bật resourcedetection hoặc k8sattributes: kiểm tra xem thuộc tính chi tiết mới thêm (như k8s.pod.uid, k8s.pod.name, host.id, process.pid) có đang bị giữ lại trên chuỗi metrics hoặc bị đưa vào dimensions của spanmetrics hay không; chỉ giữ các thuộc tính chi tiết đó trên logs/traces và tổng hợp bỏ khỏi metric labels."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định dữ liệu nhạy cảm còn sót lại trong exporter debug output sau khi redaction như thế nào?"
+        knowledge: "Điều tra dữ liệu nhạy cảm còn lọt trong output sau khi đã cấu hình redaction: kiểm tra thứ tự processor (xem debug exporter hoặc nhánh phụ có chạy trước redaction không), kiểm tra khóa viết hoa/thường hoặc khóa lồng sâu không khớp quy tắc redaction, và rà soát log body/SQL nơi bí mật nằm dạng văn bản tự do chưa có mẫu regex che."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế runbook truy vết một telemetry record từ receiver, qua từng processor, đến exporter khi backend không có dữ liệu như thế nào?"
+        knowledge: "Runbook truy vết một bản ghi telemetry xuyên suốt Collector khi mất dữ liệu: xác minh nguồn có gửi tới đúng cổng receiver (kiểm tra metric receiver accepted/refused) -> bật kiểm tra cô lập/pipelinez hoặc tap debug trên môi trường test qua từng processor (kiểm tra dropped ở filter/sampling/redaction) -> kiểm tra sending_queue và phản hồi exporter -> đối chiếu query/tenant/timestamp tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn mô tả phương pháp chứng minh một cấu hình OpenTelemetry Collector đáp ứng yêu cầu về độ tin cậy, bảo mật và khả năng vận hành dưới tải như thế nào?"
+        knowledge: "Phương pháp chứng minh toàn diện cấu hình Collector sẵn sàng production: kết hợp kiểm thử tĩnh (otelcol validate trên binary đích), kiểm thử chức năng (golden data chứng minh transform/filter/redaction/routing chính xác), kiểm thử tải & bão hòa (đo CPU/RAM/p99 latency dưới burst), kiểm thử bảo mật (mTLS/auth/no PII leak) và chaos test (mất backend/restart xác nhận persistent queue không mất dữ liệu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

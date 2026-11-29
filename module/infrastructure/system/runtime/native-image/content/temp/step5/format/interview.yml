@@ -1,0 +1,423 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng AOT, Closed-World Assumption và Kiến trúc Build Native Image"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích GraalVM Native Image tạo executable từ ứng dụng Java theo cơ chế ahead-of-time compilation như thế nào?"
+        knowledge: "Cơ chế biên dịch trước (AOT) của GraalVM Native Image: phân tích tĩnh toàn bộ ứng dụng, thư viện và thành phần JDK cần thiết từ các điểm khởi đầu ở thời điểm build, biên dịch trực tiếp bytecode thành mã máy gốc (native machine code), thực hiện khởi tạo sẵn một số lớp để tạo Image Heap rồi liên kết với Substrate VM thành một tệp thực thi độc lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt Native Image với JVM chạy bytecode có JIT compiler về thời điểm biên dịch và mô hình thực thi ra sao?"
+        knowledge: "So sánh hai mô hình thực thi Java: JVM truyền thống nạp lớp động ở runtime, thông dịch bytecode trước rồi dùng JIT compiler (C1/C2/Graal) tối ưu dần dựa trên profile thực tế lúc chạy; Native Image biên dịch toàn bộ sang mã máy từ trước lúc build nên khởi động gần như tức thì, không cần bộ biên dịch JIT hay nạp lớp động lúc chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nguyên lý closed-world assumption giới hạn những gì Native Image có thể xác định tại thời điểm build như thế nào?"
+        knowledge: "Ý nghĩa của giả định thế giới đóng (Closed-World Assumption): mọi lớp, phương thức và trường có thể được gọi ở runtime đều phải biết trước và nằm trên đường dẫn phân tích tại thời điểm build; do đó Native Image không hỗ trợ nạp class mới tùy ý qua mạng/file ở runtime, sửa đổi bytecode động hay gọi reflection/JNI/proxy chưa khai báo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích reachability analysis xác định lớp, method và field nào cần đưa vào executable như thế nào?"
+        knowledge: "Thuật toán phân tích khả năng tiếp cận (Points-to / Reachability Analysis): bắt đầu từ hàm main() và các điểm vào cấu hình sẵn, trình phân tích duyệt lặp đồ thị gọi phương thức và luồng kiểu dữ liệu (type flow) cho tới khi đạt điểm bất động (fixed point), chỉ giữ lại và biên dịch những lớp, phương thức, trường thực sự có thể chạm tới được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định các entry point và đường gọi khiến một thành phần Java được xem là reachable ra sao?"
+        knowledge: "Các nguồn khởi phát tính reachable trong Native Image: bao gồm phương thức main(), các lớp được khởi tạo ở build time (và đồ thị đối tượng tham chiếu từ Image Heap), các hàm đăng ký trong JNI/Reflection/Proxy/Serialization metadata, cùng các điểm vào do framework AOT (Spring/Quarkus/Micronaut) sinh mã tường minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân tích vì sao một class có trong classpath nhưng vẫn có thể bị loại khỏi native executable như thế nào?"
+        knowledge: "Nguyên nhân cắt tỉa mã (dead-code elimination) theo reachability: đưa JAR vào classpath chỉ giúp công cụ nhìn thấy bytecode chứ không tự động đóng gói tất cả; nếu không có nhánh gọi tĩnh trực tiếp từ main() hoặc không khai báo trong reachability metadata (như gọi qua Class.forName(name)), trình phân tích xem class đó là unreachable và loại bỏ hoàn toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý tính năng nạp class hoặc gọi method bằng tên ở runtime khi static analysis không thể suy ra mục tiêu như thế nào?"
+        knowledge: "Hai hướng xử lý truy cập động dưới cơ chế closed-world: giữ nguyên gọi động bằng cách khai báo tường minh vào tệp cấu hình reachability metadata (reflect-config.json / reachability-metadata.json) hoặc tự động hóa qua Tracing Agent; tốt hơn nữa là tái cấu trúc/dùng xử lý AOT tại build time để thay thế gọi bằng tên thành lời gọi tĩnh trực tiếp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt code reachable với resource hoặc metadata cần được đóng gói riêng trong Native Image ra sao?"
+        knowledge: "Phân tách mã thực thi và tài nguyên tĩnh: code reachable là bytecode Java được biên dịch thành mã máy; các tệp cấu hình, chứng chỉ, template hay bảng chuỗi không phải mã nguồn trong JAR (resources) không được đưa vào executable mặc định trừ khi khai báo qua resource-config.json; còn metadata đóng vai trò chỉ dẫn cho trình phân tích giữ lại các thực thể động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ mô tả các bước chính từ phân tích bytecode, tối ưu hóa đến liên kết executable native như thế nào?"
+        knowledge: "Chuỗi giai đoạn trong lệnh native-image: khởi tạo các lớp chỉ định build-time -> phân tích reachability đa luồng và xây dựng Image Heap (snapshot đối tượng static) -> tối ưu hóa và biên dịch Graal AOT từng method thành object code -> liên kết (linking) với Substrate VM runtime (GC, thread, signal, JNI) và thư viện hệ thống qua trình liên kết native (ld/clang/MSVC)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác định những thành phần build host cần có để tạo Native Image trên Linux, Windows hoặc macOS ra sao?"
+        knowledge: "Yêu cầu toolchain trên máy build (build host): bên cạnh GraalVM JDK có công cụ native-image và lượng RAM/CPU đủ lớn (thường nhiều GB RAM cho phân tích điểm cố định), Linux cần bộ C compiler/linker và thư viện header (gcc, glibc-devel, zlib-devel); macOS cần Xcode Command Line Tools; Windows cần Visual Studio Build Tools (MSVC cl.exe và Windows SDK chạy từ Developer Command Prompt)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ đánh giá giới hạn khi build executable cho hệ điều hành hoặc kiến trúc CPU khác với build host như thế nào?"
+        knowledge: "Hạn chế cross-compilation của GraalVM Native Image: native-image tạo tệp nhị phân đặc thù cho đúng hệ điều hành và kiến trúc CPU (x86_64/aarch64) của build host và không hỗ trợ cross-OS/cross-arch một cách tổng quát như Java bytecode; để phát hành đa nền tảng cần dùng runner CI tương ứng từng OS/kiến trúc hoặc container build qua QEMU/multi-arch runner."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ phân biệt executable native độc lập với một chương trình vẫn phụ thuộc shared libraries hoặc thư viện hệ thống ra sao?"
+        knowledge: "Phân biệt liên kết tĩnh và liên kết động trên Native Image: mặc định binary vẫn liên kết động tới thư viện chuẩn C (glibc/libm/libz/libpthread) trên máy đích nên có thể lỗi khi chạy trên distro khác phiên bản glibc hoặc Alpine musl; cờ --static (kết hợp musl) tạo binary hoàn toàn tự chứa, còn --static-nolibc giữ liên kết động riêng với libc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ xác định cách quản lý tương thích giữa GraalVM JDK, Native Image toolchain và compiler/linker trên máy build như thế nào?"
+        knowledge: "Đồng bộ bộ ba biên dịch trên CI và máy dev: cố định phiên bản GraalVM JDK cụ thể (qua SDKMAN, container image chuẩn hoặc toolchain plugin), bảo đảm kiến trúc và phiên bản C compiler/linker (gcc/glibc hoặc MSVC) khớp với môi trường triển khai mục tiêu (target container base image) để tránh lỗi ABI hoặc ký hiệu thiếu lúc chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Đánh đổi Hiệu năng, Bộ nhớ, GC và Lựa chọn Workload"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn giữa Native Image và JVM deployment cho một dịch vụ Java dựa trên đặc điểm workload nào?"
+        knowledge: "Khung quyết định giữa Native Image và JVM: ưu tiên Native Image khi cần khởi động tức thì (CLI, serverless/FaaS, scale-to-zero) hoặc tối ưu mật độ RAM trên nhiều microservice nhỏ; ưu tiên JVM truyền thống cho dịch vụ chạy dài ngày có tải CPU cao liên tục cần tối đa thông lượng (peak throughput) nhờ JIT PGO động, hoặc hệ thống phụ thuộc plugin nạp động ở runtime."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao Native Image thường cải thiện startup và footprint nhưng không mặc định nhanh hơn JVM ở mọi workload như thế nào?"
+        knowledge: "Cơ chế hiệu năng hai mặt của AOT so với JIT: Native Image bỏ qua bước nạp lớp, khởi tạo nhiều lớp từ build time và không chạy JIT compiler nên startup đạt mức mili-giây và RSS thấp; tuy nhiên trong tác vụ chạy lâu, JIT trên JVM dùng thông tin profiling thực tế lúc chạy (speculative optimization, devirtualization động) để đạt peak throughput và độ trễ đuôi tốt hơn AOT mặc định (trừ khi dùng PGO của GraalVM)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân tích đánh đổi giữa thời gian build dài, kích thước binary và tối ưu hóa runtime như thế nào?"
+        knowledge: "Tam giác đánh đổi trong quy trình AOT: phân tích toàn cục closed-world và tối ưu hóa mã máy tốn nhiều phút và hàng GB RAM mỗi lần build (làm chậm vòng lặp phát triển nếu build native liên tục); mức tối ưu -O2/-O3 hay PGO giúp tăng tốc độ chạy nhưng kéo dài thêm thời gian biên dịch và có thể làm tăng kích thước executable."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế phép đo công bằng để so sánh startup time, steady-state throughput và peak memory giữa native executable với JVM ra sao?"
+        knowledge: "Nguyên tắc benchmark đối chứng công bằng: đo startup từ lúc gọi tiến trình tới lúc endpoint sẵn sàng phục vụ request đầu tiên (TTFR); tách riêng giai đoạn warmup của JVM khỏi steady-state throughput để đo hiệu năng bền vững; đo tổng RSS thực tế của tiến trình (chứ không chỉ JVM -Xmx) trong cùng giới hạn CPU/RAM container và cùng cấu hình GC hợp lý."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định ảnh hưởng của warmup và JIT compilation đến kết quả benchmark ứng dụng Java như thế nào?"
+        knowledge: "Tác động của pha làm nóng (Warmup) lên benchmark: ở các giây/phút đầu tiên, JVM vừa phục vụ request vừa chạy C1/C2 JIT compiler và nạp class nên CPU tăng cao và P99 latency xấu hơn nhiều so với trạng thái ổn định; ngược lại Native Image đạt hiệu năng ổn định ngay từ request đầu tiên nên nếu đo quá ngắn sẽ thiên lệch cho Native, còn đo dài sau warmup cần xét kỹ kịch bản chạy thật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá mức tiêu thụ RSS, heap và native memory khi chạy Native Image trong container theo cách nào?"
+        knowledge: "Cơ cấu bộ nhớ của Native Image trong container: không còn khu vực Metaspace, Code Cache lớn cho JIT hay bộ nhớ cho trình biên dịch C2 nên overhead non-heap giảm mạnh; tổng RSS gồm vùng Image Heap ánh xạ từ tệp thực thi, Java Heap runtime, stack các thread và bộ nhớ native (JNI/direct buffers); cần theo dõi RSS thực tế so với cgroup limit (-Xmx / -XX:MaxRAMPercentage)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn garbage collector phù hợp cho Native Image dựa trên latency, throughput và giới hạn bộ nhớ ra sao?"
+        knowledge: "Các lựa chọn GC trên GraalVM Native Image: Serial GC (mặc định ở bản Community) phù hợp container nhỏ, heap thấp và tối giản kích thước runtime; G1 GC (hỗ trợ trên bản Enterprise/Oracle GraalVM) phù hợp heap lớn cần kiểm soát pause time tốt hơn; Epsilon GC (no-op) chỉ dùng cho tác vụ cực ngắn không cần thu gom rác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Reachability Metadata, Reflection và Tracing Agent"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao một ứng dụng chạy được trên JVM có thể gặp lỗi khi chuyển sang Native Image như thế nào?"
+        knowledge: "Nguyên nhân bất tương thích từ chuyển dịch ngữ nghĩa tĩnh: JVM giải quyết nạp lớp, reflection, dynamic proxy, serialization và class initialization hoàn toàn động lúc chạy; khi đưa vào Native Image, những đường gọi không nhìn thấy bằng phân tích tĩnh hoặc không có reachability metadata sẽ bị loại bỏ, gây ClassNotFoundException/NoSuchMethodException hoặc lỗi khởi tạo lớp lúc chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định những thư viện hoặc framework sử dụng reflection, dynamic proxy và classpath scanning có rủi ro tương thích ra sao?"
+        knowledge: "Nhóm tính năng Java có rủi ro cao với AOT: DI container quét annotation ở runtime, ORM/validation/JSON mapper dùng reflection đọc getter/field, thư viện RPC/AOP tạo JDK Dynamic Proxy hoặc sinh bytecode (CGLIB/ByteBuddy) lúc chạy, và cơ chế quét classpath tìm plugin; cần kiểm tra xem thư viện đã có AOT processor hay metadata trong GraalVM Reachability Metadata Repository chưa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ mô tả cách reflection làm reachability analysis khó xác định class và method cần giữ lại như thế nào?"
+        knowledge: "Giới hạn phân tích luồng dữ liệu với Reflection: khi code truyền tên lớp/phương thức từ biến chuỗi động, tệp cấu hình hoặc kết quả tính toán (như Class.forName(str).getMethod(m)), trình phân tích tĩnh không thể suy luận chắc chắn đích đến trong vô số chuỗi khả dĩ, buộc phải loại trừ để tránh phình nhị phân trừ khi được khai báo metadata."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế reflection metadata để cho phép truy cập constructor, method hoặc field được gọi động ra sao?"
+        knowledge: "Cấu trúc khai báo reflection metadata (reflect-config.json / mục reflection trong reachability-metadata.json): liệt kê tên lớp đầy đủ kèm cờ quyền tối thiểu cần mở (allDeclaredConstructors, allPublicMethods, fields cụ thể hoặc condition như typeReached) để giữ đúng thành phần cần thiết mà không làm phình kích thước executable."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt metadata cho reflection với metadata cho resource, serialization, JNI và dynamic proxy như thế nào?"
+        knowledge: "Năm nhóm cấu hình trong Reachability Metadata: reflection (reflect-config.json) mở truy cập động constructor/method/field; resources (resource-config.json) đóng gói tệp tĩnh và ResourceBundle; serialization (serialization-config.json) hỗ trợ tuần tự hóa ObjectInputStream/OutputStream; JNI (jni-config.json) khai báo lớp/hàm Java gọi từ C; proxy (proxy-config.json) liệt kê tổ hợp interface cho JDK Dynamic Proxy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lựa chọn khai báo reflection metadata tường minh hay dùng tracing agent để thu thập cấu hình từ ứng dụng ra sao?"
+        knowledge: "Kết hợp hai phương pháp tạo metadata: dùng Tracing Agent để tự động thu thập nhanh bộ cấu hình nền cho ứng dụng phức tạp có nhiều thư viện chưa rõ nội bộ; dùng khai báo tường minh (file JSON hoặc API điều kiện/RuntimeHints của framework) để tinh gọn, loại bỏ dư thừa và bảo đảm bao phủ các nhánh lỗi hiếm gặp chưa chạy qua agent."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giải thích Native Image tracing agent quan sát những hoạt động runtime nào để tạo metadata như thế nào?"
+        knowledge: "Cơ chế ghi nhận của agentlib:native-image-agent: gắn làm JVMTI agent vào quá trình chạy ứng dụng trên JVM thông thường, chặn và ghi nhận mọi cuộc gọi thực tế tới Java Reflection API, Class.forName, ClassLoader.getResource, Proxy.newProxyInstance, ObjectStream và JNI lookup để xuất ra bộ tệp JSON cấu hình tương ứng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ tổ chức chạy tracing agent qua các luồng nghiệp vụ và bộ test đại diện để hạn chế metadata bị thiếu ra sao?"
+        knowledge: "Chiến lược tăng độ phủ khi chạy Tracing Agent: kích hoạt agent trên toàn bộ bộ integration test, các kịch bản happy path lẫn nhánh xử lý ngoại lệ, kết nối database thật/testcontainers, serialization các biến thể payload và dùng chế độ config-merge-dir để cộng dồn dữ liệu từ nhiều lần chạy khác nhau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ đánh giá rủi ro khi tracing agent chỉ quan sát được những nhánh code đã chạy trong quá trình ghi nhận như thế nào?"
+        knowledge: "Điểm mù động (coverage gap) của Tracing Agent: vì agent chỉ ghi lại những gì thực sự được thực thi trong phiên chạy JVM, bất kỳ nhánh rẽ nào không đi qua (như xử lý lỗi hiếm gặp, tính năng theo cấu hình môi trường prod hoặc tùy chọn CLI ít dùng) sẽ thiếu metadata và gây lỗi khi chạy native executable; do đó không thể phó mặc 100% cho agent mà không review và test trên native binary."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ hợp nhất và rà soát các file metadata được tracing agent tạo ra giữa nhiều môi trường như thế nào?"
+        knowledge: "Quy trình gộp và chuẩn hóa metadata: sử dụng tham số config-merge-dir của tracing agent hoặc công cụ native-image-configure để hợp nhất cấu hình từ nhiều phiên chạy/hệ điều hành, sau đó review loại bỏ các lớp đặc thù của test framework (JUnit/Mockito), lớp phụ thuộc môi trường local và kiểm tra điều kiện typeReached."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ quản lý reachability metadata của thư viện bên thứ ba khi phiên bản dependency thay đổi ra sao?"
+        knowledge: "Quản trị vòng đời metadata cho thư viện ngoài: ưu tiên sử dụng GraalVM Reachability Metadata Repository chính thức tích hợp sẵn trong Native Build Tools (tự động khớp theo group/artifact/version), kiểm thử lại toàn bộ bộ test native ngay khi nâng cấp dependency và duy trì override cục bộ có tài liệu hóa nếu thư viện mới đổi cơ chế reflection."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Tích hợp Mã Native với JNI và Foreign Function & Memory API"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cách Native Image xử lý JNI và vì sao native method cùng lớp được truy cập từ native code cần metadata phù hợp như thế nào?"
+        knowledge: "Cơ chế hỗ trợ JNI trên Native Image: các hàm Java khai báo từ khóa native được nối với thư viện C/C++ thông qua lớp tương thích JNI của Substrate VM; tuy nhiên vì mã C tra cứu lớp, method ID và field ID Java bằng tên chuỗi thông qua JNIEnv (FindClass, GetMethodID, GetFieldID), trình phân tích tĩnh không thể thấy được các cuộc gọi ngược này nếu thiếu cấu hình jni-config.json."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định những lớp, method hoặc field cần khai báo khi Java gọi hàm C qua JNI ra sao?"
+        knowledge: "Phân định hai chiều gọi trong jni-config.json: các phương thức Java đánh dấu native được static analysis nhận diện chiều đi xuống C tự động (nếu reachable), nhưng mọi lớp, constructor, method hay field Java mà mã C gọi ngược lại (callback, dựng đối tượng kết quả, ném Exception Java từ C) hoặc hàm ngoại lệ truy cập động đều phải khai báo tường minh trong JNI metadata."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân tích lỗi UnsatisfiedLinkError hoặc lỗi nạp shared library khi chạy native executable bằng những bước nào?"
+        knowledge: "Quy trình chẩn đoán lỗi nạp thư viện JNI trên Native Image: kiểm tra tên và đường dẫn thư viện động (.so/.dll/.dylib) trong java.library.path hoặc cơ chế giải nén từ resource của JAR (cần resource-config.json để đóng gói file .so); kiểm tra kiến trúc CPU và phụ thuộc chéo của thư viện qua ldd/objdump; và xác minh ký hiệu hàm C khớp chuẩn tên JNI hoặc đã khai báo trong jni-config.json."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt cấu hình JNI với cấu hình cho Java Foreign Function and Memory API khi tích hợp mã native như thế nào?"
+        knowledge: "So sánh tích hợp native truyền thống (JNI) và Project Panama (Foreign Function & Memory API): JNI dùng thư viện cầu nối C và jni-config.json; FFM API cho phép Java gọi trực tiếp hàm C và quản lý bộ nhớ ngoài heap an toàn bằng MemorySegment/Linker, nhưng trên Native Image đòi hỏi đăng ký danh sách downcall/upcall method descriptors trước lúc build (qua reachability-metadata / foreign-config) và bật cờ hỗ trợ tương ứng tùy phiên bản GraalVM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế kiểm thử cho thư viện JNI trên đúng hệ điều hành và kiến trúc mà executable sẽ triển khai ra sao?"
+        knowledge: "Chiến lược kiểm thử đa nền tảng cho mã JNI trong Native Image: không chỉ test trên máy dev khác OS/CPU hoặc chạy trên JVM, mà phải build và chạy bộ kiểm thử native thực tế bên trong container/máy đích đúng hệ điều hành, phiên bản libc (glibc vs musl) và kiến trúc (x86_64/arm64), kiểm tra nạp thư viện, callback hai chiều, xử lý ngoại lệ từ C và phát hiện rò rỉ bộ nhớ native."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Resources, Serialization, Dynamic Proxy và ServiceLoader"
+    questions:
+      - index: 0
+        question: "Bạn sẽ khai báo resource metadata để đóng gói file cấu hình, template, chứng thư hoặc dữ liệu tĩnh vào native executable như thế nào?"
+        knowledge: "Cơ chế đóng gói tài nguyên tĩnh vào Image: mặc định Native Image không tự động sao chép các tệp không phải bytecode từ JAR vào executable; phải khai báo mẫu đường dẫn (regex hoặc glob) trong resource-config.json (mục resources.includes) hoặc dùng cờ build -H:IncludeResources=... để mã ứng dụng đọc được qua ClassLoader.getResourceAsStream() ở runtime."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ chẩn đoán tình huống ứng dụng tìm thấy resource trên JVM nhưng không tìm thấy sau khi build Native Image ra sao?"
+        knowledge: "Các nguyên nhân phổ biến gây mất resource ở bản Native: tệp không khớp mẫu trong resource-config.json (hay sai dấu gạch chéo / tiền tố đường dẫn), tệp bị loại bỏ bởi exclude pattern, mã nguồn dùng đường dẫn filesystem tương đối (new File(\"src/...\")) thay vì ClassLoader classpath resource, hoặc đang dùng tính năng quét toàn bộ thư mục/package trên classpath vốn không hoạt động trong Image Heap."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ lựa chọn include pattern và exclude pattern cho resources để tránh bỏ sót file cần thiết hoặc đóng gói dư thừa như thế nào?"
+        knowledge: "Nguyên tắc thiết kế mẫu lọc tài nguyên tinh gọn: chỉ include chính xác thư mục/phần mở rộng thực sự cần lúc chạy (như \\Qapplication.yml\\E, templates/.*\\.html, keystore\\.p12), kết hợp excludes loại bỏ tệp nguồn, tài liệu, tệp kiểm thử hay thư viện native của OS khác khỏi bị nhồi vào binary làm phình kích thước executable."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định ảnh hưởng của classpath resource, filesystem path và resource bundle đến cấu hình Native Image ra sao?"
+        knowledge: "Phân biệt ba nguồn tài nguyên khi chuyển sang Native Image: Classpath resource đóng gói cố định vào bên trong binary qua resource-config.json (thích hợp dữ liệu bất biến); Filesystem path đọc động từ đĩa ngoài executable ở runtime (thích hợp file cấu hình môi trường/secret mount vào container); ResourceBundle đa ngôn ngữ cần khai báo riêng trong mục bundles của metadata."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý ResourceBundle và locale data khi ứng dụng native cần hỗ trợ nhiều ngôn ngữ như thế nào?"
+        knowledge: "Cấu hình quốc tế hóa (i18n) trên Native Image: mặc định Native Image chỉ đóng gói một số locale tối thiểu để tiết kiệm dung lượng; cần khai báo danh sách tên ResourceBundle trong mục bundles của resource-config.json (cùng tệp .properties tương ứng nếu không phải class bundle) và chỉ định các locale cần hỗ trợ bằng cờ build -H:IncludeLocales=... (hoặc -H:+IncludeAllLocales khi cần đủ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế metadata cho Java serialization hoặc framework serialization dựa trên reflection để tránh lỗi runtime như thế nào?"
+        knowledge: "Phân biệt hai loại tuần tự hóa trong Native Image: Java Serialization chuẩn (ObjectInputStream/ObjectOutputStream) yêu cầu đăng ký từng lớp Serializable vào serialization-config.json để Substrate VM sinh mã đọc/ghi trường hợp lệ; các framework JSON/YAML như Jackson/Gson dựa trên Reflection thì cần reflection metadata (hoặc framework AOT hints) cho constructor, getter/setter và trường của DTO."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định yêu cầu metadata khi ứng dụng sử dụng dynamic proxy hoặc tạo proxy class trong runtime ra sao?"
+        knowledge: "Giới hạn với Proxy ở chế độ AOT: JDK Dynamic Proxy (java.lang.reflect.Proxy) không thể tự sinh class mới lúc chạy trong Native Image; thay vào đó mọi tổ hợp danh sách interface truyền vào Proxy.newProxyInstance phải được khai báo trước trong proxy-config.json để native-image tạo sẵn lớp proxy tại build time; còn các proxy sinh bytecode trực tiếp (CGLIB/ByteBuddy) phải chuyển sang tạo lúc build hoặc tái cấu trúc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân tích rủi ro với ServiceLoader và cơ chế plugin khi danh sách implementation được xác định động như thế nào?"
+        knowledge: "Cơ chế hỗ trợ ServiceLoader của GraalVM: nếu lời gọi ServiceLoader.load(MyService.class) có thể suy luận tĩnh tại build time, native-image hỗ trợ tự động đọc tệp META-INF/services/MyService và đưa các lớp cài đặt vào reachability; tuy nhiên nếu tên interface truyền động, plugin nạp từ JAR ngoài lúc chạy, hoặc constructor lớp cài đặt dùng reflection gián tiếp sẽ bị thiếu nếu không có metadata/AOT."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ lựa chọn cách giới hạn danh sách plugin được hỗ trợ để giữ closed-world assumption mà vẫn đáp ứng nhu cầu mở rộng ra sao?"
+        knowledge: "Mô hình mở rộng tương thích Closed-World: từ bỏ việc thả tệp JAR plugin động vào thư mục khi ứng dụng đã chạy; thay vào đó đóng gói tập plugin đã chọn vào classpath tại bước build (tạo bản phân phối chuyên biệt qua Maven/Gradle profile), bật/tắt plugin bằng cấu hình runtime (feature flags/properties), hoặc tách plugin thành tiến trình/dịch vụ ngoài giao tiếp qua gRPC/HTTP/FFM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Khởi tạo Lớp (Class Initialization) Build-Time vs Runtime"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích khác biệt giữa class initialization tại build time và tại runtime trong Native Image như thế nào?"
+        knowledge: "Hai thời điểm chạy khối static initializer (<clinit>) trong Native Image: Build-time initialization chạy ngay trên máy build trong quá trình tạo executable và lưu trực tiếp các biến/đối tượng static kết quả vào Image Heap (không chạy lại khi app khởi động); Runtime initialization trì hoãn <clinit> đến lần truy cập đầu tiên khi binary thực thi thật ở môi trường đích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định những class nào an toàn để khởi tạo ở build time dựa trên trạng thái static và side effect ra sao?"
+        knowledge: "Tiêu chí xác định lớp an toàn cho --initialize-at-build-time: lớp chỉ tính toán hằng số thuần túy, bảng tra cứu tĩnh, enum hoặc cấu hình bất biến không phụ thuộc vào môi trường chạy; không thực hiện tác vụ I/O, không đọc biến môi trường/tệp tin runtime, không tạo thread nền, không mở socket và không lưu trữ con trỏ/tài nguyên hệ điều hành vào biến static."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân tích nguy cơ khi build-time initialization đóng băng timestamp, random seed, locale hoặc thông tin môi trường vào executable như thế nào?"
+        knowledge: "Bẫy \"đóng băng trạng thái build\" (stale state in Image Heap): nếu một lớp khởi tạo ở build time lưu sẵn Instant.now(), SecureRandom seed, InetAddress.getLocalHost(), Locale.getDefault() hoặc System.getenv(...) vào trường static, mọi lần chạy executable sau này trên mọi container khác nhau sẽ nhận lại đúng giá trị cũ tại thời điểm build trên CI, gây lỗi bảo mật hoặc sai nghiệp vụ nghiêm trọng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý class có static initializer tạo thread, mở socket hoặc đọc cấu hình runtime khi build Native Image ra sao?"
+        knowledge: "Cách xử lý khối static có side effect hệ thống: trình biên dịch native-image sẽ báo lỗi nghiêm cấm nếu phát hiện Thread đang chạy hoặc đối tượng FileDescriptor/Socket bị giữ lại trong Image Heap; giải pháp là cấu hình --initialize-at-run-time cho lớp đó (hoặc gói package chứa nó) hoặc tái cấu trúc code chuyển việc khởi tạo tài nguyên runtime từ khối static sang phương thức khởi chạy tường minh sau main()."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn cấu hình initialize-at-build-time và initialize-at-run-time để cân bằng startup với tính đúng đắn như thế nào?"
+        knowledge: "Nguyên tắc cấu hình khởi tạo lớp an toàn và tối ưu: từ các bản GraalVM mới, mặc định lớp người dùng được khởi tạo ở runtime để đảm bảo tính đúng đắn; chỉ đánh dấu --initialize-at-build-time cho các lớp thuần túy hoặc lớp được framework AOT chứng minh an toàn (như logger bridge, bảng hằng số nặng) để rút ngắn thời gian khởi động mà không làm rò trạng thái tĩnh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ điều tra lỗi liên quan đến object hoặc trạng thái static được tạo trong build time nhưng không hợp lệ khi chạy ở môi trường khác ra sao?"
+        knowledge: "Quy trình truy vết lỗi khởi tạo sai thời điểm: đọc thông báo lỗi của native-image (thường liệt kê chuỗi phụ thuộc gây khởi tạo lớp ngoài dự kiến khi dùng --trace-class-initialization=<ClassName> hoặc báo lỗi đối tượng không hợp lệ trong Image Heap), tìm lớp nào đã kích hoạt <clinit> của lớp kia ở build time và ép lớp phụ thuộc chuyển sang --initialize-at-run-time."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giải thích vai trò của build-time class initialization trong việc giảm công việc khởi động của ứng dụng như thế nào?"
+        knowledge: "Cơ chế tăng tốc startup nhờ Image Heap: khi một lớp được khởi tạo ở build time, toàn bộ chi phí phân tích cấu hình tĩnh, dựng bảng tra cứu hay khởi tạo cấu trúc dữ liệu bất biến được hoàn thành trước; lúc chạy executable, hệ điều hành chỉ cần ánh xạ trực tiếp vùng Image Heap từ tệp thực thi vào bộ nhớ (mmap) trong vài mili-giây và bỏ qua bước chạy lại <clinit>."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ kiểm thử tính nhất quán của class initialization khi executable chạy trên nhiều timezone, locale và cấu hình môi trường như thế nào?"
+        knowledge: "Kịch bản kiểm thử tính độc lập môi trường của cùng một binary: lấy một tệp executable đã build sẵn trên CI, chạy kiểm thử nó trong các container thiết lập biến môi trường TZ, LANG/LC_ALL, biến cấu hình app và entropy/hostname khác biệt hoàn toàn với máy build, xác nhận timestamp, định dạng số/tiền tệ, kết nối và random ID thay đổi đúng theo môi trường runtime."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Tích hợp Build Tool, CI/CD và Framework AOT"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cấu hình native-image build trong Maven hoặc Gradle để tái lập được executable giữa máy cá nhân và CI như thế nào?"
+        knowledge: "Chuẩn hóa build Native Image trong Maven/Gradle bằng GraalVM Native Build Tools plugin (native-maven-plugin / org.graalvm.buildtools.native): ghim chặt phiên bản GraalVM JDK, plugin và Reachability Metadata Repository trong file cấu hình build, dùng profile riêng cho nativeCompile/nativeTest và chạy build trong container chuẩn hóa (như Buildpacks/Docker multi-stage) để đảm bảo kết quả nhất quán giữa dev và CI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt plugin tích hợp Native Image của framework với việc gọi native-image trực tiếp trong quy trình build ra sao?"
+        knowledge: "Phân tách hai lớp công cụ build: gọi lệnh native-image trực tiếp chỉ biên dịch tập JAR/classpath và metadata thủ công hiện có; các plugin tích hợp của framework (Spring Boot AOT, Quarkus, Micronaut) chạy thêm pha xử lý AOT trước khi gọi native-image để sinh mã khởi tạo bean, cấu hình proxy/reflection hints và tự động gộp metadata của hệ sinh thái."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ lựa chọn các cấu hình compiler, linker và build arguments để phù hợp với môi trường triển khai như thế nào?"
+        knowledge: "Tinh chỉnh buildArgs của native-image theo môi trường đích: chọn kiến trúc CPU mục tiêu (-march=compatibility cho đa dạng máy ảo cloud hay -march=native trên phần cứng cố định), chế độ liên kết (--static hoặc --static-nolibc cho container tối giản), mức tối ưu (-O2/-Ob quick-build chỉ dùng khi dev/test), và cấu hình bảo mật/tài nguyên build (-J-Xmx, --enable-url-protocols=https)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ tổ chức cache dependency và build artifact để giảm thời gian build native trong CI mà vẫn giữ tính tái lập ra sao?"
+        knowledge: "Tối ưu tốc độ CI cho Native Build nặng tài nguyên: tách bước test JVM nhanh chạy mỗi commit khỏi bước build native (chỉ chạy trên PR merge/release hoặc khi đổi metadata), cache kho Maven/Gradle và lớp Docker builder có sẵn GraalVM + compiler, sử dụng quick-build mode (-Ob) cho môi trường kiểm thử nhanh và cấp runner CI nhiều nhân CPU cùng RAM lớn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định những thông tin build nào cần lưu cùng executable để truy nguyên phiên bản source, dependency và toolchain như thế nào?"
+        knowledge: "Truy xuất nguồn gốc cho bản build AOT: gắn metadata phiên bản (Git commit SHA, build timestamp, phiên bản GraalVM JDK và SBOM danh sách dependency) vào tệp manifest/resource hoặc thông tin phiên bản ứng dụng, kết hợp lưu trữ các tệp reachability metadata và build report (build-artifacts.json) làm CI artifact để đối chiếu khi có sự cố production."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ tích hợp Native Image với Spring Boot, Quarkus hoặc Micronaut theo các cơ chế hỗ trợ và giới hạn nào?"
+        knowledge: "Cơ chế AOT của các framework Java hiện đại: Micronaut và Quarkus sinh mã DI/cấu hình tại compile time (annotation processing/bytecode transformation) nên tự nhiên gần với closed-world; Spring Boot 3+ chạy pha process-aot chuyển đổi BeanDefinitions thành mã Java tĩnh và tạo RuntimeHints; tuy nhiên vẫn bị giới hạn với cấu hình đổi kiểu bean động ở runtime hay các thư viện ngoài chưa có hints."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân tích vì sao framework AOT processing có thể giảm nhu cầu cấu hình reflection thủ công nhưng không loại bỏ mọi vấn đề dynamic feature như thế nào?"
+        knowledge: "Giới hạn của Framework AOT Engine: bộ xử lý AOT chỉ hiểu các annotation và cơ chế nội bộ của chính framework (như @Component, @RestController, Spring Data); nó không thể tự động suy luận các lời gọi reflection tùy ý trong code nghiệp vụ tự viết, thư viện bên thứ ba không tích hợp, hoặc điều kiện cấu hình thay đổi hoàn toàn cấu trúc bean sau khi build."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ kiểm tra compatibility của thư viện Java trước khi quyết định đưa nó vào ứng dụng Native Image ra sao?"
+        knowledge: "Quy trình đánh giá thư viện cho dự án Native Image: kiểm tra danh sách hỗ trợ chính thức trong GraalVM Reachability Metadata Repository và tài liệu của framework đang dùng; rà soát mã nguồn/dependency xem có dùng CGLIB, bytecode generation lúc chạy, Unsafe nội bộ hay JNI đặc thù không; sau đó dựng bài test native cô lập (nativeTest) để xác nhận trước khi chốt kiến trúc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xử lý dependency sử dụng reflection nội bộ hoặc bytecode generation khi không có reachability metadata sẵn có như thế nào?"
+        knowledge: "Giải pháp khi thư viện thiếu metadata sẵn: bước đầu chạy Tracing Agent qua các ca sử dụng thực tế của thư viện để sinh cấu hình nền, rồi tinh chỉnh bằng tay (hoặc đăng ký qua RuntimeHints/Feature); nếu thư viện bắt buộc sinh class bytecode động lúc chạy (runtime codegen không có chế độ AOT), phải tìm giải pháp thay thế bằng thư viện tương thích AOT."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác định cách cập nhật metadata khi nâng cấp framework hoặc thư viện làm thay đổi đường gọi động ra sao?"
+        knowledge: "Quy trình bảo trì metadata khi nâng cấp dependency: đồng bộ nâng cấp phiên bản GraalVM Reachability Metadata Repository tương ứng với bản thư viện mới, chạy lại Tracing Agent trên integration tests để phát hiện tên lớp/method nội bộ mới phát sinh hoặc đã đổi tên, rà soát diff metadata trong Git và thực thi bộ kiểm thử nativeTest bắt buộc trên CI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Chẩn đoán Lỗi Biên dịch/Runtime và Kiểm thử Tương thích Native Image"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt lỗi phát sinh trong quá trình native compilation với lỗi chỉ xuất hiện khi chạy executable như thế nào?"
+        knowledge: "Hai giai đoạn lỗi đặc trưng của Native Image: lỗi lúc biên dịch (build-time) xảy ra khi native-image phát hiện vi phạm ràng buộc AOT (như static initializer giữ thread/socket trong Image Heap, thiếu thư viện hệ thống khi link, hoặc lỗi cú pháp metadata JSON); lỗi lúc chạy (runtime) xảy ra khi binary build thành công nhưng thiếu metadata dẫn tới thiếu class/method/resource hoặc lỗi đường dẫn môi trường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ sử dụng build output, call tree hoặc báo cáo reachability để tìm nguyên nhân một class hay method bị loại bỏ ra sao?"
+        knowledge: "Công cụ nội quan lúc build của GraalVM Native Image: kiểm tra thống kê các giai đoạn trong output của native-image, bật cờ chẩn đoán như -H:+PrintAnalysisCallTree (xuất cây gọi phương thức reachable) hoặc -H:+DashboardAll để đối chiếu xem một lớp/phương thức có nằm trong đồ thị tiếp cận không và chuỗi gọi nào đã kéo một lớp ngoài dự kiến vào Image."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ điều tra lỗi runtime do thiếu reflection metadata bằng cách thu thập stack trace và xác định điểm truy cập động như thế nào?"
+        knowledge: "Quy trình truy vết lỗi thiếu metadata khi chạy binary: bắt ngoại lệ lúc chạy (ClassNotFoundException, NoSuchMethodException, NoSuchFieldException, MissingReflectionRegistrationError ở GraalVM mới hoặc kết quả JSON rỗng do mapper bỏ qua field), đọc stack trace để tìm dòng code gọi reflection/serialization động, đối chiếu với reflect-config.json để bổ sung đúng lớp và phương thức còn thiếu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế bộ test JVM và native chạy cùng dữ liệu đầu vào để phát hiện khác biệt hành vi giữa hai chế độ như thế nào?"
+        knowledge: "Kiểm thử song song đối chứng (differential testing JVM vs Native): sử dụng cùng một bộ integration tests (qua Native Build Tools nativeTest chạy JUnit trên binary thực tế), truyền cùng tập dữ liệu đầu vào biên (JSON nested, locale, regex, lỗi ngoại lệ, serialization) cho cả chế độ JVM chuẩn và native executable để phát hiện sớm sai lệch kết quả hoặc ngoại lệ ẩn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định những bài kiểm thử cần chạy trên executable thực tế thay vì chỉ dựa vào test suite chạy trên JVM ra sao?"
+        knowledge: "Những kịch bản bắt buộc phải test trên native executable thật: các luồng khởi động đọc cấu hình/resource thực tế, toàn bộ endpoint API (kiểm tra Jackson/validation reflection và dynamic proxy), kết nối HTTPS/TLS và JDBC driver, luồng serialization/ServiceLoader, xử lý tín hiệu tắt êm (SIGTERM) và các nhánh xử lý lỗi hiếm gặp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm tra khả năng tương thích của TLS, DNS, locale, timezone và filesystem khi chuyển ứng dụng sang Native Image như thế nào?"
+        knowledge: "Kiểm thử tích hợp môi trường hệ thống cho Native Image: xác minh hỗ trợ giao thức URL (--enable-url-protocols=https), đóng gói chứng chỉ gốc CA (cacerts) hoặc đường dẫn chứng chỉ hệ thống trong container tối giản, kiểm tra phân giải DNS và IPv4/IPv6, thử thay đổi biến TZ và Locale/ResourceBundle lúc chạy xem có phản ánh đúng thay vì bị đóng băng từ build time."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đánh giá ứng dụng sử dụng logging, JDBC driver hoặc serialization library cần metadata bổ sung nào trước khi build native ra sao?"
+        knowledge: "Điểm kiểm tra cho ba nhóm thư viện hạ tầng hay thiếu metadata: Logging (Logback/Log4j2 cần resource-config cho tệp cấu hình XML và reflection cho appender/layout); JDBC Driver (cần ServiceLoader/reflection cho Driver class, cấu hình charset/locale và cơ chế xác thực TLS/SASL); Serialization (Jackson/Protobuf/Avro cần reflection hoặc serialization metadata cho mọi DTO)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ chẩn đoán lỗi executable không khởi chạy do thiếu shared library hoặc sai kiến trúc CPU bằng những bước nào?"
+        knowledge: "Các bước chẩn đoán lỗi cấp hệ điều hành khi thực thi binary: kiểm tra định dạng kiến trúc và trình liên kết động bằng lệnh file <binary> và uname -m (phát hiện chạy nhầm x86_64 trên ARM64 hoặc thiếu dynamic linker musl/glibc với lỗi No such file or directory); dùng ldd <binary> trong đúng container đích để tìm thư viện .so bị thiếu (not found) hoặc lệch phiên bản GLIBC_x.xx."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt lỗi cấu hình môi trường runtime với giới hạn của Native Image khi một ứng dụng hoạt động khác nhau giữa container và máy chủ ra sao?"
+        knowledge: "Cô lập lỗi hạ tầng container so với lỗi AOT binary: chạy cùng một binary với cùng tệp cấu hình trên container và máy chủ đích, đối chiếu biến môi trường, tệp chứng chỉ CA/timezone (/etc/ssl/certs, /usr/share/zoneinfo), phiên bản libc (glibc vs musl), quyền tệp/mount và giới hạn RAM/cgroup; nếu chỉ hỏng khi thiếu biến/thư viện ngoài thì là lỗi môi trường, nếu hỏng ở reflection/build-time state thì là giới hạn Native Image."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xây dựng quy trình regression test cho metadata sau khi thay đổi dependency hoặc cập nhật GraalVM như thế nào?"
+        knowledge: "Cổng kiểm soát hồi quy metadata tự động trên CI: mỗi khi Dependabot/developer nâng phiên bản thư viện hoặc GraalVM JDK, pipeline CI bắt buộc phải build lại native image và chạy toàn bộ bộ nativeTest cùng smoke test khởi chạy container thực tế (kiểm tra endpoint chính, DB, TLS, serialization) trước khi cho phép hợp nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Debug, Tối ưu Binary, Triển khai Container và Tiêu chí Production"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá khả năng debug và thu thập stack trace của native executable so với ứng dụng chạy trên JVM ra sao?"
+        knowledge: "Đánh đổi về khả năng quan sát và gỡ lỗi ở runtime: trên JVM có thể gắn debugger JDWP, đọc heap dump (jmap), jstack và dùng JFR mặc định linh hoạt; trên Native Image, binary đã tối ưu hóa không hỗ trợ gắn JDWP truyền thống hay nạp agent động lúc chạy, muốn có stack trace đầy đủ số dòng hoặc debug bằng GDB cần biên dịch kèm thông tin debug (-g / DWARF) làm tăng kích thước binary, và tính năng JFR/heap dump hỗ trợ hạn chế hơn tùy phiên bản GraalVM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân tích các yếu tố ảnh hưởng đến kích thước native executable và lựa chọn cách giảm binary size mà không loại nhầm chức năng như thế nào?"
+        knowledge: "Các thành phần cấu thành dung lượng binary Native Image: mã máy biên dịch từ các lớp reachable, dữ liệu Image Heap, tài nguyên tĩnh đóng gói trong resource-config, thư viện Substrate VM và thông tin debug symbols; tối ưu kích thước an toàn bằng cách loại bỏ dependency thừa khỏi classpath, thu hẹp wildcard trong reflection/resource metadata, tránh -H:+IncludeAllLocales khi không cần và tách debug info riêng (strip hoặc -H:-IncludeNodeSourcePositions tùy nhu cầu stack trace)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định những giới hạn của Native Image đối với agent instrumentation, runtime bytecode generation và plugin không biết trước khi build ra sao?"
+        knowledge: "Những giới hạn kiến trúc không tương thích với Closed-World: không hỗ trợ gắn Java agent (-javaagent) làm biến đổi bytecode lúc khởi chạy (như APM/OpenTelemetry agent truyền thống — phải thay bằng thư viện đo lường tích hợp sẵn lúc build hoặc collector ngoài), không hỗ trợ sinh class bytecode động lúc chạy (CGLIB/Javassist runtime) và không thể nạp JAR plugin bên ngoài chưa biết lúc build."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế mô hình triển khai native executable trong container tối giản nhưng vẫn đáp ứng thư viện hệ thống và chứng thư cần thiết như thế nào?"
+        knowledge: "Thiết kế container image chuẩn sản xuất cho Native Image: dùng multi-stage Dockerfile (stage builder chứa GraalVM JDK và C toolchain lớn, stage runtime chỉ copy duy nhất tệp binary vào base image tối giản như Distroless cc/base hoặc scratch nếu build --static), nhưng bảo đảm vẫn giữ các tệp cần thiết như ca-certificates (cho TLS), tzdata (nếu dùng timezone động), libstdc++/zlib/glibc tương ứng và chạy dưới user non-root."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn Native Image cho CLI, serverless function hoặc microservice dựa trên startup, memory, throughput và thời gian build ra sao?"
+        knowledge: "Khung ra quyết định theo loại hình ứng dụng: CLI và Serverless/Scale-to-zero hưởng lợi tuyệt đối nhờ startup vài chục mili-giây và không cần JVM runtime; Microservice mật độ cao có ngân sách RAM eo hẹp phù hợp nếu chấp nhận thời gian build CI lâu và không dùng thư viện động phức tạp; các dịch vụ xử lý nặng dài hạn ưu tiên peak throughput hoặc cần Java agent động thường giữ trên JVM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết lập tiêu chí nghiệm thu về tính tương thích, hiệu năng, bảo mật, tính tái lập và chi phí build trước khi đưa Native Image vào production như thế nào?"
+        knowledge: "Bộ tiêu chí Production Readiness cho ứng dụng Native Image: Tương thích (100% nativeTest và kịch bản tích hợp TLS/DB/locale/serialization đạt trên binary thật); Hiệu năng (đạt SLA startup, RSS container và P99 latency/throughput đã kiểm chứng tải); Bảo mật (base image tối giản non-root, không đóng băng secret/seed build-time, có SBOM/quét CVE); Tái lập và Chi phí (build CI ổn định bằng toolchain ghim phiên bản với thời gian/RAM build trong ngân sách)."
+        answer: ""
+        readmeRelated: {anchorList: []}

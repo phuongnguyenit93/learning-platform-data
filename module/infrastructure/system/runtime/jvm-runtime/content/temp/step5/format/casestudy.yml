@@ -1,0 +1,482 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nạp lớp, classpath và tương thích bytecode JVM"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java khởi động thất bại sau khi thư viện dùng chung được nâng phiên bản, log báo NoClassDefFoundError dù class vẫn tồn tại trong JAR; nhóm phát triển cần phân tích classpath và quá trình nạp lớp."
+        resolve: "Kiểm tra classpath thực tế lúc chạy bằng `-Xlog:class+load=info` (hoặc `-verbose:class`) và chạy `mvn dependency:tree` / `jar tf` để phát hiện xung đột phiên bản JAR (dependency shadowing/split package) hoặc thiếu thư viện phụ thuộc bắc cầu của lớp đó lúc runtime, sau đó khóa phiên bản tương thích trong dependency management."
+        knowledge: "`NoClassDefFoundError` không chỉ do thiếu tệp `.class` trong JAR mà còn xảy ra khi lớp có mặt lúc biên dịch nhưng không tải được lúc chạy (do nạp nhầm phiên bản JAR trên classpath, thiếu dependency phụ thuộc khi link lớp hoặc khởi tạo tĩnh thất bại trước đó)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ chỉ gặp ExceptionInInitializerError ở lần gọi đầu tiên sau deploy, các lần gọi sau báo NoClassDefFoundError; đội vận hành cần xác định lỗi trong static initializer và trạng thái class sau lần khởi tạo thất bại."
+        resolve: "Truy ngược log khởi động tới lần gọi đầu tiên để đọc stack trace gốc của `ExceptionInInitializerError` (nguyên nhân thật nằm ở `Caused by:` bên trong khối `static {}` hoặc trường `static` thiếu cấu hình/kết nối DB lúc nạp lớp), sửa nguyên nhân gốc và khởi động lại JVM vì lớp đã bị đánh dấu hỏng vĩnh viễn."
+        knowledge: "Theo đặc tả JVM, khối khởi tạo tĩnh (`<clinit>`) chỉ chạy một lần duy nhất; nếu ném ngoại lệ tạo ra `ExceptionInInitializerError`, JVM đánh dấu lớp ở trạng thái lỗi khởi tạo (`erroneous`) và mọi lần tham chiếu tiếp theo tới lớp đó trong cùng classloader đều lập tức ném `NoClassDefFoundError`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một máy chủ ứng dụng redeploy nhiều lần nhưng Metaspace tăng sau mỗi lần, heap dump cho thấy classloader của phiên bản cũ vẫn được giữ bởi thread nền; nhóm SRE cần điều tra classloader leak."
+        resolve: "Chụp heap dump, dùng Eclipse MAT tìm các đối tượng `ClassLoader` cũ trong OQL/Dominator Tree và chạy `Path to GC Roots` (exclude weak/soft references) để xác định thread nền, `ThreadLocal`, JDBC `DriverManager` hoặc `ShutdownHook` đang giữ tham chiếu tới classloader cũ; thêm logic `cleanup`/`deregister` khi undeploy hoặc chuyển sang triển khai mỗi ứng dụng một JVM container độc lập."
+        knowledge: "Một `Class` chỉ được GC giải phóng khỏi Metaspace khi toàn bộ các thực thể của nó, đối tượng `Class` và chính `ClassLoader` đã nạp nó đều không còn reachable từ bất kỳ GC Root nào (bao gồm thread context classloader hoặc static cache của thư viện dùng chung)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java mới chạy trên JVM cũ và dừng ngay khi nạp class với UnsupportedClassVersionError; đội nền tảng cần đối chiếu bytecode target, JDK build và runtime thực tế."
+        resolve: "Kiểm tra `major version` trong thông báo lỗi (ví dụ class file version 65.0 ứng với JDK 21, 61.0 ứng với JDK 17) so với `java -version` tại runtime; nâng cấp JRE/base image của môi trường chạy lên đúng phiên bản JDK mục tiêu, hoặc biên dịch lại với `<maven.compiler.release>` / `--release` khớp phiên bản JVM runtime."
+        knowledge: "JVM kiểm tra chỉ số `major.minor` trong header tệp `.class` tại bước xác minh nạp lớp; JVM có thể chạy bytecode biên dịch cho phiên bản cũ hơn nhưng luôn từ chối bytecode có `major version` cao hơn phiên bản của chính JVM đó bằng `UnsupportedClassVersionError`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một thư viện dùng reflection truy cập package nội bộ của JDK, sau nâng cấp Java ứng dụng gặp InaccessibleObjectException; nhóm phát triển cần đánh giá module boundaries và mức tương thích với JDK mới."
+        resolve: "Ưu tiên nâng cấp thư viện dùng reflection lên phiên bản tương thích JDK 17/21+ (loại bỏ truy cập `sun.misc`/`java.base` nội bộ); nếu chưa thể nâng cấp thư viện legacy ngay, bổ sung cờ JVM cụ thể tối thiểu `--add-opens <module>/<package>=ALL-UNNAMED` theo từng package báo lỗi thay vì mở tràn lan."
+        knowledge: "Từ JDK 9 (JPMS - Java Platform Module System) và siết chặt hoàn toàn từ JDK 16/17 (JEP 403 strong encapsulation), các API nội bộ của JDK không còn cho phép reflection `setAccessible(true)` từ unnamed module nếu không được mở tường minh qua `--add-opens`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thực thi bytecode, biên dịch JIT và CodeCache"
+    cases:
+      - index: 0
+        situation: "API có thời gian phản hồi cao trong vài phút đầu sau restart rồi nhanh dần khi chạy lâu, nhóm vận hành nghi ngờ database dù CPU và I/O ổn định; đội SRE cần phân tích class loading, interpreter và JIT warmup."
+        resolve: "Bật JFR hoặc `-Xlog:class+load,jit+compilation` kiểm tra pha khởi động nóng: thực hiện traffic warmup / canary pre-warming với dữ liệu giả lập đại diện trước khi mở readiness probe nhận tải production chính thức (hoặc áp dụng AppCDS / AOT cache để rút ngắn pha nạp lớp và biên dịch JIT)."
+        knowledge: "JVM ban đầu thực thi bytecode bằng trình thông dịch (interpreter) và thu thập profiling counters; chỉ khi phương thức vượt ngưỡng nóng (`CompileThreshold` qua Tiered Compilation C1/C2) mới được JIT biên dịch thành mã máy tối ưu, nên giai đoạn warmup luôn chậm hơn trạng thái ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một JVM báo CodeCache gần đầy, biên dịch JIT bị hạn chế và hiệu năng giảm sau nhiều giờ; nhóm runtime cần đánh giá code cache, compiled methods và hoạt động deoptimization."
+        resolve: "Kiểm tra mức sử dụng vùng nhớ qua `jcmd <pid> Compiler.codecache` và JFR/NMT (`Code` memory), tăng kích thước `-XX:ReservedCodeCacheSize` (ví dụ 256m-512m cho ứng dụng lớn hoặc sinh class động), đảm bảo bật `-XX:+UseCodeCacheFlushing` và điều tra nguyên nhân nạp/biên dịch quá nhiều phương thức động không được unload."
+        knowledge: "CodeCache là vùng bộ nhớ native cố định dùng để lưu mã máy đã biên dịch bởi C1/C2; khi CodeCache chạm trần `ReservedCodeCacheSize`, JVM tắt trình biên dịch JIT khiến mọi code mới hoặc code vừa bị deoptimize rơi về chạy ở chế độ thông dịch chậm hơn nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một phương thức từng được JIT tối ưu nhưng đột nhiên chạy chậm sau khi traffic chuyển sang nhiều kiểu implementation, log cho thấy deoptimization lặp lại; nhóm phát triển cần phân tích tính đa hình và profile của call site."
+        resolve: "Thu JFR hoặc log `-XX:+PrintCompilation` / `-Xlog:jit+inlining` xem các sự kiện `uncommon_trap` / `made not entrant` tại call site bị chuyển từ monomorphic sang megamorphic; tái cấu trúc điểm nóng để tách nhánh theo kiểu hoặc giảm số lượng lớp triển khai cùng chạy qua một call site nóng nhằm giữ khả năng inlining của C2."
+        knowledge: "JIT compiler C2 tối ưu mạnh các call site đơn hình/nhị hình (monomorphic/bimorphic inline cache) dựa trên giả định suy đoán; khi runtime xuất hiện từ 3 implementation trở lên tại cùng điểm gọi (megamorphic), giả định sai buộc JVM thực hiện deoptimization (quay về interpreter) và mất quyền inline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mô hình bộ nhớ JVM, off-heap, Metaspace và Direct Buffer"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng trong container đặt Xmx gần bằng memory limit, sau khi cộng Metaspace, thread stacks và direct buffers pod bị OOMKilled dù heap chưa đạt ngưỡng; đội SRE cần lập ngân sách tổng bộ nhớ tiến trình."
+        resolve: "Thiết lập mô hình ngân sách bộ nhớ tổng thể của JVM trong container: đặt `-XX:MaxRAMPercentage=70.0` (hoặc `-Xmx` bằng ~65-75% `limits.memory`), chừa ít nhất 25-30% phần còn lại cho Metaspace (`-XX:MaxMetaspaceSize`), CodeCache, Thread stacks (`Số thread * Xss`), Direct Buffers (`-XX:MaxDirectMemorySize`) và overhead của GC/JNI."
+        knowledge: "Container `limits.memory` giới hạn toàn bộ RSS/cgroup của tiến trình chứ không chỉ Java Heap (`-Xmx`). Đặt `Xmx` sát trần container tất yếu gây OOMKilled khi các vùng bộ nhớ ngoài heap phát triển dưới tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dashboard heap usage ổn định nhưng RSS của JVM tăng liên tục theo thời gian, nhóm vận hành nghi rò rỉ object Java; đội runtime cần phân biệt heap với native memory và vùng bộ nhớ ngoài heap."
+        resolve: "Khởi chạy JVM với `-XX:NativeMemoryTracking=summary` (hoặc `detail`) rồi chạy định kỳ `jcmd <pid> VM.native_memory baseline` và `VM.native_memory summary.diff` để xác định vùng native nào tăng (Internal/Direct buffer, Thread, Class/Metaspace, Arena/JNI), kết hợp `pmap`/`async-profiler` theo dõi `malloc` từ thư viện C nếu NMT không giải thích hết."
+        knowledge: "RSS phản ánh tổng bộ nhớ vật lý của toàn tiến trình hệ điều hành, bao gồm cả Java Heap lẫn vùng off-heap của JVM và thư viện native (JNI, Netty DirectMemory, glibc arena). Heap ổn định nhưng RSS tăng là bằng chứng trực tiếp của rò rỉ hoặc tích tụ ngoài heap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ nạp và hủy hàng nghìn class động theo tenant, Metaspace tăng dù heap sau GC vẫn thấp; nhóm phát triển cần kiểm tra vòng đời classloader và khả năng unload class."
+        resolve: "Kiểm tra biểu đồ Class Count và Metaspace qua JMX/JFR hoặc `-Xlog:class+unload`; nếu class động không được unload sau GC thì dùng heap dump lần theo GC root đang giữ `ClassLoader` (hoặc tái sử dụng cùng lớp/expression cache thay vì sinh class động mỗi yêu cầu theo tenant) và đặt trần `-XX:MaxMetaspaceSize` để kích hoạt GC sớm."
+        knowledge: "Metadata lớp lưu trong Metaspace (native memory) chỉ được giải phóng khi `ClassLoader` tạo ra chúng trở thành unreachable và một chu kỳ GC thu dọn lớp (class unloading) chạy qua; sinh class động liên tục với classloader bị rò rỉ sẽ làm phình Metaspace tới khi hết RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng xử lý network dùng direct ByteBuffer, heap dump không cho thấy object lớn nhưng tiến trình bị OutOfMemoryError: Direct buffer memory; đội SRE cần điều tra native/direct memory và vòng đời buffer."
+        resolve: "Kiểm tra MBean `java.nio:type=BufferPool,name=direct` và NMT (`Internal` memory), xác định bằng heap dump xem có nhiều `DirectByteBuffer` nhỏ đang nằm giữ trong cache/pool chưa giải phóng không (thường do Netty `PooledByteBuf` rò rỉ `release()`), đồng thời đặt `-XX:MaxDirectMemorySize` rõ ràng và bật Netty leak detection (`-Dio.netty.leakDetection.level=paranoid` ở staging) để tìm chỗ quên giải phóng."
+        knowledge: "`DirectByteBuffer` chỉ lưu một đối tượng tham chiếu nhỏ trên Java Heap nhưng vùng đệm thật nằm ngoài heap (off-heap native memory); bộ nhớ này chỉ được giải phóng khi đối tượng heap bị GC thu dọn (qua `Cleaner`) hoặc được trả về pool thủ công, và chịu trần bởi `-XX:MaxDirectMemorySize`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cơ chế thu gom rác (GC), promotion và reachability"
+    cases:
+      - index: 0
+        situation: "Ứng dụng dùng G1 GC có pause tăng đột biến khi xử lý batch với nhiều object lớn, log ghi nhận humongous allocation; nhóm SRE cần xác định kích thước object, vùng humongous và tác động tới chu kỳ thu gom."
+        resolve: "Bật `-Xlog:gc*` kiểm tra kích thước region G1 (`G1 Heap Region Size`) và tần suất `Humongous Allocation`: đối tượng lớn hơn 50% một G1 region sẽ bị cấp phát trực tiếp vào Old/Humongous regions; giải pháp là tăng `-XX:G1HeapRegionSize` (lên 16m hoặc 32m nếu hợp lệ) hoặc tái cấu trúc code tránh tạo mảng/chuỗi lớn liên tục (dùng streaming/chunking)."
+        knowledge: "Trong G1 GC, mọi object có kích thước >= 50% kích thước một heap region được phân loại là Humongous Object và cấp phát thẳng vào vùng Old liên tiếp, bỏ qua Young Generation; cấp phát humongous dày đặc làm phân mảnh Old Gen, kích hoạt concurrent mark sớm và tăng mạnh thời gian pause."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ đặt mục tiêu latency thấp dùng ZGC nhưng bộ nhớ tiêu thụ tăng sau khi tải đột biến, nhóm vận hành cho rằng collector bị rò rỉ; đội runtime cần đánh giá headroom, concurrent GC và đặc điểm collector."
+        resolve: "Kiểm tra GC log (`-Xlog:gc*`) xem `Allocation Stall` và tỷ lệ bộ nhớ live set sau mỗi chu kỳ ZGC: với ZGC (hoặc Generational ZGC), cần cấp đủ headroom heap dư (thường 20-35% trên đỉnh live set) để collector chạy song song kịp trước khi hết heap và tinh chỉnh `SoftMaxHeapSize` nếu muốn giữ footprint thấp lúc nhàn rỗi thay vì kết luận sai là rò rỉ."
+        knowledge: "ZGC là bộ thu gom đồng thời (concurrent collector) đánh đổi một phần không gian heap dự phòng (headroom) để thu gom song song với thread ứng dụng nhằm giữ pause dưới mili giây; nếu thiếu headroom khi allocation rate tăng đột biến, ứng dụng sẽ gặp `Allocation Stall`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "JVM báo GC overhead limit exceeded khi xử lý một lô dữ liệu lớn, heap liên tục được thu gom nhưng rất ít bộ nhớ được giải phóng; nhóm phát triển cần xác định retained objects và allocation pressure."
+        resolve: "Chụp heap dump tại thời điểm lỗi (`-XX:+HeapDumpOnOutOfMemoryError`) và phân tích Dominator Tree để xác định cấu trúc dữ liệu giữ lại hầu hết heap (ví dụ nạp trọn lô lớn vào `List`/`Map` trong RAM); chuyển sang xử lý phân trang/streaming từng lô nhỏ thay vì cố tắt cảnh báo bằng `-XX:-UseGCOverheadLimit`."
+        knowledge: "Lỗi `OutOfMemoryError: GC overhead limit exceeded` được kích hoạt khi JVM dành hơn 98% tổng thời gian cho GC nhưng chỉ thu hồi được dưới 2% dung lượng heap qua nhiều chu kỳ liên tiếp — báo hiệu live set đã gần lấp đầy toàn bộ `-Xmx`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng có tỷ lệ promotion cao sau minor collections, Old Generation nhanh đầy và Full GC xuất hiện dù request rate không đổi; nhóm SRE cần phân tích tuổi thọ object và promotion behavior."
+        resolve: "Kiểm tra phân bố tuổi tenuring trong GC log (`-Xlog:gc+age=trace`), đối chiếu kích thước Young Generation và Survivor ratio; tăng kích thước Young Gen (hoặc tránh cố định `-Xmn` quá nhỏ với G1) và giảm thời gian giữ object tạm thời trong request (như buffer/session lớn) để đối tượng chết ngay tại Young Gen thay vì bị đẩy sớm (premature promotion) sang Old Gen."
+        knowledge: "Khi vùng Survivor quá nhỏ hoặc object sống lâu hơn chu kỳ Minor GC ngắn ngủi, đối tượng tạm bị đẩy sớm lên Old Generation (premature promotion), làm Old Gen nhanh đầy và kéo theo Mixed GC tốn kém hoặc Full GC Stop-The-World."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng dùng WeakHashMap để lưu metadata nhưng value giữ tham chiếu ngược tới key, entry không được giải phóng như kỳ vọng; nhóm Java cần phân tích reachability và cấu trúc tham chiếu."
+        resolve: "Tách bỏ tham chiếu mạnh từ `Value` trỏ ngược về `Key` (hoặc bọc tham chiếu ngược đó trong `WeakReference<Key>`), kiểm tra bằng heap dump đường `Path to GC Roots` xác nhận không còn strong reference path nào trỏ vào key ngoài bảng `WeakHashMap`, hoặc chuyển sang cache có giới hạn kích thước/TTL như Caffeine."
+        knowledge: "Trong `WeakHashMap`, chỉ **Key** được giữ bằng `WeakReference`, còn **Value** vẫn được giữ bằng `Strong Reference`. Nếu Value giữ một strong reference trỏ ngược lại chính Key (hoặc chuỗi tham chiếu tới Key), Key luôn reachable từ value và entry không bao giờ được GC dọn dẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Sự cố OutOfMemoryError, giới hạn thread và container OOMKilled"
+    cases:
+      - index: 0
+        situation: "JVM thoát với Java heap space và tự động tạo heap dump nhưng file dump không xuất hiện do thư mục đích không đủ quyền và dung lượng; đội vận hành cần kiểm tra cấu hình dump và filesystem."
+        resolve: "Đặt tường minh `-XX:HeapDumpPath=/dumps/heap.hprof` trỏ vào một PersistentVolume/mount tách biệt có dung lượng trống lớn hơn `Xmx` ít nhất 1.5 lần và cấp quyền ghi cho đúng UID chạy JVM container, kiểm tra bằng lệnh tạo dump thử nghiệm `jcmd <pid> GC.heap_dump` trên staging."
+        knowledge: "Khi có `-XX:+HeapDumpOnOutOfMemoryError`, JVM mặc định ghi `java_pid<pid>.hprof` vào thư mục làm việc hiện tại (`workdir`), nơi thường bị mount `readOnlyRootFilesystem` hoặc nằm trên layer container chật hẹp trong Kubernetes nên việc ghi dump dung lượng lớn sẽ thất bại âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ báo OutOfMemoryError: Metaspace sau nhiều lần tải plugin, heap còn nhiều dung lượng và số classloader tăng theo mỗi phiên; nhóm runtime cần phân biệt giới hạn Metaspace với heap exhaustion."
+        resolve: "Xác minh cấu hình `-XX:MaxMetaspaceSize` có đủ cho số lượng plugin hợp lệ hay không, đồng thời chụp heap dump phân tích nguyên nhân các `PluginClassLoader` cũ không được thu hồi sau khi gỡ plugin (kiểm tra static registry, JDBC drivers, thread hoặc `Introspector` cache) để sửa triệt để classloader leak thay vì chỉ tăng `MaxMetaspaceSize`."
+        knowledge: "Metaspace lưu siêu dữ liệu cấu trúc lớp ở bộ nhớ native riêng biệt với Java Heap nên `OutOfMemoryError: Metaspace` xảy ra độc lập dù Java Heap còn rất trống. Tăng `MaxMetaspaceSize` chỉ trì hoãn lỗi nếu classloader của các plugin cũ bị rò rỉ không unload được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tiến trình Java báo Unable to create new native thread trong giờ cao điểm dù heap còn trống, thread dump cho thấy số worker tăng không giới hạn; nhóm vận hành cần xác định thread leak và giới hạn PID của container."
+        resolve: "Lấy thread dump (`jstack` / `jcmd Thread.print`) thống kê nhóm tên thread lặp lại hàng nghìn lần để tìm nơi gọi `Executors.newCachedThreadPool()` hoặc tự `new Thread()` không giới hạn/không gọi `shutdown()`, thay bằng bounded thread pool; đồng thời kiểm tra giới hạn hệ điều hành (`ulimit -u` / `pids.max` trong cgroup) và dung lượng RAM cho `thread_count * Xss`."
+        knowledge: "Mỗi Java platform thread ánh xạ 1-1 tới một OS native thread tiêu tốn PID và bộ nhớ stack (`-Xss`, mặc định ~1MB). Lỗi `unable to create new native thread` xảy ra khi chạm trần `RLIMIT_NPROC`/`pids.max` của container hoặc cạn RAM ngoài heap dành cho stack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Pod bị Kubernetes OOMKilled mà không có OutOfMemoryError trong application log, heap usage trước đó thấp hơn Xmx; đội SRE cần đối chiếu cgroup memory, native allocation và sự kiện kernel."
+        resolve: "Kiểm tra `dmesg` trên node xem log cgroup OOM killer (`Memory cgroup out of memory: Killed process ... anon-rss vs file-rss`), bật Native Memory Tracking (NMT) trên JVM, kiểm tra cấu hình `-Xmx` so với `limits.memory`, số lượng thread, Direct ByteBuffers và dung lượng tệp tạm (page cache) ghi trong container để cân chỉnh lại tỷ lệ bộ nhớ."
+        knowledge: "JVM chỉ ném `OutOfMemoryError` khi bộ nhớ vượt quá ngưỡng cấu hình nội tại của nó (`-Xmx`, `MaxMetaspaceSize`, `MaxDirectMemorySize`). Ngược lại, khi tổng bộ nhớ của toàn tiến trình (heap + native + page cache) vượt trần `memory.max` của Kubernetes cgroup, nhân Linux lập tức giết tiến trình bằng `SIGKILL` mà JVM không kịp ghi bất kỳ log lỗi nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phân tích GC log và Heap Dump"
+    cases:
+      - index: 0
+        situation: "Một JVM dùng GC log để điều tra pause dài nhưng log bị rotate sai và ghi đè dữ liệu cũ trước khi sự cố được phân tích; nhóm vận hành cần thiết kế đường dẫn, rotation và thời gian lưu GC log."
+        resolve: "Cấu hình chuẩn Unified GC Logging (JDK 9+) với tham số rotation hợp lý như `-Xlog:gc*,safepoint:file=/var/log/jvm/gc-%t.log:time,uptime,level,tags:filecount=10,filesize=50M` ghi ra volume bền vững (hoặc đẩy song song qua log collector ra kho lưu trữ ngoài) để giữ đủ lịch sử nhiều giờ/ngày mà không tràn đĩa."
+        knowledge: "Trong JDK 9+, hệ thống `-Xlog` quản lý xoay vòng tệp theo `filecount` và `filesize`; nếu để `filecount` hoặc `filesize` quá nhỏ (hoặc ghi vào thư mục container mất khi restart), bằng chứng pause GC trước thời điểm sự cố sẽ bị ghi đè mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "GC log của hai node có timestamp và timezone khác nhau, nhóm trực không thể ghép pause với đợt tăng latency trên hệ thống phân tán; đội SRE cần chuẩn hóa mốc thời gian và clock synchronization."
+        resolve: "Đồng bộ thời gian trên mọi node bằng NTP/chrony, cấu hình thống nhất múi giờ JVM (`-Duser.timezone=UTC`) và bật decorator `time` (ISO-8601 kèm offset UTC) cùng `uptime` trong `-Xlog:gc*:file=...:time,uptime,level,tags`, giúp đối chiếu chính xác từng millisecond pause giữa GC log và APM/access log."
+        knowledge: "Nếu GC log chỉ dùng decorator `uptime` (giây từ lúc khởi động) hoặc lệch múi giờ hệ điều hành giữa các node, không thể khớp thời điểm xảy ra Stop-The-World pause với chuỗi thời gian request phân tán trên hệ thống quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng ghi nhận tổng thời gian GC tăng, nhóm phát triển kết luận cần đổi collector nhưng chưa tách young, mixed và full collections; đội runtime cần phân tích log theo loại sự kiện và mục tiêu pause."
+        resolve: "Phân tích GC log bằng công cụ chuyên dụng (GCViewer/GCEasy/JFR) tách riêng tần suất và thời lượng của Young GC, Mixed GC (G1) và Full GC (STW): nếu Young GC dày đặc thì tối ưu allocation rate/kích thước Young; nếu xuất hiện Full GC (To-space exhausted / Humongous) thì điều chỉnh IHOP, region size hoặc tăng heap thay vì đổi mù quáng sang collector khác."
+        knowledge: "Mỗi loại sự kiện GC phản ánh một vấn đề khác nhau: Young GC phụ thuộc tốc độ cấp phát ngắn hạn, Mixed GC phụ thuộc tỷ lệ sống sót lên Old Gen, còn Full GC là dấu hiệu cảnh báo cạn không gian hoặc phân mảnh nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Heap dump của production có kích thước hàng chục gigabyte, quá trình tạo dump làm ứng dụng ngừng đáp ứng trong giờ cao điểm; nhóm SRE cần đánh giá tác động, thời điểm và phương án thu thập an toàn."
+        resolve: "Rút pod cần lấy heap dump ra khỏi Kubernetes Service Endpoints / Load Balancer trước (cô lập không nhận traffic mới nhưng chưa tắt tiến trình), rồi mới chạy `jcmd <pid> GC.heap_dump`; đối với trường hợp cần điều tra nhanh trên tải cao, ưu tiên dùng JFR (`OldObjectSample`) hoặc `jcmd GC.class_histogram` ít gây dừng lâu hơn là dump toàn bộ hàng chục GB."
+        knowledge: "Thao tác tạo Heap Dump (`GC.heap_dump`) thực hiện một khoảng dừng Stop-The-World kéo dài tỷ lệ với kích thước heap sống và tốc độ ghi đĩa (có thể làm JVM đóng băng hàng chục giây đến vài phút với heap hàng chục GB), gây sập health check và timeout toàn bộ request đang phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một heap dump được chuyển lên kho chia sẻ để phân tích nhưng có thể chứa token, dữ liệu khách hàng và nội dung request; nhóm bảo mật cần xác định quyền truy cập, mã hóa và thời hạn lưu artifact."
+        resolve: "Xử lý heap dump như dữ liệu mật tối cao: chỉ lưu trên kho lưu trữ nội bộ có mã hóa at-rest/in-transit và kiểm soát RBAC nghiêm ngặt, tuyệt đối không tải lên dịch vụ phân tích công cộng trên Internet, áp dụng TTL tự động xóa ngay sau khi điều tra xong (hoặc che lọc chuỗi nhạy cảm trước khi chia sẻ nếu bắt buộc)."
+        knowledge: "Heap dump là ảnh chụp toàn bộ bộ nhớ RAM của tiến trình tại thời điểm thu thập, chứa nguyên văn mọi chuỗi mật khẩu, API key, JWT, dữ liệu cá nhân (PII) và payload giao dịch đang nằm trong các biến Java."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm phân tích heap dump thấy một danh sách lớn trong dominator tree và cho rằng đó là leak, nhưng retained size của object thấp hơn dự kiến; đội Java cần phân biệt shallow size, retained size và đường tham chiếu."
+        resolve: "Mở Eclipse MAT xem cả hai cột `Shallow Heap` và `Retained Heap` cùng tab `Incoming References` của các đối tượng bên trong danh sách: nếu các phần tử vẫn đang được tham chiếu từ nhiều nơi khác (shared references) thì một danh sách giữ chúng không có `Retained Size` lớn; tập trung tìm dominator thực sự (nút cha giữ độc quyền bộ nhớ lớn nhất) để khoanh vùng đúng nguồn giữ đối tượng."
+        knowledge: "`Shallow Size` là kích thước riêng bản thân object đó, còn `Retained Size` là tổng bộ nhớ sẽ được giải phóng nếu object đó bị GC thu hồi (tức là các object chỉ duy nhất bị nó giữ qua đường dominator). Một collection chứa các object được chia sẻ bởi nhiều GC root khác sẽ có retained size nhỏ hơn tổng kích thước phần tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một heap dump cho thấy nhiều object giữ lại sau khi request kết thúc, nhóm phát triển chưa xác định được chủ sở hữu; đội runtime cần dùng GC roots để lần theo static field, thread và cache reference."
+        resolve: "Dùng tính năng `Merge Shortest Paths to GC Roots` (loại trừ Weak/Soft/Phantom references) trong Eclipse MAT từ nhóm object nghi rò rỉ để truy ngược lên đúng chủ sở hữu gốc — thường là một `static Map` không có eviction, `ThreadLocal` trên thread pool, hoặc listener chưa hủy đăng ký."
+        knowledge: "Mọi object còn tồn tại sau Full GC đều phải có ít nhất một chuỗi tham chiếu mạnh nối từ một `GC Root` (biến `static` của lớp đang nạp, biến cục bộ trên stack của thread đang chạy, JNI global reference). Truy vết ngược tới GC Root là phương pháp xác định chính xác chủ sở hữu đang gây leak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng tăng heap sau mỗi đợt xử lý nhưng giảm mạnh sau Full GC, dashboard chỉ ghi nhận đỉnh heap và báo động leak; nhóm SRE cần so sánh live set sau GC qua nhiều chu kỳ."
+        resolve: "Theo dõi biểu đồ `Heap Used After GC` (dữ liệu live set ngay sau các chu kỳ Old/Mixed/Full GC trên Grafana/JMX `jvm_memory_used_bytes` kết hợp GC log) qua nhiều chu kỳ tải giống nhau; chỉ kết luận memory leak khi đường đáy (baseline sau GC) tăng dần đều theo thời gian, còn mô hình răng cưa quay về cùng mức đáy là bình thường."
+        knowledge: "Biểu đồ đỉnh heap (sawtooth peak) phản ánh tốc độ cấp phát tạm thời và ngưỡng kích hoạt GC chứ không phải rò rỉ bộ nhớ. Thước đo chính xác duy nhất để phát hiện memory leak trên heap là xu hướng đi lên liên tục của `live set` đo ngay sau khi thu gom rác hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thread dump, tranh chấp khóa, thread pool và ThreadLocal"
+    cases:
+      - index: 0
+        situation: "Thread dump cho thấy hai thread BLOCKED chờ khóa của nhau, API thanh toán không phản hồi dù CPU thấp; nhóm phát triển cần xác định deadlock và chuỗi monitor ownership."
+        resolve: "Thu thập thread dump bằng `jcmd <pid> Thread.print` (hoặc `jstack -l <pid>`), kiểm tra mục `Found one Java-level deadlock` ở cuối dump để đọc vòng tròn `waiting to lock <addr>` và `held by thread`, sau đó sửa code theo hướng ép thứ tự khóa toàn cục thống nhất (lock ordering) hoặc dùng `ReentrantLock.tryLock` có timeout."
+        knowledge: "Deadlock xảy ra khi hai hay nhiều luồng giữ giữ monitor khóa của nhau theo vòng tròn khép kín (mutual exclusion + hold and wait + no preemption + circular wait). Các luồng rơi vào trạng thái `BLOCKED` vĩnh viễn khiến CPU thấp nhưng toàn bộ tác vụ phụ thuộc bị treo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ có hàng trăm thread BLOCKED trên cùng synchronized method, throughput giảm mạnh nhưng không có deadlock; đội SRE cần phân tích lock contention và vùng đồng bộ quá rộng."
+        resolve: "Phân tích thread dump và JFR `Java Monitor Enter` event để xác định đúng `monitor` đang có hàng trăm thread xếp hàng ở trạng thái `BLOCKED` cùng stack trace của một thread đang `RUNNABLE` giữ khóa (`locked <addr>`), rồi thu hẹp khối `synchronized`, chuyển I/O ra khỏi vùng khóa hoặc thay bằng `ConcurrentHashMap` / `LongAdder` / lock phân mảnh (lock striping)."
+        knowledge: "Khóa thô (coarse-grained locking) bọc cả thao tác chậm hoặc được chia sẻ toàn cục tạo ra điểm tuần tự hóa (contention bottleneck), làm giảm hiệu năng theo định luật Amdahl mà không gây deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thread dump ghi nhận nhiều thread RUNNABLE nhưng CPU process thấp, stack trace chủ yếu chờ đọc socket; nhóm vận hành cần phân biệt trạng thái RUNNABLE của JVM với thread thực sự tiêu thụ CPU."
+        resolve: "Đọc frame trên cùng của stack trace (`socketRead0`, `epollWait`, `Unsafe.park`) và đối chiếu với `top -H -p <pid>` / `pidstat -t`: những thread `RUNNABLE` đang nằm ở `socketRead0` thực chất đang chờ phản hồi mạng từ DB/API ngoài nên cần đặt timeout I/O và kiểm tra dịch vụ đích thay vì tìm vòng lặp đốt CPU."
+        knowledge: "Trạng thái `Thread.State.RUNNABLE` của JVM chỉ có nghĩa là luồng sẵn sàng chạy theo góc nhìn Java — bao gồm cả lúc luồng đang bị OS kernel đưa vào hàng đợi chờ I/O mạng/tệp đồng bộ trong lời gọi JNI/native (`socketRead0`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thread pool có toàn bộ worker đang chờ phản hồi từ dịch vụ bên ngoài, queue tiếp tục tăng và request mới hết timeout; nhóm phát triển cần đánh giá pool exhaustion, timeout và bulkhead."
+        resolve: "Áp đặt connect/read timeout chặt cho mọi client gọi dịch vụ ngoài, giới hạn kích thước hàng đợi `BlockingQueue` của `ThreadPoolExecutor` (tránh unbounded queue), tách pool theo từng dependency (bulkhead pattern) kèm circuit breaker để lỗi chậm của một đối tác không làm kẹt sạch worker của toàn bộ ứng dụng."
+        knowledge: "Cạn kiệt thread pool (pool exhaustion) xảy ra khi mọi worker đều kẹt chờ I/O không timeout hoặc timeout quá dài; việc dùng hàng đợi không giới hạn khiến request mới xếp hàng chết dần theo hiệu ứng dây chuyền thay vì fail-fast."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng ForkJoinPool.commonPool cho tác vụ blocking I/O, một số worker bị giữ lâu và các tác vụ CPU-bound không được chạy; đội Java cần đánh giá việc trộn blocking và work stealing."
+        resolve: "Không chạy các tác vụ blocking I/O (JDBC, HTTP đồng bộ, `Thread.sleep`) trên `ForkJoinPool.commonPool()` hay `parallelStream()`; chuyển tác vụ I/O sang một `ExecutorService` riêng biệt (hoặc dùng Virtual Threads trên JDK 21+ hoặc `ManagedBlocker` khi bất khả kháng) để giữ `commonPool` thông thoáng cho tác vụ CPU-bound."
+        knowledge: "`ForkJoinPool.commonPool()` mặc định chỉ tạo số worker bằng `Runtime.getRuntime().availableProcessors() - 1` tối ưu cho work-stealing tính toán CPU. Chặn worker bằng I/O đồng bộ làm cạn pool dùng chung toàn JVM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống dùng ThreadLocal để lưu context request, worker thread được tái sử dụng nhưng giá trị cũ không được remove sau request; nhóm phát triển cần điều tra giữ object và rò rỉ dữ liệu giữa các request."
+        resolve: "Luôn bọc sử dụng `ThreadLocal` bằng khối `try { ... } finally { threadLocal.remove(); }` ở đúng điểm kết thúc request/tác vụ (hoặc chuyển sang `ScopedValue` trên JDK 21+ cho ngữ cảnh bất biến theo phạm vi), đồng thời kiểm tra heap dump các mảng `ThreadLocalMap$Entry` của worker threads."
+        knowledge: "Vì các worker thread trong pool sống lâu suốt vòng đời JVM, `ThreadLocalMap` gắn trên từng `Thread` giữ `Strong Reference` tới giá trị `Value` (trong khi chỉ giữ `WeakReference` tới `ThreadLocal` key), gây ra cả rò rỉ bộ nhớ lẫn nhiễm độc ngữ cảnh (cross-request data leak) nếu thiếu `remove()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng tạo thread nền với context classloader trỏ tới web application cũ, sau redeploy classloader không được giải phóng; đội runtime cần phân tích thread context classloader và vòng đời thread."
+        resolve: "Đảm bảo dừng sạch toàn bộ thread nền/executor trong sự kiện shutdown lifecycle của ứng dụng (`ServletContextListener.contextDestroyed` / `@PreDestroy`) và chủ động đặt lại `Thread.currentThread().setContextClassLoader(...)` về classloader cha trước khi khởi tạo thread dùng chung lâu dài."
+        knowledge: "Một thread mới tạo trong Java mặc định kế thừa `contextClassLoader` của thread cha đang chạy; một thread còn sống là GC Root mạnh nên nó sẽ giữ chặt cả `WebappClassLoader` và toàn bộ các class đã nạp không thể unload sau khi redeploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Vòng đời luồng, Virtual Threads, Safepoint và thu thập Thread Dump"
+    cases:
+      - index: 0
+        situation: "Ứng dụng shutdown trong Kubernetes nhưng worker threads không xử lý interrupt, JVM chờ vô hạn và pod bị SIGKILL sau termination grace period; nhóm vận hành cần đánh giá interruption và graceful shutdown."
+        resolve: "Cập nhật vòng lặp worker kiểm tra `!Thread.currentThread().isInterrupted()`, không nuốt `InterruptedException` mà phải khôi phục cờ ngắt (`Thread.currentThread().interrupt()`) và thoát sớm, đặt các thread nền thuần túy không quan trọng là `daemon`, đồng thời gọi `executor.shutdown()` kết hợp `awaitTermination` có timeout ngắn hơn `terminationGracePeriodSeconds`."
+        knowledge: "Cơ chế dừng luồng trong Java mang tính hợp tác (cooperative interruption): `executor.shutdownNow()` chỉ gửi tín hiệu `interrupt()` chứ không cưỡng chế giết thread; nếu code bỏ qua cờ interrupt hoặc chặn trên I/O không ngắt được, JVM không tắt sạch được trước khi nhận `SIGKILL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ dùng native library trong nhiều thread, thread dump cho thấy các luồng chờ native call không có Java frame hữu ích; nhóm SRE cần kết hợp thread dump với native stack và dữ liệu hệ điều hành."
+        resolve: "Kết hợp TID từ `top -H -p <pid>` với native stack trace bằng `pstack <pid>` / `gdb -p <pid>` (`thread apply all bt`) hoặc `async-profiler` chế độ native+Java stack (`-e wall`), đồng thời dùng `strace -f -p <pid>` hoặc `cat /proc/<tid>/stack` để xác định thư viện C/C++ hay system call nào đang bị chặn."
+        knowledge: "`jstack` chỉ hiển thị call stack trong phạm vi JVM (`in Object`, `at native method`); khi luồng đi sâu vào thư viện JNI/C++ hoặc lời gọi hệ điều hành, phải kết hợp công cụ native stack của OS để nhìn thấy nguyên nhân thật bên dưới tầng JNI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng Java mới dùng virtual threads cho mỗi request nhưng một số tác vụ giữ monitor hoặc gọi native code lâu, làm carrier threads bị pin; nhóm phát triển cần điều tra pinning và cấu trúc đồng bộ."
+        resolve: "Bật cờ chẩn đoán `-Djdk.tracePinnedThreads=full` hoặc theo dõi sự kiện JFR `jdk.VirtualThreadPinned` để tìm chính xác vị trí pin; thay thế khối `synchronized` bao quanh tác vụ blocking I/O bằng `ReentrantLock` (hoặc nâng cấp lên JDK 24+ hỗ trợ unmounting trong `synchronized`), và đưa các lời gọi JNI/native chặn lâu sang pool riêng hoặc tránh giữ monitor khi chờ I/O."
+        knowledge: "Trên JDK 21-23, khi một Virtual Thread thực hiện thao tác blocking bên trong khối `synchronized` (giữ monitor ở tầng JVM) hoặc qua native frame JNI, nó không thể unmount khỏi Platform Carrier Thread (hiện tượng pinning), làm cạn dần nhóm carrier threads dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ có số lượng virtual threads rất lớn, dashboard thread count truyền thống tăng mạnh và nhóm vận hành cho rằng đã cạn native threads; đội runtime cần phân biệt virtual threads với platform threads và carrier threads."
+        resolve: "Kiểm tra số lượng platform/OS threads thực tế qua OS (`ps -eLf`, `/proc/<pid>/status` `Threads:`) và JMX `ThreadMXBean` tách biệt với số lượng Virtual Threads từ `jcmd <pid> Thread.dump_to_file -format=json` (và event JFR của carrier threads `ForkJoinPool`), cập nhật dashboard để giám sát riêng `carrier thread saturation` thay vì số thread logic ảo."
+        knowledge: "Virtual Thread là thực thể nhẹ do JVM quản lý trong heap (có thể mở hàng trăm nghìn đến hàng triệu luồng) được ghép kênh (multiplexed) lên một số lượng nhỏ Platform Carrier Threads (mặc định bằng số CPU cores). Số lượng virtual threads lớn không đồng nghĩa với cạn OS threads."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một JVM có thời gian dừng dài không giải thích được bằng GC pause, log safepoint cho thấy VM operation khác giữ ứng dụng tại safepoint; nhóm SRE cần phân biệt GC pause với safepoint synchronization."
+        resolve: "Bật Unified Logging `-Xlog:safepoint` (`-Xlog:gc*,safepoint`) để tách rõ `SafepointSyncTime` (thời gian chờ tất cả thread chạy tới điểm an toàn — Time To Safepoint) và tên `VM_Operation` (như `RevokeBias`, `HeapDumper`, `FindDeadlocks`, `Deoptimize`); xử lý các nguyên nhân TTSP cao (counted loops dài thiếu safepoint poll, paging I/O trên đĩa hoặc gọi `jstack`/dump quá thường xuyên)."
+        knowledge: "Mọi tác vụ `Stop-The-World` của JVM (không chỉ GC mà còn lấy thread dump, heap dump, deoptimization, class redefinition) đều phải đưa toàn bộ Java threads về `Safepoint`. Đôi khi bản thân thao tác dọn dẹp nhanh nhưng thời gian chờ một thread đang kẹt chạy tới safepoint (`TTSP`) lại gây pause rất dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm lấy thread dump khi hệ thống đang quá tải nhưng chỉ thu một snapshot, không xác định được thread nào bị kẹt lâu hay trạng thái thay đổi; đội vận hành cần so sánh nhiều dump có khoảng thời gian rõ ràng."
+        resolve: "Thu thập một chuỗi tối thiểu 3-5 thread dumps liên tiếp cách nhau đều đặn 5-10 giây bằng vòng lặp `jcmd <pid> Thread.print` trong cùng cửa sổ quá tải, sau đó dùng công cụ phân tích (fastThread/TDA/script) đối chiếu từng TID qua các mốc để phân biệt thread đang tiến triển bình thường với thread đứng yên ở cùng một dòng stack."
+        knowledge: "Một thread dump đơn lẻ chỉ là ảnh chụp tĩnh tại một microsecond nên dễ hiểu nhầm một thread vừa đi ngang qua I/O là đang treo. Chỉ chuỗi nhiều snapshot theo thời gian mới phân biệt được trạng thái kẹt vĩnh viễn hay nghẽn lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Ghi nhận và chẩn đoán với Java Flight Recorder (JFR)"
+    cases:
+      - index: 0
+        situation: "Java Flight Recorder được bật liên tục nhưng file recording bị ghi đè trước khi đội trực tải về, sự kiện trước incident không còn; nhóm SRE cần cấu hình dump-on-exit, max age và max size phù hợp."
+        resolve: "Cấu hình continuous flight recording với vòng đệm hợp lý: `-XX:StartFlightRecording=disk=true,maxsize=500m,maxage=2h,dumponexit=true,filename=/var/log/jfr/app.jfr` (đảm bảo kích thước đủ chứa cửa sổ trước sự cố), kết hợp script tự động gọi `jcmd <pid> JFR.dump` ngay khi cảnh báo p99 latency kích hoạt để trích xuất bản ghi ra nơi an toàn trước khi vòng đệm quay vòng ghi đè."
+        knowledge: "JFR chạy liên tục theo mô hình ring-buffer giới hạn bởi `maxsize` và `maxage`; nếu không kích hoạt `JFR.dump` kịp thời lúc xảy ra sự cố hoặc đặt `maxsize` quá nhỏ, dữ liệu sự kiện nóng sẽ bị ghi đè bởi lưu lượng bình thường sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm bật JFR với profile settings trong thời gian dài, overhead CPU tăng trên ứng dụng latency-sensitive; đội runtime cần đánh giá event selection, stack depth và chu kỳ ghi."
+        resolve: "Sử dụng cấu hình `default.jfc` (overhead < 1%) cho ghi liên tục 24/7 trên production thay vì `profile.jfc`, chỉ bật `profile.jfc` trong thời gian ngắn có giới hạn khi điều tra sự cố cụ thể, hoặc tinh chỉnh file `.jfc` tùy biến giảm tần suất lấy mẫu allocation/exception và hạ `-XX:FlightRecorderOptions=stackdepth=64` nếu stack trace quá sâu."
+        knowledge: "JFR cung cấp hai profile chuẩn: `default` (tối ưu cho continuous production với overhead rất thấp) và `profile` (tăng tần suất lấy mẫu object allocation, lock, exception với overhead cao hơn đáng kể trên hệ thống nhiều thread và call stack sâu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "JFR recording có dữ liệu allocation và lock contention nhưng nhóm phát triển chỉ xem tổng CPU sample, bỏ qua event theo thời gian; đội Java cần chọn event và phân tích timeline phù hợp câu hỏi điều tra."
+        resolve: "Mở tệp `.jfr` trong JDK Mission Control (JMC) hoặc dùng lệnh `jfr print` lọc theo đúng loại sự kiện tương ứng câu hỏi: `jdk.ObjectAllocationInNewTLAB` / `jdk.ObjectAllocationOutsideTLAB` cho áp lực cấp phát, `jdk.JavaMonitorEnter` / `jdk.ThreadPark` cho tranh chấp khóa, `jdk.GarbageCollection` và xem trên biểu đồ Event Timeline theo trục thời gian trùng với đợt tăng latency."
+        knowledge: "JFR không chỉ là CPU profiler mà là kho sự kiện đa chiều gắn timestamp độ phân giải cao. Chỉ xem tab Method Profiling (CPU samples) sẽ bỏ sót hoàn toàn các nguyên nhân không đốt CPU như lock contention, GC pause hay socket wait."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bản JFR được thu khi tải thấp nên không tái hiện allocation hotspot xuất hiện vào giờ cao điểm; nhóm SRE cần xác định thời điểm, thời lượng và điều kiện workload của recording."
+        resolve: "Thiết lập cơ chế kích hoạt thu thập theo điều kiện (ví dụ JFR streaming hoặc script giám sát gọi `jcmd <pid> JFR.start duration=120s settings=profile` ngay trong khung giờ cao điểm hoặc khi nhận tín hiệu tải vượt ngưỡng), bảo đảm recording bao phủ đúng trạng thái traffic thực sự gây hotspot."
+        knowledge: "Mẫu thực thi và allocation hotspot thay đổi phi tuyến tính theo lưu lượng đồng thời và phân bố dữ liệu đầu vào; dữ liệu profiling thu ngoài giờ cao điểm thường thiếu nhánh code và tranh chấp tài nguyên chỉ bộc lộ dưới áp lực tải đỉnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "JFR cho thấy allocation rate cao trong một đoạn xử lý JSON, nhưng heap dump chụp sau Full GC không còn các object ngắn hạn; nhóm phát triển cần kết hợp allocation profiling với phân tích heap."
+        resolve: "Dựa vào stack trace của các sự kiện `ObjectAllocationSample` / `ObjectAllocationInNewTLAB` trong JFR (vốn ghi nhận chính xác dòng code tạo nhiều rác ngắn hạn nhất) để tối ưu đoạn serialize/deserialize JSON (như dùng streaming parser, tái sử dụng buffer, bỏ tạo chuỗi tạm), thay vì tìm các object đó trong heap dump sau Full GC."
+        knowledge: "Heap dump chỉ phản ánh những đối tượng còn sống tại thời điểm chụp; các object chết yểu sinh ra với tốc độ hàng GB/giây làm quá tải Young GC sẽ bị dọn sạch trước hoặc trong khi chụp heap dump và chỉ có thể bắt được bằng Allocation Profiling của JFR hoặc `async-profiler`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một recording JFR bị thiếu event class loading vì cấu hình custom settings tắt nhóm event đó; đội runtime cần kiểm tra recording settings trước khi kết luận không có hoạt động nạp lớp."
+        resolve: "Kiểm tra metadata cấu hình bên trong tệp ghi bằng `jfr metadata` / tab `Recording` trong JMC (hoặc xem file `.jfc` đã dùng) xác nhận `jdk.ClassLoad` và `jdk.ClassUnload` có `enabled=true` hay không, sau đó bật lại nhóm event này trong custom `.jfc` trước khi ghi nhận lại."
+        knowledge: "Sự vắng mặt của một loại sự kiện trong tệp `.jfr` có thể do cấu hình `.jfc` đã vô hiệu hóa event hoặc đặt `threshold` cao hơn thời lượng sự kiện chứ không đồng nghĩa sự kiện đó không xảy ra trong JVM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ lưu JFR recordings và heap dumps trên cùng volume với dữ liệu ứng dụng, khi dump lớn làm đầy đĩa và service không thể ghi file nghiệp vụ; nhóm vận hành cần tách dung lượng và giới hạn artifact."
+        resolve: "Gắn một mount volume riêng (hoặc `emptyDir` có `sizeLimit` tách biệt) cho `/dumps` và `/var/log/jfr`, cấu hình `maxsize` chặt trên JFR, xóa artifact ngay sau khi chuyển về kho phân tích trung tâm và đặt cảnh báo dung lượng đĩa trước khi ghi dump."
+        knowledge: "Các artifact chẩn đoán JVM (đặc biệt heap dump bằng kích thước heap và JFR recording) có dung lượng lớn; đặt chung trên filesystem chứa dữ liệu nghiệp vụ hoặc rootfs có thể biến thao tác chẩn đoán thành sự cố sập toàn dịch vụ do cạn đĩa (`ENOSPC`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản lý tài nguyên, JNI và tương quan hiệu năng runtime"
+    cases:
+      - index: 0
+        situation: "Ứng dụng có nhiều file descriptor mở lâu dài, số socket tăng theo thời gian dù thread count ổn định; nhóm SRE cần phân tích vòng đời resource, stream và connection."
+        resolve: "Chạy `lsof -p <pid>` hoặc `ls -la /proc/<pid>/fd` đối chiếu với `ss -tpn` để xác định loại tài nguyên bị rò rỉ (HTTP client không đóng `ResponseBody`, `InputStream`/`Files.lines()` không nằm trong `try-with-resources`, hoặc socket kẹt `CLOSE_WAIT`), sau đó sửa code đóng resource tường minh và thiết lập connection pool bounded."
+        knowledge: "File descriptor (FD) là tài nguyên của OS kernel gắn với tiến trình chứ không phụ thuộc vào số lượng thread; quên đóng stream hoặc HTTP response khiến FD tích lũy cho tới khi chạm trần `RLIMIT_NOFILE` dù số luồng và heap vẫn bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service Java tạo native resource qua JNI nhưng chỉ giải phóng khi GC chạy, tải thấp khiến file handle và bộ nhớ native tăng; nhóm phát triển cần đánh giá explicit close và Cleaner lifecycle."
+        resolve: "Triển khai `AutoCloseable` với phương thức `close()` giải phóng tường minh native handle qua JNI và bắt buộc gọi trong `try-with-resources` tại code nghiệp vụ; chỉ giữ `java.lang.ref.Cleaner` như lớp lưới an toàn cuối cùng (safety net) chứ không dựa vào chu kỳ GC làm cơ chế giải phóng chính."
+        knowledge: "GC của JVM chỉ được kích hoạt khi áp lực trên Java Heap tăng; khi tải thấp hoặc phần native lớn nhưng wrapper Java trên heap rất nhỏ, GC có thể rất lâu mới chạy khiến tài nguyên native (`malloc`, file handles) không được `Cleaner`/`finalize` thu hồi kịp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng khởi động nhanh trên JDK mới nhưng tăng latency sau khi thay đổi GC mặc định giữa các phiên bản; nhóm nền tảng cần so sánh collector, flags và workload thay vì giả định runtime tương đương."
+        resolve: "Kiểm tra collector đang chạy bằng `java -XX:+PrintFlagsFinal -version | grep Use.*GC` (hoặc dòng đầu GC log); so sánh cấu hình collector cũ và mới (ví dụ Parallel GC ưu tiên throughput chuyển sang G1 GC hoặc ZGC theo yêu cầu độ trễ), chỉ định tường minh `-XX:+UseG1GC` / `-XX:+UseZGC` và chạy benchmark đại diện tải thực tế trước khi chốt nâng cấp JDK."
+        knowledge: "Các phiên bản JDK có thể thay đổi collector mặc định (như Parallel GC ở JDK 8 sang G1 ở JDK 9+, hay thay đổi hành vi heuristic theo số CPU container). Không khai báo rõ collector và kiểm thử tải khi nâng cấp JDK làm đặc tính latency/throughput thay đổi bất ngờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một JVM có CPU cao nhưng GC time thấp, JFR cho thấy phần lớn sample nằm trong method ứng dụng và compiled code; nhóm phát triển cần xác định hotspot, lock và thuật toán gây tải."
+        resolve: "Phân tích CPU flamegraph từ JFR (`Method Profiling` / `ExecutionSample`) hoặc `async-profiler` theo khung thời gian CPU tăng để tìm các khung gọi rộng nhất (hotspot methods như regex phức tạp, serialize lặp, thuật toán O(N^2), spin/lock contention), tối ưu thuật toán hoặc cache kết quả thay vì tinh chỉnh tham số GC."
+        knowledge: "Khi tỷ lệ thời gian GC trên tổng thời gian chạy thấp (< 2-5%) trong khi CPU bão hòa, nút thắt nằm trực tiếp trong mã nguồn nghiệp vụ hoặc thư viện biên dịch JIT chứ không phải do collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống gặp latency spike định kỳ đúng lúc GC concurrent cycle bắt đầu, nhóm trực chỉ nhìn tổng CPU và bỏ qua allocation rate; đội SRE cần tương quan GC log, JFR và latency timeline."
+        resolve: "Xếp chồng mốc thời gian `Concurrent Mark` / `Mixed GC` từ GC log và chỉ số `Allocation Rate` trong JFR lên cùng biểu đồ p99 latency: giảm tốc độ cấp phát rác trong ứng dụng để kéo giãn khoảng cách giữa các chu kỳ đánh dấu, hạ nhẹ ngưỡng kích hoạt sớm (như `-XX:InitiatingHeapOccupancyPercent` trong G1) hoặc cấp thêm CPU/headroom heap cho các thread GC chạy nền."
+        knowledge: "Dù giai đoạn concurrent của G1/ZGC không dừng toàn bộ ứng dụng, các thread GC chạy nền vẫn tiêu tốn đáng kể CPU cores, làm tăng nhẹ chi phí write/load barrier và cạnh tranh tài nguyên với request threads nếu CPU container chật hẹp hoặc allocation rate quá cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service có shutdown hook thực hiện flush queue nhưng hook chờ một executor đã bị dừng trước đó, JVM không thoát trong thời hạn triển khai; nhóm vận hành cần xác định thứ tự shutdown hook và lifecycle của executor."
+        resolve: "Hợp nhất quy trình tắt vào một cơ chế điều phối có thứ tự rõ ràng (như Spring `SmartLifecycle` với phase hoặc một Shutdown Hook điều phối duy nhất thực hiện tuần tự: ngừng nhận request -> flush queue -> mới `executor.shutdown()`), và luôn đặt timeout giới hạn khi chờ `Future.get()` / `awaitTermination()` trong shutdown hook."
+        knowledge: "Các `Runtime.addShutdownHook()` trong Java được JVM khởi chạy **song song và không đảm bảo thứ tự** khi nhận `SIGTERM`. Nếu hook A cần dùng executor đang bị hook B tắt hoặc chờ vô thời hạn vào một hàng đợi đã dừng, JVM sẽ bị treo tới khi nhận `SIGKILL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Cấu hình container, kích thước stack, tradeoff GC và chẩn đoán tổng hợp"
+    cases:
+      - index: 0
+        situation: "Một pod Java bị kết thúc khi rollout, cấu hình JVM không nhận đúng container memory limit nên heap được đặt quá lớn và process bị OOMKilled; đội nền tảng cần xác minh container awareness và runtime flags."
+        resolve: "Kiểm tra thông số JVM nhận diện container bằng `java -XshowSettings:system -version` (hoặc `-Xlog:os+container=trace`), nâng cấp từ JDK 8 cũ lên phiên bản có `-XX:+UseContainerSupport` (mặc định từ JDK 8u191+ và JDK 11+), loại bỏ tham số hardcode `-Xmx` vượt quá `limits.memory` và chuyển sang `-XX:MaxRAMPercentage=70.0`."
+        knowledge: "JDK phiên bản cũ chưa hỗ trợ container awareness đọc RAM tổng của host node thay vì giới hạn `cgroup`, khiến tính toán heap mặc định vượt xa `limits.memory` của pod và bị kernel OOMKill ngay lúc tải lên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm thay đổi Xss để giảm bộ nhớ khi có nhiều threads, sau triển khai ứng dụng gặp StackOverflowError trong một số luồng đệ quy sâu; đội Java cần cân đối stack size với độ sâu call stack."
+        resolve: "Kiểm tra stack trace của `StackOverflowError` xem độ sâu khung gọi thực tế ở điểm lỗi; nâng `-Xss` lên mức an toàn tối thiểu (ví dụ từ `256k` lên `512k` hoặc `1m`) hoặc tối ưu loại bỏ đệ quy sâu/chuỗi interceptor dài, đồng thời giảm số lượng platform thread không cần thiết (hoặc dùng Virtual Threads có stack cấp phát động trên heap)."
+        knowledge: "Mỗi platform thread được cấp phát một vùng nhớ stack cố định kích thước `-Xss` (mặc định ~1MB trên x86_64 Linux). Hạ `-Xss` giúp giảm tiêu thụ RAM native nhưng thu hẹp trực tiếp độ sâu tối đa của chuỗi lời gọi hàm và kích thước biến cục bộ trên stack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng có StackOverflowError chỉ ở một nhánh xử lý dữ liệu lồng sâu, heap còn trống và GC bình thường; nhóm phát triển cần phân tích đệ quy, kích thước stack và đường gọi."
+        resolve: "Kiểm tra chuỗi gọi lặp trong stack trace tại nhánh dữ liệu lồng sâu (ví dụ parse JSON/XML lồng quá sâu, đệ quy cây/đồ thị không giới hạn hoặc `toString()`/`equals()` gọi chéo vòng nhau giữa hai entity JPA), sửa bằng cách chuyển thuật toán đệ quy sang vòng lặp dùng `Deque` trên heap và đặt ngưỡng độ sâu dữ liệu đầu vào tối đa."
+        knowledge: "`StackOverflowError` liên quan hoàn toàn tới giới hạn ngăn xếp khung gọi (call stack) của riêng luồng thực thi chứ không phụ thuộc vào dung lượng Java Heap hay hoạt động GC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ chạy trong container có giới hạn CPU thấp, JIT compilation và GC cùng tranh CPU với request threads khiến startup kéo dài; nhóm SRE cần đánh giá CPU quota và warmup strategy."
+        resolve: "Nâng CPU request/limit trong giai đoạn startup (hoặc dùng Startup Probe đủ dài kèm `startup` CPU boost / bỏ CPU limit chặt cho burst khởi động), giảm số lượng compiler/GC threads nếu bị ép chạy trên ít core (`-XX:ActiveProcessorCount`, `-XX:CICompilerCount`), và dùng AppCDS (`-XX:SharedArchiveFile`) để giảm chi phí khởi động."
+        knowledge: "Khi container chỉ có 0.5-1 vCPU quota, các luồng nền C1/C2 JIT compiler và GC threads cạnh tranh trực tiếp chu kỳ CPU và dễ kích hoạt cgroup CFS throttling ngay lúc ứng dụng đang vừa khởi động vừa nhận tải đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống cần tối ưu throughput nhưng đội vận hành chỉnh pause target rất thấp, collector tiêu tốn nhiều CPU và tổng thời gian xử lý tăng; nhóm runtime cần xác định tradeoff giữa latency, throughput và footprint."
+        resolve: "Nới lỏng `-XX:MaxGCPauseMillis` trên G1 GC (ví dụ từ `10ms` lên `100-200ms`) hoặc chuyển sang `ParallelGC` nếu ứng dụng xử lý batch thuần ưu tiên thông lượng tối đa và chấp nhận pause dài hơn, đồng thời theo dõi lại tỷ lệ CPU dành cho ứng dụng so với CPU cho GC."
+        knowledge: "Tam giác đánh đổi của GC gồm **Throughput**, **Latency (Pause time)** và **Memory Footprint**: ép `MaxGCPauseMillis` quá thấp trên G1 buộc collector phải thu gom rất thường xuyên với kích thước Young Gen nhỏ, làm tăng chi phí CPU cho GC và giảm tổng throughput."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một JVM nhận tải tăng đột ngột, allocation rate vượt tốc độ thu gom và old generation nhanh đầy dù heap ban đầu được cấp lớn; nhóm SRE cần phân tích tốc độ cấp phát, live set và khả năng mở rộng heap."
+        resolve: "Đo `Allocation Rate` (MB/s) qua JFR/GC log, giảm cấp phát đối tượng tạm trong điểm nóng code, kiểm tra xem `-Xms` bằng `-Xmx` chưa (tránh JVM mất thời gian mở rộng heap dần khi burst), và điều chỉnh tham số kích hoạt đánh dấu sớm (như `-XX:ConcGCThreads` hoặc hạ IHOP) hoặc chuyển sang Generational ZGC nếu tải cấp phát biến động mạnh."
+        knowledge: "Khi tốc độ cấp phát vượt quá năng lực dọn rác của GC, Old Generation bị lấp đầy bởi hiện tượng promotion failure hoặc evacuation failure (`To-space exhausted`), đẩy JVM vào chuỗi Full GC chậm chạp dù tổng `-Xmx` ban đầu lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng phát sinh classloader leak, thread leak và direct buffer leak đồng thời nhưng nhóm điều tra chỉ lấy heap dump; đội runtime cần chọn phối hợp GC log, thread dump, native memory tracking và JFR."
+        resolve: "Thực hiện bộ chẩn đoán đa công cụ đồng bộ: dùng Heap Dump (Eclipse MAT) truy vết `ClassLoader` giữ tham chiếu và đối tượng `DirectByteBuffer` chưa thu hồi; dùng Thread Dump (`jstack`) đếm và tìm điểm tạo thread leak; bật `-XX:NativeMemoryTracking=detail` đối chiếu rò rỉ off-heap; và dùng GC log + JFR xác nhận tần suất `ClassUnload` và `Allocation`/`Buffer` events."
+        knowledge: "Không có công cụ đơn lẻ nào nhìn thấy trọn vẹn mọi tầng tài nguyên JVM: Heap Dump không thấy nội dung vùng đệm native của `DirectByteBuffer` hay trạng thái stack thread đang chạy, trong khi Thread Dump không chỉ ra cây tham chiếu giữ `ClassLoader`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm nâng cấp JDK và bật GC logging mới, parser nội bộ vẫn mong định dạng cũ nên dashboard pause time hiển thị sai; nhóm nền tảng cần cập nhật pipeline phân tích log theo phiên bản."
+        resolve: "Chuyển đổi cờ cấu hình GC log từ cú pháp JDK 8 (`-XX:+PrintGCDetails`, `-Xloggc:...`) sang chuẩn Unified Logging JDK 9+ (`-Xlog:gc*:file=...:time,uptime,level,tags`), đồng thời cập nhật parser hoặc dùng trực tiếp JMX/Micrometer metrics (`jvm_gc_pause_seconds`) và JFR thay vì phụ thuộc regex parse văn bản GC log dễ gãy giữa các phiên bản JDK."
+        knowledge: "JDK 9 (JEP 158 / JEP 271) thay thế hoàn toàn hệ thống cờ và định dạng văn bản GC log cũ bằng Unified JVM Logging (`-Xlog`); định dạng dòng log mới thay đổi cấu trúc timestamp, tag và đơn vị khiến các parser regex viết cho JDK 8 đọc sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng có lỗi hiệu năng chỉ xuất hiện sau vài ngày, heap dump và thread dump đơn lẻ không ghi nhận lịch sử; nhóm SRE cần lập kế hoạch thu JFR liên tục với giới hạn dung lượng và quy trình lưu giữ."
+        resolve: "Bật JFR continuous recording mặc định khi khởi động (`-XX:StartFlightRecording=disk=true,maxsize=1g,maxage=24h,settings=default,dumponexit=true`) trên volume riêng, cấu hình thu tự động `JFR.dump` theo ngưỡng cảnh báo SLA hoặc định kỳ trước khi xoay vòng, kết hợp JMX metrics dài hạn để đối chiếu xu hướng đa ngày trước thời điểm lỗi."
+        knowledge: "Thread dump và heap dump chỉ là ảnh chụp tại một khoảnh khắc (point-in-time snapshot) không lưu diễn biến quá khứ. Continuous JFR với cơ chế giới hạn `maxsize`/`maxage` cung cấp lịch sử sự kiện chi tiết dài hạn với overhead đủ thấp (< 1%) để chạy thường trực trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []

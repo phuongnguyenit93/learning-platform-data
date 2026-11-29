@@ -1,0 +1,372 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Xác minh OIDC token, claims và JWKS"
+    cases:
+      - index: 0
+        situation: "Trong pipeline CI/CD, token OIDC có claim `sub` chứa repository và ref nhưng trust policy chỉ kiểm tra tên repository; pull request từ fork hoặc branch không được bảo vệ vẫn có thể yêu cầu vai trò triển khai production."
+        resolve: "Ràng buộc trust policy trên cloud theo chuỗi `sub` đầy đủ (hoặc kết hợp các claim chuyên biệt như `repository`, `ref`, `environment`), ví dụ chỉ chấp nhận `repo:<org>/<repo>:environment:production` hoặc `repo:<org>/<repo>:ref:refs/heads/main`, đồng thời bật branch protection và quy tắc phê duyệt môi trường. Áp dụng cho mọi pipeline CI/CD có quyền truy cập môi trường nhạy cảm."
+        knowledge: "Trong OIDC federation cho CI/CD, claim `sub` thường mã hóa nhiều ngữ cảnh thực thi gồm tổ chức, repository, nhánh hoặc môi trường. Nếu chỉ kiểm tra tên repository mà bỏ qua ngữ cảnh nhánh/môi trường, mã từ nhánh thử nghiệm hoặc pull request ngoài vẫn thỏa mãn điều kiện tin cậy để assume role production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pipeline xử lý pull request từ fork được cấp quyền yêu cầu OIDC ID token; mã do contributor kiểm soát có thể lấy token của job và thử assume deployment role."
+        resolve: "Thu hồi quyền yêu cầu OIDC token trong các job thực thi mã từ pull request bên ngoài (nhất là sự kiện chạy mã fork), tách riêng workflow kiểm thử PR không có quyền federation khỏi workflow triển khai được bảo vệ; đồng thời chặn nguồn fork ngay trong cloud trust policy thông qua claim phân biệt repository nguồn. Áp dụng bắt buộc cho repository công khai hoặc nhận PR từ bên ngoài."
+        knowledge: "Mã trong pull request từ fork là mã không tin cậy (untrusted code). Nếu môi trường chạy mã đó được cấp quyền lấy OIDC ID token từ runner hoặc metadata endpoint, kẻ tấn công có thể trích xuất bearer token và trực tiếp gọi STS để assume role."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Điều kiện trust chấp nhận mọi ref dạng `refs/heads/*`, bao gồm branch thử nghiệm và branch chưa qua bảo vệ, để nhận vai trò triển khai."
+        resolve: "Thay thế mẫu wildcard `refs/heads/*` trong trust policy bằng danh sách tường minh các nhánh/tag phát hành được bảo vệ (như `refs/heads/main`, `refs/tags/v*`) hoặc tốt hơn là ràng buộc theo `environment` có người phê duyệt bắt buộc, kèm cấu hình branch protection ngăn push trực tiếp. Áp dụng cho mọi role triển khai hoặc đọc bí mật sản xuất."
+        knowledge: "Mẫu `refs/heads/*` trao quyền nhận diện danh tính triển khai cho bất kỳ người dùng nào có quyền tạo nhánh mới trong repository. Trong bảo mật chuỗi cung ứng phần mềm, danh tính triển khai chỉ được gắn với các tham chiếu hoặc môi trường chịu kiểm soát review chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "CI issuer phát token với audience mặc định khác audience được cloud federation provider cấu hình, khiến token exchange thất bại dù chữ ký hợp lệ."
+        resolve: "Đồng bộ cấu hình claim `aud` giữa hai phía: truyền tham số `audience` tường minh lúc job CI xin OIDC token sao cho khớp chính xác với giá trị `audience`/client ID đã đăng ký trên cloud federation provider, hoặc bổ sung đúng URI audience chuẩn vào cấu hình provider; kiểm tra bằng cách giải mã JWT claim `aud` trước khi gửi STS. Áp dụng khi tích hợp CI issuer với bất kỳ cloud STS nào."
+        knowledge: "Theo RFC 7519 và OIDC Core, claim `aud` (Audience) xác định đích đến duy nhất mà token được phát hành để sử dụng. Cloud STS bắt buộc từ chối mọi token không liệt kê định danh của mình trong `aud` (ngay cả khi chữ ký JWKS hợp lệ) nhằm chống chuyển tiếp token chéo dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Staging và production dùng cùng audience chung; token từ pipeline staging có thể được chấp nhận bởi trust relationship của production."
+        resolve: "Tách giá trị `aud` riêng biệt theo từng môi trường hoặc từng cloud account (ví dụ gắn định danh project/account/environment vào URI audience hoặc dùng OIDC provider độc lập ở mỗi account), kết hợp kiểm tra chặt `sub`/`environment` trên trust policy của production. Áp dụng cho kiến trúc đa môi trường dùng chung một CI issuer."
+        knowledge: "Dùng chung một `aud` làm mất lớp cách ly ở tầng đích đến của token, khiến token cấp cho staging vẫn vượt qua bước kiểm tra `aud` khi mang sang production. Mỗi ranh giới tin cậy (trust boundary) nhạy cảm cần audience riêng hoặc tổ hợp `(aud, sub/environment)` không giao thoa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trust policy kiểm tra `iss` nhưng bỏ qua `sub` và `aud`, khiến workload khác do cùng issuer phát hành cũng có khả năng nhận role."
+        resolve: "Bổ sung ngay điều kiện kiểm tra đồng thời cả `aud` (định danh provider/account đích) và `sub` (định danh workload/repository/service account cụ thể) vào mọi trust policy; tuyệt đối không cấu hình trust chỉ dựa trên `iss` đối với các issuer dùng chung nhiều tenant (như CI SaaS hoặc cluster Kubernetes chung). Rà soát lại toàn bộ trust policy hiện hữu để vá các rule quá rộng. Áp dụng bắt buộc cho mọi IAM trust policy."
+        knowledge: "Claim `iss` (Issuer) chỉ xác nhận tổ chức/hệ thống đã phát hành token (như toàn bộ một nền tảng CI hoặc cả một cụm Kubernetes), không định danh workload cụ thể. Thiếu ràng buộc `sub` và `aud` tạo ra lỗ hổng confused deputy, cho phép bất kỳ workload nào khác thuộc cùng issuer assume được role."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Bộ xác minh kiểm chữ ký qua JWKS nhưng không kiểm `iss`, `aud`, `exp` và `nbf`; token đúng chữ ký nhưng sai issuer hoặc đã hết hạn vẫn được chấp nhận."
+        resolve: "Triển khai quy trình xác thực JWT đầy đủ thay vì chỉ kiểm tra chữ ký: bắt buộc đối chiếu chính xác `iss` nằm trong danh sách tin cậy, kiểm tra `aud` chứa định danh dịch vụ nhận token, xác minh `exp` chưa hết hạn và `nbf`/`iat` hợp lệ theo thời gian hiện tại, đồng thời giới hạn thuật toán `alg` an toàn (cấm `none`). Áp dụng cho mọi thành phần relying party tự xác minh token."
+        knowledge: "Xác minh chữ ký mật mã qua JWKS chỉ chứng minh tính toàn vẹn và khóa ký của token, chưa đủ để cấp quyền. Theo RFC 7519 và RFC 8725 (JWT Best Current Practices), token chỉ hợp lệ khi đồng thời đạt kiểm tra chữ ký và toàn bộ các claim xác định ngữ cảnh tin cậy cùng thời hạn (`iss`, `aud`, `exp`, `nbf`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "OIDC discovery metadata của issuer được thay đổi sang `jwks_uri` ngoài dự kiến; relying party vẫn tự động tải khóa mới mà không rà soát cấu hình tin cậy."
+        resolve: "Ghim (pin) danh sách `iss` và tên miền/origin `jwks_uri` hợp lệ được phép tải khóa (bắt buộc HTTPS với xác thực chứng chỉ TLS nghiêm ngặt), ghi nhật ký và phát cảnh báo bảo mật ngay khi `jwks_uri` trong discovery document thay đổi, hoặc dùng cấu hình `jwks_uri` cố định qua quản trị thay đổi đối với issuer nội bộ. Áp dụng cho các hệ thống liên kết danh tính trọng yếu."
+        knowledge: "OIDC Discovery (`.well-known/openid-configuration`) hỗ trợ tự động hóa phân giải `jwks_uri`, nhưng nếu discovery metadata bị thay đổi trái phép hoặc cấu hình `iss` không được kiểm soát chặt, relying party có thể bị chuyển hướng sang tải khóa công khai giả mạo do kẻ tấn công cung cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhà cung cấp xoay signing key và thay `kid`; verifier cache JWKS cũ khiến token hợp lệ bị từ chối trong thời gian cache chưa cập nhật."
+        resolve: "Cài đặt cơ chế nạp lại JWKS khi gặp `kid` lạ (cache-miss refresh): khi token mang `kid` không tồn tại trong JWKS đang lưu đệm, verifier chủ động tải lại `jwks_uri` một lần kèm cơ chế giới hạn tần suất (cooldown/rate-limit khoảng 30–60 giây để tránh bị lợi dụng gửi `kid` rác gây DoS) kết hợp TTL cache hợp lý. Áp dụng cho mọi verifier sử dụng JWKS động."
+        knowledge: "Trong xoay vòng khóa OIDC, header `kid` (Key ID) cho phép phân biệt các khóa công khai đang hoạt động đồng thời. Nếu verifier chỉ làm mới cache theo chu kỳ cố định mà không hỗ trợ fetch bổ sung khi xuất hiện `kid` mới, token ký bằng khóa mới sẽ bị từ chối cho tới khi cache hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Issuer xóa khóa cũ khỏi JWKS ngay sau rotation trong khi token ký bằng khóa đó còn thời hạn, gây lỗi xác minh ở relying party vừa làm mới cache."
+        resolve: "Ở phía issuer, thực hiện xoay vòng khóa có khoảng chồng lấn (key overlap / graceful rotation): công bố khóa công khai mới trong JWKS trước khi bắt đầu dùng ký tối thiểu bằng thời gian cache TTL của verifier, và giữ khóa công khai cũ trong JWKS sau khi ngừng ký thêm tối thiểu bằng thời hạn tối đa của token (`max_exp`) cộng dung sai đồng hồ trước khi gỡ bỏ. Áp dụng trong vận hành OIDC issuer."
+        knowledge: "Xoay khóa không gián đoạn (zero-downtime key rotation) đòi hỏi duy trì đồng thời cả khóa cũ và khóa mới trong JWKS xuyên suốt vòng đời tối đa của các token đã phát hành. Xóa khóa cũ ngay lập tức làm các verifier vừa cập nhật JWKS không thể xác minh những token hợp lệ còn hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phạm vi tin cậy và bảo vệ token trong CI/CD pipeline"
+    cases:
+      - index: 0
+        situation: "Job CI bật debug và ghi toàn bộ OIDC token vào log; log được chia sẻ rộng và token vẫn còn hiệu lực khi bị lộ."
+        resolve: "Tắt chế độ debug log ở bước lấy/đổi token, đăng ký ngay giá trị OIDC token và cloud temporary credential vào cơ chế che bí mật (secret masking) của nền tảng CI, hạn chế quyền xem log của các job triển khai và giảm TTL token xuống mức tối thiểu đủ để trao đổi; nếu token đã lọt vào log, thu hồi phiên STS ngay và tạm khóa trust condition liên quan. Áp dụng cho mọi workflow CI/CD dùng OIDC."
+        knowledge: "OIDC ID token và cloud access token đều là bearer credential: bất kỳ ai đọc được chuỗi token trong thời gian còn hiệu lực đều có thể sử dụng thay cho job gốc. Ghi log ở chế độ debug làm rò rỉ token ra khỏi ranh giới cô lập của runner."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Self-hosted runner tái sử dụng workspace giữa các job không cùng mức tin cậy; job sau có thể đọc tệp hoặc tiến trình còn sót token từ job trước."
+        resolve: "Sử dụng ephemeral runner (khởi tạo VM/container sạch cho từng job và hủy ngay sau khi hoàn tất), tách biệt hoàn toàn nhóm runner chạy PR công khai khỏi nhóm runner có quyền federation vào môi trường nội bộ/production; nếu bắt buộc dùng runner tái sử dụng, phải xóa sạch workspace, biến môi trường, tệp tạm và tiến trình con sau mỗi job. Áp dụng bắt buộc cho hạ tầng self-hosted CI runner."
+        knowledge: "Runner tồn tại lâu dài (persistent self-hosted runner) giữ lại trạng thái đĩa, biến môi trường và tiến trình nền giữa các lần chạy. Chạy xen kẽ job tin cậy và job không tin cậy trên cùng runner tạo điều kiện cho mã độc ở job sau đánh cắp credential còn sót từ job trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Reusable workflow thay đổi cách tạo subject claim; trust condition vẫn dùng mẫu cũ quá rộng nên workflow khác có thể assume deployment role."
+        resolve: "Ràng buộc trust policy bằng các claim tường minh chống thay đổi cấu trúc như `job_workflow_ref` (đường dẫn đầy đủ kèm tag/SHA bất biến của reusable workflow), `repository_owner_id`, `repository` và `environment` thay cho mẫu `sub` chứa wildcard rộng; thiết lập quy trình kiểm thử và đồng bộ giữa nhóm phát triển pipeline với nhóm bảo mật cloud trước mọi thay đổi định dạng claim. Áp dụng khi dùng reusable workflow hoặc shared CI template."
+        knowledge: "Khi gọi reusable workflow, ngữ cảnh repository gọi và tệp workflow thực thi thực tế tách thành các claim khác nhau (`sub`/`repository` so với `job_workflow_ref`). Nếu trust condition chỉ dựa vào mẫu chuỗi rộng dễ biến đổi, một workflow khác không được phê duyệt có thể khớp điều kiện và assume role."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Role production được gán theo claim branch `main` nhưng không kiểm tra claim environment hoặc bước phê duyệt release; pipeline bất kỳ trên main có thể deploy production."
+        resolve: "Tách bước build khỏi bước triển khai production bằng cơ chế Deployment Environment có bảo vệ: cấu hình `environment: production` kèm danh sách người phê duyệt bắt buộc (required reviewers) và ràng buộc trust policy trên cloud phải khớp claim `environment` (như `repo:<org>/<repo>:environment:production`), không chỉ dựa vào nhánh `main`. Áp dụng cho mọi pipeline deploy lên môi trường thật."
+        knowledge: "Quyền hợp nhất mã vào nhánh `main` không đồng nghĩa với phê duyệt phát hành lên production. Gắn trust policy với claim `environment` buộc mọi yêu cầu lấy credential production phải đi qua cổng phê duyệt phát hành (deployment gate) của nền tảng CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Claim `repository` hoặc `sub` không được ràng buộc với tổ chức cụ thể; repository khác cùng issuer có thể trùng mẫu trust condition."
+        resolve: "Luôn cố định chính xác tên tổ chức/chủ sở hữu (và ưu tiên kết hợp ID số bất biến như `repository_owner_id` hoặc `repository_id` nếu issuer cung cấp) trong trust policy, tuyệt đối tránh dùng wildcard ở đầu chuỗi như `*:repo-name:*` hoặc chỉ đối chiếu tên repository ngắn. Áp dụng cho mọi trust policy kết nối tới CI SaaS đa tổ chức."
+        knowledge: "Trên các nền tảng CI công cộng, tên tổ chức hoặc tên repository có thể đổi hoặc bị chiếm đăng ký lại sau khi xóa (repo-jacking). Ràng buộc chặt tên tổ chức cùng định danh số bất biến ngăn kẻ tấn công tạo một repository trùng tên ở namespace khác để vượt qua điều kiện trust."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Workload identity và service account trong Kubernetes"
+    cases:
+      - index: 0
+        situation: "Kubernetes projected service-account token có audience `kubernetes.default.svc`, trong khi cloud STS yêu cầu audience riêng; workload không thể đổi token sang cloud credentials."
+        resolve: "Khai báo `projected` volume trong Pod spec (hoặc cấu hình chuẩn của bộ tích hợp workload identity trên cluster) để kubelet cấp một token riêng với trường `audience` khớp chính xác giá trị STS/cloud federation provider yêu cầu và đặt `expirationSeconds` hợp lý (ví dụ 3600 giây), tách biệt hoàn toàn với token mặc định gọi Kubernetes API. Áp dụng cho mọi Pod sử dụng Kubernetes OIDC federation."
+        knowledge: "Bound ServiceAccountTokenVolume trong Kubernetes cấp token mặc định với `aud: kubernetes.default.svc` chỉ dành cho việc xác thực với API server nội bộ. Để tuân thủ giới hạn audience, Kubernetes hỗ trợ mount projected token riêng biệt với `audience` tùy chỉnh cho từng dịch vụ cloud bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Pod không cần truy cập Kubernetes API vẫn tự động mount service-account token do cấu hình mặc định, tạo thêm credential có thể bị đánh cắp."
+        resolve: "Đặt `automountServiceAccountToken: false` ở cấp ServiceAccount (hoặc Pod spec) đối với mọi workload không gọi Kubernetes API; nếu workload chỉ cần token để đổi cloud credential qua federation, tắt tự động mount token API mặc định và chỉ mount projected token mang `audience` riêng của cloud provider. Áp dụng như tiêu chuẩn hardening mặc định cho cluster."
+        knowledge: "Tự động gắn token truy cập Kubernetes API vào mọi Pod làm tăng bề mặt rủi ro khi ứng dụng bị khai thác lỗ hổng đọc tệp cục bộ hoặc thực thi lệnh từ xa: kẻ tấn công có thể lấy token mặc định để dò tìm và tấn công control plane nội bộ không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trust mapping dùng wildcard namespace cho subject `system:serviceaccount:*:deployer`; workload trong namespace mới có thể nhận cloud role triển khai."
+        resolve: "Loại bỏ hoàn toàn dấu `*` ở vị trí namespace trong điều kiện `sub` của trust policy; chỉ định tường minh cặp `<namespace>:<service-account>` (ví dụ `system:serviceaccount:prod-deploy:deployer`) kết hợp kiểm soát RBAC tạo namespace và policy chặn triển khai trái phép vào các namespace được tin cậy. Áp dụng cho mọi hệ thống Kubernetes kết nối cloud IAM."
+        knowledge: "Trong Kubernetes, định danh đầy đủ của ServiceAccount là `system:serviceaccount:<namespace>:<name>`. Nếu trust policy cho phép wildcard trên `<namespace>`, bất kỳ ai có quyền tạo namespace hoặc triển khai Pod ở một namespace thử nghiệm đều có thể tạo ServiceAccount trùng tên `deployer` để chiếm cloud role."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai tenant trong cluster có service-account cùng tên; trust policy chỉ so sánh tên service-account mà bỏ qua namespace nên danh tính bị nhập nhằng."
+        resolve: "Luôn kiểm tra trọn vẹn chuỗi `sub` chuẩn `system:serviceaccount:<namespace>:<service-account-name>` (hoặc ràng buộc đồng thời cả namespace và tên service account) trong trust policy, đảm bảo mỗi tenant vận hành trong namespace riêng biệt và ánh xạ tới cloud role độc lập theo tenant. Áp dụng bắt buộc cho cluster Kubernetes dùng chung nhiều tenant."
+        knowledge: "Tên ServiceAccount chỉ duy nhất trong phạm vi một Namespace chứ không duy nhất toàn cluster. Do đó, bộ đôi `(namespace, serviceAccountName)` là đơn vị định danh tối thiểu bắt buộc khi ánh xạ danh tính từ Kubernetes sang hệ thống bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng có quyền tạo Pod nhưng không có quyền trực tiếp dùng service account đặc quyền; họ vẫn tạo Pod mới tham chiếu service account đó và lấy workload identity."
+        resolve: "Siết chặt RBAC quyền tạo/sửa Pod (`pods`, `deployments`, `jobs`) theo từng namespace: không cấp quyền tạo workload trong namespace chứa ServiceAccount đặc quyền cho người dùng không tin cậy, tách ServiceAccount đặc quyền cao sang namespace cô lập riêng và dùng Admission Policy để kiểm soát các container image/workload được phép gắn ServiceAccount đó. Áp dụng trong thiết kế RBAC đa nhóm trên Kubernetes."
+        knowledge: "Trong mô hình bảo mật Kubernetes, quyền tạo Pod (hoặc controller sinh Pod) trong một namespace đồng nghĩa với quyền chỉ định bất kỳ `serviceAccountName` nào thuộc namespace đó để kubelet mount token vào Pod. Kiểm soát quyền tạo workload trong namespace chính là rào chắn bảo vệ danh tính ServiceAccount."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "RBAC cho phép nhóm vận hành tạo `serviceaccounts/token` cho mọi service account; quyền này bị lạm dụng để mint token của workload đặc quyền."
+        resolve: "Thu hồi quyền `create` trên tài nguyên `serviceaccounts/token` ở phạm vi rộng; chỉ cấp quyền này với `resourceNames` giới hạn chặt chẽ cho đúng ServiceAccount cần thiết (hoặc loại bỏ khỏi vai trò vận hành thường xuyên), tách quyền quan sát (read-only) khỏi quyền sinh token và bật Audit Log giám sát mọi lời gọi TokenRequest API bất thường. Áp dụng khi thiết kế phân quyền RBAC vận hành."
+        knowledge: "Subresource `serviceaccounts/token` (TokenRequest API) cho phép tạo trực tiếp JWT của ServiceAccount với `audience` tùy chỉnh mà không cần khởi chạy Pod. Theo nguyên tắc đặc quyền tối thiểu, quyền mint token tương đương việc nắm toàn quyền danh tính và quyền cloud federation của ServiceAccount đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Cluster vẫn chứa legacy service-account token Secret không hết hạn dù workload đã chuyển sang projected token ngắn hạn; token cũ bị lộ trong bản backup."
+        resolve: "Kiểm kê và xóa bỏ toàn bộ Secret loại `kubernetes.io/service-account-token` không còn sử dụng sau khi đã chuyển hoàn toàn sang projected token, bật mã hóa dữ liệu tĩnh (encryption at rest) cho etcd và bảo vệ nghiêm ngặt các bản backup etcd; ưu tiên vận hành trên phiên bản Kubernetes không tự động sinh legacy Secret token. Áp dụng trong quy trình rà soát và nâng cấp bảo mật cluster."
+        knowledge: "Legacy Secret `service-account-token` chứa JWT tĩnh không có thời hạn (`exp`) và không gắn với vòng đời Pod, nên nếu bị lộ từ etcd hay bản sao lưu sẽ có hiệu lực vĩnh viễn đến khi Secret bị xóa. Projected token khắc phục điểm yếu này bằng thời hạn ngắn và cơ chế tự xoay vòng gắn với Pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhiều ứng dụng dùng chung một Kubernetes service account được federate tới role có quyền trên nhiều cloud resource; compromise một Pod ảnh hưởng toàn bộ ứng dụng."
+        resolve: "Thiết kế mô hình cô lập 1-1: mỗi ứng dụng/microservice sử dụng một ServiceAccount riêng liên kết tới một Cloud Role chuyên biệt chỉ có quyền tối thiểu trên đúng tài nguyên của ứng dụng đó (tách bucket, secret, queue theo từng dịch vụ). Tách các thành phần khác mức tin cậy sang ServiceAccount và role độc lập để giới hạn bán kính ảnh hưởng. Áp dụng trong kiến trúc microservice trên Kubernetes."
+        knowledge: "Chia sẻ một workload identity cho nhiều ứng dụng khác nhau vi phạm nguyên tắc đặc quyền tối thiểu và mở rộng bán kính nổ (blast radius). Khi chỉ một Pod bị xâm nhập, kẻ tấn công có thể truy cập toàn bộ dữ liệu và tài nguyên cloud của các ứng dụng khác dùng chung ServiceAccount."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Metadata endpoint của node có thể truy cập từ mọi Pod; workload không được phép vẫn lấy được node identity hoặc token có quyền rộng."
+        resolve: "Chặn Pod truy cập trực tiếp Instance Metadata Service (IMDS) của node bằng NetworkPolicy/firewall trên mạng Pod tới dải IP metadata (`169.254.169.254`), bật bắt buộc IMDSv2 (với `http-put-response-hop-limit = 1` để chặn chuyển tiếp qua bridge container) hoặc cơ chế ẩn/proxy metadata của nền tảng; đồng thời thu hẹp quyền node role xuống mức tối thiểu cho vận hành node và chuyển toàn bộ quyền ứng dụng sang workload identity per-Pod. Áp dụng cho mọi cluster Kubernetes trên cloud VM."
+        knowledge: "Khi Pod có thể gửi HTTP tới link-local metadata endpoint của node host, nó sẽ lấy được temporary credential gắn với instance role của cả máy chủ node. Điều này vô hiệu hóa hoàn toàn ranh giới phân quyền giữa các Pod khi sử dụng Workload Identity Federation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ánh xạ vai trò STS, kiểm soát fallback và điều kiện trust"
+    cases:
+      - index: 0
+        situation: "Khi federation thất bại, ứng dụng âm thầm fallback sang node role hoặc static credential; sự cố trust policy bị che giấu và quyền truy cập rộng vẫn tồn tại."
+        resolve: "Cấu hình credential provider của ứng dụng theo nguyên tắc fail-closed: chỉ định tường minh cơ chế Workload Identity Federation và tắt khả năng tự động fallback sang metadata endpoint của node, static key hoặc tệp cấu hình cục bộ trên môi trường sản xuất; đảm bảo ứng dụng báo lỗi và kích hoạt cảnh báo giám sát ngay khi token exchange thất bại. Áp dụng cho mọi SDK/client truy cập cloud của workload."
+        knowledge: "Chuỗi tìm kiếm credential mặc định của nhiều SDK thường lần lượt thử qua nhiều nguồn dự phòng. Fallback âm thầm vừa che giấu lỗi cấu hình federation, vừa khiến workload vô tình sử dụng node role hoặc khóa tĩnh có phạm vi quyền rộng hơn dự kiến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Token exchange tại STS ánh xạ mọi subject của một issuer vào role quản trị dự án, vì điều kiện role mapping không phân biệt repository, namespace hoặc workload."
+        resolve: "Cấu hình quy tắc ánh xạ chi tiết theo thuộc tính (attribute-based condition / per-workload mapping) tại STS hoặc IAM pool: bắt buộc khớp `iss`, `aud` cùng điều kiện cụ thể cho từng workload (`sub` khớp đúng repository/environment hoặc namespace/service account), tách role quản trị khỏi role tác vụ thường ngày và thu hồi ngay mapping mặc định cấp quyền rộng. Áp dụng cho mọi STS trust mapping."
+        knowledge: "Ánh xạ toàn bộ chủ thể của một issuer vào một role quản trị duy nhất làm mất hoàn toàn tính phân tách quyền ở cấp workload. Bảo mật liên kết danh tính đòi hỏi kiểm soát đồng thời cả tầng xác thực issuer lẫn tầng điều kiện ánh xạ chính xác từng subject tới đúng role tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Principal được ánh xạ dựa trên claim email có thể thay đổi hoặc tái sử dụng; nhân sự mới nhận email cũ có thể thừa hưởng quyền của workload identity cũ."
+        resolve: "Cấm sử dụng các thuộc tính có thể thay đổi hoặc cấp lại như `email`, `name`, `preferred_username` làm khóa chính ánh xạ trong trust policy; luôn sử dụng định danh bất biến và không tái sử dụng như `sub` gắn mã định danh hệ thống, `repository_id`/`owner_id` hoặc UUID dịch vụ. Áp dụng cho mọi quy tắc ánh xạ danh tính trong federation."
+        knowledge: "Nguyên lý định danh an toàn yêu cầu khóa ánh xạ phải bất biến theo thời gian và không được tái cấp phát (non-reassignable). Địa chỉ email là định danh có thể đổi hoặc được cấp lại cho người dùng mới sau khi nhân sự cũ nghỉ việc, gây rủi ro thừa hưởng đặc quyền trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trust mapping dựa trên claim do pipeline tự truyền qua input có thể bị contributor kiểm soát; giá trị claim bị thao túng để chọn role cao hơn."
+        resolve: "Chỉ xây dựng điều kiện trust và ánh xạ role dựa trên các claim do issuer tự sinh và bảo vệ từ ngữ cảnh thực thi hệ thống (như `iss`, `sub`, `repository`, `ref`, `environment`, `job_workflow_ref`), tuyệt đối không dùng input biến môi trường, tham số workflow hoặc thuộc tính do người chạy job tự điền để quyết định quyền nhận role. Áp dụng khi thiết kế ánh xạ claim sang STS role."
+        knowledge: "Một claim trong OIDC token chỉ đáng tin cậy để ra quyết định phân quyền khi bên gọi (caller/contributor) không có khả năng tự chỉnh sửa giá trị của nó. Tin cậy dữ liệu đầu vào do người dùng kiểm soát để chọn vai trò đích tương đương cho phép tự leo thang đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Điều kiện trust dùng phép so khớp chuỗi con `main` thay vì so khớp ref chính xác; branch tên `feature/main-cleanup` cũng được chấp nhận."
+        resolve: "Thay thế phép so khớp chuỗi con (`*main*`) bằng phép so khớp bằng chính xác (`StringEquals` / exact match) trên toàn bộ định dạng ref chuẩn như `refs/heads/main` hoặc `repo:<org>/<repo>:ref:refs/heads/main`; nếu cần mẫu khớp cho tag phát hành, neo chặt tiền tố đầy đủ `refs/tags/v*` kèm quy tắc bảo vệ tag. Áp dụng cho mọi điều kiện lọc chuỗi trong trust policy."
+        knowledge: "So khớp chuỗi con hoặc wildcard hai đầu trên cấu trúc phân cấp như Git ref dễ bị qua mặt bằng cách tạo nhánh có tên chứa từ khóa mục tiêu (ví dụ `feature/main-cleanup`). Phép so khớp chính xác hoặc neo tiền tố đầy đủ đảm bảo chỉ đúng tham chiếu được bảo vệ mới thỏa mãn điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Verifier xử lý `aud` như chuỗi đơn trong khi issuer phát danh sách audience; logic so sánh bỏ sót trường hợp audience không được cho phép."
+        resolve: "Cập nhật bộ xác minh claim `aud` để xử lý chuẩn xác cả hai dạng dữ liệu hợp lệ theo RFC 7519 (`string` đơn và `array of strings`): kiểm tra định danh mong đợi của dịch vụ có nằm trong tập `aud` hay không, và nếu chính sách yêu cầu token dành riêng cho một dịch vụ duy nhất thì từ chối mảng đa audience không được phép hoặc kiểm tra thêm `azp`. Bổ sung kiểm thử cho cả hai định dạng `aud`. Áp dụng cho mọi relying party tự xác thực JWT."
+        knowledge: "Theo RFC 7519 mục 4.1.3, claim `aud` trong JWT có thể mang kiểu một chuỗi đơn hoặc một mảng các chuỗi. Logic xác minh chỉ giả định kiểu chuỗi đơn sẽ xử lý sai hoặc bỏ sót kiểm tra khi nhận mảng audience, dẫn đến lỗ hổng chấp nhận token sai đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Vòng đời token, đồng bộ thời gian và lưu trữ credential tạm thời"
+    cases:
+      - index: 0
+        situation: "Đồng hồ trên runner lệch vài phút so với issuer; token hợp lệ bị từ chối do `nbf` hoặc `exp` trong một số job."
+        resolve: "Bật đồng bộ thời gian NTP/chrony liên tục trên toàn bộ runner, node Kubernetes và máy chủ verifier để giữ độ lệch đồng hồ ở mức tối thiểu; tại bộ xác minh JWT, cấu hình khoảng dung sai đồng hồ (clock skew leeway) giới hạn chặt (thường 30–60 giây, tránh đặt quá lớn làm kéo dài hiệu lực token hết hạn) và giám sát độ lệch thời gian hệ thống. Áp dụng cho hạ tầng self-hosted runner và verifier tự vận hành."
+        knowledge: "Các claim thời gian `iat`, `nbf` và `exp` trong JWT dựa hoàn toàn vào đồng hồ UTC đồng nhất giữa issuer và verifier. Độ lệch đồng hồ lớn hơn ngưỡng dung sai khiến token mới cấp bị từ chối vì `nbf` ở tương lai hoặc bị coi là hết hạn sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Token OIDC có thời hạn ngắn nhưng được lưu trong artifact debug và tái sử dụng bởi job khác trong cùng thời gian hiệu lực."
+        resolve: "Cấm xuất OIDC ID token hay cloud STS token vào bất kỳ artifact, cache build hoặc tệp chia sẻ nào giữa các job; đảm bảo mỗi job độc lập tự yêu cầu token mới gắn với ngữ cảnh thực thi của chính nó, kết hợp bật masking dữ liệu nhạy cảm và đặt TTL OIDC token ngắn nhất có thể (chỉ đủ cho bước trao đổi ban đầu). Xóa ngay artifact bị lộ và thu hồi phiên STS nếu phát hiện rò rỉ. Áp dụng cho mọi pipeline CI/CD."
+        knowledge: "Thời hạn ngắn chỉ giảm cửa sổ rủi ro chứ không ngăn được việc lạm dụng nếu token bị đưa ra khỏi phạm vi cô lập của job thông qua build artifact. Trong khoảng thời gian còn hiệu lực, người hoặc job khác tải được artifact đều có thể đổi lấy cloud access token có thời hạn dài hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Kubernetes xoay projected token file nhưng process giữ token cũ trong memory; workload bắt đầu nhận lỗi exchange sau khi token cũ hết hạn."
+        resolve: "Không đọc tệp projected token một lần duy nhất lúc khởi động tiến trình; cấu hình client/SDK đọc lại trực tiếp tệp token trên đĩa trước mỗi lượt đổi STS token (hoặc theo dõi thay đổi tệp / làm mới định kỳ trước khi credential hết hạn) vì kubelet tự động xoay vòng tệp token khi đạt khoảng 80% TTL. Áp dụng cho mọi dịch vụ chạy dài hạn trong Kubernetes."
+        knowledge: "Kubernetes thực hiện xoay vòng projected ServiceAccount token bằng cách cập nhật nguyên tử tệp trên volume được mount trong khi tiến trình container vẫn hoạt động. Nếu ứng dụng cache chuỗi token ban đầu trong RAM suốt vòng đời tiến trình, các lần gia hạn cloud credential sau khi token đầu hết hạn sẽ thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "STS trả cloud access token tạm thời nhưng workload ghi token vào volume dùng chung giữa container tin cậy và container không tin cậy."
+        resolve: "Giữ cloud temporary credential chỉ trong bộ nhớ tiến trình (in-memory) hoặc trên volume `emptyDir` tách riêng có phân quyền đọc/ghi chặt chẽ (`0600`) chỉ mount cho duy nhất container cần truy cập cloud; tuyệt đối không gắn thư mục chứa credential vào container phụ hoặc sidecar không tin cậy. Áp dụng khi thiết kế multi-container Pod."
+        knowledge: "Các container trong cùng một Pod chia sẻ chung volume mount nếu được cấu hình cùng đường dẫn, cho phép container ít tin cậy hơn (như log agent hay công cụ hỗ trợ) đọc trộm tệp token tạm thời do container chính ghi ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Job build/test được cấp quyền yêu cầu OIDC token giống job deploy; script chạy trong bước test có thể lấy quyền triển khai dù không cần thiết."
+        resolve: "Tách biệt job build/test khỏi job deploy trong thiết kế pipeline: tắt hoàn toàn quyền xin OIDC token ở bước cài dependency, build và chạy test (nơi thực thi nhiều mã và thư viện bên thứ ba), chỉ bật quyền xin OIDC token ở đúng job deploy đã qua bước kiểm tra và phê duyệt. Áp dụng nguyên tắc cô lập đặc quyền theo từng bước pipeline."
+        knowledge: "Giai đoạn build và test thường chạy mã nguồn mở, plugin và test script có rủi ro cao về tấn công chuỗi cung ứng (supply-chain compromise). Cấp quyền OIDC token của môi trường triển khai cho bước test cho phép mã độc ẩn trong dependency lấy được credential triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản trị đặc quyền, kiểm toán và khả năng phục hồi khi sự cố"
+    cases:
+      - index: 0
+        situation: "Trust relationship của production chấp nhận issuer và subject từ môi trường preview; pull request có thể tạo preview workload rồi yêu cầu production identity."
+        resolve: "Cô lập hoàn toàn trust relationship giữa môi trường preview/dev và production: tách preview sang cloud account/project riêng, rà soát và xóa bỏ mọi tham chiếu cho phép `issuer`, `namespace` hoặc `environment` của preview trong trust policy của production, đồng thời thiết lập kiểm tra tự động ngăn cấu hình tin cậy chéo môi trường. Áp dụng trong kiến trúc phân tách môi trường."
+        knowledge: "Môi trường preview thường được tạo tự động từ pull request với mức kiểm soát truy cập lỏng hơn nhiều so với production. Cho phép danh tính từ preview assume role production sẽ phá vỡ ranh giới cách ly môi trường và mở đường leo thang đặc quyền từ PR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Role được assume qua federation có policy wildcard trên mọi resource và quyền quản trị IAM; danh tính workload bị xâm nhập dẫn tới leo thang quyền."
+        resolve: "Áp dụng nghiêm ngặt nguyên tắc đặc quyền tối thiểu cho permission policy của federated role: giới hạn chính xác từng tài nguyên (ARN/ID cụ thể) và tập hành động API workload thực sự cần, loại bỏ hoàn toàn quyền quản trị IAM (`iam:*`, tạo role/user/key) khỏi workload thường ngày; gắn thêm Permission Boundary hoặc SCP cấp tổ chức để chặn leo thang đặc quyền. Áp dụng cho mọi role dùng federation."
+        knowledge: "Workload Identity Federation chỉ giải quyết khâu xác thực không dùng static key dài hạn chứ không tự động thu hẹp phạm vi quyền của IAM role phía sau. Nếu role vẫn mang quyền quản trị rộng hoặc wildcard tài nguyên, một workload bị chiếm quyền vẫn có thể tạo tài khoản/khóa bền vững để duy trì xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thay đổi trust policy bằng Infrastructure as Code được triển khai mà không review diff hoặc audit; điều kiện audience và subject vô tình bị nới rộng."
+        resolve: "Thiết lập cổng kiểm soát thay đổi bắt buộc cho mã IaC quản lý IAM trust policy: yêu cầu phê duyệt từ nhóm bảo mật/Code Owners cho mọi thay đổi trust relationship, tích hợp công cụ kiểm tra chính sách tự động (policy-as-code / IAM analyzer) trong CI để chặn merge khi phát hiện wildcard ở `sub`, `aud` hay `Principal`, và bật cảnh báo thời gian thực trên cloud audit log khi trust policy bị sửa. Áp dụng cho quy trình GitOps/IaC."
+        knowledge: "IAM trust policy là lớp kiểm soát ranh giới quyết định chủ thể bên ngoài nào được phép bước vào cloud account. Một lỗi cấu hình nhỏ như nới rộng wildcard trong `sub` có thể mở quyền truy cập cho hàng loạt repository hoặc namespace ngoài tổ chức nếu thiếu kiểm duyệt Policy-as-Code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Repository CI bị xâm nhập; nhóm ứng phó thu hồi trust relationship nhưng các access token ngắn hạn đã phát hành vẫn còn hiệu lực trong thời gian còn lại."
+        resolve: "Song song với việc ngắt trust relationship ngay lập tức, thực hiện thu hồi phiên chủ động ở phía cloud IAM (áp dụng policy từ chối mọi phiên có thời điểm phát hành trước mốc sự cố như điều kiện `TokenIssueTime` hoặc thu hồi toàn bộ phiên hoạt động của role bị ảnh hưởng), rà soát cloud audit log để phát hiện tài nguyên/backdoor mới tạo trong cửa sổ hiệu lực, và thiết lập TTL phiên STS ngắn nhất khả thi (15–60 phút) để thu hẹp thời gian phơi nhiễm. Áp dụng trong quy trình ứng phó sự cố."
+        knowledge: "Xóa hoặc sửa trust relationship chỉ chặn các yêu cầu đổi token mới chứ không tự động hủy các temporary cloud access token đã được STS ký phát hành trước đó. Vì vậy, kết hợp TTL ngắn hạn với cơ chế thu hồi phiên theo mốc thời gian là bắt buộc khi ứng phó sự cố xâm nhập pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "OIDC discovery/JWKS endpoint tạm thời không truy cập được; hệ thống tự bỏ qua xác minh chữ ký để pipeline tiếp tục chạy, mở đường chấp nhận token giả."
+        resolve: "Chuyển cơ chế xác minh sang chế độ fail-closed tuyệt đối: từ chối xác thực khi không thể kiểm chứng chữ ký mật mã, xóa bỏ mọi nhánh cấu hình cho phép bỏ qua kiểm tra chữ ký; để tăng độ sẵn sàng an toàn, lưu đệm JWKS hợp lệ đã tải trước đó (stale-while-error trong một ngưỡng ngắn khi chưa hết hạn hoặc chưa bị thu hồi) kèm giám sát đường truyền tới JWKS endpoint. Áp dụng cho mọi dịch vụ xác thực token."
+        knowledge: "Thiết kế fail-open trong xác thực biến sự cố mạng tạm thời hoặc tấn công làm gián đoạn JWKS endpoint thành lỗ hổng vượt qua xác thực hoàn toàn (Authentication Bypass), cho phép kẻ tấn công tự ký JWT giả mạo. Hệ thống bảo mật bắt buộc tuân thủ nguyên tắc Fail-Closed khi mất khả năng kiểm chứng mật mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Cloud audit log chỉ ghi role đã assume mà không ghi subject, issuer, repository, namespace và deployment run; đội điều tra không thể quy hành động về workload cụ thể."
+        resolve: "Cấu hình bước đổi STS token ánh xạ các claim ngữ cảnh từ OIDC token (`sub`, `repository`, `namespace`, `run_id`/`pod_name`) vào session tags hoặc định dạng `RoleSessionName` có cấu trúc chuẩn tại cloud IAM, đồng thời đẩy cloud audit log và log Kubernetes/CI về SIEM tập trung để đối chiếu liên kết theo session ID và dấu thời gian. Áp dụng cho mọi hệ thống có yêu cầu kiểm toán và điều tra sự cố."
+        knowledge: "Khi nhiều job hoặc Pod cùng assume một cloud role, chỉ ghi tên role trên audit log làm mất khả năng quy trách nhiệm (attribution) cho từng lần thực thi cụ thể. Gắn claim danh tính nguồn vào session metadata của phiên STS giúp khép kín chuỗi truy vết (end-to-end auditability) từ cloud API call về tận workload gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "CI job có quyền yêu cầu token với audience tùy ý; mã độc xin token cho một cloud service khác mà trust policy chấp nhận."
+        resolve: "Áp dụng chính sách giới hạn danh sách `audience` được phép yêu cầu ở tầng nền tảng CI (nếu hỗ trợ) hoặc tách riêng quyền xin token cho từng job triển khai cụ thể; ở phía từng cloud service tiếp nhận, bắt buộc kiểm tra chặt đồng thời cả `aud` (khớp đúng dịch vụ đích) lẫn `sub` (khớp đúng repository và môi trường được phép) thay vì chỉ tin cậy `aud`. Áp dụng khi một nền tảng CI tích hợp với nhiều cloud service khác nhau."
+        knowledge: "Nếu một job được tự do yêu cầu OIDC token với `aud` tùy ý và tồn tại một dịch vụ khác cùng tin cậy `iss` nhưng đặt điều kiện `sub` lỏng lẻo, token vừa xin có thể bị lạm dụng để truy cập chéo dịch vụ ngoài phạm vi job. Phòng vệ chiều sâu yêu cầu kiểm soát chặt `aud` và ràng buộc đồng thời `aud + sub` ở mọi điểm tiếp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Kubernetes token được ràng buộc với Pod object nhưng relying party chỉ kiểm subject service account; token bị sao chép khỏi Pod vẫn được dùng ngoài workload gốc."
+        resolve: "Đối với các workload nhạy cảm cần chống đánh cắp và dùng lại token ngoài Pod, yêu cầu kiểm tra thêm ngữ cảnh hoặc cơ chế chứng thực mạnh hơn bearer JWT thuần túy: kiểm chứng claim ràng buộc Pod (như `pod.name`/`pod.uid` trong `kubernetes.io` nếu đích hỗ trợ), áp dụng ràng buộc nguồn mạng (VPC/cluster egress IP) trên trust policy, hoặc sử dụng chứng thực mTLS dựa trên danh tính workload (SPIFFE/SPIRE) kết hợp giữ TTL projected token ngắn. Áp dụng cho hệ thống yêu cầu chống exfiltration token."
+        knowledge: "Bearer JWT dù có đính kèm thông tin Pod bên trong payload vẫn có thể bị sao chép và phát lại từ môi trường ngoài nếu relying party chỉ kiểm tra `sub` và không ràng buộc kênh truyền hoặc nguồn mạng. Kết hợp kiểm tra ngữ cảnh mạng/Pod hoặc chuyển sang xác thực gắn với khóa riêng (proof-of-possession / mTLS) mới chặn được việc mang token ra ngoài sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cô lập đa môi trường, loại bỏ khóa tĩnh và chuẩn hóa định danh"
+    cases:
+      - index: 0
+        situation: "Một issuer CI được tin cậy bởi nhiều cloud account; trust policy ở account mới chỉ kiểm issuer và bỏ qua tenant, repository hoặc project đích."
+        resolve: "Chuẩn hóa module IaC cấp phát OIDC trust policy dùng chung cho toàn tổ chức sao cho bắt buộc phải khai báo tường minh cả `aud` (định danh account/provider đích) lẫn `sub`/claim tổ chức-repository; tích hợp rule kiểm tra tự động (guardrail) từ chối triển khai bất kỳ trust policy mới nào thiếu bộ lọc tenant hoặc chủ thể cụ thể. Áp dụng khi quản trị đa cloud account dùng chung CI issuer."
+        knowledge: "Trong môi trường nhiều cloud account chia sẻ một OIDC issuer, chỉ cần một account mới cấu hình thiếu điều kiện lọc `sub` và `aud` là toàn bộ các repository khác dùng cùng issuer đều có khả năng bước vào account đó. Áp dụng mẫu cấu hình an toàn mặc định (secure-by-default templates) giúp ngăn lỗi lặp lại khi mở rộng hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Môi trường ephemeral tạo namespace và service account theo tên branch; wildcard subject cho phép workload preview nhận role dùng chung với môi trường thật."
+        resolve: "Quy ước phân tách tiền tố rõ ràng cho định danh ephemeral (như namespace `preview-*`) và cô lập môi trường preview sang cluster hoặc cloud account phi sản xuất; trust policy của môi trường thật chỉ được phép chấp nhận tên namespace cố định của production/staging và tuyệt đối không dùng wildcard khớp mẫu tên nhánh. Áp dụng cho kiến trúc tự động dựng preview environment theo nhánh."
+        knowledge: "Khi tên namespace hoặc service account được sinh động từ tên nhánh Git, việc sử dụng wildcard trong trust policy tạo nguy cơ va chạm hoặc giả mạo danh tính giữa nhánh phát triển và môi trường thật. Cô lập dải định danh và tách biệt cloud account giữa preview và production đảm bảo ranh giới tin cậy vững chắc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Tổ chức đã chuyển sang federation nhưng vẫn giữ static service account key trong secret manager để dự phòng; key dài hạn không có owner và chưa được thu hồi."
+        resolve: "Thực thi kế hoạch loại bỏ hoàn toàn khóa tĩnh (key decommissioning): kiểm tra log lần sử dụng cuối để xác nhận mọi workload đã vận hành ổn định qua federation, vô hiệu hóa tạm thời trước khi thu hồi/xóa vĩnh viễn toàn bộ static key trong cloud IAM và secret manager, đồng thời bật chính sách tổ chức (organization policy / SCP) chặn tạo mới static key trừ ngoại lệ có phê duyệt và thời hạn ngắn. Áp dụng ở bước hoàn tất chuyển đổi sang Workload Identity Federation."
+        knowledge: "Tồn tại song song static key dài hạn làm triệt tiêu lợi ích cốt lõi của Workload Identity Federation: kẻ tấn công chỉ cần chiếm được khóa tĩnh bị bỏ quên trong secret manager là có quyền truy cập bền vững mà không cần vượt qua cơ chế OIDC. Đạt trạng thái zero-standing static keys là mục tiêu cuối của hiện đại hóa xác thực workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Workload chạy ngoài Kubernetes cần federation nhưng provider chỉ map theo hostname runner; nhiều runner không cùng mức tin cậy có thể assume cùng role."
+        resolve: "Thay thế nhận diện theo hostname tự khai báo bằng cơ chế chứng thực nền tảng đáng tin cậy (platform attestation): sử dụng định danh mật mã như chứng chỉ mTLS SPIFFE/SPIRE SVID, tài liệu danh tính VM/phần cứng được ký bởi hypervisor/cloud provider hoặc token do hệ thống điều phối tin cậy cấp, kết hợp tách nhóm runner theo từng vùng tin cậy. Áp dụng cho workload chạy trên VM truyền thống, bare-metal hoặc môi trường hybrid."
+        knowledge: "Hostname và địa chỉ IP là các thuộc tính hạ tầng dễ thay đổi, tái sử dụng hoặc giả mạo giữa các máy chủ. Liên kết danh tính an toàn ngoài Kubernetes đòi hỏi bằng chứng mật mã được ký bởi một thực thể chứng thực đáng tin cậy (attestation authority) thay cho thông tin tự khai báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một pipeline tạo ID token cho deployment nhưng không ràng buộc `workflow_ref` hoặc commit SHA; workflow đã bị thay đổi vẫn dùng được trust rule của bản phát hành trước."
+        resolve: "Bổ sung điều kiện ràng buộc `job_workflow_ref` (đường dẫn tệp workflow kèm tag bảo vệ hoặc commit SHA bất biến cho pipeline trọng yếu) vào cloud trust policy, đồng thời bảo vệ tệp định nghĩa workflow bằng `CODEOWNERS` và bắt buộc review bởi đội bảo mật/platform trước khi merge thay đổi. Áp dụng cho các pipeline đòi hỏi bảo mật chuỗi cung ứng phần mềm mức cao."
+        knowledge: "Ngay cả trong cùng repository và nhánh hợp lệ, nếu tệp định nghĩa pipeline bị thay đổi trái phép hoặc gọi một workflow chưa kiểm duyệt, pipeline vẫn mang cùng `repository` claim. Ràng buộc `workflow_ref` giúp bảo đảm chỉ đúng quy trình triển khai đã được phê duyệt mới được phép assume role."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Subject claim chứa branch name có ký tự hoặc encoding khác nhau; policy normalization không thống nhất khiến một số branch bị match sai."
+        resolve: "Tránh phụ thuộc trực tiếp vào tên nhánh chứa ký tự đặc biệt trong điều kiện `sub` của trust policy: ưu tiên ánh xạ quyền theo `environment` cố định (đặt tên ASCII chuẩn) hoặc giới hạn tập nhánh phát hành tuân thủ quy ước đặt tên nghiêm ngặt không chứa ký tự cần URL-encoding; luôn kiểm tra giá trị `sub` thô thực tế do issuer phát ra trước khi cấu hình mẫu so khớp. Áp dụng khi chuẩn hóa quy tắc đặt tên nhánh và trust condition."
+        knowledge: "Các OIDC issuer có thể xử lý URL-encoding, cắt ngắn hoặc chuẩn hóa ký tự đặc biệt trong tên nhánh theo cách khác với bộ đánh giá chuỗi của IAM policy ở cloud đích. Sự không đồng nhất trong chuẩn hóa chuỗi (normalization mismatch) dễ gây lỗi từ chối hợp lệ hoặc khớp nhầm điều kiện tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm bảo mật yêu cầu chứng minh quyền truy cập của mỗi workload được cấp theo least privilege; hiện tại không có inventory ánh xạ issuer, subject, audience và role."
+        resolve: "Xây dựng danh mục định danh workload tập trung (Workload Identity Inventory) tự động thu thập từ IaC và API của cloud IAM, lập bảng đối chiếu đầy đủ `(workload/owner, issuer, subject/conditions, audience, target role, permission scope, last-used timestamp)`; kết hợp quy trình tái chứng nhận quyền định kỳ (access recertification) và quét tự động phát hiện trust rule mồ côi hoặc quyền dư thừa. Áp dụng trong quản trị tuân thủ IAM doanh nghiệp."
+        knowledge: "Khi hệ thống mở rộng nhiều microservice và pipeline, các quan hệ tin cậy phân tán dễ trở thành điểm mù bảo mật (shadow trust). Inventory đầy đủ nối từ bằng chứng nguồn (`iss`, `sub`, `aud`) đến vai trò và tập quyền đích là cơ sở bắt buộc để kiểm toán và chứng minh tuân thủ đặc quyền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []

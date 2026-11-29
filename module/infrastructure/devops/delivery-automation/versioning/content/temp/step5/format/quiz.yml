@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "SemVer cơ bản và Quản lý tương thích API"
+    questions:
+      - index: 0
+        question: "Thư viện ở `1.7.4` thêm chức năng mới và giữ tương thích ngược với API công khai. Theo SemVer, nên tăng lên bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hành `1.7.5` theo quy tắc dành cho bản sửa lỗi patch."
+            explanation: "Sai. Tăng thành `1.7.5` là mức patch, chỉ dành cho bản sửa lỗi tương thích ngược mà không bổ sung tính năng mới vào API công khai."
+          - id: "B"
+            answer: "Phát hành `2.0.0` vì đây là mức tăng major."
+            explanation: "Sai. Tăng lên `2.0.0` là mức major, chỉ dùng khi có thay đổi phá vỡ tương thích ngược của API công khai."
+          - id: "C"
+            answer: "Giữ `1.7.4+feature.1` như một bản sửa mới."
+            explanation: "Sai. Phần `+feature.1` là build metadata không mang ý nghĩa phát hành phiên bản mới hay thay thế quy tắc tăng minor trong SemVer."
+          - id: "D"
+            answer: "Phát hành `1.8.0` vì đây là mức tăng minor."
+            explanation: "Đúng. Theo quy tắc SemVer, khi bổ sung chức năng mới theo cách tương thích ngược với API công khai, phải tăng số minor và đặt lại patch về 0 (`1.7.4` thành `1.8.0`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Thư viện ở `2.6.3` xóa một phương thức API khiến mã client cũ không còn biên dịch. Bước tăng phiên bản SemVer nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng lên `2.6.4` để đánh dấu bản sửa API."
+            explanation: "Sai. Tăng lên `2.6.4` (patch) báo hiệu chỉ sửa lỗi tương thích ngược, gây hỏng bản build cho người dùng nâng cấp tự động."
+          - id: "B"
+            answer: "Tăng lên `2.7.0` để thêm thay đổi API mới."
+            explanation: "Sai. Tăng lên `2.7.0` (minor) cam kết vẫn giữ tương thích ngược, không phù hợp khi đã xóa phương thức công khai."
+          - id: "C"
+            answer: "Tăng lên `3.0.0` vì thay đổi phá tương thích."
+            explanation: "Đúng. Xóa phương thức API công khai làm mã client cũ không biên dịch được là thay đổi phá tương thích; theo SemVer bắt buộc phải tăng major và đặt minor, patch về 0 (`3.0.0`)."
+          - id: "D"
+            answer: "Giữ `2.6.3-rc.1` vì chưa cần tăng version release."
+            explanation: "Sai. `2.6.3-rc.1` có thứ tự ưu tiên thấp hơn `2.6.3` đã phát hành và không thể dùng để phát hành thay đổi phá tương thích."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao thư viện đang ở phiên bản `0.8.2` chưa thể hiện cam kết API ổn định như mốc `1.0.0` trong SemVer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì mọi bản `0.y.z` đều phải phá tương thích API."
+            explanation: "Sai. Không phải mọi bản `0.y.z` đều bắt buộc phá tương thích, nhưng đặc tả SemVer không ràng buộc cam kết ổn định ở giai đoạn này."
+          - id: "B"
+            answer: "Vì API ở `0.y.z` vẫn được xem là chưa ổn định."
+            explanation: "Đúng. Trong SemVer 2.0.0, chuỗi phiên bản `0.y.z` biểu thị giai đoạn phát triển ban đầu, nơi API công khai có thể thay đổi bất cứ lúc nào và chưa xem là ổn định như từ `1.0.0` trở đi."
+          - id: "C"
+            answer: "Vì `0.y.z` cấm bổ sung tính năng tương thích ngược."
+            explanation: "Sai. Thư viện ở `0.y.z` hoàn toàn có thể bổ sung tính năng tương thích ngược bình thường."
+          - id: "D"
+            answer: "Vì `0.y.z` không hỗ trợ phần prerelease metadata."
+            explanation: "Sai. Cú pháp prerelease (như `0.8.2-alpha.1`) vẫn hợp lệ hoàn toàn với phiên bản `0.y.z`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Thư viện đang ở `4.2.6` chỉ sửa lỗi và không thay đổi API công khai. Phiên bản SemVer kế tiếp hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi thành `4.3.0` vì có thay đổi trong mã nguồn."
+            explanation: "Sai. `4.3.0` là tăng minor, dùng khi thêm tính năng mới tương thích ngược chứ không phải khi chỉ sửa lỗi nội bộ."
+          - id: "B"
+            answer: "Đổi thành `4.2.7` vì đây là bản sửa lỗi patch."
+            explanation: "Đúng. Theo SemVer, bản sửa lỗi tương thích ngược không làm thay đổi hợp đồng API công khai sẽ tăng phần patch lên 1 (`4.2.6` thành `4.2.7`)."
+          - id: "C"
+            answer: "Đổi thành `5.0.0` vì bản build đã được cập nhật."
+            explanation: "Sai. `5.0.0` là tăng major dành cho thay đổi phá tương thích API công khai, không áp dụng cho bản sửa lỗi đơn thuần."
+          - id: "D"
+            answer: "Đổi thành `4.2.6+fix.1` như một bản patch mới."
+            explanation: "Sai. `+fix.1` chỉ là build metadata và bị bỏ qua khi so sánh thứ tự phiên bản trong SemVer, không thể thay cho một bản patch mới."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Dự án đang ở `1.x` và có automation theo Conventional Commits. Ánh xạ nào phù hợp để đề xuất mức tăng SemVer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`BREAKING CHANGE` → minor, `feat` → major, `fix` → patch."
+            explanation: "Sai. Ánh xạ ngược giữa `BREAKING CHANGE` và `feat` khiến thay đổi phá tương thích chỉ tăng minor, vi phạm nghiêm trọng SemVer."
+          - id: "B"
+            answer: "`BREAKING CHANGE` → major, `feat` → minor, `fix` → patch."
+            explanation: "Đúng. Chuẩn Conventional Commits ánh xạ trực tiếp sang SemVer: `BREAKING CHANGE` kích hoạt tăng major, `feat` kích hoạt tăng minor và `fix` kích hoạt tăng patch."
+          - id: "C"
+            answer: "`BREAKING CHANGE` → patch, `feat` → minor, `fix` → major."
+            explanation: "Sai. `BREAKING CHANGE` không thể chỉ tăng patch và `fix` không thể làm tăng major."
+          - id: "D"
+            answer: "`BREAKING CHANGE` → major, `feat` → patch, `fix` → minor."
+            explanation: "Sai. Ánh xạ ngược giữa `feat` (tính năng mới, tăng minor) và `fix` (sửa lỗi, tăng patch) làm sai quy tắc SemVer."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Cú pháp Prerelease, Build Metadata và Thứ tự ưu tiên"
+    questions:
+      - index: 0
+        question: "Theo SemVer, so sánh thứ tự phiên bản `2.4.0-rc.2` và `2.4.0` cho kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`2.4.0-rc.2` được xếp trước `2.4.0`."
+            explanation: "Đúng. Theo quy tắc precedence của SemVer, một phiên bản prerelease luôn có thứ tự ưu tiên thấp hơn (được xếp trước) phiên bản phát hành chính thức cùng bộ MAJOR.MINOR.PATCH."
+          - id: "B"
+            answer: "`2.4.0-rc.2` được xếp sau `2.4.0`."
+            explanation: "Sai. Nếu `2.4.0-rc.2` xếp sau `2.4.0` thì trình quản lý gói sẽ ưu tiên bản thử nghiệm thay cho bản chính thức."
+          - id: "C"
+            answer: "`2.4.0-rc.2` ngang thứ tự với `2.4.0`."
+            explanation: "Sai. Phần prerelease `-rc.2` tham gia vào phép so sánh ưu tiên nên hai phiên bản này không thể ngang thứ tự."
+          - id: "D"
+            answer: "`2.4.0-rc.2` không phải phiên bản hợp lệ."
+            explanation: "Sai. `2.4.0-rc.2` tuân thủ đúng cú pháp `<major>.<minor>.<patch>-<prerelease>` của SemVer 2.0.0."
+        correctAnswerId: "A"
+      - index: 1
+        question: "So sánh `1.8.0+build.7` và `1.8.0+build.9` theo quy tắc precedence của SemVer. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai bản có cùng thứ tự ưu tiên dù metadata khác nhau."
+            explanation: "Đúng. Đặc tả SemVer 2.0.0 quy định phần build metadata đứng sau dấu `+` phải được bỏ qua khi xác định thứ tự ưu tiên, do đó `1.8.0+build.7` và `1.8.0+build.9` có cùng precedence."
+          - id: "B"
+            answer: "Bản `+build.9` có precedence cao hơn do metadata số lớn."
+            explanation: "Sai. Số `9` lớn hơn `7` nằm trong build metadata sau dấu `+`, không phải prerelease nên không làm `+build.9` cao hơn."
+          - id: "C"
+            answer: "Bản `+build.7` có thứ tự ưu tiên cao hơn `+build.9`."
+            explanation: "Sai. Cả hai chuỗi đều có cùng `1.8.0` và không có phần prerelease nên không có bản nào cao hơn về precedence."
+          - id: "D"
+            answer: "Cả hai bản không hợp lệ vì chứa dấu cộng metadata."
+            explanation: "Sai. Dấu `+` theo sau bởi các định danh chữ-số phân cách bằng dấu chấm hoàn toàn hợp lệ trong SemVer 2.0.0 để biểu diễn build metadata."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Với hai bản prerelease `1.0.0-rc.2` và `1.0.0-rc.10`, SemVer xác định thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản `rc.2` cao hơn nếu so `2` với ký tự đầu của `10`."
+            explanation: "Sai. SemVer quy định các định danh chỉ gồm chữ số trong phần prerelease được so sánh theo giá trị số học chứ không so sánh theo thứ tự chuỗi ký tự."
+          - id: "B"
+            answer: "Hai bản có thứ tự bằng nhau do cùng prefix `rc`."
+            explanation: "Sai. Phần định danh thứ nhất (`rc`) bằng nhau nên SemVer tiếp tục so sánh định danh tiếp theo (`2` và `10`), không kết luận bằng nhau."
+          - id: "C"
+            answer: "`rc.10` không hợp lệ do phần số có hai chữ số."
+            explanation: "Sai. Định danh số trong prerelease cho phép bất kỳ số nguyên không âm nào không có số 0 đứng đầu, nên `10` hoàn toàn hợp lệ."
+          - id: "D"
+            answer: "`rc.10` cao hơn do định danh số `10` lớn hơn `2`."
+            explanation: "Đúng. Khi so sánh từng thành phần prerelease phân cách bằng dấu chấm, `rc` bằng `rc` nên so tiếp định danh số: vì `10 > 2` về mặt số học nên `1.0.0-rc.10` cao hơn `1.0.0-rc.2`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Chuỗi nào không hợp lệ theo quy tắc cú pháp của SemVer 2.0.0?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`1.2.3-alpha.01`"
+            explanation: "Đúng. Theo SemVer 2.0.0, định danh chỉ gồm chữ số trong phần prerelease (sau dấu `-`) không được phép có số `0` đứng đầu, nên `01` trong `1.2.3-alpha.01` không hợp lệ."
+          - id: "B"
+            answer: "`1.2.3-alpha.1`"
+            explanation: "Sai. `1.2.3-alpha.1` hoàn toàn hợp lệ vì định danh số `1` không có số 0 dư thừa đứng đầu."
+          - id: "C"
+            answer: "`1.2.3+build.001`"
+            explanation: "Sai. `1.2.3+build.001` hợp lệ vì quy tắc cấm số 0 đứng đầu chỉ áp dụng cho phần prerelease và bộ ba số phiên bản, không cấm trong build metadata sau dấu `+`."
+          - id: "D"
+            answer: "`1.2.3-rc.0`"
+            explanation: "Sai. `1.2.3-rc.0` hợp lệ vì số `0` đơn lẻ được phép dùng làm định danh số trong prerelease."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Pipeline cần phiên bản `1.5.0` vừa thể hiện prerelease `rc.1` vừa gắn build metadata `sha.abc`. Chuỗi nào biểu diễn đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`1.5.0+rc.1-sha.abc`"
+            explanation: "Sai. Đặt `+` trước `-` khiến toàn bộ `rc.1-sha.abc` bị hiểu là build metadata cho bản chính thức `1.5.0`, mất ý nghĩa prerelease."
+          - id: "B"
+            answer: "`1.5.0-rc.1.sha.abc`"
+            explanation: "Sai. Dùng dấu chấm nối `rc.1.sha.abc` biến `sha.abc` thành định danh prerelease tham gia so sánh thứ tự phiên bản thay vì build metadata."
+          - id: "C"
+            answer: "`1.5.0-rc.1+sha.abc`"
+            explanation: "Đúng. Cú pháp chuẩn SemVer 2.0.0 đặt prerelease ngay sau dấu gạch nối `-` và đặt build metadata ở cuối sau dấu cộng `+`, tạo thành `1.5.0-rc.1+sha.abc`."
+          - id: "D"
+            answer: "`1.5.0+sha.abc-rc.1`"
+            explanation: "Sai. Đặt build metadata `+sha.abc` trước rồi nối `-rc.1` đảo ngược thứ tự cú pháp bắt buộc của SemVer."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Git Tag, Changelog, Phát hành và Truy vết Artifact"
+    questions:
+      - index: 0
+        question: "Nhóm cần Git tag `v1.4.0` chứa thông điệp phát hành và thông tin người tạo tag. Loại tag nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo lightweight tag trên commit được phát hành."
+            explanation: "Sai. Lightweight tag chỉ là một con trỏ nhẹ tới SHA của commit, không lưu đối tượng tag riêng chứa người tạo, thời gian và thông điệp phát hành."
+          - id: "B"
+            answer: "Đổi tên nhánh phát hành thành `v1.4.0` trong Git."
+            explanation: "Sai. Đổi tên nhánh không tạo ra mốc tham chiếu bất biến dạng tag phát hành và dễ bị đẩy thêm commit mới làm sai lệch mốc release."
+          - id: "C"
+            answer: "Đưa thông điệp release vào commit được đánh dấu."
+            explanation: "Sai. Thông điệp commit mô tả thay đổi mã nguồn ở commit đó chứ không cung cấp đối tượng Git tag mang thông tin người tạo tag phát hành."
+          - id: "D"
+            answer: "Tạo annotated tag có metadata và thông điệp tag."
+            explanation: "Đúng. Annotated tag (`git tag -a`) tạo đối tượng Git độc lập lưu trữ tên và email người tạo tag, ngày tạo, thông điệp phát hành và hỗ trợ ký số."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Pipeline định chuyển tag release `v1.3.0` đã công bố sang commit mới. Theo chính sách tag bất biến, nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Force-push lại `v1.3.0` rồi giữ lịch sử CI hiện tại."
+            explanation: "Sai. Force-push ghi đè tag đã công bố khiến các bản build, cache hoặc chữ ký cũ và mới trỏ tới hai mã nguồn khác nhau dưới cùng tên tag `v1.3.0`."
+          - id: "B"
+            answer: "Gỡ tag `v1.3.0` trên remote rồi gắn vào commit mới."
+            explanation: "Sai. Xóa tag trên remote rồi gắn lại sang commit mới vẫn phá vỡ tính bất biến của bản phát hành `v1.3.0` và gây sai lệch truy vết."
+          - id: "C"
+            answer: "Giữ nguyên tag cũ và phát hành phiên bản mới."
+            explanation: "Đúng. Theo nguyên tắc phát hành bất biến, tag `v1.3.0` đã công bố phải được giữ nguyên tại commit cũ; mọi bản sửa phải phát hành dưới phiên bản và tag mới (ví dụ `v1.3.1`)."
+          - id: "D"
+            answer: "Đổi tag trên remote nếu artifact vẫn cùng tên file."
+            explanation: "Sai. Tên tệp giống nhau nhưng nội dung nhị phân và nguồn gốc commit khác nhau càng gây nhầm lẫn nghiêm trọng nếu đổi tag trên remote."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Đội muốn changelog theo từng bản release để người nâng cấp biết thay đổi nào đã được phát hành. Cách tổ chức nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liệt kê toàn bộ commit theo ngày mà không phân phiên bản."
+            explanation: "Sai. Danh sách commit thô theo ngày chứa nhiều commit sửa nhỏ lẻ hoặc gộp nhánh, không phân tách theo bản phát hành nên rất khó tra cứu khi nâng cấp."
+          - id: "B"
+            answer: "Chỉ ghi danh sách thành viên và thời điểm triển khai."
+            explanation: "Sai. Danh sách thành viên và thời điểm triển khai không cho biết tính năng mới, lỗi đã sửa hay thay đổi phá tương thích nào nằm trong bản release."
+          - id: "C"
+            answer: "Thay changelog bằng số lần pipeline đã chạy trong tuần."
+            explanation: "Sai. Số lần chạy pipeline trong tuần chỉ là thống kê vận hành CI, không mang thông tin thay đổi phần mềm cho người sử dụng."
+          - id: "D"
+            answer: "Gắn thay đổi với phiên bản/tag và mô tả ảnh hưởng."
+            explanation: "Đúng. Changelog hữu ích cần nhóm các thay đổi theo từng phiên bản/tag phát hành cụ thể, phân loại rõ thay đổi (như Added, Fixed, Breaking Changes) và nêu tác động tới người nâng cấp."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Bản `3.2.0` đã kiểm thử ở staging. Để production dùng đúng các byte của bản đã kiểm thử, pipeline nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Build lại từ Git tag `v3.2.0` trên runner giống môi trường staging."
+            explanation: "Sai. Build lại trên runner khác hoặc thời điểm khác vẫn có thể kéo dependency hoặc base image khác dẫn đến nhị phân không đồng nhất từng byte."
+          - id: "B"
+            answer: "Promote chính artifact theo digest đã kiểm thử sang production."
+            explanation: "Đúng. Áp dụng nguyên tắc build once, deploy many: dùng chính artifact đã vượt qua kiểm thử ở staging và tham chiếu bằng digest bất biến để promote sang production nhằm bảo đảm giống hệt từng byte."
+          - id: "C"
+            answer: "Build lại từ cùng Git SHA trên runner dành cho production."
+            explanation: "Sai. Build lại từ cùng Git SHA ở stage production phá vỡ sự bảo đảm rằng đúng bản nhị phân đã kiểm thử được đưa lên chạy thật."
+          - id: "D"
+            answer: "Chạy lại bước đóng gói ở production với cùng version."
+            explanation: "Sai. Đóng gói lại ở bước production với cùng số version có nguy cơ tạo ra sản phẩm khác với bản đã chạy test ở staging."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Sau sự cố, đội cần rollback về đúng binary `v2.4.1` từng chạy ổn định. Thao tác nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Triển khai lại artifact theo digest đã lưu của `v2.4.1`."
+            explanation: "Đúng. Triển khai lại đúng artifact theo mã băm digest bất biến đã lưu cho `v2.4.1` bảo đảm chạy lại chính xác nhị phân đã từng ổn định mà không phụ thuộc vào bước build lại hay tag có thể bị di chuyển."
+          - id: "B"
+            answer: "Checkout tag `v2.4.1` rồi build lại trên CI với cùng script cũ."
+            explanation: "Sai. Build lại từ tag cũ khi sự cố khẩn cấp vừa chậm vừa có nguy cơ gãy build do dependency bên ngoài hoặc base image đã thay đổi theo thời gian."
+          - id: "C"
+            answer: "Dùng image tag `stable` đang có trên registry hiện tại."
+            explanation: "Sai. Tag `stable` là tag động có thể đang trỏ tới phiên bản mới bị lỗi hoặc phiên bản khác với `v2.4.1`."
+          - id: "D"
+            answer: "Cherry-pick commit cũ và tạo artifact mới cùng version."
+            explanation: "Sai. Cherry-pick và tạo artifact mới cùng số version cũ làm rối loạn truy vết phiên bản và không bảo đảm khôi phục nguyên trạng bản cũ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn truy vết chính xác binary đang chạy dù tag registry có thể được gắn lại, bản ghi triển khai cần bộ thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên nhánh, mã sprint, thời gian build và runner ID."
+            explanation: "Sai. Tên nhánh, mã sprint và runner ID không xác định được duy nhất nội dung nhị phân nào đang chạy hay phiên bản mã nguồn cụ thể."
+          - id: "B"
+            answer: "Tên tag, tên reviewer, danh sách issue và job log."
+            explanation: "Sai. Tên tag có thể bị gắn lại sang artifact khác trên registry nên không đủ bảo đảm truy vết chính xác binary đang chạy."
+          - id: "C"
+            answer: "Digest artifact, Git SHA, môi trường và thời điểm triển khai."
+            explanation: "Đúng. Bộ thông tin gồm digest bất biến của artifact (khóa chính xác byte đang chạy), Git commit SHA (khóa chính xác mã nguồn tạo ra nó), môi trường và thời điểm triển khai tạo chuỗi truy vết đáng tin cậy."
+          - id: "D"
+            answer: "Version hiển thị, changelog và ngày duyệt merge request gần nhất."
+            explanation: "Sai. Số version hiển thị hoặc changelog không phân biệt được nếu có bản build lại hoặc tag bị ghi đè trên registry."
+        correctAnswerId: "C"

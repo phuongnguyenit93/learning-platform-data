@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tài khoản, phân quyền và thiết kế mạng (RAM, VPC)"
+    questions:
+      - index: 0
+        question: "Khi một doanh nghiệp bắt đầu sử dụng Alibaba Cloud với các nhóm phát triển, vận hành và kế toán, bạn sẽ tổ chức tài khoản, tài khoản RAM, vai trò, chính sách quyền tối thiểu và xác thực đa yếu tố như thế nào để giảm rủi ro truy cập trái phép?"
+        knowledge: "Cần nắm nguyên tắc cô lập tài khoản gốc (Alibaba Cloud root account chỉ giữ cho tình huống khẩn cấp và tắt AccessKey cố định) kết hợp cấu trúc đa tài khoản qua Resource Directory để tách biệt môi trường sản xuất, phát triển và thanh toán. Hiểu cách tổ chức Resource Access Management (RAM): phân biệt RAM User (gom theo RAM User Group cho dev, ops, kế toán) với RAM Role (cấp quyền tạm thời qua STS cho dịch vụ/ECS hoặc chuyển vai trò liên tài khoản thay cho AccessKey dài hạn). Áp dụng nguyên lý đặc quyền tối thiểu bằng custom policy giới hạn theo dịch vụ, hành động, tài nguyên và điều kiện (tách quyền xem hóa đơn của kế toán khỏi quyền hạ tầng và không cấp quyền sửa IAM bừa bãi), đồng thời bắt buộc MFA và chính sách mật khẩu chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một ứng dụng web cần phục vụ người dùng Internet nhưng chỉ tầng ứng dụng được kết nối đến cơ sở dữ liệu; bạn sẽ thiết kế VPC, vSwitch, bảng định tuyến, NAT Gateway và security group trên Alibaba Cloud ra sao để phân tách các luồng truy cập?"
+        knowledge: "Cần nắm quy hoạch CIDR cho VPC và phân tầng vSwitch trải trên nhiều availability zone: tách vSwitch công khai (đặt ALB, NAT Gateway) với vSwitch riêng tư cho tầng ứng dụng ECS và tầng cơ sở dữ liệu (không gán IP công khai trực tiếp). Hiểu cơ chế bảng định tuyến (Route Table): vSwitch công khai định tuyến ra Internet trực tiếp, còn vSwitch riêng tư của tầng ứng dụng định tuyến lưu lượng outbound qua NAT Gateway gắn EIP để cập nhật phần mềm hay gọi API ngoài mà không mở đường truy cập trực tiếp từ Internet vào trong. Thiết kế Security Group có trạng thái (stateful) tham chiếu theo ID nhóm (chỉ cho ALB vào cổng ứng dụng, chỉ cho Security Group của tầng ứng dụng vào cổng DB) và kết hợp Network ACL khi cần lọc ở tầng vSwitch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Dịch vụ tính toán, lưu trữ, cơ sở dữ liệu và độ sẵn sàng (ECS, OSS, RDS)"
+    questions:
+      - index: 0
+        question: "Khi chuyển một dịch vụ đang chạy trên máy chủ vật lý lên Elastic Compute Service (ECS), bạn sẽ xác định loại instance, dung lượng đĩa, image, region và phương thức thanh toán dựa trên số liệu tải và yêu cầu vận hành như thế nào?"
+        knowledge: "Cần biết chọn Region và Zone theo vị trí người dùng cuối (độ trễ), yêu cầu tuân thủ/nơi lưu trữ dữ liệu và tính sẵn sàng của dịch vụ liên quan. Quy đổi số liệu tải thực tế (CPU, RAM, đỉnh IOPS, thông lượng mạng) sang họ ECS instance phù hợp (general-purpose, compute-optimized, memory-optimized, burstable) và loại đĩa phù hợp (ESSD PL0/PL1/PL2/PL3 theo IOPS/độ trễ, tách đĩa OS khỏi đĩa dữ liệu để dễ mở rộng và snapshot). Lựa chọn image (custom image đã chuẩn hóa bảo mật/cấu hình kết hợp cloud-init để khởi tạo nhanh) và cân đối phương thức thanh toán giữa Subscription/Savings Plan cho tải nền ổn định với Pay-As-You-Go hoặc Spot cho tải biến động và tác vụ chịu gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Website bán hàng thường có lưu lượng thấp nhưng tăng mạnh vào dịp khuyến mãi; bạn sẽ kết hợp Application Load Balancer, Auto Scaling và nhiều availability zone trên Alibaba Cloud thế nào để mở rộng khi cần mà vẫn chịu được lỗi một zone?"
+        knowledge: "Cần thiết kế tầng phân phối tải đa Zone với Application Load Balancer (ALB) gắn vào nhiều vSwitch thuộc tối thiểu hai availability zone, cấu hình health check để tự loại bỏ ECS lỗi và bảo đảm ứng dụng không lưu trạng thái cục bộ (stateless, tách session và tệp ra dịch vụ ngoài). Kết hợp Auto Scaling (ESS) cấu hình Scaling Group đa Zone ở chế độ phân bổ cân bằng, dùng custom image chuẩn bị sẵn để giảm thời gian khởi động node mới, áp dụng quy tắc mở rộng theo ngưỡng chỉ số (CPU, request/kết nối ALB), quy tắc theo lịch trước giờ khuyến mãi (scheduled scaling) và thời gian cooldown hợp lý để tránh co giãn dao động liên tục. Bảo đảm NAT Gateway, cơ sở dữ liệu và cache cũng có dự phòng đa Zone."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một nền tảng cần lưu ảnh công khai, hợp đồng nội bộ và bản ghi ít được truy cập; bạn sẽ thiết kế bucket OSS, quyền truy cập, mã hóa, versioning và chính sách vòng đời thế nào cho từng nhóm dữ liệu để cân bằng bảo mật, khả năng khôi phục và chi phí?"
+        knowledge: "Cần tách bucket hoặc tiền tố (prefix) theo phân loại dữ liệu và mẫu truy cập: ảnh công khai cấu hình đọc có kiểm soát (nên phân phối qua CDN và chặn liệt kê bucket), hợp đồng nội bộ dùng bucket private kết hợp Bucket Policy/RAM kiểm soát chặt theo vai trò và ép kết nối HTTPS. Áp dụng mã hóa phía máy chủ (SSE-OSS hoặc SSE-KMS với khóa riêng cho tài liệu hợp đồng nhạy cảm) và bật Versioning trên OSS để giữ các phiên bản trước khi bị ghi đè hay xóa nhầm (có thể kết hợp chính sách giữ nguyên bất biến nếu cần kiểm toán). Dùng Lifecycle Policy chuyển dần bản ghi ít đọc sang Infrequent Access, Archive hoặc Cold Archive, có xét thời gian lưu tối thiểu, dung lượng tối thiểu mỗi đối tượng và phí/thời gian khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Đối với hệ thống đặt hàng có nhiều giao dịch ghi và báo cáo đọc liên tục, bạn sẽ đánh giá ApsaraDB RDS so với việc tự vận hành cơ sở dữ liệu trên ECS, đồng thời quyết định cấu hình dự phòng, bản sao đọc và sao lưu như thế nào?"
+        knowledge: "Cần so sánh mô hình dịch vụ quản lý ApsaraDB RDS với tự vận hành DB trên ECS trên các khía cạnh: gánh nặng bảo trì (vá lỗi, nâng cấp, failover tự động, sao lưu point-in-time), mức độ tùy biến hệ điều hành/extension và tổng chi phí sở hữu. Với tải đặt hàng nhiều ghi kèm báo cáo đọc nặng, cần chọn kiến trúc High-Availability (Primary-Standby khác Zone, cân nhắc chế độ nhân bản đồng bộ/bán đồng bộ theo RPO) cho luồng ghi, và tách luồng báo cáo sang Read-Only Instances qua endpoint riêng để tránh tranh chấp I/O và khóa với giao dịch ghi (đồng thời tính đến replication lag). Thiết lập lịch sao lưu tự động kèm binlog/log giao dịch để khôi phục theo điểm thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu một availability zone hoặc cả region không thể phục vụ, bạn sẽ xác định RTO, RPO và phương án khôi phục dữ liệu ứng dụng trên ECS, RDS và OSS như thế nào, và sẽ kiểm chứng quy trình chuyển đổi bằng thử nghiệm nào?"
+        knowledge: "Cần phân biệt phạm vi sự cố mất 1 AZ và mất cả Region để đối chiếu RPO/RTO cam kết: mất 1 AZ dựa vào triển khai Multi-AZ trong cùng Region (ALB + Auto Scaling đa Zone cho ECS, Primary-Standby đa Zone cho RDS, tính bền vững đa Zone của OSS) cho RPO thấp và chuyển đổi nhanh. Khi mất cả Region, cần phương án DR liên vùng: sao chép image/snapshot ECS kết hợp Infrastructure as Code dựng lại tính toán theo mô hình pilot-light hoặc warm standby; dùng sao lưu/nhân bản liên vùng cho RDS (chấp nhận RPO bất đồng bộ và thời gian nâng cấp bản sao); bật Cross-Region Replication (CRR) bất đồng bộ cho OSS. Kiểm chứng bằng diễn tập chuyển đổi định kỳ trong môi trường kiểm thử, đo RTO/RPO thực tế, đối chiếu tính nhất quán dữ liệu liên dịch vụ và quy trình quay ngược."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Container, Serverless và tích hợp sự kiện (ACK, Function Compute, EventBridge)"
+    questions:
+      - index: 0
+        question: "Khi một nhóm muốn triển khai nhiều microservice bằng container, bạn sẽ cân nhắc dùng Container Service for Kubernetes (ACK) so với ECS tự quản lý hoặc Function Compute dựa trên yêu cầu mở rộng, kiểm soát hạ tầng và năng lực vận hành ra sao?"
+        knowledge: "Cần so sánh ba lựa chọn theo mức trừu tượng hóa, kiểm soát hạ tầng và chi phí vận hành: tự quản lý container trên ECS cho toàn quyền kiểm soát máy chủ nhưng đội ngũ phải tự xây dựng điều phối, service discovery, nâng cấp không gián đoạn và auto scaling đa node; ACK (quản lý control plane Kubernetes, tùy chọn worker node ECS hoặc serverless ACK) đáp ứng tốt bài toán nhiều microservice, cân bằng tải nội bộ, chính sách mạng và tự động mở rộng Pod/Node nhưng đòi hỏi năng lực vận hành Kubernetes; Function Compute (FaaS) loại bỏ quản trị server và scale-to-zero theo request nhưng bị ràng buộc bởi timeout thực thi, cold start và mô hình hướng sự kiện. Đánh giá dựa trên mẫu tải, yêu cầu độ trễ, tính đặc thù của runtime và kỹ năng sẵn có của nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một quy trình phải xử lý ảnh ngay sau khi tệp được tải lên OSS và thông báo cho hệ thống khác; bạn sẽ thiết kế tích hợp Function Compute với nguồn sự kiện phù hợp như EventBridge thế nào để xử lý lặp, lỗi tạm thời và sự kiện đến không đúng thứ tự?"
+        knowledge: "Cần nắm kiến trúc hướng sự kiện OSS -> EventBridge -> Function Compute theo chế độ gọi bất đồng bộ, tách biệt tiền tố lưu ảnh gốc và ảnh đã xử lý để tránh vòng lặp trigger vô tận, đồng thời cấu hình chính sách thử lại (retry) và Dead-Letter Queue (DLQ) cho sự kiện thất bại sau nhiều lần thử. Vì hệ thống sự kiện bảo đảm gửi ít nhất một lần (at-least-once) và không bảo đảm tuyệt đối thứ tự, hàm xử lý phải thiết kế lũy đẳng (idempotent dựa trên object key, ETag/versionId hoặc bản ghi trạng thái) và kiểm tra trạng thái/thời điểm mới nhất của đối tượng trong OSS trước khi thông báo. Cần phân biệt lỗi tạm thời (timeout/mạng) với lỗi dữ liệu hỏng và giới hạn concurrency để không làm quá tải hệ thống đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật bí mật, giám sát vận hành và kiểm soát chi phí"
+    questions:
+      - index: 0
+        question: "Ứng dụng dùng nhiều dịch vụ Alibaba Cloud và phải lưu mật khẩu cơ sở dữ liệu cùng dữ liệu nhạy cảm; bạn sẽ phân phối quyền truy cập, quản lý secret, sử dụng dịch vụ quản lý khóa và ghi nhận lịch sử thao tác như thế nào để giảm phạm vi ảnh hưởng khi lộ thông tin xác thực?"
+        knowledge: "Cần loại bỏ AccessKey cố định khỏi mã nguồn/tệp cấu hình bằng cách gán RAM Role trực tiếp cho ECS/dịch vụ tính toán để lấy thông tin xác thực tạm thời qua STS với chính sách quyền tối thiểu. Tách mật khẩu cơ sở dữ liệu và chuỗi bí mật ra khỏi ứng dụng bằng dịch vụ quản lý secret tích hợp luân chuyển định kỳ (rotation) và giới hạn quyền đọc theo RAM Role; sử dụng Key Management Service (KMS) áp dụng mã hóa phong bì (envelope encryption) để bảo vệ dữ liệu nhạy cảm và tách quyền quản trị khóa khỏi quyền đọc dữ liệu thô. Bật ActionTrail để ghi nhận lịch sử gọi API và truy cập khóa/secret vào kho log bảo mật bất biến, kết hợp cảnh báo truy cập bất thường và quy trình thu hồi/xoay vòng khóa khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Sau một đợt triển khai, API đột ngột phản hồi chậm nhưng CPU trên ECS chưa quá tải; bạn sẽ dùng CloudMonitor, Simple Log Service và dữ liệu theo dõi yêu cầu như thế nào để khoanh vùng lỗi, đặt cảnh báo và xác nhận hệ thống đã phục hồi?"
+        knowledge: "Cần nhận diện các nguyên nhân làm API chậm khi CPU thấp như nghẽn mạng, truy vấn DB chậm/lock, cạn connection pool/thread pool, chờ I/O đĩa hoặc gọi dịch vụ ngoài bị timeout. Biết phối hợp ba nguồn quan sát: dùng CloudMonitor kiểm tra chỉ số ALB (latency, 5xx, upstream response time), ECS (RAM, disk IOPS/queue, kết nối TCP) và RDS (IOPS, số kết nối, truy vấn chậm); truy vấn Simple Log Service (SLS) trên access log và application log theo mã lỗi cùng độ trễ phân vị p95/p99; dùng dữ liệu distributed tracing (qua ARMS/OpenTelemetry) theo trace ID để định vị chính xác chặng/span gây trễ. Đặt cảnh báo theo SLI hướng người dùng (độ trễ p95/p99, tỉ lệ lỗi) và xác nhận phục hồi khi các phân vị độ trễ và tỉ lệ lỗi trở về mức nền ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Hóa đơn Alibaba Cloud tăng nhanh sau ba tháng vận hành; bạn sẽ dùng nhãn tài nguyên, số liệu sử dụng và phân tích chi phí để phân biệt khoản chi cho ECS, OSS, RDS và lưu lượng mạng, rồi quyết định điều chỉnh cấu hình hoặc cách tính phí ra sao mà vẫn đáp ứng mức phục vụ?"
+        knowledge: "Cần biết chuẩn hóa Tag tài nguyên (theo dịch vụ, môi trường, nhóm sở hữu) và khai thác Billing Management / Cost Analysis để phân rã khoản chi theo từng dịch vụ và hạng mục phí (tài nguyên tính toán, dung lượng đĩa/OSS, request API, lưu lượng outbound Internet qua EIP/ALB/NAT Gateway và truyền liên vùng). Đối chiếu hóa đơn với mức sử dụng thực tế trong CloudMonitor để tìm ECS/RDS dư cấu hình (right-sizing theo đỉnh tải thật), tài nguyên mồ côi (đĩa/snapshot/EIP chưa giải phóng), hay chi phí OSS tăng do phiên bản cũ/egress. Đề xuất tối ưu giữ nguyên SLA: chuyển tải ổn định 24/7 sang Subscription/Savings Plan, tắt môi trường thử nghiệm theo lịch, dùng nội mạng VPC thay cho IP công khai giữa các dịch vụ cùng Region, đặt CDN giảm egress và thiết lập cảnh báo ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,1025 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiến trúc Control Plane, tiêm Sidecar và nâng cấp theo Revision"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp có 60 microservice trên Kubernetes muốn bổ sung mTLS và quản lý traffic tập trung nhưng mỗi nhóm đang tự cài thư viện retry khác nhau; đội kiến trúc cần đánh giá phạm vi Istio có thể giải quyết và những trách nhiệm vẫn thuộc ứng dụng."
+        resolve: "Chuyển các năng lực hạ tầng mạng (mTLS, cấp phát/xoay vòng chứng chỉ workload, định tuyến canary, timeout, circuit breaking và retry cho thao tác lũy đẳng) về Istio quản lý tập trung; đồng thời giữ lại tại ứng dụng các trách nhiệm nghiệp vụ như thiết kế API lũy đẳng (`Idempotency-Key`), xử lý lỗi fallback theo ngữ cảnh kinh doanh, xác thực phân quyền mức dữ liệu chi tiết và lan truyền các header truy vết (`traceparent`, `x-request-id`) qua các cuộc gọi đi. Cần rà soát tắt retry trùng lặp ở thư viện ứng dụng trước khi bật retry ở mesh để tránh nhân bội tải."
+        knowledge: "Service mesh (Istio) tách biệt mối quan tâm hạ tầng truyền thông (mã hóa kênh truyền, khám phá dịch vụ, định tuyến L4/L7, telemetry chuẩn hóa) khỏi mã nguồn nghiệp vụ, nhưng không thay thế được ngữ nghĩa nghiệp vụ bên trong ứng dụng như tính lũy đẳng giao dịch hay việc ứng dụng phải tự chuyển tiếp trace headers giữa request vào và request ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm vận hành cài Istio control plane lên cluster rồi triển khai service mới trong namespace chưa được cấu hình tham gia mesh; pod chạy bình thường nhưng không có proxy sidecar và các chính sách định tuyến dự kiến không áp dụng."
+        resolve: "Gắn nhãn tự động tiêm sidecar lên namespace đích (`istio-injection=enabled` hoặc `istio.io/rev=<revision>` nếu dùng chế độ revision), hoặc cấu hình annotation tiêm ở cấp Pod template, sau đó thực hiện rolling restart các Deployment/StatefulSet hiện có để mutating admission webhook tạo lại pod kèm container `istio-proxy`. Lý do là webhook của Istio chỉ can thiệp tại thời điểm khởi tạo pod mới trong namespace được đánh dấu hợp lệ."
+        knowledge: "Istio thực hiện sidecar injection thông qua `MutatingWebhookConfiguration` của Kubernetes tại thời điểm tạo Pod. Nếu namespace thiếu nhãn `istio-injection=enabled` (hoặc `istio.io/rev`), API Server bỏ qua bước chèn init container thiết lập mạng và container `istio-proxy`, khiến workload chạy ngoài mesh và bỏ qua toàn bộ `VirtualService`/`DestinationRule` phía client gọi đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng thanh toán đã chạy trước khi namespace được bật tự động tiêm sidecar; sau khi đổi nhãn namespace, những pod cũ vẫn không có Envoy trong khi pod mới lại có, khiến telemetry của cùng service không đồng nhất."
+        resolve: "Thực hiện `kubectl rollout restart` có kiểm soát cho toàn bộ workload đang chạy trong namespace ngay sau khi gắn nhãn injection để thay thế dần các pod cũ bằng pod mới có `istio-proxy` đi kèm; tạm thời giữ `PeerAuthentication` ở chế độ `PERMISSIVE` trong suốt quá trình chuyển đổi để pod đã có sidecar và pod chưa có sidecar vẫn giao tiếp được với nhau. Lý do là nhãn namespace không tự động sửa đổi đặc tả của các pod đang sống."
+        knowledge: "Kubernetes không hỗ trợ chèn thêm container sidecar vào một Pod đang chạy (immutable Pod spec cho danh sách container thông thường). Việc thêm nhãn `istio-injection=enabled` trên namespace chỉ áp dụng cho các Pod được tạo mới sau thời điểm gắn nhãn, nên cần rolling restart để đồng bộ toàn bộ replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một workload Kubernetes có yêu cầu bảo mật nghiêm ngặt với quyền chạy container; pod không khởi động được sau khi bật sidecar injection vì các bước thiết lập mạng hoặc cấu hình proxy không tương thích với chính sách của cluster."
+        resolve: "Chuyển từ cơ chế `istio-init` (yêu cầu quyền `NET_ADMIN`/`NET_RAW` trong từng pod để sửa `iptables`) sang triển khai Istio CNI plugin chạy ở cấp node để thực hiện chuyển hướng lưu lượng thay cho init container, đồng thời kiểm tra `PodSecurityStandard` (`restricted`) với cấu hình `seccompProfile`, non-root user (`runAsNonRoot: true`) của `istio-proxy`; nếu phù hợp với hạ tầng, cân nhắc chuyển sang Ambient mode để không tiêm sidecar vào pod. Lý do là `PodSecurity` hoặc admission policy thường chặn capability `NET_ADMIN` ở pod ứng dụng."
+        knowledge: "Theo mặc định khi không có Istio CNI, sidecar injector chèn `istio-init` cần capability `NET_ADMIN` và `NET_RAW` để thiết lập quy tắc `iptables` trong network namespace của pod. Trong các cluster bật Pod Security Admission mức `restricted` hoặc Kyverno/OPA Gatekeeper cấm nâng quyền container, pod sẽ bị từ chối tạo hoặc CrashLoopBackOff."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển bật sidecar cho hàng trăm pod nhỏ, khiến mức dùng CPU và bộ nhớ của node tăng đáng kể dù thông lượng nghiệp vụ không đổi; nhóm hạ tầng cần đánh giá chi phí tài nguyên của data plane trước khi mở rộng."
+        resolve: "Thu hẹp phạm vi cấu hình mà mỗi sidecar phải lưu trong bộ nhớ bằng tài nguyên `Sidecar` (giới hạn `egress.hosts` chỉ nhập các namespace/service thực sự gọi tới để giảm kích thước xDS config trong Envoy), điều chỉnh lại `resources.requests/limits` phù hợp cho `istio-proxy`, hoặc đánh giá chuyển các workload không cần tùy biến Envoy riêng sang Ambient mode (`ztunnel` dùng chung trên mỗi node). Lý do là mỗi Envoy sidecar nạp toàn bộ bảng route/cluster mặc định của mesh vào RAM riêng."
+        knowledge: "Trong kiến trúc sidecar, mỗi pod chạy một tiến trình Envoy độc lập tiêu tốn phần bộ nhớ nền (base memory footprint) tỷ lệ với tổng số Service/Endpoint/VirtualService trong toàn mesh và chi phí CPU cho xử lý xDS, TLS handshake và metrics. Khi có hàng trăm pod nhỏ, tổng chi phí nhân theo số pod (O(N)) trở nên đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng Java mất nhiều thời gian khởi động và cố gọi dịch vụ khác trước khi proxy của pod sẵn sàng; các request đầu tiên thất bại nhưng request sau thành công, khiến nhóm cần xác định thứ tự khởi tạo ứng dụng và sidecar."
+        resolve: "Bật tùy chọn `holdApplicationUntilProxyStarts: true` trong `MeshConfig` (hoặc annotation `proxy.istio.io/config` trên Pod) để Kubernetes/Istio giữ tiến trình ứng dụng khởi chạy chỉ sau khi `istio-proxy` vượt qua kiểm tra sẵn sàng nội bộ (`15021/healthz/ready`), đồng thời cấu hình tương xứng cơ chế tắt êm dịu (`EXIT_ON_ZERO_ACTIVE_CONNECTIONS` / `terminationDrainDuration`) lúc pod dừng. Lý do là mặc định container ứng dụng và `istio-proxy` khởi động song song nên các cuộc gọi mạng đầu tiên có thể rơi vào lúc Envoy chưa mở cổng lắng nghe."
+        knowledge: "Kubernetes khởi chạy các container thông thường trong cùng Pod song song nhau; nếu ứng dụng Java gọi mạng ngay trong quá trình boot (như lấy cấu hình từ Config Server hoặc kết nối DB) trước khi `istio-proxy` nhận đủ cấu hình xDS từ `istiod` và lắng nghe cổng, `iptables` chuyển hướng traffic vào Envoy sẽ gặp `Connection refused`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Khi triển khai phiên bản mới của Istio, các pod cũ tiếp tục dùng proxy phiên bản trước còn pod mới nhận proxy phiên bản sau; nhóm vận hành cần đánh giá tương thích cấu hình trong giai đoạn rolling upgrade."
+        resolve: "Tuân thủ ma trận tương thích lệch phiên bản (skew policy) được Istio hỗ trợ (thường control plane và data plane chỉ chênh tối đa 1–2 bản minor), theo dõi cảnh báo deprecation của các API CRD trước khi nâng cấp, và thực hiện nâng cấp theo chiến lược Canary/Revision để tách biệt luồng cấu hình giữa control plane mới và cũ trước khi restart dần data plane. Lý do là nâng cấp in-place không kiểm soát skew có thể khiến xDS từ `istiod` mới sinh trường cấu hình mà Envoy cũ không hiểu."
+        knowledge: "Control plane (`istiod`) giao tiếp với Envoy proxy thông qua giao thức xDS. Mặc dù Istio duy trì tương thích ngược giữa các phiên bản kề nhau theo chính sách version skew, sự chênh lệch quá lớn về phiên bản giữa `istiod` và `istio-proxy` hoặc dùng trường CRD mới cho proxy cũ có thể dẫn đến lỗi từ chối cấu hình xDS (NACK)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một cluster áp dụng nâng cấp Istio theo revision để giảm rủi ro, nhưng một số namespace vẫn trỏ revision đã ngừng quản lý; các pod được tạo lại không nhận cấu hình data plane dự kiến trong ngày phát hành."
+        resolve: "Kiểm tra toàn bộ namespace đang gắn nhãn `istio.io/rev` (và các webhook/tag tương ứng) bằng `istioctl tag list` và `kubectl get ns --show-labels`, chuyển nhãn của các namespace còn sót sang revision đang hoạt động (hoặc dùng `RevisionTag` như `prod-stable` trỏ tới revision mới để tránh sửa nhãn từng namespace), rồi restart workload để tiêm proxy thuộc revision mới trước khi gỡ bỏ control plane cũ. Lý do là gỡ `istiod` của revision cũ khi còn namespace trỏ tới sẽ khiến webhook không còn hoạt động hoặc proxy mất nguồn xDS."
+        knowledge: "Mô hình nâng cấp Canary theo Revision chạy song song nhiều phiên bản `istiod` gắn thẻ `istio.io/rev`. Namespace gắn nhãn một revision cụ thể sẽ chỉ được webhook của revision đó phục vụ tiêm sidecar và kết nối xDS; nếu control plane của revision đó bị xóa trước khi chuyển hết namespace, pod mới sẽ không được tiêm sidecar hoặc không nhận được cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm SRE thấy istiod còn hoạt động nhưng nhiều Envoy báo không đồng bộ cấu hình sau khi thay đổi VirtualService; các request tiếp tục đi theo đường cũ dù cấu hình Kubernetes đã được cập nhật."
+        resolve: "Chạy `istioctl proxy-status` để xác định các proxy đang ở trạng thái `STALE` hoặc `NOT SENT`, kiểm tra log của `istiod` tìm lỗi `NACK` / từ chối xDS hoặc nghẽn bộ nhớ/CPU trên `istiod`, đồng thời dùng `istioctl analyze` phát hiện xung đột/lỗi ngữ nghĩa trong `VirtualService` mới tạo khiến xDS bị từ chối một phần. Lý do là `istiod` nhận CRD hợp lệ từ Kubernetes API nhưng quá trình biên dịch hoặc đẩy xDS tới Envoy có thể bị lỗi hoặc nghẽn."
+        knowledge: "Cập nhật thành công tài nguyên trên Kubernetes API Server chỉ là bước lưu trữ trạng thái mong muốn; `istiod` phải biên dịch CRD thành cấu hình Envoy (CDS/EDS/LDS/RDS) và đẩy qua luồng gRPC xDS. Nếu Envoy trả về NACK do cấu hình bất hợp lệ hoặc `istiod` quá tải không đẩy kịp, data plane tiếp tục chạy cấu hình cũ trong RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tổ chức chạy mesh với hai control plane revision trong lúc chuyển đổi; service A nhận chính sách mới còn service B vẫn dùng cấu hình từ revision cũ, khiến hành vi route khác nhau theo nguồn gọi."
+        resolve: "Rút ngắn thời gian tồn tại song song hai revision, hạn chế thay đổi quy tắc định tuyến/chính sách bảo mật mới trong cửa sổ chuyển đổi revision (đóng băng cấu hình chính sách), hoặc chuyển toàn bộ workload gọi và nhận liên quan sang cùng một revision tag thống nhất trước khi phát hành `VirtualService`/`DestinationRule` mới. Lý do là với kiến trúc nhiều revision chạy đồng thời, proxy kết nối với `istiod` nào sẽ nhận biên dịch xDS theo logic và trạng thái của revision đó."
+        knowledge: "Trong giai đoạn nâng cấp Canary với hai `istiod` revision chạy song song, data plane của service A và service B kết nối tới hai control plane độc lập. Sự khác biệt về phiên bản logic biên dịch, phạm vi `DiscoverySelectors` hoặc độ trễ đồng bộ giữa hai `istiod` có thể tạo ra sự không nhất quán hành vi route ở phía client gọi đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Nhận diện giao thức, mạng CNI, tích hợp VM và đa cluster"
+    cases:
+      - index: 0
+        situation: "Ứng dụng dùng một cổng TCP cho giao thức riêng nhưng Kubernetes Service khai báo tên cổng như HTTP; Istio cố áp hành vi xử lý HTTP và các kết nối bị reset ngay sau khi proxy được thêm vào."
+        resolve: "Đổi lại tên cổng trong định nghĩa Kubernetes `Service` theo đúng quy ước đặt tên giao thức của Istio (bắt đầu bằng `tcp-`, ví dụ `tcp-custom`) hoặc đặt tường minh trường `appProtocol: tcp` (trên Kubernetes 1.20+), sau đó kiểm tra listener trong Envoy đã chuyển sang `tcp_proxy` bằng `istioctl proxy-config listener`. Lý do là Istio ưu tiên tiền tố tên cổng và `appProtocol` để quyết định dùng bộ lọc HTTP hay TCP cho cổng đó."
+        knowledge: "Istio xác định giao thức tầng ứng dụng dựa trên trường `appProtocol` hoặc tiền tố của `ports[].name` trên Kubernetes Service (như `http-*`, `grpc-*`, `tcp-*`). Nếu cổng TCP nhị phân được đặt tên `http` hoặc `http-app`, Envoy cài đặt HTTP connection manager lên listener và ngắt ngay kết nối khi thấy byte đầu tiên không phải HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một backend phục vụ đồng thời gRPC và HTTP trên các cổng khác nhau; sau khi sửa tên cổng Service, các cuộc gọi gRPC lỗi trong khi REST vẫn thành công, đặt ra yêu cầu kiểm tra nhận diện giao thức tại data plane."
+        resolve: "Kiểm tra lại tên cổng hoặc `appProtocol` của cổng gRPC trên Kubernetes `Service` đảm bảo đúng là `grpc` / `grpc-*` (hoặc `http2`), không bị đổi nhầm sang `http` (vốn chỉ định HTTP/1.1 ở một số cấu hình hoặc không nâng cấp HTTP/2 đúng cách) hay `tcp` (làm mất cân bằng tải L7 cho gRPC), rồi xác nhận lại bằng `istioctl proxy-config route/cluster` rằng cluster dùng HTTP/2 (`http2_protocol_options`). Lý do là gRPC bắt buộc vận hành trên khung HTTP/2 xuyên suốt."
+        knowledge: "Giao thức gRPC sử dụng HTTP/2 làm tầng truyền tải và multiplexing nhiều RPC trên một kết nối TCP duy nhất. Trong Istio, nếu cổng gRPC bị khai báo thành `http` (ép về HTTP/1.1) hoặc sai tên giao thức, proxy chuyển đổi khung hoặc chọn bộ lọc không tương thích khiến cuộc gọi gRPC thất bại dù REST HTTP/1.1 vẫn chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp vận hành ứng dụng có kết nối TCP sống nhiều giờ; khi Envoy được cập nhật hoặc pod bị thay thế, kết nối bị ngắt dù ứng dụng không triển khai mã mới, khiến nhóm phải đánh giá tác động của vòng đời proxy đến phiên."
+        resolve: "Thiết kế lớp ứng dụng hỗ trợ cơ chế tự động kết nối lại có backoff/jitter khi gặp ngắt kết nối TCP, cấu hình `terminationDrainDuration` phù hợp cho proxy (lưu ý vẫn có giới hạn `terminationGracePeriodSeconds` của Kubernetes khi node/pod bị thay thế), hoặc chuyển sang Ambient mode đối với các tác vụ ít thay đổi data plane ở từng pod (tuy nhiên khi nâng cấp `ztunnel` hoặc xóa pod đích kết nối vẫn phải reconnect). Lý do là không có proxy nào giữ được kết nối TCP qua quá trình xóa pod vật lý hoặc restart tiến trình proxy."
+        knowledge: "Mọi kết nối TCP đi qua sidecar đều bị terminate và tái thiết lập tại tiến trình Envoy của pod. Khi pod khởi động lại, rolling upgrade data plane hoặc xóa pod vượt quá `terminationDrainDuration`, các socket trong RAM của Envoy buộc phải đóng, đòi hỏi ứng dụng phải có khả năng phục hồi phiên ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng truy cập địa chỉ IP trực tiếp thay vì hostname của Service; sau khi thêm mesh, các quy tắc VirtualService viết cho hostname không ảnh hưởng đến đường gọi này và lưu lượng đi khác dự kiến."
+        resolve: "Sửa cấu hình ứng dụng client để gọi thông qua tên DNS của Kubernetes Service (như `orders.prod.svc.cluster.local` hoặc tên ngắn trong cùng namespace) thay vì hardcode IP pod/endpoint, và dùng `ServiceEntry` nếu cần gọi dịch vụ ngoài có địa chỉ cố định; đồng thời kiểm tra lại xem kết nối tới IP trực tiếp có rơi vào `PassthroughCluster` của Envoy hay không. Lý do là `VirtualService` ghép nối route dựa trên host/authority hoặc VIP của Service chứ không theo IP pod đơn lẻ."
+        knowledge: "Envoy trong Istio định tuyến lưu lượng outbound dựa trên listener gắn với VIP (ClusterIP) của Service và header `Host`/SNI đối chiếu với `VirtualService`. Khi ứng dụng kết nối trực tiếp tới IP pod hoặc IP ngoài chưa khai báo, lưu lượng thường đi qua `PassthroughCluster` (nếu `ALLOW_ANY`) và bỏ qua hoàn toàn các quy tắc canary/timeout/retry trong `VirtualService`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm bảo mật mong mọi luồng egress của pod được kiểm soát bằng sidecar; một workload sử dụng kiểu mạng đặc biệt khiến một số kết nối không đi qua proxy, làm xuất hiện khoảng trống quan sát và phân quyền."
+        resolve: "Kiểm tra pod spec để loại bỏ `hostNetwork: true` nếu không bắt buộc, rà soát các annotation loại trừ IP/port (`traffic.sidecar.istio.io/excludeOutboundIPRanges`, `excludeOutboundPorts`) đang mở rộng quá mức và xác nhận UID tiến trình ứng dụng không chạy trùng UID `1337` (UID mặc định của `istio-proxy` được miễn trừ khỏi `iptables` redirect); kết hợp Kubernetes `NetworkPolicy` chặn egress trực tiếp từ pod ứng dụng không qua gateway kiểm soát. Lý do là `iptables` của sidecar có các quy tắc bỏ qua cho một số UID/CIDR hoặc hoàn toàn không chạy nếu pod dùng `hostNetwork`."
+        knowledge: "Chuyển hướng lưu lượng vào Envoy sidecar dựa trên quy tắc `iptables` (hoặc eBPF/CNI) bên trong network namespace của Pod. Nếu pod chạy với `hostNetwork: true`, chạy bằng UID `1337`, hoặc có annotation exclude IP/cổng, lưu lượng sẽ đi thẳng qua stack mạng của host/pod mà bỏ qua hoàn toàn sidecar."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cluster triển khai Istio CNI để giảm yêu cầu đặc quyền của pod, nhưng sau khi thay đổi cấu hình CNI, pod mới không gọi được dịch vụ khác dù DNS vẫn trả địa chỉ ClusterIP đúng."
+        resolve: "Kiểm tra trạng thái DaemonSet `istio-cni-node` trên các node, xác minh thứ tự chuỗi CNI plugin trong `/etc/cni/net.d/` (Istio CNI phải được gắn đúng vào danh sách plugin của CNI chính như Calico/Cilium và khớp `cniBinDir`/`cniConfDir` của bản phân phối Kubernetes), và kiểm tra xem quy tắc `iptables` trong network namespace của pod mới có được thiết lập đúng hướng về cổng `15001`/`15006` của `istio-proxy` hay không. Lý do là DNS dùng UDP/53 thường được xử lý khác hoặc đi thẳng, trong khi kết nối TCP tới ClusterIP bị tắc tại chuỗi redirect hỏng của CNI."
+        knowledge: "Istio CNI plugin chạy dưới dạng DaemonSet đặc quyền trên node và móc vào giai đoạn tạo network namespace của pod để cài đặt quy tắc chuyển hướng lưu lượng thay thế `istio-init`. Nếu `cniConfDir`/`cniBinDir` sai đường dẫn hoặc CNI chính ghi đè cấu hình chuỗi, pod khởi chạy nhưng gói tin TCP không thể đi vào hoặc ra khỏi `istio-proxy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng cũ chạy trên máy ảo cần trao đổi với các service nằm trong Kubernetes; đội vận hành muốn đưa lưu lượng vào mesh mà không thay đổi toàn bộ kiến trúc triển khai của ứng dụng cũ."
+        resolve: "Tích hợp máy ảo vào mesh bằng tài nguyên `WorkloadGroup` và `WorkloadEntry` kết hợp cài đặt agent Istio (`istio-sidecar`) trên VM, cấu hình east-west gateway trên cluster để cấp danh tính SPIFFE, chứng chỉ mTLS tự động và đồng bộ dịch vụ hai chiều (Service discovery qua DNS proxy của Istio trên VM). Lý do là cách này mở rộng cùng mặt phẳng điều khiển `istiod` và chính sách mTLS/AuthorizationPolicy ra VM mà không bắt buộc container hóa ứng dụng ngay. Điều kiện là đảm bảo thông mạng giữa VM và east-west gateway."
+        knowledge: "Istio hỗ trợ mở rộng service mesh ra ngoài Kubernetes tới máy ảo (VM) thông qua `WorkloadGroup` (mẫu workload) và `WorkloadEntry` (đại diện từng VM cụ thể), cho phép `istiod` cấp chứng chỉ mTLS và phân phối xDS cho sidecar chạy trên VM tương đương một Pod trong cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Doanh nghiệp có hai cluster Kubernetes dùng các dải mạng pod chồng lấn; kế hoạch mở rộng service mesh đa cluster gặp khó khăn khi các proxy phải nhận diện đúng workload và endpoint nằm ở cluster khác."
+        resolve: "Triển khai mô hình Multi-Primary trên các mạng khác nhau (Multi-Network) sử dụng Istio East-West Gateway tại mỗi cluster với nhãn `topology.istio.io/network` khác nhau cho từng cluster để tránh xung đột IP pod nội bộ, đồng thời chia sẻ root CA chung và trao đổi secret truy cập API Server (remote secrets) để `istiod` khám phá dịch vụ xuyên cluster qua VIP của east-west gateway thay vì nối thẳng Pod IP chồng lấn. Lý do là nếu hai cluster trùng Pod CIDR thì định tuyến L3 phẳng trực tiếp sẽ bị xung đột địa chỉ."
+        knowledge: "Trong kiến trúc đa cluster Istio, nếu hai cluster có Pod CIDR chồng lấn hoặc không thông mạng phẳng, không thể dùng mô hình Single-Network nối trực tiếp Pod IP. Mô hình Multi-Network dùng `eastwestgateway` làm điểm trung chuyển TLS/SNI (Auto-passthrough), ánh xạ endpoint của cluster xa sang địa chỉ gateway thay vì Pod IP cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ambient Mode, ztunnel và Waypoint Proxy"
+    cases:
+      - index: 0
+        situation: "Một nhóm muốn dùng ambient mode để giảm chi phí sidecar trên hàng nghìn pod; sau khi bật ambient cho namespace, kết nối TCP được bảo vệ nhưng quy tắc định tuyến HTTP theo header không hoạt động như khi dùng sidecar."
+        resolve: "Triển khai thêm Waypoint proxy (tài nguyên Kubernetes `Gateway` với `gatewayClassName: istio-waypoint`) cho namespace hoặc service cần xử lý Layer 7, và gắn nhãn `istio.io/use-waypoint=<ten-waypoint>` trên Service hoặc Namespace tương ứng. Lý do là tầng nền `ztunnel` của Ambient mode chỉ xử lý tầng truyền tải Layer 4 (mTLS/HBONE và phân quyền L4), không phân tích HTTP header hay path."
+        knowledge: "Istio Ambient mode tách data plane thành hai lớp: `ztunnel` (Node-level agent xử lý L4, mTLS qua HBONE và chính sách L4) và `waypoint` proxy (Envoy chạy theo từng namespace/service xử lý định tuyến L7, HTTP header, telemetry L7 và AuthorizationPolicy L7). Thiếu waypoint, chỉ các tính năng L4 hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong quá trình chuyển dần namespace từ sidecar sang ambient, một số workload vẫn có Envoy sidecar và một số workload mới dùng ztunnel; nhóm SRE cần xác định đường dữ liệu thực sự của từng cặp service để chẩn đoán lỗi."
+        resolve: "Kiểm tra nhãn trên namespace và từng pod (`istio.io/dataplane-mode=ambient` vs `sidecar.istio.io/inject`, đồng thời loại trừ khả năng một pod vừa có sidecar vừa nằm trong namespace ambient mà chưa xóa sidecar), dùng `istioctl ztunnel-config` (services/workloads) đối với pod ambient và `istioctl proxy-config` đối với pod sidecar để vẽ đường đi giữa HBONE (cổng 15008) của ztunnel/sidecar và waypoint nếu có. Lý do là Istio hỗ trợ tương tác chéo giữa sidecar và ambient nhưng hai kiểu proxy có điểm quan sát và cổng đóng gói khác nhau."
+        knowledge: "Trong môi trường hỗn hợp sidecar và ambient, các pod có sidecar tiếp tục dùng Envoy cục bộ (đã hỗ trợ giao thức HBONE để nói chuyện với `ztunnel`/waypoint), còn pod ambient không chứa container `istio-proxy` mà đi qua `ztunnel` trên node (cộng `waypoint` nếu dịch vụ đích cấu hình sử dụng waypoint)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành triển khai ztunnel ở các node nhưng một node mới không có thành phần data plane phù hợp; pod được lên lịch trên node đó vẫn Running nhưng không giao tiếp với các workload trong ambient mesh như dự kiến."
+        resolve: "Kiểm tra DaemonSet `ztunnel` và `istio-cni-node` xem có bị chặn lên lịch trên node mới bởi `taints`/`tolerations`, `nodeSelector` hoặc thiếu tài nguyên node không, đồng thời kiểm tra log `istio-cni-node` xác nhận node mới đã thiết lập quy tắc chuyển hướng vào `ztunnel`. Lý do là trong Ambient mode, pod không tự mang proxy mà phụ thuộc hoàn toàn vào `ztunnel` DaemonSet và CNI agent trên chính node nơi pod đang chạy."
+        knowledge: "Khác với sidecar chạy cùng bên trong Pod, `ztunnel` và `istio-cni` trong Ambient mode triển khai dưới dạng DaemonSet trên mỗi worker node. Nếu node mới thêm vào cluster thiếu pod `ztunnel` hoặc `istio-cni` (do taint/affinity), mọi pod ambient xếp lịch lên node đó sẽ bị cô lập hoặc hỏng đường chuyển hướng mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng trong ambient mesh cần chính sách phân quyền theo đường dẫn HTTP, nhưng chỉ có xử lý ở lớp truyền tải; đội bảo mật phải đánh giá vị trí thực thi chính sách tầng ứng dụng mà không quay về sidecar toàn bộ."
+        resolve: "Triển khai một Waypoint proxy chuyên biệt cho riêng service hoặc namespace chứa ứng dụng đó (bằng Kubernetes Gateway API `Gateway` với `istio-waypoint` và nhãn `istio.io/use-waypoint`), sau đó gắn `AuthorizationPolicy` nhắm tới `targetRefs` của Service hoặc Gateway waypoint để thực thi kiểm tra đường dẫn/phương thức HTTP ngay tại waypoint. Lý do là chỉ cần trả chi phí L7 Envoy ở waypoint cho đúng dịch vụ cần phân quyền L7, giữ nguyên các workload khác chạy nhẹ trên `ztunnel`."
+        knowledge: "Kiến trúc hai tầng của Ambient mode cho phép áp dụng L7 `AuthorizationPolicy` (kiểm tra `paths`, `methods`, `headers`, JWT) tại `waypoint` proxy của bên nhận (server-side enforcement) mà không cần gắn sidecar cho cả hàng trăm client gọi tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm phát triển bổ sung waypoint proxy cho một service ambient, nhưng yêu cầu từ các namespace khác không đi theo waypoint dự kiến; telemetry L7 thiếu và các quy tắc theo HTTP path không được thực thi đồng nhất."
+        resolve: "Kiểm tra nhãn `istio.io/use-waypoint` đặt trên chính Service hay Namespace và cấu hình `istio.io/waypoint-for` (mặc định phục vụ `service`, cần kiểm tra nếu dịch vụ gọi theo workload IP hoặc cross-namespace), đồng thời xác minh trên `Gateway` của waypoint có khai báo `listeners` cho phép nhận lưu lượng từ mọi namespace (`allowedRoutes.namespaces.from: All` hoặc khớp selector) và kiểm tra `istioctl ztunnel-config services` xem cột `WAYPOINT` đã gắn đúng cho service đó chưa. Lý do là nếu listener từ chối cross-namespace hoặc gắn sai cấp tài nguyên, `ztunnel` phía client sẽ bỏ qua waypoint."
+        knowledge: "Trong Ambient mode, `ztunnel` của node nguồn quyết định đẩy lưu lượng HBONE qua `waypoint` của đích dựa trên cấu hình `use-waypoint` và chính sách `allowedRoutes` của đối tượng Gateway waypoint đó. Nếu cấu hình phạm vi waypoint sai hoặc listener không mở cho namespace khác, lưu lượng đi thẳng qua `ztunnel` L4 và bỏ qua toàn bộ chính sách L7."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp dùng ambient mode cho dịch vụ có nhiều kết nối ngắn và quan sát thấy độ trễ thay đổi sau khi chọn waypoint; nhóm hiệu năng cần so sánh lợi ích chính sách L7 với chi phí chặng proxy bổ sung."
+        resolve: "Đo kiểm benchmark riêng hai chế độ (`ztunnel`-only L4 vs qua `waypoint` L7) về độ trễ P50/P99 và mức tiêu thụ CPU; chỉ gắn `waypoint` cho các dịch vụ thực sự cần định tuyến L7, retry/timeout HTTP, phân quyền theo path/JWT hoặc metrics HTTP chi tiết, còn các dịch vụ nội bộ hiệu năng cao chỉ cần mTLS và phân quyền theo identity/namespace thì giữ ở tầng `ztunnel` L4 thuần túy (và tận dụng HTTP keep-alive/connection pooling trên ứng dụng để giảm tác động kết nối ngắn). Lý do là đi qua `waypoint` thêm một chặng hop mạng và chi phí parse L7 so với đi thẳng qua `ztunnel`."
+        knowledge: "Khi bật `waypoint`, đường đi gói tin đổi từ `App -> ztunnel -> ztunnel -> App` (chỉ mã hóa HBONE L4) thành `App -> ztunnel -> waypoint -> ztunnel -> App` (thêm một chặng giải mã/mã hóa HBONE và phân tích L7 tại Envoy waypoint). Chi phí bổ sung này đổi lấy toàn bộ tính năng Layer 7 nhưng cần đánh đổi hợp lý theo yêu cầu từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm vận hành gắn waypoint cho quá nhiều workload có lưu lượng lớn và phát hiện proxy trở thành điểm nghẽn; một số pod ứng dụng vẫn còn tài nguyên nhưng p99 tăng mạnh khi đi qua waypoint chung."
+        resolve: "Cấp phát thêm bản sao (replicas) và tài nguyên CPU/RAM cho Deployment của waypoint (hoặc bật HPA theo CPU/request rate cho waypoint pod), đồng thời tách thành nhiều `waypoint` riêng theo từng service tải cao thay vì dùng chung một waypoint cho toàn bộ namespace lớn. Lý do là `waypoint` chạy độc lập như một Deployment Kubernetes nên có thể scale ngang độc lập với pod ứng dụng khi lưu lượng L7 dồn vào một điểm tập trung."
+        knowledge: "Khác với sidecar phân tán tài nguyên L7 theo từng pod ứng dụng, `waypoint` tập trung xử lý L7 của một hoặc nhiều service vào nhóm pod Envoy dùng chung. Nếu không cấu hình số replica và HPA phù hợp cho waypoint, nó sẽ trở thành nút thắt cổ chai làm tăng độ trễ p99 dù các pod backend vẫn nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một microservice gọi dịch vụ bên ngoài mesh cùng với dịch vụ trong mesh; sau khi bật ambient cho namespace, hai loại kết nối có mức mã hóa và thông tin telemetry khác nhau, khiến đội tuân thủ cần phân biệt phạm vi được bảo vệ."
+        resolve: "Lập tài liệu và sơ đồ phân vùng tuân thủ rõ ràng: lưu lượng trong mesh đi qua `ztunnel` được bọc mTLS HBONE (và có telemetry L7 nếu qua waypoint), còn lưu lượng ra dịch vụ bên ngoài mesh không thể dùng mTLS nội bộ của Istio mà phụ thuộc TLS gốc của ứng dụng (hoặc cấu hình waypoint/egress gateway thực hiện TLS origination và kiểm toán outbound). Kết hợp `ServiceEntry` gắn waypoint egress nếu cần quan sát/kiểm soát thống nhất lưu lượng ngoài."
+        knowledge: "Istio Ambient mode chỉ thiết lập mTLS tự động bằng chứng chỉ SPIFFE của mesh giữa các thành phần nằm trong mesh (`ztunnel`, `waypoint`, sidecar). Khi gọi endpoint bên ngoài mesh, `ztunnel` chỉ ghi nhận telemetry TCP/L4 ở mức kết nối đi ra nếu không đi qua waypoint/egress gateway có `ServiceEntry` và không tự động biến kết nối plaintext thành HTTPS với đối tác ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Doanh nghiệp chuyển workload sang ambient trong lúc đang dùng các chính sách phụ thuộc EnvoyFilter của sidecar; hành vi lọc request không còn giống trước và đội kỹ thuật cần rà soát giới hạn mở rộng giữa hai data plane."
+        resolve: "Rà soát toàn bộ các tài nguyên `EnvoyFilter` hiện có: chuyển những filter thực hiện logic tiêu chuẩn (như sửa header, CORS, ext_authz, rate limit) sang các API chuẩn của Istio/Gateway API (`HTTPRoute`, `Telemetry`, `AuthorizationPolicy` với `CUSTOM` action) gắn vào `waypoint`, hoặc thay bằng `WasmPlugin` tương thích với waypoint nếu được hỗ trợ; đối với các workload bắt buộc dùng `EnvoyFilter` can thiệp sâu ở tầng sidecar `SIDECAR_INBOUND`/`OUTBOUND` chưa tương thích, tạm giữ workload đó ở chế độ sidecar. Lý do là `ztunnel` không phải Envoy nên hoàn toàn không đọc `EnvoyFilter`."
+        knowledge: "`EnvoyFilter` là API bậc thấp phụ thuộc trực tiếp vào cấu trúc listener/filter nội bộ của Envoy sidecar. Trong Ambient mode, `ztunnel` được viết bằng Rust (không chạy Envoy) và cấu trúc filter chain của `waypoint` Envoy cũng khác biệt (chạy HBONE), khiến nhiều `EnvoyFilter` cũ không có hiệu lực hoặc hoạt động sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Định tuyến VirtualService, DestinationRule và triển khai Canary"
+    cases:
+      - index: 0
+        situation: "Nhóm vận hành triển khai Istio để cân bằng lưu lượng giữa các phiên bản v1 và v2 của API đơn hàng; Kubernetes Service nhìn thấy cả hai phiên bản nhưng VirtualService luôn đưa request đến v1 dù đội triển khai đã yêu cầu canary."
+        resolve: "Kiểm tra lại định nghĩa `VirtualService` và `DestinationRule`: bảo đảm `VirtualService.spec.hosts` khớp đúng tên dịch vụ mà client gọi, kiểm tra các nhánh `http[].route[].destination.subset` và `weight` cộng đủ 100%, xác nhận không có rule `match` đứng trước bắt hết traffic về `v1`, và đối chiếu các pod thực tế có bật sidecar ở phía gọi (hoặc waypoint nếu ambient) để `VirtualService` được thực thi. Dùng `istioctl proxy-config route` trên proxy gọi để kiểm tra trọng số thực tế được nạp."
+        knowledge: "Khi không có `VirtualService` hợp lệ áp dụng được tại proxy phía gọi (hoặc thứ tự rule sai / `hosts` không khớp / phía gọi chưa tham gia mesh), lưu lượng sẽ đi theo cơ chế round-robin mặc định của Kubernetes Service hoặc rơi vào rule đầu tiên khớp điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng quản lý sản phẩm dùng DestinationRule để khai báo tập con v1 và v2, nhưng nhãn pod của bản v2 không khớp điều kiện subset; route canary trả lỗi do không có endpoint phù hợp."
+        resolve: "Đối chiếu từng cặp key-value trong `DestinationRule.spec.subsets[].labels` (ví dụ `version: v2`) với `metadata.labels` trên Deployment/Pod của phiên bản v2, đồng thời kiểm tra cổng Service và `Service.spec.selector` vẫn bao phủ được cả hai tập con pod v1 và v2; kiểm tra bằng `istioctl proxy-config endpoints <pod-goi> --cluster \"outbound|...|v2|...\"` để xác nhận Envoy đã nhìn thấy endpoint thuộc subset `v2`. Lý do là `DestinationRule` lọc danh sách endpoint của Service dựa trên nhãn Pod thực tế."
+        knowledge: "Trong Istio, `DestinationRule` chia tập các Pod của cùng một Kubernetes Service thành các `subset` bằng label selector. Nếu nhãn thực tế trên Pod v2 bị thiếu hoặc sai tên so với `subset.labels`, cluster tương ứng trong Envoy sẽ có 0 endpoint (NO_HEALTHY_UPSTREAM) và mọi request điều hướng vào subset đó đều trả 503."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đợt canary dùng tỷ trọng 95% v1 và 5% v2; nhóm sản phẩm gửi 20 request rồi thấy không có request nào đến v2 và kết luận routing hỏng, trong khi đội SRE cần đánh giá cách xác thực phân phối theo thống kê."
+        resolve: "Giải thích và kiểm chứng phân phối trọng số trên cỡ mẫu đủ lớn (hàng trăm đến hàng nghìn request từ công cụ load test hoặc dữ liệu production thực) thay vì 20 mẫu đơn lẻ (xác suất 0/20 với p=0.05 là `0.95^20 ≈ 35.8%`, hoàn toàn bình thường), đồng thời xác nhận trực tiếp cấu hình route đã đẩy xuống Envoy qua `istioctl proxy-config route` và theo dõi `istio_requests_total` theo `destination_version` trên Prometheus/Kiali. Nếu cần kiểm thử xác định trước 100% cho QA với ít request, dùng thêm rule match theo header kiểm thử trước rule chia tỷ trọng."
+        knowledge: "Chia tỷ trọng `weight` trong Envoy hoạt động theo lựa chọn ngẫu nhiên có trọng số trên từng request độc lập (weighted random), không phải chia theo chu kỳ cứng 19-1. Do đó ở cỡ mẫu nhỏ, kết quả thực tế có phương sai cao và hoàn toàn có thể không chạm subset 5% sau 20 lần thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng thương mại muốn chỉ các request có header thử nghiệm được đưa sang backend mới, nhưng client bên ngoài có thể tự gửi header đó; nhóm kiến trúc cần đánh giá ranh giới tin cậy của tín hiệu dùng để route."
+        resolve: "Không dùng trực tiếp header dễ giả mạo từ client bên ngoài (như `x-canary: true`) làm điều kiện định tuyến ở lớp nội bộ; thay vào đó, tại ingress gateway xóa bỏ header nội bộ do client tự gửi vào, xác thực danh tính người dùng/nhân viên kiểm thử (qua JWT/mTLS/SSO hoặc IP VPN), rồi mới để ingress gateway hoặc lớp auth gắn header định tuyến tin cậy (hoặc định tuyến trực tiếp theo claim JWT đã xác minh bởi `RequestAuthentication`). Lý do là mọi header HTTP thô từ trình duyệt/API client đều có thể bị người dùng chỉnh sửa tùy ý."
+        knowledge: "Các điều kiện `match.headers` trong `VirtualService`/`HTTPRoute` chỉ kiểm tra giá trị header có mặt trên request mà không tự xác minh nguồn gốc tạo header đó. Nếu không thanh lọc (strip) các header nội bộ tại ranh giới tin cậy (ingress gateway), người dùng ngoài có thể tự chèn header để truy cập phiên bản beta chưa công bố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng đặt phòng dùng cookie nhóm khách để chuyển sang v2; sau khi thay gateway, cookie không được chuyển nguyên vẹn tới proxy xử lý route và người dùng đổi phiên bản backend qua từng request."
+        resolve: "Kiểm tra cấu hình tại lớp gateway mới và mọi proxy trung gian để bảo đảm header `Cookie` (cũng như `Set-Cookie` ở chiều về) được giữ nguyên vẹn không bị strip hoặc ghi đè, đồng thời xác minh lại rule `match.headers.cookie` trong `VirtualService` dùng regex khớp đúng tên cookie giữa chuỗi nhiều cookie (ví dụ `regex: .*(^|;\\s*)cohort=v2(;|$).*`) và kiểm tra phạm vi thuộc tính `Path`/`Domain` của cookie. Lý do là mất cookie hoặc regex chỉ khớp khi đứng đầu chuỗi làm người dùng rơi về route mặc định."
+        knowledge: "Trình duyệt gửi tất cả cookie hợp lệ gom trong một header `Cookie` duy nhất phân tách bởi dấu `;`. Nếu lớp gateway trung gian lọc bỏ cookie hoặc rule `VirtualService` dùng phép khớp `exact` thay vì `regex` cho trường `cookie`, định tuyến canary theo cookie sẽ bị hỏng và làm phiên nhảy qua lại giữa v1 và v2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm triển khai cấu hình route theo hostname và đường dẫn /checkout, nhưng một rule tổng quát được xét trước đã nhận hết traffic; giao dịch thử nghiệm không đến tập con định sẵn dù cả hai backend đều khỏe."
+        resolve: "Sắp xếp lại danh sách khối `http:` trong `VirtualService` (hoặc các `rules` trong `HTTPRoute`) theo nguyên tắc cụ thể nhất đặt lên trước (ví dụ khối match có `uri: /checkout` + header thử nghiệm lên trên khối `uri: /checkout` chung, và khối catch-all không có `match` đặt ở cuối cùng). Lý do là Istio/Envoy biên dịch các điều kiện `http` theo đúng thứ tự khai báo và chọn route đầu tiên khớp. Kiểm chứng thứ tự thực tế bằng `istioctl proxy-config route`."
+        knowledge: "Trong `VirtualService`, các khối `http[]` được đánh giá tuần tự từ trên xuống dưới theo nguyên tắc first-match. Một rule tổng quát (ví dụ match prefix `/` hoặc không có `match`) đặt phía trên rule đặc thù `/checkout` sẽ nuốt toàn bộ lưu lượng khiến các rule phía dưới không bao giờ được áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API được triển khai đồng thời ở ba namespace và mỗi nhóm tạo VirtualService cho cùng hostname; khi các cấu hình cùng có hiệu lực, đường đi request khác nhau giữa môi trường và khó xác định quyền sở hữu routing."
+        resolve: "Quy chuẩn hóa quản trị ownership: chỉ cho phép một `VirtualService` duy nhất (hoặc dùng tính năng `delegate` của `VirtualService` / `HTTPRoute` gắn vào `Gateway` với `exportTo: [\".\"]` giới hạn phạm vi namespace) quản lý một hostname/gateway chung, dùng `exportTo` trên `VirtualService`/`DestinationRule` để cô lập chính sách trong nội bộ namespace của từng môi trường và tích hợp `istioctl analyze` vào CI để chặn việc tạo trùng `hosts` xuyên namespace. Lý do là nhiều `VirtualService` trùng `hosts` trong cùng `exportTo` gây hợp nhất bất định hoặc xung đột route."
+        knowledge: "Mặc định tài nguyên `VirtualService` được export ra toàn bộ mesh (`*`). Khi nhiều `VirtualService` ở các namespace khác nhau khai báo cùng một hostname mà không giới hạn `exportTo` hoặc không tách biệt qua `delegate`, Istio gộp các route theo thứ tự không dễ đoán trước giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng dùng nhiều VirtualService theo domain nội bộ và công khai; route từ ingress đến service v2 đúng nhưng lời gọi service-to-service nội bộ vẫn đi v1, khiến nhóm cần xác định phạm vi của mỗi cấu hình."
+        resolve: "Kiểm tra trường `gateways` và `hosts` trong `VirtualService`: bổ sung thêm tên gateway nội bộ đặc biệt `mesh` vào danh sách `gateways` (ví dụ `gateways: [\"my-gateway\", \"mesh\"]`) và đưa tên DNS nội bộ của Kubernetes Service (`orders.prod.svc.cluster.local`) vào `hosts` (hoặc tách thành hai `VirtualService` riêng cho biên ingress với domain công khai và cho `mesh` với tên service nội bộ). Lý do là nếu `VirtualService` chỉ gắn gateway biên mà không có `mesh`, toàn bộ sidecar gọi nội bộ sẽ bỏ qua rule đó."
+        knowledge: "Trong `VirtualService`, trường `gateways` xác định nơi áp dụng cấu hình: tên một `Gateway` chỉ áp dụng tại ingress/egress gateway đó, còn từ khóa `mesh` áp dụng cho tất cả sidecar trong giao tiếp nội bộ (mặc định nếu bỏ trống `gateways` là `[mesh]`). Domain công khai và tên Kubernetes Service nội bộ cũng là hai `hosts` khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Traffic Mirroring, trạng thái phiên, Timeout, Retry và Fault Injection"
+    cases:
+      - index: 0
+        situation: "Trong đợt ra mắt tính năng, nhóm kỹ thuật dùng traffic mirroring để sao chép request đến phiên bản mới; backend thử nghiệm thực hiện ghi dữ liệu và gửi email dù người dùng không chủ ý dùng tính năng đó."
+        resolve: "Chỉ bật `mirror` cho các endpoint chỉ đọc (idempotent `GET`/`HEAD`) hoặc cấu hình môi trường/phiên bản được mirror (shadow v2) chạy với cơ sở dữ liệu tách biệt, tắt hoặc mock toàn bộ side-effect ra ngoài (gửi email, thanh toán, đẩy message queue), và kiểm soát tỷ lệ `mirrorPercentage` thấp lúc đầu. Lý do là `VirtualService.mirror` sao chép nguyên bản HTTP request sang backend shadow nên ứng dụng nhận shadow sẽ xử lý bình thường như một giao dịch thật nếu không được cách ly."
+        knowledge: "Tính năng Traffic Mirroring (shadowing) của Istio gửi bất đồng bộ bản sao request thực tế tới một subset khác và bỏ qua response trả về (fire-and-forget). Tuy nhiên, proxy không thể vô hiệu hóa các tác dụng phụ (database write, email, webhook) xảy ra bên trong logic của ứng dụng nhận bản sao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng chuyển từ v1 sang v2 bằng weight routing, nhưng một số giao dịch có trạng thái được giữ trên từng pod; request liên tiếp của cùng người dùng đến hai phiên bản làm giỏ hàng hiển thị không nhất quán."
+        resolve: "Di chuyển trạng thái giỏ hàng/phiên ra kho lưu trữ dùng chung tương thích cả hai phiên bản schema v1 và v2 (như Redis) để việc chuyển đổi phiên bản trở thành stateless; nếu chưa kịp sửa kiến trúc ngay, chuyển từ weight routing theo từng request sang bám phiên/nhóm người dùng cố định (routing theo `cookie` hoặc `Authorization` header/user ID trên `VirtualService`, hoặc `consistentHash` khi chỉ trên một tập endpoint tương thích). Lý do là chuyển trọng số ngẫu nhiên trên mỗi request phá vỡ các ứng dụng giữ state trong bộ nhớ cục bộ của pod."
+        knowledge: "Cân bằng tải dựa trên trọng số `VirtualService` hoạt động ở mức từng request độc lập, khiến các request liên tiếp của một người dùng có thể rơi vào v1 rồi v2. Khi pod lưu session trong RAM cục bộ (hoặc định dạng session giữa v1 và v2 không tương thích), trải nghiệm người dùng sẽ bị mất hoặc sai lệch dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ thanh toán có yêu cầu POST tạo giao dịch; khi một upstream chậm, retry tự động tại mesh gửi lại thao tác tới endpoint khác và khách bị tạo hai giao dịch ngoài ý muốn."
+        resolve: "Gỡ bỏ hoặc vô hiệu hóa chính sách `retries` (`retries.attempts: 0`) trên các route `VirtualService` phục vụ phương thức ghi không lũy đẳng (`POST`, `PATCH`) đối với API thanh toán, hoặc tách riêng route chỉ đọc (`GET`) mới bật retry, đồng thời bắt buộc thiết kế `Idempotency-Key` ở tầng ứng dụng thanh toán. Lý do là Istio mặc định có cấu hình retry cho một số điều kiện (như `connect-failure`, `refused-stream`, `503`) hoặc nếu team thêm `retriable-status-codes`/`reset` khi timeout thì request đã gửi sang upstream thứ nhất có thể vẫn đang được xử lý song song với lần retry."
+        knowledge: "Lưu ý Istio mặc định tự động bật retry (thường 2 lần) đối với một số lỗi nhất định ngay cả khi không khai báo `retries` trong `VirtualService`. Nếu thêm retry trên lỗi timeout hoặc lỗi sau khi payload đã chuyển sang socket backend đối với API `POST` không có khóa idempotency, giao dịch sẽ bị thực thi nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API tìm kiếm GET đôi khi trả lỗi 503 do pod vừa khởi động; nhóm thêm retry nhưng tải vào hệ thống tăng gấp nhiều lần trong giờ cao điểm khi nhiều proxy cùng thử lại request thất bại."
+        resolve: "Sửa nguyên nhân gốc khiến pod mới trả 503 bằng cấu hình `readinessProbe` chuẩn xác và cơ chế `PreStop`/graceful shutdown để pod chỉ nhận tải khi sẵn sàng; đồng thời đặt giới hạn retry chặt (`attempts: 1–2`, `perTryTimeout` ngắn), cấu hình `retryBudget` hoặc giới hạn số lần retry đồng thời (`maxRetries` trong `DestinationRule.trafficPolicy.connectionPool.http`) để chặn bão retry lúc cao điểm. Lý do là khi backend chậm hoặc quá tải, hàng loạt client sidecar đồng thời retry sẽ làm lưu lượng thực tế bùng nổ theo cấp số nhân."
+        knowledge: "Cơ chế retry giúp che lỗi nhất thời nhưng tạo ra hiện tượng khuếch đại tải (retry amplification) nếu áp dụng đại trà trên nhiều tầng hoặc khi hệ thống đang suy giảm. `DestinationRule` cho phép kiểm soát ngưỡng `maxRetries` (số request retry đồng thời tối đa) nhằm ngăn chặn sập dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng gọi ba dịch vụ liên tiếp và mỗi tầng đặt timeout mười giây; khi tầng cuối chậm, request ở edge kéo dài quá ngân sách đáp ứng mặc dù từng proxy tuân thủ timeout riêng."
+        resolve: "Xác định ngân sách độ trễ tổng (end-to-end deadline) từ ngoài vào trong và giảm dần timeout ở các tầng sâu hơn (hoặc truyền deadline còn lại qua header/gRPC timeout để tầng sau hủy sớm khi thời gian tổng đã cạn), đồng thời kiểm tra tổng thời gian tối đa có tính cả `attempts * perTryTimeout` nếu bật retry ở từng tầng. Lý do là các timeout độc lập cộng dồn hoặc chồng chéo theo chuỗi gọi làm tầng edge chờ vô ích sau khi người dùng đã ngắt kết nối."
+        knowledge: "Timeout ở mỗi hop trong `VirtualService` chỉ đo thời gian của riêng chặng gọi đó (lưu ý `timeout` tổng trên route cũng bao trùm các lần `retries` của chính route đó). Nếu không thiết kế phân cấp ngân sách timeout hoặc truyền deadline xuyên suốt chuỗi gọi A -> B -> C, hệ thống vẫn tiêu tốn tài nguyên xử lý ở tầng C dù tầng A đã hết hạn chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm SRE đưa timeout rất ngắn vào route để bảo vệ p99, nhưng endpoint tạo báo cáo có thời gian thực thi hợp lệ tới hai phút; người dùng nhận lỗi 504 dù backend vẫn tiếp tục xử lý công việc."
+        resolve: "Tách endpoint tạo báo cáo sang một rule `match` riêng trong `VirtualService` với `timeout` phù hợp (ví dụ `150s` hoặc tắt timeout đồng bộ) trong khi giữ `timeout` ngắn cho các API tương tác nhanh; về kiến trúc, ưu tiên chuyển tác vụ tạo báo cáo 2 phút sang mô hình bất đồng bộ (trả `202 Accepted` kèm job ID để client poll hoặc nhận thông báo). Lý do là đặt một ngưỡng `timeout` chung quá ngắn làm gãy các tác vụ hợp lệ chạy lâu và lãng phí công việc backend đã thực hiện."
+        knowledge: "Khi hết hạn `timeout` trên route của `VirtualService`, Envoy ngắt yêu cầu và trả ngay `504 Gateway Timeout` (hoặc mã tương ứng) cho client. Tuy nhiên, việc proxy đóng kết nối không tự động hủy bỏ tiến trình đang chạy trong backend nếu ứng dụng không lắng nghe sự kiện hủy ngữ cảnh (request cancellation/context done)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ sử dụng gRPC streaming hai chiều để gửi sự kiện liên tục; sau khi áp timeout mặc định cho HTTP route, các stream dài bị đóng sớm và nhóm phát triển phải phân biệt yêu cầu của kết nối dài với RPC ngắn."
+        resolve: "Đặt `timeout: 0s` (vô hiệu hóa route timeout mặc định) riêng cho nhánh `match` trỏ tới dịch vụ gRPC streaming trong `VirtualService`, đồng thời tách các RPC ngắn sang nhánh route khác có timeout chặt và dùng gRPC keepalive ping ở ứng dụng cùng `idleTimeout` phù hợp ở `DestinationRule` để dọn các stream chết thật sự. Lý do là `VirtualService.http[].timeout` mặc định (nếu không đặt là 0s khi có cấu hình chung) giới hạn tổng thời gian sống của cả luồng HTTP/gRPC chứ không chỉ khoảng im lặng giữa hai message."
+        knowledge: "Trong Istio/Envoy, trường `timeout` trên HTTP route giới hạn tổng thời lượng toàn bộ chu kỳ request-response (bao gồm cả thời gian truyền stream). Đối với gRPC bidirectional streaming sống lâu dài, cần đặt `timeout: 0s` cho route đó và dùng cơ chế `idleTimeout` hoặc keepalive của HTTP/2 thay thế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội vận hành bật fault injection với độ trễ và lỗi có chủ ý để diễn tập chịu lỗi; cấu hình thử nghiệm bị áp lên người dùng thật do phạm vi route quá rộng và hệ thống đơn hàng tăng tỷ lệ thất bại."
+        resolve: "Gỡ bỏ ngay cấu hình `fault` đang áp trên lưu lượng chung, và khi diễn tập lại bắt buộc thu hẹp điều kiện `match` bằng header thử nghiệm chuyên biệt (đã được lọc/xác thực ở gateway, ví dụ `x-chaos-test: <token>`) hoặc áp giới hạn trên namespace/tài khoản test riêng cùng phần trăm nhỏ có kế hoạch rollback tức thời. Lý do là `VirtualService.fault` thực thi trực tiếp trên đường đi request thật nếu không cô lập điều kiện `match`."
+        knowledge: "Fault injection trong `VirtualService` (`delay` và `abort`) mô phỏng sự cố ngay tại Envoy sidecar phía gọi mà không cần sửa code. Nếu bỏ trống điều kiện `match` hoặc đặt tỷ lệ phần trăm trên route sản xuất chung, mọi người dùng thật khớp route đều chịu độ trễ hoặc lỗi HTTP giả lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Locality Load Balancing, Outlier Detection và Circuit Breaking"
+    cases:
+      - index: 0
+        situation: "Một cluster có ba vùng sẵn sàng nhưng hầu hết request của service tại zone A được chuyển đến pod ở zone C; độ trễ và chi phí liên vùng tăng dù vùng A còn endpoint khỏe."
+        resolve: "Kích hoạt Locality Load Balancing trong `DestinationRule` (bằng cách khai báo `trafficPolicy.outlierDetection` — điều kiện bắt buộc để Istio bật cơ chế locality — và cấu hình `loadBalancer.localityLbSetting.enabled: true` hoặc `failoverPriority`), đồng thời kiểm tra các node Kubernetes đã có đầy đủ nhãn chuẩn `topology.kubernetes.io/region` và `topology.kubernetes.io/zone` để `istiod` gán đúng locality cho từng pod. Lý do là mặc định nếu thiếu cấu hình `outlierDetection` hoặc thiếu nhãn topology node, Envoy chia đều tải sang tất cả các zone."
+        knowledge: "Istio thực hiện Locality Load Balancing bằng cách ưu tiên định tuyến tới endpoint cùng region/zone với proxy nguồn dựa trên nhãn topology của Kubernetes Node. Tuy nhiên, cơ chế tự động ưu tiên nội vùng và failover sang vùng khác chỉ được kích hoạt khi có `outlierDetection` (hoặc cấu hình locality failover rõ ràng) trong `DestinationRule`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp muốn khi vùng chính lỗi thì traffic tự chuyển sang vùng dự phòng; sau sự cố, proxy tiếp tục chọn endpoint không phục vụ được vì tiêu chí loại bỏ và thông tin sức khỏe không phản ánh lỗi nghiệp vụ."
+        resolve: "Bổ sung `outlierDetection` chặt chẽ hơn trong `DestinationRule` (như `consecutive5xxErrors`, `consecutiveGatewayErrors`, `interval`, `baseEjectionTime`, `maxEjectionPercent: 100` nếu cần đẩy toàn bộ traffic khỏi vùng lỗi sang vùng dự phòng), đồng thời chỉnh `readinessProbe` của ứng dụng phản ánh đúng lỗi phụ thuộc cốt lõi của vùng đó để Kubernetes rút endpoint khỏi `EndpointSlice`. Lý do là proxy phía gọi chỉ chuyển vùng khi các endpoint tại vùng chính bị đánh dấu Unhealthy/Ejected."
+        knowledge: "Locality Failover trong Istio chuyển lưu lượng sang zone khác dựa trên trạng thái khỏe mạnh của endpoint mà Envoy biết (từ EDS readiness của Kubernetes và `outlierDetection` thụ động). Nếu pod ở vùng chính vẫn báo Ready cho Kubernetes và lỗi không thuộc mã kích hoạt `outlierDetection` (ví dụ trả 200 kèm body lỗi), proxy sẽ không failover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ có một pod trả 500 liên tục còn ba pod khác bình thường; cấu hình outlier detection không loại pod lỗi như dự kiến do điều kiện đánh giá hoặc loại lỗi thực tế chưa phù hợp."
+        resolve: "Kiểm tra lại thông số `outlierDetection` trong `DestinationRule`: thay vì chỉ dựa vào `consecutiveGatewayErrors` (vốn chỉ đếm lỗi 502/503/504 và lỗi kết nối), hãy dùng `consecutive5xxErrors` để bao gồm cả mã HTTP `500` do ứng dụng trả về; đồng thời kiểm tra `maxEjectionPercent` không bị đặt quá thấp (nếu cụm chỉ có 4 pod, 1 pod chiếm 25% nên nếu `maxEjectionPercent` nhỏ hơn 25% thì pod thứ nhất vẫn bị từ chối loại bỏ) và đối chiếu `interval`/`baseEjectionTime`. Lý do là sai tiêu chí mã lỗi hoặc ngưỡng `maxEjectionPercent` ngăn Envoy cách ly pod hỏng."
+        knowledge: "`consecutiveGatewayErrors` trong Envoy outlier detection chỉ đếm lỗi kết nối/502/503/504, bỏ qua HTTP 500 từ ứng dụng, trong khi `consecutive5xxErrors` đếm toàn bộ dải 5xx. Ngoài ra, `maxEjectionPercent` (mặc định 10% nếu không ghi nhận khác tùy phiên bản, hoặc đặt thấp) làm tròn xuống số pod được phép loại bỏ trên cụm nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành giới hạn số kết nối đồng thời đến service để chống quá tải, nhưng nhiều request hợp lệ bị từ chối trong chiến dịch flash sale dù CPU backend chưa tới ngưỡng."
+        resolve: "Đo kiểm tải thực tế để nâng hợp lý các thông số `connectionPool.tcp.maxConnections`, `connectionPool.http.http1MaxPendingRequests` và `http2MaxRequests` trong `DestinationRule`, đồng thời lưu ý rằng các giới hạn `connectionPool` được áp **trên từng Envoy proxy phía gọi (client-side)** chứ không phải tổng toàn cụm cộng dồn từ phía đích. Lý do là đặt ngưỡng quá chặt trên `DestinationRule` làm circuit breaker ngắt sớm (`UO` - upstream overflow) dù server đích còn dư tài nguyên."
+        knowledge: "Circuit Breaking qua `DestinationRule.trafficPolicy.connectionPool` thực thi phân tán tại từng proxy client (hoặc waypoint), nơi mỗi proxy đếm riêng số kết nối và pending request của chính nó tới các endpoint đích. Nếu cấu hình quá nhỏ cho lưu lượng flash sale, Envoy trả về 503 với response flag `UO` trước khi request kịp chạm tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống có hàng nghìn kết nối WebSocket giữ lâu; DestinationRule giới hạn connection pool theo giả định request HTTP ngắn khiến kết nối mới bị từ chối mặc dù thông lượng yêu cầu mỗi giây không tăng."
+        resolve: "Tách riêng Kubernetes Service / `VirtualService` / `DestinationRule` cho luồng WebSocket (hoặc đặt cấu hình `connectionPool.tcp.maxConnections` đủ lớn tương ứng với số phiên WebSocket đồng thời trên mỗi client proxy/gateway) thay vì dùng chung ngưỡng nhỏ của API HTTP ngắn, đồng thời nâng `http1MaxPendingRequests` hoặc dùng `maxRequestsPerConnection` phù hợp (không đặt `1` gây đóng mở lại). Lý do là mỗi kết nối WebSocket sau nâng cấp `101` giữ cố định một slot trong `tcp.maxConnections` suốt thời gian tồn tại."
+        knowledge: "Kết nối WebSocket là phiên dài hạn chiếm dụng liên tục một kết nối trong `connectionPool.tcp.maxConnections` của Envoy ngay cả khi không có gói tin nào truyền qua. Việc áp dụng ngưỡng `maxConnections` thiết kế cho HTTP ngắn (tái sử dụng kết nối nhanh) sẽ làm đầy pool ngay khi số người dùng đồng thời tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service dùng chiến lược cân bằng tải theo hash của user ID để giữ tính cục bộ cache; khi autoscaling hoặc thay đổi tập endpoint, nhiều người dùng được chuyển sang pod mới và tỷ lệ cache miss tăng đột biến."
+        resolve: "Kiểm tra cấu hình `DestinationRule.trafficPolicy.loadBalancer.consistentHash` đã thiết lập tham số `minimumRingSize` đủ lớn (ví dụ `1024` hoặc dùng thuật toán Maglev nếu hỗ trợ) để giảm tỷ lệ ánh xạ lại khóa khi số pod thay đổi, tách lưu lượng cache nóng sang kho dữ liệu phân tán (Redis Cluster) nếu ứng dụng autoscale liên tục, và kiểm tra `readinessProbe`/graceful warm-up cho pod mới trước khi nhận tải. Lý do là consistent hashing chỉ giảm thiểu chứ không triệt tiêu hoàn toàn việc dịch chuyển khóa khi danh sách endpoint biến động liên tục."
+        knowledge: "Istio thực hiện Ring Hash / Maglev cho `consistentHash` dựa trên `httpHeaderName`, `httpCookie`, hoặc `useSourceIp`. Khi số lượng pod thay đổi do autoscale hoặc rolling deploy, chỉ khoảng `1/N` lượng khóa dịch chuyển về lý thuyết, nhưng nếu `minimumRingSize` nhỏ hoặc pod biến động dồn dập, phân bố hash vẫn bị xáo trộn gây tăng cache miss."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API thanh toán chỉ chấp nhận một số phiên bản backend cho giao dịch đang xử lý; canary được triển khai theo tỉ lệ request chứ không theo phiên nên các bước của một luồng giao dịch rơi vào hai phiên bản không tương thích."
+        resolve: "Thay thế chia trọng số ngẫu nhiên theo request bằng định tuyến gắn với danh tính phiên/giao dịch nhất quán: giữ nguyên phiên bản tương thích trong cùng một giao dịch bằng cách gắn token/header phiên bản (`x-api-version` hoặc cookie do bước khởi tạo giao dịch cấp) vào điều kiện `match` của `VirtualService`, hoặc đảm bảo tương thích ngược (backward/forward compatibility) ở hợp đồng API và dữ liệu giữa v1 và v2 trong suốt quá trình canary. Lý do là canary theo phần trăm request sẽ tách các bước liên tiếp của cùng một giao dịch sang hai phiên bản khác nhau."
+        knowledge: "Canary theo trọng số `weight` đánh giá độc lập từng HTTP request mà không biết ngữ cảnh chuỗi giao dịch nhiều bước. Nếu hợp đồng trạng thái giữa các bước của v1 và v2 chưa tương thích chéo, bắt buộc phải gắn phiên bản vào định danh phiên/giao dịch hoặc giữ sticky theo phiên bản ở bước bắt đầu luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một doanh nghiệp áp dụng chính sách retry ở cả thư viện HTTP của ứng dụng lẫn cấu hình Istio; khi upstream chậm, tổng số lần thử vượt dự kiến và hệ thống tiếp nhận lượng yêu cầu gấp nhiều lần tải từ client."
+        resolve: "Chọn một nơi duy nhất chịu trách nhiệm retry (ưu tiên Istio mesh cho lỗi mạng/503 thuần hạ tầng và tắt retry tại thư viện HTTP ứng dụng, hoặc ngược lại giữ retry có ngữ cảnh nghiệp vụ tại ứng dụng và đặt `retries.attempts: 0` trên `VirtualService`), tránh để hai tầng lồng nhau nhân số lần thử thành `M * N`. Lý do là mỗi lần retry ở lớp ứng dụng lại kích hoạt thêm toàn bộ chuỗi retry của sidecar Istio."
+        knowledge: "Khi thư viện HTTP trong code ứng dụng (ví dụ Resilience4j/Spring Retry) cấu hình 3 lần thử và `VirtualService` Istio cũng bật 3 lần thử, một yêu cầu lỗi có thể sinh ra tới `3 * 4 = 12` lần gọi xuống upstream (hoặc nhiều hơn nếu qua nhiều hop), gây bão retry làm sập hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng bảo hiểm cần đặt circuit breaking cho một backend không ổn định; sau khi đưa cấu hình vào mesh, lỗi tại backend giảm nhưng người dùng vẫn gặp nhiều HTTP 503 do ngưỡng chặn quá thấp."
+        resolve: "Hiệu chỉnh lại các thông số `connectionPool` (`maxConnections`, `http1MaxPendingRequests`, `http2MaxRequests`) và `outlierDetection` (`baseEjectionTime`, `consecutive5xxErrors`) dựa trên số liệu lưu lượng đỉnh thực tế từng client proxy, phân biệt trong telemetry xem 503 đến từ circuit breaker tràn hàng đợi (`UO`) hay từ upstream không có endpoint (`UH`) để tinh chỉnh đúng tham số, đồng thời bổ sung cơ chế xử lý suy giảm êm dịu (graceful degradation/fallback) ở phía client. Lý do là ngưỡng circuit breaker quá bảo thủ sẽ chặn cả tải bình thường."
+        knowledge: "Mục đích của Circuit Breaking trong `DestinationRule` là fail-fast bảo vệ backend không bị sập hoàn toàn khi quá tải bằng cách trả 503 sớm (`UO`) ở phía gọi. Tuy nhiên, nếu không hiệu chỉnh theo lưu lượng thực tế mỗi client proxy và thiếu chiến lược fallback ở ứng dụng, trải nghiệm người dùng vẫn bị gián đoạn bởi 503."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Khám phá Endpoint, giao thức L7 và ngắt kết nối an toàn (Drain)"
+    cases:
+      - index: 0
+        situation: "Một hệ thống gọi dịch vụ qua Kubernetes Service trong khi endpoint của pod thay đổi nhanh; proxy vẫn giữ route có endpoint cũ và tỷ lệ lỗi tăng trong đợt rollout, khiến đội SRE phải kiểm tra độ đồng bộ khám phá dịch vụ."
+        resolve: "Kiểm tra quá trình đồng bộ EDS từ Kubernetes `EndpointSlice` qua `istiod` xuống Envoy bằng `istioctl proxy-config endpoints`, cấu hình `PreStop` hook (`sleep 5–10s`) kết hợp `readinessProbe` chuẩn xác trên các pod backend để pod rút khỏi danh sách endpoint trước khi đóng cổng lắng nghe thật, và kiểm tra bật `terminationDrainDuration` trên proxy để không nhận kết nối mới lúc shutdown. Lý do là luôn có độ trễ vài trăm mili-giây đến vài giây giữa thời điểm Kubernetes xóa Pod và thời điểm mọi Envoy nhận bản cập nhật EDS mới."
+        knowledge: "Istio đồng bộ danh sách IP pod đích cho Envoy thông qua giao thức EDS (Endpoint Discovery Service) dựa trên `EndpointSlice` của Kubernetes. Trong lúc rollout nhanh, nếu pod ứng dụng tắt socket tức thì trước khi EDS lan truyền tới tất cả sidecar phía gọi, các sidecar vẫn gửi request tới IP cũ và gặp lỗi 503."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ xử lý giao thức TCP tùy biến và không phát sinh phản hồi HTTP; đội vận hành chỉ triển khai kiểm tra sức khỏe bằng cách gửi HTTP request qua gateway nên báo endpoint không khỏe, dù kiểm tra kết nối theo đúng giao thức vẫn thành công."
+        resolve: "Cấu hình `readinessProbe`/`livenessProbe` của Kubernetes bằng `tcpSocket` hoặc `exec` (chạy script kiểm tra đúng giao thức TCP tùy biến bên trong pod), đồng thời trong Istio sử dụng tên cổng `tcp-*` để `outlierDetection` hoặc kiểm tra từ hệ thống giám sát dùng TCP probe/custom probe thay vì gửi HTTP request qua HTTP gateway. Lý do là dịch vụ TCP thuần không hiểu bản tin HTTP GET nên sẽ đóng kết nối hoặc trả dữ liệu lỗi khiến HTTP check báo hỏng."
+        knowledge: "Istio không thực hiện active health check định kỳ độc lập thay cho Kubernetes (trừ trạng thái thụ động qua `outlierDetection`), mà dựa vào trạng thái Ready của Pod từ Kubernetes `readinessProbe`. Dùng probe HTTP kiểm tra một cổng giao thức TCP tùy biến tất yếu dẫn tới báo lỗi giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển muốn áp quy tắc route riêng cho traffic đến từ một namespace, nhưng điều kiện được viết dựa trên thuộc tính không thể xác minh ở hop hiện tại; traffic từ nhiều nguồn khác nhau đều đi cùng subset."
+        resolve: "Thay thế điều kiện dựa trên header tự khai báo hoặc IP pod không ổn định bằng trường `match.sourceNamespace` (và `sourceLabels`) trong `VirtualService` để `istiod` biên dịch các rule định tuyến khác nhau riêng cho sidecar của từng namespace gọi đi, hoặc chuyển chính sách kiểm tra danh tính nguồn vào `AuthorizationPolicy` (vốn xác minh bằng chứng chỉ mTLS SPIFFE ở phía nhận). Lý do là ở `VirtualService`, quy tắc chọn subset thực thi ở phía client proxy chứ không phải phía nhận nếu không gắn gateway/waypoint."
+        knowledge: "Trong giao tiếp mesh sidecar-to-sidecar, quy tắc `VirtualService` được thực thi tại sidecar của client gọi đi (`outbound`). Các trường `sourceNamespace` và `sourceLabels` cho phép `istiod` chỉ phân phối cấu hình route tương ứng cho đúng workload nguồn, trong khi việc xác thực nguồn tin cậy ở phía đích thuộc phạm vi `AuthorizationPolicy` dựa trên danh tính mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm di chuyển service khỏi namespace cũ nhưng vẫn giữ hostname trong VirtualService và DestinationRule; request qua mesh trả 503 dù Service mới và pod đều Running ở namespace khác."
+        resolve: "Cập nhật đầy đủ tên FQDN mới (`<service>.<new-ns>.svc.cluster.local`) trong trường `hosts` và `destination.host` của `VirtualService` và `DestinationRule` (cũng như chuyển các tài nguyên này sang namespace mới hoặc kiểm tra `exportTo` cho phép namespace gọi nhìn thấy), đồng thời cập nhật địa chỉ gọi ở ứng dụng client nếu không dùng alias `ExternalName`. Lý do là tên ngắn hoặc FQDN cũ trỏ tới namespace cũ không còn endpoint nào hoạt động."
+        knowledge: "Hostname đầy đủ của một Kubernetes Service gắn chặt với tên namespace chứa nó (`<svc>.<ns>.svc.cluster.local`). Khi di chuyển Service sang namespace khác, `VirtualService` và `DestinationRule` giữ tên FQDN cũ sẽ hướng Envoy tới cluster không tồn tại hoặc không có endpoint, gây lỗi 503."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng Java gửi HTTP/1.1 tới một dịch vụ khai báo cổng gRPC trong Kubernetes; khi bật Istio, proxy báo lỗi giao thức ở chặng upstream và nhóm cần xác định nơi xảy ra chuyển đổi L7."
+        resolve: "Xác nhận lại bản chất giao thức thực sự mà dịch vụ đích hỗ trợ: nếu backend thực sự chạy HTTP/1.1 REST (không phải gRPC/HTTP/2), sửa tên cổng Service hoặc `appProtocol` về `http` để Envoy không ép nâng cấp lên HTTP/2 về phía upstream; ngược lại nếu backend là gRPC chuẩn thì sửa ứng dụng Java client gọi bằng gRPC/HTTP/2 client tương thích, hoặc bật cấu hình `h2UpgradePolicy` hợp lý chỉ khi biết chắc backend hỗ trợ HTTP/2. Lý do là khai báo cổng `grpc` làm Envoy gửi lưu lượng upstream theo định dạng HTTP/2."
+        knowledge: "Khi cổng Kubernetes Service được gắn giao thức `grpc` (hoặc `http2`), Envoy sidecar thiết lập cluster upstream với `http2_protocol_options`. Nếu backend thực tế chỉ nghe HTTP/1.1 (hoặc ngược lại client gửi sai định dạng khung), sự lệch pha giao thức L7 giữa sidecar và ứng dụng sẽ làm đứt kết nối ngay ở chặng upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng xử lý dữ liệu có các kết nối dài giữa worker; khi đội mạng bật chế độ drain cho rollout, một số phiên bị ngắt trước khi hoàn thành batch, buộc đội vận hành đánh giá xử lý kết nối đang mở tại proxy và ứng dụng."
+        resolve: "Tăng `terminationDrainDuration` trên `istio-proxy` (qua annotation `proxy.istio.io/config`) và `terminationGracePeriodSeconds` của Pod vượt quá thời gian xử lý tối đa của một batch (hoặc tắt nhận job mới sớm qua `PreStop` / tín hiệu SIGTERM để worker tự hoàn tất batch hiện tại rồi mới đóng kết nối trước khi chạm `terminationGracePeriodSeconds`), đồng thời bật `EXIT_ON_ZERO_ACTIVE_CONNECTIONS: \"true\"` để proxy tự tắt ngay khi các kết nối batch đã xong thay vì chờ hết thời gian drain cố định. Lý do là mặc định `terminationDrainDuration` chỉ khoảng 5 giây nên Envoy sẽ cắt kết nối dài rất sớm."
+        knowledge: "Trong vòng đời tắt Pod Kubernetes, nếu thời gian drain của `istio-proxy` (`terminationDrainDuration`, mặc định 5s) ngắn hơn thời gian thực thi tác vụ batch đang giữ kết nối mở, Envoy sẽ cưỡng chế đóng socket ngay khi hết hạn drain dù `terminationGracePeriodSeconds` của Pod vẫn còn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Cấu hình Ingress Gateway, TLS, SNI và bảo toàn thông tin nguồn"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp đưa một API ra Internet qua Istio ingress gateway nhưng chỉ có Kubernetes Service và VirtualService, chưa có gateway phù hợp với listener công khai; các pod ứng dụng khỏe nhưng request từ bên ngoài không vào được."
+        resolve: "Tạo tài nguyên `Gateway` của Istio (hoặc đối tượng `Gateway` của Kubernetes Gateway API kèm `HTTPRoute`) gắn với `selector` khớp nhãn của pod `istio-ingressgateway`, khai báo cổng `servers[].port` và `hosts` khớp với tên miền công khai, rồi liên kết `VirtualService.spec.gateways` tới `Gateway` vừa tạo. Lý do là thiếu `Gateway` thì `istio-ingressgateway` Envoy không mở listener tiếp nhận lưu lượng cho hostname và cổng đó."
+        knowledge: "Trong Istio classic API, `VirtualService` chỉ định nghĩa quy tắc định tuyến, còn tài nguyên `Gateway` mới là nơi mở cổng lắng nghe (port, protocol, TLS, hosts) trên pod `istio-ingressgateway`. Thiếu `Gateway` hoặc `selector` không khớp khiến traffic ngoài bị từ chối ở biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cluster có hai ingress gateway phục vụ môi trường nội bộ và công khai; cấu hình route chọn nhầm gateway nên endpoint quản trị được công bố qua địa chỉ Internet thay vì chỉ mạng VPN."
+        resolve: "Rà soát và sửa lại `VirtualService.spec.gateways` (hoặc `parentRefs` trong `HTTPRoute`) của API quản trị để chỉ trỏ tới `Gateway` nội bộ (gắn với LoadBalancer internal/VPN), đồng thời áp đặt chính sách kiểm soát bằng `OPA/Kyverno` hoặc `allowedRoutes` trên Gateway công khai để chặn không cho các namespace nội bộ tự gắn route ra gateway Internet và bổ sung `AuthorizationPolicy` chặn ở tầng workload. Lý do là phân tách địa chỉ gateway mà không kiểm soát quyền tham chiếu dễ dẫn đến lộ endpoint quản trị."
+        knowledge: "Việc gắn tên một `Gateway` công khai trong `VirtualService.spec.gateways` (hoặc `parentRefs`) sẽ tự động đẩy cấu hình route đó lên toàn bộ Envoy của gateway công khai. Cần kết hợp phân tách gateway với chính sách ràng buộc namespace được phép gắn route (`allowedRoutes` hoặc admission policy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty dùng TLS termination tại Istio ingress gateway cho ba domain trên một IP; khi thêm domain thứ tư, trình duyệt nhận chứng chỉ sai do hostname và cấu hình SNI không tương ứng."
+        resolve: "Kiểm tra khối `servers[]` trong tài nguyên `Gateway`: đảm bảo entry mới cho domain thứ tư khai báo chính xác `hosts` (khớp tên miền mới), `port.protocol: HTTPS`, `tls.mode: SIMPLE` và `tls.credentialName` trỏ tới Secret chứa chứng chỉ hợp lệ cho domain thứ tư (hoặc gộp cả 4 domain vào SAN của chứng chỉ dùng chung nếu áp dụng chứng chỉ đa miền), đồng thời xác minh bằng `openssl s_client -servername <domain4>`. Lý do là khi không khớp SNI, Envoy trả về chứng chỉ của server block mặc định hoặc lỗi bắt tay."
+        knowledge: "Istio Ingress Gateway hỗ trợ phục vụ nhiều chứng chỉ TLS trên cùng một cổng 443 thông qua extension SNI bằng cách tạo các mục `servers[]` riêng biệt kèm `hosts` và `credentialName` tương ứng trong `Gateway`. Nếu `hosts` khai báo sai hoặc bị trùng lặp/wildcard che khuất, Envoy sẽ chọn nhầm chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành đổi chứng chỉ của ingress gateway nhưng secret được cập nhật ở namespace khác với nơi gateway kỳ vọng; kết nối HTTPS tiếp tục dùng chứng chỉ cũ hoặc lỗi bắt tay dù backend vẫn sẵn sàng."
+        resolve: "Tạo và cập nhật Kubernetes TLS `Secret` (`tls.crt`, `tls.key`) trong **chính namespace nơi pod `istio-ingressgateway` đang chạy** (thường là `istio-system` hoặc namespace riêng của gateway) khớp đúng tên `credentialName` đã khai báo, và kiểm tra log `istio-ingressgateway` cùng `istioctl proxy-config secret` để xác nhận SDS đã nạp chứng chỉ mới. Lý do là cơ chế SDS của `istio-ingressgateway` chỉ đọc Secret từ cùng namespace với pod gateway (hoặc phải có cấu hình `ReferenceGrant` nếu dùng Gateway API đa namespace)."
+        knowledge: "Istio Ingress Gateway lấy chứng chỉ động qua SDS (Secret Discovery Service) từ Kubernetes Secret nằm cùng namespace với deployment gateway đó. Đặt Secret ở namespace chứa ứng dụng backend thay vì namespace của gateway khiến gateway không tìm thấy chứng chỉ mới và tiếp tục dùng bản cũ hoặc thất bại TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng quản lý tài liệu nhận URL public qua cổng 443 nhưng ingress chuyển tiếp HTTP tới backend; backend tạo redirect về tên host nội bộ khiến người dùng bị chuyển ra khỏi domain được công bố."
+        resolve: "Bảo toàn header `Host` công khai khi chuyển tiếp (tránh dùng `rewrite.authority` sang tên Service nội bộ nếu backend dựa vào `Host` để sinh URL), cấu hình ứng dụng backend nhận biết đúng các header `X-Forwarded-Proto: https` và `X-Forwarded-Host` do ingress gateway gửi xuống (hoặc gán rõ qua `VirtualService.headers.request`), hoặc cấu hình ứng dụng dùng cấu hình public base URL cố định. Lý do là nếu gateway ghi đè `Host` thành `<svc>.<ns>.svc.cluster.local` hoặc ứng dụng bỏ qua `X-Forwarded-*`, mọi đường dẫn redirect tuyệt đối sẽ mang tên nội bộ."
+        knowledge: "Khi Istio ingress gateway chuyển tiếp request HTTP vào trong mesh, nếu `VirtualService` cấu hình `rewrite.authority` sang hostname nội bộ hoặc ứng dụng backend đọc trực tiếp tên host kết nối mà bỏ qua `X-Forwarded-Proto`/`X-Forwarded-Host`, URL chuyển hướng (`Location` header) sẽ trỏ về địa chỉ không phân giải được từ Internet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống có cloud load balancer đứng trước Istio ingress gateway; backend chỉ nhìn thấy địa chỉ load balancer trong access log, khiến hạn mức theo IP và điều tra truy cập không phản ánh người dùng thật."
+        resolve: "Cấu hình cloud load balancer hoạt động ở chế độ bảo toàn IP nguồn (chuyển sang L4 NLB có `externalTrafficPolicy: Local` trên Service của gateway kết hợp bật PROXY protocol nếu LB hỗ trợ và cấu hình `EnvoyFilter` nhận PROXY protocol ở gateway, hoặc dùng HTTP/HTTPS LB chèn `X-Forwarded-For` tin cậy) và thiết lập `meshConfig.defaultConfig.gatewayTopology.numTrustedProxies` (thường là `1` hoặc `2` tùy số hop LB phía trước) để Envoy tính đúng `X-Envoy-External-Address`. Lý do là mặc định `externalTrafficPolicy: Cluster` (SNAT qua kube-proxy) hoặc thiếu `numTrustedProxies` làm mất IP client gốc."
+        knowledge: "Khi lưu lượng đi qua nhiều lớp LB và `kube-proxy` NAT (`externalTrafficPolicy: Cluster`), địa chỉ IP tầng mạng tới Envoy bị thay thế thành IP của LB hoặc node Kubernetes. Phối hợp `externalTrafficPolicy: Local` (hoặc PROXY protocol) và `numTrustedProxies` giúp Istio xác định đúng địa chỉ IP client thật cho `AuthorizationPolicy` và log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội an ninh muốn tin header X-Forwarded-For từ lớp load balancer được quản lý, nhưng người dùng bên ngoài cũng có thể gửi header này; khi kiểm tra log, một số request hiển thị IP giả và vượt bộ lọc truy cập."
+        resolve: "Cấu hình chính xác `meshConfig.defaultConfig.gatewayTopology.numTrustedProxies` khớp đúng số lớp proxy tin cậy đứng trước Istio ingress gateway (ví dụ `1` nếu chỉ có 1 Cloud LB đáng tin cậy), đồng thời cấu hình `AuthorizationPolicy` kiểm tra theo `remoteIpBlocks` (sử dụng IP trích xuất tin cậy từ bên phải chuỗi `X-Forwarded-For` sau khi trừ `numTrustedProxies` hop) thay vì dùng `ipBlocks` (chỉ đọc socket IP) hay đọc phần tử đầu tiên bên trái của `X-Forwarded-For`. Lý do là hacker có thể tự nối thêm IP giả vào đầu chuỗi bên trái `X-Forwarded-For`."
+        knowledge: "Trong chuỗi `X-Forwarded-For: <gia-mao>, <client-that>, <lb1>`, phần tử đáng tin cậy duy nhất là các địa chỉ được proxy tin cậy cuối cùng nối thêm ở phía bên phải. Thiết lập `numTrustedProxies` cho phép Envoy đếm từ phải sang trái để xác định `X-Envoy-External-Address` và cấp giá trị an toàn cho `remoteIpBlocks` trong `AuthorizationPolicy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một API chuyển từ Istio Gateway sang Kubernetes Gateway API trong đợt nâng cấp; hai bộ tài nguyên điều hướng cùng hostname làm quản trị viên khó xác định listener và route nào đang nhận traffic thật."
+        resolve: "Tách biệt rạch ròi theo hostname hoặc tên miền phụ trong giai đoạn chuyển đổi (không để đồng thời cả Istio `Gateway/VirtualService` và Gateway API `Gateway/HTTPRoute` gắn vào cùng một LoadBalancer/IP phục vụ cùng hostname), hoàn tất di chuyển từng route theo danh mục kiểm thử rõ ràng bằng `istioctl proxy-config routes` trên gateway tương ứng, rồi xóa bỏ bộ tài nguyên Istio classic cũ ngay sau khi xác minh traffic đã đi qua Gateway API mới. Lý do là duy trì song song hai API trỏ cùng endpoint gây trùng lặp listener và khó truy vết nguồn cấu hình."
+        knowledge: "Istio hỗ trợ cả Istio networking API (`Gateway` + `VirtualService`) và Kubernetes Gateway API (`Gateway` + `HTTPRoute`), biên dịch cả hai thành cấu hình Envoy xDS. Khi cả hai hệ thống tài nguyên cùng trỏ vào một hostname/gateway dùng chung trong quá trình migration, việc hợp nhất route có thể gây xung đột hoặc phân tán khả năng kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Định tuyến Gateway, TLS Passthrough, giới hạn tải và cô lập biên"
+    cases:
+      - index: 0
+        situation: "Website đa tenant dùng HTTPRoute theo hostname và path qua gateway; một rule tổng quát che khuất rule của tenant đặc biệt, khiến request đi tới backend mặc định và trả nội dung không đúng tổ chức."
+        resolve: "Tách `HTTPRoute` theo từng hostname cụ thể của tenant thay vì dùng chung một rule wildcard rộng, và đối với các rule chia sẻ cùng hostname thì đặt điều kiện khớp chính xác hơn (`PathPrefix` dài hơn, `Exact` match hoặc kèm header/query) tuân thủ thứ tự ưu tiên chuẩn của Gateway API (Exact trước Prefix dài hơn), đồng thời kiểm tra trạng thái `Accepted`/`ResolvedRefs` của `HTTPRoute` qua `kubectl describe`. Lý do là rule khớp ngắn/tổng quát không chuẩn hoặc điều kiện thiếu đặc thù dễ nuốt mất lưu lượng của tenant riêng."
+        knowledge: "Theo đặc tả Kubernetes Gateway API, khi nhiều rule trong `HTTPRoute` cùng khớp, độ ưu tiên đi từ khớp chính xác hostname đến wildcard, rồi từ `Exact` path đến `PathPrefix` dài nhất. Tuy nhiên, nếu dùng wildcard không đúng cách hoặc tách sai `HTTPRoute` thiếu điều kiện bổ sung, request sẽ rơi về backend mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng sử dụng TLS passthrough để backend tự xác thực certificate nhưng nhóm tiếp tục yêu cầu ingress áp quy tắc HTTP path; chính sách không có dữ liệu L7 để quyết định và các request không được chia route như trước."
+        resolve: "Lựa chọn rõ một trong hai kiến trúc: nếu bắt buộc ingress gateway định tuyến theo HTTP path/header hoặc áp dụng JWT/WAF ở biên thì chuyển từ `PASSTHROUGH` sang `SIMPLE` (TLS termination tại gateway) rồi tái mã hóa bằng mTLS của mesh tới backend; ngược lại nếu bắt buộc giữ end-to-end TLS từ client tới tận ứng dụng backend thì phải chấp nhận gateway chỉ định tuyến theo SNI ở Layer 4 (`tls.mode: PASSTHROUGH` kết hợp `VirtualService.tls` / `TLSRoute`) và chuyển việc định tuyến path về chính backend. Lý do là ở chế độ passthrough, dữ liệu HTTP được mã hóa kín suốt chặng qua gateway."
+        knowledge: "Chế độ `PASSTHROUGH` trên Gateway không giải mã luồng TLS mà chỉ đọc extension SNI (nằm dạng văn bản rõ trong gói ClientHello) để chuyển tiếp luồng TCP mã hóa xuống backend. Vì không giải mã TLS, proxy tại ingress không có quyền truy cập vào HTTP method, path, header hay cookie."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng video gửi WebSocket qua ingress gateway; HTTP thường thành công nhưng kết nối dài bị cắt sau thời gian rảnh, khiến client tự kết nối lại hàng nghìn lần trong một giờ."
+        resolve: "Cấu hình tăng `idleTimeout` trong `DestinationRule.trafficPolicy.connectionPool.http` (hoặc cấu hình `stream_idle_timeout` qua `EnvoyFilter` / Gateway API timeout phù hợp với phiên bản Istio) cho route WebSocket, đảm bảo không đặt `timeout` route HTTP ngắn hơn thời gian phiên WebSocket nếu áp dụng chung, và triển khai gửi WebSocket ping/pong heartbeat từ ứng dụng ở chu kỳ ngắn hơn idle timeout (ví dụ 30s) để vừa giữ kết nối sống vừa tránh client reconnect đồng loạt (thundering herd). Lý do là các kết nối nâng cấp WebSocket im lặng quá lâu sẽ bị Envoy đóng theo `stream_idle_timeout`."
+        knowledge: "Sau khi HTTP nâng cấp thành WebSocket (`101 Switching Protocols`), Envoy vẫn áp dụng bộ đếm thời gian không hoạt động (`stream_idle_timeout` / `idleTimeout`). Nếu khoảng thời gian im lặng giữa các gói tin vượt quá ngưỡng mặc định của Envoy, kết nối bị đóng khiến hàng loạt client tái kết nối ồ ạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành triển khai gateway ở hai zone nhưng external load balancer vẫn gửi phần lớn traffic đến một zone; khi node gateway ở đó quá tải, các backend của zone còn lại vẫn nhàn rỗi."
+        resolve: "Kiểm tra phân bố kết nối từ External Load Balancer xuống các pod `istio-ingressgateway` (bật cân bằng đa vùng / cross-zone load balancing nếu dùng `externalTrafficPolicy: Local` mà chỉ có node ở một zone, hoặc bổ sung thêm pod gateway cân xứng ở cả hai zone kèm `topologySpreadConstraints`), đồng thời cân nhắc bật cấu hình điều tiết tải liên vùng hợp lý từ gateway vào backend nếu một zone gateway tạm nhận tải cao hơn để tránh chèn ép backend nội zone trong khi zone kia rảnh. Lý do là `externalTrafficPolicy: Local` nếu kết hợp với phân bố pod không đều hoặc LB giữ sticky theo zone sẽ dồn hết tải vào một phía."
+        knowledge: "Hiệu năng tầng biên phụ thuộc cả vào cách Cloud Load Balancer phân phối traffic tới các node chứa `istio-ingressgateway` lẫn cách gateway cân bằng tải tiếp xuống các pod backend (thường ưu tiên cùng zone nếu bật locality). Khi một zone bị lệch tải tại cổng vào, toàn bộ backend phía sau có thể chịu áp lực không đều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API công khai được chuyển sang gateway mới nhưng Kubernetes Service của gateway không có địa chỉ ngoài như dự kiến; nhóm hạ tầng phải phân biệt lỗi tạo load balancer, listener, route và upstream."
+        resolve: "Kiểm tra theo thứ tự từng tầng từ ngoài vào trong: (1) Kiểm tra `kubectl get svc` và `kubectl describe svc` của gateway xem Cloud Controller Manager có cấp `EXTERNAL-IP` không (nếu `Pending`, lỗi nằm ở cấp phát Cloud LB/quota/subnet annotation); (2) kiểm tra trạng thái `Gateway` (`Programmed`/`Accepted`) xem listener có bị xung đột port/cert không; (3) kiểm tra `HTTPRoute`/`VirtualService` xem đã gắn đúng `parentRefs`/`gateways` và khớp backend Service chưa; (4) kiểm tra endpoint và mTLS tới upstream pod. Lý do là phân tách 4 lớp giúp khoanh vùng ngay lỗi hạ tầng cloud hay lỗi cấu hình mesh."
+        knowledge: "Chuỗi phân phối lưu lượng từ ngoài vào API gồm 4 lớp độc lập: Cloud LoadBalancer (`Service type LoadBalancer`), Gateway Listener (`Gateway`), định tuyến (`HTTPRoute`/`VirtualService`) và kết nối tới `Pod` backend. Nếu `Service` chưa có `EXTERNAL-IP`, sự cố nằm ở tầng tích hợp Kubernetes–Cloud Provider chứ chưa liên quan tới logic định tuyến của Istio."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng gửi payload hàng trăm megabyte qua ingress gateway; request bị trả 413 hoặc reset trước khi tới backend, khiến nhóm phát triển cần khoanh vùng giới hạn body, buffer và timeout trên các tầng."
+        resolve: "Kiểm tra tuần tự các điểm giới hạn: (1) Nếu dùng các filter yêu cầu buffer toàn bộ body (như WasmPlugin, Lua/EnvoyFilter đọc body hoặc `ext_authz` với `includeRequestBodyInCheck`), tăng `perConnectionBufferLimitBytes` hoặc bỏ qua việc đọc body cho endpoint upload lớn; (2) tăng `timeout` trên `VirtualService`/`HTTPRoute` đủ cho thời gian truyền hàng trăm MB theo băng thông thực tế; (3) kiểm tra giới hạn payload ở lớp Cloud LB/WAF đứng trước ingress và ở chính web server backend; khuyến nghị sử dụng cơ chế upload trực tiếp lên Object Storage qua pre-signed URL thay vì đẩy file hàng trăm MB qua chuỗi proxy API. Lý do là proxy buffer hoặc route timeout ngắn sẽ cắt ngang luồng upload lớn."
+        knowledge: "Mặc định Envoy truyền dữ liệu theo dòng (streaming) nên không giới hạn cứng kích thước body HTTP, trừ khi cấu hình thêm filter đệm toàn bộ payload vào RAM (tạo giới hạn buffer trả lỗi 413) hoặc thời gian truyền tải vượt quá `timeout` của route/cloud LB phía trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một công ty có API chỉ được truy cập qua gateway có xác thực; một service nội bộ vẫn có thể gọi trực tiếp Kubernetes Service để bỏ qua kiểm tra ở ingress, khiến đội bảo mật phải đánh giá phạm vi áp chính sách tại workload."
+        resolve: "Không chỉ đặt chính sách xác thực/phân quyền (`RequestAuthentication`, `AuthorizationPolicy`) tại ingress gateway; hãy áp dụng `AuthorizationPolicy` ngay tại workload/namespace của API đích để chỉ cho phép danh tính `Principal` của ingress gateway (hoặc các service được ủy quyền rõ ràng kèm JWT hợp lệ) gọi vào, đồng thời kích hoạt `PeerAuthentication` chế độ `STRICT` mTLS. Lý do là mọi pod trong cùng cluster đều phân giải và kết nối thẳng tới Kubernetes Service nội bộ của API nếu không có kiểm soát ở phía workload đích."
+        knowledge: "Xác thực chỉ đặt ở tầng ingress gateway (perimeter security) không bảo vệ được lưu lượng đông-tây (east-west) bên trong cluster Kubernetes. Nguyên tắc Zero Trust trong Istio yêu cầu thực thi `AuthorizationPolicy` và `STRICT` mTLS ngay tại proxy của chính workload đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Doanh nghiệp muốn mọi truy cập API bên ngoài dùng cùng chính sách TLS và authentication; một ingress gateway do nhóm khác tự tạo thiếu cấu hình tương đương và trở thành đường vào không được kiểm toán."
+        resolve: "Tập trung hóa quyền tạo và quản lý hạ tầng `Gateway` cho riêng đội Platform (chặn các nhóm ứng dụng tự ý tạo Service `LoadBalancer` hoặc pod `Gateway` thông qua Kubernetes RBAC và OPA Gatekeeper/Kyverno admission policy), chuẩn hóa các `AuthorizationPolicy`/`RequestAuthentication` mặc định gắn vào `Gateway` dùng chung và giám sát liên tục mọi Service có type `LoadBalancer`/`NodePort` trong cluster. Lý do là cho phép nhiều nhóm tự dựng ingress không kiểm soát phá vỡ ranh giới kiểm toán tập trung."
+        knowledge: "Trong mô hình multi-tenant trên Kubernetes, nếu người dùng ứng dụng có quyền tự triển khai `Gateway` hoặc `Service` kiểu `LoadBalancer`, họ có thể mở các điểm vào Internet bỏ qua chính sách TLS, WAF, logging và xác thực tập trung của tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm soát Egress với ServiceEntry, DNS và Egress Gateway"
+    cases:
+      - index: 0
+        situation: "Ứng dụng kế toán cần gọi API thanh toán bên ngoài từ pod đã tham gia mesh; sau khi bật chế độ giới hạn host egress đã khai báo, các lời gọi thất bại vì tên đối tác chưa được nhận diện trong cấu hình dịch vụ ngoài."
+        resolve: "Khai báo tài nguyên `ServiceEntry` cho tên miền và cổng của API thanh toán đối tác (với `location: MESH_EXTERNAL`, `resolution: DNS`, `ports` khớp giao thức HTTPS/HTTP), kiểm tra phạm vi `exportTo` cho phép namespace kế toán nhìn thấy `ServiceEntry` này, và cập nhật `VirtualService`/`EgressGateway` nếu hệ thống định tuyến outbound qua egress gateway. Lý do là khi `outboundTrafficPolicy.mode` chuyển sang `REGISTRY_ONLY`, Envoy chặn toàn bộ đích ngoài chưa có trong service registry của Istio."
+        knowledge: "Istio cung cấp hai chế độ outbound: `ALLOW_ANY` (cho phép gọi bất kỳ đích ngoài nào qua `PassthroughCluster`) và `REGISTRY_ONLY` (chỉ cho phép gọi các dịch vụ nội bộ Kubernetes và các dịch vụ ngoài đã khai báo bằng `ServiceEntry`). Khi bật `REGISTRY_ONLY`, mọi API ngoài thiếu `ServiceEntry` sẽ bị Envoy chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành khai báo ServiceEntry cho một hostname SaaS nhưng phía đối tác chuyển địa chỉ IP liên tục; một số request tới IP mới thất bại và nhóm SRE cần xem cách proxy khám phá địa chỉ bên ngoài."
+        resolve: "Đặt `resolution: DNS` (thay vì `STATIC` hay `NONE`) trong `ServiceEntry`, kiểm tra cấu hình thời gian làm mới DNS (`dnsRefreshRate` trong `MeshConfig`) phù hợp với TTL ngắn của SaaS và bật tính năng Istio DNS proxy (`ISTIO_META_DNS_CAPTURE: \"true\"`) nếu cần đồng bộ phân giải tên miền giữa ứng dụng và Envoy (hoặc dùng `resolution: DNS` kết hợp TLS origination/SNI đúng hostname). Lý do là khi dùng `STATIC` hoặc cache DNS quá lâu, danh sách endpoint trong cluster Envoy không cập nhật kịp theo IP mới của nhà cung cấp SaaS."
+        knowledge: "Với `ServiceEntry` đặt `resolution: DNS`, `istiod` (hoặc Envoy `STRICT_DNS`/`LOGICAL_DNS` cluster) định kỳ truy vấn DNS để cập nhật IP đích của dịch vụ SaaS. Nếu dùng `resolution: STATIC` ghi cứng IP hoặc TTL phân giải không khớp giữa pod ứng dụng và proxy, lưu lượng sẽ bị đẩy tới IP đã thu hồi của đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống chạy traffic outbound qua egress gateway để kiểm toán; khi ServiceEntry được thêm nhưng route đến gateway chưa hoàn chỉnh, request vẫn ra trực tiếp hoặc báo lỗi tùy workload nguồn."
+        resolve: "Hoàn thiện bộ cấu hình bắt buộc cho mô hình Egress Gateway gồm đủ 4 thành phần: `ServiceEntry` cho dịch vụ ngoài, `Gateway` gắn với `istio-egressgateway`, `DestinationRule` cho egress gateway (nếu bật mTLS từ sidecar tới egress gateway), và `VirtualService` có hai khối route rõ ràng (từ `mesh` đẩy tới `istio-egressgateway`, và từ `istio-egressgateway` đẩy ra `ServiceEntry` ngoài); đồng thời đặt `outboundTrafficPolicy: REGISTRY_ONLY` và chặn bằng `NetworkPolicy` không cho pod ứng dụng ra thẳng Internet. Lý do là thiếu nhánh `mesh -> egressgateway` trong `VirtualService` khiến sidecar đi thẳng ra ngoài."
+        knowledge: "Khai báo `ServiceEntry` đơn lẻ chỉ giúp sidecar nhận biết dịch vụ ngoài mà không tự động ép lưu lượng đi qua `istio-egressgateway`. Để chuyển hướng mọi cuộc gọi outbound qua egress gateway, cần có `VirtualService` định tuyến chặng 1 từ `mesh` về `istio-egressgateway` và chặng 2 từ gateway ra đích ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm bảo mật tin rằng chỉ đổi cấu hình egress của Istio là có thể cấm tuyệt đối pod truy cập Internet; một workload chưa tham gia mesh vẫn kết nối được tới địa chỉ ngoài qua đường mạng mặc định."
+        resolve: "Triển khai Kubernetes `NetworkPolicy` (hoặc chính sách tường lửa cấp CNI/VPC) cấm mọi pod ứng dụng kết nối trực tiếp ra IP công cộng bên ngoài, chỉ cho phép pod `istio-egressgateway` (hoặc IP dải nội bộ) được phép đi ra Internet, kết hợp bật `REGISTRY_ONLY` tại tầng Istio làm lớp kiểm soát L7 bổ sung. Lý do là kiểm soát của Istio chỉ thực thi trên các pod có proxy tham gia mesh; pod không có sidecar/ambient hoặc tiến trình bỏ qua proxy hoàn toàn không chịu sự ràng buộc của `ServiceEntry`."
+        knowledge: "`outboundTrafficPolicy: REGISTRY_ONLY` của Istio là cơ chế kiểm soát ở tầng proxy service mesh, không phải tường lửa mạng cấp kernel/CNI toàn cluster. Để đạt mức cưỡng chế tuyệt đối (defense-in-depth) chống rò rỉ dữ liệu từ các pod ngoài mesh, bắt buộc phải kết hợp `NetworkPolicy` ở tầng CNI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng nội bộ gọi dịch vụ HTTPS của đối tác nhưng team cấu hình TLS origination tại egress gateway không thống nhất với TLS từ client; kết nối thất bại vì hai chặng sử dụng giả định khác nhau về mã hóa."
+        resolve: "Xác định thống nhất một trong hai mô hình: (1) Nếu muốn egress gateway thực hiện **TLS origination** (để đọc/ghi log L7 và giữ chứng chỉ đối tác tập trung tại gateway), ứng dụng phải gửi HTTP thuần tới `ServiceEntry` cổng 80/HTTP (hoặc gateway dùng `TLS` cho mTLS nội bộ tới gateway rồi gateway mở TLS `SIMPLE`/`MUTUAL` qua `DestinationRule` ở chặng ra ngoài); (2) nếu ứng dụng tự mã hóa HTTPS đầu-cuối (TLS passthrough), gateway phải dùng `tls.mode: PASSTHROUGH` ở cả `Gateway` lẫn `VirtualService.tls` mà không cấu hình thêm TLS origination trên `DestinationRule` ra ngoài. Lý do là không thể TLS origination đè lên luồng đã mã hóa TLS sẵn từ ứng dụng."
+        knowledge: "TLS origination tại egress gateway yêu cầu chặng bên trong mesh là HTTP (hoặc được bọc mTLS giữa sidecar và egress gateway rồi giải mã tại gateway) trước khi gateway thiết lập kết nối HTTPS mới tới đối tác. Nếu ứng dụng gửi sẵn HTTPS mà gateway vẫn cấu hình giải mã/tái mã hóa sai chế độ, bắt tay TLS sẽ thất bại kép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Doanh nghiệp yêu cầu đối tác chỉ chấp nhận kết nối từ IP egress cố định; sau khi triển khai thêm gateway node, địa chỉ public nguồn thay đổi và API đối tác bắt đầu từ chối một phần request."
+        resolve: "Đưa toàn bộ lưu lượng outbound tới đối tác đi qua `istio-egressgateway` đặt trên nhóm node riêng có gắn IP NAT cố định (Cloud NAT / Static Egress IP hoặc Elastic IP chuyên biệt ở VPC/CNI cho pod egress gateway) thay vì dùng IP công cộng động của từng worker node bất kỳ, và thông báo dải IP egress cố định này cho đối tác whitelist. Lý do là khi tăng thêm worker node, traffic ra trực tiếp từ node mới sẽ mang IP nguồn của node đó khiến firewall đối tác chặn."
+        knowledge: "Bản thân Istio egress gateway là tập pod chạy trong Kubernetes và vẫn chịu cơ chế SNAT ra ngoài theo IP của worker node hoặc Cloud NAT mặc định của cluster. Để đảm bảo IP nguồn cố định khi scale cluster, phải cố định nơi chạy pod egress gateway kết hợp hạ tầng Static Egress IP/NAT Gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Chuyển hướng Egress, quan sát lưu lượng ngoài và kiểm toán"
+    cases:
+      - index: 0
+        situation: "Một API đối tác chuyển từ hostname cũ sang hostname mới qua HTTP redirect; chính sách egress chỉ khai báo hostname ban đầu nên request xác thực thành công ở bước đầu nhưng lỗi khi đi theo redirect."
+        resolve: "Bổ sung `ServiceEntry` (và cấu hình route qua egress gateway tương ứng) cho cả hostname đích mới xuất hiện trong header `Location` của phản hồi redirect 301/302, hoặc cấu hình ứng dụng client cập nhật trực tiếp sang endpoint mới thay vì phụ thuộc redirect động sang tên miền ngoài kiểm soát. Lý do là khi bật `REGISTRY_ONLY`, cuộc gọi thứ hai mà client theo redirect tới tên miền mới sẽ bị proxy chặn vì tên miền mới chưa có trong service registry."
+        knowledge: "Mỗi HTTP redirect trỏ sang một hostname khác được client thực hiện như một kết nối mạng hoàn toàn mới tới host đích thứ hai. Trong môi trường egress thắt chặt (`REGISTRY_ONLY`), cả hostname ban đầu lẫn mọi hostname đích chuyển hướng đều phải được khai báo hợp lệ qua `ServiceEntry`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tổ chức muốn quan sát tất cả request HTTP đến dịch vụ bên ngoài bằng metrics L7 nhưng một số ứng dụng tạo TLS tunnel đầu cuối; proxy chỉ nhận diện được kết nối và không thấy path hay status bên trong phiên TLS."
+        resolve: "Áp dụng mô hình TLS Origination tại sidecar hoặc tại `istio-egressgateway`: sửa ứng dụng gửi HTTP thuần nội bộ tới cổng HTTP của `ServiceEntry`, còn sidecar/egress gateway chịu trách nhiệm nâng cấp sang HTTPS khi đi ra đối tác (thông qua `DestinationRule` `tls.mode: SIMPLE` hoặc `MUTUAL`), nhờ đó proxy quan sát đầy đủ URI path, HTTP status code và latency L7 của giao dịch mà vẫn mã hóa toàn chặng ra Internet (và vẫn bọc mTLS bên trong mesh). Lý do là nếu ứng dụng tự tạo kết nối TLS từ đầu, dữ liệu HTTP đã bị mã hóa kín trước khi chạm proxy."
+        knowledge: "Khi ứng dụng tự mở kết nối HTTPS từ bên trong code tới dịch vụ ngoài, Istio proxy chỉ thấy một luồng byte TLS mã hóa (tối đa đọc được SNI và lượng byte TCP), không thể thu thập metrics hay log ở tầng HTTP L7. Chỉ khi giao việc khởi tạo TLS cho proxy (TLS origination), Envoy mới tiếp cận được thông tin L7 rõ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng sử dụng giao thức TCP tùy biến đến hệ thống ngân hàng; sau khi áp policy egress dựa trên HTTP path, lưu lượng không được phân loại như mong đợi và đội an ninh cần đánh giá dữ liệu proxy có thể hiểu."
+        resolve: "Khai báo cổng của `ServiceEntry` đúng giao thức `TCP` (ví dụ `protocol: TCP`), thay thế các chính sách L7 không khả dụng (như kiểm tra HTTP path/method) bằng phân quyền và kiểm soát L4 ở cấp danh tính workload nguồn (`AuthorizationPolicy` cho phép đúng ServiceAccount của ứng dụng được gọi tới cổng/IP ngân hàng thông qua egress gateway) kết hợp ghi log kết nối TCP và giám sát lưu lượng tại gateway. Lý do là proxy không thể đọc cấu trúc path HTTP từ một giao thức TCP nhị phân tùy biến."
+        knowledge: "Với lưu lượng `TCP` thuần (hoặc TLS passthrough), Envoy chỉ vận hành bộ lọc Layer 4 và chỉ nắm được thông tin kết nối như IP/cổng đích, SNI (nếu là TLS), danh tính SPIFFE của workload nguồn bên trong mesh và lưu lượng byte, không thể phân tích hay lọc theo HTTP path."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nền tảng gọi DNS ngoài mesh để lấy IP của nhà cung cấp, sau đó kết nối thẳng tới IP; cấu hình route egress theo hostname không bao phủ toàn bộ đường gọi và nhóm SRE phải xác định cách giám sát kết nối này."
+        resolve: "Điều chỉnh ứng dụng gọi trực tiếp bằng tên miền qua DNS chuẩn của pod (thay vì tự phân giải IP thô rồi kết nối bằng chuỗi IP), đồng thời bật Istio DNS proxy (`ISTIO_META_DNS_CAPTURE`) hoặc khai báo `ServiceEntry` theo đúng dải IP/CIDR (`addresses`) nếu bắt buộc kết nối bằng IP tĩnh để Envoy nhận diện đúng cluster thay vì rơi vào `PassthroughCluster`, kết hợp bật log truy cập egress và `NetworkPolicy` chặn gọi IP ngoài không khai báo. Lý do là khi client kết nối bằng IP thuần mà không qua SNI/Host, proxy không biết nó thuộc hostname nào trong `VirtualService`."
+        knowledge: "Nếu ứng dụng tự truy vấn DNS ngoài luồng hoặc kết nối bằng địa chỉ IP trần (raw IP), Envoy không nhận được thông tin hostname trong bản tin kết nối TCP và không ghép được với `ServiceEntry` khai báo theo `hosts` (nếu thiếu trường `addresses`), khiến lưu lượng rơi vào `PassthroughCluster` hoặc bị chặn ở `REGISTRY_ONLY`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm vận hành nâng cấp egress gateway và thấy tỷ lệ request outbound thành công giảm dù pod ứng dụng không thay đổi; backend đối tác vẫn khỏe, nên cần phân biệt lỗi route tại source proxy, gateway và TLS tới dịch vụ đích."
+        resolve: "Phân tách chẩn đoán theo 3 chặng: (1) Kiểm tra access log và `istio_requests_total` (cùng Envoy `response_flags`) tại **sidecar ứng dụng** xem request có định tuyến được vào cluster của `istio-egressgateway` không (nếu `NR`/`UH` tại đây là lỗi route hoặc mTLS tới gateway); (2) kiểm tra log và `istioctl proxy-config routes/clusters` tại **pod `istio-egressgateway`** xem gateway có khớp `Gateway`/`VirtualService` để đi tiếp không; (3) kiểm tra kết nối TLS/DNS từ pod egress gateway ra đối tác (lỗi `UF`/`URX`/xác minh cert CA đối tác). Lý do là nâng cấp egress gateway có thể làm thay đổi TLS cipher, chứng chỉ CA hoặc cấu hình listener trên gateway."
+        knowledge: "Luồng egress qua gateway gồm hai hop proxy nối tiếp (`App sidecar -> Egress Gateway -> External API`). Dựa vào `response_flags` (như `NR` không thấy route, `UF` lỗi kết nối/TLS upstream, `UC` reset) trên từng proxy cho phép khoanh vùng chính xác lỗi xảy ra giữa app-gateway hay giữa gateway-đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cơ quan nhà nước yêu cầu lưu trữ log truy cập API đối tác; các service đã dùng egress gateway nhưng log tại gateway chỉ ghi kết nối TCP với không có danh tính người dùng, khiến đội kiểm toán cần làm rõ thông tin thực sự còn được bảo toàn."
+        resolve: "Để egress gateway lưu được thông tin chi tiết L7 và danh tính dịch vụ/người dùng, thực hiện mTLS từ sidecar tới egress gateway (để gateway xác thực được `SPIFFE ID` của service nguồn qua `PeerAuthentication`/`DestinationRule`) kết hợp TLS origination tại egress gateway (hoặc ghép với correlation ID/`x-request-id` và log kiểm toán của ứng dụng); đồng thời làm rõ với kiểm toán viên rằng nếu giữ TLS passthrough đầu-cuối thì gateway chỉ thấy IP/SPIFFE nguồn và SNI, còn log danh tính người dùng cuối (`end-user`) phải thu thập từ JWT tại waypoint/gateway (nếu giải mã HTTP) hoặc từ audit log của chính ứng dụng nguồn. Lý do là lớp mạng L4 TCP không mang trường danh tính người dùng cuối."
+        knowledge: "Ở chế độ chuyển tiếp TCP/TLS passthrough, egress gateway chỉ biết được địa chỉ mạng, SNI và danh tính workload SPIFFE của sidecar gọi tới (nếu bọc mTLS nội bộ), hoàn toàn không thấy HTTP header hay JWT chứa thông tin người dùng cuối. Chỉ khi xử lý HTTP rõ (TLS origination tại gateway) hoặc liên kết qua trace/request ID thì mới đối chiếu được tới người dùng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Chính sách mTLS (PeerAuthentication) và phân quyền AuthorizationPolicy"
+    cases:
+      - index: 0
+        situation: "Nền tảng thanh toán muốn mọi kết nối service-to-service dùng mTLS; một backend cũ chưa có sidecar vẫn giao tiếp được khi chính sách PERMISSIVE, làm đội bảo mật nghi ngờ mức bảo vệ thực tế của từng kết nối."
+        resolve: "Sử dụng metrics `istio_requests_total` (nhãn `connection_security_policy=\"mutual_tls\"` vs `\"none\"`) hoặc biểu đồ khóa trên Kiali để kiểm kê chính xác các đường gọi nào vẫn đang chạy plaintext dưới chế độ `PERMISSIVE`, lên lộ trình đưa backend cũ vào mesh (tiêm sidecar hoặc bật ambient), rồi chuyển dần `PeerAuthentication` sang `STRICT` ở cấp từng workload hoặc namespace đã sẵn sàng. Lý do là `PERMISSIVE` là chế độ chuyển tiếp cho phép nhận song song cả plaintext và mTLS nên không ép buộc mã hóa với client ngoài mesh."
+        knowledge: "`PeerAuthentication` ở chế độ `PERMISSIVE` cho phép proxy đích chấp nhận cả kết nối mTLS từ trong mesh lẫn kết nối plaintext từ workload chưa có sidecar. Mặc dù các workload trong mesh giao tiếp với nhau vẫn mặc định nâng cấp lên mTLS, chế độ `PERMISSIVE` không ngăn chặn được kết nối không mã hóa từ bên ngoài mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành chuyển PeerAuthentication sang STRICT trên namespace lớn; một cronjob không có sidecar bắt đầu nhận lỗi kết nối tới service dù pod đích vẫn khỏe, khiến quá trình rollout bảo mật bị gián đoạn."
+        resolve: "Tạm thời chuyển lại `PeerAuthentication` của riêng service đích mà cronjob gọi (hoặc chỉ riêng cổng mà cronjob dùng qua `portLevelMtls`) về `PERMISSIVE` hoặc tách cronjob vào mesh (bật sidecar injection kèm cơ chế đóng sidecar sạch khi job xong như `holdApplicationUntilProxyStarts` và gọi `/quitquitquit` hoặc bật Ambient mode cho namespace cronjob). Lý do là khi `STRICT` bật, mọi client chưa có proxy (không xuất trình chứng chỉ SPIFFE mTLS của mesh) đều bị proxy đích từ chối ngay tại tầng TLS."
+        knowledge: "Chính sách `PeerAuthentication: STRICT` từ chối mọi kết nối plaintext tới workload đích. Các tác vụ ngắn hạn như Kubernetes `Job`/`CronJob` thường gặp khó khăn với sidecar do container `istio-proxy` tiếp tục chạy làm Job không hoàn tất, nhưng lại cần tham gia mesh (sidecar tự thoát hoặc dùng Ambient `ztunnel`) để có chứng chỉ mTLS khi giao tiếp với dịch vụ `STRICT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm bật mTLS trong mesh và kết luận mọi request tới API đã được xác thực người dùng cuối; khi kiểm tra, backend chỉ có danh tính workload gọi mà không có thông tin người dùng đăng nhập, gây nhầm lẫn giữa hai lớp xác thực."
+        resolve: "Bổ sung tách biệt lớp xác thực người dùng cuối bằng `RequestAuthentication` (xác minh chữ ký, issuer, hạn dùng của JWT người dùng) kết hợp `AuthorizationPolicy` kiểm tra `requestPrincipals` và các `claims` (hoặc tích hợp xác thực OIDC/OAuth tại lớp gateway/ứng dụng) bên cạnh lớp mTLS hiện có. Lý do là mTLS chỉ chứng minh danh tính máy/workload (`ServiceAccount` qua SPIFFE ID), không chứng minh danh tính người dùng cuối ngồi sau trình duyệt."
+        knowledge: "Istio phân tách rõ hai khái niệm xác thực: `PeerAuthentication` (mTLS) xác thực danh tính **workload-to-workload** (`principals` dạng `cluster.local/ns/<ns>/sa/<sa>`), còn `RequestAuthentication` xác thực **người dùng cuối/ứng dụng gọi** thông qua JWT (`requestPrincipals`). Bật mTLS không thay thế cho xác thực người dùng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai service đã tham gia mesh vẫn gặp lỗi TLS khi liên lạc; DestinationRule dùng chế độ TLS không phù hợp với chính sách nhận inbound của đích, khiến request lỗi trước khi tới logic ứng dụng."
+        resolve: "Gỡ bỏ cấu hình ghi đè thủ công `trafficPolicy.tls.mode: DISABLE` hoặc `SIMPLE` sai lệch trong `DestinationRule` để sử dụng mặc định auto mTLS (`ISTIO_MUTUAL`), trừ trường hợp đặc thù chứng chỉ tùy chỉnh; kiểm tra bằng `istioctl authn tls-check` để đối chiếu chế độ TLS phía gửi (`DestinationRule`) và chính sách nhận (`PeerAuthentication`) của cặp service. Lý do là khi đích đặt `STRICT` mTLS mà nguồn ép `DISABLE` (plaintext) trong `DestinationRule`, bắt tay kết nối sẽ thất bại ngay."
+        knowledge: "Istio kích hoạt Auto mTLS mặc định (`ISTIO_MUTUAL`) giữa các proxy trong mesh dựa trên cấu hình `PeerAuthentication` của đích. Nếu người vận hành tạo `DestinationRule` đặt `tls.mode: DISABLE` (gửi plaintext) hoặc `SIMPLE` (không gửi client cert) đối đầu với đích đang bật `STRICT`, kết nối sẽ bị từ chối ở tầng TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng quản lý tài chính cần chỉ service báo cáo được gọi service số dư; sau khi bật AuthorizationPolicy theo service account, mọi lời gọi từ một namespace khác bị từ chối vì danh tính workload thực tế không khớp giả định."
+        resolve: "Kiểm tra lại định dạng `principals` trong `AuthorizationPolicy` của service số dư đảm bảo dùng đúng chuỗi SPIFFE đầy đủ theo namespace thực tế của service báo cáo (`\"<trust-domain>/ns/<namespace-bao-cao>/sa/<service-account-bao-cao>\"`) thay vì gõ nhầm namespace của service đích hoặc bỏ sót phần `ns/...`, đồng thời kiểm tra lại `ServiceAccount` gắn trên Pod Deployment của service báo cáo và xác minh mTLS đang hoạt động (không có mTLS thì proxy không lấy được `principal`). Lý do là danh tính workload gắn liền với cả tên namespace lẫn tên ServiceAccount."
+        knowledge: "Danh tính trong mTLS của Istio tuân theo chuẩn SPIFFE (`<trust-domain>/ns/<namespace>/sa/<service-account>`). Khi `AuthorizationPolicy` kiểm tra `source.principals`, giá trị khai báo phải khớp chính xác cả trust domain, namespace nguồn và ServiceAccount gắn trên pod gọi; ngoài ra thuộc tính `principals` chỉ tồn tại khi kết nối đi qua mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm bảo mật viết AuthorizationPolicy cho selector nhãn app=payments, nhưng một deployment mới dùng bộ nhãn khác; pod mới không nhận cùng chính sách và trở thành điểm truy cập ngoài phạm vi kiểm soát dự kiến."
+        resolve: "Thiết kế mô hình chính sách phòng thủ mặc định từ chối (default-deny) ở cấp **toàn namespace** hoặc **toàn mesh** (tạo `AuthorizationPolicy` `ALLOW` với `spec: {}` rỗng trên toàn namespace không cần `selector`), sau đó mới viết các `AuthorizationPolicy` `ALLOW` bổ sung chi tiết cho từng workload theo `ServiceAccount` hoặc bộ nhãn chuẩn được kiểm soát bởi OPA/Kyverno trong CI/CD. Lý do là nếu chỉ viết `AuthorizationPolicy` gắn nhãn hẹp (`app=payments`) mà không có default-deny ở cấp namespace, mọi pod mới gắn nhãn khác sẽ mặc định được mở toàn quyền truy cập."
+        knowledge: "Trong Istio, một workload không khớp với bất kỳ `AuthorizationPolicy` `ALLOW` nào thì mặc định được **cho phép mọi lưu lượng**. Do đó, sử dụng `selector` theo nhãn pod dễ bị lọt quyền nếu một Deployment mới dùng nhãn khác; mô hình chuẩn là đặt chính sách deny-all ở cấp namespace làm nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một namespace áp chính sách ALLOW chỉ cho GET tại /reports; request POST bị từ chối như dự kiến nhưng health check cũng lỗi vì đường dẫn kiểm tra chưa được tính đến trong phạm vi chính sách."
+        resolve: "Bổ sung rule `ALLOW` trong `AuthorizationPolicy` mở quyền cho đường dẫn kiểm tra sức khỏe (`GET /healthz`, `/readyz`...) nếu hệ thống kiểm tra qua HTTP trên cùng cổng ứng dụng (hoặc tách cổng quản trị/health check riêng nếu phù hợp với mô hình bảo mật); lưu ý đối với `kubelet` probe chuẩn trên Pod có sidecar mặc định Istio rewrite probe đi qua agent cổng `15021` hoặc bỏ qua policy thông thường, nhưng nếu có probe từ LB/monitoring ngoài gọi trực tiếp vào cổng ứng dụng qua proxy thì bắt buộc phải cho phép rõ đường dẫn health check đó. Lý do là ngay khi tồn tại một policy `ALLOW`, mọi đường dẫn không liệt kê đều bị từ chối mặc định."
+        knowledge: "Ngay khi một `AuthorizationPolicy` với `action: ALLOW` khớp vào workload, cơ chế kiểm soát truy cập chuyển sang mô hình whitelist ngầm: mọi request không khớp ít nhất một luật `ALLOW` (kể cả endpoint `/health` hay `/metrics` nếu đi qua proxy kiểm tra policy) đều bị trả về 403 RBAC access denied."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hai nhóm tạo AuthorizationPolicy với điều kiện chồng lấn, một chính sách cho phép một nguồn còn chính sách khác từ chối cùng nguồn đó; kết quả 403 không như nhóm ứng dụng kỳ vọng và cần phân tích quy tắc đánh giá chính sách."
+        resolve: "Rà soát toàn bộ các `AuthorizationPolicy` đang áp dụng lên workload đích (`CUSTOM`, `DENY`, `ALLOW`), loại bỏ hoặc thu hẹp điều kiện trong chính sách `DENY` đang chặn nhầm nguồn hợp lệ, và chuẩn hóa quyền sở hữu tạo policy giữa các nhóm để tránh đè chéo. Lý do là theo thứ tự ưu tiên đánh giá của Istio, chỉ cần khớp bất kỳ chính sách `DENY` nào thì request bị từ chối ngay lập tức bất kể có chính sách `ALLOW` nào khác cho phép đi nữa."
+        knowledge: "Istio đánh giá `AuthorizationPolicy` theo thứ tự ưu tiên nghiêm ngặt: (1) `CUSTOM` -> (2) `DENY` (khớp bất kỳ policy DENY nào là từ chối ngay) -> (3) `ALLOW` (nếu có ít nhất một policy ALLOW, phải khớp ít nhất một luật ALLOW mới được đi qua; nếu không có policy ALLOW nào thì cho phép)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một backend trong ambient mesh cần chặn truy cập theo header Authorization; lưu lượng được bảo vệ ở L4 nhưng chính sách L7 chưa có waypoint phù hợp, khiến một số request không chịu cùng điều kiện kiểm tra."
+        resolve: "Triển khai một Waypoint proxy cho service/namespace của backend đó, gắn nhãn `istio.io/use-waypoint`, và gắn `AuthorizationPolicy` kiểm tra L7 (`headers`, `paths`, `methods`) vào `targetRefs` trỏ tới Service hoặc `Gateway` waypoint tương ứng (đồng thời giữ chính sách `ztunnel` L4 chỉ nhận lưu lượng hợp lệ qua waypoint). Lý do là `ztunnel` chỉ hỗ trợ kiểm tra thuộc tính tầng L4 (`principals`, `namespaces`, `ipBlocks`); các `AuthorizationPolicy` chứa điều kiện L7 không thể thực thi trên `ztunnel` và yêu cầu có waypoint."
+        knowledge: "Trong Ambient mode, `ztunnel` từ chối hoặc không thể thực thi các `AuthorizationPolicy` chứa thuộc tính Layer 7 (như `methods`, `paths`, `headers`, `requestPrincipals`). Các chính sách phân quyền tầng ứng dụng bắt buộc phải gắn vào `waypoint` proxy của đích thì mới được kiểm tra đồng nhất trên mọi đường gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Xác thực JWT, External Authorization, Trust Domain và chứng chỉ CA"
+    cases:
+      - index: 0
+        situation: "Ứng dụng cung cấp API công khai nhận JWT từ người dùng; sau khi khai báo RequestAuthentication, token hợp lệ được xác nhận nhưng endpoint chưa được ràng buộc yêu cầu token, dẫn tới request không mang token vẫn tới được backend."
+        resolve: "Tạo thêm `AuthorizationPolicy` (`action: ALLOW` hoặc `DENY`) đi kèm `RequestAuthentication` để bắt buộc sự hiện diện của danh tính từ JWT: dùng `from[].source.requestPrincipals: [\"*\"]` trong policy `ALLOW` (hoặc `notRequestPrincipals: [\"*\"]` trong policy `DENY`) cho các endpoint cần đăng nhập, đồng thời giữ ngoại lệ riêng cho đường dẫn công khai như `/login` hoặc `/healthz`. Lý do là `RequestAuthentication` chỉ kiểm tra tính hợp lệ của token **nếu có** chứ không từ chối request thiếu token."
+        knowledge: "`RequestAuthentication` trong Istio chỉ xác minh chữ ký số, `issuer` và thời hạn của JWT khi client gửi kèm token (nếu token sai định dạng/hết hạn sẽ trả 401), nhưng vẫn cho phép đi tiếp đối với request hoàn toàn không mang token. Bắt buộc phải ghép cặp với `AuthorizationPolicy` kiểm tra `requestPrincipals` để chặn request vô danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cổng API dùng JWT từ hai nhà cung cấp định danh; sau khi thêm issuer thứ hai, một số token bị từ chối vì quy tắc xác minh issuer và đối tượng nhận không khớp đường gọi thực tế."
+        resolve: "Kiểm tra lại danh sách `jwtRules` trong `RequestAuthentication`: đảm bảo mỗi nhà cung cấp định danh (IdP) có một mục `jwtRules[]` riêng với `issuer` khớp chính xác từng ký tự với trường `iss` trong payload JWT (bao gồm cả dấu `/` cuối nếu có), `jwksUri` (hoặc `jwks`) khả dụng từ `istiod`, `audiences` chứa đúng giá trị `aud` mà IdP thứ hai cấp, và cấu hình `AuthorizationPolicy` liệt kê đầy đủ `requestPrincipals` dạng `<issuer>/*` cho cả hai IdP. Lý do là chỉ cần lệch `iss`, `aud` hoặc `istiod` không tải được `jwksUri` của IdP thứ hai thì token sẽ bị trả 401/403."
+        knowledge: "`RequestAuthentication` hỗ trợ nhiều `jwtRules` cho nhiều nhà cung cấp định danh khác nhau, trong đó `istiod` tải bộ khóa công khai từ `jwksUri` để Envoy xác minh chữ ký cục bộ. Giá trị `requestPrincipals` dùng trong `AuthorizationPolicy` được tạo thành từ cặp `<iss>/<sub>`, nên cấu hình phải đồng bộ cho mọi `issuer` được chấp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm vận hành thiết lập policy dựa trên claim nhóm quyền trong JWT; người dùng đã bị gỡ khỏi nhóm nhưng token cũ còn hiệu lực và tiếp tục được cấp quyền trong thời gian ngắn, khiến yêu cầu thu hồi quyền trở nên khó đáp ứng."
+        resolve: "Rút ngắn thời gian sống (`exp`) của Access Token xuống vài phút (kết hợp dùng Refresh Token để cấp mới và cập nhật claim kịp thời khi nhóm quyền thay đổi); đối với các thao tác đặc biệt nhạy cảm cần thu hồi tức thì, sử dụng cơ chế `AuthorizationPolicy` `action: CUSTOM` gọi tới External Authorization (`ext_authz`) kiểm tra trạng thái thu hồi/phiên ở Redis/IdP hoặc kiểm tra trực tiếp ở ứng dụng backend. Lý do là bản thân Envoy xác minh JWT hoàn toàn không trạng thái (stateless) dựa trên chữ ký và `exp` nên không biết tài khoản vừa bị thu hồi quyền ở IdP."
+        knowledge: "Xác thực JWT tại Envoy là mô hình stateless: chừng nào chữ ký hợp lệ và thời gian hiện tại chưa vượt quá claim `exp`, proxy vẫn chấp nhận mọi claim bên trong token. Do đó, khả năng thu hồi quyền tức thời đòi hỏi Access Token có vòng đời cực ngắn hoặc phải tra cứu trạng thái thu hồi tập trung qua `CUSTOM` external authorizer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng sử dụng external authorization service để xét quyền theo giao dịch; khi dịch vụ xác thực bên ngoài chậm hoặc không sẵn sàng, request tới backend bị chặn hoặc bỏ qua kiểm tra tùy chính sách lỗi được chọn."
+        resolve: "Cấu hình rõ chế độ xử lý lỗi (`fail_open: false` — fail-closed cho mọi API tài chính/nhạy cảm để không lọt quyền khi `ext_authz` chết, chỉ dùng `fail_open: true` nếu nghiệp vụ ưu tiên tính sẵn sàng hơn bảo mật tuyệt đối), đặt `timeout` ngắn và tách riêng `extensionProviders` với dịch vụ external auth chạy đa replica/cân bằng tải kèm `ConnectionPool` và giám sát độ trễ P99 của riêng `ext_authz`. Lý do là `ext_authz` nằm trực tiếp trên critical path của mọi request L7."
+        knowledge: "Cơ chế `AuthorizationPolicy` với `action: CUSTOM` (`envoyExtAuthzHttp` hoặc `envoyExtAuthzGrpc`) gọi tới dịch vụ xét quyền ngoài trước khi chuyển tiếp request vào backend. Thiết lập hành vi `fail_open` quyết định đánh đổi giữa bảo mật (chặn tất cả khi auth service lỗi) và tính khả dụng (cho qua khi auth service lỗi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội bảo mật triển khai AuthorizationPolicy DENY với điều kiện path quá rộng để chặn một API nguy hiểm; một số endpoint hợp lệ khác cũng bị từ chối và nhóm cần đánh giá độ chính xác của điều kiện so khớp."
+        resolve: "Thu hẹp điều kiện `paths` trong quy tắc `DENY` từ khớp tiền tố rộng (`/admin*`) sang đường dẫn chính xác (exact path như `\"/admin/delete-all\"` kèm `methods: [\"POST\", \"DELETE\"]` cụ thể), đồng thời kiểm tra các biến thể chuẩn hóa đường dẫn (như `pathNormalization` trên `MeshConfig`) để tránh lọt hoặc chặn nhầm các path có dấu `/` lặp lại, và kiểm thử bộ test case các endpoint hợp lệ trên staging trước khi áp lên production. Lý do là `DENY` có độ ưu tiên cao hơn `ALLOW`, nên một mẫu khớp quá rộng sẽ lập tức chặn mọi endpoint vô tội vạ."
+        knowledge: "Trong `AuthorizationPolicy`, quy tắc `paths` hỗ trợ khớp chính xác, tiền tố (`*` ở cuối) hoặc hậu tố (`*` ở đầu). Vì luật `DENY` luôn thắng tất cả luật `ALLOW`, chỉ một mẫu wildcard quá rộng trong `DENY` sẽ vô hiệu hóa toàn bộ quyền truy cập hợp pháp của các API cùng tiền tố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service khai báo cổng HTTP nhưng client gửi lưu lượng không theo HTTP; quy tắc bảo mật dựa trên phương thức và đường dẫn không hoạt động như dự kiến, làm đội vận hành phải kiểm tra khả năng nhận diện giao thức."
+        resolve: "Sửa lại định nghĩa cổng trên Kubernetes `Service` về đúng giao thức thật (`tcp-*` hoặc `appProtocol: tcp`) nếu dịch vụ chạy giao thức TCP thuần, và chuyển các chính sách `AuthorizationPolicy` sang dùng thuộc tính L4 (`principals`, `namespaces`, `ports`) thay vì `methods`/`paths` HTTP; ngược lại nếu dịch vụ bắt buộc dùng HTTP nhưng client gửi payload sai chuẩn, chỉnh client gửi đúng HTTP chuẩn hoặc chặn giao thức lạ tại proxy. Lý do là Envoy chỉ áp dụng các điều kiện `methods`/`paths` HTTP lên lưu lượng được giải mã hợp lệ bởi HTTP Connection Manager."
+        knowledge: "Các thuộc tính L7 trong `AuthorizationPolicy` (`methods`, `paths`, `hosts`, `headers`) phụ thuộc hoàn toàn vào việc cổng đích được nhận diện là HTTP/gRPC và client gửi đúng khung giao thức HTTP. Nếu lưu lượng không phải HTTP đi vào hoặc cổng khai báo sai thành TCP, các luật L7 sẽ không khớp đúng hoặc kết nối bị ngắt do lỗi parse."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một công ty dùng nhiều trust domain khi hợp nhất hai cluster; service ở cluster A có chứng chỉ hợp lệ nhưng AuthorizationPolicy của cluster B không nhận danh tính nguồn theo quy ước hiện tại."
+        resolve: "Bổ sung cấu hình `trustDomainAliases` trong `MeshConfig` của cluster B (hoặc khai báo rõ toàn bộ SPIFFE ID kèm đúng tên `trust-domain` của cluster A trong trường `source.principals` của `AuthorizationPolicy`, ví dụ `cluster-a.local/ns/.../sa/...`) và đảm bảo cả hai trust domain cùng dùng chung một Root CA hoặc bộ trust bundle tin cậy chéo lẫn nhau. Lý do là mặc định `AuthorizationPolicy` chỉ coi tương đương hoặc khớp danh tính trong cùng `trustDomain` (mặc định `cluster.local`) nếu chưa có alias hoặc khai báo đầy đủ."
+        knowledge: "Mỗi chứng chỉ workload SPIFFE mã hóa định danh dạng `spiffe://<trust-domain>/ns/<ns>/sa/<sa>`. Khi hai cluster sử dụng hai `trustDomain` khác nhau, danh tính cùng namespace và ServiceAccount vẫn bị coi là hai principal khác biệt trừ khi được khai báo đầy đủ trong policy hoặc ánh xạ qua `trustDomainAliases` kèm chia sẻ Root CA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong đợt luân chuyển root CA của mesh, vài proxy không nhận bộ tin cậy mới kịp thời; giao tiếp giữa một nhóm workload thất bại với lỗi xác minh chứng chỉ dù ứng dụng và DNS không thay đổi."
+        resolve: "Thực hiện quy trình xoay vòng Root CA theo đúng mô hình hai bước (dual-root): trước tiên nạp chứng chỉ Root CA mới **song song** với Root CA cũ vào trust bundle của `istiod` (`cacerts`), chờ đủ thời gian hoặc kiểm tra toàn bộ proxy (`istioctl proxy-config secret`) đã cập nhật xong `ROOTCA` chứa cả hai gốc tin cậy, rồi mới bắt đầu phát hành chứng chỉ workload từ CA trung gian mới và cuối cùng mới rút Root CA cũ; với các proxy bị kẹt, kiểm tra kết nối SDS tới `istiod` và restart pod lỗi nếu cần. Lý do là đổi đột ngột Root CA duy nhất làm các proxy chưa kịp làm mới trust bundle không xác minh được chứng chỉ do CA mới ký."
+        knowledge: "Istio phân phối chứng chỉ workload và `ROOTCA` trust bundle tự động qua giao thức SDS từ `istiod`. Trong quá trình luân chuyển Root CA, nếu thiếu giai đoạn chuyển tiếp chứa đồng thời cả Root CA cũ và mới trong `ROOTCA` trước khi chuyển sang ký bằng CA mới, sự lệch thời điểm cập nhật giữa các proxy sẽ gây lỗi xác minh TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Máy chủ của một node bị lệch đồng hồ đáng kể; sidecar hoặc ztunnel trên node đó gặp lỗi khi đánh giá thời hạn chứng chỉ workload và các request giữa service báo lỗi TLS thất thường."
+        resolve: "Khắc phục ngay dịch vụ đồng bộ thời gian NTP/chrony trên toàn bộ các worker node Kubernetes để đưa đồng hồ hệ thống về chuẩn UTC, giám sát độ lệch thời gian giữa các node bằng metrics (như `node_timex_offset_seconds`) để cảnh báo sớm, và sau khi đồng bộ lại thời gian thì kiểm tra cấp phát lại hoặc restart các proxy bị ảnh hưởng nếu chứng chỉ bị xem là chưa có hiệu lực/đã hết hạn. Lý do là chứng chỉ mTLS của Istio có thời hạn ngắn (thường mặc định 24 giờ) nên rất nhạy cảm với hiện tượng clock skew."
+        knowledge: "Xác thực TLS dựa vào so sánh thời gian hệ thống hiện tại của máy xác minh với hai mốc `NotBefore` và `NotAfter` trên chứng chỉ X.509. Vì `istiod` cấp chứng chỉ workload ngắn hạn (24h mặc định) với biên độ `NotBefore` nhỏ, một node lệch đồng hồ vài phút đến vài giờ có thể từ chối chứng chỉ vừa mới cấp hoặc coi chứng chỉ hợp lệ là hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Giới hạn bảo vệ danh tính workload, đường gọi hỗn hợp và kiểm chứng mTLS"
+    cases:
+      - index: 0
+        situation: "Một workload bị xâm phạm vẫn sở hữu service account được phép gọi API thanh toán; mTLS xác thực đúng danh tính workload nhưng không ngăn thao tác nghiệp vụ trái phép, khiến nhóm an ninh phải xác định giới hạn bảo vệ của mesh."
+        resolve: "Áp dụng phòng thủ nhiều lớp kết hợp: thu hẹp tối đa phạm vi quyền của từng `ServiceAccount` và `AuthorizationPolicy` (không dùng chung ServiceAccount giữa các dịch vụ khác nhau; giới hạn chặt từng HTTP method và path cụ thể mà workload đó thực sự cần), kết hợp yêu cầu JWT người dùng cuối (`RequestAuthentication`) cho mọi giao dịch nhạy cảm để kẻ chiếm quyền workload không tự tạo được thao tác người dùng tùy ý, và bổ sung kiểm tra ràng buộc nghiệp vụ cùng phát hiện bất thường ở tầng ứng dụng. Lý do là mTLS chỉ xác thực nguồn gọi ở mức workload chứ không phát hiện mã độc bên trong chính workload đó."
+        knowledge: "mTLS trong service mesh giải quyết xác thực và mã hóa kênh truyền giữa các workload, nhưng không bảo vệ trước kịch bản một workload hợp pháp bị chiếm quyền (RCE/compromised container) sử dụng chính danh tính SPIFFE của nó để gọi các API mà nó đã được cấp quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API chỉ cho namespace nội bộ gọi đến, nhưng công ty thay đổi service account dùng chung giữa nhiều ứng dụng; policy dựa trên namespace quá rộng làm nhiều workload ngoài dự kiến có thể truy cập dữ liệu nhạy cảm."
+        resolve: "Tách riêng một `ServiceAccount` chuyên biệt cho từng microservice (nguyên tắc một workload – một danh tính), và siết chặt `AuthorizationPolicy` tại API nhạy cảm từ `source.namespaces` rộng sang `source.principals` liệt kê chính xác từng ServiceAccount được phép gọi. Lý do là phân quyền ở mức `namespaces` hay dùng chung `ServiceAccount` khiến bất kỳ ứng dụng nào trong namespace đó (hoặc dùng chung SA đó) đều tự động thừa hưởng quyền truy cập API nhạy cảm."
+        knowledge: "Chính sách `AuthorizationPolicy` dựa trên `namespaces` cho phép mọi workload nằm trong cùng namespace gọi vào đích, còn dùng chung một `ServiceAccount` cho nhiều Deployment làm mất khả năng phân biệt danh tính ở lớp SPIFFE. Nguyên tắc đặc quyền tối thiểu (least privilege) trong Istio đòi hỏi tách riêng `ServiceAccount` cho từng dịch vụ và viết policy theo `principals`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm phát triển áp quy tắc phân quyền theo IP client ở ứng dụng sau nhiều tầng proxy; source IP thực thấy ở workload là địa chỉ gateway, khiến chính sách mạng và chính sách danh tính service đưa ra quyết định khác nhau."
+        resolve: "Loại bỏ logic phân quyền dựa trên socket source IP bên trong mã nguồn ứng dụng chạy trong mesh; chuyển việc phân quyền truy cập nội bộ sang `AuthorizationPolicy` của Istio dựa trên danh tính mật mã mTLS (`principals`) cho service-to-service và JWT (`requestPrincipals`) cho người dùng cuối, còn nếu thực sự cần IP client gốc ở ingress để rate-limit/audit thì cấu hình đúng `numTrustedProxies` để đọc `X-Envoy-External-Address` (hoặc `remoteIpBlocks` trong `AuthorizationPolicy` tại gateway). Lý do là trong service mesh, lưu lượng đi qua nhiều chặng proxy nên IP tầng socket bị thay đổi qua từng hop."
+        knowledge: "Trong kiến trúc đa proxy (LB -> Ingress Gateway -> Sidecar -> App), địa chỉ IP socket mà ứng dụng nhìn thấy là `127.0.0.1` (từ sidecar cục bộ) hoặc IP của proxy trước đó. Mọi quyết định bảo mật dựa trên IP kết nối trực tiếp ở tầng ứng dụng đều vô hiệu hoặc sai lệch và phải được thay thế bằng danh tính mật mã mTLS/JWT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp bật STRICT mTLS trên service xử lý webhook công khai; request từ đối tác đến ingress hợp lệ nhưng AuthorizationPolicy tại backend chỉ cho phép danh tính service nội bộ mà không cho ingress gateway, khiến webhook trả 403 dù chứng chỉ HTTPS công khai hợp lệ."
+        resolve: "Bổ sung định danh SPIFFE của `istio-ingressgateway` (ví dụ `cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account`, kèm ràng buộc thêm theo đường dẫn `/webhook` và phương thức `POST` nếu cần) vào danh sách `source.principals` của `AuthorizationPolicy` trên service xử lý webhook. Lý do là khi request từ đối tác đi qua ingress gateway vào mesh, kết nối mTLS tới backend mang danh tính của pod ingress gateway chứ không phải danh tính của đối tác ngoài."
+        knowledge: "Istio Ingress Gateway chấm dứt kết nối HTTPS từ đối tác bên ngoài và mở kết nối mTLS mới bên trong mesh tới backend bằng chứng chỉ ServiceAccount của chính gateway. Nếu `AuthorizationPolicy` ở backend chỉ cho phép các service nội bộ mà quên cấp quyền cho ServiceAccount của gateway, mọi lưu lượng đi từ ngoài vào qua ingress sẽ bị từ chối với mã 403."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong giai đoạn chuyển đổi môi trường, một service vừa nhận request từ workload đã tham gia mesh vừa nhận request từ ứng dụng trên VM chưa tích hợp; đội vận hành cần giữ dịch vụ hoạt động mà vẫn theo dõi các kết nối chưa xác thực bằng mTLS."
+        resolve: "Giữ `PeerAuthentication` của service đích ở chế độ `PERMISSIVE` trong thời gian chuyển tiếp (hoặc chỉ mở `PERMISSIVE` trên đúng cổng phục vụ VM), đồng thời cấu hình giám sát Prometheus/Grafana trên metric `istio_requests_total` tách biệt theo nhãn `connection_security_policy` (`mutual_tls` vs `none`) và `source_workload` (kết hợp access log để nhận diện IP VM nguồn còn chạy plaintext), đẩy nhanh kế hoạch tích hợp `WorkloadEntry`/sidecar cho VM rồi mới khóa `STRICT`. Lý do là `PERMISSIVE` duy trì khả năng tương thích ngược trong khi metrics cho biết chính xác bao nhiêu lưu lượng chưa được mã hóa."
+        knowledge: "Chế độ `PERMISSIVE` cho phép song song kết nối mTLS và plaintext trên cùng một cổng dịch vụ, giúp chuyển đổi không gián đoạn (zero-downtime migration). Nhãn `connection_security_policy` trong telemetry chuẩn của Istio cho phép đo đạc định lượng chính xác tỷ lệ lưu lượng thực sự dùng `mutual_tls` so với `none`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức triển khai chính sách chỉ cho phép service account cụ thể gọi API nhân sự, nhưng một batch job mới dùng service account mặc định; job bị trả 403 và nhóm SRE phải tìm nguồn từ chối trước khi thay quyền."
+        resolve: "Kiểm tra access log của `istio-proxy` phía API nhân sự (tìm response code `403` với `response_details` là `rbac_access_denied...`) hoặc dùng `istioctl x authz check` / bật debug log `rbac:debug` trên proxy đích để xác nhận chính xác `AuthorizationPolicy` nào đã từ chối và principal thực tế gửi lên là `default` ServiceAccount; sau đó **tạo một ServiceAccount riêng cho batch job** và cấp quyền riêng cho ServiceAccount đó trong `AuthorizationPolicy` thay vì mở rộng quyền cho `default` ServiceAccount (vì làm vậy sẽ vô tình cấp quyền cho mọi pod không khai báo SA trong namespace). Lý do là không bao giờ cấp quyền đặc biệt cho tài khoản `default`."
+        knowledge: "Mọi Pod Kubernetes không khai báo `serviceAccountName` đều tự động sử dụng ServiceAccount `default` của namespace. Việc tìm đúng lý do 403 RBAC qua access log/proxy debug và tách ServiceAccount riêng cho từng batch job giúp giữ nguyên tính tối thiểu đặc quyền của `AuthorizationPolicy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội vận hành thấy dashboard cho biết mTLS được bật nhưng metrics của một đường gọi lại báo chế độ plaintext; cần phân biệt cấu hình chính sách được khai báo với bảo vệ thực tế trên kết nối đã thiết lập."
+        resolve: "Kiểm tra cả hai phía của đường gọi bằng `istioctl authn tls-check <pod-nguon> <service-dich>` và đối chiếu metric thực tế `istio_requests_total{connection_security_policy=\"none\"}`: xác minh xem phía nguồn có bị loại trừ sidecar/ambient, có `DestinationRule` ghi đè `tls.mode: DISABLE`, hay đích đang đặt `PERMISSIVE` cho phép client ngoài mesh gọi thẳng vào bằng plaintext. Lý do là khai báo `PeerAuthentication` ở mức `PERMISSIVE` hoặc chỉ xem cấu hình mong muốn trên cluster không bảo đảm 100% kết nối thực tế trên dây mạng đang chạy mTLS."
+        knowledge: "Cấu hình chính sách khai báo (`PeerAuthentication`) chỉ cho biết trạng thái mong muốn ở mức đối tượng Kubernetes, còn nhãn `connection_security_policy` trong telemetry và kiểm tra xDS qua `istioctl authn tls-check` mới phản ánh chế độ bảo mật thực sự diễn ra trên từng kết nối TCP đã thiết lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Chẩn đoán Data Plane Envoy, đồng bộ xDS và phân tách độ trễ Mesh"
+    cases:
+      - index: 0
+        situation: "Một API đặt vé bắt đầu trả 503 sau khi cài sidecar; service đích có endpoint khỏe nhưng cấu hình cluster trong Envoy không có endpoint phù hợp với subset route đang được chọn."
+        resolve: "Chạy `istioctl proxy-config routes <pod-goi>` để xem `VirtualService` đang định tuyến tới tên cluster/subset nào, sau đó chạy `istioctl proxy-config endpoints <pod-goi> --cluster <ten-cluster>` và đối chiếu `DestinationRule.spec.subsets[].labels` với nhãn thực tế trên các Pod đích (cũng như kiểm tra nếu có `Sidecar` resource lọc mất service hoặc phiên bản nhãn sai chính tả). Lý do là khi tập endpoint trong cluster Envoy của subset rỗng, Envoy trả ngay 503 với `response_flags` là `UH` (no healthy upstream)."
+        knowledge: "Lỗi 503 kèm flag `UH` hoặc `NR` trong Envoy khi pod Kubernetes vẫn Ready thường bắt nguồn từ việc tên subset trong `VirtualService` không có trong `DestinationRule`, nhãn `subset` không khớp bất kỳ pod nào, hoặc `DestinationRule` áp dụng nhầm namespace/host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội hỗ trợ thấy 404 tại ingress gateway trong khi backend xử lý cùng path bằng curl trực tiếp thành công; nhóm SRE cần xác định hostname, listener, route và gateway nào đang nhận request."
+        resolve: "Kiểm tra tuần tự từ listener xuống route trên pod `istio-ingressgateway`: chạy `istioctl proxy-config listener <gateway-pod>` xác minh gateway có mở đúng cổng và nhận TLS/HTTP cho hostname đó, chạy `istioctl proxy-config routes <gateway-pod> --name <route-name> -o json` để kiểm tra chính xác `virtual_hosts[].domains` và `routes[].match` (phát hiện lỗi mismatch header `Host`, sai tiền tố `/api` hoặc rewrite URI bị lệch), đồng thời đối chiếu access log của pod gateway xem có cờ `NR` (no route configured) hay 404 do chính backend trả về. Lý do là `curl` trực tiếp vào pod backend bỏ qua kiểm tra `Host` và bảng route của gateway."
+        knowledge: "Trong access log Envoy, mã `404` kèm `response_flags: NR` và `upstream_cluster: -` cho biết chính ingress gateway không tìm thấy route khớp `Authority`/`Host` và `Path`, khác với `404` đi kèm tên `upstream_cluster` hợp lệ (tức là request đã đi qua gateway và chính ứng dụng backend trả 404)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng tính giá trả 504 qua mesh vào giờ cao điểm, còn log backend ghi hoàn tất xử lý sau đó; nhóm vận hành cần đối chiếu ngân sách timeout, queueing và thời điểm phản hồi ở từng proxy."
+        resolve: "Bật và đọc các trường chi tiết trong Envoy access log trên cả gateway, sidecar nguồn và sidecar đích (gồm `%DURATION%`, `%RESPONSE_TX_DURATION%`, `%UPSTREAM_SERVICE_TIME%` và `RESPONSE_FLAGS` như `UT` - upstream request timeout), đồng thời đối chiếu `VirtualService.timeout` / `perTryTimeout` với biểu đồ thời gian xử lý tại backend và thời gian nằm hàng đợi (`pending requests`) trong Envoy stats. Lý do là chỉ cần một proxy dọc đường có `timeout` thấp hơn thời gian xử lý P99 lúc cao điểm thì Envoy sẽ trả 504 ngay trong khi backend vẫn chạy tiếp nốt yêu cầu."
+        knowledge: "Mã lỗi `504` kèm `response_flags: UT` trong Envoy cho biết request đã chạm tới upstream nhưng hết thời gian chờ phản hồi theo cấu hình route `timeout` (hoặc `perTryTimeout`). Đối chiếu thời điểm ghi log giữa client proxy, server proxy và ứng dụng cho phép xác định độ trễ phát sinh tại hàng đợi mạng, tại proxy hay bên trong chính ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service đôi khi trả 503 trong đợt rollout nhưng pod đích đều Running; nhóm SRE phải đối chiếu readiness của endpoint, phiên bản route và trạng thái đồng bộ xDS thay vì chỉ kiểm tra số pod."
+        resolve: "Kiểm tra tổng hợp bốn yếu tố trong rollout: (1) Trạng thái `Ready` (chứ không chỉ `Running`) của Pod và `EndpointSlice` để xem pod mới chưa sẵn sàng hoặc pod cũ đang Terminating có còn nằm trong `endpoints` của Envoy (`istioctl proxy-config endpoints`) không; (2) trạng thái đồng bộ `SYNCED` trên `istioctl proxy-status` xem các client proxy đã nhận danh sách EDS mới chưa; (3) thiết lập `PreStop` sleep trên backend đủ dài để EDS kịp lan truyền trước khi ứng dụng đóng cổng; (4) kiểm tra `response_flags` (`UC` vs `UF` vs `UH`) để phân biệt reset kết nối lúc pod tắt với lỗi chưa đồng bộ endpoint."
+        knowledge: "Trạng thái `Running` của Kubernetes Pod chỉ báo container đã chạy chứ không bảo đảm ứng dụng sẵn sàng (`Ready`) hay `istiod` đã đẩy xong bản cập nhật EDS tới toàn bộ sidecar phía gọi. Sự bất đồng bộ ngắn giữa quá trình đóng pod cũ và cập nhật EDS là nguyên nhân phổ biến gây 503 (`UF`/`UC`) trong rolling deployment."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm kỹ thuật sửa VirtualService và thấy object Kubernetes hợp lệ, nhưng Envoy của một pod vẫn dùng route cũ; các kết nối từ pod đó đi sai backend và cần kiểm tra đồng bộ config ở data plane."
+        resolve: "Chạy `istioctl analyze` kiểm tra lỗi ngữ nghĩa/xung đột của `VirtualService` mới (vì Kubernetes CRD validation chỉ kiểm tra schema cơ bản), chạy `istioctl proxy-status` kiểm tra trạng thái `RDS` của pod đó có bị `STALE` hoặc mất kết nối gRPC tới `istiod` không, và chạy `istioctl proxy-config routes <pod> -o json` đối chiếu nội dung route đang nạp trong Envoy; nếu kết nối xDS của pod bị treo do lỗi mạng tạm thời hoặc chứng chỉ, xem xét log `istio-proxy` và `istiod`, cuối cùng có thể restart pod bị kẹt nếu luồng xDS không tự hồi phục. Lý do là tài nguyên Kubernetes hợp lệ chưa chắc biên dịch thành công ra xDS xuống Envoy."
+        knowledge: "`istiod` duy trì các luồng gRPC xDS riêng biệt tới từng Envoy proxy. Nếu cấu hình CRD chứa lỗi logic bị từ chối khi biên dịch, hoặc luồng gRPC giữa một pod cụ thể và `istiod` bị gián đoạn/NACK, Envoy của pod đó sẽ giữ nguyên phiên bản RDS cũ trong bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng phát sinh lỗi gọi dịch vụ sau khi đổi DestinationRule; công cụ kiểm tra Envoy hiển thị TLS cluster và endpoint bất thường, khiến nhóm phải phân biệt lỗi policy TLS với lỗi route hoặc không có pod đích."
+        resolve: "Kiểm tra bằng `istioctl proxy-config cluster <pod-goi> --fqdn <dich> -o json` để xem cấu hình `transport_socket` (có bật `istio` mTLS hay bị chuyển sai thành plaintext/SIMPLE TLS) và kiểm tra `istioctl authn tls-check <pod-goi> <dich>` để phát hiện xung đột với `PeerAuthentication` của đích, đồng thời đối chiếu `istioctl proxy-config endpoints` xem cụm endpoint có bị rỗng (do sửa sai `subsets` trong cùng `DestinationRule`) hay không. Lý do là `DestinationRule` vừa quy định `subsets` vừa quy định `trafficPolicy.tls` và `connectionPool`."
+        knowledge: "`DestinationRule` kiểm soát các thông số phía client kết nối tới cluster đích (subset labels, chế độ TLS, cân bằng tải, outlier detection). Một thay đổi sai trong `DestinationRule` thường biểu hiện ngay trong `transport_socket` của Envoy Cluster (lỗi bắt tay TLS) hoặc làm cluster subset không còn endpoint khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội vận hành chẩn đoán một pod bằng istioctl proxy-status và thấy cấu hình listener không đồng bộ với istiod; cùng pod đó có log ứng dụng không ghi request, khiến giả thuyết lỗi nằm ngoài ứng dụng cần được kiểm chứng."
+        resolve: "Kiểm tra log của container `istio-proxy` trong pod đó và log của `istiod` để tìm nguyên nhân `LDS` không đồng bộ (như xung đột cổng listener giữa các `Service`/`VirtualService`, lỗi `EnvoyFilter` không hợp lệ khiến Envoy trả về NACK đối với bản cập nhật LDS, hoặc đứt kết nối gRPC tới `istiod`), đồng thời kiểm tra access log của chính `istio-proxy` trong pod xem request có tới được sidecar hay bị chặn trước đó. Lý do là khi listener LDS chưa được tạo/cập nhật hoặc `istio-proxy` NACK cấu hình, gói tin bị proxy chặn hoặc thả trước khi chạm tới container ứng dụng."
+        knowledge: "`istioctl proxy-status` so sánh trạng thái phiên bản xDS (`CDS`, `LDS`, `EDS`, `RDS`) mà `istiod` đã gửi với trạng thái Envoy đã ACK. Khi `LDS` bị `STALE` hoặc thiếu, lưu lượng đi vào/ra pod có thể bị ngắt ngay ở tầng sidecar mà container ứng dụng hoàn toàn không ghi nhận bất kỳ request nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một API giảm hiệu năng sau khi mesh được bật; dashboard thời gian đáp ứng của ứng dụng gần như không đổi nhưng latency đo tại client tăng, khiến SRE phải tách chi phí proxy, kết nối upstream và xử lý backend."
+        resolve: "Đo và so sánh các mốc thời gian phân rã từ Envoy access log và distributed tracing spans: tách riêng thời gian xử lý của client sidecar (`upstream_service_time` so với tổng `duration`), thời gian tại server sidecar và thời gian xử lý bên trong ứng dụng; kiểm tra xem độ trễ tăng thêm có đến từ việc mở kết nối TLS/TCP mới (thiếu HTTP keep-alive/connection reuse ở client), bật telemetry/access log/tracing quá dày hoặc cấu hình tài nguyên CPU cho `istio-proxy` bị throttling (`container_cpu_cfs_throttled_periods_total`). Lý do là thời gian xử lý nội bộ ứng dụng không đổi chứng tỏ phần độ trễ mới sinh nằm ở chặng proxy hoặc quá tải CPU của `istio-proxy`."
+        knowledge: "Khi bật service mesh, mỗi cuộc gọi đi qua hai proxy (client và server sidecar hoặc ztunnel/waypoint), làm tăng nhẹ độ trễ nền cho chuyển tiếp gói tin, mTLS và thu thập metrics. Nếu `istio-proxy` bị giới hạn CPU quá thấp dẫn đến CPU throttling hoặc ứng dụng không tái sử dụng kết nối HTTP keep-alive, độ trễ đầu-cuối tại client sẽ tăng vọt dù code ứng dụng không chậm đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng muốn vẽ bản đồ gọi giữa microservice bằng Kiali nhưng một phần service không xuất hiện dù vẫn có request; nhóm vận hành cần xem xét phạm vi tham gia mesh, thu thập metrics và sự hiện diện của lưu lượng trong khoảng đo."
+        resolve: "Kiểm tra theo 4 bước: (1) Xác nhận cả hai đầu service gọi và service nhận đều có proxy tham gia mesh (sidecar hoặc ambient) để phát sinh metrics `istio_requests_total` / `istio_tcp_sent_bytes_total`; (2) kiểm tra Prometheus có đang scrape thành công metrics từ các pod/waypoint đó không (kiểm tra target Prometheus, `Telemetry` API có vô tình tắt metrics cho namespace đó không); (3) mở rộng khung thời gian truy vấn trên Kiali và kiểm tra bộ lọc hiển thị (như bật hiển thị `Idle nodes` hoặc các service ngoài); (4) kiểm tra giao thức TCP vs HTTP trên đồ thị Kiali. Lý do là Kiali chỉ dựng đồ thị hoàn toàn dựa vào metrics Istio được Prometheus thu thập trong khoảng thời gian đang chọn."
+        knowledge: "Kiali không tự dò quét gói tin mạng mà dựng service graph từ chuỗi metrics chuẩn của Istio lưu trong Prometheus (`istio_requests_total` cho L7 và `istio_tcp_*` cho L4). Nếu workload không có proxy mesh, Prometheus không scrape được endpoint `:15020/stats/prometheus`, hoặc không có lưu lượng trong cửa sổ thời gian chọn, node/cạnh tương ứng sẽ vắng mặt trên đồ thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Telemetry, Distributed Tracing, Cardinality và SLO trên Service Mesh"
+    cases:
+      - index: 0
+        situation: "Một lỗi request đi qua sáu microservice nhưng hệ thống tracing chỉ thấy hai span; các service trung gian không truyền nhất quán trace context, khiến đội phát triển không tái dựng được hành trình giao dịch."
+        resolve: "Cập nhật mã nguồn (hoặc OpenTelemetry SDK/instrumentation) tại toàn bộ 6 microservice để trích xuất từ request đến và truyền tiếp nguyên vẹn bộ header trace context chuẩn (`traceparent`, `tracestate`, hoặc bộ B3 `x-b3-traceid`, `x-b3-spanid`, `x-b3-sampled`, `x-request-id`) sang tất cả các HTTP/gRPC client calls đi ra, đồng thời thống nhất cùng một chuẩn định dạng trace header (khuyến nghị W3C Trace Context) giữa Istio `Telemetry` config và các thư viện ứng dụng. Lý do là Istio proxy chỉ tự tạo span cho từng hop, còn việc nối chuỗi các hop qua tiến trình ứng dụng bắt buộc ứng dụng phải forward trace headers."
+        knowledge: "Envoy proxy không thể tự suy luận mối liên hệ nhân quả giữa một request HTTP đi vào ứng dụng và các request gọi ra từ bên trong tiến trình ứng dụng đó (vì một request vào có thể kích hoạt 0, 1 hoặc nhiều cuộc gọi ra song song). Do đó, chính mã nguồn ứng dụng có trách nhiệm lan truyền (propagate) trace context headers xuyên suốt chuỗi gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội SRE bật tỷ lệ lấy mẫu trace rất thấp để giảm chi phí nhưng một sự cố hiếm xuất hiện mỗi giờ không có trace tương ứng; nhóm cần cân đối mức lấy mẫu và khả năng chẩn đoán lỗi hiếm."
+        resolve: "Chuyển từ head-based random sampling tỷ lệ cực thấp đơn thuần tại proxy sang kiến trúc **tail-based sampling** trên OpenTelemetry Collector (gửi toàn bộ hoặc tỷ lệ cao hơn từ proxy tới tầng Collector phân vùng theo `trace_id`, rồi Collector giữ lại 100% các trace có mã lỗi 5xx, status gRPC lỗi hoặc độ trễ vượt ngưỡng P99 và chỉ lấy mẫu thấp với các trace bình thường), hoặc bật mức sampling cao hơn tạm thời theo header điều kiện kiểm thử khi điều tra sự cố. Lý do là head-based sampling tại biên quyết định bỏ hay giữ trace trước khi biết request đó có bị lỗi ở tầng sâu hay không."
+        knowledge: "Istio/Envoy mặc định thực hiện head-based sampling (quyết định `sampled` ngay tại điểm vào đầu tiên theo `randomSamplingPercentage`). Với tỷ lệ 1% hay 0.1%, 99%–99.9% các lỗi hiếm gặp ở sâu bên trong hệ thống sẽ bị bỏ qua ngay từ đầu trước khi lỗi xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng xuất metrics từ Envoy cho từng đường dẫn chứa ID đơn hàng; số lượng time series tăng liên tục và hệ thống Prometheus gần đầy bộ nhớ, khiến đội quan sát phải đánh giá cardinality của nhãn."
+        resolve: "Loại bỏ ngay mọi nhãn chứa giá trị biến thiên không giới hạn (high-cardinality như `order_id`, `user_id`, URL path thô chưa chuẩn hóa) khỏi cấu hình tùy chỉnh Prometheus metrics của Istio `Telemetry` (dùng `metrics.overrides` để xóa hoặc thay thế bằng template đường dẫn chuẩn hóa như `/orders/{id}`), và chuyển nhu cầu truy vấn theo từng ID đơn hàng sang hệ thống **access log** hoặc **distributed tracing**. Lý do là Prometheus lưu chỉ mục theo từng tổ hợp giá trị nhãn duy nhất nên cardinality bùng nổ sẽ làm cạn RAM TSDB."
+        knowledge: "Prometheus time-series database yêu cầu các nhãn metrics phải có tập giá trị hữu hạn (low cardinality) như tên service, phương thức HTTP hoặc nhóm mã trạng thái. Đưa định danh giao dịch (`order_id`, path chứa UUID) vào nhãn metrics tạo ra hàng triệu series mới liên tục (cardinality explosion), gây OOM cho Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng ngân hàng bật access log chi tiết tại proxy để điều tra giao dịch lỗi; một đợt kiểm toán phát hiện token, cookie hoặc tham số nhạy cảm xuất hiện trong log, khiến việc tăng quan sát tạo thêm rủi ro dữ liệu."
+        resolve: "Cấu hình định dạng access log tùy chỉnh trong `MeshConfig` / `Telemetry` API để không ghi các trường nhạy cảm như header `Authorization`, `Cookie`, `Set-Cookie` hoặc toàn bộ query string thô chứa PII/token, triển khai bước lọc/che dữ liệu (redaction/masking) tại agent thu thập log (Fluent Bit/OTel Collector) trước khi đẩy vào kho lưu trữ, thu hồi các token bị lộ và chỉ bật log chi tiết có kiểm soát phạm vi/thời hạn trong lúc xử lý sự cố. Lý do là log proxy tập trung thường có nhiều người truy cập và lưu giữ lâu hơn chính dữ liệu phiên."
+        knowledge: "Tăng mức độ chi tiết của access log tại proxy (ví dụ ghi toàn bộ request headers hoặc query parameters) dễ vô tình lưu trữ JWT, API key, session cookie hoặc thông tin định danh cá nhân (PII) ở dạng văn bản rõ, vi phạm tiêu chuẩn bảo mật ngân hàng như PCI-DSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức bật OpenTelemetry Collector cho traffic của mesh nhưng nhãn service và namespace giữa các cluster không thống nhất; cùng service hiển thị thành nhiều tên khác nhau và truy vết lỗi xuyên vùng rất khó."
+        resolve: "Chuẩn hóa quy ước đặt nhãn Kubernetes (`app.kubernetes.io/name`, `service.istio.io/canonical-name`, `service.istio.io/canonical-revision`) và cấu hình `clusterName` / `meshID` nhất quán cho mỗi cluster trong `MeshConfig`, đồng thời bổ sung bộ xử lý thuộc tính (resource/attributes processor) trên OpenTelemetry Collector để chuẩn hóa khóa `service.name`, `k8s.cluster.name`, `k8s.namespace.name` trước khi xuất sang backend observability. Lý do là nếu các cluster đặt tên Deployment/Service hoặc nhãn canonical khác nhau, công cụ quan sát sẽ tách thành nhiều thực thể rời rạc."
+        knowledge: "Istio suy ra tên dịch vụ chuẩn hóa cho telemetry thông qua bộ nhãn `service.istio.io/canonical-name` (hoặc rơi về `app` / tên workload). Khi vận hành đa cluster thiếu chuẩn hóa tên dịch vụ, `clusterName` và thuộc tính OpenTelemetry, dữ liệu trace và metrics xuyên vùng bị phân mảnh không ghép nối được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội vận hành theo dõi tỉ lệ HTTP 5xx tại ingress nhưng các lỗi gRPC có status ứng dụng thất bại vẫn được tính như HTTP thành công; báo cáo độ tin cậy khác xa số lỗi người dùng thực tế."
+        resolve: "Cập nhật truy vấn SLI/dashboard độ tin cậy để tách riêng các tuyến gRPC và kiểm tra thêm nhãn `grpc_response_status` trong `istio_requests_total` (coi các mã gRPC lỗi phía máy chủ như `UNKNOWN` (2), `DEADLINE_EXCEEDED` (4), `UNIMPLEMENTED` (12), `INTERNAL` (13), `UNAVAILABLE` (14), `DATA_LOSS` (15) là lỗi hệ thống thay vì chỉ nhìn `response_code` HTTP `200`), đồng thời đảm bảo cổng Service gRPC khai báo đúng giao thức `grpc` để Istio trích xuất nhãn `grpc_response_status`. Lý do là gRPC truyền mã lỗi nghiệp vụ/server trong HTTP/2 trailer `grpc-status` trong khi HTTP header vẫn trả `200 OK`."
+        knowledge: "Giao thức gRPC đóng gói kết quả xử lý trong trường `grpc-status` nằm ở phần HTTP/2 trailing headers, còn HTTP status code tầng vận chuyển thường là `200`. Nếu chỉ đo lường HTTP `5xx` trên dashboard SLI cho dịch vụ gRPC, phần lớn lỗi thất bại thực tế của người dùng sẽ bị bỏ sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong quá trình chuyển từ sidecar sang ambient, tỷ lệ request trong dashboard L7 giảm mạnh dù lượng giao dịch không đổi; nhóm SRE cần đánh giá vị trí nào cung cấp metrics HTTP và sự khác biệt giữa ztunnel với waypoint."
+        resolve: "Kiểm tra lại danh sách các service đã chuyển sang Ambient mode và xác định dịch vụ nào cần metrics HTTP L7 để triển khai `waypoint` proxy cho dịch vụ đó, đồng thời cập nhật truy vấn dashboard/Prometheus để gom metrics L4 từ `ztunnel` (`istio_tcp_sent_bytes_total`, `istio_tcp_connections_opened_total`) cho các workload không cần waypoint và metrics L7 (`istio_requests_total`) từ `waypoint` (hoặc `istio-ingressgateway`) cho các workload có waypoint. Lý do là `ztunnel` chỉ phát sinh metrics kết nối L4 TCP chứ không đọc hay đếm từng request HTTP."
+        knowledge: "Trong Ambient mode, `ztunnel` hoạt động thuần túy ở Layer 4 nên chỉ xuất metrics TCP (`istio_tcp_*`), không xuất `istio_requests_total` với HTTP method/code. Chỉ khi lưu lượng đi qua `waypoint` proxy (hoặc ingress gateway/sidecar), các metrics L7 HTTP/gRPC mới được tạo ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một service chạy bên ngoài Kubernetes được truy cập qua mesh nhưng không có nhãn workload tương ứng; metrics chỉ hiển thị endpoint ngoài và đội vận hành không thể phân bổ chi phí hay lỗi cho chủ sở hữu dịch vụ."
+        resolve: "Khai báo `ServiceEntry` chuẩn hóa cho từng dịch vụ bên ngoài (thay vì để lưu lượng đi qua `PassthroughCluster` vô danh) và gắn thêm nhãn quản trị/sở hữu chuẩn xác hoặc tùy chỉnh nhãn telemetry cho `destination_service` / `destination_canonical_service`, kết hợp gắn `WorkloadEntry` có bộ nhãn đầy đủ nếu là VM thuộc sở hữu nội bộ, và theo dõi metrics từ phía **client gọi đi** (`source_workload`, `source_namespace`) để quy trách nhiệm tiêu thụ và phân bổ chi phí cho đúng nhóm gọi dịch vụ ngoài đó. Lý do là endpoint bên ngoài không có pod Kubernetes nên không tự mang nhãn workload đích."
+        knowledge: "Các dịch vụ ngoài truy cập qua `PassthroughCluster` được gom chung dưới nhãn `PassthroughCluster` làm mất ngữ cảnh từng đối tác. Sử dụng `ServiceEntry` giúp tách biệt `destination_service` cho từng API đối tác trong metrics, còn phía `source_*` labels từ sidecar gọi giúp quy thuộc chính xác đội sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Doanh nghiệp đặt mục tiêu SLO 99,9% cho API; khi mesh tự retry, một số lỗi upstream được che khỏi client nhưng số lần thử và tải nội bộ tăng, khiến nhóm cần phân biệt lỗi cuối cùng của người dùng với lỗi ở từng attempt."
+        resolve: "Đo lường **SLI trải nghiệm người dùng cuối** tại lớp biên ngoài cùng (Ingress Gateway hoặc tại `reporter=\"source\"` ở client cuối cùng nơi tổng hợp kết quả sau khi đã hết retry) để phản ánh đúng 99,9% thành công mà người dùng nhận được, đồng thời theo dõi song song metrics ở **`reporter=\"destination\"`** tại các service nội bộ (và bộ đếm retry `envoy_cluster_upstream_rq_retry`) để phát hiện sớm hiện tượng lỗi ngầm bị retry che giấu trước khi hệ thống mất khả năng tự phục hồi. Lý do là chỉ nhìn một phía sẽ hoặc đánh giá sai trải nghiệm khách hàng, hoặc bỏ qua dấu hiệu suy yếu nội bộ."
+        knowledge: "Trong Istio metrics, nhãn `reporter=\"source\"` ghi nhận góc nhìn kết quả cuối cùng tại proxy phía gọi (sau khi đã thực hiện retry nếu có), còn `reporter=\"destination\"` ghi nhận từng lần chạm thực tế tại proxy phía nhận (bao gồm cả các attempt bị lỗi đã được thử lại thành công). Kết hợp cả hai giúp vừa đo đúng SLO người dùng vừa phát hiện sớm retry ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Mở rộng quy mô Mesh, cô lập phạm vi cấu hình và vận hành nâng cao"
+    cases:
+      - index: 0
+        situation: "Một cụm Istio có hàng nghìn service và quy tắc định tuyến; sau khi thêm cấu hình toàn cục, bộ nhớ proxy tăng và thời gian đẩy xDS chậm lại, khiến nhóm hạ tầng phải đánh giá phạm vi cấu hình mà mỗi workload nhận."
+        resolve: "Triển khai tài nguyên `Sidecar` mặc định trong mỗi namespace (cùng `rootNamespace`) để giới hạn `egress.hosts` chỉ nhập chính namespace đó, `istio-system` và các namespace phụ thuộc thực sự, sử dụng `exportTo: [\".\"]` trên các `VirtualService`/`DestinationRule` nội bộ, bật `PILOT_ENABLE_ENHANCED_RESOURCE_SCOPING` / `DiscoverySelectors` trên `istiod` để bỏ qua các namespace không thuộc mesh, và cân nhắc chuyển sang Ambient mode (nơi L7 tập trung tại waypoint thay vì nhân bản xDS xuống hàng nghìn pod). Lý do là mặc định mọi sidecar đều nhận cấu hình của toàn bộ mesh (`O(N^2)` kích thước cấu hình xDS)."
+        knowledge: "Không có tài nguyên `Sidecar` hoặc `exportTo` giới hạn, `istiod` biên dịch và đẩy thông tin của tất cả Service, Endpoint, VirtualService và DestinationRule trong toàn cluster xuống mọi Envoy sidecar. Khi số service lên tới hàng nghìn, kích thước xDS tăng theo bình phương (`O(N^2)`), làm cạn RAM của sidecar và nghẽn CPU đẩy cấu hình của `istiod`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm phát triển dùng Sidecar resource để giới hạn host mà proxy quan tâm; một service mới được bổ sung nhưng không nằm trong phạm vi import khiến pod không tìm được upstream dù Kubernetes Service đã tồn tại."
+        resolve: "Bổ sung namespace/hostname của service mới vào danh sách `egress[].hosts` trong tài nguyên `Sidecar` tương ứng (ví dụ `\"new-ns/*\"` hoặc `\"new-ns/new-svc.new-ns.svc.cluster.local\"`), kiểm tra lại xem `VirtualService`/`DestinationRule` của service mới có bị `exportTo: [\".\"]` chặn xuất ra ngoài namespace hay không, rồi xác nhận lại bằng `istioctl proxy-config cluster <pod-goi>` xem cluster của service mới đã xuất hiện chưa. Lý do là `Sidecar.egress.hosts` hoạt động theo danh sách trắng; bất kỳ service nào nằm ngoài phạm vi khai báo đều không được `istiod` đẩy xuống Envoy của pod đó."
+        knowledge: "Tài nguyên `Sidecar` định nghĩa tập hợp `egress.hosts` mà một Envoy proxy cần biết. Khi triển khai một service mới ở namespace khác chưa được liệt kê trong `Sidecar.egress.hosts`, `istiod` chủ động lọc bỏ service đó khỏi xDS của proxy gọi, khiến cuộc gọi trả lỗi dù Service Kubernetes hoàn toàn khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một sự cố mạng, truy vấn DNS trong pod phân giải đúng ClusterIP nhưng ứng dụng vẫn nhận lỗi không kết nối được; đội SRE cần phân biệt lỗi DNS, iptables/CNI, Envoy listener, mTLS và policy phân quyền."
+        resolve: "Thực hiện chẩn đoán phân tầng có hệ thống từ dưới lên trên: (1) Kiểm tra chuyển hướng mạng CNI/`iptables` trong pod và xem log `istio-proxy` xem kết nối có chạm được vào Envoy hay bị `NetworkPolicy` chặn; (2) dùng `istioctl proxy-config listener/routes/clusters/endpoints` kiểm tra listener cổng Service, route và danh sách endpoint khỏe có tồn tại không; (3) đọc `response_flags` trong access log Envoy nguồn và đích để phân biệt lỗi kết nối/mTLS (`UF`/`URX` - kiểm tra bằng `istioctl authn tls-check`) với lỗi bị chặn phân quyền (`403` `rbac_access_denied` - kiểm tra bằng `istioctl x authz check`). Lý do là DNS trả đúng ClusterIP mới chỉ xác nhận bước phân giải tên, chưa chứng minh đường truyền qua proxy hợp lệ."
+        knowledge: "Một kết nối trong Istio đi qua chuỗi phụ thuộc tuần tự: DNS -> chuyển hướng CNI/`iptables` -> Envoy outbound listener/route/cluster/endpoint -> `NetworkPolicy` tầng mạng -> Envoy inbound listener -> xác thực mTLS -> `AuthorizationPolicy` -> container ứng dụng. Chia lớp kiểm tra theo thứ tự này giúp loại trừ nhanh từng tác nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp cài Istio trên cluster có NetworkPolicy hạn chế egress; pod proxy có chứng chỉ mTLS hợp lệ nhưng không kết nối được tới một số endpoint, khiến nhóm phải làm rõ vị trí áp dụng chính sách mạng và mesh."
+        resolve: "Cập nhật Kubernetes `NetworkPolicy` (tầng L3/L4) cho phép pod nguồn được phép egress tới IP/cổng thực tế của **Pod đích** (cũng như tới `istiod` cổng `15012` và DNS `53`), đồng thời mở ingress tương ứng trên Pod đích cho cổng mục tiêu (và cổng `15008` nếu dùng Ambient HBONE). Lý do là dù mTLS và `AuthorizationPolicy` của Istio cho phép ở tầng mesh, gói tin đi ra từ `istio-proxy` vẫn chịu kiểm soát thực thi bởi `NetworkPolicy` ở lớp CNI/kernel; lưu ý `NetworkPolicy` đánh giá trên **Pod IP sau khi dịch NAT/load-balance của Envoy** chứ không phải ClusterIP của Service."
+        knowledge: "`NetworkPolicy` của Kubernetes thực thi ở lớp L3/L4 của CNI plugin (bên dưới lớp proxy của service mesh). Trong khi `AuthorizationPolicy` kiểm tra danh tính mật mã mTLS ở tầng mesh, `NetworkPolicy` vẫn có quyền thả gói tin dựa trên Pod IP và cổng thực tế mà proxy gửi đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một cluster có nhiều namespace và nhiều nhóm cùng sửa chính sách Istio; thay đổi AuthorizationPolicy của nhóm A vô tình ảnh hưởng service của nhóm B, khiến bộ phận nền tảng cần cơ chế review và kiểm thử phạm vi chính sách trước phát hành."
+        resolve: "Cấm các nhóm ứng dụng quyền sửa tài nguyên Istio ở `rootNamespace` (`istio-system`), ràng buộc mỗi nhóm chỉ được tạo `AuthorizationPolicy` và `VirtualService` trong namespace của mình (với `exportTo: [\".\"]` hoặc kiểm soát `targetRefs`), áp đặt quy trình GitOps kèm kiểm tra tự động trong CI (`istioctl analyze`, OPA/Conftest kiểm tra `metadata.namespace`, `selector`, `hosts`) và phân quyền RBAC Kubernetes theo namespace. Lý do là đặt nhầm policy trong `istio-system` hoặc bỏ trống `selector` ở namespace dùng chung sẽ làm chính sách phủ lên cả các dịch vụ của nhóm khác."
+        knowledge: "Tài nguyên Istio đặt trong `rootNamespace` (mặc định `istio-system`) có hiệu lực toàn mesh. Trong môi trường đa nhóm dùng chung cluster, thiếu cô lập RBAC theo namespace và thiếu cổng kiểm duyệt tự động (policy-as-code) dễ dẫn đến việc một nhóm áp đặt nhầm luật bảo mật hoặc định tuyến lên toàn bộ cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng thanh toán triển khai đa cluster active-active, nhưng khi đường kết nối east-west gián đoạn, proxy tiếp tục thử endpoint xa và độ trễ tăng trước khi chuyển về endpoint nội vùng, đặt ra yêu cầu thiết kế chiến lược locality và failover."
+        resolve: "Cấu hình ưu tiên Locality Load Balancing tại `DestinationRule` để giữ 100% lưu lượng bình thường ở lại trong cùng region/zone/cluster cục bộ (`outlierDetection` bật kèm `localityLbSetting`), chỉ thực hiện failover sang cluster xa khi tỷ lệ lỗi hoặc endpoint khỏe nội vùng sụt giảm dưới ngưỡng; đồng thời đặt `connectTimeout` và `perTryTimeout` chặt cho đường gọi liên cluster, kết hợp `outlierDetection` loại bỏ nhanh endpoint cluster xa ngay khi đường east-west đứt để proxy quay lại tập endpoint nội vùng khỏe. Lý do là mặc định nếu chạy cân bằng đều active-active cả endpoint xa lẫn gần thì khi đường liên vùng chập chờn, một nửa request sẽ bị kẹt chờ timeout trên tuyến xa."
+        knowledge: "Trong kiến trúc đa cluster active-active, việc ưu tiên định tuyến cục bộ (locality-first) thay vì chia đều 50/50 giữa các cluster xa giúp giảm độ trễ mạng liên vùng, tiết kiệm băng thông và cách ly bán kính ảnh hưởng khi đường kết nối east-west gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm triển khai Istio cho cluster staging nhưng copy cấu hình certificate và trust từ production; các workload có tên tương tự ở hai môi trường bị nhầm phạm vi tin cậy và đội bảo mật cần xác minh cách tách biệt danh tính."
+        resolve: "Khởi tạo một Root CA (và chuỗi Intermediate CA) hoàn toàn độc lập cho cluster staging — tuyệt đối không dùng chung Root CA với production — đồng thời cấu hình tên `trustDomain` riêng biệt cho mỗi môi trường (ví dụ `prod.mesh.internal` và `staging.mesh.internal`) trong `MeshConfig` của từng cluster, và kiểm tra lại không có kênh thông mạng hay remote secret nào nối chéo giữa hai môi trường. Lý do là dùng chung Root CA và `trustDomain` `cluster.local` khiến chứng chỉ của một pod ở staging về mặt mật mã vẫn hợp lệ và giả mạo được danh tính tương ứng tại production nếu lọt được qua lớp mạng."
+        knowledge: "Độ tin cậy mTLS trong Istio dựa vào hai yếu tố: chuỗi chữ ký về Root CA chung và định danh SPIFFE (`spiffe://<trust-domain>/ns/<ns>/sa/<sa>`). Nếu staging và production dùng chung Root CA lẫn `trustDomain`, ranh giới mật mã giữa hai môi trường bị xóa nhòa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nền tảng có 500 microservice quyết định bật ambient để giảm tài nguyên nhưng vẫn có 40 API cần route và authorize theo phương thức HTTP; kế hoạch rollout không xác định các service cần waypoint nên vận hành xuất hiện hai mức chính sách khác nhau."
+        resolve: "Kiểm kê và phân loại rõ danh mục toàn bộ các service trước khi rollout: nhóm cần xử lý L7 (40 API yêu cầu route HTTP/canary, retry/timeout L7, `AuthorizationPolicy` theo HTTP method/path/JWT) được gán bắt buộc tài nguyên `Gateway` `istio-waypoint` (theo từng namespace hoặc từng service) kèm kiểm tra tự động trong CI (`kubectl`/`istioctl analyze` hoặc admission policy cảnh báo nếu có `AuthorizationPolicy` L7 hoặc `HTTPRoute` gắn vào service nhưng thiếu `use-waypoint`), còn 460 dịch vụ còn lại chỉ chạy trên `ztunnel` L4. Lý do là nếu không thiết lập danh mục waypoint bắt buộc, chính sách L7 sẽ âm thầm không được thực thi trên những service bị sót waypoint."
+        knowledge: "Trong Ambient mode, tính năng Layer 4 (`ztunnel`) và Layer 7 (`waypoint`) tách rời nhau hoàn toàn. Nếu triển khai tài nguyên L7 (`HTTPRoute`, `VirtualService`, `AuthorizationPolicy` kiểm tra HTTP) cho một service ambient mà thiếu waypoint gắn đúng nhãn, chính sách L7 đó không được áp dụng đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một đợt nâng cấp Istio thay đổi cả control plane và data plane cùng lúc khiến request lỗi tăng nhưng không xác định được thành phần gây regress; đội nền tảng cần đánh giá quy trình phát hành và quan sát đủ để cô lập nguyên nhân."
+        resolve: "Áp dụng chiến lược nâng cấp tách pha theo Revision Canary: (1) Cài đặt `istiod` revision mới song song mà chưa đụng vào data plane cũ, kiểm tra `istioctl analyze` và đối chiếu trạng thái xDS; (2) chuyển từng namespace thử nghiệm (canary namespace) sang revision mới và rolling restart pod để kiểm tra riêng tương tác data plane mới dưới telemetry chi tiết (error rate, `response_flags`, p99 latency, CPU/RAM proxy) trước khi chuyển tiếp các namespace sản xuất; (3) luôn giữ lại control plane revision cũ sẵn sàng để rollback tức thời bằng cách trỏ nhãn namespace/tag về lại revision cũ và restart pod nếu xảy ra sự cố. Lý do là nâng cấp đồng loạt in-place gộp cả hai thay đổi làm mất khả năng cô lập lỗi và kéo dài thời gian khôi phục."
+        knowledge: "Nâng cấp theo Revision tách bạch hai biến số: thay đổi ở bộ biên dịch control plane (`istiod`) và thay đổi ở binary proxy data plane (`istio-proxy` / `ztunnel`). Cách tiếp cận từng bước này giúp khoanh vùng ngay lỗi phát sinh do xDS mới hay do phiên bản Envoy mới và rút ngắn thời gian rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tổ chức dùng mesh để đặt retry, timeout và mTLS cho toàn bộ dịch vụ nhưng chưa có bài thử lỗi mạng thực tế; khi khu vực cloud mất kết nối, các lớp retry kéo dài sự cố và đội kỹ thuật cần thiết kế kiểm thử chịu lỗi phù hợp với tải production."
+        resolve: "Xây dựng kịch bản diễn tập Chaos Engineering / GameDay có kiểm soát trên staging giống tải production (bằng `VirtualService.fault` hoặc công cụ gây mất gói/đứt kết nối vùng như Chaos Mesh/network policy chặn liên vùng) để kiểm thử toàn bộ phản ứng của hệ thống dưới tải đỉnh thực tế: đo tác động nhân tải của `retries` giữa nhiều tầng gọi, xác minh hiệu quả cắt mạch của `outlierDetection`/`circuitBreaker`, kiểm tra chuyển vùng locality failover và thời gian timeout tổng ở edge so với ngân sách SLA. Lý do là kiểm thử đơn vị từng rule khi không có tải không bộc lộ được hiệu ứng cộng hưởng dây chuyền (cascading retry storms) khi một khu vực cloud mất kết nối."
+        knowledge: "Các cơ chế phục hồi như retry, timeout và failover có tương tác phi tuyến khi xảy ra sự cố diện rộng dưới tải cao (ví dụ bão retry hoặc làm đầy queue toàn cụm). Chỉ có kiểm thử chịu lỗi chủ động kết hợp tải thực tế mới chứng minh được cấu hình mesh thực sự tăng độ tin cậy thay vì làm trầm trọng thêm sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []

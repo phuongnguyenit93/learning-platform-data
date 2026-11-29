@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Tư duy sản phẩm nội bộ và năng lực chia sẻ"
+    questions:
+      - index: 0
+        question: "Một doanh nghiệp bắt đầu xây nền tảng cho các nhóm phát triển. Lựa chọn nào thể hiện đúng tư duy Platform Engineering?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem nền tảng là nhóm hạ tầng, ưu tiên số máy chủ được quản lý."
+            explanation: "Sai vì chỉ đo bằng số lượng máy chủ quản lý phản ánh tư duy vận hành hạ tầng truyền thống theo đầu vào tài nguyên, không hướng đến trải nghiệm và năng suất của developer."
+          - id: B
+            answer: "Xem nền tảng là bộ công cụ nội bộ, mở rộng khi có yêu cầu riêng."
+            explanation: "Sai vì chỉ vá hoặc mở rộng thụ động theo từng yêu cầu lẻ tẻ dễ biến nền tảng thành tập hợp công cụ rời rạc thiếu tính nhất quán của sản phẩm nội bộ."
+          - id: C
+            answer: "Xem developer là khách hàng, cải tiến nền tảng theo phản hồi."
+            explanation: "Đúng vì cốt lõi của Platform Engineering là xem nền tảng là sản phẩm nội bộ (platform-as-a-product) phục vụ developer như khách hàng và cải tiến liên tục dựa trên phản hồi thực tế."
+          - id: D
+            answer: "Xem nền tảng là nhóm vận hành, tiếp nhận mọi sự cố ứng dụng."
+            explanation: "Sai vì ôm trọn việc xử lý mọi sự cố ứng dụng biến đội nền tảng thành nút thắt vận hành kiểu cũ, làm suy giảm quyền tự chủ và trách nhiệm sở hữu dịch vụ của nhóm phát triển."
+        correctAnswerId: C
+      - index: 1
+        question: "Ba nhóm đều cần pipeline, quan sát hệ thống và secrets. Platform team nên cung cấp năng lực dùng chung thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để từng nhóm tự vận hành toàn bộ công cụ nhằm dễ tùy chỉnh."
+            explanation: "Sai vì để từng nhóm tự dựng và vận hành riêng toàn bộ pipeline, observability và secrets sẽ tạo gánh nặng nhận thức (cognitive load) lớn và trùng lặp công sức."
+          - id: B
+            answer: "Tập trung mọi vận hành ứng dụng về đội nền tảng cho nhất quán."
+            explanation: "Sai vì tập trung toàn bộ vận hành ứng dụng về đội nền tảng làm mất quyền sở hữu (you build it, you run it) của nhóm phát triển và tạo tắc nghẽn."
+          - id: C
+            answer: "Cung cấp chung một tài khoản quản trị cho các nhóm sử dụng."
+            explanation: "Sai vì dùng chung một tài khoản quản trị xóa bỏ ranh giới bảo mật, gây rủi ro leo thang đặc quyền và không truy vết được thao tác của từng nhóm."
+          - id: D
+            answer: "Cung cấp năng lực dùng chung với hợp đồng và trách nhiệm rõ."
+            explanation: "Đúng vì đóng gói năng lực dùng chung kèm hợp đồng dịch vụ (SLA/SLO, giao diện API/template) và ranh giới trách nhiệm rõ ràng giúp giảm tải lặp lại mà vẫn giữ tính tự chủ cho các nhóm."
+        correctAnswerId: D
+      - index: 2
+        question: "Nhóm phát triển báo lỗi logic thanh toán và yêu cầu platform team sửa trực tiếp. Cách phân chia trách nhiệm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đội nền tảng lo năng lực chung, nhóm sản phẩm lo logic riêng."
+            explanation: "Đúng vì đội nền tảng chịu trách nhiệm các năng lực hạ tầng, pipeline và công cụ dùng chung, còn nhóm sản phẩm sở hữu mã nguồn, logic nghiệp vụ và hành vi chức năng của ứng dụng."
+          - id: B
+            answer: "Đội nền tảng xử lý mọi lỗi nghiệp vụ, nhóm sản phẩm chỉ viết mã."
+            explanation: "Sai vì đội nền tảng không nắm bối cảnh nghiệp vụ thanh toán và không thể sửa thay mã nguồn ứng dụng; làm vậy sẽ phá vỡ ranh giới sở hữu sản phẩm."
+          - id: C
+            answer: "Đội nền tảng sở hữu API ứng dụng, nhóm sản phẩm quản lý cluster."
+            explanation: "Sai vì mô hình này đảo ngược vai trò: API ứng dụng thuộc về nhóm sản phẩm, còn quản trị hạ tầng/cluster dùng chung thuộc về năng lực nền tảng."
+          - id: D
+            answer: "Đội nền tảng chỉ cấp tài khoản, các nhóm tự vận hành toàn bộ CI."
+            explanation: "Sai vì chỉ cấp tài khoản mà để từng nhóm tự vận hành toàn bộ CI khiến mọi nhóm phải lặp lại công việc hạ tầng, đánh mất giá trị của năng lực chia sẻ."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi nhiều nhóm dùng chung nền tảng cấp phát tài nguyên, giải pháp nào giúp giảm ảnh hưởng chéo giữa các nhóm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tách tài nguyên theo team, giới hạn quyền và hạn mức."
+            explanation: "Đúng vì phân tách tài nguyên theo tenant/team (namespace, project), kết hợp RBAC và resource quota/limit giúp ngăn một nhóm tiêu thụ quá mức hoặc tác động nhầm vào tài nguyên của nhóm khác."
+          - id: B
+            answer: "Sử dụng cùng service account có quyền rộng cho mọi thao tác."
+            explanation: "Sai vì service account dùng chung có quyền rộng cho phép bất kỳ workload hoặc nhóm nào chỉnh sửa hay đọc nhầm tài nguyên của nhóm khác."
+          - id: C
+            answer: "Mở toàn bộ namespace để nhóm tự quản lý tài nguyên của nhau."
+            explanation: "Sai vì mở toàn bộ namespace cho mọi nhóm tự do thao tác xóa bỏ ranh giới cô lập và làm tăng nguy cơ xóa nhầm hoặc xung đột cấu hình chéo."
+          - id: D
+            answer: "Gom các workload vào một không gian tên nhằm dễ quan sát."
+            explanation: "Sai vì dồn mọi workload vào một namespace chỉ giúp nhìn chung một chỗ nhưng gây xung đột tên tài nguyên, chính sách mạng và thiếu cô lập hạn mức giữa các nhóm."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Self-service và bảo mật truy vết"
+    questions:
+      - index: 0
+        question: "Một nhóm muốn tự cấp phát môi trường thử nghiệm trong vài phút. Thiết kế self-service nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi yêu cầu đến đội nền tảng để họ áp dụng cấu hình thủ công."
+            explanation: "Sai vì chờ đội nền tảng áp dụng cấu hình thủ công qua ticket là mô hình vận hành truyền thống có độ trễ cao, không phải self-service."
+          - id: B
+            answer: "Cấp phát từ mẫu chuẩn cùng phân quyền, hạn mức và vòng đời."
+            explanation: "Đúng vì self-service hiệu quả dựa trên template chuẩn hóa có sẵn guardrail về RBAC, quota và TTL vòng đời, giúp developer tự tạo môi trường trong vài phút mà vẫn kiểm soát được chi phí và bảo mật."
+          - id: C
+            answer: "Cho phép dùng tài khoản cluster-admin để tự tạo tài nguyên."
+            explanation: "Sai vì cấp quyền cluster-admin cho mọi developer phá vỡ nguyên tắc đặc quyền tối thiểu và dễ dẫn đến thao tác nhầm ảnh hưởng toàn cụm."
+          - id: D
+            answer: "Dùng một môi trường chung và phân chia lịch truy cập theo nhóm."
+            explanation: "Sai vì dùng chung một môi trường và xếp lịch thay phiên gây tắc nghẽn hàng đợi giữa các nhóm và xung đột dữ liệu thử nghiệm."
+        correctAnswerId: B
+      - index: 1
+        question: "Cách nào tích hợp self-service tạo ứng dụng với GitOps và giữ phát hiện drift hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Portal mở PR cấu hình, GitOps controller đối soát trạng thái."
+            explanation: "Đúng vì portal tạo Pull Request cập nhật khai báo trong Git làm nguồn sự thật duy nhất (single source of truth), còn GitOps controller liên tục đối soát trạng thái thực tế với Git để phát hiện và xử lý drift."
+          - id: B
+            answer: "Portal gọi trực tiếp API cluster, lưu trạng thái mong muốn ở cache."
+            explanation: "Sai vì gọi trực tiếp API cluster và chỉ lưu trạng thái ở cache của portal khiến trạng thái khai báo dễ mất đồng bộ và không có vòng lặp đối soát drift liên tục."
+          - id: C
+            answer: "Portal gửi ticket để người vận hành áp manifest từ nhánh phát hành."
+            explanation: "Sai vì gửi ticket cho người vận hành áp thủ công làm mất tính tự phục vụ tức thì của portal và dễ phát sinh sai sót thủ công."
+          - id: D
+            answer: "Portal cập nhật manifest tại CI rồi không giữ vòng lặp đối soát."
+            explanation: "Sai vì chỉ đẩy manifest một lần từ CI mà không có controller đối soát liên tục thì mọi thay đổi thủ công trực tiếp trên cluster sẽ không được phát hiện drift."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi developer được tự triển khai lên production, cơ chế nào giữ self-service an toàn và có thể truy vết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền admin trực tiếp và yêu cầu mỗi nhóm tự lưu nhật ký."
+            explanation: "Sai vì cấp quyền admin trực tiếp bỏ qua cơ chế kiểm soát thay đổi và dựa vào việc nhóm tự ghi log rất dễ thiếu sót hoặc bị sửa đổi khi điều tra sự cố."
+          - id: B
+            answer: "Dùng một token chung cho portal và ghi lịch sử theo tên team."
+            explanation: "Sai vì dùng một token chung và chỉ ghi theo tên team không xác định được cá nhân hoặc phiên pipeline nào đã thực hiện triển khai lên production."
+          - id: C
+            answer: "Phân quyền theo vai trò, phê duyệt và lưu dấu vết cá nhân."
+            explanation: "Đúng vì kết hợp RBAC theo vai trò, cổng phê duyệt (approval gate) cho thao tác nhạy cảm và audit log gắn định danh cá nhân đảm bảo vừa tự phục vụ nhanh vừa an toàn và truy vết đầy đủ."
+          - id: D
+            answer: "Cấp API key dài hạn riêng từng nhóm để ít phải xin quyền lại."
+            explanation: "Sai vì API key dài hạn dùng chung theo nhóm tăng nguy cơ rò rỉ lâu dài và không phân biệt được danh tính người thực thi thực tế."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Golden path và danh mục phần mềm"
+    questions:
+      - index: 0
+        question: "Một golden path dành cho dịch vụ backend nên được thiết kế theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ấn định cùng công nghệ và lịch phát hành cho mọi nhóm ứng dụng."
+            explanation: "Sai vì ép cứng một công nghệ và lịch phát hành duy nhất làm mất tính linh hoạt của golden path, biến con đường được khuyến nghị thành rào cản cứng nhắc."
+          - id: B
+            answer: "Đề xuất luồng chuẩn có mặc định tốt và ngoại lệ được quản lý."
+            explanation: "Đúng vì golden path là con đường được hỗ trợ tốt nhất với các mặc định hợp lý về CI/CD, bảo mật và vận hành, đồng thời cho phép ngoại lệ có kiểm soát khi bài toán đòi hỏi."
+          - id: C
+            answer: "Chỉ định đội nền tảng thực hiện tất cả thao tác triển khai và hỗ trợ."
+            explanation: "Sai vì nếu đội nền tảng làm thay mọi thao tác triển khai và hỗ trợ thì đó là dịch vụ vận hành hộ chứ không phải golden path giúp developer tự chủ."
+          - id: D
+            answer: "Áp một pipeline duy nhất cho mọi dịch vụ để thống nhất quy trình."
+            explanation: "Sai vì áp một pipeline cứng nhắc cho mọi loại dịch vụ không tính đến khác biệt về ngôn ngữ, kiểm thử hay yêu cầu phát hành đặc thù."
+        correctAnswerId: B
+      - index: 1
+        question: "Một template tạo service mới cần giảm sai sót triển khai lặp lại. Nội dung nào nên có sẵn trong golden path?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã nguồn cơ bản và tài liệu để nhóm tự cấu hình CI về sau."
+            explanation: "Sai vì bắt nhóm tự cấu hình CI từ đầu dễ dẫn đến thiếu bước kiểm tra, sai lệch cấu hình bảo mật và lặp lại lỗi triển khai giữa các dịch vụ."
+          - id: B
+            answer: "Kiểm thử, CI, healthcheck và các thiết lập bảo mật mặc định."
+            explanation: "Đúng vì tích hợp sẵn kiểm thử tự động, pipeline CI, endpoint healthcheck và các thiết lập bảo mật mặc định (paved road) giúp dịch vụ mới đạt chuẩn production ngay từ lần khởi tạo đầu tiên."
+          - id: C
+            answer: "Các dashboard mẫu, còn quy trình build do từng nhóm quyết định."
+            explanation: "Sai vì chỉ có dashboard mẫu mà thiếu chuẩn hóa quy trình build và kiểm tra chất lượng vẫn khiến các lỗi triển khai lặp lại."
+          - id: D
+            answer: "Manifest triển khai chuẩn, còn kiểm thử thêm sau khi đưa vào chạy."
+            explanation: "Sai vì đẩy kiểm thử sang giai đoạn sau khi đã chạy làm tăng nguy cơ đưa mã lỗi hoặc cấu hình thiếu an toàn lên môi trường thực tế."
+        correctAnswerId: B
+      - index: 2
+        question: "Một workload có yêu cầu đặc biệt không được golden path hiện tại hỗ trợ. Platform team nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc áp quy trình hiện có để giữ tỷ lệ chuẩn hóa cao."
+            explanation: "Sai vì ép workload đặc thù đi vào quy trình không phù hợp chỉ để làm đẹp tỷ lệ chuẩn hóa sẽ kìm hãm yêu cầu nghiệp vụ hoặc buộc nhóm lách luật ngầm."
+          - id: B
+            answer: "Chuyển quyền sở hữu workload sang đội nền tảng để triển khai."
+            explanation: "Sai vì đẩy quyền sở hữu workload sang đội nền tảng phá vỡ ranh giới trách nhiệm sản phẩm và làm tăng gánh nặng vận hành không bền vững cho nền tảng."
+          - id: C
+            answer: "Hoãn toàn bộ các thay đổi cho đến khi template hỗ trợ xong."
+            explanation: "Sai vì chặn toàn bộ thay đổi đến khi template hoàn thiện sẽ làm chậm tiến độ phát hành sản phẩm khi có yêu cầu chính đáng."
+          - id: D
+            answer: "Cho phép ngoại lệ sau đánh giá rủi ro và lưu nhu cầu cải tiến."
+            explanation: "Đúng vì cho phép đi chệch golden path sau khi đánh giá rủi ro (bảo mật, vận hành, chi phí) đồng thời ghi nhận nhu cầu vào backlog giúp nền tảng tiến hóa theo bài toán thực tế."
+        correctAnswerId: D
+      - index: 3
+        question: "Làm thế nào để software catalog duy trì thông tin chủ sở hữu và quan hệ phụ thuộc đáng tin cậy khi dịch vụ liên tục thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng bộ metadata từ nguồn có chủ sở hữu và kiểm tra tự động."
+            explanation: "Đúng vì kết nối đồng bộ metadata từ nguồn gắn liền với quy trình sở hữu (như file descriptor trong repo/Git) kèm kiểm tra tự động trong CI giúp dữ liệu luôn cập nhật đúng người chịu trách nhiệm và phụ thuộc thực tế."
+          - id: B
+            answer: "Giao một nhân viên nhập thủ công toàn bộ dữ liệu vào wiki."
+            explanation: "Sai vì nhập liệu thủ công vào wiki nhanh chóng lỗi thời ngay khi dịch vụ thêm phụ thuộc mới hoặc đổi nhóm sở hữu."
+          - id: C
+            answer: "Suy ra người sở hữu từ repository và người commit gần nhất."
+            explanation: "Sai vì người commit gần nhất có thể chỉ là người sửa tài liệu hoặc hỗ trợ chéo, không phản ánh đúng nhóm chịu trách nhiệm vận hành dịch vụ và thiếu thông tin quan hệ phụ thuộc."
+          - id: D
+            answer: "Chỉ ghi danh sách tài nguyên cloud vì nó được cập nhật liên tục."
+            explanation: "Sai vì danh sách tài nguyên cloud chỉ cho biết hạ tầng đang chạy, không thể hiện ranh giới dịch vụ logic, nhóm sở hữu hay luồng phụ thuộc nghiệp vụ."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Đánh giá trải nghiệm, độ tin cậy và giá trị nền tảng"
+    questions:
+      - index: 0
+        question: "Chỉ số nào phản ánh trực tiếp việc cải thiện trải nghiệm khởi tạo dịch vụ mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng node thuộc cluster nền tảng đang được vận hành."
+            explanation: "Sai vì số lượng node phản ánh quy mô hạ tầng chứ không cho biết developer khởi tạo và đưa dịch vụ mới lên chạy nhanh hay thuận tiện hơn."
+          - id: B
+            answer: "Số lần truy cập trang giới thiệu portal nội bộ mỗi tháng."
+            explanation: "Sai vì lượt truy cập trang giới thiệu chỉ là chỉ số bề mặt, không phản ánh developer có tạo và triển khai được dịch vụ thành công hay không."
+          - id: C
+            answer: "Tổng số template có thể chọn tại thời điểm tạo repository."
+            explanation: "Sai vì nhiều template không đồng nghĩa với trải nghiệm tốt; template phức tạp hoặc hay lỗi vẫn làm chậm quá trình khởi tạo."
+          - id: D
+            answer: "Thời gian đến deploy đầu giảm và lỗi khi tạo dịch vụ giảm."
+            explanation: "Đúng vì thời gian từ lúc tạo đến lần deploy đầu tiên (time to first deploy) và tỷ lệ lỗi khởi tạo giảm phản ánh trực tiếp mức độ mượt mà của trải nghiệm developer."
+        correctAnswerId: D
+      - index: 1
+        question: "Với dịch vụ self-service cấp phát môi trường, SLO nào đo trực tiếp chất lượng người dùng nhận được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ít nhất 99% node của cluster luôn ở trạng thái Ready mỗi tháng."
+            explanation: "Sai vì trạng thái Ready của node là chỉ số hạ tầng nội bộ, không đảm bảo quy trình self-service cấp phát môi trường thành công hay nhanh chóng đối với người dùng."
+          - id: B
+            answer: "Ít nhất 95% ticket hỗ trợ được phản hồi trong một ngày làm việc."
+            explanation: "Sai vì thời gian phản hồi ticket đo tốc độ hỗ trợ thủ công khi có sự cố/yêu cầu, không đo trực tiếp chất lượng của luồng tự phục vụ."
+          - id: C
+            answer: "Trong 30 ngày, 99% yêu cầu hợp lệ hoàn tất trong năm phút."
+            explanation: "Đúng vì tỷ lệ yêu cầu hợp lệ hoàn tất thành công trong ngưỡng thời gian (5 phút) trong cửa sổ 30 ngày là SLO hướng người dùng (user-facing), phản ánh trực tiếp độ tin cậy và tốc độ của dịch vụ self-service."
+          - id: D
+            answer: "Không triển khai thay đổi platform khi lượng yêu cầu tăng cao."
+            explanation: "Sai vì đóng băng thay đổi khi tải cao là một biện pháp quản trị rủi ro tạm thời, không phải chỉ tiêu định lượng mức chất lượng dịch vụ người dùng nhận được."
+        correctAnswerId: C
+      - index: 2
+        question: "Sau khi ra mắt developer portal, đa số nhóm vẫn chạy script cũ. Việc gì nên ưu tiên để hiểu nguyên nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo độ trễ API của portal và mở rộng tài nguyên nếu cần."
+            explanation: "Sai vì API của portal phản hồi nhanh không giải thích được lý do developer né tránh portal để quay lại script cũ; vấn đề có thể nằm ở luồng nghiệp vụ hoặc thiếu tính năng thực tế."
+          - id: B
+            answer: "So sánh số plugin tích hợp sẵn của portal với công cụ cũ."
+            explanation: "Sai vì đếm số lượng plugin không cho biết điểm nghẽn thực sự trong ngữ cảnh làm việc hằng ngày của các nhóm phát triển."
+          - id: C
+            answer: "Quan sát hành trình người dùng và phỏng vấn về điểm vướng."
+            explanation: "Đúng vì nghiên cứu trải nghiệm người dùng (quan sát thực tế và phỏng vấn developer) giúp phát hiện chính xác rào cản như thiếu tham số, bước rườm rà hay không khớp quy trình hiện tại."
+          - id: D
+            answer: "Bổ sung thêm template để tăng số lựa chọn ngay trên portal."
+            explanation: "Sai vì vội bổ sung thêm template khi chưa hiểu nguyên nhân gốc rễ dễ tạo ra thêm tính năng không trúng nhu cầu và tăng chi phí bảo trì."
+        correctAnswerId: C
+      - index: 3
+        question: "Dịch vụ self-service tạo môi trường bị lỗi hàng loạt trong giờ cao điểm. Ưu tiên vận hành nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tập trung bổ sung tính năng tạo thêm loại môi trường mới."
+            explanation: "Sai vì phát triển thêm tính năng mới giữa lúc dịch vụ cốt lõi đang gián đoạn làm phân tán nguồn lực và kéo dài thời gian ảnh hưởng đến các nhóm."
+          - id: B
+            answer: "Phục hồi self-service, giảm tác động và cập nhật tiến độ."
+            explanation: "Đúng vì khi dịch vụ nền tảng gặp sự cố diện rộng, ưu tiên hàng đầu là khôi phục luồng self-service hoặc cung cấp giải pháp giảm tác động và truyền thông minh bạch tiến độ cho developer."
+          - id: C
+            answer: "Nâng hạn mức cho mọi nhóm khi chưa biết nguyên nhân lỗi."
+            explanation: "Sai vì tăng quota khi chưa rõ nguyên nhân có thể làm cạn kiệt tài nguyên hoặc khiến lỗi dây chuyền nghiêm trọng hơn."
+          - id: D
+            answer: "Chuyển yêu cầu hỗ trợ sang các nhóm ứng dụng tự xử lý."
+            explanation: "Sai vì nhóm ứng dụng không có quyền truy cập vào phần lõi nền tảng để tự sửa dịch vụ self-service đang hỏng."
+        correctAnswerId: B
+      - index: 4
+        question: "Nền tảng nội bộ vừa ra mắt portal mới. Bộ chỉ số nào giúp đánh giá giá trị thực thay vì mức độ hoạt động bề mặt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số dashboard do platform team tạo và lượng pod được quản lý."
+            explanation: "Sai vì số dashboard hay số pod chỉ đo khối lượng tài sản do đội nền tảng tạo ra hoặc quản lý, không chứng minh nền tảng giúp developer làm việc nhanh và an toàn hơn."
+          - id: B
+            answer: "Tổng số dòng mã template và số commit của đội nền tảng."
+            explanation: "Sai vì số dòng mã template và số commit chỉ là chỉ số đầu ra kỹ thuật nội bộ (vanity/activity metrics), không phản ánh hiệu quả mang lại cho tổ chức."
+          - id: C
+            answer: "Lượt truy cập portal cùng số thông báo giới thiệu được gửi."
+            explanation: "Sai vì lượt truy cập và số thông báo chỉ đo mức độ tiếp cận truyền thông, không đo được mức độ sử dụng thực chất hay chất lượng triển khai."
+          - id: D
+            answer: "Thời gian onboarding, tỷ lệ tự phục vụ và lỗi triển khai."
+            explanation: "Đúng vì rút ngắn thời gian onboarding, nâng cao tỷ lệ tự phục vụ thành công và giảm lỗi triển khai phản ánh trực tiếp giá trị kinh doanh và năng suất kỹ thuật mà nền tảng mang lại."
+        correctAnswerId: D

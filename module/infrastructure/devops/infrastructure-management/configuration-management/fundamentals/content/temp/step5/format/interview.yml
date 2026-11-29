@@ -1,0 +1,70 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Trạng thái mong muốn, Idempotency và Hội tụ"
+    questions:
+      - index: 0
+        question: "Khi quản lý hàng trăm máy chủ, bạn sẽ mô tả trạng thái mong muốn của gói phần mềm, tệp cấu hình và dịch vụ như thế nào, và làm sao xác nhận trạng thái thực tế đã khớp với mô tả?"
+        knowledge: "Mô hình khai báo trạng thái mong muốn (declarative desired state) so với tập lệnh mệnh lệnh (imperative); các thuộc tính định danh tài nguyên (tên và phiên bản gói phần mềm, nội dung/checksum/quyền sở hữu/permissions của tệp, trạng thái chạy và tự khởi động của dịch vụ); cơ chế kiểm tra đối chiếu trạng thái thực tế (thu thập thông tin hệ thống, so sánh checksum, kiểm tra trạng thái tiến trình và cổng lắng nghe) và chế độ chạy thử không ghi nhận thay đổi (check mode/dry-run)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Tính idempotency trong tự động hóa cấu hình là gì, và bạn sẽ phát hiện trường hợp một bước vô tình ghi lại tệp hoặc khởi động lại dịch vụ ở mọi lần chạy như thế nào?"
+        knowledge: "Khái niệm idempotency (tính lũy đẳng: thực thi lặp lại nhiều lần cho cùng kết quả cuối và không tạo tác dụng phụ sau khi đã đạt trạng thái chuẩn); phân biệt trạng thái 'changed' và 'unchanged'; các nguyên nhân phá vỡ idempotency như dùng lệnh shell thuần thiếu điều kiện bảo vệ (guard), dấu thời gian động trong template hoặc thay đổi quyền tệp ngoài luồng; phương pháp kiểm chứng bằng chạy lặp hai lần liên tiếp (idempotency test), theo dõi diff/checksum và nhật ký sự kiện kích hoạt handler."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu quá trình áp dụng cấu hình bị ngắt giữa chừng vì mất kết nối, bạn sẽ thiết kế cơ chế hội tụ và xử lý thứ tự phụ thuộc như thế nào để lần chạy sau đưa hệ thống về trạng thái mong muốn?"
+        knowledge: "Nguyên lý hội tụ (convergence) hướng hệ thống tự động tiến về trạng thái đích qua các lần chạy độc lập thay vì dựa vào trạng thái trung gian trong bộ nhớ; biểu diễn đồ thị phụ thuộc có hướng không chu trình (DAG) giữa cài đặt gói, sinh cấu hình, kiểm tra hợp lệ và khởi động dịch vụ; thiết kế từng tác vụ tự kiểm tra trạng thái hiện tại, ghi tệp nguyên tử (atomic write qua tệp tạm rồi đổi tên), tránh bước dở dang gây hỏng dịch vụ và cơ chế kích hoạt lại handler bị bỏ lỡ ở lần chạy kế tiếp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Inventory, Biến cấu hình, Template và Bí mật"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng inventory cho các máy chủ thuộc nhiều nhóm và liên tục thay đổi số lượng như thế nào để chọn đúng đích triển khai và tránh tác động nhầm môi trường production?"
+        knowledge: "Phân loại inventory tĩnh và inventory động truy vấn từ nguồn chân lý (cloud API, CMDB, tag/metadata hạ tầng); nguyên tắc phân nhóm theo môi trường, vai trò ứng dụng và vùng mạng; cô lập tệp inventory hoặc thông số kết nối giữa các môi trường, áp dụng bộ lọc mục tiêu rõ ràng (limit/tag selector), kiểm tra danh sách host khớp trước khi chạy và cơ chế xác nhận an toàn khi nhắm tới nhóm production."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi giá trị cấu hình được khai báo ở mức chung, môi trường, nhóm máy và từng máy, bạn sẽ xác định quy tắc ưu tiên và truy tìm nguồn gốc giá trị cuối cùng như thế nào?"
+        knowledge: "Hệ thống phân cấp ưu tiên biến (variable precedence) từ phạm vi rộng đến hẹp (mặc định toàn cục -> môi trường -> nhóm -> từng máy -> tham số ghi đè lúc chạy) và quy tắc hợp nhất (override so với deep merge) cho cấu trúc lồng nhau; kỷ luật giữ số tầng biến tối thiểu để tránh mơ hồ; kỹ thuật truy vết nguồn gốc biến thông qua lệnh in biến đã phân giải (resolved variables), kiểm tra đầu ra ở chế độ xem trước (dry-run/diff) và quy ước đặt tên theo phạm vi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế, kết xuất và kiểm chứng template cấu hình dịch vụ như thế nào để xử lý khác biệt giữa môi trường, tránh lỗi cú pháp và chỉ khởi động lại dịch vụ khi nội dung thực sự thay đổi?"
+        knowledge: "Tách biệt khung cấu trúc template dùng chung và dữ liệu biến theo môi trường; sử dụng kiểm soát khoảng trắng, giá trị mặc định rõ ràng và hàm chuẩn hóa dữ liệu trong bộ máy kết xuất (template engine); kiểm chứng cú pháp trước khi ghi đè lên tệp đang chạy (staging và chạy lệnh kiểm tra cấu hình của dịch vụ trước khi thay thế nguyên tử); cơ chế so sánh nội dung hoặc checksum sau khi render để chỉ phát tín hiệu thông báo (notify/handler) khởi động lại hoặc reload dịch vụ khi tệp thực sự biến đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Nếu ứng dụng phải nhận mật khẩu cơ sở dữ liệu qua hệ thống quản lý cấu hình, bạn sẽ tổ chức lưu trữ, cấp phát, che giấu và xoay vòng bí mật thế nào để giá trị nhạy cảm không xuất hiện trong mã nguồn, log hoặc bản kiểm tra thay đổi?"
+        knowledge: "Tách bí mật khỏi mã nguồn cấu hình bằng kho lưu trữ mã hóa hoặc dịch vụ quản lý bí mật chuyên dụng (secrets vault/KMS) và cấp quyền theo nguyên tắc đặc quyền tối thiểu; cơ chế giải mã muộn hoặc cấp phát động khi thực thi; gắn cờ nhạy cảm (no-log/sensitive) để che giá trị trong stdout, nhật ký tập trung và bản so sánh diff; quy trình xoay vòng bí mật (secret rotation) hỗ trợ hai thông tin xác thực song song hoặc nạp lại cấu hình không gián đoạn dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Kiểm thử, Phát hiện Drift và Tự động hóa an toàn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế bộ kiểm thử thay đổi cấu hình ra sao, từ kiểm tra tĩnh và mô phỏng thay đổi đến chạy trên môi trường thử nghiệm và xác nhận dịch vụ hoạt động đúng?"
+        knowledge: "Kim tự tháp kiểm thử cho quản lý cấu hình: kiểm tra tĩnh (syntax check, linter, kiểm tra kiểu dữ liệu biến), chạy mô phỏng đối chiếu thay đổi (check mode và diff trên môi trường tham chiếu), kiểm thử hội tụ và idempotency trên máy ảo hoặc container dùng một lần (ephemeral sandbox: chạy lần 1 để áp dụng, chạy lần 2 xác nhận không phát sinh thay đổi), và kiểm thử hậu triển khai (post-deploy verification kiểm tra cổng lắng nghe, tiến trình, quyền tệp và endpoint sức khỏe ứng dụng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi một quản trị viên sửa trực tiếp cấu hình trên máy production, bạn sẽ phát hiện drift, xác định nguyên nhân và quyết định thời điểm tự động hòa giải với trạng thái mong muốn như thế nào?"
+        knowledge: "Cơ chế phát hiện trôi cấu hình (configuration drift) bằng chạy kiểm tra định kỳ ở chế độ chỉ đọc (audit/dry-run) hoặc so sánh checksum và sự kiện hệ thống; thu thập ngữ cảnh nguyên nhân (nhật ký SSH/sudo, lịch sử gói phần mềm, sự cố khẩn cấp dẫn đến hotfix); tiêu chí phân loại drift để quyết định ghi đè tự động (auto-remediate) đối với cấu hình chuẩn hóa hay tạm dừng hòa giải, đưa bản vá hợp lệ ngược về mã nguồn (backport to code) trước khi đồng bộ lại nhằm tránh tái phát sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Trước khi triển khai thay đổi tường lửa hoặc SSH trên hàng trăm máy chủ, bạn sẽ chọn chiến lược triển khai theo đợt, kiểm tra sức khỏe và kế hoạch khôi phục thế nào để giảm nguy cơ mất quyền quản trị?"
+        knowledge: "Chiến lược triển khai lũy tiến (canary -> lô nhỏ -> mở rộng dần theo batch) kèm ngưỡng dừng khẩn cấp khi tỷ lệ lỗi vượt mức; kiểm tra giữ kết nối điều khiển (cho phép sẵn cổng/IP quản trị, kiểm tra cú pháp quy tắc trước khi nạp) và cơ chế tự hoàn nguyên theo thời gian chờ (dead-man switch/rollback timer) nếu mất liên lạc; kiểm tra sức khỏe xác nhận vẫn mở được phiên SSH mới trước khi chuyển lô tiếp theo và kênh dự phòng ngoài băng tần (out-of-band console) khi khôi phục."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ tổ chức quản lý phiên bản, rà soát thay đổi và truy vết người phê duyệt cho inventory, template và biến cấu hình như thế nào để có thể kiểm toán và phục hồi một phiên bản cấu hình trước đó?"
+        knowledge: "Áp dụng quy trình Configuration as Code trên hệ thống quản lý mã nguồn (Git): lưu trữ thống nhất template, biến không nhạy cảm và định nghĩa inventory (loại trừ bí mật thô), bảo vệ nhánh chính bằng Pull/Merge Request bắt buộc kiểm tra tự động và phê duyệt ngang hàng (code review); gắn thẻ phiên bản (release tag) cho mỗi đợt triển khai, lưu dấu vết liên kết giữa commit ID, người phê duyệt và nhật ký chạy thực tế (audit log) để phục hồi nhanh bằng revert về mốc ổn định trước đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu hai quy trình tự động cùng quản lý một tệp hoặc dịch vụ và liên tục đảo ngược thay đổi của nhau, bạn sẽ chẩn đoán xung đột quyền sở hữu và thiết kế cách phối hợp để tránh vòng lặp cấu hình như thế nào?"
+        knowledge: "Nguyên tắc sở hữu đơn nhất cho mỗi tài nguyên (single source of truth / single owner cho từng tệp hoặc dịch vụ); kỹ thuật chẩn đoán vòng lặp cấu hình (config flapping) qua đối chiếu dấu thời gian thay đổi tệp, nhật ký kiểm toán hệ thống (auditd/journald) và lịch sử chạy giữa agent định kỳ (pull) với pipeline triển khai (push); cách tái cấu trúc để loại bỏ xung đột như tách thành thư mục drop-in (conf.d) theo phạm vi trách nhiệm, dùng khóa thực thi hoặc hợp nhất quyền quản lý về một luồng điều phối duy nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}

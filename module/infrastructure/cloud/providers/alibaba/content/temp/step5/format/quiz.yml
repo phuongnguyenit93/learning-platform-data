@@ -1,0 +1,304 @@
+quiz:
+  - groupID: 1
+    groupName: "Tài khoản, RAM và phân quyền truy cập"
+    questions:
+      - index: 0
+        question: "Dịch vụ trên ECS cần đọc bucket OSS, nhưng không được lưu AccessKey dài hạn trong image. Cách xác thực nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu AccessKey của RAM user trong biến môi trường hệ điều hành ECS."
+            explanation: "Sai. Lưu AccessKey dài hạn trong biến môi trường hoặc file cấu hình trên ECS vẫn tiềm ẩn rủi ro lộ khóa tĩnh qua snapshot, log hoặc khi tiến trình bị khai thác."
+          - id: B
+            answer: "Gắn instance RAM role và lấy thông tin xác thực STS tạm thời."
+            explanation: "Đúng. Gắn instance RAM role cho ECS giúp ứng dụng tự động lấy token xác thực STS tạm thời và tự xoay vòng từ metadata service, không cần nhúng AccessKey dài hạn vào image hay cấu hình."
+          - id: C
+            answer: "Dùng AccessKey tài khoản chính trong cấu hình khởi động."
+            explanation: "Sai. AccessKey của tài khoản chính (Alibaba Cloud root account) có toàn quyền trên mọi tài nguyên và việc đặt trong cấu hình khởi động vi phạm nghiêm trọng nguyên tắc đặc quyền tối thiểu."
+          - id: D
+            answer: "Mở quyền đọc công khai của bucket để ECS có thể truy cập."
+            explanation: "Sai. Mở quyền public-read cho bucket khiến bất kỳ ai trên Internet cũng đọc được dữ liệu, không phải cơ chế xác thực an toàn giữa ECS và OSS."
+        correctAnswerId: B
+      - index: 1
+        question: "Nhân viên hỗ trợ chỉ cần xem trạng thái ECS, không được tạo, dừng hay xóa máy. Nên cấp quyền theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán quyền quản trị ECS đầy đủ và chỉ theo dõi nhật ký truy cập."
+            explanation: "Sai. Gán quyền quản trị đầy đủ cho phép nhân viên tạo, dừng hoặc xóa máy ảo bất chấp việc giám sát nhật ký; nhật ký chỉ phát hiện sau sự cố chứ không ngăn hành động trái phép."
+          - id: B
+            answer: "Gán quyền quản trị VPC để thao tác lên tài nguyên ECS."
+            explanation: "Sai. Quyền quản trị VPC quản lý tài nguyên mạng (VPC, vSwitch, route table) chứ không phải bộ quyền đọc trạng thái ECS theo nguyên tắc tối thiểu."
+          - id: C
+            answer: "Gán quyền tạo và cập nhật ECS, giới hạn bằng tên nhóm."
+            explanation: "Sai. Quyền tạo và cập nhật ECS vượt quá nhu cầu chỉ xem trạng thái, cho phép thay đổi cấu hình hoặc tạo thêm tài nguyên ngoài phạm vi công việc."
+          - id: D
+            answer: "Tạo RAM policy chỉ cho phép những hành động đọc ECS cần thiết."
+            explanation: "Đúng. Tạo RAM policy tùy chỉnh (hoặc dùng policy chỉ đọc phù hợp) chỉ cấp các action Describe/List/Get cần thiết cho ECS đáp ứng đúng nguyên tắc đặc quyền tối thiểu (least privilege)."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Mạng VPC, Security Group và mở rộng ECS"
+    questions:
+      - index: 0
+        question: "Ứng dụng cần tách frontend và backend thành hai subnet trong cùng mạng riêng Alibaba Cloud. Cách tổ chức nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một VPC và hai vSwitch có dải địa chỉ không chồng nhau."
+            explanation: "Đúng. Trong Alibaba Cloud VPC, vSwitch tương ứng với phân đoạn subnet; tạo hai vSwitch có dải CIDR tách biệt (nằm trong CIDR của VPC và không chồng lấn) giúp phân tách tầng frontend và backend trong cùng mạng riêng."
+          - id: B
+            answer: "Tạo hai Security Group rồi coi mỗi nhóm là một subnet."
+            explanation: "Sai. Security Group là tường lửa ảo kiểm soát lưu lượng mức instance, không phải phân đoạn mạng IP (subnet) để cấp phát dải địa chỉ riêng."
+          - id: C
+            answer: "Tạo hai EIP rồi gắn vào các ECS của hai tầng ứng dụng."
+            explanation: "Sai. Elastic IP (EIP) là địa chỉ IP công cộng gắn cho từng tài nguyên để ra/vào Internet, không dùng để chia subnet nội bộ trong VPC."
+          - id: D
+            answer: "Tạo hai route table rồi coi mỗi bảng định tuyến là subnet."
+            explanation: "Sai. Route table quy định quy tắc chuyển tiếp gói tin giữa các mạng hoặc gateway, không phải đơn vị subnet chứa dải IP riêng cho ECS."
+        correctAnswerId: A
+      - index: 1
+        question: "ECS nội bộ chỉ được nhận kết nối SSH từ bastion có IP 10.10.2.10. Nên chỉnh gì để giới hạn nguồn truy cập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm rule outbound TCP/22 tới IP bastion cho nhóm ECS."
+            explanation: "Sai. Rule outbound kiểm soát chiều kết nối đi ra từ ECS, không giới hạn hay cho phép kết nối SSH đi vào (inbound) từ máy bastion."
+          - id: B
+            answer: "Thêm rule inbound TCP/22 từ 10.10.2.10/32 vào Security Group."
+            explanation: "Đúng. Cấu hình rule inbound cho phép giao thức TCP cổng 22 với nguồn đúng một địa chỉ 10.10.2.10/32 trong Security Group của ECS nội bộ giúp chỉ bastion đó được phép kết nối SSH tới."
+          - id: C
+            answer: "Thêm rule inbound TCP/22 từ 0.0.0.0/0 vào Security Group của ECS."
+            explanation: "Sai. Mở nguồn 0.0.0.0/0 cho phép mọi địa chỉ IP được phép truy cập cổng SSH thay vì giới hạn riêng địa chỉ IP của bastion."
+          - id: D
+            answer: "Gắn EIP cho ECS rồi giới hạn nguồn bằng tên máy bastion."
+            explanation: "Sai. ECS nội bộ không nên gắn EIP công khai chỉ để SSH, và rule Security Group lọc theo dải CIDR IP hoặc Security Group ID chứ không lọc bằng hostname."
+        correctAnswerId: B
+      - index: 2
+        question: "ECS backend không có EIP cần gọi API ngoài Internet và không muốn nhận kết nối từ Internet vào. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo DNAT trên Internet NAT Gateway trỏ tới từng ECS backend."
+            explanation: "Sai. DNAT ánh xạ cổng công khai từ Internet đi vào ECS nội bộ, trái với yêu cầu không cho phép nhận kết nối chủ động từ Internet vào backend."
+          - id: B
+            answer: "Gắn EIP trực tiếp cho toàn bộ ECS và đóng các cổng ứng dụng."
+            explanation: "Sai. Gắn EIP cho từng ECS làm tốn địa chỉ IP công cộng và tăng bề mặt phơi bày ra Internet so với việc đặt backend ở vSwitch riêng sau NAT."
+          - id: C
+            answer: "Dùng Internet NAT Gateway với SNAT và tuyến mạng phù hợp."
+            explanation: "Đúng. SNAT trên Internet NAT Gateway kết hợp định tuyến mặc định (0.0.0.0/0) qua NAT Gateway cho phép các ECS backend không có EIP chủ động gọi ra API Internet mà không mở đường kết nối chủ động từ Internet đi vào."
+          - id: D
+            answer: "Mở toàn bộ inbound trên Security Group để ECS truy cập ra ngoài."
+            explanation: "Sai. Nếu ECS không có IP công cộng hoặc tuyến ra Internet qua NAT/EIP thì mở inbound Security Group không giúp máy truy cập ra Internet, mà còn làm mất an toàn nội bộ."
+        correctAnswerId: C
+      - index: 3
+        question: "Website chạy nhiều ECS sau ALB, lưu lượng biến động mạnh theo giờ. Cách nào tự tăng giảm số máy phục vụ request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liên kết Auto Scaling group với ALB và đặt policy theo metric."
+            explanation: "Đúng. Khi liên kết Auto Scaling (ESS) group với ALB và cấu hình scaling rule theo metric (như CPU hoặc số request), hệ thống sẽ tự động tạo/hủy ECS và đăng ký hoặc gỡ khỏi backend server group của ALB."
+          - id: B
+            answer: "Cấu hình ALB tự tạo ECS mới sau khi số request đạt ngưỡng tải."
+            explanation: "Sai. ALB làm nhiệm vụ cân bằng tải lưu lượng HTTP/HTTPS tới các backend hiện có, không trực tiếp cấp phát hay chấm dứt ECS instance nếu không có Auto Scaling group."
+          - id: C
+            answer: "Thêm Security Group để phân phối request theo mức CPU."
+            explanation: "Sai. Security Group chỉ là bộ lọc gói tin/tường lửa ở mức mạng, không có chức năng cân bằng tải request hay tự động mở rộng số lượng ECS."
+          - id: D
+            answer: "Gắn thêm EIP để ECS tự sinh thêm instance khi tải cao."
+            explanation: "Sai. Gắn thêm EIP chỉ cấp thêm địa chỉ IP công cộng cho máy hiện có, không tạo thêm ECS mới khi lưu lượng tăng."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Lưu trữ OSS, cơ sở dữ liệu RDS và tính sẵn sàng cao"
+    questions:
+      - index: 0
+        question: "Dịch vụ dùng ECS và ApsaraDB RDS phải tiếp tục hoạt động khi một zone gặp sự cố. Phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt toàn bộ ECS và RDS Basic Edition trong cùng một zone."
+            explanation: "Sai. Nếu đặt cả ECS và RDS đơn nút (Basic Edition) trong cùng một zone, khi zone đó mất điện hoặc gián đoạn mạng thì toàn bộ hệ thống sẽ ngừng hoạt động."
+          - id: B
+            answer: "Rải ECS trên hai zone nhưng giữ RDS Basic Edition một zone."
+            explanation: "Sai. RDS Basic Edition chỉ có một nút trong một zone duy nhất; nếu zone chứa RDS gặp sự cố thì các ECS ở zone còn lại cũng không thể ghi/đọc cơ sở dữ liệu."
+          - id: C
+            answer: "Đặt ECS một zone và RDS High-availability cùng zone đó."
+            explanation: "Sai. Đặt toàn bộ ECS ở một zone và cả hai nút RDS cùng zone đó vẫn tạo điểm lỗi đơn (single point of failure) ở cấp độ zone."
+          - id: D
+            answer: "Rải ECS qua hai zone, dùng RDS High-availability đa zone."
+            explanation: "Đúng. Triển khai ECS trên nhiều zone (kết hợp bộ cân bằng tải) cùng ApsaraDB RDS High-availability đa zone cho phép tự động failover sang nút standby ở zone khác và duy trì dịch vụ khi một zone gặp sự cố."
+        correctAnswerId: D
+      - index: 1
+        question: "Hợp đồng ở OSS bucket private cần cho khách tải trong 15 phút mà không cấp tài khoản cloud. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển bucket sang public-read rồi tự đổi lại sau 15 phút."
+            explanation: "Sai. Mở public-read cho cả bucket làm lộ toàn bộ các tệp hợp đồng khác trong bucket ra Internet và phụ thuộc thao tác thủ công dễ sai sót."
+          - id: B
+            answer: "Gửi AccessKey của RAM user chỉ đọc OSS để khách truy cập."
+            explanation: "Sai. Chia sẻ AccessKey cho khách hàng bên ngoài vi phạm bảo mật, khó thu hồi chính xác theo từng tệp và cấp quyền đọc rộng hơn nhu cầu tải một hợp đồng."
+          - id: C
+            answer: "Sinh URL ký cho GET object và đặt thời hạn sử dụng 15 phút."
+            explanation: "Đúng. Signed URL cho thao tác GET object chỉ cấp quyền tải đúng đối tượng hợp đồng đó trong khoảng thời gian hết hạn 15 phút mà vẫn giữ bucket và object ở trạng thái private."
+          - id: D
+            answer: "Đặt object ACL thành public-read và chia sẻ đường dẫn cố định."
+            explanation: "Sai. Đặt object ACL thành public-read khiến bất kỳ ai có URL cố định đều tải được vô thời hạn ngay cả sau 15 phút."
+        correctAnswerId: C
+      - index: 2
+        question: "Ảnh trên OSS được truy cập nhiều trong tháng đầu, về sau ít sử dụng nhưng phải giữ hai năm. Nên tối ưu lưu trữ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển ảnh sang bộ nhớ cache của ECS trong suốt hai năm."
+            explanation: "Sai. Bộ nhớ cache hoặc đĩa cục bộ trên ECS đắt hơn OSS nhiều, không có độ bền lưu trữ đối tượng và không phù hợp để lưu giữ tài liệu hai năm."
+          - id: B
+            answer: "Giữ toàn bộ ảnh trong Standard để tránh mọi phí khôi phục."
+            explanation: "Sai. Lớp Standard có đơn giá dung lượng lưu trữ mỗi GB cao nhất; giữ ảnh ít đọc suốt hai năm ở Standard gây lãng phí chi phí lớn hơn nhiều so với phí truy xuất hiếm hoi."
+          - id: C
+            answer: "Chuyển toàn bộ ảnh sang Archive ngay trong ngày đầu tải."
+            explanation: "Sai. Trong tháng đầu ảnh được đọc thường xuyên; chuyển ngay sang Archive sẽ phát sinh chi phí truy xuất/khôi phục cao, độ trễ khôi phục chậm và phí lưu giữ tối thiểu."
+          - id: D
+            answer: "Dùng OSS lifecycle chuyển lớp lưu trữ khi nhu cầu đọc giảm."
+            explanation: "Đúng. Cấu hình OSS lifecycle rule tự động chuyển ảnh từ lớp Standard sang Infrequent Access hoặc Archive sau 30 ngày giúp giảm đáng kể chi phí lưu giữ hai năm khi tần suất truy cập giảm."
+        correctAnswerId: D
+      - index: 3
+        question: "RDS MySQL bị xóa nhầm bản ghi, cần khôi phục dữ liệu trước lúc xóa và kiểm tra trước khi đưa vào production. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc bản ghi cũ từ read replica, vì bản sao không nhận lệnh xóa."
+            explanation: "Sai. Read replica đồng bộ các thay đổi dữ liệu từ primary gần như liên tục, nên lệnh xóa đã commit cũng sẽ được sao chép sang read replica."
+          - id: B
+            answer: "Khôi phục RDS đến thời điểm đã chọn trên instance khác để đối chiếu."
+            explanation: "Đúng. Tính năng khôi phục theo thời điểm (Point-in-Time Recovery từ backup và binlog) sang một RDS instance mới giúp lấy lại trạng thái trước lúc xóa nhầm và đối chiếu an toàn mà không ghi đè ngay lên production."
+          - id: C
+            answer: "Tạo snapshot ngay sau sự cố rồi lấy dữ liệu đã xóa từ snapshot."
+            explanation: "Sai. Snapshot chụp sau khi lệnh xóa đã commit sẽ ghi nhận trạng thái đã mất dữ liệu, không còn bản ghi bị xóa để khôi phục."
+          - id: D
+            answer: "Khởi động lại RDS để rollback tất cả thao tác SQL đã commit."
+            explanation: "Sai. Khởi động lại dịch vụ cơ sở dữ liệu không hoàn tác các giao dịch SQL đã được commit bền vững vào redo/binlog và đĩa lưu trữ."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Container ACK, Serverless và tích hợp sự kiện"
+    questions:
+      - index: 0
+        question: "ACK có Kubernetes Deployment ba replica, cần cập nhật image và có thể hoàn tác nếu lỗi. Cách triển khai nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi image trong Deployment rồi theo dõi rollout và rollback."
+            explanation: "Đúng. Cập nhật image trong spec của Kubernetes Deployment trên ACK kích hoạt rolling update từng phần giữa ba replica, đồng thời lưu lại lịch sử revision để rollback nhanh về phiên bản ổn định trước đó nếu phát sinh lỗi."
+          - id: B
+            answer: "Xóa toàn bộ Pod đang chạy trước, rồi tạo thủ công từ image mới."
+            explanation: "Sai. Xóa toàn bộ Pod gây gián đoạn dịch vụ ngay lập tức, và các Pod lẻ do Deployment quản lý sẽ bị Deployment tạo lại theo template cũ chứ không giữ được lịch sử rollout/rollback chuẩn."
+          - id: C
+            answer: "Tạo một ECS mới rồi xóa các node hiện có của cluster."
+            explanation: "Sai. Thao tác này thay đổi hạ tầng worker node của cluster ACK một cách tốn kém và gây gián đoạn toàn bộ workload, không phải quy trình cập nhật image container."
+          - id: D
+            answer: "SSH vào từng node để sửa trực tiếp container đang chạy."
+            explanation: "Sai. Sửa trực tiếp container trên node phá vỡ mô hình khai báo (declarative) của Kubernetes; khi Pod khởi động lại hoặc chuyển node, thay đổi sẽ biến mất và không thể rollback."
+        correctAnswerId: A
+      - index: 1
+        question: "Cần tạo ảnh thu nhỏ sau mỗi lần tải ảnh mới lên OSS, không muốn duy trì server chạy liên tục. Nên dùng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng ActionTrail thực hiện trực tiếp việc xử lý mỗi object."
+            explanation: "Sai. ActionTrail là dịch vụ ghi nhật ký kiểm toán thao tác quản trị API/console, không phải nền tảng thực thi mã nguồn xử lý ảnh."
+          - id: B
+            answer: "Dùng CloudMonitor để chạy tác vụ biến đổi dữ liệu ảnh."
+            explanation: "Sai. CloudMonitor dùng để thu thập metric, giám sát và gửi cảnh báo, không thực thi logic biến đổi tệp ảnh khi có upload lên OSS."
+          - id: C
+            answer: "Dùng ALB gọi batch xử lý ảnh theo lịch định kỳ mỗi giờ."
+            explanation: "Sai. ALB là bộ cân bằng tải chuyển tiếp request HTTP/HTTPS tới backend, không tự chạy tác vụ định kỳ theo lịch và mô hình theo giờ cũng không xử lý tức thời theo sự kiện upload."
+          - id: D
+            answer: "Dùng OSS trigger gọi Function Compute khi có sự kiện tải lên."
+            explanation: "Đúng. Cấu hình OSS event trigger gắn với Function Compute cho phép tự động kích hoạt hàm serverless tạo ảnh thu nhỏ ngay khi có đối tượng mới được tải lên và chỉ tính phí theo thời gian chạy thực tế."
+        correctAnswerId: D
+      - index: 2
+        question: "Nhiều dịch vụ phát sự kiện cần lọc theo loại rồi chuyển tới hàm xử lý, tránh ghép chặt nguồn với đích. Dùng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng NAT Gateway định tuyến theo loại sự kiện ứng dụng."
+            explanation: "Sai. NAT Gateway xử lý chuyển đổi địa chỉ mạng (SNAT/DNAT) ở tầng mạng IP, không đọc nội dung hay định tuyến sự kiện ứng dụng."
+          - id: B
+            answer: "Dùng CloudMonitor đổi Security Group theo thông báo lỗi."
+            explanation: "Sai. CloudMonitor dùng để giám sát và cảnh báo chỉ số hạ tầng, không phải bus sự kiện để lọc và phân phối sự kiện ứng dụng giữa nhiều dịch vụ sản sinh và tiêu thụ."
+          - id: C
+            answer: "Dùng EventBridge với rule lọc sự kiện và target xử lý."
+            explanation: "Đúng. EventBridge đóng vai trò event bus trung gian tiếp nhận sự kiện từ nhiều nguồn, áp dụng event rule để lọc theo loại/mẫu sự kiện và định tuyến tới các target như Function Compute mà không ghép chặt producer với consumer."
+          - id: D
+            answer: "Dùng ECS Auto Scaling nhận sự kiện rồi tăng số máy."
+            explanation: "Sai. ECS Auto Scaling dùng để co giãn số lượng máy ảo theo tải hoặc lịch, không làm nhiệm vụ lọc và định tuyến sự kiện giữa các dịch vụ."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Giám sát, kiểm toán và tối ưu chi phí"
+    questions:
+      - index: 0
+        question: "Nhóm muốn theo dõi mức CPU ECS và nhận cảnh báo khi vượt ngưỡng. Dịch vụ Alibaba Cloud nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ActionTrail để xem nhật ký thao tác quản trị tài nguyên."
+            explanation: "Sai. ActionTrail ghi nhận các lệnh gọi API và thao tác quản trị trên console, không thu thập chỉ số hiệu năng thời gian thực như CPU của ECS hay kích hoạt cảnh báo ngưỡng tải."
+          - id: B
+            answer: "OSS Analytics để đọc lưu lượng tải xuống từng object."
+            explanation: "Sai. OSS Analytics liên quan đến phân tích dữ liệu lưu trữ trên OSS bucket, không giám sát mức sử dụng CPU của máy ảo ECS."
+          - id: C
+            answer: "CloudMonitor để theo dõi metric và cấu hình cảnh báo."
+            explanation: "Đúng. CloudMonitor là dịch vụ giám sát của Alibaba Cloud chuyên thu thập metric hệ thống (CPU, bộ nhớ, mạng, đĩa) của ECS và cho phép đặt alert rule gửi thông báo khi vượt ngưỡng."
+          - id: D
+            answer: "RAM policy để ghi nhận hoạt động CPU của instance."
+            explanation: "Sai. RAM policy là chính sách kiểm soát quyền truy cập tài nguyên, không phải công cụ thu thập metric hay cảnh báo hiệu năng CPU."
+        correctAnswerId: C
+      - index: 1
+        question: "Sau khi Security Group bị sửa, đội vận hành cần biết ai thao tác và lúc nào qua API hoặc console. Nên tra cứu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CloudMonitor để xem metric CPU và dung lượng RAM của từng ECS."
+            explanation: "Sai. Metric CPU và RAM trong CloudMonitor phản ánh mức tiêu thụ tài nguyên của máy ảo, không ghi lại danh tính người dùng đã sửa đổi cấu hình Security Group."
+          - id: B
+            answer: "ActionTrail để tra các sự kiện quản trị Security Group."
+            explanation: "Đúng. ActionTrail ghi lại nhật ký kiểm toán các cuộc gọi API và thao tác trên console (bao gồm tên danh tính RAM, thời gian, địa chỉ IP nguồn và tham số thay đổi Security Group)."
+          - id: C
+            answer: "OSS lifecycle để tra lịch sử chuyển lớp lưu trữ object."
+            explanation: "Sai. OSS lifecycle là quy tắc tự động chuyển lớp hoặc xóa đối tượng trong bucket OSS, hoàn toàn không liên quan đến kiểm toán cấu hình Security Group."
+          - id: D
+            answer: "ALB access log để tra các request HTTP đi qua backend."
+            explanation: "Sai. ALB access log chỉ ghi nhận lưu lượng HTTP/HTTPS ứng dụng đi qua bộ cân bằng tải, không ghi nhận các thao tác quản trị cấu hình Security Group."
+        correctAnswerId: B
+      - index: 2
+        question: "Các dự án dùng chung tài khoản Alibaba Cloud cần tách chi phí ECS và OSS theo mã dự án trên hóa đơn. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn resource tag dự án và kích hoạt cost allocation tag đó."
+            explanation: "Đúng. Gắn cặp tag theo mã dự án cho các tài nguyên ECS, OSS và kích hoạt cost allocation tag trong trung tâm thanh toán giúp báo cáo chi phí và hóa đơn phân tách rõ chi tiêu theo từng dự án."
+          - id: B
+            answer: "Tạo Security Group riêng từng dự án để chia chi phí theo nhóm."
+            explanation: "Sai. Security Group chỉ dùng để kiểm soát lưu lượng mạng và không phải đối tượng tính phí hay cơ chế phân bổ hóa đơn cho ECS và OSS."
+          - id: C
+            answer: "Tạo vSwitch cho từng nhóm và phân chia phí theo dải mạng."
+            explanation: "Sai. vSwitch chỉ chia phân đoạn mạng trong VPC, không tự động tách chi phí của máy ảo ECS và đặc biệt không gắn được cho dịch vụ lưu trữ đối tượng OSS trên báo cáo hóa đơn."
+          - id: D
+            answer: "Chỉ đổi tên ECS theo dự án để hệ thống tự tách hóa đơn."
+            explanation: "Sai. Tên hiển thị (instance name) của tài nguyên chỉ phục vụ nhận diện vận hành, hệ thống thanh toán không tự nhóm và phân bổ chi phí theo tiền tố tên nếu không dùng tag phân bổ chi phí."
+        correctAnswerId: A

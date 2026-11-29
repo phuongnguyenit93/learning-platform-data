@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý GitOps, Application, Sync, Prune và Self-Heal"
+    questions:
+      - index: 0
+        question: "Trong mô hình GitOps dùng Argo CD, nguồn nào biểu diễn trạng thái mong muốn của ứng dụng Kubernetes?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng manifests trong Git làm chuẩn để đối soát trạng thái cluster."
+            explanation: "Đúng vì nguyên lý cốt lõi của GitOps với Argo CD lấy kho Git (chứa manifests/chart) làm nguồn chân lý duy nhất (single source of truth) để liên tục đối soát với trạng thái thực tế trên cluster."
+          - id: "B"
+            answer: "Dùng đối tượng live trên cluster làm chuẩn rồi tự ghi ngược về Git."
+            explanation: "Sai vì lấy trạng thái live trên cluster làm chuẩn rồi ghi ngược về Git đảo ngược mô hình GitOps, khiến mọi thay đổi thủ công ngoài quy trình lấn át cấu hình khai báo."
+          - id: "C"
+            answer: "Dùng image registry làm chuẩn rồi đối chiếu với Git tag."
+            explanation: "Sai vì image registry chỉ lưu trữ container image chứ không chứa đầy đủ định nghĩa tài nguyên Kubernetes như Deployment, Service, ConfigMap hay RBAC."
+          - id: "D"
+            answer: "Dùng kết quả job CI làm chuẩn và bỏ so sánh tài nguyên live."
+            explanation: "Sai vì bỏ qua đối soát tài nguyên live làm mất khả năng phát hiện drift và tự phục hồi khi cluster bị chỉnh sửa ngoài Git."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một Argo CD Application triển khai manifests từ thư mục Git vào namespace của cluster đích. Cặp trường nào xác định nguồn và đích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`source` chứa image registry và tag, `destination` chứa namespace Git."
+            explanation: "Sai vì source trong Argo CD Application không chỉ là image registry/tag mà là nguồn manifests Git/Helm/OCI, còn destination trỏ tới cluster và namespace Kubernetes đích chứ không phải namespace Git."
+          - id: "B"
+            answer: "`source` chứa SSH key, `destination` chứa branch và path."
+            explanation: "Sai vì SSH key được cấu hình ở repository credential của Argo CD (Secret), không nằm trong spec.source, còn branch và path thuộc về source chứ không phải destination."
+          - id: "C"
+            answer: "`source` trỏ repo/path/revision, `destination` chọn cluster/namespace."
+            explanation: "Đúng vì trong Application.spec, source khai báo repoURL, path (hoặc chart) và targetRevision, còn destination xác định server/name của cluster cùng namespace triển khai."
+          - id: "D"
+            answer: "`source` chứa YAML đã apply, `destination` chứa commit SHA."
+            explanation: "Sai vì source không nhúng sẵn nội dung YAML đã apply mà tham chiếu vị trí nguồn trong Git, còn destination không chứa commit SHA."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Argo CD báo ứng dụng `Synced`, nhưng Deployment vẫn chưa có Pod sẵn sàng. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ứng dụng chắc chắn Healthy vì Git và cluster đã đồng nhất."
+            explanation: "Sai vì Synced chỉ nghĩa là manifests trên cluster khớp với Git tại thời điểm đối chiếu, không đồng nghĩa các Pod đã vượt qua readiness probe để đạt Healthy."
+          - id: "B"
+            answer: "Ứng dụng bắt buộc OutOfSync khi bất kỳ Pod nào chưa Ready."
+            explanation: "Sai vì Pod chưa Ready ảnh hưởng tới trạng thái Health (Progressing hoặc Degraded), không làm trạng thái Sync chuyển sang OutOfSync nếu spec Deployment không lệch Git."
+          - id: "C"
+            answer: "Ứng dụng không thể Synced nếu Deployment chưa đạt replicas."
+            explanation: "Sai vì Argo CD vẫn báo Synced ngay sau khi áp dụng thành công manifests lên API server dù số lượng Pod sẵn sàng chưa đạt replicas mong muốn."
+          - id: "D"
+            answer: "Trạng thái sync có thể Synced dù health chưa Healthy."
+            explanation: "Đúng vì Argo CD tách biệt hai trục trạng thái độc lập: Sync Status (Synced/OutOfSync) đo mức khớp cấu hình với Git, còn Health Status (Healthy/Progressing/Degraded) phản ánh tình trạng chạy thực tế của tài nguyên."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nhóm xóa Service khỏi Git; Application đã bật automated sync nhưng chưa bật prune. Muốn xóa Service đang được quản lý trên cluster, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép prune trong chính sách sync sau khi đánh giá rủi ro."
+            explanation: "Đúng vì mặc định Argo CD giữ lại tài nguyên bị xóa khỏi Git để tránh xóa nhầm dữ liệu/dịch vụ; cần bật prune: true (hoặc thực hiện prune thủ công) sau khi đánh giá rủi ro mới xóa Service thừa trên cluster."
+          - id: "B"
+            answer: "Bật selfHeal trong sync policy để dọn tài nguyên bị gỡ khỏi Git."
+            explanation: "Sai vì selfHeal chỉ tự động đồng bộ lại khi tài nguyên đang khai báo trên Git bị sửa trực tiếp trên cluster, không tự động xóa tài nguyên đã bị loại khỏi Git nếu prune đang tắt."
+          - id: "C"
+            answer: "Tăng số lần retry sync để Argo CD tự xóa Service dư thừa."
+            explanation: "Sai vì retry chỉ thử lại khi tác vụ sync gặp lỗi, không thay đổi chính sách giữ lại tài nguyên của Argo CD khi prune chưa được bật."
+          - id: "D"
+            answer: "Chạy refresh Application để loại bỏ ngay tài nguyên thừa trên cluster."
+            explanation: "Sai vì refresh chỉ buộc Argo CD đọc lại Git và trạng thái live để cập nhật diff, hoàn toàn không thực hiện xóa tài nguyên."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một kỹ sư dùng `kubectl` đổi số replica Deployment ngoài Git. Cấu hình Argo CD nào giúp tự đưa live state về số replica trong Git?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật `selfHeal` trong automated sync để hòa giải drift."
+            explanation: "Đúng vì tùy chọn selfHeal: true trong syncPolicy.automated cho phép Argo CD tự động đồng bộ lại khi phát hiện drift giữa live state trên cluster và Git mà không cần commit mới."
+          - id: "B"
+            answer: "Bật `prune` mà không cần cấu hình tự sửa drift."
+            explanation: "Sai vì prune chỉ xóa các tài nguyên không còn tồn tại trong Git, không tự sửa đổi các thuộc tính của tài nguyên vẫn còn trong Git như số replicas bị chỉnh tay."
+          - id: "C"
+            answer: "Chỉ tăng chu kỳ refresh Application để ghi đè replica."
+            explanation: "Sai vì refresh chỉ làm mới bộ nhớ đệm so sánh diff để báo OutOfSync, không tự áp dụng thay đổi ghi đè lên cluster nếu không bật selfHeal."
+          - id: "D"
+            answer: "Chỉ khóa nhánh Git để chặn thao tác `kubectl` trên cluster."
+            explanation: "Sai vì khóa nhánh Git chỉ kiểm soát thao tác push/merge trên kho mã nguồn, không ngăn được người có quyền truy cập cluster dùng kubectl sửa trực tiếp."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Helm, ApplicationSet, AppProject và IgnoreDifferences"
+    questions:
+      - index: 0
+        question: "Application dùng Helm chart làm nguồn. Argo CD sử dụng Helm thế nào trong quá trình phân phối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Helm quản lý release riêng, Argo CD chỉ theo dõi release Secret."
+            explanation: "Sai vì Argo CD không dùng Helm Tiller/release Secret để quản lý vòng đời release độc lập mà quản lý trực tiếp từng Kubernetes object sinh ra từ chart."
+          - id: "B"
+            answer: "Helm tự chạy `upgrade` trước rồi Argo CD kiểm tra sau."
+            explanation: "Sai vì Argo CD không chạy helm upgrade trên cluster; thay vào đó nó render manifests từ chart rồi áp dụng bằng cơ chế sync của chính Argo CD."
+          - id: "C"
+            answer: "Helm thay thế việc đối soát live state với Git của Argo CD."
+            explanation: "Sai vì Argo CD vẫn thực hiện đối soát live state trên cluster với manifests đã render từ Git/chart chứ không nhường quyền đối soát cho Helm."
+          - id: "D"
+            answer: "Helm render chart và values; Argo CD đồng bộ manifests kết quả."
+            explanation: "Đúng vì Argo CD gọi helm template để render chart kèm values thành các manifests Kubernetes thuần, sau đó tự đồng bộ và theo dõi drift từng tài nguyên."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một nền tảng muốn cấp cùng ứng dụng vào mọi cluster đăng ký có label `team=alpha`. Cách khai báo nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo Application thủ công theo từng cluster, cập nhật khi có cluster mới."
+            explanation: "Sai vì tạo và bảo trì thủ công từng Application cho mỗi cluster dễ bỏ sót và tốn công khi hệ thống thêm hoặc bớt cluster."
+          - id: "B"
+            answer: "Dùng một Application và đổi destination khi cluster được thêm."
+            explanation: "Sai vì một Application chuẩn chỉ trỏ tới một destination duy nhất, không thể đồng thời triển khai song song lên nhiều cluster."
+          - id: "C"
+            answer: "Dùng ApplicationSet clusters generator có selector theo label."
+            explanation: "Đúng vì ApplicationSet với clusters generator kết hợp selector.matchLabels sẽ tự động sinh và cập nhật Application cho mọi cluster được đăng ký trong Argo CD khớp nhãn team=alpha."
+          - id: "D"
+            answer: "Dùng Git tag làm tên cluster cho mỗi lần chạy đồng bộ."
+            explanation: "Sai vì Git tag dùng để đánh dấu revision mã nguồn chứ không phải cơ chế định danh hay lựa chọn danh sách cluster đích."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Tổ chức muốn một nhóm chỉ triển khai từ repo được duyệt vào namespace được phép. Cơ chế nào hạn chế ranh giới Application?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn resource quota của argocd-server cho mọi người dùng."
+            explanation: "Sai vì ResourceQuota giới hạn tài nguyên CPU/RAM/object trong namespace Kubernetes cho các Pod, không kiểm soát repo nguồn hay cluster/namespace đích của Application trong Argo CD."
+          - id: "B"
+            answer: "Giới hạn nhãn Deployment trong template Kustomize duy nhất."
+            explanation: "Sai vì đặt nhãn trên template Kustomize chỉ gắn metadata lên Deployment, không tạo rào chắn cưỡng chế ranh giới repo và namespace của Argo CD."
+          - id: "C"
+            answer: "Cấu hình `sourceRepos` và `destinations` trong AppProject."
+            explanation: "Đúng vì AppProject cung cấp trường sourceRepos (whitelist repo Git/Helm được phép) và destinations (whitelist cặp cluster/namespace được phép) để cô lập phạm vi triển khai của từng nhóm."
+          - id: "D"
+            answer: "Chỉ đặt manual sync nhưng giữ mọi repo và cluster khả dụng."
+            explanation: "Sai vì chuyển sang manual sync chỉ yêu cầu bấm nút đồng bộ thủ công mà vẫn cho phép tạo Application trỏ tới bất kỳ repo hoặc namespace nào."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một controller thêm annotation động vào Deployment khiến Argo CD liên tục báo OutOfSync. Cách giữ các kiểm tra drift khác vẫn hoạt động là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt mọi thông báo so sánh khác biệt trên toàn bộ tài nguyên của project."
+            explanation: "Sai vì tắt toàn bộ so sánh khác biệt trên cả project sẽ làm mù hoàn toàn khả năng phát hiện drift hợp pháp của mọi tài nguyên khác."
+          - id: "B"
+            answer: "Xóa các annotation trong Kubernetes sau mỗi lần deploy."
+            explanation: "Sai vì xóa các annotation do controller thêm sẽ phá vỡ trạng thái hoạt động của controller đó và nó sẽ lập tức ghi lại, tạo vòng lặp xung đột."
+          - id: "C"
+            answer: "Bật prune để tự loại bỏ mọi annotation không có trong Git."
+            explanation: "Sai vì prune chỉ xóa các Kubernetes object thừa không còn trong Git, không xóa từng trường/annotation nằm bên trong một Deployment đang quản lý."
+          - id: "D"
+            answer: "Chỉ cấu hình `ignoreDifferences` cho annotation do controller thêm."
+            explanation: "Đúng vì ignoreDifferences (sử dụng jsonPointers hoặc jqPathExpressions trỏ đúng tới annotation động) giúp Argo CD bỏ qua sai lệch ở trường do controller quản lý mà vẫn kiểm tra drift cho toàn bộ cấu hình còn lại."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Đồng bộ tự động, Rollback và Sync-Wave"
+    questions:
+      - index: 0
+        question: "Application theo `targetRevision: main`, automated sync được bật. Khi commit mới thay đổi manifests trên nhánh main, Argo CD sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cập nhật khi người dùng sửa `targetRevision` trong CR."
+            explanation: "Sai vì khi targetRevision trỏ tới tên nhánh (main), Argo CD theo dõi HEAD của nhánh đó qua polling hoặc webhook mà không cần sửa lại Application CR."
+          - id: "B"
+            answer: "Biên dịch Docker image từ commit mới rồi push lên registry."
+            explanation: "Sai vì Argo CD là công cụ triển khai GitOps (CD), không đảm nhận việc build Docker image từ mã nguồn hay push lên container registry."
+          - id: "C"
+            answer: "Phát hiện revision mới và đồng bộ manifests đã render."
+            explanation: "Đúng vì khi phát hiện commit mới trên main (qua polling định kỳ hoặc Git webhook), Argo CD render lại manifests mới, phát hiện OutOfSync và tự động đồng bộ lên cluster do automated sync đang bật."
+          - id: "D"
+            answer: "Xóa tất cả Pod trước khi tải Git revision mới theo mặc định."
+            explanation: "Sai vì Argo CD áp dụng các thay đổi lên tài nguyên hiện có (thường kích hoạt rolling update ở Deployment) chứ không mặc định xóa sạch mọi Pod trước khi tải revision mới."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Bản triển khai mới gây lỗi, Application đang tự đồng bộ từ Git. Cách rollback bền vững theo GitOps là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sửa image trực tiếp bằng `kubectl` và để Git không đổi."
+            explanation: "Sai vì sửa trực tiếp bằng kubectl khi automated sync (đặc biệt kèm selfHeal) đang bật sẽ bị Argo CD ghi đè lại theo trạng thái lỗi trên Git, đồng thời làm lệch nguồn chân lý."
+          - id: "B"
+            answer: "Revert thay đổi trong Git về bản tốt rồi đồng bộ lại."
+            explanation: "Đúng vì theo GitOps, mọi thay đổi trạng thái mong muốn phải đi qua Git; revert commit lỗi về phiên bản ổn định giúp Argo CD tự đồng bộ lại chính xác, có lịch sử audit rõ ràng và không bị selfHeal ghi đè."
+          - id: "C"
+            answer: "Xóa Application CR để Argo CD tự phục hồi release trước."
+            explanation: "Sai vì xóa Application CR (nếu có finalizer) sẽ xóa luôn tài nguyên ứng dụng hoặc ngắt quản lý của Argo CD chứ không tự khôi phục bản phát hành trước."
+          - id: "D"
+            answer: "Tạm dừng refresh rồi chỉnh các Pod đang chạy bằng tay."
+            explanation: "Sai vì chỉnh tay Pod khi tạm dừng refresh chỉ là biện pháp vá tạm ngoài Git, dễ mất kiểm soát và sẽ hỏng lại ngay khi bật đồng bộ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một CR chỉ có thể được tạo sau khi CRD tương ứng hiện diện. Muốn chủ động kiểm soát thứ tự trong một lần Argo CD sync, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt tên tệp CRD theo thứ tự chữ cái đứng trước tệp CR."
+            explanation: "Sai vì thứ tự chữ cái tên tệp không quyết định thứ tự áp dụng giữa các loại tài nguyên ở các giai đoạn sync khi chưa khai báo độ ưu tiên hay sync-wave."
+          - id: "B"
+            answer: "Chỉ thay Helm values để CR chờ CRD sau khi triển khai."
+            explanation: "Sai vì Helm values chỉ truyền tham số render template, không trực tiếp tạo rào cản chờ CRD sẵn sàng trong cùng pha đồng bộ của Argo CD nếu không gắn hook/wave."
+          - id: "C"
+            answer: "Tăng số lần retry để không cần khai báo thứ tự tài nguyên."
+            explanation: "Sai vì chỉ dựa vào retry là cơ chế bị động để lỗi rồi thử lại ngẫu nhiên, không phải cách kiểm soát thứ tự triển khai có chủ đích."
+          - id: "D"
+            answer: "Gắn sync-wave thấp cho CRD và cao hơn cho CR phụ thuộc."
+            explanation: "Đúng vì annotation argocd.argoproj.io/sync-wave cho phép gán số wave nhỏ hơn (ví dụ -1 hoặc 0) cho CRD và lớn hơn cho CR; Argo CD chỉ chuyển sang wave tiếp theo khi wave trước đã Synced và Healthy."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Secrets, RBAC, Kustomize và Tái lập Triển khai"
+    questions:
+      - index: 0
+        question: "Một Application cần dùng credential runtime nhưng repo Git không được chứa Secret plaintext. Phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Commit Kubernetes Secret dạng plaintext trong repo private có phân quyền."
+            explanation: "Sai vì dù là repo private, lưu Secret dạng plaintext trong Git vẫn làm lộ thông tin nhạy cảm trong lịch sử commit và cho mọi người hoặc CI/CD có quyền đọc repo."
+          - id: "B"
+            answer: "Dùng External Secrets hoặc Sealed Secrets với quản lý khóa."
+            explanation: "Đúng vì External Secrets Operator đồng bộ bí mật từ kho quản lý (Vault, AWS Secrets Manager...) còn Sealed Secrets mã hóa bất đối xứng chỉ cluster đích mới giải mã được, giúp không lộ plaintext trên Git."
+          - id: "C"
+            answer: "Mã hóa secret bằng Base64 rồi commit vào Helm values Git."
+            explanation: "Sai vì Base64 chỉ là phép mã hóa biểu diễn (encoding), không phải mật mã bảo mật (encryption); bất kỳ ai đọc Git đều giải mã lại plaintext tức thì."
+          - id: "D"
+            answer: "Đưa secret vào Git và ẩn log trên giao diện Argo CD."
+            explanation: "Sai vì ẩn log trên giao diện Argo CD không ngăn secret nằm dạng văn bản rõ ngay trong kho Git."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Argo CD sync thất bại với lỗi Kubernetes `Forbidden: cannot create configmaps` tại cluster đích. Nên kiểm tra điều gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quyền RBAC của danh tính Argo CD sử dụng trên cluster đích."
+            explanation: "Đúng vì lỗi Forbidden từ Kubernetes API Server cho biết tài khoản/ServiceAccount mà Argo CD Application Controller dùng để kết nối tới cluster đích thiếu quyền RBAC (create trên configmaps) ở namespace hoặc cluster tương ứng."
+          - id: "B"
+            answer: "Tăng phiên bản Helm chart để Kubernetes tự cấp thêm quyền."
+            explanation: "Sai vì nâng phiên bản Helm chart không tự cấp thêm quyền RBAC cho Argo CD trên cluster nếu tài khoản triển khai của Argo CD chưa được phân quyền."
+          - id: "C"
+            answer: "Chỉ bật selfHeal để tài khoản triển khai được thêm quyền."
+            explanation: "Sai vì selfHeal chỉ kích hoạt lại thao tác sync khi có drift, không tự động cấp thêm quyền RBAC trong Kubernetes."
+          - id: "D"
+            answer: "Tắt kiểm tra khác biệt để lỗi `Forbidden` không còn xuất hiện."
+            explanation: "Sai vì bỏ qua kiểm tra khác biệt không giải quyết việc API Server từ chối tạo tài nguyên ConfigMap khi áp dụng manifests."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Nhóm có manifests Kubernetes dùng chung nhưng staging và production khác namespace và replica. Dùng Kustomize thế nào cho phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép toàn bộ manifest sang hai repository độc lập."
+            explanation: "Sai vì sao chép sang hai repository độc lập tạo ra trùng lặp mã cấu hình, khiến việc cập nhật cấu trúc chung dễ lệch giữa staging và production."
+          - id: "B"
+            answer: "Dùng base chung cùng overlay riêng cho từng môi trường."
+            explanation: "Đúng vì mô hình base + overlays của Kustomize giữ nguyên manifests chuẩn ở base và chỉ khai báo khác biệt về namespace, replicas hoặc patch ở từng overlay riêng cho staging và production."
+          - id: "C"
+            answer: "Sửa trực tiếp base bằng CI trước mỗi lần triển khai."
+            explanation: "Sai vì cho CI sửa trực tiếp thư mục base trước khi chạy phá vỡ tính khai báo tĩnh trong Git và gây xung đột nếu staging và production cùng dùng chung nhánh."
+          - id: "D"
+            answer: "Dùng một overlay rồi sửa live state thủ công theo môi trường."
+            explanation: "Sai vì sửa live state thủ công đi ngược nguyên tắc GitOps và sẽ bị Argo CD báo OutOfSync hoặc ghi đè lại nếu bật selfHeal."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một image tag `latest` bị gắn lại với digest mới nhưng manifests Git không thay đổi. Muốn bản phát hành tái lập và truy vết được, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ tag `latest` và tăng tần suất refresh Application."
+            explanation: "Sai vì tag latest là nhãn động (mutable); dù tăng tần suất refresh, manifests Git vẫn giống nhau nên Argo CD không phát hiện thay đổi để đồng bộ hay truy vết chính xác image nào đang chạy."
+          - id: "B"
+            answer: "Pin image theo digest bất biến, cập nhật Git qua review."
+            explanation: "Đúng vì gắn image theo sha256 digest bất biến (immutable) và cập nhật giá trị digest đó vào Git qua quy trình review bảo đảm mọi lần sync đều triển khai chính xác cùng một image và truy vết được lịch sử thay đổi."
+          - id: "C"
+            answer: "Giữ image tag `latest` nhưng chỉ pin phiên bản Helm chart."
+            explanation: "Sai vì chỉ pin phiên bản Helm chart trong khi values vẫn trỏ tag latest thì container image vẫn có thể thay đổi ngầm bên dưới không kiểm soát."
+          - id: "D"
+            answer: "Chỉ bật selfHeal để Argo CD phát hiện registry đổi image."
+            explanation: "Sai vì Argo CD so sánh manifests Git với live state trên cluster, không tự kiểm tra registry để biết tag latest đã bị đẩy đè digest mới."
+        correctAnswerId: "B"

@@ -1,0 +1,752 @@
+quiz:
+  - groupID: 1
+    groupName: "Input Validation, Canonicalization và Sanitization"
+    questions:
+      - index: 0
+        question: "Input validation trong API nên xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra token còn hạn trước khi đọc body request."
+            explanation: "Sai; kiểm tra hạn token thuộc lớp xác thực (authentication), không đảm bảo kiểu dữ liệu, cấu trúc hay ràng buộc nghiệp vụ của payload request."
+          - id: "B"
+            answer: "Chỉ kiểm tra chuỗi có chứa ký tự đặc biệt hay không."
+            explanation: "Sai; chỉ chặn ký tự đặc biệt là cách làm theo denylist thô sơ, dễ bỏ sót lỗi logic nghiệp vụ và từ chối nhầm dữ liệu hợp lệ như tên có dấu nháy."
+          - id: "C"
+            answer: "Chỉ xác minh request dùng HTTPS và đúng Content-Type."
+            explanation: "Sai; HTTPS bảo vệ đường truyền và Content-Type chỉ là header khai báo định dạng, không xác minh nội dung body bên trong có hợp lệ hay không."
+          - id: "D"
+            answer: "Kiểm tra kiểu, cấu trúc, miền giá trị và rule nghiệp vụ."
+            explanation: "Đúng; input validation đầy đủ ở phía server phải xác nhận chặt kiểu dữ liệu, cấu trúc schema, miền giá trị cho phép và các quy tắc nghiệp vụ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Canonicalization có vai trò gì trước khi áp dụng validation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa dữ liệu để browser không hiển thị ký tự đặc biệt."
+            explanation: "Sai; mã hóa ký tự để trình duyệt hiển thị an toàn là output encoding ở đầu ra, không phải canonicalization trước khi validate đầu vào."
+          - id: "B"
+            answer: "Xóa mọi ký tự không phải chữ số trước khi parse."
+            explanation: "Sai; xóa toàn bộ ký tự không phải chữ số sẽ làm mất dữ liệu hợp lệ của các trường văn bản, email hoặc tên người dùng."
+          - id: "C"
+            answer: "Thay output encoding bằng một bộ lọc input toàn cục."
+            explanation: "Sai; canonicalization chỉ chuẩn hóa biểu diễn trước khi kiểm tra, hoàn toàn không thay thế được output encoding theo từng ngữ cảnh hiển thị."
+          - id: "D"
+            answer: "Chuẩn hóa biểu diễn trước khi validate và so sánh."
+            explanation: "Đúng; canonicalization đưa các dạng biểu diễn tương đương (như URL-encoding, Unicode hay đường dẫn tương đối) về một dạng chuẩn duy nhất để tránh bypass khi validate và so sánh."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao allowlist thường an toàn hơn denylist khi kiểm tra input?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ nhận định dạng và giá trị nằm trong tập dự kiến."
+            explanation: "Đúng; allowlist xác định rõ tập giá trị, định dạng hoặc ký tự hợp lệ được phép đi qua, giúp từ chối mặc định mọi biến thể payload lạ ngoài dự kiến."
+          - id: "B"
+            answer: "Chặn vài chuỗi tấn công đã biết rồi cho phép phần còn lại."
+            explanation: "Sai; đây là mô tả của denylist, vốn dễ bị vượt qua bằng các biến thể encoding, cú pháp thay thế hoặc kỹ thuật né tránh mới."
+          - id: "C"
+            answer: "Chỉ kiểm tra ký tự đầu cuối của chuỗi do client gửi."
+            explanation: "Sai; chỉ kiểm tra phần đầu và phần cuối chuỗi không thể phát hiện payload độc hại nằm ở phần thân giữa của dữ liệu."
+          - id: "D"
+            answer: "Tin dữ liệu nếu request đã được truyền qua HTTPS."
+            explanation: "Sai; HTTPS chỉ chống nghe lén và sửa đổi trên đường truyền, không chứng minh nội dung do client gửi lên là an toàn."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Sanitization khác output encoding ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sanitization xác minh danh tính; encoding quyết định quyền object."
+            explanation: "Sai; xác minh danh tính là authentication và quyết định quyền truy cập object là authorization, không phải vai trò của sanitization hay encoding."
+          - id: "B"
+            answer: "Sanitization chỉ dùng cho JSON; encoding chỉ dùng cho SQL."
+            explanation: "Sai; cả hai kỹ thuật áp dụng trên nhiều ngữ cảnh khác nhau (như HTML, URL, shell), không bị giới hạn riêng vào JSON hay SQL."
+          - id: "C"
+            answer: "Sanitizer giới hạn markup; encoding bảo vệ dữ liệu tại sink."
+            explanation: "Đúng; sanitization lọc hoặc làm sạch cấu trúc đầu vào (như giữ thẻ HTML an toàn khi cần rich text), còn output encoding vô hiệu hóa ký tự điều khiển tại từng sink xuất dữ liệu."
+          - id: "D"
+            answer: "Hai thao tác giống nhau và thay thế được cho nhau."
+            explanation: "Sai; chúng giải quyết hai mục tiêu và thời điểm kiểm soát khác nhau nên không thể dùng thay thế tùy tiện cho nhau."
+        correctAnswerId: "C"
+
+  - groupID: 2
+    groupName: "Output Encoding theo Ngữ cảnh HTML, JS, URL và JSON"
+    questions:
+      - index: 0
+        question: "Khi hiển thị dữ liệu không tin cậy trong HTML text node, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "URL-encode toàn bộ trang rồi đặt vào text node HTML."
+            explanation: "Sai; URL-encode toàn bộ trang sẽ phá vỡ cấu trúc tài liệu HTML và không phải cơ chế vô hiệu hóa thẻ trong HTML text node."
+          - id: "B"
+            answer: "Loại dấu cách và dấu câu khỏi nội dung trước khi render."
+            explanation: "Sai; xóa dấu cách và dấu câu làm hỏng nội dung văn bản hợp pháp nhưng vẫn không ngăn được thẻ `<script>` hoặc markup nguy hiểm."
+          - id: "C"
+            answer: "HTML-encode ký tự đặc biệt trước khi render text."
+            explanation: "Đúng; chuyển các ký tự như `<`, `>`, `&`, `\"` thành HTML entity giúp trình duyệt hiển thị đúng văn bản thuần thay vì phân tích thành thẻ HTML."
+          - id: "D"
+            answer: "Chỉ kiểm tra UTF-8 rồi chèn trực tiếp vào HTML."
+            explanation: "Sai; một chuỗi UTF-8 hợp lệ vẫn có thể chứa thẻ HTML và mã JavaScript gây XSS nếu đưa thẳng vào DOM."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi đưa dữ liệu vào HTML attribute, cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ encode dấu nháy đơn rồi dùng attribute không quote."
+            explanation: "Sai; attribute không đặt trong dấu nháy có thể bị thoát ngữ cảnh chỉ bằng dấu cách hoặc ký tự phân tách khác, nên chỉ encode dấu nháy đơn là không đủ."
+          - id: "B"
+            answer: "Quote attribute và encode theo ngữ cảnh attribute."
+            explanation: "Đúng; bọc giá trị attribute trong dấu nháy và áp dụng HTML attribute encoding giúp ngăn dữ liệu thoát khỏi dấu nháy để chèn thêm event handler như `onload`."
+          - id: "C"
+            answer: "JavaScript-encode toàn bộ tag trước khi gán attribute."
+            explanation: "Sai; JavaScript encoding không khớp với trình phân tích cú pháp HTML khi đọc thuộc tính thẻ, nên không ngăn được việc đóng sớm attribute."
+          - id: "D"
+            answer: "Loại dấu cách nhưng giữ nguyên dấu nháy và control character."
+            explanation: "Sai; giữ nguyên dấu nháy trong attribute có quote cho phép kẻ tấn công đóng attribute hiện tại và tiêm thêm thuộc tính hoặc mã thực thi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao không nên nối chuỗi input trực tiếp vào inline JavaScript?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Input có thể thoát literal và trở thành mã chạy."
+            explanation: "Đúng; các ký tự như dấu nháy, backslash hoặc chuỗi `</script>` có thể phá vỡ literal hoặc thoát thẻ script, biến dữ liệu thành mã JavaScript thực thi."
+          - id: "B"
+            answer: "JavaScript tự encode mọi chuỗi lấy từ HTTP request."
+            explanation: "Sai; JavaScript engine không tự động encode dữ liệu trong request; nội dung nằm trong `<script>` được parser đọc và thực thi trực tiếp."
+          - id: "C"
+            answer: "Inline script không thể đọc dữ liệu do server render."
+            explanation: "Sai; script trên trang vẫn đọc được dữ liệu từ server thông qua JSON an toàn hoặc thuộc tính `data-*` trên DOM thay vì nối chuỗi trực tiếp vào code."
+          - id: "D"
+            answer: "CORS chặn mọi script có chứa dữ liệu động từ server."
+            explanation: "Sai; CORS kiểm soát quyền đọc tài nguyên giữa các origin khác nhau, không ngăn mã JavaScript đã được nhúng vào trang thực thi."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi chèn dữ liệu vào URL query parameter, nên encode thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Encode riêng query component rồi ghép vào URL đã kiểm tra."
+            explanation: "Đúng; percent-encode riêng giá trị của từng query component ngăn ký tự như `&`, `=`, `#` làm sai lệch cấu trúc tham số, sau khi đã kiểm tra scheme và host hợp lệ."
+          - id: "B"
+            answer: "Encode toàn bộ URL sau khi ghép scheme, host và query."
+            explanation: "Sai; encode toàn bộ URL sẽ biến cả dấu `:`, `/`, `?`, `&` thành mã phần trăm, làm hỏng cấu trúc điều hướng của URL."
+          - id: "C"
+            answer: "HTML-encode giá trị rồi dùng nguyên trong query string."
+            explanation: "Sai; HTML-encode tạo ra entity (như `&amp;`) chứ không vô hiệu hóa các ký tự phân tách tham số của URI parser."
+          - id: "D"
+            answer: "Base64-encode URL để server tự xác minh đích an toàn."
+            explanation: "Sai; Base64 chỉ là phép mã hóa biểu diễn sang ASCII, không phải cơ chế xác thực hay kiểm tra allowlist đích đến an toàn."
+        correctAnswerId: "A"
+      - index: 4
+        question: "API nên tạo JSON response an toàn bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép key và value thủ công sau khi xóa dấu ngoặc kép."
+            explanation: "Sai; ghép chuỗi thủ công dễ bỏ sót việc escape các ký tự điều khiển như `\\`, `\\n`, `\\r` hoặc ký tự Unicode đặc biệt, gây hỏng cấu trúc hoặc JSON injection."
+          - id: "B"
+            answer: "Dùng JSON serializer chuẩn thay vì tự nối chuỗi JSON."
+            explanation: "Đúng; JSON serializer chuẩn tự động escape đầy đủ dấu nháy, ký tự điều khiển và bảo đảm định dạng JSON hợp lệ cho mọi kiểu dữ liệu."
+          - id: "C"
+            answer: "HTML-encode JSON rồi khai báo response là text/plain."
+            explanation: "Sai; HTML-encode làm biến dạng giá trị dữ liệu trong JSON thành entity và khai báo `text/plain` phá vỡ hợp đồng API JSON."
+          - id: "D"
+            answer: "Chuyển mọi giá trị thành chuỗi để parser khỏi kiểm tra kiểu."
+            explanation: "Sai; ép mọi field thành string làm mất kiểu dữ liệu gốc (số, boolean, null) mà vẫn không xử lý đúng vấn đề escape nếu nối chuỗi thủ công."
+        correctAnswerId: "B"
+
+  - groupID: 3
+    groupName: "Phòng chống SQL, Shell và LDAP Injection"
+    questions:
+      - index: 0
+        question: "Biện pháp chính để ngăn SQL injection trong truy vấn có tham số là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Escape dấu nháy thủ công rồi nối input vào SQL."
+            explanation: "Sai; escape thủ công dễ sót tình huống (tham số số không có nháy, charset khác biệt, wildcard) và phụ thuộc chặt vào từng hệ quản trị CSDL."
+          - id: "B"
+            answer: "Base64-encode input trước khi ghép vào câu SQL."
+            explanation: "Sai; Base64 làm thay đổi giá trị lưu trữ và tìm kiếm trong CSDL, đồng thời không phải cơ chế tách biệt mã lệnh SQL với dữ liệu."
+          - id: "C"
+            answer: "Ẩn lỗi SQL nhưng vẫn nối chuỗi query động."
+            explanation: "Sai; ẩn thông báo lỗi chỉ hạn chế error-based SQLi trên bề mặt, lỗ hổng vẫn tồn tại và có thể bị khai thác bằng blind hoặc time-based SQLi."
+          - id: "D"
+            answer: "Dùng prepared statement hoặc parameterized query."
+            explanation: "Đúng; prepared statement tách biệt hoàn toàn cấu trúc câu lệnh SQL với giá trị tham số truyền vào, bảo đảm input luôn được xử lý như dữ liệu thuần."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi gọi chương trình hệ điều hành với dữ liệu người dùng, cách nào giảm shell injection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nối input vào command string rồi quote bằng dấu nháy kép."
+            explanation: "Sai; nối chuỗi vào lệnh shell dù có bọc nháy kép vẫn dễ bị thoát ngữ cảnh qua dấu nháy kép, `$()`, backtick hoặc mở rộng biến môi trường."
+          - id: "B"
+            answer: "Dùng executable và argument array, không qua shell."
+            explanation: "Đúng; gọi trực tiếp file thực thi kèm mảng tham số mà không qua trình thông dịch shell (`/bin/sh`, `cmd.exe`) giúp các ký tự điều khiển shell không bị diễn giải thành lệnh."
+          - id: "C"
+            answer: "Base64-encode input rồi thực thi qua shell mặc định."
+            explanation: "Sai; thực thi thông qua shell mặc định khi dữ liệu được giải mã hoặc ghép vào command line vẫn tiềm ẩn rủi ro metacharacter shell."
+          - id: "D"
+            answer: "Chặn dấu chấm phẩy nhưng cho phép ký tự shell khác."
+            explanation: "Sai; denylist chỉ chặn `;` dễ dàng bị vượt qua bằng `&&`, `||`, `|`, ký tự xuống dòng hoặc `$()`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi tạo LDAP search filter từ input, cần xử lý ký tự đặc biệt ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Escape ký tự đặc biệt bằng LDAP filter builder."
+            explanation: "Đúng; sử dụng LDAP filter builder hoặc hàm escape theo chuẩn RFC 4515 để mã hóa các ký tự như `*`, `(`, `)`, `\\` và byte NUL trước khi tạo filter."
+          - id: "B"
+            answer: "URL-encode filter rồi nối trực tiếp vào biểu thức LDAP."
+            explanation: "Sai; URL-encode dùng cho URI chứ không phải quy tắc escape hex (`\\xx`) của cú pháp LDAP filter, nên vẫn có nguy cơ chèn toán tử LDAP."
+          - id: "C"
+            answer: "Chỉ xóa dấu ngoặc tròn ở đầu chuỗi input."
+            explanation: "Sai; payload LDAP injection có thể chèn dấu ngoặc đóng `)`, ký tự đại diện `*` hoặc toán tử logic ở bất kỳ vị trí nào trong chuỗi."
+          - id: "D"
+            answer: "Chuyển input sang chữ thường để vô hiệu cú pháp LDAP."
+            explanation: "Sai; chuyển chữ thường không ảnh hưởng đến các ký tự cú pháp điều khiển của LDAP như `*`, `(`, `)`, `&` hay `|`."
+        correctAnswerId: "A"
+
+  - groupID: 4
+    groupName: "Phòng vệ XSS và Rich HTML"
+    questions:
+      - index: 0
+        question: "Reflected XSS xảy ra trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Request data được phản chiếu vào HTML mà thiếu encoding."
+            explanation: "Đúng; dữ liệu từ request (như query parameter hoặc form field) được server đưa ngay vào trang HTML trả về mà không encode đúng ngữ cảnh, khiến script thực thi."
+          - id: "B"
+            answer: "Payload lưu trong database nhưng không bao giờ hiển thị."
+            explanation: "Sai; dữ liệu lưu trong database rồi hiển thị ra sau mới là Stored XSS, và nếu không bao giờ được render thì script không thể chạy trên trình duyệt."
+          - id: "C"
+            answer: "Server thực thi SQL query có parameter do client gửi."
+            explanation: "Sai; nối dữ liệu client vào câu truy vấn SQL dẫn đến lỗ hổng SQL injection ở phía database, không phải Reflected XSS."
+          - id: "D"
+            answer: "Browser chặn script vì response thiếu CORS header."
+            explanation: "Sai; CORS kiểm soát quyền chia sẻ tài nguyên giữa các origin khác nhau, không phải cơ chế gây ra Reflected XSS."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với dữ liệu lưu trong database rồi hiển thị lại, cách phòng stored XSS phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sanitize lúc ghi database rồi render trực tiếp ở mọi context."
+            explanation: "Sai; cùng một dữ liệu lưu trong DB có thể được render ở nhiều ngữ cảnh khác nhau (HTML text, attribute, JS, URL), nên xử lý một kiểu cố định lúc lưu dễ hở ở sink khác."
+          - id: "B"
+            answer: "Encode theo context mỗi lần dữ liệu được hiển thị."
+            explanation: "Đúng; lưu dữ liệu đã validate và thực hiện output encoding đúng ngữ cảnh tại mỗi điểm hiển thị giúp bảo vệ chính xác cho từng sink cụ thể."
+          - id: "C"
+            answer: "Chỉ lọc input lúc đăng nhập vì stored data đáng tin."
+            explanation: "Sai; dữ liệu lưu trữ trong DB vẫn có thể bắt nguồn từ nhiều luồng nhập liệu không tin cậy trước đó, không thể mặc định coi là an toàn."
+          - id: "D"
+            answer: "Mã hóa backup database để browser không chạy nội dung."
+            explanation: "Sai; mã hóa file backup chỉ bảo vệ dữ liệu sao lưu khi rò rỉ đĩa cứng, không tác động tới quá trình render HTML trên trình duyệt."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong DOM, API nào phù hợp để đưa chuỗi không tin cậy vào nội dung văn bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán chuỗi bằng `textContent`, không parse HTML."
+            explanation: "Đúng; `textContent` gán giá trị dưới dạng văn bản thuần túy và không kích hoạt HTML parser của trình duyệt, qua đó phòng tránh DOM-based XSS."
+          - id: "B"
+            answer: "Dùng `innerHTML` sau khi xóa riêng thẻ script."
+            explanation: "Sai; `innerHTML` luôn parse HTML nên kẻ tấn công dễ dàng bypass bộ lọc thẻ script bằng `<img onerror=...>`, `<svg onload=...>` hoặc thuộc tính sự kiện khác."
+          - id: "C"
+            answer: "Dùng `document.write` để browser tự escape chuỗi."
+            explanation: "Sai; `document.write` ghi trực tiếp chuỗi thô vào luồng HTML để trình duyệt phân tích và thực thi markup chứ không tự động escape."
+          - id: "D"
+            answer: "Dùng `eval` để parse chuỗi rồi gán vào DOM."
+            explanation: "Sai; `eval` biên dịch và chạy chuỗi dưới dạng mã JavaScript, tạo ra lỗ hổng thực thi mã tùy ý nếu nhận dữ liệu không tin cậy."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi sản phẩm cho phép người dùng gửi rich HTML, cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa thẻ script bằng regex rồi cho phép mọi tag còn lại."
+            explanation: "Sai; regex xóa thẻ script dễ bị qua mặt bởi event handler (`onerror`, `onload`), thẻ `<svg>`/`<iframe>` hoặc URL scheme `javascript:`."
+          - id: "B"
+            answer: "HTML-encode toàn bộ dù ứng dụng cần hỗ trợ rich text."
+            explanation: "Sai; HTML-encode toàn bộ sẽ hiển thị nguyên văn các thẻ định dạng như `<b>`, `<p>` thành chữ thô, làm mất chức năng rich text."
+          - id: "C"
+            answer: "Lọc tag, attribute và scheme bằng sanitizer tin cậy."
+            explanation: "Đúng; sử dụng HTML sanitizer dựa trên HTML parser theo cơ chế allowlist để chỉ giữ lại thẻ, thuộc tính và URL scheme an toàn trước khi render."
+          - id: "D"
+            answer: "Cho phép mọi tag và dựa vào CSP để làm sạch markup."
+            explanation: "Sai; CSP là lớp phòng thủ hạn chế thực thi script trên trình duyệt, không có chức năng phân tích hay lọc sạch markup HTML."
+        correctAnswerId: "C"
+
+  - groupID: 5
+    groupName: "Path Traversal, File Upload, Zip Slip và MIME Sniffing"
+    questions:
+      - index: 0
+        question: "Khi kiểm tra đường dẫn file có thể chứa `../`, thứ tự xử lý nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra chuỗi thô trước decode rồi nối vào thư mục gốc."
+            explanation: "Sai; kiểm tra chuỗi thô trước khi decode dễ bị vượt qua bằng payload mã hóa như `%2e%2e%2f` hoặc `..%5c`."
+          - id: "B"
+            answer: "Normalize và resolve path rồi xác minh nằm trong base."
+            explanation: "Đúng; cần chuẩn hóa và giải phân giải đường dẫn thực (resolve cả symlink) trước, sau đó mới kiểm tra đường dẫn đích có nằm bên trong thư mục gốc cho phép hay không."
+          - id: "C"
+            answer: "Decode lặp đến hết `%` rồi tin đường dẫn thu được."
+            explanation: "Sai; chỉ decode ký tự `%` mà không kiểm tra ranh giới thư mục gốc vẫn cho phép chuỗi `../` hợp lệ trỏ ra ngoài thư mục cho phép."
+          - id: "D"
+            answer: "Chặn `../` trước khi chuẩn hóa separator và symlink."
+            explanation: "Sai; chặn chuỗi `../` trước khi chuẩn hóa dấu phân tách (`\\` và `/`) hoặc resolve symlink vẫn có thể bị bypass qua `..\\` hoặc symlink trỏ ra ngoài base."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao chỉ tìm chuỗi `../` chưa đủ để chống path traversal?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Path traversal chỉ dùng `../` nên so khớp chuỗi là đủ."
+            explanation: "Sai; kẻ tấn công có thể sử dụng `..\\`, URL-encoding, double encoding hoặc đường dẫn tuyệt đối thay vì chỉ chuỗi `../` thuần túy."
+          - id: "B"
+            answer: "Hệ điều hành luôn chặn đường dẫn vượt thư mục ứng dụng."
+            explanation: "Sai; hệ điều hành cho phép tiến trình truy cập mọi đường dẫn nằm trong quyền hạn của tài khoản chạy ứng dụng nếu ứng dụng không tự kiểm tra ranh giới."
+          - id: "C"
+            answer: "Resolve thực tế chịu ảnh hưởng của encoding và symlink."
+            explanation: "Đúng; quá trình giải phân giải đường dẫn thực tế còn phụ thuộc vào các lớp decode encoding, dấu phân tách của hệ điều hành và liên kết symlink."
+          - id: "D"
+            answer: "URL encoding khiến đường dẫn không thể truy cập filesystem."
+            explanation: "Sai; sau khi web server hoặc ứng dụng decode URL encoding, chuỗi ký tự sẽ khôi phục thành `../` và vẫn truy cập bình thường vào filesystem."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi nhận file upload, tổ hợp kiểm tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin extension client khai báo và giữ nguyên filename gốc."
+            explanation: "Sai; extension và filename do client gửi có thể bị giả mạo tùy ý để tải lên mã thực thi hoặc gây lỗi đường dẫn lưu trữ."
+          - id: "B"
+            answer: "Chỉ kiểm tra MIME header mà không đọc file bytes."
+            explanation: "Sai; header `Content-Type` trong request multipart hoàn toàn do client tự đặt, không bảo đảm nội dung nhị phân thực sự của file."
+          - id: "C"
+            answer: "Kiểm extension, bytes thực, kích thước và tên lưu."
+            explanation: "Đúng; cần kết hợp allowlist extension, kiểm tra magic bytes/cấu trúc thực của file, giới hạn kích thước và tự sinh tên file lưu trữ mới phía server."
+          - id: "D"
+            answer: "Quét antivirus một lần rồi nhận mọi loại file."
+            explanation: "Sai; antivirus không thay thế được kiểm soát loại file, kích thước và có thể bỏ sót file mới hoặc script hợp lệ về cú pháp như HTML/SVG."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để giảm rủi ro khi phục vụ file người dùng upload, nên lưu và phân phối thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu trong thư mục thực thi để URL file dễ truy cập."
+            explanation: "Sai; lưu trong thư mục thực thi của web server có thể khiến file do người dùng tải lên bị server biên dịch và thực thi như mã backend."
+          - id: "B"
+            answer: "Lưu ngoài web root hoặc origin riêng có kiểm soát."
+            explanation: "Đúng; lưu ngoài web root hoặc phục vụ qua một origin/domain tách biệt cùng header kiểm soát giúp cô lập cả rủi ro thực thi phía server lẫn XSS cùng origin."
+          - id: "C"
+            answer: "Dùng filename client gửi làm đường dẫn public trực tiếp."
+            explanation: "Sai; dùng nguyên tên file từ client làm đường dẫn public dễ dẫn đến path traversal, ghi đè file hoặc xung đột tên."
+          - id: "D"
+            answer: "Phục vụ mọi file inline để browser tự nhận diện nội dung."
+            explanation: "Sai; phục vụ inline khiến trình duyệt mở và diễn giải trực tiếp file HTML/SVG hoặc tài liệu có script ngay trên origin của ứng dụng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Giải nén archive do người dùng cung cấp cần ngăn kiểu tấn công nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SQL injection do tên archive được nối vào query."
+            explanation: "Sai; SQLi chỉ xảy ra nếu tên file bị nối vào câu SQL không tham số hóa, không phải rủi ro đặc trưng của thao tác giải nén archive ra hệ thống tệp."
+          - id: "B"
+            answer: "CSRF do archive chứa nhiều entry trùng tên."
+            explanation: "Sai; CSRF là tấn công giả mạo yêu cầu từ trình duyệt người dùng, không liên quan đến các entry trùng tên trong file nén."
+          - id: "C"
+            answer: "Zip Slip cho phép entry thoát khỏi thư mục giải nén."
+            explanation: "Đúng; Zip Slip xảy ra khi đường dẫn của entry trong file zip/tar chứa chuỗi traversal (`../`), khiến bộ giải nén ghi đè file ra ngoài thư mục đích."
+          - id: "D"
+            answer: "Session fixation do archive giữ cookie người tải."
+            explanation: "Sai; session fixation liên quan đến việc tái sử dụng session ID khi đăng nhập, không phát sinh từ quá trình giải nén file archive."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao SVG hoặc HTML upload cần được xem là nội dung có thể thực thi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SVG và HTML luôn là ảnh tĩnh nên không thể thực thi."
+            explanation: "Sai; dù SVG thường dùng cho đồ họa vector, đặc tả SVG và HTML đều cho phép nhúng thẻ `<script>` và các thuộc tính sự kiện."
+          - id: "B"
+            answer: "Chỉ file JavaScript mới có thể chạy mã trong browser."
+            explanation: "Sai; trình duyệt cũng thực thi JavaScript nằm bên trong tài liệu HTML, SVG hoặc các định dạng hỗ trợ scripting khi tải trực tiếp."
+          - id: "C"
+            answer: "HTTPS tự vô hiệu script nhúng trong file người dùng tải."
+            explanation: "Sai; HTTPS chỉ mã hóa đường truyền, không ngăn trình duyệt thực thi mã JavaScript hợp lệ nằm bên trong file HTML hoặc SVG."
+          - id: "D"
+            answer: "Có thể chứa script được browser diễn giải."
+            explanation: "Đúng; file HTML và SVG có thể chứa `<script>` hoặc event handler và sẽ được trình duyệt diễn giải, thực thi trong origin phục vụ file nếu mở trực tiếp."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Header `X-Content-Type-Options: nosniff` hỗ trợ kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa response body để proxy không đọc được nội dung."
+            explanation: "Sai; header này không mã hóa nội dung phản hồi; việc bảo mật đường truyền khỏi nghe lén do TLS/HTTPS đảm nhận."
+          - id: "B"
+            answer: "Xác thực upload dựa trên extension của filename."
+            explanation: "Sai; `X-Content-Type-Options` là header ở chiều response trả về trình duyệt, không tham gia kiểm tra extension lúc upload."
+          - id: "C"
+            answer: "Ngăn client gửi request có Content-Type ngoài allowlist."
+            explanation: "Sai; đây là chỉ thị dành cho trình duyệt khi đọc HTTP response từ server, không lọc `Content-Type` của HTTP request gửi lên."
+          - id: "D"
+            answer: "Ngăn browser MIME-sniff sang loại nội dung khác."
+            explanation: "Đúng; `nosniff` yêu cầu trình duyệt tuân thủ đúng `Content-Type` do server khai báo, tránh tự suy đoán (MIME-sniff) dữ liệu văn bản hoặc ảnh thành HTML/script."
+        correctAnswerId: "D"
+
+  - groupID: 6
+    groupName: "Bảo mật Log, API Response và Export Dữ liệu"
+    questions:
+      - index: 0
+        question: "Log injection qua CR/LF có thể được giảm thiểu bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Structured log và encode CR/LF trong field không tin cậy."
+            explanation: "Đúng; dùng structured logging (như JSON) kết hợp encode hoặc loại bỏ ký tự xuống dòng `\\r`, `\\n` trong dữ liệu đầu vào giúp giữ nguyên ranh giới từng bản ghi log."
+          - id: "B"
+            answer: "Nối nguyên input vào log vì log file không được browser render."
+            explanation: "Sai; dù không chạy trên trình duyệt, kẻ tấn công vẫn có thể chèn ký tự xuống dòng để giả mạo bản ghi log, gây nhiễu điều tra hoặc tấn công công cụ đọc log."
+          - id: "C"
+            answer: "Chỉ thay dấu nháy kép vì CR/LF không giả mạo record."
+            explanation: "Sai; chính ký tự CR/LF là dấu hiệu phân tách dòng tạo record mới trong text log; chỉ thay dấu nháy kép không ngăn được giả mạo dòng log."
+          - id: "D"
+            answer: "Base64 toàn bộ log line rồi bỏ qua ranh giới record."
+            explanation: "Sai; mã hóa toàn bộ dòng log nhưng không tách biệt field vẫn không bảo vệ được cấu trúc từng trường nếu input phá vỡ định dạng trước đó."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Log ứng dụng nên xử lý access token và mật khẩu ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Redact token, password và dữ liệu nhạy cảm khỏi log."
+            explanation: "Đúng; loại bỏ hoặc che mờ (redact/mask) token, mật khẩu và thông tin nhạy cảm trước khi ghi để tránh lộ bí mật xác thực qua hệ thống tập trung log."
+          - id: "B"
+            answer: "Ghi đầy đủ token và password để hỗ trợ điều tra sau này."
+            explanation: "Sai; lưu nguyên văn mật khẩu và token trong log tạo ra rủi ro lộ chiếm tài khoản nghiêm trọng đối với mọi bên có quyền truy cập log."
+          - id: "C"
+            answer: "Chỉ che token trong response, log nội bộ giữ nguyên."
+            explanation: "Sai; log nội bộ thường được thu thập về hệ thống tập trung, sao lưu hoặc chia sẻ cho nhiều nhóm vận hành nên vẫn là bề mặt rò rỉ bí mật lớn."
+          - id: "D"
+            answer: "Hash log line sau khi ghi để secret không còn bị lộ."
+            explanation: "Sai; xử lý sau khi đã ghi ra file hoặc stream khiến dữ liệu nhạy cảm kịp tồn tại ở dạng rõ trên đĩa tạm hoặc bộ đệm trước khi bị thay đổi."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi API gặp lỗi nội bộ, response nào an toàn hơn cho client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả stack trace, SQL và đường dẫn nội bộ cho caller."
+            explanation: "Sai; trả stack trace, câu SQL hay đường dẫn hệ thống giúp kẻ tấn công thu thập thông tin chi tiết về kiến trúc và điểm yếu backend."
+          - id: "B"
+            answer: "Thông điệp an toàn cho client; chi tiết giữ trong log."
+            explanation: "Đúng; trả thông báo lỗi tổng quát an toàn (kèm mã tham chiếu lỗi) cho client, còn chi tiết kỹ thuật và stack trace được ghi vào log nội bộ để điều tra."
+          - id: "C"
+            answer: "Trả nguyên exception message để client sửa backend."
+            explanation: "Sai; thông điệp exception gốc thường chứa chi tiết nhạy cảm như tên bảng, chuỗi kết nối hoặc lỗi thư viện nội bộ, đồng thời client không phải bên sửa backend."
+          - id: "D"
+            answer: "Trả HTTP 200 cùng lỗi nội bộ dưới dạng HTML."
+            explanation: "Sai; dùng HTTP 200 cho lỗi làm sai lệch trạng thái xử lý API và trả lỗi dưới dạng HTML có nguy cơ vừa lộ chi tiết vừa phát sinh XSS."
+        correctAnswerId: "B"
+      - index: 3
+        question: "JSON serializer có làm chuỗi JSON an toàn khi chèn vào HTML script context không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; mọi JSON string đều vô hiệu HTML và JavaScript khi nhúng."
+            explanation: "Sai; chuỗi `</script>` hoàn toàn hợp lệ trong JSON chuẩn nhưng khi đặt vào trong thẻ `<script>` sẽ đóng sớm thẻ này và gây XSS."
+          - id: "B"
+            answer: "Có; `application/json` khiến browser không thể parse nội dung khác."
+            explanation: "Sai; header `application/json` chỉ áp dụng cho HTTP response JSON độc lập, không bảo vệ nội dung khi JSON được nhúng thẳng vào trong tài liệu HTML."
+          - id: "C"
+            answer: "JSON encoding không làm an toàn chuỗi ở HTML/JS sink."
+            explanation: "Đúng; JSON serializer chỉ đảm bảo cú pháp JSON, không tự thoát các trình tự nguy hiểm cho HTML/JS context như `</script>`, `<`, `>` hay `U+2028`/`U+2029` khi nhúng inline."
+          - id: "D"
+            answer: "Không; JSON serializer chỉ hỗ trợ payload ASCII."
+            explanation: "Sai; JSON serializer hỗ trợ đầy đủ Unicode UTF-8; vấn đề nằm ở sự khác biệt giữa ngữ pháp JSON và HTML/JavaScript parser chứ không phải giới hạn ASCII."
+        correctAnswerId: "C"
+      - index: 4
+        question: "CSV export có thể gây rủi ro gì khi ô dữ liệu bắt đầu bằng ký tự công thức?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SQL injection vì CSV parser thực thi truy vấn trên database."
+            explanation: "Sai; file CSV xuất ra cho người dùng tải về không gửi truy vấn trực tiếp vào database để gây SQL injection."
+          - id: "B"
+            answer: "XSS trực tiếp trong mọi trình duyệt khi mở file CSV."
+            explanation: "Sai; rủi ro từ ký tự đầu ô như `=`, `+`, `-`, `@` xảy ra khi file được mở bằng phần mềm bảng tính, không phải XSS trên mọi trình duyệt."
+          - id: "C"
+            answer: "Ô CSV có thể bị ứng dụng bảng tính chạy như formula."
+            explanation: "Đúng; ô bắt đầu bằng `=`, `+`, `-`, `@`, ký tự tab hoặc xuống dòng có thể bị Excel hoặc phần mềm bảng tính diễn giải thành công thức (CSV/Formula Injection) và chạy lệnh trên máy người dùng."
+          - id: "D"
+            answer: "Path traversal vì dấu bằng đổi thư mục lưu file."
+            explanation: "Sai; ký tự dấu bằng `=` ở đầu nội dung ô CSV không làm thay đổi đường dẫn thư mục lưu file trên hệ thống tập tin."
+        correctAnswerId: "C"
+
+  - groupID: 7
+    groupName: "ReDoS, Parser Policy, Giới hạn Input và Biên Kiểm tra"
+    questions:
+      - index: 0
+        question: "Regex validation có thể dẫn đến ReDoS trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Input chứa Unicode hợp lệ nhưng không thuộc ASCII."
+            explanation: "Sai; bản thân ký tự Unicode hợp lệ không gây bùng nổ thời gian xử lý nếu biểu thức chính quy không có cấu trúc lặp mơ hồ."
+          - id: "B"
+            answer: "Regex backtracking có thể gây thời gian xử lý cực lớn."
+            explanation: "Đúng; biểu thức chính quy có lượng từ lồng nhau hoặc nhánh lặp mơ hồ trên engine backtracking có thể tốn thời gian hàm mũ khi gặp chuỗi đầu vào đặc biệt (catastrophic backtracking)."
+          - id: "C"
+            answer: "Input có nhiều field optional được schema cho phép."
+            explanation: "Sai; việc schema có nhiều trường tùy chọn không tự gây treo engine regex nếu từng mẫu kiểm tra và kích thước payload được giới hạn hợp lý."
+          - id: "D"
+            answer: "Input dùng UTF-8 thay vì UTF-16 để truyền dữ liệu."
+            explanation: "Sai; chuẩn mã hóa truyền tải UTF-8 hay UTF-16 không phải nguyên nhân gây ReDoS; lỗ hổng xuất phát từ thuật toán backtracking của regex."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi JSON hoặc query string có nhiều giá trị cho cùng một key, server nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn ngẫu nhiên một giá trị để phân tán request tới handler."
+            explanation: "Sai; chọn ngẫu nhiên tạo ra hành vi bất định và mở ra kẽ hở HTTP Parameter Pollution giữa lớp kiểm tra bảo mật và lớp xử lý."
+          - id: "B"
+            answer: "Gộp mọi giá trị thành chuỗi rồi dùng giá trị đầu tiên."
+            explanation: "Sai; hành vi xử lý mập mờ dễ khiến gateway/WAF đọc một giá trị khác với backend, dẫn tới vượt qua kiểm soát đầu vào."
+          - id: "C"
+            answer: "Tin parser gọi sau cùng sẽ tự hợp nhất kết quả."
+            explanation: "Sai; các parser JSON hoặc query string khác nhau có cách xử lý trùng key khác nhau (lấy đầu, lấy cuối hoặc tạo mảng), nên tin mặc định rất nguy hiểm."
+          - id: "D"
+            answer: "Reject duplicate keys hoặc định nghĩa policy duy nhất."
+            explanation: "Đúng; từ chối khóa trùng lặp hoặc quy định một policy nhất quán trên toàn bộ pipeline giúp ngăn chặn xung đột phân tích tham số giữa các thành phần."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao cần giới hạn kích thước, độ sâu và số phần tử của input?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm mọi request được xử lý trong một thread duy nhất."
+            explanation: "Sai; giới hạn kích thước và độ sâu dữ liệu không nhằm mục đích ép toàn bộ ứng dụng chạy trên một thread đơn."
+          - id: "B"
+            answer: "Giảm số lần kiểm tra quyền vì input có kích thước nhỏ."
+            explanation: "Sai; kiểm tra phân quyền phụ thuộc vào danh tính và quyền hạn của caller trên tài nguyên, không giảm bớt dù payload nhỏ."
+          - id: "C"
+            answer: "Ngăn parser và downstream tiêu tốn CPU, RAM hoặc I/O quá mức."
+            explanation: "Đúng; giới hạn kích thước payload, độ sâu lồng nhau và số phần tử giúp ngăn chặn tấn công từ chối dịch vụ làm cạn kiệt bộ nhớ, stack, CPU hoặc băng thông I/O."
+          - id: "D"
+            answer: "Ngăn browser cache response khi request có nhiều phần tử."
+            explanation: "Sai; hành vi lưu cache của trình duyệt phụ thuộc vào phương thức HTTP và các header như `Cache-Control`, không phụ thuộc số phần tử input."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Unicode normalization hữu ích thế nào trong kiểm tra và so sánh input?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mọi Unicode thành ASCII bằng cách xóa dấu."
+            explanation: "Sai; Unicode normalization (như NFC/NFKC) chuẩn hóa các dạng tổ hợp code point tương đương về một dạng thống nhất chứ không xóa dấu hay ép về ASCII."
+          - id: "B"
+            answer: "Dùng byte length thay cho quy tắc ký tự với mọi chuỗi."
+            explanation: "Sai; đo độ dài theo byte với chuỗi đa byte dễ gây cắt cụt sai ranh giới ký tự hoặc sai lệch quy tắc độ dài văn bản."
+          - id: "C"
+            answer: "Bỏ normalization vì chuỗi nhìn giống luôn có cùng bytes."
+            explanation: "Sai; trong Unicode, nhiều chuỗi hiển thị giống hệt nhau có thể có chuỗi code point/byte khác nhau (ví dụ ký tự dựng sẵn so với ký tự tổ hợp)."
+          - id: "D"
+            answer: "Chuẩn hóa Unicode trước khi so sánh và áp dụng rule."
+            explanation: "Đúng; đưa Unicode về dạng chuẩn thống nhất trước khi so khớp hoặc kiểm tra rule giúp ngăn kẻ tấn công dùng biến thể ký tự tương đương để lách bộ lọc hoặc tạo bản ghi trùng giả."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Client-side validation có thay thế được validation phía server không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; browser validate nên API có thể tin mọi request."
+            explanation: "Sai; kẻ tấn công có thể bỏ qua hoàn toàn code JavaScript trên trình duyệt và gửi request trực tiếp tới API bằng `curl` hoặc proxy."
+          - id: "B"
+            answer: "Có; hai bên dùng cùng schema thì server khỏi kiểm tra."
+            explanation: "Sai; dù dùng chung schema, client nằm ngoài vùng kiểm soát tin cậy nên server không thể mặc nhiên tin dữ liệu chưa tự xác minh lại."
+          - id: "C"
+            answer: "Không; server chỉ cần xác nhận request dùng HTTPS."
+            explanation: "Sai; HTTPS chỉ bảo vệ đường truyền trước tác nhân bên ngoài chứ không ngăn chính client gửi dữ liệu sai lệch hoặc độc hại lên server."
+          - id: "D"
+            answer: "Server phải tự validate; client check chỉ hỗ trợ UX."
+            explanation: "Đúng; kiểm tra ở client chỉ giúp phản hồi tức thì cho trải nghiệm người dùng, còn server bắt buộc phải tự validate để bảo đảm an toàn và tính đúng đắn."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Validation hợp lệ có đồng nghĩa caller được phép thao tác trên tài nguyên không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; dữ liệu hợp lệ đồng nghĩa caller được sửa object."
+            explanation: "Sai; một request có ID và tham số hợp lệ đúng chuẩn vẫn có thể thuộc về tài nguyên của người dùng khác (lỗ hổng IDOR/BOLA)."
+          - id: "B"
+            answer: "Dữ liệu hợp lệ không tự cấp quyền truy cập tài nguyên."
+            explanation: "Đúng; input validation chỉ xác nhận tính hợp lệ của dữ liệu đầu vào, còn quyền truy cập hay chỉnh sửa tài nguyên phải được kiểm tra độc lập ở lớp authorization."
+          - id: "C"
+            answer: "Có; schema xác định role và quyền của người gửi."
+            explanation: "Sai; schema chỉ kiểm tra cấu trúc và kiểu dữ liệu của payload, không xác thực vai trò hay quyền sở hữu tài nguyên của caller."
+          - id: "D"
+            answer: "Không; authorization chỉ cần cho endpoint quản trị."
+            explanation: "Sai; mọi endpoint truy cập hoặc thay đổi tài nguyên người dùng đều cần kiểm tra phân quyền, không chỉ riêng các API quản trị."
+        correctAnswerId: "B"
+
+  - groupID: 8
+    groupName: "Template Engine, CSP, Kiểm thử và Nguyên tắc Tổng hợp"
+    questions:
+      - index: 0
+        question: "Trong template engine, vì sao không nên đánh dấu tùy tiện chuỗi input là safe?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Template engine luôn escape lại chuỗi safe trước khi render."
+            explanation: "Sai; đánh dấu chuỗi là safe (như `safe`, `raw`, `html_safe`) chính là chỉ thị yêu cầu template engine bỏ qua cơ chế auto-escaping mặc định."
+          - id: "B"
+            answer: "Safe marker có thể tắt auto-escaping và tạo XSS."
+            explanation: "Đúng; việc gắn safe marker làm tắt auto-escaping của template engine, nên nếu dữ liệu chưa được sanitize chuẩn xác sẽ đưa thẳng markup/script độc hại ra HTML gây XSS."
+          - id: "C"
+            answer: "Safe marker chỉ ảnh hưởng màu sắc và kiểu chữ."
+            explanation: "Sai; safe marker quyết định việc giữ nguyên mã HTML thô thay vì escape, ảnh hưởng trực tiếp tới bảo mật chứ không chỉ định dạng hiển thị."
+          - id: "D"
+            answer: "Safe marker tự xác minh người dùng đã có quyền."
+            explanation: "Sai; safe marker là cờ điều khiển cơ chế escape khi render template, không thực hiện bất kỳ kiểm tra xác thực hay phân quyền nào."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Content Security Policy giúp bảo vệ ứng dụng web theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Policy browser hạn chế nguồn script và hành vi."
+            explanation: "Đúng; CSP là chính sách do trình duyệt thực thi nhằm giới hạn các nguồn được phép tải script, style, kết nối và chặn inline script hoặc `eval` trái phép để giảm tác hại XSS."
+          - id: "B"
+            answer: "Thay thế output encoding cho mọi HTML context."
+            explanation: "Sai; CSP chỉ đóng vai trò lớp phòng thủ chiều sâu (defense-in-depth), hoàn toàn không thay thế được output encoding đúng ngữ cảnh tại sink."
+          - id: "C"
+            answer: "Xác thực user trước khi API đọc hoặc sửa object."
+            explanation: "Sai; xác thực và phân quyền API thuộc trách nhiệm của backend, không phải chức năng của header CSP trên trình duyệt."
+          - id: "D"
+            answer: "Mã hóa file upload để loại bỏ script độc hại."
+            explanation: "Sai; CSP không mã hóa hay sửa đổi nội dung file người dùng tải lên."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao output encoding phải được chọn theo context nơi dữ liệu được render?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một bộ HTML escaping duy nhất an toàn cho mọi sink."
+            explanation: "Sai; HTML entity encoding bảo vệ HTML text node nhưng không bảo vệ đúng ngữ cảnh JavaScript, URL hoặc CSS và còn làm biến dạng dữ liệu."
+          - id: "B"
+            answer: "Validation lúc nhận dữ liệu đủ loại bỏ nguy cơ khi render."
+            explanation: "Sai; nhiều ký tự hợp lệ trong dữ liệu bình thường (như dấu nháy, `&`, `=`) vẫn có thể phá vỡ cú pháp tại các sink đầu ra khác nhau nếu không encode đúng."
+          - id: "C"
+            answer: "Chỉ encode `<` vì các context khác dùng cùng parser."
+            explanation: "Sai; các ngữ cảnh như HTML attribute, JS string, URL hay CSS dùng các trình phân tích cú pháp với bộ ký tự điều khiển khác nhau chứ không chỉ dấu `<`."
+          - id: "D"
+            answer: "Encoding phụ thuộc parser và context tại điểm render."
+            explanation: "Đúng; vì trình duyệt và các hệ thống đích sử dụng những parser khác nhau cho từng ngữ cảnh (HTML, attribute, JS, URL, JSON), cách encode phải khớp với parser tại sink đó."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Kiểm thử XSS và injection nên bao gồm cách tiếp cận nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thử chuỗi script trong một trang HTML tĩnh."
+            explanation: "Sai; chỉ thử `<script>` trên một trang tĩnh sẽ bỏ sót các lỗ hổng trong attribute, JavaScript, URL, DOM sink hoặc SQL, shell và LDAP ở backend."
+          - id: "B"
+            answer: "Chỉ quét dependency vì XSS luôn do thư viện cũ."
+            explanation: "Sai; công cụ quét dependency chỉ phát hiện lỗ hổng đã biết trong thư viện bên thứ ba, không phát hiện lỗi xử lý input/output do mã ứng dụng tự viết."
+          - id: "C"
+            answer: "Chỉ kiểm response status mà không xem dữ liệu được render."
+            explanation: "Sai; mã trạng thái HTTP không cho biết payload đã được encode an toàn hay đã bị parser diễn giải tại sink đầu ra."
+          - id: "D"
+            answer: "Thử payload ở từng context và đường đi dữ liệu."
+            explanation: "Đúng; cần kiểm thử có hệ thống theo từng luồng dữ liệu từ source tới sink với các payload đặc trưng cho từng ngữ cảnh HTML, JS, URL, SQL, shell, đường dẫn file và log."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Property-based hoặc fuzz testing giúp ích gì cho input handling?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh nhiều input để tìm edge case và invariant bị phá."
+            explanation: "Đúng; các kỹ thuật này tự động tạo đa dạng dữ liệu biên, chuỗi dị dạng và tổ hợp bất thường để phát hiện lỗi parser, crash hoặc invariant bị vi phạm."
+          - id: "B"
+            answer: "Thay hoàn toàn review thủ công và kiểm thử phân quyền."
+            explanation: "Sai; fuzz testing giúp mở rộng độ phủ đầu vào nhưng không thay thế được đánh giá thiết kế bảo mật, code review logic nghiệp vụ và kiểm thử phân quyền."
+          - id: "C"
+            answer: "Chỉ tạo chuỗi ASCII ngẫu nhiên để kiểm tra giao diện."
+            explanation: "Sai; fuzzing hiệu quả khi sinh cả dữ liệu nhị phân, Unicode đặc biệt, độ dài lớn và ký tự điều khiển cho parser/backend chứ không chỉ chuỗi ASCII cho giao diện."
+          - id: "D"
+            answer: "Chứng minh không còn lỗ hổng nếu fuzz chạy đủ lâu."
+            explanation: "Sai; fuzzing chỉ có thể phát hiện lỗi khi tìm thấy đầu vào gây sai phạm, không thể chứng minh tuyệt đối phần mềm hoàn toàn không còn lỗ hổng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi đưa dữ liệu không tin cậy vào log, API response và shell command, nguyên tắc chung nào cần áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lọc ký tự nguy hiểm một lần rồi dùng lại mọi nơi."
+            explanation: "Sai; lọc một lần tại đầu vào không phù hợp cho mọi sink vì log, JSON API và shell command có tập ký tự điều khiển và cú pháp phân tích hoàn toàn khác nhau."
+          - id: "B"
+            answer: "Tin dữ liệu từ API vì log và shell đều là thành phần nội bộ."
+            explanation: "Sai; dữ liệu đi qua API thường bắt nguồn từ client không tin cậy nên vẫn có thể mang payload tấn công vào log nội bộ, shell command hoặc consumer đọc response."
+          - id: "C"
+            answer: "Kiểm soát dữ liệu theo ngữ cảnh và tránh coi input là mã."
+            explanation: "Đúng; luôn tách biệt dữ liệu khỏi mã/cú pháp điều khiển (dùng argument array, JSON serializer, structured logging) và áp dụng encoding/kiểm soát đúng theo từng ngữ cảnh đích."
+          - id: "D"
+            answer: "Base64 mọi input trước khi gửi tới log, API và shell."
+            explanation: "Sai; Base64 làm biến dạng dữ liệu hiển thị và giá trị xử lý thực tế trong API hay tham số lệnh, đồng thời không giải quyết bài toán kiểm soát đầu vào theo ngữ cảnh."
+        correctAnswerId: "C"

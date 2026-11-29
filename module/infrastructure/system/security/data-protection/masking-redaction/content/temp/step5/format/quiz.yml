@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Kỹ thuật Masking, Redaction, Tokenization và Khử định danh"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của data masking trong giao diện là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa bản ghi khỏi hệ thống nguồn và mọi bản sao lưu."
+            explanation: "Sai. Xóa bản ghi khỏi hệ thống nguồn và backup là hủy dữ liệu (data erasure/deletion), làm mất dữ liệu phục vụ nghiệp vụ chính."
+          - id: "B"
+            answer: "Che bớt giá trị khi người xem không cần toàn bộ."
+            explanation: "Đúng. Data masking trong giao diện nhằm che khuất một phần hoặc thay thế giá trị nhạy cảm hiển thị (ví dụ `****-1234`) theo nguyên tắc tối thiểu hóa thông tin khi người xem không cần đọc toàn bộ giá trị gốc."
+          - id: "C"
+            answer: "Thay giá trị bằng token có thể tra cứu trong vault."
+            explanation: "Sai. Thay giá trị bằng token lưu ánh xạ trong vault là kỹ thuật tokenization dùng để cô lập dữ liệu nhạy cảm khi lưu trữ/truyền giữa hệ thống, không phải mục tiêu chính của masking trên UI."
+          - id: "D"
+            answer: "Biến dữ liệu thành thống kê không còn liên hệ cá nhân."
+            explanation: "Sai. Biến đổi thành thống kê không còn liên hệ cá nhân là khử định danh/ẩn danh hóa (anonymization) phục vụ phân tích dữ liệu lớn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một báo cáo cần che số điện thoại nhưng vẫn giữ bốn số cuối. Cách phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên số điện thoại và chỉ ẩn nhãn trường dữ liệu."
+            explanation: "Sai. Ẩn nhãn trường mà giữ nguyên toàn bộ số điện thoại vẫn làm lộ trực tiếp dữ liệu định danh cá nhân (PII)."
+          - id: "B"
+            answer: "Xóa số điện thoại khỏi bản ghi trước khi tạo báo cáo."
+            explanation: "Sai. Xóa hoàn toàn số điện thoại khiến nhân viên hoặc người đọc báo cáo mất luôn 4 số cuối cần thiết để đối chiếu xác nhận."
+          - id: "C"
+            answer: "Áp dụng quy tắc hiển thị chỉ giữ lại phần đuôi được phép."
+            explanation: "Đúng. Kỹ thuật partial masking (ví dụ `***-***-6789`) chỉ giữ lại phần đuôi tối thiểu phục vụ nhận diện/đối soát và che toàn bộ phần còn lại."
+          - id: "D"
+            answer: "Thay số điện thoại bằng mã ngẫu nhiên trong toàn bộ cơ sở dữ liệu."
+            explanation: "Sai. Ghi đè mã ngẫu nhiên vào toàn bộ cơ sở dữ liệu gốc sẽ phá hỏng dữ liệu liên lạc thật dùng cho nghiệp vụ sản xuất."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi phát hành bản PDF ra bên ngoài, redaction cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt hình chữ nhật đen lên chữ nhưng giữ nguyên lớp văn bản."
+            explanation: "Sai. Chỉ vẽ hình chữ nhật đen đè lên trên mà giữ nguyên text layer bên dưới là lỗi redaction kinh điển: bất kỳ ai cũng có thể copy-paste hoặc trích xuất lại văn bản gốc."
+          - id: "B"
+            answer: "Ẩn lớp hiển thị trong trình đọc nhưng giữ nội dung gốc."
+            explanation: "Sai. Ẩn lớp hiển thị (layer visibility) không xóa nội dung khỏi cấu trúc tệp PDF, người nhận vẫn mở được lớp ẩn bằng trình chỉnh sửa PDF."
+          - id: "C"
+            answer: "Đổi tên tệp và metadata mà không sửa phần nội dung."
+            explanation: "Sai. Chỉ đổi tên file và metadata không loại bỏ thông tin nhạy cảm nằm bên trong nội dung các trang tài liệu."
+          - id: "D"
+            answer: "Loại nội dung nhạy cảm khỏi phần dữ liệu PDF phát hành."
+            explanation: "Đúng. Redaction đúng chuẩn trên PDF phải loại bỏ vĩnh viễn chuỗi văn bản, đối tượng đồ họa, metadata, chú thích và lịch sử sửa đổi chứa dữ liệu nhạy cảm khỏi cấu trúc tệp phát hành."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Tokenization khác masking thông thường ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay giá trị bằng token có ánh xạ được bảo vệ."
+            explanation: "Đúng. Tokenization thay thế dữ liệu nhạy cảm bằng một token thay thế (surrogate) không mang giá trị nội tại và lưu bảng ánh xạ (hoặc cơ chế detokenize được bảo vệ) trong hệ thống tách biệt như token vault."
+          - id: "B"
+            answer: "Xóa dữ liệu gốc và không giữ bất kỳ ánh xạ nào."
+            explanation: "Sai. Masking không giữ ánh xạ hoặc xóa vĩnh viễn mới mang tính một chiều, còn tokenization cho phép hoàn nguyên có kiểm soát thông qua vault hoặc thuật toán."
+          - id: "C"
+            answer: "Mã hóa dữ liệu bằng khóa có thể giải mã trực tiếp."
+            explanation: "Sai. Mã hóa trực tiếp dùng khóa mật mã trên dữ liệu đầu vào (encryption), còn tokenization truyền thống thay thế bằng giá trị ngẫu nhiên/ánh xạ qua vault để giảm phạm vi tuân thủ (như PCI-DSS)."
+          - id: "D"
+            answer: "Chỉ che ký tự trên màn hình trong lúc hiển thị dữ liệu."
+            explanation: "Sai. Che ký tự trên màn hình là masking ở tầng hiển thị, không thay thế giá trị dữ liệu trong luồng lưu trữ hay trao đổi liên hệ thống."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Kho token vault cần được bảo vệ chủ yếu vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó tự động ẩn mọi trường dữ liệu trong API response."
+            explanation: "Sai. Token vault không tự động che trường dữ liệu trong API response của các dịch vụ ngoài."
+          - id: "B"
+            answer: "Nó chỉ chứa token ngẫu nhiên nên không có dữ liệu nhạy cảm."
+            explanation: "Sai. Bản thân token ở ngoài là ngẫu nhiên, nhưng bên trong vault lưu chính dữ liệu gốc nhạy cảm để ánh xạ ngược."
+          - id: "C"
+            answer: "Nó lưu ánh xạ cho phép liên kết token về dữ liệu gốc."
+            explanation: "Đúng. Token vault tập trung toàn bộ bảng ánh xạ giữa token và dữ liệu thật nhạy cảm (như số thẻ, CCCD); nếu vault bị xâm nhập, kẻ tấn công có thể detokenize hàng loạt."
+          - id: "D"
+            answer: "Nó thay thế hoàn toàn kiểm soát truy cập ở hệ thống nguồn."
+            explanation: "Sai. Token vault là thành phần lưu trữ/ánh xạ bảo vệ dữ liệu, không thay thế phân quyền nghiệp vụ tại từng hệ thống nguồn."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Hai hệ thống cần tạo cùng token cho một khách hàng để đối soát. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên dữ liệu gốc và chỉ đổi tên trường khi trao đổi."
+            explanation: "Sai. Trao đổi trực tiếp dữ liệu gốc nhạy cảm làm tăng phạm vi lộ dữ liệu khi một trong hai hệ thống hoặc kênh truyền bị ảnh hưởng."
+          - id: "B"
+            answer: "Dùng token nhất quán theo phạm vi, có kiểm soát quyền."
+            explanation: "Đúng. Sử dụng deterministic/consistent token theo phạm vi định sẵn (ví dụ chung một tokenization scope/key giữa hai hệ thống đối soát, nhưng tách biệt khỏi phạm vi khác) kèm phân quyền chặt chẽ giúp so khớp chính xác mà không lộ giá trị gốc."
+          - id: "C"
+            answer: "Dùng số thứ tự bản ghi làm token chung cho mọi tenant."
+            explanation: "Sai. Dùng số thứ tự bản ghi dễ bị đoán tuần tự (IDOR/enumeration) và gây xung đột hoặc liên kết chéo ngoài ý muốn giữa các tenant."
+          - id: "D"
+            answer: "Tạo token ngẫu nhiên độc lập ở mỗi hệ thống rồi so sánh trực tiếp."
+            explanation: "Sai. Nếu mỗi hệ thống sinh token ngẫu nhiên độc lập cho cùng một khách hàng thì giá trị token sẽ khác nhau và không thể đối soát trực tiếp."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Format-preserving tokenization có rủi ro cần đánh giá nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ định dạng khiến token không thể dùng trong hệ thống cũ."
+            explanation: "Sai. Ngược lại, mục đích chính của format-preserving tokenization (giữ độ dài, kiểu chữ số, Luhn/prefix) là để tương thích với schema và validation của hệ thống cũ."
+          - id: "B"
+            answer: "Định dạng giữ lại có thể làm lộ đặc điểm của giá trị gốc."
+            explanation: "Đúng. Nếu giữ lại một số đặc điểm định dạng như mã BIN 6 số đầu của thẻ, mã vùng hay độ dài gốc, kẻ tấn công có thể suy ra thông tin về nhà phát hành, loại dữ liệu hoặc thu hẹp không gian dò đoán."
+          - id: "C"
+            answer: "Token có định dạng tương tự thì không cần kiểm soát truy cập."
+            explanation: "Sai. Token giữ định dạng giống dữ liệu thật vẫn là khóa tham chiếu cần bảo vệ truy cập và kiểm toán cẩn thận như token thông thường."
+          - id: "D"
+            answer: "Token luôn dài hơn dữ liệu gốc nên chi phí lưu trữ tăng."
+            explanation: "Sai. Format-preserving tokenization giữ nguyên độ dài và kiểu ký tự của dữ liệu gốc chứ không làm dài hơn."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Pseudonymization khác anonymization ở điểm quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai kỹ thuật chỉ khác nhau ở cách hiển thị trên giao diện."
+            explanation: "Sai. Khác biệt nằm ở bản chất khả năng đảo ngược và liên kết lại danh tính, không chỉ ở giao diện hiển thị."
+          - id: "B"
+            answer: "Giả danh luôn loại bỏ vĩnh viễn mọi khả năng nhận diện."
+            explanation: "Sai. Loại bỏ vĩnh viễn khả năng nhận diện là mục tiêu của anonymization; pseudonymization vẫn giữ khả năng khôi phục khi có thông tin bổ sung."
+          - id: "C"
+            answer: "Giả danh vẫn có thể liên kết lại bằng dữ liệu bổ sung."
+            explanation: "Đúng. Pseudonymization thay định danh trực tiếp bằng mã giả (pseudonym) nên vẫn thuộc phạm vi dữ liệu cá nhân có thể tái định danh nếu kết hợp với khóa/bảng ánh xạ hoặc dữ liệu phụ, trong khi anonymization hướng tới không thể liên kết lại cá nhân một cách hợp lý."
+          - id: "D"
+            answer: "Khử định danh luôn giữ bảng ánh xạ riêng để phục hồi."
+            explanation: "Sai. Nếu giữ bảng ánh xạ để phục hồi cá nhân thì đó là pseudonymization, không phải anonymization."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Một bộ dữ liệu bỏ tên và email nhưng giữ ngày sinh, mã bưu chính. Rủi ro nào còn lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rủi ro chỉ xuất hiện khi bộ dữ liệu có trường mật khẩu."
+            explanation: "Sai. Rủi ro tái nhận diện không chỉ đến từ trường mật khẩu mà đến từ các thuộc tính bán định danh (quasi-identifier)."
+          - id: "B"
+            answer: "Nhiều thuộc tính kết hợp vẫn có thể nhận diện cá nhân."
+            explanation: "Đúng. Ngày sinh, mã bưu chính (cùng giới tính hoặc thông tin phụ) là các quasi-identifier; khi kết hợp hoặc đối chiếu với tập dữ liệu công khai bên ngoài, phần lớn cá nhân vẫn có thể bị nhận diện chính xác."
+          - id: "C"
+            answer: "Không còn rủi ro vì tên và email đã được loại bỏ."
+            explanation: "Sai. Chỉ xóa định danh trực tiếp (tên, email) là kỹ thuật ngây thơ và thường không đủ để chống tấn công liên kết (linkage attack)."
+          - id: "D"
+            answer: "Chỉ còn rủi ro nếu dữ liệu được lưu dưới dạng plaintext."
+            explanation: "Sai. Kể cả khi lưu mã hóa đĩa (encryption at rest), người có quyền đọc tập dữ liệu đã giải mã vẫn tái nhận diện được cá nhân từ tổ hợp thuộc tính."
+        correctAnswerId: "B"
+      - index: 9
+        question: "k-anonymity được dùng để đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi tổ hợp quasi-identifier lặp lại ít nhất k lần."
+            explanation: "Đúng. Một tập dữ liệu đạt $k$-anonymity khi mỗi bản ghi không thể phân biệt được với ít nhất $k-1$ bản ghi khác xét trên tập thuộc tính bán định danh (quasi-identifier), tức mỗi lớp tương đương xuất hiện ít nhất $k$ lần."
+          - id: "B"
+            answer: "Mỗi bản ghi được truy cập bởi ít nhất k người dùng."
+            explanation: "Sai. $k$-anonymity đo cấu trúc phân biệt của dữ liệu chứ không đo số lượng người dùng truy cập."
+          - id: "C"
+            answer: "Mỗi trường nhạy cảm có k giá trị token khác nhau."
+            explanation: "Sai. Không liên quan tới số lượng token khác nhau cho trường nhạy cảm."
+          - id: "D"
+            answer: "Mỗi cá nhân có ít nhất k thuộc tính được mã hóa."
+            explanation: "Sai. Không phải đếm số thuộc tính được mã hóa của mỗi cá nhân."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Một tập dữ liệu đạt k-anonymity nhưng một nhóm có cùng bệnh lý. Hạn chế nào được minh họa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thuộc tính nhạy cảm vẫn có thể bị suy luận qua đồng nhất nhóm."
+            explanation: "Đúng. Đây là nhược điểm homogeneity attack của $k$-anonymity: nếu cả nhóm $k$ người có cùng quasi-identifier đều mang chung một giá trị bệnh lý nhạy cảm, kẻ tấn công biết chắc nạn nhân thuộc nhóm đó mắc bệnh đó mà không cần phân biệt từng dòng (khắc phục bằng $l$-diversity / $t$-closeness)."
+          - id: "B"
+            answer: "k-anonymity bảo đảm mọi thuộc tính nhạy cảm đều đa dạng."
+            explanation: "Sai. $k$-anonymity chỉ ràng buộc tần suất tổ hợp quasi-identifier, không bảo đảm tính đa dạng của thuộc tính nhạy cảm bên trong từng nhóm."
+          - id: "C"
+            answer: "Việc ẩn tên khiến thông tin bệnh lý không còn liên quan cá nhân."
+            explanation: "Sai. Dù đã ẩn tên, thông tin bệnh lý vẫn suy luận được về đúng cá nhân qua tổ hợp quasi-identifier đã biết trước."
+          - id: "D"
+            answer: "Thêm bản ghi trùng lặp sẽ tự động giải quyết rủi ro."
+            explanation: "Sai. Thêm bản ghi trùng lặp hoặc tăng $k$ không giải quyết vấn đề đồng nhất giá trị nhạy cảm nếu tất cả bản ghi trong nhóm có cùng giá trị bệnh lý."
+        correctAnswerId: "A"
+      - index: 11
+        question: "Khi đánh giá khả năng tái nhận diện, nên xem xét yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng cột đã bị xóa khỏi bảng dữ liệu."
+            explanation: "Sai. Đếm số cột đã xóa không phản ánh nguy cơ tái nhận diện nếu các cột còn lại vẫn đủ tạo tổ hợp duy nhất."
+          - id: "B"
+            answer: "Việc dữ liệu đã được nén trước khi chia sẻ."
+            explanation: "Sai. Nén tệp (zip/gzip) chỉ giảm dung lượng lưu trữ, hoàn toàn không bảo vệ nội dung sau khi giải nén."
+          - id: "C"
+            answer: "Số lượng người có quyền truy cập hệ thống lưu trữ."
+            explanation: "Sai. Kiểm soát truy cập là biện pháp bổ trợ chứ không thay thế đánh giá rủi ro nội tại của bản thân tập dữ liệu."
+          - id: "D"
+            answer: "Khả năng ghép với nguồn ngoài và thuộc tính phụ."
+            explanation: "Đúng. Đánh giá tái nhận diện phải phân tích các thuộc tính phụ còn lại (quasi-identifier), các mẫu hành vi/chuỗi thời gian duy nhất và giả định kẻ tấn công có thể đối chiếu chéo (linkage) với các nguồn dữ liệu bên ngoài."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Bảo vệ dữ liệu trong API, Log, Metrics và Giao diện"
+    questions:
+      - index: 0
+        question: "Một API trả hồ sơ cho nhân viên hỗ trợ. Cách áp dụng masking phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả toàn bộ dữ liệu rồi yêu cầu giao diện tự che bằng CSS."
+            explanation: "Sai. Trả toàn bộ dữ liệu gốc trong JSON response rồi che bằng CSS là lỗi nghiêm trọng vì kẻ tấn công hoặc nhân viên chỉ cần xem Network tab/DevTools là đọc được hết dữ liệu nhạy cảm."
+          - id: "B"
+            answer: "Xóa vĩnh viễn dữ liệu nhạy cảm ngay khi có request đọc."
+            explanation: "Sai. API đọc hồ sơ hỗ trợ không thể xóa dữ liệu gốc của khách hàng trong hệ thống lưu trữ."
+          - id: "C"
+            answer: "Trả dữ liệu gốc cho mọi nhân viên đã đăng nhập hợp lệ."
+            explanation: "Sai. Đăng nhập hợp lệ không đồng nghĩa nhân viên hỗ trợ được phép xem toàn bộ trường nhạy cảm không cần cho công việc."
+          - id: "D"
+            answer: "Trả trường cần thiết, che trường nhạy cảm theo vai trò."
+            explanation: "Đúng. Server/API phải lọc theo nguyên tắc tối thiểu: chỉ trả các trường phục vụ đúng nghiệp vụ và thực hiện masking ngay phía backend đối với trường nhạy cảm dựa trên vai trò/quyền của người gọi."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một endpoint GraphQL cho phép chọn field tùy ý. Rủi ro masking nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "GraphQL tự động áp dụng masking cho mọi field trong schema."
+            explanation: "Sai. GraphQL không tự động mask dữ liệu; nhà phát triển phải tự cài đặt kiểm soát truy cập và masking ở tầng schema/resolver."
+          - id: "B"
+            answer: "Resolver có thể bỏ qua quy tắc che field nhạy cảm."
+            explanation: "Đúng. Trong GraphQL, client có thể tự do yêu cầu nhiều field và truy vấn lồng nhau qua nhiều quan hệ (nested query); nếu không áp dụng phân quyền và masking thống nhất ở từng field resolver hoặc data layer, một đường dẫn truy vấn khác có thể trả về giá trị chưa che."
+          - id: "C"
+            answer: "Chỉ tên field được ẩn nên giá trị không thể bị lộ."
+            explanation: "Sai. Giá trị field thực tế được trả về trong JSON response nếu resolver không chặn hoặc che trước khi serialize."
+          - id: "D"
+            answer: "Masking ở gateway luôn bao phủ mọi truy vấn lồng nhau."
+            explanation: "Sai. Gateway khó nhận biết và che chính xác mọi cấu trúc trả về linh hoạt từ các truy vấn lồng nhau hay alias trong GraphQL nếu backend resolver không tự bảo vệ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Log ứng dụng chứa email và số thẻ thanh toán. Điểm áp dụng redaction tốt là khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sau khi tạo bản sao lưu để không ảnh hưởng pipeline chính."
+            explanation: "Sai. Nếu chỉ redact sau khi backup thì toàn bộ log đang lưu ở hệ thống chính, buffer và bộ sưu tập trung gian vẫn chứa số thẻ và email thô."
+          - id: "B"
+            answer: "Chỉ khi nhân viên mở dashboard để xem sự kiện log."
+            explanation: "Sai. Chỉ che lúc hiển thị trên dashboard có nghĩa dữ liệu nhạy cảm đã bị ghi plaintext vào bộ lưu trữ log và công cụ tìm kiếm."
+          - id: "C"
+            answer: "Sau khi log đã được gửi tới mọi hệ thống lưu trữ và tìm kiếm."
+            explanation: "Sai. Một khi log đã phân tán sang các hệ thống lưu trữ/SIEM khác nhau, việc thu hồi và xóa triệt để dữ liệu nhạy cảm trở nên rất khó khăn."
+          - id: "D"
+            answer: "Redact trước khi log rời khỏi thành phần tạo sự kiện."
+            explanation: "Đúng. Redaction/sanitization phải thực hiện ngay tại nguồn (logger/serializer trong ứng dụng hoặc trước khi ghi ra stdout/shipper) để dữ liệu nhạy cảm không bao giờ rời khỏi ranh giới tin cậy ở dạng thô."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một pipeline log dùng regex che số thẻ nhưng định dạng có dấu cách hoặc gạch ngang. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuẩn hóa và kiểm thử dạng có dấu cách, gạch nối."
+            explanation: "Đúng. Số thẻ thực tế thường đi kèm dấu cách, dấu gạch ngang hoặc ký tự URL-encoded; bộ lọc phải chuẩn hóa chuỗi/regex hỗ trợ các biến thể phân tách này và chạy unit test kiểm chứng trên đa dạng mẫu đầu vào (kèm kiểm tra Luhn để giảm false positive)."
+          - id: "B"
+            answer: "Xóa mọi dòng log có dấu cách để tránh xử lý phức tạp."
+            explanation: "Sai. Xóa cả dòng log chỉ vì có dấu cách sẽ làm mất hàng loạt thông tin vận hành bình thường."
+          - id: "C"
+            answer: "Chỉ tìm chuỗi chữ số liền nhau theo một mẫu duy nhất."
+            explanation: "Sai. Chỉ khớp 16 chữ số liền nhau sẽ bỏ sót hầu hết số thẻ có dạng `4111 1111 1111 1111` hoặc `4111-1111-1111-1111`."
+          - id: "D"
+            answer: "Giữ nguyên log và dựa vào quyền truy cập dashboard."
+            explanation: "Sai. Dựa vào phân quyền dashboard không loại bỏ rủi ro rò rỉ từ kho log tập trung hay bản sao lưu log chứa số thẻ plaintext."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Ứng dụng log toàn bộ request body để điều tra lỗi. Biện pháp bền vững hơn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển log sang tệp nén để giảm khả năng đọc dữ liệu."
+            explanation: "Sai. Nén log không ngăn ai đọc dữ liệu; bất kỳ công cụ xem log hay người đọc file đều giải nén được ngay."
+          - id: "B"
+            answer: "Chỉ che body ở giao diện tìm kiếm của hệ thống log."
+            explanation: "Sai. Che ở giao diện tìm kiếm không ngăn rò rỉ ở tầng lưu trữ index hoặc các bản xuất log."
+          - id: "C"
+            answer: "Allowlist trường log, bỏ dữ liệu nhạy cảm tại nguồn."
+            explanation: "Đúng. Thay vì log nguyên request body rồi cố dọn dẹp bằng blacklist/regex dễ sót, nên dùng allowlist các trường an toàn cần thiết cho gỡ lỗi và loại bỏ hoàn toàn payload nhạy cảm ngay tại nguồn."
+          - id: "D"
+            answer: "Log nguyên body rồi mã hóa toàn bộ kho log bằng TLS."
+            explanation: "Sai. TLS chỉ mã hóa trên đường truyền mạng, không bảo vệ nội dung log nằm tĩnh trên đĩa hoặc khi được truy vấn."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một thông điệp lỗi chứa access token trong stack trace. Nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Che token trước khi ghi log, giữ dấu tra cứu an toàn."
+            explanation: "Đúng. Phải cắt/che giá trị access token trước khi ghi stack trace ra log; nếu cần đối chiếu phiên/request, chỉ giữ lại mã định danh phi bí mật (như `request_id`, `token_id`/jti hoặc vài ký tự prefix/hash an toàn không đảo ngược được)."
+          - id: "B"
+            answer: "Chỉ xóa token khỏi log sau khi hoàn tất điều tra."
+            explanation: "Sai. Trong thời gian chờ điều tra, token còn hiệu lực trong log vẫn có thể bị khai thác hoặc sao chép sang hệ thống phân tích khác."
+          - id: "C"
+            answer: "Giữ token trong log nhưng chỉ cho nhóm phát triển đọc."
+            explanation: "Sai. Nhóm phát triển không cần có quyền đọc access token sống của người dùng production (vi phạm nguyên tắc đặc quyền tối thiểu)."
+          - id: "D"
+            answer: "Chuyển token sang chữ thường để giảm khả năng sử dụng."
+            explanation: "Sai. Token thường có phân biệt hoa-thường hoặc định dạng JWT, nhưng đổi chữ thường vẫn để lộ thông tin nhạy cảm hoặc cấu trúc token trong log."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Masking dữ liệu trong metrics label cần cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ mọi định danh vì metrics luôn có thời gian lưu ngắn."
+            explanation: "Sai. Hệ thống time-series metrics thường lưu dữ liệu tổng hợp lâu dài và chia sẻ rộng rãi hơn log, nên đưa PII vào label gây lộ thông tin và vi phạm tuân thủ."
+          - id: "B"
+            answer: "Tránh định danh cá nhân trong label, giới hạn cardinality."
+            explanation: "Đúng. Metrics label tuyệt đối không chứa định danh cá nhân (email, user_id, IP đầy đủ) vừa để bảo vệ riêng tư, vừa tránh bùng nổ cardinality (high cardinality) làm sập hệ thống giám sát time-series."
+          - id: "C"
+            answer: "Hash định danh rồi dùng làm label mà không cần giới hạn."
+            explanation: "Sai. Hash của từng user vẫn tạo số lượng giá trị duy nhất khổng lồ (high cardinality) và vẫn có nguy cơ so khớp từ điển nếu không có bí mật."
+          - id: "D"
+            answer: "Đổi tên label để giá trị cá nhân không còn nhạy cảm."
+            explanation: "Sai. Đổi tên nhãn (key) mà giữ nguyên giá trị cá nhân (value) không thay đổi bản chất lộ dữ liệu nhạy cảm."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một giao diện cần hiển thị số thẻ thanh toán cho nhân viên tổng đài. Cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hiển thị toàn bộ số thẻ cho mọi nhân viên đã đăng nhập."
+            explanation: "Sai. Hiển thị toàn bộ số thẻ cho mọi nhân viên vi phạm tiêu chuẩn bảo vệ dữ liệu thẻ (như PCI-DSS) và tăng nguy cơ lạm dụng nội bộ."
+          - id: "B"
+            answer: "Ẩn số thẻ bằng CSS nhưng giữ nguyên trong thuộc tính DOM."
+            explanation: "Sai. Nếu số thẻ đầy đủ nằm trong DOM thì nhân viên hoặc tiện ích trình duyệt độc hại vẫn đọc được trực tiếp mã nguồn trang."
+          - id: "C"
+            answer: "Chỉ che số thẻ khi người dùng chụp màn hình."
+            explanation: "Sai. Không thể dựa vào phát hiện chụp màn hình vì nhân viên vẫn nhìn và chép trực tiếp số thẻ hiển thị trên màn hình."
+          - id: "D"
+            answer: "Che mặc định, chỉ mở phần cần theo quyền và mục đích."
+            explanation: "Đúng. Che mặc định (ví dụ chỉ hiển thị 4 số cuối) trên giao diện và chỉ cho phép giải che tạm thời khi nhân viên có quyền, đúng mục đích hỗ trợ (kèm ghi nhận audit log)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Một người dùng có quyền xem bản ghi nhưng không cần xem dữ liệu định danh đầy đủ. Chính sách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ẩn nút giao diện nhưng giữ API trả dữ liệu không che."
+            explanation: "Sai. Nếu API vẫn trả dữ liệu chưa che cho người dùng thì bất kỳ ai gọi API trực tiếp đều lấy được dữ liệu định danh đầy đủ."
+          - id: "B"
+            answer: "Chuyển mọi trường sang token và cấp vault cho tất cả người dùng."
+            explanation: "Sai. Cấp quyền truy cập vault cho tất cả người dùng xem bản ghi chẳng khác nào mở khóa dữ liệu gốc cho mọi người."
+          - id: "C"
+            answer: "Tách quyền đọc bản ghi khỏi quyền xem trường dữ liệu nhạy cảm."
+            explanation: "Đúng. Áp dụng phân quyền chi tiết ở mức trường (field-level authorization): người có quyền xem bản ghi chỉ nhận dữ liệu đã masked ở các cột PII, còn quyền xem đầy đủ (unmask/reveal) tách thành quyền riêng biệt."
+          - id: "D"
+            answer: "Cho phép đọc toàn bộ trường vì quyền xem bản ghi đã đủ."
+            explanation: "Sai. Quyền xem bản ghi ở mức tổng quan không mặc nhiên kéo theo quyền đọc mọi trường định danh nhạy cảm bên trong."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Cơ sở dữ liệu, Môi trường thử nghiệm và Tính nhất quán"
+    questions:
+      - index: 0
+        question: "Dynamic data masking trong database thường có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa dữ liệu gốc sau mỗi lần truy vấn hoàn tất."
+            explanation: "Sai. Dynamic data masking (DDM) không xóa hay sửa dữ liệu gốc đang lưu trong bảng."
+          - id: "B"
+            answer: "Thay khóa mã hóa dữ liệu sau mỗi lần người dùng đọc."
+            explanation: "Sai. DDM không thực hiện thao tác xoay khóa mã hóa sau từng câu truy vấn đọc."
+          - id: "C"
+            answer: "Tạo bộ dữ liệu giả mới và ghi đè các giá trị trong bảng."
+            explanation: "Sai. Ghi đè dữ liệu giả vào bảng gốc là đặc trưng của static masking trên bản sao, không phải DDM."
+          - id: "D"
+            answer: "Điều chỉnh cách hiển thị giá trị theo quyền truy cập."
+            explanation: "Đúng. Dynamic data masking giữ nguyên dữ liệu gốc trong database nhưng biến đổi/che kết quả trả về theo thời gian thực dựa trên vai trò/quyền của người truy vấn."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Static data masking thường phù hợp với trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giải mã dữ liệu đã token hóa khi hệ thống cần xử lý giao dịch."
+            explanation: "Sai. Giải mã token khi xử lý giao dịch là thao tác detokenization trong luồng nghiệp vụ production."
+          - id: "B"
+            answer: "Giữ nguyên dữ liệu gốc và chỉ thay đổi quyền xem theo vai trò."
+            explanation: "Sai. Giữ nguyên dữ liệu gốc và chỉ thay đổi lúc đọc theo vai trò là dynamic data masking."
+          - id: "C"
+            answer: "Tạo bản sao dữ liệu đã che để dùng ở môi trường phi production."
+            explanation: "Đúng. Static data masking tạo ra một bản sao dữ liệu độc lập trong đó mọi giá trị nhạy cảm đã bị biến đổi/che vĩnh viễn trước khi đưa sang môi trường dev, test, QA hoặc phân tích."
+          - id: "D"
+            answer: "Ẩn giá trị tạm thời cho người dùng trong một truy vấn trực tuyến."
+            explanation: "Sai. Che tạm thời chỉ trong một truy vấn trực tuyến thuộc phạm vi dynamic masking."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi tạo dữ liệu thử nghiệm từ production, lựa chọn nào giảm rủi ro tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Copy production nguyên trạng rồi giới hạn thời gian truy cập."
+            explanation: "Sai. Copy dữ liệu production thật nguyên trạng sang môi trường dev/test mở rộng vùng rủi ro lộ PII ra nhiều tài khoản phát triển và hạ tầng ít bảo vệ hơn."
+          - id: "B"
+            answer: "Ẩn tên cột nhưng giữ nguyên mọi giá trị cá nhân."
+            explanation: "Sai. Đổi tên cột không che giấu giá trị thật (email, SĐT, CCCD) bên trong các dòng dữ liệu."
+          - id: "C"
+            answer: "Tạo bản sao đã che để dùng ở môi trường phi production."
+            explanation: "Đúng. Luôn thực hiện static masking/khử định danh (hoặc dùng dữ liệu tổng hợp - synthetic data) trên bản trích xuất trước khi nạp vào môi trường phi production."
+          - id: "D"
+            answer: "Chỉ thay email, còn định danh và dữ liệu liên hệ được giữ."
+            explanation: "Sai. Chỉ thay email mà giữ nguyên CCCD, SĐT, địa chỉ vẫn làm lộ hàng loạt thông tin định danh cá nhân."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một bộ dữ liệu thử nghiệm cần giữ quan hệ khóa ngoại giữa nhiều bảng. Cách masking nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa toàn bộ khóa ngoại trước khi sao chép bảng dữ liệu."
+            explanation: "Sai. Xóa bỏ khóa ngoại làm gãy tính toàn vẹn tham chiếu và khiến các truy vấn `JOIN` trong bài kiểm thử hoạt động sai lệch."
+          - id: "B"
+            answer: "Giữ ánh xạ để cùng giá trị nguồn nhận cùng giá trị mới."
+            explanation: "Đúng. Sử dụng deterministic masking (hoặc bảng ánh xạ nhất quán trong cùng đợt trích xuất) để cùng một khóa chính/khóa ngoại nguồn luôn biến đổi thành cùng một giá trị giả tương ứng trên mọi bảng liên quan."
+          - id: "C"
+            answer: "Giữ nguyên ID thật và chỉ che các trường mô tả."
+            explanation: "Sai. Nếu ID thật mang ý nghĩa định danh (như CCCD, số tài khoản, mã khách hàng thực tế), giữ nguyên ID thật có thể làm lộ thông tin liên kết cá nhân."
+          - id: "D"
+            answer: "Tạo giá trị ngẫu nhiên riêng cho mỗi ô để tránh trùng lặp."
+            explanation: "Sai. Sinh ngẫu nhiên độc lập từng ô sẽ khiến khóa ngoại giữa bảng cha và bảng con không còn khớp nhau."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Dữ liệu đã masking nhưng cần giữ phân bố thống kê gần dữ liệu thật. Cần cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thay tên và email vì các trường khác không ảnh hưởng phân bố."
+            explanation: "Sai. Che riêng tên và email mà bỏ qua các thuộc tính phân bố nhạy cảm khác (như thu nhập, tuổi, khu vực) có thể vẫn để lộ cá nhân qua ngoại lệ thống kê."
+          - id: "B"
+            answer: "Xáo trộn ngẫu nhiên mọi ô mà không cần kiểm tra quan hệ."
+            explanation: "Sai. Xáo trộn ngẫu nhiên mọi cột độc lập sẽ phá hủy tương quan giữa các trường (ví dụ tuổi với nghề nghiệp hoặc doanh thu theo khu vực) khiến dữ liệu mất giá trị thống kê."
+          - id: "C"
+            answer: "Bảo toàn đặc tính cần thiết và đo rủi ro liên kết lại."
+            explanation: "Đúng. Cần chọn kỹ thuật phù hợp (như tổng quát hóa theo khoảng, thêm nhiễu có kiểm soát, synthetic data) để giữ các đặc trưng phân bố/tương quan phục vụ phân tích, đồng thời đo lường lại rủi ro tái nhận diện (nhất là với các giá trị ngoại lai)."
+          - id: "D"
+            answer: "Giữ nguyên mọi giá trị để phân bố thống kê không thay đổi."
+            explanation: "Sai. Giữ nguyên mọi giá trị thật thì không hề có masking/bảo vệ riêng tư."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một tổ chức dùng token ổn định giữa các tập dữ liệu. Rủi ro nào cần quản lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Token chung có thể liên kết bản ghi qua nhiều nguồn."
+            explanation: "Đúng. Token ổn định (deterministic) dùng chung xuyên suốt nhiều tập dữ liệu giúp dễ đối chiếu, nhưng cũng cho phép bất kỳ ai có quyền truy cập nhiều tập dữ liệu ghép nối hồ sơ cá nhân qua các bảng/miền khác nhau (cross-domain correlation) để suy luận thêm thông tin nhạy cảm."
+          - id: "B"
+            answer: "Token ổn định làm dữ liệu không còn khả năng phân tích."
+            explanation: "Sai. Ngược lại, token ổn định hỗ trợ phân tích nhóm/liên kết theo thời gian; rủi ro nằm ở việc liên kết quá mức ngoài phạm vi cho phép."
+          - id: "C"
+            answer: "Giữ token ổn định khiến kho ánh xạ không cần bảo vệ."
+            explanation: "Sai. Kho ánh xạ hoặc khóa sinh token vẫn phải được bảo vệ nghiêm ngặt vì nắm nó là khôi phục được toàn bộ chuỗi liên kết."
+          - id: "D"
+            answer: "Token ổn định luôn ngăn việc so khớp giữa hai nguồn."
+            explanation: "Sai. Token ổn định tạo điều kiện so khớp giữa hai nguồn chứ không ngăn cản việc so khớp."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Vì sao hash thông thường không phải lúc nào cũng đủ để khử định danh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hash tự động loại bỏ mọi thuộc tính có thể liên kết cá nhân."
+            explanation: "Sai. Hash một giá trị định danh không hề xóa các thuộc tính phụ khác và bản thân giá trị hash vẫn có thể bị đảo ngược qua thử nghiệm đầu vào."
+          - id: "B"
+            answer: "Miền đầu vào nhỏ dễ bị dò từ điển rồi so khớp lại."
+            explanation: "Đúng. Với các miền dữ liệu có tập giá trị hữu hạn hoặc có cấu trúc dự đoán được (như số điện thoại, CCCD, ngày sinh, danh sách email phổ biến), kẻ tấn công chỉ cần băm toàn bộ từ điển khả dĩ bằng thuật toán tương ứng rồi so khớp lại với cột đã hash (khắc phục một phần bằng HMAC với khóa bí mật theo phạm vi, nhưng vẫn cần xét rủi ro liên kết)."
+          - id: "C"
+            answer: "Hash làm mất tính toàn vẹn nên dữ liệu không còn sử dụng được."
+            explanation: "Sai. Hash tất định vẫn giữ tính nhất quán để đếm trùng lặp hoặc join, vấn đề là tính dễ bị tấn công từ điển ở miền hẹp."
+          - id: "D"
+            answer: "Hash luôn có thể giải mã trực tiếp nếu biết thuật toán."
+            explanation: "Sai. Hash mật mã không giải mã trực tiếp bằng phép nghịch đảo toán học, mà bị lộ qua dò tìm không gian đầu vào (brute-force/dictionary)."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Chia sẻ dữ liệu, Tài liệu, Vận hành, Hiệu năng và Kiểm chứng"
+    questions:
+      - index: 0
+        question: "Một tổ chức cần chia sẻ dữ liệu cho đối tác nghiên cứu. Bước nào nên làm trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia sẻ toàn bộ dữ liệu nếu đối tác đã ký thỏa thuận bảo mật."
+            explanation: "Sai. Thỏa thuận bảo mật (NDA/DPA) là kiểm soát pháp lý, không thay thế nguyên tắc tối thiểu hóa dữ liệu và bảo vệ kỹ thuật trước khi chia sẻ."
+          - id: "B"
+            answer: "Chỉ xóa tên rồi gửi ngay để đối tác tự đánh giá rủi ro."
+            explanation: "Sai. Chỉ xóa tên để lại các trường quasi-identifier và chuyển trách nhiệm đánh giá sang đối tác có thể vi phạm quy định bảo vệ dữ liệu."
+          - id: "C"
+            answer: "Chuyển tệp sang định dạng khác để dữ liệu khó đọc hơn."
+            explanation: "Sai. Đổi định dạng tệp (ví dụ CSV sang Parquet) không làm giảm rủi ro tái nhận diện."
+          - id: "D"
+            answer: "Đánh giá mục đích, trường dữ liệu và khả năng liên kết lại."
+            explanation: "Đúng. Trước khi xuất dữ liệu chia sẻ, phải xác định rõ mục đích nghiên cứu để loại bỏ trường thừa (data minimization), áp dụng kỹ thuật khử định danh/tổng hợp phù hợp và đánh giá định lượng rủi ro tái nhận diện."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Redaction tài liệu scan khác redaction PDF có lớp text như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PDF có lớp text chỉ cần che pixel hiển thị trên trang."
+            explanation: "Sai. PDF có lớp text bắt buộc phải xóa hẳn đối tượng văn bản khỏi luồng nội dung PDF chứ không chỉ che pixel hiển thị."
+          - id: "B"
+            answer: "Chỉ cần đổi metadata là nội dung scan không thể phục hồi."
+            explanation: "Sai. Ảnh scan chứa dữ liệu ảnh thực tế trên trang; đổi metadata không che mất hình ảnh chữ viết hay thông tin nhạy cảm trên bản quét."
+          - id: "C"
+            answer: "Ảnh scan cần xử lý pixel và kiểm tra dữ liệu OCR."
+            explanation: "Đúng. Với tài liệu scan (ảnh raster), redaction phải ghi đè/xóa vĩnh viễn vùng pixel tương ứng trên ảnh (không lưu layer gốc) đồng thời kiểm tra và xóa cả lớp văn bản ẩn do OCR nhúng kèm trong PDF."
+          - id: "D"
+            answer: "Ảnh scan không chứa dữ liệu nên không cần redaction."
+            explanation: "Sai. Tài liệu scan thường chứa ảnh chụp giấy tờ tùy thân, chữ ký, thông tin cá nhân nên rất cần redaction chuẩn xác."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một file XLSX đã che dữ liệu nhưng bản export còn chứa dữ liệu trong sheet ẩn hoặc metadata. Cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra dữ liệu đang hiển thị trong ứng dụng bảng tính."
+            explanation: "Sai. Chỉ nhìn dữ liệu hiển thị bỏ sót các thành phần ẩn trong file bảng tính hiện đại (OpenXML)."
+          - id: "B"
+            answer: "Chỉ mở sheet đầu tiên để xác nhận các ô đã bị che."
+            explanation: "Sai. Dữ liệu gốc nhạy cảm có thể nằm trong các sheet khác, vùng lọc hoặc pivot cache."
+          - id: "C"
+            answer: "Đổi tên tệp và xóa phần mở rộng trước khi gửi."
+            explanation: "Sai. Đổi tên hay xóa đuôi tệp không xóa bỏ nội dung bên trong cấu trúc XML nén của XLSX."
+          - id: "D"
+            answer: "Rà toàn bộ cấu trúc tệp, sheet ẩn, metadata và bản nhúng."
+            explanation: "Đúng. File XLSX là gói XML gồm nhiều phần; trước khi phát hành phải kiểm tra và dọn sạch các sheet ẩn (`hidden`/`veryHidden`), bộ nhớ đệm PivotTable, comment/note, tác giả trong metadata, lịch sử thay đổi và đối tượng nhúng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi dùng bản backup cho môi trường phụ hoặc lưu trữ đã che, masking cần được quản lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng masking cho bản sao, snapshot và khôi phục."
+            explanation: "Đúng. Dữ liệu nhạy cảm tồn tại song song trong backup, snapshot đĩa và quy trình khôi phục; cần bảo vệ bản sao production tương xứng và bảo đảm mọi nhánh khôi phục sang môi trường phụ đều đi qua bước static masking trước khi cấp quyền sử dụng."
+          - id: "B"
+            answer: "Xóa log backup để không còn dấu vết dữ liệu gốc."
+            explanation: "Sai. Xóa log vận hành backup làm mất khả năng kiểm toán và theo dõi sự cố khôi phục."
+          - id: "C"
+            answer: "Chỉ che dữ liệu sau khi đã phục hồi vào môi trường thử nghiệm."
+            explanation: "Sai. Nếu khôi phục dữ liệu production thô vào môi trường thử nghiệm rồi mới chạy script che sau, đã có khoảng thời gian dữ liệu thật phơi bày ở hạ tầng kém an toàn hơn."
+          - id: "D"
+            answer: "Chỉ che bản production vì backup luôn nằm trong vùng an toàn."
+            explanation: "Sai. Bản backup thường bị sao lưu nhiều nơi và là mục tiêu hàng đầu khi kẻ tấn công chiếm quyền lưu trữ đám mây."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một hệ thống cần giải mã token cho yêu cầu hỗ trợ đặc biệt. Kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi log khi việc reveal thất bại để tránh lưu quá nhiều."
+            explanation: "Sai. Nếu chỉ log các lần thất bại mà bỏ qua các lần reveal thành công thì không thể kiểm toán ai đã xem dữ liệu thật của khách hàng nào."
+          - id: "B"
+            answer: "Ẩn giao diện vault nhưng cho phép gọi API không xác thực."
+            explanation: "Sai. Cho phép gọi API không xác thực tạo lỗ hổng để lộ toàn bộ dữ liệu gốc trong vault."
+          - id: "C"
+            answer: "Cho mọi nhân viên hỗ trợ quyền tra cứu token để xử lý nhanh."
+            explanation: "Sai. Mọi nhân viên hỗ trợ đều có quyền giải mã token vi phạm least privilege và tăng nguy cơ rò rỉ nội bộ."
+          - id: "D"
+            answer: "Chỉ cho reveal theo mục đích, quyền và audit trail rõ ràng."
+            explanation: "Đúng. Thao tác detokenize/reveal phải bị giới hạn theo vai trò được duyệt, gắn với ticket/lý do nghiệp vụ cụ thể, áp dụng rate limit và ghi audit trail đầy đủ cho mọi lần truy xuất thành công lẫn thất bại."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Bảng ánh xạ token bị xóa nhưng bản backup vẫn còn. Ý nghĩa bảo mật nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khả năng liên kết lại có thể tồn tại trong bản backup chưa xử lý."
+            explanation: "Đúng. Dù bảng ánh xạ trong database chính đã bị xóa, các bản sao lưu hoặc snapshot cũ vẫn còn lưu giữ bảng ánh xạ đó; nếu người nắm bản backup tiếp cận được tập token, họ vẫn liên kết ngược lại dữ liệu gốc."
+          - id: "B"
+            answer: "Xóa bảng chính chứng minh dữ liệu đã được khử định danh hoàn toàn."
+            explanation: "Sai. Chỉ xóa trên bảng chính chưa loại bỏ khả năng khôi phục khi các bản sao lưu vẫn còn lưu ánh xạ."
+          - id: "C"
+            answer: "Backup chỉ chứa ciphertext nên không thể khôi phục ánh xạ."
+            explanation: "Sai. Nếu bản backup thuộc hệ thống vault hoặc database chứa bảng ánh xạ token trước khi xóa thì nó chứa chính thông tin liên kết (hoặc ciphertext kèm khả năng khôi phục của hệ thống backup)."
+          - id: "D"
+            answer: "Token tự mất hiệu lực ở mọi hệ thống ngay khi xóa bảng chính."
+            explanation: "Sai. Xóa bảng ánh xạ làm hệ thống production không tra cứu được nữa, nhưng không tự xóa giá trị token đã lưu ở các hệ thống khác hay xóa dữ liệu trong backup cũ."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một quy tắc masking dùng chung cho API, log và database. Vấn đề nào có thể phát sinh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Log và giao diện có cùng ngữ cảnh nên không cần kiểm thử riêng."
+            explanation: "Sai. API phục vụ giao diện/đối tác, log phục vụ debug, còn database phục vụ lưu trữ và phân tích nên yêu cầu bảo mật và kiểm thử hoàn toàn khác nhau."
+          - id: "B"
+            answer: "Mỗi kênh có mục đích, định dạng và ranh giới tin cậy riêng."
+            explanation: "Đúng. Mỗi kênh có ranh giới tin cậy, định dạng dữ liệu (JSON, text log tự do, cột có kiểu chặt trong DB) và nhu cầu giữ lại thông tin khác nhau (ví dụ DB cần giữ tính toàn vẹn khóa ngoại, log cần loại bỏ triệt để secret, API cần điều chỉnh theo vai trò)."
+          - id: "C"
+            answer: "Một quy tắc chung luôn bảo đảm che đúng mọi kiểu dữ liệu."
+            explanation: "Sai. Một quy tắc duy nhất dễ gây lỗi hỏng định dạng DB hoặc bỏ sót bí mật trong cấu trúc lồng nhau của log/API."
+          - id: "D"
+            answer: "Database không cần masking nếu API đã áp dụng một lần."
+            explanation: "Sai. Dữ liệu có thể đi vào database qua nhiều nguồn khác (batch job, migration, microservice khác) chứ không chỉ qua một API gateway."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một collector redaction không xử lý được một loại payload mới. Hành vi an toàn nên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển payload nguyên vẹn tiếp tục pipeline để không mất log."
+            explanation: "Sai. Đưa payload chưa xử lý đi tiếp (fail-open) sẽ đẩy nguyên dữ liệu nhạy cảm thô vào kho log và các công cụ phân tích hạ lưu."
+          - id: "B"
+            answer: "Tự suy đoán vị trí dữ liệu nhạy cảm rồi xóa một phần."
+            explanation: "Sai. Tự suy đoán và xóa bừa không bảo đảm loại bỏ hết trường nhạy cảm."
+          - id: "C"
+            answer: "Cách ly hoặc từ chối payload khi chưa thể xử lý an toàn."
+            explanation: "Đúng. Áp dụng nguyên tắc fail-closed (hoặc cách ly vào vùng kiểm soát hạn chế/từ chối ingest và phát cảnh báo cho đội vận hành) để payload chưa thể redact an toàn không tràn sang hệ thống log thông thường."
+          - id: "D"
+            answer: "Tắt redaction cho mọi nguồn đến khi parser được cập nhật."
+            explanation: "Sai. Tắt redaction cho mọi nguồn khác sẽ làm lộ dữ liệu nhạy cảm trên toàn hệ thống."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Sau khi đổi quy tắc masking, một số báo cáo không còn so sánh được với dữ liệu lịch sử. Cần quản lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khôi phục dữ liệu gốc cho mọi báo cáo để giữ tính nhất quán."
+            explanation: "Sai. Khôi phục dữ liệu gốc chưa che cho toàn bộ báo cáo phá vỡ mục tiêu bảo vệ dữ liệu."
+          - id: "B"
+            answer: "Trộn dữ liệu cũ và mới mà không ghi nhận phiên bản masking."
+            explanation: "Sai. Trộn dữ liệu che theo hai quy tắc khác nhau mà không đánh dấu phiên bản làm báo cáo sai lệch và không thể giải thích."
+          - id: "C"
+            answer: "Giữ quy tắc mới nhưng bỏ qua mọi khác biệt trong báo cáo."
+            explanation: "Sai. Bỏ qua sai khác khiến phân tích xu hướng và đối soát số liệu giữa các kỳ mất độ chính xác."
+          - id: "D"
+            answer: "Version hóa quy tắc, xác định cách chuyển dữ liệu lịch sử."
+            explanation: "Đúng. Cần đánh số phiên bản (`masking_version` / `token_scheme_version`) cho quy tắc masking và định nghĩa rõ chiến lược xử lý dữ liệu lịch sử (như backfill có kiểm soát hoặc tách phân tích theo phiên bản)."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Một dịch vụ tokenization tăng độ trễ khi tải cao. Cách tối ưu nào vẫn giữ kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo điểm nghẽn, tối ưu truy vấn và cache có TTL, phân quyền."
+            explanation: "Đúng. Phải đo profile để tìm nút thắt cổ chai (I/O vault, mã hóa, mạng), tối ưu xử lý theo lô (batch tokenization) hoặc chỉ mục, và nếu dùng cache thì chỉ cache ngắn hạn có TTL chặt kèm phân quyền theo caller và không lưu plaintext bừa bãi."
+          - id: "B"
+            answer: "Cho phép ứng dụng tự đọc vault trực tiếp để bỏ qua dịch vụ."
+            explanation: "Sai. Cho ứng dụng đọc thẳng kho vault phá vỡ kiến trúc cô lập ranh giới tin cậy và kiểm soát truy cập tập trung."
+          - id: "C"
+            answer: "Chuyển token thành ID tuần tự để tăng tốc mọi thao tác."
+            explanation: "Sai. ID tuần tự có thể bị đoán và liên kết dễ dàng, làm mất tính an toàn của tokenization."
+          - id: "D"
+            answer: "Cache toàn bộ dữ liệu gốc và bỏ qua kiểm tra quyền truy cập."
+            explanation: "Sai. Cache toàn bộ dữ liệu gốc và bỏ qua kiểm tra quyền tạo lỗ hổng rò rỉ dữ liệu nghiêm trọng ngay trên lớp cache."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Làm thế nào kiểm chứng một bộ dữ liệu đã khử định danh đủ tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm số dòng sau xử lý và so sánh với dữ liệu ban đầu."
+            explanation: "Sai. Đếm số dòng chỉ kiểm tra tính đầy đủ của ETL chứ không đo lường rủi ro tái nhận diện."
+          - id: "B"
+            answer: "Thử ghép với nguồn ngoài, đo rủi ro trên dữ liệu thật."
+            explanation: "Đúng. Cần kiểm chứng thực nghiệm bằng cách đánh giá phân bố quasi-identifier (như $k$-anonymity/$l$-diversity), thử tấn công liên kết (linkage attack) với tập dữ liệu phụ trợ bên ngoài trên dữ liệu thực tế trước khi công bố."
+          - id: "C"
+            answer: "Xác nhận mọi cột đều đã được đổi tên trước khi chia sẻ."
+            explanation: "Sai. Đổi tên cột không thay đổi khả năng nhận diện dựa trên giá trị dữ liệu thực bên trong."
+          - id: "D"
+            answer: "Chỉ kiểm tra tên và email không còn xuất hiện trong tệp."
+            explanation: "Sai. Chỉ kiểm tra vắng mặt tên và email bỏ qua hàng loạt quasi-identifier và chuỗi hành vi có thể tái nhận diện cá nhân."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Một chính sách masking cần cân bằng riêng tư và khả năng sử dụng dữ liệu. Cách tiếp cận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định mục đích, độ nhạy và mức chi tiết cần thiết."
+            explanation: "Đúng. Chính sách masking hiệu quả dựa trên phân loại dữ liệu (data classification), mục đích sử dụng cụ thể của từng vai trò/hệ thống và chọn kỹ thuật che giữ lại đúng mức chi tiết tối thiểu cần thiết cho nghiệp vụ."
+          - id: "B"
+            answer: "Giữ nguyên dữ liệu gốc và chỉ yêu cầu người dùng cẩn trọng."
+            explanation: "Sai. Trông chờ vào sự cẩn trọng thủ công mà giữ nguyên dữ liệu nhạy cảm không đáp ứng kiểm soát bảo mật kỹ thuật."
+          - id: "C"
+            answer: "Chọn một thuật toán masking duy nhất cho toàn tổ chức."
+            explanation: "Sai. Một thuật toán duy nhất không phù hợp cho mọi loại dữ liệu và mọi ngữ cảnh (như UI, log, báo cáo thống kê và test DB)."
+          - id: "D"
+            answer: "Che tối đa mọi trường trong mọi hệ thống bất kể nghiệp vụ."
+            explanation: "Sai. Che tối đa mù quáng mọi trường làm dữ liệu mất hẳn giá trị sử dụng nghiệp vụ và phân tích."
+        correctAnswerId: "A"

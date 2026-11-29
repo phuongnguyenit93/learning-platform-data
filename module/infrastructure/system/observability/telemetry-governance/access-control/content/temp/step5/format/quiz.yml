@@ -1,0 +1,688 @@
+quiz:
+  - groupID: 1
+    groupName: "Xác thực (Authentication) tại Dashboard và Gateway"
+    questions:
+      - index: 0
+        question: "Trong nền tảng observability, xác thực (authentication) trả lời câu hỏi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tài nguyên metrics, logs hay traces nào được yêu cầu đọc?"
+            explanation: "Sai vì xác định tài nguyên mục tiêu thuộc về ngữ cảnh của hành động yêu cầu trong bước phân quyền (authorization), không phải mục đích của xác thực."
+          - id: "B"
+            answer: "Danh tính người hoặc workload đang gửi yêu cầu là ai?"
+            explanation: "Đúng vì xác thực (authentication - AuthN) là quá trình kiểm chứng danh tính của chủ thể gọi (người dùng qua OIDC/SSO hoặc workload qua mTLS/JWT) để gắn một principal đáng tin cậy cho yêu cầu."
+          - id: "C"
+            answer: "Thao tác có được phép trên tenant và dataset cụ thể?"
+            explanation: "Sai vì quyết định cho phép hay từ chối một thao tác trên tài nguyên cụ thể là nhiệm vụ của bước phân quyền (authorization - AuthZ) diễn ra sau khi đã xác thực."
+          - id: "D"
+            answer: "Thời hạn lưu giữ dữ liệu nào áp dụng cho yêu cầu?"
+            explanation: "Sai vì chính sách lưu giữ (retention) thuộc quản trị vòng đời dữ liệu lưu trữ chứ không phải chức năng của authentication."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một dashboard dùng OIDC đăng nhập qua nhà cung cấp danh tính. OIDC chủ yếu hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc truy vấn PromQL theo tenant đang được chọn trên giao diện."
+            explanation: "Sai vì việc chèn bộ lọc `tenant` vào truy vấn PromQL là nhiệm vụ của query gateway hoặc proxy phân quyền phía sau dashboard."
+          - id: "B"
+            answer: "Mã hóa dữ liệu metrics khi lưu vào backend time-series."
+            explanation: "Sai vì OpenID Connect (OIDC) là giao thức xác thực danh tính tầng ứng dụng, không thực hiện mã hóa lưu trữ (encryption at rest) trong TSDB."
+          - id: "C"
+            answer: "Tự cấp quyền quản trị cho mọi tài khoản đăng nhập hợp lệ."
+            explanation: "Sai vì đăng nhập OIDC thành công mới chỉ xác nhận danh tính; quyền hạn của người dùng vẫn phải ánh xạ chặt chẽ theo nhóm/claims hoặc chính sách RBAC."
+          - id: "D"
+            answer: "Xác minh danh tính người dùng và cung cấp thông tin xác thực dạng token."
+            explanation: "Đúng vì OIDC hoạt động trên nền OAuth 2.0 để nhà cung cấp danh tính (IdP) xác thực người dùng tập trung rồi cấp `ID Token` (và `Access Token`/nhóm claims) cho dashboard sử dụng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Gateway nhận OTLP từ collector agent qua mTLS. Chứng thư client giúp xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách metric mà workload được phép đọc từ backend."
+            explanation: "Sai vì collector gửi OTLP theo chiều ghi (ingest) và danh sách quyền đọc thuộc chính sách phân quyền (authorization) chứ không chứa sẵn trong chứng thư X.509."
+          - id: "B"
+            answer: "Tenant của mọi span do workload gửi qua gateway."
+            explanation: "Sai vì chứng thư client cung cấp danh tính máy (SAN/CN/SPIFFE ID); gateway vẫn cần ánh xạ danh tính đó qua bảng/policy sang tenant được phép chứ không mặc định mọi span tự mang nhãn tenant."
+          - id: "C"
+            answer: "Danh tính đã xác thực của workload ở tầng kết nối TLS."
+            explanation: "Đúng vì trong mutual TLS (mTLS), gateway xác minh chuỗi tin cậy CA đối với client certificate và trích xuất định danh workload (như SAN URI/DNS hoặc Common Name) ngay khi bắt tay kết nối."
+          - id: "D"
+            answer: "Mức độ nhạy cảm của log nằm trong payload OTLP."
+            explanation: "Sai vì chứng thư client không mô tả hay phân loại mức độ nhạy cảm của dữ liệu bên trong gói tin OTLP."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Sau khi gateway xác thực bearer token hợp lệ, bước nào vẫn cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin mọi tenant_id có trong request vì token đã được xác minh."
+            explanation: "Sai vì một token hợp lệ chỉ chứng minh danh tính người gọi (authentication); nếu tin thẳng `tenant_id` do client truyền, người dùng hợp lệ của tenant A có thể đọc/ghi dữ liệu của tenant B."
+          - id: "B"
+            answer: "Cho phép mọi API method vì token chứng minh người gọi hợp lệ."
+            explanation: "Sai vì có token hợp lệ không đồng nghĩa có toàn quyền thực hiện mọi hành động (`POST`, `DELETE`, admin API)."
+          - id: "C"
+            answer: "Chỉ kiểm tra thời hạn token khi người dùng tải dashboard."
+            explanation: "Sai vì mọi yêu cầu API truy vấn hay ingest đều phải kiểm tra hiệu lực token và quyền hạn ở phía server, không chỉ lúc tải trang."
+          - id: "D"
+            answer: "Vẫn kiểm quyền theo principal, action và resource."
+            explanation: "Đúng vì sau AuthN luôn phải thực thi AuthZ: kiểm tra principal đã xác thực (hoặc scope trong token) có được phép thực hiện hành động đó lên đúng tài nguyên/tenant mục tiêu hay không."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Mô hình RBAC/ABAC và Nguyên tắc Quyền Tối thiểu"
+    questions:
+      - index: 0
+        question: "RBAC thường quyết định quyền truy cập dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi thuộc tính của request như giờ, IP và nhãn tenant."
+            explanation: "Sai vì đánh giá động dựa trên ngữ cảnh yêu cầu (thời gian, dải IP, thuộc tính tài nguyên) là đặc trưng của ABAC (Attribute-Based Access Control), không phải RBAC thuần."
+          - id: "B"
+            answer: "Giá trị metric hiện tại cùng severity của alert liên quan."
+            explanation: "Sai vì chính sách phân quyền không dựa vào giá trị đo lường thời gian thực của metric hay mức độ cảnh báo."
+          - id: "C"
+            answer: "Tên dashboard và thứ tự các panel hiển thị trên trang."
+            explanation: "Sai vì bố cục giao diện không phải tiêu chí quyết định quyền trong mô hình RBAC."
+          - id: "D"
+            answer: "Vai trò được gán cho principal và quyền của vai trò đó."
+            explanation: "Đúng vì trong RBAC (Role-Based Access Control), quyền hạn (`permissions`) được gom vào các vai trò (`roles` như `viewer`, `editor`, `ingester`), sau đó gán vai trò cho người dùng, nhóm hoặc tài khoản máy."
+        correctAnswerId: "D"
+      - index: 1
+        question: "ABAC phù hợp khi chính sách cần xét các thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Role tĩnh được gán lúc tạo tài khoản người dùng."
+            explanation: "Sai vì chỉ dựa vào vai trò tĩnh gán sẵn là mô hình RBAC truyền thống."
+          - id: "B"
+            answer: "Principal, resource, action và context của yêu cầu."
+            explanation: "Đúng vì ABAC đánh giá linh hoạt bộ thuộc tính của chủ thể (team, clearance), tài nguyên (tenant, env, data_sensitivity), hành động (read/write) và ngữ cảnh môi trường (IP, thời gian, có incident đang mở hay không)."
+          - id: "C"
+            answer: "Tên service và số lượng span trong trace đang xem."
+            explanation: "Sai vì số lượng span trong trace là đặc điểm dữ liệu quan sát, không phải tập thuộc tính tổng quát của chính sách ABAC."
+          - id: "D"
+            answer: "Địa chỉ mạng của gateway gửi dữ liệu đến backend."
+            explanation: "Sai vì chỉ kiểm tra địa chỉ IP của gateway nội bộ không giải quyết được phân quyền chi tiết theo chủ thể và tài nguyên trong ABAC."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một service chỉ cần gửi telemetry vào collector, không cần truy vấn dữ liệu. Cấp quyền nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp quyền admin toàn backend để service tự tìm dữ liệu của mình."
+            explanation: "Sai vì cấp quyền admin cho workload gửi dữ liệu vi phạm nghiêm trọng nguyên tắc đặc quyền tối thiểu; nếu service bị chiếm quyền, kẻ tấn công sẽ đọc và xóa được toàn bộ dữ liệu."
+          - id: "B"
+            answer: "Dùng chung tài khoản đọc/ghi với dashboard của nhóm vận hành."
+            explanation: "Sai vì vừa trộn lẫn quyền đọc dashboard của con người với quyền ghi của máy, vừa khiến không thể tách biệt kiểm toán và thu hồi độc lập."
+          - id: "C"
+            answer: "Cho phép xóa mọi log cũ để agent quản lý dung lượng lưu trữ."
+            explanation: "Sai vì quản lý retention là việc của backend lưu trữ; workload phát telemetry tuyệt đối không được có quyền xóa dữ liệu trong kho."
+          - id: "D"
+            answer: "Chỉ cấp quyền ingest vào pipeline đã được chỉ định."
+            explanation: "Đúng vì áp dụng nguyên tắc write-only least privilege: credential của service chỉ được phép đẩy telemetry (`ingest`) vào đúng tenant/pipeline được phân công, không có quyền truy vấn hay sửa cấu hình."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nhóm phát triển chỉ cần xem dashboard của service mình. Cấu hình nào theo least privilege?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Role editor trên toàn tổ chức để họ tự xử lý panel khi cần."
+            explanation: "Sai vì quyền `editor` toàn tổ chức cho phép sửa/xóa dashboard và chạy truy vấn nhạy cảm ở các nhóm khác ngoài phạm vi phụ trách."
+          - id: "B"
+            answer: "Role chỉ đọc và giới hạn dashboard theo service phụ trách."
+            explanation: "Đúng vì giới hạn theo hai chiều—chỉ cấp quyền đọc (`viewer`) và chỉ mở phạm vi thư mục/tenant/service thuộc trách nhiệm của nhóm—giúp vừa đủ phục vụ công việc vừa tránh rò rỉ hoặc sửa nhầm."
+          - id: "C"
+            answer: "Quyền quản trị kho traces để có thể tìm mọi request liên quan."
+            explanation: "Sai vì quyền quản trị kho traces cho phép xem dữ liệu của tất cả dịch vụ và chỉnh sửa cấu hình lưu trữ, vượt quá nhu cầu xem dashboard."
+          - id: "D"
+            answer: "Tài khoản dùng chung có quyền sửa dashboard và xóa dữ liệu."
+            explanation: "Sai vì tài khoản dùng chung làm mất audit cá nhân và quyền xóa dữ liệu vi phạm nguyên tắc quyền tối thiểu."
+        correctAnswerId: "B"
+      - index: 4
+        question: "API token được dùng để truy vấn metrics. Phạm vi quyền nào nên được chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Scope admin toàn bộ telemetry để tránh lỗi thiếu quyền về sau."
+            explanation: "Sai vì cấp scope `admin` vượt nhu cầu tạo rủi ro rất lớn nếu API token bị rò rỉ trong script hoặc CI pipeline."
+          - id: "B"
+            answer: "Scope ingest logs vì mọi dữ liệu đều được lưu trong một kho."
+            explanation: "Sai vì quyền `ingest logs` là quyền ghi cho luồng log chứ không cho phép đọc truy vấn hệ thống metrics."
+          - id: "C"
+            answer: "Scope đọc metrics cần thiết cho tenant và service tương ứng."
+            explanation: "Đúng vì scoped token phải giới hạn đúng loại tín hiệu (`metrics:read`), đúng hành động (chỉ đọc) và đúng phạm vi tenant/dịch vụ cần truy vấn."
+          - id: "D"
+            answer: "Scope quản lý danh tính để token có thể cấp lại chính nó."
+            explanation: "Sai vì cấp quyền quản lý danh tính cho token truy vấn số liệu sẽ cho phép leo thang đặc quyền và tự cấp credential mới."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Cô lập Tenant và Thực thi Biên Bảo mật"
+    questions:
+      - index: 0
+        question: "Một khách hàng gửi tenant_id=acme trong HTTP header khi ingest telemetry. Gateway nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Map tenant từ identity đã xác thực, không tin header."
+            explanation: "Đúng vì HTTP header từ phía client hoàn toàn có thể bị sửa đổi (spoofing); gateway phải suy ra hoặc kiểm tra chéo tenant hợp lệ từ danh tính đã xác thực (claims trong JWT hoặc SAN của mTLS cert)."
+          - id: "B"
+            answer: "Tin header vì client thường biết tenant mà họ đang sử dụng."
+            explanation: "Sai vì nếu tin mù quáng header `X-Scope-OrgID`/`tenant_id` không đối chiếu với danh tính xác thực, bất kỳ client nào cũng có thể bơm dữ liệu rác sang tenant khác."
+          - id: "C"
+            answer: "Chọn tenant từ trường service.name do ứng dụng tự khai báo."
+            explanation: "Sai vì `service.name` trong payload OTLP là dữ liệu tự khai báo từ phía client, dễ bị giả mạo hoặc trùng tên giữa các tenant."
+          - id: "D"
+            answer: "Ghi nhận cả tenant header và bỏ qua danh tính kết nối."
+            explanation: "Sai vì bỏ qua danh tính đã xác thực ở kết nối làm mất hoàn toàn ranh giới cách ly multi-tenant."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao không nên dùng tenant label do client tự gửi làm ranh giới bảo mật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client có thể giả mạo nhãn tenant để truy cập chéo."
+            explanation: "Đúng vì nhãn hoặc attribute nằm trong payload do client tự sinh không được ký bảo mật; client độc hại hoặc cấu hình nhầm có thể gán nhãn của tenant khác để đọc/ghi chéo dữ liệu (cross-tenant access)."
+          - id: "B"
+            answer: "Nhãn tenant làm tăng cardinality nên backend không thể lưu metrics."
+            explanation: "Sai vì số lượng tenant trong một hệ thống thường hữu hạn và kiểm soát được; vấn đề cốt lõi ở đây là tính toàn vẹn tin cậy bảo mật chứ không phải cardinality."
+          - id: "C"
+            answer: "Client thường gửi nhãn trước khi TLS handshake được hoàn tất."
+            explanation: "Sai về mặt giao thức mạng vì HTTP header và OTLP payload luôn được gửi sau khi TLS handshake đã hoàn tất."
+          - id: "D"
+            answer: "Label không được hỗ trợ trong định dạng OTLP chuẩn."
+            explanation: "Sai vì OTLP hỗ trợ đầy đủ `resource.attributes` và `attributes` dạng key-value; lý do không tin dùng làm ranh giới bảo mật là vì client tự kiểm soát giá trị của chúng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Backend observability dùng chung cho nhiều tenant. Điểm nào phải thực thi cách ly dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần ẩn liên kết dashboard của tenant khác trên menu giao diện."
+            explanation: "Sai vì ẩn giao diện (UI hiding) không ngăn được người dùng gọi trực tiếp API truy vấn backend bằng curl hoặc trình duyệt."
+          - id: "B"
+            answer: "Gắn biến tenant_id trên panel để trình duyệt tự lọc dữ liệu trả về."
+            explanation: "Sai vì lọc dữ liệu ở phía trình duyệt cho phép người dùng chỉnh sửa request API hoặc đọc dữ liệu thô trong response trước khi hiển thị."
+          - id: "C"
+            answer: "Ở lớp truy vấn và lưu trữ phía server theo identity đã xác minh."
+            explanation: "Đúng vì ranh giới bảo mật multi-tenant bắt buộc phải nằm ở phía server (query gateway/backend engine và phân tách lưu trữ/prefix), ép điều kiện lọc tenant từ identity đã xác thực không thể bị client ghi đè."
+          - id: "D"
+            answer: "Chỉ tách tên namespace ở collector client dù query API còn dùng chung."
+            explanation: "Sai vì nếu query API dùng chung không ép ràng buộc tenant thì người dùng ở một tenant vẫn có thể truy vấn dữ liệu của namespace khác."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một query API nhận tenant context từ gateway. Cách ngăn truy vấn vượt tenant hiệu quả là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho client tự thêm filter tenant_id vào câu truy vấn trước khi gửi."
+            explanation: "Sai vì client có thể xóa hoặc sửa bộ lọc `tenant_id` trong câu truy vấn PromQL/LogQL/TraceQL gửi lên."
+          - id: "B"
+            answer: "Kiểm tra tenant trên giao diện sau khi backend trả toàn bộ kết quả."
+            explanation: "Sai vì trả toàn bộ dữ liệu đa tenant về tầng giao diện rồi mới lọc vừa tốn tài nguyên vừa làm lộ dữ liệu qua network response."
+          - id: "C"
+            answer: "Dựa vào tên dashboard để suy ra tenant được phép xem."
+            explanation: "Sai vì tên dashboard là chuỗi hiển thị dễ trùng lặp hoặc bị chỉnh sửa, không phải cơ chế xác thực tenant đáng tin cậy."
+          - id: "D"
+            answer: "Ràng buộc tenant vào authorization và query scope phía server."
+            explanation: "Đúng vì query API phải lấy tenant hợp lệ từ ngữ cảnh đã xác thực (signed internal header/mTLS/JWT từ gateway), kiểm tra quyền và tự động tiêm/ép scope tenant ở cấp thực thi truy vấn phía server."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong collector gateway nhiều tenant, credential của từng nguồn ingest nên được quản lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ánh xạ danh tính đã xác thực sang tenant và pipeline được phép."
+            explanation: "Đúng vì mỗi nguồn gửi (agent/workload) có credential riêng gắn với một danh tính; gateway đối chiếu danh tính đó sang đúng tenant ID và pipeline xử lý được phép, ngăn nguồn này đẩy dữ liệu vào tenant khác."
+          - id: "B"
+            answer: "Dùng một token chung cho mọi tenant để giảm chi phí vận hành."
+            explanation: "Sai vì dùng chung một token làm mất khả năng phân biệt tenant ở tầng xác thực, dẫn đến không thể ngăn giả mạo tenant hay thu hồi riêng từng khách hàng."
+          - id: "C"
+            answer: "Tin resource attribute tenant do agent ghi vào payload OTLP."
+            explanation: "Sai vì tin vào attribute do phía gửi tự điền dễ bị khai thác để ghi dữ liệu trái phép sang tenant khác."
+          - id: "D"
+            answer: "Cấp quyền sửa routing cho mọi agent để chúng tự chọn tenant."
+            explanation: "Sai vì agent chỉ là thành phần thu thập đẩy dữ liệu, không được phép sửa cấu hình định tuyến trên collector gateway."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một collector nhận telemetry từ nhiều workload. Vì sao cần phân biệt quyền ingest và quyền quản trị pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai quyền giống nhau vì ingest luôn yêu cầu chỉnh pipeline."
+            explanation: "Sai vì workload gửi telemetry chỉ cần đẩy dữ liệu vào cổng receiver (như OTLP gRPC/HTTP), hoàn toàn không cần quyền sửa đổi cấu hình pipeline."
+          - id: "B"
+            answer: "Quản trị pipeline chỉ liên quan dashboard, không ảnh hưởng dữ liệu."
+            explanation: "Sai vì quản trị pipeline quyết định các bộ lọc, processor che PII, exporter đích và đường định tuyến toàn bộ dữ liệu telemetry."
+          - id: "C"
+            answer: "Workload gửi dữ liệu không nên tự thay đổi cấu hình collector."
+            explanation: "Đúng vì nếu nguồn gửi dữ liệu có quyền quản trị pipeline, một workload bị xâm nhập có thể tắt bộ lọc che secret, đổi hướng telemetry ra máy chủ ngoài hoặc làm sập collector ảnh hưởng các workload khác."
+          - id: "D"
+            answer: "Collector tự cô lập quyền dựa trên tên process gửi dữ liệu."
+            explanation: "Sai vì collector không tự phân tách quyền quản trị chỉ dựa vào tên tiến trình gửi tới mà phải qua cơ chế AuthN/AuthZ riêng biệt."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Danh tính Máy, mTLS, Rotation và Kiểm tra Token"
+    questions:
+      - index: 0
+        question: "mTLS giữa dashboard và query gateway cung cấp bảo đảm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa kênh và xác thực danh tính peer ở lớp kết nối."
+            explanation: "Đúng vì mTLS thiết lập kết nối TLS mã hóa toàn bộ dữ liệu truyền giữa hai dịch vụ, đồng thời cả dashboard lẫn query gateway đều xác minh chứng thư của nhau để chống kết nối giả mạo."
+          - id: "B"
+            answer: "Tự quyết định user nào được xem dashboard nào trong tổ chức."
+            explanation: "Sai vì mTLS giữa hai dịch vụ chứng thực danh tính máy (dashboard với gateway), còn quyền xem từng dashboard của người dùng cuối do lớp AuthZ dựa trên token/session người dùng quyết định."
+          - id: "C"
+            answer: "Tự giới hạn tenant trong mọi câu truy vấn backend."
+            explanation: "Sai vì tự bản thân mTLS ở lớp kết nối không đọc hay sửa câu truy vấn PromQL/LogQL để chèn điều kiện tenant."
+          - id: "D"
+            answer: "Tự ghi audit event cho mọi lần người dùng tải trang."
+            explanation: "Sai vì ghi nhật ký kiểm toán truy cập là tính năng tầng ứng dụng/gateway chứ không tự động sinh ra từ bắt tay mTLS."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một workload Kubernetes cần danh tính máy để gửi traces. Cách cấp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhúng API key quản trị cố định vào image của container."
+            explanation: "Sai nghiêm trọng vì nhúng bí mật cố định vào container image khiến bất kỳ ai kéo được image đều lấy được key và rất khó thu hồi/xoay vòng."
+          - id: "B"
+            answer: "Dùng chung chứng thư của node cho mọi Pod trong cluster."
+            explanation: "Sai vì dùng chung chứng thư theo node khiến các Pod khác nhau trên cùng node không tách biệt được danh tính và quyền hạn riêng."
+          - id: "C"
+            answer: "ServiceAccount gắn với workload identity và credential ngắn hạn."
+            explanation: "Đúng vì gán `ServiceAccount` riêng cho từng workload kết hợp cơ chế cấp chứng thư ngắn hạn (như SPIFFE/SPIRE, cert-manager, Istio CA) hoặc projected ServiceAccount token giúp định danh máy chính xác và tự động hết hạn."
+          - id: "D"
+            answer: "Lấy tên namespace làm secret để xác thực với collector."
+            explanation: "Sai vì tên namespace là thông tin công khai nội bộ, không phải bí mật mật mã dùng để xác thực."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Chứng thư workload gần hết hạn. Cách vận hành nào giảm gián đoạn và rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một chứng thư dài hạn không cần thay đổi trong nhiều năm."
+            explanation: "Sai vì chứng thư sống nhiều năm kéo dài thời gian rủi ro nếu khóa riêng bị lộ và dễ gây quên quy trình gia hạn dẫn tới sự cố sập đồng loạt sau này."
+          - id: "B"
+            answer: "Chờ chứng thư hết hạn rồi cấp lại thủ công cho mọi Pod."
+            explanation: "Sai vì chờ hết hạn mới cấp lại thủ công chắc chắn gây gián đoạn kết nối gửi telemetry và tạo áp lực vận hành lớn."
+          - id: "C"
+            answer: "Tắt xác minh chứng thư khi gateway không nhận được cert mới."
+            explanation: "Sai vì tắt xác minh chứng thư (`insecure_skip_verify`) làm mất hoàn toàn giá trị xác thực của TLS/mTLS và mở đường cho tấn công MITM."
+          - id: "D"
+            answer: "Tự động xoay vòng chứng thư ngắn hạn trước khi hết hạn."
+            explanation: "Đúng vì cơ chế rotation tự động (ví dụ làm mới khi chứng thư đạt 2/3 thời gian sống và hot-reload trong collector/SDK mà không rớt kết nối) vừa đảm bảo liên tục dịch vụ vừa giữ vòng đời khóa ngắn an toàn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "API key của agent bị lộ. Phản ứng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ key cũ đến kỳ rotation kế tiếp để tránh gián đoạn."
+            explanation: "Sai vì để key bị lộ tiếp tục hoạt động cho tới kỳ xoay vòng định kỳ sẽ cho kẻ tấn công thêm thời gian gửi dữ liệu giả hoặc truy cập trái phép."
+          - id: "B"
+            answer: "Chỉ đổi tên agent trên dashboard mà không thay credential."
+            explanation: "Sai vì đổi tên hiển thị không làm vô hiệu hóa API key đang bị lộ."
+          - id: "C"
+            answer: "Ẩn key khỏi log giao diện nhưng tiếp tục chấp nhận key đó."
+            explanation: "Sai vì key vẫn còn hiệu lực sử dụng đối với bất kỳ ai đã thu thập được trước đó."
+          - id: "D"
+            answer: "Thu hồi key, cấp credential mới và rà soát lần sử dụng."
+            explanation: "Đúng vì quy trình xử lý sự cố lộ bí mật chuẩn gồm: vô hiệu hóa ngay key bị lộ, phát hành credential mới cho agent hợp lệ và kiểm tra audit log xem key cũ đã bị lạm dụng hay chưa."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Access token cho observability API nên được kiểm tra thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm issuer, audience, expiry và quyền/scope được cấp."
+            explanation: "Đúng vì xác thực JWT/OAuth2 chuẩn phải kiểm chứng chữ ký số, `iss` (đúng nhà phát hành tin cậy), `aud` (đúng API đích tránh token replay giữa các dịch vụ), `exp`/`nbf` (còn hiệu lực) và `scope`/claims phân quyền."
+          - id: "B"
+            answer: "Tên file dashboard, số panel và độ dài query gửi lên."
+            explanation: "Sai vì các thông số giao diện và độ dài truy vấn không liên quan đến tính hợp lệ bảo mật của access token."
+          - id: "C"
+            answer: "Màu sắc giao diện và địa chỉ email trong phần mô tả."
+            explanation: "Sai vì đây không phải các trường xác thực chuẩn trong access token."
+          - id: "D"
+            answer: "Tốc độ ingest cùng số lượng log đã lưu trong backend."
+            explanation: "Sai vì chỉ số tải hệ thống lưu trữ không phải thuộc tính để xác minh tính hợp lệ của token."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Policy-as-Code, Phê duyệt và Vòng đời Quyền"
+    questions:
+      - index: 0
+        question: "Một policy không có rule nào cho phép principal thực hiện thao tác. Mặc định an toàn nên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép truy cập nếu backend không tìm thấy rule tương ứng."
+            explanation: "Sai vì mặc định cho phép (fail-open / default-allow) rất nguy hiểm: chỉ cần thiếu cấu hình rule cho một endpoint hoặc tenant mới là mọi tài khoản đều truy cập được."
+          - id: "B"
+            answer: "Từ chối yêu cầu cho tới khi quyền phù hợp được cấp rõ ràng."
+            explanation: "Đúng vì nguyên tắc an toàn mặc định là fail-closed (default-deny): mọi yêu cầu không khớp bất kỳ quy tắc `allow` tường minh nào đều phải bị từ chối với lỗi 403."
+          - id: "C"
+            answer: "Dùng quyền gần nhất của user khác trong cùng tenant."
+            explanation: "Sai vì mượn quyền của người dùng khác trong cùng tenant phá vỡ sự phân tách vai trò (ví dụ biến viewer thành admin)."
+          - id: "D"
+            answer: "Cho phép đọc metrics nhưng tự động chặn mọi logs và traces."
+            explanation: "Sai vì metrics vẫn có thể chứa thông tin nhạy cảm về vận hành hoặc kinh doanh; nếu chưa được cấp quyền thì mọi tín hiệu đều phải mặc định từ chối."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nhóm muốn quản lý policy bằng mã trong Git. Kiểm tra nào nên chạy trước khi triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra file YAML có thể mở bằng text editor."
+            explanation: "Sai vì mở được tệp văn bản không bảo đảm cú pháp policy đúng schema hay logic phân quyền không bị hở."
+          - id: "B"
+            answer: "Triển khai thẳng rồi xem người dùng có báo lỗi truy cập không."
+            explanation: "Sai vì triển khai thẳng thiếu kiểm thử vừa dễ gây gián đoạn dịch vụ (chặn nhầm quyền hợp lệ) vừa có nguy cơ mở nhầm quyền cho tenant khác."
+          - id: "C"
+            answer: "So sánh kích thước file với phiên bản policy trước đó."
+            explanation: "Sai vì kích thước file không phản ánh tính đúng đắn về cú pháp hay ngữ nghĩa phân quyền."
+          - id: "D"
+            answer: "Validate policy và test quyền trước khi deploy."
+            explanation: "Đúng vì quy trình CI cho policy-as-code (như OPA/Rego, Cedar hoặc Terraform RBAC) phải kiểm tra schema/cú pháp và chạy unit test xác nhận cả trường hợp được phép lẫn trường hợp bị từ chối trước khi áp dụng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi thay đổi policy cấp quyền rộng hơn, quy trình review nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chủ dữ liệu và bảo mật cùng review thay đổi quyền."
+            explanation: "Đúng vì áp dụng kiểm soát hai lớp (CODEOWNERS trên pull request): chủ sở hữu dữ liệu/tenant xác nhận nhu cầu nghiệp vụ hợp lý và đội bảo mật rà soát rủi ro leo thang đặc quyền hay rò rỉ dữ liệu."
+          - id: "B"
+            answer: "Để người tạo policy tự duyệt và triển khai trực tiếp."
+            explanation: "Sai vì tự phê duyệt thay đổi quyền mở rộng vi phạm nguyên tắc phân tách trách nhiệm (separation of duties)."
+          - id: "C"
+            answer: "Bỏ lịch sử commit để tránh lộ thông tin về quyền nội bộ."
+            explanation: "Sai vì lịch sử Git là bằng chứng kiểm toán quan trọng cho biết ai đề xuất, ai phê duyệt và vì sao quyền được mở rộng."
+          - id: "D"
+            answer: "Chỉ kiểm tra syntax vì thay đổi quyền không ảnh hưởng runtime."
+            explanation: "Sai vì thay đổi policy phân quyền tác động trực tiếp đến ai có thể đọc/ghi dữ liệu trên production ngay tại runtime."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Policy-as-code đã merge nhưng cấu hình đang chạy khác phiên bản Git. Cần xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện drift rồi reconcile có kiểm soát."
+            explanation: "Đúng vì sai lệch cấu hình (configuration drift) có thể do chỉnh tay khẩn cấp hoặc lỗi pipeline đồng bộ; cần cảnh báo phát hiện drift, đối chiếu nguyên nhân thay đổi thực tế rồi đồng bộ lại theo nguồn chuẩn Git một cách an toàn."
+          - id: "B"
+            answer: "Bỏ qua vì policy trong Git chỉ dùng để tham khảo khi audit."
+            explanation: "Sai vì trong mô hình Policy-as-Code, Git phải là nguồn chân lý duy nhất (source of truth), bỏ qua drift làm mất giá trị kiểm soát và kiểm toán."
+          - id: "C"
+            answer: "Tự động mở toàn bộ quyền để hai phiên bản có thể tương thích."
+            explanation: "Sai vì mở toàn bộ quyền khi có sai lệch cấu hình tạo lỗ hổng bảo mật nghiêm trọng."
+          - id: "D"
+            answer: "Xóa audit log cũ rồi khởi động lại collector gateway."
+            explanation: "Sai vì xóa audit log phá hủy bằng chứng điều tra và khởi động lại gateway không giải quyết nguyên nhân gây drift nếu không đồng bộ lại policy."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một nhân viên chuyển nhóm và không còn phụ trách service cũ. Thao tác nào cần thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ quyền cũ để tránh dashboard hoặc alert bị gián đoạn."
+            explanation: "Sai vì tích tụ quyền cũ theo thời gian (privilege creep) khiến người dùng nắm quyền truy cập dữ liệu của nhiều nhóm không còn liên quan."
+          - id: "B"
+            answer: "Thu hồi role và credential không còn cần, cập nhật quyền theo vai trò mới."
+            explanation: "Đúng vì theo quản trị vòng đời danh tính (Joiner-Mover-Leaver), khi nhân sự chuyển bộ phận cần cắt ngay các role/token cũ (đặc biệt qua đồng bộ nhóm IdP hoặc PR trong Git) và chỉ cấp đúng quyền cho nhóm mới."
+          - id: "C"
+            answer: "Chỉ xóa tên nhân viên khỏi danh bạ nhưng không đổi IAM."
+            explanation: "Sai vì nếu không cập nhật hệ thống IAM/RBAC, tài khoản của nhân viên đó vẫn tiếp tục truy cập được dữ liệu cũ."
+          - id: "D"
+            answer: "Cấp thêm quyền admin cho trưởng nhóm mới rồi để nguyên quyền cũ."
+            explanation: "Sai vì không giải quyết việc thu hồi quyền thừa của nhân viên đã chuyển nhóm."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Kiểm toán Quyền, Giám sát Bất thường và Bảo vệ Dữ liệu Nhạy cảm"
+    questions:
+      - index: 0
+        question: "Audit log cho lần thay đổi role nên ghi những thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi actor, target, quyền đổi, thời điểm và outcome."
+            explanation: "Đúng vì bản ghi kiểm toán thay đổi quyền cần đầy đủ ngữ cảnh 5W: ai thực hiện (`actor`), tác động lên tài khoản/nhóm nào (`target`), thay đổi quyền gì (cũ -> mới), vào lúc nào và kết quả thành công hay bị từ chối (`outcome`)."
+          - id: "B"
+            answer: "Password, private key và nội dung token của người thao tác."
+            explanation: "Sai nghiêm trọng vì bí mật xác thực tuyệt đối không bao giờ được ghi vào audit log."
+          - id: "C"
+            answer: "Toàn bộ dữ liệu metrics đã xem trong phiên dashboard."
+            explanation: "Sai vì dữ liệu metrics trong phiên không phải thông tin mô tả sự kiện thay đổi vai trò."
+          - id: "D"
+            answer: "Chỉ tên role mới vì người thực hiện có thể suy ra sau này."
+            explanation: "Sai vì thiếu `actor`, `target` và `outcome` sẽ không thể xác định ai đã cấp quyền cho ai hoặc thao tác đó có thành công hay không."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Để audit log về truy cập observability có giá trị điều tra, nên bảo vệ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép admin sửa log để xóa các lần truy cập nhầm."
+            explanation: "Sai vì cho phép chỉnh sửa hoặc xóa lịch sử kiểm toán làm mất tính đáng tin cậy của bằng chứng khi điều tra sự cố nội bộ hoặc xâm nhập."
+          - id: "B"
+            answer: "Lưu actor/action/resource/outcome và hạn chế sửa xóa bản ghi."
+            explanation: "Đúng vì cần ghi nhận đầy đủ cả các lần truy cập thành công lẫn bị từ chối, đồng thời đẩy audit log sang kho lưu trữ tách biệt có cơ chế chỉ ghi nối tiếp (append-only/immutability) để chống giả mạo."
+          - id: "C"
+            answer: "Ghi audit vào cùng index mà principal được kiểm toán có quyền xóa."
+            explanation: "Sai vì nếu đối tượng bị kiểm toán có quyền xóa hoặc ghi đè index đó thì họ có thể xóa sạch dấu vết truy cập trái phép."
+          - id: "D"
+            answer: "Chỉ lưu số lần đăng nhập thành công, bỏ mọi lần bị từ chối."
+            explanation: "Sai vì các lần bị từ chối (401/403) lại chính là tín hiệu quan trọng nhất để phát hiện hành vi dò quét hoặc leo thang đặc quyền."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một tài khoản service đọc hàng nghìn tenant trong thời gian ngắn. Kiểm soát nào giúp phát hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối chiếu principal, tenant và hành vi truy vấn bất thường."
+            explanation: "Đúng vì giám sát nhật ký truy vấn theo `principal`, danh sách `tenant` được gọi, tần suất và khối lượng dữ liệu trích xuất (anomaly detection / SIEM rules) sẽ phát hiện ngay dấu hiệu tài khoản bị lộ đang quét dữ liệu hàng loạt."
+          - id: "B"
+            answer: "Tăng thời gian retention cho mọi metrics để dễ tìm hơn."
+            explanation: "Sai vì tăng thời gian lưu dữ liệu metric không giúp phát hiện hành vi truy vấn bất thường đang diễn ra theo thời gian thực."
+          - id: "C"
+            answer: "Ẩn dashboard của service account khỏi người dùng thông thường."
+            explanation: "Sai vì tài khoản service gọi qua API chứ không phụ thuộc vào hiển thị dashboard trên giao diện."
+          - id: "D"
+            answer: "Giảm tần suất scrape để query API nhận ít dữ liệu hơn."
+            explanation: "Sai vì giảm tần suất thu thập metric làm suy giảm chất lượng quan sát hệ thống mà không phát hiện hay ngăn chặn tài khoản bất thường."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Log chứa email và access token được gửi qua collector. Biện pháp nào nên áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại secret và PII trước khi lưu hoặc forward."
+            explanation: "Đúng vì dù đã có phân quyền đọc kho log, vẫn cần áp dụng phòng vệ theo chiều sâu bằng bộ lọc xóa/che bí mật và PII ngay tại ứng dụng hoặc tầng collector (`redaction`/`transform` processor) trước khi lưu trữ lâu dài."
+          - id: "B"
+            answer: "Chỉ đặt dashboard ở chế độ private để người ngoài không xem được."
+            explanation: "Sai vì người dùng nội bộ có quyền xem dashboard hoặc truy vấn API vẫn sẽ đọc được access token và email thô."
+          - id: "C"
+            answer: "Mã hóa ổ đĩa backend rồi giữ nguyên secret trong mọi log."
+            explanation: "Sai vì mã hóa đĩa chỉ chống đọc trộm vật lý khi máy tắt, còn người dùng và dịch vụ đọc log qua API vẫn thấy nguyên secret dạng rõ."
+          - id: "D"
+            answer: "Đưa token vào resource attribute để dễ truy vết nguồn phát sinh."
+            explanation: "Sai nghiêm trọng vì resource attribute thường được đánh chỉ mục rộng rãi trên mọi tín hiệu, càng làm tăng nguy cơ phát tán access token."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một trace có baggage chứa customer email. Rủi ro nào cần quản trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Baggage chỉ nằm trong process tạo trace nên không rời máy."
+            explanation: "Sai vì bản chất của OpenTelemetry Baggage là truyền qua header mạng (như W3C `baggage`) đi xuyên suốt tất cả các microservice phía sau."
+          - id: "B"
+            answer: "Email được tự động băm khi trace context qua HTTP gateway."
+            explanation: "Sai vì OpenTelemetry Baggage truyền cặp key-value nguyên bản và không tự động băm hoặc ẩn danh email."
+          - id: "C"
+            answer: "Baggage có thể lan qua nhiều service và exporter, gây lộ PII."
+            explanation: "Đúng vì baggage tự động lan truyền qua các hop mạng, có thể bị dịch vụ thứ ba hoặc collector ghi vào span attributes, logs và metrics ngoài ý muốn nếu không kiểm soát chặt khóa được phép truyền."
+          - id: "D"
+            answer: "Chỉ span ID mới có thể chứa dữ liệu nhạy cảm trong trace."
+            explanation: "Sai vì Span ID chỉ là chuỗi hex ngẫu nhiên 64-bit, trong khi `attributes`, `events` và `baggage` mới là nơi dễ chứa PII."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Metrics có label user_email do ứng dụng tự thêm. Hệ quả nào đáng quan tâm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự mã hóa mọi metric sample và làm giảm dung lượng lưu trữ."
+            explanation: "Sai vì thêm label `user_email` không mã hóa dữ liệu và ngược lại làm phình to đáng kể dung lượng lưu trữ."
+          - id: "B"
+            answer: "Email label làm lộ PII và tăng cardinality của metrics."
+            explanation: "Đúng vì `user_email` vừa đưa dữ liệu định danh cá nhân (PII) vào kho metrics vốn thường mở cho nhiều người xem dashboard, vừa tạo lượng chuỗi thời gian khổng lồ theo số người dùng làm quá tải TSDB."
+          - id: "C"
+            answer: "Ngăn backend nhận traces vì metrics và traces dùng chung protocol."
+            explanation: "Sai vì OTLP tách riêng pipeline/signal cho metrics và traces; label cao trên metrics không chặn việc nhận traces của backend."
+          - id: "D"
+            answer: "Chỉ làm dashboard khó đọc, không ảnh hưởng quyền truy cập dữ liệu."
+            explanation: "Sai vì ai có quyền truy vấn metric đó đều đọc được danh sách email khách hàng và còn gây suy giảm hiệu năng toàn bộ kho metrics."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một dashboard được chia sẻ bằng link công khai có thể truy cập không cần đăng nhập. Cần xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Link chỉ chứa bố cục nên không thể truy cập dữ liệu backend."
+            explanation: "Sai vì public dashboard link thường đi kèm cơ chế ủy quyền ngầm để trình duyệt tải dữ liệu trực tiếp từ các panel metrics/logs phía sau."
+          - id: "B"
+            answer: "Chỉ cần đổi tên dashboard để link cũ tự mất hiệu lực."
+            explanation: "Sai vì link chia sẻ thường gắn với UID hoặc token chia sẻ riêng của dashboard chứ không tự hủy khi chỉ đổi tên hiển thị."
+          - id: "C"
+            answer: "Dữ liệu chỉ đọc nên không cần kiểm soát người truy cập."
+            explanation: "Sai vì dữ liệu observability chỉ đọc vẫn có thể tiết lộ cấu trúc hạ tầng, lỗ hổng hiệu năng, thông số kinh doanh hoặc thông tin khách hàng."
+          - id: "D"
+            answer: "Link có thể làm lộ dữ liệu; cần xác thực và giới hạn quyền chia sẻ."
+            explanation: "Đúng vì nên tắt hoặc hạn chế tối đa public snapshot/anonymous link trên hệ thống chứa dữ liệu nội bộ, bắt buộc đăng nhập xác thực và áp đúng RBAC của người xem trước khi hiển thị dữ liệu."
+        correctAnswerId: "D"
+  - groupID: 7
+    groupName: "Phân tách Quyền Đa Tín hiệu, Break-glass và Thu hồi Credential"
+    questions:
+      - index: 0
+        question: "API query và API ingest dùng cùng credential admin. Thiết kế tốt hơn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ một credential để giảm số lượng secret cần rotation."
+            explanation: "Sai vì dùng chung một credential quyền cao tạo bán kính sát thương (blast radius) tối đa khi bị lộ ở bất kỳ tầng nào."
+          - id: "B"
+            answer: "Cấp quyền ingest cho mọi user query để họ tự gửi telemetry."
+            explanation: "Sai vì người dùng đọc dashboard/truy vấn dữ liệu không cần quyền bơm dữ liệu giả vào pipeline ingest."
+          - id: "C"
+            answer: "Tách danh tính và scope theo chức năng đọc, ghi và quản trị."
+            explanation: "Đúng vì phân tách rõ credential theo chức năng (`ingest` chỉ ghi cho collector/agent, `query` chỉ đọc cho dashboard/API, `admin` riêng cho quản trị hệ thống) giúp cô lập rủi ro và xoay vòng độc lập."
+          - id: "D"
+            answer: "Chỉ giới hạn IP client vì quyền trong token không cần phân biệt."
+            explanation: "Sai vì chỉ lọc IP không bảo vệ được nếu cùng mạng nội bộ có nhiều workload dùng chung dải IP hoặc NAT."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một query request có quyền đọc tenant A nhưng yêu cầu resource thuộc tenant B. Quyết định đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả dữ liệu B nhưng ẩn nhãn tenant trong response JSON."
+            explanation: "Sai hoàn toàn vì trả dữ liệu của tenant B cho principal chỉ có quyền ở tenant A là sự cố rò rỉ dữ liệu nghiêm trọng dù có ẩn nhãn tenant."
+          - id: "B"
+            answer: "Cho phép nếu người dùng biết chính xác tên metric cần đọc."
+            explanation: "Sai vì biết tên metric không phải bằng chứng được phép truy cập (tránh lỗ hổng IDOR/security by obscurity)."
+          - id: "C"
+            answer: "Từ chối theo phạm vi tenant đã gắn với principal."
+            explanation: "Đúng vì bộ kiểm soát truy cập phía server phải so khớp phạm vi tenant trong ngữ cảnh xác thực của principal với tài nguyên yêu cầu và trả lỗi từ chối (403) khi khác tenant."
+          - id: "D"
+            answer: "Chuyển truy vấn sang quyền của collector đã nhận dữ liệu."
+            explanation: "Sai vì quyền ingest của collector không thể dùng để thay thế và vượt qua giới hạn đọc của người dùng cuối."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi cần hỗ trợ khẩn cấp truy cập dữ liệu tenant, break-glass nên được quản lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo tài khoản admin dùng chung không hết hạn cho đội trực."
+            explanation: "Sai vì tài khoản admin thường trực dùng chung vừa mất dấu vết cá nhân vừa luôn sẵn sàng bị lạm dụng ngoài tình huống khẩn cấp."
+          - id: "B"
+            answer: "Quyền tạm thời, lý do rõ, phê duyệt và audit sau sử dụng."
+            explanation: "Đúng vì cơ chế break-glass (JIT elevation) chỉ kích hoạt quyền nâng cao trong thời gian ngắn có TTL tự thu hồi, gắn với mã sự cố/lý do, được phê duyệt (hoặc cảnh báo tức thời) và rà soát audit toàn bộ thao tác sau sự cố."
+          - id: "C"
+            answer: "Tắt audit để thao tác khẩn cấp không bị chậm."
+            explanation: "Sai vì thao tác khẩn cấp với quyền cao lại càng phải được ghi nhận audit log đầy đủ để hậu kiểm."
+          - id: "D"
+            answer: "Cấp quyền vĩnh viễn rồi thu hồi nếu có người yêu cầu."
+            explanation: "Sai vì rất dễ quên thu hồi quyền sau khi hết sự cố, làm tồn tại quyền dư thừa lâu dài."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một credential máy đã bị thu hồi nhưng gateway vẫn chấp nhận request. Nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên service trong resource attribute và thứ tự exporter pipeline."
+            explanation: "Sai vì cấu hình tên service và exporter xử lý dữ liệu sau bước xác thực chứ không quyết định việc gateway chấp nhận credential đã thu hồi."
+          - id: "B"
+            answer: "Màu sắc dashboard và số panel đang mở trong trình duyệt."
+            explanation: "Sai vì giao diện hiển thị trên trình duyệt không liên quan đến kiểm tra thu hồi credential máy ở gateway."
+          - id: "C"
+            answer: "Cache hoặc đường phân phối trạng thái thu hồi và thời gian hiệu lực token."
+            explanation: "Đúng vì nguyên nhân phổ biến là gateway chỉ xác thực JWT stateless còn hạn (`exp`) mà chưa bật kiểm tra danh sách thu hồi/introspection, hoặc đang cache kết quả xác thực/CRL/OCSP quá lâu so với đường đồng bộ từ IdP/CA."
+          - id: "D"
+            answer: "Mức log của collector và số request đã được lấy mẫu."
+            explanation: "Sai vì log level và tỷ lệ sampling không ảnh hưởng tới trạng thái thu hồi của credential."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một nền tảng có metrics, logs và traces với độ nhạy khác nhau. Chính sách truy cập nên thiết kế ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp một quyền đọc chung vì mọi tín hiệu đều thuộc observability."
+            explanation: "Sai vì metrics thường chỉ chứa số liệu tổng hợp ít nhạy cảm, trong khi logs và trace attributes có thể chứa chi tiết giao dịch, địa chỉ IP hoặc dữ liệu nghiệp vụ cần bảo vệ chặt hơn."
+          - id: "B"
+            answer: "Phân quyền theo loại dữ liệu, tenant, hành động và mục đích sử dụng."
+            explanation: "Đúng vì thiết kế phân quyền chi tiết (fine-grained access control) tách biệt theo từng loại tín hiệu (`metrics`, `logs`, `traces`, `audit`), ranh giới `tenant`, hành động (`ingest`/`query`/`delete`) và mức nhạy cảm giúp đáp ứng đúng nguyên tắc quyền tối thiểu."
+          - id: "C"
+            answer: "Chỉ phân quyền theo tên dashboard, không xét API hoặc backend."
+            explanation: "Sai vì người dùng có credential hợp lệ vẫn có thể gọi trực tiếp vào API truy vấn của từng backend nếu lớp API không thực thi chính sách."
+          - id: "D"
+            answer: "Tách ba kho nhưng dùng chung tài khoản quản trị không kiểm toán."
+            explanation: "Sai vì dùng chung tài khoản quản trị và thiếu kiểm toán vẫn tạo ra điểm mù bảo mật nghiêm trọng."
+        correctAnswerId: "B"

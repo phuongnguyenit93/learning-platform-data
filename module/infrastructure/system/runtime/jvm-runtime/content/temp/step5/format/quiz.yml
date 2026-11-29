@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Nạp lớp và biên dịch JIT"
+    questions:
+      - index: 0
+        question: "Trong quy trình nạp lớp JVM, bước nào kiểm tra bytecode có tuân thủ các ràng buộc an toàn của máy ảo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Verification kiểm tra bytecode trước khi cho phép thực thi."
+            explanation: "Đúng vì trong pha Linking (Verification, Preparation, Resolution), bước Verification xác minh cấu trúc class file, tính đúng đắn của kiểu dữ liệu trên operand stack và các ràng buộc an toàn trước khi bytecode chạy."
+          - id: B
+            answer: "Preparation cấp phát vùng nhớ cho các biến instance của từng object."
+            explanation: "Sai vì bước Preparation cấp phát và gán giá trị mặc định cho các biến static của class trong Metaspace/class mirror, không cấp phát biến instance của từng object."
+          - id: C
+            answer: "Initialization thực thi mọi phương thức của class trước khi tạo object."
+            explanation: "Sai vì Initialization chỉ chạy khối static initializer (`<clinit>`) và gán giá trị khởi tạo cho biến static chứ không thực thi mọi phương thức của class."
+          - id: D
+            answer: "Unloading xóa class khỏi Metaspace ngay sau lần gọi đầu tiên."
+            explanation: "Sai vì Class Unloading chỉ xảy ra trong GC khi chính ClassLoader định nghĩa class đó và mọi instance/Class object của nó đều không còn reachable."
+        correctAnswerId: A
+      - index: 1
+        question: "Cơ chế parent delegation của ClassLoader thường có mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để mọi class ứng dụng luôn được nạp bởi system class loader duy nhất."
+            explanation: "Sai vì mô hình vẫn cho phép custom/child ClassLoader tự nạp các class ứng dụng hoặc plugin riêng nếu parent loader không tìm thấy."
+          - id: B
+            answer: "Ưu tiên hỏi parent trước để tránh nạp trùng các class nền tảng trong runtime."
+            explanation: "Đúng vì khi nhận yêu cầu `loadClass`, ClassLoader ủy quyền lên parent (đến Bootstrap ClassLoader) trước; nhờ vậy các lớp lõi như `java.lang.Object` hay `java.lang.String` luôn được nạp thống nhất một lần và tránh bị giả mạo."
+          - id: C
+            answer: "Cho phép child loader ghi đè mọi class thuộc bootstrap loader."
+            explanation: "Sai vì parent delegation được thiết kế ngược lại: ngăn child loader ghi đè các lớp cốt lõi của JDK nhằm đảm bảo an toàn và tính nhất quán kiểu dữ liệu."
+          - id: D
+            answer: "Đảm bảo class cùng tên luôn chia sẻ static state giữa mọi loader."
+            explanation: "Sai vì nếu hai ClassLoader độc lập tự nạp cùng một tên lớp (không thông qua chung một parent) thì JVM coi đó là hai lớp tách biệt với static state riêng."
+        correctAnswerId: B
+      - index: 2
+        question: "Một class gặp lỗi trong static initializer ở lần khởi tạo đầu tiên. Biểu hiện nào có thể xuất hiện ở lần active use sau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lần dùng sau có thể báo NoClassDefFoundError."
+            explanation: "Đúng vì lần đầu thất bại trong `<clinit>` sẽ ném `ExceptionInInitializerError` và đánh dấu class ở trạng thái lỗi (erroneous); các lần truy cập chủ động sau đó sẽ ném `NoClassDefFoundError: Could not initialize class ...`."
+          - id: B
+            answer: "JVM tự chạy lại initializer cho tới khi static field được gán đủ."
+            explanation: "Sai vì theo đặc tả JVM, quá trình khởi tạo một class chỉ được thử một lần duy nhất; nếu thất bại thì không bao giờ chạy lại `<clinit>`."
+          - id: C
+            answer: "JVM tạo defining classloader mới cho mọi lần gọi phương thức."
+            explanation: "Sai vì lỗi trong static initializer không làm JVM tự sinh ClassLoader mới."
+          - id: D
+            answer: "JVM chuyển lỗi khởi tạo thành OutOfMemoryError để dừng tiến trình."
+            explanation: "Sai vì lỗi khởi tạo lớp là `ExceptionInInitializerError` và hệ quả lần dùng sau là `NoClassDefFoundError`, không chuyển thành `OutOfMemoryError` (trừ khi nguyên nhân gốc trong `<clinit>` thực sự hết heap)."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi nào hai class có cùng binary name vẫn được JVM xem là hai kiểu khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi hai file class được biên dịch từ hai thư mục source khác nhau."
+            explanation: "Sai vì thư mục mã nguồn lúc biên dịch không quyết định định danh runtime của class nếu chúng được nạp bởi cùng một ClassLoader."
+          - id: B
+            answer: "Khi hai class có cùng tên nhưng khai báo các method theo thứ tự khác."
+            explanation: "Sai vì trong cùng một ClassLoader không thể tồn tại hai định nghĩa khác nhau cho cùng một binary name."
+          - id: C
+            answer: "Khi chúng được định nghĩa bởi hai defining classloader độc lập khác nhau."
+            explanation: "Đúng vì danh tính runtime của một class trong JVM là cặp `(binary name, defining ClassLoader)`; nếu hai plugin hoặc WAR dùng hai ClassLoader tách biệt nạp cùng một tên class thì ép kiểu giữa chúng sẽ gây `ClassCastException`."
+          - id: D
+            answer: "Khi chúng được nạp ở hai thời điểm khác nhau bởi cùng loader."
+            explanation: "Sai vì một ClassLoader chỉ nạp và định nghĩa một class theo binary name duy nhất một lần và giữ bản đã nạp trong bộ nhớ đệm."
+        correctAnswerId: C
+      - index: 4
+        question: "Vai trò của bytecode verifier là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn method nào cần biên dịch native dựa trên số lần gọi."
+            explanation: "Sai vì việc đếm số lần gọi/vòng lặp để chọn method biên dịch sang mã máy là nhiệm vụ của profiler và JIT compiler."
+          - id: B
+            answer: "Tối ưu các vòng lặp bằng cách loại bỏ phép tính lặp lại."
+            explanation: "Sai vì tối ưu vòng lặp (như loop-invariant code motion) là tối ưu hóa của trình biên dịch JIT, không phải bytecode verifier."
+          - id: C
+            answer: "Phát hiện bytecode sai trước khi chạy."
+            explanation: "Đúng vì bytecode verifier kiểm tra định dạng, stack frame, kiểu tham số và nhánh nhảy hợp lệ lúc linking để chặn bytecode bị sửa sai hoặc độc hại gây tràn stack/hỏng bộ nhớ (`VerifyError`)."
+          - id: D
+            answer: "Thu hồi object không còn tham chiếu trong heap của JVM."
+            explanation: "Sai vì thu hồi các object không còn reachable là nhiệm vụ của Garbage Collector."
+        correctAnswerId: C
+      - index: 5
+        question: "Thread context class loader thường hữu ích trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để mỗi thread có một heap riêng khi nạp plugin."
+            explanation: "Sai vì mọi thread trong JVM đều dùng chung một vùng Heap; TCCL chỉ là tham chiếu ClassLoader gắn với thread để tìm nạp lớp."
+          - id: B
+            answer: "Cho phép thư viện nền tìm implementation của ứng dụng qua TCCL."
+            explanation: "Đúng vì khi các API lõi như JDBC/JNDI/SPI được nạp bởi Bootstrap ClassLoader cần khởi tạo driver hoặc provider nằm ở AppClassLoader hoặc plugin loader phía dưới, chúng đọc `Thread.currentThread().getContextClassLoader()` để vượt qua rào cản chỉ-hỏi-lên-trên của parent delegation."
+          - id: C
+            answer: "Để thay thế hoàn toàn cơ chế parent delegation của JVM."
+            explanation: "Sai vì TCCL chỉ là cơ chế bổ sung cho những tình huống SPI/framework cần nạp lớp từ ngữ cảnh ứng dụng, không thay thế parent delegation chuẩn."
+          - id: D
+            answer: "Để buộc mọi class được nạp lại mỗi lần thread chạy."
+            explanation: "Sai vì TCCL không tự động xóa hay nạp lại class mỗi lần thread thực thi."
+        correctAnswerId: B
+      - index: 6
+        question: "JIT compiler thường chọn method để biên dịch dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Profiling nhận diện method nóng cần được biên dịch."
+            explanation: "Đúng vì HotSpot theo dõi bộ đếm số lần gọi phương thức (invocation counter) và số vòng lặp quay ngược (backedge counter); khi vượt ngưỡng, JIT compiler biên dịch phương thức đó thành mã máy tối ưu."
+          - id: B
+            answer: "Kích thước file JAR chứa method lớn hơn một ngưỡng cố định."
+            explanation: "Sai vì kích thước tệp JAR không quyết định tần suất thực thi nóng/lạnh của phương thức lúc runtime."
+          - id: C
+            answer: "Tên method có tiền tố get hoặc set theo quy ước JavaBean."
+            explanation: "Sai vì JIT không dựa vào quy ước đặt tên; nó chỉ dựa vào tần suất chạy và dữ liệu profiling thực tế (getter/setter nóng thường được inline bất kể tên)."
+          - id: D
+            answer: "Method được khai báo public và gọi từ nhiều class khác nhau."
+            explanation: "Sai vì visibility (`public`/`private`) không quyết định mức độ nóng; thậm chí các method `private` hoặc `final` trong vòng lặp nóng rất hay được JIT biên dịch và inline."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi một giả định tối ưu của JIT không còn đúng, deoptimization có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa toàn bộ heap để method được chạy lại từ đầu."
+            explanation: "Sai vì deoptimization là thao tác khôi phục khung thực thi của method đang chạy chứ không xóa dữ liệu heap."
+          - id: B
+            answer: "Khôi phục trạng thái và tiếp tục ở mức ít tối ưu hơn."
+            explanation: "Đúng vì nếu giả định lạc quan bị phá vỡ (ví dụ một class mới được nạp phá vỡ devirtualization đơn hình hoặc nhánh hiếm khi xảy ra nay được chạy), JVM thực hiện uncommon trap/deoptimization để chuyển khung stack về interpreter (hoặc tier thấp hơn) mà vẫn giữ nguyên trạng thái biến hợp lệ."
+          - id: C
+            answer: "Thay defining classloader để method được nạp từ bytecode khác."
+            explanation: "Sai vì deoptimization quay lại chạy chính bytecode gốc của lớp đã nạp chứ không đổi defining ClassLoader."
+          - id: D
+            answer: "Dừng mọi thread cho tới khi Code Cache được ghi xuống đĩa."
+            explanation: "Sai vì JIT Code Cache nằm trong bộ nhớ và không cần ghi ra đĩa khi thực hiện deoptimization."
+        correctAnswerId: B
+      - index: 8
+        question: "Code Cache trong HotSpot chủ yếu lưu trữ dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Object Java còn sống sau lần young collection gần nhất."
+            explanation: "Sai vì object Java sống được giữ trong vùng Heap (Survivor hoặc Old generation)."
+          - id: B
+            answer: "Metadata của class và thông tin reflection trong runtime."
+            explanation: "Sai vì metadata của các class đã nạp được lưu trong vùng Metaspace."
+          - id: C
+            answer: "Bytecode gốc được tải từ mọi JAR trên classpath."
+            explanation: "Sai vì bytecode của các phương thức thuộc metadata của class trong Metaspace, còn Code Cache lưu mã máy đã biên dịch."
+          - id: D
+            answer: "Mã máy đã được JIT compiler tạo ra để thực thi."
+            explanation: "Đúng vì Code Cache là vùng native memory dành riêng để chứa mã hợp ngữ/mã máy do trình biên dịch JIT (C1/C2) sinh ra cùng các stub và adapter thực thi; nếu đầy, JIT sẽ ngừng biên dịch khiến hiệu năng giảm mạnh."
+        correctAnswerId: D
+      - index: 9
+        question: "Tiered compilation kết hợp những hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nạp class và giải phóng Metaspace theo tuổi thọ của object."
+            explanation: "Sai vì tiered compilation là chiến lược biên dịch JIT, không quản lý việc nạp hay giải phóng Metaspace theo tuổi object."
+          - id: B
+            answer: "Dùng GC song song ở young generation và old generation."
+            explanation: "Sai vì phân chia thuật toán thu gom rác theo thế hệ là cơ chế của Garbage Collector, không phải tiered compilation."
+          - id: C
+            answer: "Phân bổ heap theo từng thread để giảm tranh chấp bộ nhớ."
+            explanation: "Sai vì cấp phát vùng đệm heap riêng cho từng thread là cơ chế TLAB (Thread-Local Allocation Buffer)."
+          - id: D
+            answer: "Kết hợp profiling với nhiều mức biên dịch tăng dần khi method nóng lên."
+            explanation: "Đúng vì tiered compilation kết hợp từ interpreter (tier 0), trình biên dịch nhanh C1 có/không profiling (tier 1-3) tới trình biên dịch tối ưu sâu C2 (tier 4), giúp vừa khởi động nhanh vừa đạt đỉnh thông lượng khi chạy lâu."
+        correctAnswerId: D
+      - index: 10
+        question: "Vì sao latency của ứng dụng Java thường cao hơn trong giai đoạn warmup?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JVM chưa cấp phát heap cho các object của ứng dụng."
+            explanation: "Sai vì vùng heap tối thiểu (`-Xms`) được thiết lập ngay khi JVM khởi động để phục vụ tạo object từ những request đầu tiên."
+          - id: B
+            answer: "Garbage collector chưa được phép thu gom object nào."
+            explanation: "Sai vì GC vẫn hoạt động bình thường ngay khi các vùng nhớ đạt ngưỡng ngay cả trong lúc warmup."
+          - id: C
+            answer: "Class loading và JIT compilation vẫn đang diễn ra."
+            explanation: "Đúng vì ở những request đầu, JVM phải nạp và liên kết nhiều class theo nhu cầu, chạy bytecode bằng interpreter/C1 và tốn CPU biên dịch JIT ở nền trước khi mã nóng được tối ưu hoàn toàn ở C2."
+          - id: D
+            answer: "Các thread ứng dụng chưa được scheduler hệ điều hành nhìn thấy."
+            explanation: "Sai vì platform thread của JVM được ánh xạ tới thread hệ điều hành và lập lịch ngay khi `start()`."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Mô hình bộ nhớ JVM và lỗi tài nguyên"
+    questions:
+      - index: 0
+        question: "Vùng heap của JVM thường chứa loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Stack frame và biến local riêng của từng thread."
+            explanation: "Sai vì stack frame và biến cục bộ nằm trên Java stack riêng của mỗi thread chứ không nằm trên heap."
+          - id: B
+            answer: "Object và array được tạo trong quá trình thực thi."
+            explanation: "Đúng vì vùng Heap (chia sẻ cho tất cả thread) là nơi cấp phát bộ nhớ cho mọi instance của class và mảng Java, đồng thời là đối tượng quản lý chính của Garbage Collector."
+          - id: C
+            answer: "Mã máy do JIT compiler sinh ra cho các method nóng."
+            explanation: "Sai vì mã máy do JIT biên dịch nằm trong Code Cache (vùng native memory ngoài heap)."
+          - id: D
+            answer: "Native stack dùng khi thread gọi hàm của hệ điều hành."
+            explanation: "Sai vì native stack phục vụ lời gọi JNI/C++ của từng thread nằm ngoài vùng heap."
+        correctAnswerId: B
+      - index: 1
+        question: "Java stack của mỗi thread chủ yếu lưu trữ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Object được chia sẻ giữa các thread trong cùng process."
+            explanation: "Sai vì object chia sẻ được cấp phát trong Heap, riêng stack chỉ chứa tham chiếu tới object đó nếu có biến cục bộ trỏ vào."
+          - id: B
+            answer: "Stack frame chứa local variables và operand stack."
+            explanation: "Đúng vì mỗi lần gọi một phương thức Java, JVM đẩy một stack frame vào Java stack của thread đó chứa mảng biến cục bộ (local variable array), operand stack và tham chiếu tới runtime constant pool."
+          - id: C
+            answer: "Các vùng nhớ trực tiếp được cấp phát bởi NIO."
+            explanation: "Sai vì NIO DirectByteBuffer cấp phát bộ nhớ trên vùng direct/native memory ngoài heap và ngoài thread stack."
+          - id: D
+            answer: "Class metadata và constant pool của class đã nạp."
+            explanation: "Sai vì metadata của class và constant pool được lưu trong Metaspace."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong HotSpot hiện đại, Metaspace chủ yếu được dùng cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu toàn bộ object Java thuộc old generation."
+            explanation: "Sai vì object thuộc old generation nằm trong vùng Heap chứ không nằm ở Metaspace."
+          - id: B
+            answer: "Lưu native code đã biên dịch cho các method nóng."
+            explanation: "Sai vì mã máy biên dịch bởi JIT được lưu trong Code Cache."
+          - id: C
+            answer: "Cấp phát stack riêng cho từng platform thread."
+            explanation: "Sai vì bộ nhớ stack của mỗi thread được cấp phát riêng theo tham số `-Xss`, không dùng Metaspace."
+          - id: D
+            answer: "Lưu metadata của các class đã được nạp trong vùng native memory."
+            explanation: "Đúng vì từ Java 8 trở đi, Metaspace thay thế PermGen để lưu trữ cấu trúc lớp nội bộ (klass metadata, bytecode phương thức, constant pool) trong native memory và tự mở rộng tới ngưỡng `-XX:MaxMetaspaceSize`."
+        correctAnswerId: D
+      - index: 3
+        question: "OutOfMemoryError: Direct buffer memory thường gợi ý vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Direct buffer đã vượt giới hạn cấp phát cho phép."
+            explanation: "Đúng vì các thư viện mạng/I/O hiệu năng cao (như Netty, NIO `ByteBuffer.allocateDirect`) dùng vùng off-heap chịu trần `-XX:MaxDirectMemorySize`; nếu rò rỉ tham chiếu hoặc cấp phát quá nhanh trước khi Cleaner thu hồi thì sẽ phát sinh lỗi này."
+          - id: B
+            answer: "Số lượng class đã nạp vượt giới hạn của Metaspace."
+            explanation: "Sai vì cạn kiệt Metaspace sẽ ném `OutOfMemoryError: Metaspace`, không phải `Direct buffer memory`."
+          - id: C
+            answer: "Heap không đủ chỗ cho object được tạo từ Java code."
+            explanation: "Sai vì hết bộ nhớ trên heap sẽ báo `OutOfMemoryError: Java heap space` hoặc `GC overhead limit exceeded`."
+          - id: D
+            answer: "Stack của thread hiện tại không đủ cho lời gọi đệ quy."
+            explanation: "Sai vì tràn ngăn xếp lời gọi phương thức của một thread sẽ ném `StackOverflowError`."
+        correctAnswerId: A
+      - index: 4
+        question: "JVM báo Unable to create new native thread dù heap còn dung lượng. Nguyên nhân nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số object còn sống trong old generation tăng quá nhanh."
+            explanation: "Sai vì tốc độ tăng object trên heap ảnh hưởng tới GC và Heap space, không trực tiếp gây lỗi OS từ chối cấp phát thread mới khi heap vẫn còn dư."
+          - id: B
+            answer: "Code Cache đã hết vùng nhớ dành cho compiled method."
+            explanation: "Sai vì đầy Code Cache chỉ khiến JIT ngừng biên dịch tối ưu và in cảnh báo, không ngăn tạo thread hệ điều hành."
+          - id: C
+            answer: "Đã chạm giới hạn thread hoặc native resource."
+            explanation: "Đúng vì mỗi platform thread cần stack native memory (theo `-Xss`) và một luồng ở cấp OS; lỗi này xảy ra khi hết RAM native còn trống cho stack, chạm trần `ulimit -u` (`nproc`), `threads-max`, `vm.max_map_count` hoặc `pids.max` của container."
+          - id: D
+            answer: "Classpath chứa nhiều phiên bản trùng tên của cùng một class."
+            explanation: "Sai vì trùng lặp JAR trên classpath có thể gây `NoSuchMethodError` hoặc sai phiên bản lớp, không gây lỗi tạo native thread."
+        correctAnswerId: C
+      - index: 5
+        question: "StackOverflowError thường liên quan trực tiếp tới tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều object được giữ lại bởi static reference trong heap."
+            explanation: "Sai vì giữ quá nhiều object qua static reference gây rò rỉ bộ nhớ trên Heap (`OutOfMemoryError: Java heap space`)."
+          - id: B
+            answer: "Metaspace hết chỗ khi ứng dụng nạp thêm class động."
+            explanation: "Sai vì quá tải nạp class động làm tràn Metaspace (`OutOfMemoryError: Metaspace`)."
+          - id: C
+            answer: "Direct memory bị dùng hết bởi các network buffer."
+            explanation: "Sai vì cạn direct memory gây ra `OutOfMemoryError: Direct buffer memory`."
+          - id: D
+            answer: "Stack frame quá sâu, thường do đệ quy không dừng."
+            explanation: "Đúng vì mỗi lời gọi hàm lồng nhau đẩy thêm một frame vào Java stack có kích thước cố định (`-Xss`); nếu đệ quy vô tận hoặc chuỗi gọi quá sâu thì stack đầy và ném `StackOverflowError`."
+        correctAnswerId: D
+      - index: 6
+        question: "Vì sao không nên đặt -Xmx bằng toàn bộ memory limit của container?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "-Xmx giới hạn tổng RSS, bao gồm cả mọi vùng native của JVM."
+            explanation: "Sai vì `-Xmx` chỉ đặt giới hạn tối đa cho vùng Java Heap chứ không khống chế các vùng off-heap khác của tiến trình JVM."
+          - id: B
+            answer: "Cần chừa bộ nhớ cho Metaspace, thread stack, direct buffer và native memory."
+            explanation: "Đúng vì tổng bộ nhớ tiến trình (RSS) còn gồm Metaspace, Code Cache, thread stacks, NIO direct buffers, cấu trúc dữ liệu của GC và thư viện C/JNI; đặt `-Xmx` bằng trần container sẽ khiến kernel/cgroup OOM killer giết container ngay khi JVM dùng thêm native memory."
+          - id: C
+            answer: "-Xmx chỉ có tác dụng khi tiến trình chạy ngoài container."
+            explanation: "Sai vì `-Xmx` vẫn giới hạn kích thước heap bình thường bên trong container; vấn đề là heap chỉ là một phần tổng bộ nhớ của tiến trình."
+          - id: D
+            answer: "Garbage collector luôn nhân đôi heap khi bắt đầu một chu kỳ."
+            explanation: "Sai vì GC không nhân đôi toàn bộ dung lượng heap đã cấp mà chỉ sử dụng thêm bộ nhớ native cho các cấu trúc như remembered set, card table hoặc bitmap."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Garbage Collection, Heap Dump và GC Log"
+    questions:
+      - index: 0
+        question: "Trong G1 GC, một object thường được xem là humongous khi kích thước của nó đạt mức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vượt kích thước tối đa của một Java array theo đặc tả."
+            explanation: "Sai vì độ dài tối đa của array Java bị giới hạn ở cấp ngôn ngữ (`Integer.MAX_VALUE`), trong khi khái niệm humongous phụ thuộc trực tiếp vào kích thước G1 region."
+          - id: B
+            answer: "Lớn hơn tổng dung lượng heap đã được cấp cho JVM."
+            explanation: "Sai vì một object lớn hơn cả tổng heap sẽ lập tức thất bại với `OutOfMemoryError` chứ không thể cấp phát dưới dạng humongous."
+          - id: C
+            answer: "Bằng hoặc lớn hơn một nửa kích thước của một G1 region."
+            explanation: "Đúng vì theo thiết kế G1 GC, bất kỳ object nào có kích thước `>= 50%` kích thước G1 region (`G1HeapRegionSize`) đều được cấp phát trực tiếp vào chuỗi humongous region liên tiếp thuộc Old generation để tránh sao chép tốn kém ở Young GC."
+          - id: D
+            answer: "Lớn hơn dung lượng Eden space còn trống tại thời điểm cấp phát."
+            explanation: "Sai vì nếu một object nhỏ hơn nửa region mà Eden hiện đang đầy, G1 chỉ cần kích hoạt Young GC hoặc cấp thêm Eden region chứ không coi nó là humongous."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong quá trình young collection, điều gì có thể xảy ra với object sống đủ lâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Object sống lâu có thể được promote sang old generation."
+            explanation: "Đúng vì các object còn sống qua mỗi lần Young GC sẽ được chép giữa các Survivor space và tăng tuổi (age); khi vượt ngưỡng `MaxTenuringThreshold` (hoặc khi Survivor bị đầy sớm), chúng được promote lên Old generation."
+          - id: B
+            answer: "Object được chuyển khỏi heap sang Java stack của thread tạo ra nó."
+            explanation: "Sai vì Escape Analysis quyết định scalar replacement/tránh cấp phát trước lúc tạo object chứ GC không di chuyển object từ Heap ngược lên Java stack."
+          - id: C
+            answer: "Object được biên dịch thành native code bởi JIT compiler."
+            explanation: "Sai vì JIT biên dịch bytecode của phương thức thành mã máy, còn object là dữ liệu trên Heap."
+          - id: D
+            answer: "Object được chuyển thành class metadata trong Metaspace."
+            explanation: "Sai vì Metaspace chỉ chứa định nghĩa class của hệ thống nạp lớp, không lưu trữ các object dữ liệu của ứng dụng."
+        correctAnswerId: A
+      - index: 2
+        question: "GC root có vai trò gì khi JVM xác định object còn reachable?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi lại thời điểm object được tạo để tính tuổi thọ chính xác."
+            explanation: "Sai vì tuổi thọ (age) của object trong Young GC được lưu trong object header (Mark Word) sau mỗi lần sống sót, không phải vai trò của GC root."
+          - id: B
+            answer: "Đánh dấu các object có kích thước lớn hơn một G1 region."
+            explanation: "Sai vì đánh dấu object lớn thuộc cơ chế humongous allocation của G1 GC."
+          - id: C
+            answer: "Lưu mọi object đã bị thu gom để phục vụ heap dump sau này."
+            explanation: "Sai vì object đã bị thu gom thì bộ nhớ của nó đã được giải phóng chứ không giữ lại."
+          - id: D
+            answer: "GC roots là điểm bắt đầu để lần theo các object còn reachable."
+            explanation: "Đúng vì trong thuật toán reachability analysis (tracing GC), collector xuất phát từ tập GC roots (biến local trên thread stack, tham chiếu static của class đã nạp, JNI global references, monitor đang giữ) để duyệt đồ thị tham chiếu và đánh dấu tất cả object còn sống."
+        correctAnswerId: D
+      - index: 3
+        question: "Retained size khác shallow size của object như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Shallow size tính cả mọi object được tham chiếu gián tiếp."
+            explanation: "Sai vì định nghĩa đó mô tả retained size hoặc deep size; shallow size chỉ tính đúng lượng byte của bản thân cấu trúc object đó (header + các field nguyên thủy/con trỏ)."
+          - id: B
+            answer: "Retained size đo tổng bộ nhớ được giải phóng khi object mất reachability."
+            explanation: "Đúng vì retained size của object X bằng shallow size của X cộng tổng shallow size của tất cả các object khác mà mọi đường đi từ GC roots tới chúng đều phải đi qua X (tức là bị X chi phối và sẽ được GC giải phóng theo X)."
+          - id: C
+            answer: "Shallow size chỉ đo kích thước object trong Java stack."
+            explanation: "Sai vì shallow size đo kích thước bản thân object nằm trên Heap."
+          - id: D
+            answer: "Retained size luôn bằng dung lượng của class trong Metaspace."
+            explanation: "Sai vì retained size đo tổng dung lượng các object trên Heap bị giữ lại qua tham chiếu của một object, không phải kích thước metadata trong Metaspace."
+        correctAnswerId: B
+      - index: 4
+        question: "Một heap dump cho thấy dominator tree có một cache giữ nhiều object. Phân tích nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm số thread RUNNABLE để suy ra cache đang bị truy cập."
+            explanation: "Sai vì đếm số thread RUNNABLE trong thread dump không cho biết chuỗi tham chiếu nào đang neo giữ cache trong bộ nhớ."
+          - id: B
+            answer: "Chỉ so sánh shallow size của các class trong histogram."
+            explanation: "Sai vì xem shallow size trong histogram dễ bỏ sót những đối tượng giữ chỗ chính (ví dụ một `HashMap` có shallow size rất nhỏ nhưng giữ hàng trăm MB entry và giá trị bên dưới)."
+          - id: C
+            answer: "Lần theo GC roots và tìm dominator giữ retained set lớn nhất."
+            explanation: "Đúng vì kiểm tra dominator tree theo retained size kết hợp `Path to GC Roots` giúp xác định chính xác cấu trúc nào đang giữ lượng bộ nhớ lớn nhất và vì sao nó chưa được thu hồi (ví dụ cache không có eviction hoặc key giữ tham chiếu vòng)."
+          - id: D
+            answer: "Đổi collector sang ZGC rồi chụp dump mới để xóa tham chiếu."
+            explanation: "Sai vì đổi thuật toán GC không tự phá bỏ các tham chiếu mạnh (strong references) hợp lệ từ GC roots đang giữ cache trên Heap."
+        correctAnswerId: C
+      - index: 5
+        question: "Đặc điểm nào mô tả đúng mục tiêu thiết kế của ZGC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tối đa hóa throughput bằng cách dừng mọi application thread trong phần lớn chu kỳ."
+            explanation: "Sai vì tối đa hóa thông lượng bằng các đợt pause dài là đặc trưng của Parallel GC, trái ngược với mục tiêu độ trễ cực thấp của ZGC."
+          - id: B
+            answer: "Thu gom đồng thời để hướng tới pause time thấp trên heap lớn."
+            explanation: "Đúng vì ZGC (đặc biệt từ Generational ZGC) thực hiện gần như toàn bộ các pha nặng như marking, relocation và reference remapping đồng thời với luồng ứng dụng nhờ colored pointers và load barriers, giữ thời gian pause dưới mức millisecond ngay cả với heap rất lớn."
+          - id: C
+            answer: "Chỉ thu gom young generation và không quản lý object sống lâu."
+            explanation: "Sai vì ZGC thu gom toàn bộ Heap (gồm cả young và old ở Generational ZGC) chứ không bỏ mặc các object sống lâu."
+          - id: D
+            answer: "Loại bỏ nhu cầu cấp phát headroom khi ứng dụng tăng tải."
+            explanation: "Sai vì do ZGC chạy đồng thời với luồng ứng dụng đang liên tục cấp phát mới (allocation rate), heap vẫn cần đủ headroom để GC kịp hoàn tất thu gom trước khi cạn chỗ (tránh allocation stall)."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi phân tích GC log để tìm nguyên nhân pause tăng, nên xem xét nhóm dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem loại collection, pause time, heap occupancy và allocation rate."
+            explanation: "Đúng vì đối chiếu nguyên nhân/loại GC (Young, Mixed, Full GC, Humongous allocation), thời lượng từng pha pause, mức chiếm dụng trước/sau GC (xem có tăng dần hoặc sát trần không) và tốc độ cấp phát giúp tìm đúng gốc rễ làm pause kéo dài."
+          - id: B
+            answer: "Chỉ tổng số class đã nạp và số lần gọi constructor."
+            explanation: "Sai vì GC log chuẩn ghi nhận chu kỳ thu gom, dung lượng vùng nhớ và thời gian từng pha chứ không thống kê số lần gọi constructor."
+          - id: C
+            answer: "Chỉ số thread RUNNABLE và số file descriptor của process."
+            explanation: "Sai vì hai chỉ số này lấy từ thread dump và OS `/proc`, không giải thích được nguyên nhân từng đợt GC pause trong GC log."
+          - id: D
+            answer: "Tên các method trong classpath và thứ tự JAR được nạp."
+            explanation: "Sai vì danh sách method và thứ tự JAR không phản ánh áp lực bộ nhớ hay hoạt động của Garbage Collector."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Luồng, đồng thời và quản lý tài nguyên"
+    questions:
+      - index: 0
+        question: "Thread dump có thread ở trạng thái BLOCKED thường cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thread đang chạy bytecode trên CPU tại thời điểm chụp."
+            explanation: "Sai vì thread đang sẵn sàng hoặc đang thực thi trên CPU mang trạng thái `RUNNABLE`."
+          - id: B
+            answer: "Thread đã kết thúc nhưng chưa được process cha thu hồi."
+            explanation: "Sai vì đó là khái niệm zombie process ở cấp hệ điều hành, không phải trạng thái `BLOCKED` của Java thread."
+          - id: C
+            answer: "Thread đang chờ một socket đọc dữ liệu từ network."
+            explanation: "Sai vì thread Java bị chặn trong lời gọi đọc/ghi socket I/O truyền thống vẫn thường hiển thị ở trạng thái `RUNNABLE` (bên trong native method như `socketRead0`) hoặc `WAITING`/`TIMED_WAITING` nếu dùng cơ chế chờ non-blocking/selector."
+          - id: D
+            answer: "Thread chờ lấy monitor đang bị thread khác giữ."
+            explanation: "Đúng vì trong mô hình trạng thái thread của Java (`Thread.State`), `BLOCKED` xảy ra chính xác khi thread muốn đi vào khối/phương thức `synchronized` (hoặc quay lại sau `Object.wait()`) nhưng monitor lock đó đang bị thread khác nắm giữ."
+        correctAnswerId: D
+      - index: 1
+        question: "Dấu hiệu nào trong thread dump hỗ trợ xác định deadlock?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều thread WAITING trên cùng một executor queue."
+            explanation: "Sai vì worker thread nằm ở trạng thái `WAITING` chờ task mới từ hàng đợi `BlockingQueue` là trạng thái nhàn rỗi bình thường của thread pool."
+          - id: B
+            answer: "Một thread RUNNABLE có stack trace dài hơn các thread khác."
+            explanation: "Sai vì độ dài stack trace chỉ phản ánh độ sâu lời gọi phương thức của một thread đang chạy, không phải deadlock."
+          - id: C
+            answer: "Nhiều thread cùng gọi một method đã được JIT biên dịch."
+            explanation: "Sai vì nhiều thread thực thi song song cùng một method là bình thường trong ứng dụng đa luồng."
+          - id: D
+            answer: "Các thread giữ monitor và chờ khóa do nhau nắm giữ."
+            explanation: "Đúng vì khi thread A giữ lock L1 và chờ lấy lock L2 trong khi thread B giữ lock L2 và chờ lấy lock L1 (tạo thành chu trình khóa chờ lẫn nhau), cả hai kẹt vĩnh viễn và thường được JVM in rõ ở mục `Found one Java-level deadlock` trong thread dump."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi nhiều thread BLOCKED trên cùng một monitor nhưng không tạo chu trình deadlock, vấn đề có thể là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lock contention khiến nhiều thread phải chờ cùng một monitor."
+            explanation: "Đúng vì khi một khối `synchronized` giữ khóa quá lâu (ví dụ làm I/O hoặc tính toán nặng bên trong) hoặc được quá nhiều thread tranh chấp cùng lúc, hàng loạt thread xếp hàng ở trạng thái `BLOCKED` chờ một thread giữ khóa chạy xong, làm giảm mạnh thông lượng."
+          - id: B
+            answer: "Young generation không còn region trống để cấp phát object."
+            explanation: "Sai vì cạn Young generation sẽ kích hoạt Young GC pause ở safepoint chứ không làm nhiều thread xếp hàng ở trạng thái Java `BLOCKED` trên cùng một monitor."
+          - id: C
+            answer: "Classloader của ứng dụng không thể unload class đã nạp."
+            explanation: "Sai vì lỗi không unload được class gây phình Metaspace chứ không tạo nút thắt `BLOCKED` trên monitor ứng dụng."
+          - id: D
+            answer: "Code Cache đã hết chỗ lưu compiled method."
+            explanation: "Sai vì đầy Code Cache làm giảm hiệu năng thực thi do chạy interpreter, không gây trạng thái `BLOCKED` tranh chấp lock."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao ThreadLocal trong thread pool cần được dọn sau mỗi request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ThreadLocal tự động xóa mọi giá trị khi task kết thúc."
+            explanation: "Sai vì `ThreadLocalMap` gắn với đối tượng `Thread` đang sống; khi task kết thúc và thread quay về pool, thread không chết nên giá trị lưu trong `ThreadLocal` vẫn tồn tại cho tới khi gọi `remove()`."
+          - id: B
+            answer: "ThreadLocal lưu object trong Metaspace thay vì heap."
+            explanation: "Sai vì giá trị của `ThreadLocal` vẫn là object Java lưu trên Heap và được tham chiếu từ `Thread.threadLocals`."
+          - id: C
+            answer: "Worker tái sử dụng có thể giữ giá trị ThreadLocal."
+            explanation: "Đúng vì trong thread pool, một worker thread được tái sử dụng qua nhiều request liên tiếp; nếu không gọi `remove()` ở khối `finally`, request sau có thể đọc nhầm ngữ cảnh/thông tin người dùng của request trước (lỗi bảo mật/dữ liệu) và gây rò rỉ bộ nhớ."
+          - id: D
+            answer: "ThreadLocal buộc JVM tạo thread hệ điều hành mới sau mỗi lần get()."
+            explanation: "Sai vì `ThreadLocal.get()` chỉ tra cứu trong bảng map gắn sẵn với `Thread.currentThread()` hiện tại, hoàn toàn không tạo thêm thread mới."
+        correctAnswerId: C
+      - index: 4
+        question: "Tác vụ blocking I/O chạy trong ForkJoinPool.commonPool có thể gây rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm class metadata bị chuyển khỏi Metaspace trong lúc chờ I/O."
+            explanation: "Sai vì I/O blocking chỉ chặn thread thực thi chứ không di chuyển class metadata ra khỏi Metaspace."
+          - id: B
+            answer: "Blocking có thể chiếm worker và làm cạn pool."
+            explanation: "Đúng vì `ForkJoinPool.commonPool` mặc định có số worker rất nhỏ (bằng `cores - 1`) dùng chung cho parallel streams và `CompletableFuture`; nếu chạy tác vụ blocking I/O (như gọi HTTP/DB) trực tiếp trên đây mà không dùng `ManagedBlocker` hay executor riêng, toàn bộ tác vụ tính toán khác dùng chung pool sẽ bị đói thread và treo."
+          - id: C
+            answer: "Buộc GC chuyển mọi object sang old generation ngay lập tức."
+            explanation: "Sai vì chặn worker thread trong pool không ép GC promote object sang old generation."
+          - id: D
+            answer: "Tự động tạo một platform thread cho mỗi lần gọi blocking."
+            explanation: "Sai vì `ForkJoinPool` không tự tạo thread bù cho mọi lời gọi blocking thông thường trừ phi tác vụ dùng cơ chế `ForkJoinPool.ManagedBlocker`."
+        correctAnswerId: B
+      - index: 5
+        question: "Đặc điểm nào phân biệt virtual thread với platform thread?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JVM multiplex virtual threads trên carrier threads."
+            explanation: "Đúng vì virtual thread (Project Loom, Java 21+) do JVM quản lý và lập lịch nhẹ nhàng trên một pool nhỏ các platform thread (carrier threads); khi virtual thread thực hiện thao tác blocking được JDK hỗ trợ, JVM unmount nó khỏi carrier thread để carrier phục vụ virtual thread khác."
+          - id: B
+            answer: "Virtual thread không có stack frame và không thể chờ I/O."
+            explanation: "Sai vì virtual thread vẫn có stack riêng lưu các stack chunk trên Heap và hỗ trợ viết code blocking I/O bình thường."
+          - id: C
+            answer: "Platform thread được lập lịch bởi JVM; virtual thread do kernel quản lý."
+            explanation: "Sai vì ngược lại hoàn toàn: platform thread bọc 1:1 thread hệ điều hành do kernel lập lịch, còn virtual thread được JVM lập lịch trên các carrier thread."
+          - id: D
+            answer: "Mỗi virtual thread luôn được ánh xạ cố định tới một native thread."
+            explanation: "Sai vì đó là đặc điểm của platform thread, còn virtual thread có thể chạy trên các carrier thread khác nhau sau mỗi lần unmount/remount."
+        correctAnswerId: A
+      - index: 6
+        question: "Với tài nguyên native như socket hoặc file handle, cách quản lý nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng try-with-resources để đóng tài nguyên có thể đóng tường minh."
+            explanation: "Đúng vì khối `try-with-resources` (với `AutoCloseable`) bảo đảm phương thức `close()` luôn được gọi xác định ngay khi thoát scope kể cả lúc có ngoại lệ, giải phóng lập tức file descriptor/socket thay vì phó mặc cho GC."
+          - id: B
+            answer: "Chờ Full GC để JVM chắc chắn thu hồi mọi tài nguyên ngoài heap."
+            explanation: "Sai vì GC chỉ chạy khi áp lực bộ nhớ Heap tăng chứ không biết áp lực số lượng file descriptor của hệ điều hành, dẫn tới lỗi `Too many open files` trước khi GC kịp chạy."
+          - id: C
+            answer: "Giữ reference trong static field để Cleaner không chạy quá sớm."
+            explanation: "Sai vì giữ tham chiếu mạnh trong static field sẽ ngăn tài nguyên được giải phóng và gây rò rỉ tài nguyên vĩnh viễn."
+          - id: D
+            answer: "Dựa vào finalize() để đóng tài nguyên ngay sau khi scope kết thúc."
+            explanation: "Sai vì `finalize()` không chạy ngay khi ra khỏi scope, không đảm bảo thời điểm thực thi, làm chậm GC và đã bị đánh dấu deprecated for removal."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "JFR và chẩn đoán tương quan runtime"
+    questions:
+      - index: 0
+        question: "Java Flight Recorder (JFR) phù hợp nhất cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo chính xác mọi network packet đi qua card mạng của host."
+            explanation: "Sai vì bắt gói tin ở mức network interface của hệ điều hành là công việc của `tcpdump` hoặc Wireshark, còn JFR ghi sự kiện socket/I/O ở tầng JVM."
+          - id: B
+            answer: "Thay thế heap dump bằng bản sao đầy đủ mọi object trong JVM."
+            explanation: "Sai vì JFR ghi mẫu cấp phát (TLAB allocation/object allocation sample) và thống kê chứ không xuất ảnh chụp toàn bộ đồ thị object trên Heap như tệp `.hprof`."
+          - id: C
+            answer: "JFR ghi sự kiện runtime như CPU, allocation và lock."
+            explanation: "Đúng vì JFR tích hợp sâu vào HotSpot với overhead rất thấp (thường <1% ở profile mặc định), ghi lại chính xác sự kiện CPU profiling, phân bổ bộ nhớ, GC, monitor contention, I/O và safepoint theo dòng thời gian."
+          - id: D
+            answer: "Ghi toàn bộ bytecode trước khi classloader thực hiện verification."
+            explanation: "Sai vì JFR ghi nhận các sự kiện vận hành runtime (như class loading event, compilation, thread, GC) chứ không phải công cụ dump bytecode trước pha verification."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi bật JFR liên tục trên production, điều gì cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JFR luôn dừng các thread ứng dụng khi ghi."
+            explanation: "Sai vì JFR ghi sự kiện vào buffer cục bộ theo thread một cách bất đồng bộ để giảm tối đa tác động, không dừng toàn bộ ứng dụng cho mỗi sự kiện."
+          - id: B
+            answer: "Mọi event JFR đều có chi phí bằng nhau bất kể cấu hình."
+            explanation: "Sai vì mức chi phí phụ thuộc rất lớn vào loại sự kiện và ngưỡng (`threshold`, `period`, `stackTrace`); bật ghi mọi allocation không có ngưỡng hoặc profile tần suất quá dày sẽ làm tăng mạnh CPU và dung lượng đĩa."
+          - id: C
+            answer: "Chọn event phù hợp để kiểm soát overhead."
+            explanation: "Đúng vì trên production cần dùng cấu hình tiết kiệm như `default` profile (hoặc tùy chỉnh ngưỡng thời gian cho lock/I/O/allocation, giới hạn `maxage`/`maxsize`) để vừa đủ dữ liệu điều tra vừa giữ overhead ở mức an toàn."
+          - id: D
+            answer: "JFR chỉ có thể ghi dữ liệu khi JVM khởi động với debug mode."
+            explanation: "Sai vì JFR được thiết kế sẵn sàng cho production và có thể bật động lúc runtime qua `jcmd <pid> JFR.start` mà không cần debug flag."
+        correctAnswerId: C
+      - index: 2
+        question: "Vì sao nên tương quan GC log, thread dump và JFR khi điều tra latency spike?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi nguồn dữ liệu chứa cùng một loại thông tin và có thể thay thế nhau."
+            explanation: "Sai vì mỗi công cụ nhìn JVM ở một góc độ riêng: GC log chuyên về chi tiết các pha thu gom rác, thread dump chụp toàn cảnh stack và lock của mọi thread tại một thời điểm, còn JFR ghi chuỗi sự kiện runtime liên tục."
+          - id: B
+            answer: "JFR chỉ dùng khi heap dump không thể tạo được trên production."
+            explanation: "Sai vì JFR và heap dump giải quyết các bài toán khác nhau (chuỗi sự kiện hiệu năng theo thời gian so với ảnh chụp đồ thị object tại một thời điểm)."
+          - id: C
+            answer: "GC log cho biết mọi lock; thread dump cho biết mọi allocation event."
+            explanation: "Sai vì GC log không liệt kê chi tiết các monitor lock của ứng dụng và thread dump không ghi lại lịch sử cấp phát object."
+          - id: D
+            answer: "Kết hợp pause time, trạng thái thread và runtime event theo thời gian."
+            explanation: "Đúng vì ghép các nguồn dữ liệu theo cùng mốc thời gian giúp phân biệt nhanh latency spike do GC/safepoint pause, do nghẽn lock contention/blocking I/O trong thread, hay do bão allocation/JIT."
+        correctAnswerId: D
+      - index: 3
+        question: "Một JVM có thời gian dừng dài nhưng GC log không ghi nhận GC pause tương ứng. Nên điều tra thêm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng object trong Eden để suy ra mọi safepoint đều do GC."
+            explanation: "Sai vì không phải mọi safepoint đều xuất phát từ GC; nhiều thao tác nội bộ của JVM vẫn yêu cầu dừng tất cả application thread (Stop-The-World)."
+          - id: B
+            answer: "Số JAR trên classpath để tính thời gian dừng của scheduler."
+            explanation: "Sai vì số lượng tệp JAR không giải thích được các đợt dừng STW khi ứng dụng đã chạy ổn định."
+          - id: C
+            answer: "Heap dump để xác định trực tiếp thời lượng mọi VM operation."
+            explanation: "Sai vì heap dump chỉ chụp trạng thái bộ nhớ tại một thời điểm, không ghi thời lượng time-to-safepoint hay các VM operation."
+          - id: D
+            answer: "Kiểm tra safepoint log và VM operation ngoài GC."
+            explanation: "Đúng vì JVM vẫn có thể dừng toàn bộ thread bởi Time-To-Safepoint (TTSP) chậm hoặc các VM operation không phải GC (như thread dump, heap dump, deoptimization, class redefinition, bias/lock operation), hoặc do tác động từ OS (swap/CPU steal) nên cần bật `-Xlog:safepoint` và kiểm tra JFR/OS."
+        correctAnswerId: D

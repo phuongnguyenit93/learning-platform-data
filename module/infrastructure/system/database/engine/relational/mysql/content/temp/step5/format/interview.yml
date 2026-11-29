@@ -1,0 +1,676 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc MySQL, InnoDB và Luồng xử lý truy vấn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dựa vào các tiêu chí nào để quyết định sử dụng MySQL cho một hệ thống nghiệp vụ có nhiều giao dịch?"
+        knowledge: "Đánh giá tính phù hợp của MySQL (với InnoDB) dựa trên mô hình dữ liệu quan hệ có cấu trúc chặt chẽ, nhu cầu giao dịch ACID, tỷ lệ đọc/ghi OLTP điểm-điểm, mức độ đồng thời kết nối và khả năng vận hành/sao lưu/replication trong hệ sinh thái hiện có."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của MySQL Server và storage engine trong quá trình xử lý một truy vấn như thế nào?"
+        knowledge: "Kiến trúc hai tầng tách biệt của MySQL: tầng Server chịu trách nhiệm quản lý kết nối, phân tích cú pháp SQL, tối ưu kế hoạch thực thi (Optimizer) và xử lý logic chung; còn tầng Storage Engine (như InnoDB) chịu trách nhiệm lưu trữ vật lý, chỉ mục, khóa bản ghi, MVCC và giao dịch thông qua Handler API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những đặc điểm nào của InnoDB khiến nó phù hợp với các ứng dụng yêu cầu giao dịch và tính toàn vẹn dữ liệu?"
+        knowledge: "Các cơ chế cốt lõi của InnoDB: hỗ trợ đầy đủ ACID với redo/undo log phục hồi sau sự cố (crash recovery), khóa mức dòng (row-level locking) và MVCC tăng thông lượng đồng thời, clustered index theo khóa chính cùng ràng buộc khóa ngoại (foreign key)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt tác động của workload OLTP và workload phân tích đối với thiết kế cơ sở dữ liệu MySQL ra sao?"
+        knowledge: "OLTP ưu tiên truy vấn ngắn, chọn lọc cao theo chỉ mục, cập nhật nhiều bản ghi nhỏ với mức chuẩn hóa cao để tránh bất thường ghi; còn workload phân tích (OLAP) quét phạm vi rộng, tổng hợp nhiều cột, dễ gây tranh chấp Buffer Pool và khóa/I/O nếu chạy trực tiếp trên bảng giao dịch chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn giữa MySQL và một hệ quản trị dữ liệu khác dựa trên yêu cầu lưu trữ, tính nhất quán và khả năng mở rộng như thế nào?"
+        knowledge: "So sánh theo các trục quyết định: độ phức tạp kiểu dữ liệu/truy vấn phân tích (so với PostgreSQL), nhu cầu giao dịch ACID chặt chẽ vs khả năng mở rộng ngang phi cấu trúc (so với NoSQL), hoặc bài toán tổng hợp dữ liệu lớn (so với hệ CSDL hướng cột), cùng giới hạn sharding gốc của MySQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả hành trình của một lệnh SELECT từ kết nối ứng dụng đến trình tối ưu và storage engine như thế nào?"
+        knowledge: "Chuỗi xử lý một lệnh SELECT gồm tầng kết nối/xác thực (Connection/Thread handling), phân tích cú pháp tạo cây AST (Parser), kiểm tra ngữ nghĩa và quyền (Preprocessor), chọn chỉ mục và thứ tự JOIN dựa trên chi phí (Optimizer), rồi Executor gọi lặp qua Storage Engine API đọc từ Buffer Pool hoặc đĩa để trả kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đo những chỉ số nào để đánh giá sức khỏe và năng lực phục vụ của một máy chủ MySQL?"
+        knowledge: "Nhóm chỉ số vận hành thiết yếu gồm thông lượng truy vấn (QPS/TPS), độ trễ và số truy vấn chậm, mức sử dụng kết nối (Threads_connected/Threads_running), tỷ lệ hit của InnoDB Buffer Pool, hoạt động I/O (redo log, checkpoint, disk wait), tình trạng chờ khóa/deadlock và độ trễ replication."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế bảng, Khóa và Chuẩn hóa dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích yêu cầu nghiệp vụ trước khi xác định thực thể, thuộc tính và quan hệ của một cơ sở dữ liệu như thế nào?"
+        knowledge: "Quy trình mô hình hóa dữ liệu từ nghiệp vụ: bóc tách các danh từ/đối tượng cốt lõi thành thực thể, xác định khóa định danh và vòng đời trạng thái, phân loại quan hệ (1-1, 1-n, n-n), đồng thời nắm các luồng đọc/ghi chính và quy tắc toàn vẹn trước khi ánh xạ sang bảng vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế bảng khách hàng, đơn hàng và chi tiết đơn hàng để đảm bảo các mối quan hệ dữ liệu ra sao?"
+        knowledge: "Mô hình hóa quan hệ phân cấp 1-n giữa khách hàng–đơn hàng và đơn hàng–chi tiết đơn hàng bằng khóa chính và khóa ngoại tham chiếu. Cần lưu ý lưu ảnh chụp giá/thuộc tính sản phẩm tại thời điểm đặt hàng (snapshot) vào bảng chi tiết thay vì chỉ tham chiếu động để giữ đúng lịch sử tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn khóa chính tự tăng, UUID hoặc khóa tự nhiên dựa trên những đánh đổi nào?"
+        knowledge: "Đánh đổi giữa tính tuần tự ghi B-tree và tính phân tán/bảo mật: AUTO_INCREMENT (INT/BIGINT) nhỏ gọn và chèn tuần tự cuối B-tree tránh phân mảnh trang (page split), nhưng lộ thứ tự và khó sinh trước ở tầng ứng dụng/phân tán; UUIDv4 ngẫu nhiên gây phân mảnh trang nặng và phình index (so với UUIDv7 tuần tự hơn); khóa tự nhiên dễ thay đổi theo nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích cách clustered index của InnoDB ảnh hưởng đến lựa chọn khóa chính và kích thước secondary index như thế nào?"
+        knowledge: "Trong InnoDB, dữ liệu hàng nằm trực tiếp ở nút lá của B-tree khóa chính (clustered index), còn mỗi nút lá của secondary index lại lưu kèm giá trị khóa chính làm con trỏ thay vì địa chỉ vật lý. Do đó khóa chính càng lớn (như chuỗi dài hoặc UUID dạng char) thì mọi secondary index đều phình to theo và việc tra cứu cần thêm bước lookup về clustered index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng khóa ngoại và các hành động ON DELETE hoặc ON UPDATE để bảo toàn dữ liệu theo quy tắc nghiệp vụ ra sao?"
+        knowledge: "Cơ chế toàn vẹn tham chiếu của FOREIGN KEY cùng các hành động RESTRICT/NO ACTION, CASCADE, SET NULL giúp ngăn dữ liệu mồ côi ở tầng CSDL. Cần cân nhắc rủi ro của ON DELETE CASCADE trên tập dữ liệu lớn (gây khóa lan truyền, xóa nhầm lịch sử) so với xóa mềm (soft delete) hoặc kiểm soát theo quy trình ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn giữa UNIQUE, NOT NULL, CHECK và kiểm tra ở tầng ứng dụng theo mục tiêu toàn vẹn dữ liệu như thế nào?"
+        knowledge: "Nguyên tắc phòng thủ theo lớp: tầng ứng dụng kiểm tra sớm để phản hồi trải nghiệm người dùng và xử lý quy tắc liên dịch vụ, nhưng các ràng buộc bất biến cốt lõi (NOT NULL, UNIQUE chống trùng khi chạy song song, CHECK từ MySQL 8.0.16) phải đặt ở tầng CSDL vì nhiều luồng đồng thời có thể vượt qua kiểm tra ở ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định khi nào cần chuẩn hóa dữ liệu tới các dạng chuẩn cao hơn và khi nào có thể phi chuẩn hóa có kiểm soát ra sao?"
+        knowledge: "Hiểu mục tiêu các dạng chuẩn (1NF, 2NF, 3NF/BCNF) là loại bỏ lặp dữ liệu và phụ thuộc bắc cầu để đảm bảo nhất quán khi ghi; phi chuẩn hóa có kiểm soát (thêm cột tổng hợp sẵn hoặc bản sao thuộc tính đọc nhiều) chỉ áp dụng khi đã đo đạc điểm nghẽn JOIN/tổng hợp và có cơ chế đồng bộ tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phát hiện và xử lý các bất thường thêm, sửa hoặc xóa dữ liệu trong một thiết kế bảng thiếu chuẩn hóa như thế nào?"
+        knowledge: "Nhận diện ba loại bất thường (insertion, update, deletion anomaly) khi gộp nhiều thực thể độc lập vào cùng một bảng: không thêm được thực thể con nếu thiếu thực thể cha, sửa một thuộc tính phải sửa hàng loạt dòng dễ sót, hoặc xóa dòng cuối làm mất luôn thông tin thực thể liên quan. Cách xử lý là tách bảng theo phụ thuộc hàm và nối lại bằng khóa ngoại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ mô hình hóa quan hệ nhiều-nhiều và các thuộc tính phát sinh trên quan hệ đó trong MySQL như thế nào?"
+        knowledge: "Chuẩn hóa quan hệ n-n bằng một bảng trung gian (junction/associative table) chứa hai khóa ngoại trỏ về hai bảng gốc. Đặt cặp khóa ngoại làm khóa chính tổng hợp (hoặc dùng surrogate PK kèm UNIQUE trên cặp khóa ngoại) để chống trùng liên kết, đồng thời lưu các thuộc tính phát sinh (như vai trò, ngày gán, số lượng) ngay trên bảng trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểu dữ liệu, Collation, JSON và Thay đổi Schema"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định giữa INT, BIGINT và các kiểu số nhỏ hơn dựa trên phạm vi giá trị và dung lượng lưu trữ ra sao?"
+        knowledge: "Cân đối phạm vi miền giá trị (TINYINT 1 byte, SMALLINT 2 byte, MEDIUMINT 3 byte, INT 4 byte, BIGINT 8 byte, cùng tùy chọn UNSIGNED tăng gấp đôi miền dương) với chi phí lưu trữ trên đĩa, RAM Buffer Pool và kích thước index. Chọn kiểu đủ nhỏ cho ngưỡng tăng trưởng hợp lý nhưng tránh cạn ID (nhất là khóa chính ở bảng phát sinh lớn dùng BIGINT)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng DECIMAL thay cho FLOAT hoặc DOUBLE trong những bài toán nào và vì sao?"
+        knowledge: "FLOAT/DOUBLE biểu diễn số thực dấu phẩy động theo chuẩn nhị phân IEEE 754 nên không biểu diễn chính xác nhiều giá trị thập phân (như 0.1) và tích lũy sai số làm tròn khi cộng trừ. DECIMAL(M, D) lưu số thập phân chính xác từng chữ số, bắt buộc cho tiền tệ, kế toán, thuế và tỷ lệ tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn VARCHAR, CHAR, TEXT hoặc BLOB dựa trên đặc điểm dữ liệu và cách truy vấn như thế nào?"
+        knowledge: "Phân biệt lưu trữ và giới hạn: CHAR độ dài cố định hợp với mã cố định ngắn; VARCHAR lưu độ dài biến thiên (giới hạn tổng kích thước hàng ~65535 byte) hỗ trợ index trực tiếp và bảng tạm bộ nhớ tốt hơn; TEXT/BLOB dùng cho văn bản/nhị phân lớn (lưu ngoài trang - off-page khi vượt ngưỡng), không tạo index toàn phần mà cần prefix index và dễ ép bảng tạm ra đĩa khi sắp xếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế mã hóa ký tự, collation và quy tắc so sánh chuỗi để hỗ trợ dữ liệu đa ngôn ngữ ra sao?"
+        knowledge: "Lựa chọn charset utf8mb4 (hỗ trợ đầy đủ 4 byte Unicode bao gồm tiếng Việt, ký tự đặc biệt và emoji, tránh utf8mb3 cũ) kết hợp collation phù hợp (như utf8mb4_0900_ai_ci hoặc utf8mb4_unicode_ci cho tìm kiếm không phân biệt hoa thường/dấu, hoặc _bin/_as_cs khi cần so sánh chính xác mã byte/phân biệt dấu). Lưu ý đồng nhất collation giữa các bảng để tránh lỗi hoặc mất index khi JOIN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quản lý múi giờ và sự khác biệt giữa TIMESTAMP và DATETIME khi lưu thời điểm giao dịch như thế nào?"
+        knowledge: "TIMESTAMP (4 byte) tự chuyển đổi giữa time_zone phiên làm việc và UTC khi lưu/đọc nhưng bị giới hạn mốc năm 2038; DATETIME (5–8 byte tùy độ chính xác phần giây) lưu nguyên giá trị lịch không tự quy đổi theo múi giờ và có dải năm rộng (1000–9999). Cần quy ước lưu UTC nhất quán và chuyển múi giờ ở tầng hiển thị hoặc xử lý rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn giữa cột JSON và các bảng quan hệ khi dữ liệu có thuộc tính linh hoạt dựa trên tiêu chí nào?"
+        knowledge: "Cân nhắc giữa tính linh hoạt schema của kiểu JSON (lưu cấu trúc bán cấu trúc, thuộc tính thưa hoặc ít thay đổi đồng loạt) với sức mạnh ràng buộc kiểu, khóa ngoại, chuẩn hóa và tối ưu chỉ mục của bảng quan hệ (hoặc mô hình EAV). Nếu thuộc tính trong JSON thường xuyên lọc/JOIN, cần trích xuất ra cột riêng hoặc generated column có index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế cột sinh (generated column) khi cần tìm kiếm theo giá trị được suy ra từ dữ liệu như thế nào?"
+        knowledge: "Phân biệt VIRTUAL generated column (không tốn dung lượng lưu trữ trên đĩa, chỉ tính khi đọc — nhưng vẫn có thể tạo secondary index trên giá trị ảo đó trong InnoDB để lọc nhanh mà không sửa dữ liệu gốc) và STORED generated column (lưu vật lý và tính khi ghi). Hữu ích để lập index trên trường trích từ JSON hoặc biểu thức chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quản lý giá trị NULL và giá trị mặc định để tránh hiểu sai dữ liệu thiếu như thế nào?"
+        knowledge: "Phân biệt ngữ nghĩa của NULL (chưa biết/không áp dụng) với giá trị cụ thể (0, chuỗi rỗng) cùng tác động của so sánh ba giá trị (so sánh = NULL luôn ra UNKNOWN, cần IS NULL/IS NOT NULL, và hành vi bỏ qua NULL trong hàm tổng hợp hoặc cho phép nhiều NULL trong UNIQUE index). Ưu tiên NOT NULL kèm DEFAULT rõ nghĩa nếu cột luôn phải có trạng thái xác định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ cân nhắc những yếu tố nào khi dùng ENUM hoặc bảng danh mục riêng cho các trạng thái nghiệp vụ?"
+        knowledge: "ENUM lưu nội bộ dạng chỉ số số nguyên nhỏ gọn và kiểm tra giá trị tại chỗ, nhưng khi thêm/sửa danh sách giá trị có thể đòi hỏi ALTER TABLE (thay đổi metadata hoặc rebuild bảng tùy vị trí thêm) và thiếu khả năng gắn thêm thuộc tính mô tả. Bảng danh mục (lookup table) kết hợp khóa ngoại linh hoạt hơn khi trạng thái biến động hoặc cần đa ngôn ngữ/metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lập kế hoạch thay đổi schema của bảng lớn mà vẫn hạn chế ảnh hưởng đến truy cập đồng thời ra sao?"
+        knowledge: "Hiểu các thuật toán Online DDL của MySQL (INSTANT, INPLACE, COPY) và giai đoạn chiếm metadata lock (MDL) ngắn ở đầu/cuối lệnh có thể bị nghẽn bởi giao dịch dài đang mở. Với thay đổi buộc rebuild bảng hoặc chạy lâu trên production lớn, cần cân nhắc công cụ online schema migration ngoài (như pt-online-schema-change hoặc gh-ost) kết hợp kiểm soát lag replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Truy vấn SQL, Tổng hợp, Phân trang và Ghi dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết truy vấn lọc danh sách đơn hàng theo thời gian, trạng thái và khách hàng để giữ kết quả chính xác như thế nào?"
+        knowledge: "Nguyên tắc lọc đa điều kiện chính xác trong SQL: chú ý độ ưu tiên toán tử logic AND/OR (dùng ngoặc đơn rõ ràng), chọn điều kiện khoảng thời gian nửa mở (>= đầu kỳ AND < đầu kỳ kế) để không lọt phần giây, và giữ biểu thức lọc dạng sargable trên cột được lập index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt cách dùng INNER JOIN, LEFT JOIN và EXISTS khi tìm những bản ghi thỏa điều kiện quan hệ như thế nào?"
+        knowledge: "Phân biệt bản chất: INNER JOIN giữ các cặp khớp ở hai bảng; LEFT JOIN giữ toàn bộ bảng trái (đẩy điều kiện lọc bảng phải vào ON nếu muốn giữ dòng không khớp thay vì đặt ở WHERE gây biến thành INNER JOIN); EXISTS/NOT EXISTS kiểm tra sự tồn tại bán kết nối (semi-join), dừng ngay khi thấy dòng khớp đầu tiên và tránh nhân bản dòng khi bảng con có nhiều bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phát hiện nguyên nhân một phép JOIN làm số dòng kết quả tăng ngoài dự kiến như thế nào?"
+        knowledge: "Hiện tượng nhân bản dòng (fan-out / Cartesian expansion) xảy ra khi điều kiện ON không dựa trên khóa duy nhất của bảng được nối (quan hệ 1-n hoặc n-n) hoặc thiếu một phần khóa ghép trong điều kiện JOIN. Cách kiểm tra là đối chiếu số dòng trước/sau từng bước JOIN và kiểm tra tính duy nhất của khóa nối bằng GROUP BY HAVING COUNT(*) > 1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích sự khác biệt giữa điều kiện trong WHERE và HAVING với một báo cáo tổng hợp như thế nào?"
+        knowledge: "Thứ tự thực thi logic của SQL: WHERE lọc các dòng thô trước khi nhóm GROUP BY (giảm lượng dữ liệu phải tổng hợp và có thể dùng index), còn HAVING lọc các nhóm sau khi đã tính toán hàm tổng hợp (COUNT, SUM, AVG). Không nên đẩy điều kiện lọc cột thông thường xuống HAVING khi có thể lọc sớm bằng WHERE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng GROUP BY và các hàm tổng hợp để tính doanh thu theo tháng mà không đếm trùng dòng đơn hàng ra sao?"
+        knowledge: "Khi kết nối bảng đơn hàng (1) với chi tiết đơn hàng (n) hoặc thanh toán, doanh thu lấy từ tổng dòng chi tiết nhưng các cột ở cấp đơn hàng (như phí vận chuyển, số lượng đơn) sẽ bị lặp lại theo số mặt hàng. Cần tổng hợp trước bảng con trong CTE/subquery (pre-aggregation) hoặc tách tính SUM/COUNT(DISTINCT) đúng cấp độ chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý COUNT(*), COUNT(cột) và COUNT(DISTINCT cột) như thế nào khi dữ liệu có NULL hoặc trùng lặp?"
+        knowledge: "Ngữ nghĩa từng dạng đếm: COUNT(*) đếm tất cả dòng kể cả dòng chứa toàn NULL; COUNT(cột) bỏ qua các dòng mà cột đó mang giá trị NULL; COUNT(DISTINCT cột) đếm số giá trị khác nhau không tính NULL. Lựa chọn sai dạng đếm sẽ làm sai lệch mẫu số tỷ lệ hoặc bỏ sót bản ghi hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dùng CASE cùng với các hàm tổng hợp để tính nhiều nhóm chỉ số trong một truy vấn ra sao?"
+        knowledge: "Kỹ thuật tổng hợp có điều kiện (conditional aggregation): lồng biểu thức CASE WHEN ... THEN ... ELSE ... END bên trong SUM hoặc COUNT để xoay nhiều trạng thái/phân đoạn thành các cột chỉ số riêng biệt trong chỉ một lần quét bảng, thay cho việc chạy nhiều subquery hoặc tự JOIN lại nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn giữa subquery, CTE và JOIN dựa trên khả năng đọc hiểu và hiệu năng truy vấn như thế nào?"
+        knowledge: "So sánh cấu trúc và kế hoạch thực thi: JOIN ghép tập hợp trực tiếp; CTE (WITH) tăng tính mô-đun và bắt buộc cho truy vấn đệ quy (MySQL 8.0+), thường được optimizer gộp (derived_merge) nhưng có thể vật chất hóa (materialize) nếu tham chiếu nhiều lần; correlated subquery chạy lặp theo từng dòng ngoài có thể chậm nếu optimizer không chuyển được sang semi-join."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ sử dụng window function để xếp hạng khách hàng, tính tổng tích lũy hoặc so sánh kỳ trước ra sao?"
+        knowledge: "Hàm cửa sổ trong MySQL 8.0+ (OVER (PARTITION BY ... ORDER BY ... khung_ROWS/RANGE)) giữ nguyên từng dòng chi tiết mà vẫn tính được giá trị trên tập lân cận: ROW_NUMBER/RANK/DENSE_RANK để xếp hạng, SUM() OVER với ORDER BY (hoặc UNBOUNDED PRECEDING TO CURRENT ROW) cho tổng tích lũy, và LAG/LEAD để so sánh kỳ trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế truy vấn top sản phẩm theo doanh thu nhưng vẫn xử lý các trường hợp đồng hạng như thế nào?"
+        knowledge: "Phân biệt ba hàm xếp hạng khi có giá trị bằng nhau: ROW_NUMBER() gán thứ tự duy nhất tùy ý (phá vỡ đồng hạng), RANK() giữ cùng hạng cho giá trị bằng nhau và nhảy cóc hạng tiếp theo, DENSE_RANK() giữ cùng hạng và không nhảy cóc. Kết hợp CTE/subquery lọc theo thứ hạng thay vì chỉ dùng LIMIT N (vốn cắt ngang bản ghi đồng hạng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải quyết bài toán phân trang trên bảng có hàng triệu bản ghi bằng OFFSET và keyset pagination ra sao?"
+        knowledge: "Nhược điểm của LIMIT/OFFSET lớn là MySQL vẫn phải quét, sắp xếp và bỏ qua toàn bộ N dòng đầu (chi phí O(N)), hoặc dễ lệch trang khi có chèn/xóa. Keyset (cursor) pagination thay OFFSET bằng điều kiện lọc theo cặp cột sắp xếp duy nhất của dòng cuối trang trước (WHERE (created_at, id) < (?, ?)), tận dụng B-tree đạt độ phức tạp O(log N) ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ viết truy vấn lọc theo khoảng thời gian để tránh bỏ sót dữ liệu có độ chính xác phần giây như thế nào?"
+        knowledge: "Lỗ hổng của BETWEEN '2026-01-01 00:00:00' AND '2026-01-31 23:59:59' trên cột DATETIME(3)/DATETIME(6) là bỏ sót các bản ghi từ 23:59:59.000001 đến 23:59:59.999999 và gây lỗi nếu bọc cột trong DATE(col) làm mất index. Mẫu chuẩn là dùng khoảng nửa mở: col >= '2026-01-01 00:00:00' AND col < '2026-02-01 00:00:00'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế báo cáo cần kết hợp dữ liệu từ nhiều bảng nhưng vẫn đảm bảo một dòng trên mỗi thực thể ra sao?"
+        knowledge: "Chiến lược chống nhân bản dòng khi tổng hợp nhiều nhánh quan hệ 1-n song song (ví dụ đơn hàng vừa có nhiều thanh toán vừa có nhiều chi tiết hoàn trả): tổng hợp từng bảng con về đúng độ mịn khóa chính thực thể trước trong các CTE/derived table độc lập, sau đó mới LEFT JOIN các kết quả đã gom nhóm vào bảng thực thể chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ áp dụng INSERT nhiều dòng, INSERT ... SELECT và cơ chế xử lý trùng khóa trong các trường hợp nạp dữ liệu nào?"
+        knowledge: "So sánh hiệu năng và hành vi: multi-row INSERT giảm số lần round-trip mạng và số lượng fsync commit; INSERT ... SELECT sao chép dữ liệu nội bộ theo lô (lưu ý cơ chế khóa nguồn trong REPEATABLE READ khi binlog dạng statement/mixed); còn xử lý trùng khóa dùng INSERT IGNORE (bỏ qua lỗi trùng nhưng cũng có thể nuốt lỗi ép kiểu/NOT NULL) hoặc ON DUPLICATE KEY UPDATE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ dùng INSERT ... ON DUPLICATE KEY UPDATE như thế nào để xử lý yêu cầu ghi lặp an toàn?"
+        knowledge: "Cơ chế upsert của INSERT ... ON DUPLICATE KEY UPDATE kiểm tra đụng độ trên PRIMARY KEY hoặc bất kỳ UNIQUE index nào. Cần lưu ý: sử dụng alias dòng mới (VALUES() đã deprecated ở MySQL 8.0.20, thay bằng AS new_row), tránh cập nhật khi đụng nhiều hơn một unique key cùng lúc gây hành vi khó đoán, và hiểu rằng AUTO_INCREMENT vẫn tăng kể cả khi nhánh UPDATE chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phát hiện sự khác biệt giữa kết quả truy vấn mong đợi và dữ liệu thực tế bằng cách kiểm tra tập mẫu ra sao?"
+        knowledge: "Phương pháp kiểm chứng truy vấn trên tập mẫu có kiểm soát: bóc tách một vài thực thể đại diện (bao gồm trường hợp biên như NULL, bản ghi không có quan hệ con, dữ liệu đồng hạng hoặc múi giờ giáp ranh ngày), kiểm tra từng bước trung gian (từ bảng gốc đến sau từng phép JOIN và GROUP BY) rồi đối chiếu tổng kiểm soát (reconciliation total)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thiết kế B-tree Index và Đánh đổi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cách B-tree index hỗ trợ truy vấn tra cứu và tìm theo khoảng trong InnoDB như thế nào?"
+        knowledge: "Cấu trúc B+Tree cân bằng trong InnoDB lưu các khóa chỉ mục ở nút nội bộ để định hướng nhanh (O(log N) bước đọc trang) và lưu dữ liệu khóa + con trỏ PK (hoặc toàn bộ dòng ở clustered index) tại nút lá được liên kết hai chiều theo thứ tự sắp xếp. Nhờ liên kết tuần tự ở tầng lá, B+Tree phục vụ hiệu quả cả tra cứu bằng (=) lẫn quét khoảng (<, >, BETWEEN) và ORDER BY."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn cột nào để lập index dựa trên tần suất truy vấn, tính chọn lọc và chi phí ghi ra sao?"
+        knowledge: "Ba tiêu chí quyết định tạo index: tần suất xuất hiện trong WHERE/JOIN/ORDER BY/GROUP BY; độ chọn lọc (cardinality cao giúp thu hẹp tập dòng quét nhanh hơn cột chỉ có vài giá trị như cờ boolean trừ khi dữ liệu cực lệch); và chi phí bảo trì B-tree mỗi khi INSERT/UPDATE/DELETE làm tăng I/O ghi và dung lượng Buffer Pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định thứ tự cột trong composite index khi truy vấn có cả điều kiện bằng, điều kiện khoảng và ORDER BY như thế nào?"
+        knowledge: "Quy tắc sắp xếp cột trong composite index (Equality - Sort/Range): đặt các cột lọc bằng (=, IN đơn giá trị) lên đầu (ưu tiên độ chọn lọc hoặc dùng chung nhiều truy vấn), tiếp theo là cột ORDER BY (nếu tất cả đều cùng chiều hoặc hỗ trợ hướng quét) hoặc cột lọc khoảng (<, >, BETWEEN), vì một khi gặp điều kiện khoảng thì các cột đứng sau nó trong index không còn giữ được thứ tự lọc/sắp xếp liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích quy tắc tiền tố trái của composite index thông qua một ví dụ truy vấn như thế nào?"
+        knowledge: "Do khóa ghép (a, b, c) được sắp xếp từ điển theo thứ tự từ trái sang phải, B-tree chỉ tìm kiếm hiệu quả khi câu lọc có mặt tiền tố liên tục bắt đầu từ cột ngoài cùng bên trái ((a), (a, b), (a, b, c)). Nếu bỏ qua a chỉ lọc b hoặc c, dữ liệu của b không liên tục trên cây nên không thể dùng tìm kiếm nhánh (trừ trường hợp đặc biệt Index Skip Scan ở MySQL 8.0 khi a có rất ít giá trị duy nhất)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cân nhắc giữa index đơn cột và composite index để tránh trùng lặp chỉ mục như thế nào?"
+        knowledge: "Nhờ tính chất tiền tố trái, một composite index (a, b) đã phục vụ được các truy vấn chỉ lọc theo (a), nên việc tạo thêm index đơn (a) thường là dư thừa (redundant index) gây tốn đĩa và chậm ghi. Tuy nhiên nếu tồn tại truy vấn chỉ lọc theo (b) thì vẫn cần index bắt đầu bằng b, hoặc dùng tính năng Index Merge ở mức hạn chế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá lợi ích và chi phí của covering index đối với một truy vấn thực tế ra sao?"
+        knowledge: "Covering index là chỉ mục chứa đủ toàn bộ cột trong SELECT, WHERE, JOIN và ORDER BY của truy vấn (hiển thị Using index trong EXPLAIN), giúp tránh bước quay lại clustered index đọc toàn bộ dòng (bookmark lookup / random I/O). Chi phí đánh đổi là kích thước B-tree phình to, tốn RAM Buffer Pool hơn và tăng độ trễ cập nhật khi các cột phụ đó thường xuyên bị UPDATE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra tác động của việc thêm nhiều secondary index đến INSERT, UPDATE và dung lượng lưu trữ như thế nào?"
+        knowledge: "Mỗi secondary index thêm vào đồng nghĩa mọi lệnh INSERT/DELETE và UPDATE chạm vào cột index đều phải cập nhật thêm cây B-tree tương ứng (tăng random I/O, undo/redo log và áp lực Change Buffer), đồng thời chiếm dụng dung lượng đĩa và RAM Buffer Pool. Có thể kiểm tra kích thước index qua information_schema.TABLES (INDEX_LENGTH) và phát hiện index thừa/không dùng qua sys.schema_unused_indexes hoặc Performance Schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kế hoạch thực thi EXPLAIN, Tối ưu truy vấn và Partitioning"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng EXPLAIN để nhận biết thứ tự JOIN, kiểu truy cập, ước lượng số dòng và chỉ mục được chọn ra sao?"
+        knowledge: "Giải đọc các cột trọng yếu của EXPLAIN: thứ tự bảng hiển thị là thứ tự nested-loop JOIN (driving table ở trên); type thể hiện phương thức truy cập từ tốt đến kém (system/const, eq_ref, ref, range, index, ALL); possible_keys và key cho biết chỉ mục cân nhắc và chỉ mục thực chọn; rows và filtered ước lượng số dòng quét; cột Extra cảnh báo Using filesort, Using temporary hoặc xác nhận Using index / Using index condition."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng EXPLAIN ANALYZE để đối chiếu số dòng và thời gian thực tế với ước lượng của trình tối ưu như thế nào?"
+        knowledge: "EXPLAIN ANALYZE (MySQL 8.0.18+) thực thi thật truy vấn theo định dạng TREE và in ra trên từng nút toán tử cả chi phí ước lượng (cost, rows) lẫn số đo thực tế (actual time, rows, loops). Nhờ đó phát hiện chính xác nơi optimizer ước lượng sai cardinality (gây chọn nhầm thứ tự JOIN hoặc nhầm index) và toán tử nào tiêu tốn nhiều thời gian nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tìm nguyên nhân truy vấn quét toàn bộ bảng dù đã có index phù hợp như thế nào?"
+        knowledge: "Các nguyên nhân phổ biến khiến MySQL bỏ qua index chuyển sang full table scan (type=ALL): tỷ lệ dòng khớp quá lớn (thường trên ~20–30% bảng khiến random I/O tra cứu PK đắt hơn đọc tuần tự), vi phạm quy tắc tiền tố trái, bọc hàm/ép kiểu ngầm lên cột, toán tử LIKE '%abc', hoặc thống kê bảng (table statistics) đã cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý một truy vấn có hàm hoặc phép biến đổi trên cột lọc khiến index khó được tận dụng ra sao?"
+        knowledge: "Nguyên lý sargability (Search ARGument ABLE): áp dụng hàm hay phép toán trực tiếp lên cột (như DATE(created_at) = '2026-01-01', price * 1.1 > 100, LOWER(email) = ...) khiến B-tree không thể tìm theo khóa gốc. Cách xử lý gồm viết lại điều kiện sang dạng khoảng/biểu thức phía hằng số, dùng collation không phân biệt hoa thường, hoặc tạo functional index / generated column có index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tối ưu truy vấn ORDER BY hoặc GROUP BY phát sinh bước sắp xếp hay bảng tạm tốn kém như thế nào?"
+        knowledge: "Hiểu cơ chế gây Using filesort và Using temporary: xảy ra khi thứ tự sắp xếp/nhóm không khớp với thứ tự B-tree của index được chọn, trộn lẫn ASC/DESC không khớp (trước 8.0) hoặc sắp xếp theo cột từ bảng thứ hai trong JOIN. Khắc phục bằng cách thiết kế composite index bao phủ lọc + sắp xếp, thu hẹp tập dòng trước khi sắp xếp và điều chỉnh sort_buffer_size / tmp_table_size hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá ảnh hưởng của phân bố dữ liệu, thống kê bảng và histogram đến kế hoạch truy vấn ra sao?"
+        knowledge: "Trình tối ưu dựa vào chi phí (cost-based optimizer) dùng thống kê số lượng trang/cardinality (cập nhật qua ANALYZE TABLE) để ước lượng selectivity; khi dữ liệu phân bố lệch mạnh (skewed) trên cột không có index hoặc giá trị phổ biến chênh lệch lớn, ước lượng đồng đều dễ sai lệch. Histogram (MySQL 8.0+) cung cấp phân bố tần suất chính xác hơn cho optimizer ở những cột lệch dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn index cho các truy vấn theo tiền tố chuỗi và tìm kiếm nội dung văn bản dựa trên yêu cầu nào?"
+        knowledge: "Phân biệt mẫu tìm kiếm chuỗi: B-tree chuẩn (hoặc prefix index col(N) để tiết kiệm dung lượng trên chuỗi dài) phục vụ tốt tìm kiếm tiền tố LIKE 'abc%'; nhưng với tìm kiếm từ khóa nằm giữa văn bản (LIKE '%word%') hoặc tìm theo mức độ liên quan ngôn ngữ tự nhiên, cần dùng FULLTEXT index (MATCH ... AGAINST) hoặc tách sang công cụ tìm kiếm chuyên dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ dùng functional index hoặc generated column để hỗ trợ các biểu thức lọc thường xuyên như thế nào?"
+        knowledge: "MySQL 8.0.13+ cho phép lập functional index trực tiếp trên biểu thức ((MONTH(created_at)), (CAST(data->>'$.code' AS CHAR(20)))) giúp tránh phải thêm cột logic mới, trong khi VIRTUAL generated column có index tương thích rộng hơn và giúp tên cột rõ nghĩa khi truy vấn trực tiếp. Lưu ý biểu thức trong câu WHERE phải khớp y hệt biểu thức định nghĩa index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích ảnh hưởng của implicit type conversion đến khả năng sử dụng index trong MySQL ra sao?"
+        knowledge: "Khi so sánh hai kiểu dữ liệu khác nhau (ví dụ cột VARCHAR(20) so với số nguyên 12345 trong WHERE phone = 12345), MySQL tự động ép kiểu cột chuỗi sang số thực cho từng dòng để so sánh — tương đương bọc hàm ép kiểu lên cột, làm vô hiệu hóa B-tree index và còn có nguy cơ khớp nhầm chuỗi tiền tố số ('0123' và '123'). Cần giữ đồng nhất kiểu tham số và kiểu cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế thí nghiệm trước và sau khi tối ưu truy vấn để kiểm chứng hiệu quả thay đổi như thế nào?"
+        knowledge: "Quy trình đo kiểm chuẩn xác: chạy trên tập dữ liệu có quy mô và độ lệch tương đương production, đối chiếu EXPLAIN ANALYZE (actual time, rows examined), kiểm tra trạng thái handler/buffer reads qua SHOW SESSION STATUS (Handler_read_*, Innodb_buffer_pool_read_requests), đo nhiều lần ở cả trạng thái cold cache và warm cache, đồng thời xác nhận kết quả đầu ra hai câu truy vấn hoàn toàn trùng khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ quyết định khi nào cần partitioning cho một bảng lớn và vì sao partitioning không tự động thay thế index?"
+        knowledge: "Partitioning chia bảng vật lý thành nhiều phần nhỏ theo khóa phân vùng nhằm phục vụ quản trị vòng đời dữ liệu cực nhanh (DROP/TRUNCATE PARTITION thay cho DELETE triệu dòng) và cắt tỉa phân vùng (partition pruning) khi lọc theo khóa phân vùng. Tuy nhiên bên trong mỗi partition vẫn cần B-tree index để tìm dòng nhanh; truy vấn không có khóa phân vùng phải quét toàn bộ các partition và có thể chậm hơn bảng không phân vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ chọn khóa phân vùng và chiến lược lưu giữ dữ liệu theo thời gian mà không làm mất khả năng truy vấn hiệu quả như thế nào?"
+        knowledge: "Ràng buộc kỹ thuật quan trọng trong MySQL: mọi PRIMARY KEY và UNIQUE KEY của bảng phân vùng bắt buộc phải chứa toàn bộ các cột dùng trong biểu thức PARTITION BY. Do đó thiết kế khóa phân vùng theo thời gian (RANGE/RANGE COLUMNS) cần đi kèm chiến lược ghép cột thời gian vào PK/UK hợp lý, giữ số lượng partition vừa phải và tự động tạo/xóa partition định kỳ theo chính sách lưu giữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Transaction, ACID, Log, MVCC và Mức cách ly"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích bốn thuộc tính ACID qua một giao dịch chuyển tiền giữa hai tài khoản như thế nào?"
+        knowledge: "Ánh xạ bốn thuộc tính vào nghiệp vụ chuyển tiền: Atomicity đảm bảo trừ tiền nguồn và cộng tiền đích cùng thành công hoặc cùng rollback hoàn toàn; Consistency đảm bảo bất biến tổng số dư/ràng buộc không âm được giữ nguyên trước và sau giao dịch; Isolation ngăn hai giao dịch chuyển tiền đồng thời đọc sai số dư trung gian; Durability đảm bảo giao dịch đã COMMIT không mất ngay cả khi máy chủ mất điện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định ranh giới transaction và các bước COMMIT hoặc ROLLBACK trong một luồng đặt hàng như thế nào?"
+        knowledge: "Nguyên tắc định ranh giới giao dịch: gom các thao tác CSDL cần nhất quán nguyên tử (tạo đơn, chi tiết đơn, trừ tồn kho) trong một transaction ngắn gọn, tránh gọi API ngoài (thanh toán, gửi email) hoặc chờ nhập liệu người dùng bên trong transaction đang giữ khóa. Mọi nhánh ngoại lệ hoặc vi phạm điều kiện nghiệp vụ phải chủ động ROLLBACK trước khi giải phóng kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lý giải vai trò của undo log, redo log và binary log trong giao dịch, khôi phục và sao chép dữ liệu ra sao?"
+        knowledge: "Phân biệt ba loại log cốt lõi: Undo log (InnoDB) lưu ảnh cũ để ROLLBACK giao dịch đang chạy và phục vụ đọc đa phiên bản MVCC; Redo log (InnoDB, ghi tuần tự theo cơ chế WAL) đảm bảo Durability và crash recovery cho trang dữ liệu chưa kịp flush từ Buffer Pool; Binary log (tầng MySQL Server) ghi lại thay đổi đã commit phục vụ Replication và khôi phục theo thời điểm (PITR), phối hợp với redo log qua two-phase commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích MVCC trong InnoDB giúp các giao dịch đọc dữ liệu nhất quán như thế nào?"
+        knowledge: "Cơ chế Multi-Version Concurrency Control (MVCC) dựa trên các cột ẩn (DB_TRX_ID, DB_ROLL_PTR), chuỗi phiên bản trong Undo log và cấu trúc ReadView chứa danh sách các transaction đang hoạt động tại thời điểm chụp. Khi thực hiện SELECT thường (consistent non-locking read), InnoDB so sánh trx_id của bản ghi với ReadView để chọn đúng phiên bản nhìn thấy được mà không cần khóa đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh hành vi đọc dữ liệu ở các mức cách ly READ COMMITTED và REPEATABLE READ trong MySQL như thế nào?"
+        knowledge: "Điểm khác biệt cốt lõi ở thời điểm tạo ReadView và cơ chế khóa: trong REPEATABLE READ (mặc định của InnoDB), ReadView được tạo một lần ở câu SELECT đầu tiên của transaction (giữ nhất quán xuyên suốt) và dùng gap/next-key lock khi locking read; trong READ COMMITTED, mỗi câu SELECT tạo một ReadView mới nên thấy dữ liệu vừa commit của giao dịch khác, đồng thời đa số gap lock bị tắt giúp giảm tranh chấp khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tái hiện và phân tích các hiện tượng dirty read, non-repeatable read và phantom read như thế nào?"
+        knowledge: "Định nghĩa và kịch bản hai phiên song song: dirty read đọc dữ liệu chưa commit (xảy ra ở READ UNCOMMITTED); non-repeatable read đọc lại cùng một dòng thấy giá trị khác sau khi phiên khác sửa và commit (xảy ra ở READ COMMITTED); phantom read chạy lại truy vấn theo điều kiện khoảng thấy xuất hiện dòng mới được chèn và commit (InnoDB xử lý phần lớn ở REPEATABLE READ qua MVCC cho consistent read và next-key lock cho locking read)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích sự khác nhau giữa consistent read và locking read trong InnoDB như thế nào?"
+        knowledge: "Consistent read (SELECT thông thường) đọc ảnh chụp dữ liệu qua MVCC theo ReadView nên không đặt khóa và không bị chặn bởi khóa ghi; trong khi locking read (SELECT ... FOR UPDATE hoặc FOR SHARE) luôn đọc phiên bản dữ liệu mới nhất đã commit (current read) bất chấp ReadView cũ và đặt khóa trực tiếp lên chỉ mục để ngăn giao dịch khác sửa đổi đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Khóa dữ liệu, Deadlock và Kiểm soát đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng SELECT ... FOR UPDATE trong tình huống nào để tránh hai giao dịch cùng sửa sai một bản ghi?"
+        knowledge: "Áp dụng locking read (SELECT ... FOR UPDATE) trong mẫu đọc-kiểm tra-rồi-cập nhật (read-modify-write) có tranh chấp cao (như trừ số dư ví, giữ chỗ/trừ tồn kho), nơi MVCC không tự ngăn được hai giao dịch đọc cùng giá trị cũ rồi cùng ghi đè. Cần đi kèm điều kiện lọc có index để thu hẹp phạm vi khóa và giữ giao dịch thật ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định sự khác biệt giữa row lock, gap lock và next-key lock khi xử lý truy vấn trong transaction như thế nào?"
+        knowledge: "Phân loại khóa mức bản ghi trong InnoDB: Record Lock (row lock) khóa chính bản ghi chỉ mục tìm thấy; Gap Lock khóa khoảng trống giữa hai khóa chỉ mục nhằm ngăn chèn dòng mới vào khoảng đó; Next-Key Lock là tổ hợp Record Lock + Gap Lock phía trước bản ghi (mặc định ở REPEATABLE READ) để chống phantom read khi quét/khóa theo điều kiện khoảng hoặc index không duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những yếu tố nào khiến một câu lệnh UPDATE khóa nhiều bản ghi hơn số bản ghi thực sự thay đổi, và bạn sẽ kiểm chứng chúng ra sao?"
+        knowledge: "InnoDB đặt khóa trên các bản ghi chỉ mục mà nó thực sự quét qua chứ không chỉ các bản ghi có giá trị bị đổi: nếu cột trong WHERE không có index, UPDATE phải quét toàn bộ clustered index và khóa toàn bộ bảng (dưới REPEATABLE READ có cả gap lock); nếu có index không duy nhất, nó đặt next-key lock. Kiểm chứng bằng EXPLAIN cho câu điều kiện và xem bảng performance_schema.data_locks."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phòng tránh lost update khi nhiều yêu cầu đồng thời chỉnh sửa cùng một bản ghi như thế nào?"
+        knowledge: "Ba hướng giải quyết lost update: dùng cập nhật nguyên tử trực tiếp trong một câu lệnh (UPDATE ... SET stock = stock - ? WHERE id = ? AND stock >= ?), dùng pessimistic locking (SELECT ... FOR UPDATE trong transaction), hoặc dùng optimistic locking (thêm cột version/updated_at vào điều kiện WHERE khi UPDATE và kiểm tra affected_rows)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn giữa optimistic locking và pessimistic locking cho các luồng nghiệp vụ cạnh tranh cao ra sao?"
+        knowledge: "So sánh chi phí xung đột: pessimistic locking (FOR UPDATE) tuần tự hóa truy cập, phù hợp khi xác suất đụng độ rất cao (như flash sale cùng một SKU nóng) để tránh hủy và thử lại liên tục; optimistic locking (version check) không giữ khóa lâu, thông lượng cao khi ít xung đột hoặc có thao tác xử lý dài ở ngoài CSDL, nhưng kém hiệu quả nếu tỷ lệ retry quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế kiểm thử đồng thời để phát hiện race condition khi nhiều người cùng đặt hàng tồn kho giới hạn như thế nào?"
+        knowledge: "Nguyên lý kiểm thử đồng thời (concurrency testing): thay vì test tuần tự từng request, cần dùng nhiều thread/goroutine hoặc công cụ tải đồng bộ hóa tại cùng rào chắn (barrier) để bắn song song N yêu cầu vượt quá tồn kho hiện có, sau đó đối chiếu bất biến (tồn kho cuối >= 0, tổng số lượng bán ra + tồn cuối = tồn đầu) và kiểm tra mã lỗi deadlock/timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tìm nguyên nhân deadlock bằng thông tin InnoDB và xây dựng chiến lược retry an toàn như thế nào?"
+        knowledge: "Khai thác SHOW ENGINE INNODB STATUS (phần LATEST DETECTED DEADLOCK) hoặc innodb_print_all_deadlocks trong error log để đọc hai giao dịch xung đột, câu SQL đang giữ và đang chờ loại khóa gì (record/gap/insert intention). Khi InnoDB rollback một bên (mã lỗi 1213), ứng dụng cần chiến lược retry có giới hạn số lần, jittered backoff và đảm bảo thao tác bên trong transaction là idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ điều tra giao dịch giữ khóa quá lâu khiến nhiều truy vấn khác phải chờ ra sao?"
+        knowledge: "Truy vấn các bảng hệ thống trong MySQL 8.0: performance_schema.data_lock_waits, performance_schema.data_locks, information_schema.INNODB_TRX (cột trx_started, trx_state, trx_mysql_thread_id) kết hợp performance_schema.threads / SHOW PROCESSLIST để tìm đúng phiên đang giữ khóa nhưng ở trạng thái Sleep hoặc chạy câu lệnh chậm chưa commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ cân bằng kích thước transaction, số lần commit và độ trễ khi nạp dữ liệu hàng loạt như thế nào?"
+        knowledge: "Đánh đổi giữa tần suất flush redo/binlog (commit từng dòng gây nghẽn fsync đĩa) và độ lớn transaction (một transaction triệu dòng làm phình undo log, giữ khóa lâu, chậm rollback và gây replication lag lớn trên replica). Điểm cân bằng thường là chia nhỏ thành từng batch vừa phải (vài trăm đến vài nghìn dòng mỗi commit) kết hợp multi-row INSERT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý lỗi giữa chừng trong chuỗi cập nhật nhiều bảng để giữ trạng thái dữ liệu nhất quán như thế nào?"
+        knowledge: "Sử dụng cơ chế nguyên tử của transaction (hoặc SAVEPOINT khi cần quay lui cục bộ một bước phụ mà không hủy toàn bộ giao dịch). Đảm bảo bắt mọi lỗi SQL/ứng dụng để gọi ROLLBACK thay vì chỉ bỏ qua lỗi khiến autocommit hoặc giao dịch còn treo giữ khóa; với hành động không thể rollback ở hệ thống ngoài (như gửi sự kiện), áp dụng Outbox pattern lưu chung trong cùng transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định ngưỡng timeout và giới hạn thời gian chờ khóa phù hợp với từng loại giao dịch ra sao?"
+        knowledge: "Phân biệt các tham số timeout: innodb_lock_wait_timeout (thời gian chờ row lock, mặc định 50s — thường quá dài cho API online cần fail-fast vài giây), lock_wait_timeout (thời gian chờ metadata lock cho DDL) và max_execution_time (giới hạn thời gian SELECT). Thiết lập riêng theo cấp phiên/workload để tác vụ nền không làm nghẽn hoặc bị cắt nhầm bởi ngưỡng của API thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế cơ chế retry transaction có tính idempotent để tránh tạo đơn hàng hoặc thanh toán trùng như thế nào?"
+        knowledge: "Mẫu thiết kế idempotency an toàn: client/orchestrator sinh idempotency_key duy nhất cho mỗi nghiệp vụ, lưu kèm ràng buộc UNIQUE trong CSDL (hoặc bảng idempotency_records chung transaction với nghiệp vụ chính). Khi retry do deadlock/lỗi mạng xảy ra, ràng buộc UNIQUE ngăn ghi đúp và hệ thống trả về trạng thái kết quả đã lưu của lần xử lý thành công trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Hiệu năng máy chủ, Tài nguyên và Bảo mật MySQL"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý kết nối và connection pool để hạn chế quá tải MySQL khi lưu lượng ứng dụng tăng đột biến ra sao?"
+        knowledge: "MySQL cấp một thread cho mỗi kết nối nên mở hàng nghìn kết nối đồng thời gây tiêu tốn RAM (theo các buffer từng kết nối) và suy giảm CPU do context switch. Cần cấu hình connection pool phía ứng dụng (hoặc proxy như ProxySQL) với kích thước tối đa hợp lý, kết hợp max_connections, wait_timeout và cơ chế backpressure/fail-fast."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích dấu hiệu CPU cao, I/O chậm, thiếu bộ nhớ hoặc chờ khóa để xác định nút thắt của MySQL như thế nào?"
+        knowledge: "Phương pháp khoanh vùng nút thắt cổ chai: đối chiếu tài nguyên hệ điều hành (top/vmstat/iostat) với trạng thái MySQL (SHOW PROCESSLIST, SHOW GLOBAL STATUS, Performance Schema). CPU cao thường do quét nhiều dòng/sort/tổng hợp thiếu index; I/O cao do Buffer Pool hụt hoặc checkpoint flush gắt; còn Threads_running tăng nhưng CPU thấp thường chỉ ra tắc nghẽn chờ khóa (lock wait) hoặc chờ đĩa/mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quan sát truy vấn chậm bằng slow query log và các số liệu từ Performance Schema như thế nào?"
+        knowledge: "Cấu hình slow_query_log với long_query_time phù hợp và log_queries_not_using_indexes (có kiểm soát) để bắt câu truy vấn chậm cùng số dòng quét (Rows_examined) so với trả về (Rows_sent), tổng hợp bằng pt-query-digest. Kết hợp Performance Schema (events_statements_summary_by_digest, table_io_waits_summary) để thống kê độ trễ và tổng thời gian tích lũy kể cả của những truy vấn chạy rất nhiều lần dưới ngưỡng slow log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn cấu hình buffer pool dựa trên dung lượng dữ liệu nóng, bộ nhớ máy chủ và đặc điểm tải ra sao?"
+        knowledge: "Vai trò của innodb_buffer_pool_size là bộ nhớ đệm cho các trang dữ liệu và chỉ mục InnoDB (thường chiếm ~60–75% RAM trên máy chủ chuyên dụng cho MySQL, chừa phần còn lại cho OS page cache, redo/binlog và bộ nhớ theo từng kết nối). Cần đo tỷ lệ buffer pool hit rate, theo dõi Innodb_buffer_pool_reads từ đĩa và kích thước tập dữ liệu nóng (working set), đồng thời chỉnh innodb_buffer_pool_instances nếu dung lượng lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá tác động của cấu hình durability như innodb_flush_log_at_trx_commit và sync_binlog đến an toàn dữ liệu như thế nào?"
+        knowledge: "Cấu hình ACID nghiêm ngặt nhất (1, 1) flush cả redo log và binary log xuống đĩa mỗi lần commit, đảm bảo không mất giao dịch đã commit khi sập nguồn nhưng phụ thuộc vào IOPS/độ trễ fsync của đĩa. Nới lỏng (ví dụ 2 hoặc 0 cho redo log, hoặc sync_binlog > 1 / 0) giúp tăng thông lượng ghi đáng kể nhưng chấp nhận rủi ro mất vài trăm mili-giây đến 1 giây giao dịch cuối hoặc lệch giữa binlog và InnoDB khi mất điện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lên kế hoạch cấp quyền cho tài khoản ứng dụng theo nguyên tắc quyền tối thiểu và tách biệt môi trường ra sao?"
+        knowledge: "Nguyên tắc least privilege trong cấp quyền MySQL: tách riêng tài khoản runtime ứng dụng (chỉ cấp SELECT, INSERT, UPDATE, DELETE trên đúng schema cần thiết), tài khoản migration DDL/schema, tài khoản backup/monitoring và tài khoản admin; giới hạn host kết nối (không dùng '%' bừa bãi) và tuyệt đối tách biệt tài khoản giữa môi trường dev/staging/production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát truy cập bằng user, role và các quyền trên schema hoặc bảng như thế nào?"
+        knowledge: "Quản trị truy cập theo vai trò (RBAC trong MySQL 8.0+): gom tập quyền chuẩn hóa theo chức năng vào ROLE (CREATE ROLE, GRANT ... ON db.table TO role), gán role cho từng USER và quản lý kích hoạt mặc định (SET DEFAULT ROLE). Giúp rà soát, thu hồi quyền và tuân thủ kiểm toán dễ dàng hơn nhiều so với cấp quyền rời rạc cho từng tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ bảo vệ mật khẩu, thông tin kết nối và dữ liệu nhạy cảm khi truyền tải và lưu trữ như thế nào?"
+        knowledge: "Bảo mật nhiều lớp trong MySQL: dùng plugin xác thực mạnh (caching_sha2_password), ép buộc mã hóa đường truyền TLS (REQUIRE SSL/TLS), không nhúng cứng mật khẩu trong mã nguồn (dùng secret manager/vault), bật mã hóa dữ liệu tĩnh (InnoDB Tablespace Encryption / encrypted disk) cho PII và che/băm dữ liệu nhạy cảm khi nhân bản sang môi trường test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ ngăn SQL injection khi ứng dụng cần truy vấn với bộ lọc động như thế nào?"
+        knowledge: "Nguyên tắc tách biệt mã lệnh SQL và dữ liệu người dùng: mọi giá trị lọc động phải truyền qua Prepared Statements / Parameterized Queries thay vì nối chuỗi; còn các thành phần cấu trúc không thể tham số hóa (như tên cột sắp xếp ORDER BY, chiều ASC/DESC, tên bảng) phải được kiểm tra qua danh sách cho phép (allowlist) cố định ở ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Sao lưu, Khôi phục, Replication và Sẵn sàng cao"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quy trình backup nhất quán cho dữ liệu InnoDB đang có giao dịch liên tục ra sao?"
+        knowledge: "Nguyên tắc tạo điểm chụp nhất quán (consistent snapshot) mà không khóa ghi kéo dài: sử dụng --single-transaction với mysqldump/mysqlpump (tận dụng MVCC REPEATABLE READ và lưu tọa độ binlog/GTID tại thời điểm bắt đầu) hoặc hot physical backup (Percona XtraBackup/MySQL Enterprise Backup) vừa sao chép tệp dữ liệu vừa theo dõi liên tục redo log để áp dụng khi chuẩn bị khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn giữa backup logic và backup vật lý dựa trên kích thước dữ liệu, thời gian khôi phục và ngân sách như thế nào?"
+        knowledge: "So sánh backup logic (mysqldump, mydumper — xuất câu lệnh SQL/CSV, dung lượng nhẹ, dễ chọn lọc bảng và tương thích nâng cấp phiên bản, nhưng khôi phục chậm vì phải dựng lại toàn bộ B-tree index) với backup vật lý (XtraBackup — sao chép trực tiếp tệp ibd, tốc độ sao lưu/khôi phục cực nhanh và hỗ trợ incremental cho DB hàng trăm GB–TB, nhưng ràng buộc phiên bản/cấu hình tương thích)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thực hiện khôi phục đến một thời điểm xác định bằng backup và binary log theo yêu cầu RPO/RTO ra sao?"
+        knowledge: "Quy trình Point-In-Time Recovery (PITR): khôi phục bản full/incremental backup gần nhất trước thời điểm sự cố, xác định vị trí bắt đầu từ tệp/vị trí binlog (hoặc tập GTID) ghi trong metadata backup, rồi dùng mysqlbinlog lọc theo --stop-datetime hoặc --stop-position/--exclude-gtids để phát lại các thay đổi cho đến đúng thời điểm trước khi lỗi xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra khả năng khôi phục của bản sao lưu trong một bài diễn tập thảm họa như thế nào?"
+        knowledge: "Bản sao lưu chỉ đáng tin khi đã khôi phục thử thành công: định kỳ dựng lại bản backup lên máy chủ cô lập, áp dụng cả binlog PITR để đo thời gian thực tế (so với RTO), chạy kiểm tra tính toàn vẹn bảng/dữ liệu (CHECK TABLE, đối chiếu số dòng/checksum các bảng trọng yếu) và cho ứng dụng test kết nối xác nhận hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả luồng sao chép của primary và replica dựa trên binary log như thế nào?"
+        knowledge: "Cơ chế replication bất đồng bộ ba bước trong MySQL: trên Primary, các giao dịch đã commit được ghi vào Binary Log (ưu tiên định dạng ROW và GTID); trên Replica, I/O Thread kết nối tới Primary đọc sự kiện từ binlog ghi xuống Relay Log cục bộ, sau đó SQL Thread (hoặc nhiều worker song song trong multi-threaded replication) đọc Relay Log và thực thi lại vào InnoDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phát hiện và xử lý replication lag khi ứng dụng đọc dữ liệu mới ghi từ replica ra sao?"
+        knowledge: "Theo dõi độ trễ qua SHOW REPLICA STATUS (Seconds_Behind_Source, độ lệch vị trí Relay_Log/GTID) và phân biệt nguyên nhân (giao dịch ghi lớn trên primary, replica chạy đơn luồng hoặc thiếu tài nguyên I/O, hay truy vấn báo cáo nặng chiếm khóa trên replica). Ở tầng ứng dụng, xử lý đọc nhất quán (read-your-own-writes) bằng cách định tuyến các luồng nhạy cảm về primary hoặc chờ GTID đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn giữa đọc trên primary và đọc trên replica dựa trên yêu cầu nhất quán của từng chức năng như thế nào?"
+        knowledge: "Phân loại tải đọc theo mức độ chịu đựng stale read: các thao tác xác thực thanh toán, kiểm tra số dư, đọc lại ngay sau khi người dùng vừa tạo/cập nhật bản ghi bắt buộc đọc trên Primary; còn danh sách tra cứu ít biến động, thống kê/báo cáo hoặc tìm kiếm chấp nhận trễ vài trăm mili-giây đến vài giây có thể đẩy sang Read Replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá ưu nhược điểm của replication bất đồng bộ, bán đồng bộ và Group Replication cho yêu cầu sẵn sàng cao ra sao?"
+        knowledge: "Đánh đổi giữa độ trễ ghi và mức đảm bảo không mất dữ liệu (RPO): Asynchronous cho độ trễ commit thấp nhất nhưng có thể mất giao dịch cuối nếu primary chết đột ngột; Semi-synchronous chờ ít nhất một replica ghi nhận vào relay log trước khi trả kết quả commit cho client; Group Replication (Paxos) cung cấp đồng thuận đa nút, tự phát hiện lỗi/failover và chống split-brain nhưng nhạy cảm với độ trễ mạng và yêu cầu tải phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lập kế hoạch failover và kiểm tra nguy cơ mất hoặc ghi trùng dữ liệu khi thay đổi primary như thế nào?"
+        knowledge: "Quy trình failover an toàn gồm: đóng băng/cô lập primary cũ (fencing / đặt read_only) để tránh split-brain hai nguồn cùng nhận ghi, chọn replica cập nhật GTID mới nhất để thăng cấp, kiểm tra tính toàn vẹn/độ trễ đã áp dụng hết relay log, chuyển hướng định tuyến (DNS/VIP/ProxySQL/Orchestrator) và đối chiếu các giao dịch chưa kịp sao chép nếu chạy bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Vận hành, Nâng cấp, Mở rộng và Xử lý sự cố thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý migration schema và dữ liệu qua nhiều phiên bản ứng dụng để có thể rollback an toàn ra sao?"
+        knowledge: "Áp dụng mẫu Expand and Contract (tương thích ngược N và N-1): bước đầu chỉ thêm cột/bảng mới nullable hoặc có default, chạy dual-write/backfill và triển khai mã nguồn mới đọc-ghi tương thích cấu trúc cũ; chỉ xóa cột/bảng cũ ở bản phát hành sau khi phiên bản ứng dụng mới đã ổn định hoàn toàn để đảm bảo có thể rollback code mà không vỡ SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức giám sát, ngưỡng cảnh báo và nhật ký vận hành để phát hiện sự cố trước khi ảnh hưởng người dùng như thế nào?"
+        knowledge: "Hệ thống cảnh báo sớm kết hợp metric nội tại (Prometheus/mysqld_exporter, PMM) và log (error log, slow query log): đặt cảnh báo theo ngưỡng và xu hướng cho tỷ lệ sử dụng kết nối, Threads_running, replication lag, deadlock/lock wait tăng đột biến, dung lượng đĩa/binlog và tỷ lệ lỗi kết nối, kèm phân loại mức độ nghiêm trọng tránh nhiễu cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý tình huống dung lượng ổ đĩa tăng nhanh do binary log, bảng tạm hoặc dữ liệu không còn cần thiết ra sao?"
+        knowledge: "Xác định đúng nguồn chiếm đĩa trước khi hành động: với binary log dùng PURGE BINARY LOGS / binlog_expire_logs_seconds (đảm bảo không xóa log mà replica chưa đọc hoặc backup PITR cần); với bảng tạm/log lớn kiểm tra truy vấn tạo temporary table tràn tmpdir; với dữ liệu bảng cũ lưu ý DELETE thông thường không trả lại dung lượng ngay cho OS mà cần DROP PARTITION, TRUNCATE hoặc OPTIMIZE TABLE/rebuild có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thực hiện nâng cấp MySQL trên hệ thống đang phục vụ người dùng với kiểm thử tương thích và thời gian gián đoạn tối thiểu như thế nào?"
+        knowledge: "Lộ trình nâng cấp an toàn: kiểm tra công cụ tiền kiểm tra tương thích (mysql-upgrade-checker của MySQL Shell), chạy thử trên staging với bản sao dữ liệu và tải truy vấn thật để bắt đổi hành vi optimizer/reserved keywords; sau đó thực hiện rolling upgrade từ các Replica lên trước, kiểm tra ổn định rồi mới switchover sang một replica đã nâng cấp để làm Primary mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lập kế hoạch tăng trưởng dữ liệu, lưu trữ theo vòng đời và mở rộng hệ thống MySQL khi lưu lượng vượt năng lực một máy ra sao?"
+        knowledge: "Lộ trình mở rộng theo từng nấc: tối ưu truy vấn/index và nâng cấp phần cứng (scale up) trước, tách tải đọc sang Read Replica và phân tách lưu trữ dữ liệu lạnh (archiving/partition purging theo vòng đời), sau đó mới phân tách theo nghiệp vụ (vertical partitioning theo dịch vụ) hoặc sharding ngang (Vitess/Proxy/tầng ứng dụng) khi tải ghi vượt giới hạn một Primary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu một truy vấn đột ngột chậm sau khi dữ liệu tăng mạnh, bạn sẽ thiết lập trình tự kiểm tra để xác định nguyên nhân gốc như thế nào?"
+        knowledge: "Trình tự điều tra có hệ thống: xác nhận hiện tượng bằng slow log/EXPLAIN ANALYZE xem kế hoạch thực thi có vừa đổi hướng (ví dụ optimizer đổi từ index sang full scan do thống kê lệch hoặc dữ liệu phình qua ngưỡng Buffer Pool gây đọc đĩa), kiểm tra có đang chờ khóa/MDL hay cạnh tranh tài nguyên đồng thời từ truy vấn khác, rồi cô lập nguyên nhân trước khi sửa index/SQL hoặc ANALYZE TABLE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu hệ thống báo tồn kho âm khi có khuyến mãi lớn, bạn sẽ phân tích transaction, khóa và logic ứng dụng để xử lý tận gốc như thế nào?"
+        knowledge: "Phân tích chuỗi race condition trong luồng trừ kho: kiểm tra ứng dụng có thực hiện đọc kiểm tra rồi mới cập nhật ngoài transaction hoặc chỉ dựa vào consistent read của MVCC (không khóa) hay không, đồng thời kiểm tra mức cách ly và ràng buộc CHECK (stock >= 0). Giải pháp tận gốc kết hợp cập nhật điều kiện nguyên tử (WHERE stock >= qty) hoặc khóa bi quan FOR UPDATE trong transaction ngắn gọn và idempotency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu một bản ghi đã được commit nhưng người dùng đọc trên replica chưa thấy, bạn sẽ giải thích và đề xuất cách xử lý phù hợp như thế nào?"
+        knowledge: "Giải thích bản chất bất đồng bộ của binary log replication: việc truyền và áp dụng relay log trên replica luôn có độ trễ tự nhiên (tăng mạnh khi có tải ghi lớn hoặc truy vấn nặng trên replica). Đề xuất xử lý gồm kiểm tra và giảm replication lag, kết hợp cơ chế định tuyến nhất quán đọc-sau-khi-ghi (read-your-own-writes lên Primary trong khoảng thời gian ngắn hoặc kiểm tra GTID đã thực thi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đề xuất cấu trúc MySQL cho một hệ thống thương mại điện tử cần vừa đảm bảo giao dịch, vừa hỗ trợ báo cáo và phục hồi sau sự cố ra sao?"
+        knowledge: "Kiến trúc tham chiếu cân bằng ba mục tiêu: một cụm Primary–Replica (bán đồng bộ hoặc Group Replication) với InnoDB chuẩn hóa và index/transaction chặt chẽ cho luồng đặt hàng–thanh toán; tách Read Replica riêng hoặc pipeline CDC (như Debezium sang kho phân tích) cho báo cáo nặng để không làm ô nhiễm Buffer Pool giao dịch; cùng chiến lược backup vật lý định kỳ kết hợp lưu giữ binary log ngoài site cho PITR."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,1112 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nguyên lý Service Discovery, định danh dịch vụ và mô hình Client-side vs Server-side"
+    cases:
+      - index: 0
+        situation: "Một nền tảng thương mại tách dịch vụ thanh toán thành nhiều instance có địa chỉ IP thay đổi sau mỗi lần triển khai, nhưng ứng dụng đặt hàng vẫn gọi một IP cố định; nhóm kiến trúc cần xác định cách cập nhật endpoint mà không phát hành lại client."
+        resolve: "Thay địa chỉ IP tĩnh bằng tên dịch vụ logic (ví dụ `payment.service.internal`) kết hợp service registry hoặc DNS nội bộ để ánh xạ động tới danh sách instance hiện hành. Áp dụng khi dịch vụ thanh toán thường xuyên thay IP sau deploy; đồng thời cấu hình client làm mới endpoint định kỳ hoặc qua cơ chế watch để không cần phát hành lại ứng dụng đặt hàng."
+        knowledge: "Service Discovery tách rời định danh logic của dịch vụ khỏi vị trí mạng vật lý (IP/port) hay thay đổi của các instance. Khi một instance khởi tạo hoặc thay đổi địa chỉ, trạng thái được cập nhật tại điểm trung gian (registry hoặc DNS) để client tra cứu tự động thay vì cấu hình cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống quản lý vận tải chuyển dịch vụ tính cước qua nhiều máy chủ theo giờ cao điểm, bộ phận vận hành muốn mỗi client tự tìm máy có thể phục vụ; cần phân biệt tên dịch vụ ổn định với địa chỉ của từng instance."
+        resolve: "Chuẩn hóa tên dịch vụ duy nhất cho cụm tính cước để client chỉ tra cứu theo tên logic, còn từng máy chủ đăng ký cặp IP:port cụ thể kèm trạng thái sức khỏe vào registry. Cách này phù hợp khi muốn client tự chọn instance khả dụng (client-side discovery) và dễ mở rộng ngang trong giờ cao điểm mà không phải sửa cấu hình client."
+        knowledge: "Trong hệ thống phân tán, tên dịch vụ (service name) là định danh ổn định đại diện cho một năng lực nghiệp vụ, còn địa chỉ instance là endpoint nhất thời gắn với vòng đời máy chủ/container. Phân tách hai khái niệm này cho phép scale-out và thay thế máy hỏng minh bạch với phía gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp có ứng dụng Java gọi cùng một hostname ở môi trường kiểm thử và production nhưng hai nơi lại dùng endpoint khác nhau; nhóm phát triển cần thiết kế phạm vi tên và cấu hình discovery tránh gọi nhầm môi trường."
+        resolve: "Phân tách phạm vi đặt tên theo môi trường bằng namespace/domain riêng (như `payment.test.svc` và `payment.prod.svc`) hoặc dùng cấu hình discovery endpoint độc lập cho từng môi trường kèm kiểm soát mạng (VPC/ACL) ngăn giao tiếp chéo. Áp dụng khi ứng dụng dùng chung mã nguồn và hostname logic nhưng triển khai đa môi trường."
+        knowledge: "Phạm vi tên (naming scope) và ranh giới registry theo môi trường giúp đảm bảo tính cô lập giữa test và production. Nếu thiếu phân tách từ tầng phân giải tên lẫn phân vùng mạng, sự cố cấu hình sai có thể khiến traffic thật trỏ vào instance thử nghiệm hoặc ngược lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một sản phẩm SaaS triển khai đồng thời phiên bản cũ và mới của API, trong khi một nhóm client chưa hỗ trợ hợp đồng mới; cần xác định metadata phiên bản dịch vụ và quy tắc chọn endpoint tương thích."
+        resolve: "Gắn metadata phiên bản (ví dụ `version: v1`, `api-contract: 2026-01`) vào mỗi bản đăng ký instance và cấu hình quy tắc định tuyến/lọc endpoint tại client hoặc API gateway dựa trên header hoặc tập client tương thích. Cách này áp dụng trong giai đoạn chạy song song nhiều hợp đồng API cho đến khi toàn bộ client cũ được nâng cấp."
+        knowledge: "Service discovery hiện đại không chỉ lưu IP:port mà còn lưu metadata mô tả năng lực và phiên bản của instance. Lọc endpoint theo metadata giúp triển khai canary hoặc duy trì tương thích ngược mà không làm gián đoạn client chưa hỗ trợ schema mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng hội nghị trực tuyến có hàng nghìn instance tăng giảm theo tải, cách duy trì danh sách IP trong tệp cấu hình khiến client mất kết nối sau scale-in; nhóm SRE cần đánh giá cơ chế discovery cập nhật động."
+        resolve: "Loại bỏ tệp cấu hình IP tĩnh và chuyển sang đăng ký/hủy đăng ký động kết hợp health check tự động và cơ chế push/watch hoặc poll ngắn về phía client. Giải pháp này bắt buộc với workload đàn hồi hàng nghìn instance như hội nghị trực tuyến, giúp client cập nhật danh sách trước hoặc ngay khi scale-in để tránh gửi traffic vào node đã tắt."
+        knowledge: "Cấu hình tĩnh không theo kịp tốc độ vòng đời động (ephemeral lifecycle) của hạ tầng cloud/autoscaling, dẫn đến lỗi kết nối tới IP đã thu hồi hoặc bỏ sót instance mới. Dynamic discovery kết hợp graceful deregistration đảm bảo danh sách endpoint hội tụ nhanh theo trạng thái thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp cân nhắc để mỗi client truy vấn registry trực tiếp hoặc đặt load balancer trước dịch vụ, nhưng các client khác nhau có khả năng retry và giám sát khác nhau; cần so sánh trách nhiệm tìm endpoint và xử lý lỗi."
+        resolve: "Chọn server-side discovery (qua load balancer/proxy trung gian) nếu hệ thống có nhiều loại client không đồng nhất về ngôn ngữ, thiếu thư viện retry hoặc cần tập trung chính sách giám sát; chọn client-side discovery nếu đội ngũ kiểm soát được SDK đồng bộ ở mọi client và ưu tiên giảm một hop mạng. Có thể kết hợp cả hai theo từng lớp giao tiếp."
+        knowledge: "Client-side discovery trao quyền chọn endpoint, cache và retry cho thư viện phía client, giảm độ trễ hop trung gian nhưng tăng phức tạp vận hành đa ngôn ngữ. Server-side discovery ẩn chi tiết registry sau load balancer, đơn giản hóa client nhưng tạo thêm thành phần trung gian cần đảm bảo HA và năng lực chịu tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "DNS Service Discovery: A, AAAA, SRV và giới hạn cân bằng tải"
+    cases:
+      - index: 0
+        situation: "Nhóm vận hành muốn dùng DNS A record cho cụm dịch vụ nội bộ, nhưng mỗi lần máy backend được thay thế vài client vẫn kết nối IP cũ dù DNS authoritative đã cập nhật; cần phân tích TTL và các lớp cache."
+        resolve: "Rà soát và đặt TTL của bản ghi A phù hợp với tốc độ thay thế backend, đồng thời kiểm tra mọi tầng cache trung gian (recursive resolver, cache hệ điều hành như systemd-resolved/nscd, và runtime ứng dụng). Khi cần thay backend không gián đoạn, thực hiện drain kết nối cũ và hạ TTL trước đợt chuyển đổi thay vì kỳ vọng authoritative update có hiệu lực tức thì."
+        knowledge: "Trong DNS discovery, thời gian lan truyền thay đổi phụ thuộc vào TTL và chuỗi cache phân tầng từ authoritative server tới resolver, OS và ứng dụng. Mỗi tầng chỉ truy vấn lại khi bản ghi hết hạn TTL, nên client vẫn có thể kết nối IP cũ trong suốt khoảng thời gian giữ cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống bán vé thay IP dịch vụ đúng lúc mở bán, resolver đã trả bản ghi mới nhưng tiến trình Java giữ kết quả DNS cũ; nhóm phát triển cần xác định cơ chế cache tên miền ở runtime và thời hạn dùng endpoint."
+        resolve: "Kiểm tra và cấu hình `networkaddress.cache.ttl` trong JVM security properties (hoặc thuộc tính hệ thống tương ứng) xuống mức ngắn phù hợp (ví dụ 5–10 giây) thay vì giá trị cache dài mặc định khi chạy với SecurityManager hoặc cấu hình runtime cũ, đồng thời thiết lập vòng đời tối đa cho connection pool để mở kết nối mới theo IP mới."
+        knowledge: "Runtime Java (`InetAddress`) duy trì bộ nhớ đệm phân giải tên miền nội bộ độc lập với TTL của DNS resolver, thậm chí có thể cache vĩnh viễn trong một số cấu hình JVM cũ. Ngoài ra, kết nối HTTP/TCP giữ lâu trong pool vẫn bám IP cũ sau khi DNS cache đã hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ DNS trả nhiều bản ghi A cho các backend, nhưng client HTTP luôn chọn địa chỉ đầu tiên và không thử địa chỉ khác khi lỗi; nhóm kỹ thuật cần xem xét giới hạn cân bằng tải qua danh sách DNS."
+        resolve: "Không dựa thuần túy vào danh sách A record để cân bằng tải và failover nếu client HTTP chỉ dùng phần tử đầu tiên; cần dùng client hỗ trợ xoay vòng danh sách IP kèm failover khi kết nối lỗi, hoặc đặt Load Balancer / Service Proxy ổn định phía trước. Giải pháp chuyển sang proxy trung gian đặc biệt phù hợp khi không thể sửa mã nguồn toàn bộ client."
+        knowledge: "DNS trả về tập bản ghi A (thường xoay vòng theo round-robin) nhưng không kiểm soát cách client sử dụng danh sách đó và không tự loại endpoint chết theo thời gian thực. Nếu client không tự thử địa chỉ kế tiếp khi timeout/connection refused, tính sẵn sàng và cân bằng tải đều bị suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Mạng công ty dùng tên dịch vụ ngắn để kết nối database, nhưng máy ở hai chi nhánh có search suffix khác nhau và nhận hai endpoint không liên quan; nhóm vận hành cần thiết kế tên đầy đủ và phạm vi DNS."
+        resolve: "Sử dụng Fully Qualified Domain Name (FQDN, có domain đầy đủ như `db.orders.prod.corp.internal`) trong cấu hình kết nối thay cho tên ngắn, và chuẩn hóa DNS search suffix theo từng vùng/môi trường. Cách này loại bỏ sự phụ thuộc vào thứ tự search path của máy trạm và ngăn ứng dụng phân giải nhầm sang endpoint ở chi nhánh khác."
+        knowledge: "Tên ngắn không đủ miền khiến OS resolver tự ghép lần lượt các search suffix cấu hình cục bộ để truy vấn. Khi các môi trường hoặc chi nhánh có danh sách search suffix khác nhau, cùng một tên ngắn có thể phân giải ra hai dịch vụ hoàn toàn khác biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công ty chuyển từ IPv4-only sang dual-stack, DNS discovery công bố cả A và AAAA cho dịch vụ nhưng firewall mới chỉ cho phép IPv4; nhóm SRE cần kiểm chứng khả năng truy cập từng endpoint trong danh sách."
+        resolve: "Không công bố bản ghi AAAA cho dịch vụ nếu hạ tầng mạng và firewall chưa thông tuyến IPv6 hoàn chỉnh, hoặc mở đồng bộ rule firewall cho cả IPv4 và IPv6 trước khi bật dual-stack DNS. Với client có hỗ trợ Happy Eyeballs, vẫn cần kiểm thử thực tế để tránh độ trễ fallback khi gói tin IPv6 bị drop im lặng thay vì reject ngay."
+        knowledge: "Trong môi trường dual-stack, DNS trả về cả bản ghi A (IPv4) và AAAA (IPv6), và nhiều hệ điều hành ưu tiên thử IPv6 trước. Nếu đường truyền hoặc firewall chặn IPv6 theo kiểu drop gói tin, client phải chờ hết timeout trước khi chuyển sang IPv4, gây tăng độ trễ kết nối nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng thư điện tử dự kiến dùng DNS SRV để công bố cổng và độ ưu tiên của nhiều backend, nhưng một số client chỉ tra cứu A record rồi mặc định cổng; nhóm tích hợp cần xác định hỗ trợ discovery thực tế của client."
+        resolve: "Rà soát khả năng hỗ trợ tra cứu SRV của toàn bộ client trước khi áp dụng; với các client chỉ hỗ trợ A/AAAA và mặc định cổng cố định, cần giữ cổng chuẩn qua load balancer/proxy hoặc dùng thư viện discovery chuyên biệt thay cho DNS SRV thuần. Không bật cấu hình phụ thuộc SRV cho tập client chưa tương thích."
+        knowledge: "Bản ghi DNS SRV cung cấp đầy đủ thông tin target host, port, priority và weight theo chuẩn dịch vụ, giải quyết hạn chế chỉ trả IP của A/AAAA. Tuy nhiên, phần lớn thư viện HTTP hoặc driver chuẩn mặc định chỉ gọi `getaddrinfo` lấy bản ghi A/AAAA và bỏ qua SRV."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một doanh nghiệp đặt hai bản ghi SRV cùng mức ưu tiên nhưng trọng số khác nhau, lưu lượng quan sát được không theo tỷ lệ dự kiến; đội kỹ thuật cần kiểm tra cách client chọn endpoint và ảnh hưởng của kết nối lâu."
+        resolve: "Kiểm tra thuật toán chọn SRV trong thư viện client xem có thực thi đúng trọng số theo RFC 2782 hay chỉ chọn ngẫu nhiên/tuần tự, đồng thời giới hạn thời gian sống tối đa của kết nối dài (`maxConnectionAge` / `idleTimeout`). Khi kết nối được tái tạo định kỳ, phân phối lưu lượng mới hội tụ đúng về tỷ lệ weight đã khai báo."
+        knowledge: "Trong DNS SRV, `priority` xác định thứ tự ưu tiên (số nhỏ ưu tiên trước), còn `weight` xác định xác suất phân bổ giữa các bản ghi cùng priority tại thời điểm chọn endpoint. Nếu client tái sử dụng một kết nối TCP/HTTP2 lâu dài, trọng số chỉ có tác dụng lúc thiết lập kết nối ban đầu nên lưu lượng thực tế bị lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Vòng đời bộ nhớ đệm DNS, Split-horizon và lỗi phân giải"
+    cases:
+      - index: 0
+        situation: "Đội vận hành giảm TTL DNS xuống vài giây để hỗ trợ deploy nhanh, nhưng lượng truy vấn tới resolver nội bộ tăng mạnh trong giờ cao điểm; cần cân bằng tốc độ cập nhật endpoint và khả năng chịu tải của DNS."
+        resolve: "Đặt TTL ở mức cân bằng (ví dụ 15–30 giây) kết hợp mở rộng năng lực recursive resolver/local DNS cache (như NodeLocal DNSCache), thay vì hạ TTL xuống 1–2 giây cho toàn bộ dịch vụ. Với dịch vụ biến động quá nhanh cần hội tụ dưới vài giây, nên chuyển sang service registry có watch/push hoặc proxy trung gian thay vì ép tải lên DNS."
+        knowledge: "Giảm TTL làm tăng tần suất hết hạn cache, khiến mọi client đồng loạt gửi truy vấn mới tới resolver trong giờ cao điểm (tăng QPS theo cấp số nhân). DNS được tối ưu cho phân giải có cache chứ không phải cập nhật trạng thái tức thời tần suất cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng thanh toán tắt một hostname cũ, resolver trả NXDOMAIN rồi đội kỹ thuật khôi phục tên ngay, nhưng ứng dụng vẫn báo không tìm được dịch vụ; nhóm SRE cần điều tra cache kết quả âm."
+        resolve: "Kiểm tra cấu hình `SOA` minimum/negative TTL của zone để rút ngắn thời gian giữ NXDOMAIN (ví dụ vài giây thay vì nhiều phút) và xóa cache âm trên các resolver nội bộ ngay sau khi khôi phục bản ghi. Đồng thời, trong quy trình vận hành, tránh xóa bản ghi DNS đột ngột khi chỉ tạm chuyển hướng hoặc bảo trì."
+        knowledge: "Theo cơ chế Negative Caching (RFC 2308), DNS resolver lưu cả kết quả không tồn tại (NXDOMAIN) hoặc không có bản ghi (NODATA) dựa trên giá trị nhỏ hơn giữa TTL bản ghi SOA và trường minimum của SOA. Do đó, lỗi vẫn kéo dài sau khi tên miền được tạo lại cho đến khi cache âm hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp dùng split-horizon DNS cho cùng tên API, máy trong VPN nhận IP private còn máy ngoài VPN nhận IP public; nhóm hỗ trợ cần xác định vì sao một client ở trạng thái kết nối VPN lại nhận endpoint ngoài."
+        resolve: "Kiểm tra thứ tự ưu tiên DNS server trên máy client khi bật VPN (split-DNS / interface metric) để đảm bảo truy vấn tới miền nội bộ đi qua resolver nội bộ thay vì resolver công cộng hoặc DoH trên trình duyệt/hệ thống. Sau khi nối VPN, cần kích hoạt flush cache DNS cũ để loại bỏ IP public đã lưu trước đó."
+        knowledge: "Split-horizon DNS trả về bản ghi khác nhau dựa trên nguồn truy vấn hoặc view mạng (nội bộ vs ngoài Internet). Nếu client dùng resolver công cộng do cấu hình metric sai, bật DNS-over-HTTPS, hoặc giữ cache từ trước khi kết nối VPN, kết quả phân giải sẽ vẫn trỏ ra endpoint public."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phát triển dùng CNAME trỏ qua nhiều tầng tên miền dịch vụ, khi nhà cung cấp thay đổi đích ở một tầng thì một nhóm client vẫn tới hạ tầng cũ; cần phân tích TTL và nơi lưu cache của từng bản ghi."
+        resolve: "Kiểm tra TTL ở từng mắt xích trong chuỗi CNAME và giảm số tầng chuyển tiếp không cần thiết để rút ngắn thời gian hội tụ tối đa (vốn bị chi phối bởi chuỗi cache). Khi chuẩn bị thay đổi đích phía nhà cung cấp, cần hạ TTL của cả bản ghi CNAME lẫn bản ghi A/AAAA đích trước thời điểm chuyển đổi ít nhất bằng giá trị TTL cũ."
+        knowledge: "Phân giải chuỗi CNAME yêu cầu tra cứu tuần tự nhiều bản ghi, mỗi bản ghi có TTL riêng và có thể được lưu ở các tầng cache khác nhau. Client chỉ thấy thay đổi sau khi TTL của mắt xích bị sửa và các bản ghi phụ thuộc đều hết hạn tại resolver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một cụm DNS nội bộ có hai resolver không đồng bộ cấu hình trong đợt di chuyển dịch vụ, khiến lỗi kết nối chỉ xảy ra ở một phần máy; nhóm vận hành cần thu thập kết quả phân giải theo từng resolver."
+        resolve: "Truy vấn trực tiếp từng resolver bằng công cụ chuẩn đoán (chỉ định IP resolver cụ thể) để đối chiếu kết quả bản ghi và số serial SOA, từ đó xác định resolver bị lệch đồng bộ zone transfer (AXFR/IXFR) hoặc cấu hình forwarder cũ. Khắc phục bằng cách chuẩn hóa nguồn authoritative, bật giám sát độ trễ đồng bộ và tự động loại resolver lệch khỏi danh sách phục vụ."
+        knowledge: "Trong cụm nhiều DNS resolver hoặc secondary server, việc chuyển zone thất bại, cache stale hoặc cấu hình forwarder không đồng nhất tạo ra trạng thái split-brain cục bộ. Các client trỏ vào resolver khác nhau sẽ nhận endpoint khác nhau cho cùng một tên dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng IoT khởi động trong vùng mất kết nối DNS, ghi nhớ lỗi phân giải rồi không tự tra cứu lại dù mạng đã trở lại; nhóm phát triển cần thiết kế vòng đời cache lỗi và chính sách thử lại discovery."
+        resolve: "Không cache vĩnh viễn lỗi phân giải DNS ở lớp ứng dụng; cấu hình negative cache ngắn (vài giây) kết hợp cơ chế retry có backoff và jitter khi tra cứu lại theo chu kỳ hoặc khi có sự kiện mạng phục hồi. Đồng thời đảm bảo lớp khởi động của thiết bị IoT không kết thúc hoặc khóa cứng trạng thái lỗi mạng ban đầu."
+        knowledge: "Cả hệ điều hành, runtime (như `networkaddress.cache.negative.ttl` trong Java) và thư viện ứng dụng đều có thể lưu kết quả lỗi tra cứu DNS. Nếu ứng dụng tự lưu kết quả lỗi hoặc đặt TTL lỗi quá lớn, dịch vụ sẽ không thể tự phục hồi dù kết nối mạng tới DNS đã thông suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đăng ký dịch vụ và cơ chế Health Check (Liveness vs Readiness)"
+    cases:
+      - index: 0
+        situation: "Dịch vụ thanh toán đăng ký nhiều địa chỉ mạng trên máy có hai interface, registry nhận địa chỉ chỉ dùng được trong mạng quản trị nên client ở mạng ứng dụng không kết nối; nhóm vận hành cần xác định địa chỉ quảng bá phù hợp."
+        resolve: "Cấu hình tường minh địa chỉ bind/advertise (ví dụ chọn IP của interface mạng ứng dụng hoặc truyền IP qua biến môi trường/metadata hạ tầng) thay vì để agent tự động lấy interface đầu tiên khi đăng ký vào registry. Rà soát lại subnet và routing để đảm bảo địa chỉ công bố chính xác là đường mà mọi client hợp lệ đều kết nối được."
+        knowledge: "Máy chủ có nhiều card mạng (multi-homed, container bridge, VPN hoặc management NIC) dễ khiến cơ chế auto-detect IP chọn nhầm địa chỉ không định tuyến được từ phía client. Service registry chỉ lưu chuỗi địa chỉ được báo lên chứ không mặc định biết ngữ cảnh phân vùng mạng của từng nhóm client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một instance báo đã đăng ký thành công vào service registry nhưng ngay sau khi nhận tên từ client thì ứng dụng chưa tải xong dữ liệu khởi động; đội SRE cần phân biệt tiến trình tồn tại với trạng thái sẵn sàng phục vụ."
+        resolve: "Tách quy trình đăng ký/đánh dấu sẵn sàng khỏi thời điểm tiến trình vừa bật: chỉ đăng ký hoặc chuyển trạng thái `UP`/ready sau khi nạp xong cấu hình, dữ liệu nền và kết nối phụ thuộc cốt lõi. Trong mô hình điều phối có readiness probe, giữ instance ở trạng thái unready cho đến khi khởi động hoàn tất."
+        knowledge: "Tiến trình đang chạy (liveness) chỉ chứng minh process chưa crash, hoàn toàn khác với trạng thái sẵn sàng phục vụ (readiness). Nếu registry công bố endpoint ngay khi process mới lên, client sẽ nhận lỗi 503 hoặc timeout trong giai đoạn warm-up."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng học trực tuyến khởi chạy instance mới và health check ở mức TCP thành công, nhưng API vẫn trả lỗi vì chưa kết nối cơ sở dữ liệu; nhóm vận hành cần xác định ngữ nghĩa kiểm tra sức khỏe cho discovery."
+        resolve: "Nâng cấp health check từ mức TCP socket sang endpoint HTTP/gRPC readiness kiểm tra thực chất khả năng xử lý cơ bản (như ping kết nối database hoặc trạng thái pool thiết yếu với timeout ngắn). Chỉ áp dụng check mức TCP cho dịch vụ hoàn toàn không có giao thức ứng dụng hoặc không phụ thuộc trạng thái khởi tạo sau khi mở port."
+        knowledge: "TCP health check chỉ xác nhận kernel đang lắng nghe (listen) trên cổng, nhưng không phát hiện được ứng dụng bị kẹt khởi tạo, lỗi kết nối cơ sở dữ liệu hay trả mã lỗi HTTP 5xx. Kiểm tra sức khỏe cho discovery phải phản ánh đúng khả năng nhận và xử lý request của instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ đặt hàng có endpoint kiểm tra sức khỏe phụ thuộc một API ngoài, khiến tất cả instance bị loại khỏi registry khi API đối tác tạm ngừng; đội SRE cần phân tích phạm vi phụ thuộc của health check."
+        resolve: "Loại bỏ kiểm tra API đối tác bên ngoài ra khỏi endpoint health check dùng cho service discovery; chỉ giữ kiểm tra nội tại của instance và phụ thuộc cứng cục bộ không thể thay thế. Nếu API đối tác lỗi, dịch vụ đặt hàng nên trả lỗi nghiệp vụ có kiểm soát hoặc fallback/degrade cục bộ thay vì tự đánh dấu chết toàn cụm."
+        knowledge: "Đưa phụ thuộc bên ngoài (cascading health check) vào readiness/discovery probe gây ra hiệu ứng sụp đổ dây chuyền (cascading failure): khi một đối tác gián đoạn, toàn bộ instance bị loại khỏi registry khiến cả các tính năng khác của dịch vụ không thể truy cập và gây bão đăng ký lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống báo cáo tiêu tốn nhiều phút tải dữ liệu ban đầu, health check quá sớm đánh dấu instance hỏng khiến bộ điều phối khởi động lại liên tục; nhóm vận hành cần thiết kế các giai đoạn startup và readiness."
+        resolve: "Tách biệt `startupProbe` (hoặc gia hạn thời gian ân hạn khởi tạo `initialDelaySeconds`/timeout dài) cho giai đoạn nạp dữ liệu ban đầu, chỉ kích hoạt liveness và readiness probe sau khi giai đoạn startup hoàn tất. Nhờ đó bộ điều phối không khởi động lại nhầm tiến trình chậm nhưng bình thường, còn traffic chỉ vào khi readiness đạt."
+        knowledge: "Liveness probe quá sớm hoặc chu kỳ quá ngắn đối với dịch vụ khởi động chậm tạo vòng lặp restart vô tận (CrashLoop). Phân tách pha startup, liveness và readiness giải quyết xung đột giữa nhu cầu thời gian khởi tạo dài và nhu cầu phát hiện treo nhanh khi đang vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng lưu trữ ảnh bị nghẽn hàng đợi xử lý nhưng vẫn trả HTTP thành công cho health check đơn giản, khiến registry tiếp tục phân tải vào máy quá tải; nhóm kỹ thuật cần lựa chọn tín hiệu sức khỏe phản ánh năng lực phục vụ."
+        resolve: "Cập nhật endpoint readiness để kiểm tra các chỉ số bão hòa nội bộ (như độ sâu hàng đợi xử lý, tỷ lệ thread pool bận hoặc áp lực bộ nhớ vượt ngưỡng an toàn) và tạm trả trạng thái không sẵn sàng (503) khi quá tải để ngừng nhận thêm traffic mới. Lưu ý tránh gắn điều kiện này vào liveness probe kẻo hệ thống bị restart hàng loạt lúc cao điểm."
+        knowledge: "Endpoint health check tĩnh chỉ trả 200 OK khiến registry mù trước tình trạng suy giảm hiệu năng (gray failure / overload). Phản ánh năng lực phục vụ thực vào tín hiệu readiness giúp tạm rút tải khỏi máy đang nghẽn để hàng đợi kịp giải phóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một máy chủ trả lời health check bình thường từ registry cùng subnet nhưng client ở vùng khác không thể truy cập do firewall; nhóm vận hành cần phân biệt reachability của bộ kiểm tra với khả năng kết nối của người dùng thật."
+        resolve: "Đồng bộ chính sách firewall/security group giữa đường kiểm tra sức khỏe và đường traffic ứng dụng thực tế, hoặc bố trí cơ chế kiểm tra đa điểm/từ vùng client (hoặc sidecar local agent phối hợp kiểm soát mạng đầu vào). Không coi tín hiệu khỏe từ mạng quản trị nội bộ là bằng chứng client ở vùng khác kết nối thành công."
+        knowledge: "Health check chỉ xác nhận khả năng kết nối từ vị trí của bộ kiểm tra (prober) tới instance. Khi có phân tách subnet hoặc ACL lệch giữa registry prober và tập client, xảy ra hiện tượng false positive trong discovery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống dùng health check mỗi giây cho hàng chục nghìn instance làm tăng mạnh tải registry và mạng nội bộ; nhóm SRE cần cân đối tần suất phát hiện lỗi với chi phí kiểm tra."
+        resolve: "Giảm tần suất check trung tâm bằng cách chuyển sang mô hình kiểm tra cục bộ qua node agent (như Consul agent local check) chỉ gửi trạng thái khi có thay đổi, kết hợp thêm jitter vào chu kỳ check và tăng nhẹ interval phù hợp với SLO phát hiện lỗi. Cách này giảm mạnh băng thông và tải CPU trên registry trung tâm."
+        knowledge: "Chi phí kiểm tra sức khỏe tập trung tăng tuyến tính theo $N / T$ (số instance chia cho chu kỳ check). Với quy mô hàng chục nghìn instance, kiểm tra tập trung mỗi giây dễ biến chính hệ thống discovery thành điểm nghẽn hoặc tác nhân gây quá tải mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chống dao động (Flapping), Heartbeat, Graceful Shutdown và Drain kết nối"
+    cases:
+      - index: 0
+        situation: "Một instance chỉ mất mạng vài giây nhưng registry liên tục đưa nó ra vào danh sách endpoint, khiến client bị reset phiên khi đang tải dữ liệu; cần xác định ngưỡng lỗi và phục hồi để hạn chế flapping."
+        resolve: "Áp dụng cơ chế hysteresis bằng cách cấu hình riêng ngưỡng thất bại liên tiếp để loại khỏi danh sách (`unhealthy threshold`, ví dụ 2–3 lần) và ngưỡng thành công liên tiếp cao hơn để đưa trở lại (`healthy threshold`, ví dụ 3–5 lần), kết hợp cooldown/backoff trước khi phục hồi nhận tải. Điều này tránh đưa instance chưa ổn định quay lại phục vụ quá sớm."
+        knowledge: "Flapping xảy ra khi hệ thống đổi trạng thái endpoint ngay lập tức sau một tín hiệu lỗi hoặc hồi phục đơn lẻ trong môi trường có nhiễu mạng ngắn. Ngưỡng bất đối xứng (hysteresis) làm mượt dao động, bảo vệ kết nối đang truyền tải của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhà bán lẻ tự động thay thế instance lỗi, nhưng dịch vụ chỉ bị dừng ứng dụng sau khi mất khả năng phản hồi health check; nhóm triển khai cần thiết kế thứ tự ngừng nhận kết nối mới và thoát tiến trình."
+        resolve: "Thiết kế trình tự graceful shutdown chuẩn: (1) chuyển readiness sang thất bại hoặc gọi API deregister khỏi registry, (2) chờ một khoảng thời gian trễ đủ để thông tin rút endpoint lan truyền tới các client/load balancer, (3) đóng listener nhận kết nối mới và hoàn tất request đang chạy trong giới hạn timeout trước khi thoát tiến trình."
+        knowledge: "Nếu tiến trình tắt ngay cùng lúc hoặc trước khi rời registry, client vẫn giữ cache/danh sách cũ và gửi request mới vào socket đã đóng. Khoảng chờ sau deregister là bắt buộc để bù cho độ trễ đồng bộ phân tán của hệ thống discovery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ thanh toán sắp tắt một pod để cập nhật phiên bản, nhưng các kết nối lâu đang chạy vẫn nhận thêm request sau khi pod bị loại khỏi discovery; nhóm kỹ thuật phải phân tích cập nhật endpoint và drain kết nối."
+        resolve: "Kết hợp rút pod khỏi EndpointSlice/registry với cơ chế drain ở tầng ứng dụng: với HTTP/1.1 gửi header `Connection: close` cho các request kế tiếp trên kết nối cũ; với HTTP/2 hoặc gRPC gửi khung `GOAWAY` để client mở kết nối mới tới pod khỏe khác, đồng thời đặt `terminationGracePeriodSeconds` đủ dài cho giao dịch đang xử lý."
+        knowledge: "Loại endpoint khỏi discovery chỉ ngăn thiết lập kết nối mới chứ không tự cắt các kết nối TCP/HTTP2 đang tồn tại. Client tái sử dụng kết nối bền vững (keep-alive / multiplexing) sẽ tiếp tục đẩy request qua đường ống cũ cho tới khi phía server chủ động báo đóng hoặc drain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một registry dùng heartbeat để giữ đăng ký còn hiệu lực, nhưng process bị treo một phần vẫn gửi heartbeat trong khi API không đáp ứng; đội SRE cần kết hợp tín hiệu sống và tín hiệu sẵn sàng."
+        resolve: "Không chỉ dựa vào luồng heartbeat nền độc lập để khẳng định sức khỏe dịch vụ; hãy gắn điều kiện gửi heartbeat với vòng kiểm tra nội bộ thực tế (như thread pool xử lý API, kết nối DB không bị deadlock) hoặc kết hợp lease heartbeat với active readiness probe từ agent/load balancer."
+        knowledge: "Heartbeat chỉ chứng minh tiến trình gửi gói tin vẫn chạy, thường nằm trên thread riêng nên dễ tạo ra tình trạng 'zombie healthy' khi luồng xử lý nghiệp vụ đã treo. Kết hợp tín hiệu sống (liveness/lease) và sẵn sàng (readiness) giúp phát hiện lỗi bán phần (partial failure)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng giao hàng mất kết nối tới registry vài phút nhưng các instance vẫn đang hoạt động, client lại xóa toàn bộ endpoint khỏi cache và ngừng phục vụ; nhóm kiến trúc cần xác định hành vi khi discovery tạm thời không truy cập."
+        resolve: "Thiết lập chiến lược fail-open cho client cache: khi kết nối tới registry lỗi hoặc timeout, client giữ nguyên danh sách endpoint hợp lệ gần nhất (last-known-good) kèm cảnh báo giám sát thay vì xóa trắng cache. Kết hợp passive health check phía client (tạm loại endpoint liên tiếp lỗi kết nối) để tự thích nghi trong lúc mất registry."
+        knowledge: "Service discovery là control plane hỗ trợ định tuyến, không nên là điểm lỗi đơn làm sụp đổ toàn bộ data plane đang chạy. Nếu client xóa cache khi control plane gián đoạn, một lỗi tạm thời của registry sẽ khuếch đại thành mất dịch vụ toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cụm registry bị chia mạng khiến mỗi bên chỉ nhìn thấy một phần instance, nhưng client ở hai vùng đều cần duy trì chức năng cơ bản; đội kiến trúc phải cân nhắc tính nhất quán và khả dụng của dữ liệu discovery."
+        resolve: "Ưu tiên tính sẵn sàng của discovery tại từng vùng bằng cấu hình registry mô hình AP hoặc cho phép đọc dữ liệu cục bộ/stale khi chia cắt mạng (kèm giới hạn định tuyến ưu tiên endpoint nội vùng). Khi mạng nối lại, thực hiện đồng bộ lại trạng thái đăng ký dựa trên heartbeat/lease mới nhất từ các instance thực tế."
+        knowledge: "Theo định lý CAP, khi xảy ra phân vùng mạng (P), hệ thống discovery phải chọn giữa tính nhất quán mạnh (CP - từ chối ghi/truy vấn ở phần thiểu số) hoặc tính sẵn sàng (AP - tiếp tục trả danh sách có thể chưa đồng nhất). Giữ lưu lượng nội vùng hoạt động với dữ liệu cục bộ giúp bảo toàn chức năng cơ bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dịch vụ học trực tuyến ghi heartbeat qua kết nối có độ trễ cao, registry đánh dấu instance lỗi dù request người dùng vẫn được phục vụ; nhóm vận hành cần đối chiếu timeout với phân bố độ trễ thực tế."
+        resolve: "Đo phân bố độ trễ thực tế (p95, p99 và jitter) trên đường truyền gửi heartbeat rồi đặt timeout lớn hơn p99 cộng biên an toàn, đồng thời nâng số lần trễ liên tiếp cho phép trước khi hết hạn lease. Nếu đường mạng giữa instance và registry quá bất ổn, đặt agent kiểm tra cục bộ gần instance hơn."
+        knowledge: "Timeout heartbeat ngắn hơn đuôi độ trễ mạng (tail latency) tất yếu tạo ra cảnh báo giả và loại nhầm instance khỏe. Tham số phát hiện lỗi phải xuất phát từ dữ liệu đo lường độ trễ thực tế của hạ tầng thay vì ước lượng chủ quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Khi autoscaling giảm hàng trăm instance đồng thời, nhiều client vẫn giữ TCP connection tới các endpoint đã deregister và nhận lỗi; nhóm phát triển cần thiết kế cách làm mới danh sách và xử lý kết nối cũ."
+        resolve: "Rút ngắn thời gian làm mới danh sách ở client qua watch/event hoặc polling hợp lý, đồng thời cấu hình `maxConnectionIdleTime`/`maxConnectionLifetime` trong connection pool và gửi tín hiệu đóng kết nối êm từ phía server trước khi instance dừng hẳn. Khi client gặp lỗi kết nối/reset trên socket cũ, kích hoạt retry sang endpoint khác và ép làm mới cache."
+        knowledge: "Trong đợt scale-in hàng loạt, việc giữ kết nối TCP dài hạn làm chậm quá trình giải phóng endpoint cũ ở phía client. Đồng bộ vòng đời connection pool và retry ở lớp client giúp chuyển dịch lưu lượng mượt mà khi danh sách instance co hẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Metadata, định danh dịch vụ và xử lý endpoint mồ côi"
+    cases:
+      - index: 0
+        situation: "Một hệ thống có hai tên logic trỏ cùng một nhóm máy nhưng health check của từng API lại khác nhau, máy khỏe cho một API vẫn lỗi API kia; nhóm thiết kế cần xác định đơn vị đăng ký và kiểm tra sức khỏe."
+        resolve: "Đăng ký mỗi API thành một thực thể dịch vụ logic riêng biệt kèm cổng (hoặc đường dẫn/tags) và health check chuyên biệt cho từng API thay vì gộp chung theo máy chủ. Khi một API trên máy bị lỗi, chỉ bản ghi dịch vụ tương ứng chuyển sang trạng thái không khỏe mà không làm gián đoạn API còn lại trên cùng host."
+        knowledge: "Đơn vị kiểm tra sức khỏe và đăng ký trong service discovery phải bám sát ranh giới lỗi (failure domain) của từng dịch vụ logic thay vì chỉ gắn với máy vật lý. Gộp chung health check nhiều API trên một máy sẽ tạo false positive hoặc làm cô lập nhầm dịch vụ vẫn hoạt động tốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp muốn gắn thông tin phiên bản, khu vực, môi trường và khả năng hỗ trợ vào bản đăng ký endpoint; nhóm phát triển cần xác định metadata thiết yếu và tránh để dữ liệu cũ làm lệch lựa chọn."
+        resolve: "Định nghĩa schema metadata tối giản, chuẩn hóa các khóa bắt buộc (như `version`, `region`, `env`, `protocol`) và tự động sinh metadata từ pipeline triển khai hoặc nền tảng hạ tầng thay vì nhập tay. Đặt quy tắc kiểm tra hợp lệ lúc đăng ký và tránh lưu dữ liệu biến thiên nhanh trong metadata tĩnh."
+        knowledge: "Metadata discovery quyết định hành vi định tuyến (canary, locality, capability filtering), nên dữ liệu sai hoặc lỗi thời sẽ làm lệch thuật toán chọn endpoint. Chuẩn hóa cấu trúc và tự động hóa nguồn sinh metadata giúp bảo đảm tính nhất quán giữa trạng thái thực của instance và registry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dựa trên tag của registry để chỉ gọi instance xử lý dữ liệu cá nhân tại đúng vùng pháp lý, nhưng một instance đăng ký sai vùng sau khi triển khai; nhóm bảo mật cần xác minh nguồn metadata và mức tin cậy khi chọn endpoint."
+        resolve: "Không cho phép instance tự khai báo tự do các tag nhạy cảm như vùng pháp lý (compliance region); thay vào đó lấy thông tin vị trí từ nguồn hạ tầng tin cậy (cloud instance metadata, Kubernetes node labels, hoặc xác thực qua ACL/token gắn chặt với từng cụm vùng). Đồng thời kiểm tra đối chiếu định kỳ giữa tag registry và chứng chỉ/mạng thực tế của instance."
+        knowledge: "Nếu registry chấp nhận metadata tự khai báo (self-asserted) mà không xác minh danh tính hoặc phân quyền ghi theo vùng, một cấu hình sai hoặc node giả mạo có thể điều hướng dữ liệu nhạy cảm ra ngoài phạm vi pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ chạy trên máy ảo thay đổi IP sau khi reboot, bản đăng ký cũ vẫn còn vì tiến trình deregister không chạy; đội vận hành cần xây dựng cơ chế hết hạn đăng ký và xử lý endpoint mồ côi."
+        resolve: "Bắt buộc sử dụng cơ chế lease/TTL có tự động hết hạn khi không gia hạn (thay vì đăng ký vĩnh viễn) kết hợp `instanceId` gắn với IP hoặc lần khởi động hiện tại, và bật cơ chế thu gom bản ghi mồ côi (`DeregisterCriticalServiceAfter` hoặc tác vụ đối soát định kỳ với hạ tầng ảo hóa). Nhờ đó bản đăng ký của IP cũ tự bị loại sau khi VM reboot."
+        knowledge: "Trong môi trường máy ảo hoặc container bị crash/reboot đột ngột, hook shutdown để gọi deregister thường không kịp chạy. Nếu thiếu cơ chế hết hạn theo lease hoặc đối soát vòng đời, các bản ghi mồ côi (stale/orphan endpoints) sẽ tồn đọng và gây lỗi kết nối kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội DevOps đặt tên service registry theo địa chỉ triển khai vật lý, mỗi lần chuyển dịch vụ sang vùng khác phải sửa cấu hình ở nhiều client; cần xác định mức trừu tượng của tên dịch vụ và vòng đời định danh."
+        resolve: "Đặt tên service trong registry hoàn toàn trừu tượng theo chức năng nghiệp vụ (ví dụ `billing-service`), còn thông tin vùng, cụm hoặc môi trường đưa vào namespace/domain hoặc metadata thuộc tính. Khi di chuyển hạ tầng sang vùng khác, chỉ cập nhật bản đăng ký và chính sách ưu tiên vùng trên registry mà không cần sửa cấu hình ở client."
+        knowledge: "Đưa vị trí vật lý vào tên logic làm phá vỡ tính trừu tượng vị trí (location transparency) — mục tiêu cốt lõi của service discovery. Tách biệt định danh dịch vụ khỏi thông tin định vị cho phép dịch chuyển workload xuyên vùng linh hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Consul: đăng ký dịch vụ, health check và giao tiếp cụm Agent"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp triển khai Consul để phát hiện các API nội bộ, nhưng service chạy trên host còn Consul agent trong container quảng bá địa chỉ mà client ngoài host không thể truy cập; nhóm vận hành cần rà soát địa chỉ đăng ký và đường mạng."
+        resolve: "Cấu hình rõ địa chỉ quảng bá (`-advertise` trên Consul agent hoặc trường `Address` trong payload đăng ký service) thành IP định tuyến được trên host thay vì IP mạng bridge nội bộ của container, đồng thời kiểm tra port mapping giữa container và host. Chỉ dùng địa chỉ container trực tiếp khi toàn bộ mạng cluster sử dụng overlay/VPC-native có thể định tuyến từ mọi client."
+        knowledge: "Khi chạy Consul agent trong container với bridge network mặc định, agent có thể tự phát hiện và quảng bá IP nội bộ của container namespace. Các client nằm ngoài host đó không có đường định tuyến tới dải IP bridge nên kết nối thất bại dù service hiển thị khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng đăng ký với Consul gồm service name, port và HTTP health check, nhưng API đổi cổng sau release mà khai báo vẫn là cổng cũ; đội SRE cần kiểm tra tính đồng bộ giữa service registration và cấu hình ứng dụng."
+        resolve: "Tạo tệp/payload đăng ký Consul tự động từ cùng nguồn cấu hình khởi chạy ứng dụng (entrypoint template, orchestrator integration như Consul-K8s hoặc Nomad) và gắn health check dùng biến cổng động thay vì khai báo cổng cứng thủ công. Nhờ vậy mỗi lần release đổi cổng, cả registration lẫn HTTP health check được cập nhật đồng bộ."
+        knowledge: "Tách rời nơi cấu hình cổng lắng nghe của ứng dụng và nơi khai báo service definition trong Consul dễ gây lệch cấu hình (configuration drift). Khi health check và service registration trỏ sai cổng, Consul sẽ đánh dấu instance lỗi hoặc hướng client tới cổng không tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhà máy sử dụng Consul health check kiểu TCP cho gateway thiết bị, nhưng giao thức ứng dụng bị lỗi xử lý dù cổng còn mở; đội vận hành cần đánh giá loại check và khả năng phát hiện lỗi nghiệp vụ."
+        resolve: "Chuyển Consul health check từ kiểu TCP sang HTTP/gRPC check (hoặc script check nhẹ kiểm tra phản hồi giao thức thực tế của gateway thiết bị) để xác nhận tiến trình không chỉ mở port mà còn xử lý được yêu cầu nghiệp vụ. Cần đặt timeout ngắn cho check để tránh giữ kết nối treo trên agent."
+        knowledge: "Kiểu kiểm tra TCP của Consul chỉ thực hiện bắt tay ba bước (three-way handshake) tới cổng đích. Nếu vòng lặp xử lý của gateway bị deadlock hoặc thiết bị lõi mất kết nối nhưng socket kernel vẫn mở, TCP check vẫn báo `passing`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cụm Consul nhận quá nhiều check quá ngắn từ hàng nghìn dịch vụ, các agent bắt đầu tăng CPU và báo sức khỏe chập chờn; nhóm hạ tầng cần cân nhắc chu kỳ kiểm tra và ngưỡng thất bại."
+        resolve: "Tăng chu kỳ check hợp lý (ví dụ từ 1–2 giây lên 10–15 giây kèm jitter), giữ health check chạy cục bộ trên Consul client agent tại node thay vì server từ xa, cấu hình `FailuresBeforeWarning`/`FailuresBeforeCritical` để chống dao động và `DeregisterCriticalServiceAfter` để dọn dịch vụ chết hẳn. Đảm bảo endpoint health check trả payload tối giản không truy vấn nặng."
+        knowledge: "Consul phân tán việc chạy health check xuống từng client agent trên node nhằm tránh dồn tải về cụm server; server chỉ nhận cập nhật khi trạng thái đổi (anti-entropy). Tuy nhiên nếu số dịch vụ trên mỗi agent quá lớn và interval quá ngắn, CPU của agent và băng thông cập nhật trạng thái sẽ tăng vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp chạy Consul trong ba vùng dữ liệu, một agent không tham gia được cụm sau thay đổi địa chỉ quảng bá dù máy vẫn ping được nhau; nhóm mạng cần phân biệt kết nối client và giao tiếp giữa các thành viên Consul."
+        resolve: "Rà soát và mở đúng các cổng giao tiếp nội bộ của cụm Consul (Serf LAN 8301 TCP/UDP, Serf WAN 8302 TCP/UDP, Server RPC 8300 TCP) bên cạnh cổng HTTP/DNS client, đồng thời cấu hình chính xác `-advertise` / `-advertise-wan` khớp với IP sau NAT hoặc địa chỉ mới của node. Ping ICMP thông suốt không đồng nghĩa các cổng gossip UDP/TCP và RPC đã được thông."
+        knowledge: "Kiến trúc Consul tách biệt kết nối từ ứng dụng tới local agent (HTTP 8500, DNS 8600) với giao thức thành viên cụm dựa trên Serf gossip (LAN/WAN) và giao tiếp Raft/RPC giữa các server. Lỗi lệch `-advertise` hoặc firewall chặn UDP/TCP 8300–8302 khiến node không thể gia nhập cụm dù lớp IP cơ bản vẫn ping được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Consul: Quorum, DNS/Catalog, cache và chuyển vùng đa trung tâm"
+    cases:
+      - index: 0
+        situation: "Một trung tâm dữ liệu có Consul server bị mất quorum, client vẫn truy vấn được một số kết quả cũ nhưng thao tác thay đổi đăng ký không ổn định; đội vận hành cần xác định trạng thái cụm và tác động tới discovery."
+        resolve: "Khôi phục ngay số lượng Consul server tối thiểu đạt quorum Raft (`(N/2)+1`) bằng cách phục hồi node lỗi hoặc thực hiện thủ tục `peers.json` khẩn cấp nếu mất vĩnh viễn đa số node; trong thời gian mất quorum, cho phép client đọc từ cache hoặc cấu hình truy vấn chế độ `stale` (chấp nhận dữ liệu có thể trễ) để duy trì phân giải đọc tạm thời."
+        knowledge: "Consul server lưu trạng thái catalog bằng giao thức đồng thuận Raft (hệ CP). Khi mất quorum, cụm không thể ghi đăng ký mới hoặc cập nhật thay đổi health check nhất quán; chế độ đọc mặc định `default`/`consistent` sẽ lỗi hoặc bị chặn, chỉ chế độ `stale` cho phép bất kỳ server sống nào trả dữ liệu cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp dùng Consul DNS để tìm địa chỉ của dịch vụ, client chỉ lấy bản ghi IP và mặc định port 80 trong khi dịch vụ đăng ký cổng động; nhóm tích hợp cần phân tích cách lấy đúng cổng dịch vụ."
+        resolve: "Cấu hình client tra cứu bản ghi `SRV` của Consul DNS (dạng `_<service>._tcp.service.consul` hoặc `<service>.service.consul` với query type SRV) để nhận đồng thời host đích và port động; nếu client không hỗ trợ SRV, chuyển sang gọi Consul HTTP Health API hoặc dùng Consul Connect/proxy trung gian lắng nghe trên cổng chuẩn cố định."
+        knowledge: "Truy vấn DNS A/AAAA tiêu chuẩn của Consul chỉ trả về địa chỉ IP của các instance khỏe mạnh mà không chứa thông tin cổng. Chỉ bản ghi DNS SRV hoặc HTTP API của Consul mới cung cấp số cổng gắn với từng instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm Java truy vấn Consul catalog và nhận cả instance có health check thất bại, sau đó gọi nhầm endpoint đang lỗi; cần xác định sự khác nhau giữa danh sách đăng ký và danh sách qua kiểm tra sức khỏe."
+        resolve: "Chuyển endpoint truy vấn trong ứng dụng Java từ Catalog API (`/v1/catalog/service/<name>`) sang Health API với tham số lọc khỏe mạnh (`/v1/health/service/<name>?passing=true`) hoặc dùng thư viện tích hợp chính thức đã lọc sẵn trạng thái check. Đồng thời kiểm tra lại các rule lọc `warning` nếu hệ thống yêu cầu loại cả instance đang cảnh báo."
+        knowledge: "Consul Catalog API liệt kê mọi instance đã đăng ký bất kể kết quả health check, phục vụ mục đích quan sát tổng thể. Ngược lại, Health API (`passing=true`) và Consul DNS mặc định lọc bỏ các node/service có health check ở trạng thái `critical`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một instance đã rời Consul nhưng máy khách vẫn gọi tới IP cũ vì cache kết quả của thư viện quá lâu; đội phát triển cần thiết kế thời hạn cache và tín hiệu yêu cầu làm mới khi kết nối thất bại."
+        resolve: "Giảm TTL cache ở thư viện client hoặc bật cơ chế Consul blocking queries (dùng `X-Consul-Index` để watch thay đổi gần như tức thời qua agent cache), kết hợp hook tự động làm mới cache hoặc loại tạm endpoint khỏi pool ngay khi gặp lỗi kết nối TCP (`ConnectException`)."
+        knowledge: "Consul hỗ trợ long-polling qua blocking queries (`?index=...&wait=...`) cho phép client nhận thông báo thay đổi catalog/health ngay khi có sự kiện mà không phải poll liên tục hay giữ cache cứng quá lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhà cung cấp SaaS đặt Consul ở nhiều datacenter, client phải ưu tiên instance gần nhưng vẫn có thể gọi vùng khác khi cả vùng cục bộ bị lỗi; nhóm kiến trúc cần xác định metadata vị trí và chính sách chuyển vùng."
+        resolve: "Sử dụng Consul Prepared Queries với thiết lập `Near: \"_agent\"` để ưu tiên instance gần nhất theo RTT mạng và cấu hình khối `Failover` liệt kê các datacenter dự phòng (hoặc sử dụng tính năng mesh/failover gateway trong Consul Connect). Cách này tự động chuyển vùng chỉ khi toàn bộ instance khỏe tại datacenter cục bộ bằng 0."
+        knowledge: "Mỗi datacenter Consul quản lý cụm Raft độc lập và liên kết qua WAN gossip. Prepared Queries cung cấp lớp định tuyến động hỗ trợ locality-aware (dựa trên tọa độ mạng Serf) và failover đa datacenter minh bạch qua cả DNS lẫn HTTP API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Consul: ACL, cô lập phân vùng, KV và cơ chế TTL check"
+    cases:
+      - index: 0
+        situation: "Hệ thống thanh toán sử dụng Consul với ACL, một service mới không thể truy vấn danh sách endpoint dù service cũ vẫn hoạt động; nhóm vận hành cần phân tích quyền đọc discovery theo token và phạm vi namespace."
+        resolve: "Kiểm tra ACL token mà service mới đang dùng và cấp policy chứa quyền đọc tối thiểu (`service \"<target>\" { policy = \"read\" }` hoặc `service_prefix \"\" { policy = \"read\" }` theo chính sách tổ chức), đồng thời xác minh token thuộc đúng Consul namespace/partition mà dịch vụ đích đã đăng ký."
+        knowledge: "Khi Consul ACL bật ở chế độ `default_policy = \"deny\"`, mọi truy vấn HTTP API hoặc DNS (nếu áp dụng token mặc định) không có quyền `service:read` trên đúng namespace đều nhận danh sách rỗng hoặc lỗi từ chối truy cập (403)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm triển khai lưu token Consul toàn quyền trong cấu hình của mọi ứng dụng, một máy bị lộ làm tăng nguy cơ sửa danh sách dịch vụ toàn hệ thống; đội bảo mật cần xác định phạm vi token và quy trình thu hồi."
+        resolve: "Thu hồi ngay token toàn quyền (`management` policy) đang chia sẻ, thay thế bằng các token theo nguyên tắc đặc quyền tối thiểu riêng cho từng ứng dụng/môi trường được phân phát qua hệ thống quản lý bí mật (như Vault với TTL ngắn hoặc workload identity). Rà soát lại danh sách catalog và audit log để đảm bảo không có bản đăng ký lạ được tạo trước khi thu hồi."
+        knowledge: "Dùng chung một ACL token có quyền ghi/quản trị biến bất kỳ máy nào bị xâm nhập thành rủi ro thao túng toàn bộ service registry (route hijacking hoặc xóa dịch vụ). Tách token theo workload giúp cô lập phạm vi ảnh hưởng và thu hồi từng phần không làm gián đoạn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp muốn cho phép dịch vụ đăng ký vào Consul nhưng không cho phép sửa đăng ký của service khác, hiện nhiều ứng dụng dùng cùng một token; cần thiết kế phân tách quyền theo chủ sở hữu service."
+        resolve: "Tạo ACL policy riêng cho mỗi dịch vụ chỉ cho phép `policy = \"write\"` trên đúng tên dịch vụ (hoặc prefix nhóm sở hữu) của nó và `policy = \"read\"` cho các dịch vụ phụ thuộc cần gọi; kết hợp tách biệt agent token (cho phép node giao tiếp cụm) với service token của ứng dụng để tránh leo thang đặc quyền."
+        knowledge: "Hệ thống ACL của Consul cho phép giới hạn quyền ghi chi tiết tới từng tên service (`service \"order-api\" { policy = \"write\" }`) hoặc prefix. Phân tách quyền theo chủ sở hữu dịch vụ ngăn chặn lỗi cấu hình hoặc mã độc của dịch vụ này ghi đè endpoint của dịch vụ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm khai thác sử dụng Consul KV để lưu cấu hình tạm, nhưng ứng dụng nhầm thay đổi KV với thay đổi danh sách endpoint và giữ cache không đồng bộ; nhóm phát triển cần tách cơ chế discovery với cấu hình ứng dụng."
+        resolve: "Tách riêng luồng theo dõi cấu hình động trên Consul KV khỏi luồng service discovery (`/v1/health/service` hoặc DNS): cấu hình ứng dụng không được suy diễn danh sách endpoint từ KV, và cache của hai cơ chế phải có chính sách làm mới, TTL và fallback độc lập. Nếu cần ràng buộc routing theo metadata động, lưu metadata trực tiếp trong service registration hoặc cấu hình proxy chuyên dụng."
+        knowledge: "Consul KV là kho lưu trữ key-value phục vụ cấu hình/đồng bộ khóa, không có tích hợp vòng đời gắn với health check hay lease của từng instance như Service Catalog. Trộn lẫn KV và discovery dễ dẫn đến trạng thái không nhất quán khi instance tắt hoặc lỗi sức khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong lúc network partition, Consul agent ở chi nhánh vẫn nhìn thấy endpoint địa phương nhưng không nhận được thông tin cập nhật từ server ở trung tâm; đội kiến trúc cần thiết kế hành vi ưu tiên phục vụ tại chỗ và đồng bộ trở lại."
+        resolve: "Triển khai cụm Consul server cục bộ tại chi nhánh (một Consul datacenter riêng kết nối WAN với trung tâm) thay vì chỉ đặt client agent trỏ qua WAN, đồng thời cho phép client đọc ở chế độ `stale` hoặc cache cục bộ khi mất kết nối WAN. Khi mạng khôi phục, Consul tự đồng bộ lại trạng thái thành viên và cấu hình liên vùng."
+        knowledge: "Một Consul client agent không tự duy trì bản sao đầy đủ của toàn bộ catalog nếu tách rời hoàn toàn khỏi server cluster quản lý datacenter đó. Kiến trúc khuyến nghị của Consul là mỗi vùng mạng độc lập dễ bị chia cắt WAN nên có cụm server riêng để đảm bảo tính tự chủ discovery cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ vận chuyển đăng ký check TTL với Consul và cần chủ động cập nhật trạng thái, nhưng tiến trình worker vẫn gửi heartbeat khi công việc bên trong bị kẹt; nhóm SRE phải thiết kế tín hiệu sẵn sàng đúng nghĩa."
+        resolve: "Di chuyển logic cập nhật TTL check (`/v1/agent/check/pass/...`) vào chính vòng lặp/health-evaluator kiểm tra sức khỏe thực sự của worker (ví dụ xác nhận hàng đợi vẫn tiến triển, kết nối kho dữ liệu thông suốt và thời gian xử lý nằm trong ngưỡng) thay vì chạy trên timer độc lập; nếu công việc bị kẹt, ngừng gia hạn hoặc gửi trạng thái `warn`/`fail` chủ động."
+        knowledge: "Consul TTL check là cơ chế kiểm tra thụ động (passive/push) nơi ứng dụng tự báo cáo trạng thái định kỳ. Nếu lệnh gia hạn TTL tách rời khỏi luồng xử lý chính, check vẫn xanh ngay cả khi worker đã tắc nghẽn hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Consul Connect, Service Mesh, tích hợp client và hiệu năng tra cứu"
+    cases:
+      - index: 0
+        situation: "Ứng dụng bảo hiểm dùng Consul service mesh để cho phép API A gọi API B, catalog trả đúng endpoint nhưng kết nối qua sidecar vẫn bị từ chối; đội vận hành cần phân biệt quyền giao tiếp và quá trình tìm dịch vụ."
+        resolve: "Kiểm tra cấu hình Consul Intentions giữa service nguồn A và đích B để tạo luật `Allow` phù hợp (đặc biệt khi mặc định chính sách mesh là `deny`), đồng thời rà soát identity/namespace trong chứng chỉ SPIFFE và cấu hình upstream trên Envoy sidecar của A. Đảm bảo kết nối đi qua cổng local upstream của sidecar thay vì gọi thẳng IP đích."
+        knowledge: "Trong Consul service mesh, quá trình discovery (tìm thấy endpoint qua catalog/xDS) tách biệt với quá trình ủy quyền giao tiếp (authorization thông qua Intentions và xác thực mTLS giữa các Envoy sidecar). Endpoint khỏe trong catalog vẫn bị proxy chặn nếu thiếu Intention hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công ty triển khai Consul Connect với mTLS cho các dịch vụ mới, nhưng vài ứng dụng cũ gọi trực tiếp IP và đi vòng qua proxy; nhóm bảo mật cần đánh giá các đường truy cập và phạm vi áp dụng chính sách."
+        resolve: "Cấu hình firewall cục bộ trên host hoặc Kubernetes NetworkPolicy chỉ cho phép traffic vào ứng dụng đích từ localhost/sidecar proxy (hoặc cấu hình ứng dụng bind trên loopback `127.0.0.1` để chỉ sidecar proxy kết nối vào), buộc mọi ứng dụng gọi qua mesh gateway/sidecar hoặc hoàn tất lộ trình di cư các ứng dụng cũ vào mesh trước khi bật chế độ mTLS `strict`."
+        knowledge: "Nếu backend vẫn mở cổng trực tiếp ra mạng ngoài sidecar proxy, các client ngoài mesh gọi thẳng IP sẽ đi vòng qua cơ chế kiểm soát mTLS và Intention của Consul Connect (bypass). Phải khóa đường truy cập trực tiếp ở tầng mạng/bind address để chính sách mesh có hiệu lực thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi thay chứng chỉ trong hạ tầng Consul, service nhìn thấy endpoint qua DNS nhưng kết nối mTLS tới upstream thất bại; đội SRE cần xác định ranh giới discovery, định danh và xác thực kết nối."
+        resolve: "Kiểm tra quá trình phân phối chứng chỉ leaf mới và trust bundle CA qua Envoy SDS (Secret Discovery Service) từ Consul agent tới các sidecar, đảm bảo CA gốc cũ và mới có giai đoạn gối đầu (cross-signed hoặc dual trust roots) trong quá trình rotation. Khởi động lại hoặc ép làm mới kết nối/sidecar nào đang giữ chứng chỉ cũ hết hạn."
+        knowledge: "DNS discovery chỉ trả về địa chỉ IP, trong khi kết nối mTLS trong Consul Connect yêu cầu cả hai đầu sidecar xác minh chuỗi chứng chỉ X.509 (SPIFFE ID) theo CA trust bundle hợp lệ. Nếu rotation làm đứt quãng trust chain hoặc có sidecar chưa nhận bundle mới, bắt tay TLS sẽ thất bại dù phân giải IP đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội hạ tầng định chuyển nhiều dịch vụ từ DNS tĩnh sang Consul, nhưng vài client chỉ hiểu hostname và không có SDK registry; nhóm kiến trúc cần xác định cách tích hợp phù hợp với khả năng từng client."
+        resolve: "Tận dụng giao diện DNS tích hợp sẵn của Consul (cổng 8600 hoặc cấu hình DNS forwarding từ `systemd-resolved`/`dnsmasq`/CoreDNS cho miền `.consul`) để client không cần SDK vẫn tra cứu được hostname chuẩn; hoặc đặt Envoy/HAProxy local trên máy client lắng nghe cổng cố định và đồng bộ upstream tự động từ Consul (ví dụ qua Consul Template hoặc Connect sidecar)."
+        knowledge: "Consul hỗ trợ song song nhiều giao diện tiêu thụ discovery: HTTP API cho ứng dụng tích hợp SDK, DNS interface cho ứng dụng truyền thống chỉ hiểu hostname, và Envoy xDS cho service mesh. Tầng adapter (DNS forwarder hoặc local proxy) giúp hiện đại hóa discovery mà không cần sửa mã nguồn client cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng đổi từ truy vấn Consul DNS sang HTTP API nhằm lấy metadata phong phú hơn, nhưng hiệu năng chậm khi mỗi request người dùng đều gọi registry; đội phát triển cần cân nhắc cache và ảnh hưởng tới critical path."
+        resolve: "Không gọi Consul HTTP API đồng bộ trên từng request người dùng; thay vào đó bật local agent caching (`?cached` trên Consul HTTP API), hoặc dùng luồng nền blocking query / cache trong bộ nhớ ứng dụng cập nhật bất đồng bộ danh sách endpoint và metadata. Nhờ vậy critical path xử lý request chỉ đọc từ bộ nhớ cục bộ với độ trễ dưới mili-giây."
+        knowledge: "Gọi trực tiếp HTTP API qua mạng trên critical path cộng thêm độ trễ mạng, TLS/parsing và tạo tải lớn lên Consul server khi traffic tăng. Tách vòng lặp đồng bộ bất đồng bộ ra khỏi luồng phục vụ request giúp vừa giữ được metadata phong phú của HTTP API vừa bảo vệ hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Eureka: đăng ký, cache phía client, Lease và Self-Preservation"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp dùng Eureka cho hệ microservice Java, một instance đăng ký tên dịch vụ viết hoa còn client cấu hình tên logic theo quy ước khác; nhóm tích hợp cần xác định quy tắc định danh và cách client tra cứu."
+        resolve: "Chuẩn hóa tên ứng dụng (`spring.application.name` và `eureka.instance.appname`) nhất quán giữa bên đăng ký và bên gọi, lưu ý Eureka tự chuẩn hóa `appId` và `vipAddress` theo quy ước chữ hoa/không phân biệt hoa thường ở một số lớp nhưng thư viện cân bằng tải (như Spring Cloud LoadBalancer) có thể đối chiếu phân biệt hoa thường theo `serviceId`. Kiểm tra thực tế tên xuất hiện trên Eureka `/eureka/apps` để cấu hình URI gọi dịch vụ khớp chính xác."
+        knowledge: "Eureka lưu định danh ứng dụng (`app` name) ở dạng chữ hoa mặc định trong catalog, trong khi một số client hoặc thành phần định tuyến phía trên đối chiếu key dịch vụ phân biệt chữ hoa/thường. Sự lệch quy ước đặt tên giữa nhà cung cấp và client khiến tra cứu registry trả về rỗng dù instance vẫn đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Spring Boot đăng ký Eureka thành công nhưng thông báo địa chỉ localhost, khiến những service ở máy khác nhận endpoint không thể truy cập; nhóm phát triển cần phân tích hostname hoặc IP tự quảng bá."
+        resolve: "Bật `eureka.instance.prefer-ip-address=true` trong cấu hình Spring Boot (hoặc gán tường minh `eureka.instance.hostname` / `ip-address` thành địa chỉ IP định tuyến được trên mạng nội bộ thay vì để tự suy diễn trong môi trường container/hosts chưa chuẩn). Kiểm tra trên giao diện Eureka xem instance đã quảng bá IP thực tế thay cho `127.0.0.1` hay `localhost`."
+        knowledge: "Eureka client mặc định lấy hostname của hệ điều hành hoặc giao diện loopback nếu máy chủ thiếu DNS nội bộ chuẩn hoặc chạy trong container không truyền biến mạng đúng. Quảng bá `localhost` khiến mọi client trên máy khác tự kết nối về chính máy của chúng thay vì máy chủ dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cụm Eureka có nhiều instance mỗi service, nhưng client mới khởi động không tìm thấy endpoint trong vài giây đầu dù server đã nhận đăng ký; nhóm vận hành cần xem xét nhịp cập nhật cache phía client."
+        resolve: "Rà soát và tinh chỉnh chu kỳ đồng bộ bộ nhớ đệm hai tầng của Eureka: `eureka.server.response-cache-update-interval-ms` trên server và `eureka.client.registry-fetch-interval-seconds` trên client (mặc định đều 30 giây), kết hợp cơ chế retry có backoff ở client lúc khởi động nếu dịch vụ đích chưa kịp xuất hiện trong cache cục bộ."
+        knowledge: "Eureka áp dụng mô hình nhất quán cuối cùng (eventual consistency) với cache nhiều tầng: server có cặp ReadWrite/ReadOnly response cache cập nhật định kỳ, và client chỉ kéo danh sách delta/full theo chu kỳ fetch. Do đó luôn tồn tại độ trễ tự nhiên (có thể lên tới 60–90 giây ở cấu hình mặc định) từ lúc đăng ký tới lúc client thấy endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội SRE thay địa chỉ một instance Eureka, một phần client Java vẫn giữ endpoint cũ sau khi instance mới sẵn sàng; cần đối chiếu thời hạn thuê đăng ký và chu kỳ đồng bộ danh sách từ Eureka."
+        resolve: "Tính tổng độ trễ lan truyền gồm: thời gian loại bỏ hoặc hết hạn lease của bản ghi cũ, chu kỳ làm mới `ReadOnlyCacheMap` trên Eureka server, chu kỳ `registryFetchIntervalSeconds` của client và cache riêng của LoadBalancer phía client. Để chuyển đổi nhanh khi thay IP, thực hiện deregister chủ động instance cũ, giảm hợp lý chu kỳ fetch/cache và cấu hình client thử lại sang instance mới khi kết nối cũ thất bại."
+        knowledge: "Trong Eureka, việc instance mới sẵn sàng không tự động xóa ngay cache cũ ở server response cache hay trên từng JVM client. Mỗi tầng làm mới theo đồng hồ riêng nên client có thể tiếp tục giữ địa chỉ cũ trong suốt tổng thời gian trễ cộng dồn giữa các lớp cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ mất mạng và không gửi renewal tới Eureka nữa, nhưng nhiều client vẫn nhận endpoint của instance này trong danh sách; nhóm vận hành cần phân tích cơ chế lease và điều kiện loại bỏ đăng ký."
+        resolve: "Kiểm tra tham số `lease-expiration-duration-in-seconds` (mặc định 90 giây) và `eviction-interval-timer-in-ms` (mặc định 60 giây) trên Eureka server, đảm bảo không vô tình bị chặn bởi chế độ Self-Preservation. Đồng thời trang bị passive health check / retry sang endpoint khác ngay tại client-side load balancer để client không phụ thuộc hoàn toàn vào tốc độ dọn lease của server."
+        knowledge: "Eureka sử dụng cơ chế lease: client phải gửi heartbeat định kỳ (`leaseRenewalIntervalInSeconds`, mặc định 30s) để gia hạn. Chỉ khi quá thời hạn hết hạn lease và tiến trình eviction task chạy định kỳ (cộng thêm trễ response cache), bản ghi mới bị xóa khỏi danh sách trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Khi mạng nội bộ chập chờn khiến hàng loạt instance không gửi heartbeat, Eureka kích hoạt cơ chế tự bảo vệ và vẫn giữ các bản đăng ký cũ; đội vận hành cần đánh giá lợi ích khả dụng và nguy cơ endpoint lỗi."
+        resolve: "Giữ cơ chế Self-Preservation bật ở môi trường production có mạng diện rộng để bảo vệ tính khả dụng khi mất kết nối tạm thời giữa client và Eureka server, đồng thời kết hợp retry, timeout ngắn và circuit breaker phía client để nhanh chóng né các instance thực sự chết. Chỉ tắt Self-Preservation (`enable-self-preservation: false`) ở môi trường dev/test hoặc khi có cơ chế chứng minh lỗi mạng hoàn toàn không xảy ra."
+        knowledge: "Self-Preservation của Eureka kích hoạt khi tỷ lệ heartbeat nhận được giảm xuống dưới ngưỡng kỳ vọng (mặc định 85% trong chu kỳ), ngăn server xóa hàng loạt đăng ký để tránh sụp đổ dây chuyền do phân mảnh mạng. Đánh đổi là tăng nguy cơ trả về endpoint đã chết trong thời gian sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Doanh nghiệp chạy Eureka nhiều node, client đăng ký qua node thứ nhất nhưng node thứ hai chưa thấy bản ghi mới do sao chép chậm; đội SRE cần phân tích nhất quán dữ liệu registry và hành vi khi một node mất kết nối."
+        resolve: "Cấu hình client tích hợp danh sách đầy đủ các Eureka peer trong `service-url.defaultZone`, bật retry ở lớp gọi dịch vụ để chuyển endpoint nếu gặp bản ghi chưa đồng bộ, và giám sát hàng đợi `peer-eureka-nodes` replication nhằm phát hiện sớm nghẽn mạng giữa các server. Không yêu cầu tính nhất quán đọc-sau-ghi tức thời (linearizable read) từ kiến trúc Eureka."
+        knowledge: "Cụm Eureka nhiều node sao chép dữ liệu đăng ký và gia hạn lease bất đồng bộ theo mô hình peer-to-peer (hệ AP trong CAP), không dùng giao thức đồng thuận như Raft. Vì vậy tồn tại cửa sổ trễ đồng bộ khiến hai node tạm thời trả về danh sách instance khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một cluster Eureka mất một server nhưng các ứng dụng tiếp tục khởi động thông qua registry node còn lại, sau đó hai danh sách instance không đồng nhất; nhóm hạ tầng cần kiểm tra đồng bộ peer và cơ chế phục hồi."
+        resolve: "Đảm bảo tất cả các server trong cụm Eureka được cấu hình đối xứng trỏ lẫn nhau qua `eureka.client.service-url.defaultZone` và cho phép `register-with-eureka`/`fetch-registry` giữa các peer để khi node chết phục hồi, nó tự đồng bộ lại toàn bộ catalog từ peer còn sống. Rà soát thêm trạng thái mạng và chứng chỉ/xác thực giữa các peer để không bị kẹt replication âm thầm."
+        knowledge: "Khi một node Eureka khởi động lại hoặc tách rời khỏi peer, dữ liệu trong bộ nhớ cục bộ của nó trống hoặc cũ; quá trình đồng bộ ban đầu và peer replication liên tục giúp hội tụ lại trạng thái giữa các node. Nếu cấu hình peer URL không đối xứng hoặc bị chặn mạng, cụm sẽ duy trì hai danh sách phân mảnh kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Eureka nâng cao: Zone affinity, phiên bản, tải registry và vòng đời Client"
+    cases:
+      - index: 0
+        situation: "Dịch vụ đặt món dùng Eureka theo zone để ưu tiên backend cùng khu vực, nhưng khi zone bị mất mạng client vẫn chỉ thử các endpoint địa phương đã lỗi; nhóm phát triển cần định nghĩa chính sách fallback liên vùng."
+        resolve: "Cấu hình chính sách cân bằng tải nhận biết vùng theo hướng ưu tiên (zone-preference with fallback) thay vì lọc cứng chỉ giữ lại endpoint cùng zone: khi danh sách instance khỏe ở zone cục bộ rỗng hoặc lỗi kết nối liên tiếp, client phải tự động mở rộng lựa chọn sang các zone còn lại. Kiểm tra cài đặt `prefer-same-zone-eureka` và bộ lọc zone của thư viện LoadBalancer đang dùng."
+        knowledge: "Zone affinity giúp giảm độ trễ và chi phí băng thông liên vùng bằng cách ưu tiên backend gần nhất. Tuy nhiên nếu cấu hình lọc cứng không có cơ chế fallback liên vùng, sự cố cô lập tại một zone sẽ làm mất khả năng phục vụ dù các zone khác vẫn còn dư năng lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm triển khai chuyển một instance Eureka sang zone mới nhưng metadata zone chưa được cập nhật, làm tăng lưu lượng qua WAN; đội vận hành cần kiểm tra nguồn metadata và lựa chọn instance thực tế."
+        resolve: "Tự động hóa việc gán `eureka.instance.metadata-map.zone` (và `availability-zone`) từ biến môi trường/cloud metadata tại thời điểm triển khai thay vì khai báo tĩnh trong tệp cấu hình ứng dụng. Đồng thời thiết lập kiểm tra đối soát định kỳ giữa metadata zone trong Eureka và vùng mạng thực tế của host/pod để tránh rò rỉ traffic qua WAN."
+        knowledge: "Cơ chế zone-aware routing của Eureka client hoàn toàn tin vào chuỗi `zone` trong `metadataMap` do instance tự gửi lúc đăng ký. Nếu metadata cũ không được cập nhật khi di dời máy chủ, bộ định tuyến sẽ phân loại nhầm instance ở xa thành cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng chạy nhiều phiên bản API dưới cùng application name Eureka, nhưng client cũ không hỗ trợ schema phản hồi mới và bị lỗi sau triển khai; nhóm kiến trúc cần phân tách hợp đồng dịch vụ và chiến lược chuyển phiên bản."
+        resolve: "Tách tên ứng dụng logic (`appName`) riêng cho từng phiên bản API không tương thích ngược (ví dụ `order-service-v1`, `order-service-v2`), hoặc giữ chung `appName` nhưng bắt buộc gắn `metadata-map.apiVersion` kết hợp quy tắc lọc phiên bản tùy biến trong client-side load balancer và lộ trình sunset bản cũ rõ ràng."
+        knowledge: "Eureka mặc định coi mọi instance đăng ký cùng `application name` là tương đương nhau về hợp đồng giao tiếp khi phân tải. Chạy song song nhiều schema không tương thích dưới cùng một định danh mà không lọc theo metadata tất yếu gây lỗi giải mã/nghiệp vụ ở client cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ đã ngừng hoạt động nhưng tiến trình deregister Eureka bị cắt trước khi hoàn thành, khiến client còn gọi địa chỉ cũ tới khi lease hết; nhóm phát triển cần phân tích đăng ký, heartbeat và shutdown."
+        resolve: "Đảm bảo tiến trình tắt ứng dụng gọi hook shutdown chuẩn (`EurekaClient.shutdown()` / `DELETE /eureka/apps/{app}/{id}`) trước khi thoát JVM (ví dụ dùng `SIGTERM` thay vì `SIGKILL` và tránh tắt quá gấp), đồng thời kích hoạt retry sang endpoint khác ở phía client khi gặp lỗi `Connection refused` hoặc timeout trong khoảng chờ hết hạn lease."
+        knowledge: "Khi ứng dụng bị kill đột ngột (`SIGKILL`) hoặc hook deregister bị cắt ngang, Eureka server không nhận được thông báo rút tên nên phải chờ hết thời hạn lease và chu kỳ eviction mới xóa bản ghi. Client-side retry là lớp phòng vệ bắt buộc để che giấu độ trễ phát hiện lỗi này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành giảm mạnh thời gian lease Eureka để phát hiện instance lỗi nhanh hơn, nhưng mạng có jitter gây nhiều lần loại instance lành; nhóm SRE cần cân bằng thời gian phát hiện với tính ổn định của registry."
+        resolve: "Không rút ngắn `lease-expiration-duration-in-seconds` xuống sát chu kỳ gửi heartbeat; giữ tỷ lệ an toàn (thời hạn hết hạn tối thiểu gấp 3 lần `lease-renewal-interval-in-seconds` và lớn hơn p99 độ trễ/jitter mạng). Để phát hiện lỗi nhanh hơn mà không gây flapping, kết hợp retry/circuit breaker thụ động ở phía client thay vì ép lease của server quá ngắn."
+        knowledge: "Mỗi heartbeat trong Eureka đi qua mạng và có thể bị trễ do jitter, GC pause hoặc nghẽn tạm thời. Đặt cửa sổ lease quá hẹp biến các dao động nhỏ bình thường thành sự kiện hết hạn lease liên hoàn, làm danh sách registry mất ổn định và dễ kích hoạt nhầm Self-Preservation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống thương mại cập nhật cache Eureka mỗi vài giây trên hàng nghìn client, server registry bắt đầu chịu lượng truy vấn tăng bất thường; cần phân tích chu kỳ lấy danh sách và phương án giảm tải registry."
+        resolve: "Tăng `registry-fetch-interval-seconds` lên mức cân bằng (ví dụ 15–30 giây), đảm bảo bật cơ chế tải sai phân (`disable-delta: false`) để client chỉ nhận phần thay đổi thay vì toàn bộ catalog mỗi chu kỳ, và tận dụng lớp `ReadOnlyCacheMap` của Eureka server kết hợp mở rộng số lượng server node nếu số client tiếp tục tăng lớn."
+        knowledge: "Eureka giảm tải CPU/network bằng hai kỹ thuật chính: ReadOnly cache phục vụ mọi truy vấn GET giống nhau từ cùng snapshot tuần tự, và delta fetch chỉ truyền các bản ghi thêm/sửa/xóa gần nhất. Poll quá dày với hàng nghìn client hoặc tắt delta sẽ làm bão hòa băng thông và CPU tuần tự hóa JSON/XML trên server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nền tảng microservice dùng Eureka cùng client-side load balancing, nhưng các client liên tục chọn backend vừa bắt đầu shutdown; nhóm kỹ thuật cần xem xét đồng bộ trạng thái instance và ngừng nhận request mới."
+        resolve: "Trong quy trình shutdown, trước tiên chuyển trạng thái instance trên Eureka sang `OUT_OF_SERVICE` hoặc gọi deregister, chờ một khoảng thời gian an toàn lớn hơn tổng chu kỳ cập nhật cache server + fetch interval của client (hoặc chuyển tải qua graceful drain khi dùng gateway/mesh) rồi mới dừng tiếp nhận kết nối trên HTTP server của ứng dụng."
+        knowledge: "Eureka client-side load balancing hoạt động dựa trên cache cục bộ cập nhật theo chu kỳ, nên bản thân việc instance bắt đầu shutdown không lập tức cập nhật đến mọi client. Khoảng trễ chuyển trạng thái `OUT_OF_SERVICE` trước khi đóng port giúp loại bỏ cửa sổ thời gian client chọn nhầm máy đang tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng chạy bản cũ dùng thư viện Eureka không còn tương thích với runtime Java mới, trong khi endpoint API vẫn hoạt động; nhóm nền tảng cần xác định lộ trình nâng cấp client discovery và khả năng kết nối."
+        resolve: "Đặt một lớp proxy/sidecar hoặc API gateway cục bộ hỗ trợ Eureka/Consul hiện đại làm cầu nối cho ứng dụng cũ gọi thông qua localhost/URL nội bộ cố định, hoặc bọc lời gọi REST Eureka đơn giản ở lớp trung gian trong khi lên kế hoạch tách và nâng cấp dần thư viện Spring Cloud/Java của ứng dụng."
+        knowledge: "Thư viện client-side discovery gắn chặt với phiên bản runtime của ứng dụng (như Java/Spring). Khi SDK bị khóa ở phiên bản cũ không tương thích runtime mới, việc chuyển trách nhiệm discovery ra ngoài tiến trình (out-of-process proxy/sidecar) giúp tách rời vòng đời nâng cấp mạng khỏi mã nguồn cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Kết hợp Eureka với API Gateway, hạ tầng lai và chuyển đổi Registry"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp muốn kết hợp Eureka và API gateway, frontend chỉ biết một URL công khai còn backend tự tìm nhau qua registry; nhóm kiến trúc cần xác định trách nhiệm discovery của từng lớp giao tiếp."
+        resolve: "Phân định rạch ròi hai lớp: lớp biên (North-South) dùng API Gateway gắn một URL công khai duy nhất cho frontend và tích hợp Eureka client để định tuyến động tới các microservice; lớp nội bộ (East-West) để các backend dùng Eureka (hoặc gọi qua internal gateway) tự tìm nhau, tránh để frontend truy cập trực tiếp vào service registry nội bộ."
+        knowledge: "API Gateway đóng vai trò điểm vào duy nhất (single entry point) xử lý xác thực ngoài, TLS termination, rate limit và che giấu cấu trúc nội bộ khỏi frontend, đồng thời hoạt động như một client của Eureka để cập nhật tuyến đường backend động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dịch vụ công chạy cả container Kubernetes và máy ảo, các máy ảo dùng Eureka nhưng pod lại dùng Kubernetes Service; cần xác định cách chia sẻ endpoint và ngăn hai nguồn discovery bị lệch."
+        resolve: "Chọn một nguồn chân lý duy nhất cho tầng kết nối lai thay vì duy trì hai danh sách song song thủ công: hoặc triển khai đồng bộ tự động (controller sync endpoint từ Kubernetes Service vào Eureka / ngược lại), hoặc đưa toàn bộ discovery về một control plane chung (như Consul hỗ trợ cả VM và K8s, hoặc cho pod Kubernetes đăng ký vào Eureka nếu quy mô VM đang chi phối) kèm gắn nguồn gốc metadata rõ ràng."
+        knowledge: "Khi hạ tầng lai dùng hai cơ chế discovery tách rời (Eureka cho VM và Kubernetes Service cho pod), vòng đời IP và trạng thái health check không tự liên thông. Thiếu cơ chế đồng bộ tự động hoặc bridge chung sẽ gây lệch danh sách endpoint và mất định tuyến chéo giữa hai môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm tích hợp đưa địa chỉ service nằm sau NAT vào Eureka, nhưng địa chỉ instance lấy từ giao diện mạng nội bộ nên client ở vùng ngoài không truy cập được; cần chọn địa chỉ quảng bá theo phạm vi người gọi."
+        resolve: "Cấu hình tường minh `eureka.instance.ip-address` (hoặc `hostname`) và cổng công bố bằng địa chỉ NAT bên ngoài mà client ở vùng ngoài có thể định tuyến tới, hoặc thiết lập kết nối VPN/VPC peering để loại bỏ NAT bất đối xứng. Trường hợp vừa có client nội bộ vừa có client ngoài NAT, cần tách lớp qua API Gateway tại ranh giới vùng thay vì quảng bá IP riêng ra vùng ngoài."
+        knowledge: "Eureka client mặc định tự phát hiện IP từ card mạng cục bộ của máy chủ. Khi instance nằm sau NAT, địa chỉ card mạng là IP riêng không có đường định tuyến từ mạng ngoài, khiến việc tự đăng ký gây hỏng kết nối xuyên vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Doanh nghiệp chuyển hệ Eureka sang Consul nhưng muốn giữ tên logic của dịch vụ và cách cân bằng tải hiện có; nhóm kiến trúc cần xác định dữ liệu metadata, health và kỳ vọng nhất quán phải đối chiếu."
+        resolve: "Lập bảng ánh xạ chi tiết trước khi di cư: chuẩn hóa tên dịch vụ sang chữ thường chuẩn DNS cho Consul, chuyển `metadata-map` sang `meta`/`tags` của Consul, thay thế cơ chế lease + Self-Preservation (AP) bằng health check chủ động trên Consul agent + Raft (CP), và chạy giai đoạn đăng ký song song (dual registration) để kiểm chứng tỷ lệ khớp danh sách endpoint trước khi cắt client sang Consul."
+        knowledge: "Eureka (AP, client heartbeat + response cache) và Consul (CP Raft catalog + distributed agent checks) khác biệt căn bản về mô hình nhất quán, ngữ nghĩa health check và hành vi khi chia cắt mạng. Chuyển đổi không đối chiếu các giả định này dễ gây bất ngờ về độ nhạy phát hiện lỗi và hành vi fallback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Kubernetes Service: Namespace DNS, Selector, Probe và Headless Service"
+    cases:
+      - index: 0
+        situation: "Ứng dụng Kubernetes truy vấn Service bằng tên ngắn trong cùng namespace thành công, nhưng một pod ở namespace khác lại tìm sai hostname; nhóm phát triển cần làm rõ quy tắc tên DNS đầy đủ theo namespace."
+        resolve: "Sử dụng tên DNS có kèm namespace (`<service>.<namespace>` hoặc FQDN đầy đủ `<service>.<namespace>.svc.cluster.local`) khi gọi dịch vụ ở namespace khác thay vì tên ngắn `<service>`. Kiểm tra tệp `/etc/resolv.conf` trong pod để hiểu chính xác thứ tự các search domain mà CoreDNS đang áp dụng."
+        knowledge: "Kubernetes cấu hình DNS search path mặc định trong pod ưu tiên `<pod-namespace>.svc.cluster.local` trước. Do đó tên ngắn chỉ phân giải được Service nằm trong cùng namespace với pod gọi; gọi chéo namespace bắt buộc phải chỉ định rõ tên namespace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ Kubernetes có Service và selector khai báo đúng tên nhưng không có endpoint sẵn sàng vì label của pod không khớp; đội SRE cần đối chiếu selector, label và thông tin EndpointSlice."
+        resolve: "Đối chiếu toàn bộ cặp key-value trong `spec.selector` của Service với `metadata.labels` trên Pod (lưu ý phân biệt chính xác chữ hoa/thường và khoảng trắng), sau đó kiểm tra tài nguyên `EndpointSlice` (hoặc `Endpoints`) tương ứng để xác nhận danh sách IP pod đã được ánh xạ và ở trạng thái `ready: true`."
+        knowledge: "Kubernetes Service liên kết động tới tập Pod thông qua label selector. Khi selector khớp, EndpointSlice controller mới tạo và cập nhật danh sách địa chỉ đích để kube-proxy và CoreDNS sử dụng; chỉ sai lệch một label cũng khiến tập endpoint rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pod Kubernetes ở trạng thái Running nhưng readiness probe thất bại, nên Service không chuyển traffic tới pod đó; nhóm phát triển phải xác định điều kiện sẵn sàng thay vì chỉ dựa vào trạng thái tiến trình."
+        resolve: "Chẩn đoán nguyên nhân khiến `readinessProbe` thất bại (như sai đường dẫn, timeout quá ngắn, thiếu phụ thuộc khởi động) qua log và mô tả sự kiện của Pod để khắc phục, đồng thời giữ nguyên cơ chế loại Pod chưa ready khỏi danh sách endpoint của Service thay vì xóa `readinessProbe`."
+        knowledge: "Trong Kubernetes, trạng thái Pod `Running` chỉ phản ánh container đã được tạo và tiến trình chính chưa thoát. Chỉ những Pod vượt qua `readinessProbe` mới được đánh dấu `ready` trong `EndpointSlice` để kube-proxy chuyển traffic vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Kubernetes mở port 9090, Service công bố port 80 nhưng targetPort đặt sai khiến tên DNS phân giải được mà kết nối vẫn thất bại; đội vận hành cần kiểm tra ánh xạ cổng giữa Service và container."
+        resolve: "Sửa `spec.ports[].targetPort` của Service thành `9090` (hoặc dùng tên cổng khớp với `ports[].name` khai báo trong Pod spec, ví dụ `http-metrics`), đồng thời kiểm tra container có lắng nghe trên `0.0.0.0:9090` thay vì chỉ `127.0.0.1:9090` để traffic từ kube-proxy/pod khác vào được container."
+        knowledge: "Service Kubernetes tách biệt cổng công bố cho client (`port`) và cổng thực tế ứng dụng lắng nghe trên Pod (`targetPort`). CoreDNS vẫn phân giải được tên Service ra ClusterIP ngay cả khi `targetPort` sai, nhưng quá trình NAT/chuyển tiếp gói tin ở kube-proxy sẽ bị từ chối kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm tạo Kubernetes Service không khai báo selector nhằm trỏ tới backend ngoài cluster, nhưng không có EndpointSlice tương ứng nên client không có địa chỉ đích; nhóm tích hợp cần xác định cách công bố endpoint thủ công."
+        resolve: "Tạo thủ công (hoặc qua controller tự động) một tài nguyên `EndpointSlice` (gắn label `kubernetes.io/service-name: <service-name>`) chứa địa chỉ IP, port và điều kiện `ready: true` của backend ngoài cluster, khớp chính xác tên port với Service không có selector. Kiểm tra quyền RBAC và cấu hình tự động cập nhật nếu IP bên ngoài có thể thay đổi."
+        knowledge: "Khi Kubernetes Service không khai báo `spec.selector`, control plane sẽ không tự động sinh `EndpointSlice` từ Pod. Cơ chế này được thiết kế để người vận hành tự quản lý danh sách IP đích (như database hoặc dịch vụ ngoài cluster) mà vẫn giữ được ClusterIP và tên DNS nội bộ ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một workload Kubernetes dùng headless Service để tìm các bản sao có danh tính ổn định, nhưng client chỉ biết lấy một IP và không quản lý nhiều endpoint; nhóm kiến trúc phải đánh giá sự khác biệt với ClusterIP Service."
+        resolve: "Chuyển về `ClusterIP` Service thông thường nếu chỉ cần một IP ảo ổn định để kube-proxy cân bằng tải tự động cho client đơn giản; ngược lại, nếu bắt buộc dùng Headless Service (`clusterIP: None`) để giữ danh tính pod, cần nâng cấp client để đọc toàn bộ danh sách bản ghi A/AAAA từ DNS và tự thực hiện cân bằng tải kèm failover."
+        knowledge: "ClusterIP Service trả về một địa chỉ IP ảo duy nhất do kube-proxy phân tải xuống các Pod backend, còn Headless Service (`clusterIP: None`) không cấp IP ảo mà trả trực tiếp tất cả IP của các Pod sẵn sàng qua DNS. Client không biết xử lý danh sách nhiều IP sẽ luôn bám vào một bản ghi duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống lưu trữ phân tán chạy StatefulSet, từng replica cần hostname riêng để thiết lập quan hệ peer; đội nền tảng phải thiết kế discovery theo pod thay vì chỉ một địa chỉ Service chung."
+        resolve: "Triển khai `StatefulSet` kết hợp với một Headless Service (`clusterIP: None`) được tham chiếu qua trường `serviceName` của StatefulSet; mỗi replica sẽ tự động có bản ghi DNS cố định dạng `<pod-name>.<service-name>.<namespace>.svc.cluster.local` (như `db-0`, `db-1`). Cấu hình các peer giao tiếp bằng tên DNS đầy đủ của từng replica thay vì tên chung của Service."
+        knowledge: "StatefulSet cấp chỉ số thứ tự và danh tính mạng ổn định cho từng Pod qua mỗi lần tái lập lịch, nhưng bản thân ClusterIP Service chỉ đại diện chung cho cả nhóm. Kết hợp StatefulSet với Headless Service giúp CoreDNS tạo bản ghi A/AAAA riêng trỏ tới đúng Pod cụ thể cho bài toán cụm có trạng thái (leader election, replication)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng dùng headless Service để tìm trực tiếp các pod, nhưng sau khi scale-in client giữ danh sách IP cũ và gửi yêu cầu đến pod đã xóa; nhóm phát triển cần thiết kế cache và xử lý thay đổi bản ghi DNS."
+        resolve: "Giảm thời gian cache DNS ở client xuống mức ngắn phù hợp (nhưng tránh gây bão truy vấn CoreDNS), cấu hình client tự động re-resolve danh sách IP khi có lỗi kết nối TCP/timeout, hoặc dùng cơ chế watch `EndpointSlice` trực tiếp (hoặc qua Envoy/service mesh xDS) cho các hệ thống cần cập nhật gần như tức thời khi scale-in."
+        knowledge: "Với Headless Service, client kết nối thẳng tới IP của từng Pod dựa trên kết quả DNS nên bỏ qua lớp chuyển tiếp ClusterIP của kube-proxy. Khi Pod bị xóa trong đợt scale-in, client giữ cache DNS cũ hoặc pool kết nối dài vẫn tiếp tục gửi request vào địa chỉ không còn tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một cluster Kubernetes thay CoreDNS sau bảo trì, dịch vụ nội bộ chỉ lỗi ở vài node dù các pod backend vẫn khỏe; nhóm vận hành cần kiểm tra đường từ pod đến DNS và tính nhất quán của kết quả phân giải."
+        resolve: "Kiểm tra kết nối từ pod trên các node bị lỗi tới địa chỉ Service `kube-dns` (hoặc NodeLocal DNSCache), kiểm tra log CoreDNS pod trên từng node, đối chiếu quy tắc iptables/IPVS của `kube-proxy` và trạng thái conntrack/CNI UDP trên những node gặp sự cố. Đảm bảo CoreDNS có nhiều replica trải đều trên các node và readiness probe hoạt động chuẩn trước khi nhận truy vấn."
+        knowledge: "Lỗi DNS cục bộ trên một số node sau bảo trì CoreDNS thường bắt nguồn từ cache `conntrack` UDP cũ chưa được xóa khi CoreDNS pod thay IP, hoặc lệch đồng bộ rule `kube-proxy` trên node đó, hoặc NodeLocal DNSCache cục bộ trên node bị mất đồng bộ upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Kubernetes Service: cân bằng tải kết nối, EndpointSlice và Graceful Termination"
+    cases:
+      - index: 0
+        situation: "Đội phát triển tạo ExternalName Service trỏ tới API bên ngoài rồi kỳ vọng cluster tự kiểm tra sức khỏe các backend đích, nhưng client vẫn gặp lỗi khi endpoint ngoài chết; nhóm kiến trúc cần hiểu phạm vi discovery qua alias DNS."
+        resolve: "Không dùng `ExternalName` nếu cần cluster kiểm tra sức khỏe và lọc backend ngoài bị lỗi; thay vào đó hãy dùng Service không selector kết hợp controller cập nhật `EndpointSlice` theo health check chủ động, hoặc định tuyến qua Egress Gateway / Envoy proxy (hoặc ServiceEntry trong service mesh) có cấu hình active health check và outlier detection."
+        knowledge: "Kubernetes `ExternalName` Service chỉ tạo một bản ghi `CNAME` trong CoreDNS trỏ sang tên miền bên ngoài; nó không có `ClusterIP`, không có `EndpointSlice`, không đi qua `kube-proxy` và hoàn toàn không thực hiện bất kỳ kiểm tra sức khỏe nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong Kubernetes, một Service có nhiều pod backend nhưng client giữ một TCP connection lâu tới ClusterIP khiến đa số request chỉ đến một pod; đội SRE cần đánh giá cân bằng tải ở cấp kết nối và vòng đời connection pool."
+        resolve: "Chuyển từ cân bằng tải tầng kết nối (L4 của kube-proxy) sang cân bằng tải tầng ứng dụng (L7) bằng cách dùng Service Mesh (Envoy/Istio/Linkerd), client-side L7 load balancing (như gRPC client với Headless Service) hoặc cấu hình giới hạn tuổi/số request tối đa trên mỗi kết nối (`maxConnectionAge` / `MaxKeepAliveRequests`) để client mở lại kết nối định kỳ."
+        knowledge: "ClusterIP mặc định hoạt động ở tầng L4 (iptables/IPVS), chỉ chọn một Pod backend tại thời điểm thiết lập kết nối TCP (SYN). Với các giao thức giữ kết nối lâu hoặc multiplexing như HTTP/2 và gRPC, toàn bộ request trên cùng một socket sẽ dồn vào duy nhất Pod đã được chọn ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ Kubernetes chịu tải nhiều lần kết nối ngắn, lưu lượng phân phối bất thường giữa pod sau khi một node mất mạng; nhóm hạ tầng cần kiểm tra EndpointSlice và cơ chế chuyển tiếp Service trên các node."
+        resolve: "Kiểm tra độ trễ đánh dấu node mất kết nối (`node-monitor-grace-period`) và `pod-eviction-timeout` khiến EndpointSlice vẫn giữ các Pod trên node chết trong một khoảng thời gian, đồng thời kiểm tra cấu hình `internalTrafficPolicy`/`topologyAwareHints` và quá trình đồng bộ rule của `kube-proxy` trên các node còn lại. Bật `EndpointSlice` và chế độ IPVS/eBPF hoặc circuit breaking/passive health check nếu cần loại trừ nhanh lỗi node."
+        knowledge: "Khi một node mất kết nối đột ngột, control plane mất thời gian (thường 40s+) mới xác nhận NodeReady=Unknown và loại Pod khỏi EndpointSlice; trước thời điểm đó kube-proxy trên mọi node vẫn chia lưu lượng đều vào địa chỉ Pod trên node chết, gây phân phối lệch và lỗi timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đợt rolling update Kubernetes làm pod cũ chuyển sang trạng thái terminating, nhưng ứng dụng vẫn đang xử lý giao dịch dài; nhóm triển khai cần phối hợp readiness, endpoint withdrawal và thời gian dừng an toàn."
+        resolve: "Phối hợp đúng trình tự tắt Pod: (1) khai báo `lifecycle.preStop` hook (ví dụ `sleep 10–15s`) để giữ tiến trình sống trong lúc Kubernetes rút Pod khỏi EndpointSlice và cập nhật rule `kube-proxy`/Ingress khắp các node, (2) khi nhận `SIGTERM`, ứng dụng ngừng nhận kết nối mới, đánh dấu drain cho kết nối đang chạy và chờ giao dịch dài hoàn tất, (3) đặt `terminationGracePeriodSeconds` lớn hơn tổng thời gian `preStop` + thời gian drain giao dịch tối đa."
+        knowledge: "Trong Kubernetes, việc gửi `SIGTERM` tới container và quá trình rút IP Pod khỏi EndpointSlice/kube-proxy diễn ra bất đồng bộ song song. Nếu container đóng socket ngay khi nhận `SIGTERM` mà không có `preStop` delay và graceful drain, traffic mới vẫn có thể bị chuyển tới Pod đang tắt trước khi rule mạng kịp cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng Kubernetes dùng startup probe để kiểm tra tiến trình đã khởi động nhưng readiness probe chỉ thử mở cổng TCP, pod nhận traffic trước khi nạp xong cache; đội SRE cần xác định chính xác thời điểm sẵn sàng phục vụ."
+        resolve: "Cấu hình `readinessProbe` sang kiểm tra HTTP/gRPC ứng dụng (ví dụ `/readyz`) chỉ trả 200 OK khi toàn bộ cache và kết nối nền đã nạp xong, thay vì chỉ kiểm tra TCP port open. Giữ `startupProbe` để bảo vệ quá trình khởi động dài khỏi bị `livenessProbe` kill nhầm, còn `readinessProbe` quyết định thời điểm Pod được đưa vào `EndpointSlice`."
+        knowledge: "`startupProbe` chỉ xác định tiến trình đã vượt qua pha khởi động để chuyển giao cho `livenessProbe`, không kiểm soát việc nhận traffic. Mở cổng TCP chỉ chứng tỏ server socket đã bind, nên cần `readinessProbe` kiểm tra trạng thái nghiệp vụ nội bộ mới ngăn được việc nhận request khi cache chưa sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một Service Kubernetes có nhiều port được đặt tên, client phụ thuộc bản ghi DNS SRV để chọn port tương ứng nhưng cấu hình khai báo tên port thiếu nhất quán; nhóm triển khai cần kiểm tra hợp đồng discovery theo giao thức."
+        resolve: "Chuẩn hóa tên và giao thức cho mọi port trong Service YAML theo quy ước chuẩn (viết thường, ngắn gọn, có ý nghĩa như `grpc`, `http`, `metrics`) và cập nhật nhất quán tài liệu/cấu hình client truy vấn đúng bản ghi SRV dạng `_<port-name>._<protocol>.<service>.<namespace>.svc.cluster.local`. Nếu client không phụ thuộc bắt buộc vào SRV, cân nhắc tách Service riêng hoặc chuẩn hóa giao thức gọi."
+        knowledge: "CoreDNS của Kubernetes chỉ sinh bản ghi SRV cho các port có đặt `name` trong định nghĩa Service, với tên bản ghi phụ thuộc trực tiếp vào chuỗi `port.name` và `port.protocol`. Đặt tên port thiếu nhất quán giữa các môi trường sẽ làm hỏng bước tra cứu SRV tự động của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Kubernetes nâng cao: điều phối phiên bản, NetworkPolicy, đa cụm và CoreDNS"
+    cases:
+      - index: 0
+        situation: "Đội triển khai muốn chuyển 10% lưu lượng sang bản mới của một API, nhưng chỉ dùng một Service selector trỏ cả hai phiên bản nên tỷ lệ thực tế khó kiểm soát; nhóm kiến trúc cần xác định tầng điều phối traffic phù hợp."
+        resolve: "Không dùng một Kubernetes Service đơn lẻ để chia tỷ lệ 10% vì kube-proxy chỉ cân bằng gần đúng theo số lượng Pod replica. Hãy tách thành hai Service riêng (`api-v1` và `api-v2`) gắn selector theo label `version` rồi dùng Ingress controller, Kubernetes Gateway API (`HTTPRoute` với `weight: 90/10`) hoặc Service Mesh (`VirtualService`) ở tầng L7 để điều phối chính xác tỷ lệ lưu lượng."
+        knowledge: "Kubernetes Service chuẩn hoạt động ở tầng L4 và phân phối kết nối đồng đều qua tất cả Pod khớp selector, không hỗ trợ trọng số L7 theo tỷ lệ phần trăm. Điều phối canary chính xác đòi hỏi tầng định tuyến L7 hoặc Gateway có khả năng đọc trọng số tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API ở namespace vận hành bị chặn bởi NetworkPolicy từ namespace người dùng, dù tên Kubernetes Service phân giải đúng và có endpoints sẵn sàng; nhóm mạng cần phân biệt discovery và quyền kết nối."
+        resolve: "Kiểm tra `NetworkPolicy` ở cả chiều Egress của namespace nguồn và chiều Ingress của namespace vận hành; bổ sung rule `namespaceSelector` + `podSelector` khớp với nhãn Pod nguồn và mở đúng `containerPort` (lưu ý NetworkPolicy khớp cổng đích sau DNAT chứ không phải cổng Service). Xác nhận lại bằng kiểm thử kết nối trực tiếp tới Pod đích sau khi cập nhật policy."
+        knowledge: "Service discovery (CoreDNS trả ClusterIP và EndpointSlice chứa Pod IP) hoàn toàn tách biệt với cơ chế thực thi bảo mật mạng (`NetworkPolicy` của CNI). Gói tin sau khi được kube-proxy DNAT sang Pod IP vẫn bị CNI chặn nếu không thỏa mãn cả Egress policy phía gọi và Ingress policy phía nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng Kubernetes mở headless Service cho database, nhưng pod ở node khác không thể kết nối IP được trả về vì overlay network lỗi; đội SRE cần xác định ranh giới giữa phân giải tên và đường truyền thực."
+        resolve: "Kiểm tra tình trạng Pod CNI (Calico/Cilium/Flannel) trên các node, xác nhận các cổng overlay (như UDP 8472 VXLAN hoặc 4789/6081 Geneve) và giao thức định tuyến giữa node không bị firewall chặn, đồng thời đối chiếu MTU giữa interface vật lý và overlay. Chỉ sau khi đường truyền Pod-to-Pod thông suốt xuyên node thì kết nối tới IP trả về từ Headless Service mới hoạt động."
+        knowledge: "Headless Service trả thẳng địa chỉ Pod IP cho client nhưng chỉ giải quyết bước phân giải tên (name resolution). Khả năng gói tin đi từ Pod trên node A tới Pod IP trên node B phụ thuộc hoàn toàn vào lớp mạng dữ liệu (overlay/BGP CNI data plane) của cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm vận hành tạo Service ở cluster thứ nhất và kỳ vọng tên đó dùng được từ cluster thứ hai, trong khi hai cluster có DNS riêng; nhóm kiến trúc cần đánh giá phạm vi service discovery và tích hợp đa cluster."
+        resolve: "Triển khai cơ chế đa cụm phù hợp thay vì gọi tên DNS nội bộ mặc định của cụm khác: dùng Kubernetes Multi-Cluster Services (MCS API với `ServiceExport`/`ServiceImport` qua miền `clusterset.local`), nối mạng qua Ingress/Gateway công khai hoặc nội bộ giữa các cụm, hoặc dùng Service Mesh đa cụm / Consul federated để đồng bộ endpoint liên cụm."
+        knowledge: "Phạm vi mặc định của Kubernetes Service và CoreDNS (`*.svc.cluster.local`) bị giới hạn trong ranh giới một cluster duy nhất. Hai cluster độc lập có control plane, EndpointSlice và dải DNS tách biệt nên không thể tự nhận biết Service của nhau nếu thiếu lớp federation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp dùng CoreDNS rewrite để chuyển tên dịch vụ cũ sang tên mới, nhưng vài ứng dụng phụ thuộc namespace mặc định nên phân giải sai; đội hạ tầng phải xác định tác động của quy tắc rewrite và search path."
+        resolve: "Kiểm tra thứ tự kích hoạt của quy tắc `rewrite` trong Corefile so với `search` path của Pod (`/etc/resolv.conf` với `ndots:5`): đảm bảo quy tắc `rewrite` xử lý đúng dạng FQDN sau khi Pod đã ghép namespace mặc định (hoặc đặt `rewrite stop` rõ ràng cho từng mẫu tên ngắn/đầy đủ) và kiểm thử bằng `dig`/`nslookup` cả tên ngắn lẫn tên đầy đủ từ trong Pod."
+        knowledge: "Với cấu hình mặc định `ndots:5`, ứng dụng trong Pod thường gửi truy vấn đã ghép `<name>.<pod-ns>.svc.cluster.local` tới CoreDNS trước khi thử tên gốc. Quy tắc `rewrite` đặt không xét tới search path sẽ không khớp mẫu như dự kiến hoặc chuyển hướng sai namespace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Kubernetes Dual-stack, tối ưu tra cứu CoreDNS và tích hợp Service Mesh"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng trong Kubernetes bật dual-stack và Service công bố cả địa chỉ IPv4 lẫn IPv6, nhưng mạng pod chưa có đường IPv6 đầy đủ nên một số client kết nối rất chậm; nhóm phát triển cần đối chiếu địa chỉ được công bố và khả năng truy cập thực tế."
+        resolve: "Không bật `PreferDualStack` hoặc `RequireDualStack` cho Service khi mạng Pod/node hoặc tuyến egress/ingress IPv6 chưa thông suốt toàn phần; tạm cấu hình Service ở chế độ `SingleStack` (IPv4) trong lúc hoàn thiện CNI IPv6 routing và firewall. Khi đã mở dual-stack, kiểm thử kết nối IPv6 trực tiếp giữa Pod ở các node khác nhau để đảm bảo không bị drop gói gây độ trễ fallback."
+        knowledge: "Khi Service dual-stack công bố đồng thời cả A và AAAA, client hiện đại thường ưu tiên kết nối IPv6 trước. Nếu đường truyền IPv6 không phản hồi (drop im lặng thay vì ICMP unreachable/TCP RST), client bị treo chờ hết timeout trước khi lùi về IPv4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm DevOps giảm thời gian cache DNS trong pod Java xuống rất thấp để bắt kịp rollout, nhưng CoreDNS bắt đầu quá tải khi hàng nghìn client đồng thời tra cứu; cần đánh giá cân bằng tải discovery và hiệu quả cache."
+        resolve: "Triển khai `NodeLocal DNSCache` trên từng node để phục vụ truy vấn DNS ngay tại chỗ và giảm tải cho cụm CoreDNS trung tâm; kết hợp tối ưu `dnsConfig` (`ndots: 2`) hoặc dùng FQDN có dấu chấm cuối trong ứng dụng Java để giảm số truy vấn search-path dư thừa, từ đó có thể giữ `networkaddress.cache.ttl` ngắn (ví dụ 5–15 giây) mà không làm quá tải CoreDNS."
+        knowledge: "Trong Kubernetes, một lần tra cứu tên miền ngoài hoặc tên chưa đủ chấm với `ndots:5` tạo ra tới 4–5 cặp truy vấn A/AAAA thừa qua các search domain trước khi ra tên thật. Hạ TTL trên hàng nghìn Pod JVM khuếch đại lượng truy vấn này gấp bội nếu thiếu cache cục bộ trên node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một phiên bản Kubernetes cập nhật cơ chế chuyển tiếp Service, sau đó vài kết nối tồn tại lâu vẫn đi tới pod đã bị loại khỏi endpoint; đội vận hành cần phân tích trạng thái phiên và thời điểm cập nhật backend."
+        resolve: "Kiểm tra cơ chế dọn `conntrack` trên node (đặc biệt với UDP hoặc IPVS `conn_reuse_mode`) khi EndpointSlice thay đổi, kết hợp với việc cấu hình ứng dụng/client đóng và mở lại kết nối định kỳ (`maxConnectionAge`, HTTP/2 `GOAWAY` hoặc `Connection: close` khi shutdown) thay vì giữ một socket vô thời hạn qua lớp chuyển tiếp ClusterIP."
+        knowledge: "Cơ chế chuyển tiếp Service (iptables/IPVS) dựa trên bảng theo dõi kết nối `conntrack` của nhân Linux. Các kết nối TCP đã thiết lập (`ESTABLISHED`) có thể tiếp tục khớp entry conntrack cũ cho tới khi kết nối đóng hoặc Pod đích ngắt hẳn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Doanh nghiệp muốn một nhóm pod gọi API ngoài Kubernetes bằng tên nội bộ ổn định, nhưng endpoint ngoài đổi liên tục và không có health check trong cluster; nhóm tích hợp cần thiết kế điểm quản lý danh sách đích phù hợp."
+        resolve: "Đưa lưu lượng gọi API ngoài đi qua một lớp Egress Gateway / Envoy proxy nội bộ (hoặc `ServiceEntry` + `DestinationRule` trong service mesh) có tên Service nội bộ ổn định; lớp proxy này chịu trách nhiệm phân giải DNS động bên ngoài, thực hiện active/passive health check và cân bằng tải tới danh sách endpoint thay đổi liên tục."
+        knowledge: "Kubernetes Service gốc không tự theo dõi hay health-check các endpoint biến động ngoài cluster như API đối tác. Đặt một proxy quản lý egress bên trong cluster giúp trừu tượng hóa sự thay đổi IP bên ngoài sau một định danh nội bộ nhất quán và bổ sung lớp kiểm tra sức khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội triển khai dùng service mesh kết hợp Kubernetes Service, ứng dụng tìm đúng tên dịch vụ nhưng sidecar từ chối traffic vì chính sách định danh khác namespace; đội SRE phải xác định hai lớp discovery và ủy quyền."
+        resolve: "Kiểm tra `AuthorizationPolicy` (hoặc tương đương trong service mesh đang dùng) để cấp quyền cho danh tính định danh SPIFFE của client (`cluster.local/ns/<caller-ns>/sa/<caller-sa>`) được phép gọi dịch vụ đích, và đảm bảo cả hai phía đều có sidecar/mTLS đồng bộ. Khắc phục theo danh tính workload cụ thể thay vì mở rộng quyền cho toàn bộ namespace."
+        knowledge: "Service mesh xác thực và ủy quyền ở lớp L7 dựa trên chứng chỉ danh tính mật mã (SPIFFE ID gắn với Namespace và ServiceAccount), tách biệt hoàn toàn với việc CoreDNS/Kubernetes Service tìm thấy địa chỉ dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Cân bằng tải phía client, nhận biết vùng, trọng số và thích ứng tải"
+    cases:
+      - index: 0
+        situation: "Một nền tảng thương mại triển khai nhiều instance trên ba zone, load balancer ưu tiên zone cục bộ để giảm độ trễ nhưng một zone hết backend khỏe; nhóm kiến trúc cần thiết kế chuyển vùng và giới hạn lưu lượng chéo."
+        resolve: "Triển khai định tuyến nhận biết vùng với cơ chế spillover tự động: bình thường ưu tiên 100% lưu lượng trong zone cục bộ, nhưng khi tỷ lệ backend khỏe trong zone giảm dưới ngưỡng an toàn (ví dụ panic threshold hoặc còn 0 instance khỏe), bộ cân bằng tải tự động chuyển phần lưu lượng sang các zone còn lại kèm giới hạn tốc độ/tải chéo vùng để không đánh sập zone lân cận."
+        knowledge: "Locality-aware load balancing giảm độ trễ và phí truyền dữ liệu liên vùng (cross-AZ). Tuy nhiên chính sách cục bộ phải luôn đi kèm cơ chế failover phân tầng (priority levels / spillover) để ưu tiên khả dụng khi toàn bộ backend tại một zone gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng đặt hàng nhận nhiều endpoint từ registry, nhưng thuật toán round robin coi mọi instance ngang nhau dù cấu hình CPU khác nhau; nhóm SRE cần xem xét cách đánh giá trọng số và hiệu quả phân phối."
+        resolve: "Chuyển từ Round Robin đơn giản sang Weighted Round Robin (dựa trên metadata trọng số tương ứng cấu hình CPU/năng lực từng loại máy) hoặc tốt hơn là thuật toán thích ứng theo tải thực tế như Weighted Least Requests / Peak EWMA dựa trên độ trễ và số request đang xử lý. Cập nhật trọng số tự động từ cấu hình phần cứng/flavor khi instance đăng ký."
+        knowledge: "Round Robin giả định mọi backend có năng lực xử lý đồng nhất. Khi cụm gồm nhiều loại máy không đồng đều (heterogeneous instances), chia đều số lượng request sẽ làm các máy yếu quá tải trong khi máy mạnh còn dư tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ thanh toán giữ kết nối HTTP lâu đến một backend, danh sách registry thay đổi liên tục nhưng tỷ lệ request không cân bằng; nhóm phát triển cần phân biệt cập nhật endpoint và phân phối ở cấp request."
+        resolve: "Áp dụng cân bằng tải ở tầng request (L7) thay vì chỉ chọn endpoint lúc mở kết nối TCP, kết hợp cấu hình `maxConnectionAge` / `maxRequestsPerConnection` hợp lý để làm mới kết nối định kỳ hoặc duy trì pool kết nối song song tới nhiều backend trong danh sách registry mới nhất. Khi instance mới gia nhập, connection pool phải chủ động mở kết nối tới nó thay vì chỉ bám kết nối cũ."
+        knowledge: "Với HTTP keep-alive hoặc HTTP/2, một kết nối TCP tồn tại lâu có thể gánh hàng triệu request tới cùng một backend bất chấp registry đã thêm nhiều instance mới. Phân phối đều trong môi trường động đòi hỏi cân bằng ở cấp từng request hoặc giới hạn tuổi thọ kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong giờ flash sale, một instance xử lý yêu cầu chậm nhưng vẫn vượt health check, client tiếp tục gửi lượng request bằng các instance khỏe; đội kiến trúc cần đánh giá phản hồi tải và lựa chọn endpoint."
+        resolve: "Áp dụng thuật toán cân bằng tải nhạy cảm độ trễ/tải (như Peak EWMA hoặc Least Outstanding Requests) kết hợp outlier detection (tự động cô lập tạm thời instance có độ trễ p99 tăng vọt hoặc tỷ lệ lỗi 5xx cao bất thường) và cơ chế backpressure/load shedding từ phía backend. Health check nhị phân không đủ để xử lý máy chạy chậm trong giờ flash sale."
+        knowledge: "Hiện tượng gray failure xảy ra khi instance vẫn vượt qua health check đơn giản nhưng thời gian xử lý thực tế tăng cao. Thuật toán phản hồi theo độ trễ hoặc số request đang bay (in-flight) giúp tự động giảm tải cho node yếu mà không đợi registry loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng gọi service thông qua client-side load balancer, khi backend trả lỗi 503 thì client retry cùng endpoint ba lần thay vì chuyển sang máy khác; nhóm phát triển cần xác định chính sách retry và loại lỗi thích hợp."
+        resolve: "Cấu hình chính sách retry của client-side load balancer sao cho mỗi lần thử lại bắt buộc loại trừ endpoint vừa trả lỗi 503 (`retryOnNextServer` / chọn instance khác trong danh sách khỏe), chỉ cho phép retry với thao tác idempotent và đặt retry budget tổng (ví dụ tối đa 10–20% lưu lượng được phép retry) cùng jitter backoff."
+        knowledge: "Retry lặp lại vào cùng một máy đang trả 503 không giải quyết được lỗi cục bộ của máy đó mà còn khuếch đại áp lực lên nó. Đẩy retry sang endpoint khác kèm giới hạn retry budget giúp nâng cao tỷ lệ thành công mà không gây bão retry (retry storm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Retry an toàn, Circuit Breaker, Stateful Session và chuẩn hóa thư viện"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ thanh toán có thao tác không thể thử lại tùy ý, trong khi thư viện discovery tự động retry sau timeout khi chuyển endpoint; nhóm kiến trúc cần phân biệt lỗi kết nối và kết quả nghiệp vụ chưa biết."
+        resolve: "Tắt hoàn toàn cơ chế tự động retry sau `read/response timeout` đối với các API thanh toán không idempotent; chỉ cho phép thư viện tự chuyển endpoint retry khi lỗi xảy ra ở bước thiết lập kết nối (`connect timeout` hoặc `connection refused` trước khi gửi byte dữ liệu), hoặc bắt buộc triển khai `Idempotency-Key` ở tầng nghiệp vụ trước khi bật retry."
+        knowledge: "Khi xảy ra timeout sau khi đã gửi request, client không thể phân biệt server chưa nhận được yêu cầu hay đã thực thi giao dịch thành công nhưng phản hồi bị mất. Tự động retry sang endpoint khác trong tình huống kết quả chưa biết sẽ dẫn đến trừ tiền/xử lý trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng video có nhiều backend trong registry, một endpoint vừa bị loại vì không khỏe nhưng client vẫn gặp lỗi do circuit breaker và cache trạng thái chưa đồng bộ; đội SRE cần phân tích các tầng lựa chọn đích."
+        resolve: "Đồng bộ vòng đời giữa cache discovery và trạng thái circuit breaker: khi watch/poll registry báo một endpoint đã bị xóa hoặc unhealthy, loại bỏ ngay endpoint đó khỏi pool của load balancer và reset/dọn trạng thái circuit breaker cũ gắn với IP đó; ngược lại, cấu hình passive outlier detection trên từng endpoint để cắt lưu lượng ngay cả khi registry chưa kịp cập nhật."
+        knowledge: "Client chọn đích thường qua nhiều tầng lọc (danh sách discovery -> bộ lọc sức khỏe/zone -> circuit breaker -> connection pool). Nếu các tầng không chia sẻ tín hiệu cập nhật hoặc gắn trạng thái circuit breaker sai phạm vi (toàn service thay vì từng instance), lưu lượng vẫn có thể gặp lỗi kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhà cung cấp SaaS muốn dùng least-connections để chia tải giữa các backend, nhưng số kết nối không phản ánh chi phí xử lý từng request dài ngắn khác nhau; nhóm vận hành cần thiết kế phép đo hiệu quả tải."
+        resolve: "Bổ sung trọng số phản ánh chi phí xử lý thực tế bằng cách dùng thuật toán dựa trên độ trễ có trọng số (Peak EWMA), theo dõi độ sâu hàng đợi/CPU mà server trả về qua header tải (load feedback / ORCA), hoặc phân tách endpoint/pool riêng cho request nặng và request nhẹ để tránh các kết nối nhẹ làm nhiễu số đếm `least-connections`."
+        knowledge: "Thuật toán `least-connections` mặc định coi mỗi kết nối đang mở tiêu tốn tài nguyên như nhau. Khi thời gian và chi phí CPU của từng request chênh lệch lớn (ví dụ truy vấn ngắn vs xuất báo cáo), số kết nối mở không phản ánh đúng mức độ bão hòa của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng có session gắn với bộ nhớ trong mỗi instance, sau khi service discovery đổi endpoint giữa các lần gọi thì người dùng bị đăng xuất; nhóm kiến trúc phải xác định yêu cầu stateful session và cách định tuyến."
+        resolve: "Di chuyển trạng thái session ra ngoài bộ nhớ cục bộ của instance sang kho lưu trữ dùng chung phân tán (như Redis) hoặc dùng stateless token có chữ ký (JWT) để mọi backend đều xử lý được mọi request. Chỉ dùng sticky session (consistent hashing theo cookie/user ID) làm giải pháp chuyển tiếp ngắn hạn vì khi autoscaling/rebalance, một phần người dùng vẫn bị đổi instance."
+        knowledge: "Service discovery động giả định các backend là stateless và có thể thay thế lẫn nhau bất cứ lúc nào. Lưu session trong bộ nhớ tiến trình tạo ràng buộc trạng thái (stateful coupling), xung đột trực tiếp với cơ chế scale-in/out và cân bằng tải động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp chuyển nhiều dịch vụ sang cân bằng tải theo client, nhưng mỗi ứng dụng dùng thư viện discovery với chính sách chọn và timeout khác nhau; nhóm nền tảng cần xác định tiêu chuẩn vận hành và cách giám sát."
+        resolve: "Chuẩn hóa chính sách cân bằng tải, retry budget, timeout và telemetry bằng một SDK nền tảng dùng chung (bắt buộc qua thư viện nội bộ) hoặc chuyển toàn bộ trách nhiệm discovery, load balancing, retry và giám sát sang Envoy sidecar (Service Mesh) dùng cấu hình thống nhất. Thu thập metric chuẩn hóa (`upstream_rq_time`, `retry_count`, `endpoint_ejections`) tại tất cả client."
+        knowledge: "Client-side load balancing phân tán logic điều phối mạng vào từng dịch vụ, dễ gây phân mảnh hành vi (mỗi ngôn ngữ/phiên bản đặt timeout và retry khác nhau) làm khó chẩn đoán sự cố. Chuẩn hóa qua platform SDK hoặc out-of-process proxy giúp thực thi chính sách nhất quán toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 20
+    groupName: "Quản lý Cache, Watch resync, giảm chấn sự kiện và suy giảm an toàn"
+    cases:
+      - index: 0
+        situation: "Một client giữ cache 60 giây để giảm tải registry, nhưng service chỉ tồn tại vài chục giây do autoscaling và nhiều request đến địa chỉ đã bị thu hồi; nhóm SRE cần cân đối freshness và chi phí truy vấn."
+        resolve: "Chuyển từ cache poll TTL cố định 60 giây sang mô hình nhận sự kiện thay đổi thời gian thực (watch API, blocking queries hoặc xDS push) với độ trễ cập nhật dưới vài giây, đồng thời bắt buộc kết hợp passive eviction (gỡ ngay IP khỏi cache khi gặp `Connection refused`/lỗi kết nối) và graceful drain tối thiểu vài chục giây ở instance trước khi thu hồi."
+        knowledge: "TTL cache dài hơn vòng đời tối thiểu của instance tạo ra xác suất cao gọi vào địa chỉ đã bị thu hồi. Kết hợp cập nhật theo sự kiện (event-driven invalidation) và phản hồi lỗi tức thời tại client giải quyết bài toán freshness mà không gây bão polling lên registry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm ứng dụng sử dụng stale-while-revalidate cho danh sách endpoint khi registry lỗi, nhưng không biết khi nào endpoint cũ đã quá nguy hiểm để tiếp tục gọi; đội kiến trúc cần xác định giới hạn tuổi cache và điều kiện fallback."
+        resolve: "Thiết lập giới hạn tuổi tối đa cho dữ liệu stale (`max-stale`, ví dụ 5–15 phút tùy tốc độ thay đổi hạ tầng thực tế) kèm theo bộ lọc kiểm tra thụ động (loại endpoint lỗi liên tiếp khỏi tập stale đang dùng) và ngưỡng số lượng endpoint tối thiểu khả dụng. Nếu quá `max-stale` hoặc tỷ lệ lỗi kết nối vượt ngưỡng, ngắt circuit breaker và kích hoạt cảnh báo vận hành thay vì tiếp tục gọi mù quáng."
+        knowledge: "Stale-while-revalidate bảo vệ hệ thống khi control plane registry tạm mất kết nối, nhưng dữ liệu stale sẽ dần phân kỳ khỏi thực tế theo thời gian (IP cũ có thể bị cấp phát lại cho dịch vụ khác). Giới hạn `max-stale` và passive health check ngăn nguy cơ gọi nhầm workload hoặc kẹt vào danh sách chết hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Khi registry tạm ngừng hoạt động, các client mới khởi động không có cache còn các client đang chạy vẫn phục vụ bình thường; nhóm vận hành cần xây dựng khả năng khởi động trong chế độ suy giảm."
+        resolve: "Cấu hình client lưu snapshot danh sách endpoint hợp lệ gần nhất xuống đĩa/volume cục bộ (hoặc cung cấp seed list/bootstrap DNS dự phòng tại thời điểm triển khai) để client mới khởi động khi registry sập vẫn có tập đích ban đầu phục vụ ở chế độ suy giảm, đồng thời chạy luồng nền liên tục kết nối lại registry để cập nhật ngay khi control plane phục hồi."
+        knowledge: "Client chạy lâu giữ được trạng thái trong RAM nhưng client mới khởi động (cold start) phụ thuộc hoàn toàn vào kết nối đầu tiên tới registry. Persistent local snapshot hoặc danh sách bootstrap tĩnh là lưới an toàn giúp tránh tình trạng không thể scale-out hay restart ứng dụng lúc registry gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một client triển khai cơ chế watch danh sách instance từ registry, sau khi mất mạng rồi kết nối lại không nhận được một số thay đổi giữa chừng; nhóm phát triển cần xác định cách đồng bộ lại trạng thái đầy đủ."
+        resolve: "Khi kết nối watch khôi phục sau đứt mạng, client phải gửi kèm chỉ số phiên bản cuối cùng đã nhận (`resourceVersion` / `X-Consul-Index`); nếu phía server báo chỉ số quá cũ/mất lịch sử sự kiện (như lỗi `410 Gone` hoặc index nhỏ hơn) hoặc có bất kỳ dấu hiệu mất đồng bộ nào, client bắt buộc thực hiện một lần full-list resync để thay thế toàn bộ snapshot cục bộ trước khi mở lại luồng watch mới."
+        knowledge: "Luồng sự kiện tăng dần (incremental watch) giả định kết nối liên tục không bỏ sót sự kiện hoặc server giữ đủ cửa sổ lịch sử để phát lại. Sau gián đoạn mạng, full resync định kỳ và resync khi nối lại là cơ chế bắt buộc để loại bỏ sai lệch trạng thái tích lũy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống service discovery gửi sự kiện thay đổi endpoint liên tục khi hàng nghìn instance rollout, khiến client cập nhật connection pool quá thường xuyên; nhóm kỹ thuật cần giảm biến động mà vẫn phát hiện endpoint lỗi kịp thời."
+        resolve: "Áp dụng cơ chế gom nhóm/giảm chấn sự kiện (event coalescing / debouncing trong khoảng 200–500ms) ở control plane hoặc client watcher trước khi cập nhật cấu trúc định tuyến, đồng thời cập nhật connection pool theo kiểu gia tăng (incremental diff: chỉ thêm IP mới và rút IP cũ) thay vì phá hủy và khởi tạo lại toàn bộ pool. Riêng sự kiện loại bỏ instance lỗi vẫn phải được ưu tiên xử lý nhanh để bảo đảm độ tin cậy."
+        knowledge: "Khi hàng nghìn instance rollout đồng thời, từng thay đổi nhỏ lẻ tạo bão sự kiện watch gây thrashing CPU và đóng mở hàng loạt kết nối TCP. Gom sự kiện theo lô ngắn và cập nhật pool theo phần sai phân cân bằng giữa tốc độ phát hiện lỗi và sự ổn định của data plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 21
+    groupName: "Giám sát, truy vết endpoint, độ trễ critical path và quản trị vòng đời"
+    cases:
+      - index: 0
+        situation: "Đội SRE theo dõi registry uptime rất tốt nhưng tỷ lệ kết nối của người dùng tới endpoint khỏe lại thấp, do health check và client cache không nhất quán; cần thiết kế chỉ số đo đúng hành trình tìm và dùng dịch vụ."
+        resolve: "Bổ sung bộ chỉ số SLI phản ánh hành trình thực tế từ góc nhìn client thay vì chỉ đo uptime của tiến trình registry: tỷ lệ lỗi thiết lập kết nối (`dial/connect failure rate`), độ trễ đồng bộ thay đổi endpoint từ lúc instance hỏng đến lúc cache client loại bỏ (staleness lag), và tỷ lệ endpoint trong cache thực sự kết nối thành công. Gắn cảnh báo trực tiếp vào tỷ lệ lỗi kết nối đầu cuối của client."
+        knowledge: "Uptime của registry server chỉ đo khả năng sống của control plane, không phản ánh chất lượng dữ liệu discovery mà client đang dùng. Độ trễ đồng bộ cache hoặc health check lệch góc nhìn có thể làm giảm mạnh tỷ lệ thành công của request dù registry báo 100% khả dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống gửi request theo tên logic nhưng trace ứng dụng chỉ ghi hostname, khi sự cố xuất hiện không biết instance cụ thể nào đã xử lý; nhóm vận hành cần bổ sung khả năng truy vết endpoint được chọn."
+        resolve: "Cấu hình bộ cân bằng tải/client discovery gắn thêm thuộc tính ngữ cảnh thực tế của endpoint đã chọn (như `net.peer.ip`, `net.peer.port`, `service.instance.id`, `zone`) vào span của distributed trace và access log, đồng thời để instance đích phản hồi hoặc tự ghi `instance_id` vào span phía server. Nhờ đó đội vận hành truy vết chính xác máy nào xử lý request gây lỗi."
+        knowledge: "Theo dõi chỉ theo tên dịch vụ logic (logical hostname) làm mất dấu vị trí vật lý sau bước phân giải động. Trong kiến trúc nhiều instance biến động, kết hợp định danh instance thực tế vào trace/log là điều kiện tiên quyết để khoanh vùng lỗi cục bộ theo máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng tài chính gọi chéo nhiều microservice, mỗi bước tra registry riêng khiến thời gian phản hồi cộng dồn đáng kể; nhóm phát triển phải xác định vị trí cache và cách kiểm soát thời gian discovery trên critical path."
+        resolve: "Loại bỏ hoàn toàn các lời gọi đồng bộ tới registry ra khỏi critical path xử lý giao dịch tài chính: mọi bước gọi chéo chỉ đọc danh sách endpoint từ cache cục bộ trong RAM (được cập nhật bất đồng bộ bởi background watcher/poller hoặc sidecar xDS), pre-warm cache các dịch vụ phụ thuộc ngay lúc khởi động và tách riêng metric đo độ trễ tra cứu discovery."
+        knowledge: "Khi một giao dịch đi qua chuỗi N microservice, độ trễ đồng bộ của bước tra registry ở mỗi hop sẽ cộng dồn tuyến tính (fan-out latency amplification). Tách discovery thành luồng nền bất đồng bộ đưa thời gian chọn endpoint trên critical path xuống mức truy cập bộ nhớ nano/micro-giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội vận hành nhận cảnh báo tỷ lệ đăng ký thất bại tăng mạnh sau khi chuyển token registry, nhưng traffic đang chạy chưa lỗi vì client giữ danh sách cũ; cần xác định tín hiệu cảnh báo sớm trước khi cache cạn."
+        resolve: "Thiết lập cảnh báo sớm trực tiếp trên các chỉ số control plane: tỷ lệ lỗi đăng ký/gia hạn heartbeat (HTTP 401/403/5xx), tốc độ sụt giảm số lượng active lease theo dịch vụ và tuổi đồng bộ cache thành công gần nhất của client (`cache_last_sync_age`). Nhờ vậy phát hiện sự cố hết hạn/sai token ngay lập tức trước khi cache cũ cạn dần và làm sập traffic thật."
+        knowledge: "Client cache giúp che giấu lỗi control plane trong ngắn hạn nhưng tạo ra 'điểm mù' nguy hiểm: hệ thống data plane trông bình thường cho tới khi các instance scale/restart hoặc cache hết hạn đồng loạt. Giám sát tín hiệu control plane là cách duy nhất cảnh báo trước thảm họa trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp có nhiều bản ghi registry không còn chủ sở hữu sau khi nhóm sản phẩm giải thể, tạo nguy cơ client gọi sai API cũ; đội nền tảng cần thiết kế danh mục, quyền sở hữu và quy trình dọn đăng ký."
+        resolve: "Bắt buộc mọi bản đăng ký dịch vụ phải kèm metadata chủ sở hữu (`owner-team`, `service-catalog-id`, `repo`), tích hợp quy trình decommission dịch vụ vào CI/CD và công cụ quản trị tài sản để tự động thu hồi ACL token/bản đăng ký khi dự án giải thể, đồng thời định kỳ rà soát các bản ghi không có lưu lượng hoặc quá hạn xác nhận chủ sở hữu."
+        knowledge: "Bản ghi registry không được quản trị vòng đời tạo thành tài sản mồ côi (zombie services) làm phình catalog, gây nhầm lẫn cho lập trình viên mới và tiềm ẩn lỗ hổng bảo mật nếu IP/tên dịch vụ bị tái sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 22
+    groupName: "Bảo mật Service Discovery: xác thực đăng ký, mã hóa, phân tách môi trường và RBAC"
+    cases:
+      - index: 0
+        situation: "Một hệ thống thanh toán nhận instance mới đăng ký từ một máy chủ giả mạo có địa chỉ ngoài mạng tin cậy, client sau đó gửi dữ liệu nhạy cảm tới endpoint đó; nhóm bảo mật cần xác định quyền đăng ký và xác minh danh tính."
+        resolve: "Bắt buộc xác thực mạnh mọi yêu cầu đăng ký dịch vụ bằng mTLS hoặc token gắn chặt với danh tính workload hợp lệ (SPIFFE/IAM/Vault), giới hạn API ghi của registry chỉ mở trong dải mạng nội bộ tin cậy, và cấu hình cơ chế kiểm tra đối chiếu địa chỉ IP đăng ký phải khớp với IP nguồn xác thực hoặc CIDR cụm hợp lệ."
+        knowledge: "Nếu endpoint đăng ký của registry thiếu xác thực và kiểm tra nguồn, kẻ tấn công có thể thực hiện registration spoofing — tự đưa IP độc hại vào danh sách endpoint hợp lệ để đánh chặn dữ liệu nhạy cảm (Man-in-the-Middle ở tầng discovery)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp cho phép mọi tài khoản ứng dụng đọc toàn bộ registry, khiến service ít quyền cũng có thể liệt kê endpoint quản trị nội bộ; nhóm an ninh cần xác định phạm vi quyền đọc và phân tách tên dịch vụ."
+        resolve: "Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) cho quyền đọc discovery: tách nhóm dịch vụ quản trị nội bộ sang namespace/partition riêng, và chỉ cấp quyền đọc danh sách endpoint cho đúng các dịch vụ phụ thuộc cần thiết thay vì cho phép mọi tài khoản ứng dụng liệt kê toàn bộ catalog."
+        knowledge: "Quyền đọc không giới hạn trên service registry cho phép một dịch vụ ít đặc quyền bị xâm nhập thực hiện trinh sát (reconnaissance) toàn bộ cấu trúc hạ tầng, IP, cổng và dịch vụ quản trị nhạy cảm nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một registry Consul được truy cập qua HTTP không mã hóa trên mạng chung, kẻ quan sát có thể suy ra endpoint nội bộ và thông tin đăng ký; nhóm hạ tầng cần đánh giá đường truyền và mức bảo vệ phù hợp."
+        resolve: "Kích hoạt mã hóa TLS/HTTPS cho toàn bộ giao tiếp HTTP/RPC tới Consul agent/server, bật mã hóa tầng gossip (`encrypt` key cho Serf LAN/WAN), vô hiệu hóa cổng HTTP không mã hóa trên các interface mạng ngoài localhost và bắt buộc truyền ACL token qua kênh đã mã hóa."
+        knowledge: "Truyền thông tin discovery dạng văn bản thuần (plaintext HTTP) trên mạng dùng chung để lộ cấu trúc mạng, metadata dịch vụ và đặc biệt là ACL token/chìa khóa xác thực cho bất kỳ tác nhân nghe lén nào trên đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phát triển dùng cùng một định danh dịch vụ cho môi trường staging và production, một instance thử nghiệm vô tình được chọn cho giao dịch thật; nhóm kiến trúc cần phân tách namespace và quy tắc đăng ký."
+        resolve: "Triển khai các cụm registry tách biệt hoàn toàn cho staging và production (hoặc cô lập cứng bằng namespace/partition riêng kèm trust domain mTLS và ACL token không thể dùng chéo), đồng thời chặn định tuyến mạng ở tầng VPC/Firewall/NetworkPolicy giữa hai môi trường để dù cấu hình sai cũng không thể chọn nhầm instance thử nghiệm."
+        knowledge: "Dùng chung registry và định danh dịch vụ giữa môi trường kiểm thử và production tạo rủi ro nhiễm chéo (cross-environment contamination), nơi dữ liệu giao dịch thật có thể bị định tuyến sang node thử nghiệm thiếu bảo mật và không ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng Kubernetes có quyền cập nhật EndpointSlice của nhiều namespace ngoài phạm vi sở hữu, khi cấu hình sai đã trỏ traffic sang pod không đúng dịch vụ; nhóm bảo mật cần xem xét RBAC và phạm vi thay đổi."
+        resolve: "Thu hẹp quyền RBAC ngay lập tức: thu hồi `ClusterRole` cho phép ghi/sửa `endpointslices` hoặc `endpoints` khỏi tài khoản của ứng dụng; chỉ cấp quyền quản lý `EndpointSlice` cho control plane của Kubernetes hoặc controller hạ tầng được kiểm soát chặt chẽ, và giới hạn quyền của workload theo `Role`/`RoleBinding` trong đúng namespace sở hữu."
+        knowledge: "Quyền ghi vào tài nguyên `EndpointSlice`/`Endpoints` trong Kubernetes cho phép điều hướng tùy ý toàn bộ traffic gọi tới một Service sang bất kỳ địa chỉ IP nào (traffic hijacking). Đây là quyền đặc biệt nhạy cảm cần bảo vệ tương đương quyền mạng cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 23
+    groupName: "Kiểm soát truy cập metadata, vòng đời credential và cô lập đa thuê bao"
+    cases:
+      - index: 0
+        situation: "Một nhóm vận hành muốn kiểm tra endpoint còn khỏe bằng cách bỏ qua mTLS của service mesh, nhưng lựa chọn này tạo đường kết nối không qua kiểm soát; cần đánh giá ranh giới trust giữa health check và data plane."
+        resolve: "Không mở cổng miễn trừ mTLS chung trên data plane chỉ để phục vụ health check; thay vào đó sử dụng cơ chế probe tích hợp qua sidecar của service mesh (như probe rewriting trong Istio/Consul Connect), hoặc tách riêng một cổng sức khỏe nội bộ chỉ bind trên `localhost`/dải IP bộ kiểm tra và hoàn toàn không chia sẻ đường dẫn nghiệp vụ."
+        knowledge: "Cho phép bỏ qua mTLS trên cổng ứng dụng chính tạo ra cửa hậu (backdoor) vô hiệu hóa xác thực danh tính và mã hóa của service mesh. Ranh giới tin cậy (trust boundary) của health check phải được cô lập chặt khỏi kênh dữ liệu nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp gắn nhãn nhạy cảm về khách hàng vào metadata registry, một dashboard discovery hiển thị toàn bộ metadata cho người dùng không có quyền; nhóm phát triển cần phân loại thông tin được phép công bố."
+        resolve: "Loại bỏ toàn bộ dữ liệu khách hàng, thông tin định danh cá nhân (PII) và chi tiết kinh doanh nhạy cảm khỏi metadata của registry; chỉ lưu các thuộc tính kỹ thuật phục vụ định tuyến (như `version`, `zone`, `protocol`, `weight`). Đồng thời áp dụng kiểm soát truy cập (RBAC) và lọc trường thông tin trên dashboard/API discovery."
+        knowledge: "Service registry được thiết kế như danh bạ hạ tầng tối ưu cho phân phối diện rộng tới các client và công cụ vận hành, không phải kho dữ liệu bảo mật cho thông tin khách hàng. Đưa dữ liệu nhạy cảm vào metadata mở rộng bề mặt rò rỉ thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty cấp token lâu hạn cho các agent tự đăng ký dịch vụ, sau khi máy ảo bị xóa token vẫn hợp lệ và có thể tái sử dụng; đội vận hành cần thiết kế vòng đời credential cùng vòng đời instance."
+        resolve: "Thay thế token dài hạn bằng credential động có thời hạn ngắn gắn chặt với vòng đời của instance (ví dụ xác thực qua AWS/GCP instance identity document, Kubernetes ServiceAccount JWT hoặc Vault dynamic token tự động thu hồi khi VM/pod bị xóa). Thiết lập chính sách tự động thu hồi token khi phát hiện instance bị hủy hoặc không gia hạn."
+        knowledge: "Credential tĩnh dài hạn tách rời khỏi vòng đời hạ tầng khiến máy ảo sau khi thu hồi vẫn để lại khóa truy cập hợp lệ nếu bị rò rỉ trong snapshot, disk cũ hoặc log. Dynamic workload identity đảm bảo quyền đăng ký tự mất hiệu lực khi thực thể tính toán kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng đa tenant dùng registry chung để tìm endpoint, một lỗi bộ lọc tenant khiến client của doanh nghiệp A nhìn thấy dịch vụ riêng của doanh nghiệp B; nhóm bảo mật phải xác định kiểm soát phân vùng và thử nghiệm quyền."
+        resolve: "Áp dụng cô lập multi-tenant ngay tại lớp phân vùng và ủy quyền phía server (dùng Consul Admin Partitions/Namespaces hoặc cụm/bộ dữ liệu registry tách biệt kết hợp token gắn cứng với tenant ID ở phía server) thay vì dựa vào bộ lọc ở phía client hoặc tham số truy vấn không kiểm tra quyền. Bổ sung bài test tự động kiểm tra cô lập chéo giữa các tenant vào pipeline CI/CD."
+        knowledge: "Cô lập đa thuê bao (multi-tenancy) không an toàn nếu chỉ dựa vào bộ lọc logic ở tầng ứng dụng hoặc client vì một lỗi nhỏ sẽ làm lộ toàn bộ danh sách dịch vụ riêng tư giữa các khách hàng. Kiểm soát phân vùng phải được cưỡng chế tại ranh giới xác thực/dữ liệu của registry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 24
+    groupName: "Khả dụng đa vùng, phục hồi thảm họa và chuyển đổi cơ chế Discovery"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp triển khai registry ở hai vùng cloud để giảm điểm lỗi đơn, nhưng khi WAN chia cắt mỗi vùng có danh sách instance khác nhau; nhóm kiến trúc phải xác định mục tiêu nhất quán, hành vi ứng dụng và quy trình hòa giải."
+        resolve: "Triển khai mỗi vùng cloud một cụm registry độc lập để bảo đảm tự chủ cục bộ (AP/cục bộ hóa lỗi) và liên kết chúng qua cơ chế federation hoặc sao chép bất đồng bộ cho mục đích failover có kiểm soát; khi WAN bị chia cắt, cấu hình ứng dụng chỉ dựa vào endpoint nội vùng. Khi WAN nối lại, hòa giải danh sách dựa trên trạng thái heartbeat/lease thực tế của từng vùng thay vì ghi đè chéo dữ liệu cũ."
+        knowledge: "Trong mô hình phân tán đa vùng địa lý qua WAN không ổn định, cố gắng giữ đồng thuận mạnh (CP) xuyên vùng sẽ làm cả hai vùng ngừng ghi khi đứt WAN. Phân vùng tự chủ kết hợp cơ chế hòa giải dựa trên nguồn sự thật cục bộ là thiết kế bền vững nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trung tâm dữ liệu dùng registry dự phòng và health check chỉ tại vị trí trung tâm, nhưng khi đứt tuyến giữa hai chi nhánh, tình trạng phục vụ mà người dùng thấy khác với health check; đội SRE cần xem xét góc quan sát của discovery."
+        resolve: "Phân tán điểm quan sát kiểm tra sức khỏe về gần nơi lưu lượng xuất phát (đặt agent/prober cục bộ tại từng chi nhánh) kết hợp với cơ chế passive health check (outlier detection) ngay tại client/proxy ở chi nhánh đó. Khi tuyến WAN giữa chi nhánh và trung tâm gặp sự cố, client tại chi nhánh tự phát hiện và né endpoint không tiếp cận được thay vì tin vào trạng thái xanh từ prober trung tâm."
+        knowledge: "Khả dụng dịch vụ mang tính tương đối theo vị trí mạng (reachability from observer): một instance có thể khỏe khi nhìn từ prober ở trung tâm dữ liệu nhưng không thể kết nối từ chi nhánh do đứt tuyến trung gian. Discovery đa vùng cần kết hợp tín hiệu sức khỏe tại chỗ và phát hiện lỗi từ góc nhìn client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm hạ tầng chạy diễn tập mất toàn bộ registry, hệ thống cũ tiếp tục dùng cache còn các service mới không thể đăng ký; cần xác định tiêu chí RTO và khả năng phục vụ trong giai đoạn khôi phục."
+        resolve: "Xây dựng quy trình DR đáp ứng RTO bằng tự động hóa: sao lưu định kỳ snapshot trạng thái/ACL của registry sang vùng lưu trữ độc lập, chuẩn bị script IaC dựng lại cụm registry từ snapshot trong thời gian mục tiêu, đồng thời diễn tập khởi động ứng dụng ở chế độ suy giảm (dùng persistent local cache hoặc danh sách seed dự phòng) để không chặn hoàn toàn dịch vụ mới khi registry đang phục hồi."
+        knowledge: "Thất bại toàn phần control plane (total registry outage) ảnh hưởng khác nhau tới workload đang chạy (sống nhờ cache) và workload mới khởi động/scale-out (không đăng ký hoặc lấy danh sách ban đầu được). Tiêu chí RTO phải bao gồm cả thời gian dựng lại control plane và thời gian các agent tự đăng ký hội tụ lại trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng chuyển từ Consul sang Kubernetes Service từng nhóm nhỏ, nhưng trong giai đoạn song song hai nguồn trả danh sách backend không giống nhau; nhóm triển khai cần xác định nguồn chính và tiêu chí đối chiếu."
+        resolve: "Quy định một nguồn chân lý duy nhất (Single Source of Truth) cho mỗi dịch vụ trong từng giai đoạn di cư và dùng công cụ đồng bộ một chiều tự động (như Consul-K8s sync controller) thay vì cập nhật tay song song ở cả hai nơi. Thiết lập kịch bản kiểm tra đối chiếu tự động tỷ lệ sai lệch danh sách endpoint giữa Consul và EndpointSlice trước khi chuyển traffic client sang nguồn mới."
+        knowledge: "Duy trì hai nguồn discovery song song bằng thao tác rời rạc luôn dẫn đến drift (lệch dữ liệu) do độ trễ cập nhật và cơ chế health check khác nhau. Đồng bộ tự động một chiều kèm kiểm chứng đối chiếu giúp quá trình chuyển đổi từng phần diễn ra an toàn và có thể rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp muốn chuyển từ Eureka sang DNS cho dịch vụ có lịch autoscaling nhanh, nhưng một số client Java trước đây phụ thuộc metadata zone và trạng thái sức khỏe; nhóm kiến trúc phải đánh giá các chức năng discovery cần giữ."
+        resolve: "Không thay thế trực tiếp Eureka bằng DNS tĩnh truyền thống nếu workload autoscaling nhanh và client cần metadata zone/health tức thời; hãy chọn giải pháp thay thế giữ được các năng lực đó như Consul (dùng HTTP API hoặc DNS + Prepared Queries), Kubernetes Service/Mesh, hoặc giữ lớp client-side discovery nhận cập nhật qua xDS/registry API thay cho DNS thuần."
+        knowledge: "DNS tiêu chuẩn không hỗ trợ truyền tải metadata giàu ngữ nghĩa (như zone affinity, trọng số tùy biến, trạng thái `OUT_OF_SERVICE`) và bị giới hạn bởi cache TTL phân tầng khi autoscaling nhanh. Đánh mất các thuộc tính này khi bỏ Eureka sẽ làm suy giảm khả năng tối ưu vùng và tốc độ phản ứng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dự án đa cloud triển khai dịch vụ ở cả Kubernetes và máy ảo, mỗi môi trường dùng cơ chế discovery khác nhau khiến tên API trùng nhưng trỏ đến các phiên bản khác nhau; nhóm nền tảng cần thiết kế định danh xuyên môi trường."
+        resolve: "Thiết lập quy ước đặt tên và định danh chuẩn hóa xuyên môi trường (ví dụ `<service>.<version>.<env>.<domain>`) kết hợp một mặt phẳng điều khiển thống nhất (như Consul hoặc Service Mesh đa môi trường quản lý cả VM lẫn Kubernetes) hoặc tầng federation/API catalog trung tâm ánh xạ tên logic tới đúng phiên bản ở từng cụm cloud."
+        knowledge: "Khi hạ tầng đa cloud dùng các cơ chế discovery dị biệt (K8s DNS vs registry trên VM) mà thiếu quy chuẩn định danh toàn cục, sự trùng tên logic dễ dẫn đến định tuyến nhầm phiên bản giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 25
+    groupName: "Hợp đồng giao thức, trạng thái vai trò, Blue-Green và ngân sách thời gian phục hồi"
+    cases:
+      - index: 0
+        situation: "Hệ thống quản lý kho thêm một dịch vụ mới và thông báo endpoint qua registry, nhưng tài liệu API chưa công bố yêu cầu cổng và giao thức gRPC, khiến client gọi HTTP thất bại; nhóm tích hợp cần xác định hợp đồng discovery đủ thông tin."
+        resolve: "Mở rộng hợp đồng thông tin trong service registry bằng cách gắn đầy đủ metadata kỹ thuật bắt buộc khi đăng ký (`protocol: gRPC`, `port`, `tls: true`, `apiVersion`) — trong Kubernetes sử dụng trường `appProtocol: grpc` và đặt tên port chuẩn, trong Consul dùng `meta`/`tags` — đồng thời kiểm tra tương thích giao thức tự động trong pipeline trước khi cho client kết nối."
+        knowledge: "Chỉ biết địa chỉ IP là chưa đủ để kết nối thành công nếu thiếu thông tin về cổng, giao thức tầng ứng dụng (HTTP/1.1 vs HTTP/2 gRPC) và chế độ TLS. Hợp đồng service discovery hoàn chỉnh phải mô tả đủ bộ ba: vị trí (IP:port), giao thức và trạng thái sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống ngân hàng dùng health check thành công làm điều kiện cho dịch vụ được phát hiện, nhưng quyền truy cập theo vai trò lại chặn yêu cầu của một nhóm khách hàng; đội vận hành cần phân biệt khả dụng và ủy quyền ứng dụng."
+        resolve: "Phân tách rạch ròi giữa điều kiện discovery (instance sống, kết nối được và khỏe mạnh) với kiểm soát truy cập ứng dụng (xác thực OAuth2/JWT và phân quyền RBAC/OPA): giữ endpoint khỏe trong danh sách discovery bình thường và để lớp Gateway hoặc chính dịch vụ ngân hàng trả về lỗi `401/403` cho nhóm khách hàng không có quyền thay vì làm sai lệch tín hiệu health check."
+        knowledge: "Service discovery giải quyết bài toán định vị và khả dụng hạ tầng (availability/reachability), hoàn toàn khác với bài toán ủy quyền nghiệp vụ (authorization) theo danh tính người gọi. Trộn lẫn hai tầng này khiến lỗi phân quyền của một nhóm người dùng gây hiểu nhầm rằng hệ thống dịch vụ bị lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhà cung cấp trò chơi dùng registry để định tuyến người chơi vào server đang còn chỗ, nhưng thông tin dung lượng của mỗi server cập nhật chậm khiến client dồn vào máy đã đầy; nhóm thiết kế cần kết hợp trạng thái năng lực với dữ liệu discovery."
+        resolve: "Tách thông tin dung lượng biến động nhanh (số chỗ trống hiện tại) ra khỏi dữ liệu vị trí bán tĩnh của service registry: dùng registry để phát hiện danh sách game server khỏe, còn việc phân bổ người chơi giao cho một bộ matchmaking/allocator chuyên biệt nhận báo cáo tải thời gian thực (hoặc server chủ động kiểm tra chỗ trống/từ chối và cập nhật atomic slot counter trong kho dữ liệu tốc độ cao như Redis) để tránh hiệu ứng bầy đàn."
+        knowledge: "Service registry được tối ưu cho trạng thái thay đổi chậm hơn (vòng đời máy, health check) và thường dùng cache phía client. Đẩy trạng thái tải thay đổi từng mili-giây như số slot trống vào registry cache sẽ luôn bị trễ và gây dồn tải (thundering herd) vào máy vừa trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nền tảng dữ liệu có API trạng thái nhận request ghi chỉ trên instance leader, nhưng registry công bố cả leader và follower dưới cùng một tên; nhóm kiến trúc cần xác định metadata vai trò và điều kiện chọn endpoint."
+        resolve: "Gắn metadata vai trò (`role: leader` / `role: follower`) vào bản đăng ký khi bầu chọn leader (hoặc tách thành hai định danh dịch vụ riêng như `db-writer` và `db-reader` chỉ công bố leader/read-replica tương ứng), đồng thời cấu hình phía follower chủ động từ chối yêu cầu ghi kèm thông tin trỏ về leader hiện tại để client tự làm mới cache và thử lại an toàn trong cửa sổ chuyển giao leader."
+        knowledge: "Với các hệ thống có trạng thái theo mô hình leader-follower, vị trí leader có thể dịch chuyển sau failover. Dùng chung một tên dịch vụ mà không lọc theo vai trò sẽ gửi request ghi vào follower; ngay cả khi có lọc theo metadata, cơ chế từ chối và chuyển hướng ở tầng ứng dụng vẫn cần thiết trong khoảng trễ đồng bộ discovery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội giám sát muốn biết vì sao một người dùng cụ thể được điều hướng tới instance lỗi, nhưng log chỉ có trạng thái DNS/registry sau sự cố; nhóm vận hành phải xác định cách lưu lịch sử thay đổi endpoint và quyết định chọn đích."
+        resolve: "Lưu trữ lịch sử chuỗi sự kiện thay đổi trạng thái của registry/EndpointSlice và kết quả health check theo chuỗi thời gian (time-series/audit log), đồng thời cấu hình client/load balancer ghi lại quyết định chọn endpoint cụ thể (`chosen_endpoint_ip`, `cache_version/index`, `selection_reason`) vào access log và trace cho mỗi request lỗi hoặc theo tỷ lệ lấy mẫu."
+        knowledge: "Dữ liệu registry mặc định chỉ phản ánh ảnh chụp hiện tại (current state) chứ không lưu lịch sử biến động. Để điều tra hậu kiểm (post-mortem) lý do một request bị điều hướng tới node lỗi trong quá khứ, cần đồng bộ log quyết định chọn đích tại thời điểm phát sinh request với lịch sử thay đổi catalog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Doanh nghiệp thực hiện blue-green deployment và muốn chuyển tên logic của service sang cụm xanh, nhưng client giữ connection pool với cụm cũ trong nhiều giờ; nhóm triển khai phải đánh giá cache, kết nối lâu và điều kiện cắt traffic."
+        resolve: "Thực hiện cắt traffic blue-green ở tầng L7 proxy/API Gateway hỗ trợ chuyển trọng số tức thì thay vì chỉ đổi bản ghi DNS/tên logic sau cache, đồng thời áp đặt `maxConnectionLifetime` trên connection pool của client, hạ TTL cache trước khi chuyển đổi và phát tín hiệu đóng kết nối êm (`GOAWAY` cho HTTP/2 hoặc `Connection: close` cho HTTP/1.1) từ cụm blue sau khi hết thời gian giữ dự phòng rollback."
+        knowledge: "Trong triển khai blue-green, các kết nối keep-alive hoặc HTTP/2 đã mở trước thời điểm cắt tên logic sẽ tiếp tục bám vào cụm cũ cho tới khi đóng hoặc hết tuổi thọ tối đa. Do đó chuyển đổi tên discovery chỉ điều hướng được kết nối mới, cần kết hợp giới hạn tuổi kết nối và drain chủ động để rút sạch lưu lượng khỏi cụm cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng thương mại đặt mục tiêu tự phục hồi sau khi một instance hỏng trong 15 giây, nhưng tổng thời gian health check, deregister, cache và retry lớn hơn mục tiêu; đội SRE cần lập ngân sách thời gian phát hiện và chuyển endpoint."
+        resolve: "Lập ngân sách thời gian phục hồi (recovery latency budget) chi tiết dưới 15 giây: tách phục hồi đường dữ liệu nhanh (client passive outlier detection + `connectTimeout` 500ms–1s + 1–2 lần retry ngay sang endpoint khác hoàn tất trong ~2 giây) khỏi đường dọn dẹp control plane (chu kỳ health check 2s × 2 lần = 4s + watch push <2s + dọn pool <2s = ~8 giây), đồng thời loại bỏ cache TTL dài ở DNS/JVM trên đường gọi chính."
+        knowledge: "Thời gian tự phục hồi tổng thể (MTTR) của một sự cố endpoint là tổng cộng dồn theo chuỗi nối tiếp của thời gian phát hiện lỗi (interval × threshold), độ trễ đồng bộ registry/deregister, thời gian hết hạn cache ở client và timeout/retry kết nối. Để đạt SLO chặt chẽ như 15 giây, không thể chỉ dựa vào cơ chế poll chậm của registry mà phải kết hợp passive health check và watch event thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc OLAP hướng cột và nền tảng MergeTree"
+    questions:
+      - index: 0
+        question: "Đặc trưng nào khiến ClickHouse phù hợp với truy vấn OLAP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cập nhật liên tục nhiều bản ghi đơn lẻ"
+            explanation: "Sai vì ClickHouse tối ưu cho ghi nối tiếp theo lô và đọc phân tích, còn việc cập nhật nhiều bản ghi đơn lẻ gây mutation tốn kém."
+          - id: B
+            answer: "Khóa từng bản ghi trong giao dịch dài"
+            explanation: "Sai vì ClickHouse không thiết kế cho cơ chế khóa mức hàng trong các giao dịch OLTP kéo dài."
+          - id: C
+            answer: "Xác thực tuần tự từng giao dịch ghi"
+            explanation: "Sai vì mô hình OLAP của ClickHouse không dùng cơ chế xác thực tuần tự từng giao dịch như CSDL giao dịch."
+          - id: D
+            answer: "Quét và tổng hợp dữ liệu theo cột"
+            explanation: "Đúng vì lưu trữ hướng cột kết hợp xử lý vector hóa giúp quét nhanh lượng lớn dữ liệu và tính tổng hợp hiệu quả."
+        correctAnswerId: D
+      - index: 1
+        question: "Lưu trữ hướng cột giảm I/O trong truy vấn tổng hợp bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo khóa dòng riêng cho mọi điều kiện lọc"
+            explanation: "Sai vì lưu trữ hướng cột giảm I/O nhờ đọc đúng cột cần thiết chứ không phải tạo khóa dòng riêng cho mọi bộ lọc."
+          - id: B
+            answer: "Chỉ đọc những cột được truy vấn sử dụng"
+            explanation: "Đúng vì mỗi cột được lưu tách biệt trên đĩa nên truy vấn tổng hợp chỉ đọc các cột xuất hiện trong câu lệnh."
+          - id: C
+            answer: "Đọc nguyên bản ghi cho từng hàng dữ liệu"
+            explanation: "Sai vì đọc toàn bộ các cột của từng hàng là đặc trưng của lưu trữ hướng hàng, gây tốn I/O dư thừa."
+          - id: D
+            answer: "Đặt tất cả cột vào cùng trang dữ liệu"
+            explanation: "Sai vì gộp mọi cột vào cùng trang dữ liệu buộc hệ thống phải đọc cả những cột không dùng tới."
+        correctAnswerId: B
+      - index: 2
+        question: "Bảng chứa event được ghi nối tiếp và phân tích theo thời gian nên ưu tiên engine nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MergeTree để lưu và truy vấn sự kiện"
+            explanation: "Đúng vì MergeTree hỗ trợ sắp xếp theo khóa, phân vùng theo thời gian, nén cột và truy vấn phân tích tốc độ cao."
+          - id: B
+            answer: "Log để sắp xếp sự kiện theo khóa"
+            explanation: "Sai vì họ engine Log không hỗ trợ sắp xếp dữ liệu theo khóa, không có primary index hay phân vùng."
+          - id: C
+            answer: "Join để lưu sự kiện phân vùng"
+            explanation: "Sai vì Join engine dùng để giữ dữ liệu tra cứu trên bộ nhớ phục vụ phép nối bảng, không phải engine lưu trữ sự kiện phân vùng chính."
+          - id: D
+            answer: "Memory để lưu sự kiện lâu dài"
+            explanation: "Sai vì Memory chỉ lưu dữ liệu trên RAM và toàn bộ dữ liệu sẽ mất khi khởi động lại máy chủ."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong bảng MergeTree, ORDER BY (user_id, ts) chủ yếu điều khiển điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy tắc chia dữ liệu ra các shard mạng"
+            explanation: "Sai vì việc chia dữ liệu sang các shard mạng do sharding key của bảng Distributed quyết định, không phải ORDER BY."
+          - id: B
+            answer: "Ràng buộc duy nhất trên các bản ghi"
+            explanation: "Sai vì MergeTree cho phép nhiều hàng có cùng giá trị ORDER BY mà không áp đặt ràng buộc duy nhất."
+          - id: C
+            answer: "Thứ tự lưu các hàng trong từng part"
+            explanation: "Đúng vì ORDER BY quy định thứ tự vật lý của các hàng bên trong mỗi data part trên đĩa, làm cơ sở cho sparse index và nén dữ liệu."
+          - id: D
+            answer: "Tần suất sao chép part sang replica"
+            explanation: "Sai vì tần suất sao chép part do cơ chế replication với ClickHouse Keeper điều phối, không phụ thuộc ORDER BY."
+        correctAnswerId: C
+      - index: 4
+        question: "PARTITION BY toYYYYMM(event_date) tạo phân vùng theo kỳ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi ngày tạo một giá trị phân vùng"
+            explanation: "Sai vì hàm toYYYYMM gom dữ liệu theo năm-tháng (ví dụ 202611), không tách theo từng ngày như toYYYYMMDD."
+          - id: B
+            answer: "Mỗi tháng là một giá trị phân vùng"
+            explanation: "Đúng vì toYYYYMM trả về mã năm-tháng nên toàn bộ các ngày trong cùng một tháng được đưa vào chung một partition."
+          - id: C
+            answer: "Mỗi năm tạo một giá trị phân vùng"
+            explanation: "Sai vì phân vùng theo từng năm dùng hàm toYear(event_date), còn toYYYYMM chi tiết đến mức tháng."
+          - id: D
+            answer: "Mỗi giờ tạo một giá trị phân vùng"
+            explanation: "Sai vì toYYYYMM chỉ trích xuất phần năm và tháng từ ngày, không tạo phân vùng theo từng giờ."
+        correctAnswerId: B
+      - index: 5
+        question: "PRIMARY KEY của bảng MergeTree thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua granule nhờ sparse index"
+            explanation: "Đúng vì ClickHouse lưu primary index thưa (một mốc mỗi granule, mặc định 8192 hàng) giúp tìm nhị phân và bỏ qua các granule không khớp."
+          - id: B
+            answer: "Đồng bộ transaction trên mọi replica"
+            explanation: "Sai vì PRIMARY KEY trong MergeTree là cấu trúc chỉ mục cục bộ trong từng part, không điều phối transaction giữa các replica."
+          - id: C
+            answer: "Bảo đảm mọi bản ghi có khóa duy nhất"
+            explanation: "Sai vì PRIMARY KEY của MergeTree không kiểm tra tính duy nhất và vẫn cho phép chèn nhiều hàng trùng khóa."
+          - id: D
+            answer: "Phân phối dữ liệu đồng đều giữa shard"
+            explanation: "Sai vì phân phối dữ liệu giữa các shard do sharding key cấu hình ở tầng Distributed quyết định."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi nạp hàng triệu event, cách nào hạn chế tạo quá nhiều part nhỏ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia từng batch vào nhiều partition nhỏ"
+            explanation: "Sai vì tách thành nhiều partition nhỏ khiến mỗi batch INSERT tạo thêm nhiều part hơn ở từng partition."
+          - id: B
+            answer: "Gọi OPTIMIZE FINAL sau mọi INSERT"
+            explanation: "Sai vì gọi OPTIMIZE FINAL liên tục gây ép merge toàn bộ partition, tiêu tốn nặng CPU và disk I/O."
+          - id: C
+            answer: "Gộp bản ghi thành các batch INSERT lớn"
+            explanation: "Đúng vì mỗi câu INSERT vào MergeTree tạo ít nhất một part mới trên từng partition liên quan nên gom lô lớn giúp giảm đáng kể số part sinh ra."
+          - id: D
+            answer: "Thực hiện một INSERT cho từng bản ghi"
+            explanation: "Sai vì chèn từng bản ghi đơn lẻ tạo ra hàng loạt part nhỏ và nhanh chóng chạm ngưỡng Too many parts."
+        correctAnswerId: C
+      - index: 7
+        question: "Background merge của MergeTree thường thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hợp nhất các part để giảm phân mảnh"
+            explanation: "Đúng vì tiến trình nền của MergeTree liên tục gộp các part nhỏ thành part lớn hơn theo thứ tự ORDER BY để tối ưu đọc và giảm số tệp."
+          - id: B
+            answer: "Viết đè từng hàng ngay khi có UPDATE"
+            explanation: "Sai vì MergeTree quản lý các part bất biến (immutable), không ghi đè tại chỗ từng hàng khi có UPDATE."
+          - id: C
+            answer: "Chuyển mọi bảng sang định dạng hàng"
+            explanation: "Sai vì quá trình merge vẫn giữ nguyên định dạng lưu trữ hướng cột của từng part."
+          - id: D
+            answer: "Tự tạo replica cho mỗi part mới"
+            explanation: "Sai vì sao chép part sang replica do cơ chế replication của ReplicatedMergeTree thực hiện, không phải chức năng của background merge."
+        correctAnswerId: A
+      - index: 8
+        question: "Với ReplacingMergeTree, khi nào bản ghi cùng sorting key có thể được gộp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong merge nền hoặc khi đọc với FINAL"
+            explanation: "Đúng vì ReplacingMergeTree chỉ loại bỏ bản ghi trùng sorting key một cách bất đồng bộ lúc merge nền hoặc tổng hợp tạm thời khi truy vấn dùng FINAL."
+          - id: B
+            answer: "Ngay trước mọi INSERT bằng unique index"
+            explanation: "Sai vì MergeTree không kiểm tra unique index lúc INSERT; các bản ghi trùng vẫn được ghi vào part mới."
+          - id: C
+            answer: "Khi hệ thống chạy SELECT không FINAL"
+            explanation: "Sai vì SELECT thông thường không tự khử trùng các bản ghi cùng khóa nằm ở nhiều part khác nhau nếu chưa merge hoặc không có FINAL."
+          - id: D
+            answer: "Chỉ lúc thực hiện BACKUP bảng"
+            explanation: "Sai vì BACKUP chỉ sao lưu dữ liệu hiện có của bảng, không thực hiện khử trùng bản ghi theo logic ReplacingMergeTree."
+        correctAnswerId: A
+      - index: 9
+        question: "Vì sao PARTITION BY user_id với hàng triệu giá trị thường bất lợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc mọi dữ liệu vào một shard"
+            explanation: "Sai vì khóa phân vùng chỉ chia thư mục vật lý trong từng node chứ không ép dữ liệu dồn vào một shard mạng."
+          - id: B
+            answer: "Tăng số partition và part nhỏ"
+            explanation: "Đúng vì số giá trị riêng biệt quá lớn sẽ sinh ra hàng triệu partition và vô số part nhỏ, gây quá tải metadata và I/O."
+          - id: C
+            answer: "Ngăn mọi truy vấn dùng ORDER BY"
+            explanation: "Sai vì PARTITION BY và ORDER BY hoạt động độc lập, truy vấn vẫn tận dụng được sắp xếp theo ORDER BY trong từng part."
+          - id: D
+            answer: "Vô hiệu mọi hàm tổng hợp SQL"
+            explanation: "Sai vì hàm tổng hợp SQL vẫn chạy bình thường, chỉ bị chậm do phải mở và quét quá nhiều part rời rạc."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Khóa sắp xếp, PREWHERE và chỉ mục"
+    questions:
+      - index: 0
+        question: "Bảng ORDER BY (tenant_id, event_time) thường tận dụng thứ tự tốt nhất với truy vấn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lọc event_time không kèm tenant_id"
+            explanation: "Sai vì thiếu điều kiện trên cột đứng đầu tenant_id khiến primary index khó khoanh vùng dải granule hiệu quả."
+          - id: B
+            answer: "Chỉ sắp xếp theo event_time toàn bảng"
+            explanation: "Sai vì sắp xếp toàn bảng chỉ theo event_time không tận dụng được tiền tố tenant_id của khóa sắp xếp kép."
+          - id: C
+            answer: "Chỉ lọc các cột ngoài khóa ORDER BY"
+            explanation: "Sai vì các cột nằm ngoài ORDER BY không có mặt trong sparse primary index nên thường phải quét nhiều dữ liệu hơn."
+          - id: D
+            answer: "Lọc tenant_id và khoảng event_time"
+            explanation: "Đúng vì bộ lọc khớp tiền tố tenant_id rồi thu hẹp khoảng event_time cho phép primary index nhảy thẳng tới đúng dải granule cần đọc."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi chỉ lọc event_time trên ORDER BY (tenant_id, event_time), vấn đề nào dễ gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân vùng tự biến thành partition theo giờ"
+            explanation: "Sai vì khóa ORDER BY không tự động thay đổi cấu trúc PARTITION BY của bảng."
+          - id: B
+            answer: "Khóa sắp xếp bị chuyển thành khóa duy nhất"
+            explanation: "Sai vì việc thiếu cột đầu tiên trong điều kiện lọc không làm thay đổi tính chất không duy nhất của sorting key."
+          - id: C
+            answer: "ClickHouse tự tạo thêm index theo thời gian"
+            explanation: "Sai vì ClickHouse không tự sinh thêm primary index riêng cho event_time chỉ dựa trên truy vấn."
+          - id: D
+            answer: "Khó bỏ qua granule vì thiếu lọc tenant_id"
+            explanation: "Đúng vì tenant_id là cột đầu của sparse index; khi không lọc cột này, mỗi tenant nằm rải rác ở các khối khác nhau nên khó loại trừ granule theo event_time."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong ClickHouse, PREWHERE hữu ích nhất để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc sớm cột lọc để giảm I/O"
+            explanation: "Đúng vì PREWHERE đọc trước các cột trong biểu thức lọc để loại bỏ các granule không thỏa mãn, tránh đọc các cột nặng còn lại từ đĩa."
+          - id: B
+            answer: "Sắp xếp các part trước khi chạy SELECT"
+            explanation: "Sai vì thứ tự trong mỗi part đã cố định theo ORDER BY lúc ghi và merge, PREWHERE không sắp xếp lại part."
+          - id: C
+            answer: "Ghi lại mọi bản ghi trước khi lọc WHERE"
+            explanation: "Sai vì PREWHERE thực hiện lọc sớm ở bước đọc cột điều kiện trước phần còn lại của WHERE, không ghi lại bản ghi."
+          - id: D
+            answer: "Gộp các replica trước khi tính GROUP BY"
+            explanation: "Sai vì PREWHERE là tối ưu hóa đọc cục bộ trên từng part, không thực hiện gộp replica trước GROUP BY."
+        correctAnswerId: A
+      - index: 3
+        question: "Primary index dạng sparse của MergeTree chỉ trực tiếp tới đơn vị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từng truy vấn SQL trong query log"
+            explanation: "Sai vì query log lưu lịch sử thực thi câu lệnh, không liên quan đến cấu trúc trỏ của primary index trong MergeTree."
+          - id: B
+            answer: "Từng hàng của mọi part chưa sắp xếp"
+            explanation: "Sai vì MergeTree luôn sắp xếp các hàng trong part theo ORDER BY và không đánh chỉ mục tới từng hàng đơn lẻ."
+          - id: C
+            answer: "Các mốc granule trong dữ liệu đã sắp xếp"
+            explanation: "Đúng vì mỗi mục trong tệp `primary.idx` lưu giá trị khóa tại đầu mỗi granule (mặc định 8192 hàng) trong dữ liệu đã sắp xếp."
+          - id: D
+            answer: "Từng shard trong cả cụm phân tán"
+            explanation: "Sai vì primary index nằm cục bộ bên trong từng data part trên một node, không trỏ tới các shard phân tán."
+        correctAnswerId: C
+      - index: 4
+        question: "Data-skipping index được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay toàn bộ ORDER BY bằng hash index"
+            explanation: "Sai vì data-skipping index chỉ bổ sung metadata phụ trợ trên part hiện có, không thay thế khóa sắp xếp vật lý ORDER BY."
+          - id: B
+            answer: "Tự động phân phối bảng sang nhiều nút"
+            explanation: "Sai vì phân phối dữ liệu qua nhiều nút là nhiệm vụ của bảng Distributed và sharding key."
+          - id: C
+            answer: "Áp ràng buộc UNIQUE lên cột được chọn"
+            explanation: "Sai vì data-skipping index (như minmax, set, bloom_filter) dùng để tăng tốc lọc dữ liệu, không tạo ràng buộc UNIQUE."
+          - id: D
+            answer: "Bỏ qua block có metadata loại trừ điều kiện lọc"
+            explanation: "Đúng vì chỉ mục này lưu tóm tắt giá trị theo từng nhóm granule, giúp truy vấn bỏ qua ngay các block chắc chắn không chứa giá trị cần lọc."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "SQL tổng hợp và Materialized View"
+    questions:
+      - index: 0
+        question: "Muốn tính tổng doanh thu chỉ cho status='paid', biểu thức nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`sum(amount, status = 'paid')`"
+            explanation: "Sai vì hàm `sum()` chuẩn chỉ nhận một đối số biểu thức cần cộng, không nhận điều kiện lọc làm đối số thứ hai."
+          - id: B
+            answer: "`sumIf(amount, status = 'paid')`"
+            explanation: "Đúng vì combinator `-If` của ClickHouse dùng cú pháp `sumIf(expr, cond)`, đặt giá trị cần cộng trước và điều kiện lọc sau."
+          - id: C
+            answer: "`sumIf(status = 'paid', amount)`"
+            explanation: "Sai vì đảo ngược thứ tự tham số: đối số đầu phải là giá trị số cần tính tổng và đối số thứ hai mới là điều kiện boolean."
+          - id: D
+            answer: "`sumWhere(amount, status = 'paid')`"
+            explanation: "Sai vì ClickHouse không có hàm `sumWhere`; phép tổng hợp có điều kiện dùng hậu tố `-If` hoặc mệnh đề `FILTER (WHERE ...)`."
+        correctAnswerId: B
+      - index: 1
+        question: "Lọc nhóm có SUM(amount) > 1000 sau GROUP BY dùng mệnh đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`HAVING sum(amount) > 1000`"
+            explanation: "Đúng vì HAVING được đánh giá sau bước GROUP BY để lọc trên kết quả các hàm tổng hợp như `sum(amount)`."
+          - id: B
+            answer: "`WHERE sum(amount) > 1000`"
+            explanation: "Sai vì WHERE chạy trước GROUP BY trên từng hàng đơn lẻ nên không thể tham chiếu giá trị tổng hợp theo nhóm."
+          - id: C
+            answer: "`PREWHERE sum(amount) > 1000`"
+            explanation: "Sai vì PREWHERE dùng để lọc sớm từng hàng ở mức cột trước GROUP BY, không áp dụng cho biểu thức tổng hợp nhóm."
+          - id: D
+            answer: "`ORDER BY sum(amount) > 1000`"
+            explanation: "Sai vì ORDER BY chỉ sắp xếp thứ tự hàng đầu ra chứ không loại bỏ các nhóm không đạt điều kiện."
+        correctAnswerId: A
+      - index: 2
+        question: "Cần đếm user_id khác nhau một cách chính xác, nên chọn hàm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `uniqHLL12` để đếm chính xác"
+            explanation: "Sai vì `uniqHLL12` dùng thuật toán xấp xỉ HyperLogLog nên chỉ cho kết quả ước lượng để tiết kiệm RAM."
+          - id: B
+            answer: "Dùng `uniq` để đếm chính xác"
+            explanation: "Sai vì `uniq` sử dụng thuật toán ước lượng adaptive sampling, nhanh và ít RAM nhưng không đảm bảo chính xác tuyệt đối."
+          - id: C
+            answer: "Dùng `uniqExact` để đếm chính xác"
+            explanation: "Đúng vì `uniqExact` lưu tập hợp giá trị chính xác để trả về số lượng phần tử khác nhau không có sai số."
+          - id: D
+            answer: "Dùng `uniqCombined` để đếm chính xác"
+            explanation: "Sai vì `uniqCombined` là hàm đếm ước lượng kết hợp nhiều cấu trúc dữ liệu, không cho kết quả chính xác tuyệt đối ở tập lớn."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn GROUP BY mỗi giờ từ event_time, hàm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`toStartOfHour(event_time)`"
+            explanation: "Đúng vì `toStartOfHour(event_time)` làm tròn mốc thời gian xuống đầu giờ tương ứng, tạo khóa gom nhóm theo từng giờ."
+          - id: B
+            answer: "`toStartOfWeek(event_time)`"
+            explanation: "Sai vì `toStartOfWeek` làm tròn mốc thời gian về ngày đầu tuần, làm mất chi tiết theo giờ."
+          - id: C
+            answer: "`toStartOfMonth(event_time)`"
+            explanation: "Sai vì `toStartOfMonth` gom toàn bộ sự kiện trong cùng tháng về ngày mùng 1 của tháng đó."
+          - id: D
+            answer: "`toStartOfDay(event_time)`"
+            explanation: "Sai vì `toStartOfDay` cắt thời gian xuống 00:00:00 của ngày, chỉ phù hợp khi thống kê theo ngày."
+        correctAnswerId: A
+      - index: 4
+        question: "Materialized view thông thường cập nhật từ bảng nguồn vào lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi người dùng SELECT trực tiếp bảng nguồn"
+            explanation: "Sai vì materialized view thông thường không tính lại từ đầu mỗi khi có truy vấn SELECT bảng nguồn."
+          - id: B
+            answer: "Khi mọi part cũ hoàn tất backup định kỳ"
+            explanation: "Sai vì quá trình sao lưu định kỳ không phải tác nhân kích hoạt cập nhật dữ liệu cho materialized view."
+          - id: C
+            answer: "Khi cluster chủ động cân bằng các shard"
+            explanation: "Sai vì việc cân bằng shard không tự động chạy câu truy vấn chuyển đổi dữ liệu của materialized view."
+          - id: D
+            answer: "Khi dữ liệu được INSERT vào bảng nguồn"
+            explanation: "Đúng vì materialized view hoạt động như một insert trigger: mỗi khối dữ liệu được INSERT vào bảng nguồn sẽ chạy câu SELECT của view và ghi vào bảng đích."
+        correctAnswerId: D
+      - index: 5
+        question: "Materialized view vào AggregatingMergeTree nên kết hợp hàm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`sum` khi ghi và `sumIf` khi đọc"
+            explanation: "Sai vì ghi bằng `sum` chỉ tạo giá trị số thông thường, không lưu được trạng thái trung gian `AggregateFunction` để gộp tiếp khi merge."
+          - id: B
+            answer: "`sumState` khi ghi và `sumMerge` khi đọc"
+            explanation: "Đúng vì hậu tố `-State` xuất ra trạng thái tổng hợp nhị phân để lưu trong AggregatingMergeTree, còn `-Merge` hợp nhất các trạng thái đó khi SELECT."
+          - id: C
+            answer: "`count` khi ghi và `countIf` khi đọc"
+            explanation: "Sai vì `count` trả về số nguyên đã chốt và `countIf` không đọc được kiểu cột trạng thái `AggregateFunction`."
+          - id: D
+            answer: "`avg` khi ghi và `avgIf` khi đọc"
+            explanation: "Sai vì `avg` không tạo trạng thái trung gian gồm tổng và số lượng nên không thể gộp chính xác lại về sau."
+        correctAnswerId: B
+      - index: 6
+        question: "SummingMergeTree có tính chất nào khi merge hàng cùng sorting key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu từng trạng thái aggregate chưa gộp"
+            explanation: "Sai vì lưu và hợp nhất trạng thái nhị phân của hàm tổng hợp là cơ chế của AggregatingMergeTree, không phải SummingMergeTree."
+          - id: B
+            answer: "Đếm chính xác giá trị string khác nhau"
+            explanation: "Sai vì SummingMergeTree không hỗ trợ đếm chuỗi khác nhau khi merge; việc cộng gộp chỉ áp dụng cho các cột số."
+          - id: C
+            answer: "Giữ bản ghi mới nhất theo cột version"
+            explanation: "Sai vì giữ bản ghi mới nhất theo cột version là hành vi của ReplacingMergeTree."
+          - id: D
+            answer: "Cộng các cột số được cấu hình để gộp"
+            explanation: "Đúng vì khi merge các hàng có cùng sorting key, SummingMergeTree cộng dồn giá trị của các cột số được chỉ định thành một hàng."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Nạp dữ liệu, kiểu cột, nén và TTL"
+    questions:
+      - index: 0
+        question: "Câu SQL nào hợp lý để chuyển dữ liệu từ staging sang fact_events?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`INSERT INTO fact_events SELECT ... FROM staging`"
+            explanation: "Đúng vì `INSERT INTO target SELECT ... FROM staging` là cú pháp chuẩn để biến đổi và nạp dữ liệu từ bảng tạm sang bảng đích trong ClickHouse."
+          - id: B
+            answer: "`DELETE FROM fact_events SELECT ... FROM staging`"
+            explanation: "Sai vì DELETE dùng để xóa bản ghi khỏi bảng chứ không chèn dữ liệu từ bảng staging."
+          - id: C
+            answer: "`CREATE fact_events SELECT ... FROM staging`"
+            explanation: "Sai vì cú pháp tạo bảng mới từ kết quả SELECT phải là `CREATE TABLE ... AS SELECT`, không dùng cho bảng đã tồn tại."
+          - id: D
+            answer: "`UPDATE fact_events SELECT ... FROM staging`"
+            explanation: "Sai vì UPDATE dùng để sửa bản ghi hiện hữu qua mutation, không dùng để đổ dữ liệu mới từ bảng staging."
+        correctAnswerId: A
+      - index: 1
+        question: "Dạng input nào phù hợp để nạp mỗi object JSON trên một dòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JSONCompactEachRow` cho object JSON từng dòng"
+            explanation: "Sai vì `JSONCompactEachRow` kỳ vọng mỗi dòng là một mảng giá trị JSON theo thứ tự cột chứ không phải object `{...}`."
+          - id: B
+            answer: "`JSONColumns` cho object JSON từng dòng"
+            explanation: "Sai vì `JSONColumns` đọc dữ liệu theo định dạng cột (mỗi trường là một mảng toàn bộ giá trị), không phải từng object mỗi dòng."
+          - id: C
+            answer: "`JSONEachRow` cho object JSON từng dòng"
+            explanation: "Đúng vì `JSONEachRow` đọc mỗi dòng là một JSON object độc lập và ánh xạ trực tiếp tên khóa vào tên cột của bảng."
+          - id: D
+            answer: "`JSON` cho object JSON từng dòng"
+            explanation: "Sai vì định dạng `JSON` là định dạng đầu ra có metadata `meta`, `data`, `rows`, không dùng để nạp trực tiếp các dòng object JSON."
+        correctAnswerId: C
+      - index: 2
+        question: "Dữ liệu đến thành nhiều INSERT rất nhỏ; cơ chế nào giúp gom trước khi ghi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật FINAL cho mọi truy vấn đọc bảng"
+            explanation: "Sai vì FINAL chỉ tác động đến việc gộp dữ liệu lúc đọc SELECT, không gom các lệnh INSERT nhỏ."
+          - id: B
+            answer: "Bật optimize_on_insert để tạo shard"
+            explanation: "Sai vì `optimize_on_insert` không tạo shard mới và cũng không gom nhiều request INSERT rời rạc từ client thành một lô lớn."
+          - id: C
+            answer: "Bật async_insert để gom lệnh ghi"
+            explanation: "Đúng vì `async_insert = 1` cho phép server gom các yêu cầu INSERT nhỏ vào bộ đệm trong bộ nhớ rồi xả xuống đĩa thành một part lớn."
+          - id: D
+            answer: "Bật JOIN cho mỗi thao tác INSERT"
+            explanation: "Sai vì JOIN là phép nối bảng khi truy vấn, không phải cơ chế gom batch khi ghi."
+        correctAnswerId: C
+      - index: 3
+        question: "LowCardinality(String) thường hiệu quả nhất cho loại cột nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cột payload JSON hầu như luôn khác nhau"
+            explanation: "Sai vì payload JSON có độ đa dạng giá trị cực cao; dùng LowCardinality sẽ làm phình từ điển và giảm hiệu năng."
+          - id: B
+            answer: "Cột chuỗi lặp nhiều giá trị như country"
+            explanation: "Đúng vì LowCardinality mã hóa giá trị lặp lại nhiều qua bảng từ điển nhỏ gọn, tiết kiệm RAM và tăng tốc lọc hoặc GROUP BY."
+          - id: C
+            answer: "Cột UUID gần như mỗi dòng một giá trị"
+            explanation: "Sai vì UUID có số lượng giá trị phân biệt rất lớn, không hưởng lợi từ nén từ điển mà còn tốn thêm chi phí tra cứu."
+          - id: D
+            answer: "Cột timestamp tăng liên tục từng mili giây"
+            explanation: "Sai vì timestamp tăng liên tục có cardinality rất cao, phù hợp với kiểu DateTime64 và codec như Delta hoặc DoubleDelta hơn."
+        correctAnswerId: B
+      - index: 4
+        question: "TTL trên MergeTree có thể xử lý dữ liệu cũ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động thêm khóa duy nhất theo thời gian"
+            explanation: "Sai vì TTL quản lý vòng đời dữ liệu theo mốc thời gian, không liên quan đến tạo khóa duy nhất."
+          - id: B
+            answer: "Tự động thay mọi SQL bằng phép tổng hợp"
+            explanation: "Sai vì dù TTL hỗ trợ `GROUP BY` để cuộn dữ liệu cũ, nó không tự thay thế toàn bộ câu truy vấn SQL của người dùng."
+          - id: C
+            answer: "Tự động tạo bản sao mới cho mỗi truy vấn"
+            explanation: "Sai vì TTL xử lý dọn dẹp hoặc di chuyển dữ liệu trên đĩa theo tuổi, không nhân bản dữ liệu theo mỗi truy vấn."
+          - id: D
+            answer: "Tự động xóa hoặc chuyển dữ liệu khi đủ tuổi"
+            explanation: "Đúng vì mệnh đề TTL cho phép tự động xóa dữ liệu hết hạn (`TTL ... DELETE`) hoặc chuyển sang tầng lưu trữ khác (`TTL ... TO VOLUME`)."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi khai báo CODEC(ZSTD) cho cột, đánh đổi chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số shard nhưng tăng khóa giao dịch"
+            explanation: "Sai vì codec nén cột chỉ ảnh hưởng đến cách nén block dữ liệu trên đĩa, không thay đổi số shard hay khóa giao dịch."
+          - id: B
+            answer: "Tăng tính duy nhất nhưng giảm tốc độ JOIN"
+            explanation: "Sai vì thuật toán nén ZSTD không làm thay đổi tính duy nhất dữ liệu hay trực tiếp điều khiển cơ chế JOIN."
+          - id: C
+            answer: "Giảm số partition nhưng tăng phí replication"
+            explanation: "Sai vì codec nén tác động ở mức từng cột trong part chứ không làm giảm số lượng partition hay tăng phí replication."
+          - id: D
+            answer: "Tiết kiệm dung lượng nhưng tốn CPU nén và giải nén"
+            explanation: "Đúng vì ZSTD đạt tỷ lệ nén cao hơn LZ4 giúp giảm dung lượng đĩa và I/O, đổi lại tốn thêm chu kỳ CPU khi ghi nén và đọc giải nén."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Giám sát, nhân bản, phân mảnh và vận hành"
+    questions:
+      - index: 0
+        question: "Muốn tìm bảng có nhiều active parts, nên kiểm tra nguồn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảng hệ thống `system.users`"
+            explanation: "Sai vì `system.users` chỉ chứa thông tin danh sách tài khoản người dùng đã cấu hình trên hệ thống."
+          - id: B
+            answer: "Bảng hệ thống `system.parts`"
+            explanation: "Đúng vì `system.parts` lưu metadata chi tiết của từng data part (gồm cột `active`, bảng, partition, số hàng và dung lượng) giúp đếm active parts."
+          - id: C
+            answer: "Bảng hệ thống `system.roles`"
+            explanation: "Sai vì `system.roles` chứa thông tin các vai trò phân quyền (RBAC), không lưu thông tin vật lý của part."
+          - id: D
+            answer: "Bảng hệ thống `system.settings`"
+            explanation: "Sai vì `system.settings` liệt kê các tham số cấu hình phiên làm việc hiện tại của ClickHouse."
+        correctAnswerId: B
+      - index: 1
+        question: "Nguồn nào hữu ích để phân tích thời gian và số hàng đọc của truy vấn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`system.columns` sau khi log được ghi"
+            explanation: "Sai vì `system.columns` chỉ mô tả cấu trúc cột và dung lượng lưu trữ của các bảng, không ghi lại lịch sử chạy truy vấn."
+          - id: B
+            answer: "`system.clusters` sau khi log được ghi"
+            explanation: "Sai vì `system.clusters` chỉ liệt kê cấu hình các cụm shard và replica trong hệ thống."
+          - id: C
+            answer: "`system.tables` sau khi log được ghi"
+            explanation: "Sai vì `system.tables` cung cấp thông tin định nghĩa và thống kê tổng quan của bảng, không lưu thời gian chạy từng câu query."
+          - id: D
+            answer: "`system.query_log` sau khi log được ghi"
+            explanation: "Đúng vì `system.query_log` ghi nhận từng truy vấn đã chạy kèm `query_duration_ms`, `read_rows`, `read_bytes` và mức dùng bộ nhớ."
+        correctAnswerId: D
+      - index: 2
+        question: "Trước khi tối ưu truy vấn, cách nào xem việc dùng index?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy `SYSTEM FLUSH LOGS` trên truy vấn"
+            explanation: "Sai vì `SYSTEM FLUSH LOGS` chỉ đẩy bộ đệm log hệ thống xuống đĩa, không phân tích kế hoạch chọn index của câu SELECT."
+          - id: B
+            answer: "Chạy `BACKUP TABLE` trên truy vấn"
+            explanation: "Sai vì `BACKUP TABLE` dùng để sao lưu dữ liệu bảng, không kiểm tra cách dùng index của truy vấn."
+          - id: C
+            answer: "Chạy `EXPLAIN indexes = 1` trên truy vấn"
+            explanation: "Đúng vì `EXPLAIN indexes = 1` hiển thị kế hoạch thực thi kèm số lượng parts, granules và skipping index được chọn hoặc bỏ qua."
+          - id: D
+            answer: "Chạy `OPTIMIZE TABLE FINAL` trên truy vấn"
+            explanation: "Sai vì `OPTIMIZE TABLE FINAL` kích hoạt thao tác hợp nhất part trên đĩa, không phải công cụ phân tích kế hoạch truy vấn."
+        correctAnswerId: C
+      - index: 3
+        question: "ReplicatedMergeTree phối hợp ClickHouse Keeper để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực hiện khóa giao dịch trên từng row"
+            explanation: "Sai vì ClickHouse Keeper phối hợp metadata phân tán ở mức part và DDL, không dùng để khóa giao dịch từng row."
+          - id: B
+            answer: "Phối hợp sao chép part giữa replica"
+            explanation: "Đúng vì ReplicatedMergeTree dùng ClickHouse Keeper lưu nhật ký nhân bản và hàng đợi tác vụ để các replica tải đúng các part mới hoặc part đã merge."
+          - id: C
+            answer: "Tự động chọn khóa sắp xếp cho bảng"
+            explanation: "Sai vì khóa sắp xếp ORDER BY phải được định nghĩa cố định khi tạo bảng, Keeper không tự chọn khóa này."
+          - id: D
+            answer: "Tự động chia bảng thành các shard mới"
+            explanation: "Sai vì ClickHouse Keeper đảm bảo đồng bộ giữa các replica trong cùng một shard, không tự động chia bảng thành thêm shard mới."
+        correctAnswerId: B
+      - index: 4
+        question: "Đối với bảng Distributed, vai trò chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nén mỗi cột của bảng theo mã hóa ZSTD"
+            explanation: "Sai vì nén cột là trách nhiệm của bảng MergeTree cục bộ bên dưới, bảng Distributed không lưu dữ liệu nén cột."
+          - id: B
+            answer: "Định tuyến truy vấn qua các shard cấu hình"
+            explanation: "Đúng vì bảng Distributed đóng vai trò lớp định tuyến logic: phân tán truy vấn tới các shard cấu hình rồi gộp kết quả trả về client."
+          - id: C
+            answer: "Lưu tất cả part trên một nút duy nhất"
+            explanation: "Sai vì bảng Distributed không lưu giữ trực tiếp các part dữ liệu lâu dài (ngoại trừ thư mục đệm tạm khi chèn bất đồng bộ)."
+          - id: D
+            answer: "Xác thực khóa duy nhất cho mỗi hàng"
+            explanation: "Sai vì bảng Distributed không thực hiện kiểm tra hay xác thực khóa duy nhất trên toàn cụm."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi chọn sharding key cho event lớn, ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân bố tải đều và ổn định theo khóa"
+            explanation: "Đúng vì sharding key phân tán đều (ví dụ hàm băm theo `user_id`) giúp tránh điểm nóng và tận dụng song song cả cụm."
+          - id: B
+            answer: "Bảo đảm sort key luôn bằng shard key"
+            explanation: "Sai vì sort key và sharding key phục vụ mục đích khác nhau; không có yêu cầu bắt buộc hai khóa này phải trùng nhau."
+          - id: C
+            answer: "Tạo nhiều partition nhất trên một nút"
+            explanation: "Sai vì dồn nhiều partition lên một nút làm mất cân bằng tải và không tận dụng được nhiều shard."
+          - id: D
+            answer: "Dồn mọi event mới vào shard đầu tiên"
+            explanation: "Sai vì đẩy mọi event mới về shard đầu tiên gây nghẽn ghi và lệch dung lượng nghiêm trọng trên một node."
+        correctAnswerId: A
+      - index: 6
+        question: "Để có thể khôi phục sau lỗi mất dữ liệu, cần chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng số partition để tránh mất dữ liệu"
+            explanation: "Sai vì tăng số partition chỉ ảnh hưởng cách chia dữ liệu trên đĩa, không bảo vệ trước sự cố xóa nhầm hoặc hỏng phần cứng."
+          - id: B
+            answer: "Chỉ bật optimize_on_insert khi ghi bảng"
+            explanation: "Sai vì `optimize_on_insert` không tạo bản sao dự phòng bên ngoài để phục hồi khi mất dữ liệu."
+          - id: C
+            answer: "Backup định kỳ và thử restore từ bản sao"
+            explanation: "Đúng vì replication không chống lại thao tác xóa nhầm truyền sang mọi bản sao nên cần sao lưu định kỳ ra nơi tách biệt và kiểm thử quy trình restore."
+          - id: D
+            answer: "Chỉ dùng replication và bỏ mọi backup"
+            explanation: "Sai vì các thao tác DROP hoặc xóa nhầm có thể đồng bộ nhanh sang mọi replica nếu chỉ dựa vào replication mà không có backup độc lập."
+        correctAnswerId: C
+      - index: 7
+        question: "Tại sao không nên chạy OPTIMIZE TABLE ... FINAL sau mỗi INSERT?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì tự tạo nhiều shard ngoài cấu hình cluster"
+            explanation: "Sai vì lệnh OPTIMIZE chỉ hợp nhất các part trong cùng bảng cục bộ, không tự sinh thêm shard."
+          - id: B
+            answer: "Vì vô hiệu hoàn toàn chỉ mục của MergeTree"
+            explanation: "Sai vì quá trình merge còn xây dựng lại chỉ mục gọn gàng hơn chứ không vô hiệu hóa index của MergeTree."
+          - id: C
+            answer: "Vì ép merge lớn và tiêu tốn tài nguyên"
+            explanation: "Đúng vì OPTIMIZE FINAL ép đọc lại và ghi mới toàn bộ dữ liệu trong partition ngay lập tức, gây bão I/O đĩa, CPU và làm chậm các truy vấn đang chạy."
+          - id: D
+            answer: "Vì tự xóa toàn bộ part chưa được replicated"
+            explanation: "Sai vì OPTIMIZE tiến hành hợp nhất dữ liệu thành part lớn hơn chứ không tự ý xóa bỏ dữ liệu chưa được replicate."
+        correctAnswerId: C

@@ -1,0 +1,715 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Flyway và vòng đời Schema Migration"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích schema migration là gì và vì sao ứng dụng cần quản lý thay đổi cơ sở dữ liệu theo phiên bản?"
+        knowledge: "Khái niệm Schema Migration (Database-as-Code): coi mọi thay đổi cấu trúc và dữ liệu nền tảng của cơ sở dữ liệu như mã nguồn có phiên bản, thực thi tuần tự và có thể lặp lại; giúp đồng bộ chính xác trạng thái schema với phiên bản mã nguồn ứng dụng qua mọi môi trường (local, CI, staging, production) và lưu lại dấu vết kiểm toán đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt việc thay đổi schema bằng tay với việc lưu migration trong hệ thống kiểm soát phiên bản như thế nào?"
+        knowledge: "Rủi ro của thay đổi thủ công trực tiếp trên DB (schema drift giữa các môi trường, thiếu lịch sử ai sửa gì khi nào, không thể code review hay tự động hóa triển khai, dễ quên chạy script khi lên production) so với lưu migration trong Git (có pull request review, tự động kiểm thử trên CI, tái tạo môi trường mới từ đầu và tính nhất quán kiểm toán)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Flyway tham gia vào vòng đời phát triển, kiểm thử và triển khai ứng dụng tại những thời điểm nào?"
+        knowledge: "Các điểm chạm của Flyway trong SDLC: giai đoạn phát triển cục bộ (tạo schema sạch cho developer mới), kiểm thử tự động/CI (dựng schema thật trên Testcontainers và chạy validate phát hiện xung đột nhánh), giai đoạn chuẩn bị phát hành (đối chiếu info/kiểm tra rủi ro) và lúc triển khai (chạy migrate trước hoặc đồng thời với bản phát hành ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả mối quan hệ giữa mã nguồn ứng dụng, tập tin migration và trạng thái schema trên cơ sở dữ liệu như thế nào?"
+        knowledge: "Sự phụ thuộc tam giác giữa Code - Migration Scripts - DB State: mã nguồn ứng dụng giả định một cấu trúc bảng/cột tương thích, tập tin migration mô tả từng bước tiến hóa từ trạng thái cũ lên mới và bảng lịch sử (flyway_schema_history) trên DB ghi nhận chính xác những phiên bản nào đã được áp dụng để quyết định phần còn thiếu cần chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định khi nào nên tạo migration mới thay vì sửa trực tiếp một migration đã phát hành ra sao?"
+        knowledge: "Nguyên tắc bất biến (Immutability) của migration đã chạy trên môi trường dùng chung: một khi migration đã được merge vào nhánh chính hoặc đã chạy trên môi trường chia sẻ/production, không được chỉnh sửa nội dung tệp cũ (vì sẽ gây lỗi checksum mismatch và không được chạy lại trên DB đã áp dụng); mọi điều chỉnh tiếp theo bắt buộc phải tạo một migration phiên bản mới nối tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích đặc điểm của versioned migration và repeatable migration bằng một ví dụ thay đổi hệ thống như thế nào?"
+        knowledge: "Phân biệt hai loại migration chính trong Flyway: Versioned Migration (tiền tố V, mang số phiên bản duy nhất và chạy đúng một lần theo thứ tự — phù hợp tạo bảng, thêm cột, ALTER cấu trúc hoặc migrate dữ liệu một lần) và Repeatable Migration (tiền tố R, không có số phiên bản và tự động chạy lại mỗi khi checksum nội dung thay đổi — phù hợp quản lý View, Function, Stored Procedure hoặc dữ liệu tham chiếu idempotent)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt thao tác migrate, info, validate và baseline về mục đích và thời điểm sử dụng ra sao?"
+        knowledge: "Vai trò 4 lệnh nền tảng của Flyway: info (xem trạng thái pending, success, failed, missing giữa script và schema history mà không thay đổi DB), validate (kiểm tra tính toàn vẹn phiên bản và checksum trước khi chạy/trong CI), migrate (thực thi các migration chưa áp dụng theo thứ tự và cập nhật history) và baseline (đánh dấu điểm xuất phát cho DB cũ đang có sẵn schema trước khi đưa vào Flyway quản lý)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu trúc thư mục, quy ước đặt tên và thiết kế Migration"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức thư mục migration trong repository để các thành viên tìm đúng lịch sử thay đổi như thế nào?"
+        knowledge: "Cấu trúc thư mục chuẩn (như db/migration với phân tách tùy chọn theo vendor db/migration/postgresql hoặc theo loại versioned/repeatable/callbacks): giúp giữ lịch sử tuyến tính dễ tra cứu, hỗ trợ cấu hình flyway.locations sạch sẽ, tránh quét nhầm tệp thử nghiệm và cho phép tách biệt script đặc thù môi trường (như seed dữ liệu dev ở thư mục riêng) khỏi production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn quy ước đặt tên versioned migration để thể hiện phiên bản và mục đích thay đổi ra sao?"
+        knowledge: "Cấu trúc đặt tên mặc định của Flyway (<Prefix><Version>__<Description>.sql): lựa chọn sơ đồ đánh số phiên bản nhất quán (số nguyên tăng dần V1, V2, số đệm V001, timestamp V202611281430 hoặc semantic version) kết hợp mô tả ngắn gọn, rõ đối tượng và hành động bằng snake_case để vừa đảm bảo sắp xếp chuẩn vừa dễ đọc lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích ý nghĩa của dấu phân cách và phần mô tả trong tên một tập tin migration SQL như thế nào?"
+        knowledge: "Quy tắc parser tên tệp của Flyway: tiền tố (V, R, U), số phiên bản (dấu chấm hoặc gạch dưới phân tách các phần phiên bản), dấu phân cách hai gạch dưới bắt buộc `__` (separator mặc định ngăn cách version với description — dùng nhầm một gạch dưới `_` sẽ làm Flyway báo lỗi sai định dạng hoặc hiểu nhầm số phiên bản) và phần mô tả tự động đổi dấu gạch dưới thành khoảng trắng trong bảng history."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế chuỗi migration ban đầu để tạo bảng, khóa chính, khóa ngoại và index cho một dịch vụ mới ra sao?"
+        knowledge: "Nguyên tắc tổ chức migration khởi tạo: sắp xếp bảng cha/bảng tham chiếu trước bảng con phụ thuộc khóa ngoại (hoặc tách khóa ngoại/index sang bước hợp lý), đặt tên constraint và index tường minh (pk_*, fk_*, idx_*, uq_*) để dễ sửa đổi hoặc gỡ bỏ trong các migration tương lai, và thiết lập chuẩn kiểu dữ liệu ngay từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định tách hay gộp các thay đổi schema trong một migration dựa trên những tiêu chí nào?"
+        knowledge: "Tiêu chí phân tách Atomic Migration: gộp các thay đổi gắn chặt cùng một tính năng/đơn vị nguyên tử để chúng thành công hoặc thất bại cùng nhau; tách riêng khi thay đổi cần chạy ngoài transaction (như CREATE INDEX CONCURRENTLY trên PostgreSQL), khi trộn lẫn DDL với DML xử lý dữ liệu lớn, hoặc để giữ rollback/phục hồi đơn giản trên các hệ DB không hỗ trợ transactional DDL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ ghi chú lý do nghiệp vụ của một migration để người bảo trì hiểu quyết định thiết kế như thế nào?"
+        knowledge: "Thực hành tài liệu hóa ngay trong tập tin migration: đặt phần chú thích (SQL comment header) nêu rõ ticket/PR liên quan, bối cảnh nghiệp vụ, giả định về dữ liệu hoặc ràng buộc hiệu năng (ví dụ lý do chọn kiểu dữ liệu, lý do dùng NOT VALID rồi VALIDATE) và giữ tên mô tả trong bảng schema history súc tích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Triển khai SQL/Java Migration, tương thích dialect và chuyển đổi dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn migration SQL hay Java dựa trên loại thay đổi và khả năng kiểm thử như thế nào?"
+        knowledge: "So sánh SQL Migration vs Java-based Migration (kế thừa BaseJavaMigration): ưu tiên SQL thuần cho 95% thay đổi DDL/DML vì trực quan, dễ DBA review và chạy độc lập không cần biên dịch mã Java; chỉ dùng Java Migration khi cần logic chuyển đổi phức tạp không viết gọn bằng SQL (tính toán mã hóa/token hóa, gọi thư viện ngoài, chia lô batch động có kiểm soát transaction) và có test riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá ưu điểm và hạn chế của việc dùng SQL riêng cho từng hệ quản trị cơ sở dữ liệu trong Flyway ra sao?"
+        knowledge: "Đánh đổi giữa SQL thuần chuẩn cụ thể theo vendor (tận dụng đầy đủ tính năng tối ưu như partial index, CONCURRENTLY, JSONB của PostgreSQL) với tính khả chuyển đa DBMS: thực tế production hiếm khi đổi DBMS giữa chừng, nên dùng SQL riêng cho hệ đang chạy (hoặc tách locations theo vendor nếu ứng dụng đóng gói hỗ trợ nhiều DB) và tránh dùng DB in-memory khác loại (như H2) giả lập môi trường production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế migration có thể chạy ổn định trên các môi trường phát triển, kiểm thử và sản xuất như thế nào?"
+        knowledge: "Nguyên tắc nhất quán môi trường cho Flyway: chạy chính xác cùng một bộ script trên cùng loại và phiên bản DBMS (dùng Docker/Testcontainers thay vì H2 giả lập), không gắn cứng tên database/user/role môi trường vào SQL (dùng placeholder hoặc schema hiện hành), và tránh phụ thuộc vào dữ liệu mẫu chỉ tồn tại ở môi trường dev."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra sự tương thích của cú pháp SQL trong migration với phiên bản và dialect cơ sở dữ liệu ra sao?"
+        knowledge: "Kiểm chứng cú pháp và hành vi dialect trước triển khai: kiểm thử tự động toàn bộ chuỗi migration trên đúng engine và phiên bản mục tiêu (như PostgreSQL 15/16 hoặc MySQL 8.0) trong CI, dùng công cụ SQL linter/parser, và rà soát các cú pháp đặc thù phiên bản (như IF NOT EXISTS, thuật toán ALTER online, hành vi implicit commit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát những đối tượng cần tạo trước như schema, bảng và sequence để tránh lỗi phụ thuộc như thế nào?"
+        knowledge: "Quản trị thứ tự phụ thuộc đối tượng trong Flyway: cấu hình danh sách schemas/defaultSchema và createSchemas phù hợp, tạo sequence/custom type/extension trước bảng tham chiếu tới chúng (cân nhắc quyền tạo extension/schema cho tài khoản chạy migration), và bảo đảm bảng tham chiếu cha luôn tồn tại trước khi gắn khóa ngoại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý thứ tự tạo bảng có quan hệ khóa ngoại vòng hoặc nhiều mức phụ thuộc như thế nào?"
+        knowledge: "Giải quyết phụ thuộc vòng (circular foreign keys) khi tạo bảng: tạo tất cả các bảng và khóa chính trước (với cột khóa ngoại cho phép tạm thời chưa gắn ràng buộc hoặc nullable), sau đó mới bổ sung các ràng buộc FOREIGN KEY bằng lệnh ALTER TABLE ADD CONSTRAINT (hoặc đánh giá lại mô hình xem có nên tách bảng liên kết)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lập kế hoạch thay đổi kiểu dữ liệu của cột đang chứa dữ liệu thực tế mà không làm hỏng giá trị cũ ra sao?"
+        knowledge: "Quy trình đổi kiểu dữ liệu an toàn trên bảng có dữ liệu: kiểm tra xem phép đổi có gây cắt cụt/lỗi ép kiểu (ví dụ VARCHAR sang INT hoặc thu hẹp độ dài) và có gây rewrite toàn bảng kèm khóa ghi dài (ACCESS EXCLUSIVE lock) hay không; trên bảng lớn cần dùng mô hình thêm cột mới kiểu mới, đồng bộ hai chiều/backfill theo lô rồi hoán đổi thay vì ALTER TYPE trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thêm ràng buộc NOT NULL vào cột đang có bản ghi thiếu dữ liệu theo những bước nào?"
+        knowledge: "Các bước thêm NOT NULL không lỗi và hạn chế khóa bảng: (1) đặt giá trị mặc định cho các bản ghi mới, (2) backfill toàn bộ dòng hiện có giá trị NULL theo lô nhỏ và kiểm đếm bằng 0, (3) trên PostgreSQL thêm CHECK (col IS NOT NULL) NOT VALID (chỉ khóa ngắn metadata) rồi chạy VALIDATE CONSTRAINT (chạy quét không chặn ghi), sau cùng mới đặt SET NOT NULL khi an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thực hiện đổi tên cột được nhiều phiên bản ứng dụng sử dụng mà vẫn duy trì khả năng tương thích như thế nào?"
+        knowledge: "Chiến lược đổi tên cột không gián đoạn (Zero-Downtime Column Rename): tránh dùng ALTER TABLE RENAME COLUMN trực tiếp vì làm lỗi ngay phiên bản ứng dụng cũ đang chạy song song; thay vào đó áp dụng Expand-and-Contract: thêm cột tên mới, đồng bộ ghi kép (trigger hoặc dual-write ứng dụng) + backfill dữ liệu cũ, chuyển ứng dụng sang đọc/ghi cột mới, rồi mới xóa cột tên cũ ở đợt triển khai sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt thay đổi schema và migration dữ liệu khi thiết kế quá trình nâng cấp cơ sở dữ liệu ra sao?"
+        knowledge: "Phân tách Schema Migration (DDL: định nghĩa bảng, cột, khóa, index — thường nhanh nếu làm đúng kỹ thuật) với Data Migration (DML: chuyển đổi, làm giàu, backfill hàng triệu dòng — tốn I/O, tạo lock dòng và phình transaction log). Tránh gộp thao tác chuyển đổi dữ liệu khổng lồ vào cùng một transaction DDL startup ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xây dựng migration dữ liệu có thể kiểm chứng số bản ghi, tính toàn vẹn và kết quả chuyển đổi như thế nào?"
+        knowledge: "Thiết kế Data Migration có kiểm chứng (Verifiable Data Migration): giữ nguyên dữ liệu nguồn tạm thời để đối chiếu, lập các truy vấn kiểm tra trước và sau (pre/post counts, tổng giá trị/checksum, kiểm tra số dòng NULL hoặc mồ côi còn sót), và chạy thử nghiệm trên bản sao dữ liệu sát production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm soát giao dịch và khối lượng cập nhật khi một migration cần xử lý hàng triệu dòng dữ liệu ra sao?"
+        knowledge: "Xử lý cập nhật hàng triệu dòng an toàn: tránh chạy một câu UPDATE/DELETE toàn bảng trong một transaction khổng lồ (gây khóa hàng loạt, cạn WAL/undo log và replica lag); chia nhỏ theo lô khóa chính (chunked batching) dùng Java Migration hoặc tiến trình nền tách riêng khỏi Flyway startup, kèm khoảng nghỉ throttling và đảm bảo tính idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý phiên bản, thứ tự thực thi và xung đột nhánh"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cách Flyway xác định thứ tự áp dụng các versioned migration như thế nào?"
+        knowledge: "Thuật toán sắp xếp của Flyway: quét toàn bộ migration từ các locations đã cấu hình, phân tích phần số phiên bản thành các đoạn số nguyên phân tách bởi dấu chấm/gạch dưới rồi so sánh theo giá trị số từng đoạn (numeric version comparison), thực thi tất cả các versioned migration đang pending từ thấp đến cao trước khi chạy nhóm repeatable migrations."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi có các phiên bản migration như V1, V2 và V10, bạn sẽ kiểm tra thứ tự thực thi và quy ước đánh số ra sao?"
+        knowledge: "Hành vi so sánh phiên bản dạng số của Flyway: V10 được hiểu là số 10 nên luôn chạy sau V2 (không bị lỗi sắp xếp chuỗi từ điển V1 -> V10 -> V2 như sắp xếp tên file chữ cái thông thường); tuy nhiên vẫn nên thống nhất quy ước đệm số (như V001, V002, V010) hoặc timestamp (V202611281430) để danh sách tệp trong IDE/Git hiển thị đúng thứ tự trực quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức phiên bản migration khi nhiều nhóm phát triển đồng thời cùng một sản phẩm như thế nào?"
+        knowledge: "Giảm xung đột đánh số song song giữa nhiều team: tránh dùng số tuần tự ngắn (V1, V2, V3) ở dự án đông người vì rất dễ trùng số giữa các PR mở đồng thời; thay bằng quy ước timestamp chi tiết đến phút/giây (như V20261128143005__...) kết hợp kiểm tra trùng/out-of-order tự động trên CI trước khi merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi hai nhánh Git cùng tạo migration mang một số phiên bản, bạn sẽ xử lý xung đột trước khi merge ra sao?"
+        knowledge: "Xử lý đụng độ số phiên bản trước khi merge (chưa lên nhánh chính): nhánh merge sau phải đổi tên tệp migration của mình sang số phiên bản cao hơn phiên bản mới nhất trên nhánh chính (hoặc timestamp mới hơn), kiểm tra lại phụ thuộc SQL với migration vừa được merge trước đó, rồi chạy lại migrate sạch trên CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải quyết tình huống một migration có phiên bản thấp hơn đã được thêm vào sau khi môi trường khác nâng cấp như thế nào?"
+        knowledge: "Lỗi thường gặp khi một nhánh tính năng cũ mang V5 được merge muộn sau khi staging/production đã chạy V6: mặc định Flyway từ chối chạy và báo lỗi validate vì phát hiện migration bị bỏ sót có phiên bản thấp hơn bản mới nhất trong history. Cách xử lý an toàn là không ép chạy ngược nếu nhánh mới chưa deploy rộng, hoặc nâng số phiên bản tệp đó lên V7 (nếu chưa chạy ở đâu) sau khi kiểm tra phụ thuộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân nhắc việc cho phép out-of-order migration dựa trên những rủi ro về thứ tự phụ thuộc nào?"
+        knowledge: "Rủi ro của cấu hình flyway.outOfOrder=true: cho phép Flyway chạy bổ sung một migration phiên bản cũ (V5) lên DB đã ở V6, dễ dẫn đến thứ tự thực thi giữa các môi trường khác nhau (môi trường mới chạy V5 -> V6, môi trường cũ chạy V6 -> V5), có thể gây lỗi phụ thuộc cột/bảng hoặc sai lệch dữ liệu nếu V5 và V6 chạm cùng đối tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Repeatable Migration và quản lý Placeholder"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế repeatable migration cho một view được định nghĩa lại nhiều lần như thế nào?"
+        knowledge: "Cách tổ chức Repeatable Migration (R__create_order_summary_view.sql): giữ một tệp duy nhất đại diện cho định nghĩa mới nhất của View trong Git; mỗi khi cần thêm/sửa cột trong View, chỉnh sửa trực tiếp tệp R__ đó (thay vì tạo thêm V__ mới), để Flyway phát hiện thay đổi checksum và tự động thực thi lại định nghĩa mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những loại đối tượng cơ sở dữ liệu nào phù hợp với repeatable migration hơn versioned migration?"
+        knowledge: "Đối tượng phù hợp cho Repeatable Migration: các đối tượng có thể định nghĩa lại nguyên trạng (idempotent) mà không làm mất dữ liệu người dùng như Views, Stored Procedures, Functions, Triggers, Packages và dữ liệu tra cứu/danh mục tĩnh đồng bộ bằng MERGE/UPSERT; ngược lại tuyệt đối không dùng R__ cho CREATE TABLE hay ALTER TABLE thêm cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích Flyway nhận biết một repeatable migration cần chạy lại dựa trên nội dung và checksum như thế nào?"
+        knowledge: "Cơ chế theo dõi Repeatable Migration trong schema history: Flyway tính checksum nội dung tệp R__ (sau khi thay thế placeholder); nếu checksum khớp với bản ghi thành công gần nhất của cùng description trong bảng history thì bỏ qua, nếu checksum khác (hoặc chưa từng chạy) thì thực thi lại và ghi thêm một dòng lịch sử mới giữ nguyên dấu vết các lần thay đổi trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý repeatable migration có phụ thuộc vào bảng hoặc function được tạo bởi versioned migration như thế nào?"
+        knowledge: "Thứ tự thực thi cố định của Flyway: tất cả versioned migrations (V__) luôn chạy xong trước, sau đó mới tới lượt repeatable migrations (R__); nhờ vậy R__ an toàn tham chiếu đến bảng/cột do V__ vừa tạo, nhưng cần chú ý không để V__ sau này tham chiếu ngược hoặc xóa cột đang bị View trong R__ phụ thuộc mà chưa cập nhật R__ (hoặc xử lý qua callback/DROP VIEW tạm nếu cần)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sắp xếp và đặt tên repeatable migration có quan hệ phụ thuộc để tránh thứ tự thực thi không mong muốn ra sao?"
+        knowledge: "Quy tắc sắp xếp các Repeatable Migrations: Flyway chạy các tệp R__ theo thứ tự bảng chữ cái của phần mô tả (description); do đó nếu View B phụ thuộc View A hoặc Function A, cần đặt tiền tố thứ tự rõ ràng trong tên tệp (như R__01_fn_calc.sql, R__02_v_summary.sql) hoặc gộp các đối tượng phụ thuộc chặt vào cùng tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ viết repeatable migration để tạo hoặc thay thế view hay routine mà không thất bại vì đối tượng đã tồn tại như thế nào?"
+        knowledge: "Tính lũy đẳng (Idempotency) trong SQL của R__: sử dụng CREATE OR REPLACE VIEW/FUNCTION (chú ý giới hạn của PostgreSQL không cho đổi tên/kiểu hoặc xóa bớt cột bằng CREATE OR REPLACE VIEW, khi đó cần DROP VIEW IF EXISTS ... CASCADE rồi CREATE VIEW, hoặc kiểm soát thứ tự drop-recreate đối với các View phụ thuộc lẫn nhau)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá tác động của việc sửa một tập tin repeatable migration đối với lần triển khai tiếp theo ra sao?"
+        knowledge: "Tác động khi sửa R__: chỉ một thay đổi nhỏ về khoảng trắng/comment làm đổi checksum cũng khiến Flyway chạy lại toàn bộ tệp R__ ở lần deploy kế tiếp; cần kiểm tra xem thao tác chạy lại có gây khóa đối tượng ngắn, mất quyền GRANT cũ (nếu DROP rồi CREATE lại View/Function thì phải cấp lại GRANT ngay trong cùng tệp R__) hay ảnh hưởng phiên đang đọc không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tránh việc một repeatable migration thay đổi dữ liệu theo cách không thể chạy lại an toàn như thế nào?"
+        knowledge: "An toàn dữ liệu trong R__: không đặt INSERT đơn thuần (sẽ lỗi trùng khóa hoặc nhân đôi dòng ở lần chạy thứ hai) hay UPDATE cộng dồn/xóa dữ liệu vận hành trong R__; nếu dùng R__ để đồng bộ bảng tham chiếu cố định, bắt buộc dùng UPSERT (ON CONFLICT DO UPDATE / MERGE) chỉ tác động lên tập bản ghi được quản lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ sử dụng placeholder khi nội dung repeatable migration cần được làm mới theo chính sách triển khai như thế nào?"
+        knowledge: "Cơ chế Placeholder (${variable}) của Flyway: Flyway thay thế placeholder trước khi tính checksum và chạy SQL; việc thay đổi giá trị placeholder theo môi trường hoặc truyền biến động có kiểm soát sẽ làm đổi checksum của tệp R__ (hữu ích khi muốn ép chạy lại cấu hình theo môi trường, nhưng tránh truyền timestamp ngẫu nhiên làm chạy lại vô ích mọi lần deploy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ quản lý giá trị placeholder cho môi trường khác nhau mà không đưa bí mật vào tập tin SQL ra sao?"
+        knowledge: "Bảo mật cấu hình Placeholder: không hardcode mật khẩu/API key hay thông số môi trường cứng vào tệp .sql; truyền giá trị qua biến môi trường (FLYWAY_PLACEHOLDERS_*), secret manager trong CI/CD hoặc cấu hình Spring Boot theo profile, và hạn chế tối đa việc nhúng bí mật vào nội dung migration vì lịch sử/log có thể lưu vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm chứng repeatable migration tạo ra kết quả mong đợi sau nhiều lần cập nhật định nghĩa đối tượng như thế nào?"
+        knowledge: "Kiểm thử vòng đời R__: kiểm tra trên môi trường test không chỉ chạy mới từ đầu mà còn chạy nâng cấp từ trạng thái cũ lên bản R__ mới (bao gồm trường hợp đổi kiểu cột của View hay tham số Function), xác minh quyền truy cập (GRANT) còn nguyên vẹn và chạy lại Flyway migrate lần hai để chắc chắn không tái thực thi dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảng Schema History, Checksum và kiểm chứng (Validate)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của bảng schema history trong việc ghi lại các migration đã được Flyway áp dụng như thế nào?"
+        knowledge: "Chức năng bảng flyway_schema_history: đóng vai trò nguồn chân lý về lịch sử tiến hóa schema trên từng database, lưu installed_rank, version, description, type, script, checksum, installed_by, installed_on, execution_time và cột success; làm cơ sở cho khóa đồng thời, validate tính toàn vẹn và xác định các migration mới cần chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tìm những thông tin nào trong schema history khi cần điều tra một lần migrate thất bại?"
+        knowledge: "Truy vấn điều tra lỗi trong flyway_schema_history: lọc các dòng có success = false (hoặc 0) để xác định chính xác version, tên file script, người/tiến trình thực thi (installed_by), thời điểm xảy ra (installed_on) và thứ tự bước thực thi (installed_rank), kết hợp đối chiếu với log lỗi chi tiết từ ứng dụng hoặc CI job."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt phiên bản migration có trong repository với các bản ghi đã tồn tại trong schema history ra sao?"
+        knowledge: "Đối chiếu hai tập hợp của Flyway (qua lệnh flyway info): tập Local/Classpath Scripts (những tệp hiện có trong gói phát hành) và tập Applied History Rows (những bản ghi đã lưu trong DB); sự giao thoa và chênh lệch giữa hai tập này quyết định trạng thái từng migration (Applied, Pending, Missing, Future)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích ý nghĩa của trạng thái migration thành công, thất bại, còn chờ và bị thiếu như thế nào?"
+        knowledge: "Ngữ nghĩa trạng thái trong Flyway info/validate: Success (đã chạy trọn vẹn trên DB), Failed (chạy dở dang gặp lỗi — chặn mọi lần migrate sau cho đến khi xử lý và repair), Pending (có trong codebase nhưng chưa áp dụng lên DB), Missing (từng được ghi nhận trong history DB nhưng tệp script không còn tìm thấy trong codebase hiện tại) và Future (DB có phiên bản cao hơn codebase đang chạy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng kết quả của Flyway info để đối chiếu lịch sử triển khai giữa hai môi trường ra sao?"
+        knowledge: "So sánh chéo môi trường bằng Flyway info: đối chiếu bảng trạng thái (version, state, checksum, installed_on) giữa staging và production để phát hiện kịp thời môi trường nào đang thiếu migration (Pending), chạy nhầm nhánh thử nghiệm (Future/Missing), sai lệch checksum hoặc từng áp dụng hotfix thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Checksum giúp phát hiện những thay đổi nào đối với tập tin migration đã chạy, và bạn sẽ kiểm tra kết quả cảnh báo ra sao?"
+        knowledge: "Cơ chế Checksum (CRC32 tính trên từng dòng nội dung tệp sau chuẩn hóa line ending và thay thế placeholder): bất kỳ chỉnh sửa nào dù chỉ một ký tự trong tệp V__ đã chạy đều làm lệch checksum so với bảng history; khi gặp cảnh báo validate mismatch cần so sánh diff Git của tệp đó qua lịch sử commit để biết ai đã sửa và tại sao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi validate báo checksum mismatch, bạn sẽ xác minh khác biệt mã nguồn và lịch sử triển khai theo trình tự nào?"
+        knowledge: "Quy trình điều tra Checksum Mismatch: (1) xác định version và file bị báo lệch từ lỗi validate, (2) tra lịch sử Git của tệp đó từ mốc thời gian installed_on ghi trong schema history, (3) kiểm tra trạng thái thực tế của bảng/cột liên quan trên DB để biết bản đang chạy trên DB tương ứng với commit cũ hay commit mới, rồi mới quyết định phương án khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quyết định khôi phục nội dung migration cũ hay tạo migration mới khi phát hiện thay đổi trái quy ước ra sao?"
+        knowledge: "Quy tắc xử lý sửa nhầm file đã chạy: nếu môi trường đích (production) đã chạy bản cũ và PR ai đó vừa sửa file cũ trên nhánh, bắt buộc khôi phục (revert) file cũ về nguyên trạng khớp checksum đang chạy ở production và đưa thay đổi mới vào một file V__ phiên bản mới; chỉ cân nhắc repair checksum nếu toàn bộ môi trường mới chỉ vừa áp dụng bản đã sửa và đã xác minh schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá rủi ro của việc thay đổi checksum trong schema history mà chưa xác minh schema thực tế như thế nào?"
+        knowledge: "Cảnh báo khi lạm dụng flyway repair để ghi đè checksum: thao tác repair chỉ cập nhật lại con số checksum trong bảng history cho khớp với file mới mà KHÔNG hề chạy lại SQL trên DB; nếu không kiểm tra schema thật, cột/ràng buộc mới trong file sẽ hoàn toàn vắng mặt trên production dẫn đến lỗi runtime nghiêm trọng hoặc lệch cấu trúc giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ dùng validate như một điều kiện chặn trong pipeline trước khi thực thi migration ra sao?"
+        knowledge: "Vai trò Quality Gate của flyway validate trong CI/CD: chạy validate trước khi build hoặc trước bước deploy production (mặc định validateOnMigrate=true) để chặn ngay các lỗi sửa tệp cũ (checksum mismatch), thiếu tệp lịch sử (missing) hoặc migration chưa áp dụng ngoài dự kiến trước khi tác động đến dữ liệu thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Khi validate phát hiện migration thiếu hoặc khác biệt so với lịch sử, bạn sẽ xử lý mà vẫn giữ được tính kiểm toán như thế nào?"
+        knowledge: "Xử lý bất nhất lịch sử có kiểm toán: không tùy tiện xóa dòng trong bảng flyway_schema_history hay tắt validateOnMigrate=false lâu dài trên production; thay vào đó khôi phục tệp bị xóa từ Git nếu mất nhầm, tạo migration bù trừ tường minh nếu cần đồng bộ trạng thái, và ghi nhận rõ lý do nếu buộc phải dùng repair kèm biên bản kiểm tra schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt trường hợp validate thất bại do thay đổi tập tin với trường hợp cơ sở dữ liệu đã bị chỉnh sửa trực tiếp như thế nào?"
+        knowledge: "Giới hạn phạm vi của Flyway validate: validate CHỈ so sánh bộ tập tin migration hiện tại với bảng flyway_schema_history (bắt được sửa/xóa tệp và failed migration), hoàn toàn KHÔNG kiểm tra cấu trúc bảng/cột thực tế trong DB; để phát hiện chỉnh sửa tay ngoài Flyway (schema drift), cần công cụ so sánh DDL/catalog (như pg_dump/schema diff) đối chiếu với DB sạch tạo từ cùng bộ migration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Baseline cho cơ sở dữ liệu đang tồn tại"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định baseline có ý nghĩa gì khi đưa một cơ sở dữ liệu đang tồn tại vào quản lý bằng Flyway?"
+        knowledge: "Khái niệm Baseline trong Flyway: tạo bảng flyway_schema_history và chèn một bản ghi đánh dấu (type=BASELINE tại một baselineVersion xác định) để Flyway bỏ qua các migration có phiên bản nhỏ hơn hoặc bằng mốc đó trên DB đã tồn tại sẵn dữ liệu, và chỉ áp dụng các migration mới cao hơn mốc baseline trở đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn baseline version và cách kiểm kê schema hiện tại trước khi thiết lập baseline như thế nào?"
+        knowledge: "Quy trình chuẩn bị Baseline cho hệ thống legacy: trích xuất DDL đầy đủ từ production hiện tại làm migration khởi tạo (ví dụ V1__baseline_schema.sql) khớp chính xác trạng thái đang chạy, kiểm thử chạy V1 trên một DB rỗng để xác nhận không lỗi phụ thuộc, rồi chọn baselineVersion=1 cho DB cũ và phát hành các thay đổi mới bắt đầu từ V2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt baseline với thao tác tạo schema mới từ các migration đầu tiên ra sao?"
+        knowledge: "Hành vi kép của bộ migration khi có Baseline: trên một DB rỗng hoàn toàn (CI, local mới), Flyway chạy từ V1 (V1__baseline_schema.sql) tạo ra toàn bộ cấu trúc ban đầu rồi chạy tiếp V2, V3; còn trên DB production đã tồn tại sẵn dữ liệu trước khi dùng Flyway, lệnh baseline bỏ qua chạy V1 và đánh dấu lịch sử ở V1 để tiếp tục từ V2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá các điều kiện cần kiểm tra trước khi sử dụng baselineOnMigrate trong một môi trường sản xuất như thế nào?"
+        knowledge: "Rủi ro của baselineOnMigrate=true trên production: tự động đánh dấu baseline nếu phát hiện DB chưa có bảng schema history nhưng đã có bảng khác — rất nguy hiểm nếu trỏ nhầm vào schema sai hoặc DB có bảng rác (khiến Flyway bỏ qua toàn bộ V1..baselineVersion mà không báo lỗi); trên production nên chạy baseline tường minh một lần thay vì bật sẵn baselineOnMigrate tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tình huống cơ sở dữ liệu đã có nhiều bảng nhưng schema history chưa tồn tại theo những bước nào?"
+        knowledge: "Các bước đưa DB đang chạy vào Flyway: (1) đóng băng thay đổi thủ công và dump cấu trúc schema hiện tại từ DB thật, (2) rà soát chuẩn hóa thành V1__initial_schema.sql và kiểm chứng dựng mới trên môi trường test, (3) sao lưu DB thật và chạy lệnh flyway baseline tường minh với baselineVersion=1, (4) chạy flyway info/validate để xác nhận sẵn sàng cho V2+."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đối chiếu một môi trường đã baseline với môi trường tạo từ đầu để phát hiện khác biệt schema như thế nào?"
+        knowledge: "Kiểm chứng tính tương đương sau Baseline: chạy bộ script V1..Vn lên một DB trống hoàn toàn, sau đó dùng công cụ so sánh lược đồ (schema diff giữa catalog/DDL của DB mới tạo với DB đã baseline) để phát hiện sai sót kiểu dữ liệu, thiếu index, khác tên constraint, thiếu sequence hoặc chênh lệch dữ liệu tham chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Sửa lỗi (Repair), giao dịch DDL và phục hồi sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục đích của Flyway repair và giới hạn của thao tác này trong việc sửa dữ liệu hay đối tượng database ra sao?"
+        knowledge: "Phạm vi chính xác của lệnh flyway repair: CHỈ thao tác trên bảng metadata flyway_schema_history (xóa các bản ghi failed migration, căn chỉnh lại checksum/description/type theo script hiện tại và đánh dấu các bản ghi thiếu); repair hoàn toàn KHÔNG tự động hoàn tác các bảng/cột đã tạo dở hay khôi phục dữ liệu bị thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định khi nào việc repair là hợp lý sau một migration thất bại và cần kiểm tra bằng chứng nào trước đó?"
+        knowledge: "Điều kiện tiên quyết trước khi chạy repair sau lỗi: phải kiểm tra thông báo lỗi và trạng thái thực tế của mọi đối tượng trong DB; nếu hệ quản trị tự rollback trọn vẹn transaction thất bại (hoặc ta đã hoàn tác thủ công phần chạy dở và sửa lại script migration lỗi), khi đó mới chạy repair để xóa trạng thái failed trong history trước khi migrate lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm chứng đối tượng cơ sở dữ liệu vẫn nhất quán sau khi một migration thất bại giữa chừng như thế nào?"
+        knowledge: "Kiểm tra hậu sự cố (Post-Failure Inspection): truy vấn catalog hệ thống (information_schema/pg_catalog) kiểm tra xem những bảng, cột, constraint, index nào trong script lỗi đã thực sự được tạo hoặc dữ liệu nào đã bị biến đổi một phần, đối chiếu với hành vi transactional DDL của engine đang dùng trước khi sửa tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích hành vi rollback của DDL khác nhau giữa các hệ quản trị và tác động đến migration ra sao?"
+        knowledge: "Khác biệt cốt lõi về Transactional DDL giữa các DBMS: PostgreSQL và SQL Server hỗ trợ hoàn tác DDL (CREATE/ALTER/DROP) nguyên tử trong transaction nếu lỗi giữa chừng (trừ vài lệnh như CREATE INDEX CONCURRENTLY); ngược lại MySQL và Oracle tự động implicit commit sau mỗi câu DDL nên một script có 3 câu ALTER lỗi ở câu thứ 3 sẽ để lại câu 1 và 2 đã áp dụng vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định điều kiện để một migration chạy trong transaction và cách kiểm thử trên hệ quản trị đang dùng như thế nào?"
+        knowledge: "Cơ chế quản lý transaction của Flyway: mặc định Flyway bọc mỗi migration trong một transaction nếu DBMS hỗ trợ; nhưng một số lệnh (như CREATE INDEX CONCURRENTLY trong PostgreSQL) cấm chạy trong block transaction, buộc phải khai báo cấu hình cấp tệp (`-- flyway:executeInTransaction=false` qua script config hoặc trộn tách file riêng) và kiểm thử thực tế trên đúng engine đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế quy trình phục hồi khi migration tạo bảng thành công nhưng bước thay đổi dữ liệu sau đó thất bại ra sao?"
+        knowledge: "Xử lý bán phần trên hệ không hỗ trợ transactional DDL (hoặc script chạy ngoài transaction): không thể chỉ dựa vào rollback tự động; cần kiểm tra trạng thái thực tế của bảng mới tạo và dữ liệu đã ghi, tách rõ bước sửa chữa (viết migration tiến về phía trước có điều kiện IF EXISTS/idempotent hoặc dọn bảng vừa tạo bằng tay rồi repair), và rút kinh nghiệm tách DDL với DML nặng ra thành các migration riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt schema history ghi nhận sự cố với trạng thái thực tế của schema khi điều tra lỗi như thế nào?"
+        knowledge: "Không đồng nhất tuyệt đối giữa Metadata và Thực tế DB: bản ghi success=false trong flyway_schema_history chỉ cho biết script đó bị lỗi khi kết thúc, không tự động phản ánh những câu lệnh nào bên trong đã kịp commit (trên MySQL/Oracle hoặc non-transactional script); luôn phải đối chiếu trực tiếp catalog DB thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế script sửa tiếp sau sự cố mà không dựa vào giả định mọi thao tác trước đó đã được rollback như thế nào?"
+        knowledge: "Viết script phục hồi phòng thủ (Defensive / Idempotent SQL): sử dụng các mệnh đề kiểm tra tồn tại an toàn (CREATE TABLE IF NOT EXISTS, ADD COLUMN IF NOT EXISTS, DROP INDEX IF EXISTS hoặc khối DO $$ kiểm tra catalog trước khi thực thi) để script có thể chạy tiếp suôn sẻ bất kể bước trước đã áp dụng một phần hay chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá rủi ro và biện pháp bảo vệ khi ai đó yêu cầu dùng lệnh clean trên một database dùng chung như thế nào?"
+        knowledge: "Nguy cơ thảm họa của lệnh flyway clean (xóa sạch toàn bộ bảng, view, dữ liệu trong các schema được cấu hình): tuyệt đối vô hiệu hóa bằng flyway.clean-disabled=true (mặc định từ Flyway 9+) trên mọi môi trường chia sẻ/staging/production, không cấp quyền DROP SCHEMA cho tài khoản thông thường và chỉ cho phép clean trên DB kiểm thử cục bộ/ephemeral."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt vai trò của undo migration, migration tiến về phía trước và khôi phục từ backup trong các chiến lược phục hồi như thế nào?"
+        knowledge: "Ba chiến lược phục hồi khi phát hành lỗi: Undo Migration (tiền tố U__ chỉ có ở bản thương mại Flyway Teams — hữu ích cho hoàn tác DDL đơn giản nhưng bất lực nếu đã DROP cột/xóa dữ liệu), Roll-Forward Migration (tạo V__ mới sửa lỗi tiến về phía trước — thực tiễn phổ biến nhất), và Point-in-Time Recovery từ Backup (phương án bắt buộc khi xảy ra mất hoặc hỏng dữ liệu không thể tái tạo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Triển khai an toàn, Expand-and-Contract và giảm khóa bảng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lập kế hoạch rollback ứng dụng khi schema mới vẫn phải tương thích với phiên bản ứng dụng cũ như thế nào?"
+        knowledge: "Nguyên tắc Backward-Compatible Schema (N và N-1 compatibility): để có thể rollback code ứng dụng tức thì mà không cần hoàn tác DB, mọi thay đổi schema đi cùng đợt phát hành code mới phải giữ nguyên các cột/bảng/ràng buộc cũ đang dùng (cột mới phải nullable hoặc có default ở DB) và chỉ dọn bỏ cấu trúc cũ ở đợt sau khi code cũ đã ngừng hẳn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ áp dụng mô hình expand-and-contract để chia một thay đổi cột hoặc bảng thành nhiều đợt triển khai ra sao?"
+        knowledge: "Ba pha của Expand-and-Contract Pattern: (1) Expand — bổ sung cột/bảng mới song song với cái cũ và giữ tương thích ngược; (2) Migrate & Transition — triển khai ứng dụng ghi kép (dual-write), backfill dữ liệu cũ, rồi chuyển luồng đọc sang cấu trúc mới; (3) Contract — sau khi không còn phiên bản cũ chạy, mới xóa bỏ cột/bảng cũ và ràng buộc cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra các truy vấn đang sử dụng cột cũ trước khi xóa cột đó khỏi schema như thế nào?"
+        knowledge: "Xác minh an toàn trước pha Contract (xóa cột/bảng): kiểm tra toàn bộ codebase ứng dụng (ORM entity, native SQL, DTO), báo cáo BI/ETL/CDC pipeline đang đọc DB, thống kê truy vấn thực tế từ database query logs (pg_stat_statements) và theo dõi không còn phiên bản ứng dụng cũ nào đang kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tách bước bổ sung schema, backfill dữ liệu và bật chức năng ứng dụng mới để giảm rủi ro như thế nào?"
+        knowledge: "Tách biệt Deployment khỏi Feature Activation: chạy migration mở rộng schema trước (nhanh, an toàn), sau đó chạy backfill dữ liệu nền có kiểm soát tải và đối chiếu chất lượng, tiếp tục triển khai code mới dùng Feature Flag kiểm soát dần luồng đọc/ghi mới, giúp có thể tắt flag ngay lập tức nếu phát sinh lỗi logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn thời điểm tạo unique constraint trên bảng lớn sau khi làm sạch dữ liệu trùng như thế nào?"
+        knowledge: "Quy trình gắn UNIQUE constraint trên bảng sản xuất lớn: (1) triển khai code chống sinh trùng mới ở tầng ứng dụng hoặc chuẩn hóa luồng ghi, (2) truy vấn tìm và xử lý sạch các bản ghi trùng lịch sử, (3) tạo UNIQUE INDEX trực tuyến không khóa ghi (CREATE UNIQUE INDEX CONCURRENTLY trên PostgreSQL), rồi (4) gắn constraint sử dụng chính index đã tạo (`ADD CONSTRAINT ... UNIQUE USING INDEX ...`) chỉ tốn khóa tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giảm thời gian khóa bảng khi thêm cột, tạo index hoặc thay đổi constraint trên database đang có tải ra sao?"
+        knowledge: "Kỹ thuật Zero-Downtime DDL theo đặc tính DBMS: tận dụng các thao tác metadata-only (như thêm cột nullable hoặc có constant default trong PostgreSQL 11+ / ALGORITHM=INSTANT trong MySQL 8), tạo index với CONCURRENTLY / ALGORITHM=INPLACE LOCK=NONE, thêm constraint CHECK/FK bằng NOT VALID trước rồi VALIDATE sau, và đặt lock_timeout ngắn kết hợp retry tránh xếp hàng khóa làm nghẽn toàn bộ truy vấn ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chuẩn bị kế hoạch sao lưu và điểm khôi phục trước một migration có thao tác xóa hoặc biến đổi dữ liệu như thế nào?"
+        knowledge: "Biện pháp bảo vệ trước Destructive Migration: chụp snapshot/backup đầy đủ ngay trước giờ triển khai và kiểm chứng trạng thái PITR (Point-in-Time Recovery), lưu tạm dữ liệu bị xóa/ghi đè vào bảng dự phòng trước khi cắt, ước lượng thời gian khôi phục RTO và xác định rõ tiêu chí kích hoạt rollback (Go/No-Go)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định chỉ số nào để đánh giá migration có thể hoàn thành trong cửa sổ triển khai cho phép?"
+        knowledge: "Dự báo thời gian thực thi trước khi chạy production: đo thời gian chạy trên bản sao dữ liệu có kích thước tương đương production (không lấy số liệu trên bảng vài trăm dòng ở dev), theo dõi tốc độ I/O, khối lượng dòng tác động, mức độ tranh chấp khóa (lock wait) và ảnh hưởng đến replication lag để tính biên an toàn cho cửa sổ bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tích hợp Spring Boot, JPA/Hibernate và kiểm thử tự động"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết lập cấu hình Flyway trong Spring Boot để ứng dụng dùng đúng DataSource và schema mục tiêu như thế nào?"
+        knowledge: "Cấu hình Spring Boot Flyway (`spring.flyway.*`): chỉ định đúng schema mục tiêu (`schemas`, `default-schema`), hiểu cơ chế dùng chung DataSource chính của ứng dụng hoặc tách riêng `spring.flyway.url`/`user`/`password` khi muốn cấp quyền DDL riêng cho migration mà không cấp cho runtime app, và cấu hình bảng lịch sử (`table`) nếu cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức vị trí tập tin migration trong dự án Spring Boot để ứng dụng và công cụ build cùng tìm được như thế nào?"
+        knowledge: "Quản lý đường dẫn `spring.flyway.locations`: mặc định trỏ tới `classpath:db/migration` để đóng gói gọn trong file JAR/WAR khi chạy ứng dụng; trong cấu trúc dự án đa module hoặc dùng Maven/Gradle Flyway plugin, cấu hình nhất quán tài nguyên `src/main/resources/db/migration` và tách thư mục test data sang `src/test/resources` hoặc đường dẫn riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát việc Spring Boot tự chạy Flyway khi startup theo yêu cầu từng môi trường ra sao?"
+        knowledge: "Điều khiển `spring.flyway.enabled` theo Spring Profile: bật tự động ở môi trường dev/test để tiện lợi phát triển, nhưng có thể tắt ở môi trường production (`enabled: false`) nếu chuyển trách nhiệm chạy migrate sang một pipeline job/init-container độc lập, hoặc giữ `validate-on-migrate: true` và đặt chế độ chỉ validate lúc khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích trình tự khởi chạy Flyway với JPA hoặc Hibernate và hệ quả của việc nhiều cơ chế cùng thay đổi schema như thế nào?"
+        knowledge: "Thứ tự khởi tạo Bean trong Spring Boot: `FlywayMigrationInitializer` chạy TRƯỚC khi `EntityManagerFactory` (Hibernate) khởi tạo; do đó nếu dùng Flyway làm nguồn quản lý schema duy nhất, bắt buộc đặt `spring.jpa.hibernate.ddl-auto=validate` (hoặc `none`) — tuyệt đối tránh `update` hay `create-drop` vì Hibernate tự sửa bảng ngoài Flyway sẽ gây xung đột và lệch schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh cấu hình migration của ứng dụng Java trỏ đúng database và schema mục tiêu trong từng môi trường như thế nào?"
+        knowledge: "Phòng ngừa nhầm lẫn môi trường/schema: dùng biến môi trường và cấu hình profile tách biệt rõ ràng (không hardcode URL production trong file repo), kiểm tra log khởi động của Flyway xác nhận JDBC URL/schema/current version trước khi thực thi, và sử dụng các tài khoản DB tách biệt hoàn toàn giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tách quyền tài khoản dùng để thực hiện migration khỏi quyền tài khoản chạy ứng dụng hằng ngày như thế nào?"
+        knowledge: "Nguyên tắc Least Privilege cho tài khoản DB: tài khoản Migration (dùng qua `spring.flyway.user` hoặc CI job) có quyền sở hữu schema/DDL (CREATE, ALTER, DROP, INDEX); còn tài khoản Runtime của ứng dụng chỉ được cấp quyền DML tối thiểu (SELECT, INSERT, UPDATE, DELETE) trên bảng cần thiết, giúp giảm thiểu thiệt hại nếu ứng dụng bị lỗ hổng SQL Injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ bảo vệ URL kết nối, mật khẩu và thông tin nhạy cảm khi chạy Flyway từ Spring Boot hay CI/CD ra sao?"
+        knowledge: "Quản trị bí mật kết nối DB: không commit mật khẩu hay JDBC URL chứa thông tin nhạy cảm vào `application.yml` hoặc `flyway.conf` trong Git; tiêm qua Secret Manager (Vault, AWS Secrets Manager, Kubernetes Secrets) hoặc biến môi trường CI được mask log, kết hợp mã hóa kết nối TLS/SSL tới cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tích hợp việc chạy Flyway vào kiểm thử tích hợp dùng database tạm thời để xác nhận schema được tạo từ đầu như thế nào?"
+        knowledge: "Kiểm thử Migration End-to-End bằng Testcontainers: khởi chạy container cơ sở dữ liệu thật khớp đúng loại và phiên bản production (PostgreSQL/MySQL), cấu hình Spring Boot chạy toàn bộ chuỗi Flyway từ V1 trên DB trống trong `@SpringBootTest` / `@DataJpaTest` để bắt sớm mọi lỗi cú pháp SQL, thứ tự khóa ngoại và thiếu script."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ viết một bài kiểm thử xác minh constraint, index và dữ liệu mẫu sau khi thực thi toàn bộ migration như thế nào?"
+        knowledge: "Viết Integration Test xác minh hành vi lược đồ: sau khi Flyway chạy xong, thực thi truy vấn JDBC/JPA kiểm tra các ràng buộc thực sự hoạt động (chèn dữ liệu vi phạm UNIQUE, NOT NULL, CHECK hoặc FK phải ném ngoại lệ mong đợi), kiểm tra bảng danh mục seed có đủ dữ liệu chuẩn và truy vấn catalog xác minh sự tồn tại của các index trọng yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra tính tương thích giữa schema sau migrate và entity hoặc truy vấn Spring Data JPA ra sao?"
+        knowledge: "Phát hiện sớm lệch pha Entity - Schema: bật `spring.jpa.hibernate.ddl-auto=validate` trong bộ test tích hợp chạy cùng Flyway và Testcontainers để Hibernate tự động đối chiếu tên bảng, tên cột và kiểu dữ liệu của mọi `@Entity` với schema thực tế do Flyway tạo ra, kết hợp chạy các test repository kiểm chứng các native query/JPQL quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định ứng dụng nên chạy migration lúc khởi động hay giao cho một job triển khai độc lập theo tiêu chí nào?"
+        knowledge: "Đánh đổi Startup Migration vs Dedicated Migration Job (Kubernetes Job/InitContainer/CI step): chạy lúc startup đơn giản cho ứng dụng đơn thể ít instance; nhưng trên hệ thống microservices có nhiều replica auto-scale, tài khoản app bị tách quyền DDL, hoặc migration mất thời gian dài vượt health-check startup timeout, nên tách thành bước job độc lập chạy trước khi rolling update các pod ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý trường hợp nhiều instance Spring Boot cùng khởi động và cùng yêu cầu migrate một cơ sở dữ liệu như thế nào?"
+        knowledge: "Cơ chế khóa đồng thời (Table Locking) của Flyway: khi nhiều instance khởi động song song, Flyway sử dụng cơ chế khóa cấp bảng/advisory lock trên `flyway_schema_history` để chỉ cho phép một instance chạy migrate trong khi các instance khác chờ đợi và kiểm tra lại sau khi hoàn tất; tuy nhiên cần chú ý ngưỡng lock timeout và tình huống instance đang giữ khóa bị kill giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ quan sát và ghi log kết quả migrate trong Spring Boot để tìm nguyên nhân startup thất bại ra sao?"
+        knowledge: "Chẩn đoán lỗi khởi động Spring Boot do Flyway: theo dõi log mức INFO/DEBUG của `org.flywaydb` trong luồng khởi động (hiển thị phiên bản hiện tại, validate errors, câu SQL lỗi và số dòng), phân biệt lỗi checksum/validate với lỗi SQL runtime hoặc lỗi kết nối/lock timeout, và kiểm tra trạng thái bảng `flyway_schema_history`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Tích hợp CI/CD, kiểm soát phát hành và xử lý sự cố Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế pipeline CI chạy validate và migrate trên database kiểm thử trước khi chấp nhận thay đổi mã nguồn như thế nào?"
+        knowledge: "Thiết kế CI Pipeline cho Pull Request: khởi tạo DB kiểm thử sạch (Testcontainers/service container), chạy `flyway migrate` từ V1 để kiểm chứng cú pháp và tính hợp lệ toàn chuỗi, sau đó nạp bản sao/trạng thái schema từ staging rồi chạy `flyway validate` + `flyway migrate` để đảm bảo nâng cấp tăng dần (incremental upgrade) không lỗi trước khi cho merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác minh một nhánh tính năng không chứa migration xung đột với các nhánh đã merge bằng những kiểm tra nào?"
+        knowledge: "Kiểm tra xung đột nhánh tự động trong CI: chạy merge thử với nhánh chính (`main`) rồi kiểm tra xem có hai tệp trùng số phiên bản hay có tệp mới mang số phiên bản thấp hơn bản cao nhất đang tồn tại trên `main` không (bật validate chặt, không cho out-of-order), kèm bước kiểm tra trùng tên tệp/đặt tên đúng chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đưa Flyway vào quy trình phát hành ứng dụng để schema được nâng cấp đúng thời điểm và đúng phiên bản như thế nào?"
+        knowledge: "Thứ tự phối hợp Release Pipeline: đóng gói các tệp migration cùng artifact hoặc tách bước pipeline rõ ràng, bảo đảm quy tắc schema tương thích ngược được áp dụng trước khi bật traffic cho phiên bản code mới (hoặc chạy Contract sau khi code cũ đã hạ toàn bộ), và gắn tag phiên bản phát hành với phiên bản migration tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quản lý cấu hình Flyway riêng cho môi trường development, staging và production mà vẫn dùng cùng tập tin migration như thế nào?"
+        knowledge: "Nguyên tắc tách Cấu hình khỏi Script (Write Once, Run Everywhere): giữ một bộ tập tin migration bất biến duy nhất cho mọi môi trường; chỉ tham số hóa thông tin kết nối, tài khoản, placeholder không nhạy cảm và cờ kiểm soát (`cleanDisabled`, `baselineOnMigrate`) qua file cấu hình riêng từng môi trường hoặc biến môi trường CI/CD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đặt cổng kiểm soát hoặc phê duyệt nào trước khi pipeline áp dụng migration có rủi ro làm mất dữ liệu?"
+        knowledge: "Cơ chế Safety Gate cho migration nhạy cảm: tự động quét từ khóa rủi ro cao trong các migration mới (DROP TABLE, DROP COLUMN, TRUNCATE, ALTER TYPE, DELETE không WHERE), bắt buộc bước review từ DBA/Tech Lead, yêu cầu xác nhận đã chụp backup trước khi nhấn phê duyệt thủ công (Manual Approval Gate) trong CD pipeline lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giới hạn số tiến trình có quyền thực hiện migration đồng thời trong một quy trình triển khai nhiều service ra sao?"
+        knowledge: "Tránh chạy đua (Race Condition) khi triển khai: tách migration thành một bước job duy nhất (Deployment Pre-hook / Kubernetes Job) chạy tuần tự trước khi nhân bản nhiều replica ứng dụng, dùng cơ chế concurrency lock trong CI/CD cho cùng một DB đích, và đảm bảo mỗi microservice sở hữu schema hoặc bảng lịch sử riêng biệt nếu dùng chung cụm DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tổ chức release khi hai dịch vụ dùng chung một schema nhưng có lịch triển khai khác nhau như thế nào?"
+        knowledge: "Xử lý bài toán Shared Database Anti-pattern khi chưa tách được DB: phân định rõ một chủ sở hữu duy nhất (single owner) quản lý bộ script Flyway cho schema chung đó (hoặc dùng `table` history riêng biệt nếu hai service thực sự quản lý hai tập bảng không giao nhau), và áp dụng nghiêm ngặt nguyên tắc Expand-and-Contract để thay đổi từ dịch vụ này không làm gãy dịch vụ kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ ghi nhận phiên bản ứng dụng, phiên bản migration và thời điểm triển khai để phục vụ điều tra sự cố như thế nào?"
+        knowledge: "Truy vết thay đổi (Deployment Traceability): lưu lại đầu ra `flyway info` trước và sau mỗi lần chạy pipeline làm build artifact, ghi nhận `installed_by` mang ID của pipeline/release run, kết hợp gắn nhãn Git commit SHA / release version lên nhật ký triển khai để đối chiếu tức thì khi phát sinh lỗi ứng dụng sau release."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế bước dry-run hoặc rà soát SQL trước sản xuất tùy theo khả năng của công cụ và quy trình vận hành ra sao?"
+        knowledge: "Kiểm tra trước sản xuất (Pre-flight Review): dùng tính năng dry-run xuất tệp SQL tổng hợp (hỗ trợ ở bản Flyway Teams/Enterprise) hoặc liệt kê danh sách các migration pending qua `flyway info` kèm nội dung SQL thực tế đã thay placeholder ở bản Community, sau đó chạy thử trên bản sao staging để xem kế hoạch thực thi và thời gian khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định những dấu hiệu nào khiến pipeline cần dừng trước khi tác động đến cơ sở dữ liệu thật?"
+        knowledge: "Tiêu chí Abort Pipeline trước bước migrate thật: `flyway validate` thất bại (sai checksum, missing script), phát hiện trạng thái failed migration chưa xử lý từ lần trước, kết nối DB đích không đúng môi trường/schema, phát hiện tải hoặc lock chờ trên DB nguồn đang vượt ngưỡng an toàn, hoặc thiếu bản sao lưu gần nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế cảnh báo khi migrate kéo dài bất thường, bị kẹt khóa hoặc gặp lỗi quyền truy cập như thế nào?"
+        knowledge: "Giám sát quá trình thực thi Migration: thiết lập `lock_timeout` và `statement_timeout` hợp lý để script không treo vô hạn làm sập ứng dụng, đặt timeout cho CI/CD job, giám sát các truy vấn bị chặn (blocked locks) trên DB và cấu hình cảnh báo tức thì kèm mã lỗi (permission denied, lock timeout, checksum) tới kênh vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý tình huống pipeline deploy bị hủy sau khi Flyway đã cập nhật một phần schema ra sao?"
+        knowledge: "Xử lý ngắt ngang giữa chừng (Cancelled Pipeline): kiểm tra xem quá trình bị ngắt khi đang ở giữa một script hay đã hoàn tất một số script V__ rồi mới dừng; kiểm tra bảng `flyway_schema_history` và trạng thái thực tế của DB, xử lý các bảng khóa hoặc phiên bản failed (nếu có) bằng kiểm tra + repair hợp lệ, và quyết định chạy tiếp hay đồng bộ lại phiên bản ứng dụng tương thích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra xung đột giữa migration thủ công và migration do pipeline thực thi như thế nào?"
+        knowledge: "Phát hiện can thiệp thủ công (Manual Hotfix vs Pipeline): khóa quyền DDL trực tiếp của tài khoản con người trên production (chỉ cấp cho pipeline hoặc quy trình Break-Glass có kiểm toán), chạy `flyway info` phát hiện dòng bất thường hoặc chạy định kỳ công cụ schema drift check đối chiếu catalog DB thật với schema chuẩn sinh từ chuỗi migration trong Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Migration dữ liệu lớn, xử lý Drift và kiểm tra sau triển khai"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý yêu cầu chạy một thay đổi dữ liệu chỉ một lần trên production nhưng có thể thử nhiều lần trên staging ra sao?"
+        knowledge: "Nguyên tắc một lần (One-time Versioned Execution): viết thay đổi dữ liệu dưới dạng Versioned Migration (`V__`) với điều kiện kiểm tra idempotent để bảo đảm chỉ chạy một lần duy nhất trên production; trên staging, khi cần thử nghiệm lại nhiều lần, sử dụng môi trường staging khôi phục từ snapshot sạch trước khi chạy lại chuỗi migration thay vì chỉnh sửa file cũ hoặc xóa lịch sử bừa bãi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế migration nạp dữ liệu tham chiếu để tránh ghi đè những thay đổi hợp lệ đã phát sinh trong vận hành như thế nào?"
+        knowledge: "Bảo toàn thay đổi vận hành khi nạp dữ liệu tham chiếu (Reference/Seed Data): phân biệt dữ liệu cấu hình do hệ thống quản lý hoàn toàn (system-owned) với dữ liệu người dùng/admin có thể sửa trên production; dùng `INSERT ... ON CONFLICT DO NOTHING` cho khởi tạo mặc định không ghi đè, hoặc tách cột quyền sở hữu và chỉ cập nhật các bản ghi chuẩn chưa bị tùy biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra và giới hạn tác động của một câu UPDATE hoặc DELETE trong migration trước khi chạy trên tập dữ liệu lớn ra sao?"
+        knowledge: "Kiểm soát rủi ro DML trên bảng lớn: luôn chạy trước câu `SELECT COUNT(*)` và `EXPLAIN ANALYZE` với đúng điều kiện `WHERE` trên bản sao dữ liệu tương đương production để kiểm chứng số dòng bị ảnh hưởng và việc sử dụng index; kiểm tra kích thước transaction và chuyển sang cập nhật theo từng lô nhỏ nếu số dòng vượt ngưỡng an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng chiến lược chia lô hay tiến trình backfill riêng khi migration dữ liệu quá lớn cho một lần triển khai như thế nào?"
+        knowledge: "Tách Out-of-Band Backfill khỏi Migration Startup: chỉ dùng Flyway để thêm cột/bảng mới ở trạng thái cho phép NULL (nhanh), sau đó chạy tiến trình backfill độc lập cập nhật theo từng lô nhỏ (chunked batches theo khóa chính kèm throttling và theo dõi replica lag); chỉ khi backfill hoàn tất 100% và đã đối chiếu xong mới chạy migration tiếp theo để khóa ràng buộc NOT NULL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định cách khôi phục dữ liệu khi mapping mới làm mất thông tin hoặc biến đổi sai hàng loạt bản ghi như thế nào?"
+        knowledge: "Khả năng hoàn tác cho biến đổi dữ liệu rủi ro cao: không ghi đè mất dấu vết giá trị gốc trong cùng bước biến đổi (giữ cột cũ hoặc bảng sao lưu tạm trước khi dọn bỏ ở pha Contract sau), bảo đảm có snapshot/PITR sẵn sàng ngay trước khi chạy, và chuẩn bị sẵn script đối chiếu/khôi phục từ dữ liệu gốc nếu phát hiện sai logic ánh xạ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích nguyên nhân một migration chạy nhanh ở staging nhưng chậm ở production dựa trên số liệu và điều kiện nào?"
+        knowledge: "Chênh lệch hiệu năng Staging vs Production: sự khác biệt về quy mô số dòng (quét tuần tự nhanh trên 10 nghìn dòng nhưng treo hàng giờ trên 100 triệu dòng), phân bố dữ liệu thực tế và giá trị NULL, mức độ phân mảnh/thống kê bảng, tải đồng thời từ người dùng gây chờ khóa (lock contention trên bảng nóng) và chi phí replication/IOPS thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế tiêu chí thành công, phép đo dữ liệu trước và sau, và thủ tục bàn giao cho một migration quan trọng như thế nào?"
+        knowledge: "Kế hoạch nghiệm thu cho Migration trọng yếu: thiết lập số liệu kiểm chứng trước-sau (tổng số dòng, tổng checksum/giá trị tài chính, số bản ghi NULL/lỗi), ngưỡng thời gian và tải DB tối đa cho phép trong cửa sổ triển khai, kịch bản rollback/forward-fix rõ ràng và xác nhận trạng thái ổn định qua theo dõi sau release trước khi đóng nhiệm vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi môi trường production bị chỉnh sửa schema ngoài Flyway, bạn sẽ điều tra drift và đưa hệ thống trở lại trạng thái được quản lý ra sao?"
+        knowledge: "Quy trình xử lý Schema Drift (Đồng bộ hóa lại trạng thái bị chỉnh tay): dùng công cụ schema diff giữa production với một DB sạch được dựng từ Git để liệt kê mọi sai khác (cột, index, constraint bị thêm/sửa tay), xác minh nguồn gốc thay đổi và mức độ cần thiết, sau đó đưa thay đổi đó vào một migration mới viết kiểu idempotent (IF NOT EXISTS) để chạy đồng bộ trên mọi môi trường và giữ nguyên tính nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xây dựng checklist kiểm tra sau deploy để xác nhận ứng dụng, schema và dữ liệu cùng ở trạng thái tương thích như thế nào?"
+        knowledge: "Checklist xác minh Post-Deploy toàn diện: kiểm tra `flyway info` và `flyway validate` xác nhận phiên bản mới nhất đều Success; kiểm tra health check ứng dụng và log JPA/SQL không có lỗi thiếu cột/sai kiểu; đối chiếu chỉ số nghiệp vụ, tỷ lệ lỗi API, độ trễ truy vấn chính và replication lag trong giai đoạn theo dõi hậu triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,83 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Ranh giới tin cậy nguồn mã, định nghĩa workflow và thành phần bên thứ ba"
+    cases:
+      - index: 0
+        situation: "Một dự án Java dùng GitHub Actions để kiểm thử pull request từ các fork công khai. Sau khi bài kiểm thử tích hợp cần truy cập registry riêng, quản trị viên chuyển workflow sang sự kiện `pull_request_target` và cho checkout mã từ nhánh của người đóng góp, trong khi job vẫn có token ghi lên repository. Đội bảo mật phát hiện người gửi pull request có thể sửa script build được chạy trong job. Nhóm cần phân tích ranh giới tin cậy giữa mã chưa được duyệt, sự kiện kích hoạt và quyền của workflow trước lần chạy tiếp theo."
+        resolve: "Loại bỏ ngay cấu hình checkout và thực thi mã nguồn từ nhánh fork trong sự kiện `pull_request_target`; chuyển kiểm thử thông thường về sự kiện `pull_request` với quyền `GITHUB_TOKEN` tối giản ở mức chỉ đọc (`permissions: contents: read`) và không cấp secret. Nếu thực sự cần tích hợp hoặc nhận xét trên PR sau khi kiểm thử, tách thành hai workflow (unprivileged `pull_request` chạy test và xuất artifact chỉ dữ liệu, sau đó `workflow_run` đọc artifact an toàn mà không thực thi mã từ fork) hoặc yêu cầu người bảo trì phê duyệt chạy thủ công sau khi rà soát."
+        knowledge: "Sự kiện `pull_request_target` chạy trong ngữ cảnh của nhánh gốc (base branch) với quyền đọc secret và token ghi lên repository, nên kết hợp checkout và thực thi script/Gradle/Maven từ mã nguồn của fork sẽ tạo ra lỗ hổng thực thi mã tùy ý (arbitrary code execution / pwn request). Nguyên tắc ranh giới tin cậy đòi hỏi tách hoàn toàn bước chạy mã chưa kiểm duyệt khỏi môi trường có đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Quy trình phát hành của một dịch vụ thanh toán sử dụng tệp pipeline nằm cùng repository nguồn. Một pull request vừa sửa nghiệp vụ vừa thay đổi định nghĩa workflow để bỏ qua bước kiểm tra bảo mật và kích hoạt job publish từ nhánh tính năng; người phê duyệt thường chỉ xem phần mã Java. Kho lưu trữ yêu cầu review nhưng chưa xác định ai chịu trách nhiệm duyệt thay đổi CI/CD. Nhóm cần đánh giá cách kiểm soát đường đi của thay đổi workflow và chứng minh một bản phát hành tuân thủ các bước bắt buộc."
+        resolve: "Thiết lập tệp `CODEOWNERS` bắt buộc phê duyệt từ nhóm Platform/DevSecOps cho mọi thay đổi trong thư mục định nghĩa pipeline (ví dụ `.github/workflows/**`, `Jenkinsfile`, `.gitlab-ci.yml`) kết hợp quy tắc bảo vệ nhánh (Branch Protection/Ruleset). Đồng thời tách workflow phát hành và các bước security gate bắt buộc sang Reusable Workflow hoặc Organization Ruleset nằm ở kho cấu hình quản trị riêng để nhánh tính năng không thể tự vô hiệu hóa kiểm tra hay kích hoạt job publish."
+        knowledge: "Khi định nghĩa pipeline nằm chung kho mã nguồn với ứng dụng mà không có kiểm soát quyền phê duyệt riêng, bất kỳ PR sửa mã nào cũng có thể làm suy yếu hoặc bỏ qua security gate trước khi vào nhánh chính. Quản trị thay đổi CI/CD yêu cầu phân tách trách nhiệm qua `CODEOWNERS` và tập trung hóa các workflow/quy tắc tuân thủ ở cấp tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Pipeline đóng gói container gọi một action của bên thứ ba theo tag `v3`; trong lần chạy mới, job bắt đầu gửi yêu cầu ra một địa chỉ lạ mặc dù mã ứng dụng và tệp workflow không đổi. Nhóm phát hiện tag của action đã được cập nhật tới commit khác và job đang được cấp quyền đọc thông tin phát hành nội bộ. Đội DevSecOps cần xác định phạm vi thành phần bên ngoài được tin cậy, dấu vết cần đối chiếu và cách kiểm soát sự thay đổi của công cụ chạy trong pipeline."
+        resolve: "Thu hồi và xoay vòng ngay các token/bí mật phát hành nội bộ mà job có quyền đọc, đối chiếu nhật ký mạng egress và log chạy workflow để xác định thời điểm tag `v3` bị trỏ sang commit độc hại cùng phạm vi dữ liệu đã gửi ra ngoài. Chuyển toàn bộ các action/plugin bên thứ ba trong workflow sang ghim chặt theo mã băm commit SHA đầy đủ (40 ký tự) thay vì tag khả biến (`v3`), bật chính sách cho phép danh sách action được phê duyệt (allowlist) ở cấp tổ chức và siết `permissions` xuống mức tối thiểu cho từng job."
+        knowledge: "Tag Git (như `v3`) là tham chiếu khả biến có thể bị kẻ tấn công chiếm tài khoản tác giả hoặc trỏ lại sang commit chứa mã độc mà không làm thay đổi tệp workflow của bạn. Ghim action theo full commit SHA bất biến kết hợp chính sách `allowed actions` và kiểm soát mạng egress ngăn chặn tấn công chuỗi cung ứng qua thành phần CI bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "An toàn runner, nguồn gốc dependency và cô lập cache build"
+    cases:
+      - index: 0
+        situation: "Một nhóm dùng self-hosted runner có Docker daemon để build image của ứng dụng Java; runner nhận cả job pull request từ đối tác và job ký, phát hành image production. Sau một lượt build từ nhánh ngoài, thư mục làm việc còn tệp cấu hình đăng nhập registry và các container của job trước chưa được dọn; job phát hành tiếp theo dùng lại máy này. Nhóm cần phân tích nguy cơ tồn lưu trạng thái, ranh giới cách ly và cách phân quyền truy cập tài nguyên của runner."
+        resolve: "Ngừng ngay việc dùng chung một self-hosted runner bền vững cho cả job chạy mã từ đối tác/PR ngoài lẫn job ký và phát hành production. Chuyển sang runner ngắn hạn (ephemeral runners) được tạo mới từ image sạch và hủy hoàn toàn sau mỗi job, tách riêng nhóm runner không đặc quyền cho nhánh PR và nhóm runner cô lập có mạng hạn chế cho tác vụ ký/phát hành production, đồng thời gỡ bỏ quyền mount trực tiếp Docker socket của máy chủ cho mã chưa tin cậy."
+        knowledge: "Self-hosted runner tồn tại lâu dài và dùng chung Docker daemon giữ lại biến môi trường, tệp đăng nhập registry, volume và tiến trình nền giữa các lượt chạy, tạo cơ hội cho mã không tin cậy chiếm quyền hoặc đánh cắp thông tin xác thực ở job đặc quyền sau đó. Nguyên tắc cô lập môi trường thực thi đòi hỏi runner phù du (ephemeral) và tách biệt hoàn toàn theo mức độ tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Maven của công ty sử dụng một thư viện nội bộ được phát hành qua registry riêng, nhưng pipeline mới cấu hình thêm proxy nguồn công khai để tăng tốc khi kho nội bộ chậm. Một lần build đã tải artifact trùng tọa độ từ nguồn khác với checksum không khớp bản được nhóm thư viện công bố; báo cáo SCA không chỉ rõ kho cung cấp gói. Nhóm cần điều tra nguồn gốc dependency và tiêu chí nào giúp xác định bản build đã sử dụng đúng thành phần được phép."
+        resolve: "Tắt cấu hình cho phép tra cứu tọa độ nội bộ qua proxy công khai; thiết lập quy tắc định tuyến kho (routing/repository group rule trong Nexus/Artifactory) sao cho mọi `groupId` nội bộ chỉ được phép giải quyết từ kho hosted nội bộ và chặn chuyển tiếp ra kho công khai. Khóa danh sách kho trong `pom.xml`/`settings.xml`, bật xác minh checksum nghiêm ngặt (`checksumPolicy=fail` trong Maven) và lưu thông tin nguồn kho cung cấp (provenance/SBOM) trong báo cáo SCA để phát hiện sớm hành vi dependency confusion."
+        knowledge: "Tấn công Dependency Confusion xảy ra khi công cụ build hoặc proxy tìm kiếm cùng tọa độ gói trên cả kho nội bộ lẫn kho công khai và chọn nhầm bản bên ngoài (do phiên bản cao hơn hoặc kho nội bộ phản hồi chậm). Bảo vệ nguồn gốc phụ thuộc yêu cầu cô lập không gian tên (namespace/prefix filtering), chặn fallback ra ngoài cho gói nội bộ và kiểm tra checksum bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Pipeline CI/CD dùng cache chung cho các nhánh để tăng tốc build Java; pull request của người đóng góp bên ngoài có thể tạo nội dung cache, trong khi job release sau đó khôi phục cache theo khóa dự phòng. Sau một đợt chạy, checksum JAR phát hành khác bản build sạch cùng commit và log chỉ thể hiện cache hit. Nhóm cần phân tích khả năng dữ liệu không đáng tin đi qua ranh giới giữa các job và cách truy vết phần nội dung đã đi vào artifact cuối."
+        resolve: "Cô lập hoàn toàn phạm vi cache giữa nhánh không tin cậy và nhánh phát hành: không chia sẻ cache từ pull request của fork/người đóng góp ngoài sang nhánh chính hay job release (sử dụng cơ chế phân vùng cache theo nhánh của nền tảng CI và loại bỏ `restore-keys` quá rộng ở job phát hành). Với job đóng gói và phát hành bản chính thức, thực hiện build sạch (clean build) không khôi phục cache ghi bởi nhánh khác, đồng thời xác minh chữ ký/checksum của mọi phụ thuộc tải về."
+        knowledge: "Cache poisoning xảy ra khi một job chạy mã chưa được duyệt ghi tệp biên dịch hoặc thư viện giả mạo vào kho đệm dùng chung, rồi job phát hành có đặc quyền lại nạp lại cache đó qua `restore-keys` dự phòng. Đường dẫn build sản xuất phải đảm bảo cách ly phạm vi cache theo nhánh/quyền hoặc thực hiện build sạch có kiểm chứng toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý danh tính OIDC và kiểm chứng nguồn gốc bản dựng"
+    cases:
+      - index: 0
+        situation: "Workflow triển khai lên môi trường production dùng OIDC để lấy thông tin xác thực đám mây ngắn hạn; chính sách tin cậy phía đám mây hiện chấp nhận token của mọi workflow trong repository. Một job thử nghiệm trên nhánh chưa được phê duyệt vẫn lấy được quyền sửa tài nguyên production, dù nhánh đó không có secret lưu trong CI. Đội vận hành cần đánh giá danh tính được xác nhận ở mỗi bên và phạm vi quyền thực tế của job triển khai trước khi cho phép pipeline hoạt động trở lại."
+        resolve: "Siết chặt điều kiện `sub` (subject claim) và các claim tùy chỉnh trong chính sách tin cậy OIDC (IAM Trust Policy / Workload Identity Federation) phía đám mây để chỉ chấp nhận token phát sinh từ đúng môi trường được bảo vệ (ví dụ `environment:production`), đúng nhánh chính (`ref:refs/heads/main`) và đúng workflow triển khai thay vì dùng ký tự đại diện cho cả repository. Trên nền tảng CI, gắn Environment Protection Rules yêu cầu phê duyệt thủ công và giới hạn nhánh hợp lệ trước khi job triển khai được phép phát hành token OIDC lên production."
+        knowledge: "OIDC loại bỏ static secret dài hạn bằng token ngắn hạn, nhưng bảo mật phụ thuộc hoàn toàn vào độ chặt của claim kiểm tra trong Trust Policy phía nhà cung cấp đám mây (như `repository`, `ref`, `environment`, `job_workflow_ref`). Nếu trust policy chỉ kiểm tra tên repository, mọi nhánh hoặc PR trong kho đó đều có thể mạo danh lấy quyền truy cập production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Java được kiểm thử thành công trên runner A, nhưng job publish ở runner B tự build lại JAR và tạo container image với cùng tag như bản đã duyệt. Báo cáo kiểm thử lưu commit Git, còn registry chỉ lưu tag; hai lần build cho ra checksum khác nhau và bản production không có bằng chứng liên kết với kết quả kiểm thử. Nhóm cần xác định thông tin nguồn gốc bản dựng, tính toàn vẹn và dấu vết chuyển giao artifact cần có để đánh giá tính đáng tin cậy của lần phát hành."
+        resolve: "Sửa đổi pipeline theo nguyên tắc Build Once, Promote Many: biên dịch JAR và đóng gói container image duy nhất một lần, chạy kiểm thử trực tiếp trên chính artifact/digest đó rồi đẩy vào registry và tạo bằng chứng nguồn gốc (build provenance attestation theo chuẩn SLSA/Sigstore Cosign) gắn với SHA256 digest và commit Git. Job triển khai chỉ kéo đúng `image@sha256:...` đã được ký xác nhận và gắn với báo cáo kiểm thử đạt chuẩn thay vì biên dịch lại trên runner B."
+        knowledge: "Biên dịch lại ở bước phát hành phá vỡ chuỗi bảo đảm toàn vẹn (chain of custody) vì mã nhị phân đưa ra production không phải là bản đã vượt qua kiểm thử. Bằng chứng nguồn gốc bản dựng (SLSA Provenance) liên kết bất biến giữa commit Git, định danh workflow/runner tạo bản dựng và SHA256 digest của artifact giúp xác minh nguồn gốc trước khi triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Security gate, ngoại lệ phát hành và kiểm toán chuỗi triển khai"
+    cases:
+      - index: 0
+        situation: "Đội DevSecOps áp dụng security gate gồm SAST, SCA và quét container trước khi deploy. Một bản hotfix quan trọng báo lỗi SCA mức cao ở phụ thuộc bắc cầu, quét container chưa xong vì dịch vụ scanner gián đoạn, còn trưởng nhóm yêu cầu tạm bỏ qua toàn bộ gate để khôi phục hoạt động. Những lần miễn trừ trước không có người chịu trách nhiệm hay hạn xử lý. Nhóm cần đánh giá cách ưu tiên rủi ro, điều kiện quyết định phát hành và hồ sơ ngoại lệ có thể kiểm toán."
+        resolve: "Không tắt toàn bộ security gate một cách mù quáng; phân tách đánh giá rủi ro theo từng lớp kiểm tra: với lỗ hổng SCA bắc cầu, kiểm tra nhanh xem hàm lỗi có thực sự được gọi hay nằm trong đường thực thi của ứng dụng (reachability/VEX) để quyết định chặn hay cho phép kèm bản vá tiếp theo; với scanner container bị gián đoạn, thử quét bằng công cụ dự phòng cục bộ trên runner trước khi cấp phép ngoại lệ tạm thời. Nếu bắt buộc phải phát hành hotfix để khôi phục sự cố, lập hồ sơ ngoại lệ bắt buộc có mã ticket, lý do kỹ thuật, người phê duyệt chịu trách nhiệm (Security/Engineering owner) và ngày hết hạn tự động (ví dụ 7 ngày) để chặn lần phát hành kế tiếp nếu chưa khắc phục."
+        knowledge: "Security gate hiệu quả cần phân biệt giữa kiểm soát phòng ngừa cứng và quy trình ngoại lệ có kiểm toán (auditable exception/break-glass). Mọi lần bỏ qua cổng kiểm tra trong tình huống khẩn cấp đều phải giới hạn phạm vi một bản phát hành cụ thể, gắn trách nhiệm phê duyệt và thời hạn khắc phục rõ ràng thay vì vô hiệu hóa vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai pipeline khác nhau có quyền deploy lên production của dịch vụ tài khoản; pipeline thứ nhất triển khai image sau phê duyệt thủ công, pipeline thứ hai tự động cập nhật lại deployment bằng tag `latest` khi có commit mới. Sau sự cố, dashboard chỉ ghi tên người bấm phê duyệt và thời gian chạy, nhưng không chứng minh được digest image nào đang hoạt động hoặc job nào đã thay đổi cấu hình. Nhóm cần thiết kế yêu cầu kiểm toán chuỗi triển khai, xác minh phiên bản chạy thực tế và điều tra thao tác ngoài quy trình."
+        resolve: "Thu hồi quyền triển khai lên production của pipeline tự động dùng tag `latest`, chỉ giữ duy nhất một đường triển khai được ủy quyền (single authorized deployment path) dùng digest bất biến `image@sha256:...` gắn với môi trường cần phê duyệt. Mở rộng nhật ký kiểm toán triển khai (Kubernetes Audit Logs, Admission Controller logs và Deployment history) để lưu đủ bộ tứ thông tin: định danh pipeline/run ID, commit nguồn, SHA256 digest của image được áp dụng và danh tính người duyệt; đồng thời bật cơ chế đối soát cấu hình liên tục (GitOps drift detection / Admission verification) để phát hiện ngay mọi thay đổi ngoài quy trình."
+        knowledge: "Kiểm toán chuỗi triển khai (deployment auditability) đòi hỏi khả năng truy ngược từ workload đang chạy ở runtime (`imageID`/digest thực tế trong cụm) về đúng pipeline run, nguồn mã và bản ghi phê duyệt. Khi tồn tại nhiều đường triển khai song song hoặc dùng tag khả biến `latest`, mọi dấu vết phê duyệt ở dashboard trở nên vô nghĩa vì cấu hình thực tế có thể bị ghi đè ngoài tầm kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng Danh tính, Xác thực, MFA và Vòng đời Tài khoản"
+    questions:
+      - index: 0
+        question: "Trong IAM, một digital identity thường đại diện cho điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một bản ghi chỉ chứa mật khẩu đã băm và không gắn với principal."
+            explanation: "Mật khẩu đã băm chỉ là một credential dùng để xác minh, không thể đại diện cho một danh tính số nếu không gắn với thực thể chủ thể (principal)."
+          - id: B
+            answer: "Một quyền truy cập đơn lẻ được cấp cho mọi tài khoản trong hệ thống."
+            explanation: "Quyền truy cập là chính sách gắn cho chủ thể sau bước xác thực, không phải bản thân định danh số."
+          - id: C
+            answer: "Một phiên mạng được mã hóa giữa client và máy chủ ứng dụng."
+            explanation: "Phiên mạng mã hóa thuộc tầng truyền tải và quản lý phiên, không phải đại diện danh tính lâu dài của chủ thể."
+          - id: D
+            answer: "Một thực thể người, thiết bị hoặc dịch vụ được nhận diện trong hệ thống."
+            explanation: "Trong IAM, digital identity là tập hợp các định danh, thuộc tính và credential đại diện cho một con người, thiết bị hoặc workload/dịch vụ để hệ thống nhận diện và phân quyền."
+        correctAnswerId: D
+      - index: 1
+        question: "Phân biệt authentication và authorization chính xác nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Authentication xác minh danh tính; authorization quyết định quyền được phép."
+            explanation: "Authentication (AuthN) trả lời câu hỏi chủ thể là ai qua bằng chứng xác thực, còn Authorization (AuthZ) quyết định chủ thể đó được thực hiện hành động nào trên tài nguyên nào."
+          - id: B
+            answer: "Authentication cấp quyền tài nguyên; authorization xác minh mật khẩu người dùng."
+            explanation: "Mô tả này đảo ngược hoàn toàn vai trò của hai khái niệm."
+          - id: C
+            answer: "Authentication tạo session; authorization chỉ mã hóa dữ liệu truyền tải."
+            explanation: "Mã hóa dữ liệu truyền tải do TLS đảm nhận, không phải chức năng của authorization."
+          - id: D
+            answer: "Hai khái niệm giống nhau và có thể dùng thay thế cho nhau."
+            explanation: "Người dùng đã xác thực thành công vẫn có thể bị từ chối truy cập một tài nguyên không thuộc quyền của họ, nên AuthN và AuthZ là hai bước tách biệt."
+        correctAnswerId: A
+      - index: 2
+        question: "Điều kiện nào tạo thành MFA thực sự?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng hai mật khẩu khác nhau được lưu trong cùng một password manager."
+            explanation: "Hai mật khẩu đều thuộc cùng một nhóm yếu tố (thứ bạn biết) và khi password manager bị lộ thì cả hai cùng mất."
+          - id: B
+            answer: "Dùng mật khẩu và câu hỏi bí mật vì cả hai đều là thông tin ghi nhớ."
+            explanation: "Cả mật khẩu và câu hỏi bí mật đều thuộc yếu tố tri thức (something you know) nên không phải xác thực đa yếu tố độc lập."
+          - id: C
+            answer: "Dùng hai thiết bị nhận cùng một OTP được gửi qua SMS."
+            explanation: "Cả hai thiết bị chỉ nhận bản sao của cùng một yếu tố (something you have qua số điện thoại) nên không tăng độ độc lập giữa các loại yếu tố."
+          - id: D
+            answer: "Kết hợp ít nhất hai yếu tố độc lập thuộc nhóm biết, có, hoặc là."
+            explanation: "MFA thực sự đòi hỏi ít nhất hai yếu tố từ các nhóm độc lập nhau: thứ bạn biết (mật khẩu/PIN), thứ bạn có (passkey/khóa bảo mật/TOTP) hoặc đặc điểm sinh trắc học của bạn (something you are)."
+        correctAnswerId: D
+      - index: 3
+        question: "Yếu tố nào khiến passkey/WebAuthn có khả năng chống phishing tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã OTP có thời hạn ngắn được nhập trên bất kỳ trang đăng nhập nào."
+            explanation: "Mã OTP nhập tay không ràng buộc tên miền nên vẫn có thể bị đánh cắp qua trang phishing trung gian (AiTM)."
+          - id: B
+            answer: "Mật khẩu dài được trình duyệt tự điền vào form có cùng logo."
+            explanation: "Trình duyệt tự điền theo origin nhưng nếu người dùng tự sao chép hoặc bị lừa nhập lại thì mật khẩu vẫn lộ trên trang giả mạo."
+          - id: C
+            answer: "Mật mã ràng buộc credential với RP ID và origin của website."
+            explanation: "WebAuthn/passkey sử dụng mật mã khóa công khai; trình duyệt gửi origin và RP ID thực cho authenticator nên khóa riêng chỉ ký challenge cho đúng domain hợp lệ, không ký cho domain giả mạo."
+          - id: D
+            answer: "Push notification yêu cầu người dùng xác nhận tên ứng dụng."
+            explanation: "Push notification dễ bị tấn công MFA fatigue và không có ràng buộc mật mã chặt với origin trình duyệt đang mở."
+        correctAnswerId: C
+      - index: 4
+        question: "Một nhân viên liên tục nhận push MFA bất ngờ và cuối cùng bấm Approve; đây là kiểu tấn công nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Push bombing khai thác việc người dùng mệt mỏi với yêu cầu MFA."
+            explanation: "Push bombing (hay MFA fatigue) lợi dụng việc kẻ tấn công đã có mật khẩu và gửi liên tục thông báo xác nhận khiến nạn nhân phiền hoặc nhầm lẫn rồi bấm chấp nhận."
+          - id: B
+            answer: "Credential stuffing dùng mật khẩu rò rỉ để thử trên nhiều dịch vụ."
+            explanation: "Credential stuffing là bước thử cặp tên đăng nhập/mật khẩu bị lộ trước đó, không mô tả hành vi gửi dồn dập thông báo push MFA."
+          - id: C
+            answer: "SIM swapping chiếm số điện thoại để nhận mã xác thực."
+            explanation: "SIM swapping nhắm vào việc chiếm đường truyền SMS/cuộc gọi của số điện thoại, không phải gửi spam push tới ứng dụng xác thực."
+          - id: D
+            answer: "Kerberoasting trích xuất ticket dịch vụ để dò mật khẩu ngoại tuyến."
+            explanation: "Kerberoasting là kỹ thuật bẻ khóa ticket dịch vụ trong môi trường Kerberos/Active Directory, không liên quan đến push MFA."
+        correctAnswerId: A
+      - index: 5
+        question: "Quy trình joiner-mover-leaver nhằm kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quản lý cấp, đổi và thu hồi tài khoản/quyền theo vòng đời nhân sự."
+            explanation: "Joiner-Mover-Leaver (JML) tự động hoặc chuẩn hóa việc cấp tài khoản đúng vai trò khi vào làm (joiner), điều chỉnh quyền khi chuyển bộ phận (mover) để tránh tích lũy quyền cũ và thu hồi toàn bộ truy cập khi nghỉ việc (leaver)."
+          - id: B
+            answer: "Quy trình tạo bản sao lưu dữ liệu khi nhân viên đổi thiết bị làm việc."
+            explanation: "Sao lưu dữ liệu thiết bị thuộc quản lý thiết bị/sao lưu, không phải trọng tâm quản lý danh tính và quyền của JML."
+          - id: C
+            answer: "Cơ chế mã hóa session cookie theo từng phòng ban của tổ chức."
+            explanation: "Cookie phiên bảo vệ phiên web, không liên quan đến quy trình vòng đời tài khoản nhân sự."
+          - id: D
+            answer: "Quy trình đổi mật khẩu định kỳ mà không xét vai trò công việc."
+            explanation: "JML quản lý toàn bộ tài khoản và quyền truy cập theo biến động vai trò nhân sự chứ không phải đổi mật khẩu định kỳ."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi nhân viên nghỉ việc, hành động IAM nào cần được thực hiện kịp thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa tài khoản khỏi danh bạ công ty sau khi bàn giao thiết bị."
+            explanation: "Chỉ xóa khỏi danh bạ mà chưa khóa đăng nhập và thu hồi phiên sẽ để lại quyền truy cập cho cựu nhân viên."
+          - id: B
+            answer: "Giữ nguyên token đến ngày hết hạn để tránh ảnh hưởng dịch vụ."
+            explanation: "Nếu giữ refresh token hoặc API token còn hạn, người đã nghỉ việc vẫn tiếp tục gọi hệ thống được dù tài khoản chính đã khóa."
+          - id: C
+            answer: "Vô hiệu hóa principal, phiên, token và credential liên quan."
+            explanation: "Quy trình offboarding (leaver) phải khóa/vô hiệu hóa ngay định danh chính, hủy mọi phiên đang hoạt động, thu hồi refresh token, API key, chứng chỉ và khóa SSH liên quan để cắt đứt hoàn toàn truy cập."
+          - id: D
+            answer: "Chuyển tài khoản sang nhóm khách để bảo toàn lịch sử truy cập."
+            explanation: "Chuyển sang nhóm khách vẫn giữ khả năng đăng nhập cho người đã rời tổ chức; lịch sử audit log vẫn tồn tại ngay cả khi tài khoản bị vô hiệu hóa."
+        correctAnswerId: C
+      - index: 7
+        question: "SCIM thường được dùng để giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa dữ liệu nhạy cảm trong database bằng khóa đối xứng."
+            explanation: "SCIM là giao thức quản lý danh tính qua HTTP/JSON, không phải thuật toán mã hóa database."
+          - id: B
+            answer: "Đồng bộ mật khẩu người dùng giữa các ứng dụng bằng giao thức TLS."
+            explanation: "SCIM đồng bộ thuộc tính danh tính, tài khoản và nhóm chứ không khuyến khích sao chép mật khẩu thô giữa các ứng dụng (việc đăng nhập nên dùng SSO)."
+          - id: C
+            answer: "Phân tích lưu lượng mạng để phát hiện đăng nhập từ thiết bị lạ."
+            explanation: "Phát hiện thiết bị lạ thuộc giám sát bảo mật/conditional access, không phải giao thức SCIM."
+          - id: D
+            answer: "Provisioning tài khoản và nhóm giữa các hệ thống qua giao thức chuẩn."
+            explanation: "System for Cross-domain Identity Management (SCIM) cung cấp REST API và lược đồ chuẩn hóa để IdP/HR tự động tạo, cập nhật, gán nhóm và vô hiệu hóa tài khoản trên các ứng dụng SaaS/nội bộ."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Liên kết Danh tính, SSO, SAML, OAuth và OpenID Connect"
+    questions:
+      - index: 0
+        question: "Trong mô hình SSO liên kết, IdP và Service Provider có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IdP lưu dữ liệu ứng dụng; SP phát hành mật khẩu cho người dùng."
+            explanation: "SP là nơi lưu dữ liệu và nghiệp vụ ứng dụng, còn IdP là nơi quản lý xác thực tập trung cho người dùng."
+          - id: B
+            answer: "IdP quyết định mọi quyền nội bộ; SP chỉ chuyển tiếp lưu lượng mạng."
+            explanation: "IdP có thể cung cấp claim/nhóm hỗ trợ, nhưng SP vẫn là bên thực thi nghiệp vụ và phân quyền chi tiết trên tài nguyên của mình."
+          - id: C
+            answer: "IdP mã hóa database; SP chịu trách nhiệm quản lý khóa bí mật."
+            explanation: "Mô hình SSO liên kết trao đổi thông điệp xác thực tin cậy giữa IdP và SP chứ không phân chia kiểu mã hóa database này."
+          - id: D
+            answer: "IdP xác thực và phát assertion; SP tiêu thụ assertion để cấp phiên."
+            explanation: "Identity Provider (IdP) thực hiện xác thực người dùng và ký phát hành assertion/token danh tính; Service Provider (SP) xác minh assertion đó để thiết lập phiên làm việc cho người dùng."
+        correctAnswerId: D
+      - index: 1
+        question: "SAML assertion được dùng chủ yếu để truyền thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mật khẩu gốc và private key mà người dùng nhập vào trang đăng nhập."
+            explanation: "Mục tiêu của SAML SSO là để SP không bao giờ phải tiếp nhận mật khẩu hay khóa riêng của người dùng."
+          - id: B
+            answer: "Thông tin xác thực đã được IdP phát hành cho subject và audience xác định."
+            explanation: "SAML assertion là tài liệu XML có chữ ký của IdP khẳng định trạng thái xác thực, định danh subject, các thuộc tính liên quan và điều kiện ràng buộc cho đúng audience (SP) trong khoảng thời gian hợp lệ."
+          - id: C
+            answer: "Danh sách mọi quyền quản trị được cấp trên các hệ thống liên kết."
+            explanation: "Assertion có thể mang vai trò hoặc nhóm hỗ trợ ánh xạ quyền cho phiên tới đúng SP đó chứ không mang toàn bộ quyền quản trị của mọi hệ thống khác."
+          - id: D
+            answer: "Mã hóa toàn bộ request body để SP không đọc được nội dung."
+            explanation: "SP bắt buộc phải đọc và xác minh nội dung SAML assertion để đăng nhập người dùng."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong OpenID Connect, ID Token khác OAuth access token ở mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ID Token cấp quyền gọi API; access token chứng minh danh tính người dùng."
+            explanation: "Đây là mô tả bị đảo ngược; không được gửi ID Token thay cho access token để gọi API tài nguyên."
+          - id: B
+            answer: "ID Token mô tả lần đăng nhập; access token cấp quyền truy cập resource."
+            explanation: "ID Token (luôn là JWT) chứa bằng chứng xác thực người dùng dành cho client kiểm chứng phiên đăng nhập, còn access token chứa thông tin ủy quyền gửi tới resource server/API."
+          - id: C
+            answer: "Cả hai token đều là refresh token và chỉ khác thời hạn hiệu lực."
+            explanation: "Refresh token dùng để xin cấp mới token khi hết hạn; ID token và access token phục vụ hai mục đích hoàn toàn khác nhau."
+          - id: D
+            answer: "ID Token dành cho client secret; access token dành cho browser cookie."
+            explanation: "Cả hai đều có thể dùng trong nhiều loại client khác nhau chứ không phân chia theo client secret hay browser cookie."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao public client thường dùng Authorization Code Flow với PKCE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "PKCE mã hóa access token bằng mật khẩu người dùng trước khi gửi API."
+            explanation: "PKCE sử dụng cặp code_verifier và code_challenge ngẫu nhiên theo phiên đổi code, không dùng mật khẩu người dùng để mã hóa token."
+          - id: B
+            answer: "PKCE thay thế redirect URI và cho phép mọi callback URL được chấp nhận."
+            explanation: "Vẫn bắt buộc kiểm tra khớp chính xác redirect URI; PKCE bổ sung thêm lớp bảo vệ chứ không thay thế whitelist redirect URI."
+          - id: C
+            answer: "PKCE giúp public client giữ client secret cố định trong ứng dụng."
+            explanation: "Public client (ứng dụng di động, SPA) không thể giữ bí mật client secret an toàn, nên PKCE mới ra đời để thay thế bảo vệ trao đổi code bằng bí mật động mỗi lần đăng nhập."
+          - id: D
+            answer: "Code verifier bảo vệ authorization code khỏi bị chặn dùng lại."
+            explanation: "Kẻ tấn công có thể chặn được authorization code trên thiết bị hoặc qua redirect nhưng không có code_verifier gốc nằm trong client khởi tạo nên không đổi được sang token tại token endpoint."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi xác minh JWT, relying party nên kiểm tra tập điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh signature, issuer, audience, thời hạn và thuật toán."
+            explanation: "Relying party/API phải dùng allowlist thuật toán (tránh alg=none hoặc nhầm khóa), xác minh chữ ký bằng khóa tin cậy của issuer, kiểm tra iss, aud, exp/nbf (có clock skew nhỏ) trước khi tin các claim."
+          - id: B
+            answer: "Chỉ kiểm tra chữ ký và subject vì issuer đã được chọn lúc cấu hình."
+            explanation: "Nếu bỏ qua kiểm tra audience và thời hạn, token hết hạn hoặc token cấp cho dịch vụ khác cùng chung IdP vẫn bị chấp nhận nhầm."
+          - id: C
+            answer: "Chỉ kiểm tra thời hạn và audience, bỏ qua thuật toán chữ ký."
+            explanation: "Bỏ qua kiểm tra thuật toán và chữ ký cho phép kẻ tấn công tự sửa payload hoặc dùng token không có chữ ký hợp lệ."
+          - id: D
+            answer: "Giải mã JWT rồi tin payload vì token có cấu trúc JSON hợp lệ."
+            explanation: "Header và payload của JWT chỉ là Base64URL dễ dàng giải mã và giả mạo nếu không xác minh chữ ký."
+        correctAnswerId: A
+      - index: 5
+        question: "Audience claim của access token giúp ngăn rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn token được phát cho resource khác bị dùng tại API hiện tại."
+            explanation: "Claim aud chỉ định rõ các resource server được phép nhận token; nếu API A kiểm tra đúng aud của mình thì token cấp cho API B sẽ bị từ chối (chống token substitution/confused deputy)."
+          - id: B
+            answer: "Ngăn người dùng thay đổi claim role trong access token đã ký."
+            explanation: "Việc chống sửa đổi payload do chữ ký số đảm nhiệm, không phải riêng claim audience."
+          - id: C
+            answer: "Ngăn refresh token bị tái sử dụng sau khi người dùng đăng xuất."
+            explanation: "Chống tái sử dụng refresh token sau logout phụ thuộc vào cơ chế thu hồi và rotation ở authorization server."
+          - id: D
+            answer: "Ngăn client gửi request qua một mạng không được mã hóa TLS."
+            explanation: "Audience là claim dữ liệu bên trong token, không kiểm soát giao thức vận chuyển TLS của kết nối."
+        correctAnswerId: A
+      - index: 6
+        question: "Refresh token rotation kèm phát hiện reuse có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép nhiều client dùng chung refresh token mà không cần kiểm soát."
+            explanation: "Rotation biến mỗi refresh token thành dùng một lần để kiểm soát chặt chẽ thay vì cho phép nhiều client dùng chung."
+          - id: B
+            answer: "Tự gia hạn access token vô thời hạn mà không cần xác thực lại."
+            explanation: "Refresh token vẫn chịu giới hạn vòng đời phiên/tuyệt đối và có thể bị thu hồi bất cứ lúc nào."
+          - id: C
+            answer: "Thay thế hoàn toàn việc kiểm tra issuer và audience của access token."
+            explanation: "Resource server vẫn phải xác minh đầy đủ chữ ký, issuer, audience và thời hạn của từng access token."
+          - id: D
+            answer: "Phát hiện reuse token cũ và thu hồi nhóm refresh token liên quan."
+            explanation: "Mỗi lần làm mới sẽ cấp refresh token mới và vô hiệu hóa token cũ; nếu token cũ bị gửi lại chứng tỏ có rò rỉ hoặc đánh cắp, máy chủ lập tức thu hồi cả chuỗi token (token family) để cắt quyền truy cập."
+        correctAnswerId: D
+      - index: 7
+        question: "OAuth scope có ý nghĩa gì đối với quyền truy cập API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế chữ ký số và kiểm tra audience trên toàn bộ hệ thống."
+            explanation: "Scope nằm trong token nên vẫn cần chữ ký số và kiểm tra audience để đảm bảo token hợp lệ và gửi đúng dịch vụ."
+          - id: B
+            answer: "Mã hóa mật khẩu người dùng trước khi truyền qua tiêu đề HTTP."
+            explanation: "OAuth không truyền mật khẩu người dùng trong API request và scope không phải cơ chế mã hóa."
+          - id: C
+            answer: "Giới hạn phạm vi quyền được ủy quyền cho client trên tài nguyên."
+            explanation: "Scope xác định tập hành động/dữ liệu tối đa mà người dùng hoặc hệ thống đã ủy quyền cho ứng dụng client thực hiện qua access token đó, kết hợp cùng quyền nội bộ của chủ thể."
+          - id: D
+            answer: "Cấp toàn bộ quyền quản trị hệ thống cho mọi client đã đăng ký."
+            explanation: "Ngược lại, scope dùng để phân chia quyền chi tiết theo nguyên tắc đặc quyền tối thiểu."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Ủy quyền (RBAC/ABAC), Đặc quyền và Kiểm soát Truy cập"
+    questions:
+      - index: 0
+        question: "RBAC quyết định quyền truy cập dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP, thời gian truy cập và vị trí địa lý của principal."
+            explanation: "Các thuộc tính môi trường động như IP, thời gian và vị trí thuộc mô hình ABAC hoặc Conditional Access."
+          - id: B
+            answer: "Nội dung request, trạng thái thiết bị và nhãn dữ liệu đang truy cập."
+            explanation: "Đánh giá nhãn dữ liệu và trạng thái thiết bị là đặc trưng của phân quyền dựa trên thuộc tính (ABAC)."
+          - id: C
+            answer: "Vai trò được gán cho principal và quyền gắn với từng vai trò."
+            explanation: "Role-Based Access Control (RBAC) gán người dùng/principal vào các vai trò chức năng (role), và mỗi role sở hữu tập quyền hạn (permission) tương ứng."
+          - id: D
+            answer: "Quan hệ sở hữu dữ liệu và mức độ rủi ro của từng phiên."
+            explanation: "Quan hệ sở hữu từng đối tượng và rủi ro phiên nằm ngoài mô hình RBAC thuần túy."
+        correctAnswerId: C
+      - index: 1
+        question: "ABAC đánh giá quyền truy cập dựa trên dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách vai trò tĩnh được gán cứng cho từng tài khoản khi tạo."
+            explanation: "Dựa vào vai trò tĩnh là cách tiếp cận của RBAC truyền thống."
+          - id: B
+            answer: "Nhóm người dùng cố định và ma trận quyền phân cấp theo phòng ban."
+            explanation: "Ma trận nhóm/role cố định không phản ánh đầy đủ thuộc tính tài nguyên và môi trường của ABAC."
+          - id: C
+            answer: "Tên endpoint và phương thức HTTP tách biệt khỏi ngữ cảnh yêu cầu."
+            explanation: "Chỉ kiểm tra endpoint và phương thức HTTP bỏ qua hoàn toàn các thuộc tính chủ thể, tài nguyên và bối cảnh."
+          - id: D
+            answer: "Policy xét nhiều thuộc tính thay vì role cố định."
+            explanation: "ABAC đánh giá các quy tắc logic dựa trên thuộc tính của chủ thể (phòng ban, cấp bậc), tài nguyên (nhãn mật, chủ sở hữu, tenant), hành động và môi trường (thời gian, trạng thái thiết bị, IP)."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi policy có một rule Allow và một rule Deny cùng khớp, mô hình deny-overrides xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép truy cập nếu ít nhất một policy Allow khớp."
+            explanation: "Đó là mô hình permit-overrides/allow-overrides, dễ dẫn đến bỏ qua các ngoại lệ chặn quan trọng."
+          - id: B
+            answer: "Chọn policy được tạo gần nhất và bỏ qua các policy còn lại."
+            explanation: "Độ ưu tiên theo thời gian tạo dễ gây sai sót khi quản trị nhiều file hoặc nhóm policy."
+          - id: C
+            answer: "Hỏi người dùng xác nhận để chọn policy có hiệu lực."
+            explanation: "Chính sách phân quyền máy chủ phải quyết định tự động theo quy tắc rõ ràng, không để người gọi tự chọn."
+          - id: D
+            answer: "Từ chối truy cập nếu có bất kỳ policy Deny nào khớp."
+            explanation: "Mô hình deny-overrides ưu tiên tính an toàn: chỉ cần tồn tại một rule Deny khớp với ngữ cảnh request thì quyết định cuối cùng là từ chối."
+        correctAnswerId: D
+      - index: 3
+        question: "Least privilege yêu cầu tổ chức thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền rộng trước để giảm yêu cầu hỗ trợ trong tương lai."
+            explanation: "Cấp thừa quyền sẵn làm mở rộng bề mặt tấn công nếu tài khoản bị chiếm đoạt hoặc thao tác nhầm."
+          - id: B
+            answer: "Chỉ cấp quyền cần thiết cho nhiệm vụ và thời gian cần thiết."
+            explanation: "Nguyên tắc đặc quyền tối thiểu (Least Privilege) yêu cầu giới hạn phạm vi tài nguyên, hành động và thời hạn hiệu lực ở mức nhỏ nhất đủ để hoàn thành công việc."
+          - id: C
+            answer: "Giữ quyền cũ khi người dùng đổi vai trò để tránh gián đoạn."
+            explanation: "Giữ quyền cũ khi đổi vai trò dẫn tới tích lũy đặc quyền (privilege creep) trái với least privilege."
+          - id: D
+            answer: "Dùng một role quản trị chung cho các nhóm có cùng cấp bậc."
+            explanation: "Gom quyền quản trị của nhiều nhóm khác nhau vào cùng một role làm mọi thành viên đều có thừa quyền ngoài phạm vi phụ trách."
+        correctAnswerId: B
+      - index: 4
+        question: "Separation of duties giảm rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn người dùng đăng nhập đồng thời từ nhiều thiết bị khác nhau."
+            explanation: "Giới hạn thiết bị đăng nhập thuộc quản lý phiên, không phải phân tách nhiệm vụ nghiệp vụ."
+          - id: B
+            answer: "Ngăn token được truyền qua nhiều dịch vụ trong một hệ thống."
+            explanation: "Truyền token giữa các dịch vụ liên quan đến kiến trúc microservice và audience/delegation."
+          - id: C
+            answer: "Ngăn quản trị viên xem audit log về hành động của chính họ."
+            explanation: "Việc bảo vệ tính toàn vẹn của audit log (như chỉ ghi append-only và tách quyền quản trị log) là một ứng dụng hẹp, còn khái niệm tổng quát của SoD là phân tách các bước nhạy cảm trong quy trình để tránh gian lận/lỗi đơn lẻ."
+          - id: D
+            answer: "Ngăn một người tự kiểm soát toàn bộ quy trình nhạy cảm."
+            explanation: "Separation of Duties (SoD) buộc các công đoạn xung đột lợi ích hoặc có rủi ro cao (như tạo yêu cầu thanh toán và phê duyệt chi, hoặc viết code và tự duyệt đẩy production) phải do các chủ thể độc lập thực hiện."
+        correctAnswerId: D
+      - index: 5
+        question: "Just-in-Time (JIT) access giúp bảo vệ quyền đặc quyền ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp role quản trị vĩnh viễn để tránh gián đoạn khi trực sự cố."
+            explanation: "Đặc quyền thường trực (standing privilege) khiến kẻ tấn công có ngay quyền cao bất kỳ lúc nào tài khoản bị lộ."
+          - id: B
+            answer: "Dùng tài khoản dùng chung để nhiều người thay phiên thao tác."
+            explanation: "Tài khoản dùng chung phá hủy khả năng truy vết trách nhiệm cá nhân trong vận hành đặc quyền."
+          - id: C
+            answer: "Cấp quyền đặc quyền trong khoảng thời gian ngắn sau khi được phê duyệt."
+            explanation: "JIT access loại bỏ quyền admin thường trực bằng cách chỉ nâng quyền tạm thời khi có yêu cầu sự cố/bảo trì được duyệt, gắn với phạm vi hẹp và tự động hết hạn."
+          - id: D
+            answer: "Chuyển quyền đặc quyền thành quyền thường và không cần ghi log."
+            explanation: "Mọi phiên sử dụng quyền đặc quyền đều phải được ghi nhận audit log đầy đủ chứ không thể bỏ log."
+        correctAnswerId: C
+      - index: 6
+        question: "PAM thường bổ sung kiểm soát nào cho tài khoản quản trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động chia sẻ mật khẩu quản trị cho mọi thành viên trong nhóm."
+            explanation: "PAM nhằm loại bỏ việc chia sẻ mật khẩu thô cho nhiều người chứ không phát tán chúng."
+          - id: B
+            answer: "Vault credential, phê duyệt, session recording và kiểm soát lệnh đặc quyền."
+            explanation: "Privileged Access Management (PAM) bảo vệ tài khoản nhạy cảm bằng cách cất giữ/xoay vòng bí mật trong vault, yêu cầu phê duyệt truy cập JIT, ghi hình/giám sát phiên quản trị và kiểm soát tập lệnh được phép chạy."
+          - id: C
+            answer: "Chỉ mã hóa ổ đĩa chứa tài khoản và bỏ qua giám sát phiên."
+            explanation: "Bỏ qua giám sát phiên khiến tổ chức không biết quản trị viên đã làm gì khi có sự cố hoặc lạm quyền."
+          - id: D
+            answer: "Thay MFA bằng whitelist địa chỉ IP cho mọi tài khoản quản trị."
+            explanation: "Tài khoản quản trị càng bắt buộc phải có MFA mạnh (ưu tiên chống phishing) chứ không thể thay thế bằng IP whitelist."
+        correctAnswerId: B
+      - index: 7
+        question: "Break-glass account nên được quản lý theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng hằng ngày cho tác vụ thường để chắc chắn tài khoản luôn hoạt động."
+            explanation: "Dùng tài khoản khẩn cấp cho tác vụ hằng ngày làm tăng nguy cơ lộ bí mật và mất tính độc lập dự phòng; kiểm tra hoạt động phải thực hiện qua diễn tập có kiểm soát."
+          - id: B
+            answer: "Chia sẻ mật khẩu cho đội trực để ai cũng có thể xử lý sự cố."
+            explanation: "Phát tán mật khẩu cho cả đội trực khiến không kiểm soát được ai nắm giữ bí mật khẩn cấp."
+          - id: C
+            answer: "Loại khỏi audit log để tránh lộ thông tin tài khoản khẩn cấp."
+            explanation: "Ngược lại, mọi lần truy cập tài khoản break-glass phải được ghi log bất biến và phát cảnh báo tức thì tới bộ phận bảo mật."
+          - id: D
+            answer: "Tách biệt, giám sát chặt, kiểm tra định kỳ và cảnh báo mọi lần sử dụng."
+            explanation: "Tài khoản break-glass chỉ dùng khi hệ thống SSO/IdP chính gặp sự cố khóa toàn bộ quyền; nó cần cô lập khỏi luồng bình thường, lưu giữ bí mật an toàn, thử nghiệm định kỳ có audit và kích hoạt cảnh báo ngay khi được sử dụng."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Quản lý Phiên, CSRF, Access Review và BOLA"
+    questions:
+      - index: 0
+        question: "Vì sao cần tạo session ID mới sau khi người dùng đăng nhập thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên session ID để các tab trình duyệt không bị đăng xuất."
+            explanation: "Giữ nguyên session ID từ lúc chưa đăng nhập tạo điều kiện cho kẻ tấn công chiếm phiên nếu đã gài sẵn ID đó."
+          - id: B
+            answer: "Ngăn tấn công session fixation chiếm quyền phiên đã xác thực."
+            explanation: "Tái sinh (rotate) session ID mới ngay sau khi xác thực thành công vô hiệu hóa mọi định danh phiên trước đăng nhập mà kẻ tấn công có thể đã gán cho trình duyệt nạn nhân."
+          - id: C
+            answer: "Tạo session ID từ username để người dùng dễ khôi phục phiên."
+            explanation: "Session ID phải là chuỗi ngẫu nhiên mật mã từ CSPRNG, tuyệt đối không tạo tất định từ username."
+          - id: D
+            answer: "Dùng lại session ID cũ nếu mật khẩu đã được xác minh qua MFA."
+            explanation: "Dù có MFA, nếu session ID cũ bị cài đặt trước bởi kẻ tấn công và không được đổi mới sau khi hoàn tất MFA thì kẻ tấn công vẫn chiếm được phiên."
+        correctAnswerId: B
+      - index: 1
+        question: "Cookie phiên nhạy cảm nên được cấu hình thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật Secure, HttpOnly và SameSite phù hợp với luồng sử dụng."
+            explanation: "Secure chỉ cho gửi cookie qua HTTPS, HttpOnly ngăn JavaScript đọc cookie (giảm thiệt hại XSS), và SameSite (Lax/Strict hoặc None có kiểm soát) giúp giảm nguy cơ tấn công CSRF."
+          - id: B
+            answer: "Chỉ bật HttpOnly vì thuộc tính này đồng thời bật mã hóa TLS."
+            explanation: "HttpOnly không liên quan đến mã hóa TLS; thiếu thuộc tính Secure thì cookie vẫn có nguy cơ rò rỉ nếu có yêu cầu HTTP không mã hóa."
+          - id: C
+            answer: "Đặt cookie accessible từ JavaScript để client tự kiểm tra session."
+            explanation: "Cho phép JavaScript đọc cookie phiên nhạy cảm khiến một lỗ hổng XSS đơn giản cũng đánh cắp trực tiếp được phiên."
+          - id: D
+            answer: "Bỏ Secure trên HTTPS để trình duyệt gửi cookie qua mọi kết nối."
+            explanation: "Gửi cookie phiên qua kết nối HTTP không mã hóa sẽ làm lộ phiên cho bất kỳ ai nghe lén trên mạng."
+        correctAnswerId: A
+      - index: 2
+        question: "Session idle timeout và absolute timeout khác nhau ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Idle đo thời gian không hoạt động; absolute đo tổng tuổi phiên."
+            explanation: "Idle timeout kết thúc phiên nếu người dùng không có tương tác mới trong khoảng thời gian quy định, còn absolute timeout đặt giới hạn thời gian sống tối đa kể từ lúc đăng nhập bất kể người dùng vẫn hoạt động."
+          - id: B
+            answer: "Idle timeout tính từ lúc đăng nhập; absolute timeout tính từ request gần nhất."
+            explanation: "Định nghĩa này bị đảo ngược giữa idle timeout và absolute timeout."
+          - id: C
+            answer: "Hai timeout giống nhau và chỉ khác tên cấu hình theo hệ thống."
+            explanation: "Hai giới hạn kiểm soát hai rủi ro khác nhau: máy bị bỏ quên không khóa (idle) và phiên bị đánh cắp gia hạn vô hạn (absolute)."
+          - id: D
+            answer: "Absolute timeout chỉ áp dụng khi người dùng đăng nhập bằng password."
+            explanation: "Absolute timeout áp dụng cho vòng đời phiên bất kể phương thức xác thực ban đầu là mật khẩu, passkey hay SSO."
+        correctAnswerId: A
+      - index: 3
+        question: "CSRF token giúp bảo vệ request thay đổi trạng thái theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token mã hóa response để trình duyệt không đọc được dữ liệu trả về."
+            explanation: "CSRF token không mã hóa dữ liệu phản hồi HTTP."
+          - id: B
+            answer: "Token chứng minh request có gắn với phiên hợp lệ của người dùng."
+            explanation: "Vì trình duyệt tự đính kèm cookie phiên vào request liên miền nhưng trang web lạ không đọc được CSRF token gắn với phiên từ nguồn hợp lệ (do Same-Origin Policy), server kiểm tra CSRF token sẽ chặn được request giả mạo."
+          - id: C
+            answer: "Token xác minh quyền của user trên object mà không cần authorization."
+            explanation: "CSRF token chỉ chứng minh yêu cầu xuất phát có chủ đích từ phiên ứng dụng hợp lệ, không thay thế kiểm tra phân quyền trên tài nguyên."
+          - id: D
+            answer: "Token thay thế cookie SameSite và kiểm tra nguồn request."
+            explanation: "Trong thực tế, CSRF token kết hợp cùng SameSite và kiểm tra Origin/Referer tạo thành các lớp phòng thủ bổ trợ nhau thay vì thay thế tuyệt đối."
+        correctAnswerId: B
+      - index: 4
+        question: "Access review định kỳ nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh owner, mục đích và quyền hiện tại còn cần thiết."
+            explanation: "Access review định kỳ rà soát lại ai là người sở hữu tài khoản/nhóm, lý do nghiệp vụ còn hiệu lực không và quyền được cấp có còn phù hợp với công việc hiện tại hay cần thu hồi."
+          - id: B
+            answer: "Xác nhận tài khoản có phát sinh đăng nhập trong 30 ngày gần nhất."
+            explanation: "Tài khoản vẫn đăng nhập hằng ngày vẫn có thể đang nắm giữ các quyền dư thừa từ các dự án cũ."
+          - id: C
+            answer: "Đếm tổng số role được cấp và so sánh với mức trung bình phòng ban."
+            explanation: "Chỉ đếm số lượng role không đánh giá được tính hợp lệ của từng quyền nhạy cảm."
+          - id: D
+            answer: "Kiểm tra người quản lý trực tiếp có từng phê duyệt yêu cầu tạo tài khoản."
+            explanation: "Phê duyệt trong quá khứ không chứng minh quyền đó vẫn còn cần thiết ở thời điểm hiện tại."
+        correctAnswerId: A
+      - index: 5
+        question: "Kiểm soát nào ngăn BOLA khi người dùng truy cập object qua API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ẩn object ID tuần tự và dựa vào độ khó đoán để ngăn truy cập."
+            explanation: "ID khó đoán (như UUID) chỉ hạn chế dò đoán tuần tự nhưng không bảo vệ nếu ID bị lộ qua URL, log hay tài liệu chia sẻ cũ."
+          - id: B
+            answer: "Kiểm tra quyền trên object cụ thể theo principal hiện tại ở mỗi request."
+            explanation: "Để chống BOLA/IDOR, mọi endpoint nhận ID đối tượng đều phải xác minh phía máy chủ xem principal hiện tại có quyền thực hiện hành động đó trên đúng bản ghi/tenant tương ứng hay không."
+          - id: C
+            answer: "Chỉ kiểm tra quyền ở giao diện rồi tin client gửi object ID hợp lệ."
+            explanation: "Kẻ tấn công có thể gọi trực tiếp API và thay đổi object ID bất kỳ ngoài giao diện."
+          - id: D
+            answer: "Dùng TLS để bảo đảm người dùng không thể thay object ID trong URL."
+            explanation: "TLS bảo vệ đường truyền giữa client và server, không ngăn chính người dùng sửa tham số request trước khi gửi."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Danh tính Workload, Xoay vòng, Kiểm toán và Phản ứng Sự cố"
+    questions:
+      - index: 0
+        question: "Workload identity khác human identity ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Workload identity luôn có mật khẩu; human identity chỉ dùng certificate."
+            explanation: "Ngược lại, workload chạy tự động nên ưu tiên dùng chứng chỉ mTLS hoặc token liên kết ngắn hạn thay vì mật khẩu tĩnh."
+          - id: B
+            answer: "Workload identity đại diện tiến trình/dịch vụ; human identity đại diện con người."
+            explanation: "Human identity gắn với người dùng tương tác (qua SSO, MFA, JML), còn workload identity gắn với dịch vụ, container, VM hoặc pipeline tự động để xác thực giữa các hệ thống không cần tương tác con người."
+          - id: C
+            answer: "Workload identity không cần authorization vì chạy trong hạ tầng nội bộ."
+            explanation: "Mọi workload đều phải tuân thủ least privilege và bị kiểm tra phân quyền khi gọi tài nguyên khác để hạn chế di chuyển ngang."
+          - id: D
+            answer: "Human identity chỉ tồn tại trong directory; workload không có principal."
+            explanation: "Workload vẫn có principal/định danh riêng (như SPIFFE ID, service account, IAM role) để xác thực và kiểm toán."
+        correctAnswerId: B
+      - index: 1
+        question: "Federation cho workload giúp giảm rủi ro nào so với static key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số lần xác thực bằng cách cấp một API key không hết hạn."
+            explanation: "API key không hết hạn chính là static secret tiềm ẩn rủi ro rò rỉ lâu dài mà workload identity federation hướng tới loại bỏ."
+          - id: B
+            answer: "Cho phép workload lưu private key trong image để triển khai nhanh."
+            explanation: "Đưa private key vào container image làm lộ bí mật cho bất kỳ ai kéo được image."
+          - id: C
+            answer: "Federation cấp credential ngắn hạn thay secret tĩnh dài hạn."
+            explanation: "Workload identity federation (như OIDC/SPIFFE) cho phép nền tảng chứng thực danh tính workload để đổi lấy token ngắn hạn tự động hết hạn, loại bỏ nhu cầu lưu trữ API key hoặc secret tĩnh dài hạn."
+          - id: D
+            answer: "Chuyển mọi quyền workload thành role quản trị dùng chung."
+            explanation: "Federation hỗ trợ gán role riêng biệt theo từng workload và môi trường chứ không gom vào quyền quản trị chung."
+        correctAnswerId: C
+      - index: 2
+        question: "Service account dùng chung cho nhiều workload tạo ra vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Shared identity làm mờ attribution và mở rộng blast radius."
+            explanation: "Khi nhiều dịch vụ dùng chung một service account, audit log không phân biệt được dịch vụ nào thực hiện hành động (mờ attribution), quyền phải cộng dồn cho tất cả (vi phạm least privilege) và lộ một dịch vụ sẽ ảnh hưởng toàn bộ."
+          - id: B
+            answer: "Giúp audit rõ từng workload vì mọi request dùng cùng một principal."
+            explanation: "Dùng chung một principal khiến mọi request trông giống hệt nhau trên log, làm khó điều tra truy vết từng dịch vụ."
+          - id: C
+            answer: "Tự động giới hạn quyền theo namespace mà không cần policy."
+            explanation: "Dùng chung một tài khoản trên nhiều workload thường phá vỡ ranh giới cô lập thay vì tự giới hạn theo namespace."
+          - id: D
+            answer: "Ngăn credential bị sao chép vì các workload chia sẻ cùng một secret."
+            explanation: "Phát hành cùng một secret cho nhiều nơi càng làm tăng số điểm có thể bị trích xuất và sao chép."
+        correctAnswerId: A
+      - index: 3
+        question: "Credential rotation an toàn cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa credential cũ trước khi cấp credential mới để không tồn tại hai khóa."
+            explanation: "Xóa credential cũ trước khi consumer kịp cập nhật sang credential mới sẽ gây sập dịch vụ (downtime)."
+          - id: B
+            answer: "Chỉ đổi tên secret để workload tự nhận biết credential mới."
+            explanation: "Đổi tên tham chiếu mà không thay giá trị bí mật bên trong không giải quyết rủi ro credential cũ bị lộ."
+          - id: C
+            answer: "Chuyển đổi có overlap kiểm soát, cập nhật consumer và thu hồi credential cũ."
+            explanation: "Quy trình rotation an toàn tạo credential mới song song trong cửa sổ chuyển tiếp ngắn (dual-valid), triển khai tới các consumer, xác nhận toàn bộ lưu lượng dùng credential mới rồi mới thu hồi credential cũ."
+          - id: D
+            answer: "Giữ credential cũ vô thời hạn để rollback mà không cần đánh giá rủi ro."
+            explanation: "Giữ credential cũ mãi mãi làm mất hoàn toàn mục tiêu giới hạn tuổi thọ và vô hiệu hóa khóa cũ của rotation."
+        correctAnswerId: C
+      - index: 4
+        question: "Identity proofing khác authentication như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proofing cấp quyền API; authentication quyết định role nghiệp vụ."
+            explanation: "Cấp quyền API và role nghiệp vụ thuộc phạm trù authorization, không phải identity proofing."
+          - id: B
+            answer: "Proofing xác minh session cookie; authentication xác minh giấy tờ pháp lý."
+            explanation: "Mô tả này bị đảo ngược và nhầm lẫn giữa quản lý phiên với xác minh danh tính ngoài đời thực."
+          - id: C
+            answer: "Proofing xác minh danh tính; authentication xác minh claimant."
+            explanation: "Identity proofing kiểm chứng một người có đúng là cá nhân thật tương ứng với hồ sơ/giấy tờ trước khi cấp tài khoản hoặc khôi phục; còn authentication xác minh người đang đăng nhập (claimant) hiện nắm giữ credential hợp lệ của tài khoản đã có."
+          - id: D
+            answer: "Hai hoạt động giống nhau và luôn diễn ra cùng một thời điểm."
+            explanation: "Identity proofing thường diễn ra lúc đăng ký, onboarding hoặc khôi phục rủi ro cao, còn authentication diễn ra mỗi lần đăng nhập."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao account recovery là một phần quan trọng của IAM threat model?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Recovery chỉ ảnh hưởng trải nghiệm người dùng, không tác động bảo mật."
+            explanation: "Khôi phục tài khoản trực tiếp thay đổi mật khẩu hoặc đặt lại MFA nên là mục tiêu tấn công hàng đầu."
+          - id: B
+            answer: "Kênh recovery yếu có thể bị lạm dụng để vượt qua MFA hoặc chiếm tài khoản."
+            explanation: "Độ an toàn của tài khoản chỉ mạnh ngang mắt xích yếu nhất; nếu kênh khôi phục (như câu hỏi bí mật, SMS, email yếu hoặc helpdesk thiếu xác minh) dễ bị vượt qua, kẻ tấn công sẽ bỏ qua được toàn bộ lớp mật khẩu và MFA."
+          - id: C
+            answer: "Recovery luôn an toàn nếu tài khoản chính đã bật MFA trước đó."
+            explanation: "Chính các quy trình reset/tắt MFA trong lúc khôi phục thường là con đường để kẻ tấn công vô hiệu hóa MFA đã bật."
+          - id: D
+            answer: "Recovery chỉ cần xác minh email vì email không thể bị chiếm quyền."
+            explanation: "Hộp thư email hoàn toàn có thể bị chiếm qua phishing, dùng lại mật khẩu hoặc chuyển tiếp thư trái phép."
+        correctAnswerId: B
+      - index: 6
+        question: "Audit log IAM hữu ích cần ghi nhận những thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu username và trạng thái thành công để thu gọn dung lượng nhật ký."
+            explanation: "Bỏ qua các sự kiện thất bại, tài nguyên tác động và hành động cụ thể khiến không thể phát hiện tấn công dò mật khẩu hay leo thang quyền."
+          - id: B
+            answer: "Ghi địa chỉ IP nguồn và user agent mà không cần tên hành động."
+            explanation: "Thiếu tên hành động và tài nguyên mục tiêu khiến không thể biết chủ thể vừa thực hiện thay đổi nhạy cảm gì."
+          - id: C
+            answer: "Ghi principal, hành động, resource, thời gian và kết quả."
+            explanation: "Nhật ký kiểm toán IAM chuẩn trả lời đủ ai (principal/actor), làm gì (hành động thay đổi quyền/xác thực), trên đối tượng nào (resource), lúc nào (timestamp), ngữ cảnh (IP/correlation ID) và kết quả allow/deny mà không ghi bí mật."
+          - id: D
+            answer: "Tổng hợp role hiện tại cùng tổng số request trong ngày của principal."
+            explanation: "Số liệu tổng hợp không lưu lại chuỗi sự kiện theo thời gian phục vụ điều tra pháp chứng khi xảy ra sự cố."
+        correctAnswerId: C
+      - index: 7
+        question: "Conditional access nên đánh giá tín hiệu nào khi quyết định truy cập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết hợp identity, device posture, risk và resource sensitivity."
+            explanation: "Conditional access đưa ra quyết định thích ứng dựa trên độ mạnh xác thực của danh tính, trạng thái bảo mật thiết bị (device posture/tuân thủ), tín hiệu rủi ro phiên/mạng và mức độ nhạy cảm của ứng dụng hoặc dữ liệu đích."
+          - id: B
+            answer: "Dựa vào địa chỉ IP mạng vì vị trí IP đủ chứng minh danh tính."
+            explanation: "IP có thể bị giả mạo qua VPN/proxy hoặc bị chiếm quyền ngay từ mạng văn phòng, không đủ để thay thế đánh giá đa tín hiệu."
+          - id: C
+            answer: "Kiểm tra khung giờ đăng nhập và loại trình duyệt của người dùng."
+            explanation: "Khung giờ và chuỗi User-Agent dễ trùng hoặc giả mạo, thiếu kiểm tra trạng thái thiết bị và rủi ro danh tính."
+          - id: D
+            answer: "Xét role trong directory vì role đã phản ánh mọi rủi ro truy cập."
+            explanation: "Role cho biết quyền hạn tĩnh, không phản ánh được thiết bị hiện tại có đang bị nhiễm mã độc hay vị trí đăng nhập có bất thường hay không."
+        correctAnswerId: A
+      - index: 8
+        question: "Delegated authorization consent cần giới hạn theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp toàn bộ quyền API để tránh yêu cầu consent nhiều lần."
+            explanation: "Xin trước quá nhiều quyền (over-privileged app) làm tăng thiệt hại nếu ứng dụng bên thứ ba bị xâm nhập hoặc lạm dụng dữ liệu."
+          - id: B
+            answer: "Giới hạn consent ở scope cần thiết và hỗ trợ revoke."
+            explanation: "Ủy quyền OAuth cần xin đúng các scope tối thiểu cho tính năng (incremental consent khi cần thêm), hiển thị minh bạch cho người dùng đồng ý và luôn hỗ trợ người dùng hoặc quản trị viên thu hồi quyền cấp bất cứ lúc nào."
+          - id: C
+            answer: "Dùng consent một lần cho mọi client và không cần rà soát lại."
+            explanation: "Ứng dụng bên thứ ba ít dùng hoặc đổi chủ sở hữu cần được rà soát và thu hồi quyền khi không còn nhu cầu."
+          - id: D
+            answer: "Cho phép client tự khai báo scope sau khi access token đã phát hành."
+            explanation: "Scope phải được authorization server kiểm soát và phê duyệt lúc phát hành token, không để client tự mở rộng về sau."
+        correctAnswerId: B
+      - index: 9
+        question: "Khi phát hiện đăng nhập bất thường có nguy cơ chiếm tài khoản, phản ứng IAM nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi mật khẩu nhưng giữ nguyên mọi phiên và refresh token hiện có."
+            explanation: "Giữ nguyên phiên và refresh token đang hoạt động cho phép kẻ tấn công tiếp tục truy cập mà không cần mật khẩu mới."
+          - id: B
+            answer: "Tắt audit log để ngăn kẻ tấn công biết hệ thống đang điều tra."
+            explanation: "Tắt audit log làm mất dấu vết các hành động mà kẻ tấn công đang thực hiện trong tài khoản."
+          - id: C
+            answer: "Thu hồi phiên và refresh token, yêu cầu xác thực lại và điều tra hoạt động."
+            explanation: "Cần cắt đứt ngay quyền truy cập đang tồn tại bằng cách thu hồi toàn bộ phiên và refresh token, buộc xác thực mạnh lại (hoặc reset/khóa tạm theo rủi ro) và rà soát audit log xem có hành động thêm MFA, API key hay đổi email trái phép không."
+          - id: D
+            answer: "Chỉ chặn IP hiện tại mà không kiểm tra credential hoặc session bị lộ."
+            explanation: "Kẻ tấn công có thể đổi sang IP khác và tiếp tục dùng lại mật khẩu, phiên hoặc MFA mới đã kịp cài vào tài khoản."
+        correctAnswerId: C

@@ -1,0 +1,680 @@
+quiz:
+  - groupID: 1
+    groupName: "Bản chất MFA, Nhóm yếu tố và Ngữ cảnh độc lập"
+    questions:
+      - index: 0
+        question: "Một hệ thống yêu cầu mật khẩu rồi gửi mã OTP qua ứng dụng; điều kiện nào khiến quy trình này thực sự là MFA?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai bước phải dùng hai màn hình xác minh riêng biệt trong cùng một phiên."
+            explanation: "Việc tách một hay nhiều màn hình chỉ là thiết kế giao diện, không quyết định hai bước có sử dụng các yếu tố xác thực độc lập hay không."
+          - id: "B"
+            answer: "Hai bí mật phải có độ dài khác nhau và được nhập theo thứ tự cố định."
+            explanation: "Độ dài bí mật hay thứ tự nhập không biến hai bí mật cùng loại thành hai yếu tố thuộc các nhóm độc lập."
+          - id: "C"
+            answer: "Hai bước phải chứng minh các yếu tố thuộc ít nhất hai nhóm khác nhau."
+            explanation: "Bản chất của MFA là kết hợp ít nhất hai yếu tố thuộc các nhóm khác nhau (knowledge, possession, inherence), ví dụ mật khẩu (knowledge) và ứng dụng OTP gắn với thiết bị (possession)."
+          - id: "D"
+            answer: "Hai lần xác minh phải được xử lý bởi hai dịch vụ độc lập của tổ chức."
+            explanation: "Phân tách dịch vụ xử lý chỉ là kiến trúc hạ tầng, không bảo đảm các yếu tố xác thực thuộc các nhóm độc lập."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Cách phân loại nào mô tả đúng ba nhóm yếu tố xác thực phổ biến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Knowledge là thiết bị dùng; possession là mã nhớ; inherence là vị trí truy cập."
+            explanation: "Phân loại này gán sai: thiết bị thuộc possession, mã nhớ thuộc knowledge, còn vị trí chỉ là tín hiệu ngữ cảnh."
+          - id: "B"
+            answer: "Knowledge là điều biết; possession là vật sở hữu; inherence là đặc điểm sinh học."
+            explanation: "Ba nhóm yếu tố chuẩn gồm knowledge (thứ người dùng biết như mật khẩu/PIN), possession (thứ người dùng sở hữu như thiết bị/token/key) và inherence (đặc điểm sinh học như vân tay/khuôn mặt)."
+          - id: "C"
+            answer: "Knowledge là mật khẩu; possession là địa chỉ IP; inherence là thiết bị đã đăng ký."
+            explanation: "Địa chỉ IP là tín hiệu mạng và thiết bị đã đăng ký là possession, không phải đặc điểm sinh học (inherence)."
+          - id: "D"
+            answer: "Knowledge là câu hỏi bảo mật; possession là vị trí; inherence là hành vi sử dụng."
+            explanation: "Vị trí không phải vật sở hữu (possession), còn hành vi thông thường chủ yếu hỗ trợ đánh giá rủi ro thay vì định nghĩa chuẩn của nhóm inherence."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Người dùng nhập mật khẩu và mã PIN khác nhau khi đăng nhập; vì sao đây chưa chắc là MFA?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai được nhập trong một phiên nên chỉ tính là một bước xác minh."
+            explanation: "Số phiên hay số bước hiển thị không phải tiêu chí định nghĩa MFA; yếu tố quyết định là các nhóm yếu tố được chứng minh."
+          - id: "B"
+            answer: "PIN luôn là possession factor nếu được nhập trên bàn phím thiết bị."
+            explanation: "Mã PIN do người dùng ghi nhớ và tự nhập là knowledge factor; nó chỉ hỗ trợ yếu tố possession khi dùng để mở khóa cục bộ một thiết bị hoặc token cụ thể."
+          - id: "C"
+            answer: "Mật khẩu và PIN chỉ là MFA khi được xác minh bởi hai nhà cung cấp."
+            explanation: "Việc xác minh bởi hai nhà cung cấp vẫn không tạo thành MFA nếu cả hai đều chỉ kiểm tra bí mật thuộc nhóm knowledge."
+          - id: "D"
+            answer: "Cả mật khẩu và PIN đều thuộc nhóm knowledge factor."
+            explanation: "Mật khẩu và mã PIN tự nhập đều thuộc cùng nhóm knowledge (thứ người dùng biết), nên kết hợp chúng chỉ là nhiều bí mật cùng loại chứ chưa phải MFA."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một hệ thống dùng vị trí GPS và địa chỉ IP để quyết định có yêu cầu MFA; hai dữ liệu này nên được xem là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai possession factor độc lập vì chúng đến từ hai nguồn mạng khác nhau."
+            explanation: "GPS và địa chỉ IP có thể bị giả mạo hoặc chia sẻ qua VPN/proxy và không chứng minh quyền sở hữu mật mã hay vật lý của một authenticator."
+          - id: "B"
+            answer: "Một inherence factor vì chúng phản ánh đặc điểm riêng của người dùng."
+            explanation: "GPS và IP phản ánh môi trường kết nối tại thời điểm truy cập, không phải đặc điểm sinh học gắn với bản thân người dùng."
+          - id: "C"
+            answer: "Tín hiệu ngữ cảnh hỗ trợ đánh giá rủi ro, không tự thân là yếu tố xác thực."
+            explanation: "GPS và địa chỉ IP là tín hiệu ngữ cảnh (context signals) dùng trong đánh giá rủi ro hoặc adaptive authentication để điều chỉnh chính sách thử thách, không thay thế yếu tố xác thực."
+          - id: "D"
+            answer: "Hai knowledge factor vì hệ thống có thể tra cứu chúng trong hồ sơ tài khoản."
+            explanation: "Dữ liệu hệ thống tra cứu từ mạng hoặc lịch sử truy cập không phải bí mật xác thực do người dùng ghi nhớ và chứng minh."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Người dùng nhận email OTP trên cùng điện thoại đang mở ứng dụng đăng nhập; rủi ro thiết kế nào cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Email OTP luôn được tính là yếu tố độc lập vì máy chủ gửi mã qua Internet."
+            explanation: "Đường truyền qua Internet không bảo đảm tính độc lập nếu điểm nhận mã và ứng dụng đăng nhập dùng chung một bề mặt dễ bị chiếm quyền."
+          - id: "B"
+            answer: "Hai kênh có thể cùng phụ thuộc một thiết bị và một tài khoản bị chiếm."
+            explanation: "Khi hộp thư email và ứng dụng đăng nhập nằm trên cùng điện thoại hoặc phụ thuộc chung một tài khoản/phiên, kẻ tấn công chiếm thiết bị hoặc tài khoản đó có thể lấy luôn mã OTP."
+          - id: "C"
+            answer: "Việc dùng chung thiết bị làm mã OTP có entropy thấp hơn khi được tạo."
+            explanation: "Entropy của mã OTP phụ thuộc vào cơ chế sinh mã ngẫu nhiên trên máy chủ, không bị giảm chỉ vì người dùng mở email trên cùng điện thoại."
+          - id: "D"
+            answer: "Email và ứng dụng cùng thiết bị khiến thời hạn mã phải được đồng bộ thủ công."
+            explanation: "Email OTP có thời hạn hiệu lực do máy chủ kiểm soát ở backend, không yêu cầu đồng bộ đồng hồ thủ công giữa hai ứng dụng."
+        correctAnswerId: "B"
+
+  - groupID: 2
+    groupName: "TOTP, HOTP và Bảo vệ Xác minh OTP"
+    questions:
+      - index: 0
+        question: "TOTP tạo mã xác thực dựa trên dữ liệu nào giữa authenticator và máy chủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Public key của máy chủ cùng bộ đếm request được lưu ở trình duyệt."
+            explanation: "TOTP dùng thuật toán đối xứng HMAC trên shared secret, không dùng public key của máy chủ hay bộ đếm request của trình duyệt."
+          - id: "B"
+            answer: "Mật khẩu người dùng cùng số lần đăng nhập thành công trong ngày."
+            explanation: "Mật khẩu và số lần đăng nhập không nằm trong đầu vào chuẩn của TOTP và không đảm bảo hai phía tạo cùng mã."
+          - id: "C"
+            answer: "Mã ngẫu nhiên do máy chủ tạo và đồng bộ liên tục qua push notification."
+            explanation: "Authenticator sinh mã TOTP hoàn toàn ngoại tuyến mà không cần máy chủ gửi mã liên tục qua push notification."
+          - id: "D"
+            answer: "Shared secret cùng giá trị thời gian được chia thành các time-step."
+            explanation: "TOTP kết hợp một shared secret đã đăng ký với thời gian hiện tại chia theo các khoảng time-step (thường 30 giây) để hai phía tính ra cùng một mã."
+        correctAnswerId: "D"
+      - index: 1
+        question: "HOTP khác TOTP chủ yếu ở thành phần thay đổi nào được dùng để tạo mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HOTP dùng vị trí thiết bị thay cho shared secret được đăng ký."
+            explanation: "Cả HOTP và TOTP đều dùng shared secret đã chia sẻ khi đăng ký, không dùng vị trí thiết bị làm khóa sinh mã."
+          - id: "B"
+            answer: "HOTP ký challenge bằng private key thay vì tính mã OTP."
+            explanation: "Cơ chế ký challenge bằng private key thuộc về xác thực khóa công khai (như WebAuthn/FIDO2), không phải HOTP."
+          - id: "C"
+            answer: "HOTP dùng thời gian UTC nhưng bỏ qua bộ đếm giữa hai lần xác minh."
+            explanation: "HOTP không dùng thời gian UTC; ngược lại chính TOTP mới thay thế bộ đếm bằng bước thời gian UTC."
+          - id: "D"
+            answer: "HOTP sử dụng counter tăng theo sự kiện thay cho time-step."
+            explanation: "HOTP dùng bộ đếm (counter) tăng dần mỗi lần tạo hoặc xác minh mã, thay vì dùng khoảng thời gian (time-step) như TOTP."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một mã OTP đã xác minh thành công vẫn được chấp nhận lần thứ hai; kiểm soát nào xử lý trực tiếp lỗi này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu mã hoặc time-step đã dùng và từ chối replay trong phạm vi hợp lệ."
+            explanation: "Ghi nhận mã hoặc time-step/counter đã được sử dụng thành công và từ chối dùng lại trong cửa sổ hợp lệ sẽ chặn trực tiếp lỗi replay OTP."
+          - id: "B"
+            answer: "Kéo dài thời hạn OTP để giảm số lần người dùng phải yêu cầu mã mới."
+            explanation: "Kéo dài thời hạn không ngăn được việc gửi lại mã đã dùng; trái lại còn mở rộng cửa sổ để kẻ tấn công replay."
+          - id: "C"
+            answer: "Tăng số chữ số OTP để cùng một mã khó bị đoán trong lần xác minh sau."
+            explanation: "Tăng số chữ số chỉ giúp chống đoán mã trước khi biết, không ngăn được việc sử dụng lại chính mã đã bị chặn bắt."
+          - id: "D"
+            answer: "Chỉ ghi nhận IP của request đầu tiên và cho phép các request tiếp theo."
+            explanation: "Cho phép các request tiếp theo dùng lại cùng OTP theo IP vẫn để lọt tấn công replay từ cùng mạng hoặc proxy/NAT."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Đồng hồ điện thoại lệch nhẹ so với máy chủ khiến TOTP hợp lệ bị từ chối; cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép cửa sổ time-step giới hạn và theo dõi việc lệch đồng hồ."
+            explanation: "Chấp nhận một cửa sổ time-step nhỏ lân cận (ví dụ ±1 bước) kết hợp theo dõi độ lệch đồng hồ giúp xử lý lệch giờ nhẹ mà vẫn giữ rủi ro ở mức thấp."
+          - id: "B"
+            answer: "Chấp nhận mọi time-step trong ngày để tránh từ chối người dùng hợp lệ."
+            explanation: "Mở rộng cửa sổ ra cả ngày khiến hàng nghìn mã đồng thời hợp lệ, làm suy yếu nghiêm trọng khả năng chống đoán mã và replay."
+          - id: "C"
+            answer: "Tắt kiểm tra thời gian và chỉ xác minh mã dựa trên shared secret."
+            explanation: "Không thể tính hoặc xác minh mã TOTP nếu bỏ qua giá trị thời gian vì đây là tham số đầu vào bắt buộc của thuật toán."
+          - id: "D"
+            answer: "Tự động đặt lại shared secret sau mỗi lần xác minh mã không thành công."
+            explanation: "Đặt lại shared secret mỗi khi nhập sai sẽ làm hỏng cấu hình trên authenticator của người dùng hợp lệ và gây gián đoạn diện rộng."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Endpoint xác minh OTP bị thử hàng nghìn mã liên tiếp; kiểm soát nào giảm nguy cơ đoán mã hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng thời hạn OTP để người dùng có thêm cơ hội nhập đúng mã."
+            explanation: "Tăng thời hạn OTP giúp kẻ tấn công có thêm thời gian thử nhiều giá trị hơn trước khi mã hết hiệu lực."
+          - id: "B"
+            answer: "Giới hạn tốc độ và số lần thử theo tài khoản cùng các tín hiệu rủi ro."
+            explanation: "Áp dụng rate limiting và giới hạn số lần thử sai theo tài khoản (kết hợp tín hiệu rủi ro) trực tiếp ngăn việc dò hàng loạt giá trị OTP trên một mục tiêu."
+          - id: "C"
+            answer: "Chỉ giới hạn theo IP vì mọi lần thử của một tài khoản luôn cùng địa chỉ."
+            explanation: "Kẻ tấn công có thể phân tán qua nhiều địa chỉ IP khác nhau, nên chỉ giới hạn theo IP dễ bị vượt qua và còn có thể chặn nhầm người dùng dùng chung NAT."
+          - id: "D"
+            answer: "Ẩn thông báo lỗi nhưng tiếp tục xác minh không giới hạn ở phía máy chủ."
+            explanation: "Ẩn thông báo lỗi nhưng vẫn xác minh không giới hạn không ngăn được kẻ tấn công thử hàng nghìn mã cho tới khi thành công."
+        correctAnswerId: "B"
+
+  - groupID: 3
+    groupName: "SMS OTP, Email OTP và Push MFA"
+    questions:
+      - index: 0
+        question: "Vì sao SMS OTP thường có mức chống phishing và chiếm đoạt thấp hơn authenticator chống phishing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã SMS không thể được xác minh bằng shared secret ở phía máy chủ."
+            explanation: "Máy chủ vẫn phát hành và kiểm tra mã SMS đã lưu; điểm yếu của SMS nằm ở kênh viễn thông và việc mã nhập tay không gắn với domain thật."
+          - id: "B"
+            answer: "SMS luôn dùng mã ngắn hơn TOTP nên không thể đạt entropy tương đương."
+            explanation: "SMS OTP thường dùng 6 chữ số tương tự TOTP phổ biến, nên sự khác biệt về an toàn không xuất phát từ việc mã SMS luôn ngắn hơn."
+          - id: "C"
+            answer: "Số điện thoại có thể bị chiếm qua SIM swap hoặc chuyển tiếp tin nhắn."
+            explanation: "Kênh SMS phụ thuộc nhà mạng nên có thể bị chiếm qua SIM swap, port-out hoặc chặn bắt tin nhắn, đồng thời mã nhập thủ công vẫn có thể bị người dùng nhập nhầm vào trang phishing."
+          - id: "D"
+            answer: "Tin nhắn SMS không có timestamp nên máy chủ không thể giới hạn thời hạn."
+            explanation: "Máy chủ hoàn toàn tự quản lý thời điểm tạo và thời hạn hết hiệu lực (TTL) của mã SMS OTP ở phía backend."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Email OTP được dùng làm yếu tố thứ hai; điều kiện nào làm suy yếu tính độc lập của nó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Email khôi phục và tài khoản chính cùng dựa trên một credential hoặc phiên."
+            explanation: "Nếu hộp thư nhận OTP dùng chung mật khẩu, chung phiên SSO hoặc là kênh khôi phục của tài khoản chính, việc chiếm một bên có thể làm mất luôn tính độc lập của yếu tố thứ hai."
+          - id: "B"
+            answer: "Email được lưu trên máy chủ khác với máy chủ của ứng dụng đăng nhập."
+            explanation: "Lưu trữ trên máy chủ tách biệt giúp giảm phụ thuộc hạ tầng đơn điểm chứ không làm suy yếu tính độc lập của yếu tố xác thực."
+          - id: "C"
+            answer: "Mã được gửi qua SMTP thay vì được tạo trực tiếp trên điện thoại."
+            explanation: "Cơ chế truyền qua SMTP có rủi ro kênh truyền riêng, nhưng điểm phá vỡ tính độc lập cốt lõi của yếu tố là sự dùng chung credential hoặc phiên giữa hai tài khoản."
+          - id: "D"
+            answer: "Người dùng có thể truy cập email từ nhiều thiết bị trong ngày."
+            explanation: "Dùng nhiều thiết bị làm tăng diện tích bề mặt chung, nhưng không trực tiếp phá vỡ tính độc lập bằng việc hai tài khoản chia sẻ cùng credential hoặc phiên kiểm soát."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một người dùng liên tục nhận push approval mà không khởi tạo đăng nhập; cơ chế nào giúp giảm push fatigue?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động chấp thuận push đầu tiên rồi yêu cầu xác minh lại ở lần sau."
+            explanation: "Tự động chấp thuận thông báo đầu tiên sẽ mở quyền truy cập ngay cho kẻ tấn công mà không có sự đồng ý của người dùng."
+          - id: "B"
+            answer: "Gửi nhiều push liên tiếp để người dùng chọn thông báo đến sớm nhất."
+            explanation: "Gửi dồn nhiều push càng làm tăng sự mệt mỏi và khiến người dùng dễ bấm chấp thuận nhầm hơn."
+          - id: "C"
+            answer: "Number matching và hiển thị ngữ cảnh đăng nhập trước khi chấp thuận."
+            explanation: "Number matching buộc người dùng nhập hoặc chọn đúng số hiển thị trên phiên đăng nhập kèm thông tin ngữ cảnh (ứng dụng, vị trí, thiết bị), ngăn bấm nhầm theo thói quen."
+          - id: "D"
+            answer: "Kéo dài thời gian chờ push để người dùng không cần phản hồi ngay."
+            explanation: "Kéo dài thời gian chờ giữ yêu cầu treo lâu hơn và làm tăng nguy cơ người dùng xác nhận nhầm một thông báo cũ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Push MFA cần gắn yêu cầu xác minh với phiên đăng nhập đang chờ; dữ liệu nào nên được liên kết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Request identifier cùng ngữ cảnh phiên, thiết bị và thời hạn của challenge."
+            explanation: "Liên kết mã định danh yêu cầu duy nhất với ngữ cảnh phiên, thiết bị nhận push và thời hạn challenge bảo đảm phản hồi phê duyệt chỉ khớp đúng một yêu cầu hợp lệ còn hiệu lực."
+          - id: "B"
+            answer: "Tên hiển thị của ứng dụng cùng số lần người dùng mở màn hình đăng nhập."
+            explanation: "Tên hiển thị và số lần mở màn hình không định danh duy nhất được yêu cầu xác thực hay phiên đang chờ xử lý."
+          - id: "C"
+            answer: "Địa chỉ IP hiện tại của máy chủ push cùng phiên bản hệ điều hành điện thoại."
+            explanation: "IP của máy chủ push và phiên bản hệ điều hành không gắn được quyết định Approve với đúng phiên đăng nhập và challenge cụ thể."
+          - id: "D"
+            answer: "Email tài khoản và thời gian gửi thông báo mà không cần mã challenge."
+            explanation: "Thiếu request/challenge identifier sẽ không phân biệt được nhiều yêu cầu đồng thời và dễ bị nhầm lẫn hoặc replay."
+        correctAnswerId: "A"
+
+  - groupID: 4
+    groupName: "WebAuthn, Passkey và Xác thực Khóa công khai"
+    questions:
+      - index: 0
+        question: "Trong WebAuthn, thành phần nào giúp ràng buộc xác thực với đúng website?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã OTP được gửi tới số điện thoại đã xác minh trước khi ký challenge."
+            explanation: "WebAuthn thực hiện xác thực bằng chữ ký khóa công khai trên authenticator, không dùng bước gửi SMS OTP trước khi ký."
+          - id: "B"
+            answer: "Địa chỉ IP của trình duyệt được đưa vào public key của authenticator."
+            explanation: "Public key là khóa mật mã cố định của credential và không chứa địa chỉ IP biến động của trình duyệt."
+          - id: "C"
+            answer: "Tên hiển thị của website được so sánh với email đăng ký của người dùng."
+            explanation: "Tên hiển thị của website dễ bị giả mạo và không có cơ chế đối chiếu mật mã nào với email người dùng để xác minh tên miền."
+          - id: "D"
+            answer: "Challenge được ký cùng kiểm tra origin và relying party ID."
+            explanation: "Authenticator ký lên challenge cùng dữ liệu chứa origin và relying party ID (RP ID), giúp trình duyệt và máy chủ xác minh đúng website đích."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao WebAuthn/passkey có khả năng chống phishing tốt hơn OTP nhập thủ công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã xác thực luôn đổi mỗi giây nên trang giả không kịp thu thập mã."
+            explanation: "Tốc độ đổi mã không ngăn được trang phishing proxy chuyển tiếp mã OTP theo thời gian thực ngay khi người dùng nhập."
+          - id: "B"
+            answer: "Người dùng phải nhập cả mật khẩu lẫn mã PIN trên website thật."
+            explanation: "WebAuthn không bắt buộc nhập thêm mật khẩu trên website; khả năng chống phishing đến từ sự ràng buộc mật mã theo tên miền."
+          - id: "C"
+            answer: "Credential được ràng buộc với relying party nên không ký cho origin giả mạo."
+            explanation: "Trình duyệt và authenticator ràng buộc credential theo RP ID và origin, nên sẽ không tạo chữ ký hợp lệ cho trang giả mạo khác tên miền."
+          - id: "D"
+            answer: "Private key được gửi tới máy chủ để máy chủ so sánh với bản lưu trữ."
+            explanation: "Private key luôn nằm lại trong authenticator của người dùng và không bao giờ được gửi tới máy chủ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong xác thực khóa công khai của WebAuthn, máy chủ thường lưu thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Private key credential để ký challenge thay cho thiết bị người dùng."
+            explanation: "Private key được giữ trên thiết bị/authenticator của người dùng để ký challenge; máy chủ không được nắm giữ private key."
+          - id: "B"
+            answer: "Mẫu sinh trắc học thô để so sánh mỗi lần người dùng đăng nhập."
+            explanation: "WebAuthn thực hiện kiểm tra sinh trắc học cục bộ trên thiết bị và không gửi hay lưu mẫu sinh trắc học thô ở máy chủ."
+          - id: "C"
+            answer: "Mã PIN của authenticator để máy chủ mở khóa private key từ xa."
+            explanation: "Mã PIN của authenticator chỉ dùng cục bộ để mở khóa thiết bị, không truyền hay lưu trên máy chủ."
+          - id: "D"
+            answer: "Public key credential để xác minh chữ ký từ authenticator."
+            explanation: "Máy chủ lưu public key (kèm credential ID và metadata liên quan) để xác minh chữ ký số do private key trên authenticator tạo ra."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong WebAuthn, user presence và user verification khác nhau như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Presence xác minh sinh trắc học; verification chỉ kiểm tra thiết bị được kết nối."
+            explanation: "Mô tả này đảo ngược bản chất: user presence chỉ xác nhận có thao tác hiện diện của người dùng chứ không cần sinh trắc học."
+          - id: "B"
+            answer: "Presence xác nhận có thao tác người dùng; verification xác minh người dùng cục bộ."
+            explanation: "User presence (UP) xác nhận có tương tác vật lý tại thời điểm đăng nhập (như chạm nút), còn user verification (UV) xác thực người dùng cục bộ qua PIN hoặc sinh trắc học."
+          - id: "C"
+            answer: "Presence xác nhận origin; verification xác nhận relying party ID của website."
+            explanation: "Origin và RP ID là thông tin ràng buộc website trong payload WebAuthn, không phải ý nghĩa của cờ UP và UV."
+          - id: "D"
+            answer: "Presence kiểm tra private key; verification kiểm tra public key ở máy chủ."
+            explanation: "Cả UP và UV đều phản ánh mức độ xác nhận hành động của người dùng tại authenticator, không chia thành kiểm tra private key và public key."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Passkey được đồng bộ giữa các thiết bị và credential gắn với một thiết bị khác nhau chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khả năng chống phishing của credential đồng bộ luôn thấp hơn credential gắn thiết bị."
+            explanation: "Cả hai đều sử dụng WebAuthn ràng buộc RP ID/origin ở lớp xác thực nên đều có khả năng chống phishing."
+          - id: "B"
+            answer: "Cách sao lưu và khôi phục credential cùng ranh giới tin cậy của nhà cung cấp."
+            explanation: "Khác biệt chính nằm ở vòng đời khóa: passkey đồng bộ được sao lưu/khôi phục qua dịch vụ đồng bộ của nhà cung cấp, còn device-bound credential giữ private key không rời khỏi phần cứng đó."
+          - id: "C"
+            answer: "Credential đồng bộ không dùng public key; credential gắn thiết bị mới dùng chữ ký."
+            explanation: "Cả credential đồng bộ và credential gắn thiết bị trong WebAuthn đều dùng cặp khóa công khai và chữ ký số."
+          - id: "D"
+            answer: "Credential gắn thiết bị không cần user verification khi tạo chữ ký đăng nhập."
+            explanation: "Credential gắn thiết bị vẫn hỗ trợ và có thể bắt buộc user verification (PIN/sinh trắc học) theo chính sách của relying party."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi dùng sinh trắc học để mở khóa passkey, dữ liệu sinh trắc học thường được xử lý ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Authenticator xác minh cục bộ và không gửi mẫu sinh trắc học thô lên máy chủ."
+            explanation: "Mẫu sinh trắc học được đối chiếu cục bộ trong phần cứng/authenticator để mở khóa private key ký challenge, và chỉ kết quả chữ ký (kèm cờ UV) được gửi đi."
+          - id: "B"
+            answer: "Máy chủ lưu mẫu sinh trắc học rồi so khớp trực tiếp trong mỗi lần đăng nhập."
+            explanation: "Lưu và đối chiếu mẫu sinh trắc học thô tập trung tại máy chủ trái với kiến trúc WebAuthn và làm tăng rủi ro lộ dữ liệu sinh trắc học không thể thu hồi."
+          - id: "C"
+            answer: "Identity provider gửi mẫu khuôn mặt qua TLS để relying party tự xác minh."
+            explanation: "Không có việc truyền mẫu khuôn mặt thô giữa identity provider và relying party trong luồng xác thực passkey."
+          - id: "D"
+            answer: "Trình duyệt chuyển mẫu sinh trắc học vào challenge để máy chủ giải mã."
+            explanation: "Challenge là giá trị ngẫu nhiên do máy chủ cấp để ký chống replay; trình duyệt không nhúng dữ liệu sinh trắc học vào challenge."
+        correctAnswerId: "A"
+
+  - groupID: 5
+    groupName: "Đăng ký Authenticator, Recovery Code và Quy trình Reset"
+    questions:
+      - index: 0
+        question: "Một người dùng vừa đăng nhập bằng phiên hiện có vừa đăng ký thêm authenticator mới; kiểm soát nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần xác minh email vì phiên hiện tại đã được cấp sau khi đăng nhập."
+            explanation: "Một phiên đang mở hoặc xác minh email đơn lẻ không đủ ngăn kẻ đánh cắp phiên tự thêm authenticator để chiếm quyền lâu dài."
+          - id: "B"
+            answer: "Cho phép đăng ký ngay nếu địa chỉ IP trùng với lần đăng nhập trước."
+            explanation: "Trùng IP không bảo đảm tính hợp pháp vì kẻ tấn công có thể dùng cùng mạng, VPN hoặc chính thiết bị bị chiếm."
+          - id: "C"
+            answer: "Yêu cầu tái xác thực mạnh trước khi liên kết yếu tố mới với tài khoản."
+            explanation: "Đăng ký thêm authenticator làm thay đổi nền tảng tin cậy của tài khoản, nên cần tái xác thực mạnh (step-up) để chứng minh chủ tài khoản đang trực tiếp thực hiện."
+          - id: "D"
+            answer: "Chờ tới lần đăng nhập tiếp theo mới kiểm tra quyền sở hữu authenticator."
+            explanation: "Trì hoãn kiểm tra tạo khoảng hở để kẻ tấn công gắn sẵn yếu tố của mình vào tài khoản trước khi bị phát hiện."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Recovery code được thiết kế để dùng khi mất authenticator; cách quản lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một mã cố định cho tài khoản và cho phép tái sử dụng khi cần."
+            explanation: "Một mã cố định dùng đi dùng lại rất dễ bị lạm dụng nếu bị lộ hoặc bị nhìn thấy trong một lần khôi phục."
+          - id: "B"
+            answer: "Tạo mã khó đoán, lưu an toàn và vô hiệu hóa từng mã sau khi sử dụng."
+            explanation: "Recovery code có thể thay thế yếu tố MFA khi khôi phục, nên cần entropy cao, lưu ở dạng được bảo vệ (như hash) phía máy chủ và chỉ dùng một lần."
+          - id: "C"
+            answer: "Tạo mã từ ngày sinh để người dùng dễ nhớ và có thể khôi phục nhanh."
+            explanation: "Ngày sinh dễ bị thu thập hoặc đoán trúng, không đủ ngẫu nhiên để bảo vệ tài khoản khi vượt qua MFA."
+          - id: "D"
+            answer: "Lưu mã ở dạng rõ trong hồ sơ người dùng để bộ phận hỗ trợ tra cứu."
+            explanation: "Lưu recovery code ở dạng rõ (plaintext) khiến bất kỳ ai xem được dữ liệu hoặc nhân sự hỗ trợ đều có thể dùng mã để truy cập trái phép."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Help desk nhận yêu cầu reset MFA từ người gọi tự nhận là chủ tài khoản; quy trình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh danh tính bằng quy trình độc lập và lưu dấu vết phê duyệt reset."
+            explanation: "Reset MFA là mục tiêu phổ biến của tấn công social engineering, nên phải xác minh danh tính qua kênh độc lập chặt chẽ, có phê duyệt và ghi nhận nhật ký kiểm toán."
+          - id: "B"
+            answer: "Chỉ hỏi một số thông tin hồ sơ dễ nhớ rồi tắt MFA trong cuộc gọi."
+            explanation: "Thông tin hồ sơ cơ bản thường dễ bị lộ qua rò rỉ dữ liệu hoặc social engineering, không đủ an toàn để gỡ bỏ lớp bảo vệ MFA."
+          - id: "C"
+            answer: "Gửi OTP tới số điện thoại mới do người gọi cung cấp để xác nhận quyền sở hữu."
+            explanation: "Xác minh qua số điện thoại mới do người gọi tự đưa chỉ chứng minh họ giữ số mới đó, không chứng minh họ là chủ tài khoản hợp pháp."
+          - id: "D"
+            answer: "Dựa vào việc người gọi biết email đăng nhập và thời điểm tạo tài khoản."
+            explanation: "Email và thời gian tạo tài khoản là thông tin dễ bị dò hoặc lộ từ thông báo cũ, không đủ để cấp quyền reset MFA."
+        correctAnswerId: "A"
+
+  - groupID: 6
+    groupName: "Bảo vệ Phiên, Step-up, Adaptive Auth, Federation và Legacy Bypass"
+    questions:
+      - index: 0
+        question: "Một phiên đăng nhập đã hoàn thành MFA nhưng attacker đánh cắp session cookie; rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Session cookie tự chuyển thành possession factor mới và hết hiệu lực ngay."
+            explanation: "Session cookie là token đại diện trạng thái phiên đã cấp, không tự biến thành possession factor hay tự hủy ngay khi bị sao chép."
+          - id: "B"
+            answer: "MFA bảo vệ mọi request tiếp theo nên cookie bị đánh cắp không có giá trị."
+            explanation: "Trong đa số hệ thống, MFA chỉ kiểm tra ở thời điểm đăng nhập; các request sau dựa vào session cookie nên cookie bị đánh cắp vẫn có giá trị."
+          - id: "C"
+            answer: "Kẻ tấn công có thể sử dụng lại phiên đã xác thực mà không lặp MFA."
+            explanation: "Khi kẻ tấn công chiếm được session cookie hợp lệ của phiên đã qua MFA, chúng có thể mạo danh phiên đó cho các yêu cầu tiếp theo mà không phải thực hiện lại MFA."
+          - id: "D"
+            answer: "Máy chủ tự yêu cầu OTP mỗi lần cookie được gửi từ một trình duyệt khác."
+            explanation: "Cookie chuẩn là bearer token; nếu máy chủ không áp dụng thêm kiểm tra ràng buộc phiên hoặc phát hiện bất thường, nó không tự động đòi OTP khi đổi trình duyệt."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi người dùng đổi thông tin thanh toán hoặc thêm người thụ hưởng mới, chính sách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu step-up authentication theo mức nhạy cảm của hành động."
+            explanation: "Các thao tác có tác động tài chính hoặc thay đổi bảo mật cao cần step-up authentication để tái xác nhận yếu tố mạnh ngay tại thời điểm thực hiện."
+          - id: "B"
+            answer: "Chỉ xác minh MFA khi người dùng đăng xuất khỏi thiết bị hiện tại."
+            explanation: "Xác minh lúc đăng xuất không bảo vệ được thao tác đổi thông tin thanh toán đã diễn ra trước đó trong phiên."
+          - id: "C"
+            answer: "Giữ nguyên kết quả MFA của phiên dù thời gian và rủi ro đã thay đổi."
+            explanation: "Tin cậy vô điều kiện kết quả MFA từ đầu phiên khiến phiên bị chiếm dụng hoặc để quên dễ bị lợi dụng cho các hành động nhạy cảm."
+          - id: "D"
+            answer: "Bỏ qua MFA nếu request đến từ địa chỉ IP từng được dùng trước đây."
+            explanation: "Địa chỉ IP quen thuộc có thể bị dùng chung hoặc giả mạo từ cùng mạng, không đủ thay thế bước xác thực tăng cường cho hành động rủi ro cao."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Adaptive authentication dùng vị trí, thiết bị và hành vi đăng nhập để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế toàn bộ yếu tố xác thực bằng điểm tin cậy của địa chỉ IP."
+            explanation: "Điểm tin cậy từ địa chỉ IP chỉ là tín hiệu ngữ cảnh dễ thay đổi và không phải yếu tố xác thực mật mã để thay thế hoàn toàn việc chứng minh danh tính."
+          - id: "B"
+            answer: "Điều chỉnh mức xác minh theo rủi ro kết hợp với yếu tố xác thực thực sự."
+            explanation: "Adaptive authentication dùng tín hiệu ngữ cảnh (vị trí, thiết bị, hành vi) để ước lượng rủi ro và kích hoạt mức xác thực hoặc step-up phù hợp bên cạnh các yếu tố xác thực thực sự."
+          - id: "C"
+            answer: "Biến vị trí và dấu vân tay thiết bị thành hai possession factor độc lập."
+            explanation: "Vị trí và dấu vân tay thiết bị chỉ là thuộc tính ngữ cảnh có thể thu thập hoặc mô phỏng, không cấu thành hai possession factor độc lập."
+          - id: "D"
+            answer: "Bỏ qua xác minh danh tính khi người dùng ở trong mạng nội bộ quen thuộc."
+            explanation: "Mạng nội bộ vẫn có nguy cơ thiết bị nhiễm mã độc hoặc xâm nhập ngang hàng, nên không thể bỏ qua hoàn toàn việc xác minh danh tính."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một hệ thống muốn xác minh người dùng đã chấp thuận đúng số tiền chuyển khoản; cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Transaction signing gắn xác nhận mật mã với nội dung giao dịch cụ thể."
+            explanation: "Transaction signing ràng buộc bằng chứng mật mã trực tiếp với thông số giao dịch như số tiền và người nhận, ngăn việc đánh tráo nội dung sau khi người dùng xác nhận."
+          - id: "B"
+            answer: "Push approval chung cho phiên đăng nhập mà không hiển thị chi tiết giao dịch."
+            explanation: "Phê duyệt chung không hiển thị số tiền và người nhận không cho người dùng cơ sở để kiểm chứng đúng nội dung giao dịch đang chấp thuận."
+          - id: "C"
+            answer: "OTP đăng nhập được chấp nhận lại cho mọi giao dịch trong cùng phiên."
+            explanation: "Dùng lại OTP đăng nhập vi phạm nguyên tắc chống replay và không tạo ràng buộc giữa sự đồng ý của người dùng với số tiền cụ thể."
+          - id: "D"
+            answer: "Cookie phiên được ký lại sau khi người dùng mở trang chuyển tiền."
+            explanation: "Ký lại session cookie trên máy chủ chỉ cập nhật trạng thái phiên, không chứng minh được người dùng đã xem và chấp thuận đúng số tiền giao dịch."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một ứng dụng liên kết đăng nhập qua identity provider và cần biết MFA đã được thực hiện; relying party nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra rằng người dùng đã có session cookie tại identity provider."
+            explanation: "Relying party không đọc trực tiếp session cookie nội bộ của IdP và bản thân cookie cũng không khẳng định mức độ MFA đã hoàn tất."
+          - id: "B"
+            answer: "Chỉ kiểm tra địa chỉ IP của identity provider và thời gian phản hồi."
+            explanation: "Địa chỉ IP và thời gian phản hồi mạng không cung cấp bằng chứng mật mã về người dùng hay phương thức MFA đã thực hiện."
+          - id: "C"
+            answer: "Dựa vào giao diện đăng nhập có hiển thị biểu tượng MFA hay không."
+            explanation: "Giao diện hiển thị phía client không phải bằng chứng tin cậy và có thể bị giả mạo hoặc không phản ánh đúng trạng thái xác thực."
+          - id: "D"
+            answer: "Issuer, thời điểm và phương thức hoặc mức đảm bảo trong assertion đáng tin cậy."
+            explanation: "Relying party cần xác minh chữ ký của assertion/token từ IdP và kiểm tra các claim như issuer, thời điểm xác thực cùng phương thức hoặc mức đảm bảo (amr/acr)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một hệ thống vẫn cho phép đăng nhập qua giao thức cũ không hỗ trợ MFA; rủi ro nào cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giao thức cũ làm mã OTP có entropy cao hơn và khó đồng bộ hơn."
+            explanation: "Giao thức cũ không thay đổi entropy của OTP; vấn đề nằm ở việc giao thức đó không hỗ trợ bước xác minh MFA."
+          - id: "B"
+            answer: "MFA chỉ áp dụng ở trình duyệt nên giao thức cũ không ảnh hưởng bảo mật."
+            explanation: "Nếu giao thức khác vẫn truy cập được vào cùng tài khoản hoặc dữ liệu mà không cần MFA, kẻ tấn công sẽ khai thác giao thức đó."
+          - id: "C"
+            answer: "Đăng nhập cũ tự kế thừa mức đảm bảo từ phiên MFA gần nhất của người dùng."
+            explanation: "Mỗi kết nối hoặc giao thức đăng nhập mới không tự kế thừa bằng chứng MFA từ một phiên trình duyệt khác."
+          - id: "D"
+            answer: "Legacy authentication tạo đường vòng bỏ qua chính sách MFA của tài khoản."
+            explanation: "Cho phép giao thức cũ không có MFA khiến kẻ tấn công có thể dùng mật khẩu bị lộ qua đường legacy để vượt qua hoàn toàn chính sách MFA."
+        correctAnswerId: "D"
+
+  - groupID: 7
+    groupName: "Vận hành, Logging An toàn và Khả năng Tiếp cận"
+    questions:
+      - index: 0
+        question: "Push request đã hết hạn nhưng người dùng vẫn bấm Approve; máy chủ nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận nếu tài khoản và thiết bị vẫn khớp với lần đăng nhập trước."
+            explanation: "Chấp nhận yêu cầu hết hạn chỉ vì khớp thiết bị sẽ vô hiệu hóa giới hạn thời gian và tăng nguy cơ người dùng xác nhận nhầm yêu cầu cũ."
+          - id: "B"
+            answer: "Gia hạn challenge cũ để tránh người dùng phải bắt đầu đăng nhập lại."
+            explanation: "Tự động gia hạn challenge đã hết hạn kéo dài cửa sổ phơi nhiễm khi người dùng có thể không còn nhớ bối cảnh phiên đăng nhập ban đầu."
+          - id: "C"
+            answer: "Từ chối challenge hết hạn hoặc đã bị hủy và yêu cầu phiên mới."
+            explanation: "Mọi challenge đã quá thời hạn hoặc đã bị hủy phải bị từ chối dứt khoát ở backend và yêu cầu khởi tạo phiên/challenge mới."
+          - id: "D"
+            answer: "Chấp nhận rồi yêu cầu thêm OTP sau khi cấp session tạm thời."
+            explanation: "Không được chấp thuận hay cấp bất kỳ session tạm thời nào từ một challenge xác thực đã hết hiệu lực."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Endpoint gửi lại OTP bị lạm dụng để dò tài khoản và gây chi phí tin nhắn; kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép gửi không giới hạn nhưng ẩn số điện thoại trên giao diện người dùng."
+            explanation: "Ẩn số điện thoại trên giao diện không ngăn được kịch bản tự động gọi trực tiếp API gửi lại OTP hàng loạt."
+          - id: "B"
+            answer: "Giới hạn gửi theo tài khoản, đích nhận và nguồn, đồng thời tránh lộ trạng thái tài khoản."
+            explanation: "Giới hạn tần suất đa chiều (theo tài khoản, đích nhận, nguồn gửi) kết hợp phản hồi đồng nhất giúp ngăn lạm dụng gửi tin nhắn và chống dò tìm tài khoản (enumeration)."
+          - id: "C"
+            answer: "Giới hạn riêng theo IP và trả thông báo khác nhau cho tài khoản tồn tại."
+            explanation: "Chỉ giới hạn theo IP dễ bị vượt qua bằng nhiều IP, còn thông báo khác nhau sẽ trực tiếp tiết lộ tài khoản nào tồn tại trong hệ thống."
+          - id: "D"
+            answer: "Chỉ giới hạn số lần xác minh OTP, không giới hạn số lần gửi mã mới."
+            explanation: "Không giới hạn endpoint gửi lại mã vẫn cho phép kẻ tấn công kích hoạt hàng loạt SMS/email gây thiệt hại chi phí và làm phiền người dùng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi ghi log sự kiện MFA, dữ liệu nào nên được loại khỏi log thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời điểm sự kiện, kết quả xác minh và mã định danh tương quan của request."
+            explanation: "Thời điểm, kết quả và correlation ID là thông tin kiểm toán thiết yếu để điều tra sự cố và không làm lộ bí mật xác thực."
+          - id: "B"
+            answer: "Loại authenticator, mức rủi ro và kết quả policy decision của phiên."
+            explanation: "Loại authenticator, mức rủi ro và kết quả policy decision phục vụ giám sát và phát hiện bất thường mà không chứa bí mật nhạy cảm."
+          - id: "C"
+            answer: "OTP, shared secret, recovery code và dữ liệu bí mật có thể tái sử dụng."
+            explanation: "Ghi giá trị OTP, shared secret hay recovery code vào log thông thường sẽ tạo nguy cơ lộ bí mật xác thực cho người đọc log hoặc khi hệ thống log bị xâm nhập."
+          - id: "D"
+            answer: "Danh tính actor đã được bảo vệ cùng lý do reset hoặc thu hồi yếu tố."
+            explanation: "Thông tin actor và lý do reset/thu hồi là dấu vết audit quan trọng để kiểm soát các thay đổi nhạy cảm."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một người dùng không thể sử dụng smartphone hoặc sinh trắc học; chính sách MFA nên được thiết kế ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt MFA vĩnh viễn cho nhóm người dùng không có thiết bị cá nhân."
+            explanation: "Tắt MFA vĩnh viễn khiến các tài khoản này trở thành điểm yếu cố hữu chỉ được bảo vệ bởi một yếu tố duy nhất."
+          - id: "B"
+            answer: "Cho phép dùng câu hỏi bảo mật đơn giản làm phương thức thay thế mặc định."
+            explanation: "Câu hỏi bảo mật chỉ là knowledge yếu dễ đoán hoặc dò từ thông tin công khai, không đạt mức bảo đảm của MFA."
+          - id: "C"
+            answer: "Yêu cầu người dùng chia sẻ authenticator của đồng nghiệp trong thời gian dài."
+            explanation: "Dùng chung authenticator phá vỡ trách nhiệm giải trình cá nhân và tạo rủi ro truy cập chéo giữa nhiều người dùng."
+          - id: "D"
+            answer: "Cung cấp phương thức thay thế an toàn với mức đảm bảo tương đương phù hợp."
+            explanation: "Chính sách tốt cần bảo đảm khả năng tiếp cận bằng các phương thức thay thế an toàn tương đương, như hardware security key dùng PIN hoặc token chuyên dụng."
+        correctAnswerId: "D"
+
+  - groupID: 8
+    groupName: "Kiểm thử MFA và Ứng phó Mất thiết bị"
+    questions:
+      - index: 0
+        question: "Khi kiểm thử quy trình WebAuthn, trường hợp nào kiểm tra trực tiếp khả năng chống replay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng nhập lại bằng cùng authenticator sau khi máy chủ cấp challenge mới."
+            explanation: "Đăng nhập lại với challenge mới là luồng sử dụng hợp lệ bình thường, không kiểm chứng việc chặn dữ liệu cũ bị gửi lại."
+          - id: "B"
+            answer: "Xác minh chữ ký hợp lệ với challenge mới do máy chủ vừa phát hành."
+            explanation: "Kiểm tra chữ ký hợp lệ cho challenge mới chỉ xác nhận luồng thành công chứ chưa kiểm thử trường hợp tái sử dụng assertion cũ."
+          - id: "C"
+            answer: "Đăng ký thêm credential trên cùng tài khoản sau khi xác thực lại."
+            explanation: "Đăng ký thêm credential kiểm tra luồng enrollment và tái xác thực, không liên quan trực tiếp đến kiểm thử chống replay."
+          - id: "D"
+            answer: "Gửi lại assertion với challenge đã được xác minh và yêu cầu máy chủ từ chối."
+            explanation: "Tái gửi một assertion gắn với challenge đã tiêu thụ và xác nhận máy chủ từ chối là kịch bản kiểm thử trực tiếp cơ chế chống replay."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một tổ chức đánh giá hiệu quả MFA sau triển khai; tập kiểm thử nào bao quát nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đo thời gian nhập OTP và tỷ lệ đăng nhập thành công trên trình duyệt."
+            explanation: "Thời gian nhập và tỷ lệ thành công chỉ phản ánh trải nghiệm thông thường, bỏ sót các rủi ro replay, khôi phục và đường vòng."
+          - id: "B"
+            answer: "Kiểm tra đăng ký, xác minh, replay, step-up, recovery, thu hồi và đường bypass."
+            explanation: "Kiểm thử bao quát phải phủ toàn bộ vòng đời và bề mặt rủi ro của MFA: từ đăng ký, xác minh, chống replay, step-up, khôi phục, thu hồi đến kiểm tra các đường bypass."
+          - id: "C"
+            answer: "Chỉ kiểm tra người dùng có thể đăng ký authenticator và nhận thông báo."
+            explanation: "Kiểm tra đăng ký và thông báo mới xác nhận tính năng cơ bản hoạt động, chưa kiểm chứng các kịch bản tấn công và vận hành sự cố."
+          - id: "D"
+            answer: "Chỉ kiểm tra đăng nhập bình thường bằng phương thức MFA phổ biến nhất."
+            explanation: "Chỉ kiểm thử luồng chuẩn của một phương thức phổ biến sẽ bỏ lọt lỗ hổng ở giao thức cũ, phương thức dự phòng và quy trình thu hồi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Người dùng báo security key đã mất nhưng vẫn còn đăng nhập trên một thiết bị; hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu hồi credential bị mất, đánh giá phiên liên quan và yêu cầu xác minh lại khi cần."
+            explanation: "Cần thu hồi ngay credential gắn với security key đã mất để chặn đăng nhập mới, đồng thời rà soát các phiên đang tồn tại và yêu cầu tái xác thực nếu có rủi ro."
+          - id: "B"
+            answer: "Giữ credential hoạt động đến lần đăng nhập kế tiếp để tránh khóa nhầm tài khoản."
+            explanation: "Giữ nguyên credential bị mất hoạt động cho phép người giữ được security key đó dùng để xác thực vào tài khoản."
+          - id: "C"
+            answer: "Chỉ xóa thiết bị khỏi danh sách hiển thị, vì credential tự hết hạn theo phiên."
+            explanation: "Chỉ ẩn khỏi giao diện không vô hiệu hóa khóa công khai ở backend, và credential WebAuthn được đăng ký dài hạn chứ không tự hết hạn theo phiên."
+          - id: "D"
+            answer: "Tắt MFA trên toàn tổ chức rồi đăng ký lại các authenticator sau khi xử lý."
+            explanation: "Tắt MFA trên toàn tổ chức làm mất bảo vệ cho toàn bộ người dùng khác và gây gián đoạn không cần thiết chỉ vì sự cố mất một thiết bị."
+        correctAnswerId: "A"

@@ -1,0 +1,568 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc cốt lõi và Lựa chọn ClickHouse"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dựa vào những tiêu chí nào để quyết định dùng ClickHouse cho một hệ thống phân tích dữ liệu thay vì cơ sở dữ liệu giao dịch?"
+        knowledge: "Phân biệt đặc trưng OLAP (quét khối lượng lớn, ít cột, tổng hợp theo lô, append-only) với OLTP (giao dịch ACID điểm-điểm, cập nhật/xóa thường xuyên, đồng thời cao trên từng bản ghi). Cần đối chiếu các tiêu chí như tỷ lệ đọc/ghi, độ trễ chấp nhận, mô hình cập nhật dữ liệu và chi phí lưu trữ khi dữ liệu phình to."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Kiến trúc lưu trữ hướng cột giúp ClickHouse xử lý truy vấn OLAP nhanh hơn lưu trữ hướng hàng như thế nào?"
+        knowledge: "Nguyên lý lưu trữ liên tục giá trị của từng cột trên đĩa (column-oriented storage) giúp chỉ đọc đúng các cột có trong câu truy vấn thay vì nạp toàn bộ hàng. Kết hợp với xử lý vector hóa (vectorized query execution) và tận dụng CPU cache/SIMD trên mảng dữ liệu đồng nhất để tăng thông lượng tính toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Cách nén dữ liệu theo cột ảnh hưởng ra sao đến dung lượng lưu trữ và tốc độ đọc dữ liệu phân tích?"
+        knowledge: "Dữ liệu cùng cột có kiểu đồng nhất và thường lặp lại hoặc biến thiên đều, giúp thuật toán nén (LZ4, ZSTD, codec chuyên biệt) đạt tỷ lệ nén cao hơn đáng kể so với lưu theo hàng. Cần cân nhắc sự đánh đổi giữa tiết kiệm I/O đĩa (giảm lượng dữ liệu phải đọc) và chi phí CPU giải nén khi truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích luồng thực thi một truy vấn phân tích trong ClickHouse từ khi nhận SQL đến khi trả kết quả như thế nào?"
+        knowledge: "Hiểu chuỗi pipeline xử lý truy vấn gồm phân tích cú pháp (AST), lập kế hoạch và tối ưu hóa (Query Plan, predicate pushdown, partition/granule pruning), rồi đọc song song từng khối dữ liệu (block/granule) qua các luồng xử lý vector hóa trước khi tổng hợp kết quả cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những đặc điểm nào của khối lượng công việc khiến ClickHouse không phải lựa chọn phù hợp cho một bảng nghiệp vụ?"
+        knowledge: "Nhận diện các mẫu tải bất lợi cho ClickHouse như cập nhật/xóa từng dòng tần suất cao (heavy point UPDATE/DELETE), giao dịch ACID đa bảng có khóa ngoại, truy vấn tra cứu điểm trả về nhiều cột với độ trễ dưới vài mili-giây ở mức đồng thời cực lớn, hoặc ghi từng dòng đơn lẻ liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định chỉ số nào để đo khả năng nạp dữ liệu, độ trễ truy vấn và chi phí của một cụm ClickHouse?"
+        knowledge: "Bộ chỉ số đánh giá gồm thông lượng nạp (rows/sec, compressed & uncompressed bytes/sec, tốc độ tạo part và áp lực merge), độ trễ truy vấn theo phân vị (p50/p95/p99, lượng granule/cột đọc, mức dùng RAM) và chi phí tài nguyên trên đơn vị dữ liệu (tỷ lệ nén, CPU, IOPS đĩa, băng thông mạng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "MergeTree, Khóa sắp xếp, Phân vùng và TTL"
+    questions:
+      - index: 0
+        question: "Họ bảng MergeTree giải quyết những bài toán lưu trữ và truy vấn nào trong ClickHouse?"
+        knowledge: "Cơ chế nền tảng của họ MergeTree dựa trên cấu trúc ghi bất biến theo lô (LSM-like parts), tự động sắp xếp dữ liệu theo khóa, lập chỉ mục thưa (sparse primary index) và hợp nhất phần dữ liệu ở nền. Đây là nền tảng cho chèn tốc độ cao, lọc khoảng hiệu quả và mở rộng thành các biến thể chuyên biệt (Replacing, Summing, Aggregating, Replicated)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "ClickHouse tạo các data part và hợp nhất chúng ở nền như thế nào, và điều gì xảy ra khi số lượng part tăng quá nhanh?"
+        knowledge: "Mỗi lệnh INSERT tạo ra một thư mục data part độc lập đã sắp xếp cục bộ, sau đó tiến trình nền (background merge) gộp các part nhỏ thành part lớn hơn trong cùng phân vùng. Khi INSERT quá nhỏ và dồn dập vượt tốc độ merge, số active parts tăng vọt gây suy giảm hiệu năng đọc, nghẽn I/O và có thể chạm ngưỡng lỗi Too many parts."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Chỉ mục khóa chính dạng sparse index trong MergeTree hoạt động như thế nào khi lọc dữ liệu?"
+        knowledge: "MergeTree chia dữ liệu đã sắp xếp thành các granule (mặc định 8192 dòng) và chỉ lưu giá trị khóa chính đầu tiên của mỗi granule vào bộ nhớ (primary.idx). Khi lọc, ClickHouse dùng tìm kiếm nhị phân trên chỉ mục thưa để loại bỏ các granule không khớp khoảng giá trị, giúp giảm kích thước index nhưng không tối ưu cho tìm kiếm điểm đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt vai trò của ORDER BY và PRIMARY KEY trong định nghĩa bảng MergeTree như thế nào?"
+        knowledge: "ORDER BY quy định thứ tự sắp xếp vật lý của các dòng bên trong mỗi data part, còn PRIMARY KEY xác định tập cột được đưa vào tệp chỉ mục thưa trên RAM. PRIMARY KEY bắt buộc là tiền tố (prefix) của ORDER BY; tách ngắn PRIMARY KEY giúp tiết kiệm bộ nhớ chỉ mục trong khi vẫn giữ thứ tự sắp xếp chi tiết hơn để nén tốt hoặc hỗ trợ biến thể MergeTree."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn khóa sắp xếp cho bảng sự kiện có hàng tỷ bản ghi dựa trên mẫu WHERE và GROUP BY ra sao?"
+        knowledge: "Nguyên tắc thiết kế khóa sắp xếp dựa trên tần suất điều kiện lọc WHERE, thứ tự tiền tố từ cột hay lọc với độ chọn lọc phù hợp đến cột chi tiết hơn, và khả năng hỗ trợ GROUP BY/ORDER BY theo luồng đã sắp xếp. Cần cân đối giữa tốc độ lọc đa số truy vấn và mức độ nén dữ liệu trên đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Độ chọn lọc và thứ tự các cột trong khóa sắp xếp ảnh hưởng đến lượng dữ liệu cần quét như thế nào?"
+        knowledge: "Do dữ liệu sắp xếp theo từ điển (lexicographical order), cột đứng trước có cardinality thấp hoặc vừa giúp các cột đứng sau gom cụm hiệu quả và phục vụ nhiều mẫu lọc prefix; ngược lại, đặt cột cardinality quá cao (như timestamp chính xác hoặc UUID) lên đầu khiến điều kiện lọc trên các cột sau không thể loại bỏ granule hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế PARTITION BY cho dữ liệu sự kiện theo thời gian như thế nào để cân bằng truy vấn, bảo trì và lưu trữ?"
+        knowledge: "PARTITION BY chia dữ liệu thành các thư mục độc lập nhằm phục vụ thao tác quản trị theo vòng đời (DROP/DETACH/MOVE PARTITION, TTL) và cắt tỉa phân vùng (partition pruning) khi lọc. Cần giữ số phân vùng ở mức vừa phải và kích thước mỗi phân vùng đủ lớn để tránh phân mảnh part."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những vấn đề nào xuất hiện khi một bảng có quá nhiều phân vùng nhỏ và bạn sẽ phát hiện chúng ra sao?"
+        knowledge: "Quá nhiều phân vùng (ví dụ phân vùng theo giờ hoặc theo ID có cardinality cao) làm bùng nổ số lượng part và file descriptor vì ClickHouse không merge xuyên phân vùng, gây tốn RAM metadata và lỗi Too many parts. Có thể kiểm tra thông qua các bảng hệ thống như system.parts (đếm số partition, số active parts và kích thước trung bình mỗi part)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn giữa phân vùng theo ngày, tháng hoặc một khóa nghiệp vụ dựa trên những yêu cầu nào?"
+        knowledge: "Tiêu chí lựa chọn độ mịn phân vùng gồm tốc độ dữ liệu phát sinh mỗi ngày, chính sách lưu giữ/xóa dữ liệu (retention/TTL), nhu cầu chạy backfill/drop từng phần và phạm vi thời gian truy vấn phổ biến. Phân vùng theo khóa nghiệp vụ chỉ hợp lý khi tập giá trị nhỏ, ít biến động và cần cô lập vòng đời dữ liệu theo khóa đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ sử dụng TTL như thế nào để tự động xóa hoặc di chuyển dữ liệu theo chính sách lưu giữ?"
+        knowledge: "Cơ chế TTL (Time-To-Live) ở cấp bảng hoặc cấp cột gắn biểu thức thời gian để kích hoạt xóa dữ liệu hết hạn, gộp (GROUP BY) dữ liệu cũ, hoặc chuyển part sang volume lưu trữ lạnh (TO DISK / TO VOLUME) khi đạt ngưỡng. Lưu ý TTL thực thi bất đồng bộ trong quá trình merge (hoặc định kỳ theo merge_with_ttl_timeout), không xóa tức thì ngay thời điểm hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế Schema, Kiểu dữ liệu và Nén cột"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức schema cho bảng ghi nhận lượt xem trang gồm thời gian, người dùng, phiên và thuộc tính sự kiện ra sao?"
+        knowledge: "Nguyên lý mô hình hóa schema bảng sự kiện trong ClickHouse gồm chọn kiểu thời gian phù hợp (DateTime/DateTime64), chuẩn hóa định danh (UInt64/UUID/String), dùng LowCardinality cho nhãn ít giá trị và thiết kế cấu trúc lưu thuộc tính động. Đồng thời gắn kết schema với PARTITION BY và ORDER BY theo luồng truy vấn phân tích hành vi người dùng/phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn kiểu số nguyên, số thực hoặc Decimal như thế nào để lưu các chỉ số về tiền và phép tính tổng hợp?"
+        knowledge: "Đặc tính chính xác của từng kiểu số: Float32/Float64 dùng dấu phẩy động nhị phân nên có sai số làm tròn khi cộng dồn tài chính; Decimal(P, S) giữ độ chính xác thập phân cố định cho tiền tệ; Int64/UInt64 biểu diễn đơn vị nhỏ nhất (như xu/đồng) giúp tính toán nhanh và chính xác cao hơn Decimal lớn nhưng cần quy ước hệ số quy đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý múi giờ và độ chính xác thời gian như thế nào khi dùng DateTime và DateTime64?"
+        knowledge: "DateTime lưu mốc thời gian theo giây (UTC epoch bên dưới) và DateTime64(precision) hỗ trợ độ phân giải đến nano giây; cả hai có thể gắn tham số múi giờ (timezone) chỉ để hiển thị và chuyển đổi ngữ cảnh hàm thời gian. Cần phân biệt lưu trữ UTC nhất quán với hàm chuyển múi giờ khi nhóm theo ngày/giờ địa phương để tránh lệch mốc báo cáo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Kiểu LowCardinality phù hợp với những cột nào và bạn sẽ đánh giá hiệu quả của nó ra sao?"
+        knowledge: "LowCardinality(T) mã hóa từ điển (dictionary encoding) nội bộ cho các cột lặp giá trị cao (thường dưới vài chục đến vài trăm nghìn giá trị duy nhất trên mỗi granule/part), giúp giảm mạnh dung lượng đọc và tăng tốc GROUP BY/lọc. Cần tránh dùng cho cột cardinality quá lớn vì chi phí tra bảng từ điển làm chậm ghi và đọc; đánh giá qua system.columns (tỷ lệ nén) và so sánh hiệu năng truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định giữa Nullable và giá trị mặc định như thế nào để giữ đúng ngữ nghĩa dữ liệu và hiệu năng?"
+        knowledge: "Nullable(T) trong ClickHouse tạo thêm một cột bitmap (null-map) riêng trên đĩa để đánh dấu giá trị thiếu, làm tăng dung lượng, không dùng trực tiếp trong một số khóa hoặc tốn thêm bước kiểm tra khi tính toán. Cần cân nhắc khi nào giá trị thiếu mang ngữ nghĩa nghiệp vụ khác hẳn giá trị rỗng/0/chuỗi trống (cần phân biệt NULL với 0 khi tính AVG, COUNT) và khi nào dùng giá trị mặc định/DEFAULT là tối ưu hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn Array, Map, Tuple hoặc Nested cho dữ liệu sự kiện có thuộc tính linh hoạt dựa trên tiêu chí nào?"
+        knowledge: "So sánh đặc điểm lưu trữ và truy vấn: Tuple phù hợp cấu trúc cố định số trường; Array và Nested phù hợp tập phần tử lặp có thứ tự hoặc bảng con liên kết theo vị trí (dùng ARRAY JOIN khi phân tách); Map(K, V) tiện cho cặp khóa-giá trị động nhưng kém tối ưu hơn cột tách riêng nếu các khóa phổ biến được lọc thường xuyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ triển khai thay đổi schema khi luồng nạp dữ liệu liên tục hoạt động như thế nào?"
+        knowledge: "Hiểu cơ chế ALTER TABLE ADD/DROP/MODIFY COLUMN trong ClickHouse mang tính bất biến theo metadata (thêm cột mới không viết lại part cũ ngay mà dùng giá trị mặc định khi đọc), khác với thay đổi kiểu hoặc đổi khóa sắp xếp tốn tài nguyên rewrite. Cần xử lý tính tương thích giữa cấu trúc bản ghi từ pipeline và bảng đích (đặc biệt qua bảng trung gian/Kafka/Distributed) để không làm gãy luồng ingest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá và lựa chọn compression codec cho từng cột dựa trên dữ liệu thực tế ra sao?"
+        knowledge: "Phân biệt codec tổng quát (LZ4 nhanh, ZSTD nén sâu hơn) và codec tiền xử lý theo đặc trưng dữ liệu như Delta/DoubleDelta (dữ liệu tăng đơn điệu như timestamp), Gorilla (số thực biến thiên chậm), T64 (số nguyên giá trị nhỏ). Cần thử nghiệm trên mẫu dữ liệu thực và đối chiếu qua system.parts_columns / system.columns về tỷ lệ nén (data_compressed_bytes / data_uncompressed_bytes) cùng tốc độ giải nén CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm chứng rằng cấu hình TTL đáp ứng yêu cầu lưu giữ mà không gây áp lực merge quá mức như thế nào?"
+        knowledge: "Kiểm chứng dựa trên cơ chế thực thi TTL gắn với tiến trình merge và thiết lập liên quan (như ttl_only_drop_parts, merge_with_ttl_timeout). Cần theo dõi thời gian tồn tại thực tế của dữ liệu qua system.parts (min_time/max_time, delete_ttl_info), quan sát tần suất background merge và độ lệch I/O khi TTL kích hoạt xóa từng dòng thay vì drop cả part."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Các biến thể MergeTree và Xử lý Mutation"
+    questions:
+      - index: 0
+        question: "ReplacingMergeTree xử lý nhiều phiên bản của cùng một bản ghi như thế nào và các giới hạn nhất quán cần lưu ý là gì?"
+        knowledge: "ReplacingMergeTree loại bỏ các dòng trùng lặp dựa trên khóa ORDER BY (giữ dòng cuối hoặc dòng có cột version lớn nhất), nhưng việc khử trùng chỉ diễn ra ở nền khi các data part được merge trong cùng một phân vùng. Vì vậy trước khi merge xong, bản ghi cũ vẫn tồn tại và tính nhất quán chỉ ở mức eventual consistency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn cột phiên bản và khóa sắp xếp cho ReplacingMergeTree như thế nào để tránh giữ bản ghi trùng ngoài ý muốn?"
+        knowledge: "Khóa ORDER BY chính là khóa định danh để ReplacingMergeTree xác định hai dòng là trùng nhau; nếu đưa thêm trường thay đổi theo phiên bản (như updated_at) vào ORDER BY thì hai phiên bản sẽ không bị coi là trùng. Cột version (tùy chọn) phải là kiểu số hoặc ngày tăng đơn điệu theo phiên bản mới nhất, và kết hợp cột đánh dấu xóa mềm (is_deleted) nếu cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế truy vấn đúng khi các bản ghi trong ReplacingMergeTree chưa được hợp nhất như thế nào?"
+        knowledge: "Hiểu các kỹ thuật đọc nhất quán trên bảng chưa merge: dùng modifier FINAL (ép merge khi đọc, đánh đổi CPU/RAM và mức độ song song), hoặc dùng các hàm tổng hợp theo khóa định danh như argMax(col, version) / LIMIT 1 BY để lấy phiên bản mới nhất mà vẫn tận dụng chỉ mục và tránh phải chạy OPTIMIZE FINAL thường xuyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "SummingMergeTree phù hợp với bài toán tổng hợp nào và các trường hợp nào cần tránh dùng nó?"
+        knowledge: "SummingMergeTree tự động cộng dồn các cột số (hoặc danh sách cột chỉ định) cho những dòng có cùng khóa ORDER BY trong quá trình merge ở nền. Phù hợp cho bài toán cộng dồn đơn giản (COUNT/SUM tuyến tính), nhưng cần tránh khi cần đếm duy nhất (DISTINCT), tính trung bình/phân vị trực tiếp, cần xóa/cập nhật phức tạp hoặc yêu cầu số liệu tức thì không phụ thuộc thời điểm merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng AggregatingMergeTree và các trạng thái hàm tổng hợp như thế nào để xây dựng bảng báo cáo nhiều cấp?"
+        knowledge: "AggregatingMergeTree lưu trữ kết quả trung gian dưới kiểu AggregateFunction(func, types) tạo từ các hàm hậu tố -State (như uniqState, quantilesState), sau đó tự động gộp các trạng thái nhị phân khi merge và giải mã khi truy vấn bằng hậu tố -Merge. Nhờ tính chất kết hợp (associative) của aggregate state, có thể tổng hợp tiếp từ mức mịn lên mức thô hơn (nhiều cấp) mà không mất độ chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn giữa ghi thêm sự kiện mới và UPDATE/DELETE mutation theo yêu cầu nghiệp vụ ra sao?"
+        knowledge: "Trong ClickHouse, ALTER TABLE ... UPDATE/DELETE là tác vụ nặng (mutation) viết lại toàn bộ data part chứa dữ liệu bị ảnh hưởng ở nền, không phù hợp chạy thường xuyên theo từng bản ghi. Cần so sánh chi phí I/O của mutation với mô hình bất biến append-only (ghi thêm phiên bản mới vào ReplacingMergeTree hoặc ghi sự kiện bù trừ/tổng hợp lại)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý việc sửa hoặc xóa dữ liệu theo yêu cầu người dùng mà vẫn kiểm soát tác động đến truy vấn như thế nào?"
+        knowledge: "Nắm các phương án xóa/sửa có kiểm soát gồm gom lô mutation định kỳ theo phân vùng, dùng Lightweight DELETE (xóa đánh dấu bằng cột mặt nạ _row_exists ít tốn I/O ngay lập tức trước khi dọn vật lý khi merge), hoặc xóa cả phân vùng (DROP PARTITION) và cô lập tải bằng cách theo dõi system.mutations để tránh chồng chất mutation làm nghẽn merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Nạp dữ liệu và Pipeline Ingestion"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng cơ chế chống nạp trùng khi một batch bị gửi lại do lỗi mạng như thế nào?"
+        knowledge: "Hiểu cơ chế chống trùng nội tại của ClickHouse dựa trên insert_deduplication_token / block hash trong ReplicatedMergeTree (lưu lịch sử block hash trên Keeper/ZooKeeper để bỏ qua block trùng lặp), kết hợp với idempotency ở tầng pipeline (khóa lô cố định, bảng staging hoặc khử trùng bằng ReplacingMergeTree) vì bảng MergeTree đơn lẻ không tự khử trùng theo block mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ nạp dữ liệu từ CSV, JSONEachRow và Parquet như thế nào và chọn định dạng dựa trên yếu tố nào?"
+        knowledge: "Phân biệt định dạng văn bản theo hàng (CSV, JSONEachRow — dễ sinh từ ứng dụng nhưng tốn dung lượng truyền tải và CPU parse) với định dạng nhị phân hướng cột (Parquet — nén sẵn, giữ schema kiểu dữ liệu và tốc độ đọc/nạp cao qua HTTP/CLI hoặc hàm file/s3). Lựa chọn phụ thuộc nguồn phát sinh, chi phí băng thông, tính ổn định schema và khả năng xử lý phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Kích thước và tần suất của batch INSERT ảnh hưởng đến số lượng part và thông lượng ghi như thế nào?"
+        knowledge: "Mỗi INSERT đồng bộ tạo tối thiểu một part cho mỗi phân vùng liên quan; batch quá nhỏ và gửi liên tục làm tăng vọt số part, gây áp lực cực lớn cho background merge và làm giảm thông lượng hiệu dụng. Ngược lại, gom batch đủ lớn (hàng chục nghìn đến hàng trăm nghìn dòng) và kiểm soát tần suất giúp giảm số part, tối ưu nén và tăng tốc độ ghi tổng thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ áp dụng asynchronous insert trong tình huống nào và theo dõi rủi ro mất dữ liệu chưa flush ra sao?"
+        knowledge: "Asynchronous insert (async_insert) cho phép ClickHouse gom nhiều lệnh INSERT nhỏ từ nhiều client vào bộ đệm bộ nhớ phía server trước khi flush thành một part lớn theo ngưỡng kích thước hoặc thời gian chờ. Cần nắm sự đánh đổi của wait_for_async_insert (trả về ngay có rủi ro mất dữ liệu nếu node sập trước khi flush) và giám sát hàng đợi đệm cùng bộ đếm lỗi flush."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế luồng dữ liệu Kafka vào ClickHouse và kiểm soát lỗi tiêu thụ thông điệp như thế nào?"
+        knowledge: "Hai mô hình chính: dùng Kafka Table Engine kết hợp Materialized View kéo dữ liệu trực tiếp trong ClickHouse, hoặc dùng consumer ngoài (Kafka Connect/Vector/Flink) gom batch rồi INSERT. Cần nắm cơ chế xử lý thông điệp lỗi (skip/Dead Letter Queue qua kafka_handle_error_mode, bảng stream lỗi), quản lý offset và kiểm soát tốc độ commit để tránh mất hoặc kẹt dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức checkpoint, retry và tính idempotent cho một pipeline nạp dữ liệu ClickHouse ra sao?"
+        knowledge: "Nguyên tắc thiết kế pipeline tin cậy gồm chỉ cập nhật checkpoint/offset sau khi lệnh INSERT đã được ClickHouse xác nhận ghi bền vững, thiết kế payload nhất quán để retry tạo ra cùng block dữ liệu (tận dụng deduplication token hoặc khóa tự nhiên) và tách riêng xử lý lỗi dữ liệu không hợp lệ (DLQ) khỏi lỗi hạ tầng tạm thời (retry với backoff)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra chất lượng dữ liệu đầu vào khi trường bắt buộc bị thiếu, sai kiểu hoặc có giá trị bất thường như thế nào?"
+        knowledge: "Cơ chế kiểm soát định dạng và kiểu dữ liệu khi nạp (input_format_skip_errors, cấu trúc schema nghiêm ngặt, ràng buộc CHECK/DEFAULT/MATERIALIZED) kết hợp với tầng staging hoặc kiểm tra trước khi vào bảng chính. Cần cân nhắc giữa chế độ fail-fast (từ chối cả batch) và chế độ cách ly bản ghi lỗi sang bảng quarantine/DLQ để không làm gián đoạn luồng dữ liệu sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý dữ liệu đến trễ và sự kiện không theo thứ tự thời gian trong báo cáo theo giờ như thế nào?"
+        knowledge: "Nhận thức rằng sự kiện đến trễ rơi vào phân vùng quá khứ và có thể làm phân mảnh merge hoặc làm sai lệch bảng tổng hợp đã đóng. Cần thiết kế cửa sổ dung sai theo thời gian sự kiện (event time) thay vì thời gian nạp (ingestion time), dùng AggregatingMergeTree/SummingMergeTree hoặc cơ chế recompute theo khung giờ bị ảnh hưởng để hợp nhất số liệu đến trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Mô hình hóa dữ liệu, JOIN, Dictionary và SQL tổng hợp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn giữa mô hình bảng sự kiện dạng rộng và mô hình fact-dimension dựa trên mẫu truy vấn ra sao?"
+        knowledge: "So sánh Wide Table (OBT — phi chuẩn hóa sẵn các thuộc tính hay lọc/nhóm vào bảng sự kiện để quét cột tốc độ cao không cần JOIN) với mô hình Star/Fact-Dimension (thuận tiện khi thuộc tính chiều thay đổi thường xuyên, giảm trùng lặp dữ liệu lớn). Lựa chọn dựa trên tần suất thay đổi chiều, số lượng truy vấn đa chiều và chi phí bộ nhớ khi JOIN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những yếu tố nào khiến bạn ưu tiên phi chuẩn hóa dữ liệu thay vì JOIN trong ClickHouse?"
+        knowledge: "Đặc điểm thực thi của ClickHouse ưu tiên đọc tuần tự tốc độ cao trên bảng đơn nhờ nén cột, LowCardinality và khóa sắp xếp; trong khi JOIN trên tập lớn tiêu tốn RAM giữ bảng bên phải, tốn mạng khi chạy phân tán và khó tận dụng tối đa chỉ mục thưa. Phi chuẩn hóa đặc biệt hiệu quả khi thuộc tính chiều gắn cố định tại thời điểm sự kiện xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn chiến lược JOIN và phân bổ dữ liệu như thế nào khi bảng fact lớn cần kết hợp bảng dimension?"
+        knowledge: "Nắm thứ tự đặt bảng trong ClickHouse (bảng nhỏ hơn nằm bên phải để dựng hash table trong RAM), các thuật toán join_algorithm (hash, parallel_hash, full_sorting_merge, grace_hash) và cách phân bổ dữ liệu đa shard (GLOBAL JOIN, hoặc nhân bản bảng dimension lên mọi shard / dùng collocated sharding key) để tránh nghẽn mạng và tràn bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng dictionary trong ClickHouse cho bài toán tra cứu thuộc tính nào và xử lý dữ liệu dictionary bị cũ ra sao?"
+        knowledge: "External Dictionaries nạp bảng tra cứu nhỏ/vừa vào RAM (bố cục flat, hashed, complex_key_hashed, cache) giúp truy xuất bằng hàm dictGet nhanh hơn nhiều so với JOIN thông thường. Cần thiết kế chu kỳ làm mới (LIFETIME min/max), dùng nguồn có cột cập nhật (invalidate_query) hoặc kích hoạt SYSTEM RELOAD DICTIONARY để kiểm soát độ trễ đồng bộ dữ liệu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ viết truy vấn tính doanh thu, số đơn và số khách hàng duy nhất theo ngày để tránh đếm sai như thế nào?"
+        knowledge: "Nhận biết bẫy đếm trùng (fan-out) khi bảng sự kiện chứa nhiều dòng chi tiết (line items) trên một đơn hàng: tổng doanh thu lấy từ mức dòng, nhưng số đơn phải đếm duy nhất theo mã đơn (uniqExact/uniq) và số khách hàng theo mã khách hàng, đồng thời xử lý đúng trạng thái hủy/hoàn tiền và múi giờ cắt ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Các hàm tổng hợp có điều kiện như sumIf và countIf giúp đơn giản hóa báo cáo phân đoạn như thế nào?"
+        knowledge: "Tổ hợp -If (sumIf, countIf, avgIf, uniqIf) cho phép tính nhiều chỉ số theo các phân đoạn/trạng thái khác nhau trong cùng một lần quét bảng thay vì phải dùng nhiều truy vấn con hoặc JOIN lại. Hiểu sự tương đương và gọn gàng hơn so với biểu thức CASE WHEN truyền thống trên cột dạng cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ cân nhắc giữa uniqExact và các hàm đếm gần đúng khi phân tích người dùng duy nhất ra sao?"
+        knowledge: "So sánh uniqExact (lưu bảng băm toàn bộ giá trị duy nhất, chính xác tuyệt đối nhưng tốn RAM tỷ lệ thuận với cardinality) với các hàm ước lượng (uniq dùng HyperLogLog/adaptive sampling, uniqHLL12, uniqTheta) có bộ nhớ cố định nhỏ và tốc độ cao với sai số thống kê nhỏ. Cân nhắc theo yêu cầu nghiệp vụ (tài chính/đối soát vs xu hướng hành vi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn hàm tính quantile cho báo cáo độ trễ với yêu cầu chính xác và hiệu năng khác nhau như thế nào?"
+        knowledge: "Phân biệt nhóm hàm quantile(level): quantile/quantiles (reservoir sampling, nhanh nhưng xấp xỉ), quantileTDigest (t-digest nén tốt và hợp nhất mượt), quantileHDR (chính xác cho số nguyên/độ trễ cố định biên) và quantileExact / quantileExactWeighted (chính xác tuyệt đối nhưng giữ toàn bộ dữ liệu nên tốn bộ nhớ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ dùng window function để tính tăng trưởng, xếp hạng hoặc trung bình trượt trong ClickHouse ra sao?"
+        knowledge: "Cú pháp và cơ chế hàm cửa sổ OVER (PARTITION BY ... ORDER BY ... ROWS/RANGE BETWEEN ...) cho các phép tính lag/lead (lagInFrame/leadInFrame hoặc any() với frame), xếp hạng (row_number, rank, dense_rank) và trung bình trượt. Lưu ý hàm cửa sổ thực thi sau bước WHERE/GROUP BY và cần sắp xếp phân vùng trong bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ nhóm dữ liệu thành các khoảng thời gian nhất quán cho báo cáo theo giờ, ngày và tuần như thế nào?"
+        knowledge: "Sử dụng bộ hàm làm tròn thời gian (toStartOfHour, toStartOfDay, toStartOfWeek với tham số mode và múi giờ rõ ràng, toStartOfInterval) kết hợp mệnh đề WITH FILL khi cần điền các mốc thời gian trống không có dữ liệu. Cần giữ thống nhất múi giờ giữa điều kiện lọc WHERE và khóa nhóm GROUP BY."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra sai lệch giữa các phép tổng hợp trên dữ liệu chi tiết và dữ liệu đã tổng hợp trước ra sao?"
+        knowledge: "Phương pháp đối soát hai lớp: so sánh cùng khung thời gian đã đóng trên bảng gốc và bảng tổng hợp trước, kiểm tra tính chất cộng gộp (additive vs non-additive như đếm duy nhất hoặc trung vị không thể cộng lại trực tiếp nếu không lưu state), và kiểm tra tác động của dữ liệu đến trễ, múi giờ hoặc lọc điều kiện khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Materialized View, AggregateFunction và Projection"
+    questions:
+      - index: 0
+        question: "Materialized view trong ClickHouse được kích hoạt bởi dữ liệu đầu vào như thế nào và điều đó ảnh hưởng đến thiết kế pipeline ra sao?"
+        knowledge: "Materialized View (MV) trong ClickHouse hoạt động như một insert trigger đồng bộ: chỉ chạy câu SELECT trên chính lô dữ liệu (block) vừa được INSERT vào bảng nguồn và ghi kết quả sang bảng đích (TO target_table), không tự động cập nhật khi DELETE/UPDATE/ALTER hoặc khi dữ liệu đến bảng đích bằng đường khác. Do đó hiệu năng INSERT phụ thuộc trực tiếp vào độ phức tạp của các MV gắn kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tạo materialized view để duy trì số liệu theo phút mà không quét lại toàn bộ bảng nguồn như thế nào?"
+        knowledge: "Kiến trúc chuẩn gồm bảng nguồn nhận sự kiện thô, bảng đích dùng engine SummingMergeTree hoặc AggregatingMergeTree với khóa ORDER BY theo (mốc phút, chiều phân tích), và MV thực hiện GROUP BY theo toStartOfMinute trên từng batch mới chèn vào bảng nguồn để tổng hợp tăng dần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nạp lại dữ liệu lịch sử cho materialized view đang phục vụ dữ liệu mới như thế nào để không đếm trùng?"
+        knowledge: "Nguyên lý cắt ranh giới thời gian/phân vùng rõ ràng (ví dụ tạo MV từ mốc T trở đi, rồi INSERT SELECT vào bảng đích cho dữ liệu trước T, hoặc xây dựng bảng đích mới từ dữ liệu lịch sử rồi chuyển đổi/gắn MV qua phân vùng tách biệt). Tránh chạy INSERT lại vào bảng nguồn đang gắn MV vì sẽ kích hoạt MV ghi đúp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn giữa materialized view, bảng tổng hợp do pipeline tự ghi và truy vấn trực tiếp trong trường hợp nào?"
+        knowledge: "Đánh đổi giữa độ trễ hiển thị, độ phức tạp vận hành và tính linh hoạt thay đổi logic: truy vấn trực tiếp phù hợp dữ liệu vừa hoặc câu hỏi ad-hoc; MV phù hợp tổng hợp tăng dần đơn giản gắn liền luồng INSERT; bảng tổng hợp do pipeline/scheduler ngoài (như dbt/Airflow/Flink) tự ghi phù hợp khi logic tổng hợp phức tạp, có JOIN nhiều bảng hoặc cần chạy lại (backfill) linh hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phối hợp AggregateFunction và các hàm State/Merge khi lưu và truy vấn trạng thái tổng hợp như thế nào?"
+        knowledge: "Nguyên lý hai pha của trạng thái tổng hợp: bảng đích khai báo cột kiểu AggregateFunction(tên_hàm, kiểu_đầu_vào) (thường kết hợp AggregatingMergeTree), MV gọi hàm hậu tố -State để sinh trạng thái nhị phân lưu xuống, và truy vấn người dùng cuối gọi hàm hậu tố -Merge trên cột đó để gộp các part chưa merge và trả về giá trị đọc được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá khả năng dùng projection để tăng tốc truy vấn so với tạo bảng tổng hợp riêng ra sao?"
+        knowledge: "Projection lưu bản sao dữ liệu đã sắp xếp theo khóa khác hoặc tổng hợp sẵn ngay bên trong cùng part của bảng gốc, tự động được đồng bộ khi INSERT/DELETE/merge và bộ tối ưu tự chọn sử dụng trong suốt khi truy vấn. So với bảng tổng hợp riêng (MV), projection giữ đồng nhất vòng đời/TTL dễ hơn nhưng làm tăng dung lượng đĩa và thời gian merge ngay trên bảng chính, kém linh hoạt hơn khi cần TTL giữ dữ liệu tổng hợp lâu hơn dữ liệu gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tối ưu hiệu năng, Chỉ mục và Quản lý tài nguyên"
+    questions:
+      - index: 0
+        question: "Data skipping index có thể loại bỏ các vùng dữ liệu không liên quan như thế nào trong một bảng MergeTree?"
+        knowledge: "Data skipping index (secondary index) tạo metadata tóm tắt theo từng khối gồm N granule liên tiếp (GRANULARITY N) để đánh dấu khoảng giá trị hoặc tập giá trị có mặt trong khối đó. Khi truy vấn lọc cột không nằm đầu khóa sắp xếp, ClickHouse đọc file index nhỏ để bỏ qua toàn bộ nhóm granule chắc chắn không thỏa mãn điều kiện trước khi đọc cột dữ liệu chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn minmax, set hoặc Bloom filter skipping index dựa trên phân bố dữ liệu và biểu thức lọc ra sao?"
+        knowledge: "Đặc tính từng loại index: minmax lưu cực tiểu/cực đại (hiệu quả cho dữ liệu có tương quan hoặc tăng giảm theo cụm, lọc bằng =, <, >); set(max_rows) lưu danh sách giá trị duy nhất khi số giá trị trong khối nhỏ (phù hợp cột cardinality thấp-vừa); bloom_filter / tokenbf_v1 / ngrambf_v1 kiểm tra xác suất tồn tại phần tử hoặc token/chuỗi con (phù hợp cardinality cao, điều kiện IN, has(), LIKE) nhưng có chi phí false positive và ghi đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định index_granularity phù hợp với kích thước dữ liệu và mẫu truy vấn bằng thực nghiệm như thế nào?"
+        knowledge: "Vai trò của index_granularity (mặc định 8192 dòng) và index_granularity_bytes (tối ưu khi dòng rộng): giá trị nhỏ hơn giúp cắt nhỏ phạm vi đọc cho truy vấn điểm nhưng tăng kích thước primary index trên RAM và làm giảm hiệu quả nén cột; giá trị lớn hơn giảm chi phí metadata nhưng đọc thừa nhiều dòng cho truy vấn chọn lọc cao. Cần đo benchmark trên dữ liệu thực tế về RAM index, lượng byte đọc và độ trễ p95."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng EXPLAIN để xác định ClickHouse đã loại bỏ phân vùng và granule như kỳ vọng ra sao?"
+        knowledge: "Các chế độ EXPLAIN hữu ích: EXPLAIN indexes = 1 hiển thị chi tiết từng giai đoạn cắt tỉa (Partition pruning, PrimaryKey, Skip indexes) cùng số parts và số granules ban đầu so với còn lại; EXPLAIN PLAN / PIPELINE / ESTIMATE giúp kiểm tra pushdown điều kiện lọc, số luồng song song và chi phí đọc ước lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ khai thác system.query_log và các bảng system để tìm nguyên nhân truy vấn chậm như thế nào?"
+        knowledge: "Sử dụng system.query_log (lọc type = 'QueryFinish', query_duration_ms, read_rows, read_bytes, memory_usage, ProfileEvents như NetworkSendElapsedMicroseconds, SelectedParts/Marks) kết hợp system.processes (theo dõi truy vấn đang chạy) và system.part_log / system.metrics để phân tích nút thắt cổ chai ở CPU, I/O đĩa, RAM hay khóa/mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt truy vấn chậm do đọc quá nhiều cột với truy vấn chậm do lọc không khớp khóa sắp xếp ra sao?"
+        knowledge: "Phân biệt thông qua chỉ số đọc trong query_log và EXPLAIN indexes: lọc không khớp khóa sắp xếp dẫn đến SelectedMarks/SelectedRows gần bằng tổng số mark/dòng của phân vùng (tỷ lệ cắt tỉa kém); trong khi đọc quá nhiều cột (như SELECT * trên bảng rộng) thể hiện ở read_bytes trên mỗi dòng cao bất thường và danh sách cột đọc lớn dù số dòng chọn được ít."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tối ưu một truy vấn GROUP BY có cardinality cao và sử dụng nhiều bộ nhớ như thế nào?"
+        knowledge: "Cơ chế phân bổ bảng băm theo khóa nhóm (hash table) trong RAM khi GROUP BY: có thể tận dụng optimize_aggregation_in_order nếu tiền tố GROUP BY khớp ORDER BY để tổng hợp theo luồng không cần giữ toàn bộ hash table, giảm số luồng (max_threads) khi bị nghẽn RAM, hoặc bật tràn đĩa có kiểm soát (max_bytes_before_external_group_by) và chọn kiểu dữ liệu khóa nhóm gọn hơn (UInt64/FixedString thay String dài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm soát tràn bộ nhớ khi sắp xếp, JOIN hoặc tổng hợp trên tập dữ liệu lớn ra sao?"
+        knowledge: "Quản lý giới hạn bộ nhớ theo truy vấn và theo server (max_memory_usage, max_memory_usage_for_user, max_server_memory_usage_to_ram_ratio) kết hợp các cơ chế spill ra đĩa (max_bytes_before_external_sort, max_bytes_before_external_group_by, partial_merge / grace_hash cho JOIN). Hiểu sự đánh đổi giữa tránh lỗi OOM (MEMORY_LIMIT_EXCEEDED) và độ trễ tăng thêm do đọc ghi đĩa tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thay đổi cách tính top N hoặc phân trang trên tập dữ liệu lớn để giảm chi phí truy vấn như thế nào?"
+        knowledge: "Tối ưu sắp xếp và cắt phân trang: tránh OFFSET lớn trên tập dữ liệu lớn bằng phân trang dựa trên khóa (keyset/cursor pagination), tận dụng optimize_read_in_order khi sắp xếp khớp ORDER BY để dừng sớm (early termination), và dùng lọc trước (pre-filtering) hoặc chỉ lấy cột khóa sắp xếp rồi mới lấy phần cột còn lại (late materialization)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định mức song song và giới hạn tài nguyên truy vấn phù hợp khi có nhiều người dùng đồng thời ra sao?"
+        knowledge: "Hiểu tác động của max_threads (số luồng mỗi truy vấn) và max_concurrent_queries lên tranh chấp CPU cache, context switch và giới hạn RAM tổng. Khi concurrency cao, cần giảm max_threads cho truy vấn ngắn/dashboard, tách workload bằng user profile/quota hoặc replica riêng để truy vấn nặng ad-hoc không làm đói tài nguyên của truy vấn phục vụ người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế kiểm thử hiệu năng với dữ liệu và phân bố truy vấn đại diện cho môi trường thực tế như thế nào?"
+        knowledge: "Nguyên tắc benchmark thực tế: tái tạo đúng quy mô dữ liệu, phân bố cardinality/skew, tỷ lệ nén và kích thước part như production; chạy cả kịch bản hỗn hợp đọc-ghi đồng thời (concurrency), làm nóng và làm lạnh OS page cache (hot vs cold cache) để đo độ trễ theo phân vị (p50/p95/p99) thay vì chỉ đo một truy vấn đơn lẻ khi máy rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ tìm nguyên nhân của hiện tượng too many parts và khôi phục khả năng nạp dữ liệu ổn định ra sao?"
+        knowledge: "Cơ chế kích hoạt lỗi Too many parts khi số active parts trong một phân vùng vượt ngưỡng parts_to_throw_insert (mặc định 3000). Cần xác định nguyên nhân gốc qua system.parts và system.part_log (batch insert quá nhỏ, sai biểu thức PARTITION BY tạo hàng nghìn phân vùng, I/O đĩa chậm hoặc thiếu luồng merge) trước khi giảm tần suất/gom batch, chỉnh phân vùng hoặc đợi merge giải phóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ theo dõi tiến trình merge, kích thước part và dung lượng đĩa để dự đoán nghẽn tài nguyên như thế nào?"
+        knowledge: "Sử dụng system.merges (theo dõi tác vụ merge đang chạy, progress, memory_usage, số parts đầu vào), system.parts (phân bố số lượng và kích thước part theo phân vùng) và system.disks (dung lượng trống). Lưu ý merge cần không gian đĩa tạm xấp xỉ tổng kích thước các part đang gộp trước khi xóa part cũ, nên đĩa gần đầy sẽ làm tắc merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ đánh giá tác động của việc chạy OPTIMIZE hoặc FINAL đối với độ trễ, CPU và I/O như thế nào?"
+        knowledge: "Hiểu chi phí thực chất: OPTIMIZE TABLE ... FINAL ép hệ thống đọc, sắp xếp/khử trùng và ghi lại toàn bộ part trong phân vùng thành một khối lớn, gây đỉnh CPU/I/O kéo dài và có thể làm nghẽn truy vấn khác; còn mệnh đề FINAL khi SELECT buộc gộp nhiều part ngay lúc đọc (tốn RAM/CPU và có thể giảm song song hóa). Chỉ nên dùng có phạm vi phân vùng cụ thể hoặc khi thực sự cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Mở rộng cụm, Replication và Sharding"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định thời điểm tách shard hoặc tăng replica dựa trên tải ghi, tải đọc và nhu cầu sẵn sàng ra sao?"
+        knowledge: "Phân biệt vai trò mở rộng: tăng replica (sao chép toàn bộ dữ liệu) giúp tăng tính sẵn sàng (HA), chịu lỗi node và chia tải đọc song song, nhưng không giảm tải lưu trữ hay tải merge trên mỗi node; tách shard (chia ngang dữ liệu) mới giúp mở rộng dung lượng đĩa, thông lượng ghi/merge và tài nguyên tính toán cho một truy vấn lớn trên nhiều máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "ReplicatedMergeTree phối hợp giữa các replica như thế nào và bạn sẽ xử lý tình huống một replica bị chậm ra sao?"
+        knowledge: "Cơ chế replication bất đồng bộ đa chủ (multi-master) thông qua ClickHouse Keeper/ZooKeeper: các replica ghi nhật ký metadata vào log chung (replication queue), tải data part trực tiếp từ replica khác qua HTTP/TCP và tự chạy merge độc lập theo kế hoạch điều phối. Khi một replica chậm, cần kiểm tra system.replication_queue, system.replicas (absolute_delay, queue_size), băng thông mạng, lỗi part hoặc tắc merge cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn sharding key như thế nào để tránh lệch tải và vẫn đáp ứng những truy vấn thường dùng?"
+        knowledge: "Sharding key quyết định cách phân phối dữ liệu khi ghi qua bảng Distributed. Nếu chọn cột skew (một giá trị chiếm đa số) sẽ gây nóng cục bộ một shard; dùng rand() phân bố đều nhất nhưng mất tính cục bộ dữ liệu (data locality); chọn khóa nghiệp vụ có phân bố đều (hoặc hash theo user_id/tenant_id) giúp giữ dữ liệu liên quan trên cùng shard để tối ưu GROUP BY/JOIN cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bảng Distributed định tuyến truy vấn và dữ liệu qua nhiều shard như thế nào trong kiến trúc ClickHouse?"
+        knowledge: "Bảng Distributed không tự lưu trữ dữ liệu mà đóng vai trò tầng điều phối: khi ghi, nó đệm tạm cục bộ (async hoặc sync) rồi định tuyến lô dữ liệu tới các shard theo sharding key (hoặc gửi trực tiếp vào bảng local); khi đọc, nó gửi truy vấn phân tán xuống từng shard (chọn replica theo load_balancing), thực hiện tính toán từng phần và gộp kết quả trung gian tại node điều phối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế truy vấn tổng hợp trên nhiều shard để kiểm tra độ đúng và chi phí trao đổi dữ liệu ra sao?"
+        knowledge: "Hiểu cơ chế thực thi hai pha trên cụm phân tán (mỗi shard tính toán tới bước tối đa có thể rồi gửi trạng thái trung gian về initiator node gộp lại). Cần lưu ý các phép tổng hợp không tầm thường (DISTINCT/GROUP BY khóa không trùng sharding key, distributed_group_by_no_merge, GLOBAL IN/JOIN) có thể gây truyền lượng lớn dữ liệu qua mạng hoặc đếm sai nếu bật cài đặt bỏ qua bước gộp không đúng ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích các giới hạn nhất quán của bản sao và kết quả truy vấn trong một cụm ClickHouse đang nạp dữ liệu như thế nào?"
+        knowledge: "Mặc định replication trong ClickHouse là bất đồng bộ (sau khi một replica hoặc một số lượng replica tối thiểu xác nhận ghi), nên việc đọc ngay ở replica khác có thể thấy độ trễ dữ liệu (stale read). Cần biết các thiết lập điều chỉnh mức nhất quán đọc/ghi (insert_quorum, select_sequential_consistency) cùng cái giá phải trả về độ trễ ghi và phụ thuộc Keeper."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Sao lưu, Giám sát, Bảo mật và Vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ triển khai sao lưu và khôi phục bảng ClickHouse như thế nào để đáp ứng mục tiêu RPO và RTO?"
+        knowledge: "Cơ chế sao lưu trong ClickHouse dựa trên tính bất biến của data part (ALTER TABLE ... FREEZE tạo hard-link tức thì không tốn thêm dung lượng ban đầu, hoặc lệnh gốc BACKUP/RESTORE hỗ trợ sao lưu toàn phần/gia tăng lên S3/đĩa ngoài). Thiết kế tần suất incremental backup để đạt RPO, cấu trúc phục hồi song song để đạt RTO, và đồng bộ hóa cả metadata/schema lẫn trạng thái Keeper cho bảng Replicated."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm chứng tính toàn vẹn của bản sao lưu và quy trình khôi phục trong một bài diễn tập sự cố ra sao?"
+        knowledge: "Nguyên tắc kiểm chứng backup là phải thực hiện khôi phục thực tế trên môi trường tách biệt (isolated staging/sandbox) thay vì chỉ kiểm tra file tồn tại. Cần đối chiếu checksum/kích thước part, kiểm tra khả năng đọc bảng (CHECK TABLE), xác minh số dòng và các chỉ số tổng hợp nghiệp vụ trọng yếu, đồng thời đo thời gian khôi phục thực tế so với SLA RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lập kế hoạch nâng cấp phiên bản ClickHouse với khả năng quay lui và kiểm tra tương thích như thế nào?"
+        knowledge: "Quy trình nâng cấp an toàn gồm đọc changelog kiểm tra breaking changes (hàm SQL, kiểu dữ liệu, format metadata part mới không tương thích ngược), thử nghiệm truy vấn đại diện trên staging với dữ liệu thật, nâng cấp cuốn chiếu (rolling upgrade) từng replica trên từng shard để giữ dịch vụ chạy liên tục và chuẩn bị phương án rollback (lưu ý giới hạn hạ cấp sau khi format part/Keeper metadata đã nâng cấp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giám sát những metric và log nào để phát hiện sớm lỗi nạp dữ liệu, truy vấn chậm và áp lực tài nguyên?"
+        knowledge: "Hệ thống quan sát (observability) ClickHouse dựa trên ba trụ cột: hệ thống bảng nội tại (system.metrics, system.asynchronous_metrics, system.events, system.query_log, system.part_log, system.replication_queue), endpoint Prometheus tích hợp sẵn, và log lỗi server (clickhouse-server.err.log). Các tín hiệu sớm gồm tăng đột biến parts/active parts, chậm queue replication, lỗi INSERT/async flush và đỉnh RAM/I/O wait."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân quyền đọc, ghi, quản trị và giới hạn tài nguyên theo nhóm người dùng như thế nào?"
+        knowledge: "Mô hình quản trị truy cập SQL-driven RBAC trong ClickHouse gồm tạo USER, ROLE (gán quyền chi tiết tới database/table/column hoặc Row-Level Policy) kết hợp SETTINGS PROFILE và QUOTA. Nhờ đó tách biệt người dùng BI đọc giới hạn (max_memory_usage, max_execution_time, readonly), pipeline ghi và tài khoản quản trị để cô lập rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ bảo vệ dữ liệu nhạy cảm khi truy cập, truyền tải và sao lưu trong môi trường ClickHouse ra sao?"
+        knowledge: "Bảo mật đa lớp cho ClickHouse: mã hóa đường truyền (TLS cho cổng HTTP/Native/interserver/Keeper), mã hóa dữ liệu tĩnh (encrypted disk/S3 SSE và mã hóa bản sao lưu), kiểm soát dữ liệu nhạy cảm ở tầng truy vấn (Row Policy, ẩn/mã hóa/băm PII trước khi lưu hoặc phân quyền theo cột) và bật audit/query log để truy vết truy cập bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Xử lý sự cố, Chuyển đổi và Kiến trúc thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cơ chế cảnh báo khi chênh lệch số liệu giữa nguồn và ClickHouse vượt ngưỡng như thế nào?"
+        knowledge: "Nguyên lý đối soát dữ liệu (data reconciliation) định kỳ theo cửa sổ thời gian ổn định (trừ độ trễ pipeline và sự kiện đến trễ): so sánh các chỉ số đối chứng (số bản ghi, tổng giá trị quan trọng, watermark thời gian mới nhất) giữa nguồn/Kafka và ClickHouse, phân biệt ngưỡng cảnh báo mềm/cứng và gắn thông tin phân vùng/thời điểm lệch để khoanh vùng nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định nguyên nhân một dashboard đột ngột trả về số liệu thấp hơn nguồn trong khi pipeline vẫn chạy như thế nào?"
+        knowledge: "Phương pháp chẩn đoán có hệ thống theo chuỗi dữ liệu: kiểm tra thời điểm mới nhất trong bảng đích (dữ liệu bị trễ hay tắc ở staging/Kafka/async buffer), kiểm tra bảng đích có bị TTL xóa nhầm hoặc mutation/ReplacingMergeTree ghi đè thiếu điều kiện, kiểm tra đồng bộ replica (stale replica/replication queue) và kiểm tra bộ lọc/múi giờ hoặc MV bị lỗi/rớt block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng lộ trình chuyển một hệ thống báo cáo từ cơ sở dữ liệu quan hệ sang ClickHouse với thời gian gián đoạn tối thiểu ra sao?"
+        knowledge: "Chiến lược di chuyển ít rủi ro gồm mô hình hóa lại schema theo hướng OLAP (phi chuẩn hóa, khóa sắp xếp thay cho chuẩn hóa/foreign key), chạy song song hai luồng ghi (dual-write hoặc CDC từ RDBMS), backfill dữ liệu lịch sử theo lô theo phân vùng, đối soát số liệu và độ trễ truy vấn (shadow traffic) trước khi chuyển dần từng báo cáo sang ClickHouse."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ định lượng lợi ích và chi phí của việc tăng số replica, tạo bảng tổng hợp hoặc lưu dữ liệu lâu hơn như thế nào?"
+        knowledge: "Mô hình phân tích đánh đổi chi phí-lợi ích (cost-benefit): tính toán định lượng giữa chi phí hạ tầng (lưu trữ thô sau nén, RAM cho replica/chỉ mục, CPU/I/O chạy merge/MV) và giá trị vận hành đạt được (giảm độ trễ p95/p99, tăng QPS chịu tải đồng thời, đáp ứng SLA sẵn sàng hoặc nhu cầu phân tích dài hạn), kết hợp lưu trữ phân tầng (hot/cold storage) để tối ưu chi phí giữ dữ liệu lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đề xuất kiến trúc ClickHouse cho hệ thống phân tích sự kiện thời gian gần thực với lượng truy cập tăng đột biến như thế nào?"
+        knowledge: "Kiến trúc chịu tải đột biến gồm tầng đệm hàng đợi bền vững (Kafka) để làm phẳng đỉnh ghi (peak shaving), pipeline gom batch hoặc async insert có kiểm soát vào cụm ClickHouse chia shard và replica phù hợp, tách bảng thô với tầng tổng hợp sẵn (Materialized View / AggregatingMergeTree) phục vụ dashboard và áp dụng quota/resource isolation để đỉnh đọc không đánh sập luồng ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu một truy vấn chạy nhanh trên dữ liệu thử nhưng chậm trên dữ liệu thật, bạn sẽ thiết kế các bước chẩn đoán và kiểm chứng giả thuyết ra sao?"
+        knowledge: "Quy trình điều tra nguyên nhân dựa trên bằng chứng: đối chiếu sự khác biệt giữa môi trường thử và thật (tỷ lệ dữ liệu, cardinality thực tế, số lượng part/phân vùng, trạng thái cache), dùng EXPLAIN indexes=1 và system.query_log (read_rows, read_bytes, memory_usage, ProfileEvents) để lập giả thuyết (lệch khóa sắp xếp, tràn RAM/spill đĩa, nhiều part chưa merge, JOIN bảng phải lớn) và kiểm chứng từng thay đổi đơn lẻ bằng benchmark tái lập được."
+        answer: ""
+        readmeRelated:
+          anchorList: []

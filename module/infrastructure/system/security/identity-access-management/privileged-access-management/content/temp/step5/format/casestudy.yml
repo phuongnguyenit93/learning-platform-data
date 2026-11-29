@@ -1,0 +1,464 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểm kê tài khoản đặc quyền, thu hồi standing privilege và mô hình JIT"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp hợp nhất hai hệ thống Active Directory sau sáp nhập; danh sách tài khoản quản trị hiện nằm rải rác ở domain cũ, cloud, máy chủ Linux và thiết bị mạng, trong đó không rõ tài khoản nào còn được sử dụng."
+        resolve: "Chạy discovery tự động trên toàn bộ AD, cloud IAM, máy chủ Linux và thiết bị mạng để tập hợp danh mục tài sản đặc quyền về một kho quản lý duy nhất, sau đó đối chiếu log xác thực, lastLogonTimestamp và ticket để phân loại tài khoản mồ côi hoặc dư thừa. Vô hiệu hóa các tài khoản không còn sử dụng trước khi đưa phần hợp lệ vào PAM vault, gắn chủ sở hữu nghiệp vụ bắt buộc và chỉ giữ ngoại lệ tạm thời cho dịch vụ đang kiểm chứng phụ thuộc để tránh gián đoạn vận hành."
+        knowledge: "Kiểm kê đặc quyền (Privileged Account Discovery) là bước nền tảng nhằm phát hiện các shadow admin và thu hẹp bề mặt tấn công sau thay đổi hạ tầng như sáp nhập doanh nghiệp. Một tài khoản đặc quyền chỉ có thể được kiểm soát an toàn khi gắn liền với chủ sở hữu rõ ràng, mục đích sử dụng cụ thể và vòng đời quản trị thống nhất thay vì tồn tại rải rác trên nhiều silo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cuộc kiểm toán phát hiện hàng chục tài khoản Domain Admin được cấp từ nhiều năm trước cho nhóm vận hành; nhân sự đã đổi vị trí nhưng quyền cũ vẫn còn và không có chủ sở hữu phê duyệt."
+        resolve: "Thực hiện rà soát thu hồi khẩn cấp (access recertification) bằng cách tách riêng tài khoản sử dụng hằng ngày và tài khoản quản trị (admin separation), thu hồi ngay quyền Domain Admin đối với nhân sự đã chuyển vai trò hoặc thiếu xác nhận từ chủ sở hữu mới. Chuyển mô hình quản trị sang phân tầng đặc quyền (tiered administration) và thiết lập lịch tái chứng nhận định kỳ theo quý kèm cơ chế tự động thu hồi nếu quá hạn phê duyệt."
+        knowledge: "Hiện tượng tích lũy quyền theo thời gian (privilege creep) xảy ra khi nhân sự thay đổi vị trí nhưng chỉ được cấp thêm quyền mới mà không gỡ bỏ quyền cũ. Nguyên lý least privilege và phân tầng Active Directory (Tier 0 cho Domain Admin) yêu cầu mọi quyền cấp cao phải có chủ sở hữu chịu trách nhiệm phê duyệt và được rà soát vòng đời liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm kỹ sư nền tảng dùng tài khoản cloud có quyền Owner thường trực để xử lý mọi yêu cầu production vì quy trình xin nâng quyền mất quá nhiều thời gian."
+        resolve: "Thu hồi quyền Owner thường trực, thay bằng các role phân tách chi tiết theo từng tác vụ (như xem log, triển khai, xử lý mạng) và tự động hóa quy trình nâng quyền JIT với SLA phê duyệt nhanh hoặc tự động phê duyệt theo ticket sự cố hợp lệ. Cách làm này xóa bỏ quyền thường trực mà vẫn bảo đảm tốc độ phản ứng vận hành, tránh tình trạng đội kỹ thuật tìm đường vòng né tránh quy trình bảo mật."
+        knowledge: "Standing privilege tạo ra rủi ro thường trực vì chỉ cần một tài khoản hoặc phiên bị xâm phạm là kẻ tấn công nắm ngay toàn quyền dài hạn trên hạ tầng. Mô hình Zero Standing Privileges (ZSP) kết hợp Just-In-Time (JIT) chỉ vận hành bền vững khi ma sát xin quyền được giảm thiểu thông qua tự động hóa và phân rã quyền hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tổ chức triển khai JIT access nhưng yêu cầu quyền chỉ cần trưởng nhóm phê duyệt; người yêu cầu có thể tự chọn thời lượng tám giờ dù thao tác dự kiến chỉ mất vài phút."
+        resolve: "Áp đặt trần thời lượng nâng quyền tối đa theo mức độ rủi ro của từng role hoặc tác vụ (ví dụ 15 đến 60 phút cho thao tác ngắn trên production) và dùng cơ chế gia hạn có lý do thay vì cho phép chọn mặc định tám giờ. Bắt buộc gắn mã ticket/change request hợp lệ và áp dụng phê duyệt độc lập ngoài nhóm đối với các quyền tác động cao để ngăn rủi ro thông đồng."
+        knowledge: "Tính an toàn của JIT phụ thuộc đồng thời vào độ ngắn của cửa sổ thời gian cấp quyền (time-bound window) và tính độc lập của khâu phê duyệt (segregation of duties). Thời lượng quá dài biến JIT thành gần tương đương quyền thường trực trong cả ca làm việc, mở rộng đáng kể cơ hội cho lạm dụng hoặc chiếm phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một workflow JIT đã hết thời hạn nhưng access token và phiên console được cấp trước đó vẫn hoạt động, cho phép người dùng tiếp tục thay đổi tài nguyên production."
+        resolve: "Giảm TTL của access token hoặc STS credential về mức ngắn khớp với chu kỳ nâng quyền và tích hợp PAM với IdP/cloud để kích hoạt thu hồi phiên chủ động (Continuous Access Evaluation hoặc revoke session) ngay khi hết hạn JIT. Đối với phiên console, SSH hoặc RDP qua session broker, cấu hình proxy tự động ngắt kết nối khi hết cửa sổ phê duyệt thay vì trông chờ token tự hết hạn phía client."
+        knowledge: "Việc gỡ bỏ role assignment trên control plane không tự động vô hiệu hóa ngay các token hoặc phiên tương tác đã phát hành trước đó nếu hệ thống dùng token phi trạng thái hoặc cache quyền. Kiểm soát JIT trọn vẹn đòi hỏi đồng bộ chặt chẽ giữa thời hạn cấp quyền với vòng đời token và cơ chế ngắt phiên chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "JEA, sudoers, tài khoản dùng chung, hệ thống legacy và nhà thầu"
+    cases:
+      - index: 0
+        situation: "Một nhóm vận hành muốn áp dụng JEA cho máy chủ Windows nhưng các endpoint quản trị hiện vẫn cho phép chạy PowerShell tùy ý và truy cập mọi module hệ thống."
+        resolve: "Thiết lập custom JEA endpoint bằng tệp Session Configuration (.pssc) ở chế độ RestrictedRemoteServer kết hợp Role Capability (.psrc) chỉ cho phép đúng tập cmdlet, function và tham số hợp lệ cho từng vai trò, đồng thời thực thi qua tài khoản ảo đặc quyền (RunAsVirtualAccount). Vô hiệu hóa hoặc giới hạn chặt ACL đối với endpoint PowerShell mặc định (Microsoft.PowerShell) để chỉ quy trình quản trị cấp cao hoặc break-glass mới truy cập được."
+        knowledge: "Just Enough Administration (JEA) thực thi least privilege ở mức câu lệnh trên Windows bằng cách tách quyền của người gọi khỏi quyền thực thi của phiên thông qua endpoint bị khóa cứng chế độ ngôn ngữ. Ngược lại, endpoint PowerShell mặc định mở toàn bộ shell và module khiến lớp kiểm soát chỉ chặn được ở cổng vào mà không giới hạn được phạm vi hành động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm Linux dùng sudoers để giới hạn lệnh quản trị; cấu hình cho phép chạy trình soạn thảo và công cụ sao lưu với quyền root, từ đó người dùng có thể thoát khỏi giới hạn lệnh."
+        resolve: "Gỡ bỏ quyền chạy trực tiếp các trình soạn thảo (như vim, nano, less) và công cụ sao lưu có khả năng gọi shell hoặc đọc ghi file tùy ý dưới quyền root; thay bằng sudoedit cho việc sửa tệp cấu hình cụ thể hoặc wrapper script kiểm soát chặt tham số cố định. Bổ sung tùy chọn NOEXEC trong sudoers cho các nhị phân cần thiết nhằm chặn sinh tiến trình con (execve) thoát ra shell root."
+        knowledge: "Nhiều tiện ích Linux cho phép mở shell con hoặc đọc ghi tệp hệ thống tùy ý, nên cấp sudo trực tiếp cho các lệnh này tương đương trao toàn quyền root (GTFOBins). Cấu hình sudoers an toàn đòi hỏi chỉ định đường dẫn tuyệt đối, giới hạn chặt đối số, chặn sinh tiến trình con bằng NOEXEC và dùng cơ chế chỉnh sửa tệp cách ly như sudoedit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tài khoản quản trị dùng chung cho ca trực đêm; mọi người đều biết mật khẩu và audit log chỉ ghi tên tài khoản chung nên không thể quy trách nhiệm cho cá nhân."
+        resolve: "Chuyển sang yêu cầu từng kỹ sư trực ca đăng nhập bằng tài khoản cá nhân kèm MFA vào cổng PAM, sau đó để PAM thực hiện nâng quyền hoặc tiêm credential tự động vào phiên đích (credential injection) mà không hiển thị mật khẩu gốc. Bật session recording gắn chặt user ID cá nhân, thời điểm và mã ticket trực ca nhằm bảo đảm khả năng quy trách nhiệm dù hệ thống đích vẫn dùng tài khoản local chung."
+        knowledge: "Nguyên tắc accountability và non-repudiation yêu cầu mọi thao tác đặc quyền phải truy vết được tới một cá nhân cụ thể. Tài khoản dùng chung chia sẻ mật khẩu trực tiếp làm đứt gãy chuỗi quy trách nhiệm; kiến trúc PAM khôi phục tính truy vết bằng cách tách lớp định danh cá nhân ở cổng vào khỏi tài khoản thực thi ở lớp đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống legacy chỉ hỗ trợ một tài khoản root dùng chung và không hỗ trợ SSO hoặc MFA; nhóm vận hành cần đưa tài khoản này vào PAM mà vẫn duy trì khả năng hỗ trợ ứng dụng."
+        resolve: "Nạp tài khoản root của hệ thống legacy vào PAM vault với mật khẩu phức tạp được rotate định kỳ và cấu hình tường lửa/ACL chặn mọi kết nối trực tiếp từ bên ngoài, chỉ cho phép đi qua PAM session proxy. Quản trị viên phải xác thực SSO và MFA tại cổng PAM rồi thao tác qua phiên được ghi hình mà không biết mật khẩu root; đối với tác vụ ứng dụng cần đặc quyền, tách sang tài khoản chuyên biệt hoặc script trung gian nếu nền tảng cho phép."
+        knowledge: "Khi hệ thống kế thừa không thể tự nâng cấp hỗ trợ đa tài khoản, SSO hay MFA, việc đặt lớp cô lập mạng kết hợp vault và session proxy của PAM đóng vai trò là biện pháp kiểm soát bù đắp (compensating control). Lớp biên này khôi phục xác thực mạnh, loại bỏ lộ mật khẩu tĩnh và bổ sung nhật ký phiên mà không cần sửa đổi ứng dụng lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhân viên nhà thầu kết thúc hợp đồng nhưng tài khoản VPN, SSH key và tài khoản quản trị database vẫn còn hiệu lực vì các hệ thống do nhiều nhóm khác nhau quản lý."
+        resolve: "Chuẩn hóa quy trình offboarding liên nhóm kích hoạt tự động từ hệ thống quản lý hợp đồng hoặc HR để thu hồi đồng thời tài khoản VPN, SSH key/certificate và tài khoản DB ngay khi hết hạn. Tập trung toàn bộ luồng truy cập của nhà thầu đi qua một điểm kiểm soát PAM/IdP duy nhất, đặt sẵn ngày tự động hết hạn (expiration date) ngay từ lúc cấp quyền ban đầu và rà soát đối chiếu định kỳ các tài khoản bên ngoài còn hoạt động."
+        knowledge: "Sự phân mảnh quản trị danh tính giữa các nhóm mạng, máy chủ và cơ sở dữ liệu dễ tạo ra tài khoản tồn dư (lingering accounts) sau khi bên thứ ba kết thúc hợp đồng. Mô hình quản lý vòng đời định danh (Joiner-Mover-Leaver) yêu cầu quyền truy cập nhà thầu phải gắn thời hạn tự hủy và một điểm thu hồi tập trung thay vì dựa vào thông báo thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý vault checkout, rotation mật khẩu và SSH credential"
+    cases:
+      - index: 0
+        situation: "Một tổ chức dùng vault để cấp phát mật khẩu quản trị theo phiên checkout; người dùng tải secret về máy cá nhân rồi tiếp tục sử dụng sau khi phiên checkout đã hết hạn."
+        resolve: "Chuyển từ cơ chế cho phép xem hoặc tải mật khẩu plaintext sang mô hình session proxy (credential injection) để người dùng truy cập hệ thống đích mà không bao giờ nhận được giá trị bí mật về máy trạm. Với trường hợp bắt buộc checkout mật khẩu như thao tác offline, bật chế độ mật khẩu dùng một lần và cấu hình tự động rotate ngay trên hệ thống đích khi phiên checkout hết hạn hoặc check-in."
+        knowledge: "Một secret dạng tĩnh sau khi đã hiển thị cho người dùng thì không thể bị thu hồi hay giới hạn thời gian sử dụng chỉ bằng bộ đếm trên vault. Vì vậy, kiểm soát checkout an toàn đòi hỏi hoặc che giấu hoàn toàn bí mật qua session brokering, hoặc ép xoay vòng tự động ngay sau mỗi lần lộ secret (post-session rotation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một vault tự động rotate mật khẩu local administrator nhưng một số máy chủ không nhận được lần cập nhật do offline; credential cũ và mới không được theo dõi nhất quán."
+        resolve: "Áp dụng cơ chế xác nhận hai bước khi rotate (verify-before-commit): vault lưu giữ trạng thái đồng bộ của từng endpoint cùng lịch sử mật khẩu trước đó được mã hóa và chỉ chuyển trạng thái thành công sau khi kiểm chứng đăng nhập lại bằng mật khẩu mới. Đối với máy thường xuyên offline, dùng agent quản lý tại chỗ như LAPS hoặc cơ chế tự đồng bộ lại khi máy kết nối mạng thay vì chỉ đẩy một chiều từ trung tâm."
+        knowledge: "Xoay vòng mật khẩu từ xa là thao tác phân tán dễ dẫn đến trạng thái lệch đồng bộ (split-brain) giữa vault và máy đích nếu thiếu giao thức xác minh. Theo dõi trạng thái theo từng tài sản và giữ phiên bản secret cũ có kiểm soát giúp tránh tình trạng khóa cứng tài khoản (lockout) mà vẫn bảo đảm tính toàn vẹn kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service account dùng mật khẩu tĩnh để kết nối database từ nhiều ứng dụng; đội vận hành muốn xoay vòng credential nhưng không biết tất cả consumer đang phụ thuộc vào tài khoản này."
+        resolve: "Thu thập log xác thực trên database (IP nguồn, hostname, tên ứng dụng) kết hợp rà soát cấu hình triển khai và secret store để lập danh sách đầy đủ các consumer đang phụ thuộc trước khi xoay vòng. Sau đó tách mỗi ứng dụng sang một service account riêng hoặc chuyển sang dùng dynamic secrets hoặc mô hình hai tài khoản luân phiên (dual-account rotation) để xoay vòng từng nhóm mà không gây sập kết nối."
+        knowledge: "Việc nhiều ứng dụng dùng chung một service account tĩnh tạo ra rủi ro gián đoạn dây chuyền (tight coupling) khiến đội vận hành ngại xoay vòng mật khẩu. Tách biệt định danh theo từng dịch vụ và sử dụng credential động hoặc cặp mật khẩu luân phiên là nguyên lý cốt lõi để thực hiện zero-downtime rotation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng cũ lưu private key SSH của service account trong file cấu hình trên máy chủ; key được sao chép sang nhiều môi trường và không có inventory người hoặc tiến trình đang sử dụng."
+        resolve: "Quét toàn bộ máy chủ để thu thập fingerprint của các public key trong authorized_keys và đối chiếu với nhật ký sshd nhằm xác định chính xác máy nguồn, tiến trình và môi trường đang sử dụng key cũ. Tạo các cặp key riêng biệt cho từng môi trường và ứng dụng, quản lý qua secret agent hoặc chuyển sang SSH certificate ngắn hạn, đồng thời siết chặt tùy chọn from và command trong authorized_keys đối với các ngoại lệ chưa kịp nâng cấp."
+        knowledge: "SSH private key tĩnh không có hạn sử dụng mặc định và rất dễ bị sao chép lan tràn qua các bản dựng hoặc môi trường thử nghiệm (SSH key sprawl). Quản trị khóa SSH an toàn yêu cầu tách biệt khóa theo ranh giới môi trường, kiểm kê định kỳ dựa trên fingerprint và giới hạn chặt nguồn kết nối cũng như lệnh được phép chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức chuyển SSH sang certificate ngắn hạn do CA nội bộ cấp; một số automation vẫn dùng authorized_keys lâu dài và có thể bỏ qua quy trình cấp chứng chỉ mới."
+        resolve: "Lập kế hoạch di trú các luồng automation còn lại sang cơ chế tự động xin SSH certificate ngắn hạn từ PAM hoặc CA nội bộ thông qua danh tính máy/OIDC, sau đó cấu hình sshd_config vô hiệu hóa authorized_keys tĩnh (AuthorizedKeysFile none) trên các nhóm máy chủ đã hoàn tất chuyển đổi. Với ngoại lệ kỹ thuật chưa hỗ trợ certificate, cô lập sang nhóm host/user riêng có thời hạn chấm dứt rõ ràng và kiểm soát qua allowlist IP nguồn."
+        knowledge: "Duy trì song song hai cơ chế xác thực (certificate ngắn hạn và authorized_keys dài hạn) sẽ vô hiệu hóa mục tiêu kiểm soát tập trung của SSH CA vì kẻ tấn công hoặc script cũ có thể đi đường vòng qua khóa tĩnh. Chuẩn hóa SSH CA chỉ đạt hiệu lực thực sự khi tắt hoàn toàn cơ chế khóa tĩnh tại cấu hình daemon sshd."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đặc quyền trên secret manager, CI/CD, Kubernetes và Cloud IAM"
+    cases:
+      - index: 0
+        situation: "Một nhóm SRE lưu credential production trong secret manager nhưng cấp quyền đọc toàn bộ secret cho mọi pipeline để đơn giản hóa việc triển khai."
+        resolve: "Tổ chức lại đường dẫn secret theo cấu trúc phân cấp dựa trên môi trường, dịch vụ và nhánh triển khai, sau đó gắn chính sách ACL/RBAC theo danh tính OIDC của từng pipeline để chỉ cho phép đọc đúng tập secret thuộc phạm vi mình quản lý. Bật audit logging chi tiết mọi yêu cầu đọc bí mật và thay dần secret tĩnh bằng dynamic credential đối với database hoặc cloud."
+        knowledge: "Nguyên lý least privilege trong quản lý bí mật yêu cầu cô lập vùng lưu trữ (secret scoping) theo ranh giới ứng dụng và môi trường. Nếu mọi pipeline đều đọc được toàn bộ kho bí mật, một lỗi cấu hình hoặc pull request độc hại trên một dịch vụ phụ có thể làm lộ credential của toàn bộ hệ thống production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pipeline CI/CD có quyền Administrator trên toàn bộ cloud subscription; khi một build runner bị xâm nhập, attacker có thể thay đổi IAM, network và workload production."
+        resolve: "Thu hồi quyền Administrator trên toàn subscription khỏi pipeline, phân rã thành các role triển khai tối thiểu theo từng nhóm tài nguyên (không cấp quyền chỉnh sửa chính sách IAM gốc hoặc bảo mật nền tảng) và tách riêng runner chạy build mã nguồn không tin cậy với runner triển khai production. Áp dụng điều kiện OIDC subject chặt theo nhánh được bảo vệ kết hợp bước phê duyệt thủ công trước khi pipeline được phép assume role production."
+        knowledge: "Hệ thống CI/CD sở hữu đặc quyền tự động hóa cao; nếu vừa dùng chung hạ tầng build vừa nắm quyền Administrator cloud, một build runner bị chiếm quyền sẽ trở thành đường leo thang trực tiếp vào control plane. Phân tách môi trường thực thi (build vs deploy) và chặn quyền tự sửa IAM giúp giới hạn bán kính ảnh hưởng khi runner gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tài khoản deploy Kubernetes có cluster-admin được dùng chung bởi nhiều pipeline và kỹ sư; kubeconfig được lưu trong artifact của job để các bước sau tái sử dụng."
+        resolve: "Loại bỏ ngay việc lưu kubeconfig chứa credential dài hạn trong job artifact và thu hồi tài khoản cluster-admin dùng chung. Tạo các ClusterRole/Role RBAC hẹp theo từng namespace và loại tài nguyên gắn riêng cho từng pipeline thông qua token ngắn hạn từ OIDC, đồng thời yêu cầu kỹ sư cá nhân đăng nhập qua IdP + MFA với JIT elevation khi xử lý sự cố cấp cluster."
+        knowledge: "Lưu trữ kubeconfig vào artifact biến tệp cấu hình tạm thời thành bí mật có thể bị trích xuất bởi bất kỳ ai có quyền truy cập lịch sử job. Bảo mật Kubernetes đòi hỏi tách biệt danh tính tự động hóa của pipeline với tài khoản quản trị con người, thay thế static cluster-admin bằng RBAC phân mảnh và token ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cluster Kubernetes dùng service account token dài hạn trong manifest và repository; token có quyền tạo pod đặc quyền trên nhiều namespace."
+        resolve: "Thu hồi và xóa bỏ toàn bộ Secret token tĩnh khỏi repository, chuyển sang sử dụng Bound Service Account Token ngắn hạn tự động xoay vòng qua TokenRequest API và tắt automountServiceAccountToken cho các workload không gọi Kubernetes API. Thu hẹp quyền RBAC theo từng namespace cần thiết và bật Pod Security Standards ở mức restricted hoặc baseline để chặn tạo pod đặc quyền hoặc mount hostPath."
+        knowledge: "Service account token dài hạn lưu trong manifest tương đương mật khẩu bất tử nằm trong mã nguồn; kết hợp với quyền tạo pod đặc quyền, kẻ tấn công có thể triển khai container leo thang thoát ra node chủ. Mô hình phòng vệ Kubernetes kết hợp projected short-lived token với kiểm soát bảo mật Pod (Pod Security Admission) để chặn đồng thời rò rỉ bí mật và leo thang runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng cloud dùng role assumption cho quản trị viên nhưng trust policy cho phép principal từ nhiều account không liên quan assume role nhạy cảm."
+        resolve: "Rà soát nhật ký assume role lịch sử để xác định các principal hợp lệ, sau đó thu hẹp Trust Policy chỉ cho phép ARN cụ thể của các account và role tin cậy, đồng thời bổ sung các điều kiện ràng buộc (Condition) như aws:PrincipalOrgID, yêu cầu MFA và sts:ExternalId đối với đối tác ngoài. Kiểm tra định kỳ trust policy bằng công cụ phân tích quyền truy cập công khai hoặc cross-account để ngăn cấu hình sai tái diễn."
+        knowledge: "Trong Cloud IAM, Permission Policy quy định hành động được phép nhưng chính Trust Policy mới kiểm soát ai được quyền bước vào vai trò đó. Một trust policy lỏng lẻo hoặc thiếu điều kiện chống confused deputy sẽ phá vỡ ranh giới cô lập giữa các tài khoản cloud."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một IAM role chứa wildcard trên mọi resource vì nhóm phát triển không biết chính xác tài nguyên nào cần quyền; thay đổi này vô tình mở rộng khả năng đọc và xóa dữ liệu."
+        resolve: "Thu thập nhật ký truy cập thực tế từ môi trường thử nghiệm hoặc staging thông qua công cụ phân tích quyền (như IAM Access Analyzer/CloudTrail) để tạo policy bám sát đúng các action và ARN tài nguyên thực sự sử dụng, thay thế wildcard bằng tên hoặc tiền tố ARN cụ thể. Áp dụng Permission Boundary hoặc Service Control Policies (SCP) làm giới hạn trần nhằm chặn hành động xóa hoặc lộ dữ liệu nhạy cảm ngay cả khi policy của role bị viết quá rộng."
+        knowledge: "Wildcard trên action hoặc resource phá vỡ hoàn toàn nguyên lý least privilege và làm tăng đột biến thiệt hại khi ứng dụng bị khai thác lỗ hổng. Kết hợp phân tích quyền dựa trên hành vi thực tế với các rào chắn kiến trúc ở tầng tổ chức (SCP, Permission Boundary) bảo đảm an toàn mà không làm chậm tốc độ phát triển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đặc quyền database, thiết bị mạng và truy cập bên thứ ba"
+    cases:
+      - index: 0
+        situation: "Một DBA có quyền SUPER hoặc quyền quản trị tương đương trên mọi database production dù công việc hằng ngày chỉ cần xem query plan và xử lý schema của một dịch vụ."
+        resolve: "Thu hồi quyền SUPER hoặc sysadmin thường trực trên toàn bộ cụm DB, tạo các role hẹp theo phạm vi dịch vụ để phục vụ công việc hằng ngày (chỉ đọc system view hiệu năng, chạy EXPLAIN và quyền DDL giới hạn trên schema phụ trách). Chỉ cấp quyền SUPER tạm thời qua quy trình JIT gắn ticket khi cần bảo trì engine cấp hệ thống và bật audit logging đối với mọi thao tác quản trị cũng như thay đổi schema."
+        knowledge: "Quyền SUPER/sysadmin trong cơ sở dữ liệu cho phép đọc toàn bộ dữ liệu nghiệp vụ, sửa cấu hình bảo mật và xóa nhật ký, vượt xa nhu cầu tối ưu truy vấn hay quản lý schema. Phân tách giữa quyền vận hành hằng ngày và quyền quản trị toàn cục là cốt lõi của least privilege và kiểm soát truy cập dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một quản trị viên database cần chạy migration khẩn cấp; tài khoản cá nhân không có quyền DDL nhưng quy trình cấp quyền tạm thời chưa có nên nhóm dùng credential DBA dùng chung."
+        resolve: "Thiết lập luồng emergency JIT dành riêng cho tác vụ migration hoặc DDL trong PAM (hoặc chạy qua CI/CD migration job có kiểm duyệt nhanh) để cấp quyền tạm thời theo đúng database mục tiêu và tự thu hồi sau khi hoàn tất. Đưa tài khoản DBA dùng chung vào vault ở trạng thái break-glass bị khóa mật khẩu và ghi hình toàn bộ phiên, bảo đảm mọi lệnh DDL khẩn cấp đều truy vết được theo danh tính cá nhân."
+        knowledge: "Sự thiếu vắng quy trình nâng quyền khẩn cấp có kiểm soát (emergency JIT) là nguyên nhân trực tiếp đẩy đội vận hành quay lại dùng credential chia sẻ để kịp SLA. Thiết kế PAM chuẩn luôn chuẩn bị sẵn làn khẩn cấp nhanh gọn có hậu kiểm thay vì ép người dùng tự tìm đường tắt ngoài kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tài khoản quản trị firewall được tích hợp vào vault nhưng giao diện thiết bị vẫn cho phép đăng nhập trực tiếp bằng mật khẩu cũ không được rotate."
+        resolve: "Rà soát cấu hình xác thực trên firewall để xóa hoặc thay đổi toàn bộ tài khoản local dư thừa, chuyển luồng đăng nhập quản trị sang TACACS+/RADIUS hoặc SSO tích hợp với PAM và chỉ giữ một tài khoản local khẩn cấp được vault quản lý xoay vòng định kỳ. Thiết lập ACL trên management interface của firewall chỉ cho phép kết nối quản trị xuất phát từ địa chỉ IP của PAM session proxy hoặc jump host."
+        knowledge: "Đưa mật khẩu vào vault sẽ không tạo ra lớp bảo vệ trọn vẹn nếu thiết bị vẫn cho phép đăng nhập trực tiếp qua tài khoản local dự phòng không nằm trong chu kỳ rotation. Kiểm soát quản trị thiết bị mạng phải kết hợp giữa xác thực tập trung, xoay vòng mật khẩu khẩn cấp và cô lập cổng quản trị bằng ACL mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà cung cấp bên thứ ba cần truy cập máy chủ production để bảo trì; tài khoản VPN của họ có thể truy cập cả subnet quản trị và không có lịch hết hạn."
+        resolve: "Loại bỏ quyền VPN mở rộng cả subnet cho bên thứ ba, chuyển sang cổng truy cập từ xa cho vendor đi qua PAM session broker với xác thực MFA và chỉ định đích đến ở mức từng host và port cụ thể theo hợp đồng bảo trì. Đặt lịch tự động hết hạn quyền truy cập theo cửa sổ bảo trì, yêu cầu nhân sự nội bộ phê duyệt mở phiên trực tiếp và ghi hình toàn bộ thao tác thực hiện."
+        knowledge: "Cấp quyền VPN mức subnet không thời hạn cho nhà cung cấp bên ngoài tạo ra bề mặt tấn công chuỗi cung ứng lớn và cho phép di chuyển ngang sang các hệ thống không liên quan. Áp dụng nguyên lý Zero Trust Network Access (ZTNA) kết hợp PAM giúp giới hạn truy cập của vendor tới đúng tài sản, đúng thời điểm và có giám sát đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bastion, ghi hình phiên, giám sát thời gian thực và bảo vệ clipboard"
+    cases:
+      - index: 0
+        situation: "Một bastion host ghi nhận SSH session nhưng cho phép người dùng tạo tunnel và port forwarding tới mạng nội bộ mà policy không kiểm tra đích cuối."
+        resolve: "Khóa chặt cấu hình sshd_config trên bastion host bằng các tham số AllowTcpForwarding no, PermitTunnel no, AllowAgentForwarding no và X11Forwarding no; nếu có nhu cầu chuyển tiếp cổng hợp lệ cho tác vụ bảo trì cụ thể, chuyển sang cấu hình PermitOpen hoặc policy trên PAM session proxy chỉ định chính xác host và port đích được phê duyệt. Giám sát lưu lượng xuất phát từ bastion để phát hiện và chặn mọi đường hầm ẩn bỏ qua lớp ghi nhận phiên."
+        knowledge: "Nếu bastion chỉ ghi hình terminal tương tác nhưng vẫn mở SSH port forwarding tùy ý, người dùng hoặc mã độc có thể tạo kênh ngầm đi xuyên qua bastion tới các dịch vụ nội bộ nằm ngoài chính sách phân quyền và session recording. Bastion an toàn phải khóa cứng khả năng định tuyến tầng mạng bên cạnh việc kiểm soát shell."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một phiên RDP được ghi hình nhưng hệ thống không liên kết recording với ticket, người dùng đã xác thực và lý do truy cập nên nhóm kiểm toán không thể đối chiếu thao tác."
+        resolve: "Bắt buộc mọi phiên RDP quản trị phải khởi tạo thông qua cổng PAM sau khi xác thực SSO + MFA và nhập mã ticket cùng lý do truy cập được kiểm chứng tự động từ ITSM. Cấu hình PAM tự động gắn metadata định danh (user ID, IP nguồn, máy đích, ticket ID, người phê duyệt, timestamp) vào mỗi bản ghi video và đồng bộ log phiên về SIEM để truy vấn đối chiếu tức thì khi kiểm toán."
+        knowledge: "Bản ghi video phiên tách rời khỏi ngữ cảnh định danh và lý do nghiệp vụ chỉ là dữ liệu thô, làm mất khả năng giải trình nhanh trong kiểm toán và điều tra sự cố. Tính truy vết toàn trình (end-to-end auditability) đòi hỏi liên kết dữ liệu xuyên suốt từ bước phê duyệt ticket tới định danh thực thi và bản ghi phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng session monitoring chỉ cảnh báo sau khi phiên kết thúc; thao tác xóa hàng loạt tài nguyên có thể diễn ra trong thời gian dài mà không có can thiệp."
+        resolve: "Kích hoạt chế độ phân tích phiên theo thời gian thực (real-time session monitoring) sử dụng bộ luật phát hiện chuỗi lệnh hoặc thao tác phá hoại (như rm -rf, DROP DATABASE, xóa tài nguyên hàng loạt). Thiết lập phản ứng phân cấp theo mức rủi ro: gửi cảnh báo tức thì kèm quyền ngắt phiên trực tiếp cho SOC, hoặc cấu hình chính sách tự động đóng băng và chấm dứt phiên ngay lập tức khi phát hiện lệnh nguy hiểm nghiêm trọng."
+        knowledge: "Cảnh báo hậu kiểm (post-session alerting) chỉ có giá trị điều tra sau khi thiệt hại đã xảy ra. Kiến trúc giám sát phiên chủ động đặt inline session proxy phân tích luồng lệnh theo thời gian thực nhằm thu hẹp thời gian phát hiện và ngăn chặn xuống mức tức thời trước khi thao tác phá hoại hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một chính sách session recording ghi cả mật khẩu, token và dữ liệu khách hàng được nhập trong terminal; kho lưu trữ recording có quyền đọc rộng hơn cả hệ thống production."
+        resolve: "Bật cơ chế che thông tin nhạy cảm (keystroke redaction / secret masking) khi phát hiện prompt ẩn mật khẩu và chuyển sang sử dụng credential injection từ vault để người dùng không nhập trực tiếp bí mật trong phiên. Mã hóa kho lưu trữ bản ghi bằng khóa riêng biệt (KMS/BYOK) và thu hẹp quyền xem phát lại chỉ dành cho nhóm bảo mật hoặc kiểm toán với quy trình phê duyệt kép (dual-control playback), tách biệt hoàn toàn khỏi quyền vận hành production."
+        knowledge: "Kho lưu trữ session recording tập trung thường chứa dữ liệu nhạy cảm còn dày đặc hơn từng máy chủ riêng lẻ; nếu phân quyền lỏng lẻo, nó trở thành mục tiêu tấn công giá trị cao nhất. Bảo vệ bằng chứng giám sát yêu cầu kết hợp giữa che lọc dữ liệu mật tại nguồn, mã hóa lưu trữ và kiểm soát truy cập chặt hơn cả hệ thống được bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một phiên quản trị bị bỏ quên trên jump host sau giờ làm; timeout chỉ áp dụng cho màn hình RDP nhưng kết nối SSH bên trong vẫn duy trì hoạt động."
+        resolve: "Đồng bộ cấu hình idle timeout và giới hạn thời gian phiên tối đa xuyên suốt từ cổng RDP/web của PAM xuống tới jump host và máy chủ Linux đích (ClientAliveInterval, ClientAliveCountMax trong sshd_config và biến TMOUT cho shell). Thiết lập cơ chế thu hồi tiến trình con gắn với phiên cha để khi phiên PAM hết hạn hoặc ngắt kết nối, mọi phiên SSH lồng bên trong đều bị chấm dứt đồng thời."
+        knowledge: "Việc áp dụng timeout lệch pha giữa lớp hiển thị ngoài (RDP) và các kết nối lồng bên trong (nested SSH) tạo ra phiên treo (zombie session) tiếp tục giữ đặc quyền ngoài giờ làm việc. Quản lý vòng đời phiên phải được thực thi nhất quán ở mọi chặng trung chuyển để tránh khoảng trống bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhân viên dùng clipboard để sao chép password từ vault sang phiên quản trị; clipboard history và đồng bộ đám mây trên máy trạm có thể giữ lại credential."
+        resolve: "Loại bỏ nhu cầu sao chép mật khẩu thủ công bằng tính năng tự động điền thông tin đăng nhập (credential injection) trực tiếp từ PAM proxy vào phiên đích. Tắt chuyển hướng clipboard (clipboard redirection) trên phiên RDP/SSH đối với các máy nhạy cảm khi không cần thiết, đồng thời áp dụng chính sách MDM/GPO trên máy trạm quản trị (PAW) để vô hiệu hóa clipboard history và đồng bộ clipboard qua đám mây."
+        knowledge: "Clipboard trên hệ điều hành hiện đại lưu lại lịch sử, chia sẻ bộ nhớ tạm cho các tiến trình nền và có thể đồng bộ ra thiết bị cá nhân qua tài khoản cloud, biến bí mật tạm thời thành nguy cơ rò rỉ dài hạn. Cách ly hoàn toàn luồng truyền bí mật khỏi máy trạm người dùng (credential brokering) là nguyên tắc chuẩn của PAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Endpoint Privilege Management (EPM) và rà soát quyền đặc quyền"
+    cases:
+      - index: 0
+        situation: "Một công cụ endpoint privilege management cho phép người dùng nâng quyền cục bộ theo yêu cầu; rule hiện tại chỉ kiểm tra tên file thực thi và bỏ qua publisher, hash cùng đường dẫn thực tế."
+        resolve: "Cập nhật toàn bộ rule nâng quyền trong EPM để ràng buộc xác thực đa thuộc tính: bắt buộc khớp chữ ký số hợp lệ của nhà phát hành (Publisher/Certificate) kết hợp mã băm SHA-256 hoặc đường dẫn cài đặt được hệ thống bảo vệ (như Program Files). Chặn nâng quyền với tệp nằm trong thư mục user có quyền ghi (Temp, Downloads, AppData) và vô hiệu hóa việc kế thừa token đặc quyền sang các tiến trình con không nằm trong danh sách cho phép."
+        knowledge: "Chính sách EPM chỉ dựa trên tên tệp thực thi dễ dàng bị qua mặt bằng cách đổi tên công cụ độc hại hoặc lợi dụng tệp hệ thống (LOLBins). Cấp quyền nâng mức ứng dụng an toàn phải neo niềm tin vào bằng chứng mật mã của nhị phân (chữ ký số, hash) và tính toàn vẹn của thư mục chứa tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm hỗ trợ cần quyền admin cục bộ để cài driver; quyền Local Administrators đã được cấp vĩnh viễn cho toàn bộ nhân viên IT thay vì theo từng tác vụ."
+        resolve: "Thu hồi quyền Local Administrators vĩnh viễn khỏi tài khoản làm việc hằng ngày của nhân viên IT và đưa thiết bị về chế độ standard user. Triển khai policy EPM chỉ tự động nâng quyền cho đúng tác vụ cài đặt driver có chữ ký số từ nhà sản xuất tin cậy hoặc phân phối gói cài qua MDM, đồng thời sử dụng LAPS/JIT local admin gắn ticket cho các tình huống xử lý sự cố đặc biệt."
+        knowledge: "Quyền Local Administrator thường trực trên máy trạm cho phép mã độc trích xuất thông tin xác thực trong bộ nhớ (LSASS) và leo thang sang hệ thống khác trong mạng. Mô hình Endpoint Privilege Management thay thế đặc quyền gắn với con người bằng đặc quyền chỉ gắn với ứng dụng hoặc tác vụ được tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một quy trình access review gửi danh sách tài khoản đặc quyền cho manager nhưng không hiển thị lần sử dụng gần nhất, phạm vi resource hoặc lý do cấp quyền."
+        resolve: "Tích hợp dữ liệu từ IdP, PAM và hệ thống ticket vào báo cáo access review để hiển thị đầy đủ ngữ cảnh ra quyết định gồm thời điểm dùng gần nhất, phạm vi tài nguyên/môi trường, chủ sở hữu và lý do nghiệp vụ ban đầu. Tự động đánh dấu các quyền không sử dụng quá ngưỡng (ví dụ 30–90 ngày) và áp dụng cơ chế mặc định thu hồi (default-revoke) nếu manager không có giải trình gia hạn cụ thể."
+        knowledge: "Quy trình rà soát quyền (access certification) trở thành thủ tục hình thức (rubber-stamping) khi người phê duyệt thiếu thông tin ngữ cảnh để đánh giá tính cần thiết. Hiệu quả kiểm soát quyền phụ thuộc vào khả năng đối chiếu giữa quyền đang sở hữu (entitlement) với tần suất sử dụng thực tế và mục đích ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tài khoản break-glass, MFA chống phishing và kiểm tra thiết bị"
+    cases:
+      - index: 0
+        situation: "Một tài khoản break-glass được tạo để dùng khi SSO hoặc IdP ngừng hoạt động; mật khẩu được niêm phong nhưng không có kiểm tra định kỳ và không có cảnh báo khi sử dụng."
+        resolve: "Thiết lập lịch diễn tập kiểm thử định kỳ (ví dụ hàng quý) theo quy trình hai người để xác minh mật khẩu niêm phong, khóa MFA phần cứng dự phòng và đường đăng nhập trực tiếp của tài khoản break-glass vẫn hoạt động ổn định. Đồng thời cấu hình rule cảnh báo mức khẩn cấp cao nhất (P1 real-time alert) tại SIEM/cloud audit log độc lập để thông báo ngay tới SOC và lãnh đạo bảo mật mỗi khi tài khoản này đăng nhập hoặc có bất kỳ thay đổi nào."
+        knowledge: "Tài khoản break-glass là phương án dự phòng tối hậu khi hạ tầng định danh chính gặp sự cố, đòi hỏi đồng thời tính sẵn sàng tuyệt đối và mức độ giám sát cao nhất. Thiếu kiểm thử định kỳ dễ dẫn tới khóa chết khi khẩn cấp, còn thiếu cảnh báo tức thì biến nó thành cửa hậu nguy hiểm không được phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sự cố production buộc đội vận hành dùng break-glass account; sau khi khôi phục, không ai thu hồi phiên, đổi credential hoặc rà soát các hành động đã thực hiện."
+        resolve: "Thực thi ngay playbook hậu kiểm bắt buộc sau mỗi lần mở tài khoản break-glass: ngắt toàn bộ active session và refresh token, xoay vòng mật khẩu mới kèm niêm phong lại trong vault (hoặc thay đổi recovery key nếu đã xuất hiện trong phiên), đồng thời đối chiếu 100% nhật ký kiểm toán và session recording trong thời gian sự cố với các thay đổi đã phê duyệt. Chỉ cho phép đóng ticket sự cố sau khi đội bảo mật xác nhận hoàn tất dọn dẹp quyền tạm thời."
+        knowledge: "Vòng đời kiểm soát emergency access chỉ hoàn chỉnh khi khép kín bước hậu kiểm sau sự cố (post-incident teardown). Mọi credential break-glass đã từng giải phong và sử dụng trong bối cảnh khẩn cấp phải được coi là có nguy cơ lộ lọt và bắt buộc phải xoay vòng, thu hồi phiên cũng như kiểm toán toàn bộ hành vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức yêu cầu MFA cho mọi tài khoản quản trị nhưng phương thức hiện tại là OTP qua SMS; một cuộc tấn công phishing real-time đã chiếm được phiên đăng nhập đặc quyền."
+        resolve: "Vô hiệu hóa SMS OTP và các phương thức xác thực dễ bị chuyển tiếp trung gian đối với toàn bộ tài khoản quản trị và cổng PAM; thay thế bắt buộc bằng phương thức MFA chống phishing dựa trên mật mã khóa công khai (FIDO2/WebAuthn hardware key hoặc chứng chỉ smartcard). Kết hợp cấu hình Conditional Access ràng buộc phiên token với thiết bị quản lý (device-bound token protection) để chặn tái sử dụng cookie bị đánh cắp."
+        knowledge: "Mã OTP qua SMS hay ứng dụng TOTP không xác thực được tên miền thực của trang đăng nhập, khiến chúng dễ bị tấn công Adversary-in-the-Middle (AiTM) đánh cắp cả mã OTP lẫn session cookie theo thời gian thực. FIDO2/WebAuthn gắn chữ ký mật mã với đúng origin tên miền, triệt tiêu khả năng chuyển tiếp qua proxy giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một quản trị viên có quyền truy cập từ thiết bị cá nhân chưa được quản lý; PAM chỉ xác thực người dùng mà không đánh giá posture, mã hóa ổ đĩa hoặc trạng thái EDR của thiết bị."
+        resolve: "Áp dụng chính sách Device Trust trên IdP và cổng PAM: chặn hoàn toàn truy cập đặc quyền từ thiết bị cá nhân chưa đăng ký quản lý (unmanaged/BYOD), yêu cầu quản trị viên phải thao tác từ thiết bị do MDM quản lý hoặc Privileged Access Workstation (PAW) chuyên biệt. Bắt buộc kiểm tra liên tục trạng thái thiết bị (ổ đĩa mã hóa, chứng chỉ thiết bị hợp lệ, EDR đang chạy, bản vá bảo mật đạt chuẩn) trước khi cho phép nâng quyền JIT hoặc khởi tạo phiên."
+        knowledge: "Một thiết bị đầu cuối bị nhiễm mã độc hoặc thiếu kiểm soát hoàn toàn có thể chiếm quyền điều khiển phiên quản trị ngay sau khi người dùng đã vượt qua bước xác thực MFA. Kiến trúc Zero Trust PAM đòi hỏi kết hợp chứng thực danh tính người dùng với bằng chứng tin cậy của thiết bị (device posture attestation) tại thời điểm cấp phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Phê duyệt JIT, phạm vi session broker, Vault HA và đồng bộ rotation"
+    cases:
+      - index: 0
+        situation: "Một workflow phê duyệt JIT cho phép người yêu cầu và người phê duyệt thuộc cùng một nhóm, đồng thời không yêu cầu ticket hoặc mục đích nghiệp vụ."
+        resolve: "Thiết lập quy tắc Segregation of Duties (SoD) trong hệ thống JIT: chặn hoàn toàn việc tự phê duyệt và đối với quyền production hoặc Tier 0, yêu cầu người phê duyệt độc lập ngoài nhóm vận hành thực thi (như change manager, security on-call hoặc quản lý trực tiếp). Bắt buộc nhập mã ticket đã kiểm chứng hợp lệ từ hệ thống ITSM cùng lý do nghiệp vụ trước khi mở luồng phê duyệt."
+        knowledge: "Khi người xin quyền và người duyệt nằm trong cùng vòng tin cậy ngang hàng mà không cần căn cứ ticket, khâu phê duyệt dễ trở thành thủ tục hình thức và tiềm ẩn rủi ro thông đồng nội bộ. Nguyên tắc SoD kết hợp Change-Linked Access bảo đảm mọi lần nâng quyền đều có mục đích nghiệp vụ và giám sát độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một yêu cầu nâng quyền production được phê duyệt cho một resource cụ thể nhưng session broker cho phép người dùng truy cập các máy chủ khác trong cùng subnet."
+        resolve: "Cấu hình session broker thực thi phân quyền ở mức tài nguyên đích cụ thể (host-level authorization), chỉ mở tuyến kết nối đến đúng IP/hostname và cổng đã được ticket phê duyệt thay vì mở rộng theo dải subnet. Kết hợp phân đoạn mạng nội bộ (micro-segmentation/host firewall) và vô hiệu hóa SSH agent forwarding hoặc cơ chế nhảy cầu từ máy đích sang các máy khác trong subnet."
+        knowledge: "Khoảng cách giữa phân quyền mức tài nguyên ở lớp phê duyệt và phân quyền mức subnet ở lớp thực thi tạo lỗ hổng cho di chuyển ngang (lateral movement). Kiến trúc session brokering an toàn phải bảo toàn nguyên vẹn độ mịn của phạm vi cấp quyền từ logic quy trình xuống tới lớp kết nối mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức triển khai vault HA nhưng các node dự phòng không đồng bộ đầy đủ metadata và audit log; khi node chính lỗi, credential có thể truy cập nhưng không có bằng chứng phiên sử dụng."
+        resolve: "Cấu hình cơ chế nhân bản đồng bộ (synchronous replication) hoặc nhất quán mạnh cho cả dữ liệu bí mật, metadata chính sách và nhật ký kiểm toán trên cụm Vault HA trước khi xác nhận thành công. Thiết lập đẩy audit log thời gian thực (log streaming) ra hệ thống SIEM độc lập bên ngoài cụm vault và bật chính sách fail-closed đối với các thao tác đọc bí mật nhạy cảm nếu audit backend không khả dụng."
+        knowledge: "Tính sẵn sàng cao (High Availability) của PAM không chỉ là phục vụ lấy được mật khẩu khi node chính hỏng mà còn phải bảo đảm tính liên tục của cấu hình phân quyền và chuỗi bằng chứng kiểm toán. Theo nguyên tắc audit-before-access, hệ thống không được cấp secret mà không ghi nhận được dấu vết sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một vault ngừng hoạt động trong giờ cao điểm và đội vận hành lưu bản sao mật khẩu quản trị trong spreadsheet mã hóa để duy trì hoạt động khẩn cấp."
+        resolve: "Loại bỏ hoàn toàn bản sao mật khẩu dạng spreadsheet ngoài vault vì mất khả năng rotation, kiểm soát phiên và truy vết ai đã mở bí mật. Xử lý gốc rễ bằng cách triển khai Vault HA đa vùng (multi-AZ) có failover tự động, kết hợp cơ chế khôi phục ngoại tuyến niêm phong theo kiểm soát kép (M-of-N / dual custody trong két an toàn vật lý hoặc HSM) cho sự cố sập toàn cụm, kèm quy trình bắt buộc xoay vòng toàn bộ bí mật đã mở ngay khi vault hoạt động trở lại."
+        knowledge: "Lưu trữ bản sao bí mật bên ngoài hệ thống PAM (shadow vault như spreadsheet) nhanh chóng tạo ra dữ liệu lỗi thời hoặc mật khẩu tĩnh không có nhật ký truy cập. Tính liên tục vận hành đúng chuẩn đạt được qua kiến trúc chịu lỗi phân tán (HA/DR) và cơ chế break-glass ngoại tuyến có kiểm soát thay vì sao chép phi tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một quy trình rotation đổi mật khẩu trên vault trước rồi mới cập nhật các hệ thống phụ thuộc; một số service restart thất bại và không thể xác thực tới database."
+        resolve: "Chuyển sang mô hình rotation không gián đoạn bằng dynamic secrets hoặc cấu trúc hai tài khoản/hai khe mật khẩu luân phiên (dual-account rotation): cấp mật khẩu mới hoạt động song song với mật khẩu cũ, cập nhật và xác nhận healthcheck thành công trên tất cả service phụ thuộc thông qua secret agent hoặc reload cấu hình trước khi thu hồi mật khẩu cũ. Với tài khoản đơn bắt buộc, tự động hóa bước cập nhật kèm rollback nếu kiểm tra kết nối thất bại."
+        knowledge: "Xoay vòng mật khẩu trực tiếp trên một tài khoản duy nhất đang được nhiều dịch vụ chia sẻ sẽ gây lỗi xác thực dây chuyền và kẹt khởi động lại (race condition). Cơ chế dual-credential hoặc dynamic lease đảm bảo dịch vụ chuyển tiếp mượt mà giữa bí mật cũ và mới mà không gây downtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một lần rotation credential thành công trên phần lớn máy chủ nhưng một số thiết bị mạng offline vẫn dùng mật khẩu cũ; inventory không ghi nhận trạng thái cập nhật từng tài sản."
+        resolve: "Xây dựng bảng theo dõi trạng thái rotation chi tiết theo từng tài sản (per-asset reconciliation state như synced, pending, offline, failed) trong PAM và tự động lập lịch thử lại khi thiết bị trực tuyến trở lại. Lưu giữ có bảo vệ mật khẩu trước đó kèm cờ cảnh báo chưa đồng bộ để phục vụ đăng nhập khẩn cấp trên thiết bị offline, đồng thời đưa danh sách tài sản lệch trạng thái vào cảnh báo SLA xử lý của đội vận hành."
+        knowledge: "Trong hạ tầng lớn, việc một số thiết bị mạng hoặc máy chủ đang offline tại thời điểm xoay vòng là điều khó tránh khỏi. Nếu hệ thống chỉ ghi nhận kết quả theo lô mà thiếu theo dõi trạng thái từng tài sản (per-asset state tracking), đội vận hành sẽ không biết mật khẩu nào đang thực sự có hiệu lực trên từng thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Lộ bí mật tự động hóa, non-human identity, đồng bộ HR và quyền kế thừa"
+    cases:
+      - index: 0
+        situation: "Một tổ chức phát hiện private key của tài khoản automation đã xuất hiện trong repository công khai; chưa xác định được pipeline, máy chủ và nhà cung cấp nào đang dùng key này."
+        resolve: "Kích hoạt quy trình ứng cứu khẩn cấp theo thứ tự cô lập trước: trích xuất public key fingerprint từ private key bị lộ để quét và thu hồi ngay trên mọi máy chủ SSH, cloud IAM và nhà cung cấp phát hiện được, đồng thời rà soát log xác thực theo fingerprint đó để tìm dấu hiệu xâm nhập trái phép. Sau khi chặn đứng rủi ro, kiểm tra danh sách pipeline báo lỗi để hoàn tất bản đồ consumer, cấp riêng từng cặp credential mới qua secret manager và bật pre-commit/secret scanning để chặn tái diễn."
+        knowledge: "Một private key đã từng đẩy lên repository công khai phải được coi là đã bị đánh cắp tức thì do các bot tự động quét liên tục. Xử lý đúng trình tự ưu tiên thu hồi nhanh tại điểm xác thực (containment) trước khi hoàn thiện kiểm kê phụ thuộc giúp thu hẹp tối đa cửa sổ khai thác của kẻ tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service account được dùng tương tác qua SSH dù chỉ được thiết kế cho batch job; credential của nó có thể đăng nhập shell và thực hiện các thao tác ngoài mục đích."
+        resolve: "Vô hiệu hóa khả năng đăng nhập shell tương tác của toàn bộ service account bằng cách đặt shell là /usr/sbin/nologin hoặc /bin/false, chặn quyền truy cập SSH/RDP tại cấu hình sshd/PAM (DenyUsers hoặc giới hạn AllowGroups) và chỉ cho phép thực thi qua tiến trình cục bộ hoặc API không tương tác. Khi cần kiểm tra lỗi của batch job, yêu cầu kỹ sư dùng tài khoản cá nhân có JIT access để đọc log hoặc chạy tác vụ gỡ lỗi thay vì dùng danh tính service account."
+        knowledge: "Định danh phi nhân loại (non-human identity) như service account không được phép có khả năng đăng nhập tương tác (interactive logon). Việc tách biệt chặt chẽ tài khoản tự động hóa khỏi phiên shell tương tác vừa ngăn kẻ tấn công lợi dụng credential máy để thao tác thủ công, vừa giữ tính chính xác của nhật ký kiểm toán con người."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một workload cloud dùng access key dài hạn được cấp quyền quản trị; nhóm nền tảng muốn chuyển sang workload identity nhưng có nhiều job chạy ngoài cloud chưa hỗ trợ cơ chế mới."
+        resolve: "Di trú toàn bộ workload chạy bên trong cloud sang IAM role/workload identity gắn trực tiếp vào compute để xóa bỏ static key và hạ quyền về mức tối thiểu. Đối với các job chạy on-premises hoặc ngoài cloud chưa hỗ trợ gốc, triển khai liên kết định danh như OIDC federation, SPIFFE/SPIRE, AWS IAM Roles Anywhere bằng chứng chỉ X.509 ngắn hạn hoặc Vault dynamic cloud credentials thay cho access key tĩnh, kèm giới hạn IP nguồn trong thời gian chờ nâng cấp ứng dụng."
+        knowledge: "Static access key dài hạn trên cloud là nguồn rủi ro hàng đầu vì không tự hết hạn và dễ bị rò rỉ qua cấu hình. Kiến trúc bảo mật hiện đại thay thế secret tĩnh bằng cơ chế chứng thực danh tính workload (Workload Identity Federation hoặc mTLS certificate ngắn hạn) để cấp phát token tạm thời ngay cả trong môi trường hybrid."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống PAM tích hợp HR để thu hồi quyền khi nhân viên nghỉ việc; dữ liệu HR cập nhật chậm khiến tài khoản quản trị vẫn hoạt động thêm nhiều ngày."
+        resolve: "Bổ sung cơ chế thu hồi khẩn cấp (rapid offboarding trigger) độc lập với tiến trình đồng bộ theo lô của hệ thống HR, cho phép nhân sự, quản lý trực tiếp hoặc SOC kích hoạt khóa ngay tài khoản và thu hồi active session ngay khi có quyết định nghỉ việc. Thiết lập rule giám sát tự động đình chỉ các tài khoản đang trong trạng thái chờ nghỉ hoặc có hành vi đăng nhập bất thường ngoài giờ trong khoảng thời gian chờ HR chốt hồ sơ."
+        knowledge: "Độ trễ đồng bộ dữ liệu giữa hệ thống quản trị nhân sự (HRIS) và IAM/PAM tạo ra khoảng trống vô hiệu hóa (deprovisioning gap) làm gia tăng nguy cơ rủi ro nội gián. Quy trình offboarding an toàn cần kết hợp đồng bộ tự động theo sự kiện HR với nút khóa khẩn cấp ngoài băng (out-of-band kill switch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tài khoản đặc quyền thuộc nhóm nested group và được cấp quyền qua nhiều đường khác nhau; nhóm IAM không thể xác định đầy đủ quyền hiệu lực khi cần thu hồi."
+        resolve: "Tái cấu trúc mô hình phân quyền theo hướng làm phẳng các nhóm đặc quyền (tránh lồng nhóm nhiều tầng đối với quyền nhạy cảm và Tier 0), đồng thời sử dụng công cụ phân tích đồ thị định danh (identity graph / effective permissions analysis) để lập bản đồ mọi đường kế thừa quyền gián tiếp. Khi cần thu hồi khẩn cấp, vô hiệu hóa trực tiếp đối tượng tài khoản gốc và thu hồi toàn bộ token đang hoạt động trước khi rà soát gỡ bỏ từng membership trong các nhóm lồng nhau."
+        knowledge: "Cấu trúc nested group đa tầng tạo ra tập quyền hiệu lực (effective permissions) phức tạp và các đường dẫn đặc quyền ẩn (shadow privilege paths), khiến việc gỡ bỏ một nhóm vẫn có thể để sót quyền qua nhánh khác. Làm phẳng phân cấp nhóm đặc quyền và kiểm tra theo đồ thị quyền giúp thao tác thu hồi đạt tính triệt để."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Bằng chứng kiểm toán, lưu giữ recording, cảnh báo và ứng phó sự cố PAM"
+    cases:
+      - index: 0
+        situation: "Một tổ chức cần chứng minh với kiểm toán viên ai đã truy cập hệ thống trọng yếu, ai phê duyệt, lệnh nào được chạy và credential nào đã được sử dụng mà không tiết lộ secret."
+        resolve: "Tổng hợp chuỗi bằng chứng liên kết từ PAM, ITSM và SIEM gồm: hồ sơ yêu cầu và phê duyệt gắn ticket ID, nhật ký xác thực SSO/MFA của cá nhân thực thi, log cấp phát bí mật chỉ ghi nhận credential ID hoặc alias (tuyệt đối không ghi giá trị mật khẩu/key), cùng bản ghi lệnh và video phiên đã che dữ liệu mật có mã băm kiểm tra tính toàn vẹn. Cấp tài khoản auditor chỉ đọc theo đúng phạm vi kiểm toán qua cổng xem độc lập."
+        knowledge: "Các chuẩn tuân thủ như ISO 27001, SOC 2 hay PCI-DSS yêu cầu bằng chứng truy vết đầu-cuối từ phê duyệt đến thao tác thực thi (audit trail completeness), đồng thời cấm tuyệt đối việc ghi mật khẩu thô vào nhật ký (never log secrets). Tách định danh tham chiếu của bí mật (secret ID) khỏi giá trị thực của bí mật giải quyết trọn vẹn yêu cầu kiểm toán mà không làm lộ credential."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một kho session recording có thời hạn lưu giữ không phù hợp; dữ liệu chứa thông tin nhạy cảm được lưu quá lâu nhưng các bản ghi cần thiết cho điều tra lại bị xóa sớm."
+        resolve: "Thiết kế chính sách lưu giữ phân tầng (tiered retention) dựa trên mức độ trọng yếu của tài sản và yêu cầu pháp lý: lưu dài hạn (1 đến 7 năm theo quy chuẩn tuân thủ) đối với metadata phiên, command transcript và bản ghi trên hệ thống trọng yếu (Tier 0, DB nhạy cảm), trong khi rút ngắn thời gian giữ video toàn màn hình đối với môi trường ít rủi ro hoặc phiên có nguy cơ chứa PII. Áp dụng cơ chế lưu trữ bất biến và giữ pháp lý (WORM / Legal Hold) để bảo vệ các bản ghi liên quan đến sự cố đang điều tra khỏi bị xóa theo lịch tự động."
+        knowledge: "Quản trị lưu giữ dữ liệu PAM là bài toán cân bằng giữa hai rủi ro: giữ quá lâu làm phình to nghĩa vụ bảo vệ PII và dữ liệu nhạy cảm, còn xóa quá sớm làm mất dấu vết điều tra pháp y (forensics). Phân loại thời hạn lưu giữ theo phân cấp tài sản kết hợp cờ Legal Hold giúp đáp ứng đồng thời yêu cầu riêng tư và điều tra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cảnh báo PAM phát hiện đăng nhập quản trị ngoài giờ nhưng không phân biệt lịch bảo trì đã phê duyệt với hành vi bất thường, tạo ra quá nhiều false positive."
+        resolve: "Tích hợp PAM/SIEM với hệ thống quản lý thay đổi (ITSM/Change Calendar) để tự động đối chiếu ngữ cảnh cho mọi cảnh báo truy cập ngoài giờ: nếu phiên gắn với ticket bảo trì hợp lệ đang trong khung giờ duyệt và đúng tài nguyên mục tiêu, tự động phân loại thành sự kiện kiểm toán thông thường; ngược lại, nâng ngay mức ưu tiên cảnh báo cho SOC khi thiếu ticket hoặc truy cập sai phạm vi đã duyệt."
+        knowledge: "Cảnh báo bảo mật dựa trên luật tĩnh (như khung giờ hành chính) mà tách rời khỏi ngữ cảnh vận hành sẽ sinh ra quá tải cảnh báo giả (alert fatigue), làm chậm phản ứng trước sự cố thật. Cơ chế làm giàu cảnh báo theo lịch thay đổi (change-aware alerting) nâng cao độ chính xác của SOC mà vẫn giữ nguyên lớp giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống phát hiện cùng credential quản trị được dùng đồng thời từ hai quốc gia và nhiều địa chỉ IP; chưa có quy trình xác minh session và thu hồi credential khẩn cấp."
+        resolve: "Xây dựng playbook phản ứng tự động đối với cảnh báo phiên đồng thời bất thường (impossible travel / concurrent session): tạm đóng băng hoặc buộc xác thực lại bằng MFA chống phishing cho các phiên nghi ngờ, đồng thời xác minh trực tiếp ngoài băng (out-of-band) với chủ tài khoản. Nếu không xác nhận được ngay tính hợp lệ, chấm dứt toàn bộ phiên đang chạy, vô hiệu hóa tài khoản người dùng trên IdP, xoay vòng khẩn cấp credential đích trong vault và trích xuất recording để điều tra nguồn rò rỉ."
+        knowledge: "Sự xuất hiện đồng thời của cùng một tài khoản từ hai vị trí địa lý bất khả thi là chỉ báo mạnh mẽ của đánh cắp phiên token hoặc rò rỉ credential. Quy trình ứng phó hiệu quả đòi hỏi cắt đứt khả năng duy trì truy cập (ngắt phiên và rotate ngay) kết hợp thu thập dấu vết trước khi kẻ tấn công kịp tạo backdoor mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một quản trị viên bị nghi chiếm đoạt tài khoản trong khi phiên SSH vẫn đang hoạt động; nhóm ứng cứu cần khóa quyền, chấm dứt session và bảo toàn bằng chứng mà không phá hủy log."
+        resolve: "Thực hiện trình tự cô lập bảo toàn bằng chứng: khóa tài khoản người dùng trên IdP/PAM và thu hồi mọi token làm mới, tiếp theo chấm dứt phiên SSH trực tiếp tại lớp PAM session proxy/bastion (tránh tắt nguồn đột ngột máy chủ đích làm mất dữ liệu RAM hoặc hỏng nhật ký đang ghi), đồng thời sao chép và khóa bất biến (WORM + SHA-256 hash) toàn bộ session recording cùng log sshd/auditd. Sau khi bảo toàn xong bằng chứng mới tiến hành xoay vòng các credential đã lộ trong phiên và kiểm tra các tài khoản hoặc khóa SSH phát sinh trên máy đích."
+        knowledge: "Trong ứng phó sự cố, hành động tắt máy hoặc xóa cấu hình vội vã có thể làm mất bằng chứng dễ bay hơi và phá vỡ chuỗi dữ liệu điều tra. Chấm dứt phiên có kiểm soát tại session proxy kết hợp khóa định danh đầu vào và đóng băng nhật ký sang kho bất biến vừa ngăn chặn thiệt hại tiếp diễn vừa giữ nguyên giá trị chứng cứ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Chuẩn hóa nền tảng PAM, least privilege, chống bypass, offline access và đo lường"
+    cases:
+      - index: 0
+        situation: "Một công ty có nhiều nền tảng PAM riêng cho Windows, Linux, database và cloud; mỗi nền tảng quản lý vault, approval và session recording khác nhau khiến chính sách không nhất quán."
+        resolve: "Thiết lập lớp quản trị chính sách thống nhất bằng cách hợp nhất dần về một nền tảng PAM lõi tích hợp chung với IdP, ITSM và SIEM của doanh nghiệp. Trong giai đoạn chuyển tiếp khi vẫn tồn tại nhiều công cụ chuyên biệt, ban hành bộ chuẩn tối thiểu bắt buộc áp dụng đồng đều (MFA chống phishing, quy tắc phê duyệt JIT, chu kỳ rotation và schema audit log chuẩn đẩy về SIEM tập trung) rồi lên lộ trình gom dần theo mức độ rủi ro tài sản."
+        knowledge: "Phân mảnh công cụ PAM theo từng mảng hạ tầng tạo ra các kẽ hở chính sách ở vùng giao thoa và làm tăng chi phí vận hành cũng như độ phức tạp khi kiểm toán. Kiến trúc PAM trưởng thành hướng tới một mặt phẳng kiểm soát thống nhất (unified control plane) cho xác thực, phê duyệt và nhật ký ngay cả khi lớp thực thi phía dưới đa dạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức triển khai PAM cho cả tài khoản người dùng và tài khoản máy; các secret machine-to-machine được checkout thủ công và không có cơ chế rotation hoặc identity binding tự động."
+        resolve: "Loại bỏ hoàn toàn thao tác con người checkout thủ công secret cho ứng dụng; chuyển giao tiếp machine-to-machine sang xác thực bằng định danh nền tảng như Kubernetes ServiceAccount, cloud instance identity hoặc chứng chỉ mTLS/AppRole. Cấu hình ứng dụng tự động lấy dynamic secrets hoặc token ngắn hạn qua API/agent của secret manager kèm ràng buộc chính sách chỉ cho phép đúng workload và địa chỉ mạng hợp lệ truy xuất."
+        knowledge: "Áp dụng quy trình checkout thủ công của con người cho bí mật của máy (machine secrets) vừa dễ xảy ra sai sót vận hành vừa không thể mở rộng ở quy mô tự động hóa. Quản trị danh tính phi nhân loại hiện đại dựa trên tự động hóa identity binding và cấp phát bí mật động ngắn hạn để triệt tiêu secret tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm vận hành muốn áp dụng least privilege cho tài khoản quản trị nhưng chỉ dựa vào job title; quyền thực tế theo tác vụ, môi trường và thời gian chưa được phân tích."
+        resolve: "Thay thế mô hình cấp quyền thô theo chức danh bằng phân quyền dựa trên tác vụ, môi trường và thời gian (Task-based RBAC kết hợp ABAC và JIT): phân tích dữ liệu sử dụng thực tế trong 30 đến 90 ngày để tách riêng quyền giữa dev, staging và production, đồng thời tách quyền đọc chẩn đoán khỏi quyền thay đổi cấu hình. Đặt các quyền nhạy cảm ít dùng vào trạng thái tắt mặc định và chỉ kích hoạt tạm thời qua JIT khi có tác vụ thực tế."
+        knowledge: "Hai nhân sự có cùng chức danh thường phụ trách các hệ thống và phạm vi rủi ro khác nhau, nên phân quyền thuần túy theo job title chắc chắn dẫn tới cấp thừa quyền (over-provisioning). Thực thi least privilege thực chất đòi hỏi kết hợp phân tích hành vi sử dụng (usage analytics), phân tách môi trường và giới hạn thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống PAM cấp quyền JIT dựa trên ticket đã mở; ticket có thể bị tái sử dụng cho nhiều lần truy cập và không ràng buộc với session hoặc resource cụ thể."
+        resolve: "Tích hợp kiểm chứng hai chiều thời gian thực giữa PAM và ITSM: hệ thống chỉ cho phép nâng quyền khi ticket đang ở trạng thái được duyệt hợp lệ (ví dụ Approved/In Progress), khớp đúng người yêu cầu, đúng tài nguyên đích và nằm trong cửa sổ thời gian quy định. Ràng buộc mã ticket với số lần sử dụng hoặc ID phiên duy nhất (single-use / session-bound token) và tự động khóa tái sử dụng ngay khi ticket đóng hoặc kết thúc cửa sổ thay đổi."
+        knowledge: "Cơ chế cấp quyền dựa trên ticket (Ticket-based Access Control) mất hiệu lực bảo vệ nếu hệ thống không kiểm tra trạng thái sống của ticket và không khóa chặt phạm vi tài nguyên cũng như số lần kích hoạt. Ràng buộc cứng ticket với đúng phiên và tài nguyên đích ngăn chặn việc tái sử dụng một ticket cũ làm giấy thông hành vô thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một lần kiểm toán phát hiện một số thao tác đặc quyền được thực hiện trực tiếp bằng tài khoản local không đi qua PAM; nhóm vận hành chưa có cơ chế phát hiện đường truy cập bypass."
+        resolve: "Đóng đường đi tắt bằng kiểm soát kỹ thuật: dùng tường lửa hoặc ACL chỉ cho phép các cổng quản trị (SSH, RDP, WinRM, DB) nhận kết nối từ PAM session proxy và tự động rotate mật khẩu tài khoản local để triệt tiêu mật khẩu tĩnh cũ. Đồng thời xây dựng rule tương quan trên SIEM đối chiếu mọi sự kiện đăng nhập đặc quyền trên máy chủ đích với nhật ký phiên từ PAM để phát cảnh báo bypass tức thì nếu thiếu session ID tương ứng."
+        knowledge: "Bảo vệ PAM hiệu quả đòi hỏi cả phòng ngừa đường đi vòng (khóa mạng và xoay vòng mật khẩu cục bộ) lẫn phát hiện bypass (bypass detection). Nếu chỉ triển khai cổng PAM mà không đối chiếu nhật ký tại máy chủ đích, mọi phiên đăng nhập trực tiếp bằng tài khoản local sẽ hoàn toàn thoát khỏi tầm kiểm soát của bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một trung tâm dữ liệu cần quyền quản trị thiết bị vật lý khi mạng và IdP nội bộ mất kết nối; quy trình offline access chưa xác định người giữ credential, phê duyệt kép và bằng chứng sau sự cố."
+        resolve: "Thiết kế quy trình offline emergency access độc lập hoàn toàn với hạ tầng mạng: lưu mật khẩu hoặc khóa khôi phục thiết bị vật lý trong két bảo mật ngoại tuyến hoặc HSM cục bộ tại trung tâm dữ liệu theo mô hình phân chia bí mật (split custody / M-of-N cần tối thiểu hai người có thẩm quyền độc lập cùng mở). Bắt buộc ghi sổ nhật ký mở niêm phong, thu thập log console cục bộ sau khi xử lý sự cố và xoay vòng toàn bộ credential offline ngay khi mạng cùng PAM phục hồi."
+        knowledge: "Khi mất đồng thời kết nối mạng và IdP, hệ thống PAM trực tuyến không thể hoạt động, do đó tổ chức cần cơ chế dự phòng ngoại tuyến (offline break-glass) nhưng không được đánh đổi nguyên tắc kiểm soát kép. Thay thế kiểm soát số trực tuyến bằng lưu trữ vật lý phân mảnh, quy trình hai người và hậu kiểm bắt buộc giúp bảo toàn trách nhiệm giải trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức cần đánh giá hiệu quả PAM sau sáu tháng nhưng chỉ đo số tài khoản đã đưa vào vault; thời gian cấp quyền, quyền thường trực, phiên không ghi hình và credential chưa rotate chưa được thống kê."
+        resolve: "Chuyển đổi bộ chỉ số đo lường chương trình PAM (KPI/KRI) từ số lượng nạp vault sang các chỉ số phản ánh mức giảm rủi ro và hiệu quả vận hành: tỷ lệ tài khoản đã loại bỏ standing privilege chuyển sang JIT, thời gian trung bình phê duyệt và cấp quyền (provisioning time), tỷ lệ phiên đặc quyền đi qua session recording so với tổng lượt đăng nhập quản trị thực tế trên hạ tầng, và tỷ lệ credential (kể cả service account) tuân thủ đúng SLA rotation. Đưa các chỉ số này vào báo cáo định kỳ để xử lý dứt điểm các vùng ngoại lệ."
+        knowledge: "Đo lường PAM chỉ bằng số lượng tài khoản đưa vào vault là chỉ số hình thức (vanity metric) vì không phản ánh được liệu mật khẩu có được xoay vòng, người dùng còn giữ quyền thường trực hay vẫn đăng nhập bỏ qua session recording hay không. Quản trị PAM theo dữ liệu phải đo lường đồng thời mức thu hẹp bề mặt tấn công và tốc độ phục vụ vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []

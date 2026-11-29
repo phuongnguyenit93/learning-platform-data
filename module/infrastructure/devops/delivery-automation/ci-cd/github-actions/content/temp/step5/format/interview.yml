@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Workflow, Sự kiện kích hoạt & Runner"
+    questions:
+      - index: 0
+        question: "Trong GitHub Actions, bạn sẽ giải thích vai trò của workflow YAML, job, step và action như thế nào, và những điểm cấu hình nào quyết định một workflow được thực thi?"
+        knowledge: "Mô hình phân cấp thực thi của GitHub Actions: mối quan hệ giữa file YAML trong `.github/workflows/`, sự kiện kích hoạt (`on`), job (chạy mặc định song song trên runner độc lập), step (thực thi tuần tự trong cùng filesystem của job) và action tái sử dụng (`uses` so với `run`); cùng các yếu tố quyết định việc chạy thực tế như nhánh chứa file workflow, điều kiện `if`, quyền hạn repository và thiết lập bật/tắt workflow."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn và kết hợp các sự kiện push, pull_request và workflow_dispatch cùng bộ lọc nhánh hoặc đường dẫn ra sao để chạy CI đúng lúc mà không bỏ sót thay đổi quan trọng?"
+        knowledge: "Ngữ nghĩa kích hoạt sự kiện và bộ lọc trong GitHub Actions: phân biệt `push` (chạy trên commit đã đẩy, dùng cho nhánh chính/tag), `pull_request` (chạy trên merge commit dự kiến của PR với quyền hạn chế cho fork) và `workflow_dispatch` (chạy thủ công kèm `inputs`); nguyên lý dùng `branches`/`paths`/`paths-ignore` và rủi ro của `paths` khi kết hợp với Required Status Checks (nhánh bị bỏ qua không trả về check khiến PR bị kẹt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi lựa chọn giữa GitHub-hosted runner và self-hosted runner cho dự án Java, bạn sẽ cân nhắc những yếu tố nào về môi trường build, tài nguyên, truy cập mạng và rủi ro bảo mật?"
+        knowledge: "Đánh đổi giữa GitHub-hosted runner và self-hosted runner: tính chất máy ảo sạch hủy sau mỗi job (ephemeral) và chi phí theo phút của GitHub-hosted so với khả năng tùy biến CPU/RAM, cache cục bộ và truy cập mạng nội bộ VPC của self-hosted; đặc biệt là rủi ro bảo mật khi chạy workflow từ PR công khai/fork trên self-hosted runner lâu dài (persistent state, rò rỉ thông tin mạng nội bộ) và giải pháp runner ephemeral."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Điều phối Job, Matrix, Cache & Artifact"
+    questions:
+      - index: 0
+        question: "Một pipeline cần kiểm thử thành công trước khi đóng gói và phát hành; bạn sẽ tổ chức quan hệ phụ thuộc giữa các job, điều kiện chạy và việc truyền kết quả ra sao để giữ đúng thứ tự?"
+        knowledge: "Cơ chế điều phối đồ thị job (DAG) trong GitHub Actions: dùng `needs` để thiết lập thứ tự phụ thuộc tuần tự hoặc fan-in/fan-out giữa các job; kiểm soát điều kiện thực thi bằng hàm trạng thái (`success()`, `always()`, `failure()`, `if`) và truyền dữ liệu nhẹ giữa các job qua `outputs` hoặc tệp build qua `upload-artifact`/`download-artifact` do mỗi job chạy trên runner riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế matrix để kiểm thử dự án Java trên nhiều phiên bản JDK hoặc hệ điều hành như thế nào, đồng thời kiểm soát thời gian chạy, số job song song và cách xử lý một cấu hình thất bại?"
+        knowledge: "Cấu hình `strategy.matrix` trong GitHub Actions: cách tổ hợp ma trận biến (`os`, `java-version`), tùy chỉnh thêm/loại trừ tổ hợp bằng `include`/`exclude`; kiểm soát chi phí và tải runner qua `max-parallel`; và đánh đổi giữa `fail-fast: true` (dừng sớm tiết kiệm phút chạy) với `fail-fast: false` (nhìn đầy đủ phạm vi lỗi trên mọi JDK/OS) kèm `continue-on-error` cho cấu hình thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Cache dependency và workflow artifact trong GitHub Actions khác nhau về mục đích, vòng đời và phạm vi sử dụng như thế nào, và khi nào bạn sẽ chọn từng cơ chế?"
+        knowledge: "Phân biệt `actions/cache` (hoặc tích hợp cache trong `setup-java`) với `actions/upload-artifact`/`download-artifact`: Cache phục vụ tăng tốc build giữa các lần chạy thông qua khóa nội dung (`hashFiles`) và cơ chế dự phòng `restore-keys`, có giới hạn dung lượng/TTL và phạm vi nhánh; Artifact phục vụ lưu và truyền đầu ra xác định của một workflow run (JAR, báo cáo test/coverage) phục vụ job sau hoặc kiểm tra/tải về sau khi chạy xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Build, Đóng gói Java & Tái sử dụng Workflow"
+    questions:
+      - index: 0
+        question: "Nếu một workflow Maven hoặc Gradle chạy ổn trên máy phát triển nhưng thất bại trên GitHub Actions, bạn sẽ kiểm tra môi trường JDK, dependency, lệnh build và log theo trình tự nào?"
+        knowledge: "Kỹ thuật gỡ lỗi khác biệt môi trường local so với CI runner cho dự án Java: kiểm tra phiên bản/distribution JDK (`actions/setup-java`), việc dùng wrapper (`./mvnw`, `./gradlew`) thay vì công cụ cài sẵn, tính phân biệt chữ hoa/thường trên Linux runner, cấu hình mirror/credentials của Maven/Gradle hoặc cache hỏng, biến môi trường/chế độ non-interactive (`-B`, `--no-daemon`) và bật debug logging của runner/build tool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế quy trình kiểm thử, đóng gói và lưu artifact cho ứng dụng Java ra sao để một bản phát hành có thể truy ngược về commit và lần chạy CI đã tạo ra nó?"
+        knowledge: "Nguyên lý truy xuất nguồn gốc cho bản build Java trong GitHub Actions: nhúng metadata ngữ cảnh CI (`github.sha`, `github.run_id`, `github.run_number`, phiên bản build) vào artifact/manifest/container labels; tách pha kiểm thử với đóng gói tạo đầu ra bất biến, lưu kèm báo cáo test và digest/attestation (`actions/attest-build-provenance`) để liên kết chặt chẽ gói phát hành với commit và workflow run."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nhiều repository cần cùng một quy trình build và phát hành, bạn sẽ quyết định lúc nào nên dùng reusable workflow hoặc composite action, và quản lý phiên bản phần tái sử dụng ấy thế nào?"
+        knowledge: "Phân biệt hai cơ chế tái sử dụng trong GitHub Actions: Reusable Workflow (`workflow_call`) đóng gói toàn bộ đồ thị nhiều job, environment, secrets và runner độc lập cho chuẩn hóa pipeline tổ chức; Composite Action đóng gói chuỗi step tái sử dụng bên trong một job sẵn có; và nguyên lý quản lý phiên bản an toàn bằng pin commit SHA hoặc semantic release tag bất biến thay cho nhánh trôi nổi (`@main`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật Secrets, OIDC & Triển khai Production an toàn"
+    questions:
+      - index: 0
+        question: "Đối với workflow chạy trên pull request từ fork, bạn sẽ đánh giá rủi ro lộ secrets và lạm dụng GITHUB_TOKEN như thế nào, đồng thời giới hạn quyền của token ở đâu?"
+        knowledge: "Mô hình bảo mật GitHub Actions cho PR từ repository fork: cơ chế mặc định cấp `GITHUB_TOKEN` chỉ đọc và không truyền repository secrets cho `pull_request` từ fork; mối nguy hiểm cực lớn của `pull_request_target` (chạy với quyền ghi và secrets trên context nhánh gốc nhưng có thể checkout/thực thi mã không tin cậy từ fork); và nguyên tắc khai báo `permissions` tối thiểu ở cấp workflow hoặc từng job."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết lập xác thực OIDC từ GitHub Actions tới nhà cung cấp đám mây như thế nào để phát hành mà không lưu khóa truy cập dài hạn, và cần ràng buộc những thuộc tính tin cậy nào?"
+        knowledge: "Cơ chế liên kết định danh OpenID Connect (OIDC) giữa GitHub Actions và cloud provider: yêu cầu quyền `id-token: write` để runner lấy JWT ngắn hạn từ GitHub OIDC provider rồi đổi lấy credential tạm thời qua STS/Workload Identity; và tầm quan trọng của việc ràng buộc các claim trong trust policy (`sub`, `repository`, `ref`, `environment`, `job_workflow_ref`) nhằm ngăn chặn repository hoặc nhánh trái phép mạo danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu hai lần chạy workflow cùng triển khai lên production và một lần phát hành gặp lỗi, bạn sẽ vận dụng environment protection, approval, concurrency và cơ chế rollback ra sao để giảm rủi ro?"
+        knowledge: "Kiểm soát an toàn triển khai (CD Guardrails) trong GitHub Actions: cấu hình GitHub Environments kèm Required Reviewers, Wait Timer và Deployment Branch Policies để chặn triển khai tự động ngoài ý muốn; thiết lập `concurrency` group (chọn `cancel-in-progress: false` cho production để xếp hàng thay vì ngắt ngang deploy đang chạy); và chiến lược rollback nhanh bằng tái triển khai artifact/digest ổn định trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []

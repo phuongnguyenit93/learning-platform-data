@@ -1,0 +1,745 @@
+quiz:
+  - groupID: 1
+    groupName: "Thực thể, quan hệ và thuộc tính"
+    questions:
+      - index: 0
+        question: "Nhóm sản phẩm yêu cầu mỗi khách có thể có nhiều địa chỉ nhưng tối đa một địa chỉ mặc định. Mô hình cần thể hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt cờ mặc định trên khách và không lưu cờ trên địa chỉ."
+            explanation: "Sai. Nếu đặt cờ mặc định trên bảng khách mà không lưu cờ hoặc tham chiếu rõ trên địa chỉ, mô hình không xác định được địa chỉ nào trong số nhiều địa chỉ của khách là mặc định."
+          - id: B
+            answer: "Bảng địa chỉ tham chiếu khách hàng kèm ràng buộc chỉ một dòng mặc định."
+            explanation: "Đúng. Quan hệ một-nhiều cho phép một khách có nhiều dòng địa chỉ, kết hợp ràng buộc duy nhất có điều kiện (như partial unique index trên customer_id khi is_default = true) để đảm bảo tối đa một địa chỉ mặc định."
+          - id: C
+            answer: "Chỉ cho mỗi khách một địa chỉ qua khóa ngoại duy nhất."
+            explanation: "Sai. Ràng buộc khóa ngoại duy nhất giới hạn mỗi khách chỉ có một địa chỉ, vi phạm yêu cầu lưu nhiều địa chỉ cho cùng một khách hàng."
+          - id: D
+            answer: "Dùng quan hệ nhiều-nhiều và chọn địa chỉ mặc định khi đọc."
+            explanation: "Sai. Địa chỉ thuộc riêng từng khách hàng nên quan hệ nhiều-nhiều là dư thừa, và việc chọn khi đọc không cưỡng chế được quy tắc tối đa một địa chỉ mặc định ở tầng dữ liệu."
+        correctAnswerId: B
+      - index: 1
+        question: "Lớp học và học viên có quan hệ nhiều-nhiều; mỗi lượt đăng ký có ngày và trạng thái. Thiết kế logic nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo bảng DangKy có khóa hai phía, ngày và trạng thái."
+            explanation: "Đúng. Bảng trung gian DangKy phân giải quan hệ nhiều-nhiều thành hai quan hệ một-nhiều và cung cấp đúng vị trí lưu các thuộc tính của lượt đăng ký như ngày và trạng thái."
+          - id: B
+            answer: "Bảng Lop lưu danh sách học viên kèm ngày và trạng thái."
+            explanation: "Sai. Lưu danh sách học viên cùng ngày và trạng thái trong bảng Lop vi phạm chuẩn 1NF, gây khó khăn cho truy vấn, lập chỉ mục và cập nhật từng lượt đăng ký."
+          - id: C
+            answer: "Bảng HocVien chỉ lưu mã lớp cuối kèm ngày đăng ký."
+            explanation: "Sai. Chỉ lưu mã lớp cuối cùng trên bảng HocVien làm mất toàn bộ lịch sử các lớp học khác mà học viên đã tham gia."
+          - id: D
+            answer: "Hai bảng nối bằng tên học viên và ngày đăng ký."
+            explanation: "Sai. Nối hai bảng bằng tên học viên và ngày đăng ký không đảm bảo tính duy nhất vì tên có thể trùng hoặc thay đổi, và không tạo được khóa ngoại chuẩn xác."
+        correctAnswerId: A
+      - index: 2
+        question: "Mỗi đơn hàng phải thuộc đúng một khách; một khách có thể chưa có đơn. Cách thể hiện quan hệ nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi khách đúng một đơn và khóa khách hàng có thể NULL."
+            explanation: "Sai. Cho phép khóa khách hàng NULL trên đơn hàng làm xuất hiện đơn hàng không thuộc khách nào, đồng thời giới hạn mỗi khách đúng một đơn trái với yêu cầu."
+          - id: B
+            answer: "Mỗi đơn nhiều khách và khóa khách chứa nhiều giá trị."
+            explanation: "Sai. Một cột khóa ngoại không nên chứa nhiều giá trị và nghiệp vụ quy định mỗi đơn hàng chỉ thuộc đúng một khách hàng, không phải nhiều khách."
+          - id: C
+            answer: "FK khách tại đơn NOT NULL; khách có thể có 0-n đơn."
+            explanation: "Đúng. Khóa ngoại khách hàng đặt NOT NULL tại bảng đơn hàng buộc mỗi đơn thuộc đúng một khách, trong khi bảng khách hàng vẫn tồn tại độc lập với 0 hoặc nhiều đơn."
+          - id: D
+            answer: "Mỗi khách phải có đơn và khóa khách ở đơn phải UNIQUE."
+            explanation: "Sai. Đặt UNIQUE lên khóa khách ở bảng đơn hàng biến quan hệ thành một-một và ngăn một khách tạo nhiều đơn hàng."
+        correctAnswerId: C
+      - index: 3
+        question: "Số dòng hàng được đánh 1, 2, 3 lại từ đầu trong mỗi hóa đơn. Khóa tự nhiên của dòng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dùng số dòng vì số này tăng trong từng hóa đơn."
+            explanation: "Sai. Số dòng chỉ duy nhất trong phạm vi từng hóa đơn nên đứng một mình sẽ trùng lặp giữa các hóa đơn khác nhau."
+          - id: B
+            answer: "Kết hợp mã sản phẩm với số dòng của mỗi hóa đơn."
+            explanation: "Sai. Một hóa đơn có thể chứa cùng mã sản phẩm ở nhiều dòng khác nhau hoặc số dòng đã đủ phân biệt trong hóa đơn, nên ghép với mã sản phẩm không phản ánh đúng cấu trúc định danh tự nhiên theo số thứ tự dòng."
+          - id: C
+            answer: "PK (ma_hoa_don, so_dong) cho mỗi dòng hóa đơn."
+            explanation: "Đúng. Dòng hóa đơn là thực thể yếu phụ thuộc hóa đơn, nên khóa chính tự nhiên gồm mã hóa đơn kết hợp với số dòng sẽ định danh duy nhất từng dòng."
+          - id: D
+            answer: "Chỉ dùng mã sản phẩm vì mã này đại diện mỗi dòng."
+            explanation: "Sai. Cùng một mã sản phẩm xuất hiện trên nhiều hóa đơn và có thể lặp lại trong cùng hóa đơn nên không thể làm khóa chính của dòng hóa đơn."
+        correctAnswerId: C
+      - index: 4
+        question: "Khách hàng có thể có nhiều số điện thoại, cần tìm theo từng số và không giới hạn số lượng. Nên thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảng SoDienThoai gồm khóa khách và mỗi số một dòng."
+            explanation: "Đúng. Tách bảng SoDienThoai với khóa ngoại trỏ về khách hàng giúp lưu không giới hạn số lượng số điện thoại theo chuẩn 1NF và đánh chỉ mục tìm kiếm trực tiếp từng số."
+          - id: B
+            answer: "Tạo phone1, phone2, phone3 trong mỗi bản ghi khách hàng."
+            explanation: "Sai. Các cột lặp lại phone1, phone2, phone3 giới hạn cứng số lượng lưu trữ, gây dư thừa giá trị NULL và làm câu truy vấn tìm theo số phải kiểm tra nhiều cột."
+          - id: C
+            answer: "Gộp tất cả số vào một chuỗi phân cách bằng dấu phẩy."
+            explanation: "Sai. Gộp nhiều số thành chuỗi phân cách dấu phẩy vi phạm tính nguyên tử (1NF), không thể dùng chỉ mục B-tree thông thường để tìm chính xác từng số và dễ lỗi định dạng."
+          - id: D
+            answer: "Dùng nhiều cột JSON để chia số theo từng nhóm thứ tự."
+            explanation: "Sai. Chia số vào nhiều cột JSON theo nhóm thứ tự làm phức tạp ràng buộc toàn vẹn, khó chuẩn hóa dữ liệu và bất tiện khi truy vấn hoặc đánh chỉ mục theo từng số."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Khóa và ràng buộc toàn vẹn"
+    questions:
+      - index: 0
+        question: "Mã sản phẩm có thể thay đổi khi hợp nhất danh mục, nhưng quan hệ đơn hàng phải ổn định. Nên chọn khóa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng tên sản phẩm làm khóa và cập nhật theo tên mới."
+            explanation: "Sai. Tên sản phẩm dễ thay đổi, có thể trùng và dài, nên nếu dùng làm khóa chính sẽ kéo theo cập nhật dây chuyền phức tạp ở toàn bộ các bảng tham chiếu."
+          - id: B
+            answer: "Khóa chính ID nội bộ, mã sản phẩm có UNIQUE."
+            explanation: "Đúng. ID nội bộ bất biến (surrogate key) giữ các khóa ngoại từ bảng đơn hàng luôn ổn định khi nghiệp vụ đổi mã sản phẩm, còn ràng buộc UNIQUE vẫn bảo đảm tính duy nhất cho mã hiển thị."
+          - id: C
+            answer: "Dùng mã đang hiển thị làm khóa và bỏ ràng buộc UNIQUE."
+            explanation: "Sai. Dùng mã dễ thay đổi làm khóa chính gây tốn kém khi cập nhật tham chiếu, và việc bỏ UNIQUE sẽ làm mất tính duy nhất của mã sản phẩm."
+          - id: D
+            answer: "Dùng ngày tạo làm khóa và chuyển mã sang bảng khác."
+            explanation: "Sai. Ngày tạo không đảm bảo duy nhất cho từng sản phẩm nên không thể làm khóa chính, và tách mã sang bảng khác không giải quyết việc thiếu định danh ổn định."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong hệ thống đa tenant, project_id chỉ duy nhất bên trong mỗi tenant. Task cần tham chiếu Project ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "FK ghép (tenant_id, project_id) từ Task tới Project."
+            explanation: "Đúng. Vì khóa chính hoặc khóa duy nhất của Project gắn liền với cặp (tenant_id, project_id), Task dùng khóa ngoại ghép tương ứng để đảm bảo tham chiếu đúng dự án thuộc cùng tenant."
+          - id: B
+            answer: "Chỉ lưu project_id và khóa ngoại theo riêng mã dự án."
+            explanation: "Sai. Do project_id có thể trùng giữa các tenant khác nhau, tham chiếu chỉ bằng project_id không xác định được duy nhất một Project và không tạo được khóa ngoại hợp lệ."
+          - id: C
+            answer: "Chỉ lưu tenant_id rồi suy ra dự án từ tên công việc."
+            explanation: "Sai. Không thể suy ra chính xác khóa của Project từ tên công việc, dẫn đến mất toàn vẹn tham chiếu giữa Task và Project."
+          - id: D
+            answer: "Lưu tên tenant và tên dự án, sau đó nối bằng chuỗi."
+            explanation: "Sai. Nối tên thành chuỗi không đảm bảo bất biến khi đổi tên và không thay thế được cơ chế kiểm tra khóa ngoại ghép trên định danh."
+        correctAnswerId: A
+      - index: 2
+        question: "Email tài khoản bắt buộc và không được trùng dù có khác biệt chữ hoa, chữ thường. Cách ràng buộc phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt UNIQUE trên email nguyên bản và cho phép email NULL."
+            explanation: "Sai. Cho phép NULL trái với yêu cầu bắt buộc, và UNIQUE trên email nguyên bản vẫn coi User@mail.com và user@mail.com là hai giá trị khác nhau."
+          - id: B
+            answer: "Đặt NOT NULL trên email gốc nhưng không cần UNIQUE."
+            explanation: "Sai. Chỉ có NOT NULL mới đảm bảo không trống nhưng không ngăn được tình trạng nhiều tài khoản đăng ký cùng một địa chỉ email."
+          - id: C
+            answer: "NOT NULL và UNIQUE trên email đã chuẩn hóa."
+            explanation: "Đúng. Ràng buộc NOT NULL buộc email luôn có giá trị, còn UNIQUE trên dạng đã chuẩn hóa (như chữ thường hoặc citext/functional unique index) ngăn trùng lặp không phân biệt hoa thường."
+          - id: D
+            answer: "Chỉ kiểm tra ký tự @ và tạo INDEX không duy nhất cho email."
+            explanation: "Sai. Chỉ kiểm tra ký tự @ và tạo chỉ mục không duy nhất không chặn được dữ liệu NULL hoặc các bản ghi trùng email khi ghi vào cơ sở dữ liệu."
+        correctAnswerId: C
+      - index: 3
+        question: "Số lượng của một dòng đơn phải là số nguyên dương khi ghi vào cơ sở dữ liệu. Ràng buộc nào đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "INTEGER NOT NULL và CHECK(quantity > 0) trên dòng hàng."
+            explanation: "Đúng. Kiểu INTEGER đảm bảo số nguyên, NOT NULL chặn giá trị thiếu và CHECK(quantity > 0) buộc mọi bản ghi được ghi vào phải lớn hơn 0."
+          - id: B
+            answer: "Dùng DEFAULT 1 để tự sửa mọi giá trị không hợp lệ."
+            explanation: "Sai. DEFAULT 1 chỉ cung cấp giá trị mặc định khi bỏ qua cột lúc INSERT chứ không chặn được thao tác ghi tường minh số 0 hoặc số âm."
+          - id: C
+            answer: "Dùng UNIQUE(quantity) để chặn giá trị âm và bằng không."
+            explanation: "Sai. UNIQUE chỉ cấm các dòng trùng giá trị số lượng với nhau, không kiểm tra dấu và thực tế sẽ gây lỗi vô lý nếu hai dòng đơn cùng mua số lượng 1."
+          - id: D
+            answer: "Dùng INDEX(quantity) để từ chối giá trị số không hợp lệ."
+            explanation: "Sai. INDEX chỉ phục vụ tăng tốc tìm kiếm hoặc sắp xếp chứ không thực thi bất kỳ kiểm tra miền giá trị nào đối với số âm hay số 0."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong PostgreSQL, người dùng có thể có nhiều giỏ đã khóa nhưng chỉ một giỏ active. Nên cưỡng chế bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "UNIQUE INDEX trên user_id với WHERE status = 'active'."
+            explanation: "Đúng. Partial unique index chỉ đánh chỉ mục duy nhất trên user_id cho các dòng thỏa WHERE status = 'active', nên mỗi user chỉ có tối đa một giỏ active nhưng vẫn lưu được nhiều giỏ trạng thái khác."
+          - id: B
+            answer: "UNIQUE(user_id) áp dụng cho tất cả giỏ hàng của người dùng."
+            explanation: "Sai. Đặt UNIQUE(user_id) toàn bảng sẽ chặn người dùng có thêm giỏ hàng mới sau khi đã có một giỏ đã khóa trước đó."
+          - id: C
+            answer: "INDEX(user_id,status) thường và không cần ràng buộc khác."
+            explanation: "Sai. Chỉ mục thường không có tính chất UNIQUE nên vẫn cho phép chèn nhiều giỏ hàng cùng user_id và cùng trạng thái active."
+          - id: D
+            answer: "CHECK(status='active') áp dụng riêng trên từng bản ghi giỏ."
+            explanation: "Sai. CHECK(status = 'active') chỉ kiểm tra giá trị của từng dòng độc lập nên không ngăn được nhiều dòng cùng user_id ở trạng thái active, đồng thời cấm luôn việc lưu giỏ đã khóa."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Chuẩn hóa và phụ thuộc hàm"
+    questions:
+      - index: 0
+        question: "Ứng dụng cần tính tuổi tại ngày xuất báo cáo, kể cả báo cáo cho những năm trước. Nên lưu dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu tuổi hiện tại và tăng tuổi sau mỗi lần đăng nhập."
+            explanation: "Sai. Tuổi là dữ liệu suy dẫn thay đổi theo thời gian; tăng sau mỗi lần đăng nhập không chính xác nếu người dùng không đăng nhập và không tính lại được tuổi ở các năm trước."
+          - id: B
+            answer: "Lưu ngày sinh, tính tuổi dựa vào ngày tham chiếu báo cáo."
+            explanation: "Đúng. Ngày sinh là thuộc tính gốc bất biến, cho phép tính chính xác tuổi tại bất kỳ mốc ngày tham chiếu báo cáo nào trong quá khứ hoặc hiện tại."
+          - id: C
+            answer: "Lưu năm sinh và lấy năm xem báo cáo trừ năm sinh."
+            explanation: "Sai. Chỉ lưu năm sinh và trừ năm làm sai lệch tuổi khi người dùng chưa qua ngày sinh nhật trong năm xuất báo cáo."
+          - id: D
+            answer: "Lưu tuổi gần nhất và cập nhật khi chạy mỗi báo cáo."
+            explanation: "Sai. Lưu tuổi gần nhất chỉ phản ánh thời điểm cập nhật cuối và phá vỡ khả năng truy xuất đúng tuổi theo lịch sử báo cáo các năm trước."
+        correctAnswerId: B
+      - index: 1
+        question: "ChiTietDon có khóa ghép (don_id,san_pham_id), trong đó ten_san_pham chỉ phụ thuộc san_pham_id. Cách loại phụ thuộc bộ phận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm chỉ mục trên tên sản phẩm trong bảng ChiTietDon."
+            explanation: "Sai. Thêm chỉ mục không thay đổi cấu trúc phụ thuộc hàm nên vẫn còn dư thừa dữ liệu và dị thường cập nhật tên sản phẩm trong ChiTietDon."
+          - id: B
+            answer: "Tách tên khỏi ChiTietDon sang SanPham theo san_pham_id."
+            explanation: "Đúng. Đưa ten_san_pham sang bảng SanPham với khóa chính san_pham_id loại bỏ phụ thuộc bộ phận vào một phần khóa ghép, đưa lược đồ lên chuẩn 2NF."
+          - id: C
+            answer: "Thay khóa ghép bằng mã dòng nhưng giữ tên sản phẩm."
+            explanation: "Sai. Đổi khóa chính sang mã dòng nhưng vẫn giữ ten_san_pham trong ChiTietDon chỉ biến phụ thuộc bộ phận thành phụ thuộc bắc cầu qua san_pham_id và vẫn gây lặp tên sản phẩm."
+          - id: D
+            answer: "Lưu thêm tên sản phẩm tại bảng Don để giảm phép nối."
+            explanation: "Sai. Chuyển ten_san_pham sang bảng Don hoàn toàn sai ngữ nghĩa vì một đơn hàng gồm nhiều sản phẩm khác nhau."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong NhanVien, ma_nv xác định ma_phong và ma_phong xác định ten_phong. Cách loại phụ thuộc bắc cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm chỉ mục ma_phong và giữ ten_phong trong NhanVien."
+            explanation: "Sai. Chỉ mục không loại bỏ được sự lặp lại ten_phong trên mọi nhân viên cùng phòng và vẫn gây dị thường khi đổi tên phòng hoặc xóa nhân viên cuối cùng."
+          - id: B
+            answer: "Ghép ma_nv với ten_phong làm khóa chính của NhanVien."
+            explanation: "Sai. Đưa ten_phong vào khóa chính của NhanVien làm phình khóa chính mà không tách được phụ thuộc hàm ma_phong -> ten_phong ra khỏi bảng."
+          - id: C
+            answer: "Chép ten_phong sang bảng dự phòng rồi đồng bộ bằng lịch."
+            explanation: "Sai. Sao chép sang bảng dự phòng không chuẩn hóa bảng NhanVien và tạo thêm rủi ro dữ liệu không đồng bộ giữa hai bảng."
+          - id: D
+            answer: "Tạo bảng Phong(ma_phong,ten_phong), nhân viên tham chiếu."
+            explanation: "Đúng. Tách thông tin phòng ban sang bảng Phong(ma_phong, ten_phong) và giữ ma_phong làm khóa ngoại tại NhanVien loại bỏ hoàn toàn phụ thuộc bắc cầu, đạt chuẩn 3NF."
+        correctAnswerId: D
+      - index: 3
+        question: "Một quan hệ có phụ thuộc hàm X → Y nhưng X không là siêu khóa. Khi chuẩn hóa đến BCNF, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm chỉ mục trên X để tăng tốc kiểm tra phụ thuộc hàm."
+            explanation: "Sai. Chỉ mục chỉ tối ưu truy vấn chứ không làm thay đổi định nghĩa siêu khóa hay loại bỏ vi phạm dạng chuẩn BCNF."
+          - id: B
+            answer: "Phân rã để mọi vế xác định của phụ thuộc là siêu khóa."
+            explanation: "Đúng. Chuẩn BCNF yêu cầu với mọi phụ thuộc hàm không tầm thường X -> Y thì X phải là siêu khóa, nên cần phân rã quan hệ để tách X -> Y thành bảng riêng mà X là khóa."
+          - id: C
+            answer: "Thêm ID thay thế để X không còn xác định được giá trị Y."
+            explanation: "Sai. Thêm ID thay thế chỉ đổi khóa chính được chọn chứ không làm mất phụ thuộc hàm thực tế X -> Y hay biến X thành siêu khóa."
+          - id: D
+            answer: "Đặt NOT NULL cho Y trước khi khai báo một khóa thay thế."
+            explanation: "Sai. Ràng buộc NOT NULL và khai báo khóa thay thế cho cột khác không giải quyết được việc tồn tại vế xác định X không phải là siêu khóa."
+        correctAnswerId: B
+      - index: 4
+        question: "Mỗi đơn hàng có thể dùng nhiều khuyến mại, một khuyến mại áp dụng cho nhiều đơn; mức giảm lưu theo lượt áp dụng. Mô hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu danh sách mã và mức giảm trong một cột của DonHang."
+            explanation: "Sai. Dồn nhiều mã khuyến mại và mức giảm vào một cột phá vỡ chuẩn 1NF, không đặt được khóa ngoại tới KhuyenMai và rất khó tổng hợp báo cáo."
+          - id: B
+            answer: "Chỉ lưu một ma_khuyen_mai và mức giảm tại DonHang."
+            explanation: "Sai. Chỉ lưu một ma_khuyen_mai trên DonHang biến quan hệ thành một-nhiều, không cho phép một đơn hàng áp dụng đồng thời nhiều khuyến mại."
+          - id: C
+            answer: "Bảng Don_KhuyenMai ghi cặp khóa và mức giảm."
+            explanation: "Đúng. Bảng liên kết Don_KhuyenMai lưu cặp khóa ngoại (don_id, khuyen_mai_id) cùng thuộc tính mức giảm riêng của mỗi lượt áp dụng giữa đơn hàng và khuyến mại."
+          - id: D
+            answer: "Lưu danh sách mã đơn và mức giảm ngay trong KhuyenMai."
+            explanation: "Sai. Lưu danh sách đơn hàng ngay trong KhuyenMai cũng vi phạm chuẩn 1NF tương tự như gộp chuỗi ở bảng đơn hàng."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Mô hình dữ liệu phân tích và grain"
+    questions:
+      - index: 0
+        question: "JOIN DonHang với ChiTietDon làm một đơn xuất hiện nhiều lần. Muốn đếm số đơn theo khách, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "COUNT(DISTINCT don_id) theo từng khách sau khi JOIN."
+            explanation: "Đúng. Do mỗi dòng của DonHang bị nhân bản theo số dòng hàng trong ChiTietDon sau phép JOIN, COUNT(DISTINCT don_id) chỉ đếm mỗi mã đơn duy nhất một lần cho từng khách."
+          - id: B
+            answer: "COUNT(*) theo từng khách vì mỗi dòng là một đơn hàng."
+            explanation: "Sai. COUNT(*) đếm tổng số dòng sau JOIN, tức là đếm số dòng chi tiết hàng hóa chứ không phải số đơn hàng thực tế."
+          - id: C
+            answer: "SUM(so_luong) theo từng khách vì mỗi món là một đơn."
+            explanation: "Sai. SUM(so_luong) tính tổng số đơn vị sản phẩm đã mua, hoàn toàn khác với số lượng đơn hàng."
+          - id: D
+            answer: "COUNT(customer_id) sau JOIN vì mã khách chỉ xuất hiện một lần."
+            explanation: "Sai. COUNT(customer_id) vẫn đếm số lần customer_id khác NULL xuất hiện trên mọi dòng kết quả sau JOIN, nên vẫn bị nhân trùng theo số dòng chi tiết."
+        correctAnswerId: A
+      - index: 1
+        question: "Kho dữ liệu phải biết phân khúc khách tại thời điểm bán dù phân khúc đã thay đổi. Phương án nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đè phân khúc cũ bằng phân khúc mới trên dimension."
+            explanation: "Sai. Ghi đè trực tiếp (SCD Type 1) làm mất dấu phân khúc cũ, khiến báo cáo lịch sử bị gán nhầm theo phân khúc hiện tại."
+          - id: B
+            answer: "SCD Type 2 với khoảng ngày hiệu lực cho mỗi phân khúc."
+            explanation: "Đúng. SCD Type 2 tạo phiên bản bản ghi mới cho mỗi lần đổi phân khúc kèm ngày hiệu lực (và khóa thay thế riêng), giúp bảng fact gắn đúng phân khúc tại thời điểm giao dịch."
+          - id: C
+            answer: "Chỉ giữ phân khúc hiện tại ở bảng khách hàng của OLTP."
+            explanation: "Sai. Bảng khách hàng ở OLTP thường chỉ lưu trạng thái hiện hành nên không lưu vết lịch sử phân khúc theo thời gian bán."
+          - id: D
+            answer: "Tính lại phân khúc mới cho toàn bộ giao dịch lúc báo cáo."
+            explanation: "Sai. Tính lại theo phân khúc mới khi chạy báo cáo sẽ bóp méo số liệu lịch sử vì gán trạng thái hiện tại cho các giao dịch quá khứ."
+        correctAnswerId: B
+      - index: 2
+        question: "Dashboard thường tổng hợp doanh thu theo ngày, cửa hàng và sản phẩm trên lượng giao dịch rất lớn. Schema nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dồn mọi thuộc tính của giao dịch vào một bảng OLTP lớn."
+            explanation: "Sai. Dồn toàn bộ thuộc tính vào một bảng OLTP lớn gây dư thừa dữ liệu khổng lồ và không tối ưu cấu trúc dimension cho phân tích đa chiều."
+          - id: B
+            answer: "Chuẩn hóa mọi dimension thành nhiều lớp bảng rất nhỏ."
+            explanation: "Sai. Chuẩn hóa quá sâu (snowflake nhiều tầng) làm truy vấn dashboard phải thực hiện quá nhiều phép JOIN tốn kém."
+          - id: C
+            answer: "Gom các giao dịch vào một tệp JSON riêng cho mỗi cửa hàng."
+            explanation: "Sai. Tách tệp JSON theo từng cửa hàng gây khó khăn khi tổng hợp chéo nhiều cửa hàng, sản phẩm và khoảng ngày trên quy mô lớn."
+          - id: D
+            answer: "Fact giao dịch nối dimension ngày, cửa hàng, sản phẩm."
+            explanation: "Đúng. Star schema với bảng fact giao dịch trung tâm nối các dimension ngày, cửa hàng và sản phẩm giúp truy vấn tổng hợp OLAP gọn nhẹ, ít tầng JOIN và dễ mở rộng."
+        correctAnswerId: D
+      - index: 3
+        question: "Một đơn có nhiều dòng hàng; đội phân tích cần tổng hợp doanh thu không đếm trùng. Phải xác định điều gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa thay thế của dimension khách phải đặt trước mọi việc."
+            explanation: "Sai. Khóa thay thế của dimension cần thiết khi thiết kế bảng chiều, nhưng nếu chưa chốt grain của bảng fact thì vẫn dễ cộng trùng số đo."
+          - id: B
+            answer: "Grain của fact là một bản ghi đại diện cho mỗi khách."
+            explanation: "Sai. Nếu grain là mỗi khách hàng một dòng thì không thể phân tích chi tiết doanh thu theo từng đơn hàng hay từng sản phẩm."
+          - id: C
+            answer: "Grain của fact là một bản ghi duy nhất cho mỗi sản phẩm."
+            explanation: "Sai. Nếu grain là mỗi sản phẩm một dòng thì làm mất thông tin từng giao dịch bán hàng theo thời gian và đơn hàng."
+          - id: D
+            answer: "Grain của fact là một dòng hàng trong mỗi đơn hàng."
+            explanation: "Đúng. Xác định rõ grain là một dòng hàng trong mỗi đơn hàng đảm bảo mọi số đo doanh thu ở mức chi tiết nhất không bị trùng lặp và cộng gộp nhất quán theo mọi chiều."
+        correctAnswerId: D
+      - index: 4
+        question: "Báo cáo có dữ liệu doanh thu theo giờ và theo ngày. Làm sao tránh đếm hai lần khi tổng hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn grain nhất quán, chỉ cộng các khoảng không chồng lặp."
+            explanation: "Đúng. Mọi phép tổng hợp phải thực hiện trên cùng một mức grain nhất quán và chỉ cộng các khoảng thời gian rời nhau không chồng lặp."
+          - id: B
+            answer: "Lưu tổng ngày và tổng tháng trong một fact rồi cộng tất cả."
+            explanation: "Sai. Trộn số liệu tổng ngày và tổng tháng trong cùng một bảng fact rồi cộng hết sẽ làm doanh thu bị đếm trùng nhiều lần."
+          - id: C
+            answer: "JOIN fact giờ với fact ngày và SUM cả hai nguồn doanh thu."
+            explanation: "Sai. JOIN bảng fact giờ với fact ngày rồi cộng cả hai nguồn sẽ nhân đôi doanh thu thực tế."
+          - id: D
+            answer: "Lưu số tích lũy theo ngày và cộng các dòng số tích lũy."
+            explanation: "Sai. Số tích lũy (running total) là dạng bán cộng (semi-additive) theo thời gian; cộng tổng các dòng tích lũy lại với nhau sẽ tạo ra con số sai lệch nghiêm trọng."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Chỉ mục, phân vùng và hiệu năng truy vấn"
+    questions:
+      - index: 0
+        question: "Truy vấn thường lọc tenant_id bằng dấu bằng, lọc created_at theo khoảng và ORDER BY created_at. B-tree nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Index (created_at, tenant_id) luôn tối ưu vì thời gian đứng đầu."
+            explanation: "Sai. Đặt cột lọc khoảng created_at đứng trước tenant_id làm B-tree phải quét phạm vi thời gian của tất cả tenant thay vì thu hẹp ngay vào một tenant."
+          - id: B
+            answer: "Index (status, created_at) dù câu truy vấn không dùng status."
+            explanation: "Sai. Cột status không xuất hiện trong truy vấn nên chỉ mục (status, created_at) không giúp lọc theo tenant_id hay tránh sắp xếp."
+          - id: C
+            answer: "Index (tenant_id,created_at) để lọc và sắp xếp thời gian."
+            explanation: "Đúng. Theo quy tắc Equality-Range-Sort trong B-tree, đặt cột lọc bằng tenant_id trước giúp thu hẹp đúng phần cây của tenant đó, trong đó các bản ghi đã được sắp sẵn theo created_at cho cả lọc khoảng và ORDER BY."
+          - id: D
+            answer: "Index (tenant_id, status) để tự sắp xếp theo created_at."
+            explanation: "Sai. Chỉ mục (tenant_id, status) không chứa created_at nên vẫn phải đọc bảng và thực hiện bước sort bổ sung theo thời gian."
+        correctAnswerId: C
+      - index: 1
+        question: "Truy vấn đọc status bằng customer_id nhiều lần và cần giảm việc tìm lại bảng dữ liệu. Covering index giúp thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đánh index trên status rồi đọc customer_id từ bảng."
+            explanation: "Sai. Đánh chỉ mục trên status không hỗ trợ tìm nhanh theo điều kiện lọc customer_id và vẫn phải quét bảng."
+          - id: B
+            answer: "Chỉ index customer_id và luôn truy cập bảng lấy status."
+            explanation: "Sai. Nếu chỉ mục chỉ chứa customer_id, cơ sở dữ liệu vẫn phải nhảy về heap/bảng chính (table lookup) để đọc cột status."
+          - id: C
+            answer: "Sao chép toàn bộ bảng sang một bản phụ để thực hiện truy vấn."
+            explanation: "Sai. Covering index chỉ lưu khóa và các cột cần thiết trong cấu trúc B-tree gọn nhẹ chứ không sao chép toàn bộ bảng."
+          - id: D
+            answer: "Dùng customer_id làm key và mang theo status trong chỉ mục."
+            explanation: "Đúng. Khi chỉ mục có khóa là customer_id và mang theo status (dạng composite hoặc INCLUDE), engine thực hiện được Index-Only Scan mà không cần truy cập lại bảng dữ liệu gốc."
+        correctAnswerId: D
+      - index: 2
+        question: "Một bảng có hàng nghìn lượt ghi mỗi giây; nhóm định thêm nhiều chỉ mục để tăng tốc đọc. Đánh đổi chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tốn thêm chi phí ghi và dung lượng lưu chỉ mục."
+            explanation: "Đúng. Mỗi thao tác INSERT, UPDATE hoặc DELETE phải cập nhật đồng thời mọi chỉ mục liên quan, làm tăng độ trễ ghi, I/O, lock và tiêu tốn thêm dung lượng lưu trữ."
+          - id: B
+            answer: "INSERT nhanh hơn vì hệ quản trị không phải cập nhật index."
+            explanation: "Sai. Thêm chỉ mục luôn làm INSERT chậm hơn vì hệ quản trị phải chèn thêm khóa vào nhiều cây chỉ mục thay vì chỉ ghi vào bảng."
+          - id: C
+            answer: "Tất cả truy vấn chắc chắn giảm CPU khi có thêm nhiều index."
+            explanation: "Sai. Chỉ mục không tự động giảm CPU cho mọi truy vấn, đặc biệt các truy vấn ghi hoặc quét phần lớn bảng sẽ chịu thêm chi phí bảo trì chỉ mục."
+          - id: D
+            answer: "Khóa ngoại có thể ngừng hoạt động nếu số index tăng cao."
+            explanation: "Sai. Khóa ngoại vẫn hoạt động bình thường về mặt ràng buộc bất kể số lượng chỉ mục bổ sung trên bảng."
+        correctAnswerId: A
+      - index: 3
+        question: "Bảng log xóa dữ liệu quá 12 tháng theo từng tháng và thường truy vấn theo created_at. Cách phân vùng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Range partition theo created_at để bỏ phân vùng hết hạn."
+            explanation: "Đúng. Range partition theo tháng trên created_at cho phép cắt tỉa phân vùng (partition pruning) khi truy vấn theo thời gian và xóa dữ liệu hết hạn tức thời bằng DROP/DETACH partition mà không gây phân mảnh như DELETE."
+          - id: B
+            answer: "Hash partition theo user_id rồi xóa thủ công từng log cũ."
+            explanation: "Sai. Hash partition theo user_id rải dữ liệu mọi tháng vào tất cả phân vùng, nên vẫn phải DELETE từng dòng cũ và không hỗ trợ cắt tỉa theo created_at."
+          - id: C
+            answer: "Giữ một bảng lớn, chỉ tạo B-tree index trên ngày tạo."
+            explanation: "Sai. Giữ một bảng đơn khổng lồ buộc phải DELETE hàng loạt dữ liệu cũ, gây khóa, tốn I/O ghi log và cần vacuum/dọn dẹp nặng nề."
+          - id: D
+            answer: "List partition theo trạng thái rồi xóa theo trạng thái log."
+            explanation: "Sai. Phân vùng theo trạng thái không khớp với điều kiện truy vấn hay chu kỳ xóa dữ liệu quá 12 tháng theo từng tháng."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong PostgreSQL, chỉ 3% ticket có status open và truy vấn chủ yếu tìm ticket open theo assignee_id. Index nào gọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Index toàn bảng trên assignee_id cho tất cả trạng thái."
+            explanation: "Sai. Đánh chỉ mục toàn bảng lưu cả 97% ticket đã đóng không phục vụ cho truy vấn ticket open, gây tốn dung lượng và chi phí cập nhật khi ghi."
+          - id: B
+            answer: "Index toàn bảng trên created_at dù không lọc theo ngày."
+            explanation: "Sai. Chỉ mục trên created_at không phục vụ bộ lọc theo status = 'open' và assignee_id."
+          - id: C
+            answer: "Index toàn bảng trên status dù vẫn phải lọc assignee_id."
+            explanation: "Sai. Chỉ mục toàn bảng chỉ trên status không lọc tiếp được theo assignee_id và vẫn có kích thước lớn cho toàn bộ bảng."
+          - id: D
+            answer: "Partial index trên assignee_id với WHERE status = 'open'."
+            explanation: "Đúng. Partial index với điều kiện WHERE status = 'open' chỉ lưu 3% số dòng đang mở, giúp kích thước chỉ mục rất nhỏ, vừa bộ nhớ đệm và giảm chi phí cập nhật với các ticket không phải open."
+        correctAnswerId: D
+      - index: 5
+        question: "Đã thêm chỉ mục nhưng truy vấn vẫn chậm. Cần loại bằng chứng nào để biết chỉ mục được sử dụng và tốn thời gian ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm toàn bộ cột đang có chỉ mục trong cấu trúc bảng."
+            explanation: "Sai. Số lượng cột có chỉ mục không cho biết câu truy vấn cụ thể có dùng chỉ mục đó hay đang thực hiện Seq Scan."
+          - id: B
+            answer: "Kiểm tra migration đã chứa lệnh CREATE INDEX hay chưa."
+            explanation: "Sai. Migration xác nhận chỉ mục tồn tại nhưng không chứng minh query planner thực sự chọn nó hay nút nào đang là nút thắt."
+          - id: C
+            answer: "Đo tốc độ đọc đĩa chung mà không chạy câu truy vấn."
+            explanation: "Sai. Đo tốc độ đĩa chung không chỉ ra được kế hoạch thực thi, chi phí ước lượng hay số dòng thực tế của câu truy vấn đang chậm."
+          - id: D
+            answer: "EXPLAIN ANALYZE cho biết scan, thời gian và số hàng thực."
+            explanation: "Đúng. EXPLAIN ANALYZE thực thi câu truy vấn và trả về kế hoạch thực thi thực tế, kiểu scan (Index Scan hay Seq Scan), số hàng thực và thời gian tiêu tốn ở từng bước."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "Toàn vẹn tham chiếu và kiểu dữ liệu vật lý"
+    questions:
+      - index: 0
+        question: "Đơn hàng tham chiếu customer_id không có trong bảng KhachHang. DB nên chặn trạng thái này bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "INDEX(customer_id) trên đơn mà không khai báo tham chiếu."
+            explanation: "Sai. INDEX chỉ tổ chức cấu trúc tìm kiếm nhanh trên customer_id chứ không kiểm tra sự tồn tại của mã khách hàng ở bảng KhachHang."
+          - id: B
+            answer: "UNIQUE(customer_id) trên đơn để ngăn mã khách không tồn tại."
+            explanation: "Sai. UNIQUE chỉ cấm hai đơn hàng dùng trùng customer_id nhưng vẫn cho phép chèn mã khách hàng không tồn tại."
+          - id: C
+            answer: "FOREIGN KEY(customer_id) tham chiếu khách hàng tồn tại."
+            explanation: "Đúng. Ràng buộc FOREIGN KEY buộc mọi giá trị customer_id khác NULL trên đơn hàng phải khớp với một bản ghi đang tồn tại trong bảng KhachHang."
+          - id: D
+            answer: "CHECK(customer_id > 0) để ngăn mã khách không tồn tại."
+            explanation: "Sai. CHECK(customer_id > 0) chỉ kiểm tra số dương nên vẫn cho lọt các mã dương nhưng không có khách hàng nào tương ứng."
+        correctAnswerId: C
+      - index: 1
+        question: "Chứng từ hóa đơn phải được giữ khi tài khoản khách ngừng hoạt động. Xóa hồ sơ khách đang được tham chiếu nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RESTRICT xóa khách còn hóa đơn; giữ trạng thái ngừng dùng."
+            explanation: "Đúng. Chính sách RESTRICT (hoặc NO ACTION) ngăn xóa cứng khách hàng còn hóa đơn để bảo vệ toàn vẹn chứng từ, thay vào đó chuyển trạng thái tài khoản sang ngừng sử dụng (soft delete/inactive)."
+          - id: B
+            answer: "CASCADE xóa toàn bộ hóa đơn khi xóa hồ sơ khách hàng."
+            explanation: "Sai. ON DELETE CASCADE sẽ xóa luôn toàn bộ hóa đơn liên quan, vi phạm trực tiếp yêu cầu bắt buộc giữ lại chứng từ."
+          - id: C
+            answer: "SET NULL mọi mã khách trên hóa đơn khi đóng tài khoản."
+            explanation: "Sai. SET NULL xóa mất thông tin định danh khách hàng gắn với hóa đơn, làm sai lệch hoặc thiếu dữ liệu chứng từ kế toán."
+          - id: D
+            answer: "Tắt FOREIGN KEY để xóa khách mà không xử lý hóa đơn."
+            explanation: "Sai. Tắt khóa ngoại phá vỡ toàn vẹn tham chiếu và biến các hóa đơn thành bản ghi mồ côi trỏ tới mã khách không còn tồn tại."
+        correctAnswerId: A
+      - index: 2
+        question: "Giá tiền phải cộng chính xác với hai chữ số sau dấu thập phân. Kiểu dữ liệu SQL nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "FLOAT vì mọi phép cộng đều chính xác đến từng đồng."
+            explanation: "Sai. FLOAT biểu diễn số thực dấu phẩy động hệ nhị phân nên không thể biểu diễn chính xác tuyệt đối nhiều phân số thập phân như 0.1 hay 0.01."
+          - id: B
+            answer: "DOUBLE vì kiểu số thực không tạo ra lỗi làm tròn."
+            explanation: "Sai. DOUBLE dù có độ rộng bit lớn hơn FLOAT nhưng vẫn là số thực nhị phân IEEE 754 nên vẫn phát sinh sai số làm tròn khi cộng trừ tiền tệ."
+          - id: C
+            answer: "VARCHAR vì phép cộng chuỗi có thể thực hiện ở ứng dụng."
+            explanation: "Sai. Lưu tiền bằng VARCHAR làm mất khả năng tính toán số học trực tiếp (SUM, AVG), kiểm tra miền giá trị và sắp xếp theo số trong SQL."
+          - id: D
+            answer: "Dùng DECIMAL(p,2) với độ chính xác đủ cho tiền."
+            explanation: "Đúng. DECIMAL(p,2) (hoặc NUMERIC) lưu trữ số thập phân chính xác (fixed-point), loại bỏ sai số dấu phẩy động và giữ đúng 2 chữ số sau dấu thập phân."
+        correctAnswerId: D
+      - index: 3
+        question: "Ứng dụng nhiều quốc gia cần so sánh thời điểm giao dịch qua các múi giờ. Cách lưu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lưu giờ địa phương dạng chuỗi mà không có offset."
+            explanation: "Sai. Giờ địa phương dạng chuỗi không có offset không xác định được mốc thời gian tuyệt đối và không thể so sánh hay sắp xếp chính xác giữa các múi giờ."
+          - id: B
+            answer: "Chỉ lưu ngày và giờ theo múi giờ mặc định của máy chủ."
+            explanation: "Sai. Phụ thuộc múi giờ mặc định của máy chủ dễ gây sai lệch dữ liệu khi di chuyển hạ tầng, đổi cấu hình server hoặc thay đổi quy ước giờ mùa hè (DST)."
+          - id: C
+            answer: "Lưu thời điểm chuẩn hóa UTC rồi đổi múi giờ khi hiển thị."
+            explanation: "Đúng. Lưu thời điểm chuẩn hóa theo UTC (như TIMESTAMP WITH TIME ZONE / UTC instant) đảm bảo cùng một trục thời gian chuẩn xác để so sánh và sắp xếp, rồi mới định dạng theo múi giờ người dùng khi hiển thị."
+          - id: D
+            answer: "Lưu tên thành phố thay cho thời điểm thực hiện giao dịch."
+            explanation: "Sai. Tên thành phố không lưu được thời điểm xảy ra giao dịch."
+        correctAnswerId: C
+  - groupID: 7
+    groupName: "Mô hình Document, Graph và lưu trữ phân tích"
+    questions:
+      - index: 0
+        question: "Trong document DB, Order có ít line item và chúng luôn được đọc, cập nhật cùng Order. Cách tổ chức nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tách từng line item thành collection chỉ để truy xuất riêng."
+            explanation: "Sai. Tách riêng collection khi luôn đọc và sửa cùng nhau buộc ứng dụng phải thực hiện nhiều truy vấn hoặc lookup và mất lợi thế cập nhật nguyên tử trên một document."
+          - id: B
+            answer: "Nhúng các line item vào document Order theo cùng aggregate."
+            explanation: "Đúng. Nhúng trực tiếp danh sách line item (số lượng nhỏ và giới hạn) vào document Order giúp đọc trọn vẹn aggregate trong một lần truy xuất và cập nhật nguyên tử trong cùng một document."
+          - id: C
+            answer: "Gộp toàn bộ order của ngày vào chung một document lớn."
+            explanation: "Sai. Gộp tất cả đơn hàng trong ngày vào một document làm phình kích thước vượt giới hạn document, gây xung đột ghi đồng thời và khó truy vấn từng đơn."
+          - id: D
+            answer: "Sao chép line item vào document Customer thay cho Order."
+            explanation: "Sai. Line item thuộc về từng Order chứ không thuộc vòng đời chung của Customer; nhúng vào Customer làm dữ liệu tăng vô hạn theo thời gian."
+        correctAnswerId: B
+      - index: 1
+        question: "Tên sản phẩm được sao chép vào nhiều document đặt hàng thay vì chỉ lưu mã tham chiếu. Đánh đổi chính của denormalization là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiết kiệm dung lượng lưu trữ nhưng buộc join khi đọc đơn hàng."
+            explanation: "Sai. Sao chép trùng tên sản phẩm vào nhiều document làm tăng dung lượng lưu trữ chứ không tiết kiệm, và mục đích của nó là để tránh phải join khi đọc."
+          - id: B
+            answer: "Mọi bản sao tự đồng bộ khi đổi tên sản phẩm mà không cần xử lý."
+            explanation: "Sai. Trong mô hình document, các bản sao phi chuẩn hóa không tự động cập nhật khi tên sản phẩm gốc thay đổi nếu không có cơ chế đồng bộ."
+          - id: C
+            answer: "Đọc đơn hàng nhanh hơn nhưng tăng chi phí đồng bộ khi dữ liệu gốc đổi."
+            explanation: "Đúng. Denormalization giúp truy vấn đọc đơn hàng lấy đủ thông tin hiển thị trong một lần mà không cần join, nhưng đánh đổi bằng dung lượng lớn hơn và chi phí đồng bộ khi dữ liệu nguồn đổi."
+          - id: D
+            answer: "Giảm thao tác ghi nhưng không thể lập chỉ mục theo mã sản phẩm."
+            explanation: "Sai. Phi chuẩn hóa thường làm tăng chi phí ghi hoặc đồng bộ bản sao chứ không giảm thao tác ghi, và không hề cản trở việc lập chỉ mục theo mã sản phẩm."
+        correctAnswerId: C
+      - index: 2
+        question: "Bình luận của bài viết tăng không giới hạn nhưng mỗi lần mở chỉ lấy 20 bình luận mới nhất. Thiết kế document phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhúng tất cả bình luận vào một document bài viết duy nhất."
+            explanation: "Sai. Mảng bình luận tăng không giới hạn sẽ làm document bài viết phình to liên tục, chạm ngưỡng kích thước tối đa (như 16MB ở MongoDB) và tốn chi phí cấp phát lại."
+          - id: B
+            answer: "Nhúng toàn bộ bình luận và luôn tải hết khi mở bài viết."
+            explanation: "Sai. Vừa làm document phình vô hạn vừa tải toàn bộ bình luận khi chỉ cần 20 dòng mới nhất gây lãng phí băng thông và độ trễ lớn."
+          - id: C
+            answer: "Tách collection Comment và truy vấn theo bài với phân trang."
+            explanation: "Đúng. Tách Comment thành collection riêng có khóa bài viết và thời gian tạo cho phép lưu trữ không giới hạn số lượng, lập chỉ mục hiệu quả và phân trang lấy đúng 20 bình luận mới nhất."
+          - id: D
+            answer: "Sao chép mọi bình luận vào từng document của người đọc."
+            explanation: "Sai. Nhân bản toàn bộ bình luận vào document của mọi người đọc gây bùng nổ dung lượng lưu trữ và không thể bảo trì nhất quán."
+        correctAnswerId: C
+      - index: 3
+        question: "Sản phẩm thường cần tìm đường quan hệ ngắn nhất qua nhiều cấp giữa người dùng. Mô hình nào tự nhiên nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Key-value chỉ lưu hồ sơ từng người dùng mà không có cạnh."
+            explanation: "Sai. Key-value không lưu cấu trúc cạnh liên kết nên không hỗ trợ duyệt đồ thị nhiều bước hay tìm đường đi ngắn nhất."
+          - id: B
+            answer: "Document duy nhất chứa tất cả hồ sơ và mọi mối quan hệ."
+            explanation: "Sai. Nhồi toàn bộ người dùng và quan hệ vào một document duy nhất không thể mở rộng về kích thước, tranh chấp ghi và không tối ưu cho thuật toán tìm đường."
+          - id: C
+            answer: "Bảng tổng hợp số người dùng theo thành phố và độ tuổi."
+            explanation: "Sai. Bảng tổng hợp số lượng làm mất hoàn toàn các cạnh kết nối giữa từng cá nhân cụ thể."
+          - id: D
+            answer: "Property graph với node người dùng và edge quan hệ."
+            explanation: "Đúng. Mô hình Property graph biểu diễn trực tiếp người dùng là node và quan hệ là edge kèm thuộc tính, tối ưu cho thao tác duyệt kề nhiều bước (index-free adjacency) và tìm đường ngắn nhất."
+        correctAnswerId: D
+      - index: 4
+        question: "Truy vấn OLAP chỉ đọc vài cột rồi tổng hợp hàng trăm triệu bản ghi. Kiểu lưu trữ nào có lợi thế rõ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Row storage luôn nhanh hơn vì đọc đủ toàn bộ bản ghi."
+            explanation: "Sai. Row storage lưu toàn bộ các cột của từng dòng cạnh nhau nên ngay cả khi chỉ cần 2 cột, hệ thống vẫn phải đọc toàn bộ trang dữ liệu chứa mọi cột còn lại."
+          - id: B
+            answer: "Columnar storage cho phép chỉ quét cột cần phân tích."
+            explanation: "Đúng. Columnar storage lưu giá trị cùng một cột liên tiếp trên đĩa, cho phép truy vấn chỉ đọc đúng các cột cần thiết, giảm mạnh I/O và nén dữ liệu cùng kiểu rất hiệu quả."
+          - id: C
+            answer: "Key-value theo ID giúp SUM dữ liệu toàn bảng ít tốn I/O."
+            explanation: "Sai. Key-value tối ưu cho truy xuất theo khóa đơn lẻ, còn phép SUM quét toàn bộ hàng trăm triệu bản ghi sẽ tốn rất nhiều lượt đọc và giải mã giá trị."
+          - id: D
+            answer: "Graph adjacency tự tối ưu mọi phép tổng hợp doanh thu."
+            explanation: "Sai. Lưu trữ đồ thị tối ưu cho duyệt cạnh liên kết giữa các nút chứ không tối ưu cho quét cột và tổng hợp số học trên hàng trăm triệu bản ghi phẳng."
+        correctAnswerId: B
+      - index: 5
+        question: "Chọn mô hình SQL, document hoặc graph cho sản phẩm mới nên dựa chủ yếu vào yếu tố gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại cơ sở dữ liệu đã quen thuộc với nhiều người nhất."
+            explanation: "Sai. Sự quen thuộc của đội ngũ giúp giảm thời gian làm quen ban đầu nhưng chọn sai mô hình với bản chất bài toán sẽ gây nút thắt kiến trúc dài hạn."
+          - id: B
+            answer: "Mẫu truy vấn, cách cập nhật, nhất quán và quy mô dữ liệu."
+            explanation: "Đúng. Việc lựa chọn mô hình dữ liệu phải xuất phát từ bản chất mẫu truy vấn (access pattern), đặc tính ghi/cập nhật, yêu cầu nhất quán giao dịch (ACID/BASE) và quy mô tăng trưởng."
+          - id: C
+            answer: "Mức độ dễ thêm trường mới trong ngày thử nghiệm đầu."
+            explanation: "Sai. Chỉ dựa vào tốc độ thêm trường trong ngày đầu thử nghiệm bỏ qua các ràng buộc toàn vẹn, hiệu năng truy vấn phức tạp và chi phí bảo trì về sau."
+          - id: D
+            answer: "Số kiểu dữ liệu engine hỗ trợ dù không cần cho nghiệp vụ."
+            explanation: "Sai. Số lượng kiểu dữ liệu dư thừa không tạo ra giá trị nếu cấu trúc lưu trữ cốt lõi không phù hợp với cách hệ thống đọc và ghi dữ liệu."
+        correctAnswerId: B
+  - groupID: 8
+    groupName: "Tiến hóa lược đồ và kiểm chứng mô hình"
+    questions:
+      - index: 0
+        question: "Cần đổi tên cột được cả ứng dụng cũ và mới sử dụng, nhưng không thể ngừng phục vụ. Cách migrate nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa cột cũ trước rồi triển khai lần lượt ứng dụng mới."
+            explanation: "Sai. Xóa cột cũ ngay lập tức khiến toàn bộ phiên bản ứng dụng cũ đang chạy bị lỗi truy vấn dẫn đến gián đoạn dịch vụ."
+          - id: B
+            answer: "Đổi tên cột trực tiếp và để ứng dụng cũ tự xử lý lỗi."
+            explanation: "Sai. Đổi tên cột trực tiếp (breaking change) làm các câu lệnh SQL từ phiên bản ứng dụng cũ đang phục vụ thất bại ngay lập tức."
+          - id: C
+            answer: "Khóa mọi thao tác ghi cho đến khi tất cả client nâng cấp."
+            explanation: "Sai. Khóa toàn bộ thao tác ghi trong suốt quá trình triển khai client làm gián đoạn khả năng phục vụ của hệ thống."
+          - id: D
+            answer: "Thêm cột, backfill, đồng bộ, chuyển client rồi bỏ cột cũ."
+            explanation: "Đúng. Mô hình Expand-and-Contract (thêm cột mới, đồng bộ ghi hai chiều, backfill dữ liệu cũ, chuyển dần toàn bộ ứng dụng sang cột mới rồi mới xóa cột cũ) đảm bảo zero-downtime và tương thích ngược."
+        correctAnswerId: D
+      - index: 1
+        question: "Cần backfill 50 triệu dòng mà không được khóa bảng lâu hoặc gây quá tải dịch vụ. Phương án nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy một UPDATE lớn quét cả bảng vào giờ cao điểm."
+            explanation: "Sai. Một lệnh UPDATE đơn lẻ trên 50 triệu dòng sẽ giữ khóa ghi kéo dài, làm phình transaction log/dead tuples và có thể làm nghẽn toàn bộ hệ thống trong giờ cao điểm."
+          - id: B
+            answer: "Chạy các batch nhỏ, checkpoint tiến độ và theo dõi tải."
+            explanation: "Đúng. Chia nhỏ theo từng batch có kích thước kiểm soát, lưu checkpoint để tiếp tục khi gián đoạn và giám sát tải/độ trễ replication giúp backfill an toàn mà không khóa bảng lâu."
+          - id: C
+            answer: "Dừng toàn bộ truy vấn trước khi thực hiện một giao dịch lớn."
+            explanation: "Sai. Dừng toàn bộ truy vấn để chạy một giao dịch lớn gây ngừng hệ thống (downtime) trái với yêu cầu không làm gián đoạn dịch vụ."
+          - id: D
+            answer: "Xóa trước dữ liệu rồi nạp lại toàn bộ sau khi backfill."
+            explanation: "Sai. Xóa dữ liệu đang vận hành để nạp lại gây mất phục vụ và rủi ro mất dữ liệu trong lúc hệ thống đang chạy."
+        correctAnswerId: B
+      - index: 2
+        question: "Trước khi triển khai, muốn kiểm chứng quy tắc mỗi khách tối đa một địa chỉ mặc định. Tình huống thử nào mạnh nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra mọi tên bảng đều nhất quán với coding style."
+            explanation: "Sai. Quy ước đặt tên bảng chỉ kiểm tra tính thống nhất mã nguồn chứ không chứng minh được ràng buộc nghiệp vụ có hoạt động trong DB hay không."
+          - id: B
+            answer: "Xem sơ đồ quan hệ có rõ ràng trên tài liệu thiết kế."
+            explanation: "Sai. Đọc sơ đồ trên tài liệu thiết kế không kiểm chứng được liệu DDL/ràng buộc vật lý thực thi trên cơ sở dữ liệu có chặn được dữ liệu sai hay không."
+          - id: C
+            answer: "Thử thêm hai địa chỉ mặc định cho một khách và đòi lỗi."
+            explanation: "Đúng. Kiểm thử phủ định (negative test) bằng cách cố tình chèn hai địa chỉ mặc định cho cùng một khách và xác nhận DB trả về lỗi vi phạm ràng buộc là bằng chứng trực tiếp nhất."
+          - id: D
+            answer: "Tạo hai khách có địa chỉ mặc định khác nhau rồi đọc lại."
+            explanation: "Sai. Hai khách khác nhau mỗi người có một địa chỉ mặc định chỉ là trường hợp hợp lệ cơ bản, không kiểm tra được tình huống xung đột trên cùng một khách hàng."
+        correctAnswerId: C
+      - index: 3
+        question: "API đang được nhiều client cũ sử dụng, cần thêm trường mới cho schema dữ liệu trả về. Cách thay đổi nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên toàn bộ field cũ để các client nâng cấp ngay."
+            explanation: "Sai. Đổi tên toàn bộ trường cũ gây phá vỡ hợp đồng dữ liệu (breaking change), làm hỏng mọi client cũ đang đọc theo tên trường cũ."
+          - id: B
+            answer: "Bắt client cũ nhận schema mới trước khi triển khai phiên bản."
+            explanation: "Sai. Client cũ không thể tự xử lý trường bắt buộc hoặc cấu trúc mới trước khi được cập nhật mã nguồn."
+          - id: C
+            answer: "Xóa tài liệu schema vì client có thể tự suy đoán thay đổi."
+            explanation: "Sai. Client không tự suy đoán được schema một cách an toàn và việc xóa tài liệu phá vỡ khả năng tích hợp."
+          - id: D
+            answer: "Thêm field tùy chọn tương thích, giữ field cũ cho client."
+            explanation: "Đúng. Mở rộng lược đồ theo hướng tương thích ngược (additive change) bằng cách giữ nguyên các trường cũ và bổ sung trường mới dạng tùy chọn giúp client cũ vẫn hoạt động bình thường trong khi client mới sử dụng được trường mới."
+        correctAnswerId: D

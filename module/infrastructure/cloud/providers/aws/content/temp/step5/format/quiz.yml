@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Hạ tầng Region/AZ, IAM, mạng VPC và lưu trữ S3"
+    questions:
+      - index: 0
+        question: "Ứng dụng web trên AWS phải tiếp tục nhận yêu cầu khi một Availability Zone trong Region gặp lỗi. Kiến trúc nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt hai EC2 trong một AZ nhưng ở hai subnet."
+            explanation: "Sai: cả hai subnet vẫn nằm trong cùng một AZ, nên khi AZ đó gặp sự cố thì toàn bộ máy chủ EC2 đều ngừng hoạt động."
+          - id: "B"
+            answer: "Đặt một EC2 và tạo snapshot EBS định kỳ."
+            explanation: "Sai: một EC2 là điểm lỗi đơn, còn snapshot EBS chỉ giúp khôi phục dữ liệu về sau chứ không duy trì nhận yêu cầu liên tục khi AZ sập."
+          - id: "C"
+            answer: "Đặt EC2 ở nhiều AZ phía sau một ALB."
+            explanation: "Đúng: triển khai EC2 trên nhiều AZ kết hợp Application Load Balancer đa AZ giúp tự động định tuyến lưu lượng sang các máy ở AZ còn khỏe."
+          - id: "D"
+            answer: "Đặt hai EC2 chung AZ và tăng kích thước máy."
+            explanation: "Sai: tăng cấu hình phần cứng trong cùng một AZ không bảo vệ được ứng dụng trước sự cố mất điện hoặc mạng ở cấp toàn AZ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Ứng dụng trên EC2 cần gọi API S3 mà không lưu access key dài hạn trên máy. Cách cấp quyền nên dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn IAM role qua instance profile cho EC2."
+            explanation: "Đúng: IAM role qua instance profile cấp chứng chỉ tạm thời xoay vòng tự động thông qua metadata service của EC2 mà không lưu khóa tĩnh trên đĩa."
+          - id: "B"
+            answer: "Tạo IAM user rồi lưu access key trong máy."
+            explanation: "Sai: lưu access key dài hạn của IAM user trên máy ảo vi phạm yêu cầu đề bài và làm tăng rủi ro rò rỉ khóa tĩnh."
+          - id: "C"
+            answer: "Mở quyền đọc bucket công khai cho Internet."
+            explanation: "Sai: mở bucket công khai phơi bày dữ liệu cho toàn bộ Internet và không giải quyết nhu cầu cấp quyền có kiểm soát cho riêng EC2."
+          - id: "D"
+            answer: "Sao chép access key của root vào máy ảo."
+            explanation: "Sai: dùng access key của tài khoản root vừa lưu khóa dài hạn trên máy vừa tiềm ẩn rủi ro bảo mật cực lớn với toàn tài khoản AWS."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Máy EC2 không có public IP trong private subnet cần cập nhật gói qua Internet bằng IPv4. Cấu hình egress nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định tuyến mặc định tới Internet Gateway trực tiếp."
+            explanation: "Sai: Internet Gateway chỉ chuyển tiếp lưu lượng IPv4 ra ngoài khi máy EC2 có địa chỉ IPv4 công khai gắn trực tiếp."
+          - id: "B"
+            answer: "Dùng S3 Gateway Endpoint làm cổng ra Internet."
+            explanation: "Sai: S3 Gateway Endpoint chỉ định tuyến lưu lượng nội bộ tới dịch vụ Amazon S3 trong cùng Region, không cấp đường ra Internet tổng quát."
+          - id: "C"
+            answer: "Đặt public IP trên route table của private subnet."
+            explanation: "Sai: bảng định tuyến VPC chỉ chứa dải địa chỉ đích và target định tuyến, không có chức năng gán public IP cho subnet."
+          - id: "D"
+            answer: "Định tuyến qua NAT Gateway ở public subnet có IGW."
+            explanation: "Đúng: NAT Gateway đặt tại public subnet kết nối Internet Gateway thực hiện dịch địa chỉ để EC2 private đi ra Internet tải gói mà không nhận kết nối vào."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Tệp báo cáo S3 bị ghi đè; cần đọc lại bản trước đó mà không phục hồi backup. Cơ chế nào cần bật trước khi ghi đè?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "S3 Replication sao chép đối tượng liên vùng."
+            explanation: "Sai: S3 Replication chỉ nhân bản đối tượng sang bucket đích; nếu tệp nguồn bị ghi đè khi chưa bật versioning thì bản sao cũng bị ghi đè theo."
+          - id: "B"
+            answer: "S3 Lifecycle chuyển đối tượng sang lưu trữ lạnh."
+            explanation: "Sai: S3 Lifecycle quản lý chuyển lớp lưu trữ hoặc xóa đối tượng theo tuổi, không lưu giữ các phiên bản trước khi bị ghi đè."
+          - id: "C"
+            answer: "S3 Transfer Acceleration tăng tốc tải tệp."
+            explanation: "Sai: tính năng này chỉ tăng tốc độ truyền tải qua edge location, không liên quan đến lưu lịch sử phiên bản đối tượng."
+          - id: "D"
+            answer: "S3 Versioning lưu các phiên bản của đối tượng."
+            explanation: "Đúng: khi bật S3 Versioning trên bucket, mỗi lần ghi đè sẽ tạo version ID mới nên bản trước đó vẫn còn nguyên để đọc lại trực tiếp."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Lưu trữ block/file, cân bằng tải và tự động mở rộng EC2"
+    questions:
+      - index: 0
+        question: "CSDL OLTP chạy trên EC2 cần ổ block có IOPS tùy chỉnh và tồn tại sau khi dừng/khởi động lại máy. Loại lưu trữ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Instance Store gắn với máy chủ chạy EC2."
+            explanation: "Sai: Instance Store là ổ tạm gắn trực tiếp trên máy chủ vật lý, dữ liệu sẽ mất khi instance bị dừng hoặc chuyển máy chủ."
+          - id: "B"
+            answer: "Amazon EBS gp3 volume gắn vào EC2 cùng AZ."
+            explanation: "Đúng: EBS gp3 là ổ lưu trữ block bền vững độc lập với vòng đời dừng/khởi động lại EC2 và cho phép cấu hình IOPS tách biệt với dung lượng."
+          - id: "C"
+            answer: "Amazon S3 Standard truy cập bằng API HTTP."
+            explanation: "Sai: S3 là lưu trữ đối tượng truy cập qua HTTP API, không phải ổ block gắn trực tiếp để chạy hệ quản trị CSDL OLTP."
+          - id: "D"
+            answer: "Amazon EFS cung cấp thư mục dùng chung NFS."
+            explanation: "Sai: EFS là hệ thống tệp mạng qua NFS có độ trễ cao hơn ổ block cục bộ và không phù hợp cho lưu trữ block của CSDL OLTP."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nhiều EC2 Linux ở các AZ cần truy cập đồng thời cùng thư mục qua NFS. Dịch vụ nào đáp ứng trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Amazon EBS tạo block volume cho một EC2."
+            explanation: "Sai: ổ EBS gắn theo từng AZ và chủ yếu phục vụ một EC2 tại một thời điểm, không phải hệ thống tệp dùng chung qua NFS liên AZ."
+          - id: "B"
+            answer: "Amazon S3 truy cập đối tượng qua HTTP."
+            explanation: "Sai: S3 là dịch vụ lưu trữ đối tượng dùng giao thức HTTP, không hỗ trợ mount trực tiếp như thư mục POSIX qua NFS."
+          - id: "C"
+            answer: "Amazon EFS cung cấp file system qua NFS."
+            explanation: "Đúng: Amazon EFS là dịch vụ hệ thống tệp mạng hỗ trợ chuẩn NFSv4, cho phép nhiều EC2 Linux ở nhiều AZ mount và đọc ghi đồng thời."
+          - id: "D"
+            answer: "EC2 Instance Store tạo đĩa cục bộ tạm."
+            explanation: "Sai: Instance Store là đĩa block tạm gắn cục bộ trên từng máy ảo, không thể chia sẻ đồng thời giữa các EC2 ở nhiều AZ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một tên miền HTTPS cần định tuyến /api/* và /images/* đến hai target group theo đường dẫn. Nên chọn dịch vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Network Load Balancer phân tuyến bằng IP và port."
+            explanation: "Sai: Network Load Balancer hoạt động ở tầng 4 nên không đọc nội dung HTTP path như /api/* hay /images/* để rẽ nhánh."
+          - id: "B"
+            answer: "Application Load Balancer đặt rule theo đường dẫn."
+            explanation: "Đúng: Application Load Balancer hoạt động ở tầng 7, hỗ trợ chấm dứt TLS và cấu hình listener rule định tuyến theo đường dẫn URL tới từng target group."
+          - id: "C"
+            answer: "Gateway Load Balancer chuyển lưu lượng tới appliance."
+            explanation: "Sai: Gateway Load Balancer dùng để chèn thiết bị kiểm tra mạng như tường lửa ảo ở tầng 3/4, không định tuyến HTTP theo URL path."
+          - id: "D"
+            answer: "Classic Load Balancer phân phối theo một listener."
+            explanation: "Sai: Classic Load Balancer thế hệ cũ không hỗ trợ quy tắc định tuyến theo đường dẫn URL đến nhiều target group."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Dịch vụ web trên EC2 cần tự tăng số lượng instance khi CPU cao và trải ra nhiều AZ. Cấu hình nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "EC2 Auto Scaling Group theo CPU trên nhiều AZ."
+            explanation: "Đúng: Auto Scaling Group gắn chính sách target tracking theo CPU và chọn subnet ở nhiều AZ giúp tự động tăng giảm và cân bằng số lượng EC2 giữa các AZ."
+          - id: "B"
+            answer: "EC2 Placement Group gom instance trên cùng phần cứng."
+            explanation: "Sai: Placement Group chỉ định vị trí đặt EC2 theo mục tiêu độ trễ hoặc phân tán phần cứng, không tự động thêm bớt số lượng máy theo CPU."
+          - id: "C"
+            answer: "AWS Lambda tăng bộ nhớ hàm theo lượng yêu cầu."
+            explanation: "Sai: AWS Lambda là dịch vụ serverless chạy hàm sự kiện, không quản lý việc mở rộng số lượng máy ảo EC2 qua các AZ."
+          - id: "D"
+            answer: "Amazon CloudFront giữ bản sao nội dung tại edge."
+            explanation: "Sai: CloudFront là CDN phân phối nội dung tĩnh và động tại biên, không điều khiển số lượng EC2 ở tầng compute phía sau."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Cơ sở dữ liệu RDS, tích hợp serverless và giám sát API"
+    questions:
+      - index: 0
+        question: "RDS PostgreSQL cần tự động chuyển sang máy dự phòng khi AZ chính gặp lỗi; mục tiêu chính là HA thay vì mở rộng đọc. Nên bật gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Read Replica cùng Region để nhận thêm truy vấn đọc."
+            explanation: "Sai: Read Replica dùng sao chép bất đồng bộ để giảm tải đọc và cần thao tác thăng cấp thủ công, không phải cơ chế HA tự động không mất dữ liệu cam kết."
+          - id: "B"
+            answer: "RDS Multi-AZ deployment với standby đồng bộ."
+            explanation: "Đúng: RDS Multi-AZ duy trì bản standby ở AZ khác được sao chép đồng bộ và tự động failover sang standby cùng endpoint DNS khi AZ chính lỗi."
+          - id: "C"
+            answer: "Snapshot hàng giờ lưu trong cùng một Region."
+            explanation: "Sai: snapshot định kỳ đòi hỏi khôi phục thành instance mới, gây thời gian gián đoạn dài và mất dữ liệu phát sinh sau lần chụp gần nhất."
+          - id: "D"
+            answer: "Storage Auto Scaling tăng dung lượng khi gần đầy."
+            explanation: "Sai: Storage Auto Scaling chỉ mở rộng dung lượng ổ đĩa tự động, không bảo vệ CSDL khi cả một Availability Zone ngừng hoạt động."
+        correctAnswerId: "B"
+      - index: 1
+        question: "RDS MySQL đủ khả năng ghi nhưng truy vấn SELECT từ hệ thống báo cáo quá nhiều; chấp nhận độ trễ sao chép nhỏ. Cách giảm tải đọc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng backup retention trên DB instance chính."
+            explanation: "Sai: tăng thời gian lưu trữ sao lưu chỉ giữ snapshot lâu hơn, không giảm tải truy vấn SELECT trên máy chủ chính."
+          - id: "B"
+            answer: "Bật Multi-AZ standby chỉ dành cho failover."
+            explanation: "Sai: bản standby trong cấu hình RDS Multi-AZ thông thường không nhận kết nối truy vấn đọc từ ứng dụng."
+          - id: "C"
+            answer: "Bật Performance Insights để theo dõi câu SQL."
+            explanation: "Sai: Performance Insights là công cụ quan sát và phân tích tải CSDL, tự nó không chia tải truy vấn SELECT sang máy khác."
+          - id: "D"
+            answer: "Tạo RDS Read Replica cho truy vấn chỉ đọc."
+            explanation: "Đúng: RDS Read Replica nhận bản sao bất đồng bộ từ máy chính và phục vụ riêng các truy vấn SELECT báo cáo, giúp giảm tải cho máy chính."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Ứng dụng đưa tác vụ vào Amazon SQS; muốn Lambda xử lý message theo lô mà không tự viết vòng lặp polling. Cần cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lambda event source mapping tới SQS."
+            explanation: "Đúng: event source mapping là tài nguyên do Lambda quản lý để tự động poll SQS theo batch, gọi hàm xử lý và xóa message khi thành công."
+          - id: "B"
+            answer: "S3 Event Notification gửi sự kiện từ bucket."
+            explanation: "Sai: S3 Event Notification chỉ phát sự kiện khi có thao tác trên đối tượng trong bucket S3, không đọc hàng đợi SQS."
+          - id: "C"
+            answer: "API Gateway tạo REST endpoint gọi trực tiếp."
+            explanation: "Sai: API Gateway tiếp nhận lời gọi HTTP đồng bộ từ client để kích hoạt Lambda, không tự poll thông điệp từ SQS."
+          - id: "D"
+            answer: "CloudFront Function chạy mỗi lần có request."
+            explanation: "Sai: CloudFront Function xử lý nhẹ HTTP request/response tại edge location, không tích hợp đọc batch từ hàng đợi SQS."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Đội bảo mật cần xác định danh tính nào đã gọi API thay đổi IAM policy trong tài khoản AWS. Nguồn sự kiện nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Amazon CloudWatch Metrics ghi mức sử dụng CPU."
+            explanation: "Sai: CloudWatch Metrics chỉ lưu chuỗi số liệu hiệu năng và vận hành tài nguyên, không ghi nhật ký danh tính người gọi API AWS."
+          - id: "B"
+            answer: "AWS Config ghi trạng thái cấu hình resource."
+            explanation: "Sai: AWS Config theo dõi lịch sử thay đổi cấu hình tài nguyên và đánh giá tuân thủ, nhưng nguồn ghi chính xác danh tính gọi API quản trị là CloudTrail."
+          - id: "C"
+            answer: "AWS CloudTrail ghi lịch sử lời gọi AWS API."
+            explanation: "Đúng: AWS CloudTrail ghi lại chi tiết từng lời gọi API trên tài khoản AWS gồm danh tính người gọi, thời gian, địa chỉ IP nguồn và tham số yêu cầu."
+          - id: "D"
+            answer: "VPC Flow Logs ghi luồng IP trong subnet."
+            explanation: "Sai: VPC Flow Logs ghi thông tin lưu lượng mạng IP ở mức ENI/subnet trong VPC, không ghi các lời gọi API quản trị IAM."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Bảo mật truy cập, mã hóa S3, tối ưu mạng và chi phí"
+    questions:
+      - index: 0
+        question: "Ứng dụng di động cần tải một ảnh lên đúng khóa đối tượng S3 trong 5 phút mà không có access key IAM dài hạn. Giải pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mở quyền PutObject công khai cho bucket."
+            explanation: "Sai: cho phép PutObject công khai khiến bất kỳ ai trên Internet cũng có thể tải tệp lên hoặc ghi đè dữ liệu trong bucket."
+          - id: "B"
+            answer: "Đưa access key IAM user vào ứng dụng."
+            explanation: "Sai: nhúng access key dài hạn vào ứng dụng di động rất dễ bị dịch ngược lấy cắp khóa và vi phạm yêu cầu không dùng khóa dài hạn."
+          - id: "C"
+            answer: "Cho phép mọi principal ghi vào prefix ảnh."
+            explanation: "Sai: cấp quyền ghi cho mọi principal vẫn tương đương mở công khai không kiểm soát, không giới hạn đúng khóa đối tượng và thời hạn 5 phút."
+          - id: "D"
+            answer: "Tạo S3 presigned PUT URL hết hạn 5 phút."
+            explanation: "Đúng: presigned PUT URL do backend có quyền cấp phát, giới hạn chính xác bucket, object key và tự hết hiệu lực sau 5 phút mà không lộ IAM key."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Dữ liệu trên S3 cần mã hóa lưu trữ và quản trị quyền sử dụng khóa cùng nhật ký khóa qua AWS KMS. Chọn cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SSE-S3 với khóa do S3 quản lý mặc định."
+            explanation: "Sai: SSE-S3 do Amazon S3 tự quản lý hoàn toàn vòng đời khóa, không cho phép kiểm soát chính sách khóa và theo dõi nhật ký dùng khóa trên AWS KMS."
+          - id: "B"
+            answer: "SSE-KMS với customer managed KMS key."
+            explanation: "Đúng: SSE-KMS sử dụng customer managed key trên AWS KMS cho phép đặt KMS key policy chi tiết, xoay vòng khóa chủ động và ghi nhật ký sử dụng khóa qua CloudTrail."
+          - id: "C"
+            answer: "SSE-C với khóa gửi trong mỗi yêu cầu."
+            explanation: "Sai: SSE-C yêu cầu client tự giữ và gửi khóa mã hóa trong từng HTTP header khi đọc/ghi, không quản trị quyền hay nhật ký khóa qua AWS KMS."
+          - id: "D"
+            answer: "TLS cho kết nối tải dữ liệu qua HTTPS."
+            explanation: "Sai: TLS chỉ mã hóa dữ liệu trên đường truyền giữa client và S3, không thực hiện mã hóa lưu trữ dữ liệu trên đĩa và không quản trị khóa KMS."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Doanh nghiệp muốn nhận email khi chi phí AWS ước tính trong tháng vượt ngưỡng đã đặt. Công cụ nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AWS Budgets tạo ngưỡng chi phí và cảnh báo."
+            explanation: "Đúng: AWS Budgets hỗ trợ đặt ngân sách tháng theo chi phí thực tế hoặc chi phí dự báo và tự động gửi email hoặc thông báo SNS khi vượt ngưỡng."
+          - id: "B"
+            answer: "AWS Cost Explorer xem biểu đồ chi tiêu."
+            explanation: "Sai: AWS Cost Explorer dùng để phân tích, trực quan hóa dữ liệu chi phí lịch sử và dự báo, không phải công cụ cấu hình ngưỡng cảnh báo email theo ngân sách."
+          - id: "C"
+            answer: "AWS Pricing Calculator ước tính trước khi dùng."
+            explanation: "Sai: AWS Pricing Calculator dùng để tính thử chi phí kiến trúc trước khi triển khai, không theo dõi hóa đơn phát sinh hằng tháng."
+          - id: "D"
+            answer: "Cost allocation tags phân loại khoản chi."
+            explanation: "Sai: tag phân bổ chi phí chỉ giúp gắn nhãn và nhóm chi tiêu trong báo cáo hóa đơn, không tự gửi email cảnh báo khi vượt ngưỡng ngân sách."
+        correctAnswerId: "A"
+      - index: 3
+        question: "EC2 trong private subnet phải đọc object S3 cùng Region và giảm phí truyền qua NAT Gateway. Cấu hình mạng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định tuyến S3 qua Internet Gateway mặc định."
+            explanation: "Sai: EC2 trong private subnet không có public IP nên không thể đi trực tiếp ra Internet Gateway để truy cập endpoint công khai của S3."
+          - id: "B"
+            answer: "Định tuyến S3 qua NAT Gateway trong subnet."
+            explanation: "Sai: đi qua NAT Gateway vẫn tính phí xử lý dữ liệu theo GB qua NAT Gateway, không giải quyết mục tiêu cắt giảm chi phí này."
+          - id: "C"
+            answer: "Tạo Gateway VPC Endpoint cho S3 và route table."
+            explanation: "Đúng: Gateway VPC Endpoint cho S3 giữ lưu lượng hoàn toàn trên mạng nội bộ AWS trong cùng Region và không tính phí xử lý dữ liệu theo GB như NAT Gateway."
+          - id: "D"
+            answer: "Tạo VPC Peering từ VPC đến dịch vụ S3."
+            explanation: "Sai: VPC Peering chỉ dùng để kết nối giữa các VPC với nhau, không dùng để nối trực tiếp từ VPC tới dịch vụ công khai như S3."
+        correctAnswerId: "C"

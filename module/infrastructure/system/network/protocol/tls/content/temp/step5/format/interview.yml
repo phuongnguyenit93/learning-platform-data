@@ -1,0 +1,850 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan giao thức TLS và phạm vi bảo vệ"
+    questions:
+      - index: 0
+        question: "TLS giải quyết những rủi ro nào khi ứng dụng trao đổi dữ liệu qua mạng không đáng tin cậy?"
+        knowledge: "Ba mối đe dọa trên mạng mở không tin cậy mà Transport Layer Security (TLS) xử lý: Eavesdropping (nghe lén trộm mật khẩu, token, dữ liệu nhạy cảm), Tampering (chèn, sửa đổi gói tin trên đường truyền bởi router hoặc Wi-Fi trung gian) và Impersonation / Man-in-the-Middle (giả mạo máy chủ đích để đánh lừa người dùng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt tính bí mật, toàn vẹn và xác thực trong một kết nối TLS bằng ví dụ nào?"
+        knowledge: "Ba thuộc tính bảo mật cốt lõi của TLS: Confidentiality (mã hóa nội dung khiến kẻ nghe lén chỉ thấy chuỗi byte vô nghĩa), Integrity (mã xác thực AEAD phát hiện mọi thay đổi dù chỉ 1 bit trên gói tin đang truyền và ngắt kết nối ngay) và Authentication (chứng chỉ X.509 kèm chữ ký số chứng minh máy chủ thực sự là tên miền người dùng muốn truy cập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "TLS nằm ở đâu trong luồng giao tiếp giữa HTTP, TCP và IP khi trình duyệt truy cập HTTPS?"
+        knowledge: "Vị trí của TLS trong ngăn xếp giao thức: hoạt động ngay phía trên tầng giao vận tin cậy TCP (sau khi hoàn tất TCP 3-way handshake, hoặc tích hợp trong QUIC trên UDP) và bọc bên dưới giao thức ứng dụng như HTTP, SMTP, gRPC; biến luồng byte rõ thành kênh truyền mã hóa trước khi giao thông điệp ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả vai trò của client, server và các tổ chức cấp chứng chỉ trong một phiên TLS như thế nào?"
+        knowledge: "Mô hình tin cậy ba bên trong PKI/TLS: Server nắm cặp khóa bất đối xứng và xuất trình chứng chỉ; Certificate Authority (CA) là bên thứ ba đáng tin cậy ký xác nhận danh tính gắn với khóa công khai của Server; Client kiểm tra chữ ký của chuỗi chứng chỉ dựa trên Root CA lưu sẵn trong Trust Store để quyết định tin cậy Server mà không cần quen biết trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao mã hóa dữ liệu không tự nó chứng minh được danh tính của máy chủ?"
+        knowledge: "Tách bạch Encryption và Authentication: hai bên hoàn toàn có thể chạy thuật toán trao đổi khóa (như Diffie-Hellman ẩn danh) để mã hóa kênh truyền chống kẻ thứ ba nghe lén, nhưng nếu thiếu bước xác thực danh tính bằng chứng chỉ hợp lệ, kẻ tấn công chủ động ở giữa (MitM) vẫn có thể tự bắt tay mã hóa hai đầu để đọc và sửa toàn bộ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh TLS với việc mã hóa dữ liệu tại nơi lưu trữ theo những mục tiêu bảo vệ nào?"
+        knowledge: "Phân biệt Encryption in Transit (TLS) với Encryption at Rest (mã hóa đĩa/DB/KMS): TLS chỉ bảo vệ dữ liệu trong lúc di chuyển giữa hai đầu kết nối; ngay khi dữ liệu tới điểm kết thúc TLS, nó được giải mã thành bản rõ trong bộ nhớ ứng dụng/proxy — do đó nếu kẻ tấn công đọc được đĩa hoặc dump DB vẫn cần lớp mã hóa lưu trữ riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt bảo vệ kênh truyền bằng TLS với xác thực người dùng ở tầng ứng dụng như thế nào?"
+        knowledge: "Hai lớp bảo mật bổ trợ ở hai tầng khác nhau: TLS bảo vệ đường ống truyền dẫn và mặc định chỉ xác thực danh tính máy chủ (trừ khi bật mTLS để xác thực dịch vụ/thiết bị); còn xác thực người dùng (OAuth2, OIDC, JWT, Session cookie) diễn ra bên trong đường ống TLS ở tầng ứng dụng để định danh người dùng cuối và phân quyền nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ nhận diện những giới hạn của TLS khi endpoint hoặc ứng dụng đã bị xâm nhập ra sao?"
+        knowledge: "Mô hình đe dọa ngoài phạm vi TLS: TLS bảo vệ đường truyền giữa hai điểm cuối nhưng không bảo vệ dữ liệu nếu chính thiết bị client nhiễm mã độc/keylogger, máy chủ bị chiếm quyền đọc RAM/private key, ứng dụng mắc lỗ hổng SQL Injection/XSS/SSRF, hoặc tồn tại proxy chặn giải mã SSL hợp pháp trong mạng nội bộ cài sẵn Root CA riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ mô tả các loại thông tin mà người quan sát mạng vẫn có thể suy ra dù nội dung kết nối được mã hóa như thế nào?"
+        knowledge: "Metadata vẫn lộ trên đường truyền TLS: địa chỉ IP nguồn/đích và cổng, tên miền đích gửi rõ trong trường SNI của ClientHello (trừ khi dùng ECH - Encrypted Client Hello), chuỗi chứng chỉ server trong TLS 1.2 (TLS 1.3 đã mã hóa phần Certificate), giao thức ALPN, kích thước và thời điểm các gói tin (traffic analysis)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích TLS hoạt động cùng các giao thức ứng dụng ngoài HTTPS trong những tình huống nào?"
+        knowledge: "Tính đa dụng của TLS (Implicit TLS vs Explicit STARTTLS): ngoài HTTPS (443), TLS còn bảo vệ kết nối cơ sở dữ liệu (PostgreSQL, MySQL, Redis TLS), gRPC/HTTP2, MQTT (IoT), LDAP (LDAPS), và email (SMTPS/IMAPS dùng cổng riêng ngay từ đầu hoặc nâng cấp qua lệnh STARTTLS trên kênh rõ ban đầu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cơ sở mật mã học: Đối xứng, Bất đối xứng và AEAD"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt mật mã đối xứng và bất đối xứng theo vai trò, chi phí và loại dữ liệu chúng xử lý ra sao?"
+        knowledge: "So sánh Symmetric (AES, ChaCha20: dùng chung một khóa bí mật, tốc độ rất cao tận dụng tập lệnh phần cứng AES-NI, mã hóa khối lượng dữ liệu lớn nhưng khó phân phối khóa trước qua mạng mở) và Asymmetric (RSA, ECDSA, ECDHE: cặp khóa công khai/riêng tư, tính toán chậm hơn hàng nghìn lần, phù hợp trao đổi khóa phiên và ký xác thực dữ liệu nhỏ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao TLS thường dùng mật mã bất đối xứng trong bắt tay và mật mã đối xứng cho dữ liệu ứng dụng?"
+        knowledge: "Kiến trúc mật mã lai (Hybrid Cryptography) của TLS: dùng mật mã bất đối xứng ở pha bắt tay để giải quyết bài toán xác thực danh tính (chữ ký số) và thiết lập bí mật chung qua mạng không tin cậy mà không cần chia sẻ trước khóa; sau đó dẫn xuất khóa phiên đối xứng (session key) dùng thuật toán AEAD tốc độ cao để mã hóa toàn bộ luồng dữ liệu ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả khóa công khai, khóa riêng và điều kiện để không làm lộ khóa riêng trong quá trình sử dụng như thế nào?"
+        knowledge: "Mối liên kết toán học giữa Public Key (công bố rộng rãi trong chứng chỉ X.509 để người khác mã hóa hoặc kiểm chứng chữ ký) và Private Key (bí mật tuyệt đối phía chủ sở hữu); nguyên tắc giữ an toàn khóa riêng gồm sinh khóa với entropy đủ mạnh, không nhúng vào source code/container image, phân quyền tệp chặt chẽ (0600) hoặc lưu trong HSM và tránh bị lộ qua core dump/Side-channel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng ví dụ nào để phân biệt mã hóa bằng khóa công khai với chữ ký số?"
+        knowledge: "Hai hướng sử dụng ngược nhau của mật mã bất đối xứng: Public-Key Encryption (ai cũng có thể dùng Public Key của người nhận để mã hóa thông điệp sao cho chỉ người giữ Private Key mới giải mã được -> bảo đảm bí mật); Digital Signature (người gửi dùng Private Key của mình ký lên giá trị băm thông điệp và bất kỳ ai có Public Key đều xác minh được nguồn gốc và tính toàn vẹn -> dùng trong chứng chỉ và CertificateVerify)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích hàm băm mật mã hỗ trợ kiểm tra tính toàn vẹn trong các cấu trúc của TLS như thế nào?"
+        knowledge: "Ứng dụng của Cryptographic Hash (SHA-256/SHA-384 — tính một chiều và kháng va chạm): rút gọn nội dung chứng chỉ trước khi CA ký số, tính Transcript Hash (tổng hợp toàn bộ các thông điệp handshake từ ClientHello trở đi để đưa vào CertificateVerify và Finished chống sửa đổi bắt tay), và làm nền cho HKDF dẫn xuất khóa phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt chữ ký số và mã xác thực thông điệp khi chứng minh nguồn gốc hoặc tính toàn vẹn dữ liệu ra sao?"
+        knowledge: "So sánh Digital Signature (dùng khóa bất đối xứng — bất kỳ bên thứ ba nào giữ khóa công khai đều kiểm chứng được nguồn gốc và mang tính chống chối bỏ non-repudiation, dùng cho handshake) với MAC / HMAC (dùng khóa đối xứng chia sẻ giữa hai bên — kiểm tra tính toàn vẹn rất nhanh ở pha truyền dữ liệu nhưng không chống chối bỏ trước bên thứ ba vì cả hai đều giữ cùng khóa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả vai trò của mã hóa có xác thực như AES-GCM hoặc ChaCha20-Poly1305 trong TLS như thế nào?"
+        knowledge: "Chuẩn AEAD (Authenticated Encryption with Associated Data) bắt buộc trong TLS 1.3 và ưu tiên trong TLS 1.2: vừa mã hóa bí mật bản rõ vừa sinh thẻ xác thực (authentication tag) bảo vệ cả phần dữ liệu mã hóa lẫn phần header đi kèm không mã hóa (Associated Data) trong một bước duy nhất, loại bỏ các lỗ hổng padding oracle như Lucky13/BEAST của chế độ AES-CBC cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích vì sao nonce phải được quản lý đúng cách khi dùng thuật toán mã hóa có xác thực?"
+        knowledge: "Yêu cầu bất biến của Nonce (Number Used Once) trong AES-GCM và ChaCha20-Poly1305: tuyệt đối không được dùng lặp lại cùng một cặp `(key, nonce)` cho hai bản ghi khác nhau; tái sử dụng nonce trong stream cipher/GCM sẽ làm lộ phép XOR giữa hai bản rõ và cho phép kẻ tấn công khôi phục khóa xác thực (GHASH key) để giả mạo gói tin tùy ý (TLS 1.3 tạo nonce tất định bằng cách XOR IV với số thứ tự record tăng dần)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Trao đổi khóa, Forward Secrecy và Cipher Suite"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả trao đổi khóa Diffie-Hellman và cách hai bên tạo bí mật chung qua đường truyền không an toàn như thế nào?"
+        knowledge: "Nguyên lý Diffie-Hellman / ECDHE: hai bên công khai tham số nhóm toán học (đường cong elliptic như X25519 hoặc P-256), mỗi bên tự sinh khóa bí mật tạm thời và gửi phần giá trị công khai (key share) cho nhau; dựa vào tính chất bài toán logarit rời rạc khó đảo ngược, hai bên tự tính ra đúng một bí mật chung (shared secret) mà kẻ nghe lén thấy mọi thông điệp trao đổi vẫn không tính ra được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt trao đổi khóa tạm thời và sử dụng khóa tĩnh xét theo khả năng bảo vệ các phiên cũ ra sao?"
+        knowledge: "So sánh Ephemeral Key Exchange (ECDHE/DHE — sinh cặp khóa mới ngắn hạn cho từng phiên rồi hủy ngay sau bắt tay) với Static Key Exchange (như RSA key transport trong TLS 1.2 cũ — client mã hóa Pre-Master Secret bằng khóa công khai tĩnh trong chứng chỉ server): ở khóa tĩnh, kẻ tấn công chỉ cần ghi âm lưu lượng mã hóa hôm nay và chờ đánh cắp private key của server trong tương lai là giải mã được toàn bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích forward secrecy giúp hạn chế hậu quả khi khóa riêng của máy chủ bị lộ sau một phiên kết nối như thế nào?"
+        knowledge: "Tính chất Perfect Forward Secrecy (PFS): nhờ sử dụng trao đổi khóa tạm thời (ECDHE), khóa riêng dài hạn của chứng chỉ server CHỈ dùng để ký xác thực phiên bắt tay chứ không tham gia tính toán hay vận chuyển khóa phiên đối xứng; do đó ngay cả khi private key của máy chủ bị rò rỉ sau này, kẻ tấn công cũng không thể giải mã lại dữ liệu các phiên quá khứ đã ghi lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá vai trò của nguồn sinh số ngẫu nhiên an toàn trong bắt tay và tạo khóa phiên ra sao?"
+        knowledge: "Tầm quan trọng của CSPRNG (Cryptographically Secure Pseudo-Random Number Generator): tạo `ClientHello.random`, `ServerHello.random`, khóa bí mật tạm thời ECDHE và khóa phiên/nonce; nếu nguồn entropy yếu hoặc có thể dự đoán (như VM mới khởi động thiếu entropy hoặc lỗi thư viện random), khóa phiên và chữ ký ECDSA có thể bị bẻ gãy hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích hệ quả của việc sử dụng bộ thuật toán yếu hoặc khóa quá ngắn đối với kết nối TLS như thế nào?"
+        knowledge: "Điểm yếu của mật mã lỗi thời: giao thức cũ (SSLv3, TLS 1.0/1.1), mã dòng/khối yếu (RC4, 3DES, DES, EXPORT, NULL), chế độ CBC dễ dính padding oracle, RSA key transport thiếu PFS, SHA-1 dễ va chạm chữ ký hay RSA < 2048-bit cho phép giải mã thụ động hoặc giả mạo chữ ký, đồng thời vi phạm các chuẩn tuân thủ như PCI-DSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả cách các bên thỏa thuận bộ thuật toán và phiên bản giao thức được hỗ trợ như thế nào?"
+        knowledge: "Cơ chế đàm phán tham số TLS: Client gửi danh sách các phiên bản (qua `supported_versions` trong TLS 1.3), danh sách `cipher_suites` và nhóm trao đổi khóa (`supported_groups`) sắp xếp theo thứ tự ưu tiên; Server đối chiếu năng lực của mình, chọn ra cấu hình mạnh nhất hai bên cùng hỗ trợ (thường ưu tiên theo thứ tự chính sách server) và công bố trong `ServerHello`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt khái niệm cipher suite giữa TLS 1.2 và TLS 1.3 khi đọc cấu hình kết nối ra sao?"
+        knowledge: "Khác biệt cấu trúc Cipher Suite: một cipher suite của TLS 1.2 (như `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`) gộp cả 4 yếu tố: thuật toán trao đổi khóa (ECDHE), thuật toán xác thực chứng chỉ (RSA/ECDSA), mã hóa khối/AEAD (AES-128-GCM) và hàm băm PRF (SHA256); trong khi TLS 1.3 loại bỏ toàn bộ tùy chọn yếu và tách riêng, nên tên cipher suite (như `TLS_AES_256_GCM_SHA384`) chỉ định nghĩa thuật toán AEAD + HKDF hash còn trao đổi khóa và chữ ký được đàm phán qua extension riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định yếu tố nào quyết định độ an toàn của phiên TLS ngoài độ dài khóa mã hóa?"
+        knowledge: "An toàn tổng thể của một phiên TLS vượt ngoài số bit khóa (128/256-bit): phụ thuộc vào phiên bản giao thức (TLS 1.3 vs 1.2), có Forward Secrecy (ECDHE) hay không, độ mạnh thuật toán chữ ký và băm của toàn bộ chuỗi chứng chỉ CA, chế độ AEAD với quản lý nonce chuẩn, tính toàn vẹn của bước xác minh hostname/chain và an toàn quản lý private key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chứng chỉ X.509, SAN và kiểm tra danh tính máy chủ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích chứng chỉ X.509 liên kết khóa công khai với danh tính máy chủ bằng cơ chế nào?"
+        knowledge: "Cấu trúc ràng buộc danh tính của X.509 Certificate: là một tệp dữ liệu chuẩn hóa chứa thông tin định danh chủ thể (tên miền/IP trong SAN), khóa công khai của chủ thể, thời hạn hiệu lực và mục đích sử dụng, được Tổ chức cấp chứng chỉ (CA) tính băm và ký số bằng Private Key của CA — bất kỳ chỉnh sửa nào làm sai lệch mối liên kết giữa tên miền và khóa công khai đều làm hỏng chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tìm các trường thông tin quan trọng nào khi đọc một chứng chỉ X.509?"
+        knowledge: "Các trường cốt lõi cần kiểm tra trong X.509: `Version` (v3), `Serial Number`, `Signature Algorithm` (SHA256withRSA/ECDSA), `Issuer` (CA đã ký), `Validity` (`Not Before` / `Not After`), `Subject` và quan trọng nhất là phần mở rộng `Subject Alternative Name (SAN)`, `Subject Public Key Info` (thuật toán và độ dài khóa), `Basic Constraints`, `Key Usage` / `Extended Key Usage` và `Authority Information Access (OCSP)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt Subject, Issuer và Subject Alternative Name trong quá trình xác thực máy chủ như thế nào?"
+        knowledge: "Vai trò từng trường định danh: `Issuer` xác định CA nào đã phát hành và ký chứng chỉ để tìm chứng chỉ cha khi dựng chuỗi tin cậy; `Subject` (chứa Common Name `CN`) là thông tin mô tả chủ thể theo lịch sử (hiện đại các trình duyệt và Go/Java mới bỏ qua CN khi xác thực hostname); còn `Subject Alternative Name (SAN)` là danh sách chính thức các DNS name và địa chỉ IP được phép đối chiếu khi xác thực danh tính máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá vai trò của SAN khi chứng chỉ được dùng cho nhiều tên DNS hoặc địa chỉ IP ra sao?"
+        knowledge: "Tính linh hoạt và chuẩn mực bắt buộc của SAN (X.509v3 extension): cho phép một chứng chỉ máy chủ hợp lệ cho nhiều tên miền khác nhau (multi-domain SAN như `example.com`, `www.example.com`, `api.example.com`) và cả địa chỉ IP trực tiếp (`IP Address: ...`); đồng thời là trường duy nhất được các client chuẩn hiện đại (RFC 6125 / CA/B Forum) chấp nhận khi kiểm tra hostname."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả cách client kiểm tra tên miền truy cập có khớp với chứng chỉ máy chủ như thế nào?"
+        knowledge: "Quy tắc Hostname Verification phía Client: đối chiếu tên miền trong URL/SNI với từng mục `DNS Name` (hoặc `IP Address` nếu kết nối trực tiếp bằng IP) trong danh sách SAN của Leaf Certificate; hỗ trợ so khớp chính xác hoặc wildcard ở nhãn trái nhất (ví dụ `*.example.com` khớp `api.example.com` nhưng KHÔNG khớp `example.com` hay `a.b.example.com`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích trường hợp chứng chỉ hợp lệ về chữ ký nhưng không đúng hostname mà ứng dụng đang kết nối ra sao?"
+        knowledge: "Nguyên nhân và rủi ro của Hostname Mismatch: chứng chỉ có chữ ký hợp lệ từ CA uy tín (ví dụ chứng chỉ của `other-site.com` hoặc thiếu `SAN` cho tên miền mới) nhưng không khớp với tên miền ứng dụng đang gọi — có thể do cấu hình sai virtual host/SNI trên proxy hoặc dấu hiệu MitM dùng chứng chỉ hợp lệ của miền khác; client chuẩn buộc phải từ chối kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích thời hạn Not Before và Not After ảnh hưởng đến quá trình kiểm tra chứng chỉ như thế nào?"
+        knowledge: "Kiểm tra cửa sổ thời gian hiệu lực (Validity Period): client so sánh đồng hồ UTC hiện tại của hệ thống với hai mốc `Not Before` và `Not After`; nếu thời gian hiện tại nằm ngoài khoảng này sẽ báo lỗi `Certificate Not Yet Valid` hoặc `Certificate Expired`, dù chữ ký và chuỗi CA hoàn toàn hợp lệ. Lưu ý rủi ro vòng đời chứng chỉ công cộng ngày càng ngắn đòi hỏi tự động hóa gia hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chuỗi tin cậy (Chain of Trust), Trust Store và thuộc tính chứng chỉ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt chứng chỉ máy chủ, chứng chỉ intermediate CA và root CA theo nhiệm vụ của từng loại ra sao?"
+        knowledge: "Kiến trúc phân cấp 3 tầng PKI: Root CA (tự ký, giữ khóa riêng ngoại tuyến cực kỳ bảo mật, phân phối sẵn trong Trust Store của OS/trình duyệt làm gốc neo tin cậy), Intermediate CA (được Root CA ký ủy quyền, trực tiếp ký phát hành chứng chỉ hằng ngày giúp cô lập rủi ro nếu bị lộ để không phải thu hồi Root CA), và Leaf / End-Entity Certificate (cấp cho máy chủ hoặc client cụ thể)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả cách một client xây dựng chuỗi chứng chỉ từ máy chủ đến trust anchor như thế nào?"
+        knowledge: "Thuật toán Path Building & Validation (RFC 5280): client nhận Leaf Cert và các Intermediate CA do server gửi trong handshake, ghép nối từng mắt xích dựa trên trường `Issuer` khớp với `Subject` (và `Authority Key Identifier` khớp `Subject Key Identifier`), xác minh chữ ký số ở mỗi bậc cho tới khi chạm tới một Root CA (hoặc Trust Anchor) nằm sẵn trong Trust Store cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định điều gì xảy ra khi server không gửi đủ chứng chỉ intermediate cần thiết ra sao?"
+        knowledge: "Sự cố Incomplete Certificate Chain: nếu server chỉ gửi Leaf Cert mà thiếu Intermediate CA, trình duyệt web đôi khi tự chữa cháy nhờ cache cũ hoặc tải qua trường AIA (Authority Information Access), nhưng các client nghiêm ngặt hơn như `curl`, Java, Go, Python hay thiết bị mobile sẽ thất bại ngay lập tức với lỗi không dựng được chuỗi tin cậy (`unable to get local issuer certificate` / `PKIX path building failed`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trust store ảnh hưởng như thế nào đến quyết định tin cậy chuỗi chứng chỉ của client?"
+        knowledge: "Vai trò của Trust Store (OS Root Store, Mozilla NSS, Java `cacerts`, file PEM tùy chỉnh): đây là danh sách các Root CA mặc định được tin cậy tuyệt đối; chứng chỉ server dù hợp lệ đến đâu cũng bị từ chối nếu Root CA phát hành không có trong Trust Store của client (thường gặp với Private CA nội bộ chưa nạp vào trust store của JVM/container), ngược lại bất kỳ CA nào lọt vào Trust Store đều có quyền ký cho mọi tên miền (trừ khi giới hạn Name Constraints)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt root CA được tin cậy với một chứng chỉ tự ký chưa được phê duyệt trong môi trường doanh nghiệp ra sao?"
+        knowledge: "Phân biệt Enterprise Private Root CA (được bộ phận an ninh quản trị chặt chẽ, lưu khóa bảo mật, ban hành qua MDM/Group Policy/Trust Store chuẩn hóa và chỉ dùng cấp cho Intermediate CA nội bộ) với một chứng chỉ tự ký (Self-Signed Leaf Cert) sinh tùy tiện trên server test — vốn không có quy trình thu hồi/kiểm soát và tạo thói quen nguy hiểm nếu bắt nhân viên bấm bỏ qua cảnh báo trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra các trường Key Usage và Extended Key Usage để xác định chứng chỉ có phù hợp mục đích TLS như thế nào?"
+        knowledge: "Ràng buộc mục đích sử dụng khóa trong X.509: `Key Usage` quy định thao tác mật mã cho phép (ví dụ `digitalSignature`, `keyEncipherment` cho leaf hoặc `keyCertSign`, `cRLSign` cho CA); `Extended Key Usage (EKU)` chỉ định ngữ cảnh giao thức như `serverAuth` (`1.3.6.1.5.5.7.3.1`) bắt buộc cho chứng chỉ máy chủ TLS và `clientAuth` (`1.3.6.1.5.5.7.3.2`) bắt buộc cho chứng chỉ client mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích ý nghĩa của Basic Constraints và giới hạn CA khi xác minh chuỗi chứng chỉ ra sao?"
+        knowledge: "Vai trò bảo vệ của phần mở rộng `Basic Constraints` (phải đánh dấu `critical`): chứa cờ `CA=TRUE` hoặc `CA=FALSE` cùng tùy chọn `pathlen` giới hạn số cấp Intermediate CA tối đa bên dưới; bảo đảm một chứng chỉ máy chủ thông thường (`CA=FALSE`) không thể bị lạm dụng để ký tạo chứng chỉ giả mạo cho tên miền khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá vai trò của chữ ký CA trong việc phát hiện chứng chỉ bị thay đổi nội dung như thế nào?"
+        knowledge: "Cơ chế chống giả mạo của CA Signature: chữ ký nằm ở cuối chứng chỉ X.509 được tạo từ khóa riêng của CA trên toàn bộ phần dữ liệu `TBSCertificate` (To-Be-Signed); nếu kẻ tấn công sửa dù chỉ một ký tự tên miền SAN, thời hạn hoặc thay khóa công khai trong chứng chỉ, quá trình băm lại và kiểm chứng bằng khóa công khai của CA sẽ thất bại lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra thuật toán chữ ký và độ dài khóa của chứng chỉ để nhận diện cấu hình yếu ra sao?"
+        knowledge: "Tiêu chuẩn tối thiểu cho chứng chỉ an toàn: kiểm tra trường `Signature Algorithm` phải từ SHA-256 trở lên (từ chối MD5 và SHA-1 vốn bị trình duyệt/OS chặn hoàn toàn), khóa công khai RSA tối thiểu 2048-bit (hoặc ECDSA P-256 / Ed25519), áp dụng kiểm tra trên TOÀN BỘ chuỗi từ Leaf đến Intermediate CA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt các chứng chỉ dùng wildcard với chứng chỉ liệt kê SAN theo phạm vi tên miền và rủi ro vận hành như thế nào?"
+        knowledge: "Đánh đổi Wildcard Certificate (`*.example.com`) vs Multi-SAN Certificate: Wildcard tiện lợi khi có nhiều subdomain cùng cấp thay đổi thường xuyên, nhưng mở rộng bán kính nổ (blast radius) — nếu một dịch vụ phụ bị lộ private key của wildcard cert thì kẻ tấn công có thể giả mạo mọi dịch vụ khác cùng cấp (bao gồm cả cổng thanh toán/đăng nhập), đồng thời chỉ khớp đúng 1 cấp con chứ không khớp nhiều cấp hay tên gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định khi nào chứng chỉ chứa IP cần thiết thay vì chỉ có DNS name ra sao?"
+        knowledge: "Ngữ cảnh dùng `IP Address` trong SAN: khi client kết nối trực tiếp tới địa chỉ IP (như giao tiếp nội bộ giữa node Kubernetes, thiết bị hạ tầng mạng, DNS-over-HTTPS tới `1.1.1.1` / `8.8.8.8` trước khi có DNS) vì hostname verification hiện đại sẽ đối chiếu giá trị IP kết nối vào mục IP SAN chứ không chấp nhận mục DNS SAN chứa chuỗi số IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Vòng đời chứng chỉ PKI, OCSP Stapling và Certificate Transparency"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích yêu cầu chứng minh quyền kiểm soát tên miền khi một CA cấp chứng chỉ máy chủ như thế nào?"
+        knowledge: "Cơ chế Domain Validation (DV) qua chuẩn ACME (như Let's Encrypt): trước khi CA ký phát hành chứng chỉ công cộng, người yêu cầu phải chứng minh thực sự kiểm soát tên miền bằng cách đặt token xác thực qua giao thức chuẩn như `HTTP-01` (phục vụ tệp tại `/.well-known/acme-challenge/`), `DNS-01` (tạo bản ghi TXT `_acme-challenge` — bắt buộc nếu xin wildcard) hoặc `TLS-ALPN-01`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả cách tạo khóa riêng và CSR, cùng những dữ liệu nào được đưa vào mỗi thành phần ra sao?"
+        knowledge: "Quy trình tạo Certificate Signing Request (CSR): máy chủ tự sinh cặp Private/Public Key tại chỗ (Private Key KHÔNG BAO GIỜ được gửi cho CA), sau đó đóng gói thông tin định danh (Subject, SANs), Public Key và dùng chính Private Key ký lên gói tin để tạo CSR chứng minh quyền sở hữu khóa (Proof of Possession) trước khi gửi CSR cho CA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý việc phát hành, phân phối, gia hạn và thu hồi chứng chỉ trong suốt vòng đời ứng dụng như thế nào?"
+        knowledge: "Quản trị vòng đời PKI (Certificate Lifecycle Management): tự động hóa cấp phát và gia hạn trước hạn (ví dụ khi còn 1/3 thời hạn qua ACME/cert-manager/Vault PKI), phân phối an toàn private key tới từng node mà không lưu trữ dài hạn trong Git, kiểm kê tập trung danh sách chứng chỉ đang dùng và có quy trình thu hồi khẩn cấp nếu lộ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt thu hồi chứng chỉ bằng CRL và kiểm tra trạng thái qua OCSP về phạm vi và khả năng vận hành ra sao?"
+        knowledge: "Hai cơ chế kiểm tra thu hồi (Certificate Revocation): CRL (Certificate Revocation List — CA xuất định kỳ một danh sách chứa toàn bộ serial bị thu hồi; tệp dễ phình to hàng MB gây chậm tải và có độ trễ cập nhật) và OCSP (Online Certificate Status Protocol — client hỏi trực tuyến theo từng serial nhận phản hồi ký số gọn nhẹ good/revoked, nhưng lại làm lộ lịch sử duyệt web cho CA và tăng độ trễ handshake)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá các giới hạn của việc kiểm tra trạng thái thu hồi khi dịch vụ OCSP không phản hồi như thế nào?"
+        knowledge: "Bài toán Soft-Fail vs Hard-Fail khi OCSP Responder sập hoặc bị chặn mạng: đa số trình duyệt/client mặc định chạy Soft-Fail (nếu không liên lạc được OCSP thì coi như vẫn hợp lệ để tránh sập diện rộng Internet — nhưng kẻ tấn công có thể chặn gói OCSP để dùng chứng chỉ đã thu hồi); còn Hard-Fail an toàn hơn nhưng biến máy chủ OCSP của CA thành điểm lỗi đơn làm gián đoạn dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích OCSP stapling giúp giảm phụ thuộc trực tiếp của client vào máy chủ OCSP ra sao?"
+        knowledge: "Cơ chế OCSP Stapling: thay vì để hàng triệu client tự gọi trực tiếp tới OCSP Responder của CA, chính máy chủ web định kỳ tự lấy phản hồi OCSP có chữ ký của CA (kèm hạn hiệu lực ngắn vài ngày) và đính kèm ('ghim') ngay vào thông điệp bắt tay TLS (CertificateStatus / extension trong TLS 1.3); giúp tăng tốc handshake, bảo vệ quyền riêng tư người dùng và loại bỏ điểm nghẽn kết nối tới CA lúc cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định Certificate Transparency có thể hỗ trợ phát hiện việc cấp chứng chỉ ngoài dự kiến như thế nào?"
+        knowledge: "Hệ thống Certificate Transparency (CT): mọi chứng chỉ TLS công cộng bắt buộc phải được ghi nhận vào các nhật ký công khai chỉ nối thêm (CT Logs) kèm dấu chứng nhận SCT (Signed Certificate Timestamp); chủ sở hữu tên miền có thể giám sát CT Logs để phát hiện tức thì nếu có CA nào bị xâm nhập hoặc cấp nhầm chứng chỉ trái phép cho tên miền của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xây dựng kế hoạch gia hạn chứng chỉ tự động để tránh dịch vụ ngừng hoạt động vì hết hạn ra sao?"
+        knowledge: "Tự động hóa gia hạn không gián đoạn (Zero-Downtime Auto-Renewal): dùng agent tự động (certbot, cert-manager, Vault Agent) gia hạn sớm (ví dụ còn 30% thời hạn), thực hiện reload cấu hình không rơi kết nối (graceful reload) của Nginx/Envoy/Java SSLContext, kết hợp hệ thống giám sát cảnh báo đa ngưỡng (30 ngày, 14 ngày, 7 ngày) kiểm tra trực tiếp chứng chỉ đang phục vụ trên cổng thực tế chứ không chỉ kiểm tra file trên đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quá trình TLS Handshake và Record Layer (TLS 1.2 / 1.3)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các giai đoạn chính của một TLS handshake từ khi client kết nối tới lúc trao đổi dữ liệu ứng dụng như thế nào?"
+        knowledge: "Ba pha logic của TLS Handshake: (1) Negotiation (trao đổi khả năng hỗ trợ qua ClientHello/ServerHello để chốt phiên bản, cipher suite và tham số trao đổi khóa); (2) Key Exchange & Authentication (thiết lập bí mật chung ECDHE, gửi chuỗi chứng chỉ và chữ ký xác thực danh tính); (3) Verification & Key Schedule (dẫn xuất khóa phiên, trao đổi thông điệp Finished xác thực toàn bộ transcript rồi chuyển sang truyền dữ liệu mã hóa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích thông điệp ClientHello cung cấp những khả năng và tham số quan trọng nào cho server?"
+        knowledge: "Nội dung cốt lõi của ClientHello: `client_random` (32 byte ngẫu nhiên chống replay), danh sách `cipher_suites`, các Extensions quan trọng gồm `server_name` (SNI để server chọn đúng chứng chỉ), `supported_versions` (chỉ định TLS 1.3/1.2), `supported_groups` và `signature_algorithms`, `ALPN`, cùng `key_share` chứa khóa công khai ECDHE dự đoán sẵn trong TLS 1.3."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả các lựa chọn mà server phản hồi để thống nhất phiên bản, khóa trao đổi và thuật toán bảo vệ như thế nào?"
+        knowledge: "Phản hồi đàm phán trong ServerHello: gửi `server_random` (trong TLS 1.3 nhúng thêm 8 byte cuối đánh dấu chống downgrade xuống TLS 1.2/1.1), chốt đúng một `cipher_suite` duy nhất, phiên bản TLS chính thức (qua extension `supported_versions`), và phần `key_share` ECDHE của server; từ thời điểm này trong TLS 1.3 toàn bộ các thông điệp bắt tay phía sau (EncryptedExtensions, Certificate, CertificateVerify, Finished) đều được mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích vai trò của key share trong quá trình bắt tay TLS 1.3 ra sao?"
+        knowledge: "Cơ chế tăng tốc của `key_share` trong TLS 1.3: thay vì phải chờ xem server chọn nhóm mật mã nào rồi mới gửi khóa công khai ECDHE (mất thêm 1 RTT như TLS 1.2), client chủ động đoán nhóm phổ biến nhất (như X25519) và đính kèm sẵn khóa công khai tạm thời ngay trong `ClientHello`; nhờ đó server tính được ngay bí mật chung sau khi nhận `ClientHello` và rút gọn toàn bộ bắt tay xuống còn 1-RTT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định HelloRetryRequest xuất hiện trong trường hợp nào và ảnh hưởng đến độ trễ bắt tay ra sao?"
+        knowledge: "Cơ chế fallback `HelloRetryRequest` (HRR) trong TLS 1.3: xảy ra khi `key_share` mà client đoán trước trong `ClientHello` không nằm trong nhóm mà server chấp nhận (dù có nằm trong `supported_groups`); server gửi HRR yêu cầu client gửi lại `ClientHello` thứ hai với đúng `key_share` của nhóm được chọn — làm bắt tay tăng thêm 1 RTT thành 2-RTT thay vì 1-RTT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt cách TLS 1.2 và TLS 1.3 xác thực server và thiết lập khóa phiên như thế nào?"
+        knowledge: "Cải tiến kiến trúc TLS 1.3 so với TLS 1.2: TLS 1.2 mất 2-RTT (ClientHello -> ServerHello/Certificate/ServerKeyExchange -> ClientKeyExchange/ChangeCipherSpec/Finished -> Server Finished) và gửi chứng chỉ ở dạng rõ; TLS 1.3 mất 1-RTT nhờ gộp `key_share` vào ClientHello, loại bỏ toàn bộ thuật toán không PFS/yếu, mã hóa phần `Certificate` bảo vệ quyền riêng tư và cho phép client gửi dữ liệu ứng dụng ngay sau thông điệp `Finished` của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích vai trò của chuỗi chứng chỉ máy chủ trong handshake TLS như thế nào?"
+        knowledge: "Vai trò thông điệp `Certificate` trong handshake: server gửi Leaf Certificate kèm theo các Intermediate CA Certificate cần thiết theo đúng thứ tự nối tiếp để client dựng được chuỗi tin cậy tới Root CA trong Trust Store cục bộ; lưu ý trong TLS 1.3 thông điệp này đã được mã hóa bằng handshake traffic key nên người quan sát mạng không nhìn thấy danh tính chứng chỉ server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả cách CertificateVerify hỗ trợ chứng minh phía gửi sở hữu khóa riêng tương ứng với chứng chỉ ra sao?"
+        knowledge: "Chống giả mạo chứng chỉ qua `CertificateVerify`: gửi chứng chỉ công cộng không chứng minh người gửi sở hữu nó; bên gửi (server hoặc client trong mTLS) phải dùng Private Key tương ứng ký số lên chuỗi băm toàn bộ lịch sử handshake trước đó (`Transcript-Hash`) kèm ngữ cảnh định danh rõ ràng, giúp bên nhận dùng Public Key trong chứng chỉ kiểm chứng thực sự đang nói chuyện với chủ nhân khóa riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích thông điệp Finished kiểm chứng tính toàn vẹn của transcript bắt tay như thế nào?"
+        knowledge: "Vai trò kết thúc bắt tay của `Finished`: chứa mã MAC (HMAC trên `Transcript-Hash` của toàn bộ thông điệp handshake dùng khóa dẫn xuất từ bí mật chung); khi hai bên gửi và kiểm chứng thành công thông điệp `Finished` của nhau, cả hai chắc chắn rằng (1) đã dẫn xuất cùng một khóa phiên và (2) không có kẻ MitM nào chỉnh sửa danh sách cipher suite, phiên bản hay bất kỳ byte nào trong quá trình đàm phán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ nhận diện thời điểm dữ liệu ứng dụng bắt đầu được bảo vệ trong một kết nối TLS 1.3 như thế nào?"
+        knowledge: "Phân tách khóa theo giai đoạn trong TLS 1.3 Key Schedule: sau ServerHello có `Handshake Traffic Keys` để mã hóa các thông điệp bắt tay phía sau; chỉ sau khi server gửi `Finished` (và client gửi `Finished` xong) mới chuyển sang `Application Traffic Keys` để mã hóa dữ liệu tầng ứng dụng (HTTP); ngoại lệ duy nhất là dữ liệu `0-RTT early data` gửi kèm ngay ClientHello bằng PSK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ mô tả cách TLS record layer đóng gói, bảo vệ và truyền dữ liệu sau khi handshake hoàn tất ra sao?"
+        knowledge: "Hoạt động của TLS Record Protocol: chia luồng dữ liệu ứng dụng thành từng bản ghi (tối đa 16 KB bản rõ), nén (đã bỏ từ TLS 1.3 do lỗ hổng CRIME), gắn ContentType thực (ẩn bên trong bản mã TLS 1.3 và dùng record header ngoài cố định là Application Data 0x17), tính nonce duy nhất từ IV XOR sequence number, rồi mã hóa AEAD sinh ciphertext + authentication tag và đóng gói gửi qua TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Session Resumption, 0-RTT, SNI, ALPN và chống Downgrade"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá chi phí bắt tay đầy đủ đối với dịch vụ có nhiều kết nối ngắn như thế nào?"
+        knowledge: "Gánh nặng của Full TLS Handshake lặp lại: tiêu tốn độ trễ mạng (1-2 RTT cho TLS cộng thêm 1 RTT TCP trước khi truyền được dữ liệu) và tiêu tốn CPU đáng kể cho phép toán bất đối xứng (ký số RSA/ECDSA và ECDHE) ở phía máy chủ; với ứng dụng mobile hoặc microservice mở kết nối ngắn liên tục sẽ làm tăng vọt thời gian phản hồi và chi phí CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích TLS session resumption khác một lần bắt tay đầy đủ về mục đích và yêu cầu bảo mật ra sao?"
+        knowledge: "Cơ chế TLS Session Resumption (Session ID / Session Ticket trong TLS 1.2 và PSK Ticket `NewSessionTicket` trong TLS 1.3): tái sử dụng bí mật chia sẻ (PSK) từ phiên trước để bỏ qua bước xác thực chứng chỉ nặng nề, chỉ giữ trao đổi khóa ECDHE (psk_dhe_ke) để vẫn bảo đảm Forward Secrecy; yêu cầu bảo mật cốt lõi là phải xoay vòng định kỳ Ticket Encryption Key (STEKey) và giới hạn thời gian sống ticket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định các điều kiện cần để session ticket hoặc cơ chế tái sử dụng phiên hoạt động an toàn như thế nào?"
+        knowledge: "Bảo mật vận hành Session Ticket: đồng bộ khóa mã hóa Session Ticket (STEKey) an toàn giữa các node sau Load Balancer để client quay lại node khác vẫn resume được; xoay vòng STEKey thường xuyên (ví dụ mỗi vài giờ) và xóa khóa cũ để không phá vỡ Forward Secrecy dài hạn; dùng cơ chế trao đổi kèm ECDHE (`psk_dhe_ke`) và giới hạn lifetime ticket ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích lợi ích độ trễ và rủi ro replay của 0-RTT data trong TLS 1.3 ra sao?"
+        knowledge: "Đánh đổi của `0-RTT Early Data` (RFC 8446): cho phép client gửi luôn dữ liệu ứng dụng (như HTTP GET) được mã hóa bằng khóa PSK từ phiên trước ngay trong gói `ClientHello` đầu tiên (0 round-trip chờ); nhưng vì server chưa tham gia đóng góp tính ngẫu nhiên (`server_random`) vào khóa này nên gói `0-RTT` có thể bị kẻ tấn công bắt và phát lại (Replay Attack) nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những loại request nào bạn sẽ loại khỏi 0-RTT để tránh tác động nghiệp vụ do replay, và vì sao?"
+        knowledge: "Quy tắc an toàn cho 0-RTT: CHỈ chấp nhận cho các thao tác hoàn toàn Idempotent và Read-only không gây thay đổi trạng thái hay side-effect (như HTTP GET trang tĩnh); TUYỆT ĐỐI loại trừ hoặc từ chối (trả HTTP `425 Too Early` hoặc tắt hẳn 0-RTT ở server) đối với mọi thao tác POST/PUT/DELETE, chuyển khoản, đặt hàng, thay đổi mật khẩu vì bị replay sẽ lặp giao dịch ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả vai trò của SNI khi nhiều tên miền dùng chung một địa chỉ IP và cổng TLS ra sao?"
+        knowledge: "Chức năng của Server Name Indication (SNI — extension `server_name`): vì quá trình chọn chứng chỉ diễn ra trong TLS Handshake TRƯỚC khi server nhận được HTTP `Host` header (vốn đã được mã hóa), client phải gửi tên miền muốn kết nối qua trường SNI ngay trong `ClientHello` ở dạng rõ để reverse proxy/load balancer chọn đúng Leaf Certificate và cấu hình virtual host trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt SNI với bước kiểm tra hostname trên chứng chỉ trong xác thực máy chủ như thế nào?"
+        knowledge: "Hai bước bổ trợ ở hai phía khác nhau: SNI là gợi ý do client gửi ĐI trong `ClientHello` giúp server biết chọn chứng chỉ nào (nếu thiếu SNI, server trả về default cert); còn Hostname Verification là bước client kiểm tra LẠI tên miền mình muốn gọi có thực sự nằm trong danh sách `SAN` của chứng chỉ server vừa gửi về hay không — tránh bị đánh tráo chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích ALPN giúp client và server chọn giao thức ứng dụng như HTTP/2 hoặc HTTP/1.1 ra sao?"
+        knowledge: "Cơ chế Application-Layer Protocol Negotiation (ALPN — RFC 7301): client gửi danh sách giao thức tầng 7 hỗ trợ (ví dụ `['h2', 'http/1.1']`) trong extension của `ClientHello`, server chọn một giao thức (ví dụ `'h2'`) phản hồi trong handshake (`ServerHello` ở TLS 1.2 hoặc `EncryptedExtensions` ở TLS 1.3); giúp đàm phán xong HTTP/2 hoặc gRPC ngay trong bắt tay TLS mà không tốn thêm RTT nâng cấp sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định một lỗi cấu hình ALPN có thể ảnh hưởng việc đàm phán giao thức ứng dụng như thế nào?"
+        knowledge: "Lỗi thường gặp với ALPN: kết nối gRPC (bắt buộc HTTP/2 qua ALPN `'h2'`) thất bại nếu Load Balancer hoặc Proxy chỉ bật `'http/1.1'` trong cấu hình ALPN hoặc không hỗ trợ ALPN khiến client fallback về HTTP/1.1 rồi lỗi framing; hoặc proxy quảng bá `'h2'` ra ngoài nhưng backend không hỗ trợ, gây lỗi giao thức sau khi TLS bắt tay thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô tả sự khác nhau giữa TLS chạy trực tiếp trên TCP và QUIC sử dụng TLS 1.3 cho bắt tay như thế nào?"
+        knowledge: "So sánh TLS-over-TCP với QUIC (RFC 9001): TLS trên TCP phải chạy tuần tự TCP 3-way handshake xong mới tới TLS handshake (tổng 2-3 RTT) và chịu Head-of-Line Blocking ở tầng TCP cho mọi HTTP/2 stream; trong khi QUIC chạy trên UDP và nhúng thẳng thông điệp bắt tay TLS 1.3 vào khung CRYPTO của gói QUIC đầu tiên — hoàn tất cả thiết lập kết nối lẫn mã hóa chỉ trong 1 RTT (hoặc 0-RTT) và độc lập giữa các stream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích vì sao TLS downgrade cần được phòng tránh khi hai bên có hỗ trợ những phiên bản giao thức khác nhau?"
+        knowledge: "Cơ chế phòng chống Downgrade Attack (ví dụ tấn công POODLE hoặc hạ cấp xuống TLS 1.0/cipher yếu): nếu kẻ MitM sửa `ClientHello` ép hai bên dùng phiên bản thấp hơn khả năng thật; TLS 1.3 và TLS 1.2 chuẩn chống lại bằng cơ chế đánh dấu bit đặc biệt vào 8 byte cuối của `ServerHello.random` (sentinel downgrade protection) và xác thực toàn bộ transcript trong thông điệp `Finished` (cùng TLS_FALLBACK_SCSV)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra bằng cách nào để máy chủ chỉ cho phép những phiên bản TLS đang được chính sách bảo mật phê duyệt?"
+        knowledge: "Kiểm chứng cấu hình phiên bản TLS được bật: dùng `openssl s_client` ép từng phiên bản (`-tls1`, `-tls1_1`, `-tls1_2`, `-tls1_3`) hoặc công cụ quét tự động (`testssl.sh`, `nmap --script ssl-enum-ciphers`) xác nhận máy chủ chủ động từ chối (handshake alert) đối với SSLv3, TLS 1.0, TLS 1.1 và các cipher suite yếu, chỉ chấp nhận TLS 1.2+ (khuyến nghị TLS 1.3)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Xác thực hai chiều (mTLS) và kết thúc TLS tại Proxy/Gateway"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mTLS bổ sung bước xác thực nào so với TLS chỉ xác thực máy chủ?"
+        knowledge: "Cơ chế Mutual TLS (mTLS): ngoài bước thông thường là Client xác thực chứng chỉ của Server, mTLS bổ sung chiều ngược lại — Server gửi `CertificateRequest` yêu cầu Client xuất trình chứng chỉ X.509 của chính Client kèm `CertificateVerify` (ký bằng private key của client) để Server xác thực danh tính Client trước khi hoàn tất bắt tay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả quá trình server yêu cầu và xác minh chứng chỉ client trong một phiên mTLS ra sao?"
+        knowledge: "Luồng xác thực Client trong mTLS: Server gửi thông điệp `CertificateRequest` kèm danh sách các CA được phép (`certificate_authorities`) -> Client chọn chứng chỉ khớp cặp CA và có EKU `clientAuth`, gửi lên kèm `CertificateVerify` (chữ ký trên transcript) -> Server kiểm tra chuỗi tin cậy với Trust Store riêng của server, kiểm tra hạn, trạng thái thu hồi, EKU và xác minh chữ ký `CertificateVerify`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt định danh thiết bị hoặc dịch vụ bằng chứng chỉ client với phân quyền truy cập tài nguyên như thế nào?"
+        knowledge: "Tách biệt Authentication (mTLS xác nhận dịch vụ/thiết bị thực sự là `service-orders` qua chứng chỉ hợp lệ) với Authorization (kiểm tra xem `service-orders` có quyền gọi endpoint `POST /payments` hay không); tránh sai lầm cứ có chứng chỉ hợp lệ ký bởi chung CA là được phép gọi mọi API trên máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng chính sách tin cậy CA khi nhiều dịch vụ nội bộ xác thực nhau bằng mTLS ra sao?"
+        knowledge: "Thiết kế PKI nội bộ cho mTLS: tuyệt đối KHÔNG dùng chung Public CA (vì ai trên Internet xin được cert của Let's Encrypt cũng vượt qua được kiểm tra CA nếu thiếu kiểm tra danh tính chi tiết); dựng Private Root/Intermediate CA chuyên biệt cho nội bộ (hoặc phân tách CA theo từng cụm/môi trường dev vs prod) và kết hợp kiểm tra chặt danh tính SAN/SPIFFE ID chứ không chỉ tin cậy CA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn khi nào dùng mTLS trong kết nối giữa microservice, proxy hoặc API nội bộ theo tiêu chí nào?"
+        knowledge: "Ngữ cảnh áp dụng mTLS hiệu quả: giao tiếp East-West giữa các microservice theo mô hình Zero-Trust, kết nối B2B giữa đối tác ngân hàng/webhook nhạy cảm, và xác thực thiết bị IoT/workstation doanh nghiệp; cân nhắc chi phí quản trị cấp phát và xoay vòng chứng chỉ (thường tự động hóa qua Service Mesh như Istio/Linkerd hoặc SPIFFE/SPIRE)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý vòng đời chứng chỉ client khi một thiết bị bị thay thế hoặc một service bị thu hồi quyền như thế nào?"
+        knowledge: "Chiến lược thu hồi quyền chứng chỉ Client: sử dụng chứng chỉ ngắn hạn (short-lived certificates chỉ vài giờ hoặc vài ngày tự động cấp lại qua workload identity như SPIRE/Vault để khi thu hồi quyền cấp phát thì cert tự hết hạn nhanh), kết hợp kiểm tra CRL/OCSP ở tầng proxy/server hoặc duy trì danh sách chặn (deny-list) theo fingerprint/serial và xóa định danh khỏi bảng phân quyền ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm chứng chứng chỉ client có đúng mục đích client authentication và danh tính được kỳ vọng ra sao?"
+        knowledge: "Kiểm tra kép ở Server nhận mTLS: xác minh thuộc tính `Extended Key Usage` phải chứa `TLS Web Client Authentication` (`id-kp-clientAuth`), và trích xuất định danh cụ thể từ trường `SAN` (URI SPIFFE ID, DNS hoặc Subject CN/serial chuẩn hóa) đối chiếu với whitelist/policy được phép thay vì chỉ kiểm tra chữ ký CA chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chẩn đoán trường hợp server yêu cầu chứng chỉ client nhưng client không gửi chứng chỉ phù hợp như thế nào?"
+        knowledge: "Nguyên nhân lỗi Client không gửi Cert trong mTLS: CA ký chứng chỉ client không nằm trong danh sách `certificate_authorities` mà server gửi trong `CertificateRequest` (khiến client tự lọc bỏ không gửi cert nào), chứng chỉ client thiếu EKU `clientAuth`, keystore của client cấu hình sai mật khẩu/đường dẫn/alias hoặc server báo alert `certificate_required` / `bad_certificate`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá sự khác nhau giữa trust store của client và trust store của server trong mTLS như thế nào?"
+        knowledge: "Phân biệt hai Trust Store đối xứng trong mTLS: Client Trust Store chứa các Root/Intermediate CA dùng để xác minh chứng chỉ của Server (có thể là Public CA khi gọi ra ngoài hoặc Private CA khi gọi nội bộ); còn Server Trust Store chứa CHỈ những CA được phép phát hành chứng chỉ Client cho phép kết nối vào — hai tập CA này hoàn toàn độc lập và không nên gộp bừa bãi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích cách ánh xạ danh tính chứng chỉ mTLS sang tài khoản và chính sách ủy quyền ở tầng ứng dụng ra sao?"
+        knowledge: "Ánh xạ Identity -> Principal trong ứng dụng: trích xuất trường định danh bất biến từ chứng chỉ đã xác thực (như SAN URI `spiffe://...`, SAN DNS, Subject DN chuẩn hóa hoặc cert thumbprint), chuyển thành đối tượng Principal/Claims trong Security Context (như Spring Security `x509()`) rồi đối chiếu với bảng phân quyền RBAC/ABAC của dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế cơ chế xoay vòng chứng chỉ mTLS để các phiên bản dịch vụ cũ và mới có thể chuyển tiếp an toàn như thế nào?"
+        knowledge: "Xoay vòng CA/Cert không gián đoạn (Zero-Downtime CA Rotation): thực hiện theo 3 bước chuyển tiếp — (1) thêm CA mới vào Trust Store của cả hai đầu trong khi vẫn giữ CA cũ song song; (2) phát hành và reload chứng chỉ leaf mới ký bởi CA mới cho từng dịch vụ; (3) sau khi mọi kết nối cũ đã chuyển sang cert mới mới gỡ CA cũ khỏi Trust Store."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ cân nhắc cách xử lý mTLS khi lưu lượng đi qua API gateway hoặc service mesh như thế nào?"
+        knowledge: "Vai trò của Sidecar Proxy / API Gateway trong mTLS: trong Service Mesh (Envoy/Istio), sidecar proxy tự động chặn mọi lưu lượng ra/vào pod để bắt tay mTLS, quản lý xoay vòng cert ngắn hạn tự động và ép chính sách ủy quyền tầng L7 mà code ứng dụng không cần tự cấu hình Keystore/Truststore; còn với API Gateway biên cần quyết định kết thúc mTLS tại gateway hay passthrough vào trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân tích vị trí kết thúc TLS tại load balancer hoặc reverse proxy và đoạn đường truyền tiếp theo cần được bảo vệ ra sao?"
+        knowledge: "TLS Termination vs Re-encryption (End-to-End TLS): kết thúc TLS tại Load Balancer giúp giảm tải CPU cho backend, hỗ trợ định tuyến L7/WAF/caching; nhưng nếu đoạn mạng từ LB tới backend là plaintext thì vẫn có rủi ro nghe lén nội bộ trong VPC dùng chung; ở môi trường bảo mật cao/Zero-Trust phải bật TLS Re-encryption (hoặc mTLS) cho chặng nội bộ từ LB tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ lựa chọn giữa TLS passthrough và TLS termination tại proxy theo yêu cầu quan sát, định tuyến và bảo mật như thế nào?"
+        knowledge: "Đánh đổi TLS Passthrough vs TLS Termination: Passthrough (LB chuyển tiếp nguyên luồng TCP mã hóa dựa vào SNI mà không giải mã) giữ bảo mật đầu-cuối tuyệt đối tới ứng dụng (bắt buộc nếu ứng dụng tự xử lý mTLS trực tiếp), nhưng proxy không thể đọc HTTP header/path để định tuyến hay áp WAF/rate-limit L7; Termination giải mã tại proxy để định tuyến L7 và quan sát nhưng đòi hỏi proxy giữ private key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ bảo đảm các header định danh client chỉ được tin cậy từ proxy đã được xác thực và kiểm soát như thế nào?"
+        knowledge: "Chống giả mạo Header định danh khi proxy terminate mTLS (ví dụ `X-SSL-Client-Cert`, `X-Forwarded-Client-Cert`): nếu backend tin cậy thẳng header này thì kẻ tấn công gọi trực tiếp tới backend hoặc chèn header từ ngoài vào sẽ mạo danh được; bắt buộc proxy phải xóa/ghi đè mọi header đó từ client ngoài, đồng thời backend phải xác thực kết nối thực sự đến từ proxy tin cậy (qua mTLS nội bộ hoặc mạng cô lập chặt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản lý Private Key, Keystore/Truststore và xoay vòng chứng chỉ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức quyền truy cập private key trên máy chủ theo nguyên tắc tối thiểu quyền ra sao?"
+        knowledge: "Bảo vệ Private Key trên hệ điều hành: lưu tệp key ở thư mục chuyên biệt với quyền sở hữu thuộc đúng tài khoản hệ thống chạy dịch vụ (hoặc root đọc lúc khởi động rồi hạ quyền tiến trình như Nginx), quyền tệp `0600` (hoặc `0400`), tuyệt đối không cấp quyền đọc cho `other/world`, không đưa vào Git và tránh gắn lên volume chia sẻ rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá khi nào cần dùng HSM hoặc dịch vụ quản lý khóa để tránh xuất khóa riêng ra máy chủ ứng dụng như thế nào?"
+        knowledge: "Khi nào cần HSM / Cloud KMS / Keyless TLS: đối với Root CA, Intermediate CA hoặc chứng chỉ máy chủ hệ thống tài chính/tuân thủ PCI-DSS, sử dụng Hardware Security Module (HSM) bảo đảm khóa riêng không bao giờ rời khỏi phần cứng chống xâm nhập (ứng dụng gửi digest sang HSM nhờ ký); hoặc dùng kiến trúc quản lý chứng chỉ động qua Vault/Cloud ACM cấp cert ngắn hạn mà không lưu file key tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng quy trình xoay vòng khóa riêng khi phát hiện nghi ngờ rò rỉ hoặc bị sao chép như thế nào?"
+        knowledge: "Quy trình xoay vòng khẩn cấp (Key Compromise Rotation): (1) sinh cặp Private/Public Key hoàn toàn mới (tuyệt đối không tái sử dụng key cũ khi gia hạn); (2) xin cấp chứng chỉ mới từ CSR mới; (3) triển khai đồng thời lên toàn bộ server/LB và chuyển đổi lưu lượng; (4) ngay lập tức gửi yêu cầu Thu hồi (Revoke) chứng chỉ cũ tới CA với lý do `keyCompromise` và kiểm tra xem OCSP/CRL đã cập nhật chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt lưu trữ certificate chain, private key và trust store trên server để tránh cấu hình sai ra sao?"
+        knowledge: "Phân định rõ vai trò ba nhóm tệp cấu hình TLS trên máy chủ: Certificate Chain (tệp công khai chứa Leaf Cert ghép nối theo thứ tự với các Intermediate CA — gửi cho đối tác, không cần đưa Root CA vào); Private Key (bí mật tuyệt đối, chỉ dùng để giải mã/ký phía mình — luôn đi cặp với Leaf Cert); và Trust Store (chứa các Root/Intermediate CA mà mình tin tưởng dùng để xác minh chứng chỉ của ĐỐI TÁC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng các định dạng PEM, DER, PKCS#12 và JKS trong những tình huống tích hợp nào?"
+        knowledge: "Hệ sinh thái các định dạng tệp chứng chỉ: PEM (văn bản Base64 bọc bởi `-----BEGIN ...-----`, phổ biến nhất trên Linux, Nginx, Go, Python, OpenSSL); DER (định dạng nhị phân của X.509 hay dùng trên Windows hoặc thiết bị nhúng); PKCS#12 (`.p12`/`.pfx` — tệp nhị phân đóng gói chung cả Private Key + Certificate Chain có mã hóa mật khẩu, chuẩn khuyến nghị hiện đại); và JKS (định dạng độc quyền cũ của Java, hiện đã chuyển sang chuẩn PKCS#12)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cấu hình ứng dụng Java truy cập keystore và truststore mà không đưa mật khẩu vào mã nguồn ra sao?"
+        knowledge: "Cấu hình SSLContext/Spring Boot an toàn trong Java: dùng định dạng PKCS#12 (`.p12`) hoặc PEM trực tiếp (Spring Boot `ssl.bundle`), truyền đường dẫn tệp và mật khẩu thông qua biến môi trường/Secret Manager/Kubernetes Secret mount file thay vì commit vào `application.yml` hay Git; kiểm soát rõ sự tách biệt giữa `key-store` (chứng chỉ danh tính của app) và `trust-store` (các CA mà app tin cậy khi gọi ra ngoài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát việc thay chứng chỉ đang chạy mà không làm gián đoạn các kết nối mới và các kết nối đang hoạt động như thế nào?"
+        knowledge: "Hot-Reload chứng chỉ không downtime: với Nginx/Envoy sử dụng graceful reload (worker mới nạp cert mới nhận kết nối mới, worker cũ xử lý nốt kết nối đang mở rồi mới tắt); với ứng dụng Java (Spring Boot SSL Bundles / custom `X509ExtendedKeyManager` + file watcher) nạp lại `SSLContext` động trong bộ nhớ mà không cần restart JVM; luôn xác minh cặp key+cert mới khớp nhau trước khi tráo file nguyên tử (atomic symlink swap)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá giới hạn phân quyền và bảo vệ private key khi nhiều ứng dụng trên cùng máy chủ chia sẻ tài nguyên như thế nào?"
+        knowledge: "Rủi ro chia sẻ máy chủ cho nhiều tiến trình: nếu các ứng dụng chạy chung một OS user hoặc cùng đọc một tệp private key (ví dụ cert wildcard chung), một lỗ hổng RCE/Path Traversal ở ứng dụng phụ sẽ làm lộ khóa của toàn bộ ứng dụng khác. Cần tách user hệ điều hành riêng, cô lập container/namespace, cấp chứng chỉ riêng từng dịch vụ hoặc dùng proxy biên chuyên biệt giữ key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế cảnh báo trước khi chứng chỉ hoặc chuỗi intermediate hết hạn dựa trên thông tin nào?"
+        knowledge: "Giám sát hạn chứng chỉ đầu cuối (End-to-End Expiry Monitoring): đặt probe chủ động (như Prometheus Blackbox Exporter) kết nối thẳng tới endpoint TLS thực tế (có truyền đúng SNI) để đọc ngày `Not After` của TOÀN BỘ chuỗi chứng chỉ (cả Leaf lẫn Intermediate CA đang được phục vụ — tránh trường hợp file trên đĩa đã gia hạn nhưng server chưa reload), kết hợp cảnh báo đa mức (30d, 14d, 3d)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Chính sách cấu hình TLS an toàn và phòng tránh thiết lập yếu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao việc tắt hostname verification làm suy yếu xác thực máy chủ dù kết nối vẫn mã hóa?"
+        knowledge: "Lỗ hổng tắt kiểm tra tên miền (Hostname Verification Disabled): kẻ tấn công chỉ cần đăng ký một tên miền bất kỳ của riêng hắn (`attacker.com`), xin chứng chỉ hợp lệ hoàn toàn miễn phí từ Let's Encrypt rồi thực hiện Man-in-the-Middle chặn kết nối tới `bank.com` và đưa ra chứng chỉ của `attacker.com`; nếu client tắt hostname verification, client vẫn thấy chuỗi CA hợp lệ và mã hóa dữ liệu gửi thẳng vào tay kẻ tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích rủi ro của việc vô hiệu hóa kiểm tra chuỗi tin cậy để khắc phục nhanh lỗi HTTPS ra sao?"
+        knowledge: "Thảm họa bảo mật của `TrustAllCerts` / `insecureSkipVerify=true` / `curl -k`: biến giao thức HTTPS thành kết nối hoàn toàn không xác thực (tương đương trao khóa cho bất kỳ ai đứng giữa), làm vô hiệu hóa toàn bộ bảo vệ chống MitM của PKI; đặc biệt cực kỳ nguy hiểm khi đoạn code 'sửa tạm' này vô tình lọt vào môi trường production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn các phiên bản TLS và cipher suite phù hợp chính sách bảo mật và khả năng tương thích client như thế nào?"
+        knowledge: "Chuẩn cấu hình TLS khuyến nghị (theo Mozilla SSL Configuration Generator — cấu hình Intermediate/Modern): ưu tiên bật TLS 1.3 (với toàn bộ cipher AEAD+PFS mặc định), hỗ trợ kèm TLS 1.2 chỉ với các cipher ECDHE + AEAD (`AES-GCM`, `ChaCha20-Poly1305`), tắt hoàn toàn TLS 1.0/1.1/SSLv3, RSA key exchange tĩnh, CBC và RC4/3DES."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra và loại bỏ giao thức hoặc thuật toán yếu khỏi cấu hình máy chủ dựa trên những kết quả nào?"
+        knowledge: "Quy trình rà soát và siết cấu hình TLS: dùng công cụ quét tự động (`testssl.sh`, Qualys SSL Labs, `nmap ssl-enum-ciphers`) kết hợp phân tích log kết nối thực tế (xem tỷ lệ client vẫn dùng TLS 1.0/1.1 hoặc cipher yếu) để xác định mức độ ảnh hưởng trước khi xóa bỏ hẳn giao thức/cipher yếu khỏi cấu hình proxy/server và tái kiểm thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý một nhóm client quá cũ không hỗ trợ chính sách TLS mới mà vẫn hạn chế rủi ro như thế nào?"
+        knowledge: "Chiến lược cô lập Legacy Clients: không hạ chuẩn bảo mật của toàn bộ hệ thống chính vì một nhóm nhỏ thiết bị cũ; thay vào đó cô lập nhóm client cũ ra một endpoint/domain riêng tách biệt tài nguyên (hoặc đặt qua VPN/mạng riêng/gateway chuyển tiếp nâng cấp TLS ở biên nội bộ), gắn giám sát chặt và lập lộ trình nâng cấp hoặc thay thế client cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Kiểm tra chứng chỉ và kết nối bằng OpenSSL"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện lỗi liên quan đến chứng chỉ self-signed, CA không tin cậy và chuỗi chứng chỉ thiếu qua thông báo nào?"
+        knowledge: "Đọc mã lỗi OpenSSL Verify Return Code và thông báo đặc trưng: `self-signed certificate` (depth=0 self-signed cert không có trong trust store), `self-signed certificate in certificate chain` (root CA nội bộ không được client tin cậy), `unable to get local issuer certificate` (server gửi thiếu Intermediate CA hoặc thiếu CA trong trust store của client — thường đi kèm depth=0)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt lỗi hostname mismatch với lỗi certificate expired khi phân tích thất bại bắt tay như thế nào?"
+        knowledge: "Phân biệt hai nhóm lỗi xác thực chứng chỉ: `certificate has expired` / `not yet valid` xuất phát từ trường Validity `Not Before`/`Not After` so với đồng hồ hiện tại; còn `Hostname mismatch` / `IP address mismatch` (`no alternative certificate subject name matches target host name`) xảy ra dù thời hạn và chữ ký CA đều hợp lệ hoàn toàn, nhưng tên miền đang gọi không khớp SAN của Leaf Cert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác minh đồng hồ hệ thống có ảnh hưởng đến kết quả kiểm tra hiệu lực chứng chỉ ra sao?"
+        knowledge: "Tác động của Clock Skew trên máy chủ hoặc client (đặc biệt thiết bị IoT/container mất đồng bộ NTP): nếu đồng hồ máy client chạy lùi về quá khứ trước mốc `Not Before` (sẽ báo chứng chỉ chưa có hiệu lực dù vừa cấp) hoặc chạy vượt tương lai sau `Not After` (báo hết hạn giả); luôn kiểm tra `date -u` và trạng thái đồng bộ NTP/chrony song song với `openssl x509 -dates`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng OpenSSL để xem Subject, Issuer, SAN, hạn sử dụng và thuật toán của một chứng chỉ như thế nào?"
+        knowledge: "Lệnh đọc chi tiết tệp chứng chỉ X.509: `openssl x509 -in cert.pem -noout -text` (hoặc lọc nhanh bằng `-subject -issuer -dates -ext subjectAltName -fingerprint`); kiểm tra chính xác thứ tự các cert nếu là tệp chuỗi PEM bằng cách tách từng block hoặc chạy qua `openssl crl2pkcs7 -nocrl -certfile fullchain.pem | openssl pkcs7 -print_certs -noout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng OpenSSL s_client để kiểm tra phiên bản TLS, cipher suite và chuỗi chứng chỉ server cung cấp ra sao?"
+        knowledge: "Chẩn đoán kết nối trực tiếp bằng `openssl s_client -connect host:443 -servername host -showcerts`: quan sát phần `Certificate chain` (liệt kê depth 0, 1, 2... để kiểm chứng server có gửi đủ Intermediate CA không), phần `Server certificate`, `SSL-Session` (`Protocol`, `Cipher`) và dòng `Verify return code: 0 (ok)` (có thể chỉ định `-CAfile` hoặc `-CApath` để thử trust store cụ thể)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra SNI trong một phép thử OpenSSL để tránh đọc nhầm chứng chỉ mặc định của máy chủ như thế nào?"
+        knowledge: "Sử dụng tham số `-servername <domain>` trong `openssl s_client` (nhất thiết phải truyền khi kết nối bằng IP hoặc khi sau một IP có nhiều virtual host/domain): nếu bỏ quên `-servername`, OpenSSL gửi ClientHello không có SNI (hoặc bản cũ không tự điền) khiến Nginx/ALB trả về chứng chỉ mặc định hoặc ngắt handshake bằng alert `unrecognized_name`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra sự khác nhau giữa việc server gửi chain và việc client có đủ trust anchor khi dùng công cụ xác minh ra sao?"
+        knowledge: "Phân tách lỗi Server Chain vs Client Trust Store: chạy `openssl s_client -showcerts` xem server có thực sự gửi kèm Intermediate CA (depth 1) hay chỉ gửi mỗi Leaf (depth 0); sau đó lưu các chứng chỉ vừa nhận ra file và dùng `openssl verify -CAfile root.pem -untrusted intermediate.pem leaf.pem` để chứng minh lỗi nằm ở server thiếu gửi intermediate hay ở trust store client thiếu root."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra những kết quả nào khi OpenSSL s_client thiết lập được kết nối nhưng xác minh chứng chỉ hoặc hostname vẫn thất bại?"
+        knowledge: "Lưu ý hành vi mặc định của `openssl s_client`: lệnh này vẫn tiếp tục mở phiên tương tác ngay cả khi `Verify return code` khác 0 (trừ khi thêm cờ `-verify_return_error`), và mặc định KHÔNG kiểm tra khớp hostname nếu không truyền thêm cờ `-verify_hostname <domain>`; do đó bắt buộc phải đọc kỹ `Verify return code` và dùng `-verify_hostname` khi kiểm thử tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ dùng công cụ OpenSSL để xác minh chứng chỉ và private key khớp nhau mà không công khai khóa riêng ra sao?"
+        knowledge: "Đối chiếu cặp Certificate và Private Key cục bộ an toàn: trích xuất khóa công khai từ cả hai tệp rồi băm SHA-256 để so khớp (`openssl x509 -in cert.pem -pubkey -noout | openssl sha256` và `openssl pkey -in key.pem -pubout | openssl sha256`), hoạt động đồng nhất cho cả RSA lẫn ECDSA mà không cần in giá trị modulus hay nội dung private key ra màn hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra một máy chủ có chấp nhận TLS 1.2 hoặc TLS 1.3 bằng cách thử kết nối có kiểm soát như thế nào?"
+        knowledge: "Ép phiên bản TLS khi kiểm thử với `openssl s_client`: chạy lần lượt các cờ `-tls1_3`, `-tls1_2`, `-tls1_1`, `-tls1` (kèm `-ciphersuites` cho TLS 1.3 hoặc `-cipher` cho TLS 1.2) để xác minh server chấp nhận đúng các phiên bản và cipher được duyệt, đồng thời từ chối bằng `protocol version` / `handshake failure` alert với phiên bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Phân tích lưu lượng TLS bằng Wireshark"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đọc các thông điệp handshake trong Wireshark để xác định client và server đàm phán những tham số nào?"
+        knowledge: "Phân tích Handshake trong Wireshark (display filter `tls.handshake`): mở rộng gói `ClientHello` để xem phiên bản đề xuất, danh sách cipher suites, `server_name` (SNI), `ALPN`, `supported_groups` và `key_share`; mở rộng `ServerHello` để kiểm chứng phiên bản TLS thực tế được chốt (`supported_versions`), cipher suite được chọn và ALPN phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt dấu hiệu lỗi ở tầng TCP với TLS alert khi phân tích một bản bắt gói như thế nào?"
+        knowledge: "Phân tách ranh giới lỗi L4 vs TLS: nếu phiên dừng ở `SYN` không phản hồi, bị `TCP RST` ngay ở cổng 443, hoặc retransmission liên tục trước khi có `ClientHello` -> lỗi mạng/firewall/port tầng TCP; nếu bắt tay TCP 3-way xong và thấy gói `TLS Alert` (filter `tls.alert_message`, ví dụ `handshake_failure(40)`, `bad_certificate(42)`, `unknown_ca(48)`, `certificate_required(116)`) -> lỗi đàm phán hoặc xác thực TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích vì sao Wireshark có thể thấy nhiều thông điệp TLS nhưng không tự giải mã được nội dung ứng dụng như thế nào?"
+        knowledge: "Hệ quả của Perfect Forward Secrecy (ECDHE) trong bắt gói thụ động: ngay cả khi bạn có sẵn Private Key của server nạp vào Wireshark, bạn vẫn KHÔNG thể giải mã các phiên dùng ECDHE hoặc TLS 1.3 vì khóa phiên đối xứng được dẫn xuất từ khóa tạm thời sinh ngẫu nhiên cho từng phiên và không bao giờ truyền qua mạng; đồng thời trong TLS 1.3 từ sau ServerHello mọi thông điệp bắt tay phía sau cũng bị mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích điều kiện cần để giải mã lưu lượng TLS của phiên thử nghiệm bằng session keys trong Wireshark ra sao?"
+        knowledge: "Giải mã TLS thử nghiệm qua `SSLKEYLOGFILE`: ở môi trường kiểm thử/debug, cấu hình phía client (trình duyệt, `curl`, OpenSSL, hoặc Java agent `jSSLKeyLog`) ghi các khóa phiên per-session ra tệp log theo định dạng NSS Key Log (`CLIENT_RANDOM` / `CLIENT_HANDSHAKE_TRAFFIC_SECRET` / `SERVER_TRAFFIC_SECRET_0`), rồi trỏ file này vào `Preferences -> Protocols -> TLS -> (Pre)-Master-Secret log filename` trong Wireshark để giải mã sạch nội dung HTTP/2, gRPC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định các dấu hiệu handshake thất bại trước khi server gửi chứng chỉ so với sau bước gửi chứng chỉ như thế nào?"
+        knowledge: "Xác định điểm gãy trong luồng Handshake trên PCAP: nếu Server gửi `Alert` hoặc `RST` ngay sau `ClientHello` (trước `ServerHello`/`Certificate`) -> bất đồng về phiên bản TLS, cipher suite, SNI hoặc nhóm ECDHE; nếu lỗi xảy ra SAU khi Server đã gửi `Certificate` (thường Alert do Client gửi lên server) -> Client từ chối chứng chỉ server (hết hạn, sai hostname, thiếu CA trong trust store) hoặc lỗi xác thực mTLS client cert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng timestamp từ packet capture và log máy chủ để phân biệt thời gian chờ mạng với thời gian xử lý handshake ra sao?"
+        knowledge: "Đo Delta Time từng bước trên PCAP để khoanh vùng độ trễ TLS: khoảng từ `SYN` đến `SYN-ACK` là RTT mạng cơ bản; khoảng từ `ClientHello` đến `ServerHello` phản ánh 1 RTT mạng + thời gian chọn cert/ký số/OCSP (nếu lớn hơn nhiều lần RTT thì server bị nghẽn CPU ký RSA/lấy OCSP); khoảng từ `Certificate` đến phản hồi Client phản ánh độ trễ mạng + thời gian client kiểm tra OCSP/CRL ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Xử lý sự cố TLS thực tế trên Proxy, Java và mTLS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chẩn đoán lỗi TLS handshake failure xuất hiện sau một lần cập nhật cipher suite hoặc phiên bản giao thức như thế nào?"
+        knowledge: "Điều tra lỗi `handshake_failure` hậu thay đổi cấu hình: so sánh danh sách `supported_versions` và `cipher_suites` trong `ClientHello` của client lỗi với cấu hình mới vừa áp trên server/LB; kiểm tra xem client cũ có thiếu hỗ trợ TLS 1.2/1.3, thiếu `ECDHE`/`GCM` cipher hay chỉ hỗ trợ loại chứng chỉ khác (ví dụ server vừa chuyển sang cert ECDSA nhưng client chỉ hỗ trợ RSA)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tìm nguyên nhân kết nối TLS chỉ thất bại với một số tên miền nằm sau cùng một reverse proxy như thế nào?"
+        knowledge: "Chẩn đoán lỗi cục bộ theo tên miền trên cùng Reverse Proxy/Ingress: kiểm tra khối cấu hình `server_name`/virtual host riêng cho tên miền bị lỗi — thường do thiếu hoặc sai chứng chỉ gắn vào SNI đó (proxy trả về chứng chỉ mặc định của miền khác gây hostname mismatch), thiếu Intermediate CA riêng ở file cert của miền đó, hoặc sai cấu hình ALPN/mTLS riêng theo host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý trường hợp trình duyệt kết nối thành công nhưng Java client báo lỗi PKIX path building failed ra sao?"
+        knowledge: "Căn nguyên kinh điển của `PKIX path building failed` trong Java: (1) Server gửi thiếu Intermediate CA (trình duyệt tự tải qua AIA hoặc có cache sẵn nhưng Java `TrustManager` không tự tải); (2) Chứng chỉ dùng Root CA mới hoặc Private CA nội bộ có trong OS Trust Store nhưng chưa nằm trong Java `cacerts` (hoặc container dùng JVM cũ chưa cập nhật CA); (3) Corporate TLS Inspection proxy chèn chứng chỉ riêng chưa nạp vào truststore của JVM. Kiểm chứng bằng `openssl s_client` và `-Djavax.net.debug=ssl:handshake`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích một kết nối HTTPS lúc được lúc không sau khi hệ thống cân bằng tải triển khai chứng chỉ không đồng nhất như thế nào?"
+        knowledge: "Chẩn đoán lỗi không đồng nhất giữa các Node sau Load Balancer (hoặc nhiều IP trên DNS Round-Robin): một số node/backend đã cập nhật cert/chain mới hoặc TLS config mới trong khi node khác vẫn giữ cert hết hạn/thiếu intermediate/khóa ticket cũ; kiểm tra từng IP/node riêng lẻ bằng `curl --resolve domain:443:<node_ip>` hoặc `openssl s_client -connect <node_ip>:443 -servername domain`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chẩn đoán sự cố sau khi đổi CA hoặc intermediate certificate mà một số thiết bị vẫn không tin cậy như thế nào?"
+        knowledge: "Vấn đề tương thích chuỗi tin cậy hậu chuyển đổi CA: server chưa reload đủ chuỗi Intermediate mới (hoặc còn gửi chain cũ kèm Intermediate hết hạn), một số thiết bị IoT/JVM/OS cũ chưa cập nhật Root CA mới vào Trust Store (từng xảy ra khi chuyển đổi Root CA công cộng), hoặc ứng dụng có cấu hình Certificate Pinning cứng vào public key/CA cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra vì sao chỉ client mTLS của một nhóm dịch vụ không bắt tay được sau khi xoay vòng chứng chỉ ra sao?"
+        knowledge: "Cô lập lỗi mTLS chỉ ảnh hưởng một nhóm client sau cert rotation: kiểm tra xem Trust Store của server đã chứa CA mới ký cho nhóm client đó chưa (và `CertificateRequest` gửi ra có liệt kê CA mới không); kiểm tra cert mới của client có đủ EKU `clientAuth`, đúng định dạng SAN/Subject được whitelist và ứng dụng client đã thực sự reload Keystore mới chứa cả cert mới lẫn private key mới khớp nhau chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ nhận diện khi nào thời gian bắt tay TLS tăng do độ trễ mạng, trao đổi khóa hay kiểm tra chứng chỉ như thế nào?"
+        knowledge: "Phân tách 3 nguồn độ trễ trong TLS Handshake: (1) Độ trễ mạng (RTT cao hoặc HelloRetryRequest/TLS 1.2 2-RTT + mất gói SYN/ClientHello); (2) Chi phí mật mã phía server/client (CPU cao do dùng RSA 4096 thay cho ECDSA/ECDHE P-256/X25519 hoặc thiếu session resumption); (3) Độ trễ kiểm tra thu hồi (client chờ gọi OCSP/CRL từ mạng ngoài khi server chưa bật OCSP Stapling)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ sử dụng log của client, proxy và server để ghép một lần handshake lỗi thành chuỗi sự kiện như thế nào?"
+        knowledge: "Tương quan sự kiện đa điểm (End-to-End TLS Correlation): đồng bộ đồng hồ UTC/NTP giữa client, reverse proxy/LB và backend; đối chiếu thời điểm lỗi, IP/Port nguồn (5-tuple) và SNI từ log lỗi TLS của proxy (như Nginx `ssl_error` / Envoy TLS transport socket logs) với log debug TLS phía client (`-Djavax.net.debug=ssl` hoặc `curl -v`) để xác định chính xác ai ngắt kết nối trước và với mã TLS Alert nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt sự cố TLS với lỗi HTTP 401 hoặc 403 xảy ra sau khi kênh bảo mật đã thiết lập như thế nào?"
+        knowledge: "Ranh giới tầng Transport Security vs Application Auth: nếu xuất hiện lỗi HTTP `401 Unauthorized` hoặc `403 Forbidden`, điều đó chứng tỏ kết nối TCP và TLS Handshake ĐÃ THÀNH CÔNG hoàn toàn (kênh mã hóa đã thông suốt, chứng chỉ server hợp lệ); lỗi nằm ở tầng ứng dụng hoặc kiểm tra phân quyền phía sau (thiếu/sai token, sai thông tin mTLS đã chuyển tiếp hoặc quy tắc WAF/RBAC chặn request)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Kiểm thử, giám sát và ứng phó sự cố vận hành TLS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế bài kiểm thử tích hợp xác minh từ chối chứng chỉ hết hạn, sai hostname hoặc không thuộc CA được tin cậy ra sao?"
+        knowledge: "Viết Negative Security Integration Tests cho TLS Client: dựng máy chủ thử nghiệm cục bộ (như Netty/MockWebServer/Nginx test container) lần lượt phục vụ 4 kịch bản chứng chỉ độc hại — (1) Expired cert, (2) Wrong SAN hostname, (3) Self-signed/Untrusted CA cert, (4) Revoked/Wrong EKU — và khẳng định trong CI rằng Java/HTTP client BẮT BUỘC ném ngoại lệ từ chối kết nối (chặn nguy cơ ai đó tắt SSL verify trong code)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng checklist xác nhận kết nối TLS an toàn trước khi mở dịch vụ ra Internet gồm những tiêu chí nào?"
+        knowledge: "Checklist Go-Live TLS: chỉ bật TLS 1.2/1.3 và cipher AEAD+PFS (tắt SSL/TLS 1.0-1.1 và cipher yếu), chuỗi chứng chỉ đầy đủ từ Leaf tới Intermediate (không gửi thừa Root CA), SAN khớp đủ các tên miền, bật OCSP Stapling, cấu hình chuyển hướng HTTP->HTTPS kèm HSTS (sau khi kiểm kỹ subdomain), bật tự động gia hạn + cảnh báo hạn và kiểm qua SSL Labs / `testssl.sh`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế quy trình giám sát hạn chứng chỉ, tỷ lệ handshake thất bại, phiên bản TLS và thay đổi cấu hình như thế nào?"
+        knowledge: "Giám sát vận hành TLS liên tục: kiểm tra chủ động từ ngoài vào (synthetic probe đo `ssl_cert_not_after` còn lại theo từng domain/SNI), theo dõi metrics trên proxy/LB về tỷ lệ lỗi TLS handshake theo mã alert, phân bố phiên bản TLS và cipher suite (phát hiện sớm nếu lưu lượng TLS cũ hoặc lỗi gia tăng sau deploy), và cảnh báo khi phát hiện cert mới xuất hiện trên CT Logs ngoài kế hoạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng phương án ứng phó khi private key của máy chủ bị lộ và đánh giá phạm vi ảnh hưởng ra sao?"
+        knowledge: "Playbook xử lý sự cố lộ Private Key: (1) Đánh giá phạm vi ảnh hưởng (những tên miền nào dùng chung key/wildcard này, kết nối trước đó có dùng PFS hay RSA key transport để biết lưu lượng cũ có bị giải mã được không); (2) Cô lập lỗ hổng làm lộ key trước khi cấp mới; (3) Sinh cặp key mới hoàn toàn, cấp và triển khai cert mới trên toàn bộ node; (4) Thu hồi ngay cert cũ trên CA, kiểm tra xóa sạch Session Ticket key cũ (STEKey) và điều tra truy vết nhật ký truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh sau một đợt nâng cấp TLS rằng client còn tương thích, không xuất hiện downgrade và xác thực vẫn đúng như thế nào?"
+        knowledge: "Xác minh hậu nâng cấp TLS (Post-Upgrade Verification): đối chiếu metrics tỷ lệ lỗi handshake theo từng nhóm User-Agent/SDK trước và sau thay đổi để bảo đảm không rơi client hợp lệ; chạy quét xác nhận giao thức cũ/cipher yếu thực sự bị từ chối (không có downgrade); kiểm tra lại end-to-end một số luồng mTLS, gRPC (ALPN h2) và xác nhận Java/mobile client đều bắt tay thành công không bật cờ bỏ qua kiểm tra chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

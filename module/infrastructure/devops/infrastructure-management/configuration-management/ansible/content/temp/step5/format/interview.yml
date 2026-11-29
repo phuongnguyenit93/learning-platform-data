@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Inventory, kết nối và nguyên lý thực thi"
+    questions:
+      - index: 0
+        question: "Khi quản lý máy chủ development, staging và production có địa chỉ thường xuyên thay đổi, bạn sẽ thiết kế inventory tĩnh hoặc động, nhóm host và phạm vi chạy playbook như thế nào để tránh tác động nhầm môi trường?"
+        knowledge: "Cần nắm rõ sự khác biệt giữa static inventory (INI/YAML) và dynamic inventory plugin truy vấn trực tiếp cloud API/CMDB kèm cơ chế cache khi địa chỉ IP thay đổi. Phải vận dụng nguyên tắc tách biệt inventory theo từng môi trường, tổ chức nhóm host theo vai trò và môi trường kết hợp `group_vars`/`host_vars` và biến `ansible_host`, đồng thời kiểm soát phạm vi thực thi bằng `hosts:`, cờ `-i`, `--limit` và cơ chế phòng ngừa chạy nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu Ansible kết nối SSH thành công nhưng task cài gói hệ thống thất bại vì thiếu quyền, bạn sẽ chẩn đoán tài khoản kết nối, become, phương thức nâng quyền và quyền trên máy đích ra sao?"
+        knowledge: "Cần phân biệt tài khoản SSH ban đầu (`remote_user`/`ansible_user`) với ngữ cảnh thực thi đặc quyền (`become`, `become_user`, `become_method` như `sudo`/`su`) ở cấp play, task hoặc biến inventory. Đồng thời hiểu cơ chế truyền mật khẩu nâng quyền (`--ask-become-pass`), cấu hình `/etc/sudoers`, tác động của thư mục tạm `remote_tmp` khi chuyển user và quy trình chẩn đoán bằng `-vvv`, kiểm tra quyền `sudo -l` cùng lớp bảo vệ hệ điều hành (SELinux/AppArmor, khóa trình quản lý gói)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích tính idempotent trong Ansible như thế nào và sẽ kiểm chứng một playbook chạy lặp lại không tạo thay đổi ngoài ý muốn, đặc biệt khi có task dùng command hoặc shell, ra sao?"
+        knowledge: "Cần hiểu mô hình trạng thái mong muốn (desired state) giúp playbook chạy nhiều lần cho kết quả đồng nhất và chỉ báo `ok` ở các lần sau khi hệ thống đã đạt chuẩn. Với module `command`/`shell` vốn luôn thực thi và mặc định báo `changed`, cần biết cách bổ sung `creates`/`removes`, điều kiện kiểm tra trước (`stat`/`when`), `changed_when`/`failed_when`, cũng như kiểm chứng bằng cách chạy lặp lại liên tiếp kết hợp `--check` và `--diff`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Playbook, biến, template Jinja2 và handler"
+    questions:
+      - index: 0
+        question: "Với yêu cầu cập nhật cấu hình một dịch vụ rồi chỉ khởi động lại khi nội dung thật sự thay đổi, bạn sẽ phối hợp module quản lý tệp, template Jinja2 và handler như thế nào?"
+        knowledge: "Cần nắm cơ chế so sánh thay đổi nội dung của các module như `ansible.builtin.template` hoặc `copy` để chỉ phát tín hiệu `notify` khi task trả về trạng thái `changed`. Đồng thời hiểu vòng đời chạy `handlers` (chạy một lần ở cuối play theo thứ tự khai báo trừ khi dùng `meta: flush_handlers`), cách dùng tham số `validate` kiểm tra cú pháp tệp trước khi ghi đè, điều khiển dịch vụ qua `service`/`systemd` và xử lý tình huống lỗi giữa chừng bằng `force_handlers`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi cùng một biến được khai báo trong role defaults, group_vars, host_vars và extra vars, bạn sẽ phân tích thứ tự ưu tiên và truy tìm nguyên nhân giá trị thực tế khác dự kiến như thế nào?"
+        knowledge: "Cần nắm chính xác thứ tự ưu tiên biến (variable precedence) trong Ansible từ thấp đến cao: `role defaults`, inventory `group_vars`, `host_vars`, biến play/task, `set_fact`/`register`, và cao nhất là `extra vars` (`-e`). Ngoài ra phải hiểu hành vi ghi đè mặc định đối với dictionary (`replace` thay vì gộp sâu), sự khác biệt vị trí `group_vars` cạnh playbook hay inventory, và kỹ năng truy vết bằng `ansible-inventory --host`, `debug` và `-vvv`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng facts, biến của từng host và biểu thức Jinja2 như thế nào để sinh cấu hình riêng cho nhiều máy, đồng thời xử lý dữ liệu thiếu hoặc giá trị không hợp lệ trước khi ghi tệp?"
+        knowledge: "Cần vận dụng cơ chế thu thập `ansible_facts`, truy cập biến giữa các máy thông qua `hostvars` và nhóm `groups` kết hợp cú pháp Jinja2 (`for`, `if`, filter `default`, `mandatory`, ép kiểu). Để đảm bảo an toàn trước khi ghi tệp, cần biết kiểm tra ràng buộc đầu vào bằng `ansible.builtin.assert` hoặc `fail`, bắt buộc biến tồn tại trong template và kiểm định tệp sinh ra bằng `validate`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tổ chức Roles, Collections và bảo mật với Vault"
+    questions:
+      - index: 0
+        question: "Trong dự án có nhiều playbook cùng dùng cấu hình web server và database, bạn sẽ tổ chức roles, collections, dependency và phiên bản thành phần ra sao để dễ tái sử dụng, kiểm thử và nâng cấp an toàn?"
+        knowledge: "Cần hiểu cấu trúc chuẩn của Role (`tasks`, `handlers`, `templates`, `defaults`, `vars`, `meta`) để tách logic dùng chung và giữ tham số mặc định dễ ghi đè. Đồng thời nắm cách đóng gói theo Ansible Collection (`galaxy.yml`, namespace), khai báo phụ thuộc trong `meta/main.yml` và `requirements.yml` kèm ghim phiên bản (SemVer), cài đặt cô lập qua `ansible-galaxy` và quy trình lint/kiểm thử độc lập trước khi nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi playbook phải phân phối mật khẩu hoặc khóa riêng đến máy chủ, bạn sẽ sử dụng Ansible Vault và các biện pháp bảo vệ log, tệp tạm, quyền truy cập cùng quy trình luân chuyển bí mật như thế nào?"
+        knowledge: "Cần nắm cách mã hóa bằng Ansible Vault (`encrypt` tệp hoặc `encrypt_string` biến), phân tách `vault_id` theo môi trường và không lưu mật khẩu giải mã trong kho mã nguồn. Phải kết hợp `no_log: true` trên task nhạy cảm để tránh lộ log, thiết lập quyền tệp đích tối thiểu (`owner`, `group`, `mode`), hạn chế để lại tệp tạm chứa bí mật, cùng quy trình luân chuyển khóa (`ansible-vault rekey`) hoặc thay thế giá trị định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm thử thay đổi, vận hành quy mô lớn và xử lý lỗi"
+    questions:
+      - index: 0
+        question: "Trước khi áp dụng một thay đổi lớn lên production, bạn sẽ phối hợp kiểm tra cú pháp, check mode, diff mode và chạy thử trên staging như thế nào, kể cả với những task không hỗ trợ mô phỏng đầy đủ?"
+        knowledge: "Cần biết chuỗi kiểm tra từ phân tích tĩnh (`--syntax-check`, `ansible-lint`) đến chạy mô phỏng bằng `--check` kết hợp `--diff` để quan sát trước thay đổi. Phải nhận thức rõ giới hạn của check mode (như `command`/`shell` mặc định bị bỏ qua hoặc biến `register` thiếu dữ liệu cho task sau) để dùng `check_mode: false` cho lệnh chỉ đọc, nhánh điều kiện `not ansible_check_mode` và xác thực thực tế trên staging tương đương production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu cần cập nhật cấu hình trên hàng trăm máy đang phục vụ lưu lượng, bạn sẽ lựa chọn serial, forks, giới hạn host và kiểm tra sức khỏe theo từng đợt ra sao để hạn chế gián đoạn dịch vụ?"
+        knowledge: "Cần phân biệt `serial` (chia luồng triển khai cuốn chiếu theo từng lô hoặc phần trăm tăng dần) với `forks` (số kết nối song song trong mỗi lô), kết hợp `max_fail_percentage` và `--limit` để khoanh vùng rủi ro. Đồng thời nắm mô hình phối hợp `pre_tasks` rút máy khỏi load balancer qua `delegate_to` và `post_tasks` kiểm tra sức khỏe bằng `wait_for`/`uri` trước khi cho node nhận lại lưu lượng và sang đợt kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một task cấu hình thất bại giữa playbook nhưng cần thu thập thông tin chẩn đoán và dọn dẹp tài nguyên, bạn sẽ vận dụng block, rescue, always cùng điều kiện xác định failed hoặc changed như thế nào?"
+        knowledge: "Cần vận dụng cấu trúc `block` / `rescue` / `always`: `block` gom nhóm tác vụ chính, `rescue` chạy khi xảy ra lỗi trong `block` để thu thập log hoặc khắc phục, và `always` luôn thực thi để giải phóng tài nguyên tạm. Cần lưu ý `rescue` khiến play coi như đã xử lý lỗi trừ khi chủ động kích hoạt lại thất bại (như `fail`), đồng thời kết hợp `register`, `failed_when` và `changed_when` để xác định chính xác điều kiện lỗi và thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu máy chủ bị chỉnh sửa cấu hình thủ công sau nhiều tuần vận hành, bạn sẽ phát hiện drift, xác định nguyên nhân và thiết kế lịch chạy Ansible cùng cơ chế kiểm toán như thế nào để đưa hạ tầng về trạng thái mong muốn?"
+        knowledge: "Cần hiểu khái niệm configuration drift và cách phát hiện sai lệch thông qua chạy định kỳ `--check --diff` kèm thu thập báo cáo/callback để nhận diện các tài nguyên bị sửa ngoài ý muốn. Trước khi chạy hội tụ (converge) đưa về trạng thái chuẩn, cần đối chiếu diff với lịch sử Git và máy đích để không ghi đè nhầm sửa đổi khẩn cấp hợp lệ, đồng thời thiết lập lịch chạy tự động, log kiểm toán tập trung và kiểm soát quyền sửa thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []

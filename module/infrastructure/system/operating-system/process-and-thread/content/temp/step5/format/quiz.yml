@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Process, Thread, Lập lịch CPU và Vòng đời thực thi"
+    questions:
+      - index: 0
+        question: "Process trong hệ điều hành thường được hiểu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một luồng lệnh dùng chung bộ nhớ với mọi process."
+            explanation: "Sai. Các process độc lập được hệ điều hành cô lập không gian địa chỉ ảo chứ không mặc định dùng chung bộ nhớ với mọi process khác."
+          - id: "B"
+            answer: "Một tệp thực thi chưa được nạp vào bộ nhớ."
+            explanation: "Sai. Tệp thực thi nằm trên đĩa (chưa nạp vào RAM để thực thi) chỉ là program/binary tĩnh, chưa phải một process đang chạy."
+          - id: "C"
+            answer: "Một hàng đợi chứa các tác vụ chờ CPU."
+            explanation: "Sai. Hàng đợi chứa các tác vụ sẵn sàng là run queue của scheduler, không phải khái niệm một process."
+          - id: "D"
+            answer: "Chương trình đang chạy trong vùng địa chỉ riêng."
+            explanation: "Đúng. Process là một thực thể chương trình đang thực thi (instance), sở hữu không gian địa chỉ ảo riêng, bảng file descriptor và tài nguyên hệ thống được cô lập."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Thread trong cùng một process thường chia sẻ tài nguyên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một bộ đếm lệnh riêng cho toàn bộ process."
+            explanation: "Sai. Mỗi thread cần bộ đếm lệnh (program counter/IP) riêng để theo dõi vị trí câu lệnh mà chính thread đó đang thực thi."
+          - id: "B"
+            answer: "Stack, program counter và thanh ghi CPU của nhau."
+            explanation: "Sai. Stack, program counter và tập thanh ghi CPU là trạng thái thực thi riêng của từng thread để chạy độc lập mà không đè lên nhau."
+          - id: "C"
+            answer: "Không gian địa chỉ và các tài nguyên của process."
+            explanation: "Đúng. Các thread trong cùng process dùng chung không gian địa chỉ ảo (heap, code/text, dữ liệu toàn cục/static) cùng các tài nguyên cấp process như file descriptors và sockets."
+          - id: "D"
+            answer: "Trạng thái chạy và ngữ cảnh CPU tại mọi thời điểm."
+            explanation: "Sai. Tại một thời điểm, một thread có thể đang `RUNNING` trên core này trong khi thread khác cùng process đang `BLOCKED` hoặc `READY` với ngữ cảnh CPU khác nhau."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Thread ở trạng thái blocked thường có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đang chiếm CPU và thực thi lệnh của ứng dụng."
+            explanation: "Sai. Thread đang chiếm CPU và thực thi lệnh thuộc trạng thái `RUNNING`, không phải `BLOCKED`."
+          - id: "B"
+            answer: "Chờ sự kiện hoặc tài nguyên để tiếp tục chạy."
+            explanation: "Đúng. Thread chuyển sang trạng thái `BLOCKED` (hoặc waiting/sleeping) khi phải đợi I/O hoàn tất, đợi khóa mutex/monitor hoặc tín hiệu điều kiện; scheduler sẽ không cấp CPU cho nó tới khi điều kiện thỏa mãn."
+          - id: "C"
+            answer: "Đã kết thúc nhưng chưa được thu hồi tài nguyên."
+            explanation: "Sai. Trạng thái đã kết thúc nhưng còn giữ entry chờ thu hồi là `TERMINATED`/`ZOMBIE` (ở cấp process), không phải `BLOCKED`."
+          - id: "D"
+            answer: "Đang sẵn sàng chạy và chờ scheduler cấp CPU."
+            explanation: "Sai. Thread đã đủ điều kiện chạy và nằm trong run queue chờ tới lượt là trạng thái `READY`/`RUNNABLE`, không phải `BLOCKED`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Context switch giữa hai thread thường cần thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép toàn bộ heap sang không gian địa chỉ mới."
+            explanation: "Sai. Chuyển đổi ngữ cảnh không sao chép heap; đặc biệt giữa hai thread cùng process còn dùng chung bảng trang nhớ (page table), không đổi không gian địa chỉ."
+          - id: "B"
+            answer: "Đóng mọi file descriptor của thread bị tạm dừng."
+            explanation: "Sai. Các file descriptor thuộc về process vẫn mở nguyên vẹn để thread tiếp tục sử dụng khi được lập lịch chạy lại."
+          - id: "C"
+            answer: "Biên dịch lại mã máy trước khi thread tiếp tục."
+            explanation: "Sai. Mã lệnh đã nằm trong bộ nhớ (hoặc được JIT biên dịch sẵn), context switch chỉ chuyển ngữ cảnh thực thi phần cứng."
+          - id: "D"
+            answer: "Lưu và khôi phục trạng thái thực thi của thread."
+            explanation: "Đúng. Khi context switch, kernel lưu lại các thanh ghi CPU, program counter, stack pointer của thread hiện tại vào cấu trúc điều khiển (TCB) và nạp trạng thái đã lưu của thread kế tiếp (nếu khác process còn phải đổi ánh xạ địa chỉ/CR3)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Preemptive scheduling cho phép scheduler làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy mọi thread đồng thời trên cùng một core."
+            explanation: "Sai. Một nhân CPU vật lý tại một thời điểm chỉ thực thi một luồng lệnh phần cứng (hoặc SMT hardware thread), scheduler tạo sự chia sẻ thời gian chứ không chạy song song thật sự nhiều thread trên 1 core."
+          - id: "B"
+            answer: "Tạm dừng tác vụ để chuyển CPU sang tác vụ khác."
+            explanation: "Đúng. Với preemptive scheduling (dựa trên ngắt timer hoặc sự kiện ưu tiên cao hơn), hệ điều hành có thể chủ động thu hồi CPU từ thread đang chạy để nhường cho tác vụ khác mà không cần thread tự nhường."
+          - id: "C"
+            answer: "Chỉ chuyển CPU khi thread hiện tại tự nhường quyền."
+            explanation: "Sai. Cơ chế chỉ chuyển khi tác vụ tự nguyện nhường quyền gọi là cooperative (non-preemptive) scheduling."
+          - id: "D"
+            answer: "Giữ một thread trên CPU cho tới khi process kết thúc."
+            explanation: "Sai. Giữ CPU tới khi kết thúc sẽ làm các tiến trình tương tác khác bị treo đói CPU, trái ngược với preemptive scheduling."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Time slice trong lập lịch CPU có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khoảng chờ bắt buộc giữa hai lần context switch."
+            explanation: "Sai. Không có khoảng chờ bắt buộc rỗi CPU giữa hai lần chuyển ngữ cảnh; scheduler chuyển thẳng sang tác vụ khác nếu có sẵn trong hàng đợi."
+          - id: "B"
+            answer: "Thời gian cần để khôi phục toàn bộ address space."
+            explanation: "Sai. Thời gian thực hiện lưu/khôi phục trạng thái gọi là context switch overhead, không phải khái niệm time slice."
+          - id: "C"
+            answer: "Khoảng thời gian được cấp trước khi scheduler xét lại."
+            explanation: "Đúng. Time slice (quantum) là khoảng thời gian thực thi liên tục mà một tác vụ được phân bổ trước khi scheduler đánh giá lại hàng đợi để quyết định giữ chạy tiếp hay chuyển sang tác vụ khác."
+          - id: "D"
+            answer: "Thời gian tối đa một process được tồn tại trong hệ thống."
+            explanation: "Sai. Process có thể chạy dài hạn qua hàng nghìn chu kỳ time slice cho tới khi hoàn thành hoặc bị dừng."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Trên Linux, giá trị nice của tác vụ thông thường ảnh hưởng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mức ưu tiên cố định cao hơn mọi tác vụ kernel."
+            explanation: "Sai. Các tác vụ `SCHED_OTHER`/`SCHED_NORMAL` dùng `nice` (-20 đến +19) đều có mức ưu tiên thấp hơn các lớp real-time (`SCHED_FIFO`, `SCHED_RR`) và không vượt mặt các luồng kernel ưu tiên cao."
+          - id: "B"
+            answer: "Số core mà process được phép sử dụng cùng lúc."
+            explanation: "Sai. Giới hạn số/danh sách core sử dụng được kiểm soát bằng CPU affinity (`taskset`/`sched_setaffinity`) hoặc cgroups `cpuset`, không phải `nice`."
+          - id: "C"
+            answer: "Thời gian tối đa process được phép chờ I/O."
+            explanation: "Sai. `nice` không đặt timeout cho thao tác chờ I/O của tiến trình."
+          - id: "D"
+            answer: "Trọng số tương đối khi chia CPU cho tác vụ."
+            explanation: "Đúng. Trong Completely Fair Scheduler (CFS/EEVDF) của Linux, giá trị `nice` (càng âm ưu tiên càng cao, càng dương càng nhường) quy đổi thành trọng số (weight) để phân chia tỷ lệ thời gian CPU tương đối khi có tranh chấp."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Trên Windows, đơn vị nào thường được scheduler dispatch lên CPU?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Job object đại diện cho một nhóm ứng dụng."
+            explanation: "Sai. Job object là đối tượng quản lý nhóm process và áp giới hạn tài nguyên (như CPU rate/memory limit), không phải đơn vị thực thi được dispatch lên CPU."
+          - id: "B"
+            answer: "Process được lập lịch như một luồng duy nhất."
+            explanation: "Sai. Process trên Windows là vật chứa không gian địa chỉ và tài nguyên (handle table), bên trong có thể chứa nhiều thread chạy độc lập."
+          - id: "C"
+            answer: "Handle được mở bởi một process bất kỳ."
+            explanation: "Sai. Handle là tham chiếu tới đối tượng kernel (file, event, mutex), không phải luồng thực thi."
+          - id: "D"
+            answer: "Thread được lập lịch bên trong process."
+            explanation: "Đúng. Trên Windows (tương tự các hệ điều hành hiện đại dùng thread-level scheduling), thread là đơn vị cơ bản được kernel dispatcher lập lịch và phân bổ chạy trên CPU core."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Trên Linux, các thread của cùng một process có quan hệ PID/TID nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chung thread-group ID nhưng mỗi thread có TID riêng."
+            explanation: "Đúng. Trong kernel Linux, mỗi thread là một `task_struct` có `pid` riêng (hiển thị ra user space là `TID` qua `gettid()`), còn toàn bộ các thread trong cùng process chia sẻ chung `tgid` (Thread Group ID, trả về bởi `getpid()`)."
+          - id: "B"
+            answer: "Chung một TID nhưng mỗi thread có PID riêng."
+            explanation: "Sai. Ngược lại hoàn toàn: các thread chia sẻ chung PID theo góc nhìn POSIX (`tgid`) và khác nhau ở mã định danh từng thread (`TID`)."
+          - id: "C"
+            answer: "Mỗi thread có PID và TID giống nhau trên toàn hệ thống."
+            explanation: "Sai. Chỉ thread chính (main thread) mới có `TID == TGID (PID)`; các thread phụ tạo sau có `TID` riêng khác với `PID` của process."
+          - id: "D"
+            answer: "Mỗi thread có PID riêng và không chia sẻ group ID."
+            explanation: "Sai. Nếu tạo tiến trình con không chia sẻ `CLONE_THREAD` thì mới tách group ID thành process riêng; các thread trong cùng process luôn chung `tgid`."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Sau fork() trên Linux, cơ chế copy-on-write thường có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép ngay toàn bộ vùng nhớ của parent sang child."
+            explanation: "Sai. Sao chép ngay lập tức rất tốn thời gian và RAM, đặc biệt khi child thường gọi `execve()` ngay sau `fork()`."
+          - id: "B"
+            answer: "Chia sẻ trang nhớ cho tới khi một bên thực hiện ghi."
+            explanation: "Đúng. Với Copy-on-Write (COW), `fork()` chỉ nhân bản page table và đánh dấu các trang nhớ dùng chung là chỉ đọc; kernel chỉ cấp phát và sao chép trang vật lý riêng khi parent hoặc child ghi vào trang đó."
+          - id: "C"
+            answer: "Chuyển toàn bộ heap của parent thành vùng nhớ chỉ đọc."
+            explanation: "Sai. Chỉ đánh dấu read-only tạm thời ở tầng page table của kernel để bắt page fault cho COW; ứng dụng ở cả parent và child vẫn ghi vào heap bình thường khi cần."
+          - id: "D"
+            answer: "Gộp không gian địa chỉ child vào process cha."
+            explanation: "Sai. Child vẫn có không gian địa chỉ ảo độc lập với parent; sự thay đổi dữ liệu ở bên này không làm thay đổi dữ liệu của bên kia."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Một process con đã kết thúc nhưng chưa được parent thu thập trạng thái thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Blocked thread đang chờ scheduler cấp CPU."
+            explanation: "Sai. Blocked thread là thread đang tạm dừng chờ tài nguyên/I/O trong một process còn sống, không phải process con đã kết thúc."
+          - id: "B"
+            answer: "Orphan đang chạy độc lập sau khi parent kết thúc."
+            explanation: "Sai. Orphan process là process vẫn đang chạy mà process cha kết thúc trước (được `init`/PID 1 hoặc subreaper nhận nuôi), ngược với trường hợp con đã chết."
+          - id: "C"
+            answer: "Daemon chờ hệ thống gửi tín hiệu khởi động."
+            explanation: "Sai. Daemon là tiến trình nền phục vụ lâu dài chứ không phải trạng thái chờ thu hồi exit code."
+          - id: "D"
+            answer: "Zombie chờ parent gọi wait để thu hồi entry."
+            explanation: "Đúng. Process con đã thoát sẽ giải phóng bộ nhớ và tài nguyên nhưng vẫn giữ một entry nhỏ trong bảng tiến trình (trạng thái `Z` - Zombie) lưu exit status cho tới khi cha gọi `wait()`/`waitpid()`."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Chuyển từ user mode sang kernel mode khi gọi system call có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn chuyển CPU sang một thread kernel khác."
+            explanation: "Sai. Gọi system call không mặc nhiên đổi sang thread khác; chính thread hiện tại chuyển sang chạy mã kernel trên kernel stack của nó."
+          - id: "B"
+            answer: "Đổi chế độ đặc quyền, thread có thể vẫn chạy."
+            explanation: "Đúng. Chuyển sang kernel mode thay đổi mức đặc quyền CPU (ví dụ Ring 3 sang Ring 0 trên x86) để thực thi hàm nhân thay mặt chính thread đó; thread chỉ bị switch ra ngoài nếu tác vụ bên trong phải block/chờ hoặc hết time slice."
+          - id: "C"
+            answer: "Xóa context của thread gọi trước khi vào kernel."
+            explanation: "Sai. Context của user mode được lưu lại trên kernel stack/trap frame để khôi phục nguyên vẹn khi system call trả về."
+          - id: "D"
+            answer: "Luôn tạo process mới để thực thi system call."
+            explanation: "Sai. System call thực thi trực tiếp trong ngữ cảnh kernel của thread gọi, không tạo tiến trình mới (trừ các syscall chuyên tạo tiến trình như `fork`/`clone`)."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Giao tiếp liên tiến trình (IPC) và Bộ nhớ chia sẻ"
+    questions:
+      - index: 0
+        question: "Pipe vô danh trên Unix thường phù hợp cho kiểu giao tiếp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truyền luồng byte giữa các process liên quan."
+            explanation: "Đúng. Anonymous pipe (`pipe()`) tạo kênh một chiều truyền luồng byte FIFO trong bộ đệm kernel, thường dùng giữa process cha và con (hoặc anh em) có chung tổ tiên để kế thừa file descriptor."
+          - id: "B"
+            answer: "Gửi message có cấu trúc qua nhiều máy từ xa."
+            explanation: "Sai. Pipe vô danh chỉ hoạt động cục bộ trên cùng một nhân hệ điều hành chứ không truyền qua mạng từ xa (việc đó cần socket)."
+          - id: "C"
+            answer: "Chia sẻ trực tiếp heap object giữa hai process."
+            explanation: "Sai. Pipe truyền bản sao dữ liệu qua hai lần copy user-kernel-user chứ không cho hai process truy cập trực tiếp cùng vùng nhớ heap."
+          - id: "D"
+            answer: "Phát broadcast tới mọi process trong hệ thống."
+            explanation: "Sai. Pipe là kênh điểm-tới-điểm một chiều dựa trên file descriptor được thừa kế, không có cơ chế phát quảng bá toàn hệ thống."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Named pipe (FIFO) khác pipe vô danh ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ hoạt động giữa hai host qua mạng TCP."
+            explanation: "Sai. Giống pipe vô danh, named pipe (FIFO) là cơ chế IPC cục bộ trên cùng một máy chứ không truyền qua mạng TCP."
+          - id: "B"
+            answer: "Có tên filesystem để process độc lập mở và dùng."
+            explanation: "Đúng. Named pipe được tạo qua `mkfifo` như một node trên filesystem (ví dụ `/tmp/myfifo`), cho phép các process không có quan hệ cha-con mở bằng đường dẫn để trao đổi dữ liệu."
+          - id: "C"
+            answer: "Chỉ cho phép process cha và con trao đổi dữ liệu."
+            explanation: "Sai. Ràng buộc chỉ dùng cho process có quan hệ họ hàng là đặc điểm của anonymous pipe, không phải named pipe."
+          - id: "D"
+            answer: "Luôn truyền message theo ranh giới gói tin cố định."
+            explanation: "Sai. FIFO trên Unix vẫn truyền luồng byte liên tục (byte stream) không giữ ranh giới message như message queue hay datagram socket."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Ưu điểm chính của shared memory trong IPC là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi lần đọc ghi tự động được khóa nguyên tử."
+            explanation: "Sai. Hệ điều hành không tự đặt khóa cho các thao tác đọc/ghi trên vùng shared memory; truy cập đồng thời không bảo vệ vẫn gây race condition."
+          - id: "B"
+            answer: "Dữ liệu luôn được đồng bộ mà không cần primitive."
+            explanation: "Sai. Hai process cùng ghi/đọc trên shared memory vẫn bắt buộc dùng mutex, semaphore hoặc atomic để đồng bộ và bảo đảm tính nhất quán."
+          - id: "C"
+            answer: "Kernel chuyển từng byte qua hai buffer riêng biệt."
+            explanation: "Sai. Truyền qua buffer kernel trung gian (như pipe/socket) là cách làm tốn chi phí sao chép, ngược lại với ưu điểm của shared memory."
+          - id: "D"
+            answer: "Process truy cập cùng vùng nhớ, giảm sao chép."
+            explanation: "Đúng. Shared memory (`shm_open` + `mmap`) ánh xạ cùng các trang RAM vật lý vào không gian địa chỉ ảo của nhiều process, giúp trao đổi lượng dữ liệu lớn trực tiếp mà không phải copy qua lại qua kernel."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Message queue phù hợp khi các process cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia sẻ cùng một con trỏ heap để truy cập trực tiếp."
+            explanation: "Sai. Con trỏ heap trong không gian địa chỉ ảo của process này không hợp lệ ở process khác; message queue truyền bản sao thông điệp qua kernel."
+          - id: "B"
+            answer: "Truyền byte stream liên tục mà không có ranh giới message."
+            explanation: "Sai. Truyền luồng byte không ranh giới là đặc trưng của pipe và TCP stream socket, trái ngược với message queue."
+          - id: "C"
+            answer: "Gửi message riêng qua hàng đợi do hệ điều hành quản lý."
+            explanation: "Đúng. POSIX/System V message queue duy trì hàng đợi trong kernel để gửi và nhận các thông điệp rời rạc có ranh giới rõ ràng (thậm chí có mức ưu tiên), giúp tách rời thời điểm gửi-nhận giữa các process."
+          - id: "D"
+            answer: "Gọi hàm trực tiếp trong không gian địa chỉ process khác."
+            explanation: "Sai. Hệ điều hành ngăn không cho process gọi trực tiếp địa chỉ hàm của process khác; gọi từ xa cần cơ chế RPC hoặc IPC trao đổi thông điệp."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Socket có thể được dùng cho loại giao tiếp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "IPC cục bộ hoặc trao đổi dữ liệu qua mạng."
+            explanation: "Đúng. Socket hỗ trợ cả giao tiếp liên tiến trình tốc độ cao trên cùng máy qua Unix domain socket (`AF_UNIX`) lẫn truyền thông hai chiều qua mạng với TCP/UDP (`AF_INET`/`AF_INET6`)."
+          - id: "B"
+            answer: "Chỉ đồng bộ thread qua mutex của kernel."
+            explanation: "Sai. Mutex/futex mới là primitive đồng bộ thread trong bộ nhớ, không phải vai trò của socket."
+          - id: "C"
+            answer: "Chỉ chia sẻ bộ nhớ trong cùng một process."
+            explanation: "Sai. Các thread cùng process đã chia sẻ sẵn heap nên không cần socket; socket dùng giao tiếp giữa các process hoặc qua mạng."
+          - id: "D"
+            answer: "Chỉ truyền tín hiệu bất đồng bộ không kèm payload."
+            explanation: "Sai. Gửi sự kiện nhẹ không kèm payload lớn là đặc điểm của Unix signal, còn socket truyền được luồng dữ liệu hoặc gói tin mang payload đầy đủ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Signal trên Unix thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp phát vùng nhớ dùng chung giữa các process."
+            explanation: "Sai. Cấp phát bộ nhớ chia sẻ sử dụng `shm_open`/`mmap` hoặc `shmget`, không dùng signal."
+          - id: "B"
+            answer: "Đảm bảo thứ tự thực thi của nhiều thread."
+            explanation: "Sai. Điều phối thứ tự thực thi giữa các thread dựa vào mutex, condition variable hoặc barrier, không phải cơ chế signal bất đồng bộ."
+          - id: "C"
+            answer: "Truyền payload lớn theo luồng byte giữa hai process."
+            explanation: "Sai. Signal chỉ mang mã số hiệu (và một giá trị nhỏ nếu dùng `sigqueue`), không thể truyền luồng byte hay dữ liệu lớn."
+          - id: "D"
+            answer: "Báo sự kiện bất đồng bộ cho process đích."
+            explanation: "Đúng. Unix signal (như `SIGTERM`, `SIGINT`, `SIGKILL`, `SIGUSR1`) là cơ chế ngắt phần mềm do kernel gửi tới process để thông báo sự kiện bất đồng bộ (yêu cầu dừng, lỗi truy cập bộ nhớ, hoặc sự kiện tùy chỉnh)."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Đồng bộ hóa: Race Condition, Mutex, Semaphore, Atomic và JMM"
+    questions:
+      - index: 0
+        question: "Race condition xuất hiện trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai thread chỉ đọc cùng dữ liệu bất biến trong bộ nhớ."
+            explanation: "Sai. Đọc đồng thời dữ liệu bất biến (immutable) hoàn toàn an toàn và không phụ thuộc vào thứ tự thực thi."
+          - id: "B"
+            answer: "Một process chạy tuần tự trên một CPU core duy nhất."
+            explanation: "Sai. Khi chỉ có một luồng thực thi tuần tự không xen kẽ trên dữ liệu dùng chung, thứ tự thao tác là xác định nên không xảy ra race condition."
+          - id: "C"
+            answer: "Các thao tác đã được bảo vệ bằng cùng một mutex."
+            explanation: "Sai. Nếu toàn bộ đường truy cập đọc/ghi tới trạng thái chia sẻ đều được bảo vệ đúng bởi cùng một mutex, critical section sẽ được tuần tự hóa."
+          - id: "D"
+            answer: "Kết quả phụ thuộc thứ tự truy cập khi thiếu đồng bộ."
+            explanation: "Đúng. Race condition xảy ra khi nhiều thread/process cùng truy cập (có ít nhất một thao tác ghi) vào tài nguyên dùng chung mà thiếu đồng bộ đúng đắn, khiến kết quả đúng sai phụ thuộc vào sự xen kẽ ngẫu nhiên của scheduler."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Mutex chủ yếu cung cấp cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một thread độc quyền vào critical section."
+            explanation: "Đúng. Mutex (Mutual Exclusion) là khóa có khái niệm sở hữu (ownership): tại một thời điểm chỉ có tối đa một thread giữ khóa để thực thi đoạn găng (critical section) và chính thread đó phải mở khóa."
+          - id: "B"
+            answer: "Đảm bảo một tác vụ luôn được scheduler ưu tiên."
+            explanation: "Sai. Mutex không làm tăng độ ưu tiên của thread (thậm chí giữ mutex còn có thể gây block hoặc priority inversion)."
+          - id: "C"
+            answer: "Đếm số tài nguyên có thể được dùng đồng thời."
+            explanation: "Sai. Cơ chế đếm số slot tài nguyên khả dụng được cấp đồng thời là counting semaphore, không phải mutex nhị phân có ownership."
+          - id: "D"
+            answer: "Gửi thông điệp giữa các process theo thứ tự FIFO."
+            explanation: "Sai. Gửi thông điệp theo hàng đợi là nhiệm vụ của pipe hoặc message queue, không phải mutex."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Counting semaphore thường biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lần một thread đã vào critical section."
+            explanation: "Sai. Giá trị semaphore thay đổi tăng/giảm theo tổng số permit hiện còn chứ không đếm lịch sử số lần vào của một thread cụ thể."
+          - id: "B"
+            answer: "Thứ tự ưu tiên của process trong run queue."
+            explanation: "Sai. Thứ tự lập lịch trong run queue do scheduler và mức priority/nice quyết định, không liên quan đến bộ đếm semaphore."
+          - id: "C"
+            answer: "Số lượng permit hoặc tài nguyên có thể cấp đồng thời."
+            explanation: "Đúng. Counting semaphore duy trì một biến đếm nguyên không âm đại diện cho số lượt truy cập (permits) khả dụng cho tài nguyên giới hạn (như connection pool); `acquire` giảm 1 (chờ nếu bằng 0) và `release` tăng 1."
+          - id: "D"
+            answer: "Danh tính thread đang sở hữu khóa hiện tại."
+            explanation: "Sai. Khác với mutex, semaphore không gắn khái niệm thread sở hữu (một thread có thể gọi `release` để tăng permit cho thread khác đang chờ)."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Compare-and-swap (CAS) thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi hai giá trị mà không kiểm tra trạng thái ban đầu."
+            explanation: "Sai. Hoán đổi vô điều kiện không kiểm tra giá trị cũ sẽ ghi đè mất cập nhật đồng thời từ thread khác."
+          - id: "B"
+            answer: "Cập nhật giá trị nếu giá trị hiện tại vẫn bằng giá trị kỳ vọng."
+            explanation: "Đúng. Lệnh phần cứng nguyên tử CAS nhận `(địa chỉ, expected, new)` và chỉ ghi `new` khi giá trị tại bộ nhớ vẫn khớp với `expected`, trả về trạng thái thành công/thất bại để xây dựng cấu trúc lock-free như `AtomicInteger`."
+          - id: "C"
+            answer: "Chờ mutex được mở rồi tự động tăng bộ đếm."
+            explanation: "Sai. CAS là nguyên thủy lock-free không khóa mutex và không tự block chờ; nếu thất bại thường vòng lặp retry đọc lại giá trị mới."
+          - id: "D"
+            answer: "Sao chép vùng nhớ và khóa mọi thread đang truy cập."
+            explanation: "Sai. CAS thao tác nguyên tử trên một ô nhớ cỡ word (hoặc double-word) nhờ hỗ trợ phần cứng, không sao chép vùng nhớ hay chặn toàn bộ thread."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong Java, synchronized trên cùng monitor cung cấp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại trừ tương hỗ cùng quy tắc visibility giữa các lần khóa."
+            explanation: "Đúng. `synchronized` trên cùng một monitor object vừa đảm bảo chỉ một thread thực thi khối đồng bộ tại một thời điểm (mutual exclusion), vừa tạo quan hệ happens-before từ lúc thread trước mở khóa tới lúc thread sau vào khóa (visibility)."
+          - id: "B"
+            answer: "Chỉ khóa biến cục bộ trong stack của thread gọi."
+            explanation: "Sai. Biến cục bộ nằm trên stack riêng từng thread nên vốn không bị chia sẻ; `synchronized` khóa trên monitor của một object cụ thể."
+          - id: "C"
+            answer: "Chỉ bảo đảm visibility nhưng không ngăn hai thread cùng vào."
+            explanation: "Sai. Chỉ đảm bảo visibility/ordering mà không loại trừ tương hỗ là đặc điểm của `volatile`, còn `synchronized` cung cấp cả hai."
+          - id: "D"
+            answer: "Tự động tạo một thread mới cho mỗi lần gọi method."
+            explanation: "Sai. `synchronized` điều phối truy cập giữa các thread có sẵn, không tạo thêm thread mới."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Java volatile bảo đảm điều gì với biến được khai báo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại trừ tương hỗ giữa mọi thread truy cập biến."
+            explanation: "Sai. `volatile` không khóa hay chặn nhiều thread đọc/ghi cùng lúc, nên không bảo đảm loại trừ tương hỗ."
+          - id: "B"
+            answer: "Visibility và ordering theo quy tắc bộ nhớ Java."
+            explanation: "Đúng. Ghi vào biến `volatile` thiết lập quan hệ happens-before với thao tác đọc biến đó sau này trên thread khác (đẩy ra/đọc từ bộ nhớ chính) và ngăn tái sắp xếp lệnh (reordering) vi phạm quy tắc JMM."
+          - id: "C"
+            answer: "Đưa biến vào heap riêng của từng thread."
+            explanation: "Sai. Mọi object và trường `volatile` vẫn nằm trên heap chung; cơ chế giữ dữ liệu riêng từng thread là `ThreadLocal`."
+          - id: "D"
+            answer: "Tính nguyên tử cho mọi chuỗi thao tác đọc rồi ghi."
+            explanation: "Sai. `volatile` chỉ bảo đảm đọc/ghi đơn lẻ (kể cả `long`/`double`), còn thao tác phức hợp như `count++` (read-modify-write) vẫn không nguyên tử và cần `AtomicInteger` hoặc `synchronized`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong Java Memory Model, happens-before có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một cam kết thread sau luôn chạy trên cùng CPU core."
+            explanation: "Sai. JVM và hệ điều hành vẫn có thể lập lịch các thread trên nhiều CPU core khác nhau; JMM chỉ quy định về mặt đồng bộ bộ nhớ."
+          - id: "B"
+            answer: "Một cơ chế tự động phát hiện và sửa mọi data race."
+            explanation: "Sai. JMM định nghĩa hợp đồng kỹ thuật cho lập trình viên và compiler/CPU; các data race trong code sai không tự được sửa chữa."
+          - id: "C"
+            answer: "Một thứ tự bảo đảm visibility giữa các thao tác bộ nhớ."
+            explanation: "Đúng. Trong JMM, nếu thao tác A happens-before thao tác B (qua lock/unlock, volatile write/read, `Thread.start()`/`join()`...), mọi kết quả ghi bộ nhớ của A được bảo đảm hiển thị đúng cho B dù chạy trên thread/core khác."
+          - id: "D"
+            answer: "Một thứ tự ưu tiên cố định cho các thread đang chờ."
+            explanation: "Sai. `happens-before` là quan hệ thứ tự từng phần về khả năng nhìn thấy dữ liệu trong bộ nhớ, không phải mức độ ưu tiên lập lịch CPU của thread."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Deadlock, Livelock, Starvation và Priority Inversion"
+    questions:
+      - index: 0
+        question: "Bốn điều kiện Coffman cần đồng thời có để deadlock xảy ra là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mutual exclusion, hold-and-wait, no preemption, circular wait."
+            explanation: "Đúng. Deadlock xảy ra khi và chỉ khi đồng thời hội đủ 4 điều kiện Coffman: loại trừ tương hỗ (tài nguyên không dùng chung), giữ và chờ (hold-and-wait), không tước đoạt (no preemption) và chờ vòng tròn (circular wait)."
+          - id: "B"
+            answer: "No preemption, thread pooling, resource sharing, starvation."
+            explanation: "Sai. Thread pooling và starvation không nằm trong 4 điều kiện Coffman; còn resource sharing thậm chí trái ngược với mutual exclusion."
+          - id: "C"
+            answer: "Mutual exclusion, preemption, fair scheduling, shared memory."
+            explanation: "Sai. Nếu tài nguyên có thể bị tước đoạt (preemption) thì một trong 4 điều kiện Coffman đã bị phá vỡ nên không tạo deadlock."
+          - id: "D"
+            answer: "Hold-and-wait, lock timeout, atomic update, circular queue."
+            explanation: "Sai. Lock timeout (`tryLock` có thời hạn) và atomic update thực chất là biện pháp tránh deadlock chứ không phải điều kiện gây ra deadlock."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một cách phòng tránh deadlock khi lấy nhiều lock là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy định thứ tự lấy lock thống nhất giữa các thread."
+            explanation: "Đúng. Nếu mọi thread luôn lấy các lock theo cùng một thứ tự toàn cục (ví dụ lock A trước lock B, hoặc sắp xếp theo ID tài khoản), điều kiện circular wait bị phá vỡ triệt để nên không thể xảy ra deadlock."
+          - id: "B"
+            answer: "Giữ mọi lock cho tới khi process kết thúc hoàn toàn."
+            explanation: "Sai. Giữ lock suốt vòng đời process làm tê liệt hoàn toàn tính đồng thời và không giải quyết được nếu hai thread lấy hai lock khác thứ tự."
+          - id: "C"
+            answer: "Tăng số thread để luôn có thread giải phóng lock."
+            explanation: "Sai. Khi các thread đang giữ lock của nhau bị treo, tăng thêm thread mới chỉ khiến thêm nhiều thread bị kẹt vào chuỗi chờ lock."
+          - id: "D"
+            answer: "Mỗi thread chọn thứ tự lock ngẫu nhiên khi chạy."
+            explanation: "Sai. Lấy lock theo thứ tự ngẫu nhiên giữa các thread càng dễ tạo chu trình chờ đối nghịch (A->B và B->A) dẫn đến deadlock."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Livelock khác deadlock ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các thread đều dừng và chờ tài nguyên không thể cấp."
+            explanation: "Sai. Mô tả các thread đều bị block đứng yên chờ lẫn nhau là đặc điểm của deadlock, không phải livelock."
+          - id: "B"
+            answer: "Một thread chờ vô hạn vì scheduler không chọn nó."
+            explanation: "Sai. Tình huống một thread đủ điều kiện chạy hoặc chờ tài nguyên nhưng bị bỏ qua liên tục là starvation."
+          - id: "C"
+            answer: "Các thread vẫn hoạt động nhưng liên tục không tạo tiến triển."
+            explanation: "Đúng. Trong livelock, các thread không bị block mà vẫn tiêu tốn CPU liên tục đổi trạng thái để phản ứng/nhường nhau (ví dụ cùng nhả lock rồi thử lại cùng nhịp), nhưng công việc thực tế vẫn dậm chân tại chỗ."
+          - id: "D"
+            answer: "Một process đã kết thúc nhưng parent chưa gọi wait."
+            explanation: "Sai. Process đã thoát chờ cha thu hồi trạng thái là zombie process, không liên quan tới livelock."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Starvation trong lập lịch hoặc đồng bộ thường là tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Process con kết thúc và giữ lại entry trong process table."
+            explanation: "Sai. Đây là mô tả của zombie process trong quản lý tiến trình Unix."
+          - id: "B"
+            answer: "Hai thread giữ lock của nhau và không thể tiếp tục."
+            explanation: "Sai. Hai thread giữ chéo tài nguyên và chờ nhau vô hạn là deadlock."
+          - id: "C"
+            answer: "Một tác vụ chờ quá lâu vì liên tục không được cấp tài nguyên."
+            explanation: "Đúng. Starvation xảy ra khi một thread/process hợp lệ liên tục bị đẩy lùi (do ưu tiên thấp, lock không công bằng - non-fair lock, hoặc các tác vụ khác liên tục chen vào) khiến nó mãi không được cấp CPU hoặc khóa."
+          - id: "D"
+            answer: "Các thread đổi trạng thái liên tục nhưng không có kết quả."
+            explanation: "Sai. Các thread liên tục phản ứng qua lại mà không tiến triển là biểu hiện của livelock."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Priority inversion xảy ra khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Scheduler đổi priority của mọi thread thành cùng một mức."
+            explanation: "Sai. Priority inversion là sự đảo ngược hiệu lực thực thi ngoài ý muốn do phụ thuộc khóa, không phải việc scheduler gán mức ưu tiên bằng nhau."
+          - id: "B"
+            answer: "Thread ưu tiên cao bị chặn bởi thread ưu tiên thấp đang giữ lock."
+            explanation: "Đúng. Priority inversion xảy ra khi thread ưu tiên cao cần một mutex đang bị thread ưu tiên thấp nắm giữ (thậm chí thread ưu tiên trung bình lại chen CPU khiến thread ưu tiên thấp không chạy xong để nhả lock), dẫn đến thread ưu tiên cao bị trễ."
+          - id: "C"
+            answer: "Hai thread cùng ưu tiên ghi vào một biến atomic."
+            explanation: "Sai. Thao tác trên biến atomic giữa các thread cùng ưu tiên không tạo ra tình huống đảo ngược ưu tiên."
+          - id: "D"
+            answer: "Thread ưu tiên thấp luôn chạy trước mọi thread khác."
+            explanation: "Sai. Trường hợp thread ưu tiên thấp chạy trước là bình thường nếu thread ưu tiên cao đang chờ I/O; priority inversion chỉ xảy ra khi thread ưu tiên cao thực sự cần chạy nhưng bị kẹt gián tiếp vì lock của thread ưu tiên thấp."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Thread Pool, Virtual Threads, Chẩn đoán Linux/Windows và Hiệu năng"
+    questions:
+      - index: 0
+        question: "Thread pool giúp cải thiện ứng dụng chủ yếu bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo thread mới cho mỗi tác vụ rồi kết thúc ngay sau đó."
+            explanation: "Sai. Tạo mới và hủy thread cho từng tác vụ (thread-per-task không pool) gây tốn chi phí cấp phát stack, syscall và áp lực GC/OS rất lớn."
+          - id: "B"
+            answer: "Đảm bảo mọi tác vụ chạy song song không giới hạn."
+            explanation: "Sai. Chạy song song không giới hạn số thread dễ làm cạn RAM/file descriptor và tăng context switch thrashing; thread pool đặt ra giới hạn có kiểm soát."
+          - id: "C"
+            answer: "Loại bỏ hoàn toàn nhu cầu đồng bộ dữ liệu chia sẻ."
+            explanation: "Sai. Các worker thread trong pool vẫn chạy đồng thời trên cùng heap, nên mọi truy cập dữ liệu dùng chung vẫn cần đồng bộ."
+          - id: "D"
+            answer: "Tái sử dụng thread và kiểm soát số tác vụ chạy đồng thời."
+            explanation: "Đúng. Thread pool duy trì một tập worker thread sống lâu để tái sử dụng qua nhiều tác vụ (tránh chi phí tạo/hủy OS thread liên tục) và giới hạn độ song song phù hợp với tài nguyên hệ thống."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao executor thường cần bounded queue và rejection policy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn backlog và xử lý khi năng lực thực thi đã bão hòa."
+            explanation: "Đúng. Bounded queue ngăn hàng đợi tác vụ phình to vô hạn gây OutOfMemoryError khi tốc độ nhận vượt quá tốc độ xử lý, còn `RejectedExecutionHandler` xác định hành vi tường minh (như từ chối nhanh, CallerRuns để tạo backpressure)."
+          - id: "B"
+            answer: "Đảm bảo task được chạy theo thứ tự hoàn thành."
+            explanation: "Sai. Queue quy định thứ tự đưa vào/lấy ra (như FIFO), không ép được các worker hoàn thành tác vụ cùng lúc theo thứ tự kết thúc."
+          - id: "C"
+            answer: "Bảo đảm mọi task luôn được xếp hàng không giới hạn."
+            explanation: "Sai. Ngược lại, `bounded queue` được thiết kế có dung lượng tối đa để ngăn việc xếp hàng vô hạn."
+          - id: "D"
+            answer: "Tăng số thread theo số task mà không cần giới hạn."
+            explanation: "Sai. Tăng số thread không giới hạn theo lượng tác vụ sẽ gây cạn bộ nhớ stack và bão hòa context switch, trái ngược mục tiêu kiểm soát tải."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Java virtual threads phù hợp nhất với loại workload nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhiều tác vụ đồng thời chủ yếu chờ I/O hoặc blocking."
+            explanation: "Đúng. Virtual thread rất nhẹ (stack quản lý trên heap) và tự động unmount khỏi carrier OS thread khi gặp thao tác blocking I/O/lock tương thích, cho phép chạy hàng trăm nghìn tác vụ chờ I/O đồng thời với ít platform thread."
+          - id: "B"
+            answer: "Tác vụ native buộc phải dùng một kernel thread cố định."
+            explanation: "Sai. Thao tác native/JNI (hoặc pinning kéo dài) không thể unmount khỏi carrier thread, làm mất lợi thế mở rộng của virtual thread."
+          - id: "C"
+            answer: "Tác vụ cần khóa toàn bộ heap trong suốt vòng đời."
+            explanation: "Sai. Không có workload tốt nào khóa toàn bộ heap và việc giữ khóa chặn đồng thời không tận dụng được khả năng lập lịch bất đồng bộ của virtual thread."
+          - id: "D"
+            answer: "Tác vụ CPU-bound cần thêm sức mạnh tính toán mỗi core."
+            explanation: "Sai. Virtual thread không làm tăng số nhân CPU vật lý; tác vụ thuần tính toán (CPU-bound) vẫn bị giới hạn bởi số core (nên dùng ForkJoinPool/platform thread cỡ số core)."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Dùng ThreadLocal trong thread pool cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ThreadLocal tự tạo thread mới và kết thúc sau mỗi task."
+            explanation: "Sai. `ThreadLocal` chỉ gắn một bản sao dữ liệu vào đối tượng `Thread` đang chạy; trong thread pool, worker thread vẫn sống tiếp sau khi xong task."
+          - id: "B"
+            answer: "Giá trị ThreadLocal được chia sẻ giữa mọi worker thread."
+            explanation: "Sai. Mỗi worker thread giữ map `ThreadLocal` riêng biệt nên không chia sẻ sang worker thread khác, nhưng dữ liệu vẫn tồn tại trên chính worker thread đó qua các task kế tiếp."
+          - id: "C"
+            answer: "Xóa giá trị sau tác vụ để tránh rò rỉ ngữ cảnh giữa task."
+            explanation: "Đúng. Vì worker thread trong pool được tái sử dụng qua nhiều request, nếu không gọi `remove()` trong khối `finally`, dữ liệu cũ (như user context, trace ID hoặc object nặng gây memory leak) sẽ lọt sang tác vụ sau."
+          - id: "D"
+            answer: "ThreadLocal tự đồng bộ mọi object được lưu trong đó."
+            explanation: "Sai. `ThreadLocal` cô lập tham chiếu biến theo từng thread, nhưng nếu các thread cùng trỏ vào một mutable object bên ngoài thì bản thân object đó vẫn không tự đồng bộ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn xem các thread của một process Linux, lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng mount để xem thread group trong kernel."
+            explanation: "Sai. Lệnh `mount` dùng gắn hoặc liệt kê các hệ thống tập tin (filesystem), không hiển thị process hay thread."
+          - id: "B"
+            answer: "Dùng df -h để liệt kê thread đang chạy."
+            explanation: "Sai. Lệnh `df -h` kiểm tra dung lượng đĩa trống của các phân vùng filesystem."
+          - id: "C"
+            answer: "Dùng ps -L hoặc top -H để hiển thị thread."
+            explanation: "Đúng. `ps -eLf` / `ps -T -p <pid>` hiển thị các LWP/TID (Lightweight Process) thuộc process, còn `top -H -p <pid>` (hoặc `htop`) theo dõi mức sử dụng CPU và trạng thái từng thread theo thời gian thực."
+          - id: "D"
+            answer: "Dùng ip addr để xem trạng thái thread của process."
+            explanation: "Sai. `ip addr` dùng xem và cấu hình địa chỉ IP trên các giao diện mạng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trạng thái D trong cột STAT của ps trên Linux thường chỉ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stopped, process đã bị dừng bởi tín hiệu điều khiển."
+            explanation: "Sai. Trạng thái Stopped (ví dụ bởi `SIGSTOP` hoặc `Ctrl+Z` / debugger) được ký hiệu là chữ `T` (hoặc `t`)."
+          - id: "B"
+            answer: "Zombie, process đã kết thúc và chờ parent thu thập."
+            explanation: "Sai. Trạng thái Zombie được ký hiệu là chữ `Z`, không phải `D`."
+          - id: "C"
+            answer: "Runnable, thread sẵn sàng được scheduler chọn."
+            explanation: "Sai. Trạng thái Runnable (đang chạy hoặc nằm trong run queue sẵn sàng chạy) được ký hiệu là chữ `R`."
+          - id: "D"
+            answer: "Uninterruptible sleep, thường liên quan chờ I/O."
+            explanation: "Đúng. Ký hiệu `D` là Uninterruptible sleep (`TASK_UNINTERRUPTIBLE`): tác vụ đang chờ thao tác I/O mức thấp (như đọc/ghi đĩa, NFS treo) hoàn tất ở kernel và không phản hồi signal (kể cả `kill -9`) cho tới khi kernel thoát khỏi pha chờ."
+        correctAnswerId: "D"
+      - index: 6
+        question: "strace -f hữu ích khi điều tra process và thread Linux vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo chính xác CPU cache miss của từng thread."
+            explanation: "Sai. Đo phần cứng CPU cache miss hoặc branch misprediction sử dụng công cụ PMU như `perf stat` / `perf record`, không phải `strace`."
+          - id: "B"
+            answer: "Hiển thị flame graph từ các mẫu stack của JVM."
+            explanation: "Sai. Tạo flame graph cho JVM stack cần profiler lấy mẫu như `async-profiler` hoặc JFR, còn `strace` chỉ ghi nhận ranh giới system call."
+          - id: "C"
+            answer: "Theo dõi system call và tiếp tục theo dõi tiến trình con."
+            explanation: "Đúng. `strace` bắt và in các lời gọi system call kèm tham số/giá trị trả về và thời gian thực thi; cờ `-f` (follow forks/threads) mở rộng việc theo dõi sang tất cả thread và child process được sinh ra qua `clone`/`fork`."
+          - id: "D"
+            answer: "Đọc run queue và tự điều chỉnh nice của process."
+            explanation: "Sai. `strace` chỉ quan sát system call (gây overhead đáng kể khi gắn vào process bận) chứ không tự điều chỉnh độ ưu tiên `nice`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Trên Windows, công cụ nào hỗ trợ phân tích lịch CPU và context switch sâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event Viewer filter theo log ứng dụng thông thường."
+            explanation: "Sai. Event Viewer chủ yếu xem các sự kiện log hệ thống/ứng dụng rời rạc, không ghi ETW trace độ phân giải microsecond cho lịch CPU và context switch."
+          - id: "B"
+            answer: "Windows Performance Recorder và Windows Performance Analyzer."
+            explanation: "Đúng. Bộ Windows Performance Toolkit gồm WPR (ghi ETW trace kernel/user như CPU sampling, thread context switch, ready thread) và WPA (trực quan hóa timeline và call stack chi tiết nguyên nhân trễ/switch)."
+          - id: "C"
+            answer: "Disk Management và Device Manager của Windows."
+            explanation: "Sai. Hai công cụ này quản lý phân vùng ổ đĩa và trình điều khiển thiết bị phần cứng, không phân tích lịch trình CPU của thread."
+          - id: "D"
+            answer: "Task Scheduler và Windows Update history."
+            explanation: "Sai. Task Scheduler dùng hẹn giờ chạy tác vụ định kỳ, còn Windows Update history chỉ liệt kê các bản vá hệ điều hành."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Muốn xem trạng thái BLOCKED, WAITING và stack của Java thread, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng javap để xem bytecode của mọi thread đang chạy."
+            explanation: "Sai. `javap` là công cụ dịch ngược file `.class` tĩnh để xem bytecode của lớp, không kết nối tới tiến trình JVM đang chạy."
+          - id: "B"
+            answer: "Tạo thread dump bằng jcmd Thread.print hoặc jstack."
+            explanation: "Đúng. Lệnh `jcmd <pid> Thread.print` (hoặc `jstack <pid>`) in ra toàn bộ thread dump gồm tên thread, `nid` (OS thread ID), trạng thái (`RUNNABLE`, `BLOCKED`, `WAITING`, `TIMED_WAITING`), stack trace và thông tin lock/deadlock."
+          - id: "C"
+            answer: "Dùng jmap để liệt kê các lock đang được sở hữu."
+            explanation: "Sai. `jmap` dùng để chụp heap dump hoặc xem thống kê bộ nhớ heap đối tượng, không dùng để lấy thread dump và trạng thái lock của thread."
+          - id: "D"
+            answer: "Chạy jps để chỉ xem PID và tên các Java process."
+            explanation: "Sai. `jps` chỉ liệt kê danh sách các tiến trình JVM kèm PID và main class/tham số chứ không xuất stack hay trạng thái từng thread bên trong."
+        correctAnswerId: "B"
+      - index: 9
+        question: "False sharing có thể làm giảm hiệu năng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các thread ghi biến khác nhau nhưng cùng cache line gây tranh chấp."
+            explanation: "Đúng. CPU quản lý cache theo từng cache line (thường 64 byte); khi hai thread trên các core khác nhau ghi vào hai biến độc lập nhưng nằm chung một cache line, giao thức cache coherence (như MESI) buộc vô hiệu hóa (invalidate) và đồng bộ lại dòng cache liên tục."
+          - id: "B"
+            answer: "Các thread đọc cùng object bất biến và dùng chung một lock."
+            explanation: "Sai. Nhiều thread chỉ đọc dữ liệu bất biến không gây vô hiệu hóa cache line; còn tranh chấp do dùng chung lock là lock contention chứ không phải false sharing."
+          - id: "C"
+            answer: "Một thread giữ mutex lâu khiến process khác thành zombie."
+            explanation: "Sai. Giữ mutex lâu gây block/contention giữa các thread, không tạo ra zombie process (trạng thái chỉ xảy ra khi process con thoát mà cha chưa `wait()`)."
+          - id: "D"
+            answer: "Các process dùng chung page nên không thể chạy song song."
+            explanation: "Sai. Các trang nhớ chia sẻ chỉ đọc (như shared library hoặc trang COW chưa ghi) vẫn cho phép nhiều core đọc song song bình thường trong cache riêng của mỗi core."
+        correctAnswerId: "A"

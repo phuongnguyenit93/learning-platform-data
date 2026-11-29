@@ -1,0 +1,304 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổ chức tài khoản, Resource Group và IAM"
+    questions:
+      - index: 0
+        question: "Một tài khoản IBM Cloud có hai môi trường dev và prod; nhóm muốn gom tài nguyên để cấp quyền IAM và xem mức sử dụng theo môi trường. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo hai IAM access group cho người dùng."
+            explanation: "Sai. IAM access group dùng để gom các danh tính người dùng hoặc service ID nhằm cấp quyền chung, không phải đơn vị chứa tài nguyên để phân tách hóa đơn và mức sử dụng theo môi trường."
+          - id: B
+            answer: "Tạo hai resource group cho dev và prod."
+            explanation: "Đúng. Resource group trên IBM Cloud là đơn vị logic gom các tài nguyên dịch vụ, vừa cho phép gắn phạm vi chính sách IAM riêng cho dev/prod vừa hỗ trợ lọc báo cáo mức sử dụng và chi phí theo từng nhóm."
+          - id: C
+            answer: "Tạo hai security group trong mạng VPC."
+            explanation: "Sai. Security group là tường lửa ảo kiểm soát lưu lượng mạng ở cấp giao diện VSI, không phải cơ chế tổ chức tài khoản để gán quyền IAM hay xem mức sử dụng đa dịch vụ."
+          - id: D
+            answer: "Tạo hai service ID cho từng môi trường."
+            explanation: "Sai. Service ID là danh tính phi con người dùng cho ứng dụng hoặc pipeline tự động xác thực, không phải thùng chứa để gom tài nguyên theo môi trường dev và prod."
+        correctAnswerId: B
+      - index: 1
+        question: "Hai mươi kỹ sư cần cùng quyền đọc dịch vụ IBM Cloud; quản trị viên muốn chỉnh chính sách một lần khi người mới gia nhập. Nên sử dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán policy riêng cho từng tài khoản người dùng."
+            explanation: "Sai. Gán policy trực tiếp cho từng người dùng khiến quản trị viên phải lặp lại thao tác phân quyền hoặc chỉnh sửa cho cả hai mươi người mỗi khi thay đổi chính sách."
+          - id: B
+            answer: "Dùng chung API key của một service ID duy nhất."
+            explanation: "Sai. Chia sẻ cùng một API key cho nhiều kỹ sư làm mất khả năng kiểm toán thao tác theo từng cá nhân và khó thu hồi quyền riêng khi một người rời nhóm."
+          - id: C
+            answer: "Đưa các kỹ sư vào cùng một resource group."
+            explanation: "Sai. Resource group là nơi gom các tài nguyên dịch vụ, không chứa tài khoản người dùng để kế thừa trực tiếp chính sách IAM."
+          - id: D
+            answer: "Gán chính sách IAM cho một access group chung."
+            explanation: "Đúng. Đưa tất cả kỹ sư vào một IAM access group và gắn chính sách quyền đọc lên access group đó giúp mọi thành viên kế thừa đồng bộ; khi có người mới chỉ cần thêm vào nhóm hoặc chỉnh policy một lần."
+        correctAnswerId: D
+      - index: 2
+        question: "Pipeline CI cần gọi API IBM Cloud bằng danh tính riêng với quyền IAM tối thiểu, tách khỏi tài khoản nhân viên. Nên tạo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo IAM service ID riêng cho pipeline CI."
+            explanation: "Đúng. IAM service ID đại diện cho ứng dụng hoặc hệ thống tự động như pipeline CI, có thể gắn API key riêng và chính sách IAM giới hạn tối thiểu độc lập với tài khoản nhân viên."
+          - id: B
+            answer: "IAM access group thay cho danh tính."
+            explanation: "Sai. IAM access group là tập hợp dùng để gán quyền cho các user hoặc service ID, bản thân access group không tạo được API key để xác thực gọi API."
+          - id: C
+            answer: "Resource group làm danh tính tác vụ."
+            explanation: "Sai. Resource group chỉ là phạm vi tổ chức tài nguyên để gán quyền và theo dõi sử dụng, không phải danh tính xác thực cho pipeline CI."
+          - id: D
+            answer: "API key của chủ sở hữu tài khoản."
+            explanation: "Sai. Dùng API key của chủ sở hữu tài khoản (account owner) trao toàn quyền quản trị cho pipeline CI và gắn chặt với tài khoản cá nhân, vi phạm nghiêm trọng nguyên tắc đặc quyền tối thiểu."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Mạng VPC, VSI và cân bằng tải"
+    questions:
+      - index: 0
+        question: "Nhóm muốn lọc kết nối tại giao diện mạng của VSI bằng luật có trạng thái, tự cho phép gói phản hồi khi kết nối đã được chấp nhận. Nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Security group gắn trên NIC của VSI."
+            explanation: "Đúng. Security group trong IBM Cloud VPC gắn trực tiếp vào giao diện mạng (vNIC) của VSI và hoạt động có trạng thái (stateful): khi lưu lượng vào hoặc ra khớp luật cho phép, lưu lượng phản hồi tương ứng tự động được thông qua."
+          - id: B
+            answer: "Network ACL áp dụng tại cấp subnet."
+            explanation: "Sai. Network ACL trong IBM Cloud VPC là tường lửa không trạng thái (stateless) áp dụng ở mức subnet, đòi hỏi phải khai báo tường minh cả luật chiều đi lẫn chiều về."
+          - id: C
+            answer: "Route table quy định đường đi của gói."
+            explanation: "Sai. Route table chỉ xác định chặng kế tiếp (next hop) để định tuyến gói tin trong và ngoài VPC, không thực hiện lọc kết nối theo trạng thái tại giao diện mạng VSI."
+          - id: D
+            answer: "Public gateway nối subnet ra Internet."
+            explanation: "Sai. Public gateway cung cấp đường ra Internet (SNAT) cho các VSI trong subnet, không phải bộ lọc tường lửa kiểm soát từng kết nối tại NIC."
+        correctAnswerId: A
+      - index: 1
+        question: "Các VSI trong subnet cần chủ động tải bản vá từ Internet nhưng không muốn gán IP công khai cho từng máy. Thành phần IBM Cloud VPC nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Floating IP gắn trực tiếp cho từng VSI."
+            explanation: "Sai. Floating IP gắn địa chỉ IP công khai trực tiếp cho từng giao diện VSI, trái với yêu cầu không cấp IP công khai riêng lẻ cho mỗi máy."
+          - id: B
+            answer: "VPN gateway kết nối về mạng văn phòng."
+            explanation: "Sai. VPN gateway dùng để thiết lập đường hầm mã hóa kết nối mạng riêng VPC với mạng tại chỗ (on-premises), không dùng cho các VSI ra trực tiếp Internet công cộng tải bản vá."
+          - id: C
+            answer: "Gắn public gateway cho subnet chứa VSI."
+            explanation: "Đúng. Public gateway gắn vào subnet thực hiện dịch địa chỉ nguồn (many-to-one SNAT) cho phép các VSI chỉ có IP riêng chủ động kết nối ra Internet tải bản vá mà không cần gắn Floating IP cho từng máy và không nhận kết nối chủ động từ Internet vào."
+          - id: D
+            answer: "Load balancer công khai trước các VSI."
+            explanation: "Sai. Load balancer công khai dùng để nhận lưu lượng truy cập từ Internet đi vào các VSI backend, không cung cấp đường ra Internet chủ động cho VSI tải bản vá."
+        correctAnswerId: C
+      - index: 2
+        question: "Một VSI cần được truy cập trực tiếp từ Internet qua IP công khai ổn định; luật security group đã cho phép kết nối. Cần cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Public gateway kết nối với subnet."
+            explanation: "Sai. Public gateway chỉ hỗ trợ lưu lượng chiều đi ra (outbound) từ subnet lên Internet chứ không cho phép kết nối chủ động từ Internet đi thẳng vào một VSI."
+          - id: B
+            answer: "Floating IP dành riêng cho giao diện VSI."
+            explanation: "Đúng. Floating IP cấp một địa chỉ IP công khai tĩnh và ánh xạ 1-1 vào giao diện mạng (vNIC) của VSI, cho phép truy cập trực tiếp hai chiều từ Internet khi security group và ACL đã mở."
+          - id: C
+            answer: "Route table thêm tuyến nội bộ VPC."
+            explanation: "Sai. Tuyến nội bộ VPC chỉ dẫn đường giữa các subnet bên trong mạng riêng, không cung cấp địa chỉ IP công khai để người dùng từ Internet truy cập trực tiếp."
+          - id: D
+            answer: "Endpoint gateway dành cho dịch vụ."
+            explanation: "Sai. Virtual Private Endpoint (endpoint gateway) tạo IP riêng trong VPC để VSI gọi nội bộ tới các dịch vụ IBM Cloud mà không qua Internet, không dùng để Internet truy cập vào VSI."
+        correctAnswerId: B
+      - index: 3
+        question: "Dịch vụ HTTPS có nhiều VSI backend và cần phân phối yêu cầu mới, tự bỏ qua backend lỗi qua health check. Thành phần nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "VPN for VPC thiết lập kết nối site-to-site."
+            explanation: "Sai. VPN for VPC thiết lập kênh mã hóa liên kết mạng giữa VPC và mạng bên ngoài, không thực hiện cân bằng tải HTTPS hay kiểm tra sức khỏe VSI backend."
+          - id: B
+            answer: "Transit Gateway liên kết nhiều mạng VPC."
+            explanation: "Sai. Transit Gateway dùng để kết nối định tuyến giữa nhiều VPC và mạng on-premises, không làm nhiệm vụ cân bằng tải yêu cầu HTTPS theo pool backend."
+          - id: C
+            answer: "Public gateway cho phép kết nối Internet."
+            explanation: "Sai. Public gateway chỉ cấp lối ra Internet cho các VSI trong subnet, không phân phối lưu lượng HTTPS đến hay loại bỏ backend lỗi."
+          - id: D
+            answer: "Application Load Balancer có health check."
+            explanation: "Đúng. Application Load Balancer (ALB) cho VPC hoạt động ở tầng ứng dụng (HTTP/HTTPS), phân phối yêu cầu tới các VSI trong backend pool và tự động loại máy lỗi khỏi vòng quay dựa trên health check."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Kubernetes Service và Code Engine"
+    questions:
+      - index: 0
+        question: "Ứng dụng IBM Cloud Kubernetes Service phải tiếp tục chạy khi một zone lỗi mà vẫn ở cùng region. Phương án phân bố worker và ứng dụng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số pod nhưng chỉ dùng một worker node."
+            explanation: "Sai. Tất cả pod chạy trên một worker node duy nhất thì vẫn phụ thuộc hoàn toàn vào máy đó và zone chứa nó; khi zone lỗi, toàn bộ ứng dụng sập."
+          - id: B
+            answer: "Đặt nhiều worker trong duy nhất một zone."
+            explanation: "Sai. Nhiều worker node nằm trong cùng một availability zone giúp chịu lỗi ở mức máy đơn lẻ, nhưng không chịu được sự cố mất điện hay mạng của toàn bộ zone đó."
+          - id: C
+            answer: "Trải worker và pod replicas qua nhiều zone."
+            explanation: "Đúng. Triển khai multizone cluster trong IBM Cloud Kubernetes Service với worker pool trải đều nhiều zone cùng các pod replica phân bố liên zone giúp ứng dụng duy trì hoạt động khi một zone gặp sự cố."
+          - id: D
+            answer: "Tăng số namespace trong cùng một cluster."
+            explanation: "Sai. Namespace chỉ là cơ chế phân tách logic tài nguyên Kubernetes bên trong cluster, không tạo sự phân tán vật lý qua các availability zone."
+        correctAnswerId: C
+      - index: 1
+        question: "API container có lưu lượng biến động; nhóm cần tự mở rộng theo request đến mức không còn instance lúc rảnh và không quản trị cluster. Nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kubernetes Service với worker node luôn bật."
+            explanation: "Sai. Dùng cluster Kubernetes với worker node luôn chạy buộc nhóm phải quản lý node/cluster và trả phí hạ tầng ngay cả khi lưu lượng về bằng không."
+          - id: B
+            answer: "VSI tự chạy container trên máy cố định."
+            explanation: "Sai. Chạy container trên VSI cố định đòi hỏi tự quản trị hệ điều hành, không có cơ chế tự co giãn xuống zero khi không có request."
+          - id: C
+            answer: "Code Engine job chạy một lượt rồi kết thúc."
+            explanation: "Sai. Code Engine job dùng cho tác vụ xử lý theo lô chạy xong rồi thoát, không cung cấp HTTP endpoint nhận request API liên tục theo mô hình web service."
+          - id: D
+            answer: "Code Engine application co giãn về zero."
+            explanation: "Đúng. IBM Cloud Code Engine application chạy container serverless, tự động mở rộng số instance theo lượng HTTP request và tự thu về zero (scale to zero) khi rảnh mà không cần vận hành Kubernetes cluster."
+        correctAnswerId: D
+      - index: 2
+        question: "Tác vụ xử lý dữ liệu chạy theo yêu cầu, có thể thực thi nhiều bản song song và thoát khi xong. Nên chọn loại workload Code Engine nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Code Engine job xử lý rồi kết thúc."
+            explanation: "Đúng. Code Engine job được thiết kế cho tác vụ batch hoặc chạy theo yêu cầu (on-demand), hỗ trợ chạy nhiều array/instance song song theo chỉ số và tự thoát khi hoàn tất công việc."
+          - id: B
+            answer: "Code Engine app phục vụ HTTP liên tục."
+            explanation: "Sai. Code Engine app hướng tới dịch vụ web/API lắng nghe cổng HTTP để phục vụ request đến chứ không phải tác vụ batch tự thoát sau khi xử lý xong."
+          - id: C
+            answer: "Code Engine project giữ cấu hình chung."
+            explanation: "Sai. Project là không gian làm việc (namespace/container logic) chứa app, job, secret và config map, không phải loại workload thực thi tác vụ."
+          - id: D
+            answer: "Code Engine revision nhận request mới."
+            explanation: "Sai. Revision là ảnh chụp bất biến theo từng lần triển khai cấu hình/image của một Code Engine application phục vụ HTTP, không phải mô hình batch job."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Lưu trữ Object Storage, mã hóa và cơ sở dữ liệu"
+    questions:
+      - index: 0
+        question: "Dữ liệu phải nằm trong một khu vực đô thị nhưng bucket IBM Cloud Object Storage cần chịu lỗi một zone. Cấu hình khả năng phục hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Single Site bucket trong một data center."
+            explanation: "Sai. Single Site bucket chỉ lưu dữ liệu trong một trung tâm dữ liệu duy nhất nên không chịu được sự cố mất toàn bộ zone/data center đó."
+          - id: B
+            answer: "Regional bucket đa zone trong cùng metro."
+            explanation: "Đúng. Regional bucket trên IBM Cloud Object Storage phân tán dữ liệu qua nhiều availability zone trong cùng một khu vực đô thị (metro), vừa giữ dữ liệu tại một vùng địa lý vừa chịu được lỗi một zone."
+          - id: C
+            answer: "Cross Region bucket trải nhiều vùng địa lý."
+            explanation: "Sai. Cross Region bucket phân tán dữ liệu qua nhiều khu vực địa lý cách xa nhau, không đáp ứng ràng buộc dữ liệu phải nằm trong một khu vực đô thị duy nhất."
+          - id: D
+            answer: "Archive class chỉ tối ưu chi phí lưu trữ."
+            explanation: "Sai. Storage class (như Archive, Cold Vault, Standard) quy định tầng giá và thời gian truy xuất, không thay thế cấu hình độ bền địa lý (resiliency) ở mức Single Site hay Regional."
+        correctAnswerId: B
+      - index: 1
+        question: "IBM Cloud Object Storage đã mã hóa dữ liệu, nhưng tổ chức cần quản lý root key dùng để bảo vệ khóa mã hóa của bucket. Nên tích hợp dịch vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Secrets Manager lưu bí mật cho ứng dụng."
+            explanation: "Sai. Secrets Manager dùng để lưu trữ và xoay vòng secret ứng dụng như mật khẩu, chứng chỉ hay API key, không phải dịch vụ KMS cung cấp root key mã hóa bucket cho Object Storage."
+          - id: B
+            answer: "Activity Tracker chuyển sự kiện kiểm toán."
+            explanation: "Sai. Activity Tracker thu thập và định tuyến nhật ký kiểm toán sự kiện API trên IBM Cloud, không quản lý khóa mã hóa gốc cho bucket."
+          - id: C
+            answer: "IBM Key Protect quản lý root key bucket."
+            explanation: "Đúng. IBM Key Protect (dịch vụ quản lý khóa dựa trên HSM) cho phép tổ chức tạo, nhập, xoay vòng và thu hồi root key (Customer-Managed Key) dùng để bọc khóa mã hóa dữ liệu (DEK) của bucket Object Storage."
+          - id: D
+            answer: "Cloud Monitoring cảnh báo hiệu năng."
+            explanation: "Sai. Cloud Monitoring phục vụ thu thập metric và cảnh báo vận hành hệ thống, không liên quan đến quản lý root key mã hóa."
+        correctAnswerId: C
+      - index: 2
+        question: "Nhóm cần PostgreSQL do IBM vận hành, có sao lưu tự động và không muốn tự vá máy chủ cơ sở dữ liệu. Nên chọn dịch vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IBM Cloud Databases for PostgreSQL."
+            explanation: "Đúng. IBM Cloud Databases for PostgreSQL là dịch vụ cơ sở dữ liệu được quản lý hoàn toàn (managed DBaaS), tự động hóa việc cấp phát, sao lưu định kỳ, nhân bản HA và vá lỗi hệ điều hành/engine."
+          - id: B
+            answer: "VSI tự triển khai PostgreSQL và backup."
+            explanation: "Sai. Tự cài PostgreSQL trên VSI buộc nhóm phải tự cấu hình HA, tự thiết lập sao lưu và tự vá hệ điều hành lẫn phần mềm cơ sở dữ liệu."
+          - id: C
+            answer: "Cloud Object Storage giữ tệp SQL."
+            explanation: "Sai. Cloud Object Storage là dịch vụ lưu trữ đối tượng cho tệp tĩnh và bản backup, không phải hệ quản trị cơ sở dữ liệu quan hệ chạy truy vấn giao dịch trực tiếp."
+          - id: D
+            answer: "Block Storage for VPC gắn vào VSI."
+            explanation: "Sai. Block Storage for VPC chỉ là ổ đĩa khối gắn cho máy ảo VSI, không cung cấp phần mềm PostgreSQL được quản lý hay tính năng sao lưu cơ sở dữ liệu tự động."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Tự động hóa Schematics, kiểm toán và chi phí"
+    questions:
+      - index: 0
+        question: "Đội hạ tầng có mẫu Terraform cho VPC và VSI, cần chạy apply lặp lại và quản lý state mà không dựng máy thực thi riêng. Dịch vụ nào đáp ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IBM Code Engine chạy container theo sự kiện."
+            explanation: "Sai. Code Engine là nền tảng serverless chạy ứng dụng container và batch job, không phải dịch vụ quản lý workspace và state cho hạ tầng Terraform."
+          - id: B
+            answer: "IBM Cloud Monitoring theo dõi metric hạ tầng."
+            explanation: "Sai. Cloud Monitoring thu thập chỉ số hiệu năng và cấu hình cảnh báo, không thực thi mã Infrastructure as Code bằng Terraform."
+          - id: C
+            answer: "IBM IAM access group cấp quyền cho nhóm."
+            explanation: "Sai. IAM access group chỉ quản lý phân quyền người dùng và service ID, không chạy lệnh plan/apply hay lưu state Terraform."
+          - id: D
+            answer: "IBM Cloud Schematics hỗ trợ chạy Terraform."
+            explanation: "Đúng. IBM Cloud Schematics là dịch vụ Infrastructure as Code được quản lý cho phép tạo workspace từ mã Terraform, chạy plan/apply lặp lại và lưu trữ state an toàn mà không cần tự dựng runner riêng."
+        correctAnswerId: D
+      - index: 1
+        question: "Bộ phận an ninh cần định tuyến sự kiện thay đổi IAM trên IBM Cloud đến đích lưu log phục vụ kiểm toán. Cơ chế nào nên cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cloud Monitoring theo dõi CPU và RAM."
+            explanation: "Sai. Cloud Monitoring thu thập metric tài nguyên hệ thống chứ không làm nhiệm vụ thu thập và định tuyến nhật ký kiểm toán thay đổi IAM."
+          - id: B
+            answer: "VPC Flow Logs ghi lưu lượng mạng nội bộ."
+            explanation: "Sai. VPC Flow Logs chỉ ghi siêu dữ liệu các luồng gói tin IP đi qua giao diện mạng trong VPC, không ghi nhận sự kiện quản trị IAM ở tầng điều khiển."
+          - id: C
+            answer: "Activity Tracker Event Routing gửi audit."
+            explanation: "Đúng. IBM Cloud Activity Tracker Event Routing thu thập các sự kiện kiểm toán ở tầng quản lý (như thao tác thay đổi IAM) và định tuyến tới đích lưu trữ như Cloud Object Storage hoặc IBM Cloud Logs."
+          - id: D
+            answer: "Cloud Schematics theo dõi Terraform apply."
+            explanation: "Sai. Cloud Schematics ghi lại nhật ký các lần chạy workspace Terraform của chính nó, không thu thập toàn bộ sự kiện thay đổi IAM trên toàn tài khoản IBM Cloud."
+        correctAnswerId: C
+      - index: 2
+        question: "Tài khoản IBM Cloud Pay-As-You-Go muốn nhận email khi chi tiêu tháng đạt ngưỡng tiền đã đặt. Nên bật tính năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cloud Monitoring cảnh báo độ trễ API."
+            explanation: "Sai. Cloud Monitoring cảnh báo về metric kỹ thuật như CPU, độ trễ hay lỗi ứng dụng, không theo dõi hóa đơn thanh toán hằng tháng để gửi cảnh báo ngưỡng tiền."
+          - id: B
+            answer: "Tính năng Spending notifications."
+            explanation: "Đúng. Spending notifications trong phần Billing and usage của IBM Cloud cho phép đặt ngưỡng chi tiêu theo tài khoản, container hoặc dịch vụ và tự động gửi email thông báo khi chi phí chạm mức quy định."
+          - id: C
+            answer: "IAM access group phân quyền thanh toán."
+            explanation: "Sai. IAM access group chỉ quản lý quyền truy cập giao diện hoặc API thanh toán cho nhóm người dùng, không tự động gửi email cảnh báo khi vượt ngưỡng chi tiêu."
+          - id: D
+            answer: "Resource groups nhóm tài nguyên dịch vụ."
+            explanation: "Sai. Resource group hỗ trợ gom tài nguyên để lọc mức sử dụng và chi phí, nhưng bản thân nó không có cơ chế gửi cảnh báo email theo ngưỡng tiền nếu không cấu hình Spending notifications."
+        correctAnswerId: B

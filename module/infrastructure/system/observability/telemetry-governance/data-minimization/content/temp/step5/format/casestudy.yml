@@ -1,0 +1,1123 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phân loại trường và thiết kế chính sách tối thiểu hóa"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng thương mại điện tử ghi toàn bộ JSON request đặt hàng vào log để tiện debug; sau đợt mở rộng sản phẩm, log chứa cả địa chỉ giao hàng và số điện thoại dù đội vận hành chỉ cần mã lỗi và bước xử lý."
+        resolve: "Chuyển từ ghi nguyên payload sang allowlist trường cần thiết tại logger ứng dụng: chỉ xuất mã đơn hàng, bước xử lý, mã lỗi, HTTP status và correlation/trace_id; loại bỏ hoàn toàn các trường PII như địa chỉ và số điện thoại trước khi serialize log, đồng thời bổ sung redaction tầng Collector làm lớp phòng vệ thứ hai."
+        knowledge: "Ghi toàn bộ request body vi phạm nguyên tắc tối thiểu hóa dữ liệu (data minimization) và khiến mọi thay đổi schema nghiệp vụ mới tự động đẩy thêm dữ liệu cá nhân vào hệ thống quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội SRE đưa metrics, logs và traces về một nền tảng chung nhưng chưa phân loại trường dữ liệu theo mức nhạy cảm; cùng một email khách hàng xuất hiện trong message log, span attribute và metric label."
+        resolve: "Thiết lập bảng phân loại dữ liệu (Data Classification) thống nhất 4 cấp (Public, Internal, Confidential/PII, Restricted/Secret) áp dụng xuyên suốt Logs, Metrics và Traces; cấm tuyệt đối dữ liệu PII/Restricted ở metric labels và span attributes mặc định, chỉ giữ giá trị ẩn danh/pseudonym trong log hoặc trace khi có mục đích điều tra được phê duyệt."
+        knowledge: "Dữ liệu quan sát dùng chung một nền tảng sẽ tạo rò rỉ chéo nếu chính sách phân loại không áp dụng đồng nhất cho cả ba trụ cột telemetry (metrics, logs, traces)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm sản phẩm đề nghị lưu mọi thuộc tính request trong telemetry để phòng sự cố tương lai; khi khối lượng khách hàng tăng, dữ liệu thu thập lớn nhưng phần lớn trường chưa từng được dùng trong các cuộc điều tra."
+        resolve: "Áp dụng cách tiếp cận Purpose-driven Telemetry (thu thập theo mục đích rõ ràng): kiểm kê các sự cố và dashboard thực tế để giữ lại tập trường tối thiểu chứng minh được giá trị điều tra, loại bỏ các thuộc tính đầu cơ không có truy vấn sử dụng, và cho phép bổ sung động có kiểm soát ở staging hoặc bật ngắn hạn khi có nhu cầu cụ thể."
+        knowledge: "Thu thập 'để phòng hờ' (just-in-case) làm phình chi phí lưu trữ, tăng bề mặt lộ dữ liệu cá nhân và làm nhiễu kết quả tìm kiếm mà không nâng cao năng lực chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng chăm sóc khách hàng ghi thông tin hồ sơ vào log với lý do phục vụ truy vết; danh sách trường bắt buộc chưa được xác định nên các bản phát hành mới liên tục bổ sung dữ liệu cá nhân."
+        resolve: "Xây dựng Schema hợp đồng telemetry (Allowlist Telemetry Schema) quy định chính xác danh sách trường được phép ghi cho từng luồng nghiệp vụ và tách riêng dữ liệu truy vết sang trường định danh kỹ thuật (ticket_id, trace_id, masked customer key); tích hợp linter/schema check trong CI để chặn mọi bản phát hành ghi trường hồ sơ ngoài danh mục."
+        knowledge: "Không có hợp đồng schema đầu ra cho log và trace dẫn đến hiện tượng 'schema creep' — mỗi lần phát triển tính năng mới đều vô tình rò rỉ thêm thông tin cá nhân vào kho lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành đặt mục tiêu giảm 70% dung lượng telemetry mà không lập danh mục các câu hỏi điều tra quan trọng; một số tín hiệu cần thiết cho cảnh báo thanh toán có nguy cơ bị cắt cùng dữ liệu dư thừa."
+        resolve: "Thực hiện rà soát từ góc độ vận hành trước khi cắt giảm: liệt kê toàn bộ SLO monitors, dashboard trực chiến và các câu hỏi điều tra sự cố (như tỷ lệ lỗi thanh toán theo cổng, độ trễ checkout, nguyên nhân 5xx) để gắn thẻ 'tín hiệu cốt lõi không thể cắt'; sau đó tập trung giảm 70% dung lượng vào log DEBUG/INFO thành công, health-check và thuộc tính thừa."
+        knowledge: "Tối thiểu hóa dữ liệu chỉ bền vững khi cân bằng giữa giảm nhiễu/chi phí với việc bảo toàn khả năng trả lời các câu hỏi điều tra và kích hoạt cảnh báo SLO quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công ty có log audit, application log và debug log ở cùng pipeline nhưng đều dùng chính sách giữ trường giống nhau; nhóm chưa phân biệt dữ liệu tối thiểu cần thiết cho từng mục đích."
+        resolve: "Tách luồng định tuyến ngay từ nguồn hoặc Collector dựa trên trường log_category (audit, operational, debug): log audit giữ nguyên trường định danh phục vụ tuân thủ với truy cập hạn chế và retention riêng; log ứng dụng áp dụng chuẩn che PII và giữ trường chẩn đoán kỹ thuật; log debug tắt mặc định ở production và ngắn hạn."
+        knowledge: "Mỗi loại log phục vụ mục đích nghiệp vụ, vận hành hoặc pháp lý khác nhau (Audit vs Operational vs Debug), do đó đòi hỏi tập trường tối thiểu, mức che dữ liệu, phân quyền và thời hạn lưu giữ riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong một sự cố, kỹ sư yêu cầu tăng logging toàn ứng dụng để tìm lỗi của một giao dịch; mọi request của các khách hàng khác cũng bị ghi thêm thông tin nhạy cảm trong nhiều giờ."
+        resolve: "Triển khai cơ chế Dynamic Targeted Logging theo ngữ cảnh request (ví dụ bật mức DEBUG có điều kiện chỉ cho đúng một request/session thử nghiệm hoặc một tenant đang gặp lỗi qua feature flag/signed debug header có TTL tự hết hạn sau 15–30 phút), thay vì đổi cấu hình mức log toàn cục cho toàn bộ dịch vụ production."
+        knowledge: "Bật verbose/DEBUG logging toàn cục làm tăng diện tích phơi nhiễm dữ liệu nhạy cảm của hàng triệu khách hàng không liên quan và gây áp lực nặng lên I/O và pipeline thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Doanh nghiệp tích hợp phần mềm của đối tác phát telemetry theo schema riêng; không ai xác định được các trường custom có chứa định danh cá nhân trước khi gửi tới Collector chung."
+        resolve: "Đưa phần mềm đối tác qua một bước kiểm tra phân vùng cô lập (staging quarantine Collector) để quét, lập danh mục toàn bộ custom fields phát sinh và phân loại mức nhạy cảm trước khi nối vào pipeline chính; tại Collector cổng vào chung, áp dụng allowlist chuẩn hóa tên trường và lọc bỏ mọi custom attribute chưa được phê duyệt."
+        knowledge: "Telemetry từ phần mềm bên thứ ba không kiểm soát được mã nguồn nên cần được kiểm toán schema tại ranh giới tiếp nhận và ép đi qua lớp lọc chuẩn hóa ở Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nhóm tạo danh sách trường cấm trong logs nhưng bỏ qua dữ liệu nhạy cảm được lưu ở traces và exemplars; cùng một thông tin vẫn được tìm thấy qua công cụ quan sát khác."
+        resolve: "Mở rộng phạm vi chính sách tối thiểu hóa sang đồng thời cả OpenTelemetry traces (span attributes, span events, baggage), exemplars và metrics; áp dụng chung thư viện làm sạch/redaction tại SDK và cấu hình các bộ lọc tương đương trên cả pipeline logs lẫn traces của Collector."
+        knowledge: "Thông tin nhạy cảm đi xuyên qua nhiều tín hiệu quan sát khác nhau; chỉ làm sạch Logs mà bỏ ngỏ Traces hay Exemplars sẽ tạo ra lỗ hổng rò rỉ dữ liệu ở mức tương đương."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Hệ thống có nhiều môi trường dev, staging và production cùng dùng dữ liệu thử khác mức nhạy cảm; chính sách tối thiểu hóa hiện chỉ áp theo môi trường, không xét nguồn dữ liệu thật có mặt trong staging."
+        resolve: "Áp dụng chính sách phân loại theo tính chất nguồn dữ liệu thay vì chỉ dựa vào nhãn môi trường: bắt buộc làm sạch/tổng hợp dữ liệu giả (synthetic/anonymized seed) trước khi đưa vào staging, và cấu hình Collector/ứng dụng thực thi cùng mức lọc PII/secrets nghiêm ngặt ở mọi môi trường có nguy cơ chạm dữ liệu sản xuất thật."
+        knowledge: "Môi trường tiền sản xuất (staging) thường có quyền truy cập rộng hơn production; nếu staging chứa bản sao dữ liệu thật mà lại nới lỏng lọc telemetry thì nguy cơ lộ dữ liệu càng cao hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ngăn rò rỉ Secrets và PII tại nguồn ứng dụng"
+    cases:
+      - index: 0
+        situation: "Một API đăng nhập Spring Boot ghi toàn bộ Authorization header trong DEBUG log khi xác thực thất bại; bản ghi được chuyển sang kho tập trung và một người trực phát hiện bearer token còn hiệu lực."
+        resolve: "Tắt ngay việc ghi giá trị Authorization header trong bộ lọc/interceptor xử lý lỗi xác thực của Spring Boot (chỉ ghi trạng thái thiếu/sai định dạng hoặc dấu vân tay hash ngắn nếu cần kiểm tra lặp), bổ sung cấu hình che header nhạy cảm ở mức Web Server/Logback và thu hồi ngay các token đã lọt trong kho log."
+        knowledge: "Header Authorization mang thông tin xác thực sống (Bearer/JWT/Basic auth); khi bị ghi vào log ở bất kỳ cấp độ nào đều biến hệ thống quan sát thành kho lưu trữ credential có thể bị lạm dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway Nginx ghi nguyên query string trong access log; đường dẫn đặt lại mật khẩu chứa token một lần nên token xuất hiện ở nhiều hệ thống thu thập dù ứng dụng không chủ động ghi token."
+        resolve: "Chuyển quy trình đặt lại mật khẩu sang truyền token trong POST body hoặc HTTP header bảo mật thay vì query string URL; đồng thời tại Nginx gateway cấu hình log format loại bỏ $args (hoặc dùng map regex che các tham số token/secret/code trong $request_uri) trước khi ghi access log."
+        knowledge: "Query string trong URL tự động bị lưu lại trong access log của Nginx/CDN/Load Balancer và lịch sử trình duyệt; đặt secret hay OTP trên URL gần như chắc chắn gây rò rỉ qua nhiều tầng hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ ghi Cookie header vào log HTTP để tái hiện lỗi phiên đăng nhập; hệ thống quan sát lưu nhiều session ID có thể sử dụng lại cho tới khi chúng hết hạn."
+        resolve: "Cấm ghi nguyên giá trị header Cookie và Set-Cookie vào log HTTP ở mọi tầng (ứng dụng và reverse proxy); khi cần điều tra lỗi phiên, chuyển sang ghi mã băm có muối bí mật (HMAC-SHA256) của session ID hoặc tách riêng một non-secret correlation/session reference ID không dùng để xác thực."
+        knowledge: "Session ID trong Cookie tương đương khóa truy cập phiên hoạt động của người dùng (session hijacking risk); thông tin cần thiết để đối chiếu phiên là định danh tương quan chứ không phải giá trị phiên dùng để xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng thanh toán đưa số thẻ và mã xác thực vào thông điệp exception của SDK đối tác; ngay cả khi request body đã bị chặn, nội dung nhạy cảm vẫn vào error log."
+        resolve: "Bọc lời gọi SDK thanh toán bằng lớp adapter kiểm soát ngoại lệ: bắt exception của SDK, không log nguyên e.getMessage() hoặc đối tượng exception thô mà chỉ ghi mã lỗi đối tác, loại ngoại lệ và stack trace đã lọc chuỗi số thẻ/CVV bằng regex trước khi đưa vào logger, đồng thời cấu hình tắt debug của SDK đối tác."
+        knowledge: "Thư viện bên thứ ba thường nhúng toàn bộ tham số đầu vào vào thông điệp ngoại lệ (exception message) khi thất bại; chặn log request body sẽ vô hiệu nếu bỏ qua bước làm sạch thông điệp lỗi ném ra từ SDK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống tải hồ sơ khách hàng gặp lỗi parse JSON và ghi nguyên payload bị lỗi; trong payload có giấy tờ định danh và địa chỉ mà đội trực chỉ cần biết vị trí trường sai."
+        resolve: "Cấu hình trình xử lý lỗi parse JSON (như Jackson JsonProcessingException) chỉ trích xuất đường dẫn trường lỗi (field path), dòng/cột lỗi (line/column offset) và kiểu dữ liệu kỳ vọng thay vì in e.getOriginalMessage() chứa nội dung chuỗi JSON nguồn hoặc raw payload."
+        knowledge: "Khi gặp lỗi cú pháp/validation, việc ghi lại cấu trúc vị trí trường sai đủ để đội kỹ thuật sửa mã phân tích mà không cần lưu nội dung dữ liệu nhạy cảm của bản ghi bị lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm dùng structured logging với các trường user.email và customer.phone; một service đổi tên thành emailAddress và mobileNo nên bộ lọc các trường đã biết không còn nhận diện dữ liệu nhạy cảm."
+        resolve: "Áp dụng chiến lược phòng vệ đa lớp thay vì phụ thuộc một danh sách tên trường tĩnh: kết hợp bộ lọc nhận diện mẫu nội dung (pattern-based PII detection cho email/SĐT) ở Collector, chuẩn hóa từ điển tên trường dùng chung (schema registry/CI contract test) và dùng chính sách allowlist thay vì denylist dễ bỏ sót biến thể tên."
+        knowledge: "Bộ lọc dựa hoàn toàn vào tên khóa tĩnh (denylist field names) rất mong manh trước việc đổi tên biến trong mã nguồn; cần kết hợp nhận diện theo định dạng giá trị và kiểm soát hợp đồng schema tại CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API tài chính ghi số tài khoản theo dạng có dấu cách và dấu gạch ngang; bộ quy tắc phát hiện dựa trên mẫu số liền nhau không nhận ra các biến thể trong log."
+        resolve: "Cải tiến cơ chế xử lý: ưu tiên che/rút gọn số tài khoản ngay tại tầng ứng dụng trước khi log (chỉ giữ 4 số cuối dạng ****1234), đồng thời cập nhật biểu thức regex ở Collector hỗ trợ dấu phân tách tùy chọn (`[- ]?`) và kiểm tra ngữ cảnh trường tài chính để bắt cả định dạng có khoảng trắng hoặc gạch nối."
+        knowledge: "Các mẫu regex đơn giản giả định chuỗi số liền nhau dễ bị vượt qua bởi định dạng hiển thị thực tế của người dùng (khoảng trắng, dấu gạch nối, dấu chấm); làm sạch tại nguồn theo kiểu dữ liệu vẫn là giải pháp đáng tin cậy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng Java xây thông báo lỗi bằng cách nối một object người dùng; phương thức toString tự động đưa tên, địa chỉ và thông tin liên hệ vào log mà lập trình viên không nhìn thấy ở chỗ gọi logger."
+        resolve: "Ghi đè hoặc dùng annotation che dữ liệu trên chính model (như @ToString.Exclude / tùy biến toString() của Lombok/record không in các trường PII như tên, địa chỉ, SĐT, email), chỉ để lộ ID kỹ thuật trong toString(), và bổ sung rule phân tích mã tĩnh (SpotBugs/Semgrep) cấm truyền trực tiếp entity người dùng vào câu lệnh log."
+        knowledge: "Phương thức toString() mặc định hoặc sinh tự động của đối tượng miền (domain entity) là nguồn rò rỉ PII âm thầm phổ biến nhất trong Java khi lập trình viên nối chuỗi đối tượng vào thông báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một thư viện HTTP bật logging interceptor để chẩn đoán lỗi 400; request và response body chứa dữ liệu cá nhân được ghi ngay cả khi log nghiệp vụ của ứng dụng đã được làm sạch."
+        resolve: "Tắt hoàn toàn logging body trên HTTP client interceptor ở môi trường production (chỉ cho phép cấp BASIC/HEADERS đã lọc bỏ Authorization/Cookie hoặc độ dài body), thay bằng ghi mã trạng thái, kích thước payload và mã lỗi API chuẩn hóa từ response parser."
+        knowledge: "HTTP logging interceptor hoạt động ở tầng giao vận thấp hơn log nghiệp vụ, nên nó có thể âm thầm xuất toàn bộ JSON request/response chứa PII bất kể mã nghiệp vụ đã làm sạch log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng gọi API thanh toán bên ngoài rồi ghi nguyên phản hồi lỗi của nhà cung cấp; response đôi khi chứa token giao dịch và thông tin người trả tiền không thuộc nhu cầu chẩn đoán."
+        resolve: "Viết bộ ánh xạ phản hồi lỗi đối tác trước khi ghi log: chỉ trích xuất các trường kỹ thuật được phép (HTTP status, error.code, error.type, provider_request_id dùng để đối soát với đối tác) thông qua allowlist parser, loại bỏ mọi trường token và thông tin người trả tiền khỏi đối tượng log."
+        knowledge: "Dữ liệu phản hồi từ API bên ngoài nằm ngoài chuẩn schema nội bộ; việc ghi nguyên văn raw error response dễ đưa PII và token đối tác vào kho log nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tối thiểu hóa dữ liệu Auth, Database, Upload và IoT"
+    cases:
+      - index: 0
+        situation: "Log xác thực ghi username đúng cả khi người dùng nhập sai mật khẩu; đội bảo mật muốn phân tích brute force nhưng nhà vận hành chưa xác định có cần lưu username đầy đủ cho tất cả lần thử."
+        resolve: "Tách nhu cầu phân tích brute force theo hai hướng: nếu mục tiêu chỉ phát hiện tấn công dò mật khẩu theo tài khoản mà không cần đọc định danh gốc trên toàn bộ log vận hành, thay thế username bằng HMAC-SHA256 ổn định (hoặc giữ đầy đủ chỉ ở luồng Security/SIEM access-controlled với retention giới hạn và không đưa vào application log chung), đồng thời đảm bảo tuyệt đối không bao giờ log trường password khi người dùng gõ nhầm username vào ô khác."
+        knowledge: "Phân tích brute force chỉ cần biết tần suất thử sai trên cùng một định danh duy nhất (tính chất đồng nhất của khóa) chứ không nhất thiết đòi hỏi giá trị username nguyên văn trong kho log ứng dụng thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ có log sự kiện reset mật khẩu gồm email, mã xác minh và trạng thái gửi; khi nhân viên tìm lỗi SMTP, log để lộ cả thông tin mà người trực không cần đọc."
+        resolve: "Loại bỏ hoàn toàn trường mã xác minh/OTP (verification code) và email gốc khỏi log sự kiện gửi mail SMTP: chỉ ghi event_type=password_reset_email, user_ref_hash, smtp_provider, delivery_status, smtp_error_code và smtp_message_id; gửi mã lỗi SMTP chi tiết không chứa nội dung thư."
+        knowledge: "Chẩn đoán lỗi gửi email SMTP chỉ cần mã phản hồi máy chủ mail (như 421/550), tên miền đích và mã thông điệp; lưu kèm mã xác minh (OTP) đang còn hiệu lực trong log tạo ra lỗ hổng chiếm đoạt tài khoản trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng bật Hibernate SQL logging và bind parameters để tìm truy vấn chậm; giá trị tham số chứa email và mã căn cước xuất hiện trong bản ghi database dù log HTTP đã được che."
+        resolve: "Tắt ngay chế độ ghi bind parameters (như TRACE trên org.hibernate.orm.jdbc.bind / org.hibernate.type.descriptor.sql) trên môi trường production; để tìm truy vấn chậm, sử dụng chỉ số database performance schema / normalized SQL fingerprint (ẩn tham số bằng dấu `?`) và phân tích execution plan bằng dữ liệu ẩn danh ở môi trường thử."
+        knowledge: "Log tham số ràng buộc SQL (bind parameters) ghi lại chính xác giá trị PII truyền xuống tầng lưu trữ; việc chẩn đoán truy vấn chậm chỉ cần cấu trúc câu SQL chuẩn hóa, bảng liên quan, số dòng quét và thời gian thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống bắt exception khi lưu dữ liệu và ghi lại entity JPA hoàn chỉnh; entity chứa nhiều thuộc tính hồ sơ khách hàng không liên quan tới khóa chính gây xung đột."
+        resolve: "Sửa khối catch DataIntegrityViolationException/PersistenceException: chỉ ghi tên entity, tên constraint bị vi phạm, loại thao tác DB và khóa định danh kỹ thuật (ID bản ghi hoặc hash khóa nghiệp vụ), tuyệt đối không gọi toString() hoặc serialize toàn bộ đối tượng JPA entity vào log."
+        knowledge: "Lỗi ràng buộc cơ sở dữ liệu xảy ra ở mức khóa và cấu trúc bảng; toàn bộ các cột hồ sơ còn lại của JPA entity là dữ liệu dư thừa không giúp giải quyết xung đột mà lại gây rò rỉ PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội quản trị bật log toàn bộ gói request trên API gateway trong một giờ; lưu lượng bao gồm multipart upload hồ sơ, khiến dữ liệu tệp người dùng xuất hiện trong kho log tập trung."
+        resolve: "Cấu hình bộ ghi log trên API gateway mặc định bỏ qua hoàn toàn body của các Content-Type nhị phân/multipart (multipart/form-data, application/octet-stream, image/*, application/pdf), chỉ ghi Content-Type và Content-Length; nhanh chóng truy quét xóa bản ghi chứa nội dung tệp vừa sinh ra trong giờ qua."
+        knowledge: "Multipart upload chứa tệp tài liệu, ảnh CMND hoặc dữ liệu cá nhân kích thước lớn; các cơ chế bật log payload toàn cục không lọc Content-Type sẽ đẩy nguyên vẹn tệp người dùng vào hệ thống log văn bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ upload ảnh ghi tên tệp gốc do người dùng đặt; nhiều tên tệp chứa họ tên hoặc mã bệnh án và được đưa vào nhãn sự kiện của dashboard."
+        resolve: "Không sử dụng tên tệp gốc (original filename) do người dùng tải lên làm nội dung log nghiệp vụ hay nhãn metric/dashboard; chỉ ghi phần mở rộng định dạng hợp lệ (file_ext), kích thước tệp, mã UUID nội bộ sinh mới của đối tượng lưu trữ và kết quả xử lý."
+        knowledge: "Tên tệp do người dùng đặt là dữ liệu đầu vào không đáng tin cậy và thường mang thông tin cá nhân trực tiếp (họ tên, số hồ sơ), đồng thời gây bùng nổ cardinality nếu đưa vào nhãn dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm gửi log từ thiết bị IoT có tọa độ GPS chính xác từng giây; mục tiêu vận hành chỉ là phát hiện lỗi kết nối theo vùng nhưng kho lưu trữ giữ toàn bộ hành trình chi tiết."
+        resolve: "Thực hiện giảm độ phân giải không gian (spatial generalization) ngay tại thiết bị IoT hoặc edge gateway: làm tròn tọa độ hoặc chuyển đổi sang mã ô lưới thô/vùng hành chính (ví dụ Geohash độ dài 3–4 ký tự tương ứng cấp tỉnh/vùng hoặc cell_tower_region) trước khi đẩy vào telemetry vận hành, loại bỏ hoàn toàn tọa độ GPS chi tiết."
+        knowledge: "Tọa độ GPS chi tiết theo thời gian tạo thành dữ liệu theo dõi vị trí cá nhân nhạy cảm (location tracking); tổng hợp thành mã vùng địa lý ở biên đáp ứng đúng nhu cầu giám sát kết nối mà loại bỏ dữ liệu hành trình riêng tư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống chăm sóc y tế phát thông báo lỗi với mã bệnh nhân và phần mô tả tình trạng sức khỏe; đội nền tảng dùng cùng pipeline lưu log cho dịch vụ không xử lý dữ liệu y tế."
+        resolve: "Loại bỏ ngay thông tin tình trạng sức khỏe (PHI) khỏi thông báo lỗi kỹ thuật (chỉ giữ mã lỗi ứng dụng, bước xử lý và correlation ID), đồng thời tách biệt hoàn toàn pipeline thu thập, kho lưu trữ, mã hóa và kiểm soát truy cập riêng đạt chuẩn y tế (HIPAA/GDPR Special Category) cho dịch vụ chăm sóc sức khỏe thay vì đi chung hạ tầng log thường."
+        knowledge: "Dữ liệu sức khỏe thuộc nhóm dữ liệu nhạy cảm đặc biệt (PHI/Special Category Data) chịu chế tài tuân thủ nghiêm ngặt nhất; không được phép đưa vào thông điệp lỗi kỹ thuật hay lưu trộn trên kho log dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng HR ghi số nhân viên vào log cho mỗi lần truy cập bảng lương; khi nhiều hệ thống phân tích kết hợp mã này với tổ chức và thời gian, dữ liệu vẫn có thể gắn với cá nhân."
+        resolve: "Áp dụng nguyên tắc nhận diện liên kết (linkability assessment): thay số nhân viên gốc trong log vận hành bằng định danh giả danh tách biệt (pseudonymized session/actor ID) chỉ có giá trị trong phạm vi chẩn đoán ứng dụng và không khớp trực tiếp với mã HR; chỉ lưu dấu vết truy cập bảng lương tối thiểu ở kho Audit bảo mật cao với danh sách truy cập cực kỳ hạn chế."
+        knowledge: "Mã nhân viên hay mã nội bộ vẫn là dữ liệu cá nhân (pseudonymous PII, không phải anonymous) khi có thể đối chiếu chéo với danh bạ tổ chức hoặc dấu thời gian để xác định danh tính người cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ẩn danh hóa, Pseudonymization và lỗ hổng lọc dữ liệu"
+    cases:
+      - index: 0
+        situation: "Đội phát triển thay email bằng hàm băm không có bí mật và giữ nguyên kết quả ổn định giữa mọi hệ thống; người phân tích lo ngại các địa chỉ phổ biến có thể được đoán lại từ giá trị băm."
+        resolve: "Thay thế hàm băm trần (unsalted SHA-256) bằng cơ chế HMAC-SHA256 sử dụng khóa bí mật (secret key/pepper) được quản lý trong KMS/Secret Manager và chỉ cấp cho quy trình làm sạch dữ liệu; xem xét xoay vòng khóa định kỳ theo chu kỳ retention nếu không cần liên kết quá dài hạn."
+        knowledge: "Băm không kèm khóa bí mật (plain hash) đối với không gian đầu vào có cấu trúc hữu hạn như email hoặc số điện thoại dễ dàng bị đảo ngược bằng từ điển tính sẵn (rainbow table / dictionary attack)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm dùng token giả danh có thể hoàn nguyên để theo dõi lỗi khách hàng; khóa ánh xạ token được cấp cho cùng người dùng có quyền truy vấn log, khiến hiệu quả tối thiểu hóa bị hạn chế."
+        resolve: "Tách bạch nghiêm ngặt quyền truy cập giữa hai vai trò (Separation of Duties): lưu bảng ánh xạ hoặc khóa giải mã token hóa trong dịch vụ vault độc lập chỉ cấp cho quy trình phê duyệt sự cố mức cao (có ghi audit log mỗi lần giải mã), còn kỹ sư vận hành đọc telemetry mặc định chỉ thấy mã giả danh không thể tự giải mã."
+        knowledge: "Giả danh hóa (pseudonymization) chỉ mang lại hiệu quả bảo vệ khi thông tin bổ sung/khóa tái nhận diện được lưu giữ tách biệt về mặt kỹ thuật và tổ chức khỏi nhóm người có quyền truy cập tập dữ liệu chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống thay toàn bộ customer_id bằng chuỗi cố định REDACTED; khi điều tra một giao dịch thất bại nhiều bước, đội trực không phân biệt được sự kiện của các khách hàng khác nhau."
+        resolve: "Chuyển từ thay thế hằng số cố định (static redaction) sang giả danh hóa tất định (deterministic pseudonymization bằng HMAC-SHA256 cắt ngắn 12–16 ký tự hex dùng khóa bí mật hệ thống) cho customer_id; kết quả giúp tất cả sự kiện của cùng một khách hàng có cùng mã đại diện ổn định để nhóm điều tra theo dõi luồng mà không biết khách hàng là ai."
+        knowledge: "Static masking xóa sạch giá trị phân biệt (mọi cá nhân biến thành cùng chuỗi REDACTED), phá hủy khả năng nhóm sự kiện theo thực thể; HMAC tất định giữ được tính tương quan (correlation) trong khi vẫn bảo vệ định danh gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội muốn giữ khả năng nối các sự kiện của cùng một phiên mà không lưu session token thật; chính sách ẩn dữ liệu hiện thay giá trị khác nhau ở mỗi service khiến correlation bị đứt."
+        resolve: "Phát sinh và truyền một session_correlation_id hoàn toàn độc lập với session token xác thực (hoặc dùng cùng thuật toán HMAC-SHA256 chia sẻ chung secret key giữa các service / thực hiện pseudonymization tập trung ở lớp Collector thống nhất) để mọi microservice xuất ra cùng một mã đại diện phiên nhất quán."
+        knowledge: "Để liên kết nhiều bước qua các dịch vụ khác nhau sau khi ẩn dữ liệu, tất cả dịch vụ hoặc điểm xử lý tập trung phải tạo ra cùng một mã giả danh ổn định trên một khóa dùng chung, hoặc dùng sẵn một correlation ID phi nhạy cảm tách khỏi token bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một logger che số tài khoản trong message nhưng trường structured accountNumber vẫn giữ giá trị đầy đủ; trên Kibana người xem mở JSON gốc vẫn đọc được thông tin."
+        resolve: "Áp dụng bộ che dữ liệu trên toàn bộ cấu trúc JSON sự kiện (Structured Event Masking / Jackson Masking Serializer hoặc Collector Transform Processor xử lý cả body lẫn toàn bộ attributes/fields) trước khi ghi ra luồng xuất, thay vì chỉ định dạng chuỗi message hiển thị bên ngoài."
+        knowledge: "Trong hệ thống structured logging, phần văn bản message và các trường JSON (structured attributes) tồn tại song song trong một bản ghi; che trên một chỗ sẽ để lọt nguyên văn dữ liệu nhạy cảm ở các trường cấu trúc đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm lọc trường password ở cấp JSON object nhưng một service gửi nested object credentials.password; các bản ghi từ service này còn thông tin mật khẩu dù bộ lọc vẫn báo hoạt động."
+        resolve: "Cấu hình bộ xử lý lọc tại nguồn và Collector hỗ trợ duyệt đệ quy toàn bộ cây JSON (recursive JSON path matching như `..password` hoặc lọc theo khóa đuôi mọi cấp độ lồng nhau) thay vì chỉ kiểm tra khóa cấp 1 (`root.password`), kết hợp kiểm thử tự động với payload lồng nhiều tầng."
+        knowledge: "Cấu trúc JSON của log ứng dụng thường lồng nhiều cấp theo DTO hoặc ngữ cảnh lỗi; bộ lọc chỉ đối chiếu khóa ở mức gốc (top-level keys) sẽ bỏ lọt mọi dữ liệu nhạy cảm nằm trong đối tượng con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một bộ lọc regex che chuỗi có dạng số thẻ nhưng vô tình che cả trace_id và error_code có định dạng tương tự; người trực không thể liên kết lỗi giữa logs và traces."
+        resolve: "Thu hẹp phạm vi áp dụng regex che số thẻ bằng cách kết hợp kiểm tra thuật toán Luhn (Luhn check validation cho số thẻ thanh toán) và loại trừ tường minh các trường kỹ thuật đã được chuẩn hóa (trace_id, span_id, error_code, correlation_id) khỏi quy tắc quét tự do."
+        knowledge: "Regex rộng không kèm kiểm tra cấu trúc (như kiểm chứng Luhn cho số thẻ) hay nhận thức ngữ cảnh trường dữ liệu dễ tạo ra tỷ lệ dương tính giả cao, làm hỏng các định danh chẩn đoán thiết yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng ghi URL có query parameter access_token, code và state; bộ lọc chỉ nhận tên parameter access_token nên các giá trị định danh khác vẫn xuất hiện trong access log."
+        resolve: "Chuyển chính sách lọc URL query parameters sang mô hình Allowlist (chỉ giữ lại các query key công khai an toàn đã khai báo như `page`, `sort`, `category`, che toàn bộ các tham số khác thành `REDACTED`), hoặc mở rộng bộ danh sách nhạy cảm bao gồm tất cả tham số OAuth/auth (`code`, `state`, `id_token`, `refresh_token`, `sig`, `key`) và bổ sung trong proxy trước khi ghi access log."
+        knowledge: "Các luồng OAuth2/OIDC truyền nhiều mã nhạy cảm qua URL callback (`code`, `state`, `token`); danh sách denylist chỉ liệt kê vài tên quen thuộc sẽ luôn bỏ sót các tham số định danh khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong log lỗi GraphQL, query body có email và địa chỉ như các biến literal; bộ lọc áp lên JSON fields không nhận diện thông tin nằm trong chuỗi query."
+        resolve: "Cấu hình ứng dụng tách riêng câu truy vấn GraphQL chuẩn hóa (không inline literal mà bắt buộc dùng GraphQL Variables) và chỉ ghi tên operationName cùng chữ ký truy vấn đã bóc tách literal (AST query normalization) vào log lỗi, kết hợp tắt ghi biến GraphQL variables nhạy cảm và chạy bộ quét PII dạng chuỗi tự do trên log văn bản."
+        knowledge: "Truy vấn GraphQL gửi dưới dạng một chuỗi text đơn nhất nên bộ lọc JSON key-value truyền thống hoàn toàn mù trước các giá trị cá nhân nhúng trực tiếp bên trong câu lệnh query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm soát dữ liệu mã hóa, lớp hạ tầng và định danh thiết bị"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ phát thông điệp protobuf nhị phân kèm thông tin khách hàng; khi debug, nhóm chuyển payload sang base64 đưa vào log và qua được bộ lọc văn bản nhạy cảm."
+        resolve: "Cấm hoàn toàn việc dump nguyên chuỗi base64 của thông điệp nhị phân/protobuf vào log trong môi trường production; nếu cần thông tin gỡ lỗi bản tin protobuf, giải mã có chọn lọc ở tầng ứng dụng chỉ để xuất schema/tên message type, kích thước byte và các trường định danh kỹ thuật qua lớp làm sạch chuẩn."
+        knowledge: "Mã hóa dữ liệu sang Base64 hoặc Hex làm biến dạng hoàn toàn chuỗi văn bản khiến mọi bộ lọc regex PII ở agent/Collector mất tác dụng nhưng bất kỳ ai đọc log đều có thể giải mã ngược chỉ bằng một lệnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Logstash che email ở trường message nhưng lưu bản sao event.original chưa được xử lý; API tải dữ liệu gốc vẫn trả thông tin cá nhân."
+        resolve: "Xóa bỏ hoàn toàn trường `event.original` (hoặc `raw_message`) ngay bên trong pipeline Logstash/Ingest bằng bộ lọc `mutate { remove_field => [\"event.original\"] }` sau khi quá trình parse và che PII hoàn tất, đồng thời rà soát lại mọi trường phụ lưu trữ bản sao dữ liệu thô trong schema chỉ mục."
+        knowledge: "Nhiều bộ thu thập (như Elastic/Logstash/ECS) mặc định giữ lại bản ghi gốc chưa xử lý trong trường phụ (`event.original`); che dữ liệu trên trường hiển thị chính mà quên xóa bản sao thô sẽ vô hiệu hóa toàn bộ nỗ lực tối thiểu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pipeline chuẩn hóa dữ liệu giữ nguyên trường http.request.body.content cho những request lỗi; dashboard chỉ hiển thị mã lỗi nhưng bản ghi thô vẫn có payload và PII."
+        resolve: "Chỉnh sửa pipeline chuẩn hóa để xóa `http.request.body.content` trước khi lưu trữ (hoặc chỉ trích xuất vài trường kỹ thuật an toàn cần cho phân loại lỗi như kích thước body, loại JSON lỗi trước khi bỏ trường gốc) và kiểm thử lại truy vấn tìm kiếm bản ghi thô xác nhận payload không còn được lập chỉ mục."
+        knowledge: "Dữ liệu không hiển thị trên dashboard mặc định vẫn tồn tại đầy đủ trong tài liệu nguồn của kho lưu trữ và có thể truy xuất trực tiếp qua thanh tìm kiếm hoặc API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm sử dụng cấu trúc log thay đổi theo phiên bản microservice, trong khi danh sách trường cần che cập nhật chậm; những thuộc tính mới vẫn đi vào production trước khi được phân loại."
+        resolve: "Đảo ngược mô hình kiểm soát sang Allowlist mặc định + Kiểm duyệt thay đổi schema ở CI: Collector/ingestion chỉ giữ những trường đã được đăng ký trong telemetry catalog còn trường lạ tự động bị thả hoặc gán nhãn cảnh báo để đánh giá; bất kỳ PR ứng dụng nào thêm trường log mới đều phải khai báo phân loại dữ liệu trước khi merge."
+        knowledge: "Danh sách trường cần che (denylist) luôn chạy sau tốc độ phát hành phần mềm; kết hợp kiểm soát schema tại CI/CD (shift-left) với cơ chế allowlist tại Collector ngăn chặn dữ liệu mới chưa phân loại lọt vào production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng mobile gửi diagnostic logs có số điện thoại của danh bạ để hỗ trợ khách hàng; Collector đặt ở backend không có thông tin ngữ cảnh để xác định các trường này vốn không cần thu thập."
+        resolve: "Thực hiện tối thiểu hóa ngay tại tầng SDK trên ứng dụng mobile trước khi dữ liệu rời thiết bị: áp dụng chính sách allowlist sự kiện và trường kỹ thuật cho phép gửi (loại bỏ hoàn toàn quyền đọc/đưa danh bạ, tên hay số điện thoại vào diagnostic payload) và yêu cầu kiểm duyệt chặt mỗi bản cập nhật event mobile."
+        knowledge: "Khi dữ liệu phát sinh từ thiết bị đầu cuối (mobile/client) giàu ngữ cảnh riêng tư nhưng Collector backend thiếu thông tin phân biệt, việc lọc và không thu thập ngay tại nguồn là bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội triển khai chặn log nhạy cảm ở ứng dụng nhưng sidecar service mesh vẫn ghi nguyên URL và header; một giao dịch có thể để lại thông tin trong lớp hạ tầng khác."
+        resolve: "Đồng bộ cấu hình access log cho lớp sidecar/service mesh (như Envoy/Istio): tắt ghi header Authorization/Cookie, loại bỏ query string trong định dạng access log (`%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%` bỏ phần sau `?`) hoặc chuyển sang chỉ ghi access log cho request lỗi kèm lọc header, bảo đảm đồng bộ với chính sách ứng dụng."
+        knowledge: "Một yêu cầu đi qua nhiều tầng hạ tầng (CDN → Ingress → Sidecar Proxy → Ứng dụng); tối thiểu hóa chỉ ở tầng ứng dụng sẽ bị vô hiệu nếu lớp proxy/mesh tiếp tục ghi đầy đủ thông tin trên đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một reverse proxy ghi địa chỉ IP nguồn đầy đủ cho mọi request trong một năm; nhóm phân tích nhu cầu chỉ cần đếm lỗi theo vùng địa lý và không sử dụng IP riêng lẻ."
+        resolve: "Áp dụng GeoIP enrichment ngay tại reverse proxy hoặc Collector biên (chuyển đổi IP sang mã quốc gia/vùng `geo.country`, `geo.region` và nhà mạng thô nếu cần) rồi loại bỏ hoàn toàn địa chỉ IP gốc trước khi đẩy vào kho lưu trữ dài hạn 1 năm."
+        knowledge: "Địa chỉ IP nguồn được coi là dữ liệu cá nhân (PII) theo nhiều chuẩn bảo vệ dữ liệu; khi bài toán vận hành chỉ cần thống kê vùng địa lý, làm giàu GeoIP sớm và xóa IP gốc giúp đáp ứng nhu cầu mà không lưu trữ định danh mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm chuyển sang chỉ lưu địa chỉ IP đã rút gọn để giảm khả năng nhận diện; đội chống gian lận lo ngại vẫn cần điều tra một số hành vi bất thường có phạm vi rất hẹp."
+        resolve: "Tách biệt hai đường xử lý theo đúng mục đích: log vận hành chung chỉ giữ địa chỉ IP đã rút gọn (/24 cho IPv4, /48 cho IPv6) hoặc GeoIP vùng; riêng luồng sự kiện bảo mật chống gian lận giữ một HMAC-SHA256 có muối luân chuyển theo ngày/tuần của IP gốc (hoặc IP gốc với retention cực ngắn ở kho an ninh cô lập có kiểm soát truy cập nghiêm ngặt)."
+        knowledge: "Cắt bớt octet cuối của IP giúp giảm khả năng nhận diện trong vận hành thường nhật nhưng làm mất khả năng phân biệt từng nguồn tấn công hẹp; phân tách dữ liệu chống gian lận sang kênh bảo mật riêng ngắn hạn giải quyết xung đột mục tiêu mà không làm phình dữ liệu chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng khách hàng phát mã thiết bị ổn định trong mọi sự kiện debug; dù không chứa tên người, mã này cho phép ghép lịch sử hành vi lâu dài của một thiết bị."
+        resolve: "Ngừng dùng mã phần cứng/device ID vĩnh viễn làm khóa debug; thay bằng mã phiên ngẫu nhiên tạo mới theo từng phiên ứng dụng (session_debug_id) hoặc mã băm kèm muối xoay vòng theo ngày/tuần trên ứng dụng để chỉ giữ khả năng nối chuỗi gỡ lỗi ngắn hạn mà không cho phép theo dõi hành vi dài hạn."
+        knowledge: "Định danh thiết bị ổn định vĩnh viễn (persistent device identifier) cho phép lập hồ sơ hành vi xuyên thời gian và tái nhận diện người dùng không khác gì định danh cá nhân trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Tối thiểu hóa và kiểm soát Cardinality trong Metrics"
+    cases:
+      - index: 0
+        situation: "Một dashboard dùng tên người dùng làm label của metric login_attempts_total; các tài khoản mới tạo hàng nghìn time series và backend lưu giữ định danh cá nhân dưới dạng nhãn."
+        resolve: "Gỡ bỏ hoàn toàn label username khỏi metric `login_attempts_total`; chỉ giữ các label có tập giá trị hữu hạn thấp như `outcome` (success/failure), `auth_method` (password/sso/otp) và `failure_reason`, đồng thời chuyển việc đếm bất thường theo tài khoản cụ thể sang truy vấn tổng hợp trên Security Audit Logs đã pseudonymize."
+        knowledge: "Metric labels trong TSDB (Prometheus/Mimir) là chuỗi thời gian độc lập lưu trữ dài hạn và đánh chỉ mục toàn bộ danh sách nhãn; đưa định danh cá nhân (username) vào label vừa làm bùng nổ cardinality vừa biến hệ thống metrics thành nơi lưu PII khó xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm gắn email vào Histogram latency để phân tích khách hàng chậm; số chuỗi metric tăng nhanh và dữ liệu định danh xuất hiện trong endpoint /metrics không được bảo vệ như log."
+        resolve: "Xóa ngay label `email` khỏi Histogram latency (mỗi email nhân thêm với hàng chục bucket `_bucket`), thay bằng label phân khúc khách hàng hữu hạn như `plan_tier` (free/pro/enterprise) hoặc `region`; phân tích từng giao dịch chậm cụ thể thông qua Traces/Exemplars có kiểm soát truy cập chặt thay vì phơi bày PII trên endpoint `/metrics` công khai nội bộ."
+        knowledge: "Endpoint `/metrics` kiểu Prometheus thường ít được áp dụng kiểm soát truy cập hay cơ chế redaction sâu như kho log; đưa email vào Histogram vừa nhân bội số time series theo số lượng bucket vừa phơi bày PII qua HTTP scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng phát số điện thoại dưới dạng label lỗi SMS; tên chuỗi metric đi vào danh sách nhãn của backend ngay cả khi không có sự kiện lỗi mới trong nhiều ngày."
+        resolve: "Loại bỏ label số điện thoại khỏi metric lỗi SMS ngay tại mã nguồn ứng dụng, chỉ giữ các label `sms_provider`, `country_code`, `error_type` (invalid_number/carrier_reject/timeout); đồng thời xóa/cắt chu kỳ giữ các khối TSDB cũ trong Prometheus/Mimir nếu cần loại bỏ hoàn toàn các series mang số điện thoại đã lưu trong chỉ mục ngược (inverted index)."
+        knowledge: "Trong TSDB, một cặp label-value một khi đã ghi nhận sẽ tồn tại trong bảng chỉ mục (index/label values) suốt cả kỳ lưu trữ của block ngay cả khi chuỗi thời gian đó không còn nhận mẫu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service lưu order_id làm nhãn Counter để đếm retry; lượng mã đơn lớn khiến cardinality tăng, còn đội vận hành chỉ muốn biết số lần thử lại theo loại lỗi."
+        resolve: "Xóa label `order_id` khỏi Counter retry và thay bằng cặp label đúng nhu cầu vận hành là `error_type` và `attempt_bucket` (1, 2, 3+); nếu cần đếm số lượng mã đơn bị lỗi đặc thù mà muốn tra cứu khi gặp sự cố, ghi `order_id` vào structured log hoặc span event thay vì metric TSDB."
+        knowledge: "Các định danh đơn lẻ sinh mới liên tục như `order_id` có cardinality vô hạn (unbounded); TSDB metrics dùng để đo xu hướng tổng hợp theo phân loại hữu hạn chứ không phải cơ sở dữ liệu lưu từng đơn hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển đề nghị dùng trace_id làm metric label để nhấp từ biểu đồ sang từng trace; mỗi request tạo chuỗi mới và chi phí lưu metrics trở nên không kiểm soát."
+        resolve: "Từ chối đưa `trace_id` làm metric label chuẩn và chuyển sang sử dụng tính năng OpenTelemetry/Prometheus Exemplars trên Histogram latency: exemplar đính kèm có chọn lọc một `trace_id` mẫu đại diện cho mỗi bucket trong khoảng thời gian scrape mà không tạo thêm bất kỳ time series mới nào."
+        knowledge: "Metric label tạo ra một time series vĩnh viễn cho mỗi giá trị, khiến `trace_id` làm sập TSDB ngay lập tức; Exemplars giải quyết chính xác nhu cầu nhấp từ biểu đồ metric sang trace mà không làm tăng cardinality của metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một backend metrics có exemplars nối tới trace chứa thông tin cá nhân; người xem chỉ được phép truy cập số liệu tổng hợp nhưng liên kết dẫn tới dữ liệu chi tiết chưa được tối thiểu hóa."
+        resolve: "Thực thi hai lớp bảo vệ đồng bộ: áp dụng quy trình lọc và che PII/secrets triệt để trên toàn bộ dữ liệu Traces trước khi lưu (không để dữ liệu nhạy cảm tồn tại trong trace mà exemplar trỏ tới), đồng thời áp đặt phân quyền RBAC trên màn hình Traces để người chỉ có quyền xem metrics không truy cập trái phép vào dữ liệu chi tiết của phiên người dùng."
+        knowledge: "Exemplar tạo cầu nối trực tiếp từ lớp Metrics tổng hợp xuống lớp Traces chi tiết; tính tối thiểu hóa của nền tảng quan sát chỉ được đảm bảo theo điểm yếu nhất trong chuỗi liên kết giữa các tín hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm loại bỏ user_id khỏi metrics nhưng vẫn dùng tổ hợp postcode, tuổi và phân khúc nghề nghiệp làm labels; một số tổ hợp hiếm đủ cụ thể để suy ra cá nhân."
+        resolve: "Đánh giá nguy cơ tái nhận diện qua tập thuộc tính bán định danh (quasi-identifiers): loại bỏ hoàn toàn tuổi và phân khúc nghề nghiệp khỏi metric vận hành (chúng không phục vụ chẩn đoán hạ tầng), chỉ giữ mã vùng thô (region/tỉnh) thay cho postcode chi tiết và áp đặt ngưỡng k-anonymity nếu xuất báo cáo thống kê sản phẩm."
+        knowledge: "Tổ hợp nhiều thuộc tính nhân khẩu học có độ chi tiết cao (quasi-identifiers như postcode + tuổi + nghề nghiệp) đủ để định danh duy nhất một cá nhân ngay cả khi đã xóa định danh trực tiếp (`user_id`), đồng thời làm bùng nổ số lượng tổ hợp nhãn metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Dashboard chia error rate theo tenant và endpoint, trong đó một tenant chỉ có một người dùng hoạt động; biểu đồ tổng hợp vẫn có thể tiết lộ hành vi của cá nhân qua mốc thời gian."
+        resolve: "Giới hạn quyền xem dashboard chi tiết theo từng `tenant_id` cho đúng nhóm vận hành được phân quyền, không đưa các tenant quy mô đơn người dùng vào báo cáo tổng hợp chia sẻ rộng rãi (nhóm các tenant nhỏ vào phân khúc chung `smb_tier` trong metrics công khai nội bộ) và chỉ giữ `tenant_id` cho nhóm enterprise trên kênh kiểm soát truy cập chặt."
+        knowledge: "Khi một phân nhóm tổng hợp (`tenant_id`) chỉ đại diện cho một cá nhân duy nhất (singleton tenant / kích thước nhóm k=1), mọi chuỗi thời gian của phân nhóm đó về bản chất chính là nhật ký hoạt động của cá nhân đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm giữ label client_ip cho metrics request rate trên mỗi máy; số IP thay đổi liên tục tạo áp lực cardinality dù mục tiêu chính là theo dõi tốc độ lỗi theo vùng."
+        resolve: "Loại bỏ hoàn toàn label `client_ip` khỏi metrics Prometheus/OTel và thay bằng label `geo_region` hoặc `asn_tier` đã được ánh xạ qua GeoIP trước khi ghi metric (hoặc ở tầng ingress/Collector), giúp cố định cardinality ở mức vài chục vùng địa lý đúng với mục tiêu theo dõi tốc độ lỗi theo khu vực."
+        knowledge: "Địa chỉ IP client biến thiên theo hàng triệu kết nối di động/ISP vừa là PII vừa là quả bom cardinality cho TSDB; ánh xạ sớm sang danh sách vùng địa lý hữu hạn giải quyết triệt để cả hai vấn đề."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một Counter phát nhãn error.message từ exception chứa mã khách hàng; cùng loại lỗi tạo hàng nghìn label khác nhau dù đã che trường customer_id trong log."
+        resolve: "Cấm tuyệt đối truyền chuỗi `exception.getMessage()` tự do vào bất kỳ metric label nào; thay bằng nhãn phân loại chuẩn hóa có tập giá trị cố định (`error.type` như `TimeoutException`, `ValidationError` hoặc mã lỗi nội bộ chuẩn `ERR_DB_LOCK`), giữ thông điệp đã lọc PII trong log/span nếu cần chi tiết."
+        knowledge: "Thông điệp ngoại lệ động chứa tham số nghiệp vụ hoặc ID làm nhãn metric bị phân mảnh thành hàng nghìn chuỗi rời rạc và rò rỉ gián tiếp PII đã bị che ở kênh log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm đổi các nhãn có cardinality cao thành tập giá trị cố định nhưng đưa tất cả các lỗi lạ vào nhóm other; khi lỗi bất thường tăng, dashboard không còn phân biệt được các kiểu lỗi vận hành quan trọng."
+        resolve: "Thay vì gom mù vào một nhãn `other` duy nhất, thiết kế bảng phân loại lỗi có cấu trúc phân tầng từ mã lỗi hoặc tên lớp ngoại lệ kỹ thuật (`error.category`: timeout/network/validation/auth/downstream_5xx và `error.code` chuẩn hóa theo danh mục hữu hạn ~20–50 mã), đồng thời giữ log lỗi/trace giữ nguyên ngữ cảnh cho các trường hợp ngoại lệ mới phát sinh."
+        knowledge: "Gộp mọi ngoại lệ chưa liệt kê vào một nhãn `other` làm giảm cardinality nhưng xóa mờ ranh giới chẩn đoán khi xuất hiện kiểu lỗi mới; phân loại theo tên lớp ngoại lệ/nhóm nguyên nhân giữ cardinality thấp mà vẫn bảo toàn khả năng phân biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội dùng sampling ở mức request để giảm dữ liệu metrics nghiệp vụ nhưng không ghi lại tỷ lệ được giữ; số đơn thành công trên dashboard thấp hơn số thực tế mà không có dấu hiệu điều chỉnh."
+        resolve: "Không áp dụng random request sampling lên các Counter nghiệp vụ dùng để báo cáo tổng số lượng (metrics vốn tổng hợp cực nhẹ trong bộ nhớ trước khi flush); hoặc nếu bắt buộc lấy mẫu ở đầu vào trước khi tạo metric, phải nhân bù trọng số (`1 / sample_rate`) khi tăng bộ đếm kèm gắn metadata ghi rõ đó là số liệu ước lượng theo tỷ lệ lấy mẫu."
+        knowledge: "Khác với logs hay traces, metrics tổng hợp (Counter/Histogram) chiếm dung lượng không phụ thuộc tuyến tính vào số request; lấy mẫu thô đầu vào mà không nhân bù trọng số làm sai lệch hoàn toàn các chỉ số đếm nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một hệ thống tính SLO availability từ các Counter được thu thập đầy đủ nhưng loại bớt một số mã lỗi để giảm dữ liệu; báo cáo SLO đạt mục tiêu trong khi khách hàng gặp nhiều lỗi bị bỏ sót."
+        resolve: "Khôi phục thu thập đầy đủ mọi mã lỗi ảnh hưởng tới trải nghiệm người dùng vào mẫu số và tử số tính SLO (gom nhóm các mã lỗi 4xx/5xx ít gặp theo lớp `4xx_client`, `5xx_server` thay vì drop chúng ở Collector), và kiểm chứng lại sự khớp số liệu giữa Counter SLO với access log thực tế."
+        knowledge: "Drop bất kỳ nhóm mã lỗi nào ở pipeline metrics để tiết kiệm dữ liệu sẽ làm méo mó tử số lỗi của SLO availability, tạo ra tín hiệu 'xanh giả' che khuất sự cố thật của khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm cần theo dõi latency p99 của endpoint hiếm nhưng loại toàn bộ Histogram của endpoint có lưu lượng thấp; sự cố của nhóm khách hàng nhỏ không còn xuất hiện trên dashboard."
+        resolve: "Không xóa toàn bộ Histogram của endpoint lưu lượng thấp mà tối ưu cấu trúc dữ liệu của nó: dùng Native/Exponential Histogram (hoặc giảm số lượng bucket định sẵn xuống tập bucket thô hợp lý như 6–8 mốc thay vì 20+ bucket, và lược bỏ các label phụ không cần thiết trên các endpoint hiếm) để giữ được đo lường p99 với chi phí series cực thấp."
+        knowledge: "Giảm dữ liệu metrics không nên thực hiện bằng cách cắt bỏ hoàn toàn phép đo phân vị của các endpoint quan trọng ít tải; tối ưu số bucket và loại bỏ nhãn thừa giữ được khả năng theo dõi p99 cho cả nhóm traffic nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một dịch vụ chọn bucket Histogram rất chi tiết theo mã đơn để dễ điều tra; mỗi bucket nhân với số label làm backend metrics lưu nhiều dữ liệu không mang thêm thông tin vận hành."
+        resolve: "Chuẩn hóa thiết kế Histogram cho độ trễ theo tập bucket chuẩn hợp lý (khoảng 10–12 mốc trải theo thang logarit hoặc dùng OpenTelemetry Exponential Histogram không cần định nghĩa bucket cố định) và tuyệt đối không gắn mã đơn hay label cardinality cao lên Histogram; dùng Traces/Logs để điều tra từng mã đơn cụ thể."
+        knowledge: "Tổng số time series của một Prometheus Histogram bằng `(số bucket + 2) * tích số giá trị các label`; chi tiết hóa quá mức số lượng bucket kết hợp với nhiều label sẽ nhân bội áp lực lưu trữ mà không cải thiện độ chính xác vận hành thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tối thiểu hóa dữ liệu trong Traces và Baggage"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng phát trace span cho HTTP request chứa user.email trong attributes; sau khi tắt log body, email vẫn được chuyển sang nền tảng tracing."
+        resolve: "Cấu hình SpanProcessor tùy chỉnh trong ứng dụng (hoặc Collector Transform/Attributes Processor trên pipeline `traces`) xóa hoàn toàn hoặc thay `user.email` bằng `user.id_hash` trước khi export span; đồng thời kiểm tra lại cấu hình OpenTelemetry SDK (`otel.instrumentation.common.experimental.suppress-controller-telemetry` hoặc custom attribute filter) để không tự gắn email người dùng vào span."
+        knowledge: "Tối thiểu hóa log mà bỏ qua OpenTelemetry span attributes tạo ra lỗ hổng rò rỉ song song; dữ liệu cá nhân đi vào span sẽ được sao chép sang toàn bộ kho tracing và các hệ thống hiển thị liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Instrumentation Java tự động ghi http.url đầy đủ vào span; URL có query token và thông tin tìm kiếm nhạy cảm khiến dữ liệu cá nhân xuất hiện dù request body không được ghi."
+        resolve: "Bật cấu hình làm sạch URL trên Java OpenTelemetry Agent / Collector (loại bỏ hoặc che query string khỏi `url.full`/`http.url`, chỉ giữ `url.path` hoặc `http.route` đã tham số hóa cùng `url.scheme`, tách các query parameter an toàn theo allowlist nếu thực sự cần thiết) trước khi xuất span."
+        knowledge: "Thuộc tính `http.url` / `url.full` của auto-instrumentation giữ nguyên toàn bộ chuỗi truy vấn (query string); mọi token xác thực hoặc từ khóa tìm kiếm cá nhân trên URL đều đi thẳng vào kho trace nếu không cắt bỏ hoặc che query string."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm đặt tên span bằng số đơn hàng để tìm nhanh giao dịch; kho tracing lưu hàng triệu tên operation riêng lẻ, nhiều tên còn chứa thông tin thuộc về khách hàng."
+        resolve: "Chuẩn hóa tên span (span name) theo mẫu thao tác có cardinality thấp đúng quy chuẩn OpenTelemetry Semantic Conventions (ví dụ `POST /api/orders/{id}` hoặc `OrderService.processOrder`), và đưa mã định danh kỹ thuật (hoặc bản đã pseudonymize nếu có yếu tố khách hàng) vào span attribute riêng (`app.order.ref`) thay vì nhúng vào span name."
+        knowledge: "Tên span dùng để nhóm, vẽ đồ thị độ trễ theo thao tác và lập chỉ mục danh sách operation trong backend tracing; nhúng ID động vào tên span phá vỡ mọi thống kê operation và làm phình bộ nhớ chỉ mục hệ thống tracing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một client HTTP ghi header Authorization vào span attributes để debug lỗi 401; nhiều token còn hiệu lực được gửi tới Collector dùng chung với các đội khác."
+        resolve: "Tắt ngay việc thu thập `http.request.header.authorization` trong cấu hình instrumentation (`otel.instrumentation.http.client.capture-request-headers` không được liệt kê `authorization`, `cookie`, `x-api-key`), đồng thời thiết lập quy tắc bắt buộc tại Collector chung xóa mọi span attribute khớp `http.*.header.authorization` hoặc `cookie` trước khi nhận vào pipeline."
+        knowledge: "Cấu hình capture HTTP headers mặc định hoặc tùy biến trong instrumentation phải tuân theo danh sách cho phép nghiêm ngặt; đưa header xác thực vào span truyền qua Collector dùng chung làm lộ credential sang toàn bộ nhóm kỹ sư sử dụng chung nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng gắn toàn bộ baggage chứa email và tenant name vào mọi span con; một thông tin chỉ cần ở đầu luồng lan sang hàng chục dịch vụ không có nhu cầu xử lý nó."
+        resolve: "Thu gọn OpenTelemetry Baggage chỉ giữ các khóa kỹ thuật cần thiết để định tuyến/ngữ cảnh chẩn đoán như `tenant.tier` hoặc `correlation.id` (không bao giờ đặt email hay PII vào Baggage), đồng thời hạn chế phạm vi lan truyền (chỉ chèn baggage vào span attributes ở những dịch vụ thực sự cần thay vì tự động sao chép toàn bộ baggage xuống mọi span con)."
+        knowledge: "OpenTelemetry Baggage được tiêm vào HTTP/messaging headers và lan truyền bắc cầu qua mọi dịch vụ xuôi dòng (bao gồm cả dịch vụ bên thứ ba nếu không lọc outbound headers), làm mở rộng không kiểm soát phạm vi dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một trace xuyên nhiều service giữ user_id đầy đủ trong resource attributes thay vì thuộc tính từng request; cùng định danh bị gắn nhầm vào các request khác trong tiến trình đa người dùng."
+        resolve: "Xóa ngay `user_id` khỏi `Resource` attributes của OpenTelemetry SDK (vốn chỉ dành cho metadata bất biến cấp tiến trình/container như `service.name`, `service.version`, `k8s.pod.name`), chuyển thông tin người dùng (ở dạng đã ẩn danh/pseudonymized) về phạm vi thuộc tính từng `Span` riêng lẻ nếu luồng đó cần đối chiếu."
+        knowledge: "Resource attributes gắn cố định cho toàn bộ vòng đời của một tiến trình/container và áp dụng cho mọi span/metric phát ra từ tiến trình đó; đặt dữ liệu cấp request (như `user_id`) vào Resource gây ô nhiễm dữ liệu chéo giữa nhiều người dùng đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm dùng span.addEvent kèm toàn bộ đối tượng Order trước và sau cập nhật; trace cho một giao dịch chứa cả địa chỉ giao hàng và lịch sử giá dù mục tiêu chỉ đo thời gian ghi dữ liệu."
+        resolve: "Xóa việc truyền đối tượng `Order` đầy đủ trong `span.addEvent(...)`; chỉ giữ các thuộc tính kỹ thuật tối thiểu của sự kiện ghi dữ liệu như `order.item_count`, `order.state_transition` (`PENDING->CONFIRMED`) và `db.write_duration_ms`, đáp ứng đúng mục tiêu đo hiệu năng mà không lưu PII hay payload thương mại."
+        knowledge: "Span events nằm chung payload của span với chi phí băng thông và bề mặt lộ dữ liệu y hệt span attributes; chụp nguyên bản đối tượng nghiệp vụ trước/sau vào span event vi phạm tối thiểu hóa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng ghi stack trace exception vào span event, trong đó exception message chứa SQL bind parameters; dữ liệu nhạy cảm vẫn được giữ dù các span attribute đã được lọc."
+        resolve: "Cấu hình bộ lọc ngoại lệ tùy chỉnh cho OpenTelemetry SpanProcessor (chỉnh sửa thuộc tính `exception.message` và `exception.stacktrace` bên trong sự kiện `exception` của span, hoặc tắt `recordException` nguyên văn cho tầng JDBC/SQL), đồng thời áp dụng transform processor trên span events ở Collector để quét/che bind parameters."
+        knowledge: "Khi gọi `span.recordException(e)`, OpenTelemetry ghi `exception.message` và `exception.stacktrace` vào danh sách Span Events chứ không phải top-level Span Attributes; bộ lọc chỉ xóa ở span attributes sẽ bỏ sót PII trong exception events."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một dịch vụ tích hợp bên thứ ba đưa response body lỗi vào span; đối tác đôi khi trả hồ sơ khách hàng trong thông điệp lỗi nên trace lưu nhiều dữ liệu ngoài quyền kiểm soát của ứng dụng."
+        resolve: "Không gắn trực tiếp chuỗi response body từ API đối tác vào `span.setAttribute` hay `span.setStatus(ERROR, body)`; chỉ trích xuất mã lỗi đối tác chuẩn hóa (`partner.error_code`), HTTP status và `partner.request_id` (lọc độ dài và chạy regex che PII nếu phải giữ đoạn mô tả ngắn) trước khi ghi vào span."
+        knowledge: "Dữ liệu lỗi trả về từ hệ thống đối tác là dữ liệu không kiểm soát được cấu trúc; đưa nguyên response lỗi bên thứ ba vào span cho phép đối tác gián tiếp đẩy PII vào kho tracing nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm lấy mẫu 100% traces của các request trả 500, nhưng một số exception có message chứa token tạm; các sự cố bảo mật vô tình làm tăng lượng secret được thu thập."
+        resolve: "Tách bạch chính sách giữ mẫu khỏi trách nhiệm làm sạch dữ liệu: thực thi bắt buộc bước che secrets/tokens (ngay tại SpanProcessor trong ứng dụng VÀ Collector Redaction/Transform Processor đặt TRƯỚC Tail Sampling Processor) để 100% error trace được giữ lại đều là bản sạch không chứa token hay credential."
+        knowledge: "Giữ 100% error traces cực kỳ hữu ích cho chẩn đoán sự cố nhưng cũng khuếch đại tỷ lệ lưu giữ các chuỗi lỗi phát sinh khi thất bại xác thực; bước lọc secret bắt buộc phải chạy trước khi quyết định lấy mẫu giữ trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong xử lý Kafka, producer ghi nguyên payload event vào span thay vì chỉ thông tin topic và thao tác; consumer tiếp tục tạo bản sao payload khiến dữ liệu nhạy cảm nhân lên theo số bước."
+        resolve: "Tuân thủ chuẩn OpenTelemetry Messaging Semantic Conventions: producer và consumer span chỉ ghi metadata giao vận như `messaging.system=kafka`, `messaging.destination.name` (topic), `messaging.kafka.destination.partition`, `messaging.kafka.message.offset`, `messaging.message.body.size` và `event_type`, tuyệt đối không ghi nội dung payload bản tin vào span."
+        knowledge: "Ghi payload sự kiện bất đồng bộ vào các span ở cả producer lẫn từng consumer làm nhân bản bội số dữ liệu PII theo độ dài dây chuyền xử lý và làm phình kích thước trace không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một workflow bất đồng bộ có nhiều bước và span links; mỗi bước sao chép toàn bộ baggage dù chỉ cần correlation ID, làm tăng kích thước telemetry và phạm vi dữ liệu được lan truyền."
+        resolve: "Chỉ đính kèm `workflow_correlation_id` (và `SpanContext` tối giản trong `SpanLink`) khi truyền qua hàng đợi/bước bất đồng bộ, bỏ toàn bộ các khóa baggage khác khỏi danh sách lan truyền giữa các tác vụ hoặc giới hạn số lượng/kích thước khóa baggage tối đa tại propagator trước khi gửi ra khỏi dịch vụ."
+        knowledge: "Cơ chế Baggage và Span Links trong workflow nhiều bước dễ khuếch tán dữ liệu dư thừa từ bước đầu sang mọi tác vụ hậu cần về sau nếu không giới hạn chỉ truyền các khóa định danh tương quan tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Cân bằng tối thiểu hóa với khả năng điều tra trên Traces"
+    cases:
+      - index: 0
+        situation: "Đội điều tra muốn giữ trace_id để nối các service nhưng bộ lọc Collector loại bỏ cả trace_id như dữ liệu nhạy cảm; logs vẫn đến nơi nhưng không thể tìm luồng yêu cầu tương ứng."
+        resolve: "Đưa `trace_id` và `span_id` vào danh sách trường kỹ thuật được miễn trừ tuyệt đối (protected allowlist fields) khỏi mọi bộ lọc PII/số ngẫu nhiên ở Collector và log scrubbing pipeline; đảm bảo cấu trúc lưu trữ giữ nguyên hai trường này để duy trì tính liên kết Logs–Traces–Metrics."
+        knowledge: "`trace_id` là số định danh ngẫu nhiên cấp yêu cầu kỹ thuật (non-PII synthetic identifier); xóa nhầm `trace_id` không làm tăng quyền riêng tư người dùng mà phá hủy hoàn toàn khả năng truy vết xuyên microservice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống dùng transaction_id làm chìa khóa điều tra giao dịch; chính sách xóa mọi định danh ở Collector làm nhiều sự kiện khác nhau không thể được ghép để truy vết lỗi thanh toán."
+        resolve: "Phân loại lại `transaction_id` là mã giao dịch kỹ thuật (hoặc nếu mang yếu tố nhạy cảm đối soát nội bộ thì áp dụng giả danh hóa tất định bằng HMAC-SHA256 giữ tính nhất quán xuyên pipeline), cho phép `transaction_id` (hoặc dạng token giả danh nhất quán của nó) đi qua Collector để đảm bảo khả năng ghép nối toàn bộ các bước thanh toán."
+        knowledge: "Không phải mọi ID đều là thông tin cá nhân cần xóa bỏ hoàn toàn; tối thiểu hóa dữ liệu hiệu quả cần phân biệt giữa PII trực tiếp (tên, email) với khóa tương quan nghiệp vụ (`transaction_id`) vốn cần được giữ nguyên hoặc giả danh ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm thay thông tin người dùng trong traces bằng mã giả danh nhưng mã thay đổi giữa các vùng; cuộc điều tra một request đi qua hai vùng không thể liên kết các bước cùng giao dịch."
+        resolve: "Sử dụng chung một khóa bí mật HMAC-SHA256 đồng bộ (hoặc định danh kỹ thuật nội bộ `user_ref_id` thống nhất trước khi vào Collector vùng) cho quy trình pseudonymization giữa các vùng triển khai phục vụ cùng luồng giao dịch, hoặc truyền `trace_id` làm khóa liên kết xuyên vùng độc lập với mã người dùng."
+        knowledge: "Nếu sử dụng khóa bí mật/salt khác nhau cho cùng hàm pseudonymization tại mỗi khu vực, cùng một thực thể sẽ sinh ra hai mã khác nhau và làm đứt gãy hoàn toàn truy vết xuyên vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một collector xoá attribute http.route để giảm dữ liệu; dashboard truy vấn latency theo endpoint không còn phân biệt được route thanh toán với route health check."
+        resolve: "Khôi phục giữ nguyên attribute `http.route` đã tham số hóa (ví dụ `/api/v1/orders/{orderId}`) — vốn có cardinality thấp và hoàn toàn không chứa PII — và chỉ xóa hoặc cắt query string của `url.full` / `http.url` nếu cần giảm dung lượng và bảo vệ dữ liệu nhạy cảm."
+        knowledge: "`http.route` là khuôn mẫu đường dẫn đã tham số hóa (không mang giá trị ID hay dữ liệu người dùng cụ thể), đóng vai trò xương sống để nhóm SLO và độ trễ theo endpoint; xóa `http.route` làm mù hoàn toàn giám sát hiệu năng API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội lọc toàn bộ db.statement khỏi traces vì có thể chứa tham số nhạy cảm; trong sự cố truy vấn chậm, span chỉ còn duration mà thiếu dấu hiệu phân biệt loại truy vấn."
+        resolve: "Bật chế độ chuẩn hóa câu truy vấn SQL (SQL sanitization/obfuscation tại Java agent hoặc Collector) thay thế các literal giá trị bằng dấu `?` (như `SELECT * FROM orders WHERE email = ?`) trước khi xuất `db.statement`, hoặc giữ `db.operation` + `db.sql.table` kèm template câu truy vấn đã chuẩn hóa để giữ trọn năng lực phân tích query chậm mà không rò rỉ dữ liệu."
+        knowledge: "Xóa bỏ hoàn toàn `db.statement` là cách tiếp cận cực đoan làm mất dấu loại câu truy vấn trong chẩn đoán database; kỹ thuật SQL parameterization/sanitization tách biệt hoàn toàn cấu trúc câu lệnh an toàn khỏi tham số dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm bỏ tất cả message exception khỏi tracing; số lượng error span không đổi nhưng đội trực không phân biệt được lỗi timeout, sai dữ liệu và vi phạm ràng buộc."
+        resolve: "Thay vì xóa sạch mọi thông tin lỗi, giữ lại bắt buộc hai trường an toàn có giá trị phân loại cao là `exception.type` (tên lớp đầy đủ như `SocketTimeoutException`, `ConstraintViolationException`) và mã lỗi chuẩn hóa `error.code`, đồng thời áp dụng quy tắc làm sạch PII/tham số cho chuỗi `exception.message` để giữ lại phần mô tả kỹ thuật an toàn."
+        knowledge: "Tên lớp ngoại lệ (`exception.type`) và mã lỗi chuẩn hóa không chứa dữ liệu khách hàng nhưng cung cấp 80% thông tin phân loại nguyên nhân lỗi; chỉ cần lọc/che giá trị động bên trong `exception.message` thay vì xóa trắng thông tin lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một service tạo span cho mỗi vòng lặp xử lý 100 nghìn bản ghi; dung lượng tracing vượt ngân sách trong khi đội vận hành chủ yếu cần duration tổng và số lượng bản ghi lỗi."
+        resolve: "Loại bỏ việc tạo span con cho từng phần tử trong vòng lặp 100 nghìn bản ghi; thay vào đó tạo một span cha duy nhất đại diện cho toàn bộ tác vụ batch và gắn các attribute tổng kết như `batch.total_records`, `batch.failed_records`, `batch.duration_ms` (kèm ghi log có giới hạn hoặc metric tổng hợp cho các lỗi phát sinh)."
+        knowledge: "Tạo micro-span cho từng phần tử trong vòng lặp dữ liệu lớn vừa gây bùng nổ chi phí/băng thông tracing vừa tạo overhead lớn cho ứng dụng; số liệu tổng hợp ở mức lô (batch-level summary attributes) truyền tải đầy đủ tín hiệu vận hành cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng ghi toàn bộ HTTP headers thành span attributes để điều tra lỗi CORS; Cookie, Authorization và các header tùy chỉnh nhạy cảm bị xuất cùng các header chẩn đoán bình thường."
+        resolve: "Thay cấu hình ghi toàn bộ HTTP headers sang danh sách allowlist nghiêm ngặt chỉ phục vụ điều tra CORS và định tuyến như `Origin`, `Access-Control-Request-Method`, `Access-Control-Allow-Origin`, `X-Request-Id`, `Content-Type`, bảo đảm mọi header xác thực (`Cookie`, `Authorization`, `X-Api-Key`) không bao giờ đi vào span."
+        knowledge: "Điều tra lỗi CORS hay caching chỉ cần một tập nhỏ các header giao thức đã biết; áp dụng allowlist thay vì bật thu thập tất cả HTTP headers giúp chẩn đoán chính xác mà không làm lộ phiên hay token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Lọc và che dữ liệu nhạy cảm tại Collector Pipeline"
+    cases:
+      - index: 0
+        situation: "Một dự án thay mọi giá trị customer_id bằng chuỗi rỗng trong logs nhưng vẫn giữ request path chứa ID đó; công cụ quét chỉ kiểm tra tên trường nên không phát hiện định danh còn sót."
+        resolve: "Cập nhật quy tắc làm sạch tại cả ứng dụng lẫn Collector Transform/Redaction Processor để xử lý đồng thời giá trị trong các trường URL (`url.path`, `http.target`, `message`) bằng cách chuẩn hóa sang route mẫu (`/customers/{id}`) hoặc dùng regex quét định danh mẫu trong mọi trường văn bản, không chỉ che theo tên khóa `customer_id`."
+        knowledge: "Một thuộc tính định danh thường tồn tại ở nhiều vị trí đồng thời (structured attribute, URI path, query string, thông điệp log); bộ lọc theo tên trường bỏ qua đường dẫn URI sẽ để lọt nguyên định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Collector dùng processor lọc dữ liệu nhạy cảm trước exporter chính nhưng một exporter debug vẫn gửi bản ghi nguyên vẹn tới một backend thử nghiệm không được đánh giá."
+        resolve: "Gỡ bỏ exporter debug gửi dữ liệu thô ra khỏi pipeline production (hoặc định tuyến cả hai exporter đều phải đi phía sau chuỗi redaction/transform processor chung trong cấu hình `service.pipelines`), và chỉ cho phép bật `debug` exporter tạm thời trong môi trường sandbox với dữ liệu giả lập."
+        knowledge: "Cấu hình pipeline phân nhánh hoặc khai báo nhiều pipeline trong OpenTelemetry Collector có thể vô tình cho phép dữ liệu thô đi tắt qua một exporter phụ mà không chạy qua các processor làm sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một OpenTelemetry Collector nhận OTLP logs và traces rồi áp bộ lọc chỉ cho pipeline logs; thông tin PII vẫn tới kho traces do hai pipeline cấu hình khác nhau."
+        resolve: "Khai báo và gắn chung các processor làm sạch dữ liệu (`redaction`, `transform` theo OTTL, `attributes`) vào cả mục `processors` của `service.pipelines.traces` lẫn `service.pipelines.logs` (và `metrics` nếu nhận custom metrics có label động), kèm quy trình kiểm thử tự động xác nhận đồng nhất cho mọi loại tín hiệu OTLP."
+        knowledge: "Trong kiến trúc OpenTelemetry Collector, các pipeline `traces`, `logs` và `metrics` hoàn toàn độc lập với nhau; một processor khai báo ở pipeline `logs` không có bất kỳ tác dụng nào lên dữ liệu đi qua pipeline `traces`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm khai báo attributes processor để xóa password nhưng dữ liệu xuất hiện trong body của log record, không nằm trong attributes; cấu hình chạy thành công mà dữ liệu nhạy cảm vẫn được lưu."
+        resolve: "Thay hoặc bổ sung `transform` processor sử dụng OpenTelemetry Transformation Language (OTTL) xử lý trực tiếp trường `body` của log record (ví dụ `replace_pattern(body, ...)` hoặc parse JSON trong `body` rồi xóa khóa `password` bên trong map `body`), thay vì chỉ dùng `attributes` processor vốn chỉ tác động lên map thuộc tính."
+        knowledge: "Mô hình dữ liệu OTLP LogRecord tách biệt rõ giữa `attributes` (cặp key-value metadata) và `body` (nội dung thông điệp hoặc JSON payload); `attributes` processor không bao giờ chạm tới dữ liệu nằm bên trong `body`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển dùng transform processor theo tên trường account.number, nhưng một nguồn JSON đặt tên khác sau nâng cấp schema; các bản ghi mới đi qua mà không bị che."
+        resolve: "Kết hợp hai cơ chế trong `transform` processor và `redaction` processor của Collector: vừa áp dụng quy tắc phát hiện theo mẫu giá trị (regex value matching + Luhn/pattern trên toàn bộ map attributes và body) để bắt bất kể tên trường mới, vừa chuyển sang cấu hình allowlist cho phép chỉ giữ các trường đã khai báo chuẩn."
+        knowledge: "Bộ lọc dựa trên đường dẫn/tên khóa tĩnh trong Collector Transform Processor sẽ thất bại âm thầm ngay khi bất kỳ dịch vụ nguồn nào thay đổi tên thuộc tính trong schema JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong Collector, các processor đổi tên và làm giàu attribute chạy trước bộ lọc PII; trường nhạy cảm được tạo ra bằng phép nối nhiều giá trị sau khi chính sách lọc ban đầu đã kiểm tra."
+        resolve: "Sắp xếp lại thứ tự thực thi các processor trong `service.pipelines` theo đúng nguyên tắc: toàn bộ bước parse JSON, làm giàu metadata (enrichment), đổi tên và nối chuỗi (attribute transformation) phải đặt TRƯỚC, và bộ lọc PII/Redaction + Allowlist luôn chạy ở bước cuối cùng ngay trước `batch` và `exporters` (và chạy thêm một lớp chặn sớm ngay đầu nếu cần)."
+        knowledge: "Thứ tự khai báo trong mảng `processors` quyết định luồng biến đổi dữ liệu tuần tự của Collector; nếu bước làm giàu hoặc nối chuỗi chạy sau bước lọc PII, nó có thể tái tạo thông tin nhạy cảm sau khi cổng kiểm soát đã đi qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một pipeline đưa dữ liệu vào batch processor trước khi áp quy tắc xóa trường nhạy cảm; dữ liệu chưa được lọc nằm trong bộ nhớ và hàng đợi của thành phần trung gian trong thời gian xử lý."
+        resolve: "Đưa toàn bộ các processor lọc, xóa trường và che PII lên chạy ngay đầu pipeline (TRƯỚC `batch` processor và mọi hàng đợi bền vững/sending queue) để dữ liệu nhạy cảm được loại bỏ ngay lập tức trong bộ nhớ xử lý tức thời trước khi gom lô và đẩy vào hàng đợi chờ gửi."
+        knowledge: "Đặt `batch` processor hoặc persistent queue trước bước lọc PII làm kéo dài thời gian tồn tại của dữ liệu nhạy cảm nguyên vẹn trên RAM và đĩa trung gian, tăng rủi ro lộ nếu Collector gặp sự cố crash dump hoặc sao lưu hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Collector gửi telemetry qua hai exporter tới kho chính và kho phân tích thử nghiệm; bộ lọc trên nhánh chính không được áp dụng giống nhánh phụ nên dữ liệu nguyên bản vẫn bị lưu."
+        resolve: "Gom tầng lọc và che dữ liệu nhạy cảm thành một pipeline cổng vào duy nhất (ingestion sanitization pipeline dùng `routing` connector hoặc hai pipeline nối tiếp nhau qua `forward` connector), bảo đảm 100% dữ liệu đều đi qua bộ processor làm sạch trước khi phân tách sang exporter kho chính hay exporter kho thử nghiệm."
+        knowledge: "Tách pipeline song song từ receiver đẩy thẳng tới nhiều đích khiến cấu hình bảo mật dễ bị lệch (drift) giữa nhánh chính và nhánh phụ; mô hình pipeline cổng vào thống nhất loại bỏ khả năng rò rỉ trên nhánh phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội áp dụng danh sách allowlist fields ở Collector nhưng không tính đến các semantic conventions mới của OpenTelemetry; sau nâng cấp SDK, nhiều trường chẩn đoán quan trọng biến mất."
+        resolve: "Đồng bộ vòng đời cập nhật danh sách allowlist của Collector với bản nâng cấp phiên bản OpenTelemetry SDK/Semantic Conventions (ví dụ ánh xạ tự động cả tên cũ `http.method`, `http.status_code` lẫn tên chuẩn mới `http.request.method`, `http.response.status_code` bằng OTTL hoặc `schema` processor), và kiểm thử regression trên môi trường staging trước khi nâng cấp SDK ở production."
+        knowledge: "OpenTelemetry Semantic Conventions thường xuyên chuẩn hóa lại tên thuộc tính giữa các phiên bản; chính sách allowlist cứng nhắc không cập nhật song song với nâng cấp SDK sẽ vô tình cắt mất các thuộc tính chẩn đoán thiết yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm dùng danh sách denylist tên trường nhạy cảm; một ứng dụng mới gửi thông tin bí mật trong nested JSON object khiến bộ lọc không nhận diện các khóa chưa biết."
+        resolve: "Chuyển từ denylist đơn thuần sang kiểm soát chặt cấu trúc tại Collector: giải mã/làm phẳng cấu trúc nested JSON trong `transform` processor để áp dụng bộ lọc đệ quy theo mẫu giá trị (regex cho secret/JWT/PII) trên mọi khóa con, đồng thời áp đặt `redaction` processor chế độ `allow_all_keys: false` kết hợp allowlist các trường đã đăng ký."
+        knowledge: "Các cấu trúc JSON lồng ghép sâu cho phép giấu bí mật dưới tên khóa tùy biến mà bộ lọc denylist phẳng hoàn toàn không thấy; chỉ khi duyệt đệ quy giá trị hoặc chuyển sang allowlist mới chặn được rò rỉ dạng nested."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Xử lý Encoding, ngữ cảnh và đồng bộ Nguồn–Collector"
+    cases:
+      - index: 0
+        situation: "Một hệ thống lọc token bằng regex trên dữ liệu văn bản, nhưng token được mã hóa URL trong path và base64 trong message; công cụ thử nghiệm báo qua khi dùng mẫu token thông thường."
+        resolve: "Xử lý từ hai phía: tại tầng ứng dụng/gateway chuẩn hóa ngăn đưa token vào URL hoặc base64 payload log ngay từ nguồn; tại tầng Collector/phát hiện bổ sung bước chuẩn hóa URL-decode (hoặc nhận diện pattern token có ký tự `%` như `%2B`, `%3D` và chuỗi entropy cao định dạng Base64/JWT) trước khi chạy regex đối chiếu."
+        knowledge: "Các phép mã hóa truyền tải như URL-encoding hay Base64 làm thay đổi bề mặt ký tự của token, giúp nó vượt qua các bộ kiểm tra regex vốn chỉ khớp ký tự ASCII gốc nếu không chuẩn hóa giải mã hoặc dò theo mức entropy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Collector che mọi chuỗi 16 chữ số mà không xét ngữ cảnh; nhiều mã định danh không nhạy cảm và số liệu kỹ thuật cũng bị cắt, làm giảm khả năng tìm nguyên nhân sự cố."
+        resolve: "Thay quy tắc regex 16 chữ số thô bằng bộ phát hiện số thẻ thanh toán có kiểm chứng thuật toán Luhn kết hợp ngữ cảnh từ khóa xung quanh/loại trường (ví dụ chỉ che khi thỏa Luhn VÀ nằm trong trường payload/message hoặc gần từ khóa card/pan, đồng thời miễn trừ các trường kỹ thuật cố định như `trace_id`, `span_id`, `epoch_ns`, `k8s.pod.uid`)."
+        knowledge: "Áp dụng pattern matching thiếu kiểm chứng toán học (như Luhn) và thiếu nhận thức ngữ cảnh tạo ra tỷ lệ dương tính giả lớn, làm biến dạng chính các định danh kỹ thuật thiết yếu dùng cho chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm thay email bằng token trong Collector nhưng vẫn giữ bản gốc của log trong queue lưu bền vững ở agent; khi đĩa host được sao lưu, dữ liệu chưa che vẫn tồn tại."
+        resolve: "Thực hiện che và thay thế email ngay tại tầng ứng dụng hoặc tại chính Agent đầu tiên trên host TRƯỚC khi bản ghi được đưa vào persistent file queue/buffer trên đĩa; đồng thời cấu hình mã hóa phân vùng chứa buffer agent và đặt chu kỳ xóa tự động/bỏ qua thư mục queue của agent trong chính sách backup snapshot host."
+        knowledge: "Hàng đợi lưu bền vững trên đĩa (persistent disk buffer/WAL) tại agent lưu nguyên trạng dữ liệu trước điểm xử lý kế tiếp; nếu việc che PII diễn ra ở tầng Collector từ xa thì đĩa của máy chủ nguồn vẫn lưu bản sao chứa PII và đi theo bản backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng lọc payload ngay tại nguồn, nhưng collector ở node khác tiếp tục làm giàu sự kiện bằng metadata nhạy cảm; phạm vi dữ liệu sau lọc không còn khớp thiết kế ban đầu."
+        resolve: "Thiết lập chính sách kiểm soát tập trung tại gateway Collector cuối cùng trước khi xuất ra kho lưu trữ: kiểm kê và loại bỏ metadata cá nhân khỏi cấu hình bộ làm giàu (như tắt gắn pod annotations/environment vars nhạy cảm từ `k8sattributes` processor) và chạy lại bước allowlist lọc cuối sau toàn bộ các processor enrichment."
+        knowledge: "Tối thiểu hóa tại ứng dụng không bảo vệ được sự kiện khỏi việc bị tầng hạ tầng thu thập (Collector/Agent enrichment) tiêm ngược thêm metadata nhạy cảm ở chặng kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội dựa vào Collector để che log nhạy cảm sau khi ứng dụng đã gửi dữ liệu qua mạng nội bộ không mã hóa; nội dung gốc vẫn hiện diện trên đoạn truyền trước điểm lọc."
+        resolve: "Di chuyển bước loại bỏ và che PII/secrets vào sát nguồn nhất có thể (ngay trong SDK/logger của ứng dụng trước khi phát ra khỏi process), đồng thời bắt buộc bật mã hóa TLS/mTLS cho toàn bộ kết nối OTLP/log forwarding nội bộ từ ứng dụng/agent tới gateway Collector."
+        knowledge: "Dữ liệu chưa được làm sạch khi đi qua mạng nội bộ không mã hóa (plain HTTP/TCP) có thể bị nghe lén ở giữa đường truyền ngay cả khi Collector đích thực hiện che dữ liệu hoàn hảo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng chọn lọc trường trước khi tạo span nhưng Java agent tự động bổ sung URL và header; trace cuối cùng chứa dữ liệu không có trong custom instrumentation."
+        resolve: "Cấu hình đồng thời cả hai lớp trong ứng dụng Java: tắt/giới hạn thu thập header và query string trên flags của Java auto-instrumentation agent và cài đặt một `SpanProcessor` chung ở tầng SDK OpenTelemetry để áp dụng chính sách lọc allowlist lên TẤT CẢ span (bao gồm cả span do Java agent tự sinh) trước khi xuất."
+        knowledge: "Auto-instrumentation agent (bytecode instrumentation) sinh ra các span HTTP/DB độc lập với mã custom instrumentation của ứng dụng; chỉ kiểm soát phần code tự viết sẽ bỏ sót toàn bộ thuộc tính do agent tự thêm vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm phát hiện một plugin exporter ghi dữ liệu chưa lọc vào log debug của chính Collector; việc che dữ liệu ở pipeline chính không ngăn các bản sao ngoài dự kiến."
+        resolve: "Tắt chế độ log mức `debug`/`detailed` của OpenTelemetry Collector và các exporter plugin trong cấu hình `service.telemetry.logs` ở production (chỉ giữ mức `warn`/`error` và không bật log nội dung payload telemetry), đồng thời kiểm toán lại luồng log nội bộ của chính container Collector."
+        knowledge: "Công cụ xử lý trung gian (Collector) có bộ log vận hành riêng (`service.telemetry.logs`); bật chế độ debug trên Collector hoặc exporter có thể làm rò rỉ dữ liệu sự kiện gốc vào chính log hạ tầng của Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nguồn telemetry ghi JSON không hợp lệ, khiến processor lọc trường bỏ qua việc parse nhưng vẫn chuyển message gốc; các bản ghi lỗi parser có tỷ lệ chứa PII cao hơn log bình thường."
+        resolve: "Xây dựng nhánh xử lý an toàn khi lỗi parse xảy ra (fail-safe sanitization): nếu chuỗi không parse được thành JSON, không đẩy thẳng chuỗi thô ra exporter mà bắt buộc chạy qua bộ regex/entropy scrubbing toàn văn để che token/email/SĐT/thẻ, cắt bỏ phần payload dư thừa và gắn nhãn `parse_error=true` để đội ứng dụng sửa định dạng."
+        knowledge: "Các thông điệp lỗi JSON thường phát sinh từ chuỗi đầu vào người dùng bị cắt cụt hoặc ngoại lệ dữ liệu thô; cơ chế fail-open (bỏ qua lọc khi parse thất bại) biến đúng nhóm log rủi ro cao nhất thành kênh rò rỉ trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm thiết lập chính sách xóa attribute khi không có trong schema, nhưng vendor library bổ sung trường mới về mã phiên người dùng; collector giữ nguyên do policy được áp trước bước chuyển đổi."
+        resolve: "Đưa bước thực thi schema allowlist (`filter`/`attributes` xóa mọi khóa ngoài danh mục được duyệt) xuống vị trí cuối cùng của chuỗi processor sau tất cả các bước chuyển đổi và trích xuất dữ liệu của vendor library; đồng thời kiểm tra định kỳ các trường xuất ra khi nâng cấp phiên bản thư viện."
+        knowledge: "Chính sách allowlist chỉ bảo đảm kết quả đầu ra sạch khi nó là chốt chặn sau cùng (post-transformation gate), kiểm soát cả những thuộc tính mới sinh ra trong quá trình chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội muốn tối thiểu hóa dữ liệu bằng cách lọc ở SDK Java, trong khi cùng ứng dụng vẫn chạy agent Logback gửi log gốc qua đường khác; hai đường thu thập không thống nhất."
+        resolve: "Hợp nhất đường thu thập telemetry qua một kiến trúc thống nhất (ví dụ gắn chung lớp Masking Layout/Serializer ngay trong cấu hình Logback dùng chung và/hoặc xuất toàn bộ log có cấu trúc qua cầu nối OpenTelemetry Log Appender tới cùng pipeline Collector), và tắt mọi appender phụ gửi trực tiếp log thô ra ngoài."
+        knowledge: "Ứng dụng có nhiều luồng xuất telemetry độc lập (OTel SDK song song với Logback file/HTTP appender) khiến chính sách tối thiểu hóa áp dụng ở một đường bị vô hiệu hoàn toàn bởi đường thu thập còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 11
+    groupName: "Lấy mẫu có mục đích (Sampling) và tối ưu chi phí tín hiệu"
+    cases:
+      - index: 0
+        situation: "Ứng dụng có health-check traffic chiếm phần lớn số span; nhóm muốn giảm telemetry không cần thiết nhưng vẫn cần biết tỷ lệ health check lỗi và các đợt sụt giảm khả dụng."
+        resolve: "Loại bỏ các span/access log health-check thành công (HTTP 200 trên `/health`, `/readyz`) bằng rule tail/head sampling hoặc filter ở Collector (chỉ giữ 0.1–1% mẫu định kỳ hoặc 100% các health-check thất bại != 200), đồng thời giữ nguyên 100% việc sinh metric tổng hợp (throughput và tỷ lệ lỗi health-check) trước khi drop span/log chi tiết."
+        knowledge: "Lưu lượng kiểm tra sức khỏe (health-check) lặp lại mật độ cao hầu như không chứa thông tin mới khi thành công; tách biệt lớp metric đo độ khả dụng liên tục khỏi việc drop span/log thành công giúp cắt mạnh chi phí mà không mất khả năng phát hiện downtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong giờ mở bán, hệ thống nhận 100 nghìn request mỗi giây; việc giữ 100% trace của request thành công tiêu tốn nhiều tài nguyên trong khi nhóm điều tra chủ yếu tìm lỗi và request chậm."
+        resolve: "Triển khai Tail Sampling ở tầng Collector gateway (nhóm theo `trace_id` qua loadbalancing exporter): giữ 100% trace có lỗi (`status_code == ERROR` hoặc HTTP 5xx), giữ 100% trace chậm vượt ngưỡng (ví dụ `latency > p95/1s`), và chỉ giữ tỷ lệ nhỏ ngẫu nhiên (0.5–1% kèm giới hạn rate limit tối đa) đối với các request thành công nhanh."
+        knowledge: "Tail-based sampling đợi toàn bộ span của một giao dịch kết thúc mới ra quyết định giữ hay bỏ, cho phép giữ trọn vẹn các tín hiệu giá trị cao (lỗi, chậm) trong đợt tải 100k RPS mà vẫn cắt giảm >95% khối lượng trace bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm dùng head-based sampling 1% cho mọi trace; một sự cố chỉ ảnh hưởng một khách hàng trong vài phút không có trace nào được giữ dù error log đã ghi nhận nhiều lỗi."
+        resolve: "Chuyển từ head-based sampling thuần túy 1% sang Tail Sampling (hoặc kết hợp Debug/Force-sample flag có điều kiện và giữ 100% span lỗi tại local buffer/Collector) để đảm bảo mọi trace xuất hiện lỗi bất kể xác suất ban đầu đều được giữ lại thay vì bị tung đồng xu loại ngay tại cổng vào."
+        knowledge: "Head-based sampling quyết định giữ hay bỏ ngay tại root span lúc giao dịch mới bắt đầu (khi chưa biết request có lỗi hay không), nên chắc chắn làm mất tới 99% dấu vết của các sự cố hiếm hoặc cục bộ trên một khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một pipeline tail sampling ưu tiên trace lỗi và chậm nhưng không có trường outcome ổn định; request thất bại theo nghiệp vụ trả HTTP 200 bị loại như request thành công."
+        resolve: "Chuẩn hóa gắn thêm một span attribute tường minh biểu thị kết quả nghiệp vụ (như `app.outcome=error|failed` và `app.failure_reason`) ngay khi ứng dụng trả thất bại nghiệp vụ (dù HTTP 200), và bổ sung rule `string_attribute` trong Tail Sampling Processor của Collector giữ lại các trace mang `app.outcome=failed`."
+        knowledge: "Tail Sampling mặc định dựa trên status span kỹ thuật (`ERROR`) hoặc mã HTTP 5xx; nếu ứng dụng gói lỗi nghiệp vụ trong HTTP 200 mà thiếu trường phân loại `outcome`, chính sách sampling sẽ đánh đồng nó là giao dịch thành công và loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Collector lấy mẫu traces theo độ trễ nhưng một số transaction được xử lý bất đồng bộ sau khi HTTP response trả 202; chính sách chỉ nhìn duration HTTP và bỏ qua workflow chậm."
+        resolve: "Cấu hình bộ đệm thời gian chờ (`decision_wait`) trên Tail Sampling Processor đủ dài cho chu kỳ hoàn tất của workflow bất đồng bộ (hoặc tách rule đánh giá độ trễ dựa trên span gốc của worker xử lý / tổng thời gian từ lúc tạo root tới span kết thúc consumer) thay vì chỉ kiểm tra thuộc tính duration của HTTP gateway trả 202."
+        knowledge: "Với kiến trúc bất đồng bộ trả 202 Accepted sớm, span HTTP đầu vào kết thúc trong vài mili giây trong khi phần xử lý tốn thời gian nằm ở các consumer span đến sau; `decision_wait` quá ngắn hoặc rule chỉ xét HTTP span sẽ bỏ lọt toàn bộ workflow chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm cấu hình tail sampling để giữ toàn bộ trace của nhóm dịch vụ thanh toán; dữ liệu của các dịch vụ ít nhạy cảm được giảm mạnh nhưng tổng chi phí không đổi do traffic thanh toán quá lớn."
+        resolve: "Áp dụng Rate Limiting Policy kết hợp Tail Sampling có điều kiện ngay cả với dịch vụ thanh toán trọng yếu: giữ 100% lỗi và độ trễ cao của thanh toán nhưng hạ tỷ lệ giữ giao dịch thanh toán thành công nhanh xuống mức đại diện (ví dụ 5% hoặc tối đa N traces/giây theo nhóm endpoint) nhằm kiểm soát ngân sách tổng thể mà vẫn giữ đủ độ tin cậy."
+        knowledge: "Giữ 100% mọi yêu cầu thành công của một dịch vụ cốt lõi có lưu lượng khổng lồ sẽ triệt tiêu toàn bộ hiệu quả tiết kiệm chi phí của chiến lược tối thiểu hóa; cần kết hợp mức ưu tiên dịch vụ với trần tốc độ (rate limiting) cho nhóm thành công bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội điều chỉnh tỷ lệ sampling theo môi trường nhưng không ghi tỷ lệ áp dụng vào metadata; khi so sánh số lỗi qua traces giữa staging và production, kết quả không phản ánh tỷ lệ traffic thực."
+        resolve: "Bắt buộc gắn thông tin trọng số lấy mẫu (`sampling.rate` hoặc OpenTelemetry `tracestate` `th`/adjusted count) vào metadata của span/trace mỗi khi áp dụng head/tail sampling và thiết lập quy ước đọc tỷ lệ từ metrics 100% thay vì đếm thô số lượng trace đã lấy mẫu khi so sánh giữa staging và production."
+        knowledge: "Tập dữ liệu đã qua lấy mẫu (sampled traces) không phản ánh lưu lượng tuyệt đối thực tế trừ khi lưu kèm hệ số lấy mẫu (adjusted count) để nhân bù hoặc sử dụng nguồn Metrics không lấy mẫu để đối chiếu khối lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm chỉ giữ trace của request 5xx và bỏ phần lớn request thành công; khi muốn tính phân bố latency thực tế từ tập traces đã lưu, p99 bị thiên lệch về các request lỗi."
+        resolve: "Không dùng tập traces bị thiên lệch (biased tail-sampled traces) để tính toán phân phối p50/p95/p99 toàn hệ thống; thay vào đó luôn tính phân vị độ trễ từ Metrics Histogram (đo trên 100% request qua `spanmetrics` connector trước khi sampling) hoặc duy trì một luồng lấy mẫu ngẫu nhiên không thiên lệch (probabilistic sample 1% gắn tag `sample.type=unbiased`) riêng biệt."
+        knowledge: "Tail sampling ưu tiên lỗi và request chậm làm biến dạng phân phối thống kê của tập mẫu (selection bias), khiến phép tính trung bình hay p99 trực tiếp trên kho trace bị lệch cao giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong một dịch vụ xử lý tài khoản, trace hiếm của request đăng nhập bất thường cần được giữ, nhưng chính sách sampling chỉ ưu tiên thời gian xử lý dài nên bỏ các request thất bại nhanh."
+        resolve: "Bổ sung chính sách Tail Sampling đa điều kiện (composite/and/string_attribute policies): ưu tiên giữ lại theo mã lỗi bảo mật/nghiệp vụ (`http.status_code` trong `[401, 403, 429]`, `auth.anomaly=true` hoặc `auth.failure_reason != none`) độc lập hoàn toàn với ngưỡng độ trễ để bắt được cả những thất bại diễn ra trong vài mili giây (fail-fast)."
+        knowledge: "Nhiều sự cố nghiêm trọng (từ chối xác thực, circuit breaker ngắt mạch, lỗi validation) thất bại cực nhanh (< 5 ms); chính sách lấy mẫu chỉ dựa trên duration dài sẽ bỏ sót hoàn toàn nhóm lỗi này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một collector triển khai hai bước sampling ở gateway và backend lưu trữ mà không công bố tỷ lệ kết hợp; nhóm sản phẩm diễn giải số trace được lưu như tổng lưu lượng người dùng."
+        resolve: "Hợp nhất một điểm quyết định sampling chính (hoặc nhân và ghi nhận rõ xác suất lấy mẫu tích lũy `effective_sample_rate = r1 * r2` lên span attribute khi phải sample hai tầng), đồng thời đào tạo và gắn cảnh báo trên dashboard phân tích sản phẩm yêu cầu dùng Metrics/Counters chuẩn để đo tổng lưu lượng thay cho số lượng traces."
+        knowledge: "Hai tầng sampling nối tiếp nhau tạo ra xác suất giữ kết hợp bằng tích của từng tầng (cascading sampling) mà người dùng cuối dễ hiểu nhầm thành dữ liệu dân số đầy đủ nếu không minh bạch metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm áp xác suất sampling cố định cho mọi tenant; một tenant nhỏ chỉ có vài trăm request mỗi ngày không có trace hữu ích khi sự cố của họ xảy ra."
+        resolve: "Triển khai Stratified / Rate-limited per-tenant Sampling: cấu hình Collector đảm bảo mỗi tenant giữ tối thiểu N traces/phút (floor rate limit theo `tenant.id` hoặc tỷ lệ lấy mẫu cao hơn cho nhóm low-traffic tenant) kết hợp giữ 100% trace lỗi của mọi tenant."
+        knowledge: "Xác suất lấy mẫu đồng đều (1%) phục vụ tốt cho tenant lớn triệu request nhưng làm cho tenant nhỏ vài trăm request/ngày gần như mù hoàn toàn khi không có mẫu nền để đối chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội chọn tăng sampling khi phát hiện alert nghiêm trọng, nhưng cấu hình được giữ nhiều ngày sau khi sự cố kết thúc; log và traces tăng đột ngột, bao gồm dữ liệu không cần thiết."
+        resolve: "Tự động hóa cơ chế tăng sampling/debug theo dạng chế độ có thời hạn (Time-boxed Override với TTL bắt buộc tối đa 1–4 giờ qua feature flag/GitOps auto-revert PR) và thiết lập monitor cảnh báo tự động mỗi khi mức sampling hoặc dung lượng ingest duy trì cao bất thường quá thời gian sự cố."
+        knowledge: "Các cấu hình nới lỏng tối thiểu hóa trong lúc khẩn cấp rất dễ bị bỏ quên (sticky emergency config), làm mất toàn bộ thành quả giảm chi phí và tăng rủi ro rò rỉ dữ liệu kéo dài nhiều ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một hệ thống dùng span events để lưu mọi lần retry và log lỗi cho cùng một request; khi upstream chập chờn, ba tín hiệu chứa cùng nội dung chi tiết được gửi lặp lại nhiều lần."
+        resolve: "Chuẩn hóa vai trò từng tín hiệu cho cùng sự cố retry: chỉ phát 1 span/event tóm tắt số lần thử lại (`retry.count`, `last_error_code`, tổng thời gian chờ) hoặc một metric counter đếm retry; tránh ghi lặp toàn bộ stack trace dài trong đồng thời log record, span event lẫn span error attribute ở mỗi lần thử lại."
+        knowledge: "Ghi cùng một nội dung lỗi chi tiết song song vào Logs, Span Attributes và nhiều Span Events ở mỗi lần retry tạo ra hệ số khuếch đại dữ liệu (telemetry amplification) gấp nhiều lần trong đúng thời điểm hệ thống đang gặp bão lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Bảo toàn ngữ cảnh điều tra và độ chi tiết vận hành"
+    cases:
+      - index: 0
+        situation: "Nhóm loại hoàn toàn logs request thành công nhằm giảm dữ liệu; khi phát hiện hành vi lỗi chỉ xuất hiện sau một chuỗi bước thành công, đội điều tra thiếu bối cảnh thời gian và trạng thái."
+        resolve: "Thay vì xóa 100% log thành công, áp dụng chính sách giữ chọn lọc có ngữ cảnh: giữ một tỷ lệ mẫu nhỏ đại diện (1–5% sampled success logs) kết hợp giữ trọn vẹn trạng thái chuyển tiếp quan trọng ở mức tóm tắt gọn (không payload) hoặc dựa vào tracing tail-sampling lưu toàn bộ chuỗi span thành công trước bước lỗi trong cùng giao dịch."
+        knowledge: "Lỗi trạng thái (stateful bugs) thường bắt nguồn từ các bước hợp lệ đi trước đó; giữ lại một phần mẫu nền thành công và chuỗi sự kiện chuyển trạng thái tối giản giúp tái dựng bối cảnh mà vẫn giảm được >90% chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng chỉ giữ các metric tổng hợp theo phút để giảm chi phí, nhưng sự cố kéo dài 10 giây bị hòa trong giá trị trung bình và không kích hoạt cảnh báo."
+        resolve: "Giữ độ phân giải thu thập metric đủ mịn ở nguồn/Collector (scrape 10–15 giây) cho các chỉ số SLI nhạy bén (latency p99, 5xx error rate, queue saturation), chỉ thực hiện giảm độ phân giải (downsampling lên 5 phút/1 giờ) đối với dữ liệu lịch sử dài hạn sau 14–30 ngày; đồng thời ưu tiên đo p99/max thay vì giá trị trung bình (avg) để không làm phẳng các đỉnh lỗi ngắn."
+        knowledge: "Làm mịn dữ liệu (coarsening resolution kết hợp phép trung bình) sẽ triệt tiêu các đợt bão lỗi ngắn hạn (micro-bursts); dữ liệu nóng phục vụ alerting phải giữ đủ độ phân giải chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội giảm số label cho metrics bằng cách bỏ region; một vùng sản xuất gặp lỗi lặp lại mà dashboard toàn quốc vẫn hiển thị tốt do lưu lượng vùng khác lớn hơn nhiều."
+        resolve: "Đưa lại label `region` vào danh sách label cốt lõi bắt buộc được phép giữ trong metrics (chỉ cắt bỏ các label thực sự có cardinality cao như `pod_uid`, `ip`, `user_id`), vì `region` chỉ có vài giá trị cố định (cardinality rất thấp) nhưng là chiều phân tách sống còn để không che lấp sự cố cục bộ theo vùng."
+        knowledge: "Không phải mọi label đều là nguyên nhân gây chi phí cao; xóa các chiều phân vùng địa lý có cardinality thấp (`region`, `availability_zone`) tạo ra hiệu ứng trung bình hóa làm mù trước sự cố tại các khu vực nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm bỏ service.version khỏi resource attributes để tiết kiệm dung lượng; sau rolling deployment, độ trễ tăng nhưng không thể phân biệt ảnh hưởng giữa phiên bản cũ và mới."
+        resolve: "Giữ lại `service.version` như một thuộc tính Resource bắt buộc trong mọi tín hiệu (metrics cần cân nhắc giới hạn chỉ giữ trong traces/logs hoặc giới hạn vòng đời release cũ để tránh churn cardinality quá lớn nếu deploy liên tục hàng ngày, còn với logs và traces chi phí gần như bằng không nhưng giá trị đối chiếu deployment rất cao)."
+        knowledge: "Tối thiểu hóa phải bảo tồn các chiều định danh thay đổi hệ thống (`service.version`); đối với metrics, có thể kiểm soát cardinality bằng cách giữ `version` ở traces/logs và dùng deployment event marker thay vì nhân hàng trăm label version cũ trong TSDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống xóa toàn bộ tenant_id khỏi telemetry để giảm rủi ro; nhóm trực không thể cô lập sự cố chỉ xảy ra với một khách hàng doanh nghiệp dù các trường khác không đủ ngữ cảnh."
+        resolve: "Phân loại `tenant_id` (đối với khách hàng doanh nghiệp B2B là định danh tổ chức, không phải cá nhân trực tiếp, hoặc áp dụng mã giả danh ổn định `tenant_hash` / mã hợp đồng kỹ thuật nội bộ không lộ tên thương mại khách hàng) vào nhóm trường cho phép giữ trong logs và traces (với RBAC kiểm soát truy cập) để nhóm trực cô lập ngay tác động theo từng khách hàng doanh nghiệp."
+        knowledge: "Xóa mù quáng định danh tổ chức (`tenant_id`) làm mất khả năng phân tách sự cố dạng 'noisy neighbor' hoặc lỗi cấu hình riêng của một khách hàng doanh nghiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng giữ một mã correlation ngẫu nhiên theo request nhưng không giữ user_id; trong sự cố liên quan đến nhiều request của cùng một khách, các sự kiện không còn mối liên hệ hỗ trợ điều tra."
+        resolve: "Bổ sung một mã định danh người dùng đã giả danh hóa ổn định (ví dụ `user_pseudo_id = HMAC-SHA256(secret, user_id)` hoặc `session_pseudo_id`) song song với `request_correlation_id` vào logs/traces nghiệp vụ, cho phép nhóm trực gom toàn bộ chuỗi nhiều request của cùng một khách hàng trong phiên mà vẫn giấu kín danh tính thật."
+        knowledge: "`correlation_id` chỉ nối các bước trong một request đơn lẻ (intra-request); để điều tra lỗi kéo dài qua chuỗi nhiều request của cùng một phiên người dùng cần có một khóa giả danh ổn định cấp phiên/tài khoản (cross-request pseudonym)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm chọn lưu dữ liệu chính xác cấp cá nhân để phân tích xu hướng hành vi, trong khi câu hỏi vận hành chỉ cần số lượng request theo giờ; khối lượng chi tiết vượt nhu cầu mà không cải thiện cảnh báo."
+        resolve: "Tổng hợp sớm (pre-aggregation / rollup) từ sự kiện thô sang metrics đếm theo giờ hoặc phân khúc rộng (bucketed metrics) ngay tại ứng dụng hoặc Collector (`count`/`spanmetrics` connector) và hạ tỷ lệ lưu log thô xuống tối thiểu hoặc bỏ lưu trữ chi tiết cá nhân sau khi tổng hợp xong."
+        knowledge: "Lưu trữ từng sự kiện thô cấp cá nhân chỉ để đếm xu hướng tổng hợp hàng giờ vi phạm nguyên tắc giới hạn mục đích và lưu trữ dư thừa; pre-aggregation giải quyết đúng câu hỏi vận hành với dung lượng nhỏ hơn hàng nghìn lần và không chứa PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội tạo dashboard lỗi theo mã bưu chính với những khu vực chỉ có một khách; dù không lưu tên, tổ hợp vị trí và thời điểm có thể tiết lộ hoạt động của người đó."
+        resolve: "Thực hiện tổng quát hóa dữ liệu địa lý (làm tròn mã bưu chính từ cấp 5–6 chữ số xuống 2–3 chữ số đầu hoặc gộp lên cấp tỉnh/thành phố/vùng) kết hợp áp đặt ngưỡng tối thiểu nhóm (ví dụ gộp mọi khu vực có dưới k=10 người dùng vào nhóm `other_region`) trước khi hiển thị lên dashboard chia sẻ rộng."
+        knowledge: "Ẩn danh hóa không chỉ là xóa tên hay email; dữ liệu địa lý chi tiết đến cấp mã bưu chính nhỏ có thể tái định danh duy nhất một cá nhân (singling out attack) nếu mật độ khách hàng tại khu vực đó bằng 1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm lưu histogram theo nhóm tuổi rất hẹp và khu vực nhỏ; một nhóm chỉ có một người dùng, khiến kết quả tổng hợp vẫn mang nguy cơ tái nhận diện."
+        resolve: "Gộp rộng các dải tuổi thành nhóm lớn hơn (ví dụ 18–29, 30–44, 45–59, 60+ thay vì từng khoảng 1–2 tuổi) và nâng cấp độ vùng địa lý; áp dụng kiểm tra ngưỡng k-anonymity (suppress hoặc gộp các bucket có tổng số lượng mẫu nhỏ hơn k tối thiểu) hoặc loại bỏ hoàn toàn nhân khẩu học khỏi telemetry vận hành kỹ thuật."
+        knowledge: "Cắt lát dữ liệu tổng hợp theo nhiều chiều phân loại chi tiết cùng lúc (tuổi hẹp x khu vực nhỏ) tạo ra các ô thống kê có kích thước quần thể bằng 1, phá vỡ tính ẩn danh của báo cáo tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Trong một cuộc điều tra, kỹ sư cần tạm tăng mức chi tiết log cho đúng một request; chính sách hiện chỉ hỗ trợ bật DEBUG cho toàn bộ pod và mọi khách hàng cùng thời điểm."
+        resolve: "Triển khai cơ chế kiểm soát log mức động có điều kiện theo ngữ cảnh request (Dynamic Per-Request Logging thông qua OpenTelemetry Baggage hoặc header debug có ký xác thực nội bộ như `X-Debug-Token` được kiểm tra tại Logger TurboFilter/Interceptor), tự động nâng log level lên DEBUG chỉ cho đúng thread/trace của request thử nghiệm đó mà không làm nhiễu hoặc lộ PII của các khách hàng khác."
+        knowledge: "Tối thiểu hóa thông minh không đồng nghĩa với triệt tiêu khả năng gỡ lỗi sâu khi cần; cơ chế điều chỉnh chi tiết theo từng request cô lập (targeted request-scoped debug) cho phép điều tra sâu mà giữ nguyên mức an toàn mặc định cho toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Kiểm thử bộ lọc, chất lượng tín hiệu và vòng đời lưu giữ"
+    cases:
+      - index: 0
+        situation: "Nhóm tích hợp hệ thống kiểm tra chất lượng dữ liệu nhưng chỉ xác nhận bộ lọc không còn trường password; không có kiểm thử cho authorization token, email, số điện thoại hay payload lồng nhau."
+        resolve: "Mở rộng bộ kiểm thử tự động trong CI/CD (Golden Dataset Regression Suite) bao phủ đầy đủ tất cả các nhóm dữ liệu nhạy cảm: JWT/Bearer tokens, API keys, cookie, email đa dạng, số điện thoại quốc tế, số thẻ thanh toán, URL query tokens, base64/URL-encoded secrets và các đối tượng JSON lồng nhiều tầng trên cả logs, traces lẫn metrics."
+        knowledge: "Bộ kiểm thử tối thiểu hóa chỉ thử một trường `password` phẳng tạo ra cảm giác an toàn giả tạo (false confidence); chất lượng bộ lọc chỉ được kiểm chứng khi thử nghiệm toàn diện mọi biến thể định dạng và đường dẫn lồng nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội chạy kiểm thử dữ liệu giả với email theo mẫu cố định; trong production, PII nằm trong nhiều ngôn ngữ và biến thể định dạng nên bộ kiểm tra mẫu không phát hiện hết."
+        resolve: "Bổ sung tập mẫu thử đa dạng phản ánh dữ liệu thực tế (email có subdomain/ký tự `+`/tên miền quốc tế, số điện thoại có mã vùng/dấu cách/chấm/ngoặc đơn, họ tên tiếng Việt có dấu và ký tự Unicode nhiều ngôn ngữ, định dạng JSON/text hỗn hợp) lấy từ thống kê biến thể đã ẩn danh của production để kiểm tra liên tục khả năng nhận diện của bộ lọc."
+        knowledge: "Dữ liệu kiểm thử nhân tạo quá đơn giản không đại diện cho sự đa dạng của dữ liệu người dùng thực; kiểm thử bộ lọc PII cần tập dữ liệu tổng hợp phong phú về định dạng và bảng mã ngôn ngữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bộ thử nghiệm gửi canary secret qua HTTP và xác nhận không xuất hiện trong logs, nhưng secret vẫn hiện diện trong span error events của cùng request."
+        resolve: "Cập nhật bài kiểm thử canary secret đầu-cuối (end-to-end synthetic canary leak test) để truy vấn kiểm tra ĐỒNG THỜI tất cả các kho lưu trữ đầu ra: Logs backend, Traces spans, Span error events, Metric labels và Exemplars sau khi phát sinh lỗi HTTP; tự động đánh trượt build/pipeline nếu phát hiện chuỗi canary secret ở bất kỳ tín hiệu nào."
+        knowledge: "Kiểm thử rò rỉ dữ liệu phải thực hiện kiểm chứng đầu-cuối trên toàn bộ các hệ thống đích (logs, traces, span events, metrics) thay vì chỉ kiểm tra đơn lẻ một kênh log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm đo hiệu quả tối thiểu hóa bằng tổng số byte giảm được sau Collector; số sự kiện lỗi được giữ cũng giảm mạnh nhưng không ai đánh giá tác động đến khả năng xác định nguyên nhân."
+        resolve: "Thiết lập cặp chỉ số đánh giá cân bằng (Paired KPIs): bên cạnh tỷ lệ giảm dung lượng (bytes/series reduced) và tỷ lệ chặn PII, bắt buộc theo dõi tỷ lệ bảo toàn tín hiệu chẩn đoán (% sự kiện ERROR/5xx giữ được nguyên vẹn, % trace có đầy đủ `http.route`/`error.type`/`trace_id`, và kết quả diễn tập đo MTTI trên sự cố mẫu)."
+        knowledge: "Đo lường tối thiểu hóa chỉ bằng số byte cắt giảm tạo ra động cơ sai lệch dễ dẫn tới cắt nhầm tín hiệu lỗi quan trọng; chất lượng tín hiệu giữ lại phải được đo song song với mức độ tiết kiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong một sự cố giả lập, đội điều tra cần tìm request giữa gateway, service và database; bộ lọc vừa triển khai đã xóa route và correlation ID nên thời gian khoanh vùng tăng gấp nhiều lần."
+        resolve: "Đưa các kịch bản diễn tập sự cố thực tế (GameDay / Investigation Regression Tests) làm cổng kiểm định trước khi bật chính sách lọc mới lên production: xác minh sau khi qua bộ lọc, kỹ sư vẫn truy vết liên tục được từ gateway → service → SQL span qua `trace_id`, `correlation_id`, `http.route` và `db.statement` đã chuẩn hóa."
+        knowledge: "Bộ lọc tối thiểu hóa đạt chuẩn không được phép làm tăng thời gian khoanh vùng sự cố (MTTI); kiểm thử bằng các kịch bản điều tra đầu-cuối là cách duy nhất bảo đảm không cắt cụt các trường khóa liên kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội QA chỉ kiểm tra output của một Collector replica; replica còn lại chạy cấu hình cũ và vẫn xuất dữ liệu chưa che cho một phần request production."
+        resolve: "Kiểm tra tính nhất quán cấu hình trên 100% Collector replicas (kiểm tra checksum/hash ConfigMap đang nạp của từng pod qua health/config endpoint hoặc rollout restart đồng bộ với `maxUnavailable`/rolling hash annotation trong Deployment), và thực thi bài kiểm tra canary xác minh liên tục xuyên qua Load Balancer tới tất cả các replica."
+        knowledge: "Trong cụm nhiều Collector replica, cấu hình chưa đồng bộ (configuration skew) sau cập nhật không có restart tự động khiến một tỷ lệ phần trăm request vẫn đi qua bộ quy tắc cũ và rò rỉ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm sửa cấu hình redaction qua GitOps nhưng một Collector DaemonSet không được rollout; log thu thập trên vài node vẫn chứa dữ liệu nhạy cảm dù dashboard triển khai báo thành công."
+        resolve: "Gắn hash nội dung ConfigMap vào pod template annotations của Collector DaemonSet (hoặc dùng ArgoCD/Flux sync wave kết hợp kiểm tra trạng thái `UpdatedNumberScheduled == DesiredNumberScheduled` của DaemonSet) để ép buộc rollout toàn bộ các node mỗi khi sửa cấu hình redaction, kèm cảnh báo node chạy phiên bản cấu hình lệch."
+        knowledge: "Trên Kubernetes, cập nhật ConfigMap độc lập không tự khởi động lại các Pod DaemonSet đang chạy trừ khi pod template thay đổi annotation/image hoặc Collector có cơ chế hot-reload được kiểm chứng hoàn tất trên mọi node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một phiên bản ứng dụng mới đưa thêm trường profile vào structured log; pipeline lọc vẫn hoạt động bình thường nhưng chính sách phân loại không nhận diện thuộc tính mới trước phát hành."
+        resolve: "Thiết lập bước kiểm tra Schema Diff tự động trong CI pipeline của microservice: so sánh các khóa JSON log/attribute sinh ra ở bản chạy test mới với danh mục trường đã phân loại (Telemetry Schema Registry); chặn hợp nhất code nếu phát hiện trường mới (như `profile.*`) chưa được gắn nhãn phân loại và phê duyệt."
+        knowledge: "Pipeline Collector chạy ổn định không có nghĩa là chính sách tối thiểu hóa vẫn hiệu quả; cần phát hiện thay đổi schema ngay tại bước CI trước khi thuộc tính mới kịp đi vào production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội vận hành kiểm tra số sự kiện log trước và sau giảm dữ liệu nhưng không đối chiếu các trường bắt buộc của runbook; cảnh báo vẫn firing nhưng thông báo thiếu service và error_code."
+        resolve: "Bổ sung bộ kiểm tra tính toàn vẹn hợp đồng dữ liệu (Contract Assertion Tests) đối chiếu dữ liệu đầu ra sau các processor giảm tải của Collector với danh sách trường bắt buộc mà tất cả Alert/Monitor và Runbook trực chiến đang tham chiếu (`service.name`, `env`, `error.code`, `trace_id`, `http.route`), bảo đảm không rule nào xóa nhầm trường phục vụ cảnh báo."
+        knowledge: "Giữ nguyên số lượng bản ghi log (event count) không bảo đảm giữ nguyên giá trị vận hành nếu các trường cốt lõi nuôi sống Alert và Runbook đã bị cắt bỏ trong quá trình tối giản trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một pipeline từ chối toàn bộ bản ghi khi phát hiện PII để tránh lưu dữ liệu nhạy cảm; vào ngày API lỗi, gần như mọi error log bị loại và đội trực thiếu bằng chứng về sự cố."
+        resolve: "Chuyển từ hành động hủy toàn bộ sự kiện (`drop record`) khi phát hiện PII sang hành động làm sạch có chọn lọc tại chỗ (`redact/mask/hash field value in-place`), giữ lại bản ghi lỗi đã che giá trị nhạy cảm cùng đầy đủ mã lỗi, stack trace sạch và `trace_id`, đồng thời phát một metric đếm sự kiện bị che để đội phát triển sửa lỗi phát sinh PII ở nguồn."
+        knowledge: "Drop nguyên bản ghi log khi dính PII làm mù hoàn toàn đội vận hành đúng lúc có sự cố thật (vì bản ghi lỗi thường có xác suất dính chuỗi đầu vào cao nhất); che giá trị tại chỗ bảo vệ được cả quyền riêng tư lẫn bằng chứng điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm chọn cắt message sau 500 ký tự để giảm dung lượng; mã lỗi và chi tiết stack trace thường nằm cuối chuỗi nên nhiều bản ghi không còn thông tin chẩn đoán."
+        resolve: "Thay việc cắt mù đầu/cuối chuỗi thô bằng phân tách cấu trúc trước khi giới hạn độ dài: trích xuất các trường quan trọng (`error.code`, `exception.type`, phần đầu nguyên nhân gốc `root_cause` của stack trace, `trace_id`) thành thuộc tính riêng biệt, áp dụng giới hạn độ dài riêng cho từng phần mô tả dài (ví dụ giữ 3–5 frame đầu và 5 frame cuối cùng thông điệp root cause cuối stack trace) thay vì cắt ngang 500 ký tự đầu."
+        knowledge: "Cắt chuỗi mù quáng từ đầu (`truncate(500)`) thường giữ lại phần văn bản mở đầu rập khuôn và cắt mất nguyên nhân gốc (`Caused by: ...`) nằm ở cuối stack trace Java hoặc cuối chuỗi thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng che mọi địa chỉ IP trong log lỗi truy cập; sau khi xảy ra tấn công từ một mạng cụ thể, đội an ninh không còn tín hiệu tối thiểu để phân biệt nguồn request bất thường."
+        resolve: "Thay việc xóa hoàn toàn địa chỉ IP bằng kỹ thuật bảo toàn thông tin mạng có kiểm soát: lưu kèm tiền tố mạng rút gọn (`/24` cho IPv4), mã ASN (`as_number` / nhà mạng), quốc gia (`geo.country`) và mã băm HMAC-SHA256 có muối luân chuyển theo ngày/tuần của IP gốc (giúp phát hiện hàng nghìn request từ cùng một IP nguồn tấn công mà không lưu IP thật trong log chung)."
+        knowledge: "Có thể vừa chống lộ danh tính IP thô vừa bảo toàn tín hiệu phân tích tấn công mạng (rate anomaly theo nguồn/ASN/subnet) bằng cách kết hợp GeoIP/ASN, subnet truncation và keyed HMAC luân chuyển theo chu kỳ ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Đội thử giảm retention logs từ 30 xuống 3 ngày nhưng vẫn cần phân tích chu kỳ lỗi cuối tháng; sự cố được khách báo sau một tuần không còn đủ dấu vết để tái hiện."
+        resolve: "Áp dụng chính sách phân tầng vòng đời lưu giữ (Tiered Retention Policy) theo loại và mức độ quan trọng thay vì hạ đồng loạt xuống 3 ngày: giữ 3–7 ngày đối với log INFO/access thông thường tốc độ cao, giữ 30–90 ngày cho log `ERROR`/`WARN` và bản tóm tắt giao dịch sạch (hoặc đẩy sang cold archive chi phí thấp có khả năng truy vấn/rehydrate phục vụ đối soát cuối tháng)."
+        knowledge: "Vòng đời lưu giữ (retention) không nên áp dụng đồng phục một con số cho mọi dữ liệu; phân tầng theo giá trị điều tra (INFO ngắn ngày, ERROR/Audit dài ngày hơn) tối ưu cả chi phí lẫn khả năng điều tra trễ hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm lưu dữ liệu debug thô lâu hơn dữ liệu lỗi đã chuẩn hóa; khi phát hiện dữ liệu nhạy cảm bị gửi nhầm, bản sao giữ lâu nhất lại là bản ít được kiểm soát nhất."
+        resolve: "Đảo ngược chính sách lưu giữ theo đúng nguyên tắc rủi ro: rút ngắn tối đa retention của các luồng thô/debug/staging chưa chuẩn hóa (ví dụ 24–72 giờ và tự động xóa cứng), đồng thời chỉ giữ thời hạn dài hơn đối với dữ liệu lỗi/metrics đã đi qua bước làm sạch chuẩn hóa và kiểm soát truy cập chặt."
+        knowledge: "Dữ liệu thô/debug chưa tinh lọc mang rủi ro lộ PII/secrets cao nhất nhưng giá trị dài hạn thấp nhất; giữ dữ liệu thô lâu hơn dữ liệu đã làm sạch làm nhân đôi rủi ro tuân thủ và chi phí vô ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Quản trị chính sách, tuân thủ và kiểm chứng liên tục"
+    cases:
+      - index: 0
+        situation: "Một hệ thống sử dụng dữ liệu của khách châu Âu và khu vực khác, nhưng chính sách tối thiểu hóa chung bỏ qua loại dữ liệu và mục đích xử lý riêng của từng nguồn; dữ liệu không cần thiết bị chuyển qua nhiều vùng."
+        resolve: "Thiết lập định tuyến và lưu trữ dữ liệu theo chủ quyền vùng (Data Residency & Purpose-aware Routing): triển khai Collector và kho lưu trữ telemetry riêng tại từng khu vực pháp lý (EU xử lý và lưu tại EU, không chuyển chéo vùng nếu không cần thiết), gắn nhãn nguồn gốc dữ liệu (`data.jurisdiction`) để áp đúng chuẩn lọc PII và retention theo luật định từng vùng."
+        knowledge: "Quy định bảo vệ dữ liệu theo khu vực (như GDPR cho khách châu Âu) yêu cầu kiểm soát cả mục đích thu thập lẫn ranh giới địa lý lưu trữ/xử lý; một pipeline tập trung xuyên biên giới bỏ qua phân loại vùng sẽ vi phạm lưu chuyển dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm xóa bản ghi nhạy cảm khỏi Elasticsearch sau khi phát hiện lỗi ingest, nhưng dữ liệu vẫn tồn tại trong snapshot và bản sao gửi sang môi trường thử nghiệm trước đó."
+        resolve: "Xây dựng quy trình ứng phó sự cố rò rỉ dữ liệu telemetry (Telemetry PII Spill Remediation Playbook): không chỉ xóa bằng `delete_by_query` trên chỉ mục sống của Elasticsearch mà phải kiểm kê và xử lý đồng thời tất cả bản sao hạ lưu — force-merge các segment đã xóa, xoay vòng hoặc loại bỏ snapshot bị nhiễm nếu chính sách cho phép, xóa bản sao ở staging/data lake và thu hồi ngay nếu có secret bị lộ."
+        knowledge: "Hệ thống lưu trữ phân tán tạo nhiều bản sao (Elasticsearch indices, Lucene segments chưa merge, S3 snapshots, dữ liệu sync sang môi trường thử); chỉ xóa ở tầng tìm kiếm trực tiếp không loại bỏ hoàn toàn dữ liệu đã rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một sự cố, đội phát hiện token đã bị ghi ra log vài giờ trước; thay đổi Collector chỉ ngăn log mới chứ không xử lý các bản sao trong buffer, queue và kho lưu trữ."
+        resolve: "Thực hiện quy trình xử lý sự cố lộ secret toàn diện theo hai hướng song song: (1) Ngay lập tức thu hồi và xoay vòng (revoke & rotate) toàn bộ token/credential bị lộ (coi như đã bị xâm phạm hoàn toàn), và (2) dọn dẹp sạch bản ghi cũ trên toàn bộ chuỗi đường ống gồm agent file buffers, Kafka/message queues trung gian và kho lưu trữ đích, sau khi đã vá bộ lọc Collector."
+        knowledge: "Với secret/token sống đã rơi vào hệ thống log hay buffer, sửa bộ lọc chỉ ngăn rò rỉ tương lai; biện pháp khắc phục bắt buộc duy nhất bảo đảm an toàn cho credential đã lộ là thu hồi/xoay vòng khóa ngay lập tức đi kèm xóa sạch trên cả queue trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Chính sách phân loại dữ liệu được viết trong wiki nhưng không gắn owner, phiên bản schema hay bằng chứng phê duyệt; hai nhóm ứng dụng áp danh sách trường cần bỏ khác nhau."
+        resolve: "Chuyển chính sách phân loại dữ liệu từ tài liệu wiki tĩnh sang Policy/Schema-as-Code đặt trong kho Git dùng chung có đánh số phiên bản (semantic versioning), quy định rõ chủ sở hữu phê duyệt (`CODEOWNERS` gồm Security, SRE, Legal/Data Privacy), nhật ký PR approval và phân phối tự động cấu hình lọc đồng nhất cho mọi nhóm ứng dụng và Collector."
+        knowledge: "Tài liệu chính sách rời rạc trên wiki luôn dẫn đến trôi dạt cấu hình (policy drift) giữa các nhóm phát triển; quản trị bằng mã nguồn có phiên bản và phê duyệt bắt buộc mới đảm bảo tính nhất quán thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm xây policy-as-code cho phép các trường telemetry đã được duyệt, nhưng pipeline mới do vendor cung cấp chưa có test; bản phát hành thêm nhiều trường không rõ mục đích được lưu tự động."
+        resolve: "Áp đặt bài kiểm thử tuân thủ Policy-as-Code (như OPA/Conftest hoặc Collector integration harness) làm cổng kiểm định bắt buộc cho TẤT CẢ mọi pipeline — bao gồm cả pipeline/integration do vendor cung cấp — trước khi được phép triển khai, và thiết lập cơ chế mặc định từ chối (default-deny / drop unknown fields) với mọi thuộc tính chưa qua kiểm duyệt."
+        knowledge: "Policy-as-code chỉ có hiệu lực khi phủ 100% các đường pipeline đi vào nền tảng và chạy kiểm định tự động ở cổng phát hành; bỏ trống kiểm thử cho thành phần của vendor tạo ra cửa hậu cho dữ liệu không kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội nền tảng quản lý cấu hình Collector bằng Git nhưng các ứng dụng tự bật log payload trong runtime; chính sách trung tâm không phát hiện thay đổi tại nguồn dữ liệu."
+        resolve: "Thiết lập kiểm soát và giám sát trôi dạt ở cả hai đầu: khóa quyền thay đổi mức log runtime trên production (yêu cầu cơ chế kiểm soát/audit log khi thay đổi dynamic log level), đồng thời gắn các bộ phát hiện bất thường tại Collector (cảnh báo khi kích thước trung bình bản ghi log tăng đột biến, khi có trường lạ xuất hiện hoặc khi bộ lọc PII phát hiện lượt vi phạm tăng vọt)."
+        knowledge: "Quản trị cấu hình Collector qua GitOps không ngăn được ứng dụng nguồn thay đổi hành vi xuất dữ liệu lúc chạy (runtime drift); cần bổ sung cơ chế giám sát liên tục đặc tính dòng dữ liệu tại cổng Collector để phát hiện sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một công ty đặt yêu cầu không thu thập secret, nhưng telemetry từ các hệ thống legacy không có hợp đồng schema; nhóm không biết trường message có thể chứa những dạng secret nào."
+        resolve: "Triển khai giai đoạn khám phá và phân tích mẫu dữ liệu ở môi trường an toàn (Sensitive Data Discovery scanning với mẫu chữ ký đa dạng: AWS keys, JWT, PEM private keys, API keys phổ biến, chuỗi entropy cao) trên luồng dữ liệu legacy để lập bản đồ các dạng secret thực tế xuất hiện trong `message`, từ đó xây bộ lọc phòng vệ đa mẫu tại Collector trước khi từng bước cải tạo chuẩn hóa nguồn legacy."
+        knowledge: "Với các hệ thống di sản (legacy) thiếu tài liệu schema, không thể viết allowlist chính xác ngay từ đầu; cần chạy quét nhận diện mẫu bí mật kết hợp phát hiện entropy cao ở tầng trung gian để khoanh vùng và che chặn liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm bổ sung cảnh báo khi thấy chuỗi giống token trong output Collector; một đợt lỗi parser khiến nội dung không đọc được được bỏ qua kiểm tra và vẫn chuyển vào kho."
+        resolve: "Chuyển cấu hình bộ quét và cổng kiểm tra đầu ra sang nguyên tắc Fail-Closed đối với dữ liệu không phân tích được: bất kỳ bản ghi nào gặp lỗi parse vẫn bắt buộc chạy qua bộ quét văn bản thô (raw byte/string regex & high-entropy scanner) và bị che/cách ly vào hàng đợi kiểm tra an toàn chứ không bao giờ tự động bỏ qua kiểm tra để đẩy thẳng vào kho lưu trữ."
+        knowledge: "Cơ chế kiểm soát an toàn thất bại mở (fail-open khi lỗi parser) khiến kẻ tấn công hoặc lỗi dữ liệu biến cấu trúc hỏng thành phương tiện vượt qua hệ thống phát hiện và rò rỉ token vào kho lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội định nghĩa chỉ tiêu giảm cardinality và byte ingest nhưng không ghi tỷ lệ false positive của bộ lọc PII; nhiều mã giao dịch cần thiết bị che sai mà không có tín hiệu chất lượng."
+        resolve: "Đo lường và theo dõi định kỳ tỷ lệ dương tính giả (False Positive Rate) của bộ lọc PII thông qua tập mẫu kiểm định chuẩn và các chỉ số đếm lượt che theo từng quy tắc (`redaction.matches{rule_id=...}`): nếu một quy tắc bất ngờ khớp hàng loạt vào các mã kỹ thuật (`transaction_id`, `trace_id`), cảnh báo ngay để tinh chỉnh lại ngữ cảnh và điều kiện kiểm tra của quy tắc đó."
+        knowledge: "Chất lượng của bộ lọc tối thiểu hóa gồm hai mặt: không để lọt dữ liệu nhạy cảm (tránh false negative) và không phá hủy định danh chẩn đoán hợp lệ (tránh false positive); thiếu đo lường mặt thứ hai làm suy giảm âm thầm khả năng vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm đánh giá một sampling policy chỉ bằng mức giảm chi phí storage; không có bộ request lỗi giả lập và trace xuyên dịch vụ để kiểm chứng còn đủ tín hiệu điều tra."
+        resolve: "Xây dựng bộ kiểm thử hồi quy chẩn đoán (Diagnostic Signal Verification Suite) chạy song song trước mỗi thay đổi chính sách sampling: phát tập kịch bản lỗi giả lập (5xx, timeout downstream, lỗi nghiệp vụ HTTP 200, workflow bất đồng bộ, sự cố tenant nhỏ) qua Collector thử nghiệm để xác nhận 100% kịch bản đều giữ lại được đầy đủ trace xuyên dịch vụ và log liên kết."
+        knowledge: "Sampling policy chỉ đạt yêu cầu khi được xác minh qua cả hai thước đo: tối ưu ngân sách lưu trữ VÀ vượt qua kiểm thử khả năng thu giữ đầy đủ bằng chứng cho các kịch bản lỗi trọng yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong cuộc rà soát sau sự cố, đội trực phát hiện dấu hiệu bất thường có mặt trong log thô nhưng không tới dashboard do bộ lọc mới; cấu hình được đổi mà chưa có phép đo mức mất thông tin theo loại sự kiện."
+        resolve: "Đo đạc phân loại tác động theo từng loại sự kiện (`dropped_events` / `filtered_attributes` chia theo `service`, `severity`, `event_type`) trước và sau mỗi lần thay đổi bộ lọc trên luồng shadow/canary; cấm triển khai thay đổi bộ lọc làm sụt giảm bất thường tỷ lệ sự kiện `ERROR`/`WARN` hoặc các trường dùng cho dashboard/alert mà không có giải trình và cập nhật kèm theo."
+        knowledge: "Tổng lượng lưu lượng giảm đi thường che giấu việc mất thông tin cục bộ ở một loại sự kiện hiếm nhưng mang tính quyết định; luôn phải đánh giá độ mất thông tin phân tách theo `severity` và `event_type` trước khi áp dụng bộ lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội tạo đường thu thập chẩn đoán khẩn cấp có thể tạm bỏ qua quy tắc minimization để xử lý production; không có giới hạn thời gian, phạm vi dịch vụ hay dấu vết phê duyệt cho chế độ này."
+        resolve: "Chuyển chế độ chẩn đoán khẩn cấp thành cơ chế Break-Glass có kiểm soát chặt: yêu cầu phê duyệt hai người (hoặc ticket sự cố hợp lệ), giới hạn phạm vi hẹp nhất (chỉ 1 service/pod hoặc 1 correlation ID), thời hạn tự động tắt ngắn (TTL 30–60 phút), ép lưu ở kênh tách biệt ngắn ngày đã mã hóa và ghi đầy đủ audit log cho mọi lần kích hoạt và truy vấn."
+        knowledge: "Cơ chế ngoại lệ khẩn cấp (break-glass) không có giới hạn phạm vi, không tự động hết hạn và không có dấu vết kiểm toán sẽ nhanh chóng trở thành lỗ hổng thường trực phá vỡ toàn bộ chính sách tối thiểu hóa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một ứng dụng tạo metric tổng hợp theo tenant và không chứa định danh cá nhân, nhưng trace liên kết qua exemplar vẫn giữ request payload đầy đủ; chính sách đánh giá từng tín hiệu riêng bỏ qua liên kết dữ liệu giữa chúng."
+        resolve: "Đánh giá mô hình tối thiểu hóa theo đồ thị liên kết xuyên tín hiệu (Cross-Signal Privacy Assessment): áp dụng cùng chuẩn lọc và che payload/PII cho các traces được trỏ tới bởi exemplars, đồng thời áp đặt RBAC đồng bộ bảo đảm quyền xem từ metric không cho phép người dùng chưa được cấp quyền nhấp nhảy qua exemplar để đọc trace chi tiết nhạy cảm."
+        knowledge: "Các tín hiệu quan sát hiện đại kết nối chéo với nhau (Metrics → Exemplars → Traces → Logs); đánh giá an toàn từng trụ cột một cách cô lập sẽ bỏ sót nguy cơ leo thang tiếp cận dữ liệu nhạy cảm qua các liên kết điều hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm kiểm tra data minimization qua dashboard và kết luận không có PII, trong khi raw search API vẫn trả các attributes bị ẩn ở giao diện; cùng tài liệu có hai cách xem khác nhau."
+        resolve: "Thực hiện mọi hoạt động kiểm chứng và audit tối thiểu hóa trực tiếp trên dữ liệu thực được lưu trữ qua raw search/storage query API và export JSON thô (không tin tưởng lớp hiển thị UI dashboard vốn có thể ẩn cột bằng presentation filter), đồng thời di chuyển việc xóa trường nhạy cảm về lớp Collector/ứng dụng trước khi ghi vào cơ sở dữ liệu."
+        knowledge: "Ẩn trường hiển thị trên giao diện dashboard (UI-level masking/filtering) không phải là tối thiểu hóa dữ liệu; dữ liệu nhạy cảm vẫn tồn tại nguyên vẹn trong kho lưu trữ và có thể bị trích xuất bất cứ lúc nào qua API truy vấn thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một công ty giảm đáng kể log request thành công và dùng sampling có mục đích, nhưng sau ba tháng không đo được tỷ lệ sự cố được chẩn đoán thành công; giá trị vận hành của tín hiệu còn lại chưa được kiểm chứng."
+        resolve: "Thiết lập vòng phản hồi định kỳ hàng tháng/quý gắn kết chương trình Data Minimization với chỉ số vận hành thực tế (SRE Post-Incident Review): theo dõi tỷ lệ sự cố tìm được nguyên nhân gốc (RCA completeness rate), thời gian khoanh vùng trung bình (MTTI) và số lần kỹ sư thiếu bằng chứng telemetry do bộ lọc/sampling gây ra để liên tục hiệu chỉnh chính sách cân bằng giữa tinh gọn và hiệu quả chẩn đoán."
+        knowledge: "Tối thiểu hóa dữ liệu là một quy trình quản trị liên tục chứ không phải dự án cắt giảm một lần; thước đo thành công cuối cùng không chỉ là chi phí giảm được bao nhiêu mà là hệ thống tín hiệu tinh gọn còn lại có thực sự giúp đội ngũ chẩn đoán và xử lý sự cố hiệu quả hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []

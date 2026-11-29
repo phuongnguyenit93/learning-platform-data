@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Phân quyền tổ chức, Fork và Bảo vệ nhánh"
+    questions:
+      - index: 0
+        question: "Một organization GitHub có nhiều repository riêng tư và các nhóm cần mức truy cập khác nhau; cách phân quyền nào dễ quản trị theo nguyên tắc tối thiểu nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt thành viên vào team và cấp quyền phù hợp cho từng repository cần truy cập."
+            explanation: "Đúng. Tổ chức thành viên theo `Team` trong GitHub Organization và gán vai trò tối thiểu (`Read`, `Triage`, `Write`, `Maintain`, `Admin`) theo từng repository giúp phân quyền rõ ràng, dễ kiểm toán và thu hồi."
+          - id: "B"
+            answer: "Tạo một team quyền Write trên mọi repository rồi dùng review để giới hạn sửa."
+            explanation: "Sai. Cấp quyền `Write` đại trà trên toàn bộ repository vi phạm nguyên tắc đặc quyền tối thiểu, cho phép thành viên tạo nhánh hoặc thao tác cả ở những kho mã không thuộc phạm vi trách nhiệm."
+          - id: "C"
+            answer: "Phân quyền bằng nhãn của issue để thành viên chỉ xem đúng repository liên quan."
+            explanation: "Sai. Nhãn (label) trên Issue chỉ dùng để phân loại tác vụ, không phải cơ chế kiểm soát quyền truy cập repository trên GitHub."
+          - id: "D"
+            answer: "Dùng yêu cầu review của pull request thay cho quyền truy cập repository riêng."
+            explanation: "Sai. Quy tắc review trên Pull Request chỉ kiểm soát quá trình merge vào nhánh được bảo vệ, không giới hạn ai được phép xem hoặc clone repository riêng tư."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một lập trình viên bên ngoài muốn đóng góp sửa lỗi cho dự án mã nguồn mở nhưng không có quyền push vào repository gốc; cách mở pull request nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo nhánh trong fork rồi chọn nhánh fork làm base, nhánh upstream làm head."
+            explanation: "Sai. Chiều hợp nhất bị đảo ngược: `base` phải là nhánh đích muốn nhận thay đổi (ở upstream), còn `head` là nhánh chứa commit mới (ở fork)."
+          - id: "B"
+            answer: "Mở pull request trong fork để GitHub tự chuyển thay đổi sang upstream."
+            explanation: "Sai. Nếu chọn cả `base` và `head` đều nằm trong fork thì Pull Request chỉ nằm cục bộ trong bản fork, không gửi yêu cầu đóng góp sang repository gốc (upstream)."
+          - id: "C"
+            answer: "Tạo nhánh trong fork làm head và chọn nhánh đích của upstream làm base."
+            explanation: "Đúng. Mô hình fork-and-pull yêu cầu tạo nhánh tính năng trên fork cá nhân (`head`) rồi mở Pull Request nhắm tới nhánh mục tiêu trên repository gốc (`base`) để maintainer xem xét và merge."
+          - id: "D"
+            answer: "Đồng bộ fork rồi chờ maintainer cherry-pick, không cần tạo pull request."
+            explanation: "Sai. Maintainer không theo dõi hàng loạt fork cá nhân; người đóng góp cần chủ động mở Pull Request để chạy CI và trao đổi code review."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nhóm cần ngăn push trực tiếp vào main, bắt buộc review và kiểm thử trước khi merge; cấu hình GitHub nào đáp ứng đầy đủ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng branch ruleset yêu cầu pull request và status checks, hạn chế push."
+            explanation: "Đúng. Branch ruleset trên `main` cho phép chặn push trực tiếp, bắt buộc tạo Pull Request kèm số lượng approval tối thiểu và yêu cầu status checks (CI) đạt chuẩn trước khi merge."
+          - id: "B"
+            answer: "Chỉ bật yêu cầu signed commits vì chữ ký bảo đảm mọi thay đổi đã review."
+            explanation: "Sai. Signed commits chỉ xác thực danh tính người tạo commit (GPG/SSH signature), không bắt buộc phải qua Pull Request, code review hay kiểm thử CI."
+          - id: "C"
+            answer: "Chỉ bật Discussions để mọi thay đổi được thông qua trước khi đẩy lên main."
+            explanation: "Sai. GitHub Discussions là diễn đàn trao đổi thông tin, không có cơ chế kỹ thuật để chặn `git push` trực tiếp hay ràng buộc kiểm thử tự động trên nhánh `main`."
+          - id: "D"
+            answer: "Dùng issue labels để đánh dấu thay đổi đủ điều kiện rồi merge thủ công."
+            explanation: "Sai. Issue label không thực thi ràng buộc kỹ thuật lên nhánh `main` và không ngăn được thao tác push trực tiếp."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một monorepo cần bắt buộc nhóm bảo mật duyệt những thay đổi trong thư mục cấu hình nhạy cảm; cơ chế GitHub nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn label security cho pull request và yêu cầu tác giả tự mời reviewer."
+            explanation: "Sai. Cách làm thủ công dễ bị bỏ sót nếu tác giả quên gắn nhãn hoặc không mời đúng người trong nhóm bảo mật."
+          - id: "B"
+            answer: "Khai báo CODEOWNERS theo đường dẫn và bật yêu cầu duyệt của code owner."
+            explanation: "Đúng. Tệp `CODEOWNERS` ánh xạ đường dẫn thư mục nhạy cảm tới team bảo mật; khi bật tùy chọn yêu cầu duyệt của code owner trong ruleset, GitHub tự động chỉ định và chặn merge nếu chưa có duyệt từ nhóm này."
+          - id: "C"
+            answer: "Đặt tên nhánh có tiền tố security để review được áp dụng khi merge."
+            explanation: "Sai. Tên nhánh không tự động gán quyền phê duyệt bắt buộc theo thư mục tệp được chỉnh sửa trong monorepo."
+          - id: "D"
+            answer: "Thêm thành viên bảo mật vào repository mà không đặt quy tắc duyệt."
+            explanation: "Sai. Chỉ cấp quyền truy cập repository không buộc các Pull Request chạm vào thư mục nhạy cảm phải có chữ ký duyệt của nhóm bảo mật."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Pull Request, Code Review và Quản lý dự án"
+    questions:
+      - index: 0
+        question: "Hai pull request đều vượt qua CI riêng nhưng có thể không tương thích khi merge nối tiếp vào main; cách kiểm tra nào giảm rủi ro này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng merge queue để kiểm thử thay đổi trong ngữ cảnh hợp nhất dự kiến."
+            explanation: "Đúng. GitHub Merge Queue xếp các Pull Request vào hàng đợi tuần tự và chạy lại CI trên nhánh tạm kết hợp thay đổi của các PR đứng trước cùng `main`, ngăn gãy build khi merge đồng thời."
+          - id: "B"
+            answer: "Chỉ kiểm tra trạng thái xanh của từng nhánh trước khi bấm merge tuần tự."
+            explanation: "Sai. Hai PR kiểm thử độc lập trên nền `main` cũ có thể cùng pass CI nhưng xung đột logic hoặc hỏng test khi kết hợp cả hai trên `main` mới."
+          - id: "C"
+            answer: "Buộc squash merge mọi pull request để loại bỏ xung đột về hành vi."
+            explanation: "Sai. Squash merge chỉ gộp các commit của một PR thành một commit duy nhất trên lịch sử Git, không kiểm tra tính tương thích mã nguồn giữa hai PR khác nhau."
+          - id: "D"
+            answer: "Tăng số reviewer cho từng pull request và bỏ kiểm thử sau khi hợp nhất."
+            explanation: "Sai. Review thủ công khó phát hiện hết xung đột hành vi giữa hai PR song song và bỏ kiểm thử sau hợp nhất làm rủi ro gãy `main` tăng cao."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nhóm muốn quản lý công việc từ Issue đến pull request và quan sát tiến độ theo sprint trên GitHub; cách tổ chức nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng nhãn commit làm bảng tiến độ và cập nhật bằng tag sau mỗi lần merge."
+            explanation: "Sai. Commit và Git tag phản ánh lịch sử mã nguồn, không cung cấp bảng trạng thái công việc, người phụ trách hay chu kỳ sprint trực quan."
+          - id: "B"
+            answer: "Ghi mỗi sprint thành GitHub Release rồi gán issue vào release theo người sửa."
+            explanation: "Sai. GitHub Release dùng để công bố phiên bản phần mềm và artifact phát hành, không phải công cụ lập kế hoạch và theo dõi trạng thái từng sprint."
+          - id: "C"
+            answer: "Liên kết Issue với pull request, dùng Projects có trường trạng thái và iteration."
+            explanation: "Đúng. Kết hợp GitHub Issues (liên kết đóng tự động khi PR merge) với GitHub Projects sử dụng trường trạng thái và `Iteration` giúp theo dõi trọn vẹn từ yêu cầu tới mã nguồn theo từng sprint."
+          - id: "D"
+            answer: "Thay Issue bằng workflow run để mọi nhiệm vụ được hiển thị theo trạng thái CI."
+            explanation: "Sai. Workflow run chỉ ghi nhận kết quả chạy GitHub Actions, không thay thế việc mô tả bài toán, thảo luận và phân công công việc của Issues."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một pull request đã được phê duyệt, sau đó tác giả bổ sung commit thay đổi logic phân quyền; chính sách nào giúp yêu cầu review lại nội dung mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ approval cũ nếu tên pull request không đổi và CI vẫn chạy thành công."
+            explanation: "Sai. Giữ nguyên approval cũ cho phép tác giả đẩy thêm mã nhạy cảm chưa từng được reviewer kiểm tra sau khi đã được duyệt."
+          - id: "B"
+            answer: "Chỉ bật CODEOWNERS để GitHub tự từ chối mọi commit mới của tác giả PR."
+            explanation: "Sai. `CODEOWNERS` chỉ định ai cần review, không tự động ngăn tác giả push commit mới lên nhánh PR hay hủy approval cũ nếu thiếu cài đặt tương ứng."
+          - id: "C"
+            answer: "Bật cơ chế loại bỏ approval cũ khi có commit mới cần đánh giá lại."
+            explanation: "Đúng. Bật tùy chọn loại bỏ approval cũ (`Dismiss stale pull request approvals when new commits are pushed`) trong branch protection/ruleset sẽ tự động thu hồi approval cũ mỗi khi có commit mới, buộc phải review lại logic phân quyền."
+          - id: "D"
+            answer: "Chuyển pull request sang draft để lịch sử review trước đó được giữ nguyên."
+            explanation: "Sai. Chuyển sang draft chỉ báo trạng thái chưa sẵn sàng merge và tự nó không phải chính sách bắt buộc của repository để vô hiệu hóa approval khi có commit mới."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một pull request bị báo merge conflict vì nhánh đích đã thay đổi cùng đoạn mã; bước xử lý đáng tin cậy nào nên thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cập nhật với nhánh đích, giải quyết xung đột rồi chạy lại kiểm thử liên quan."
+            explanation: "Đúng. Tác giả cần đồng bộ (`merge` hoặc `rebase`) nhánh đích mới nhất vào nhánh PR, xử lý cẩn thận phần mã xung đột và chạy lại bộ kiểm thử/CI trên trạng thái hợp nhất mới để bảo đảm không phát sinh lỗi."
+          - id: "B"
+            answer: "Chuyển sang squash merge vì phương thức này bỏ qua xung đột trong tệp."
+            explanation: "Sai. Dù chọn merge commit, squash hay rebase, GitHub đều chặn merge nếu hai nhánh xung đột trên cùng vùng tệp mà chưa được giải quyết."
+          - id: "C"
+            answer: "Chạy lại CI trên commit cũ rồi merge khi mọi job báo thành công."
+            explanation: "Sai. Chạy lại CI trên commit cũ không cập nhật nội dung nhánh đích và không giải quyết được xung đột nên nút merge vẫn bị khóa."
+          - id: "D"
+            answer: "Tắt tạm required reviews để GitHub tự lựa chọn nội dung cần giữ."
+            explanation: "Sai. Tắt review không giải quyết xung đột Git; Git không tự đoán phần mã nào đúng khi có conflict giữa hai nhánh."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "GitHub Actions, Bảo mật CI và Phát hành"
+    questions:
+      - index: 0
+        question: "Một repository công cộng nhận pull request từ fork chưa tin cậy và vẫn cần chạy CI; cách giữ an toàn cho secret và workflow là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng pull_request_target, checkout code của fork rồi sử dụng secret mặc định."
+            explanation: "Sai. `pull_request_target` chạy trong ngữ cảnh nhánh gốc với quyền truy cập secret và token ghi; nếu checkout và thực thi mã từ fork sẽ tạo lỗ hổng đánh cắp secret và chiếm quyền repo nghiêm trọng."
+          - id: "B"
+            answer: "Cấp GITHUB_TOKEN quyền ghi cho mọi pull request để CI luôn chạy đầy đủ."
+            explanation: "Sai. Cấp quyền ghi (`write`) cho mã nguồn chưa tin cậy từ fork cho phép mã độc sửa repo, tạo release hoặc thay đổi nội dung PR."
+          - id: "C"
+            answer: "Sao chép repository secrets sang fork để chạy bài kiểm thử tích hợp gần thực tế."
+            explanation: "Sai. Đưa secret của repository gốc vào fork công khai hoặc môi trường không tin cậy làm lộ bí mật ra bên ngoài."
+          - id: "D"
+            answer: "Chạy code chưa tin cậy bằng pull_request không cấp secret hay quyền ghi thừa."
+            explanation: "Đúng. Trigger `pull_request` đối với PR từ fork tự động chạy với `GITHUB_TOKEN` chỉ đọc (`read-only`) và không nạp repository secrets, giúp cô lập an toàn khi chạy kiểm thử mã từ bên ngoài."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một workflow GitHub Actions phải triển khai lên cloud mà tổ chức muốn tránh lưu khóa truy cập dài hạn; cơ chế xác thực nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu khóa của tài khoản cloud ở Actions secret và xoay thủ công mỗi quý."
+            explanation: "Sai. Access key dài hạn lưu trong secret vẫn mang rủi ro rò rỉ nếu bị đánh cắp và tốn công sức vận hành xoay khóa định kỳ."
+          - id: "B"
+            answer: "Gắn khóa cloud cố định vào self-hosted runner rồi dùng chung qua workflow."
+            explanation: "Sai. Gắn khóa tĩnh trên runner cho phép mọi workflow chạy trên runner đó dùng chung đặc quyền dài hạn, rất nguy hiểm nếu nhiều repo dùng chung runner."
+          - id: "C"
+            answer: "Chèn access key vào artifact build đã mã hóa để job deploy giải mã khi chạy."
+            explanation: "Sai. Đưa khóa cloud dài hạn vào artifact build làm tăng nguy cơ lộ bí mật nếu artifact hoặc khóa giải mã bị truy cập."
+          - id: "D"
+            answer: "Dùng OIDC liên kết danh tính workflow để nhận thông tin xác thực ngắn hạn."
+            explanation: "Đúng. GitHub Actions OpenID Connect (OIDC) phát hành JWT định danh chi tiết theo repo/branch/environment để cloud provider đổi lấy token tạm thời ngắn hạn, loại bỏ hoàn toàn static secret dài hạn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Đội vận hành muốn triển khai production từ GitHub Actions nhưng bắt buộc có người phê duyệt và giới hạn secret theo môi trường; cần dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ yêu cầu review ở pull request vì approval tự áp dụng cho mỗi lần deploy."
+            explanation: "Sai. Review trên PR diễn ra trước khi merge mã vào nhánh, không chặn hay tách biệt việc chạy job triển khai trực tiếp lên môi trường production và không cô lập secret theo môi trường."
+          - id: "B"
+            answer: "Cấu hình GitHub Environment có required reviewers và environment secrets."
+            explanation: "Đúng. GitHub Environments cho phép khai báo quy tắc bảo vệ (như `Required reviewers` tạm dừng job chờ phê duyệt) và gắn `Environment secrets` chỉ khả dụng cho job trỏ đúng môi trường `production`."
+          - id: "C"
+            answer: "Dùng label production trên Issue rồi để workflow đọc label trước khi deploy."
+            explanation: "Sai. Nhãn trên Issue không cung cấp cơ chế cổng chờ phê duyệt tích hợp của Actions và không tách biệt phạm vi lưu trữ secret."
+          - id: "D"
+            answer: "Đặt workflow_dispatch làm trigger duy nhất, không cần kiểm soát môi trường."
+            explanation: "Sai. `workflow_dispatch` cho phép bất kỳ ai có quyền write kích hoạt thủ công mà không có người duyệt thứ hai hay cô lập secret riêng cho production."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi công bố một phiên bản thư viện, nhóm muốn người dùng xem ghi chú thay đổi và tải artifact nhưng vẫn xác định đúng commit gốc; nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Release tự tạo nhánh phát hành riêng; Git tag chỉ lưu nội dung ghi chú thay đổi."
+            explanation: "Sai. Ngược lại, Git tag trỏ vào một commit cụ thể (còn nhánh là con trỏ di động), và GitHub Release mới là đối tượng lưu ghi chú phát hành cùng tệp đính kèm."
+          - id: "B"
+            answer: "Tag dùng để kích hoạt CI; Release mới là mã định danh duy nhất của commit."
+            explanation: "Sai. Mã định danh của commit là commit hash (được Git tag tham chiếu tới), không phải đối tượng GitHub Release."
+          - id: "C"
+            answer: "Git tag tham chiếu commit, còn GitHub Release gắn ghi chú và asset vào tag."
+            explanation: "Đúng. Git tag đánh dấu bất biến tại một commit gốc trong lịch sử Git, còn GitHub Release đóng gói thêm release notes và các file binary/asset đính kèm gắn với tag đó."
+          - id: "D"
+            answer: "Release thay thế Git commit trong lịch sử, nên có thể bỏ tag của phiên bản."
+            explanation: "Sai. Mọi GitHub Release đều gắn liền với một Git tag để xác định chính xác trạng thái mã nguồn tại commit phát hành."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Bảo mật kho mã, Đóng góp OSS và Kiểm toán"
+    questions:
+      - index: 0
+        question: "GitHub báo một thư viện phụ thuộc trực tiếp có CVE và đã có bản sửa; bước nào kết hợp đúng phát hiện, cập nhật và kiểm chứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy secret scanning để tìm CVE rồi tăng phiên bản mà không cần CI."
+            explanation: "Sai. Secret scanning dùng để phát hiện token hoặc mật khẩu bị lộ trong mã nguồn chứ không tìm lỗ hổng CVE trong thư viện; đồng thời nâng phiên bản mà không chạy test có thể làm hỏng ứng dụng."
+          - id: "B"
+            answer: "Dùng Dependabot alert và bản cập nhật bảo mật, sau đó chạy test của dự án."
+            explanation: "Đúng. Dependabot alerts phát hiện CVE trên dependency trong manifest/lockfile, Dependabot security updates tạo PR nâng lên phiên bản đã vá, và bộ test CI kiểm chứng thay đổi không gây hồi quy."
+          - id: "C"
+            answer: "Chạy Code Owners review để xác định phiên bản thư viện nào đang dễ bị tấn công."
+            explanation: "Sai. `CODEOWNERS` chỉ điều phối người duyệt Pull Request theo đường dẫn tệp, không quét cơ sở dữ liệu lỗ hổng CVE."
+          - id: "D"
+            answer: "Đóng alert khi package còn được cache vì bản mã nguồn không bị chỉnh sửa."
+            explanation: "Sai. Lỗ hổng nằm trong chính dependency đang được build/chạy (kể cả khi lấy từ cache), nên đóng alert không loại bỏ rủi ro bảo mật."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một dự án GitHub công khai muốn hướng dẫn người ngoài gửi pull request và cung cấp kênh báo lỗi bảo mật không công khai; bộ tệp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CODE_OF_CONDUCT.md cho quy trình build và LICENSE cho báo cáo lỗ hổng."
+            explanation: "Sai. `CODE_OF_CONDUCT.md` quy định chuẩn mực ứng xử cộng đồng còn `LICENSE` xác định giấy phép sử dụng mã nguồn."
+          - id: "B"
+            answer: "CONTRIBUTING.md cho cách đóng góp và SECURITY.md cho báo cáo lỗ hổng."
+            explanation: "Đúng. GitHub nhận diện chuẩn `CONTRIBUTING.md` (hiển thị liên kết hướng dẫn khi người dùng mở Issue/PR) và `SECURITY.md` (hiển thị chính sách và kênh báo cáo lỗ hổng riêng tư tại tab Security)."
+          - id: "C"
+            answer: "CODEOWNERS cho hướng dẫn lập PR và CHANGELOG.md cho báo cáo lỗ hổng."
+            explanation: "Sai. `CODEOWNERS` dùng để tự động gắn reviewer theo tệp và `CHANGELOG.md` ghi lịch sử thay đổi các phiên bản."
+          - id: "D"
+            answer: "README.md cho phân quyền reviewer và .gitignore cho báo cáo lỗ hổng."
+            explanation: "Sai. `.gitignore` chỉ liệt kê tệp không theo dõi trong Git, còn `README.md` giới thiệu tổng quan dự án chứ không phải tệp chính sách bảo mật riêng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một dịch vụ nội bộ cần tạo issue và đọc metadata của một số repository thuộc organization mà không phụ thuộc token cá nhân dài hạn; cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng classic PAT của tài khoản Owner và cấp quyền repo trên toàn organization."
+            explanation: "Sai. Classic Personal Access Token gắn với tài khoản cá nhân Owner mang đặc quyền quá rộng trên toàn organization, không tự hết hạn ngắn và sẽ hỏng nếu nhân sự rời tổ chức."
+          - id: "B"
+            answer: "Dùng GITHUB_TOKEN của workflow bất kỳ để tự động truy cập mọi repo riêng tư."
+            explanation: "Sai. `GITHUB_TOKEN` mặc định chỉ tồn tại trong phạm vi một workflow run và bị giới hạn ở chính repository chạy workflow đó."
+          - id: "C"
+            answer: "Dùng deploy key dùng chung vì quyền Git của key bao gồm ghi Issue qua REST API."
+            explanation: "Sai. Deploy key là khóa SSH chỉ dùng cho thao tác Git (clone/fetch/push) trên một repository cụ thể, không gọi được REST API để tạo Issue."
+          - id: "D"
+            answer: "Tạo GitHub App, giới hạn installation permissions và dùng token ngắn hạn."
+            explanation: "Đúng. GitHub App hoạt động như danh tính tích hợp độc lập với tài khoản cá nhân, cho phép cấp quyền chi tiết (như `Issues: write`, `Metadata: read`) chỉ trên các repository được cài đặt và cấp installation access token ngắn hạn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Sau sự cố thay đổi quy tắc bảo vệ nhánh không được phê duyệt, nhóm cần xác định ai đã sửa quyền hoặc ruleset của organization; nguồn kiểm toán nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc git log của main vì mọi thay đổi cấu hình organization đều tạo commit."
+            explanation: "Sai. `git log` chỉ lưu lịch sử thay đổi tệp mã nguồn trong repository, không ghi lại thao tác thay đổi quyền hay ruleset trên cài đặt quản trị của organization."
+          - id: "B"
+            answer: "Đọc các pull request đã merge vì cập nhật quyền luôn cần tạo pull request."
+            explanation: "Sai. Thay đổi cấu hình quyền truy cập thành viên hoặc ruleset trên cài đặt GitHub không đi qua Pull Request."
+          - id: "C"
+            answer: "Xem lịch sử GitHub Actions vì mọi thao tác cấu hình đều chạy workflow."
+            explanation: "Sai. Người có quyền admin chỉnh sửa trực tiếp cài đặt trên web UI hoặc API sẽ không tạo lượt chạy GitHub Actions."
+          - id: "D"
+            answer: "Tra organization audit log và đối chiếu thời điểm thay đổi quyền, ruleset."
+            explanation: "Đúng. Organization audit log trên GitHub ghi nhận chi tiết sự kiện quản trị (ai thực hiện, hành động gì, trên đối tượng nào và vào thời điểm nào) đối với các thay đổi quyền và branch ruleset."
+        correctAnswerId: "D"

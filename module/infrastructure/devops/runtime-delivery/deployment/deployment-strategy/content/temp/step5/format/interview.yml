@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan chiến lược triển khai và Recreate"
+    questions:
+      - index: 0
+        question: "Khi chọn giữa Recreate, Rolling Update, Blue-Green và Canary cho một API giao dịch, bạn sẽ so sánh thời gian gián đoạn, nhu cầu tài nguyên bổ sung, khả năng quan sát rủi ro và tốc độ quay lui của từng chiến lược như thế nào?"
+        knowledge: "Cần nắm ma trận đánh đổi giữa bốn chiến lược triển khai: Recreate (dừng toàn bộ bản cũ rồi tạo bản mới — downtime rõ rệt, không cần tài nguyên dư), Rolling Update (thay thế dần từng phần — không downtime nhưng hai phiên bản chạy song song và rollback chậm), Blue-Green (hai môi trường song song, chuyển mạch tức thì — tốn gấp đôi tài nguyên nhưng rollback nhanh) và Canary (mở rộng kiểm soát theo tỷ trọng nhỏ — cô lập blast radius và quan sát rủi ro thực tế trước khi nhân rộng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong trường hợp một ứng dụng chỉ cho phép một phiên bản hoạt động tại cùng thời điểm, bạn sẽ đánh giá khi nào nên dùng Recreate và thiết kế khoảng dừng dịch vụ, kiểm tra sau triển khai cùng phương án phục hồi ra sao?"
+        knowledge: "Cần hiểu các ràng buộc kiến trúc buộc phải chọn Recreate (như khóa độc quyền tệp/thiết bị, singleton job, hoặc nâng cấp thay đổi trạng thái không cho phép hai phiên bản cùng chạy). Trọng tâm là quản lý cửa sổ bảo trì (maintenance window), trình tự thoát an toàn (graceful drain trước khi tắt bản cũ), kiểm tra xác thực tính sẵn sàng sau khởi động (smoke tests) và điều kiện khôi phục bản cũ hoặc snapshot trạng thái khi bản mới lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Rolling Update, kiểm tra sức khỏe và vòng đời pod"
+    questions:
+      - index: 0
+        question: "Khi triển khai Rolling Update trên Kubernetes với số replica giới hạn, bạn sẽ lựa chọn maxSurge, maxUnavailable, minReadySeconds và progressDeadlineSeconds như thế nào để cân bằng tốc độ cập nhật, năng lực phục vụ và phát hiện rollout bị kẹt?"
+        knowledge: "Cần hiểu vai trò các tham số điều khiển tốc độ và độ an toàn của Deployment RollingUpdate trên Kubernetes: `maxSurge` (số pod vượt quá mong muốn để tăng tốc mà vẫn giữ năng lực — phụ thuộc hạn mức CPU/RAM cluster), `maxUnavailable` (số pod tối đa được phép ngừng phục vụ), `minReadySeconds` (thời gian ổn định tối thiểu để tránh đánh dấu sẵn sàng quá sớm khi app bị crash muộn), và `progressDeadlineSeconds` để phát hiện rollout bị treo thay vì chờ vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Đối với pod cần khởi động lâu và xử lý yêu cầu kéo dài, bạn sẽ phối hợp startup probe, readiness probe, liveness probe, preStop hook và terminationGracePeriodSeconds ra sao để tránh nhận lưu lượng quá sớm hoặc cắt ngang yêu cầu khi Rolling Update?"
+        knowledge: "Cần nắm vòng đời khởi tạo và kết thúc của Pod trong Kubernetes: phân tách `startupProbe` (bảo vệ giai đoạn khởi động chậm khỏi bị liveness giết nhầm), `readinessProbe` (kiểm soát việc gắn/gỡ endpoint khỏi Service) và `livenessProbe` (phát hiện deadlock). Khi tắt pod, cần hiểu sự bất đồng bộ giữa việc gửi SIGTERM và cập nhật quy tắc định tuyến Endpoints/kube-proxy, nên phối hợp `preStop` hook (đợi lan truyền mạng và drain request) với `terminationGracePeriodSeconds` đủ lớn hơn thời gian xử lý yêu cầu dài nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Blue-Green, Canary, quan sát phát hành và rollback"
+    questions:
+      - index: 0
+        question: "Khi áp dụng Blue-Green trên Kubernetes hoặc dịch vụ cloud, bạn sẽ chuẩn bị hai môi trường, kiểm thử phiên bản Green, chuyển hướng lưu lượng qua Service hoặc load balancer và bảo toàn khả năng quay lại Blue như thế nào?"
+        knowledge: "Cần hiểu cơ chế tách biệt hai tập bản chạy Blue và Green (qua nhãn selector trên Kubernetes Service hoặc hai Target Group sau Load Balancer) kèm tuyến xem trước nội bộ (preview endpoint) để kiểm chứng chức năng trên Green trước khi chuyển mạch công khai. Trọng tâm là giữ nguyên môi trường Blue ở trạng thái nóng (chưa thu hồi ngay) để có thể đảo ngược định tuyến tức thì nếu phát hiện lỗi, đồng thời kiểm soát sự tương thích với phụ thuộc dùng chung như cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong một Canary release của API có nhiều phiên đăng nhập dài và kết nối WebSocket, bạn sẽ tổ chức tăng dần tỷ trọng lưu lượng, xử lý kết nối đang tồn tại và xác minh rằng nhóm người dùng thử nghiệm thực sự được định tuyến đến bản mới như thế nào?"
+        knowledge: "Cần phân biệt chia lưu lượng ở tầng L4/TCP (phân bổ theo kết nối) với tầng L7/HTTP (chia theo tỷ trọng request, header hoặc cookie) qua Ingress/Service Mesh. Với kết nối dài hạn như WebSocket hay phiên dài, các kết nối cũ vẫn bám vào pod cũ dù tỷ trọng tăng, nên cần hiểu cơ chế session affinity/header-based routing cho nhóm thử nghiệm, theo dõi telemetry theo phiên bản (header/pod tag) để chứng minh lưu lượng thực sự đi qua Canary và drain kết nối có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn các chỉ số kỹ thuật và nghiệp vụ nào để so sánh phiên bản Canary với phiên bản ổn định, đồng thời xử lý sai lệch do lượng mẫu nhỏ, phân khúc người dùng khác nhau và tải biến động ra sao?"
+        knowledge: "Cần nắm phương pháp phân tích Canary tự động (Automated Canary Analysis): đối chiếu song song cả chỉ số hạ tầng/kỹ thuật (tỷ lệ lỗi 5xx, độ trễ P95/P99, CPU/RAM saturation) lẫn chỉ số nghiệp vụ (tỷ lệ hoàn tất giao dịch) giữa nhóm Canary và Baseline chạy cùng thời điểm thay vì so với quá khứ. Trọng tâm là nhận diện thiên lệch thống kê khi mẫu Canary nhỏ, hiệu ứng làm nóng cache/JVM khi pod mới khởi động và sai lệch phân khúc người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi Canary bắt đầu làm tăng tỷ lệ lỗi nhưng health check vẫn báo thành công, bạn sẽ thiết kế điều kiện tự động dừng rollout, chuyển lưu lượng về bản ổn định và kiểm tra tác động còn sót lại như thế nào?"
+        knowledge: "Cần phân biệt giới hạn của liveness/readiness probe (chỉ phản ánh tình trạng tiến trình cục bộ) với các chỉ báo chất lượng dựa trên SLO/metrics nghiệp vụ ở bộ điều khiển progressive delivery (như Argo Rollouts/Flagger). Trọng tâm là thiết lập tiêu chí ngưỡng lỗi tự động (analysis gates) để abort và đảo trọng số lưu lượng về 0% ngay lập tức, kết hợp hậu kiểm dữ liệu hoặc trạng thái sai lệch mà Canary đã kịp ghi trước khi dừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tương thích dữ liệu, trạng thái ứng dụng và áp dụng production"
+    questions:
+      - index: 0
+        question: "Nếu phiên bản ứng dụng mới yêu cầu thay đổi schema cơ sở dữ liệu trong lúc phiên bản cũ vẫn phục vụ yêu cầu, bạn sẽ thiết kế migration theo hướng expand-contract và kiểm chứng khả năng rollback của cả ứng dụng lẫn dữ liệu ra sao?"
+        knowledge: "Cần nắm kỹ thuật tiến hóa schema không gián đoạn theo mô hình Expand-Contract (Parallel Change): tách thay đổi cấu trúc thành pha mở rộng tương thích ngược (thêm cột/bảng mới, dual-write hoặc đọc linh hoạt khi cả bản cũ lẫn bản mới cùng chạy), chuyển đổi dữ liệu (backfill) rồi mới thu hẹp (xóa cấu trúc cũ ở bản phát hành sau khi rollback không còn khả dụng). Trọng tâm là thiết kế sao cho rollback mã ứng dụng không làm hỏng dữ liệu hoặc yêu cầu hạ cấp schema mang tính phá hủy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với các worker xử lý chung một hàng đợi thông điệp trong quá trình Rolling Update, bạn sẽ bảo đảm tính tương thích định dạng sự kiện, xử lý trùng lặp và tính an toàn khi nhiều phiên bản consumer hoạt động đồng thời như thế nào?"
+        knowledge: "Cần vận dụng nguyên tắc tương thích tiến và lùi (forward/backward compatibility) cho schema thông điệp (như optional fields, versioning hoặc schema registry) vì trong Rolling Update, producer và consumer ở các phiên bản khác nhau sẽ cùng tiêu thụ một queue. Đồng thời cần bảo đảm xử lý thông điệp theo mô hình at-least-once an toàn thông qua tính lũy đẳng (idempotent consumer), xử lý thông điệp chưa tương thích (defer/DLQ) và tắt worker êm ái (commit offset/ack xong mới thoát)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi ứng dụng lưu session hoặc trạng thái tạm thời ngay trên pod, bạn sẽ đánh giá tác động của Blue-Green và Canary đến người dùng đang hoạt động, đồng thời thiết kế quản lý session và cache như thế nào để việc chuyển lưu lượng không làm mất trạng thái?"
+        knowledge: "Cần nhận diện rủi ro mất trạng thái (session loss, cache miss đột ngột hoặc sai lệch dữ liệu giữa hai bản) khi chuyển lưu lượng trong Blue-Green hoặc chia nhánh Canary đối với ứng dụng stateful in-memory. Trọng tâm là nguyên tắc ngoại hóa trạng thái (externalize session/cache ra kho dùng chung như Redis có tiền tố/phiên bản schema tương thích giữa hai bản) hoặc đánh đổi giới hạn của sticky sessions và cơ chế drain người dùng trước khi thu hồi bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một hệ thống có lưu lượng đột biến, ngân sách hạ tầng hạn chế và SLO nghiêm ngặt cần phát hành nhiều lần mỗi ngày; bạn sẽ xây dựng tiêu chí chọn chiến lược triển khai, phương án dự phòng tài nguyên và kế hoạch diễn tập rollback như thế nào trước khi áp dụng cho production?"
+        knowledge: "Cần biết tổng hợp các ràng buộc thực tế (tần suất phát hành cao, tải biến động đột biến, hạn mức tài nguyên không cho phép nhân đôi hoàn toàn kiểu Blue-Green và SLO chặt) để chọn chiến lược phù hợp (như Rolling Update tinh chỉnh kỹ hoặc Canary tỷ trọng nhỏ kết hợp autoscaling/headroom buffer). Trọng tâm là xây dựng bộ tiêu chí quyết định theo mức độ rủi ro thay đổi, tính toán quỹ tài nguyên dự phòng (capacity headroom) và quy trình kiểm chứng khả năng rollback thực sự thay vì giả định rollback luôn thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []

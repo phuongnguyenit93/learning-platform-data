@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Khoanh vùng sự cố với Metrics, Logs và Traces"
+    questions:
+      - index: 0
+        question: "Khi nhận cảnh báo độ trễ API tăng, bước khoanh vùng nào nên làm trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khoanh vùng endpoint, mốc giờ và tập request bị lỗi."
+            explanation: "Đúng. Xác định rõ API nào chậm, thời điểm bắt đầu và nhóm client hoặc request bị ảnh hưởng giúp thu hẹp phạm vi điều tra trước khi đi sâu vào từng thành phần."
+          - id: B
+            answer: "Xem heap usage của một pod đơn lẻ để chốt nguyên nhân."
+            explanation: "Sai. Nhìn vào bộ nhớ heap của một pod đơn lẻ khi chưa biết độ trễ xảy ra ở endpoint nào hay trên toàn cụm là kết luận thiếu căn cứ."
+          - id: C
+            answer: "Đọc log khởi động của tất cả service chưa có lỗi."
+            explanation: "Sai. Log khởi động của các dịch vụ đang bình thường không cung cấp bằng chứng về điểm nghẽn độ trễ runtime hiện tại."
+          - id: D
+            answer: "Đổi cấu hình timeout trước khi xác định dịch vụ chậm."
+            explanation: "Sai. Thay đổi timeout khi chưa xác định nguyên nhân gốc chỉ che giấu triệu chứng hoặc khiến kết nối treo kéo dài hơn."
+        correctAnswerId: A
+      - index: 1
+        question: "Bộ bốn golden signals thường giúp quan sát dịch vụ theo những trục nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Log volume, DNS TTL, node count và thời gian build."
+            explanation: "Sai. Thời gian build hay DNS TTL không thuộc nhóm chỉ số chuẩn đo sức khỏe phục vụ lưu lượng runtime của hệ thống phân tán."
+          - id: B
+            answer: "Latency, phiên bản, số pod và tuổi chứng chỉ TLS."
+            explanation: "Sai. Phiên bản triển khai, số lượng pod hay hạn chứng chỉ là thông tin cấu hình/trạng thái chứ không phải bốn trục golden signals."
+          - id: C
+            answer: "Độ trễ, lưu lượng, lỗi và mức bão hòa tài nguyên."
+            explanation: "Đúng. Bốn golden signals (Latency, Traffic, Errors, Saturation) phản ánh trực tiếp trải nghiệm người dùng, tải hệ thống, tỷ lệ thất bại và giới hạn tài nguyên."
+          - id: D
+            answer: "CPU, RAM, dung lượng image và số lần triển khai."
+            explanation: "Sai. CPU và RAM chỉ phản ánh một phần mức sử dụng tài nguyên, chưa bao gồm độ trễ phản hồi, lưu lượng request hay tỷ lệ lỗi."
+        correctAnswerId: C
+      - index: 2
+        question: "p99 latency tăng còn median gần như ổn định thường gợi ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Throughput đã tăng đúng bằng tỷ lệ thay đổi p99."
+            explanation: "Sai. Phân vị p99 đo độ trễ của 1% request chậm nhất, không phản ánh tỷ lệ tăng giảm lưu lượng throughput."
+          - id: B
+            answer: "Nhóm request ở đuôi phân phối đang chậm rõ rệt."
+            explanation: "Đúng. Khi p50 (median) giữ nguyên nhưng p99 tăng vọt, đa số request vẫn nhanh còn một tỷ lệ nhỏ ở phần đuôi (tail latency) đang gặp nghẽn như GC pause, lock hoặc cache miss."
+          - id: C
+            answer: "Toàn bộ backend đều có CPU bị giới hạn bởi quota."
+            explanation: "Sai. Nếu toàn bộ backend đều bị nghẽn CPU nghiêm trọng thì độ trễ trung vị (p50) thường cũng bị kéo tăng theo."
+          - id: D
+            answer: "Tất cả request cùng tăng độ trễ gần như bằng nhau."
+            explanation: "Sai. Nếu mọi request đều chậm thêm cùng một mức thì cả median lẫn p99 đều phải tăng tương ứng."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi lỗi tăng ngay sau một lần deploy, cách kiểm chứng nào đáng ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy kết deploy gây lỗi mà không đối chiếu phân bố traffic."
+            explanation: "Sai. Thời điểm trùng khớp mới là tương quan ban đầu; cần đối chiếu tỷ lệ lỗi theo phiên bản và lưu lượng để tránh kết luận nhầm với sự cố ngoại vi xảy ra cùng lúc."
+          - id: B
+            answer: "So sánh theo mốc deploy, phiên bản và nhóm pod cũ/mới."
+            explanation: "Đúng. Phân tách metric và log theo nhãn phiên bản (version/pod) trước và sau mốc deploy giúp xác định lỗi chỉ phát sinh trên bản mới hay ảnh hưởng cả hạ tầng chung."
+          - id: C
+            answer: "Tăng thời gian timeout để che lỗi ở bản mới đang chạy."
+            explanation: "Sai. Tăng timeout không sửa được lỗi logic hoặc lỗi cấu hình mới phát sinh sau deploy mà chỉ làm chậm quá trình phát hiện."
+          - id: D
+            answer: "Chỉ xem một biểu đồ CPU tổng hợp của toàn bộ cluster."
+            explanation: "Sai. CPU tổng hợp toàn cluster che khuất sự khác biệt giữa nhóm pod phiên bản cũ và phiên bản mới."
+        correctAnswerId: B
+      - index: 4
+        question: "Với metric counter tăng dần nhưng có thể reset khi restart, nên tính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng giá trị hiện tại của counter như phần trăm lỗi."
+            explanation: "Sai. Counter là số đếm tích lũy tuyệt đối (ví dụ tổng số request lỗi), không phải tỷ lệ phần trăm và bị đứt quãng khi pod khởi động lại."
+          - id: B
+            answer: "Lấy hiệu số hai mẫu bất kỳ mà không xét reset."
+            explanation: "Sai. Nếu container restart giữa hai mẫu, giá trị sau nhỏ hơn giá trị trước sẽ cho ra hiệu số âm vô nghĩa."
+          - id: C
+            answer: "Trung bình trực tiếp giá trị counter giữa các pod."
+            explanation: "Sai. Các pod có thời gian sống (uptime) khác nhau nên giá trị counter tích lũy thô không tương đương để lấy trung bình trực tiếp."
+          - id: D
+            answer: "Dùng rate hoặc increase để tính mức tăng khi counter reset."
+            explanation: "Đúng. Các hàm như rate() và increase() trong Prometheus tự động phát hiện và bù trừ điểm counter reset khi tiến trình khởi động lại để tính tốc độ tăng chính xác."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi cần tìm nội dung lỗi cụ thể của một request 500, nguồn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Metric p95 latency theo endpoint trong khung giờ xảy ra lỗi."
+            explanation: "Sai. Metric p95 chỉ cung cấp thống kê phân vị thời gian phản hồi, không lưu stack trace hay thông điệp lỗi của từng request."
+          - id: B
+            answer: "Biểu đồ tổng số request theo mã trạng thái HTTP trên gateway."
+            explanation: "Sai. Biểu đồ tổng đếm số lượng mã 500 theo thời gian chứ không cho biết chi tiết ngoại lệ hoặc dữ liệu đầu vào gây lỗi."
+          - id: C
+            answer: "Dashboard tổng mức sử dụng CPU và bộ nhớ của các pod backend."
+            explanation: "Sai. Thông số CPU và bộ nhớ không chứa thông tin chi tiết về lỗi nghiệp vụ hay exception bên trong một HTTP 500 cụ thể."
+          - id: D
+            answer: "Tìm log gắn request ID và lỗi tại đúng mốc thời gian."
+            explanation: "Đúng. Nhật ký ứng dụng (logs) có gắn request ID tại thời điểm sự cố mới chứa thông điệp lỗi, nguyên nhân ngoại lệ và ngữ cảnh xử lý cụ thể."
+        correctAnswerId: D
+      - index: 6
+        question: "Distributed trace giúp định vị chặng chậm bằng thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số request theo phút trong namespace liên quan."
+            explanation: "Sai. Tổng số request theo phút là số liệu metric tổng hợp, không bóc tách được từng bước gọi bên trong một request."
+          - id: B
+            answer: "Span và quan hệ cha-con cùng thời lượng các chặng."
+            explanation: "Đúng. Distributed trace biểu diễn luồng thực thi qua cây các span cha-con kèm timestamp bắt đầu và thời lượng, giúp chỉ rõ dịch vụ hay truy vấn nào chiếm nhiều thời gian nhất."
+          - id: C
+            answer: "Số dòng log được ghi theo từng mức độ trong ngày vận hành."
+            explanation: "Sai. Số lượng dòng log theo mức INFO/ERROR không thể hiện cấu trúc gọi tuần tự hay song song giữa các microservice."
+          - id: D
+            answer: "Dung lượng bộ nhớ đã cấp và giới hạn CPU của service đầu vào."
+            explanation: "Sai. Cấu hình tài nguyên của service đầu vào không cho biết chặng downstream nào đang làm request bị chậm."
+        correctAnswerId: B
+      - index: 7
+        question: "Để ghép log của gateway và backend thuộc cùng request, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đồng bộ tên hostname giữa mọi instance backend."
+            explanation: "Sai. Đồng bộ hostname không phân biệt được các request đồng thời trên cùng máy chủ và không liên kết được log từ gateway sang backend."
+          - id: B
+            answer: "Tạo log file chung bằng cách ghi vào một pod cố định."
+            explanation: "Sai. Ghi chung vào một file không tự động gán khóa liên kết giữa các dòng log thuộc cùng một request trong hệ thống đa luồng."
+          - id: C
+            answer: "Truyền request ID hoặc trace ID thống nhất qua tất cả các hop."
+            explanation: "Đúng. Lan truyền một mã định danh duy nhất (như X-Request-ID hoặc traceparent) từ gateway qua mọi service và in vào log giúp lọc trọn vẹn hành trình của request."
+          - id: D
+            answer: "Nhóm log theo mức severity bất kể request nào gửi."
+            explanation: "Sai. Lọc theo mức ERROR hoặc WARN chỉ gom các lỗi rời rạc chứ không nối được chuỗi sự kiện của một request qua nhiều dịch vụ."
+        correctAnswerId: C
+      - index: 8
+        question: "Nếu timestamp của các node lệch nhau, phân tích trace/log bị ảnh hưởng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mốc log bị lệch, dễ dẫn đến thứ tự sự kiện sai."
+            explanation: "Đúng. Khi đồng hồ giữa các máy chủ bị trôi (clock skew), log và span có thể hiển thị dịch vụ con chạy trước dịch vụ cha hoặc sai lệch thời lượng giữa các node."
+          - id: B
+            answer: "Những request không còn được Prometheus thu thập."
+            explanation: "Sai. Prometheus thu thập metric theo chu kỳ scrape từ target endpoint chứ không ngừng thu thập vì lệch đồng hồ giữa các node."
+          - id: C
+            answer: "Bộ nhớ heap của JVM tự tăng theo độ lệch đồng hồ."
+            explanation: "Sai. Độ lệch đồng hồ hệ thống không trực tiếp làm tăng dung lượng đối tượng lưu trong Java heap."
+          - id: D
+            answer: "Mọi HTTP status trong trace tự chuyển thành 500."
+            explanation: "Sai. Lệch timestamp làm sai lệch trình tự thời gian trên biểu đồ quan sát, không thay đổi mã trạng thái HTTP thực tế của ứng dụng."
+        correctAnswerId: A
+      - index: 9
+        question: "Khi tracing có sampling, kết luận nào cần thận trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trace đã lấy mẫu có thể bỏ sót một số request hiếm."
+            explanation: "Đúng. Head-based sampling chỉ lưu lại một tỷ lệ phần trăm nhất định các trace, nên các lỗi hiếm gặp hoặc đỉnh độ trễ ít xuất hiện có thể không nằm trong tập mẫu lưu trữ."
+          - id: B
+            answer: "Sampling bảo đảm mọi lỗi đều có trace trong kho lưu."
+            explanation: "Sai. Chỉ tail-based sampling có chính sách giữ lỗi mới ưu tiên lưu trace lỗi; sampling ngẫu nhiên thông thường vẫn bỏ qua phần lớn request không được chọn mẫu."
+          - id: C
+            answer: "Sampling làm mọi request có thời lượng giống nhau."
+            explanation: "Sai. Sampling chỉ chọn lọc trace nào được ghi lại, không làm thay đổi hay đồng nhất thời gian xử lý của các request."
+          - id: D
+            answer: "Sampling thay thế được metric đo tổng tỷ lệ lỗi."
+            explanation: "Sai. Vì không thu thập 100% lưu lượng, dùng dữ liệu trace đã sample để tính tổng lưu lượng hay tỷ lệ lỗi chính xác sẽ dễ bị sai lệch."
+        correctAnswerId: A
+      - index: 10
+        question: "Đặt user_id làm label metric cho từng tài khoản có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CPU ứng dụng sẽ luôn giảm vì không cần ghi access log."
+            explanation: "Sai. Tạo hàng loạt chuỗi thời gian mới trong bộ nhớ ứng dụng thực tế làm tăng mạnh mức dùng RAM và áp lực GC thay vì giảm CPU."
+          - id: B
+            answer: "Metric sẽ mất hoàn toàn khả năng tính rate theo thời gian."
+            explanation: "Sai. Metric vẫn tính được rate trên từng time series, nhưng số lượng time series bùng nổ sẽ làm truy vấn cực kỳ chậm hoặc quá tải."
+          - id: C
+            answer: "Cardinality tăng mạnh, gây áp lực lưu trữ và truy vấn."
+            explanation: "Đúng. Mỗi giá trị user_id sinh ra một time series riêng biệt (high cardinality), nhanh chóng làm phình RAM/disk của hệ thống TSDB như Prometheus và gây timeout khi truy vấn."
+          - id: D
+            answer: "Prometheus tự loại bỏ tất cả chuỗi có label user_id."
+            explanation: "Sai. Prometheus không mặc định tự xóa label user_id; nếu không có quy tắc relabeling loại bỏ, nó sẽ cố gắng lập chỉ mục tất cả cho đến khi chạm giới hạn tài nguyên."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Chẩn đoán JVM, CPU, bộ nhớ và Profiling"
+    questions:
+      - index: 0
+        question: "JVM có nhiều đợt stop-the-world GC đúng lúc p99 tăng. Giả thuyết nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian chờ DB lock là nguyên nhân trực tiếp gây ra pause GC."
+            explanation: "Sai. Chờ lock cơ sở dữ liệu làm thread ứng dụng bị block ở trạng thái chờ I/O hoặc lock, không phải nguyên nhân trực tiếp kích hoạt stop-the-world GC."
+          - id: B
+            answer: "Độ trễ bị ảnh hưởng bởi các khoảng tạm dừng GC."
+            explanation: "Đúng. Trong thời gian stop-the-world GC, toàn bộ application thread của JVM bị dừng lại nên các request đang xử lý bị cộng thêm thời gian chờ đúng bằng khoảng pause, đẩy p99 tăng cao."
+          - id: C
+            answer: "Tăng kích thước thread pool HTTP là nguyên nhân gây ra stop-the-world GC."
+            explanation: "Sai. Thread pool lớn chỉ tăng số luồng xử lý đồng thời hoặc bộ nhớ stack, không trực tiếp gây ra các đợt STW GC nếu không có áp lực cấp phát heap."
+          - id: D
+            answer: "Lỗi TCP retransmission ở tầng node gây ra các khoảng dừng GC."
+            explanation: "Sai. Truyền lại gói tin TCP thuộc tầng mạng và có thể làm tăng độ trễ I/O, không kích hoạt thu gom rác bên trong JVM."
+        correctAnswerId: B
+      - index: 1
+        question: "Biểu đồ used heap sau full GC tăng dần qua nhiều chu kỳ gợi ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khả năng giữ object lâu ngoài dự kiến cần điều tra."
+            explanation: "Đúng. Nếu lượng heap còn giữ lại ngay sau mỗi lần full GC (live set) tăng đều theo thời gian không giảm, nhiều khả năng có memory leak hoặc cache không giới hạn giữ tham chiếu tới object."
+          - id: B
+            answer: "Heap hoàn toàn khỏe khi mức dùng trước GC đang giảm dần."
+            explanation: "Sai. Mức baseline sau full GC tăng liên tục là dấu hiệu bất thường điển hình dẫn tới OutOfMemoryError, bất chấp dao động tạm thời trước GC."
+          - id: C
+            answer: "Ứng dụng chắc chắn đang thiếu số luồng xử lý HTTP."
+            explanation: "Sai. Đường xu hướng tăng dần của live heap sau full GC phản ánh vấn đề quản lý tham chiếu bộ nhớ chứ không phải thiếu thread HTTP."
+          - id: D
+            answer: "Network ingress đang giới hạn băng thông của pod."
+            explanation: "Sai. Giới hạn băng thông mạng vào không giải thích được tại sao các đối tượng trong Java heap không thể thu hồi sau full GC."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi JVM có RSS cao nhưng Java heap còn thấp, nên xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem tỷ lệ cache hit trên CDN và trình duyệt của client."
+            explanation: "Sai. Cache phía CDN hay trình duyệt không làm tăng bộ nhớ vật lý (RSS) của tiến trình JVM trên server."
+          - id: B
+            answer: "Kiểm tra phân bố các object còn sống bên trong Java heap."
+            explanation: "Sai. Vì Java heap đang ở mức thấp, nguyên nhân phình RSS nằm ở vùng nhớ ngoài heap (off-heap/native) chứ không nằm trong đối tượng Java heap."
+          - id: C
+            answer: "Kiểm tra native memory, direct buffer, thread stack và mmap."
+            explanation: "Đúng. Bộ nhớ RSS của tiến trình JVM gồm cả Metaspace, DirectByteBuffer (Netty/NIO), thread stack, code cache và bộ nhớ cấp phát qua JNI/mmap ngoài heap."
+          - id: D
+            answer: "Đo thời gian xử lý trung bình của một truy vấn SQL đơn lẻ."
+            explanation: "Sai. Thời gian thực thi một câu SQL không giải thích mức tiêu thụ bộ nhớ ngoài heap của tiến trình JVM."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi lấy heap dump production để phân tích memory leak, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dump không ảnh hưởng tài nguyên khi JVM đang tải cao."
+            explanation: "Sai. Quá trình xuất heap dump thường tạm dừng JVM (STW) khá lâu và tốn thêm CPU, disk I/O nên có thể gây gián đoạn trên production đang tải cao."
+          - id: B
+            answer: "Dump thay thế được việc so sánh allocation qua thời gian."
+            explanation: "Sai. Một heap dump chỉ chụp ảnh tĩnh tại một thời điểm; muốn thấy tốc độ cấp phát hay tăng trưởng theo thời gian cần kết hợp allocation profiling hoặc nhiều mốc đối chiếu."
+          - id: C
+            answer: "Dump chỉ chứa tên class nên không có nguy cơ lộ dữ liệu."
+            explanation: "Sai. Heap dump lưu toàn bộ giá trị chuỗi, token, thông tin người dùng và dữ liệu nghiệp vụ đang nằm trong bộ nhớ."
+          - id: D
+            answer: "Heap dump có thể chứa dữ liệu nhạy cảm và gây tăng tải bộ nhớ."
+            explanation: "Đúng. File heap dump chứa dữ liệu thực tế trong RAM (PII, secret) cần bảo mật chặt chẽ và thao tác dump có thể gây pause JVM cũng như chiếm dụng lớn dung lượng đĩa/I/O."
+        correctAnswerId: D
+      - index: 4
+        question: "CPU profiling bằng flame graph hỗ trợ câu hỏi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Những HTTP route nào đã bị CORS từ chối trên browser."
+            explanation: "Sai. Lỗi CORS xảy ra ở giao tiếp HTTP/browser và cần kiểm tra header hoặc access log chứ không phải CPU flame graph."
+          - id: B
+            answer: "Những DNS record nào vừa được cập nhật trong cluster."
+            explanation: "Sai. Flame graph lấy mẫu call stack của tiến trình ứng dụng, không hiển thị thay đổi bản ghi DNS."
+          - id: C
+            answer: "Những call stack nào tiêu tốn phần lớn CPU lấy mẫu."
+            explanation: "Đúng. Độ rộng mỗi khung (frame) trong CPU flame graph tỷ lệ thuận với tần suất hàm đó xuất hiện trên call stack khi lấy mẫu, giúp chỉ ra chính xác điểm nóng tiêu tốn CPU."
+          - id: D
+            answer: "Những replica nào có certificate issuer sắp hết hạn."
+            explanation: "Sai. Thời hạn chứng chỉ TLS được theo dõi qua metric hoặc openssl/cert-manager, không thể hiện trên flame graph."
+        correctAnswerId: C
+      - index: 5
+        question: "Thread dump có nhiều luồng BLOCKED trên cùng monitor thường gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CPU request của pod tự động được Kubernetes tăng."
+            explanation: "Sai. Trạng thái BLOCKED trong JVM phản ánh xung đột đồng bộ hóa nội bộ, không khiến Kubernetes tự động tăng CPU request."
+          - id: B
+            answer: "Thread đang chờ DNS lookup trả về địa chỉ của upstream."
+            explanation: "Sai. Thread đang thực hiện socket/DNS I/O thường ở trạng thái RUNNABLE (trong native I/O) hoặc WAITING, không bị BLOCKED trên monitor lock."
+          - id: C
+            answer: "Heap đã được giải phóng hết sau khi chạy full GC."
+            explanation: "Sai. Các luồng BLOCKED chờ khóa đồng bộ là hiện tượng tranh chấp lock, không phải dấu hiệu đã giải phóng sạch heap."
+          - id: D
+            answer: "Tranh chấp synchronized lock đang hạn chế thực thi."
+            explanation: "Đúng. Nhiều thread cùng ở trạng thái BLOCKED chờ một monitor object duy nhất cho thấy đang có lock contention tại khối synchronized hoặc phương thức đồng bộ hóa."
+        correctAnswerId: D
+      - index: 6
+        question: "Executor queue ngày càng dài nhưng worker thread đều bận nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra thời hạn certificate TLS của HTTP client."
+            explanation: "Sai. Chứng chỉ TLS hết hạn làm kết nối thất bại sớm chứ không khiến worker thread bận xử lý kéo dài làm đầy hàng đợi."
+          - id: B
+            answer: "Kiểm tra lịch xoay vòng access log ở API gateway."
+            explanation: "Sai. Lịch xoay vòng log ở gateway không phải nguyên nhân trực tiếp khiến executor nội bộ trong ứng dụng xử lý chậm."
+          - id: C
+            answer: "Đo kích thước JSON response của một endpoint bất kỳ."
+            explanation: "Sai. Kích thước JSON của một endpoint ngẫu nhiên không phản ánh lý do các worker thread hiện tại đang bị kẹt hay chậm."
+          - id: D
+            answer: "Xem thời gian task và số worker của executor."
+            explanation: "Đúng. Hàng đợi phình to khi toàn bộ worker bận chứng tỏ tốc độ hoàn thành task chậm hơn tốc độ đẩy vào; cần xem thread dump/profiler để biết task đang kẹt ở đâu và đánh giá lại quy mô pool."
+        correctAnswerId: D
+      - index: 7
+        question: "CPU sử dụng thấp nhưng iowait cao và truy vấn chậm có thể chỉ ra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các tác vụ đang chờ I/O thay vì bận tính toán CPU."
+            explanation: "Đúng. Tỷ lệ iowait cao đi kèm CPU user/system thấp cho thấy nhân CPU rảnh nhưng các tiến trình đang bị nghẽn chờ đĩa (disk I/O) hoặc thiết bị lưu trữ phản hồi chậm."
+          - id: B
+            answer: "Tất cả CPU core đều bị giới hạn bởi cgroup quota."
+            explanation: "Sai. Khi bị giới hạn bởi cgroup quota, chỉ số CPU throttling tăng mạnh còn iowait không phải dấu hiệu đặc trưng của CPU quota."
+          - id: C
+            answer: "Ứng dụng đã đạt throughput tối đa do CPU saturation."
+            explanation: "Sai. CPU saturation xảy ra khi CPU bận gần 100% tính toán và hàng đợi run queue dài, trái ngược với trạng thái CPU usage thấp."
+          - id: D
+            answer: "Latency cao vì số lượng certificate TLS quá nhiều."
+            explanation: "Sai. Số lượng chứng chỉ TLS không làm tăng chỉ số iowait của hệ điều hành."
+        correctAnswerId: A
+      - index: 8
+        question: "Trong container, CPU throttling cao dù có demand lớn thường liên quan gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bộ nhớ đệm filesystem không có trang nào được đọc."
+            explanation: "Sai. Page cache miss dẫn tới đọc đĩa và tăng iowait chứ không trực tiếp tạo ra CPU throttling từ cgroup."
+          - id: B
+            answer: "CPU limit của cgroup đang giới hạn thời gian thực thi process."
+            explanation: "Đúng. Khi container sử dụng hết hạn mức CPU quota trong một chu kỳ CFS (thường 100ms), kernel cgroup sẽ tạm dừng tiến trình đến chu kỳ kế tiếp gây ra CPU throttling."
+          - id: C
+            answer: "Readiness probe đang trả HTTP 200 quá thường xuyên."
+            explanation: "Sai. Readiness probe trả HTTP 200 là trạng thái bình thường và tiêu tốn tài nguyên không đáng kể."
+          - id: D
+            answer: "Database connection pool có nhiều kết nối rảnh."
+            explanation: "Sai. Kết nối DB rảnh rỗi không tiêu tốn chu kỳ CPU để kích hoạt giới hạn cgroup quota."
+        correctAnswerId: B
+      - index: 9
+        question: "Pod bị OOMKilled còn node chưa hết RAM. Điều gì nên kiểm tra trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian DNS resolver giữ cache trên node chạy pod."
+            explanation: "Sai. Thời gian lưu cache DNS không phải nguyên nhân khiến kernel OOM killer kết thúc container."
+          - id: B
+            answer: "Mã HTTP cuối cùng do ingress trả về cho client."
+            explanation: "Sai. Mã HTTP trả về cho client là hệ quả sau khi container gặp sự cố, không giải thích mức tiêu thụ RAM của container."
+          - id: C
+            answer: "Tổng dung lượng bộ nhớ RAM vật lý trên toàn cluster."
+            explanation: "Sai. Node hiện tại còn chưa hết RAM nên thiếu RAM vật lý cấp cluster không phải lý do pod bị OOMKilled."
+          - id: D
+            answer: "Memory limit của container và mức đỉnh sử dụng."
+            explanation: "Đúng. Khi tổng bộ nhớ cgroup của container (RSS + page cache tính vào cgroup) vượt ngưỡng resources.limits.memory, kernel sẽ gửi tín hiệu OOMKill cho riêng container đó dù node vẫn còn trống RAM."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Chẩn đoán cơ sở dữ liệu và I/O"
+    questions:
+      - index: 0
+        question: "Truy vấn SQL chậm hơn sau tăng dữ liệu, nên phân tích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem số lượng thread xử lý trên ứng dụng frontend."
+            explanation: "Sai. Số thread ở frontend không quyết định tốc độ quét dữ liệu bên trong engine cơ sở dữ liệu khi bảng phình to."
+          - id: B
+            answer: "Xem execution plan, actual rows và thống kê của optimizer."
+            explanation: "Đúng. Dùng EXPLAIN ANALYZE để xem thực tế engine đang dùng sequential scan hay index scan, số dòng thực tế (actual rows) so với ước lượng và thống kê bảng (ANALYZE) có bị lỗi thời không."
+          - id: C
+            answer: "Kiểm tra kích thước bundle JavaScript phía browser."
+            explanation: "Sai. Kích thước bundle JavaScript ảnh hưởng thời gian tải giao diện trên trình duyệt, không liên quan đến hiệu năng truy vấn SQL."
+          - id: D
+            answer: "Kiểm tra thời gian cấp phát IP cho pod trong cluster."
+            explanation: "Sai. Thời gian cấp IP lúc khởi tạo pod không giải thích việc câu SQL chạy chậm dần khi dung lượng bảng tăng."
+        correctAnswerId: B
+      - index: 1
+        question: "DB có lock wait tăng nhưng CPU còn thấp: hướng điều tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tìm transaction giữ khóa lâu và session đang chờ."
+            explanation: "Đúng. CPU thấp kèm lock wait cao chứng tỏ các session đang đứng chờ tài nguyên bị khóa chứ không bận tính toán; cần truy vấn bảng lock/activity để tìm transaction đang giữ khóa (blocking session)."
+          - id: B
+            answer: "Xóa index trên bảng trước khi đọc thông tin lock."
+            explanation: "Sai. Xóa index tùy tiện có thể gây khóa bảng và làm truy vấn toàn hệ thống chậm nghiêm trọng hơn."
+          - id: C
+            answer: "Tăng CPU limit mọi pod trước khi kiểm tra transaction."
+            explanation: "Sai. Vì CPU DB đang thấp và nghẽn nằm ở tranh chấp khóa logic giữa các giao dịch, tăng CPU cho pod ứng dụng không giải quyết được lock wait."
+          - id: D
+            answer: "Đổi toàn bộ SELECT thành SELECT * để đọc nhanh hơn."
+            explanation: "Sai. Đọc thêm các cột không cần thiết với SELECT * làm tăng I/O và bộ nhớ, không giảm thời gian chờ khóa."
+        correctAnswerId: A
+      - index: 2
+        question: "Active connection trong pool chạm max và pending tăng liên tục gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Database đã phản hồi mọi request không còn hàng đợi."
+            explanation: "Sai. Việc pending tăng liên tục chứng tỏ các request đang phải xếp hàng chờ mượn kết nối từ pool."
+          - id: B
+            answer: "Client đều đang nhận cache hit nên không dùng DB."
+            explanation: "Sai. Nếu toàn bộ request đều hit cache thì số active connection tới database sẽ giảm chứ không chạm trần."
+          - id: C
+            answer: "Pool có dư nhiều kết nối rảnh và nên hạ max xuống."
+            explanation: "Sai. Active connection đã chạm ngưỡng tối đa nghĩa là không còn kết nối rảnh trong pool."
+          - id: D
+            answer: "Pool có thể bão hòa hoặc connection bị giữ quá lâu."
+            explanation: "Đúng. Khi tất cả kết nối đều đang bận (do truy vấn DB chạy chậm, bị lock hoặc rò rỉ không trả connection về pool), các luồng mới buộc phải chờ trong hàng đợi pending."
+        correctAnswerId: D
+      - index: 3
+        question: "ORM phát sinh một query cho danh sách rồi thêm query mỗi phần tử là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân trang keyset giúp bỏ qua nhiều hàng không cần."
+            explanation: "Sai. Keyset pagination dùng điều kiện so sánh khóa để phân trang hiệu quả, không phát sinh truy vấn lặp lại theo từng phần tử."
+          - id: B
+            answer: "Cache stampede gây đồng loạt tính lại một mục dữ liệu."
+            explanation: "Sai. Cache stampede xảy ra khi một khóa cache phổ biến hết hạn khiến nhiều luồng đồng thời đổ xuống DB tính toán lại."
+          - id: C
+            answer: "Mẫu N+1 queries gây nhiều lượt round-trip tới database."
+            explanation: "Đúng. Khi tải 1 danh sách gồm N bản ghi rồi lazy-load từng quan hệ con bằng N câu SELECT riêng lẻ, số lượt giao tiếp mạng tăng tuyến tính theo N gây chậm nghiêm trọng."
+          - id: D
+            answer: "Transaction isolation làm mọi SELECT chờ commit."
+            explanation: "Sai. Cơ chế cô lập giao dịch quyết định mức nhìn thấy dữ liệu đồng thời chứ không tự sinh thêm N câu truy vấn từ ORM."
+        correctAnswerId: C
+      - index: 4
+        question: "Disk await và queue depth tăng theo truy vấn báo cáo nên xem gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trạng thái role binding và phân quyền trên API server."
+            explanation: "Sai. Cấu hình RBAC trên Kubernetes API server không liên quan đến độ trễ đọc ghi ổ đĩa của hệ quản trị cơ sở dữ liệu."
+          - id: B
+            answer: "Số lượng cookie và dung lượng phiên lưu trên trình duyệt."
+            explanation: "Sai. Cookie trên trình duyệt không tác động đến hàng đợi I/O đĩa trên máy chủ cơ sở dữ liệu."
+          - id: C
+            answer: "Độ dài tên bảng và số lượng ký tự trong câu SQL báo cáo."
+            explanation: "Sai. Độ dài tên bảng hay câu SQL không làm tăng I/O đĩa khi thực thi truy vấn."
+          - id: D
+            answer: "Khối lượng I/O, kiểu scan và mức bão hòa thiết bị."
+            explanation: "Đúng. Disk await và queue depth tăng cao báo hiệu đĩa đang quá tải trước các thao tác đọc lượng lớn (như full table scan hoặc sort tràn ra đĩa tạm), cần kiểm tra IOPS/throughput thiết bị và tối ưu câu truy vấn báo cáo."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Chẩn đoán mạng, DNS, TLS và Gateway"
+    questions:
+      - index: 0
+        question: "Lỗi chỉ xảy ra khi resolver DNS chậm, nên thu thập chứng cứ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thống kê số lượng heap object được tạo ở backend."
+            explanation: "Sai. Số lượng object trên Java heap không cho thấy quá trình phân giải tên miền qua DNS resolver có bị timeout hay mất gói hay không."
+          - id: B
+            answer: "Đếm tổng số request hoàn tất thành công trong ngày."
+            explanation: "Sai. Tổng số request thành công theo ngày là dữ liệu quá thô, không chỉ ra độ trễ phân giải DNS ở thời điểm xảy ra lỗi."
+          - id: C
+            answer: "Đo DNS lookup, lỗi phân giải và cấu hình resolver."
+            explanation: "Đúng. Cần đo thời gian phản hồi DNS (ví dụ metric CoreDNS/dns_lookup_duration), tỷ lệ SERVFAIL/timeout và kiểm tra cấu hình resolv.conf (ndots, search domain, upstream) để xác nhận điểm nghẽn."
+          - id: D
+            answer: "Chạy CPU profiling cho luồng đang parse JSON response."
+            explanation: "Sai. Bước parse JSON diễn ra sau khi đã nhận phản hồi HTTP, không liên quan đến giai đoạn phân giải DNS trước khi mở kết nối."
+        correctAnswerId: C
+      - index: 1
+        question: "TCP retransmissions tăng cùng latency giữa hai service gợi ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Deadlock ở transaction database đang làm nghẽn kết nối."
+            explanation: "Sai. Deadlock trong cơ sở dữ liệu khiến truy vấn chờ ở tầng ứng dụng/DB, không gây mất gói tin ở tầng TCP giữa hai service."
+          - id: B
+            answer: "Mất gói trên đường truyền cần kiểm chứng thêm."
+            explanation: "Đúng. Khi gói tin bị rơi hoặc trễ quá ngưỡng RTO trên đường mạng, TCP buộc phải truyền lại (retransmit), trực tiếp làm độ trễ tăng vọt và cần kiểm tra bằng tcpdump hoặc metric NIC/CNI."
+          - id: C
+            answer: "Toàn bộ request giữa hai service gặp lỗi xác thực JWT."
+            explanation: "Sai. Lỗi xác thực JWT trả về HTTP 401/403 hợp lệ ở tầng ứng dụng chứ không tạo ra TCP retransmission."
+          - id: D
+            answer: "Heap của mỗi JVM đã vượt ngưỡng memory limit."
+            explanation: "Sai. Tràn bộ nhớ heap gây lỗi OutOfMemoryError hoặc crash tiến trình, không phải nguyên nhân trực tiếp gây mất gói mạng."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi TLS handshake lỗi sau khi đổi certificate, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra số bản ghi vừa được insert vào bảng audit."
+            explanation: "Sai. Thao tác ghi bảng audit trong database diễn ra bên trong ứng dụng, hoàn toàn tách biệt với quá trình bắt tay TLS ở cổng mạng."
+          - id: B
+            answer: "Kiểm tra thông số cache hit ratio trên reverse proxy."
+            explanation: "Sai. Tỷ lệ hit cache HTTP chỉ phát huy sau khi kết nối TLS đã được thiết lập thành công."
+          - id: C
+            answer: "Kiểm tra số lượng pod có readiness false trong namespace."
+            explanation: "Sai. Trạng thái readiness của pod không giải thích vì sao bắt tay TLS thất bại ngay sau thao tác thay đổi chứng chỉ mới."
+          - id: D
+            answer: "Kiểm tra chain cert, hostname và trust store."
+            explanation: "Đúng. Lỗi TLS ngay sau khi đổi chứng chỉ thường do thiếu intermediate CA trong certificate chain, sai SAN/hostname hoặc phía client chưa tin cậy CA cấp chứng chỉ mới."
+        correctAnswerId: D
+      - index: 3
+        question: "Gateway báo p95 cao nhưng upstream service xử lý nhanh: nên đo thêm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo thời gian chạy GC và I/O trong database server."
+            explanation: "Sai. Upstream service đã xử lý nhanh nghĩa là phần tương tác database của upstream không phải nút thắt chính ở đây."
+          - id: B
+            answer: "Đo queue, thời gian mở kết nối, TLS và buffering tại gateway."
+            explanation: "Đúng. Độ trễ cộng thêm giữa gateway và upstream thường nằm ở hàng đợi kết nối tại gateway, chi phí thiết lập TLS/TCP mới, giới hạn connection pool hoặc bước đệm request/response body."
+          - id: C
+            answer: "Đo số truy vấn ghi trung bình của từng replica backend."
+            explanation: "Sai. Số truy vấn ghi của backend không giải thích khoảng thời gian trễ chênh lệch xuất hiện tại tầng gateway."
+          - id: D
+            answer: "Đo thời gian ghi log của thư viện ứng dụng trong backend."
+            explanation: "Sai. Thời gian xử lý nội bộ của backend đã được xác nhận là nhanh, nên chênh lệch độ trễ không nằm ở hàm ghi log của backend."
+        correctAnswerId: B
+      - index: 4
+        question: "HTTP 504 xuất hiện ở gateway còn backend vẫn có log xử lý muộn. Điều gì hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Upstream vượt deadline của gateway mà vẫn chạy tiếp."
+            explanation: "Đúng. Gateway đã hết thời gian chờ (upstream timeout) nên chủ động ngắt phản hồi về client với mã 504, trong khi tiến trình ở backend không hủy tác vụ nên vẫn chạy tiếp và ghi log hoàn tất muộn hơn."
+          - id: B
+            answer: "Gateway đã từ chối vì client không có quyền truy cập."
+            explanation: "Sai. Từ chối do thiếu quyền truy cập sẽ trả về HTTP 401 hoặc 403 ngay tại gateway mà không chuyển request xuống backend xử lý."
+          - id: C
+            answer: "Backend trả 200 cho client trước khi kết nối được mở."
+            explanation: "Sai. Về mặt giao thức mạng, không thể trả về phản hồi HTTP 200 trước khi kết nối TCP được thiết lập."
+          - id: D
+            answer: "Gateway bỏ qua timeout vì request đã có trace ID."
+            explanation: "Sai. Trace ID chỉ phục vụ quan sát phân tán và không làm vô hiệu hóa cấu hình timeout của gateway."
+        correctAnswerId: A
+      - index: 5
+        question: "Mất gói chỉ xảy ra giữa hai zone: cách khoanh vùng nào tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So RTT, retransmit và tuyến mạng theo từng zone."
+            explanation: "Đúng. Đối chiếu độ trễ RTT, tỷ lệ retransmit và đường đi mạng (traceroute/mtr) giữa các cặp cùng zone và liên zone giúp xác định chính xác liên kết cross-zone đang gặp sự cố."
+          - id: B
+            answer: "Xem một trace thành công nằm gọn trong một zone."
+            explanation: "Sai. Một trace thành công nội bộ một zone không phản ánh chất lượng đường truyền đang bị mất gói giữa hai zone khác nhau."
+          - id: C
+            answer: "Tăng timeout toàn hệ thống trước khi đo đường truyền."
+            explanation: "Sai. Tăng timeout không xử lý được hiện tượng mất gói vật lý hoặc lỗi định tuyến giữa hai availability zone."
+          - id: D
+            answer: "Xem tổng CPU usage trung bình của một node ngẫu nhiên."
+            explanation: "Sai. CPU trung bình của một node ngẫu nhiên không cho thấy đường mạng liên zone có đang drop gói tin hay không."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Chẩn đoán Kubernetes và tài nguyên container"
+    questions:
+      - index: 0
+        question: "Pod liên tục CrashLoopBackOff: bước chẩn đoán nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi Service type từ ClusterIP sang NodePort để kiểm thử."
+            explanation: "Sai. Trạng thái CrashLoopBackOff xảy ra khi container bên trong Pod thoát liên tục, không liên quan đến kiểu Service phơi bày cổng."
+          - id: B
+            answer: "Gỡ bỏ liveness probe để tránh container bị khởi động lại."
+            explanation: "Sai. Gỡ liveness probe khi chưa rõ container tự thoát do lỗi ứng dụng, thiếu biến môi trường hay OOM chỉ che giấu vấn đề nếu container thực sự đã chết."
+          - id: C
+            answer: "Đọc last termination, previous logs và pod events."
+            explanation: "Đúng. Kiểm tra lý do thoát lần cuối (exit code, OOMKilled trong kubectl describe pod), log của lần chạy trước (--previous) và events giúp xác định chính xác nguyên nhân container sập."
+          - id: D
+            answer: "Tăng replica count của Deployment để bù cho các pod bị lỗi."
+            explanation: "Sai. Tăng số lượng replica chỉ tạo thêm nhiều pod mới cùng rơi vào vòng lặp CrashLoopBackOff."
+        correctAnswerId: C
+      - index: 1
+        question: "Pod ở trạng thái Pending lâu: cần xem bằng chứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem Kubernetes events, resource requests và taints của node."
+            explanation: "Đúng. Pod ở trạng thái Pending nghĩa là chưa được kube-scheduler gán lên node; Events (FailedScheduling) sẽ chỉ rõ nguyên nhân như thiếu CPU/RAM trống, taint không có toleration hoặc thiếu PVC."
+          - id: B
+            answer: "Xem access log từ Ingress cho các request vào namespace."
+            explanation: "Sai. Pod còn ở trạng thái Pending thì chưa có container chạy và chưa được thêm vào Endpoints để nhận request từ Ingress."
+          - id: C
+            answer: "Kiểm tra tỷ lệ HTTP 200 của các service khác cùng namespace."
+            explanation: "Sai. Trạng thái hoạt động của các service khác không giải thích vì sao kube-scheduler không tìm được node phù hợp cho Pod này."
+          - id: D
+            answer: "Phân tích heap histogram JVM của pod đang ở trạng thái Pending."
+            explanation: "Sai. Khi Pod đang Pending thì container ứng dụng JVM còn chưa được khởi chạy trên bất kỳ node nào để lấy heap."
+        correctAnswerId: A
+      - index: 2
+        question: "Readiness probe thất bại nhưng liveness thành công có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Container luôn bị OOMKilled nếu readiness không đạt."
+            explanation: "Sai. Readiness probe thất bại không kích hoạt OOMKill và cũng không làm kubelet khởi động lại container."
+          - id: B
+            answer: "Pod còn chạy nhưng readiness loại pod khỏi endpoint phục vụ."
+            explanation: "Đúng. Vì liveness vẫn đạt nên container không bị restart, nhưng readiness thất bại khiến Kubernetes tạm rút IP của Pod khỏi danh sách Endpoints/EndpointSlice của Service để không đẩy traffic mới vào."
+          - id: C
+            answer: "Pod chắc chắn đã dừng process và cần restart tức thì."
+            explanation: "Sai. Nếu tiến trình chính đã dừng thì cả liveness probe cũng thất bại hoặc container thoát hẳn."
+          - id: D
+            answer: "Kubernetes sẽ tự xóa Deployment khi readiness thất bại."
+            explanation: "Sai. Kubernetes không tự động xóa Deployment khi có Pod không vượt qua kiểm tra readiness."
+        correctAnswerId: B
+      - index: 3
+        question: "Muốn xem log container ở lần chạy trước sau restart, dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "kubectl top pod --previous để xem stack trace cũ."
+            explanation: "Sai. Lệnh kubectl top pod chỉ xem mức dùng CPU và RAM hiện tại qua Metrics Server, không xem được log hay hỗ trợ --previous."
+          - id: B
+            answer: "kubectl rollout history --previous để xem log container cũ."
+            explanation: "Sai. Lệnh kubectl rollout history xem lịch sử các revision của Deployment/DaemonSet, không xuất log stdout/stderr của container."
+          - id: C
+            answer: "kubectl logs <pod> --previous để xem lần chạy trước."
+            explanation: "Đúng. Tùy chọn --previous (viết tắt -p) của kubectl logs đọc lại nhật ký từ container instance ngay trước khi nó bị khởi động lại, rất hữu ích khi điều tra lỗi crash."
+          - id: D
+            answer: "kubectl get service --previous để xem request cũ."
+            explanation: "Sai. Lệnh kubectl get service liệt kê đối tượng Service trong cluster, không chứa log hay lịch sử request."
+        correctAnswerId: C
+      - index: 4
+        question: "Container bị giới hạn CPU thường xuyên: metric nào giúp phân biệt demand và throttling?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng HTTP 404 và kích thước response trả về."
+            explanation: "Sai. Số lượng mã HTTP 404 hay kích thước response không đo lường nhu cầu CPU hay tình trạng bị cgroup bóp chu kỳ thực thi."
+          - id: B
+            answer: "Số lượng PVC và dung lượng đĩa đã cấp phát cho pod."
+            explanation: "Sai. Thông số PVC thuộc tầng lưu trữ đĩa, không phản ánh mức độ tranh chấp và giới hạn CPU của container."
+          - id: C
+            answer: "CPU usage với throttled periods từ cgroup."
+            explanation: "Đúng. Đối chiếu mức CPU sử dụng thực tế (container_cpu_usage_seconds_total) với số chu kỳ và thời gian bị bóp (container_cpu_cfs_throttled_periods_total / throttled_seconds_total) cho thấy container có bị chạm trần CPU limit dù cần thêm tài nguyên hay không."
+          - id: D
+            answer: "Số lượng Pod IP được phân bổ từ CNI plugin của node."
+            explanation: "Sai. Số lượng IP do CNI cấp phát phục vụ kết nối mạng của các pod trên node, không liên quan đến CPU throttling."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Xác định nguyên nhân gốc và kiểm chứng khắc phục"
+    questions:
+      - index: 0
+        question: "Khi nhiều service đồng loạt lỗi sau thay đổi DNS, nên lập timeline thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sắp xếp theo thứ tự hiển thị của các service trên dashboard."
+            explanation: "Sai. Thứ tự sắp xếp giao diện trên dashboard là cố định hoặc theo chữ cái, không phản ánh chuỗi nhân quả theo thời gian thực tế."
+          - id: B
+            answer: "Lấy mốc thời gian của cảnh báo đầu tiên làm nguyên nhân gốc."
+            explanation: "Sai. Cảnh báo đầu tiên có thể chỉ là triệu chứng phụ phát hiện sớm hơn do ngưỡng alert nhạy hơn chứ chưa chắc là nguyên nhân gốc."
+          - id: C
+            answer: "Dựa vào thời điểm build gần nhất của các ứng dụng liên quan."
+            explanation: "Sai. Thời điểm build mã nguồn cũ không liên quan trực tiếp đến sự cố đồng loạt phát sinh ngay sau thay đổi cấu hình DNS."
+          - id: D
+            answer: "So mốc đổi DNS, lỗi resolver và trace liên quan."
+            explanation: "Đúng. Ghép mốc thay đổi DNS (change event) với thời điểm tăng lỗi/độ trễ trên resolver và các trace thất bại đầu tiên ở các service giúp chứng minh quan hệ nhân quả chính xác."
+        correctAnswerId: D
+      - index: 1
+        question: "Để kiểm định giả thuyết lock contention là nguyên nhân p99 cao, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu lock wait, trace chậm và tác động sau giảm tranh chấp."
+            explanation: "Đúng. Chứng minh qua bằng chứng nhiều chiều: đối chiếu các trace chậm với thời điểm lock wait tăng, sau đó kiểm chứng p99 thực sự giảm khi tối ưu phạm vi khóa hoặc transaction."
+          - id: B
+            answer: "Đo thời gian một truy vấn đơn lẻ trên môi trường dev khi ít tải."
+            explanation: "Sai. Lock contention chỉ bộc lộ rõ khi có nhiều luồng truy cập đồng thời trên cùng dữ liệu, nên thử đơn lẻ lúc ít tải sẽ không tái hiện được vấn đề."
+          - id: C
+            answer: "Khởi động lại database rồi theo dõi trạng thái trực quan trên UI."
+            explanation: "Sai. Khởi động lại DB chỉ ngắt tạm thời các session đang kẹt chứ không xác minh hay giải quyết triệt để cơ chế gây tranh chấp khóa."
+          - id: D
+            answer: "Tăng kích thước connection pool lên tối đa mà không đo lock wait."
+            explanation: "Sai. Cho phép nhiều kết nối cùng lao vào tranh chấp một khóa dữ liệu thường còn làm tình trạng lock contention trầm trọng hơn."
+        correctAnswerId: A
+      - index: 2
+        question: "Sau khi khắc phục sự cố, tiêu chí xác minh nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi một request kiểm thử thủ công và nhận mã HTTP 200."
+            explanation: "Sai. Một yêu cầu đơn lẻ thành công không chứng minh hệ thống chịu tải ổn định hay không còn lỗi chập chờn ở phần đuôi p99."
+          - id: B
+            answer: "So latency, lỗi và mức bão hòa dưới tải so sánh."
+            explanation: "Đúng. Đối chiếu đầy đủ các chỉ số golden signals (độ trễ p50/p95/p99, tỷ lệ lỗi, mức bão hòa tài nguyên) trước và sau khi sửa trong điều kiện tải tương đương là bằng chứng xác minh chắc chắn nhất."
+          - id: C
+            answer: "Xác nhận trạng thái các cảnh báo trên dashboard đã tắt."
+            explanation: "Sai. Cảnh báo tắt có thể do lưu lượng giảm theo giờ thấp điểm hoặc hết cửa sổ đánh giá, chưa đủ khẳng định nguyên nhân gốc đã được xử lý triệt để."
+          - id: D
+            answer: "Xác nhận rollout phiên bản ứng dụng mới đã hoàn tất trên cluster."
+            explanation: "Sai. Rollout hoàn tất chỉ cho biết pod mới đã khởi chạy thành công, không đồng nghĩa vấn đề hiệu năng hay lỗi runtime đã biến mất."
+        correctAnswerId: B

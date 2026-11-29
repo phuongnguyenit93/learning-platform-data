@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Cấu trúc pipeline, rules, runner và tái sử dụng cấu hình"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cách GitLab CI đọc file .gitlab-ci.yml để tạo job và stage, và khi nào bạn dùng needs để thay đổi thứ tự chạy mặc định giữa các stage?"
+        knowledge: "Cần nắm cơ chế mô hình stage tuần tự mặc định của GitLab CI (tất cả job trong cùng stage chạy song song và chỉ chuyển sang stage tiếp theo khi stage trước hoàn tất thành công), kết hợp cách khai báo từ khóa `stages`, định nghĩa job và phân biệt với đồ thị có hướng không chu trình (DAG) qua từ khóa `needs`. Cần hiểu `needs` cho phép một job chạy ngay khi các job phụ thuộc hoàn thành bất kể thứ tự stage để rút ngắn thời gian pipeline, kèm lưu ý cách `needs:artifacts` kiểm soát truyền artifact."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với repository có push lên nhánh, merge request và Git tag, bạn thiết kế workflow:rules cùng rules của từng job thế nào để chạy đúng loại pipeline và tránh tạo pipeline trùng?"
+        knowledge: "Cần hiểu thứ tự đánh giá `workflow:rules` ở cấp toàn pipeline (quyết định pipeline có được tạo hay không trước khi xét rule từng job) và các biến ngữ cảnh như `$CI_PIPELINE_SOURCE` (push, merge_request_event), `$CI_OPEN_MERGE_REQUESTS`, `$CI_COMMIT_BRANCH` và `$CI_COMMIT_TAG`. Việc kết hợp các biến này giúp tránh hiện tượng double pipeline (vừa chạy branch pipeline vừa chạy MR pipeline cho cùng một commit) và tách biệt chính xác pipeline cho tag phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn runner, executor và runner tag cho các job build, test và deploy dựa trên tiêu chí nào về tài nguyên, khả năng tái lập và mức độ tin cậy của mã nguồn?"
+        knowledge: "Cần nắm phân loại GitLab Runner theo phạm vi (shared, group, project/specific runner) và cơ chế executor (shell, docker, kubernetes, docker-autoscaler). Từ đó đối chiếu tính cô lập môi trường, khả năng dọn sạch trạng thái giữa các lần chạy (ephemeral container giúp tái lập build), giới hạn CPU/RAM và cách dùng `tags` để định tuyến job nhạy cảm (như deploy production) vào runner riêng có mức tin cậy cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một job liên tục ở trạng thái pending dù pipeline đã được tạo, bạn sẽ kiểm tra runner, tag, quyền chạy và cấu hình job theo trình tự nào để tìm nguyên nhân?"
+        knowledge: "Cần hiểu các điều kiện để GitLab scheduler ghép một job với một runner khả dụng: trạng thái hoạt động/tạm dừng của runner và hạn mức concurrency, sự khớp chính xác giữa `tags` của job và tags trên runner (cùng tùy chọn run untagged jobs), cơ chế bảo vệ protected runner chỉ nhận job từ protected branch/tag, giới hạn resource_group khóa tuần tự, và kết nối mạng/quota của runner tới GitLab server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tổ chức các template dùng chung trong .gitlab-ci.yml bằng include, extends hoặc cấu hình tái sử dụng như thế nào để nhiều dự án cập nhật pipeline nhất quán mà vẫn dễ kiểm soát thay đổi?"
+        knowledge: "Cần nắm cơ chế kế thừa và tái sử dụng cấu hình trong GitLab CI: `include` (local, project, template, component/CI-CD Catalog) để nạp cấu hình từ kho trung tâm có gắn phiên bản tag/ref bất biến, `extends` và job ẩn (tên bắt đầu bằng dấu chấm) để kế thừa có thể ghi đè linh hoạt hơn YAML anchor, cùng việc tách tham số qua `inputs` (spec:inputs) nhằm tránh thay đổi đột ngột (breaking change) làm gãy nhiều dự án tiêu thụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Build, kiểm thử, quản lý cache, artifact và đóng gói"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế các job build và kiểm thử tự động như thế nào để merge request nhận được phản hồi sớm, báo cáo kiểm thử hữu ích và chặn việc hợp nhất khi cổng chất lượng không đạt?"
+        knowledge: "Cần nắm nguyên tắc thiết kế phản hồi nhanh (fail-fast): tách bước lint, build và unit test nhẹ chạy song song sớm; tối ưu thời gian qua `rules:changes` hoặc phân chia kiểm thử song song (`parallel`); xuất báo cáo chuẩn qua `artifacts:reports` (như junit, coverage_report/cobertura) để hiển thị trực tiếp trên giao diện MR; và bật cấu hình project yêu cầu `Pipelines must succeed` làm cổng chặn hợp nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt cache với artifact trong GitLab CI ra sao và sẽ cấu hình phạm vi, thời hạn lưu cùng cách truyền kết quả giữa các job thế nào để tránh sử dụng dữ liệu cũ?"
+        knowledge: "Cần phân biệt rõ bản chất: `cache` là tối ưu tốc độ mang tính best-effort để lưu các thư viện tải về giữa các pipeline/job (phân tách bằng `cache:key` gắn với tệp lockfile như `package-lock.json` hoặc `pom.xml`, dùng `policy: pull/push` để tránh ghi đè vô ích), trong khi `artifacts` dùng để truyền sản phẩm build hoặc báo cáo tin cậy giữa các stage trong cùng một pipeline, có kiểm soát phạm vi qua `dependencies`/`needs` và thời hạn `expire_in`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng bước đóng gói và xuất bản artifact hoặc container image như thế nào để liên kết chính xác phiên bản được phát hành với commit, pipeline và kết quả kiểm thử đã tạo ra nó?"
+        knowledge: "Cần nắm nguyên lý truy xuất nguồn gốc (provenance & immutability) trong chuỗi phát hành: dùng biến định danh dựng sẵn (`$CI_COMMIT_SHORT_SHA`, `$CI_COMMIT_TAG`, `$CI_PIPELINE_ID`) gắn vào thẻ phiên bản và siêu dữ liệu/OCI label của package hoặc container image đẩy lên GitLab Package/Container Registry (lưu lại image digest), kết hợp cơ chế build một lần (build once) và không tái build lại ở stage triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo mật biến, secrets và kiểm soát merge request từ fork"
+    questions:
+      - index: 0
+        question: "Bạn bảo vệ token, khóa triển khai và các biến nhạy cảm trong GitLab CI như thế nào khi có nhiều nhánh, môi trường và runner với mức độ tin cậy khác nhau?"
+        knowledge: "Cần hiểu các lớp bảo vệ CI/CD variables trong GitLab: bật `Masked` để che giá trị khỏi job log, bật `Protected` để chỉ giải mã biến trên protected branch/tag, giới hạn biến theo `Environment scope` (ví dụ tách bí mật staging và production), không đặt secret trực tiếp trong `.gitlab-ci.yml`, đồng thời ưu tiên OIDC ID Tokens (`id_tokens`) để lấy quyền tạm thời thay vì lưu token tĩnh dài hạn và chạy trên runner cô lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu dự án nhận merge request từ fork bên ngoài, bạn thiết kế pipeline kiểm tra mã và quyền truy cập tài nguyên như thế nào để vẫn kiểm thử được thay đổi mà không làm lộ bí mật phát hành?"
+        knowledge: "Cần nhận diện rủi ro bảo mật khi mã từ fork có thể sửa đổi `.gitlab-ci.yml` để trích xuất biến môi trường hoặc lạm dụng runner nội bộ. Cần nắm cách phân biệt ngữ cảnh fork (`$CI_MERGE_REQUEST_SOURCE_PROJECT_PATH` khác `$CI_PROJECT_PATH`), chạy pipeline kiểm tra của fork trong phạm vi dự án nguồn không có quyền đọc protected variables/protected runners, và chỉ chạy pipeline trên dự án gốc sau khi maintainer rà soát mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Môi trường phát hành, phê duyệt và xử lý sự cố triển khai"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy trình triển khai từ staging đến production bằng GitLab environments và các bước phê duyệt như thế nào để dùng lại đúng artifact đã kiểm thử và kiểm soát người được phép phát hành?"
+        knowledge: "Cần nắm cách khai báo `environment` (tên môi trường, `url`, `deployment_tier`) kết hợp cơ chế kế thừa đúng artifact/image digest đã qua kiểm thử từ stage trước, đặt cổng thủ công (`when: manual`) tại job production và cấu hình Protected Environments để giới hạn nhóm người hoặc deployment approval rules được phép nhấn triển khai, đồng thời dùng `resource_group` ngăn hai pipeline ghi đè đồng thời lên cùng môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi bản triển khai production vừa hoàn tất nhưng kiểm tra sức khỏe thất bại, bạn sẽ dùng kết quả pipeline, lịch sử deployment và tín hiệu giám sát như thế nào để quyết định dừng, quay lui và xác minh dịch vụ đã phục hồi?"
+        knowledge: "Cần hiểu quy trình phản ứng hậu triển khai khi health check/post-deploy test thất bại: dừng ngay việc mở rộng rollout (hoặc kích hoạt rollback job tự động/thủ công), đối chiếu lịch sử Deployments trong GitLab Environments để xác định chính xác commit và artifact/image digest ổn định trước đó, thực hiện re-deploy phiên bản ổn định (tránh sửa tay trực tiếp), rồi xác nhận lại qua health check, chỉ số lỗi/độ trễ trên hệ thống giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []

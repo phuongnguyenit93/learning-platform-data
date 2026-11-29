@@ -1,0 +1,913 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm nền tảng, Vị trí đặt Proxy và Kiến trúc lưu lượng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dựa trên những yêu cầu nào để quyết định triển khai proxy giữa client và dịch vụ đích?"
+        knowledge: "Giá trị của lớp trung gian (Proxy) nằm ở việc tách rời kết nối trực tiếp để tập trung hóa các chức năng hạ tầng dùng chung như kiểm soát truy cập, TLS termination, cân bằng tải, caching, quan sát log tập trung hay ẩn danh IP nội bộ. Quyết định triển khai cần cân nhắc giữa lợi ích kiểm soát/bảo mật với chi phí thêm một hop độ trễ, điểm lỗi tiềm ẩn và độ phức tạp vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích proxy khác với kết nối trực tiếp client-server về đường đi của request và quyền kiểm soát lưu lượng như thế nào?"
+        knowledge: "Khác biệt cơ bản ở việc ngắt đôi kết nối TCP/TLS: trong kết nối trực tiếp chỉ có 1 phiên TCP đầu cuối giữa client và server; khi qua proxy, tồn tại 2 kết nối độc lập (client–proxy và proxy–upstream), giúp proxy kiểm tra, sửa đổi header, chặn lọc, cache hoặc định tuyến lại lưu lượng trước khi chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt forward proxy và reverse proxy thông qua vị trí triển khai, đối tượng sử dụng và mục đích hoạt động ra sao?"
+        knowledge: "Phân biệt theo phía đại diện: Forward Proxy đứng phía client để đại diện cho người dùng/máy nội bộ đi ra Internet (kiểm soát outbound, ẩn IP client, lọc trang web, cache truy cập chung); Reverse Proxy đứng phía trước các máy chủ backend để tiếp nhận lưu lượng từ Internet/client ngoài vào (bảo vệ backend, TLS termination, cân bằng tải, định tuyến và cache nội dung)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh proxy, NAT, firewall và load balancer để xác định thành phần phù hợp cho một kiến trúc mạng như thế nào?"
+        knowledge: "Phân vai các thành phần mạng theo tầng xử lý: NAT chỉ viết lại IP/port ở Layer 3/4 để chia sẻ IP public; Firewall lọc gói tin/luồng kết nối theo IP/port/state (hoặc nhận diện ứng dụng ở NGFW); Load Balancer tập trung chia tải và health check cho pool backend (L4 hoặc L7); Proxy (đặc biệt L7 proxy) ngắt kết nối và hiểu sâu giao thức ứng dụng để cache, sửa header, xác thực và định tuyến linh hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vai trò của proxy tại tầng ứng dụng so với thiết bị chuyển tiếp lưu lượng ở tầng mạng như thế nào?"
+        knowledge: "Thiết bị tầng mạng (router/L3 switch/NAT) chuyển tiếp từng gói IP dựa trên địa chỉ đích mà không ghép lại hay hiểu nội dung thông điệp; ngược lại Proxy tầng ứng dụng (Layer 7) chấm dứt kết nối TCP/TLS, phân tích cú pháp HTTP/gRPC (method, Host, path, header, cookie) để ra quyết định định tuyến, xác thực và bảo vệ ứng dụng, đánh đổi bằng chi phí CPU và bộ nhớ cao hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả luồng request và response đi qua hai lớp proxy liên tiếp từ client đến backend ra sao?"
+        knowledge: "Chuỗi 3 kết nối nối tiếp khi đi qua 2 lớp proxy (ví dụ Edge Proxy/CDN -> Internal Reverse Proxy -> Backend): mỗi lớp kết thúc phiên TCP/TLS phía trước, đọc và xử lý HTTP request (bổ sung hop thông tin vào X-Forwarded-For/Forwarded, giữ hoặc đổi Host, giải mã rồi tái mã hóa nếu cần) và mở hoặc tái sử dụng kết nối từ connection pool sang lớp kế tiếp; luồng response đi ngược lại đúng chuỗi đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định những trách nhiệm nào nên đặt tại proxy và những trách nhiệm nào thuộc về ứng dụng backend?"
+        knowledge: "Nguyên tắc phân tách Cross-Cutting Concerns: proxy đảm nhận các tác vụ hạ tầng thuần túy (TLS termination, rate limit thô, nén gzip/brotli, phục vụ static/cache công khai, định tuyến, health check, correlation ID); còn backend giữ toàn bộ logic nghiệp vụ, xác thực phân quyền chi tiết theo dữ liệu (RBAC/ABAC), giao dịch và kiểm tra hợp lệ dữ liệu đầu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ cân nhắc triển khai một proxy tập trung hay nhiều proxy theo từng miền dịch vụ dựa trên tiêu chí nào?"
+        knowledge: "Đánh đổi giữa Centralized Proxy và Per-Domain/Federated Proxy: mô hình tập trung dễ áp dụng chính sách bảo mật nhất quán và quản lý ít cụm hơn nhưng dễ trở thành nút thắt cổ chai, tăng blast radius khi cấu hình sai và chồng chéo quyền sửa giữa các team; mô hình tách theo miền dịch vụ tăng tính tự chủ, cô lập lỗi và mở rộng độc lập nhưng tốn chi phí vận hành nhiều cụm hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn proxy đặt ở biên Internet, trong mạng nội bộ hoặc bên cạnh ứng dụng theo các ràng buộc nào?"
+        knowledge: "Vị trí đặt proxy phụ thuộc vào ranh giới tin cậy và độ trễ: Edge Proxy (DMZ/Internet) chặn lưu lượng độc hại, kết thúc TLS công khai và cache tĩnh sớm; Internal Proxy giữa các VPC/phân khu quản lý giao tiếp nội bộ/outbound; Sidecar Proxy đặt ngay cạnh ứng dụng (trên cùng Pod/VM) đảm bảo mTLS, retry và quan sát đồng nhất cho kiến trúc microservices không cần sửa code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích các nguy cơ khi biến một proxy thành điểm lỗi đơn cho toàn bộ hệ thống như thế nào?"
+        knowledge: "Rủi ro Single Point of Failure (SPOF) của proxy dùng chung: toàn bộ lưu lượng đều đi qua proxy nên nếu một node sập phần cứng, cấu hình lỗi khiến reload hỏng, cạn connection/file descriptor hoặc bị DDoS làm nghẽn CPU/băng thông sẽ kéo sập đồng loạt mọi backend phía sau dù bản thân các backend vẫn khỏe. Cần khắc phục bằng triển khai nhiều node active-active, tách health check và cô lập blast radius."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định chỉ số thông lượng, độ trễ và số kết nối cần thu thập trước khi thiết kế proxy như thế nào?"
+        knowledge: "Cơ sở định cỡ năng lực (Capacity Planning) cho proxy: thu thập RPS trung bình/đỉnh, số kết nối đồng thời (concurrent connections — đặc biệt với HTTP/1.1 keep-alive hay WebSocket), tỷ lệ TLS handshake mới/giây (quyết định CPU), kích thước payload trung bình và băng thông (quyết định NIC/I/O), cùng ngân sách độ trễ p95/p99 mà lớp proxy được phép cộng thêm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ so sánh ưu nhược điểm của cấu hình proxy tĩnh và quản lý cấu hình bằng service discovery ra sao?"
+        knowledge: "Cấu hình tĩnh (file cứng kèm reload thủ công/GitOps) đơn giản, ít thành phần phụ thuộc và dễ kiểm soát review nhưng chậm thích ứng khi backend autoscaling hoặc thay IP liên tục; Service Discovery (tích hợp Consul, Kubernetes Endpoints/EDS, DNS SRV) tự động cập nhật upstream theo thời gian thực cho hạ tầng động nhưng đòi hỏi xử lý tốt lỗi mất đồng bộ từ control plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lựa chọn giữa proxy tự quản lý và dịch vụ proxy được quản lý dựa trên khả năng vận hành, chi phí và giới hạn kiểm soát như thế nào?"
+        knowledge: "Tiêu chí Build vs Managed Service (như Cloud ALB/NAT/Cloudflare vs Nginx/HAProxy/Envoy tự vận hành): dịch vụ quản lý giảm tải vá lỗi, mở rộng tự động và HA đa vùng sẵn có nhưng chi phí theo lưu lượng/LCU có thể cao và bị giới hạn tùy biến rule/module phức tạp; tự quản lý cho toàn quyền điều chỉnh cấu hình sâu và tối ưu chi phí ở quy mô lớn nhưng đòi hỏi đội ngũ vận hành HA, bảo mật và nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế sơ đồ phân tách traffic inbound và outbound để kiểm soát những đường đi nào?"
+        knowledge: "Nguyên tắc phân luồng Inbound/Outbound rõ ranh giới mạng: lưu lượng Inbound từ Internet chỉ đi qua đường biên (Edge LB -> Reverse Proxy ở DMZ -> Backend trong Private Subnet, cấm đi thẳng từ ngoài vào backend); lưu lượng Outbound từ mạng riêng ra Internet bắt buộc đi qua Forward/Egress Proxy để lọc domain đích, gắn IP nguồn cố định và ghi log audit, không cho kết nối trực tiếp ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân tích ảnh hưởng của nhiều hop proxy đến độ trễ, quan sát log và xử lý sự cố như thế nào?"
+        knowledge: "Tác động tích lũy của Multi-Hop Proxy: mỗi hop cộng thêm độ trễ bắt tay TCP/TLS (nếu không dùng keep-alive pool) và xử lý buffer; chuỗi timeout giữa các lớp dễ xung đột (gây 504 sớm hoặc retry khuếch đại tải); địa chỉ IP gốc và header dễ bị ghi đè nếu không thống nhất trust boundary; và việc truy vết đòi hỏi correlation ID xuyên suốt kết hợp đồng bộ đồng hồ log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Forward Proxy, HTTP CONNECT, Tunneling và Outbound"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách ứng dụng hoặc trình duyệt được cấu hình sử dụng một forward proxy tường minh như thế nào?"
+        knowledge: "Cơ chế Explicit Forward Proxy: client biết rõ sự tồn tại của proxy thông qua cài đặt hệ điều hành, trình duyệt, tệp PAC hoặc biến môi trường (HTTP_PROXY/HTTPS_PROXY), nên thay vì tự phân giải DNS và kết nối thẳng tới máy chủ đích, client chủ động mở kết nối tới IP:cổng của proxy (như 3128/8080) và gửi yêu cầu có kèm URL tuyệt đối hoặc phương thức CONNECT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt forward proxy tường minh và transparent proxy về cách client nhận biết và giới hạn giao thức ra sao?"
+        knowledge: "Phân biệt Explicit vs Transparent Proxy: với Explicit Proxy, client cấu hình tường minh, dễ hỗ trợ HTTP CONNECT cho HTTPS, xác thực HTTP 407 và để proxy tự phân giải DNS đích; với Transparent Proxy, client không hề hay biết và kết nối thẳng như bình thường nhưng lưu lượng bị chặn bắt ở tầng mạng (iptables/TPROXY/WCCP), gây khó khăn cho xác thực HTTP 407, phụ thuộc vào DNS phía client và bắt buộc dùng TLS SNI/MITM nếu muốn kiểm tra HTTPS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích cơ chế HTTP CONNECT giúp client thiết lập một đường hầm đến máy chủ đích như thế nào?"
+        knowledge: "Quy trình tạo đường hầm qua HTTP CONNECT (RFC 9110): client gửi request `CONNECT target.host:443 HTTP/1.1` tới forward proxy -> proxy kiểm tra quyền cho phép host:port và mở kết nối TCP tới máy chủ đích -> nếu thành công, proxy trả về `200 Connection Established` -> từ lúc này proxy chuyển sang chế độ chuyển tiếp byte thô hai chiều (TCP tunnel) để client tự chạy TLS handshake đầu cuối với máy chủ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt chuyển tiếp HTTP thông thường với HTTPS tunneling qua CONNECT khi xét khả năng nhìn thấy nội dung như thế nào?"
+        knowledge: "Khả năng quan sát lưu lượng của Forward Proxy: với HTTP thuần, client gửi toàn bộ request rõ ràng (absolute-form URI, header, body) nên proxy thấy, lọc URL, sửa header và cache hoàn toàn được; với HTTPS dùng CONNECT (không giải mã TLS), proxy chỉ thấy tên host/IP và cổng đích ở bản tin CONNECT (cùng SNI khi bắt tay TLS), còn đường dẫn URL, header, cookie và payload bên trong đều được mã hóa đầu cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích sự khác nhau giữa tunnel và giải mã kiểm tra TLS tại proxy về bảo mật và quyền riêng tư ra sao?"
+        knowledge: "Đánh đổi giữa TLS Tunneling (Passthrough) và TLS Inspection (SSL Bump/MITM): Tunneling giữ nguyên mã hóa đầu cuối từ client đến máy chủ đích, bảo vệ quyền riêng tư tuyệt đối nhưng proxy mù trước mã độc/DLP trong payload; TLS Inspection buộc client cài chứng chỉ Root CA nội bộ để proxy đứng giữa giải mã kiểm tra nội dung rồi mã hóa lại, giúp lọc DLP/malware nhưng tạo rủi ro quyền riêng tư, làm vỡ certificate pinning và biến proxy thành kho chứa khóa nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định điều kiện nào khiến một proxy không thể đọc được path, header hoặc body của HTTPS request?"
+        knowledge: "Những rào cản kỹ thuật ngăn proxy đọc dữ liệu HTTPS: proxy chỉ hoạt động ở chế độ TCP tunnel (CONNECT) hoặc L4 passthrough; client chưa tin tưởng chứng chỉ Root CA giả lập của proxy; ứng dụng sử dụng Certificate/Public Key Pinning (phát hiện chứng chỉ bị thay thế và ngắt kết nối); hoặc máy chủ đích yêu cầu Mutual TLS (mTLS) mà proxy không có khóa riêng của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế chính sách truy cập Internet qua forward proxy theo tài khoản, nhóm người dùng và domain như thế nào?"
+        knowledge: "Cấu trúc ACL phân lớp cho Forward Proxy: tích hợp xác thực người dùng/dịch vụ (Kerberos/LDAP/OIDC/mTLS hoặc IP/VPC source cho workload), ánh xạ danh tính vào vai trò/nhóm, kết hợp danh sách domain cho phép hoặc chặn (allowlist theo wildcard hợp lệ, phân loại danh mục web) và chính sách mặc định từ chối (default-deny) cho các nhóm nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm soát truy cập đến cổng hoặc địa chỉ IP không được phép qua HTTP CONNECT như thế nào?"
+        knowledge: "Ngăn lạm dụng HTTP CONNECT làm bàn đạp quét cổng/SSRF vào mạng nội bộ: chỉ cho phép danh sách cổng đích an toàn (như 443, 80) thay vì mở mọi cổng (tránh tunneling SSH/SMTP/DB); đồng thời phân giải tên miền trước khi kết nối và chặn cứng mọi dải IP nội bộ/đặc biệt (RFC 1918, loopback 127.0.0.0/8, link-local 169.254.0.0/16) để chống SSRF và DNS rebinding."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn quy tắc bypass proxy cho tài nguyên nội bộ mà vẫn tránh tạo lỗ hổng kiểm soát ra sao?"
+        knowledge: "Nguyên tắc thiết kế danh sách ngoại lệ (NO_PROXY / Bypass Rules): chỉ đưa chính xác tên miền nội bộ đáng tin cậy (như `.internal.example.com`) hoặc dải IP nội bộ cụ thể thay vì wildcard quá rộng (`*` hay `.com`), đồng thời đảm bảo dịch vụ nội bộ được bảo vệ bằng xác thực và firewall phân đoạn mạng (Zero Trust) chứ không phó mặc toàn bộ an ninh cho proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt biến môi trường HTTP_PROXY, HTTPS_PROXY và NO_PROXY trong việc điều khiển kết nối từ ứng dụng như thế nào?"
+        knowledge: "Vai trò ba biến môi trường chuẩn (lưu ý tính phân biệt hoa/thường tùy thư viện): `HTTP_PROXY` chỉ định proxy cho URL giao thức `http://`; `HTTPS_PROXY` chỉ định proxy (thường dùng CONNECT) cho URL `https://`; `NO_PROXY` liệt kê các hostname, hậu tố domain hoặc dải IP/CIDR cần kết nối trực tiếp bỏ qua proxy (như localhost, 169.254.169.254 metadata, cluster.local)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra vì sao một ứng dụng dùng forward proxy thành công nhưng ứng dụng khác bỏ qua cấu hình proxy ra sao?"
+        knowledge: "Khác biệt hành vi giữa các runtime và thư viện HTTP: mỗi ngôn ngữ đọc biến proxy theo quy ước khác nhau (chữ hoa vs chữ thường như `http_proxy`, hỗ trợ CIDR hay wildcard dấu chấm `.domain` trong `NO_PROXY`, một số như Java JVM dùng `-Dhttp.proxyHost` thay vì biến môi trường, hoặc một số SDK/Go binary tự tắt đọc proxy ở kết nối tùy biến); cần đối chiếu log proxy, biến env của tiến trình và bắt gói tin `tcpdump`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá lợi ích và giới hạn của PAC file hoặc WPAD khi tự động chọn proxy cho nhiều client như thế nào?"
+        knowledge: "Cơ chế tự động hóa Proxy Auto-Config (PAC - hàm JavaScript `FindProxyForURL`) và WPAD (tự dò PAC qua DHCP/DNS): lợi ích là phân phối linh hoạt quy tắc định tuyến theo URL/mạng và hỗ trợ fallback nhiều proxy trên trình duyệt; giới hạn gồm rủi ro bảo mật nghiêm trọng ở WPAD (spoofing qua DNS/LLMNR/NetBIOS), hiệu năng phân giải DNS bên trong hàm PAC chậm, và nhiều công cụ CLI/backend không thực thi tệp PAC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế proxy outbound cho dịch vụ chạy trong mạng riêng nhưng cần truy cập API bên ngoài ra sao?"
+        knowledge: "Kiến trúc Egress Proxy cho Private Workload: đặt cụm Forward Proxy (Squid/Envoy/NAT+Egress Gateway) ở phân khu có đường ra Internet với IP tĩnh công khai (giúp đối tác whitelist dễ dàng), chặn mọi đường ra Internet trực tiếp của workload ở tầng Security Group/Route Table, áp dụng Domain Allowlist chặt chẽ theo từng dịch vụ và cấu hình HA đa AZ cho proxy outbound."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ theo dõi và giới hạn lưu lượng ra ngoài theo đích để kiểm tra bất thường hoặc ngăn lạm dụng như thế nào?"
+        knowledge: "Kiểm soát và giám sát Egress: thu thập log mọi kết nối kèm định danh client/pod, domain/IP đích, số byte truyền lên/xuống và tỷ lệ bị chặn; áp đặt rate limit/băng thông theo client hoặc domain đích, đồng thời thiết lập cảnh báo khi phát hiện truy vấn tới domain lạ/mới tạo, lưu lượng upload tăng đột biến (dấu hiệu rò rỉ dữ liệu) hoặc nhiều kết nối bị từ chối liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xử lý trường hợp forward proxy phải truy cập tài nguyên dùng IPv6 trong khi môi trường có cả IPv4 như thế nào?"
+        knowledge: "Xử lý Dual-Stack ở Forward Proxy (khi proxy đóng vai trò dịch kết nối cho mạng nội bộ): client chỉ cần kết nối tới proxy qua IPv4 (hoặc IPv6) nội bộ và gửi hostname qua CONNECT/URL, còn proxy phải có khả năng định tuyến kép và phân giải DNS lấy cả A và AAAA để chọn IPv6/IPv4 bằng thuật toán Happy Eyeballs; tránh tắt nhầm IPv6 trên host proxy nếu đích chỉ hỗ trợ IPv6 hoặc ngược lại cần chính sách ưu tiên rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Reverse Proxy: Virtual Host, Path Rewrite, Health Check và HA"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách reverse proxy nhận request theo hostname và chuyển đến backend tương ứng như thế nào?"
+        knowledge: "Quy trình Name-based Routing ở Reverse Proxy: client phân giải cùng một tên miền về IP công khai của reverse proxy -> proxy tiếp nhận kết nối, đọc tên miền đích từ SNI (trong TLS ClientHello) để chọn chứng chỉ phù hợp và đọc header `Host` (hoặc `:authority` trong HTTP/2) -> đối chiếu bảng quy tắc virtual host để chọn nhóm upstream backend tương ứng và chuyển tiếp request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế reverse proxy công khai nhiều website trên cùng địa chỉ IP bằng Host header và SNI ra sao?"
+        knowledge: "Kết hợp hai tầng định danh trên cùng 1 IP:port (thường 443): ở bước TLS handshake trước khi giải mã HTTP, proxy đọc Server Name Indication (SNI) trong gói ClientHello để xuất trình đúng chứng chỉ TLS của từng website; sau khi thiết lập kênh mã hóa, proxy đọc `Host` header của HTTP request để định tuyến về đúng virtual host và kiểm tra nhất quán giữa SNI với `Host` để chống domain fronting."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt virtual host routing theo domain với path-based routing khi các ứng dụng có đường dẫn trùng nhau như thế nào?"
+        knowledge: "So sánh hai chiến lược định tuyến: Host-based (Virtual Host) routing tách mỗi ứng dụng sang một subdomain/domain riêng (như `api.example.com`, `admin.example.com`) giúp ứng dụng giữ nguyên root path `/`, tách biệt cookie và chính sách bảo mật dễ dàng; Path-based routing ghép nhiều dịch vụ dưới cùng một domain theo tiền tố đường dẫn (`/api`, `/auth`), tiết kiệm chứng chỉ/tên miền nhưng dễ xung đột đường dẫn, cookie path và đòi hỏi rewrite cẩn thận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức path prefix và rewrite rule để backend nhận đúng đường dẫn mong đợi như thế nào?"
+        knowledge: "Nguyên tắc thiết kế Path Prefix và Rewrite: xác định rõ backend kỳ vọng nhận đường dẫn gốc (ví dụ `/users`) hay đường dẫn có prefix (`/api/v1/users`); nếu cần cắt bỏ prefix tại proxy (strip prefix), chú ý xử lý chính xác dấu gạch chéo cuối (`/api/` vs `/api`), giữ nguyên query string và đảm bảo thứ tự ưu tiên match giữa exact path, prefix và regex."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phát hiện lỗi double-prefix hoặc missing-prefix khi reverse proxy chuyển tiếp đường dẫn như thế nào?"
+        knowledge: "Chẩn đoán lệch đường dẫn giữa proxy và backend (thường gây lỗi 404 hoặc vòng lặp link hỏng): đối chiếu URL client gửi vào ở edge log với URI thực tế xuất hiện trong access log của backend để thấy thiếu tiền tố (proxy cắt nhầm prefix mà backend vẫn chờ) hay lặp tiền tố (`/api/api/users` do backend tự cấu hình base path hoặc chuyển tiếp qua 2 lớp proxy cùng gắn thêm prefix)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế quy tắc redirect từ HTTP sang HTTPS ở proxy mà không tạo vòng lặp chuyển hướng ra sao?"
+        knowledge: "Phòng tránh Redirect Loop HTTP ↔ HTTPS: việc chuyển hướng `301/308` từ HTTP sang HTTPS chỉ nên thực hiện một lần tại điểm kết thúc TLS ngoài cùng (Edge Proxy nhận trực tiếp cổng 80); đồng thời proxy phải truyền đúng header `X-Forwarded-Proto: https` (hoặc cấu hình backend tin tưởng header này và không tự ý ép redirect HTTPS lại lần nữa trên kết nối HTTP nội bộ từ proxy tới backend)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích khác biệt giữa client URL và upstream URL khi backend sinh link tuyệt đối hoặc chuyển hướng như thế nào?"
+        knowledge: "Nguyên nhân sai lệch URL trong header `Location`, cookie hoặc liên kết HTML trả về: khi reverse proxy thay đổi scheme (HTTPS -> HTTP), port, `Host` header hoặc cắt bớt path prefix lúc gọi backend, ứng dụng backend nếu tự tạo URL tuyệt đối từ thông tin kết nối cục bộ sẽ sinh sai domain/HTTP/path. Giải pháp chuẩn là truyền đầy đủ `Host`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Prefix` hoặc viết lại `Location` tại proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn chính sách giữ nguyên Host header hay thay thành hostname backend theo yêu cầu ứng dụng ra sao?"
+        knowledge: "Hai chế độ xử lý `Host` header đi upstream: giữ nguyên `Host` gốc của client khi backend cần biết tên miền công khai để xử lý multi-tenant, sinh link đúng hoặc xác thực virtual host; ngược lại phải ghi đè `Host` thành hostname của upstream khi backend là dịch vụ cloud/SaaS/CDN bên thứ ba (như S3 bucket, API Gateway hoặc PaaS) vốn từ chối request nếu `Host` không khớp tên miền dịch vụ của họ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xây dựng health check cho upstream để ngừng gửi lưu lượng đến backend không đáp ứng như thế nào?"
+        knowledge: "Thiết kế Upstream Health Check chính xác: kết hợp kiểm tra khả năng kết nối L4 (TCP connect) với kiểm tra sức khỏe L7 (HTTP GET vào endpoint chuyên biệt phản ánh trạng thái sẵn sàng thực sự của ứng dụng và kết nối phụ thuộc thiết yếu), thiết lập chu kỳ kiểm tra, timeout mỗi lần check và ngưỡng số lần thất bại/thành công liên tiếp (`fall`/`rise`) để tránh rung lắc trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt active health check và passive health check khi chọn endpoint còn khỏe mạnh như thế nào?"
+        knowledge: "So sánh hai cơ chế phát hiện lỗi backend: Active Health Check chủ động gửi probe định kỳ tới từng backend bất kể có traffic thật hay không (phát hiện sớm trước khi user gặp lỗi nhưng tốn thêm request thăm dò); Passive Health Check (Outlier Detection) quan sát trực tiếp phản hồi từ lưu lượng thật (timeout, 502/503/5xx liên tiếp) để tạm cô lập node lỗi mà không tạo tải probe dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ cấu hình reverse proxy phục vụ file tĩnh và chuyển tiếp API động theo yêu cầu hiệu năng ra sao?"
+        knowledge: "Tối ưu phân luồng Static vs Dynamic tại Reverse Proxy: định tuyến các đường dẫn tài nguyên tĩnh (`/assets`, ảnh, JS/CSS) phục vụ trực tiếp từ đĩa/bộ nhớ proxy hoặc object storage bằng `sendfile`/zero-copy kèm `Cache-Control` dài và nén sẵn, giúp giải phóng hoàn toàn worker của ứng dụng backend để chỉ tập trung xử lý các endpoint API động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ cân nhắc đặt chức năng nén response tại reverse proxy, backend hay client dựa trên chi phí và khả năng tương thích ra sao?"
+        knowledge: "Đánh đổi vị trí nén dữ liệu (Gzip/Brotli): đặt tại Reverse Proxy giúp thống nhất chính sách nén, giải phóng CPU cho nhiều backend và dùng được cho nhiều dịch vụ, nhưng tăng tải CPU proxy và không nén được chặng nội bộ; chỉ bật nén cho các MIME type văn bản/JSON có kích thước đủ lớn (tránh nén lại ảnh/video đã nén), kiểm tra `Accept-Encoding` và lưu ý rủi ro bảo mật BREACH nếu nén dữ liệu chứa secret cùng input người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ tổ chức nhiều reverse proxy trước backend để đảm bảo sẵn sàng cao và giảm rủi ro thay đổi cấu hình ra sao?"
+        knowledge: "Kiến trúc High Availability cho cụm Reverse Proxy: chạy ít nhất 2+ instance độc lập trải đều qua các node/AZ khác nhau, đặt phía trước bằng DNS đa bản ghi, BGP Anycast hoặc tầng L4 Load Balancer / VRRP VIP để tự động chuyển lưu lượng khi một proxy chết; kết hợp triển khai canary/blue-green khi cập nhật cấu hình proxy để hạn chế rủi ro lỗi hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "WebSocket, gRPC, Layer 4/7 và Quản lý kết nối"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những giới hạn khi reverse proxy phải chuyển tiếp WebSocket, Server-Sent Events hoặc long polling như thế nào?"
+        knowledge: "Đặc thù của các giao thức giữ kết nối dài/streaming qua Reverse Proxy: WebSocket đòi hỏi chuyển tiếp đúng header hop-by-hop `Upgrade` và `Connection: upgrade` kèm xử lý mã `101 Switching Protocols`; SSE và Long Polling yêu cầu tắt response buffering tại proxy để đẩy chunk dữ liệu ngay lập tức về client; và cả ba đều tiêu tốn kết nối đồng thời lâu nên dễ chạm giới hạn idle timeout hoặc `worker_connections` nếu không tinh chỉnh riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế proxy cho kết nối gRPC hoặc HTTP/2 mà vẫn bảo đảm hỗ trợ streaming và metadata ra sao?"
+        knowledge: "Yêu cầu giao thức của gRPC qua Proxy: gRPC bắt buộc sử dụng HTTP/2 ở cả chặng trước lẫn chặng sau tới upstream (gồm ALPN `h2` hoặc `h2c` không mã hóa nội bộ), truyền HTTP/2 trailers (`grpc-status`, `grpc-message`) ở cuối luồng, tắt buffering để hỗ trợ bidirectional streaming và tránh dùng cân bằng tải theo kết nối L4 đơn thuần vì một kết nối HTTP/2 dài sẽ dồn toàn bộ RPC vào 1 Pod duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích cách proxy ở Layer 4 khác với Layer 7 trong quyết định định tuyến và quan sát nội dung như thế nào?"
+        knowledge: "Phân biệt Layer 4 vs Layer 7 Proxy: L4 Proxy chỉ hoạt động dựa trên IP/Port (và có thể đọc SNI ở gói ClientHello đầu tiên) để chuyển tiếp luồng byte TCP/UDP mà không giải mã TLS hay parse HTTP, cho thông lượng rất cao và độ trễ thấp; L7 Proxy ngắt hoàn toàn TLS và phân tích thông điệp HTTP/gRPC để định tuyến theo Host/path/header, cache, rewrite và log chi tiết tới từng request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh TCP proxy và HTTP reverse proxy trong việc kiểm tra request, giữ kết nối và trả lỗi cho client ra sao?"
+        knowledge: "Khác biệt hành vi xử lý lỗi và vòng đời kết nối: TCP Proxy gắn chặt 1 kết nối client với 1 kết nối upstream (chỉ có thể ngắt TCP bằng FIN/RST khi lỗi chứ không trả được trang lỗi HTTP 502/503 thân thiện), không thể tái sử dụng kết nối upstream giữa nhiều client khác nhau; HTTP Reverse Proxy quản lý pool kết nối hai phía độc lập, ghép/tái dùng kết nối keep-alive, lọc request hỏng và trả về mã trạng thái HTTP chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý một kết nối TCP tồn tại lâu khi upstream bị thay thế hoặc proxy cần khởi động lại như thế nào?"
+        knowledge: "Quản lý Long-Lived Connections khi deploy/bảo trì: áp dụng graceful draining (ngừng nhận kết nối mới và chờ phiên hiện tại hoàn tất trong khoảng grace period trước khi đóng cưỡng bức), thiết lập `max_connection_age` hoặc vòng đời kết nối tối đa để ép client/gRPC tái kết nối định kỳ phân bổ lại tải sang upstream mới, và dùng graceful reload ở proxy để worker cũ phục vụ nốt các socket đang mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt HTTP/1.1 keep-alive và HTTP/2 multiplexing khi proxy quản lý số kết nối ra sao?"
+        knowledge: "Hiệu quả quản lý kết nối của HTTP/1.1 vs HTTP/2: HTTP/1.1 Keep-Alive tái sử dụng kết nối TCP tuần tự từng request một (chịu Head-of-Line blocking tầng ứng dụng nên proxy/client thường phải mở 6–100 kết nối song song); HTTP/2 Multiplexing cho phép nhiều stream request/response chạy đồng thời trên cùng 1 kết nối TCP, giảm mạnh số socket và chi phí TLS handshake nhưng vẫn gặp HoL blocking tầng TCP nếu mất gói và cần giới hạn `MAX_CONCURRENT_STREAMS`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn cấu hình connection pool và connection reuse từ proxy đến upstream để giảm chi phí bắt tay như thế nào?"
+        knowledge: "Tối ưu Upstream Connection Pooling (Keepalive Pool): duy trì tập kết nối TCP/TLS đã mở sẵn tới backend để loại bỏ chi phí bắt tay TCP/TLS mỗi request, cần cân chỉnh số kết nối nhàn rỗi tối đa (`keepalive`), số request tối đa trên một kết nối, và bắt buộc đặt `idle_timeout` ở proxy NHỎ HƠN một chút so với `keepAliveTimeout` của backend nhằm tránh race condition proxy gửi request vào đúng lúc backend vừa đóng socket (gây lỗi 502)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chuyển tiếp HTTP, Forwarded Headers, PROXY Protocol và Payload"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác nhau giữa end-to-end header và hop-by-hop header khi chuyển tiếp qua proxy như thế nào?"
+        knowledge: "Phân loại HTTP Header theo RFC 9110: End-to-End header (như `Content-Type`, `Authorization`, `Cache-Control`, `Cookie`) mang ngữ nghĩa dành cho điểm đích cuối cùng nên proxy phải chuyển tiếp nguyên vẹn qua mọi hop; Hop-by-Hop header (như `Connection`, `Keep-Alive`, `Proxy-Authenticate`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`) chỉ có ý nghĩa cho kết nối giữa hai nút kề nhau nên proxy phải tiêu thụ/tách bỏ và tự tạo lại cho hop kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý các header Connection, Keep-Alive và Transfer-Encoding để tránh chuyển tiếp sai ngữ nghĩa HTTP ra sao?"
+        knowledge: "Quy tắc xử lý Hop-by-Hop headers ở Proxy: phải gỡ bỏ `Connection` và mọi header được liệt kê bên trong giá trị của `Connection` trước khi gửi sang upstream (trừ trường hợp cấu hình tường minh giữ `Upgrade` cho WebSocket hoặc dùng HTTP/1.1 keepalive riêng giữa proxy và upstream); đồng thời chuẩn hóa lại `Transfer-Encoding` / `Content-Length` theo cách proxy thực sự đóng gói body sang hop sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng quy tắc giữ nguyên hoặc cập nhật X-Forwarded-For, X-Forwarded-Proto và X-Forwarded-Host trên từng hop proxy ra sao?"
+        knowledge: "Quy tắc cập nhật bộ `X-Forwarded-*` qua nhiều lớp: tại Edge Proxy (ranh giới tin cậy ngoài cùng), phải ghi đè mới `X-Forwarded-Proto` (http/https), `X-Forwarded-Host` và khởi tạo `X-Forwarded-For` bằng IP socket client; tại các Internal Proxy phía sau (đã xác minh đi từ proxy tin cậy), giữ nguyên `X-Forwarded-Proto`/`X-Forwarded-Host` ban đầu và NỐI THÊM (append) IP của hop trước vào cuối chuỗi `X-Forwarded-For`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả cách tạo và đọc chuỗi X-Forwarded-For qua nhiều proxy mà không đánh mất địa chỉ nguồn tin cậy ra sao?"
+        knowledge: "Cấu trúc chuẩn `X-Forwarded-For: <client>, <proxy1>, <proxy2>`: mỗi proxy nối thêm IP kết nối TCP trực tiếp phía trước nó vào bên phải. Vì client hoàn toàn có thể giả mạo phần bên trái của header này, thuật toán đọc an toàn nhất không lấy phần tử đầu tiên (leftmost) một cách mù quáng mà phải duyệt TỪ PHẢI SANG TRÁI, bóc bỏ các IP nằm trong danh sách `trusted_proxies` cho đến khi gặp IP đầu tiên không thuộc tập tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định danh sách trusted proxies trước khi sử dụng địa chỉ IP từ forwarded headers cho phân quyền như thế nào?"
+        knowledge: "Xác lập Trust Boundary cho Forwarded Headers: chỉ chấp nhận đọc `X-Forwarded-For` hoặc `Forwarded` khi IP nguồn TCP thực tế (`remote_addr`) thuộc dải IP/CIDR cố định của các Load Balancer/Edge Proxy do hệ thống kiểm soát (`trusted_proxies`). Nếu không nằm trong danh sách tin cậy, ứng dụng/proxy phải bỏ qua hoặc xóa header client gửi lên và chỉ tin dùng `remote_addr` nhằm chống giả mạo IP vượt qua rate limit hoặc IP allowlist."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt header Forwarded theo chuẩn với các header X-Forwarded-* về cấu trúc và khả năng tương thích ra sao?"
+        knowledge: "So sánh `Forwarded` (RFC 7239) và bộ `X-Forwarded-*`: RFC 7239 gộp có cấu trúc tất cả thuộc tính trên một dòng (`Forwarded: for=192.0.2.1;proto=https;host=example.com;by=...`) hỗ trợ tốt IPv6 kèm port và tên miền chuẩn hóa; tuy nhiên nhiều thư viện/ứng dụng cũ và CDN vẫn dùng rộng rãi bộ `X-Forwarded-For`/`Proto`/`Host` nên thực tế thường cần chuyển đổi nhất quán tại proxy và xóa các biến thể lạ như `X-Real-IP` từ client ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế cách truyền trace ID hoặc request ID xuyên qua proxy và backend để theo dõi một request như thế nào?"
+        knowledge: "Chuỗi truyền ngữ cảnh truy vết (Context Propagation): Edge Proxy kiểm tra header `X-Request-ID` hoặc chuẩn W3C `traceparent` — nếu request đến từ ngoài biên không tin cậy thì sinh mới UUID/trace ID ở proxy (hoặc gắn thêm ID nội bộ), ghi vào access log của proxy rồi truyền tiếp xuống toàn bộ upstream backend để mọi log và span distributed tracing khớp nối được trên cùng một mã định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý trường hợp client tự gửi X-Forwarded-For hoặc X-Request-ID nhằm giả mạo thông tin do proxy tạo ra sao?"
+        knowledge: "Làm sạch Header ở ranh giới biên (Edge Sanitization): đối với các header nội bộ/nguồn như `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`, `X-Client-Cert`, hay `X-Request-ID` đến từ client Internet không tin cậy, proxy biên phải chủ động xóa bỏ hoặc ghi đè giá trị cũ trước khi gán giá trị thực từ kết nối hiện tại, ngăn kẻ tấn công chèn IP giả, giả danh HTTPS hoặc bơm dữ liệu làm nhiễu log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích PROXY protocol giúp truyền địa chỉ nguồn qua TCP proxy trong những tình huống nào?"
+        knowledge: "Vai trò của PROXY Protocol (v1 dạng text, v2 dạng nhị phân của HAProxy): vì TCP Proxy (Layer 4) hoặc TLS Passthrough không đọc/sửa được HTTP header nên khi mở kết nối TCP mới tới upstream, IP nguồn bị biến thành IP của proxy. PROXY protocol chèn thêm một đoạn header nhỏ ngay đầu luồng byte kết nối TCP mới chứa IP/Port gốc của client (và có thể kèm TLV/SNI) để máy chủ nhận giải mã lại địa chỉ thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra lỗi khi một upstream không hỗ trợ PROXY protocol nhưng proxy vẫn gửi phần mở đầu giao thức đó như thế nào?"
+        knowledge: "Nhận diện lỗi lệch cấu hình PROXY Protocol: khi proxy gửi chuỗi mở đầu `PROXY TCP4 ...\\r\\n` (v1) hoặc byte chữ ký nhị phân v2 vào một HTTP/TLS server không bật chế độ đọc PROXY protocol, upstream sẽ coi đó là cú pháp HTTP/TLS ClientHello hỏng và lập tức đóng kết nối hoặc trả `400 Bad Request` / lỗi `tlsv1 alert` / `malformed HTTP`. Cần đối chiếu packet capture và cấu hình listener hai phía khớp nhau tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá tác động của việc thay đổi Content-Length, chunked transfer và request buffering đến ứng dụng ra sao?"
+        knowledge: "Hiệu ứng chuyển đổi đóng gói body qua Proxy: khi proxy bật Request Buffering, nó nhận đủ body từ client (kể cả `Transfer-Encoding: chunked`) rồi tính tổng kích thước và gửi sang backend với `Content-Length` cố định (hoặc ngược lại); nếu proxy nén/giải nén hoặc sửa body mà tính sai `Content-Length` hoặc đẩy chậm do buffer đĩa sẽ gây lỗi cắt cụt payload, timeout hoặc sai ngữ nghĩa cho ứng dụng streaming."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn buffering request body tại proxy hay truyền theo luồng đối với upload dung lượng lớn như thế nào?"
+        knowledge: "Đánh đổi giữa Request Buffering và Unbuffered Streaming cho Upload lớn: bật buffering bảo vệ các backend worker chậm (như Gunicorn/PHP-FPM) không bị client mạng yếu chiếm giữ socket lâu nhưng tốn RAM/disk I/O trên proxy và tăng độ trễ trước khi backend bắt đầu nhận byte đầu tiên; tắt buffering (streaming) phù hợp cho upload file gigabyte/streaming thời gian thực hoặc đẩy thẳng lên Object Storage qua pre-signed URL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định giới hạn kích thước header, body và URL để bảo vệ proxy nhưng không chặn yêu cầu hợp lệ ra sao?"
+        knowledge: "Thiết lập ngưỡng bảo vệ tài nguyên hợp lý (`client_max_body_size`, `large_client_header_buffers`, giới hạn độ dài URI): phân tích dữ liệu lưu lượng thực tế (kích thước token OIDC/JWT hay cookie có thể làm header phình to 8KB–16KB gây lỗi 431 nếu giữ mặc định 4KB, và route upload cần ngưỡng body lớn riêng biệt theo từng location thay vì mở trần quá lớn cho toàn server gây rủi ro cạn bộ nhớ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phát hiện và xử lý khác biệt cách parse HTTP giữa proxy và backend có nguy cơ gây request smuggling như thế nào?"
+        knowledge: "Cơ chế HTTP Request Smuggling (CL.TE / TE.CL / H2.CL): xảy ra khi proxy và backend bất đồng về cách hiểu ranh giới body giữa `Content-Length` và `Transfer-Encoding: chunked` (hoặc khi hạ cấp HTTP/2 xuống HTTP/1.1), cho phép kẻ tấn công giấu một request thứ hai vào phần đuôi để vượt xác thực hoặc đầu độc cache. Phòng ngừa bằng cách dùng HTTP/2 đầu cuối tới backend, từ chối nghiêm ngặt request chứa cả CL và TE hoặc header trùng lặp/sai chuẩn RFC tại proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt HTTP 400, 413, 431 và 502 theo thành phần phát hiện lỗi và nguyên nhân thường gặp ra sao?"
+        knowledge: "Phân loại lỗi cú pháp/kích thước vs lỗi upstream: `400 Bad Request` báo cú pháp HTTP hỏng hoặc `Host` thiếu/sai (có thể do proxy hoặc backend trả); `413 Payload Too Large` do kích thước body vượt ngưỡng (`client_max_body_size`); `431 Request Header Fields Too Large` do tổng hoặc từng header (thường là cookie/JWT phình to) vượt giới hạn buffer; `502 Bad Gateway` do chính proxy báo nhận được phản hồi hỏng, kết nối bị reset hoặc không đọc được HTTP hợp lệ từ upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định cách proxy xử lý DNS lookup cho upstream khi địa chỉ backend thay đổi theo thời gian như thế nào?"
+        knowledge: "Cơ chế phân giải DNS động trong Proxy: nhiều proxy truyền thống (như Nginx bản OSS cấu hình upstream tĩnh) chỉ phân giải DNS một lần duy nhất lúc khởi động/reload và giữ IP đó mãi mãi; khi backend là Cloud ALB/SaaS/Kubernetes Service hay thay đổi IP, phải cấu hình resolver tường minh kết hợp biến động hoặc dùng cơ chế re-resolve định kỳ theo TTL (hoặc service discovery API) để proxy cập nhật IP mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân tích tình huống proxy vẫn sử dụng IP cũ dù DNS upstream đã cập nhật và đưa ra cách khắc phục ra sao?"
+        knowledge: "Khoanh vùng lỗi Proxy dính IP upstream cũ: kiểm tra xem proxy có chỉ resolve lúc startup không, cấu hình `valid=` override TTL có ép cache quá lâu không, hay các kết nối keep-alive đang mở sẵn trong connection pool vẫn nối tới IP cũ mà không đóng mở lại. Khắc phục bằng cách bật dynamic DNS resolution tôn trọng TTL, giới hạn vòng đời keep-alive connection và tích hợp service discovery chủ động thay cho DNS tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "TLS Termination, Re-encryption, Passthrough và Chứng chỉ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả luồng TLS handshake khi reverse proxy thực hiện TLS termination trước backend như thế nào?"
+        knowledge: "Chuỗi TLS Termination tại Reverse Proxy: client mở kết nối TCP tới proxy -> thực hiện TLS handshake trực tiếp với proxy (gửi ClientHello kèm SNI và danh sách cipher -> proxy trả chứng chỉ server khớp SNI, chứng minh quyền sở hữu khóa riêng -> hai bên trao đổi khóa phiên đối xứng) -> proxy giải mã HTTP request của client rồi chuyển tiếp nội dung sang backend qua HTTP thường hoặc một kết nối TLS nội bộ tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định điểm kết thúc TLS tại load balancer, reverse proxy hoặc backend dựa trên yêu cầu tin cậy nào?"
+        knowledge: "Chọn điểm kết thúc TLS (TLS Termination Point) dựa trên mô hình mối đe dọa và nhu cầu L7: kết thúc càng sớm (tại Load Balancer/Edge Proxy) càng giảm tải CPU mã hóa cho backend, cho phép lọc WAF, routing theo path và caching sớm; nhưng đòi hỏi mạng phía sau đủ tin cậy (hoặc phải mã hóa lại / mTLS tới backend) nếu quy định bảo mật (PCI-DSS/Zero Trust) cấm lưu lượng plaintext đi qua mạng chia sẻ nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế re-encryption từ reverse proxy đến backend để bảo vệ dữ liệu đi qua mạng nội bộ như thế nào?"
+        knowledge: "Kiến trúc TLS Re-Encryption (TLS Bridging / End-to-End TLS): sau khi reverse proxy giải mã lưu lượng ngoài biên để kiểm tra/định tuyến L7, nó thiết lập một phiên TLS mới tới backend (dùng CA nội bộ riêng hoặc chứng chỉ hợp lệ) trên chặng proxy–upstream, bắt buộc bật kiểm chứng chứng chỉ backend (`proxy_ssl_verify`) để chống nghe lén hoặc giả mạo ngay trong mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt TLS passthrough và TLS termination về khả năng định tuyến theo Host/path và quan sát traffic ra sao?"
+        knowledge: "So sánh TLS Passthrough vs TLS Termination: Passthrough giữ nguyên luồng mã hóa từ client xuyên qua proxy tới tận backend (proxy chỉ nhìn thấy SNI/ALPN ở ClientHello để định tuyến theo hostname, hoàn toàn không đọc/sửa được HTTP path, header, cookie hay cache, phù hợp cho yêu cầu compliance đầu cuối hoặc backend tự kiểm tra mTLS client); Termination giải mã tại proxy để kiểm soát đầy đủ tầng L7."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích SNI giúp proxy chọn chứng chỉ hoặc upstream cho nhiều hostname trên cùng cổng như thế nào?"
+        knowledge: "Cơ chế Server Name Indication (SNI - mở rộng của TLS ClientHello): vì bước TLS handshake diễn ra trước khi gửi bất kỳ HTTP `Host` header nào, SNI gửi kèm tên miền mục tiêu dạng rõ ngay trong gói ClientHello đầu tiên. Nhờ đó, một địa chỉ IP:443 trên proxy có thể chọn đúng cặp chứng chỉ/khóa (khi terminate TLS) hoặc chuyển tiếp đúng cụm upstream (khi chạy TLS passthrough ở L4)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ triển khai chính sách xác thực chứng chỉ backend khi proxy kết nối TLS upstream để tránh giả mạo dịch vụ ra sao?"
+        knowledge: "Xác thực Upstream Certificate tại Proxy: mặc định nhiều proxy tắt kiểm tra chứng chỉ backend (chỉ mã hóa thụ động — dễ bị MITM nội bộ nếu có kẻ chiếm quyền IP backend). Cần bật tường minh chế độ xác thực chữ ký theo Trusted CA nội bộ (`proxy_ssl_trusted_certificate` + `proxy_ssl_verify on`), kiểm tra hạn dùng và khớp SAN/hostname của chứng chỉ upstream (thiết lập `proxy_ssl_name` khớp khi cần)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn cơ chế mutual TLS giữa proxy và backend để xác minh danh tính hai đầu kết nối như thế nào?"
+        knowledge: "Cơ chế Mutual TLS (mTLS) hai chiều: không chỉ proxy xác minh chứng chỉ của backend, mà backend cũng yêu cầu proxy xuất trình chứng chỉ client (`proxy_ssl_certificate`) được ký bởi CA tin cậy trong bước TLS handshake. Nhờ đó backend đảm bảo 100% request chỉ đến từ cụm proxy hợp lệ (ngăn truy cập vòng qua proxy), cần kèm quy trình tự động cấp phát và xoay vòng chứng chỉ ngắn hạn (như cert-manager/SPIFFE)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quản lý gia hạn, thay khóa và triển khai chứng chỉ TLS ở proxy để tránh gián đoạn dịch vụ ra sao?"
+        knowledge: "Quản trị vòng đời chứng chỉ TLS không downtime: tự động hóa cấp phát và gia hạn (ACME/Let's Encrypt hoặc Cloud ACM/cert-manager) trước ngày hết hạn ít nhất 30 ngày, phân phối chứng chỉ đồng bộ tới mọi node proxy qua kho bí mật/cơ chế reload nóng không rớt kết nối, hỗ trợ nạp song song nhiều chứng chỉ (ví dụ RSA + ECDSA) và giám sát cảnh báo ngày hết hạn từ bên ngoài endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra lỗi chứng chỉ không khớp hostname khi proxy dùng một tên để định tuyến nhưng kết nối đến tên khác như thế nào?"
+        knowledge: "Xử lý Hostname Mismatch trên chặng Proxy–Upstream: xảy ra khi proxy kết nối tới upstream theo IP nội bộ hoặc tên Service nội bộ (`backend.internal`) nhưng chứng chỉ TLS của backend lại cấp cho tên công khai (`api.example.com`), hoặc thiếu SNI dẫn đến upstream trả chứng chỉ mặc định. Chẩn đoán bằng `openssl s_client -connect upstream:443 -servername ...` và cấu hình khớp SNI + tên xác thực SSL (`proxy_ssl_server_name on`, `proxy_ssl_name`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá tác động của TLS session resumption và kết nối dài đến CPU và độ trễ proxy ra sao?"
+        knowledge: "Tối ưu hiệu năng TLS trên Proxy: Full TLS handshake (trao đổi khóa bất đối xứng) tiêu tốn CPU và mất thêm RTT; bật TLS Session Resumption (Session Tickets với khóa xoay vòng đồng bộ giữa các node proxy trong cụm, hoặc Session ID cache) giúp client kết nối lại rút xuống 1-RTT/0-RTT và giảm mạnh tải CPU, kết hợp HTTP/2 hoặc keep-alive kết nối dài để phân bổ chi phí bắt tay cho nhiều request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn chính sách HSTS và redirect HTTPS ở proxy dựa trên yêu cầu bảo mật và giai đoạn triển khai ra sao?"
+        knowledge: "Triển khai HSTS (`Strict-Transport-Security`) an toàn theo lộ trình: cấu hình `301/308` redirect từ HTTP sang HTTPS tại edge proxy trước, chỉ bật header `Strict-Transport-Security` (nên đi từ `max-age` nhỏ tăng dần lên 1–2 năm trước khi thêm `includeSubDomains` và `preload`) sau khi chắc chắn MỌI subdomain liên quan đã hỗ trợ HTTPS ổn định vì HSTS khiến trình duyệt từ chối kết nối HTTP trong suốt thời hạn lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý kết nối từ client dùng TLS phiên bản cũ theo yêu cầu bảo mật và tính tương thích như thế nào?"
+        knowledge: "Cân bằng bảo mật và tương thích giao thức TLS: loại bỏ hoàn toàn các phiên bản lỗ hổng (SSLv3, TLS 1.0, TLS 1.1) và cipher yếu (RC4, 3DES, CBC không AEAD), mặc định bật TLS 1.2 và TLS 1.3 với cipher hỗ trợ Forward Secrecy (ECDHE). Nếu buộc phải hỗ trợ thiết bị cũ chưa nâng cấp được trong giai đoạn chuyển tiếp, cần cô lập sang một endpoint/listener tách biệt có giám sát thay vì hạ chuẩn bảo mật chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt lỗi TLS handshake phía client-proxy với lỗi TLS handshake phía proxy-backend qua log và phép thử nào?"
+        knowledge: "Khoanh vùng lỗi TLS ở hai phía proxy: lỗi phía Client–Proxy thể hiện qua log `SSL_do_handshake() failed` kèm IP client hoặc client báo lỗi trực tiếp trước khi proxy kịp chọn upstream (thử kiểm chứng bằng `openssl s_client` vào edge proxy); lỗi phía Proxy–Backend xảy ra sau khi request vào tới proxy, log proxy ghi rõ `upstream SSL handshake failed` và trả `502 Bad Gateway` về client (kiểm chứng bằng `openssl s_client` từ chính máy proxy tới upstream)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Caching tại Proxy, Cache Key, Revalidation và Stampede"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích caching tại forward proxy và reverse proxy phục vụ những mục tiêu hiệu năng khác nhau như thế nào?"
+        knowledge: "Mục tiêu khác biệt của Forward Cache vs Reverse Cache: Forward Proxy Cache phục vụ nhiều người dùng nội bộ cùng truy cập tài nguyên Internet công khai nhằm tiết kiệm băng thông đường truyền ngoài và giảm độ trễ tải lại nội dung chung; Reverse Proxy Cache đứng trước hệ thống nội bộ để gánh tải đọc thay cho backend/database, chống quá tải khi traffic tăng đột biến và hạ độ trễ phản hồi cho mọi người dùng toàn cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá tính hợp lệ của việc cache một response dựa trên HTTP method, status code và Cache-Control ra sao?"
+        knowledge: "Ba điều kiện tiên quyết để phản hồi được phép lưu cache (RFC 9111): HTTP method phải an toàn/idempotent được định nghĩa cacheable (mặc định chỉ `GET` và `HEAD`, không cache `POST/PUT/DELETE` trừ trường hợp đặc biệt); Status code nằm trong nhóm có thể lưu cache (như `200`, `203`, `206`, `300`, `301`, `404`, `410` với `max-age` rõ ràng); và `Cache-Control` không chứa chỉ thị cấm lưu (`no-store`, `private`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt public, private, no-store và no-cache khi thiết kế chính sách cache qua proxy ra sao?"
+        knowledge: "Ý nghĩa chính xác bốn chỉ thị `Cache-Control`: `no-store` cấm lưu trữ bản sao response ở BẤT KỲ bộ nhớ đệm nào (kể cả trình duyệt lẫn proxy — dùng cho dữ liệu nhạy cảm); `no-cache` cho phép LƯU bản sao nhưng BẮT BUỘC phải xác thực lại (revalidate) với origin trước mỗi lần sử dụng; `private` chỉ cho phép cache trên trình duyệt cá nhân và cấm shared proxy lưu; `public` cho phép mọi shared proxy/CDN lưu trữ tự do."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý Vary và các header thương lượng nội dung để tránh phục vụ sai phiên bản response được cache như thế nào?"
+        knowledge: "Cơ chế `Vary` trong HTTP Caching: thông báo cho proxy biết phản hồi thay đổi theo giá trị của những request header nào (thường gặp `Vary: Accept-Encoding`, `Accept-Language` hoặc `Origin`) để gộp thành một phần của cache key phụ. Cần tránh đặt `Vary: *` hoặc `Vary: User-Agent`/`Cookie` quá phân mảnh (làm tụt thảm hại cache hit ratio), đồng thời chuẩn hóa `Accept-Encoding` tại proxy trước khi tra cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vai trò của ETag và Last-Modified khi proxy gửi conditional request đến upstream như thế nào?"
+        knowledge: "Cơ chế Conditional Revalidation giúp tiết kiệm băng thông và tải xử lý: khi bản sao cache hết hạn (`stale`), proxy gửi yêu cầu kèm validator `If-None-Match` (so khớp chuỗi `ETag` chính xác theo nội dung) hoặc `If-Modified-Since` (theo mốc thời gian `Last-Modified`). Nếu dữ liệu chưa đổi, backend trả về `304 Not Modified` không kèm body để proxy gia hạn TTL cho bản sao cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá cách TTL của cache và chính sách hết hạn ảnh hưởng đến độ mới dữ liệu và tải backend ra sao?"
+        knowledge: "Đánh đổi giữa Data Freshness và Origin Offload qua TTL (`s-maxage`/`max-age`): TTL càng dài thì tỷ lệ hit càng cao và giảm tối đa QPS về backend, nhưng người dùng có thể nhìn thấy dữ liệu cũ lâu hơn sau khi backend cập nhật; TTL ngắn giữ dữ liệu mới hơn nhưng tăng tần suất miss/revalidation lên backend. Tách riêng `s-maxage` cho shared proxy và `max-age` cho trình duyệt giúp cân bằng hai tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế cache key có xét hostname, path, query parameter và header cần thiết như thế nào?"
+        knowledge: "Thiết kế Cache Key chuẩn xác: mặc định phải bao gồm tối thiểu `scheme + host + path + query string` (để không trộn lẫn giữa các domain hay tham số lọc khác nhau). Cần chủ động loại bỏ các query parameter theo dõi vô nghĩa (như `utm_*`, `fbclid`) hoặc sắp xếp thứ tự tham số để tăng hit ratio; chỉ bổ sung thêm header chọn lọc (như `Accept-Encoding`, ngôn ngữ/vùng) chứ không nhét bừa `Cookie`/`Authorization` vào key chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ ngăn dữ liệu cá nhân hoặc response đã xác thực bị đưa vào cache dùng chung cho nhiều người dùng ra sao?"
+        knowledge: "Phòng ngừa Web Cache Deception và rò rỉ dữ liệu cá nhân: theo chuẩn RFC 9111, shared proxy mặc định KHÔNG được cache request chứa header `Authorization` (trừ khi có `public`/`s-maxage` tường minh) và cần cấu hình bỏ qua cache (`proxy_cache_bypass` / `proxy_no_cache`) khi phát hiện session cookie hoặc `Cache-Control: private/no-store` từ backend; đồng thời không ép proxy cache theo phần mở rộng URL (`.css/.jpg`) mà bỏ qua `Content-Type` thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích cache hit, cache miss, stale response và revalidation trong một request đi qua proxy như thế nào?"
+        knowledge: "Bốn trạng thái vòng đời cache trong Proxy (thường gắn header quan sát như `X-Cache-Status`): `MISS` khi chưa có mục khớp trong cache nên proxy phải gọi upstream; `HIT` khi tìm thấy bản sao còn tươi (`age < max-age`) và trả thẳng cho client; `STALE/EXPIRED` khi bản sao đã quá TTL; và `REVALIDATED` khi proxy hỏi điều kiện `304` lên upstream để làm mới lại bản sao cũ mà không cần tải lại body."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý cache stampede khi một nội dung phổ biến hết hạn và nhiều client đồng thời truy cập như thế nào?"
+        knowledge: "Chống Cache Stampede (Thundering Herd): khi một khóa hot vừa hết hạn TTL, hàng nghìn request đến cùng lúc đều bị miss và lao thẳng xuống đánh sập backend. Giải pháp chuẩn là bật Request Coalescing / Cache Lock (`proxy_cache_lock`) để chỉ cho phép 1 request đi hỏi upstream trong khi các request trùng key khác chờ kết quả đó, kết hợp `stale-while-revalidate` phục vụ ngầm hoặc làm mới sớm trước khi hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế cache purge hoặc invalidation khi backend cập nhật dữ liệu cần hiển thị ngay như thế nào?"
+        knowledge: "Chiến lược Cache Invalidation tức thì: thay vì chờ hết TTL, backend gọi API purge/ban theo URL cụ thể hoặc theo Surrogate-Key / Cache-Tag (xóa hàng loạt trang liên quan đến một sản phẩm/bài viết chỉ bằng 1 lệnh) khi có sự kiện ghi; kết hợp đặt TTL ngắn cho HTML/JSON động và dùng tên tệp có hash phiên bản (cache busting) với TTL rất dài cho tài nguyên tĩnh JS/CSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn stale-while-revalidate hoặc stale-if-error theo yêu cầu về độ mới dữ liệu và khả năng phục vụ ra sao?"
+        knowledge: "Hai chỉ thị phục vụ bản sao hết hạn (RFC 5861): `stale-while-revalidate=<seconds>` cho phép proxy trả NGAY bản sao hơi cũ cho client (độ trễ bằng 0) đồng thời tự động chạy ngầm làm mới cache với backend; `stale-if-error=<seconds>` cho phép trả bản sao cũ khi backend gặp lỗi 5xx hoặc timeout, đánh đổi một chút độ mới để giữ hệ thống sống sót khi origin gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đo hiệu quả cache bằng hit ratio, byte hit ratio và độ trễ backend được giảm như thế nào?"
+        knowledge: "Bộ chỉ số đánh giá hiệu quả Caching: Cache Hit Ratio (tỷ lệ số request HIT trên tổng request có thể cache — đo mức giảm số lượt gọi backend); Byte Hit Ratio (tỷ lệ dung lượng byte phục vụ từ cache — đặc biệt quan trọng khi cache file lớn/video để tiết kiệm băng thông egress); kết hợp theo dõi sự sụt giảm QPS tới origin và so sánh phân vị p95/p99 latency giữa request HIT và MISS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích trường hợp response không được cache dù cấu hình proxy cho phép cache để tìm nguyên nhân ra sao?"
+        knowledge: "Checklist truy tìm nguyên nhân Cache luôn bị MISS/BYPASS: kiểm tra response header từ backend xem có trả `Cache-Control: no-store/no-cache/private/max-age=0` hoặc `Set-Cookie` (nhiều proxy tự bỏ qua cache khi có `Set-Cookie`) không; kiểm tra request có mang `Authorization`/`Cookie` hay `Cache-Control: no-cache` từ client không; kiểm tra `Vary: *` hay query string biến động liên tục làm cache key mỗi lần một khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá cache dung lượng lớn có gây cạnh tranh bộ nhớ, dung lượng đĩa hoặc I/O với hoạt động proxy như thế nào?"
+        knowledge: "Quản trị tài nguyên của Proxy Cache quy mô lớn: phần mục lục khóa (cache keys zone trong RAM) phải đủ lớn tránh tràn/evict sớm, còn kho lưu nội dung trên đĩa phải tách phân vùng hoặc gắn giới hạn `max_size` kèm chính sách LRU để không làm đầy ổ đĩa hệ thống (vốn làm sập cả ghi log/proxy); lưu ý việc ghi/đọc cache file lớn đồng bộ trên đĩa chậm có thể gây nghẽn I/O worker và làm tăng độ trễ cả các route không cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Cân bằng tải, Timeout, Retry và Circuit Breaker"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn thuật toán round robin, least connections hay weighted load balancing dựa trên đặc điểm upstream ra sao?"
+        knowledge: "Tiêu chí chọn thuật toán Load Balancing: Round Robin phù hợp khi các backend đồng nhất phần cứng và chi phí xử lý mỗi request gần bằng nhau; Weighted Round Robin dùng khi các node có cấu hình CPU/RAM khác nhau hoặc đang chia tỷ lệ canary; Least Connections (hoặc P2C - Power of Two Choices) vượt trội khi thời gian xử lý giữa các request chênh lệch lớn hoặc giữ kết nối lâu, giúp không dồn thêm việc cho node đang nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế upstream pool với các backend có năng lực xử lý khác nhau để phân phối tải hợp lý như thế nào?"
+        knowledge: "Phân tải cho Heterogeneous Backend Pool: gán trọng số (`weight`) tỷ lệ thuận với năng lực CPU/worker của từng máy chủ kết hợp thuật toán `least_connections` (hoặc `least_time`/EWMA theo độ trễ thực tế) và đặt `max_conns` giới hạn trần riêng cho các node yếu hơn. Nếu có cơ chế `slow_start`, tăng dần trọng số khi node mới khởi động để kịp làm nóng JIT/cache trước khi nhận toàn tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt cân bằng tải theo request và theo kết nối khi client giữ nhiều kết nối lâu như thế nào?"
+        knowledge: "Khác biệt giữa Connection-Level (L4) và Request-Level (L7) Load Balancing: với L4, toàn bộ mọi request đi trên cùng một kết nối TCP keep-alive hay HTTP/2/gRPC dài hạn sẽ luôn rơi vào DUY NHẤT 1 backend (gây lệch tải cực nặng khi scale up pod mới vì kết nối cũ không tự chuyển); với L7, proxy tách kết nối hai đầu và phân phối độc lập TỪNG request/stream sang các backend khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá ảnh hưởng của session affinity đến khả năng mở rộng và phục hồi khi một backend hỏng ra sao?"
+        knowledge: "Đánh đổi của Session Affinity (Sticky Sessions qua Cookie/IP Hash): buộc mọi request của một người dùng dính vào đúng 1 backend khiến cụm không tận dụng được các node mới thêm khi autoscaling, gây hiện tượng hotspot lệch tải và làm mất trạng thái phiên của toàn bộ nhóm user đó nếu node đích sập. Kiến trúc chuẩn nên giữ backend stateless (lưu session vào Redis/JWT) và chỉ dùng sticky session như giải pháp chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết lập timeout kết nối, timeout đọc và idle timeout riêng cho từng nhóm backend như thế nào?"
+        knowledge: "Phân loại và điều chỉnh bộ ba Timeout ở Proxy theo đặc thù route: Connect Timeout nên thật ngắn (1–3s) để phát hiện nhanh node chết và failover sang node khác; Read/Response Timeout phải khớp với SLA thực tế của từng nhóm API (ngắn cho API đọc nhanh, dài hơn cho route xuất báo cáo); Idle/Keep-Alive Timeout cân bằng thời gian giữ kết nối nhàn rỗi và đồng bộ nhỏ hơn phía backend để tránh race condition đóng socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt timeout của proxy, timeout của backend và timeout của client khi request thất bại như thế nào?"
+        knowledge: "Nguyên tắc phân tầng chuỗi Timeout (`Client >= Proxy >= Backend`): nếu Client Timeout nhỏ hơn Backend, client tự hủy kết nối sớm tạo mã `499 Client Closed Request` ở proxy trong khi backend vẫn chạy ngốn tài nguyên; nếu Proxy Read Timeout nhỏ hơn thời gian backend xử lý, proxy ngắt và trả `504 Gateway Timeout` dù backend có thể hoàn tất muộn sau đó; cần đặt tầng ngoài lớn hơn tầng trong kèm deadline propagation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn retry tự động ở proxy dựa trên loại lỗi và tính idempotent của request ra sao?"
+        knowledge: "Điều kiện an toàn để Proxy tự động Retry: chỉ retry khi lỗi xảy ra chắc chắn trước lúc backend xử lý (như TCP connection timeout/reset) hoặc với các phương thức Idempotent (`GET`, `HEAD`, `OPTIONS`, hoặc `PUT`/`DELETE` có thiết kế idempotent); tuyệt đối không tự retry `POST` khi gặp read timeout (`504`) hay lỗi `500` không rõ backend đã ghi dữ liệu xuống DB hay chưa, trừ khi request có `Idempotency-Key` được xử lý ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế retry budget, backoff và giới hạn số lần thử để tránh làm quá tải backend đang gặp lỗi như thế nào?"
+        knowledge: "Ngăn chặn Bão Retry (Retry Storm) đánh sập cụm đang hồi phục: giới hạn chặt số lần thử lại (`max_retries = 1–2`), áp dụng Exponential Backoff kèm Jitter để giãn đều thời điểm thử lại, và đặc biệt dùng Retry Budget (giới hạn tổng lượng retry không vượt quá 10–20% tổng lưu lượng đang chạy) để khi toàn bộ backend quá tải, proxy không nhân gấp 2–3 lần áp lực lên hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích vì sao retry một HTTP POST có thể tạo giao dịch trùng nếu backend chưa có cơ chế bảo vệ ra sao?"
+        knowledge: "Rủi ro lặp thao tác không đẳng lập (Non-Idempotent Side Effects): khi proxy gửi `POST /payments` sang backend và hết `read_timeout` do backend/DB xử lý chậm, yêu cầu thực tế có thể đã commit thành công trên backend nhưng response chưa kịp về proxy. Nếu proxy tự động retry `POST` sang node khác mà backend không kiểm tra `Idempotency-Key` hoặc ràng buộc duy nhất, giao dịch sẽ bị trừ tiền/tạo đơn hai lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ triển khai circuit breaker hoặc giới hạn kết nối để ngăn một upstream lỗi làm ảnh hưởng toàn bộ hệ thống như thế nào?"
+        knowledge: "Cơ chế bảo vệ Bulkhead và Circuit Breaker tại Proxy: đặt giới hạn kết nối/request đồng thời tối đa (`max_connections`, `max_pending_requests`) cho TỪNG nhóm upstream riêng biệt để một dịch vụ chậm không chiếm hết thread/socket chung làm chết lây các route khác; kết hợp Circuit Breaker/Outlier Detection ngắt mạch nhanh (fail-fast `503`) khi tỷ lệ lỗi vượt ngưỡng, định kỳ thử lại một ít lưu lượng ở trạng thái half-open."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xử lý tình huống tất cả backend trong upstream pool không còn healthy và trả kết quả cho client như thế nào?"
+        knowledge: "Chiến lược Degraded Mode khi 100% Upstream Unhealthy: thay vì để client treo chờ hết timeout rồi nhận `502`/`504` chung chung, có thể cấu hình trả nhanh mã `503 Service Unavailable` kèm trang bảo trì/JSON chuẩn và header `Retry-After`, phục vụ dữ liệu cũ từ cache (`stale-if-error`) đối với endpoint đọc được phép, hoặc định tuyến sang cụm dự phòng (backup/failover pool) ở vùng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ định nghĩa hành vi drain kết nối khi cần đưa một backend ra khỏi nhóm để bảo trì như thế nào?"
+        knowledge: "Quy trình Graceful Connection Draining: (1) Đánh dấu backend sang trạng thái `draining` (hoặc fail health check chủ động qua `/healthz` trả 503 trước khi tắt app) để proxy ngừng gửi request/kết nối mới tới node đó; (2) Vẫn giữ và cho phép các request/kết nối TCP/keep-alive đang xử lý chạy hoàn tất trong khoảng `drain_timeout` (thường 30–60s); (3) Hết thời gian chờ mới đóng kết nối còn lại và tắt tiến trình backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm soát truy cập, Ranh giới tin cậy và Bảo mật Proxy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế chính sách giới hạn truy cập theo IP, tài khoản hoặc đường dẫn mà không nhầm địa chỉ thật của client ra sao?"
+        knowledge: "Phối hợp Real Client IP Extraction và Rate Limiting đa chiều: trước khi áp dụng bộ đếm IP hoặc ACL, phải trích xuất địa chỉ client thật bằng cách chỉ tin tưởng `X-Forwarded-For` đi qua danh sách `trusted_proxies` đã định nghĩa (tránh kẻ tấn công gửi giả `X-Forwarded-For` để vượt rate limit hoặc làm khóa nhầm IP người khác), đồng thời kết hợp giới hạn theo user ID/API key và đường dẫn nhạy cảm (`/login`, `/otp`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt proxy authentication với authentication của ứng dụng đích theo phạm vi quyền hạn như thế nào?"
+        knowledge: "Tách biệt hai tầng xác thực: Proxy Authentication xác minh xem client có được phép ĐI QUA hạ tầng proxy để ra Internet (dùng `Proxy-Authorization`) hay truy cập một phân khu nội bộ ở tầng biên (mTLS/SSO forward auth) hay không; Application Authentication xác minh danh tính người dùng cuối và quyền chi tiết trên từng thực thể nghiệp vụ bên trong ứng dụng đích (nên proxy cần tách bạch header xác thực của hai tầng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vai trò của HTTP 407 Proxy Authentication Required so với HTTP 401 trong tình huống nào?"
+        knowledge: "Phân biệt mã thử thách xác thực `407` vs `401`: `407 Proxy Authentication Required` (kèm header `Proxy-Authenticate`) do Forward Proxy trả về khi client chưa xác thực danh tính với chính proxy (client phản hồi bằng `Proxy-Authorization`); còn `401 Unauthorized` (kèm `WWW-Authenticate`) do Reverse Proxy hoặc Origin Server trả về để xác thực người dùng với dịch vụ đích (client phản hồi bằng `Authorization`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức danh sách cho phép và chặn theo domain, IP hoặc mạng CIDR cho forward proxy như thế nào?"
+        knowledge: "Quy tắc ACL chặt chẽ cho Forward Proxy: ưu tiên mô hình Allowlist (mặc định chặn tất cả, chỉ mở rõ các domain/CIDR đối tác cần thiết) thay vì Blocklist dễ bị qua mặt qua domain mới hoặc IP trực tiếp; chú ý thứ tự đánh giá quy tắc, chuẩn hóa tên miền (cắt port/dấu chấm thừa), phân giải DNS tại proxy để chặn truy cập trực tiếp bằng IP tránh né luật domain, và kiểm tra chặn các dải IP nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ ngăn forward proxy trở thành open proxy cho các client không được cấp quyền như thế nào?"
+        knowledge: "Phòng chống Open Proxy (nguy cơ bị lợi dụng làm bàn đạp tấn công ẩn danh, phát tán spam hoặc dò quét mạng nội bộ): không bao giờ mở cổng forward proxy (như 3128/8080) ra công khai Internet mà không có xác thực mạnh; kết hợp kiểm soát mạng (chỉ lắng nghe trên interface/VPC nội bộ kèm firewall/Security Group), ACL theo dải IP nguồn cho phép và bắt buộc xác thực người dùng/workload (mTLS hoặc credentials)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế xác thực hoặc hạn chế mạng để chỉ reverse proxy mới có thể gọi trực tiếp backend ra sao?"
+        knowledge: "Khóa đường vòng trực tiếp vào Backend (Bypassing the Proxy): ở tầng mạng, đặt backend trong Private Subnet với Security Group/NetworkPolicy chỉ cho phép ingress từ dải IP/nhãn của cụm Reverse Proxy (chặn toàn bộ lưu lượng từ `0.0.0.0/0` hay các pod khác); ở tầng ứng dụng/truyền tải, bật mTLS bắt buộc hoặc kiểm tra chứng chỉ/bí mật ký riêng giữa proxy và backend để bảo vệ theo mô hình Zero Trust."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ bảo vệ proxy khỏi truy cập đến metadata endpoint, địa chỉ loopback hoặc tài nguyên nội bộ ngoài ý muốn như thế nào?"
+        knowledge: "Chống tấn công SSRF qua Proxy (đặc biệt với Forward Proxy hoặc Reverse Proxy cấu hình upstream động): chặn cứng ở ACL proxy lẫn firewall dải loopback (`127.0.0.0/8`, `::1`), link-local / cloud metadata (`169.254.169.254`, `fd00:ec2::254`), toàn bộ mạng riêng RFC 1918/ULA khi chuyển tiếp ra ngoài; luôn xác thực tên miền sau khi phân giải DNS ngay trước lúc kết nối để chống DNS Rebinding và giới hạn cổng đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn cách lọc Host header và đường dẫn bất thường để giảm nguy cơ chuyển request sai upstream ra sao?"
+        knowledge: "Chuẩn hóa và xác thực Request ở Edge Proxy: chỉ định rõ các `server_name` hợp lệ và thiết lập một default virtual host trả về `444`/`404`/`421` cho mọi `Host` header lạ (chống Host Header Injection và Cache Poisoning); từ chối request có nhiều header `Host` trùng nhau, path traversal (`..`, `%2e%2e`, null byte, dấu gạch chéo kép bất thường) theo cùng chuẩn với backend để tránh Path Confusion vượt quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm soát header chứa token, cookie hoặc thông tin cá nhân trước khi ghi access log hay gửi sang upstream như thế nào?"
+        knowledge: "Bảo vệ dữ liệu nhạy cảm qua Proxy (Redaction & Stripping): không ghi nguyên văn các header nhạy cảm như `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, hay query string chứa token/mật khẩu vào access log (cấu hình masking/chỉ log path không kèm tham số nhạy cảm nếu cần); đồng thời xóa bỏ các credential chỉ phục vụ tầng proxy (như `Proxy-Authorization`) trước khi chuyển tiếp xuống upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định giới hạn của việc kiểm tra nội dung HTTPS khi proxy chỉ thực hiện TCP tunneling như thế nào?"
+        knowledge: "Giới hạn quan sát của TCP Tunneling (HTTP CONNECT / L4 Passthrough): vì luồng TLS được mã hóa đầu cuối giữa client và máy chủ đích, proxy KHÔNG thể kiểm tra chữ ký WAF trên URL path, HTTP method, header, cookie hay payload body để phát hiện SQLi/XSS/exfiltration; nó chỉ thấy được IP/Port đích, tên miền qua `CONNECT`/TLS SNI, thời điểm và lưu lượng byte truyền qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt chính sách bảo mật đặt ở proxy và các kiểm tra phân quyền bắt buộc phải duy trì trong backend như thế nào?"
+        knowledge: "Nguyên tắc Defense-in-Depth giữa Proxy và Backend: Proxy phù hợp để thực thi các chính sách biên thô như chặn IP, WAF chữ ký phổ biến, rate limit, xác thực token/mTLS ở mức thô hoặc chặn tiền tố URL công khai/nội bộ; còn mọi kiểm tra ủy quyền nghiệp vụ chi tiết (người dùng A có quyền đọc/sửa đúng bản ghi X không — chống BOLA/IDOR) BẮT BUỘC phải thực thi trong backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ cấu hình bảo vệ giao diện quản trị và quyền thay đổi cấu hình proxy theo nhóm người vận hành ra sao?"
+        knowledge: "Bảo mật Control Plane và Admin Interface của Proxy: không bao giờ phơi bày cổng admin/stats/metrics (như Envoy Admin `:9901`, HAProxy stats, Nginx status) ra Internet hay chung listener dữ liệu công khai; chỉ lắng nghe trên loopback/mạng quản trị tách biệt kèm xác thực RBAC/mTLS, và quản lý mọi thay đổi cấu hình qua GitOps (PR review hai người, audit log) thay vì SSH sửa tay trực tiếp trên node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phát hiện và giảm thiểu tác động của nhiều client gửi request chậm hoặc giữ kết nối lâu gây cạn tài nguyên proxy như thế nào?"
+        knowledge: "Phòng chống tấn công cạn kết nối dạng Slowloris / Slow Read: đặt giới hạn nghiêm ngặt `client_header_timeout` và `client_body_timeout` (tốc độ đọc tối thiểu), giới hạn số kết nối đồng thời trên mỗi IP (`limit_conn`), đặt `keepalive_timeout` hợp lý, và ưu tiên sử dụng kiến trúc proxy event-driven non-blocking (Nginx/Envoy/HAProxy) thay vì mô hình 1-thread-per-connection; giám sát tỷ lệ kết nối ở trạng thái `reading`/`writing` kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Giám sát, Log và Distributed Tracing tại Proxy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những metric nào phản ánh request rate, active connections, queue depth và trạng thái upstream của proxy?"
+        knowledge: "Bộ chỉ số vận hành thiết yếu của Proxy: Request Rate (RPS phân theo route và nhóm status 2xx/4xx/5xx); Active/Idle Connections so với giới hạn file descriptor/worker; Connection Queue Depth / Dropped Accepts phản ánh bão kết nối đang chờ được phục vụ; và trạng thái Upstream Pool (số endpoint healthy/unhealthy, số kết nối mở tới từng backend, số lần circuit breaker ngắt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng access log và error log để tái hiện đường đi của một request qua nhiều lớp proxy như thế nào?"
+        knowledge: "Kỹ thuật ghép dấu vết qua Access Log và Error Log nhiều tầng: cấu hình chuẩn JSON log có đồng bộ thời gian NTP và trường chung (`request_id`/`trace_id`, `upstream_addr`, `upstream_status`, `status`), giúp đối chiếu một mã request xuyên qua Edge Proxy -> Internal Proxy -> Backend; còn Error Log cung cấp chi tiết lý do tầng mạng/TLS/buffer (connection refused, premature closed, SSL handshake failed) tương ứng với mốc thời gian đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt tổng thời gian xử lý tại proxy với thời gian kết nối và thời gian phản hồi upstream bằng metric nào?"
+        knowledge: "Phân tách thời gian xử lý theo chặng trong Proxy (như các biến của Nginx/Envoy): `request_time` (tổng thời gian từ lúc nhận byte đầu tiên từ client đến lúc gửi xong byte cuối về client), `upstream_connect_time` (thời gian bắt tay TCP/TLS tới backend), `upstream_header_time` (TTFB — thời gian backend xử lý sinh header đầu tiên) và `upstream_response_time`. Chênh lệch giữa `request_time` và `upstream_response_time` chỉ ra độ trễ do mạng client chậm hoặc buffering tại proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế dashboard cho HTTP 4xx, 5xx, 499 hoặc mã tương đương theo route và upstream ra sao?"
+        knowledge: "Phân rã dashboard mã lỗi HTTP phục vụ xử lý sự cố nhanh: tách riêng lỗi phía client (`4xx` — như `400/401/403/404/429`), lỗi hủy kết nối sớm từ client (`499 Client Closed Request` thường báo hiệu backend phản hồi chậm vượt mức kiên nhẫn của client) và lỗi máy chủ (`500` từ app vs `502/503/504` phát sinh tại chính lớp proxy), phân nhóm theo `route/host` và `upstream_pool` để khoanh vùng dịch vụ hỏng ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá p95 và p99 latency của proxy để tìm các request bất thường mà số trung bình che khuất như thế nào?"
+        knowledge: "Giá trị của Histogram Percentiles (p50, p95, p99) trong giám sát độ trễ Proxy: giá trị trung bình dễ bị hàng nghìn request tĩnh/cache hit nhanh che lấp đi 1–5% request bị chậm hàng giây do retry, timeout cục bộ hoặc TLS full handshake. Cần tách histogram theo từng route, theo cache status (HIT vs MISS) và theo upstream để phát hiện chính xác đuôi độ trễ (tail latency)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giới hạn nhãn metric và nội dung log để tránh dữ liệu có cardinality cao hoặc lộ thông tin nhạy cảm ra sao?"
+        knowledge: "Kiểm soát Cardinality và Bảo mật Dữ liệu Quan sát: trong Prometheus/metrics tuyệt đối KHÔNG gắn nhãn động vô hạn như `user_id`, `client_ip`, `request_id` hay full URL kèm ID/query string (chỉ dùng `route_pattern` chuẩn hóa, `upstream`, `status_class`) để tránh bùng nổ RAM TSDB; trong log chủ động che/loại bỏ `Authorization`, `Cookie`, token trong query string và dữ liệu PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng correlation ID và distributed tracing để xác định độ trễ tăng tại lớp proxy hay backend như thế nào?"
+        knowledge: "Tích hợp OpenTelemetry / Trace Context tại Proxy: proxy nhận hoặc khởi tạo `traceparent` / `X-Request-ID`, tự sinh một span ghi lại thời điểm nhận request, xử lý TLS/WAF/rate-limit, gửi sang upstream và nhận response rồi truyền tiếp trace header xuống backend. Trên biểu đồ waterfall (Jaeger/Tempo), khoảng trống trước khi span backend bắt đầu hoặc sau khi backend kết thúc chỉ rõ độ trễ thuộc về proxy hoặc hàng đợi kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Công cụ chẩn đoán, Kiểm thử tải và Quản lý cấu hình"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm tra kết nối từ client đến proxy bằng curl và các tùy chọn chỉ định proxy như thế nào?"
+        knowledge: "Sử dụng `curl` chẩn đoán qua Proxy: dùng `-x / --proxy http://proxy:port` (hoặc `--socks5`) để ép đi qua forward proxy cụ thể bất chấp biến môi trường, `--noproxy '*'` để kiểm tra kết nối trực tiếp đối chứng, `--resolve example.com:443:PROXY_IP` hoặc `--connect-to` để test thẳng một node reverse proxy chưa trỏ DNS, kết hợp `-v` / `-I` / `--trace-time` để xem chi tiết từng bước handshake và header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng curl để phân biệt lỗi kết nối đến forward proxy, lỗi CONNECT và lỗi TLS với máy chủ đích ra sao?"
+        knowledge: "Đọc nhật ký `curl -v -x http://proxy:3128 https://target.example.com` theo ba giai đoạn rõ rệt: (1) `Trying proxy_ip...` thất bại/timeout -> lỗi mạng hoặc firewall tới chính forward proxy; (2) Gửi `CONNECT target:443` nhận về `403 Forbidden` / `407 Proxy Auth Required` / `502` -> proxy từ chối quyền, yêu cầu xác thực hoặc proxy không nối được đích; (3) Thấy `HTTP/1.1 200 Connection established` rồi mới lỗi `SSL certificate problem` / handshake -> lỗi TLS giữa client và máy chủ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kết hợp dig hoặc nslookup, traceroute và tcpdump để xác định nơi thất bại trong chuỗi proxy như thế nào?"
+        knowledge: "Phương pháp cô lập sự cố mạng theo tầng qua chuỗi proxy: dùng `dig`/`nslookup` (tại cả client lẫn trên máy proxy) để xác minh tên miền proxy và tên miền upstream phân giải ra đúng IP chưa; dùng `traceroute`/`mtr`/`nc -vz` kiểm tra đường định tuyến và cổng tường lửa qua từng hop; và dùng `tcpdump` bắt gói đồng thời trên interface vào (client–proxy) và interface ra (proxy–upstream) để thấy gói tin thực sự rơi hoặc bị chặn ở chặng nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích packet capture để phát hiện TCP reset, retransmission hoặc handshake timeout giữa proxy và upstream ra sao?"
+        knowledge: "Đọc dấu hiệu sự cố trên `tcpdump`/Wireshark ở chặng Proxy–Upstream: `SYN` gửi đi lặp lại mà không có `SYN-ACK` (rồi proxy trả `504`/`502` sau `connect_timeout`) báo firewall drop hoặc backend không chạy/đầy listen backlog; gói `RST` từ upstream ngay sau `SYN` báo cổng đóng (`Connection refused`), còn `RST` giữa chừng sau `ACK`/data báo backend crash, quá tải hoặc sai IDLE timeout; nhiều `[TCP Retransmission]` / `Dup ACK` chỉ ra nghẽn mạng hoặc mất gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích ý nghĩa của các mã HTTP 502, 503 và 504 khi reverse proxy gặp những loại lỗi upstream nào?"
+        knowledge: "Phân biệt ba mã lỗi 5xx điển hình của Reverse Proxy: `502 Bad Gateway` xảy ra khi proxy kết nối được hoặc đang nói chuyện với upstream nhưng nhận phản hồi không hợp lệ, lỗi TLS handshake, kết nối bị đóng đột ngột (`connection reset/premature closed`) hoặc DNS upstream hỏng; `503 Service Unavailable` do không còn backend nào healthy trong pool, circuit breaker đang mở hoặc hàng đợi quá tải; `504 Gateway Timeout` do kết nối tới upstream quá lâu hoặc upstream nhận request nhưng không trả header trước khi hết `read_timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế kiểm thử tải để tìm giới hạn CPU, TLS handshake, connection pool và băng thông của proxy như thế nào?"
+        knowledge: "Kịch bản Load Testing chuyên sâu cho Proxy (k6, wrk2, vegeta): thiết kế riêng các bài test cô lập từng nút thắt — test tỷ lệ kết nối mới/giây (tắt keep-alive ở client để ép TLS full handshake bão hòa CPU), test tải RPS lớn trên kết nối giữ lâu (kiểm tra contention connection pool tới upstream và ephemeral port exhaustion 65k port), và test payload lớn (đo băng thông NIC và áp lực RAM/disk buffer); giám sát song song `ulimit -n`, CPU softirq, TIME_WAIT và p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định ngưỡng cảnh báo khi upstream liên tục bị đánh dấu unhealthy hoặc tỷ lệ kết nối thất bại tăng ra sao?"
+        knowledge: "Thiết kế Alerting có ý nghĩa hành động cho Upstream Health: cảnh báo sớm (warning) khi mất 1 node hoặc số healthy endpoint dưới ngưỡng dự phòng (ví dụ < 70% pool) và cảnh báo khẩn cấp (critical) khi gần chạm mức quá tải hoặc tỷ lệ `502/503/504` vượt SLO (ví dụ > 1% trong 5 phút); phát hiện hiện tượng flapping (node liên tục bật/tắt healthy) để điều chỉnh ngưỡng health check và tránh bão log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quản lý thay đổi cấu hình proxy bằng kiểm tra cú pháp, cấu hình phiên bản và rollback như thế nào?"
+        knowledge: "Quy trình quản lý thay đổi cấu hình Proxy an toàn (Safe Config Pipeline): lưu toàn bộ cấu hình dưới dạng GitOps có phân phiên bản; chạy tự động kiểm tra cú pháp tĩnh (`nginx -t`, `haproxy -c`, `envoy --mode validate`) và unit test routing rule trong CI trước khi merge; áp dụng triển khai từng bước (canary một node proxy kiểm tra metric lỗi rồi mới rollout toàn cụm) và chuẩn bị sẵn cơ chế rollback một lệnh về commit cấu hình trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ triển khai thay đổi cấu hình hoặc reload proxy mà vẫn giữ các kết nối đang phục vụ ra sao?"
+        knowledge: "Cơ chế Zero-Downtime Graceful Reload: sử dụng tín hiệu reload chuẩn (như `nginx -s reload` gửi `SIGHUP` hoặc Envoy hot-restart/xDS dynamic config) để tiến trình master kiểm tra cấu hình mới, khởi tạo worker mới nhận socket mới qua `SO_REUSEPORT` hoặc file descriptor kế thừa, trong khi các worker cũ ngừng nhận kết nối mới và phục vụ nốt toàn bộ request/WebSocket đang mở (với giới hạn timeout drain) rồi mới tự thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Xử lý sự cố và Thiết kế kiến trúc thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt các bước chẩn đoán khi reverse proxy trả về trang mặc định thay vì website đúng hostname như thế nào?"
+        knowledge: "Truy tìm nguyên nhân lệch Virtual Host / Default Server: (1) Kiểm tra DNS xem tên miền có trỏ đúng IP của cụm proxy mới không; (2) Dùng `curl -v --resolve domain:443:PROXY_IP` kiểm tra header `Host` thực tế client gửi đi và giá trị SNI trong TLS handshake; (3) Kiểm tra cấu hình `server_name`/host match của proxy xem có thiếu biến thể `www`/port, có xung đột wildcard, quên reload cấu hình hay request rơi vào block `default_server`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu client truy cập website trực tiếp thành công nhưng qua forward proxy bị HTTP 407, bạn sẽ lần theo cấu hình xác thực và quyền truy cập ra sao?"
+        knowledge: "Cô lập lỗi `407 Proxy Authentication Required`: mã 407 xuất phát từ chính Forward Proxy chứ không phải website đích. Kiểm tra `Proxy-Authenticate` header proxy trả về (Basic/Negotiate/Kerberos/NTLM) để biết cơ chế yêu cầu; xác minh client/thư viện HTTP có gửi `Proxy-Authorization` hay truyền thông tin đăng nhập đúng định dạng không; kiểm tra trên proxy xem IP nguồn/client thuộc nhóm có bị thiếu ngoại lệ không cần auth hay dịch vụ xác thực hậu phương (LDAP/AD/OIDC) của proxy đang lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu ứng dụng báo sai địa chỉ IP người dùng khi đi qua hai reverse proxy, bạn sẽ kiểm tra chuỗi forwarded headers và trust boundary như thế nào?"
+        knowledge: "Khắc phục sai lệch Client IP qua chuỗi 2 Reverse Proxy (ví dụ CDN/Edge -> Internal Nginx -> Backend): kiểm tra header `X-Forwarded-For` tại từng hop xem hop 1 có khởi tạo đúng IP thật không, hop 2 có bị cấu hình nhầm ghi đè bằng IP của hop 1 (`set_real_ip` hoặc ghi đè `$remote_addr` thay vì append `$proxy_add_x_forwarded_for`) không, và kiểm tra danh sách `set_real_ip_from` / `trusted_proxies` ở hop 2 và ứng dụng đã khai báo đủ dải IP/CIDR của hop trước chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu website liên tục redirect giữa HTTP và HTTPS sau khi thêm reverse proxy, bạn sẽ kiểm tra những thành phần nào?"
+        knowledge: "Chẩn đoán vòng lặp chuyển hướng `ERR_TOO_MANY_REDIRECTS` (HTTP ↔ HTTPS): nguyên nhân kinh điển là Edge Proxy kết thúc TLS và chuyển tiếp bằng HTTP thường sang lớp trong (proxy nội bộ hoặc backend), khiến lớp trong thấy scheme `http` lại trả về `301/302 Redirect` sang `https://...` lặp vô tận. Kiểm tra `curl -IL`, xem Edge Proxy đã gửi `X-Forwarded-Proto: https` chưa, lớp trong đã cấu hình tin cậy `X-Forwarded-Proto` chưa và kiểm tra chế độ SSL của CDN (như Flexible vs Full SSL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu một file tải lên lớn thất bại tại proxy nhưng upload trực tiếp backend thành công, bạn sẽ điều tra giới hạn kích thước và buffering ra sao?"
+        knowledge: "Điều tra lỗi Upload thất bại tại tầng Proxy: kiểm tra mã trạng thái trả về và error log proxy — `413 Payload Too Large` chỉ rõ vượt ngưỡng `client_max_body_size` (hoặc WAF body inspection limit) ở một trong các lớp proxy; `504`/`408` khi upload chậm báo `client_body_timeout` hoặc `proxy_send_timeout` quá ngắn; hoặc hết dung lượng ổ đĩa/quyền ghi ở thư mục tạm `client_body_temp_path` khi proxy đang bật request buffering."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu reverse proxy trả HTTP 504 vào giờ cao điểm, bạn sẽ phân biệt thiếu tài nguyên proxy, nghẽn mạng và backend xử lý chậm như thế nào?"
+        knowledge: "Phân tách nguyên nhân gây `504 Gateway Timeout` giờ cao điểm: đối chiếu các mốc thời gian trong access log/metric của proxy (`upstream_connect_time`, `upstream_header_time`, `upstream_response_time`). Nếu `upstream_connect_time` tăng cao hoặc hết timeout -> nghẽn mạng, firewall hoặc backend đầy accept queue/backlog; nếu kết nối nhanh nhưng `upstream_header_time` chạm đúng ngưỡng `proxy_read_timeout` -> backend/DB xử lý chậm; nếu chính proxy cạn CPU/RAM/port trước khi gửi đi được -> thiếu tài nguyên tại proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu cache phục vụ nội dung của tài khoản này cho tài khoản khác, bạn sẽ khôi phục an toàn và sửa cache policy như thế nào?"
+        knowledge: "Ứng cứu sự cố nghiêm trọng Cross-User Cache Leak: (1) Hành động khẩn cấp ngay lập tức là tắt hoàn toàn shared cache tại proxy hoặc purge toàn bộ cache bị ảnh hưởng để ngăn rò rỉ tiếp; (2) Truy vết vì sao response cá nhân lọt vào cache (thiếu `Cache-Control: private/no-store`, cấu hình proxy ép cache bỏ qua `Authorization`/`Cookie`, hay lỗi Web Cache Deception theo đuôi URL); (3) Sửa triệt để policy tại cả backend (trả `private, no-store` cho mọi endpoint xác thực) lẫn proxy (bypass khi có cookie/auth, không bỏ qua header cache)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu backend được thay IP sau khi triển khai mà proxy vẫn gọi địa chỉ cũ, bạn sẽ kiểm tra DNS caching và service discovery ra sao?"
+        knowledge: "Xử lý Proxy bám IP Upstream cũ sau khi redeploy/autoscaling: kiểm tra xem upstream có đang cấu hình hostname tĩnh khiến proxy chỉ phân giải DNS lúc startup không; kiểm tra giá trị `valid` trong cấu hình resolver và TTL bản ghi DNS thực tế của backend; kiểm tra các kết nối HTTP keep-alive/HTTP/2 đang giữ mở trong upstream connection pool (chúng không tự đổi IP cho đến khi đóng); và kiểm tra độ trễ đồng bộ từ service discovery/Kubernetes Endpoints tới control plane của proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu kết nối WebSocket ngắt đúng một khoảng thời gian cố định, bạn sẽ kiểm tra idle timeout và connection upgrade ở những lớp nào?"
+        knowledge: "Khoanh vùng lỗi ngắt WebSocket theo chu kỳ cố định (ví dụ đúng 60s, 300s): bất kỳ hop nào trên đường đi (Cloud LB, Edge Reverse Proxy, Internal Proxy, Service Mesh Sidecar hay Backend) đóng kết nối nhàn rỗi trước tiên đều sẽ cắt đứt kênh WebSocket nếu không có khung tin trao đổi. Kiểm tra `proxy_read_timeout`/`proxy_send_timeout`/LB idle timeout ở TỪNG lớp, xác nhận header `Upgrade`/`Connection` được giữ đúng, và cấu hình cơ chế WebSocket Ping/Pong heartbeat định kỳ nhỏ hơn timeout ngắn nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đề xuất kiến trúc kết hợp forward proxy cho lưu lượng outbound và reverse proxy cho dịch vụ công khai với TLS, cache, cân bằng tải và giám sát như thế nào?"
+        knowledge: "Kiến trúc Proxy doanh nghiệp toàn diện phân tách rõ hai chiều: Chiều Inbound qua Edge LB/Anycast -> cụm Reverse Proxy HA (Envoy/Nginx đa AZ) thực hiện TLS termination (TLS 1.2/1.3, HSTS, OCSP/ACME tự động), làm sạch header `X-Forwarded-*` theo trust boundary, WAF/rate limit, caching thông minh (phân biệt `public`/`private`, cache lock, `stale-if-error`), cân bằng tải L7 least-connections/active+passive health check, và tái mã hóa mTLS xuống backend trong Private Subnet; Chiều Outbound qua cụm Forward/Egress Proxy HA với IP nguồn tĩnh, chặn đường ra trực tiếp, allowlist domain/CIDR chặt chẽ chặn RFC1918/metadata chống SSRF; toàn bộ đi kèm OpenTelemetry trace ID, JSON log che PII, metric p99/RCODE và GitOps reload không downtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []

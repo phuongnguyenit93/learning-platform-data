@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Đánh giá mô hình FaaS và Thiết kế Java Function theo Trigger"
+    questions:
+      - index: 0
+        question: "Khi một dịch vụ Java nhận lưu lượng không đều và hiện chạy trên máy ảo, bạn sẽ đánh giá thời gian thực thi, yêu cầu độ trễ, trạng thái ứng dụng, giới hạn nền tảng và chi phí như thế nào để quyết định có chuyển sang FaaS hay không?"
+        knowledge: "Đặc trưng mô hình FaaS (tính phi trạng thái, kích hoạt theo sự kiện, tự động mở rộng theo yêu cầu và scale về 0); các giới hạn kỹ thuật của FaaS (thời gian timeout tối đa, dung lượng bộ nhớ/đĩa tạm, ảnh hưởng cold start của JVM với SLA độ trễ); đánh giá cấu trúc chi phí theo lượt gọi và GB-giây so với lưu lượng nền ổn định để xác định khi nào FaaS phù hợp hơn VM hoặc container dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một Java function được gọi qua HTTP để tạo đơn hàng cần kiểm tra dữ liệu, xác thực người gọi và truy cập cơ sở dữ liệu; bạn sẽ thiết kế luồng xử lý, phản hồi lỗi và giới hạn thời gian yêu cầu ra sao để API hoạt động an toàn và dễ bảo trì?"
+        knowledge: "Kiến trúc tầng biên HTTP trigger qua API Gateway (xác thực JWT/IAM, rate limiting và kiểm tra schema đầu vào) tách khỏi tầng xử lý nghiệp vụ thuần Java trong handler; quản lý tái sử dụng kết nối cơ sở dữ liệu hoặc Data API/proxy ngoài chu kỳ invocation để tránh cạn kết nối; thiết kế chuẩn hóa mã lỗi HTTP, phân biệt lỗi client với lỗi tạm thời và đặt timeout ngắn hơn giới hạn thực thi của API Gateway/function."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi tệp ảnh mới được tải lên object storage và phát sinh sự kiện kích hoạt Java function, bạn sẽ xác định nội dung sự kiện, cách lấy tệp, giới hạn bộ nhớ và cơ chế xử lý lỗi như thế nào để xử lý được cả tệp lớn?"
+        knowledge: "Cấu trúc payload sự kiện object storage (chứa metadata như bucket, object key, event type thay vì nội dung tệp); kỹ thuật đọc/ghi luồng (streaming I/O) thay vì nạp toàn bộ tệp lớn vào heap để tránh vượt giới hạn RAM và thư mục /tmp của function; thiết kế lọc tiền tố/hậu tố chống vòng lặp kích hoạt vô hạn và cơ chế xử lý lỗi bất đồng bộ để tránh lặp lại thất bại trên tệp hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Độ tin cậy thông điệp: Retry, Idempotency và Trạng thái"
+    questions:
+      - index: 0
+        question: "Một Java function tiêu thụ thông điệp từ hàng đợi thường gặp lỗi kết nối tạm thời tới dịch vụ bên ngoài; bạn sẽ thiết kế retry, thời gian chờ, backoff và dead-letter queue như thế nào để thông điệp không bị mất hoặc gây vòng lặp lỗi?"
+        knowledge: "Ngữ nghĩa phân phối at-least-once và mối quan hệ giữa visibility timeout của hàng đợi với thời gian chạy tối đa của Java function; phân biệt lỗi tạm thời (có thể retry với exponential backoff và jitter) với lỗi nghiệp vụ cố hữu; cơ chế giới hạn số lần nhận tối đa (maxReceiveCount) để đẩy thông điệp độc (poison pill) sang Dead-Letter Queue (DLQ) và báo cáo từng phần (partial batch response)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu hệ thống gửi cùng một sự kiện thanh toán nhiều lần và có thể có nhiều function instance xử lý đồng thời, bạn sẽ bảo đảm tính idempotent bằng khóa nghiệp vụ, lưu trạng thái bền vững và thao tác nguyên tử như thế nào?"
+        knowledge: "Nguyên nhân phát sinh bản sao sự kiện trong hệ thống phân tán và khái niệm idempotency key gắn với mã giao dịch/nghiệp vụ; cơ chế lưu vết trạng thái xử lý vào kho dữ liệu bền vững bằng thao tác nguyên tử (conditional write, unique constraint hoặc giao dịch ACID) để chống race condition giữa các instance đồng thời; phân biệt trạng thái đang xử lý, đã hoàn tất và lỗi có thể thử lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một ứng dụng Java serverless cần duy trì phiên người dùng và tiến độ xử lý qua nhiều lần gọi function; bạn sẽ phân biệt dữ liệu có thể giữ tạm trong bộ nhớ với trạng thái cần lưu bên ngoài, đồng thời xử lý các cập nhật đồng thời ra sao?"
+        knowledge: "Vòng đời thực thi ngắn hạn của execution environment (có thể giữ cache cấu hình, SDK client, connection pool ngoài handler để tái dùng khi warm, nhưng không bảo đảm tồn tại giữa các lần gọi hay giữa các instance); nguyên tắc ngoại hóa phiên và trạng thái sang bộ nhớ phân tán/CSDL bên ngoài; kiểm soát xung đột ghi đồng thời bằng khóa lạc quan (optimistic locking/versioning) hoặc cập nhật nguyên tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo mật, Tối ưu Cold Start và Kiểm soát Concurrency"
+    questions:
+      - index: 0
+        question: "Khi một Java function phải đọc secret, ghi vào một bucket và gửi thông điệp sang dịch vụ khác, bạn sẽ cấu hình danh tính thực thi, quyền tối thiểu, quản lý secret và luân chuyển thông tin xác thực như thế nào?"
+        knowledge: "Cơ chế gắn danh tính thực thi (execution role/service account) riêng cho từng function thay vì nhúng khóa tĩnh vào mã nguồn hoặc biến môi trường dạng bản rõ; áp dụng quyền tối thiểu (least privilege) theo từng tài nguyên và hành động cụ thể; quy trình nạp secret động từ Secret Manager/KMS có bộ nhớ đệm kèm TTL để hỗ trợ xoay vòng secret tự động mà không cần triển khai lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một HTTP-triggered Java function có độ trễ cao ở lần gọi đầu tiên nhưng nhanh ở các lần tiếp theo; bạn sẽ đo đạc và giảm cold start liên quan đến JVM, phụ thuộc khởi tạo, cấu hình bộ nhớ và cơ chế giữ instance sẵn sàng ra sao?"
+        knowledge: "Các pha trong cold start của Java function (cấp phát sandbox, khởi động JVM, nạp class, khởi tạo DI/SDK client trước khi chạy handler); đo lường tách biệt thời gian Init với thời gian thực thi handler qua telemetry; kỹ thuật tối ưu gồm thu gọn thư viện và reflection, khởi tạo client tĩnh ngoài handler, tăng bộ nhớ để nhận thêm vCPU, hoặc dùng SnapStart/GraalVM Native Image và provisioned concurrency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong đợt mở bán, số lượng sự kiện tăng đột ngột khiến hàng nghìn function chạy song song và cơ sở dữ liệu cạn kết nối; bạn sẽ điều chỉnh giới hạn concurrency, tốc độ tiêu thụ và cơ chế backpressure như thế nào để bảo vệ hệ thống phía sau?"
+        knowledge: "Cơ chế mở rộng tức thì của FaaS và sự chênh lệch dung lượng chịu tải với hệ thống trạng thái phía sau như RDBMS; cách cấu hình giới hạn concurrency tối đa trên từng function (reserved/max concurrency), giới hạn kích thước batch và tốc độ kéo của event source mapping; áp dụng hàng đợi trung gian làm bộ đệm hấp thụ xung tải (load leveling), connection proxy và circuit breaker tạo backpressure."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Điều phối quy trình dài, Giám sát và Phân tích chi phí"
+    questions:
+      - index: 0
+        question: "Một công việc Java mất nhiều thời gian hơn giới hạn thực thi tối đa của một function và có thể lỗi giữa chừng; bạn sẽ phân rã thành các bước bất đồng bộ, lưu tiến độ và điều phối việc tiếp tục hoặc bù trừ như thế nào?"
+        knowledge: "Giới hạn thời gian thực thi của FaaS và mẫu phân rã quy trình dài thành chuỗi bước ngắn, phi trạng thái; mô hình điều phối (orchestrator dùng máy trạng thái bền vững như Step Functions/Workflows) so với vũ đạo (choreography qua sự kiện); cơ chế lưu checkpoint tiến độ, xử lý nhánh lỗi, thử lại từng bước và mẫu Saga để thực hiện giao dịch bù trừ (compensating actions)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi yêu cầu đi qua API, hàng đợi và nhiều Java function rồi thất bại không thường xuyên, bạn sẽ thiết kế correlation ID, structured logging, distributed tracing, metrics và cảnh báo như thế nào để xác định đúng bước gây lỗi?"
+        knowledge: "Kỹ thuật lan truyền ngữ cảnh (trace context và correlation ID) xuyên suốt từ HTTP header qua thuộc tính thông điệp hàng đợi tới mọi Java function bằng MDC/OpenTelemetry; xuất structured logging dạng JSON kèm request/correlation ID để truy vấn tập trung; kết hợp distributed tracing tìm điểm nghẽn hoặc lỗi rải rác và thiết lập metrics tùy chỉnh cùng cảnh báo theo tỷ lệ lỗi hoặc độ sâu DLQ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một nhóm cân nhắc chuyển tác vụ Java chạy liên tục sang FaaS nhằm giảm chi phí; bạn sẽ ước tính và kiểm chứng tổng chi phí từ số lượt gọi, thời gian chạy, bộ nhớ, concurrency, dịch vụ phụ trợ và lưu lượng mạng như thế nào trước khi quyết định?"
+        knowledge: "Công thức tính tổng chi phí sở hữu (TCO) của FaaS gồm phí theo số lượt gọi, phí GB-giây (tỷ lệ thuận với bộ nhớ cấu hình và thời gian chờ I/O), phí giữ instance ấm (provisioned concurrency) và chi phí phát sinh từ dịch vụ phụ trợ (API Gateway, hàng đợi, log ingestion, NAT/egress); phương pháp lập mô hình so sánh điểm hòa vốn theo mức tải ổn định so với container/VM và chạy thử nghiệm đối chiếu hóa đơn thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,730 @@
+quiz:
+  - groupID: 1
+    groupName: "Thu thập Metrics: Scrape, Discovery và Relabeling"
+    questions:
+      - index: 0
+        question: "Prometheus thu thập metrics từ target theo mô hình nào trong cấu hình scrape thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Target chủ động gửi từng sample vào server qua HTTP push."
+            explanation: "Đẩy dữ liệu chủ động là mô hình push (dành cho các batch job ngắn qua Pushgateway), không phải cơ chế scrape chuẩn của Prometheus server."
+          - id: B
+            answer: "Prometheus định kỳ lấy metrics từ endpoint của target."
+            explanation: "Chính xác. Prometheus hoạt động theo mô hình pull: định kỳ gửi HTTP GET tới endpoint `/metrics` của các target theo `scrape_interval`."
+          - id: C
+            answer: "Grafana định kỳ đọc trực tiếp metric từ process ứng dụng."
+            explanation: "Grafana là lớp trực quan hóa gửi truy vấn PromQL tới Prometheus datasource, không tự kết nối scrape trực tiếp tiến trình ứng dụng."
+          - id: D
+            answer: "Collector phải chuyển mọi metric thành log trước khi lưu."
+            explanation: "Prometheus thu thập và lưu trực tiếp các mẫu số đo (time series samples) vào TSDB, không chuyển đổi thành log văn bản."
+        correctAnswerId: B
+      - index: 1
+        question: "Một ứng dụng muốn Prometheus scrape metrics thường cần cung cấp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Endpoint HTTP trả metrics theo định dạng Prometheus."
+            explanation: "Chính xác. Ứng dụng (hoặc exporter đứng cạnh) cần mở một HTTP endpoint (thường là `/metrics`) xuất dữ liệu dạng văn bản Prometheus/OpenMetrics để server đọc."
+          - id: B
+            answer: "Một dashboard Grafana có quyền truy cập vào ứng dụng."
+            explanation: "Grafana dashboard đọc dữ liệu từ Prometheus sau khi đã scrape, không cấp khả năng thu thập metric cho ứng dụng."
+          - id: C
+            answer: "Một webhook để Prometheus nhận từng sự kiện runtime."
+            explanation: "Prometheus không nhận sự kiện rời rạc qua webhook; cơ chế chuẩn là pull theo định kỳ qua HTTP."
+          - id: D
+            answer: "Một file SQL chứa các giá trị metric đã tổng hợp."
+            explanation: "Prometheus dùng định dạng exposition văn bản/protobuf riêng và lưu trong TSDB, không đọc bảng hay file SQL."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong cấu hình scrape, cặp nhãn `job` và `instance` thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên metric và đơn vị đo của từng sample được lưu."
+            explanation: "Tên metric được lưu ở nhãn nội bộ `__name__` và đơn vị nằm trong phần tên metric, không phải ở nhãn `job` và `instance`."
+          - id: B
+            answer: "Tên dashboard và người sở hữu panel Grafana."
+            explanation: "Thông tin hiển thị của Grafana không được Prometheus gán làm target label khi scrape."
+          - id: C
+            answer: "Tên rule và trạng thái alert của target hiện tại."
+            explanation: "Tên alert nằm ở nhãn `alertname` khi rule kích hoạt, không phải cặp nhãn nhận diện target scrape."
+          - id: D
+            answer: "Nhóm công việc scrape và địa chỉ target được scrape."
+            explanation: "Chính xác. Prometheus tự động gắn `job` theo `job_name` trong `scrape_configs` và `instance` theo `host:port` của target cụ thể đang được scrape."
+        correctAnswerId: D
+      - index: 3
+        question: "`scrape_interval` trong một job Prometheus quy định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian tối đa Prometheus chờ một query hoàn tất."
+            explanation: "Giới hạn thời gian thực thi truy vấn PromQL do cờ `--query.timeout` kiểm soát, không phải `scrape_interval`."
+          - id: B
+            answer: "Khoảng thời gian giữa hai lần scrape target liên tiếp."
+            explanation: "Chính xác. `scrape_interval` xác định tần suất Prometheus gửi yêu cầu lấy mẫu mới từ mỗi target trong job (mặc định thường là 1m hoặc 15s–30s)."
+          - id: C
+            answer: "Thời gian lưu mỗi sample trong bộ nhớ trước khi ghi WAL."
+            explanation: "Write-Ahead Log (WAL) ghi nhận mẫu ngay trong quá trình nạp dữ liệu vào head block để đảm bảo bền vững, không đợi theo `scrape_interval`."
+          - id: D
+            answer: "Khoảng thời gian Grafana làm mới dashboard sau mỗi lần mở."
+            explanation: "Tần suất auto-refresh panel trên trình duyệt là cấu hình của Grafana, độc lập với chu kỳ thu thập dữ liệu của Prometheus."
+        correctAnswerId: B
+      - index: 4
+        question: "Giá trị `scrape_timeout` cần tuân theo ràng buộc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn dài hơn thời gian retention của TSDB."
+            explanation: "Retention kéo dài nhiều ngày hoặc nhiều tuần, trong khi timeout cho một lần HTTP scrape chỉ tính bằng giây."
+          - id: B
+            answer: "Không vượt quá `scrape_interval` của job tương ứng."
+            explanation: "Chính xác. Nếu `scrape_timeout` lớn hơn `scrape_interval`, một lần scrape chậm sẽ chồng lấn sang chu kỳ tiếp theo; Prometheus bắt buộc kiểm tra và từ chối cấu hình vi phạm."
+          - id: C
+            answer: "Phải bằng thời gian evaluation của mọi recording rule."
+            explanation: "`evaluation_interval` cho rules và `scrape_timeout` cho mỗi HTTP request tới target là hai tham số độc lập."
+          - id: D
+            answer: "Luôn ngắn hơn timeout kết nối của exporter."
+            explanation: "Nếu `scrape_timeout` quá ngắn (nhỏ hơn thời gian exporter kịp thu thập dữ liệu từ hệ thống đích), Prometheus sẽ thường xuyên ngắt kết nối và đánh dấu target lỗi."
+        correctAnswerId: B
+      - index: 5
+        question: "Metric `up` do Prometheus tạo có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bằng số sample target xuất ra trong lần scrape gần nhất."
+            explanation: "Số lượng sample mà target trả về được ghi nhận ở metric nội bộ `scrape_samples_scraped`, không phải `up`."
+          - id: B
+            answer: "Bằng số request HTTP thành công của ứng dụng được scrape."
+            explanation: "Số request nghiệp vụ của ứng dụng phải do ứng dụng tự export (ví dụ `http_requests_total`), không nằm trong `up`."
+          - id: C
+            answer: "Bằng 1 khi lần scrape gần nhất thành công, ngược lại bằng 0."
+            explanation: "Chính xác. Prometheus tự động sinh time series `up{job=..., instance=...}` cho mỗi chu kỳ scrape: giá trị `1` biểu thị lấy mẫu thành công và `0` nếu scrape thất bại hoặc timeout."
+          - id: D
+            answer: "Bằng 1 khi target được phát hiện, kể cả scrape thất bại."
+            explanation: "Khi target có trong danh sách discovery nhưng Prometheus không kết nối hoặc không scrape được, giá trị `up` sẽ là `0` chứ không phải `1`."
+        correctAnswerId: C
+      - index: 6
+        question: "Kubernetes service discovery trong Prometheus giúp thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo Service và Deployment mới cho mọi exporter."
+            explanation: "Prometheus chỉ đọc thông tin từ Kubernetes API để cập nhật danh sách scrape target chứ không tạo mới tài nguyên workload."
+          - id: B
+            answer: "Tự cài Prometheus Operator lên từng worker node."
+            explanation: "Việc cài đặt Prometheus Operator là thao tác triển khai hạ tầng (qua Helm/manifest), không phải chức năng của `kubernetes_sd_configs`."
+          - id: C
+            answer: "Tự phát hiện target từ tài nguyên Kubernetes phù hợp."
+            explanation: "Chính xác. `kubernetes_sd_configs` theo dõi API Server (Pod, Service, Endpoints/EndpointSlice, Node, Ingress) để tự động thêm, cập nhật và gỡ endpoint khi workload co giãn."
+          - id: D
+            answer: "Tự thay đổi label nghiệp vụ trong mọi HTTP request."
+            explanation: "Service discovery chỉ cung cấp danh sách target và metadata nhãn trước khi scrape, không can thiệp vào lưu lượng HTTP nghiệp vụ."
+        correctAnswerId: C
+      - index: 7
+        question: "`relabel_configs` được áp dụng chủ yếu ở giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến đổi hoặc lọc target labels trước khi scrape."
+            explanation: "Chính xác. `relabel_configs` chạy trên các nhãn metadata do service discovery trả về (như `__meta_kubernetes_*`, `__address__`) để chọn lọc target (`keep`/`drop`) và chuẩn hóa nhãn trước khi mở kết nối scrape."
+          - id: B
+            answer: "Biến đổi từng sample sau khi đã được ghi vào TSDB."
+            explanation: "Dữ liệu đã ghi vào TSDB là bất biến theo thời gian; relabeling không sửa lại dữ liệu lịch sử."
+          - id: C
+            answer: "Đổi tên dashboard và panel trong Grafana khi tải trang."
+            explanation: "Relabeling diễn ra bên trong quá trình thu thập của Prometheus server, không tác động tới giao diện Grafana."
+          - id: D
+            answer: "Nén WAL segment sau khi TSDB hoàn tất compaction."
+            explanation: "Nén WAL và compaction là thao tác quản lý lưu trữ nội bộ của TSDB, không liên quan đến `relabel_configs`."
+        correctAnswerId: A
+      - index: 8
+        question: "`metric_relabel_configs` tác động lên dữ liệu ở giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn địa chỉ IP target trước khi Prometheus mở kết nối."
+            explanation: "Chọn lọc target và chỉnh `__address__` trước khi scrape là công việc của `relabel_configs`, không phải `metric_relabel_configs`."
+          - id: B
+            answer: "Đổi nhãn của alert sau khi rule đã firing."
+            explanation: "Đổi nhãn alert khi rule kích hoạt nằm trong phần `labels` của alerting rule hoặc cấu hình Alertmanager."
+          - id: C
+            answer: "Lọc sample sau scrape, trước khi lưu TSDB."
+            explanation: "Chính xác. `metric_relabel_configs` chạy sau khi Prometheus đã kéo dữ liệu từ target thành công nhưng ngay trước bước nạp vào TSDB, thường dùng để bỏ các metric/nhãn gây cardinality cao."
+          - id: D
+            answer: "Thay đổi cấu hình discovery trước khi tìm target."
+            explanation: "`metric_relabel_configs` xử lý ở cấp từng sample metric thu về chứ không chỉnh sửa tham số của service discovery."
+        correctAnswerId: C
+      - index: 9
+        question: "Nhãn nội bộ `__address__` trong pipeline target relabeling thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ địa chỉ host và port mà Prometheus sẽ scrape."
+            explanation: "Chính xác. Trong `relabel_configs`, `__address__` chứa `host:port` của target mà Prometheus sẽ kết nối HTTP để scrape (và mặc định trở thành giá trị `instance` nếu chưa được ghi đè)."
+          - id: B
+            answer: "Chỉ tên metric mà exporter sẽ xuất trong response."
+            explanation: "Tên của từng metric là nhãn `__name__` sau khi scrape, không phải `__address__`."
+          - id: C
+            answer: "Chỉ đường dẫn file cấu hình đang được Prometheus đọc."
+            explanation: "Đường dẫn file cấu hình Prometheus truyền qua cờ `--config.file`, không gán vào `__address__`."
+          - id: D
+            answer: "Chỉ địa chỉ datasource Grafana dùng để truy vấn."
+            explanation: "Grafana datasource trỏ tới Prometheus API, độc lập với nhãn nội bộ `__address__` trong quy trình scrape target."
+        correctAnswerId: A
+      - index: 10
+        question: "Khi target tự cung cấp label trùng với label do Prometheus gán, `honor_labels` ảnh hưởng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định cách xử lý xung đột giữa target labels và server labels."
+            explanation: "Chính xác. Khi `honor_labels: true`, Prometheus giữ nguyên giá trị nhãn do target xuất ra; khi `false` (mặc định), Prometheus giữ nhãn phía server và đổi tên nhãn trùng từ target thành `exported_<label>`."
+          - id: B
+            answer: "Quyết định có giữ sample trong WAL sau khi scrape thành công."
+            explanation: "Mọi sample hợp lệ sau relabeling đều được ghi vào WAL; `honor_labels` không quyết định việc bỏ ghi WAL."
+          - id: C
+            answer: "Quyết định có xác thực TLS cho kết nối đến exporter hay không."
+            explanation: "Cấu hình xác thực TLS khi scrape nằm trong `tls_config`, không liên quan đến `honor_labels`."
+          - id: D
+            answer: "Quyết định cách Grafana hiển thị legend trong biểu đồ."
+            explanation: "Hiển thị legend do biểu mẫu template `legendFormat` trong Grafana panel kiểm soát."
+        correctAnswerId: A
+      - index: 11
+        question: "Nếu scrape vượt `sample_limit` được cấu hình cho job, hành vi nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Prometheus tự tăng giới hạn để nhận đủ sample của target."
+            explanation: "`sample_limit` là ngưỡng bảo vệ cứng chống target bùng nổ cardinality; Prometheus không tự nới giới hạn này."
+          - id: B
+            answer: "Scrape bị xem là lỗi khi số sample vượt giới hạn."
+            explanation: "Chính xác. Nếu sau bước `metric_relabel_configs` mà tổng số sample thu được từ một target vẫn vượt `sample_limit`, toàn bộ lần scrape đó bị từ chối và đánh dấu lỗi (`up == 0`)."
+          - id: C
+            answer: "TSDB tự xóa các series cũ nhất rồi nhận phần còn lại."
+            explanation: "TSDB không tự động cắt xén hay xóa các series cũ khi một target vượt `sample_limit`."
+          - id: D
+            answer: "Grafana tự giảm số panel để phù hợp số sample trả về."
+            explanation: "`sample_limit` hoạt động tại khâu thu thập của Prometheus server, không tác động tới cấu hình panel của Grafana."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Kiểu Metric và Truy vấn PromQL"
+    questions:
+      - index: 0
+        question: "Khi instrument ứng dụng bằng Prometheus client library, metric nên phản ánh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi biến cục bộ trong từng method để tránh thiếu dữ liệu."
+            explanation: "Đo từng biến cục bộ bên trong method sẽ gây chi phí hiệu năng và tạo quá nhiều metric rời rạc không mang giá trị vận hành."
+          - id: B
+            answer: "Sự kiện và trạng thái cần quan sát của ứng dụng."
+            explanation: "Chính xác. Instrumentation hiệu quả tập trung vào các tín hiệu tổng hợp có ý nghĩa vận hành như lưu lượng request, độ trễ, tỷ lệ lỗi, trạng thái hàng đợi hoặc tài nguyên hệ thống."
+          - id: C
+            answer: "Toàn bộ request body để tái tạo nghiệp vụ từ metrics."
+            explanation: "Metrics là chuỗi số đo định lượng tổng hợp, không phải nơi lưu payload văn bản hay log giao dịch chi tiết."
+          - id: D
+            answer: "Một label riêng cho mỗi người dùng và mỗi request."
+            explanation: "Gán ID người dùng hoặc ID từng request vào label gây nổ cardinality (hàng triệu chuỗi thời gian), làm sập bộ nhớ Prometheus."
+        correctAnswerId: B
+      - index: 1
+        question: "Counter trong Prometheus phù hợp nhất với loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị hiện tại có thể tăng hoặc giảm trong suốt vòng đời."
+            explanation: "Giá trị tức thời có thể vừa tăng vừa giảm (như dung lượng RAM, số kết nối mở) phải dùng kiểu `Gauge`, không phải `Counter`."
+          - id: B
+            answer: "Phân phối quan sát được chia vào các bucket theo ngưỡng."
+            explanation: "Phân loại các quan sát theo nhiều ngưỡng bucket là nhiệm vụ của `Histogram`."
+          - id: C
+            answer: "Bộ đếm sự kiện tăng dần, có thể reset khi process restart."
+            explanation: "Chính xác. `Counter` biểu thị giá trị tích lũy đơn điệu tăng (ví dụ tổng request, tổng lỗi, tổng byte gửi) và chỉ quay về 0 khi tiến trình khởi động lại."
+          - id: D
+            answer: "Giá trị quantile được tính riêng trong từng process."
+            explanation: "Giá trị quantile tính riêng trong từng process là đặc trưng của `Summary`, không phải `Counter`."
+        correctAnswerId: C
+      - index: 2
+        question: "Gauge khác Counter ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gauge biểu diễn giá trị hiện tại có thể tăng hoặc giảm."
+            explanation: "Chính xác. Khác với `Counter` chỉ tăng đơn điệu, `Gauge` đo đại lượng trạng thái tại thời điểm lấy mẫu (như nhiệt độ CPU, số goroutine/thread, dung lượng queue) và có thể tăng hoặc giảm tự do."
+          - id: B
+            answer: "Gauge chỉ tăng cho đến khi process khởi động lại."
+            explanation: "Chỉ tăng cho đến khi tiến trình khởi động lại là đặc trưng của `Counter`, không phải `Gauge`."
+          - id: C
+            answer: "Gauge lưu mọi quan sát vào bucket có biên cố định."
+            explanation: "Lưu quan sát vào các bucket có ranh giới `le` cố định là cơ chế của `Histogram`."
+          - id: D
+            answer: "Gauge chỉ biểu diễn quantile tính toán phía client."
+            explanation: "Tính toán quantile trên cửa sổ trượt phía client là đặc trưng của `Summary`, không phải `Gauge`."
+        correctAnswerId: A
+      - index: 3
+        question: "Histogram trong Prometheus thường tạo ra nhóm series nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các series `_min`, `_max` và `_median` cho quan sát."
+            explanation: "Prometheus classic histogram không xuất các chuỗi `_min`, `_max` hay `_median`."
+          - id: B
+            answer: "Các series `_rate`, `_delta` và `_reset` cho quan sát."
+            explanation: "`rate` và `delta` là các hàm truy vấn trong PromQL chứ không phải hậu tố series mặc định của Histogram."
+          - id: C
+            answer: "Các series `_bucket`, `_sum` và `_count` cho quan sát."
+            explanation: "Chính xác. Khi xuất một classic Histogram tên `<name>`, Prometheus nhận được các bộ đếm tích lũy `<name>_bucket{le=...}`, tổng giá trị `<name>_sum` và tổng số lần quan sát `<name>_count`."
+          - id: D
+            answer: "Các series `_trace`, `_span` và `_event` cho quan sát."
+            explanation: "Trace, span và event là khái niệm của distributed tracing, không phải nhóm chuỗi thời gian của Histogram."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao Summary quantile thường khó tổng hợp chính xác qua nhiều instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Summary chỉ lưu số đếm, không lưu tổng các quan sát."
+            explanation: "Thực tế Summary vẫn xuất cả chuỗi `_sum` và `_count` bên cạnh các quantile tính sẵn."
+          - id: B
+            answer: "Summary luôn có bucket giống nhau trên mọi instance."
+            explanation: "Summary truyền thống không dùng các bucket `le` để xuất phân phối như Histogram mà xuất trực tiếp các chuỗi gắn nhãn `quantile`."
+          - id: C
+            answer: "Prometheus loại bỏ mọi sample Summary trước khi lưu TSDB."
+            explanation: "Prometheus vẫn scrape và lưu trữ các sample của Summary bình thường vào TSDB."
+          - id: D
+            answer: "Quantile phía client khó gộp chính xác giữa instance."
+            explanation: "Chính xác. Vì mỗi instance tự tính sẵn các giá trị phân vị (như `quantile='0.95'`) theo mẫu cục bộ của riêng nó, về mặt thống kê ta không thể cộng hay lấy trung bình chúng trên nhiều instance mà không sai số."
+        correctAnswerId: D
+      - index: 5
+        question: "Một instant vector selector trong PromQL trả về loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ sample của mỗi series trong một khoảng thời gian dài."
+            explanation: "Tập hợp nhiều sample theo khoảng thời gian (có `[5m]`) là range vector, không phải instant vector."
+          - id: B
+            answer: "Một giá trị scalar duy nhất sau khi cộng mọi series."
+            explanation: "Một giá trị số thực đơn lẻ không nhãn là kiểu `scalar`, còn instant vector giữ tập hợp các chuỗi khớp kèm nhãn và một mẫu tại thời điểm đánh giá."
+          - id: C
+            answer: "Sample mới nhất của các series khớp selector."
+            explanation: "Chính xác. Instant vector trả về tối đa một sample (mẫu mới nhất trong cửa sổ lookback delta tính tới timestamp đánh giá) cho mỗi time series khớp với bộ chọn."
+          - id: D
+            answer: "Một ma trận các span theo quan hệ cha con giữa dịch vụ."
+            explanation: "Cây quan hệ cha con giữa các span thuộc hệ thống distributed tracing (như Jaeger/Tempo), không phải kiểu dữ liệu của PromQL."
+        correctAnswerId: C
+      - index: 6
+        question: "Biểu thức `http_requests_total[5m]` trong PromQL biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Instant vector chứa sample mới nhất trong năm phút gần nhất."
+            explanation: "Không có dấu `[5m]` mới là instant vector; việc thêm `[5m]` chọn toàn bộ các mẫu thô trong cửa sổ 5 phút chứ không chỉ mẫu mới nhất."
+          - id: B
+            answer: "Scalar là tổng request của toàn bộ hệ thống trong năm phút."
+            explanation: "Biểu thức selector kèm `[5m]` chưa thực hiện phép cộng tổng hay chuyển về scalar."
+          - id: C
+            answer: "Một histogram đã tính p95 cho request trong năm phút."
+            explanation: "Để tính p95 từ histogram cần kết hợp `rate()` trên `_bucket` và hàm `histogram_quantile()`."
+          - id: D
+            answer: "Range vector chứa sample của series trong năm phút gần nhất."
+            explanation: "Chính xác. Bộ chọn thời gian `[5m]` (range selector) biến truy vấn thành range vector, trả về tất cả các mẫu ghi được trong khoảng 5 phút tính ngược từ thời điểm đánh giá cho mỗi series."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi muốn tính tốc độ request từ Counter theo cửa sổ thời gian, hàm nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`sum()` chuyển Counter tích lũy thành tốc độ mỗi giây."
+            explanation: "`sum()` chỉ cộng giá trị hiện tại giữa các series theo chiều ngang chứ không chia theo thời gian hay xử lý counter reset."
+          - id: B
+            answer: "`rate()` ước tính tốc độ tăng trung bình mỗi giây."
+            explanation: "Chính xác. `rate(http_requests_total[5m])` tính tốc độ tăng trung bình mỗi giây của counter trên cửa sổ thời gian và tự động bù trừ nếu process restart."
+          - id: C
+            answer: "`count()` đếm số series và coi đó là request mỗi giây."
+            explanation: "`count()` chỉ đếm số lượng time series khớp điều kiện trong instant vector, hoàn toàn không đo tốc độ request."
+          - id: D
+            answer: "`label_replace()` đổi nhãn thành giá trị request mỗi giây."
+            explanation: "`label_replace()` chỉ trích xuất hoặc viết lại giá trị chuỗi của nhãn bằng regex."
+        correctAnswerId: B
+      - index: 8
+        question: "Vì sao thường áp dụng `rate()` trước khi `sum()` các Counter theo nhóm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để giữ nguyên mọi label riêng lẻ sau khi phép cộng hoàn tất."
+            explanation: "Toán tử `sum()` mặc định bỏ hết nhãn trừ khi chỉ định `by (...)`; thứ tự `rate()` trước `sum()` không nhằm mục đích giữ nguyên tất cả nhãn."
+          - id: B
+            answer: "Để chuyển các series Counter thành Gauge trước khi scrape."
+            explanation: "Biểu thức PromQL chỉ chạy khi truy vấn TSDB sau scrape, không biến đổi kiểu metric trước lúc thu thập."
+          - id: C
+            answer: "Để nhận diện reset Counter riêng từng series trước khi cộng."
+            explanation: "Chính xác. `rate()` cần thấy các lần reset về 0 trên từng series riêng lẻ; nếu `sum()` trước, một pod restart sẽ kéo tổng tụt xuống làm `rate(sum(...))` hiểu nhầm và cho kết quả sai lệch lớn."
+          - id: D
+            answer: "Để tránh Prometheus đọc timestamp của sample trong TSDB."
+            explanation: "`rate()` bắt buộc phải đọc timestamp thực của các mẫu trong range vector để chia cho khoảng thời gian."
+        correctAnswerId: C
+      - index: 9
+        question: "Với Histogram tên `request_duration_seconds`, cách tính p95 tổng hợp thường dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`quantile` trên `_sum`, nhóm theo `instance` và `job`."
+            explanation: "`_sum` chỉ lưu tổng thời gian chứ không phân loại theo ngưỡng độ trễ, và thiếu nhãn `le` không thể tính quantile chính xác từ histogram."
+          - id: B
+            answer: "`rate` trên `_count`, rồi lấy giá trị lớn nhất theo `le`."
+            explanation: "Chuỗi `_count` không có nhãn `le`, và phép lấy giá trị lớn nhất không cho ra phân vị p95."
+          - id: C
+            answer: "`histogram_quantile` dùng bucket rate, nhóm theo `le`."
+            explanation: "Chính xác. Công thức chuẩn là `histogram_quantile(0.95, sum by (le) (rate(request_duration_seconds_bucket[5m])))`, trong đó phải cộng gộp rate của các bucket và giữ lại nhãn `le`."
+          - id: D
+            answer: "`avg_over_time` trên `_bucket`, nhóm theo `status`."
+            explanation: "Nhóm theo `status` mà làm mất nhãn `le` và dùng `avg_over_time` trên counter bucket tích lũy sẽ không tính được p95."
+        correctAnswerId: C
+      - index: 10
+        question: "Có thể ước tính latency trung bình từ Histogram bằng biểu thức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tỷ lệ `rate(_count)` chia cho `rate(_sum)` tương ứng."
+            explanation: "Lấy số lượng chia cho tổng thời gian sẽ ra tốc độ thao tác trên mỗi giây thời gian CPU/xử lý chứ không phải độ trễ trung bình (giây/request)."
+          - id: B
+            answer: "Lấy trung bình các bucket rồi nhân với số instance."
+            explanation: "Số lượng mẫu trong các bucket mang tính tích lũy và có đơn vị đếm chứ không phải đại lượng thời gian để tính latency trung bình theo cách đó."
+          - id: C
+            answer: "Lấy p95 của từng instance rồi tính trung bình các p95."
+            explanation: "Trung bình của các phân vị p95 không phải latency trung bình (mean) và cũng sai về mặt thống kê."
+          - id: D
+            answer: "Tỷ lệ `rate(_sum)` chia cho `rate(_count)` tương ứng."
+            explanation: "Chính xác. Tổng thời gian xử lý chia cho tổng số request trong cùng cửa sổ (`sum(rate(..._sum[5m])) / sum(rate(..._count[5m]))`) cho ra latency trung bình chính xác."
+        correctAnswerId: D
+      - index: 11
+        question: "Trong PromQL, `sum by (job)` thực hiện phép tổng hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cộng các series và giữ lại nhãn `job` trong kết quả."
+            explanation: "Chính xác. Mệnh đề `by (job)` chỉ định phép tổng hợp `sum` gom nhóm tất cả series có cùng giá trị `job`, loại bỏ các nhãn khác và giữ lại duy nhất nhãn `job`."
+          - id: B
+            answer: "Cộng các series và loại bỏ nhãn `job` khỏi kết quả."
+            explanation: "Cộng và loại bỏ nhãn `job` trong khi giữ các nhãn khác là hành vi của `sum without (job)`, ngược với `sum by (job)`."
+          - id: C
+            answer: "Chọn series có giá trị lớn nhất cho mỗi nhãn `job`."
+            explanation: "Chọn giá trị lớn nhất theo nhóm là chức năng của `max by (job)`, không phải `sum by (job)`."
+          - id: D
+            answer: "Đếm số lần scrape thành công của từng nhãn `job`."
+            explanation: "`sum by (job)` cộng các giá trị mẫu của biểu thức đầu vào, không tự đếm số lần scrape."
+        correctAnswerId: A
+      - index: 12
+        question: "Matcher `status=~\"5..\"` trong PromQL chọn những series nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Series có nhãn status bằng chính xác chuỗi `5..`."
+            explanation: "Khớp chính xác chuỗi dùng toán tử `=`, còn `=~` thực hiện khớp theo biểu thức chính quy (regex)."
+          - id: B
+            answer: "Series có tên metric bắt đầu bằng chuỗi `status`."
+            explanation: "Matcher bên trong `{...}` đang lọc theo nhãn `status`, không phải lọc theo tên metric (`__name__`)."
+          - id: C
+            answer: "Series không có nhãn status hoặc có giá trị rỗng."
+            explanation: "Chọn series thiếu nhãn `status` hoặc giá trị rỗng dùng `status=\"\"` (hoặc `status!~\".+\"`), không phải `=~\"5..\"`."
+          - id: D
+            answer: "Series có nhãn status khớp biểu thức chính quy `5..`."
+            explanation: "Chính xác. Toán tử `=~` khớp toàn bộ giá trị nhãn theo regex (được neo đầu cuối tự động), nên `5..` khớp mọi mã trạng thái 3 ký tự bắt đầu bằng số `5` (500–599)."
+        correctAnswerId: D
+      - index: 13
+        question: "Trong phép nối vector, từ khóa `on(instance)` dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ duy nhất nhãn `instance` trong mọi metric được scrape."
+            explanation: "`on(instance)` chỉ áp dụng trong biểu thức phép toán hai ngôi PromQL lúc truy vấn, không thay đổi nhãn khi scrape vào TSDB."
+          - id: B
+            answer: "Sắp xếp kết quả theo thứ tự tên instance tăng dần."
+            explanation: "Sắp xếp giá trị kết quả trong PromQL dùng hàm `sort()` hoặc `sort_desc()`, không dùng `on(...)`."
+          - id: C
+            answer: "Lọc mọi series không có sample từ instance hiện tại."
+            explanation: "Nếu series vắng mặt thì không có trong vector; `on(instance)` xác định khóa đối sánh khi thực hiện vector matching."
+          - id: D
+            answer: "Đối sánh hai vector dựa trên giá trị nhãn `instance`."
+            explanation: "Chính xác. Mặc định phép toán hai ngôi khớp trên toàn bộ nhãn chung (trừ `__name__`); dùng `on(instance)` buộc PromQL chỉ ghép cặp các phần tử ở hai vế có cùng giá trị nhãn `instance`."
+        correctAnswerId: D
+      - index: 14
+        question: "Modifier `group_left` thường cần trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nối vector khi phía trái có nhiều series khớp một series phía phải."
+            explanation: "Chính xác. Khi thực hiện phép nối nhiều-một (many-to-one), cần khai báo `group_left` (hoặc `group_left(label_extra)`) để cho phép nhiều series bên trái cùng đối sánh với một series bên phải."
+          - id: B
+            answer: "Nối hai vector chỉ khi mỗi bên có đúng một series tổng thể."
+            explanation: "Trường hợp mỗi bên khớp tối đa một cặp nhãn duy nhất (one-to-one) không cần dùng `group_left`."
+          - id: C
+            answer: "Giữ các series bên phải và loại mọi series bên trái."
+            explanation: "`group_left` giữ lại tất cả nhãn của vế trái (vế có nhiều bản ghi hơn) trong phép nối chứ không loại bỏ vế trái."
+          - id: D
+            answer: "Gộp mọi nhãn thành một chuỗi trước khi thực hiện phép nối."
+            explanation: "Gộp nhãn thành chuỗi là chức năng của `label_join()`, không phải modifier `group_left`."
+        correctAnswerId: A
+      - index: 15
+        question: "Modifier `offset 1h` trong PromQL có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dịch timestamp của sample mới thêm một giờ về phía trước."
+            explanation: "Dịch tương lai là không hợp lệ vì chưa có dữ liệu; `offset 1h` lùi thời điểm đánh giá về quá khứ 1 giờ so với thời điểm hiện tại."
+          - id: B
+            answer: "Đánh giá selector trên dữ liệu cách hiện tại một giờ."
+            explanation: "Chính xác. `offset 1h` dịch cửa sổ truy vấn của selector lùi lại 1 giờ về quá khứ, rất hữu ích để so sánh lưu lượng hoặc tỷ lệ lỗi hiện tại với cùng thời điểm 1 giờ trước."
+          - id: C
+            answer: "Đặt chu kỳ scrape của job dài thêm một giờ."
+            explanation: "`offset` là từ khóa trong truy vấn PromQL, không làm thay đổi `scrape_interval` của cấu hình scrape."
+          - id: D
+            answer: "Trì hoãn evaluation của recording rule thêm một giờ."
+            explanation: "Độ trễ đánh giá recording rule không điều khiển qua `offset` mà chỉ định trong group `interval`."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Rules, TSDB, Cardinality và Tích hợp Grafana"
+    questions:
+      - index: 0
+        question: "Recording rule trong Prometheus thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu kết quả PromQL thành series mới để dùng lại."
+            explanation: "Chính xác. Recording rule định kỳ tính trước các biểu thức PromQL phức tạp hoặc hay dùng (như cộng gộp rate trên nhiều pod) rồi lưu thành time series mới trong TSDB để dashboard và alert truy vấn tức thì."
+          - id: B
+            answer: "Gửi thông báo trực tiếp tới người trực khi query có kết quả."
+            explanation: "Phát hiện điều kiện sự cố và đẩy cảnh báo tới Alertmanager là nhiệm vụ của alerting rule, không phải recording rule."
+          - id: C
+            answer: "Thay đổi target discovery trước khi Prometheus scrape."
+            explanation: "Biến đổi thông tin target trước khi scrape thuộc về `relabel_configs` trong `scrape_configs`."
+          - id: D
+            answer: "Xóa series có cardinality cao khỏi dữ liệu đã lưu."
+            explanation: "Recording rule tạo thêm series mới được tính trước chứ không xóa dữ liệu đã ghi; muốn loại series lúc ingest phải dùng `metric_relabel_configs`."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong alerting rule, trường `for: 5m` thường có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ điều kiện đúng liên tục năm phút mới firing."
+            explanation: "Chính xác. Khi biểu thức bắt đầu khớp, alert đi vào trạng thái `pending`; chỉ khi điều kiện tiếp tục đúng liên tục đủ 5 phút thì alert mới chuyển sang `firing` để gửi tới Alertmanager."
+          - id: B
+            answer: "Alert tự động đóng sau năm phút kể từ lúc firing."
+            explanation: "Alert chỉ resolved khi điều kiện không còn khớp (qua thêm `keep_firing_for` nếu cấu hình), không tự đóng chỉ vì đã firing được 5 phút."
+          - id: C
+            answer: "Prometheus chỉ đánh giá rule một lần mỗi năm phút."
+            explanation: "Tần suất đánh giá rule do `interval` của group (hoặc `evaluation_interval`) quy định, không phải trường `for`."
+          - id: D
+            answer: "Alert chỉ gửi notification trong năm phút đầu của ngày."
+            explanation: "`for` là khoảng thời gian xác nhận độ bền sự cố trước khi kích hoạt, không giới hạn khung giờ gửi thông báo theo ngày."
+        correctAnswerId: A
+      - index: 2
+        question: "Một rule group trong Prometheus thường đảm nhiệm việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhóm các target có cùng địa chỉ IP để scrape cùng lúc."
+            explanation: "Nhóm các target để scrape là cấu hình `job` trong `scrape_configs`, không phải rule group."
+          - id: B
+            answer: "Nhóm recording và alerting rules được đánh giá theo lịch chung."
+            explanation: "Chính xác. Một rule group gom các rule có liên quan để đánh giá tuần tự theo cùng một chu kỳ `interval` (mặc định dùng `global.evaluation_interval`)."
+          - id: C
+            answer: "Nhóm dashboard Grafana thành một thư mục có quyền riêng."
+            explanation: "Quản lý thư mục và quyền dashboard là tính năng của Grafana, độc lập với rule group của Prometheus."
+          - id: D
+            answer: "Nhóm WAL segment theo dung lượng trước khi nén TSDB."
+            explanation: "Quản lý WAL segment và compaction do engine lưu trữ TSDB thực hiện tự động, không cấu hình qua rule group."
+        correctAnswerId: B
+      - index: 3
+        question: "Prometheus nhận diện một time series duy nhất dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên job cùng timestamp của lần scrape đầu tiên."
+            explanation: "Timestamp không thuộc phần định danh series; cùng một series nhận hàng nghìn mẫu ở các timestamp khác nhau theo thời gian."
+          - id: B
+            answer: "Tên metric cùng toàn bộ tập nhãn của series."
+            explanation: "Chính xác. Danh tính của một time series được xác định duy nhất bởi tên metric (`__name__`) kết hợp với toàn bộ tập cặp khóa–giá trị nhãn (labels)."
+          - id: C
+            answer: "Tên exporter cùng địa chỉ IP của máy chủ lưu TSDB."
+            explanation: "Địa chỉ máy chủ lưu TSDB không phải nhãn định danh của chuỗi thời gian."
+          - id: D
+            answer: "Tên dashboard cùng biểu thức PromQL đang hiển thị."
+            explanation: "Time series tồn tại độc lập trong TSDB trước khi bất kỳ dashboard hay truy vấn PromQL nào đọc tới nó."
+        correctAnswerId: B
+      - index: 4
+        question: "Cardinality tăng mạnh thường gây hệ quả nào cho Prometheus?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số lần scrape vì Prometheus tự gộp mọi nhãn."
+            explanation: "Prometheus không tự gộp các nhãn riêng biệt; số lần scrape vẫn giữ nguyên nhưng mỗi lần scrape mang về nhiều chuỗi hơn."
+          - id: B
+            answer: "Tăng độ chính xác của quantile mà không tốn thêm tài nguyên."
+            explanation: "Cardinality cao tạo thêm nhiều series độc lập (ví dụ do nhãn `user_id`), làm tăng vọt tài nguyên chứ không cải thiện độ chính xác quantile."
+          - id: C
+            answer: "Tăng số series, bộ nhớ, lưu trữ và chi phí truy vấn."
+            explanation: "Chính xác. Mỗi chuỗi thời gian hoạt động đều chiếm mục trong inverted index, head block trên RAM, dung lượng đĩa TSDB/WAL và làm chậm mọi biểu thức quét nhãn."
+          - id: D
+            answer: "Giảm kích thước WAL do mỗi series có nhiều nhãn hơn."
+            explanation: "Nhiều series và nhiều nhãn hơn khiến WAL và block TSDB phình to nhanh hơn chứ không nhỏ lại."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong TSDB của Prometheus, WAL chủ yếu phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu dashboard và cấu hình datasource của Grafana."
+            explanation: "Cấu hình dashboard và datasource được lưu trong cơ sở dữ liệu nội bộ của Grafana (SQLite/PostgreSQL), không nằm trong WAL của Prometheus."
+          - id: B
+            answer: "Lưu lịch sử alert notification đã gửi đến người trực."
+            explanation: "Trạng thái thông báo và silence được quản lý bởi Alertmanager (nflog/silences), không lưu trong TSDB WAL."
+          - id: C
+            answer: "Nén toàn bộ block cũ thành một file archive duy nhất."
+            explanation: "Gộp các block TSDB theo thời gian là quá trình compaction, không phải vai trò của Write-Ahead Log."
+          - id: D
+            answer: "Ghi nhận sample mới để hỗ trợ khôi phục sau sự cố."
+            explanation: "Chính xác. Dữ liệu mới ghi vào head block trên bộ nhớ được ghi tuần tự xuống Write-Ahead Log (WAL) trên đĩa trước để có thể replay khôi phục lại trạng thái bộ nhớ nếu Prometheus crash."
+        correctAnswerId: D
+      - index: 6
+        question: "Compaction trong Prometheus TSDB thường thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa mọi sample mới hơn lần scrape gần nhất của target."
+            explanation: "Compaction không xóa dữ liệu mới hợp lệ; chỉ tiến trình retention mới xóa các block đã quá hạn lưu trữ."
+          - id: B
+            answer: "Đổi tên label để giảm số lượng series trong mỗi job."
+            explanation: "Dữ liệu TSDB không tự sửa hay đổi tên nhãn trong quá trình compaction."
+          - id: C
+            answer: "Gộp các block dữ liệu nhỏ thành block lớn hơn theo thời gian."
+            explanation: "Chính xác. Compaction hợp nhất nhiều block nhỏ (ví dụ các block 2 giờ) thành các block lớn hơn, loại bỏ dữ liệu đã đánh dấu xóa (tombstones) và tối ưu index để đọc nhanh hơn."
+          - id: D
+            answer: "Chuyển toàn bộ time series thành log dạng văn bản."
+            explanation: "TSDB nén và lưu chuỗi số đo theo định dạng nhị phân chuyên dụng (chunks và index), không chuyển thành file log văn bản."
+        correctAnswerId: C
+      - index: 7
+        question: "Retention trong Prometheus TSDB kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khoảng cách giữa các lần scrape của từng target."
+            explanation: "Khoảng cách giữa các lần lấy mẫu do `scrape_interval` kiểm soát."
+          - id: B
+            answer: "Thời gian chờ trước khi alert chuyển sang firing."
+            explanation: "Thời gian chờ trước khi firing là thuộc tính `for` trên alerting rule."
+          - id: C
+            answer: "Số lượng label tối đa được phép trên mỗi dashboard."
+            explanation: "Retention là tham số lưu trữ của Prometheus TSDB, không giới hạn cấu hình hiển thị của dashboard."
+          - id: D
+            answer: "Giới hạn thời gian hoặc dung lượng lưu dữ liệu TSDB."
+            explanation: "Chính xác. Cờ `--storage.tsdb.retention.time` (mặc định 15d) và `--storage.tsdb.retention.size` quy định ngưỡng thời gian hoặc dung lượng tối đa trước khi các block cũ bị xóa khỏi TSDB cục bộ."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi một series biến mất khỏi lần scrape mới, Prometheus biểu diễn trạng thái này ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đặt giá trị sample cuối cùng bằng 0 trong mọi truy vấn."
+            explanation: "Prometheus không tự chèn giá trị `0` cho series biến mất để tránh làm sai lệch các metric dạng gauge hay bộ đếm."
+          - id: B
+            answer: "Đánh dấu series đã biến mất bằng staleness marker."
+            explanation: "Chính xác. Khi target vẫn được scrape nhưng một series cụ thể biến mất (hoặc target bị gỡ khỏi discovery), Prometheus ghi một staleness marker (NaN đặc biệt) để truy vấn không tiếp tục trả mẫu cũ suốt 5 phút lookback."
+          - id: C
+            answer: "Xóa ngay toàn bộ block chứa series khỏi TSDB."
+            explanation: "Xóa cả block sẽ làm mất dữ liệu lịch sử của hàng loạt series khác; staleness chỉ đánh dấu kết thúc chuỗi đó tại thời điểm biến mất."
+          - id: D
+            answer: "Đổi tên series thành `stale` và tiếp tục scrape nó."
+            explanation: "Staleness marker là một giá trị NaN đặc biệt ghi vào chính series gốc, không đổi tên series thành `stale`."
+        correctAnswerId: B
+      - index: 9
+        question: "`remote_write` trong Prometheus thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận sample từ exporter thay cho cơ chế scrape thông thường."
+            explanation: "Nhận sample từ bên ngoài đẩy vào Prometheus là cơ chế `remote_write` receiver, còn cấu hình `remote_write` gửi dữ liệu đi ra ngoài."
+          - id: B
+            answer: "Đồng bộ dashboard và panel từ Prometheus sang Grafana."
+            explanation: "`remote_write` chỉ truyền tải luồng mẫu time series, không đồng bộ dashboard Grafana."
+          - id: C
+            answer: "Chuyển alert rule thành webhook gọi ngược tới exporter."
+            explanation: "Gửi thông báo webhook khi alert firing là tính năng của Alertmanager, không phải `remote_write`."
+          - id: D
+            answer: "Gửi sample đã scrape tới hệ thống lưu trữ từ xa tương thích."
+            explanation: "Chính xác. `remote_write` đọc các mẫu từ WAL và đẩy theo batch sang kho lưu trữ dài hạn/tập trung (như Thanos, Cortex, Mimir hoặc VictoriaMetrics)."
+        correctAnswerId: D
+      - index: 10
+        question: "Khi target hiển thị `DOWN` trên trang `/targets`, nên kiểm tra gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ query Grafana dashboard và tăng refresh interval."
+            explanation: "Tăng tần suất làm mới trên Grafana không sửa được lỗi kết nối giữa Prometheus server và target exporter."
+          - id: B
+            answer: "Xóa TSDB block cũ rồi khởi động lại Prometheus server."
+            explanation: "Xóa block TSDB gây mất dữ liệu lịch sử mà không giải quyết được nguyên nhân target đang `DOWN`."
+          - id: C
+            answer: "Thay toàn bộ metric labels trước khi xem lỗi scrape."
+            explanation: "Đổi tên nhãn không giúp chẩn đoán hay khắc phục lỗi HTTP/mạng khiến Prometheus không thể scrape target."
+          - id: D
+            answer: "Lỗi scrape, endpoint, đường mạng và cấu hình target."
+            explanation: "Chính xác. Cột `Error` trên trang `/targets` cho biết ngay lý do thất bại (connection refused, timeout, HTTP 404/401, lỗi TLS, vượt `sample_limit`), từ đó kiểm tra port, đường mạng, `metrics_path` và tiến trình đích."
+        correctAnswerId: D
+      - index: 11
+        question: "Grafana tích hợp Prometheus datasource chủ yếu theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi PromQL queries tới Prometheus để dựng panel và dashboard."
+            explanation: "Chính xác. Grafana kết nối tới Prometheus HTTP API (`/api/v1/query`, `/api/v1/query_range`) bằng các biểu thức PromQL để vẽ biểu đồ, bảng và bảng điều khiển theo dõi."
+          - id: B
+            answer: "Nhận push sample trực tiếp từ exporter qua giao thức scrape."
+            explanation: "Grafana không thu thập trực tiếp dữ liệu từ exporter bằng giao thức scrape của Prometheus."
+          - id: C
+            answer: "Đăng ký MBean vào JVM để Prometheus đọc dữ liệu JMX."
+            explanation: "Xuất JMX MBean sang định dạng Prometheus là việc của JMX Exporter trên JVM, không phải vai trò của Grafana."
+          - id: D
+            answer: "Thay Prometheus TSDB bằng database riêng của từng dashboard."
+            explanation: "Grafana chỉ lưu cấu hình dashboard/alert trong DB của nó và truy vấn số liệu trực tiếp từ Prometheus datasource."
+        correctAnswerId: A

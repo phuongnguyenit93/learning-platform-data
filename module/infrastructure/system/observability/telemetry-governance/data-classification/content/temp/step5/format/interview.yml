@@ -1,0 +1,1072 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng phân loại dữ liệu telemetry và quản trị rủi ro"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích những rủi ro nào khiến logs, metrics, traces và profiles cũng cần được quản trị như dữ liệu nghiệp vụ?"
+        knowledge: "Lý do telemetry (logs, metrics, traces, profiles) là tài sản dữ liệu cần quản trị ngang dữ liệu nghiệp vụ: chúng thường vô tình sao chép PII, bí mật xác thực (token/API key) và cấu trúc nội bộ vào kho lưu trữ phân tán có nhiều người truy cập hơn DB chính, dễ vi phạm GDPR/PCI-DSS và bị khai thác khi rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định mục tiêu của việc phân loại telemetry trước khi thiết kế pipeline thu thập dữ liệu ra sao?"
+        knowledge: "Mục tiêu tiên quyết của phân loại trước khi thiết kế pipeline: nhận diện sớm ranh giới tin cậy, xác định điểm nào phải lọc/che trước khi ghi đĩa hay truyền ra ngoài, thiết lập đúng mức mã hóa, quyền truy cập và thời gian lưu trữ (retention) cho từng dòng dữ liệu nhằm cân bằng giữa khả năng điều tra sự cố và tuân thủ an toàn thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt mức nhạy cảm của dữ liệu với mức độ quan trọng trong vận hành bằng những ví dụ nào?"
+        knowledge: "Phân tách hai trục độc lập: Data Sensitivity (mức nhạy cảm bảo mật như mật khẩu, số thẻ, PII—quyết định ai được xem và cách bảo vệ) với Operational Criticality (mức quan trọng vận hành như tín hiệu SLO/cảnh báo sập dịch vụ—quyết định độ sẵn sàng và ưu tiên xử lý). Một metric tổng hợp ít nhạy cảm nhưng rất quan trọng; một heap dump rất nhạy cảm nhưng chỉ dùng hiếm khi debug."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng các cấp phân loại như công khai, nội bộ, mật và hạn chế truy cập theo tiêu chí nào?"
+        knowledge: "Xây dựng thang cấp phân loại chuẩn (ví dụ: Public, Internal, Confidential/PII, Restricted/Secrets): dựa trên mức độ tổn hại pháp lý/tài chính/uy tín nếu lộ lọt, yêu cầu luật định (GDPR, HIPAA, PCI-DSS) và quy tắc xử lý bắt buộc đi kèm từng cấp (từ cho phép lưu chung đến cấm tuyệt đối thu thập hoặc buộc mã hóa/redaction)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế ma trận phân loại dựa trên loại dữ liệu, nguồn phát, đối tượng liên quan và hậu quả lộ lọt ra sao?"
+        knowledge: "Ma trận phân loại 4 chiều cho telemetry: lập bảng ánh xạ giữa Signal Type (log/metric/trace/profile), Nguồn phát (gateway, auth, payment, infra), Đối tượng dữ liệu (end-user PII, credential, internal IP, aggregate count) và Tác động rủi ro để gán nhãn phân loại cùng biện pháp kiểm soát tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định chủ sở hữu dữ liệu và người chịu trách nhiệm phê duyệt chính sách telemetry ở từng hệ thống như thế nào?"
+        knowledge: "Mô hình Data Ownership & Governance cho telemetry: phân rõ Data Owner (chủ sở hữu dịch vụ/sản phẩm chịu trách nhiệm khai báo độ nhạy cảm của dữ liệu app phát ra), Platform/Observability Custodian (vận hành pipeline thực thi kỹ thuật) và Security/Privacy Approver (phê duyệt ngoại lệ và chính sách tổng thể)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt phân loại ở cấp luồng telemetry với phân loại ở cấp từng trường dữ liệu ra sao?"
+        knowledge: "So sánh phân loại cấp Stream (toàn bộ luồng log của service thanh toán thuộc mức Confidential—dễ áp dụng RBAC/retention ở backend) với phân loại cấp Field (từng attribute cụ thể trong một event mang nhãn khác nhau—cho phép masking chính xác từng trường nhạy cảm mà vẫn giữ lại các trường kỹ thuật an toàn cho đội Dev xem)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quyết định mức phân loại cho một sự kiện chứa đồng thời thông tin công khai và dữ liệu cá nhân như thế nào?"
+        knowledge: "Nguyên tắc High-Water Mark khi phân loại hỗn hợp: nếu một bản ghi log/span chứa đồng thời thông tin công khai (HTTP method, status) và dữ liệu cá nhân (email, địa chỉ IP), toàn bộ bản ghi đó phải mang mức phân loại cao nhất trong các trường có mặt, trừ khi trường nhạy cảm đã được xóa hoặc che triệt để trước khi rời ranh giới tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định nguyên tắc kế thừa mức nhạy cảm khi nhiều nguồn telemetry được hợp nhất vào cùng một bản ghi ra sao?"
+        knowledge: "Nguyên tắc kế thừa và nâng hạng khi hợp nhất dữ liệu (Enrichment/Join): việc gắn thêm metadata nhạy cảm (như tra cứu user profile từ user ID hay ghép payload từ nhiều hop) hoặc hợp nhất nhiều nguồn vào một kho chung làm dữ liệu đầu ra thừa hưởng mức rủi ro cao nhất của các nguồn tham gia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xây dựng quy trình rà soát lại phân loại khi schema ứng dụng hoặc mục đích sử dụng dữ liệu thay đổi như thế nào?"
+        knowledge: "Quy trình rà soát phân loại liên tục (Schema & Purpose Drift): gắn kiểm tra phân loại vào quy trình thay đổi schema/API, nâng cấp thư viện instrumentation mới, thay đổi mục đích dùng lại dữ liệu (ví dụ đưa log sang hệ thống AI/BI) và lịch kiểm toán định kỳ nhằm phát hiện trường mới phát sinh chưa được gắn nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Nhận diện PII, bí mật và kỹ thuật che giấu dữ liệu nhạy cảm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn tiêu chí nào để đánh giá mức rủi ro từ khả năng nhận dạng, độ nhạy cảm và phạm vi truy cập?"
+        knowledge: "Mô hình đánh giá rủi ro 3 yếu tố: Identifiability (khả năng định danh trực tiếp hoặc gián tiếp cá nhân), Sensitivity/Impact (mức độ nghiêm trọng của thông tin như tài chính, y tế, bí mật xác thực) và Exposure/Accessibility (số lượng người dùng, công cụ bên thứ ba và thời gian lưu trữ có thể tiếp cận bản sao telemetry)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt dữ liệu cá nhân trực tiếp, định danh gián tiếp và dữ liệu có thể tái nhận dạng qua kết hợp nhiều trường ra sao?"
+        knowledge: "Phân biệt ba nhóm dữ liệu định danh: Direct Identifiers (tên đầy đủ, CCCD, email, SĐT—nhận dạng ngay một người), Indirect/Quasi-Identifiers (ngày sinh, mã bưu chính, chức danh, IP, User-Agent) và Re-identifiable Combinations (khi kết hợp vài quasi-identifier hoặc nối chéo với bảng khác đủ để chỉ đích danh một cá nhân duy nhất)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá địa chỉ IP, device ID hoặc user ID có khả năng nhận dạng cá nhân trong những ngữ cảnh nào?"
+        knowledge: "Đánh giá ngữ cảnh pháp lý và kỹ thuật cho IP, Device ID và User ID: dưới chuẩn GDPR và nhiều luật bảo mật, IP động/tĩnh của người dùng cuối, Device ID quảng cáo và User ID nội bộ đều là dữ liệu cá nhân vì có thể liên kết hành vi xuyên phiên hoặc ánh xạ ngược về tài khoản thật—chỉ khi xóa liên kết hoàn toàn và tổng hợp đủ lớn mới giảm rủi ro nhận dạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân loại email, số điện thoại và tên người dùng khi chúng xuất hiện trong log lỗi đăng nhập ra sao?"
+        knowledge: "Phân loại PII trong log lỗi đăng nhập: email, số điện thoại và username đều thuộc thông tin cá nhân/định danh cần bảo vệ (ít nhất mức Confidential/PII); để phục vụ chống brute-force mà không lưu raw PII, có thể thay bằng mã định danh giả danh (pseudonymized/keyed hash) hoặc chỉ giữ trạng thái thành công/thất bại kèm IP đã che bớt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá nguy cơ lộ dữ liệu nhạy cảm khi exception message chứa nội dung request hoặc phản hồi từ bên thứ ba như thế nào?"
+        knowledge: "Rủi ro từ Exception Message dây chuyền: lỗi từ HTTP client, parser JSON hay thư viện SQL thường in nguyên toàn bộ request/response body hoặc chuỗi SQL lỗi kèm dữ liệu người dùng và token vào `exception.message`, làm rò rỉ dữ liệu nhạy cảm bất ngờ ngay cả khi code nghiệp vụ không chủ đích log các trường đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt credential, access token, API key, session cookie và mã định danh vô hại trong telemetry như thế nào?"
+        knowledge: "Phân biệt Bí mật xác thực (Credentials/Secrets: mật khẩu, API key, Bearer/JWT access token, refresh token, session cookie, private key—có giá trị chiếm quyền truy cập trực tiếp, CẤM TUYỆT ĐỐI trong telemetry) với mã định danh kỹ thuật vô hại (như HTTP status, error code nội bộ, version build, trace ID ngẫu nhiên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng danh sách thông tin xác thực bị cấm ghi vào logs và traces theo nguyên tắc bảo mật nào?"
+        knowledge: "Nguyên tắc xây dựng Secret Blocklist trong Telemetry: cấm tuyệt đối ghi bất kỳ dữ liệu nào có thể dùng để xác thực hoặc mạo danh phiên làm việc (Authorization headers, Cookies, OTP, password, secret keys, signed URLs); đồng thời ưu tiên kiến trúc Allowlist (chỉ cho phép ghi các trường an toàn đã khai báo) hơn là chỉ dựa vào danh sách cấm dễ sót tên trường mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá rủi ro khi header Authorization hoặc Cookie bị middleware ghi vào log HTTP như thế nào?"
+        knowledge: "Mối nguy từ Middleware tự động log HTTP Headers: một cấu hình debug hoặc access log mặc định ghi toàn bộ headers sẽ biến kho log tập trung thành kho chứa mọi `Authorization: Bearer ...` và `Cookie: session=...` của toàn bộ người dùng, giúp bất kỳ ai xem được log đều có thể chiếm đoạt phiên (session hijacking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân loại query parameter của URL khi có thể chứa email, token hoặc mã khôi phục tài khoản ra sao?"
+        knowledge: "Rủi ro Query Parameters trên URL: nhiều hệ thống truyền `token`, `reset_code`, `email`, `api_key` hoặc `code` OAuth trên URL query string; nếu proxy, HTTP server hay tracer ghi nguyên URL thô (`http.url`) vào log hoặc span, toàn bộ bí mật và PII này sẽ bị lưu vĩnh viễn ở dạng văn bản thuần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra dữ liệu cá nhân bị lồng trong chuỗi JSON, stack trace hoặc thông điệp lỗi chưa có cấu trúc như thế nào?"
+        knowledge: "Phát hiện PII/Secrets lồng trong dữ liệu phi cấu trúc (Nested JSON strings, Stack traces, Free-text logs): các quy tắc khớp theo tên key (`password=*`) sẽ thất bại khi dữ liệu bị stringify nhiều lớp hoặc nằm trong chuỗi văn bản; cần kết hợp giải mã cấu trúc trước khi lọc và dùng pattern nhận diện giá trị (JWT `eyJ...`, prefix token, thẻ tín dụng Luhn, email) trên toàn bộ nội dung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định khi nào tên tài khoản, tenant hoặc tổ chức được coi là thông tin nhạy cảm trong telemetry ra sao?"
+        knowledge: "Khi nào tên tài khoản, Tenant ID hoặc tên Tổ chức trở thành thông tin nhạy cảm: trong hệ thống B2B đa thuê bao, lộ tên khách hàng doanh nghiệp kèm lưu lượng lỗi, tần suất giao dịch hoặc sự cố bảo mật có thể vi phạm hợp đồng NDA, làm lộ thông tin thương mại cạnh tranh (confidential business data) hoặc thu hẹp không gian tìm kiếm tới một cá nhân trong tổ chức nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá khả năng một trace ID hoặc request ID bị dùng để liên kết hành vi của người dùng qua nhiều hệ thống như thế nào?"
+        knowledge: "Rủi ro liên kết hành vi (Linkability / Profiling) từ Trace ID hoặc Request ID: dù bản thân UUID ngẫu nhiên không mang tên người dùng, nhưng nếu một ID được tái sử dụng qua nhiều phiên/thiết bị hoặc nối được với một sự kiện đăng nhập có ghi danh tính, kẻ có quyền đọc log đa dịch vụ có thể tái dựng toàn bộ lịch sử hoạt động của cá nhân đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt mã định danh ngẫu nhiên phục vụ tương quan kỹ thuật với mã định danh người dùng bền vững ra sao?"
+        knowledge: "Phân biệt Ephemeral Correlation ID (UUID/Trace ID ngẫu nhiên sinh mới cho mỗi giao dịch đơn lẻ—rủi ro định danh thấp nếu không gắn chặt hồ sơ người dùng lâu dài) với Persistent User Identifier (`user_id`, `account_id`, `device_uuid` cố định qua nhiều năm—thuộc dữ liệu cá nhân trực tiếp/gián tiếp đòi hỏi kiểm soát nghiêm ngặt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định điều kiện nào khiến dữ liệu đã được băm vẫn có thể bị suy ra danh tính người dùng như thế nào?"
+        knowledge: "Điều kiện khiến dữ liệu đã băm (Hashed Data) vẫn bị đảo ngược/tái nhận dạng: dùng hàm băm nhanh không có khóa bí mật (như SHA-256 thuần không salt/pepper) trên dữ liệu đầu vào có cấu trúc đoán được (email, SĐT, số CCCD, địa chỉ IPv4), cho phép kẻ tấn công dựng bảng cầu vồng (rainbow table) hoặc brute-force chỉ trong vài giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt masking, redaction, tokenization, pseudonymization và anonymization theo mục đích bảo vệ ra sao?"
+        knowledge: "Phân biệt 5 kỹ thuật bảo vệ dữ liệu: `Redaction` (xóa hẳn giá trị hoặc thay bằng `[REDACTED]`—an toàn nhất nhưng mất khả năng đối chiếu); `Masking` (che một phần ký tự như `****1234`—giữ chút ngữ cảnh nhận diện); `Pseudonymization` (thay bằng định danh giả nhất quán có thể truy ngược khi có khóa riêng); `Tokenization` (đổi sang token ngẫu nhiên tra qua vault); `Anonymization` (biến đổi không thể đảo ngược để không còn xác định được cá nhân)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ lựa chọn biện pháp xóa hẳn, thay thế hoặc rút gọn dữ liệu nhạy cảm dựa trên nhu cầu điều tra nào?"
+        knowledge: "Tiêu chí chọn Redaction hoàn toàn vs Thay thế có kiểm soát (Hashing/Masking): chọn xóa hẳn (redaction) cho bí mật xác thực (password, token, CVV—không bao giờ cần đối chiếu); chọn keyed hash (HMAC) hoặc token ổn định khi cần biết hai sự kiện lỗi có cùng thuộc một user/IP đang tấn công hay không mà không cần biết giá trị gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định khi nào chỉ ẩn một phần email hoặc số thẻ vẫn tạo nguy cơ nhận dạng người dùng ra sao?"
+        knowledge: "Rủi ro của Partial Masking (như giữ 3 ký tự đầu email `phu***@gmail.com` hoặc 6 số đầu + 4 số cuối thẻ): phần ký tự còn lại kết hợp với bối cảnh thời gian giao dịch, tên công ty hoặc domain email thường đủ để thu hẹp xuống một vài cá nhân duy nhất trong nội bộ, chưa kể có thể vi phạm quy định chuẩn hiển thị dữ liệu nhạy cảm (như PCI-DSS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ phân tích rủi ro của việc dùng hash không có khóa cho giá trị có không gian tìm kiếm nhỏ như thế nào?"
+        knowledge: "Lỗ hổng Unkeyed Hash (SHA-256 không khóa) với miền giá trị hẹp: tập hợp số điện thoại (10 chữ số ~10 tỷ), ngày sinh, mã PIN, IPv4 (~4 tỷ) hoặc mã nhân viên có không gian tìm kiếm quá nhỏ; ai biết thuật toán băm đều có thể tính trước toàn bộ bảng ánh xạ trên GPU. Giải pháp là dùng HMAC với khóa bí mật xoay vòng (pepper) lưu bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ cân nhắc dùng token ổn định để liên kết sự kiện giữa các dịch vụ mà không lưu định danh gốc như thế nào?"
+        knowledge: "Sử dụng Pseudonym Token / Keyed HMAC để giữ Correlation xuyên dịch vụ: dùng khóa bí mật nội bộ (pepper) tính `HMAC(secret_key, user_id)` tại ranh giới đầu vào để gán nhãn tương quan thống nhất xuyên suốt logs/traces, giúp điều tra chuỗi sự cố của cùng một đối tượng mà không lưu `user_id` gốc vào kho telemetry (cần quản lý luân chuyển khóa cẩn thận)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ kiểm tra liệu dữ liệu sau khi đã che hoặc giả danh hóa còn đáp ứng yêu cầu phân tích vận hành nào?"
+        knowledge: "Kiểm chứng Utility Preservation sau khi che/giả danh hóa: sau khi áp dụng redaction/masking, phải kiểm tra xem các trường kỹ thuật cốt lõi (timestamp, service, status code, error code, latency, route template, trace ID) có còn nguyên vẹn để dashboard, cảnh báo SLO và điều tra nguyên nhân gốc vẫn hoạt động hiệu quả không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ xây dựng chính sách tối thiểu hóa dữ liệu để chỉ giữ những trường thực sự cần cho điều tra sự cố ra sao?"
+        knowledge: "Nguyên tắc Data Minimization trong Telemetry: mặc định không thu thập những gì chưa chứng minh được nhu cầu vận hành rõ ràng; chỉ ghi các trường phục vụ xác định lỗi/hiệu năng/bảo mật thay vì bật dump toàn bộ đối tượng hay payload với tâm lý \"cứ lưu để đấy nhỡ sau cần\"."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ xác định cách ghi mục đích sử dụng hợp lệ cho từng nhóm telemetry và kiểm tra việc dùng lại ngoài mục đích ra sao?"
+        knowledge: "Quản trị Purpose Limitation (Giới hạn mục đích sử dụng): ghi rõ mục đích hợp lệ của từng luồng telemetry trong catalog (ví dụ: debug sự cố, phát hiện gian lận, tính SLO), ngăn chặn việc tái sử dụng dữ liệu thu thập cho mục đích khác (như huấn luyện mô hình ML hay phân tích marketing) khi chưa được đánh giá và phê duyệt lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân loại và bảo vệ dữ liệu nhạy cảm trong Logs"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân loại thông tin cấu hình hạ tầng như tên host, địa chỉ nội bộ và đường dẫn filesystem trong log như thế nào?"
+        knowledge: "Phân loại thông tin hạ tầng trong Log (Internal hostnames, private IPs, file paths, container IDs): tuy không phải PII người dùng nhưng thuộc mức `Internal` / `Confidential` về mặt an ninh hệ thống vì giúp kẻ tấn công lập bản đồ mạng nội bộ (reconnaissance); cần hạn chế chia sẻ ra ngoài tổ chức và phân quyền xem nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá rủi ro khi stack trace làm lộ cấu trúc package, đường dẫn mã nguồn hoặc chi tiết hệ thống nội bộ ra sao?"
+        knowledge: "Đánh giá rủi ro từ Stack Trace: stack trace trong log nội bộ rất cần cho kỹ sư sửa bug nên thường ở mức `Internal` (cấm tuyệt đối trả về trong HTTP response cho người dùng cuối); tuy nhiên cần kiểm tra để tham số hàm hoặc message ngoại lệ lồng bên trong stack trace không kéo theo bí mật hay PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt dữ liệu lỗi kỹ thuật với dữ liệu nghiệp vụ nhạy cảm có thể xuất hiện trong cùng thông báo như thế nào?"
+        knowledge: "Tách biệt Technical Error Context và Sensitive Business Payload: khi log lỗi xử lý đơn hàng hoặc thanh toán, chỉ ghi mã lỗi kỹ thuật, trạng thái bước xử lý, loại exception và ID kỹ thuật; loại bỏ nội dung giỏ hàng, tên khách hàng, số tài khoản hoặc chi tiết phản hồi chứa PII ra khỏi thông điệp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế một danh mục trường được phép thu thập và trường bị cấm cho log request/response ra sao?"
+        knowledge: "Thiết kế Allowlist / Denylist cho HTTP Request/Response Logs: xây dựng chuẩn log ghi các trường cho phép (`method`, `route_template`, `status`, `duration_ms`, `bytes`, `trace_id`, `user_agent` rút gọn), cấm tuyệt đối các header nhạy cảm (`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`), query params nhạy cảm và mặc định không log body."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đặt điều kiện, người phê duyệt và giới hạn thời gian nào cho ngoại lệ thu thập một trường nhạy cảm để điều tra sự cố?"
+        knowledge: "Quy trình quản trị Ngoại lệ thu thập dữ liệu nhạy cảm (Break-glass / Exception Governance): chỉ cấp ngoại lệ khi không còn cách chẩn đoán khác, yêu cầu phiếu mô tả rõ phạm vi hẹp (1 service/endpoint cụ thể), có chữ ký phê duyệt của Data Owner + Security, giới hạn quyền xem riêng và ấn định ngày hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế cơ chế hết hạn tự động cho quyền ngoại lệ thu thập dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Cơ chế tự động hết hạn (Time-bound Auto-expiration) cho Ngoại lệ: gắn TTL vào cấu hình feature flag/log level/collector rule (hoặc kiểm tra tự động qua CI/bot hàng ngày tự tạo PR thu hồi cấu hình ngoại lệ sau 24h-72h) để tránh tình trạng \"mở tạm debug rồi quên đóng mãi mãi\" trong production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá nguy cơ dữ liệu nhạy cảm bị sao chép sang log gỡ lỗi khi bật DEBUG trong production ra sao?"
+        knowledge: "Nguy cơ bật log mức `DEBUG`/`TRACE` trong Production: ngoài việc làm quá tải CPU/đĩa và mạng, chế độ `DEBUG` của các framework (Spring HTTP wire logging, Hibernate SQL parameter binding, HTTP client dump) thường in toàn bộ raw headers, payload JSON, SQL literal và token ra log; phải khóa cứng mức log mặc định ở `INFO`/`WARN` và kiểm soát nghiêm ngặt việc đổi mức log động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lập quy trình kiểm kê các nguồn telemetry chưa được quản lý do thư viện hoặc agent tự động phát sinh như thế nào?"
+        knowledge: "Kiểm kê Telemetry ẩn (Shadow Telemetry Discovery): thường xuyên rà soát danh sách trường mới trong kho log (schema diff), quét cấu hình các agent/SDK bên thứ ba được cài mặc định và kiểm tra log trong môi trường staging trước khi nâng cấp thư viện để phát hiện nguồn tự sinh dữ liệu chưa qua phân loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân loại structured logs và unstructured logs khác nhau về khả năng phát hiện trường nhạy cảm ra sao?"
+        knowledge: "So sánh Structured Logs (JSON) và Unstructured Logs (Plain text) dưới góc độ bảo vệ dữ liệu: Structured logs cho phép viết quy tắc chính xác 100% theo tên field (`drop` hoặc `redact` key `password`, `email`), ít dương tính giả/âm tính giả hơn hẳn so với việc phải chạy regex nặng nề và dễ sót trên văn bản tự do."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định các trường bắt buộc của một log bảo mật mà không cần ghi nguyên nội dung người dùng gửi lên như thế nào?"
+        knowledge: "Thiết kế Security Audit Log tối giản mà đủ bằng chứng: ghi rõ Ai (pseudonymized actor ID hoặc service account), Làm gì (action/event type), Đối tượng nào (resource ID/type), Khi nào (UTC timestamp), Từ đâu (source IP/user-agent), và Kết quả (allow/deny/reason code) mà không cần dump toàn bộ nội dung form người dùng gửi lên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế mẫu log HTTP chỉ ghi route template thay vì URL đầy đủ để tránh lộ ID và query parameter ra sao?"
+        knowledge: "Chuẩn hóa URL ghi trong Log HTTP: dùng `route_template` (như `/api/v1/users/{id}/reset-password`) thay cho `raw_path` hoặc `full_url`, hoặc tách riêng path đã bỏ query string và chạy bộ lọc allowlist chỉ giữ các query param không nhạy cảm (như `page`, `limit`, `sort`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ cân nhắc có nên ghi request body hoặc response body khi điều tra lỗi API dựa trên những tiêu chí nào?"
+        knowledge: "Tiêu chí nghiêm ngặt khi cân nhắc log Request/Response Body: chỉ bật khi điều tra lỗi tích hợp đối tác không thể tái hiện ở staging, giới hạn theo tỷ lệ mẫu nhỏ hoặc điều kiện lỗi cụ thể, chỉ áp dụng cho endpoint không chứa dữ liệu xác thực/PCI, bắt buộc chạy qua bộ lọc redaction các trường nhạy cảm trước khi ghi và đặt retention cực ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định cách loại bỏ dữ liệu nhạy cảm trước khi serialize một object nghiệp vụ thành log như thế nào?"
+        knowledge: "Chặn lộ dữ liệu ngay tại lớp Serialization Object trong Java/Code: không dùng `toString()` hay JSON serializer mặc định trên Entity/DTO chứa thông tin nhạy cảm; sử dụng annotation/serializer chuyên dụng (`@JsonIgnore`, `@ToString.Exclude`, custom masking serializer hoặc wrapper kiểu `SecretString` tự in `***`) để đảm bảo an toàn từ gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xử lý log chứa dữ liệu nhiều dòng hoặc JSON lồng nhau để quy tắc phát hiện PII không bị bỏ sót ra sao?"
+        knowledge: "Xử lý Multiline và Nested JSON để không lọt PII: phải gộp multiline (như stack trace) thành một sự kiện hoàn chỉnh VÀ giải mã cấu trúc JSON lồng sâu trước khi áp dụng bộ lọc trường; nếu chỉ quét regex đơn giản ở bề mặt hoặc lọc từng dòng rời rạc, trường nhạy cảm nằm ở nhánh con hoặc dòng sau sẽ lọt qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt việc xóa trường nhạy cảm ở ứng dụng với việc lọc tại agent hoặc collector về độ an toàn như thế nào?"
+        knowledge: "So sánh Redaction ở Ứng dụng vs ở Agent/Collector (Defense-in-Depth): làm ở ứng dụng ngăn dữ liệu nhạy cảm chạm tới stdout/đĩa cục bộ và đường truyền ngay từ đầu (an toàn nhất); làm ở Agent/Collector đóng vai trò lớp bảo vệ tập trung thứ hai bắt các trường lọt từ thư viện bên thứ ba mà không cần sửa từng service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phát hiện secrets lộ trong log từ thư viện bên thứ ba dù mã ứng dụng không trực tiếp ghi các trường đó như thế nào?"
+        knowledge: "Phát hiện bí mật rò rỉ từ thư viện bên thứ ba (Third-party Library Leaks): tích hợp bước quét secret/PII tự động trên bộ log sinh ra từ integration test trong CI, bật kiểm tra mẫu dữ liệu nhạy cảm (JWT, AWS/Cloud keys, Bearer, card pattern) tại Collector trên môi trường staging và giới hạn cấp log cho các package thư viện ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định trường hợp nào log truy vấn cơ sở dữ liệu có thể chứa thông tin cá nhân trong tham số hoặc SQL literal?"
+        knowledge: "Rủi ro PII trong Database Query Logs: câu lệnh SQL có tham số hoặc log slow-query (`SHOW FULL PROCESSLIST`, PostgreSQL `log_statement`, Hibernate `trace` bind params) thường chứa thẳng email, tên, mật khẩu băm hoặc số điện thoại ở phần literal/bind parameters; cần bật parameterized SQL logging (ẩn giá trị tham số hoặc chỉ log SQL template)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế cách log lỗi xác thực mà không ghi mật khẩu, token hoặc câu trả lời bảo mật của người dùng ra sao?"
+        knowledge: "Thiết kế Log cho luồng Xác thực (Authentication/Login): chỉ ghi loại sự kiện (`login_attempt`), kết quả (`success`/`invalid_credentials`/`locked`), mã lý do và tài khoản đã giả danh hóa/rút gọn; tuyệt đối không ghi mật khẩu nhập sai, mã OTP, câu trả lời bảo mật, refresh token hay chuỗi session cookie."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ bảo vệ log liên quan đến thanh toán khi cần giữ mã lỗi và trạng thái giao dịch nhưng không được lộ dữ liệu thẻ như thế nào?"
+        knowledge: "Bảo vệ Log Thanh toán theo chuẩn PCI-DSS: cho phép lưu mã giao dịch (`transaction_id`), nhà cung cấp, số tiền, mã lỗi ngân hàng và tối đa 4 số cuối (last4) nếu cần thiết; cấm tuyệt đối lưu toàn bộ số thẻ (PAN), mã bảo mật CVV/CVC, dữ liệu dải từ hay mã PIN trong bất kỳ log/trace nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ phân loại access log tại reverse proxy khác với application log khi chúng chứa các trường nhận dạng khác nhau ra sao?"
+        knowledge: "Phân biệt rủi ro giữa Proxy Access Log và Application Log: Proxy log thường chứa IP nguồn thật của client, User-Agent, HTTP path + query string đầy đủ và đôi khi header tham chiếu (`Referer`); Application log ít thông tin mạng hơn nhưng dễ chứa DTO nghiệp vụ, exception stack trace và SQL/API payload—do đó cả hai đều cần bộ quy tắc lọc riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ xác định nguy cơ log infrastructure chứa private key hoặc mật khẩu khi một lệnh triển khai thất bại như thế nào?"
+        knowledge: "Rủi ro lộ Secret trong Infrastructure / Deployment Logs (CI/CD, Ansible, Terraform, Kubernetes events): khi lệnh CLI/script cấu hình thất bại, công cụ thường in nguyên câu lệnh chứa biến môi trường, `--password=...`, kubeconfig hoặc file YAML secret ra stderr; cần truyền secret qua file/stdin thay vì tham số dòng lệnh và bật secret masking trên CI runner."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ truy vết các bản sao log từ container stdout qua node agent để xác định dữ liệu nào đã được lưu trước khi redaction ra sao?"
+        knowledge: "Truy vết bản sao tồn dư trên đường ống Container Log: ngay cả khi Agent/Collector che dữ liệu trước khi gửi về trung tâm, log nguyên bản từ `stdout/stderr` của container vẫn được kubelet/containerd ghi tạm xuống đĩa node (`/var/log/pods/...`) cho đến khi bị logrotate xóa; do đó phải siết quyền truy cập file log trên host và ưu tiên che từ trong ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân loại và bảo vệ dữ liệu trong Metrics, Traces và Profiles"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định nhãn metrics nào có nguy cơ lộ PII dù bản thân giá trị đo chỉ là số đếm như thế nào?"
+        knowledge: "Nguy cơ lộ PII trong Metrics dù giá trị là số thuần túy: toàn bộ rủi ro nằm ở `Metric Labels` (nhãn/tag) mang giá trị nhận dạng cá nhân (như `email`, `username`, `client_ip`, `url` chứa ID) hoặc khi tên metric/label kết hợp với số đếm cho phép suy luận hành vi của một thực thể cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao gắn email, user ID hoặc token làm metric label vừa gây rủi ro riêng tư vừa tăng cardinality ra sao?"
+        knowledge: "Tác động kép của việc gắn `email`/`user_id`/`token` vào Metric Label: về bảo mật, biến TSDB (vốn thường ít kiểm soát quyền chặt như DB chính) thành nơi lưu trữ danh sách người dùng và token hoạt động; về hiệu năng, tạo ra hàng triệu time series (unbounded cardinality explosion) gây OOMKill cho Prometheus/backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn nhãn route template, HTTP method và status để thay thế nhãn URL hoặc ID động như thế nào?"
+        knowledge: "Chuẩn hóa nhãn HTTP Metrics để vừa an toàn vừa tối ưu Cardinality: dùng `route_template` (`/users/{id}`), `http_method`, `http_status_class` (`2xx`/`4xx`/`5xx`) hoặc status code cụ thể thay cho URL thô và tham số động, bảo vệ hoàn toàn dữ liệu người dùng trong query string/path."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định khi nào nhãn tenant hoặc customer cần được phân nhóm thay vì giữ nguyên mã định danh ra sao?"
+        knowledge: "Xử lý nhãn `tenant`/`customer` trong Metrics: nếu chỉ có vài chục tenant doanh nghiệp và được phép xem nội bộ theo hợp đồng, có thể giữ (kèm kiểm soát quyền dashboard); nếu có hàng nghìn+ người dùng/khách hàng nhỏ lẻ hoặc nhạy cảm cạnh tranh, hãy gom theo phân khúc/gói dịch vụ (`tier=\"enterprise\"|\"free\"`) hoặc dùng top-N/hash nhóm thay vì gắn mã khách hàng thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá nguy cơ tổng hợp metric theo nhóm quá nhỏ khiến có thể suy ra hành vi của một người dùng như thế nào?"
+        knowledge: "Nguy cơ Tái nhận dạng từ Nhóm nhỏ (Small-Cell / Aggregation Inference Attack): ngay cả khi không gắn tên người dùng vào metric, nếu một bộ lọc kết hợp (như `region + enterprise_tier + feature_x`) chỉ có 1 hoặc 2 người dùng hoạt động, số liệu đếm có thể suy ra chính xác hành vi của cá nhân/khách hàng đó (cần ngưỡng k-anonymity hoặc phân tách quyền xem)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế chính sách giới hạn số giá trị của nhãn metrics để đồng thời quản trị bảo mật và hiệu năng ra sao?"
+        knowledge: "Chính sách giới hạn Cardinality phục vụ kép Bảo mật và Hiệu năng: áp dụng hạn mức tối đa số giá trị duy nhất cho mỗi nhãn (`maximumAllowableTags` trong Micrometer, `label_limit`/`sample_limit` trong Prometheus), tự động loại bỏ hoặc gộp về nhãn `other` khi phát hiện giá trị lạ, giúp chặn đứng cả sự cố tràn RAM lẫn rò rỉ dữ liệu động bất ngờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt việc loại bỏ metric không cần thiết với việc giữ metric nhưng chuẩn hóa nhãn nguy hiểm như thế nào?"
+        knowledge: "So sánh Drop toàn bộ Metric vs Chuẩn hóa/Drop riêng Nhãn nguy hiểm: nếu metric đo tín hiệu SLO quan trọng (như độ trễ API), tuyệt đối không xóa cả metric mà hãy giữ metric và chuẩn hóa hoặc drop nhãn chứa PII/URL thô (dùng `MeterFilter` hoặc `metric_relabel_configs`); chỉ xóa hẳn metric khi nó hoàn toàn vô dụng hoặc thiết kế sai bản chất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra khả năng metric còn dữ liệu nhạy cảm trong tên series hoặc exemplars sau khi đã xóa các nhãn rõ ràng ra sao?"
+        knowledge: "Kiểm tra điểm mù trong Tên Series và Exemplars: ngoài nhãn chính thông thường, kiểm tra xem tên metric có bị ghép động từ input không, và kiểm tra `Exemplars` (mẫu trace ID gắn kèm histogram bucket của Prometheus/OpenMetrics) xem có vô tình mang theo thuộc tính nhạy cảm từ span/trace không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá trace attributes có thể chứa PII từ HTTP headers, URL hoặc thông tin người dùng như thế nào?"
+        knowledge: "Nguồn rò rỉ PII phổ biến trong Span Attributes của Tracing: thư viện auto-instrumentation (OpenTelemetry SDK HTTP/gRPC/Servlet) nếu cấu hình quá rộng có thể tự động ghi `http.url` (kèm query token), `http.request.header.*`, `enduser.id`, `net.peer.ip`, hoặc nội dung message lỗi vào span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế danh sách các span attributes được phép ghi theo semantic conventions và nhu cầu điều tra ra sao?"
+        knowledge: "Thiết kế Allowlist Span Attributes theo OpenTelemetry Semantic Conventions: chỉ cho phép ghi các thuộc tính chuẩn đã duyệt (`http.request.method`, `http.route`, `http.response.status_code`, `rpc.method`, `db.system`, `server.address`), tắt tính năng thu thập header tự động trừ danh sách an toàn cố định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xử lý trường hợp tracing tự động thu thập query string hoặc database statement chứa dữ liệu cá nhân như thế nào?"
+        knowledge: "Kiểm soát Query String và Database Statement trong Tracing: tắt ghi full query string hoặc thay các giá trị trong `url.query` bằng `?key=[REDACTED]`; với database span (`db.statement`), bật cơ chế SQL sanitization/obfuscation của OTel instrumentation để tự động biến `WHERE email = 'a@b.com'` thành `WHERE email = ?`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt dữ liệu trong span events, attributes, status message và baggage khi xây dựng quy tắc phân loại ra sao?"
+        knowledge: "Phân loại 4 thành phần chứa dữ liệu trong một Trace: `Span Attributes` (cặp key-value chính của thao tác—dễ kiểm soát nhất theo schema), `Span Events` (log sự kiện/exception gắn vào span—dễ lọt stack trace/payload), `Status Message` (mô tả lỗi tự do—cần lọc nội dung nhạy cảm) và `Baggage` (key-value truyền xuyên mạng qua HTTP header)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích vì sao baggage cần được kiểm soát nghiêm ngặt khi được truyền qua nhiều dịch vụ và ranh giới tin cậy như thế nào?"
+        knowledge: "Rủi ro đặc biệt của `OpenTelemetry Baggage`: baggage được truyền thẳng trong HTTP headers (`baggage: ...`) đi qua tất cả các dịch vụ hạ nguồn và thậm chí đi ra ngoài ranh giới dịch vụ bên thứ ba; đưa PII hay secret vào baggage vừa làm lộ dữ liệu ra mạng/proxy/log bên ngoài, vừa có nguy cơ bị client giả mạo từ biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ lựa chọn cách truyền correlation ID thay cho dữ liệu người dùng trong trace context như thế nào?"
+        knowledge: "Thay thế dữ liệu người dùng trong Trace Context bằng Correlation ID trung tính: không truyền `user_email` hay `account_name` trong baggage/trace headers; chỉ truyền `traceparent` (W3C Trace Context) và mã tương quan kỹ thuật trung tính (như `correlation_id` hoặc `user_pseudonym_id` đã băm có khóa ở ranh giới nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phát hiện một service vô tình đưa access token vào span attribute thông qua instrumentation tự động ra sao?"
+        knowledge: "Phát hiện rò rỉ Access Token từ Auto-instrumentation: thường xuyên kiểm tra mẫu raw trace trên staging (và dùng span processor/quét regex tìm `Bearer `, `eyJ`, `api_key`) sau mỗi lần nâng cấp OTel Java Agent/SDK, đặc biệt khi bật các tính năng capture HTTP headers hoặc gRPC metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ cân nhắc việc ghi database query template thay cho câu SQL chứa tham số thực khi cần phân tích performance như thế nào?"
+        knowledge: "Đánh đổi giữa SQL Parameterized Template và Raw SQL Literal trong Tracing: SQL template (`SELECT * FROM orders WHERE user_id = ?`) giải quyết 95% nhu cầu tìm query chậm/N+1 mà an toàn tuyệt đối về PII; khi cần tìm hiểu data skew theo một giá trị cụ thể, dùng thông số độ dài/tính chất tổng quát (như số lượng phần tử `IN` hoặc kích thước kết quả) thay vì giá trị thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân loại trace liên kết nhiều bước giao dịch khi từng span riêng lẻ không chứa PII nhưng toàn bộ trace tiết lộ hành vi người dùng ra sao?"
+        knowledge: "Rủi ro tổng hợp ở cấp độ Toàn bộ Trace (Mosaic Effect): từng span đơn lẻ có thể không chứa tên người dùng, nhưng một trace hoàn chỉnh liên kết hành trình từ cổng thanh toán, kho hàng đến đối tác vận chuyển kèm địa điểm/thời gian/mặt hàng cụ thể có thể tiết lộ hoạt động nhạy cảm; do đó trace cần xếp hạng nhạy cảm cao hơn metric tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ đánh giá nguy cơ liên kết logs và traces làm tăng khả năng tái nhận dạng dữ liệu đã được giả danh hóa như thế nào?"
+        knowledge: "Nguy cơ tái nhận dạng khi liên kết Logs và Traces (`trace_id` Join Attack): nếu hệ thống Trace đã giả danh hóa nhưng lại dùng chung `trace_id` với một luồng Log ít bảo vệ hơn vẫn còn lưu email/IP thật, kẻ có quyền đọc cả hai kho có thể join bằng `trace_id` để khôi phục toàn bộ danh tính trong trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ xác định khi nào phải tách quyền xem trace chi tiết khỏi quyền xem metric tổng hợp ra sao?"
+        knowledge: "Phân tách quyền truy cập giữa Aggregate Metrics và Detailed Traces: mọi kỹ sư có thể xem dashboard metric tổng quan (tốc độ, p99, tỷ lệ lỗi) vì tính ẩn danh cao; quyền truy vấn chi tiết từng trace/span (vốn chứa đường đi giao dịch, thông số query và ngữ cảnh người dùng) chỉ cấp theo phạm vi service/team sở hữu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định thông tin nhạy cảm nào có thể xuất hiện trong CPU profile qua tên hàm, đường dẫn và metadata ra sao?"
+        knowledge: "Dữ liệu nhạy cảm trong CPU Profile (Continuous Profiling): mặc dù CPU profile chủ yếu lấy mẫu call stack (tên class, tên hàm, số dòng, đường dẫn file mã nguồn), nó có thể tiết lộ tên module/thuật toán độc quyền nội bộ, cấu trúc bảo mật ứng dụng hoặc tham số nhãn (pprof labels nếu dev tự gắn `user_id`/`tenant` vào profile label)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ phân biệt rủi ro của CPU profile, heap profile và allocation profile khi dữ liệu bộ nhớ có thể chứa object nghiệp vụ như thế nào?"
+        knowledge: "Phân cấp rủi ro giữa các loại Profile: CPU Profile rủi ro thấp-trung bình (chủ yếu cấu trúc code và stack); Allocation Profile có thể chứa tên class và stack khởi tạo; Heap Profile / Heap Dump rủi ro CỰC CAO (Restricted) vì chụp lại nội dung thực sự nằm trong RAM gồm object nghiệp vụ, PII, mật khẩu và session token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ đánh giá nguy cơ heap dump hoặc memory snapshot làm lộ password, token và nội dung người dùng như thế nào?"
+        knowledge: "Mối nguy đặc biệt của Heap Dump / Memory Snapshot: khi ứng dụng gặp `OutOfMemoryError` (`-XX:+HeapDumpOnOutOfMemoryError`) hoặc kỹ sư chụp dump thủ công để tìm memory leak, file `.hprof` chứa toàn bộ chuỗi String, mảng byte, JSON request, key mã hóa và token đang xử lý trong RAM—bắt buộc phân loại ở mức tối mật (Restricted)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ xây dựng mức phân loại mặc định cho profile chưa được kiểm tra nội dung theo nguyên tắc thận trọng ra sao?"
+        knowledge: "Nguyên tắc phân loại thận trọng (Fail-safe Default) cho Profile chưa kiểm tra: coi mọi profile thô (đặc biệt heap dump/memory profile và profile có custom labels) ở mức ít nhất là `Confidential` hoặc `Restricted` theo mặc định cho đến khi xác minh được công cụ thu chỉ lấy symbol stack an toàn và không mang pprof labels chứa PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ bảo vệ quá trình thu, tải xuống và chia sẻ profile khi cần hỗ trợ điều tra hiệu năng như thế nào?"
+        knowledge: "Bảo vệ vòng đời thu và chia sẻ Profile hiệu năng: không mở endpoint profiling (`/debug/pprof`, `/actuator/heapdump`) ra mạng public; yêu cầu phê duyệt kép và ghi audit log khi tạo/tải heap dump, truyền qua kênh mã hóa, lưu tạm ở vùng mã hóa có thời hạn xóa tự động cực ngắn và cấm đính kèm file dump thô lên ticket/chat chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ xác định khi nào tên function hoặc package trong profile thuộc thông tin nội bộ cần hạn chế chia sẻ ra sao?"
+        knowledge: "Giới hạn chia sẻ thông tin Symbol/Package nội bộ: đối với tổ chức có mã nguồn đóng hoặc yêu cầu bảo vệ sở hữu trí tuệ/an ninh, tên hàm, đường dẫn mã nguồn và kiến trúc module trong CPU profile không được đưa cho đối tác ngoài hoặc gửi lên dịch vụ cloud chưa ký NDA/DPA (cần xem xét obfuscation hoặc chính sách nhà cung cấp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ phân biệt thời gian lưu profiles với metrics tổng hợp dựa trên mức nhạy cảm và mục đích sử dụng như thế nào?"
+        knowledge: "Khác biệt Retention giữa Profiles và Aggregate Metrics: Aggregate Metrics gần như không chứa PII và rất nhẹ nên có thể giữ 1-2 năm để hoạch định công suất; Profiles (đặc biệt allocation/heap snapshots hoặc continuous profiles gắn tag chi tiết) dung lượng lớn và rủi ro rò rỉ cao hơn nên chỉ giữ ngắn hạn (7-30 ngày) hoặc xóa ngay sau khi điều tra xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xây dựng bộ nhãn phân loại thống nhất và quản trị metadata"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng danh mục phân loại chung để các hệ thống logs, metrics, traces và profiles không dùng tên mức nhạy cảm mâu thuẫn ra sao?"
+        knowledge: "Thiết kế Taxonomy phân loại thống nhất (Unified Classification Taxonomy): chuẩn hóa một bộ định danh cấp độ duy nhất (ví dụ `data.classification`: `public`, `internal`, `confidential`, `restricted` kèm thẻ loại dữ liệu `data.category`: `pii`, `secret`, `pci`, `infra`) áp dụng đồng bộ cho cả 4 loại signal (logs, metrics, traces, profiles) trên mọi backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế nhãn classification cho telemetry mà không giả định mọi backend đều hỗ trợ cùng một cơ chế metadata như thế nào?"
+        knowledge: "Tính khả chuyển của nhãn phân loại qua nhiều Backend khác nhau: vì Prometheus không nên gắn nhãn phân loại dài dòng vào từng time series (tăng cardinality), còn Elastic/Jaeger/OTLP lưu được attribute; cần tách giữa metadata phân loại cấp nguồn/luồng (trong catalog/routing) và nhãn gắn trực tiếp trên sự kiện (ở log/span attribute hoặc tên index/tenant)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn nơi lưu metadata phân loại ở schema registry, policy catalog hay telemetry attributes theo yêu cầu nào?"
+        knowledge: "Lựa chọn nơi lưu Metadata phân loại: `Schema Registry / Data Catalog` (lưu chuẩn schema toàn công ty để review và sinh rule tự động trong CI); `Policy Catalog` (GitOps repository chứa luật redaction/routing tập trung); `Telemetry Attributes` (gắn thẻ thực thi trực tiếp lên envelope/resource khi đi qua Collector để định tuyến động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cách đánh dấu field chứa dữ liệu cá nhân và field chứa bí mật trong quy tắc schema như thế nào?"
+        knowledge: "Đánh dấu trường nhạy cảm trong Schema Specification: mở rộng định nghĩa schema (Protobuf/OpenAPI/JSON Schema/OTel Weaver) bằng custom annotations/extensions (ví dụ `sensitivity: pii`, `handling: redact | hash | allow`) để máy móc đọc được ngay từ bước thiết kế và tự động sinh cấu hình lọc cho SDK/Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức mapping từ tên field khác nhau giữa các service về cùng nhóm dữ liệu nhạy cảm ra sao?"
+        knowledge: "Ánh xạ chuẩn hóa tên trường dị biệt giữa các Service: mỗi dịch vụ có thể gọi cùng một khái niệm là `cust_email`, `userEmail`, `email_address` hay `contact.mail`; cần chuẩn hóa tên trường về một từ điển chung (như OpenTelemetry Semantic Conventions / ECS) ở SDK hoặc lớp transform đầu pipeline để một bộ quy tắc phân loại/che dữ liệu áp dụng được cho tất cả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt classification theo mẫu trường, theo ngữ cảnh ứng dụng và theo kiểm tra giá trị thực tế như thế nào?"
+        knowledge: "So sánh ba cơ chế nhận diện tự động: `Field-pattern / Name-based` (dựa trên tên key như `*password*`, `*token*`—nhanh nhưng sót nếu đặt tên lạ); `Context-based` (dựa trên tên service/endpoint như auth/checkout—rất chính xác theo nghiệp vụ); `Content/Value-based` (DLP regex/entropy quét giá trị như JWT, số thẻ—bắt được dữ liệu lọt vào text nhưng tốn CPU và có false positive)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng quy tắc allowlist hoặc denylist trong pipeline và đánh giá điểm mạnh yếu của mỗi cách ra sao?"
+        knowledge: "So sánh Allowlist (chỉ cho phép các trường/nhãn đã được kiểm duyệt đi qua, xóa phần còn lại) và Denylist (liệt kê các trường cấm, cho phép phần còn lại đi qua): Allowlist an toàn vượt trội cho bí mật và trường hợp rủi ro cao (chống sót trường mới phát sinh), trong khi Denylist linh hoạt hơn cho debug nhưng luôn chậm chân trước các trường mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế chính sách mặc định khi một trường telemetry mới xuất hiện nhưng chưa được phân loại như thế nào?"
+        knowledge: "Chính sách Fail-safe cho trường mới chưa phân loại (Unclassified-by-Default): áp dụng nguyên tắc mặc định an toàn—trường mới chưa có trong catalog ở môi trường nhạy cảm sẽ bị gắn nhãn `unclassified`/`restricted`, bị chặn xuất sang backend chung (hoặc đưa vào luồng cách ly riêng) và bật cảnh báo tuân thủ cho đội ngũ cập nhật phân loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý trường có kiểu dữ liệu thay đổi hoặc chứa object lồng nhau mà chính sách lọc chưa nhận diện được ra sao?"
+        knowledge: "Xử lý Schema Drift (đổi kiểu dữ liệu từ chuỗi sang object lồng nhau hoặc mảng): bộ lọc chỉ kiểm tra mức top-level sẽ bỏ sót PII nằm trong nhánh con mới xuất hiện; cần viết quy tắc duyệt đệ quy toàn bộ cây JSON/attributes (recursive scrubbing) hoặc chuyển đổi kiểu an toàn và chặn/cách ly nhánh cấu trúc bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ duy trì version của taxonomy phân loại và quy tắc che dữ liệu qua nhiều phiên bản ứng dụng như thế nào?"
+        knowledge: "Quản lý Versioning cho Taxonomy và Quy tắc Che dữ liệu: lưu toàn bộ bảng phân loại và quy tắc Collector trong Git có gắn semantic version; khi nâng cấp taxonomy (ví dụ tách cấp mới hoặc đổi tên trường chuẩn), duy trì tương thích ngược tạm thời để pipeline vẫn bảo vệ được dữ liệu từ các phiên bản app cũ chưa kịp nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định cách kiểm toán ai đã thay đổi nhãn phân loại hoặc cấp quyền truy cập cho một nhóm telemetry ra sao?"
+        knowledge: "Kiểm toán quản trị Phân loại (Governance Audit Trail): mọi thay đổi hạ cấp mức nhạy cảm của một trường, thêm ngoại lệ thu thập hoặc thay đổi quyền truy cập kho telemetry đều phải thực hiện qua Pull Request có phê duyệt bắt buộc của Security/Data Owner và ghi nhật ký bất biến (ai duyệt, thời điểm, lý do, thời hạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá tính nhất quán của phân loại khi một nguồn phát gửi cùng dữ liệu qua nhiều pipeline đến các đích khác nhau như thế nào?"
+        knowledge: "Đảm bảo tính nhất quán đa đường dẫn (Multi-pipeline Consistency): khi một nguồn phát đẩy telemetry tới nhiều đích (ví dụ log sang Elastic, bản sao sang S3 data lake, metrics sang Prometheus), phải đặt lớp phân loại và redaction chuẩn hóa ở một điểm chung phía trước khi rẽ nhánh (fan-out) hoặc chia sẻ chung một gói policy sinh tự động từ một nguồn chân lý duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm soát và bảo vệ dữ liệu trong pipeline OpenTelemetry"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các điểm kiểm soát dữ liệu từ SDK, agent, OpenTelemetry Collector đến exporter và backend như thế nào?"
+        knowledge: "Kiến trúc kiểm soát nhiều lớp trong OpenTelemetry: `SDK/Instrumentation` (chặn ghi từ gốc, SpanProcessor/LogRecordProcessor lọc attribute trước khi rời app) -> `OTel Collector Agent` (trên node xử lý log file/K8s metadata) -> `OTel Collector Gateway` (thực thi redaction tập trung, phân luồng định tuyến) -> `Exporter` (TLS/mTLS tới đúng backend)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn điểm kiểm soát sớm nhất để loại bỏ secrets trước khi dữ liệu được ghi xuống đĩa hoặc truyền qua mạng như thế nào?"
+        knowledge: "Nguyên tắc Shift-Left (lọc sớm nhất có thể): ưu tiên loại bỏ secrets và PII ngay tại SDK trong ứng dụng (trước khi serialize ra mạng hay ghi ra file stdout trên đĩa node); nếu không can thiệp được code ứng dụng (thư viện đóng), thực thi ngay tại Agent trên cùng host/node trước khi truyền dữ liệu qua mạng tới Collector Gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn attributes processor, transform processor hoặc filter processor trong OpenTelemetry Collector theo mục đích nào?"
+        knowledge: "Phân biệt 3 Processor cốt lõi trong OpenTelemetry Collector: `attributes` processor (thao tác đơn giản: insert/update/delete/hash trực tiếp trên key của span/log attribute); `transform` processor (dùng ngôn ngữ OTTL linh hoạt để sửa sâu nội dung chuỗi, regex replace, duyệt điều kiện trên logs/metrics/traces); `filter` processor (loại bỏ hoàn toàn cả span, log record hoặc metric khớp điều kiện OTTL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế bước lọc hoặc chuyển đổi trường nhạy cảm trong OpenTelemetry Collector mà vẫn giữ các attributes cần chẩn đoán như thế nào?"
+        knowledge: "Cấu hình Redaction giữ nguyên khả năng chẩn đoán: sử dụng `redaction` processor (theo allowlist các attribute được phép) hoặc `transform` processor (OTTL `replace_pattern`, `delete_key`, `SHA256`/HMAC) để xóa/che đúng trường chứa PII/token nhưng giữ nguyên toàn bộ các trường kỹ thuật (`http.route`, `status_code`, `error.type`, `latency`, `trace_id`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra thứ tự các processor để tránh batch, log hoặc export dữ liệu gốc trước khi thực hiện redaction ra sao?"
+        knowledge: "Thứ tự bắt buộc trong `service.pipelines.<signal>.processors` của OTel Collector: phải đặt các bộ lọc bảo mật (`filter`, `redaction`, `transform`, `attributes`) ĐỨNG TRƯỚC `batch` processor và trước mọi `exporter` (đồng thời đặt sau `memory_limiter`), đảm bảo dữ liệu chưa che không bao giờ bị gom vào batch hay xuất ra bất kỳ đâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định giới hạn của việc chỉ lọc telemetry tại Collector khi ứng dụng đã ghi secrets vào file log cục bộ như thế nào?"
+        knowledge: "Giới hạn của việc chỉ lọc tại Collector Gateway: nếu ứng dụng đã in secret ra stdout hoặc file log cục bộ, bản thô chứa secret vẫn nằm trên đĩa của worker node (tồn tại cho tới khi logrotate) và vẫn đi qua mạng nội bộ từ app/agent tới Gateway; do đó Collector là lớp phòng vệ thứ hai chứ không miễn trừ trách nhiệm sửa code ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt việc loại bỏ toàn bộ event có rủi ro với loại bỏ từng field để giữ tín hiệu vận hành ra sao?"
+        knowledge: "Đánh đổi giữa Drop cả Event (`filter` processor) và Drop/Redact từng Field (`transform`/`redaction` processor): xóa cả event làm mất dấu vết hoàn toàn (mù khi tính tỷ lệ lỗi hoặc thấy đứt đoạn trace); ưu tiên giữ lại event và chỉ xóa/che đúng field nhạy cảm trừ khi bản thân event đó không có giá trị vận hành (như healthcheck hay log debug)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý sự kiện bị lỗi parse khiến quy tắc nhận diện PII không áp dụng được theo chính sách fail-safe như thế nào?"
+        knowledge: "Chính sách Fail-safe khi lỗi Parse trong Pipeline: nếu một bản ghi JSON log bị hỏng cú pháp hoặc quá kích thước khiến processor không tách được trường để áp dụng quy tắc lọc PII, tuyệt đối không để rơi nguyên bản thô vào kho chung—phải đẩy vào kênh cách ly hạn chế truy cập (quarantine) hoặc áp dụng quét/drop toàn văn bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế quy tắc xử lý trường không được hỗ trợ hoặc không xác định mà không làm lộ dữ liệu theo nhánh fallback ra sao?"
+        knowledge: "Xử lý nhánh Fallback cho trường không xác định: khi dùng `redaction` processor cấu hình danh sách `allowed_keys` (allowlist), mọi key mới không nằm trong danh sách cho phép sẽ tự động bị xóa hoặc chặn trước khi xuất, thay vì âm thầm lọt qua như cấu hình mặc định mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra khả năng redaction cho các loại signal khác nhau theo phiên bản Collector và processor đang triển khai như thế nào?"
+        knowledge: "Kiểm chứng hỗ trợ Signal và Version của Processor trong OTel Collector: không phải processor nào trong `otel-collector-contrib` cũng hỗ trợ đồng thời cả `traces`, `metrics` và `logs` như nhau (ví dụ `redaction` từng chủ yếu cho traces trong khi OTTL `transform` hỗ trợ đa signal); luôn kiểm tra ma trận tương thích đúng phiên bản binary Collector đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ tổ chức pipeline riêng cho telemetry có mức nhạy cảm cao và telemetry tổng hợp ít nhạy cảm ra sao?"
+        knowledge: "Tách Pipeline theo mức độ nhạy cảm trong OTel Collector: cấu hình các pipeline độc lập (ví dụ `logs/restricted` với bộ nhận riêng, mã hóa chặt, đích lưu riêng và `metrics/aggregate` ít nhạy cảm); sử dụng `routing` connector/exporter dựa trên attribute phân loại để cô lập luồng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn Collector gateway hay Collector dạng agent để thực thi chính sách tại điểm phù hợp với ranh giới tin cậy như thế nào?"
+        knowledge: "Chọn OTel Collector Agent (trên từng host/DaemonSet) vs Gateway (cụm trung tâm): Agent đặt sát nguồn có thể chặn dữ liệu nhạy cảm trước khi rời node và gắn K8s metadata cục bộ; Gateway tập trung dễ quản lý tập quy tắc bảo mật đồng nhất (không lo team app sửa agent config), hỗ trợ tail-based sampling và giảm tải cho các node ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá nguy cơ các Collector trung gian lưu queue hoặc retry buffer chứa bản ghi chưa được che dữ liệu ra sao?"
+        knowledge: "Rủi ro từ Queue và Persistent Retry Buffer trên Collector trung gian: khi backend tạm ngừng nhận, Collector giữ dữ liệu trong `sending_queue` (trên RAM hoặc `file_storage` trên đĩa); nếu processor redaction chạy TRƯỚC khi đẩy vào exporter queue thì dữ liệu trong queue đã an toàn; ngược lại nếu đặt buffer trước bước lọc (như collector nhận đẩy thẳng vào queue/Kafka trước khi lọc) thì queue đang chứa dữ liệu thô nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm soát quyền truy cập file, volume và persistent queue nếu pipeline có khả năng lưu telemetry nhạy cảm trên đĩa như thế nào?"
+        knowledge: "Bảo mật lưu trữ tạm của Collector trên đĩa (`file_storage` extension / persistent queue): cấp quyền sở hữu thư mục chặt chẽ (chỉ user chạy Collector đọc/ghi, `chmod 700`), mount trên volume đã bật mã hóa đĩa (Encrypted PV/KMS), và cấu hình dọn dẹp sạch khi thu hồi node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế cơ chế chuyển telemetry tới backend khác nhau theo mức phân loại mà không cho phép rẽ sang đích sai ra sao?"
+        knowledge: "Định tuyến phân tách theo mức nhạy cảm (`routing` connector): cấu hình bộ điều hướng đọc thuộc tính phân loại (hoặc namespace/dataset) để đẩy luồng nhạy cảm tới backend bảo mật chuyên biệt và luồng thông thường tới backend chung; đặt `default_pipelines` an toàn (như drop hoặc gửi tới đích restricted) để không bao giờ rẽ nhầm sang kho ít bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ đảm bảo mọi exporter được cấu hình chỉ nhận bản telemetry đã qua chính sách kiểm soát phù hợp như thế nào?"
+        knowledge: "Kiểm soát tính toàn vẹn Pipeline-to-Exporter: mọi `exporter` trong cấu hình Collector chỉ được phép nối vào đầu ra của pipeline đã gắn đầy đủ bộ processor lọc/redaction chuẩn; tự động kiểm tra đồ thị pipeline (`receivers -> processors -> exporters`) trong CI để cấm tồn tại đường nối tắt bỏ qua bước lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định rủi ro khi bật logging exporter hoặc debug exporter trong Collector ở môi trường production ra sao?"
+        knowledge: "Nguy cơ khi bật `debug` hoặc `logging` exporter (`verbosity: detailed`) ở Production: exporter này in toàn bộ nội dung raw span/log/metric (có thể trước hoặc sau lọc tùy pipeline) ra stdout của chính Collector Pod, làm dữ liệu nhạy cảm bị thu thập lại bởi node log agent vào kho log hạ tầng với phân quyền rộng hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ bảo vệ dữ liệu OTLP khi truyền qua Collector bằng TLS, xác thực và kiểm soát nguồn gửi như thế nào?"
+        knowledge: "Bảo vệ kênh truyền OTLP (gRPC/HTTP) tới Collector: bật TLS bắt buộc cho `otlp` receiver, kiểm soát nguồn gửi bằng NetworkPolicy/Firewall, và kết hợp xác thực nguồn (bearer token / OIDC / client cert) để ngăn kẻ lạ trong mạng nội bộ giả mạo bơm dữ liệu rác hoặc telemetry độc hại vào Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ lựa chọn mTLS hoặc cơ chế xác thực khác giữa collector và backend dựa trên ranh giới tin cậy ra sao?"
+        knowledge: "Chọn mTLS giữa Collector và Backend: khi dữ liệu đi qua mạng liên cụm, Internet hoặc tới SaaS backend, mTLS (xác thực chứng chỉ hai chiều) đảm bảo cả hai đầu đều xác minh đúng danh tính thiết bị/service mà không lo lộ API key tĩnh, đồng thời đáp ứng yêu cầu Zero Trust."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ kiểm soát cấu hình endpoint exporter và credential để tránh gửi telemetry sang tenant hoặc tài khoản nhầm như thế nào?"
+        knowledge: "Ngăn gửi nhầm Tenant/Tài khoản ở Exporter: tách biệt hoàn toàn cấu hình và Secret credential giữa các môi trường (`dev`/`staging`/`prod`) và giữa các tenant; áp dụng kiểm tra chéo tên miền endpoint và ID tenant trong CI/CD trước khi cấp phép deploy Collector config."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ đánh giá trường hợp telemetry được chuyển qua một nhà cung cấp bên thứ ba theo yêu cầu hợp đồng và phân loại dữ liệu như thế nào?"
+        knowledge: "Đánh giá chuyển Telemetry qua bên thứ ba (SaaS Observability): đối chiếu loại dữ liệu với thỏa thuận xử lý dữ liệu (DPA), chứng chỉ tuân thủ của nhà cung cấp (SOC2, ISO 27001, GDPR/HIPAA), yêu cầu xóa/che toàn bộ PII và secret TRƯỚC khi dữ liệu rời ranh giới mạng nội bộ ra nhà cung cấp ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ thiết kế bước kiểm tra schema và phân loại trước khi một exporter mới được đưa vào production ra sao?"
+        knowledge: "Cổng kiểm duyệt trước khi mở Exporter mới (Exporter Gatekeeping): mọi exporter mới thêm vào Collector phải trải qua đánh giá thiết kế gồm: danh mục dữ liệu sẽ gửi, bằng chứng đã gắn bước redaction/allowlist ở pipeline nguồn, xác nhận đích đến được phê duyệt và TLS/auth hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ xác định cách giới hạn quyền sửa cấu hình Collector để một nhóm không thể vô hiệu hóa chính sách redaction ra sao?"
+        knowledge: "Bảo vệ cấu hình Collector khỏi việc vô hiệu hóa chính sách lọc: tách cấu hình Collector Gateway (chỉ Platform/Security team có quyền sửa qua GitOps) khỏi quyền của các team ứng dụng; hoặc dùng OpenTelemetry Supervisor/policy enforcement kiểm tra cấu hình chạy thực tế so với baseline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ phân biệt sampling traces với redaction PII và giải thích vì sao sampling không thay thế cơ chế bảo vệ ra sao?"
+        knowledge: "Phân biệt Trace Sampling và PII Redaction: Sampling (head/tail sampling) chỉ giảm tỷ lệ phần trăm số trace được giữ lại để tiết kiệm chi phí—các trace lọt qua sampling vẫn chứa nguyên vẹn secrets/PII nếu không lọc; do đó Sampling KHÔNG BAO GIỜ thay thế được Redaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ kiểm tra nguy cơ telemetry nhạy cảm còn tồn tại trong queue, retry hoặc backup dù exporter chính đã ngừng gửi như thế nào?"
+        knowledge: "Kiểm tra tồn dư dữ liệu khi tắt/đổi Exporter: khi ngừng một exporter bị rò rỉ, kiểm tra xem dữ liệu cũ có còn kẹt trong persistent queue của Collector, Kafka topic trung gian hoặc bản sao lưu đĩa chưa được dọn sạch hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ xây dựng metric theo dõi số field bị che, event bị loại và lỗi thực thi chính sách trong Collector như thế nào?"
+        knowledge: "Observability cho chính chính sách bảo vệ Collector: dùng metric nội bộ của OTel Collector (`otelcol_processor_dropped_spans`, `otelcol_processor_dropped_log_records`) hoặc gắn thêm counter đếm số lần quy tắc redaction/masking được kích hoạt và số lỗi thực thi OTTL processor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn sẽ thiết kế alert khi tỷ lệ redaction thất bại tăng bất thường mà không ghi lại giá trị nhạy cảm làm bằng chứng ra sao?"
+        knowledge: "Cảnh báo lỗi Redaction mà không làm lộ lại giá trị nhạy cảm: khi cảnh báo số lượng secret bị bắt tăng vọt (dấu hiệu một app vừa deploy bản lỗi in token ra log) hoặc processor lỗi parse tăng cao, chỉ ghi `service.name`, tên rule kích hoạt và số lượng đếm vào alert—tuyệt đối KHÔNG đính kèm mẫu dữ liệu gốc vào tin nhắn Slack/PagerDuty."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn sẽ kiểm tra pipeline phát hiện PII để nó không vô tình tạo thêm bản sao dữ liệu nhạy cảm trong log hoặc báo cáo kiểm thử ra sao?"
+        knowledge: "Tránh tạo bản sao PII trong chính bộ phát hiện/kiểm thử: tắt log chi tiết giá trị khớp khi chạy DLP/redaction rule, và sử dụng dữ liệu tổng hợp giả lập (synthetic dummy data) cho mọi test pipeline thay vì copy một đoạn log thật từ production đưa vào Git test fixture."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm soát truy cập, lưu giữ, xóa và chia sẻ dữ liệu telemetry"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt mã hóa trên đường truyền, mã hóa lưu trữ và redaction nội dung theo nguy cơ mỗi biện pháp xử lý ra sao?"
+        knowledge: "Phân tách tác dụng của 3 lớp bảo vệ: `Encryption in Transit` (TLS chống nghe lén trên đường mạng); `Encryption at Rest` (mã hóa đĩa/DB chống đánh cắp ổ đĩa vật lý/snapshot—nhưng user có quyền đọc vẫn thấy plaintext); `Content Redaction` (xóa/che từ nội dung—bảo vệ ngay cả khi truy cập qua giao diện dashboard/API hợp pháp hoặc khi kho bị lộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng mô hình quyền truy cập telemetry theo vai trò vận hành, phát triển, bảo mật và kiểm toán như thế nào?"
+        knowledge: "Mô hình phân quyền RBAC 4 vai trò trên kho Telemetry: `On-call/Ops` (xem dashboard vận hành, truy vấn log kỹ thuật trong phạm vi dịch vụ trực); `Developer` (xem môi trường dev/staging đầy đủ, hạn chế tối đa PII trên prod); `Security/SOC` (truy cập audit log và dữ liệu điều tra an ninh có ghi vết); `Auditor` (chỉ đọc độc lập nhật ký tuân thủ và truy cập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định dữ liệu nào kỹ sư cần xem ở mức tổng hợp và dữ liệu nào chỉ nhóm được cấp quyền xem chi tiết ra sao?"
+        knowledge: "Phân tầng hiển thị Aggregate vs Granular: mặc định mở rộng quyền xem số liệu tổng hợp (metrics, bảng đếm lỗi theo endpoint/trạng thái—ít rủi ro lộ danh tính); thu hẹp quyền xem dữ liệu chi tiết từng sự kiện (raw logs, trace attributes, profiles) chỉ cho đúng nhóm sở hữu dịch vụ và có nhu cầu công việc hợp lý (need-to-know)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế quyền truy cập theo môi trường, service, tenant và mức phân loại mà vẫn áp dụng nguyên tắc tối thiểu ra sao?"
+        knowledge: "Thiết kế quyền truy cập đa chiều (Least Privilege): áp dụng phân tách theo `Environment` (tách prod khỏi non-prod), `Service/Namespace` (team nào chỉ xem telemetry của team đó), `Tenant` (không cho xem chéo dữ liệu khách hàng) và `Classification Level` (dùng Document/Field-Level Security ẩn trường nhạy cảm theo role)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá rủi ro dashboard cho phép người dùng lọc quá chi tiết dẫn tới suy ra hành vi của cá nhân như thế nào?"
+        knowledge: "Rủi ro Suy luận cá nhân từ Dashboard lọc sâu (Drill-down Inference): dù dashboard không hiển thị cột tên hay email, nhưng nếu cho phép lọc đồng thời quá nhiều chiều (khu vực, thiết bị, thời gian chính xác, loại giao dịch) và xem danh sách sự kiện đơn lẻ, người dùng vẫn có thể lần ra hành vi của một người cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt việc cho phép truy vấn log thô và cho phép xem dashboard đã tổng hợp về nguy cơ lộ dữ liệu ra sao?"
+        knowledge: "So sánh cấp quyền xem Aggregate Dashboard vs Raw Log Search: Dashboard tổng hợp chạy các truy vấn cố định đã kiểm duyệt (an toàn hơn nhiều); còn quyền truy vấn log thô tự do (Discover/Explore/API) cho phép thực hiện quét toàn bộ từ khóa, trích xuất hàng loạt dữ liệu nhạy cảm còn sót và tải về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát quyền export, download, share link và API query của backend observability như thế nào?"
+        knowledge: "Kiểm soát kênh xuất dữ liệu (Data Exfiltration Prevention): giới hạn quyền tải CSV/JSON lớn, tắt tính năng tạo public share link không cần đăng nhập trên Kibana/Grafana, kiểm soát tốc độ và phạm vi của API query tự động (rate limit + audit) để ngăn kéo toàn bộ kho log ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định cách audit các lượt truy cập telemetry nhạy cảm và phát hiện truy vấn bất thường ra sao?"
+        knowledge: "Audit Log và phát hiện truy vấn bất thường trên Backend Telemetry: ghi lại mọi lượt tìm kiếm vào dữ liệu nhạy cảm (`Confidential`/`Restricted`) gồm user ID, thời điểm, nội dung câu truy vấn và số bản ghi trả về; cảnh báo khi có user truy vấn ngoài phạm vi team, quét từ khóa nhạy cảm (`password`, `token`, `cccd`) hoặc xuất dữ liệu khối lượng lớn ngoài giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế quy trình cấp quyền khẩn cấp có giới hạn thời gian để điều tra sự cố production như thế nào?"
+        knowledge: "Quy trình Cấp quyền khẩn cấp có thời hạn (Just-In-Time / Break-Glass Access): mặc định kỹ sư không có quyền xem luồng telemetry nhạy cảm cao trên production; khi có sự cố P0 cần điều tra sâu, kỹ sư gửi yêu cầu gắn mã sự cố, được phê duyệt nhanh (hoặc tự động ghi nhận kèm thông báo Security), cấp quyền tạm thời và tự động thu hồi sau vài giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ quản lý quyền truy cập của tài khoản dịch vụ dùng cho dashboard, Collector và exporter theo nguyên tắc nào?"
+        knowledge: "Quản trị Service Accounts cho Dashboard, Collector và Exporter: áp dụng nguyên tắc tách riêng từng tài khoản theo chức năng (Collector chỉ có quyền ghi `write-only`, Dashboard chỉ có quyền đọc `read-only` trên index cho phép), không dùng chung tài khoản admin, xoay vòng API key định kỳ và gắn hết hạn tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá nguy cơ dữ liệu nhạy cảm bị đưa vào công cụ tạo ticket hoặc chat qua chức năng chia sẻ log như thế nào?"
+        knowledge: "Rủi ro rò rỉ thứ cấp qua Ticket và Chat (Secondary Leakage): ngay cả khi kho ELK/OTel được bảo mật tốt, kỹ sư thường copy đoạn log/payload chứa token hoặc email dán thẳng vào Jira, Slack hay email báo cáo sự cố, khiến dữ liệu nhạy cảm nằm vĩnh viễn ở nơi có độ bảo mật thấp hơn và khó xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế cơ chế xóa hoặc che giá trị nhạy cảm khi kỹ sư đính kèm dữ liệu điều tra vào báo cáo sự cố ra sao?"
+        knowledge: "Biện pháp ngăn lộ dữ liệu khi chia sẻ vào Báo cáo sự cố: cung cấp nút sao chép/xuất tự động đã che dữ liệu nhạy cảm ngay trên UI, dán link trỏ về kho telemetry gốc có kiểm soát quyền thay vì dán nguyên cục dữ liệu thô vào chat/ticket, và dùng DLP bot trên Slack/Jira cảnh báo phát hiện token/PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ dựa trên yêu cầu data residency nào để quyết định phân tách nơi lưu telemetry theo vùng hoặc quốc gia?"
+        knowledge: "Tuân thủ Data Residency (Lưu trú dữ liệu theo vùng địa lý): các quy định như GDPR (EU) hoặc luật dữ liệu quốc gia yêu cầu dữ liệu cá nhân (bao gồm log/trace chứa PII/IP người dùng vùng đó) phải được thu thập, xử lý qua Collector tại chỗ và lưu trữ trong backend đặt ở đúng vùng/quốc gia quy định, không chuyển qua biên giới sang cụm trung tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xây dựng ma trận retention theo loại signal, mức phân loại, mục đích sử dụng và nhu cầu kiểm toán ra sao?"
+        knowledge: "Thiết kế Ma trận Retention đa chiều: xác định thời gian lưu giữ riêng theo Signal Type x Classification x Purpose—ví dụ Aggregate Metrics không PII giữ 1-2 năm; Application Logs & Traces giữ ngắn 7-30 ngày phục vụ debug; Security Audit Logs giữ 1-7 năm theo luật định (chỉ chứa trường đã kiểm duyệt tối giản)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ giải thích vì sao metrics tổng hợp có thể được giữ lâu hơn log chi tiết trong một chính sách lưu giữ phù hợp như thế nào?"
+        knowledge: "Lý do Aggregate Metrics được giữ lâu hơn Detailed Logs: Metrics tổng hợp (RPS, p99 latency, tỷ lệ lỗi theo service) không chứa dữ liệu định danh cá nhân, dung lượng lưu trữ rất nhỏ nhờ nén TSDB, và mang giá trị lớn cho hoạch định công suất (capacity planning) và đối chiếu xu hướng theo năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế vòng đời xóa log chứa PII khác với log hạ tầng không chứa dữ liệu nhận dạng ra sao?"
+        knowledge: "Phân tách vòng đời xóa Log chứa PII vs Log hạ tầng: tách thành hai data stream/index khác nhau để áp dụng chính sách ILM/TTL ngắn hơn hẳn cho log có khả năng chứa thông tin người dùng (ví dụ 7-14 ngày là xóa sạch index), trong khi log hạ tầng sạch hoàn toàn có thể giữ 30-90 ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định cách thực thi yêu cầu xóa dữ liệu liên quan đến một cá nhân trong các hệ thống telemetry có index và backup ra sao?"
+        knowledge: "Bài toán thực thi Right to Erasure (GDPR Art. 17 - Xóa dữ liệu theo cá nhân) trong kho Telemetry: xóa lẻ từng bản ghi trong hệ thống append-only (TSDB, Elasticsearch shard, S3 snapshot) cực kỳ đắt đỏ và gần như bất khả thi với backup bất biến; giải pháp kiến trúc tối ưu là KHÔNG ghi PII trực tiếp hoặc dùng pseudonym token có bảng ánh xạ riêng—khi cần xóa chỉ cần hủy khóa mã hóa/bảng ánh xạ của người dùng đó (crypto-shredding) kết hợp TTL ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ kiểm tra sự khác nhau giữa xóa quyền truy cập dữ liệu và xóa bản sao dữ liệu khỏi nơi lưu trữ như thế nào?"
+        knowledge: "Phân biệt Revoke Access (thu hồi quyền xem hoặc ẩn qua DLS) với Physical Deletion (xóa thật sự khỏi đĩa/index/backup): thu hồi quyền chỉ chặn đường truy cập thông thường, dữ liệu vẫn tồn tại trên đĩa, snapshot và có thể bị lộ qua admin hoặc khôi phục; chính sách retention và xử lý sự cố rò rỉ đòi hỏi xóa vật lý hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ đánh giá tác động của snapshot, replica và long-term storage tới khả năng thực hiện chính sách retention ra sao?"
+        knowledge: "Tác động của Snapshot, Replica và Long-term Archive lên Retention: nếu dữ liệu bị xóa ở hot index sau 14 ngày nhưng snapshot hàng ngày lại giữ tới 1 năm hoặc bản sao bị đẩy sang S3 Data Lake, thời hạn lưu giữ thực tế của dữ liệu là 1 năm chứ không phải 14 ngày—phải đồng bộ chính sách TTL xóa trên tất cả các bản sao và kho lưu trữ phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ thiết kế quy trình giữ bằng chứng phục vụ điều tra theo ngoại lệ có phê duyệt thay vì kéo dài retention cho toàn bộ dữ liệu ra sao?"
+        knowledge: "Xử lý ngoại lệ kéo dài thời gian lưu giữ khi điều tra sự cố (Legal Hold / Incident Preservation): không tăng retention cho toàn bộ hệ thống (tốn chi phí và tăng rủi ro tuân thủ); thay vào đó chỉ trích xuất/sao chép tập dữ liệu liên quan vào kho cách ly có phê duyệt, gắn mã sự cố và đặt ngày xóa tự động sau khi đóng điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ kiểm soát việc chuyển dữ liệu từ backend giám sát sang kho phân tích dữ liệu để tránh sử dụng ngoài mục đích ra sao?"
+        knowledge: "Kiểm soát luồng xuất Telemetry sang Data Warehouse / BI / AI: ngăn chặn việc đổ nguyên si raw logs/traces từ backend giám sát sang kho phân tích chung không có mặt nạ PII; chỉ cho phép đồng bộ các tập dữ liệu đã tổng hợp ẩn danh hoặc đã chạy qua lớp redaction kiểm duyệt đúng mục đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ xác định cách đánh giá nhà cung cấp backend telemetry về bảo mật, quyền truy cập và chính sách xóa dữ liệu như thế nào?"
+        knowledge: "Tiêu chí đánh giá nhà cung cấp Observability SaaS: kiểm tra chứng chỉ bảo mật (SOC2 Type II, ISO 27001), hỗ trợ Data Residency theo vùng, mã hóa bằng khóa tự quản lý (BYOK/CMEK), hỗ trợ RBAC/SSO/Audit log chi tiết, cam kết không dùng dữ liệu khách hàng để train AI và cơ chế xóa sạch dữ liệu chắc chắn khi hủy hợp đồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ lựa chọn mức độ tổng hợp dữ liệu trước khi chia sẻ cho bên ngoài tổ chức dựa trên nguy cơ tái nhận dạng ra sao?"
+        knowledge: "Nguyên tắc tổng hợp trước khi chia sẻ Telemetry ra bên ngoài (External Sharing / Vendor Support): loại bỏ toàn bộ định danh nội bộ, IP, tên khách hàng, đảm bảo kích thước nhóm tổng hợp đủ lớn (tránh tái nhận dạng qua mẫu đơn lẻ) và kiểm tra thủ công/tự động lần cuối trước khi xuất báo cáo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ phân loại telemetry kết hợp từ nhiều tenant khi một dashboard hiển thị metric liên khách hàng như thế nào?"
+        knowledge: "Phân loại Telemetry đa Tenant trên Dashboard chung: dashboard tổng hợp nhiều khách hàng hiển thị chỉ số kỹ thuật chung toàn cụm thuộc mức `Internal` (cần bảo vệ không lộ ra ngoài); nếu dashboard cho phép tách từng tên khách hàng cụ thể kèm doanh thu/sự cố của họ thì nâng lên mức `Confidential` và khóa quyền xem theo từng bộ phận liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử quy tắc bảo vệ, giám sát tuân thủ và triển khai an toàn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế bộ dữ liệu kiểm thử nhân tạo chứa email, token giả và định danh giả để kiểm chứng quy tắc redaction ra sao?"
+        knowledge: "Thiết kế bộ Test Data nhân tạo (Synthetic Test Fixtures) an toàn: tuyệt đối không lấy dữ liệu thật của khách hàng từ production làm file test trong Git; tạo các mẫu giả lập rõ ràng (như `test.user@example.com`, JWT giả đúng cấu trúc 3 phần, API key giả prefix chuẩn, số thẻ giả test Luhn) để kiểm chứng mọi quy tắc redaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm thử quy tắc lọc PII trên URL, header, body, log message và span attributes với những trường hợp biên nào?"
+        knowledge: "Kịch bản biên kiểm thử lọc PII/Secrets đa tầng: test email/token nằm ở URL path, URL query param bị URL-encode (`%40`), HTTP header viết hoa/thường lẫn lộn (`authorization` vs `Authorization`), JSON body nhiều tầng, exception message nhiều dòng và span attributes đặt tên không chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định cách kiểm tra redaction trong một event có field lồng nhau, mảng và giá trị mã hóa khác thường như thế nào?"
+        knowledge: "Kiểm thử cấu trúc phức tạp (Nested Objects, Arrays, Encoded Values): kiểm chứng xem quy tắc OTTL/Logstash có duyệt vào phần tử trong mảng JSON, xử lý được chuỗi JSON bị escape (nested stringified JSON) và dữ liệu mã hóa Base64/URL-encoded mà không bị bỏ sót hoặc làm gãy cấu trúc event."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng kiểm thử hồi quy để bảo đảm pipeline mới không vô tình khôi phục trường nhạy cảm đã từng bị loại ra sao?"
+        knowledge: "Kiểm thử hồi quy (Regression Testing) trong CI/CD: đưa mọi trường hợp từng bị rò rỉ trong quá khứ hoặc các quy tắc cấm đã phê duyệt vào bộ test tự động chạy trên mỗi Pull Request; nếu cấu hình Collector/parser mới làm xuất hiện lại một field từng bị xóa, pipeline CI lập tức chặn merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra rằng metric labels không nhận giá trị động có chứa email hoặc user ID bằng phép thử nào?"
+        knowledge: "Kiểm thử tự động chặn PII trong Metric Labels: viết integration test bắn hàng loạt request chứa email, UUID và token giả trên URL/header vào ứng dụng, sau đó đọc `/actuator/prometheus` (hoặc OTel metrics output) khẳng định không xuất hiện giá trị nhạy cảm trong bất kỳ nhãn nào và tổng số time series không tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đo tỷ lệ false positive và false negative của quy tắc phát hiện dữ liệu nhạy cảm trên bộ mẫu kiểm thử như thế nào?"
+        knowledge: "Đo lường độ chính xác quy tắc phát hiện (Precision & Recall): chạy bộ quy tắc DLP/redaction trên tập dữ liệu gắn nhãn sẵn gồm cả mẫu nhạy cảm thật (positive) và mẫu kỹ thuật bình thường giống mẫu nhạy cảm (negative, ví dụ UUID/commit hash dễ nhầm với API key) để cân bằng tỷ lệ sót dữ liệu (False Negative—ưu tiên cực thấp) và tỷ lệ che nhầm thông tin cần thiết (False Positive)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định tín hiệu vận hành quan trọng nào bị mất sau khi redaction và cách bổ sung phép đo thay thế ra sao?"
+        knowledge: "Đảm bảo giữ tín hiệu vận hành sau Redaction: đối chiếu kết quả trước và sau lọc để chắc chắn việc che giá trị nhạy cảm không làm mất khả năng theo dõi tỷ lệ lỗi, độ trễ hay khả năng tương quan; nếu xóa mất giá trị gốc (như `user_id`), bổ sung trường thay thế an toàn như `user_tier` hoặc keyed hash pseudonym."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm thử hiệu năng Collector khi bật transform, redaction và filter processors dưới tải telemetry cao như thế nào?"
+        knowledge: "Benchmark hiệu năng Collector khi bật Redaction/Transform: chạy load test (như `telemetrygen` với lượng log/span thực tế ở đỉnh tải 2x) so sánh CPU, RAM, latency và tỷ lệ drop của OTel Collector trước và sau khi thêm các quy tắc regex OTTL nặng, từ đó hoạch định số lượng replica và tối ưu biểu thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế canary deployment cho thay đổi chính sách dữ liệu telemetry trước khi áp dụng trên toàn hệ thống ra sao?"
+        knowledge: "Triển khai Canary cho thay đổi chính sách Dữ liệu Telemetry: đẩy cấu hình processor/taxonomy mới vào môi trường staging và một nhóm nhỏ node/dịch vụ canary trước, kiểm tra xem tỷ lệ redaction, tính đầy đủ trường chẩn đoán và tải CPU Collector ổn định mới mở rộng toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra cấu hình Collector trước khi triển khai và so sánh đường đi dữ liệu thực tế với kiến trúc đã phê duyệt như thế nào?"
+        knowledge: "Xác minh cấu hình Collector trước triển khai (Config Validation & Data Flow Audit): chạy `otelcol validate --config=...` kiểm tra cú pháp, vẽ/kiểm tra sơ đồ định tuyến `receivers -> processors -> exporters` đối chiếu với kiến trúc được duyệt (chắc chắn không có exporter nào nối vào pipeline chưa lọc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xây dựng quy trình review thay đổi taxonomy, processor, exporter và retention theo mức rủi ro nào?"
+        knowledge: "Phân cấp quy trình Review thay đổi theo mức độ Rủi ro: thay đổi thêm trường mới hoặc nới lỏng quy tắc lọc/tăng retention/thêm exporter ngoài đòi hỏi bắt buộc Security & Data Owner phê duyệt; thay đổi kỹ thuật thắt chặt bảo vệ hoặc sửa lỗi cú pháp nhỏ có thể duyệt nhanh theo quy chuẩn nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế dashboard tuân thủ theo số nguồn telemetry chưa được phân loại, quy tắc lỗi và quyền ngoại lệ ra sao?"
+        knowledge: "Dashboard giám sát Tuân thủ Telemetry (Governance Compliance Dashboard): theo dõi tỷ lệ các luồng telemetry đã gắn nhãn phân loại, số lượng nguồn không xác định (unclassified), tần suất kích hoạt quy tắc redaction/lỗi parse, và danh sách các ngoại lệ đang mở kèm ngày hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định cách phát hiện một thư viện instrumentation mới tự động phát sinh attribute chứa thông tin nhạy cảm như thế nào?"
+        knowledge: "Phát hiện sớm Attribute nhạy cảm mới từ Instrumentation nâng cấp: thiết lập cơ chế so sánh schema tự động (schema diffing) trên môi trường staging mỗi khi nâng cấp SDK/OTel Java Agent, kèm quét phát hiện key/giá trị mới xuất hiện không nằm trong danh sách allowlist."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt nguyên nhân telemetry bị thiếu do chính sách lọc với nguyên nhân pipeline mất dữ liệu vì lỗi mạng ra sao?"
+        knowledge: "Phân biệt mất Telemetry do Chính sách lọc vs Lỗi mạng/Pipeline: theo dõi tách biệt các counter của `filter`/`redaction` processor (chủ động loại bỏ do vi phạm chính sách) với các metric lỗi gửi/hàng đợi của `exporter` (`otelcol_exporter_send_failed_*`, lỗi kết nối mạng, OOM/memory_limiter)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra nguyên nhân một trace không còn đủ span sau khi bật filter nhưng log vẫn đầy đủ như thế nào?"
+        knowledge: "Gỡ lỗi mất Span sau khi bật Filter trong khi Log vẫn đủ: kiểm tra lại biểu thức điều kiện trong `filter` processor của pipeline `traces` (ví dụ xóa nhầm span gốc/root span hoặc điều kiện regex quá rộng khớp cả span bình thường khiến các span con trở thành orphan), đối chiếu với cấu hình pipeline `logs`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ lập kế hoạch rollback chính sách lọc khi làm hỏng khả năng giám sát mà không cho phép dữ liệu nhạy cảm phát tán trở lại ra sao?"
+        knowledge: "Kế hoạch Rollback an toàn khi Policy lọc gây mù giám sát: tuyệt đối không rollback về trạng thái tắt toàn bộ lớp bảo vệ làm tràn PII ra ngoài; thay vào đó chỉ hoàn tác đúng quy tắc vừa thêm (hoặc chuyển luồng đó sang kênh cách ly hạn chế quyền xem trong lúc tinh chỉnh lại biểu thức lọc cho chính xác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Ứng phó sự cố rò rỉ telemetry và tình huống vận hành thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định các bước ứng phó khi phát hiện access token đã đi qua Collector và được lưu trong backend telemetry như thế nào?"
+        knowledge: "Quy trình ứng phó sự cố Rò rỉ Access Token vào kho Telemetry (Containment -> Eradication -> Verification): (1) Ngăn phát tán tiếp (bật khẩn cấp redaction/drop ở Collector hoặc sửa app); (2) Thu hồi/xoay vòng ngay token bị lộ; (3) Hạn chế quyền truy cập vùng dữ liệu bị ảnh hưởng trên backend; (4) Xóa sạch bản ghi chứa token tại backend và kiểm tra mọi bản sao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ truy vết phạm vi phơi lộ secrets từ ứng dụng, collector, queue, exporter, backend đến bản sao dự phòng ra sao?"
+        knowledge: "Truy vết phạm vi phơi lộ (Blast Radius Assessment) toàn tuyến: kiểm tra điểm phát sinh tại ứng dụng -> file log stdout trên node/host -> bộ đệm persistent queue/Kafka của Agent và Collector -> các backend đích của mọi exporter -> bản sao dự phòng (snapshots, S3 archive, BI sync) và các hệ thống phụ như dashboard cache hay ticket/chat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phối hợp thu hồi credential, khóa truy cập và rà soát audit log sau sự cố rò rỉ telemetry như thế nào?"
+        knowledge: "Phối hợp xử lý hậu rò rỉ với đội Security: ưu tiên thu hồi toàn bộ credential/API key/session token đã xuất hiện trong telemetry bị lộ (coi như đã bị thỏa hiệp hoàn toàn), khóa tạm tài khoản/nguồn liên quan nếu cần, và kiểm tra audit log xem có ai đã truy vấn hoặc xuất dữ liệu chứa secret trong thời gian phơi lộ không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá liệu việc xóa document khỏi backend đã đủ xử lý sự cố khi dữ liệu còn trong snapshot hoặc dashboard cache hay không?"
+        knowledge: "Đánh giá tính triệt để khi xóa Document trên Backend: xóa document trên Elasticsearch/Kho chính KHÔNG ĐỦ nếu dữ liệu vẫn nằm trong các bản Snapshot định kỳ, file persistent queue, bản sao đẩy sang Data Warehouse/S3 hay đã bị caching/export ra báo cáo—bắt buộc phải dọn dẹp hoặc vô hiệu hóa token và kiểm soát toàn bộ các bản sao này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng báo cáo sự cố rò rỉ telemetry có timeline, nguyên nhân gốc, phạm vi ảnh hưởng và biện pháp phòng ngừa ra sao?"
+        knowledge: "Cấu trúc Postmortem / Báo cáo sự cố rò rỉ Telemetry: trình bày chính xác Timeline (thời điểm bắt đầu lọt, lúc phát hiện, lúc chặn nguồn và hoàn tất thu hồi), Root Cause (lỗ hổng code/cấu hình), Scope (loại dữ liệu, số lượng bản ghi/user bị ảnh hưởng, các hệ thống chứa bản sao), và Action Items phòng ngừa (thêm regression test CI, bật allowlist, siết audit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu span HTTP ghi toàn bộ Authorization header, bạn sẽ sửa instrumentation và chính sách Collector theo thứ tự nào để giảm rủi ro?"
+        knowledge: "Xử lý khẩn cấp khi HTTP Span ghi toàn bộ `Authorization` Header: (1) Triển khai ngay cấu hình `attributes`/`transform` processor tại OTel Collector Gateway (không cần đợi app build lại) để xóa hoặc thay thế `http.request.header.authorization` và chặn phát tán mới; (2) Sửa cấu hình instrumentation trong code app không capture header này; (3) Thu hồi các token đã lộ và xóa các trace chứa header đó ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu một metrics exporter tạo series theo email người dùng, bạn sẽ xử lý cardinality và rò rỉ dữ liệu đã lưu như thế nào?"
+        knowledge: "Xử lý khi Metrics Exporter tạo Series theo Email người dùng: (1) Áp dụng tức thì `metric_relabel_configs` trên Prometheus (`labeldrop` hoặc `drop` metric đó) để cứu RAM TSDB và chặn ghi email mới; (2) Sửa exporter/instrumentation đổi sang nhãn tổng hợp an toàn (`tier`/`domain` hoặc bỏ hẳn nhãn); (3) Gọi TSDB Admin API (`delete_series` + `clean_tombstones`) để xóa sạch tên series chứa email đã lưu trên đĩa (và xử lý ở remote storage nếu có)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu trace không chứa tên người dùng nhưng có transaction ID liên kết với log chứa email, bạn sẽ đánh giá lại mức phân loại ra sao?"
+        knowledge: "Đánh giá lại mức phân loại khi Trace chứa `transaction_id` nối được sang Log chứa Email: áp dụng nguyên tắc liên kết tái nhận dạng (Linkability); vì sự kết hợp hai kho cho phép truy ngược danh tính cá nhân, `transaction_id` đóng vai trò định danh gián tiếp—cần nâng mức phân loại hoặc tách quyền truy cập log chứa email, hoặc xóa/giả danh hóa email ở kho log để cắt đứt cầu nối tái nhận dạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu một Pod ghi stack trace có token ra stdout trước khi Elastic Agent hoặc OTel Collector che dữ liệu, bạn sẽ xác định các bản sao còn tồn tại như thế nào?"
+        knowledge: "Truy vết bản sao tồn tại khi Pod in Stack Trace chứa Token ra `stdout` trước khi Agent/Collector che: dù kho tập trung chỉ nhận bản đã che, bản thô nguyên vẹn vẫn nằm trong tệp log của container runtime trên worker node (`/var/log/pods/...` hoặc `/var/lib/docker/containers/...`) và có thể nằm trong node backup/snapshot đĩa; cần thu hồi token ngay và kiểm tra dọn dẹp/xoay vòng file log trên node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Nếu dashboard cross-tenant cho phép lọc tới một khách hàng duy nhất, bạn sẽ kiểm tra nguy cơ tiết lộ thông tin và sửa quyền truy cập ra sao?"
+        knowledge: "Khắc phục Dashboard Cross-tenant cho phép lọc xuống một khách hàng duy nhất: kiểm tra xem người dùng hiện tại có thể thấy số liệu riêng tư của khách hàng khác hoặc dùng bộ lọc tổ hợp để suy ra danh tính/hoạt động nhạy cảm không; khóa biến lọc theo tenant dựa trên quyền phiên đăng nhập (RLS/DLS), tắt quyền tự do Explore trên datasource chung hoặc tách view/tổ chức riêng cho từng tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Nếu một thay đổi OpenTelemetry Collector làm mất field chẩn đoán lỗi mà vẫn giữ được PII, bạn sẽ kiểm chứng và khôi phục chính sách an toàn như thế nào?"
+        knowledge: "Xử lý khi cấu hình Collector mới xóa nhầm trường chẩn đoán lỗi nhưng vẫn lọt PII: ưu tiên chặn rò rỉ PII ngay lập tức (thêm rule lọc đúng trường PII hoặc tạm cô lập luồng); sau đó kiểm tra lại OTTL/regex điều kiện trên bộ test fixture nhân tạo (bao gồm cả trường hợp biên bị sót PII và trường kỹ thuật cần giữ), xác nhận pass kiểm thử rồi mới deploy lại bản sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Nếu đội vận hành cần giữ traces lâu hơn để điều tra một sự cố nhưng chính sách retention sắp xóa, bạn sẽ xử lý ngoại lệ có kiểm toán như thế nào?"
+        knowledge: "Xử lý ngoại lệ giữ Traces lâu hơn để điều tra sự cố: không tắt hay tăng thời gian retention chung cho toàn cụm backend; thay vào đó trích xuất riêng tập trace thuộc khoảng thời gian/mã giao dịch sự cố sang một khu vực lưu trữ cô lập (có kiểm soát quyền chặt), ghi lại mã ticket phê duyệt, kiểm tra redaction đảm bảo không giữ secrets, và đặt lịch tự động xóa ngay khi kết thúc điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Nếu phát hiện cấu hình debug exporter đang gửi telemetry thô sang môi trường thử nghiệm, bạn sẽ ngăn phát tán và xác minh dữ liệu bị ảnh hưởng ra sao?"
+        knowledge: "Ứng phó khi phát hiện `debug` Exporter đẩy Telemetry thô Production sang môi trường Test: (1) Ngắt kết nối mạng/thu hồi credential và xóa ngay exporter sai khỏi cấu hình Collector production; (2) Đánh giá loại dữ liệu (PII/secrets) đã đi qua trong khoảng thời gian cấu hình sai; (3) Thu hồi bất kỳ secret nào bị lộ, xóa sạch dữ liệu production nằm trong kho test và rà soát quyền truy cập ở môi trường test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế chương trình quản trị phân loại telemetry cho nền tảng microservices với logs, metrics, traces, profiles, OpenTelemetry Collector, quyền truy cập và retention như thế nào?"
+        knowledge: "Thiết kế chương trình Quản trị Phân loại Telemetry toàn diện cho Microservices: (1) Xây dựng Unified Taxonomy (Public/Internal/Confidential/Restricted) + Data Catalog; (2) Áp dụng Shift-left tại SDK/Logger (Structured JSON, Allowlist attributes, cấm secrets/PII, route template cho metrics); (3) Thực thi tập trung tại OTel Collector (redaction/OTTL trước batch, mTLS, tách pipeline theo độ nhạy cảm); (4) RBAC theo môi trường/service/tenant + Audit log truy cập + JIT break-glass; (5) Ma trận Retention phân tầng theo signal + CI regression test với dữ liệu giả lập và quy trình ứng phó rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

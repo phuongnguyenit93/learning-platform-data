@@ -1,0 +1,685 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Oracle Instance, Bộ nhớ, Lưu trữ và Multitenant CDB/PDB"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác biệt giữa Oracle Database instance và database khi mô tả một hệ thống đang chạy như thế nào?"
+        knowledge: "Phân biệt Oracle Instance (tập các cấu trúc bộ nhớ SGA và các tiến trình nền chạy trên OS để quản lý và truy cập dữ liệu) với Oracle Database (tập các tệp vật lý lưu trữ dữ liệu trên đĩa gồm datafile, control file, online redo log); một instance gắn kết (mount) và mở một database tại một thời điểm (hoặc nhiều instance cùng mở một database trong kiến trúc RAC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những thành phần bộ nhớ trong SGA và PGA phục vụ các loại công việc nào, và bạn sẽ quan sát chúng khi có vấn đề hiệu năng ra sao?"
+        knowledge: "Phân biệt SGA (vùng nhớ chia sẻ toàn instance gồm Database Buffer Cache lưu block dữ liệu, Shared Pool chứa Library Cache/Data Dictionary Cache, Redo Log Buffer) với PGA (vùng nhớ riêng cho từng server process phục vụ sort, hash join, session memory); theo dõi qua các view động (V$SGA, V$PGASTAT, buffer hit ratio, hard parse và temp spill)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả vai trò của các tiến trình nền DBWn, LGWR, CKPT, SMON và PMON trong vận hành Oracle như thế nào?"
+        knowledge: "Nắm trách nhiệm từng tiến trình nền cốt lõi: DBWn ghi dirty buffer từ Buffer Cache xuống datafile; LGWR ghi tuần tự redo log buffer xuống online redo log khi commit hoặc đạt ngưỡng; CKPT cập nhật thông tin checkpoint vào control file và header datafile; SMON thực hiện instance recovery lúc khởi động và dọn segment tạm; PMON dọn tài nguyên và khóa của process bị sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Điều gì diễn ra từ lúc ứng dụng gửi lệnh SQL cho đến khi Oracle trả về dữ liệu, xét theo session, process và bộ nhớ?"
+        knowledge: "Theo dõi vòng đời xử lý câu lệnh SQL: client kết nối qua Oracle Net Listener để cấp server process và session; câu lệnh đi qua parse (kiểm tra cú pháp/quyền, tìm kế hoạch trong Shared Pool Library Cache - soft vs hard parse), bind, execute (đọc block vào Buffer Cache nếu chưa có hoặc ghi thay đổi kèm redo/undo) và fetch trả dữ liệu về client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt datafile, control file, online redo log và archived redo log về mục đích và vòng đời như thế nào?"
+        knowledge: "Phân biệt vai trò vật lý: datafile lưu dữ liệu bảng/index trong tablespace; control file lưu cấu trúc vật lý, tên/vị trí tệp và thông tin SCN/checkpoint thiết yếu để mount DB; online redo log ghi xoay vòng nhật ký thay đổi phục vụ crash recovery; archived redo log là bản sao lưu của online redo log đã đầy phục vụ media recovery và point-in-time recovery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Checkpoint có vai trò gì đối với việc ghi dữ liệu xuống đĩa và khôi phục sau sự cố?"
+        knowledge: "Checkpoint đánh dấu một SCN (System Change Number) mà tới thời điểm đó mọi dirty buffer cũ hơn đã được DBWn ghi xuống datafile và header datafile/control file được cập nhật; nhờ vậy khi instance gặp sự cố, SMON chỉ cần áp dụng lại redo log từ mốc checkpoint gần nhất, rút ngắn đáng kể thời gian crash recovery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả mối quan hệ giữa tablespace, datafile, segment, extent và block khi quản lý lưu trữ Oracle như thế nào?"
+        knowledge: "Nắm hệ phân cấp lưu trữ logic-vật lý: Tablespace là đơn vị quản lý logic ánh xạ tới một hoặc nhiều Datafile vật lý; Segment đại diện cho một đối tượng lưu trữ thực (table, index, partition); mỗi Segment gồm nhiều Extent (dải block liên tiếp được cấp phát thêm); Block là đơn vị I/O nhỏ nhất mà Oracle đọc/ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá việc tăng kích thước bảng và index ảnh hưởng đến dung lượng tablespace và khả năng vận hành ra sao?"
+        knowledge: "Đánh giá tác động tăng trưởng dung lượng lên giới hạn kích thước datafile/autoextend và dung lượng đĩa, nguy cơ hết không gian tablespace gây lỗi không thể cấp phát extent, tăng kích thước backup RMAN và thời gian phục hồi, đồng thời làm phình working set trong Buffer Cache và giảm hiệu năng quét/bảo trì index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Trong kiến trúc multitenant, bạn sẽ giải thích trách nhiệm của CDB root, PDB và PDB$SEED như thế nào?"
+        knowledge: "Trong kiến trúc Multitenant: CDB$ROOT chứa metadata hệ thống, common user và tài nguyên dùng chung cho toàn container database; PDB (Pluggable Database) là cơ sở dữ liệu độc lập chứa dữ liệu và schema nghiệp vụ riêng; PDB$SEED là khuôn mẫu chỉ đọc dùng để tạo nhanh các PDB mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế việc tách dữ liệu và quyền quản trị giữa các PDB theo yêu cầu của nhiều ứng dụng ra sao?"
+        knowledge: "Tách mỗi ứng dụng hoặc tenant vào một PDB riêng để cô lập dữ liệu dictionary, người dùng cục bộ, quyền quản trị PDB Admin, chính sách resource manager (CPU/IOPS) và vòng đời backup/clone; đồng thời cân nhắc chia sẻ chung tài nguyên instance (SGA, redo log, background process) ở mức CDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt common user và local user trong kiến trúc CDB/PDB, và quyết định sử dụng từng loại khi nào?"
+        knowledge: "Common user (mặc định đặt tiền tố C##, tạo ở CDB$ROOT) có thể kết nối và quản trị xuyên suốt nhiều container theo quyền được cấp; local user chỉ tồn tại trong phạm vi một PDB duy nhất và không truy cập sang PDB khác. Ứng dụng thông thường chỉ nên dùng local user trong PDB của mình, dành common user cho tác vụ DBA toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ quản lý service name và đường kết nối đến đúng PDB để tránh thao tác nhầm môi trường như thế nào?"
+        knowledge: "Sử dụng Oracle Net service name gắn với từng PDB (hoặc service nghiệp vụ tách riêng theo môi trường dev/staging/prod), cấu hình tách biệt thông tin kết nối/TNS và kiểm tra container hiện tại (SYS_CONTEXT USERENV CON_NAME) trước khi chạy script quản trị hoặc migration để tránh thao tác nhầm CDB$ROOT hoặc PDB khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Khi cần di chuyển hoặc nhân bản một PDB, bạn sẽ xem xét những phụ thuộc và bước xác minh nào?"
+        knowledge: "Kiểm tra khả năng tương thích phiên bản, bộ ký tự, timezone, chế độ lưu trữ và TDE keystore/mã hóa trước khi unplug/plug hoặc hot clone PDB; rà soát database link, directory object, lịch job và local user/service name, sau đó kiểm tra trạng thái mở (READ WRITE), bảng PDB_PLUG_IN_VIOLATIONS và chạy kiểm thử kết nối ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Schema, Kiểu dữ liệu, Ràng buộc và Partitioning"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn tổ chức schema, bảng và đối tượng cơ sở dữ liệu cho hệ thống bán hàng dựa trên yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "Xác định thực thể nghiệp vụ, vòng đời đơn hàng/tồn kho/thanh toán và mẫu truy vấn chủ đạo để tách schema sở hữu theo module/ứng dụng, đặt bảng danh mục, bảng giao dịch và bảng chi tiết với kiểu dữ liệu, khóa, ràng buộc và chiến lược lưu trữ hoặc partition phù hợp tải OLTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế khóa chính, khóa ngoại, ràng buộc duy nhất và kiểm tra dữ liệu để bảo vệ tính toàn vẹn ra sao?"
+        knowledge: "Sử dụng PRIMARY KEY (duy nhất và NOT NULL, tự tạo unique index), FOREIGN KEY (bảo đảm toàn vẹn tham chiếu và cân nhắc tạo index trên cột FK để tránh khóa bảng khi xóa/sửa bảng cha), UNIQUE và CHECK constraint trực tiếp ở DB để ngăn dữ liệu sai bất kể nguồn ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ cân nhắc chuẩn hóa và phi chuẩn hóa bảng khi khối lượng đọc lớn nhưng dữ liệu được cập nhật thường xuyên như thế nào?"
+        knowledge: "Chuẩn hóa (3NF) giảm dư thừa và bất thường cập nhật khi ghi nhiều; phi chuẩn hóa có kiểm soát (thêm cột tính sẵn hoặc bảng tổng hợp/snapshot) giúp giảm JOIN cho truy vấn đọc nặng nhưng đòi hỏi cơ chế đồng bộ (ứng dụng, materialized view hoặc batch) và lưu ý trường hợp snapshot lịch sử như giá tại thời điểm mua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn giữa NUMBER, BINARY_FLOAT, BINARY_DOUBLE và các kiểu dữ liệu khác cho các phép tính cần độ chính xác ra sao?"
+        knowledge: "Chọn NUMBER(p, s) cho tiền tệ và giá trị thập phân cần độ chính xác thập phân tuyệt đối (tránh sai số làm tròn nhị phân); dùng BINARY_FLOAT/BINARY_DOUBLE (chuẩn IEEE 754) khi ưu tiên tốc độ tính toán khoa học/kỹ thuật quy mô lớn và chấp nhận sai số dấu phẩy động; dùng INTEGER/NUMBER(p, 0) cho số nguyên định danh hoặc đếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn DATE, TIMESTAMP và các kiểu TIMESTAMP có thông tin múi giờ cho dữ liệu sự kiện như thế nào?"
+        knowledge: "DATE lưu ngày và giờ chính xác tới giây (không có múi giờ hay phần lẻ giây); TIMESTAMP lưu thêm phần lẻ giây (fractional seconds); TIMESTAMP WITH TIME ZONE lưu kèm múi giờ gốc (tốt cho kiểm toán sự kiện toàn cầu); TIMESTAMP WITH LOCAL TIME ZONE tự chuẩn hóa lưu theo DB timezone và quy đổi theo session timezone khi truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý việc Oracle coi chuỗi ký tự rỗng là NULL trong thiết kế bảng và kiểm thử ứng dụng ra sao?"
+        knowledge: "Trong Oracle, chuỗi rỗng '' được xử lý tương đương NULL (khác chuẩn SQL ở nhiều hệ khác): mọi phép so sánh = '' hay != '' đều trả về UNKNOWN, phải dùng IS NULL / IS NOT NULL; cần lưu ý khi thiết kế ràng buộc NOT NULL/UNIQUE (nhiều giá trị NULL hợp lệ trong unique index đơn cột) và khi ánh xạ chuỗi rỗng từ Java."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt VARCHAR2, CHAR, CLOB và các kiểu chuỗi liên quan để tránh lỗi độ dài và lưu trữ như thế nào?"
+        knowledge: "CHAR có độ dài cố định (đệm khoảng trắng, dễ gây sai khác so sánh nếu không chú ý); VARCHAR2 có độ dài biến thiên (lưu ý giới hạn byte so với char khi dùng UTF-8 nên cần khai báo rõ CHAR semantics như VARCHAR2(100 CHAR) và giới hạn 4000 byte hoặc 32767 với MAX_STRING_SIZE=EXTENDED); CLOB dùng cho văn bản rất lớn với chi phí lưu trữ LOB segment riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ sử dụng sequence hoặc cột identity để sinh khóa và xử lý các khoảng trống trong dãy giá trị ra sao?"
+        knowledge: "Sequence và IDENTITY column (từ Oracle 12c) sinh số tăng tự động hiệu năng cao nhờ bộ nhớ đệm (CACHE); khoảng trống (gap) có thể xuất hiện bình thường khi transaction rollback, instance restart hoặc dùng CACHE trong RAC, vì vậy không được giả định khóa tự tăng liên tục không đứt quãng cho nghiệp vụ như số hóa đơn pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ chọn default, generated column và các ràng buộc schema khi cần bảo đảm dữ liệu đồng nhất từ nhiều ứng dụng như thế nào?"
+        knowledge: "Dùng DEFAULT (bao gồm DEFAULT ON NULL ở 12c+) để điền giá trị chuẩn khi thiếu đầu vào; dùng Virtual/Generated Column để chuẩn hóa công thức tính toán (như chữ thường hoặc năm-tháng) có thể đánh index; kết hợp NOT NULL và CHECK constraint để đảm bảo mọi dịch vụ hoặc batch tool ghi vào đều tuân thủ cùng quy tắc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ áp dụng các kiểu quan hệ một-một, một-nhiều và nhiều-nhiều cho một schema Oracle theo những tiêu chí nào?"
+        knowledge: "Xác định bản số quan hệ và hướng truy cập: một-một dùng chung PK hoặc FK kèm UNIQUE (hoặc gộp bảng nếu luôn đọc chung); một-nhiều đặt FK ở bảng nhiều kèm index trên FK; nhiều-nhiều tách bảng trung gian (junction table) có composite PK/UNIQUE và các thuộc tính quan hệ riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lập kế hoạch thay đổi cấu trúc bảng đang có nhiều dữ liệu mà vẫn duy trì khả năng tương thích cho ứng dụng như thế nào?"
+        knowledge: "Áp dụng thay đổi schema không downtime trên bảng lớn: tránh khóa bảng kéo dài bằng cách thêm cột có DEFAULT (tối ưu metadata ở Oracle 11g+/12c+), tạo index ONLINE, dùng Edition-Based Redefinition (EBR) hoặc chiến lược mở rộng-chuyển đổi-thu gọn (expand-contract) với dual-write/view tương thích khi đổi tên hoặc tách cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn thiết kế partition cho một bảng giao dịch lớn dựa trên thời gian và mẫu truy vấn như thế nào?"
+        knowledge: "Chọn chiến lược partitioning phù hợp truy vấn và vòng đời dữ liệu: phổ biến nhất là Range/Interval Partitioning theo cột thời gian (ngày/tháng) cho bảng giao dịch lớn để vừa đạt partition pruning khi lọc theo thời gian vừa dễ lưu trữ/xóa bỏ dữ liệu cũ (DROP/EXCHANGE PARTITION) và bảo trì local index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích tác động của thao tác DDL đến transaction đang mở và việc triển khai migration như thế nào?"
+        knowledge: "Trong Oracle, hầu hết lệnh DDL (CREATE, ALTER, DROP, TRUNCATE) đều thực hiện ngầm định một lệnh COMMIT trước và sau khi thực thi DDL; điều này làm kết thúc sớm transaction đang mở trước đó và không thể rollback DDL, đồng thời một số DDL cần khóa độc quyền đối tượng nên cần kiểm soát chặt thứ tự và thời điểm chạy migration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Truy vấn SQL nâng cao, View và Materialized View trong Oracle"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng một truy vấn SQL có JOIN nhiều bảng mà vẫn trả đúng số dòng khi dữ liệu có quan hệ một-nhiều như thế nào?"
+        knowledge: "Hiểu hiện tượng nhân bản dòng (row multiplication) khi JOIN bảng cha với nhiều bảng con một-nhiều độc lập; cần tổng hợp/lọc bảng con trước trong CTE hoặc subquery (pre-aggregation), dùng EXISTS/SEMI-JOIN khi chỉ kiểm tra sự tồn tại hoặc tách thành các truy vấn riêng rồi ghép ở ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt INNER JOIN, LEFT JOIN và các trường hợp dùng EXISTS để biểu diễn điều kiện nghiệp vụ ra sao?"
+        knowledge: "INNER JOIN chỉ giữ các cặp khớp ở cả hai bảng; LEFT JOIN giữ toàn bộ dòng bảng trái kèm NULL nếu bảng phải không khớp (cẩn thận đặt điều kiện lọc bảng phải ở ON thay vì WHERE để không biến thành INNER JOIN); EXISTS kiểm tra sự tồn tại nhanh (dừng ngay khi gặp bản ghi đầu tiên) và không làm nhân đôi dòng như JOIN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý NULL trong điều kiện WHERE, phép so sánh và hàm tổng hợp để tránh sai lệch kết quả như thế nào?"
+        knowledge: "Nắm logic ba giá trị (TRUE, FALSE, UNKNOWN): mọi phép so sánh =, !=, < với NULL đều ra UNKNOWN và bị WHERE loại bỏ (kể cả NOT IN khi subquery chứa bất kỳ giá trị NULL nào); phải dùng IS [NOT] NULL, NVL/COALESCE khi cần giá trị thay thế, và hiểu các hàm tổng hợp (COUNT(col), SUM, AVG) bỏ qua NULL trừ COUNT(*)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng GROUP BY, HAVING và các hàm tổng hợp để tạo báo cáo doanh thu theo thời gian ra sao?"
+        knowledge: "Dùng TRUNC(date_col, ...) để gom nhóm theo ngày/tháng/quý; đảm bảo mọi cột không tổng hợp trong SELECT đều nằm trong GROUP BY; phân biệt WHERE (lọc từng dòng trước khi nhóm để tận dụng index) với HAVING (lọc sau khi đã tính tổng hợp trên từng nhóm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ áp dụng các hàm phân tích như ROW_NUMBER, RANK và SUM OVER cho bài toán xếp hạng hoặc tổng lũy kế như thế nào?"
+        knowledge: "Dùng cú pháp hàm phân tích (analytic functions) với OVER (PARTITION BY ... ORDER BY ... [ROWS/RANGE BETWEEN ...]) để tính toán trên nhóm mà vẫn giữ chi tiết từng dòng: phân biệt ROW_NUMBER (duy nhất tuần tự), RANK (nhảy bậc khi hòa) và DENSE_RANK (không nhảy bậc), cũng như SUM(...) OVER (...) cho tổng lũy kế hoặc cửa sổ trượt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn cách viết truy vấn phân cấp bằng CONNECT BY hay truy vấn đệ quy khi biểu diễn cây tổ chức ra sao?"
+        knowledge: "CONNECT BY (kết hợp START WITH, PRIOR, LEVEL, SYS_CONNECT_BY_PATH và NOCYCLE) là cú pháp truyền thống ngắn gọn của Oracle cho cây phân cấp; Recursive Subquery Factoring (WITH cte(...) AS (... UNION ALL ...)) tuân chuẩn ANSI SQL, linh hoạt hơn với nhiều cột tính toán/JOIN phức tạp và dễ di chuyển đa hệ quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng common table expression để làm rõ một truy vấn có nhiều bước biến đổi dữ liệu như thế nào?"
+        knowledge: "Sử dụng Common Table Expression (mệnh đề WITH) để tách bài toán truy vấn phức tạp thành các bước logic rõ ràng, đặt tên từng tập dữ liệu trung gian, tránh lặp lại subquery nhiều lần và cho phép optimizer chọn inline hoặc materialize tạm khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế truy vấn phân trang ổn định bằng ORDER BY và cú pháp giới hạn dòng của Oracle ra sao?"
+        knowledge: "Luôn kèm ORDER BY có tính tất định (bổ sung cột khóa chính làm tie-breaker khi cột sắp xếp chính có thể trùng) trước khi giới hạn dòng; ưu tiên cú pháp chuẩn từ Oracle 12c (OFFSET ... ROWS FETCH NEXT ... ROWS ONLY) hoặc ROWNUM lồng đúng tầng, và cân nhắc keyset pagination (dùng WHERE col > :last_val) cho trang sâu trên dữ liệu lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ sử dụng MERGE trong trường hợp đồng bộ dữ liệu, và kiểm soát lỗi trùng nguồn hoặc cập nhật nhầm như thế nào?"
+        knowledge: "MERGE INTO kết hợp INSERT và UPDATE (và DELETE có điều kiện) dựa trên điều kiện ON; lỗi ORA-30926 xảy ra nếu một dòng đích khớp nhiều dòng nguồn nên phải tổng hợp hoặc khử trùng nguồn (USING) trước; đồng thời giữ điều kiện khớp chặt trên khóa duy nhất để tránh cập nhật nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ quyết định dùng view hay materialized view cho một báo cáo có chi phí tổng hợp lớn như thế nào?"
+        knowledge: "View thông thường chỉ là câu lệnh SQL lưu sẵn nên chạy lại toàn bộ truy vấn/JOIN mỗi lần gọi; Materialized View lưu trữ kết quả đã tính toán vật lý trên đĩa (như một bảng thật và có thể đánh index riêng), giúp tăng tốc vượt trội cho báo cáo hoặc tổng hợp nặng chấp nhận độ trễ đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá chính sách refresh của materialized view theo độ mới dữ liệu và chi phí cập nhật ra sao?"
+        knowledge: "Cân nhắc cơ chế refresh của Materialized View: ON DEMAND (theo lịch định kỳ kiểm soát được tải) so với ON COMMIT (dữ liệu luôn mới nhưng cộng thêm chi phí cập nhật MV vào mỗi giao dịch ghi); và FAST refresh (chỉ áp dụng phần thay đổi dựa trên Materialized View Log) so với COMPLETE refresh (tính lại toàn bộ gây tốn I/O và khóa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ truy vấn dữ liệu JSON lưu trong Oracle bằng SQL ra sao, và khi nào bạn sẽ ưu tiên mô hình quan hệ?"
+        knowledge: "Oracle hỗ trợ lưu JSON trong VARCHAR2/CLOB/BLOB (có ràng buộc IS JSON) hoặc kiểu JSON gốc (từ 21c), truy vấn linh hoạt bằng JSON_VALUE, JSON_QUERY, JSON_TABLE và dot-notation kết hợp JSON search/function-based index; ưu tiên mô hình quan hệ chuẩn hóa cho dữ liệu lõi có ràng buộc toàn vẹn chặt và dùng JSON cho thuộc tính động ít ràng buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định ranh giới xử lý ở tầng SQL hay ở tầng ứng dụng cho một nghiệp vụ có nhiều phép biến đổi dữ liệu ra sao?"
+        knowledge: "Đẩy các phép lọc, JOIN, tổng hợp, phân nhóm và giảm khối lượng dữ liệu về tầng SQL để tận dụng index, bộ nhớ xử lý tập hợp của DB và giảm truyền tải mạng; giữ ở tầng ứng dụng các quy tắc nghiệp vụ phức tạp đa hệ thống, định dạng hiển thị hoặc tính toán không phù hợp biểu diễn bằng tập hợp SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lập trình PL/SQL, Package, Xử lý ngoại lệ và Tối ưu tập hợp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cấu trúc một PL/SQL block với phần khai báo, xử lý và bắt ngoại lệ như thế nào?"
+        knowledge: "Cấu trúc khối PL/SQL gồm ba phần: DECLARE (tùy chọn - khai báo biến, hằng, kiểu dữ liệu, cursor, exception), BEGIN ... END (bắt buộc - phần thân xử lý lệnh SQL và PL/SQL) và EXCEPTION (tùy chọn - xử lý các ngoại lệ định sẵn hoặc tự định nghĩa phát sinh trong phần thân)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn procedure, function và package để đóng gói logic nghiệp vụ trong Oracle dựa trên những tiêu chí nào?"
+        knowledge: "Dùng Function khi cần trả về một giá trị duy nhất và có thể gọi trong biểu thức SQL (không gây side-effect DML nếu dùng trong SQL); dùng Procedure để thực hiện chuỗi thao tác nghiệp vụ hoặc trả nhiều tham số OUT; nhóm các procedure/function/type/constant liên quan vào Package để tăng tính mô-đun, che giấu triển khai và tối ưu nạp mã vào Shared Pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt package specification và package body trong việc thiết kế giao diện và triển khai mã PL/SQL ra sao?"
+        knowledge: "Package Specification khai báo giao diện công khai (signature procedure/function, kiểu, hằng số, biến công khai) mà bên ngoài nhìn thấy; Package Body chứa phần hiện thực chi tiết và các thành phần riêng tư (private). Tách biệt hai phần cho phép sửa body mà không làm mất hiệu lực (invalidate) các đối tượng phụ thuộc vào specification."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng quy tắc xử lý exception để giữ thông tin lỗi hữu ích và bảo đảm transaction được xử lý đúng như thế nào?"
+        knowledge: "Bắt ngoại lệ cụ thể trước WHEN OTHERS, ghi nhận đầy đủ mã lỗi và ngữ cảnh (SQLCODE, SQLERRM, DBMS_UTILITY.FORMAT_ERROR_BACKTRACE) để truy vết dòng lỗi chính xác; xác định rõ trách nhiệm ROLLBACK (hoặc ROLLBACK TO SAVEPOINT) và truyền lại ngoại lệ (RAISE) cho tầng gọi quyết định kết thúc transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích rủi ro của việc nuốt lỗi trong PL/SQL hoặc tự commit ở thủ tục con như thế nào?"
+        knowledge: "Nuốt lỗi (bắt WHEN OTHERS THEN NULL hoặc chỉ log mà không RAISE) làm tầng gọi tưởng thao tác thành công dẫn tới sai lệch dữ liệu âm thầm; tự ý gọi COMMIT/ROLLBACK trong thủ tục con phá vỡ tính nguyên tử của transaction cha đang bao bọc và gây lỗi khi gọi trong trigger hoặc ngữ cảnh phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn cursor tường minh hoặc thao tác SQL tập hợp khi xử lý nhiều dòng dữ liệu như thế nào?"
+        knowledge: "Luôn ưu tiên thao tác SQL thuần túy ở cấp tập hợp (INSERT...SELECT, UPDATE, MERGE) khi logic biểu diễn được bằng SQL vì nhanh và ít context switch nhất; chỉ dùng cursor tường minh hoặc vòng lặp PL/SQL khi cần xử lý phức tạp từng dòng không thể diễn đạt bằng SQL hoặc cần phân lô kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dùng BULK COLLECT và FORALL khi nào để giảm chi phí chuyển đổi giữa PL/SQL và SQL, và kiểm soát bộ nhớ ra sao?"
+        knowledge: "Mỗi lệnh SQL chạy trong vòng lặp PL/SQL gây chuyển ngữ cảnh (context switch) tốn CPU giữa PL/SQL engine và SQL engine; dùng BULK COLLECT (kèm mệnh đề LIMIT để khống chế dung lượng PGA, tránh tràn bộ nhớ) và FORALL (kèm SAVE EXCEPTIONS nếu cần xử lý lỗi từng phần) để gửi cả lô dữ liệu trong một lần chuyển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quyết định dùng trigger hay thực hiện kiểm tra tại tầng ứng dụng khi có thay đổi dữ liệu như thế nào?"
+        knowledge: "Hạn chế đặt logic nghiệp vụ phức tạp trong trigger vì chạy ngầm khó debug, dễ gây lỗi mutating table (ORA-04091) và làm chậm mọi DML hàng loạt; ưu tiên kiểm tra và điều phối ở tầng ứng dụng hoặc PL/SQL API, chỉ dùng trigger cho kiểm toán bắt buộc ở mức DB hoặc bảo vệ bất biến khi nhiều kênh ghi không qua cùng một API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế dynamic SQL an toàn với bind variable để tránh chèn SQL và tận dụng khả năng tái sử dụng câu lệnh ra sao?"
+        knowledge: "Trong Dynamic SQL (EXECUTE IMMEDIATE hoặc DBMS_SQL), tuyệt đối dùng bind variable (:1, :var) cho giá trị dữ liệu thay vì nối chuỗi trực tiếp nhằm ngăn SQL Injection và tránh hard parse tràn Shared Pool; với tên bảng/cột không thể bind, phải kiểm tra whitelist hoặc xác thực qua DBMS_ASSERT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm thử procedure hoặc package PL/SQL có phụ thuộc dữ liệu, quyền truy cập và ngoại lệ như thế nào?"
+        knowledge: "Thiết kế kiểm thử đơn vị và tích hợp (như dùng utPLSQL hoặc khung test trên schema/PDB cô lập): chuẩn bị dữ liệu mẫu kiểm soát được, kiểm thử cả nhánh thành công, nhánh biên/NULL và nhánh ngoại lệ dự kiến, xác minh quyền thực thi (definer vs invoker rights) và bảo đảm rollback dữ liệu test sau mỗi ca."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản lý Transaction, Read Consistency và Cơ chế Khóa trong Oracle"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vòng đời transaction từ DML đầu tiên đến COMMIT hoặc ROLLBACK trong Oracle ra sao?"
+        knowledge: "Trong Oracle, transaction bắt đầu ngầm định ngay khi câu lệnh DML đầu tiên thực thi (hoặc bằng SET TRANSACTION), tự động cấp phát undo segment và các khóa dòng liên quan; transaction kéo dài tới khi gặp COMMIT (LGWR ghi redo xuống đĩa đảm bảo bền vững và giải phóng khóa), ROLLBACK (dùng undo hoàn tác thay đổi) hoặc một lệnh DDL/thoát phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Cơ chế read consistency dựa trên undo giúp các câu SELECT nhìn thấy dữ liệu như thế nào khi có giao dịch đồng thời?"
+        knowledge: "Oracle đảm bảo statement-level read consistency mặc định bằng cơ chế MVCC: mỗi câu SELECT gắn với một mốc SCN bắt đầu câu lệnh; nếu block dữ liệu đã bị giao dịch khác thay đổi sau SCN đó, Oracle dùng thông tin trong Undo segment để dựng lại bản sao nhất quán tại thời điểm SCN mà người đọc không phải chờ người ghi (readers do not block writers)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt mức cô lập READ COMMITTED và SERIALIZABLE của Oracle trong một tình huống cập nhật cạnh tranh như thế nào?"
+        knowledge: "READ COMMITTED (mặc định của Oracle) nhìn thấy dữ liệu đã commit tính tới thời điểm bắt đầu từng câu lệnh riêng lẻ (tránh dirty read nhưng có thể gặp non-repeatable read hoặc phantom giữa các câu lệnh trong cùng transaction); SERIALIZABLE cố định mốc SCN từ đầu cả transaction và ném lỗi ORA-08177 (cannot serialize access) nếu cố cập nhật dòng đã bị giao dịch khác sửa đổi sau mốc đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng SAVEPOINT khi nào và làm rõ phạm vi của ROLLBACK TO SAVEPOINT trong một giao dịch ra sao?"
+        knowledge: "Dùng SAVEPOINT để đánh dấu điểm khôi phục trung gian bên trong một transaction dài khi muốn hủy một bước phụ thất bại mà vẫn giữ kết quả hợp lệ các bước trước đó; ROLLBACK TO SAVEPOINT chỉ hoàn tác thay đổi và khóa phát sinh sau savepoint đó, không kết thúc toàn bộ transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế transaction chuyển tiền giữa hai tài khoản để bảo đảm bất biến số dư như thế nào?"
+        knowledge: "Gói cả thao tác kiểm tra/trừ tiền tài khoản nguồn và cộng tiền tài khoản đích trong một transaction duy nhất; ngăn số dư âm và race condition bằng điều kiện trừ có kiểm tra (WHERE balance >= :amount) hoặc khóa hai tài khoản theo một thứ tự cố định (ví dụ theo account_id tăng dần) bằng SELECT FOR UPDATE trước khi cập nhật để tránh deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng SELECT FOR UPDATE để bảo vệ một thao tác đọc rồi ghi, và dự đoán tác động đến tranh chấp khóa ra sao?"
+        knowledge: "SELECT ... FOR UPDATE khóa độc quyền (row-level TX lock) các dòng được chọn ngay lúc đọc, buộc các giao dịch khác cố sửa hoặc khóa cùng dòng phải chờ (hoặc trả lỗi ngay với NOWAIT, WAIT n, SKIP LOCKED); giúp ngăn lost update nhưng làm tăng thời gian giữ khóa nếu phần xử lý trước commit kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt khóa ở mức dòng với các cơ chế khóa khác của Oracle khi ứng dụng nhiều người dùng thao tác đồng thời như thế nào?"
+        knowledge: "Oracle mặc định khóa ở mức dòng (row-level lock trên chính block dữ liệu, không có lock escalation lên bảng) cho phép độ đồng thời rất cao; phân biệt TX lock (khóa giao dịch trên dòng bị sửa hoặc khóa) với TM lock (khóa bảng ở mức chia sẻ/độc quyền nhằm bảo vệ cấu trúc bảng khỏi DDL hoặc thiếu index trên FK khi xóa/sửa khóa cha)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi hai transaction tạo thành deadlock, bạn sẽ thu thập bằng chứng và thay đổi thứ tự cập nhật để khắc phục như thế nào?"
+        knowledge: "Khi hai transaction giữ khóa chéo nhau tạo vòng chờ, Oracle tự động phát hiện trong vài giây, hủy một câu lệnh với lỗi ORA-00060 và ghi chi tiết đồ thị chờ/SQL vào file trace (alert log/trace file); khắc phục bằng cách chuẩn hóa thứ tự khóa/cập nhật tài nguyên nhất quán giữa mọi luồng nghiệp vụ và rút ngắn transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tìm nguyên nhân session chờ khóa lâu bằng những thông tin nào về session, wait event và transaction?"
+        knowledge: "Truy vấn các view động như V$SESSION (BLOCKING_SESSION, EVENT, WAIT_CLASS, STATE, SQL_ID), V$LOCK và V$TRANSACTION (hoặc ASH/AWR) để xác định chính xác session nào đang bị chặn bởi wait event như 'enq: TX - row lock contention', ai là blocker gốc và câu lệnh SQL/giao dịch mà blocker đang giữ chưa commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá rủi ro của transaction kéo dài đối với undo, khả năng đồng thời và việc giải phóng connection ra sao?"
+        knowledge: "Transaction kéo dài giữ chặt khóa dòng chặn người dùng khác, giữ nguyên dữ liệu undo không cho ghi đè làm tăng áp lực không gian Undo tablespace (dễ gây lỗi hết undo hoặc ORA-01555 cho truy vấn đọc khác), đồng thời chiếm giữ một kết nối DB trong pool suốt thời gian chưa kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Khi gặp lỗi snapshot too old, bạn sẽ khảo sát truy vấn, khối lượng cập nhật và chính sách undo retention như thế nào?"
+        knowledge: "Lỗi ORA-01555 (snapshot too old) xảy ra khi một truy vấn đọc kéo dài cần dựng lại ảnh quá khứ từ Undo nhưng undo cần thiết đã bị giao dịch mới ghi đè; cần khảo sát kích thước và cấu hình AUTOEXTEND của Undo tablespace, tham số UNDO_RETENTION, tối ưu để rút ngắn thời gian chạy câu SELECT chậm và tránh commit quá dày trong vòng lặp (fetch across commit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế thử lại một transaction lỗi tạm thời mà không vô tình thực thi nghiệp vụ hai lần như thế nào?"
+        knowledge: "Phân loại lỗi có thể retry (như ORA-00060 deadlock, ORA-08177 serialization failure, mất kết nối trước khi nhận phản hồi commit) với lỗi nghiệp vụ không retry; khi retry phải khởi tạo lại toàn bộ phạm vi transaction sạch từ đầu (hoặc kiểm tra bảng idempotency key / trạng thái đơn duy nhất đã commit trong DB) để tránh ghi trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt hiện tượng lock contention, thiếu tài nguyên CPU và truy vấn không có index qua những tín hiệu nào?"
+        knowledge: "Đối chiếu phân bố thời gian DB (DB Time) và wait events: lock contention biểu hiện qua wait class Application ('enq: TX - row lock contention') và nhiều session chờ một blocker; thiếu CPU biểu hiện qua DB CPU cao và hàng đợi CPU OS; truy vấn thiếu index biểu hiện qua wait class User I/O ('db file scattered read' hoặc sequential read nhiều) kèm lượng logical/physical reads lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bộ tối ưu Cost-Based Optimizer, Index và Phân tích Execution Plan"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của cost-based optimizer trong việc lựa chọn kế hoạch thực thi Oracle như thế nào?"
+        knowledge: "Cost-Based Optimizer (CBO) đánh giá nhiều kế hoạch thực thi ứng viên (thứ tự JOIN, thuật toán JOIN, phương thức truy cập bảng/index) và ước lượng chi phí CPU + I/O dựa trên thống kê dữ liệu và cấu hình hệ thống để chọn kế hoạch có tổng chi phí thấp nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thu thập và đánh giá thống kê bảng, cột và index để hỗ trợ optimizer chọn execution plan như thế nào?"
+        knowledge: "Thu thập thống kê bảng, cột và index bằng gói DBMS_STATS (thay vì câu lệnh ANALYZE cũ) với tùy chọn mặc định/AUTO_SAMPLE_SIZE; theo dõi tình trạng stale statistics, khóa hoặc quản lý thống kê cho bảng biến động mạnh (staging/partition) để CBO ước lượng đúng số dòng và phân bố dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng EXPLAIN PLAN và dữ liệu từ câu lệnh đã thực thi để phân biệt kế hoạch dự kiến với hành vi thực tế như thế nào?"
+        knowledge: "EXPLAIN PLAN FOR chỉ hiển thị kế hoạch dự đoán (ước lượng lúc parse) và có thể sai khác với thực tế (ví dụ do kiểu bind variable); để xem kế hoạch thực tế đã chạy cùng thống kê runtime (Starts, E-Rows vs A-Rows, Buffers, A-Time), cần dùng DBMS_XPLAN.DISPLAY_CURSOR kết hợp GATHER_PLAN_STATISTICS hoặc SQL Monitor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đọc một execution plan có full table scan, index range scan và nested loops để đánh giá điểm tốn chi phí như thế nào?"
+        knowledge: "Đọc cây execution plan theo thứ tự thực thi từ trong ra ngoài, từ trên xuống dưới: nhận diện FULL TABLE SCAN đọc toàn bộ segment (tốn I/O nếu bảng lớn và chỉ lấy ít dòng), INDEX RANGE SCAN duyệt dải khóa index (kèm TABLE ACCESS BY INDEX ROWID nếu lấy thêm cột ngoài index), và NESTED LOOPS nhân lặp chi phí truy cập nhánh trong theo số dòng nhánh ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt nested loops, hash join và sort merge join trong lựa chọn thuật toán kết hợp dữ liệu ra sao?"
+        knowledge: "Nested Loops hiệu quả khi tập ngoài (driving table) nhỏ và tập trong có index hỗ trợ truy cập nhanh (phù hợp OLTP trả kết quả sớm); Hash Join tối ưu khi ghép hai tập dữ liệu lớn với điều kiện bằng (=) bằng cách băm tập nhỏ hơn vào PGA; Sort Merge Join phù hợp khi hai tập đã được sắp xếp sẵn hoặc điều kiện ghép là bất đẳng thức/phạm vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh số dòng ước lượng với số dòng thực tế để phát hiện sai lệch cardinality như thế nào?"
+        knowledge: "Sử dụng thống kê runtime từ DISPLAY_CURSOR (cột E-Rows: Estimated Rows so với A-Rows: Actual Rows): sự chênh lệch hàng chục đến hàng trăm lần là nguyên nhân gốc phổ biến khiến CBO chọn nhầm thuật toán JOIN (ví dụ chọn Nested Loops cho hàng triệu dòng thay vì Hash Join), thường xuất phát từ thống kê cũ, tương quan giữa các cột hoặc hàm biến đổi cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá ảnh hưởng của histogram và phân bố giá trị không đều đến lựa chọn kế hoạch truy vấn như thế nào?"
+        knowledge: "Khi dữ liệu trong cột phân bố lệch mạnh (data skew - một giá trị chiếm đa số bảng, giá trị khác chỉ vài dòng), thống kê trung bình đơn thuần làm CBO ước lượng sai; Histogram (Frequency, Hybrid, Top-Frequency) cung cấp phân phối chi tiết giúp CBO chọn index cho giá trị hiếm và full scan cho giá trị phổ biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích tác động của bind variable và giá trị đầu vào đến độ ổn định của execution plan ra sao?"
+        knowledge: "Bind variable giúp tái sử dụng cursor (soft parse) nhưng kết hợp với dữ liệu lệch có thể gây bind variable peeking (kế hoạch bị cố định theo giá trị đầu tiên khi hard parse); Oracle khắc phục bằng Adaptive Cursor Sharing (ACS) để đánh dấu cursor bind-sensitive và sinh kế hoạch riêng cho các miền giá trị khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ quyết định tạo B-tree index, bitmap index hoặc function-based index theo loại dữ liệu và mô hình cập nhật như thế nào?"
+        knowledge: "B-tree index là mặc định tối ưu cho dữ liệu OLTP độ chọn lọc cao và cập nhật thường xuyên; Bitmap index nén hiệu quả cho cột ít giá trị phân biệt (low cardinality) ở hệ thống Data Warehouse đọc nhiều/ít ghi đồng thời (tránh dùng ở OLTP vì khóa rộng nhiều dòng khi DML); Function-based index đánh chỉ mục trên biểu thức/hàm (như UPPER(col)) để truy vấn có hàm vẫn dùng được index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Thứ tự các cột trong composite index ảnh hưởng thế nào đến bộ lọc, sắp xếp và khả năng tái sử dụng index?"
+        knowledge: "Cột đứng đầu (leading column) trong composite index quyết định khả năng sử dụng Index Range Scan; đặt cột lọc bằng (=) hoặc cột có mặt ở đa số truy vấn lên trước, tiếp đến cột sắp xếp/phạm vi; Index Skip Scan có thể hỗ trợ khi thiếu cột đầu nếu cột đầu ít giá trị phân biệt nhưng chi phí cao hơn nhiều so với đặt đúng thứ tự cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Vì sao optimizer có thể chọn full table scan dù truy vấn đã có index, và bạn sẽ kiểm chứng lựa chọn đó ra sao?"
+        knowledge: "Optimizer chọn Full Table Scan khi ước lượng tỷ lệ dòng khớp cao (lượng I/O đọc đa block tuần tự rẻ hơn đọc ngẫu nhiên từng block qua index và truy cập bảng), bảng rất nhỏ, thống kê sai lệch, dùng hàm hoặc ép kiểu ngầm lên cột index (implicit type conversion) hoặc điều kiện IS NULL trên B-tree index không lưu toàn bộ NULL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ sử dụng partition pruning để giảm dữ liệu cần quét trong bảng partition lớn như thế nào?"
+        knowledge: "Khi điều kiện WHERE lọc trên cột khóa phân vùng (partition key) khớp kiểu dữ liệu và không bị bọc bởi hàm, CBO thực hiện Partition Pruning (thể hiện qua Pstart/Pstop trong execution plan) để chỉ mở và quét đúng các partition liên quan thay vì toàn bộ bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá tác động của việc thêm quá nhiều index đến ghi dữ liệu, không gian lưu trữ và thời gian bảo trì ra sao?"
+        knowledge: "Mỗi index bổ sung đều làm chậm mọi thao tác INSERT/UPDATE/DELETE liên quan do phải duy trì thêm B-tree và sinh thêm redo/undo, tăng dung lượng lưu trữ/backup, tăng cạnh tranh Buffer Cache và tăng thời gian thu thập thống kê hoặc rebuild; cần kiểm tra mức độ sử dụng (Index Usage Tracking) để gỡ bỏ index dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác minh rằng một lần thay đổi index hoặc thống kê cải thiện truy vấn mà không làm xấu những truy vấn khác như thế nào?"
+        knowledge: "Thực hiện thay đổi có kiểm soát: dùng Invisible Index (tạo index ở trạng thái INVISIBLE để đánh giá tác động ghi trước, bật thử trong phiên cụ thể bằng OPTIMIZER_USE_INVISIBLE_INDEXES) hoặc SQL Plan Management (SPM / SQL Plan Baselines) để khóa kế hoạch tốt cho các câu lệnh trọng yếu và đối chiếu regression trên bộ workload đại diện trước khi áp dụng rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ dùng SQL trace, wait events và số liệu thời gian để tách nút nghẽn CPU, I/O và khóa như thế nào?"
+        knowledge: "Dùng SQL Trace (10046) kết hợp TKPROF hoặc báo cáo AWR/ASH phân tích mô hình thời gian (DB Time): tách thời gian thực thi thành CPU time (parse/execute logic), User I/O waits (đọc block vật lý), Concurrency/Application waits (latch, TX row lock) và Network/Commit waits để tập trung tối ưu đúng nút nghẽn thật sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân tích một truy vấn chạy nhanh ở môi trường kiểm thử nhưng chậm trên sản xuất dựa trên những khác biệt nào?"
+        knowledge: "So sánh các yếu tố lệch giữa test và prod: quy mô dữ liệu và phân bố skew, tình trạng thống kê/histogram và độ chính xác E-Rows vs A-Rows, lượng tài nguyên phần cứng (CPU/IOPS/SGA Buffer Cache), mức độ đồng thời gây lock/latch contention, và sự khác biệt tham số optimizer hoặc plan đã lưu trong cursor cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định nguyên nhân kế hoạch truy vấn thay đổi sau khi dữ liệu tăng mạnh hoặc thống kê được làm mới ra sao?"
+        knowledge: "Khi dữ liệu tăng vọt hoặc thống kê mới được thu thập, các giá trị biên min/max và số dòng thay đổi khiến chi phí các phương án đảo chiều (plan flip), đôi khi do bind peeking hoặc truy vấn vượt ngưỡng giá trị min/max cũ; cần kiểm tra lịch sử plan (DBA_HIST_SQL_PLAN / AWR), so sánh thống kê cũ-mới và dùng SQL Plan Baseline nếu cần ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế bộ chỉ số theo dõi query latency, throughput, session và các loại wait event cho một ứng dụng Oracle như thế nào?"
+        knowledge: "Theo dõi toàn diện các nhóm chỉ số: độ trễ phân vị (p95/p99) và thông lượng SQL quan trọng, DB Time chia theo CPU so với từng Wait Class (User I/O, Application/Lock, Concurrency, Commit), tỷ lệ hard parse/soft parse, số active session (AAS) so với số CPU core, và thống kê Buffer Cache/Temp/Undo usage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo mật, Phân quyền, Sao lưu RMAN và Phục hồi dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cấp quyền cho tài khoản ứng dụng theo nguyên tắc tối thiểu quyền bằng user, role và grant như thế nào?"
+        knowledge: "Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege): tách tài khoản chủ sở hữu schema (schema owner - chỉ dùng khi deploy/migration, không cho ứng dụng đăng nhập) với tài khoản ứng dụng (application user chỉ có CREATE SESSION và quyền DML cần thiết thông qua các Role tách biệt cho đọc/ghi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt quyền hệ thống với quyền trên đối tượng khi cấp quyền truy cập vào bảng hoặc procedure ra sao?"
+        knowledge: "System privilege (như CREATE TABLE, SELECT ANY TABLE) cho phép thực hiện hành động cấp hệ thống hoặc trên mọi schema; Object privilege (như SELECT, INSERT, EXECUTE trên một bảng hoặc package cụ thể) giới hạn chính xác ở cấp đối tượng. Tài khoản ứng dụng tuyệt đối tránh các quyền ANY hoặc quyền hệ thống rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý quyền giữa các schema để ứng dụng chỉ truy cập được dữ liệu và API cần thiết như thế nào?"
+        knowledge: "Cô lập dữ liệu bằng cách đặt bảng ở schema riêng, chỉ cấp quyền tối thiểu (tốt nhất qua View hoặc PL/SQL API/Package) cho tài khoản ứng dụng kết nối từ schema khác, sử dụng Synonym hoặc thiết lập CURRENT_SCHEMA phù hợp và tận dụng Virtual Private Database (VPD) / Row-Level Security khi cần phân tách dữ liệu theo tenant hoặc người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cân nhắc ảnh hưởng của definer rights và invoker rights khi chạy chương trình PL/SQL có quyền khác nhau ra sao?"
+        knowledge: "Definer rights (AUTHID DEFINER - mặc định) chạy PL/SQL với quyền của người tạo thủ tục (thuận lợi để che giấu bảng gốc, nhưng cần kiểm soát chặt không để leo thang quyền hoặc SQL injection); Invoker rights (AUTHID CURRENT_USER) chạy với quyền của người gọi tại thời điểm thực thi, phù hợp cho tiện ích dùng chung trên nhiều schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết lập auditing để xác định người thực hiện thay đổi nhạy cảm mà không ghi thừa dữ liệu bí mật như thế nào?"
+        knowledge: "Sử dụng Unified Auditing để cấu hình chính sách kiểm toán có chọn lọc (như theo dõi hành động quản trị, DDL, thay đổi quyền, đăng nhập thất bại hoặc truy cập bảng nhạy cảm) thay vì audit toàn bộ DML; tách quyền xem audit log khỏi DBA thông thường và đảm bảo không ghi dữ liệu nhạy cảm hoặc bind secret vào nhật ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức quản lý mật khẩu, credential và secret cho ứng dụng Oracle trong nhiều môi trường triển khai như thế nào?"
+        knowledge: "Loại bỏ mật khẩu lưu cứng khỏi mã nguồn và file cấu hình: dùng Oracle Wallet / External Password Store, Secret Manager hoặc Vault tích hợp cấp phát động theo từng môi trường, áp dụng Password Profile (độ phức tạp, khóa khi sai nhiều lần, thời hạn) và lập quy trình xoay vòng mật khẩu không downtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá nhu cầu mã hóa kết nối, mã hóa dữ liệu lưu trữ và quản lý khóa của Oracle như thế nào?"
+        knowledge: "Đánh giá lớp bảo vệ theo yêu cầu tuân thủ: bật mã hóa đường truyền (Oracle Net Native Encryption hoặc TLS/SSL với Wallet) chống nghe lén mạng; dùng Transparent Data Encryption (TDE) mã hóa tablespace/datafile và bản sao lưu RMAN khi lưu trữ (Encryption at Rest) kết hợp quản lý khóa tập trung (Keystore/HSM/KMS) tách khỏi tệp dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xây dựng quy trình sao lưu bằng RMAN dựa trên yêu cầu mất dữ liệu tối đa và thời gian phục hồi như thế nào?"
+        knowledge: "RMAN (Recovery Manager) là công cụ sao lưu/phục hồi chuẩn của Oracle: thiết kế lịch backup dựa trên RPO và RTO gồm chiến lược nền (Level 0 full + Level 1 incremental kết hợp Block Change Tracking), sao lưu tự động control file/SPFILE và archived redo log, cấu hình Fast Recovery Area (FRA) và chính sách lưu giữ (Retention Policy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt full backup, incremental backup và archived redo log trong các kịch bản phục hồi ra sao?"
+        knowledge: "Full/Level 0 backup sao chép toàn bộ block đã dùng làm điểm tựa gốc; Incremental backup (Differential hoặc Cumulative) chỉ sao chép các block thay đổi sau lần backup trước giúp giảm thời gian và dung lượng backup hàng ngày; Archived Redo Log lưu toàn bộ chuỗi giao dịch liên tục giúp phát lại (recover) tới đúng thời điểm sự cố sau khi restore datafile."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô tả vai trò của chế độ ARCHIVELOG đối với khả năng sao lưu và phục hồi khi cơ sở dữ liệu đang hoạt động như thế nào?"
+        knowledge: "Chế độ ARCHIVELOG sao chép các online redo log đã đầy thành archived redo log thay vì ghi đè mất dấu vết; đây là điều kiện bắt buộc để thực hiện hot backup (sao lưu trực tuyến không cần tắt DB) và khôi phục đầy đủ không mất giao dịch đã commit hoặc phục hồi theo thời điểm (PITR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xử lý tình huống hỏng datafile hoặc mất control file bằng quy trình restore và recover có kiểm chứng như thế nào?"
+        knowledge: "Thực hiện phục hồi theo hai pha của RMAN: RESTORE (chép lại datafile/control file vật lý từ bản backup) và RECOVER (áp dụng các incremental backup và archived/online redo log để đồng bộ dữ liệu tới SCN mới nhất hoặc SCN mục tiêu); với mất control file dùng bản autobackup và kiểm tra tính nhất quán trước khi mở DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ quyết định thực hiện point-in-time recovery khi ứng dụng xóa nhầm dữ liệu trên diện rộng như thế nào?"
+        knowledge: "Khi xóa/cập nhật nhầm diện rộng, xác định chính xác mốc thời gian hoặc SCN trước khi lỗi xảy ra; cân nhắc giữa Flashback Table/Database (nhanh nếu đủ undo/flashback log) với RMAN Point-in-Time Recovery (DBPITR hoặc Tablespace PITR / RMAN Table Recovery lên instance phụ trợ rồi chép ngược dữ liệu) để tránh làm mất giao dịch hợp lệ của các bảng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ tổ chức diễn tập phục hồi để kiểm chứng bản sao lưu có thể sử dụng được và đáp ứng RTO/RPO ra sao?"
+        knowledge: "Tổ chức diễn tập khôi phục định kỳ sang một máy chủ/môi trường cô lập (không chỉ chạy VALIDATE lý thuyết): thực hành restore và recover từ bản backup thật, đo thời gian thực tế đối chiếu với RTO, kiểm tra tính toàn vẹn dữ liệu/SCN đối chiếu RPO và rà soát lại tài liệu runbook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt cơ chế backup/restore với các phương án dự phòng và chuyển đổi vai trò như Data Guard như thế nào?"
+        knowledge: "Backup/Restore dùng cho bảo vệ trước hỏng dữ liệu logic (xóa nhầm), lưu trữ dài hạn và khắc phục thảm họa ở RTO dài hơn; Oracle Data Guard duy trì standby database đồng bộ liên tục qua redo transport để đạt RPO gần bằng 0 và chuyển đổi vai trò (switchover/failover) rất nhanh nhưng không tự bảo vệ nếu lỗi logic đã kịp nhân bản sang standby (trừ khi bật delayed apply hoặc Flashback)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá tác động của không gian lưu trữ archived redo log đầy đối với khả năng ghi và phục hồi như thế nào?"
+        knowledge: "Nếu vùng lưu trữ archived redo log (hoặc FRA) bị đầy, tiến trình archiver (ARCn) không thể chép online redo log ra ngoài, dẫn tới mọi online redo log đều bị giữ lại chưa tái sử dụng được và toàn bộ cơ sở dữ liệu bị treo không thể thực hiện DML/ghi mới; cần giám sát ngưỡng đầy FRA, sao lưu và dọn archived log đúng chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kết nối ứng dụng Java JDBC, Chẩn đoán hiệu năng và Vận hành sản xuất"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kết nối một ứng dụng Java với Oracle bằng JDBC Thin driver và xác định đúng service name như thế nào?"
+        knowledge: "Sử dụng JDBC Thin driver thuần Java (ojdbc) tương thích phiên bản JDK và Oracle DB; dùng chuỗi kết nối dạng Easy Connect hoặc TNS descriptor trỏ theo SERVICE_NAME (khuyến nghị thay cho SID cũ vì hỗ trợ động CDB/PDB, RAC load balancing và Data Guard failover)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn DataSource và connection pool cho ứng dụng Java có nhiều truy vấn đồng thời dựa trên những tiêu chí nào?"
+        knowledge: "Lựa chọn DataSource hỗ trợ connection pooling (như HikariCP hoặc Oracle UCP - Universal Connection Pool tích hợp tốt với RAC/FAN/Application Continuity); đánh giá dựa trên mức độ kiểm soát kích thước pool, độ trễ mượn kết nối, phát hiện rò rỉ, khả năng tích hợp Spring/framework và tính năng nhận biết topology Oracle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý thời gian chờ thiết lập kết nối, thời gian chờ lấy connection từ pool và giới hạn truy vấn trong ứng dụng ra sao?"
+        knowledge: "Phân tầng các timeout trong cấu hình kết nối: oracle.net.CONNECT_TIMEOUT cho bắt tay TCP, oracle.jdbc.ReadTimeout (socket timeout) cho chờ gói phản hồi, connectionTimeout ở pool cho thời gian chờ mượn kết nối, và setQueryTimeout() (hoặc Resource Manager / CALL_TIMEOUT) để hủy truy vấn vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng PreparedStatement và bind parameter để bảo đảm an toàn SQL cũng như hiệu quả xử lý câu lệnh như thế nào?"
+        knowledge: "PreparedStatement dùng bind parameter (?) giúp tách biệt mã SQL với dữ liệu đầu vào (chống SQL Injection triệt để) và cho phép Oracle giữ một câu lệnh chuẩn hóa trong Library Cache để thực hiện soft parse lặp lại, tránh hard parse và phân mảnh Shared Pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ ánh xạ kiểu Oracle NUMBER, DATE, TIMESTAMP và CLOB sang kiểu Java mà không mất độ chính xác hoặc dữ liệu ra sao?"
+        knowledge: "Ánh xạ chính xác qua JDBC: dùng BigDecimal cho NUMBER tiền tệ hoặc thập phân chính xác (tránh double/float); dùng java.time (LocalDate/LocalDateTime/OffsetDateTime/Instant) qua JDBC 4.2+ cho DATE/TIMESTAMP/TIMESTAMP WITH TIME ZONE; đọc/ghi CLOB lớn qua streaming (CharacterStream) hoặc getString có kiểm soát kích thước để tránh tràn heap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ triển khai batch DML từ Java và quyết định kích thước batch theo giới hạn bộ nhớ, mạng và transaction như thế nào?"
+        knowledge: "Sử dụng addBatch()/executeBatch() trên PreparedStatement để gom nhiều DML trong một lượt gửi mạng; chọn kích thước batch vừa phải (ví dụ vài trăm đến một vài nghìn dòng) để cân bằng hiệu quả giảm round-trip mạng với dung lượng bộ nhớ heap, giới hạn undo/redo của transaction và khả năng xử lý lỗi từng phần (BatchUpdateException)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quản lý auto-commit, rollback và phạm vi transaction khi nhiều tầng service Java cùng thao tác Oracle như thế nào?"
+        knowledge: "Tắt auto-commit (setAutoCommit(false)) cho nghiệp vụ nhiều thao tác để không commit rời rạc từng lệnh; đặt ranh giới transaction ở tầng service điều phối (ví dụ @Transactional), bảo đảm rollback khi có ngoại lệ theo quy tắc nghiệp vụ và đóng Connection ở khối try-with-resources để trả kết nối sạch về pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ gọi stored procedure và xử lý tham số vào/ra từ Java thông qua JDBC như thế nào?"
+        knowledge: "Dùng CallableStatement (cú pháp {call pkg.proc(?, ?)}) để gọi stored procedure hoặc function: đăng ký tham số OUT bằng registerOutParameter() với JDBCType tương ứng (kể cả OracleTypes.CURSOR cho SYS_REFCURSOR), truyền tham số IN trước khi execute() và đóng CallableStatement/ResultSet sau khi đọc xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tối ưu fetch size và vòng đời ResultSet khi đọc tập dữ liệu lớn từ Oracle vào ứng dụng Java ra sao?"
+        knowledge: "Oracle JDBC mặc định fetchSize khá nhỏ (thường 10 dòng mỗi round-trip mạng), gây chậm đáng kể khi đọc hàng nghìn dòng; điều chỉnh setFetchSize() (ví dụ 100-1000 tùy kích thước dòng và heap) để giảm số lượt gọi mạng, đồng thời không giữ ResultSet mở quá lâu khi xử lý logic chậm và đóng ngay trong try-with-resources."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ nhận diện connection leak, giao dịch giữ khóa quá lâu và session không được trả về pool qua log và chỉ số nào?"
+        knowledge: "Kết hợp giám sát từ hai phía: phía ứng dụng theo dõi metric pool (active tăng sát max, pending threads tăng, connection acquire timeout, cảnh báo leak detection kèm stack trace); phía Oracle kiểm tra V$SESSION (số session INACTIVE mở lâu hoặc ACTIVE chờ khóa), V$TRANSACTION (giao dịch mở quá lâu không commit) và open cursors (V$OPEN_CURSOR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế khả năng phục hồi của ứng dụng Java khi Oracle restart hoặc dịch vụ database chuyển nút như thế nào?"
+        knowledge: "Thiết lập khả năng phục hồi kết nối: bật cấu hình kiểm tra kết nối hợp lệ của pool, dùng dịch vụ dựa trên DNS/SCAN hoặc danh sách địa chỉ nhiều nút kèm CONNECT_TIMEOUT ngắn, cấu hình Oracle UCP + Fast Application Notification (FAN) / Transaction Guard / Application Continuity nếu dùng RAC hoặc Data Guard và thiết kế retry idempotent ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân tích mã lỗi Oracle, nguyên nhân gốc và ngữ cảnh JDBC để đưa ra retry hoặc xử lý lỗi thích hợp ra sao?"
+        knowledge: "Phân tích chuỗi ngoại lệ SQLException (getErrorCode() mã ORA-xxxxx, getSQLState(), ngữ cảnh câu lệnh/bind và trạng thái transaction): phân biệt lỗi có thể retry (như ORA-00060 deadlock, lỗi mất kết nối tạm thời trước commit) với lỗi vĩnh viễn do dữ liệu hoặc quyền (ORA-00001 vi phạm unique, ORA-00942, ORA-01400) để quyết định rollback, retry có backoff hoặc báo lỗi nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ tổ chức kiểm thử tích hợp Java-Oracle để xác minh transaction, constraint, phân quyền và hiệu năng của truy vấn như thế nào?"
+        knowledge: "Xây dựng bộ kiểm thử tích hợp với môi trường Oracle thật (như Testcontainers Oracle Free/XE hoặc PDB test cô lập): kiểm tra hành vi đặc thù của Oracle (chuỗi rỗng thành NULL, giới hạn tên/độ dài, khóa duy nhất, isolation/lock khi chạy đồng thời, phân quyền tối thiểu của user ứng dụng) và kiểm tra execution plan của các truy vấn lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Khi người dùng báo hệ thống chậm vào giờ cao điểm, bạn sẽ điều tra từ API, pool kết nối, session chờ đến execution plan theo trình tự nào?"
+        knowledge: "Điều tra có hệ thống từ ngoài vào trong: (1) đo phân rã độ trễ tại API để tách thời gian chờ pool, thời gian chạy DB và thời gian xử lý Java; (2) kiểm tra metric pool kết nối (cạn pool/leak); (3) kiểm tra V$SESSION/ASH/AWR trên Oracle xem phiên đang chạy CPU hay bị chặn bởi wait event nào (khóa, I/O, redo); (4) phân tích SQL_ID tiêu tốn nhiều DB Time nhất bằng DBMS_XPLAN.DISPLAY_CURSOR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đặt những tiêu chí nghiệm thu nào cho thiết kế schema, truy vấn, bảo mật và kế hoạch khôi phục trước khi triển khai Oracle vào sản xuất?"
+        knowledge: "Xác lập checklist nghiệm thu sản xuất (production readiness): kiểm thử tải sát sản xuất xác nhận p95/p99 và plan ổn định cho các truy vấn chính, đối chiếu index/FK/partition và dọn index thừa, kiểm chứng tài khoản ứng dụng đạt chuẩn tối thiểu quyền và mã hóa TLS, cấu hình timeout/pool phù hợp giới hạn session DB, và diễn tập thành công RMAN backup/PITR cùng dashboard cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bảo vệ mã nguồn, phụ thuộc và môi trường build"
+    questions:
+      - index: 0
+        question: "Khi một nhóm phát hành ứng dụng từ Git lên môi trường production qua CI/CD, bạn sẽ lập mô hình đe dọa chuỗi cung ứng như thế nào để xác định ranh giới tin cậy và điểm có thể bị can thiệp từ mã nguồn đến artifact triển khai?"
+        knowledge: "Cần nắm các vectơ tấn công dọc toàn chuỗi cung ứng phần mềm (theo khung SLSA): rủi ro từ kho mã nguồn (tài khoản đóng góp bị chiếm, vượt qua review), phụ thuộc ngoài (typosquatting, dependency confusion, thư viện bị tiêm mã độc), môi trường build (runner bị nhiễm, script/action bên thứ ba thay đổi đầu ra) và kênh phân phối/registry (đổi tráo artifact giữa build và deploy). Từ đó xác định ranh giới tin cậy và điểm kiểm soát xác thực ở mỗi bước chuyển giao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một kho mã nguồn có nhiều người đóng góp và cho phép chạy pipeline trên pull request từ bên ngoài; bạn sẽ thiết kế quyền ghi, quy trình review, bảo vệ nhánh và kiểm soát thực thi workflow ra sao để hạn chế mã độc lọt vào bản phát hành?"
+        knowledge: "Cần hiểu các cơ chế bảo vệ kho mã nguồn: nguyên tắc Two-Person Review (bắt buộc CODEOWNERS phê duyệt, không cho tác giả tự duyệt), nhánh bảo vệ (chặn force-push, bắt buộc ký commit GPG/SSH và status checks xanh trước khi merge), giới hạn quyền mặc định tối thiểu cho tài khoản đóng góp, và tách biệt quy trình chạy CI cho PR từ fork (chạy trong sandbox không có secret, không cấp quyền ghi và yêu cầu maintainer duyệt trước khi kích hoạt workflow)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một dự án Java dùng nhiều thư viện Maven, gồm phụ thuộc bắc cầu và thư viện nội bộ; bạn sẽ phòng ngừa dependency confusion, gói giả mạo và thay đổi phiên bản ngoài ý muốn như thế nào mà vẫn duy trì cập nhật bảo mật?"
+        knowledge: "Cần nắm cơ chế phân giải phụ thuộc của Maven/Gradle và lỗ hổng dependency confusion (trình quản lý gói ưu tiên phiên bản cao hơn từ public repository nếu không định tuyến chặt). Cần hiểu cách cấu hình proxy/repository manager nội bộ cô lập namespace nội bộ (routing/blocking rules), ghim phiên bản và xác minh checksum/PGP chữ ký thư viện, tắt HTTP không mã hóa, kết hợp công cụ cập nhật tự động (Dependabot/Renovate) có kiểm thử hồi quy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Pipeline build sử dụng runner, action hoặc plugin của bên thứ ba và cần lấy thông tin xác thực để xuất bản artifact; bạn sẽ cách ly môi trường build, giới hạn quyền truy cập secret và kiểm soát mã thực thi trong CI như thế nào?"
+        knowledge: "Cần hiểu mô hình môi trường build cô lập và ngắn hạn (ephemeral runner xóa sạch sau mỗi job để tránh nhiễm chéo giữa các build), nguyên tắc ghim action/plugin bên thứ ba theo commit SHA bất biến thay vì branch/tag dễ bị đổi trỏ, hạn chế quyền token CI mặc định theo đặc quyền tối thiểu, thay khóa tĩnh bằng liên kết danh tính OIDC ngắn hạn, và kiểm soát chặt bước nào trong pipeline được phép giải mã secret xuất bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Hai lần build từ cùng một commit tạo ra artifact có mã băm khác nhau; bạn sẽ điều tra các yếu tố làm kết quả build không tái lập được và thiết kế quy trình kiểm chứng tính nhất quán của nguồn, công cụ và dependency ra sao?"
+        knowledge: "Cần nắm khái niệm Reproducible Builds và các nguồn gây sai khác nhị phân phổ biến trên JVM/container: dấu thời gian (timestamps trong tệp JAR/ZIP/layer container), thứ tự sắp xếp tệp không xác định, đường dẫn tuyệt đối của máy build, phiên bản trình biên dịch/JDK hoặc phụ thuộc trôi nổi không được khóa. Cần hiểu cách cố định `project.build.outputTimestamp`, khóa công cụ/toolchain và đối chiếu độc lập mã băm giữa các môi trường build."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lập SBOM và đánh giá rủi ro lỗ hổng"
+    questions:
+      - index: 0
+        question: "Khi phát hành một ứng dụng Java đóng gói trong container, bạn sẽ tạo và kiểm tra SBOM theo SPDX hoặc CycloneDX ở giai đoạn nào để phản ánh đúng thư viện bắc cầu, thành phần hệ điều hành và artifact thực tế được phân phối?"
+        knowledge: "Cần phân biệt hai nguồn thông tin khi lập SBOM: SBOM từ cây build (Maven/Gradle plugin nắm rõ toàn bộ phụ thuộc biên dịch và bắc cầu ở mức tọa độ GAV) và SBOM sinh từ việc quét image container hoàn chỉnh (như Syft nắm thêm lớp hệ điều hành, thư viện C/C++ và gói thực tế đóng gói bên trong). Cần hiểu chuẩn cấu trúc SPDX/CycloneDX, gắn SBOM trực tiếp với digest của artifact và ký số kèm theo bản phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một SBOM cho thấy hàng chục dependency có CVE nhưng không phải lỗ hổng nào cũng ảnh hưởng đến dịch vụ đang chạy; bạn sẽ kết hợp mức độ khai thác được, phạm vi sử dụng, bản vá và ngoại lệ có thời hạn để quyết định chặn hay cho phép phát hành như thế nào?"
+        knowledge: "Cần hiểu cách vượt qua việc đếm CVE thô bằng phân tích ngữ cảnh thực tế và chuẩn VEX (Vulnerability Exploitability eXchange): đánh giá khả năng tiếp cận mã lỗi (reachability analysis: hàm dễ bị tổn thương có thực sự được gọi, gói đó là `test`/`provided` hay `runtime`), xác suất khai thác thực tế (EPSS/KEV) và cấu hình giảm thiểu hiện có. Từ đó phân loại rõ lỗ hổng phải vá chặn phát hành so với trường hợp không bị ảnh hưởng hoặc cấp ngoại lệ có thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "SLSA, provenance attestation và chữ ký số artifact"
+    questions:
+      - index: 0
+        question: "Đội phát triển muốn nâng mức bảo đảm chuỗi cung ứng theo SLSA; bạn sẽ đánh giá các bằng chứng về nguồn mã, môi trường build, cách tạo provenance và khả năng chống sửa đổi để xác định ưu tiên cải thiện như thế nào?"
+        knowledge: "Cần nắm mô hình các cấp độ của SLSA Build Track (từ Level 1 yêu cầu provenance mô tả quá trình build, Level 2 đòi hỏi dịch vụ build lưu trữ có ký xác thực provenance chống giả mạo cơ bản, đến Level 3 đòi hỏi môi trường build cô lập, ngắn hạn và ngăn mã nguồn/người dùng can thiệp vào tiến trình sinh provenance hay khóa ký). Từ đánh giá hiện trạng từng trụ cột để lập lộ trình nâng cấp từng bước theo rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một registry lưu container image kèm provenance attestation do pipeline sinh ra; bạn sẽ xác minh danh tính builder, commit nguồn, subject digest và tính toàn vẹn của attestation như thế nào trước khi tin rằng artifact xuất phát từ quy trình được phép?"
+        knowledge: "Cần hiểu cấu trúc In-toto Attestation và SLSA Provenance predicate: phần `subject` gắn chặt với `sha256` digest của image, phần `predicate` ghi rõ `builder.id`, kho mã nguồn, commit SHA và tham số build. Quá trình xác minh cần kiểm tra chữ ký mật mã của attestation không bị sửa đổi, đối chiếu chữ ký khớp đúng artifact digest đang chuẩn bị chạy, đồng thời kiểm chứng `builder.id` và repository nguồn thuộc danh sách tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi ký artifact phát hành bằng chữ ký số, bạn sẽ lựa chọn quản lý khóa dài hạn hay ký dựa trên danh tính ngắn hạn kiểu Sigstore và thiết kế quy trình xác minh chữ ký, danh tính người ký, nhật ký minh bạch ra sao?"
+        knowledge: "Cần phân biệt mô hình ký truyền thống dùng khóa bất đối xứng dài hạn (rủi ro lộ hoặc xoay vòng private key) với mô hình keyless signing của Sigstore: dùng OIDC token xác thực danh tính tức thời để Fulcio cấp chứng chỉ ngắn hạn gắn định danh người/workflow, Cosign ký artifact và ghi dấu thời gian bất biến lên nhật ký minh bạch Rekor. Bên xác minh phải kiểm tra đồng thời chữ ký, chuỗi chứng chỉ, danh tính OIDC kỳ vọng và bằng chứng Rekor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm chứng trước triển khai và ứng phó sự cố chuỗi cung ứng"
+    questions:
+      - index: 0
+        question: "Một cụm Kubernetes chỉ được triển khai image từ pipeline đã phê duyệt; bạn sẽ xây dựng admission policy để kiểm tra digest, chữ ký và provenance như thế nào, đồng thời xử lý trường hợp thiếu bằng chứng hoặc bị thay thế image sau khi kiểm tra ra sao?"
+        knowledge: "Cần hiểu vai trò của Policy Enforcement Point tại Kubernetes Admission Controller (như Kyverno hoặc Sigstore Policy Controller): bắt buộc tham chiếu image bằng immutable `@sha256:...` digest (hoặc tự động phân giải tag sang digest trước khi kiểm tra để tránh tấn công TOCTOU — thay đổi tag sau bước xác minh), xác thực chữ ký Cosign và nội dung SLSA provenance khớp nguồn cho phép, và từ chối mọi pod thiếu attestation hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu phát hiện runner CI bị chiếm quyền và một số bản phát hành có thể đã bị thay artifact, bạn sẽ truy vết phạm vi ảnh hưởng bằng SBOM và provenance, cô lập bản phát hành, thay thông tin xác thực và tổ chức xây dựng lại artifact đáng tin cậy như thế nào?"
+        knowledge: "Cần nắm quy trình ứng phó sự cố xâm nhập chuỗi cung ứng build: khoanh vùng toàn bộ bản phát hành tạo bởi runner hoặc khoảng thời gian bị nhiễm thông qua `builder.id`/metadata trong provenance attestation và đối chiếu SBOM của các dịch vụ đang chạy ở production để tìm phạm vi lan truyền; vô hiệu hóa/thu hồi ngay bí mật và khóa ký có thể bị lộ, cô lập/gỡ bỏ artifact nghi ngờ, dựng lại runner sạch và tái build từ commit đã kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

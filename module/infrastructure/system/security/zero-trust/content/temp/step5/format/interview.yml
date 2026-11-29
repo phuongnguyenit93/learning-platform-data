@@ -1,0 +1,463 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên tắc Zero Trust và xác định phạm vi"
+    questions:
+      - index: 0
+        question: "Anh/chị giải thích nguyên tắc cốt lõi của Zero Trust và cách nguyên tắc đó thay đổi mô hình tin cậy truyền thống như thế nào?"
+        knowledge: "Ba nguyên lý cốt lõi của Zero Trust (Verify Explicitly, Use Least Privilege Access, Assume Breach theo NIST SP 800-207): xóa bỏ khái niệm tin cậy mặc nhiên dựa trên vị trí mạng ('vỏ cứng, ruột mềm' của mô hình chu vi truyền thống); mọi yêu cầu truy cập dù từ ngoài hay từ mạng nội bộ đều phải được xác thực, kiểm tra trạng thái thiết bị/ngữ cảnh và cấp quyền tối thiểu theo từng phiên/tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào xác định phạm vi triển khai Zero Trust khi tổ chức có nhiều ứng dụng, mạng, người dùng và môi trường cloud?"
+        knowledge: "Phương pháp khoanh vùng phạm vi theo khái niệm Protect Surface (tập hợp dữ liệu, ứng dụng, tài sản và dịch vụ DAAS trọng yếu) thay vì cố bảo vệ toàn bộ mạng cùng lúc: lập bản đồ tài sản trên on-prem, cloud, SaaS và người dùng từ xa; xác định các luồng giao tiếp chạm vào Protect Surface để thiết kế kiểm soát từng bước có thể mở rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị lựa chọn tài sản, luồng nghiệp vụ và nhóm người dùng ưu tiên chuyển đổi dựa trên rủi ro như thế nào?"
+        knowledge: "Tiêu chí ưu tiên hóa lộ trình Zero Trust theo tác động rủi ro và tính khả thi: ưu tiên các tài sản chứa dữ liệu nhạy cảm cao (PII, tài chính, sở hữu trí tuệ), ứng dụng truy cập từ Internet/làm việc từ xa, luồng quản trị đặc quyền (PAM/CI/CD/IdP) và nhóm người dùng có đặc quyền cao hoặc thường bị nhắm mục tiêu phishing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những giả định nào về mạng nội bộ, thiết bị công ty hoặc vị trí địa lý cần được loại bỏ khi thiết kế Zero Trust?"
+        knowledge: "Các giả định ngầm nguy hiểm cần loại bỏ: mạng LAN/VPN nội bộ là an toàn và không có kẻ tấn công bên trong; thiết bị do công ty cấp luôn sạch và tuân thủ suốt vòng đời; địa chỉ IP nguồn hoặc vị trí địa lý văn phòng đủ để chứng minh danh tính tin cậy; và đã xác thực một lần lúc đầu phiên thì an toàn cho mọi hành động sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc tham chiếu Zero Trust (PDP, PEP, PAP, PIP)"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định các thành phần kiến trúc cần có để ra quyết định truy cập và thực thi chính sách Zero Trust như thế nào?"
+        knowledge: "Kiến trúc tham chiếu chuẩn NIST SP 800-207 tách biệt mặt phẳng điều khiển (Control Plane) và mặt phẳng dữ liệu (Data Plane): Policy Administration Point (PAP) quản lý định nghĩa chính sách; Policy Information Point (PIP) cung cấp thuộc tính/tín hiệu ngữ cảnh; Policy Decision Point (PDP = Policy Engine + Policy Administrator) đánh giá và ra quyết định; Policy Enforcement Point (PEP) chặn/cho phép kết nối tại đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Policy Decision Point (PDP) nên nhận những tín hiệu và chính sách nào trước khi quyết định cho phép một yêu cầu truy cập?"
+        knowledge: "Đầu vào đánh giá của Policy Engine trong PDP: tập chính sách truy cập và quy tắc rủi ro từ PAP, danh tính đã xác thực cùng mức đảm bảo (MFA/AAL), trạng thái tuân thủ thiết bị/workload, ngữ cảnh yêu cầu (tài nguyên đích, hành động, thời gian, mạng) và tín hiệu đe dọa thời gian thực từ PIP để đưa ra quyết định Permit/Deny/Step-up."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Policy Enforcement Point (PEP) cần đặt ở đâu để quyết định truy cập được thực thi nhất quán trên các đường vào hệ thống?"
+        knowledge: "Chiến lược đặt PEP sát tài nguyên bảo vệ (choke points không thể đi vòng): đặt PEP tại Identity-Aware Proxy/ZTNA gateway cho ứng dụng web/nội bộ, API Gateway cho dịch vụ/API, sidecar/CNI cho giao tiếp east-west giữa workload, và host/agent cho thiết bị đầu cuối; đảm bảo tài nguyên đích từ chối mọi kết nối không đi qua PEP đã xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Policy Administration Point (PAP) hỗ trợ quản lý, phân phối và thay đổi chính sách ra sao trong môi trường nhiều nền tảng?"
+        knowledge: "Vai trò hợp nhất và phân phối chính sách của PAP: cung cấp lớp định nghĩa chính sách tập trung (ưu tiên Policy-as-Code quản lý phiên bản trên Git), biên dịch/ánh xạ chính sách chung xuống các bộ thực thi đa nền tảng (IdP, ZTNA, cloud IAM, service mesh, firewall) với cơ chế kiểm thử trước khi phát hành và đồng bộ an toàn tới PDP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Policy Information Point (PIP) lấy thuộc tính danh tính, thiết bị, tài nguyên và ngữ cảnh từ những nguồn nào?"
+        knowledge: "Hệ sinh thái nguồn dữ liệu của PIP: IdP/Directory (vai trò, nhóm, phòng ban, trạng thái tài khoản), MDM/UEM và EDR (trạng thái mã hóa, bản vá, phát hiện malware), CMDB/Asset Inventory (phân loại độ nhạy cảm của tài nguyên đích), hệ thống quản lý bí mật/PKI, Threat Intelligence feeds và hệ thống phân tích hành vi/SIEM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào để phân tách trách nhiệm giữa nơi định nghĩa chính sách, nơi ra quyết định và nơi thực thi quyết định?"
+        knowledge: "Nguyên tắc tách biệt ba tầng kiểm soát (PAP vs PDP vs PEP): PAP do đội quản trị bảo mật/chủ sở hữu tài nguyên định nghĩa và phê duyệt thay đổi (không trực tiếp tiếp nhận lưu lượng người dùng); PDP đánh giá chính sách tập trung nhưng không giữ đường dữ liệu payload; PEP nằm trên Data Plane chỉ thực thi lệnh Allow/Deny/Token từ PDP mà không tự ý sửa đổi quy tắc nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xác minh danh tính người dùng, thiết bị và Workload"
+    questions:
+      - index: 0
+        question: "Anh/chị thiết kế chính sách truy cập dựa trên chủ thể, tài nguyên, hành động và ngữ cảnh như thế nào?"
+        knowledge: "Chuyển dịch từ kiểm soát theo IP/mạng sang chính sách đa chiều (ABAC/RBAC kết hợp): quy tắc truy cập xác định đồng thời Chủ thể (user/workload + mức xác thực), Tài nguyên (ứng dụng/API/dữ liệu đích + mức phân loại), Hành động (`read`/`write`/`admin`) và Ngữ cảnh (trạng thái thiết bị, vị trí, điểm rủi ro), thực thi theo mặc định từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những thuộc tính nào của danh tính con người cần được xác minh trước khi cấp quyền truy cập tài nguyên nhạy cảm?"
+        knowledge: "Bộ thuộc tính danh tính con người cần xác minh trong Zero Trust: trạng thái tài khoản đang hoạt động (chưa bị vô hiệu hóa từ HR/IdP), độ mạnh của yếu tố xác thực (phương thức chống phishing như FIDO2/WebAuthn so với OTP/mật khẩu yếu), thời gian xác thực gần nhất, vai trò/nhóm hiện hành và thuộc tính tổ chức (phòng ban, đối tác/nhân viên chính thức)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đánh giá mức bảo đảm danh tính, trạng thái tài khoản và rủi ro xác thực trong từng yêu cầu truy cập như thế nào?"
+        knowledge: "Mô hình đánh giá theo Authenticator Assurance Level (AAL) và rủi ro phiên: đối chiếu mức độ nhạy cảm của tài nguyên đích với độ mạnh phương thức xác thực đã dùng (ví dụ dữ liệu mật đòi hỏi AAL3/chứng thực phần cứng chống phishing), kiểm tra tín hiệu tài khoản (lộ mật khẩu, brute-force, đăng nhập bất thường) tại thời điểm đánh giá yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào để tích hợp SSO, MFA và step-up authentication vào chính sách truy cập thích ứng?"
+        knowledge: "Kiến trúc xác thực thích ứng (Adaptive Authentication): dùng SSO tập trung làm điểm kiểm soát danh tính thống nhất, kết hợp chính sách Conditional Access yêu cầu MFA theo mức rủi ro và độ nhạy cảm ứng dụng; áp dụng Step-up Authentication (yêu cầu xác thực lại bằng yếu tố mạnh hơn) chỉ khi người dùng chạm vào tác vụ nhạy cảm hoặc ngữ cảnh thay đổi bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị quản lý quyền đặc quyền và Just-in-Time access theo nguyên tắc least privilege ra sao?"
+        knowledge: "Áp dụng Zero Standing Privileges (ZSP) và Just-in-Time (JIT) cho truy cập đặc quyền: tài khoản quản trị thường trực chỉ giữ quyền tối thiểu ở trạng thái nghỉ; khi cần thao tác trên hệ thống nhạy cảm phải kích hoạt nâng quyền tạm thời có giới hạn thời gian (TTL), quy trình phê duyệt (hoặc tự động theo ticket sự cố), bắt buộc MFA mạnh và ghi audit toàn bộ phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những tín hiệu nào giúp xác định thiết bị có đủ tin cậy để truy cập, bao gồm trạng thái quản lý, bản vá và cấu hình bảo mật?"
+        knowledge: "Đánh giá Device Posture / Device Trust trong PIP: danh tính mật mã của thiết bị (device certificate từ MDM/TPM), trạng thái được quản lý (enrolled in MDM/UEM), phiên bản hệ điều hành và mức bản vá bảo mật, tình trạng bật mã hóa toàn ổ đĩa, firewall cục bộ, khóa màn hình và trạng thái hoạt động khỏe mạnh/không có cảnh báo từ EDR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị xử lý thiết bị không được quản lý, thiết bị cá nhân hoặc thiết bị có dấu hiệu bị xâm nhập như thế nào?"
+        knowledge: "Chính sách phân tầng theo mức tin cậy thiết bị: chặn truy cập trực tiếp ứng dụng nội bộ/dữ liệu nhạy cảm từ thiết bị chưa quản lý (BYOD); chỉ cho phép truy cập hạn chế qua trình duyệt cô lập (VDI/Remote Browser Isolation) kèm tắt tải xuống nếu thực sự cần thiết; với thiết bị có dấu hiệu bị xâm nhập (EDR báo cảnh báo/jailbreak/root) phải tự động cô lập và thu hồi toàn bộ phiên/token ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào đánh giá danh tính workload, service account và máy tự động thay cho việc dựa vào vị trí mạng?"
+        knowledge: "Xác thực danh tính Workload (Workload Attestation & Cryptographic Identity): thay thế tin cậy theo dải IP nội bộ bằng danh tính mật mã do nền tảng hạ tầng chứng thực và cấp phát (như SPIFFE/SPIRE ID dạng chứng thư X.509 mTLS hoặc OIDC workload identity token gắn chặt với namespace, service account và chữ ký môi trường chạy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị thiết kế xác thực giữa workload với workload để credential có phạm vi, thời hạn và khả năng thu hồi phù hợp ra sao?"
+        knowledge: "Thiết kế giao tiếp Workload-to-Workload theo Zero Trust: sử dụng credential ngắn hạn tự động xoay vòng (chứng thư mTLS ngắn hạn hoặc token có `aud` hẹp định danh đúng dịch vụ đích và TTL tính bằng phút), áp dụng Authorization Policy ở PEP/service mesh để giới hạn chính xác method/path được gọi và hỗ trợ thu hồi tức thời qua CA/STS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát truy cập động, xác minh liên tục và chấm điểm rủi ro"
+    questions:
+      - index: 0
+        question: "Những yếu tố ngữ cảnh như thời gian, vị trí, hành vi, mức nhạy cảm tài nguyên và trạng thái rủi ro được kết hợp vào quyết định thế nào?"
+        knowledge: "Mô hình quyết định truy cập theo ngữ cảnh (Context-Aware Access Policy): PDP kết hợp các thuộc tính tĩnh (vai trò, phân loại dữ liệu tài nguyên) với thuộc tính động tại thời điểm truy cập (thời gian làm việc, bất thường địa lý/ASN, posture thiết bị hiện tại, hành vi truy cập và điểm rủi ro phiên) để tính toán quyền hiệu lực hẹp nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị xác định thời điểm cần đánh giá lại quyền trong một phiên đang hoạt động khi tín hiệu thiết bị hoặc rủi ro thay đổi ra sao?"
+        knowledge: "Cơ chế Continuous Access Evaluation (CAE / Shared Signals Framework): kích hoạt đánh giá lại quyền ngay lập tức khi có sự kiện thay đổi trạng thái quan trọng (EDR hạ điểm tin cậy thiết bị, tài khoản bị khóa/đổi mật khẩu, thay đổi nhóm quyền, thay đổi mạng/IP rủi ro hoặc cảnh báo impossible travel) thay vì chờ đến hết hạn token/phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Continuous verification nên được triển khai thế nào để phản ứng với thay đổi rủi ro mà không tạo ra việc xác thực lại không cần thiết?"
+        knowledge: "Cân bằng bảo mật và trải nghiệm trong Continuous Verification: thực hiện tái đánh giá ngầm (silent re-evaluation) liên tục các tín hiệu thiết bị/mạng/rủi ro tại PDP/PEP dựa trên sự kiện mà không làm phiền người dùng; chỉ yêu cầu tương tác xác thực lại (step-up MFA) khi điểm rủi ro vượt ngưỡng hoặc người dùng chuyển sang tác vụ nhạy cảm hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào phân biệt xác minh liên tục với việc chỉ xác thực một lần ở đầu phiên rồi tin cậy toàn bộ kết nối?"
+        knowledge: "Khác biệt giữa Point-in-Time Authentication và Continuous Verification: xác thực một lần chỉ kiểm tra tại thời điểm đăng nhập và mặc nhiên giữ quyền tới cuối phiên (mù mờ nếu thiết bị bị nhiễm hoặc tài khoản bị vô hiệu hóa giữa chừng); xác minh liên tục đánh giá trên từng giao dịch/luồng sự kiện rủi ro với token ngắn hạn và khả năng thu hồi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị thiết kế session lifetime, token lifetime và cơ chế thu hồi phiên theo mức độ nhạy cảm của tài nguyên như thế nào?"
+        knowledge: "Phân tầng vòng đời phiên và token theo rủi ro tài nguyên: tài nguyên nhạy cảm (quản trị hạ tầng, tài chính, dữ liệu mật) áp dụng idle timeout và max session ngắn hơn, access token TTL cực ngắn, tắt offline access dài hạn; tích hợp cơ chế phát tán sự kiện thu hồi phiên từ IdP xuống PEP/gateway để cắt phiên đang mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một thiết bị chuyển sang trạng thái không tuân thủ trong lúc có phiên truy cập, hệ thống nên điều chỉnh quyền ra sao?"
+        knowledge: "Phản ứng thích ứng theo mức độ mất tuân thủ thiết bị (Dynamic Remediation): với vi phạm nhẹ (thiếu bản vá không khẩn cấp), hạ quyền sang chế độ hạn chế/chỉ đọc hoặc nhắc tự khắc phục kèm hạn chót; với vi phạm nghiêm trọng (tắt EDR, phát hiện mã độc, tắt mã hóa ổ đĩa), lập tức thu hồi token/phiên đang mở qua CAE và cô lập mạng thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị xây dựng risk scoring từ danh tính, thiết bị, hành vi và threat intelligence như thế nào?"
+        knowledge: "Kiến trúc Risk Engine tổng hợp đa nguồn tín hiệu: chuẩn hóa trọng số theo mức độ tin cậy của từng tín hiệu (tài khoản bị lộ credential, bất thường hành vi UEBA so với baseline cá nhân, thiết bị mất tuân thủ, IP thuộc mạng ẩn danh/botnet từ Threat Intel) để tổng hợp thành mức rủi ro (Low/Medium/High/Critical) truyền cho PDP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những cách nào giúp kiểm tra chất lượng tín hiệu và giảm false positive trong quyết định truy cập dựa trên rủi ro?"
+        knowledge: "Kiểm soát độ chính xác của Risk-based Access: chạy các quy tắc chấm điểm rủi ro ở chế độ shadow/report-only để đo tỷ lệ cảnh báo giả trước khi bật chặn; sử dụng nhiều tín hiệu độc lập xác nhận chéo thay vì chỉ dựa một chỉ báo dễ nhiễu (như đổi IP mạng di động), kết hợp whitelist ngữ cảnh hợp lệ (VPN doanh nghiệp đã xác thực) và cho phép step-up MFA thay vì khóa cứng ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Làm thế nào giải thích và ghi nhận lý do một yêu cầu bị từ chối hoặc yêu cầu xác thực tăng cường?"
+        knowledge: "Tính minh bạch và khả năng truy vết của quyết định PDP (Decision Explainability): mỗi quyết định Deny/Step-up phải gắn `decision_id`, `policy_id` và mã lý do có cấu trúc (thiếu MFA, thiết bị chưa vá, ngoài vùng cho phép) lưu vào audit log để đội vận hành chẩn đoán nhanh, đồng thời hiển thị hướng dẫn khắc phục thân thiện cho người dùng (nhưng không tiết lộ lỗ hổng cho kẻ tấn công)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Anh/chị xác định các mức hành động tương ứng với điểm rủi ro, từ cho phép, step-up, giới hạn quyền đến chặn truy cập như thế nào?"
+        knowledge: "Ma trận phản ứng phân tầng theo ngưỡng điểm rủi ro (Graduated Response): mức thấp -> cho phép truy cập bình thường kèm ghi log; mức trung bình -> yêu cầu step-up MFA hoặc xác nhận thiết bị; mức cao -> chỉ cho phép truy cập ứng dụng rủi ro thấp/chế độ chỉ đọc (hạn chế tải xuống/ghi); mức nghiêm trọng -> chặn truy cập, thu hồi phiên và tạo cảnh báo SOC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Những biện pháp nào giúp tránh việc một tín hiệu sai hoặc nguồn dữ liệu bị lỗi gây khóa nhầm trên diện rộng?"
+        knowledge: "Cơ chế an toàn chống sự cố lan rộng do tín hiệu PIP lỗi (Blast Radius Guardrails for Signals): kiểm tra ngưỡng bất thường/circuit breaker khi tỷ lệ bị từ chối tăng đột biến trên toàn tổ chức (ví dụ 80% thiết bị đột ngột báo không tuân thủ do lỗi agent MDM), đánh dấu trạng thái 'signal stale/unavailable' để chuyển sang chính sách dự phòng có kiểm soát cho hệ thống không trọng yếu và giữ nút override khẩn cấp có audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phân đoạn vi mô (Microsegmentation)"
+    questions:
+      - index: 0
+        question: "Anh/chị áp dụng microsegmentation để giới hạn giao tiếp giữa workload, ứng dụng và vùng dữ liệu như thế nào?"
+        knowledge: "Nguyên tắc triển khai Microsegmentation theo ngữ cảnh ứng dụng: chia ranh giới kiểm soát tới từng ứng dụng/tier (web, app, data) và từng môi trường ngay cả khi nằm chung một VPC/VLAN; thực thi chính sách ở lớp host firewall, hypervisor, CNI NetworkPolicy hoặc service mesh mTLS dựa trên nhãn/danh tính workload theo nguyên tắc default-deny."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào xác định policy mạng theo luồng giao tiếp thực tế thay vì mở rộng subnet hoặc dải IP quá mức?"
+        knowledge: "Quy trình xây dựng policy dựa trên dữ liệu quan sát thực tế (Application Dependency Mapping): thu thập flow logs, telemetry của service mesh/agent trong một chu kỳ nghiệp vụ đầy đủ để lập đồ thị các cặp nguồn-đích-cổng thực sự cần thiết; định nghĩa policy theo nhãn định danh workload (label/service identity) thay vì dải CIDR rộng để tránh mở thông toàn subnet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị kiểm chứng rằng microsegmentation chặn được lateral movement mà không phá vỡ các luồng nghiệp vụ hợp lệ ra sao?"
+        knowledge: "Quy trình triển khai và kiểm chứng an toàn: chạy policy mới ở chế độ audit/log-only để phát hiện các luồng hợp lệ bị đánh dấu chặn trước khi bật enforce; sau khi bật chặn, thực hiện kiểm thử xác nhận đường đi nghiệp vụ trọng yếu hoạt động bình thường đồng thời chạy kiểm thử giả lập tấn công (thử quét/kết nối ngang từ workload bị giả định xâm phạm sang workload khác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những rủi ro nào phát sinh khi policy segmentation quá rộng, chồng lấn hoặc không còn owner?"
+        knowledge: "Rủi ro suy thoái chính sách phân đoạn (Policy Sprawl & Erosion): policy quá rộng tạo đường đi ẩn cho lateral movement; các policy chồng lấn gây khó dự đoán kết quả thực thi và dễ mở nhầm lỗ hổng khi xóa/sửa một rule; policy không có owner trở thành 'rule bất tử' không ai dám gỡ bỏ dù ứng dụng đã ngừng chạy, tích tụ bề mặt tấn công theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "ZTNA, bảo vệ ứng dụng và tích hợp hạ tầng"
+    questions:
+      - index: 0
+        question: "Anh/chị phân biệt mục tiêu và phạm vi bảo vệ của ZTNA với VPN truyền thống như thế nào?"
+        knowledge: "So sánh mô hình ZTNA (Zero Trust Network Access) và VPN truyền thống: VPN cấp địa chỉ IP và mở kết nối ở tầng mạng (Layer 3) vào một vùng mạng nội bộ dựa trên xác thực một lần lúc đầu; ZTNA ẩn hoàn toàn hạ tầng mạng nội bộ (dark cloud/outbound-only connector), xác thực liên tục danh tính + thiết bị và chỉ môi giới truy cập ở tầng ứng dụng tới đúng dịch vụ được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong trường hợp nào VPN vẫn cần thiết và cách giới hạn quyền truy cập sau khi kết nối VPN ra sao?"
+        knowledge: "Ngữ cảnh chuyển tiếp vẫn cần VPN (giao thức đặc thù không đi qua HTTP/TCP proxy ZTNA, thiết bị legacy, truy cập quản trị hạ tầng cấp thấp hoặc site-to-site); khi dùng VPN phải áp dụng mô hình Zero Trust bổ trợ: tách pool IP/VLAN theo vai trò, kiểm tra posture trước khi cấp phiên, gắn MFA và đặt firewall/microsegmentation chặn mọi truy cập ngang sau VPN gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào để ZTNA cấp quyền theo từng ứng dụng hoặc tài nguyên thay vì mở rộng quyền truy cập toàn mạng?"
+        knowledge: "Cơ chế truy cập theo từng ứng dụng của ZTNA: tách biệt đường kết nối thông qua broker/Identity-Aware Proxy (người dùng chỉ thấy và kết nối tới tên miền/ứng dụng đích được cấp quyền chứ không nhận định tuyến tới toàn bộ dải IP subnet); kết nối từ mạng nội bộ ra broker dùng connector outbound nên không cần mở cổng inbound trên tường lửa doanh nghiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị thiết kế kiểm soát Zero Trust cho ứng dụng web, API và giao diện quản trị như thế nào?"
+        knowledge: "Áp dụng PEP ở tầng ứng dụng: đặt Identity-Aware Proxy/API Gateway trước ứng dụng web và API để xác thực OIDC/OAuth2 + MFA + device posture trước khi chuyển tiếp; tách biệt hoàn toàn giao diện quản trị (`/admin`) khỏi đường dẫn công khai (chỉ truy cập qua ZTNA/mạng quản trị, đòi hỏi AAL cao và JIT); và tại từng API vẫn kiểm tra phân quyền mức đối tượng (BOLA/IDOR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những yêu cầu nào cần có để bảo vệ giao tiếp service-to-service khi các dịch vụ chạy trên nhiều mạng hoặc cloud khác nhau?"
+        knowledge: "Bảo mật liên thông đa mạng/đa cloud theo Zero Trust: không dựa vào mạng riêng hay IP tĩnh để tin cậy; bắt buộc mã hóa và xác thực hai chiều ở tầng truyền tải (mTLS dùng danh tính workload chuẩn hóa như SPIFFE) kết hợp xác thực ủy quyền ở tầng ứng dụng (token có `aud` hẹp), kiểm soát egress/ingress theo danh sách dịch vụ đích và giám sát lưu lượng xuyên biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị tích hợp Zero Trust với firewall, identity-aware proxy, secure web gateway và công cụ endpoint security ra sao?"
+        knowledge: "Tích hợp hệ sinh thái bảo mật thành một kiến trúc Zero Trust thống nhất (SSE / Zero Trust Mesh): Endpoint Security/MDM cung cấp tín hiệu sức khỏe thiết bị vào PIP; IdP xác thực danh tính; Identity-Aware Proxy/ZTNA làm PEP cho ứng dụng nội bộ; Secure Web Gateway + CASB làm PEP kiểm soát truy cập Internet/SaaS; và NGFW/Microsegmentation thực thi ở tầng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào xác định và kiểm soát các đường truy cập trực tiếp có thể bỏ qua PEP hoặc policy enforcement trung tâm?"
+        knowledge: "Ngăn chặn lỗ hổng bypass PEP (Direct-to-Origin Access): cấu hình ứng dụng/dịch vụ đích chỉ lắng nghe kết nối từ IP nội bộ của PEP hoặc yêu cầu mTLS/client certificate riêng của PEP (từ chối lưu lượng trực tiếp dù từ LAN); rà soát định kỳ bảng định tuyến, public IP, DNS và shadow SaaS/API để phát hiện đường truy cập vòng ngoài kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Telemetry, Audit Trail và quyền riêng tư"
+    questions:
+      - index: 0
+        question: "Anh/chị lựa chọn telemetry nào từ IdP, endpoint, network, cloud và ứng dụng để hỗ trợ quyết định truy cập?"
+        knowledge: "Tập hợp tín hiệu đa trụ cột cho hệ thống Zero Trust: từ IdP (sự kiện đăng nhập, MFA, thay đổi quyền/mật khẩu), từ Endpoint/MDM (tuân thủ, cảnh báo EDR, chứng thư thiết bị), từ Network/ZTNA (flow log, kết nối bị chặn, DNS anomaly), từ Cloud Control Plane (thay đổi IAM/SG) và từ Ứng dụng/API (truy cập tài nguyên nhạy cảm, lỗi `401`/`403`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những yêu cầu nào giúp bảo đảm telemetry có timestamp, nguồn gốc, độ mới và tính toàn vẹn đủ tin cậy?"
+        knowledge: "Đảm bảo chất lượng và độ tin cậy của Telemetry đầu vào PDP/SIEM: đồng bộ thời gian NTP chính xác trên mọi thành phần, gắn chữ ký hoặc truyền qua kênh xác thực (mTLS) để chứng minh nguồn gốc (không tin tín hiệu tự khai báo từ client chưa xác thực), kiểm tra độ tươi mới (`max_age` của tín hiệu posture) và lưu log trên kho bất biến (WORM) chống chỉnh sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào phát hiện nguồn tín hiệu bị mất, chậm cập nhật hoặc bị thao túng trước khi chúng làm sai lệch policy decision?"
+        knowledge: "Giám sát sức khỏe đường ống tín hiệu (Signal Pipeline Observability): theo dõi heartbeat và độ trễ đồng bộ (freshness SLA) của từng nguồn PIP; đối chiếu chéo nhiều nguồn độc lập (ví dụ trạng thái thiết bị từ MDM so với telemetry EDR và xác thực mạng) để phát hiện giả mạo/tắt agent; và thiết lập cơ chế xử lý an toàn khi tín hiệu quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị lưu audit trail cho quyết định truy cập thế nào để có thể tái dựng danh tính, tín hiệu, chính sách và kết quả tại thời điểm đó?"
+        knowledge: "Thiết kế Audit Log cho khả năng tái dựng nguyên nhân (Decision Reconstruction): mỗi bản ghi quyết định tại PDP/PEP cần lưu `correlation_id`, `timestamp`, `subject` + `device_id`, `resource` + `action`, snapshot các tín hiệu/điểm rủi ro đầu vào đã dùng, `policy_id` + `policy_version` được đánh giá, và kết quả thực thi cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những giới hạn quyền riêng tư và lưu giữ dữ liệu nào cần cân nhắc khi thu thập telemetry hành vi và thiết bị?"
+        knowledge: "Cân bằng giám sát Zero Trust và Privacy by Design: tuân thủ nguyên tắc tối thiểu hóa dữ liệu (chỉ thu thập thuộc tính thiết bị/hành vi cần cho quyết định an toàn, tránh thu thập nội dung cá nhân trên thiết bị BYOD), ẩn danh hóa hoặc tách PII khi phân tích dài hạn, minh bạch chính sách giám sát với người dùng và đặt thời hạn lưu giữ (retention) phù hợp quy định pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Zero Trust cho Multi-Cloud, Hybrid và hệ thống Legacy"
+    questions:
+      - index: 0
+        question: "Anh/chị triển khai Zero Trust trên cloud và multi-cloud khi danh tính, network control và tài nguyên được quản lý bởi nhiều nền tảng như thế nào?"
+        knowledge: "Chiến lược Zero Trust trên môi trường Multi-Cloud: chuẩn hóa một lớp danh tính thống nhất (Enterprise IdP liên kết qua OIDC/SAML với các cloud IAM và workload identity federation thay cho static key), dùng công cụ Policy-as-Code đa nền tảng để diễn đạt quy tắc nhất quán, cô lập tài khoản/VPC theo môi trường và tập trung telemetry bảo mật về một SIEM chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào thống nhất chính sách truy cập giữa datacenter tại chỗ, cloud, chi nhánh và người dùng làm việc từ xa?"
+        knowledge: "Mô hình quản trị chính sách hợp nhất (Unified Control Plane, Distributed Enforcement): định nghĩa chính sách truy cập dựa trên danh tính người dùng, thiết bị và phân loại ứng dụng tại PAP/IdP trung tâm thay vì viết rule rời rạc theo từng địa điểm vật lý; triển khai các PEP tương ứng tại biên cloud, datacenter, chi nhánh (SASE/SD-WAN) và máy trạm từ xa thực thi cùng chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đánh giá và bảo vệ hệ thống legacy không hỗ trợ agent, MFA hiện đại hoặc giao thức xác thực mới ra sao?"
+        knowledge: "Đánh giá rủi ro và bọc bảo vệ hệ thống Legacy: lập hồ sơ phân loại dữ liệu và mức độ lộ lọt của hệ thống cũ không hỗ trợ OIDC/MFA/agent; áp dụng kiến trúc bao bọc bên ngoài (Identity-Aware Proxy thực hiện xác thực mạnh/MFA phía trước rồi chuyển tiếp phiên an toàn nội bộ), hạn chế tối đa bề mặt tiếp xúc và gắn kế hoạch nâng cấp hoặc ngừng sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những biện pháp bù trừ nào phù hợp khi không thể áp dụng PEP trực tiếp trên một thiết bị hoặc ứng dụng cũ?"
+        knowledge: "Các kiểm soát bù đắp (Compensating Controls) cho tài sản không đặt được PEP nội tại: đặt proxy/gateway xác thực danh tính hoặc micro-firewall phần cứng ngay trước thiết bị/ứng dụng (bump-in-the-wire PEP), cô lập vào VLAN/subnet riêng biệt, kiểm soát truy cập qua jump host/PAM, tăng cường giám sát lưu lượng mạng thụ động (NDR/IDS) và vá lỗi ảo (virtual patching)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào cô lập hệ thống legacy và chỉ cho phép các luồng đã xác định trong khi vẫn duy trì hoạt động nghiệp vụ?"
+        knowledge: "Cô lập nghiêm ngặt vùng Legacy (Legacy Enclave): đưa hệ thống cũ vào một phân đoạn mạng tách biệt hoàn toàn với người dùng thường và Internet, chặn toàn bộ lưu lượng outbound không cần thiết (ngăn C2/lây lan), chỉ mở allowlist các cặp nguồn-đích-cổng tối thiểu đã kiểm chứng qua proxy/gateway trung gian và giám sát chặt mọi kết nối vi phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Lộ trình triển khai theo giai đoạn và độ sẵn sàng hệ thống"
+    questions:
+      - index: 0
+        question: "Anh/chị lập bản đồ dependency và luồng truy cập trước khi chuyển hệ thống từ VPN hoặc mạng phẳng sang Zero Trust như thế nào?"
+        knowledge: "Khảo sát hiện trạng trước chuyển đổi (Discovery & Dependency Mapping): thu thập flow logs, DNS logs, nhật ký xác thực IdP/VPN và trace giữa các dịch vụ trong đủ chu kỳ nghiệp vụ (bao gồm cả tác vụ định kỳ cuối tháng) để lập bản đồ đầy đủ người dùng, thiết bị, ứng dụng, cổng giao tiếp và các tích hợp ngầm tránh bỏ sót khi cắt chuyển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những rủi ro gián đoạn nào cần đánh giá trước khi thay đổi policy trên hệ thống production?"
+        knowledge: "Đánh giá tác động vận hành trước khi siết chính sách: nguy cơ chặn nhầm các tác vụ nền/cron job không qua luồng đăng nhập tương tác, thiết bị đối tác hoặc dịch vụ giám sát chưa có danh tính chuẩn, lỗi phụ thuộc vòng (ví dụ chặn truy cập IdP/DNS/NTP làm sập chính luồng xác thực) và quá tải độ trễ nếu PEP/PDP chưa đủ năng lực xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị triển khai theo từng giai đoạn từ quan sát, chạy policy ở chế độ đánh giá đến enforcement như thế nào?"
+        knowledge: "Lộ trình chuyển đổi an toàn 3 pha (Crawl - Walk - Run): (1) Observe/Audit — thu thập telemetry và lập danh mục định danh mà chưa chặn; (2) Report-Only / Shadow Evaluation — chạy policy mới song song để đo số lượng kết nối sẽ bị từ chối và xử lý ngoại lệ hợp lệ; (3) Enforce — bật chặn dần theo từng ứng dụng/vùng kèm theo dõi sát và sẵn sàng rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào lựa chọn nhóm pilot đủ đại diện để kiểm chứng chính sách trước khi mở rộng toàn tổ chức?"
+        knowledge: "Tiêu chí chọn phạm vi Pilot hiệu quả: bao gồm đủ đa dạng đối tượng (nhân viên kỹ thuật am hiểu, nhân viên nghiệp vụ/từ xa, cả thiết bị quản lý và ứng dụng nội bộ/cloud có mức phức tạp trung bình) nhưng tránh đặt trên hệ thống lõi có rủi ro gián đoạn sinh tử ngay từ đầu; xác định rõ tiêu chí thành công và kênh phản hồi nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định tiêu chí rollback và cơ chế khôi phục khi policy mới chặn nhầm luồng quan trọng ra sao?"
+        knowledge: "Thiết kế quy trình Rollback nhanh và có kiểm soát: định nghĩa trước ngưỡng kích hoạt rollback (tỷ lệ lỗi xác thực tăng đột biến, mất kết nối dịch vụ trọng yếu vượt SLO), tách biệt khả năng hoàn tác từng policy cục bộ qua GitOps/PAP về phiên bản trước đó trong vài phút mà không phải tắt toàn bộ lớp bảo vệ Zero Trust, kèm cơ chế tạo ngoại lệ tạm thời có audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những chỉ số nào cho biết một giai đoạn chuyển đổi Zero Trust đã đạt mục tiêu và đủ điều kiện mở rộng?"
+        knowledge: "Tiêu chí cổng chuyển tiếp giai đoạn (Stage-Gate Exit Criteria): tỷ lệ chặn nhầm (false positive) và ticket hỗ trợ ổn định dưới ngưỡng cho phép, 100% luồng nghiệp vụ chính trong phạm vi pilot đã đi qua PEP có xác thực danh tính/thiết bị, telemetry ghi nhận đầy đủ vào SIEM, và đội vận hành xử lý trơn tru quy trình ngoại lệ/thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị xử lý độ trễ hoặc mất kết nối tới policy decision service để bảo đảm quyết định truy cập an toàn và khả dụng như thế nào?"
+        knowledge: "Kiến trúc chịu lỗi cho đường truyền PDP-PEP: phân tán PDP cục bộ gần PEP (như sidecar/node-local policy engine nhận đồng bộ bundle chính sách bất đồng bộ từ PAP) để loại bỏ độ trễ WAN ở mỗi request; với dữ liệu nhạy cảm cần quyết định tập trung, thiết lập timeout ngắn, circuit breaker và phân tách rõ tác vụ bắt buộc fail-closed khỏi tác vụ có thể dùng cache ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những chính sách cache decision nào phù hợp khi cần cân bằng hiệu năng với yêu cầu thu hồi quyền nhanh?"
+        knowledge: "Thiết kế Decision Caching an toàn ở PEP: đặt TTL cache rất ngắn (tính bằng giây đến vài phút) phù hợp mức rủi ro của tài nguyên, ràng buộc chặt khóa cache theo đầy đủ `(subject, device_posture_hash, resource, action, context)`, tắt cache hoàn toàn với thao tác quản trị/nhạy cảm cao và kết hợp đẩy sự kiện invalidation tức thời khi có thu hồi phiên/thay đổi rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Làm thế nào thiết kế HA và khả năng phục hồi cho PDP, PEP và các nguồn tín hiệu để tránh tạo điểm lỗi đơn?"
+        knowledge: "Thiết kế High Availability toàn diện cho hạ tầng Zero Trust: triển khai cụm multi-zone/multi-region active-active cho IdP, ZTNA broker, PEP và PDP; tách rời mặt phẳng dữ liệu (PEP tiếp tục thực thi bằng policy bundle đã đồng bộ cục bộ dù PAP tạm gián đoạn); dự phòng đa nguồn cho dịch vụ mạng phụ thuộc (DNS, CRL/OCSP) và diễn tập failover định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản trị chính sách, đo lường, kiểm thử và ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Anh/chị bảo vệ hệ thống Zero Trust khỏi việc quản trị viên hoặc kẻ tấn công sửa policy nhằm tự mở rộng quyền như thế nào?"
+        knowledge: "Bảo vệ chính Control Plane của Zero Trust: quản lý toàn bộ policy dưới dạng mã (Policy-as-Code trên Git) với quy trình peer review bắt buộc và nhánh bảo vệ; áp dụng tách nhiệm vụ (người đề xuất khác người phê duyệt), yêu cầu MFA phần cứng + JIT + dual control khi sửa policy trọng yếu trên PAP/IdP, và bật cảnh báo thời gian thực cho mọi thay đổi ngoài pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những quy trình nào cần có cho policy ownership, phê duyệt thay đổi, kiểm thử và rà soát định kỳ?"
+        knowledge: "Vòng đời quản trị chính sách Zero Trust (Policy Governance): mỗi policy phải gắn chủ sở hữu rõ ràng và mục đích nghiệp vụ; mọi thay đổi qua quy trình PR phê duyệt theo mức rủi ro, chạy kiểm thử tự động (linting + unit test ca allow/deny) trước khi merge, và tái chứng nhận định kỳ (access/policy review) để dọn bỏ quy tắc lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị quản lý ngoại lệ truy cập tạm thời, owner, lý do, phạm vi và ngày hết hạn như thế nào?"
+        knowledge: "Quản trị ngoại lệ có kiểm soát (Exception Management): mọi ngoại lệ vượt chuẩn (ví dụ tạm bỏ qua kiểm tra posture hoặc mở quyền tạm thời) phải ghi nhận rõ owner, lý do kỹ thuật, phạm vi tài nguyên tối thiểu, biện pháp bù đắp và bắt buộc đặt ngày hết hạn (TTL tự động thu hồi); cảnh báo trước khi hết hạn để gia hạn có phê duyệt lại hoặc đóng hẳn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào bảo đảm các nhóm vận hành, bảo mật, mạng, danh tính và ứng dụng cùng chịu trách nhiệm về chính sách Zero Trust?"
+        knowledge: "Mô hình quản trị liên phòng ban cho Zero Trust (Cross-Functional Operating Model): thống nhất một ngôn ngữ chính sách và tiêu chuẩn chia sẻ trách nhiệm — đội Danh tính quản lý chuẩn xác thực/thuộc tính user, đội Endpoint quản lý posture thiết bị, đội Mạng/Platform vận hành PEP/microsegmentation, đội Ứng dụng sở hữu phân quyền mức đối tượng và đội Bảo mật đặt guardrail/kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị đo mức độ bao phủ danh tính, thiết bị, workload, ứng dụng và luồng mạng được bảo vệ bằng Zero Trust ra sao?"
+        knowledge: "Xây dựng bộ chỉ số độ phủ Zero Trust Coverage trên 5 trụ cột (CISA Zero Trust Maturity Model): phần trăm người dùng áp dụng MFA chống phishing, phần trăm thiết bị được quản lý và kiểm tra posture khi truy cập, phần trăm workload có danh tính mật mã/mTLS, phần trăm ứng dụng đi qua ZTNA/IAP (không còn VPN phẳng) và phần trăm phân đoạn đông-tây đã bật enforce."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những chỉ số nào phản ánh hiệu quả thực tế như giảm truy cập quá rộng, giảm lateral movement và rút ngắn thời gian thu hồi quyền?"
+        knowledge: "Đo lường hiệu quả giảm rủi ro thực chất (Outcome Metrics): tỷ lệ giảm số lượng quyền thường trực/wildcard (standing privileges), số đường tấn công khả dĩ dẫn tới tài sản lõi trong kiểm thử nội bộ (blast radius), thời gian từ lúc phát hiện xâm phạm đến khi thu hồi toàn bộ phiên/thiết bị (MTTR revocation) và tỷ lệ sự cố di chuyển ngang bị chặn sớm ở lớp PEP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào phân biệt mức độ triển khai Zero Trust trên giấy tờ với khả năng enforcement đã được kiểm chứng trong vận hành?"
+        knowledge: "Đánh giá thực chất chống 'Zero Trust Washing': kiểm chứng bằng bằng chứng vận hành thực tế thay vì chỉ xem tài liệu chính sách — xác nhận chính sách đang ở chế độ `Enforce` (không phải `Audit-only`), kiểm tra không có đường truy cập vòng bỏ qua PEP, xác minh tỷ lệ ngoại lệ còn hiệu lực thấp và có kết quả kiểm thử chủ động chứng minh các yêu cầu vi phạm thực sự bị chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị kiểm thử policy bằng các tình huống hợp lệ, bị từ chối, tín hiệu rủi ro thay đổi và nguồn tín hiệu mất kết nối như thế nào?"
+        knowledge: "Bộ kiểm thử tự động toàn diện cho Policy Engine: kiểm thử ca dương tính (đúng người, đúng thiết bị, đúng ngữ cảnh -> Allow), ca âm tính (sai tenant, thiếu MFA, thiết bị không tuân thủ -> Deny/Step-up), ca động (đổi tín hiệu rủi ro giữa phiên -> thu hồi/hạ quyền) và ca lỗi hạ tầng (mất kết nối PIP/PDP -> fail-closed an toàn đúng thiết kế)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Những kịch bản diễn tập nào giúp xác minh Zero Trust phản ứng đúng khi danh tính, thiết bị hoặc workload bị xâm nhập?"
+        knowledge: "Kịch bản diễn tập Assumed Breach / Purple Team cho Zero Trust: (1) giả lập lộ mật khẩu/session token của nhân viên từ mạng lạ để kiểm tra MFA chống phishing và risk scoring; (2) giả lập thiết bị mất tuân thủ/nhiễm mã độc giữa phiên để đo tốc độ thu hồi CAE; (3) giả lập chiếm quyền một container/workload để kiểm chứng microsegmentation chặn lateral movement."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Anh/chị phối hợp incident response để cô lập danh tính, thiết bị và workload bị nghi xâm phạm trên toàn môi trường ra sao?"
+        knowledge: "Điều phối phản ứng sự cố tự động qua các lớp Zero Trust (SOAR Integration): khi phát hiện xâm phạm, đồng thời khóa tài khoản và thu hồi toàn bộ token/phiên tại IdP, đánh dấu thiết bị là non-compliant trên MDM/EDR để PEP chặn mọi đường vào, cô lập mạng host qua EDR/microsegmentation và thu hồi workload identity cùng secret liên quan trên toàn bộ cloud/on-prem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Làm thế nào sử dụng kết quả threat hunting, incident và audit để cập nhật policy, segmentation và tín hiệu đánh giá rủi ro?"
+        knowledge: "Vòng lặp cải tiến liên tục dựa trên bằng chứng thực tế: phân tích các kỹ thuật né tránh, đường đi ngang bất thường hoặc điểm mù tín hiệu phát hiện trong quá trình threat hunting, sự cố và kiểm toán để tinh chỉnh rule microsegmentation hẹp hơn, bổ sung tín hiệu PIP mới vào Risk Engine và chuyển hóa bài học thành policy guardrail mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Anh/chị xây dựng lộ trình Zero Trust dài hạn dựa trên mức trưởng thành, rủi ro, chi phí và khả năng thay đổi của tổ chức như thế nào?"
+        knowledge: "Lập lộ trình trưởng thành Zero Trust đa năm (theo mô hình Maturity Pillars: Identity, Devices, Networks, Applications/Workloads, Data): đánh giá mức trưởng thành hiện tại so với mục tiêu, ưu tiên các sáng kiến nền tảng tạo tác động giảm rủi ro lớn nhất trước (như SSO/MFA chống phishing và kiểm soát truy cập ứng dụng trọng yếu), cân đối ngân sách/năng lực vận hành và gắn cột mốc đo lường rõ ràng từng quý."
+        answer: ""
+        readmeRelated:
+          anchorList: []

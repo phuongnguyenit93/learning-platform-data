@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Commit, staging và quản lý lịch sử cục bộ"
+    questions:
+      - index: 0
+        question: "Kỹ sư đã sửa src/api.go và README.md (đều được theo dõi), nhưng commit kế tiếp chỉ được chứa phần thay đổi API. Thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy git commit -am 'api' để chỉ commit thay đổi của src/api.go."
+            explanation: "Sai vì cờ `-a` tự động stage mọi tệp đang được theo dõi có thay đổi trong working tree, nên cả `README.md` cũng sẽ bị đưa vào commit."
+          - id: B
+            answer: "Chạy git add src/api.go rồi git commit để lưu phần đã stage."
+            explanation: "Đúng vì `git add src/api.go` chỉ đưa thay đổi của `src/api.go` vào staging area (index), còn `README.md` vẫn giữ nguyên ở working tree chưa bị commit."
+          - id: C
+            answer: "Chạy git add -A rồi git commit để tự loại thay đổi README.md."
+            explanation: "Sai vì `git add -A` đưa toàn bộ thay đổi (cả modified, deleted và untracked) trên cây thư mục vào staging area chứ không loại trừ `README.md`."
+          - id: D
+            answer: "Chạy git push origin main để chỉ commit thay đổi của src/api.go."
+            explanation: "Sai vì `git push` chỉ đẩy các commit đã tồn tại lên remote chứ không tạo commit từ các thay đổi chưa stage trong working tree."
+        correctAnswerId: B
+      - index: 1
+        question: "Tệp .env đã được Git theo dõi; nhóm muốn ngừng theo dõi nó từ commit sau nhưng vẫn giữ tệp trên máy, chưa xử lý lịch sử cũ. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thêm .env vào .gitignore rồi commit để Git tự bỏ theo dõi."
+            explanation: "Sai vì `.gitignore` chỉ áp dụng cho tệp chưa được theo dõi (untracked); tệp `.env` đã nằm trong index vẫn tiếp tục bị Git theo dõi các thay đổi."
+          - id: B
+            answer: "Chạy git rm --cached .env, thêm vào .gitignore rồi commit."
+            explanation: "Đúng vì `git rm --cached .env` chỉ gỡ tệp khỏi staging area (index) mà không xóa tệp thật trên đĩa, sau đó `.gitignore` ngăn Git theo dõi lại tệp này ở các commit tiếp theo."
+          - id: C
+            answer: "Chạy git rm .env rồi commit để tệp tiếp tục nằm trên máy."
+            explanation: "Sai vì `git rm .env` không có `--cached` sẽ xóa luôn tệp `.env` khỏi cả index lẫn working directory trên đĩa."
+          - id: D
+            answer: "Chạy git reset --hard HEAD rồi thêm tệp vào .gitignore."
+            explanation: "Sai vì `git reset --hard HEAD` chỉ đặt lại working tree về commit hiện tại, tệp `.env` vẫn còn được theo dõi trong index và không bị gỡ khỏi commit sau."
+        correctAnswerId: B
+      - index: 2
+        question: "Commit mới nhất chưa được push đang thiếu tệp vừa được stage; muốn bổ sung tệp nhưng giữ nguyên commit message. Lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy git commit để tạo commit khác với phần vừa stage."
+            explanation: "Sai vì `git commit` thông thường sẽ sinh ra một commit thứ hai tách rời thay vì gộp tệp mới stage vào commit mới nhất."
+          - id: B
+            answer: "Chạy git reset --hard HEAD để thêm các tệp đã stage."
+            explanation: "Sai vì `git reset --hard HEAD` sẽ hủy bỏ toàn bộ thay đổi đang stage và quay ngược working tree về `HEAD`, làm mất phần vừa stage."
+          - id: C
+            answer: "Chạy git cherry-pick HEAD để cập nhật commit cuối cùng."
+            explanation: "Sai vì `git cherry-pick` dùng để sao chép một commit từ nơi khác lên nhánh hiện tại, không dùng để bổ sung tệp đang stage vào `HEAD`."
+          - id: D
+            answer: "Chạy git commit --amend --no-edit để sửa commit mới nhất."
+            explanation: "Đúng vì `--amend` thay thế commit `HEAD` hiện tại bằng commit mới bao gồm cả các tệp vừa stage, còn `--no-edit` giữ nguyên thông điệp commit cũ mà không mở trình soạn thảo."
+        correctAnswerId: D
+      - index: 3
+        question: "Sau git reset --hard HEAD~1, commit trước đó không còn được nhánh tham chiếu; repository chưa chạy garbage collection. Cách tìm và giữ lại commit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem git log trên nhánh hiện tại rồi tự tạo lại nội dung commit."
+            explanation: "Sai vì `git log` trên nhánh hiện tại chỉ đi ngược từ `HEAD` mới nên không hiển thị commit vừa bị `reset` bỏ qua."
+          - id: B
+            answer: "Dùng git reflog tìm SHA cũ rồi tạo nhánh trỏ đến commit."
+            explanation: "Đúng vì `git reflog` lưu nhật ký cục bộ các vị trí mà `HEAD` và nhánh từng trỏ tới; khi chưa bị GC dọn dẹp, chỉ cần lấy SHA từ reflog rồi chạy `git branch` hoặc `git switch -c` để gắn lại tham chiếu."
+          - id: C
+            answer: "Dùng git clean -fd để khôi phục commit đã mất khỏi HEAD."
+            explanation: "Sai vì `git clean -fd` dùng để xóa vĩnh viễn các tệp và thư mục untracked khỏi working tree, không khôi phục commit."
+          - id: D
+            answer: "Dùng git fetch origin để phục hồi mọi commit chỉ tồn tại local."
+            explanation: "Sai vì commit chỉ tồn tại ở local chưa từng push lên `origin`, nên `git fetch origin` không thể tải lại được commit đó."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Branch, merge, rebase và xử lý xung đột"
+    questions:
+      - index: 0
+        question: "Từ nhánh main hiện tại, nhóm cần tạo nhánh feature/cart và chuyển ngay sang nhánh đó. Lệnh nào đáp ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy git switch -c feature/cart để tạo và chuyển nhánh."
+            explanation: "Đúng vì cờ `-c` (`--create`) của lệnh hiện đại `git switch` vừa tạo nhánh mới `feature/cart` tại commit hiện tại của `main` vừa chuyển `HEAD` sang nhánh đó ngay lập tức."
+          - id: B
+            answer: "Chạy git branch feature/cart để tạo rồi tự chuyển nhánh."
+            explanation: "Sai vì `git branch feature/cart` chỉ tạo con trỏ nhánh mới nhưng vẫn giữ `HEAD` đứng yên ở nhánh `main`, không tự chuyển nhánh."
+          - id: C
+            answer: "Chạy git switch feature/cart dù nhánh đó chưa tồn tại."
+            explanation: "Sai vì thiếu cờ `-c`, lệnh `git switch` chỉ chuyển tới nhánh đã có sẵn và sẽ báo lỗi không tìm thấy reference nếu nhánh chưa tồn tại."
+          - id: D
+            answer: "Chạy git checkout -- feature/cart để tạo nhánh mới."
+            explanation: "Sai vì dấu `--` báo cho `git checkout` hiểu `feature/cart` là đường dẫn tệp cần khôi phục trong working tree chứ không phải tên nhánh mới."
+        correctAnswerId: A
+      - index: 1
+        question: "Nhánh main hiện là tổ tiên của feature/cart; khi tích hợp, nhóm chỉ cho phép fast-forward và không muốn merge commit. Lệnh nào đúng khi đang ở main?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy git merge --no-ff feature/cart để giữ lịch sử tách nhánh."
+            explanation: "Sai vì `--no-ff` luôn ép tạo một merge commit mới ngay cả khi có thể fast-forward, trái với yêu cầu không muốn có merge commit."
+          - id: B
+            answer: "Chạy git cherry-pick feature/cart để lấy toàn bộ lịch sử nhánh feature."
+            explanation: "Sai vì `git cherry-pick feature/cart` chỉ áp dụng duy nhất commit ở đỉnh nhánh `feature/cart` thành một commit mới với SHA khác, không di chuyển con trỏ fast-forward toàn bộ chuỗi commit."
+          - id: C
+            answer: "Chạy git merge --ff-only feature/cart để chỉ chấp nhận fast-forward."
+            explanation: "Đúng vì `--ff-only` tịnh tiến con trỏ `main` thẳng tới đầu nhánh `feature/cart` khi `main` là tổ tiên trực tiếp mà không tạo merge commit, và từ chối merge nếu hai nhánh đã phân kỳ."
+          - id: D
+            answer: "Chạy git merge --squash feature/cart để tạo fast-forward."
+            explanation: "Sai vì `--squash` gom các thay đổi vào staging area để bạn tự tạo một commit đơn mới tách biệt hoàn toàn lịch sử cha, không phải fast-forward merge."
+        correctAnswerId: C
+      - index: 2
+        question: "Lệnh git merge đang dừng vì hai nhánh sửa cùng đoạn cấu hình. Sau khi sửa tệp để giữ cả hai thay đổi, cần làm gì để hoàn tất merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy git merge --abort để lưu kết quả đã giải quyết xung đột."
+            explanation: "Sai vì `git merge --abort` hủy toàn bộ quá trình merge và đưa nhánh quay lại trạng thái trước khi merge, làm mất công sức vừa sửa xung đột."
+          - id: B
+            answer: "Chạy git checkout --ours rồi commit để nhận cả hai phía."
+            explanation: "Sai vì `--ours` ghi đè tệp bằng phiên bản của nhánh hiện tại và vứt bỏ thay đổi từ nhánh đang merge vào, không giữ được cả hai phía."
+          - id: C
+            answer: "Chạy git checkout --theirs rồi commit để nhận cả hai phía."
+            explanation: "Sai vì `--theirs` chỉ lấy phiên bản từ nhánh được merge vào và làm mất thay đổi của nhánh hiện tại."
+          - id: D
+            answer: "Chạy git add các tệp đã sửa rồi git merge --continue."
+            explanation: "Đúng vì sau khi xử lý xong conflict markers và giữ phần cần thiết, phải dùng `git add` để đánh dấu tệp đã giải quyết xung đột trong index rồi chạy `git merge --continue` (hoặc `git commit`) để tạo merge commit hoàn tất."
+        correctAnswerId: D
+      - index: 3
+        question: "Kỹ sư đang ở nhánh feature với các commit chưa chia sẻ, muốn đặt chúng lên đỉnh origin/main mới nhất mà không tạo merge commit. Quy trình nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy git fetch origin rồi git merge origin/main vào feature."
+            explanation: "Sai vì `git merge origin/main` sẽ tạo một merge commit trên nhánh `feature` khi hai nhánh đã rẽ nhánh, trái với yêu cầu không tạo merge commit."
+          - id: B
+            answer: "Chạy git reset --hard origin/main để loại các commit local."
+            explanation: "Sai vì `git reset --hard origin/main` làm nhánh `feature` trỏ thẳng về `origin/main` và xóa sạch các commit chưa chia sẻ mà kỹ sư vừa làm."
+          - id: C
+            answer: "Chạy git fetch origin rồi git rebase origin/main trên feature."
+            explanation: "Đúng vì `git fetch origin` cập nhật `origin/main` mới nhất, sau đó `git rebase origin/main` phát lại từng commit cục bộ của `feature` lên trên đỉnh `origin/main` tạo lịch sử tuyến tính không có merge commit."
+          - id: D
+            answer: "Chạy git push --force origin main để lấy nhánh mới nhất."
+            explanation: "Sai vì `git push --force` đẩy ghi đè từ local lên remote `main` thay vì kéo và cập nhật nhánh `feature` theo `origin/main`."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Đồng bộ remote, cherry-pick và hoàn tác an toàn"
+    questions:
+      - index: 0
+        question: "Trước khi tích hợp code của đồng đội, kỹ sư muốn cập nhật remote-tracking refs từ origin nhưng chưa thay đổi nhánh đang checkout. Lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy git fetch origin để tải ref và commit từ remote."
+            explanation: "Đúng vì `git fetch origin` tải các object commit mới và cập nhật các nhánh theo dõi từ xa (`origin/*`) về máy cục bộ mà hoàn toàn không đụng tới nhánh đang checkout hay working tree."
+          - id: B
+            answer: "Chạy git pull origin main để tích hợp main vào nhánh hiện tại."
+            explanation: "Sai vì `git pull` là sự kết hợp của `git fetch` và `git merge`/`rebase` ngay lập tức vào nhánh đang checkout, làm thay đổi lịch sử nhánh hiện tại."
+          - id: C
+            answer: "Chạy git reset --hard origin/main để đồng bộ cả working tree."
+            explanation: "Sai vì lệnh này thay đổi cả con trỏ nhánh đang checkout lẫn working tree theo `origin/main` hiện có trên máy (chưa lấy dữ liệu mới từ remote)."
+          - id: D
+            answer: "Chạy git switch --detach origin/main để đổi trạng thái checkout."
+            explanation: "Sai vì lệnh này chuyển sang trạng thái detached HEAD tại `origin/main` sẵn có trên máy chứ không tải cập nhật mới từ remote."
+        correctAnswerId: A
+      - index: 1
+        question: "Lần đầu đẩy nhánh local feature/report lên origin, kỹ sư muốn thiết lập luôn upstream để những lần sau chỉ cần git push. Lệnh nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy git fetch origin feature/report rồi gọi git push."
+            explanation: "Sai vì `origin/feature/report` chưa tồn tại trên remote ở lần đẩy đầu tiên và `fetch` không thiết lập liên kết tracking upstream."
+          - id: B
+            answer: "Chạy git push origin feature/report nhưng không đặt upstream."
+            explanation: "Sai vì không có cờ `-u` (`--set-upstream`), nhánh được đẩy lên remote nhưng lần sau gõ `git push` hoặc `git status` sẽ không biết nhánh tracking mặc định."
+          - id: C
+            answer: "Chạy git branch -u origin/main feature/report để gắn upstream."
+            explanation: "Sai vì gắn upstream của `feature/report` trỏ vào `origin/main` sẽ khiến những lần push/pull sau đồng bộ nhầm nhánh `main` và thất bại khi tên nhánh không khớp."
+          - id: D
+            answer: "Chạy git push -u origin feature/report để đặt upstream."
+            explanation: "Đúng vì cờ `-u` (`--set-upstream`) đẩy nhánh `feature/report` lên `origin` đồng thời lưu cấu hình tracking giữa nhánh local và `origin/feature/report` cho các lệnh `git push`/`git pull` sau."
+        correctAnswerId: D
+      - index: 2
+        question: "Bản release/1.8 cần đúng một commit sửa lỗi từ main, không lấy các thay đổi main khác. Khi đã checkout release/1.8, nên dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy git merge main để mang cả lịch sử của main vào nhánh release."
+            explanation: "Sai vì `git merge main` sẽ gộp toàn bộ các commit phát triển khác từ `main` vào nhánh `release/1.8`, làm lẫn tính năng chưa phát hành."
+          - id: B
+            answer: "Chạy git cherry-pick <sha> để áp dụng đúng commit được chọn."
+            explanation: "Đúng vì `git cherry-pick <sha>` trích xuất phần thay đổi của đúng một commit cụ thể từ `main` và áp dụng thành một commit mới lên `release/1.8`."
+          - id: C
+            answer: "Chạy git revert <sha> để áp dụng bản sửa từ nhánh main."
+            explanation: "Sai vì `git revert` tạo commit đảo ngược thay đổi của một commit đã có trên nhánh hiện tại, không dùng để mang bản sửa từ nhánh khác sang."
+          - id: D
+            answer: "Chạy git reset --hard <sha> để nhập duy nhất bản sửa lỗi."
+            explanation: "Sai vì `git reset --hard <sha>` sẽ dời hẳn con trỏ nhánh `release/1.8` sang lịch sử của `main` tại `<sha>`, làm mất các commit riêng của bản phát hành 1.8."
+        correctAnswerId: B
+      - index: 3
+        question: "Một commit lỗi đã được push lên nhánh main dùng chung; cần hoàn tác thay đổi mà không viết lại lịch sử của đồng đội. Cách nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng git revert <sha> để tạo commit đảo ngược thay đổi."
+            explanation: "Đúng vì `git revert <sha>` giữ nguyên chuỗi commit cũ trên nhánh dùng chung và nối thêm một commit mới đảo ngược chính xác thay đổi của commit lỗi, giúp đồng đội `git pull` bình thường mà không xung đột lịch sử."
+          - id: B
+            answer: "Dùng git reset --hard HEAD~1 rồi force push nhánh main."
+            explanation: "Sai vì `reset` kết hợp `force push` viết lại lịch sử đã chia sẻ, khiến bản sao cục bộ của đồng đội bị phân kỳ lịch sử và thường bị branch protection chặn trên `main`."
+          - id: C
+            answer: "Dùng git rebase -i để xóa commit lỗi trên lịch sử đã chia sẻ."
+            explanation: "Sai vì `rebase -i` thay đổi SHA của toàn bộ các commit phía sau trên nhánh dùng chung, buộc phải force push và gây rối loạn cho người khác."
+          - id: D
+            answer: "Dùng git push --force để thay thế lịch sử của nhánh main."
+            explanation: "Sai vì dùng `git push --force` lên nhánh chung `main` đè lịch sử của đồng đội và có thể xóa mất commit của người khác vừa push lên."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Bảo vệ repository, phát hành và truy vết mã nguồn"
+    questions:
+      - index: 0
+        question: "Repository yêu cầu mọi thay đổi vào main phải được review và vượt qua kiểm thử CI trước khi merge pull request. Thiết lập nào đáp ứng đầy đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật branch protection/ruleset yêu cầu review và status checks."
+            explanation: "Đúng vì cấu hình branch protection hoặc ruleset trên `main` bật cả hai điều kiện bắt buộc — số lượng pull request review (approval) và required status checks từ CI — sẽ chặn hoàn toàn các thay đổi chưa đạt chuẩn."
+          - id: B
+            answer: "Thêm CODEOWNERS nhưng không bật yêu cầu phê duyệt bắt buộc từ reviewer."
+            explanation: "Sai vì thiếu yêu cầu approval bắt buộc và thiếu required status checks thì PR vẫn có thể merge mà không cần người duyệt hoặc CI vượt qua."
+          - id: C
+            answer: "Chỉ yêu cầu status checks, cho phép merge không được review."
+            explanation: "Sai vì cấu hình này bỏ sót yêu cầu code review từ đồng đội trước khi hợp nhất vào `main`."
+          - id: D
+            answer: "Chỉ yêu cầu một approval, không bắt buộc CI chạy thành công."
+            explanation: "Sai vì nếu không bật required status checks, reviewer hoặc tác giả vẫn có thể merge PR khi pipeline CI đang lỗi."
+        correctAnswerId: A
+      - index: 1
+        question: "Bản phát hành v2.4.0 cần gắn một annotated tag có thông điệp lên đúng commit SHA đã kiểm thử. Lệnh nào tạo loại tag đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy git branch v2.4.0 <sha> để đánh dấu bản phát hành."
+            explanation: "Sai vì `git branch` tạo nhánh có thể di chuyển khi commit tiếp, không phải tag bất biến gắn nhãn phát hành và không chứa thông điệp tag."
+          - id: B
+            answer: "Chạy git tag v2.4.0 <sha> để lưu annotated tag có thông điệp."
+            explanation: "Sai vì thiếu cờ `-a`, lệnh `git tag v2.4.0 <sha>` chỉ tạo lightweight tag (con trỏ đơn thuần, không có object tag lưu tác giả, ngày tạo hay thông điệp)."
+          - id: C
+            answer: "Chạy git tag -a v2.4.0 <sha> -m 'release' để tạo annotated tag."
+            explanation: "Đúng vì cờ `-a` tạo một annotated tag object đầy đủ (lưu người gắn thẻ, thời gian, chữ ký nếu có và thông điệp qua `-m`) gắn chặt vào `<sha>` chỉ định."
+          - id: D
+            answer: "Chạy git tag -f v2.4.0 <sha> để tạo tag có thông điệp."
+            explanation: "Sai vì cờ `-f` (`--force`) chỉ dùng để ghi đè tên tag đã tồn tại, không tạo annotated tag có thông điệp nếu thiếu `-a` và `-m`."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong khoảng 80 commit, một thay đổi làm kiểm thử thất bại; nhóm có script trả về thành công khi commit tốt. Công cụ nào giúp khoanh vùng theo tìm kiếm nhị phân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng git blame trên file nghi ngờ để chạy lại mọi commit."
+            explanation: "Sai vì `git blame` chỉ hiển thị commit sửa từng dòng cuối cùng của một tệp, không chạy kiểm thử hay thực hiện tìm kiếm nhị phân qua lịch sử."
+          - id: B
+            answer: "Dùng git log --grep để tự động kiểm thử từng commit."
+            explanation: "Sai vì `git log --grep` chỉ tìm kiếm văn bản trong commit message chứ không checkout và thực thi script kiểm thử."
+          - id: C
+            answer: "Dùng git diff --stat để kiểm thử mọi commit trong phạm vi."
+            explanation: "Sai vì `git diff --stat` chỉ thống kê số dòng thêm/bớt giữa các điểm tham chiếu, không chạy kiểm thử hay dò tìm commit lỗi."
+          - id: D
+            answer: "Dùng git bisect với mốc good/bad và git bisect run script."
+            explanation: "Đúng vì `git bisect` áp dụng thuật toán tìm kiếm nhị phân (khoảng ~7 bước cho 80 commit) giữa hai mốc `good` và `bad`, và `git bisect run <script>` tự động hóa việc chạy script tại mỗi bước để chỉ ra đúng commit đầu tiên gây lỗi."
+        correctAnswerId: D
+      - index: 3
+        question: "CI tạo image production; nhánh và tag có thể bị di chuyển về sau. Muốn truy vết image về đúng mã nguồn đã build, cần lưu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lưu tên nhánh main trong metadata của image phát hành."
+            explanation: "Sai vì nhánh `main` liên tục tiến lên qua các commit mới nên chỉ ghi tên nhánh không thể xác định phiên bản mã nguồn tại thời điểm build."
+          - id: B
+            answer: "Chỉ lưu thời điểm build và tên pipeline trong log triển khai của image."
+            explanation: "Sai vì thời điểm build không đảm bảo xác định duy nhất trạng thái cây mã nguồn (đặc biệt khi chạy lại job hoặc có nhiều commit sát giờ), và log dễ bị xoay vòng xóa mất."
+          - id: C
+            answer: "Lưu full commit SHA cùng metadata build cho image đã phát hành."
+            explanation: "Đúng vì full Git commit SHA (như 40 ký tự hex trong OCI label `org.opencontainers.image.revision`) là định danh bất biến gắn chặt image production với đúng cây mã nguồn đã biên dịch."
+          - id: D
+            answer: "Chỉ lưu tag latest để tìm phiên bản đang chạy trên cluster."
+            explanation: "Sai vì tag `latest` mang tính di động và không chứa thông tin tham chiếu tới mã nguồn cụ thể nào trong Git."
+        correctAnswerId: C

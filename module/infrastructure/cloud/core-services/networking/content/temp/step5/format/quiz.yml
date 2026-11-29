@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế VPC/VNet, CIDR, Subnet và Định tuyến"
+    questions:
+      - index: 0
+        question: "Subnet 10.24.32.0/20 trong một VPC/VNet bao gồm địa chỉ nào sau đây?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "10.24.31.254"
+            explanation: "Sai. Với tiền tố /20 (subnet mask 255.255.240.0), dải mạng 10.24.32.0/20 bắt đầu từ 10.24.32.0; địa chỉ 10.24.31.254 nhỏ hơn địa chỉ mạng này nên nằm ở khối /20 liền trước (10.24.16.0/20)."
+          - id: B
+            answer: "10.24.48.1"
+            explanation: "Sai. Khối /20 có kích thước 16 ở octet thứ ba (từ 32 đến 47), nên địa chỉ cuối của dải là 10.24.47.255. Địa chỉ 10.24.48.1 đã bước sang subnet kế tiếp là 10.24.48.0/20."
+          - id: C
+            answer: "10.24.47.254"
+            explanation: "Đúng. Mạng 10.24.32.0/20 trải dài từ 10.24.32.0 đến 10.24.47.255 (broadcast), vì vậy 10.24.47.254 là địa chỉ host hợp lệ cuối cùng thuộc subnet này."
+          - id: D
+            answer: "10.25.32.1"
+            explanation: "Sai. Tiền tố /20 giữ cố định 16 bit đầu (10.24), trong khi địa chỉ này có octet thứ hai là 25 nên hoàn toàn nằm ngoài không gian 10.24.0.0/16."
+        correctAnswerId: C
+      - index: 1
+        question: "Một ứng dụng có tầng web nhận truy cập Internet, tầng API và cơ sở dữ liệu chỉ phục vụ nội bộ. Sơ đồ subnet và quy tắc truy cập nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả ba ở subnet công khai; DNS quyết định máy nào được truy cập."
+            explanation: "Sai. Đặt API và DB vào subnet công khai khiến chúng có thể bị định tuyến trực tiếp từ Internet; DNS chỉ phân giải tên miền thành IP chứ không đóng vai trò tường lửa cách ly mạng."
+          - id: B
+            answer: "Web ở subnet công khai; API và DB ở subnet riêng, chỉ mở luồng cần thiết."
+            explanation: "Đúng. Tách tầng web ra subnet công khai và đưa API, DB vào subnet riêng giúp giảm bề mặt tấn công từ Internet, đồng thời chỉ mở đúng cổng và nguồn truy cập cần thiết giữa các tầng."
+          - id: C
+            answer: "DB ở subnet công khai; web và API riêng, chỉ mở luồng cần thiết."
+            explanation: "Sai. Cơ sở dữ liệu chứa dữ liệu nhạy cảm không nên đặt trong subnet công khai, còn tầng web mới là lớp tiếp nhận lưu lượng từ Internet (trực tiếp hoặc qua cân bằng tải)."
+          - id: D
+            answer: "Cả ba ở một subnet; mở toàn bộ lưu lượng nội bộ giữa các tầng."
+            explanation: "Sai. Gom cả ba tầng vào cùng một subnet và mở toàn bộ lưu lượng nội bộ phá vỡ nguyên tắc phân vùng và quyền tối thiểu, làm tăng rủi ro di chuyển ngang khi một máy bị xâm nhập."
+        correctAnswerId: B
+      - index: 2
+        question: "Bảng định tuyến có 10.8.0.0/16 qua VPN và 0.0.0.0/0 qua Internet gateway. Gói đến 10.8.5.12 sẽ ưu tiên tuyến nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tuyến 0.0.0.0/0 vì bao phủ mọi địa chỉ."
+            explanation: "Sai. Tuyến 0.0.0.0/0 là tuyến mặc định có độ dài tiền tố /0, chỉ được dùng khi không có tuyến nào cụ thể hơn khớp với IP đích."
+          - id: B
+            answer: "Tuyến được khai báo trước trong bảng."
+            explanation: "Sai. Bảng định tuyến IP trên cloud không chọn tuyến theo thứ tự khai báo hay vị trí dòng, mà dựa vào nguyên tắc khớp tiền tố dài nhất (longest prefix match)."
+          - id: C
+            answer: "Tuyến có next hop gần máy nguồn hơn."
+            explanation: "Sai. Khi đánh giá các tuyến trong cùng một bảng định tuyến VPC/VNet cho một đích cụ thể, độ dài tiền tố mạng quyết định tuyến được chọn chứ không phải khoảng cách của next hop."
+          - id: D
+            answer: "Tuyến 10.8.0.0/16 vì khớp cụ thể hơn."
+            explanation: "Đúng. Theo nguyên tắc khớp tiền tố dài nhất (longest prefix match), tiền tố /16 của 10.8.0.0/16 cụ thể hơn /0 của 0.0.0.0/0 nên gói đến 10.8.5.12 sẽ đi qua VPN."
+        correctAnswerId: D
+      - index: 3
+        question: "Máy chủ không có IP công khai trong subnet riêng cần tải bản vá từ Internet nhưng không nhận kết nối đến tự phát. Tuyến mặc định của subnet nên đi qua thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Internet gateway kết nối trực tiếp với subnet."
+            explanation: "Sai. Internet gateway chỉ định tuyến được cho tài nguyên có IP công khai và đồng thời mở khả năng nhận kết nối trực tiếp từ Internet nếu quy tắc bảo mật cho phép."
+          - id: B
+            answer: "NAT gateway hỗ trợ lưu lượng khởi tạo từ trong."
+            explanation: "Đúng. NAT gateway dịch địa chỉ IP riêng của máy chủ thành IP công khai của NAT cho lưu lượng khởi tạo từ bên trong ra Internet, đồng thời chặn các kết nối tự phát từ ngoài vào."
+          - id: C
+            answer: "Cân bằng tải công khai đứng trước máy chủ."
+            explanation: "Sai. Bộ cân bằng tải công khai tiếp nhận và phân phối lưu lượng đi vào từ client tới backend, không đóng vai trò cổng ra (egress) cho máy chủ tự khởi tạo kết nối tải bản vá."
+          - id: D
+            answer: "DNS resolver cung cấp địa chỉ bên ngoài."
+            explanation: "Sai. DNS resolver chỉ phân giải tên miền thành địa chỉ IP chứ không thực hiện dịch địa chỉ (NAT) hay chuyển tiếp gói tin ra Internet."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Kiểm soát luồng truy cập, DNS và Cân bằng tải"
+    questions:
+      - index: 0
+        question: "Một tường lửa cấp máy ảo hoạt động theo cơ chế stateful đã cho phép kết nối TCP/443 từ máy khách. Ở chính tường lửa đó, gói phản hồi được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được cho phép theo trạng thái kết nối đã ghi."
+            explanation: "Đúng. Tường lửa stateful lưu trạng thái phiên trong bảng kết nối (conntrack), nên gói phản hồi thuộc cùng phiên TCP/443 hợp lệ sẽ tự động được cho phép đi qua chiều ngược lại."
+          - id: B
+            answer: "Phải mở thủ công dải cổng tạm ở chiều ra."
+            explanation: "Sai. Yêu cầu mở thủ công dải cổng tạm (ephemeral ports) ở chiều ngược lại chỉ áp dụng cho bộ lọc stateless như Network ACL, không cần thiết trên tường lửa stateful."
+          - id: C
+            answer: "Phải mở thêm quy tắc ra cho từng IP khách."
+            explanation: "Sai. Việc mở quy tắc thủ công theo từng IP khách vừa không cần thiết với tường lửa stateful, vừa không khả thi khi địa chỉ người dùng thay đổi liên tục."
+          - id: D
+            answer: "Chỉ được cho phép nếu ACL subnet cũng stateful."
+            explanation: "Sai. Cơ chế stateful của tường lửa cấp máy ảo hoạt động độc lập với ACL tầng subnet; thông thường ACL subnet vẫn là stateless trong khi tường lửa máy ảo tự theo dõi trạng thái."
+        correctAnswerId: A
+      - index: 1
+        question: "Chỉ các máy tầng ứng dụng cần truy cập PostgreSQL cổng TCP/5432 trong subnet DB. Quy tắc inbound nào tuân nguyên tắc quyền tối thiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho nhóm máy ứng dụng vào DB bằng TCP/5432."
+            explanation: "Đúng. Chỉ cấp quyền TCP/5432 từ đúng nhóm bảo mật/dải máy tầng ứng dụng tới DB là cách thu hẹp nguồn và cổng chặt chẽ nhất theo nguyên tắc quyền tối thiểu."
+          - id: B
+            answer: "Cho phép nhóm máy web vào DB trên TCP/5432."
+            explanation: "Sai. Tầng web không nên kết nối trực tiếp tới DB mà phải đi qua tầng ứng dụng; mở luồng từ web tới DB làm tăng rủi ro lộ dữ liệu nếu tầng web bị tấn công."
+          - id: C
+            answer: "Cho phép subnet quản trị vào DB trên TCP/5432."
+            explanation: "Sai. Subnet quản trị dùng cho thao tác vận hành qua bastion hoặc công cụ quản trị riêng, không phải nguồn truy cập chuẩn cho lưu lượng ứng dụng tới DB."
+          - id: D
+            answer: "Cho phép mọi máy nội bộ vào DB trên TCP/5432."
+            explanation: "Sai. Mở cho mọi máy trong mạng nội bộ làm tăng diện ảnh hưởng khi bất kỳ dịch vụ nào khác trong VPC/VNet bị xâm nhập."
+        correctAnswerId: A
+      - index: 2
+        question: "Dịch vụ api.internal chỉ có IP riêng và tên này chỉ cần phân giải từ các mạng ảo đã liên kết. Cấu hình DNS nào thích hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng private DNS zone liên kết với mạng ảo."
+            explanation: "Đúng. Private DNS zone được liên kết với các VPC/VNet cho phép phân giải tên miền nội bộ thành IP riêng một cách tập trung và hoàn toàn ẩn khỏi Internet công cộng."
+          - id: B
+            answer: "Tạo public DNS zone trỏ đến các IP riêng."
+            explanation: "Sai. Public DNS zone công bố bản ghi ra Internet công cộng, dễ làm lộ cấu trúc tên miền và địa chỉ mạng nội bộ dù IP riêng không định tuyến được ngoài Internet."
+          - id: C
+            answer: "Ghi địa chỉ dịch vụ vào hosts trên từng máy."
+            explanation: "Sai. Chỉnh sửa tệp hosts thủ công trên từng máy rất khó bảo trì, dễ lệch cấu hình và không tự động cập nhật khi dịch vụ mở rộng hoặc đổi IP."
+          - id: D
+            answer: "Cấp IP công khai cho từng máy chạy dịch vụ."
+            explanation: "Sai. Việc cấp IP công khai đi ngược lại yêu cầu giữ dịch vụ chỉ dùng IP riêng trong mạng ảo, làm tăng chi phí và rủi ro bảo mật."
+        correctAnswerId: A
+      - index: 3
+        question: "Bộ cân bằng tải có hai backend và health check phát hiện một backend không khỏe. Khi backend còn lại khỏe, hành vi phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiếp tục chia đều yêu cầu cho cả hai backend."
+            explanation: "Sai. Tiếp tục gửi yêu cầu tới backend đã hỏng health check sẽ khiến người dùng gặp lỗi HTTP 5xx hoặc timeout không đáng có."
+          - id: B
+            answer: "Chuyển yêu cầu mới chỉ đến backend bị lỗi."
+            explanation: "Sai. Chuyển toàn bộ lưu lượng sang backend bị lỗi sẽ làm dịch vụ ngừng hoạt động hoàn toàn thay vì tận dụng node còn khỏe."
+          - id: C
+            answer: "Chỉ chuyển yêu cầu mới đến backend còn khỏe."
+            explanation: "Đúng. Cơ chế health check giúp load balancer tự động loại backend không đạt kiểm tra khỏi vòng phân phối và chỉ điều hướng yêu cầu mới tới backend còn khỏe."
+          - id: D
+            answer: "Dừng mọi yêu cầu cho đến khi cả hai khỏe."
+            explanation: "Sai. Mục tiêu của cân bằng tải kết hợp nhiều backend là duy trì tính sẵn sàng cao; hệ thống vẫn phục vụ bình thường qua backend khỏe còn lại."
+        correctAnswerId: C
+      - index: 4
+        question: "Cùng một tên miền HTTPS cần chuyển /api/* đến nhóm API và /static/* đến nhóm web tĩnh. Cơ chế nào đáp ứng trực tiếp yêu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cân bằng tải TCP theo cổng đích."
+            explanation: "Sai. Cân bằng tải tầng 4 (TCP) chỉ nhìn thấy IP và cổng đích chứ không giải mã hoặc đọc đường dẫn URL trong giao thức HTTP/HTTPS."
+          - id: B
+            answer: "Cân bằng tải HTTP theo đường dẫn."
+            explanation: "Đúng. Cân bằng tải tầng 7 (HTTP/HTTPS) có khả năng kết thúc TLS và đọc đường dẫn (path-based routing) để chuyển /api/* và /static/* tới hai nhóm backend khác nhau."
+          - id: C
+            answer: "Phân giải DNS xoay vòng giữa máy chủ."
+            explanation: "Sai. DNS xoay vòng (round-robin) chỉ trả về IP máy chủ theo tên miền, không thể phân tích đường dẫn URL phía sau tên miền để định tuyến."
+          - id: D
+            answer: "Định tuyến IP theo địa chỉ của client."
+            explanation: "Sai. Định tuyến IP dựa trên địa chỉ mạng lớp 3 chứ không đọc được đường dẫn ứng dụng như /api/* hay /static/*."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Kết nối Hybrid và Mở rộng mạng đa VPC"
+    questions:
+      - index: 0
+        question: "VPC A peering với VPC B, và B peering với C. Không có router trung gian hoặc chức năng chuyển tiếp bổ sung. Mạng A có mặc định truy cập C qua B không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, peering tự chuyển tiếp qua mạng B."
+            explanation: "Sai. Kết nối VPC/VNet peering không có tính bắc cầu (non-transitive), nên lưu lượng từ A không tự động đi xuyên qua B để tới C."
+          - id: B
+            answer: "Có, miễn là ba dải CIDR không chồng lấn."
+            explanation: "Sai. Không chồng lấn CIDR là điều kiện cần để peering hoạt động giữa hai mạng nối trực tiếp, nhưng vẫn không tạo ra định tuyến bắc cầu giữa A và C qua B."
+          - id: C
+            answer: "Không, peering không tự bắc cầu tuyến qua B."
+            explanation: "Đúng. VPC/VNet peering là kết nối điểm-điểm không bắc cầu; muốn A nói chuyện với C cần peering trực tiếp giữa A và C hoặc dùng hub định tuyến trung gian."
+          - id: D
+            answer: "Không, vì peering chỉ cho phép truy vấn DNS."
+            explanation: "Sai. Peering cho phép định tuyến lưu lượng IP hai chiều (kể cả lưu lượng ứng dụng) giữa hai mạng kết nối trực tiếp với nhau, không chỉ giới hạn ở DNS."
+        correctAnswerId: C
+      - index: 1
+        question: "VPC trên cloud và mạng văn phòng đều dùng 10.40.0.0/16; đường hầm VPN đã lên nhưng định tuyến giữa hai phía bị nhập nhằng. Nên sửa gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng MTU của đường hầm và giữ nguyên hai dải."
+            explanation: "Sai. MTU chỉ ảnh hưởng đến kích thước gói tối đa trên đường truyền, hoàn toàn không giải quyết được xung đột địa chỉ IP và bảng định tuyến."
+          - id: B
+            answer: "Mở toàn bộ cổng giữa hai phía trên tường lửa."
+            explanation: "Sai. Mở toàn bộ cổng tường lửa chỉ bỏ lọc lưu lượng chứ không khắc phục được tình trạng trùng dải 10.40.0.0/16 khiến router không phân biệt được đích thuộc cloud hay văn phòng."
+          - id: C
+            answer: "Thay DNS công cộng cho các tên máy nội bộ."
+            explanation: "Sai. DNS chỉ dịch tên thành IP; nếu hai phía đều dùng 10.40.0.0/16 thì gói tin ở lớp mạng vẫn bị định tuyến sai hoặc tự vòng lại nội bộ."
+          - id: D
+            answer: "Điều chỉnh CIDR để hai phía không bị chồng lấn."
+            explanation: "Đúng. Trùng lặp dải CIDR làm định tuyến giữa hai đầu nhập nhằng, nên bước xử lý nền tảng và triệt để nhất là quy hoạch lại hoặc điều chỉnh để hai phía dùng dải CIDR tách biệt."
+        correctAnswerId: D
+      - index: 2
+        question: "Kết nối VPN hybrid cần để cloud tự học các dải mạng mới do router tại chỗ quảng bá. Cơ chế định tuyến nào phù hợp nếu hai đầu hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trao đổi thông tin tuyến động bằng BGP."
+            explanation: "Đúng. BGP (Border Gateway Protocol) cho phép router tại chỗ và cổng VPN trên cloud tự động trao đổi, cập nhật các tiền tố mạng mới mà không cần sửa tuyến tĩnh thủ công."
+          - id: B
+            answer: "Đồng bộ bảng định tuyến qua bản ghi DNS."
+            explanation: "Sai. DNS chỉ phục vụ phân giải tên miền sang địa chỉ IP, không có cơ chế trao đổi hay cập nhật bảng định tuyến mạng lớp 3."
+          - id: C
+            answer: "Tạo NAT gateway ở mỗi subnet trong cloud."
+            explanation: "Sai. NAT gateway dùng để dịch địa chỉ khi subnet riêng đi ra ngoài, không phải giao thức quảng bá hay học tuyến mạng giữa hai site VPN."
+          - id: D
+            answer: "Đặt một tuyến mặc định cố định ra Internet."
+            explanation: "Sai. Tuyến mặc định tĩnh ra Internet không giúp cloud biết các dải mạng nội bộ mới phát sinh phía sau đường hầm VPN tại văn phòng."
+        correctAnswerId: A
+      - index: 3
+        question: "Văn phòng đã kết nối VPN với cloud. Máy trạm cần phân giải db.cloud.internal trong private DNS zone của cloud mà không công bố ra Internet. Giải pháp phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo bản ghi công khai trỏ tới IP của dịch vụ."
+            explanation: "Sai. Đưa bản ghi ra public DNS zone làm lộ tên miền nội bộ ra Internet và đi ngược yêu cầu không công bố công khai."
+          - id: B
+            answer: "Phân phối tệp hosts cho toàn bộ máy trạm."
+            explanation: "Sai. Quản lý tệp hosts trên từng máy trạm thủ công dễ sai sót, không mở rộng được và không phản ánh kịp khi IP dịch vụ trên cloud thay đổi."
+          - id: C
+            answer: "Chuyển tiếp có điều kiện tới inbound DNS resolver."
+            explanation: "Đúng. Cấu hình conditional forwarding trên DNS nội bộ văn phòng trỏ miền cloud.internal tới inbound DNS resolver trên cloud giúp máy trạm phân giải hoàn toàn qua đường riêng VPN."
+          - id: D
+            answer: "Chuyển DNS qua NAT gateway đang dùng cho egress."
+            explanation: "Sai. NAT gateway xử lý dịch địa chỉ cho lưu lượng hướng ra Internet (egress), không cung cấp chức năng tiếp nhận truy vấn DNS phân giải private zone từ văn phòng."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Quan sát lưu lượng, Tối ưu chi phí và Xử lý sự cố"
+    questions:
+      - index: 0
+        question: "Máy trong subnet riêng đọc nhiều dữ liệu từ dịch vụ lưu trữ đối tượng cùng cloud qua NAT. Muốn giảm lưu lượng đi qua NAT mà vẫn dùng đường kết nối riêng, nên chọn gì nếu dịch vụ hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng thêm NAT gateway cho từng subnet."
+            explanation: "Sai. Tăng thêm NAT gateway chỉ tăng băng thông và khả năng dự phòng nhưng lưu lượng vẫn đi qua NAT nên vẫn tốn phí xử lý dữ liệu qua NAT."
+          - id: B
+            answer: "Dùng private/gateway endpoint tới dịch vụ."
+            explanation: "Đúng. Dùng private/gateway endpoint định tuyến lưu lượng trực tiếp tới dịch vụ lưu trữ trên mạng xương sống nội bộ của cloud, vừa không qua Internet vừa tránh chi phí xử lý dữ liệu qua NAT gateway."
+          - id: C
+            answer: "Gắn IP công khai vào máy và bỏ subnet riêng."
+            explanation: "Sai. Gắn IP công khai và bỏ subnet riêng làm giảm mức độ bảo mật của máy chủ, đồng thời không tận dụng được đường kết nối riêng qua endpoint nội bộ."
+          - id: D
+            answer: "Chuyển đường truy cập về văn phòng qua VPN."
+            explanation: "Sai. Đẩy lưu lượng đọc đối tượng từ cloud vòng về văn phòng qua VPN rồi quay lại làm tăng độ trễ và phát sinh thêm chi phí truyền tải không cần thiết."
+        correctAnswerId: B
+      - index: 1
+        question: "Ứng dụng truy cập DB qua IP riêng bị timeout. Muốn biết các gói đến cổng TCP/5432 tại giao diện DB có bị chặn ở lớp mạng hay không, nên xem dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhật ký health check của load balancer tầng web."
+            explanation: "Sai. Nhật ký health check ở load balancer tầng web chỉ phản ánh trạng thái kiểm tra từ bộ cân bằng tải tới tầng web, không ghi nhận lưu lượng nội bộ tới DB."
+          - id: B
+            answer: "Nhật ký truy vấn của DNS resolver nội bộ."
+            explanation: "Sai. Nhật ký DNS resolver chỉ cho biết tên miền được phân giải thành IP nào, trong khi sự cố này đang kết nối trực tiếp bằng IP riêng ở lớp mạng."
+          - id: C
+            answer: "Chỉ số lưu lượng của NAT gateway phía ứng dụng."
+            explanation: "Sai. Chỉ số NAT gateway chỉ liên quan đến lưu lượng hướng ra Internet, còn giao tiếp nội bộ giữa ứng dụng và DB bằng IP riêng không đi qua NAT gateway."
+          - id: D
+            answer: "Flow log ghi lưu lượng tới giao diện mạng DB."
+            explanation: "Đúng. VPC/VNet Flow Logs ghi lại metadata luồng gói tin qua giao diện mạng (ENI/NIC) của DB kèm trạng thái chấp nhận hoặc từ chối, giúp xác định ngay gói tới TCP/5432 có bị chặn ở lớp mạng hay không."
+        correctAnswerId: D
+      - index: 2
+        question: "Sau khi thiết lập VPN hybrid, kết nối TCP bắt tay thành công và gói nhỏ đi qua, nhưng truyền tải dữ liệu lớn thường đứng. Cần kiểm tra yếu tố nào trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng timeout cho phiên TCP ở ứng dụng."
+            explanation: "Sai. Tăng timeout ứng dụng chỉ kéo dài thời gian chờ trước khi báo lỗi chứ không giải quyết được nguyên nhân gói kích thước lớn bị rơi trên đường hầm."
+          - id: B
+            answer: "Tăng băng thông dự phòng của đường VPN."
+            explanation: "Sai. Hiện tượng gói nhỏ đi qua bình thường nhưng gói lớn bị treo là dấu hiệu điển hình của vấn đề kích thước gói vượt MTU, không phải thiếu băng thông."
+          - id: C
+            answer: "Thêm một tuyến tĩnh tới mạng đích qua VPN."
+            explanation: "Sai. Việc bắt tay TCP 3 bước và gói nhỏ đã đi qua chứng tỏ tuyến định tuyến hai chiều giữa hai phía đã thông suốt."
+          - id: D
+            answer: "Kiểm tra MTU/MSS và Path MTU Discovery."
+            explanation: "Đúng. Đường hầm VPN thêm phần header đóng gói (như IPsec/ESP) làm giảm MTU hiệu dụng; nếu Path MTU Discovery bị chặn hoặc MSS chưa điều chỉnh phù hợp, gói lớn sẽ bị drop âm thầm."
+        correctAnswerId: D

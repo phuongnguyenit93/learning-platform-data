@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Oracle, SGA, CDB/PDB và Lưu trữ"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc Oracle, một database instance gồm những thành phần chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các datafile cùng control file và các online redo log trên đĩa."
+            explanation: "Sai vì datafile, control file và online redo log là các tệp vật lý trên đĩa cấu thành nên Oracle database, không phải database instance."
+          - id: B
+            answer: "Các tablespace cùng mọi schema và đối tượng thuộc người dùng."
+            explanation: "Sai vì tablespace, schema và các đối tượng dữ liệu (bảng, view, index) thuộc về cấu trúc lưu trữ logic/vật lý bên trong database."
+          - id: C
+            answer: "Những PDB và các file sao lưu độc lập của từng ứng dụng."
+            explanation: "Sai vì PDB là cơ sở dữ liệu cắm được bên trong kiến trúc multitenant, còn file sao lưu là bản copy lưu trữ ngoài, không phải thành phần cấu tạo nên instance đang chạy."
+          - id: D
+            answer: "Vùng nhớ SGA cùng các tiến trình nền để vận hành database."
+            explanation: "Đúng vì Oracle database instance được định nghĩa bởi cấu trúc vùng nhớ dùng chung (System Global Area - SGA) và tập hợp các tiến trình nền (như PMON, SMON, DBWn, LGWR, CKPT) quản lý hoạt động database."
+        correctAnswerId: D
+      - index: 1
+        question: "Phân biệt Oracle instance và Oracle database nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Instance là bộ nhớ và tiến trình; database gồm các tệp lưu trữ."
+            explanation: "Đúng vì instance tồn tại trong RAM và CPU (SGA cùng các background process), còn database là tập hợp các tệp vật lý trên đĩa (datafile, control file, online redo log) lưu dữ liệu lâu dài."
+          - id: B
+            answer: "Instance là một PDB; database chỉ là danh mục tablespace của PDB."
+            explanation: "Sai vì một CDB instance phục vụ cả CDB và các PDB bên trong nó, còn database bao gồm toàn bộ tệp lưu trữ vật lý chứ không chỉ danh mục tablespace."
+          - id: C
+            answer: "Instance là tập datafile; database chỉ là bộ nhớ cache của SQL."
+            explanation: "Sai vì đây là sự đảo ngược khái niệm: datafile thuộc database trên đĩa, còn vùng nhớ cache nằm trong SGA của instance."
+          - id: D
+            answer: "Instance là các bảng ứng dụng; database là những tài khoản đăng nhập."
+            explanation: "Sai vì bảng ứng dụng và tài khoản là các đối tượng/metadata được lưu bên trong database, không phải định nghĩa của instance và database."
+        correctAnswerId: A
+      - index: 2
+        question: "Shared Pool của Oracle chủ yếu hỗ trợ loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các bản ghi redo đã commit nhưng chưa kịp ghi ra redo log."
+            explanation: "Sai vì vùng nhớ đệm các mục redo trước khi LGWR ghi ra đĩa là Redo Log Buffer trong SGA, không phải Shared Pool."
+          - id: B
+            answer: "Các cấu trúc SQL đã phân tích và thông tin từ data dictionary."
+            explanation: "Đúng vì Shared Pool (gồm Library Cache và Data Dictionary Cache) lưu giữ mã SQL/PLSQL đã parse, execution plan để chia sẻ tái sử dụng (soft parse) cùng metadata từ data dictionary."
+          - id: C
+            answer: "Các phiên bản row cũ đang được lưu tạm để hỗ trợ rollback."
+            explanation: "Sai vì dữ liệu undo phục vụ rollback và đọc nhất quán được lưu trong undo segments (và được cache block trong Database Buffer Cache), không nằm trong Shared Pool."
+          - id: D
+            answer: "Các block dữ liệu bảng đã đọc vào RAM và đang chờ ghi xuống đĩa."
+            explanation: "Sai vì các block dữ liệu bảng và index được lưu trữ trong Database Buffer Cache của SGA."
+        correctAnswerId: B
+      - index: 3
+        question: "Database Buffer Cache trong SGA được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu bản sao mọi archive log để phục hồi từng thời điểm quá khứ."
+            explanation: "Sai vì archive log là các tệp nhật ký lưu trên đĩa do tiến trình ARCn sao chép từ online redo log đã đầy, không lưu trong Database Buffer Cache."
+          - id: B
+            answer: "Ghi toàn bộ câu SQL của session thành nhật ký cho bộ tối ưu."
+            explanation: "Sai vì câu SQL và execution plan đã phân tích được lưu trong Library Cache thuộc Shared Pool."
+          - id: C
+            answer: "Giữ bản sao block dữ liệu được đọc hoặc chỉnh sửa trong bộ nhớ."
+            explanation: "Đúng vì Database Buffer Cache lưu bản sao các data block (bảng, index, undo) đọc từ datafile để giảm I/O đĩa khi truy vấn và giữ các dirty block trước khi DBWn ghi xuống đĩa."
+          - id: D
+            answer: "Lưu vĩnh viễn các block dữ liệu khi chưa có datafile trên đĩa."
+            explanation: "Sai vì SGA nằm trong RAM nên sẽ mất khi instance dừng; mọi dữ liệu bền vững đều phải gắn với tablespace và datafile trên đĩa."
+        correctAnswerId: C
+      - index: 4
+        question: "Tiến trình LGWR trong Oracle chịu trách nhiệm chính cho việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sao chép control file thành các bản backup định kỳ trên đĩa."
+            explanation: "Sai vì LGWR không thực hiện sao lưu control file định kỳ; việc sao lưu thuộc tác vụ backup (như RMAN)."
+          - id: B
+            answer: "Ghi các block dữ liệu bẩn từ cache xuống các datafile."
+            explanation: "Sai vì ghi các dirty buffer từ Database Buffer Cache xuống datafile là nhiệm vụ của tiến trình Database Writer (DBWn)."
+          - id: C
+            answer: "Ghi redo từ redo log buffer xuống các online redo log."
+            explanation: "Đúng vì Log Writer (LGWR) ghi tuần tự các bản ghi redo từ Redo Log Buffer trong SGA xuống tệp online redo log trên đĩa (đặc biệt đồng bộ khi có COMMIT) để bảo đảm tính bền vững."
+          - id: D
+            answer: "Thu hồi phân đoạn undo đã hết hạn trong các tablespace."
+            explanation: "Sai vì LGWR chỉ xử lý ghi redo log, không quản lý việc thu hồi hoặc ghi đè phân đoạn undo trong undo tablespace."
+        correctAnswerId: C
+      - index: 5
+        question: "Undo data trong Oracle phục vụ mục đích nào của giao dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo chỉ mục bổ sung khi câu SQL lọc nhiều dòng dữ liệu."
+            explanation: "Sai vì dữ liệu undo ghi nhận ảnh trước thay đổi (before-image), không liên quan tới việc tạo mới chỉ mục."
+          - id: B
+            answer: "Ghi lại toàn bộ kết quả truy vấn để đọc lại mà không chạy SQL."
+            explanation: "Sai vì cơ chế cache kết quả truy vấn là Result Cache trong SGA, không phải undo data."
+          - id: C
+            answer: "Giữ bản sao online redo log để phục hồi sau sự cố mất điện."
+            explanation: "Sai vì online redo log và archived redo log mới là nhật ký thay đổi phục vụ roll-forward khi instance/media recovery."
+          - id: D
+            answer: "Hỗ trợ rollback và cung cấp phiên bản cũ cho đọc nhất quán."
+            explanation: "Đúng vì Oracle dùng undo data (before-image) để hoàn tác các thay đổi khi ROLLBACK và dựng lại ảnh nhất quán tại thời điểm bắt đầu câu lệnh/giao dịch (multiversion read consistency) mà không cần khóa đọc."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong mô hình multitenant, mối quan hệ CDB và PDB nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một PDB chứa nhiều CDB và chia sẻ các datafile của mọi CDB."
+            explanation: "Sai vì cấu trúc chứa bị ngược: CDB (Container Database) mới là vỏ chứa các PDB (Pluggable Database), không phải PDB chứa CDB."
+          - id: B
+            answer: "Mỗi schema là một CDB và chỉ được gắn với một bảng dữ liệu."
+            explanation: "Sai vì một PDB có thể chứa nhiều schema và mỗi schema có thể sở hữu nhiều bảng, view, thủ tục khác nhau."
+          - id: C
+            answer: "Một CDB chứa các PDB, mỗi PDB có không gian schema riêng."
+            explanation: "Đúng vì một Container Database (CDB) chia sẻ chung instance (SGA và tiến trình nền) cùng CDB$ROOT cho nhiều Pluggable Database (PDB), trong đó mỗi PDB cô lập dữ liệu, tablespace người dùng và không gian schema riêng."
+          - id: D
+            answer: "Mỗi CDB chỉ có một schema và không hỗ trợ nhiều PDB."
+            explanation: "Sai vì mục đích cốt lõi của kiến trúc multitenant là cho phép một CDB hợp nhất và quản lý nhiều PDB độc lập."
+        correctAnswerId: C
+      - index: 7
+        question: "Local user trong một Oracle PDB thường có phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tài khoản được tạo và quản lý trong PDB tương ứng."
+            explanation: "Đúng vì local user chỉ tồn tại bên trong một PDB cụ thể (không tự động xuất hiện ở CDB$ROOT hay các PDB khác) và các quyền của tài khoản đó cũng giới hạn trong PDB ấy."
+          - id: B
+            answer: "Tài khoản bắt buộc tồn tại đồng thời ở mọi PDB của CDB."
+            explanation: "Sai vì tài khoản tồn tại đồng bộ trên CDB$ROOT và tất cả các PDB là common user (thường có tiền tố C## theo mặc định), không phải local user."
+          - id: C
+            answer: "Tài khoản mặc định có quyền quản trị toàn bộ các PDB."
+            explanation: "Sai vì local user chỉ thuộc phạm vi một PDB và không thể tự quản trị các PDB khác."
+          - id: D
+            answer: "Tài khoản chỉ có thể được tạo từ root của mọi CDB."
+            explanation: "Sai vì local user được tạo trực tiếp khi phiên đang kết nối vào container PDB tương ứng (không tạo từ CDB$ROOT)."
+        correctAnswerId: A
+      - index: 8
+        question: "Tablespace trong Oracle được hiểu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vùng bộ nhớ lưu tất cả con trỏ đang mở của một session."
+            explanation: "Sai vì vùng bộ nhớ riêng cho session và con trỏ nằm trong PGA (Program Global Area) và Shared Pool, không phải tablespace."
+          - id: B
+            answer: "Tập hợp các quyền truy cập được gán cho một database role."
+            explanation: "Sai vì tablespace thuộc tầng quản lý lưu trữ, không phải nhóm quyền bảo mật."
+          - id: C
+            answer: "Tiến trình nền chịu trách nhiệm ghi mọi redo log sau commit."
+            explanation: "Sai vì tiến trình ghi redo log là LGWR, còn tablespace là đơn vị lưu trữ."
+          - id: D
+            answer: "Đơn vị lưu trữ logic được ánh xạ xuống một hoặc nhiều datafile."
+            explanation: "Đúng vì tablespace là lớp trừu tượng lưu trữ logic trong Oracle chứa các segment (bảng, index...), được ánh xạ vật lý xuống một hay nhiều tệp datafile trên đĩa."
+        correctAnswerId: D
+      - index: 9
+        question: "Trong Oracle, schema thuộc về đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tài khoản người dùng sở hữu các bảng, view và đối tượng khác."
+            explanation: "Đúng vì trong Oracle Database, một schema gắn 1-1 với một tài khoản người dùng (user) và mang cùng tên, chứa toàn bộ bảng, view, index, sequence và PL/SQL do user đó sở hữu."
+          - id: B
+            answer: "Mỗi datafile có một schema riêng độc lập với tài khoản tạo."
+            explanation: "Sai vì datafile là tệp lưu trữ vật lý thuộc tablespace; một schema có thể lưu dữ liệu trên một hoặc nhiều tablespace/datafile mà không gắn 1-1 với datafile."
+          - id: C
+            answer: "Một instance luôn sở hữu đúng một schema cho mọi ứng dụng."
+            explanation: "Sai vì một database hoặc PDB thường có nhiều schema khác nhau phục vụ cho hệ thống (SYS, SYSTEM...) và từng ứng dụng."
+          - id: D
+            answer: "Mỗi tablespace mặc định là một schema cùng tên trên database."
+            explanation: "Sai vì tablespace quản lý không gian lưu trữ vật lý, còn schema thuộc quyền sở hữu của user."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Thiết kế Schema, Ràng buộc và Oracle SQL"
+    questions:
+      - index: 0
+        question: "Ràng buộc PRIMARY KEY có ý nghĩa nào cho một bảng Oracle?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự xác nhận khóa của từng dòng bằng một bảng tham chiếu."
+            explanation: "Sai vì kiểm tra giá trị dựa trên một bảng cha tham chiếu là vai trò của ràng buộc FOREIGN KEY, không phải PRIMARY KEY."
+          - id: B
+            answer: "Bảo đảm các giá trị khóa duy nhất và không được NULL."
+            explanation: "Đúng vì PRIMARY KEY kết hợp hai tính chất UNIQUE và NOT NULL trên cột hoặc tổ hợp cột khóa chính (và Oracle tự tạo hoặc dùng lại một index để kiểm tra tính duy nhất)."
+          - id: C
+            answer: "Cho phép lặp khóa nhưng bắt buộc các giá trị không NULL."
+            explanation: "Sai vì ràng buộc khóa chính không cho phép hai dòng trong bảng có giá trị khóa trùng nhau."
+          - id: D
+            answer: "Cho phép khóa NULL nhưng không cho phép hai giá trị trùng."
+            explanation: "Sai vì tính chất cho phép NULL (với các khóa không phải toàn bộ trùng) thuộc về ràng buộc UNIQUE thông thường; PRIMARY KEY cấm tuyệt đối giá trị NULL."
+        correctAnswerId: B
+      - index: 1
+        question: "Ràng buộc FOREIGN KEY trong Oracle thường kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị khóa bắt buộc duy nhất trong bảng chứa foreign key."
+            explanation: "Sai vì nhiều dòng trong bảng con hoàn toàn có thể cùng tham chiếu tới một khóa chính ở bảng cha (quan hệ nhiều-một)."
+          - id: B
+            answer: "Giá trị khóa tham chiếu tới khóa hợp lệ ở bảng được tham chiếu."
+            explanation: "Đúng vì FOREIGN KEY bảo đảm toàn vẹn tham chiếu: giá trị ở bảng con (nếu khác NULL) phải khớp với một giá trị khóa chính hoặc khóa duy nhất đang tồn tại ở bảng cha."
+          - id: C
+            answer: "Giá trị khóa được tự động tạo qua một sequence trên bảng."
+            explanation: "Sai vì sinh số tự động là chức năng của sequence hoặc cột identity, không phải tác dụng của ràng buộc FOREIGN KEY."
+          - id: D
+            answer: "Giá trị khóa luôn phải tăng dần sau mỗi câu lệnh INSERT."
+            explanation: "Sai vì FOREIGN KEY chỉ kiểm tra sự tồn tại hợp lệ ở bảng cha, không ràng buộc thứ tự tăng dần của giá trị."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi dùng sequence.NEXTVAL để cấp ID, nhận định nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị sequence được hoàn trả lại khi transaction rollback."
+            explanation: "Sai vì sequence trong Oracle hoạt động độc lập ngoài giao dịch người dùng để tránh khóa chờ giữa các phiên, nên không thu hồi số đã cấp khi rollback."
+          - id: B
+            answer: "Giá trị sequence luôn tăng đúng một đơn vị trên mọi phiên."
+            explanation: "Sai vì có thể cấu hình INCREMENT BY khác 1, và ngay cả khi INCREMENT BY 1, các phiên song song, cache bị xóa hoặc rollback đều có thể tạo khoảng nhảy số."
+          - id: C
+            answer: "Giá trị sequence có thể bị nhảy số dù transaction rollback."
+            explanation: "Đúng vì mỗi lần gọi NEXTVAL làm sequence tiến lên ngay lập tức mà không rollback theo transaction (ngoài ra cơ chế CACHE trên instance restart cũng có thể làm nhảy qua phần số chưa dùng trong cache)."
+          - id: D
+            answer: "Giá trị sequence chỉ sinh được trong câu lệnh INSERT."
+            explanation: "Sai vì NEXTVAL có thể gọi trong câu lệnh SELECT (như SELECT seq.NEXTVAL FROM dual), UPDATE hoặc gán trực tiếp trong PL/SQL."
+        correctAnswerId: C
+      - index: 3
+        question: "Cột GENERATED AS IDENTITY trong Oracle thường giải quyết vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sinh giá trị nhận dạng cho cột theo quy tắc đã cấu hình."
+            explanation: "Đúng vì cột IDENTITY (có từ Oracle 12c) gắn ngầm một sequence với cột theo chuẩn SQL để tự động sinh giá trị tăng (ALWAYS hoặc BY DEFAULT / ON NULL) khi chèn dòng mà không cần viết trigger riêng."
+          - id: B
+            answer: "Tự sao chép cột từ database khác vào mọi câu lệnh INSERT."
+            explanation: "Sai vì tính năng identity tạo số nội bộ tại bảng đích dựa trên sequence cục bộ chứ không lấy dữ liệu từ database khác."
+          - id: C
+            answer: "Tự tính khóa ngoại trỏ tới bản ghi mới nhất ở bảng khác."
+            explanation: "Sai vì identity chỉ cấp giá trị định danh cho chính cột của bảng hiện tại, không suy diễn khóa ngoại sang bảng khác."
+          - id: D
+            answer: "Tự bảo đảm cột là khóa chính mà không cần định nghĩa constraint."
+            explanation: "Sai vì GENERATED AS IDENTITY chỉ đặt NOT NULL và cơ chế sinh giá trị tự động; muốn là khóa chính vẫn phải khai báo rõ ràng PRIMARY KEY."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong Oracle SQL, chuỗi rỗng '' được xử lý thế nào với VARCHAR2?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuỗi rỗng được tự chuyển thành một dấu cách trước khi so sánh."
+            explanation: "Sai vì Oracle không thay chuỗi rỗng thành ký tự khoảng trắng khi lưu vào VARCHAR2."
+          - id: B
+            answer: "Chuỗi có độ dài bằng không hiện được coi như giá trị NULL."
+            explanation: "Đúng vì theo hành vi đặc trưng của Oracle đối với VARCHAR2, chuỗi rỗng '' được coi là tương đương với NULL (vì vậy phải kiểm tra bằng IS NULL thay vì = '')."
+          - id: C
+            answer: "Chuỗi rỗng được chuyển thành chuỗi ký tự 'NULL' trong dữ liệu."
+            explanation: "Sai vì dữ liệu thực tế lưu là trạng thái NULL (vắng giá trị), hoàn toàn khác với chuỗi văn bản gồm 4 chữ cái 'NULL'."
+          - id: D
+            answer: "Chuỗi có độ dài bằng không luôn là một giá trị khác NULL."
+            explanation: "Sai vì dù chuẩn ANSI SQL coi chuỗi rỗng khác NULL, Oracle VARCHAR2 vẫn xử lý chuỗi rỗng '' như NULL."
+        correctAnswerId: B
+      - index: 5
+        question: "Sử dụng bind variable trong Oracle SQL mang lại lợi ích chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm mọi truy vấn đều chọn cùng execution plan tốt nhất."
+            explanation: "Sai vì với dữ liệu phân bố lệch (data skew), bind variable đôi khi có thể dẫn tới dùng chung một plan chưa tối ưu cho mọi giá trị (bind peeking), chứ không tự bảo đảm luôn có plan tốt nhất."
+          - id: B
+            answer: "Cho phép bỏ mọi kiểm tra quyền truy cập bảng trong database."
+            explanation: "Sai vì Oracle vẫn kiểm tra đầy đủ phân quyền đối tượng cho người dùng thực thi câu SQL có bind variable."
+          - id: C
+            answer: "Giúp tái dùng SQL và tách giá trị tham số khỏi cú pháp lệnh."
+            explanation: "Đúng vì dùng bind variable (như :id) giữ nguyên chuỗi SQL giữa các lần gọi khác tham số, giúp giảm hard parse/tiết kiệm Shared Pool và ngăn chặn SQL injection bằng cách tách dữ liệu khỏi cú pháp."
+          - id: D
+            answer: "Buộc database thực hiện full scan thay cho dùng chỉ mục có sẵn."
+            explanation: "Sai vì bind variable không buộc optimizer dùng full scan; optimizer vẫn đánh giá index dựa trên thống kê và selectivity."
+        correctAnswerId: C
+      - index: 6
+        question: "Hàm phân tích ROW_NUMBER() OVER(PARTITION BY ... ORDER BY ...) làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo các giá trị ID cố định được giữ sau mỗi lần đổi thứ tự."
+            explanation: "Sai vì ROW_NUMBER() chỉ tính toán động trên tập kết quả tại thời điểm truy vấn theo tiêu chí sắp xếp, không lưu cố định vào bảng."
+          - id: B
+            answer: "Đánh số thứ tự dòng trong mỗi nhóm theo thứ tự được chỉ định."
+            explanation: "Đúng vì PARTITION BY chia tập dữ liệu thành từng phân vùng (nhóm), ORDER BY sắp xếp các dòng trong mỗi phân vùng, và ROW_NUMBER() gán số thứ tự liên tiếp 1, 2, 3... riêng cho từng phân vùng mà không gộp dòng."
+          - id: C
+            answer: "Đếm tổng số dòng trong bảng rồi gán cùng kết quả cho mọi nhóm."
+            explanation: "Sai vì hàm đếm tổng số dòng là COUNT(*) OVER(), còn ROW_NUMBER() đánh số tăng dần cho từng dòng."
+          - id: D
+            answer: "Loại các dòng trùng nhau trước khi áp dụng điều kiện lọc khác."
+            explanation: "Sai vì hàm phân tích không tự khử trùng dòng; kể cả các dòng có giá trị ORDER BY bằng nhau vẫn nhận số thứ tự khác nhau từ ROW_NUMBER()."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi cần 10 bản ghi mới nhất, cách viết SQL nào có ý nghĩa phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "WHERE ROWNUM <= 10 ORDER BY created_at DESC trực tiếp."
+            explanation: "Sai vì Oracle gán ROWNUM trước khi thực hiện ORDER BY ở cùng mức truy vấn, nên câu lệnh sẽ lấy ngẫu nhiên 10 dòng đầu rồi mới sắp xếp chứ không phải 10 dòng mới nhất toàn bảng."
+          - id: B
+            answer: "ORDER BY created_at ASC FETCH FIRST 10 ROWS ONLY."
+            explanation: "Sai vì sắp xếp tăng dần (ASC) theo created_at sẽ lấy 10 bản ghi cũ nhất thay vì mới nhất."
+          - id: C
+            answer: "FETCH FIRST 10 ROWS ONLY ORDER BY created_at DESC."
+            explanation: "Sai về mặt cú pháp SQL của Oracle: mệnh đề ORDER BY phải đứng trước mệnh đề row limiting (FETCH FIRST ...)."
+          - id: D
+            answer: "ORDER BY created_at DESC FETCH FIRST 10 ROWS ONLY."
+            explanation: "Đúng vì sắp xếp giảm dần theo created_at để đưa bản ghi mới nhất lên đầu rồi mới giới hạn lấy 10 dòng đầu tiên bằng FETCH FIRST 10 ROWS ONLY (có từ Oracle 12c)."
+        correctAnswerId: D
+      - index: 8
+        question: "Câu lệnh MERGE trong Oracle phù hợp với trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ truy vấn dữ liệu từ bảng nguồn mà không thay đổi đích."
+            explanation: "Sai vì MERGE là câu lệnh DML dùng để đồng bộ/ghi đổi dữ liệu lên bảng đích, không phải câu truy vấn chỉ đọc."
+          - id: B
+            answer: "Cập nhật dòng đã khớp và chèn dòng mới khi chưa khớp."
+            explanation: "Đúng vì MERGE (thường gọi là upsert) đối chiếu bảng nguồn và bảng đích theo điều kiện ON để thực hiện nhánh WHEN MATCHED THEN UPDATE (và có thể DELETE) hoặc WHEN NOT MATCHED THEN INSERT trong một câu lệnh."
+          - id: C
+            answer: "Luôn xóa mọi dòng của bảng đích trước khi ghi dữ liệu mới."
+            explanation: "Sai vì MERGE giữ nguyên những dòng không liên quan ở bảng đích trừ khi có nhánh xóa tường minh khớp điều kiện."
+          - id: D
+            answer: "Luôn chèn mọi dòng từ nguồn dù đã có dòng tương ứng ở đích."
+            explanation: "Sai vì khi đã khớp điều kiện ON, MERGE đi vào nhánh WHEN MATCHED để cập nhật (hoặc xóa) chứ không chèn trùng thêm dòng mới."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "PL/SQL, Giao dịch và Kiểm soát Khóa"
+    questions:
+      - index: 0
+        question: "Một khối PL/SQL ẩn danh tối thiểu có thành phần nào bắt buộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phần CREATE PROCEDURE để lưu khối thành đối tượng lâu dài."
+            explanation: "Sai vì CREATE PROCEDURE tạo thủ tục có tên lưu trong database; khối ẩn danh (anonymous block) không lưu tên trong database."
+          - id: B
+            answer: "Phần DECLARE bắt buộc khai báo ít nhất một biến đầu vào."
+            explanation: "Sai vì phần DECLARE là tùy chọn; nếu khối lệnh không cần khai báo biến hoặc hằng cục bộ thì có thể bỏ qua DECLARE."
+          - id: C
+            answer: "Phần EXCEPTION bắt buộc khai báo ít nhất một bộ xử lý lỗi."
+            explanation: "Sai vì phần EXCEPTION cũng là tùy chọn trong cấu trúc khối PL/SQL."
+          - id: D
+            answer: "Phần BEGIN ... END chứa các câu lệnh cần thực thi."
+            explanation: "Đúng vì trong cấu trúc PL/SQL, phần thân thực thi bắt đầu bằng BEGIN và kết thúc bằng END; là phần duy nhất bắt buộc phải có (kể cả khi bên trong chỉ có lệnh NULL;)."
+        correctAnswerId: D
+      - index: 1
+        question: "Khai báo biến v_code employees.code%TYPE trong PL/SQL có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến lấy tên bảng làm schema mặc định của session hiện tại."
+            explanation: "Sai vì %TYPE chỉ dùng để neo kiểu dữ liệu của biến theo một cột bảng hoặc biến khác, không thay đổi schema mặc định."
+          - id: B
+            answer: "Biến tự đồng bộ dữ liệu khi employees.code được cập nhật."
+            explanation: "Sai vì biến PL/SQL nằm trong bộ nhớ chương trình và không tự cập nhật giá trị khi dữ liệu bảng thay đổi sau đó."
+          - id: C
+            answer: "Biến lấy kiểu dữ liệu theo kiểu của cột employees.code."
+            explanation: "Đúng vì thuộc tính %TYPE cho phép biến v_code tự động thừa kế đúng kiểu dữ liệu và độ rộng của cột code trong bảng employees, giúp tránh lỗi khi cấu trúc cột thay đổi."
+          - id: D
+            answer: "Biến có giá trị đầu bằng dữ liệu của employees.code đầu tiên."
+            explanation: "Sai vì biến khai báo bằng %TYPE mặc định khởi tạo là NULL chứ không tự đọc dữ liệu từ dòng đầu tiên của bảng."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong PL/SQL, nhánh WHEN OTHERS trong phần EXCEPTION dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác nhận giao dịch khi mọi câu lệnh PL/SQL chạy thành công."
+            explanation: "Sai vì khối EXCEPTION chỉ chạy khi có lỗi phát sinh trong phần BEGIN, không chạy khi mọi câu lệnh thành công."
+          - id: B
+            answer: "Thực hiện mọi truy vấn trước khi phần BEGIN được chạy."
+            explanation: "Sai vì phần EXCEPTION luôn nằm cuối khối sau BEGIN và chỉ xử lý ngoại lệ xảy ra trong thân thực thi."
+          - id: C
+            answer: "Chỉ xử lý ngoại lệ NO_DATA_FOUND trong câu SELECT INTO."
+            explanation: "Sai vì để bắt riêng NO_DATA_FOUND cần viết nhánh WHEN NO_DATA_FOUND; còn WHEN OTHERS bắt mọi ngoại lệ chưa khớp các nhánh phía trước."
+          - id: D
+            answer: "Xử lý các ngoại lệ chưa được các nhánh trước bắt cụ thể."
+            explanation: "Đúng vì WHEN OTHERS đóng vai trò nhánh bắt mặc định đặt ở cuối phần EXCEPTION để xử lý, ghi log hoặc re-raise mọi lỗi chưa được xử lý ở các nhánh WHEN cụ thể phía trên."
+        correctAnswerId: D
+      - index: 3
+        question: "Với cursor FOR loop trong PL/SQL, Oracle tự thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy lại truy vấn từ đầu sau mỗi lần chuyển sang dòng kế."
+            explanation: "Sai vì truy vấn chỉ mở và thực thi một lần cho con trỏ, sau đó từng dòng được fetch tuần tự qua từng vòng lặp."
+          - id: B
+            answer: "Mở, fetch và đóng cursor theo vòng lặp đã khai báo."
+            explanation: "Đúng vì với cursor FOR loop (FOR rec IN cursor_or_select LOOP ... END LOOP), PL/SQL tự động khai báo biến bản ghi rec, OPEN con trỏ, FETCH từng dòng và CLOSE con trỏ khi kết thúc hoặc thoát vòng lặp."
+          - id: C
+            answer: "Commit các thay đổi sau mỗi dòng mà vòng lặp đã duyệt."
+            explanation: "Sai vì cursor FOR loop không tự động gọi COMMIT; việc kiểm soát giao dịch vẫn do mã ứng dụng quyết định."
+          - id: D
+            answer: "Khóa tất cả dòng kết quả cho tới khi toàn bộ vòng lặp kết thúc."
+            explanation: "Sai vì truy vấn đọc thông thường trong Oracle không khóa dòng; chỉ khi dùng FOR UPDATE mới khóa các dòng được chọn."
+        correctAnswerId: B
+      - index: 4
+        question: "Vai trò của package specification trong PL/SQL là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động cấp quyền EXECUTE cho mọi schema cùng một database."
+            explanation: "Sai vì người dùng khác vẫn cần được GRANT quyền EXECUTE rõ ràng (trừ khi thuộc cùng schema sở hữu hoặc có quyền hệ thống)."
+          - id: B
+            answer: "Chỉ lưu cấu hình của session và không chứa khai báo PL/SQL."
+            explanation: "Sai vì package specification chính là nơi khai báo các kiểu dữ liệu, biến, hằng, con trỏ, ngoại lệ, procedure và function công khai."
+          - id: C
+            answer: "Chứa toàn bộ mã cài đặt bắt buộc của mọi thủ tục riêng tư."
+            explanation: "Sai vì phần thân cài đặt chi tiết và các thành phần riêng tư (private) nằm ở package body, không nằm trong package specification."
+          - id: D
+            answer: "Khai báo giao diện công khai mà package cung cấp cho bên gọi."
+            explanation: "Đúng vì package specification đóng vai trò hợp đồng/API công khai liệt kê chữ ký hàm, thủ tục, kiểu và biến công khai cho phép các thành phần bên ngoài gọi sử dụng."
+        correctAnswerId: D
+      - index: 5
+        question: "Lệnh DDL thông thường trong Oracle ảnh hưởng gì tới transaction đang mở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được gộp với DML trước đó để ROLLBACK cả phần thay đổi schema."
+            explanation: "Sai vì DDL trong Oracle không nằm trong cùng phạm vi rollback của transaction DML; bạn không thể rollback lệnh CREATE hay ALTER TABLE thông thường."
+          - id: B
+            answer: "Chỉ commit khi ứng dụng gọi COMMIT sau khi DDL thành công."
+            explanation: "Sai vì bản thân việc chạy DDL tự động phát sinh commit ngầm định (implicit commit) trước và sau lệnh DDL."
+          - id: C
+            answer: "Tự rollback mọi DML trước đó nếu DDL thay đổi cấu trúc bảng."
+            explanation: "Sai vì Oracle thực hiện commit (không phải rollback) các DML đang mở trước khi chạy DDL."
+          - id: D
+            answer: "Có implicit commit trước lúc Oracle thực thi lệnh DDL."
+            explanation: "Đúng vì trước khi thực thi một lệnh DDL (như CREATE, ALTER, DROP, TRUNCATE), Oracle tự động phát lệnh COMMIT cho giao dịch DML hiện tại (và commit luôn tác vụ cập nhật data dictionary của DDL sau đó)."
+        correctAnswerId: D
+      - index: 6
+        question: "ROLLBACK TO savepoint_name có tác dụng nào trong Oracle?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phục hồi dữ liệu về snapshot của một lần backup trước đó."
+            explanation: "Sai vì savepoint chỉ là điểm đánh dấu tạm thời trong một giao dịch đang mở, không liên quan đến bản sao lưu vật lý."
+          - id: B
+            answer: "Hoàn tác phần thay đổi sau savepoint trong transaction hiện tại."
+            explanation: "Đúng vì ROLLBACK TO savepoint_name chỉ hủy bỏ các thay đổi DML thực hiện từ sau mốc savepoint đó đến hiện tại, giữ nguyên các thay đổi trước savepoint và giữ transaction tiếp tục mở."
+          - id: C
+            answer: "Hoàn tác cả transaction và giải phóng mọi savepoint đã tạo."
+            explanation: "Sai vì đó là tác dụng của lệnh ROLLBACK (không có TO savepoint_name)."
+          - id: D
+            answer: "Xác nhận các thay đổi trước savepoint và kết thúc giao dịch."
+            explanation: "Sai vì ROLLBACK TO không kết thúc giao dịch và cũng không commit các thay đổi trước savepoint."
+        correctAnswerId: B
+      - index: 7
+        question: "Ở mức READ COMMITTED mặc định, Oracle bảo đảm điều nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các giao dịch chỉ được chạy khi giao dịch trước đã commit."
+            explanation: "Sai vì Oracle hỗ trợ chạy đồng thời nhiều giao dịch; câu lệnh đọc không chặn câu lệnh ghi và ngược lại."
+          - id: B
+            answer: "Các truy vấn đọc luôn khóa hàng cho tới cuối giao dịch."
+            explanation: "Sai vì Oracle sử dụng cơ chế đa phiên bản (MVCC với undo) để đọc nhất quán mà không đặt shared lock lên các dòng khi SELECT thường."
+          - id: C
+            answer: "Mọi câu SQL cùng giao dịch luôn thấy một snapshot cố định."
+            explanation: "Sai vì việc mọi câu SQL trong cùng giao dịch đều nhìn thấy một snapshot cố định tại thời điểm bắt đầu giao dịch là tính chất của mức ISOLATION LEVEL SERIALIZABLE (hoặc READ ONLY) trong Oracle, không phải READ COMMITTED."
+          - id: D
+            answer: "Mỗi câu SQL đọc ảnh nhất quán của dữ liệu đã commit."
+            explanation: "Đúng vì ở mức READ COMMITTED (statement-level read consistency), từng câu SQL đơn lẻ luôn nhìn thấy một ảnh dữ liệu nhất quán đã được commit tại thời điểm câu lệnh đó bắt đầu (SCN lúc bắt đầu câu lệnh), không bao giờ đọc dirty data."
+        correctAnswerId: D
+      - index: 8
+        question: "Trong Oracle, SELECT ... FOR UPDATE thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa các dòng được chọn cho tới khi giao dịch kết thúc."
+            explanation: "Đúng vì SELECT ... FOR UPDATE đặt khóa hàng (row-level exclusive lock / TX lock) lên các dòng thỏa điều kiện để ngăn giao dịch khác sửa đổi hoặc khóa chính các dòng đó cho đến khi thực hiện COMMIT hoặc ROLLBACK."
+          - id: B
+            answer: "Khóa toàn bộ schema để mọi giao dịch khác không thể đọc."
+            explanation: "Sai vì Oracle chỉ khóa ở mức dòng được chọn (và đặt khóa ý định mức bảng TM để tránh DDL), các truy vấn SELECT thường khác vẫn đọc dữ liệu nhất quán bình thường."
+          - id: C
+            answer: "Chuyển truy vấn SELECT thành một lệnh INSERT mới vào bảng."
+            explanation: "Sai vì mệnh đề FOR UPDATE phục vụ kiểm soát đồng thời (pessimistic locking) trên các dòng đọc ra, không chèn dữ liệu mới."
+          - id: D
+            answer: "Ép bộ tối ưu chỉ sử dụng unique index trên điều kiện lọc."
+            explanation: "Sai vì FOR UPDATE không ép buộc optimizer phải dùng loại index nào; kế hoạch thực thi vẫn do CBO lựa chọn."
+        correctAnswerId: A
+      - index: 9
+        question: "Khi Oracle phát hiện deadlock, kết quả điển hình là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự xóa các hàng đang tranh chấp trước khi tiếp tục truy vấn."
+            explanation: "Sai vì Oracle không bao giờ tự ý xóa dữ liệu người dùng để giải quyết tranh chấp khóa."
+          - id: B
+            answer: "Đưa lỗi ORA-00060 cho một câu lệnh tham gia vòng chờ khóa."
+            explanation: "Đúng vì Oracle tự động phát hiện chu trình chờ khóa (deadlock) và chấm dứt/hoàn tác riêng câu lệnh gây ra vòng chờ ở một phiên bằng mã lỗi ORA-00060 (deadlock detected while waiting for resource), giữ nguyên phần trước đó của transaction để ứng dụng tự xử lý rollback hoặc thử lại."
+          - id: C
+            answer: "Tự commit mọi giao dịch tham gia vòng chờ khóa hiện tại."
+            explanation: "Sai vì tự ý commit các giao dịch chưa hoàn tất sẽ phá hỏng tính toàn vẹn và nguyên tử của nghiệp vụ."
+          - id: D
+            answer: "Tự dừng toàn bộ instance để giải phóng tất cả khóa đang giữ."
+            explanation: "Sai vì deadlock chỉ xử lý cục bộ bằng cách báo lỗi cho một câu lệnh tham gia vòng chờ, không làm sập hay dừng cả database instance."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Chỉ mục, Bộ tối ưu, Bảo mật, Phục hồi và JDBC"
+    questions:
+      - index: 0
+        question: "Trường hợp nào thường phù hợp với B-tree index trong Oracle?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay toàn bộ ràng buộc foreign key khi phát sinh thao tác ghi."
+            explanation: "Sai vì index trên cột foreign key giúp tránh khóa bảng khi xóa/sửa bảng cha và tăng tốc join, nhưng không thay thế vai trò kiểm tra toàn vẹn tham chiếu của ràng buộc FOREIGN KEY."
+          - id: B
+            answer: "Tăng tốc mọi truy vấn không phụ thuộc điều kiện và lượng dữ liệu."
+            explanation: "Sai vì khi truy vấn đọc phần lớn số dòng của bảng hoặc không có điều kiện lọc phù hợp, quét toàn bảng (Full Table Scan) thường nhanh hơn dùng B-tree index."
+          - id: C
+            answer: "Lọc theo giá trị chọn lọc hoặc truy cập theo khoảng giá trị."
+            explanation: "Đúng vì B-tree index duy trì khóa theo cấu trúc cây cân bằng có sắp xếp, rất hiệu quả khi tìm điểm có độ chọn lọc cao (high cardinality, lọc ít dòng) hoặc quét khoảng (RANGE SCAN với BETWEEN, <, >)."
+          - id: D
+            answer: "Lọc cột có rất ít giá trị trong bảng chỉ phục vụ phân tích."
+            explanation: "Sai vì cột có rất ít giá trị phân biệt (low cardinality) trong môi trường kho dữ liệu phân tích ít ghi đồng thời thường phù hợp hơn với bitmap index."
+        correctAnswerId: C
+      - index: 1
+        question: "Bitmap index thường được cân nhắc cho môi trường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hệ thống OLTP cập nhật cùng lúc rất nhiều dòng nhỏ liên tục."
+            explanation: "Sai vì một mục trong bitmap index bao phủ một dải nhiều ROWID; khi nhiều phiên OLTP cập nhật đồng thời sẽ gây khóa tranh chấp trên cả đoạn bitmap lớn (lock contention)."
+          - id: B
+            answer: "Kho phân tích ít ghi đồng thời với cột có ít giá trị phân biệt."
+            explanation: "Đúng vì bitmap index nén bit hiệu quả cho các cột ít giá trị phân biệt (như giới tính, trạng thái, khu vực) và kết hợp phép toán logic AND/OR rất nhanh cho các truy vấn phân tích trên data warehouse ít cập nhật đồng thời."
+          - id: C
+            answer: "Bảng log ghi liên tục và nhiều transaction thay cùng một khóa."
+            explanation: "Sai vì tần suất ghi đồng thời cao trên bitmap index sẽ làm suy giảm nghiêm trọng hiệu năng và gây nghẽn khóa."
+          - id: D
+            answer: "Bảng thay đổi liên tục với cột có giá trị gần như duy nhất."
+            explanation: "Sai vì với cột có độ phân biệt cao (gần như duy nhất) và dữ liệu biến động liên tục, B-tree index mới là lựa chọn chuẩn."
+        correctAnswerId: B
+      - index: 2
+        question: "Với index ghép (customer_id, created_at), trường hợp nào có lợi thế rõ ràng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ sắp xếp theo amount mà không lọc customer_id."
+            explanation: "Sai vì cột amount không thuộc index ghép (customer_id, created_at) nên index không hỗ trợ lọc hay tránh bước SORT theo amount."
+          - id: B
+            answer: "Chỉ lọc theo created_at và bỏ qua điều kiện customer_id."
+            explanation: "Sai vì customer_id là cột dẫn đầu của index; khi bỏ qua cột dẫn đầu, optimizer không thể dùng Index Range Scan thông thường (cùng lắm chỉ cân nhắc Index Skip Scan nếu customer_id có ít giá trị phân biệt)."
+          - id: C
+            answer: "Lọc customer_id rồi giới hạn theo khoảng created_at."
+            explanation: "Đúng vì lọc bằng (=) trên cột dẫn đầu customer_id thu hẹp ngay phạm vi trên B-tree, sau đó các khóa trong phạm vi đó đã được sắp xếp sẵn theo created_at nên tìm kiếm khoảng (và ORDER BY created_at) cực kỳ hiệu quả."
+          - id: D
+            answer: "Chỉ lọc theo product_id mà không dùng hai cột của index."
+            explanation: "Sai vì product_id không có mặt trong định nghĩa của index ghép này."
+        correctAnswerId: C
+      - index: 3
+        question: "Function-based index trên UPPER(email) có thể hỗ trợ truy vấn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều kiện WHERE UPPER(email) = :email_normalized."
+            explanation: "Đúng vì khi biểu thức trong điều kiện WHERE (UPPER(email)) khớp chính xác với biểu thức đã lập chỉ mục trong function-based index, optimizer có thể quét index thay vì Full Table Scan."
+          - id: B
+            answer: "Điều kiện WHERE salary > :minimum_salary."
+            explanation: "Sai vì điều kiện lọc nằm trên cột salary, không liên quan tới biểu thức UPPER(email)."
+          - id: C
+            answer: "Điều kiện WHERE created_at >= :start_date."
+            explanation: "Sai vì truy vấn lọc theo cột created_at chứ không dùng biểu thức UPPER(email)."
+          - id: D
+            answer: "Điều kiện WHERE LENGTH(phone) = :phone_length."
+            explanation: "Sai vì hàm và cột đều khác (LENGTH(phone) so với UPPER(email)), nên index trên UPPER(email) không giúp ích cho điều kiện này."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong Oracle, thống kê của bảng và index hỗ trợ optimizer ở việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ước lượng số dòng và chi phí để lựa chọn execution plan."
+            explanation: "Đúng vì Cost-Based Optimizer (CBO) dựa vào optimizer statistics (số dòng, số block, số giá trị phân biệt NDV, histogram, chiều cao B-tree...) để tính selectivity/cardinality và chọn phương án join, truy cập có chi phí thấp nhất."
+          - id: B
+            answer: "Thay thế dữ liệu thực bằng thống kê trong mọi câu SELECT."
+            explanation: "Sai vì câu SELECT phải trả về dữ liệu chính xác từ bảng hoặc index, không dùng số liệu ước lượng thống kê làm kết quả trả về cho người dùng."
+          - id: C
+            answer: "Tự động tạo index cho toàn bộ điều kiện trong ứng dụng."
+            explanation: "Sai vì thu thập thống kê (như qua DBMS_STATS) chỉ cung cấp dữ liệu đầu vào cho CBO lập kế hoạch chạy SQL, không tự tạo index cho mọi điều kiện lọc."
+          - id: D
+            answer: "Bỏ mọi ràng buộc khóa ngoại để đơn giản hóa thực thi."
+            explanation: "Sai vì các ràng buộc toàn vẹn (như NOT NULL hoặc FK ở chế độ RELY/VALID) vẫn do engine dữ liệu tuân thủ, thống kê không làm tắt ràng buộc."
+        correctAnswerId: A
+      - index: 5
+        question: "Để xem execution plan của SQL cursor đang được lưu, nên dùng công cụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DBMS_OUTPUT.PUT_LINE với câu SQL đang chạy."
+            explanation: "Sai vì DBMS_OUTPUT.PUT_LINE chỉ dùng để in chuỗi văn bản ra bộ đệm đầu ra trong PL/SQL, không trích xuất được execution plan từ Shared Pool."
+          - id: B
+            answer: "DBMS_METADATA.GET_DDL với tên bảng phù hợp."
+            explanation: "Sai vì DBMS_METADATA.GET_DDL dùng để trích xuất mã nguồn DDL định nghĩa đối tượng (CREATE TABLE, CREATE INDEX...), không hiển thị execution plan."
+          - id: C
+            answer: "DBMS_XPLAN.DISPLAY_CURSOR với SQL_ID phù hợp."
+            explanation: "Đúng vì DBMS_XPLAN.DISPLAY_CURSOR đọc trực tiếp kế hoạch thực thi thực tế của cursor đang nằm trong Shared Pool (V$SQL_PLAN) thông qua SQL_ID và child number (và có thể kèm thống kê thực thi khi bật gather_plan_statistics)."
+          - id: D
+            answer: "DBMS_STATS.GATHER_TABLE_STATS với tên bảng."
+            explanation: "Sai vì DBMS_STATS.GATHER_TABLE_STATS dùng để thu thập và cập nhật thống kê của bảng/index cho optimizer chứ không dùng để xem execution plan."
+        correctAnswerId: C
+      - index: 6
+        question: "Nguyên tắc phân quyền truy cập bảng Oracle nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ GRANT các quyền đối tượng mà tài khoản thật sự cần."
+            explanation: "Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu (least privilege), chỉ cấp đúng quyền đối tượng (SELECT, INSERT, UPDATE, DELETE trên bảng/view cần thiết hoặc EXECUTE trên package) giúp giảm tối đa thiệt hại nếu tài khoản ứng dụng bị lộ."
+          - id: B
+            answer: "Cấp SELECT ANY TABLE cho mọi tài khoản chỉ có nhu cầu đọc."
+            explanation: "Sai vì quyền hệ thống SELECT ANY TABLE cho phép đọc toàn bộ bảng trên mọi schema (kể cả dữ liệu nhạy cảm của ứng dụng khác), vượt xa phạm vi cần thiết."
+          - id: C
+            answer: "Cho mọi ứng dụng dùng chung schema quản trị của database."
+            explanation: "Sai vì dùng chung tài khoản chủ sở hữu schema hoặc quản trị khiến ứng dụng có toàn quyền thay đổi cấu trúc (DROP/ALTER TABLE) và không thể tách biệt kiểm toán giữa các dịch vụ."
+          - id: D
+            answer: "Cấp DBA cho mọi tài khoản ứng dụng để không gặp lỗi quyền."
+            explanation: "Sai vì role DBA mang quyền quản trị gần như toàn bộ database, tạo rủi ro bảo mật cực lớn."
+        correctAnswerId: A
+      - index: 7
+        question: "Vì sao archived redo log quan trọng trong nhiều phương án phục hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chứa bản sao đầy đủ mọi datafile ở từng thời điểm riêng."
+            explanation: "Sai vì archived redo log chỉ lưu chuỗi thay đổi (redo vectors) nối tiếp từ online redo log chứ không chứa toàn bộ bản sao datafile."
+          - id: B
+            answer: "Loại bỏ hoàn toàn nhu cầu tạo backup định kỳ của datafile."
+            explanation: "Sai vì muốn phục hồi database từ hư hỏng đĩa vẫn cần bản backup datafile làm nền tảng trước khi áp dụng tiếp archived redo log."
+          - id: C
+            answer: "Chỉ lưu lệnh SELECT để dựng lại kết quả truy vấn cũ."
+            explanation: "Sai vì câu lệnh SELECT không làm thay đổi dữ liệu nên không được ghi làm bản ghi phục hồi trong redo log."
+          - id: D
+            answer: "Cho phép áp dụng thay đổi sau backup khi khôi phục database."
+            explanation: "Đúng vì trong chế độ ARCHIVELOG, Oracle lưu giữ lại lịch sử các online redo log đã đầy thành archived redo log, cho phép RMAN chạy RECOVER roll-forward mọi giao dịch đã commit phát sinh sau thời điểm backup (kể cả Point-in-Time Recovery)."
+        correctAnswerId: D
+      - index: 8
+        question: "Phân biệt RESTORE và RECOVER trong Oracle RMAN nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RESTORE lấy dữ liệu từ backup; RECOVER áp dụng redo cần thiết."
+            explanation: "Đúng vì trong quy trình RMAN, RESTORE khôi phục (sao chép) các tệp vật lý như datafile hoặc control file từ tập sao lưu về vị trí đích, còn RECOVER áp dụng tiếp các bản ghi incremental backup và redo log (archived/online) để đưa database về trạng thái nhất quán hoặc thời điểm mong muốn."
+          - id: B
+            answer: "RESTORE tạo index mới; RECOVER xóa dữ liệu đã hết thời hạn."
+            explanation: "Sai vì cả RESTORE và RECOVER đều là thao tác khôi phục tệp và dữ liệu trong RMAN, không phải tạo index hay dọn dẹp dữ liệu hết hạn."
+          - id: C
+            answer: "RESTORE chỉ áp dụng redo; RECOVER chỉ sao chép file từ backup."
+            explanation: "Sai vì hai vai trò bị đảo ngược hoàn toàn so với định nghĩa của Oracle RMAN."
+          - id: D
+            answer: "RESTORE thực hiện COMMIT; RECOVER xác nhận các quyền database."
+            explanation: "Sai vì đây là các lệnh quản trị phục hồi ở mức hệ thống/RMAN, không phải lệnh xác nhận transaction SQL hay phân quyền."
+        correctAnswerId: A
+      - index: 9
+        question: "Với JDBC giao dịch thủ công trên Oracle, khi một bước ghi thất bại nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi rollback trên connection trước khi kết thúc xử lý lỗi."
+            explanation: "Đúng vì khi đã tắt autoCommit để gom nhiều bước vào một giao dịch thủ công, gặp ngoại lệ cần gọi connection.rollback() để hoàn tác các bước DML trước đó, giải phóng khóa và giữ connection sạch trước khi trả về pool hoặc đóng."
+          - id: B
+            answer: "Chỉ đóng ResultSet để Oracle tự hoàn tác toàn bộ câu DML."
+            explanation: "Sai vì đóng ResultSet chỉ giải phóng con trỏ truy vấn đọc, không làm rollback các thay đổi DML đã thực thi trong giao dịch."
+          - id: C
+            answer: "Tạo Statement khác rồi tiếp tục mà không kiểm tra transaction."
+            explanation: "Sai vì tạo Statement mới trên cùng Connection vẫn nằm trong transaction đang dở dang/lỗi và có thể làm dữ liệu rơi vào trạng thái bán hoàn thành."
+          - id: D
+            answer: "Gọi commit dù đã có lỗi để đóng giao dịch và giữ thay đổi."
+            explanation: "Sai vì gọi commit() sau khi một bước trong giao dịch thất bại sẽ xác nhận dữ liệu không nhất quán vào database."
+        correctAnswerId: A
+      - index: 10
+        question: "Khi dùng connection pool với Oracle JDBC, gọi close() trên handle thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn đóng socket vật lý ngay cả khi pool đang còn hoạt động."
+            explanation: "Sai vì connection pool dùng proxy handle để tái sử dụng kết nối vật lý; gọi close() chỉ trả kết nối về pool chứ không đóng socket vật lý mỗi lần."
+          - id: B
+            answer: "Xóa mọi session khác đang kết nối cùng database instance."
+            explanation: "Sai vì lệnh close() trên một handle chỉ tác động tới lượt mượn của chính handle đó, không ngắt các session của người dùng hoặc luồng khác."
+          - id: C
+            answer: "Trả handle về pool để có thể cấp lại ở lần mượn tiếp theo."
+            explanation: "Đúng vì pool chặn phương thức close() trên đối tượng wrapper Connection, dọn dẹp trạng thái tạm (statement, transaction) nếu cần và đưa kết nối vật lý về trạng thái rảnh sẵn sàng cho yêu cầu tiếp theo."
+          - id: D
+            answer: "Tự commit mọi giao dịch còn mở trên các connection cùng pool."
+            explanation: "Sai vì đóng một handle không làm commit giao dịch trên các connection khác đang được luồng khác mượn trong pool."
+        correctAnswerId: C

@@ -1,0 +1,437 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tổng quan DBMS và lựa chọn mô hình dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một cửa hàng nhỏ dùng nhiều tệp bảng tính để quản lý hàng tồn kho; hai nhân viên cùng sửa số lượng sản phẩm trong ngày khiến số liệu ở các tệp không khớp khi chốt đơn."
+        resolve: "Chuyển dữ liệu tồn kho sang lưu trữ tập trung trong một hệ quản trị cơ sở dữ liệu quan hệ (RDBMS) có kiểm soát giao dịch đồng thời, thay vì dùng nhiều tệp bảng tính rời rạc. Thiết kế ứng dụng cập nhật tồn kho thông qua transaction tại một nguồn chân lý duy nhất (single source of truth) để mọi nhân viên đều thấy trạng thái nhất quán ngay khi chốt đơn."
+        knowledge: "Tệp bảng tính đơn lẻ thiếu cơ chế điều khiển truy cập đồng thời (concurrency control), khóa bản ghi và giao dịch ACID nên dễ phát sinh xung đột ghi đè và sai lệch bản sao giữa các người dùng. Hệ quản trị cơ sở dữ liệu cung cấp lưu trữ tập trung, toàn vẹn dữ liệu và cô lập giao dịch để nhiều người cùng thao tác an toàn trên cùng tập dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trung tâm đào tạo lưu thông tin học viên trong một bảng duy nhất, lặp lại tên khóa học và giảng viên trên từng dòng đăng ký; khi đổi giảng viên, một số dòng vẫn hiển thị thông tin cũ."
+        resolve: "Tách dữ liệu khỏi bảng phẳng duy nhất thành các bảng chuẩn hóa gồm bảng học viên (students), bảng khóa học (courses), bảng giảng viên (instructors) và bảng đăng ký (enrollments) liên kết qua khóa ngoại. Khi thay đổi giảng viên phụ trách một khóa học, chỉ cập nhật duy nhất một dòng trên bảng courses thay vì sửa hàng loạt bản ghi đăng ký."
+        knowledge: "Lưu gộp nhiều thực thể khác nhau trong một bảng dẫn đến dư thừa dữ liệu (data redundancy) và dị thường cập nhật (update anomaly): sửa thông tin ở một nơi nhưng bỏ sót ở các dòng lặp lại khác, gây mất nhất quán. Chuẩn hóa bảng kết hợp khóa ngoại giúp mỗi sự thật chỉ lưu tại một nơi duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm xây dựng ứng dụng đặt lịch cần quyết định giữa cơ sở dữ liệu quan hệ và kho tài liệu JSON; lịch hẹn có khách hàng, nhân viên và tài nguyên phòng cần kiểm tra ràng buộc đồng thời."
+        resolve: "Ưu tiên chọn cơ sở dữ liệu quan hệ (RDBMS) cho dữ liệu lõi đặt lịch vì nghiệp vụ đòi hỏi quan hệ nhiều-nhiều chặt chẽ giữa khách hàng, nhân viên, phòng và kiểm tra chồng chéo lịch đồng thời trong cùng transaction ACID. Có thể kết hợp lưu trường ghi chú mở rộng dưới dạng cột JSON nếu thực sự cần thuộc tính phụ linh hoạt."
+        knowledge: "Cơ sở dữ liệu quan hệ mạnh ở mô hình hóa liên kết nhiều chiều bằng khóa ngoại, ràng buộc toàn vẹn (như exclusion/check constraint chống trùng khung giờ) và giao dịch ACID đa bản ghi. Trong khi đó, kho tài liệu (document store) tối ưu cho dữ liệu phân cấp độc lập theo aggregate nhưng khó cưỡng chế ràng buộc tham chiếu chéo và khóa đồng thời trên nhiều tài liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng ghi log cảm biến tạo hàng triệu sự kiện dạng JSON mỗi ngày, với bộ thuộc tính thay đổi theo thiết bị; nhóm muốn dùng chung mô hình bảng quan hệ như dữ liệu giao dịch thanh toán."
+        resolve: "Không ép toàn bộ trường biến đổi của từng loại cảm biến thành các cột cố định trong bảng quan hệ thuần túy và nên tách kho lưu trữ log cảm biến khỏi CSDL giao dịch thanh toán. Có thể chọn CSDL chuyên cho chuỗi thời gian/tài liệu (time-series/NoSQL) hoặc nếu vẫn dùng chung RDBMS hiện đại thì tách bảng riêng kết hợp cột JSON/JSONB cho payload biến thiên và áp dụng phân vùng theo thời gian."
+        knowledge: "Dữ liệu giao dịch tài chính có lược đồ chặt chẽ (schema-on-write), khối lượng vừa phải và cần ACID nghiêm ngặt, trong khi log cảm biến có cấu trúc thay đổi linh hoạt, tần suất ghi nối đuôi cực cao và chủ yếu đọc theo cửa sổ thời gian. Áp dụng cùng một khuôn mẫu bảng quan hệ chuẩn hóa cho log cảm biến sẽ gây quá tải lược đồ và ảnh hưởng hiệu năng của dữ liệu thanh toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội phát triển lưu mạng lưới bạn bè dưới các cột chuỗi chứa danh sách ID; việc tìm bạn chung nhiều cấp và cập nhật quan hệ hai chiều trở nên phức tạp khi số người dùng tăng."
+        resolve: "Loại bỏ cột chuỗi danh sách ID để chuyển sang bảng liên kết quan hệ (friendships gồm user_id, friend_id) nếu vẫn dùng RDBMS cho nhu cầu tìm bạn cấp 1–2 đơn giản; còn nếu ứng dụng trọng tâm vào duyệt quan hệ sâu nhiều bước, đề xuất kết nối phức tạp và đường đi ngắn nhất, hãy sử dụng cơ sở dữ liệu đồ thị (Graph DB) chuyên dụng cho phần mạng lưới kết nối."
+        knowledge: "Lưu danh sách khóa trong một cột chuỗi vi phạm chuẩn 1NF, không thể đánh chỉ mục hiệu quả hay gắn khóa ngoại và rất khó cập nhật đồng bộ hai chiều. Với truy vấn duyệt nhiều bậc (multi-hop traversal), RDBMS phải thực hiện nhiều phép tự nối (self-join) tốn kém, trong khi Graph DB lưu trực tiếp liên kết như công dân hạng nhất giúp duyệt cạnh trong thời gian gần hằng số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Công ty có dữ liệu đơn hàng, ảnh sản phẩm và nhật ký truy cập; nhóm hạ tầng muốn đưa toàn bộ vào một hệ quản trị duy nhất nhưng mỗi loại có cách truy vấn và thời gian lưu trữ khác nhau."
+        resolve: "Áp dụng kiến trúc lưu trữ đa mô hình có chọn lọc (polyglot persistence): giữ đơn hàng trong CSDL quan hệ (RDBMS), lưu tệp nhị phân ảnh sản phẩm trong Object Storage (như S3/MinIO) và chỉ lưu URL tham chiếu trong DB, còn nhật ký truy cập lưu trong hệ thống log/time-series hoặc kho dữ liệu riêng có chính sách TTL tự động xoay vòng."
+        knowledge: "Không có một loại kho dữ liệu đơn lẻ nào tối ưu cho đồng thời giao dịch ACID có cấu trúc (OLTP), tệp nhị phân kích thước lớn (BLOB) và luồng sự kiện ghi dày đặc cần tự động hết hạn. Đưa ảnh và log khổng lồ vào CSDL quan hệ làm phình dung lượng sao lưu, tăng I/O và đội chi phí vận hành mà không tận dụng được thế mạnh của RDBMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu trúc bảng, khóa chính, khóa ngoại và ràng buộc toàn vẹn"
+    cases:
+      - index: 0
+        situation: "Ứng dụng quản lý bệnh viện có bảng bệnh nhân và lịch khám; nhà phát triển lưu tên bệnh nhân trực tiếp trên từng lịch hẹn khiến việc sửa tên không cập nhật nhất quán."
+        resolve: "Chỉ lưu patient_id (khóa ngoại tham chiếu tới khóa chính bảng patients) trên bảng lịch khám (appointments) và xóa cột tên bệnh nhân dư thừa khỏi bảng lịch khám. Khi hiển thị tên bệnh nhân trong lịch hẹn, thực hiện phép JOIN giữa appointments và patients theo patient_id."
+        knowledge: "Khóa ngoại (Foreign Key) liên kết bản ghi giữa hai bảng mà không cần sao chép các thuộc tính mô tả của thực thể cha sang bảng con. Giữ tên bệnh nhân tại duy nhất bảng patients giúp mọi thay đổi tên tự động phản ánh nhất quán trên toàn bộ lịch hẹn liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống thương mại điện tử cho phép mỗi đơn hàng chứa nhiều sản phẩm và mỗi sản phẩm nằm trong nhiều đơn; nhóm ban đầu đặt một cột danh sách mã sản phẩm trong bảng đơn hàng."
+        resolve: "Loại bỏ cột danh sách mã sản phẩm và tạo bảng liên kết trung gian order_items (order_id, product_id, quantity, unit_price) để phân rã quan hệ nhiều-nhiều thành hai quan hệ một-nhiều nối tới orders và products. Đặt khóa chính trên (order_id, product_id) hoặc khóa chính riêng kèm cặp khóa ngoại tham chiếu hai bảng gốc."
+        knowledge: "Mô hình quan hệ không biểu diễn trực tiếp quan hệ nhiều-nhiều bằng một cột chứa nhiều giá trị (vi phạm 1NF) vì không thể đặt khóa ngoại, kiểm tra tồn tại sản phẩm hay tổng hợp số lượng bán qua SQL chuẩn. Bảng trung gian (junction/bridge table) là cách chuẩn hóa bắt buộc để mô hình hóa quan hệ nhiều-nhiều và lưu thuộc tính phát sinh như số lượng, đơn giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty cho phép nhân viên tham gia nhiều dự án với vai trò và ngày bắt đầu khác nhau; dữ liệu hiện tại chỉ có bảng nhân viên chứa một cột mã dự án."
+        resolve: "Tạo bảng phân công trung gian project_assignments gồm employee_id, project_id, role, start_date (và end_date nếu cần theo dõi kết thúc), nối khóa ngoại về bảng employees và projects, rồi bỏ cột mã dự án đơn lẻ trên bảng nhân viên."
+        knowledge: "Đặt một cột khóa ngoại trên bảng nhân viên chỉ biểu diễn được quan hệ một-nhiều (một nhân viên chỉ thuộc tối đa một dự án) và không có chỗ chứa thuộc tính riêng của sự phân công. Bảng trung gian cho quan hệ nhiều-nhiều vừa cho phép một nhân viên tham gia nhiều dự án vừa lưu được ngữ cảnh vai trò và ngày bắt đầu cho từng cặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng quản lý sách dùng tiêu đề làm khóa chính; hai cuốn sách khác nhau có cùng tiêu đề, và tên sách có thể sửa trong các lần tái bản."
+        resolve: "Thay thế khóa chính tự nhiên theo tiêu đề bằng một khóa chính nhân tạo bất biến (surrogate key như BIGINT auto-increment/IDENTITY hoặc UUID) trên bảng books, tách tiêu đề thành cột dữ liệu thông thường có thể cập nhật tự do. Nếu cần phân biệt định danh xuất bản duy nhất, bổ sung cột mã ISBN có ràng buộc UNIQUE riêng biệt (khi có ISBN)."
+        knowledge: "Một khóa chính (Primary Key) tốt phải thỏa mãn tính duy nhất tuyệt đối, không chứa NULL và bất biến (immutable) suốt vòng đời bản ghi. Sử dụng thuộc tính nghiệp vụ có thể trùng lặp hoặc thay đổi như tiêu đề sách làm khóa chính gây lỗi trùng khóa và kéo theo phải sửa hàng loạt khóa ngoại ở các bảng tham chiếu khi đổi tên sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Cửa hàng có nhiều chi nhánh cùng quản lý mã hàng nội bộ; ràng buộc duy nhất chỉ theo mã hàng khiến hai chi nhánh không thể tạo mã giống nhau dù đại diện cho mặt hàng khác nhau."
+        resolve: "Xóa ràng buộc UNIQUE đơn cột trên item_code và thay bằng ràng buộc duy nhất phức hợp UNIQUE (branch_id, item_code) (hoặc khóa chính phức hợp nếu phù hợp thiết kế), trong khi giữ khóa chính surrogate id làm khóa ngoại tham chiếu nội bộ nếu cần gọn nhẹ."
+        knowledge: "Ràng buộc UNIQUE đơn cột áp đặt tính duy nhất trên toàn bảng, không phù hợp khi một mã định danh nghiệp vụ chỉ mang tính duy nhất trong phạm vi từng đơn vị hoặc chi nhánh. Ràng buộc duy nhất phức hợp (composite unique constraint) cho phép cùng giá trị mã hàng xuất hiện ở nhiều chi nhánh khác nhau nhưng vẫn chặn trùng lặp trong cùng một chi nhánh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một bảng đơn hàng lưu customer_id nhưng không có khóa ngoại; sau khi khách hàng bị xóa bằng công cụ quản trị, báo cáo xuất hiện đơn không tìm được người mua."
+        resolve: "Trước hết rà soát và xử lý các bản ghi đơn hàng đang trỏ tới customer_id không tồn tại (bản ghi mồ côi), sau đó bổ sung ràng buộc FOREIGN KEY (customer_id) REFERENCES customers(id) với chính sách xóa phù hợp như ON DELETE RESTRICT (chặn xóa khách hàng đã có đơn, ưu tiên dùng soft-delete is_active/deleted_at cho khách hàng)."
+        knowledge: "Toàn vẹn tham chiếu (Referential Integrity) không được DBMS bảo đảm nếu thiếu khai báo khóa ngoại; mọi thao tác xóa trực tiếp từ công cụ quản trị đều có thể bỏ lại các bản ghi mồ côi (orphan records). Khai báo khóa ngoại kết hợp ON DELETE RESTRICT buộc cơ sở dữ liệu ngăn chặn việc xóa bản ghi cha khi vẫn còn đơn hàng tham chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống đặt vé cho phép giá trị số ghế bằng số âm và ngày trả vé trước ngày đặt; giao diện có kiểm tra đầu vào nhưng dữ liệu sai vẫn xuất hiện từ quá trình nhập hàng loạt."
+        resolve: "Bổ sung các ràng buộc kiểm tra trực tiếp ở tầng cơ sở dữ liệu bằng CHECK constraint (như CHECK (seat_count > 0) và CHECK (return_date >= booking_date)) cùng NOT NULL cho các trường bắt buộc, sau khi làm sạch các dòng sai hiện có. Như vậy mọi luồng ghi từ UI, API hay công cụ nhập hàng loạt đều phải tuân thủ quy tắc hợp lệ."
+        knowledge: "Kiểm tra dữ liệu ở giao diện hoặc tầng ứng dụng không bảo vệ được cơ sở dữ liệu trước các luồng ghi trực tiếp qua script, ETL hoặc dịch vụ khác (lỗi thiếu phòng vệ đa tầng). CHECK constraint nằm trong lược đồ bảng là chốt chặn toàn vẹn miền giá trị (domain integrity) cuối cùng bảo đảm dữ liệu sai quy tắc không thể lọt vào bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xử lý NULL và lựa chọn kiểu dữ liệu"
+    cases:
+      - index: 0
+        situation: "Ứng dụng cho phép người dùng tạo tài khoản không có email; báo cáo tìm các tài khoản thiếu email lại dùng phép so sánh thông thường với NULL và không tìm thấy đúng số bản ghi."
+        resolve: "Sửa điều kiện truy vấn từ email = NULL hoặc email <> NULL sang sử dụng toán tử kiểm tra chuyên biệt IS NULL (hoặc IS NOT NULL khi tìm bản ghi có email). Nếu nghiệp vụ coi chuỗi rỗng '' cũng là thiếu email, kết hợp kiểm tra email IS NULL OR email = '' hoặc chuẩn hóa chuyển chuỗi rỗng về NULL khi ghi."
+        knowledge: "Trong SQL sử dụng logic ba giá trị (Three-Valued Logic: TRUE, FALSE, UNKNOWN), NULL đại diện cho giá trị chưa biết/không tồn tại chứ không phải một giá trị cụ thể. Vì thế mọi phép so sánh thông thường (=, !=, <, >) với NULL đều trả về UNKNOWN (bị mệnh đề WHERE loại bỏ), bắt buộc phải dùng IS NULL hoặc IS NOT NULL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cửa hàng lưu số điện thoại dưới dạng số nguyên; một số số điện thoại bắt đầu bằng số 0 bị mất chữ số đầu sau khi nhập dữ liệu."
+        resolve: "Thay đổi kiểu dữ liệu cột số điện thoại sang chuỗi ký tự (VARCHAR với độ dài phù hợp chuẩn quốc tế E.164, ví dụ VARCHAR(20)) và chuẩn hóa khôi phục lại số 0 dẫn đầu cho các bản ghi bị mất nếu xác định được từ quy tắc đầu số/dữ liệu nguồn."
+        knowledge: "Kiểu số nguyên (INT/BIGINT) chỉ dùng cho đại lượng dùng để tính toán số học nên luôn lược bỏ các chữ số 0 ở đầu (0912345678 thành 912345678), đồng thời không chứa được dấu +, dấu cách hay mã vùng mở rộng. Số điện thoại, mã bưu chính hay số căn cước là chuỗi định danh nên phải lưu dưới dạng kiểu chuỗi ký tự (VARCHAR/CHAR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ tính tiền lưu số tiền bằng kiểu số thực dấu phẩy động; sau khi cộng nhiều khoản thanh toán nhỏ, tổng hiển thị có sai số so với giá trị trong hóa đơn."
+        resolve: "Chuyển cột lưu số tiền sang kiểu số thập phân chính xác DECIMAL/NUMERIC(precision, scale) (hoặc lưu bằng số nguyên BIGINT theo đơn vị tiền tệ nhỏ nhất như xu/đồng) và kiểm tra lại toàn bộ quy tắc làm tròn trong các phép tính hóa đơn để đối soát đúng với chứng từ."
+        knowledge: "Kiểu dấu phẩy động (FLOAT/DOUBLE) biểu diễn số theo hệ nhị phân nên không thể lưu chính xác nhiều giá trị thập phân đơn giản như 0.1 hoặc 0.01, tạo ra sai số tích lũy khi cộng trừ liên tiếp. Kiểu DECIMAL/NUMERIC lưu chính xác từng chữ số thập phân (exact numeric), là chuẩn bắt buộc cho dữ liệu tiền tệ và tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng đặt phòng phục vụ khách ở nhiều múi giờ; một lịch đặt lúc gần nửa đêm được lưu bằng ngày giờ không kèm thông tin múi giờ, khiến lịch hiển thị lệch khi khách đi công tác."
+        resolve: "Lưu thời điểm đặt phòng bằng kiểu có múi giờ chuẩn hóa UTC (như TIMESTAMPTZ trong PostgreSQL hoặc quy chuẩn UTC trên tầng DB/ứng dụng) kèm múi giờ của khách sạn/điểm đến khi cần hiển thị theo giờ địa phương của phòng đặt, thay vì lưu chuỗi ngày giờ cục bộ không rõ múi giờ."
+        knowledge: "Kiểu ngày giờ không kèm múi giờ (DATETIME / TIMESTAMP WITHOUT TIME ZONE) chỉ ghi nhận con số trên mặt đồng hồ mà không biết thuộc múi giờ nào, nên khi người dùng hoặc máy chủ đổi múi giờ thì mốc thời gian thực tế bị hiểu sai. Lưu mốc thời gian tuyệt đối theo chuẩn UTC (kèm thông tin múi giờ địa điểm nếu cần) giúp hiển thị nhất quán tại mọi khu vực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chuẩn hóa (1NF/2NF/3NF) và phi chuẩn hóa dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một bảng đăng ký môn học dùng khóa ghép gồm mã sinh viên và mã môn; nhóm thêm thuộc tính tên môn vào bảng này và nhận thấy tên có thể không nhất quán giữa các sinh viên."
+        resolve: "Tách thuộc tính tên môn học (course_name) ra khỏi bảng đăng ký (enrollments) để đặt vào bảng danh mục môn học riêng (courses có khóa chính là mã môn course_id), chỉ giữ course_id làm khóa ngoại trong bảng đăng ký."
+        knowledge: "Trong bảng có khóa chính ghép (student_id, course_id), thuộc tính course_name chỉ phụ thuộc vào một phần của khóa chính (course_id) chứ không phụ thuộc vào toàn bộ khóa ghép — đây là vi phạm chuẩn 2NF (phụ thuộc hàm bộ phận). Đưa tên môn về bảng courses đạt chuẩn 2NF và loại bỏ sự lặp lại gây bất nhất giữa các sinh viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Thông tin khách hàng gồm mã khách, địa chỉ và khu vực; khi một khu vực đổi tên, nhóm phải sửa hàng nghìn dòng khách hàng và vẫn bỏ sót một số dòng."
+        resolve: "Tách thông tin khu vực thành bảng riêng regions (region_id, region_name) và thay cột tên khu vực trong bảng customers bằng khóa ngoại region_id tham chiếu về regions. Khi đổi tên khu vực, chỉ cần cập nhật đúng một dòng trong bảng regions."
+        knowledge: "Nếu bảng customers lưu đồng thời mã khu vực và tên khu vực, tên khu vực phụ thuộc bắc cầu vào khóa chính customer_id thông qua mã khu vực (vi phạm chuẩn 3NF — phụ thuộc hàm bắc cầu). Chuẩn hóa lên 3NF bằng bảng tham chiếu riêng giúp loại bỏ dư thừa và tránh bỏ sót khi cập nhật tên danh mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội sản phẩm gộp tất cả địa chỉ giao hàng vào một cột văn bản tự do; nghiệp vụ mới cần lọc theo tỉnh, quận và mã bưu điện nhưng không thể đối soát dữ liệu nhập thiếu chuẩn."
+        resolve: "Tách cột địa chỉ gộp thành các cột nguyên tử riêng biệt gồm số nhà/đường (street), phường/xã, quận/huyện (district), tỉnh/thành phố (province/city) và mã bưu điện (postal_code) kèm bảng danh mục chuẩn hoặc ràng buộc kiểm tra cho phần tỉnh/quận. Thực hiện bước chuẩn hóa/làm sạch dữ liệu địa chỉ cũ sang các cột mới trước khi bật lọc thống kê."
+        knowledge: "Lưu nhiều mẩu thông tin có cấu trúc khác nhau vào một cột chuỗi tự do vi phạm chuẩn thứ nhất (1NF — tính nguyên tử của mỗi giá trị cột), khiến hệ quản trị không thể đánh chỉ mục, lọc chính xác hay ràng buộc hợp lệ theo từng thành phần. Chia nhỏ thành các thuộc tính nguyên tử giúp truy vấn, thống kê và kiểm soát chất lượng dữ liệu chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm dữ liệu tách bảng sản phẩm thành nhiều bảng liên quan để tránh trùng lặp; màn hình tra cứu thường xuyên cần ghép nhiều bảng và bắt đầu gặp giới hạn độ trễ khi lưu lượng tăng."
+        resolve: "Đo đạc kế hoạch thực thi để đảm bảo thiếu index không phải nguyên nhân chính trước, sau đó áp dụng phi chuẩn hóa có chủ đích (controlled denormalization) cho đường đọc nóng: ví dụ gộp các thuộc tính ít đổi hay dùng chung về một bảng hoặc dùng materialized view/bảng đọc tổng hợp (read model) được đồng bộ từ bảng gốc chuẩn hóa."
+        knowledge: "Chuẩn hóa cao (3NF/BCNF) tối ưu tính toàn vẹn và thao tác ghi nhưng có thể buộc các truy vấn đọc tần suất cao phải JOIN nhiều bảng, làm tăng chi phí I/O và độ trễ ở tải lớn. Phi chuẩn hóa có kiểm soát đánh đổi một phần không gian lưu trữ và chi phí đồng bộ khi ghi để đổi lấy tốc độ đọc nhanh trên các màn hình trọng yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng bán hàng sao chép tên và giá sản phẩm vào từng dòng hóa đơn để lưu lịch sử; nhóm mới phụ trách muốn xóa các bản sao dữ liệu vì tưởng rằng tất cả đều là dư thừa."
+        resolve: "Giữ nguyên các cột tên và đơn giá lịch sử trên bảng dòng hóa đơn (invoice_items), giải thích rõ đây là dữ liệu snapshot theo thời điểm phát hành chứng từ chứ không phải dữ liệu dư thừa vi phạm chuẩn hóa. Nếu cần đối chiếu lại sản phẩm gốc khi xem danh mục hiện tại, vẫn giữ song song cột khóa ngoại product_id."
+        knowledge: "Không phải mọi sự sao chép giá trị giữa hai bảng đều là dư thừa cần chuẩn hóa: tên và giá trên bảng products đại diện cho trạng thái hiện hành có thể thay đổi, còn tên và giá trên invoice_items đại diện cho giá trị tại thời điểm giao dịch trong quá khứ. Hai thực thể mang ngữ nghĩa thời gian khác nhau nên bắt buộc lưu độc lập để đảm bảo tính bất biến của hóa đơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Truy vấn SQL, JOIN, tổng hợp, phân trang và an toàn dữ liệu"
+    cases:
+      - index: 0
+        situation: "Nhân viên chăm sóc khách hàng tra cứu số đơn hàng bằng SQL nhưng câu truy vấn không có điều kiện lọc đúng cột; hệ thống trả hàng trăm nghìn dòng khi chỉ cần một đơn."
+        resolve: "Bổ sung mệnh đề WHERE lọc chính xác theo cột mã đơn hàng (ví dụ WHERE order_code = $code) kết hợp chỉ mục trên cột đó và chỉ SELECT những cột cần thiết kèm LIMIT nếu cần xác nhận đơn duy nhất. Kiểm tra lại lớp gọi truy vấn trong ứng dụng để chặn các thao tác tìm kiếm thiếu điều kiện lọc bắt buộc."
+        knowledge: "Mệnh đề SELECT không có bộ lọc WHERE hợp lệ sẽ quét và trả về toàn bộ các dòng trong bảng (full table scan), tiêu tốn lớn CPU, bộ nhớ đệm, băng thông mạng và có thể làm treo ứng dụng nhận kết quả. Việc lọc đúng cột khóa kết hợp chỉ mục giới hạn kết quả trả về đúng 1 bản ghi cần tra cứu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Màn hình quản lý học viên cần hiển thị cả người chưa đăng ký khóa nào; sau khi dùng phép nối chỉ lấy hàng có cặp tương ứng, những học viên này biến mất khỏi báo cáo."
+        resolve: "Chuyển từ INNER JOIN sang LEFT OUTER JOIN với bảng học viên (students) đặt ở bên trái (SELECT ... FROM students s LEFT JOIN enrollments e ON s.id = e.student_id), đồng thời nếu có điều kiện lọc thuộc tính trên bảng enrollments thì đặt ngay trong mệnh đề ON chứ không đặt trong WHERE."
+        knowledge: "INNER JOIN chỉ giữ lại các bản ghi có cặp khớp ở cả hai bảng nên toàn bộ học viên chưa có bản ghi nào bên bảng đăng ký bị loại bỏ. LEFT JOIN bảo toàn toàn bộ bản ghi từ bảng bên trái và điền NULL vào các cột của bảng bên phải khi không có liên kết tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Báo cáo bán hàng nối đơn hàng với nhiều dòng sản phẩm và nhiều lần thanh toán; số tiền đơn bị cộng nhiều lần vì kết quả JOIN tạo thêm nhiều hàng trung gian."
+        resolve: "Tách riêng việc tổng hợp từng bảng con theo order_id bằng các CTE hoặc subquery trước khi nối lại với bảng orders (ví dụ một CTE tính tổng dòng sản phẩm theo order_id và một CTE tính tổng thanh toán theo order_id rồi LEFT JOIN vào orders)."
+        knowledge: "Nối một bảng cha đồng thời với hai bảng con có quan hệ một-nhiều tạo ra hiện tượng fan-out (tích Descartes cục bộ giữa M dòng sản phẩm và N lần thanh toán của cùng một đơn), làm mỗi bản ghi bị nhân bản nhiều lần trong tập trung gian. Hàm SUM() chạy trên tập nhân bản này sẽ cộng lặp sai kết quả thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống tính tổng doanh thu theo tháng nhưng báo cáo lọc bản ghi theo điều kiện sau khi đã nhóm dữ liệu; nhóm phát triển nhầm lẫn điều kiện trên từng dòng và điều kiện trên tổng nhóm."
+        resolve: "Phân tách rạch ròi hai loại bộ lọc trong câu SQL: đưa các điều kiện lọc trên từng bản ghi đơn hàng (như trạng thái đơn hợp lệ, khoảng ngày) vào mệnh đề WHERE trước GROUP BY, và chỉ đưa các điều kiện lọc trên kết quả hàm tổng hợp (như SUM(amount) > 10000000) vào mệnh đề HAVING sau GROUP BY."
+        knowledge: "Theo thứ tự thực thi logic của SQL, WHERE được áp dụng để lọc từng dòng riêng lẻ trước khi gom nhóm (GROUP BY), còn HAVING chỉ chạy sau khi các nhóm và hàm tổng hợp đã được tính toán xong. Nhầm lẫn đưa điều kiện lọc dòng sang HAVING làm câu lệnh phải gom cả dữ liệu rác rồi mới bỏ (kém hiệu năng), còn đưa điều kiện tổng hợp vào WHERE sẽ gây lỗi cú pháp SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Màn hình danh sách sản phẩm dùng ORDER BY trên cột trạng thái có nhiều giá trị trùng nhau; khi chuyển trang, người dùng thấy một số sản phẩm xuất hiện lặp hoặc mất khỏi vị trí dự kiến."
+        resolve: "Thêm cột có giá trị duy nhất làm tiêu chí phụ sắp xếp cuối cùng (tie-breaker), phổ biến nhất là khóa chính id (ví dụ ORDER BY status ASC, id ASC), để đảm bảo thứ tự các dòng là hoàn toàn xác định và ổn định giữa các lần chuyển trang."
+        knowledge: "Khi nhiều dòng có cùng giá trị trên cột được sắp xếp (status giống nhau), chuẩn SQL không quy định thứ tự tương đối cố định giữa chúng; hệ quản trị có thể trả về theo thứ tự vật lý thay đổi sau cập nhật hoặc kế hoạch truy vấn khác nhau. Nếu phân trang qua tập dữ liệu có thứ tự bất định, trang trước và trang sau có thể lấy trùng hoặc bỏ sót bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API lấy danh sách đơn hàng có nút đi đến trang rất xa bằng OFFSET; trên bảng hàng triệu dòng, các trang sau chậm hơn rõ rệt và khách hàng bỏ dở thao tác."
+        resolve: "Chuyển sang phân trang bằng con trỏ (keyset / cursor pagination) sử dụng mốc khóa sắp xếp của bản ghi cuối trang trước (như WHERE (created_at, id) < ($last_time, $last_id) ORDER BY created_at DESC, id DESC LIMIT 20) kết hợp chỉ mục phù hợp. Nếu bắt buộc giữ kiểu đánh số trang truyền thống, giới hạn số trang tối đa cho phép xem hoặc dùng bộ lọc ngày/trạng thái để thu hẹp tập dữ liệu."
+        knowledge: "Phân trang bằng OFFSET N buộc DBMS phải đọc, sắp xếp và đếm bỏ qua toàn bộ N bản ghi đứng trước trang cần lấy nên độ trễ tăng tuyến tính theo số trang sâu. Ngược lại, keyset pagination dùng điều kiện so sánh trên cột đã đánh chỉ mục để nhảy thẳng tới vị trí trang kế tiếp với tốc độ gần như không đổi bất kể trang sâu đến đâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Phòng kế toán muốn tìm khách có tổng chi tiêu cao hơn mức trung bình; truy vấn hiện tại trả sai vì điều kiện lọc được tính trên từng đơn thay vì toàn bộ đơn của từng khách."
+        resolve: "Tính tổng chi tiêu theo từng khách hàng trước bằng GROUP BY customer_id (trong một CTE hoặc subquery), sau đó tính trung bình cộng của các tổng chi tiêu theo khách hàng (hoặc dùng HAVING SUM(amount) > (SELECT AVG(total_spent) FROM (...))) để lọc đúng những khách có tổng chi tiêu vượt mức trung bình toàn tập khách hàng."
+        knowledge: "Trung bình giá trị của từng đơn hàng khác hoàn toàn với trung bình tổng chi tiêu của mỗi khách hàng, và điều kiện lọc trên từng dòng đơn lẻ không thể thay thế cho phép lọc trên kết quả đã gom nhóm theo khách hàng. Cần phân tầng tổng hợp rõ ràng: cấp khách hàng trước rồi mới lấy ngưỡng trung bình so sánh ở cấp khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm phát triển xây truy vấn tìm kiếm bằng cách nối chuỗi trực tiếp từ ô nhập tên người dùng; một giá trị chứa dấu nháy làm câu SQL lỗi và phát sinh lo ngại về SQL injection."
+        resolve: "Chuyển toàn bộ câu truy vấn sang sử dụng Prepared Statement / Parameterized Query (dùng placeholder ? hoặc $1, :name) để driver truyền giá trị tìm kiếm tách biệt hoàn toàn với cấu trúc câu lệnh SQL, kết hợp dùng đối tượng truy vấn chuẩn của ORM/JDBC thay vì nối chuỗi. Đối với tên cột sắp xếp động nếu có, chỉ đối chiếu qua danh sách trắng (allowlist) cố định."
+        knowledge: "Nối trực tiếp đầu vào người dùng vào chuỗi SQL cho phép các ký tự điều khiển như dấu nháy đơn phá vỡ ngữ cảnh chuỗi, làm sai cú pháp hoặc cho phép kẻ tấn công chèn lệnh SQL trái phép (SQL Injection). Parameterized query đảm bảo DBMS biên dịch cấu trúc câu lệnh trước và luôn xử lý tham số thuần túy như dữ liệu chứ không bao giờ thực thi như mã SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hệ thống nhập file CSV chứa mã khách và ngày giao hàng; có dòng đảo vị trí ngày tháng theo hai định dạng khác nhau khiến dữ liệu sau nhập không đồng nhất với nguồn."
+        resolve: "Yêu cầu chuẩn hóa nguồn xuất hoặc phân tích và xác thực định dạng ngày tháng theo chuẩn ISO 8601 (YYYY-MM-DD) trong công cụ ETL trước khi nạp vào cột kiểu DATE của CSDL; từ chối hoặc đưa các dòng mơ hồ/lệch định dạng (như MM/DD/YYYY lẫn DD/MM/YYYY) vào hàng đợi lỗi để đối soát thay vì đoán tự động."
+        knowledge: "Khi nhập văn bản ngày tháng không theo định dạng chuẩn quốc tế (như 03/04/2026 có thể là ngày 3 tháng 4 hoặc ngày 4 tháng 3), DBMS hoặc trình phân tích sẽ hiểu sai theo thiết lập locale của máy chủ hoặc báo lỗi không đồng nhất. Xác thực chặt kiểu dữ liệu và chuẩn hóa ISO 8601 trước khi lưu bảo đảm dữ liệu khớp tuyệt đối với nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giao dịch (Transaction), mức cô lập và truy cập đồng thời"
+    cases:
+      - index: 0
+        situation: "Hai nhân viên cùng điều chỉnh địa chỉ khách hàng; người đầu đọc bản cũ, người thứ hai lưu thay đổi mới, rồi người đầu ghi lại toàn bộ bản ghi và vô tình làm mất cập nhật vừa có."
+        resolve: "Áp dụng Optimistic Locking bằng cách bổ sung cột version (hoặc updated_at) vào bảng và kèm điều kiện WHERE id = $id AND version = $expected_version khi UPDATE (tăng version + 1); nếu số dòng cập nhật bằng 0 thì báo người dùng tải lại dữ liệu mới nhất trước khi lưu. Hoặc đối với thao tác chỉ sửa một trường cụ thể, chỉ cập nhật đúng trường thay đổi thay vì ghi đè toàn bộ bản ghi cũ."
+        knowledge: "Đây là hiện tượng Lost Update (mất cập nhật) kinh điển trong mô hình đọc-sửa-ghi không kiểm soát đồng thời: giao dịch đến sau ghi đè toàn bộ bản ghi dựa trên ảnh chụp cũ và xóa sạch thay đổi vừa được giao dịch kia lưu. Optimistic Locking phát hiện sự thay đổi phiên bản giữa lúc đọc và lúc ghi để ngăn chặn ghi đè âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ ví điện tử ghi giảm số dư tài khoản gửi rồi gặp lỗi khi ghi tăng số dư tài khoản nhận; cơ sở dữ liệu còn một nửa thao tác dù nghiệp vụ phải chuyển tiền nguyên vẹn."
+        resolve: "Bọc cả hai thao tác trừ tiền tài khoản gửi, cộng tiền tài khoản nhận và ghi bút toán lịch sử vào trong một transaction duy nhất (BEGIN ... COMMIT), đảm bảo rollback toàn bộ nếu bất kỳ bước nào ném lỗi. Đồng thời sử dụng khóa hàng (hoặc điều kiện kiểm tra số dư >= số chuyển) theo thứ tự tài khoản cố định để an toàn khi nhiều giao dịch chạy song song."
+        knowledge: "Tính nguyên tử (Atomicity) trong mô hình ACID quy định một giao dịch là đơn vị công việc không thể chia cắt: mọi lệnh bên trong đều thành công cùng nhau hoặc toàn bộ bị hủy bỏ hoàn toàn về trạng thái trước giao dịch. Thực thi hai câu lệnh dưới dạng giao dịch rời rạc phá vỡ tính toàn vẹn tài chính khi xảy ra lỗi giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tác vụ tạo đơn hàng gồm thêm đơn và nhiều dòng sản phẩm; khi thiếu hàng ở dòng cuối, phần đầu đã được lưu vì ứng dụng tự động commit từng câu SQL."
+        resolve: "Tắt chế độ auto-commit cho nghiệp vụ tạo đơn hàng (mở transaction rõ ràng bằng @Transactional hoặc BEGIN/COMMIT/ROLLBACK trong mã nguồn ứng dụng) để tất cả lệnh chèn đơn, chèn từng dòng chi tiết và trừ tồn kho nằm trong cùng một giao dịch. Khi dòng cuối kiểm tra thiếu hàng hoặc gặp lỗi, thực hiện ROLLBACK để hủy sạch cả phần đầu đơn hàng."
+        knowledge: "Nhiều driver hoặc kết nối CSDL mặc định chạy ở chế độ auto-commit, nghĩa là mỗi câu lệnh SQL đơn lẻ tự động được coi là một giao dịch độc lập và lưu vĩnh viễn ngay khi chạy xong. Để đảm bảo tính nhất quán cho một nghiệp vụ gồm nhiều bước phụ thuộc nhau, ứng dụng bắt buộc phải quản lý ranh giới transaction bao trùm toàn bộ luồng xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng chỉ kiểm tra số ghế còn lại trước khi bán, rồi ghi cập nhật bằng câu lệnh riêng; hai khách bấm mua ghế cuối cùng gần như đồng thời và cả hai đều được báo thành công."
+        resolve: "Chuyển sang kiểm tra và giữ chỗ nguyên tử ngay trong giao dịch CSDL: dùng khóa bi quan SELECT ... FOR UPDATE trên bản ghi ghế/suất chiếu trước khi quyết định bán, hoặc thực hiện cập nhật có điều kiện ngay trong câu lệnh SQL như UPDATE seats SET status = 'BOOKED' WHERE id = $seat_id AND status = 'AVAILABLE' (hoặc remaining_seats >= $qty) và kiểm tra số dòng bị tác động phải bằng 1."
+        knowledge: "Tách bước kiểm tra điều kiện (SELECT) và bước ghi thay đổi (UPDATE) thành hai lệnh không khóa tạo ra lỗ hổng race condition (Check-Then-Act): hai luồng đồng thời đều đọc thấy còn 1 ghế trống trước khi bên nào kịp ghi. Chỉ có khóa bản ghi trong transaction hoặc gộp điều kiện kiểm tra vào chính câu UPDATE nguyên tử mới ngăn được bán vượt quá số ghế (overselling)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống xuất báo cáo chạy hai lần SELECT trong cùng một lượt xử lý; giữa hai câu truy vấn có người thêm đơn hàng, làm số liệu tổng và chi tiết trong cùng báo cáo không khớp."
+        resolve: "Chạy cả hai câu truy vấn trong cùng một transaction có mức cô lập REPEATABLE READ (hoặc SERIALIZABLE tùy DBMS) để toàn bộ phiên đọc chia sẻ cùng một snapshot dữ liệu nhất quán tại thời điểm bắt đầu, hoặc viết lại thành một câu SQL duy nhất tính đồng thời cả phần tổng hợp và chi tiết."
+        knowledge: "Ở mức cô lập mặc định READ COMMITTED, mỗi câu lệnh SELECT nhìn thấy dữ liệu mới nhất đã commit tại thời điểm câu lệnh đó bắt đầu chạy, dẫn đến hiện tượng đọc không lặp lại (Non-repeatable Read) hoặc dòng ma (Phantom Read) giữa hai truy vấn liên tiếp. Mức REPEATABLE READ giữ cố định điểm nhìn dữ liệu suốt vòng đời giao dịch để số liệu tổng và chi tiết luôn khớp nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhân viên kho mở giao dịch cập nhật nhưng để cửa sổ quản trị chờ lâu; các thao tác ghi khác trên cùng mặt hàng bắt đầu bị treo mặc dù máy chủ cơ sở dữ liệu còn nhiều CPU."
+        resolve: "Không để giao dịch database chờ thao tác thủ công của con người (như mở form chờ bấm nút xác nhận trong transaction); chỉ mở transaction ở bước lưu dữ liệu cuối cùng. Về phía hệ thống, thiết lập ngưỡng thời gian khóa (lock_timeout) và thời gian tối đa của phiên rỗi trong transaction để tự động giải phóng các phiên treo."
+        knowledge: "Khóa ghi (row/table lock) mà một transaction đã lấy sẽ không được giải phóng cho tới khi transaction đó thực hiện COMMIT hoặc ROLLBACK. Khi giao dịch bị giữ mở chờ người dùng, mọi giao dịch khác cần ghi lên cùng bản ghi đều bị chặn ở trạng thái chờ khóa (không dùng CPU), gây nghẽn hàng loạt dù tài nguyên tính toán của máy chủ còn dư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hai luồng cập nhật tài khoản và đơn hàng theo thứ tự ngược nhau; trong giờ cao điểm xuất hiện deadlock và một giao dịch bị hủy dù các lệnh chạy riêng lẻ đều thành công."
+        resolve: "Quy ước và thực thi một thứ tự khóa tài nguyên thống nhất trên toàn bộ mã nguồn ứng dụng (ví dụ luôn khóa bảng accounts trước rồi mới tới bảng orders, và trong cùng một bảng luôn khóa theo khóa chính tăng dần), kết hợp rút ngắn thời gian transaction và cài đặt retry có backoff khi DBMS báo lỗi deadlock."
+        knowledge: "Deadlock xảy ra khi hai giao dịch giữ chéo tài nguyên của nhau theo thứ tự ngược lại và chờ nhau tạo thành chu trình bế tắc (T1 giữ A đợi B, T2 giữ B đợi A). Hệ quản trị CSDL chủ động phát hiện chu trình chờ và hủy (rollback) một trong hai giao dịch để giải phóng phần còn lại; tuân thủ thứ tự khóa cố định loại bỏ hoàn toàn nguyên nhân sinh chu trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng xử lý thông báo chuyển sang nhiều worker nhưng vẫn chọn công việc bằng cách đọc trạng thái chưa xử lý rồi cập nhật sau; một số thông báo được gửi lặp vì hai worker lấy cùng việc."
+        resolve: "Dùng mẫu nhận việc nguyên tử trực tiếp trong CSDL (như SELECT ... FOR UPDATE SKIP LOCKED trong PostgreSQL/MySQL 8+ kết hợp UPDATE trạng thái ngay trong cùng transaction, hoặc UPDATE kết hợp subquery/RETURNING giới hạn 1 bản ghi), đồng thời thiết kế xử lý thông báo mang tính idempotent phòng trường hợp retry."
+        knowledge: "Khi nhiều worker cùng SELECT các hàng có trạng thái 'PENDING' mà không khóa chọn độc quyền, chúng cùng lấy được danh sách giống nhau trước khi bên nào kịp đổi trạng thái thành 'PROCESSING'. Cơ chế FOR UPDATE SKIP LOCKED khóa ngay hàng đã chọn và bỏ qua các hàng đang bị worker khác khóa, đảm bảo mỗi công việc chỉ giao cho duy nhất một worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chỉ mục (Index) và phân tích kế hoạch thực thi"
+    cases:
+      - index: 0
+        situation: "Truy vấn kiểm tra một email đã tồn tại chạy chậm dần khi bảng người dùng đạt hàng triệu bản ghi; đội phát triển chưa tạo index trên cột thường được tìm theo điều kiện chính xác."
+        resolve: "Tạo chỉ mục B-tree (hoặc UNIQUE index nếu email là duy nhất) trên cột email của bảng người dùng (dùng tùy chọn tạo trực tuyến/concurrently nếu bảng đang có tải sản xuất), và kiểm tra truy vấn đảm bảo so sánh trực tiếp đúng kiểu dữ liệu không bọc hàm quanh cột email."
+        knowledge: "Khi không có chỉ mục trên cột lọc, DBMS buộc phải thực hiện quét toàn bộ bảng (Full Table Scan / Seq Scan), khiến thời gian kiểm tra tăng tuyến tính theo hàng triệu bản ghi. Chỉ mục B-tree tổ chức khóa tìm kiếm theo cấu trúc cây cân bằng giúp định vị bản ghi chính xác chỉ sau vài bước đọc trang (O(log N))."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng có chỉ mục trên cột giới tính với rất ít giá trị khác nhau; nhóm kỳ vọng mọi truy vấn lọc theo cột này đều chạy nhanh nhưng nhiều câu vẫn quét gần hết bảng."
+        resolve: "Xóa bỏ chỉ mục đơn cột có độ chọn lọc quá thấp này để tránh tốn chi phí bảo trì khi ghi, và thay bằng chỉ mục phức hợp kết hợp các cột lọc có độ chọn lọc cao hơn (hoặc dùng chỉ mục một phần - partial index nếu thực sự cần lọc một giá trị cực hiếm xuất hiện trong bảng)."
+        knowledge: "Chỉ mục chỉ giúp tăng tốc đáng kể khi điều kiện lọc có độ chọn lọc (selectivity) cao — tức chỉ trả về một tỷ lệ nhỏ số dòng của bảng. Với cột có rất ít giá trị phân biệt (low cardinality) như giới tính, mỗi giá trị chiếm tới 30–50% bảng nên việc đọc qua index rồi nhảy ngẫu nhiên sang bảng dữ liệu còn tốn kém hơn đọc tuần tự toàn bộ bảng (Seq Scan), nên optimizer chủ động bỏ qua index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Màn hình xem các đơn giao gần đây lọc theo mã cửa hàng rồi sắp xếp thời gian tạo; sau khi tạo nhiều index đơn cột, tốc độ vẫn kém trong giờ cao điểm."
+        resolve: "Thay các chỉ mục đơn cột tách rời bằng một chỉ mục phức hợp (composite index) đặt cột lọc bằng lên trước và cột sắp xếp/lọc khoảng ra sau theo đúng thứ tự: (store_id, created_at DESC). Kiểm tra lại kế hoạch thực thi để xác nhận DBMS dùng Index Scan trực tiếp và loại bỏ bước Sort bộ nhớ lớn."
+        knowledge: "Trong đa số truy vấn, hệ quản trị chỉ tận dụng tối ưu một chỉ mục B-tree duy nhất cho một lượt lọc kết hợp sắp xếp; có hai index đơn cột tách rời vẫn buộc DB đọc toàn bộ các đơn của cửa hàng rồi phải thực hiện thao tác sắp xếp lại (Sort) theo created_at. Composite index (store_id, created_at DESC) vừa thu hẹp đúng cửa hàng vừa giữ sẵn dữ liệu theo thứ tự thời gian giảm dần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Bảng sự kiện có nhiều chỉ mục do các nhóm thêm dần; tốc độ tra cứu ổn định nhưng việc ghi một lô dữ liệu lớn trở nên chậm hơn và chiếm thêm dung lượng đĩa."
+        resolve: "Kiểm tra thống kê tần suất sử dụng chỉ mục trên hệ thống (index usage statistics) để phát hiện và xóa bỏ các chỉ mục không bao giờ được truy vấn hoặc các chỉ mục đơn cột đã bị bao phủ bởi tiền tố của chỉ mục phức hợp khác. Chỉ giữ lại những chỉ mục thực sự phục vụ truy vấn quan trọng và tối ưu nạp lô lớn bằng batch có kích thước hợp lý."
+        knowledge: "Chỉ mục giúp tăng tốc đọc nhưng đánh đổi trực tiếp bằng chi phí lưu trữ và tốc độ ghi (write amplification): mỗi lệnh INSERT, UPDATE hoặc DELETE phải cập nhật lại tất cả các cây chỉ mục gắn trên bảng và ghi thêm log thay đổi xuống đĩa. Tích tụ quá nhiều chỉ mục thừa sẽ làm chậm đáng kể các tác vụ ghi dữ liệu hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người vận hành nhìn thấy một truy vấn chạy lâu nhưng chỉ kiểm tra thời gian phản hồi API; nhóm chưa xem kế hoạch thực thi để biết thời gian nằm ở quét bảng, JOIN hay sắp xếp."
+        resolve: "Sử dụng công cụ phân tích kế hoạch thực thi thực tế của CSDL (như EXPLAIN ANALYZE trên PostgreSQL hoặc EXPLAIN ANALYZE / EXPLAIN FORMAT=JSON trên MySQL) trong môi trường có quy mô dữ liệu tương đồng, kiểm tra cụ thể chi phí từng bước (Seq Scan, Nested Loop, Sort, I/O buffer, ước lượng dòng so với thực tế) và tách riêng độ trễ của SQL khỏi độ trễ mạng hay xử lý mã nguồn ứng dụng."
+        knowledge: "Thời gian phản hồi tổng ở tầng API chỉ cho biết hệ thống đang chậm chứ không chỉ ra nguyên nhân nằm ở ứng dụng, mạng hay bước thực thi nào bên trong CSDL. Kế hoạch thực thi thực tế (execution plan) là bản đồ chẩn đoán duy nhất cho thấy CSDL đang dùng index nào, quét bao nhiêu trang dữ liệu, chọn thuật toán JOIN gì và bước nào chiếm phần lớn thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân quyền truy cập, quản lý kết nối và cấu hình môi trường"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng mới kết nối tới cơ sở dữ liệu bằng tài khoản quản trị có toàn quyền; khi thông tin đăng nhập bị lộ trong file cấu hình, phạm vi dữ liệu có thể bị thay đổi quá rộng."
+        resolve: "Thu hồi tài khoản quản trị khỏi ứng dụng, tạo tài khoản dịch vụ riêng tuân theo nguyên tắc đặc quyền tối thiểu (chỉ cấp SELECT, INSERT, UPDATE, DELETE trên đúng schema/bảng ứng dụng cần dùng, không cấp quyền DDL/DROP/tạo user hay đọc bảng hệ thống nhạy cảm), đồng thời chuyển thông tin đăng nhập sang Secret Manager / biến môi trường bảo mật và xoay vòng mật khẩu định kỳ."
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (Principle of Least Privilege) giới hạn thiệt hại (blast radius) khi lộ thông tin kết nối hoặc bị khai thác lỗ hổng ứng dụng như SQL Injection. Dùng tài khoản superuser/admin cho ứng dụng hàng ngày khiến kẻ tấn công có thể xóa toàn bộ cơ sở dữ liệu, chỉnh sửa cấu trúc hoặc đọc dữ liệu của dịch vụ khác dùng chung cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng một tài khoản cơ sở dữ liệu để cả đọc báo cáo và cập nhật đơn; nhóm nghiệp vụ yêu cầu phân quyền để nhân viên phân tích không thể sửa dữ liệu sản xuất."
+        resolve: "Tách riêng tài khoản/role cơ sở dữ liệu theo vai trò công việc: cấp cho nhóm phân tích tài khoản chỉ có quyền đọc (SELECT) trên các bảng/view báo cáo được phép (hoặc kết nối vào bản sao đọc read-only replica), còn tài khoản đọc-ghi chỉ dành riêng cho dịch vụ xử lý đơn hàng tự động. Thu hồi quyền dùng chung và kiểm tra lại quyền mặc định trên các schema."
+        knowledge: "Phân tách tài khoản và phân quyền theo vai trò (Role-Based Access Control - RBAC) giúp ngăn chặn rủi ro thao tác nhầm (như chạy nhầm UPDATE/DELETE thiếu WHERE khi phân tích) và đáp ứng yêu cầu kiểm soát tuân thủ dữ liệu. Tách biệt tài khoản còn giúp công cụ giám sát dễ truy vết nguồn gốc truy vấn từ ứng dụng giao dịch hay từ công cụ phân tích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ mở một kết nối cơ sở dữ liệu mới cho từng request HTTP và quên đóng ở nhánh lỗi; khi số người dùng tăng, máy chủ báo hết số kết nối mặc dù mỗi truy vấn rất ngắn."
+        resolve: "Áp dụng Connection Pool (như HikariCP trong Java hoặc PgBouncer/pooler chuẩn) để tái sử dụng một tập hợp kết nối vật lý cố định có kích thước hợp lý thay vì mở kết nối mới theo mỗi request, đồng thời luôn bọc việc mượn-trả kết nối trong try-with-resources / finally để chắc chắn trả kết nối về pool ngay cả khi phát sinh ngoại lệ."
+        knowledge: "Mở mới một kết nối DB đòi hỏi bắt tay TCP/TLS, xác thực người dùng và cấp phát bộ nhớ/tiến trình phía máy chủ DB nên chi phí rất cao so với một câu truy vấn ngắn. Quên đóng kết nối ở nhánh lỗi gây rò rỉ kết nối (connection leak), nhanh chóng làm chạm giới hạn kết nối tối đa (max_connections) của máy chủ DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API đặt hàng bắt đầu lỗi timeout khi số request đồng thời tăng; biểu đồ CPU của máy chủ thấp nhưng có nhiều câu SQL chờ khóa và nhiều request đang đợi kết nối."
+        resolve: "Không tăng mù quáng kích thước connection pool hay CPU máy chủ DB; trước tiên truy vấn danh sách phiên đang hoạt động trên DB để xác định giao dịch gốc đang giữ khóa chặn các truy vấn khác, sau đó tối ưu rút ngắn giao dịch giữ khóa (tách I/O ngoài ra khỏi transaction, bổ sung index cho khóa ngoại/điều kiện cập nhật) và đặt giới hạn timeout hợp lý cho lock và kết nối."
+        knowledge: "Khi nhiều truy vấn bị chặn chờ khóa (lock contention), các tiến trình DB ở trạng thái ngủ nên CPU vẫn thấp, nhưng kết nối từ pool bị giữ kẹt suốt thời gian chờ làm toàn bộ pool cạn kiệt và đẩy các request mới vào hàng chờ timeout. Tăng kích thước pool trong tình huống này chỉ làm tăng số phiên xếp hàng chờ khóa trên DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng có cấu hình kết nối sử dụng hostname của cơ sở dữ liệu thử nghiệm trong môi trường production; sau lần phát hành, thao tác đọc và ghi đi vào kho dữ liệu sai môi trường."
+        resolve: "Cách ly hoàn toàn cấu hình và mạng giữa các môi trường: lưu chuỗi kết nối, hostname và thông tin xác thực qua cấu hình riêng biệt của từng môi trường (Vault/Kubernetes Secrets/env vars), áp đặt kiểm soát tường lửa/VPC không cho mạng production định tuyến sang DB thử nghiệm, và bổ sung bước kiểm tra đối chiếu tự động hoặc đặt tên database/user khác biệt rõ rệt theo từng môi trường trong pipeline CI/CD."
+        knowledge: "Nhầm lẫn cấu hình môi trường xảy ra khi chuỗi kết nối mặc định trỏ về môi trường test bị đóng gói vào mã nguồn hoặc thiếu cơ chế cách ly tầng mạng và tài khoản giữa staging và production. Thực thi cô lập mạng (network isolation) và dùng thông tin xác thực khác biệt giữa các môi trường ngăn chặn tuyệt đối việc ứng dụng production kết nối nhầm vào DB thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tính nhất quán, bộ nhớ đệm, bản sao đọc và tách tải phân tích"
+    cases:
+      - index: 0
+        situation: "Một nhóm xây dựng dịch vụ tìm kiếm và hệ thống giao dịch muốn dùng cùng cơ sở dữ liệu; kết quả tìm kiếm chấp nhận cập nhật chậm vài giây trong khi số dư thanh toán phải phản ánh giao dịch mới nhất."
+        resolve: "Tách riêng kho dữ liệu theo đặc thù tính nhất quán và truy vấn: giữ số dư và giao dịch thanh toán trên CSDL quan hệ bảo đảm nhất quán mạnh (strong consistency / ACID), đồng thời đồng bộ bất đồng bộ dữ liệu phục vụ tìm kiếm sang công cụ tìm kiếm chuyên dụng (như Elasticsearch/OpenSearch) hoặc bản sao đọc thông qua CDC/sự kiện miền với độ trễ vài giây chấp nhận được."
+        knowledge: "Nghiệp vụ tài chính yêu cầu nhất quán mạnh (đọc ngay giá trị vừa ghi và không chấp nhận sai lệch), trong khi tìm kiếm văn bản/lọc đa tiêu chí ưu tiên tốc độ truy xuất và khả năng đánh chỉ mục toàn văn với tính nhất quán cuối cùng (eventual consistency). Tách tải tìm kiếm khỏi kho giao dịch tránh làm ảnh hưởng độ ổn định của các giao dịch thanh toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp dùng cơ sở dữ liệu quan hệ cho thanh toán và một kho key-value làm bộ nhớ đệm; sau khi cập nhật giá sản phẩm, một số người dùng vẫn thấy giá cũ vì dữ liệu đệm chưa đồng bộ."
+        resolve: "Áp dụng chiến lược vô hiệu hóa cache (Cache Invalidation) ngay sau khi giao dịch cập nhật giá ở CSDL commit thành công (như mẫu Cache-Aside: xóa khóa cache sau khi ghi DB, kết hợp TTL ngắn làm lớp dự phòng), đồng thời với các thay đổi nhạy cảm cần độ trễ cực thấp thì dùng CDC/outbox phát sự kiện làm mới cache đáng tin cậy. Tuyệt đối đảm bảo bước tính tiền thanh toán luôn đối chiếu trực tiếp giá từ CSDL gốc chứ không tin cậy dữ liệu đệm cũ."
+        knowledge: "Duy trì bản sao dữ liệu trên kho key-value (như Redis) tạo ra hai nơi lưu trữ tách biệt, dẫn tới trạng thái dữ liệu cũ (stale data) nếu thiếu cơ chế xóa hoặc cập nhật cache kịp thời khi nguồn gốc thay đổi. Chiến lược Cache-Aside kèm TTL hợp lý và luôn xác thực lại giá trị tài chính từ CSDL nguồn giúp cân bằng giữa tốc độ đọc và tính chính xác nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống phân tán sao chép dữ liệu đọc sang nhiều bản sao; sau khi người dùng cập nhật hồ sơ, request đọc ngay sau đó đôi lúc trả giá trị cũ dù thao tác ghi đã thành công."
+        resolve: "Đảm bảo tính nhất quán đọc lại dữ liệu vừa ghi (read-your-own-writes) bằng cách định tuyến các yêu cầu đọc trong một khoảng thời gian ngắn ngay sau khi người dùng cập nhật hồ sơ về trực tiếp nút chính (primary), hoặc dùng phản hồi cập nhật trực tiếp từ API ghi để cập nhật giao diện mà không cần đọc lại ngay từ bản sao trễ (read replica)."
+        knowledge: "Trong mô hình sao chép bất đồng bộ (asynchronous replication), máy chủ chính xác nhận ghi thành công trước khi bản sao đọc kịp nhận và áp dụng xong thay đổi (replication lag). Điều hướng các truy vấn đọc thông thường sang replica để chia tải là hợp lý, nhưng những luồng cần đọc ngay dữ liệu vừa tự sửa phải tránh độ trễ sao chép này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm kinh doanh truy vấn trực tiếp hàng trăm triệu dòng giao dịch trên hệ thống đặt hàng giờ cao điểm; các truy vấn phân tích kéo dài ảnh hưởng đến hoạt động giao dịch thời gian thực."
+        resolve: "Cô lập tải phân tích (OLAP) ra khỏi cơ sở dữ liệu giao dịch chính (OLTP) bằng cách hướng các truy vấn báo cáo sang một bản sao đọc riêng biệt (read replica), hoặc đồng bộ dữ liệu định kỳ/liên tục sang Data Warehouse chuyên dụng (OLAP) để phục vụ báo cáo lớn mà không chạm vào tài nguyên I/O, CPU và khóa của hệ thống đặt hàng."
+        knowledge: "Hệ thống OLTP được tối ưu cho hàng nghìn giao dịch ngắn, đồng thời cao và độ trễ thấp, trong khi truy vấn OLAP thường quét hàng trăm triệu dòng, gom nhóm và sắp xếp nặng làm bão hòa I/O đĩa, bộ nhớ đệm (buffer pool) và gây tranh chấp tài nguyên với tác vụ đặt hàng thời gian thực. Tách biệt hạ tầng OLTP và OLAP là nguyên tắc vận hành tiêu chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Sao lưu, dung lượng, giám sát và vận hành chuyển đổi hệ thống"
+    cases:
+      - index: 0
+        situation: "Quy trình sao lưu cơ sở dữ liệu báo chạy thành công mỗi đêm nhưng chưa từng kiểm thử khôi phục; khi máy chủ lưu trữ gặp sự cố, nhóm không chắc mất bao nhiêu dữ liệu hoặc cần bao lâu để phục hồi."
+        resolve: "Thiết lập quy trình diễn tập khôi phục định kỳ tự động (restore drill) lên môi trường tách biệt để đo lường thực tế RPO (mất dữ liệu tối đa) và RTO (thời gian phục hồi) cũng như xác minh tính toàn vẹn dữ liệu và nhật ký giao dịch (PITR). Bổ sung cơ chế cảnh báo nếu kiểm thử khôi phục thất bại hoặc thời gian phục hồi vượt SLA cam kết."
+        knowledge: "Một bản sao lưu chưa từng được khôi phục kiểm chứng thực tế không thể coi là một phương án dự phòng đáng tin cậy vì tệp sao lưu có thể bị hỏng, thiếu log giao dịch liên tục hoặc thiếu quyền/cấu hình cần thiết. Khái niệm RPO và RTO chỉ có giá trị khi được đo đạc và xác nhận qua các lần diễn tập phục hồi thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Bảng lịch sử truy cập tăng nhanh từng ngày khiến dung lượng đĩa còn rất ít; ứng dụng chưa có chính sách thời gian lưu, lưu trữ dữ liệu cũ hoặc cảnh báo mức sử dụng."
+        resolve: "Xác định chính sách vòng đời dữ liệu (data retention policy): phân vùng bảng lịch sử theo tháng hoặc tuần (time-based partitioning) để có thể gỡ bỏ hoặc lưu trữ lạnh (archive sang Object Storage) các phân vùng hết hạn tức thì bằng DROP/DETACH PARTITION thay vì chạy DELETE chậm chạp gây phình bảng. Đồng thời cấu hình cảnh báo ngưỡng sử dụng ổ đĩa ở nhiều mức (ví dụ 70% và 85%) để kịp xử lý trước khi đầy đĩa."
+        knowledge: "Bảng dữ liệu nhật ký phát triển vô hạn sẽ sớm làm cạn không gian đĩa, kéo chậm chỉ mục và có thể làm sập hoàn toàn cơ sở dữ liệu. Xóa hàng triệu dòng lịch sử bằng DELETE thông thường tạo ra lượng log ghi và dead tuples lớn, trong khi phân vùng theo thời gian cho phép dọn dẹp phân vùng cũ gần như tức thời và gọn nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Khi dashboard chỉ theo dõi CPU và dung lượng ổ đĩa, người vận hành không thấy xu hướng tăng thời gian truy vấn, số kết nối đang chờ và giao dịch bị lỗi trước khi khách hàng phản ánh."
+        resolve: "Mở rộng bộ chỉ số giám sát chuyên sâu cho cả tầng CSDL và tầng ứng dụng: theo dõi độ trễ truy vấn (p95/p99, top câu SQL tốn thời gian nhất), số phiên đang hoạt động so với đang chờ khóa (blocked/waiting sessions), tỷ lệ sử dụng connection pool (active/idle/pending), tốc độ đọc ghi I/O, trễ replication (nếu có) và tỷ lệ lỗi/rollback giao dịch kèm ngưỡng cảnh báo chủ động."
+        knowledge: "CPU và dung lượng đĩa là các chỉ số phần cứng thô, thường vẫn bình thường hoặc tăng muộn khi hệ thống đã gặp nghẽn ở tầng logic như lock contention, tràn connection pool hay câu SQL thiếu index đang chậm dần. Giám sát chỉ số hiệu năng truy vấn và hàng chờ giao dịch mới giúp phát hiện suy giảm sớm trước khi bùng phát thành sự cố diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm triển khai thay đổi cấu trúc bảng ngay giờ cao điểm mà chưa rà soát ứng dụng phụ thuộc; phiên bản cũ vẫn đọc tên cột trước đó, dẫn tới lỗi sau khi migration hoàn tất."
+        resolve: "Thiết lập quy trình quản lý thay đổi schema có kiểm soát: lập bản đồ các dịch vụ/báo cáo phụ thuộc, tránh đổi tên/xóa cột trực tiếp mà áp dụng quy trình đa pha tương thích ngược (Expand-Contract: thêm cột mới song song, đồng bộ dữ liệu, chuyển toàn bộ code sang đọc/ghi cột mới, rồi mới dọn cột cũ), và thực hiện migration vào khung giờ ít tải kèm kiểm tra khóa bảng."
+        knowledge: "Trong môi trường sản xuất có nhiều dịch vụ hoặc phiên bản chạy song song, thay đổi cấu trúc bảng mang tính phá hủy (như đổi tên hay xóa cột) sẽ làm gãy ngay các câu truy vấn còn tham chiếu tên cũ. Quy trình Expand-Contract và rà soát phụ thuộc trước khi chạy migration đảm bảo khả năng triển khai không gián đoạn (zero-downtime)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công ty chuẩn bị chuyển dữ liệu khách hàng sang hệ quản trị mới; mẫu dữ liệu thử nghiệm khớp, nhưng dữ liệu thực tế có nhiều giá trị NULL, ký tự Unicode và ràng buộc khác nhau giữa hai hệ thống."
+        resolve: "Thực hiện kiểm tra phân tích dữ liệu thực tế (data profiling) trên toàn bộ tập dữ liệu nguồn trước khi di chuyển để phát hiện các trường hợp ngoại lệ về NULL, chuỗi rỗng, độ dài cột, bảng mã UTF-8/Unicode và dữ liệu vi phạm ràng buộc mới. Xây dựng bộ quy tắc chuyển đổi làm sạch rõ ràng, chạy thử nghiệm di chuyển trên bản sao dữ liệu sản xuất thật (staging full-scale) và thực hiện đối soát tự động (số dòng, checksum, mẫu dữ liệu) sau khi nạp."
+        knowledge: "Mẫu dữ liệu thử nghiệm nhỏ thường sạch và đồng nhất nên che lấp các ca biên tích tụ nhiều năm trong dữ liệu thực tế (như sự khác biệt giữa NULL và chuỗi rỗng giữa các CSDL, chuẩn mã hóa ký tự hay chuẩn ngày tháng). Chỉ chạy thử di chuyển trên bản sao dữ liệu thật kết hợp đối soát tự động mới phát hiện hết bất tương thích trước khi cắt chuyển chính thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []

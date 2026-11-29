@@ -1,0 +1,1156 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Metrics, Golden Signals và Mô hình Time Series"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích metric là gì và vì sao hệ thống cần metrics bên cạnh logs và distributed traces?"
+        knowledge: "Cần hiểu bản chất của metric là phép đo số học được tổng hợp theo thời gian (time-series numeric aggregation): khác với log ghi từng sự kiện rời rạc hay trace dựng cây request đơn lẻ (tốn băng thông/lưu trữ và thường phải sampling), metrics có kích thước cố định rẻ tiền, phù hợp tính toán toán học, vẽ biểu đồ xu hướng dài hạn, phát hiện suy giảm diện rộng và kích hoạt cảnh báo theo ngưỡng/tỷ lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt dữ liệu đo theo thời gian với sự kiện đơn lẻ khi phân tích hành vi ứng dụng như thế nào?"
+        knowledge: "Cần phân rõ hai loại dữ liệu quan trắc: sự kiện đơn lẻ (log/span) giữ nguyên ngữ cảnh chi tiết từng lần xảy ra (`user_id`, `order_id`, stack trace) để giải thích 'tại sao một trường hợp cụ thể bị lỗi'; còn dữ liệu đo theo thời gian (metric sample) loại bỏ chi tiết cá thể để gom tổng/phân phối theo khoảng thời gian, trả lời 'bao nhiêu %, nhanh chậm ra sao và tăng giảm theo xu hướng nào'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định những câu hỏi vận hành cần trả lời trước khi quyết định tạo một metric mới ra sao?"
+        knowledge: "Cần áp dụng nguyên tắc instrument có chủ đích thay vì đo bừa bãi: trước khi thêm metric, phải làm rõ câu hỏi vận hành cụ thể nó trả lời (alerting, SLI/SLO, capacity planning hay debug nút thắt), ai là người dùng, ngưỡng/hành động ứng phó khi số liệu bất thường là gì và chi phí cardinality phát sinh có tương xứng với giá trị đem lại không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt metrics phản ánh sức khỏe hạ tầng với metrics phản ánh trải nghiệm người dùng như thế nào?"
+        knowledge: "Cần phân tách hai góc nhìn đo lường: metrics hạ tầng (CPU %, RAM, disk IOPS, GC pause) phản ánh nguyên nhân tài nguyên bên trong (`cause`), trong khi metrics trải nghiệm người dùng/ứng dụng (tỷ lệ lỗi HTTP 5xx, độ trễ P95/P99 của API, thông lượng giao dịch) phản ánh triệu chứng trực tiếp tới khách hàng (`symptom`); CPU cao chưa chắc là sự cố nếu latency và error rate vẫn đạt SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn các golden signals cho một API phục vụ request trực tuyến dựa trên tiêu chí nào?"
+        knowledge: "Cần nắm 4 Golden Signals chuẩn của Google SRE áp dụng lên dịch vụ trực tuyến: `Latency` (tách riêng độ trễ của request thành công với request lỗi để lỗi trả về nhanh không làm méo P95), `Traffic` (lưu lượng request/giây), `Errors` (tỷ lệ lỗi rõ ràng và ngầm định như 5xx hoặc sai nội dung), và `Saturation` (mức bão hòa tài nguyên nghẽn trước như thread pool, DB connection pool, heap/CPU)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ áp dụng phương pháp RED và USE vào các thành phần khác nhau của một dịch vụ như thế nào?"
+        knowledge: "Cần áp dụng đúng phương pháp theo đối tượng đo: dùng **RED** (**R**ate, **E**rrors, **D**uration) cho các thành phần xử lý yêu cầu/microservice (HTTP API, gRPC, queue consumer); dùng **USE** (**U**tilization, **S**aturation, **E**rrors) cho mọi tài nguyên hạ tầng/pool có giới hạn dung lượng (CPU, memory, disk, network interface, thread pool, DB connection pool)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định chủ sở hữu, ý nghĩa và đơn vị của một metric trước khi đưa nó vào dashboard ra sao?"
+        knowledge: "Cần chuẩn hóa siêu dữ liệu (metric contract/catalog) cho mọi metric đưa lên dashboard: xác định rõ service/team chịu trách nhiệm duy trì, định nghĩa ngữ nghĩa chính xác của tử số/mẫu số hoặc đại lượng đo (kèm `HELP`/`description`), khai báo tường minh đơn vị chuẩn (giây, byte, tỷ lệ 0..1) và kiểm chứng hành vi thực tế trong luồng code trước khi dựa vào nó để trực ca."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt metric name, metric type, label set, sample và time series bằng một ví dụ cụ thể như thế nào?"
+        knowledge: "Cần nắm chính xác mô hình dữ liệu time series (như Prometheus/OpenTelemetry): `metric name` là tên đại lượng đo (ví dụ `http_requests_total`), `metric type` quy định hành vi số học (`Counter`/`Gauge`/`Histogram`/`Summary`), `label set` là cặp key-value định danh chiều phân mảnh (`{service='order',method='POST',status='200'}`), `time series` là chuỗi duy nhất tương ứng một tổ hợp `(metric_name, label_set)`, còn `sample` là một điểm đo `(timestamp, float64_value)` tại một thời điểm trên chuỗi đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích vì sao cùng một metric name có thể tạo ra nhiều time series khác nhau?"
+        knowledge: "Cần hiểu cách hệ thống lưu trữ định danh time series: một time series được xác định duy nhất bởi cặp `(metric_name + toàn bộ tập hợp key=value của labels)`; chỉ cần thay đổi giá trị của một label bất kỳ (ví dụ khác `instance`, `pod`, `method`, `status` hoặc `endpoint`), hệ thống sẽ tạo ra một time series hoàn toàn độc lập với bộ nhớ, chỉ mục và chuỗi mẫu riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô tả chuỗi từ thao tác nghiệp vụ tới instrumentation, thu thập, lưu trữ và biểu đồ như thế nào?"
+        knowledge: "Cần nắm toàn bộ đường ống vòng đời dữ liệu metric: code ứng dụng gọi API của thư viện instrumentation (Micrometer/OTel SDK) cập nhật cấu trúc đếm/bucket trong RAM theo thời gian thực -> dữ liệu được phơi bày qua `/metrics` (pull) hoặc push định kỳ qua OTLP -> collector/Prometheus scrape gắn thêm timestamp + target labels -> ghi vào TSDB dưới dạng chunk nén -> query engine (PromQL) tính rate/aggregation để dựng biểu đồ và đánh giá alert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt chỉ số có thể dùng để ra quyết định với chỉ số chỉ hấp dẫn về mặt trình bày ra sao?"
+        knowledge: "Cần phân tách giữa actionable metrics và vanity metrics: vanity metrics (như tổng số lượt đăng ký cộng dồn từ lúc mở hệ thống hay số dòng code/request tuyệt đối không gắn ngữ cảnh tải) trông tăng đẹp nhưng không dẫn tới quyết định kỹ thuật hay kinh doanh cụ thể; ngược lại actionable metrics gắn liền với tỷ lệ lỗi, phân vị latency, bão hòa pool hay burn rate giúp xác định rõ lúc nào cần scale, rollback hay tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra liệu một metric mới có trùng mục đích với metric đã tồn tại trong hệ thống như thế nào?"
+        knowledge: "Cần thực hiện rà soát các nguồn metric sẵn có trước khi viết instrumentation mới: kiểm tra danh mục metric tự phát của framework/library (Spring Boot Actuator/Micrometer, JVM, database pool, Ingress/service mesh proxy như Nginx/Envoy), đối chiếu nhãn, phạm vi đo và độ chính xác xem có thể dùng lại hoặc thêm label hợp lý thay vì tạo metric song song gây trùng lặp chi phí TSDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Counter và Đo lường Tần suất Sự kiện"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Counter phù hợp với loại dữ liệu nào và vì sao giá trị tích lũy thông thường không giảm?"
+        knowledge: "Cần hiểu tính chất đơn điệu tăng (monotonic increasing) của `Counter`: nó dùng để đếm số lượng sự kiện cộng dồn hoặc tổng dung lượng/thời gian tích lũy kể từ lúc tiến trình khởi động (chỉ tăng hoặc giữ nguyên, chỉ về 0 khi restart); nhờ tính đơn điệu này, hệ thống giám sát mới phân biệt được khoảng tăng thực sự với sự cố restart để tính `rate`/`increase` chính xác và không bao giờ bỏ sót sự kiện xảy ra giữa hai lần scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn Counter cho request thành công, request lỗi và số lần retry như thế nào?"
+        knowledge: "Cần thiết kế Counter theo chiều phân tách kết quả và vai trò thao tác: dùng cùng một Counter tổng hợp request gắn nhãn kết quả (`status_code`/`status_class`/`outcome`) để dễ tính cả tổng lưu lượng lẫn tỷ lệ lỗi từ cùng nguồn; còn số lần thử lại (`retries_total`) nên đặt thành một Counter riêng (kèm nhãn `attempt` hoặc `reason`/`target`) để tách rõ tải phát sinh do retry khỏi lưu lượng request gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế bộ đếm sự kiện để tránh tăng hai lần khi cùng một request đi qua nhiều tầng ứng dụng ra sao?"
+        knowledge: "Cần xác định một điểm sở hữu duy nhất (single source of truth) cho mỗi phạm vi đo: ví dụ Counter request HTTP toàn diện đặt tại một lớp biên (Servlet Filter/Interceptor ngoài cùng) chứ không cộng thêm ở Controller lẫn Service; hoặc nếu cần đo cả hai tầng, tách tên metric rõ rệt theo tầng (`http_server_requests_total` vs `downstream_client_requests_total`) kèm cơ chế đánh dấu ngữ cảnh tránh retry/forward nội bộ đếm lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả hành vi của Counter khi tiến trình khởi động lại và cách hệ thống giám sát nhận biết reset như thế nào?"
+        knowledge: "Cần hiểu cơ chế xử lý Counter reset trong TSDB (như Prometheus): Counter trong bộ nhớ tiến trình bắt đầu lại từ `0` sau mỗi lần restart, khiến mẫu kế tiếp nhỏ hơn mẫu trước đó (`sample[i] < sample[i-1]`); khi chạy `rate()` hoặc `increase()`, query engine tự phát hiện điểm giảm này là một lần reset (có thể kèm `created_timestamp`) và tự động cộng dồn phần chênh lệch từ `0` lên giá trị mới thay vì tính ra tốc độ âm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt giá trị Counter thô với tốc độ thay đổi của Counter trong một khoảng thời gian ra sao?"
+        knowledge: "Cần nhận rõ vì sao giá trị thô của Counter hầu như vô nghĩa khi theo dõi vận hành: giá trị thô phụ thuộc vào thời gian sống (uptime) của từng replica và về 0 khi restart; trong khi tốc độ thay đổi (`rate()` tính sự kiện/giây, `increase()` tính tổng sự kiện tăng thêm trong cửa sổ `[5m]`/`[1h]`) loại bỏ phụ thuộc uptime và cho biết cường độ tải hoặc lỗi hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi phân tích Counter theo nhiều cửa sổ thời gian, bạn sẽ chọn rate hoặc increase dựa trên mục đích nào?"
+        knowledge: "Cần phân biệt hai phép biến đổi chuẩn trên cùng Counter: dùng `rate(metric[window])` để chuẩn hóa về đơn vị trên giây (`req/s`, `errors/s`) khi cần vẽ đồ thị thông lượng, so sánh xuyên nhiều cửa sổ hoặc dùng trong biểu thức alert độ dài khác nhau; dùng `increase(metric[window])` khi muốn biết tổng số lần sự kiện đã xảy ra trong khoảng cố định (ví dụ 'bao nhiêu job lỗi trong 1 giờ qua' hoặc báo cáo tổng hợp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định cửa sổ tính rate phù hợp cho dịch vụ có lưu lượng thấp hoặc biến động mạnh ra sao?"
+        knowledge: "Cần nắm ràng buộc toán học tối thiểu của hàm `rate`: cửa sổ `range vector` tối thiểu phải bằng 2–4 lần khoảng scrape (`scrape_interval`) để bảo đảm luôn chứa ít nhất 2 sample; với dịch vụ lưu lượng thấp hoặc thưa thớt sự kiện (như lỗi hiếm xảy ra hoặc batch job), cần chọn cửa sổ dài hơn (ví dụ `[5m]`–`[15m]` thay vì `[1m]`) để tránh đồ thị nhấp nhô giả tạo bằng 0 rồi nhảy vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Vì sao lấy hiệu trực tiếp hai giá trị Counter có thể sai sau một lần reset, và bạn sẽ tính thay thế ra sao?"
+        knowledge: "Cần chỉ ra sai lầm số học khi dùng `counter - (counter offset 5m)`: nếu tiến trình restart giữa khoảng thời gian đó, giá trị mới nhỏ hơn giá trị cũ sẽ cho kết quả hiệu âm vô nghĩa (hoặc bỏ mất toàn bộ lượng tăng trước khi crash); giải pháp bắt buộc là dùng `increase(counter[5m])` (hoặc tích phân của `rate() * window_seconds`) để engine xử lý đúng mọi điểm reset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tính tỷ lệ request thất bại từ hai Counter cùng phạm vi label và thời gian ra sao?"
+        knowledge: "Cần bảo đảm tính nhất quán cả ở tử số, mẫu số lẫn cửa sổ đánh giá: lấy `sum(rate(http_requests_total{status=~'5..'}[5m]))` chia cho `sum(rate(http_requests_total[5m]))` với cùng bộ nhãn định danh dịch vụ và cùng cửa sổ `[5m]` (tránh chia hai giá trị Counter thô khác thời điểm sống hoặc sai lệch `rate` giữa các replica)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế Counter cho job đã xử lý với kết quả success, failed và skipped như thế nào?"
+        knowledge: "Cần sử dụng một Counter thống nhất (ví dụ `jobs_processed_total`) với một label có tập giá trị đóng (bounded cardinality) như `outcome` hoặc `result` nhận giá trị `{success, failed, skipped}` (và khởi tạo sẵn các nhánh nếu cần tránh chuỗi vắng mặt); cấu trúc này giúp tính nhanh tổng job, tỷ lệ lỗi và số lượng bỏ qua từ cùng một metric name."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt đếm số lần thử thanh toán với đếm số lần giao dịch nghiệp vụ được xác nhận thành công ra sao?"
+        knowledge: "Cần phân tách hai cấp độ ngữ nghĩa giữa kỹ thuật và nghiệp vụ: đếm số lần gọi cổng thanh toán (bao gồm retry/timeout/lỗi mạng) đặt ở HTTP client/retry interceptor (`payment_gateway_attempts_total`); còn đếm số giao dịch hoàn tất nghiệp vụ thực sự (`payment_transactions_completed_total`) chỉ được tăng đúng một lần sau khi commit trạng thái thành công/idempotent, tránh nhân đôi số liệu doanh thu khi có retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra nguồn gây Counter tăng đột biến sau khi một retry mechanism được kích hoạt như thế nào?"
+        knowledge: "Cần đối chiếu đồng thời lưu lượng gốc và lưu lượng phát sinh qua hai chiều: tách label `attempt` (`first` vs `retry`) hoặc so sánh `rate` ở tầng API vào (`inbound_requests_total`) với `rate` ở client đi ra (`outbound_requests_total`) và `retries_total`; khi `inbound` đi ngang nhưng `outbound` tăng gấp 3–4 lần (retry storm), nguyên nhân đến từ cơ chế retry khuếch đại tải khi downstream chậm/lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá khi nào đếm số lượng lỗi theo error class phù hợp hơn tạo một metric riêng cho mỗi loại lỗi ra sao?"
+        knowledge: "Cần cân nhắc giữa tính thuận tiện tổng hợp và khả năng kiểm soát cardinality: gộp chung một Counter (`errors_total{error_class=...}`) rất phù hợp khi số nhóm lỗi là hữu hạn, chuẩn hóa (như `timeout`, `validation`, `db_connection`, `auth`) và cần vẽ stacked chart/tính tổng `sum(rate(errors_total[5m]))`; chỉ tách metric riêng khi ngữ nghĩa đơn vị hoặc chu kỳ vòng đời hoàn toàn khác biệt, và tuyệt đối không dùng thông điệp lỗi động làm giá trị label."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xử lý Counter của nhiều replica được thay thế khi autoscaling để tính tổng tốc độ toàn dịch vụ như thế nào?"
+        knowledge: "Cần nắm nguyên tắc thứ tự phép toán (aggregate after rate) khi Pod cũ tắt và Pod mới bật: luôn chạy `rate(metric[5m])` (hoặc `increase`) trước trên từng chuỗi time series của từng Pod/instance (hàm `rate` xử lý đúng điểm bắt đầu và biến mất của từng chuỗi ngắn hạn), rồi mới cộng kết quả bằng `sum by (service) (rate(metric[5m]))` thay vì `sum` trước rồi mới tính `rate`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Gauge và Theo dõi Trạng thái Tức thời"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Gauge phù hợp với những đại lượng tăng giảm theo trạng thái hệ thống như thế nào?"
+        knowledge: "Cần hiểu đặc tính của `Gauge`: biểu diễn giá trị đo tức thời tại thời điểm quan sát, có thể tăng, giảm hoặc gán trực tiếp giá trị bất kỳ (`set`/`inc`/`dec`), phản ánh mức trạng thái hiện hữu như dung lượng bộ nhớ, nhiệt độ, độ dài hàng đợi hay số kết nối đang mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn Gauge cho số request đang xử lý, độ sâu hàng đợi và dung lượng bộ nhớ đang sử dụng ra sao?"
+        knowledge: "Cần nhận diện điểm chung của cả ba đại lượng này là trạng thái biến thiên hai chiều theo thời gian thực (tạo/vào làm tăng, xong/giải phóng làm giảm): dùng `Gauge` để theo dõi mức chiếm dụng và áp lực tức thời (`Saturation`), đồng thời thiết lập thêm các giá trị giới hạn cấu hình (`max_pool_size`, `memory_limit`) để tính được phần trăm bão hòa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt Gauge ghi nhận trạng thái hiện tại với Counter ghi nhận tổng số sự kiện tích lũy như thế nào?"
+        knowledge: "Cần phân tách rõ quy tắc toán học của hai kiểu: `Counter` chỉ tăng để trả lời 'bao nhiêu lần sự kiện đã xảy ra từ trước tới nay' (phải lấy `rate`/`increase` để phân tích); còn `Gauge` trả lời 'ngay lúc này đang có bao nhiêu' (không bao giờ dùng `rate()` lên Gauge một cách vô nghĩa — nếu cần tốc độ biến động trạng thái thì dùng `deriv()` hoặc `delta()`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ bảo đảm Gauge số tác vụ đang chạy quay về giá trị đúng sau exception hoặc cancellation bằng cơ chế nào?"
+        knowledge: "Cần phòng chống hiện tượng Gauge bị trôi (drift) làm số liệu tăng ảo mãi không giảm: luôn bọc thao tác tăng (`gauge.inc()`) và giảm (`gauge.dec()`) trong cấu trúc `try { ... } finally { gauge.dec(); }` (hoặc `LongTaskTimer`/scope guard giải phóng tự động), đồng thời chú ý tránh đếm lệch khi tác vụ chuyển thread bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định trường hợp nào nên đo Gauge trực tiếp từ nguồn dữ liệu thay vì tự tăng giảm bằng code?"
+        knowledge: "Cần ưu tiên đọc trạng thái trực tiếp tại thời điểm scrape (callback/supplier gauge như `queue.size()`, `pool.getActiveCount()`, `runtime.totalMemory()`) bất cứ khi nào nguồn đã lưu sẵn trạng thái hiện tại: cách này loại bỏ hoàn toàn nguy cơ rò rỉ cộng/trừ sai (drift) do exception, race condition hay double-decrement so với việc tự `inc()`/`dec()` thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích ảnh hưởng của việc scrape Gauge thưa hơn tốc độ biến động thực tế như thế nào?"
+        knowledge: "Cần hiểu hiện tượng mất đỉnh (Nyquist aliasing / sampling blind spot) khi đo `Gauge`: nếu scraper chỉ lấy mẫu mỗi 15s–60s một lần, các đợt tăng vọt đột biến kéo dài 1–2 giây (như micro-burst hàng đợi hay spike in-flight requests) diễn ra giữa hai kỳ scrape sẽ hoàn toàn tàng hình trên biểu đồ nếu không có bộ đếm max nội bộ hoặc Histogram/Counter đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt trung bình, giá trị cực đại và giá trị cuối cùng của Gauge trong một khoảng thời gian ra sao?"
+        knowledge: "Cần hiểu ý nghĩa khác nhau của hàm tổng hợp theo thời gian (`avg_over_time`, `max_over_time`, `last_over_time`) trên Gauge: giá trị cuối cùng cho biết trạng thái mới nhất gần thời điểm truy vấn; `avg_over_time` cho biết mức sử dụng điển hình nhưng dễ làm phẳng các đợt tăng đột ngột; còn `max_over_time` giúp phát hiện điểm đỉnh chạm ngưỡng bão hòa trong cả cửa sổ dù xảy ra thoáng qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích vì sao tổng số connection đang mở trên các replica có ý nghĩa khác với trung bình connection mỗi replica?"
+        knowledge: "Cần phân biệt bài toán dung lượng toàn hệ thống với bài toán cân bằng tải từng nút: `sum` tổng số connection cho biết tổng áp lực mà dịch vụ đang dồn xuống Database/Downstream (để không vượt `max_connections` của DB); còn `avg` (cùng `max`/`min`) mỗi replica cho thấy mức tải mỗi Pod đang gánh và phát hiện tình trạng mất cân bằng tải (skew) khiến một replica quá tải dù tổng vẫn thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn Gauge hay Counter để theo dõi số message chưa được xử lý và số message đã xử lý như thế nào?"
+        knowledge: "Cần áp dụng đúng cả hai kiểu metric bổ trợ nhau cho hệ thống hàng đợi: số message đang tồn chưa xử lý (queue backlog / consumer lag) biến động lên xuống nên phải dùng `Gauge`; còn tổng số message đã được tiêu thụ thành công/lỗi tích lũy tăng dần theo thời gian phải dùng `Counter` để tính throughput xử lý (`rate`) và so sánh với tốc độ đẩy vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý trường hợp Gauge hiển thị giá trị cũ khi exporter ngừng cập nhật nhưng endpoint vẫn được scrape như thế nào?"
+        knowledge: "Cần nhận diện lỗ hổng 'stale gauge': nếu background collector bên trong exporter bị treo mà HTTP `/metrics` vẫn trả 200 với con số cache cũ, `up` vẫn bằng 1 và đồ thị đóng băng thành đường thẳng giả tạo; cách xử lý là xuất kèm một Gauge `last_updated_timestamp_seconds` (tính `time() - metric_last_updated`) hoặc đặt TTL xóa cache metric cũ khi cập nhật bị lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế Gauge đo thời gian kể từ lần thành công gần nhất của một batch job bằng cách nào?"
+        knowledge: "Cần lưu lại mốc thời gian hoàn tất thành công cuối cùng dưới dạng Unix epoch seconds (`batch_last_success_timestamp_seconds`) bằng `Gauge` (thay vì tự tăng bộ đếm tuổi thủ công dễ bị dừng khi tiến trình treo): trên Prometheus/alerting chỉ cần truy vấn `time() - batch_last_success_timestamp_seconds > threshold` để phát hiện ngay job bị trễ lịch hoặc âm thầm ngừng chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Histogram và Phân tích Phân phối Độ trễ"
+    questions:
+      - index: 0
+        question: "Histogram lưu những thống kê nào để mô tả phân phối thời lượng request?"
+        knowledge: "Cần nắm cấu trúc dữ liệu bên trong một `Histogram`: nó đếm số lượng quan sát rơi vào các khoảng giá trị định nghĩa trước (`_bucket{le=...}`), đồng thời lưu tổng số lần quan sát (`_count`) và tổng tích lũy mọi giá trị đã đo (`_sum`), cho phép dựng phân phối, tính trung bình và ước lượng phân vị (percentile) mà không phải giữ từng mẫu riêng lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt Histogram với Counter và Gauge khi cần biết bao nhiêu request nhanh hơn ngưỡng SLA ra sao?"
+        knowledge: "Cần hiểu vì sao chỉ `Histogram` trả lời được linh hoạt bài toán phân phối ngưỡng: `Counter` thuần túy chỉ đếm tổng nếu không tách cứng bucket thành nhiều nhãn/metric khác nhau, `Gauge` chỉ cho thấy mẫu cuối cùng lúc scrape; trong khi `Histogram` tự động phân loại mọi quan sát vào đúng các bucket (`le='0.2'`, `le='0.5'`...) để đếm chính xác số request nhanh hơn ngưỡng SLA bất kỳ khớp ranh giới bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn các bucket boundaries cho latency dựa trên mục tiêu trải nghiệm và phân phối quan sát được như thế nào?"
+        knowledge: "Cần thiết kế tập ranh giới bucket (bám theo thang logarit hoặc mục tiêu sản phẩm thay vì chia đều tuyến tính): bắt buộc có ranh giới trùng khít với các ngưỡng SLO quan trọng (ví dụ `100ms`, `250ms`, `500ms`, `1s`), tập trung dày hơn ở vùng phân phối chính nơi `P50`–`P99` thường rơi vào và vẫn có bucket đủ cao cho phần đuôi chậm bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi bucket quá rộng hoặc quá thưa, việc ước lượng percentile latency có thể bị ảnh hưởng ra sao?"
+        knowledge: "Cần hiểu cơ chế nội suy tuyến tính bên trong hàm `histogram_quantile()`: hệ thống giả định các mẫu phân bố đều bên trong một bucket `[b_prev, b_curr]`; nếu bucket quá rộng (ví dụ `[0.1s, 1.0s]`), sai số ước lượng `P95`/`P99` có thể lệch hàng trăm mili-giây hoặc tệ hơn khi phần đuôi tràn vào bucket `+Inf` khiến hàm kẹp sai về cận trên của bucket cuối cùng hữu hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích ý nghĩa của các chuỗi bucket, count và sum trong Histogram truyền thống như thế nào?"
+        knowledge: "Cần đọc hiểu bộ 3 chuỗi time series do Prometheus/OTel Histogram xuất ra: `metric_bucket{le='X'}` là các Counter cộng dồn đếm mọi quan sát có giá trị `<= X` (bao gồm luôn `{le='+Inf'}`); `metric_count` là tổng số quan sát (giá trị bằng `{le='+Inf'}`); còn `metric_sum` là Counter tích lũy tổng thời lượng (hoặc kích thước) của toàn bộ các quan sát đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra đặc điểm cộng dồn của các bucket Histogram truyền thống khi đọc dữ liệu như thế nào?"
+        knowledge: "Cần xác minh tính chất cumulative (cộng dồn không giảm) theo chiều tăng của ngưỡng `le`: số đếm trong bucket `le='0.5'` luôn phải lớn hơn hoặc bằng bucket `le='0.1'` và cuối cùng `le='+Inf'` luôn phải bằng `_count` (tránh lỗi hiểu nhầm mỗi bucket chỉ chứa riêng các phần tử trong đoạn `[b_prev, b_curr]` hoặc cấu hình exporter xuất non-cumulative nhầm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tính số request nằm trong một khoảng latency từ các bucket cộng dồn ra sao?"
+        knowledge: "Cần áp dụng phép trừ giữa hai bucket cộng dồn kế tiếp (hoặc trên tốc độ `increase`/`rate` của chúng): số request có latency nằm trong khoảng `(A, B]` bằng `increase(metric_bucket{le='B'}[window]) - increase(metric_bucket{le='A'}[window])`, và số request chậm hơn ngưỡng SLA `T` bằng `increase(metric_bucket{le='+Inf'}[window]) - increase(metric_bucket{le='T'}[window])`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tính tốc độ request và thời gian xử lý trung bình từ dữ liệu count và sum của Histogram như thế nào?"
+        knowledge: "Cần vận dụng cặp Counter `_count` và `_sum` trong cùng cửa sổ thời gian: tốc độ request (throughput) là `sum(rate(metric_count[5m]))`; còn thời gian xử lý trung bình trong cửa sổ đó là `sum(rate(metric_sum[5m])) / sum(rate(metric_count[5m]))` (cần lưu ý trung bình dễ bị làm mờ bởi phân phối lệch đuôi dài so với `P95`/`P99`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định ảnh hưởng của cấu hình bucket đến độ chính xác percentile ước lượng từ Histogram bằng cách nào?"
+        knowledge: "Cần đối chiếu độ phân giải khoảng bucket tại vùng giá trị của `P95`/`P99` với dữ liệu thô thực tế (ví dụ từ traces hoặc staging benchmark): độ bất định tối đa của ước lượng bằng chính bề rộng bucket chứa phân vị đó (`b_i - b_{i-1}`), nếu phân vị rơi vào bucket cuối `+Inf` thì không thể nội suy chính xác mà chỉ biết giá trị vượt quá bucket hữu hạn lớn nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn P50, P95 hoặc P99 để đánh giá trải nghiệm của nhóm request chậm theo mục tiêu nào?"
+        knowledge: "Cần hiểu ý nghĩa từng mốc phân vị theo quy mô và bản chất trải nghiệm: `P50` (trung vị) phản ánh tốc độ điển hình cho phần đông người dùng; `P95` nắm bắt suy giảm bắt đầu ảnh hưởng rõ tới một nhóm đáng kể người dùng (1/20 request); còn `P99` (tail latency) tối quan trọng ở hệ thống có tỷ lệ fan-out cao (nơi một trang web gọi 20 API thì xác suất dính ít nhất 1 lệnh chậm bậc P99 rất lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ mô tả cách ước lượng P95 latency khi tổng hợp nhiều instance bằng các bucket tương thích như thế nào?"
+        knowledge: "Cần nắm ưu điểm cộng hợp (aggregatable) của `Histogram` có cùng định nghĩa bucket: dùng `sum by (le, service) (rate(http_request_duration_seconds_bucket[5m]))` để cộng tần suất từng bucket xuyên suốt toàn bộ các Pod/instance (bảo toàn nhãn `le`), sau đó truyền kết quả vào `histogram_quantile(0.95, ...)` để ước lượng chính xác `P95` toàn dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân tích vì sao lấy trung bình P95 của các replica thường không cho P95 của toàn dịch vụ ra sao?"
+        knowledge: "Cần hiểu sai lầm thống kê kinh điển (không thể tính trung bình của phân vị): các replica có thể nhận lượng request không đồng đều hoặc độ trễ phân bố lệch nhau — một replica nhận ít traffic nhưng chậm nặng sẽ kéo tụt trung bình dù chiếm chưa tới 1% tổng request, hoặc ngược lại; toán học bắt buộc phải gộp phân phối thô (cộng các bucket) trước rồi mới tìm phân vị thứ 95."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá sự đánh đổi giữa số lượng bucket, chi phí time series và độ chính xác thống kê như thế nào?"
+        knowledge: "Cần tính toán trực tiếp hệ số nhân của `Histogram` truyền thống lên TSDB: mỗi tổ hợp label tạo ra `(N_buckets + 3)` time series (`N` bucket + `+Inf` + `_count` + `_sum`); nếu nhân với số endpoint/status lớn, việc thêm 20–30 bucket sẽ làm phình mạnh RAM và chi phí lưu trữ, do đó cần giữ số bucket tối ưu (thường 8–15 bucket chọn lọc tốt) và kiểm soát chặt số chiều label."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt Histogram latency và Histogram kích thước payload theo đơn vị và cách chọn bucket ra sao?"
+        knowledge: "Cần chọn đơn vị cơ sở và thang bucket phù hợp cho từng đại lượng vật lý: latency đo bằng `seconds` (hoặc đồng nhất `ms`) với thang từ vài ms tới hàng chục giây (`0.005`, `0.01`, `0.025`... `10`); còn payload size đo bằng `bytes` với các mốc lũy thừa của 2 hoặc thập phân phù hợp kích thước MTU/chunk/giới hạn request (`1024`, `16384`, `65536`, `1048576`...)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế Histogram cho thời gian thực thi truy vấn database với những nhãn nào để tránh cardinality quá cao?"
+        knowledge: "Cần giữ tập nhãn đóng ở mức thấp để tránh nhân bản hàng nghìn time series cho mỗi bucket: dùng các nhãn ngữ nghĩa khái quát như `db.system` (`postgres`), `db.operation` (`SELECT`/`INSERT`), `query_name`/`repository_method` (tên định danh cố định, tối đa vài chục loại) và `outcome`; tuyệt đối không gắn câu SQL thô có tham số, `record_id` hay `trace_id` làm label."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ giải thích khi nào một Histogram phù hợp hơn một Gauge lưu thời gian xử lý request gần nhất?"
+        knowledge: "Cần phân tích hạn chế của `Gauge` lưu latency: một `Gauge` chỉ giữ lại giá trị của đúng request cuối cùng trước thời điểm scrape (bỏ sót hoàn toàn hàng nghìn request nhanh/chậm xen giữa hai kỳ scrape và không thể gộp các replica thành P95/P99); `Histogram` ghi nhận toàn bộ phân phối của mọi request xảy ra giữa hai lần scrape nên luôn phản ánh đúng thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ lựa chọn biểu đồ heatmap hoặc percentile line để trực quan hóa Histogram trong điều kiện nào?"
+        knowledge: "Cần chọn đúng loại đồ thị theo mục tiêu phân tích phân phối: dùng **percentile line** (`P50`, `P95`, `P99`) trên các dashboard tổng quan/SLO để theo dõi xu hướng nhanh gọn và đối chiếu ngưỡng; dùng **heatmap** khi phân phối có nhiều đỉnh (bimodal — ví dụ cache hit trả 2ms còn cache miss trả 300ms) hoặc khi bucket nhảy bậc mà đường percentile line không lột tả hết được mật độ phân bố theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ phân biệt Histogram buckets dạng cổ điển và các cách biểu diễn histogram mới theo điều kiện hỗ trợ của hệ thống như thế nào?"
+        knowledge: "Cần phân biệt Classic Histogram (tạo hàng chục chuỗi `_bucket{le=...}` tĩnh định nghĩa sẵn tại ứng dụng) với Native/Exponential Histogram (như Prometheus Native Histograms hay OpenTelemetry Exponential Histogram tự chia bucket logarit động với độ phân giải cao trong một chuỗi duy nhất): chỉ sử dụng Native Histogram khi cả SDK, collector (OTel/Prometheus remote write) và backend truy vấn/Grafana đều hỗ trợ đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ kiểm tra độ ổn định của Histogram khi một phiên bản ứng dụng thay đổi ranh giới bucket trong lúc rollout ra sao?"
+        knowledge: "Cần nhận diện lỗi toán học xảy ra khi trộn lẫn hai tập `le` khác nhau trong thời gian rolling update (canary và baseline cùng tồn tại): khi `sum by (le)` gom dữ liệu từ Pod cũ và Pod mới có ranh giới bucket lệch nhau, kết quả phân phối bị méo hoặc giảm bất thường làm `histogram_quantile` tính sai; cần tách theo `version` khi kiểm chứng hoặc triển khai qua Native Histogram / quy trình cập nhật dashboard đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Summary và So sánh với Histogram"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Summary dùng để ghi nhận phân phối quan sát và những thông tin có thể được xuất ra như thế nào?"
+        knowledge: "Cần nắm cấu trúc đầu ra của một `Summary`: bên cạnh `_count` (tổng số lần quan sát) và `_sum` (tổng giá trị tích lũy tương tự Histogram), Summary tính sẵn các phân vị (`quantile='0.5'`, `'0.95'`, `'0.99'`) trên một cửa sổ trượt thời gian trực tiếp bên trong tiến trình ứng dụng trước khi xuất ra endpoint metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt cách Summary và Histogram tính hoặc ước lượng quantile như thế nào?"
+        knowledge: "Cần phân tách rõ vị trí và thuật toán tính: **Summary** tính trực tiếp phân vị trên phía client (ứng dụng dùng thuật toán streaming như CKMS hoặc P-Square trên cửa sổ trượt); trong khi **Histogram** chỉ đếm tần suất vào các bucket tĩnh ở ứng dụng, còn việc ước lượng phân vị (`histogram_quantile`) được thực hiện phía server lúc truy vấn bằng nội suy tuyến tính trên các bucket đã tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá ưu điểm của Summary khi cần quantile tại từng instance và giới hạn khi tổng hợp nhiều instance ra sao?"
+        knowledge: "Cần cân nhắc hai mặt của `Summary`: ưu điểm là cho độ chính xác quantile cao ngay trên từng instance đơn lẻ mà không cần đoán trước ranh giới bucket (hữu ích khi phạm vi giá trị chưa biết trước); nhược điểm chí mạng trong kiến trúc microservice/Kubernetes là **không thể cộng hợp (non-aggregatable)** qua nhiều Pod/instance hay tái tính cho khoảng thời gian tùy ý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao không thể cộng hoặc lấy trung bình trực tiếp quantile của Summary để suy ra quantile toàn cụm?"
+        knowledge: "Cần chứng minh bằng toán học phân phối: phân vị không phải toán tử tuyến tính (không thể cộng như tổng hay đếm); ví dụ 9 replica nhận ít request với `P95 = 10ms` còn 1 replica nhận 90% traffic với `P95 = 500ms` — nếu lấy `avg(P95)` sẽ ra `59ms`, sai lệch hoàn toàn so với P95 thực tế toàn cụm (~480ms), và thậm chí hai cụm bằng tải có hình dạng phân phối khác nhau vẫn không cho phép lấy trung bình quantile."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn Summary hay Histogram cho latency của API khi cần dashboard toàn hệ thống như thế nào?"
+        knowledge: "Cần chọn **Histogram** (hoặc Native Histogram) cho mọi hệ thống đa replica cần tổng hợp toàn dịch vụ, phân tách/gom lại theo nhãn (`service`, `route`, `zone`) và tính tỷ lệ request dưới ngưỡng SLO; Summary chỉ nên dùng cho bài toán kiểm soát đơn nút (single-instance) không cần tổng hợp hoặc khi chi phí/biên độ chưa biết làm bucket tĩnh bất khả thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích ảnh hưởng của cửa sổ quan sát Summary đến khả năng so sánh với metric rate trong dashboard ra sao?"
+        knowledge: "Cần nhận diện sự lệch pha thời gian của hai cửa sổ: các quantile trong Summary được tính nội bộ theo một cửa sổ trượt cố định cứng trong code (ví dụ `maxAge = 10m` với các ring buffer con); nếu trên Grafana người dùng xem `rate(requests[1m])` trong lúc Summary vẫn kéo dài cửa sổ trượt 10 phút cũ bên trong, biểu đồ độ trễ sẽ phản ứng chậm và lệch nhịp so với đột biến traffic 1 phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chọn cách dùng count và sum do Summary xuất ra để tính thời lượng trung bình theo cửa sổ như thế nào?"
+        knowledge: "Cần tận dụng điểm cộng hợp duy nhất của `Summary`: mặc dù các chuỗi `quantile` không thể cộng hay lấy trung bình qua nhiều instance, nhưng `_count` và `_sum` bản chất là các `Counter` chuẩn; do đó vẫn tính được chính xác độ trễ trung bình toàn dịch vụ trong cửa sổ `[5m]` bằng `sum(rate(summary_sum[5m])) / sum(rate(summary_count[5m]))`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác minh hành vi của Summary khi số quan sát quá ít để quantile ổn định ra sao?"
+        knowledge: "Cần hiểu độ nhạy mẫu nhỏ và hành vi mặc định của từng thư viện (Micrometer/Prometheus client): khi chỉ có vài request trong cửa sổ `maxAge` (hoặc lưu lượng = 0 khiến ring buffer xoay trống), giá trị quantile của Summary có thể nhảy vọt tới giá trị cực đại của 1–2 mẫu lẻ hoặc trả về `NaN`/`0`; cần đối chiếu kèm `rate(_count[5m])` để không báo động giả lúc ít traffic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ cân nhắc chi phí tính toán phía ứng dụng của Summary so với nhu cầu phân tích tập trung như thế nào?"
+        knowledge: "Cần so sánh chi phí trên ứng dụng với chi phí trên TSDB: Histogram chỉ thực hiện thao tác tăng Counter nguyên tử cực nhẹ phía ứng dụng (O(1) hoặc O(log B)) và đẩy nhiều chuỗi bucket lên TSDB; ngược lại Summary tốn ít time series hơn nếu chỉ lấy 2–3 quantile nhưng lại ngốn CPU + cấp phát bộ nhớ trên chính ứng dụng để duy trì cấu trúc streaming quantile (và không hỗ trợ truy vấn lại theo nhãn tùy biến trên server)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Mô hình Time Series, Labels và Quản lý Cardinality"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích time series được nhận diện bởi metric name và tập labels theo cách nào?"
+        knowledge: "Cần hiểu mô hình định danh đa chiều trong TSDB: mỗi chuỗi thời gian (`time series`) tương ứng duy nhất với bộ `(metric_name, sorted label key=value pairs)`; thêm, bớt hoặc thay đổi giá trị của bất kỳ label nào cũng tạo ra một series mới tách biệt hoàn toàn với series cũ trên mặt lưu trữ và truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt timestamp của sample với thời gian diễn ra sự kiện nghiệp vụ khi dữ liệu được scrape muộn ra sao?"
+        knowledge: "Cần nắm cơ chế gắn nhãn thời gian của mô hình scrape (pull): mẫu dữ liệu trong TSDB mang `timestamp` là thời điểm scraper thu thập thành công (hoặc thời điểm batch/push nhận được), không phải thời điểm chính xác mili-giây mà một request hay sự kiện nghiệp vụ diễn ra giữa hai kỳ scrape — do đó metrics phản ánh mật độ tích lũy trong kỳ thu thập chứ không thay thế timestamp sự kiện trong log/trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế một time series có nhãn service, environment và method để so sánh nhiều API như thế nào?"
+        knowledge: "Cần thiết kế tập nhãn có tính phân cấp hợp lý và giá trị đóng: kết hợp resource labels (`service`, `environment`) với request dimensions (`method`, `route_template`, `status_class`) để vừa có thể cắt lớp so sánh từng endpoint (`sum by (service, route)`) vừa gộp ngang theo môi trường mà không làm phình bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt label mang thuộc tính ổn định với giá trị thay đổi gần như mỗi request ra sao?"
+        knowledge: "Cần phân tách hai loại chiều dữ liệu theo giới hạn miền giá trị (`bounded` vs `unbounded`): nhãn hợp lệ cho metric phải có tập giá trị hữu hạn, ổn định và tái sử dụng cao (như `method`, `status`, `region`, `tier`); ngược lại các giá trị sinh mới liên tục hoặc gần như duy nhất theo từng request (`UUID`, timestamp, IP ngẫu nhiên, query string) tuyệt đối không được phép làm metric label."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn nhãn route template thay cho URL đầy đủ để theo dõi HTTP latency như thế nào?"
+        knowledge: "Cần hiểu lý do chuẩn hóa đường dẫn URL tại tầng web framework: nếu ghi URL thô (`/orders/98412/items/7` hoặc kèm query string), mỗi ID khách hàng/đơn hàng sinh ra một time series mới làm nổ TSDB; thay vào đó phải gắn `route_template` (`/orders/{orderId}/items/{itemId}`) từ router (và gom nhóm các URL 404 không khớp route vào một giá trị chung như `UNKNOWN`/`NOT_FOUND`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao user ID, session ID và trace ID thường không phù hợp làm metric labels?"
+        knowledge: "Cần chỉ ra tác hại kép của các định danh cá thể (`user_id`, `session_id`, `trace_id`, email): chúng có lực lượng phần tử (cardinality) lên tới hàng triệu giá trị mới liên tục không hội tụ, tạo hàng triệu time series chỉ chứa 1–2 sample rồi thành rác (high churn), làm tràn RAM chỉ mục ngược (inverted index) của TSDB; nhu cầu truy vết theo ID cá thể thuộc về `logs`, `traces` và `Exemplars`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định cardinality của một metric khi mỗi nhãn có nhiều giá trị và nhiều nhãn kết hợp như thế nào?"
+        knowledge: "Cần tính toán theo quy tắc tích Đề-các (Cartesian product): tổng số time series tối đa của một metric không phải là phép cộng, mà là **tích số lượng giá trị** của từng label nhân với nhau (và nếu là Histogram truyền thống thì nhân thêm `số bucket + 3`), nhân tiếp với số Pod/instance xuất hiện trong vòng đời của metric đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ dự báo số time series nếu một metric được gắn nhãn service, region, status và endpoint ra sao?"
+        knowledge: "Cần thực hiện bài toán ước lượng dung lượng trước khi triển khai: lấy `số service/instance × số region × số mã status hợp lệ × số route endpoint` (và nhân số bucket nếu là Histogram), cộng thêm hệ số Pod churn khi rollout/autoscale trong cửa sổ lưu giữ head block để ước tính số `active time series` và RAM TSDB cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra sự khác nhau giữa số label values riêng lẻ và số tổ hợp label thực sự tồn tại như thế nào?"
+        knowledge: "Cần phân biệt giới hạn lý thuyết (tích cực đại của tất cả các chiều) với độ thưa thực tế (`sparse combinations`): ví dụ một hệ thống có 50 endpoint và 10 mã lỗi nhưng không phải endpoint nào cũng trả về cả 10 mã lỗi hoặc chạy trên mọi Pod; trong thực hành cần kiểm tra trực tiếp thống kê TSDB (như Prometheus `/api/v1/status/tsdb` `seriesCountByMetricName` và `labelValueCountByLabelName`) để đo số series thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân tích tác động của một nhãn có cardinality cao lên RAM, CPU, storage và tốc độ truy vấn ra sao?"
+        knowledge: "Cần nắm cơ chế quá tải của TSDB khi gặp cardinality explosion: mỗi active series chiếm vài KB bộ nhớ trong Head block và bảng băm chỉ mục ngược; khi series tăng đột biến lên hàng triệu, scraper/Prometheus tốn vọt RAM dẫn tới OOMKill, ghi đĩa WAL/chunk chậm, compactor quá tải CPU và truy vấn regex/aggregation quét quá nhiều series khiến query timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt labels gắn tại instrumentation với resource attributes do môi trường chạy cung cấp như thế nào?"
+        knowledge: "Cần phân tách trách nhiệm gắn nhãn giữa code ứng dụng và hạ tầng thu thập: code ứng dụng chỉ nên gắn các thuộc tính ngữ nghĩa nội tại của phép đo (`method`, `route`, `status`, `outcome`); còn các thông tin hạ tầng (`cluster`, `namespace`, `pod`, `node`, `region`, `instance`) do service discovery của Prometheus (`relabel_configs`) hoặc OpenTelemetry Collector Resource Detector tự động bổ sung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xây dựng quy ước tên metric và label sao cho nhiều nhóm ứng dụng có thể dùng thống nhất như thế nào?"
+        knowledge: "Cần thiết lập bộ chuẩn đặt tên tập trung (như Prometheus Best Practices / OpenTelemetry Semantic Conventions): tên metric dùng `snake_case` theo mẫu `<domain>_<subject>_<unit>[_total]` (hậu tố `_total` cho Counter, đơn vị cơ sở rõ ràng ở cuối), tên label thống nhất toàn công ty (ví dụ `http_request_method`, `http_response_status_code`, `service_name`) và kiểm duyệt qua lint/CI khi thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xử lý thay đổi tên label hoặc tên metric mà không làm dashboard và alerting đứt dữ liệu như thế nào?"
+        knowledge: "Cần áp dụng chiến lược chuyển tiếp có tính tương thích ngược (graceful migration): viết recording rules (hoặc relabeling tại collector) tổng hợp đồng thời cả tên cũ và tên mới, hoặc xuất song song (dual-emit) ở mức độ cho phép trong một chu kỳ chuyển giao; cập nhật dần toàn bộ dashboard và alert rules trước khi ngừng phát hoặc ngừng giữ metric/label cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ đánh giá khi nào cần bổ sung nhãn tenant và làm sao hạn chế nguy cơ lộ thông tin hoặc bùng nổ cardinality?"
+        knowledge: "Cần cân nhắc kỹ theo mô hình khách hàng: chỉ gắn `tenant_id`/`plan_tier` làm label khi số lượng tenant cố định nhỏ (hệ thống B2B vài chục đến vài trăm khách hàng) và cần theo dõi SLA/noisy neighbor từng tenant; nếu có hàng trăm nghìn người dùng, gom theo `tenant_tier` (free/pro/enterprise) hoặc `top_tenants` còn phần còn lại gộp vào `other`, dùng mã định danh nội bộ không chứa tên công ty/PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ chọn các nhãn cần giữ lại hoặc loại bỏ trước khi đưa metric vào hệ thống lưu trữ như thế nào?"
+        knowledge: "Cần áp dụng `metric_relabel_configs` ở Prometheus/OTel Collector tại tầng ingest như van an toàn bảo vệ TSDB: dùng `labelkeep`/`labeldrop` hoặc `drop` series đối với các nhãn thừa độ phân giải quá cao (như `pod_ip` nếu đã có `pod`, hoặc các nhãn debug chi tiết không dùng tới trên dashboard/alert), và đặt giới hạn `sample_limit`/`series_limit` cho từng scrape target."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ giải thích vì sao metrics không phù hợp làm nguồn lưu chi tiết từng request để điều tra một người dùng cụ thể?"
+        knowledge: "Cần nắm giới hạn thiết kế của dữ liệu tổng hợp (pre-aggregated numeric series): metrics đánh đổi chi tiết cá thể để đạt tốc độ và chi phí lưu trữ thấp — nó chỉ biết 'có 12 lỗi 500 trên `/checkout` trong phút qua' chứ không chứa payload, tham số, hay danh tính người dùng bị lỗi, nên không thể dùng thay cho trace hoặc log khi truy vết một phiên giao dịch cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ liên kết metrics với logs và traces bằng những chiều tổng hợp nào mà không lưu trace ID trên time series?"
+        knowledge: "Cần kết hợp hai cơ chế tương quan chuẩn mà không làm tăng cardinality TSDB: 1) Dùng các nhãn ngữ nghĩa chia sẻ chung có cardinality thấp (`service.name`, `deployment.environment`, `k8s.pod.name`, `http.route`, `status_code`) kèm đồng bộ cửa sổ thời gian để chuyển từ biểu đồ sang log/trace; 2) Kích hoạt **Exemplars** để đính kèm một `trace_id` mẫu vào các điểm cập nhật của Histogram/Counter mà không tạo time series mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xác định điều kiện nào khiến một metric bị chia thành nhiều time series ngoài ý muốn sau khi deploy ra sao?"
+        knowledge: "Cần kiểm tra những thay đổi cấu hình âm thầm làm vỡ chuỗi liên tục sau khi rollout: đổi giá trị `instance`/`host`/`pod` hoặc thêm một label mới (như gắn thêm `app_version`/`git_sha` làm label của metric thay vì tách ra info metric), đổi tên hoặc kiểu chuẩn hóa của một giá trị label (như `GET` vs `get`, `/users/` vs `/users`), hoặc thay đổi ranh giới `le` của Histogram."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ thiết kế chiến lược ngăn tăng cardinality do error message hoặc exception text được dùng làm label như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc phân loại chuẩn hóa (bounded error taxonomy) tại code instrumentation: tuyệt đối cấm truyền `ex.getMessage()` (vốn hay chứa ID bản ghi, địa chỉ IP, câu SQL hoặc dấu thời gian động) vào label; thay vào đó ánh xạ exception sang một tập cố định các `error_code`/`error_category` hữu hạn (`DB_TIMEOUT`, `INVALID_INPUT`, `UPSTREAM_5XX`) hoặc tên lớp exception đơn giản không tham số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ kiểm tra ảnh hưởng của nhãn có giá trị thay đổi theo phiên bản deployment đối với biểu đồ dài hạn ra sao?"
+        knowledge: "Cần nhận diện vấn đề phân mảnh chuỗi thời gian khi gắn `version`/`commit_sha` trực tiếp lên các metric chính: mỗi lần deploy sẽ làm tất cả Counter cũ chấm dứt và Counter mới bắt đầu lại từ 0, làm `increase`/`rate` dài hạn khó theo dõi liên tục và nhân số series theo số lần deploy; giải pháp chuẩn là giữ `version` trên một `build_info` Gauge tách riêng (= 1) và chỉ join bằng `group_left` khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đơn vị Đo lường và Cửa sổ Thời gian"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt đơn vị seconds, milliseconds, bytes và ratio khi thiết kế tên cùng giá trị metric như thế nào?"
+        knowledge: "Cần tuân thủ chuẩn đơn vị cơ sở quốc tế (SI/base units trong Prometheus & OpenMetrics): dùng `seconds` (số thực, ví dụ `0.045`) thay cho milliseconds trong lưu trữ Prometheus để thống nhất với hàm tính `rate` trên giây; dùng `bytes` cho kích thước/bộ nhớ thay vì KB/MB hỗn độn; dùng `ratio` (từ `0.0` đến `1.0`) thay cho phần trăm `0..100` để tính toán trực tiếp không cần nhân chia `100`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn đơn vị cơ sở thống nhất cho latency và dung lượng trước khi ghi metric ra sao?"
+        knowledge: "Cần chuẩn hóa một đơn vị gốc duy nhất trên toàn hệ sinh thái giám sát (ví dụ `seconds` cho mọi Timer/Histogram thời gian và `bytes` cho bộ nhớ/dung lượng đĩa/payload — kiểm tra cách Micrometer hay OTel exporter tự động quy đổi sang seconds cho Prometheus): điều này giúp cộng trừ trực tiếp nhiều nguồn metric mà không vướng lỗi sai lệch hệ số 1000x hoặc 1024x."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phát hiện dashboard diễn giải sai do một service ghi duration bằng milliseconds còn service khác ghi seconds như thế nào?"
+        knowledge: "Cần kiểm chứng tính hợp lý về mặt vật lý của giá trị metric và tên trường: kiểm tra cấu hình đơn vị của dashboard/panel vs hậu tố tên metric (`_seconds` vs `_milliseconds`) và so sánh độ trễ metric với access log/trace thực tế — nếu access log ghi `50ms` mà biểu đồ cùng hệ thống hiện `0.05` hoặc `50s` thì chắc chắn một trong hai bên bị lệch hệ số 1000."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt số lượng tuyệt đối, rate trên giây, tỷ lệ phần trăm và ratio không có đơn vị như thế nào?"
+        knowledge: "Cần đọc đúng thứ nguyên toán học của đại lượng để chọn phép hiển thị và hàm tính: số đếm tuyệt đối có hậu tố `_total` (Counter) hoặc không đơn vị (Gauge `active_connections`); rate có thứ nguyên `s^-1` (`req/s`); `ratio` là thương số cùng đơn vị nằm trong `[0, 1]` (tối ưu cho công thức toán học và SLO); còn phần trăm (`percent`) là ratio nhân `100` dùng ở lớp trình bày biểu đồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn quy tắc đặt hậu tố đơn vị trong metric name để người truy vấn không phải suy đoán ra sao?"
+        knowledge: "Cần áp dụng quy chuẩn hậu tố đơn vị tường minh ở cuối tên metric (theo Prometheus Naming Best Practices): `_seconds` cho thời gian, `_bytes` cho dung lượng, `_ratio` cho tỷ lệ `0..1`, `_total` ở tận cùng cho mọi Counter (ví dụ `request_duration_seconds`, `memory_usage_bytes`, `http_requests_total`), tránh các tên mơ hồ như `api_latency` hay `queue_size` không rõ số lượng hay byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Vì sao không thể cộng trực tiếp Gauge biểu diễn phần trăm CPU của nhiều máy, và bạn sẽ tổng hợp tín hiệu đó ra sao?"
+        knowledge: "Cần hiểu bản chất phần trăm đã chia cho dung lượng riêng của từng máy: cộng trực tiếp 4 máy đang chạy 50% thành '200% CPU' là vô nghĩa về tải tương đối nếu mỗi máy có số core khác nhau; cách tổng hợp đúng là dùng `avg()` nếu các máy đồng nhất cấu hình, hoặc tốt hơn là tính từ Counter gốc (`sum(rate(cpu_usage_seconds_total[5m])) / sum(machine_cpu_cores)`) để ra tỷ lệ dùng CPU chính xác toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định đơn vị cần thể hiện trên trục biểu đồ khi vẽ latency, throughput và dung lượng còn lại như thế nào?"
+        knowledge: "Cần cấu hình đúng unit mapping trên công cụ trực quan hóa (Grafana) tương ứng bản chất dữ liệu gốc: nếu metric gốc là `seconds`, khai báo unit trục Y là `seconds (s)` để Grafana tự hiển thị `ms`/`µs`/`s` dễ đọc; throughput (`rate`) để `req/s` hoặc `ops/s`; dung lượng còn lại (`bytes`) chọn `bytes(IEC)` (`GiB`/`MiB`) hoặc `bytes(SI)` nhất quán với cấu hình hệ điều hành/K8s."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích cửa sổ thời gian ảnh hưởng đến độ mượt và khả năng phát hiện đột biến của rate như thế nào?"
+        knowledge: "Cần nắm sự đánh đổi giữa độ nhạy và độ ổn định của `rate(metric[window])`: cửa sổ ngắn (`[1m]`) phát hiện rất nhanh các đợt tăng đột biến hoặc sụp đổ tức thì nhưng đường đồ thị rất nhiễu (nhảy răng cưa nếu ít sample); cửa sổ dài (`[15m]`, `[1h]`) làm trơn nhiễu tốt nhưng làm chậm thời gian phát hiện (detection lag) và san phẳng làm mờ đỉnh spike ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ so sánh cửa sổ một phút và một giờ khi tính error rate cho dịch vụ có traffic thay đổi mạnh ra sao?"
+        knowledge: "Cần xem xét hành vi thống kê của hai cửa sổ dưới lưu lượng biến động: ở cửa sổ `1m`, khi traffic thấp vào ban đêm chỉ 1–2 lỗi lẻ tẻ cũng đẩy error rate vọt lên 20–50% gây báo động giả, nhưng lại phản ứng tức thì với sự cố lớn ban ngày; ở cửa sổ `1h`, nhiễu lúc thấp điểm được san phẳng nhưng một sự cố mới bùng phát sẽ mất nhiều phút mới kéo error rate 1h vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt khoảng lấy mẫu, khoảng scrape, khoảng tính toán và độ phân giải biểu đồ như thế nào?"
+        knowledge: "Cần tách rõ 4 thông số thời gian khác nhau trong chuỗi metric: (1) khoảng scrape (`scrape_interval` — tần suất thu thập sample thô từ target, ví dụ 15s); (2) khoảng đánh giá rule (`evaluation_interval` — tần suất tính alert/recording rule); (3) cửa sổ tính hàm range vector (`[5m]` trong `rate(...[5m])` — số dữ liệu đầu vào để tính mỗi điểm); và (4) độ phân giải bước vẽ biểu đồ (`step` trong `query_range`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chọn khoảng scrape theo độ biến động tín hiệu, chi phí thu thập và yêu cầu phát hiện sự cố như thế nào?"
+        knowledge: "Cần cân bằng giữa độ chi tiết, chi phí TSDB và thời gian phản ứng (MTTD): các tín hiệu biến động nhanh của API trực tuyến thường dùng `scrape_interval` `15s–30s` (giúp phát hiện sự cố trong 1–2 phút qua cửa sổ `[1m]`/`[2m]` có đủ >=4 sample); các hệ thống ít biến động hoặc chi phí cao (batch, hạ tầng dung lượng đĩa) có thể dùng `60s`; tránh scrape quá dày (`1s`) trừ nhu cầu micro-benchmark đặc thù."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá tác động của downsampling lên khả năng nhìn thấy spike ngắn trong dữ liệu metrics cũ ra sao?"
+        knowledge: "Cần hiểu cơ chế nén dữ liệu dài hạn (downsampling từ độ phân giải 15s thành 5m hoặc 1h để tiết kiệm lưu trữ): phép lấy trung bình (`avg`) khi downsample sẽ san bằng hoàn toàn các đỉnh tăng vọt kéo dài vài chục giây xảy ra hàng tháng trước; để giữ nhận diện cực trị khi downsample, hệ thống cần lưu thêm chuỗi `max` và `min` bên cạnh `avg`/`count` của từng khối tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích vì sao không nên so sánh một rate theo giây với một Counter tích lũy trên cùng thang giá trị?"
+        knowledge: "Cần chỉ ra sai lầm về thứ nguyên và quy mô giá trị: Counter tích lũy (`10^7` requests từ lúc khởi động) có đơn vị là số đếm không thứ nguyên và liên tục tăng theo thời gian sống; còn `rate` (`50 req/s`) có đơn vị là sự kiện/giây và dao động quanh mức tải hiện tại — đặt chung một trục Y sẽ ép phẳng hoàn toàn đường `rate` xuống đáy sát `0` và dễ dẫn đến so sánh ngưỡng sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ chọn khoảng thời gian hiển thị dashboard khi điều tra sự cố vừa xảy ra so với xu hướng năng lực nhiều tháng ra sao?"
+        knowledge: "Cần chọn `time range` và `step` khớp với mục đích phân tích: khi điều tra sự cố cấp tính (live incident), thu hẹp khung nhìn về 15m–3h kèm `rate` cửa sổ nhỏ (`$__rate_interval` / `[1m]`–`[5m]`) để giữ nguyên độ sắc nét của đỉnh nghẽn/reset; khi lập kế hoạch năng lực (capacity planning) nhiều tháng, mở rộng khung nhìn 30–90 ngày với dữ liệu tổng hợp hoặc cửa sổ dài để thấy rõ tăng trưởng nền và tính mùa vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt metric tính từ một điểm đo tức thời với metric tổng hợp từ nhiều quan sát trong cửa sổ ra sao?"
+        knowledge: "Cần phân tách hai kiểu truy vấn cơ bản: phép đo tức thời (`instant vector` như Gauge hiện tại) phản ánh ảnh chụp đúng một thời điểm (nhạy với dao động ngẫu nhiên giữa các lần scrape); trong khi phép tổng hợp trong cửa sổ (`range vector` với `rate()`, `avg_over_time()`, `max_over_time()`) tích hợp nhiều sample liên tiếp trên đoạn `[t - W, t]`, giảm nhiễu ngẫu nhiên nhưng mang tính trễ pha một phần của cửa sổ `W`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Instrument Ứng dụng và Kiểm soát Tác động Đo lường"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế điểm instrumentation cho một HTTP server để đo tổng số request, lỗi và latency như thế nào?"
+        knowledge: "Cần đặt điểm đo tại lớp middleware/Filter ngoài cùng bao trùm toàn bộ vòng đời request (kể cả request bị từ chối sớm hoặc ném exception): ghi nhận `Gauge` số request đang chạy (`in_flight`), dùng một `Timer`/`Histogram` (vốn tự xuất kèm `_count` làm tổng số request và `_bucket`/`_sum` cho latency) gắn nhãn chuẩn `method`, `route_template`, `status` tại khối `finally` khi response hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn nơi tăng Counter trong luồng xử lý để phản ánh chính xác kết quả cuối của request ra sao?"
+        knowledge: "Cần đặt thao tác tăng `Counter` (hoặc `Timer.record`) tại điểm hội tụ cuối cùng của luồng xử lý (khối `finally` của interceptor/filter hoặc callback hoàn tất trong reactive/async sau khi status code và exception đã được ánh xạ dứt điểm): tránh ghi sớm trước khi `@ControllerAdvice` xử lý exception khiến mã `status` thực tế trả về `500`/`400` bị ghi nhầm thành `200`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ ghi nhận duration bằng đồng hồ đo phù hợp để hạn chế sai số do đồng hồ hệ thống bị chỉnh như thế nào?"
+        knowledge: "Cần phân biệt wall-clock (`System.currentTimeMillis()`, vốn bị nhảy tới/lui khi NTP đồng bộ hoặc chỉnh giờ gây ra duration âm hoặc vọt bất thường) với monotonic clock (`System.nanoTime()` trong Java / `Timer.Sample` của Micrometer): luôn đo khoảng thời gian bằng đồng hồ đơn điệu (`nanoTime`), chỉ dùng wall-clock cho timestamp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế instrumentation cho bước gọi database để phân biệt thời gian chờ connection và thời gian thực thi query ra sao?"
+        knowledge: "Cần tách rời hai pha trong chuỗi truy cập DB: theo dõi riêng metrics của connection pool (`hikaricp_connections_acquire_seconds` cho thời gian xin kết nối, `pending`/`active`/`idle` cho độ bão hòa pool) và metrics thực thi câu lệnh SQL qua JDBC/DataSource proxy (`db_client_operation_duration_seconds` gắn nhãn `operation`, `query_name`), nhờ đó phân biệt được DB chạy query chậm với tình trạng cạn connection pool tại ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định các metric cần thiết cho một worker xử lý hàng đợi gồm backlog, throughput, retry và duration như thế nào?"
+        knowledge: "Cần bao phủ đủ cả bốn góc nhìn cho hệ thống messaging/worker: `Gauge` theo dõi `queue_backlog`/`consumer_lag` (lấy từ broker/exporter); `Counter` `messages_processed_total{outcome=success|failed|dead_letter}` cho throughput; `Counter` riêng `message_retries_total{reason}` tách riêng số lần thử lại; và `Histogram` `message_processing_duration_seconds` (nếu cần đo thêm độ trễ từ lúc publish tới lúc xử lý bằng `enqueue_to_process_seconds`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ instrument một batch job để phát hiện chạy trễ, thất bại và tiến độ xử lý theo từng giai đoạn ra sao?"
+        knowledge: "Cần kết hợp các mốc thời gian và trạng thái theo từng pha của job: `Gauge` lưu `batch_last_start_timestamp_seconds` và `batch_last_success_timestamp_seconds` để phát hiện job trễ lịch; `Counter` đếm số lần chạy (`outcome=success|failed`) và số bản ghi xử lý theo giai đoạn (`step`, `result`); `Histogram` hoặc `Gauge` lưu thời gian thực thi từng bước (`extract`, `transform`, `load`) để phát hiện giai đoạn bị chậm dần theo kích thước dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt metrics do ứng dụng tự tạo với metrics từ runtime JVM, container và node như thế nào?"
+        knowledge: "Cần nắm rõ tầng xuất dữ liệu và ý nghĩa phân tích của từng lớp: metrics ứng dụng (HTTP RED, job, cache hit/miss, business events) phản ánh hành vi code và nghiệp vụ; metrics JVM (`jvm_gc_pause_seconds`, `jvm_memory_used_bytes`, `jvm_threads_states`) phản ánh sức khỏe runtime bên trong process; metrics container/cgroup (`container_cpu_cfs_throttled_seconds`, `container_memory_working_set_bytes`) và node (`node_cpu`, `node_disk`) phản ánh giới hạn hạ tầng chạy tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tránh ghi trùng cùng một request vào metrics ở API gateway và backend khi tính SLI người dùng như thế nào?"
+        knowledge: "Cần chọn đúng ranh giới đo (measurement point) khi tính SLI và tách biệt tên/nguồn metric: SLI hướng tới trải nghiệm người dùng nên ưu tiên đo ở điểm gần người dùng nhất (API Gateway/Load Balancer nếu có thể bao trùm cả lỗi 502/504/429 trước khi vào backend), không bao giờ cộng tổng metric của cả Gateway lẫn Backend thành một mẫu số chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định chỗ nào cần instrument ở tầng thư viện và chỗ nào cần instrument theo nghiệp vụ để tránh đo lặp ra sao?"
+        knowledge: "Cần tận dụng khả năng auto-instrumentation sẵn có của framework cho các giao thức kỹ thuật (HTTP server/client, JDBC, Redis, Kafka consumer) và chỉ viết instrumentation thủ công ở tầng nghiệp vụ/domain cho các sự kiện đặc thù không có sẵn ở lớp hạ tầng (ví dụ tỷ lệ phê duyệt thanh toán, lý do từ chối rule nghiệp vụ, thời gian một quy trình nhiều bước)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá ảnh hưởng của việc tạo labels từ tham số động của method lên số time series như thế nào?"
+        knowledge: "Cần nhận diện ngay rủi ro rò rỉ cardinality nếu dùng AOP/annotation tự động trích xuất giá trị tham số hàm (`userId`, `orderCode`, `searchQuery`, danh sách tham số biến thiên) gắn thẳng vào metric tag: mỗi giá trị tham số mới làm registry trong RAM của chính ứng dụng giữ một Meter/Counter mới vĩnh viễn không bao giờ giải phóng (gây memory leak OOM trên app lẫn bùng nổ TSDB)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm soát các phép đo âm, không hợp lệ hoặc vượt miền giá trị khi instrument duration và kích thước payload như thế nào?"
+        knowledge: "Cần đặt lớp kiểm tra tính hợp lệ (sanity guard) trước khi đẩy mẫu vào registry: dùng đồng hồ đơn điệu (`nanoTime`) để tránh duration âm; từ chối hoặc kẹp/cảnh báo nếu đọc `bytes = -1` (unknown `Content-Length`) hoặc `NaN`/`Infinity` thay vì ghi vào Histogram/Summary làm hỏng toàn bộ `_sum` và tính trung bình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế metric cho xử lý retry để tách lần thử kỹ thuật khỏi một giao dịch nghiệp vụ duy nhất như thế nào?"
+        knowledge: "Cần thiết lập hai cấp quan sát tách biệt: cấp độ logical operation (`payment_requests_total{outcome}`, `payment_duration_seconds`) đo toàn bộ một yêu cầu nghiệp vụ kể từ khi bắt đầu tới kết quả cuối cùng sau mọi lần thử; còn cấp độ physical attempt (`payment_gateway_attempts_total{attempt_number,outcome}`) đo riêng từng lần gửi ra mạng để bóc tách hiệu quả retry và tránh khuếch đại số lượng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt metric xử lý thành công với metric gửi response thành công trong trường hợp client ngắt kết nối ra sao?"
+        knowledge: "Cần hiểu sự khác biệt tại bước flush dữ liệu qua socket: logic nghiệp vụ bên trong server có thể chạy xong và ghi `200`, nhưng lúc ghi response body thì client đã đóng kết nối (`ClientAbortException`/`Broken pipe`); filter instrumentation phải bắt tín hiệu đóng kết nối sớm/I/O error để gắn nhãn trạng thái riêng (như `status='499'` hoặc `outcome='CLIENT_ABORT'`), giúp không đánh đồng với lỗi `500` server hay thành công trọn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ viết bài kiểm thử xác minh Counter tăng đúng một lần và Gauge quay về trạng thái ban đầu sau exception như thế nào?"
+        knowledge: "Cần viết unit/integration test dùng registry in-memory (như `SimpleMeterRegistry` của Micrometer hoặc `InMemoryMetricReader` của OTel): gọi thực thi luồng bình thường và luồng ném exception (kèm mock lỗi downstream hoặc cancellation), rồi assert trực tiếp `registry.get(...).counter().count() == 1` và `gauge.value() == 0` sau khi kết thúc để chống double-counting và gauge leak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm thử Histogram có ghi nhận đúng số quan sát và ranh giới bucket bằng những ví dụ nào?"
+        knowledge: "Cần truyền các giá trị ranh giới xác định vào test với `SimpleMeterRegistry`/`CollectorRegistry`: ví dụ với cấu hình bucket `[0.1, 0.5, 1.0]`, bơm các mẫu `0.05s`, `0.1s` (kiểm tra quy tắc `<=`), `0.3s` và `2.0s`; sau đó assert `count == 4`, `sum == 2.45`, và số đếm từng bucket cộng dồn lần lượt là `[2, 3, 3, 4]` (+Inf)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Theo những tiêu chí nào bạn sẽ chọn instrumentation library hoặc framework metrics thay vì tự viết logic thu thập?"
+        knowledge: "Cần đánh giá trên 5 tiêu chí kỹ thuật: chuẩn hóa quy ước tên và tương thích đa backend (như Micrometer hoặc OpenTelemetry SDK); hỗ trợ sẵn cấu trúc dữ liệu không khóa hiệu năng cao (lock-free `LongAdder`/HdrHistogram); cơ chế giới hạn cardinality (`MeterFilter.maximumAllowableTags`); tích hợp tự động sẵn với web/DB/async thread pool; và không tự phát minh lại phép tính `Timer`/reset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ kiểm tra tác động của việc instrument quá nhiều event lên thời gian phản hồi ứng dụng và bộ nhớ ra sao?"
+        knowledge: "Cần đo đạc định lượng qua micro-benchmark (JMH) và load test đối chứng A/B (bật vs tắt instrumentation): theo dõi chi phí CPU tăng thêm, tỷ lệ cấp phát rác (GC allocation rate khi tạo tag động cho từng request), bộ nhớ Heap chiếm giữ bởi bảng ánh xạ series của `MeterRegistry` và độ trễ endpoint `/metrics` khi serialize hàng chục nghìn time series."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Thu thập Metrics, Scrape và Vòng đời Dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mô hình thu thập metrics kiểu pull và push khác nhau về cách phát hiện endpoint như thế nào?"
+        knowledge: "Cần đối chiếu hai kiến trúc thu thập: ở mô hình **pull** (Prometheus), hệ thống giám sát chủ động tìm endpoint qua Service Discovery (K8s API, DNS, Consul), kiểm soát tần suất lấy mẫu và biết ngay mục tiêu nào sập qua trạng thái `up`; ở mô hình **push** (OTLP push, StatsD), ứng dụng tự gửi dữ liệu về địa chỉ collector trung tâm (thuận lợi cho short-lived job hoặc môi trường sau NAT/firewall nhưng khó phân biệt máy tắt với máy không gửi gì)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả luồng từ ứng dụng xuất metrics đến scraper và hệ thống lưu trữ time series như thế nào?"
+        knowledge: "Cần nắm đường đi đầu-cuối của dữ liệu metric trong kiến trúc scrape: ứng dụng duy trì bộ đếm/histogram trong bộ nhớ và render ra văn bản OpenMetrics/Prometheus tại endpoint HTTP `/metrics` (ví dụ `/actuator/prometheus`); scraper định kỳ thực hiện HTTP GET theo `scrape_interval`, parse các mẫu, gắn thêm `job`/`instance`/resource labels + timestamp hiện tại của kỳ scrape, áp dụng `metric_relabel_configs` rồi ghi nén vào TSDB (WAL -> chunks)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế endpoint metrics cho ứng dụng mà không vô tình công khai dữ liệu vận hành ra Internet ra sao?"
+        knowledge: "Cần tách biệt mặt phẳng điều khiển/giám sát với lưu lượng người dùng công khai: cấu hình ứng dụng lắng nghe `/metrics` trên một cổng quản trị riêng biệt (`management.server.port` khác cổng HTTP chính), chặn route `/metrics` tại Ingress/API Gateway công cộng, và áp dụng Kubernetes `NetworkPolicy` chỉ cho phép Pod của Prometheus/OTel Collector được kết nối vào cổng quản trị đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt scrape target không truy cập được với target hoạt động nhưng không phát metric cần thiết như thế nào?"
+        knowledge: "Cần kiểm tra tuần tự metric hệ thống của Prometheus và payload `/metrics`: nếu target không kết nối/timeout/lỗi TLS/HTTP 5xx, metric `up == 0` và xem `scrape_error` trên trang `/targets`; nếu `up == 1` mà vẫn thiếu metric nghiệp vụ, nguyên nhân thường do metric chưa được kích hoạt/khởi tạo (lazy meter trước lần chạy đầu), bị drop bởi `metric_relabel_configs`, hoặc sai tên/filter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những thông số của scrape như interval và timeout phù hợp với số lượng instance và tải hệ thống ra sao?"
+        knowledge: "Cần tuân thủ ràng buộc `scrape_timeout < scrape_interval`: ví dụ với API sản xuất đặt `scrape_interval: 15s` và `scrape_timeout: 10s` (không để timeout vượt interval gây chồng chéo các vòng scrape); cân chỉnh interval theo số lượng target và số series mỗi target để giữ tỷ lệ ingest (samples/sec) trong khả năng chịu tải CPU/RAM của scraper (hoặc chia shard/Prometheus Agent khi cụm lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý trường hợp thời gian xuất metrics của ứng dụng dài hơn scrape timeout theo những hướng nào?"
+        knowledge: "Cần phân tách hai nguyên nhân làm `/metrics` phản hồi chậm: nếu do ứng dụng tính toán quá nặng bên trong Gauge callback khi được scrape (ví dụ chạy `SELECT COUNT(*)` trực tiếp lên DB), phải chuyển sang cập nhật bất đồng bộ theo nền/cache sẵn giá trị trong RAM; nếu do payload quá lớn vì hàng chục nghìn series bị phình cardinality, phải kiểm tra và cắt giảm nhãn thừa/histogram bucket thừa (bật nén gzip HTTP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Metric up của target thể hiện điều gì về lần scrape và không thể khẳng định điều gì về sức khỏe ứng dụng?"
+        knowledge: "Cần hiểu chính xác ý nghĩa của chuỗi tổng hợp `up{job, instance}` do chính scraper sinh ra: `up == 1` chỉ khẳng định được rằng lần HTTP scrape gần nhất đã kết nối thành công và nhận về bản tin metrics hợp lệ trong giới hạn `scrape_timeout`; nó **không** chứng minh được ứng dụng đang xử lý đúng nghiệp vụ, DB không chết, không bị deadlock luồng xử lý hay tỷ lệ lỗi HTTP 500 đang bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích sự khác nhau giữa dữ liệu bị thiếu, giá trị bằng không và chuỗi đã trở nên stale ra sao?"
+        knowledge: "Cần phân biệt ba trạng thái xuất hiện trong TSDB: giá trị `0` nghĩa là target vẫn chạy và đang đo thực sự ra `0` (ví dụ `errors_total` chưa có lỗi sau khởi động); `stale` xảy ra khi target biến mất khỏi service discovery hoặc ngừng xuất chuỗi đó và Prometheus đánh dấu kết thúc (staleness marker), khiến chuỗi ngừng hiển thị ngay thay vì kéo dài 5 phút qua lookback delta; còn dữ liệu bị thiếu (`no data`) xảy ra khi scrape lỗi hoặc mạng đứt giữa hai khoảng dài hơn `lookback_delta`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ nhận diện Counter reset sau restart khi kết hợp metrics với lifecycle của Pod như thế nào?"
+        knowledge: "Cần đối chiếu đồng thời các tín hiệu vòng đời tiến trình và đường `Counter`: khi Pod khởi động lại container (cùng tên Pod trên K8s nếu StatefulSet hoặc `process_start_time_seconds` nhảy mới, `kube_pod_container_status_restarts_total` tăng), giá trị thô của Counter nhảy tụt về `0`; lúc này các biểu thức chuẩn dùng `rate()`/`increase()` tự xử lý bước nhảy, còn xem Counter thô trực tiếp sẽ thấy đường răng cưa đi xuống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá ảnh hưởng của autoscaling và Pod churn đối với số time series đang hoạt động trong hệ thống như thế nào?"
+        knowledge: "Cần nhận diện hiện tượng phình `active series` tạm thời trong head block khi HPA scale liên tục hoặc CI/CD deploy nhiều lần mỗi ngày: mỗi Pod mới mang giá trị label `pod`/`instance` riêng, tạo trọn bộ time series mới trong TSDB trong khi chuỗi của Pod cũ vẫn nằm trong bộ nhớ head window (thường 2 giờ) cho tới khi bị compact; cần tránh giữ chuỗi lịch sử ở các nhãn quá vụn nếu không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế discovery targets để theo dõi Pod mới mà không giữ mãi endpoint của Pod đã bị xóa như thế nào?"
+        knowledge: "Cần cấu hình cơ chế dynamic service discovery (như Prometheus `kubernetes_sd_configs` với `role: endpoints` hoặc `pod`, hoặc Prometheus Operator `ServiceMonitor`/`PodMonitor`): cơ chế watch API Kubernetes tự động thêm target ngay khi Pod Ready và rút target ngay khi Pod Terminated/xóa, kết hợp staleness handling để chấm dứt time series cũ mà không sinh cảnh báo `TargetDown` giả cho Pod đã scale down."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định cách gắn resource labels cho metrics thu thập từ Kubernetes nhằm phân biệt cluster và namespace ra sao?"
+        knowledge: "Cần chuẩn hóa gắn nhãn bối cảnh đa cụm ngay tại tầng thu thập trung tâm: sử dụng `relabel_configs` lấy siêu dữ liệu `__meta_kubernetes_namespace`, `__meta_kubernetes_pod_name`, `__meta_kubernetes_pod_node_name` gắn thành `namespace`/`pod`/`node`, kết hợp `external_labels` (hoặc cấu hình Collector `resourcedetection` + `k8sattributes`) để thêm cố định `cluster` và `environment` trước khi remote write về kho trung tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ so sánh exporter, sidecar và thư viện instrumentation trong ứng dụng theo chi phí triển khai như thế nào?"
+        knowledge: "Cần lựa chọn đúng mô hình theo quyền kiểm soát mã nguồn: **instrumentation library** nhúng trực tiếp vào app (Micrometer/OTel) tiết kiệm tài nguyên nhất, đo được sâu bên trong logic và histogram chính xác; **sidecar** hữu ích khi cần gom/chuyển đổi giao thức cho app đóng gói sẵn trong cùng Pod nhưng tốn thêm RAM/CPU mỗi Pod; **exporter** rời phù hợp cho hạ tầng ngoài như Postgres, Redis, Nginx vốn không sửa được mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định rủi ro và giới hạn của push gateway khi dùng cho batch jobs có vòng đời ngắn ra sao?"
+        knowledge: "Cần hiểu rõ các cạm bẫy khi lạm dụng Prometheus `Pushgateway`: Pushgateway không tự động xóa dữ liệu sau khi scrape — nếu job lỗi hoặc đổi nhóm nhãn `instance`, số liệu cũ (`last_success`) vẫn nằm mãi ở trạng thái đóng băng khiến scraper tưởng job vẫn ổn (cần tự đặt `timestamp` kết thúc và xóa group hoặc dọn rác); đồng thời Pushgateway trở thành single point of failure và làm `up` chỉ phản ánh bản thân gateway chứ không phải từng job."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế chính sách xác thực, phân quyền và mã hóa khi scraper truy cập các endpoint metrics nội bộ như thế nào?"
+        knowledge: "Cần bảo vệ kênh thu thập khỏi nghe lén và giả mạo trong cụm: bật mTLS (hoặc TLS qua service mesh Linkerd/Istio) giữa scraper và target/collector; yêu cầu Bearer Token/Basic Auth từ ServiceAccount được ủy quyền cho endpoint quản trị; kết hợp RBAC hạn chế scraper chỉ được đọc đúng `/metrics` (không lộ `/heapdump`, `/env`) và dùng NetworkPolicy khóa chặt lưu lượng chiều vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Nếu quá trình thu thập metrics thất bại, dashboard và alerting có thể diễn giải nhầm trạng thái dịch vụ ra sao?"
+        knowledge: "Cần nhận diện rủi ro 'mù thông tin' (silent failure): khi scraper chết, mất mạng tới target hoặc bị rate-limit/drop tại remote-write, biểu đồ có thể xuất hiện khoảng trống (hoặc về 0 nếu dùng `or vector(0)` sai cách), khiến các alert ngưỡng lỗi (`error_rate > 1%`) không kích hoạt dù thực tế dịch vụ đang sập hoàn toàn; cần luôn có meta-monitoring giám sát `up == 0` và `absent()` cho các SLI cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ kiểm tra chênh lệch timestamp hoặc scrape lag khi một metric xuất hiện muộn trong dashboard ra sao?"
+        knowledge: "Cần truy vết độ trễ qua từng chặng trong pipeline thu thập: kiểm tra `scrape_duration_seconds` trên scraper, độ trễ hàng đợi `prometheus_remote_storage_samples_pending` / `highest_timestamp_in_seconds` khi đẩy remote-write, lệch đồng hồ NTP giữa collector và TSDB/máy xem dashboard, hoặc độ trễ tính `recording rule` (`evaluation_interval`) khiến biểu đồ trễ vài phút ở rìa phải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế quy trình kiểm tra khi cùng một target bị scrape hai lần và dữ liệu bị trùng như thế nào?"
+        knowledge: "Cần kiểm tra cấu hình discovery và cơ chế chống trùng lặp (deduplication): phát hiện trùng qua sự nhân đôi `rate` bất thường hoặc xuất hiện lỗi `duplicate sample for timestamp` / hai chuỗi giống nhau khác mỗi nhãn `job`/`prometheus_replica`; rà soát xem có hai `ServiceMonitor` hoặc cả annotation `prometheus.io/scrape` lẫn `PodMonitor` cùng khớp một Pod không, và cấu hình deduplication/HA cluster label nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tổng hợp Metrics (Aggregation) và Công thức Tính toán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt tổng hợp Counter theo instance với việc cộng các rate đã được xử lý reset như thế nào?"
+        knowledge: "Cần nắm bản chất hai bước tính trên `Counter`: tính `rate(counter[5m])` (hoặc `increase`) trên từng time series của từng instance trước giúp bộ tính xử lý riêng rẽ các lần reset hoặc Pod biến mất của chính instance đó; sau khi mọi chuỗi đã quy đổi thành tốc độ `events/sec` liên tục, mới cộng tổng `sum by (service) (...)` qua toàn bộ các instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao tính rate trước rồi mới sum theo service thường an toàn hơn cộng Counter thô rồi tính rate?"
+        knowledge: "Cần chỉ ra lỗi nghiêm trọng (trong PromQL thậm chí không hợp lệ trực tiếp) nếu `sum()` Counter thô trước khi tính `rate`: khi một trong 5 Pod bị restart về `0`, tổng chung bị tụt một đoạn bằng giá trị của đúng Pod đó — hàm `rate` nhìn vào đường tổng sẽ tưởng toàn bộ tổng chỉ giảm nhẹ hoặc hiểu nhầm cả cụm reset, cho kết quả hoàn toàn sai; `sum(rate(...))` loại bỏ triệt để lỗi này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng phép tổng hợp request rate theo service và status mà vẫn giữ nhãn cần thiết để điều tra như thế nào?"
+        knowledge: "Cần dùng phép gom nhóm bảo toàn chọn lọc (`sum by (service, status_class, route)` hoặc `without (instance, pod)`): loại bỏ các nhãn cụ thể theo từng bản thể Pod/IP để giảm nhiễu trên biểu đồ tổng quan nhưng vẫn giữ nguyên các chiều phân tích sự cố cốt lõi (`service`, `route`, `status`) để nhìn thấy ngay lỗi tập trung ở endpoint hoặc mã trạng thái nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt sum, avg, min, max và count khi áp dụng lên Gauge ở nhiều instance ra sao?"
+        knowledge: "Cần chọn toán tử tổng hợp khớp với ý nghĩa vật lý của từng `Gauge`: dùng `sum` cho đại lượng cộng được toàn cụm (số request đang chạy, tổng connection tới DB, tổng RAM sử dụng); dùng `avg` kèm `max`/`min` cho đại lượng cường độ từng nút (% CPU, độ trễ hàng đợi cục bộ để phát hiện nút nóng lệch tải); dùng `count` để đếm số replica/target đang hoạt động đóng góp số liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tính tỷ lệ lỗi toàn dịch vụ từ tổng tốc độ lỗi và tổng tốc độ request thay vì trung bình tỷ lệ lỗi từng instance như thế nào?"
+        knowledge: "Cần áp dụng đúng quy tắc tỷ số có trọng số (ratio of sums thay vì average of ratios): dùng `sum(rate(requests_total{status=~'5..'}[5m])) / sum(rate(requests_total[5m]))`; nếu tính tỷ lệ lỗi riêng từng Pod rồi lấy `avg()`, một Pod gần như không có traffic (nhưng 1/1 request bị lỗi = 100%) sẽ kéo tỷ lệ lỗi trung bình lên sai hoàn toàn so với thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định cách xử lý mẫu số bằng không khi tính error ratio mà không hiển thị kết quả sai ra sao?"
+        knowledge: "Cần xử lý trường hợp dịch vụ không có traffic (`denominator == 0`) khiến phép chia `0 / 0` sinh `NaN` (gây trống đồ thị hoặc lỗi rule) hoặc mất nhãn nếu tử số `5xx` không tồn tại: dùng `(sum(rate(errors[5m])) or vector(0)) / (sum(rate(total[5m])) > 0)` (hoặc đặt điều kiện tối thiểu `and sum(rate(total[5m])) > min_rps`) để trả `no data` hợp lý hoặc 0 khi traffic hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chọn cửa sổ rate đủ dài để có mẫu nhưng đủ ngắn để phát hiện thay đổi sau rollout như thế nào?"
+        knowledge: "Cần phối hợp ràng buộc tối thiểu `window >= 4 * scrape_interval` (ví dụ `1m` hoặc `2m` cho `scrape_interval = 15s`) để chống lỗi thiếu 2 điểm đo ngay cả khi lỡ 1 lần scrape, kết hợp đánh giá lưu lượng thực tế: dùng `[2m]`–`[5m]` trên dashboard rollout/canary để bắt biến động sớm và dự phòng `recording rule` cửa sổ `[5m]` cho độ ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả cách tổng hợp histogram buckets theo service trước khi ước lượng P95 latency ra sao?"
+        knowledge: "Cần thực hiện đúng quy trình 3 bước trên Prometheus Histogram: 1) Tính `rate(http_request_duration_seconds_bucket[5m])` để lấy tốc độ rơi vào từng bucket trên từng chuỗi; 2) Tổng hợp theo service nhưng **bắt buộc giữ lại nhãn `le`** (`sum by (le, service) (...)`); 3) Truyền kết quả vào `histogram_quantile(0.95, ...)` để nội suy P95 chính xác cho toàn dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt bucket aggregation đúng với việc trung bình các quantile từng instance như thế nào?"
+        knowledge: "Cần đối chiếu hai phép tính khác hẳn bản chất: cộng từng bucket có cùng `le` rồi mới tính `histogram_quantile` là tổng hợp phân phối tần suất thô nên tự động cân trọng số theo đúng lưu lượng từng instance và bảo toàn chính xác thứ hạng phân vị toàn cụm; ngược lại tính `histogram_quantile` trên từng Pod rồi lấy `avg()` đánh đồng trọng số mọi Pod và sai lệch nghiêm trọng khi tải hoặc hình dạng phân phối khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định label nào phải giữ khi tổng hợp histogram buckets để phép tính quantile vẫn hợp lệ ra sao?"
+        knowledge: "Cần nhớ quy tắc bất biến của `histogram_quantile()`: nhãn `le` (less than or equal) định danh từng ranh giới bucket bắt buộc phải nằm trong danh sách `by (le, ...)` (hoặc không được nằm trong `without`); nếu vô tình làm mất `le` khi `sum by (service)` thì mọi bucket gộp thành một chuỗi và hàm tính quantile sẽ lỗi hoặc trả kết quả vô nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Trực quan hóa và Diễn giải Biểu đồ Metrics"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng biểu đồ throughput và error rate để nhìn được sự khác biệt giữa traffic tăng và tỷ lệ lỗi tăng như thế nào?"
+        knowledge: "Cần tách biệt giữa số lượng lỗi tuyệt đối và tỷ lệ lỗi tương đối (`error ratio`): nếu chỉ vẽ đường `errors/s`, khi traffic tự nhiên tăng gấp đôi vào giờ cao điểm thì `errors/s` tăng gấp đôi dù hệ thống hoàn toàn khỏe mạnh; do đó phải vẽ song song throughput (`total req/s` theo từng mã status) và biểu đồ `error ratio %` (`errors / total`) kèm đường ngưỡng SLO để tách bạch đột biến lưu lượng với suy giảm chất lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn biểu đồ time series, stacked area, bar chart hoặc heatmap dựa trên câu hỏi phân tích nào?"
+        knowledge: "Cần chọn đúng dạng biểu đồ cho bản chất từng câu hỏi: **time series line** để so sánh xu hướng biến động các đường độc lập (như P50/P95/P99); **stacked area** khi các thành phần cộng hợp thành một tổng chung theo thời gian (throughput theo `2xx`/`4xx`/`5xx`, dùng CPU user/sys/iowait); **bar chart/stat** để xếp hạng top N hoặc so sánh ảnh chụp hiện tại; **heatmap** để quan sát mật độ phân phối Histogram đa đỉnh theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vì sao hai biểu đồ cùng dữ liệu nhưng trục Y hoặc khoảng thời gian khác nhau có thể dẫn đến kết luận trái ngược?"
+        knowledge: "Cần nhận diện các lỗi đánh lừa thị giác trên đồ thị: trục Y không bắt đầu từ `0` (auto-scaled quá sát) có thể phóng đại dao động 0.1% thành trông như sụp đổ nghiêm trọng; hai panel đặt cạnh nhau dùng thang trục Y khác nhau dễ làm người xem tưởng hai dịch vụ có mức tải ngang nhau; còn thu phóng khoảng thời gian khác nhau (7 ngày với downsampling vs 15 phút gốc) có thể làm biến mất hoặc lộ rõ các spike ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phát hiện hiện tượng biểu đồ bị làm mượt quá mức khiến spike ngắn bị che khuất ra sao?"
+        knowledge: "Cần kiểm tra đồng thời cửa sổ `rate`/`avg_over_time` và bước truy vấn `step`: nếu khoảng thời gian vẽ `range` dài nhưng dùng `rate([1h])` hoặc `step` lớn (ví dụ 10m mỗi điểm trong khung nhìn 7 ngày), các đợt sập/tăng vọt kéo dài 30–60 giây bị san bằng hết; cách phát hiện là thu hẹp khung nhìn về 15m–1h hoặc đối chiếu với đồ thị `max_over_time` / SLO short-window."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá độ chính xác của biểu đồ khi số điểm hiển thị ít hơn đáng kể số sample gốc như thế nào?"
+        knowledge: "Cần hiểu cách hoạt động của `query_range` với tham số `step`: ví dụ với `scrape_interval = 15s`, một ngày có 5.760 điểm gốc nhưng màn hình chỉ vẽ ~500 pixel (`step ~ 3m`), tức là engine chỉ đánh giá hàm tại mỗi 3 phút; nếu dùng hàm tức thời (`Gauge`) tại mỗi `step`, 11/12 mẫu bị bỏ qua hoàn toàn — do đó trên `step` rộng hơn `scrape_interval` bắt buộc phải bọc hàm cửa sổ (`avg_over_time`/`max_over_time`/`rate` với `step` làm cửa sổ `$__rate_interval`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế dashboard cho API gồm throughput, latency, errors và saturation với thứ tự ưu tiên như thế nào?"
+        knowledge: "Cần bố cục dashboard theo mô hình từ triệu chứng người dùng tới nguyên nhân nội bộ (top-down drill-down): hàng đầu tiên đặt tóm tắt Golden Signals & trạng thái SLO/Error Budget (Availability %, Error Rate, P95/P99 Latency, Throughput); hàng tiếp theo chi tiết hóa theo từng endpoint/status code; các hàng dưới hiển thị Saturation & hạ tầng phụ thuộc (DB pool, thread pool, JVM GC/Heap, CPU throttling) để khoanh vùng nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng metric theo region hoặc availability zone để phát hiện lỗi cục bộ bị trung bình toàn hệ thống che lấp ra sao?"
+        knowledge: "Cần phá vỡ hiện tượng che mờ do tổng hợp toàn cầu (global aggregation masking): ví dụ cụm chạy trên 3 AZ, AZ-c mất kết nối làm 100% traffic vào AZ-c lỗi nhưng chỉ chiếm 33% (hoặc 10% nếu canary) khiến P95 chung trông tăng nhẹ; luôn thiết kế chế độ cắt lớp (`by (region, az)`) hoặc dùng biến lọc template trên dashboard để so sánh đối xứng các vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt sự thay đổi mức tải với thay đổi hiệu suất khi CPU tăng nhưng request rate cũng tăng như thế nào?"
+        knowledge: "Cần tính toán chỉ số chuẩn hóa theo đơn vị công việc (efficiency / resource per request): lấy `rate(cpu_seconds_total[5m]) / rate(requests_total[5m])` (CPU ms mỗi request) và đối chiếu kèm đường `latency`: nếu CPU/request giữ nguyên và latency ổn định thì hệ thống chỉ đang gánh tải lớn hơn bình thường; ngược lại nếu CPU/request vọt tăng dù tải không đổi (hoặc tăng nhanh hơn tải) thì ứng dụng vừa phát sinh suy giảm hiệu suất (regression/GC thrashing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ diễn giải tình huống P99 latency tăng trong khi P50 ổn định bằng những giả thuyết nào?"
+        knowledge: "Cần tập trung vào các nguyên nhân chỉ tác động lên một tỷ lệ nhỏ request (tail latency amplification): tranh chấp khóa (lock/row contention) hoặc cạn DB connection pool buộc 1–5% request phải xếp hàng chờ; Stop-the-World GC pause định kỳ; cold cache miss; retry timeout khi gọi một downstream chập chờn; hoặc tình trạng noisy neighbor/CPU throttling ở một số ít Pod/AZ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân tích nguyên nhân Gauge queue depth liên tục tăng dù Counter processed jobs vẫn tăng theo thời gian ra sao?"
+        knowledge: "Cần áp dụng định luật cân bằng lưu lượng hàng đợi (Little's Law & arrival vs departure rate): `Counter processed jobs` chỉ phản ánh số job đã xong tích lũy (luôn tăng miễn là worker chưa chết hẳn), chứ không nói tốc độ xử lý có theo kịp tốc độ đẩy vào (`enqueue_rate`) hay không; khi `enqueue_rate > processed_rate`, `queue_depth` liên tục tích tụ do nghẽn downstream, thiếu worker hoặc có poison message làm chậm tốc độ tiêu thụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kết hợp metrics của runtime, database pool và HTTP server để tìm nút thắt gây tăng latency như thế nào?"
+        knowledge: "Cần lần theo cấu trúc phân bổ thời gian từ ngoài vào trong: so sánh tổng latency ở `HTTP server` với `DB query execution` + `connection pool acquire time` + `HTTP client downstream` và `JVM GC pause`/`runnable threads`; nếu `HTTP latency` tăng đúng bằng `pool_acquire_seconds` trong khi `query_duration` không đổi -> nút thắt ở kích thước pool hoặc giữ transaction quá lâu; nếu cả mọi hàm đều chậm nhưng CPU không cao -> kiểm tra GC pause hoặc thread starvation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định một biểu đồ đang phản ánh dữ liệu thực hay chỉ dữ liệu cũ còn tồn tại sau khi target chết như thế nào?"
+        knowledge: "Cần kiểm chứng tính tươi mới (freshness) của chuỗi dữ liệu: đối chiếu với `up{instance=...}` hoặc `absent()` trong cùng khung thời gian, kiểm tra cấu hình `Connect null values` trên Grafana (nếu bật nối liền khoảng trống, đường thẳng nối dài sẽ che giấu quãng target chết/mất scrape), và kiểm tra chuỗi thời gian cuối cùng có `staleness` đúng lúc Pod dừng không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ chọn annotation thời điểm deployment để liên hệ sự thay đổi metric với thay đổi ứng dụng ra sao?"
+        knowledge: "Cần tích hợp lớp sự kiện triển khai (deployment annotations từ CI/CD hoặc `changes(build_info[...])`) phủ dọc lên mọi biểu đồ Golden Signals: nhờ đó khi đường `error rate`, `P95 latency`, `JVM heap` hay `active series` đổi hình dạng ngay tại vạch kẻ thời điểm rollout, người trực khoanh vùng được ngay nguyên nhân từ phiên bản mới và quyết định rollback tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế các truy vấn so sánh cùng khung giờ giữa hai ngày để kiểm tra tính mùa vụ của lưu lượng như thế nào?"
+        knowledge: "Cần dùng toán tử dịch chuyển thời gian (`offset` trong PromQL, ví dụ `rate(requests[5m])` so với `rate(requests[5m] offset 1d)` hoặc `offset 7d` cho chu kỳ tuần): đặt hai đường chồng lên cùng trục thời gian để nhận biết ngay biến động hiện tại là do thay đổi lưu lượng tự nhiên theo giờ/ngày trong tuần hay là sụt giảm/đột biến bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ lựa chọn phương pháp nhận diện lỗi hệ thống giám sát khi một dashboard đột ngột mất toàn bộ dữ liệu ra sao?"
+        knowledge: "Cần phân biệt 'ứng dụng chết' với 'hạ tầng giám sát hỏng' bằng kiểm tra từ ngoài vào trong: kiểm tra xem tất cả các service khác trên cùng dashboard/Prometheus cũng mất dữ liệu cùng lúc không (dấu hiệu lỗi TSDB/Collector/Remote-Write/Grafana data source), kiểm tra trạng thái `up` và log lỗi của Prometheus/Collector, đồng thời kiểm chứng sức khỏe ứng dụng qua kênh độc lập (blackbox synthetic probe hoặc reverse proxy logs)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Liên hệ Metrics với SLI, SLO và Error Budget"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt SLI và SLO với chính metric dùng để tính chúng theo mục đích và mức trừu tượng ra sao?"
+        knowledge: "Cần phân tầng rõ 3 khái niệm trong SRE: **metric thô** là số liệu đo lường hệ thống thu thập được (`http_requests_total`, `duration_seconds_bucket`); **SLI** (Service Level Indicator) là chỉ số định lượng phản ánh trực tiếp trải nghiệm người dùng được chuẩn hóa thành tỷ lệ `good_events / valid_events` tính từ metric thô; còn **SLO** (Service Level Objective) là mục tiêu cam kết chất lượng đặt lên SLI trong một cửa sổ thời gian (ví dụ `Availability SLI >= 99.9% trong 30 ngày`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn tập request hợp lệ làm mẫu số của availability SLI cho một dịch vụ như thế nào?"
+        knowledge: "Cần định nghĩa ranh giới rõ ràng thế nào là 'valid events' phản ánh đúng giao dịch của người dùng thực: loại bỏ khỏi cả tử số lẫn mẫu số các request không đại diện cho chất lượng dịch vụ (như health check `/healthz`, scrape `/metrics`, traffic tấn công/bot bị WAF chặn sớm, hoặc lỗi đầu vào `4xx` do phía client gửi sai cấu trúc trừ `429` do hệ thống quá tải), đồng thời quy định rõ nơi đo (tốt nhất ở gateway/load balancer)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tính availability SLI từ các Counter request thành công và thất bại sau khi loại traffic không thuộc phạm vi ra sao?"
+        knowledge: "Cần viết công thức chuẩn `good / valid` từ Counter trong cùng cửa sổ đánh giá: lọc loại trừ route nội bộ/healthcheck rồi lấy tổng tốc độ (hoặc `increase`) của các request không phải lỗi hệ thống (`status!~'5..'`) chia cho tổng tốc độ mọi `valid requests` (`sum(rate(http_requests_total{valid_filter,status!~'5..'}[30d])) / sum(rate(http_requests_total{valid_filter}[30d]))`), bảo đảm tử số luôn là tập con thực sự của mẫu số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế latency SLI theo tỷ lệ request hoàn thành trong ngưỡng thay vì chỉ lấy trung bình latency như thế nào?"
+        knowledge: "Cần hiểu vì sao chỉ số trung bình che khuất trải nghiệm chậm và cách chuẩn hóa về dạng `good_events / valid_events`: định nghĩa Latency SLI là tỷ lệ request hợp lệ thành công có thời gian xử lý nhỏ hơn hoặc bằng ngưỡng mục tiêu (ví dụ `<= 300ms`: `sum(rate(http_duration_bucket{le='0.3',status!~'5..'}[W])) / sum(rate(http_duration_count{status!~'5..'}[W]))`), thay vì trung bình vốn dễ bị sai lệch và không tính được error budget đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn histogram bucket trùng ngưỡng latency SLO để giảm sai số đo tỷ lệ đạt mục tiêu như thế nào?"
+        knowledge: "Cần căn chỉnh cấu hình bucket ngay từ lúc instrument sao cho tồn tại đúng một ranh giới `le` bằng chính ngưỡng SLO (ví dụ SLO là 250ms thì bắt buộc phải có bucket `le='0.25'`): khi đó việc đếm request đạt SLO đọc thẳng chính xác tuyệt đối từ giá trị Counter của bucket `le='0.25'` mà không phải ước lượng nội suy từ `histogram_quantile` hay gánh sai số bề rộng bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá các giới hạn của percentile latency khi dùng nó làm mục tiêu SLO so với tỷ lệ request dưới ngưỡng như thế nào?"
+        knowledge: "Cần phân biệt hai cách biểu đạt SLO độ trễ: đặt mục tiêu `P95 <= 300ms` tương đương với `>= 95% request <= 300ms`, nhưng dạng percentile `histogram_quantile(0.95, ...)` phụ thuộc sai số nội suy bucket, không cho phép tính trực tiếp lượng `bad events` tiêu tốn `error budget` hay tính `burn rate`; ngược lại dùng tỷ lệ request dưới ngưỡng bucket chuẩn (`good / valid >= 95%`) vừa chính xác tuyệt đối vừa đồng nhất một công thức burn rate cho cả Availability lẫn Latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt SLI cho dịch vụ ít request với SLI của dịch vụ có lưu lượng lớn khi lựa chọn cửa sổ và phép đo ra sao?"
+        knowledge: "Cần nhận diện bài toán mẫu nhỏ trên dịch vụ lưu lượng thấp (như vài chục request/giờ): ở lưu lượng thấp, chỉ 1 lỗi cũng làm tỷ lệ lỗi tức thời 5 phút nhảy vọt thành 20–50% gây báo động giả liên tục nếu dùng burn rate ngắn hạn của dịch vụ QPS cao; giải pháp là mở rộng cửa sổ đánh giá, dùng synthetic probing đều đặn để bổ sung mẫu, hoặc yêu cầu số lượng `bad events` tối thiểu trước khi kích hoạt cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích error budget được tính từ SLO và lượng traffic quan sát trong cửa sổ đánh giá như thế nào?"
+        knowledge: "Cần nắm công thức ngân sách lỗi (Error Budget) theo tỷ lệ và số lượng request thực tế: `Error Budget % = 1 - SLO` (ví dụ SLO 99.9% trong 30 ngày cho phép tối đa `0.1%` lỗi), tương đương `0.001 × Tổng số valid requests` trong cửa sổ 30 ngày (hoặc tính % ngân sách còn lại qua `1 - (actual_error_ratio / (1 - SLO))`); khi error budget về 0, ưu tiên đóng băng tính năng để tập trung ổn định hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế tín hiệu burn rate dựa trên error ratio và error budget để nhận biết nguy cơ cạn ngân sách lỗi ra sao?"
+        knowledge: "Cần nắm khái niệm tốc độ tiêu thụ ngân sách (`Burn Rate = Error Ratio hiện tại / (1 - SLO)`): burn rate = `1` nghĩa là nếu tốc độ lỗi giữ nguyên, đúng hết cửa sổ SLO (30 ngày) sẽ dùng hết 100% ngân sách; burn rate = `14.4` nghĩa là chỉ trong ~50 giờ sẽ đốt sạch ngân sách 30 ngày (2% ngân sách mỗi giờ) — từ đó đặt ngưỡng cảnh báo theo tốc độ đốt ngân sách thay vì ngưỡng lỗi tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ cân nhắc kết hợp cửa sổ ngắn và dài cho cảnh báo SLO để giảm false positive như thế nào?"
+        knowledge: "Cần áp dụng mô hình đa cửa sổ (Multi-window, Multi-burn-rate Alerting theo Google SRE Workbook): mỗi rule bắt buộc phải thỏa mãn **cả hai** điều kiện `burn_rate[1h] > 14.4 AND burn_rate[5m] > 14.4` (hoặc cặp 6h/30m, 3d/6h cho severity thấp hơn); cửa sổ dài ngăn báo động giả do gai nhiễu ngắn vài giây, còn cửa sổ ngắn (`5m`) giúp cảnh báo tự tắt ngay khi sự cố đã được khắc phục xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định điều gì xảy ra khi một SLI bị mất dữ liệu do scrape lỗi nhưng alert rule vẫn cần đánh giá rủi ro?"
+        knowledge: "Cần hiểu rủi ro 'mù SLI' khi Prometheus không thu thập được metric của gateway/ứng dụng: công thức chia `errors / total` sẽ trả về `no data` và alert burn rate sẽ im lặng hoàn toàn dù thực tế dịch vụ đang chết; giải pháp là kết hợp kiểm tra độ sẵn sàng thu thập (`up == 0` / `absent(valid_requests_total)`) song song với synthetic blackbox probe từ bên ngoài để kích hoạt cảnh báo thiếu tín hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ sử dụng metrics để phân biệt sự cố ảnh hưởng người dùng với mức tiêu thụ tài nguyên cao nhưng chưa gây lỗi ra sao?"
+        knowledge: "Cần đối chiếu giữa lớp SLI triệu chứng (user-facing) và lớp tài nguyên (cause): nếu CPU 85% hoặc RAM 80% nhưng Availability SLI và Latency SLI vẫn xanh (burn rate < 1), đây chỉ là cảnh báo năng lực/quy hoạch để xem xét scale (mức ticket/warning), không đánh thức on-call khẩn cấp; chỉ kích hoạt page khẩn cấp khi burn rate SLI cho thấy người dùng đang thực sự bị ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế tiêu chí thống nhất metric và SLI giữa các phiên bản API khác nhau như thế nào?"
+        knowledge: "Cần bảo toàn tính liên tục của phép đo SLI khi dịch vụ nâng cấp từ `/v1/...` lên `/v2/...` hoặc đổi framework: giữ cố định tên metric nền tảng và bộ chuẩn xác định `good`/`valid` ở lớp trừu tượng chung (recording rule `sli:http_requests:rate5m`), dùng chung nhãn `service` cho cả `v1` và `v2` (phân biệt bản bằng `api_version` nếu cần drill-down) để không đứt quãng đường error budget 30 ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ lựa chọn thời hạn lưu trữ và độ phân giải dữ liệu để tính SLO dài hạn nhưng vẫn kiểm soát chi phí ra sao?"
+        knowledge: "Cần kết hợp **Recording Rules** với phân tầng retention: thay vì giữ nguyên toàn bộ hàng triệu chuỗi thô độ phân giải 15s trong 90 ngày chỉ để tính SLO, hãy cấu hình recording rule tổng hợp sẵn `service:http_requests:rate5m` và `service:http_errors:rate5m` (chỉ vài chục series gọn nhẹ), giữ dữ liệu tổng hợp này ở độ phân giải 1m–5m trong 90–365 ngày với chi phí cực thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân tích nguyên nhân kết quả tính SLI trên dashboard và báo cáo định kỳ không khớp nhau như thế nào?"
+        knowledge: "Cần kiểm tra 4 nguồn sai lệch toán học và phạm vi: 1) Khác tập lọc `valid requests` (ví dụ dashboard tính cả `4xx` hoặc `/health`, báo cáo thì loại ra); 2) Lệch cửa sổ đánh giá hoặc múi giờ (30 ngày trượt vs tháng dương lịch); 3) Sai thứ tự tính (trung bình từng ngày/từng replica thay vì tổng `good` toàn kỳ chia tổng `valid` toàn kỳ); 4) Dữ liệu báo cáo lấy từ nguồn khác (gateway access log vs app Prometheus metrics)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế quy trình review metric khi một nhãn hoặc định nghĩa request success thay đổi qua bản phát hành ra sao?"
+        knowledge: "Cần coi thay đổi định nghĩa metric SLI như một thay đổi hợp đồng có tính phá vỡ (breaking change): kiểm duyệt trong PR review (liên kết code instrumentation với recording rules, alert rules và dashboard), test trên staging trước khi merge, giữ tương thích ngược bằng recording rule ghép tên cũ/mới trong suốt 1 chu kỳ SLO (30 ngày) và thông báo cho các bên giữ cam kết SLO trước khi cắt chuyển hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Kiểm thử, Chẩn đoán Sự cố và Nghiệm thu Production"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử một metric mất sau deploy bằng cách truy ngược từ dashboard, scraper, endpoint đến instrumentation như thế nào?"
+        knowledge: "Cần thực hiện khoanh vùng có hệ thống dọc theo 4 chặng đường ống: 1) Trên Dashboard/TSDB kiểm tra truy vấn có sai tên nhãn/selector mới đổi hay đổi `time range` không; 2) Trên Prometheus kiểm tra trạng thái target `up` và `metric_relabel_configs` xem có bị drop hoặc vượt `sample_limit` không; 3) `curl` trực tiếp endpoint `/metrics` trên Pod xem ứng dụng có xuất ra chuỗi đó không; 4) Kiểm tra code instrumentation (điều kiện kích hoạt/lazy init/feature flag)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phát hiện lỗi Counter tăng hai lần do instrumentation trùng bằng những phép thử nào?"
+        knowledge: "Cần đối chiếu chéo giữa số lượng sự kiện thực tế được kích hoạt và giá trị Counter: trong bài integration test gửi chính xác `N = 10` HTTP request (hoặc đối chiếu `Counter` ứng dụng với access log/reverse proxy count trên staging), nếu `increase` trả về `20` (gấp 2x) thì kiểm tra ngay xem có bật trùng cả auto-instrumentation của thư viện/agent (Spring Micrometer + OTel Java Agent) hoặc gắn 2 Filter/AOP lặp nhau không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra histogram có bucket sai đơn vị sau nâng cấp framework khi P95 xuất hiện đột biến như thế nào?"
+        knowledge: "Cần đọc trực tiếp văn bản thô từ endpoint `/metrics` để kiểm tra ranh giới `le` và `_sum / _count`: xem giá trị `le` đang được xuất ở giây (`0.1`, `0.5`) hay bị đổi thành mili-giây/nano-giây sau khi nâng cấp thư viện; so sánh `rate(_sum)/rate(_count)` với latency đo thực tế trong access log hoặc trace để phát hiện lỗi lệch hệ số `1000x` hoặc cấu hình bucket mặc định bị thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích nguyên nhân số lượng time series tăng mạnh sau khi thêm một label động và phương án khắc phục ra sao?"
+        knowledge: "Cần dùng công cụ chẩn đoán TSDB (như Prometheus `TSDB Status` `Top 10 label names with value count` / `seriesCountByMetricName`) để tìm đích danh metric và nhãn vừa tăng vọt số giá trị duy nhất; sau đó khắc phục ngay ở hai lớp: tạm thời dùng `metric_relabel_configs` drop nhãn đó hoặc giới hạn `sample_limit` để cứu TSDB, rồi sửa code instrumentation chuẩn hóa lại nhãn (route template/error code đóng) và đặt `MeterFilter.maximumAllowableTags`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức bài thử tải để đo chi phí CPU, RAM và lưu lượng mạng của instrumentation và scrape như thế nào?"
+        knowledge: "Cần thực hiện benchmark A/B ở lưu lượng mục tiêu giống production (kèm mô phỏng đủ tổ hợp route/status thực tế): đo thêm tiêu thụ CPU, tỷ lệ cấp phát Heap/GC của ứng dụng khi ghi Counter/Histogram ở QPS đỉnh, đo kích thước byte payload HTTP `/metrics` và thời gian phản hồi scrape (`scrape_duration_seconds`), cũng như đo tốc độ ingest samples/s và RAM của Prometheus/Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra tính đúng đắn của metrics khi ứng dụng xử lý exception, timeout, retry và cancellation bằng cách nào?"
+        knowledge: "Cần viết automated integration tests tiêm từng loại lỗi có kiểm soát: mô phỏng downstream timeout, lỗi validation, exception chưa bắt, retry thành công sau 2 lần thất bại và client hủy request giữa chừng; sau mỗi kịch bản kiểm tra trực tiếp `MeterRegistry` để bảo đảm `Counter` tổng kết đúng kết quả cuối, `retry` tách riêng khỏi transaction gốc, `Timer` vẫn ghi nhận duration hợp lệ và `Gauge in_flight` trả về `0`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế cảnh báo về mục tiêu scrape bị lỗi mà không nhầm với cảnh báo dịch vụ không sẵn sàng như thế nào?"
+        knowledge: "Cần tách biệt kênh giám sát hạ tầng thu thập (`up == 0`) với cảnh báo SLO ứng dụng (sự cố khách hàng): đặt cảnh báo `up == 0` kéo dài (ví dụ `for: 2m–5m` để bỏ qua rolling restart bình thường của Pod) thành cảnh báo thuộc nhóm observability/hạ tầng hoặc kết hợp đếm tỷ lệ target sống (`sum(up{job='api'}) == 0` mới báo sập toàn dịch vụ, còn mất 1 Pod khi scale chỉ cảnh báo nhẹ hoặc đối chiếu với `kube_pod_status_ready`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi error rate tăng ở một region nhưng biểu đồ toàn cầu gần như không đổi, bạn sẽ điều tra bằng những phép phân tách nào?"
+        knowledge: "Cần áp dụng chiến thuật chia nhỏ chiều dữ liệu (`drill-down decomposition`): tách biểu đồ tỷ lệ lỗi và độ trễ từ `sum()` toàn cầu thành nhóm `sum by (region)`, rồi khoan sâu tiếp vào region lỗi theo `by (availability_zone, cluster, version, route, status_code)` — bước này giúp xác định nhanh sự cố đang xảy ra tại một AZ cụ thể, một đợt canary rollout riêng ở region đó hay một endpoint phụ thuộc cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá khi nào metrics chưa đủ để tìm root cause và cần chuyển sang traces hoặc logs ra sao?"
+        knowledge: "Cần nắm ranh giới công năng giữa ba trụ cột observability: metrics giúp phát hiện nhanh triệu chứng ('dịch vụ nào, vào lúc mấy giờ, endpoint nào đang chậm/lỗi ở vùng phân phối nào'); nhưng khi đã khoanh vùng được điểm suy giảm mà vẫn chưa rõ vì sao thất bại (ví dụ lỗi chỉ rơi vào 1 tenant/payload cụ thể, chuỗi nguyên nhân stack trace của HTTP 500, hay hop RPC nào bên trong trace làm nghẽn P99), cần dùng `Exemplars` hoặc bộ lọc `(service, route, time_window)` để nhảy sang **traces** và **logs**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đặt các tiêu chí nghiệm thu nào cho tính đúng đắn, đơn vị, labels, cardinality, độ mới, chi phí và khả năng dùng metrics trong SLI/SLO trước khi triển khai sản xuất?"
+        knowledge: "Cần xây dựng bộ Production Readiness Criteria định lượng gồm 7 hạng mục: 1) Đúng đắn (unit/integration test qua mọi nhánh lỗi/exception/retry); 2) Đơn vị & tên chuẩn (`seconds`/`bytes`/`ratio`, hậu tố `_total`); 3) Nhãn hữu hạn & không chứa PII/ID động; 4) Cardinality dưới ngân sách TSDB kèm test tải; 5) Độ mới & thu thập ổn định (`scrape_duration` thấp, stale/restart xử lý đúng, `up` giám sát được); 6) Chi phí ingest/RAM nằm trong hạn mức; 7) Khả dụng cho SLI/SLO (bucket trùng ngưỡng SLO, tính được burn rate đa cửa sổ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

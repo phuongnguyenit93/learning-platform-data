@@ -1,0 +1,922 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Service Mesh, Vai trò Linkerd và Chiến lược áp dụng"
+    questions:
+      - index: 0
+        question: "Linkerd giải quyết những vấn đề gì trong giao tiếp giữa các microservice chạy trên Kubernetes?"
+        knowledge: "Cần nắm 3 trụ cột giá trị của Linkerd ở tầng mạng dịch vụ trên Kubernetes: 1) Bảo mật (tự động mTLS mã hóa và xác thực danh tính workload, kèm chính sách truy cập chi tiết); 2) Quan sát (golden metrics về lưu lượng, tỷ lệ thành công, phân vị độ trễ và topology mà không cần sửa mã từng app); 3) Độ tin cậy (cân bằng tải nhận biết độ trễ EWMA ở L7, timeout và retry có kiểm soát)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt trách nhiệm của service mesh, Kubernetes Service, Ingress và API gateway trong một hệ thống như thế nào?"
+        knowledge: "Cần phân tách rõ các lớp: Kubernetes Service cung cấp DNS ổn định và định tuyến ClusterIP L4 cơ bản; Ingress/API Gateway xử lý lưu lượng north-south ở biên cluster (TLS công khai, WAF, auth người dùng cuối, định tuyến domain/API); còn Service Mesh (Linkerd) quản trị lưu lượng east-west giữa các microservice bên trong cluster (mTLS nội bộ, L7 load balancing, telemetry và chính sách giữa các dịch vụ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định điều kiện nào khiến một ứng dụng cần service mesh thay vì chỉ sử dụng thư viện mạng ở tầng ứng dụng?"
+        knowledge: "Cần đánh giá theo độ phức tạp hệ thống: hệ thống đa ngôn ngữ/framework (khó đồng bộ thư viện retry, circuit breaking, mTLS, metrics giống nhau ở mọi stack), yêu cầu zero-trust mTLS và xoay vòng chứng chỉ tự động tách khỏi mã nguồn, hoặc nhu cầu quan sát đồng nhất cho giao tiếp gRPC/HTTP/2 trong cluster lớn; nếu chỉ có vài dịch vụ cùng ngôn ngữ, chi phí vận hành mesh có thể vượt quá lợi ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích khái niệm data plane và control plane của Linkerd bằng đường đi của một request như thế nào?"
+        knowledge: "Cần phân biệt hai mặt phẳng: data plane gồm các `linkerd-proxy` (Rust micro-proxy) chạy sidecar trong từng Pod trực tiếp chặn và chuyển tiếp mọi request/response theo thời gian thực; còn control plane (`destination`, `identity`, `proxy-injector`) không nằm trên đường đi trực tiếp của gói tin nghiệp vụ mà cung cấp khám phá endpoint, cấp chứng chỉ mTLS và inject proxy cho data plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả vai trò của Linkerd proxy đối với lưu lượng vào và ra của một Pod ra sao?"
+        knowledge: "Cần hiểu `linkerd-proxy` xử lý đối xứng cả hai chiều của Pod: ở chiều outbound, proxy chặn request rời app container, truy vấn `destination` để chọn endpoint khỏe theo EWMA, thiết lập mTLS và ghi client metrics; ở chiều inbound, proxy nhận kết nối tới Pod, xác thực mTLS và đối chiếu chính sách `Server`/`AuthorizationPolicy`, giải mã rồi chuyển tiếp về app container và ghi server metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích những công việc nào do control plane thực hiện và những công việc nào do proxy xử lý trực tiếp?"
+        knowledge: "Cần phân định ranh giới nhiệm vụ: control plane chịu trách nhiệm inject sidecar (`proxy-injector`), phát hành chứng chỉ định danh ngắn hạn (`identity`), theo dõi Kubernetes API để phân phối danh sách endpoint/policy/profile (`destination`); còn proxy xử lý trực tiếp trên datapath gồm TLS termination/initiation, nhận diện giao thức, cân bằng tải EWMA, thực thi authorization policy, retry/timeout và xuất Prometheus metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích vì sao sidecar proxy có thể cải thiện bảo mật và telemetry mà không yêu cầu sửa toàn bộ mã ứng dụng?"
+        knowledge: "Cần nắm nguyên lý tách mối quan tâm ở cấp Pod network namespace: ứng dụng vẫn gọi và lắng nghe HTTP/gRPC/TCP thuần trên cổng bình thường, trong khi cơ chế chuyển hướng mạng (`iptables`/CNI) ép lưu lượng đi qua `linkerd-proxy` cùng Pod; nhờ đó proxy đảm nhiệm mã hóa mTLS, kiểm tra danh tính SPIFFE và thu thập golden metrics đồng bộ mà mã ứng dụng không cần thư viện TLS hay SDK metric riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá chi phí tài nguyên và độ phức tạp vận hành khi bổ sung sidecar proxy cho nhiều Pod như thế nào?"
+        knowledge: "Cần cân nhắc tổng chi phí: mỗi Pod được mesh hóa tăng thêm CPU và RAM cho container `linkerd-proxy` (tỷ lệ theo số kết nối đồng thời và RPS), thêm bước nhảy loopback qua proxy (thêm độ trễ nhỏ), cộng chi phí vận hành vòng đời chứng chỉ, nâng cấp control plane/CRD và xử lý sự cố chuyển hướng mạng/port."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ so sánh cách triển khai mesh theo từng namespace với việc áp dụng cho toàn bộ cluster ra sao?"
+        knowledge: "Cần so sánh về phạm vi rủi ro và quản trị: gắn annotation `linkerd.io/inject: enabled` theo từng namespace (hoặc từng Deployment) cho phép thử nghiệm từng bước, cô lập sự cố và loại trừ các namespace hệ thống nhạy cảm; trong khi bật rộng toàn cluster đòi hỏi quản lý chặt ngoại lệ (`kube-system`, CNI, webhook), cấu hình `skip-ports` và năng lực tài nguyên ngay từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xây dựng tiêu chí xác định dịch vụ nào nên được đưa vào mesh trước trong một quá trình triển khai từng bước như thế nào?"
+        knowledge: "Cần ưu tiên theo nguyên tắc giảm rủi ro và tối đa hóa giá trị sớm: bắt đầu với các dịch vụ stateless HTTP/gRPC ít trạng thái đặc biệt hoặc dịch vụ đang cần quan sát telemetry/mTLS trước, có đầy đủ readiness probe và chạy nhiều replica để rolling restart không gián đoạn; tạm hoãn workload có giao thức tùy chỉnh phức tạp, Job ngắn hạn hoặc stateful DB nhạy cảm độ trễ sang giai đoạn sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc Data Plane và Control Plane (Destination, Identity)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt luồng east-west giữa các dịch vụ với luồng north-south qua biên cluster ra sao?"
+        knowledge: "Cần phân biệt phạm vi và điểm kiểm soát: luồng north-south là giao tiếp giữa client bên ngoài cluster và dịch vụ bên trong qua Ingress/API Gateway (cần TLS công khai, xác thực người dùng, WAF); còn luồng east-west là giao tiếp nội bộ giữa các Pod/Service trong cluster (nơi Linkerd cung cấp mTLS workload-to-workload, cân bằng tải EWMA và chính sách truy cập nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả một request đi từ ứng dụng nguồn qua proxy nguồn, mạng Kubernetes và proxy đích như thế nào?"
+        knowledge: "Cần theo dõi đường đi end-to-end: app nguồn gửi request tới DNS/ClusterIP của Service -> `iptables`/CNI chuyển hướng sang cổng outbound của proxy nguồn -> proxy nguồn lấy danh sách Pod IP đích từ `destination`, chọn một Pod theo EWMA và mở kết nối mTLS trực tiếp tới Pod IP đích qua mạng Kubernetes -> `iptables`/CNI ở Pod đích chuyển vào cổng inbound của proxy đích -> proxy đích xác thực mTLS/policy rồi chuyển tới app đích qua loopback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích cách Linkerd tương tác với Kubernetes Service và danh sách endpoint có thể thay đổi khi scale Pod ra sao?"
+        knowledge: "Cần hiểu Linkerd không gửi traffic qua kube-proxy ClusterIP để cân bằng tải mà dùng `destination` controller theo dõi trực tiếp tài nguyên `Service` và `Endpoints`/`EndpointSlice` trên Kubernetes API: khi Deployment scale up/down, `destination` đẩy danh sách Pod IP mới theo luồng gRPC streaming tới proxy nguồn để proxy cập nhật ngay pool kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt identity của workload với địa chỉ IP hoặc hostname của Pod trong mesh như thế nào?"
+        knowledge: "Cần nắm nguyên tắc bảo mật hướng danh tính: Pod IP và hostname trên Kubernetes mang tính tạm thời và dễ thay đổi khi restart/scale, không đủ tin cậy cho kiểm soát truy cập; Linkerd cấp cho mỗi workload một chứng chỉ X.509 mang danh tính logic gắn với `ServiceAccount` và `Namespace` (dạng `<sa>.<ns>.serviceaccount.identity.linkerd.cluster.local`) để xác thực bất biến qua mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá sự phụ thuộc của Linkerd vào Kubernetes API và DNS khi các thành phần hạ tầng gặp lỗi ra sao?"
+        knowledge: "Cần phân biệt tác động khi hạ tầng gián đoạn: proxy vẫn tiếp tục dùng cache endpoint và chứng chỉ X.509 đã cấp trong thời gian hiệu lực (thường 24h) cho các dịch vụ đã biết; nhưng nếu Kubernetes API gặp lỗi, `destination` không cập nhật được Pod mới scale, `proxy-injector` không inject được Pod mới, và nếu DNS/CoreDNS lỗi thì tên Service mới không thể phân giải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả các thành phần chính trong control plane của Linkerd và mối quan hệ giữa chúng như thế nào?"
+        knowledge: "Cần nắm 3 thành phần cốt lõi trong namespace `linkerd`: `destination` (phân giải service profile, endpoint discovery và phân phối policy cho proxy), `identity` (CA trung gian ký CSR cấp chứng chỉ mTLS ngắn hạn cho proxy sau khi xác minh ServiceAccount token qua Kubernetes API), và `proxy-injector` (mutating admission webhook tự động chèn container `linkerd-proxy` và cấu hình mạng khi tạo Pod)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích vai trò của dịch vụ destination trong việc cung cấp thông tin endpoint cho proxy ra sao?"
+        knowledge: "Cần hiểu `destination` đóng vai trò control plane API (gRPC) cho proxy tra cứu thông tin định tuyến khi gặp địa chỉ đích: nó cung cấp luồng cập nhật danh sách Pod IP thực tế, identity kỳ vọng của từng endpoint đích (để proxy nguồn xác minh TLS SAN), giao thức gợi ý (`opaque` hay HTTP), cấu hình route/policy và duy trì watch liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả cách proxy nhận thông tin thay đổi endpoint khi một Deployment tăng hoặc giảm số Pod như thế nào?"
+        knowledge: "Cần nắm cơ chế push-based gRPC watch giữa `destination` và proxy outbound: proxy mở một stream đăng ký theo dõi đích `service.namespace.svc.cluster.local:port` tới `destination`; khi Kubernetes cập nhật `EndpointSlice` (Pod mới Ready hoặc Pod cũ Terminating), `destination` gửi sự kiện thêm/bớt ngay qua stream để proxy cập nhật tập endpoint cân bằng tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích vai trò của thành phần identity khi proxy cần thiết lập kết nối được xác thực trong mesh ra sao?"
+        knowledge: "Cần hiểu luồng cấp phát danh tính khi proxy khởi động và gia hạn định kỳ: proxy tạo cặp khóa riêng tư ngay trong RAM (private key không rời khỏi proxy), đọc `ServiceAccount` token của Pod, gửi CSR tới `identity` controller; `identity` dùng Kubernetes TokenReview xác thực Pod rồi ký chứng chỉ ngắn hạn bằng issuer key để proxy dùng cho các phiên mTLS với trust anchor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Proxy Injection, Admission Webhook, Init Container và Linkerd CNI"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích chức năng của proxy injector trong quá trình tạo Pod mới như thế nào?"
+        knowledge: "Cần hiểu cơ chế MutatingAdmissionWebhook của Kubernetes: khi API server nhận yêu cầu tạo Pod (từ Deployment, StatefulSet, Job...), nếu namespace hoặc Pod template có annotation `linkerd.io/inject: enabled`, API server gọi `linkerd-proxy-injector` để vá thêm container `linkerd-proxy`, biến môi trường, volume chứng chỉ/token và `linkerd-init` (trừ khi dùng CNI) trước khi lưu vào etcd."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra mối liên hệ giữa admission webhook, cấu hình namespace và kết quả inject sidecar như thế nào?"
+        knowledge: "Cần nắm chuỗi kiểm tra từ nhãn/annotation tới webhook: kiểm tra `MutatingWebhookConfiguration` (`linkerd-proxy-injector-webhook-config` với `namespaceSelector`/`objectSelector`), annotation `linkerd.io/inject` ở cấp Namespace hoặc Pod spec (annotation ở Pod ghi đè Namespace), và các ngoại lệ mặc định (như Pod `hostNetwork: true` hoặc namespace bị loại trừ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt việc inject proxy tự động với việc chỉnh sửa manifest workload để inject có kiểm soát ra sao?"
+        knowledge: "Cần phân biệt hai phương thức inject: tự động qua webhook (gắn annotation `linkerd.io/inject: enabled`, giữ manifest Kubernetes sạch, tự nhận phiên bản proxy mới nhất mỗi lần Pod khởi tạo lại) so với inject thủ công vào YAML qua `linkerd inject` (nhúng cứng spec container proxy vào manifest trong Git để review chi tiết diff tài nguyên nhưng phải chạy lại công cụ khi nâng cấp proxy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả quá trình chuyển lưu lượng tới proxy sidecar trong Pod mà ứng dụng vẫn sử dụng cổng dịch vụ bình thường như thế nào?"
+        knowledge: "Cần nắm cơ chế chia sẻ Linux network namespace giữa các container trong cùng một Pod và các quy tắc `iptables` (`PREROUTING`/`OUTPUT` redirect): mọi gói TCP đi vào cổng của app được điều hướng sang cổng inbound của `linkerd-proxy` (`4143`), và mọi kết nối app mở ra ngoài được điều hướng sang cổng outbound (`4140`), trong khi lưu lượng từ chính UID của `linkerd-proxy` được cho đi thẳng ra mạng để tránh vòng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vai trò của init container hoặc cơ chế CNI trong việc thiết lập chuyển hướng lưu lượng cho proxy ra sao?"
+        knowledge: "Cần hiểu nhiệm vụ thiết lập quy tắc `iptables` trong network namespace của Pod trước khi app container khởi chạy: `linkerd-init` thực hiện việc này dưới dạng init container chạy một lần lúc Pod khởi tạo, còn plugin Linkerd CNI thực hiện cùng thiết lập đó ở cấp node thông qua CNI chain của kubelet lúc tạo Pod sandbox."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh lợi ích và rủi ro khi dùng Linkerd CNI so với mô hình cấu hình chuyển hướng lưu lượng qua init container như thế nào?"
+        knowledge: "Cần phân biệt yêu cầu đặc quyền bảo mật và độ phức tạp vận hành: `linkerd-init` đơn giản và tương thích mọi cluster nhưng đòi hỏi cấp capability `NET_ADMIN`/`NET_RAW` cho từng workload Pod (dễ vi phạm Pod Security Standards `restricted`); còn `linkerd-cni` chạy DaemonSet quyền cao tập trung ở node để các workload Pod không cần `NET_ADMIN`, nhưng phụ thuộc cấu hình CNI chain của từng nền tảng Kubernetes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra những đặc điểm của Pod và Kubernetes NetworkPolicy có thể ảnh hưởng đến khả năng proxy hoạt động ra sao?"
+        knowledge: "Cần rà soát các xung đột thường gặp: Pod dùng `hostNetwork: true` (không được inject vì dùng chung mạng node), UID ứng dụng trùng UID của `linkerd-proxy` (`2102`, khiến rule miễn trừ loopback hoạt động sai), và `NetworkPolicy` chặn egress tới namespace `linkerd` (cần mở cổng tới `destination` 8086, `identity` 8080, DNS 53 và các cổng inbound/probe `4143`, `4191` của proxy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cài đặt Linkerd, GitOps, Extension và Tương thích phiên bản"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lập kế hoạch cài đặt Linkerd lên cluster mới với các bước kiểm tra điều kiện tiên quyết nào?"
+        knowledge: "Cần nắm quy trình chuẩn bị cài đặt production: xác minh phiên bản Kubernetes tương thích, quyền cluster-admin/RBAC, chuẩn bị trust anchor và issuer certificate (thường quản lý qua `cert-manager` cho vận hành dài hạn), cài đặt `linkerd-crds` trước `linkerd-control-plane`, và cấu hình chế độ High Availability (HA) với nhiều replica cùng PodDisruptionBudget."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng công cụ kiểm tra trạng thái Linkerd trước và sau khi cài đặt để xác nhận các thành phần sẵn sàng như thế nào?"
+        knowledge: "Cần nắm vai trò của CLI chẩn đoán `linkerd check`: chạy `linkerd check --pre` trước khi cài để kiểm tra Kubernetes API, quyền RBAC, version, clock skew; sau khi cài chạy `linkerd check` (và `linkerd check --proxy -n <ns>`) để xác nhận CRD, webhook, thời hạn trust anchor/issuer, tình trạng control plane và đồng bộ proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá phiên bản Kubernetes, quyền RBAC và tài nguyên cluster trước khi cài Linkerd theo những tiêu chí nào?"
+        knowledge: "Cần đối chiếu ma trận hỗ trợ phiên bản Kubernetes của bản Linkerd dự kiến cài, kiểm tra quyền tạo CRD/ClusterRole/MutatingWebhookConfiguration, kiểm tra năng lực CPU/RAM của node cho control plane (nhất là chế độ HA) và cộng thêm tài nguyên dự phòng cho sidecar proxy trên toàn bộ Pod dự kiến mesh hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức cấu hình và quản lý manifest cài đặt Linkerd trong quy trình GitOps như thế nào?"
+        knowledge: "Cần hiểu vì sao production GitOps ưu tiên Helm chart (`linkerd-crds`, `linkerd-control-plane`, `linkerd-viz`) kết hợp Argo CD/Flux thay vì CLI imperative: đảm bảo đồng bộ khai báo, quản lý tách biệt `values.yaml` theo môi trường, không lưu private key trust anchor/issuer dạng cleartext trong Git (tích hợp `cert-manager` hoặc quản lý secret an toàn) và xử lý thứ tự sync CRD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt các thành phần cốt lõi của Linkerd với những extension phục vụ telemetry hoặc multi-cluster ra sao?"
+        knowledge: "Cần nắm kiến trúc module hóa của Linkerd: core control plane (`linkerd` namespace) chỉ chứa các thành phần tối giản cần cho datapath (`destination`, `identity`, `proxy-injector`), còn các tính năng bổ sung được tách thành extension cài riêng theo nhu cầu như `linkerd-viz` (dashboard, Prometheus, tap), `linkerd-multicluster` (gateway, service-mirror) và `linkerd-jaeger` (tracing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao một hệ thống đang chạy ổn định vẫn cần kiểm chứng khả năng tương thích trước khi cập nhật Linkerd?"
+        knowledge: "Cần nắm các rủi ro khi nâng cấp mesh: thay đổi schema CRD hoặc mặc định chính sách (ví dụ chính sách inbound policy hay Gateway API), yêu cầu phiên bản Kubernetes tối thiểu mới hơn, giới hạn lệch phiên bản cho phép giữa control plane và data plane proxy (thường chỉ hỗ trợ lệch trong biên độ N-1/N-2 minor), và tác động lên chứng chỉ/extension đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn thứ tự triển khai control plane, extension và proxy khi nâng cấp theo những phụ thuộc nào?"
+        knowledge: "Cần tuân thủ đúng trình tự phụ thuộc khi nâng cấp Linkerd: 1) cập nhật `linkerd-crds` trước để schema mới sẵn sàng; 2) nâng cấp `linkerd-control-plane` (đảm bảo tương thích ngược tạm thời với proxy cũ); 3) nâng cấp các extension (`linkerd-viz`, `linkerd-multicluster`) tương ứng phiên bản control plane; 4) thực hiện rolling restart các workload để inject phiên bản `linkerd-proxy` mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra sự khác biệt giữa phiên bản CLI, control plane và proxy của Linkerd như thế nào?"
+        knowledge: "Cần dùng `linkerd version` để đối chiếu đồng thời phiên bản Client (CLI) và Server (control plane), kết hợp `linkerd check` hoặc kiểm tra image tag của container `linkerd-proxy` trên các Pod đang chạy để phát hiện những workload chưa được rolling restart cập nhật proxy sau khi nâng cấp control plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đưa Workload vào Mesh (Meshing), Vòng đời Pod và Bỏ qua Port"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định Pod nào đã được inject proxy và Pod nào chưa tham gia mesh bằng những dấu hiệu nào?"
+        knowledge: "Cần kiểm tra đồng thời ở spec Pod và công cụ mesh: Pod đã mesh hóa có thêm container `linkerd-proxy` (và `linkerd-init` nếu không dùng CNI) cùng annotation `linkerd.io/proxy-version` / `viz.linkerd.io/tap-enabled`, số lượng container `READY` tăng thêm 1 (ví dụ `2/2` thay vì `1/1`), và hiển thị trạng thái đã mesh trong `linkerd viz stat`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả cách đưa một Deployment hiện có vào mesh mà không làm gián đoạn người dùng ra sao?"
+        knowledge: "Cần hiểu vì admission webhook chỉ tác động lúc Pod mới được tạo, việc gắn annotation `linkerd.io/inject: enabled` lên namespace hoặc Deployment template không tự inject vào Pod đang chạy; cần thực hiện `kubectl rollout restart` (với `RollingUpdate` và readiness probe chuẩn) để Pod mới có sidecar thay thế dần Pod cũ mà vẫn giữ khả dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn chiến lược rollout để thay thế Pod cũ bằng Pod có proxy trong khi vẫn duy trì mức khả dụng như thế nào?"
+        knowledge: "Cần phối hợp cấu hình `RollingUpdate` (`maxUnavailable: 0`, `maxSurge >= 1`), PodDisruptionBudget, readiness probe chính xác và đảm bảo trong giai đoạn chuyển tiếp (khi Pod cũ chưa có proxy và Pod mới đã có proxy cùng tồn tại) chính sách inbound của Linkerd không đặt ở chế độ chặn lưu lượng chưa mTLS (`deny`) để hai nhóm Pod vẫn giao tiếp được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế phép thử xác minh request giữa hai workload đã được đưa vào mesh như thế nào?"
+        knowledge: "Cần kiểm chứng đồng thời đường truyền dữ liệu và bảo mật/telemetry: gửi request thực tế giữa hai Pod đã mesh, xác nhận kết nối thành công và đối chiếu qua `linkerd viz stat`, `linkerd viz edges` hoặc `linkerd viz tap` rằng request xuất hiện kèm `tls=true` và đúng danh tính `client_id` / `server_id` của hai ServiceAccount."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt trạng thái Pod Ready với trạng thái proxy có thể xử lý lưu lượng và kết nối tới control plane ra sao?"
+        knowledge: "Cần hiểu trên Pod có 2 container (`app` và `linkerd-proxy`), Kubernetes chỉ chuyển Pod sang `Ready` và đưa vào `EndpointSlice` khi tất cả container vượt qua readiness probe riêng của mình: `linkerd-proxy` có cổng admin (`4191`, endpoint `/ready`) chỉ báo sẵn sàng sau khi khởi tạo listener và lấy được chứng chỉ identity từ control plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá cách startup, readiness và shutdown của proxy ảnh hưởng đến vòng đời Pod như thế nào?"
+        knowledge: "Cần nắm hai vấn đề race condition vòng đời Pod: 1) lúc khởi động, nếu app gọi mạng ra ngoài trước khi `linkerd-proxy` sẵn sàng (khắc phục bằng `config.linkerd.io/proxy-await` hoặc native Kubernetes sidecar container ở K8s mới); 2) lúc tắt Pod (`SIGTERM`), `linkerd-proxy` cần giữ cổng mở để xử lý hết kết nối in-flight trong khi app tắt (căn chỉnh `terminationGracePeriodSeconds` và drain signal)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả các tình huống cần bỏ qua một cổng hoặc một loại lưu lượng khỏi cơ chế chuyển hướng proxy ra sao?"
+        knowledge: "Cần nhận biết các ngoại lệ cần cấu hình annotation `config.linkerd.io/skip-inbound-ports`, `skip-outbound-ports` hoặc `opaque-ports`: cổng giao thức server-first (như MySQL/PostgreSQL/SMTP/Redis cũ nếu không đánh dấu opaque có thể bị treo khi protocol detection chờ client gửi byte đầu), cổng kết nối TLS riêng tới dịch vụ ngoài, hoặc cổng nội bộ đặc thù."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt cổng quản trị, cổng health check và cổng nghiệp vụ khi lựa chọn cấu hình đưa lưu lượng vào mesh như thế nào?"
+        knowledge: "Cần phân tách rõ từng loại cổng của Pod: cổng nghiệp vụ (HTTP/gRPC/TCP) đi qua `linkerd-proxy` để hưởng mTLS, policy và telemetry; các cổng quản trị nội bộ của proxy (`4190` metrics, `4191` admin/liveness/readiness) tách riêng không lẫn lưu lượng app; còn health check `kubelet` từ IP node thường được proxy cho phép qua hoặc cấu hình phù hợp trên policy inbound."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích tác động của việc không inject proxy cho một bên của kết nối khi chỉ một phần hệ thống đã tham gia mesh ra sao?"
+        knowledge: "Cần phân tích sự bất đối xứng khi chỉ một phía có proxy: nếu nguồn có proxy và đích chưa có proxy, lưu lượng vẫn chạy nhưng không có mTLS và không có inbound metrics từ phía đích; nếu nguồn chưa có proxy và đích đã có proxy, kết nối tới đích là plaintext (không mTLS) và chỉ thành công nếu chính sách inbound của đích cho phép `unauthenticated`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô tả cách ứng dụng nằm ngoài mesh truy cập một dịch vụ đã được mesh bảo vệ như thế nào?"
+        knowledge: "Cần hiểu hai hướng tiếp cận: 1) đi qua một Ingress Controller đã được mesh hóa (Ingress proxy có sidecar `linkerd-proxy`, nhận TLS công khai bên ngoài rồi chuyển tiếp vào dịch vụ đích bằng mTLS bên trong mesh); 2) cho phép truy cập trực tiếp từ ngoài mesh (chỉ khả thi khi chính sách `Server`/`AuthorizationPolicy` trên cổng đích cho phép `NetworkAuthentication` hoặc `all-unauthenticated` thay vì bắt buộc `MeshTLSAuthentication`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Nhận diện Giao thức (Protocol Detection) và Quan sát HTTP/gRPC/TCP"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những lưu lượng nào không phù hợp để proxy tự nhận diện giao thức và cần cấu hình rõ ràng ra sao?"
+        knowledge: "Cần hiểu giới hạn của cơ chế tự phát hiện giao thức (client-first sniffing): các giao thức mà server gửi banner trước (server-first protocols như MySQL, PostgreSQL, SMTP, SSH, LDAP) hoặc giao thức nhị phân tùy chỉnh/TLS tự quản lý sẽ khiến proxy chờ dữ liệu từ client dẫn đến treo kết nối; cần khai báo rõ cổng đó trong `config.linkerd.io/opaque-ports` (hoặc `Server` với `proxyProtocol: opaque`) để proxy chuyển thẳng TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích cơ chế phát hiện giao thức của Linkerd ảnh hưởng đến telemetry và cách xử lý request như thế nào?"
+        knowledge: "Cần hiểu cách `linkerd-proxy` đọc vài byte đầu tiên của kết nối mới (với timeout ngắn, mặc định 10s nếu không đánh dấu `opaque-ports`) để phân loại HTTP/1.x, HTTP/2/gRPC hay TCP thuần: khi nhận diện được L7 (HTTP/gRPC), proxy mới cân bằng tải từng request theo EWMA, thực thi HTTP route policy và xuất HTTP golden metrics; nếu fallback về TCP thuần thì chỉ có chỉ số ở tầng kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh hành vi proxy đối với HTTP/1.1, HTTP/2, gRPC và TCP thuần theo khả năng quan sát như thế nào?"
+        knowledge: "Cần phân biệt mức độ xử lý và metric theo giao thức: với HTTP/1.1, HTTP/2 và gRPC, proxy giải mã frame/header để cân bằng tải per-request (giải quyết connection pinning của HTTP/2/gRPC), ghi `status_code`/`grpc-status`, phân vị độ trễ request và áp `HTTPRoute`/`GRPCRoute`; còn với TCP thuần (hoặc opaque port), proxy chỉ mở tunnel L4 mTLS và ghi `tcp_open_connections`, `tcp_read_bytes`, `tcp_write_bytes`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích các vấn đề có thể xảy ra khi một dịch vụ dùng giao thức tùy chỉnh trên cổng mà proxy đang cố phát hiện giao thức ra sao?"
+        knowledge: "Cần nhận diện hai lỗi hay gặp khi protocol detection gặp giao thức lạ: 1) giao thức server-first bị deadlock đúng bằng khoảng protocol detection timeout (thường 10s) rồi mới mở kết nối hoặc fail; 2) byte đầu của giao thức nhị phân vô tình giống prefix HTTP hoặc bị giữ chờ đủ dữ liệu làm tăng độ trễ handshake; cách xử lý chuẩn là gắn `config.linkerd.io/opaque-ports` hoặc khai báo `Server` dạng `opaque`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chẩn đoán tình huống kết nối TCP thành công nhưng metric HTTP không xuất hiện bằng cách nào?"
+        knowledge: "Cần kiểm tra tuần tự các nguyên nhân làm mất telemetry L7: cổng đích đang bị đánh dấu `opaque` (một số port DB như `3306`, `5432`, `27017` nằm trong danh sách opaque mặc định của Linkerd), lưu lượng đi qua cổng bị `skip-inbound-ports`/`skip-outbound-ports`, kết nối là HTTPS từ app tự mã hóa (proxy chỉ thấy TLS byte không đọc được HTTP bên trong), hoặc một đầu chưa mesh hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt điều kiện để Linkerd cung cấp thống kê ở tầng kết nối với thống kê ở tầng request ra sao?"
+        knowledge: "Cần phân biệt ranh giới L4 vs L7 trong `linkerd-proxy`: thống kê tầng kết nối (`tcp_*` metrics) luôn khả dụng cho mọi lưu lượng TCP đi qua proxy (kể cả opaque port, TLS passthrough hay giao thức nhị phân); còn thống kê tầng request (`request_total`, `response_total`, `response_latency_ms`) đòi hỏi proxy xử lý được plaintext HTTP/1.x/HTTP/2/gRPC (không bị đánh dấu `opaque` và không tự bọc TLS trước khi qua proxy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cơ chế mTLS, Workload Identity và Cấp phát Chứng chỉ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mTLS trong Linkerd bảo vệ kết nối giữa hai workload được đưa vào mesh như thế nào?"
+        knowledge: "Cần nắm cơ chế bảo vệ hai chiều (Mutual TLS) tự động của `linkerd-proxy`: cả proxy nguồn và proxy đích đều xuất trình chứng chỉ X.509 ngắn hạn do cùng trust domain cấp và xác minh chéo chữ ký về `trust anchor` cùng danh tính SAN của đối phương trước khi truyền dữ liệu; toàn bộ quá trình diễn ra minh bạch ngoài app container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt mã hóa đường truyền với xác thực danh tính và kiểm soát quyền truy cập trong Linkerd ra sao?"
+        knowledge: "Cần phân tách 3 khái niệm bảo mật độc lập: 1) Mã hóa đường truyền (bảo mật nội dung chống nghe lén và sửa gói tin trên mạng Pod); 2) Xác thực danh tính (xác minh caller thực sự là `ServiceAccount` nào thông qua chứng chỉ mTLS); 3) Kiểm soát quyền truy cập (chính sách `Server`/`AuthorizationPolicy` quyết định danh tính đó có được phép gọi cổng/route đích hay không)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả vai trò của trust anchor và chứng chỉ trung gian trong quá trình xác thực mTLS như thế nào?"
+        knowledge: "Cần hiểu chuỗi tin cậy PKI 3 tầng của Linkerd: Trust Anchor là chứng chỉ Root CA công khai được phân phối tới mọi proxy làm gốc tin cậy kiểm chứng chữ ký; Identity Issuer là chứng chỉ trung gian (kèm private key) được `identity` controller giữ để ký CSR; và Workload Certificate là chứng chỉ lá ngắn hạn cấp cho từng `linkerd-proxy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích cách workload identity gắn với ServiceAccount và namespace Kubernetes ra sao?"
+        knowledge: "Cần nắm cấu trúc định danh dựa trên chuẩn SPIFFE/DNS SAN của Linkerd: danh tính của một Pod trong chứng chỉ mTLS có dạng `<service-account>.<namespace>.serviceaccount.identity.linkerd.<trust-domain>` (mặc định `cluster.local`), được `identity` controller xác thực từ projected `ServiceAccount` token của chính Pod đó thông qua Kubernetes TokenReview API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm chứng danh tính được ghi nhận của proxy có đúng workload mà nó đại diện hay không như thế nào?"
+        knowledge: "Cần hiểu cơ chế chống giả mạo danh tính lúc cấp phát và lúc sử dụng: khi proxy gửi CSR kèm projected `ServiceAccount` token (có `audience` và thời hạn ngắn gắn với Pod cụ thể), `identity` controller gọi Kubernetes TokenReview API xác nhận token hợp lệ và khớp đúng `ServiceAccount`+`Namespace` của Pod trước khi ký chứng chỉ; khi giao tiếp, proxy đích kiểm tra `SAN` và đối chiếu `AuthorizationPolicy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả chu trình cấp và sử dụng chứng chỉ ngắn hạn cho proxy mà không đưa private key vào mã ứng dụng ra sao?"
+        knowledge: "Cần nắm mô hình cô lập private key của `linkerd-proxy`: private key của workload được sinh và giữ hoàn toàn trong bộ nhớ (in-memory) của tiến trình `linkerd-proxy`, không ghi xuống đĩa dùng chung hay chia sẻ cho container ứng dụng; proxy tự động gửi CSR gia hạn trước khi chứng chỉ hết hạn (mặc định TTL 24 giờ) để duy trì mTLS liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá sự phụ thuộc của cơ chế tự động cấp chứng chỉ vào thành phần identity của control plane như thế nào?"
+        knowledge: "Cần đánh giá theo vòng đời chứng chỉ (mặc định 24h): nếu `identity` controller tạm thời gián đoạn, các proxy đã có chứng chỉ còn hạn vẫn thiết lập kết nối mTLS bình thường với nhau cho đến khi chứng chỉ hết hạn; nhưng Pod mới khởi động sẽ không lấy được chứng chỉ (không `Ready`) và nếu sự cố kéo dài quá TTL chứng chỉ, các proxy cũ sẽ lỗi gia hạn và đứt mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định dấu hiệu nào cho thấy kết nối giữa hai workload đang dùng mTLS thay vì kết nối không xác thực ra sao?"
+        knowledge: "Cần kiểm tra qua bộ công cụ telemetry và kiểm chứng của Linkerd: dùng `linkerd viz edges` (xem cột `SECURED` và cặp `CLIENT_ID`/`SERVER_ID`), `linkerd viz stat` (cột `SECURED` đạt 100%), `linkerd viz tap` (trường `tls=true`), hoặc truy vấn Prometheus metric `tcp_open_connections`/`request_total` kiểm tra nhãn `tls='true'` và `client_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chính sách Truy cập (Server, MeshTLSAuthentication, NetworkAuthentication)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao chỉ bật mTLS không đồng nghĩa với mọi workload đều được phép gọi mọi workload khác?"
+        knowledge: "Cần phân biệt mặc định của Linkerd: mTLS mặc định chỉ xác thực danh tính và mã hóa đường truyền, còn mặc định inbound policy (thường là `all-unauthenticated` hoặc `cluster-unauthenticated` tùy cấu hình) vẫn cho phép kết nối nếu chưa có chính sách từ chối; để đạt Zero Trust thực sự cần áp chính sách ủy quyền (`AuthorizationPolicy`/`Server`) quy định rõ ai được gọi ai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế chính sách chỉ cho phép một số ServiceAccount gọi tới dịch vụ thanh toán như thế nào?"
+        knowledge: "Cần kết hợp bộ 3 tài nguyên chính sách của Linkerd (`policy.linkerd.io`): 1) Khai báo `Server` chọn Pod thanh toán và đúng cổng nghiệp vụ; 2) Khai báo `MeshTLSAuthentication` liệt kê danh sách `identities` hoặc `serviceAccounts` được phép; 3) Gắn `AuthorizationPolicy` liên kết `targetRef` tới `Server` (hoặc `HTTPRoute`) với `requiredAuthenticationRefs` trỏ tới `MeshTLSAuthentication` đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt xác thực danh tính mesh với phân quyền ở tầng ứng dụng khi yêu cầu bảo vệ dữ liệu nhạy cảm ra sao?"
+        knowledge: "Cần phân tách hai tầng bảo mật bổ sung cho nhau: Linkerd xác thực và ủy quyền ở mức service-to-service dựa trên `ServiceAccount` của workload (chống truy cập trái phép giữa các microservice trong mạng), còn ứng dụng vẫn phải kiểm tra danh tính người dùng cuối (JWT/OAuth token), vai trò và quyền sở hữu dữ liệu bản ghi (RBAC/ABAC ở tầng nghiệp vụ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vai trò của tài nguyên Server khi xác định cổng hoặc lưu lượng đích cần được áp chính sách như thế nào?"
+        knowledge: "Cần hiểu `Server` CRD (`policy.linkerd.io`) là đơn vị gắn chính sách inbound cho một cổng cụ thể trên tập Pod khớp `podSelector`: nó định nghĩa cổng lắng nghe (`port`), giao thức (`proxyProtocol` như HTTP/1, HTTP/2, gRPC, `opaque` hoặc `TLS`), và là `targetRef` để `AuthorizationPolicy` hoặc `HTTPRoute` gắn vào (nếu cổng trên Pod chưa có `Server` bao phủ, nó chịu tác động của default inbound policy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả cách các tài nguyên chính sách xác thực và ủy quyền phối hợp để cho phép hoặc từ chối kết nối ra sao?"
+        knowledge: "Cần nắm mô hình quan hệ CRD của Linkerd Policy: `Server` xác định tài nguyên đích (Pod + Port) hoặc thu hẹp qua `HTTPRoute`/`GRPCRoute`; `MeshTLSAuthentication` (theo mTLS identity) và `NetworkAuthentication` (theo dải IP/CIDR) định nghĩa ai được xác thực; `AuthorizationPolicy` nối `targetRef` (Server/Route/Namespace) với `requiredAuthenticationRefs` (logic AND trong một policy, logic OR giữa nhiều policy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân nhắc sử dụng chính sách dựa trên MeshTLSAuthentication hoặc NetworkAuthentication theo bối cảnh nào?"
+        knowledge: "Cần phân biệt ngữ cảnh sử dụng hai loại authentication: dùng `MeshTLSAuthentication` cho giao tiếp nội bộ giữa các workload đã có sidecar trong mesh (dựa trên danh tính mật mã mTLS gắn `ServiceAccount`, không phụ thuộc IP); còn dùng `NetworkAuthentication` (dải IP/CIDR) cho lưu lượng đến từ ngoài mesh không có mTLS (như health check từ node IP của kubelet, Prometheus scraper ngoài mesh hoặc thiết bị bên ngoài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế chính sách phân biệt caller trong mesh và caller ngoài mesh theo nguyên tắc ít quyền nhất như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc tách biệt và thu hẹp phạm vi: đặt mặc định inbound theo hướng từ chối hoặc yêu cầu mTLS (`cluster-authenticated`/`deny`), chỉ mở `MeshTLSAuthentication` cho đúng danh sách `ServiceAccount` nội bộ cần thiết trên cổng dịch vụ, tách riêng cổng probe/metrics hoặc chỉ cấp `NetworkAuthentication` hẹp cho CIDR của kubelet/Ingress/monitoring khi thật sự cần từ ngoài mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Triển khai Deny-by-Default, HTTP Route Policy và Kiểm toán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định ảnh hưởng của chính sách mặc định đối với dịch vụ chưa khai báo quy tắc truy cập rõ ràng ra sao?"
+        knowledge: "Cần nắm các giá trị `defaultInboundPolicy` (cấp cluster khi cài Linkerd hoặc ghi đè bằng annotation `config.linkerd.io/default-inbound-policy` ở cấp Namespace/Pod): `all-unauthenticated` (mở tất cả), `all-authenticated` (chỉ nhận mTLS mọi workload), `cluster-unauthenticated`/`cluster-authenticated` (giới hạn trong cluster) và `deny` (từ chối mọi traffic tới cổng chưa có `Server` + `AuthorizationPolicy` khớp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức triển khai chính sách deny-by-default từng bước để không chặn nhầm lưu lượng hợp lệ như thế nào?"
+        knowledge: "Cần nắm lộ trình chuyển đổi an toàn sang `deny`: 1) Quan sát đồ thị phụ thuộc thực tế bằng `linkerd viz edges`/`stat` để lập bản đồ đầy đủ các caller (kể cả cronjob, Ingress, Prometheus, kubelet probe); 2) Khai báo `Server` và `AuthorizationPolicy` trước, hoặc bật chế độ `audit` (`config.linkerd.io/default-inbound-policy: audit`) để kiểm tra log từ chối giả lập; 3) Chuyển dần sang `deny` theo từng Pod/Namespace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử hành vi policy đối với nguồn gọi hợp lệ, nguồn gọi không hợp lệ và workload chưa được mesh hóa ra sao?"
+        knowledge: "Cần thiết kế ma trận kiểm thử 3 đối tượng caller tới `Server` đích: 1) Pod trong mesh có `ServiceAccount` nằm trong `MeshTLSAuthentication` (kỳ vọng thành công); 2) Pod trong mesh dùng `ServiceAccount` khác (kỳ vọng bị từ chối ở proxy đích với mã `403` HTTP hoặc gRPC `PERMISSION_DENIED`/đóng TCP); 3) Pod chưa inject proxy không có mTLS (kỳ vọng bị chặn nếu yêu cầu `MeshTLSAuthentication`, kiểm chứng thêm qua `linkerd diagnostics policy`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích khi nào cần chính sách ở mức route HTTP thay vì chỉ mức cổng hoặc service như thế nào?"
+        knowledge: "Cần nhận diện bài toán phân quyền chi tiết theo API endpoint: khi một microservice phục vụ nhiều đường dẫn/method với mức nhạy cảm khác nhau trên cùng một cổng (ví dụ mọi service được gọi `GET /health` hoặc `GET /items`, nhưng chỉ `checkout-sa` được gọi `POST /orders` hay `admin-sa` gọi `/admin/*`), cần gắn `HTTPRoute`/`GRPCRoute` trỏ `parentRefs` vào `Server` rồi áp `AuthorizationPolicy` trực tiếp lên từng route."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá rủi ro của việc gán ServiceAccount dùng chung cho nhiều Deployment khi cấp quyền truy cập ra sao?"
+        knowledge: "Cần nhận diện rủi ro phá vỡ nguyên tắc Least Privilege: vì danh tính mTLS của Linkerd gắn với cặp `(ServiceAccount, Namespace)`, nếu nhiều Deployment khác nhau dùng chung `default` ServiceAccount, bất kỳ `AuthorizationPolicy` nào cấp cho `ServiceAccount` đó sẽ vô tình cấp quyền cho tất cả Deployment dùng chung (tạo đường di chuyển ngang nếu một dịch vụ bị xâm chiếm); giải pháp là cấp `ServiceAccount` riêng cho từng microservice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra nguyên nhân request bị từ chối do chính sách Linkerd so với lỗi 403 do ứng dụng trả về như thế nào?"
+        knowledge: "Cần đối chiếu đồng thời phản hồi HTTP/gRPC, log của proxy đích và telemetry: request bị Linkerd từ chối sẽ không đi tới container ứng dụng (không có log trong app, có thông báo `unauthorized` trong log `linkerd-proxy` hoặc metric `inbound_http_authz_deny_total`), có thể kiểm tra trực tiếp bằng `linkerd viz tap` và `linkerd diagnostics policy` để xác định policy nào đã chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế cách giám sát thay đổi policy, quyền sửa policy và dấu vết kiểm toán trong cluster ra sao?"
+        knowledge: "Cần kết hợp 3 lớp quản trị: 1) Hạn chế quyền Kubernetes RBAC đối với các CRD `policy.linkerd.io` (`Server`, `AuthorizationPolicy`, `HTTPRoute`) chỉ cho GitOps/platform team; 2) Quản lý mọi thay đổi policy qua Git PR review và admission policy (OPA Gatekeeper/Kyverno); 3) Bật Kubernetes Audit Log cho thao tác trên CRD policy và cảnh báo các sự kiện từ chối truy cập tăng đột biến trong mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản lý Vòng đời Chứng chỉ (Issuer Rotation, Trust Anchor) và Bảo mật Identity"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả quy trình xoay vòng chứng chỉ issuer mà không làm gián đoạn giao tiếp giữa các proxy như thế nào?"
+        knowledge: "Cần hiểu cơ chế xoay vòng không gián đoạn khi giữ nguyên Trust Anchor: `identity` issuer là chứng chỉ trung gian được ký bởi Trust Anchor; khi thay thế cặp issuer cert/key mới (thường tự động qua `cert-manager` hoặc cập nhật Secret `linkerd-identity-issuer`), các proxy cũ giữ chứng chỉ đã cấp còn hạn vẫn xác thực được với proxy mới (nhờ cùng tin cậy Trust Anchor gốc) trong lúc tự động gia hạn chứng chỉ mới từ issuer mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt thay thế issuer certificate với thay đổi trust anchor và những rủi ro liên quan như thế nào?"
+        knowledge: "Cần phân biệt mức độ tác động hoàn toàn khác nhau: thay thế issuer certificate (cùng ký bởi Trust Anchor hiện tại) diễn ra tự động không cần restart workload; ngược lại thay đổi trust anchor làm thay đổi gốc tin cậy nên nếu thay một bước sẽ làm đứt mTLS giữa proxy tin anchor cũ và mới — bắt buộc thực hiện quy trình 2 pha dùng trust bundle chứa cả anchor cũ và mới cùng rolling restart toàn bộ proxy trước khi gỡ anchor cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức cảnh báo về hạn dùng chứng chỉ và khả năng cấp mới trước khi có lỗi mTLS diện rộng ra sao?"
+        knowledge: "Cần giám sát đa tầng vòng đời PKI: theo dõi metric Prometheus từ `identity` controller và `cert-manager` (thời điểm hết hạn trust anchor, issuer cert và tỷ lệ lỗi ký CSR của proxy), kiểm tra định kỳ qua `linkerd check`, và thiết lập cảnh báo sớm theo ngưỡng thời gian rõ ràng (nhiều tuần trước hạn với trust anchor, nhiều ngày trước hạn với issuer) nhằm xử lý trước khi proxy không thể gia hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chẩn đoán một lỗi mTLS xuất hiện sau khi cấu hình trust giữa các cluster thay đổi như thế nào?"
+        knowledge: "Cần đối chiếu tập trung vào chuỗi tin cậy giữa hai đầu kết nối: kiểm tra ConfigMap `linkerd-identity-trust-roots` trên cả hai cluster có chứa đầy đủ trust anchor của nhau hay chưa, kiểm tra sự khớp nhau của `identityTrustDomain`, xem log của container `linkerd-proxy` (lỗi TLS handshake / unknown issuer) và `linkerd-identity`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá cách bảo vệ private key và quyền truy cập tài nguyên Kubernetes liên quan tới identity như thế nào?"
+        knowledge: "Cần đánh giá điểm trọng yếu của hạ tầng PKI trong Kubernetes: private key của `linkerd-identity-issuer` (trong Kubernetes Secret thuộc namespace `linkerd`) có khả năng ký chứng chỉ mạo danh bất kỳ workload nào trong mesh, còn private key của Trust Anchor tạo được issuer mới; cần giới hạn chặt RBAC đọc/ghi Secret ở namespace `linkerd`, bật mã hóa Secret at rest trong etcd, và giữ Trust Anchor private key ngoài cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích nguy cơ khi một ServiceAccount được cấp quyền quá rộng hoặc token của workload bị lộ ra sao?"
+        knowledge: "Cần đánh giá phạm vi lộ lọt khi token `ServiceAccount` bị đánh cắp: kẻ tấn công có thể dùng token hợp lệ để yêu cầu `identity` cấp chứng chỉ mTLS mạo danh đúng workload đó (vượt qua xác thực danh tính mesh và gọi tới các dịch vụ mà `ServiceAccount` được phép truy cập qua `AuthorizationPolicy`), đồng thời nếu `ServiceAccount` có quyền RBAC rộng trên Kubernetes API thì mức thiệt hại lan sang cả tầng điều khiển cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Telemetry Linkerd: Request Volume, Success Rate, Latency và Inbound/Outbound"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn và diễn giải các chỉ số request volume, success rate và latency giữa các dịch vụ như thế nào?"
+        knowledge: "Cần nắm 3 golden metrics mà Linkerd xuất cho mỗi workload/route: Request Volume (RPS, phản ánh tải thực tế và phân bố giữa các client/endpoint), Success Rate (tỷ lệ phản hồi không thuộc lỗi `5xx` hoặc gRPC error, giúp phát hiện suy giảm độ tin cậy) và Latency (các phân vị P50, P95, P99 từ histogram nhằm phát hiện tail latency thay vì chỉ nhìn trung bình)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích sự khác nhau giữa chỉ số quan sát từ phía client proxy và từ phía server proxy ra sao?"
+        knowledge: "Cần phân biệt góc nhìn của nhãn `direction='outbound'` (proxy nguồn gọi đi) và `direction='inbound'` (proxy đích nhận vào): client proxy đo tổng độ trễ bao gồm cả thời gian qua mạng và bắt tay mTLS (cũng như lỗi kết nối khi không tới được Pod đích), còn server proxy đo riêng thời gian từ lúc nhận request tại Pod đích đến lúc app container trả xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng telemetry của Linkerd để xác định service nào có tỷ lệ lỗi tăng sau một rollout như thế nào?"
+        knowledge: "Cần phân tích theo chuỗi phụ thuộc và chiều lưu lượng: sử dụng `linkerd viz stat` (theo Deployment/Pod/Authority) và `linkerd viz edges` để tìm chính xác dịch vụ có Success Rate giảm hoặc `5xx`/gRPC error tăng ngay sau rollout, đồng thời so sánh outbound vs inbound metrics để phân biệt dịch vụ lỗi trực tiếp hay bị ảnh hưởng dây chuyền từ downstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt lỗi ở tầng TCP, lỗi phản hồi HTTP và lỗi do policy từ chối trong dữ liệu quan sát ra sao?"
+        knowledge: "Cần phân tách nguồn lỗi dựa trên chỉ số Prometheus và telemetry của Linkerd: lỗi tầng TCP/mạng biểu hiện ở `tcp_open_connections` thất bại/đóng sớm hoặc `outbound_http_errors_total` không có mã HTTP từ app; lỗi phản hồi HTTP nằm ở `response_total` với `classification='failure'` và `status_code='5xx'`; còn từ chối policy ghi nhận ở `inbound_http_authz_deny_total` (trả `403`) hoặc `inbound_tcp_authz_deny_total`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích giới hạn của success rate khi một dịch vụ trả mã lỗi ứng dụng nhưng hệ thống vẫn hoạt động đúng theo nghiệp vụ như thế nào?"
+        knowledge: "Cần hiểu quy tắc phân loại mặc định của Linkerd: proxy mặc định coi `5xx` (và lỗi gRPC khác OK) là thất bại, còn `2xx`/`3xx`/`4xx` là thành công; do đó một dịch vụ trả `200 OK` kèm lỗi nghiệp vụ trong body vẫn giữ success rate 100%, ngược lại các mã đặc thù có thể cần cấu hình lại qua `ServiceProfile` `responseClasses` để phản ánh đúng SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng histogram hoặc phân vị độ trễ để nhận biết tình huống chỉ một nhóm request chậm bất thường ra sao?"
+        knowledge: "Cần hiểu vì sao trung bình cộng che khuất sự cố cục bộ: Linkerd thu thập `response_latency_ms` dưới dạng Prometheus histogram bucket để tính P50, P95, P99; nếu P50 bình thường nhưng P99 tăng vọt, chứng tỏ chỉ một tỷ lệ nhỏ request (endpoint nặng, cold cache, một Pod bị CPU throttling hoặc retry) đang chậm bất thường, cần lọc sâu hơn theo route hoặc `linkerd viz tap`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích ý nghĩa của inbound và outbound metrics khi theo dõi một request đi qua nhiều service như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc ghép cặp hop-by-hop trong chuỗi gọi A -> B -> C: `outbound` metrics trên A phản ánh trải nghiệm của A khi gọi B (kể cả mạng/mTLS/retry), còn `inbound` metrics trên B phản ánh xử lý thực tế bên trong Pod B (tổng thời gian B bao gồm cả thời gian B gọi `outbound` sang C); so sánh hai góc nhìn này giúp khoanh vùng nhanh độ trễ hoặc lỗi nằm ở mạng hay trong service nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Linkerd Viz, Prometheus, Live Tap và Kết hợp Distributed Tracing"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách Linkerd Viz và hệ thống thu thập metric như Prometheus hỗ trợ phân tích lưu lượng ra sao?"
+        knowledge: "Cần nắm kiến trúc telemetry của extension `linkerd-viz`: mỗi `linkerd-proxy` phơi bày `/metrics` chuẩn Prometheus trên cổng `4191`; Prometheus (cài trong `linkerd-viz` hoặc Prometheus hạ tầng bên ngoài) cào metric định kỳ theo annotation Pod, sau đó `linkerd viz` CLI, `metrics-api` và Grafana truy vấn PromQL để hiển thị `stat`, `top`, `edges` và xu hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn những dashboard và góc nhìn nào để quan sát mesh, control plane và ứng dụng khi tải tăng?"
+        knowledge: "Cần tách 3 góc nhìn dashboard trong Grafana/`linkerd-viz`: 1) Control Plane (CPU/RAM và độ trễ của `destination`, `identity`, `proxy-injector`, số CSR ký/giây); 2) Data Plane / Proxy (CPU/RAM từng `linkerd-proxy`, số kết nối TCP mở, lỗi TLS); 3) Ứng dụng / Golden Metrics (RPS, Success Rate, P95/P99 latency theo Namespace/Deployment/Route)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng công cụ quan sát lưu lượng theo thời gian thực của Linkerd để điều tra một endpoint bị lỗi như thế nào?"
+        knowledge: "Cần nắm công dụng của `linkerd viz tap` và `linkerd viz top`: `linkerd viz tap` lắng nghe trực tiếp luồng request/response đi qua Pod/Deployment/Namespace theo thời gian thực (lọc theo `--path`, `--method`, `--to`, hiển thị `src`, `dst`, `tls`, `:status`, latency), còn `linkerd viz top` tổng hợp nhanh các đường dẫn nhiều lỗi hoặc chậm nhất mà không cần bật debug log trên app."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá rủi ro tiết lộ thông tin nhạy cảm khi bật quan sát request hoặc log chi tiết trong môi trường sản xuất ra sao?"
+        knowledge: "Cần nhận diện rủi ro bảo mật của `linkerd viz tap`: mặc định `tap` chỉ ghi metadata (method, authority, path, status, TLS) chứ không in body payload, nhưng path/query string hoặc header vẫn có thể chứa token hoặc PII; do đó trên production cần giới hạn chặt RBAC cho quyền `tap`, cân nhắc tắt `tap` ở namespace nhạy cảm và kiểm soát log level của `linkerd-proxy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt khả năng quan sát do sidecar cung cấp với distributed tracing có gắn trace ID trong ứng dụng như thế nào?"
+        knowledge: "Cần nắm giới hạn nguyên thủy của sidecar proxy trong tracing: Linkerd có thể phát span inbound/outbound tại ranh giới mạng của Pod (qua `linkerd-jaeger`), nhưng bản thân proxy không tự biết request inbound nào tương ứng với các request outbound mà ứng dụng sinh ra sau đó trừ khi chính mã nguồn ứng dụng lan truyền header bối cảnh như `traceparent` (W3C) / `b3` giữa các tác vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế cách kết hợp metric proxy, log ứng dụng và trace để khoanh vùng dịch vụ gây chậm như thế nào?"
+        knowledge: "Cần áp dụng quy trình thu hẹp phạm vi đa tín hiệu: dùng golden metrics của Linkerd (`viz stat`/Grafana) xác định service và khung thời gian tăng P95/P99 -> dùng `viz top`/distributed trace (được gắn `trace_id`) chỉ ra chính xác hop/endpoint hoặc DB span chậm nhất -> đối chiếu log ứng dụng theo `trace_id` để tìm nguyên nhân nghiệp vụ hoặc tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định nguyên nhân telemetry thiếu dữ liệu khi proxy vẫn hoạt động và request vẫn thành công ra sao?"
+        knowledge: "Cần kiểm tra tuần tự chuỗi thu thập telemetry: 1) Cổng bị đánh dấu `opaque` hoặc `skip-ports` (mất metric HTTP L7); 2) Prometheus không scrape được cổng `4191` của Pod (do `NetworkPolicy` chặn Prometheus từ `linkerd-viz`, sai annotation scrape, hoặc Prometheus ngoài chưa cấu hình job scrape proxy); 3) Tràn retention hoặc lệch cấu hình khi kết nối external Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Cân bằng tải phía Proxy, Timeout, Retry và Phòng chống Retry Storm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác biệt giữa cơ chế chọn endpoint trong mesh với Kubernetes Service load balancing như thế nào?"
+        knowledge: "Cần phân biệt L4 per-connection với L7 per-request EWMA: `kube-proxy` mặc định cân bằng tải ở tầng L4 (iptables/IPVS) theo từng kết nối TCP mới, khiến kết nối HTTP/2 hoặc gRPC mở lâu bị ghim toàn bộ request vào một Pod duy nhất; còn `linkerd-proxy` lấy danh sách Pod IP từ `destination`, mở pool kết nối tới các endpoint và phân phối từng request theo thuật toán EWMA ưu tiên endpoint có độ trễ thấp nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích cách Linkerd phản ứng khi một endpoint đột ngột mất khả năng phục vụ trong khi các endpoint khác vẫn khỏe ra sao?"
+        knowledge: "Cần hiểu cơ chế phản ứng hai tầng của proxy và control plane: ở tầng dataplane, thuật toán EWMA tăng mạnh trọng số độ trễ/lỗi của endpoint chậm hoặc hỏng để chuyển hướng request ngay sang các endpoint khỏe còn lại; đồng thời ở tầng control plane, khi readiness probe thất bại và `EndpointSlice` cập nhật, `destination` đẩy thông báo xóa endpoint đó khỏi danh sách phục vụ của proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá vai trò của thông tin endpoint và đặc điểm kết nối trong việc phân phối tải qua proxy như thế nào?"
+        knowledge: "Cần hiểu các yếu tố quyết định hiệu quả EWMA trên `linkerd-proxy`: proxy phải nhận được đầy đủ danh sách Pod IP từ `destination` (không bị che khuất sau một địa chỉ trung gian đơn lẻ), giao thức phải được nhận diện ở L7 (HTTP/HTTP2/gRPC) để phân tải mức request thay vì tunnel TCP thuần, và lưu ý mỗi proxy nguồn duy trì đánh giá EWMA cục bộ theo phản hồi thực tế nó đo được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định giới hạn của cân bằng tải phía proxy khi ứng dụng duy trì kết nối dài hoặc phiên giao tiếp đặc biệt ra sao?"
+        knowledge: "Cần nhận biết các ngoại lệ không thể tái cân bằng từng request: kết nối WebSocket sau khi nâng cấp, streaming TCP dài trên `opaque` port, hoặc kết nối stateful DB sẽ giữ cố định tại một Pod đích cho tới khi đóng socket; ngoài ra khi client dùng giao thức L4 thuần, EWMA không chia được từng message như ở L7 HTTP/gRPC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế timeout của request sao cho giảm thời gian chờ nhưng không hủy các thao tác hợp lệ kéo dài như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc timeout theo từng route cụ thể thay vì một ngưỡng chung toàn service: cấu hình timeout riêng cho từng endpoint trong `HTTPRoute` (Gateway API `timeouts.request` / `timeouts.backendRequest`) hoặc `ServiceProfile` theo phân vị độ trễ thực tế (ví dụ P99 cộng biên an toàn), đặt deadline ngắn cho API đọc nhanh và nới rộng cho route xử lý nặng hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định có nên retry một request khi gặp lỗi mạng dựa trên tính idempotent và các tác dụng phụ nào?"
+        knowledge: "Cần bám sát thuộc tính idempotent của thao tác: chỉ cho phép retry tự động ở mesh (`isRetryable: true` trong `ServiceProfile` hoặc cấu hình retry ở tầng route) đối với các request đọc/idempotent (`GET`, `HEAD`, `PUT`/`DELETE` đảm bảo idempotent); tuyệt đối không bật retry cho thao tác không idempotent (`POST` thanh toán, tạo đơn) trừ khi backend có idempotency key chống thực thi lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt retry do ứng dụng thực hiện với retry do cơ chế mesh hỗ trợ để tránh nhân số lần gọi ra sao?"
+        knowledge: "Cần nhận diện bài toán khuếch đại retry (retry amplification): nếu ứng dụng tự retry M lần ở tầng code/SDK và Linkerd proxy lại retry N lần nữa ở tầng mesh, tổng số request đập vào downstream lên tới M * N (càng nghiêm trọng qua nhiều tầng microservice); nguyên tắc chuẩn là chỉ cấu hình retry ở một tầng duy nhất có kiểm soát và đặt budget rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá những khả năng cấu hình timeout và retry đang hỗ trợ trên phiên bản Linkerd sử dụng trước khi áp dụng như thế nào?"
+        knowledge: "Cần lưu ý sự tiến hóa API giữa các phiên bản Linkerd 2.x: trước đây timeout và retry cấu hình qua CRD `ServiceProfile` (`routes[].timeout`, `isRetryable`, `retryBudget`), trong khi các phiên bản Linkerd mới hơn chuyển sang chuẩn Gateway API (`HTTPRoute`/`GRPCRoute` với trường `timeouts` và policy tương thích); cần kiểm tra CRD và tài liệu đúng phiên bản đang chạy trước khi viết manifest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm soát retry storm khi nhiều client cùng thử lại request vào một downstream đang quá tải ra sao?"
+        knowledge: "Cần nắm cơ chế Retry Budget của Linkerd (`retryBudget`: `retryRatio`, `minRetriesPerSecond`, `ttl`) thay vì đếm số lần retry cố định trên từng request: proxy chỉ cho phép retry thêm tối đa một tỷ lệ phần trăm nhỏ (ví dụ 20%) trên tổng số request bình thường đang gửi đi, giúp tự động chặn hiệu ứng domino retry storm khi downstream sụp đổ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Progressive Delivery, Canary, Kết nối gRPC dài và Graceful Shutdown"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách giảm lưu lượng tới instance có hành vi lỗi mà không khiến toàn hệ thống mất khả dụng như thế nào?"
+        knowledge: "Cần kết hợp các cơ chế tự cô lập lỗi: readiness probe của Kubernetes để rút Pod hỏng khỏi `EndpointSlice` (ngăn nhận kết nối mới), thuật toán EWMA của `linkerd-proxy` để giảm tải tức thời sang các Pod khỏe khi độ trễ/lỗi tăng, và chính sách traffic splitting/canary (giảm trọng số về 0 cho phiên bản mới lỗi) để bảo vệ tính khả dụng toàn dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm chứng các thay đổi về định tuyến hoặc chính sách lưu lượng bằng phép thử tải và chỉ số nào?"
+        knowledge: "Cần thiết kế kiểm chứng định lượng ở staging/canary: chạy tải giả lập qua các nhánh định tuyến/trọng số, sau đó đối chiếu tỷ lệ phân chia RPS thực tế giữa các backend/route trong `linkerd viz stat` (hoặc Prometheus `request_total`), kiểm tra Success Rate, phân vị P95/P99 latency và đảm bảo không phát sinh lỗi `5xx` hay rò lưu lượng sai nhánh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh rollout theo từng đợt với chiến lược canary khi có hỗ trợ chia lưu lượng theo phiên bản như thế nào?"
+        knowledge: "Cần phân biệt hai chiến lược phát hành: Kubernetes `RollingUpdate` thay thế dần Pod nhưng tỷ lệ traffic vào bản mới phụ thuộc thô vào tỷ lệ số lượng Pod (khó chia nhỏ dưới 10% nếu ít replica và không điều khiển mượt theo metric); còn Canary với traffic splitting (`HTTPRoute` `backendRefs` weights hoặc `TrafficSplit` cũ) tách rời số lượng Pod khỏi tỷ lệ phần trăm traffic để đánh giá rủi ro chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định ranh giới giữa Linkerd, công cụ progressive delivery và Kubernetes Deployment trong việc điều phối canary ra sao?"
+        knowledge: "Cần phân định vai trò từng thành phần trong kiến trúc canary: Kubernetes Deployment quản lý vòng đời replica của bản `stable` và `canary`; Linkerd (qua `HTTPRoute` weights hoặc `TrafficSplit`) thực thi chia tỷ lệ lưu lượng thực tế và cung cấp golden metrics; còn công cụ progressive delivery (Flagger/Argo Rollouts) tự động điều chỉnh weight theo metric Prometheus và rollback khi vượt ngưỡng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích ảnh hưởng của kết nối gRPC dài tới việc phân phối tải và chuyển Pod khi rolling update như thế nào?"
+        knowledge: "Cần hiểu hai khía cạnh của gRPC trên HTTP/2 với Linkerd: 1) Với unary RPC, Linkerd proxy tự động ghép và phân tải từng request HTTP/2 qua các Pod mới scale nhờ `destination`; 2) Với long-lived gRPC stream (server/bidi streaming), một stream đã mở vẫn bám vào Pod cũ suốt vòng đời stream nên cần `maxConnectionAge` phía gRPC server hoặc cơ chế reconnect của client khi Pod nhận `SIGTERM`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế graceful shutdown cho dịch vụ nằm trong mesh để tránh mất request đang thực hiện ra sao?"
+        knowledge: "Cần đồng bộ thứ tự tắt giữa Kubernetes Endpoint removal, `linkerd-proxy` và container ứng dụng: khi Pod nhận `SIGTERM`, EndpointSlice và `destination` cần vài giây truyền thông tin rút Pod tới các client, nên ứng dụng (hoặc `preStop` hook) không nên đóng port ngay lập tức; `linkerd-proxy` giữ kết nối để rút hết request đang xử lý (drain) và chỉ tắt trong `terminationGracePeriodSeconds` đủ dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt tín hiệu lỗi từ proxy với lỗi nghiệp vụ trong ứng dụng khi quan sát retry và latency như thế nào?"
+        knowledge: "Cần kiểm tra nhãn metric (`classification`, `status_code`, `grpc_status`) và thông tin chẩn đoán của Linkerd: lỗi phát sinh ở tầng proxy/mạng thường kèm thông báo lỗi kết nối trong log `linkerd-proxy` (hoặc header `l5d-err` / mã `502`/`503`/`504` khi timeout/không có endpoint), trong khi lỗi nghiệp vụ do app trả về (`500`, `4xx`, gRPC `INVALID_ARGUMENT`) vẫn có metric inbound tới container app và log chi tiết trong ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Kiến trúc Multi-Cluster, Service Mirroring và Tin cậy Danh tính liên cụm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả những vấn đề nảy sinh khi microservice cần gọi dịch vụ ở một Kubernetes cluster khác như thế nào?"
+        knowledge: "Cần nhận diện các rào cản mạng và bảo mật xuyên cụm: Kubernetes DNS (`*.svc.cluster.local`) và Pod/Service CIDR mặc định chỉ có phạm vi cục bộ trong một cluster, khó kiểm soát mTLS đầu-cuối, khó đồng nhất ServiceAccount identity giữa hai cluster, và phát sinh thách thức về firewall, gateway biên và độ trễ liên vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích khái niệm service mirroring và gateway trong giải pháp multi-cluster của Linkerd ra sao?"
+        knowledge: "Cần nắm hai thành phần cốt lõi của `linkerd-multicluster`: 1) `linkerd-gateway` ở cluster đích (phơi bày qua LoadBalancer/NodePort, có sidecar proxy) tiếp nhận lưu lượng mTLS từ cluster ngoài; 2) `service-mirror` controller ở cluster nguồn theo dõi các Service gắn nhãn export (`mirror.linkerd.io/exported: true`) ở cluster đích qua kubeconfig Secret để tự động tạo mirrored Service cục bộ (`<svc>-<cluster>`) trỏ Endpoints về IP của `linkerd-gateway`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả luồng request từ một workload ở cluster A đến dịch vụ ở cluster B qua các thành phần liên quan như thế nào?"
+        knowledge: "Cần theo dõi chuỗi kết nối end-to-end: app ở cluster A gọi tên DNS cục bộ `<svc>-<clusterB>.<ns>.svc.cluster.local` -> proxy nguồn ở A truy vấn `destination` A, nhận về Endpoint là `linkerd-gateway` của cluster B kèm identity kỳ vọng -> proxy nguồn A mở kết nối mTLS trực tiếp tới `linkerd-gateway` của B -> gateway proxy ở B xác thực mTLS từ A rồi chuyển tiếp mTLS nội bộ tới Pod dịch vụ đích ở B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra các điều kiện mạng, DNS và cổng firewall cần thiết trước khi thiết lập liên kết giữa các cluster như thế nào?"
+        knowledge: "Cần kiểm tra 2 kênh kết nối bắt buộc giữa cluster nguồn và cluster đích: 1) Kênh Control Plane — `service-mirror` ở cluster nguồn phải kết nối được tới Kubernetes API server của cluster đích (qua kubeconfig trong Secret) để watch Service/Gateway; 2) Kênh Data Plane — worker node ở cluster nguồn phải mở firewall egress tới IP/cổng của `linkerd-gateway` cluster đích (thường `4143` cho dataplane và `4191` cho probe)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế chính sách tin cậy danh tính giữa hai cluster để không chấp nhận workload giả mạo ra sao?"
+        knowledge: "Cần kết hợp PKI tin cậy chéo và `AuthorizationPolicy` chặt chẽ: cấu hình hai cluster dùng chung Trust Anchor (hoặc trust bundle chứa cả hai root CA) với identity issuer riêng từng cluster; tại cluster đích, gắn `Server` và `AuthorizationPolicy` + `MeshTLSAuthentication` giới hạn rõ danh tính `ServiceAccount` của cluster nguồn được phép gọi qua gateway thay vì mở `all-authenticated`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt trust domain chung với cơ chế xác thực và phân quyền ở từng cluster trong một kết nối multi-cluster như thế nào?"
+        knowledge: "Cần hiểu sự phân tách giữa chuỗi tin cậy (Trust Anchor/Trust Domain) và chính sách ủy quyền cục bộ: dùng chung Trust Anchor giúp proxy ở cluster A và gateway/proxy ở cluster B xác minh được chữ ký chứng chỉ mTLS của nhau (xác thực danh tính liên cụm), nhưng quyền gọi thực tế tới từng dịch vụ vẫn do `Server`/`AuthorizationPolicy` cục bộ ở cluster B quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá rủi ro khi hai cluster dùng cấu hình identity hoặc trust anchor không tương thích như thế nào?"
+        knowledge: "Cần nhận diện hậu quả trực tiếp: nếu hai cluster dùng Trust Anchor khác nhau và không gộp chung vào trust bundle, bắt tay mTLS giữa proxy cluster A và `linkerd-gateway` cluster B sẽ thất bại hoàn toàn (lỗi TLS certificate verify); ngoài ra nếu hai cluster có `ServiceAccount` trùng tên ở cùng namespace nhưng dùng chung `trustDomain` mà không tách biệt chính sách có thể gây nhầm lẫn danh tính trong `AuthorizationPolicy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Triển khai Multi-Cluster, Fallback, Độ trễ và Kiểm chứng mTLS liên cụm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lập kế hoạch kết nối multi-cluster trong môi trường nhiều namespace và dịch vụ trùng tên ra sao?"
+        knowledge: "Cần nắm quy ước đặt tên và phạm vi namespace của `service-mirror`: mỗi mirrored Service được tạo trong cùng namespace với Service gốc ở cluster đích và tự động gắn hậu tố tên cụm (`<service>-<cluster-name>`) để tránh đụng độ giữa nhiều cluster hoặc dịch vụ trùng tên; đồng thời cần cấu hình `Link` chọn lọc namespace được mirror và quy hoạch tên cụm nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định cách service được công bố và xuất hiện ở cluster đích trong quá trình service mirroring như thế nào?"
+        knowledge: "Cần phân biệt hai phía trong `linkerd-multicluster`: dịch vụ muốn chia sẻ ở cluster phục vụ phải gắn nhãn `mirror.linkerd.io/exported: true` (hoặc `remote-discovery` ở mô hình flat network); khi đó `service-mirror` ở cluster gọi đọc thông tin qua `Link` CR/kubeconfig và tự động tạo mirrored Service `<svc>-<target-cluster>` cùng `Endpoints` trỏ tới địa chỉ `linkerd-gateway` (kèm annotation `mirror.linkerd.io/*`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích các tình huống gateway không khả dụng hoặc đường truyền liên vùng bị phân hoạch ảnh hưởng đến request ra sao?"
+        knowledge: "Cần phân tích hai cơ chế lỗi khi liên kết đa cụm bị gián đoạn: 1) Nếu `linkerd-gateway` mất sẵn sàng (probe ở cổng `4191` thất bại), `service-mirror` phát hiện và rút `Endpoints` của các mirrored Service; 2) Nếu đường truyền liên vùng đứt giữa dataplane hoặc API server mất kết nối, request bị timeout/`502`/`504`, và `service-mirror` không đồng bộ được thay đổi Service mới cho tới khi khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế hành vi fallback khi dịch vụ từ xa không truy cập được nhưng vẫn có instance trong cluster nội bộ như thế nào?"
+        knowledge: "Cần vận dụng cấu trúc định tuyến phân tầng (`HTTPRoute` với `backendRefs` hoặc failover controller kết hợp `TrafficSplit`/Service): định nghĩa Service đích ưu tiên lưu lượng tới các Pod cục bộ trong cluster để giảm độ trễ và chi phí egress, và cấu hình cơ chế chuyển hướng/trọng số sang `<svc>-<remote-cluster>` khi backend nội bộ không còn khả dụng (hoặc fallback ngược lại), lưu ý kiểm tra hỗ trợ của phiên bản Linkerd đang dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá độ trễ xuyên cluster, chi phí mạng và chính sách định tuyến trước khi mở rộng giao tiếp đa cụm ra sao?"
+        knowledge: "Cần đánh giá 3 yếu tố hiệu năng và chi phí trước khi cho phép gọi xuyên vùng/cluster: 1) Độ trễ RTT vật lý cộng thêm hop qua `linkerd-gateway` (đặc biệt với giao tiếp chatty nhiều vòng tuần tự); 2) Chi phí egress bandwidth liên vùng/cloud; 3) Chính sách ưu tiên định tuyến cục bộ (local-first) trước khi tràn sang cụm từ xa và thiết lập timeout/retry phù hợp cho đường truyền liên vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm chứng multi-cluster mTLS và identity bằng metric, log hoặc công cụ kiểm tra kết nối như thế nào?"
+        knowledge: "Cần dùng bộ lệnh kiểm chứng chuyên biệt của `linkerd-multicluster` và `linkerd-viz`: chạy `linkerd multicluster check` và `linkerd multicluster gateways` (xác nhận trạng thái `ALIVE`, số dịch vụ mirrored và latency tới gateway), sau đó dùng `linkerd viz stat`/`edges`/`tap` ở cả cluster nguồn và `linkerd-gateway` cluster đích để xác nhận `tls=true` và đúng danh tính caller."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Chẩn đoán Sự cố Injection, Pod Readiness và Timeout sau khi Mesh hóa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lập kế hoạch triển khai Linkerd vào cluster sản xuất đang chạy ứng dụng có SLA nghiêm ngặt ra sao?"
+        knowledge: "Cần thiết kế lộ trình triển khai từng bước giảm thiểu rủi ro: chạy `linkerd check --pre` -> cài `linkerd-crds` và control plane ở chế độ HA (nhiều replica, PDB, anti-affinity, `cert-manager` quản lý issuer) -> bật `linkerd.io/inject` thử nghiệm ở namespace ít rủi ro -> rolling restart từng workload có kiểm soát, đo độ trễ/CPU/RAM trước và sau khi mesh -> giữ inbound policy mở trong giai đoạn chuyển tiếp trước khi siết `AuthorizationPolicy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng các bước kiểm tra trước cài đặt để phát hiện quyền RBAC, webhook hoặc chứng chỉ chưa đáp ứng như thế nào?"
+        knowledge: "Cần chạy `linkerd check --pre` kết hợp kiểm tra điều kiện nền tảng: xác nhận phiên bản Kubernetes hỗ trợ, quyền tạo ClusterRole/CRD/MutatingWebhookConfiguration, mạng giữa API server và webhook (trên private cluster cần mở firewall port `8443` tới `proxy-injector`/`destination`), đồng bộ thời gian NTP giữa các node, và kiểm tra tính hợp lệ của chứng chỉ Trust Anchor/Issuer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định nguyên nhân một Pod không được inject proxy sau khi bật cấu hình tự động như thế nào?"
+        knowledge: "Cần kiểm tra tuần tự các điểm nghẽn: 1) Đã `rollout restart` Pod sau khi gắn annotation chưa (webhook chỉ chạy lúc tạo Pod mới); 2) Annotation `linkerd.io/inject: enabled` có bị ghi đè thành `disabled` ở Pod template hoặc sai vị trí không; 3) Pod có thuộc ngoại lệ không inject (`hostNetwork: true`, namespace bị loại trừ trong `MutatingWebhookConfiguration`) không; 4) Webhook `linkerd-proxy-injector` có lỗi kết nối/TLS từ API server không (xem ReplicaSet events và log `proxy-injector`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chẩn đoán Pod có sidecar nhưng không Ready do proxy chưa khởi tạo hoặc chưa liên hệ được control plane ra sao?"
+        knowledge: "Cần phân tách kiểm tra từ `kubectl describe pod` và log container `linkerd-proxy`: nếu `linkerd-init` lỗi, kiểm tra quyền `NET_ADMIN` hoặc CNI; nếu `linkerd-proxy` không qua readiness probe (`/ready` trên port `4191`), kiểm tra kết nối từ Pod tới `linkerd-identity` (`8080`) và `linkerd-destination` (`8086`) — thường do `NetworkPolicy` chặn egress, DNS lỗi, sai Trust Anchor hoặc đồng hồ node bị lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích nguyên nhân request bị timeout sau khi mesh hóa một service vốn hoạt động bình thường như thế nào?"
+        knowledge: "Cần khoanh vùng 4 nguyên nhân phổ biến sau khi bật sidecar: 1) Giao thức server-first (MySQL, PostgreSQL, SMTP...) bị kẹt ở protocol detection timeout vì thiếu `config.linkerd.io/opaque-ports`; 2) App container gọi mạng trước khi `linkerd-proxy` sẵn sàng lúc khởi động Pod; 3) `NetworkPolicy` chặn traffic qua cổng proxy (`4143`) hoặc chặn tới `destination`; 4) Timeout ở `HTTPRoute`/`ServiceProfile` ngắn hơn thời gian xử lý thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra việc chuyển hướng traffic, các port bị bỏ qua và protocol detection khi một kết nối không đi qua proxy ra sao?"
+        knowledge: "Cần kiểm tra đồng bộ cấu hình Pod và quan sát thực tế: rà soát annotation `config.linkerd.io/skip-inbound-ports`, `skip-outbound-ports`, `opaque-ports` trên Pod/Namespace, kiểm tra `linkerd-init` (hoặc CNI) xem quy tắc `iptables` redirect đã áp dụng chưa, kiểm tra app có đang gọi loopback hay chạy `hostNetwork` không, và xác minh qua `linkerd viz tap` xem request có xuất hiện qua proxy hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dùng log của proxy và các thành phần control plane để phân biệt lỗi cấu hình với lỗi mạng như thế nào?"
+        knowledge: "Cần đối chiếu đồng bộ log hai phía: log `linkerd-proxy` (`kubectl logs <pod> -c linkerd-proxy`, có thể nâng tạm log level qua `config.linkerd.io/proxy-log-level`) cho thấy lỗi datapath (TLS verify fail, HTTP/2 reset, connection refused, authz denied); còn log `destination`/`identity`/`proxy-injector` trong namespace `linkerd` phản ánh lỗi cấu hình CRD (`Server`, `HTTPRoute`), lỗi đồng bộ EndpointSlice hay lỗi ký chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Chẩn đoán DNS, Policy Block, mTLS thiếu và Khả dụng Control Plane"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận biết và xác minh lỗi DNS hoặc endpoint discovery của Kubernetes đang biểu hiện qua proxy Linkerd bằng cách nào?"
+        knowledge: "Cần phân tách khâu phân giải tên DNS với khâu khám phá endpoint của `destination`: kiểm tra log `linkerd-proxy` xem lỗi DNS resolution hay service not found (lỗi CoreDNS hoặc gọi tên thiếu FQDN/search domain), kiểm tra log `linkerd-destination` xem controller có nhận được Service/EndpointSlice tương ứng không, và xác minh `EndpointSlice` có Pod `Ready` nào hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra vì sao chỉ các kết nối tới một port cụ thể bị lỗi sau khi áp chính sách truy cập như thế nào?"
+        knowledge: "Cần rà soát ánh xạ cổng trong `Server` CRD và default inbound policy: kiểm tra `Server.spec.port` có khớp đúng `containerPort` (hoặc tên port) của Pod đích không, kiểm tra `Server.spec.proxyProtocol` có khớp giao thức thực tế trên cổng đó không, và dùng `linkerd diagnostics policy` để xem cổng đó đang chịu tác động của `AuthorizationPolicy` nào hay rơi vào `defaultInboundPolicy: deny`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chẩn đoán tình huống lưu lượng thành công nhưng không có mTLS vì một phía chưa được đưa vào mesh ra sao?"
+        knowledge: "Cần kiểm tra cột `MESSED`/`SECURED` trong `linkerd viz stat` và `linkerd viz edges` (kèm `linkerd viz tap` xem trường `tls=no_tls`): kiểm tra cả Pod nguồn và Pod đích xem đều có container `linkerd-proxy` chưa, kiểm tra port có nằm trong `skip-inbound-ports`/`skip-outbound-ports` không, và lưu ý nếu inbound policy vẫn đang để `all-unauthenticated` thì traffic plaintext vẫn đi qua mà không báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích hiện tượng tỷ lệ lỗi tăng sau khi cấp mới chứng chỉ issuer và cách cô lập nguyên nhân như thế nào?"
+        knowledge: "Cần kiểm tra tính toàn vẹn chuỗi tin cậy PKI sau khi xoay vòng issuer: kiểm tra log `linkerd-identity` xem có lỗi đọc Secret/private key hoặc lỗi hiệu lực thời gian (`NotBefore`/`NotAfter`) không; kiểm tra chứng chỉ issuer mới có thực sự được ký bởi cùng Trust Anchor trong `linkerd-identity-trust-roots` không (lệch Trust Anchor sẽ làm hỏng TLS handshake diện rộng); và kiểm tra tổng thể qua `linkerd check`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá tác động của control plane tạm thời không khả dụng đối với những kết nối đang tồn tại và kết nối mới ra sao?"
+        knowledge: "Cần phân tách tác động theo thời gian và trạng thái cache của proxy: các kết nối hiện hữu và kết nối mới tới dịch vụ đã biết vẫn hoạt động bình thường nhờ cache endpoint từ `destination` và chứng chỉ mTLS còn hạn (thường 24h) trong RAM proxy; tuy nhiên khi control plane sập, Pod mới không được inject (tùy `failurePolicy`), proxy mới không lấy được chứng chỉ identity, và thay đổi scale Pod hoặc policy mới không được cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả quy trình kiểm tra sức khỏe control plane và các extension mà không chỉ dựa vào trạng thái Running của Pod như thế nào?"
+        knowledge: "Cần hiểu Pod `Running` chưa đảm bảo các chức năng logic của mesh hoạt động đúng: phải dùng `linkerd check` (cùng `linkerd viz check`, `linkerd multicluster check`) để xác minh sâu CRD schema, webhook TLS và kết nối từ API server, hạn dùng Trust Anchor/Issuer, khả năng ký CSR thực tế của `identity`, đồng bộ `destination`, luồng scrape Prometheus và tình trạng `linkerd-gateway`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Tối ưu Tài nguyên Proxy, Nâng cấp CRD/Control Plane, Cảnh báo và Nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định mức CPU, bộ nhớ và độ trễ bổ sung do proxy bằng những phép đo trước và sau khi inject như thế nào?"
+        knowledge: "Cần thiết kế phép đo A/B có kiểm soát (baseline trước khi inject vs sau khi inject dưới cùng kịch bản tải): đo mức tiêu thụ CPU/RAM riêng của container `linkerd-proxy` (qua `kubectl top pod --containers` / cAdvisor metrics) và đo độ trễ end-to-end (P50/P95/P99 từ load generator so với chênh lệch `outbound` và `inbound` latency của Linkerd) để định lượng overhead thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế requests và limits phù hợp cho proxy khi workload có lưu lượng cao hoặc nhiều kết nối đồng thời ra sao?"
+        knowledge: "Cần cấu hình tài nguyên cho sidecar qua annotation `config.linkerd.io/proxy-cpu-request`, `proxy-cpu-limit`, `proxy-memory-request`, `proxy-memory-limit` (hoặc cấu hình mặc định trong Helm values): đặt CPU/memory request đủ cho tải ổn định, cân nhắc tránh đặt CPU limit quá chặt gây CFS throttling trên datapath nhạy cảm độ trễ, và đặt memory limit đủ dư cho các buffer kết nối đồng thời/mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra dấu hiệu proxy bị giới hạn CPU hoặc thiếu bộ nhớ và ảnh hưởng tới thời gian phản hồi dịch vụ như thế nào?"
+        knowledge: "Cần theo dõi metric cấp container của `linkerd-proxy` trong cAdvisor/Prometheus: `container_cpu_cfs_throttled_periods_total` / `throttled_seconds_total` tăng cao cho thấy proxy bị CPU throttling (làm P99 latency tăng vọt dù app container rảnh); còn `OOMKilled` (Exit Code 137) hoặc `container_memory_working_set_bytes` sát limit cho thấy proxy thiếu RAM gây đứt kết nối đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chuẩn bị phương án rollback khi một đợt nâng cấp Linkerd làm thay đổi hành vi mạng hoặc chính sách truy cập ra sao?"
+        knowledge: "Cần chuẩn bị kế hoạch hoàn nguyên có kiểm chứng trước khi nâng cấp: sao lưu Helm values, manifest CRD policy, Trust Anchor/Issuer và phiên bản chart cũ; hiểu giới hạn rollback nếu CRD schema hoặc proxy version đã thay đổi; thử nghiệm trên cluster staging trước; nếu cần rollback control plane qua Helm/GitOps phải kiểm tra lại `linkerd check` và rolling restart workload nếu proxy mới không tương thích control plane cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lập kế hoạch cập nhật CRD, control plane và proxy sao cho giảm rủi ro không tương thích giữa các phiên bản như thế nào?"
+        knowledge: "Cần tuân thủ nguyên tắc nâng cấp tuần tự từng phiên bản minor (tránh nhảy cóc nhiều bản nếu tài liệu không hỗ trợ): đọc kỹ breaking changes (đặc biệt thay đổi Policy CRD hoặc `defaultInboundPolicy`), cập nhật `linkerd-crds` trước rồi đến `linkerd-control-plane` (rolling update ở chế độ HA) và các extension, chạy `linkerd check`, sau đó mới rolling restart từng namespace để đồng bộ `linkerd-proxy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm chứng sau nâng cấp rằng mTLS, telemetry, chính sách truy cập và multi-cluster vẫn hoạt động đúng như thế nào?"
+        knowledge: "Cần chạy bộ kiểm thử hậu nâng cấp: chạy `linkerd check`, `linkerd viz check`, `linkerd multicluster check` xác nhận không có lỗi nghiêm trọng; kiểm tra `linkerd viz edges`/`stat` đảm bảo 100% `SECURED` mTLS và có đủ metric mới; chạy test kiểm chứng policy cho phép/từ chối và gọi thử dịch vụ mirrored multi-cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tổ chức sao lưu hoặc quản lý bằng Git các cấu hình policy, chứng chỉ và manifest Linkerd cần thiết để phục hồi như thế nào?"
+        knowledge: "Cần tách biệt cấu hình khai báo và bí mật PKI trong chiến lược GitOps/DR: lưu Helm chart values, `Server`, `AuthorizationPolicy`, `MeshTLSAuthentication`, `HTTPRoute` và `Link` (trừ Secret) trong Git; không commit private key cleartext vào Git mà quản lý vòng đời issuer qua `cert-manager` và sao lưu an toàn Trust Anchor cert/key trong Vault/KMS/encrypted backup để phục hồi nhanh toàn bộ mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đặt các chỉ số cảnh báo nào cho tỷ lệ lỗi proxy, độ trễ, chứng chỉ sắp hết hạn và kết nối control plane ra sao?"
+        knowledge: "Cần thiết lập bộ rule cảnh báo Alertmanager bao phủ 4 nhóm: 1) Data plane health (tỷ lệ lỗi `5xx`/HTTP error, P99 latency tăng bất thường, `inbound_*_authz_deny_total` đột biến, proxy OOM/CPU throttling); 2) PKI expiry (hạn Trust Anchor và Identity Issuer sắp tới, lỗi ký CSR trên `identity`); 3) Control plane (`destination`/`identity`/`proxy-injector` unavailable, webhook latency); 4) Multi-cluster (`gateway` probe down)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xây dựng diễn tập xử lý sự cố mất một node, lỗi webhook hoặc ngừng cấp chứng chỉ để đo khả năng phục hồi của mesh như thế nào?"
+        knowledge: "Cần tổ chức các kịch bản game-day ở môi trường staging/pre-prod: 1) Drain hoặc tắt một worker/control-plane node để đo HA, PDB và thời gian EWMA/EndpointSlice chuyển hướng; 2) Giả lập lỗi `proxy-injector` webhook để đo tác động tới tạo Pod mới (và đánh giá `failurePolicy`); 3) Tạm dừng `identity` controller để kiểm chứng các kết nối hiện tại vẫn sống trong thời hạn chứng chỉ và cảnh báo kích hoạt đúng SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định những tiêu chí nghiệm thu nào về bảo mật, quan sát, độ tin cậy và khả năng vận hành trước khi mở rộng Linkerd toàn cluster?"
+        knowledge: "Cần xây dựng bộ tiêu chí nghiệm thu đa chiều: Bảo mật (100% lưu lượng nội bộ đạt mTLS, `AuthorizationPolicy` hoạt động đúng cho phép/từ chối, RBAC & xoay vòng PKI qua `cert-manager` được kiểm chứng); Quan sát (đầy đủ golden metrics & dashboard, không mất dữ liệu qua cổng opaque); Độ tin cậy (overhead CPU/RAM/latency trong ngân sách SLA, failover/graceful shutdown không rớt request); Vận hành (GitOps + `linkerd check` xanh, runbook sự cố và kế hoạch nâng cấp/rollback sẵn sàng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

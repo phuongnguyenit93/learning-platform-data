@@ -1,0 +1,676 @@
+quiz:
+  - groupID: 1
+    groupName: "Tính chất Hàm băm Mật mã, Birthday Bound và CRC vs Hash"
+    questions:
+      - index: 0
+        question: "Thuộc tính nào mô tả khả năng chống tìm hai thông điệp bất kỳ có cùng digest?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kháng tiền ảnh thứ hai khi đã biết thông điệp gốc."
+            explanation: "Kháng tiền ảnh thứ hai (second-preimage resistance) chỉ yêu cầu khó tìm một thông điệp thứ hai có cùng digest với một thông điệp gốc cố định cho trước, không cho phép tự chọn cả hai thông điệp."
+          - id: "B"
+            answer: "Kháng tiền ảnh khi chỉ có digest của thông điệp gốc."
+            explanation: "Kháng tiền ảnh (preimage resistance / tính một chiều) là bài toán cho trước một giá trị digest và khó tìm ngược lại bất kỳ thông điệp đầu vào nào tạo ra digest đó."
+          - id: "C"
+            answer: "Kháng va chạm khi attacker tự chọn cả hai thông điệp."
+            explanation: "Kháng va chạm (collision resistance) là tính chất khó tìm được bất kỳ cặp thông điệp khác nhau m1 != m2 nào có H(m1) = H(m2), trong đó kẻ tấn công được tự do chọn cả hai thông điệp."
+          - id: "D"
+            answer: "Kháng giả mạo khi digest được truyền công khai."
+            explanation: "Hàm băm không khóa truyền công khai không tự bảo đảm kháng giả mạo vì ai cũng có thể tính lại digest mới cho dữ liệu đã sửa; kháng giả mạo là mục tiêu của MAC hoặc chữ ký số."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với hàm băm có digest n bit, chi phí tìm va chạm tổng quát theo birthday bound xấp xỉ bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khoảng 2^n phép thử để tìm một va chạm bất kỳ."
+            explanation: "Mức 2^n tương ứng với chi phí vét cạn để tìm tiền ảnh hoặc tiền ảnh thứ hai của một mục tiêu cố định, cao hơn nhiều so với tìm va chạm tùy ý."
+          - id: "B"
+            answer: "Khoảng 2^(n/2) phép thử để tìm một va chạm bất kỳ."
+            explanation: "Theo nghịch lý ngày sinh (birthday bound), không gian đầu ra 2^n khiến chỉ cần khoảng 2^(n/2) giá trị băm ngẫu nhiên là xác suất xuất hiện một cặp va chạm bất kỳ đã đáng kể."
+          - id: "C"
+            answer: "Khoảng 2^(n/2) phép thử để khôi phục thông điệp gốc."
+            explanation: "Birthday bound áp dụng cho việc tìm cặp va chạm hai thông điệp có cùng digest, không giúp khôi phục thông điệp gốc từ một digest duy nhất (chi phí khoảng 2^n)."
+          - id: "D"
+            answer: "Khoảng 2^n phép thử để tìm tiền ảnh thứ hai."
+            explanation: "Độ phức tạp 2^n đúng với bài toán tiền ảnh thứ hai lý tưởng nhưng không trả lời cho chi phí tìm va chạm tổng quát theo birthday bound."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao digest SHA-256 công khai không chứng minh file do nhà phát hành tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Digest cố định độ dài nên không thể dùng kiểm tra file."
+            explanation: "Độ dài cố định (256 bit) lại là tính chất bình thường giúp kiểm tra tính toàn vẹn của file lớn; lý do không chứng minh được nguồn gốc nằm ở chỗ hàm băm không có bí mật xác thực."
+          - id: "B"
+            answer: "SHA-256 chỉ hoạt động với dữ liệu được mã hóa trước."
+            explanation: "SHA-256 có thể băm trực tiếp mọi chuỗi byte bất kể dữ liệu có được mã hóa hay không."
+          - id: "C"
+            answer: "Attacker có thể thay file và tự tính digest tương ứng."
+            explanation: "Vì SHA-256 là thuật toán công khai không dùng khóa bí mật, kẻ tấn công chèn được vào kênh phân phối file và digest có thể sửa cả file lẫn chuỗi SHA-256 đi kèm cho khớp nhau."
+          - id: "D"
+            answer: "Digest chỉ có thể được xác minh bằng private key của signer."
+            explanation: "Digest băm thông thường được tính và kiểm tra công khai bởi bất kỳ ai, không cần private key (khác với chữ ký số)."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khác biệt quan trọng giữa CRC và cryptographic hash là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CRC có khóa bí mật còn hash luôn dùng khóa công khai."
+            explanation: "Cả CRC và hàm băm mật mã chuẩn đều là thuật toán không dùng khóa bí mật hay khóa công khai."
+          - id: "B"
+            answer: "CRC chống va chạm tốt hơn hash khi dữ liệu bị sửa có chủ đích."
+            explanation: "CRC có tính chất tuyến tính đại số nên kẻ tấn công có thể dễ dàng tính toán chỉnh sửa dữ liệu để giữ nguyên giá trị CRC, hoàn toàn không chống sửa đổi có chủ đích."
+          - id: "C"
+            answer: "Hash bảo đảm nguồn gốc người gửi còn CRC bảo đảm bí mật."
+            explanation: "Hàm băm không khóa không xác thực nguồn gốc người gửi và CRC không mã hóa dữ liệu để bảo đảm bí mật."
+          - id: "D"
+            answer: "CRC phát hiện lỗi ngẫu nhiên; hash mật mã có tính kháng va chạm."
+            explanation: "CRC được thiết kế để phát hiện lỗi truyền tải ngẫu nhiên (nhiễu bit) với chi phí tính toán thấp, còn hàm băm mật mã bảo đảm tính kháng tiền ảnh và kháng va chạm trước kẻ tấn công chủ động."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao không nên dùng MD5 hoặc SHA-1 cho chữ ký artifact mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai thuật toán không hỗ trợ đầu vào có độ dài thay đổi."
+            explanation: "Cả MD5 và SHA-1 đều nhận thông điệp đầu vào có độ dài thay đổi tùy ý (tới giới hạn rất lớn) và cho ra digest cố định."
+          - id: "B"
+            answer: "Va chạm thực tế làm suy yếu bảo đảm kháng va chạm."
+            explanation: "Cả MD5 và SHA-1 đều đã bị phá vỡ tính kháng va chạm trên thực tế (có thể tạo hai file khác nhau nhưng cùng digest), khiến kẻ tấn công có thể lợi dụng chữ ký hợp lệ của file này gắn cho file độc hại khác."
+          - id: "C"
+            answer: "Digest của chúng không thể được lưu trong manifest."
+            explanation: "Digest MD5 (128 bit) và SHA-1 (160 bit) vẫn lưu được bình thường trong manifest; vấn đề nằm ở độ an toàn mật mã đã bị suy yếu."
+          - id: "D"
+            answer: "Chúng yêu cầu khóa bí mật cho mỗi lần tính digest."
+            explanation: "MD5 và SHA-1 là hàm băm không khóa, không yêu cầu khóa bí mật khi tính digest."
+        correctAnswerId: "B"
+
+  - groupID: 2
+    groupName: "Length Extension, SHA-2 vs SHA-3/SHAKE, Canonicalization và Domain Separation"
+    questions:
+      - index: 0
+        question: "Cấu trúc H(secret || message) với hash kiểu Merkle–Damgård có thể gặp lỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể lộ secret chỉ bằng cách quan sát digest ban đầu."
+            explanation: "Digest không làm lộ trực tiếp secret gốc; lỗ hổng của Merkle–Damgård nằm ở việc dùng chính digest làm trạng thái nội bộ để nối thêm dữ liệu."
+          - id: "B"
+            answer: "Có thể bị length extension để mở rộng message với digest hợp lệ."
+            explanation: "Trong cấu trúc Merkle–Damgård (như SHA-256, SHA-1, MD5), giá trị digest chính là trạng thái nén sau khối cuối, nên attacker biết độ dài đầu vào có thể tính được H(secret || message || padding || extra) mà không cần biết secret."
+          - id: "C"
+            answer: "Có thể bị đảo ngược trực tiếp thành message và secret ban đầu."
+            explanation: "Các hàm băm Merkle–Damgård chuẩn vẫn giữ tính một chiều ở trạng thái nén nên không thể đảo ngược trực tiếp digest thành secret ban đầu."
+          - id: "D"
+            answer: "Có thể bị replay dù message luôn được mã hóa bằng khóa công khai."
+            explanation: "Length extension là tấn công mở rộng thông điệp tạo MAC giả mới, không phải vấn đề mã hóa bằng khóa công khai."
+        correctAnswerId: "B"
+      - index: 1
+        question: "SHAKE khác SHA3-256 ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SHAKE dùng khóa bí mật còn SHA3-256 không dùng khóa."
+            explanation: "Cả SHAKE (SHAKE128/SHAKE256) và SHA3-256 đều là hàm không khóa thuộc họ chuẩn SHA-3."
+          - id: "B"
+            answer: "SHAKE chỉ tạo digest 256 bit còn SHA3-256 có độ dài tùy ý."
+            explanation: "Mô tả này bị đảo ngược: SHA3-256 cố định đầu ra 256 bit, còn SHAKE mới cho phép trích xuất độ dài đầu ra tùy ý."
+          - id: "C"
+            answer: "SHAKE dùng block cipher còn SHA3-256 dùng stream cipher."
+            explanation: "Cả SHAKE và SHA3-256 đều dựa trên cùng phép hoán vị Keccak theo cấu trúc sponge, không dùng block cipher hay stream cipher."
+          - id: "D"
+            answer: "SHAKE là XOF cho phép ứng dụng chọn độ dài đầu ra tùy ý."
+            explanation: "SHAKE128 và SHAKE256 là các Extendable-Output Functions (XOF) trong bộ SHA-3, cho phép người dùng yêu cầu số bit đầu ra linh hoạt theo nhu cầu giao thức."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Đặc điểm kiến trúc nào phân biệt SHA-3 với SHA-2?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SHA-3 dùng sponge; SHA-2 dùng cấu trúc Merkle–Damgård."
+            explanation: "SHA-2 xây dựng trên hàm nén theo mô hình Merkle–Damgård (dễ gặp length extension nếu dùng sai cách), còn SHA-3 dựa trên cấu trúc sponge (absorb và squeeze) của Keccak và không bị length extension."
+          - id: "B"
+            answer: "SHA-3 là MAC có khóa, còn SHA-2 là hash không khóa."
+            explanation: "Cả SHA-3 và SHA-2 chuẩn đều là hàm băm mật mã không khóa (dù SHA-3/cSHAKE có biến thể mở rộng cho MAC)."
+          - id: "C"
+            answer: "SHA-3 chỉ xử lý block cố định, còn SHA-2 xử lý luồng tùy ý."
+            explanation: "Cả SHA-3 và SHA-2 đều xử lý thông điệp đầu vào có độ dài tùy ý bằng cách chia khối và đệm (padding)."
+          - id: "D"
+            answer: "SHA-3 dùng RSA để nén dữ liệu, còn SHA-2 dùng AES."
+            explanation: "Hàm băm SHA-3 và SHA-2 không sử dụng RSA hay AES bên trong hàm nén/hoán vị của chúng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Hai hệ thống băm cùng một JSON nhưng cho digest khác nhau do thứ tự key và khoảng trắng. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa JSON bằng AES trước khi gọi hàm băm."
+            explanation: "Mã hóa hai chuỗi JSON khác khoảng trắng hoặc thứ tự key bằng AES vẫn cho ra hai bản mã khác nhau và digest khác nhau."
+          - id: "B"
+            answer: "Dùng canonical serialization trước khi băm."
+            explanation: "Chuẩn hóa tuần tự hóa (canonicalization như JCS - RFC 8785) ép thứ tự key, định dạng số và khoảng trắng về một biểu diễn byte duy nhất trước khi băm hoặc ký."
+          - id: "C"
+            answer: "Thêm salt ngẫu nhiên giống nhau vào cuối mỗi trường."
+            explanation: "Thêm salt giống nhau không khắc phục được sự khác biệt về thứ tự thuộc tính và khoảng trắng trong chuỗi JSON."
+          - id: "D"
+            answer: "Tăng độ dài digest để bỏ qua khác biệt biểu diễn."
+            explanation: "Mọi hàm băm mật mã đều nhạy với từng bit thay đổi ở đầu vào, nên tăng độ dài digest vẫn tạo kết quả hoàn toàn khác nhau."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Domain separation trong thiết kế hash hoặc MAC nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cùng kết quả mật mã an toàn cho mọi giao thức."
+            explanation: "Mục tiêu của domain separation là tránh dùng chung cùng một đầu ra cho các ngữ cảnh khác nhau, không phải tái sử dụng một kết quả cho mọi giao thức."
+          - id: "B"
+            answer: "Tách kết quả mật mã theo từng ngữ cảnh sử dụng."
+            explanation: "Domain separation gắn tiền tố hoặc chuỗi ngữ cảnh riêng vào đầu vào/tùy biến hàm băm hoặc KDF để đầu ra ở mục đích/giao thức này không bao giờ xung đột hoặc bị đem phát lại sang ngữ cảnh khác."
+          - id: "C"
+            answer: "Giảm độ dài khóa khi một key dùng nhiều ứng dụng."
+            explanation: "Domain separation không làm giảm độ dài khóa mật mã cần thiết."
+          - id: "D"
+            answer: "Thay salt bằng timestamp để tránh lưu trạng thái."
+            explanation: "Timestamp không thay thế được vai trò phân tách ngữ cảnh giữa các mục đích hay thành phần khác nhau trong giao thức."
+        correctAnswerId: "B"
+
+  - groupID: 3
+    groupName: "HMAC, Constant-time Comparison, Truncation và Chống Replay"
+    questions:
+      - index: 0
+        question: "HMAC tạo tag xác thực thông điệp bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HMAC kết hợp hash với khóa qua inner/outer padding."
+            explanation: "HMAC tính H((K' XOR opad) || H((K' XOR ipad) || message)) với khóa đệm K' và hai hằng số ipad/opad, giúp chống tấn công length extension ngay cả trên hàm băm Merkle–Damgård."
+          - id: "B"
+            answer: "Mã hóa message bằng public key rồi băm ciphertext."
+            explanation: "HMAC là cơ chế MAC đối xứng dựa trên khóa bí mật dùng chung và hàm băm, không dùng mã hóa khóa công khai."
+          - id: "C"
+            answer: "Băm message hai lần bằng hai salt công khai khác nhau."
+            explanation: "Salt công khai không cung cấp bí mật để xác thực nguồn gốc thông điệp; HMAC bắt buộc sử dụng khóa bí mật chia sẻ."
+          - id: "D"
+            answer: "Ký digest bằng private key rồi gửi public key kèm theo."
+            explanation: "Ký bằng private key và kiểm tra bằng public key là cơ chế chữ ký số bất đối xứng, không phải HMAC."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao nên so sánh MAC tag bằng constant-time comparison?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để tag có thể được xác minh mà không cần khóa bí mật."
+            explanation: "Quá trình xác minh vẫn phải tính lại MAC bằng khóa bí mật trước khi so sánh; constant-time comparison chỉ bảo vệ phép so sánh hai chuỗi tag."
+          - id: "B"
+            answer: "Để tự động chống replay khi tag đã được xác minh."
+            explanation: "Chống replay đòi hỏi kiểm tra timestamp hoặc nonce/ID duy nhất, không do phép so sánh constant-time đảm nhiệm."
+          - id: "C"
+            answer: "Để thời gian phản hồi không tiết lộ prefix khớp của tag."
+            explanation: "Hàm so sánh chuỗi thông thường dừng ngay ở byte sai đầu tiên, tạo kênh phụ thời gian (timing side-channel) giúp attacker dò từng byte của tag hợp lệ; so sánh thời gian hằng số luôn duyệt hết mọi byte."
+          - id: "D"
+            answer: "Để cho phép tag ngắn hơn mà không tăng xác suất giả mạo."
+            explanation: "Xác suất đoán trúng tag phụ thuộc vào độ dài tag sau cắt ngắn, không giảm đi nhờ so sánh constant-time."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao HMAC không cung cấp non-repudiation giữa hai bên dùng chung secret?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi bên giữ cùng shared key đều có thể tự tạo tag hợp lệ."
+            explanation: "Vì cả người gửi và người nhận đều nắm cùng khóa bí mật đối xứng để tính và kiểm tra tag, không thể chứng minh trước bên thứ ba độc lập rằng chỉ riêng một bên đã tạo ra tag đó."
+          - id: "B"
+            answer: "HMAC luôn dùng khóa khác nhau cho người gửi và người nhận."
+            explanation: "HMAC sử dụng cùng một khóa bí mật chia sẻ giữa người tạo và người xác minh, không phải cặp khóa khác nhau."
+          - id: "C"
+            answer: "HMAC không thể xác minh nếu message được truyền qua mạng."
+            explanation: "HMAC được thiết kế chính để xác thực tính toàn vẹn và nguồn gốc của thông điệp truyền qua mạng giữa các bên chia sẻ khóa."
+          - id: "D"
+            answer: "HMAC chỉ tạo digest công khai nên không có xác thực nguồn."
+            explanation: "HMAC có xác thực nguồn đối với các bên cùng giữ khóa (chỉ bên có secret mới tạo được tag), chỉ là không cung cấp tính chống chối bỏ trước bên thứ ba."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu MAC tag bị cắt còn t bit, xác suất đoán đúng một tag trong một lần thử là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xấp xỉ 2^-n với n là độ dài thông điệp đầu vào."
+            explanation: "Xác suất đoán trúng tag phụ thuộc vào kích thước không gian đầu ra của tag bị cắt (t bit), không phụ thuộc vào độ dài thông điệp n."
+          - id: "B"
+            answer: "Xấp xỉ 2^-k với k là số bit của khóa bí mật."
+            explanation: "Khóa có k bit dài (ví dụ 256 bit) nhưng attacker chỉ cần đoán đúng giá trị tag t bit (thường nhỏ hơn k) cho một message cụ thể để vượt kiểm tra."
+          - id: "C"
+            answer: "Xấp xỉ 2^t vì tag ngắn làm tăng entropy."
+            explanation: "Xác suất luôn nằm trong khoảng từ 0 đến 1 (2^-t chứ không thể là 2^t > 1), và cắt ngắn tag làm giảm chứ không tăng độ khó đoán."
+          - id: "D"
+            answer: "Xấp xỉ 2^-t với t là độ dài tag còn lại."
+            explanation: "Khi tag bị cắt ngắn còn t bit, chỉ có 2^t giá trị tag khả dĩ, nên một lần đoán ngẫu nhiên có xác suất trúng là 2^-t (vì vậy không nên cắt tag quá ngắn)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một webhook có HMAC hợp lệ bị phát lại để lặp giao dịch. Cần bổ sung kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng timestamp hoặc nonce duy nhất, từ chối request đã dùng."
+            explanation: "HMAC chỉ bảo đảm thông điệp không bị sửa đổi chứ không ngăn bản sao hợp lệ bị gửi lại; cần ký kèm timestamp trong cửa sổ hợp lệ và/hoặc event ID/nonce duy nhất để kiểm tra chống trùng lặp."
+          - id: "B"
+            answer: "Tăng kích thước digest để mỗi lần gửi tạo tag khác."
+            explanation: "HMAC là hàm tất định, nên với cùng khóa và cùng nội dung thông điệp thì tăng kích thước digest vẫn cho ra cùng một tag cố định cho request bị phát lại."
+          - id: "C"
+            answer: "Đổi HMAC thành hash công khai để receiver tự tính lại."
+            explanation: "Hash công khai không có khóa bí mật nên mất luôn xác thực nguồn gốc và vẫn không chống được replay."
+          - id: "D"
+            answer: "Chỉ kiểm tra địa chỉ IP vì tag đã bảo vệ nội dung."
+            explanation: "Nếu kẻ tấn công phát lại từ cùng dải IP được phép hoặc giả mạo/chiếm proxy, chỉ kiểm tra IP không ngăn được việc lặp cùng một webhook hợp lệ."
+        correctAnswerId: "A"
+
+  - groupID: 4
+    groupName: "CMAC, Poly1305, HKDF, BLAKE2/3 Keyed và MAC vs AEAD"
+    questions:
+      - index: 0
+        question: "CMAC khác HMAC ở điểm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CMAC dùng hash SHA-3, còn HMAC dùng RSA."
+            explanation: "Cả hai đều sai bản chất: CMAC dựa trên block cipher (như AES), còn HMAC dựa trên hàm băm mật mã chứ không dùng RSA."
+          - id: "B"
+            answer: "CMAC cần public/private key, còn HMAC dùng khóa chung."
+            explanation: "Cả CMAC và HMAC đều là thuật toán MAC đối xứng sử dụng khóa bí mật dùng chung."
+          - id: "C"
+            answer: "CMAC xây dựng MAC dựa trên block cipher như AES."
+            explanation: "CMAC (Cipher-based MAC) tạo tag xác thực bằng cách chạy thuật toán mã hóa khối đối xứng như AES theo chế độ CBC-MAC cải tiến với subkey dẫn xuất."
+          - id: "D"
+            answer: "CMAC chỉ xác minh chữ ký file, không xác thực message."
+            explanation: "CMAC là cơ chế xác thực thông điệp tổng quát áp dụng cho mọi thông điệp hay luồng dữ liệu, không giới hạn ở chữ ký file."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao Poly1305 yêu cầu one-time key không được tái sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tái sử dụng làm digest của hai message luôn giống nhau."
+            explanation: "Hai message khác nhau vẫn thường tạo tag khác nhau; hiểm họa thực sự là attacker có thể suy ra tham số khóa ẩn từ hai cặp message-tag."
+          - id: "B"
+            answer: "Tái sử dụng khiến tag trở thành chữ ký có thể bị thu hồi."
+            explanation: "Poly1305 là MAC một lần chứ không biến đổi thành chữ ký số bất đối xứng hay cơ chế thu hồi."
+          - id: "C"
+            answer: "One-time key phải được gửi công khai cùng message."
+            explanation: "Khóa dùng một lần của Poly1305 phải giữ bí mật (thường được sinh riêng cho từng thông điệp từ khóa chính và nonce qua ChaCha20 hoặc AES), không bao giờ gửi công khai."
+          - id: "D"
+            answer: "Có thể lộ thông tin giúp attacker giả mạo tag."
+            explanation: "Poly1305 tính tag như đa thức trên trường hữu hạn cộng với giá trị che một lần; nếu dùng lại cùng one-time key cho hai message khác nhau, hai phương trình trừ cho nhau sẽ làm lộ khóa r, cho phép attacker giả mạo tag cho thông điệp bất kỳ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "HKDF có hai giai đoạn extract và expand để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nén message trước khi ký bằng khóa bất đối xứng."
+            explanation: "HKDF là hàm dẫn xuất khóa (Key Derivation Function), không dùng để nén thông điệp trước khi ký."
+          - id: "B"
+            answer: "Thay certificate chain bằng một digest công khai."
+            explanation: "HKDF không thay thế cơ sở hạ tầng khóa công khai hay chuỗi chứng thư số."
+          - id: "C"
+            answer: "Dẫn xuất khóa riêng từ input keying material và context xác định."
+            explanation: "Giai đoạn Extract trích xuất khóa giả ngẫu nhiên PRK (có thể kèm salt) từ nguồn khóa đầu vào IKM, sau đó giai đoạn Expand mở rộng PRK kèm chuỗi ngữ cảnh info thành một hoặc nhiều khóa con phân tách mục đích."
+          - id: "D"
+            answer: "Tạo nonce ngẫu nhiên có thể dùng lại cho mọi giao thức."
+            explanation: "HKDF tạo khóa dẫn xuất từ bí mật đầu vào một cách tất định chứ không phải nguồn sinh nonce ngẫu nhiên dùng lại."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Keyed mode của BLAKE2 hoặc BLAKE3 phù hợp với mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế certificate để xác thực danh tính người ký độc lập."
+            explanation: "Chế độ keyed của BLAKE2/BLAKE3 vẫn dùng khóa bí mật đối xứng nên không thay thế certificate bất đối xứng để bên thứ ba xác minh độc lập."
+          - id: "B"
+            answer: "Cung cấp non-repudiation vì verifier không cần giữ secret."
+            explanation: "Người xác minh tag keyed BLAKE2/3 bắt buộc phải giữ cùng secret key, nên thuật toán này không cung cấp tính chống chối bỏ."
+          - id: "C"
+            answer: "Mã hóa nội dung message để che dữ liệu khỏi người nhận."
+            explanation: "Keyed hash tạo tag xác thực tính toàn vẹn và nguồn gốc chứ không mã hóa nội dung thông điệp."
+          - id: "D"
+            answer: "Tạo tag xác thực bằng hash có khóa theo mode chuẩn."
+            explanation: "BLAKE2 và BLAKE3 hỗ trợ trực tiếp chế độ keyed hashing chuẩn trong thiết kế (an toàn trước length extension), dùng rất hiệu quả để tạo MAC tag tốc độ cao."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khác biệt nào đúng giữa MAC và authenticated encryption như AES-GCM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MAC luôn cung cấp bí mật còn AEAD chỉ kiểm tra nguồn gửi."
+            explanation: "Mô tả này đảo ngược hoàn toàn: MAC không mã hóa dữ liệu nên không tạo tính bí mật, trong khi AEAD bảo đảm cả bí mật lẫn toàn vẹn."
+          - id: "B"
+            answer: "AEAD không cần nonce còn MAC luôn yêu cầu nonce duy nhất."
+            explanation: "Chính các thuật toán AEAD phổ biến như AES-GCM hay ChaCha20-Poly1305 lại yêu cầu tuyệt đối không trùng nonce dưới cùng một khóa."
+          - id: "C"
+            answer: "MAC bảo vệ toàn vẹn và xác thực; AEAD còn mã hóa dữ liệu."
+            explanation: "MAC chỉ tạo tag kiểm tra tính toàn vẹn và xác thực nguồn giữa các bên giữ khóa (dữ liệu vẫn giữ dạng rõ trừ khi mã hóa riêng), còn AEAD tích hợp chặt cả mã hóa bí mật lẫn xác thực toàn vẹn."
+          - id: "D"
+            answer: "MAC dùng public key còn AEAD dùng cặp private/public key."
+            explanation: "Cả MAC và AEAD (như AES-GCM) đều là nguyên thủy mật mã đối xứng dùng khóa bí mật chia sẻ."
+        correctAnswerId: "C"
+
+  - groupID: 5
+    groupName: "Chữ ký Số: RSA-PSS, ECDSA Nonce/RFC 6979 và Ed25519"
+    questions:
+      - index: 0
+        question: "Khác biệt cốt lõi giữa MAC và chữ ký số là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MAC dùng shared key; chữ ký dùng private/public key."
+            explanation: "MAC là cơ chế đối xứng trong đó người tạo và người xác minh dùng chung khóa bí mật, còn chữ ký số dùng cặp khóa bất đối xứng: private key để ký và public key để bất kỳ bên tin cậy nào xác minh."
+          - id: "B"
+            answer: "MAC bảo vệ bí mật; chữ ký số chỉ phát hiện lỗi truyền tải."
+            explanation: "MAC không cung cấp tính bí mật (đó là vai trò mã hóa), và chữ ký số chống giả mạo có chủ đích chứ không chỉ lỗi truyền tải ngẫu nhiên."
+          - id: "C"
+            answer: "MAC cho phép xác minh độc lập; chữ ký yêu cầu shared secret."
+            explanation: "Mô tả này đảo ngược vai trò: chính chữ ký số mới cho phép bên thứ ba xác minh độc lập qua public key mà không cần giữ bí mật dùng chung."
+          - id: "D"
+            answer: "MAC không cần khóa; chữ ký dùng một khóa đối xứng duy nhất."
+            explanation: "MAC bắt buộc có khóa bí mật đối xứng, còn chữ ký số dùng cặp khóa bất đối xứng chứ không phải một khóa đối xứng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao RSA-PSS thường được ưu tiên hơn PKCS#1 v1.5 signature cho hệ thống mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RSA-PSS dùng khóa ngắn hơn và không cần xác minh padding."
+            explanation: "RSA-PSS vẫn dùng cùng độ dài modulus RSA an toàn (như 2048/3072 bit) và vẫn bắt buộc kiểm tra cấu trúc padding nghiêm ngặt khi xác minh."
+          - id: "B"
+            answer: "RSA-PSS dùng salt ngẫu nhiên trong padding chữ ký."
+            explanation: "RSA-PSS sử dụng cơ chế đệm xác suất (probabilistic) với salt ngẫu nhiên và có chứng minh an toàn mật mã chặt chẽ hơn, tránh các điểm yếu phân tích cấu trúc padding của PKCS#1 v1.5 cũ."
+          - id: "C"
+            answer: "RSA-PSS mã hóa message nên không cần hash trước khi ký."
+            explanation: "RSA-PSS vẫn băm thông điệp đầu vào trước khi áp dụng đệm PSS và ký, không dùng để mã hóa toàn bộ thông điệp."
+          - id: "D"
+            answer: "RSA-PSS loại bỏ nhu cầu bảo vệ private signing key."
+            explanation: "Dù dùng RSA-PSS hay sơ đồ chữ ký nào, private key vẫn phải được bảo vệ tuyệt đối để tránh giả mạo chữ ký."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Điều gì có thể xảy ra nếu ECDSA tái sử dụng nonce khi ký hai message khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Attacker có thể suy ra private key nếu hai chữ ký dùng cùng nonce."
+            explanation: "Trong ECDSA, nếu hai chữ ký (r, s1) và (r, s2) dùng chung giá trị nonce k (tạo cùng r) trên hai hash z1 != z2, kẻ tấn công có thể giải phương trình tuyến tính đơn giản để khôi phục trực tiếp k và private key d."
+          - id: "B"
+            answer: "Public key tự thay đổi sau mỗi lần xác minh chữ ký."
+            explanation: "Public key cố định theo private key đã sinh ra, không thay đổi khi ký hay xác minh."
+          - id: "C"
+            answer: "Chữ ký trở thành MAC và chỉ verifier có secret mới đọc được."
+            explanation: "Trùng nonce ECDSA làm lộ khóa ký chứ không biến đổi chữ ký thành MAC hay mã hóa nội dung."
+          - id: "D"
+            answer: "Digest bị kéo dài để chứa nonce của cả hai message."
+            explanation: "Độ dài digest và kích thước chữ ký (r, s) không thay đổi khi tái sử dụng nonce."
+        correctAnswerId: "A"
+      - index: 3
+        question: "RFC 6979 giúp ECDSA giảm rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng chung một public key cho nhiều certificate khác nhau."
+            explanation: "RFC 6979 quy định cách sinh nonce k khi ký ECDSA/DSA, không liên quan đến việc tái sử dụng public key giữa nhiều certificate."
+          - id: "B"
+            answer: "Tái sử dụng cùng nonce cho mọi chữ ký để tăng tốc."
+            explanation: "Tái sử dụng cùng nonce cho các message khác nhau sẽ làm lộ private key ngay lập tức."
+          - id: "C"
+            answer: "Làm lộ nonce qua metadata để verifier kiểm tra độc lập."
+            explanation: "Giá trị nonce k trong ECDSA phải luôn giữ bí mật tuyệt đối vì biết k sẽ tính ra ngay được private key."
+          - id: "D"
+            answer: "Sinh nonce xác định từ private key và message hash."
+            explanation: "RFC 6979 dùng HMAC dẫn xuất nonce k một cách tất định từ private key và digest thông điệp, loại bỏ rủi ro lặp hoặc lệch nonce do bộ sinh số ngẫu nhiên (RNG) lỗi hoặc yếu."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Đặc điểm nào đúng về Ed25519?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Là MAC dựa trên AES với tag cố định 128 bit."
+            explanation: "MAC dựa trên AES tag 128 bit mô tả thuật toán như AES-CMAC hoặc GMAC, không phải Ed25519."
+          - id: "B"
+            answer: "Là cơ chế mã hóa bất đối xứng dùng public key để giải mã."
+            explanation: "Ed25519 là thuật toán chữ ký số, không dùng để mã hóa/giải mã dữ liệu (cho mục đích trao đổi khóa trên Curve25519 có X25519)."
+          - id: "C"
+            answer: "Là biến thể RSA dùng padding xác suất cho chữ ký."
+            explanation: "Ed25519 hoạt động trên đường cong elliptic Edwards25519, không phải hệ mật RSA."
+          - id: "D"
+            answer: "Ed25519 là thuật toán chữ ký số thuộc họ EdDSA."
+            explanation: "Ed25519 là một hiện thực cụ thể của EdDSA sử dụng đường cong Edwards25519 và SHA-512, nổi bật với thiết kế chống timing attack, nonce tất định nội tại và hiệu năng cao."
+        correctAnswerId: "D"
+
+  - groupID: 6
+    groupName: "Trust Binding, Biểu diễn Chữ ký, Xác minh Certificate và Non-repudiation"
+    questions:
+      - index: 0
+        question: "Chữ ký số hợp lệ nhưng public key lấy từ nguồn không tin cậy. Verifier còn thiếu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần băm lại public key bằng cùng hash của message."
+            explanation: "Băm public key không xác minh được ai là chủ sở hữu hợp pháp của public key đó nếu không đối chiếu với trust anchor."
+          - id: "B"
+            answer: "Cần mã hóa message bằng private key của verifier."
+            explanation: "Mã hóa bằng private key của verifier không giúp xác thực nguồn gốc public key của người gửi."
+          - id: "C"
+            answer: "Cần xác minh binding giữa public key và signer."
+            explanation: "Xác minh chữ ký thành công chỉ chứng minh thông điệp khớp với public key vừa dùng; để tin nguồn phát hành, verifier cần kiểm tra liên kết tin cậy (qua PKI/certificate, JWKS tin cậy hoặc key pinning) gắn public key đó với đúng danh tính signer."
+          - id: "D"
+            answer: "Cần thay chữ ký bằng HMAC dùng chung giữa mọi verifier."
+            explanation: "Chuyển sang HMAC dùng chung khóa không giải quyết bài toán phân phối niềm tin bất đối xứng và làm mất tính độc lập khi xác minh."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao RSA signature không thể xem như RSA encryption đảo chiều?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RSA signature chỉ dùng khóa đối xứng còn encryption dùng public key."
+            explanation: "Cả RSA signature và RSA encryption đều là mật mã bất đối xứng dùng cặp public/private key."
+          - id: "B"
+            answer: "Ký và mã hóa dùng mục tiêu, padding và quy trình khác nhau."
+            explanation: "Dù cùng dựa trên toán học RSA, ký số (như RSA-PSS trên hash) và mã hóa (như RSA-OAEP trên secret ngắn) có mục tiêu bảo mật, sơ đồ padding và quy tắc kiểm tra hoàn toàn khác nhau; nhầm lẫn hai khái niệm dễ dẫn tới lỗi thiết kế nghiêm trọng."
+          - id: "C"
+            answer: "RSA encryption tạo digest còn signature tạo ciphertext có thể giải mã."
+            explanation: "RSA encryption tạo bản mã (ciphertext) để bảo mật dữ liệu còn signature tạo bằng chứng xác thực từ hash thông điệp."
+          - id: "D"
+            answer: "Chữ ký RSA không dùng phép toán modular exponentiation."
+            explanation: "Cả ký RSA và mã hóa RSA về mặt toán học đều thực hiện phép lũy thừa theo modulo trên khóa tương ứng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "ECDSA signature có thể được biểu diễn theo dạng nào tùy giao thức?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một digest SHA-256 duy nhất không chứa thành phần chữ ký."
+            explanation: "Digest SHA-256 chỉ là đầu vào băm của thông điệp, không phải biểu diễn chữ ký ECDSA gồm cặp giá trị (r, s)."
+          - id: "B"
+            answer: "Một certificate DER chứa cả private key của signer."
+            explanation: "Certificate không bao giờ chứa private key của signer và cũng không phải định dạng của một chữ ký ECDSA đơn lẻ."
+          - id: "C"
+            answer: "Cặp r,s có thể ở dạng fixed-width hoặc ASN.1 DER."
+            explanation: "Chữ ký ECDSA gồm hai số nguyên (r, s) thường được mã hóa ở dạng ghép độ dài cố định r||s (như trong JWS/JWT) hoặc cấu trúc ASN.1 DER SEQUENCE (như trong X.509/TLS), nên giao thức gửi-nhận phải thống nhất định dạng."
+          - id: "D"
+            answer: "Một nonce công khai và một MAC tag dùng khóa chung."
+            explanation: "ECDSA là chữ ký số bất đối xứng dùng cặp (r, s), không chứa MAC tag dùng khóa chung."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi xác minh certificate gắn với public signing key, verifier cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chain tin cậy, thời hạn hiệu lực, key usage và trạng thái thu hồi."
+            explanation: "Để tin cậy public key trong certificate X.509, verifier phải dựng và xác minh chuỗi chữ ký tới trust anchor, kiểm tra notBefore/notAfter, mục đích keyUsage/extendedKeyUsage và trạng thái thu hồi (CRL/OCSP)."
+          - id: "B"
+            answer: "Chỉ subject name vì tên chứng thư luôn duy nhất toàn cầu."
+            explanation: "Bất kỳ ai cũng có thể tự ký một certificate với subject name giả mạo nếu verifier không kiểm tra chuỗi chữ ký từ CA tin cậy."
+          - id: "C"
+            answer: "Chỉ chữ ký của message vì certificate không ảnh hưởng trust."
+            explanation: "Nếu bỏ qua kiểm tra certificate, kẻ tấn công có thể đính kèm một cặp khóa tự tạo và gửi chữ ký khớp với khóa giả đó."
+          - id: "D"
+            answer: "Chỉ thời hạn certificate, không cần xác minh issuer."
+            explanation: "Một certificate tự ký còn hạn vẫn không đáng tin nếu issuer không nằm trong chuỗi tin cậy hợp lệ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Chữ ký số trên message cung cấp bảo đảm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh tính toàn vẹn và liên hệ với private key tương ứng."
+            explanation: "Chữ ký số hợp lệ chứng minh thông điệp không bị thay đổi kể từ lúc ký và chữ ký đó được tạo bởi bên nắm giữ private key tương ứng với public key kiểm chứng."
+          - id: "B"
+            answer: "Tự động ngăn message cũ được phát lại trong giao thức."
+            explanation: "Chữ ký số bản thân nó không có bộ đếm phiên hay thời hạn; chống replay cần thêm cơ chế như timestamp, nonce hoặc sequence number nằm trong dữ liệu được ký."
+          - id: "C"
+            answer: "Xác minh chữ ký cũng chứng minh certificate chưa bị thu hồi."
+            explanation: "Phép toán xác minh chữ ký chỉ kiểm tra chữ ký khớp public key; trạng thái thu hồi phải kiểm tra riêng qua CRL, OCSP hoặc trust list."
+          - id: "D"
+            answer: "Tự động giữ bí mật nội dung khỏi mọi bên không có private key."
+            explanation: "Chữ ký số không mã hóa nội dung thông điệp, nên không bảo đảm tính bí mật nếu thông điệp truyền ở dạng rõ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vì sao non-repudiation của chữ ký số vẫn phụ thuộc quy trình vận hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì public key có thể tạo chữ ký thay private key khi cần."
+            explanation: "Public key chỉ dùng để xác minh chữ ký, không thể tạo ra chữ ký số hợp lệ."
+          - id: "B"
+            answer: "Vì digest có độ dài cố định nên không thể kiểm toán."
+            explanation: "Digest độ dài cố định hoàn toàn lưu trữ và đối chiếu kiểm toán được; điểm cốt lõi nằm ở niềm tin đối với việc giữ và sử dụng private key."
+          - id: "C"
+            answer: "Vì chữ ký số không thể xác minh sau khi certificate hết hạn."
+            explanation: "Với chữ ký có timestamp đáng tin cậy (trusted timestamping), chữ ký tạo lúc certificate còn hiệu lực vẫn có thể kiểm chứng về sau."
+          - id: "D"
+            answer: "Vì cần kiểm soát ai giữ private key, cách dùng và nguy cơ bị lộ."
+            explanation: "Về mặt toán học, chữ ký chỉ chứng minh khóa nào đã ký; để gắn trách nhiệm pháp lý/nghiệp vụ (non-repudiation), cần kiểm soát chặt quy trình cấp phát, lưu giữ khóa (HSM), xác thực người gọi ký và phát hiện lộ khóa."
+        correctAnswerId: "D"
+
+  - groupID: 7
+    groupName: "Key Rotation, HSM, Ràng buộc Thuật toán, Kiểm thử và Ứng phó Compromise"
+    questions:
+      - index: 0
+        question: "Cách xoay vòng signing key nào hỗ trợ xác minh artifact cũ trong giai đoạn chuyển tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngừng ký bằng key cũ, giữ public key cũ để verify."
+            explanation: "Khi xoay vòng định kỳ (không phải compromise), publisher công bố public key mới để verify, chuyển sang ký artifact mới bằng private key mới nhưng vẫn giữ public key cũ trong trust store suốt giai đoạn chuyển tiếp để không làm gãy xác minh artifact cũ còn hiệu lực."
+          - id: "B"
+            answer: "Xóa key cũ khỏi mọi trust store ngay khi tạo key mới."
+            explanation: "Xóa public key cũ ngay lập tức sẽ làm mọi chữ ký hoặc token hợp lệ phát hành trước đó thất bại hàng loạt."
+          - id: "C"
+            answer: "Dùng private key mới để xác minh chữ ký tạo bằng key cũ."
+            explanation: "Chữ ký chỉ xác minh được bằng public key khớp với private key đã tạo ra chữ ký đó, không thể dùng khóa mới để xác minh chữ ký của khóa cũ."
+          - id: "D"
+            answer: "Cho verifier thử mọi key không phân biệt issuer hoặc mục đích."
+            explanation: "Thử bừa mọi khóa mà bỏ qua định danh issuer, key ID và mục đích sử dụng làm suy yếu ranh giới tin cậy và dễ gây nhầm lẫn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Lợi ích bảo mật chính của việc giữ private signing key không thể export trong HSM là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HSM tự động xác minh danh tính người nhận mọi artifact đã ký."
+            explanation: "HSM bảo vệ khóa và thực hiện thao tác mật mã phía signer, không kiểm soát hay xác minh danh tính mọi người nhận artifact bên ngoài."
+          - id: "B"
+            answer: "HSM loại bỏ nhu cầu phân quyền và audit cho signing service."
+            explanation: "Ngược lại, dù private key nằm trong HSM vẫn phải kiểm soát chặt quyền gọi API ký và ghi audit để kẻ tấn công không lợi dụng chính signing service để ký trái phép."
+          - id: "C"
+            answer: "HSM khiến public key không cần phân phối cho verifier."
+            explanation: "Verifier vẫn cần có public key (qua trust store/certificate/JWKS) để kiểm tra chữ ký do HSM tạo ra."
+          - id: "D"
+            answer: "Giảm khả năng sao chép private key và giới hạn quyền ký."
+            explanation: "Khóa không thể export khỏi phần cứng HSM giúp ngăn đánh cắp bản sao private key ra ngoài, đồng thời áp đặt chính sách truy cập và giới hạn thao tác ký tập trung."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một envelope cho phép người gửi khai báo thuật toán và key ID. Verifier nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận mọi thuật toán được ghi trong envelope nếu parse được."
+            explanation: "Tin theo thuật toán do người gửi khai báo dễ dẫn tới lỗi alg=none hoặc algorithm confusion (như dùng public key làm secret HMAC)."
+          - id: "B"
+            answer: "Ràng buộc thuật toán và key với issuer cùng mục đích."
+            explanation: "Verifier phải đối chiếu key ID trong trust store tin cậy, kiểm tra khóa đó thực sự thuộc về issuer kỳ vọng, đúng mục đích (key usage) và chỉ chấp nhận thuật toán trong allowlist gắn với khóa đó."
+          - id: "C"
+            answer: "Dùng key đầu tiên tìm được trong trust store để xác minh."
+            explanation: "Chọn đại khóa đầu tiên không đối chiếu theo issuer và key ID dễ gây xác minh sai hoặc bị đánh lừa."
+          - id: "D"
+            answer: "Thử lần lượt mọi thuật toán cho tới khi một chữ ký hợp lệ."
+            explanation: "Thử mọi thuật toán tùy tiện phá vỡ nguyên tắc kiểm soát allowlist và có thể vô tình kích hoạt các chế độ yếu hoặc algorithm confusion."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Kiểm thử nào giúp phát hiện triển khai hash/MAC/signature sai so với chuẩn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đo throughput với message ngẫu nhiên có kích thước lớn."
+            explanation: "Đo hiệu năng chỉ kiểm tra tốc độ thực thi, không phát hiện lỗi sai chuẩn thuật toán hay lỗi kiểm tra biên."
+          - id: "B"
+            answer: "Chỉ xác minh một message hợp lệ do chính thư viện tạo ra."
+            explanation: "Tự tạo và tự kiểm chứng trên cùng một thư viện không phát hiện được sai khác chuẩn (interoperability) hay lỗi chấp nhận dữ liệu sai."
+          - id: "C"
+            answer: "Chạy known-answer test, test vector chuẩn và negative test."
+            explanation: "Đối chiếu kết quả với bộ test vector chuẩn (như NIST CAVP/Wycheproof) giúp xác minh đúng chuẩn giao thức/mã hóa, còn negative test (chữ ký hỏng, padding sai, bit đảo, khóa sai) kiểm chứng khả năng từ chối an toàn."
+          - id: "D"
+            answer: "Chỉ so sánh tên thuật toán trong cấu hình giữa các hệ thống."
+            explanation: "Cùng tên thuật toán trong cấu hình không bảo đảm định dạng encoding (như ASN.1 DER vs raw r||s), padding hay byte order được triển khai đúng."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Phát hiện private signing key bị compromise cần ưu tiên hành động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng độ dài digest của các artifact phát hành tiếp theo."
+            explanation: "Một khi private key đã bị lộ, kẻ tấn công có thể tự ký giả mạo mọi artifact bất kể độ dài digest của hàm băm."
+          - id: "B"
+            answer: "Ngừng ký bằng key đó, thu hồi trust và đánh giá artifact đã ký."
+            explanation: "Khác với xoay vòng định kỳ, khi private key bị lộ phải lập tức vô hiệu hóa khóa bị xâm phạm, thu hồi niềm tin (revoke certificate/gỡ khỏi trust store) để chặn chữ ký giả, chuyển sang key an toàn mới và rà soát toàn bộ artifact đã ký trong khoảng nghi ngờ."
+          - id: "C"
+            answer: "Giữ nguyên key để verifier không phải cập nhật trust store."
+            explanation: "Giữ khóa đã bị lộ trong trust store cho phép kẻ tấn công tiếp tục phát hành artifact giả mạo được các verifier chấp nhận."
+          - id: "D"
+            answer: "Xóa public key khỏi log nhưng tiếp tục chấp nhận chữ ký cũ."
+            explanation: "Xóa thông tin khỏi log không thu hồi quyền tin cậy của khóa; tiếp tục chấp nhận chữ ký từ khóa đã lộ là cực kỳ nguy hiểm."
+        correctAnswerId: "B"

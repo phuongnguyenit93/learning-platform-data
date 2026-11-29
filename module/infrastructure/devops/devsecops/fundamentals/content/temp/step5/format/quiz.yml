@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng DevSecOps và mô hình hóa mối đe dọa"
+    questions:
+      - index: 0
+        question: "Một tổ chức muốn áp dụng DevSecOps thay vì chỉ kiểm tra bảo mật khi chuẩn bị release. Cách phân công nào thể hiện trách nhiệm chung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đội bảo mật chịu mọi kiểm soát, còn CI chỉ quản lý build."
+            explanation: "Sai: dồn toàn bộ kiểm soát cho đội bảo mật duy trì mô hình chốt chặn muộn kiểu truyền thống, không tạo ra trách nhiệm chung."
+          - id: "B"
+            answer: "Đội vận hành chịu mọi cảnh báo, lập trình viên chỉ sửa lỗi."
+            explanation: "Sai: tách rời vận hành và lập trình khiến các rủi ro thiết kế, mã nguồn và cấu hình hạ tầng không được ngăn ngừa sớm từ đầu."
+          - id: "C"
+            answer: "Đội kiểm thử nhận toàn bộ lỗ hổng ngay trước triển khai."
+            explanation: "Sai: dồn việc phát hiện lỗ hổng sang giai đoạn sát triển khai gây tắc nghẽn phát hành và tốn kém chi phí sửa lỗi."
+          - id: "D"
+            answer: "Các nhóm cùng tích hợp kiểm soát bảo mật trong vòng đời."
+            explanation: "Đúng: DevSecOps phân bổ trách nhiệm bảo mật xuyên suốt từ thiết kế, lập trình, CI/CD đến vận hành giữa các đội phát triển, bảo mật và vận hành."
+        correctAnswerId: "D"
+      - index: 1
+        question: "API chấp nhận header `X-User` do client tự gửi làm danh tính đã xác thực. Theo STRIDE, mối đe dọa nổi bật là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tampering: kẻ tấn công sửa nội dung dữ liệu đã lưu."
+            explanation: "Sai: Tampering mô tả hành vi sửa đổi trái phép dữ liệu trên đường truyền hoặc trong kho lưu trữ, không phải giả mạo danh tính người gọi qua header."
+          - id: "B"
+            answer: "Spoofing: kẻ tấn công tự mạo nhận người dùng khác."
+            explanation: "Đúng: tin cậy header `X-User` không qua xác thực chữ ký hay token cho phép kẻ tấn công đặt giá trị tùy ý để giả mạo danh tính người dùng khác (Spoofing)."
+          - id: "C"
+            answer: "Repudiation: người dùng phủ nhận thao tác đã ghi log."
+            explanation: "Sai: Repudiation liên quan đến việc thiếu bằng chứng kiểm toán hoặc chữ ký để chống chối bỏ hành vi đã thực hiện."
+          - id: "D"
+            answer: "Disclosure: kẻ tấn công đọc dữ liệu trong hệ thống."
+            explanation: "Sai: Information Disclosure là hậu quả có thể phát sinh nếu kẻ tấn công giả mạo thành công để đọc dữ liệu, nhưng lỗ hổng trực tiếp của cơ chế xác thực này là Spoofing."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi lập sơ đồ luồng dữ liệu cho một dịch vụ web, vị trí nào điển hình là ranh giới tin cậy cần phân tích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữa hai hàm trong cùng tiến trình và cùng mức đặc quyền."
+            explanation: "Sai: hai hàm trong cùng tiến trình chia sẻ chung không gian bộ nhớ và ngữ cảnh đặc quyền nên thường không tạo thành ranh giới tin cậy."
+          - id: "B"
+            answer: "Giữa hai bảng dữ liệu do một tài khoản sở hữu chung."
+            explanation: "Sai: hai bảng trong cùng CSDL dưới cùng một mức quyền truy cập thuộc cùng vùng tin cậy."
+          - id: "C"
+            answer: "Nơi request từ client không tin cậy đi vào API nội bộ."
+            explanation: "Đúng: ranh giới tin cậy nằm tại điểm dữ liệu chuyển từ vùng không tin cậy (client bên ngoài) sang vùng xử lý nội bộ có đặc quyền cao hơn."
+          - id: "D"
+            answer: "Giữa hai bước build liên tiếp trên cùng một runner CI."
+            explanation: "Sai: các bước chạy tuần tự trên cùng một runner CI dùng chung môi trường thực thi và ngữ cảnh quyền nên không phải ranh giới tin cậy điển hình của ứng dụng web."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Kiểm thử bảo mật SAST, DAST, SCA và IaC"
+    questions:
+      - index: 0
+        question: "Trước khi chạy ứng dụng, nhóm cần tìm luồng dữ liệu đầu vào đi tới câu SQL ghép chuỗi trong mã nguồn. Công cụ nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DAST, gửi payload vào API staging đang vận hành."
+            explanation: "Sai: DAST kiểm thử hộp đen trên ứng dụng đang chạy ở staging, không phân tích trực tiếp mã nguồn trước khi chạy ứng dụng."
+          - id: "B"
+            answer: "SAST, phân tích mã và luồng dữ liệu chưa cần chạy."
+            explanation: "Đúng: SAST thực hiện phân tích tĩnh (taint analysis) trên mã nguồn để dò đường đi từ nguồn nhập liệu đến điểm thực thi SQL ghép chuỗi mà không cần chạy app."
+          - id: "C"
+            answer: "SCA, đối chiếu phiên bản thư viện với cơ sở CVE."
+            explanation: "Sai: SCA chỉ kiểm tra phiên bản các thư viện bên thứ ba so với danh sách lỗ hổng CVE, không phân tích luồng dữ liệu trong mã tự viết."
+          - id: "D"
+            answer: "IaC scanner, rà cấu hình quyền trên hạ tầng cloud."
+            explanation: "Sai: IaC scanner kiểm tra tệp định nghĩa hạ tầng như Terraform hoặc Kubernetes YAML, không dò lỗi SQL injection trong mã nguồn ứng dụng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nhóm muốn kiểm thử xác thực và phản hồi HTTP của ứng dụng staging đang chạy bằng các request mô phỏng tấn công. Nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DAST có thông tin đăng nhập để thử các luồng ứng dụng."
+            explanation: "Đúng: DAST gửi yêu cầu HTTP mô phỏng tấn công tới ứng dụng đang chạy trên staging và dùng thông tin đăng nhập để kiểm tra cả các luồng sau xác thực."
+          - id: "B"
+            answer: "SAST phân tích cấu trúc code mà không khởi chạy app."
+            explanation: "Sai: SAST phân tích tĩnh mã nguồn nên không kiểm tra được hành vi phản hồi HTTP thực tế hay cấu hình runtime của ứng dụng đang chạy."
+          - id: "C"
+            answer: "SCA rà thành phần phụ thuộc được đóng gói trong bản build."
+            explanation: "Sai: SCA chỉ kiểm kê phiên bản thư viện phụ thuộc, không gửi request kiểm thử các endpoint xác thực đang hoạt động."
+          - id: "D"
+            answer: "Secret scanner rà access key vô tình có trong repository."
+            explanation: "Sai: secret scanner chỉ tìm chuỗi khóa bí mật bị lộ trong mã nguồn hoặc lịch sử Git, không kiểm thử luồng HTTP của ứng dụng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Bản build chứa thư viện phụ thuộc trực tiếp và bắc cầu. Để phát hiện phiên bản có lỗ hổng đã công bố, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SCA đọc cây phụ thuộc và đối chiếu dữ liệu lỗ hổng."
+            explanation: "Đúng: SCA phân giải toàn bộ cây dependency trực tiếp lẫn bắc cầu từ lockfile hoặc artifact rồi đối chiếu với cơ sở dữ liệu lỗ hổng đã công bố như CVE."
+          - id: "B"
+            answer: "SAST dựa trên luồng dữ liệu và biểu thức trong source."
+            explanation: "Sai: SAST tập trung vào phân tích mã nguồn tự viết của dự án thay vì đối chiếu phiên bản các gói thư viện bên thứ ba với CVE."
+          - id: "C"
+            answer: "DAST thử các endpoint đang chạy qua HTTP request."
+            explanation: "Sai: DAST chỉ quan sát phản hồi bên ngoài qua HTTP nên không liệt kê đầy đủ được mọi thư viện bắc cầu đóng gói bên trong bản build."
+          - id: "D"
+            answer: "Secret scanning tìm token trùng mẫu trong source code."
+            explanation: "Sai: secret scanning chỉ phát hiện khóa API, mật khẩu hoặc token bị lộ, không kiểm tra lỗ hổng phiên bản thư viện."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Bộ quét SAST báo lỗ hổng ở một luồng dữ liệu nhưng developer cho rằng false positive. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra bằng chứng và luồng khai thác, ghi nhận kết quả."
+            explanation: "Đúng: cần rà soát kỹ đường đi dữ liệu, cơ chế khử dữ liệu (sanitization) thực tế để xác nhận đúng hay sai và lưu lý do kiểm toán rõ ràng nếu miễn trừ."
+          - id: "B"
+            answer: "Tắt toàn bộ rule quét vì developer đã phủ nhận kết quả."
+            explanation: "Sai: vô hiệu hóa toàn bộ rule sẽ bỏ sót các lỗ hổng thật ở những vị trí mã nguồn khác."
+          - id: "C"
+            answer: "Đẩy finding thành đã xử lý ngay khi MR được phê duyệt."
+            explanation: "Sai: đánh dấu đã xử lý mà không thẩm định bằng chứng sẽ che giấu lỗ hổng tiềm ẩn và làm sai lệch dữ liệu quản trị rủi ro."
+          - id: "D"
+            answer: "Chặn vĩnh viễn mọi release dù chưa xem xét dữ liệu."
+            explanation: "Sai: chặn cứng mà không phân tích xác minh khiến các cảnh báo sai làm tê liệt quy trình phát hành thay vì giải quyết đúng vấn đề."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một merge request thay đổi Terraform để public hóa kho lưu trữ dữ liệu. Kiểm soát nào phù hợp trước khi chạy `apply`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chạy SCA để rà phiên bản dependency ứng dụng có CVE mới."
+            explanation: "Sai: SCA kiểm tra thư viện mã ứng dụng chứ không phát hiện cấu hình public trên tài nguyên hạ tầng Terraform."
+          - id: "B"
+            answer: "Chỉ chạy DAST với staging dù resource chưa tạo ra."
+            explanation: "Sai: DAST kiểm thử ứng dụng đang chạy sau triển khai, không ngăn được thay đổi Terraform cấu hình sai trước bước `apply`."
+          - id: "C"
+            answer: "Quét IaC/plan và kiểm tra policy truy cập trước apply."
+            explanation: "Đúng: quét mã Terraform và kết quả `terraform plan` bằng công cụ kiểm tra chính sách (policy-as-code) giúp chặn cấu hình mở public trước khi hạ tầng bị thay đổi."
+          - id: "D"
+            answer: "Chỉ chạy secret scanner để tìm access key trong mã."
+            explanation: "Sai: secret scanner chỉ tìm chuỗi bí mật bị lộ trong repo, không kiểm tra chính sách quyền truy cập public của kho lưu trữ."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Bảo vệ secrets, RBAC và chuỗi cung ứng phần mềm"
+    questions:
+      - index: 0
+        question: "Một access token thật bị commit nhầm vào Git rồi đẩy lên remote. Phản ứng ban đầu nào giảm rủi ro thực tế tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xóa chuỗi token ở commit mới vì bản cũ sẽ ít truy cập."
+            explanation: "Sai: token vẫn tồn tại nguyên vẹn trong lịch sử commit trên remote và có thể đã bị bot tự động thu thập ngay sau khi đẩy lên."
+          - id: "B"
+            answer: "Chỉ chuyển token sang masked variable vì log sẽ che giá trị."
+            explanation: "Sai: che giá trị trong log CI không vô hiệu hóa được token cũ đã bị lộ trong lịch sử Git trên remote."
+          - id: "C"
+            answer: "Thu hồi token cũ, cấp token mới và xử lý phạm vi lộ lọt."
+            explanation: "Đúng: khi secret đã đẩy lên remote phải coi như đã lộ, nên bước ưu tiên là thu hồi ngay token cũ, xoay vòng token mới và kiểm tra nhật ký truy cập bất thường."
+          - id: "D"
+            answer: "Chỉ đổi tên biến token trong repository để tránh tìm kiếm."
+            explanation: "Sai: đổi tên biến không làm mất hiệu lực của giá trị token thật đã nằm trong lịch sử commit."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Pipeline chạy merge request từ fork không tin cậy. Cách nào giúp chặn job đó truy cập credential triển khai production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ bật masked variable cho credential ở mọi pipeline."
+            explanation: "Sai: masked variable chỉ ẩn chuỗi trên log hiển thị nhưng script trong MR từ fork vẫn đọc được giá trị biến môi trường hoặc gửi ra ngoài."
+          - id: "B"
+            answer: "Đặt `when: manual` cho deploy nhưng vẫn cấp credential."
+            explanation: "Sai: nếu credential vẫn được nạp vào pipeline hoặc chia sẻ cho nhánh không được bảo vệ thì các job khác trong MR vẫn có nguy cơ tiếp cận."
+          - id: "C"
+            answer: "Chuyển credential thành artifact hết hạn sau pipeline."
+            explanation: "Sai: lưu credential trong artifact làm lộ thông tin nhạy cảm cho các job hoặc người dùng tải artifact."
+          - id: "D"
+            answer: "Giới hạn secret ở protected ref và job deploy tin cậy."
+            explanation: "Đúng: đánh dấu secret ở chế độ protected khiến pipeline chạy trên nhánh không bảo vệ hoặc MR từ fork không bao giờ nhận được credential production."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi có CVE mới trong một thư viện, đội cần xác định các image release bị ảnh hưởng. Dữ liệu nào trực tiếp hỗ trợ truy vết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian chạy các test suite trong từng pipeline."
+            explanation: "Sai: thời lượng chạy test không chứa danh mục gói phần mềm hoặc phiên bản thư viện được đóng gói trong các image."
+          - id: "B"
+            answer: "Bảng tổng hợp kích thước image sau khi nén layer."
+            explanation: "Sai: kích thước layer không cho biết tên và phiên bản của từng thư viện tồn tại trong image."
+          - id: "C"
+            answer: "SBOM chứa dependency, gắn với digest từng image."
+            explanation: "Đúng: SBOM liệt kê chính xác từng gói phụ thuộc và phiên bản bên trong image, gắn với digest bất biến giúp truy vết nhanh tất cả bản release chịu ảnh hưởng CVE."
+          - id: "D"
+            answer: "Lịch sử tag được đổi tên trong container registry."
+            explanation: "Sai: lịch sử gắn tag chỉ phản ánh nhãn tên thay đổi theo thời gian, không chứa danh sách thành phần thư viện bên trong image."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đội muốn xác minh artifact được tạo từ commit đã duyệt bởi builder đáng tin cậy, ngoài kiểm tra checksum. Bằng chứng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Attestation provenance gắn digest với commit và builder."
+            explanation: "Đúng: attestation provenance đã ký số cung cấp bằng chứng xác thực nối digest của artifact với commit nguồn cụ thể và danh tính hệ thống build tin cậy."
+          - id: "B"
+            answer: "Biên bản chạy unit test có số lượng test đã vượt qua."
+            explanation: "Sai: kết quả unit test không chứng minh nhị phân đầu ra thực sự được biên dịch từ commit đã duyệt trên hệ thống builder hợp lệ."
+          - id: "C"
+            answer: "Changelog mô tả tính năng được thêm trong phiên bản."
+            explanation: "Sai: changelog là tài liệu mô tả thay đổi chức năng, không phải bằng chứng mật mã xác nhận nguồn gốc build."
+          - id: "D"
+            answer: "Báo cáo dung lượng artifact và số lần tải từ registry."
+            explanation: "Sai: các chỉ số vận hành về dung lượng và lượt tải không xác thực được danh tính builder hay commit tạo ra artifact."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một workload Kubernetes cần đọc đúng một Secret, nhưng service account đang có quyền đọc mọi Secret trong namespace. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ RBAC rộng để không lỗi khi workload mở rộng sau này."
+            explanation: "Sai: giữ quyền đọc toàn bộ Secret trong namespace làm tăng bán kính thiệt hại nếu workload bị chiếm quyền thực thi."
+          - id: "B"
+            answer: "Đặt quyền đọc rộng ở job CI rồi chia sẻ cho runtime."
+            explanation: "Sai: trộn quyền giữa CI và runtime với phạm vi rộng càng mở rộng bề mặt tấn công cho cả đường ống xây dựng lẫn môi trường chạy."
+          - id: "C"
+            answer: "Chỉ đổi tên Secret hiện tại để giảm xác suất bị đoán."
+            explanation: "Sai: nếu RBAC cho phép liệt kê hoặc đọc mọi Secret trong namespace thì đổi tên Secret không ngăn được việc truy cập trái phép."
+          - id: "D"
+            answer: "Thu hẹp quyền RBAC và danh tính theo nhu cầu workload."
+            explanation: "Đúng: áp dụng nguyên tắc đặc quyền tối thiểu bằng cách cấp service account riêng và Role chỉ cho phép `get` đúng `resourceNames` của Secret cần dùng."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Khắc phục, ưu tiên rủi ro và phản hồi vận hành"
+    questions:
+      - index: 0
+        question: "Một dependency gián tiếp có CVE và có bản vá tương thích. Thay đổi nào giúp khắc phục có kiểm chứng trong CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tắt cảnh báo CVE khi ứng dụng chưa từng báo lỗi."
+            explanation: "Sai: không thấy lỗi chức năng không đồng nghĩa ứng dụng miễn nhiễm với lỗ hổng bảo mật; tắt cảnh báo chỉ che giấu rủi ro."
+          - id: "B"
+            answer: "Nâng phiên bản phụ thuộc và lockfile rồi chạy kiểm thử."
+            explanation: "Đúng: cập nhật phiên bản đã vá trong khai báo phụ thuộc và lockfile kết hợp chạy kiểm thử hồi quy cùng quét SCA trong CI giúp xác nhận cả khắc phục lẫn tính ổn định."
+          - id: "C"
+            answer: "Chỉ đổi số version ứng dụng mà giữ nguyên dependency."
+            explanation: "Sai: tăng số version ứng dụng không làm thay đổi mã thư viện chứa lỗ hổng bên trong bản build."
+          - id: "D"
+            answer: "Chỉ cập nhật tài liệu release mà không xây dựng lại."
+            explanation: "Sai: sửa tài liệu không cập nhật thành phần phần mềm thực tế đang chạy trong artifact."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Sau khi phát hiện hành vi khai thác lỗ hổng mới trên production, cách nào đưa phản hồi vận hành vào vòng DevSecOps?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng tần suất triển khai mà bỏ qua nguyên nhân sự cố."
+            explanation: "Sai: tăng nhịp triển khai mà không rút kinh nghiệm ngăn ngừa từ nguyên nhân gốc sẽ tiếp tục lặp lại cùng loại lỗ hổng."
+          - id: "B"
+            answer: "Bổ sung kiểm thử hồi quy và cải thiện giám sát từ sự cố."
+            explanation: "Đúng: chuyển bài học từ sự cố thành rule quét hoặc test hồi quy trong CI và nâng cấp cảnh báo giám sát tạo thành vòng phản hồi liên tục của DevSecOps."
+          - id: "C"
+            answer: "Chỉ lưu log sự cố để dùng khi có đợt kiểm toán tiếp theo."
+            explanation: "Sai: cất log cho mục đích kiểm toán thụ động không giúp hệ thống CI/CD và giám sát phát hiện hay chặn sớm dạng tấn công tương tự."
+          - id: "D"
+            answer: "Chỉ thay người trực vận hành mà giữ nguyên luồng phát hành."
+            explanation: "Sai: thay đổi nhân sự trực mà không cải tiến quy trình kiểm thử và phát hiện không khắc phục điểm yếu kỹ thuật của vòng đời phần mềm."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Có hai CVE cùng điểm CVSS, nhưng chỉ một CVE có exploit đang hoạt động trên API công khai chứa dữ liệu quan trọng. Nên ưu tiên thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên bản vá của package có kích thước cài đặt lớn hơn."
+            explanation: "Sai: kích thước gói cài đặt không liên quan đến mức độ rủi ro thực tế hoặc khả năng bị khai thác của lỗ hổng."
+          - id: "B"
+            answer: "Ưu tiên CVE được tạo ticket sớm hơn trong cùng sprint."
+            explanation: "Sai: xử lý thuần theo thứ tự tạo ticket có thể để chậm lỗ hổng đang bị khai thác tích cực ngoài thực tế trên bề mặt công khai."
+          - id: "C"
+            answer: "Xếp thứ tự ngẫu nhiên vì hai CVE có cùng điểm CVSS."
+            explanation: "Sai: điểm CVSS cơ sở chưa phản ánh ngữ cảnh môi trường thực tế như có mã khai thác hoạt động, mức độ lộ ra Internet và giá trị tài sản dữ liệu."
+          - id: "D"
+            answer: "Ưu tiên theo khả năng khai thác, mức phơi lộ và tác động."
+            explanation: "Đúng: đánh giá rủi ro theo ngữ cảnh ưu tiên ngay CVE có exploit đang hoạt động trên API phơi ra Internet chứa dữ liệu nhạy cảm vì rủi ro thực tế cao hơn hẳn."
+        correctAnswerId: "D"

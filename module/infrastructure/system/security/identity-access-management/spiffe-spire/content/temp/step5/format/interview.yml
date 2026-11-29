@@ -1,0 +1,529 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: Nền tảng SPIFFE, SPIFFE ID, Trust Domain và Trust Bundle
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục tiêu của SPIFFE trong việc cấp danh tính mật mã có thể xác minh cho workload trên các môi trường phân tán như thế nào?"
+        knowledge: "SPIFFE (Secure Production Identity Framework for Everyone) giải quyết bài toán xác định danh tính tin cậy cho phần mềm (workload identity) trong hạ tầng đa đám mây, container và VM động mà không cần nhúng bí mật tĩnh (API key, mật khẩu) hay phụ thuộc ranh giới mạng. Thay vì tin theo vị trí mạng, mỗi workload được cấp tài liệu danh tính mật mã ngắn hạn (SVID) tự động xoay vòng để xác thực lẫn nhau một cách độc lập với nền tảng hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt SPIFFE là đặc tả danh tính với SPIRE là triển khai cung cấp và xác minh danh tính workload ra sao?"
+        knowledge: "SPIFFE là bộ chuẩn mở (specifications) định nghĩa cấu trúc SPIFFE ID, định dạng chứng thư SVID (X.509, JWT), Trust Bundle, cơ chế Federation và hợp đồng Workload API. SPIRE (SPIFFE Runtime Environment) là triển khai tham chiếu cụ thể thực hiện các chuẩn SPIFFE đó thông qua SPIRE Server, SPIRE Agent, cơ chế node/workload attestation, registration entry và tự động cấp/xoay vòng SVID cho workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả cấu trúc SPIFFE ID dạng URI và ý nghĩa của trust domain cùng path như thế nào?"
+        knowledge: "SPIFFE ID là một URI có dạng chuẩn `spiffe://<trust-domain>/<path>` (không chứa query, fragment hay port), trong đó scheme cố định là `spiffe://`. Thành phần `trust-domain` đại diện cho miền tin cậy hành chính/mật mã quản lý bởi một bộ CA hoặc cơ quan cấp phát (như `prod.example.org`), còn `path` phân cấp ngữ nghĩa để định danh cụ thể workload hoặc nhóm workload trong miền tin cậy đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn trust domain boundary theo tổ chức, môi trường, cụm hoặc miền tin cậy dựa trên tiêu chí nào?"
+        knowledge: "Trust domain là ranh giới tin cậy và bán kính ảnh hưởng (blast radius) nếu CA/signing key bị xâm phạm. Tiêu chí phân chia dựa trên mức độ cô lập an ninh (tách prod khỏi non-prod), quyền tự chủ vận hành giữa các đơn vị/tổ chức, yêu cầu tuân thủ pháp lý, và khả năng quản trị chung một trust bundle; các miền cần giao tiếp xuyên ranh giới có thể kết nối có kiểm soát qua SPIFFE federation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định quy tắc đặt SPIFFE ID ổn định khi workload được tạo lại, di chuyển node hoặc đổi phiên bản như thế nào?"
+        knowledge: "SPIFFE ID cần phản ánh vai trò logic bền vững của workload (ví dụ dịch vụ, namespace, service account hoặc vai trò nghiệp vụ) thay vì gắn với định danh thực thể tạm thời. Khi pod khởi động lại, chuyển sang node khác hay nâng cấp bản phát hành mới cùng vai trò, workload vẫn phải nhận cùng một SPIFFE ID để các authorization policy ở phía peer không bị gãy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt danh tính workload với địa chỉ IP, hostname, pod name hoặc tên service trong hệ thống có autoscaling ra sao?"
+        knowledge: "Trong hệ thống autoscaling, địa chỉ IP, hostname hay pod name mang tính nhất thời và có thể bị tái cấp phát cho workload khác, còn tên service/DNS dễ bị giả mạo hoặc chỉ phản ánh định tuyến mạng chứ không chứng minh được phần mềm đang chạy thực sự là ai. Danh tính SPIFFE gắn mật mã vào tiến trình đã được attest thông qua chữ ký số của CA tin cậy, tách rời xác thực khỏi topology mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế naming convention cho SPIFFE ID để thể hiện service, môi trường và tenant mà không gắn danh tính với thuộc tính dễ thay đổi như thế nào?"
+        knowledge: "Cấu trúc path của SPIFFE ID nên tuân theo phân cấp ổn định, nhất quán và dễ đọc cho policy (ví dụ `/ns/<namespace>/sa/<service-account>` hoặc `/env/<env>/tenant/<tenant>/svc/<service>`), đồng thời tuân thủ giới hạn độ dài URI (tối đa 2048 byte theo chuẩn SPIFFE) và tránh ký tự đặc biệt. Không đưa IP, pod UID, ID phiên bản build chi tiết hay timestamp vào SPIFFE ID vì sẽ làm nổ số lượng entry và phá vỡ rule phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích trust domain và trust bundle liên hệ với nhau như thế nào trong việc xác minh danh tính SPIFFE?"
+        knowledge: "Mỗi trust domain sở hữu một trust bundle chứa tập hợp khóa công khai tin cậy (chứng chỉ gốc X.509 cho X.509-SVID và JWK public key cho JWT-SVID) dùng để kiểm chứng mọi SVID phát hành từ trust domain đó. Khi bên nhận kiểm tra SVID có tiền tố `spiffe://<trust-domain>/...`, bên nhận phải tra đúng trust bundle tương ứng với `<trust-domain>` đó để xác minh chuỗi chữ ký, không dùng nhầm bundle của miền khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: X.509-SVID, JWT-SVID và ranh giới xác thực - phân quyền
+    questions:
+      - index: 0
+        question: "Bạn phân biệt X.509-SVID và JWT-SVID về định dạng, cách trình bày danh tính và cơ chế xác minh ra sao?"
+        knowledge: "X.509-SVID là chứng chỉ số chuẩn X.509 đi kèm private key, đặt SPIFFE ID ở trường Subject Alternative Name (URI SAN) và xác minh qua chuỗi chứng chỉ dựa trên chứng chỉ CA trong trust bundle, thường gắn với bắt tay TLS/mTLS. JWT-SVID là JSON Web Token có chữ ký JWS đặt SPIFFE ID ở claim `sub` và danh sách đích ở `aud`, được xác minh chữ ký số bằng public JWK trong trust bundle tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả các trường quan trọng trong X.509-SVID, đặc biệt URI SAN, public key, validity period và issuer như thế nào?"
+        knowledge: "Trong X.509-SVID chuẩn SPIFFE: trường Subject Alternative Name (SAN) chứa duy nhất một URI là SPIFFE ID (không dựa vào Common Name); public key khớp với private key mà workload chứng minh quyền sở hữu khi bắt tay TLS; validity period (`notBefore`, `notAfter`) thường ngắn hạn để giảm rủi ro lộ key; còn issuer/Basic Constraints/Key Usage bảo đảm chứng chỉ là leaf certificate (không phải CA) ký bởi chuỗi CA hợp lệ của trust domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích vì sao X.509-SVID thường được dùng cho xác thực workload qua mTLS như thế nào?"
+        knowledge: "X.509-SVID tích hợp tự nhiên vào giao thức mTLS tiêu chuẩn: cả client và server trình diện X.509-SVID của mình và chứng minh quyền sở hữu private key tương ứng ngay trong TLS handshake thông qua chữ ký thử thách (CertificateVerify). Nhờ gắn kết mật mã ở tầng truyền tải (proof-of-possession), kẻ đánh cắp riêng chứng chỉ công khai không thể giả danh workload nếu thiếu private key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cách một bên nhận kiểm tra X.509-SVID theo trust bundle và SPIFFE ID mong đợi ra sao?"
+        knowledge: "Bên nhận trích xuất URI SAN từ peer certificate để lấy SPIFFE ID và xác định trust domain nguồn, sau đó chọn đúng X.509 trust bundle của trust domain đó để xác minh chuỗi chữ ký và thời hạn hiệu lực (`notBefore`/`notAfter`), bảo đảm đây là leaf cert hợp lệ. Tiếp theo, bên nhận kiểm tra SPIFFE ID thu được có khớp danh sách được phép hoặc chính sách ủy quyền hay không, bỏ qua kiểm tra hostname DNS truyền thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô tả JWT-SVID mang SPIFFE ID trong claim nào và vì sao bên xác minh cần kiểm tra audience như thế nào?"
+        knowledge: "JWT-SVID đặt SPIFFE ID của workload gửi trong claim `sub` và khai báo bên nhận dự kiến trong claim `aud`, cùng `exp`/`iat` và header `kid`. Bên xác minh bắt buộc phải kiểm tra `aud` chứa định danh của chính mình (hoặc SPIFFE ID của dịch vụ đích) để chống tấn công confused deputy/replay, ngăn một dịch vụ trung gian mang JWT-SVID nhận được đi gọi trái phép tới một API thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt xác thực bằng JWT-SVID với X.509-SVID về khả năng chống replay, thời hạn và cách truyền credential ra sao?"
+        knowledge: "X.509-SVID là credential có bằng chứng sở hữu khóa (proof-of-possession) qua TLS handshake nên không thể bị phát lại đơn thuần nếu chỉ bắt được chứng chỉ công khai. Ngược lại, JWT-SVID là bearer token truyền qua header ứng dụng (như `Authorization: Bearer`) hoặc thông điệp qua proxy/hàng đợi; ai cầm được token trước khi hết `exp` đều dùng lại được trong phạm vi `aud`, do đó JWT-SVID thường cần thời hạn cực ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định khi nào nên chọn X.509-SVID và khi nào JWT-SVID phù hợp hơn cho một luồng giao tiếp cụ thể như thế nào?"
+        knowledge: "Ưu tiên X.509-SVID khi hai workload có thể thiết lập kết nối mTLS đầu-cuối trực tiếp để đạt mức bảo vệ proof-of-possession mạnh nhất và tự động xoay vòng ở tầng vận chuyển. Chọn JWT-SVID khi giao tiếp phải đi qua proxy/load balancer tầng 7 có chấm dứt TLS, khi làm việc với message queue/event bất đồng bộ hoặc khi tích hợp với hệ thống chỉ hỗ trợ xác thực bearer JWT (ví dụ OIDC federation tới cloud provider)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích giới hạn của JWT-SVID khi token bị đánh cắp trước khi hết hạn và cách giảm rủi ro replay ra sao?"
+        knowledge: "Vì JWT-SVID là bearer credential tự chứa không gắn với kết nối TLS cụ thể, bất kỳ thực thể nào chặn hoặc đọc được token trước khi `exp` trôi qua đều có thể tái sử dụng nó tới các đích khớp `aud`. Biện pháp giảm thiểu gồm giữ `ttl` cực ngắn (vài phút), thu hẹp `aud` chính xác cho từng dịch vụ đơn lẻ, truyền qua kênh TLS, tránh ghi token vào log, và dùng X.509-SVID mTLS làm lớp bảo vệ đường truyền khi có thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt identity assertion với authorization policy và giải thích vì sao có SPIFFE ID hợp lệ chưa đủ để được phép truy cập tài nguyên như thế nào?"
+        knowledge: "SVID chỉ là identity assertion trả lời câu hỏi 'workload gọi tới là ai' và xác nhận nó thuộc trust domain tin cậy, không quy định workload đó được phép làm gì. Mọi workload hợp lệ trong cùng trust domain đều có SVID hợp lệ; nếu chỉ kiểm tra chứng thực trust bundle mà không áp authorization policy đối chiếu SPIFFE ID với quyền truy cập cụ thể, bất kỳ dịch vụ nào trong cụm cũng có thể gọi lẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế policy ánh xạ SPIFFE ID hoặc thuộc tính workload sang quyền gọi API, đọc dữ liệu hay vận hành tài nguyên ra sao?"
+        knowledge: "Áp dụng mô hình phòng thủ nhiều lớp và đặc quyền tối thiểu: tách quy tắc phân quyền khỏi mã nguồn bằng policy engine/ACL khai báo rõ nguồn (`spiffe://...`), đích, phương thức/tài nguyên được phép (RBAC/ABAC). Có thể nhóm theo cấu trúc path của SPIFFE ID (hoặc federated ID từ DNS/federation config) nhưng tránh khớp wildcard quá rộng như `spiffe://domain/*`, kết hợp ngữ cảnh yêu cầu ở tầng ứng dụng khi cần phân quyền mức dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: Kiến trúc SPIRE và Node Attestation
+    questions:
+      - index: 0
+        question: "Bạn mô tả kiến trúc SPIRE gồm server, agent, datastore và các plugin chính như thế nào?"
+        knowledge: "Kiến trúc SPIRE gồm SPIRE Server (trung tâm quản lý registration entry, xác thực node, ký phát hành SVID và quản lý trust bundle), Datastore (lưu entry, node đã attest và bundle), và các SPIRE Agent chạy trên từng node để attest workload cục bộ và phục vụ Workload API. Hệ thống mở rộng linh hoạt qua kiến trúc plugin gồm NodeAttestor, WorkloadAttestor, KeyManager, UpstreamAuthority và DataStore."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trách nhiệm của SPIRE Server với SPIRE Agent trong cấp phát và phân phối SVID ra sao?"
+        knowledge: "SPIRE Server giữ vai trò authority: lưu trữ registration entry, kiểm chứng node attestation, sinh khóa/ký SVID (hoặc trung gian với UpstreamAuthority) và quản lý trust bundle cho toàn trust domain. SPIRE Agent chạy tại mỗi node giữ SVID riêng của node đó, thực hiện workload attestation cục bộ, tạo cặp khóa/CSR cho workload gửi lên Server ký, cache SVID và phân phối qua Workload API cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích node attestation nhằm xác minh điều gì trước khi SPIRE Agent được tin cậy như thế nào?"
+        knowledge: "Node attestation là quy trình SPIRE Server kiểm chứng danh tính và tính xác thực phần cứng/nền tảng của máy chủ (node) nơi SPIRE Agent đang chạy trước khi cấp SVID đại diện cho agent đó. Cơ chế này ngăn kẻ tấn công khởi chạy một SPIRE Agent giả mạo trên máy lạ để tự nhận làm node hợp lệ và yêu cầu Server ký SVID cho các workload không tồn tại trên hạ tầng tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh node attestation dựa trên cloud instance identity, Kubernetes service account token và join token về mức bảo đảm tin cậy ra sao?"
+        knowledge: "Cloud instance identity (AWS IID, GCP IIT, Azure MSI) dựa vào tài liệu được ký mật mã bởi cloud provider và đối chiếu trực tiếp với API nền tảng đám mây, cho mức đảm bảo cao và tự động. Kubernetes ServiceAccount token (PSAT) dựa vào API server của cluster xác minh danh tính node/pod qua token ngắn hạn gắn với node; còn join token chỉ là chuỗi bí mật một lần do quản trị viên cấp thủ công, tin cậy thấp hơn vì phụ thuộc hoàn toàn vào kênh phân phối token an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn node attestation method cho bare metal, virtual machine, Kubernetes và cloud workload dựa trên đặc điểm môi trường nào?"
+        knowledge: "Lựa chọn dựa trên gốc tin cậy (root of trust) sẵn có của hạ tầng: bare metal ưu tiên phần cứng TPM 2.0 (kiểm chứng chữ ký endorsement key và PCR) hoặc X.509 PoP từ hệ thống quản trị PKI nội bộ; Kubernetes dùng `k8s_psat` (Projected Service Account Token); cloud VM dùng plugin cloud metadata đã ký (`aws_iid`, `gcp_iit`, `azure_msi`); chỉ dùng `join_token` tạm thời khi không có bất kỳ nền tảng chứng thực tự động nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích rủi ro khi dùng join token tĩnh, dùng chung hoặc có thời hạn dài trong quá trình đăng ký node như thế nào?"
+        knowledge: "Join token hoạt động như một mật khẩu dùng một lần để gắn agent vào trust domain; nếu dùng chung cho nhiều node, đặt TTL dài hoặc nhúng tĩnh vào cấu hình/image, bất kỳ kẻ tấn công nào đọc được token từ image, CI log hay đĩa đều có thể đăng ký node giả mạo vào hệ thống. Ngoài ra việc chia sẻ token làm mất khả năng truy vết chính xác node nào đã thực hiện bootstrap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy trình bootstrap để node mới chứng minh danh tính và tham gia trust domain mà không nhúng secret lâu dài vào image ra sao?"
+        knowledge: "Thiết kế bootstrap theo cơ chế chứng thực động gắn với nền tảng: node mới khởi động với trust bundle gốc (hoặc cấu hình lấy bundle ban đầu an toàn) và dùng plugin node attestation phù hợp (TPM, cloud instance identity document, Kubernetes PSAT) để chứng minh danh tính tức thời với SPIRE Server. Nếu bắt buộc phải dùng `join_token`, token phải là duy nhất cho từng node, sinh tự động ngay lúc cấp phát hạ tầng qua kênh bảo mật với TTL cực ngắn (vài phút) và bị tiêu hủy ngay sau khi dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: Workload Attestation, Selectors và Registration Entry
+    questions:
+      - index: 0
+        question: "Bạn mô tả workload attestation xác định tiến trình hoặc workload nào đang yêu cầu SVID trên một node đã được attested như thế nào?"
+        knowledge: "Khi một tiến trình gọi Workload API cục bộ trên node, SPIRE Agent lấy PID của caller trực tiếp từ kernel (qua `SO_PEERCRED` trên Unix domain socket) mà không tin bất kỳ thông tin tự khai báo nào từ workload. Agent sau đó kích hoạt các plugin WorkloadAttestor (như `unix`, `k8s`, `docker`, `systemd`) để truy vấn kernel, cgroup, container runtime hoặc kubelet nhằm thu thập tập thuộc tính xác thực (selectors) rồi đối chiếu với các registration entry mà agent được phép cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt node selector với workload selector trong SPIRE registration entry ra sao?"
+        knowledge: "Mỗi registration entry gắn với một `parent_id` (thường là SPIFFE ID của node hoặc nhóm node thông qua node selector). Node selector (như `aws_iid:account_id`, `k8s_psat:cluster`) xác định node/agent nào đủ điều kiện được cấp hoặc nắm giữ danh tính đó dựa trên kết quả node attestation; còn workload selector (như `k8s:ns`, `k8s:sa`, `unix:uid`) xác định tiến trình cụ thể nào trên node đó được quyền nhận SPIFFE ID của entry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn selector dựa trên namespace, service account, container image, process identity hoặc thuộc tính workload như thế nào?"
+        knowledge: "Cần chọn các selector có độ tin cậy cao từ nguồn kiểm soát được: trên Kubernetes ưu tiên kết hợp `k8s:ns` và `k8s:sa` (hoặc thêm `k8s:container-image` nếu muốn ràng buộc chặt bản dựng); trên Linux host/VM dùng `unix:uid`, `unix:gid`, `unix:path` hoặc `unix:sha256` của tệp thực thi; đồng thời kết hợp thêm node selector hoặc `parent_id` để giới hạn phạm vi node được phép chạy workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá độ tin cậy của label và metadata do người dùng hoặc orchestrator cung cấp khi dùng làm workload selector ra sao?"
+        knowledge: "Phải phân biệt thuộc tính do hệ thống kiểm soát chặt chẽ với metadata dễ bị thay đổi bởi nhà phát triển: trên Kubernetes, `ServiceAccount` và `Namespace` bị ràng buộc bởi RBAC của cluster nên đáng tin cậy hơn `pod-label` tự do mà ai có quyền tạo/sửa pod đều gán được. Tương tự, biến môi trường hoặc tên container dễ bị chỉnh sửa nếu thiếu kiểm soát admission/RBAC, nên không được dùng đơn lẻ để bảo vệ danh tính đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế registration entry để một workload chỉ nhận đúng SPIFFE ID và parent identity cần thiết như thế nào?"
+        knowledge: "Áp dụng nguyên tắc least privilege khi tạo registration entry: đặt `parent_id` trỏ đúng tới SPIFFE ID của node/nhóm node cụ thể thay vì gắn toàn cục nếu không cần thiết, liệt kê đủ tập workload selector đặc trưng và không trùng lặp với workload khác (tránh chỉ dùng một selector lỏng lẻo như mỗi `k8s:ns`), và chỉ gắn `federates_with` hay các cờ đặc quyền (`admin`, `downstream`) cho đúng entry thực sự cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn ngăn một workload giả mạo selector của workload đặc quyền để nhận SVID có quyền rộng hơn ra sao?"
+        knowledge: "Phòng chống giả mạo selector bằng cách khóa chặt quyền kiểm soát các thuộc tính dùng làm selector: sử dụng RBAC/admission policy cấm tạo pod dùng chung `ServiceAccount` nhạy cảm hoặc gán label trái phép, ràng buộc digest ảnh container (`sha256`) hoặc binary hash nếu cần, dùng `parent_id` tách riêng nhóm node chạy workload đặc quyền, và tách UID/user hệ điều hành trên VM để tiến trình thường không giả mạo được `unix:uid`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý registration entry khi workload đổi namespace, service account, image hoặc node mà vẫn giữ nguyên nguyên tắc least privilege như thế nào?"
+        knowledge: "Quản lý registration entry theo vòng đời tự động hóa (declarative GitOps hoặc SPIRE Controller Manager trong Kubernetes) gắn với cấu hình triển khai workload, tránh chỉnh tay rời rạc gây tích tụ entry mồ côi. Khi workload di chuyển namespace/service account hoặc thay đổi phạm vi node, cần cập nhật hoặc thay thế entry tương ứng đồng bộ với chính sách phân quyền và rà soát thu hồi ngay entry cũ không còn sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt selector-based registration với cấp phát SVID thủ công và đánh giá ưu nhược điểm vận hành của từng cách ra sao?"
+        knowledge: "Selector-based registration định nghĩa trước quy tắc ánh xạ thuộc tính hệ thống sang SPIFFE ID để SPIRE tự động kiểm chứng và cấp SVID khi workload khởi chạy hoặc scale, rất phù hợp hạ tầng động và tự động xoay vòng, nhưng đòi hỏi quản trị tốt chất lượng selector. Cấp phát thủ công (manual/static provisioning) trực tiếp tạo chứng chỉ hoặc secret cho từng instance giúp đơn giản với thiết bị/hệ thống kế thừa không chạy được agent, nhưng khó xoay vòng, khó mở rộng và dễ tạo nợ secret dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: Workload API, Streaming Update và Caching tại SPIRE Agent
+    questions:
+      - index: 0
+        question: "Bạn giải thích Workload API cho phép workload lấy SVID và trust bundle mà không cần tự quản lý private key như thế nào?"
+        knowledge: "SPIFFE Workload API là giao diện gRPC cục bộ do SPIRE Agent cung cấp, cho phép workload nhận trực tiếp X.509-SVID, private key tương ứng, JWT-SVID và trust bundle qua bộ nhớ mà không cần cấu hình trước credential hay tự viết logic tạo CSR/lưu trữ khóa lên đĩa. Điểm đặc biệt của Workload API là workload gọi không cần gửi token xác thực nào vì agent tự nhận diện caller thông qua kết nối OS cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả cách workload discovery hoặc workload API endpoint xác định workload caller dựa trên kết nối cục bộ ra sao?"
+        knowledge: "Workload kết nối tới Workload API thông qua biến môi trường chuẩn `SPIFFE_ENDPOINT_SOCKET` trỏ tới Unix domain socket cục bộ (hoặc named pipe trên Windows) do SPIRE Agent lắng nghe. Ở phía bên kia socket, agent đọc định danh tiến trình từ kernel (`SO_PEERCRED` lấy PID/UID/GID) rồi chạy workload attestation để xác định chính xác tiến trình nào đang gọi mà không dựa vào dữ liệu do caller tự khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo vệ Unix domain socket hoặc endpoint Workload API khỏi workload không được phép truy cập như thế nào?"
+        knowledge: "Vì Workload API hoạt động dựa trên kết nối cục bộ, cần giới hạn quyền mount socket hoặc quyền thư mục chứa socket (file permission/ACL và SELinux/AppArmor) để chỉ những container/user dự kiến mới kết nối được. Quan trọng hơn, phải bảo đảm kernel PID attestation hoạt động chính xác (ví dụ trong Kubernetes cần chia sẻ đúng ngữ cảnh runtime/cgroup để agent không nhận nhầm tiến trình) và không gắn entry quá lỏng lẻo để tiến trình lạ không khớp được SVID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro khi mount SPIRE Agent socket vào container quá rộng hoặc chia sẻ giữa nhiều workload như thế nào?"
+        knowledge: "Nếu mount thư mục socket với quyền quá rộng hoặc chạy nhiều workload chung một PID namespace/privileged container có khả năng leo thang, một workload độc hại có thể giả mạo tiến trình hoặc truy cập tệp socket/dữ liệu của tiến trình khác. Trong kiến trúc container, chỉ nên bind-mount duy nhất tệp socket ở chế độ thích hợp (ví dụ qua CSI driver như `spiffe-csi-driver`) và tránh cấp đặc quyền `hostPID` hay quyền root không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô tả luồng lấy X.509-SVID, private key và bundle qua Workload API như thế nào?"
+        knowledge: "Workload mở stream `FetchX509SVID` tới Workload API; SPIRE Agent attest tiến trình caller, đối chiếu danh sách registration entry khớp selector và trả về thông điệp `X509SVIDResponse` chứa danh sách X.509-SVID (chứng chỉ + private key tương ứng) và tập trust bundle (kể cả federated bundles nếu entry khai báo). Mọi dữ liệu khóa được cấp phát trực tiếp vào bộ nhớ tiến trình thay vì ghi cố định xuống cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn mô tả luồng lấy JWT-SVID qua Workload API và cách chỉ định audience theo mục tiêu sử dụng như thế nào?"
+        knowledge: "Khác với X.509-SVID được đẩy qua stream, workload gọi RPC `FetchJWTSVID` theo từng nhu cầu và truyền tham số `audience` đích danh của dịch vụ sắp gọi (cùng `spiffe_id` nếu workload có nhiều danh tính). SPIRE Agent attest caller, yêu cầu SPIRE Server ký một JWT-SVID ngắn hạn mang đúng `aud` được chỉ định và trả token về cho workload; để lấy bundle xác minh JWT-SVID của peer, workload gọi `FetchJWTBundles`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích streaming update của Workload API giúp workload nhận SVID và trust bundle mới trước khi bản cũ hết hạn như thế nào?"
+        knowledge: "Các RPC `FetchX509SVID` và `FetchJWTBundles` duy trì một gRPC server-streaming mở dài hạn giữa workload và SPIRE Agent. SPIRE Agent chủ động xoay vòng SVID khi tuổi thọ vượt qua ngưỡng (thường khoảng một nửa TTL) hoặc khi trust bundle thay đổi, rồi lập tức đẩy bản cập nhật mới xuống stream để workload nạp vào bộ nhớ trước khi bản cũ hết hạn mà không cần polling thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế workload client để xử lý reconnect, agent restart, update stream và trạng thái tạm thời không có SVID ra sao?"
+        knowledge: "Workload client (hoặc SDK SPIFFE chuẩn) cần giữ lại SVID/bundle hợp lệ đang có trong bộ nhớ nếu stream tới agent bị ngắt tạm thời do agent restart, đồng thời thực hiện reconnect tự động với exponential backoff và jitter. Trong lúc khởi động chưa nhận được SVID đầu tiên, ứng dụng nên chờ readiness gate trước khi nhận traffic hoặc trả trạng thái chưa sẵn sàng (`503`/readiness fail) thay vì khởi chạy với danh tính rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định cách workload thay certificate đang dùng mà không làm gián đoạn kết nối hoặc làm rơi request đang chạy như thế nào?"
+        knowledge: "Workload cần áp dụng cơ chế nạp lại động trong bộ nhớ (atomic in-memory swap hoặc callback `GetCertificate`/`GetClientCertificate`/`GetConfigForClient` trong TLS stack) mỗi khi nhận được bản X.509-SVID mới từ stream. Các kết nối TLS đã bắt tay trước đó vẫn tiếp tục chạy bình thường tới khi tự đóng, còn mọi kết nối TLS mới sẽ sử dụng ngay bộ certificate và trust bundle mới nhất mà không cần restart tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích SPIRE Agent cache SVID và trust bundle nhằm phục vụ workload khi server hoặc upstream tạm thời không khả dụng ra sao?"
+        knowledge: "SPIRE Agent chủ động pre-fetch và lưu cache cục bộ các X.509-SVID đã được Server ký cùng trust bundle cho những registration entry khớp trên node đó. Nhờ vậy, nếu SPIRE Server hoặc kết nối mạng tạm thời gián đoạn, workload mới khởi động hoặc kết nối lại Workload API vẫn nhận được SVID và bundle còn hiệu lực từ cache của Agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá rủi ro stale credential khi agent mất kết nối server và cách giới hạn thời gian sử dụng SVID cũ như thế nào?"
+        knowledge: "Nếu Agent mất kết nối tới Server kéo dài, Agent không thể đồng bộ các thay đổi mới nhất như thu hồi entry, thu hồi node hay cập nhật trust bundle mới, tạo rủi ro cấp hoặc duy trì credential cũ (stale). Rủi ro này được giới hạn tự nhiên bởi TTL ngắn của SVID (vì khi hết `notAfter`, peer sẽ từ chối) kết hợp với cơ chế giám sát độ tươi kết nối agent-server và cảnh báo trước khi SVID trong cache chạm ngưỡng hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: Trust Bundle, Federation và xoay vòng CA xuyên miền
+    questions:
+      - index: 0
+        question: "Bạn thiết kế trust bundle chứa CA material và xác định cách bên nhận dùng bundle để xác minh SVID ra sao?"
+        knowledge: "Trust bundle của một trust domain là tập hợp các khóa công khai tin cậy gồm chứng chỉ X.509 CA (cho X.509-SVID) và public JWK (cho JWT-SVID) được phân phối qua Workload API hoặc endpoint federation. Khi nhận SVID, bên nhận xác định trust domain từ URI SPIFFE ID, chọn đúng trust bundle tương ứng của miền đó rồi xác minh chuỗi chữ ký X.509 hoặc chữ ký JWS theo `kid` trước khi kiểm tra chính sách phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trust bundle với certificate chain của một SVID và giải thích vai trò của từng thành phần trong xác minh như thế nào?"
+        knowledge: "Certificate chain đi kèm với X.509-SVID gồm leaf certificate của workload và các intermediate CA certificate giúp bên nhận dựng đường dẫn tin cậy ngược lên tới root authority. Trong khi đó, trust bundle đóng vai trò là neo tin cậy (trust anchor - tập root CA hoặc intermediate CA được tin cậy sẵn) mà bên nhận giữ độc lập; hai bên chỉ xác minh thành công khi chuỗi chứng chỉ của SVID kết thúc khớp với một CA nằm trong trust bundle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả SPIFFE federation cho phép hai trust domain trao đổi trust bundle và xác minh danh tính xuyên miền như thế nào?"
+        knowledge: "SPIFFE federation thiết lập mối quan hệ tin cậy giữa hai trust domain độc lập bằng cách định kỳ trao đổi trust bundle (chứa khóa công khai xác minh, không bao gồm private key) qua Bundle Endpoint chuẩn hóa. Khi cấu hình `federates_with` cho registration entry, SPIRE Agent chuyển trust bundle của trust domain đối tác xuống workload qua Workload API để workload có thể xác minh mTLS hoặc JWT-SVID tới từ miền ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định tiêu chí thiết lập federation với trust domain bên ngoài để tránh tin cậy quá rộng ra sao?"
+        knowledge: "Federation chỉ thiết lập hai chiều hoặc một chiều khi có nhu cầu giao tiếp nghiệp vụ rõ ràng và đã đánh giá mức độ an toàn vận hành (node/workload attestation, quản lý CA) của trust domain đối tác. Không gán `federates_with` đại trà cho toàn bộ workload trong cụm; chỉ cấp federated bundle cho những registration entry thực sự cần giao tiếp xuyên miền và luôn áp dụng authorization policy giới hạn cụ thể SPIFFE ID nào từ miền ngoài được chấp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cơ chế phân phối bundle federation và bảo vệ endpoint lấy bundle khỏi bị giả mạo hoặc thay thế như thế nào?"
+        knowledge: "Chuẩn SPIFFE Federation định nghĩa Bundle Endpoint qua HTTPS trả về JWKS-formatted bundle, hỗ trợ hai profile xác thực: `https_web` (xác thực endpoint bằng chứng chỉ Web PKI công cộng/doanh nghiệp gắn DNS) và `https_spiffe` (xác thực endpoint bằng chính X.509-SVID và trust bundle đã biết trước của miền kia). Cần bảo vệ endpoint tránh MITM, khóa chặt firewall/ACL tới đúng peer được phép và dùng cơ chế bootstrap/pinning bundle ban đầu an toàn khi dùng `https_spiffe`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý việc một trust domain thay đổi CA hoặc trust bundle mà vẫn duy trì xác minh giữa các workload như thế nào?"
+        knowledge: "Khi thay đổi CA, phải duy trì đồng thời cả CA cũ và CA mới trong trust bundle trong giai đoạn chuyển tiếp để workload giữ chứng chỉ cũ vẫn được xác minh bởi workload dùng bundle mới và ngược lại. Nhờ Workload API streaming update và cơ chế poll định kỳ của federation endpoint, trust bundle mới được lan truyền tự động tới các agent và workload trước khi chuyển đổi khóa ký SVID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lập kế hoạch bundle rotation theo giai đoạn overlap giữa CA cũ và mới để tránh gián đoạn mTLS ra sao?"
+        knowledge: "Quy trình rotation an toàn gồm các bước nối tiếp với khoảng overlap lớn hơn TTL tối đa của SVID và chu kỳ đồng bộ bundle: (1) Tạo CA mới và thêm vào trust bundle (publish) nhưng chưa dùng ký SVID; (2) Chờ đủ lâu để toàn bộ agent, workload và federated peer tải được bundle chứa cả CA cũ lẫn CA mới; (3) Kích hoạt ký SVID bằng CA mới; (4) Chờ mọi SVID ký bởi CA cũ hết hạn hoàn toàn rồi mới gỡ CA cũ khỏi trust bundle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: Thời hạn SVID, Rotation, Thu hồi và thay thế CA
+    questions:
+      - index: 0
+        question: "Bạn phân biệt SVID rotation với trust bundle rotation và giải thích vì sao hai vòng đời này cần được điều phối như thế nào?"
+        knowledge: "SVID rotation là việc cấp mới leaf certificate/private key (hoặc JWT-SVID) cho workload định kỳ với chu kỳ ngắn (thường hàng giờ hoặc hàng phút), còn trust bundle rotation là việc bổ sung và thay thế khóa CA gốc/JWKS với chu kỳ dài hơn. Hai vòng đời phải điều phối chặt vì CA signing key mới chỉ được phép ký SVID sau khi trust bundle chứa khóa công khai của CA đó đã phân phối tới mọi bên xác minh, và CA cũ chỉ gỡ khỏi bundle sau khi mọi SVID cũ hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định thời hạn SVID phù hợp dựa trên khả năng cấp mới, tải hệ thống và cửa sổ rủi ro khi credential bị lộ ra sao?"
+        knowledge: "Thời hạn SVID là bài toán cân bằng giữa cửa sổ rủi ro và tính sẵn sàng/tải ký phát: TTL ngắn (ví dụ 1 giờ cho X.509-SVID, vài phút cho JWT-SVID) giúp giới hạn thiệt hại nếu key/token bị lộ mà không cần CRL/OCSP nặng nề. Tuy nhiên TTL quá ngắn làm tăng tần suất gọi Server ký trên cụm lớn và giảm khoảng đệm chịu lỗi khi SPIRE Server bảo trì hoặc mất kết nối tạm thời; cần giữ TTL tối thiểu lớn hơn nhiều lần thời gian phục hồi sự cố cấp phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý SVID hết hạn khi workload không nhận được update do agent hoặc Workload API gặp sự cố như thế nào?"
+        knowledge: "Khi agent hoặc Workload API gián đoạn kéo dài vượt qua thời hạn SVID, các phiên mTLS mới sẽ thất bại xác minh chứng chỉ hết hạn. Workload phải giám sát thời điểm `notAfter` của SVID đang giữ để phát cảnh báo sớm trước khi hết hạn (khi agent không đẩy bản mới ở mốc ~50% TTL), tách biệt readiness/health check hợp lý để tránh nhận traffic lỗi, và giữ kết nối retry tới Workload API nhằm tự phục hồi ngay khi agent hoạt động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thu hồi hoặc vô hiệu hóa danh tính workload khi phát hiện node bị xâm nhập hoặc registration entry bị cấu hình sai ra sao?"
+        knowledge: "Để ngăn cấp tiếp danh tính, phải lập tức xóa hoặc sửa registration entry sai cấu hình, hoặc thực hiện ban/evict node bị xâm nhập trên SPIRE Server để chấm dứt mọi SVID của agent và ngăn node attest lại. Vì SPIFFE mặc định ưu tiên SVID ngắn hạn thay cho CRL truyền thống, cần đồng thời cô lập mạng/chấm dứt tiến trình workload bị xâm nhập, cập nhật authorization policy ở các peer chặn SPIFFE ID đó, hoặc xoay CA/bundle khẩn cấp nếu mức độ nghiêm trọng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá giới hạn của việc thu hồi certificate ngắn hạn trong môi trường phân tán và xác định cách giảm thời gian tin cậy còn lại như thế nào?"
+        knowledge: "Chứng chỉ X.509-SVID ngắn hạn không dùng CRL/OCSP giúp hệ thống mở rộng tốt và tránh phụ thuộc điểm kiểm tra tập trung, nhưng nhược điểm là SVID đã phát hành vẫn được peer tin cậy cho tới hết `notAfter`. Để thu hẹp khoảng thời gian tin cậy còn lại, có thể rút ngắn `default_x509_svid_ttl` phù hợp, đẩy danh sách chặn SPIFFE ID qua hệ thống policy phân tán (service mesh/OPA), hoặc dùng cơ chế đóng kết nối hiện hữu và xoay CA khẩn cấp khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế quy trình thay CA gốc hoặc intermediate CA trong SPIRE mà không làm mất khả năng xác minh các workload đang chạy ra sao?"
+        knowledge: "SPIRE hỗ trợ xoay vòng CA tự động (`ca_ttl` so với `ca_subject`/upstream authority) theo nguyên tắc prepare-activate-retire: ở pha chuẩn bị, SPIRE Server tạo cặp khóa CA mới (hoặc nhận intermediate mới từ UpstreamAuthority) và bổ sung chứng chỉ công khai vào trust bundle phân phối xuống toàn bộ Agent/Workload và federated domain. Sau khoảng thời gian lan truyền đủ lớn, Server chuyển sang dùng CA mới để ký các X.509-SVID mới và chỉ gỡ chứng chỉ CA cũ khỏi bundle khi toàn bộ SVID cũ đã hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: Vận hành mTLS, Authorization Policy, Proxy và xác minh JWT-SVID
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách triển khai mTLS giữa hai workload dùng X.509-SVID và xác minh cả danh tính client lẫn server như thế nào?"
+        knowledge: "Cả workload client và server đều kết nối Workload API để nhận X.509-SVID cùng trust bundle cập nhật liên tục. Trong quá trình TLS handshake, server trình diện X.509-SVID và yêu cầu client gửi client certificate (`RequireAndVerifyClientCert`); mỗi bên xác minh chuỗi chứng chỉ của peer dựa trên trust bundle của trust domain tương ứng và kiểm tra SPIFFE ID trong URI SAN của peer khớp với authorizer mong đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt TLS server authentication thông thường với SPIFFE-based mutual authentication về danh tính được xác minh ra sao?"
+        knowledge: "TLS một chiều thông thường chỉ xác minh danh tính server dựa trên DNS hostname/SAN DNS và CA công cộng/nội bộ, không xác thực mật mã danh tính của client ở tầng TLS. SPIFFE-based mTLS xác thực hai chiều cả client lẫn server dựa trên URI SAN (`spiffe://...`) và trust bundle theo trust domain, tách biệt hoàn toàn khỏi hostname hay địa chỉ IP vốn thường xuyên thay đổi trong môi trường cloud-native."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định cách ánh xạ SPIFFE ID từ peer certificate vào authorization policy tại service nhận request như thế nào?"
+        knowledge: "Sau khi TLS handshake thành công, tầng mạng/middleware trích xuất duy nhất URI SAN SPIFFE ID đã được xác minh từ peer certificate và đưa vào ngữ cảnh request cho lớp authorization. Policy engine (như rule nội bộ, Envoy RBAC hoặc OPA) đối chiếu SPIFFE ID nguồn với tập hành động/endpoint được phép; cần bảo đảm chỉ đọc SPIFFE ID từ kết nối đã xác thực mTLS chứ không tin header HTTP dễ giả mạo từ client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế kiểm soát egress và ingress để workload chỉ thiết lập mTLS tới peer có SPIFFE ID được cho phép ra sao?"
+        knowledge: "Áp dụng kiểm soát đối xứng cả hai chiều: ở chiều ingress (server side), từ chối kết nối hoặc request nếu client SPIFFE ID không nằm trong danh sách cho phép; ở chiều egress (client side), cấu hình TLS peer verifier kiểm tra SPIFFE ID của server ngay trong bước bắt tay để ngăn workload gửi dữ liệu nhạy cảm tới nhầm một dịch vụ khác cũng nằm trong cùng trust domain (tránh rủi ro chuyển hướng DNS/IP giả mạo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý giao tiếp qua load balancer hoặc proxy khi cần giữ bằng chứng danh tính SPIFFE của workload đầu cuối như thế nào?"
+        knowledge: "Nếu dùng L4 TLS passthrough, kết nối mTLS đi thẳng từ client tới backend giúp giữ nguyên X.509-SVID đầu-cuối mà không làm gãy xác thực mật mã. Nếu bắt buộc đi qua L7 proxy chấm dứt TLS, không thể chuyển tiếp trực tiếp X.509-SVID của client nếu không thiết lập cơ chế tin cậy chặt chẽ: giải pháp phổ biến là để client đính kèm JWT-SVID có `aud` là dịch vụ đích cuối, hoặc để proxy được xác thực mTLS với backend rồi chuyển tiếp danh tính đã xác minh qua header tin cậy (như `X-Forwarded-Client-Cert`) chỉ trong phạm vi mạng nội bộ bị khóa chặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định khi nào TLS termination tại proxy làm thay đổi trust boundary và cách bảo vệ danh tính workload phía sau ra sao?"
+        knowledge: "Khi L7 proxy chấm dứt kết nối mTLS từ client, bằng chứng mật mã đầu-cuối dừng lại ở proxy và trust boundary dịch chuyển: backend phía sau buộc phải tin cậy proxy đã xác thực đúng client và không sửa đổi thông tin chuyển tiếp. Để bảo vệ danh tính phía sau, phải bắt buộc mTLS giữa proxy và backend (dùng SVID riêng của proxy), chỉ chấp nhận header danh tính chuyển tiếp khi peer TLS chính là SPIFFE ID của proxy tin cậy, hoặc dùng thêm JWT-SVID gắn chữ ký của client gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn mô tả cách dùng JWT-SVID cho giao tiếp không duy trì kết nối TLS dài hạn và xác minh chữ ký qua public key tương ứng như thế nào?"
+        knowledge: "Với giao tiếp qua proxy tầng 7, HTTP stateless hay hàng đợi bất đồng bộ không giữ mTLS đầu-cuối, workload gọi `FetchJWTSVID` lấy token ngắn hạn và gửi kèm thông điệp (ví dụ header `Authorization: Bearer`). Bên nhận lấy tập JWT trust bundle từ Workload API (`FetchJWTBundles`), tìm public JWK khớp `kid` và `alg` thuộc trust domain của `sub` (hoặc issuer) để xác minh chữ ký JWS cục bộ mà không cần gọi lại SPIRE Server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế kiểm tra audience, issuer, thời hạn và SPIFFE ID khi một API nhận JWT-SVID như thế nào?"
+        knowledge: "API nhận JWT-SVID phải kiểm tra đầy đủ: thuật toán ký thuộc allowlist an toàn (loại bỏ `none`), chữ ký hợp lệ theo public JWK đúng `kid` trong JWT bundle của trust domain tương ứng, `exp` (và `nbf`/`iat` có tính clock skew nhỏ) còn hiệu lực, `aud` chứa đúng định danh của chính API đó, và `sub` là SPIFFE ID hợp lệ thuộc danh sách được authorization policy cho phép thực hiện thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn bảo vệ private key của SVID và đánh giá ranh giới giữa key do agent quản lý với key được workload nhận qua Workload API ra sao?"
+        knowledge: "Private key của bản thân SPIRE Agent được giữ trong KeyManager của Agent (bộ nhớ hoặc TPM/HSM trên node) và không bao giờ lộ cho workload. Đối với X.509-SVID của workload, SPIRE Agent tạo cặp khóa và truyền private key qua Unix domain socket cục bộ vào thẳng RAM của tiến trình workload đã được attest; workload phải giữ khóa này hoàn toàn trong bộ nhớ (không ghi ra đĩa, không dump log/core dump) và dựa vào TTL ngắn cùng xoay vòng liên tục để giảm thiểu rủi ro nếu tiến trình bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: Triển khai thực tế, High Availability, Upstream CA và Giám sát
+    questions:
+      - index: 0
+        question: "Bạn triển khai SPIRE trong Kubernetes và lựa chọn cách attestation node cùng workload dựa trên cluster identity, namespace và service account như thế nào?"
+        knowledge: "Trong Kubernetes, SPIRE Agent chạy dạng DaemonSet trên mỗi node, dùng `k8s_psat` (Projected Service Account Token) làm NodeAttestor để chứng minh node thuộc cluster hợp lệ và dùng `k8s` WorkloadAttestor truy vấn kubelet (hoặc container runtime) đối chiếu pod UID qua cgroup. Workload được cấp socket thông qua CSI driver (`spiffe-csi-driver`) và sử dụng registration entry (thường quản lý tự động bởi SPIRE Controller Manager) dựa trên `k8s:ns` và `k8s:sa`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn vận hành SPIRE trên nhiều cluster hoặc nhiều cloud account mà vẫn giữ được ranh giới trust domain và quyền quản trị như thế nào?"
+        knowledge: "Có hai mô hình kiến trúc chính tùy yêu cầu cô lập: mô hình đa trust domain (mỗi cluster/account một trust domain riêng kết nối chọn lọc qua SPIFFE Federation để giới hạn blast radius và tách quyền quản trị) hoặc mô hình nested SPIRE / chung trust domain (một root SPIRE Server hoặc Upstream CA chung cấp quyền cho các downstream SPIRE Server tại từng cluster/account). Dù chọn mô hình nào, phải tách rõ node attestation theo từng cloud/cluster và kiểm soát chặt quyền quản lý registration entry ở từng miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế high availability cho SPIRE Server, datastore và agent để việc cấp mới danh tính không trở thành điểm lỗi đơn như thế nào?"
+        knowledge: "Để đạt HA, triển khai nhiều bản sao SPIRE Server (stateless đối với xử lý API) sau load balancer L4/TLS passthrough cùng dùng chung một datastore ngoài có HA (như PostgreSQL/MySQL cluster với TLS và backup tự động) thay cho SQLite cục bộ. Các SPIRE Server chia sẻ cùng trust bundle và cấu hình UpstreamAuthority nhất quán, kết hợp với cơ chế cache cục bộ trên SPIRE Agent để chịu đựng sự cố mất kết nối ngắn hạn mà không làm gián đoạn workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá ảnh hưởng khi datastore SPIRE mất dữ liệu hoặc được restore từ backup cũ đối với registration entry và trust material ra sao?"
+        knowledge: "Datastore lưu trữ toàn bộ registration entry, danh sách node đã attest, các join token và bản ghi trust bundle. Nếu mất datastore mà không khôi phục đầy đủ, agent không attest lại hoặc workload không khớp entry mới sẽ mất khả năng xin/xoay SVID; nếu restore từ backup cũ (stale backup), các entry mới tạo sau thời điểm backup bị mất, entry lẽ ra đã xóa/thu hồi có thể hồi sinh gây lỗ hổng quyền, và có nguy cơ lệch trạng thái bundle/CA đã xoay vòng gần đây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý upstream CA integration để SPIRE phát hành SVID từ một CA tin cậy mà không làm lộ signing key ra sao?"
+        knowledge: "Sử dụng plugin `UpstreamAuthority` (như HashiCorp Vault, AWS PCA, cert-manager hoặc nested SPIRE) để SPIRE Server chỉ gửi CSR xin cấp intermediate signing CA ngắn hạn thay vì lưu giữ root CA private key trực tiếp trên node chạy SPIRE Server. Kết hợp dùng `KeyManager` hỗ trợ KMS/HSM cho khóa ký intermediate của SPIRE Server, bảo đảm root key luôn nằm cô lập trong hạ tầng PKI cấp cao và tự động xoay vòng intermediate theo chu kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tách quyền quản trị SPIRE Server, registration API và hạ tầng CA để giảm nguy cơ một người có thể tự cấp danh tính đặc quyền như thế nào?"
+        knowledge: "Áp dụng phân tách nhiệm vụ (separation of duties): hạ tầng root/upstream CA do đội PKI/Security quản lý tách khỏi quyền vận hành cụm SPIRE Server; quyền gọi Registration API (tạo/sửa entry) chỉ cấp cho quy trình tự động hóa CI/CD hoặc controller đã kiểm duyệt qua cơ chế admin SPIFFE ID/Unix socket nội bộ có phân quyền. Đồng thời giới hạn quyền truy cập SSH/exec vào node chạy SPIRE Server và datastore để tránh chỉnh sửa trực tiếp bỏ qua quy trình phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát thay đổi registration entry bằng review, policy-as-code và audit để ngăn mở rộng trust ngoài ý muốn ra sao?"
+        knowledge: "Quản lý toàn bộ registration entry dưới dạng mã (declarative manifests / CRDs trong Git) đi qua quy trình Pull Request có peer review bắt buộc và kiểm tra tự động bằng policy-as-code (như OPA/Conftest). Các rule kiểm tra phải chặn wildcard quá rộng, cấm selector thiếu tin cậy (như chỉ dùng pod label tự do), kiểm soát chặt cờ `admin`/`downstream`/`federates_with`, và đối chiếu trạng thái thực tế trên SPIRE Server để phát hiện sai lệch (drift)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giám sát tỷ lệ cấp SVID, lỗi attestation, thời gian cấp phát, số lần rotation và tình trạng Workload API như thế nào?"
+        knowledge: "Cấu hình xuất metrics từ cả SPIRE Server và SPIRE Agent (Prometheus/OpenTelemetry) kết hợp health check endpoint (`/live`, `/ready`). Các chỉ số trọng tâm gồm tỷ lệ thành công/thất bại của node attestation và workload attestation, độ trễ RPC ký SVID, tần suất rotation thành công, số kết nối stream Workload API đang mở, thời gian còn lại tới hạn CA/SVID trong cache, và cảnh báo sớm khi lỗi gia tăng đột biến hoặc SVID sắp hết hạn mà chưa xoay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phát hiện workload đột ngột yêu cầu SPIFFE ID mới hoặc xuất hiện selector không khớp baseline vận hành ra sao?"
+        knowledge: "Theo dõi log và metrics bất thường ở cả Agent và Server: lượng lỗi `PermissionDenied`/`NotFound` tăng vọt tại Workload API (dấu hiệu tiến trình lạ dò tìm SVID hoặc thiếu entry), sự kiện attest node mới từ nguồn IP/account ngoài baseline, hoặc thay đổi danh sách entry/selector không khớp với kho GitOps chuẩn. Kết hợp hệ thống SIEM cảnh báo theo thời gian thực khi có yêu cầu cấp SPIFFE ID đặc quyền hoặc danh tính mới xuất hiện ngoài giờ triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế audit trail để truy vết ai thay đổi registration entry, trust bundle, node join policy và quyền quản trị như thế nào?"
+        knowledge: "Bật structured audit logging trên SPIRE Server cho toàn bộ thao tác quản trị (Entry API, Bundle API, Agent/Node API, Debug API) ghi rõ danh tính người/admin caller (admin SPIFFE ID hoặc local UID), timestamp, hành động (tạo/sửa/xóa/ban), giá trị trước-sau của entry/bundle và kết quả thực thi. Đẩy log tức thời ra hệ thống lưu trữ bất biến (append-only SIEM) bên ngoài node SPIRE Server để kẻ tấn công chiếm quyền server cũng không xóa được dấu vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: Chẩn đoán sự cố, Kiểm thử, Threat Model và Ứng phó xâm nhập
+    questions:
+      - index: 0
+        question: "Bạn điều tra lỗi mTLS khi hai workload đều có SVID hợp lệ nhưng không tin cậy bundle hoặc không khớp SPIFFE ID ra sao?"
+        knowledge: "Quy trình điều tra tách làm hai hướng: xác minh chuỗi tin cậy và kiểm tra khớp danh tính. Đầu tiên kiểm tra hai workload có nhận đúng trust bundle của trust domain đối tác chưa (đặc biệt khi dùng federation xem `federates_with` đã gắn vào entry và bundle endpoint có đồng bộ thành công không) và đối chiếu chuỗi CA trên SVID với chứng chỉ trong bundle; tiếp theo kiểm tra URI SAN SPIFFE ID thực tế trên chứng chỉ peer với quy tắc authorizer/policy ở cả chiều ingress lẫn egress để tìm sai khác đường dẫn hoặc trust domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chẩn đoán lỗi workload không nhận được SVID bằng cách phân biệt node attestation, workload attestation, registration mismatch và Workload API connectivity như thế nào?"
+        knowledge: "Chẩn đoán theo chuỗi phụ thuộc từ hạ tầng lên ứng dụng: (1) Kiểm tra Workload API connectivity (biến `SPIFFE_ENDPOINT_SOCKET`, quyền truy cập/mount Unix socket từ container tới Agent); (2) Kiểm tra trạng thái node attestation trên Server/Agent xem agent đã được attest và chưa bị ban/hết hạn; (3) Kiểm tra log WorkloadAttestor trên Agent xem thu được đúng tập selector mong đợi từ kernel/kubelet chưa; (4) Đối chiếu các selector thu được và `parent_id` của node với registration entry trên Server để phát hiện thiếu hoặc sai lệch selector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý sự cố clock skew làm SVID bị coi là chưa có hiệu lực hoặc đã hết hạn trên một số node như thế nào?"
+        knowledge: "Do X.509-SVID và JWT-SVID đều dựa vào dấu thời gian `notBefore`/`notAfter` (`iat`/`exp`), đồng hồ lệch giữa SPIRE Server, node chạy SPIRE Agent và workload nhận sẽ khiến chứng chỉ vừa cấp bị từ chối vì 'chưa có hiệu lực' hoặc 'đã hết hạn'. Khắc phục bằng cách đồng bộ thời gian NTP/Chrony chặt chẽ trên mọi node và server, đặt cảnh báo drift đồng hồ, kết hợp kiểm tra cấu hình dung sai clock skew hợp lý (ví dụ SPIRE tự động lùi `notBefore` nhẹ khi phát hành X.509-SVID và cấu hình leeway nhỏ khi xác minh JWT-SVID)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử federation và bundle rotation để chứng minh workload cũ, mới và workload giữa hai trust domain vẫn xác minh đúng như thế nào?"
+        knowledge: "Thiết kế kịch bản kiểm thử trong môi trường staging với TTL ngắn để ép diễn ra đầy đủ các pha: kiểm tra trước khi xoay (hai miền xác minh qua federation thành công), pha prepare sau khi thêm CA mới vào bundle (kiểm chứng workload giữ bundle mới xác minh được cả SVID ký bởi CA cũ lẫn CA mới), pha switch ký bằng CA mới (kiểm chứng workload chưa kịp cập nhật SVID hoặc peer dùng bundle mới không bị đứt mTLS), và pha retire gỡ CA cũ sau khi SVID cũ hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng threat model cho SPIFFE/SPIRE gồm compromise node, agent, server, upstream CA, workload và federation endpoint như thế nào?"
+        knowledge: "Phân tích mối đe dọa theo từng thành phần và ranh giới tin cậy: nếu một workload bị xâm nhập, kẻ tấn công chỉ dùng được SVID của tiến trình đó trong phạm vi TTL; nếu node/SPIRE Agent bị chiếm quyền root, kẻ tấn công có thể giả mạo workload attestation để xin mọi SVID gán cho node đó (giảm thiểu bằng tách node pool và `parent_id`); nếu SPIRE Server hoặc Upstream CA bị chiếm, toàn bộ trust domain bị đe dọa (giảm thiểu bằng HSM/KMS, tách quyền quản trị và giới hạn trust domain); nếu federation endpoint bị giả mạo, có nguy cơ đầu độc trust bundle ngoại miền (giảm thiểu bằng xác thực endpoint và policy hạn chế federated ID)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế quy trình ứng phó khi private key hoặc SVID bị lộ để cô lập workload, xoay credential, cập nhật trust bundle và bảo toàn bằng chứng ra sao?"
+        knowledge: "Quy trình ứng phó gồm các bước: (1) Cô lập ngay workload hoặc node nghi bị xâm nhập ở tầng mạng/orchestrator, xóa registration entry hoặc ban/evict node trên SPIRE Server để chặn cấp mới; (2) Thu thập và bảo toàn bằng chứng (snapshot bộ nhớ/disk, audit log SPIRE, lưu lượng mạng) trước khi hủy instance; (3) Nếu private key của Agent/Server/CA bị lộ, tiến hành xoay khóa khẩn cấp, phát hành trust bundle mới loại bỏ CA bị xâm phạm và khởi động lại/ép cấp mới toàn bộ SVID bị ảnh hưởng; (4) Rà soát audit log tìm các truy cập bất thường dùng danh tính bị lộ trong thời gian cửa sổ TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định các chỉ số và bằng chứng cần có để đánh giá SPIFFE/SPIRE đang cấp danh tính đúng workload, đúng thời hạn và đúng trust boundary như thế nào?"
+        knowledge: "Đánh giá bằng bộ bằng chứng định lượng từ vận hành và kiểm toán: audit log chứng minh 100% node tham gia qua attestation mạnh (không còn join token tĩnh), báo cáo rà soát registration entry bảo đảm không có selector yếu hay quyền wildcard trái policy, telemetry cho thấy độ tuổi trung bình SVID và chu kỳ rotation nằm đúng ngưỡng TTL thiết kế (ví dụ xoay quanh 50% TTL), cấu hình trust domain/federation khớp ranh giới cô lập đã phê duyệt, cùng tỷ lệ 0 kết nối thành công khi kiểm thử chéo biên trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []

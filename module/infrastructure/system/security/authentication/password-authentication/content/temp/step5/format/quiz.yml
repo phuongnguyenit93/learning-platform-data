@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Chính sách mật khẩu và kiểm tra danh sách lộ"
+    questions:
+      - index: 0
+        question: "Chính sách mật khẩu hiện đại nên ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc đổi định kỳ dù không có dấu hiệu bị lộ"
+            explanation: "Đổi mật khẩu định kỳ không có dấu hiệu xâm phạm thường khiến người dùng đặt mật khẩu yếu hoặc tăng dần theo quy luật dễ đoán."
+          - id: B
+            answer: "Mật khẩu dài, riêng biệt và dễ dùng với password manager"
+            explanation: "Mật khẩu có độ dài lớn (entropy cao), không dùng lại giữa các dịch vụ và tương thích với trình quản lý mật khẩu giúp chống brute-force và credential stuffing hiệu quả hơn."
+          - id: C
+            answer: "Bắt buộc một mẫu ký tự cố định cho mọi tài khoản"
+            explanation: "Ép buộc một mẫu ký tự cố định làm giảm không gian tìm kiếm và tạo ra cấu trúc dễ dự đoán cho công cụ dò đoán mật khẩu."
+          - id: D
+            answer: "Giới hạn mật khẩu ở độ dài ngắn để dễ hỗ trợ"
+            explanation: "Giới hạn mật khẩu ngắn thu hẹp không gian tổ hợp, giúp kẻ tấn công bẻ khóa nhanh hơn nhiều."
+        correctAnswerId: B
+      - index: 1
+        question: "Vì sao nên cho phép người dùng đặt passphrase dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Passphrase tự động thay thế được MFA cho mọi rủi ro"
+            explanation: "Dù mật khẩu dài khó đoán hơn, nó vẫn không bảo vệ được trước phishing, keylogger hoặc lộ phiên như xác thực đa yếu tố (MFA)."
+          - id: B
+            answer: "Passphrase luôn chống được phishing khi đăng nhập"
+            explanation: "Passphrase vẫn là bí mật người dùng nhập vào biểu mẫu, nên vẫn có thể bị đánh cắp nếu người dùng nhập nhầm vào trang giả mạo."
+          - id: C
+            answer: "Passphrase không cần được băm trước khi lưu trữ"
+            explanation: "Mọi mật khẩu dù dài hay ngắn đều bắt buộc phải được băm bằng thuật toán băm mật khẩu chậm kèm salt trước khi lưu."
+          - id: D
+            answer: "Chuỗi dài dễ nhớ và làm tăng không gian tìm kiếm"
+            explanation: "Passphrase gồm nhiều từ ghép lại giúp người dùng dễ ghi nhớ hơn mật khẩu ngẫu nhiên ngắn mà vẫn tạo ra độ dài lớn, tăng mạnh chi phí dò đoán."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi thiết kế quy tắc thành phần mật khẩu, cách nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép nhiều kiểu mật khẩu dài và kiểm tra mật khẩu phổ biến"
+            explanation: "Khuyến khích độ dài đủ lớn, không áp đặt quy tắc thành phần cứng nhắc và đối chiếu với danh sách mật khẩu phổ biến/đã bị lộ giúp mật khẩu vừa mạnh vừa dễ sử dụng."
+          - id: B
+            answer: "Bắt buộc đổi một chữ hoa thành số theo mẫu cố định"
+            explanation: "Các quy tắc biến đổi cố định như chữ hoa ở đầu hay số ở cuối rất phổ biến trong từ điển tấn công và làm giảm tính ngẫu nhiên thực sự."
+          - id: C
+            answer: "Từ chối mọi mật khẩu có khoảng trắng hoặc dấu câu"
+            explanation: "Chặn khoảng trắng và dấu câu cản trở người dùng đặt passphrase dài hoặc sử dụng ký tự đặc biệt do password manager tạo ra."
+          - id: D
+            answer: "Bắt buộc mọi mật khẩu có đúng một ký tự đặc biệt ở cuối"
+            explanation: "Ép đặt ký tự đặc biệt ở vị trí cố định làm người dùng đặt theo thói quen dễ đoán (như thêm dấu chấm than ở cuối), không tăng nhiều độ an toàn."
+        correctAnswerId: A
+      - index: 3
+        question: "Hệ thống giới hạn độ dài mật khẩu tối đa nên tránh lỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối mật khẩu dài trước khi kiểm tra chính sách"
+            explanation: "Nếu hệ thống có giới hạn tối đa rõ ràng (nhằm tránh DoS khi băm chuỗi quá lớn), việc kiểm tra độ dài và từ chối minh bạch tốt hơn nhiều so với chấp nhận rồi cắt bớt âm thầm."
+          - id: B
+            answer: "Giới hạn kích thước request để bảo vệ tài nguyên máy chủ"
+            explanation: "Giới hạn kích thước payload và độ dài hợp lý (ví dụ vài trăm byte) là biện pháp cần thiết để tránh lạm dụng CPU/bộ nhớ khi xác thực."
+          - id: C
+            answer: "Cắt cụt âm thầm khiến hai chuỗi khác nhau thành một"
+            explanation: "Cắt cụt mật khẩu âm thầm làm phần ký tự dư bị bỏ qua, khiến nhiều mật khẩu khác nhau có phần đầu giống nhau đều xác thực thành công và gây nhầm lẫn cho người dùng."
+          - id: D
+            answer: "Thông báo rõ giới hạn và xử lý nhất quán theo byte"
+            explanation: "Thông báo minh bạch giới hạn tối đa và kiểm tra nhất quán theo số byte là cách xử lý đúng đắn, không phải lỗi cần tránh."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi hỗ trợ Unicode trong mật khẩu, hệ thống cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ mọi ký tự ngoài bảng ASCII trước khi băm"
+            explanation: "Loại bỏ âm thầm các ký tự Unicode làm giảm entropy mật khẩu và có thể biến hai mật khẩu khác nhau thành giống hệt nhau."
+          - id: B
+            answer: "Chuyển toàn bộ mật khẩu thành chữ thường trước khi lưu"
+            explanation: "Chuyển sang chữ thường làm mất thông tin phân biệt hoa/thường, thu hẹp không gian mật khẩu và giảm độ an toàn."
+          - id: C
+            answer: "Chuẩn hóa nhất quán khi tạo và xác minh mật khẩu"
+            explanation: "Cùng một ký tự có dấu trong Unicode có thể được biểu diễn bằng nhiều chuỗi mã khác nhau (NFC/NFD), nên chuẩn hóa nhất quán (như NFC hoặc NFKC tùy chính sách) ở cả lúc tạo và lúc đăng nhập giúp tránh lỗi xác minh."
+          - id: D
+            answer: "Chuẩn hóa riêng lúc đăng nhập để tương thích trình duyệt"
+            explanation: "Chỉ chuẩn hóa lúc đăng nhập mà không chuẩn hóa lúc tạo mật khẩu khiến chuỗi byte đầu vào hàm băm khác nhau và làm người dùng không đăng nhập được."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao biểu mẫu đăng nhập nên cho phép dán mật khẩu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động xác minh danh tính của người dùng bằng clipboard"
+            explanation: "Thao tác dán từ clipboard chỉ đưa văn bản vào ô nhập liệu, không có chức năng xác minh danh tính."
+          - id: B
+            answer: "Ngăn người dùng sao chép mật khẩu sang thiết bị khác"
+            explanation: "Cho phép dán trên biểu mẫu không ngăn cản việc sao chép mật khẩu giữa các thiết bị."
+          - id: C
+            answer: "Bảo đảm mật khẩu không thể bị lấy qua malware"
+            explanation: "Cho phép dán giúp giảm nhu cầu gõ phím thủ công nhưng không bảo đảm chống được mọi loại mã độc trên máy trạm."
+          - id: D
+            answer: "Hỗ trợ password manager và giảm lỗi nhập thủ công"
+            explanation: "Chặn thao tác dán khiến người dùng không thể dùng mật khẩu ngẫu nhiên dài từ password manager và buộc họ quay lại mật khẩu ngắn, dễ nhớ nhưng kém an toàn."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi nào nên yêu cầu người dùng đổi mật khẩu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi có bằng chứng hoặc nghi ngờ mật khẩu bị xâm phạm"
+            explanation: "Chính sách hiện đại chỉ buộc đổi mật khẩu khi phát hiện dấu hiệu rò rỉ, lộ dữ liệu hoặc xâm nhập tài khoản để tránh gây mệt mỏi khiến người dùng đặt mật khẩu yếu."
+          - id: B
+            answer: "Mỗi lần người dùng đăng nhập từ một mạng mới"
+            explanation: "Người dùng thường xuyên đổi mạng (di động, Wi-Fi công cộng, VPN); bắt đổi mật khẩu mỗi lần đổi mạng gây gián đoạn nghiêm trọng mà không phù hợp."
+          - id: C
+            answer: "Sau mỗi lần cập nhật giao diện trang đăng nhập"
+            explanation: "Thay đổi giao diện không làm lộ hay suy yếu thông tin xác thực đang lưu."
+          - id: D
+            answer: "Theo lịch cố định ngắn dù chưa có dấu hiệu rủi ro"
+            explanation: "Buộc đổi mật khẩu định kỳ không cần thiết thường dẫn đến hiện tượng người dùng thêm số tuần tự vào mật khẩu cũ."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi người dùng tạo hoặc đổi mật khẩu, hệ thống nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mật khẩu có trùng tên thiết bị mà người dùng đang dùng"
+            explanation: "Tên thiết bị không phải chuẩn kiểm tra mật khẩu phổ biến và thường không có thông tin đáng tin cậy từ trình duyệt."
+          - id: B
+            answer: "Mật khẩu có chứa đúng tên miền của dịch vụ hay không"
+            explanation: "Không nên bắt mật khẩu chứa tên miền dịch vụ; ngược lại, mật khẩu chứa tên dịch vụ hoặc tên tài khoản thường dễ bị đoán."
+          - id: C
+            answer: "Mật khẩu có trong danh sách phổ biến hoặc đã bị lộ"
+            explanation: "Đối chiếu với danh sách mật khẩu phổ biến, từ điển yếu và các tập dữ liệu mật khẩu từng bị rò rỉ giúp chặn sớm những mật khẩu chắc chắn bị thử đầu tiên trong các cuộc tấn công."
+          - id: D
+            answer: "Mật khẩu có độ dài bằng mật khẩu của tài khoản trước"
+            explanation: "Độ dài của một tài khoản khác không liên quan đến độ mạnh mật khẩu của người dùng hiện tại."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Bảo vệ luồng đăng nhập và chống dò đoán"
+    questions:
+      - index: 0
+        question: "Credential stuffing là kiểu tấn công nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thử cặp thông tin đăng nhập bị lộ từ dịch vụ khác"
+            explanation: "Credential stuffing khai thác thói quen dùng lại mật khẩu bằng cách tự động thử hàng loạt cặp username/email và password thu được từ các vụ rò rỉ của dịch vụ khác."
+          - id: B
+            answer: "Thử một mật khẩu phổ biến trên nhiều tài khoản"
+            explanation: "Thử một hoặc vài mật khẩu phổ biến trên nhiều tài khoản là kỹ thuật password spraying, khác với việc thử cặp credential bị rò rỉ."
+          - id: C
+            answer: "Thử mọi tổ hợp ký tự cho một tài khoản duy nhất"
+            explanation: "Thử mọi tổ hợp ký tự cho một tài khoản cụ thể là tấn công brute-force nhắm mục tiêu đơn lẻ."
+          - id: D
+            answer: "Gửi yêu cầu reset liên tục để làm đầy hộp thư người dùng"
+            explanation: "Gửi yêu cầu đặt lại mật khẩu liên tục thuộc nhóm lạm dụng tính năng reset/email bombing chứ không phải credential stuffing."
+        correctAnswerId: A
+      - index: 1
+        question: "Password spraying thường có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh cắp hash từ cơ sở dữ liệu rồi dò ngoại tuyến"
+            explanation: "Dò ngoại tuyến trên hash đánh cắp là offline password cracking, không phải password spraying qua giao diện đăng nhập."
+          - id: B
+            answer: "Thử một vài mật khẩu phổ biến trên nhiều tài khoản"
+            explanation: "Password spraying dàn trải vài mật khẩu hay gặp trên số lượng lớn tài khoản để mỗi tài khoản chỉ bị thử rất ít lần, nhằm né ngưỡng khóa tài khoản."
+          - id: C
+            answer: "Thử hàng triệu mật khẩu khác nhau trên một tài khoản"
+            explanation: "Thử hàng triệu mật khẩu trên một tài khoản là brute-force/dictionary attack truyền thống và rất dễ bị chặn bởi giới hạn theo tài khoản."
+          - id: D
+            answer: "Dùng token reset để đăng nhập thay mật khẩu"
+            explanation: "Token reset dùng trong luồng khôi phục tài khoản, không phải cơ chế của password spraying."
+        correctAnswerId: B
+      - index: 2
+        question: "Rate limiting đăng nhập nên kết hợp tín hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên người dùng để tránh ảnh hưởng tới thiết bị dùng chung"
+            explanation: "Nếu chỉ giới hạn theo tên người dùng, kẻ tấn công vẫn có thể thực hiện password spraying trên hàng nghìn tài khoản khác nhau từ cùng một nguồn mà không chạm ngưỡng."
+          - id: B
+            answer: "Tổng số lần đăng nhập thành công ghi nhận trong ngày"
+            explanation: "Số lần đăng nhập thành công trong ngày phản ánh lưu lượng hợp lệ, không phát hiện được nỗ lực dò đoán thất bại."
+          - id: C
+            answer: "Tài khoản, nguồn truy cập và hành vi theo thời gian"
+            explanation: "Kết hợp giới hạn theo tài khoản đích, địa chỉ IP/subnet, dấu hiệu thiết bị và tốc độ biến thiên theo thời gian giúp phát hiện cả brute-force tập trung lẫn tấn công phân tán hoặc spraying."
+          - id: D
+            answer: "Địa chỉ IP đơn lẻ để chặn mọi truy cập từ cùng mạng"
+            explanation: "Chỉ chặn theo IP dễ bị vượt qua bằng proxy/botnet và có thể chặn nhầm nhiều người dùng hợp lệ sau cùng một cổng NAT."
+        correctAnswerId: C
+      - index: 3
+        question: "Vì sao khóa tài khoản cứng sau vài lần nhập sai có thể nguy hiểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kẻ tấn công có thể cố tình khóa tài khoản của nạn nhân"
+            explanation: "Chỉ cần biết tên đăng nhập của nạn nhân, kẻ tấn công có thể gửi vài lần đăng nhập sai để kích hoạt khóa tài khoản, gây từ chối dịch vụ (account lockout DoS)."
+          - id: B
+            answer: "Cơ chế khóa cứng khiến mọi mật khẩu bị lộ vô hiệu ngay"
+            explanation: "Khóa tạm hoặc khóa cứng chỉ chặn luồng đăng nhập trong lúc tài khoản bị khóa chứ không làm mật khẩu bị lộ mất hiệu lực về lâu dài nếu tài khoản được mở lại."
+          - id: C
+            answer: "Khóa cứng tự chứng minh người đang đăng nhập là chủ tài khoản"
+            explanation: "Ngược lại, việc chạm ngưỡng khóa chứng tỏ có nhiều lần thử sai liên tiếp, không chứng minh được danh tính chủ tài khoản."
+          - id: D
+            answer: "Cơ chế này ngăn được mọi hình thức password spraying"
+            explanation: "Password spraying chỉ thử 1-2 lần trên mỗi tài khoản trong một khoảng thời gian dài nên thường không chạm ngưỡng khóa cứng."
+        correctAnswerId: A
+      - index: 4
+        question: "Để giảm account enumeration ở màn hình đăng nhập, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hiển thị riêng lỗi không tồn tại và lỗi sai mật khẩu"
+            explanation: "Thông báo lỗi tách biệt giúp kẻ tấn công xác định chính xác tài khoản nào tồn tại để nhắm mục tiêu."
+          - id: B
+            answer: "Chỉ ẩn tên tài khoản trong thông báo lỗi nhưng giữ mã trạng thái khác"
+            explanation: "Kẻ tấn công có thể kiểm tra trực tiếp HTTP status code hoặc mã lỗi JSON để phân biệt tài khoản tồn tại hay không."
+          - id: C
+            answer: "Trả thông báo thành công trước khi kiểm tra thông tin đăng nhập"
+            explanation: "Trả thông báo thành công trước khi kiểm tra sẽ làm hỏng luồng xác thực và tạo lỗ hổng logic nghiêm trọng."
+          - id: D
+            answer: "Dùng phản hồi và thời gian xử lý tương tự cho các lỗi"
+            explanation: "Giữ thông báo lỗi chung (ví dụ sai tên đăng nhập hoặc mật khẩu), mã phản hồi đồng nhất và thực hiện phép băm giả khi tài khoản không tồn tại giúp ngăn rò rỉ thông tin qua nội dung lẫn thời gian phản hồi."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Băm mật khẩu, salt, pepper và xác minh an toàn"
+    questions:
+      - index: 0
+        question: "Thuật toán nào phù hợp để băm mật khẩu mới trong hệ thống hiện đại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa AES bằng một khóa dùng chung cho mọi người dùng"
+            explanation: "AES là thuật toán mã hóa hai chiều có thể giải mã ngược về mật khẩu gốc nếu khóa bị lộ, không phù hợp để lưu trữ mật khẩu."
+          - id: B
+            answer: "SHA-256 đơn vòng vì chạy nhanh và phổ biến rộng rãi"
+            explanation: "SHA-256 được thiết kế để chạy rất nhanh, giúp kẻ tấn công thử hàng tỷ mật khẩu mỗi giây bằng GPU hoặc ASIC."
+          - id: C
+            answer: "MD5 nhiều vòng vì tạo ra chuỗi hash có độ dài cố định"
+            explanation: "MD5 đã lỗi thời, tốc độ băm quá nhanh và không có cơ chế tốn bộ nhớ kháng phần cứng chuyên dụng."
+          - id: D
+            answer: "Argon2id với tham số được điều chỉnh theo môi trường"
+            explanation: "Argon2id là thuật toán băm mật khẩu hiện đại có tính kháng GPU/ASIC nhờ kiểm soát đồng thời bộ nhớ, số vòng lặp và mức song song, nên được ưu tiên cho hệ thống mới."
+        correctAnswerId: D
+      - index: 1
+        question: "Salt trong password hashing nên được tạo và sử dụng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Salt được giữ bí mật như khóa mã hóa chính của hệ thống"
+            explanation: "Salt không cần giữ bí mật mà mục đích chính là làm cho mỗi mật khẩu có đầu vào duy nhất, ngăn dùng bảng tra cứu sẵn (rainbow table) và ngăn phát hiện mật khẩu trùng nhau."
+          - id: B
+            answer: "Salt ngẫu nhiên riêng cho mỗi mật khẩu và lưu cùng hash"
+            explanation: "Mỗi mật khẩu phải có một salt ngẫu nhiên mật mã riêng đủ dài và được lưu cùng chuỗi hash (thường tích hợp trong định dạng chuẩn của hash) để tái sử dụng khi xác minh."
+          - id: C
+            answer: "Salt được tạo từ username để có thể tái tạo khi xác minh"
+            explanation: "Dùng username làm salt khiến người dùng có cùng username trên các hệ thống khác nhau có cùng salt và dễ bị tính toán trước, ngoài ra sẽ gãy nếu đổi username."
+          - id: D
+            answer: "Một salt cố định cho toàn bộ tài khoản để đơn giản vận hành"
+            explanation: "Salt cố định toàn cục không ngăn được việc attacker bẻ khóa song song nhiều tài khoản hoặc dùng bảng hash dựng sẵn cho salt đó."
+        correctAnswerId: B
+      - index: 2
+        question: "Pepper khác salt ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pepper là giá trị công khai riêng cho mỗi mật khẩu"
+            explanation: "Giá trị công khai riêng cho từng mật khẩu chính là salt; pepper là bí mật dùng chung hoặc theo khóa được giữ kín."
+          - id: B
+            answer: "Pepper là bí mật bổ sung được lưu tách khỏi cơ sở dữ liệu hash"
+            explanation: "Khác với salt lưu cạnh hash trong DB, pepper là một bí mật lưu ở tầng ứng dụng/secret manager/HSM tách biệt với DB, giúp kẻ chỉ đánh cắp được DB không thể dò hash ngoại tuyến."
+          - id: C
+            answer: "Pepper thay thế hoàn toàn thuật toán password hashing"
+            explanation: "Pepper chỉ bổ sung thêm lớp bí mật, vẫn phải dùng cùng thuật toán password hashing chậm và salt riêng."
+          - id: D
+            answer: "Pepper phải được lưu cùng trường hash để thuận tiện truy vấn"
+            explanation: "Nếu lưu pepper cùng trường hash trong DB thì khi DB bị lộ, pepper cũng lộ theo và mất tác dụng bảo vệ tách biệt."
+        correctAnswerId: B
+      - index: 3
+        question: "Cách chọn tham số chi phí cho password hashing nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Benchmark trên hạ tầng thực và cân bằng bảo mật với tải"
+            explanation: "Cần đo thử trực tiếp trên phần cứng vận hành thực tế để chọn cấu hình bộ nhớ/thời gian đủ chậm với kẻ tấn công nhưng vẫn đáp ứng được lưu lượng đăng nhập đồng thời."
+          - id: B
+            answer: "Chọn giá trị cao nhất có thể mà không cần đo đồng thời"
+            explanation: "Đặt chi phí quá cao mà không tính tới tải đồng thời có thể khiến máy chủ cạn kiệt CPU/RAM và tự gây sập dịch vụ khi nhiều người đăng nhập cùng lúc."
+          - id: C
+            answer: "Dùng tham số mặc định mãi mãi để tránh thay đổi hành vi"
+            explanation: "Phần cứng tấn công ngày càng mạnh hơn theo thời gian nên tham số mặc định cũ sẽ dần trở nên yếu và cần được rà soát nâng cấp định kỳ."
+          - id: D
+            answer: "Giảm chi phí tối đa để thời gian đăng nhập luôn ngắn nhất"
+            explanation: "Giảm chi phí xuống mức tối thiểu làm mất tác dụng làm chậm dò đoán mật khẩu khi dữ liệu hash bị rò rỉ."
+        correctAnswerId: A
+      - index: 4
+        question: "Vì sao SHA-256 đơn thuần không phù hợp để lưu mật khẩu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quá nhanh nên hỗ trợ dò đoán ngoại tuyến với chi phí thấp"
+            explanation: "SHA-256 là hàm băm đa dụng tốc độ cao, không có yếu tố memory-hard hay chi phí điều chỉnh chậm như Argon2id/scrypt/bcrypt, khiến việc brute-force ngoại tuyến rất rẻ và nhanh."
+          - id: B
+            answer: "Chỉ dùng được cho dữ liệu số chứ không nhận chuỗi ký tự"
+            explanation: "SHA-256 nhận đầu vào là chuỗi byte bất kỳ nên vẫn băm được chuỗi ký tự, vấn đề nằm ở tốc độ quá nhanh của nó."
+          - id: C
+            answer: "Không thể tạo đầu ra có độ dài cố định cho mật khẩu"
+            explanation: "SHA-256 luôn tạo đầu ra cố định 256 bit (32 byte), đây không phải lý do nó không phù hợp cho mật khẩu."
+          - id: D
+            answer: "Không hỗ trợ salt trong bất kỳ cách triển khai nào"
+            explanation: "Có thể nối salt vào dữ liệu đầu vào trước khi băm SHA-256, nhưng ngay cả khi có salt thì tốc độ băm cực nhanh của SHA-256 vẫn không an toàn."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi dùng bcrypt, giới hạn đầu vào theo byte cần được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển chuỗi sang chữ thường trước khi áp dụng giới hạn"
+            explanation: "Chuyển sang chữ thường làm giảm độ mạnh mật khẩu và không giải quyết giới hạn độ dài byte (72 byte) của bcrypt."
+          - id: B
+            answer: "Tránh cắt cụt âm thầm và chọn giới hạn rõ ràng an toàn"
+            explanation: "Do bcrypt chỉ xử lý tối đa 72 byte đầu tiên (tính theo UTF-8), hệ thống cần từ chối minh bạch mật khẩu vượt ngưỡng hoặc xử lý rõ ràng theo chính sách thay vì cắt cụt âm thầm."
+          - id: C
+            answer: "Cho phép đầu vào vô hạn vì bcrypt tự động mở rộng bộ nhớ"
+            explanation: "Bcrypt có giới hạn cứng 72 byte cho đầu vào chứ không mở rộng bộ nhớ cho chuỗi dài vô hạn."
+          - id: D
+            answer: "Bỏ qua mọi byte sau giới hạn mà không báo cho người dùng"
+            explanation: "Bỏ qua âm thầm các byte sau giới hạn khiến người dùng tưởng phần mật khẩu dài phía sau có hiệu lực trong khi thực tế không được kiểm tra."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi người dùng đăng nhập thành công bằng hash cũ yếu hơn chính sách hiện tại, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh hash cũ rồi rehash bằng tham số hiện hành"
+            explanation: "Ngay tại thời điểm xác minh đăng nhập thành công, hệ thống có mật khẩu rõ tạm thời trong bộ nhớ nên có thể băm lại bằng thuật toán/chi phí mới để nâng cấp liền mạch."
+          - id: B
+            answer: "Từ chối đăng nhập cho đến khi người dùng liên hệ hỗ trợ"
+            explanation: "Từ chối đăng nhập hợp lệ chỉ vì hash cũ gây gián đoạn không cần thiết và tăng tải cho bộ phận hỗ trợ."
+          - id: C
+            answer: "Giữ hash cũ vĩnh viễn để không làm tăng tải đăng nhập"
+            explanation: "Giữ mãi hash yếu khiến các tài khoản cũ tiếp tục chịu rủi ro cao nếu cơ sở dữ liệu bị lộ."
+          - id: D
+            answer: "Giải mã hash cũ rồi mã hóa lại bằng khóa đối xứng"
+            explanation: "Hash mật khẩu là hàm một chiều không thể giải mã được, và chuyển sang mã hóa đối xứng là phương án kém an toàn hơn."
+        correctAnswerId: A
+      - index: 7
+        question: "Vì sao cần lưu thuật toán và tham số cùng password hash?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để có thể khôi phục mật khẩu gốc khi người dùng quên"
+            explanation: "Hàm băm một chiều không cho phép khôi phục mật khẩu gốc dù biết thuật toán và tham số."
+          - id: B
+            answer: "Để hệ thống xác minh đúng và nâng cấp hash về sau"
+            explanation: "Lưu kèm định danh thuật toán, phiên bản, salt và tham số chi phí (như chuẩn PHC) giúp hệ thống xác minh chính xác hash cũ và biết khi nào cần rehash lên chính sách mới."
+          - id: C
+            answer: "Để mọi tài khoản dùng cùng một salt và cùng tham số"
+            explanation: "Ngược lại, lưu kèm metadata cho phép mỗi bản ghi có salt riêng và hỗ trợ nhiều thế hệ tham số song song trong giai đoạn nâng cấp."
+          - id: D
+            answer: "Để tránh phải kiểm tra phiên bản thư viện lúc xác minh"
+            explanation: "Metadata gắn vào bản ghi hash dùng để chỉ định cách tính và kiểm tra hash đó, không thay thế việc quản lý phiên bản và bản vá thư viện mật mã."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi xác minh mật khẩu, nên so sánh kết quả bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh độ dài hash trước rồi bỏ qua phần nội dung"
+            explanation: "Chỉ so sánh độ dài không kiểm tra tính khớp của giá trị băm nên mọi mật khẩu có cùng độ dài đầu ra đều vượt qua."
+          - id: B
+            answer: "So sánh chuỗi hash bằng vòng lặp dừng ở ký tự khác đầu tiên"
+            explanation: "Dừng ngay khi gặp byte khác đầu tiên tạo chênh lệch thời gian (timing side-channel), có thể bị lợi dụng trong một số ngữ cảnh để dò dần giá trị."
+          - id: C
+            answer: "Chuyển hash thành chữ thường rồi so sánh thông thường"
+            explanation: "Đổi chữ hoa/thường có thể làm sai lệch chuẩn mã hóa ký tự (như Base64 phân biệt hoa thường) và vẫn dùng phép so sánh không hằng thời gian."
+          - id: D
+            answer: "Dùng hàm verify an toàn của thư viện mật mã đáng tin cậy"
+            explanation: "Hàm verify chuẩn của thư viện mật mã uy tín tự động phân tích metadata, tính toán đúng thuật toán và thực hiện so sánh hằng thời gian (constant-time comparison)."
+        correctAnswerId: D
+      - index: 9
+        question: "Một endpoint đăng nhập bị quá tải do nhiều phép băm đồng thời. Cách giảm rủi ro phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn lưu lượng và điều chỉnh mức song song theo tài nguyên"
+            explanation: "Áp dụng rate limiting ở biên/ứng dụng, giới hạn hàng đợi hoặc mức đồng thời cho tác vụ băm tốn CPU/RAM và cân chỉnh tham số phù hợp giúp bảo vệ tính sẵn sàng mà không hạ chuẩn an toàn tùy tiện."
+          - id: B
+            answer: "Giảm tham số hash xuống mức thấp nhất mà không đo kiểm"
+            explanation: "Hạ tham số băm xuống quá thấp làm suy yếu toàn bộ lớp bảo vệ mật khẩu lưu trữ trước tấn công ngoại tuyến."
+          - id: C
+            answer: "Bỏ xác minh mật khẩu khi CPU vượt ngưỡng cảnh báo"
+            explanation: "Bỏ qua bước xác minh khi quá tải sẽ tạo lỗ hổng vượt qua xác thực nghiêm trọng (fail-open)."
+          - id: D
+            answer: "Tăng vô hạn số worker để mọi yêu cầu được xử lý ngay"
+            explanation: "Tăng vô hạn worker khi bộ nhớ và CPU có hạn sẽ dẫn tới tràn RAM (OOM) và suy giảm hiệu năng toàn hệ thống."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Đổi, đặt lại và khôi phục mật khẩu"
+    questions:
+      - index: 0
+        question: "Token đặt lại mật khẩu nên có đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có cấu trúc dễ đoán, thời hạn dài và dùng lại nhiều lần"
+            explanation: "Token dễ đoán, sống lâu và dùng nhiều lần giúp kẻ tấn công đoán trúng hoặc tái sử dụng liên kết cũ để chiếm tài khoản."
+          - id: B
+            answer: "Ngẫu nhiên mạnh, thời hạn ngắn và chỉ dùng một lần"
+            explanation: "Token sinh từ CSPRNG đủ dài, hết hạn nhanh và bị vô hiệu hóa ngay sau một lần sử dụng giúp giảm tối đa nguy cơ bị đoán hoặc bị lợi dụng lại."
+          - id: C
+            answer: "Được tạo từ username cùng ngày sinh để dễ hỗ trợ"
+            explanation: "Dữ liệu như username và ngày sinh dễ bị thu thập công khai hoặc đoán ra, cho phép kẻ xấu tự tạo token hợp lệ."
+          - id: D
+            answer: "Không hết hạn để người dùng lưu liên kết dùng về sau"
+            explanation: "Liên kết reset không hết hạn tồn tại vĩnh viễn trong hộp thư và trở thành backdoor nếu email bị xâm nhập về sau."
+        correctAnswerId: B
+      - index: 1
+        question: "Cách lưu token reset trong cơ sở dữ liệu nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu hash của token và chỉ so khớp khi người dùng gửi lại"
+            explanation: "Vì token reset có entropy cao nên chỉ cần lưu hàm băm mật mã một chiều (như SHA-256) của token trong DB; nếu lộ bản sao DB hoặc quyền đọc DB, kẻ tấn công không lấy được token gốc để dùng."
+          - id: B
+            answer: "Lưu token nguyên văn để nhân viên hỗ trợ tra cứu khi cần"
+            explanation: "Lưu plaintext khiến bất kỳ ai xem được DB hoặc bản sao lưu đều sử dụng ngay được token để đặt lại mật khẩu người dùng."
+          - id: C
+            answer: "Mã hóa token bằng một khóa đặt chung trong cùng bảng dữ liệu"
+            explanation: "Đặt khóa giải mã ngay trong cùng bảng dữ liệu không bảo vệ được token khi cơ sở dữ liệu bị đánh cắp."
+          - id: D
+            answer: "Lưu một token cố định cho mỗi tài khoản để tránh tạo mới"
+            explanation: "Token cố định cho mỗi tài khoản dễ bị tái sử dụng nhiều lần nếu từng bị lộ một lần."
+        correctAnswerId: A
+      - index: 2
+        question: "Liên kết reset password cần được xây dựng thế nào để giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi URL đầy đủ vào access log để tiện hỗ trợ người dùng"
+            explanation: "Ghi URL chứa token reset vào log làm rò rỉ token cho người vận hành log hoặc khi hệ thống log bị truy cập trái phép."
+          - id: B
+            answer: "Dùng hostname lấy từ Host header của request bất kỳ"
+            explanation: "Lấy hostname từ Host header không kiểm soát dễ bị tấn công Host header injection, chuyển hướng liên kết chứa token về tên miền của kẻ tấn công."
+          - id: C
+            answer: "Đưa token vào mọi URL tiếp theo để giữ trạng thái đăng nhập"
+            explanation: "Đưa token vào URL các trang tiếp theo tăng nguy cơ rò rỉ qua lịch sử trình duyệt, tiện ích mở rộng và tiêu đề Referer."
+          - id: D
+            answer: "Dùng origin cố định, HTTPS và tránh ghi token vào log"
+            explanation: "Dùng base URL/origin cấu hình tin cậy cố định, bắt buộc HTTPS và hạn chế đưa token vào log hoặc Referer (như dùng POST/cookie tạm hoặc xóa khỏi URL) giúp bảo vệ bí mật khôi phục."
+        correctAnswerId: D
+      - index: 3
+        question: "Phản hồi cho yêu cầu quên mật khẩu nên được thiết kế ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hiển thị tên và trạng thái tài khoản nếu email đã đăng ký"
+            explanation: "Hiển thị tên và trạng thái tài khoản xác nhận trực tiếp sự tồn tại của tài khoản, gây rò rỉ thông tin cá nhân và hỗ trợ account enumeration."
+          - id: B
+            answer: "Dùng mã HTTP khác nhau cho từng trạng thái tài khoản"
+            explanation: "Mã HTTP khác nhau (ví dụ 200 so với 404) giúp công cụ tự động dễ dàng dò danh sách email đã đăng ký."
+          - id: C
+            answer: "Không tiết lộ địa chỉ email hoặc tài khoản có tồn tại"
+            explanation: "Trả về thông điệp trung lập đồng nhất (ví dụ nếu email hợp lệ trong hệ thống, hướng dẫn sẽ được gửi) và giữ hành vi nhất quán để tránh dò tài khoản."
+          - id: D
+            answer: "Thông báo rõ tài khoản không tồn tại để người dùng sửa nhanh"
+            explanation: "Báo rõ tài khoản không tồn tại cho phép kẻ tấn công kiểm chứng hàng loạt email có đang sử dụng dịch vụ hay không."
+        correctAnswerId: C
+      - index: 4
+        question: "Sau khi đặt lại mật khẩu thành công, hệ thống nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên mọi phiên để người dùng không phải đăng nhập lại"
+            explanation: "Nếu mật khẩu bị đặt lại do nghi ngờ bị lộ, việc giữ nguyên các phiên cũ cho phép kẻ tấn công vẫn duy trì quyền truy cập trái phép."
+          - id: B
+            answer: "Chỉ đổi hash mật khẩu và giữ token reset chưa dùng"
+            explanation: "Giữ lại các token reset cũ khác tạo ra nguy cơ ai đó dùng lại liên kết cũ để đổi mật khẩu thêm lần nữa."
+          - id: C
+            answer: "Chờ tất cả access token hết hạn tự nhiên rồi mới xử lý"
+            explanation: "Chờ hết hạn tự nhiên (đặc biệt với phiên dài hoặc refresh token) kéo dài cửa sổ rủi ro bị chiếm đoạt phiên."
+          - id: D
+            answer: "Thu hồi phiên và token reset khác theo chính sách"
+            explanation: "Thu hồi các phiên đăng nhập hiện có (hoặc ít nhất các phiên khác/refresh token) và vô hiệu hóa toàn bộ token reset còn tồn đọng giúp cắt quyền truy cập cũ."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi đổi mật khẩu trong một phiên đã đăng nhập, nên yêu cầu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ yêu cầu nhập mật khẩu mới hai lần để xác nhận chính tả"
+            explanation: "Nếu kẻ tấn công chiếm được một phiên đang mở hoặc máy tính chưa khóa, việc không xác minh lại cho phép đổi ngay mật khẩu và khóa chủ tài khoản."
+          - id: B
+            answer: "Chấp nhận mọi phiên cũ mà không kiểm tra thời gian xác thực"
+            explanation: "Phiên kéo dài nhiều ngày hoặc nhiều tuần không đảm bảo người đang thao tác tại thời điểm đổi mật khẩu thực sự là chủ tài khoản."
+          - id: C
+            answer: "Xác minh lại mật khẩu hiện tại hoặc thực hiện step-up auth"
+            explanation: "Yêu cầu nhập lại mật khẩu hiện tại hoặc xác thực bổ sung (step-up MFA) trước thao tác nhạy cảm giúp bảo vệ tài khoản ngay cả khi phiên đang mở."
+          - id: D
+            answer: "Gửi mật khẩu mới tới email để người dùng xác nhận sau"
+            explanation: "Tuyệt đối không gửi mật khẩu rõ qua email vì email không được bảo mật đầu cuối và dễ bị lưu trữ lâu dài."
+        correctAnswerId: C
+      - index: 6
+        question: "Helpdesk cần hỗ trợ người dùng quên mật khẩu. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu người dùng gửi mật khẩu hiện tại qua ticket hỗ trợ"
+            explanation: "Người dùng đang quên mật khẩu không thể cung cấp mật khẩu hiện tại, và nhân viên hỗ trợ không bao giờ được yêu cầu người dùng gửi mật khẩu rõ."
+          - id: B
+            answer: "Tra cứu password hash rồi chuyển cho người dùng tự giải mã"
+            explanation: "Password hash là một chiều không thể giải mã, đồng thời không được phép tiết lộ hash ra ngoài."
+          - id: C
+            answer: "Khởi chạy quy trình reset đã xác minh, không xem mật khẩu rõ"
+            explanation: "Nhân viên hỗ trợ phải xác minh danh tính theo quy trình chuẩn rồi kích hoạt luồng reset an toàn (hoặc link hết hạn nhanh), không bao giờ tạo hay xem mật khẩu rõ của người dùng."
+          - id: D
+            answer: "Đặt mật khẩu tạm cố định dùng chung cho các yêu cầu hỗ trợ"
+            explanation: "Dùng mật khẩu tạm cố định hoặc giống nhau cho nhiều người dùng tạo lỗ hổng nghiêm trọng nếu bị đoán hoặc lạm dụng."
+        correctAnswerId: C
+      - index: 7
+        question: "Một tài khoản email khôi phục vừa bị chiếm quyền. Cách nào nên áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ gửi thêm liên kết reset vào cùng hộp thư bị chiếm"
+            explanation: "Gửi liên kết reset vào hộp thư đang bị kẻ tấn công kiểm soát sẽ trực tiếp trao quyền chiếm tài khoản cho kẻ đó."
+          - id: B
+            answer: "Bỏ qua mọi xác minh nếu người dùng biết username"
+            explanation: "Username là thông tin dễ biết và không có giá trị chứng minh danh tính khi khôi phục tài khoản."
+          - id: C
+            answer: "Tiếp tục tin email đó vì nó đã đăng ký từ lâu"
+            explanation: "Email đã bị chiếm quyền không còn là kênh tin cậy bất kể thời gian đăng ký trước đó bao lâu."
+          - id: D
+            answer: "Dùng kênh độc lập và đánh giá lại độ tin cậy của recovery"
+            explanation: "Cần tạm dừng tin cậy kênh bị xâm phạm, xác minh danh tính qua kênh độc lập khác có độ đảm bảo cao hơn và cập nhật/thu hồi thông tin khôi phục cũ."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Giám sát và ứng phó rò rỉ mật khẩu"
+    questions:
+      - index: 0
+        question: "Log đăng nhập cần ghi thông tin nào để hỗ trợ điều tra mà giảm rò rỉ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ request body gồm username và password để tái hiện lỗi"
+            explanation: "Ghi mật khẩu vào log làm lộ trực tiếp credential rõ cho kho log và mọi hệ thống thu thập log."
+          - id: B
+            answer: "Mật khẩu đã băm cùng token reset để đối chiếu sự cố"
+            explanation: "Không nên ghi password hash hay token reset vào log sự kiện vì token reset dùng được ngay còn hash vẫn có thể bị dò ngoại tuyến."
+          - id: C
+            answer: "Mọi giá trị header và cookie không qua lọc dữ liệu"
+            explanation: "Header và cookie thường chứa Authorization token hoặc session ID, nếu ghi thô sẽ cho phép kẻ đọc log chiếm đoạt phiên."
+          - id: D
+            answer: "Kết quả, thời điểm và tín hiệu cần thiết, không ghi mật khẩu"
+            explanation: "Log cần ghi mã sự kiện, kết quả (thành công/thất bại và lý do tổng quát), timestamp, định danh người dùng/correlation ID, IP và tín hiệu thiết bị mà tuyệt đối loại bỏ bí mật."
+        correctAnswerId: D
+      - index: 1
+        question: "Cơ sở dữ liệu chứa password hash bị đánh cắp. Ứng phó nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giả định hash không thể bị dò và không cần thông báo người dùng"
+            explanation: "Các mật khẩu yếu hoặc hash cũ vẫn có nguy cơ bị bẻ khóa ngoại tuyến theo thời gian, nên bỏ qua ứng phó là thiếu trách nhiệm."
+          - id: B
+            answer: "Đánh giá mức độ hash bị lộ, buộc reset tài khoản rủi ro và giám sát"
+            explanation: "Cần xác định phạm vi lộ (thuật toán, salt/pepper có bị lộ kèm không), buộc đặt lại mật khẩu đối với tài khoản bị ảnh hưởng hoặc hash yếu, thông báo minh bạch và tăng cường giám sát bất thường."
+          - id: C
+            answer: "Chỉ đổi salt trong bản sao lưu mà không xử lý tài khoản"
+            explanation: "Thay đổi bản sao lưu không bảo vệ được bản dữ liệu đã rơi vào tay kẻ tấn công và cũng làm hỏng dữ liệu xác minh nếu không rehash từ mật khẩu gốc."
+          - id: D
+            answer: "Xóa log xác thực để ngăn kẻ tấn công biết tài khoản nào tồn tại"
+            explanation: "Xóa log làm mất chứng cứ điều tra pháp chứng (forensics) và không giải quyết được việc DB hash đã bị đánh cắp."
+        correctAnswerId: B
+      - index: 2
+        question: "Một mật khẩu công ty xuất hiện trong kho mã nguồn công khai. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đợi hệ thống phát hiện đăng nhập lạ rồi mới xử lý"
+            explanation: "Công cụ quét tự động thu thập secret từ kho mã nguồn công khai chỉ trong vài giây đến vài phút, chờ phát hiện truy cập lạ là quá muộn."
+          - id: B
+            answer: "Xóa dòng mật khẩu khỏi nhánh chính rồi xem sự cố đã kết thúc"
+            explanation: "Dữ liệu vẫn còn nguyên trong lịch sử commit Git và có thể đã bị bot sao chép lưu trữ từ trước khi xóa."
+          - id: C
+            answer: "Reset thông tin xác thực bị ảnh hưởng, thu hồi phiên và điều tra phạm vi"
+            explanation: "Cần xem như mật khẩu đó đã bị lộ hoàn toàn: xoay vòng/đổi ngay credential, thu hồi các phiên hoặc token liên quan, kiểm tra audit log để đánh giá xâm nhập rồi mới dọn lịch sử mã nguồn."
+          - id: D
+            answer: "Chỉ đổi quyền truy cập repository mà giữ mật khẩu đang dùng"
+            explanation: "Khi kho mã nguồn từng công khai thì mật khẩu có thể đã bị tải về hoặc đánh chỉ mục, giữ nguyên mật khẩu vẫn cực kỳ rủi ro."
+        correctAnswerId: C
+      - index: 3
+        question: "Một nhóm tài khoản có mật khẩu trùng danh sách credential bị rò rỉ. Hệ thống nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa mật khẩu bị lộ vào danh sách cho phép để giảm hỗ trợ"
+            explanation: "Cho phép mật khẩu đã biết là bị lộ trực tiếp mời gọi tấn công credential stuffing thành công."
+          - id: B
+            answer: "Tự động đăng nhập rồi đổi mật khẩu mà không thông báo chủ tài khoản"
+            explanation: "Tự ý đổi mật khẩu không báo trước khóa người dùng hợp lệ khỏi tài khoản và phá vỡ tính minh bạch, audit."
+          - id: C
+            answer: "Ưu tiên bảo vệ tài khoản bị ảnh hưởng và yêu cầu đổi mật khẩu"
+            explanation: "Áp dụng biện pháp bảo vệ như vô hiệu hóa phiên rủi ro, yêu cầu xác thực bổ sung/đổi mật khẩu sang chuỗi chưa từng lộ và thông báo rõ ràng cho chủ tài khoản."
+          - id: D
+            answer: "Chỉ gửi cảnh báo chung và tiếp tục chấp nhận mật khẩu cũ"
+            explanation: "Cho phép tiếp tục đăng nhập bằng mật khẩu đã lộ không ngăn được kẻ tấn công sử dụng ngay mật khẩu đó trước khi người dùng tự đổi."
+        correctAnswerId: C
+      - index: 4
+        question: "Chỉ số nào hữu ích để giám sát an toàn luồng xác thực bằng mật khẩu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số tài khoản đã được đăng ký trong cơ sở dữ liệu"
+            explanation: "Tổng số tài khoản chỉ là quy mô lưu trữ tĩnh, không phản ánh hoạt động tấn công hay bất thường ở luồng đăng nhập."
+          - id: B
+            answer: "Tỷ lệ thất bại, nguồn thử, khóa tạm và bất thường đăng nhập"
+            explanation: "Theo dõi đột biến tỷ lệ đăng nhập sai, phân bố IP/ASN/User-Agent nguồn thử, tần suất kích hoạt rate limit/khóa tạm và dấu hiệu đăng nhập bất thường giúp phát hiện sớm brute-force, credential stuffing và spraying."
+          - id: C
+            answer: "Số lần thay đổi giao diện trang đăng nhập trong ngày"
+            explanation: "Thay đổi giao diện là hoạt động phát hành phần mềm chứ không phản ánh rủi ro bảo mật trong luồng xác thực."
+          - id: D
+            answer: "Thời gian phản hồi trung bình của các trang tĩnh công khai"
+            explanation: "Hiệu năng trang tĩnh công khai không phản ánh trạng thái bị tấn công hay lạm dụng ở endpoint xác thực mật khẩu."
+        correctAnswerId: B

@@ -1,0 +1,70 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Compose, Network, Phụ thuộc và Dữ liệu bền vững"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cách Docker Compose dùng project, service và container để quản lý một ứng dụng nhiều thành phần như thế nào, và sẽ đặt tên project ra sao để hai môi trường cùng chạy trên một máy không xung đột tài nguyên?"
+        knowledge: "Phân cấp khái niệm trong Docker Compose: project (ranh giới cô lập gồm tiền tố tên tài nguyên, nhãn project, network và volume mặc định), service (đặc tả cấu hình khai báo chung) và container (thực thể chạy của service); cơ chế xác định tên project (tên thư mục gốc, thuộc tính name trong compose.yaml, biến COMPOSE_PROJECT_NAME hoặc cờ -p) để cô lập hai môi trường song song và tránh xung đột cổng host hoặc tên tài nguyên cố định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi dịch vụ API trong Compose cần kết nối tới PostgreSQL nhưng máy host cũng phải truy cập API, bạn sẽ thiết kế network, tên DNS của service, cổng bên trong container và cổng publish ra host như thế nào?"
+        knowledge: "Cách mạng bridge trong Compose cung cấp dịch vụ DNS nội bộ phân giải theo tên service hoặc network alias; phân biệt cổng mục tiêu bên trong mạng container (dùng cho giao tiếp API–PostgreSQL mà không cần mở ra host) với cổng ánh xạ ra máy host (ports: host_port:container_port, giới hạn lắng nghe 127.0.0.1 khi phát triển cục bộ); nguyên tắc tách biệt mạng nội bộ (internal network) cho tầng dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu API khởi động trước khi cơ sở dữ liệu sẵn sàng nhận kết nối, bạn sẽ phối hợp depends_on, điều kiện service_healthy, healthcheck và cơ chế thử lại của ứng dụng như thế nào để khởi động stack tin cậy?"
+        knowledge: "Sự khác biệt giữa depends_on dạng danh sách mặc định (chỉ đợi trạng thái container started, không đảm bảo dịch vụ bên trong sẵn sàng) và dạng điều kiện kết hợp condition: service_healthy với khối healthcheck (như pg_isready cho PostgreSQL) cùng start_period; lý do vẫn cần cơ chế retry/backoff phía ứng dụng khi kết nối hoặc khi phụ thuộc khởi động lại giữa chừng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi PostgreSQL cần giữ dữ liệu qua các lần tạo lại container còn mã nguồn ứng dụng cần cập nhật trực tiếp trong môi trường phát triển, bạn sẽ chọn named volume và bind mount theo những tiêu chí nào và bảo vệ dữ liệu khi chạy lệnh dọn stack ra sao?"
+        knowledge: "So sánh named volume (do Docker Engine quản lý vòng đời, tối ưu I/O và phân quyền cho dữ liệu cơ sở dữ liệu) với bind mount (ánh xạ trực tiếp đường dẫn máy host cho hot-reload mã nguồn, lưu ý sai khác UID/GID và hiệu năng); hành vi của docker compose down (giữ nguyên named volume) so với cờ -v/--volumes (xóa dữ liệu volume) và cách dùng thuộc tính external: true để bảo vệ dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Biến môi trường, Secrets, Profiles và Khả năng tái tạo"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt biến dùng để nội suy cấu hình Compose từ file .env với biến được truyền vào tiến trình container qua environment hoặc env_file như thế nào, và sẽ chẩn đoán trường hợp giá trị thực tế khác dự kiến ra sao?"
+        knowledge: "Phân biệt hai phạm vi biến trong Compose: biến dùng để nội suy biểu thức ${VAR} trong chính tệp cấu hình Compose (lấy từ shell environment, tệp .env hoặc --env-file) và biến môi trường truyền trực tiếp vào tiến trình bên trong container (qua environment và env_file); thứ tự ưu tiên ghi đè giữa các nguồn và kỹ thuật kiểm chứng bằng docker compose config (giá trị sau nội suy) kết hợp kiểm tra env trong container."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu stack cần mật khẩu cơ sở dữ liệu và khóa API, bạn sẽ cân nhắc cơ chế secrets của Compose, cách cấp quyền đọc tệp bí mật và nguy cơ lộ thông tin qua repository, log hoặc biến môi trường như thế nào?"
+        knowledge: "Cơ chế top-level secrets trong Compose gắn tệp bí mật chỉ đọc vào /run/secrets/<name> trong container (cấu hình uid/gid/mode phù hợp với user không phải root); đánh giá rủi ro lộ bí mật qua biến môi trường (xuất hiện trong inspect, /proc/<pid>/environ, log gỡ lỗi) so với đọc từ tệp bí mật (quy ước _FILE); nguyên tắc giữ tệp bí mật ngoài Git và chỉ cung cấp tệp mẫu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ tổ chức compose.yaml, các tệp cấu hình bổ sung và profiles như thế nào để dùng chung định nghĩa service giữa development và integration test nhưng chỉ bật công cụ debug hoặc dịch vụ giả lập khi cần?"
+        knowledge: "Kỹ thuật tổ chức cấu hình phân lớp trong Compose: dùng compose.yaml làm nền chung kết hợp cơ chế override tự động (compose.override.yml), cờ -f nối nhiều tệp, hoặc include/extends để ghi đè phần khác biệt giữa dev và integration test; cách dùng profiles để chỉ khởi chạy công cụ debug, dịch vụ giả lập hoặc tác vụ khởi tạo dữ liệu khi kích hoạt --profile hoặc COMPOSE_PROFILES."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Để đồng nghiệp và CI có thể dựng lại chính xác cùng một stack, bạn sẽ quản lý Dockerfile, build context, phiên bản image, tag hoặc digest và quy trình cập nhật dependency trong Compose như thế nào?"
+        knowledge: "Nguyên tắc đảm bảo tính tái tạo của stack Compose: ghim phiên bản image cụ thể (tránh :latest, ưu tiên tag cố định hoặc digest SHA256), khóa phiên bản base image và tệp lock dependency trong Dockerfile; tối ưu build context với .dockerignore, cấu hình build args và target cho multi-stage build; quy trình kiểm chứng bản dựng sạch không phụ thuộc cache cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Healthcheck, Kiểm thử tích hợp, Scaling và Sự cố vận hành"
+    questions:
+      - index: 0
+        question: "Khi một container liên tục chuyển sang trạng thái unhealthy nhưng tiến trình chính vẫn đang chạy, bạn sẽ phân biệt healthcheck với restart policy và xác định nguyên nhân từ log, thời gian kiểm tra cùng tài nguyên container ra sao?"
+        knowledge: "Sự độc lập giữa healthcheck (kiểm tra sức khỏe logic theo interval, timeout, retries, start_period) và restart policy (Compose không tự khởi động lại container chỉ vì unhealthy nếu PID 1 vẫn chạy); phương pháp chẩn đoán qua lịch sử Health.Log trong docker inspect, log ứng dụng, kiểm tra thiếu start_period khi khởi động chậm hoặc nghẽn tài nguyên CPU/RAM làm lệnh kiểm tra quá thời gian timeout."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế bài kiểm thử tích hợp trong CI bằng Docker Compose như thế nào để dựng các dịch vụ phụ thuộc, chờ trạng thái sẵn sàng, nạp dữ liệu thử, thu thập log khi lỗi và dọn tài nguyên sau mỗi lần chạy?"
+        knowledge: "Mẫu thiết kế kiểm thử tích hợp dùng Compose trong CI: cô lập mỗi lượt chạy bằng tên project duy nhất; dùng cơ chế chờ sẵn sàng (--wait kết hợp healthcheck hoặc điều kiện service_completed_successfully cho job nạp dữ liệu); chạy test runner với --abort-on-container-exit --exit-code-from; luôn thu thập logs khi thất bại và dọn tài nguyên bằng down -v --remove-orphans."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu muốn tăng số bản sao của một service web trong Compose nhưng cấu hình publish một cổng host cố định, bạn sẽ phân tích xung đột cổng, cách phân phối lưu lượng và giới hạn của mô hình chạy nhiều bản sao như thế nào?"
+        knowledge: "Nguyên nhân xung đột cổng host khi tăng bản sao (--scale hoặc deploy.replicas) với cấu hình ánh xạ một cổng host cố định; cách khắc phục bằng dải cổng host động hoặc bỏ publish cổng trực tiếp trên service web và đặt reverse proxy phía trước cân bằng tải theo DNS nội bộ Docker; nhận diện giới hạn của Compose đơn nút so với orchestrator đa nút (thiếu rolling update tự động, tự phục hồi đa máy)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi một stack Compose hoạt động trên máy phát triển nhưng mất kết nối giữa các service trên máy khác, bạn sẽ điều tra bằng docker compose config, ps, logs và các kiểm tra network hoặc volume theo trình tự nào để cô lập lỗi mà không làm mất dữ liệu?"
+        knowledge: "Quy trình khoanh vùng sự cố Compose theo trình tự an toàn và bảo toàn dữ liệu: kiểm tra cấu hình hợp nhất và giá trị nội suy bằng docker compose config; xem trạng thái container, cổng và healthcheck qua docker compose ps -a; đọc log lỗi qua docker compose logs; kiểm tra mạng và phân giải DNS nội bộ (network inspect, kiểm tra kết nối từ trong container, đối chiếu localhost với tên service) và tránh chạy down -v khi chưa sao lưu."
+        answer: ""
+        readmeRelated: {anchorList: []}

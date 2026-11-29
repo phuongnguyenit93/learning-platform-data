@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế Pipeline: Stage, Rules, DAG và Runner"
+    questions:
+      - index: 0
+        question: "Dự án khai báo các stage `build`, `test`, `deploy`. Cách nào gán job `unit_test` chạy `npm test` vào stage `test` một cách tường minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo `stage: build` cùng `script: npm test`."
+            explanation: "Sai. Khai báo `stage: build` xếp job `unit_test` vào stage `build`, chạy cùng pha biên dịch thay vì stage `test` như yêu cầu."
+          - id: "B"
+            answer: "Khai báo `stage: deploy` cùng `script: npm test`."
+            explanation: "Sai. Khai báo `stage: deploy` đẩy job `unit_test` sang tận pha triển khai cuối pipeline."
+          - id: "C"
+            answer: "Khai báo `stage: test` cùng `script: npm test`."
+            explanation: "Đúng. Thuộc tính `stage: test` gán tường minh job `unit_test` vào stage `test` đã khai báo trong `stages`, và `script: npm test` thực thi lệnh kiểm thử."
+          - id: "D"
+            answer: "Khai báo `stage: .post` cùng `script: npm test`."
+            explanation: "Sai. `.post` là stage mặc định chạy cuối cùng sau toàn bộ các stage do dự án định nghĩa, không phải stage `test`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một push vào nhánh đã mở merge request tạo cả branch pipeline và MR pipeline. Cấu hình nào quyết định việc tạo toàn bộ pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `rules` tại riêng job kiểm thử chính của nhánh."
+            explanation: "Sai. `rules` ở từng job chỉ quyết định job đó có vào pipeline hay không, không ngăn việc GitLab khởi tạo hai pipeline trùng lặp."
+          - id: "B"
+            answer: "Dùng `workflow: rules` lọc nguồn và điều kiện pipeline."
+            explanation: "Đúng. `workflow: rules` kiểm soát ở cấp toàn pipeline để quyết định khi nào pipeline được phép tạo (như ưu tiên MR pipeline khi đã có MR mở để tránh chạy trùng branch pipeline)."
+          - id: "C"
+            answer: "Đặt `when: manual` cho job triển khai staging."
+            explanation: "Sai. `when: manual` chỉ yêu cầu bấm chạy thủ công tại job deploy staging chứ không điều khiển việc tạo pipeline."
+          - id: "D"
+            answer: "Dùng `resource_group` chung cho hai job triển khai."
+            explanation: "Sai. `resource_group` dùng để khóa chạy tuần tự các job triển khai dùng chung môi trường, không liên quan đến điều kiện tạo pipeline."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong merge request pipeline, job kiểm tra migration chỉ nên xuất hiện khi tệp trong `db/migrations/**` thay đổi. Điều kiện nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `rules:exists` để kiểm tra thư mục migration."
+            explanation: "Sai. `rules:exists` chỉ kiểm tra xem tệp hoặc thư mục có tồn tại trong repository hay không, nên job vẫn chạy ngay cả khi thư mục migration không thay đổi."
+          - id: "B"
+            answer: "Dùng `rules:changes` theo đường dẫn migration."
+            explanation: "Đúng. `rules:changes` kiểm tra danh sách tệp thay đổi (như `db/migrations/**`) trong commit hoặc merge request để chỉ đưa job kiểm tra migration vào pipeline khi có thay đổi liên quan."
+          - id: "C"
+            answer: "Dùng `cache:paths` để đánh dấu thư mục migration."
+            explanation: "Sai. `cache:paths` chỉ định thư mục được lưu đệm giữa các lần chạy để tăng tốc build, không phải điều kiện lọc job."
+          - id: "D"
+            answer: "Dùng `artifacts:paths` để chỉ định thư mục migration."
+            explanation: "Sai. `artifacts:paths` khai báo tệp đầu ra của job để giữ lại sau khi chạy xong, không điều khiển việc job có được tạo hay không."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn job kiểm tra merge request chỉ xuất hiện trong pipeline có source `merge_request_event`, biểu thức `rules:if` cần xem biến nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So `$CI_PIPELINE_SOURCE` với `merge_request_event`."
+            explanation: "Đúng. Biến định sẵn `$CI_PIPELINE_SOURCE` lưu nguyên nhân kích hoạt pipeline; so sánh `$CI_PIPELINE_SOURCE` với `merge_request_event` chọn đúng merge request pipeline."
+          - id: "B"
+            answer: "So `$CI_COMMIT_BRANCH` với giá trị `merge_request_event`."
+            explanation: "Sai. `$CI_COMMIT_BRANCH` chứa tên nhánh của commit (và không được đặt trong merge request pipeline), không chứa giá trị `merge_request_event`."
+          - id: "C"
+            answer: "So `$CI_JOB_STAGE` với `merge_request_event`."
+            explanation: "Sai. `$CI_JOB_STAGE` lưu tên stage của job đang chạy (như `build`, `test`), không phản ánh nguồn kích hoạt pipeline."
+          - id: "D"
+            answer: "So `$CI_DEFAULT_BRANCH` với `merge_request_event`."
+            explanation: "Sai. `$CI_DEFAULT_BRANCH` chứa tên nhánh mặc định của repository (như `main`), không liên quan tới loại sự kiện tạo pipeline."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Frontend build mất hai phút, backend build mất tám phút. Muốn job kiểm thử frontend chạy ngay sau frontend build mà không chờ cả stage build, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `needs` từ job kiểm thử tới job frontend build."
+            explanation: "Đúng. Từ khóa `needs` thiết lập đồ thị phụ thuộc DAG, cho phép job kiểm thử frontend chạy ngay khi job frontend build hoàn tất mà không cần chờ job backend build trong cùng stage."
+          - id: "B"
+            answer: "Đặt `dependencies` để kiểm thử lấy bản build frontend."
+            explanation: "Sai. `dependencies` chỉ lọc danh sách artifact tải về từ các job trước, vẫn bắt buộc job kiểm thử phải chờ toàn bộ stage build kết thúc."
+          - id: "C"
+            answer: "Chuyển job kiểm thử frontend sang stage `deploy` sau."
+            explanation: "Sai. Chuyển sang stage `deploy` vẫn phải chờ toàn bộ các stage đứng trước (bao gồm cả backend build mất 8 phút) chạy xong."
+          - id: "D"
+            answer: "Tăng `artifacts:expire_in` của job frontend build."
+            explanation: "Sai. `artifacts:expire_in` chỉ chỉnh thời hạn lưu trữ artifact trên GitLab, không thay đổi thứ tự lập lịch thực thi giữa các job."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Job có `tags: [docker, linux]`. Runner nào đáp ứng yêu cầu gắn tag của GitLab CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Runner có tag `linux` nhưng không có tag `docker`."
+            explanation: "Sai. Runner thiếu tag `docker` không thỏa mãn toàn bộ danh sách `tags` của job nên sẽ không được gán chạy job này."
+          - id: "B"
+            answer: "Runner có đủ cả tag `docker` và `linux` đã đăng ký."
+            explanation: "Đúng. Cơ chế matching của GitLab Runner yêu cầu runner phải có đầy đủ mọi tag được liệt kê trong `tags` của job (cả `docker` lẫn `linux`)."
+          - id: "C"
+            answer: "Runner có tag `docker` nhưng không có tag `linux`."
+            explanation: "Sai. Runner thiếu tag `linux` không đáp ứng đủ tập tag yêu cầu `[docker, linux]` của job."
+          - id: "D"
+            answer: "Runner được phép nhận untagged job nhưng thiếu hai tag."
+            explanation: "Sai. Tùy chọn nhận untagged job chỉ cho phép runner nhận job không khai báo `tags`, không cho phép bỏ qua tag bắt buộc khi job đã chỉ định `[docker, linux]`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Job khai báo `image: node:22` nhưng chỉ được gán cho Shell executor. Nhận định nào giải thích đúng hành vi `image`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Shell executor tự khởi tạo container như Docker executor."
+            explanation: "Sai. Shell executor thực thi lệnh trực tiếp bằng shell trên máy host cài runner chứ không kéo hay khởi tạo Docker container từ `image`."
+          - id: "B"
+            answer: "GitLab server sẽ chạy container thay cho Shell runner."
+            explanation: "Sai. GitLab server đóng vai trò điều phối, không trực tiếp chạy container thay cho runner."
+          - id: "C"
+            answer: "`image` được hỗ trợ bởi executor như Docker/Kubernetes."
+            explanation: "Đúng. Từ khóa `image` chỉ được sử dụng bởi các container-based executor như Docker hoặc Kubernetes; với Shell executor, `image` bị bỏ qua và job chạy trực tiếp trên môi trường host."
+          - id: "D"
+            answer: "Chỉ cần runner gắn tag `docker` để Shell chạy image."
+            explanation: "Sai. Gắn tag `docker` lên một Shell runner chỉ là nhãn định tuyến chứ không biến Shell executor thành Docker executor để chạy `image`."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Quản lý Artifact, Cache, Secrets và Template"
+    questions:
+      - index: 0
+        question: "Job build tạo `dist/app.zip`; job deploy cùng pipeline cần tải đúng gói đó. Cơ chế nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `cache:paths` chứa gói để deploy tìm lại bằng cache key."
+            explanation: "Sai. `cache` chỉ dùng để tối ưu tốc độ giữa các pipeline và không đảm bảo tính sẵn có tuyệt đối như gói phát hành bắt buộc truyền giữa các stage."
+          - id: "B"
+            answer: "Dùng `rules:exists` trong deploy để nhìn thấy gói."
+            explanation: "Sai. `rules:exists` kiểm tra tệp có sẵn trong repository Git tại thời điểm tạo pipeline chứ không truyền tệp sinh ra khi job build chạy."
+          - id: "C"
+            answer: "Dùng `artifacts:paths` ở build để job sau nhận gói."
+            explanation: "Đúng. `artifacts:paths` lưu gói `dist/app.zip` được tạo ở job build lên GitLab để các job ở stage sau trong cùng pipeline tự động tải về đúng bản build đó."
+          - id: "D"
+            answer: "Dùng `environment:url` trỏ vào đường dẫn của gói."
+            explanation: "Sai. `environment:url` chỉ là đường dẫn web hiển thị trên giao diện GitLab Environments để mở ứng dụng đã triển khai, không truyền tệp giữa các job."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Pipeline Node.js chạy `npm ci`; cache dependency cần đổi khóa khi `package-lock.json` thay đổi. Nên cấu hình thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `cache:key:files` dựa trên `package-lock.json`."
+            explanation: "Đúng. `cache:key:files` tính mã băm của `package-lock.json`; khi tệp lockfile giữ nguyên thì dùng lại cache cũ, khi tệp thay đổi thì tự động sinh cache key mới sạch sẽ."
+          - id: "B"
+            answer: "Dùng `artifacts:expire_in` đặt thời gian sống cache."
+            explanation: "Sai. `artifacts:expire_in` điều khiển thời hạn lưu trữ artifact chứ không tạo khóa cache theo nội dung `package-lock.json`."
+          - id: "C"
+            answer: "Dùng `cache:key` cố định cho mọi lần chạy pipeline."
+            explanation: "Sai. `cache:key` cố định sẽ dùng mãi một khóa cũ ngay cả khi `package-lock.json` cập nhật gói mới, dễ gây lệch dependency."
+          - id: "D"
+            answer: "Dùng `resource_group` kết hợp tên nhánh và lockfile."
+            explanation: "Sai. `resource_group` dùng để chống chạy đồng thời các job dùng chung tài nguyên, không liên quan đến khóa cache dependency."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Job production cần token riêng; token chỉ được cấp cho pipeline trên nhánh phát hành được quản trị. Cách cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi token trong YAML `variables` dùng chung mọi nhánh."
+            explanation: "Sai. Ghi token trực tiếp trong `.gitlab-ci.yml` khiến mọi nhánh và mọi người có quyền đọc repo đều xem được bí mật."
+          - id: "B"
+            answer: "Đưa token vào `cache` để các job deploy dùng lại."
+            explanation: "Sai. Lưu token vào `cache` không an toàn vì cache chia sẻ rộng rãi và không có cơ chế kiểm soát truy cập theo nhánh bảo vệ."
+          - id: "C"
+            answer: "Lưu token dưới CI/CD variable `protected` cho protected ref."
+            explanation: "Đúng. Đánh dấu CI/CD variable là `protected` bảo đảm GitLab chỉ truyền biến token vào các job chạy trên protected branch hoặc protected tag đã được quản trị."
+          - id: "D"
+            answer: "Xuất token vào `artifacts:paths` có thời hạn rất ngắn."
+            explanation: "Sai. Đưa token vào `artifacts` có thể làm rò rỉ token cho bất kỳ ai có quyền tải artifact của job dù thời hạn ngắn."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Pipeline cần lấy quyền truy cập cloud ngắn hạn nhưng chính sách cấm lưu access key dài hạn trong GitLab. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng masked variable chứa cloud access key dài hạn."
+            explanation: "Sai. Masked variable chỉ che giá trị khi in ra log job chứ vẫn lưu access key dài hạn tĩnh trong cấu hình GitLab."
+          - id: "B"
+            answer: "Dùng protected variable chứa cloud access key dài hạn."
+            explanation: "Sai. Protected variable giới hạn phạm vi nhánh chạy được biến nhưng bản thân giá trị lưu trong GitLab vẫn là access key dài hạn, vi phạm chính sách."
+          - id: "C"
+            answer: "Dùng dotenv artifact để phát cloud access key dài hạn."
+            explanation: "Sai. Dotenv artifact dùng để truyền biến động từ một job sang job sau trong pipeline, không loại bỏ việc lưu khóa tĩnh dài hạn."
+          - id: "D"
+            answer: "Dùng OIDC ID token đổi lấy thông tin xác thực ngắn hạn."
+            explanation: "Đúng. Sử dụng GitLab OIDC `id_tokens` cấp JWT ngắn hạn cho job để trao đổi trực tiếp với nhà cung cấp cloud lấy thông tin xác thực tạm thời mà không lưu access key dài hạn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Nhiều project cần tái sử dụng job quét bảo mật từ một repo template và khóa vào revision được duyệt. Nên dùng cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép YAML quét bảo mật vào từng repo của nhóm."
+            explanation: "Sai. Sao chép thủ công file YAML vào từng project làm phân mảnh cấu hình và rất khó cập nhật đồng loạt khi sửa chính sách quét bảo mật."
+          - id: "B"
+            answer: "Dùng `include:project` trỏ template và cố định `ref`."
+            explanation: "Đúng. `include:project` cho phép nhúng tệp cấu hình CI từ repository template dùng chung và tham số `ref` (tag hoặc commit SHA) khóa chính xác phiên bản template đã được phê duyệt."
+          - id: "C"
+            answer: "Dùng `cache:paths` để tải cấu hình từ project khác."
+            explanation: "Sai. `cache:paths` chỉ hoạt động trong phạm vi cache runner của dự án chứ không dùng để nạp định nghĩa pipeline YAML từ repository khác."
+          - id: "D"
+            answer: "Dùng `artifacts:paths` truyền file YAML giữa các project khác."
+            explanation: "Sai. `artifacts:paths` truyền tệp sản phẩm giữa các job trong cùng một pipeline, không dùng để tái sử dụng định nghĩa job YAML giữa các project khác nhau."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Môi trường phát hành và Triển khai an toàn"
+    questions:
+      - index: 0
+        question: "Nhóm muốn production chạy đúng container image từng được kiểm thử, dù tag image có thể trỏ sang nội dung mới. Nên truyền gì sang deploy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng tag `latest` đã đẩy từ build lên container registry."
+            explanation: "Sai. Tag `latest` có thể bị ghi đè bởi một lần build khác giữa lúc kiểm thử và deploy, dẫn tới production chạy khác image đã kiểm thử."
+          - id: "B"
+            answer: "Dùng tên nhánh Git nơi image đã được build thành công."
+            explanation: "Sai. Tên nhánh Git không định danh duy nhất một bản build container image vì nhiều commit trên cùng nhánh có thể đẩy nhiều image khác nhau."
+          - id: "C"
+            answer: "Dùng tên runner đã thực hiện job build của pipeline."
+            explanation: "Sai. Tên runner thực hiện job build không xác định nội dung container image trong registry."
+          - id: "D"
+            answer: "Dùng image digest đã kiểm thử sau khi image được push."
+            explanation: "Đúng. Sau khi push image, job build truyền image digest (mã băm SHA-256 bất biến) sang job deploy để production kéo chính xác bản image đã qua kiểm thử."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn GitLab Environments hiển thị deployment `staging` kèm URL ứng dụng, nên khai báo gì trong job deploy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo `environment:name` và `environment:url`."
+            explanation: "Đúng. Khai báo `environment:name` và `environment:url` trong job deploy giúp GitLab ghi nhận lịch sử triển khai lên giao diện Environments kèm nút mở nhanh URL ứng dụng."
+          - id: "B"
+            answer: "Khai báo `artifacts:name` và `artifacts:paths` trong deploy."
+            explanation: "Sai. `artifacts:name` và `artifacts:paths` cấu hình tên và tệp artifact lưu sau job, không đăng ký môi trường và URL trên GitLab Environments."
+          - id: "C"
+            answer: "Khai báo `cache:key` và `cache:paths` trong job."
+            explanation: "Sai. `cache:key` và `cache:paths` chỉ quản lý bộ nhớ đệm cho runner, không liên quan đến hiển thị deployment của môi trường."
+          - id: "D"
+            answer: "Khai báo `rules:changes` và `rules:exists`."
+            explanation: "Sai. `rules:changes` và `rules:exists` chỉ quy định điều kiện kích hoạt job, không cung cấp thông tin môi trường cho GitLab Environments."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Deployment production cần người được cấp quyền bấm chạy thủ công, còn job CI khác chạy tự động. Thiết kế nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `when: always` và runner có tag `production`."
+            explanation: "Sai. `when: always` khiến job tự động chạy mọi lúc bất kể job trước đó thành công hay thất bại, không tạo cổng bấm tay thủ công."
+          - id: "B"
+            answer: "Dùng `allow_failure: true` cùng job deploy tự động."
+            explanation: "Sai. `allow_failure: true` chỉ cho phép pipeline tiếp tục xanh dù job đó lỗi, không biến job tự động thành bước phê duyệt thủ công."
+          - id: "C"
+            answer: "Dùng `interruptible: true` cho mọi job production."
+            explanation: "Sai. `interruptible: true` cho phép hủy job tự động khi có commit mới trên cùng nhánh, không tạo cơ chế bấm chạy thủ công và nguy hiểm cho production."
+          - id: "D"
+            answer: "Dùng `when: manual` cùng protected environment."
+            explanation: "Đúng. Kết hợp `when: manual` trên job deploy để dừng chờ kích hoạt thủ công cùng Protected Environment để giới hạn chỉ những người dùng được cấp quyền mới được chạy deployment production."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Hai pipeline của nhánh chính cùng tới bước deploy production; đội cần đảm bảo chúng không chạy song song. Cấu hình nào giải quyết trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `needs` để deploy chờ artifact của build."
+            explanation: "Sai. `needs` chỉ thiết lập thứ tự phụ thuộc giữa các job bên trong cùng một pipeline chứ không khóa đồng bộ giữa hai pipeline khác nhau."
+          - id: "B"
+            answer: "Dùng `parallel` để giới hạn lượng job deploy."
+            explanation: "Sai. `parallel` dùng để nhân bản một job thành nhiều job con chạy song song trong cùng pipeline, không ngăn hai pipeline riêng biệt deploy đè lên nhau."
+          - id: "C"
+            answer: "Dùng `cache:key` chung cho hai pipeline deploy."
+            explanation: "Sai. `cache:key` chỉ định khóa bộ nhớ đệm tệp, không có cơ chế khóa tương tranh để ngăn hai job deploy chạy cùng lúc."
+          - id: "D"
+            answer: "Dùng `resource_group` chung cho job deploy production."
+            explanation: "Đúng. Khai báo cùng một `resource_group` trên job deploy buộc GitLab chỉ cho phép một job thuộc nhóm tài nguyên đó chạy tại một thời điểm và xếp hàng các job từ pipeline khác."
+        correctAnswerId: "D"

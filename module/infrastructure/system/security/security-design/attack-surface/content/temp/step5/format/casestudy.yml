@@ -1,0 +1,452 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểm kê tài sản mạng, DNS, subdomain và hạ tầng biên"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp mở thêm cổng đối tác nhưng CMDB chưa cập nhật hostname, API gateway và địa chỉ IP mới; nhóm bảo mật chỉ quét các tài sản đã có trong danh sách cũ."
+        resolve: "Tích hợp cơ chế khám phá bề mặt tấn công tự động (External Attack Surface Management) trực tiếp với các nguồn hạ tầng thực tế (DNS zones, cloud control plane, load balancer và Certificate Transparency logs) để tự động phát hiện và đồng bộ tài sản mới về CMDB; bắt buộc quy trình mở cổng đối tác phải đăng ký metadata chủ sở hữu và đưa vào phạm vi quét trước khi cấp lưu lượng thật."
+        knowledge: "CMDB cập nhật thủ công luôn tồn tại độ trễ và dễ bỏ sót tài sản mới triển khai (shadow perimeter). Quản trị bề mặt tấn công tin cậy đòi hỏi kết hợp nguồn khám phá tự động từ hạ tầng thực tế với quy trình kiểm soát thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành phát hiện một subdomain trỏ đến máy chủ thử nghiệm đã ngừng quản lý; dịch vụ vẫn truy cập được từ Internet và chứa bản build cũ có dữ liệu mẫu gần giống production."
+        resolve: "Cô lập và tắt máy chủ thử nghiệm trái phép ngay lập tức, gỡ bỏ bản ghi DNS trỏ tới IP đó và rà soát nhật ký truy cập để đánh giá nguy cơ rò rỉ dữ liệu; về lâu dài, ban hành quy trình decommissioning bắt buộc thu hồi đồng bộ DNS cùng tài nguyên compute và cấm dùng dữ liệu thật hoặc gần giống production trong các môi trường phi sản xuất."
+        knowledge: "Các tài sản bị lãng quên (zombie subdomains/servers) thường không được vá lỗi định kỳ, chạy cấu hình gỡ lỗi cũ nhưng lại mang danh nghĩa tên miền chính thức, trở thành điểm vào thuận lợi nhất trên bề mặt tấn công công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm sản phẩm tạo môi trường demo trên cloud bằng tài khoản cá nhân; tài nguyên không gắn tag owner hoặc thời hạn nên không xuất hiện trong quy trình kiểm kê tập trung."
+        resolve: "Cấm khởi tạo tài nguyên sản phẩm trên tài khoản cloud cá nhân thông qua chính sách doanh nghiệp và quản trị chi phí/SSO; cung cấp các sandbox account nằm dưới Cloud Organization tập trung có sẵn guardrail tự động chặn tạo tài nguyên nếu thiếu tag `owner`, `environment` và `ttl`, kèm tác vụ tự động dọn dẹp tài nguyên quá hạn."
+        knowledge: "Tài nguyên tạo ngoài tổ chức cloud chính thức (shadow cloud) làm gãy hoàn toàn khả năng kiểm kê, giám sát cấu hình và thu hồi truy cập. Quản trị tập trung kết hợp bắt buộc gắn nhãn (tag-enforced provisioning) giúp ngăn tài sản vô chủ phát sinh từ gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "DNS zone có nhiều bản ghi CNAME và wildcard được tạo qua nhiều năm; một số hostname không còn chủ sở hữu nhưng vẫn trỏ đến dịch vụ bên thứ ba có thể bị chiếm quyền cấu hình."
+        resolve: "Rà soát và quét định kỳ toàn bộ bản ghi DNS (`CNAME`, `A`, `ALIAS`, `NS`) trong các zone để phát hiện bản ghi treo (dangling DNS) trỏ tới tài nguyên bên thứ ba đã bị xóa hoặc hết hạn; xóa ngay các bản ghi không còn chủ sở hữu, hạn chế tối đa wildcard CNAME và thiết lập quy trình bắt buộc xóa bản ghi DNS trước khi hủy dịch vụ SaaS/cloud đích."
+        knowledge: "Lỗ hổng Subdomain Takeover xảy ra khi bản ghi DNS của tổ chức vẫn trỏ tới một dịch vụ đám mây/SaaS đã bị giải phóng: kẻ tấn công chỉ cần đăng ký lại đúng định danh dịch vụ đó tại nhà cung cấp thứ ba để chiếm quyền điều khiển subdomain hợp pháp và uy tín tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một địa chỉ IP public phục vụ nhiều virtual host; việc kiểm kê chỉ ghi nhận IP mà không liệt kê hostname, cổng và ứng dụng tương ứng khiến một ứng dụng quản trị bị bỏ sót."
+        resolve: "Chuẩn hóa mô hình kiểm kê theo bộ định danh đầy đủ `(IP, port, protocol, hostname/SNI, application_id, exposure_tier)`, trích xuất danh sách virtual host trực tiếp từ cấu hình reverse proxy/ingress, bản ghi DNS và SAN trong chứng thư TLS; tách hoàn toàn các ứng dụng quản trị ra khỏi IP công khai dùng chung, chuyển vào mạng nội bộ hoặc sau identity-aware proxy có MFA."
+        knowledge: "Với cơ chế virtual hosting và SNI, một địa chỉ IP đơn lẻ có thể phục vụ hàng chục ứng dụng khác nhau về mức độ nhạy cảm. Kiểm kê chỉ dựa trên IP mà bỏ qua tầng hostname/SNI sẽ bỏ sót các điểm vào quan trọng như giao diện quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng có IPv6 được bật tự động trên máy chủ nhưng firewall và công cụ quét chỉ kiểm tra IPv4; dịch vụ quản trị vô tình lộ qua địa chỉ IPv6 công khai."
+        resolve: "Kiểm kê và quản lý đồng bộ cả hai ngăn xếp mạng (IPv4 và IPv6) trên mọi giao diện máy chủ, security group và DNS (`AAAA`); tắt hoàn toàn IPv6 trên các hệ thống chưa có nhu cầu và năng lực phòng vệ tương ứng, hoặc áp đặt các rule tường lửa, ACL và phạm vi quét lỗ hổng nhất quán trên cả IPv6 lẫn IPv4 trước khi đưa dịch vụ vào vận hành."
+        knowledge: "Cấu hình bảo mật bất đối xứng trên hạ tầng dual-stack tạo ra điểm mù nghiêm trọng: các luật chặn trên tường lửa IPv4 không bảo vệ được các tiến trình đang lắng nghe trên địa chỉ IPv6 công khai, biến IPv6 thành đường đi vòng trực tiếp tới dịch vụ nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Điểm vào API, Gateway, Webhook và ranh giới luồng dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một load balancer cũ vẫn có listener cho giao thức và cổng không còn dùng; nhóm ứng dụng đã xóa route ở frontend nhưng listener backend vẫn chuyển tiếp đến dịch vụ nội bộ."
+        resolve: "Kiểm kê và dọn sạch toàn bộ listener, port và target group không còn nằm trong thiết kế kiến trúc hiện hành trên mọi load balancer; đồng thời áp dụng xác thực ở chính dịch vụ nội bộ (mTLS hoặc token xác thực ứng dụng thay vì tin cậy thụ động theo mạng từ load balancer) và tự động hóa đồng bộ vòng đời listener qua IaC."
+        knowledge: "Gỡ bỏ liên kết định tuyến ở giao diện frontend không tự đóng các điểm vào mở sẵn ở lớp hạ tầng (load balancer listener). Bất kỳ listener nào còn chuyển tiếp tới target nội bộ đều là một đường tấn công trực tiếp bỏ qua logic kiểm soát mới ở frontend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API gateway công bố danh sách route mới nhưng tài liệu OpenAPI và inventory chưa cập nhật; endpoint thử nghiệm có chức năng quản trị vẫn được truy cập bằng URL trực tiếp."
+        resolve: "Áp đặt mô hình quản trị API-as-Code: chỉ cho phép kích hoạt route trên API Gateway khi đã có đặc tả OpenAPI được duyệt kèm phân loại quyền truy cập (public/internal/admin), gỡ bỏ ngay endpoint thử nghiệm khỏi môi trường sản xuất và đồng bộ inventory tự động từ cấu hình thực tế của Gateway/runtime router thay vì tài liệu viết tay."
+        knowledge: "Shadow API và các endpoint thử nghiệm chưa ghi nhận tạo ra khoảng trống giữa phạm vi kiểm thử bảo mật với thực tế vận hành. Mọi route đang hoạt động tại tầng gateway đều là bề mặt tấn công thực sự bất kể có xuất hiện trong tài liệu hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API phiên bản cũ bị đánh dấu deprecated nhưng không có ngày ngừng hoạt động; client bên ngoài tiếp tục gọi endpoint cũ với cơ chế xác thực yếu hơn API hiện tại."
+        resolve: "Thiết lập chính sách ngừng hoạt động API có thời hạn rõ ràng (Sunset Policy): công bố ngày cắt dịch vụ qua header `Deprecation`/`Sunset`, theo dõi lưu lượng client để hỗ trợ chuyển đổi sang phiên bản mới, đồng thời nâng cấp chuẩn xác thực và rate limit của endpoint cũ ngang bằng phiên bản hiện tại trong thời gian quá độ trước khi tắt hẳn."
+        knowledge: "Zombie API (API cũ không có lịch khai tử) thường mang theo cơ chế xác thực yếu, thiếu kiểm tra phân quyền hiện đại hoặc nằm ngoài chính sách WAF mới nhất, trở thành mục tiêu ưu tiên để kẻ tấn công hạ cấp (downgrade) vượt qua hàng rào bảo vệ của phiên bản API mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng di động gọi trực tiếp một endpoint backend không đi qua API gateway; nhóm thiết kế chỉ đánh giá các điểm vào được ghi nhận trong gateway."
+        resolve: "Chặn toàn bộ truy cập trực tiếp từ Internet vào máy chủ backend (chỉ cho phép inbound từ dải IP hoặc chứng thư mTLS của API Gateway), buộc ứng dụng di động định tuyến mọi lời gọi API qua API Gateway thống nhất để áp dụng đầy đủ WAF, rate limiting, xác thực và ghi log; kết hợp phân tích nhị phân/lưu lượng ứng dụng di động để phát hiện toàn bộ endpoint thực tế đang được gọi."
+        knowledge: "Bỏ qua API Gateway (gateway bypass) tạo ra hai bề mặt phòng thủ lệch pha nhau: các endpoint lộ trực tiếp ở backend thường thiếu kiểm soát tốc độ, xác thực tập trung và giám sát biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "GraphQL endpoint cho phép introspection và truy vấn lồng sâu trên production; nhóm bảo mật chưa đánh giá chi phí truy vấn hoặc các object có thể truy cập qua quan hệ."
+        resolve: "Tắt `introspection` và giao diện GraphQL IDE trên môi trường production, áp đặt giới hạn độ sâu truy vấn (`max depth`), phân tích chi phí/độ phức tạp (`query cost limit`), giới hạn batching và timeout tại lớp gateway/GraphQL engine (hoặc dùng persisted queries); đồng thời kiểm tra phân quyền ở từng resolver quan hệ giữa các đối tượng để ngăn truy cập chéo dữ liệu."
+        knowledge: "GraphQL hợp nhất toàn bộ lược đồ dữ liệu sau một endpoint duy nhất: `introspection` giúp kẻ tấn công tự động thu thập toàn bộ schema, trong khi truy vấn lồng sâu hoặc duyệt cạnh quan hệ dễ gây từ chối dịch vụ (cạn kiệt CPU/DB) và rò rỉ dữ liệu qua quan hệ đối tượng (BOLA/IDOR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một webhook nhận sự kiện từ đối tác được triển khai ở endpoint public; sơ đồ luồng dữ liệu không thể hiện nguồn gửi, cơ chế xác minh chữ ký và hệ thống nội bộ nhận payload."
+        resolve: "Cập nhật Data Flow Diagram (DFD) mô tả rõ đối tác gửi, ranh giới mạng công cộng, tầng xác minh webhook và hệ thống nội bộ tiêu thụ sự kiện; triển khai xác minh chữ ký mật mã (HMAC/bất đối xứng trên raw body kèm timestamp/nonce chống replay), giới hạn kích thước và kiểm tra schema chặt chẽ tại biên trước khi đưa thông điệp vào hàng đợi nội bộ, kết hợp IP allowlist của đối tác nếu khả dụng."
+        knowledge: "Endpoint webhook công khai là điểm tiếp nhận dữ liệu không tin cậy từ bên ngoài đẩy thẳng vào luồng xử lý sự kiện nội bộ. Nếu không mô hình hóa ranh giới tin cậy và xác minh chữ ký nguồn gửi, kẻ tấn công có thể giả mạo sự kiện đối tác để kích hoạt sai lệch nghiệp vụ hoặc khai thác parser phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng tải URL do người dùng cung cấp để lấy ảnh đại diện; máy chủ có thể truy cập metadata service và các dải mạng nội bộ nhưng luồng này chưa được đưa vào threat model."
+        resolve: "Đưa luồng outbound fetch vào Threat Model và triển khai phòng vệ SSRF đa tầng: chỉ cho phép giao thức `https://` tới danh sách đích hợp lệ (hoặc qua egress proxy cô lập hoàn toàn khỏi mạng nội bộ), phân giải DNS và chặn mọi dải IP private/loopback/link-local (`169.254.169.254`, `10.0.0.0/8`, `127.0.0.0/8`, IPv6 tương ứng) ngay tại tầng kết nối mạng (tắt redirect hoặc kiểm tra lại IP sau mỗi redirect), đồng thời bật IMDSv2 trên cloud VM."
+        knowledge: "Tính năng máy chủ tải URL theo đầu vào người dùng tạo ra cầu nối tấn công Server-Side Request Forgery (SSRF), cho phép kẻ tấn công từ ngoài Internet lợi dụng vị trí mạng của máy chủ để chạm tới metadata credential của cloud và các dịch vụ nội bộ không công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một chức năng export cho phép người dùng chỉ định tên máy chủ lưu trữ; nhóm thiết kế chưa kiểm tra việc truy cập các dịch vụ nội bộ qua DNS hoặc địa chỉ IP sau redirect."
+        resolve: "Loại bỏ quyền nhập tự do hostname đích của người dùng (thay bằng danh sách tích hợp lưu trữ đã đăng ký và xác minh trước); nếu bắt buộc kết nối theo URL động, tắt hoàn toàn HTTP redirect tự động, kiểm tra dải IP đích hợp lệ ngay tại thời điểm thiết lập socket sau khi phân giải DNS (chống DNS rebinding và TOCTOU) và đặt worker export trong phân vùng mạng cô lập không định tuyến được vào mạng nội bộ hay metadata endpoint."
+        knowledge: "Kiểm tra hostname đầu vào bằng chuỗi ký tự dễ bị vượt qua bằng kỹ thuật DNS rebinding (lần phân giải đầu trả IP công cộng, lần mở kết nối trả IP nội bộ) hoặc HTTP redirect sang `127.0.0.1` / `169.254.169.254`. Chỉ cô lập mạng egress của worker kết hợp kiểm tra IP tại tầng socket mới ngăn được đường tấn công này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Luồng dữ liệu từ Internet đi qua CDN, WAF, reverse proxy và service mesh nhưng sơ đồ tin cậy chỉ thể hiện trình duyệt và ứng dụng; header định danh có thể bị tin cậy sai tại hop trung gian."
+        resolve: "Vẽ lại DFD đầy đủ từng hop trung gian (Browser → CDN → WAF → Reverse Proxy → Service Mesh → App) kèm ranh giới tin cậy giữa các lớp; cấu hình lớp biên ngoài cùng xóa hoặc ghi đè hoàn toàn các header nhạy cảm do client gửi (`X-Forwarded-For`, `X-User-Id`, `X-Original-URL`), chỉ tin cậy header từ hop liền kề được xác thực bằng mTLS/IP allowlist, và chặn mọi đường truy cập trực tiếp vào origin bỏ qua CDN/WAF."
+        knowledge: "Trong kiến trúc nhiều lớp proxy trung gian, nếu tầng sau mặc nhiên tin cậy header chuyển tiếp từ tầng trước mà không xác thực danh tính hop gửi hoặc còn lối đi tắt trực tiếp, kẻ tấn công có thể giả mạo địa chỉ IP nguồn, danh tính người dùng hoặc đường dẫn yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân đoạn mạng, định tuyến và dịch vụ hạ tầng nội bộ"
+    cases:
+      - index: 0
+        situation: "Một hệ thống microservices chia sẻ cùng network segment; dịch vụ xử lý ảnh bị xâm nhập có thể kết nối trực tiếp đến cơ sở dữ liệu và dịch vụ quản trị không cần qua policy trung gian."
+        resolve: "Triển khai phân đoạn mạng chi tiết (micro-segmentation qua Security Group, Kubernetes NetworkPolicy và Service Mesh mTLS AuthorizationPolicy) theo nguyên tắc mặc định từ chối (deny-all): chỉ mở đúng luồng `(source_identity -> target_service:port)` cần thiết cho nghiệp vụ, tách dịch vụ xử lý tệp/ảnh vào vùng ít tin cậy riêng không có tuyến kết nối tới cơ sở dữ liệu lõi và dịch vụ quản trị."
+        knowledge: "Mạng phẳng nội bộ (flat network) cho phép kẻ tấn công di chuyển ngang (lateral movement) tự do sau khi chiếm một dịch vụ biên dễ tổn thương như bộ phân tích ảnh/tệp. Phân đoạn mạng kết hợp xác thực định danh giữa dịch vụ giúp cô lập bán kính ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm kiến trúc đánh dấu subnet là private nên cho rằng tài nguyên không thể bị truy cập từ Internet; route table và NAT gateway thực tế cho phép một số luồng outbound không được giới hạn."
+        resolve: "Đưa toàn bộ đường định tuyến outbound (NAT Gateway, route table, egress proxy) vào phân tích bề mặt tấn công; áp dụng kiểm soát egress theo danh sách đích được phép (egress allowlist qua firewall/egress proxy hoặc Private/VPC endpoints cho dịch vụ cloud) để chặn workload nhạy cảm tự do mở kết nối tới IP/tên miền lạ ngoài Internet."
+        knowledge: "Khái niệm 'private subnet' chỉ ngăn kết nối chủ động từ Internet đi vào (inbound), không tự bảo vệ chiều đi ra (outbound). Kênh outbound mở rộng cho phép mã độc bên trong thiết lập kết nối điều khiển (C2), tải thêm payload hoặc tuồn dữ liệu ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Security group của một workload cho phép inbound từ toàn bộ dải mạng nội bộ; dải này bao gồm cả máy trạm người dùng và môi trường thử nghiệm không cùng mức tin cậy."
+        resolve: "Thay thế các rule cho phép cả dải CIDR nội bộ rộng lớn (`10.0.0.0/8`, `172.16.0.0/12`) bằng quy tắc tham chiếu chính xác tới Security Group hoặc định danh mTLS của đúng dịch vụ gọi hợp lệ; cô lập mạng máy trạm văn phòng và môi trường dev/test sang phân khu mạng riêng không có quyền kết nối trực tiếp vào cổng nội bộ của production."
+        knowledge: "Tin cậy mặc định toàn bộ dải địa chỉ mạng nội bộ gộp chung máy trạm nhân viên, môi trường thử nghiệm và hệ thống sản xuất vào một vùng tin cậy đồng nhất, khiến một máy trạm bị nhiễm mã độc dễ dàng tấn công thẳng vào hạ tầng production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cổng quản trị chỉ được giới hạn theo IP văn phòng nhưng nhân viên có thể truy cập qua VPN dùng chung; sơ đồ đường đi tấn công chưa thể hiện thiết bị đầu cuối và danh tính người dùng."
+        resolve: "Chuyển cơ chế bảo vệ cổng quản trị từ lọc IP đơn thuần sang mô hình Zero Trust / Identity-Aware Access: yêu cầu xác thực danh tính người dùng qua SSO + MFA mạnh, kiểm tra trạng thái an toàn của thiết bị đầu cuối (device posture), áp dụng truy cập tạm thời (Just-In-Time) qua bastion/identity-aware proxy, và cập nhật sơ đồ attack path thể hiện đầy đủ chuỗi từ thiết bị đầu cuối tới giao diện quản trị."
+        knowledge: "Giới hạn truy cập cổng quản trị theo IP văn phòng hoặc dải VPN dùng chung đặt toàn bộ niềm tin vào thiết bị đầu cuối: bất kỳ máy cá nhân hoặc nhân sự không thuộc nhóm quản trị nào dùng chung IP/VPN đều chạm được tới bề mặt quản trị nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ DNS nội bộ cho phép recursive query từ nhiều mạng không cần thiết; một máy chủ bị chiếm dụng có thể dùng resolver này để hỗ trợ dò quét hoặc tunnel dữ liệu."
+        resolve: "Giới hạn quyền truy vấn đệ quy (DNS recursion) trên resolver nội bộ chỉ cho các vùng mạng thực sự cần truy cập Internet; đối với phân khúc workload nhạy cảm, cấu hình split-horizon DNS chỉ phân giải tên miền nội bộ cần thiết và bật giám sát nhật ký DNS (DNS firewall / RPZ) để phát hiện truy vấn tên miền dài bất thường hoặc tần suất cao đặc trưng của DNS tunneling."
+        knowledge: "Vì lưu lượng DNS thường được cho phép xuyên qua nhiều lớp tường lửa, một DNS resolver nội bộ cho phép truy vấn đệ quy rộng rãi dễ bị lạm dụng làm kênh ngầm truyền dữ liệu (DNS tunneling/C2) và công cụ trinh sát bản đồ mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bề mặt tấn công Cloud, IAM và đường dẫn đặc quyền"
+    cases:
+      - index: 0
+        situation: "Một tài khoản cloud có quyền liệt kê và đọc nhiều storage bucket; attack path từ credential của workload phát triển đến dữ liệu production chưa được mô hình hóa."
+        resolve: "Xây dựng đồ thị phân tích đường tấn công IAM từ toàn bộ workload phát triển tới tài nguyên dữ liệu; tách biệt hoàn toàn cloud account/project của môi trường phát triển khỏi production, loại bỏ quyền wildcard liệt kê/đọc toàn bộ bucket và giới hạn IAM policy + bucket resource policy chỉ cho phép đúng workload production truy cập đúng bucket sản xuất tương ứng."
+        knowledge: "Trong điện toán đám mây, hệ thống định danh và phân quyền IAM chính là ranh giới bảo mật cốt lõi. Cấp quyền đọc/liệt kê rộng cho một credential ở môi trường phát triển tạo ra đường dẫn tấn công trực tiếp tới dữ liệu production nếu không cô lập account và tài nguyên đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Role của máy ảo cloud có quyền đọc metadata và secret của nhiều dịch vụ; ứng dụng có SSRF có thể tiếp cận endpoint metadata để lấy credential ngoài dự kiến."
+        resolve: "Kích hoạt bắt buộc IMDSv2 (yêu cầu session token qua HTTP `PUT` và đặt `hop limit = 1` nếu có container) để vô hiệu hóa các cuộc tấn công SSRF phổ biến qua `GET`; thu hẹp quyền IAM role gắn cho VM xuống mức tối thiểu chỉ truy cập đúng secret của ứng dụng trên VM đó, đồng thời vá và cô lập lỗ hổng SSRF ở tầng ứng dụng/egress."
+        knowledge: "Instance Metadata Service (`169.254.169.254`) cung cấp temporary credential của cloud role qua HTTP nội bộ không cần mật khẩu. Khi kết hợp lỗ hổng SSRF với IAM role dư thừa quyền, kẻ tấn công từ bên ngoài có thể trích xuất credential để truy cập trực tiếp vào kho bí mật và cloud API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Bucket chứa bản sao dữ liệu production được cấu hình public-read để phục vụ kiểm thử tích hợp; thay đổi này không được phát hiện vì scanner chỉ đánh giá bucket chính."
+        resolve: "Bật chính sách chặn truy cập công khai ở cấp toàn bộ tài khoản và tổ chức cloud (Account/Org Block Public Access), mở rộng công cụ CSPM quét liên tục toàn bộ 100% tài nguyên ở mọi tài khoản và region (không loại trừ bucket phụ/test), đóng ngay quyền `public-read` trên bucket bản sao và cấm sử dụng dữ liệu production chưa ẩn danh hóa cho kiểm thử."
+        knowledge: "Các kho lưu trữ bản sao tạm thời (shadow data buckets) thường nằm ngoài danh mục kiểm soát chính nhưng lại chứa dữ liệu nhạy cảm tương đương bản gốc, tạo ra lỗ hổng rò rỉ dữ liệu công khai dễ bị các máy quét tự động phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Snapshot volume và image máy ảo cũ vẫn tồn tại sau khi hệ thống nguồn bị xóa; các bản sao này chứa dữ liệu, khóa hoặc cấu hình nhạy cảm nhưng không nằm trong inventory."
+        resolve: "Đưa toàn bộ disk snapshot và VM/AMI image vào danh mục kiểm kê tài sản cloud tập trung; thiết lập chính sách vòng đời tự động xóa snapshot quá hạn lưu giữ, bắt buộc mã hóa mọi volume/snapshot bằng khóa KMS riêng, xóa sạch khóa tĩnh/secret khỏi VM image và rà soát quyền chia sẻ để đảm bảo không snapshot nào bị đặt công khai hoặc chia sẻ sang tài khoản ngoài."
+        knowledge: "Hủy máy chủ ảo không tự động dọn dẹp các snapshot hoặc image đã chụp trước đó. Các bản sao tĩnh này đóng băng toàn bộ dữ liệu lịch sử, bí mật cấu hình và mã nguồn cũ, tạo thành bề mặt lộ lọt dữ liệu âm thầm nếu không được quản lý vòng đời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Cloud control plane cho phép tạo access key dài hạn và policy wildcard; một credential bị lộ từ môi trường build có thể thay đổi cấu hình mạng của production."
+        resolve: "Loại bỏ hoàn toàn access key dài hạn khỏi quy trình build (thay bằng OIDC Workload Identity Federation với token ngắn hạn), áp dụng Service Control Policy (SCP) hoặc Permission Boundary cấm các vai trò thường và CI tạo static key hay chỉnh sửa cấu hình mạng lõi/IAM production; rà soát và thu hồi toàn bộ policy wildcard `*` không thuộc quyền quản trị hạ tầng cốt lõi."
+        knowledge: "Quyền thao tác trên control plane (sửa firewall, route table, IAM policy) có mức độ nguy hiểm tối đa vì cho phép kẻ tấn công tự mở lối vào mạng và tự cấp thêm đặc quyền bền vững nếu lấy được credential từ khâu build."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một workload dùng chung service account với nhiều ứng dụng; khi một ứng dụng bị xâm nhập, nhóm không thể xác định những tài nguyên khác có thể bị truy cập theo cùng danh tính."
+        resolve: "Tái cấu trúc theo mô hình một ứng dụng – một danh tính riêng (dedicated service account per workload): tách từng ứng dụng sang service account độc lập chỉ gắn quyền tối thiểu cho đúng tài nguyên của nó, gắn metadata chủ sở hữu rõ ràng và kiểm tra nhật ký truy cập để loại bỏ dần các quyền cũ khỏi tài khoản dùng chung rồi thu hồi."
+        knowledge: "Chia sẻ một service account cho nhiều ứng dụng vừa làm phình bán kính ảnh hưởng khi một ứng dụng bị xâm nhập, vừa làm mất khả năng quy trách nhiệm trong audit log vì không phân biệt được lời gọi API xuất phát từ ứng dụng nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Quy trình đăng nhập quản trị tập trung qua SSO nhưng một giao diện quản trị cũ vẫn hỗ trợ tài khoản local; điểm vào này không nằm trong sơ đồ định danh và không áp dụng MFA."
+        resolve: "Kiểm kê toàn diện mọi giao diện và cổng xác thực hiện có để phát hiện các luồng tài khoản local tồn đọng; vô hiệu hóa đăng nhập mật khẩu local trên giao diện quản trị cũ (chỉ giữ tối đa một tài khoản break-glass khóa trong két vật lý kèm cảnh báo tức thì nếu được sử dụng), bắt buộc toàn bộ truy cập quản trị đi qua SSO/IdP với MFA mạnh và cập nhật vào sơ đồ kiểm kê & kiểm thử."
+        knowledge: "Các luồng xác thực cũ không qua SSO/MFA tạo thành điểm yếu nhất trong bề mặt định danh (authentication bypass via legacy path), cho phép kẻ tấn công dò mật khẩu hoặc tái sử dụng credential để vượt qua hệ thống bảo vệ hiện đại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhân viên có quyền truy cập hệ thống production qua nhiều nhóm lồng nhau; inventory quyền chỉ ghi role trực tiếp nên không phát hiện đường dẫn đặc quyền gián tiếp."
+        resolve: "Triển khai công cụ phân tích quyền hiệu lực theo đồ thị (effective permission / IAM graph analysis) duyệt đệ quy toàn bộ các tầng nhóm lồng nhau, role delegation và group mapping từ IdP tới từng tài nguyên production; làm phẳng cấu trúc nhóm dư thừa, thu hồi các quyền gián tiếp vượt quá nhu cầu công việc và thực hiện rà soát quyền định kỳ (access recertification) dựa trên quyền hiệu lực thực tế."
+        knowledge: "Cấu trúc nhóm lồng nhau (nested groups) tạo ra các đường dẫn đặc quyền bắc cầu mà kiểm kê nông (chỉ xem gán trực tiếp) bỏ sót. Đánh giá bề mặt tấn công danh tính bắt buộc phải tính toán tập quyền hiệu lực cuối cùng sau khi khai triển toàn bộ đồ thị kế thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chuỗi cung ứng phần mềm, CI/CD và tích hợp bên thứ ba"
+    cases:
+      - index: 0
+        situation: "Token của pipeline CI có quyền publish image và cập nhật deployment trên nhiều namespace; nhóm bảo mật chưa lập bản đồ đường đi từ repository bên ngoài đến cluster production."
+        resolve: "Lập bản đồ attack path đầu-cuối từ kho mã nguồn (nhánh, PR, reusable workflow) → CI runner → container registry → cluster production; tách biệt danh tính build (chỉ push vào staging/registry có ký ảnh) khỏi danh tính deploy production (dùng OIDC token riêng gắn với môi trường được bảo vệ và yêu cầu phê duyệt thủ công), đồng thời thu hẹp quyền triển khai của từng pipeline về đúng namespace riêng của ứng dụng đó."
+        knowledge: "Hệ thống CI/CD nối trực tiếp kho mã nguồn với hạ tầng sản xuất: nếu token CI sở hữu quyền triển khai rộng khắp cluster mà thiếu chốt chặn phê duyệt môi trường, việc thay đổi mã nguồn hoặc pipeline ở nhánh kém an toàn sẽ dẫn thẳng tới kiểm soát cluster production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Runner CI dùng chung cho nhiều repository và có thể truy cập network nội bộ; một job xử lý pull request không tin cậy có thể tiếp cận dịch vụ quản trị qua runner."
+        resolve: "Tách biệt hoàn toàn runner chạy pull request công khai/không tin cậy sang phân khu mạng cô lập (sandbox/DMZ) không có tuyến định tuyến vào mạng nội bộ hay dịch vụ quản trị; chuyển sang ephemeral runner (tạo mới và hủy ngay sau mỗi job) và cấm chạy mã PR không tin cậy trên cùng runner có gắn secret hoặc quyền truy cập nội bộ."
+        knowledge: "Runner dùng chung kết nối được vào mạng nội bộ đóng vai trò bàn đạp trực tiếp cho mã độc ẩn trong script build hoặc pull request bên ngoài thực hiện dò quét và tấn công các dịch vụ quản trị nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Artifact được tải từ registry bên ngoài mà không xác minh chữ ký hoặc provenance; dependency bị thay thế có thể đi vào image production qua pipeline phát hành."
+        resolve: "Sử dụng private mirror/proxy registry nội bộ có kiểm duyệt và khóa chặt phiên bản theo digest SHA-256 cho base image lẫn thư viện phụ thuộc; áp dụng ký và xác minh chữ ký số cùng provenance attestation (như Sigstore/SLSA) cho artifact nội bộ, đồng thời bật Admission Controller trên cluster để chặn triển khai mọi container image không có chữ ký hợp lệ từ pipeline tin cậy."
+        knowledge: "Tải artifact chỉ dựa trên tên tag thay đổi được từ nguồn ngoài mà không kiểm tra chữ ký và nguồn gốc (provenance) mở đường cho tấn công thay thế chuỗi cung ứng phần mềm đi thẳng vào môi trường production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thư viện nội bộ được phân phối qua package registry dùng chung; namespace package có thể bị chiếm do tên chưa được bảo vệ và quy trình publish không yêu cầu xác thực mạnh."
+        resolve: "Đăng ký bảo vệ scope/namespace gói nội bộ chính thức hoặc cấu hình registry riêng biệt chỉ trỏ tới private registry nội bộ cho các gói của tổ chức (cấm fallback ra public registry để chống Dependency Confusion); bắt buộc xác thực MFA/OIDC trusted publisher khi xuất bản gói và giới hạn quyền publish chỉ cho pipeline phát hành chính thức."
+        knowledge: "Lỗ hổng Dependency Confusion xảy ra khi công cụ quản lý gói thấy phiên bản cao hơn của tên thư viện nội bộ được kẻ tấn công đăng ký trên public registry. Bảo vệ namespace gói, ưu tiên tuyệt đối private registry và xác thực publish mạnh sẽ đóng đường tấn công này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhà cung cấp SaaS có quyền truy cập dữ liệu khách hàng qua OAuth integration; inventory bên thứ ba chỉ ghi tên nhà cung cấp mà không thể hiện scope token và dữ liệu được chia sẻ."
+        resolve: "Mở rộng danh mục quản trị tích hợp bên thứ ba ghi nhận chi tiết từng ứng dụng OAuth, danh sách `scope` được cấp, loại dữ liệu và tài khoản chịu tác động, chủ sở hữu nghiệp vụ và hạn rà soát lại; thu hồi ngay các kết nối không còn sử dụng hoặc đang giữ scope vượt quá nhu cầu và thiết lập bước phê duyệt bảo mật trước khi cấp phép OAuth mới."
+        knowledge: "Mỗi tích hợp OAuth với đối tác SaaS mở rộng bề mặt tấn công vượt khỏi biên doanh nghiệp: nếu hệ thống đối tác bị xâm nhập, kẻ tấn công có thể khai thác hợp pháp dữ liệu nội bộ tương ứng với phạm vi `scope` token đã được phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống phân tích gửi bản sao dữ liệu production đến dịch vụ telemetry bên ngoài; data flow diagram không ghi endpoint đích, trường dữ liệu hoặc thời hạn lưu trữ."
+        resolve: "Cập nhật Data Flow Diagram cho tất cả các luồng xuất dữ liệu telemetry/analytics, lập danh mục trường dữ liệu được phép gửi kèm chính sách lọc/băm/ẩn danh hóa mọi PII, token và bí mật ngay trước khi rời hệ thống; xác minh cơ chế mã hóa truyền tải cùng thời hạn lưu trữ phía nhà cung cấp và chặn ở egress proxy các đích truyền tải chưa được phê duyệt."
+        knowledge: "Đánh giá bề mặt tấn công chỉ tập trung vào chiều đi vào (inbound) dễ bỏ qua các luồng dữ liệu đi ra (outbound telemetry), nơi thông tin nhạy cảm thường vô tình bị xuất sang hệ thống bên thứ ba thiếu kiểm soát tương đương production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Khóa ký phần mềm được lưu trong máy build có nhiều người truy cập; đường tấn công từ tài khoản developer đến quy trình ký và phát hành chưa được đánh giá."
+        resolve: "Di chuyển khóa ký phần mềm ra khỏi máy build chung vào HSM hoặc dịch vụ KMS/ký chuyên dụng trên cloud (hoặc dùng keyless signing theo OIDC gắn chặt với pipeline phát hành), cấu hình chỉ pipeline phát hành đã qua review mới được gọi API ký (không thể xuất private key), và áp dụng MFA cùng phân tách nhiệm vụ trên kho mã nguồn và hạ tầng build."
+        knowledge: "Lưu khóa ký trên máy build nhiều người truy cập tạo ra đường tấn công ngắn từ một tài khoản developer bị xâm nhập tới việc phát hành phần mềm chứa mã độc mang chữ ký hợp lệ của chính tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tài sản phi truyền thống, Kubernetes và bề mặt xử lý ứng dụng"
+    cases:
+      - index: 0
+        situation: "Thiết bị IoT trong mạng văn phòng chạy firmware cũ và có dịch vụ quản trị mặc định; thiết bị không được đưa vào inventory vì không thuộc nhóm máy chủ truyền thống."
+        resolve: "Mở rộng kiểm kê mạng tự động (network discovery / NAC / DHCP profiling) để phát hiện toàn bộ thiết bị IoT, thiết bị văn phòng và phần cứng nhúng; tách toàn bộ nhóm thiết bị này sang VLAN cô lập hoàn toàn không kết nối được tới mạng máy trạm hay máy chủ, đổi mật khẩu mặc định, tắt dịch vụ quản trị dư thừa và cập nhật hoặc thay thế thiết bị hết hạn hỗ trợ."
+        knowledge: "Thiết bị IoT chạy firmware cũ và mật khẩu mặc định tạo thành điểm xâm nhập ít được bảo vệ nhất trên mạng vật lý/nội bộ, giúp kẻ tấn công đứng chân và dò quét sang hạ tầng cốt lõi nếu thiếu phân đoạn mạng và kiểm kê đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cluster Kubernetes có nhiều ingress controller và service type LoadBalancer; inventory chỉ ghi endpoint của ingress chính nên các service phụ vẫn lộ ra Internet."
+        resolve: "Đồng bộ danh mục tài sản tự động trực tiếp từ Kubernetes API (`Ingress`, `Gateway`, `Service` loại `LoadBalancer`/`NodePort`) và cloud load balancer để ghi nhận 100% điểm lộ theo thời gian thực; áp dụng Admission Policy cấm các nhóm ứng dụng tự ý tạo `Service` kiểu `LoadBalancer` public hoặc `NodePort` ngoài quy hoạch của ingress trung tâm."
+        knowledge: "Trong Kubernetes, chỉ một dòng khai báo `type: LoadBalancer` trong cấu hình triển khai có thể tự động mở IP công khai trực tiếp trên cloud, tạo thành điểm vào mới hoàn toàn bỏ qua ingress chính và WAF biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Node Kubernetes cho phép pod dùng hostPath và hostNetwork; một workload có quyền thấp có thể tiếp cận tài nguyên host hoặc dịch vụ node ngoài phạm vi dự kiến."
+        resolve: "Áp dụng Pod Security Standards ở mức `Restricted` (tối thiểu `Baseline` cho các trường hợp đặc thù) qua Admission Controller để cấm mặc định `hostPath`, `hostNetwork`, `hostPID`, `hostIPC` và container `privileged` trên mọi namespace ứng dụng; chỉ cho phép ngoại lệ ở namespace hạ tầng chuyên biệt với quyền `readOnly` giới hạn đúng đường dẫn tối thiểu."
+        knowledge: "Cho phép `hostPath` và `hostNetwork` xóa bỏ ranh giới cô lập của container, cho phép tiến trình bên trong Pod đọc tệp nhạy cảm trên node (như chứng chỉ kubelet, socket runtime, bí mật Pod khác) hoặc gọi thẳng các dịch vụ chỉ lắng nghe trên loopback của máy chủ node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Admission policy chỉ áp dụng cho namespace production mới; namespace cũ vẫn cho phép deploy image không rõ nguồn gốc và container privileged."
+        resolve: "Quét kiểm toán toàn bộ các namespace production cũ ở chế độ audit để thống kê các workload đang vi phạm (image từ registry lạ, chạy quyền root/privileged), lập lộ trình khắc phục cho từng dịch vụ cũ và nhanh chóng áp dụng Admission Policy ở chế độ `enforce` đồng bộ trên toàn cluster (mọi ngoại lệ bắt buộc có thời hạn và owner phê duyệt)."
+        knowledge: "Khoảng trống áp dụng chính sách theo thời gian (legacy exemption) tạo ra vùng yếu trên cùng một cụm dùng chung: một container `privileged` ở namespace cũ có thể bị lợi dụng để thoát container và chiếm quyền điều khiển toàn bộ node vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Endpoint debug và metrics được bật trên production để hỗ trợ sự cố; chúng tiết lộ biến môi trường, topology hoặc thông tin nội bộ nhưng không được xem là điểm vào trong danh mục tài sản."
+        resolve: "Tắt triệt để các endpoint debug, profiling và config dump trong cấu hình build production; đối với endpoint `/metrics` phục vụ giám sát, cấu hình lắng nghe trên cổng nội bộ tách biệt không đưa ra Ingress/Load Balancer public, chặn ở biên và yêu cầu xác thực nội bộ, đồng thời đưa kiểm tra lộ các đường dẫn chẩn đoán chuẩn vào bài quét bề mặt tấn công tự động."
+        knowledge: "Các endpoint gỡ lỗi và observability vô tình công khai biến môi trường, phiên bản thành phần, đường dẫn nội bộ và topology hệ thống, giúp kẻ tấn công thu thập thông tin trinh sát chính xác hoặc trích xuất bí mật mà không cần khai thác phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một trang quản trị chỉ ẩn khỏi menu người dùng nhưng URL vẫn truy cập được; nhóm đánh giá attack surface dựa trên giao diện hiển thị thay vì endpoint và kiểm soát truy cập thực tế."
+        resolve: "Không dựa vào việc ẩn liên kết trên giao diện người dùng để bảo vệ chức năng; kiểm kê 100% endpoint trực tiếp từ bảng định tuyến backend và đặc tả API, áp đặt kiểm tra xác thực và phân quyền RBAC/ABAC nghiêm ngặt ngay tại backend cho mọi route quản trị (deny-by-default), và tách hẳn các route quản trị khỏi tên miền/cổng giao tiếp công cộng."
+        knowledge: "Bề mặt tấn công thực sự của ứng dụng nằm ở toàn bộ các endpoint và tham số mà backend xử lý, không phải chỉ những nút hiển thị trên UI. Kỹ thuật đoán đường dẫn (endpoint fuzzing) hoặc đọc mã JavaScript frontend dễ dàng phát hiện các URL quản trị bị ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Chức năng upload chấp nhận nhiều loại tệp và chuyển tệp qua dịch vụ parse nội bộ; sơ đồ dữ liệu không ghi parser, thư mục tạm và quyền truy cập giữa các bước xử lý."
+        resolve: "Bổ sung đầy đủ chuỗi xử lý tệp vào DFD (Client → Upload API → Quarantine Storage → Parser Sandbox → Target Storage); kiểm tra loại tệp theo danh sách cho phép bằng magic bytes thực tế, giới hạn kích thước, đổi tên tệp ngẫu nhiên, chạy các bộ parse tệp phức tạp trong container sandbox cô lập mạng hoàn toàn với quyền thư mục tạm tối thiểu và quét mã độc trước khi phân phối nội bộ."
+        knowledge: "Bộ phân tích định dạng tệp phức tạp (PDF, Office, ảnh, XML) là bề mặt thường xuyên phát sinh lỗ hổng RCE, XXE hoặc traversal. Không mô hình hóa bước trung gian và vùng lưu tạm khiến nguy cơ lây nhiễm từ tiến trình parse sang hệ thống nội bộ bị bỏ sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một luồng export dữ liệu đi qua hàng đợi, worker và object storage; quyền đọc object được cấp rộng hơn quyền gọi API ban đầu nên dữ liệu có thể bị truy cập theo đường khác."
+        resolve: "Đồng bộ hóa kiểm soát phân quyền xuyên suốt luồng xử lý bất đồng bộ: cấu hình bucket object storage ở trạng thái hoàn toàn riêng tư, chỉ cấp quyền tải tệp qua pre-signed URL thời hạn cực ngắn gắn đúng phiên yêu cầu hoặc truyền qua API trung gian có kiểm tra quyền sở hữu (`owner_id`/`tenant_id`), thiết lập xóa tự động tệp export sau thời gian ngắn và thu hẹp IAM policy giữa các worker."
+        knowledge: "Bảo vệ chặt ở điểm vào API đầu tiên sẽ bị vô hiệu nếu dữ liệu kết xuất được lưu ở tầng thứ cấp có phân quyền lỏng lẻo hơn (inconsistent authorization across async boundary), tạo đường truy cập vòng qua object storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Vận hành ngoại lệ, phạm vi kiểm thử, ưu tiên hóa và attack path đa bước"
+    cases:
+      - index: 0
+        situation: "Certificate của một hostname phụ đã hết hạn nhưng DNS vẫn trỏ đến endpoint cũ; endpoint này tiếp tục phục vụ ứng dụng với cấu hình TLS và header lỗi thời."
+        resolve: "Xác minh giá trị sử dụng thực tế của hostname phụ: nếu dịch vụ đã ngừng dùng, tắt ngay endpoint cũ và xóa bản ghi DNS trỏ tới nó; nếu vẫn cần duy trì hoặc chuyển hướng, gỡ máy chủ cũ, chuyển định tuyến qua gateway hiện đại để cấp chứng thư TLS hợp lệ, bật HSTS cùng security headers chuẩn và vá cấu hình bảo mật đồng bộ."
+        knowledge: "Chứng thư hết hạn trên hostname phụ thường là dấu hiệu của tài sản bị bỏ rơi: bên cạnh việc tạo thói quen xấu cho người dùng bỏ qua cảnh báo TLS, máy chủ cũ phía sau thường còn giữ giao thức mã hóa yếu và lỗ hổng chưa được vá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint hỗ trợ giao thức cũ được mở tạm để tương thích đối tác; không có ngày hết hạn hoặc owner theo dõi nên ngoại lệ tồn tại sau khi tích hợp kết thúc."
+        resolve: "Áp dụng quy trình quản trị ngoại lệ bảo mật có thời hạn (Time-bound Exception Management): mọi ngoại lệ mở giao thức cũ bắt buộc gắn ticket phê duyệt, chủ sở hữu chịu trách nhiệm, biện pháp kiểm soát bù đắp, ngày hết hạn cố định (ví dụ 30–90 ngày) và cơ chế tự động nhắc tái thẩm định hoặc tự động đóng khi hết hạn; rà soát đóng ngay các ngoại lệ tồn đọng cũ."
+        knowledge: "Các ngoại lệ tạm thời thiếu thời hạn kết thúc sẽ tích tụ thành nợ bảo mật vĩnh viễn (attack surface creep), làm xói mòn tiêu chuẩn cấu hình an toàn của toàn hệ thống qua nhiều dự án."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đợt quét bề mặt tấn công phát hiện nhiều cổng mở nhưng không phân biệt listener cần thiết, dịch vụ giả mạo và tài sản dùng chung; nhóm vận hành định đóng hàng loạt mà chưa đánh giá phụ thuộc."
+        resolve: "Đối chiếu kết quả quét cổng với nhật ký lưu lượng mạng thực tế (VPC flow logs / NetFlow), metadata tiến trình đang lắng nghe và chủ sở hữu ứng dụng trước khi thay đổi cấu hình; phân loại rõ thành dịch vụ giả mạo cần tắt ngay, cổng hợp lệ cần thu hẹp dải IP nguồn (chuyển về VPN/allowlist) và cổng cốt lõi cần giữ, sau đó đóng dần theo từng lô có giám sát và khả năng rollback."
+        knowledge: "Đóng cổng hàng loạt dựa trên báo cáo quét thô mà bỏ qua phân tích phụ thuộc lưu lượng dễ gây gián đoạn dịch vụ sản xuất diện rộng. Giảm bề mặt tấn công bền vững phải kết hợp xác minh chủ sở hữu và lưu lượng trước khi cắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm kiểm thử chỉ quét tài sản có hostname public; các endpoint quản trị qua VPN, API private và đường truy cập từ workload nội bộ bị bỏ khỏi phạm vi."
+        resolve: "Triển khai kiểm thử bề mặt tấn công từ nhiều góc độ (multi-perspective assessment): song song với quét bên ngoài từ Internet, thực hiện đánh giá từ góc nhìn mạng VPN nhân viên và từ bên trong vùng workload nội bộ (assumed-breach testing) để kiểm tra các API private, trang quản trị nội bộ và khả năng di chuyển ngang giữa các phân khúc mạng."
+        knowledge: "Chỉ kiểm thử từ góc độ Internet bỏ sót hoàn toàn vành đai thứ hai (internal & VPN attack surface), nơi tập trung nhiều công cụ quản trị nhạy cảm và API nội bộ vốn là mục tiêu khai thác ngay sau bước xâm nhập ban đầu qua phishing hoặc lỗ hổng biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một finding được xếp ưu tiên theo mức độ nghiêm trọng kỹ thuật mà không xét khả năng tiếp cận, mức nhạy cảm dữ liệu, quyền có thể đạt được và tác động kinh doanh."
+        resolve: "Áp dụng mô hình ưu tiên hóa theo rủi ro ngữ cảnh (Risk-Based / Attack-Path Prioritization): kết hợp điểm kỹ thuật với độ phơi bày thực tế (Internet-facing vs. internal), yêu cầu xác thực đầu vào, mức nhạy cảm dữ liệu có thể chạm tới, khả năng leo thang đặc quyền và tác động kinh doanh để tập trung khắc phục trước các điểm yếu nằm trên đường tấn công tới tài sản trọng yếu."
+        knowledge: "Một lỗ hổng trung bình nằm trên cổng công khai không cần xác thực dẫn thẳng tới kho dữ liệu nhạy cảm mang rủi ro thực tế lớn hơn nhiều so với lỗ hổng cao nằm cô lập trong phân đoạn mạng kín không có đường truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Attack path từ tài khoản developer đến secret CI, registry image, cluster deploy role và database production gồm nhiều bước nhỏ; mỗi nhóm chỉ đánh giá quyền trong hệ thống mình phụ trách."
+        resolve: "Thực hiện đánh giá đường tấn công liên miền (cross-domain attack path modeling) xuyên suốt giữa Dev, CI/CD, Registry, Kubernetes/Cloud và DBA; đặt chốt chặn bảo vệ tại các điểm chuyển giao trọng yếu (tách quyền merge khỏi deploy bằng phê duyệt môi trường, ký và kiểm tra image lúc nạp cụm, loại bỏ quyền DB trên tài khoản deploy và tách biệt danh tính/mạng production) để cắt đứt chuỗi tấn công đa bước."
+        knowledge: "Kẻ tấn công di chuyển theo đồ thị kết nối (attackers think in graphs) bằng cách xâu chuỗi nhiều cấu hình lỏng lẻo nhỏ xuyên qua nhiều hệ thống, trong khi đánh giá cục bộ từng hệ thống riêng lẻ thường bỏ sót tổng hợp rủi ro bắc cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một thay đổi DNS và routing được triển khai để chuyển vùng dự phòng; luồng mới vô tình cho phép truy cập trực tiếp backend bỏ qua WAF và API gateway."
+        resolve: "Thiết lập bảo vệ gốc (origin protection) tại tầng backend bằng cách chỉ cho phép kết nối inbound từ dải IP hoặc chứng thư mTLS của chính WAF và API Gateway, không tin cậy mỗi quy tắc định tuyến DNS; đồng thời bổ sung bước kiểm tra bảo mật đường dẫn dự phòng vào kịch bản diễn tập failover/DR để bảo đảm các lớp kiểm soát biên không bị bỏ qua khi chuyển vùng."
+        knowledge: "Nếu máy chủ origin vẫn mở cửa tiếp nhận lưu lượng trực tiếp từ ngoài, mọi thay đổi DNS hoặc routing trong sự cố/chuyển vùng dự phòng đều có thể tạo ra đường đi vòng (WAF/Gateway bypass) phơi bày trực tiếp backend ra Internet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội nền tảng tự động tạo ephemeral environment cho mỗi pull request; môi trường có public endpoint và dữ liệu sao chép nhưng không có lịch tự hủy hoặc cập nhật inventory."
+        resolve: "Áp đặt chuẩn an toàn cho môi trường ephemeral: bảo vệ endpoint bằng xác thực SSO/VPN nội bộ (không mở công khai ẩn danh), nghiêm cấm sao chép dữ liệu thật sang PR environment (thay bằng dữ liệu giả lập), gắn TTL tự động hủy ngay khi PR đóng/merge hoặc hết thời hạn ngắn, và tích hợp hook tạo/hủy môi trường vào inventory và công cụ quét tự động."
+        knowledge: "Các môi trường sinh tự động theo PR nếu mở công khai kèm bản sao dữ liệu thật sẽ nhân rộng bề mặt tấn công rất nhanh trong khi lại nằm ngoài quy trình giám sát và vá lỗi chuẩn của môi trường sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Theo dõi biến động bề mặt tấn công, giám sát liên tục và kiểm soát thay đổi"
+    cases:
+      - index: 0
+        situation: "Một dự án mua lại công ty khác và kết nối hai mạng qua VPN site-to-site; các dải mạng, DNS trust và tài khoản quản trị được nối với nhau trước khi hoàn tất đánh giá attack surface."
+        resolve: "Áp dụng chiến lược cách ly mặc định trong tích hợp M&A (quarantine-first): giữ hạ tầng bên mua lại trong vùng tách biệt, chỉ cho phép kết nối ứng dụng cần thiết qua proxy/jump host có giám sát cho tới khi hoàn thành kiểm kê tài sản, quét xử lý lỗ hổng nghiêm trọng, triển khai EDR/MFA và chuẩn hóa danh tính; tuyệt đối không nối phẳng VPN hay mở trust DNS/AD trước khi đạt chuẩn bảo mật tối thiểu."
+        knowledge: "Kết nối mạng và tin cậy định danh trực tiếp với hạ tầng chưa được thẩm định bề mặt tấn công biến toàn bộ điểm yếu, mã độc tiềm ẩn và lỗ hổng của hệ thống kia thành mối nguy xâm nhập trực tiếp vào mạng lõi doanh nghiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy chủ cũ được decommission khỏi hệ thống giám sát nhưng vẫn còn bản ghi DNS, firewall rule và credential tích hợp; các đường truy cập tồn dư không được phát hiện."
+        resolve: "Chuẩn hóa quy trình Decommissioning Checklist tự động hóa liên kết đa hệ thống: chỉ xác nhận đóng máy chủ sau khi đã thu hồi toàn bộ API key/token/chứng thư của máy chủ đó, xóa sạch bản ghi DNS (`A`/`CNAME`), gỡ các rule firewall/security group liên quan và chạy quét đối chiếu bề mặt tấn công để bảo đảm không còn tài nguyên treo."
+        knowledge: "Gỡ máy chủ khỏi hệ thống giám sát mà không dọn sạch DNS, firewall và credential để lại bề mặt tấn công tồn dư (residual attack surface): bản ghi DNS có thể bị chiếm dụng, firewall mở sẵn cho IP tái cấp phát và credential cũ vẫn dùng được nếu bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm bảo mật so sánh attack surface giữa hai kỳ đánh giá nhưng công cụ đổi cách chuẩn hóa hostname và asset ID; báo cáo cho thấy số lượng giảm dù tài sản thực tế không thay đổi."
+        resolve: "Xây dựng quy tắc chuẩn hóa định danh tài sản bất biến (canonical asset ID từ khóa hạ tầng như cloud ARN/resource ID, IP+port+hostname chữ thường bỏ dấu chấm cuối) tách biệt khỏi phiên bản công cụ quét; khi nâng cấp hoặc thay đổi scanner, thực hiện chạy đối chiếu song song trên tập dữ liệu nền để ánh xạ chính xác asset ID giữa hai kỳ trước khi tổng hợp báo cáo xu hướng."
+        knowledge: "Đo lường biến động bề mặt tấn công theo thời gian đòi hỏi định danh tài sản nhất quán. Thay đổi cách chuẩn hóa ID giữa các kỳ đánh giá làm đứt gãy dữ liệu đối sánh, tạo ra ảo giác sụt giảm rủi ro trong khi các điểm vào thực tế vẫn tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Continuous discovery phát hiện endpoint mới nhưng không gắn owner hoặc phân loại dữ liệu; cảnh báo được gửi nhiều lần và cuối cùng bị bỏ qua do thiếu ngữ cảnh ưu tiên."
+        resolve: "Làm giàu tự động các phát hiện từ continuous discovery bằng dữ liệu ngữ cảnh (cloud tags, Git CODEOWNERS, API catalog, phân loại độ nhạy dữ liệu) trước khi phát cảnh báo; khử trùng lặp cảnh báo và chỉ định tuyến thông báo hành động (actionable alert) tới đúng nhóm sở hữu khi có vi phạm chính sách cụ thể như lộ cổng nhạy cảm hoặc endpoint chưa đăng ký."
+        knowledge: "Giám sát liên tục thiếu ngữ cảnh sở hữu và phân loại dữ liệu dễ dẫn tới bão cảnh báo (alert fatigue), khiến đội vận hành bỏ qua cả những thay đổi bề mặt tấn công thực sự nguy hiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API mới được thêm sau release nhưng không kích hoạt quy trình review; không có thay đổi trong ticket kiến trúc nên nhóm assurance không biết phạm vi kiểm thử cần mở rộng."
+        resolve: "Tích hợp phát hiện thay đổi bề mặt API tự động vào CI/CD và API Gateway: so sánh diff đặc tả OpenAPI/route sau mỗi pull request hoặc đợt triển khai để tự động phát cảnh báo và kích hoạt cổng kiểm tra bảo mật (security review + cập nhật bộ kiểm thử DAST/API) mỗi khi xuất hiện endpoint mới hoặc thay đổi cơ chế xác thực."
+        knowledge: "Trong môi trường phát hành liên tục, bề mặt tấn công thay đổi ở cấp độ từng commit chứ không chờ kỳ đánh giá kiến trúc định kỳ. Tự động phát hiện delta từ mã nguồn/gateway bảo đảm phạm vi kiểm thử luôn bám sát sản phẩm thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng dùng nhiều tenant nhưng API gateway chỉ xác thực người gọi; sơ đồ attack surface không biểu diễn ranh giới tenant và các đường truy cập chéo qua object identifier."
+        resolve: "Bổ sung ranh giới cô lập tenant (tenant boundary) vào sơ đồ attack surface và threat model; bắt buộc kiểm tra quyền sở hữu theo `tenant_id` tại tầng nghiệp vụ và cơ sở dữ liệu (như Row-Level Security) cho mọi truy vấn qua object ID, ưu tiên dùng UUID khó đoán thay cho ID tuần tự và bổ sung bộ kiểm thử tự động các kịch bản truy cập chéo tenant (BOLA/IDOR)."
+        knowledge: "Xác thực tại API gateway chỉ xác minh danh tính người gọi chứ không tự bảo vệ ranh giới giữa các tenant. Trong kiến trúc multi-tenant, mọi tham số định danh đối tượng (object identifier) đều là điểm vào tiềm tàng để vượt biên truy cập dữ liệu của tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một đối tác được cấp VPN và tài khoản hỗ trợ trong thời gian triển khai; sau khi dự án kết thúc, các đường truy cập và quyền tạm thời vẫn hoạt động."
+        resolve: "Áp dụng cơ chế cấp quyền có thời hạn tự hết hiệu lực (time-bound access expiration) ngay lúc khởi tạo tài khoản hỗ trợ và kết nối VPN đối tác; đưa bước kiểm tra thu hồi 100% tài khoản ngoài, rule VPN và API key đối tác vào quy trình nghiệm thu đóng dự án, kết hợp rà soát định kỳ danh sách truy cập bên thứ ba đang hoạt động."
+        knowledge: "Quyền truy cập tạm thời của đối tác không được thu hồi sau khi kết thúc hợp đồng tạo thành cửa vào dài hạn ngoài tầm kiểm soát nội bộ về vệ sinh bảo mật thiết bị và biến động nhân sự của bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một bản đồ attack surface liệt kê đầy đủ hostname và port nhưng thiếu luồng dữ liệu, danh tính dịch vụ và trust boundary; nhóm không thể xác định đường đi từ điểm vào đến tài sản nhạy cảm."
+        resolve: "Kết hợp danh mục điểm vào (hostname, port, API) với Data Flow Diagram và đồ thị danh tính/quyền hạn: ánh xạ từng điểm vào tới dịch vụ tiếp nhận, danh tính thực thi (service account/IAM role), ranh giới tin cậy đi qua và kho dữ liệu đích; sử dụng mô hình đồ thị liên kết này để xác định các chốt chặn bảo vệ tài sản nhạy cảm nhất."
+        knowledge: "Danh sách hostname và cổng mở đơn thuần mới mô tả điểm tiếp xúc bề ngoài chứ chưa phản ánh đường đi tấn công. Chỉ khi nối điểm vào với luồng dữ liệu, danh tính dịch vụ và trust boundary mới đánh giá được khả năng khai thác tới tài sản cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nhóm muốn giới hạn penetration test vào một số hostname đã biết; các hostname có thể chuyển hướng sang tài sản mới trong thời gian kiểm thử và chưa có quy tắc xác nhận phạm vi an toàn."
+        resolve: "Thiết lập văn bản Rules of Engagement (RoE) chặt chẽ cho đợt kiểm thử: khóa phạm vi theo danh sách hostname và dải IP/CIDR đã xác minh quyền sở hữu hợp pháp, tắt chế độ tự động theo dõi redirect ra ngoài scope trong công cụ quét, và yêu cầu nhóm pentest dừng xác nhận bằng văn bản trước khi kiểm thử bất kỳ đích chuyển hướng hay tài sản mới phát hiện nào."
+        knowledge: "Nếu không kiểm soát chuyển hướng (redirect) và xác minh quyền sở hữu tài sản phát sinh trong lúc pentest, hoạt động kiểm thử có thể vô tình tấn công sang hạ tầng bên thứ ba (SaaS/đối tác) gây vi phạm pháp lý và sự cố ngoài phạm vi ủy quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một thay đổi cấu hình WAF giảm false positive nhưng đồng thời bỏ qua một nhóm route nhạy cảm; việc đánh giá thay đổi không so sánh lại các điểm vào và attack path liên quan."
+        resolve: "Đưa mọi thay đổi/ngoại lệ WAF vào quy trình review bảo mật bắt buộc: thu hẹp phạm vi ngoại lệ xuống đúng cặp `(route cụ thể, tham số cụ thể, rule ID)` thay vì tắt cả bộ rule trên tiền tố đường dẫn rộng; đối chiếu lại danh sách các route nhạy cảm và attack path bị ảnh hưởng trước khi áp dụng, bảo đảm backend phía sau vẫn kiểm soát đầu vào độc lập và đặt lịch rà soát lại mọi ngoại lệ WAF."
+        knowledge: "WAF đóng vai trò lớp phòng vệ bù đắp tại biên; nới lỏng ngoại lệ WAF quá rộng làm mở lại trực tiếp đường tấn công vào ứng dụng phía sau nếu đánh giá thay đổi không so sánh lại bản đồ điểm vào và đường tấn công liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []

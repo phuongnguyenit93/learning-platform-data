@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Group, Project, Issue, Merge Request và Bảo vệ nhánh"
+    questions:
+      - index: 0
+        question: "Sáu project GitLab cần dùng chung thành viên và quyền theo phòng ban. Cách tổ chức nào hỗ trợ quản trị tập trung nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo sáu project độc lập rồi gán thành viên riêng từng nơi."
+            explanation: "Sai vì gán thành viên rời rạc ở từng project làm nhân bản thao tác quản trị và dễ lệch quyền khi có người vào hoặc rời phòng ban."
+          - id: "B"
+            answer: "Dùng chung nhãn issue ở mỗi project để đồng bộ quyền truy cập."
+            explanation: "Sai vì label của issue chỉ dùng để phân loại và lọc công việc, không có chức năng đồng bộ thành viên hay phân quyền truy cập repository."
+          - id: "C"
+            answer: "Tạo một project chỉ chứa đường dẫn liên kết tới các project khác."
+            explanation: "Sai vì tạo một project chứa liên kết chỉ là trang tham chiếu thủ công, không kế thừa quyền truy cập sang năm project còn lại."
+          - id: "D"
+            answer: "Đặt các project vào cùng group và quản lý thành viên ở group."
+            explanation: "Đúng vì trong GitLab, các project nằm trong cùng một Group sẽ tự động kế thừa danh sách thành viên và vai trò từ Group, cho phép cấp hoặc thu hồi quyền tập trung một chỗ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Merge request sửa lỗi liên quan Issue #42 sẽ được nhập vào nhánh mặc định. Cách nào giúp GitLab tự đóng issue khi merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt từ khóa Closes #42 trong mô tả merge request tương ứng."
+            explanation: "Đúng vì GitLab hỗ trợ từ khóa tự động đóng issue (như Closes #42, Fixes #42) trong mô tả MR hoặc commit message để tự chuyển Issue #42 sang Closed ngay khi MR được merge vào nhánh mặc định."
+          - id: "B"
+            answer: "Gắn cùng một label cho issue và merge request đang thực hiện."
+            explanation: "Sai vì gắn chung label chỉ giúp gom nhóm khi tìm kiếm hoặc trên bảng issue board, không tạo liên kết tự động đóng issue khi merge."
+          - id: "C"
+            answer: "Đặt tên nhánh nguồn là issue-42 rồi xóa mô tả merge request."
+            explanation: "Sai vì chỉ đặt tên nhánh là issue-42 (khi chưa gắn từ khóa đóng issue trong mô tả MR) chỉ có thể tạo liên kết tham chiếu chứ không tự động đóng issue sau khi merge."
+          - id: "D"
+            answer: "Đánh dấu pipeline thành công sau khi merge mà không liên kết issue."
+            explanation: "Sai vì trạng thái thành công của pipeline chỉ xác nhận bước CI/CD đạt yêu cầu, hoàn toàn không tự đóng các issue không được liên kết bằng từ khóa."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Lập trình viên muốn mở merge request sớm để nhận góp ý nhưng mã chưa đủ điều kiện merge. Trạng thái nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt MR ở trạng thái Closed, rồi khôi phục khi viết xong mã."
+            explanation: "Sai vì đặt MR sang Closed đánh dấu công việc đã hủy hoặc bỏ qua, làm ngừng quy trình review và hiển thị sai trạng thái đang phát triển."
+          - id: "B"
+            answer: "Đặt MR ở trạng thái Approved trước để reviewer dễ theo dõi."
+            explanation: "Sai vì Approved chỉ là kết quả đồng ý của reviewer sau khi đã rà soát xong, không phải trạng thái báo hiệu mã còn đang viết dở."
+          - id: "C"
+            answer: "Đặt MR thành Draft và chuyển sang sẵn sàng khi hoàn tất."
+            explanation: "Đúng vì đánh dấu MR là Draft (tiền tố Draft:) giúp nhóm nhận xét sớm trên diff nhưng khóa nút Merge để tránh gộp nhầm cho tới khi tác giả chuyển về Ready."
+          - id: "D"
+            answer: "Bật tự động merge ngay dù còn các bước kiểm thử chưa chạy."
+            explanation: "Sai vì bật tự động merge khi chưa xong kiểm thử và mã chưa hoàn thiện có nguy cơ đưa mã lỗi vào nhánh đích ngay khi điều kiện tối thiểu vô tình thỏa mãn."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nhóm muốn cấm push trực tiếp lên main nhưng vẫn cho merge qua người có thẩm quyền. Cấu hình GitLab nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giới hạn quyền xóa nhánh main, còn quyền push giữ nguyên."
+            explanation: "Sai vì nếu vẫn giữ nguyên quyền push lên main thì mọi thành viên có quyền ghi vẫn có thể đẩy thẳng commit bỏ qua quy trình review trên Merge Request."
+          - id: "B"
+            answer: "Chỉ thêm phần hướng dẫn review trong template merge request."
+            explanation: "Sai vì nội dung hướng dẫn trong template MR chỉ mang tính nhắc nhở quy ước, không có cơ chế kỹ thuật ngăn chặn lệnh git push trực tiếp."
+          - id: "C"
+            answer: "Chặn pipeline trên nhánh main, nhưng để mọi Developer push."
+            explanation: "Sai vì để mọi Developer được phép push trực tiếp vẫn cho phép ghi đè nhánh main, còn chặn pipeline trên main lại làm mất kiểm tra tự động sau khi merge."
+          - id: "D"
+            answer: "Bảo vệ nhánh main và giới hạn quyền push, merge theo vai trò."
+            explanation: "Đúng vì cấu hình Protected Branch cho main cho phép đặt Allowed to push là No one (cấm push trực tiếp) và giới hạn Allowed to merge chỉ cho các vai trò/nhóm có thẩm quyền thông qua MR."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Review, Phê duyệt, Phân quyền và Điều kiện Merge"
+    questions:
+      - index: 0
+        question: "Project đã yêu cầu phê duyệt Code Owner khi sửa thư mục billing trên protected branch. Ai cần tham gia phê duyệt thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một Developer bất kỳ được assign vào issue liên kết với MR."
+            explanation: "Sai vì người được assign vào issue liên kết không mặc nhiên có thẩm quyền Code Owner đối với mã nguồn trong thư mục billing."
+          - id: "B"
+            answer: "Người tạo commit mới nhất trong thư mục billing đang được sửa."
+            explanation: "Sai vì lịch sử commit gần nhất trong thư mục billing không phải căn cứ xét duyệt; GitLab dựa vào tệp CODEOWNERS để xác định người phê duyệt bắt buộc."
+          - id: "C"
+            answer: "Người thuộc danh sách Code Owner áp dụng cho đường dẫn sửa."
+            explanation: "Đúng vì quy tắc Code Owners đối chiếu đường dẫn tệp bị thay đổi với tệp CODEOWNERS của repository và yêu cầu ít nhất một người thuộc danh sách sở hữu đường dẫn đó phê duyệt."
+          - id: "D"
+            answer: "Bất kỳ người chạy pipeline thành công của merge request đó."
+            explanation: "Sai vì người kích hoạt pipeline thành công không thay thế vai trò phê duyệt chuyên môn của Code Owner được chỉ định cho thư mục billing."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một merge request đã đủ approval và pipeline xanh nhưng không thể merge vì project yêu cầu giải quyết mọi discussion. Bước nào cần làm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo release tag để bỏ qua điều kiện merge request hiện tại."
+            explanation: "Sai vì tạo release tag chỉ đánh dấu mốc phát hành trên commit, không vượt qua được kiểm tra All threads must be resolved của MR."
+          - id: "B"
+            answer: "Xử lý rồi đánh dấu resolved các discussion còn đang mở."
+            explanation: "Đúng vì khi project bật thiết lập All threads must be resolved, mọi luồng trao đổi (resolvable discussion) phải được phản hồi/xử lý thỏa đáng và đánh dấu Resolved trước khi nút Merge được mở."
+          - id: "C"
+            answer: "Chỉ đóng issue liên kết để tự xóa tất cả discussion trong MR."
+            explanation: "Sai vì đóng issue liên kết không tác động tới các thread thảo luận nằm trên diff hoặc overview của Merge Request."
+          - id: "D"
+            answer: "Chạy lại pipeline cho đến khi GitLab bỏ qua yêu cầu review."
+            explanation: "Sai vì chạy lại pipeline chỉ cập nhật trạng thái kiểm tra CI/CD, không tự giải quyết hay bỏ qua các discussion đang mở."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Thành viên cần push lên nhánh thông thường của project nhưng không cần quản trị quyền hay protected branch. Vai trò thấp nhất phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reporter, vì có quyền đọc repository và tải mã về máy."
+            explanation: "Sai vì vai trò Reporter chỉ có quyền đọc mã, tạo/quản lý issue và xem pipeline, không có quyền push commit lên nhánh trong repository."
+          - id: "B"
+            answer: "Developer, vì có quyền push vào nhánh không được bảo vệ."
+            explanation: "Đúng vì trong hệ thống phân quyền GitLab, Developer là vai trò thấp nhất được phép tạo nhánh mới và push lên các nhánh không được bảo vệ, nhưng không có quyền quản trị cài đặt hay protected branch."
+          - id: "C"
+            answer: "Maintainer, vì đây là vai trò thấp nhất được phép push mã."
+            explanation: "Sai vì Maintainer có quyền cao hơn (bao gồm quản trị project, cấu hình protected branch, CI/CD settings), vượt quá mức tối thiểu cần thiết."
+          - id: "D"
+            answer: "Guest, vì được thêm vào project là có quyền push branch."
+            explanation: "Sai vì Guest là vai trò hạn chế nhất, thông thường không được truy cập mã nguồn của private project chứ chưa nói tới quyền push nhánh."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Project bật điều kiện Pipelines must succeed. Một MR đã được duyệt nhưng pipeline mới nhất thất bại. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MR vẫn có thể merge vì approval thay thế mọi kiểm tra CI."
+            explanation: "Sai vì phê duyệt của con người (approval) và kết quả kiểm tra tự động (pipeline) là hai điều kiện độc lập cùng bắt buộc khi bật Pipelines must succeed."
+          - id: "B"
+            answer: "MR vẫn có thể merge nếu source branch không bị bảo vệ."
+            explanation: "Sai vì điều kiện Pipelines must succeed kiểm tra trạng thái pipeline mới nhất của MR trước khi nhập vào nhánh đích, không phụ thuộc vào việc nhánh nguồn có được bảo vệ hay không."
+          - id: "C"
+            answer: "MR sẽ được merge khi issue liên quan chuyển sang Closed."
+            explanation: "Sai vì trạng thái của issue liên kết không làm thay đổi hay bỏ qua kết quả thất bại của pipeline trên MR."
+          - id: "D"
+            answer: "MR phải đáp ứng điều kiện pipeline thành công trước khi merge."
+            explanation: "Đúng vì thiết lập Pipelines must succeed chặn thao tác merge cho tới khi pipeline mới nhất gắn với MR chạy thành công (hoặc các bước bắt buộc đều đạt)."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Tích hợp CI/CD, Bảo mật Fork và Xử lý Conflict"
+    questions:
+      - index: 0
+        question: "Pipeline trên nhánh nguồn luôn xanh nhưng khi kết hợp với các commit mới ở nhánh đích lại phát sinh lỗi. Cần kiểm tra gì trước khi merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy merged results pipeline để kiểm thử trạng thái gộp dự kiến."
+            explanation: "Đúng vì Merged results pipeline dựng một commit giả lập kết quả gộp giữa nhánh nguồn và trạng thái mới nhất của nhánh đích để chạy kiểm thử, giúp phát hiện lỗi xung đột logic trước khi merge thật."
+          - id: "B"
+            answer: "Chỉ chạy lại pipeline push trên commit mới nhất của nhánh nguồn."
+            explanation: "Sai vì chạy lại pipeline push trên nhánh nguồn chỉ kiểm thử riêng mã của nhánh nguồn mà không bao gồm các commit mới đã có trên nhánh đích."
+          - id: "C"
+            answer: "Chỉ kiểm tra thủ công diff trên MR trước khi cho phép merge."
+            explanation: "Sai vì đọc diff bằng mắt thường khó phát hiện các lỗi xung đột ngữ nghĩa, biên dịch hoặc test tích hợp khi hai luồng thay đổi gặp nhau."
+          - id: "D"
+            answer: "Tạo tag release trên nhánh nguồn trước khi gộp vào main."
+            explanation: "Sai vì tạo tag trên nhánh nguồn không kiểm tra sự tương thích khi mã được hợp nhất vào main."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một MR từ fork không tin cậy được đề nghị chạy pipeline trong project cha đang có token CI. Rủi ro quan trọng nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã fork chỉ sử dụng runner riêng và không thể chạy tại project cha."
+            explanation: "Sai vì cơ chế Run pipeline in the parent project chính là cho phép pipeline của MR từ fork chạy trên runner và ngữ cảnh của project cha."
+          - id: "B"
+            answer: "Job từ fork sẽ tự được GitLab kiểm chứng là mã đã phê duyệt."
+            explanation: "Sai vì GitLab không mặc nhiên xác nhận mã từ fork là an toàn hay đã phê duyệt chỉ vì nó tạo ra một Merge Request."
+          - id: "C"
+            answer: "Chạy ở project cha chỉ thay đổi cache, không đổi phạm vi quyền."
+            explanation: "Sai vì chạy trong project cha có thể khiến job tiếp cận biến môi trường, secret, runner và quyền truy cập tài nguyên thuộc phạm vi project cha chứ không chỉ đổi cache."
+          - id: "D"
+            answer: "Mã chưa tin cậy có thể chạy trong ngữ cảnh quyền của project cha."
+            explanation: "Đúng vì mã sửa tệp .gitlab-ci.yml hoặc script từ fork chưa tin cậy có thể thực thi trong ngữ cảnh của project cha, dẫn đến nguy cơ trích xuất CI variables/token hoặc lạm dụng runner nội bộ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một CI variable được đánh dấu protected và không xuất hiện khi pipeline chạy từ nhánh không được bảo vệ. Vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến protected chỉ hoạt động với pipeline theo lịch đã đặt."
+            explanation: "Sai vì biến protected vẫn hoạt động bình thường với pipeline kích hoạt bởi push, MR hoặc API miễn là chạy trên nhánh hoặc tag được bảo vệ."
+          - id: "B"
+            answer: "Biến protected cần được khai báo lại trong mọi job chạy thử."
+            explanation: "Sai vì biến protected được cấu hình ở cấp Project/Group Settings để dùng chung, không cần khai báo lặp lại trong định nghĩa từng job."
+          - id: "C"
+            answer: "Biến protected không cấp cho pipeline từ ref không bảo vệ."
+            explanation: "Đúng vì theo thiết kế bảo mật của GitLab, biến được đánh dấu Protected chỉ được truyền vào các pipeline chạy trên protected branch hoặc protected tag, tránh lộ bí mật ra các nhánh thử nghiệm tự do."
+          - id: "D"
+            answer: "Biến protected chỉ được tải sau khi tất cả test đã thành công."
+            explanation: "Sai vì GitLab cấp biến môi trường ngay từ lúc khởi tạo job dựa trên trạng thái bảo vệ của ref, không phụ thuộc vào việc test chạy xong hay chưa."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nhánh nguồn của MR có xung đột với nhánh đích sau nhiều commit mới. Thao tác nào giúp giải quyết xung đột trước khi merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cập nhật nhánh nguồn theo nhánh đích rồi xử lý phần conflict."
+            explanation: "Đúng vì cần kéo các thay đổi mới nhất từ nhánh đích vào nhánh nguồn (qua git rebase hoặc git merge), xử lý dứt điểm các đoạn conflict, kiểm thử lại rồi push lên nhánh nguồn."
+          - id: "B"
+            answer: "Khởi chạy lại pipeline để GitLab tự chọn phiên bản các tệp."
+            explanation: "Sai vì pipeline chỉ chạy lại bản mã hiện có trên nhánh nguồn, không có chức năng tự động chọn thay đổi để phân giải merge conflict giữa hai nhánh."
+          - id: "C"
+            answer: "Đổi nhãn của MR để GitLab bỏ qua các xung đột khi gộp mã."
+            explanation: "Sai vì label của MR chỉ dùng phân loại quy trình quản lý, không thể bỏ qua xung đột cấp tệp của Git khi gộp nhánh."
+          - id: "D"
+            answer: "Chỉ đóng issue liên kết để kích hoạt tính năng tự xử lý conflict."
+            explanation: "Sai vì trạng thái của issue liên kết không liên quan tới lịch sử commit hay xung đột mã nguồn giữa hai nhánh Git."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Squash, Deploy Token, Reset Approval và Issue Board"
+    questions:
+      - index: 0
+        question: "Nhóm muốn lịch sử nhánh đích chỉ nhận một commit tổng hợp từ MR nhưng vẫn giữ trao đổi review trong GitLab. Tính năng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn Rebase, vì thao tác này gom toàn bộ commit thành một."
+            explanation: "Sai vì Rebase chỉ dời gốc các commit của nhánh nguồn lên đầu nhánh đích chứ vẫn giữ nguyên từng commit riêng lẻ nếu không squash."
+          - id: "B"
+            answer: "Chọn Fast-forward, vì nó xóa các commit nguồn trước khi merge."
+            explanation: "Sai vì Fast-forward merge đòi hỏi lịch sử tuyến tính và mặc định đưa toàn bộ các commit nguồn vào nhánh đích (không tạo merge commit) chứ không tự gộp thành một commit nếu không bật squash."
+          - id: "C"
+            answer: "Chọn Squash, vì có thể gộp các commit mà vẫn giữ lịch sử MR."
+            explanation: "Đúng vì tùy chọn Squash commits when merge gộp toàn bộ commit nháp của nhánh nguồn thành một commit sạch trên nhánh đích trong khi toàn bộ lịch sử bình luận và phê duyệt vẫn được lưu trọn vẹn trong Merge Request của GitLab."
+          - id: "D"
+            answer: "Chọn Cherry-pick, vì mọi bình luận review được chép vào commit."
+            explanation: "Sai vì Cherry-pick chỉ sao chép lại từng commit được chọn sang nhánh khác và không chép nội dung thảo luận review trên web UI vào commit."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một hệ thống tài liệu chỉ cần clone repository GitLab riêng tư, không push hay gọi API. Cách cấp quyền nào sát nguyên tắc tối thiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng personal access token có scope api của một Maintainer."
+            explanation: "Sai vì Personal Access Token với scope api của Maintainer gắn với tài khoản cá nhân và cấp quyền đọc/ghi API rất rộng trên toàn bộ các project mà người đó quản trị."
+          - id: "B"
+            answer: "Dùng deploy token chỉ có quyền read_repository cần thiết."
+            explanation: "Đúng vì Deploy Token chỉ gắn với đúng repository cần thiết và giới hạn duy nhất scope read_repository, cho phép clone/pull mã mà không có quyền ghi mã hay gọi các API quản trị."
+          - id: "C"
+            answer: "Dùng project access token có quyền ghi repository để dễ mở rộng."
+            explanation: "Sai vì cấp quyền ghi repository (write_repository) cho hệ thống chỉ đọc tài liệu vi phạm nguyên tắc đặc quyền tối thiểu."
+          - id: "D"
+            answer: "Dùng group token với quyền quản trị nhiều project trong group."
+            explanation: "Sai vì Group token với quyền quản trị mở rộng phạm vi sang nhiều project và thao tác cấu hình không cần thiết."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Project thiết lập xóa các approval cũ khi MR được push thêm commit. Sau khi tác giả cập nhật mã, trạng thái review nên được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi mới cần được phê duyệt lại theo quy tắc đã cấu hình."
+            explanation: "Đúng vì khi tùy chọn Remove all approvals when commits are added to the source branch được bật, mọi commit mới làm mất hiệu lực các phê duyệt trước đó để bảo đảm reviewer phải kiểm tra và phê duyệt lại phần mã vừa sửa."
+          - id: "B"
+            answer: "Approval vẫn có hiệu lực vì chỉ có phần diff mới được cập nhật."
+            explanation: "Sai vì cơ chế bảo vệ này cố ý vô hiệu hóa các approval cũ nhằm ngăn việc chèn mã chưa được duyệt sau khi đã lấy được approval."
+          - id: "C"
+            answer: "Pipeline xanh có thể tự thay thế tất cả phê duyệt đã bị hủy."
+            explanation: "Sai vì pipeline xanh chỉ xác nhận bài kiểm tra tự động đạt, không thay thế yêu cầu phê duyệt lại từ con người theo quy tắc của project."
+          - id: "D"
+            answer: "Đổi tên source branch sẽ tự khôi phục các phê duyệt trước đó."
+            explanation: "Sai vì approval gắn với Merge Request và lịch sử commit của nó, không thể tự khôi phục bằng cách đổi tên nhánh nguồn."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nhóm muốn theo dõi Issue qua các bước Ready, Doing và Review trên bảng GitLab, thay vì tạo một MR cho từng trạng thái. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng protected branch theo từng trạng thái và gán issue vào nhánh."
+            explanation: "Sai vì protected branch dùng để kiểm soát quyền push/merge mã Git chứ không dùng để quản lý cột trạng thái quy trình của Issue."
+          - id: "B"
+            answer: "Dùng issue board với các danh sách dựa trên label phù hợp."
+            explanation: "Đúng vì GitLab Issue Board cho phép tạo các cột (list) tương ứng với scoped/workflow label như Ready, Doing, Review để kéo thả và theo dõi tiến độ Issue trực quan mà không làm nhiễu kho nhánh Git."
+          - id: "C"
+            answer: "Dùng approval rule theo từng bước để di chuyển issue trên bảng."
+            explanation: "Sai vì approval rule dùng cho quy trình duyệt code trên Merge Request, không phải cơ chế di chuyển trạng thái Issue trên bảng theo dõi."
+          - id: "D"
+            answer: "Dùng pipeline stage Ready, Doing, Review để tự phân loại issue."
+            explanation: "Sai vì các stage trong pipeline CI/CD dùng để điều phối build, test và deploy mã nguồn, không tự phân loại cột trạng thái công việc trên Issue."
+        correctAnswerId: "B"

@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Workflow YAML, sự kiện kích hoạt, runner và job"
+    questions:
+      - index: 0
+        question: "Một workflow YAML đã commit nhưng GitHub Actions không nhận diện. Nên đặt file ở đường dẫn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`.github/actions/ci.yml`."
+            explanation: "Sai: `.github/actions/` không phải thư mục mặc định để GitHub Actions quét và đăng ký các tệp định nghĩa workflow."
+          - id: "B"
+            answer: "`.github/workflows/ci.yml`."
+            explanation: "Đúng: GitHub Actions chỉ tự động phát hiện các tệp workflow YAML (`.yml` hoặc `.yaml`) nằm trực tiếp trong thư mục `.github/workflows/`."
+          - id: "C"
+            answer: "`.github/pipelines/ci.yml`."
+            explanation: "Sai: `.github/pipelines/` không phải đường dẫn quy ước của GitHub Actions nên hệ thống sẽ bỏ qua tệp YAML tại đây."
+          - id: "D"
+            answer: "`.github/runners/ci.yml`."
+            explanation: "Sai: `.github/runners/` không phải thư mục chứa workflow của GitHub Actions."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Workflow cần chạy khi pull request được mở hoặc cập nhật commit. Sự kiện nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo `on: release` trong workflow."
+            explanation: "Sai: sự kiện `release` chỉ kích hoạt khi phát hành hoặc chỉnh sửa bản release trên GitHub, không chạy khi mở hoặc cập nhật pull request."
+          - id: "B"
+            answer: "Khai báo `on: push` trong workflow."
+            explanation: "Sai: `on: push` kích hoạt khi đẩy commit lên nhánh trong repo chính, không gắn với vòng đời mở, đồng bộ hoặc đóng mở lại của pull request (kể cả PR từ fork)."
+          - id: "C"
+            answer: "Khai báo `on: workflow_dispatch` trong workflow."
+            explanation: "Sai: `workflow_dispatch` dùng để kích hoạt workflow thủ công từ giao diện hoặc API, không tự chạy khi có pull request."
+          - id: "D"
+            answer: "Khai báo `on: pull_request` trong workflow."
+            explanation: "Đúng: sự kiện `pull_request` mặc định chạy cho các loại hành động `opened`, `synchronize` (cập nhật commit mới) và `reopened`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Job `test` chỉ được bắt đầu sau khi job `build` thành công. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm `needs: build` vào job `test`."
+            explanation: "Đúng: từ khóa `needs` khai báo phụ thuộc giữa các job, khiến job `test` chờ `build` hoàn tất thành công rồi mới chạy."
+          - id: "B"
+            answer: "Thêm `runs-on: build` vào job `test`."
+            explanation: "Sai: `runs-on` dùng để chọn nhãn máy ảo runner thực thi job chứ không xác định thứ tự phụ thuộc sau job `build`."
+          - id: "C"
+            answer: "Thêm `uses: build` vào job `test`."
+            explanation: "Sai: `uses` ở mức job dùng để gọi reusable workflow từ một tệp YAML khác, không tạo quan hệ tuần tự với job `build` cùng workflow."
+          - id: "D"
+            answer: "Thêm `concurrency: build` vào job `test`."
+            explanation: "Sai: `concurrency` chỉ kiểm soát giới hạn chạy đồng thời theo nhóm chứ không bảo đảm `test` chỉ chạy khi `build` thành công."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một job cần chạy trên runner Ubuntu do GitHub quản lý. Trường nào chọn runner?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `runs-on: ubuntu-latest` cho job."
+            explanation: "Đúng: thuộc tính `runs-on` xác định môi trường runner thực thi job, với `ubuntu-latest` là runner Linux Ubuntu do GitHub quản lý."
+          - id: "B"
+            answer: "Đặt `shell: ubuntu-latest` cho job."
+            explanation: "Sai: `shell` dùng để chọn trình thông dịch lệnh như `bash` hay `pwsh` trong bước chạy, không chọn máy ảo runner."
+          - id: "C"
+            answer: "Đặt `env: ubuntu-latest` cho job."
+            explanation: "Sai: `env` dùng để khai báo cặp biến môi trường dạng khóa-giá trị cho job hoặc step, không chỉ định loại runner."
+          - id: "D"
+            answer: "Đặt `needs: ubuntu-latest` cho job."
+            explanation: "Sai: `needs` khai báo tên các job tiền điều kiện cần chạy xong trước, không dùng để chọn hệ điều hành runner."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Matrix, cache dependency và chia sẻ artifact"
+    questions:
+      - index: 0
+        question: "Muốn chạy một job test trên Java 17 và 21 thành hai lượt độc lập, dùng cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `env.JAVA_VERSION` đặt một giá trị cố định."
+            explanation: "Sai: biến `env` cố định chỉ chạy job với một giá trị Java duy nhất thay vì tạo hai lượt chạy song song hoặc độc lập."
+          - id: "B"
+            answer: "Dùng `needs` trỏ tới hai job kiểm thử khác."
+            explanation: "Sai: `needs` chỉ định thứ tự chờ các job khác hoàn tất, không tự sinh tổ hợp tham số để chạy cùng một định nghĩa job trên nhiều phiên bản JDK."
+          - id: "C"
+            answer: "Dùng `strategy.matrix` khai báo hai phiên bản JDK."
+            explanation: "Đúng: `strategy.matrix` tự động tạo hai bản sao job độc lập tương ứng với mỗi phiên bản Java 17 và 21 được liệt kê."
+          - id: "D"
+            answer: "Dùng `concurrency.group` theo tên từng phiên bản."
+            explanation: "Sai: `concurrency.group` dùng để xếp hàng hoặc hủy các lượt chạy trùng nhóm, không tạo ma trận phiên bản kiểm thử."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Workflow Maven cần làm mới cache dependency khi POM thay đổi. Cache key nên dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ID từng lượt chạy lấy từ `github.run_id`."
+            explanation: "Sai: `github.run_id` thay đổi ở mọi lần chạy nên lần nào cũng bị cache miss dù tệp `pom.xml` không hề thay đổi."
+          - id: "B"
+            answer: "Hash nội dung của các file `pom.xml` liên quan."
+            explanation: "Đúng: hàm `hashFiles('**/pom.xml')` giữ nguyên cache key khi dependency không đổi và tự tạo key mới làm mới cache ngay khi `pom.xml` được sửa."
+          - id: "C"
+            answer: "Tên repository cố định mà không xét nội dung POM."
+            explanation: "Sai: key cố định không phát hiện thay đổi trong `pom.xml`, dẫn tới sử dụng lại cache cũ hoặc không lưu được thư viện mới."
+          - id: "D"
+            answer: "Timestamp của runner khi bắt đầu chạy job CI."
+            explanation: "Sai: timestamp thay đổi liên tục ở mỗi lượt chạy khiến cache không bao giờ khớp lại được."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Job build tạo JAR; job deploy chạy trên runner khác. Cách nào chuyển JAR giữa hai job?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi nội dung JAR vào `$GITHUB_ENV` của job build."
+            explanation: "Sai: `$GITHUB_ENV` chỉ truyền các biến môi trường dạng chuỗi giữa các step trong cùng một job, không dùng để truyền tệp nhị phân JAR sang job khác."
+          - id: "B"
+            answer: "Lưu JAR trong cache dependency với key cố định."
+            explanation: "Sai: cache được thiết kế để tăng tốc cài dependency và có thể bị xóa bất kỳ lúc nào; dùng artifact là cơ chế chính thức để truyền đầu ra build giữa các job."
+          - id: "C"
+            answer: "Truy cập trực tiếp workspace của runner build."
+            explanation: "Sai: mỗi job chạy trên một runner độc lập có hệ thống tệp riêng và runner build bị hủy sau khi xong job, nên job sau không truy cập được workspace cũ."
+          - id: "D"
+            answer: "Dùng upload-artifact rồi download-artifact ở job sau."
+            explanation: "Đúng: `actions/upload-artifact` tải tệp JAR lên bộ lưu trữ của lượt chạy workflow và `actions/download-artifact` kéo xuống runner của job deploy."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Bảo mật quyền token, secrets, OIDC và environment"
+    questions:
+      - index: 0
+        question: "Job chỉ đọc mã để build. Quyền `GITHUB_TOKEN` nào tuân thủ nguyên tắc tối thiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `contents: write` cho mọi job trong workflow."
+            explanation: "Sai: cấp quyền ghi mã nguồn cho mọi job vượt quá nhu cầu chỉ đọc để build, làm tăng rủi ro nếu một bước build bị khai thác."
+          - id: "B"
+            answer: "Đặt `actions: write` cho toàn bộ repository."
+            explanation: "Sai: quyền `actions: write` cho phép thao tác với workflow run và xóa cache/artifact, không cần thiết cho job chỉ đọc mã build."
+          - id: "C"
+            answer: "Đặt `contents: read` trong `permissions` của job."
+            explanation: "Đúng: giới hạn `contents: read` ở cấp job cung cấp đúng quyền checkout mã nguồn để build mà không cấp quyền ghi thừa nào khác."
+          - id: "D"
+            answer: "Đặt `id-token: write` cho mọi job build."
+            explanation: "Sai: `id-token: write` dùng để phát hành OIDC JWT xác thực với hệ thống ngoài như cloud, không cần cấp cho job chỉ đọc mã và build."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Pull request từ fork cần chạy test nhưng không được dùng secret triển khai. Thiết kế nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy test không secret; chỉ deploy ở sự kiện tin cậy."
+            explanation: "Đúng: sự kiện `pull_request` từ fork chạy mã chưa tin cậy mà không nạp repository secret và chỉ có token chỉ đọc, còn bước deploy dùng secret tách riêng ở sự kiện tin cậy như `push` lên nhánh chính."
+          - id: "B"
+            answer: "Đưa khóa deploy vào biến `env` của workflow test."
+            explanation: "Sai: đặt khóa deploy trực tiếp vào tệp workflow khiến mã từ PR fork có thể đọc hoặc trích xuất khóa công khai trong repo."
+          - id: "C"
+            answer: "Dùng `pull_request_target` để chạy mã PR với token ghi."
+            explanation: "Sai: chạy mã lấy từ PR fork trong ngữ cảnh `pull_request_target` (vốn có quyền ghi và truy cập secret của repo gốc) là lỗ hổng bảo mật nghiêm trọng."
+          - id: "D"
+            answer: "Dùng `workflow_dispatch` để tự cấp secret cho fork."
+            explanation: "Sai: cấp secret triển khai cho mã nguồn từ fork đi ngược nguyên tắc bảo mật vì mã trong PR fork có thể bị sửa để đánh cắp secret."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Pipeline muốn gọi cloud mà không lưu access key dài hạn. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu mật khẩu runner và cấp `contents: write`."
+            explanation: "Sai: mật khẩu runner và quyền `contents: write` của GitHub không cấp chứng chỉ tạm thời để truy cập tài nguyên nhà cung cấp cloud."
+          - id: "B"
+            answer: "Cache token cloud giữa các lần chạy của job."
+            explanation: "Sai: lưu token trong cache vừa có nguy cơ rò rỉ giữa các nhánh/job vừa không giải quyết cơ chế cấp phát chứng chỉ ngắn hạn không dùng khóa tĩnh."
+          - id: "C"
+            answer: "Dùng OIDC federation với quyền `id-token: write`."
+            explanation: "Đúng: khi cấp `id-token: write`, workflow xin OIDC JWT từ GitHub để đổi lấy chứng chỉ tạm thời có phạm vi chặt từ cloud provider thông qua trust policy."
+          - id: "D"
+            answer: "Đưa credential vào artifact và cấp `actions: write`."
+            explanation: "Sai: lưu credential trong artifact làm lộ thông tin xác thực cho bất kỳ ai có quyền tải artifact của workflow."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Job triển khai production cần người phê duyệt trước khi chạy. GitHub Actions hỗ trợ cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `if: success()` trước các bước triển khai."
+            explanation: "Sai: `if: success()` chỉ kiểm tra các bước hoặc job trước đó không thất bại, hoàn toàn không dừng chờ người phê duyệt."
+          - id: "B"
+            answer: "Dùng environment có required reviewers."
+            explanation: "Đúng: khi job gắn `environment: production` đã bật `required reviewers`, workflow sẽ tạm dừng chờ người có thẩm quyền chấp thuận trước khi cấp environment secret và chạy job."
+          - id: "C"
+            answer: "Đặt `needs: test` nối với job kiểm thử."
+            explanation: "Sai: `needs: test` chỉ tạo phụ thuộc tự động vào kết quả job `test`, không bổ sung bước duyệt thủ công của con người."
+          - id: "D"
+            answer: "Dùng `concurrency` để giới hạn số lần deploy."
+            explanation: "Sai: `concurrency` chỉ ngăn nhiều lượt deploy chạy song song hoặc hủy lượt cũ, không có chức năng phê duyệt thủ công."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Kiểm soát luồng chạy, action an toàn và phát hành Java"
+    questions:
+      - index: 0
+        question: "Một PR được push liên tục; muốn hủy lượt CI cũ khi có lượt mới cùng PR. Cấu hình nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `timeout-minutes` ngắn cho mỗi lượt CI cùng PR."
+            explanation: "Sai: `timeout-minutes` chỉ giới hạn thời gian chạy tối đa của một job chứ không tự hủy lượt chạy cũ ngay khi có commit mới đẩy lên PR."
+          - id: "B"
+            answer: "Dùng `strategy.fail-fast` trên các job của cùng PR."
+            explanation: "Sai: `fail-fast` chỉ hủy các job còn lại trong cùng một ma trận của một lần chạy khi có một job trong ma trận lỗi, không hủy giữa hai lượt workflow khác nhau."
+          - id: "C"
+            answer: "Dùng `concurrency.group` và `cancel-in-progress: true`."
+            explanation: "Đúng: nhóm `concurrency` theo mã PR/workflow kết hợp `cancel-in-progress: true` sẽ tự động hủy lượt chạy đang dở khi lượt mới cùng nhóm bắt đầu."
+          - id: "D"
+            answer: "Dùng `needs` nối các lượt workflow theo thứ tự commit."
+            explanation: "Sai: `needs` chỉ định phụ thuộc giữa các job bên trong cùng một workflow run, không điều phối hoặc hủy các lượt chạy workflow khác nhau."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Bước thu thập log cần chạy khi job thành công, thất bại hoặc bị hủy. Điều kiện nào đáp ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng điều kiện `if: success()` cho bước log."
+            explanation: "Sai: `success()` chỉ chạy khi tất cả các bước trước đều thành công, nên sẽ bỏ qua thu thập log khi job gặp lỗi hoặc bị hủy."
+          - id: "B"
+            answer: "Dùng điều kiện `if: failure()` cho bước log."
+            explanation: "Sai: `failure()` chỉ chạy khi bước trước đó thất bại, không chạy khi job thành công hoặc bị hủy."
+          - id: "C"
+            answer: "Dùng điều kiện `if: cancelled()` cho bước log."
+            explanation: "Sai: `cancelled()` chỉ đúng khi workflow bị hủy, không kích hoạt trong trường hợp job thành công hoặc thất bại."
+          - id: "D"
+            answer: "Dùng điều kiện `if: always()` cho bước log."
+            explanation: "Đúng: hàm `always()` trả về true bất kể trạng thái kết thúc trước đó là thành công, thất bại hay đã bị hủy, bảo đảm bước thu thập log luôn thực thi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Workflow sử dụng action bên thứ ba. Cách tham chiếu nào hạn chế mã action thay đổi ngoài ý muốn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghim action theo nhánh `main` của tác giả."
+            explanation: "Sai: nhánh `main` luôn nhận commit mới từ tác giả nên mã action chạy trong workflow có thể thay đổi bất ngờ giữa các lần build."
+          - id: "B"
+            answer: "Ghim action theo SHA commit đầy đủ đã duyệt."
+            explanation: "Đúng: SHA commit đầy đủ trỏ tới một phiên bản mã nguồn bất biến trong Git, ngăn rủi ro tag hoặc nhánh bị trỏ lại sang mã độc hại."
+          - id: "C"
+            answer: "Ghim action theo tag `latest` do tác giả tạo."
+            explanation: "Sai: tag Git có thể bị tác giả xóa hoặc trỏ lại sang commit khác, nên ghim theo tag vẫn có rủi ro thay đổi mã ngoài ý muốn."
+          - id: "D"
+            answer: "Ghim action theo tên nhánh mặc định của repo."
+            explanation: "Sai: tên nhánh mặc định là tham chiếu động thay đổi theo các commit mới đẩy vào kho của action."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với dự án Maven có unit test, lệnh nào đóng gói và chạy test theo lifecycle mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy `mvn -B verify` trong job CI."
+            explanation: "Đúng: trong Maven default lifecycle, pha `verify` thực thi tuần tự qua `compile`, `test` (chạy unit test), `package` (đóng gói) đến kiểm tra tích hợp với chế độ batch `-B`."
+          - id: "B"
+            answer: "Chạy `mvn -B package -DskipTests` trong job CI."
+            explanation: "Sai: cờ `-DskipTests` bỏ qua bước thực thi các bài unit test nên không kiểm chứng chất lượng mã trong pipeline."
+          - id: "C"
+            answer: "Chạy `mvn -B test-compile` trong job CI."
+            explanation: "Sai: `test-compile` chỉ biên dịch mã nguồn và mã kiểm thử, chưa chạy unit test và cũng chưa đóng gói thành JAR/WAR."
+          - id: "D"
+            answer: "Chạy `mvn -B dependency:resolve` trong job CI."
+            explanation: "Sai: goal `dependency:resolve` chỉ tải và kiểm tra phụ thuộc, không biên dịch, chạy test hay đóng gói ứng dụng."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Sau khi phát hành JAR, dữ liệu nào giúp đối chiếu artifact với source và lượt chạy CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên nhánh, số commit gần nhất và hostname runner."
+            explanation: "Sai: tên nhánh có thể di chuyển sang commit khác và hostname runner không định danh được chính xác nội dung tệp JAR hay lượt chạy workflow."
+          - id: "B"
+            answer: "Tên workflow, thời gian hoàn thành và loại runner."
+            explanation: "Sai: các thông tin tổng quát này không liên kết trực tiếp tới mã nguồn cụ thể hay bản băm mật mã của tệp JAR phát hành."
+          - id: "C"
+            answer: "Tên release, email actor và thời gian mở pull request."
+            explanation: "Sai: không có commit SHA, run ID và digest artifact thì không thể truy vết chính xác tệp JAR sinh ra từ phiên bản mã và lượt build nào."
+          - id: "D"
+            answer: "Commit SHA, run ID và digest của artifact phát hành."
+            explanation: "Đúng: bộ ba Commit SHA (xác định mã nguồn), Run ID (truy về log lượt CI cụ thể) và Digest (xác nhận đúng tệp nhị phân) tạo chuỗi truy vết khép kín."
+        correctAnswerId: "D"

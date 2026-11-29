@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Phát hiện, Phân cấp Severity và Tổ chức Incident Command"
+    questions:
+      - index: 0
+        question: "Pipeline deploy báo thành công nhưng khách không thể thanh toán. Tín hiệu nào cần kiểm tra đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mức sử dụng CPU của runner CI trong đợt triển khai vừa rồi."
+            explanation: "Sai vì CPU của runner CI chỉ phản ánh quá trình build và phát hành trước đó, không cho biết dịch vụ thanh toán ở production đang gặp lỗi gì."
+          - id: "B"
+            answer: "Trạng thái hoàn thành của pipeline vừa phát hành."
+            explanation: "Sai vì pipeline kết thúc thành công chỉ xác nhận các bước triển khai đã chạy xong mà không chứng minh nghiệp vụ thanh toán hoạt động đúng với người dùng."
+          - id: "C"
+            answer: "Tỷ lệ thanh toán thành công và lỗi ở lưu lượng thực."
+            explanation: "Đúng vì tỷ lệ thanh toán thành công và tỷ lệ lỗi trên lưu lượng thực phản ánh trực tiếp mức độ gián đoạn mà khách hàng đang gặp để xác nhận và khoanh vùng sự cố."
+          - id: "D"
+            answer: "Số commit vừa được gộp vào nhánh chính hôm nay."
+            explanation: "Sai vì số commit được gộp chỉ cho biết khối lượng thay đổi mã nguồn trong ngày, không đo lường tình trạng vận hành hiện tại của luồng thanh toán."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Cùng xuất hiện lỗi HTTP 500: checkout ảnh hưởng mọi khách, trang demo chỉ ảnh hưởng đội nội bộ. Dựa vào đâu phân severity?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian build và số artifact đang chờ triển khai."
+            explanation: "Sai vì thời gian build và số artifact chờ triển khai thuộc quy trình phát hành, không phản ánh mức độ thiệt hại đang xảy ra với người dùng."
+          - id: "B"
+            answer: "Số lượng thay đổi mã trong lần phát hành cuối."
+            explanation: "Sai vì kích thước thay đổi mã nguồn không tỷ lệ thuận với mức độ nghiêm trọng của sự cố; một thay đổi nhỏ vẫn có thể làm sập hoàn toàn luồng thanh toán."
+          - id: "C"
+            answer: "Dung lượng log tạo ra trên từng node của dịch vụ."
+            explanation: "Sai vì dung lượng log chỉ phản ánh mức độ ghi nhật ký của ứng dụng, không cho biết ai bị ảnh hưởng hay giá trị nghiệp vụ bị gián đoạn."
+          - id: "D"
+            answer: "Phạm vi khách bị ảnh hưởng và tác động nghiệp vụ."
+            explanation: "Đúng vì phân cấp severity dựa trên phạm vi người dùng bị tác động và mức độ ảnh hưởng nghiệp vụ (checkout toàn bộ khách là sự cố nghiêm trọng hơn nhiều so với trang demo nội bộ)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nhiều đội xử lý sự cố SEV1 cùng lúc, việc điều tra chồng chéo. Incident Commander cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận mọi ticket kỹ thuật và tự sửa lỗi trên máy chủ."
+            explanation: "Sai vì nếu Incident Commander (IC) tự ôm việc xử lý kỹ thuật chi tiết sẽ mất tầm nhìn tổng thể, không còn điều phối được các đội đang phối hợp."
+          - id: "B"
+            answer: "Phân vai, quyết định ưu tiên và giữ nhịp phối hợp."
+            explanation: "Đúng vì vai trò cốt lõi của Incident Commander là phân công rõ người phụ trách từng hướng, chốt thứ tự ưu tiên giảm thiểu và giữ nhịp điều phối xuyên suốt."
+          - id: "C"
+            answer: "Chỉ duyệt thay đổi source code của đội phát triển."
+            explanation: "Sai vì duyệt code chỉ là một tác vụ hẹp trong quá trình khắc phục, không giải quyết được tình trạng các đội giẫm chân nhau khi điều tra."
+          - id: "D"
+            answer: "Hoãn mọi cập nhật đến khi có root cause chắc chắn."
+            explanation: "Sai vì với sự cố SEV1 cần cập nhật định kỳ tình trạng và tiến độ giảm thiểu cho các bên liên quan thay vì im lặng chờ tìm ra nguyên nhân gốc."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong cuộc gọi xử lý, quyết định rollback bị lặp vì không ghi ai làm gì. Cách nào khắc phục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển cuộc gọi sang riêng từng đội, không ghi biên bản chung."
+            explanation: "Sai vì tách cuộc gọi theo từng đội mà không có ghi chép chung càng làm mất đồng bộ thông tin và gia tăng nguy cơ lặp lại thao tác."
+          - id: "B"
+            answer: "Chỉ định scribe ghi mốc, quyết định và người thực hiện."
+            explanation: "Đúng vì chỉ định vai trò Scribe ghi lại theo thời gian thực các mốc sự kiện, quyết định đã thống nhất và người thực hiện giúp mọi người cùng nhìn một nguồn sự thật và tránh làm trùng."
+          - id: "C"
+            answer: "Yêu cầu từng kỹ sư tổng hợp từ trí nhớ sau sự cố."
+            explanation: "Sai vì trí nhớ cá nhân sau sự cố khẩn cấp dễ thiếu chính xác và không hỗ trợ điều phối ngay trong lúc sự cố đang diễn ra."
+          - id: "D"
+            answer: "Chỉ ghi trạng thái cuối khi hệ thống phục hồi xong."
+            explanation: "Sai vì chỉ ghi kết quả cuối cùng không ngăn được sự nhầm lẫn và chồng chéo quyết định trong suốt thời gian xử lý sự cố."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Giảm thiểu tác động, Escalation và Truyền thông Khẩn cấp"
+    questions:
+      - index: 0
+        question: "Vừa bật tính năng qua feature flag, lỗi 5xx tăng mạnh; thao tác tắt flag đã được kiểm thử. Ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt flag để giảm tác động rồi tiếp tục điều tra."
+            explanation: "Đúng vì ưu tiên hàng đầu trong ứng phó sự cố là nhanh chóng giảm thiểu tác động tới người dùng bằng thao tác an toàn đã kiểm thử (tắt flag), sau đó mới điều tra chi tiết."
+          - id: "B"
+            answer: "Giữ flag bật để thu thập thêm lỗi ở production."
+            explanation: "Sai vì tiếp tục giữ flag bật làm kéo dài thời gian người dùng gặp lỗi 5xx không cần thiết trong khi đã có cách khôi phục tức thì."
+          - id: "C"
+            answer: "Hạ ngưỡng alert để tránh nhận thêm trang báo."
+            explanation: "Sai vì hạ ngưỡng alert chỉ che giấu triệu chứng giám sát trong khi người dùng vẫn tiếp tục nhận lỗi 5xx."
+          - id: "D"
+            answer: "Chờ phân tích nguyên nhân gốc rồi mới giảm thiểu."
+            explanation: "Sai vì chờ phân tích xong nguyên nhân gốc mới khắc phục sẽ làm thời gian gián đoạn (MTTR) tăng cao dù đã có biện pháp giảm thiểu an toàn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Deploy gây lỗi 5xx; bản trước ổn định và schema DB vẫn tương thích. Biện pháp nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi động lại phiên bản lỗi trên tất cả instance đang chạy."
+            explanation: "Sai vì khởi động lại cùng phiên bản đang chứa lỗi không loại bỏ được nguyên nhân gây lỗi 5xx từ bản phát hành mới."
+          - id: "B"
+            answer: "Chỉ thêm replica của phiên bản mới đang gặp lỗi."
+            explanation: "Sai vì tăng thêm replica của phiên bản lỗi chỉ nhân rộng thêm các tiến trình gặp sự cố chứ không khắc phục lỗi phần mềm."
+          - id: "C"
+            answer: "Rollback về bản ổn định rồi kiểm chứng luồng chính."
+            explanation: "Đúng vì khi bản trước đã được chứng minh ổn định và schema DB vẫn tương thích ngược, rollback là cách nhanh và ít rủi ro nhất để khôi phục dịch vụ trước khi kiểm chứng lại luồng chính."
+          - id: "D"
+            answer: "Khôi phục DB từ backup dù dữ liệu vẫn hợp lệ."
+            explanation: "Sai vì khôi phục DB từ backup là thao tác nặng nề, gây gián đoạn lớn và có nguy cơ mất dữ liệu giao dịch mới trong khi dữ liệu DB vẫn hợp lệ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Primary on-call không phản hồi trong thời hạn quy định, dịch vụ đang xấu đi. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đợi primary phản hồi rồi mới gửi thông báo tiếp."
+            explanation: "Sai vì tiếp tục chờ đợi vô thời hạn khi primary không phản hồi làm dịch vụ ngày càng suy giảm nghiêm trọng hơn."
+          - id: "B"
+            answer: "Chỉ giảm mức severity để dừng việc paging liên tục."
+            explanation: "Sai vì hạ mức severity chỉ để tắt paging là hành vi che giấu sự cố đang leo thang và khiến mất cơ chế ứng phó kịp thời."
+          - id: "C"
+            answer: "Chuyển incident thành backlog và chờ giờ làm việc."
+            explanation: "Sai vì trì hoãn một sự cố đang diễn tiến xấu sang giờ làm việc gây thiệt hại kéo dài cho người dùng và vi phạm cam kết độ tin cậy."
+          - id: "D"
+            answer: "Escalate tới backup theo policy, thông tin cho IC."
+            explanation: "Đúng vì quy trình escalation tồn tại để chuyển tiếp ngay tới người trực dự phòng (backup) khi quá thời hạn phản hồi (ACK timeout) và thông báo cho Incident Commander nắm tình hình."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nguyên nhân chưa được xác nhận nhưng khách hàng yêu cầu cập nhật SEV1. Status page nên nêu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ảnh hưởng đã biết, biện pháp và mốc cập nhật kế tiếp."
+            explanation: "Đúng vì truyền thông khủng hoảng minh bạch cần nêu rõ phạm vi ảnh hưởng đã xác thực, hành động đang thực hiện và thời gian dự kiến cập nhật bản tin kế tiếp."
+          - id: "B"
+            answer: "Giả thuyết chưa kiểm chứng như nguyên nhân đã xác nhận."
+            explanation: "Sai vì công bố giả thuyết chưa kiểm chứng như sự thật dễ gây hiểu nhầm và làm mất uy tín nếu kết quả điều tra sau đó thay đổi."
+          - id: "C"
+            answer: "Danh sách truy cập nội bộ và toàn bộ log lỗi nhạy cảm."
+            explanation: "Sai vì công khai chi tiết hạ tầng nội bộ và log lỗi nhạy cảm lên status page gây rủi ro lộ lọt bảo mật và thông tin khách hàng."
+          - id: "D"
+            answer: "Chỉ thời điểm mở ticket mà bỏ trạng thái hệ thống."
+            explanation: "Sai vì chỉ đưa thời điểm mở ticket mà thiếu trạng thái dịch vụ và hướng xử lý không giúp khách hàng đánh giá được mức độ ảnh hưởng hiện tại."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Điều tra, Xác nhận Khôi phục và Postmortem không đổ lỗi"
+    questions:
+      - index: 0
+        question: "Trong incident có ba giả thuyết về lỗi database, metrics chưa rõ. Cách điều tra nào có cơ sở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn giả thuyết đến sớm nhất rồi công bố ngay là root cause."
+            explanation: "Sai vì chốt vội giả thuyết đầu tiên mà không kiểm chứng dễ dẫn tới xử lý sai hướng và bỏ sót nguyên nhân thực sự."
+          - id: "B"
+            answer: "Đối chiếu thời điểm metric, log và thay đổi để kiểm chứng."
+            explanation: "Đúng vì đối chiếu chéo dấu thời gian giữa metric, log, lịch sử thay đổi và loại trừ từng giả thuyết dựa trên bằng chứng giúp xác định đúng nguyên nhân có cơ sở."
+          - id: "C"
+            answer: "Khởi động lại DB để xem cảnh báo có tự biến mất không."
+            explanation: "Sai vì khởi động lại DB tùy tiện có thể làm mất dấu vết chẩn đoán (bộ nhớ, kết nối đang treo) và gây gián đoạn thêm mà không chứng minh được giả thuyết nào đúng."
+          - id: "D"
+            answer: "Dựa vào lần incident cũ để chốt nguyên nhân hiện tại."
+            explanation: "Sai vì áp đặt nguyên nhân từ sự cố cũ không có bằng chứng đối chiếu dễ gây thiên kiến xác nhận (confirmation bias) và kéo dài thời gian xử lý."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Đã rollback, healthcheck HTTP 200 trở lại nhưng checkout vẫn lỗi. Khi nào có thể công bố khôi phục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi luồng thanh toán và chỉ số người dùng ổn định lại."
+            explanation: "Đúng vì một dịch vụ chỉ thực sự khôi phục khi luồng nghiệp vụ trọng yếu (checkout) và các chỉ số trải nghiệm người dùng đầu cuối hoạt động bình thường trở lại."
+          - id: "B"
+            answer: "Khi pipeline rollback kết thúc không có lỗi kỹ thuật."
+            explanation: "Sai vì pipeline rollback chạy xong chỉ cho biết thao tác triển khai lùi phiên bản đã kết thúc, chưa bảo đảm ứng dụng xử lý đúng giao dịch thực tế."
+          - id: "C"
+            answer: "Khi mọi pod đều trả về readiness probe thành công."
+            explanation: "Sai vì readiness probe chỉ kiểm tra trạng thái sẵn sàng cục bộ ở mức tiến trình/pod, có thể trả về 200 ngay cả khi luồng thanh toán vẫn lỗi ở tầng nghiệp vụ hoặc phụ thuộc."
+          - id: "D"
+            answer: "Khi log không còn ghi lần restart của instance."
+            explanation: "Sai vì tiến trình không restart nữa chỉ chứng minh container chạy ổn định về mặt vòng đời, không chứng minh chức năng thanh toán đã thành công."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Postmortem ghi 'kỹ sư X cấu hình sai'. Cách trình bày nào phù hợp nguyên tắc không đổ lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân tích điều kiện hệ thống và rào chắn đã thiếu."
+            explanation: "Đúng vì postmortem không đổ lỗi (blameless) tập trung phân tích bối cảnh, quy trình, công cụ và các rào chắn kỹ thuật bị thiếu đã khiến sai sót có thể xảy ra."
+          - id: "B"
+            answer: "Gắn tên kỹ sư và yêu cầu người đó không tái phạm."
+            explanation: "Sai vì nêu đích danh cá nhân và yêu cầu họ tự rút kinh nghiệm không giải quyết lỗi hệ thống, đồng thời tạo tâm lý e ngại che giấu sự cố."
+          - id: "C"
+            answer: "Chỉ tường thuật hành động, bỏ qua yếu tố bối cảnh."
+            explanation: "Sai vì bỏ qua bối cảnh hệ thống chỉ mô tả bề mặt thao tác, không tìm ra điểm yếu trong quy trình review, kiểm thử hoặc cơ chế bảo vệ tự động."
+          - id: "D"
+            answer: "Đánh giá từng cá nhân theo số lần thao tác lỗi."
+            explanation: "Sai vì chấm điểm hay kỷ luật cá nhân theo số lần thao tác lỗi đi ngược hoàn toàn văn hóa học hỏi từ sự cố và cản trở việc chia sẻ trung thực."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Sau sự cố, các đội nhớ khác nhau về thứ tự rollback và lỗi. Dựng timeline thế nào đáng tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dựa vào ghi chú của người tham gia lâu nhất."
+            explanation: "Sai vì trí nhớ của một cá nhân dù có kinh nghiệm vẫn dễ nhầm lẫn thứ tự phút giây trong bối cảnh áp lực cao của sự cố."
+          - id: "B"
+            answer: "Lấy thứ tự ticket khi được phân công xử lý."
+            explanation: "Sai vì thời điểm phân công ticket chỉ phản ánh lúc mở hoặc chuyển phiếu việc, không ghi nhận chính xác thời điểm hệ thống lỗi hay lúc lệnh rollback có hiệu lực."
+          - id: "C"
+            answer: "Dùng thời điểm gửi email nội bộ làm mốc duy nhất."
+            explanation: "Sai vì email nội bộ thường được gửi trễ sau khi sự việc đã diễn ra một khoảng thời gian và chỉ phản ánh góc nhìn từng bộ phận."
+          - id: "D"
+            answer: "Đối chiếu timestamp log, metric, deploy và ghi chép."
+            explanation: "Đúng vì đối chiếu dấu thời gian từ các nguồn dữ liệu khách quan (log, metric, nhật ký deploy và ghi chép trực tiếp của scribe) cho phép dựng timeline chính xác và nhất quán."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Theo dõi Action, Cải tiến Runbook, Diễn tập và Giảm nhiễu"
+    questions:
+      - index: 0
+        question: "Postmortem ghi action 'cải thiện cảnh báo' nhưng không ai thực hiện. Sửa thế nào để theo dõi được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên action để các nhóm tự chia phần việc."
+            explanation: "Sai vì action chung chung không gắn người chịu trách nhiệm sẽ rơi vào trạng thái cha chung không ai khóc và bị bỏ quên sau postmortem."
+          - id: "B"
+            answer: "Chuyển action thành đề xuất không có hạn hoàn tất."
+            explanation: "Sai vì biến thành đề xuất không có hạn chót khiến công việc cải tiến mất tính ưu tiên và khó được đưa vào kế hoạch thực hiện."
+          - id: "C"
+            answer: "Gán owner, hạn hoàn thành và tiêu chí xác nhận."
+            explanation: "Đúng vì một action item khả thi cần chỉ rõ người sở hữu (owner), thời hạn hoàn thành (due date) và tiêu chí nghiệm thu cụ thể để theo dõi đến khi đóng."
+          - id: "D"
+            answer: "Chỉ tăng độ ưu tiên của incident đã đóng trong hệ thống."
+            explanation: "Sai vì thay đổi độ ưu tiên của ticket sự cố đã đóng không tạo ra đầu việc cụ thể hay trách nhiệm thực thi cho bước cải tiến tiếp theo."
+        correctAnswerId: "C"
+      - index: 1
+        question: "On-call chạy nhầm bước rollback vì runbook không có tiêu chí dừng. Cần cải tiến thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ bổ sung đường dẫn tới dashboard mà bỏ các bước làm."
+            explanation: "Sai vì chỉ dẫn tới dashboard giúp quan sát chỉ số nhưng người trực vẫn thiếu hướng dẫn hành động an toàn và điểm dừng khi rollback."
+          - id: "B"
+            answer: "Ghi điều kiện kích hoạt, bước làm, kiểm chứng và cách hoàn tác."
+            explanation: "Đúng vì runbook chuẩn phải nêu rõ điều kiện kích hoạt, trình tự thực hiện, tiêu chí kiểm chứng thành công/dừng lại và phương án hoàn tác nếu bước xử lý không hiệu quả."
+          - id: "C"
+            answer: "Xóa phần rollback để tránh kỹ sư thực hiện sai thao tác khi trực."
+            explanation: "Sai vì xóa bỏ hướng dẫn rollback sẽ tước đi công cụ giảm thiểu sự cố quan trọng nhất của người trực trong tình huống khẩn cấp."
+          - id: "D"
+            answer: "Ghi toàn bộ lệnh gần đây nhưng không cần nêu thứ tự."
+            explanation: "Sai vì liệt kê lệnh rời rạc không có thứ tự, điều kiện tiên quyết và kiểm tra đầu ra rất dễ khiến người trực chạy sai ngữ cảnh."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trước ngày bán hàng cao điểm, cần thử phân vai khi primary on-call mất liên lạc. Hoạt động gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy benchmark tải CPU cho từng container của dịch vụ."
+            explanation: "Sai vì benchmark CPU chỉ kiểm tra hiệu năng phần mềm/hạ tầng, không kiểm chứng quy trình phối hợp con người và chuyển giao ca trực."
+          - id: "B"
+            answer: "Rà soát danh sách người trực trên bảng tính của đội."
+            explanation: "Sai vì chỉ xem bảng tính danh sách trực không kiểm tra được công cụ paging, phản xạ chuyển vai và thời gian phản hồi thực tế khi có sự cố."
+          - id: "C"
+            answer: "Xem lại biểu đồ dashboard trong cuộc họp định kỳ tuần."
+            explanation: "Sai vì xem biểu đồ trong cuộc họp tuần là hoạt động rà soát thụ động, không mô phỏng được áp lực và tình huống mất liên lạc của primary on-call."
+          - id: "D"
+            answer: "Diễn tập sự cố, đo thời gian escalation và rút kinh nghiệm."
+            explanation: "Đúng vì diễn tập sự cố (game day / incident drill) mô phỏng kịch bản thật để kiểm tra khả năng chuyển vai, đo thời gian escalation thực tế và cải thiện quy trình trước cao điểm."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Mười alert từ cùng một outage gây nhiều page trùng lặp cho on-call. Cải tiến nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt toàn bộ alert của hệ thống đang lỗi tới hết tuần."
+            explanation: "Sai vì tắt toàn bộ alert trong một tuần làm mất khả năng phát hiện các sự cố mới khác phát sinh trên hệ thống đó."
+          - id: "B"
+            answer: "Chỉ tăng ngưỡng cảnh báo dù chưa đánh giá ảnh hưởng."
+            explanation: "Sai vì tăng ngưỡng tùy tiện mà không đánh giá tác động có thể làm bỏ sót sự cố thật hoặc vẫn gây page trùng lặp khi outage vượt ngưỡng mới."
+          - id: "C"
+            answer: "Nhóm alert cùng sự cố, dedup và page theo tác động."
+            explanation: "Đúng vì gom nhóm (grouping) các cảnh báo cùng nguyên nhân/sự cố, khử trùng lặp (deduplication) và chỉ phát page dựa trên mức độ tác động giúp giảm mệt mỏi cảnh báo mà không bỏ sót sự cố."
+          - id: "D"
+            answer: "Chỉ gửi cảnh báo sau khi khách hàng tự báo lỗi."
+            explanation: "Sai vì đợi khách hàng tự báo lỗi là mất hoàn toàn vai trò phát hiện sớm của hệ thống giám sát và kéo dài thời gian gián đoạn dịch vụ."
+        correctAnswerId: "C"

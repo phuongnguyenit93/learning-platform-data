@@ -1,0 +1,466 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Đo đạc tải thực tế, thiết lập baseline và nhận diện hồi quy"
+    cases:
+      - index: 0
+        situation: "Một API tra cứu đơn hàng tăng thời gian phản hồi p99 từ 180 ms lên 4 giây sau đợt phát hành, trong khi thời gian phản hồi trung bình chỉ tăng nhẹ; dashboard hiện chỉ theo dõi giá trị trung bình và CPU cơ sở dữ liệu."
+        resolve: "Bổ sung giám sát các phân vị độ trễ (`p95`, `p99`, `max`) theo từng endpoint và từng mẫu SQL (qua `pg_stat_statements` hoặc slow query log), kết hợp theo dõi chi tiết `lock wait`, `I/O wait` và hàng đợi connection pool để khoanh vùng nhóm request chậm ở đuôi phân phối sau phát hành."
+        knowledge: "Giá trị trung bình bị chi phối bởi đa số truy vấn nhanh nên che khuất hoàn toàn sự suy giảm nghiêm trọng ở 1–5% yêu cầu chậm nhất (`p99`), chẳng hạn do kế hoạch thực thi lệch trên tenant lớn, tranh chấp khóa hoặc tràn đĩa tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong thử nghiệm tải với 10 nghìn bản ghi, truy vấn tìm khách hàng luôn dưới 10 ms; khi chạy trên production có 80 triệu bản ghi và nhiều giao dịch đồng thời, cùng truy vấn thường vượt một giây."
+        resolve: "Kiểm thử hiệu năng trên tập dữ liệu có quy mô, độ nghiêng phân phối (data skew) và mức đồng thời tương đương production (hoặc dùng bản sao ẩn danh sát thực tế), kết hợp kiểm tra độ phức tạp kế hoạch thực thi bằng `EXPLAIN ANALYZE` nhằm phát hiện sớm các truy vấn quét tuyến tính `O(N)` trước khi phát hành."
+        knowledge: "Ở quy mô 10 nghìn dòng, toàn bộ bảng nằm gọn trong bộ nhớ đệm nên ngay cả quét toàn bảng cũng chỉ mất vài mili giây; khi lên 80 triệu dòng với tải đồng thời cao, chi phí I/O đĩa, thuật toán `O(N)` và tranh chấp khóa/cache làm độ trễ tăng vọt phi tuyến tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm vận hành tăng số request đồng thời từ 100 lên 500 khi kiểm thử; throughput gần như không tăng nhưng p95 tăng mạnh, số connection đang chờ cao và CPU cơ sở dữ liệu chạm ngưỡng."
+        resolve: "Thiết lập giới hạn đồng thời ở điểm uốn trước khi DB bão hòa (giảm `maximumPoolSize` kết hợp hàng đợi/rate-limiting có backpressure ở tầng ứng dụng hoặc proxy), đồng thời tối ưu các câu SQL tiêu tốn CPU cao nhất để nâng ngưỡng thông lượng thực của máy chủ."
+        knowledge: "Khi máy chủ cơ sở dữ liệu đã chạm ngưỡng bão hòa CPU hoặc tài nguyên, tăng thêm tải đồng thời từ 100 lên 500 không tạo thêm công việc hữu ích mà chỉ làm tăng chuyển ngữ cảnh, tranh chấp tài nguyên nội bộ và kéo dài thời gian xếp hàng (`p95`) theo định luật Little."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trước khi tối ưu, đội phát triển chỉ ghi nhận thời gian xử lý HTTP; một endpoint mất 2 giây nhưng các câu SQL cộng lại chỉ mất khoảng 80 ms, khiến nhóm chưa xác định được phần thời gian còn lại."
+        resolve: "Triển khai distributed tracing (OpenTelemetry) và đo thời gian phân rã theo từng pha trong endpoint: thời gian chờ lấy kết nối từ pool, độ trễ mạng/round-trip, thời gian ánh xạ ORM/tuần tự hóa dữ liệu, GC pause và lời gọi dịch vụ ngoài, thay vì tập trung tối ưu tập câu SQL vốn chỉ chiếm 80 ms."
+        knowledge: "Độ trễ đầu-cuối của một endpoint bao gồm tổng thời gian thực thi bên trong DB cộng với chi phí ngoài DB (xếp hàng chờ pool, hàng chục lượt round-trip mạng, xử lý đối tượng trong ứng dụng và I/O tới dịch vụ phụ thuộc khác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hiệu năng báo cáo khác nhau giữa các lần thử trên cùng tập dữ liệu; lượt đầu truy vấn đọc nhiều trang từ đĩa, còn các lượt sau được phục vụ chủ yếu từ bộ nhớ đệm."
+        resolve: "Chuẩn hóa quy trình đo bằng cách phân tách rõ số liệu `cold cache` và `warm cache` (có giai đoạn warm-up ổn định trước khi ghi nhận benchmark), đồng thời đối chiếu số liệu logic/vật lý độc lập với cache như `shared hit` so với `read blocks` trong `EXPLAIN (ANALYZE, BUFFERS)`."
+        knowledge: "Cơ sở dữ liệu lưu giữ trang dữ liệu trong buffer pool và page cache của hệ điều hành; so sánh hai lần chạy có trạng thái cache nóng/lạnh khác nhau làm sai lệch kết luận tối ưu vì độ trễ đọc đĩa và đọc RAM chênh nhau nhiều bậc độ lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một bài benchmark chạy liên tục sau khi thay đổi cấu hình nhưng khối lượng dữ liệu và tỷ lệ truy vấn đọc/ghi trong bài thử khác xa lưu lượng giờ cao điểm thực tế."
+        resolve: "Xây dựng lại kịch bản tải benchmark mô phỏng đúng hỗn hợp đọc/ghi, phân phối khóa nóng (hot keys), kích thước tập làm việc và tần suất giao dịch của giờ cao điểm thực tế (hoặc phát lại trace lưu lượng sản xuất) trước khi đưa ra quyết định chỉnh cấu hình."
+        knowledge: "Bài benchmark tổng hợp lệch thực tế dễ tối ưu sai hướng (chẳng hạn tối ưu đọc thuần túy nhưng làm suy giảm thông lượng ghi hoặc không kích hoạt hiện tượng tranh chấp khóa, checkpoint và tràn cache của tải thật)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội kỹ thuật so sánh bản phát hành mới với bản cũ bằng hai mốc thời gian khác nhau; mốc mới có lượng đơn hàng và người dùng đồng thời cao hơn nhiều nên kết luận hồi quy hiệu năng chưa rõ ràng."
+        resolve: "Thực hiện đối chiếu trong cùng điều kiện tải tương đương (kiểm thử A/B, canary song song hoặc replay cùng một kịch bản tải), hoặc chuẩn hóa chỉ số theo chi phí tài nguyên trên mỗi giao dịch ở các mức tải tương đồng để tách biệt tác động của lưu lượng khỏi hồi quy mã nguồn."
+        knowledge: "Hiệu năng hệ thống biến đổi phi tuyến theo mức độ đồng thời và kích thước tải; so sánh hai phiên bản tại hai khung giờ có lưu lượng đầu vào khác biệt lớn sẽ trộn lẫn ảnh hưởng tăng tải với thay đổi mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng gom các truy vấn của nhiều endpoint vào một chỉ số tổng; một truy vấn hiếm nhưng rất chậm bị che khuất bởi hàng triệu truy vấn tra cứu nhanh."
+        resolve: "Tách riêng giám sát theo từng mẫu truy vấn chuẩn hóa (query fingerprint) và từng endpoint, theo dõi cả tổng thời gian tích lũy (`total_time`), số lần gọi lẫn các phân vị `p99`/`max` của từng mẫu để phát hiện cả truy vấn hiếm cực chậm lẫn truy vấn nhỏ chạy mật độ cao."
+        knowledge: "Gộp tất cả truy vấn vào một số liệu tổng hợp duy nhất làm những truy vấn hiếm có thể gây khóa bảng hoặc tràn bộ nhớ bị hòa tan hoàn toàn vào mẫu số hàng triệu truy vấn tra cứu khóa chính vài mili giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế chỉ mục và tối ưu cơ chế truy cập dữ liệu"
+    cases:
+      - index: 0
+        situation: "Màn hình danh sách sản phẩm hiển thị 50 bản ghi nhưng ORM lại thực hiện thêm một truy vấn lấy danh mục cho mỗi sản phẩm; số câu SQL trên mỗi request tăng theo kích thước trang."
+        resolve: "Khử mẫu truy vấn N+1 bằng cách nạp kèm quan hệ danh mục trong một truy vấn `JOIN`/`JOIN FETCH` hoặc nạp theo lô bằng `WHERE id IN (...)` (batch fetching), đồng thời bổ sung kiểm tra tự động đếm số câu SQL tối đa cho mỗi request trong bộ test tích hợp."
+        knowledge: "Mẫu N+1 biến một màn hình danh sách `N` phần tử thành `N + 1` lượt gọi mạng tuần tự tới DB, làm tăng tuyến tính độ trễ tổng, tải phân tích câu lệnh và thời gian chiếm giữ kết nối pool theo kích thước trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API trả về 20 thuộc tính nhưng truy vấn chọn toàn bộ cột của bảng chứa nhiều trường văn bản lớn; băng thông giữa ứng dụng và cơ sở dữ liệu cùng thời gian đọc trang dữ liệu tăng."
+        resolve: "Thay `SELECT *` bằng danh sách 20 cột thực sự cần thiết, hoặc tách các trường văn bản/BLOB kích thước lớn ít dùng ra bảng phụ 1-1 để giảm dữ liệu đọc từ đĩa, giảm băng thông mạng và tạo điều kiện sử dụng covering index."
+        knowledge: "Chọn toàn bộ cột buộc DB đọc cả các trang dữ liệu lưu trữ ngoài dòng (off-row/TOAST/LOB) và truyền khối lượng byte thừa qua mạng, làm tăng chi phí giải mã bộ nhớ ở ứng dụng và cản trở `Index Only Scan`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một truy vấn tìm đơn hàng theo mã đơn luôn duyệt toàn bộ bảng lớn dù điều kiện chỉ khớp một dòng; môi trường thử nghiệm chưa có index phù hợp với bộ lọc thường dùng."
+        resolve: "Tạo index B-tree (hoặc `UNIQUE INDEX` nếu mã đơn duy nhất) trên cột mã đơn hàng, sau đó xác minh lại bằng `EXPLAIN ANALYZE` để chắc chắn kế hoạch chuyển từ quét toàn bảng sang `Index Scan` chỉ đọc vài trang."
+        knowledge: "Khi thiếu index trên cột lọc có độ chọn lọc cực cao (chọn 1 trong hàng triệu bản ghi), bộ thực thi buộc phải đọc tuần tự toàn bộ các trang của bảng (`O(N)`), tiêu tốn lượng lớn CPU và I/O đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phát triển bổ sung index cho cột trạng thái chỉ có hai giá trị; truy vấn vẫn quét nhiều bản ghi vì phần lớn dữ liệu có cùng một trạng thái."
+        resolve: "Gỡ bỏ index đơn cột trên trường có độ chọn lọc thấp cho giá trị chiếm đa số; thay vào đó dùng compound index kết hợp cột lọc có độ chọn lọc cao đứng trước, hoặc dùng `partial index` (`WHERE status = 'PENDING'`) chỉ đánh chỉ mục cho phần trạng thái thiểu số cần truy vấn nhanh."
+        knowledge: "B-tree index chỉ hiệu quả khi tỷ lệ hàng thỏa điều kiện nhỏ; khi một giá trị trạng thái chiếm phần lớn bảng, đọc qua index tạo ra hàng loạt I/O ngẫu nhiên đắt hơn cả quét tuần tự nên trình tối ưu bỏ qua index hoặc thực thi chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API thường lọc đơn hàng theo mã cửa hàng và khoảng ngày, sau đó sắp xếp thời điểm tạo; hệ thống có hai index đơn cột nhưng vẫn phải quét nhiều hàng và sắp xếp tập kết quả lớn."
+        resolve: "Tạo một compound index đặt cột so sánh bằng trước cột khoảng/sắp xếp: `(store_id, created_at)` (theo thứ tự Equality trước Range/Sort), và xóa các index đơn lẻ bị bao phủ dư thừa nếu không cần thiết cho truy vấn khác."
+        knowledge: "Với hai index đơn lẻ tách biệt, DB thường chỉ dùng một index rồi phải lọc lại phần còn lại và thực hiện bước `Sort` tập lớn; compound index `(store_id, created_at)` vừa khoanh đúng cửa hàng vừa sắp xếp sẵn thời gian để đọc tuần tự không cần sort."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Truy vấn lọc theo ngày nhưng biểu thức áp dụng hàm chuyển đổi lên từng giá trị timestamp; một index trên cột thời gian đã tồn tại nhưng kế hoạch thực thi không dùng như dự kiến."
+        resolve: "Viết lại điều kiện lọc thành so sánh khoảng trực tiếp trên cột gốc không bọc hàm (`created_at >= :day_start AND created_at < :next_day_start`) bằng cách đẩy phép chuyển đổi sang phía tham số; chỉ tạo expression index nếu nghiệp vụ buộc phải lọc theo hàm biến đổi phức tạp."
+        knowledge: "Index B-tree sắp xếp theo giá trị gốc chưa biến đổi của cột; bọc cột trong hàm chuyển đổi (`DATE(col)`, `TIMEZONE(...)`) làm điều kiện trở nên không sargable, khiến bộ tối ưu không thể tra cứu trực tiếp trên index có sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Màn hình tìm kiếm khách hàng dùng điều kiện chứa chuỗi bất kỳ trong tên; khi bảng tăng đến hàng chục triệu dòng, lượng dữ liệu bị quét tăng liên tục dù chỉ trả vài kết quả."
+        resolve: "Chuyển sang chỉ mục chuyên dụng cho tìm kiếm chuỗi con/từ khóa như GIN trigram index (`pg_trgm`) hoặc full-text search, hoặc tách sang công cụ tìm kiếm chuyên biệt (Elasticsearch/OpenSearch) nếu tải tìm kiếm văn bản tự do cao; chỉ giữ B-tree cho tìm tiền tố neo đầu (`'abc%'`)."
+        knowledge: "Index B-tree tiêu chuẩn sắp xếp từ trái sang phải nên chỉ thu hẹp phạm vi với mẫu tiền tố neo đầu; điều kiện chứa chuỗi bất kỳ (`LIKE '%abc%'`) không dùng được thứ tự B-tree nên buộc phải quét gần như toàn bộ khóa hoặc toàn bộ bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Báo cáo truy vấn thuộc tính nằm sâu trong JSON; bảng đã có index thông thường trên một cột khác nhưng bộ lọc JSON vẫn khiến kế hoạch thực thi phải đọc phần lớn bản ghi."
+        resolve: "Tạo expression index cho đường dẫn JSON hay truy vấn nhất (ví dụ `(data->'customer'->>'tier')`), dùng GIN index cho truy vấn cấu trúc `JSONB` tổng quát nếu phù hợp, hoặc tách các thuộc tính hay lọc thường xuyên ra cột quan hệ / generated column có đánh index riêng."
+        knowledge: "Index trên các cột thông thường không lập chỉ mục cho các khóa lồng bên trong tài liệu JSON; thiếu index chuyên dụng cho đường dẫn JSON buộc DB phải đọc và phân tích cú pháp từng tài liệu để đánh giá điều kiện lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một partial index dành cho các đơn chưa xử lý giúp truy vấn nhanh ở môi trường thử nghiệm, nhưng sau khi đổi dạng điều kiện trạng thái trong SQL, optimizer không còn chọn index đó."
+        resolve: "Đối chiếu biểu thức `WHERE` của partial index với câu SQL mới để thống nhất cách viết điều kiện sao cho bộ tối ưu chứng minh được sự bao hàm logic (tránh thay hằng số cố định khớp với partial index bằng tham số bind biến đổi tùy ý hoặc biểu thức khác kiểu), hoặc cập nhật lại định nghĩa partial index."
+        knowledge: "Bộ tối ưu chỉ được phép chọn `partial index` khi chứng minh được mọi bản ghi thỏa mãn `WHERE` của truy vấn đều chắc chắn nằm trong điều kiện của partial index; thay đổi dạng biểu thức (ví dụ chuyển sang `IN (:list)` động) khiến phép chứng minh bao hàm không thực hiện được lúc lập kế hoạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Truy vấn lấy vài cột đều có trong một covering index nhưng kế hoạch vẫn cần truy cập thêm dữ liệu gốc nhiều lần; bảng đang nhận cập nhật liên tục và tốc độ đọc chưa đạt kỳ vọng."
+        resolve: "Kiểm tra số lượng `Heap Fetches` trong `EXPLAIN ANALYZE`, điều chỉnh `autovacuum` chạy tích cực hơn (giảm scale factor/cost limit) trên bảng cập nhật dày đặc để cập nhật nhanh `visibility map`, từ đó giúp `Index Only Scan` bỏ qua bước đọc ngược vào trang bảng gốc."
+        knowledge: "Trong hệ thống MVCC như PostgreSQL, `Index Only Scan` chỉ bỏ qua đọc trang bảng gốc (heap fetch) đối với những trang đã được đánh dấu all-visible trong `visibility map`; bảng cập nhật liên tục làm nhiều trang bị xóa cờ all-visible cho đến khi quá trình vacuum quét qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân trang tập lớn, chi phí chỉ mục và phân vùng dữ liệu"
+    cases:
+      - index: 0
+        situation: "Màn hình sản phẩm phân trang bằng OFFSET lớn trên tập dữ liệu vài chục triệu dòng; trang đầu phản hồi nhanh còn các trang rất xa mất nhiều giây dù mỗi trang chỉ hiển thị 30 sản phẩm."
+        resolve: "Chuyển sang phân trang keyset (seek/cursor pagination) dựa trên cặp khóa sắp xếp duy nhất của bản ghi cuối trang trước (`WHERE (created_at, id) < (:last_ts, :last_id) ORDER BY created_at DESC, id DESC LIMIT 30`) kết hợp index tương ứng, hoặc giới hạn số trang tối đa nếu UI giữ kiểu đánh số trang."
+        knowledge: "`OFFSET N` vẫn buộc cơ sở dữ liệu đọc và đếm bỏ qua toàn bộ `N` bản ghi đầu tiên trước khi lấy 30 dòng tiếp theo, làm độ phức tạp tăng tuyến tính `O(N)` theo độ sâu trang dù số dòng trả về không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Danh sách xếp hạng sắp xếp theo điểm có nhiều giá trị trùng; khi người dùng chuyển trang trong lúc dữ liệu được cập nhật, các bản ghi xuất hiện lặp hoặc bị bỏ qua, làm khó việc đo hiệu năng phân trang."
+        resolve: "Thay phân trang offset bằng keyset pagination và bổ sung cột khóa duy nhất (`id`) làm tiêu chí phá vỡ đồng hạng (`ORDER BY score DESC, id DESC`), truyền cặp `(last_score, last_id)` làm mốc trang kế tiếp để vừa ổn định kết quả khi dữ liệu biến động vừa đạt độ phức tạp truy cập `O(log N)`."
+        knowledge: "Sắp xếp trên cột không duy nhất (`score`) không bảo đảm thứ tự tất định giữa các hàng trùng điểm, đồng thời `OFFSET` dựa vào vị trí đếm tương đối sẽ bị dịch chuyển gây trùng hoặc sót hàng ngay khi có bản ghi mới được chèn hoặc cập nhật điểm ở các trang trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm thêm nhiều index để tăng tốc báo cáo, nhưng sau đó thời gian INSERT một lô lớn tăng gấp đôi và dung lượng index lớn hơn đáng kể dù số truy vấn đọc không thay đổi."
+        resolve: "Rà soát thống kê sử dụng thực tế của mọi index (như `pg_stat_user_indexes`), xóa bỏ các index không dùng hoặc dư thừa tiền tố, hợp nhất nhiều index đơn lẻ thành ít compound index dùng chung, và chuyển báo cáo phân tích cần nhiều index đặc thù sang read-replica."
+        knowledge: "Mỗi index bổ sung buộc DB phải cập nhật thêm một cấu trúc B-tree và ghi thêm log giao dịch (`WAL`/`redo`) cho mọi lệnh `INSERT`, `UPDATE`, `DELETE` liên quan, gây khuếch đại ghi (write amplification) và làm chậm đáng kể các batch nạp dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bảng sự kiện được phân vùng theo tháng; báo cáo yêu cầu hai ngày nhưng execution plan vẫn truy cập nhiều phân vùng vì điều kiện lọc không phù hợp với khóa phân vùng."
+        resolve: "Viết lại điều kiện `WHERE` để so sánh trực tiếp trên cột khóa phân vùng ở đúng kiểu dữ liệu (tránh bọc hàm như `TO_CHAR`/`DATE_TRUNC` lên cột khóa và dùng giá trị hằng/tham số tương thích với partition pruning), sau đó kiểm tra lại `EXPLAIN ANALYZE` để xác nhận chỉ 1–2 phân vùng liên quan được quét."
+        knowledge: "Partition pruning chỉ loại bỏ được các phân vùng thừa khi điều kiện lọc tác động trực tiếp lên cột khóa phân vùng; dùng cột khác hoặc bọc hàm lên khóa phân vùng khiến bộ tối ưu/bộ thực thi không suy ra được dải phân vùng mục tiêu và phải quét toàn bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một bảng phân vùng theo tenant có một khách hàng chiếm 70% giao dịch; dù các phân vùng còn lại nhỏ, truy vấn và thao tác ghi của tenant lớn thường vượt SLA."
+        resolve: "Áp dụng phân vùng đa cấp (sub-partitioning) kết hợp `tenant_id` với thời gian (ví dụ theo tháng/tuần) hoặc chia nhỏ dữ liệu của tenant khổng lồ bằng bucket/hash phụ, đồng thời tối ưu index cục bộ và quy trình bảo trì (`autovacuum`) riêng cho phân vùng tải nặng đó."
+        knowledge: "Phân vùng theo trường có phân bố lệch mạnh (70% lưu lượng vào một giá trị) không chia nhỏ được tập dữ liệu nóng bên trong phân vùng khổng lồ nhất, khiến kích thước index, thời gian quét và tranh chấp I/O/vacuum của tenant đó vẫn vượt ngưỡng SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tối ưu truy vấn SQL, JOIN, gom nhóm và sắp xếp"
+    cases:
+      - index: 0
+        situation: "Truy vấn JOIN đơn hàng, dòng hàng và lịch sử thanh toán trả nhiều hàng hơn dự kiến; một đơn có nhiều dòng và nhiều lần thanh toán làm số bản ghi trung gian tăng theo phép nhân."
+        resolve: "Tổng hợp độc lập từng nhánh con trước khi `JOIN`: gom nhóm bảng dòng hàng theo `order_id` trong một CTE/subquery và gom nhóm bảng thanh toán theo `order_id` trong một CTE/subquery khác rồi mới nối về bảng đơn hàng (hoặc tách thành các truy vấn riêng theo `order_id`)."
+        knowledge: "`JOIN` trực tiếp hai bảng con `1:N` và `1:M` độc lập cùng tham chiếu về bảng cha tạo ra tích Đề-các `N × M` bản ghi trung gian trên mỗi đơn, làm phình bộ nhớ xử lý và tính sai mọi hàm tổng hợp `SUM`/`COUNT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm tối ưu một câu SQL bằng cách thêm DISTINCT để bỏ kết quả trùng sau nhiều JOIN; lượng hàng trung gian vẫn rất lớn và bước khử trùng lặp tiêu thụ nhiều bộ nhớ."
+        resolve: "Sửa đúng cấu trúc quan hệ thay vì dùng `DISTINCT` che triệu chứng: thay phép `JOIN` tới bảng con không cần lấy cột bằng `EXISTS` (semi-join) hoặc tổng hợp bảng con về một dòng duy nhất cho mỗi khóa trước khi nối để không phát sinh hàng trùng ngay từ đầu."
+        knowledge: "`DISTINCT` không làm giảm khối lượng dữ liệu ở các bước `JOIN` phía trước mà còn buộc DB thực hiện thêm bước `Sort` hoặc `HashAggregate` tốn nhiều RAM/đĩa ở cuối đường ống sau khi toàn bộ tích Đề-các trung gian đã được tạo ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một báo cáo tính doanh thu nhóm theo khách hàng trên hàng chục triệu dòng; khi tải đồng thời tăng, thao tác GROUP BY và ORDER BY ghi nhiều tệp tạm ra đĩa."
+        resolve: "Lọc hẹp khoảng thời gian trước khi `GROUP BY`, dùng bảng tổng hợp tăng dần / materialized view cho báo cáo định kỳ trên hàng chục triệu dòng, đồng thời điều chỉnh `work_mem` cân đối theo độ đồng thời (giới hạn số báo cáo nặng chạy song song bằng hàng đợi riêng) để tránh tràn tệp tạm ra đĩa."
+        knowledge: "Khi bảng băm của `GROUP BY` hoặc bộ đệm của `ORDER BY` vượt giới hạn bộ nhớ cấp phát cho toán tử đó, DB chuyển sang giải thuật ngoài bộ nhớ (external hash/sort spill), ghi và đọc lại tệp tạm trên đĩa làm tăng vọt độ trễ khi nhiều báo cáo chạy đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Câu truy vấn có LIMIT 20 nhưng kế hoạch phải sắp xếp hàng triệu bản ghi trước khi chọn 20 dòng cuối; thời gian phản hồi tăng theo dữ liệu dù kết quả trả về ít."
+        resolve: "Tạo compound index đặt các cột lọc bằng (`=`) đứng trước và các cột trong `ORDER BY` đứng sau khớp đúng chiều `ASC`/`DESC`, giúp bộ thực thi quét index theo thứ tự và dừng ngay khi lấy đủ 20 dòng mà không cần bước `Sort`."
+        knowledge: "Mệnh đề `LIMIT 20` chỉ cắt số dòng trả về sau cùng; nếu không có index sắp xếp sẵn theo đúng tiêu chí `ORDER BY`, DB buộc phải đọc và đưa toàn bộ tập hàng thỏa mãn điều kiện lọc qua bước sắp xếp trước khi lấy 20 dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Báo cáo dùng truy vấn lồng nhau tương quan với từng khách hàng; khi số khách tăng từ vài nghìn lên vài triệu, số lần đọc bảng giao dịch tăng mạnh."
+        resolve: "Viết lại correlated subquery thành `JOIN` với bảng tổng hợp (`GROUP BY customer_id`) một lần duy nhất hoặc dùng window function, đồng thời đảm bảo có index phù hợp trên khóa kết nối và lọc sớm tập khách hàng trước khi nối."
+        knowledge: "Truy vấn con tương quan (correlated subquery) về ngữ nghĩa phải thực thi lại cho từng dòng của bảng ngoài; khi bộ tối ưu không tự biến đổi (decorrelate) sang `Hash`/`Merge Join`, số lượt quét bảng giao dịch nhân lên theo hàng triệu khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Execution plan, thống kê optimizer và độ nhạy tham số"
+    cases:
+      - index: 0
+        situation: "Optimizer ước lượng một bộ lọc chỉ trả 200 dòng, nhưng EXPLAIN ANALYZE đo được hơn 200 nghìn dòng; JOIN phía sau dùng kế hoạch phù hợp với tập nhỏ nên rất chậm."
+        resolve: "Cập nhật thống kê bảng (`ANALYZE`) với độ chi tiết histogram cao hơn, bổ sung extended statistics (`CREATE STATISTICS`) nếu bộ lọc kết hợp nhiều cột có tương quan phụ thuộc nhau (như `city` và `zip_code`), giúp optimizer ước lượng đúng 200 nghìn dòng và tự chuyển sang `Hash Join` hoặc `Merge Join`."
+        knowledge: "Ước lượng sai gấp nghìn lần (`200` vs `200.000`) thường do thống kê cũ hoặc giả định độc lập giữa các cột bị vi phạm; con số ước lượng nhỏ đánh lừa optimizer chọn `Nested Loop` dẫn tới hàng trăm nghìn lượt lặp tra cứu thay vì dùng `Hash Join`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống có phân bố dữ liệu thay đổi rõ sau chiến dịch giảm giá; thống kê bảng chưa được cập nhật kịp khiến truy vấn theo sản phẩm phổ biến chọn kế hoạch thiếu hiệu quả."
+        resolve: "Chạy `ANALYZE` chủ động ngay sau các đợt chiến dịch hoặc biến động dữ liệu lớn, đồng thời hạ ngưỡng kích hoạt thống kê tự động (`autovacuum_analyze_scale_factor`) cho các bảng dung lượng lớn để histogram và danh sách giá trị phổ biến (`MCV`) được làm mới kịp thời."
+        knowledge: "Optimizer dựa vào thống kê phân bố dữ liệu lịch sử; trên bảng rất lớn, ngưỡng phần trăm mặc định của tự động phân tích có thể chưa kịp kích hoạt sau một đợt tăng đột biến cục bộ cho một nhóm sản phẩm, khiến planner đánh giá sai độ chọn lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dùng prepared statement chung cho nhiều tenant; truy vấn của tenant nhỏ rất nhanh nhưng tenant lớn có hàng triệu đơn hàng lại chậm đột biến dù cấu trúc SQL giống nhau."
+        resolve: "Đo `EXPLAIN ANALYZE` riêng với tham số của tenant khổng lồ, bảo đảm thống kê histogram phản ánh đúng độ lệch giữa các tenant để DB dùng custom plan theo từng tham số (hoặc tách truy vấn/kế hoạch riêng cho tenant khổng lồ, như tắt dùng generic plan hoặc chia phân vùng/tối ưu index cho dải lớn)."
+        knowledge: "Generic plan của prepared statement dùng một kế hoạch cố định bất chấp giá trị tham số sau vài lần gọi đầu; khi dữ liệu nghiêng lệch mạnh giữa tenant nhỏ và tenant hàng triệu dòng, kế hoạch tối ưu cho tenant nhỏ (`Nested Loop`) trở nên cực chậm cho tenant khổng lồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một truy vấn chạy nhanh với tham số lọc hiếm nhưng chậm với tham số rất phổ biến; đội phát triển chỉ đo một bộ tham số cố định khi kiểm tra kế hoạch thực thi."
+        resolve: "Mở rộng bộ kiểm thử `EXPLAIN ANALYZE` bao gồm cả tham số chọn lọc cao (giá trị hiếm) lẫn tham số chọn lọc thấp (giá trị phổ biến nhất), thiết kế phân trang/giới hạn phạm vi hoặc covering index để bảo đảm trường hợp phổ biến vẫn đạt SLA."
+        knowledge: "Độ chọn lọc của giá trị tham số quyết định trực tiếp chi phí thực thi và lựa chọn thuật toán quét/nối; kiểm thử chỉ với một bộ tham số hiếm sẽ không phát hiện được điểm sụt hiệu năng nghiêm trọng khi gặp các tham số phổ biến trong sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Kế hoạch thực thi của báo cáo đổi từ tìm kiếm qua index sang quét bảng sau khi dữ liệu tăng; nhóm có bản ghi kết quả EXPLAIN cũ nhưng chưa lưu số hàng thực tế và thời gian từng bước."
+        resolve: "Thiết lập quy chuẩn lưu baseline bằng `EXPLAIN (ANALYZE, BUFFERS)` (bao gồm số dòng ước lượng, số dòng thực tế, số vòng lặp và lượng block đọc từ cache/đĩa ở từng bước) cho các truy vấn trọng yếu để đối chiếu chính xác nguyên nhân thay đổi kế hoạch khi dữ liệu tăng."
+        knowledge: "`EXPLAIN` thông thường chỉ cho biết kế hoạch dự kiến dựa trên ước lượng tĩnh tại thời điểm đó; thiếu số liệu runtime (`actual rows`, `actual time`, `buffers`) khiến đội ngũ không biết bước nào ước lượng sai hay tỷ lệ dữ liệu tăng đã vượt ngưỡng chuyển đổi từ `Index Scan` sang `Seq Scan`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một câu SQL lọc danh sách mã sản phẩm dài từ vài phần tử đến hàng chục nghìn phần tử; ở tập đầu vào lớn, cách truy cập dữ liệu và thời gian thực thi thay đổi mạnh."
+        resolve: "Với đầu vào kích thước biến thiên rộng, thay chuỗi `IN (v1, v2, ...)` quá dài bằng tham số mảng (`= ANY($1)`) hoặc nạp tập mã lớn vào bảng tạm/CTE có thống kê rồi `JOIN`, đồng thời giới hạn kích thước trang/lô đầu vào tối đa ở tầng API để ổn định kế hoạch thực thi."
+        knowledge: "Mệnh đề `IN` vài phần tử thích hợp cho lặp index lookup, nhưng khi phình lên hàng chục nghìn phần tử sẽ làm tăng vọt chi phí phân tích câu lệnh (parse/planning) và biến lặp index lookup thành tốn kém hơn `Hash Join` hoặc quét tuần tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhân viên phân tích bật EXPLAIN ANALYZE cho truy vấn cập nhật dữ liệu trong môi trường vận hành mà chưa tính đến tác động của việc thực thi thật lên các giao dịch đang chạy."
+        resolve: "Không chạy `EXPLAIN ANALYZE` trực tiếp cho câu lệnh ghi trên production; nếu buộc phải đo thực thi DML, cô lập trong giao dịch thử nghiệm `BEGIN; EXPLAIN ANALYZE ...; ROLLBACK;` ở giờ thấp điểm (vẫn cần lưu ý khóa hàng tạm thời trong lúc chạy), hoặc tốt nhất là thử nghiệm trên bản sao staging sát dữ liệu thật."
+        knowledge: "`EXPLAIN ANALYZE` thực sự thực thi câu lệnh SQL hoàn chỉnh thay vì chỉ lập kế hoạch dự đoán như `EXPLAIN`; khi chạy trên `UPDATE`/`DELETE`/`INSERT`, nó lấy khóa hàng (row locks) và làm thay đổi dữ liệu thật nếu không được `ROLLBACK` ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Nút thắt I/O đĩa, bộ nhớ đệm, cấp phát bộ nhớ và tác vụ nền"
+    cases:
+      - index: 0
+        situation: "Dashboard cho thấy CPU cơ sở dữ liệu thấp nhưng thời gian truy vấn tăng; các worker đang chờ thao tác đọc ngẫu nhiên trên đĩa và chỉ số I/O wait tăng cao."
+        resolve: "Giảm nhu cầu đọc ngẫu nhiên từ đĩa bằng cách bổ sung covering index (chuyển sang index-only scan), tăng kích thước RAM/buffer cache để giữ vừa hot working set, sắp xếp cụm dữ liệu theo khóa đọc chính (`CLUSTER`) hoặc nâng cấp ổ đĩa lên SSD/NVMe có IOPS cao hơn."
+        knowledge: "CPU thấp đi kèm `I/O wait` cao chứng tỏ hệ thống bị nghẽn cổ chai ở tầng lưu trữ (I/O-bound): các luồng xử lý phải ngủ chờ dữ liệu đọc ngẫu nhiên từ đĩa vốn chậm hơn nhiều bậc so với truy cập RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một truy vấn duyệt index rồi truy cập bản ghi gốc ở rất nhiều vị trí rời rạc; trên ổ đĩa có độ trễ cao, tổng số lần đọc ngẫu nhiên trở thành nút thắt dù số hàng trả về ít."
+        resolve: "Đưa các cột cần đọc vào index qua mệnh đề `INCLUDE` (covering index) để tránh truy cập trang dữ liệu gốc, hoặc tổ chức lại vị trí vật lý dữ liệu trên đĩa theo khóa truy vấn (`CLUSTER` / clustered index) và tận dụng `Bitmap Index Scan` để gộp đọc theo thứ tự trang."
+        knowledge: "Khi thứ tự vật lý của bản ghi trên đĩa không tương quan với thứ tự khóa trong index, mỗi mục index tìm thấy phải thực hiện một lần đọc ngẫu nhiên tới trang dữ liệu gốc rời rạc, nhân tổng thời gian chờ I/O theo số bản ghi trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Tỷ lệ cache hit giảm sau khi thêm luồng phân tích quét bảng lớn mỗi giờ; các truy vấn giao dịch ngắn bắt đầu phải đọc dữ liệu từ đĩa nhiều hơn."
+        resolve: "Tách luồng phân tích quét bảng lớn sang read-replica riêng hoặc kho dữ liệu OLAP; nếu chưa tách được ngay, tối ưu truy vấn phân tích dùng index/partition để tránh quét toàn bảng lớn và điều chỉnh tần suất chạy sang giờ thấp điểm."
+        knowledge: "Các lượt quét tuần tự bảng lớn hàng chục GB làm đẩy các trang dữ liệu nóng (hot pages) của luồng OLTP ra khỏi bộ đệm hệ điều hành hoặc buffer pool (cache thrashing/pollution), khiến truy vấn giao dịch ngắn bị tụt cache hit và phải đọc lại từ đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành tăng bộ nhớ dành cho sắp xếp mỗi truy vấn và thấy báo cáo riêng lẻ chạy nhanh hơn; khi 100 truy vấn phân tích đồng thời, tổng mức sử dụng bộ nhớ tăng mạnh và hệ thống bắt đầu swap."
+        resolve: "Hạ cấu hình bộ nhớ sắp xếp toàn cục (`work_mem`) về ngưỡng an toàn tính theo tổng RAM khả dụng chia cho số kết nối và số phép toán đồng thời tối đa, giới hạn số luồng báo cáo phân tích chạy song song qua pool riêng, và chỉ nâng `work_mem` cục bộ theo session cho các job nền được kiểm soát."
+        knowledge: "Hạn mức bộ nhớ sắp xếp/hash được cấp phát riêng cho từng toán tử trong từng truy vấn đang chạy; khi 100 truy vấn cùng thực hiện nhiều bước sort/hash đồng thời, tổng bộ nhớ cộng dồn vượt RAM vật lý và đẩy hệ điều hành vào trạng thái `swap` làm sụt hiệu năng toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một truy vấn JOIN có bước hash lớn hơn bộ nhớ được cấp; execution plan cho thấy dữ liệu được chia nhiều batch và ghi tệp tạm, làm thời gian truy vấn tăng theo tải."
+        resolve: "Giảm kích thước bảng băm xây dựng (`build side`) bằng cách lọc sớm tối đa và thu gọn cột trước bước `JOIN`, kiểm tra lại khả năng dùng index cho phương án nối khác nếu tập nhỏ hơn, hoặc tăng bộ nhớ workarea có kiểm soát riêng cho luồng phân tích đó để giữ bảng băm nằm gọn trong RAM."
+        knowledge: "Khi tập đầu vào dựng bảng băm của `Hash Join` vượt hạn mức bộ nhớ được cấp, DB chuyển sang `Grace Hash Join` (phân mảnh thành nhiều batch ghi ra tệp tạm trên đĩa rồi đọc lại từng phần), làm chi phí tăng theo I/O đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau khi tăng cache của cơ sở dữ liệu, máy chủ bắt đầu dùng swap và phản hồi chậm; bộ nhớ còn phải phục vụ tiến trình nền, hệ điều hành và nhiều kết nối đồng thời."
+        resolve: "Hạ kích thước buffer pool/cache của DB xuống mức hợp lý (chừa đủ RAM cho OS page cache, tiến trình nền, mỗi kết nối và bộ nhớ `work_mem` ở mức kết nối tối đa), đồng thời tắt hoặc đặt ngưỡng sử dụng swap rất thấp (`vm.swappiness`) cho máy chủ cơ sở dữ liệu."
+        knowledge: "Cấp phát cache DB quá sát tổng RAM vật lý khiến khi tải kết nối tăng lên, hệ điều hành buộc phải đẩy các trang bộ nhớ của tiến trình DB hoặc vùng cache ra tệp `swap` trên đĩa, khiến truy cập bộ nhớ biến thành I/O đĩa chậm chạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Truy vấn đọc của ứng dụng thường chỉ cần bản ghi gần đây nhưng báo cáo quét dữ liệu lịch sử nhiều năm; cache của máy chủ bị lấn bởi các trang ít được truy cập."
+        resolve: "Phân vùng (partition) bảng theo thời gian để tách dữ liệu gần đây (nóng) khỏi dữ liệu nhiều năm trước (lạnh), đưa các truy vấn báo cáo lịch sử dài sang read-replica hoặc hệ thống phân tích tách biệt, và tạo bảng tổng hợp dữ liệu lịch sử gọn nhẹ thay vì quét bảng chi tiết nhiều năm trên cụm OLTP."
+        knowledge: "Dữ liệu gần đây tạo thành working set nhỏ cần nằm thường trú trong RAM; quét xuyên suốt nhiều năm dữ liệu lạnh trên cùng bảng làm tràn qua buffer pool và hất văng các trang dữ liệu nóng mà ứng dụng đang cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống ghi dữ liệu theo lô lớn mỗi 15 phút; trong các đợt này, lượng log giao dịch và I/O ghi tăng mạnh, kéo theo độ trễ của các request nhỏ."
+        resolve: "Chia nhỏ batch 15 phút thành các micro-batch nhỏ chạy rải đều liên tục kèm giới hạn tốc độ ghi (throttling) giữa các đợt, đồng thời rà soát lược bỏ index thừa trên bảng đích để giảm lượng log giao dịch (WAL/redo) sinh ra cho mỗi dòng chèn."
+        knowledge: "Dồn một lô ghi khổng lồ trong thời gian ngắn tạo đỉnh đột biến cho hàng đợi ghi log giao dịch (`WAL`/`redo`) và `fsync` trên đĩa, cạnh tranh trực tiếp băng thông ghi tuần tự với các commit nhỏ của giao dịch trực tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một dịch vụ có các đợt tăng p99 đều đặn trùng với thời điểm checkpoint hoặc flush dữ liệu; CPU trung bình ổn định nhưng thời gian chờ ghi đĩa thay đổi rõ."
+        resolve: "Làm mượt tiến trình checkpoint bằng cách kéo dài chu kỳ và dung lượng kích hoạt (`checkpoint_timeout`, `max_wal_size`) kết hợp đặt hệ số trải đều ghi (`checkpoint_completion_target` khoảng 0,8–0,9) và tinh chỉnh background writer để đẩy các trang bẩn ra đĩa đều đặn theo thời gian."
+        knowledge: "Checkpoint dồn dập đẩy lượng lớn trang dữ liệu thay đổi (dirty pages) xuống đĩa trong thời gian ngắn gây bão hòa hàng đợi I/O ghi và `fsync` (checkpoint spike), tạo ra các gai độ trễ `p99` theo chu kỳ cố định dù CPU trung bình thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Sao lưu toàn bộ cơ sở dữ liệu được chạy giữa giờ cao điểm; dashboard đồng thời ghi nhận throughput đọc đĩa tăng và truy vấn nghiệp vụ phản hồi chậm hơn."
+        resolve: "Lên lịch chạy full backup vào khung giờ thấp điểm, chuyển tác vụ sao lưu sang thực hiện trên standby/replica, hoặc cấu hình giới hạn băng thông đọc của công cụ backup (I/O throttling) / dùng snapshot phần cứng để không chiếm hết IOPS của tải nghiệp vụ."
+        knowledge: "Full backup đọc tuần tự toàn bộ các tệp dữ liệu trên đĩa, tiêu thụ phần lớn băng thông đọc và có thể làm nhiễu page cache hệ điều hành, trực tiếp cạnh tranh tài nguyên lưu trữ với truy vấn OLTP trong giờ cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Connection pool, vòng đời giao dịch và tranh chấp khóa"
+    cases:
+      - index: 0
+        situation: "Ứng dụng tăng số pool connection khi chịu tải nhưng cơ sở dữ liệu chỉ có 8 lõi CPU; số kết nối hoạt động tăng gấp nhiều lần còn tổng throughput giao dịch hầu như không đổi."
+        resolve: "Hạ `maximumPoolSize` về mức tối ưu cho máy chủ 8 lõi CPU (thường chỉ vài chục kết nối hoạt động cho toàn cụm ứng dụng, kết hợp đặt proxy gom kết nối hoặc điều tiết tải ở ứng dụng), thay vì mở hàng trăm kết nối chạy song song gây tranh chấp."
+        knowledge: "Trên máy chủ DB có 8 lõi CPU, số luồng thực sự xử lý song song bị giới hạn theo số lõi và thông lượng I/O; tăng thêm kết nối hoạt động vượt điểm bão hòa chỉ làm tăng chuyển ngữ cảnh CPU, tranh chấp bộ nhớ đệm và khóa nội bộ mà không tăng throughput."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong thời gian autoscale từ 4 lên 30 pod, mỗi pod mở pool 30 kết nối; máy chủ cơ sở dữ liệu đạt giới hạn session và phần lớn request chờ lấy kết nối."
+        resolve: "Áp dụng công thức chia ngân sách kết nối theo số pod tối đa (`maxPoolSize_per_pod = (max_connections - dự_phòng) / max_pods`), hoặc đặt lớp connection pooler trung gian (như PgBouncer ở chế độ transaction pooling hoặc proxy DB) phía trước cơ sở dữ liệu để ghép 900 kết nối logic từ 30 pod xuống số phiên vật lý an toàn."
+        knowledge: "Pool nhúng trong từng pod quản lý giới hạn cục bộ nên tổng phiên tối đa tới DB tăng tuyến tính theo số pod (`30 × 30 = 900`); autoscale đúng lúc cao điểm sẽ nhanh chóng làm cạn `max_connections` của máy chủ DB nếu thiếu kiểm soát toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thời gian request API tăng sau khi một đối tác HTTP bên ngoài phản hồi chậm; transaction vẫn giữ connection cơ sở dữ liệu trong lúc chờ đối tác nên số connection đang dùng chạm giới hạn."
+        resolve: "Đưa lời gọi HTTP tới đối tác ra ngoài phạm vi transaction cơ sở dữ liệu: lưu trạng thái chờ và `COMMIT` nhanh trong vài mili giây để trả kết nối về pool, gọi HTTP với timeout ngắn, rồi mở transaction ngắn thứ hai cập nhật kết quả (hoặc dùng mẫu Outbox bất đồng bộ)."
+        knowledge: "Trong suốt thời gian transaction đang mở, kết nối DB bị giữ độc quyền bởi request đó và các khóa hàng/bảng vẫn chưa nhả; đặt thao tác I/O mạng bên ngoài vào giữa transaction biến độ trễ của đối tác thành sự cố cạn kiệt connection pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tác vụ xuất dữ liệu mở transaction để đọc theo luồng trong hơn một giờ; các bảng được cập nhật liên tục phát sinh nhiều phiên bản cũ và việc dọn dẹp dữ liệu bị trì hoãn."
+        resolve: "Thay một transaction kéo dài hơn một giờ bằng đọc theo lô nhỏ qua keyset pagination (mỗi lô mở và đóng transaction trong dưới vài giây) hoặc chuyển luồng xuất dữ liệu dài sang một read-replica độc lập (với cấu hình tách biệt hợp lý) để không kìm hãm việc dọn dẹp phiên bản cũ trên primary."
+        knowledge: "Trong cơ chế MVCC (như PostgreSQL `xmin` horizon hay Oracle `UNDO`), một transaction giữ snapshot mở suốt hơn một giờ ngăn quá trình `VACUUM`/thu hồi dọn các phiên bản bản ghi cũ phát sinh từ các cập nhật liên tục, gây phình bảng/index (bloat) nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dashboard ghi nhận nhiều phiên idle in transaction, trong khi CPU thấp và hàng chờ cập nhật tăng; một phiên đã mở giao dịch rồi dừng chờ thao tác từ ứng dụng."
+        resolve: "Kiểm tra mã nguồn tìm các đoạn tự mở transaction mà quên `commit`/`rollback` (hoặc gọi tác vụ chậm/quên đóng khi lỗi) để xử lý dứt điểm ranh giới giao dịch, đồng thời thiết lập `idle_in_transaction_session_timeout` ở DB để tự ngắt các phiên treo quá ngưỡng và giải phóng khóa."
+        knowledge: "Phiên `idle in transaction` không dùng CPU nhưng tiếp tục chiếm dụng một slot kết nối, giữ nguyên mọi khóa ghi/đọc đã lấy trước đó và kìm giữ mốc snapshot MVCC, chặn hàng loạt giao dịch cập nhật khác xếp hàng chờ phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai worker cập nhật cùng bản ghi tổng tồn kho trong mỗi đơn hàng; khi số đơn tăng, lock wait chiếm phần lớn thời gian giao dịch dù mỗi câu UPDATE rất ngắn."
+        resolve: "Giảm tranh chấp trên bản ghi nóng (hot row): trì hoãn cập nhật bảng tổng hợp sang xử lý gộp bất đồng bộ định kỳ (hoặc chia bộ đếm tồn kho thành nhiều bucket con cộng dồn khi đọc), và nếu buộc phải cập nhật bản ghi chung trong transaction thì dời câu `UPDATE` nóng đó xuống cuối cùng ngay trước khi `COMMIT`."
+        knowledge: "Mọi transaction cập nhật cùng một hàng phải xếp hàng tuần tự chờ khóa ghi độc quyền từ lúc chạy `UPDATE` tới khi `COMMIT`; do đó thông lượng tối đa trên một bản ghi nóng bị giới hạn chặt bởi nghịch đảo thời gian giữ khóa của toàn giao dịch chứa nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Phân tích thời gian phản hồi của một lô cập nhật cho thấy nhiều transaction chờ khóa phía sau một phiên chạy lâu; dashboard hiện chỉ hiển thị SQL đang chạy chứ chưa chỉ ra chuỗi phiên chặn nhau."
+        resolve: "Bổ sung truy vấn và bảng giám sát cây chặn khóa (lock blocking tree) dùng các hàm/view hệ thống (như `pg_blocking_pids()` kết hợp `pg_stat_activity` hoặc bảng khóa của DB) để truy ngược từ các phiên đang chờ về đúng phiên gốc đầu chuỗi (`root blocker`), kể cả khi phiên gốc đang ở trạng thái `idle in transaction`."
+        knowledge: "Phiên đầu chuỗi giữ khóa thường đã hoàn tất câu `UPDATE` gây khóa và đang đứng chờ việc khác, nên dashboard chỉ hiển thị các câu SQL đang chạy (`active`) chỉ cho thấy các nạn nhân xếp hàng mà che khuất thủ phạm gốc giữ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hai tiến trình cập nhật nhiều bảng theo thứ tự khác nhau; khi chạy đồng thời, tỷ lệ deadlock và số lần thử lại tăng dù thời gian từng câu SQL đơn lẻ không thay đổi."
+        resolve: "Chuẩn hóa thứ tự cập nhật bảng và khóa bản ghi theo một trật tự toàn cục thống nhất giữa mọi tiến trình (ví dụ luôn cập nhật bảng A trước bảng B và sắp xếp danh sách ID tăng dần trước khi `UPDATE`/`SELECT FOR UPDATE`), rút ngắn transaction và dùng retry có backoff + jitter."
+        knowledge: "Deadlock phát sinh khi hai giao dịch đồng thời giữ khóa tài nguyên theo thứ tự ngược nhau tạo chu trình chờ khép kín; DB buộc phải hủy một giao dịch để phá vòng khóa, làm tăng số lần thử lại và độ trễ ngay cả khi từng câu SQL đơn lẻ rất nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng đổi sang mức cô lập giao dịch cao hơn để tránh sai lệch dữ liệu; độ trễ tăng và một số giao dịch phải chạy lại do xung đột khi ghi dưới tải cao."
+        resolve: "Chỉ áp dụng mức cô lập cao (`REPEATABLE READ`/`SERIALIZABLE`) cho đúng các nghiệp vụ cần tính nhất quán đa dòng nghiêm ngặt, giữ `READ COMMITTED` cho các luồng thông thường kết hợp cập nhật điều kiện nguyên tử (`WHERE stock >= qty` hoặc `version` lạc quan), và trang bị logic retry chuẩn cho lỗi serialization failure."
+        knowledge: "Mức cô lập cao bảo vệ dữ liệu khỏi bất thường đọc/ghi nhưng buộc bộ máy DB theo dõi xung đột chặt hơn và chủ động hủy một trong các giao dịch đụng độ (`serialization failure`) dưới tải ghi đồng thời cao, làm tăng độ trễ do phải chạy lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một quy trình gộp 100 nghìn bản ghi vào một transaction duy nhất; thời gian giữ khóa và tài nguyên tăng khiến các thao tác nghiệp vụ nhỏ bị chậm khi job chạy."
+        resolve: "Chia nhỏ quy trình 100 nghìn bản ghi thành nhiều transaction nhỏ (chunk khoảng 500–2.000 bản ghi mỗi transaction) có kiểm soát nhịp độ và lưu điểm tiến độ (checkpoint) để dễ chạy lại an toàn, giúp giải phóng khóa và tài nguyên sau mỗi lô."
+        knowledge: "Gom 100 nghìn thao tác ghi vào một transaction duy nhất giữ hàng loạt khóa hàng/trang, làm phình log giao dịch (WAL/undo) và giữ mốc snapshot MVCC suốt thời gian chạy, trực tiếp cản trở các giao dịch nhỏ OLTP và quá trình dọn dẹp dữ liệu nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội vận hành phát hiện các câu truy vấn có thời gian thực thi thấp nhưng request timeout trong lúc lấy connection; hệ thống chưa thu thập đồng thời active, idle và pending của pool."
+        resolve: "Bổ sung đầy đủ các metric của connection pool theo chu kỳ ngắn: `active`, `idle`, `pending` (luồng đang chờ mượn), `acquireTime` (`p95`/`max`) và `usageTime` (thời gian từ lúc mượn tới lúc trả), nhằm xác định xem nghẽn đến từ giới hạn pool quá nhỏ hay ứng dụng giữ kết nối quá lâu ngoài phần SQL."
+        knowledge: "Thời gian chạy từng câu SQL ngắn không bảo đảm kết nối được trả về pool sớm (vì có thể bị giữ giữa nhiều truy vấn, gọi dịch vụ ngoài hoặc quên đóng khi lỗi); thiếu bộ chỉ số `active`/`idle`/`pending` và `usageTime` sẽ không giải thích được nguyên nhân timeout lúc mượn kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm chứng sau điều chỉnh, đánh đổi đọc/ghi và chẩn đoán đa tầng"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng chuyển phần đọc sang replica để giảm tải primary; báo cáo chạy nhanh hơn ở primary nhưng chậm tại replica vì năng lực phần cứng và độ trễ sao chép khác nhau."
+        resolve: "Rà soát và cân đối phần cứng/cấu hình của replica (CPU, RAM buffer cache, IOPS), kiểm tra xem truy vấn dài trên replica có bị chậm hoặc bị hủy/chờ do xung đột áp dụng WAL từ primary hay không, đồng thời tách riêng replica phục vụ báo cáo nặng khỏi luồng đọc OLTP yêu cầu trễ thấp."
+        knowledge: "Read-replica không tự động nhanh hơn primary: nếu replica có cấu hình yếu hơn, cache lạnh hơn hoặc vừa phải xử lý luồng replay sao chép liên tục từ primary, truy vấn báo cáo lớn vẫn chạy chậm và chịu thêm ảnh hưởng của replication lag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trên dữ liệu gần như không đổi, hai lần đo cùng một câu SQL cho kết quả trái ngược vì một lần có 1 worker và lần kia có 60 worker; nhóm cần quy định cách đo tải đồng thời."
+        resolve: "Chuẩn hóa tài liệu benchmark bắt buộc ghi rõ mức độ đồng thời (số luồng/RPS), cấu hình pool, trạng thái cache và các phân vị `p50`/`p95`/`p99` + throughput; phân tách rõ bài đo 1 worker (tối ưu tốc độ đơn lẻ) và bài đo đa worker ở tải mục tiêu (kiểm tra tranh chấp và khả năng mở rộng)."
+        knowledge: "Đo bằng 1 worker chỉ phản ánh độ trễ không có cạnh tranh tài nguyên; khi nâng lên 60 worker đồng thời, hiệu năng bị chi phối bởi xếp hàng CPU, tranh chấp khóa, bão hòa I/O và giới hạn connection pool nên hai kết quả không thể so sánh trực tiếp nếu bỏ qua yếu tố đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi thay đổi index, truy vấn tìm kiếm giảm từ 600 ms xuống 40 ms nhưng lượng ghi mỗi giây giảm 25%; hệ thống phục vụ đồng thời luồng đọc và ghi nên tác động tổng thể chưa được đánh giá."
+        resolve: "Đánh giá trên bài tải hỗn hợp đọc/ghi đúng tỷ lệ thực tế của hệ thống: kiểm tra xem có thể thiết kế index gọn hơn (như partial index chỉ cho tập con cần tìm, giảm bớt cột hoặc xóa index cũ tương đồng) để giữ độ trễ đọc đạt SLA mà không đánh đổi quá 25% thông lượng ghi, hoặc tách truy vấn tìm kiếm sang read-replica/search engine."
+        knowledge: "Thiết kế index luôn mang tính đánh đổi giữa hiệu năng đọc và chi phí ghi: thêm hoặc mở rộng index giúp giảm thời gian đọc từ 600 ms xuống 40 ms nhưng làm mọi lệnh `INSERT`/`UPDATE`/`DELETE` liên quan phải cập nhật thêm cấu trúc B-tree và ghi thêm log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm cải tiến câu SQL trên môi trường staging rồi triển khai thẳng production; dữ liệu thật có phân bố tenant, kích thước bảng và tỷ lệ cache khác xa staging nên kết quả không được lặp lại."
+        resolve: "Kiểm chứng kế hoạch thực thi (`EXPLAIN ANALYZE`) trên dữ liệu có kích thước, phân bố độ lệch tenant và thống kê sát với production trước khi triển khai, đồng thời phát hành từng bước (canary/feature toggle) kèm giám sát tức thời `p95`/`p99`, `buffers` và `plan` mới trên production để sẵn sàng rollback."
+        knowledge: "Staging nhỏ, ít phân mảnh và dữ liệu đồng đều thường sinh kế hoạch thực thi và tỷ lệ cache hit hoàn toàn khác với production; một thay đổi tối ưu trên staging vẫn có thể chọn nhầm kế hoạch hoặc gây tranh chấp mới trên phân bố thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đợt tối ưu bộ nhớ giúp p50 tốt hơn nhưng p99 xấu đi trong giờ cao điểm; phép đo trước và sau dùng khoảng thời gian khác nhau, chưa kiểm soát tải nền và truy vấn ngoại lai."
+        resolve: "Thực hiện đối chiếu trước/sau trên cùng điều kiện tải nền (tách ảnh hưởng của backup, batch job, vacuum và cùng khung lưu lượng giờ cao điểm hoặc dùng A/B canary song song), và bắt buộc dùng `p95`/`p99` làm tiêu chí nghiệm thu chính bên cạnh `p50`."
+        knowledge: "Thay đổi cấp phát bộ nhớ có thể cải thiện trung vị (`p50`) nhưng gây thiếu RAM cục bộ, kích hoạt swap hoặc dồn ghi checkpoint làm xấu đi đuôi phân phối (`p99`) vào giờ cao điểm; nếu không kiểm soát tải nền giữa hai mốc thời gian đo thì không thể tách riêng hiệu ứng của đợt tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội phát triển thấy báo cáo chậm sau thay đổi cấu hình và muốn đảo ngược ngay, nhưng số liệu thiếu baseline về latency, throughput, CPU, I/O và lock wait trước thời điểm thay đổi."
+        resolve: "Thực hiện quy trình bắt buộc ghi nhận baseline định lượng (ít nhất gồm phân vị độ trễ, RPS/TPS, CPU, `I/O wait`, cache hit, `lock wait` và top SQL qua một chu kỳ cao điểm) trước mỗi lần sửa cấu hình, thay đổi từng hạng mục có gắn mốc thời gian trên dashboard để xác nhận tác động và rollback chính xác."
+        knowledge: "Thiếu baseline định lượng trước khi can thiệp khiến việc phân biệt nguyên nhân suy giảm (do thay đổi cấu hình hay do biến động lưu lượng/dữ liệu nền) trở nên cảm tính và không có căn cứ kiểm chứng sau khi đảo ngược."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dashboard ứng dụng báo tăng timeout trong lúc máy chủ cơ sở dữ liệu phản hồi ổn định với truy vấn riêng lẻ; nhóm chưa phân tách thời gian chờ ở mạng, hàng đợi connection pool và thời gian thực thi SQL."
+        resolve: "Trang bị đo đạc phân rã đa tầng cho mỗi request (correlation ID qua client telemetry, metric hàng đợi `acquireTime`/`pending` của connection pool, độ trễ mạng/TLS giữa app và DB, và thời gian thực thi bên trong DB bao gồm cả `lock wait`), để khoanh vùng chính xác tầng nào gây ra timeout."
+        knowledge: "Thời gian phản hồi tổng mà ứng dụng ghi nhận là tổng của độ trễ xếp hàng lấy connection từ pool, độ trễ truyền tải mạng và thời gian DB thực thi truy vấn; kiểm tra từng câu SQL riêng lẻ trực tiếp trên DB sẽ bỏ sót tắc nghẽn ở connection pool và mạng trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []

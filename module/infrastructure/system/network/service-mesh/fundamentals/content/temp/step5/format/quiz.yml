@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Service Mesh, Control/Data Plane và Discovery"
+    questions:
+      - index: 0
+        question: "Mục đích chính của service mesh trong hệ thống nhiều microservice là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi quy tắc nghiệp vụ sang cùng một cụm proxy."
+            explanation: "Sai. Service mesh chỉ xử lý các vấn đề hạ tầng giao tiếp mạng như định tuyến, bảo mật và quan sát; logic nghiệp vụ vẫn thuộc về từng microservice."
+          - id: B
+            answer: "Quản trị giao tiếp qua proxy, giảm logic tại từng app."
+            explanation: "Đúng. Service mesh tách lớp quản trị giao tiếp mạng ra tầng proxy, giúp các microservice không phải tự cài đặt lặp lại logic retry, TLS hay telemetry."
+          - id: C
+            answer: "Thay cơ sở dữ liệu riêng của từng dịch vụ bằng một kho."
+            explanation: "Sai. Mô hình microservice ưu tiên dữ liệu phân tách theo từng dịch vụ; service mesh không gộp hay thay thế cơ sở dữ liệu của các dịch vụ."
+          - id: D
+            answer: "Buộc tất cả dịch vụ dùng chung một giao thức lưu trữ."
+            explanation: "Sai. Service mesh không áp đặt giao thức lưu trữ cho database mà tập trung điều phối giao tiếp mạng giữa các dịch vụ như HTTP, gRPC hoặc TCP."
+        correctAnswerId: B
+      - index: 1
+        question: "Control plane trong mô hình service mesh thường đảm nhiệm vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển tiếp tất cả gói dữ liệu của mọi request dịch vụ."
+            explanation: "Sai. Việc chuyển tiếp gói tin và xử lý lưu lượng trực tiếp giữa các dịch vụ là nhiệm vụ của data plane, không phải control plane."
+          - id: B
+            answer: "Lưu nội dung request của từng dịch vụ để chạy nghiệp vụ."
+            explanation: "Sai. Control plane không lưu payload request để thực thi nghiệp vụ mà chỉ quản lý cấu hình, chứng chỉ và chính sách phân phối cho proxy."
+          - id: C
+            answer: "Phản hồi HTTP thay cho mọi instance ứng dụng backend."
+            explanation: "Sai. Control plane không trực tiếp tiếp nhận và trả lời HTTP request nghiệp vụ thay cho các backend ứng dụng."
+          - id: D
+            answer: "Phân phối cấu hình, endpoint và chính sách đến proxy."
+            explanation: "Đúng. Control plane tổng hợp service discovery, sinh cấu hình định tuyến, cấp chứng chỉ và đẩy chính sách xuống các proxy ở data plane."
+        correctAnswerId: D
+      - index: 2
+        question: "Data plane trong service mesh thường xử lý công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proxy xử lý kết nối và chuyển lưu lượng giữa các dịch vụ."
+            explanation: "Đúng. Data plane gồm các proxy trực tiếp chặn, kiểm tra, mã hóa và chuyển tiếp lưu lượng mạng giữa các dịch vụ theo cấu hình nhận được."
+          - id: B
+            answer: "Xây dựng chính sách toàn cụm rồi lưu vào Git."
+            explanation: "Sai. Việc định nghĩa và lưu trữ chính sách vào Git thuộc quy trình quản trị cấu hình/GitOps, không phải vai trò runtime của data plane."
+          - id: C
+            answer: "Cấp phát Pod và lên lịch workload trên các node."
+            explanation: "Sai. Việc lập lịch và cấp phát Pod lên các node là nhiệm vụ của kube-scheduler và kubelet trong Kubernetes."
+          - id: D
+            answer: "Thay mỗi chương trình ứng dụng bằng một controller."
+            explanation: "Sai. Proxy ở data plane chỉ làm trung gian xử lý lưu lượng mạng cho container ứng dụng chứ không thay thế tiến trình ứng dụng."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong kiến trúc sidecar, proxy thường được triển khai ở vị trí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tại node điều khiển Kubernetes API server."
+            explanation: "Sai. Proxy sidecar không đặt tập trung ở API server trên control plane node mà chạy cùng các workload ứng dụng."
+          - id: B
+            answer: "Proxy nằm cùng Pod Kubernetes với container ứng dụng."
+            explanation: "Đúng. Trong mô hình sidecar, mỗi Pod chứa container proxy chạy song song với container ứng dụng để chặn toàn bộ lưu lượng vào và ra Pod."
+          - id: C
+            answer: "Chỉ trên máy chủ database ngoài Kubernetes."
+            explanation: "Sai. Sidecar proxy gắn theo từng Pod ứng dụng trong cluster thay vì chỉ đặt trên máy chủ cơ sở dữ liệu bên ngoài."
+          - id: D
+            answer: "Trong từng trình duyệt của người dùng cuối."
+            explanation: "Sai. Service mesh vận hành trong hạ tầng server hoặc cluster để quản trị lưu lượng giữa các dịch vụ, không chạy bên trong trình duyệt người dùng."
+        correctAnswerId: B
+      - index: 4
+        question: "Điểm đánh đổi của mô hình sidecar-per-Pod thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm toàn bộ số kết nối cần thiết giữa các dịch vụ."
+            explanation: "Sai. Chèn proxy ở cả đầu gửi và đầu nhận thực tế làm tăng số chặng xử lý mạng chứ không làm giảm tổng số kết nối giữa các dịch vụ."
+          - id: B
+            answer: "Loại bỏ hoàn toàn độ trễ của lưu lượng nội bộ."
+            explanation: "Sai. Lưu lượng đi qua thêm proxy sidecar luôn phát sinh một phần độ trễ xử lý, không thể triệt tiêu hoàn toàn độ trễ nội bộ."
+          - id: C
+            answer: "Buộc ứng dụng tự xử lý mọi bước bắt tay TLS."
+            explanation: "Sai. Sidecar proxy giúp offload việc bắt tay mTLS khỏi ứng dụng, không buộc ứng dụng tự xử lý TLS."
+          - id: D
+            answer: "Tăng chi phí CPU, RAM và vận hành theo số lượng Pod."
+            explanation: "Đúng. Vì mỗi Pod đều chạy thêm một container proxy riêng, mức tiêu thụ CPU, bộ nhớ và chi phí nâng cấp vận hành sẽ tăng tỷ lệ theo số Pod."
+        correctAnswerId: D
+      - index: 5
+        question: "Một kiến trúc mesh sidecar-less với proxy dùng chung cấp node có lợi ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc mọi Pod phải tích hợp thư viện proxy theo ngôn ngữ."
+            explanation: "Sai. Kiến trúc sidecar-less vẫn giữ tách biệt khỏi mã nguồn ứng dụng, không ép Pod nhúng thư viện proxy theo từng ngôn ngữ."
+          - id: B
+            answer: "Loại bỏ hoàn toàn nhu cầu kiểm soát danh tính workload."
+            explanation: "Sai. Danh tính workload và xác thực mTLS vẫn là thành phần cốt lõi cần được kiểm soát ở cấp node hoặc waypoint proxy."
+          - id: C
+            answer: "Thay kube-proxy bằng hệ thống lưu trữ dữ liệu phân tán."
+            explanation: "Sai. Proxy cấp node phục vụ chuyển tiếp lưu lượng mesh hoặc thay thế phần data plane mạng, không phải hệ thống lưu trữ dữ liệu phân tán."
+          - id: D
+            answer: "Giảm số proxy riêng phải chạy trong mỗi Pod ứng dụng ở cluster."
+            explanation: "Đúng. Dùng chung proxy ở tầng node giúp tránh việc phải chạy một container proxy riêng trong từng Pod, qua đó giảm đáng kể chi phí tài nguyên."
+        correctAnswerId: D
+      - index: 6
+        question: "Phân biệt API gateway với service mesh theo phạm vi sử dụng điển hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gateway chỉ xử lý TCP; mesh chỉ xử lý truy vấn SQL."
+            explanation: "Sai. Cả API gateway và service mesh đều hỗ trợ giao thức tầng ứng dụng như HTTP/gRPC; mesh không dùng để xử lý truy vấn SQL."
+          - id: B
+            answer: "Gateway tập trung tại biên; mesh tập trung giữa dịch vụ."
+            explanation: "Đúng. API gateway thường quản lý lưu lượng north-south ở biên hệ thống, còn service mesh quản trị giao tiếp east-west giữa các dịch vụ nội bộ."
+          - id: C
+            answer: "Gateway thay database; mesh thay mọi controller Kubernetes."
+            explanation: "Sai. API gateway không thay thế cơ sở dữ liệu và service mesh cũng không thay thế các controller cốt lõi của Kubernetes."
+          - id: D
+            answer: "Gateway chạy trong client; mesh chỉ chạy trong browser."
+            explanation: "Sai. Cả API gateway lẫn service mesh đều là thành phần hạ tầng phía server, không chạy bên trong client hay trình duyệt."
+        correctAnswerId: B
+      - index: 7
+        question: "Service discovery giúp proxy của mesh thích ứng khi Pod thay đổi ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cập nhật endpoint khi Pod thay đổi để điều hướng request đúng đích."
+            explanation: "Đúng. Khi Pod mở rộng, thu hẹp hoặc khởi động lại với IP mới, service discovery cập nhật danh sách endpoint kịp thời để proxy định tuyến chính xác."
+          - id: B
+            answer: "Khóa vĩnh viễn địa chỉ IP đầu tiên của mỗi service."
+            explanation: "Sai. Pod trong Kubernetes có vòng đời ngắn và IP thay đổi liên tục, nên việc khóa cố định IP đầu tiên sẽ khiến request gửi nhầm đích."
+          - id: C
+            answer: "Chỉ truy cập Pod khi endpoint được nhập tay từng ngày."
+            explanation: "Sai. Cập nhật endpoint thủ công hằng ngày không thể theo kịp tốc độ scale hoặc thay thế Pod tự động trong môi trường động."
+          - id: D
+            answer: "Luôn gửi request qua một DNS server công cộng cố định."
+            explanation: "Sai. Traffic nội bộ giữa các proxy dùng bảng endpoint do control plane đồng bộ, không phụ thuộc DNS công cộng cố định cho từng Pod."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi tích hợp Kubernetes, control plane mesh thường lấy thông tin endpoint từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy endpoint qua Service và EndpointSlice trong Kubernetes."
+            explanation: "Đúng. Control plane theo dõi API Kubernetes đối với tài nguyên Service và EndpointSlice để nắm danh sách IP và port Pod đang sẵn sàng phục vụ."
+          - id: B
+            answer: "Các tệp hosts được ghi trong laptop của người dùng."
+            explanation: "Sai. Tệp hosts trên máy cá nhân hoàn toàn tách biệt và không phản ánh trạng thái các Pod đang chạy trong cụm Kubernetes."
+          - id: C
+            answer: "Các DNS record công cộng duy nhất của domain công ty."
+            explanation: "Sai. Bản ghi DNS công cộng không lưu thông tin từng IP Pod nội bộ đang thay đổi linh hoạt bên trong cluster."
+          - id: D
+            answer: "Các thư mục log access của trình duyệt người dùng."
+            explanation: "Sai. Log truy cập của trình duyệt không chứa cấu trúc dịch vụ hay địa chỉ endpoint nội bộ trong Kubernetes."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Định tuyến lưu lượng, chính sách phục hồi và cân bằng tải"
+    questions:
+      - index: 0
+        question: "Định tuyến HTTP theo path hoặc header là ví dụ điển hình của chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân phối theo địa chỉ MAC ở tầng liên kết L2."
+            explanation: "Sai. Tầng liên kết L2 chỉ xử lý khung dữ liệu và địa chỉ MAC, không đọc được đường dẫn hay header của giao thức HTTP."
+          - id: B
+            answer: "Điều phối lưu lượng L7 nhờ header và path HTTP."
+            explanation: "Đúng. Để đọc và rẽ nhánh dựa trên URL path hoặc HTTP header, proxy cần phân tích giao thức ở tầng ứng dụng L7."
+          - id: C
+            answer: "Điều phối theo subnet mà không đọc yêu cầu HTTP."
+            explanation: "Sai. Định tuyến theo subnet chỉ dựa trên địa chỉ IP ở tầng L3 và bỏ qua nội dung thông điệp HTTP."
+          - id: D
+            answer: "Định tuyến dựa trên sector của ổ đĩa lưu trữ."
+            explanation: "Sai. Sector ổ đĩa thuộc tầng lưu trữ vật lý, hoàn toàn không liên quan đến định tuyến lưu lượng mạng HTTP."
+        correctAnswerId: B
+      - index: 1
+        question: "Nếu chỉ biết địa chỉ IP và cổng TCP, proxy đang dùng tín hiệu định tuyến nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cookie phiên của HTTP response ở tầng L7."
+            explanation: "Sai. Cookie phiên nằm trong phần header của HTTP ở tầng L7, không thể quan sát nếu chỉ đọc IP và cổng TCP."
+          - id: B
+            answer: "Thông tin mạng và transport ở mức L3/L4 của kết nối TCP."
+            explanation: "Đúng. Địa chỉ IP thuộc tầng mạng L3 và cổng TCP thuộc tầng vận chuyển L4, chưa giải mã hay phân tích dữ liệu tầng ứng dụng."
+          - id: C
+            answer: "Trường `user_id` trong JSON request body."
+            explanation: "Sai. Trường user_id trong JSON body thuộc payload tầng ứng dụng L7, đòi hỏi proxy phải đọc nội dung HTTP."
+          - id: D
+            answer: "Nhật ký truy vấn SQL của ứng dụng phía sau."
+            explanation: "Sai. Nhật ký truy vấn SQL nằm ở tầng ứng dụng hoặc database, không phải tín hiệu kết nối mạng L3/L4."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi phát hành v2 cho 10% request, tính năng mesh nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Health check ép mọi request sang bản v2 ngay."
+            explanation: "Sai. Health check chỉ kiểm tra trạng thái sống khỏe của endpoint chứ không dùng để chia tỷ lệ phần trăm lưu lượng."
+          - id: B
+            answer: "Mirror mọi response sang cơ sở dữ liệu dự phòng."
+            explanation: "Sai. Mirror gửi bản sao lưu lượng để kiểm thử thụ động, không chuyển 10% request người dùng thực sang phục vụ bằng v2."
+          - id: C
+            answer: "Giới hạn toàn bộ ingress chỉ còn 10 kết nối."
+            explanation: "Sai. Giới hạn kết nối tại ingress chỉ bóp nghẽn lượng truy cập biên chứ không điều phối phân chia lưu lượng giữa v1 và v2."
+          - id: D
+            answer: "Chia request theo trọng số giữa các phiên bản."
+            explanation: "Đúng. Traffic splitting theo trọng số (ví dụ 90% cho v1 và 10% cho v2) là cơ chế chuẩn để triển khai canary từng phần."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi dùng request mirroring để thử nghiệm bản mới, kết quả bản sao thường ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Response hai backend tự gộp thành một payload mới."
+            explanation: "Sai. Proxy không trộn response của phiên bản chính và bản shadow để tạo thành một payload trả về mới."
+          - id: B
+            answer: "Gateway luôn chờ bản shadow commit rồi mới trả lời."
+            explanation: "Sai. Request mirroring hoạt động bất đồng bộ kiểu fire-and-forget nên không bắt client phải chờ bản shadow xử lý xong."
+          - id: C
+            answer: "Shadow nhận bản sao; client dùng response backend chính."
+            explanation: "Đúng. Lưu lượng được nhân bản gửi ngầm sang bản shadow để theo dõi hành vi, còn phản hồi từ bản shadow bị bỏ qua và client chỉ nhận kết quả từ bản chính."
+          - id: D
+            answer: "Trình duyệt nhận đồng thời hai HTTP response hợp lệ."
+            explanation: "Sai. Giao thức HTTP chuẩn chỉ trả một response cho mỗi request; client không nhận đồng thời hai response từ hai backend."
+        correctAnswerId: C
+      - index: 4
+        question: "Chính sách timeout trong service mesh giúp tránh tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request được gửi lại nhiều lần do client retry."
+            explanation: "Sai. Gửi lại request nhiều lần là cơ chế của retry policy; timeout chỉ giới hạn thời gian chờ cho một lần gọi hoặc toàn bộ request."
+          - id: B
+            answer: "Request bị từ chối vì không có quyền workload."
+            explanation: "Sai. Từ chối request do thiếu quyền thuộc chính sách authorization chứ không liên quan đến cấu hình timeout."
+          - id: C
+            answer: "Đặt hạn chờ khi upstream chậm để request không treo quá lâu."
+            explanation: "Đúng. Timeout đặt ngưỡng thời gian chờ tối đa khi upstream phản hồi chậm, ngăn chặn tình trạng request treo kéo dài gây cạn kiệt kết nối và luồng xử lý."
+          - id: D
+            answer: "Request bị phân bổ sang nhiều zone địa lý khác."
+            explanation: "Sai. Phân bổ request giữa các zone địa lý là chức năng của locality routing hoặc cân bằng tải đa vùng, không phải timeout."
+        correctAnswerId: C
+      - index: 5
+        question: "Với HTTP POST tạo đơn hàng, vì sao cần cân nhắc trước khi bật retry tự động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry luôn đổi POST thành GET để tránh gửi dữ liệu."
+            explanation: "Sai. Proxy khi retry vẫn giữ nguyên phương thức và nội dung request ban đầu, không tự động chuyển POST thành GET."
+          - id: B
+            answer: "Retry có thể tạo đơn lặp nếu thao tác không idempotent."
+            explanation: "Đúng. Nếu request đầu tiên đã tạo đơn trên server nhưng response bị mất hoặc timeout, retry tự động trên thao tác không idempotent sẽ tạo ra nhiều đơn hàng trùng lặp."
+          - id: C
+            answer: "Retry chỉ dùng được khi service không có timeout."
+            explanation: "Sai. Retry và timeout thường được cấu hình kết hợp với nhau, không có ràng buộc bắt buộc phải bỏ timeout mới dùng được retry."
+          - id: D
+            answer: "Retry bắt buộc cấp lại chứng chỉ mTLS cho từng lần."
+            explanation: "Sai. Retry diễn ra trên kênh truyền hoặc kết nối sẵn có của proxy, không yêu cầu cấp phát lại chứng chỉ mTLS cho từng lần thử."
+        correctAnswerId: B
+      - index: 6
+        question: "Exponential backoff có jitter trong retry policy chủ yếu giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giãn retry tới upstream để tránh các đợt gọi đồng loạt."
+            explanation: "Đúng. Tăng dần thời gian chờ theo hàm mũ kết hợp độ trễ ngẫu nhiên (jitter) giúp phân tán thời điểm retry, tránh hiệu ứng thundering herd đánh sập upstream."
+          - id: B
+            answer: "Ép mọi retry chạy cùng lúc để giảm thời gian xử lý."
+            explanation: "Sai. Ép mọi retry gửi dồn cùng một lúc sẽ khuếch đại đột biến tải và làm dịch vụ upstream càng khó phục hồi."
+          - id: C
+            answer: "Ngăn mọi response lỗi từ upstream được ghi log."
+            explanation: "Sai. Cơ chế backoff và jitter điều chỉnh thời điểm thử lại chứ không ngăn cản việc ghi log các phản hồi lỗi."
+          - id: D
+            answer: "Chuyển retry của HTTP thành rollback transaction SQL."
+            explanation: "Sai. Retry ở tầng proxy mạng chỉ thực hiện gửi lại HTTP request, không can thiệp hay biến đổi thành lệnh rollback giao dịch SQL."
+        correctAnswerId: A
+      - index: 7
+        question: "Circuit breaker trong mesh có thể bảo vệ upstream bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi thêm request đến upstream lỗi để kiểm tra sớm."
+            explanation: "Sai. Khi upstream đã lỗi hoặc quá tải, việc gửi thêm nhiều request chỉ làm tình trạng sập hệ thống nghiêm trọng hơn."
+          - id: B
+            answer: "Đổi mọi HTTP status thành 200 khi backend quá tải."
+            explanation: "Sai. Circuit breaker trả lỗi nhanh (fail fast) khi vượt ngưỡng chứ không giả mạo mã HTTP 200 cho một backend đang quá tải."
+          - id: C
+            answer: "Hạn chế request mới khi upstream lỗi hoặc quá tải."
+            explanation: "Đúng. Circuit breaker giới hạn số kết nối, request chờ hoặc ngắt mạch tạm thời khi upstream gặp sự cố, giúp hệ thống fail fast và tránh lỗi dây chuyền."
+          - id: D
+            answer: "Xóa mọi route khi một Pod trả về timeout đầu tiên."
+            explanation: "Sai. Một lần timeout đơn lẻ không tự động xóa cấu hình route toàn cục; circuit breaker mở mạch dựa trên ngưỡng lỗi hoặc giới hạn tài nguyên."
+        correctAnswerId: C
+      - index: 8
+        question: "Outlier detection trong cân bằng tải thường có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo Pod mới thay cho Kubernetes Horizontal Autoscaler."
+            explanation: "Sai. Tạo thêm Pod mới là trách nhiệm của Horizontal Pod Autoscaler, còn outlier detection chỉ tác động đến danh sách endpoint trong load balancer."
+          - id: B
+            answer: "Tạm loại endpoint có nhiều lỗi khỏi tập phục vụ request."
+            explanation: "Đúng. Outlier detection theo dõi lỗi liên tiếp hoặc mã lỗi 5xx của từng endpoint và tạm thời loại endpoint bất thường khỏi pool cân bằng tải."
+          - id: C
+            answer: "Chuyển toàn bộ traffic sang một endpoint bất kể sức khỏe."
+            explanation: "Sai. Mục tiêu của outlier detection là cô lập endpoint lỗi để bảo vệ chất lượng phục vụ, không dồn traffic vào một đích bất chấp sức khỏe."
+          - id: D
+            answer: "Bỏ qua dữ liệu lỗi và giữ nguyên mọi endpoint đang hỏng."
+            explanation: "Sai. Giữ nguyên các endpoint đang hỏng trong pool sẽ khiến request tiếp tục gặp lỗi thay vì chuyển hướng sang các instance khỏe."
+        correctAnswerId: B
+      - index: 9
+        question: "Giới hạn connection pool trên proxy tới upstream thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khống chế số kết nối đồng thời để tránh cạn tài nguyên."
+            explanation: "Đúng. Thiết lập giới hạn kết nối và request đang chờ giúp ngăn lưu lượng đột biến làm quá tải thread, socket hoặc bộ nhớ của dịch vụ upstream."
+          - id: B
+            answer: "Thay thuật toán băm partition key của database backend."
+            explanation: "Sai. Connection pool ở proxy kiểm soát phiên kết nối mạng tới upstream, không thay đổi thuật toán phân mảnh dữ liệu của database."
+          - id: C
+            answer: "Giữ cookie đăng nhập của mọi client trong proxy gateway."
+            explanation: "Sai. Lưu giữ thông tin cookie phiên người dùng thuộc về quản lý session hoặc sticky routing, không phải mục đích giới hạn connection pool."
+          - id: D
+            answer: "Buộc dịch vụ chỉ dùng một endpoint khi cân bằng tải."
+            explanation: "Sai. Giới hạn connection pool vẫn cho phép cân bằng tải trên nhiều endpoint khỏe, chỉ khống chế số kết nối đồng thời tới mỗi upstream."
+        correctAnswerId: A
+      - index: 10
+        question: "Thuật toán cân bằng `least request` hướng tới lựa chọn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ưu tiên endpoint hiện có ít request đang xử lý hơn."
+            explanation: "Đúng. Thuật toán least request ưu tiên chuyển lưu lượng mới tới endpoint đang xử lý ít request hoạt động nhất để tránh dồn tải vào các node chậm."
+          - id: B
+            answer: "Ưu tiên endpoint có đường dẫn URL ngắn nhất."
+            explanation: "Sai. Đường dẫn URL là thuộc tính của request gửi lên, không phải chỉ số tải của từng endpoint backend."
+          - id: C
+            answer: "Ưu tiên endpoint vừa phát sinh nhiều HTTP 500 nhất."
+            explanation: "Sai. Endpoint liên tục trả HTTP 500 đang gặp sự cố hoặc quá tải; thuật toán cân bằng tải lành mạnh không ưu tiên gửi thêm traffic vào đó."
+          - id: D
+            answer: "Ưu tiên endpoint nhận request từ cùng IP người dùng."
+            explanation: "Sai. Chọn endpoint dựa theo IP người dùng là cơ chế hash nhất quán hoặc session affinity, không phải bản chất của least request."
+        correctAnswerId: A
+      - index: 11
+        question: "Định tuyến theo locality trong mesh thường tận dụng thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Checksum binary ứng dụng để chọn phiên bản gần nhất."
+            explanation: "Sai. Checksum file binary dùng để kiểm tra toàn vẹn phần mềm, không phản ánh vị trí mạng hay độ gần địa lý của endpoint."
+          - id: B
+            answer: "Tên nhánh Git chứa cấu hình deployment hiện tại."
+            explanation: "Sai. Tên nhánh Git phục vụ quản lý mã nguồn và triển khai, không cung cấp thông tin topology hạ tầng để định tuyến."
+          - id: C
+            answer: "Địa chỉ email của nhóm sở hữu dịch vụ backend."
+            explanation: "Sai. Email nhóm sở hữu chỉ phục vụ thông tin liên hệ vận hành, không dùng để quyết định đường đi lưu lượng mạng."
+          - id: D
+            answer: "Ưu tiên endpoint cùng zone hoặc region khi phù hợp."
+            explanation: "Đúng. Locality-aware routing đọc nhãn region hoặc zone của node để ưu tiên chuyển traffic tới endpoint ở cùng vùng nhằm giảm độ trễ và chi phí truyền liên vùng."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "mTLS, danh tính workload, phân quyền và Egress"
+    questions:
+      - index: 0
+        question: "Lợi ích cốt lõi của mutual TLS (mTLS) giữa workload trong mesh là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép mọi client truy cập mà không cần phân quyền."
+            explanation: "Sai. mTLS đảm bảo xác thực danh tính hai chiều và mã hóa kênh truyền, không dùng để bỏ qua bước kiểm soát phân quyền."
+          - id: B
+            answer: "Xác thực hai phía và mã hóa đường truyền giữa dịch vụ."
+            explanation: "Đúng. Trong mTLS, cả client và server đều xuất trình chứng chỉ để xác minh danh tính lẫn nhau đồng thời mã hóa toàn bộ dữ liệu trao đổi."
+          - id: C
+            answer: "Thay chữ ký số chứng chỉ bằng HTTP header tự khai."
+            explanation: "Sai. HTTP header tự khai có thể dễ dàng bị giả mạo nếu thiếu chứng chỉ mật mã và chữ ký số trong bắt tay TLS."
+          - id: D
+            answer: "Đảm bảo nội dung request đáp ứng mọi quy tắc nghiệp vụ."
+            explanation: "Sai. mTLS bảo vệ tầng vận chuyển chứ không kiểm tra tính đúng đắn về mặt nghiệp vụ của payload request."
+        correctAnswerId: B
+      - index: 1
+        question: "Chứng chỉ workload dùng trong mesh mTLS thường đại diện cho danh tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh tính cá nhân đã đăng nhập trình duyệt vào website."
+            explanation: "Sai. Danh tính người dùng cuối đăng nhập trình duyệt thường được truyền qua token như JWT hoặc OIDC ở tầng ứng dụng."
+          - id: B
+            answer: "Tên bảng dữ liệu mà application đang thực hiện truy vấn."
+            explanation: "Sai. Tên bảng dữ liệu là thành phần bên trong schema cơ sở dữ liệu, không phải thực thể mạng được cấp chứng chỉ X.509 bởi mesh."
+          - id: C
+            answer: "Địa chỉ email của người viết mã trong Git repository."
+            explanation: "Sai. Email của lập trình viên trên Git không phải danh tính vận hành của tiến trình dịch vụ đang chạy trong cụm."
+          - id: D
+            answer: "Danh tính workload hoặc service của hạ tầng mesh, không phải user cuối."
+            explanation: "Đúng. Mesh cấp chứng chỉ (thường mang định danh SPIFFE gắn với ServiceAccount và namespace) để xác thực chính xác danh tính dịch vụ hoặc workload đang gọi."
+        correctAnswerId: D
+      - index: 2
+        question: "Cơ chế tự động cấp và luân chuyển chứng chỉ trong mesh nhằm giảm rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Database bị phân mảnh do các yêu cầu ghi đồng thời."
+            explanation: "Sai. Phân mảnh dữ liệu trong cơ sở dữ liệu xuất phát từ cơ chế ghi và lưu trữ đĩa, không liên quan đến chứng chỉ TLS."
+          - id: B
+            answer: "HTTP route đổi trọng số ngoài lịch phát hành ứng dụng."
+            explanation: "Sai. Thay đổi trọng số định tuyến HTTP do cấu hình traffic policy điều khiển chứ không phụ thuộc vào vòng đời chứng chỉ."
+          - id: C
+            answer: "Tracing bị thiếu span khi Pod khởi động nhiều lần."
+            explanation: "Sai. Thiếu span trong tracing thường do ứng dụng không truyền trace header hoặc lỗi sampling, không phải do chứng chỉ hết hạn."
+          - id: D
+            answer: "Tránh chứng chỉ hết hạn và thay khóa theo chu kỳ."
+            explanation: "Đúng. Cấp phát và xoay vòng chứng chỉ ngắn hạn tự động giúp giảm thiểu nguy cơ gián đoạn do quên gia hạn và hạn chế thiệt hại nếu khóa riêng bị lộ."
+        correctAnswerId: D
+      - index: 3
+        question: "Với chính sách mTLS ở chế độ strict, lưu lượng plaintext tới workload sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối kết nối không thiết lập được mTLS hợp lệ."
+            explanation: "Đúng. Ở chế độ strict, proxy đích bắt buộc mọi kết nối đến phải hoàn tất bắt tay mTLS hợp lệ và sẽ từ chối lưu lượng không mã hóa (plaintext)."
+          - id: B
+            answer: "Được chấp nhận và gắn nhãn chưa xác thực trong log."
+            explanation: "Sai. Việc chấp nhận cả lưu lượng plaintext là hành vi của chế độ permissive chứ không phải chế độ strict."
+          - id: C
+            answer: "Được tự mã hóa bằng cách thêm một HTTP header mới."
+            explanation: "Sai. Thêm một HTTP header thông thường không tạo ra lớp mã hóa mật mã và kết nối plaintext cũng không thể tự nâng cấp thành mTLS ở phía nhận."
+          - id: D
+            answer: "Được chuyển tới backend không mã hóa mà không cảnh báo."
+            explanation: "Sai. Chế độ strict không cho phép dữ liệu chưa mã hóa đi thẳng vào ứng dụng backend."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong giai đoạn chuyển đổi sang mTLS, chế độ permissive thường hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc mọi workload dùng mTLS ngay trong lần đầu."
+            explanation: "Sai. Bắt buộc mTLS ngay lập tức là hành vi của chế độ strict, dễ làm gãy kết nối với các dịch vụ chưa tham gia mesh."
+          - id: B
+            answer: "Ngắt tất cả kết nối cũ trước khi cấp chứng chỉ mới."
+            explanation: "Sai. Chế độ permissive được thiết kế để duy trì tính tương thích trong lúc chuyển đổi, tránh ngắt đột ngột các kết nối cũ."
+          - id: C
+            answer: "Chỉ cho lưu lượng plaintext khi client là trình duyệt."
+            explanation: "Sai. Permissive áp dụng theo giao thức kết nối tại workload trong mesh, không phân biệt client là trình duyệt hay dịch vụ khác."
+          - id: D
+            answer: "Tạm chấp nhận cả kết nối mTLS và plaintext."
+            explanation: "Đúng. Chế độ permissive cho phép workload nhận đồng thời cả kết nối mTLS từ dịch vụ đã cấu hình và kết nối plaintext từ workload chưa bật sidecar."
+        correctAnswerId: D
+      - index: 5
+        question: "Chính sách authorization dựa trên service identity phù hợp với mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho toàn bộ request qua nếu địa chỉ Pod chưa từng thay."
+            explanation: "Sai. Tin cậy dựa trên địa chỉ IP Pod không an toàn trong môi trường động vì IP có thể bị thu hồi và cấp phát lại cho workload khác."
+          - id: B
+            answer: "Luôn tin request chỉ vì nó đã đi qua mạng Kubernetes."
+            explanation: "Sai. Mô hình zero-trust của service mesh không mặc nhiên tin tưởng lưu lượng chỉ vì nó nằm trong mạng nội bộ Kubernetes."
+          - id: C
+            answer: "Chỉ cho workload được cấp phép gọi tới endpoint bảo vệ."
+            explanation: "Đúng. Xác thực mTLS cung cấp service identity đã kiểm chứng, giúp chính sách phân quyền chỉ cho phép đúng dịch vụ hợp lệ gọi tới endpoint cần bảo vệ."
+          - id: D
+            answer: "Cho mọi tài khoản người dùng cuối quyền truy cập database."
+            explanation: "Sai. Chính sách authorization của mesh quản lý quyền giao tiếp giữa các dịch vụ chứ không cấp quyền truy cập database cho người dùng cuối."
+        correctAnswerId: C
+      - index: 6
+        question: "Mặc định deny và chỉ cấp allow rõ ràng trong mesh mang ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho request lạ truy cập nếu chưa tạo luật từ chối riêng."
+            explanation: "Sai. Cho phép truy cập khi chưa có luật chặn riêng là mô hình default-allow, trái ngược với nguyên tắc default-deny."
+          - id: B
+            answer: "Chỉ chặn traffic qua Internet, bỏ qua kết nối nội bộ."
+            explanation: "Sai. Chính sách phân quyền trong mesh chủ yếu kiểm soát chặt chẽ lưu lượng nội bộ giữa các dịch vụ, không bỏ qua kết nối trong cụm."
+          - id: C
+            answer: "Mọi service gọi nhau được vì đều thuộc một namespace."
+            explanation: "Sai. Khi đã áp dụng mặc định từ chối (default-deny), ngay cả các dịch vụ cùng namespace cũng bị chặn nếu không có luật allow tường minh."
+          - id: D
+            answer: "Chặn mặc định; chỉ cho request được cấp phép."
+            explanation: "Đúng. Nguyên tắc zero-trust và đặc quyền tối thiểu yêu cầu chặn mặc định mọi lưu lượng chưa được khai báo cho phép và chỉ mở đúng các luồng cần thiết."
+        correctAnswerId: D
+      - index: 7
+        question: "Vì sao authorization ở mesh không thay thế kiểm tra quyền nghiệp vụ trong ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mesh tự kiểm tra mọi vai trò của người dùng trong database."
+            explanation: "Sai. Service mesh không kết nối vào bảng phân quyền trong cơ sở dữ liệu nghiệp vụ của từng ứng dụng để kiểm tra vai trò chi tiết."
+          - id: B
+            answer: "Mesh chỉ có thể xem được thông tin ở tầng vật lý L1."
+            explanation: "Sai. Proxy của mesh đọc được thông tin ở tầng L4 và L7 như HTTP method, path, JWT claim, không chỉ dừng ở tầng vật lý L1."
+          - id: C
+            answer: "Mesh tự cập nhật bảng quyền chi tiết cho từng đơn hàng."
+            explanation: "Sai. Mesh là lớp hạ tầng mạng thụ động theo chính sách khai báo, không tự động cập nhật dữ liệu phân quyền cho từng đơn hàng."
+          - id: D
+            answer: "Mesh không biết đủ quy tắc quyền trên từng tài nguyên."
+            explanation: "Đúng. Mesh thường chỉ kiểm soát ở mức dịch vụ, đường dẫn hoặc claim cơ bản, không nắm đủ ngữ cảnh dữ liệu sở hữu (ví dụ user A chỉ được xem đơn hàng của chính mình)."
+        correctAnswerId: D
+      - index: 8
+        question: "Để quản lý egress từ microservice ra dịch vụ ngoài cluster, mesh có thể hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc mọi HTTP request đến Internet bỏ qua proxy."
+            explanation: "Sai. Để kiểm soát được lưu lượng ra ngoài, mesh cần điều hướng traffic qua proxy hoặc egress gateway thay vì cho đi thẳng bỏ qua proxy."
+          - id: B
+            answer: "Chuyển mọi tên miền công cộng thành địa chỉ loopback."
+            explanation: "Sai. Đổi tên miền công cộng thành địa chỉ loopback sẽ làm hỏng khả năng kết nối tới các dịch vụ bên ngoài cụm."
+          - id: C
+            answer: "Áp dụng chính sách outbound và kiểm soát điểm đến."
+            explanation: "Đúng. Mesh cho phép cấu hình đăng ký dịch vụ ngoài, áp dụng chính sách outbound và egress gateway để giới hạn điểm đến, ghi log và thực thi TLS cho kết nối ra ngoài."
+          - id: D
+            answer: "Vô hiệu hóa cơ chế xác thực TLS của dịch vụ bên ngoài."
+            explanation: "Sai. Kết nối tới đối tác hoặc API bên ngoài vẫn cần giữ xác thực TLS nghiêm ngặt để bảo đảm an toàn dữ liệu."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Kiểm thử lỗi và quan sát lưu lượng (Observability)"
+    questions:
+      - index: 0
+        question: "Fault injection với delay hoặc abort có ích trong hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thử khả năng phục hồi khi mô phỏng lỗi và độ trễ."
+            explanation: "Đúng. Chủ động chèn độ trễ (delay) hoặc lỗi HTTP (abort) giúp kiểm chứng xem các cơ chế timeout, retry và circuit breaker có hoạt động đúng như kỳ vọng không."
+          - id: B
+            answer: "Giảm mọi lỗi upstream bằng cách sửa HTTP status."
+            explanation: "Sai. Fault injection dùng để tạo lỗi giả lập nhằm kiểm thử, không phải công cụ sửa mã trạng thái hay giảm lỗi của upstream."
+          - id: C
+            answer: "Đảm bảo database đồng bộ sau mọi network partition."
+            explanation: "Sai. Đồng bộ dữ liệu sau phân tách mạng phụ thuộc vào thiết kế cơ chế đồng thuận hoặc sao lưu của database, không do fault injection đảm bảo."
+          - id: D
+            answer: "Tự cân bằng CPU của tất cả Pod trong Kubernetes."
+            explanation: "Sai. Cân bằng tải CPU giữa các Pod thuộc về autoscaler và bộ lập lịch Kubernetes, không phải mục tiêu của fault injection."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi đánh giá chất lượng gọi dịch vụ qua mesh, nhóm metric nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số nhánh Git, kích thước image và số lượng file."
+            explanation: "Sai. Nhánh Git, kích thước image hay số file chỉ phản ánh trạng thái mã nguồn và đóng gói, không đo được hiệu năng runtime."
+          - id: B
+            answer: "Số commit theo ngày và lượng mã đã thay đổi."
+            explanation: "Sai. Tần suất commit hay lượng mã thay đổi thuộc số liệu quy trình phát triển phần mềm, không thể hiện sức khỏe giao tiếp dịch vụ."
+          - id: C
+            answer: "Request rate, error rate và latency của dịch vụ."
+            explanation: "Đúng. Nhóm chỉ số Golden Signals gồm lưu lượng (request rate), tỷ lệ lỗi (error rate) và độ trễ (latency) phản ánh trực tiếp trải nghiệm và độ ổn định khi gọi dịch vụ."
+          - id: D
+            answer: "Số lượng nhãn Pod mà không xét request thành công."
+            explanation: "Sai. Số lượng nhãn Pod không cho biết lưu lượng thực tế có bị lỗi hay phản hồi chậm hay không."
+        correctAnswerId: C
+      - index: 2
+        question: "Distributed tracing trong mesh cần điều kiện nào để nối các span xuyên dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vô hiệu hóa mọi HTTP header khi qua proxy sidecar."
+            explanation: "Sai. Nếu vô hiệu hóa hoặc xóa bỏ HTTP header qua proxy, thông tin định danh vết sẽ bị mất và không thể liên kết các span."
+          - id: B
+            answer: "Tạo mỗi span bằng một trace ID độc lập ngẫu nhiên."
+            explanation: "Sai. Mỗi span sinh một trace ID ngẫu nhiên độc lập sẽ tạo ra các vết rời rạc thay vì ghép thành một cây thực thi chung."
+          - id: C
+            answer: "Truyền trace context nhất quán giữa các request qua nhiều dịch vụ."
+            explanation: "Đúng. Dù proxy tự tạo span cho từng chặng, ứng dụng vẫn cần chuyển tiếp các header trace context (như traceparent hoặc B3) từ request đến sang request gọi đi."
+          - id: D
+            answer: "Chỉ thu thập metric CPU mà không cần request ID."
+            explanation: "Sai. Metric CPU chỉ cho biết mức dùng tài nguyên của tiến trình, không chứa ngữ cảnh để xâu chuỗi luồng đi của từng request."
+        correctAnswerId: C
+      - index: 3
+        question: "Sampling trong hệ thống tracing thường dùng để cân bằng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm latency bằng cách xóa mọi retry trên proxy."
+            explanation: "Sai. Sampling chỉ quyết định tỷ lệ dấu vết được ghi lại, không xóa cấu hình retry và cũng không trực tiếp làm giảm latency của request."
+          - id: B
+            answer: "Giảm chi phí thu thập nhưng vẫn giữ một phần dấu vết để phân tích."
+            explanation: "Đúng. Thu thập 100% trace ở hệ thống tải lớn rất tốn CPU, băng thông và dung lượng lưu trữ; sampling giúp giảm chi phí này mà vẫn giữ đủ mẫu để phân tích lỗi."
+          - id: C
+            answer: "Tăng tính nhất quán database bằng cách khóa ghi."
+            explanation: "Sai. Tracing là công cụ quan sát thụ động, không khóa thao tác ghi hay làm tăng tính nhất quán của cơ sở dữ liệu."
+          - id: D
+            answer: "Giảm quyền workload bằng cách tắt chứng chỉ mTLS."
+            explanation: "Sai. Sampling thuộc lớp observability và hoàn toàn không can thiệp vào chứng chỉ mTLS hay chính sách phân quyền workload."
+        correctAnswerId: B
+      - index: 4
+        question: "Access log của proxy khác số liệu metric tổng hợp ở khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Log chỉ thể hiện CPU; metric chỉ thể hiện SQL schema."
+            explanation: "Sai. Access log ghi lại chi tiết từng request qua proxy (status, path, latency, upstream), còn metric tổng hợp có thể đo từ lưu lượng HTTP đến tài nguyên hệ thống."
+          - id: B
+            answer: "Log luôn thay distributed tracing trên mọi dịch vụ."
+            explanation: "Sai. Access log ghi nhận sự kiện cục bộ tại từng proxy nên không tự động vẽ được cây gọi dịch vụ xuyên nhiều bước như distributed tracing nếu thiếu ngữ cảnh liên kết."
+          - id: C
+            answer: "Log theo request; metric thể hiện xu hướng tổng hợp."
+            explanation: "Đúng. Access log cung cấp ngữ cảnh chi tiết cho từng request cụ thể phục vụ điều tra lỗi, trong khi metric là số liệu tổng hợp theo thời gian giúp theo dõi xu hướng."
+          - id: D
+            answer: "Log tự phát hiện và sửa lỗi mạng mà không cần người."
+            explanation: "Sai. Access log chỉ lưu vết dữ liệu phục vụ chẩn đoán; việc tự khắc phục sự cố cần chính sách resilience hoặc sự can thiệp vận hành."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Vận hành trên Kubernetes, chẩn đoán và đánh giá áp dụng"
+    questions:
+      - index: 0
+        question: "Nếu request có HTTP 503 tăng, bước kiểm tra ban đầu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng timeout đến giá trị vô hạn cho mọi request."
+            explanation: "Sai. Tăng timeout lên vô hạn không khắc phục được lỗi 503 do không tìm thấy endpoint khỏe hoặc lỗi bắt tay TLS, thậm chí làm kẹt tài nguyên."
+          - id: B
+            answer: "Tắt toàn bộ authorization để xác định người dùng."
+            explanation: "Sai. Tắt toàn bộ authorization tạo lỗ hổng bảo mật lớn và không giải quyết đúng nguyên nhân 503 vốn thường liên quan đến kết nối upstream hoặc mTLS."
+          - id: C
+            answer: "Xem endpoint khỏe, route, mTLS và lỗi upstream."
+            explanation: "Đúng. Lỗi 503 trong mesh thường xuất phát từ việc thiếu endpoint sẵn sàng, sai cấu hình route, không khớp chế độ mTLS hoặc lỗi từ upstream, nên cần kiểm tra các yếu tố này trước."
+          - id: D
+            answer: "Xóa cấu hình control plane rồi khởi động lại tất cả."
+            explanation: "Sai. Xóa toàn bộ cấu hình control plane và khởi động lại hàng loạt sẽ gây gián đoạn diện rộng thay vì khoanh vùng chính xác nguyên nhân sự cố."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi control plane tạm mất kết nối, data plane thường có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiếp tục proxy bằng cấu hình hợp lệ đã nhận."
+            explanation: "Đúng. Do control plane và data plane tách biệt, các proxy vẫn lưu giữ snapshot cấu hình hợp lệ cuối cùng trong bộ nhớ và tiếp tục chuyển tiếp lưu lượng bình thường."
+          - id: B
+            answer: "Ngắt mọi kết nối hiện có dù proxy vẫn khỏe."
+            explanation: "Sai. Thiết kế của service mesh cho phép data plane vận hành độc lập tạm thời, không tự ngắt các kết nối đang khỏe chỉ vì mất kết nối tới control plane."
+          - id: C
+            answer: "Xóa endpoint từ bộ nhớ trước mỗi lần nhận request."
+            explanation: "Sai. Proxy chỉ giữ lại danh sách endpoint hiện có thay vì xóa sạch bộ nhớ; nếu xóa endpoint thì toàn bộ lưu lượng sẽ thất bại ngay lập tức."
+          - id: D
+            answer: "Tự tạo lại toàn bộ control plane trên node client."
+            explanation: "Sai. Proxy ở data plane chỉ là bộ chuyển tiếp lưu lượng nhẹ, không có chức năng hay quyền hạn để tự dựng lại control plane."
+        correctAnswerId: A
+      - index: 2
+        question: "Cơ chế tự động chèn sidecar proxy vào Pod Kubernetes thường tác động lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi Pod đã chạy nhiều giờ và tự đổi container image."
+            explanation: "Sai. Kubernetes không tự sửa đổi danh sách container của một Pod đang chạy sau nhiều giờ; thay đổi cấu hình Pod đòi hỏi tạo lại Pod mới."
+          - id: B
+            answer: "Admission webhook thêm sidecar vào Pod lúc tạo."
+            explanation: "Đúng. Mutating admission webhook của mesh chặn yêu cầu tạo Pod tại Kubernetes API server và tự động chèn thêm container sidecar cùng init container cấu hình mạng trước khi Pod được lập lịch."
+          - id: C
+            answer: "Khi kubelet tự sửa DNS record của backend trong Pod."
+            explanation: "Sai. Kubelet thực thi Pod trên node theo đặc tả nhận được và không can thiệp sửa DNS record backend để thực hiện sidecar injection."
+          - id: D
+            answer: "Khi control plane xóa tất cả Service trên namespace."
+            explanation: "Sai. Việc chèn sidecar chỉ bổ sung cấu hình vào đặc tả Pod mới tạo, không xóa tài nguyên Service trong namespace."
+        correctAnswerId: B
+      - index: 3
+        question: "Kubernetes NetworkPolicy và mesh authorization thường khác nhau ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "NetworkPolicy lọc L3/L4; mesh xét identity và L7."
+            explanation: "Đúng. NetworkPolicy hoạt động ở tầng mạng L3/L4 dựa trên IP, nhãn Pod và cổng, còn mesh authorization kiểm tra ở tầng ứng dụng L7 kết hợp danh tính mật mã của workload."
+          - id: B
+            answer: "NetworkPolicy thay mTLS và mesh chỉ lọc CPU của Pod."
+            explanation: "Sai. NetworkPolicy chỉ lọc gói tin mạng chứ không cung cấp mã hóa mTLS, và mesh authorization kiểm soát truy cập dịch vụ chứ không giới hạn CPU."
+          - id: C
+            answer: "NetworkPolicy quản lý JWT còn mesh chỉ quản lý DNS."
+            explanation: "Sai. NetworkPolicy không đọc hoặc xác thực token JWT ở tầng L7, còn quản lý DNS thuộc về CoreDNS của cụm."
+          - id: D
+            answer: "NetworkPolicy thay mọi RBAC nghiệp vụ của ứng dụng."
+            explanation: "Sai. Cả NetworkPolicy và mesh authorization đều bổ trợ bảo mật tầng hạ tầng, không thay thế logic phân quyền nghiệp vụ bên trong ứng dụng."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi nào bổ sung service mesh có thể chưa đáng so với chi phí vận hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi có nhiều nhóm cần mTLS và quản trị lưu lượng thống nhất."
+            explanation: "Sai. Khi nhiều nhóm phát triển cùng cần mTLS đồng nhất và quản trị lưu lượng phức tạp, service mesh mang lại giá trị rõ rệt nhờ chuẩn hóa ở tầng hạ tầng."
+          - id: B
+            answer: "Khi giao tiếp nội bộ cần phân quyền theo danh tính workload."
+            explanation: "Sai. Nhu cầu phân quyền chặt chẽ dựa trên danh tính workload là một trong những lý do chính để cân nhắc triển khai service mesh."
+          - id: C
+            answer: "Khi hệ ít dịch vụ, nhu cầu policy và quan sát còn đơn giản."
+            explanation: "Đúng. Với hệ thống ít dịch vụ, kiến trúc đơn giản và chưa cần các chính sách mTLS, định tuyến phức tạp hay tracing sâu, chi phí tài nguyên và độ phức tạp vận hành của mesh thường vượt quá lợi ích."
+          - id: D
+            answer: "Khi lượng microservice lớn, liên tục canary và đánh giá lỗi."
+            explanation: "Sai. Hệ thống microservices quy mô lớn thường xuyên canary và kiểm thử lỗi (fault injection) chính là bối cảnh phát huy tốt thế mạnh của service mesh."
+        correctAnswerId: C

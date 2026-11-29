@@ -1,0 +1,988 @@
+caseStudy:
+- groupID: 1
+  groupName: Thu thập Scrape, Giao thức Exposition và Bảo mật Kết nối Target
+  cases:
+  - index: 0
+    situation: Một ứng dụng Spring Boot trả metrics ở /actuator/prometheus trên cổng 9091, nhưng scrape config trỏ vào cổng HTTP nghiệp vụ 8080; target Prometheus liên tục DOWN dù API và readiness probe vẫn hoạt động bình thường.
+    resolve: "Cập nhật `scrape_configs` (hoặc `ServiceMonitor`) trỏ đúng cổng management `9091` và đường dẫn `metrics_path: /actuator/prometheus`, thay vì dùng cổng HTTP nghiệp vụ `8080`. Kiểm tra lại trang `Targets` của Prometheus để xác nhận `up == 1` sau khi cấu hình được reload."
+    knowledge: "Khi tách cổng quản trị Actuator (`management.server.port`), endpoint metrics chỉ lắng nghe trên cổng quản trị. Target scrape sai cổng vẫn có thể nhận 404 hoặc bị từ chối kết nối dù cổng API chính vẫn hoạt động bình thường."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm vận hành mở endpoint /metrics bằng localhost trên pod thành công, nhưng Prometheus chạy ở namespace khác nhận connection timeout; NetworkPolicy vừa được siết chặt chỉ cho traffic nội bộ của namespace ứng dụng.
+    resolve: "Bổ sung quy tắc `ingress` trong `NetworkPolicy` của namespace ứng dụng cho phép các pod thuộc namespace/pod của Prometheus được kết nối tới cổng `/metrics` của pod đích, đồng thời không dựa vào kiểm tra `localhost` trên pod để đánh giá khả năng scrape xuyên namespace."
+    knowledge: "`NetworkPolicy` của Kubernetes cô lập lưu lượng ở tầng CNI theo `namespaceSelector` và `podSelector`. Kiểm tra bằng `localhost` bên trong pod bỏ qua hoàn toàn rào cản mạng giữa các namespace."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Exporter trên máy ảo trả HTTP 200 khi chạy curl bằng tài khoản quản trị nhưng Prometheus nhận 401; reverse proxy phía trước exporter yêu cầu Basic Authentication mà scrape job chưa được cấu hình tương ứng.
+    resolve: "Cấu hình xác thực `basic_auth` (`username` và `password_file` trỏ tới Secret được quản lý an toàn) trong scrape job của Prometheus tương ứng với reverse proxy, hoặc thiết lập mTLS/ACL theo IP nội bộ cho đường dẫn `/metrics` trên proxy."
+    knowledge: "Prometheus scraper cần được cấp thông tin xác thực tường minh trong `scrape_configs` khi endpoint đứng sau reverse proxy bảo vệ; mã HTTP 401 khiến lần scrape thất bại và đặt `up == 0`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một dịch vụ đổi metrics path từ /metrics sang /internal/metrics sau bản phát hành; target mới trả 404 trong khi số liệu cũ còn hiển thị trên dashboard khiến đội trực tưởng thu thập vẫn bình thường.
+    resolve: "Cập nhật `metrics_path: /internal/metrics` trong cấu hình scrape job / `ServiceMonitor`, đồng thời cấu hình cảnh báo `up == 0` hoặc `scrape_samples_scraped == 0` để phát hiện ngay mã lỗi 404 thay vì tin vào dữ liệu lịch sử còn lưu trên dashboard."
+    knowledge: "Mỗi khi đường dẫn exposition đổi vị trí mà scrape config không cập nhật theo, Prometheus ngừng ghi mẫu mới (`up == 0`) nhưng biểu đồ Grafana cho khoảng thời gian gần vẫn có thể hiển thị đường cũ trước thời điểm hỏng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Prometheus scrape một exporter phản hồi sau 12 giây trong khi scrape_timeout chỉ có 10 giây; exporter tự ghi log kết quả thành công nhưng target hiển thị DOWN và không có sample mới.
+    resolve: "Tối ưu hóa exporter (cache kết quả thu thập nặng theo chu kỳ nền hoặc giảm độ phức tạp truy vấn) để thời gian phản hồi `/metrics` xuống dưới vài trăm mili-giây; chỉ tăng tạm `scrape_timeout` (luôn nhỏ hơn `scrape_interval`) nếu exporter thực sự cần thêm thời gian trong khi chờ tối ưu."
+    knowledge: "Prometheus hủy yêu cầu HTTP và đánh dấu target `DOWN` nếu thời gian phản hồi vượt `scrape_timeout`, bất chấp exporter sau đó vẫn hoàn tất tính toán và tự ghi log thành công."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Nhóm thiết lập scrape_interval 5 giây để quan sát spike ngắn, trong khi exporter tạo report thống kê mất 4 giây và thỉnh thoảng mất 8 giây; số lượt scrape chồng áp lực lên hệ thống bị giám sát.
+    resolve: "Tăng `scrape_interval` lên mức phù hợp với chi phí tạo dữ liệu của exporter (ví dụ `15s`–`30s`) hoặc tách việc tính báo cáo thống kê ra tiến trình nền cập nhật cache bất đồng bộ để endpoint `/metrics` chỉ đọc bộ nhớ trong dưới 50 ms."
+    knowledge: "Scrape quá dày so với thời gian thực thi của exporter gây chồng chéo tải tính toán liên tục trên hệ thống đích (observer effect) và dễ làm lượt scrape kế tiếp đụng timeout."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Endpoint metrics của dịch vụ bắt đầu trả phản hồi lớn hơn 40 MB sau khi thêm nhãn product_id; scrape_duration_seconds và body size tăng mạnh dù số request nghiệp vụ gần như không đổi.
+    resolve: "Loại bỏ ngay nhãn có độ phân giải không giới hạn `product_id` khỏi exporter ứng dụng, tạm thời đặt `sample_limit` trên scrape job và dùng `metric_relabel_configs` loại bỏ chuỗi chứa `product_id` nếu chưa kịp phát hành lại code để bảo vệ kích thước payload và TSDB."
+    knowledge: "Mỗi tổ hợp nhãn mới tạo ra một dòng exposition text riêng trên mỗi lần scrape. Nhãn chứa ID thực thể như `product_id` làm phình kích thước HTTP payload lên hàng chục MB và kéo dài `scrape_duration_seconds`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Trước khi nâng cấp bảo mật, Prometheus scrape exporter bằng HTTPS bình thường; sau khi chứng chỉ TLS đổi CA, target báo x509 unknown authority trong khi trình duyệt quản trị vẫn truy cập được.
+    resolve: "Cập nhật chứng chỉ CA mới vào tham số `tls_config.ca_file` (hoặc Secret CA tương ứng trong `ServiceMonitor`) trên Prometheus và reload cấu hình; tuyệt đối không dùng `insecure_skip_verify: true` trên môi trường production chỉ để né lỗi xác minh chứng chỉ."
+    knowledge: "Trình duyệt quản trị thường dùng kho chứng chỉ gốc của hệ điều hành/doanh nghiệp đã cập nhật, trong khi container Prometheus chỉ tin cậy các CA được gắn tường minh qua `tls_config.ca_file` hoặc kho CA tối giản trong image."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Exporter của database yêu cầu chứng chỉ client mTLS nhưng một Prometheus replica chưa nhận Secret chứng chỉ mới; cùng scrape job có replica UP và replica DOWN sau đợt luân chuyển khóa.
+    resolve: "Đảm bảo cơ chế đồng bộ Secret chứng chỉ client mTLS nhất quán trên tất cả các replica Prometheus (kiểm tra kubelet secret volume propagation hoặc dùng sidecar/operator reloader tự động phát hiện thay đổi Secret và gửi `/-/reload` tới mọi replica), và giám sát `up` theo từng replica khi xoay chứng chỉ."
+    knowledge: "Trong cụm Prometheus HA, các replica scrape độc lập nhau. Nếu một replica vẫn giữ cặp chứng chỉ client mTLS cũ trong bộ nhớ hoặc mount volume chưa cập nhật, chỉ riêng replica đó bị server từ chối bắt tay TLS."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một service trả redirect 302 từ /metrics sang trang đăng nhập vì middleware được áp lên toàn bộ router; Prometheus không thu được exposition format mong muốn dù endpoint root vẫn trả nội dung HTML.
+    resolve: "Tách endpoint `/metrics` ra khỏi middleware xác thực chuyển hướng trình duyệt (redirect 302 sang trang login HTML) bằng cách đặt trên cổng quản trị nội bộ riêng hoặc cấu hình ngoại lệ router trả đúng định dạng văn bản Prometheus (có xác thực token/mTLS/IP nội bộ nếu cần)."
+    knowledge: "Prometheus mong đợi HTTP 200 với `Content-Type` là Prometheus exposition text hoặc OpenMetrics. Phản hồi 302 chuyển hướng sang trang HTML login làm parser thất bại và đánh dấu target `DOWN`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Application exporter đưa chuỗi 'NaN' trong mẫu metric dưới định dạng không hợp lệ của Prometheus; scrape target không nhận dữ liệu mới dù HTTP status của endpoint là 200.
+    resolve: "Sửa exporter hoặc thư viện xuất metric để chỉ ghi đúng token `NaN` chuẩn của định dạng exposition Prometheus/OpenMetrics (không bọc chuỗi sai cú pháp hoặc ký tự thừa) hoặc bỏ qua giá trị không hợp lệ trước khi xuất; nâng cấp lên Prometheus client SDK chuẩn thay cho tự ghép chuỗi text bằng tay."
+    knowledge: "Prometheus parser kiểm tra chặt chẽ cú pháp của từng dòng mẫu trong lượt scrape; chỉ một dòng có định dạng giá trị số hoặc `NaN` sai chuẩn có thể làm hỏng toàn bộ lượt scrape của target đó."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một exporter xuất hai dòng cùng tên metric và cùng tập nhãn nhưng giá trị khác nhau trong một lượt scrape; Prometheus ghi lỗi duplicate sample và dữ liệu của target không xuất hiện như dự kiến.
+    resolve: "Khắc phục lỗi ở mã nguồn exporter/collector sao cho mỗi cặp `(metric_name, tập_nhãn)` chỉ xuất hiện tối đa một lần trong một phản hồi `/metrics` (thường do thiếu nhãn phân biệt như `device`/`queue` hoặc race condition khi cập nhật map collector), và sử dụng Prometheus client library chuẩn quản lý đăng ký meter duy nhất."
+    knowledge: "Trong cùng một lượt scrape (cùng timestamp mặc định), mô hình TSDB của Prometheus nghiêm cấm hai mẫu trùng hoàn toàn tên metric và toàn bộ tập nhãn nhưng khác giá trị."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Nhóm tích hợp exporter của nhà cung cấp cũ dùng các metric name bắt đầu bằng dấu số và có ký tự không hợp lệ; scrape không đọc được exposition text dù server HTTP phản hồi 200.
+    resolve: "Chuẩn hóa tên metric hợp lệ với quy tắc Prometheus truyền thống (`[a-zA-Z_:][a-zA-Z0-9_:]*`, thêm tiền tố chữ cái cho tên bắt đầu bằng số và thay ký tự đặc biệt thành `_`) tại một adapter/proxy exporter trung gian trước khi Prometheus scrape, trừ trường hợp cả exporter và Prometheus 3.x đều cấu hình nhất quán chuẩn UTF-8/OpenMetrics."
+    knowledge: "Exposition format cổ điển của Prometheus quy định chặt chẽ ký tự bắt đầu của tên metric phải là chữ cái, `:` hoặc `_`. Tự ý xuất tên bắt đầu bằng chữ số hay chứa ký tự lạ khiến parser từ chối toàn bộ payload."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 2
+  groupName: Service Discovery, Relabeling, Exporter Chuyên biệt, Pushgateway và Federation
+  cases:
+  - index: 0
+    situation: Đội triển khai node_exporter lên toàn bộ máy chủ nhưng job Prometheus chỉ có danh sách IP tĩnh từ tháng trước; hai máy mới đã phục vụ sản xuất nhưng không có dữ liệu CPU hoặc filesystem trong dashboard.
+    resolve: "Thay `static_configs` bằng cơ chế Service Discovery tự động phù hợp với hạ tầng máy ảo (như `consul_sd_configs`, `ec2_sd_configs`/`gce_sd_configs` theo tag, hoặc `file_sd_configs` đồng bộ tự động từ CMDB/Ansible inventory) để mọi máy chủ mới được phát hiện và scrape ngay khi khởi tạo."
+    knowledge: "Cấu hình `static_configs` đòi hỏi sửa tệp và reload Prometheus thủ công mỗi lần thay đổi quy mô máy chủ, dễ gây điểm mù giám sát khi hạ tầng mở rộng tự động."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một cụm Kubernetes mở rộng từ 20 lên 70 pod; Prometheus vẫn dùng static_configs để scrape từng địa chỉ pod, khiến phần lớn pod mới không có metrics cho tới khi người trực thêm thủ công.
+    resolve: "Chuyển cấu hình thu thập sang `kubernetes_sd_configs` (với `role: pod` hoặc `role: endpoints`/`endpointslice`) hoặc sử dụng `ServiceMonitor`/`PodMonitor` của Prometheus Operator để tự động khám phá và cập nhật danh sách từ 20 lên 70 pod theo thời gian thực."
+    knowledge: "Trong Kubernetes, địa chỉ IP pod thay đổi liên tục khi scale-out hoặc tái lập lịch. Prometheus cần tích hợp trực tiếp với Kubernetes API watch (`kubernetes_sd_configs`) để danh sách target luôn đồng bộ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Prometheus dùng Kubernetes service discovery nhưng service account thiếu quyền list/watch endpointslices; những target mới không được cập nhật sau khi triển khai lại Service, trong khi target cũ còn tồn tại một thời gian.
+    resolve: "Bổ sung quyền RBAC `[\"get\", \"list\", \"watch\"]` đối với tài nguyên `endpointslices` (nhóm API `discovery.k8s.io`) cùng `services`, `pods`, `endpoints`, `nodes` vào `ClusterRole` gắn với `ServiceAccount` của Prometheus, và kiểm tra log khởi động Prometheus xem còn lỗi `403 Forbidden` với Kubernetes API không."
+    knowledge: "Từ Kubernetes 1.21+, `kubernetes_sd_configs` sử dụng `EndpointSlice` làm nguồn khám phá endpoint mặc định. Thiếu quyền `list`/`watch` trên tài nguyên này làm vòng lặp cập nhật target ngừng hoạt động hoặc kẹt ở dữ liệu cache cũ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: ServiceMonitor mới có nhãn release=monitoring nhưng Prometheus Operator được cấu hình chọn một release label khác; ServiceMonitor tồn tại hợp lệ mà targets page không xuất hiện endpoint nào của ứng dụng.
+    resolve: "Kiểm tra trường `serviceMonitorSelector` và `serviceMonitorNamespaceSelector` trên tài nguyên `Prometheus` CR, rồi gắn đúng cặp nhãn mà Prometheus Operator đang chọn (hoặc điều chỉnh `serviceMonitorSelector` khớp quy ước `release=monitoring`) lên `ServiceMonitor` mới để Operator tự động sinh scrape config."
+    knowledge: "Prometheus Operator chỉ nạp các `ServiceMonitor` có nhãn khớp với `serviceMonitorSelector` và nằm trong phạm vi `serviceMonitorNamespaceSelector` của đối tượng `Prometheus` CR."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một PodMonitor chỉ chọn pod trong namespace staging, nhưng ứng dụng đã được chuyển sang namespace production; metrics của các pod production không xuất hiện dù label app và port không thay đổi.
+    resolve: "Tạo `PodMonitor` ngay trong namespace `production` (cùng nơi chứa ứng dụng), hoặc cấu hình trường `namespaceSelector` (ví dụ `matchNames: [\"production\"]` hay `any: true`) bên trong `PodMonitor` và `podMonitorNamespaceSelector` trên `Prometheus` CR để cho phép theo dõi xuyên namespace."
+    knowledge: "Mặc định `PodMonitor` và `ServiceMonitor` chỉ tìm kiếm các Pod/Service nằm trong cùng namespace với chính nó nếu không khai báo `namespaceSelector` mở rộng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Kubernetes Service khai báo port metrics có tên telemetry, còn ServiceMonitor tham chiếu port metrics; pod và service đều Ready nhưng Prometheus Operator không tạo scrape target tương ứng.
+    resolve: "Sửa trường `spec.endpoints[].port` trong `ServiceMonitor` thành chuỗi `telemetry` khớp chính xác 100% với `spec.ports[].name` trên đối tượng Kubernetes `Service` (lưu ý Operator yêu cầu tham chiếu theo *tên port*, không phải số cổng)."
+    knowledge: "`ServiceMonitor` ánh xạ cổng scrape thông qua tên logic của cổng (`port.name`) trong Service chứ không dùng số cổng trực tiếp; sai lệch một ký tự sẽ khiến không endpoint nào được tạo trong cấu hình Prometheus."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Ứng dụng đa tenant được deploy thành nhiều Service với cùng nhãn app=api; relabeling của scrape job chỉ giữ service name api-main nên metrics của các tenant còn lại không có trong hệ giám sát.
+    resolve: "Cập nhật điều kiện `relabel_configs` `action: keep` dựa trên nhãn phân loại chung của nhóm dịch vụ (`__meta_kubernetes_service_label_app` = `api`) thay vì khóa cứng vào tên một Service duy nhất `api-main`, đồng thời giữ lại nhãn phân biệt tenant (như `tenant` hoặc tên Service nguồn) vào nhãn kết quả."
+    knowledge: "`relabel_configs` thực thi lọc target *trước khi* scrape; quy tắc `keep` quá hẹp theo tên một Service sẽ âm thầm loại bỏ toàn bộ các Service tenant khác khỏi danh sách scrape."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Sau khi pod được tái tạo với IP khác, danh sách target trên Prometheus vẫn thấy endpoint đã bị xóa vài phút; đội vận hành chưa phân biệt độ trễ khám phá dịch vụ với việc exporter thực sự DOWN.
+    resolve: "Phân biệt rõ hai hiện tượng: kiểm tra độ trễ cập nhật `EndpointSlice` khi pod terminating (cần cấu hình readiness probe + `preStop` hook hợp lý để rút khỏi EndpointSlice kịp thời) với việc target biến mất hẳn khỏi trang `/service-discovery` và chuyển sang trạng thái stale trong TSDB; không kết luận exporter chết chỉ vì thấy endpoint cũ vài chục giây trong quá trình tắt pod."
+    knowledge: "Danh sách target trên Prometheus phản ánh trạng thái từ Service Discovery (như `EndpointSlice`). Trong quá trình rolling update, pod ở trạng thái `Terminating` vẫn có thể xuất hiện ngắn hạn cho tới khi `EndpointSlice` được cập nhật hoặc hết `terminationGracePeriodSeconds`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một nhóm sử dụng file-based service discovery và cập nhật file targets theo cách ghi trực tiếp từng dòng; trong lúc file chưa hoàn chỉnh, Prometheus đọc cấu hình JSON không hợp lệ và giữ danh sách target cũ.
+    resolve: "Thay thế thao tác ghi trực tiếp từng dòng vào tệp đích của `file_sd_configs` bằng kỹ thuật ghi nguyên tử (atomic write): ghi toàn bộ nội dung JSON/YAML mới vào một tệp tạm trên cùng filesystem, kiểm tra hợp lệ cú pháp rồi thực hiện lệnh đổi tên nguyên tử (`mv`/`rename`) đè lên tệp cấu hình chính."
+    knowledge: "Prometheus theo dõi sự kiện thay đổi tệp (inotify) của `file_sd_configs` ngay khi có thao tác ghi; nếu đọc phải tệp JSON đang ghi dở bị lỗi cú pháp, Prometheus sẽ từ chối cập nhật và giữ nguyên danh sách target cũ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Prometheus được cấu hình nhiều scrape job cùng chọn một endpoint Kubernetes; cùng một request của ứng dụng có metrics dưới hai nhãn job khác nhau và dashboard cộng gộp thành gần gấp đôi.
+    resolve: "Rà soát lại các `scrape_configs` hoặc `ServiceMonitor` để bảo đảm mỗi endpoint pod chỉ khớp duy nhất một job (dùng `relabel_configs` `drop` hoặc phân tách selector nhãn rõ ràng giữa các job), và viết cảnh báo kiểm tra trùng lặp endpoint bằng PromQL `count by (__address__) (up) > 1`."
+    knowledge: "Khi hai scrape job độc lập cùng thu thập một pod, Prometheus lưu thành hai bộ time series tách biệt dưới hai giá trị nhãn `job` khác nhau, dẫn đến đếm trùng gần gấp đôi khi tổng hợp `sum()` không lọc `job`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một relabel_config với action keep chỉ chấp nhận namespace prod, nhưng giá trị nhãn metadata thực tế là production; tất cả target bị loại trước khi scrape và không xuất hiện dưới trạng thái DOWN.
+    resolve: "Kiểm tra giá trị thực tế của các nhãn ẩn `__meta_*` trên trang `/service-discovery` của giao diện web Prometheus, sửa biểu thức `regex` trong `relabel_configs` từ `prod` thành `production` (hoặc `(prod|production)`) và kiểm thử cấu hình relabel trước khi áp dụng."
+    knowledge: "Các nhãn metadata `__meta_*` do Service Discovery cung cấp phải khớp chính xác toàn bộ chuỗi theo regex ngầm định `^(?:...)$` của Prometheus trong `relabel_configs`. Khi `action: keep` loại hết mọi target, danh sách target trở nên trống thay vì hiển thị `DOWN`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Nhóm dùng metric_relabel_configs để loại bỏ metric quá chi tiết rồi kỳ vọng số lần scrape HTTP giảm; lưu lượng từ exporter tới Prometheus vẫn lớn dù số series được lưu trong TSDB đã giảm.
+    resolve: "Hiểu rằng `metric_relabel_configs` chỉ lọc dữ liệu *sau khi* Prometheus đã tải toàn bộ phản hồi HTTP từ exporter; muốn giảm băng thông mạng và tải CPU trên exporter khi scrape, phải tắt bớt collector không dùng ngay tại cấu hình của exporter (hoặc truyền tham số lọc `?collect[]=` ở scrape URL nếu exporter hỗ trợ)."
+    knowledge: "Phân biệt hai pha relabeling: `relabel_configs` chạy *trước* khi scrape để chọn và sửa thông tin target; `metric_relabel_configs` chạy *sau* khi nhận xong exposition payload từ target để quyết định giữ hay bỏ mẫu trước khi ghi vào TSDB."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một relabel rule thay thế nhãn instance bằng tên hostname viết tay, nhưng nhiều pod trên cùng node nhận cùng instance; dashboard không còn phân biệt pod bị lỗi với pod khỏe mạnh.
+    resolve: "Không ghi đè `instance` bằng một hostname cố định chung cho nhiều pod trên cùng node; giữ nguyên cặp `<pod_ip>:<port>` mặc định ở `instance` hoặc giữ kèm nhãn `__meta_kubernetes_pod_name` ánh xạ sang nhãn `pod` (và `container`) để luôn phân biệt được từng pod riêng lẻ."
+    knowledge: "Nhãn `instance` cùng `job` là cặp khóa nhận dạng vật lý của từng target scrape. Gán trùng `instance` cho nhiều pod trên cùng máy gây xung đột định danh series (`duplicate sample` nếu cùng metric) và mất khả năng khoanh vùng pod lỗi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Đội dùng labeldrop để xóa nhãn endpoint và pod nhằm tiết kiệm bộ nhớ; hai series có tên và các nhãn còn lại giống nhau nhưng giá trị khác nhau bắt đầu va chạm khi được lưu.
+    resolve: "Không dùng `labeldrop` xóa các nhãn phân biệt danh tính cốt lõi (`pod`, `endpoint`, `device`) trên dữ liệu thô khi vẫn đang scrape từng thực thể riêng lẻ; nếu muốn giảm bộ nhớ dài hạn, giữ nguyên nhãn ở bước scrape và dùng `recording rules` tổng hợp ở tầng cao hơn (hoặc tắt thu thập chi tiết tại exporter nguồn)."
+    knowledge: "Sau khi `metric_relabel_configs` xóa bỏ nhãn phân biệt, hai chuỗi khác nhau trở nên trùng hoàn toàn về `(metric_name, labels)`, dẫn đến lỗi `duplicate sample for timestamp` hoặc ghi đè giá trị sai lệch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một exporter đã có nhãn job trong payload để thể hiện loại công việc, còn Prometheus thêm nhãn job của scrape config; khi bật honor_labels, các truy vấn cũ theo scrape job trả dữ liệu khác trước.
+    resolve: "Đặt `honor_labels: false` (giá trị mặc định) đối với các exporter thông thường để nhãn `job` của cấu hình scrape Prometheus luôn được giữ nguyên, còn nhãn `job` do exporter tự phát được tự động đổi tên thành `exported_job` nhằm tránh xung đột; chỉ bật `honor_labels: true` cho Pushgateway hoặc Prometheus federation."
+    knowledge: "Khi `honor_labels: true`, Prometheus ưu tiên giữ giá trị nhãn có sẵn trong payload của target nếu trùng tên với nhãn do scrape config/SD gán (`job`, `instance`), làm phá vỡ quy ước nhãn `job` chuẩn của cụm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Nhóm đổi relabeling từ __address__ sang địa chỉ proxy chung để scrape qua gateway; hàng trăm target trông có cùng địa chỉ và một số request được proxy chuyển nhầm backend.
+    resolve: "Áp dụng đúng mẫu relabeling khi scrape qua proxy trung gian (như Blackbox/gateway): lưu địa chỉ đích thật vào nhãn `instance` và truyền sang tham số truy vấn `__param_target` (hoặc cấu hình `proxy_url` chuẩn của scrape job) trong khi chỉ gán `__address__` là địa chỉ host:port của proxy/exporter trung gian."
+    knowledge: "Nhãn ẩn `__address__` quyết định đích kết nối TCP thực tế mà Prometheus gọi tới, còn `__param_<name>` truyền tham số URL query string cho proxy/exporter và `instance` xác định nhãn hiển thị danh tính target."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Blackbox exporter kiểm tra HTTP từ ngoài cluster trả probe_success bằng 0, còn metric up của chính blackbox exporter vẫn bằng 1; dashboard chỉ nhìn up nên kết luận website vẫn sẵn sàng.
+    resolve: "Sửa dashboard và cảnh báo tính sẵn sàng website dựa trên metric kết quả thăm dò `probe_success == 1` (và `probe_http_status_code`) do Blackbox exporter xuất ra thay cho `up == 1`; metric `up` chỉ dùng để giám sát bản thân tiến trình Blackbox exporter có đang hoạt động hay không."
+    knowledge: "Trong mô hình multi-target exporter (Blackbox, SNMP), `up == 1` chỉ cho biết Prometheus đã kết nối HTTP thành công tới *exporter*. Trạng thái sống của website mục tiêu nằm trong các metric `probe_success`, `probe_duration_seconds`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Đội giám sát chứng chỉ HTTPS bằng blackbox probe chỉ kiểm tra TCP connect; một website có chứng chỉ hết hạn vẫn được đánh dấu xanh vì bước TLS validation không nằm trong phép thử.
+    resolve: "Chuyển module Blackbox exporter từ `tcp_connect` sang module HTTP/TLS (`http_2xx` với `insecure_skip_verify: false`) để thực hiện đầy đủ kiểm chứng chuỗi chứng chỉ TLS, đồng thời đặt cảnh báo hết hạn chứng chỉ sớm trên `probe_ssl_earliest_cert_expiry - time() < 14 * 86400` cùng `probe_http_ssl == 1` và `probe_success == 1`."
+    knowledge: "Module `tcp_connect` chỉ thực hiện bắt tay TCP 3 bước rồi đóng kết nối, hoàn toàn bỏ qua bước bắt tay TLS/HTTPS và kiểm tra thời hạn hay tính hợp lệ chứng chỉ x509."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: SNMP exporter báo ifHCInOctets tăng đều nhưng port switch đã bị shutdown; chỉ số được scrape thuộc interface index cũ sau khi thiết bị thay đổi thứ tự đánh số interface.
+    resolve: "Bật tính năng cố định index trên thiết bị mạng (`snmp-server ifindex persist` trên Cisco/switch tương ứng) để không đảo `ifIndex` sau khi khởi động lại hay thay đổi cấu hình, đồng thời cấu hình `snmp_exporter` (hoặc truy vấn trên Grafana) ánh xạ và tra cứu theo nhãn ổn định `ifName` / `ifDescr` / `ifAlias` thay cho số `ifIndex` thô."
+    knowledge: "Số thứ tự `ifIndex` trong SNMP MIB có thể bị đánh số lại sau nâng cấp firmware, thêm module hoặc reboot thiết bị. Liên kết biểu đồ và cảnh báo theo tên cổng ổn định (`ifName`) tránh đọc nhầm bộ đếm của cổng khác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Một máy chủ chạy nhiều exporter ở các cổng khác nhau; job scrape được đặt cùng nhãn instance cho tất cả exporter, khiến dashboard phân loại CPU node và số liệu ứng dụng khó tách biệt.
+    resolve: "Giữ nguyên cổng trong nhãn `instance` (`<host>:<port>`) hoặc phân tách rõ theo từng `job` riêng (như `job=\"node_exporter\"` vs `job=\"app_metrics\"`) kèm thêm nhãn `host` (chứa hostname không kèm cổng) bằng `relabel_configs` để vừa tổng hợp theo máy chủ (`by (host)`) vừa tách biệt hoàn toàn giữa các exporter trên cùng máy."
+    knowledge: "Nếu xóa cổng khỏi `instance` mà dùng chung một `instance` cho nhiều exporter trên cùng host, các metric khác nhau trở nên khó phân định nguồn và dễ gây va chạm trên các metric chung như `up` hay `process_*`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Batch job chạy 10 giây rồi kết thúc, trong khi Prometheus scrape mỗi 30 giây; nhiều lần chạy không bao giờ được quan sát nếu chỉ dựa vào endpoint metrics trong tiến trình job.
+    resolve: "Đẩy các metric hoàn thành của batch job ngắn hạn (thời gian chạy 10s, tổng bản ghi xử lý, trạng thái thành công và timestamp hoàn tất) lên **Prometheus Pushgateway** ngay trước khi job kết thúc (hoặc ghi ra tệp `.prom` cho `node_exporter` textfile collector nếu chạy cố định trên một máy chủ)."
+    knowledge: "Mô hình pull theo chu kỳ của Prometheus không phù hợp để scrape trực tiếp các tác vụ ngắn hạn (ephemeral batch jobs) có thời gian sống ngắn hơn `scrape_interval`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Một batch job đẩy số liệu thời gian chạy tới Pushgateway với grouping key chứa execution_id; sau ba tháng, hàng nghìn series của những lần chạy cũ vẫn hiện dù job đã hoàn tất từ lâu.
+    resolve: "Loại bỏ các nhãn biến đổi theo từng lần chạy như `execution_id` khỏi `grouping_key` khi đẩy lên Pushgateway; chỉ dùng tập khóa nhóm cố định đại diện cho định danh job (ví dụ `job=\"nightly_billing\"`, `env=\"prod\"`) để mỗi lần chạy mới tự động ghi đè cập nhật trạng thái của lần chạy trước mà không sinh series rác tích lũy."
+    knowledge: "Pushgateway lưu giữ vĩnh viễn mọi tập metric theo `grouping_key` cho tới khi bị xóa chủ động qua HTTP `DELETE` hoặc Pushgateway restart không lưu đĩa. Dùng `execution_id` trong grouping key gây rò rỉ cardinality vĩnh viễn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: Batch job đẩy gauge trạng thái 'last_success' lên Pushgateway rồi ngừng chạy vĩnh viễn; dashboard vẫn hiển thị giá trị thành công từ lần cuối vì vòng đời metric không gắn với thời điểm job còn hoạt động.
+    resolve: "Gọi API `DELETE` tới Pushgateway để dọn bỏ nhóm metric khi ngừng vận hành (decommission) vĩnh viễn một batch job, đồng thời thay vì chỉ nhìn gauge nhị phân `last_success`, luôn đẩy kèm metric timestamp `job_last_success_timestamp_seconds` và tạo alert `time() - job_last_success_timestamp_seconds > max_expected_interval` để phát hiện ngay khi job ngừng chạy."
+    knowledge: "Pushgateway không tự động hết hạn (expire) dữ liệu cũ khi nguồn đẩy biến mất; nếu thiếu kiểm tra tuổi của timestamp cập nhật cuối cùng, trạng thái xanh từ vài tháng trước vẫn tồn tại mãi mãi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Nhóm dùng Pushgateway làm nơi tổng hợp request counter của từng pod web đang chạy liên tục; khi một pod bị xóa, metrics cũ vẫn tồn tại và số request trên dashboard bị tính thêm.
+    resolve: "Ngừng sử dụng Pushgateway cho các pod web chạy liên tục; chuyển toàn bộ web pod sang mô hình pull chuẩn của Prometheus thông qua `kubernetes_sd_configs`, giúp chuỗi của pod bị xóa tự động kết thúc (stale) ngay lập tức mà không tích tụ dữ liệu ma và cho phép Prometheus phát hiện target sống chết qua `up`."
+    knowledge: "Pushgateway chỉ dành cho service-level batch jobs ngắn hạn không thể scrape trực tiếp. Dùng Pushgateway cho dịch vụ chạy dài hạn làm mất cơ chế kiểm tra `up`, mất staleness khi pod chết và dễ thành điểm nghẽn đơn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 24
+    situation: Hai Prometheus replica cấu hình external_labels khác nhau để tạo HA; hệ thống remote storage nhận cùng một chuỗi nghiệp vụ từ cả hai, nhưng các truy vấn không khử trùng lặp như nhóm trực giả định.
+    resolve: "Giữ tất cả các nhãn `external_labels` đại diện cho cụm (`cluster`, `env`, `region`) giống hệt nhau giữa các replica HA, chỉ khác nhau ở một nhãn nhận diện replica chuyên biệt (ví dụ `prometheus_replica: prom-0` vs `prom-1`), và cấu hình hệ thống lưu trữ/truy vấn tập trung (như Thanos Query / Mimir) sử dụng đúng nhãn đó làm `--query.replica-label=prometheus_replica` để khử trùng lặp tự động."
+    knowledge: "Hệ thống lưu trữ/truy vấn tập trung chỉ khử trùng lặp (deduplicate) chính xác giữa hai replica HA khi mọi nhãn còn lại khớp 100% và chúng chỉ khác nhau duy nhất ở nhãn replica được khai báo tường minh với query frontend."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 25
+    situation: Một kiến trúc federation lấy metrics từ ba cluster bằng match[] quá rộng; sau khi mở rộng ứng dụng, Prometheus trung tâm nhận hàng triệu series làm thời gian evaluate rule tăng mạnh.
+    resolve: "Thu hẹp tham số `match[]` của Prometheus federation chỉ kéo các `recording rules` đã tổng hợp ở cấp cụm/dịch vụ (`match[]='{__name__=~\"cluster:.*|job:.*\"}'`) thay vì kéo hàng triệu chuỗi thô cấp pod/container về Prometheus trung tâm; nếu cần truy vấn chi tiết toàn cầu không giới hạn, chuyển sang kiến trúc Thanos / Mimir hoặc remote-write."
+    knowledge: "Hierarchical Federation của Prometheus không được thiết kế để sao chép toàn bộ raw time series từ nhiều cụm về một máy đơn lẻ, vì sẽ gây nút nghẽn mạng, bộ nhớ và rule evaluation ở tầng trung tâm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 26
+    situation: Prometheus cấp trên chỉ federate các recording rules tổng hợp; đội hỗ trợ muốn phân tích pod lỗi nhưng dữ liệu nhãn pod chỉ nằm ở Prometheus cluster nguồn và không thể tra từ bảng điều khiển trung tâm.
+    resolve: "Giữ nguyên mô hình chỉ federate các recording rules tổng hợp cho cảnh báo và dashboard tổng quan ở Prometheus trung tâm, đồng thời bổ sung liên kết drill-down trực tiếp trên Grafana (hoặc kết nối Grafana tới từng Prometheus cluster nguồn như các datasource độc lập / qua Thanos Query) để kỹ sư điều tra sâu ở cấp pod ngay tại nguồn."
+    knowledge: "Phân tầng quan sát (tiered observability) cân bằng giữa chi phí tập trung và độ chi tiết: tầng trung tâm giữ cái nhìn tổng quan toàn cục với cardinality thấp, tầng cụm giữ đầy đủ độ phân giải chi tiết phục vụ điều tra sâu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 3
+  groupName: Truy vấn PromQL, Xử lý Metric Types và Vector Matching
+  cases:
+  - index: 0
+    situation: Một Counter http_requests_total tăng từ 900.000 về 0 sau khi pod restart; dashboard dùng phép trừ mẫu liền kề nên xuất hiện lưu lượng âm trong khi công cụ phát tải vẫn ghi request đều.
+    resolve: "Thay thế phép trừ thô giữa hai mẫu liền kề bằng hàm `rate(http_requests_total[5m])` (hoặc `increase(http_requests_total[15m])`); hai hàm này tự động phát hiện thời điểm giá trị mẫu sau nhỏ hơn mẫu trước khi pod restart để tính đúng tốc độ tăng trưởng dương liên tục."
+    knowledge: "Counter là bộ đếm đơn điệu tăng nhưng sẽ reset về 0 mỗi khi tiến trình khởi động lại. `rate()` và `increase()` trong PromQL xử lý nội tại counter reset và không bao giờ trả về giá trị âm cho counter chuẩn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm vẽ Counter orders_processed_total trực tiếp trên Grafana và kết luận doanh số tăng mỗi giây vì đường đồ thị dốc lên; số đơn được xử lý mỗi phút thực tế đang giảm trong khoảng cùng thời gian.
+    resolve: "Không vẽ giá trị tích lũy thô của Counter `orders_processed_total` trên biểu đồ tốc độ; hãy dùng `rate(orders_processed_total[5m]) * 60` (tốc độ đơn/phút) hoặc `increase(orders_processed_total[1m])` để quan sát chính xác xu hướng thông lượng tăng hay giảm theo thời gian."
+    knowledge: "Đồ thị của một Counter thô luôn dốc lên miễn là còn có ít nhất một đơn hàng mới, ngay cả khi tốc độ xử lý giảm từ 1.000 đơn/phút xuống còn 1 đơn/phút."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Đội vận hành dùng irate trên cửa sổ ngắn để báo cáo tốc độ traffic trung bình một giờ; dashboard dao động mạnh theo hai mẫu cuối dù số request mỗi phút gần như ổn định.
+    resolve: "Thay `irate()` bằng `rate()` với cửa sổ phù hợp cho báo cáo xu hướng/cảnh báo dài hạn (ví dụ `rate(http_requests_total[5m])` hoặc `[15m]` tùy bước hiển thị); chỉ sử dụng `irate()` khi cần phóng đại độ nhạy tức thời cho đồ thị có độ phân giải cực cao theo dõi từng cặp mẫu cuối."
+    knowledge: "`irate()` (instant rate) chỉ tính độ dốc giữa **hai mẫu dữ liệu cuối cùng** bên trong range vector bất kể bạn ghi `[5m]` hay `[1h]`, nên rất dễ dao động mạnh trước các nhiễu tức thời. `rate()` tính tốc độ trung bình trên toàn bộ khoảng thời gian trong ngoặc vuông."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Prometheus scrape mỗi 60 giây nhưng biểu thức rate của dashboard chỉ nhìn cửa sổ một phút; nhiều thời điểm không đủ mẫu nên biểu đồ xuất hiện khoảng trống hoặc spike khó diễn giải.
+    resolve: "Mở rộng cửa sổ của `rate()` lên tối thiểu 4 lần `scrape_interval` (với chu kỳ scrape 60s, dùng tối thiểu `[4m]` hoặc `[5m]`) để bảo đảm mỗi cửa sổ luôn chứa đủ nhiều mẫu hợp lệ ngay cả khi một lượt scrape bị lệch jitter hoặc trễ nhẹ."
+    knowledge: "Hàm `rate()` yêu cầu tối thiểu 2 mẫu nằm gọn trong cửa sổ để tính được kết quả. Khi cửa sổ bằng đúng `scrape_interval` (`1m` cho scrape `60s`), chỉ một xê dịch nhỏ vài mili-giây khiến cửa sổ chỉ chứa 1 mẫu và trả về khoảng trống dữ liệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một nhóm so sánh increase của Counter lỗi trên 5 phút với Counter request trên 30 phút rồi gọi thương số là error rate; sau đợt traffic đột biến, tỷ lệ hiển thị khác xa thống kê gateway.
+    resolve: "Đồng bộ chính xác cùng một độ dài cửa sổ thời gian cho cả tử số và mẫu số trong phép chia tỷ lệ (ví dụ `increase(errors_total[5m]) / increase(requests_total[5m])` hoặc `rate(errors_total[5m]) / rate(requests_total[5m])`), tuyệt đối không chia hai khoảng thời gian lệch nhau."
+    knowledge: "Tỷ lệ phần trăm chỉ có nghĩa toán học khi tử số (số lỗi) và mẫu số (tổng request) được đo trên cùng một tập sự kiện và cùng một khung thời gian."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Ứng dụng export active_connections dưới dạng Gauge nhưng dashboard tính rate của Gauge này để biểu diễn số kết nối đang mở; giá trị âm xuất hiện khi kết nối được đóng.
+    resolve: "Hiển thị trực tiếp giá trị của Gauge `active_connections` (hoặc dùng `avg_over_time` / `max_over_time` để tổng hợp theo thời gian), và xóa bỏ hàm `rate()` khỏi biểu thức; chỉ dùng `deriv()` nếu thực sự muốn quan sát tốc độ tăng/giảm số kết nối trên giây."
+    knowledge: "Hàm `rate()` giả định đầu vào là Counter đơn điệu tăng nên xem mọi lần giá trị giảm (khi đóng kết nối trên Gauge) là một lần counter reset và trả về số liệu sai lệch hoàn toàn (hoặc giá trị âm nếu dùng phép trừ/độ dốc)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Hệ thống đo CPU cumulative seconds của container nhưng biểu đồ dùng giá trị nguyên thủy và hiển thị hàng nghìn giây; đội trực đọc thành mức CPU đang sử dụng tại thời điểm hiện tại.
+    resolve: "Áp dụng `rate(container_cpu_usage_seconds_total[5m])` để chuyển đổi tổng giây CPU tích lũy sang số core CPU đang tiêu thụ tại thời điểm quan sát (ví dụ `0.5` tương đương 50% của 1 core), và chia cho giới hạn CPU của container nếu muốn ra phần trăm sử dụng."
+    knowledge: "`container_cpu_usage_seconds_total` là Counter đếm tổng thời gian CPU đã dùng từ lúc container khởi chạy. Giá trị thô luôn tăng tới hàng nghìn giây theo uptime của container chứ không phản ánh tải CPU tức thời."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Nhóm tính trung bình p95 latency từ ba Prometheus instance độc lập; một vùng nhận gấp mười lần traffic vùng khác nên kết quả trung bình các quantile không đại diện cho người dùng toàn hệ thống.
+    resolve: "Tổng hợp các chuỗi `_bucket` của histogram từ cả ba vùng trước rồi mới tính `histogram_quantile(0.95, sum by (le) (rate(..._bucket[5m])))` trên tầng truy vấn toàn cục (như Thanos Query/Mimir) hoặc recording rule gộp trước; không lấy trung bình các giá trị p95 đã tính riêng ở từng vùng."
+    knowledge: "Phân vị là đại lượng phi tuyến không có trọng số lưu lượng nếu lấy trung bình (`avg(p95)`): một vùng có 1% traffic sẽ kéo lệch giá trị ngang hàng với vùng có 90% traffic."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Timer histogram có bucket le=0.1, 0.5 và 1.0, trong khi p99 thực tế có nhiều request trên 10 giây; kết quả histogram_quantile từ các bucket hiện tại không mô tả đầy đủ phần đuôi.
+    resolve: "Mở rộng tập ranh giới bucket `le` trong cấu hình instrumentation phía ứng dụng bao phủ toàn bộ khoảng đuôi thực tế (ví dụ thêm các mốc `2.5, 5.0, 10.0, 15.0, 30.0` giây hoặc chuyển sang Native Histograms) để `histogram_quantile` có độ phân giải chính xác cho P99."
+    knowledge: "Khi vượt quá ranh giới `le` lớn nhất (1.0s), mọi request chậm từ 1s đến 60s đều dồn vào bucket `+Inf`, làm `histogram_quantile` mất khả năng nội suy và bị chặn trần ở gần mốc 1.0s."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Biểu thức histogram_quantile được đặt lên tổng các bucket nhưng vô tình bỏ nhãn le trong phép group by; truy vấn lỗi hoặc trả kết quả không phù hợp với phân phối mong muốn.
+    resolve: "Sửa lại mệnh đề `by (...)` trong biểu thức tổng hợp sao cho luôn giữ lại nhãn `le` (ví dụ `histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m])))`)."
+    knowledge: "Nhãn `le` xác định ngưỡng trên của từng bucket tích lũy. Thiếu nhãn `le` trong đầu vào của `histogram_quantile()` khiến Prometheus không biết phân phối tần suất theo thời gian và trả lỗi/NaN."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Đội dùng rate cho metric histogram_bucket nhưng lấy trực tiếp count của le=0.5 làm số request chậm hơn 500 ms; bộ đếm bucket tích lũy chỉ phản ánh request không vượt ngưỡng này.
+    resolve: "Tính số request chậm hơn 500 ms bằng cách lấy tổng toàn bộ request trừ đi số request nằm trong bucket `le=\"0.5\"`: `sum(rate(http_request_duration_seconds_count[5m])) - sum(rate(http_request_duration_seconds_bucket{le=\"0.5\"}[5m]))` (hoặc dùng `le=\"+Inf\"` làm tổng)."
+    knowledge: "Histogram trong Prometheus mang tính *tích lũy* (cumulative): bucket `le=\"0.5\"` đếm mọi quan sát có giá trị $\\le 0.5$ giây, bao gồm cả các quan sát ở `le=\"0.1\"` và `0.25`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một dashboard tính quantile cho từng pod rồi cộng các giá trị để ra latency toàn service; biểu đồ nhận kết quả lớn hơn nhiều lần latency người dùng ghi nhận trong access log.
+    resolve: "Xóa phép tính quantile trên từng pod rồi cộng lại; thay vào đó thực hiện `sum by (le) (rate(..._bucket[5m]))` trên tất cả các pod trước, rồi gọi `histogram_quantile()` một lần duy nhất ở lớp ngoài cùng để tính phân vị chính xác của toàn dịch vụ."
+    knowledge: "Các phân vị không thể cộng hay lấy trung bình qua nhiều instance. Cộng các giá trị P95 của 10 pod sẽ cho kết quả xấp xỉ gấp 10 lần độ trễ thực tế."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Hệ thống phát hành bản mới hỗ trợ native histogram trong một số pod, nhưng một số truy vấn và rule cũ chỉ xử lý classic histogram; dashboard tổng hợp chỉ thể hiện traffic từ nhóm phiên bản cũ.
+    resolve: "Trong giai đoạn rolling update kết hợp cả classic và native histogram, cấu hình client SDK xuất song song cả hai định dạng nếu dùng truy vấn cũ, hoặc viết truy vấn tương thích tách riêng phiên bản rồi gộp trước khi cắt hoàn toàn toàn bộ fleet sang phiên bản hỗ trợ Native Histogram."
+    knowledge: "Truy vấn nhắm vào hậu tố `_bucket` và nhãn `le` chỉ khớp classic histogram; chuỗi Native Histogram giữ nguyên tên metric gốc không có `_bucket` nên các biểu thức cũ sẽ tự động bỏ qua các pod mới."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: API đặt hàng xuất counter theo status và method, nhưng PromQL tính tỷ lệ lỗi bằng phép chia hai vector vẫn giữ nhãn khác nhau; kết quả trống dù cả hai nhóm metrics đều tồn tại.
+    resolve: "Tổng hợp hai vế về cùng tập nhãn trước khi chia (`sum by (method) (rate(orders_total{status=~\"5..\"}[5m])) / sum by (method) (rate(orders_total[5m]))`) hoặc chỉ định rõ khóa ghép nối `on (method) group_left` nếu giữ thêm nhãn ở một vế."
+    knowledge: "Phép toán nhị phân `/` giữa hai instant vector yêu cầu bộ nhãn hai vế khớp 1-1. Tử số lọc theo `status=\"500\"` vẫn mang nhãn `status`, trong khi mẫu số sau `sum` không có `status` (hoặc có `status` khác) sẽ không tìm thấy cặp khớp nếu thiếu `sum by` đồng nhất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một query join request rate với thông tin deployment tạo lỗi many-to-many matching; hai exporter cùng phát metric thông tin phiên bản với nhãn service giống nhau và nhiều dòng cho mỗi service.
+    resolve: "Lọc vế metric thông tin xuống đúng một nguồn có thẩm quyền (ví dụ `{job=\"kube-state-metrics\"}`) hoặc tổng hợp để mỗi `service` chỉ có một dòng duy nhất (`count by (service, version) (...)`), sau đó nối với phép tính tốc độ bằng `on(service) group_left(version)` bảo đảm quan hệ many-to-one hợp lệ."
+    knowledge: "PromQL không cho phép phép nối many-to-many khi cả hai vế đều có nhiều series cho cùng khóa `service`, vì không xác định được cách ghép cặp kết quả."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Đội muốn hiển thị mức tải theo namespace nhưng sum loại bỏ luôn nhãn cluster; request từ hai cluster cùng tên namespace bị gộp thành một đường khiến sự cố vùng bị che khuất.
+    resolve: "Bổ sung nhãn `cluster` vào mệnh đề tổng hợp `sum by (cluster, namespace) (...)` trên cả dashboard và rule cảnh báo để giữ tách biệt tải của cùng một tên namespace ở hai cụm khác nhau."
+    knowledge: "Toán tử `sum by (...)` chỉ giữ lại đúng các nhãn được liệt kê; bỏ quên nhãn `cluster` sẽ gộp cộng dồn hai môi trường/vùng có trùng tên `namespace` (như `default`, `payments`) thành một đường duy nhất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Biểu thức topk(5) lấy pod có lưu lượng cao nhất tại từng bước thời gian; thành phần danh sách pod thay đổi giữa các thời điểm và người xem tưởng cùng một pod có đường traffic nhảy bất thường.
+    resolve: "Để giữ danh sách pod nhất quán trên biểu đồ chuỗi thời gian, lọc tập pod top-5 theo một cửa sổ ổn định trước khi vẽ (`metric and on (pod) topk(5, avg_over_time(metric[1h]))`), hoặc bỏ `topk` trong câu PromQL và dùng tính năng sắp xếp/giới hạn bảng chú thích của Grafana trên kết quả `sum by (pod)`."
+    knowledge: "Trong Range Query, `topk(5, ...)` được đánh giá độc lập tại *mỗi mốc thời gian* (step), nên tập các pod nằm trong top 5 có thể thay đổi liên tục qua từng phút gây ra các đường nét đứt/nhảy vọt khó đọc."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Một rule so sánh metric lỗi lớn hơn 0 nhưng lúc ứng dụng ngừng export metric, biểu thức trả vector rỗng thay vì giá trị 0; cảnh báo không kích hoạt dù dữ liệu giám sát đã mất.
+    resolve: "Tách biệt hai loại kiểm tra: giữ alert `error_rate > 0` cho trạng thái có lỗi nghiệp vụ, và bổ sung alert `absent(metric_name)` hoặc `up == 0` để phát hiện ngay khi ứng dụng ngừng xuất metric hoặc Prometheus mất scrape target."
+    knowledge: "Trong PromQL, mọi phép lọc so sánh áp dụng trên empty vector đều trả về empty vector thay vì số 0; do đó biểu thức so sánh ngưỡng không thể tự phát hiện sự biến mất của chính metric đầu vào."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Dashboard hiển thị up bằng 0 cho exporter lỗi kết nối, nhưng khi job scrape bị xóa khỏi cấu hình thì series up biến mất; đội trực dùng cùng một biểu thức để tìm cả hai tình huống và bỏ sót sự cố cấu hình.
+    resolve: "Kết hợp điều kiện kiểm tra target down (`up{job=\"...\"} == 0`) với kiểm tra vắng mặt cấu hình/target (`absent(up{job=\"...\"})` hoặc so sánh `count(up{job=\"...\"}) < expected`) để phát hiện cả lỗi kết nối target lẫn lỗi target bị xóa khỏi cấu hình scrape."
+    knowledge: "`up == 0` chỉ sinh ra khi target vẫn tồn tại trong danh sách scrape của Prometheus nhưng scrape thất bại. Nếu target bị xóa khỏi scrape config hoặc SD, chuỗi `up` lập tức bị đánh dấu stale và không còn tồn tại để bằng 0."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Prometheus vừa deploy target mới và không có lịch sử một giờ; quy tắc dùng rate trên cửa sổ dài cùng tham chiếu offset ngày trước không đủ dữ liệu để so với baseline.
+    resolve: "Bảo vệ các biểu thức so sánh lịch sử `offset` bằng cách đặt giá trị dự phòng cho target mới (`... or ...` kết hợp ngưỡng tĩnh cho dịch vụ mới) hoặc thêm điều kiện chỉ so sánh baseline khi dữ liệu quá khứ tồn tại (`and count_over_time(metric[1h] offset 1d) > 0`), và dùng `rate()` với cửa sổ phù hợp với tuổi dữ liệu thực tế."
+    knowledge: "Truy vấn với `offset 1d` trả về empty vector cho các target mới chưa có mẫu ở thời điểm 24 giờ trước, khiến các phép toán dựa hoàn toàn vào baseline quá khứ không đánh giá được dịch vụ mới deploy."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Một service đặt giá trị Counter lỗi tăng ngay khi retry bắt đầu còn Counter tổng request chỉ tăng ở ingress; dashboard chia attempts lỗi cho requests đầu vào nên tỷ lệ lỗi vượt 100%.
+    resolve: "Đo tử số và mẫu số từ cùng một tầng kiến trúc nhất quán: tính tỷ lệ lỗi người dùng bằng `5xx / total` ngay tại ingress, và tính tỷ lệ thất bại từng lượt gọi kỹ thuật bằng `failed_attempts / total_attempts` tại service backend; tuyệt đối không chia số lần thử lại nội bộ cho số request đầu vào ban đầu."
+    knowledge: "Khi một request đầu vào kích hoạt nhiều lần retry ở backend, số lượt thử (attempts) tự nhiên lớn hơn số request gốc. Chia hai đại lượng ở hai tầng khác nhau phá vỡ giới hạn chuẩn `0..100%` của tỷ lệ lỗi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Đội dùng phép so sánh bool trong PromQL nhưng điều kiện không khớp series nhãn mong muốn; giá trị 0 và series không tồn tại bị diễn giải giống nhau trong biểu đồ báo cáo.
+    resolve: "Loại bỏ `bool` nếu mục đích là giữ rỗng các chuỗi không thỏa điều kiện hoặc phân biệt không có dữ liệu với đạt ngưỡng `0`; nếu dùng `bool` để kiểm tra ngưỡng trên dashboard, kết hợp đối chiếu thêm `up` / `absent()` để nhận biết rõ `0` thực sự (có mẫu nhưng dưới ngưỡng) khác với không có series."
+    knowledge: "Toán tử có `bool` chuyển kết quả so sánh của các series *đang tồn tại* thành `1` (đúng) hoặc `0` (sai), nhưng vẫn trả về rỗng (không trả `0`) nếu series vốn không tồn tại hoặc matcher nhãn không khớp chuỗi nào."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: Một rule dùng avg_over_time trên Gauge queue_depth để phát hiện nghẽn kéo dài; queue thực tế đầy trong vài chục giây rồi rỗng, còn số trung bình năm phút không vượt ngưỡng.
+    resolve: "Thay `avg_over_time(queue_depth[5m])` bằng `max_over_time(queue_depth[5m])` hoặc `quantile_over_time(0.95, queue_depth[5m])` để bắt kịp các cơn bão nghẽn ngắn kéo dài vài chục giây (hoặc đặt ngưỡng trực tiếp trên `queue_depth` với `for: 1m` phù hợp)."
+    knowledge: "Hàm `avg_over_time` làm phẳng các xung nghẽn ngắn nằm xen kẽ khoảng thời gian rỗng, khiến một hàng đợi bão hòa hoàn toàn trong 30 giây của cửa sổ 5 phút có giá trị trung bình chỉ bằng 10% đỉnh."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Đội tìm nguyên nhân memory spike bằng max_over_time của metric memory usage nhưng chỉ truy vấn instant vector; giá trị hiện tại đã hạ nên sự cố trước đó không còn hiển thị.
+    resolve: "Thực hiện Range Query trên khung thời gian của sự cố (hoặc dùng `max_over_time(memory_usage[6h])` / bổ từ `@ <unix_timestamp>` tại thời điểm kết thúc sự cố) để truy xuất đúng đỉnh bộ nhớ lịch sử thay vì chỉ chạy Instant Query trên giá trị tức thời hiện tại đã hạ."
+    knowledge: "Instant Query không kèm range selector chỉ trả về giá trị mẫu gần nhất trong vòng `lookback-delta` (5 phút) trước thời điểm truy vấn, nên không thể nhìn thấy các spike đã kết thúc trước đó."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 24
+    situation: Một dashboard so sánh lưu lượng hiện tại với cùng giờ tuần trước bằng offset, nhưng khách hàng vừa thêm một vùng cloud và thay đổi quy mô; phần trăm tăng không phản ánh cùng tập workload.
+    resolve: "Phân đoạn biểu thức so sánh `offset` theo từng `region`/`cluster` cố định (`sum by (region) (rate(...)) / sum by (region) (rate(... offset 7d))`) hoặc chuẩn hóa theo lưu lượng trên mỗi replica (`rate(req) / count(up)`), thay vì so sánh tổng toàn cầu khi cấu trúc vùng đã mở rộng."
+    knowledge: "Phép so sánh `offset 7d` chỉ hợp lệ khi tập hợp thực thể và phạm vi địa lý giữa hai thời điểm tương đương nhau; bổ sung thêm một vùng cloud mới làm tăng tổng quy mô nền chứ không phải tăng đột biến tải bất thường trên vùng cũ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 4
+  groupName: Recording Rules, Alerting Rules và Tích hợp Alertmanager
+  cases:
+  - index: 0
+    situation: Một recording rule tính sum(rate(http_requests_total[5m])) rồi đặt tên như Counter thô; dashboard khác tiếp tục áp dụng rate lên kết quả đã là tốc độ, khiến đơn vị cuối không còn đúng.
+    resolve: "Đặt tên recording rule tuân thủ quy ước chuẩn `level:metric:operations` của Prometheus (ví dụ `job:http_requests:rate5m`) để chỉ rõ chuỗi đã qua phép tính `rate`, đồng thời sửa các dashboard chỉ đọc trực tiếp chuỗi recording rule này mà không bọc thêm `rate()` lần thứ hai."
+    knowledge: "Hàm `rate()` chỉ áp dụng cho Counter tích lũy. Áp `rate()` lên một chuỗi đã tính sẵn tốc độ (gauge tốc độ) sẽ tính đạo hàm bậc hai vô nghĩa và xử lý sai mỗi khi tốc độ giảm như một lần counter reset."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm thêm label_replace để gom tên service theo regex, nhưng một phần workload dùng tên mới không khớp biểu thức; dashboard chỉ đếm phiên bản cũ trong một đợt rolling deploy.
+    resolve: "Chuẩn hóa tên nhãn dịch vụ ngay từ tầng thu thập (`relabel_configs` ánh xạ nhãn Kubernetes chuẩn như `app.kubernetes.io/name`) thay cho regex `label_replace` dễ gãy trong biểu thức truy vấn; nếu dùng regex chuyển tiếp trong rolling deploy, mở rộng regex khớp cả tên cũ lẫn tên mới và kiểm chứng trước khi rollout."
+    knowledge: "`label_replace` phụ thuộc hoàn toàn vào mẫu chuỗi đầu vào. Khi tên workload thay đổi trong rolling update mà regex không cập nhật kịp, dữ liệu phiên bản mới vẫn tồn tại nhưng bị tách khỏi nhóm dashboard đang lọc."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Prometheus chạy quá nhiều truy vấn PromQL trên biểu đồ Grafana có step một giây và khoảng thời gian 30 ngày; query engine dùng CPU cao và trả lỗi vượt giới hạn samples.
+    resolve: "Không dùng `step` cố định 1 giây cho khung thời gian 30 ngày: cấu hình truy vấn Grafana sử dụng biến động `$__interval` / `$__rate_interval` với `Min step` phù hợp, và trỏ các biểu đồ dài ngày (7–30 ngày) vào dữ liệu đã tính sẵn qua `recording rules` (ví dụ chu kỳ 1m–5m) để giảm mạnh lượng mẫu phải quét."
+    knowledge: "Truy vấn 30 ngày với bước 1 giây yêu cầu đánh giá 2.592.000 bước thời gian cho mỗi series, dễ vượt giới hạn `--query.max-samples` (mặc định 50 triệu mẫu) và làm quá tải CPU query engine."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một PromQL subquery lồng nhiều khoảng thời gian làm lượng mẫu trung gian tăng hàng chục lần; khi nhiều người mở dashboard cùng lúc, thời gian phản hồi của API /api/v1/query_range kéo dài.
+    resolve: "Thay thế các PromQL subquery lồng nhau phức tạp bằng chuỗi `recording rules` đánh giá nền theo chu kỳ (tính sẵn bước bên trong rồi truy vấn đơn giản ở bước ngoài), hoặc tăng kích thước step phân giải trong subquery (ví dụ `[1h:5m]` thay vì mặc định theo evaluation interval) và bật query caching ở tầng frontend."
+    knowledge: "Subquery (`<expr>[<range>:<resolution>]`) buộc Prometheus đánh giá lại biểu thức con ở hàng trăm mốc thời gian bên trong cho mỗi step của range query ngoài, làm chi phí tính toán nhân lên theo cấp số nhân."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Nhóm bật recording rule cho một truy vấn phức tạp dùng trong 20 dashboard, nhưng rule group chạy mỗi 60 giây còn dashboard kỳ vọng cập nhật mỗi 10 giây; số liệu có vẻ đứng yên giữa các lần evaluate.
+    resolve: "Giảm `interval` của rule group tương ứng xuống ngang với độ phân giải kỳ vọng (ví dụ `15s`–`30s` khớp với `scrape_interval`), hoặc điều chỉnh tốc độ làm mới của dashboard Grafana lên >= `60s` phù hợp với chu kỳ cập nhật thực tế của recording rule."
+    knowledge: "Recording rule chỉ ghi một mẫu mới vào TSDB sau mỗi lần chạy `interval` của rule group. Làm mới dashboard mỗi 10 giây trên một chuỗi cập nhật mỗi 60 giây sẽ tạo ra các bậc thang phẳng kéo dài 6 chu kỳ hiển thị."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Đội cập nhật một file recording rules nhưng không thực hiện reload thành công; Prometheus vẫn chạy bộ rule cũ trong khi tệp trên đĩa đã chứa công thức mới.
+    resolve: "Gửi yêu cầu reload hợp lệ tới Prometheus (`POST /-/reload` với `--web.enable-lifecycle` hoặc tín hiệu `SIGHUP`), luôn kiểm tra trạng thái phản hồi HTTP và theo dõi metric `prometheus_config_last_reload_successful == 1` cùng timestamp reload thành công sau mỗi lần sửa file rule."
+    knowledge: "Prometheus chỉ nạp file rules khi khởi động hoặc khi nhận lệnh reload tường minh (và file phải hợp lệ cú pháp). Sửa tệp trên đĩa không tự động làm Prometheus áp dụng rule mới."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một nhóm đổi tên recording rule từ job:http_requests:rate5m thành service:http_requests:rate5m nhưng không sửa các dashboard tham chiếu tên cũ; panel Grafana trở thành No data sau phát hành.
+    resolve: "Thực hiện đổi tên recording rule theo quy trình chuyển tiếp hai bước: giữ tạm một recording rule alias xuất song song tên cũ `job:http_requests:rate5m` cùng tên mới `service:http_requests:rate5m`, cập nhật toàn bộ panel Grafana và alert sang tên mới, xác nhận không còn truy vấn vào tên cũ trước khi xóa rule cũ."
+    knowledge: "Xóa hoặc đổi tên một recording rule là thay đổi phá vỡ giao diện (breaking change) đối với mọi dashboard và alerting rule đang tham chiếu tên đó."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Recording rule tổng hợp tỷ lệ lỗi theo môi trường nhưng bỏ nhãn team; khi Alertmanager cần chuyển cảnh báo tới đúng nhóm trực, thông tin định tuyến không còn trong label của alert.
+    resolve: "Giữ lại nhãn định tuyến `team` (hoặc `service`) trong mệnh đề `by (env, service, team)` của recording rule, hoặc nối bổ sung nhãn `team` từ một metric thông tin sở hữu dịch vụ (`service_owner_info`) qua `on (service) group_left (team)` bên trong alerting rule trước khi đẩy sang Alertmanager."
+    knowledge: "Các nhãn bị lược bỏ ở bước tổng hợp của recording rule không thể tự khôi phục trong alerting rule trừ khi nối lại từ một nguồn metadata khác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: 'Một alert rule dùng biểu thức CPU > 80% với for: 10m; pod restart vào phút thứ chín làm trạng thái điều kiện bị gián đoạn, trong khi node tiếp tục quá tải nhưng cảnh báo chưa firing.'
+    resolve: "Chuyển mức độ tổng hợp của cảnh báo quá tải sang cấp thực thể ổn định hơn vòng đời pod (ví dụ cảnh báo CPU ở cấp `node` hoặc tỷ lệ sử dụng/throttling ở cấp `deployment`/`service` thay vì từng `pod`), kết hợp `avg_over_time` hoặc `keep_firing_for` để một lần pod restart ngắn không làm đứt quãng cảnh báo tình trạng nghẽn kéo dài."
+    knowledge: "Khi một pod restart và đổi tên mới, chuỗi thời gian cũ kết thúc và bộ đếm `for: 10m` trên series cũ bị hủy, còn series của pod mới phải đếm lại từ phút 0."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Đội đặt cảnh báo HTTP error rate > 5% mà không yêu cầu số request tối thiểu; một endpoint chỉ có hai request trong giờ đêm tạo cảnh báo nghiêm trọng sau một lỗi duy nhất.
+    resolve: "Bổ sung điều kiện lưu lượng tối thiểu bằng toán tử `and` (ví dụ `and sum by (service) (increase(http_requests_total[15m])) >= 50`) hoặc chuyển sang cảnh báo burn-rate đa cửa sổ (multi-window burn-rate), giúp các lỗi đơn lẻ vào giờ ít traffic không kích hoạt pager khẩn cấp."
+    knowledge: "Tỷ lệ lỗi tính trên mẫu cực nhỏ ($N=2$) có phương sai rất lớn (1 lỗi = 50% error rate), không tương xứng với mức độ nghiêm trọng cần đánh thức đội trực."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một endpoint phục vụ hàng nghìn request mỗi giây nhưng cảnh báo chỉ kiểm tra số lỗi tuyệt đối; trong đợt lưu lượng tăng gấp mười, số 5xx tăng dù tỷ lệ lỗi thực không thay đổi.
+    resolve: "Thay ngưỡng đếm số lỗi 5xx tuyệt đối bằng tỷ lệ lỗi chuẩn hóa theo tổng request (`sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m])) > 0.01`) hoặc cảnh báo tốc độ tiêu thụ error budget (burn-rate), phản ánh đúng trải nghiệm người dùng khi traffic biến động mạnh."
+    knowledge: "Số lỗi tuyệt đối tăng tỷ lệ thuận với lưu lượng truy cập ngay cả khi chất lượng xử lý của hệ thống hoàn toàn không thay đổi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một metric bị mất do exporter down khiến biểu thức so sánh error_rate không còn vector; alert kết luận hệ thống tốt mặc dù không có dữ liệu để kiểm tra SLO.
+    resolve: "Bổ sung song song cảnh báo phát hiện mất target/dữ liệu (`up == 0` và `absent(up{job=\"...\"})`) cùng kiểm tra chủ động từ Blackbox exporter để không bao giờ coi trạng thái mất telemetry là dịch vụ khỏe."
+    knowledge: "Biểu thức so sánh ngưỡng trong PromQL trả về empty vector khi metric nguồn biến mất; Alertmanager không firing trên empty vector, nên sự cố mất exporter tạo ra khoảng mù hoàn toàn nếu thiếu cảnh báo `up`/`absent`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Đội tạo alert cho mọi container có CPU > 90% mà không lọc pod job batch; trong giờ sao lưu, hàng trăm cảnh báo kích hoạt dù người dùng API không bị ảnh hưởng.
+    resolve: "Lọc loại trừ các workload batch/backup khỏi cảnh báo CPU tương tác dựa trên nhãn workload/namespace (`namespace!=\"batch\"`, `pod!~\".*backup.*\"`), và ưu tiên dùng cảnh báo dựa trên triệu chứng ảnh hưởng người dùng (API latency/error SLO hoặc CPU throttling tác động dịch vụ) thay cho ngưỡng CPU đơn thuần."
+    knowledge: "Tác vụ batch xử lý nền được thiết kế để tận dụng tối đa CPU nhàn rỗi; cảnh báo CPU 90% trên batch pod không phản ánh sự cố người dùng và gây mệt mỏi cảnh báo (alert fatigue)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một alert dùng rate của Counter với khoảng nhìn ngắn hơn chu kỳ scrape; chuỗi thiếu đủ mẫu trong một số thời điểm và alert dao động Firing/Resolved mỗi vài phút.
+    resolve: "Mở rộng cửa sổ của `rate()` lên tối thiểu 4 lần `scrape_interval` (ví dụ `[4m]` cho scrape 60s), kết hợp `for` (ví dụ `2m–5m`) và `keep_firing_for` phù hợp để loại bỏ khoảng trống mẫu và hiện tượng dao động Firing/Resolved liên tục."
+    knowledge: "Cửa sổ `rate()` quá ngắn so với chu kỳ scrape làm số mẫu trong cửa sổ dao động giữa 0, 1 và 2 mẫu, gây mất ổn định liên tục cho các alert rule dựa trên biểu thức đó."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một alert rule kiểm tra dung lượng đĩa khi còn dưới 10%, nhưng ổ đĩa TSDB được dùng thêm WAL và dữ liệu cũ chưa compact; chỉ số free space thay đổi nhanh hơn khả năng phản ứng của nhóm trực.
+    resolve: "Kết hợp ngưỡng tĩnh sớm hơn (warning ở 20–25% trống) với cảnh báo dự báo xu hướng cạn đĩa dùng `predict_linear(node_filesystem_avail_bytes[6h], 24 * 3600) < 0` để có đủ thời gian mở rộng ổ đĩa hoặc kích hoạt compaction/ILM trước khi WAL và block TSDB lấp đầy phần trống còn lại."
+    knowledge: "Dung lượng trống trên đĩa TSDB biến động không tuyến tính trong các đợt WAL checkpoint và compaction (compaction cần tạm thời không gian trống để tạo block gộp mới trước khi xóa block cũ)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Nhóm thêm alert latency p99 > 1 giây mà không phân biệt loại endpoint; job export hợp lệ chạy vài phút khiến cảnh báo ứng dụng thông thường liên tục nổ.
+    resolve: "Tách riêng các endpoint nặng/export chạy lâu ra khỏi cảnh báo latency tương tác (`uri!=\"/api/export\"`) và đặt hai ngưỡng SLO/alert riêng biệt cho nhóm API tương tác nhanh với nhóm tác vụ xuất dữ liệu dài."
+    knowledge: "Một endpoint xuất báo cáo chạy nhiều giây là hành vi hợp lệ theo thiết kế. Gộp chung vào cảnh báo `p99 > 1s` toàn dịch vụ tạo ra cảnh báo giả liên tục và che mờ hiệu năng thực của API tương tác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một SLO có error budget 0,1% cho 30 ngày, nhưng alert chỉ theo mức lỗi trong một phút; các sự cố ngắn bị đánh thức liên tục trong khi giai đoạn lỗi kéo dài chậm lại không có cảnh báo phù hợp.
+    resolve: "Áp dụng mô hình cảnh báo Error Budget Burn-Rate thay cho ngưỡng tĩnh 1 phút: tính tốc độ đốt ngân sách so với mục tiêu 99,9% ($0,1\\%$ lỗi cho phép trong 30 ngày), cấu hình mức fast-burn (`14,4x` trong `1h` và `5m`) để gọi pager khẩn cấp khi sự cố nghiêm trọng và slow-burn (`3x`–`6x` trong `6h`/`3d`) để tạo ticket xử lý."
+    knowledge: "Cảnh báo burn-rate liên kết trực tiếp cường độ lỗi hiện tại với tốc độ cạn kiệt ngân sách 30 ngày, giải quyết cả việc đánh thức quá nhạy cho lỗi nhỏ lẫn bỏ sót lỗi rỉ rả kéo dài."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Đội triển khai multi-window burn-rate alerts cho SLO nhưng cửa sổ ngắn và dài được cấu hình cùng độ dài; hệ thống mất khả năng phân biệt sự cố đột biến với suy giảm chậm.
+    resolve: "Đặt độ dài cửa sổ ngắn bằng khoảng 1/12 cửa sổ dài theo chuẩn SRE (ví dụ cặp `5m` & `1h`, cặp `30m` & `6h`, cặp `2h` & `1d`) kết hợp toán tử `and`; nhờ đó cửa sổ dài xác nhận sự cố thực sự đốt ngân sách đáng kể còn cửa sổ ngắn giúp alert tắt nhanh ngay khi sự cố vừa khắc phục xong."
+    knowledge: "Nếu cửa sổ ngắn và dài bằng nhau, cơ chế multi-window mất hoàn toàn tác dụng kép: vừa không rút ngắn được thời gian giữ trạng thái firing sau hồi phục vừa không lọc được nhiễu khác khung thời gian."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Alertmanager nhận cảnh báo của nhiều pod trong một incident nhưng group_by gồm cả pod name và instance; on-call nhận hàng trăm thông báo thay vì một nhóm sự cố cùng service.
+    resolve: "Cấu hình lại `group_by` trong `route` của Alertmanager chỉ giữ các nhãn cấp dịch vụ/sự cố (`['alertname', 'cluster', 'env', 'service']`) và loại bỏ `pod` và `instance` khỏi `group_by`, kèm `group_wait: 30s` để gom toàn bộ pod lỗi trong cùng sự cố thành một thông báo duy nhất."
+    knowledge: "Nhãn liệt kê trong `group_by` xác định độ chi tiết tách nhóm của Alertmanager. Đưa nhãn cấp thực thể (`pod`, `instance`) vào `group_by` phá vỡ mục đích gom nhóm sự cố."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Hệ thống có hai vùng cloud nhưng Alertmanager grouping bỏ region; cảnh báo từ vùng A và vùng B được gộp vào một thông báo khiến nhân viên trực không biết cần xử lý ở đâu.
+    resolve: "Thêm nhãn `region` vào danh sách `group_by` của Alertmanager (`['alertname', 'region', 'service', 'env']`) hoặc đảm bảo thông báo nhóm liệt kê nổi bật từng `region` bị ảnh hưởng và đặt `group_interval` phù hợp để thông báo tách biệt rõ phạm vi vùng cloud khi điều tra."
+    knowledge: "Gom nhóm quá thô bỏ qua chiều không gian `region` sẽ trộn lẫn các sự cố ở hai khu vực hạ tầng độc lập vào một thông báo duy nhất, làm chậm bước định vị xử lý."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Một alert giảm mức độ nghiêm trọng sau khi ứng dụng tự hồi phục nhưng Alertmanager gửi lại thông báo liên tục vì repeat_interval và group_interval được chỉnh không phù hợp với chu kỳ trực.
+    resolve: "Điều chỉnh `group_interval` (ví dụ `5m`) và `repeat_interval` (ví dụ `4h`–`12h` thay vì vài phút) trong Alertmanager phù hợp chu kỳ trực, kết hợp tăng `keep_firing_for` trong alerting rule Prometheus và tắt `send_resolved: true` đối với các kênh hay bị dao động trạng thái."
+    knowledge: "`repeat_interval` quá ngắn gửi nhắc lại liên tục ngay cả khi sự cố đã được biết, còn `send_resolved` trên alert dễ flapping liên tục gửi thông báo đã hết rồi lại phát lại."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Nhóm cấu hình inhibition để chặn cảnh báo ở service khi cluster down, nhưng nhãn cluster không khớp giữa hai rule; on-call vẫn nhận hàng trăm alert hậu quả từ một sự cố hạ tầng.
+    resolve: "Kiểm tra lại tập nhãn trên cả alert nguồn (cluster down) và alert đích (service alerts) bảo đảm nhãn `cluster` có cùng tên khóa và giá trị chính xác (bổ sung qua `external_labels` hoặc `by (cluster, ...)`), sau đó kiểm chứng quy tắc `inhibit_rules` (`equal: ['cluster']`) bằng dữ liệu test thực tế."
+    knowledge: "Quy tắc `inhibit_rules` của Alertmanager chỉ có hiệu lực ức chế khi mọi nhãn khai báo trong `equal:` tồn tại trên cả alert nguồn và alert đích với giá trị giống hệt nhau."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: Một silence được tạo để bảo trì cluster staging nhưng matcher chỉ theo nhãn job và không lọc environment; một cảnh báo production có cùng job cũng bị im lặng trong giờ sự cố.
+    resolve: "Luôn bao gồm đầy đủ nhãn phân tách môi trường (`env=\"staging\"`, `cluster=\"staging-01\"`) trong matcher khi tạo silence trên Alertmanager, không bao giờ chỉ dùng mỗi nhãn `job`, và cấu hình bắt buộc nhãn `env` trên mọi alert sinh ra từ Prometheus."
+    knowledge: "Silence khớp mọi alert thỏa mãn toàn bộ matcher đã nhập; nếu thiếu nhãn `env`, silence vô tình tắt luôn các cảnh báo production chia sẻ cùng tên `job`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Alertmanager có route tới nhóm database dựa trên label team=db, nhưng recording rule và alert rule dùng owner=database; cảnh báo lock wait cao được gửi tới receiver mặc định thay vì nhóm phụ trách.
+    resolve: "Thống nhất quy ước nhãn định tuyến giữa repo rule và `alertmanager.yml` (sửa label trên alerting rule thành `team: db` hoặc cập nhật route matcher khớp đúng hợp đồng chuẩn `team`), và đưa lệnh `amtool config routes test` vào CI để xác nhận mọi alert database đều đi đúng receiver."
+    knowledge: "Alertmanager định tuyến hoàn toàn theo so khớp nhãn chính xác. Bất kỳ sự lệch tên khóa (`owner` vs `team`) hoặc giá trị (`database` vs `db`) nào cũng đẩy cảnh báo về receiver mặc định."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 24
+    situation: Một alert gửi thông báo thiếu mô tả service, cluster và link dashboard; người nhận biết có lỗi 5xx nhưng phải tìm nhiều nguồn để xác định nơi phát sinh và xem chứng cứ.
+    resolve: "Bổ sung đầy đủ các trường `annotations` chuẩn cho alerting rule gồm `summary`, `description` (chứa `{{ $labels.service }}`, `{{ $labels.cluster }}`, giá trị `{{ $value }}`), `dashboard_url` có truyền sẵn biến truy vấn theo ngữ cảnh, và `runbook_url` để người trực có đủ thông tin hành động ngay trong một tin nhắn."
+    knowledge: "Thông báo thiếu ngữ cảnh vị trí và liên kết bằng chứng buộc đội trực mất thời gian tìm kiếm thủ công qua nhiều công cụ trước khi bắt đầu xử lý sự cố."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 25
+    situation: Đội kiểm thử alert bằng cách cố tình tạo CPU spike rồi xóa dữ liệu test, nhưng sau deploy không có kế hoạch xác minh đường truyền từ Prometheus đến Alertmanager và kênh trực cuối cùng.
+    resolve: "Thiết lập quy trình xác minh đầu-cuối liên tục sau deploy: giữ cảnh báo `Watchdog` chạy xuyên suốt từ Prometheus qua Alertmanager tới hệ thống nhận kiểm tra (như DeadMan's Switch/Healthchecks), và chạy `amtool check-config` + `amtool config routes test` trong CI mỗi khi thay đổi định tuyến."
+    knowledge: "Thử nghiệm kích hoạt spike cục bộ chỉ kiểm tra được biểu thức PromQL tại một thời điểm, không bảo đảm đường truyền thông báo Alertmanager -> receiver vẫn thông suốt sau các đợt thay đổi cấu hình sau này."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 26
+    situation: Một trong hai Alertmanager instance mất kết nối đến hệ thống gửi thông báo; Prometheus vẫn hiển thị alert Firing nhưng kênh chat không nhận được thông báo trong thời gian trực.
+    resolve: "Đặt cảnh báo giám sát trên chỉ số gửi thất bại của từng Alertmanager instance (`rate(alertmanager_notifications_failed_total[5m]) > 0`) và trạng thái cụm peer (`alertmanager_cluster_members`), kiểm tra firewall/proxy trên instance bị mất kết nối ra kênh chat và đảm bảo kết nối outbound đồng nhất trên cả hai HA peer."
+    knowledge: "Trong cụm Alertmanager HA, các instance luân phiên hoặc chọn peer phụ trách gửi thông báo; nếu một instance bị đứt kết nối outbound tới Slack/webhook mà không có giám sát delivery, các cảnh báo do instance đó phụ trách gửi sẽ rơi mất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 27
+    situation: Prometheus reload cấu hình scrape mới nhưng cú pháp một alert rule YAML không hợp lệ khiến reload thất bại; các file scrape trên đĩa không trùng với trạng thái đang chạy và target mới không xuất hiện.
+    resolve: "Chạy lệnh `promtool check config prometheus.yml` (kiểm tra đồng thời cả cấu hình scrape lẫn toàn bộ các file rule tham chiếu) trong bước CI trước khi đẩy cấu hình mới lên máy chủ, và đặt cảnh báo trực tiếp trên `prometheus_config_last_reload_successful == 0` để phát hiện ngay reload thất bại."
+    knowledge: "Prometheus thực hiện nạp cấu hình nguyên tử (atomic reload): nếu bất kỳ rule file nào bị lỗi cú pháp YAML hoặc PromQL, toàn bộ quá trình reload bị hủy bỏ và Prometheus tiếp tục chạy với cấu hình cũ (bao gồm cả danh sách scrape targets cũ)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 5
+  groupName: Quản lý Cardinality, Chuẩn hóa Nhãn và Tích hợp Grafana
+  cases:
+  - index: 0
+    situation: Trong một đợt scale out, cardinality tăng đột ngột vì exporter thêm label user_id cho request; số series active và memory usage của Prometheus tăng dù tổng request mỗi giây gần như không thay đổi.
+    resolve: "Loại bỏ ngay nhãn `user_id` khỏi exporter ứng dụng (đưa theo dõi theo người dùng về hệ thống log/tracing), và trong lúc chờ phát hành bản sửa lỗi, dùng `metric_relabel_configs` để drop các metric chứa `user_id` hoặc áp đặt `sample_limit` bảo vệ bộ nhớ TSDB của Prometheus."
+    knowledge: "Cardinality của Prometheus phụ thuộc vào số lượng tổ hợp nhãn duy nhất chứ không phụ thuộc vào RPS. Thêm nhãn định danh không giới hạn như `user_id` làm `head_series` và bộ nhớ RAM TSDB phình to tỷ lệ thuận với tổng số người dùng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm gắn URL thực tế như /customers/18283/orders/917 vào label path; sau một ngày số series tăng theo số đơn hàng và TSDB tốn nhiều RAM hơn số workload đang chạy.
+    resolve: "Cấu hình framework hoặc exporter tham số hóa URL thành route template (ví dụ `/customers/{id}/orders/{orderId}`) trước khi xuất metric, gộp các đường dẫn 404/lạ về `UNKNOWN`, và bổ sung `metric_relabel_configs` chuẩn hóa hoặc từ chối các chuỗi `path` chứa ID số chưa tham số hóa."
+    knowledge: "Đưa URI thô chứa ID đơn hàng/khách hàng vào nhãn biến mỗi giao dịch thành một chuỗi thời gian riêng tồn tại trong suốt chu kỳ retention của TSDB."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Exporter có label exception chứa error message với mã giao dịch khác nhau; mỗi sự cố tạo thêm series mới và số chuỗi cũ tiếp tục lưu trong TSDB tới khi hết retention.
+    resolve: "Sửa exporter chỉ đưa tên lớp ngoại lệ hữu hạn (`NullPointerException`, `TimeoutException`) hoặc mã nhóm lỗi chuẩn hóa vào nhãn `exception`, tuyệt đối không nhúng thông điệp lỗi chứa mã giao dịch hay chi tiết động vào nhãn metric; lưu chuỗi message đầy đủ vào log hoặc span error attribute."
+    knowledge: "Mỗi giá trị nhãn `exception` mới tạo ra một series mới chiếm giữ chỉ mục (inverted index) và block TSDB cho tới hết `retention` ngay cả khi lỗi đó chỉ xảy ra một lần duy nhất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Đội bật histogram latency với 40 bucket cho mỗi tổ hợp method, route, status, tenant và pod; số time series tăng theo tích số nhãn khiến scrape và lưu trữ chậm hơn dự đoán.
+    resolve: "Chỉ bật histogram cho các chiều quan trọng cần tính phân vị dịch vụ (loại bỏ `tenant` và `pod` khỏi bucket histogram hoặc bỏ bớt bucket chỉ giữ 4–6 mốc SLO cốt lõi), hoặc chuyển sang Native Histograms (chỉ lưu các bucket thực sự có dữ liệu) để kiểm soát tích số series."
+    knowledge: "Classic histogram nhân tổng số series lên bằng số lượng bucket (`40 × method × route × status × tenant × pod`). Mức tăng theo cấp số nhân từ tích Đề-các làm chậm quá trình scrape, ghi WAL và truy vấn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Nhóm loại label tenant ở metrics bằng metric_relabel_config để giảm cardinality, nhưng nhiều series khác nhau chỉ phân biệt bởi tenant trở nên trùng nhau trong cùng một lượt scrape.
+    resolve: "Không dùng `metric_relabel_configs` `labeldrop` để xóa nhãn `tenant` khi exporter vẫn xuất nhiều dòng phân biệt theo `tenant` trong cùng payload scrape; thay vào đó tắt phân tách `tenant` ngay trong exporter/SDK (tổng hợp tại nguồn trước khi xuất) hoặc giữ nhãn lúc scrape rồi tổng hợp bỏ `tenant` bằng `recording rule`."
+    knowledge: "`metric_relabel_configs` hoạt động từng dòng độc lập sau khi scrape: xóa nhãn phân biệt khiến nhiều dòng khác giá trị trở thành trùng khóa `(metric_name, labels)`, dẫn đến lỗi `duplicate sample` và mất dữ liệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Exporter sử dụng customer_email làm label trên request counter; ngoài việc phình cardinality, endpoint metrics còn công bố dữ liệu định danh cho người có quyền đọc nội bộ.
+    resolve: "Gỡ bỏ ngay `customer_email` khỏi nhãn metric trong mã nguồn exporter, dùng `metric_relabel_configs` `action: labeldrop` trên `customer_email` (hoặc drop metric tương ứng nếu va chạm) để ngăn lọt dữ liệu mới ngay lập tức, và rà soát dọn dữ liệu lịch sử nhạy cảm qua TSDB delete API (`admin-api`) nếu quy định tuân thủ bắt buộc."
+    knowledge: "Đưa PII (email, SĐT) vào nhãn Prometheus vi phạm nguyên tắc bảo mật dữ liệu tối thiểu vì kho metrics thường được chia sẻ rộng rãi trên dashboard nội bộ và không hỗ trợ phân quyền chi tiết cấp nhãn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Trong một số cluster, label service=checkout còn cluster khác dùng app=checkout; truy vấn tổng theo service không hiển thị đủ traffic dù tất cả target đang UP.
+    resolve: "Chuẩn hóa tên nhãn dịch vụ thống nhất về một khóa chuẩn (ví dụ `service`) qua `relabel_configs` tại tầng Prometheus (ánh xạ từ `__meta_kubernetes_pod_label_app` và `__meta_kubernetes_pod_label_service` cùng về nhãn `service`), kết hợp kiểm tra schema nhãn chuẩn hóa trong pipeline triển khai đa cụm."
+    knowledge: "Khi hai cụm dùng hai tên nhãn khác nhau (`service` vs `app`) cho cùng khái niệm logic, truy vấn `{service=\"checkout\"}` sẽ bỏ sót toàn bộ lưu lượng của cụm dùng nhãn `app`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Ứng dụng được deploy qua nhiều region nhưng target labels không có region; sau sự cố mạng ở một vùng, dashboard chỉ thấy tổng p99 tăng mà không biết nơi phát sinh.
+    resolve: "Gắn nhãn `region` cố định cho tất cả dữ liệu thu thập từ mỗi cụm thông qua `external_labels` trên Prometheus của từng vùng (khi gửi tập trung qua remote-write/federation) hoặc qua `relabel_configs` đọc nhãn node Kubernetes (`__meta_kubernetes_node_label_topology_kubernetes_io_region`), rồi đưa `region` vào `by (region, ...)` trên dashboard P99."
+    knowledge: "Thiếu nhãn phân vùng địa lý (`region`/`zone`) làm tổng hợp toàn cầu che khuất hoàn toàn các sự cố mạng cục bộ tại một vùng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một team sửa nhãn environment từ prod sang production trong giai đoạn rolling deploy; dashboard Grafana chỉ lọc prod nên lượng request hiển thị giảm một nửa dù traffic thực không đổi.
+    resolve: "Thực hiện đổi giá trị nhãn theo giai đoạn chuyển tiếp: trong suốt rolling deploy, cập nhật bộ lọc dashboard Grafana chấp nhận cả hai giá trị (`environment=~\"prod|production\"`) hoặc chuẩn hóa tạm qua `relabel_configs`/`recording rule` về một giá trị chuẩn, và chỉ bỏ giá trị cũ sau khi 100% workload đã nâng cấp xong."
+    knowledge: "Thay đổi giá trị của một nhãn định danh môi trường trong lúc hai phiên bản chạy song song sẽ chia đôi lưu lượng thật thành hai tập series rời rạc trên các dashboard lọc cứng giá trị cũ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Prometheus giữ series cũ có label pod name sau khi pod bị xóa; truy vấn không giới hạn thời gian cho thấy hàng trăm pod đã chết và nhân viên trực nhầm chúng với target đang chạy.
+    resolve: "Giới hạn phạm vi thời gian khi truy vấn danh sách `pod` đang chạy trên Grafana (ví dụ truy vấn biến dashboard `label_values(up{job=\"...\"}[$__range], pod)` hoặc lọc theo `up{...} == 1` tại thời điểm hiện tại), thay vì truy vấn `label_values(metric, pod)` không ràng buộc thời gian vốn quét qua mọi pod lịch sử còn nằm trong retention."
+    knowledge: "TSDB giữ toàn bộ series lịch sử của các pod đã xóa cho tới khi hết hạn `retention`. Truy vấn danh sách giá trị nhãn không giới hạn khoảng thời gian hiện hành sẽ trả về cả hàng trăm pod đã chết từ nhiều ngày trước."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một exporter đặt metric name ở định dạng khác sau lần nâng cấp thư viện, nhưng recording rules và panel Grafana vẫn tham chiếu tên cũ; hệ thống báo không có dữ liệu dù endpoint trả metrics.
+    resolve: "Kiểm tra changelog thay đổi tên metric trước khi nâng cấp thư viện exporter; áp dụng chuyển tiếp mượt bằng cách cập nhật đồng bộ recording rules và panel Grafana sang tên mới (hoặc tạm thời dùng `metric_relabel_configs` / recording rule alias ánh xạ tên mới về tên cũ cho các panel chưa kịp sửa)."
+    knowledge: "Nâng cấp client SDK hoặc exporter thường đi kèm đổi tên metric theo chuẩn OpenMetrics/SemConv mới, làm đứt toàn bộ chuỗi truy vấn và cảnh báo phụ thuộc tên cũ nếu không có bước ánh xạ chuyển tiếp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Hai exporter có tên metric chuẩn hóa về cùng tên Prometheus nhưng ý nghĩa và đơn vị khác nhau; kết quả tổng hợp qua job gộp byte với số bản ghi và tạo số liệu vô nghĩa.
+    resolve: "Tách riêng hai metric bằng tên tuân thủ quy ước đơn vị chuẩn của Prometheus (ví dụ `..._bytes_total` cho dung lượng byte và `..._records_total` cho số bản ghi) tại exporter hoặc qua `metric_relabel_configs` trước khi lưu, và luôn lọc rõ theo `job` tương ứng khi tổng hợp."
+    knowledge: "Prometheus không lưu metadata đơn vị bắt buộc để tự ngăn cộng gộp hai chuỗi cùng tên khác đơn vị; cộng trực tiếp bytes và số bản ghi tạo ra kết quả phi lý."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Dashboard Grafana dùng biến namespace lọc bằng regex quá rộng; khi khách chọn prod, panel vẫn kéo dữ liệu từ prod-test do biểu thức khớp một phần tên.
+    resolve: "Đổi toán tử lọc trong câu truy vấn Grafana từ so khớp regex (`namespace=~\"$namespace\"`) sang so khớp chính xác (`namespace=\"$namespace\"`) nếu chọn đơn trị, hoặc neo chặt đầu-cuối biểu thức regex khi dùng multi-value (`namespace=~\"^(${namespace:regex})$\"`) để `prod` không bao giờ khớp nhầm `prod-test`."
+    knowledge: "Trong PromQL, phép so khớp regex luôn neo toàn chuỗi ngầm định (`^(?:...)$`), nhưng nếu biến Grafana nối chuỗi sai hoặc dùng pattern chứa `.*` mở rộng (ví dụ `$namespace.*`), nó sẽ khớp cả các namespace có cùng tiền tố."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Grafana dùng đơn vị seconds cho timer được đổi sang milliseconds ở một custom exporter; đường latency tăng gấp một nghìn lần sau nâng cấp dù thời gian người dùng không đổi.
+    resolve: "Sửa custom exporter xuất lại đơn vị chuẩn **giây** (kèm hậu tố `_seconds`) theo quy ước Prometheus, hoặc nếu chưa sửa kịp exporter thì chia cho 1000 ngay trong biểu thức truy vấn/recording rule cho phiên bản mới và thiết lập lại cấu hình đơn vị trục Y trên Grafana đồng bộ với dữ liệu nguồn."
+    knowledge: "Prometheus quy ước thống nhất dùng đơn vị cơ sở SI (`seconds`, `bytes`) cho mọi metric thời gian và dung lượng. Đổi ngầm đơn vị từ giây sang mili-giây mà giữ nguyên tên metric và dashboard sẽ phóng đại độ trễ hiển thị gấp 1000 lần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Hai dashboard Grafana cùng hiển thị error rate nhưng một dashboard tính retries tại sidecar, dashboard còn lại đếm HTTP requests tại ingress; khi dịch vụ chậm, hai tỷ lệ khác nhau rất lớn.
+    resolve: "Thống nhất một định nghĩa error rate chuẩn cho toàn tổ chức qua shared recording rules, ghi chú rõ ràng trên tiêu đề từng dashboard tầng đo lường nào đang được hiển thị (`Ingress Error Rate` vs `Sidecar Attempt Failure Rate`), và dùng số liệu tại Ingress/Gateway cho SLO trải nghiệm người dùng."
+    knowledge: "Khi backend chậm và kích hoạt retry tại sidecar, số lần thử thất bại ở tầng sidecar tăng vọt trong khi người dùng cuối qua ingress có thể vẫn nhận thành công sau lần thử lại, dẫn tới hai con số error rate khác biệt hoàn toàn về ngữ nghĩa."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một panel Grafana chọn step một phút và hàm rate với cửa sổ 30 giây cho metrics scrape mỗi 30 giây; biểu đồ xuất hiện lỗ hổng ở nhiều điểm dù Prometheus vẫn thu dữ liệu.
+    resolve: "Thay cửa sổ cố định `[30s]` bằng biến tích hợp `$__rate_interval` của Grafana (`rate(metric[$__rate_interval])`) và cấu hình chính xác trường `Scrape interval` (`30s`) trong cài đặt Datasource Prometheus trên Grafana để đảm bảo cửa sổ tính `rate` luôn lớn hơn ít nhất 4 lần `scrape_interval` và >= `step`."
+    knowledge: "Với `scrape_interval` 30s và cửa sổ `rate(...[30s])`, bất kỳ sai lệch thời gian nhỏ nào cũng khiến cửa sổ chỉ chứa 1 mẫu (không đủ 2 mẫu tối thiểu cho `rate`), gây lỗ hổng dữ liệu liên tục trên biểu đồ; `$__rate_interval` tự động giải quyết lỗi này."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một dashboard sử dụng max điểm lấy mẫu tự động thay đổi theo độ rộng màn hình; khi xem từ laptop và màn hình lớn, đỉnh latency hiển thị khác nhau và nhóm chưa hiểu ảnh hưởng của bước lấy mẫu.
+    resolve: "Hiểu rằng `step` lớn trên màn hình nhỏ làm mịn bớt các đỉnh nhọn khi đánh giá instant/rate tại các mốc rời rạc; để bảo toàn đỉnh nhọn bất kể độ rộng màn hình, bọc biểu thức bằng `max_over_time(...[$__interval])` (hoặc dùng `recording rule` bước nhỏ kết hợp `max_over_time`), và thiết lập `Min step` hợp lý trong tùy chọn truy vấn của panel Grafana."
+    knowledge: "Grafana tự động tính `step = time_range / maxDataPoints` dựa trên độ rộng pixel của màn hình. Khi màn hình nhỏ hơn, `step` lớn hơn lấy mẫu thưa hơn qua chuỗi thời gian nên có thể bỏ lọt các đỉnh hẹp giữa hai bước `step`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Grafana đang kết nối tới Prometheus cluster A để phân tích sự cố cluster B; bộ lọc dashboard có nhãn cluster=B nhưng dữ liệu region không đầy đủ khiến người trực nhầm là workload không phát sinh traffic.
+    resolve: "Trỏ panel hoặc biến `$datasource` của Grafana tới đúng Prometheus instance của Cluster B (hoặc cấu hình lớp truy vấn hợp nhất đa cụm như Thanos Query / Mimir làm datasource chung cho Grafana) thay vì lọc nhãn `cluster=\"B\"` trên Prometheus cục bộ của Cluster A."
+    knowledge: "Mỗi Prometheus server độc lập chỉ lưu dữ liệu từ các target mà chính nó scrape (trừ khi có federation hoặc remote storage tập trung). Bộ lọc nhãn `cluster=\"B\"` không thể lấy được dữ liệu vốn không tồn tại trong TSDB của Cluster A."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một panel diễn giải chuỗi up=1 là ứng dụng xử lý thành công; phía backend liên tục trả HTTP 500 nhưng exporter vẫn cho scrape thành công nên trạng thái trên dashboard luôn xanh.
+    resolve: "Tách biệt rõ panel hạ tầng scrape (`up == 1`) với panel chất lượng ứng dụng: dùng tỷ lệ lỗi HTTP từ metrics ứng dụng/ingress (`sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m]))`) kết hợp Blackbox exporter kiểm tra mã phản hồi HTTP 200 để đánh giá chính xác khả năng phục vụ thực tế."
+    knowledge: "Metric `up == 1` chỉ xác nhận Prometheus đã lấy được phản hồi HTTP 200 từ endpoint `/metrics` của exporter; nó không kiểm tra việc các API nghiệp vụ của ứng dụng có đang trả lỗi HTTP 500 hay không."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 6
+  groupName: Lưu trữ TSDB, WAL, Compaction, Retention và Remote Write
+  cases:
+  - index: 0
+    situation: Prometheus bị đầy filesystem lưu TSDB sau khi retention được tăng từ 15 ngày lên 90 ngày; ingest ngừng hoạt động dù CPU và bộ nhớ pod còn đủ.
+    resolve: "Cấu hình đồng thời cả giới hạn thời gian `--storage.tsdb.retention.time` lẫn giới hạn dung lượng cứng `--storage.tsdb.retention.size` (nhỏ hơn dung lượng PVC khoảng 15–20% để chừa không gian cho WAL và compaction), mở rộng đĩa tương xứng hoặc giữ retention cục bộ ngắn (7–15 ngày) và đẩy dữ liệu dài hạn 90 ngày qua `remote_write` / Thanos object storage."
+    knowledge: "Chỉ đặt `--storage.tsdb.retention.time=90d` mà không ràng buộc `--storage.tsdb.retention.size` khiến TSDB có thể lấp đầy 100% filesystem nếu lượng series hoặc tốc độ ingest tăng, làm ngừng toàn bộ quá trình ghi dữ liệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một node lưu Prometheus WAL trên ổ đĩa chậm; thời gian ingest tăng trong đợt traffic lớn và log xuất hiện cảnh báo ghi WAL dù scrape targets vẫn đáp ứng.
+    resolve: "Chuyển thư mục dữ liệu TSDB/WAL của Prometheus sang ổ đĩa SSD/NVMe có IOPS cao và độ trễ thấp (tránh đĩa mạng chậm dùng chung), đồng thời giảm cardinality nhãn dư thừa để thu gọn kích thước WAL và giám sát độ trễ ghi đĩa qua `prometheus_tsdb_wal_fsync_duration_seconds`."
+    knowledge: "Mỗi mẫu mới scrape được ghi tuần tự ngay lập tức vào Write-Ahead Log (WAL) để bảo đảm tính bền vững trước khi đóng thành block. Ổ đĩa có IOPS/fsync chậm trực tiếp kéo dài thời gian ingest và gây backlog nội bộ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Prometheus bị kill đột ngột khi node hết bộ nhớ, sau khi khởi động lại mất nhiều thời gian replay WAL và liveness probe restart quá sớm, khiến hệ thống giám sát không phục hồi ổn định.
+    resolve: "Cấu hình tách biệt `startupProbe` có ngưỡng thời gian chờ đủ lớn (ví dụ 15–30 phút) trên Kubernetes để pod có đủ thời gian replay WAL sau khi bị OOMKill mà không bị `livenessProbe` khởi động lại giữa chừng; đồng thời tăng memory limit đủ cho head block + quá trình replay và giảm cardinality để rút ngắn kích thước WAL."
+    knowledge: "Khi Prometheus crash bất ngờ, lúc khởi động lại phải đọc lại toàn bộ các tệp WAL gần nhất vào RAM trước khi sẵn sàng nhận traffic (`/-/ready`). `livenessProbe` quá ngắn sẽ tạo vòng lặp restart vô tận (CrashLoopBackOff)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Máy chủ Prometheus có số block TSDB tăng nhanh vì compaction liên tục bị gián đoạn; disk I/O cao và thời gian chạy query tăng so với trước đợt nâng cấp.
+    resolve: "Ổn định tài nguyên CPU, RAM và không gian đĩa trống (tối thiểu 20% trống cho file tạm compaction) để tiến trình compaction chạy trọn vẹn không bị OOMKill hoặc gián đoạn; gỡ bỏ các tiến trình sao lưu khóa tệp ngoài nếu có và giám sát `prometheus_tsdb_compactions_failed_total` cùng số block đang tải `prometheus_tsdb_blocks_loaded`."
+    knowledge: "TSDB định kỳ thực hiện compaction gộp nhiều block nhỏ (mặc định 2h) thành block lớn hơn để tối ưu chỉ mục và nén dữ liệu. Khi compaction liên tục thất bại, số lượng block nhỏ tăng vọt làm tăng mạnh số file mở và làm chậm truy vấn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Đội giảm retention time nhưng vẫn không giải phóng lượng dung lượng dự kiến ngay lập tức; ổ đĩa còn chứa các block chưa được xóa và nhiều dữ liệu trong WAL.
+    resolve: "Kiểm tra thời điểm chạy chu kỳ dọn dẹp TSDB (compaction/cleanup mặc định chạy mỗi 2 giờ) và hiểu rằng một block chỉ bị xóa khi mốc thời gian *lớn nhất* trong block đó vượt quá ngưỡng `retention`; cấu hình thêm `--storage.tsdb.retention.size` nếu cần khống chế dung lượng cứng và kiểm tra các tệp WAL mới chưa cắt."
+    knowledge: "Prometheus quản lý dữ liệu theo từng block thời gian cố định và không xóa từng sample đơn lẻ ngay lập tức khi đổi tham số `retention.time`; dung lượng chỉ được giải phóng theo đơn vị block sau chu kỳ cleanup kế tiếp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Prometheus chạy trên ổ PersistentVolume chỉ có khả năng IOPS thấp; truy vấn dashboard 7 ngày đồng thời với compaction làm scrape ingestion latency tăng đáng kể.
+    resolve: "Nâng cấp PersistentVolume lên lớp lưu trữ có IOPS/throughput cao hơn, sử dụng `recording rules` cho các dashboard 7 ngày (giảm số lần truy vấn dài đọc nhiều block trên đĩa), và đảm bảo đủ RAM để OS page cache giữ các chỉ mục block nóng trong bộ nhớ thay vì đọc đĩa liên tục trong lúc compaction."
+    knowledge: "Truy vấn dải thời gian nhiều ngày quét lượng lớn dữ liệu block lịch sử trên đĩa; trên ổ IOPS thấp, hoạt động đọc của query cạnh tranh trực tiếp băng thông đĩa với tiến trình ghi WAL và compaction."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Nhóm đặt retention 7 ngày nhưng bộ phận tuân thủ yêu cầu xem lại sự cố từ sáu tháng trước; một cảnh báo quan trọng đã biến mất khỏi dữ liệu cục bộ dù được ghi trong biên bản sự cố.
+    resolve: "Giữ retention cục bộ ngắn trên Prometheus (7–15 ngày) để tối ưu tốc độ cảnh báo/khôi phục và tích hợp giải pháp lưu trữ dài hạn như `remote_write` tới Mimir/Cortex/VictoriaMetrics hoặc dùng Thanos Sidecar đẩy block TSDB lên Object Storage (S3/GCS) đáp ứng lưu trữ 6 tháng tới nhiều năm cho yêu cầu tuân thủ."
+    knowledge: "Prometheus đơn lẻ được thiết kế ưu tiên cho giám sát ngắn-trung hạn và đánh giá rule nhanh; lưu trữ tuân thủ dài hạn nhiều tháng/năm nên tách sang hệ thống lưu trữ phân tán hoặc object storage qua Thanos/remote_write."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một Prometheus instance giữ dữ liệu ở emptyDir trong Kubernetes; khi pod bị chuyển sang node mới, dashboard chỉ có các metrics kể từ lần khởi động gần nhất.
+    resolve: "Triển khai Prometheus bằng `StatefulSet` gắn với `PersistentVolumeClaim` (`volumeClaimTemplates`) trên hệ thống lưu trữ bền vững thay cho `emptyDir`, kết hợp đẩy liên tục ra remote storage / Thanos nếu cần khả năng di chuyển pod xuyên node mà không mất dữ liệu."
+    knowledge: "`emptyDir` gắn liền với vòng đời của Pod trên một node cụ thể; khi pod bị xóa hoặc chuyển sang node khác, toàn bộ TSDB và WAL cục bộ đều mất sạch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Đội triển khai hai Prometheus replicas và nghĩ rằng đã có dữ liệu bền vững; cả hai replica cùng đặt storage trên một node, nên khi node hỏng thì lịch sử metrics của cả hai đều mất.
+    resolve: "Cấu hình `podAntiAffinity` bắt buộc trên `StatefulSet` để hai Prometheus replica luôn được lập lịch lên hai node và hai availability zone khác nhau, sử dụng hai ổ PersistentVolume độc lập nằm trên các miền lỗi vật lý tách biệt."
+    knowledge: "Tính sẵn sàng cao (HA) chỉ đạt được khi các replica không chia sẻ cùng một điểm lỗi đơn (single point of failure). Đặt hai replica trên cùng một node làm mất toàn bộ dự phòng khi node hoặc ổ đĩa đó gặp sự cố."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Prometheus remote_write tới hệ thống lưu trữ dài hạn chậm trong vài giờ; số pending samples và retry queue tăng, trong khi scrape tại nguồn vẫn có các sample mới.
+    resolve: "Mở rộng khả năng tiếp nhận của cụm remote storage, tinh chỉnh cấu hình `remote_write.queue_config` trên Prometheus (`max_shards`, `capacity`, `max_samples_per_send`, `batch_send_deadline`) để tăng song song hóa gửi dữ liệu, đồng thời kiểm tra độ trễ mạng/băng thông TLS tới endpoint từ xa."
+    knowledge: "`remote_write` đọc dữ liệu bất đồng bộ từ WAL và đẩy qua các shard hàng đợi HTTP. Nếu thông lượng gửi nhỏ hơn tốc độ sinh mẫu, số lượng `prometheus_remote_storage_samples_pending` sẽ tăng liên tục."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Trong một đợt mất kết nối WAN dài, remote_write queue tích tụ nhiều sample đến mức các mẫu cũ bị loại sau khi vượt giới hạn đệm; dashboard trung tâm có khoảng trống dù Prometheus nguồn vẫn lưu dữ liệu cục bộ.
+    resolve: "Đối với đường truyền WAN dễ gián đoạn dài, ưu tiên kiến trúc đẩy theo block qua Object Storage (như Thanos Sidecar upload các block 2h lên S3/GCS khi mạng nối lại) hoặc tăng kích thước WAL/queue retention nếu dùng `remote_write`, kết hợp `write_relabel_configs` lọc bớt chuỗi không thiết yếu để giảm dung lượng cần đệm khi mất kết nối."
+    knowledge: "`remote_write` có bộ nhớ đệm shard giới hạn và phụ thuộc vào WAL cục bộ; khi mất mạng kéo dài quá cửa sổ WAL (hoặc tràn bộ nhớ hàng đợi), các mẫu cũ chưa gửi được sẽ bị loại bỏ khỏi luồng remote_write dù TSDB cục bộ vẫn giữ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Remote storage từ chối remote_write vì credential đã hết hạn; Prometheus local tiếp tục query được dữ liệu nhưng cluster giám sát tập trung không thấy metric mới sau mốc luân chuyển secret.
+    resolve: "Đặt cảnh báo trực tiếp trên `prometheus_remote_storage_samples_failed_total` / `samples_dropped_total` (kèm kiểm tra mã HTTP 401/403 từ remote endpoint) và độ trễ mẫu tại cụm giám sát trung tâm; đồng thời tự động hóa quy trình luân chuyển secret đi kèm kích hoạt `/-/reload` trên mọi Prometheus nguồn ngay khi credential đổi."
+    knowledge: "Lỗi xác thực khi `remote_write` chỉ xuất hiện trong log và metric nội bộ của Prometheus nguồn chứ không làm gián đoạn việc scrape hay truy vấn tại Prometheus cục bộ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Nhóm bật remote_write cho mọi series high-cardinality sang nhà cung cấp cloud; hóa đơn lưu trữ tăng nhanh và thời gian truy vấn của nhóm vận hành không cải thiện như kỳ vọng.
+    resolve: "Áp dụng `write_relabel_configs` trên cấu hình `remote_write` để lọc loại bỏ các chuỗi debug hoặc high-cardinality không cần lưu dài hạn (chỉ gửi lên cloud các `recording rules` tổng hợp và những raw metric thiết yếu cho SLO/dung lượng), giúp kiểm soát chặt chi phí hóa đơn và tăng tốc độ truy vấn."
+    knowledge: "Đẩy mù toàn bộ raw metrics có cardinality cao qua `remote_write` sang dịch vụ cloud tính phí theo active series sẽ đội chi phí rất nhanh mà không nâng cao chất lượng điều tra nếu dashboard vẫn chạy truy vấn nặng chưa tổng hợp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Prometheus ghi external_labels cluster=prod-a nhưng remote storage nhận từ nguồn khác cùng giá trị cluster và replica; các chuỗi trùng nhau khó được phân biệt khi tổng hợp nhiều cụm.
+    resolve: "Bảo đảm bộ `external_labels` (`cluster`, `env`, `region`, `prometheus_replica`) là duy nhất toàn cục cho mỗi cụm và mỗi instance Prometheus trong cấu hình IaC/GitOps; kiểm tra va chạm nhãn trước khi kết nối bất kỳ nguồn Prometheus mới nào vào cụm remote storage dùng chung."
+    knowledge: "Remote storage gộp chung mọi chuỗi nhận được theo `(metric_name, labels + external_labels)`. Nếu hai cụm độc lập dùng trùng `cluster` và `replica`, dữ liệu của chúng sẽ ghi đè hoặc trộn lẫn thành kết quả sai lệch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Đội nâng cấp Prometheus và một truy vấn native histogram trong remote backend chưa được hỗ trợ như kỳ vọng; dashboard chỉ mất số liệu p99 của dịch vụ mới trong khi counter request vẫn có.
+    resolve: "Kiểm tra khả năng hỗ trợ Native Histograms (ingestion và PromQL query) của remote backend trước khi bật `--enable-feature=native-histograms` trên Prometheus; trong giai đoạn chuyển đổi, cấu hình xuất song song classic `_bucket` (`scrape_native_histograms` kèm giữ classic buckets ở SDK/cấu hình) hoặc nâng cấp remote backend tương thích."
+    knowledge: "Native Histograms sử dụng cấu trúc mẫu histogram hàm mũ mới trong giao thức remote-write; các phiên bản remote backend cũ chưa hỗ trợ sẽ bỏ qua hoặc không truy vấn được phân vị p99 của mẫu này."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 7
+  groupName: Hiệu năng Quy mô lớn, Bảo mật Prometheus và Tự giám sát
+  cases:
+  - index: 0
+    situation: Một cluster có hàng nghìn node nhưng đội cấu hình Prometheus đơn lẻ để scrape toàn bộ mỗi năm giây; CPU, memory và thời gian scrape tăng đến mức một số target thường xuyên bị timeout.
+    resolve: "Phân tán tải scrape theo chiều ngang (horizontal functional sharding) thành nhiều Prometheus instance (chia theo namespace, domain dịch vụ hoặc dùng hashmod sharding / Prometheus Agent nhẹ đẩy về cụm tập trung), đồng thời nâng `scrape_interval` từ 5 giây lên mức hợp lý hơn (`15s`–`30s`) cho các metric hạ tầng thông thường."
+    knowledge: "Một Prometheus server đơn lẻ không mở rộng vô hạn cho hàng nghìn node ở chu kỳ 5s vì mọi mẫu thu thập đều phải xử lý qua một tiến trình Go, một TSDB head block và một vòng lặp scrape."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm tăng query.max-concurrency và thời gian query timeout để xử lý dashboard chậm; khi nhiều người mở truy vấn nặng cùng lúc, CPU Prometheus tăng và scrape interval liên tục bị trễ.
+    resolve: "Giữ `--query.max-concurrency` và `--query.timeout` ở giới hạn an toàn để bảo vệ vòng lặp scrape và đánh giá alerting rule, đồng thời tối ưu truy vấn nặng bằng `recording rules`, đặt lớp cache/truy vấn tách biệt (như Thanos Query Frontend / Promxy) phục vụ người dùng Grafana thay vì cho hàng loạt dashboard nặng đánh thẳng vào Prometheus thu thập dữ liệu."
+    knowledge: "Scrape, đánh giá rule và truy vấn HTTP từ Grafana dùng chung CPU và bộ nhớ của Prometheus. Tăng giới hạn chạy đồng thời các truy vấn nặng sẽ khiến query tranh chấp tài nguyên làm trễ chu kỳ scrape."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Endpoint /metrics của một ứng dụng xuất số liệu được tính bằng query database nặng mỗi lần scrape; sau khi tăng số replica Prometheus để HA, tải database tăng theo số lần scrape dù business traffic không đổi.
+    resolve: "Loại bỏ hoàn toàn việc chạy truy vấn SQL nặng đồng bộ bên trong handler `/metrics` mỗi lần scrape; thay vào đó cập nhật số liệu DB bằng một tác vụ nền chạy định kỳ có cache (hoặc dùng một DB exporter chuyên biệt độc lập được scrape với chu kỳ phù hợp, tránh nhân bản truy vấn theo số replica Prometheus)."
+    knowledge: "Endpoint `/metrics` theo chuẩn Prometheus phải nhẹ và trả về dữ liệu trong bộ nhớ trong vài mili-giây. Tăng số replica Prometheus HA lên $N$ bản sẽ nhân số lần gọi `/metrics` lên $N$ lần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Đội vận hành cho truy cập trực tiếp giao diện Prometheus từ Internet để tiện tra cứu; kẻ ngoài có thể xem tên service, địa chỉ target và nhãn nội bộ của hệ thống.
+    resolve: "Đóng ngay quyền truy cập trực tiếp từ Internet tới giao diện và API của Prometheus; đưa Prometheus vào mạng nội bộ riêng (VPN/VPC + Firewall), chỉ cho phép truy cập gián tiếp thông qua Grafana có SSO/RBAC chặt chẽ và ẩn cấu trúc scrape nội bộ khỏi người dùng bên ngoài."
+    knowledge: "Prometheus tích hợp mặc định không có cơ chế phân quyền chi tiết cấp tenant hay ẩn metadata trên giao diện `/targets`, `/config`, nên việc lộ ra Internet làm rò rỉ toàn bộ bản đồ hạ tầng dịch vụ và cho phép kẻ xấu gửi truy vấn nặng gây DoS."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một exporter tích hợp endpoint metrics trong service yêu cầu cookie đăng nhập của quản trị viên; Prometheus scrape không có session và đội đang tính cách đưa credential dài hạn vào file cấu hình không được quản lý bí mật.
+    resolve: "Tách endpoint `/metrics` ra khỏi luồng cookie đăng nhập người dùng: cấu hình phương thức xác thực máy-tới-máy chuẩn được Prometheus hỗ trợ (như mTLS client cert, Bearer Token / Basic Auth với tài khoản chỉ có quyền đọc `/metrics` lưu trong Secret Manager) hoặc đưa `/metrics` sang cổng quản trị nội bộ riêng biệt chỉ mở cho scraper."
+    knowledge: "Prometheus không thiết kế để mô phỏng quy trình đăng nhập qua cookie phiên web của con người, và việc đưa thông tin đăng nhập quản trị toàn quyền vào file cấu hình làm tăng rủi ro bảo mật nghiêm trọng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Nhóm thêm basic_auth password vào file prometheus.yml được commit cùng source code; trong lúc điều tra scrape lỗi, một log CI vô tình in nội dung cấu hình cùng mật khẩu của exporter.
+    resolve: "Thu hồi và thay đổi ngay mật khẩu đã lộ trong log CI và lịch sử Git; chuyển sang dùng tham chiếu tệp mật khẩu `password_file` (hoặc `authorization.credentials_file` / `basicAuth` Secret reference của Prometheus Operator) được gắn lúc chạy từ Kubernetes Secret/Vault thay vì viết thẳng mật khẩu vào `prometheus.yml` trong Git."
+    knowledge: "Lưu mật khẩu dạng văn bản thuần trong file cấu hình chung với mã nguồn dễ gây rò rỉ qua quyền đọc Git, bản sao lưu hoặc log debug của hệ thống CI/CD."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một team đổi metrics target từ HTTPS sang HTTP để xử lý lỗi chứng chỉ tạm thời; metrics vẫn thu được nhưng đường truyền đi qua mạng liên vùng không còn đáp ứng yêu cầu mã hóa.
+    resolve: "Khôi phục kết nối HTTPS/mTLS cho target scrape qua mạng liên vùng và khắc phục tận gốc cấu hình chứng chỉ (`tls_config.ca_file`, SAN/CN hợp lệ trên chứng chỉ server của exporter) thay vì hạ cấp xuống HTTP văn bản thuần."
+    knowledge: "Hạ cấp từ HTTPS xuống HTTP để né lỗi chứng chỉ trên đường truyền liên vùng khiến dữ liệu metrics nội bộ và thông tin xác thực có thể bị nghe lén hoặc giả mạo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Prometheus self-monitoring ghi prometheus_tsdb_head_series tăng gấp ba và scrape_samples_post_metric_relabeling tăng đều, nhưng dashboard on-call chỉ có metric CPU nên không phát hiện sớm nguy cơ OOM.
+    resolve: "Bổ sung dashboard và cảnh báo tự giám sát (self-monitoring) cho Prometheus dựa trên các chỉ số dẫn đầu nguy cơ OOM và tràn tải: `prometheus_tsdb_head_series`, tốc độ nạp `rate(scrape_samples_post_metric_relabeling[5m])`, `go_memstats_alloc_bytes` / `container_memory_working_set_bytes` so với limit, và `prometheus_target_scrapes_exceeded_sample_limit_total`."
+    knowledge: "RAM của Prometheus chủ yếu bị chi phối bởi số lượng active time series trong head block (`prometheus_tsdb_head_series`), không phải CPU. Giám sát sớm mức tăng đột biến `head_series` giúp phát hiện cardinality explosion trước khi pod OOMKill."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một số target có up=0 suốt 15 phút nhưng Prometheus tự báo healthy; đội trực mới nhận ra thiếu alert giám sát chính Prometheus và alert pipeline khi system lưu metrics gặp lỗi.
+    resolve: "Triển khai hệ thống tự giám sát và Watchdog toàn diện: bật cảnh báo cho target hỏng (`up == 0`), lỗi đánh giá rule (`prometheus_rule_evaluation_failures_total`), lỗi gửi Alertmanager (`prometheus_notifications_errors_total`), và duy trì alert `Watchdog` gửi nhịp tim liên tục qua hệ thống cảnh báo ngoài độc lập với cụm Prometheus."
+    knowledge: "Một hệ thống giám sát đáng tin cậy phải giám sát chính mình (meta-monitoring) và có kênh kiểm tra sống từ bên ngoài (DeadMan's Switch) để bảo đảm đội trực luôn biết nếu bản thân pipeline cảnh báo ngừng hoạt động."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Ứng dụng chỉ thỉnh thoảng mất scrape do network packet loss, nhưng biểu đồ Prometheus của Counter nhìn vẫn mượt vì query rate trên cửa sổ dài; số liệu thu thập bị thiếu trong những đoạn mạng chập chờn.
+    resolve: "Theo dõi trực tiếp các chỉ số chất lượng scrape cho target quan trọng: đặt cảnh báo khi `avg_over_time(up[5m]) < 0.9` (hoặc `up == 0` với `for` ngắn), theo dõi `scrape_duration_seconds` và các lần thiếu mẫu (`scrape_samples_scraped == 0`) thay vì chỉ nhìn đường đồ thị `rate()` đã bị làm mượt."
+    knowledge: "Hàm `rate()` nội suy tốc độ dựa trên mẫu đầu và mẫu cuối còn tồn tại trong cửa sổ nên làm trơn các khoảng trống ngắn do mất gói scrape, che giấu tình trạng mạng chập chờn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một alert về tỉ lệ HTTP 5xx không còn Firing sau khi target bị xóa khỏi service discovery; đội vận hành nhầm trạng thái Resolved với việc ứng dụng đã phục hồi thay vì dữ liệu đo đã biến mất.
+    resolve: "Tách biệt thông báo hồi phục thực sự với mất dữ liệu đo: kết hợp mọi cảnh báo dịch vụ với các rule phát hiện biến mất target khỏi Service Discovery (`absent(up{job=\"...\"})` hoặc so sánh số lượng pod sẵn sàng với mong muốn `kube_deployment_status_replicas_available < kube_deployment_spec_replicas`) để người trực biết ngay target đã bị rút khỏi SD."
+    knowledge: "Khi một target bị xóa khỏi Service Discovery, biểu thức HTTP 5xx trả về empty vector làm Alertmanager chuyển trạng thái sang `Resolved`. Nếu thiếu cảnh báo `absent`/`replicas`, trạng thái `Resolved` này gây ngộ nhận nguy hiểm rằng dịch vụ đã khỏe lại."
+    answer: ''
+    readmeRelated:
+      anchorList: []

@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiểm kê dữ liệu, tối thiểu hóa và ẩn danh hóa Telemetry"
+    questions:
+      - index: 0
+        question: "Mục tiêu của purpose limitation khi xử lý telemetry là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu thập mọi trường có thể hữu ích cho phân tích sau này."
+            explanation: "Sai. Thu gom tùy tiện mọi dữ liệu 'phòng khi cần' đi ngược lại hoàn toàn nguyên tắc giới hạn mục đích (purpose limitation) và tối thiểu hóa dữ liệu."
+          - id: "B"
+            answer: "Chỉ thu thập và dùng dữ liệu cho mục đích đã xác định."
+            explanation: "Đúng. Purpose limitation yêu cầu xác định rõ ràng, hợp pháp mục đích thu thập dữ liệu telemetry ngay từ đầu (ví dụ chẩn đoán lỗi, bảo mật) và không tái sử dụng sai mục đích ban đầu."
+          - id: "C"
+            answer: "Dùng chung telemetry cho mọi nhóm mà không cần xem xét mục đích."
+            explanation: "Sai. Chia sẻ tràn lan cho mọi nhóm không có căn cứ mục đích rõ ràng sẽ làm tăng rủi ro lạm dụng hoặc lộ dữ liệu cá nhân."
+          - id: "D"
+            answer: "Giữ dữ liệu vô thời hạn để tránh mất khả năng điều tra."
+            explanation: "Sai. Lưu trữ vô thời hạn vi phạm nguyên tắc giới hạn lưu giữ (storage limitation), không phải mục tiêu của purpose limitation."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một inventory telemetry hữu ích cần ghi nhận những thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liệt kê tên dashboard, số panel và bảng màu đang hiển thị."
+            explanation: "Sai. Tên dashboard hay màu biểu đồ không cho biết dữ liệu nhạy cảm nào đang được thu thập và lưu ở đâu."
+          - id: "B"
+            answer: "Lưu địa chỉ IP của Collector cùng phiên bản agent cài đặt."
+            explanation: "Sai. Thông tin hạ tầng agent chỉ phục vụ vận hành collector, chưa đủ để quản trị dữ liệu tuân thủ."
+          - id: "C"
+            answer: "Thống kê dung lượng TSDB cùng tần suất scrape theo phút."
+            explanation: "Sai. Dung lượng và tần suất scrape phản ánh chi phí kỹ thuật chứ không mô tả loại dữ liệu, chủ sở hữu hay vòng đời lưu giữ."
+          - id: "D"
+            answer: "Ghi tín hiệu, trường, nguồn, đích nhận và retention."
+            explanation: "Đúng. Bản kiểm kê (data inventory) đầy đủ cần nắm rõ loại tín hiệu (log/metric/trace), các trường/nhãn chứa dữ liệu nhạy cảm, dịch vụ nguồn, nơi nhận/lưu trữ, người phụ trách và thời hạn giữ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi phân loại telemetry, tiêu chí nào giúp phát hiện dữ liệu cá nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối chiếu các trường mang tên `email` hoặc `phone` trong payload."
+            explanation: "Sai. Dữ liệu cá nhân thường ẩn trong URL path, query string, tên tài khoản, IP, device ID hoặc chuỗi log tự do chứ không chỉ nằm ở các field đặt tên `email` hay `phone`."
+          - id: "B"
+            answer: "Xem định danh trực tiếp và dữ liệu có thể liên kết."
+            explanation: "Đúng. Dữ liệu cá nhân bao gồm cả định danh trực tiếp (tên, email, số điện thoại) lẫn định danh gián tiếp/dữ liệu có thể liên kết tới một cá nhân (IP, cookie, user_id, session_id, thiết bị)."
+          - id: "C"
+            answer: "Rà soát riêng logs vì metrics và traces mặc định phi cá nhân."
+            explanation: "Sai. Traces thường chứa URL, header, baggage, thuộc tính người dùng và metrics cũng có thể bị gắn nhầm label định danh như `user_id`."
+          - id: "D"
+            answer: "Giới hạn kiểm tra ở bảng lưu trong database quan hệ."
+            explanation: "Sai. Telemetry đi qua pipeline stream, object storage, TSDB và trace backend nằm ngoài database quan hệ nên vẫn phải kiểm tra phân loại."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Data minimization trong thiết kế telemetry yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi các thuộc tính cần thiết cho mục đích quan sát đã duyệt."
+            explanation: "Đúng. Nguyên tắc tối thiểu hóa dữ liệu (data minimization) đòi hỏi chỉ thu thập mức dữ liệu ít nhất đủ để vận hành, chẩn đoán hoặc bảo mật, loại bỏ mọi trường thừa."
+          - id: "B"
+            answer: "Ghi mọi header và payload để hỗ trợ debug mọi tình huống."
+            explanation: "Sai. Ghi mặc định toàn bộ HTTP header (chứa Authorization/Cookie) và payload chứa PII vi phạm trực tiếp nguyên tắc tối thiểu hóa dữ liệu."
+          - id: "C"
+            answer: "Giữ toàn bộ trace attributes rồi dựa vào quyền truy cập để hạn chế."
+            explanation: "Sai. Chỉ hạn chế quyền đọc mà vẫn thu thập dữ liệu thừa không thỏa mãn nguyên tắc data minimization và vẫn rủi ro khi kho dữ liệu bị xâm nhập."
+          - id: "D"
+            answer: "Thêm user identifier vào metric để phân tích chính xác hơn."
+            explanation: "Sai. Gắn user ID vào metric vừa vi phạm tối thiểu hóa dữ liệu cá nhân vừa gây bùng nổ cardinality TSDB."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao access logs và application logs cần được rà soát nội dung nhạy cảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Log chỉ lưu mã trạng thái nên không thể chứa thông tin nhạy cảm."
+            explanation: "Sai. Access log thường lưu cả URI/query string, header (User-Agent, Referer) và app log lưu thông điệp lỗi có thể dính dữ liệu người dùng."
+          - id: "B"
+            answer: "Log thường đã được mã hóa nên không cần phân loại nội dung."
+            explanation: "Sai. Mã hóa khi lưu trữ không loại bỏ nghĩa vụ kiểm soát nội dung; khi người vận hành truy vấn hoặc chuyển tiếp log thì dữ liệu nhạy cảm vẫn lộ."
+          - id: "C"
+            answer: "Chỉ log ở môi trường production mới có thể chứa dữ liệu cá nhân."
+            explanation: "Sai. Môi trường staging/dev nếu đồng bộ dữ liệu thật hoặc nhận thử nghiệm thực tế cũng có nguy cơ chứa thông tin nhạy cảm."
+          - id: "D"
+            answer: "Header, URL và message có thể chứa token hoặc dữ liệu cá nhân."
+            explanation: "Đúng. Access/app logs dễ vô tình ghi lại token trong URL query (`?token=...`), header xác thực, số thẻ, email trong chuỗi exception hoặc payload."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Gắn `user_id` hoặc `session_id` làm label metrics có rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo nhiều series và đưa định danh vào metrics."
+            explanation: "Đúng. Đưa `user_id`/`session_id` vào nhãn metric vừa gây bùng nổ cardinality (quá tải TSDB) vừa làm lộ định danh cá nhân vào hệ thống metrics vốn thường ít được kiểm soát PII chặt như kho log."
+          - id: "B"
+            answer: "Làm Prometheus tự xóa các series cũ khi nhãn thay đổi."
+            explanation: "Sai. Prometheus vẫn giữ các series cũ tới hết thời hạn retention chứ không tự xóa ngay, dẫn tới phình bộ nhớ TSDB."
+          - id: "C"
+            answer: "Buộc exporter chuyển metric thành trace trước khi scrape."
+            explanation: "Sai. Exporter không tự động chuyển đổi kiểu tín hiệu từ metric sang trace vì nhãn gắn vào."
+          - id: "D"
+            answer: "Làm mọi giá trị Counter bị reset sau mỗi lần scrape."
+            explanation: "Sai. Nhãn chỉ phân tách thành nhiều chuỗi độc lập chứ không làm Counter bị reset về 0 sau mỗi lần scrape."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi trace span chứa query string hoặc baggage, cần đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chúng chỉ tồn tại trong JVM nguồn và không rời khỏi process."
+            explanation: "Sai. Trace span được export ra Collector/backend, còn baggage thì lan truyền qua header HTTP/gRPC tới tất cả các service downstream."
+          - id: "B"
+            answer: "Chúng luôn được Collector tự động xóa trước khi export."
+            explanation: "Sai. Collector không tự động hiểu và lọc hết PII/token trong query string hoặc baggage nếu không có cấu hình processor/redaction tường minh."
+          - id: "C"
+            answer: "Baggage và query string có thể lan truyền dữ liệu nhạy cảm."
+            explanation: "Đúng. URL query string thường chứa tham số nhạy cảm (mã xác thực, thông tin tìm kiếm cá nhân), còn baggage lan truyền tự động xuyên suốt nhiều dịch vụ kể cả sang bên thứ ba."
+          - id: "D"
+            answer: "Chúng không thể liên kết với một người dùng hoặc request."
+            explanation: "Sai. Bản thân span mang `trace_id` và thuộc tính ngữ cảnh thường rất dễ liên kết về một phiên người dùng cụ thể."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Vị trí phù hợp để redact dữ liệu nhạy cảm trước khi telemetry phân phối rộng là đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tại điểm thu thập hoặc pipeline sớm trước các exporter đích."
+            explanation: "Đúng. Thực hiện lọc/che dữ liệu (redaction) ngay tại ứng dụng (instrumentation/logger) hoặc tại tầng Collector processor trước khi xuất ra các backend, vendor hay kho lưu trữ khác nhau giúp ngăn rò rỉ từ gốc."
+          - id: "B"
+            answer: "Chỉ tại dashboard cuối cùng sau khi mọi backend đã nhận dữ liệu."
+            explanation: "Sai. Che trên giao diện dashboard không ngăn được dữ liệu nhạy cảm đã nằm trong cơ sở dữ liệu backend hoặc bị truy vấn trực tiếp qua API."
+          - id: "C"
+            answer: "Chỉ trong trình duyệt người vận hành khi mở trang truy vấn."
+            explanation: "Sai. Dữ liệu đã rời khỏi hệ thống và đi qua mạng/backend trước khi tới trình duyệt; lọc ở client là quá muộn."
+          - id: "D"
+            answer: "Sau khi hết retention để bản lưu trữ cũ tự biến mất."
+            explanation: "Sai. Để dữ liệu nhạy cảm tồn tại suốt kỳ retention mới xóa là vi phạm kiểm soát bảo vệ dữ liệu."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Pseudonymization khác anonymization ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pseudonymization luôn loại bỏ khả năng nhận diện trong mọi bối cảnh."
+            explanation: "Sai. Nếu kết hợp với thông tin bổ sung (như bảng ánh xạ hoặc khóa bí mật giữ riêng), dữ liệu giả danh vẫn liên kết lại được với cá nhân."
+          - id: "B"
+            answer: "Pseudonymization vẫn liên kết lại được nhờ thông tin giữ riêng."
+            explanation: "Đúng. Pseudonymization thay định danh trực tiếp bằng mã giả (token/keyed hash) có thể đối chiếu lại nếu có dữ liệu bổ sung giữ tách biệt, nên vẫn thường được xem là dữ liệu cá nhân; còn anonymization thực sự là không thể tái nhận diện."
+          - id: "C"
+            answer: "Anonymization chỉ thay ID bằng hash có khóa giữ nguyên ở cùng nơi."
+            explanation: "Sai. Thay ID bằng hash có khóa (và vẫn giữ khóa) là một dạng pseudonymization có thể đảo ngược/đối chiếu, không phải anonymization."
+          - id: "D"
+            answer: "Hai kỹ thuật đều bảo đảm dữ liệu không còn thuộc phạm vi bảo vệ."
+            explanation: "Sai. Dữ liệu giả danh (pseudonymized) nhìn chung vẫn nằm trong phạm vi điều chỉnh của nhiều quy định bảo vệ dữ liệu cá nhân."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi đánh giá dữ liệu đã anonymize, cần kiểm tra rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra tên trường còn chứa chuỗi `user` hay không."
+            explanation: "Sai. Chỉ đổi tên key không liên quan tới mức độ an toàn chống tái nhận diện của tập dữ liệu."
+          - id: "B"
+            answer: "Xác nhận dữ liệu đã chuyển từ logs sang metrics chưa."
+            explanation: "Sai. Chuyển sang metrics nhưng vẫn giữ các tổ hợp đặc trưng hiếm vẫn có thể làm lộ cá nhân."
+          - id: "C"
+            answer: "Đánh giá khả năng tái nhận diện khi kết hợp nguồn khác."
+            explanation: "Đúng. Cần kiểm tra các thuộc tính gián tiếp (quasi-identifiers như thời điểm chính xác, IP, mã vùng, hành vi hiếm) xem liệu có thể kết hợp với tập dữ liệu khác để suy ngược lại danh tính cá nhân hay không."
+          - id: "D"
+            answer: "Kiểm tra màn hình dashboard có yêu cầu đăng nhập không."
+            explanation: "Sai. Yêu cầu đăng nhập là biện pháp kiểm soát truy cập, không phải thước đo đánh giá chất lượng ẩn danh hóa dữ liệu."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Vai trò xử lý, luồng dữ liệu và chuyển giao xuyên biên giới"
+    questions:
+      - index: 0
+        question: "Trước khi thu thập telemetry có dữ liệu cá nhân, tổ chức nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mặc định dựa trên consent cho mọi loại telemetry nội bộ."
+            explanation: "Sai. Không phải mọi loại telemetry (như log bảo mật, chống gian lận hay vận hành thiết yếu) đều dùng consent; tùy bối cảnh có thể dựa vào nghĩa vụ pháp lý, hợp đồng hoặc lợi ích hợp pháp."
+          - id: "B"
+            answer: "Xác định mục đích và căn cứ xử lý phù hợp bối cảnh áp dụng."
+            explanation: "Đúng. Trước khi thu thập dữ liệu cá nhân trong telemetry, tổ chức phải xác định mục đích cụ thể, căn cứ xử lý (lawful basis nếu áp dụng) và phạm vi thông báo minh bạch tương ứng."
+          - id: "C"
+            answer: "Thu thập trước rồi quyết định căn cứ sau khi có dữ liệu."
+            explanation: "Sai. Thu thập trước khi xác định căn cứ và mục đích là vi phạm nguyên tắc tuân thủ từ thiết kế (privacy by design)."
+          - id: "D"
+            answer: "Coi việc vận hành hệ thống luôn miễn mọi nghĩa vụ xử lý."
+            explanation: "Sai. Mục đích vận hành kỹ thuật vẫn chịu ràng buộc tuân thủ nếu dữ liệu telemetry có chứa thông tin cá nhân hoặc thông tin được bảo vệ."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi xác định vai trò controller và processor, yếu tố nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ai sở hữu máy chủ có dung lượng lưu telemetry lớn nhất."
+            explanation: "Sai. Quyền sở hữu phần cứng hay dung lượng ổ đĩa không xác định vai trò pháp lý controller hay processor."
+          - id: "B"
+            answer: "Ai viết PromQL query và ai trực ca vận hành dashboard."
+            explanation: "Sai. Người sử dụng công cụ truy vấn nội bộ không phải tiêu chí phân định trách nhiệm giữa hai pháp nhân controller và processor."
+          - id: "C"
+            answer: "Dựa vào bên quyết định mục đích và bên xử lý theo chỉ dẫn."
+            explanation: "Đúng. Controller là bên quyết định mục đích và phương tiện xử lý dữ liệu telemetry, còn processor (như nhà cung cấp SaaS observability) xử lý dữ liệu thay mặt và theo chỉ dẫn bằng văn bản của controller."
+          - id: "D"
+            answer: "Ai cấp tài khoản đăng nhập cho người dùng cuối của ứng dụng."
+            explanation: "Sai. Cơ chế cấp tài khoản ứng dụng chỉ là một nghiệp vụ kỹ thuật, không tự động xác định vai trò xử lý telemetry."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi thuê nhà cung cấp lưu trữ telemetry, hợp đồng cần làm rõ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy định mức băng thông, dung lượng và thời gian uptime cam kết."
+            explanation: "Sai. SLA kỹ thuật về băng thông và uptime là cần thiết nhưng chưa đủ về mặt tuân thủ quản trị dữ liệu."
+          - id: "B"
+            answer: "Làm rõ phạm vi, bảo mật, quyền dữ liệu và xóa dữ liệu."
+            explanation: "Đúng. Hợp đồng/thỏa thuận xử lý dữ liệu (DPA) với vendor cần quy định rõ phạm vi xử lý, biện pháp bảo mật, subprocessor, hỗ trợ quyền chủ thể, thông báo sự cố và hoàn trả/xóa dữ liệu khi chấm dứt."
+          - id: "C"
+            answer: "Ghi rõ phiên bản API cùng lịch bảo trì của nền tảng lưu trữ."
+            explanation: "Sai. Phiên bản API và lịch bảo trì không thay thế được các điều khoản bảo vệ và quyền kiểm soát dữ liệu."
+          - id: "D"
+            answer: "Xác định quyền truy cập dashboard cho nhóm vận hành nội bộ."
+            explanation: "Sai. Phân quyền dashboard cho nhân viên nội bộ do tổ chức tự quản trị, không phải toàn bộ nội dung cam kết dữ liệu với vendor."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Data flow map cho telemetry nên thể hiện thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liệt kê các service có endpoint HTTP và cổng đang mở."
+            explanation: "Sai. Danh sách cổng mở chỉ phục vụ kiểm tra bảo mật mạng, không thể hiện đường đi và điểm lưu dữ liệu telemetry."
+          - id: "B"
+            answer: "Thể hiện nguồn, pipeline, backend, người nhận và vùng lưu."
+            explanation: "Đúng. Sơ đồ luồng dữ liệu (data flow map) cần vẽ rõ điểm phát sinh (app/infra), collector/pipeline trung gian, nơi lưu trữ (region/vendor), bản sao lưu và nhóm/bên tiếp nhận dữ liệu."
+          - id: "C"
+            answer: "Tổng hợp tên metric, dashboard và số lần alert kích hoạt."
+            explanation: "Sai. Số lần alert nổ không mô tả được kiến trúc di chuyển và lưu trữ dữ liệu qua các ranh giới hệ thống."
+          - id: "D"
+            answer: "Liệt kê tài khoản có quyền admin trên cụm Kubernetes."
+            explanation: "Sai. Danh sách admin Kubernetes là thông tin kiểm soát truy cập cụm chứ không phải bản đồ luồng dữ liệu telemetry."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi telemetry đi qua biên giới quốc gia, bước đánh giá nào cần thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định nơi dữ liệu đi qua và áp dụng yêu cầu chuyển giao liên quan."
+            explanation: "Đúng. Cần lập bản đồ các quốc gia/vùng mà dữ liệu đi qua hoặc được truy cập từ xa, kiểm tra quy định chuyển dữ liệu xuyên biên giới và áp dụng cơ chế bảo vệ hợp lệ (như SCC, đánh giá tác động chuyển giao, mã hóa)."
+          - id: "B"
+            answer: "Giả định mã hóa TLS tự động đáp ứng mọi yêu cầu chuyển dữ liệu."
+            explanation: "Sai. TLS bảo vệ dữ liệu trên đường truyền nhưng không tự thay thế được căn cứ pháp lý hay đánh giá rủi ro cho việc chuyển dữ liệu sang quốc gia khác."
+          - id: "C"
+            answer: "Chỉ kiểm tra quốc gia đặt dashboard mà bỏ qua nơi lưu trữ."
+            explanation: "Sai. Vị trí lưu trữ dữ liệu gốc, bản sao lưu và nơi nhân sự hỗ trợ truy cập vào dữ liệu đều có thể tính là chuyển giao dữ liệu."
+          - id: "D"
+            answer: "Đổi tên trường dữ liệu để không cần xem xét luồng chuyển giao."
+            explanation: "Sai. Đổi tên trường không làm mất tính chất dữ liệu cá nhân bên trong bản ghi telemetry."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Data residency khác cross-border transfer ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Residency nói nơi người dùng đăng nhập; transfer nói vị trí dashboard."
+            explanation: "Sai. Ngược với định nghĩa thực tế: residency gắn với vị trí lưu trữ dữ liệu tại vùng/quốc gia xác định."
+          - id: "B"
+            answer: "Residency là nơi lưu; transfer là luồng qua biên giới."
+            explanation: "Đúng. Data residency chỉ vị trí địa lý nơi dữ liệu được lưu trữ vật lý/định cư, còn cross-border transfer là việc truyền, sao chép hoặc truy cập dữ liệu vượt qua ranh giới quốc gia/vùng pháp lý."
+          - id: "C"
+            answer: "Residency chỉ áp dụng logs; transfer chỉ áp dụng metrics."
+            explanation: "Sai. Cả hai khái niệm đều áp dụng cho mọi loại telemetry có dữ liệu thuộc phạm vi quản trị (logs, traces, metrics)."
+          - id: "D"
+            answer: "Hai khái niệm luôn đồng nghĩa khi dùng dịch vụ cloud."
+            explanation: "Sai. Ngay cả khi dữ liệu lưu tại một region cố định (residency), việc kỹ sư hoặc hệ thống phân tích ở quốc gia khác truy cập vào dữ liệu đó vẫn có thể cấu thành cross-border transfer."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Lưu giữ, Legal Hold, Xóa dữ liệu và Quyền chủ thể"
+    questions:
+      - index: 0
+        question: "Retention schedule cho logs, metrics và traces nên dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mục đích, nghĩa vụ áp dụng, nhu cầu vận hành và rủi ro lưu giữ."
+            explanation: "Đúng. Lịch lưu giữ phải cân bằng giữa thời gian tối thiểu theo yêu cầu pháp lý/kiểm toán, nhu cầu điều tra sự cố kỹ thuật và giới hạn tối đa nhằm giảm rủi ro rò rỉ và chi phí."
+          - id: "B"
+            answer: "Một thời hạn chung dài nhất để mọi nhóm dễ cấu hình."
+            explanation: "Sai. Áp dụng thời hạn dài nhất cho cả dữ liệu không cần giữ lâu (như debug logs) sẽ tăng rủi ro vi phạm lưu giữ quá mức và đội chi phí."
+          - id: "C"
+            answer: "Dung lượng ổ đĩa còn trống tại thời điểm triển khai Collector."
+            explanation: "Sai. Chính sách lưu giữ phải xuất phát từ yêu cầu nghiệp vụ và tuân thủ trước, rồi mới tính toán dung lượng hạ tầng đáp ứng."
+          - id: "D"
+            answer: "Mặc định thời hạn của vendor mà không cần rà soát nội bộ."
+            explanation: "Sai. Mặc định của vendor có thể quá ngắn cho kiểm toán hoặc quá dài so với chính sách bảo vệ dữ liệu của tổ chức."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Legal hold ảnh hưởng quy trình xóa telemetry như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạm giữ dữ liệu thuộc phạm vi hold theo phê duyệt và ghi nhận rõ."
+            explanation: "Đúng. Khi có lệnh bảo toàn pháp lý (legal hold) hợp lệ, hệ thống phải tạm dừng xóa tự động đối với đúng phạm vi dữ liệu liên quan và lưu vết phê duyệt cho đến khi có quyết định gỡ hold."
+          - id: "B"
+            answer: "Tự động xóa toàn bộ telemetry ngay khi có yêu cầu pháp lý."
+            explanation: "Sai. Xóa dữ liệu khi đang có yêu cầu legal hold là hành vi tiêu hủy bằng chứng nghiêm trọng."
+          - id: "C"
+            answer: "Giữ vĩnh viễn mọi dữ liệu của mọi hệ thống không phân biệt phạm vi."
+            explanation: "Sai. Legal hold chỉ áp dụng cho tập dữ liệu thuộc phạm vi điều tra/tranh chấp được phê duyệt, không giữ tràn lan vô thời hạn mọi hệ thống."
+          - id: "D"
+            answer: "Bỏ qua lịch sử truy cập vì dữ liệu đã được khóa lưu giữ."
+            explanation: "Sai. Dữ liệu thuộc legal hold càng cần kiểm soát chặt và ghi audit đầy đủ mọi lượt truy cập."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi hết thời hạn lưu giữ, quy trình deletion có kiểm soát cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ẩn dữ liệu khỏi dashboard nhưng giữ nguyên bản lưu trữ."
+            explanation: "Sai. Chỉ ẩn trên giao diện không thực sự xóa dữ liệu khỏi kho lưu trữ theo chính sách retention."
+          - id: "B"
+            answer: "Đổi tên series hoặc index để người dùng không tìm thấy nữa."
+            explanation: "Sai. Đổi tên chỉ làm khó tìm kiếm chứ dữ liệu thực vẫn tồn tại trên đĩa."
+          - id: "C"
+            answer: "Xóa hoặc làm mất khả năng truy cập theo chính sách và xác minh kết quả."
+            explanation: "Đúng. Việc xóa (hoặc crypto-shredding/xóa index/block theo chính sách) cần bao gồm cả kho chính lẫn bản sao liên quan và có cơ chế xác minh/ghi nhận đã hoàn tất."
+          - id: "D"
+            answer: "Chỉ xóa bản production và bỏ qua bản sao downstream."
+            explanation: "Sai. Bỏ sót dữ liệu còn nằm ở bản sao downstream hoặc kho xuất báo cáo sẽ làm quy trình xóa không đầy đủ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Vì sao backup telemetry cần có chính sách retention và deletion riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Backup chỉ lưu cấu hình nên không thể chứa telemetry đã thu thập."
+            explanation: "Sai. Snapshot và backup của hệ thống log/TSDB/trace hoàn toàn chứa bản sao của dữ liệu telemetry thực tế."
+          - id: "B"
+            answer: "Bản sao lưu có thể tiếp tục chứa dữ liệu sau khi kho chính đã xóa."
+            explanation: "Đúng. Nếu không quản lý vòng đời backup riêng (hoặc áp dụng cơ chế như crypto-shredding / xử lý khi khôi phục), dữ liệu đã xóa trên kho chính hoặc theo yêu cầu cá nhân vẫn có thể tồn tại hoặc hồi sinh khi restore backup."
+          - id: "C"
+            answer: "Xóa dữ liệu trong TSDB luôn tự xóa mọi bản backup ngoại tuyến."
+            explanation: "Sai. Các bản snapshot/backup bất biến hoặc ngoại tuyến không tự động bị chỉnh sửa khi xóa dữ liệu trên kho đang chạy."
+          - id: "D"
+            answer: "Backup được mã hóa nên không cần kiểm soát vòng đời dữ liệu."
+            explanation: "Sai. Mã hóa chỉ bảo vệ tính bí mật, không thay thế quy định về thời hạn giữ và xóa backup đúng hạn."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Để đáp ứng yêu cầu truy cập dữ liệu cá nhân trong telemetry, tổ chức cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một dashboard tổng hợp không có filter theo định danh hoặc thời gian."
+            explanation: "Sai. Dashboard không lọc được theo định danh và khoảng thời gian sẽ không thể trích xuất riêng dữ liệu của một chủ thể."
+          - id: "B"
+            answer: "Chỉ quyền đọc Prometheus vì mọi dữ liệu khác đều phi cá nhân."
+            explanation: "Sai. Phần lớn dữ liệu gắn với người dùng nằm trong logs và traces, không chỉ ở Prometheus."
+          - id: "C"
+            answer: "Khả năng tìm kiếm theo định danh đã kiểm soát trên các kho liên quan."
+            explanation: "Đúng. Cần quy trình xác minh danh tính người yêu cầu và khả năng truy vấn có kiểm soát qua các kho telemetry thuộc phạm vi inventory để trích xuất (hoặc xóa) đúng dữ liệu liên quan mà không làm lộ dữ liệu người khác."
+          - id: "D"
+            answer: "Một bản export toàn bộ logs không cần xác minh người yêu cầu."
+            explanation: "Sai. Xuất toàn bộ logs mà không xác minh sẽ làm lộ dữ liệu cá nhân của tất cả người dùng khác."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Kiểm soát truy cập và Mã hóa Telemetry"
+    questions:
+      - index: 0
+        question: "RBAC và least privilege trong nền tảng telemetry nhằm bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi kỹ sư có quyền admin để giảm thời gian xử lý sự cố."
+            explanation: "Sai. Cấp quyền admin cho tất cả kỹ sư phá vỡ nguyên tắc tối thiểu hóa quyền hạn và tăng rủi ro lạm dụng hoặc xóa nhầm dữ liệu."
+          - id: "B"
+            answer: "Quyền đọc và quyền xóa được gộp để đơn giản hóa vận hành."
+            explanation: "Sai. Gộp quyền đọc hàng ngày với quyền xóa làm tăng nguy cơ mất hoặc phá hủy dữ liệu audit/telemetry."
+          - id: "C"
+            answer: "Quyền truy cập được cấp theo tên host thay vì danh tính người dùng."
+            explanation: "Sai. Phân quyền theo danh tính cá nhân/vai trò (RBAC) giúp truy vết trách nhiệm rõ ràng, không thể chỉ dựa vào tên host."
+          - id: "D"
+            answer: "Mỗi vai trò chỉ truy cập dữ liệu và thao tác cần cho nhiệm vụ."
+            explanation: "Đúng. RBAC kết hợp nguyên tắc đặc quyền tối thiểu bảo đảm từng nhóm (dev, SRE, security, auditor) chỉ xem được tập tín hiệu/dịch vụ thuộc phạm vi và chỉ thực hiện đúng thao tác được phép."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Tài khoản break-glass nên được quản lý theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng làm tài khoản thường trực để tránh chờ phê duyệt."
+            explanation: "Sai. Dùng tài khoản khẩn cấp cho công việc hằng ngày sẽ vô hiệu hóa các lớp kiểm soát truy cập thông thường."
+          - id: "B"
+            answer: "Chia sẻ mật khẩu giữa các nhóm và đổi khi có người nghỉ việc."
+            explanation: "Sai. Dùng chung mật khẩu làm mất khả năng xác định chính xác ai đã thực hiện thao tác trong tình huống khẩn cấp."
+          - id: "C"
+            answer: "Cấp quyền khẩn cấp có thời hạn, lý do và audit sau sử dụng."
+            explanation: "Đúng. Quy trình break-glass chuẩn chỉ kích hoạt quyền nâng cao tạm thời trong thời gian ngắn (time-bound), bắt buộc gắn mã sự cố/lý do, ghi log chi tiết và được rà soát hậu kiểm."
+          - id: "D"
+            answer: "Tắt audit để thao tác khẩn cấp không bị gián đoạn."
+            explanation: "Sai. Thao tác ở đặc quyền cao trong lúc khẩn cấp càng bắt buộc phải được ghi nhận audit chặt chẽ hơn."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Separation of duties trong quản trị telemetry có lợi ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép một quản trị viên tự yêu cầu và tự duyệt mọi thay đổi."
+            explanation: "Sai. Tự yêu cầu và tự phê duyệt triệt tiêu hoàn toàn cơ chế kiểm soát chéo của separation of duties."
+          - id: "B"
+            answer: "Chuyển trách nhiệm kiểm soát truy cập sang nhà cung cấp cloud."
+            explanation: "Sai. Phân tách nhiệm vụ (SoD) là nguyên tắc quản trị quyền hạn bên trong tổ chức và quy trình phê duyệt, không phải việc đẩy trách nhiệm sang vendor."
+          - id: "C"
+            answer: "Tách người yêu cầu, phê duyệt và thực hiện thao tác nhạy cảm."
+            explanation: "Đúng. Separation of duties ngăn một cá nhân đơn lẻ vừa có thể tự thay đổi cấu hình nhạy cảm (như rút ngắn retention, tắt audit, truy cập dữ liệu thô) vừa tự phê duyệt hoặc xóa dấu vết."
+          - id: "D"
+            answer: "Đảm bảo mọi thay đổi retention được triển khai không cần review."
+            explanation: "Sai. Thay đổi retention ảnh hưởng trực tiếp tới tuân thủ và bằng chứng, bắt buộc phải có bước review độc lập."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Mã hóa in transit cho telemetry nên được áp dụng ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trên giao diện web khi người dùng mở xem dashboard."
+            explanation: "Sai. Chỉ mã hóa HTTPS ở giao diện dashboard mà để luồng từ agent/ứng dụng tới Collector và backend chạy plaintext vẫn có nguy cơ bị nghe lén."
+          - id: "B"
+            answer: "Trên phân vùng ổ đĩa nơi Prometheus lưu TSDB block."
+            explanation: "Sai. Mã hóa phân vùng ổ đĩa lưu dữ liệu là mã hóa lúc nghỉ (encryption at rest), không phải in transit."
+          - id: "C"
+            answer: "Trên bản backup sau khi dữ liệu đã hoàn tất truyền đi."
+            explanation: "Sai. Mã hóa bản backup thuộc phạm vi encryption at rest, không bảo vệ gói tin khi đang di chuyển qua mạng."
+          - id: "D"
+            answer: "Dùng TLS trên các kết nối truyền telemetry."
+            explanation: "Đúng. Toàn bộ chặng truyền dữ liệu qua mạng (ứng dụng -> agent -> collector -> storage backend/vendor và truy vấn UI/API) cần dùng TLS (ưu tiên mTLS nội bộ) để chống nghe lén và giả mạo."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Mã hóa at rest cần đi kèm biện pháp quản lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý khóa, phân quyền sử dụng và vòng đời xoay khóa."
+            explanation: "Đúng. Mã hóa dữ liệu lưu trữ chỉ an toàn thực sự khi đi kèm KMS/HSM để bảo vệ khóa, kiểm soát chặt ai được giải mã và có lịch xoay vòng khóa (key rotation) định kỳ hoặc khi nghi ngờ lộ."
+          - id: "B"
+            answer: "Đặt khóa mã hóa trong cùng file cấu hình công khai của agent."
+            explanation: "Sai. Lưu khóa giải mã chung chỗ hoặc trong cấu hình lộ sẽ làm mất hoàn toàn tác dụng của mã hóa."
+          - id: "C"
+            answer: "Dùng một khóa chung không đổi cho mọi môi trường và vendor."
+            explanation: "Sai. Dùng chung một khóa cố định giữa dev/prod hoặc nhiều hệ thống làm tăng phạm vi thiệt hại khi khóa bị lộ."
+          - id: "D"
+            answer: "Chỉ mã hóa tên file, giữ payload telemetry ở dạng rõ."
+            explanation: "Sai. Dữ liệu nhạy cảm nằm bên trong payload telemetry chứ không phải ở tên file."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vì sao nên tách quyền quản lý encryption key khỏi quyền đọc telemetry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để mọi kỹ sư có thể tự khôi phục khóa khi quên mật khẩu."
+            explanation: "Sai. Việc khôi phục hoặc quản lý khóa mã hóa phải giới hạn cho vai trò bảo mật chuyên trách, không mở cho mọi kỹ sư."
+          - id: "B"
+            answer: "Để bỏ yêu cầu audit đối với các thao tác đọc telemetry."
+            explanation: "Sai. Dù tách quyền quản lý khóa, mọi thao tác nhạy cảm trên kho dữ liệu vẫn cần ghi audit."
+          - id: "C"
+            answer: "Để tăng cardinality của metric theo từng key đang sử dụng."
+            explanation: "Sai. Quản lý khóa KMS hoàn toàn không dùng để tăng cardinality của hệ thống metric."
+          - id: "D"
+            answer: "Tránh một tài khoản bị lộ vừa đọc dữ liệu vừa kiểm soát khóa."
+            explanation: "Đúng. Tách biệt quyền KMS (tạo/xoay/hủy khóa) khỏi quyền đọc kho dữ liệu giúp một admin lưu trữ không tự ý giải mã ngoài kiểm soát và tạo lớp phòng thủ theo chiều sâu nếu một tài khoản bị xâm nhập."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Bằng chứng kiểm toán, Ma trận nghĩa vụ và Kiểm soát Pipeline"
+    questions:
+      - index: 0
+        question: "Audit log cho thao tác quản trị telemetry nên ghi những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ payload logs và traces của người dùng được quản trị."
+            explanation: "Sai. Audit log quản trị ghi nhận hành động của quản trị viên trên hệ thống telemetry, không sao chép lại toàn bộ payload telemetry nhạy cảm."
+          - id: "B"
+            answer: "Actor, hành động, đối tượng, thời điểm và kết quả thao tác."
+            explanation: "Đúng. Nhật ký kiểm toán thao tác quản trị (như đổi RBAC, sửa retention, tạo legal hold, xuất dữ liệu) phải đủ thông tin: ai làm, làm gì, trên đối tượng nào, khi nào (UTC), kết quả và nguồn thực hiện."
+          - id: "C"
+            answer: "Chỉ địa chỉ IP của máy chủ lưu trữ và dung lượng còn lại."
+            explanation: "Sai. Thông tin dung lượng máy chủ không cho biết ai đã thay đổi cấu hình hay truy cập dữ liệu."
+          - id: "D"
+            answer: "Chỉ tên dashboard đã mở trong phiên làm việc."
+            explanation: "Sai. Chỉ ghi tên dashboard mà thiếu danh tính người thực hiện, hành động cấu hình nhạy cảm và kết quả sẽ không đủ làm bằng chứng kiểm toán."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Bằng chứng kiểm toán về cấu hình retention nên gồm những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ảnh chụp dashboard hiện tại không kèm thời gian hoặc phiên bản."
+            explanation: "Sai. Ảnh chụp rời rạc thiếu mốc thời gian và bằng chứng cấu hình thực thi trên hạ tầng không đáp ứng chuẩn kiểm toán."
+          - id: "B"
+            answer: "Một email xác nhận miệng không gắn với thay đổi cụ thể."
+            explanation: "Sai. Lời xác nhận chung chung thiếu bằng chứng kỹ thuật đối chiếu trên hệ thống đang chạy không có giá trị chứng minh tuân thủ."
+          - id: "C"
+            answer: "Chỉ giá trị retention đang chạy mà không lưu lịch sử thay đổi."
+            explanation: "Sai. Kiểm toán viên thường cần thấy cả chính sách đã phê duyệt và lịch sử thay đổi (change history) trong kỳ kiểm toán."
+          - id: "D"
+            answer: "Phiên bản policy, phê duyệt, cấu hình triển khai và kết quả kiểm tra."
+            explanation: "Đúng. Bộ bằng chứng kiểm toán đầy đủ chứng minh sự liên kết từ quy định (policy có phiên bản), bằng chứng phê duyệt (PR/ticket), cấu hình thực tế đang chạy (Git/IaC/runtime) và log xác minh xóa dữ liệu định kỳ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để chứng minh evidence không bị thay đổi sau khi thu thập, có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo checksum, kiểm soát truy cập và lưu lịch sử bàn giao."
+            explanation: "Đúng. Tính hàm băm mật mã (SHA-256 checksum) ngay khi thu thập, lưu trên kho chỉ đọc/WORM có kiểm soát truy cập và ghi nhận chain-of-custody giúp chứng minh tính toàn vẹn của bằng chứng."
+          - id: "B"
+            answer: "Đặt tên file có chữ `final` rồi gửi qua chat nhóm."
+            explanation: "Sai. Tên file hay gửi qua chat không ngăn được việc sửa đổi và cũng không cung cấp cơ chế xác minh toàn vẹn toán học."
+          - id: "C"
+            answer: "Nén file bằng ZIP mà không kiểm tra tính toàn vẹn sau đó."
+            explanation: "Sai. Tệp ZIP thông thường không có chữ ký hay checksum lưu độc lập vẫn dễ bị giải nén, sửa lại và đóng gói lại."
+          - id: "D"
+            answer: "Lưu bằng chứng trong thư mục chia sẻ có quyền sửa cho mọi người."
+            explanation: "Sai. Cho phép mọi người sửa trên kho bằng chứng làm mất hoàn toàn độ tin cậy trước kiểm toán viên."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một ma trận nghĩa vụ telemetry hữu ích nên liên kết những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nối yêu cầu, dữ liệu, kiểm soát, owner và bằng chứng."
+            explanation: "Đúng. Compliance obligation matrix ánh xạ rõ ràng từng yêu cầu pháp lý/chính sách tới phạm vi tín hiệu dữ liệu, biện pháp kiểm soát kỹ thuật/tổ chức, người chịu trách nhiệm (owner) và loại bằng chứng cần thu thập."
+          - id: "B"
+            answer: "Tên vendor, màu dashboard, số panel và tần suất refresh."
+            explanation: "Sai. Giao diện dashboard không phản ánh các nghĩa vụ tuân thủ hay biện pháp kiểm soát dữ liệu."
+          - id: "C"
+            answer: "Địa chỉ IP, hostname, cổng mạng và phiên bản JVM."
+            explanation: "Sai. Đây là thông số kỹ thuật máy chủ, không liên kết được yêu cầu tuân thủ với chủ sở hữu và bằng chứng."
+          - id: "D"
+            answer: "Tên nhóm, lịch trực, số lượng Pod và dung lượng RAM."
+            explanation: "Sai. Lịch trực hay thông số Pod/RAM là thông tin vận hành hạ tầng chứ không phải ma trận nghĩa vụ tuân thủ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Collector pipeline có thể hỗ trợ governance bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự xác định căn cứ pháp lý cho mọi trường dữ liệu thu thập."
+            explanation: "Sai. Căn cứ pháp lý và mục đích xử lý là quyết định của tổ chức/pháp chế, Collector chỉ thực thi quy tắc kỹ thuật đã cấu hình."
+          - id: "B"
+            answer: "Tự phê duyệt yêu cầu truy cập của chủ thể dữ liệu."
+            explanation: "Sai. Xác minh và phê duyệt yêu cầu của chủ thể dữ liệu thuộc quy trình quản trị và nhân sự phụ trách, không tự động hóa hoàn toàn ở Collector."
+          - id: "C"
+            answer: "Tự xóa mọi bản backup của backend bên ngoài."
+            explanation: "Sai. Collector là thành phần chuyển tiếp trên đường truyền telemetry, không có quyền xóa snapshot của các backend bên ngoài."
+          - id: "D"
+            answer: "Lọc, redact và phân tuyến trước khi export."
+            explanation: "Đúng. Tập trung hóa tại Collector pipeline (như OpenTelemetry Collector processors) giúp thực thi nhất quán việc drop trường thừa, mask/redact PII, gắn nhãn phân loại và định tuyến đúng đích theo vùng/retention."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi dùng sampling để giảm lượng traces, điều gì vẫn phải được bảo đảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sampling tự động làm mọi trace còn lại trở thành anonymized."
+            explanation: "Sai. Lấy mẫu chỉ giảm số lượng trace được giữ lại, còn mỗi trace được giữ vẫn có thể chứa đầy đủ dữ liệu cá nhân nếu không redact."
+          - id: "B"
+            answer: "Sampling không cho phép giữ dữ liệu ngoài mục đích."
+            explanation: "Đúng. Sampling là biện pháp giảm khối lượng kỹ thuật, không miễn trừ các yêu cầu tối thiểu hóa thuộc tính, giới hạn mục đích, bảo vệ quyền truy cập và xóa đúng hạn đối với các trace đã giữ lại (cũng như không làm mất các bản ghi bắt buộc kiểm toán ở luồng khác)."
+          - id: "C"
+            answer: "Chỉ cần giảm tỷ lệ sample là không cần retention policy."
+            explanation: "Sai. Dù chỉ giữ 1% traces, số dữ liệu đó vẫn phải tuân thủ lịch lưu giữ và xóa khi hết hạn."
+          - id: "D"
+            answer: "Trace không được sample không thể tồn tại trong log khác."
+            explanation: "Sai. Việc một trace không được sample ở trace backend không ngăn ứng dụng ghi log thông thường (và vẫn có thể giữ các bản ghi audit/security đầy đủ ở luồng log)."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Policy-as-code cho telemetry governance đem lại lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế hoàn toàn việc rà soát pháp lý và phê duyệt của con người."
+            explanation: "Sai. Policy-as-code hỗ trợ tự động hóa kiểm tra kỹ thuật chứ không thay thế được đánh giá ngữ cảnh pháp lý hay phê duyệt rủi ro của con người."
+          - id: "B"
+            answer: "Cho phép exporter tự mở rộng quyền truy cập khi bị lỗi."
+            explanation: "Sai. Quy tắc quản trị phải ngăn chặn cấu hình sai hoặc mở rộng quyền ngoài ý muốn, không tự nới lỏng bảo mật khi có lỗi."
+          - id: "C"
+            answer: "Đảm bảo mọi yêu cầu tuân thủ giống nhau ở mọi quốc gia."
+            explanation: "Sai. Quy định pháp lý khác nhau theo từng quốc gia và ngành nghề; policy-as-code chỉ giúp hiện thực hóa các bộ quy tắc khác nhau đó một cách nhất quán."
+          - id: "D"
+            answer: "Kiểm tra quy tắc nhất quán ngay trong pipeline triển khai."
+            explanation: "Đúng. Viết quy tắc tuân thủ dưới dạng mã (như kiểm tra cấu hình Collector có bật redaction/TLS, chặn gắn label PII, kiểm tra mức retention tối đa trong CI/CD) giúp phát hiện vi phạm trước khi deploy."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Rà soát định kỳ, Xử lý sự cố lộ lọt và Đánh giá theo bối cảnh"
+    questions:
+      - index: 0
+        question: "Rà soát quyền truy cập định kỳ nên tập trung vào việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng quyền admin cho tài khoản hoạt động thường xuyên."
+            explanation: "Sai. Hoạt động thường xuyên không có nghĩa là cần quyền admin; rà soát định kỳ nhằm thu hẹp quyền về mức tối thiểu cần thiết."
+          - id: "B"
+            answer: "Xóa tài khoản ít đăng nhập mà không hỏi chủ sở hữu."
+            explanation: "Sai. Cần đối chiếu với quản lý/chủ sở hữu vai trò và quy trình thay đổi nhân sự trước khi vô hiệu hóa để tránh gián đoạn tài khoản dự phòng hợp lệ."
+          - id: "C"
+            answer: "Xác nhận quyền còn cần thiết và thu hồi quyền dư thừa."
+            explanation: "Đúng. Access review định kỳ kiểm tra xem các tài khoản/nhóm có còn đúng vai trò công việc hiện tại không, phát hiện privilege creep và thu hồi ngay quyền không còn cần thiết."
+          - id: "D"
+            answer: "Chỉ kiểm tra quyền của nhân viên mới trong tháng đầu."
+            explanation: "Sai. Rủi ro tích tụ quyền (privilege creep) thường xảy ra ở nhân viên chuyển bộ phận hoặc người cũ nghỉ việc nếu không rà soát toàn bộ định kỳ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao dữ liệu telemetry ở môi trường dev/test nên được làm sạch hoặc tổng hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để giữ nguyên mọi payload production cho việc tái hiện lỗi chính xác."
+            explanation: "Sai. Đưa nguyên dữ liệu thật của khách hàng sang môi trường thử nghiệm nơi bảo mật thường lỏng lẻo hơn là rủi ro vi phạm rất phổ biến."
+          - id: "B"
+            answer: "Để các môi trường dùng chung một tài khoản truy cập backend."
+            explanation: "Sai. Môi trường dev/test và production phải tách biệt tài khoản và kho dữ liệu hoàn toàn."
+          - id: "C"
+            answer: "Tránh đưa dữ liệu production nhạy cảm sang môi trường thử."
+            explanation: "Đúng. Môi trường dev/test thường có nhiều người truy cập và kiểm soát ít chặt chẽ hơn; dùng dữ liệu giả lập (synthetic) hoặc đã làm sạch/ẩn danh giúp tuân thủ mục đích xử lý và tránh lộ PII."
+          - id: "D"
+            answer: "Để bỏ qua kiểm tra phân loại dữ liệu trong pipeline thử nghiệm."
+            explanation: "Sai. Pipeline thử nghiệm vẫn nên chạy các bộ kiểm tra phân loại và redaction để phát hiện lỗi trước khi lên production."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi phát hiện telemetry nhạy cảm bị gửi nhầm tới vendor, bước đầu phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa audit log ngay để tránh dữ liệu nhạy cảm bị xem lại."
+            explanation: "Sai. Xóa audit log làm mất dấu vết điều tra phạm vi sự cố và vi phạm nguyên tắc bảo toàn bằng chứng."
+          - id: "B"
+            answer: "Tiếp tục gửi dữ liệu cho đến khi có báo cáo kiểm toán cuối cùng."
+            explanation: "Sai. Để luồng dữ liệu nhạy cảm tiếp tục rò rỉ sang vendor sẽ làm mở rộng mức độ thiệt hại của sự cố."
+          - id: "C"
+            answer: "Chỉ đổi tên dashboard để người dùng không thấy dữ liệu đó."
+            explanation: "Sai. Đổi tên dashboard không ngăn được dữ liệu vẫn đang được gửi và lưu trữ ở hệ thống của vendor."
+          - id: "D"
+            answer: "Khoanh vùng luồng, hạn chế truy cập và giữ bằng chứng."
+            explanation: "Đúng. Cần lập tức chặn/sửa rule ở nguồn hoặc Collector để ngừng gửi thêm (containment), hạn chế quyền xem phần dữ liệu đã lọt, phối hợp vendor xóa có xác minh và lưu bằng chứng đánh giá."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Đánh giá một sự cố lộ telemetry cần xác định những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định dữ liệu, phạm vi, người nhận và nghĩa vụ."
+            explanation: "Đúng. Đánh giá tác động sự cố (incident impact assessment) cần trả lời loại dữ liệu nào bị lộ (secrets, PII, thông tin tài chính), số lượng/khoảng thời gian, ai đã nhận/truy cập và nghĩa vụ thông báo hay xoay khóa kèm theo."
+          - id: "B"
+            answer: "Đếm số lượng dashboard bị ảnh hưởng và thời gian tải trang."
+            explanation: "Sai. Thời gian tải trang hay số dashboard không đánh giá được rủi ro lộ bí mật hoặc dữ liệu cá nhân."
+          - id: "C"
+            answer: "Thống kê số lượng Pod đã restart trong khoảng thời gian sự cố."
+            explanation: "Sai. Số lần Pod restart chỉ là thông tin hạ tầng, không xác định được phạm vi dữ liệu bị lộ."
+          - id: "D"
+            answer: "Ghi nhận phiên bản exporter và số lần scrape thất bại."
+            explanation: "Sai. Phiên bản exporter có thể hữu ích khi debug kỹ thuật nhưng không phải yếu tố cốt lõi để đánh giá tác động và nghĩa vụ pháp lý của vụ lộ dữ liệu."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi sử dụng subprocessor mới cho telemetry, việc kiểm soát nào cần cập nhật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cập nhật dashboard nhóm vận hành và tên datasource Grafana."
+            explanation: "Sai. Chỉ đổi tên datasource và dashboard không đáp ứng các yêu cầu kiểm soát vendor và tuân thủ."
+          - id: "B"
+            answer: "Cập nhật địa chỉ endpoint mới trong file cấu hình scrape."
+            explanation: "Sai. Sửa endpoint cấu hình chỉ là thao tác kết nối kỹ thuật."
+          - id: "C"
+            answer: "Cập nhật vendor, luồng dữ liệu, rủi ro và hợp đồng."
+            explanation: "Đúng. Thêm subprocessor mới đòi hỏi cập nhật danh sách vendor/subprocessor, data flow map, đánh giá rủi ro bảo mật/chuyển giao biên giới, ký DPA và thông báo cho các bên liên quan nếu cam kết yêu cầu."
+          - id: "D"
+            answer: "Đổi tên metric prefix để phân biệt vendor cũ và vendor mới."
+            explanation: "Sai. Đổi tên prefix metric không giải quyết được bất kỳ nghĩa vụ quản trị subprocessor nào."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao yêu cầu tuân thủ cần được đánh giá theo bối cảnh và khu vực áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi tổ chức xử lý telemetry đều chịu cùng một bộ nghĩa vụ."
+            explanation: "Sai. Tổ chức y tế, tài chính, dịch vụ công hay SaaS tiêu dùng ở các khu vực khác nhau chịu các khung quy định và mức độ kiểm soát rất khác nhau."
+          - id: "B"
+            answer: "Chỉ nơi đặt máy chủ quyết định toàn bộ nghĩa vụ pháp lý."
+            explanation: "Sai. Nhiều quy định (như GDPR) áp dụng theo nơi cư trú của chủ thể dữ liệu hoặc nơi tổ chức hoạt động, không chỉ phụ thuộc vị trí đặt máy chủ."
+          - id: "C"
+            answer: "Một chứng chỉ bảo mật của vendor tự động bao phủ mọi yêu cầu."
+            explanation: "Sai. Chứng chỉ như SOC 2 hay ISO 27001 của vendor hỗ trợ chứng minh kiểm soát kỹ thuật nhưng không tự thay thế nghĩa vụ của controller như cấu hình retention, redaction hay quyền chủ thể."
+          - id: "D"
+            answer: "Phạm vi, vai trò, loại dữ liệu và quy định có thể khác nhau."
+            explanation: "Đúng. Mỗi bối cảnh triển khai có đặc thù về vai trò pháp lý (controller/processor), loại dữ liệu chứa trong telemetry, vị trí người dùng/hạ tầng và khung quy định áp dụng (GDPR, HIPAA, PCI-DSS, luật địa phương)."
+        correctAnswerId: "D"

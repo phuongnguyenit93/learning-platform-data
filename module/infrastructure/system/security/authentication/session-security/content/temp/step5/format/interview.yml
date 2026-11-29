@@ -1,0 +1,469 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Session Management, Session ID và Lưu trữ Trạng thái Server"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích phiên đăng nhập duy trì trạng thái xác thực giữa nhiều HTTP request vốn độc lập như thế nào?"
+        knowledge: "Giao thức HTTP mang bản chất phi trạng thái (stateless), mỗi request không tự động ghi nhớ lịch sử các request trước đó. Cơ chế session tạo ra một phiên làm việc phía server gắn với một định danh bí mật duy nhất (session ID): sau khi người dùng xác thực thành công, server lưu trạng thái người dùng ở backend và gửi session ID về client (thường qua `Set-Cookie`), để các request kế tiếp đính kèm ID này giúp server ánh xạ lại đúng ngữ cảnh phiên đang hoạt động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt xác thực danh tính, session management và authorization trong một ứng dụng web ra sao?"
+        knowledge: "Xác thực danh tính (Authentication) xác minh người dùng là ai tại thời điểm đăng nhập (bằng mật khẩu, passkey, MFA, SSO); Session Management quản lý vòng đời trạng thái đã xác thực đó xuyên suốt chuỗi tương tác (cấp ID, bảo vệ kênh truyền, timeout, rotate, thu hồi); còn Authorization kiểm tra xem danh tính gắn với phiên hiện tại có quyền thực hiện thao tác cụ thể trên tài nguyên hay không. Ba lớp này tách biệt nhau để lỗi ở một lớp không làm sụp đổ giả định an toàn của lớp khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ so sánh session lưu trạng thái phía server với mô hình token tự chứa về khả năng thu hồi, mở rộng và vận hành như thế nào?"
+        knowledge: "Stateful server-side session giữ trạng thái tại store tập trung nên thu hồi phiên tức thì (logout, đổi mật khẩu, khóa tài khoản), ẩn hoàn toàn payload khỏi client và giữ kích thước cookie nhỏ gọn, nhưng đòi hỏi tra cứu session store trên mỗi request. Ngược lại, token tự chứa (như JWT stateless) giảm phụ thuộc vào store khi mở rộng ngang nhờ xác minh chữ ký cục bộ, nhưng rất khó thu hồi trước hạn nếu không duy trì revocation list và dễ phình kích thước header hoặc lộ claim nếu không mã hóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định ranh giới tin cậy giữa browser, reverse proxy, ứng dụng và session store trong kiến trúc phiên ra sao?"
+        knowledge: "Browser là môi trường không hoàn toàn tin cậy phía client (người dùng hoặc script XSS/extension có thể can thiệp request/header); reverse proxy là biên chấm dứt TLS và chuyển tiếp metadata tin cậy sau khi lọc header giả mạo; lớp ứng dụng sở hữu logic kiểm tra phiên, vòng đời cookie và quyền hạn; còn session store nằm trong vùng mạng nội bộ riêng tư chỉ cho phép ứng dụng truy cập qua kết nối xác thực. Mọi ranh giới đều phải xác minh đầu vào chứ không tin mù quáng dữ liệu từ tầng ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế session identifier sao cho ngẫu nhiên, khó đoán, không chứa PII và không tiết lộ dữ liệu nghiệp vụ như thế nào?"
+        knowledge: "Session ID phải đóng vai trò là một opaque handle (mã định danh mờ đục) được sinh hoàn toàn từ bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG), tuyệt đối không dùng số tự tăng, timestamp, địa chỉ IP hay hash của `userId`/email. Nhờ không nhúng PII hay cấu trúc dữ liệu nghiệp vụ vào session ID, kẻ tấn công không thể suy đoán ID hợp lệ tiếp theo, không khai thác được thông tin người dùng nếu ID bị lộ tạm thời và giảm thiểu rủi ro rò rỉ dữ liệu qua URL/cache/proxy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lựa chọn độ dài và entropy của session ID dựa trên nguy cơ dò đoán, tốc độ request và thời hạn phiên ra sao?"
+        knowledge: "Theo khuyến nghị bảo mật web (OWASP), session ID cần có ít nhất 128 bit độ dài và tối thiểu 64 bit entropy thực sự (thực tế thường dùng 128–256 bit từ CSPRNG) để chống tấn công brute-force trực tuyến. Có thể ước lượng xác suất đoán trúng dựa trên công thức `(số_lần_thử * số_phiên_đang_hoạt_động) / 2^entropy`: khi lưu lượng request lớn, nhiều phiên tồn tại đồng thời và thời hạn phiên dài, cần tăng entropy cùng với rate limiting để xác suất đoán trúng tiệm cận bằng không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giải thích vì sao session ID phải được coi như bearer secret và người nắm giữ nó có thể kế thừa quyền của phiên như thế nào?"
+        knowledge: "Session ID hoạt động như một bearer credential: máy chủ nhận diện người dùng chỉ dựa trên việc request trình ra đúng chuỗi ID đang còn hiệu lực trong session store, nên bất kỳ chủ thể nào sở hữu được session ID đó (qua đánh cắp cookie, lộ log, nghe lén kênh không mã hóa) đều mạo danh trọn vẹn danh tính và quyền hạn của nạn nhân mà không cần biết mật khẩu. Vì vậy session ID phải được bảo vệ ngang hàng với bí mật xác thực từ lúc sinh, truyền tải, lưu trữ tới khi hủy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ lưu session state phía server theo nguyên tắc tối thiểu dữ liệu và phân tách metadata vận hành với thông tin nhạy cảm ra sao?"
+        knowledge: "Áp dụng nguyên tắc data minimization: bản ghi session phía server chỉ lưu những trường thật sự cần cho kiểm soát phiên (`userId`, `createdAt`, `lastAccessAt`, `expiresAt`, `authLevel`, `csrfTokenHash`, `deviceFingerprintSummary`) và tránh nhồi hồ sơ cá nhân lớn hay dữ liệu bí mật tài chính vào session. Việc phân tách metadata vận hành với dữ liệu nhạy cảm giúp giảm chi phí serialize/mạng trên mọi request và hạn chế thiệt hại nếu session store bị truy cập trái phép."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định những dữ liệu nào nên lưu trong session và dữ liệu nào nên truy vấn lại từ nguồn có thẩm quyền như thế nào?"
+        knowledge: "Dữ liệu bất biến trong suốt vòng đời phiên (như `userId`, `sessionId`, `issuedAt`, mức MFA đã xác thực) phù hợp lưu trong session; ngược lại, các trạng thái thay đổi liên tục hoặc nhạy cảm về phân quyền (vai trò/role mới nhất, trạng thái khóa tài khoản, số dư, cấu hình quyền chi tiết) cần được truy vấn lại hoặc đồng bộ từ nguồn có thẩm quyền (database/IAM hoặc cache có invalidation). Nếu lưu cache quyền quá lâu trong session, người dùng bị hạ quyền vẫn giữ quyền cũ cho đến khi hết phiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Bảo mật Cookie, Flags, Prefix và TLS/Proxy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn cookie làm phương tiện vận chuyển session ID và giải thích vì sao không nên đưa session ID vào URL như thế nào?"
+        knowledge: "HTTP cookie được trình duyệt quản lý tự động theo chính sách cô lập của trình duyệt và hỗ trợ các cờ bảo vệ (`HttpOnly`, `Secure`, `SameSite`). Ngược lại, đưa session ID vào URL (query string/path) gây rò rỉ nghiêm trọng qua lịch sử trình duyệt, bookmark, log của proxy/server, HTTP `Referer` header khi người dùng bấm liên kết sang trang ngoài, và tạo điều kiện cho kẻ tấn công gửi link chứa sẵn session ID (session fixation)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế cookie session với thuộc tính Secure, HttpOnly và SameSite phù hợp theo ngữ cảnh ứng dụng ra sao?"
+        knowledge: "Ba thuộc tính cốt lõi bảo vệ session cookie gồm: `Secure` (chỉ gửi cookie qua kênh HTTPS đã mã hóa, chặn nghe lén trên HTTP thuần); `HttpOnly` (ngăn JavaScript phía client đọc qua `document.cookie`, giảm thiểu đánh cắp session ID khi có XSS); và `SameSite` (`Lax` hoặc `Strict`, kiểm soát việc gửi cookie trong các request từ site khác để giảm CSRF). Giá trị cụ thể cần điều chỉnh theo luồng điều hướng SSO/OAuth hoặc nhúng cross-site hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt cookie host-only với cookie có Domain attribute và đánh giá phạm vi chia sẻ session giữa các subdomain như thế nào?"
+        knowledge: "Cookie không khai báo thuộc tính `Domain` là host-only cookie: trình duyệt chỉ gửi nó tới đúng hostname đã phát hành (không gửi sang subdomain). Khi thiết lập `Domain=example.com`, cookie được mở rộng chia sẻ cho tất cả subdomain (`a.example.com`, `b.example.com`), điều này mở rộng bề mặt tấn công vì một subdomain ít an toàn hoặc bị chiếm quyền (subdomain takeover/XSS) có thể đọc hoặc ghi đè session cookie của ứng dụng chính."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn Path và Domain để giảm phạm vi cookie mà không tạo cảm giác bảo vệ sai về ranh giới bảo mật ra sao?"
+        knowledge: "Thuộc tính `Path` (ví dụ `Path=/app`) chỉ giới hạn trình duyệt gửi cookie theo tiền tố đường dẫn nhưng không phải ranh giới bảo mật thực sự (same-origin policy cho phép một trang ở `/other` trên cùng origin đọc DOM hoặc thực hiện thao tác trên `/app` qua iframe/popup nếu không có `HttpOnly`). Tương tự, `Domain` chỉ thu hẹp về một host (tốt nhất là bỏ `Domain` để dùng host-only) vì cookie không cô lập hoàn toàn giữa các port trên cùng host và một subdomain vẫn có thể ghi đè cookie cha."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích tiền tố __Host- và __Secure- áp đặt những điều kiện nào lên cookie trong trình duyệt như thế nào?"
+        knowledge: "Cookie prefix (RFC 6265bis) ép trình duyệt kiểm tra ràng buộc bảo mật trước khi chấp nhận `Set-Cookie`: tiền tố `__Secure-` yêu cầu cookie bắt buộc phải có `Secure` và được thiết lập từ origin HTTPS; tiền tố `__Host-` nghiêm ngặt hơn, yêu cầu phải có `Secure`, xuất phát từ HTTPS, bắt buộc `Path=/` và tuyệt đối không được chứa thuộc tính `Domain` (ép thành host-only cookie). Nhờ `__Host-`, các subdomain độc hại hoặc kết nối HTTP không thể cài đè cookie phiên chính."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định khi nào dùng SameSite=Strict, Lax hoặc None dựa trên luồng điều hướng và tích hợp liên site như thế nào?"
+        knowledge: "`SameSite=Strict` không gửi cookie trong mọi ngữ cảnh cross-site (kể cả bấm link từ email/trang ngoài tới ứng dụng), phù hợp cho thao tác tài chính/quản trị cực nhạy cảm nhưng làm gián đoạn trải nghiệm điều hướng vào sâu bên trong; `SameSite=Lax` là mặc định cân bằng, cho phép gửi cookie ở top-level navigation an toàn (GET) nhưng chặn ở subrequest/POST cross-site; `SameSite=None; Secure` chỉ dùng khi bắt buộc tích hợp cross-site (iframe bên thứ ba, luồng SSO POST callback) và khi đó phải bù đắp bằng CSRF token chặt chẽ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt SameSite cookie policy với CORS và giải thích vì sao CORS không thay thế cơ chế chống CSRF ra sao?"
+        knowledge: "CORS (Cross-Origin Resource Sharing) kiểm soát quyền JavaScript từ một origin khác được đọc phản hồi HTTP trả về từ server, nhưng không ngăn trình duyệt gửi đi các simple request (`GET`, `POST` với form-urlencoded/text-plain) kèm cookie tới server đích. Trong khi đó `SameSite` kiểm soát ngay từ khâu trình duyệt có đính kèm cookie vào cross-site request hay không; do vậy cấu hình CORS chặt vẫn không chặn được CSRF dạng form submit ẩn và không thay thế được CSRF token/`SameSite`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế cookie expiration và Max-Age sao cho phù hợp với chính sách hết hạn session phía server như thế nào?"
+        knowledge: "Phân biệt non-persistent session cookie (không đặt `Expires`/`Max-Age`, trình duyệt xóa khi đóng browser, dù tính năng khôi phục tab hiện đại có thể giữ lại lâu hơn dự kiến) với persistent cookie có `Max-Age`. Nguyên tắc an toàn là server luôn đóng vai trò nguồn chân lý (source of truth) kiểm tra hết hạn thực tế; nếu đặt `Max-Age` cho cookie, giá trị này không nên vượt quá thời hạn tối đa phía server và cần được cập nhật đồng bộ khi gia hạn hoặc set về `0`/quá khứ khi đăng xuất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ đánh giá rủi ro cookie tồn tại sau khi session phía server đã hết hạn hoặc bị thu hồi ra sao?"
+        knowledge: "Rủi ro lớn nhất là nếu hệ thống chỉ dựa vào `Expires`/`Max-Age` ở phía browser mà không xóa bản ghi tại server store (hoặc không có cơ chế từ chối), kẻ tấn công giữ bản sao cookie cũ vẫn tiếp tục dùng được vô thời hạn dù người dùng đã đóng trình duyệt hay bấm đăng xuất. Ngược lại, khi server đã xóa/thu hồi bản ghi phiên, cookie còn sót ở trình duyệt sẽ không còn giá trị xác thực, chỉ cần lưu ý làm sạch thông điệp UX và tránh gửi lại ID cũ không cần thiết."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ bảo vệ session cookie qua TLS và xác định rủi ro khi TLS kết thúc tại reverse proxy hoặc load balancer như thế nào?"
+        knowledge: "Mọi phiên xác thực đều phải truyền qua TLS với HSTS bật để ngăn hạ cấp HTTPS sang HTTP và đánh cắp cookie trên mạng công cộng. Khi TLS được chấm dứt (TLS termination) tại reverse proxy hoặc load balancer, lưu lượng từ proxy tới backend chạy qua mạng nội bộ có thể là plaintext HTTP; nếu mạng nội bộ không được bảo vệ (hoặc dùng chung hạ tầng đa tenant), kẻ tấn công nội bộ có thể nghe lén session cookie hoặc ứng dụng thấy request là HTTP nên không gắn cờ `Secure` cho `Set-Cookie`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ cấu hình trust proxy headers để ứng dụng nhận biết HTTPS đúng mà không cho client giả mạo trạng thái kết nối an toàn ra sao?"
+        knowledge: "Khi đứng sau reverse proxy, ứng dụng dựa vào `X-Forwarded-Proto` hoặc `Forwarded` để biết client gốc kết nối qua HTTPS nhằm chuyển hướng HTTPS và gắn flag `Secure`. Nếu ứng dụng tin bất kỳ `X-Forwarded-Proto: https` nào từ Internet, kẻ tấn công gửi thẳng request giả mạo header này qua HTTP để đánh lừa logic ứng dụng. Giải pháp là chỉ tin các forwarded headers khi kết nối TCP đến từ danh sách IP/CIDR tin cậy của proxy và cấu hình proxy ghi đè (overwrite/strip) các header đó từ client ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Chống Session Fixation và Session Rotation"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo session mới sau đăng nhập và tránh tái sử dụng session ẩn danh trước khi xác thực như thế nào?"
+        knowledge: "Nếu hệ thống cấp một session ID cho khách vãng lai (pre-authentication session để lưu giỏ hàng, CSRF token hoặc trạng thái SSO) rồi giữ nguyên ID đó sau khi đăng nhập thành công, phiên đã chuyển từ vô danh sang có đặc quyền trên cùng mã định danh. Nguyên tắc chống fixation bắt buộc phải cấp phát một session ID hoàn toàn mới ngay thời điểm xác thực thành công, hủy session ID cũ và chỉ chuyển các dữ liệu không nhạy cảm cần thiết sang phiên mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giải thích session fixation xảy ra khi kẻ tấn công khiến nạn nhân tiếp tục dùng session ID mà attacker đã biết như thế nào?"
+        knowledge: "Kịch bản session fixation gồm ba bước: (1) Attacker lấy một session ID hợp lệ từ ứng dụng (hoặc tự bịa một ID nếu server chấp nhận ID chưa tồn tại); (2) Attacker gài ID đó vào trình duyệt nạn nhân (qua link URL nếu chấp nhận ID trong query, qua lỗ hổng XSS trên subdomain cài cookie, hoặc dùng chung máy); (3) Nạn nhân đăng nhập và server gắn danh tính nạn nhân vào đúng ID mà attacker đã nắm giữ từ trước, giúp attacker chiếm trọn phiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ ngăn session fixation bằng cách phát hành session ID mới sau đăng nhập và các lần thay đổi mức đặc quyền ra sao?"
+        knowledge: "Biện pháp cốt lõi là luôn sinh session ID mới bằng CSPRNG (session regeneration) và vô hiệu hóa session ID cũ mỗi khi ranh giới tin cậy của phiên thay đổi — điển hình là lúc đăng nhập thành công, hoàn tất xác thực đa yếu tố (MFA) hoặc nâng cấp đặc quyền. Thao tác này cắt đứt hoàn toàn mọi liên kết với session ID mà bên thứ ba có thể đã cài đặt hoặc quan sát trước đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý session ID do client tự cung cấp trước khi xác thực để tránh chấp nhận một giá trị đã bị cài đặt từ trước như thế nào?"
+        knowledge: "Ứng dụng tuyệt đối không được chấp nhận hoặc khởi tạo một bản ghi phiên mới theo giá trị session ID do client gửi lên (cookie lạ, query string, form field hoặc header tùy ý). Nếu client gửi một session ID không tồn tại trong session store phía server (hoặc đã hết hạn/bị thu hồi), server phải từ chối/bỏ qua giá trị đó và tự sinh một session ID ngẫu nhiên mới từ phía server."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định các sự kiện nào cần rotate session ID ngoài đăng nhập, chẳng hạn nâng quyền hoặc hoàn tất MFA như thế nào?"
+        knowledge: "Mọi sự kiện làm thay đổi mức bảo đảm xác thực (Authentication Assurance Level) hoặc ranh giới đặc quyền đều phải kích hoạt rotate session ID: hoàn tất bước MFA/passkey thứ hai, chuyển từ phiên remember-me sang phiên đầy đủ, thực hiện step-up authentication cho tác vụ quản trị/thanh toán, chuyển đổi ngữ cảnh vai trò/tenant (impersonation/switch workspace), hoặc sau khi người dùng khôi phục mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt session rotation với session renewal và xác định cách chuyển trạng thái an toàn giữa hai ID ra sao?"
+        knowledge: "Session rotation là việc thay đổi `sessionId` mới trong khi giữ nguyên chuỗi phiên hiện tại (giữ lịch sử `createdAt`/absolute lifetime ban đầu) để chống fixation và giới hạn thời gian phơi nhiễm ID; còn session renewal là kéo dài thêm thời hạn hiệu lực (hoặc cấp phiên mới hoàn toàn sau xác thực lại). Khi chuyển trạng thái giữa hai ID, cần cập nhật nguyên tử (atomic): tạo bản ghi mới, sao chép trạng thái hợp lệ (tạo mới cả CSRF token nếu gắn với ID), gửi `Set-Cookie` mới và đánh dấu hủy/xóa bản ghi ID cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ tránh session ID cũ tiếp tục được chấp nhận sau rotation bằng cách xử lý alias, grace period hoặc invalidation như thế nào?"
+        knowledge: "Về mặt bảo mật thuần túy, session ID cũ phải bị vô hiệu hóa ngay lập tức (immediate invalidation) sau khi rotate để không bị tái sử dụng. Trong ứng dụng có nhiều request bất đồng bộ (AJAX/SPA) chạy song song đúng khoảnh khắc rotate, nếu cần tránh lỗi gián đoạn, chỉ cho phép một grace period cực ngắn (vài giây) cho ID cũ ở chế độ read-only hoặc ánh xạ một lần trước khi xóa hẳn; tuyệt đối không giữ alias kéo dài làm vô hiệu hóa mục tiêu chống fixation/hijacking."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Phòng chống Session Hijacking và Phát hiện Chiếm đoạt"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích session hijacking qua đánh cắp cookie, malware, thiết bị dùng chung hoặc kênh truyền không an toàn như thế nào?"
+        knowledge: "Session hijacking là hành vi kẻ tấn công chiếm đoạt session ID hợp lệ đang hoạt động để mạo danh người dùng. Các vectơ phổ biến gồm: nghe lén trên mạng không mã hóa nếu thiếu TLS/`Secure` flag, đánh cắp cookie qua XSS khi thiếu `HttpOnly`, malware/infostealer đọc kho lưu trữ trình duyệt, người dùng quên đăng xuất trên thiết bị công cộng dùng chung, hoặc rò rỉ session ID qua log/URL."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giảm nguy cơ session hijacking bằng TLS, cookie flags, kiểm soát thiết bị và phát hiện hành vi bất thường ra sao?"
+        knowledge: "Phòng thủ theo chiều sâu (defense-in-depth): bắt buộc HTTPS + HSTS và cờ `Secure`/`HttpOnly`/`SameSite` cho cookie; thu hẹp cửa sổ tấn công bằng idle/absolute timeout và session rotation; bổ sung kiểm tra bất thường trong quá trình sử dụng phiên (thay đổi ngữ cảnh đột ngột, sử dụng đồng thời ở khoảng cách địa lý phi lý) để buộc xác thực lại (step-up) hoặc thu hồi phiên khi nghi ngờ bị chiếm đoạt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ đánh giá giới hạn của việc ràng buộc session với IP address hoặc User-Agent khi người dùng di chuyển mạng hay cập nhật browser như thế nào?"
+        knowledge: "Việc khóa cứng (hard-binding) session vào chính xác IP nguồn và chuỗi `User-Agent` gây tỷ lệ lỗi giả (false positive) cao: người dùng di động liên tục đổi IP khi chuyển Wi-Fi sang 4G/5G hoặc đi qua CGNAT/corporate VPN pool, còn trình duyệt tự động cập nhật phiên bản ngầm làm đổi `User-Agent`. Mặt khác, `User-Agent` rất dễ giả mạo và kẻ tấn công trên cùng mạng Wi-Fi NAT dùng chung một IP public vẫn vượt qua được kiểm tra IP."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn tín hiệu thiết bị và hành vi nào để phát hiện session bị chiếm đoạt mà không khóa nhầm người dùng hợp lệ ra sao?"
+        knowledge: "Thay vì khóa cứng một thuộc tính đơn lẻ, cần kết hợp nhiều tín hiệu theo mô hình đánh giá rủi ro (risk-based): sự thay đổi đồng thời cả ASN/quốc gia (impossible travel), chuyển đổi đột ngột họ trình duyệt/hệ điều hành (ví dụ Chrome trên Windows sang curl/Linux), dấu hiệu TLS fingerprint khác biệt, hay mẫu hành vi truy cập API bất thường. Khi điểm rủi ro tăng cao, áp dụng phản ứng phân tầng như yêu cầu MFA/step-up hoặc cảnh báo trước khi thu hồi hoàn toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt session ID với CSRF token và giải thích vì sao không nên dùng một giá trị cho cả hai mục đích như thế nào?"
+        knowledge: "Session ID là bí mật xác thực danh tính người dùng được trình duyệt tự động gửi trong cookie trên mọi request, còn CSRF token là bí mật chứng minh chủ ý thực hiện hành động xuất phát từ giao diện hợp lệ của ứng dụng và được gửi tường minh (trong form body hoặc custom header). Nếu dùng chính session ID làm CSRF token, nó sẽ bị lộ vào DOM HTML, form ẩn hoặc log JavaScript/request body, phá vỡ hoàn toàn lớp bảo vệ của `HttpOnly` và làm tăng bề mặt rò rỉ session ID."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Thời hạn Phiên: Idle Timeout, Absolute Lifetime và Đồng bộ Thời gian"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế idle timeout để phiên hết hạn sau thời gian không hoạt động theo chính sách rủi ro ra sao?"
+        knowledge: "Idle timeout (inactivity timeout) giới hạn khoảng thời gian tối đa phiên được phép nhàn rỗi giữa hai request hợp lệ (ví dụ 15–30 phút tùy mức độ nhạy cảm), giúp giảm thiểu rủi ro khi người dùng rời máy dùng chung mà quên đăng xuất. Server lưu dấu mốc `lastActivityAt` trong session store và kiểm tra `now - lastActivityAt > idleTimeout` ở mỗi request; chỉ cập nhật `lastActivityAt` trên các tương tác thực sự của người dùng chứ không để background polling/heartbeat tự động giữ phiên sống vô ích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt idle timeout với absolute lifetime và giải thích vì sao hoạt động liên tục không nên kéo dài phiên vô hạn như thế nào?"
+        knowledge: "Idle timeout tính từ lần tương tác gần nhất (trượt theo hoạt động), còn absolute lifetime (maximum session duration, ví dụ 8–24 giờ) tính cố định từ thời điểm `createdAt` lúc đăng nhập và không bao giờ được gia hạn thêm. Nếu thiếu absolute lifetime, một phiên bị đánh cắp (hoặc trình duyệt mở tab tự động refresh) có thể duy trì hiệu lực mãi mãi nhờ gửi request đều đặn; kết hợp cả hai đảm bảo người dùng bắt buộc phải tái xác thực định kỳ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ triển khai sliding expiration mà vẫn bảo đảm absolute timeout và không tạo race condition khi nhiều request đồng thời ra sao?"
+        knowledge: "Mỗi bản ghi phiên lưu cả `createdAt` (cố định) và `lastAccessAt`. Khi tính thời điểm hết hạn mới lúc gia hạn trượt, luôn lấy `min(now + idleTimeout, createdAt + absoluteLifetime)` để không bao giờ vượt trần tuyệt đối. Để tránh race condition và giảm tải ghi store khi nhiều request AJAX bắn cùng lúc, chỉ cập nhật `lastAccessAt`/TTL khi khoảng chênh lệch vượt ngưỡng (ví dụ 10–20% idle timeout) và dùng thao tác cập nhật nguyên tử hoặc Lua/CAS kiểm tra phiên chưa hết hạn/bị thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn timeout khác nhau cho phiên thường, phiên quản trị và phiên truy cập dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Thiết kế thời hạn phiên theo phân tầng rủi ro tài sản: phiên đọc thông tin thông thường có thể có idle timeout trung bình (30–60 phút) và absolute lifetime theo ngày; phiên quản trị (admin console), thao tác tài chính hoặc truy cập dữ liệu nhạy cảm (PII/y tế) phải siết chặt idle timeout ngắn (5–15 phút) và absolute lifetime ngắn (vài giờ). Có thể áp dụng chính sách theo role hoặc cấp quyền riêng cho các ngữ cảnh bảo mật cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý request đang chạy khi session hết hạn hoặc bị thu hồi giữa chừng như thế nào?"
+        knowledge: "Kiểm tra hiệu lực phiên tại lớp đầu vào để từ chối request mới bằng `401 Unauthorized`; với các request dài đã bắt đầu xử lý trước khi phiên bị thu hồi, các thao tác nhạy cảm cuối cùng (như bước commit thanh toán hay tải xuống tệp lớn) nên tái kiểm tra trạng thái phiên trước khi thực hiện side effect không thể đảo ngược. Phía client cần nhận mã lỗi chuẩn hóa để chuyển hướng về đăng nhập mà không làm mất dữ liệu người dùng đang soạn dở một cách bất ngờ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đồng bộ thời gian giữa các node để kiểm tra thời hạn session nhất quán ra sao?"
+        knowledge: "Nếu các node ứng dụng có đồng hồ hệ thống lệch nhau, một node có thể coi phiên đã hết hạn trong khi node khác vẫn chấp nhận. Bắt buộc đồng bộ đồng hồ toàn cụm máy chủ bằng NTP/chrony chuẩn UTC, sử dụng một nguồn thời gian tập trung tin cậy (như thời gian của Redis/database server khi tính TTL) và tính toàn bộ mốc hết hạn theo epoch UTC nhất quán trên mọi node."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Logout, Thu hồi Phiên, Giới hạn Đa thiết bị và Step-Up Authentication"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế logout để vừa xóa cookie ở browser vừa vô hiệu hóa session tại server như thế nào?"
+        knowledge: "Endpoint đăng xuất phải thực hiện đồng thời hai bước: xóa hoặc đánh dấu thu hồi (invalidate) bản ghi phiên tương ứng ngay trong session store phía server (bước quyết định về mặt bảo mật), và trả về header `Set-Cookie` với `Max-Age=0` (hoặc `Expires` trong quá khứ) cùng chính xác thuộc tính `Path`, `Domain`, `Secure`, `HttpOnly`, `SameSite` như lúc tạo để trình duyệt xóa sạch cookie. Đồng thời cần bảo vệ endpoint logout khỏi CSRF (dùng POST kèm CSRF token) để tránh kẻ tấn công ép người dùng đăng xuất hàng loạt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt logout ở một thiết bị với logout toàn bộ thiết bị và thiết kế quản lý danh sách phiên ra sao?"
+        knowledge: "Logout một thiết bị chỉ xóa duy nhất `sessionId` hiện tại; logout toàn bộ thiết bị (global logout) phải thu hồi mọi phiên đang hoạt động gắn với `userId`. Để thực hiện hiệu quả mà không phải quét toàn bộ kho phiên, cần duy trì chỉ mục phụ ánh xạ `userId -> tập các sessionId` (active session index) trong session store hoặc cơ sở dữ liệu, đảm bảo khi thêm/hủy phiên sẽ cập nhật chỉ mục này đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thu hồi tất cả session khi người dùng đổi mật khẩu, mất thiết bị hoặc nghi ngờ tài khoản bị chiếm như thế nào?"
+        knowledge: "Các sự kiện an ninh trọng yếu (đổi mật khẩu, reset mật khẩu, tắt/đổi phương thức MFA, báo mất thiết bị hoặc phát hiện xâm nhập) phải kích hoạt thu hồi hàng loạt toàn bộ phiên hiện có qua `userId` index (hoặc nâng `sessionVersion`/`minValidIssuedAt` của người dùng để vô hiệu hóa mọi phiên cũ hơn mốc đó). Nếu người dùng tự đổi mật khẩu từ phiên hợp lệ hiện tại, có thể tùy chọn giữ lại duy nhất phiên vừa được rotate mới nhất và hủy mọi phiên khác trên các thiết bị còn lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý session đã bị cache ở nhiều node để bảo đảm logout và revoke có hiệu lực trong thời gian mong muốn ra sao?"
+        knowledge: "Nếu từng node ứng dụng cache session trong bộ nhớ cục bộ (local in-memory cache), lệnh logout/revoke trên node A sẽ không có hiệu lực ngay trên node B cho đến khi hết TTL cache. Để khắc phục, tránh cache phiên lâu ở tầng ứng dụng (đọc trực tiếp từ shared store độ trễ thấp như Redis), hoặc kết hợp pub/sub đẩy sự kiện invalidation ngay lập tức kèm kiểm tra danh sách thu hồi dùng chung (revocation check) với độ trễ chấp nhận được theo SLA bảo mật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế thao tác revoke session có tính nhất quán khi nhiều request đang đồng thời sử dụng cùng một phiên như thế nào?"
+        knowledge: "Khi lệnh revoke xảy ra đồng thời với một request khác đang thực thi, việc đọc trước rồi cập nhật sau có thể khiến request kia vô tình ghi đè phục hồi lại phiên vừa bị xóa (lost update khi gia hạn TTL). Giải pháp là xóa nguyên tử khóa phiên khỏi store (hoặc cập nhật trạng thái `revoked=true` kèm check-and-set/Lua script), đồng thời mọi thao tác gia hạn sliding timeout phải kiểm tra phiên vẫn đang tồn tại và chưa bị đánh dấu thu hồi trước khi ghi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lựa chọn chính sách cho phép nhiều phiên đồng thời hoặc giới hạn một phiên theo tài khoản dựa trên rủi ro nào?"
+        knowledge: "Cho phép đa phiên đồng thời (multiple concurrent sessions) phù hợp với ứng dụng tiêu dùng nơi người dùng đăng nhập cả máy tính và điện thoại, nhưng làm tăng số lượng session ID có hiệu lực cùng lúc. Giới hạn một phiên (hoặc tối đa N phiên, áp dụng cơ chế từ chối đăng nhập mới hoặc thu hồi phiên cũ nhất khi vượt ngưỡng) phù hợp với hệ thống ngân hàng lõi, quản trị nội bộ hoặc yêu cầu cấp phép nghiêm ngặt nhằm dễ phát hiện chia sẻ/chiếm đoạt tài khoản, nhưng cần thông báo rõ tránh gây hiểu nhầm cho người dùng hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thông báo và cho phép người dùng xem, đặt tên hoặc thu hồi phiên trên thiết bị khác như thế nào?"
+        knowledge: "Xây dựng trang quản lý phiên hoạt động hiển thị metadata an toàn cho từng phiên trong `userId` index: thiết bị/trình duyệt tóm tắt, vị trí địa lý ước lượng, thời điểm tạo và lần hoạt động gần nhất (tuyệt đối không trả raw `sessionId` ra giao diện mà chỉ dùng một `publicSessionRef` riêng để định danh khi bấm thu hồi). Gửi thông báo qua email/push khi có đăng nhập từ thiết bị mới và cho phép người dùng thu hồi từ xa từng phiên lạ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ yêu cầu xác thực lại trước thao tác nhạy cảm dù session hiện tại vẫn còn hiệu lực như thế nào?"
+        knowledge: "Áp dụng kiểm tra độ tươi của xác thực (re-authentication / recent authentication check): lưu dấu mốc `lastAuthenticatedAt` trong session state và bắt buộc người dùng nhập lại mật khẩu, OTP hoặc passkey trước khi thực hiện các hành động rủi ro cao (đổi mật khẩu/email, thêm phương thức MFA, chuyển khoản lớn, tạo API key) nếu `now - lastAuthenticatedAt` vượt quá ngưỡng ngắn (ví dụ 5–10 phút), chống trường hợp kẻ tấn công lợi dụng máy mở khóa tạm thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế step-up authentication để nâng mức bảo đảm phiên trong một khoảng thời gian giới hạn ra sao?"
+        knowledge: "Step-up authentication nâng cấp mức bảo đảm (`authLevel` / ACR) của phiên khi người dùng truy cập tài nguyên đặc quyền hoặc rủi ro cao: kiểm tra ngữ cảnh phiên hiện tại, nếu chưa đạt yêu cầu thì tạm chuyển hướng/yêu cầu hoàn tất thử thách mạnh hơn (như MFA/FIDO2), sau khi thành công phải **rotate session ID** để chống fixation và ghi nhận mức bảo đảm cao kèm `elevatedUntil` hết hạn ngắn (ví dụ 10–15 phút)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác định cách hạ mức đặc quyền hoặc rotate session sau khi quyền quản trị tạm thời kết thúc như thế nào?"
+        knowledge: "Khi hết thời gian hiệu lực `elevatedUntil` của quyền quản trị/step-up hoặc người dùng thoát chế độ quản trị/impersonation, hệ thống phải tự động hạ `authLevel` về mức thường và thực hiện rotate lại `sessionId` (hoặc tách phiên quản trị thành phiên độc lập bị hủy hẳn sau khi kết thúc). Cách làm này bảo đảm mọi đường dẫn quyền cao đều khép lại dứt điểm và ID dùng trong giai đoạn đặc quyền cao không còn hiệu lực về sau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Phòng vệ CSRF và Kiểm soát Cross-Site Request"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích CSRF khai thác việc browser tự động gửi cookie xác thực đến website đích như thế nào?"
+        knowledge: "Cross-Site Request Forgery (CSRF) lợi dụng cơ chế mặc định của trình duyệt: bất kể request được khởi phát từ trang web nào (qua form ẩn tự submit, thẻ ảnh hoặc script trên site độc hại), trình duyệt vẫn tự động đính kèm cookie hợp lệ thuộc về domain đích. Vì server chỉ nhìn thấy cookie đúng nên không phân biệt được đó là thao tác chủ đích của người dùng hay request bị giả mạo từ trang thứ ba."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế synchronizer token pattern để server xác minh request thay đổi trạng thái đến từ luồng hợp lệ ra sao?"
+        knowledge: "Synchronizer Token Pattern sinh một CSRF token ngẫu nhiên mật mã (CSPRNG) gắn với phiên người dùng ở phía server (lưu trong session store). Khi render form hoặc qua endpoint lấy token an toàn cho SPA, client nhận token và gửi lại trong hidden form field hoặc custom HTTP header (`X-CSRF-Token`) ở mọi request thay đổi trạng thái; server đối chiếu giá trị nhận được với token lưu trong session bằng so sánh constant-time, vì site bên thứ ba không thể đọc được token do Same-Origin Policy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt synchronizer token với double-submit cookie và nêu điều kiện để double-submit an toàn như thế nào?"
+        knowledge: "Synchronizer token lưu token đối chiếu trong session store phía server (stateful), còn double-submit cookie gửi một token ngẫu nhiên trong cookie và yêu cầu client đọc lại giá trị đó đặt vào header/body để server so sánh hai giá trị khớp nhau mà không cần lưu server-side. Để double-submit thực sự an toàn (signed double-submit), token không nên chỉ là chuỗi ngẫu nhiên trần mà phải là giá trị HMAC gắn chặt với `sessionId` bằng khóa bí mật của server, ngăn kẻ tấn công tự bịa ra một cặp cookie+header khớp nhau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ bảo vệ double-submit cookie trước cookie injection hoặc subdomain có thể ghi cookie cùng tên ra sao?"
+        knowledge: "Kẻ tấn công qua MITM HTTP (nếu thiếu HSTS) hoặc chiếm được một subdomain (XSS/takeover) có thể cài đặt một CSRF cookie giả vào trình duyệt nạn nhân cho domain cha, làm vô hiệu hóa double-submit cookie ngây thơ. Biện pháp phòng chống gồm: (1) Dùng signed/HMAC CSRF token ràng buộc với `sessionId` bí mật của server; (2) Đặt tiền tố `__Host-` cho CSRF cookie (ép `Secure`, `Path=/`, không `Domain` để subdomain không ghi đè được); (3) Cô lập các ứng dụng khác trên subdomain riêng không tin cậy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ kết hợp SameSite, CSRF token và kiểm tra Origin hoặc Referer theo mức rủi ro của endpoint như thế nào?"
+        knowledge: "Áp dụng phòng thủ nhiều lớp (defense-in-depth): sử dụng `SameSite=Lax` (hoặc `Strict`) làm lớp chặn đầu ở trình duyệt hiện đại; bổ sung CSRF token (synchronizer hoặc signed double-submit) cho mọi endpoint thay đổi trạng thái để bảo vệ cả khi dùng `SameSite=None` hoặc trình duyệt cũ; và kiểm tra header `Origin` (hoặc fallback `Referer`) khớp chính xác với danh sách origin hợp lệ của ứng dụng trên các thao tác đặc biệt nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ sử dụng Fetch Metadata headers như Sec-Fetch-Site để bổ sung kiểm soát request cross-site ra sao?"
+        knowledge: "Các trình duyệt hiện đại tự động gắn Fetch Metadata headers (`Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`) mà JavaScript trên trang không thể giả mạo. Server có thể triển khai Resource Isolation Policy: cho phép các request có `Sec-Fetch-Site` là `same-origin`, `same-site` hoặc `none` (người dùng tự gõ URL/bookmark), và từ chối các request `cross-site` nhắm tới endpoint thay đổi trạng thái hoặc API nội bộ (ngoại trừ top-level `navigate` bằng `GET` nếu cần hỗ trợ link từ ngoài)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định phương thức HTTP nào cần bảo vệ CSRF và vì sao GET không nên tạo thay đổi trạng thái như thế nào?"
+        knowledge: "Theo chuẩn ngữ nghĩa HTTP, các phương thức an toàn (`GET`, `HEAD`, `OPTIONS`) tuyệt đối chỉ dùng để đọc dữ liệu và không được gây side effect thay đổi trạng thái; mọi phương thức thay đổi trạng thái (`POST`, `PUT`, `PATCH`, `DELETE`) đều bắt buộc phải được bảo vệ CSRF. Nếu `GET` làm thay đổi dữ liệu (ví dụ `/transfer?to=B` hay `/logout`), trình duyệt sẽ gửi cookie ngay cả với `SameSite=Lax` qua thẻ `<a>` hoặc top-level redirect và vượt qua các cơ chế kiểm tra CSRF tiêu chuẩn chỉ áp dụng cho unsafe methods."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ đánh giá nguy cơ CSRF trên endpoint nhận JSON, form data hoặc content type tùy biến ra sao?"
+        knowledge: "Endpoint form (`application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`) luôn đối mặt nguy cơ CSRF trực tiếp vì trình duyệt gửi được qua thẻ `<form>` HTML mà không cần CORS preflight. Đối với endpoint chỉ nhận `application/json`, tuy CORS yêu cầu preflight cho custom content-type từ `fetch`/`XHR`, nhưng vẫn gặp rủi ro CSRF nếu server không kiểm tra nghiêm ngặt `Content-Type` header (chấp nhận parse JSON gửi dưới dạng `text/plain`) hoặc bị cấu hình CORS wildcard/lỏng lẻo; do đó vẫn cần bảo vệ bằng CSRF token hoặc custom header bắt buộc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ giải thích preflight CORS có thể làm giảm một số request cross-origin nhưng không phải biện pháp CSRF tổng quát như thế nào?"
+        knowledge: "CORS preflight (`OPTIONS`) chỉ được trình duyệt kích hoạt đối với các request không phải simple request (như có custom header hoặc `Content-Type: application/json`), còn các simple request (`GET`, `HEAD`, `POST` với form/text-plain) được trình duyệt gửi thẳng tới server thực thi trước rồi mới chặn JavaScript đọc response. Ngoài ra, nếu cấu hình CORS cho phép origin động sai cách hoặc phản xạ `Origin` tùy ý kèm `Access-Control-Allow-Credentials: true`, lớp chặn CORS cũng mất tác dụng, nên CORS không bao giờ thay thế cơ chế chống CSRF chuyên dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ thiết kế kiểm thử CSRF cho request chuyển tiền, thay đổi email, đổi mật khẩu và quản lý quyền ra sao?"
+        knowledge: "Kiểm thử CSRF cho các luồng nhạy cảm phải bao gồm cả kiểm tra dương tính và âm tính: gửi request thiếu CSRF token, token sai, token rỗng, token lấy từ phiên của người dùng khác hoặc giữ nguyên token cũ sau khi rotate session đều phải bị từ chối (`403`). Ngoài ra cần thử hạ cấp `Content-Type` sang `text/plain`/`application/x-www-form-urlencoded`, thử đổi method sang `GET`, gửi từ `Origin`/`Sec-Fetch-Site: cross-site` khác và xác nhận dữ liệu đích không bị thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Giảm Tác động XSS lên Phiên và So sánh Cookie vs LocalStorage"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích XSS có thể thực hiện hành động dưới session của nạn nhân dù cookie được đặt HttpOnly như thế nào?"
+        knowledge: "Cờ `HttpOnly` chỉ ngăn JavaScript đọc trực tiếp chuỗi `sessionId` để tuồn ra ngoài (chống đánh cắp cookie ngoại tuyến), nhưng nếu trang web tồn tại lỗ hổng XSS, mã độc JavaScript vẫn chạy bên trong chính same-origin của ứng dụng. Kẻ tấn công dùng `fetch`/`XHR` gọi thẳng các API nhạy cảm (trình duyệt sẽ tự động đính kèm cả cookie `HttpOnly` lẫn đọc được CSRF token từ DOM/response cùng origin) để thực thi hành động dưới danh nghĩa nạn nhân ngay trong phiên đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giải thích HttpOnly ngăn JavaScript đọc cookie nhưng không ngăn script độc hại gửi request cùng cookie ra sao?"
+        knowledge: "Cơ chế `HttpOnly` nằm ở lớp API DOM (`document.cookie` ẩn cookie đó khỏi runtime JavaScript), còn lớp network stack của trình duyệt vẫn tự động gắn mọi cookie hợp lệ (bao gồm `HttpOnly`) vào mỗi HTTP request gửi tới đúng origin. Do vậy JavaScript độc hại tiêm vào trang không nhìn thấy giá trị cookie nhưng vẫn kích hoạt được mọi HTTP request mang cookie xác thực đó, đồng nghĩa `HttpOnly` không thay thế được việc phòng chống tận gốc lỗ hổng XSS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kết hợp output encoding, HTML sanitization và Content Security Policy để giảm nguy cơ XSS chiếm quyền phiên như thế nào?"
+        knowledge: "Áp dụng chiến lược nhiều lớp: (1) Context-aware output encoding (mã hóa đúng ngữ cảnh HTML body, attribute, JavaScript, URL) cho mọi dữ liệu không tin cậy; (2) Dùng bộ HTML sanitizer uy tín theo whitelist khi bắt buộc phải render rich text; (3) Triển khai Content Security Policy (CSP) chặt chẽ với `nonce`/hash cho script hợp lệ, cấm `unsafe-inline`/`unsafe-eval` và giới hạn `connect-src`/`script-src` để ngăn script tiêm vào thực thi hoặc tuồn dữ liệu ra ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định những dữ liệu session hoặc thông tin xác thực tuyệt đối không được đưa vào DOM, local storage hay log trình duyệt ra sao?"
+        knowledge: "Mọi mã bí mật có khả năng tái sử dụng để mạo danh hoặc làm lộ quyền truy cập — gồm `sessionId`, persistent login/refresh token, khóa bí mật API, secret giải mã và dữ liệu PII nhạy cảm không cần hiển thị — tuyệt đối không được render vào HTML DOM, nhúng vào biến JavaScript toàn cục, lưu trong `localStorage`/`sessionStorage`, đặt vào URL hay ghi ra `console.log`/công cụ telemetry phía client vì bất kỳ script bên thứ ba hoặc lỗ hổng XSS nào cũng có thể đọc toàn bộ không gian lưu trữ này."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt lưu session ID trong cookie với lưu bearer token trong localStorage về hành vi tự động gửi và bề mặt CSRF/XSS như thế nào?"
+        knowledge: "Cookie được trình duyệt tự động gửi theo mọi request phù hợp nên chịu rủi ro CSRF (khắc phục hiệu quả bằng `SameSite` + CSRF token), nhưng có thể bảo vệ khỏi bị đọc trộm qua XSS nhờ cờ `HttpOnly`. Ngược lại, token lưu trong `localStorage` không tự động gửi theo request nên miễn nhiễm với CSRF truyền thống, nhưng `localStorage` có thể bị đọc trực tiếp bởi bất kỳ mã JavaScript nào cùng origin (XSS hoặc thư viện quảng cáo/analytics bên thứ ba bị thỏa hiệp), khiến kẻ tấn công lấy được token để dùng lâu dài từ bên ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Session Store Phân tán, Bảo mật Lưu trữ và Consistency"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế session store phân tán cho nhiều application instance mà không phụ thuộc vào sticky session như thế nào?"
+        knowledge: "Kiến trúc shared session store tách trạng thái phiên khỏi bộ nhớ cục bộ của từng application instance và lưu tập trung tại hệ thống bên ngoài (như Redis cluster hoặc database dùng chung). Mọi instance khi nhận request đều đọc/cập nhật phiên từ store chung theo `sessionId`, nhờ đó load balancer có thể phân tải tự do (round-robin/least-connections), hỗ trợ auto-scaling, rolling deploy và failover liền mạch mà không làm mất phiên người dùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ so sánh sticky sessions với shared session store về khả năng failover, mở rộng và thu hồi phiên ra sao?"
+        knowledge: "Sticky session (session affinity tại load balancer) lưu phiên trên RAM của một node duy nhất: dù không tốn network hop đọc store, nhưng gây lệch tải (hot-spot), làm người dùng mất phiên khi node đó sập hoặc scale-in, và rất khó đồng bộ thu hồi phiên (global logout) trên toàn cụm. Shared session store giải quyết triệt để failover, mở rộng ngang không trạng thái cho app server và cho phép thu hồi phiên tập trung tức thì tại một nguồn sự thật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ lựa chọn Redis, database hoặc distributed cache làm session store theo yêu cầu độ bền, độ trễ và nhất quán nào?"
+        knowledge: "Lựa chọn dựa trên đánh đổi giữa độ trễ, độ bền (durability) và nhất quán: Redis/Valkey cho độ trễ dưới mili-giây và hỗ trợ TTL tự động nguyên bản, phù hợp đại đa số ứng dụng web cần hiệu năng cao (có thể bật AOF/RDB và replication nhưng cần lưu ý tính nhất quán khi failover); cơ sở dữ liệu quan hệ/NoSQL cung cấp độ bền và nhất quán giao dịch cao nhất cho phiên đặc biệt quan trọng hoặc tra cứu audit, nhưng có độ trễ lớn hơn và cần cơ chế dọn dẹp TTL định kỳ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ bảo vệ session store bằng TLS, authentication, ACL, network isolation và giới hạn quyền truy cập như thế nào?"
+        knowledge: "Session store nắm giữ toàn bộ phiên hoạt động của hệ thống nên phải được cô lập hoàn toàn trong private subnet/VLAN không mở ra Internet. Bắt buộc mã hóa kênh truyền (TLS/mTLS) giữa ứng dụng và store, bật xác thực mạnh kết hợp ACL giới hạn lệnh (ví dụ chặn các lệnh nguy hiểm trên cache hoặc giới hạn prefix key theo từng dịch vụ), và chỉ cấp quyền truy cập tối thiểu cho các service thực sự cần xác thực phiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ quyết định có cần mã hóa session payload khi lưu trữ và quản lý encryption key rotation ra sao?"
+        knowledge: "Nếu session payload chỉ chứa metadata không nhạy cảm (`userId`, mốc thời gian) và store đã được bảo vệ bằng mã hóa đĩa (at-rest) cùng mạng riêng, mã hóa thêm ở tầng ứng dụng có thể chưa bắt buộc; nhưng nếu bắt buộc lưu dữ liệu nhạy cảm hoặc đáp ứng tiêu chuẩn tuân thủ cao, cần dùng Authenticated Encryption (AEAD như AES-GCM) ở tầng ứng dụng trước khi ghi vào store. Quản lý xoay vòng khóa qua `keyVersion` gắn trong bản ghi (hoặc KMS envelope encryption) để giải mã dữ liệu cũ trong thời gian chuyển tiếp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm soát TTL của session record và cookie để tránh dữ liệu phiên hết hạn vẫn tồn tại không cần thiết như thế nào?"
+        knowledge: "Gắn TTL tự động (native TTL trong Redis hoặc cron dọn dẹp theo cột `expiresAt` trong DB) khớp với mốc hết hạn thực tế (`min(idleExpiry, absoluteExpiry)`), đảm bảo bản ghi rác không phình to gây cạn bộ nhớ hay lộ dữ liệu cũ. Về phía browser cookie, `Max-Age` không được kéo dài vô hạn vượt nhu cầu, nhưng quan trọng nhất vẫn là bản ghi tại server store phải bị xóa/hết hạn đúng lịch bất kể browser có xóa cookie hay không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý cache eviction hoặc session store outage theo nguyên tắc fail-closed để không vô tình xác thực phiên không còn kiểm chứng được ra sao?"
+        knowledge: "Khi session store gặp sự cố kết nối (outage) hoặc bản ghi bị xóa do hết bộ nhớ (eviction), hệ thống phải áp dụng fail-closed: từ chối xác thực (`401`/`503`) chứ tuyệt đối không fallback sang chấp nhận cookie chưa kiểm chứng hay tin vào dữ liệu cache lỗi thời. Để tránh eviction làm văng hàng loạt phiên hợp lệ, cần tách cụm session store độc lập khỏi cache dữ liệu chung, tắt chính sách LRU eviction (dùng `noeviction` và giám sát RAM) và thiết kế HA failover."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế replication và consistency cho session revocation để tránh node đọc bản sao cũ tiếp tục chấp nhận phiên như thế nào?"
+        knowledge: "Trong mô hình primary-replica dùng replication bất đồng bộ, nếu lệnh revoke ghi lên primary nhưng request kế tiếp đọc từ read-replica bị trễ (replication lag), phiên đã thu hồi vẫn có thể được chấp nhận tạm thời. Giải pháp là luôn đọc/ghi dữ liệu xác thực phiên từ node primary (strong consistency), hoặc nếu đọc từ replica phải kết hợp một revocation set/version check nhất quán mạnh (hoặc đợi đồng bộ) cho các thao tác nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xử lý race condition khi nhiều request cùng gia hạn hoặc rotate một session trên các node khác nhau ra sao?"
+        knowledge: "Thao tác đọc-sửa-ghi thông thường trên store dùng chung dễ gây mất dữ liệu (lost update) hoặc khiến hai request song song tạo ra hai nhánh session ID khác nhau khi rotate. Cần dùng thao tác nguyên tử ở phía store (CAS/optimistic locking bằng version, giao dịch `WATCH/MULTI` hoặc Lua script trong Redis, `UPDATE ... WHERE version = ?` trong DB), phân tách cập nhật từng trường độc lập (field-level update) thay vì ghi đè nguyên blob và kiểm tra trạng thái chưa thu hồi trong cùng transaction."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ ngăn session fixation và replay khi session state được chia sẻ qua nhiều region hoặc availability zone như thế nào?"
+        knowledge: "Khi vận hành đa vùng (multi-region), độ trễ đồng bộ dữ liệu giữa các vùng có thể bị lợi dụng để dùng lại session ID vừa bị rotate/revoke ở vùng khác (cross-region replay). Giải pháp là định tuyến cố định người dùng về một home region theo tài khoản/cookie định tuyến, hoặc gắn định danh vùng/chỉ số nhất quán vào phiên sao cho thao tác nhạy cảm (login, rotate, revoke) thực hiện đồng bộ mạnh tại home region và kiểm tra revocation đồng bộ trước khi cấp quyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ thiết kế session namespace theo tenant, ứng dụng và môi trường để tránh va chạm hoặc dùng nhầm phiên như thế nào?"
+        knowledge: "Nếu nhiều ứng dụng, nhiều tenant hoặc môi trường staging/production dùng chung cụm session store hay cùng domain gốc, session ID có nguy cơ bị hiểu nhầm ngữ cảnh (cross-tenant/cross-app session confusion). Phải cô lập bằng cả hai phía: (1) Dùng key prefix tường minh trong store (`env:app:tenant:session:<id>`) và lưu `tenantId`/`appId` bên trong session state để đối chiếu chặt trên mọi request; (2) Tách cookie theo tên riêng hoặc origin/host-only cookie riêng biệt cho từng ứng dụng/môi trường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Kết nối Dài, Service Credential và Persistent Login (Remember-Me)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt session của người dùng với service credential hoặc API token trong các luồng giao tiếp nền như thế nào?"
+        knowledge: "User session đại diện cho tương tác trực tiếp của con người qua trình duyệt (gắn với cookie, CSRF defense, idle timeout ngắn và có thể step-up MFA), còn service credential/API token phục vụ giao tiếp machine-to-machine hoặc tác vụ nền không có trình duyệt (xác thực qua `Authorization` header/mTLS/HMAC, scope hẹp cố định, không dùng cookie). Tuyệt đối không tái sử dụng cookie phiên người dùng làm bí mật chạy ngầm dài hạn giữa các dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xử lý WebSocket hoặc kết nối dài khi session bị logout, hết hạn hoặc thu hồi giữa thời gian kết nối ra sao?"
+        knowledge: "Kết nối WebSocket hoặc SSE chỉ kiểm tra HTTP cookie ở bước bắt tay ban đầu (handshake), sau đó giữ kết nối TCP mở liên tục nên sẽ không tự động biết phiên đã bị logout hay hết hạn trên session store. Để đảm bảo an toàn, cần gắn `sessionId`/`userId` với connection ID, định kỳ tái kiểm tra hiệu lực phiên trên kết nối dài (hoặc lắng nghe sự kiện revoke từ pub/sub) để chủ động đóng kết nối ngay khi phiên bị hủy, đồng thời kiểm tra `Origin` và CSRF/ticket tại bước handshake."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế remember-me hoặc persistent login token để tiện sử dụng nhưng không kéo dài vô hạn quyền của session chính như thế nào?"
+        knowledge: "Chức năng remember-me không được làm bằng cách kéo dài cookie phiên chính lên nhiều tháng; thay vào đó phải cấp một persistent login token tách biệt với session ID thông thường. Khi phiên ngắn hết hạn và người dùng quay lại, hệ thống đổi persistent token hợp lệ lấy một phiên mới ở mức xác thực thấp hơn (`remembered`/`soft-auth`), cho phép xem nội dung thông thường nhưng bắt buộc xác thực lại (step-up) khi đụng tới thao tác nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt persistent login token với session cookie và lựa chọn cách lưu trữ, xoay vòng, thu hồi ra sao?"
+        knowledge: "Persistent login token tồn tại dài ngày (nhiều tuần) nên phải lưu an toàn bằng cặp `(seriesId, token)` hoặc lưu dạng **hash** (SHA-256) của token trong database phía server (giống mật khẩu, không lưu plaintext token trong DB để tránh lộ hàng loạt nếu DB bị đọc trộm). Mỗi lần sử dụng để cấp phiên mới bắt buộc phải xoay vòng (rotate) token mới trên cùng `seriesId`, đặt cookie với `HttpOnly`, `Secure`, `SameSite` và hỗ trợ thu hồi theo từng thiết bị hoặc khi đổi mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ kiểm tra tính nguyên tử của token rotation để phát hiện việc sử dụng lại token cũ hoặc hai request đổi token đồng thời như thế nào?"
+        knowledge: "Áp dụng cơ chế phát hiện trộm token (token reuse detection): nếu một persistent token đã từng bị dùng và xoay vòng lại xuất hiện lần nữa, đó là dấu hiệu kẻ tấn công hoặc nạn nhân đang dùng bản sao bị đánh cắp, cần thu hồi toàn bộ chuỗi `seriesId` (hoặc tất cả phiên của user) và cảnh báo. Để tránh khóa nhầm khi hai tab mở cùng lúc gửi request đổi token đồng thời, cập nhật token bằng thao tác nguyên tử (`UPDATE ... WHERE series = ? AND token_hash = ?`) kèm xử lý đồng bộ/cửa sổ grace cực ngắn giữa các tab hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 11
+    groupName: "Giám sát, Kiểm thử, Ứng phó Sự cố và Kiến trúc Đầu cuối"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định log và metric nào cần ghi để theo dõi tạo phiên, rotate, timeout, revoke và lỗi xác thực mà không ghi raw session ID ra sao?"
+        knowledge: "Ghi log có cấu trúc các sự kiện vòng đời phiên (`SESSION_CREATED`, `SESSION_ROTATED`, `SESSION_EXPIRED`, `SESSION_REVOKED`, `INVALID_SESSION`, `CSRF_REJECTED`) cùng metrics đếm tỷ lệ theo thời gian để phát hiện bất thường. Tuyệt đối không ghi raw `sessionId`, CSRF token hay cookie header vào log/trace/URL; thay vào đó sử dụng một mã tham chiếu log tách biệt (`sessionLogId` hoặc hash một chiều có salt/keyed HMAC của `sessionId`) để truy vết tương quan sự kiện mà không lộ bí mật phiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế audit trail cho đăng nhập, logout, thay đổi đặc quyền và thu hồi session để phục vụ điều tra như thế nào?"
+        knowledge: "Audit trail bảo mật phải lưu trữ bền vững (append-only/tamper-evident) mọi cột mốc thay đổi trạng thái tin cậy: đăng nhập thành công/thất bại, bước MFA, session rotation, nâng quyền/step-up, logout đơn lẻ/hàng loạt và thu hồi cưỡng bức. Mỗi bản ghi cần có timestamp UTC, `userId`, `tenantId`, `sessionLogId`, loại sự kiện, lý do, IP nguồn, tóm tắt thiết bị/User-Agent và `requestId` để phục vụ điều tra pháp y số (forensics) và tuân thủ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phát hiện một session được dùng đồng thời từ vị trí hoặc thiết bị bất thường bằng tín hiệu nào và xử lý ra sao?"
+        knowledge: "Giám sát bất thường dựa trên tương quan tín hiệu theo cùng một `sessionLogId`: khoảng cách địa lý phi lý trong thời gian ngắn (impossible travel giữa hai ASN/quốc gia), chuyển đổi đột ngột fingerprint thiết bị/TLS/trình duyệt, hoặc truy cập dồn dập các API nhạy cảm khác hẳn hành vi nền. Khi phát hiện ngưỡng nguy hiểm, hệ thống tự động thu hồi phiên nghi ngờ (hoặc ép step-up MFA), ghi audit alert và gửi cảnh báo cho người dùng cùng đội SOC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xây dựng kiểm thử session fixation, hijacking, cookie flags, timeout, logout và revoke trong nhiều browser như thế nào?"
+        knowledge: "Kết hợp kiểm thử tự động API và browser E2E trên nhiều engine trình duyệt (Chromium, Firefox, WebKit vì hành vi `SameSite`, cookie prefix và khôi phục tab khác nhau): xác minh cookie phản hồi có đủ `Secure`, `HttpOnly`, `SameSite`, `__Host-`; kiểm thử session ID trước và sau login/MFA phải khác nhau và ID cũ bị từ chối; xác minh idle/absolute timeout với clock mocking; và xác nhận sau logout/global revoke thì cả cookie trình duyệt lẫn session store đều bị vô hiệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ kiểm thử CSRF và XSS theo từng loại cookie, origin và luồng điều hướng thay vì chỉ kiểm tra một trang đăng nhập ra sao?"
+        knowledge: "Xây dựng ma trận kiểm thử phủ hết các luồng trạng thái và bề mặt: kiểm tra từng chính sách `SameSite` (`Lax` vs `Strict` vs `None`) với kịch bản top-level navigation, form POST, fetch/XHR cross-site và iframe; thử giả mạo `Origin`/`Sec-Fetch-Site` và thiếu/sai CSRF token trên mọi endpoint thay đổi dữ liệu (bao gồm cả logout và cài đặt tài khoản); đồng thời kiểm thử XSS payload ở các ngữ cảnh render khác nhau để kiểm chứng CSP và `HttpOnly` hoạt động đúng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm thử tính nhất quán của session trong môi trường nhiều node khi rotate, logout, failover và cache eviction như thế nào?"
+        knowledge: "Chạy kiểm thử tích hợp trên cụm đa node phía sau load balancer tắt sticky session: bắn request đăng nhập vào node A rồi xác thực ở node B; kiểm tra nhiều request song song vào cùng phiên khi đang rotate hoặc gia hạn để phát hiện race condition; thực hiện logout/revoke ở một node rồi gọi ngay sang node khác để kiểm tra độ trễ đồng bộ/replication; và dùng fault injection giả lập ngắt kết nối hoặc đầy RAM session store để xác nhận cơ chế fail-closed."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xây dựng quy trình ứng phó khi session cookie bị lộ gồm revoke, điều tra truy cập, thông báo và khôi phục tài khoản ra sao?"
+        knowledge: "Quy trình incident response gồm các bước: (1) Khoanh vùng và thu hồi tức thì phiên bị lộ (hoặc toàn bộ phiên của tài khoản/nhóm bị ảnh hưởng, bao gồm cả persistent token); (2) Khóa tạm thời hành động nhạy cảm và yêu cầu đặt lại mật khẩu/xác minh lại MFA; (3) Rà soát audit trail truy cập trái phép theo `sessionLogId` và `userId` (kiểm tra thay đổi email, API key, giao dịch); (4) Thông báo minh bạch cho người dùng bị ảnh hưởng, vá lỗ hổng gốc (XSS/rò rỉ log) và khôi phục quyền truy cập an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế kiến trúc session security đầu cuối cho ứng dụng web đa node gồm cookie, lifecycle, CSRF/XSS defense, distributed store, monitoring và testing như thế nào?"
+        knowledge: "Kiến trúc tổng thể phối hợp đồng bộ các lớp: (1) Session ID opaque >=128-bit từ CSPRNG vận chuyển qua cookie `__Host-` với `Secure`, `HttpOnly`, `SameSite=Lax/Strict` qua TLS/HSTS và trusted proxy; (2) Vòng đời chặt chẽ gồm rotate khi login/MFA/step-up, idle + absolute timeout, và global logout/revoke; (3) Phòng vệ CSRF (synchronizer/signed double-submit + Fetch Metadata) và chống XSS (encoding, sanitization, CSP); (4) Shared session store (Redis/DB) bảo mật kết nối, ACL, atomic ops, fail-closed; (5) Giám sát log không chứa secret, audit trail và bộ kiểm thử đa node/đa trình duyệt tự động."
+        answer: ""
+        readmeRelated: {anchorList: []}

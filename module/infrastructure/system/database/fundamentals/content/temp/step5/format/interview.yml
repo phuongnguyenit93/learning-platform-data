@@ -1,0 +1,685 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm Cơ sở dữ liệu, DBMS và Phân loại hệ thống dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cơ sở dữ liệu và hệ quản trị cơ sở dữ liệu khác nhau như thế nào cho người mới bắt đầu?"
+        knowledge: "Cần phân biệt rạch ròi giữa tập dữ liệu được tổ chức có cấu trúc và ngữ nghĩa (`database` — nơi chứa dữ liệu thực tế) với lớp phần mềm trung gian (`DBMS` — Database Management System) chịu trách nhiệm lưu trữ, truy vấn, kiểm tra ràng buộc, điều phối truy cập đồng thời, bảo mật và sao lưu dữ liệu đó thay cho ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một hệ quản trị cơ sở dữ liệu giải quyết những hạn chế nào của việc lưu dữ liệu trong tệp hoặc bảng tính?"
+        knowledge: "Cần đối chiếu các điểm yếu cố hữu của file phẳng và bảng tính (trùng lặp dữ liệu, không nhất quán khi sửa nhiều nơi, thiếu kiểm soát kiểu và ràng buộc toàn vẹn, xung đột ghi đè khi nhiều người dùng đồng thời, truy xuất chậm khi dữ liệu lớn do thiếu chỉ mục, không có giao dịch ACID và phân quyền yếu) với các cơ chế giải quyết tích hợp sẵn của DBMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả vai trò của ứng dụng, hệ quản trị và thiết bị lưu trữ trong một hệ thống dữ liệu như thế nào?"
+        knowledge: "Cần nắm kiến trúc phân tầng của luồng dữ liệu: ứng dụng xử lý nghiệp vụ và gửi yêu cầu logic qua giao thức/driver; hệ quản trị cơ sở dữ liệu (query processor, transaction manager, buffer manager) biên dịch câu lệnh, đảm bảo ACID, tối ưu đường truy cập và quản lý bộ nhớ đệm; còn thiết bị lưu trữ (SSD/HDD, hệ thống tệp) đảm bảo lưu giữ bền vững các trang dữ liệu và nhật ký ghi (log)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt dữ liệu, metadata, schema và instance dữ liệu bằng một ví dụ quản lý học viên ra sao?"
+        knowledge: "Cần định nghĩa chính xác bốn khái niệm trên cùng miền ví dụ: `schema` là bản thiết kế cấu trúc (tên bảng, cột, kiểu, ràng buộc); `metadata` là dữ liệu mô tả về cấu trúc, thống kê và quyền lưu trong catalog; `data` là các giá trị cụ thể của từng học viên; còn `instance` (snapshot trạng thái) là toàn bộ dữ liệu thực tế đang tồn tại trong các bảng tại một thời điểm xác định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những nhóm người dùng nào thường làm việc với cơ sở dữ liệu và họ có những trách nhiệm gì?"
+        knowledge: "Cần phân vai theo vòng đời dữ liệu và phân tách nhiệm vụ (separation of duties): người dùng cuối tương tác gián tiếp qua ứng dụng; lập trình viên thiết kế truy vấn và tích hợp ứng dụng; người thiết kế/kiến trúc sư dữ liệu mô hình hóa schema; DBA quản trị hiệu năng, bảo mật, phân quyền, sao lưu và phục hồi; còn nhà phân tích/khoa học dữ liệu khai thác đọc dữ liệu tổng hợp phục vụ quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích ý nghĩa của tính độc lập dữ liệu khi ứng dụng phát triển qua nhiều phiên bản như thế nào?"
+        knowledge: "Cần nắm mô hình kiến trúc ba mức (external/view, conceptual/logical, internal/physical) và phân biệt tính độc lập dữ liệu vật lý (thay đổi cách lưu trữ, thêm chỉ mục, phân vùng đĩa mà không phải sửa SQL/mã ứng dụng) với tính độc lập dữ liệu logic (mở rộng schema bằng cột mới hoặc tách bảng nhưng vẫn giữ giao diện ổn định cho ứng dụng cũ thông qua view hoặc migration tương thích ngược)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt dữ liệu có cấu trúc, bán cấu trúc và phi cấu trúc qua những ví dụ nào?"
+        knowledge: "Cần phân loại theo mức độ cố định của schema: dữ liệu có cấu trúc tuân thủ lược đồ bảng/cột chặt chẽ ngay từ lúc ghi (schema-on-write, như hóa đơn, bảng điểm); dữ liệu bán cấu trúc tự mang thẻ mô tả/khóa lồng nhau linh hoạt theo từng bản ghi (`JSON`, `XML`, log sự kiện); và dữ liệu phi cấu trúc không có lược đồ định nghĩa sẵn (văn bản tự do, ảnh, âm thanh, video)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định nhu cầu về tính nhất quán, độ trễ, lưu lượng và dung lượng trước khi chọn hệ quản trị cơ sở dữ liệu như thế nào?"
+        knowledge: "Cần biết đặt các câu hỏi định lượng yêu cầu phi chức năng trước khi chọn công nghệ: mức độ nhất quán cần thiết (strong consistency cho giao dịch tài chính hay eventual consistency cho lượt xem), ngân sách độ trễ đọc/ghi p95/p99, thông lượng đỉnh và tỷ lệ đọc/ghi (read-heavy hay write-heavy), tốc độ tăng trưởng dung lượng, độ phức tạp truy vấn liên kết và mục tiêu sẵn sàng RPO/RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt hệ thống xử lý giao dịch trực tuyến với hệ thống phân tích dữ liệu theo mục tiêu và loại truy vấn ra sao?"
+        knowledge: "Cần đối chiếu hai mô hình `OLTP` (Online Transaction Processing) và `OLAP` (Online Analytical Processing): OLTP phục vụ nghiệp vụ thời gian thực với rất nhiều giao dịch ngắn, đọc/ghi ít dòng theo khóa, ưu tiên ACID và lưu trữ theo hàng (row-oriented); còn OLAP phục vụ báo cáo/phân tích lịch sử với ít truy vấn nhưng quét lượng dữ liệu khổng lồ, tổng hợp nhiều chiều và thường tối ưu với lưu trữ theo cột (columnar)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân tích chi phí và lợi ích của việc quản lý dữ liệu tập trung thay vì mỗi dịch vụ giữ một bản sao riêng như thế nào?"
+        knowledge: "Cần hiểu sự đánh đổi giữa cơ sở dữ liệu dùng chung (shared database) và kiến trúc dữ liệu sở hữu riêng theo dịch vụ (database-per-service): dữ liệu tập trung dễ đảm bảo nhất quán tức thời, JOIN trực tiếp và giảm trùng lặp hạ tầng nhưng tạo khớp nối chặt về schema, dễ tranh chấp tài nguyên và điểm nghẽn mở rộng; còn tách riêng giúp độc lập triển khai và chọn đúng công nghệ lưu trữ nhưng phát sinh chi phí đồng bộ bất đồng bộ và nhất quán cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mô hình quan hệ, Cấu trúc bảng, Khóa và Ràng buộc toàn vẹn"
+    questions:
+      - index: 0
+        question: "Mô hình quan hệ biểu diễn thực thể, thuộc tính và quan hệ giữa các thực thể bằng những cấu trúc nào?"
+        knowledge: "Cần nắm nền tảng toán học tập hợp và thuật ngữ tương ứng của mô hình quan hệ (Codd): thực thể (entity type) được biểu diễn bằng `relation`/`table`; thuộc tính (attribute) bằng `column` gắn với miền giá trị xác định (`domain`); mỗi bản ghi cụ thể là một `tuple`/`row` không phân biệt thứ tự; và mối quan hệ giữa các bảng được biểu diễn thông qua giá trị khóa chung (`PRIMARY KEY` và `FOREIGN KEY`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chuyển yêu cầu quản lý khóa học, học viên và đăng ký thành các bảng dữ liệu như thế nào?"
+        knowledge: "Cần vận dụng quy trình mô hình hóa từ bài toán nghiệp vụ: tách các thực thể độc lập (`students`, `courses`) với khóa chính riêng, nhận diện mối quan hệ nhiều-nhiều giữa học viên và khóa học để tạo bảng trung gian (`enrollments`) chứa khóa ngoại trỏ về hai bảng trên cùng thuộc tính riêng của sự kiện đăng ký (ngày đăng ký, trạng thái, điểm số)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn kiểu dữ liệu cho mã định danh, tên, số tiền, thời điểm và trạng thái dựa trên tiêu chí nào?"
+        knowledge: "Cần dựa trên bốn tiêu chí: độ chính xác toán học (dùng kiểu thập phân cố định `DECIMAL`/`NUMERIC` cho tiền tệ thay vì số thực `FLOAT` dễ sai số làm tròn), phạm vi và tăng trưởng (`BIGINT` hoặc `UUID` cho ID thay vì `INT` dễ tràn), ngữ nghĩa thời gian và múi giờ (`TIMESTAMP WITH TIME ZONE` cho mốc sự kiện), kích thước lưu trữ/index và tập giá trị hợp lệ (chuỗi ký tự có kiểm tra độ dài hoặc mã trạng thái/enum rõ ràng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt cột có giá trị NULL, giá trị rỗng và giá trị mặc định khi thiết kế dữ liệu như thế nào?"
+        knowledge: "Cần hiểu ngữ nghĩa chính xác của từng trạng thái: `NULL` biểu thị giá trị chưa biết, không tồn tại hoặc không áp dụng (khác hoàn toàn số `0` hay chuỗi rỗng `''` vốn là một giá trị xác định); còn `DEFAULT` tự động điền một giá trị cụ thể khi câu lệnh chèn không cung cấp giá trị cho cột đó (không thay thế cho ràng buộc `NOT NULL` nếu ứng dụng cố tình truyền `NULL`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định khóa ứng viên, khóa chính và khóa thay thế trong một bảng người dùng ra sao?"
+        knowledge: "Cần phân biệt các khái niệm khóa dựa trên tính tối thiểu (minimality) và tính duy nhất (uniqueness): tập mọi cột hoặc tổ hợp cột đủ để định danh duy nhất mỗi dòng là superkey; các superkey tối thiểu không dư cột là `candidate key` (như `user_id`, `email`, `national_id`); chọn một candidate key ổn định nhất làm `PRIMARY KEY`, các candidate key còn lại trở thành `alternate key` được bảo vệ bằng ràng buộc `UNIQUE`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định dùng khóa tự nhiên hay khóa sinh tự động dựa trên những rủi ro thay đổi dữ liệu nào?"
+        knowledge: "Cần phân tích rủi ro khi chọn khóa tự nhiên (natural key) như email, số căn cước, mã SKU: nghiệp vụ có thể đổi chính sách, giá trị có thể bị người dùng cập nhật (kéo theo phải cập nhật hàng loạt khóa ngoại tham chiếu), hoặc khóa tự nhiên dài/nhiều cột làm phình index. Trong khi khóa thay thế sinh tự động (surrogate key) giữ tính bất biến, gọn nhẹ cho join và tách biệt danh tính lưu trữ khỏi thuộc tính nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dùng ví dụ nào để giải thích khóa ngoại bảo vệ tính toàn vẹn tham chiếu?"
+        knowledge: "Cần nắm nguyên lý referential integrity của `FOREIGN KEY`: mọi giá trị khóa ngoại không `NULL` ở bảng con bắt buộc phải khớp với một giá trị khóa chính (hoặc `UNIQUE`) đang tồn tại ở bảng cha. Qua ví dụ cụ thể (như bảng đơn hàng trỏ tới khách hàng hoặc bảng đăng ký trỏ tới học viên), chứng minh DB sẽ tự động chặn việc chèn đơn hàng cho khách hàng không tồn tại hoặc xóa khách hàng khiến đơn hàng trở thành bản ghi mồ côi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ biểu diễn quan hệ một-một, một-nhiều và nhiều-nhiều trong schema quan hệ ra sao?"
+        knowledge: "Cần nắm quy tắc ánh xạ từng loại bội số quan hệ sang bảng: quan hệ 1-N đặt `FOREIGN KEY` ở bảng phía nhiều trỏ về bảng phía một; quan hệ 1-1 đặt `FOREIGN KEY` kèm ràng buộc `UNIQUE` ở một phía (hoặc dùng chung `PRIMARY KEY` làm `FOREIGN KEY`); còn quan hệ N-N bắt buộc tách qua bảng liên kết thứ ba chứa hai `FOREIGN KEY` trỏ về hai bảng gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Với quan hệ nhiều-nhiều giữa học viên và khóa học, bạn sẽ thiết kế bảng liên kết gồm những thông tin nào?"
+        knowledge: "Cần xác định cấu trúc đầy đủ cho bảng liên kết `enrollments`: gồm hai khóa ngoại (`student_id`, `course_id`), chiến lược khóa chính (khóa ghép `(student_id, course_id)` nếu một học viên chỉ học một lần hoặc surrogate `id` kèm quy tắc duy nhất theo học kỳ nếu có thể đăng ký lại), cùng các thuộc tính phát sinh từ chính mối liên hệ (thời điểm đăng ký, trạng thái hoàn thành, điểm số)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ sử dụng ràng buộc NOT NULL, UNIQUE, CHECK và DEFAULT để ngăn dữ liệu không hợp lệ như thế nào?"
+        knowledge: "Cần nắm cơ chế kiểm tra tự động của từng ràng buộc ở mọi thao tác ghi (`INSERT`/`UPDATE`): `NOT NULL` bắt buộc có giá trị xác định; `UNIQUE` ngăn trùng lặp khóa nghiệp vụ; `CHECK` kiểm tra điều kiện logic miền giá trị (như `price >= 0`, `end_date > start_date`); và `DEFAULT` chuẩn hóa giá trị khởi tạo ban đầu khi bỏ qua cột lúc tạo mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ cân nhắc lựa chọn RESTRICT, CASCADE hoặc SET NULL khi xóa bản ghi có dữ liệu liên quan ra sao?"
+        knowledge: "Cần phân tích hệ quả nghiệp vụ và vận hành của ba chính sách tham chiếu: `RESTRICT`/`NO ACTION` bảo vệ an toàn bằng cách từ chối xóa cha khi còn con (phù hợp dữ liệu tài chính/hóa đơn); `CASCADE` tự động xóa mọi bản ghi con (chỉ dùng cho thực thể phụ thuộc vòng đời hoàn toàn và số lượng vừa phải để tránh xóa nhầm dây chuyền); `SET NULL` giữ lại lịch sử bản ghi con nhưng ngắt liên kết (đòi hỏi cột khóa ngoại cho phép `NULL`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt việc kiểm tra tính hợp lệ trong ứng dụng và ràng buộc trực tiếp tại cơ sở dữ liệu như thế nào?"
+        knowledge: "Cần hiểu mô hình phòng thủ nhiều lớp (defense in depth): kiểm tra ở ứng dụng giúp phản hồi UX tức thời và xử lý luật nghiệp vụ phức tạp đa hệ thống, nhưng dễ bị bỏ qua bởi script thủ công, batch import, nhiều dịch vụ cùng ghi hoặc race condition đồng thời; trong khi ràng buộc trực tiếp tại DB (`UNIQUE`, `FOREIGN KEY`, `CHECK`, `NOT NULL`) là lớp bảo vệ nguyên tử cuối cùng bảo toàn dữ liệu bất kể nguồn ghi nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xây dựng sơ đồ thực thể liên kết từ các quy tắc nghiệp vụ và kiểm chứng các bội số quan hệ ra sao?"
+        knowledge: "Cần nắm quy trình thiết kế ERD chuẩn: rút trích danh từ làm thực thể và thuộc tính từ đặc tả, rút trích động từ/quy tắc làm quan hệ, xác định bội số hai chiều (bắt buộc hay tùy chọn `0..1`, `1`, `0..N`, `1..N`), rồi kiểm chứng ngược bằng các tình huống biên thực tế (một đối tượng có thể chưa có liên kết không, liên kết có thay đổi theo thời gian không) để tránh thiết kế sai quan hệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chuẩn hóa dữ liệu (Normalization), Phi chuẩn hóa và Tiến hóa Schema"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện một bảng đang trộn thông tin của nhiều thực thể thông qua các dấu hiệu nào?"
+        knowledge: "Cần nhận biết các triệu chứng thiết kế trộn thực thể: nhiều nhóm cột lặp lại giá trị giống hệt nhau trên nhiều dòng (ví dụ tên và địa chỉ nhà cung cấp lặp lại ở mỗi dòng sản phẩm), xuất hiện nhiều cột `NULL` theo điều kiện loại bản ghi, có các nhóm cột đánh số (`phone1`, `phone2`), hoặc một lần sửa một thuộc tính phải cập nhật hàng loạt dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Phụ thuộc hàm giúp bạn phát hiện dữ liệu lặp và bất thường cập nhật trong bảng quan hệ như thế nào?"
+        knowledge: "Cần hiểu khái niệm phụ thuộc hàm (`X -> Y`, nghĩa là giá trị của tập thuộc tính `X` xác định duy nhất giá trị của `Y`): khi trong cùng một bảng tồn tại phụ thuộc hàm mà vế trái `X` không phải là superkey của bảng đó, giá trị cặp `(X, Y)` bị ép lặp lại mỗi khi `X` xuất hiện nhiều lần, trực tiếp tạo ra gốc rễ của các bất thường chèn, sửa và xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích yêu cầu của dạng chuẩn thứ nhất bằng một ví dụ có nhiều giá trị trong cùng một cột ra sao?"
+        knowledge: "Cần nắm nguyên lý tính nguyên tử (atomicity) của 1NF: mỗi ô giao giữa dòng và cột chỉ chứa một giá trị đơn, không chứa danh sách phân tách dấu phẩy hay nhóm cột lặp lại (`tag1`, `tag2`, `tag3`). Qua ví dụ một sinh viên có nhiều số điện thoại nhồi vào một cột, phân tích hệ quả khó tìm kiếm, khó đánh index, khó kiểm soát độ dài và cách tách sang bảng con chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phát hiện phụ thuộc bộ phận vi phạm dạng chuẩn thứ hai trong bảng có khóa ghép như thế nào?"
+        knowledge: "Cần kiểm tra điều kiện 2NF: bảng đã đạt 1NF và **mọi thuộc tính không khóa** phải phụ thuộc hàm đầy đủ vào **toàn bộ khóa chính**, không được chỉ phụ thuộc vào một phần của khóa ghép (partial dependency). Ví dụ trong bảng khóa ghép `(order_id, product_id)`, cột `product_name` chỉ phụ thuộc vào `product_id` nên vi phạm 2NF và phải tách về bảng sản phẩm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phát hiện phụ thuộc bắc cầu và tách bảng để đạt dạng chuẩn thứ ba như thế nào?"
+        knowledge: "Cần nắm điều kiện 3NF: bảng đạt 2NF và không tồn tại phụ thuộc bắc cầu (transitive dependency) từ khóa chính sang thuộc tính không khóa thông qua một thuộc tính không khóa khác (`PK -> A -> B`, như `emp_id -> dept_id -> dept_name`). Khi phát hiện, tách cặp `(A, B)` thành bảng riêng với `A` là khóa chính và giữ `A` làm khóa ngoại ở bảng ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh dạng chuẩn thứ ba và BCNF khi một bảng có nhiều khóa ứng viên ra sao?"
+        knowledge: "Cần phân biệt điểm tinh tế giữa 3NF và Boyce-Codd Normal Form (BCNF): với mọi phụ thuộc hàm không tầm thường `X -> Y`, 3NF cho phép `Y` là một phần của khóa ứng viên ngay cả khi `X` không phải superkey; trong khi BCNF siết chặt hơn, bắt buộc `X` luôn phải là superkey. Điều này phát sinh khi một bảng có nhiều khóa ứng viên chồng lấn nhau một phần cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chứng minh một phép tách bảng không làm mất thông tin và giữ được các ràng buộc quan trọng như thế nào?"
+        knowledge: "Cần nắm hai tính chất bảo toàn của phép tách chuẩn hóa: Lossless-join decomposition (giao của hai bảng sau khi tách phải là khóa của ít nhất một bảng để khi `JOIN` lại không sinh dòng giả hoặc mất dòng gốc) và Dependency preservation (mọi phụ thuộc hàm/ràng buộc ban đầu vẫn kiểm tra được trực tiếp trên từng bảng riêng mà không cần join lại mỗi lần ghi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ nhận diện các bất thường chèn, sửa và xóa do dữ liệu chưa được chuẩn hóa như thế nào?"
+        knowledge: "Cần phân biệt ba loại anomaly khi bảng trộn thực thể: `Insertion anomaly` (không thể thêm thực thể mới khi chưa có thực thể kia, như chưa có khóa học khi chưa có học viên đăng ký); `Update anomaly` (sửa một thông tin phải sửa ở nhiều dòng, dễ bỏ sót gây mâu thuẫn); và `Deletion anomaly` (xóa bản ghi cuối cùng của một thực thể vô tình làm mất luôn dữ liệu của thực thể còn lại)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi truy vấn báo cáo yêu cầu kết hợp nhiều bảng, bạn sẽ cân nhắc phi chuẩn hóa dữ liệu theo các tiêu chí nào?"
+        knowledge: "Cần dựa trên bằng chứng hiệu năng thực tế trước khi phá vỡ chuẩn hóa (như thêm cột tổng hợp, snapshot giá tại thời điểm mua, bảng tổng hợp hoặc materialized view): đánh giá tần suất đọc so với tần suất ghi, mức độ cải thiện độ trễ JOIN, tính bất biến của dữ liệu sao chép (snapshot lịch sử nên sao chép, dữ liệu hay đổi cần cơ chế đồng bộ chặt), và chi phí bảo trì tính nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý thay đổi schema đã có dữ liệu sản xuất để các phiên bản ứng dụng cùng hoạt động an toàn ra sao?"
+        knowledge: "Cần vận dụng chiến lược `expand-and-contract` (parallel change) cho zero-downtime migration: không đổi tên hoặc xóa cột đang dùng ngay; ở pha mở rộng, thêm cột/bảng mới cho phép `NULL` hoặc có giá trị mặc định, đồng bộ ghi kép (dual-write) và backfill dữ liệu cũ theo lô; triển khai phiên bản ứng dụng mới đọc từ cấu trúc mới; và chỉ ở pha thu gọn sau khi bản cũ đã tắt hoàn toàn mới gỡ bỏ cột/bảng cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mô hình Phi quan hệ (NoSQL), Phân tán và Lựa chọn hệ quản trị"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn mô hình key-value cho những loại dữ liệu và mẫu truy cập nào?"
+        knowledge: "Cần hiểu đặc trưng tối giản của `key-value store`: dữ liệu được truy xuất hoàn toàn bằng khóa chính (point lookup `GET`/`PUT`/`DELETE` ở độ trễ cực thấp O(1)), giá trị là blob mờ không cần truy vấn lọc theo trường bên trong hay JOIN. Phù hợp nhất cho session người dùng, cache kết quả, giỏ hàng tạm, rate-limiting counter hoặc cấu hình đơn giản theo khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt document database với cơ sở dữ liệu quan hệ khi lưu một đối tượng có cấu trúc lồng nhau như thế nào?"
+        knowledge: "Cần so sánh mô hình lưu trữ theo aggregate tự chứa (self-contained JSON/BSON document gom đối tượng cha và danh sách con vào một bản ghi duy nhất để đọc/ghi nguyên khối trong một thao tác) của document DB với việc tách nhiều bảng chuẩn hóa và ghép lại bằng `JOIN` trong RDBMS; từ đó đánh giá lợi thế schema linh hoạt theo từng document và bất lợi khi dữ liệu lồng nhau cần chia sẻ, tham chiếu chéo hoặc cập nhật độc lập thường xuyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những mẫu truy cập nào khiến bạn ưu tiên cơ sở dữ liệu dạng cột rộng hơn hệ quản trị quan hệ?"
+        knowledge: "Cần nắm cách tổ chức theo `partition key` + `clustering key` và họ cột (column family) của wide-column store (như Cassandra/HBase): tối ưu cho khối lượng ghi cực lớn (append-only/time-series, IoT, nhật ký hoạt động), truy vấn đọc theo dải tuần tự trên cùng một partition key, và khả năng mở rộng ngang tuyến tính trên nhiều node mà không cần hỗ trợ JOIN hay giao dịch phức tạp nhiều bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả tình huống cơ sở dữ liệu đồ thị hỗ trợ truy vấn quan hệ phức tạp thuận lợi hơn như thế nào?"
+        knowledge: "Cần hiểu lợi thế của graph database (lưu trực tiếp node và cạnh với index-free adjacency) so với RDBMS trong bài toán liên kết sâu và độ sâu không cố định (multi-hop traversal như mạng xã hội, gợi ý quan hệ, phân tích đường đi, phát hiện vòng tròn gian lận): chi phí duyệt tỷ lệ với số cạnh đi qua thay vì phình theo kích thước toàn bảng và số phép `JOIN` đệ quy phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh cách biểu diễn quan hệ một-nhiều trong SQL và document database theo chi phí đọc, ghi và cập nhật ra sao?"
+        knowledge: "Cần phân tích đánh đổi giữa nhúng mảng con (`embedding`) và tham chiếu ID (`referencing`): trong document DB, nhúng mảng con giúp đọc 1 lần không cần JOIN nhưng làm kích thước document phình to nếu phía nhiều tăng vô hạn (unbounded growth) và tốn chi phí ghi lại cả document; còn trong SQL, tách bảng khóa ngoại tối ưu ghi độc lập từng bản ghi con và tránh trùng lặp nhưng đọc tổng hợp cần `JOIN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá lợi ích và rủi ro của schema linh hoạt trong cơ sở dữ liệu phi quan hệ như thế nào?"
+        knowledge: "Cần phân biệt `schema-on-read` với `schema-on-write`: lợi ích của schema linh hoạt là dễ tiến hóa cấu trúc nhanh cho dữ liệu đa hình (như danh mục sản phẩm có thuộc tính khác nhau theo ngành hàng) mà không phải chạy `ALTER TABLE` khóa bảng; nhưng rủi ro là thiếu tuyến phòng thủ kiểu dữ liệu tại DB, dễ tích tụ nhiều phiên bản cấu trúc lẫn lộn (schema drift) đẩy gánh nặng kiểm tra và tương thích ngược sang mã ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thu thập và ưu tiên các mẫu truy cập khi thiết kế dữ liệu cho từng loại cơ sở dữ liệu như thế nào?"
+        knowledge: "Cần nắm sự đảo ngược tư duy thiết kế giữa hai thế giới: RDBMS thiết kế lấy **cấu trúc thực thể và quan hệ** làm trung tâm trước rồi mới tối ưu truy vấn bằng index; còn NoSQL (đặc biệt key-value và wide-column) thiết kế **xuất phát từ các mẫu truy vấn (query-driven / access-pattern first)** — liệt kê trước mọi câu hỏi đọc/ghi, tần suất, bộ lọc, sắp xếp và khóa phân vùng rồi mới dựng cấu trúc bảng/document tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt mở rộng theo chiều dọc và theo chiều ngang đối với hệ thống lưu trữ dữ liệu như thế nào?"
+        knowledge: "Cần phân biệt `scale-up` (nâng cấp CPU, RAM, NVMe trên một máy chủ — đơn giản, giữ nguyên giao dịch ACID cục bộ nhưng chạm trần phần cứng và có điểm lỗi đơn) với `scale-out` (thêm nhiều máy chủ để gánh tải đọc qua replica hoặc chia dữ liệu ghi qua sharding — mở rộng dung lượng/thông lượng lớn nhưng tăng độ phức tạp định tuyến, giao dịch phân tán và vận hành)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Replication giúp tăng khả năng sẵn sàng, còn phân mảnh dữ liệu giúp giải quyết những giới hạn nào?"
+        knowledge: "Cần phân biệt mục tiêu của hai kỹ thuật phân tán: `replication` sao chép cùng một tập dữ liệu sang nhiều node để chịu lỗi khi node hỏng (HA) và chia tải **đọc** (nhưng không giảm kích thước dữ liệu trên mỗi node hay tăng trần ghi đơn node); còn `sharding` (horizontal partitioning across nodes) chia dữ liệu thành các mảnh rời nhau trên nhiều node để vượt giới hạn dung lượng đĩa, RAM và thông lượng **ghi** của một máy chủ đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích sự đánh đổi giữa tính nhất quán và khả năng đáp ứng khi có phân hoạch mạng bằng một tình huống thực tế như thế nào?"
+        knowledge: "Cần vận dụng định lý CAP (và PACELC mở rộng cho cả lúc mạng bình thường): khi đứt liên lạc mạng giữa các node (Partition - P không thể tránh trong hệ phân tán), hệ thống buộc phải chọn hoặc từ chối/chặn yêu cầu ở phân vùng bị cô lập để bảo vệ dữ liệu không sai lệch (`CP`, như ghi số dư ví/kho hàng), hoặc tiếp tục phục vụ đọc/ghi trên mọi phân vùng chấp nhận nguy cơ dữ liệu lệch tạm thời và cần hòa giải xung đột sau (`AP`, như giỏ hàng hoặc bộ đếm lượt thích)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ nhận biết các yêu cầu có thể chấp nhận dữ liệu đọc chậm cập nhật so với các yêu cầu cần đọc ngay dữ liệu mới ghi ra sao?"
+        knowledge: "Cần phân tích rủi ro nghiệp vụ khi đọc dữ liệu cũ (stale read): các chức năng như bảng tin mạng xã hội, lượt xem bài viết, danh mục sản phẩm ít đổi có thể chấp nhận `eventual consistency` (trễ vài trăm mili-giây đến vài giây); ngược lại các luồng như chuyển trang ngay sau khi người dùng vừa chỉnh sửa hồ sơ (`read-your-own-writes`), kiểm tra số dư thanh toán, hay xác thực quyền vừa thu hồi đòi hỏi `strong consistency` hoặc đọc trực tiếp từ primary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ chọn cơ sở dữ liệu quan hệ hay phi quan hệ cho hệ thống giỏ hàng, thanh toán và nhật ký sự kiện dựa trên yếu tố nào?"
+        knowledge: "Cần ánh xạ từng thành phần nghiệp vụ vào đúng công nghệ theo yêu cầu ACID và mẫu truy cập: `thanh toán` (ledger/giao dịch tài chính) đòi hỏi chặt ACID, ràng buộc toàn vẹn và chống sai lệch số dư nên ưu tiên RDBMS; `giỏ hàng` gắn theo khóa phiên/người dùng và cập nhật cấu trúc linh hoạt có thể dùng key-value/document (hoặc RDBMS nếu cần giao dịch chung với đơn hàng); còn `nhật ký sự kiện` thiên về ghi nối tiếp khối lượng lớn phù hợp wide-column/log store."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ cân nhắc sử dụng nhiều hệ quản trị dữ liệu trong một ứng dụng và chi phí vận hành phát sinh như thế nào?"
+        knowledge: "Cần đánh giá bài toán `polyglot persistence`: dù chọn đúng kho dữ liệu cho từng workload (như RDBMS + Redis + Elasticsearch) mang lại hiệu năng tối ưu, nhưng làm tăng mạnh chi phí vận hành (cài đặt, giám sát, backup/restore, vá lỗi bảo mật cho nhiều engine), đòi hỏi đội ngũ có kỹ năng đa dạng, và phát sinh bài toán đồng bộ dữ liệu nhất quán giữa các kho (CDC/outbox pattern)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ngôn ngữ SQL: Truy vấn SELECT, JOIN, Tổng hợp và Phân trang"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt ngôn ngữ định nghĩa dữ liệu, thao tác dữ liệu và điều khiển quyền truy cập trong SQL ra sao?"
+        knowledge: "Cần phân loại chuẩn các nhóm lệnh SQL theo tác dụng và quyền hạn: `DDL` (Data Definition Language: `CREATE`, `ALTER`, `DROP`, `TRUNCATE` — quản lý cấu trúc schema và đối tượng), `DML` (Data Manipulation Language: `SELECT`, `INSERT`, `UPDATE`, `DELETE` — truy xuất và thay đổi dữ liệu), `DCL` (Data Control Language: `GRANT`, `REVOKE` — cấp/thu hồi quyền) và `TCL` (Transaction Control: `BEGIN`, `COMMIT`, `ROLLBACK`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tạo một bảng với khóa chính, khóa ngoại và ràng buộc dữ liệu từ yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "Cần nắm cú pháp và thứ tự phụ thuộc khi dùng `CREATE TABLE`: tạo bảng cha trước bảng con, khai báo tên cột kèm kiểu dữ liệu chuẩn xác, gắn `NOT NULL`, `DEFAULT`, `PRIMARY KEY`, `UNIQUE`, `CHECK` và `FOREIGN KEY (... REFERENCES ...) ON DELETE ...` với tên ràng buộc tường minh để dễ bảo trì và đọc thông báo lỗi vi phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ viết truy vấn SELECT để chỉ lấy các cột cần thiết và lọc bản ghi theo nhiều điều kiện như thế nào?"
+        knowledge: "Cần nắm cách chỉ định danh sách cột tường minh (projection) kết hợp mệnh đề `WHERE` sử dụng toán tử so sánh, khoảng `BETWEEN`, tập `IN`, khớp mẫu `LIKE`, và kết hợp logic `AND`/`OR`/`NOT` với dấu ngoặc đơn rõ độ ưu tiên toán tử để tránh lọc sai logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích thứ tự xử lý logic của các mệnh đề SQL khi đọc một câu SELECT phức tạp ra sao?"
+        knowledge: "Cần phân biệt thứ tự viết cú pháp với thứ tự thực thi logic chuẩn của SQL: bắt đầu từ `FROM`/`JOIN` (tạo tập nguồn) -> `WHERE` (lọc cấp dòng) -> `GROUP BY` (gom nhóm) -> `HAVING` (lọc cấp nhóm) -> `SELECT` (chiếu cột, tính biểu thức/window function và gán alias) -> `DISTINCT` -> `ORDER BY` -> `LIMIT`/`OFFSET`. Hiểu thứ tự này giải thích vì sao `WHERE` không dùng được alias đặt ở `SELECT` hay kết quả tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý điều kiện so sánh với NULL bằng SQL như thế nào để tránh bỏ sót hoặc đếm sai dữ liệu?"
+        knowledge: "Cần nắm hành vi đặc biệt của `NULL` trong SQL: phép `= NULL` hoặc `<> NULL` luôn trả về `UNKNOWN` (bị `WHERE` loại bỏ), vì vậy phải dùng `IS NULL` / `IS NOT NULL` (hoặc `COALESCE`), và hiểu sự khác biệt giữa `COUNT(*)` (đếm tất cả dòng kể cả chứa `NULL`) với `COUNT(col)` (chỉ đếm các dòng có `col IS NOT NULL`), cũng như cách `SUM`/`AVG` bỏ qua `NULL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn INNER JOIN và LEFT JOIN khi cần liệt kê học viên có hoặc chưa đăng ký khóa học như thế nào?"
+        knowledge: "Cần phân biệt ngữ nghĩa tập hợp của phép nối: `INNER JOIN` chỉ giữ các cặp học viên-đăng ký khớp nhau ở cả hai bảng (loại bỏ học viên chưa đăng ký khóa nào); còn `LEFT JOIN` giữ toàn bộ học viên từ bảng trái và điền `NULL` cho các cột của bảng đăng ký khi chưa có dữ liệu khớp, đồng thời lưu ý đặt điều kiện lọc của bảng phải vào mệnh đề `ON` thay vì `WHERE` nếu vẫn muốn giữ các dòng chưa khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phát hiện nguyên nhân một phép JOIN làm tăng số dòng ngoài dự kiến và sửa truy vấn ra sao?"
+        knowledge: "Cần nhận diện nguyên nhân fan-out khi nối bảng 1-N hoặc N-N (mỗi dòng bảng cha nhân bản theo số dòng khớp ở bảng con, hoặc quên/thiếu điều kiện ở mệnh đề `ON` gây tích Đề-các). Cách khắc phục gồm kiểm tra khóa nối có thực sự duy nhất ở phía mong muốn hay không, tổng hợp trước ở subquery/CTE trước khi nối, hoặc chuyển sang `EXISTS`/`DISTINCT` phù hợp ngữ nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ dùng GROUP BY, COUNT, SUM và AVG để trả lời một câu hỏi báo cáo nghiệp vụ như thế nào?"
+        knowledge: "Cần nắm quy tắc gom nhóm chuẩn SQL: mọi cột không nằm trong hàm tổng hợp (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`) trong danh sách `SELECT` phải xuất hiện trong `GROUP BY`; xử lý đúng giá trị `NULL` và chia cho `0` khi tính trung bình/tỷ lệ; và phối hợp `LEFT JOIN` + `COUNT(col_bang_phai)` thay vì `COUNT(*)` để nhóm không có bản ghi con trả về `0` thay vì `1`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt WHERE với HAVING khi lọc dữ liệu trước và sau phép tổng hợp như thế nào?"
+        knowledge: "Cần phân biệt thời điểm và phạm vi lọc: `WHERE` lọc từng dòng dữ liệu gốc trước khi `GROUP BY` chạy (giảm số dòng phải gom nhóm và tận dụng được index); còn `HAVING` chỉ chạy sau khi các nhóm và giá trị tổng hợp đã được tính xong (dùng để lọc điều kiện trên hàm tổng hợp như `SUM(amount) > 1000`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ dùng EXISTS hoặc truy vấn con để kiểm tra sự tồn tại của bản ghi liên quan khi nào?"
+        knowledge: "Cần nắm ưu thế của `EXISTS` / `NOT EXISTS` (truy vấn con tương quan - correlated subquery) khi chỉ cần trả lời câu hỏi có/không có bản ghi liên quan: tránh nhân bản dòng như `JOIN`, dừng quét ngay khi gặp bản ghi đầu tiên thỏa mãn (short-circuit), và tránh được bẫy kết quả rỗng của `NOT IN` khi tập con có chứa giá trị `NULL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ sử dụng ORDER BY và cơ chế phân trang để bảo đảm người dùng nhận kết quả ổn định như thế nào?"
+        knowledge: "Cần hiểu rằng nếu thiếu `ORDER BY`, DBMS không đảm bảo bất kỳ thứ tự dòng cố định nào giữa các lần đọc. Khi phân trang (`LIMIT`/`OFFSET` hoặc keyset pagination), `ORDER BY` bắt buộc phải có khóa phụ duy nhất làm tie-breaker (như `ORDER BY created_at DESC, id DESC`) để các dòng có giá trị trùng nhau không bị nhảy qua lại giữa trang trước và trang sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích tác động của DISTINCT và UNION đối với bản ghi trùng và chi phí truy vấn ra sao?"
+        knowledge: "Cần nắm chi phí khử trùng lặp của `DISTINCT` và `UNION`: cả hai đều buộc bộ máy truy vấn thực hiện bước `Sort` hoặc `Hash` trên toàn bộ cột đầu ra để loại bỏ bản sao, tốn CPU và bộ nhớ; do đó cần tránh lạm dụng `DISTINCT` để che giấu lỗi viết sai `JOIN`, và ưu tiên `UNION ALL` thay cho `UNION` khi hai tập kết quả đã rời nhau hoặc không cần lọc trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Ngôn ngữ SQL: Thao tác ghi dữ liệu, View, Bảo mật và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế thao tác INSERT và UPDATE để không làm mất dữ liệu do bản ghi thiếu trường hoặc điều kiện lọc quá rộng như thế nào?"
+        knowledge: "Cần áp dụng các thói quen ghi an toàn: với `INSERT`, luôn liệt kê tường minh danh sách cột thay vì phụ thuộc vào thứ tự cột bảng (tránh gãy khi thêm cột mới) kết hợp `NOT NULL`/`DEFAULT`; với `UPDATE`, luôn kiểm tra kỹ mệnh đề `WHERE` bằng khóa chính hoặc điều kiện định danh chặt chẽ, tránh cập nhật nhầm toàn bảng nếu thiếu `WHERE` và chỉ cập nhật các cột thực sự cần thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thực hiện DELETE có kiểm soát và xác minh số dòng bị ảnh hưởng trước khi xác nhận thay đổi ra sao?"
+        knowledge: "Cần nắm quy trình xóa dữ liệu thủ công/vận hành an toàn trên môi trường thực: chạy `SELECT COUNT(*)` hoặc xem thử tập dòng với chính điều kiện `WHERE` dự kiến trước khi xóa, thực hiện lệnh `DELETE` bên trong transaction (`BEGIN ...`) để kiểm tra số dòng bị ảnh hưởng (`row count`) khớp kỳ vọng rồi mới `COMMIT` (hoặc `ROLLBACK` ngay nếu sai), đồng thời cân nhắc soft delete hoặc backup trước các đợt dọn dữ liệu lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt UPDATE từng dòng với cập nhật hàng loạt và đánh giá ảnh hưởng của chúng đến giao dịch như thế nào?"
+        knowledge: "Cần cân nhắc hai thái cực khi cập nhật nhiều dữ liệu: cập nhật từng dòng rời rạc phát sinh quá nhiều round-trip mạng và chi phí transaction; ngược lại một lệnh `UPDATE` hàng loạt hàng triệu dòng giữ khóa ghi lâu trên diện rộng, tạo lượng log giao dịch (WAL/redo) khổng lồ và dễ làm kẹt ứng dụng. Giải pháp cân bằng là chia lô (chunk/batch) kích thước vừa phải theo khóa chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn view để đóng gói truy vấn hoặc giới hạn dữ liệu được cấp cho một nhóm người dùng như thế nào?"
+        knowledge: "Cần nắm vai trò của `VIEW` (bảng ảo lưu câu truy vấn `SELECT`): dùng để tái sử dụng logic kết nối/tính toán phức tạp, ẩn chi tiết thay đổi cấu trúc bảng gốc (logical data independence), và giới hạn phạm vi cột/dòng nhạy cảm (như ẩn cột lương/SĐT hoặc lọc theo phòng ban) khi kết hợp cấp quyền `SELECT` trên view mà không cấp quyền trực tiếp trên bảng gốc; đồng thời lưu ý view thường vẫn chạy lại truy vấn bên dưới mỗi lần đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng tham số truy vấn để bảo vệ ứng dụng khỏi SQL injection và xử lý đúng kiểu dữ liệu ra sao?"
+        knowledge: "Cần hiểu cơ chế ngăn SQL injection của prepared statement / parameterized query: driver gửi khung câu lệnh SQL và giá trị tham số tách biệt nhau để DBMS không bao giờ biên dịch dữ liệu người dùng thành cú pháp lệnh, đồng thời truyền đúng kiểu dữ liệu gốc (số, ngày tháng, boolean) thay vì ép nối chuỗi dễ lỗi format hay locale."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích những bất lợi của việc sử dụng SELECT * khi cấu trúc và kích thước bảng thay đổi ra sao?"
+        knowledge: "Cần liệt kê các tác hại kỹ thuật của `SELECT *`: kéo dư cột lớn (blob/text/json) làm lãng phí I/O đĩa, bộ nhớ và băng thông mạng; vô hiệu hóa khả năng dùng covering index / index-only scan; dễ làm vỡ code ánh xạ ở ứng dụng hoặc view phụ thuộc khi thêm/đổi/xóa cột; và có thể làm lộ dữ liệu nhạy cảm mới thêm vào bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm thử truy vấn SQL với bản ghi trùng, NULL và trường hợp không có kết quả như thế nào?"
+        knowledge: "Cần xây dựng bộ test case phủ các ca biên dữ liệu SQL phổ biến: dữ liệu rỗng (kiểm tra hàm tổng hợp trả về `0` hay `NULL`, đảm bảo `LEFT JOIN` không làm mất nhóm), cột chứa `NULL` trong điều kiện lọc/sắp xếp/so sánh `NOT IN`, bản ghi trùng khớp nhiều lần ở phía `JOIN` gây nhân bản tổng, và dữ liệu có giá trị biên (ngày đầu/cuối tháng, số âm/0)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giao dịch (Transaction), ACID và Mức cô lập"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích transaction và các thuộc tính ACID bằng nghiệp vụ chuyển tiền giữa hai tài khoản như thế nào?"
+        knowledge: "Cần liên kết trực tiếp từng chữ cái ACID với hai thao tác trừ tiền tài khoản A và cộng tiền tài khoản B: `Atomicity` (hoặc cả hai bước thành công hoặc không bước nào có hiệu lực, không mất tiền giữa đường); `Consistency` (tổng tiền bảo toàn và số dư không âm theo ràng buộc); `Isolation` (giao dịch khác đang chạy không thấy trạng thái dở dang mới trừ chưa cộng); và `Durability` (sau khi báo thành công, giao dịch không mất kể cả khi mất điện)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định ranh giới transaction khi một thao tác nghiệp vụ cần ghi vào nhiều bảng như thế nào?"
+        knowledge: "Cần xác định transaction boundary dựa trên tính bất biến nghiệp vụ và thời gian giữ tài nguyên: gom tất cả câu lệnh cần cùng thành công hoặc cùng hủy vào chung một transaction cục bộ; tuyệt đối không mở transaction trước khi gọi API mạng bên ngoài hay chờ nhập liệu người dùng để tránh treo khóa kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả các tình huống cần COMMIT hoặc ROLLBACK và trạng thái dữ liệu sau từng tình huống ra sao?"
+        knowledge: "Cần nắm rõ vòng đời kết thúc transaction: `COMMIT` khi toàn bộ thao tác và kiểm tra nghiệp vụ thành công, biến mọi thay đổi thành bền vững và hiển thị cho các giao dịch khác; `ROLLBACK` khi gặp ngoại lệ kỹ thuật, vi phạm ràng buộc, lỗi xung đột đồng thời hoặc điều kiện nghiệp vụ không đạt (như hết tồn kho), hoàn tác toàn bộ thay đổi về trạng thái trước khi mở transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích sự khác biệt giữa auto-commit và transaction do ứng dụng chủ động kiểm soát như thế nào?"
+        knowledge: "Cần nắm rằng ở chế độ `auto-commit` (mặc định của nhiều client/driver), mỗi câu lệnh SQL đơn lẻ tự động chạy trong một transaction riêng biệt và `COMMIT` ngay sau khi xong — khiến chuỗi gồm 2 lệnh trở lên không có tính nguyên tử nếu lệnh thứ hai lỗi; còn khi ứng dụng tắt auto-commit (hoặc dùng `BEGIN`/annotation transaction), nhiều câu lệnh được gộp chung một ranh giới nguyên tử tới khi chủ động `COMMIT` hoặc `ROLLBACK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt dirty read, non-repeatable read và phantom read bằng các lịch thực thi đồng thời như thế nào?"
+        knowledge: "Cần mô tả chính xác lịch xen kẽ hai transaction T1 và T2 cho ba bất thường đọc chuẩn ANSI SQL: `Dirty Read` (T1 đọc được dữ liệu T2 vừa sửa nhưng chưa `COMMIT`, sau đó T2 `ROLLBACK`); `Non-repeatable Read` (T1 đọc cùng một dòng hai lần và nhận giá trị khác nhau do T2 đã sửa/xóa và `COMMIT` ở giữa); và `Phantom Read` (T1 chạy lại cùng một điều kiện truy vấn khoảng nhưng thấy xuất hiện/biến mất dòng mới do T2 chèn/xóa và `COMMIT` ở giữa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn mức cô lập giao dịch theo mức độ đúng đắn và nhu cầu thông lượng của một nghiệp vụ ra sao?"
+        knowledge: "Cần hiểu bậc thang đánh đổi giữa bốn mức cô lập chuẩn SQL (`Read Uncommitted`, `Read Committed`, `Repeatable Read`, `Serializable`) và sự khác biệt triển khai thực tế của các DBMS (MVCC so với locking): mức cô lập càng cao càng chặn được nhiều bất thường (tới mức chống cả write skew ở `Serializable`), nhưng đi kèm chi phí theo dõi xung đột, khóa hoặc tỷ lệ rollback/retry tăng lên làm giảm thông lượng; do đó chỉ nâng mức cô lập cho các nghiệp vụ thực sự cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Khóa, Tranh chấp đồng thời, Retry và Idempotency"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả tác dụng của khóa đọc, khóa ghi và khóa mức hàng trong việc xử lý truy cập đồng thời như thế nào?"
+        knowledge: "Cần phân biệt tính tương thích của shared lock (khóa đọc — nhiều phiên có thể cùng giữ để đọc nhưng chặn khóa ghi) và exclusive lock (khóa ghi — chỉ một phiên giữ tại một thời điểm), cùng mức độ hạt khóa (`row-level lock` chỉ khóa đúng các dòng liên quan để tối đa mức độ song song, khác với `table-level lock` khóa cả bảng cho các tác vụ cấu trúc hoặc quét lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng khóa lạc quan hoặc khóa bi quan để tránh mất cập nhật khi hai người cùng sửa một bản ghi ra sao?"
+        knowledge: "Cần phân biệt hai chiến lược chống `lost update`: `khóa bi quan` (`SELECT ... FOR UPDATE`) chặn ngay các giao dịch khác không cho sửa dòng từ lúc đọc đến lúc commit (phù hợp khi tỷ lệ xung đột ghi trên cùng dòng cao); còn `khóa lạc quan` (thêm cột `version` hoặc `updated_at`, kiểm tra `WHERE id = ? AND version = ?` khi `UPDATE` và kiểm tra số dòng ảnh hưởng `= 1`) không giữ khóa DB trong lúc người dùng thao tác nhưng yêu cầu xử lý xung đột/retry khi có người sửa trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận diện vòng chờ gây deadlock và đề xuất cách giảm khả năng xảy ra deadlock như thế nào?"
+        knowledge: "Cần hiểu điều kiện tạo `deadlock`: hai hay nhiều transaction giữ khóa tài nguyên này và cùng chờ khóa tài nguyên của nhau tạo thành chu trình trong đồ thị chờ (ví dụ T1 khóa dòng A rồi xin B, T2 khóa dòng B rồi xin A). Các biện pháp phòng tránh gồm: chuẩn hóa thứ tự khóa tài nguyên cố định (như sắp xếp theo ID tăng dần), rút ngắn tối đa thời gian transaction, chỉ khóa các dòng thực sự cần thiết và thêm retry khi DBMS chọn hủy một transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá tác động của transaction kéo dài đến thời gian giữ khóa và khả năng phục vụ request khác ra sao?"
+        knowledge: "Cần nắm mối quan hệ dây chuyền của long-running transaction: khóa trong DB chỉ được giải phóng khi transaction kết thúc (`COMMIT`/`ROLLBACK`), nên giữ transaction mở lâu (đặc biệt khi chờ API ngoài hoặc batch lớn) khiến các luồng khác phải xếp hàng chờ khóa, nhanh chóng làm cạn toàn bộ connection pool ứng dụng và đẩy độ trễ tăng vọt theo hiệu ứng domino (cùng nguy cơ làm phình rác MVCC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn chiến lược thử lại transaction bị lỗi tạm thời sao cho không tạo giao dịch nghiệp vụ trùng lặp như thế nào?"
+        knowledge: "Cần phân loại lỗi nào được phép retry (deadlock, serialization failure, lock timeout, mất kết nối tạm thời) so với lỗi logic/ràng buộc không retry (vi phạm `UNIQUE`, `CHECK`), thiết kế số lần thử tối đa kèm exponential backoff + jitter để tránh bão retry (thundering herd), và đảm bảo toàn bộ khối transaction được retry phải rollback sạch sẽ và mang tính idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ nhận biết một lỗi trong giao dịch do tranh chấp khóa hay do ràng buộc toàn vẹn dữ liệu bằng thông tin nào?"
+        knowledge: "Cần căn cứ vào mã lỗi chuẩn SQLSTATE / mã lỗi đặc trưng của DBMS và thông báo ngoại lệ: lỗi tranh chấp đồng thời (deadlock, lock wait timeout, serialization failure) thuộc nhóm lỗi tạm thời phản ánh xung đột giữa các phiên đang chạy; còn lỗi vi phạm ràng buộc (unique violation, foreign key violation, not-null/check violation) thuộc nhóm lỗi dữ liệu/nghiệp vụ xác định, cần kiểm tra lại thông tin đầu vào hoặc xử lý rẽ nhánh nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế thao tác ghi có tính idempotent cho trường hợp ứng dụng gửi lại yêu cầu vì mất kết nối như thế nào?"
+        knowledge: "Cần nắm cơ chế `idempotency key`: client tạo một khóa định danh duy nhất cho mỗi ý định giao dịch (request ID / order reference), lưu kèm ràng buộc `UNIQUE` trong DB hoặc dùng `INSERT ... ON CONFLICT DO NOTHING` / kiểm tra trạng thái trong cùng transaction ACID với nghiệp vụ ghi chính, để nếu gói tin phản hồi bị mất khiến client gửi lại cùng yêu cầu, hệ thống chỉ thực thi đúng một lần và trả về kết quả đã xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chỉ mục (Index), Kế hoạch thực thi và Phân vùng bảng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả index giúp bộ máy truy vấn giảm lượng dữ liệu cần đọc bằng cách nào?"
+        knowledge: "Cần hiểu cấu trúc phụ trợ có sắp xếp (phổ biến là `B-tree` cân bằng) ánh xạ giá trị cột tới vị trí vật lý (con trỏ dòng/page) trên bảng gốc: thay vì phải đọc tuần tự toàn bộ hàng triệu trang dữ liệu của bảng (`Full Table Scan` / `Seq Scan` độ phức tạp O(N)), bộ máy truy vấn tìm theo cây chỉ mục trong O(log N) bước để đọc đúng số trang chứa dữ liệu khớp điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định tạo index trên một trường dựa trên điều kiện lọc, tính chọn lọc và lưu lượng truy vấn như thế nào?"
+        knowledge: "Cần vận dụng ba tiêu chí đánh giá giá trị của một index: tần suất và mức độ quan trọng của các truy vấn lọc/nối/sắp xếp theo cột đó; tính chọn lọc (selectivity — tỷ lệ dòng khớp nhỏ so với tổng bảng, vì index trên cột ít giá trị như `gender` thường bị planner bỏ qua để quét tuần tự); và tránh biến đổi cột bằng hàm trong điều kiện lọc (`WHERE YEAR(created_at) = ...`) làm vô hiệu hóa index thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Thứ tự cột trong index ghép ảnh hưởng đến truy vấn có nhiều điều kiện theo cơ chế nào?"
+        knowledge: "Cần nắm quy tắc tiền tố trái (leftmost prefix rule) trong B-tree nhiều cột `(col1, col2, col3)`: dữ liệu trong cây được sắp xếp trước theo `col1`, nếu bằng nhau mới theo `col2`, rồi `col3`. Do đó index hỗ trợ tốt các điều kiện dùng `col1`, `(col1, col2)` hoặc `(col1, col2, col3)`, còn bỏ qua `col1` để lọc mỗi `col2` thường không tìm kiếm trực tiếp theo gốc cây được; ngoài ra điều kiện khoảng (`>`, `<`) trên một cột sẽ dừng khả năng tìm kiếm chính xác ở các cột đứng sau nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn index hỗ trợ lọc và sắp xếp một danh sách sản phẩm thường xuyên truy cập như thế nào?"
+        knowledge: "Cần kết hợp điều kiện `WHERE` với `ORDER BY` trong cùng một composite index (và cân nhắc covering index): đặt các cột lọc bằng (`=`, như `category_id`, `status`) đứng trước, theo sau là cột sắp xếp (`created_at DESC` hoặc `price ASC`) cùng chiều với truy vấn, giúp DBMS vừa lọc nhanh vừa đọc kết quả theo đúng thứ tự có sẵn mà không phải chạy bước `Sort` tốn bộ nhớ và CPU khi trả trang đầu (`LIMIT`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích chi phí duy trì index đối với các thao tác INSERT, UPDATE và DELETE ra sao?"
+        knowledge: "Cần hiểu đánh đổi đọc-ghi (read/write amplification) của index: mọi thao tác `INSERT` hay `DELETE` trên bảng đều phải chèn/xóa tương ứng trên **tất cả** các index hiện có của bảng đó, và `UPDATE` sửa cột có index phải cập nhật lại cây index — làm tăng I/O đĩa ngẫu nhiên, tăng dung lượng log ghi (WAL), tốn thêm RAM buffer cache và giữ khóa lâu hơn trên các bảng ghi nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đọc các thông tin cơ bản trong execution plan để nhận biết quét toàn bảng và truy cập bằng index ra sao?"
+        knowledge: "Cần nắm các thành phần cốt lõi của `EXPLAIN` (và `EXPLAIN ANALYZE` khi thực thi đo thực tế): phương thức truy cập (`Sequential Scan` / `Full Table Scan` so với `Index Scan`, `Index Only Scan`, `Bitmap Scan`), ước lượng số dòng (`estimated rows`) so với số dòng thực tế (`actual rows`), chi phí (`cost`), thời gian thực thi và lượng trang đọc từ cache hay đĩa để nhận biết điểm tắc thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra các nguyên nhân nào khi một truy vấn chậm dù đã tồn tại index trên cột lọc?"
+        knowledge: "Cần rà soát các nguyên nhân phổ biến khiến index không được dùng hoặc dùng vẫn chậm: viết biểu thức/hàm bọc cột lọc hoặc ép kiểu ngầm (implicit cast), dùng `LIKE '%abc'` (wildcard đầu), độ chọn lọc quá thấp khiến planner chọn quét toàn bảng, thống kê bảng (`statistics`) lỗi thời, dữ liệu trả về quá lớn vẫn phải đọc ngẫu nhiên nhiều trang heap, hoặc truy vấn đang bị chặn bởi khóa/cạn I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt tối ưu câu SQL, thêm index và thay đổi cấu trúc bảng bằng số liệu đo đạc như thế nào?"
+        knowledge: "Cần dựa trên bằng chứng đo đạc trước/sau qua execution plan và thống kê: sửa SQL khi câu lệnh viết kém (lọc muộn, N+1 query, bọc hàm lên cột, `SELECT *`); thêm/chỉnh index khi dữ liệu đọc chỉ chiếm tỷ lệ nhỏ nhưng đang phải `Seq Scan` hoặc `Sort` nặng; và cân nhắc đổi cấu trúc bảng (tách bảng, phi chuẩn hóa, phân vùng) chỉ khi tối ưu SQL và index không giải quyết được độ phình dữ liệu hoặc mẫu JOIN quá nặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi nào bạn sẽ chọn phân vùng bảng theo thời gian để quản lý dữ liệu lớn, và dựa vào những lợi ích nào?"
+        knowledge: "Cần đánh giá ngưỡng cần `time-based partitioning` (bảng sự kiện/log/giao dịch phình tới hàng chục/trăm GB trở lên): lợi ích chính gồm thu nhỏ kích thước vùng làm việc nóng (`hot partition` + index nằm gọn trong RAM), tăng tốc đọc nhờ `partition pruning` (bỏ qua các phân vùng ngoài khoảng thời gian lọc), và xóa dữ liệu hết hạn gần như tức thì bằng `DROP PARTITION` thay vì `DELETE` gây phân mảnh và tải I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kết nối Cơ sở dữ liệu, Connection Pool và Bảo mật truy cập"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách ứng dụng kết nối tới cơ sở dữ liệu qua địa chỉ máy chủ, cổng, tên cơ sở dữ liệu và thông tin xác thực như thế nào?"
+        knowledge: "Cần nắm cấu trúc chuỗi kết nối (connection string / JDBC URL) và quy trình bắt tay: driver dùng `host` và `port` (ví dụ cổng 5432 hoặc 3306) để mở socket TCP (cùng bắt tay TLS nếu mã hóa), định tuyến tới đúng `database`/`schema` mục tiêu, rồi gửi thông tin xác thực (`username`/`password` hoặc token/chứng chỉ) để máy chủ DB cấp phát một session làm việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt kết nối vật lý và kết nối lấy từ connection pool khi thiết kế dịch vụ có nhiều yêu cầu đồng thời ra sao?"
+        knowledge: "Cần hiểu chi phí đắt đỏ của việc tạo kết nối TCP/TLS và xác thực mới cho mỗi request so với mô hình `connection pool`: pool giữ sẵn một tập kết nối vật lý mở tới DB; khi luồng ứng dụng cần chạy truy vấn, nó mượn một wrapper/proxy kết nối từ pool, thực thi xong thì gọi đóng để trả kết nối vật lý về trạng thái nhàn rỗi cho luồng khác tái sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn số kết nối trong pool và thời gian chờ dựa trên tải ứng dụng cùng giới hạn máy chủ như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc định cỡ pool cân bằng hai đầu: tổng số kết nối tối đa trên tất cả instance/replica của ứng dụng (`replicas * maxPoolSize`) phải nằm an toàn dưới ngưỡng `max_connections` của máy chủ DB (và không quá dư thừa gây context switching, tranh chấp CPU/I/O trên DB); còn `connectionTimeout` đặt đủ nhỏ hơn timeout HTTP đầu-cuối để fail-fast khi quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý ngoại lệ và bảo đảm trả lại kết nối khi một truy vấn ứng dụng thất bại ra sao?"
+        knowledge: "Cần nắm nguyên tắc quản lý vòng đời tài nguyên không rò rỉ: luôn bọc `Connection`, `Statement`, `ResultSet` trong khối giải phóng chắc chắn (`try-with-resources` / `finally`, hoặc để framework quản lý transaction lo), rollback transaction đang dở khi gặp ngoại lệ trước khi trả kết nối về pool để không làm bẩn trạng thái cho lượt mượn sau, và theo dõi cảnh báo connection leak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định nguyên nhân lỗi kết nối đến từ mạng, xác thực, giới hạn connection hay dịch vụ cơ sở dữ liệu như thế nào?"
+        knowledge: "Cần phân tầng đọc thông báo lỗi và kiểm tra chéo tín hiệu: lỗi mạng/firewall/DNS thường báo `Connection refused` hoặc `UnknownHost`/`ConnectTimeout`; lỗi xác thực báo sai mật khẩu, không có quyền hoặc từ chối chính sách host; lỗi cạn pool phía app báo timeout chờ mượn kết nối trong khi DB báo quá `max_connections` khi mở mới; và lỗi dịch vụ DB thể hiện qua quá trình khởi động, OOM hoặc crash trên máy chủ DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế phân quyền theo nguyên tắc tối thiểu quyền cho tài khoản đọc báo cáo và tài khoản ghi dữ liệu như thế nào?"
+        knowledge: "Cần vận dụng `Principle of Least Privilege` khi cấp quyền tài khoản DB: tách riêng tài khoản quản trị/migration (có quyền DDL tạo/sửa bảng), tài khoản runtime ứng dụng (chỉ được DML `SELECT`/`INSERT`/`UPDATE`/`DELETE` trên bảng nghiệp vụ cần thiết, không có quyền `DROP`/`ALTER`/superuser), và tài khoản đọc báo cáo/BI (chỉ có quyền `SELECT`, ưu tiên trỏ qua read replica hoặc view đã che giấu dữ liệu nhạy cảm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ bảo vệ mật khẩu kết nối và mã hóa dữ liệu truyền qua mạng khi triển khai ứng dụng như thế nào?"
+        knowledge: "Cần áp dụng đồng thời bảo mật thông tin xác thực và bảo mật đường truyền: tuyệt đối không hard-code mật khẩu trong mã nguồn hay Git mà lưu qua Secret Manager/biến môi trường với cơ chế xoay vòng định kỳ (secret rotation); đồng thời bật `TLS/SSL` bắt buộc kèm xác minh chứng chỉ máy chủ (`verify-full`/`verify-ca`) để chống nghe lén và tấn công giả mạo trên đường truyền mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Sao lưu, Khôi phục, Giám sát và Bảo trì vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn cơ chế sao lưu và tần suất sao lưu dựa trên mức mất dữ liệu và thời gian khôi phục chấp nhận được ra sao?"
+        knowledge: "Cần gắn trực tiếp kiến trúc backup với hai chỉ tiêu SLA: `RPO` (Recovery Point Objective — lượng dữ liệu tối đa chấp nhận mất theo thời gian) quyết định tần suất snapshot kết hợp lưu trữ transaction log liên tục (PITR) để đạt RPO gần 0; còn `RTO` (Recovery Time Objective — thời gian ngừng dịch vụ tối đa) quyết định việc chọn sao lưu vật lý/incremental nhanh thay vì dump logic phải chạy lại SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm chứng một bản sao lưu có thể phục hồi dữ liệu bằng cách thực hiện thử nghiệm như thế nào?"
+        knowledge: "Cần nắm nguyên tắc 'bản sao lưu chưa từng restore thử thì chưa phải bản sao lưu tin cậy': định kỳ tự động khôi phục bản backup sang một môi trường cô lập, kiểm tra tính toàn vẹn cấu trúc/checksum dữ liệu, chạy truy vấn đối chiếu số lượng và dữ liệu mới nhất, đồng thời đo thời gian hoàn tất thực tế để xác minh đạt RPO/RTO cam kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giám sát độ trễ truy vấn, số kết nối, tỷ lệ lỗi và dung lượng lưu trữ để phát hiện bất thường như thế nào?"
+        knowledge: "Cần theo dõi liên tục bộ tín hiệu vàng của DB: độ trễ truy vấn (p95/p99 và slow query log), tỷ lệ sử dụng kết nối (active, idle in transaction, waiting/pending), tỷ lệ lỗi truy vấn/deadlock/timeout, tỷ lệ cache hit, chỉ số I/O đĩa (IOPS/latency) và tốc độ tăng trưởng dung lượng lưu trữ dữ liệu cùng transaction logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết lập cảnh báo khi bộ nhớ, đĩa hoặc kết nối gần cạn theo các tiêu chí nào?"
+        knowledge: "Cần thiết lập ngưỡng cảnh báo phân cấp (warning/critical) dựa trên thời gian dự phòng (time-to-exhaustion) và độ ổn định: tránh đặt ngưỡng quá sát 100% khiến không kịp xử lý (đặc biệt với đĩa đầy làm DB dừng hẳn) hoặc quá nhạy gây nhiễu alert fatigue; cần kết hợp ngưỡng phần trăm với điều kiện duy trì theo cửa sổ thời gian (sustained duration) và tốc độ tăng bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt bản sao dự phòng, bản sao đọc và bản sao lưu khi lập kế hoạch duy trì dịch vụ như thế nào?"
+        knowledge: "Cần phân biệt rạch ròi vai trò không thể thay thế cho nhau của ba khái niệm: `standby/failover replica` phục vụ tính sẵn sàng cao (HA) khi máy chủ chính hỏng phần cứng; `read replica` phục vụ chia tải truy vấn đọc; nhưng cả hai đều nhân bản ngay cả lỗi xóa nhầm dữ liệu hay drop bảng từ máy chủ chính, nên vẫn bắt buộc phải có `backup` bất biến tách biệt theo mốc thời gian để phục hồi sai sót logic/thảm họa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lập kế hoạch bảo trì schema, index và thống kê dữ liệu để giảm ảnh hưởng đến người dùng như thế nào?"
+        knowledge: "Cần nắm các nguyên tắc bảo trì an toàn trên hệ thống đang chạy: chọn khung giờ thấp tải, ưu tiên thao tác trực tuyến không khóa dài (như tạo/xóa index `CONCURRENTLY`), đặt `lock_timeout` để tránh migration treo làm tắc hàng đợi truy vấn, duy trì thu thập thống kê dữ liệu (`ANALYZE`) và dọn rác bảng/index định kỳ, kèm kế hoạch kiểm chứng trên staging và phương án rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Kho dữ liệu phân tích (Data Warehouse) và Chẩn đoán hiệu năng tổng thể"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích kho dữ liệu phân tích khác cơ sở dữ liệu giao dịch ở cách tổ chức dữ liệu và câu hỏi cần trả lời như thế nào?"
+        knowledge: "Cần đối chiếu `Data Warehouse` với `OLTP DB`: DB giao dịch chuẩn hóa dữ liệu xoay quanh trạng thái hiện tại của từng nghiệp vụ để trả lời nhanh các câu hỏi tác nghiệp chi tiết (đơn hàng này trạng thái gì); còn kho dữ liệu tích hợp từ nhiều nguồn, lưu lịch sử biến đổi theo thời gian và tổ chức theo mô hình chiều (star/snowflake schema) để trả lời câu hỏi xu hướng, tổng hợp và so sánh đa chiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả luồng dữ liệu từ hệ thống giao dịch qua bước trích xuất, làm sạch và nạp vào kho dữ liệu ra sao?"
+        knowledge: "Cần nắm hai kiến trúc tích hợp dữ liệu `ETL` (Extract-Transform-Load) và `ELT` (Extract-Load-Transform): trích xuất thay đổi từ nguồn (qua batch snapshot hoặc CDC - Change Data Capture để không ảnh hưởng DB giao dịch), xử lý chuẩn hóa định dạng/múi giờ/khử trùng lặp/kiểm tra chất lượng, và nạp vào các tầng kho dữ liệu (staging -> curated/marts) với cơ chế chạy lại an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế bảng sự kiện và bảng chiều trong một báo cáo doanh thu đơn giản như thế nào?"
+        knowledge: "Cần vận dụng mô hình `Star Schema` (Kimball): đặt các số liệu đo lường định lượng (như `quantity`, `unit_price`, `total_amount`, `discount`) ở mức chi tiết hạt (grain) xác định trong bảng sự kiện (`fact_sales`) chứa các khóa ngoại trỏ tới các bảng chiều mô tả ngữ cảnh (`dim_date`, `dim_product`, `dim_customer`, `dim_store`) chứa thuộc tính dùng để lọc và gom nhóm báo cáo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt cập nhật theo lô với truyền dữ liệu gần thời gian thực khi đồng bộ sang kho phân tích ra sao?"
+        knowledge: "Cần phân tích đánh đổi giữa `batch sync` (chạy định kỳ theo giờ/ngày — đơn giản, tiết kiệm chi phí, dễ xử lý tổng hợp và kiểm soát lỗi) với `streaming / near real-time` (qua CDC/message broker — độ trễ dữ liệu thấp tính bằng giây/phút cho cảnh báo và dashboard vận hành tức thời, nhưng phức tạp hơn về xử lý sự kiện đến muộn, thứ tự và chi phí hạ tầng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát chất lượng dữ liệu khi nhiều nguồn cung cấp cùng một thông tin nhưng có giá trị khác nhau như thế nào?"
+        knowledge: "Cần áp dụng các bước quản trị chất lượng dữ liệu (data governance & reconciliation): xác định nguồn sự thật chuẩn (System of Record / survivorship rules) theo từng trường dữ liệu, gắn dấu thời gian cập nhật và nguồn gốc (data lineage), chuẩn hóa khóa định danh và đơn vị đo trước khi hợp nhất, thiết lập kiểm tra tự động (null, trùng, sai lệch tổng) và cách ly bản ghi lỗi vào bảng kiểm dịch thay vì làm hỏng báo cáo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân nhắc độ mới dữ liệu, tổng chi phí, nhu cầu mở rộng và năng lực vận hành khi chọn kho lưu trữ dữ liệu ra sao?"
+        knowledge: "Cần đánh giá tổng thể `TCO` và sự vừa vặn kiến trúc: quy mô dữ liệu hiện tại và 2-3 năm tới, yêu cầu độ tươi dữ liệu (data freshness), mức độ đồng thời của người dùng phân tích/BI, tách biệt tính toán và lưu trữ trên cloud data warehouse so với hệ thống tự vận hành, chi phí lưu trữ/quét truy vấn và năng lực kỹ thuật của đội ngũ bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi hệ thống chậm vào giờ cao điểm, bạn sẽ điều tra từ truy vấn, khóa, index, pool kết nối đến tài nguyên máy chủ theo thứ tự nào?"
+        knowledge: "Cần nắm trình tự chẩn đoán có hệ thống từ triệu chứng tới gốc rễ: kiểm tra trước trạng thái tài nguyên máy chủ (CPU, disk I/O, RAM) và các phiên đang chạy/chờ (`active`, `waiting on lock`, connection pool saturation) để biết hệ thống đang kẹt ở đâu; tiếp theo tách riêng các phiên bị chặn khóa để tìm câu lệnh/transaction giữ khóa; rồi soi các truy vấn tốn nhiều thời gian/I/O nhất qua slow query log và execution plan để kiểm tra thiếu index hay tràn bộ nhớ trước khi điều chỉnh kích thước pool hay phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đặt những tiêu chí nghiệm thu nào cho tính đúng đắn, bảo mật, hiệu năng và khả năng khôi phục trước khi đưa cơ sở dữ liệu vào vận hành?"
+        knowledge: "Cần xây dựng danh mục nghiệm thu go-live (production readiness checklist): về tính đúng đắn (đầy đủ khóa, ràng buộc, migration chạy sạch và idempotent); về bảo mật (phân quyền tối thiểu, TLS, quản lý secret, không mở cổng công khai); về hiệu năng (kiểm thử tải với dữ liệu đại diện đạt SLA p95/p99, đã kiểm tra index/pool); và về khả năng khôi phục/vận hành (đã diễn tập backup/restore đạt RPO/RTO, bật giám sát và cảnh báo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

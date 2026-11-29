@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu hình, tài nguyên kết nối và quản trị log"
+    questions:
+      - index: 0
+        question: "Ứng dụng tăng số request nhưng CPU máy DB vẫn thấp; kết nối gần chạm giới hạn. Bước đầu hợp lý nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra pool, hàng đợi và mức kết nối mỗi instance."
+            explanation: "Đúng vì CPU thấp nhưng kết nối sắp cạn thường bắt nguồn từ cấu hình pool quá lớn, rò rỉ kết nối hoặc giao dịch giữ phiên idle/chờ ở phía ứng dụng."
+          - id: B
+            answer: "Tăng giới hạn kết nối theo số request cao điểm dự kiến."
+            explanation: "Sai vì tăng `max_connections` mù quáng không giải quyết nguyên nhân giữ phiên và dễ đẩy mức tiêu thụ RAM hoặc tranh chấp ngữ cảnh vượt ngưỡng."
+          - id: C
+            answer: "Tăng cache dữ liệu để giảm số phiên đang chờ kết nối."
+            explanation: "Sai vì khi CPU đang thấp và tắc ở số lượng kết nối, mở rộng cache bộ nhớ không xử lý trực tiếp tình trạng kẹt slot phiên từ pool."
+          - id: D
+            answer: "Tăng timeout truy vấn để phiên không bị ngắt giữa chừng."
+            explanation: "Sai vì kéo dài timeout khiến các phiên bị kẹt tồn tại lâu hơn và làm cạn giới hạn kết nối nhanh hơn nữa."
+        correctAnswerId: A
+      - index: 1
+        question: "Nhiều phiên đồng thời thực hiện sort lớn; tăng bộ nhớ sort mỗi phiên có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RAM chỉ tăng theo kích thước cache trang đã được chia sẻ."
+            explanation: "Sai vì bộ nhớ sắp xếp (như `work_mem` trong PostgreSQL hoặc `sort_buffer_size` trong MySQL) được cấp phát riêng cho từng phiên/từng thao tác sort chứ không dùng chung một vùng cố định."
+          - id: B
+            answer: "Nhiều sort cùng cấp phát khiến tổng RAM tăng mạnh."
+            explanation: "Đúng vì mức RAM tiêu thụ tối đa tỷ lệ với `sort_buffer_per_op × số thao tác sort đồng thời`, nên tăng giá trị mỗi phiên dễ gây thiếu bộ nhớ hoặc kích hoạt OOM killer khi tải cao."
+          - id: C
+            answer: "RAM chỉ tăng khi thao tác checkpoint ghi trang xuống đĩa."
+            explanation: "Sai vì checkpoint đẩy các trang bẩn từ shared buffer xuống đĩa, không liên quan đến việc cấp phát thêm RAM cho bộ nhớ sắp xếp theo từng phiên."
+          - id: D
+            answer: "RAM chỉ tăng nếu số bảng có chỉ mục B-tree thay đổi."
+            explanation: "Sai vì việc cấp phát vùng đệm sort phụ thuộc vào số lượng và kích thước truy vấn đang sắp xếp đồng thời, không phụ thuộc số lượng B-tree index."
+        correctAnswerId: B
+      - index: 2
+        question: "Một tham số cấu hình DB chỉ có hiệu lực sau restart. Triển khai thay đổi đó nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Reload cấu hình nhiều lần rồi coi như tham số đã có hiệu lực."
+            explanation: "Sai vì reload (`SIGHUP` hoặc `SET PERSIST` không restart) không áp dụng được các tham số tĩnh đòi hỏi khởi động lại tiến trình DB."
+          - id: B
+            answer: "Khởi động lại mỗi ứng dụng mà giữ nguyên tiến trình DB."
+            explanation: "Sai vì khởi động lại ứng dụng chỉ làm mới kết nối phía client, giá trị cấu hình đang chạy trong bộ nhớ tiến trình DB vẫn giữ nguyên."
+          - id: C
+            answer: "Chỉnh tham số trên một phiên rồi suy ra cấu hình toàn hệ."
+            explanation: "Sai vì tham số cần restart thường không thể thay đổi động ở mức phiên, và chỉnh cục bộ một phiên không áp dụng cho toàn bộ máy chủ."
+          - id: D
+            answer: "Kiểm tra phạm vi restart, lịch bảo trì và hậu kiểm ứng dụng."
+            explanation: "Đúng vì restart DB gây gián đoạn kết nối tạm thời nên cần xác định ảnh hưởng cụm (primary/replica), chọn cửa sổ bảo trì hoặc rolling restart và xác minh tham số cùng kết nối ứng dụng sau đó."
+        correctAnswerId: D
+      - index: 3
+        question: "Sau khi chỉnh cache, p95 truy vấn tăng trong giờ cao điểm. Cách đối chiếu nào đáng tin hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh thời gian trung bình ở hai khung giờ khác tải."
+            explanation: "Sai vì trung bình cộng che khuất độ trễ đuôi và so sánh giữa hai mức tải khác nhau không cô lập được tác động của thay đổi cấu hình."
+          - id: B
+            answer: "So p95 với cùng tải và query mix ở hai phiên bản."
+            explanation: "Đúng vì đối chiếu cùng phân vị p95 trên tập truy vấn và cường độ tải tương đương (trước và sau thay đổi, hoặc giữa canary và baseline) mới chứng minh được nguyên nhân thực sự."
+          - id: C
+            answer: "So sánh cache hit ratio mà bỏ qua p95 từng truy vấn."
+            explanation: "Sai vì cache hit ratio cao vẫn có thể đi kèm tăng độ trễ p95 nếu việc cấp phát bộ nhớ lớn gây thiếu RAM hệ điều hành hoặc tranh chấp lock."
+          - id: D
+            answer: "So sánh số connection mà bỏ qua tải từng câu SQL."
+            explanation: "Sai vì cùng một số lượng connection nhưng thành phần câu truy vấn (query mix) nặng nhẹ khác nhau sẽ cho độ trễ hoàn toàn khác."
+        correctAnswerId: B
+      - index: 4
+        question: "Nhiều kết nối ứng dụng ở trạng thái idle khiến DB gần đầy slot. Hướng xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng thời gian giữ kết nối idle của mọi instance."
+            explanation: "Sai vì kéo dài thời gian giữ kết nối nhàn rỗi sẽ giữ các slot kết nối bị chiếm dụng lâu hơn trên máy chủ DB."
+          - id: B
+            answer: "Giảm giới hạn connection ở DB nhưng giữ nguyên pool."
+            explanation: "Sai vì nếu không thu gọn pool phía ứng dụng, các instance sẽ tiếp tục mở vượt trần mới của DB và gây lỗi từ chối kết nối."
+          - id: C
+            answer: "Tăng thời hạn transaction để các kết nối chờ lâu hơn."
+            explanation: "Sai vì kéo dài transaction chỉ giữ kết nối và khóa lâu hơn, làm tình trạng cạn slot và nghẽn đồng thời trầm trọng thêm."
+          - id: D
+            answer: "Giới hạn kích thước pool và đặt timeout cho phiên idle."
+            explanation: "Đúng vì giảm `max_pool_size` trên từng instance (cùng cơ chế pooler trung gian nếu cần) và cấu hình `idle_timeout` / `idle_in_transaction_session_timeout` giúp thu hồi slot rỗi kịp thời."
+        correctAnswerId: D
+      - index: 5
+        question: "Các truy vấn sắp xếp lớn đang ghi nhiều tệp tạm. Nên kiểm tra điều gì trước khi tăng RAM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo tỷ lệ hit cache và số trang bộ nhớ đang sử dụng."
+            explanation: "Sai vì buffer cache hit ratio phản ánh việc đọc trang bảng/index, không giải thích trực tiếp lý do các thao tác sort tràn ra tệp tạm."
+          - id: B
+            answer: "Đo thời gian chờ lock trên bảng của câu truy vấn đó."
+            explanation: "Sai vì lock wait liên quan đến tranh chấp đồng thời giữa các transaction, không phải nguyên nhân sinh tệp tạm của phép sort."
+          - id: C
+            answer: "Đo lượng spill ra đĩa và số lượt sort chạy đồng thời."
+            explanation: "Đúng vì biết kích thước dữ liệu tràn đĩa (temp spill) và mức độ đồng thời của các câu sort giúp tối ưu query/index trước và tính toán mức tăng bộ nhớ an toàn không gây OOM."
+          - id: D
+            answer: "Đo độ trễ replication và lưu lượng WAL ở primary."
+            explanation: "Sai vì replication lag và WAL phản ánh luồng ghi nhân bản chứ không đo mức tiêu thụ bộ nhớ sắp xếp của từng truy vấn."
+        correctAnswerId: C
+      - index: 6
+        question: "Nhật ký truy cập liên tục tăng chiếm dung lượng ổ. Chính sách vận hành phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa toàn bộ log cũ mỗi ngày mà không xét thời hạn pháp lý."
+            explanation: "Sai vì xóa trắng log mỗi ngày có thể vi phạm quy định tuân thủ kiểm toán và làm mất dấu vết điều tra các sự cố xảy ra trước đó."
+          - id: B
+            answer: "Thiết lập retention, lưu trữ log và yêu cầu kiểm toán."
+            explanation: "Đúng vì kết hợp xoay vòng/nén log cục bộ (log rotation), đẩy bản lưu trữ dài hạn sang kho tập trung theo chính sách retention đáp ứng kiểm toán giúp vừa bảo vệ ổ đĩa DB vừa giữ đủ bằng chứng."
+          - id: C
+            answer: "Chỉ ghi log khi DB dừng để giảm lượng dữ liệu phải lưu."
+            explanation: "Sai vì nhật ký truy cập chỉ có giá trị khi ghi nhận các sự kiện xảy ra trong lúc DB đang vận hành phục vụ request."
+          - id: D
+            answer: "Dồn log truy cập vào bảng giao dịch mà không đặt retention."
+            explanation: "Sai vì đẩy toàn bộ log vào bảng giao dịch không có retention sẽ làm phình dung lượng bảng dữ liệu chính và tăng tải ghi cho DB."
+        correctAnswerId: B
+      - index: 7
+        question: "Các job backup ở nhiều múi giờ cần đối chiếu thời điểm sự cố. Cách ghi thời gian nào ít nhầm lẫn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu UTC và ghi rõ múi giờ khi hiển thị bản ghi."
+            explanation: "Đúng vì chuẩn hóa toàn bộ log và metadata backup theo UTC (có kèm hậu tố `Z` hoặc offset `+00:00`) loại bỏ sai lệch do múi giờ địa phương và giờ tiết kiệm ánh sáng (DST) khi đối chiếu."
+          - id: B
+            answer: "Ghi giờ địa phương nhưng bỏ thông tin độ lệch múi giờ."
+            explanation: "Sai vì khi thiếu thông tin offset, không thể phân biệt các mốc giờ thuộc múi giờ nào giữa nhiều vùng địa lý hoặc khi đổi giờ mùa hè."
+          - id: C
+            answer: "Ghi giờ mặc định của máy chủ mà không ghi tên vùng giờ."
+            explanation: "Sai vì mỗi máy chủ có thể cấu hình múi giờ hệ điều hành khác nhau, gây nhầm lẫn nghiêm trọng lúc ráp nối dòng thời gian PITR."
+          - id: D
+            answer: "Ghi ngày trong tên máy và suy ra giờ khi khôi phục."
+            explanation: "Sai vì không thể khôi phục chính xác đến từng phút/giây bằng cách đoán giờ từ tên máy chủ."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Phân quyền, bảo mật kênh truyền và quản lý bí mật"
+    questions:
+      - index: 0
+        question: "Dịch vụ báo cáo chỉ cần SELECT trên hai bảng. Nên cấp quyền bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp SELECT trên hai bảng qua role báo cáo riêng biệt."
+            explanation: "Đúng vì tuân thủ nguyên tắc đặc quyền tối thiểu (least privilege) và tách biệt vai trò: dịch vụ báo cáo chỉ đọc đúng hai bảng cần thiết, không thể sửa dữ liệu hay truy cập bảng nhạy cảm khác."
+          - id: B
+            answer: "Role chung có quyền ghi trên toàn bộ schema của ứng dụng."
+            explanation: "Sai vì cấp quyền ghi trên toàn schema cho phép dịch vụ báo cáo (hoặc kẻ tấn công nếu lộ credential) sửa đổi hoặc xóa dữ liệu nghiệp vụ."
+          - id: C
+            answer: "Role sở hữu database để thuận tiện cho dịch vụ báo cáo."
+            explanation: "Sai vì chủ sở hữu database có quyền thay đổi cấu trúc bảng (DDL) và cấp quyền cho tài khoản khác, vượt xa nhu cầu đọc hai bảng."
+          - id: D
+            answer: "Role quản trị chỉ giới hạn bằng kiểm tra phía ứng dụng."
+            explanation: "Sai vì kiểm tra ở lớp ứng dụng không bảo vệ được DB nếu thông tin kết nối bị lộ hoặc câu truy vấn được gửi trực tiếp tới DB."
+        correctAnswerId: A
+      - index: 1
+        question: "Kỹ sư cần điều tra dữ liệu production trong thời gian ngắn. Cách cấp quyền phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền chủ sở hữu với tài khoản chia sẻ trong nhóm."
+            explanation: "Sai vì dùng chung tài khoản quyền cao khiến không thể truy vết cá nhân thao tác và mở rủi ro thay đổi nhầm dữ liệu production."
+          - id: B
+            answer: "Cấp quyền ghi lâu dài để tiện sửa khi phát hiện bất thường."
+            explanation: "Sai vì điều tra sự cố chỉ cần đọc dữ liệu trong thời gian ngắn; giữ quyền ghi lâu dài làm tăng rủi ro sửa nhầm và rò rỉ lâu dài."
+          - id: C
+            answer: "Cấp quyền đọc cho toàn công ty và kiểm soát qua VPN."
+            explanation: "Sai vì mở quyền đọc dữ liệu production cho toàn công ty vi phạm nguyên tắc cần biết (need-to-know) dù có đứng sau VPN."
+          - id: D
+            answer: "Cấp quyền đọc có thời hạn, định danh riêng và ghi audit."
+            explanation: "Đúng vì cấp quyền vừa đủ (just-in-time read-only) gắn với danh tính cá nhân cụ thể, tự động hết hạn và được lưu vết audit bảo đảm cả bảo mật lẫn khả năng truy vết."
+        correctAnswerId: D
+      - index: 2
+        question: "Một password kết nối DB đã xuất hiện trong commit công khai. Việc xử lý trực tiếp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa dòng chứa password khỏi nhánh chính rồi giữ khóa cũ."
+            explanation: "Sai vì mật khẩu vẫn nằm trong lịch sử commit Git (và có thể đã bị bot thu thập ngay khi đẩy lên), nên giữ nguyên mật khẩu cũ là cực kỳ nguy hiểm."
+          - id: B
+            answer: "Đổi tên database rồi tiếp tục dùng bí mật đã bị công khai."
+            explanation: "Sai vì kẻ tấn công vẫn đăng nhập được vào máy chủ DB bằng tài khoản và mật khẩu đã lộ rồi tự liệt kê tên database mới."
+          - id: C
+            answer: "Thêm tệp vào .gitignore nhưng giữ nguyên thông tin truy cập."
+            explanation: "Sai vì `.gitignore` chỉ bỏ qua tệp chưa theo dõi về sau, không xóa bí mật đã commit và cũng không vô hiệu hóa mật khẩu đang có hiệu lực."
+          - id: D
+            answer: "Thu hồi hoặc xoay bí mật và chuyển lưu vào secret manager."
+            explanation: "Đúng vì bất kỳ bí mật nào từng xuất hiện trên kho công khai đều phải coi là đã bị lộ: cần xoay/thu hồi ngay trên DB, kiểm tra audit truy cập và đưa bí mật ra secret manager."
+        correctAnswerId: D
+      - index: 3
+        question: "Dịch vụ không được downtime khi xoay credential của DB. Thứ tự nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thu hồi credential hiện tại rồi cấp khóa mới cho client."
+            explanation: "Sai vì thu hồi ngay credential cũ sẽ khiến toàn bộ kết nối mới từ các instance đang chạy lập tức thất bại cho tới khi kịp cấu hình khóa mới."
+          - id: B
+            answer: "Cập nhật client sang khóa mới trước khi DB chấp nhận khóa ấy."
+            explanation: "Sai vì client dùng khóa mới khi DB chưa tạo/công nhận sẽ bị lỗi xác thực ngay lập tức."
+          - id: C
+            answer: "Tạo credential mới, cập nhật client dần rồi thu hồi khóa cũ."
+            explanation: "Đúng vì mô hình dual-credential cho phép cả khóa cũ và mới cùng hợp lệ trong giai đoạn chuyển tiếp rolling deploy, chỉ xóa khóa cũ sau khi xác nhận không còn client nào dùng."
+          - id: D
+            answer: "Cấp quyền cao hơn cho credential cũ rồi trì hoãn xoay khóa."
+            explanation: "Sai vì việc nâng quyền và trì hoãn xoay khóa làm tăng bề mặt rủi ro thay vì giải quyết bài toán luân chuyển credential an toàn."
+        correctAnswerId: C
+      - index: 4
+        question: "Kết nối từ ứng dụng tới DB đi qua mạng không tin cậy. Chính sách TLS nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật TLS, xác minh certificate và tên máy chủ DB."
+            explanation: "Đúng vì chỉ khi vừa mã hóa TLS vừa xác thực chữ ký CA và khớp hostname/SAN (`verify-full`) mới ngăn được cả nghe lén lẫn tấn công giả mạo máy chủ (MITM)."
+          - id: B
+            answer: "Bật TLS nhưng vô hiệu hóa kiểm tra certificate máy chủ."
+            explanation: "Sai vì không kiểm tra certificate (`sslmode=require` không verify CA/hostname) vẫn cho phép kẻ tấn công trung gian tự cấp chứng chỉ giả để giải mã lưu lượng."
+          - id: C
+            answer: "Mã hóa ở ứng dụng nhưng không xác thực kênh tới DB."
+            explanation: "Sai vì nếu kênh kết nối DB không dùng TLS xác thực, thông tin đăng nhập DB, câu lệnh SQL và dữ liệu chưa mã hóa vẫn đi dạng rõ trên mạng."
+          - id: D
+            answer: "Dựa vào firewall thay cho xác thực đầu máy chủ DB."
+            explanation: "Sai vì firewall chỉ lọc ở tầng mạng/IP, không chống được nghe lén hay giả mạo trên đường truyền qua mạng không tin cậy."
+        correctAnswerId: A
+      - index: 5
+        question: "Muốn biết ai đã thay đổi quyền truy cập production lúc 14 giờ. Tín hiệu nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu log đăng nhập để đoán tài khoản có thể đổi quyền."
+            explanation: "Sai vì nhiều người có thể cùng đăng nhập quanh 14 giờ, dựa vào log đăng nhập chỉ là suy đoán thiếu bằng chứng câu lệnh thực thi."
+          - id: B
+            answer: "Tra audit GRANT/REVOKE kèm tài khoản và thời điểm."
+            explanation: "Đúng vì audit log ghi nhận sự kiện phân quyền (DCL `GRANT`/`REVOKE`/`ALTER ROLE`) cho biết chính xác actor, câu lệnh đã chạy, đối tượng bị ảnh hưởng và mốc thời gian."
+          - id: C
+            answer: "So danh sách quyền trước/sau nhưng không giữ thông tin actor."
+            explanation: "Sai vì so sánh trạng thái quyền trước và sau chỉ biết quyền nào thay đổi chứ không xác định được ai là người thực hiện."
+          - id: D
+            answer: "Dựa vào lịch triển khai để suy ra tài khoản đã cấp quyền."
+            explanation: "Sai vì thay đổi quyền có thể được chạy thủ công ngoài lịch triển khai tự động nên không thể dùng lịch làm bằng chứng xác định người thực hiện."
+        correctAnswerId: B
+      - index: 6
+        question: "Nhân viên đã nghỉ vẫn còn phiên DB mở bằng tài khoản cũ. Cách thu hồi quyền đầy đủ hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên tài khoản nhưng giữ nguyên các phiên đã xác thực."
+            explanation: "Sai vì các phiên kết nối đã xác thực từ trước thường vẫn duy trì hoạt động trên server nếu không bị ngắt kết nối chủ động."
+          - id: B
+            answer: "Xóa log đăng nhập và chỉ theo dõi những phiên tạo mới."
+            explanation: "Sai vì xóa log làm mất dấu vết kiểm toán và hoàn toàn không chặn được phiên đang mở của tài khoản cũ."
+          - id: C
+            answer: "Thu hồi truy cập, xử lý phiên và xoay bí mật chung."
+            explanation: "Đúng vì cần vừa khóa/xóa tài khoản cá nhân, ngắt toàn bộ phiên đang tồn tại của tài khoản đó, vừa xoay các bí mật dùng chung (shared secrets/keys) mà nhân viên từng có quyền truy cập."
+          - id: D
+            answer: "Thay hostname của dịch vụ, giữ nguyên quyền tài khoản cũ."
+            explanation: "Sai vì đổi tên máy dịch vụ không vô hiệu hóa tài khoản hay cắt quyền truy cập tới cơ sở dữ liệu."
+        correctAnswerId: C
+      - index: 7
+        question: "Sao lưu đã mã hóa nhưng mất khóa giải mã thì hệ quả vận hành là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản sao vẫn dùng được nếu chỉ nhớ mật khẩu user DB."
+            explanation: "Sai vì mật khẩu đăng nhập người dùng bên trong DB nằm trong dữ liệu đã bị mã hóa, không dùng để giải mã tệp backup ở tầng lưu trữ."
+          - id: B
+            answer: "Bản sao có thể đọc được bằng việc tăng mức nén dữ liệu."
+            explanation: "Sai vì nén dữ liệu là thuật toán hoàn toàn khác và không thể giải mã tệp đã được mã hóa bằng mật mã học."
+          - id: C
+            answer: "Mất khóa khiến backup không giải mã được để khôi phục."
+            explanation: "Đúng vì mã hóa mạnh khiến dữ liệu backup hoàn toàn vô dụng nếu mất encryption key; do đó quản lý, sao lưu và xoay vòng khóa KMS độc lập là bắt buộc."
+          - id: D
+            answer: "Bản sao tự có thể giải mã từ checksum của từng trang."
+            explanation: "Sai vì checksum chỉ kiểm tra tính toàn vẹn dữ liệu chứ không chứa thông tin khôi phục khóa giải mã."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Theo dõi tài nguyên, cảnh báo và chẩn đoán hiệu năng"
+    questions:
+      - index: 0
+        question: "CPU DB cao đột biến cùng lúc nhiều yêu cầu chậm. Nên thu thập gì trước khi tăng máy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa trên tổng CPU máy chủ mà bỏ qua phân rã theo truy vấn."
+            explanation: "Sai vì chỉ nhìn tổng CPU không cho biết truy vấn nào đang ngốn tài nguyên hay do thiếu index dẫn đến quét toàn bảng."
+          - id: B
+            answer: "Dựa trên tổng I/O ổ đĩa mà không nối với SQL cụ thể."
+            explanation: "Sai vì bài toán đang gặp bão hòa CPU; tách rời số liệu I/O khỏi câu lệnh SQL cũng không tìm ra điểm nghẽn để tối ưu."
+          - id: C
+            answer: "Dựa trên số kết nối active và giả sử mọi SQL như nhau."
+            explanation: "Sai vì chỉ một nhóm nhỏ truy vấn viết kém hoặc kế hoạch chạy sai mới là thủ phạm chính đẩy CPU lên cao chứ không phải mọi câu SQL đều tiêu tốn như nhau."
+          - id: D
+            answer: "Đối chiếu SQL theo CPU, tần suất và kế hoạch chạy."
+            explanation: "Đúng vì phân rã thống kê truy vấn (như `pg_stat_statements` hoặc Performance Schema) theo tổng thời gian CPU, số lần gọi và `EXPLAIN` giúp xác định chính xác câu SQL cần sửa hoặc index còn thiếu trước khi mở rộng phần cứng."
+        correctAnswerId: D
+      - index: 1
+        question: "Thời gian chờ I/O tăng nhưng CPU DB không cao. Nguồn bằng chứng nào giúp khoanh vùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Latency đọc ghi, hàng đợi đĩa và truy vấn có nhiều I/O."
+            explanation: "Đúng vì kiểm tra độ trễ thiết bị lưu trữ (`await`/IOPS/queue depth) kết hợp thống kê các truy vấn đọc ghi nhiều block/page giúp phân biệt nút thắt nằm ở phần cứng đĩa hay do truy vấn quét dữ liệu lớn."
+          - id: B
+            answer: "Tổng CPU theo giờ và số phiên đang chạy câu truy vấn."
+            explanation: "Sai vì CPU đang thấp; xem tổng CPU theo giờ không giúp chẩn đoán nguyên nhân tắc nghẽn tại hệ thống đĩa."
+          - id: C
+            answer: "Số checkpoint cùng tỷ lệ cache hit khi truy vấn chậm."
+            explanation: "Sai vì mặc dù checkpoint và cache hit là tín hiệu bổ trợ, thiếu số đo latency/hàng đợi đĩa và truy vấn sinh nhiều I/O sẽ không khoanh vùng được nguồn gốc nghẽn đĩa."
+          - id: D
+            answer: "Mức lock wait và thời gian transaction giữ kết nối."
+            explanation: "Sai vì chờ khóa logic giữa các transaction là vấn đề tranh chấp đồng thời, khác với tín hiệu I/O wait tăng ở tầng lưu trữ."
+        correctAnswerId: A
+      - index: 2
+        question: "Ứng dụng timeout, trong DB nhiều phiên wait trên lock nhưng CPU thấp. Hành động đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng CPU ngay vì tất cả wait lock đều do thiếu bộ xử lý."
+            explanation: "Sai vì phiên đang chờ khóa (lock wait) ở trạng thái ngủ chờ transaction khác nhả khóa, không hề thiếu CPU."
+          - id: B
+            answer: "Xóa toàn bộ index để giảm số khóa đang sử dụng trong bảng."
+            explanation: "Sai vì xóa index làm truy vấn chậm hơn (quét toàn bảng, giữ khóa lâu hơn) và phá vỡ hiệu năng toàn hệ thống."
+          - id: C
+            answer: "Restart DB ngay trước khi xem phiên nào đang giữ khóa."
+            explanation: "Sai vì khởi động lại DB đột ngột làm sập toàn bộ dịch vụ, xóa mất trạng thái chẩn đoán và có thể tái diễn ngay khi ứng dụng chạy lại."
+          - id: D
+            answer: "Kiểm tra phiên giữ lock, thời gian chờ và ảnh hưởng."
+            explanation: "Đúng vì cần truy vấn cây chặn khóa (`pg_locks`/`pg_blocking_pids` hoặc `data_lock_waits`) để xác định phiên gốc đang giữ khóa (ví dụ giao dịch `idle in transaction` hoặc DDL chờ MDL) và đánh giá tác động trước khi xử lý."
+        correctAnswerId: D
+      - index: 3
+        question: "DB cảnh báo cạn kết nối sau khi tăng số instance ứng dụng. Cần xem cặp chỉ số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng max_connections mà không đo phiên idle của pool."
+            explanation: "Sai vì tăng trần kết nối mà không kiểm tra số lượng phiên nhàn rỗi do các instance mới mở ra sẽ tiếp tục lãng phí bộ nhớ và gây mất ổn định."
+          - id: B
+            answer: "Đếm request HTTP nhưng không đo pool wait tại ứng dụng."
+            explanation: "Sai vì lưu lượng HTTP không cho biết mức độ phân bổ kết nối thực tế giữa các pool và thời gian ứng dụng phải chờ mượn kết nối."
+          - id: C
+            answer: "So sánh CPU và đĩa mà không theo dõi số phiên DB."
+            explanation: "Sai vì CPU và đĩa không phản ánh trực tiếp tình trạng phân bổ kết nối active/idle từ các pool ứng dụng."
+          - id: D
+            answer: "Số phiên active/idle và pool wait theo mỗi instance."
+            explanation: "Đúng vì đối chiếu số phiên đang hoạt động, phiên rỗi (active/idle) trên DB cùng thời gian chờ lấy kết nối (`pool wait`) ở từng instance giúp định cỡ lại `pool_size` hợp lý theo tổng số instance."
+        correctAnswerId: D
+      - index: 4
+        question: "Replica không báo lỗi nhưng dữ liệu người dùng thấy chậm cập nhật. Cần đo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số transaction primary và dung lượng file log lưu trữ."
+            explanation: "Sai vì số lượng transaction trên primary hay dung lượng file log không trực tiếp đo độ trễ đồng bộ tới từng replica."
+          - id: B
+            answer: "Theo dõi độ trễ gửi, nhận và apply log trên replica."
+            explanation: "Đúng vì phân tách replication lag thành các chặng gửi từ primary, nhận tại replica (network/write lag) và tái thực thi (replay/apply lag) cho biết chính xác khâu nào đang làm replica bị chậm."
+          - id: C
+            answer: "Cache hit của replica và thời gian đọc dữ liệu từng bảng."
+            explanation: "Sai vì cache hit và tốc độ đọc chỉ phản ánh truy vấn đọc trên replica chứ không đo trạng thái cập nhật log từ primary."
+          - id: D
+            answer: "Số phiên đọc replica và tần suất checkpoint ở primary."
+            explanation: "Sai vì hai chỉ số này không đo trực tiếp khoảng trễ thời gian hoặc số byte WAL/binlog mà replica đang chậm so với primary."
+        correctAnswerId: B
+      - index: 5
+        question: "Sau đợt nhập dữ liệu, planner chọn kế hoạch sai vì ước lượng số dòng lệch lớn. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng work_mem rồi bỏ qua thống kê số dòng hiện tại."
+            explanation: "Sai vì tăng bộ nhớ tạm không sửa được thông tin thống kê phân phối dữ liệu lỗi thời khiến optimizer tính sai chi phí."
+          - id: B
+            answer: "Tăng cache DB và không xem sai lệch estimated/actual rows."
+            explanation: "Sai vì tăng cache không giúp planner biết phân bố dữ liệu mới sau khi vừa nạp lượng lớn bản ghi."
+          - id: C
+            answer: "Cập nhật thống kê và so số dòng ước lượng/thực tế."
+            explanation: "Đúng vì chạy `ANALYZE` (hoặc `ANALYZE TABLE`) làm mới histogram/cardinality cho optimizer, sau đó đối chiếu `estimated rows` với `actual rows` trong kế hoạch thực thi để xác nhận lỗi ước lượng đã được khắc phục."
+          - id: D
+            answer: "Rebuild index mà không đối chiếu phân bố dữ liệu mới."
+            explanation: "Sai vì xây lại index tốn nhiều I/O và khóa nhưng nếu không cập nhật thống kê và đối chiếu ước lượng thì planner vẫn có thể chọn sai kế hoạch."
+        correctAnswerId: C
+      - index: 6
+        question: "Metric monitoring có nhãn request_id khác nhau ở mỗi request. Vấn đề nào dễ xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số series giảm do mỗi request dùng nhãn định danh riêng."
+            explanation: "Sai vì mỗi giá trị nhãn mới sinh ra thêm một chuỗi thời gian (time-series) độc lập chứ không làm giảm đi."
+          - id: B
+            answer: "Số series giữ nguyên nhưng độ phân giải sample tăng."
+            explanation: "Sai vì nhãn có độ đa dạng không giới hạn (unbounded label) làm tăng trực tiếp số lượng series mới chứ không chỉ tăng mật độ mẫu."
+          - id: C
+            answer: "Tăng số series metric, gây áp lực lưu trữ và truy vấn."
+            explanation: "Đúng vì đưa định danh duy nhất như `request_id` hay `user_id` vào label metric tạo ra bùng nổ cardinality (high cardinality), làm cạn RAM chỉ mục và chậm hệ thống monitoring."
+          - id: D
+            answer: "Số sample tăng trong khi series không đổi theo request_id."
+            explanation: "Sai vì tập giá trị nhãn (`label set`) thay đổi theo từng `request_id` nên mỗi request sẽ tạo một series mới trong hệ thống chuỗi thời gian."
+        correctAnswerId: C
+      - index: 7
+        question: "Health check chỉ trả OK khi mở được TCP port, nhưng giao dịch ghi đang thất bại. Nên cải tiến gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm readiness kiểm tra khả năng phục vụ nghiệp vụ."
+            explanation: "Đúng vì kiểm tra mức sâu hơn (ví dụ không ở chế độ read-only ngoài ý muốn, không quá tải kết nối, truy vấn kiểm tra nhẹ hoặc kiểm tra trạng thái role primary) bảo đảm load balancer chỉ điều hướng traffic tới node thực sự phục vụ được."
+          - id: B
+            answer: "Tăng timeout TCP để giảm cảnh báo khi hệ thống quá tải."
+            explanation: "Sai vì tăng timeout TCP chỉ che giấu sự cố lâu hơn trong khi giao dịch ghi vẫn tiếp tục thất bại."
+          - id: C
+            answer: "Đổi cổng probe nhưng vẫn kiểm tra mở kết nối TCP."
+            explanation: "Sai vì kiểm tra bắt tay TCP ở cổng nào cũng không phát hiện được lỗi logic ở tầng xử lý truy vấn hay trạng thái read-only của DB."
+          - id: D
+            answer: "Dùng trạng thái tiến trình thay cho thử nghiệp vụ ghi."
+            explanation: "Sai vì tiến trình DB vẫn có thể đang chạy (PID còn sống) nhưng không xử lý được giao dịch do đầy đĩa, hết slot hoặc mất quorum."
+        correctAnswerId: A
+      - index: 8
+        question: "Dung lượng đĩa DB tăng đều 10% mỗi tháng. Dự báo nâng dung lượng nên tính thêm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dự báo từ mức đầy hiện tại nhưng bỏ xu hướng tăng."
+            explanation: "Sai vì tăng trưởng 10% mỗi tháng là tăng theo cấp số nhân, nếu bỏ qua tốc độ tăng thì ổ đĩa sẽ đầy nhanh hơn nhiều so với ước tính tĩnh."
+          - id: B
+            answer: "Dự báo theo số bảng mới và bỏ lưu lượng truy cập."
+            explanation: "Sai vì dung lượng tăng chủ yếu đến từ số lượng bản ghi, index và log phát sinh theo lưu lượng ghi chứ không chỉ do tạo thêm bảng mới."
+          - id: C
+            answer: "Dự báo theo log chậm nhưng bỏ dung lượng bảng/index."
+            explanation: "Sai vì bảng dữ liệu, index và transaction log mới là các thành phần chiếm phần lớn dung lượng đĩa của DB."
+          - id: D
+            answer: "Dự báo tăng trưởng, headroom và không gian bảo trì."
+            explanation: "Đúng vì cần tính tăng trưởng kép theo thời gian cộng thêm khoảng dự phòng an toàn (headroom) cho đột biến dữ liệu, tệp tạm khi sort/rebuild index, compaction/VACUUM và WAL/binlog."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Sao lưu, phục hồi dữ liệu và mục tiêu RPO/RTO"
+    questions:
+      - index: 0
+        question: "Có một full backup chủ nhật và incremental mỗi ngày. Phục hồi tới thứ tư cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục incremental thứ tư như một bản sao đầy đủ."
+            explanation: "Sai vì bản incremental chỉ lưu các thay đổi phát sinh kể từ bản sao lưu trước đó chứ không chứa toàn bộ dữ liệu gốc."
+          - id: B
+            answer: "Khôi phục full chủ nhật và bỏ qua dữ liệu phát sinh."
+            explanation: "Sai vì chỉ khôi phục bản chủ nhật sẽ làm mất toàn bộ dữ liệu ghi nhận từ thứ hai đến thứ tư."
+          - id: C
+            answer: "Ghép full chủ nhật với incremental gần nhất bất kỳ."
+            explanation: "Sai vì bản incremental phụ thuộc tuần tự vào bản trước đó (khác với differential), nên bỏ sót các ngày ở giữa (thứ hai, thứ ba) sẽ làm chuỗi dữ liệu bị hỏng."
+          - id: D
+            answer: "Full chủ nhật và các incremental nối tiếp tới thứ tư."
+            explanation: "Đúng vì chuỗi phục hồi incremental bắt buộc áp dụng bản full gốc ngày chủ nhật rồi lần lượt áp dụng đầy đủ các bản tăng dần của thứ hai, thứ ba và thứ tư theo đúng thứ tự."
+        correctAnswerId: D
+      - index: 1
+        question: "Sao chép thô file dữ liệu DB khi hệ thống vẫn ghi có thể làm backup lỗi vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trang dữ liệu luôn tự khóa toàn hệ khi tiến trình copy mở file."
+            explanation: "Sai vì lệnh copy thông thường của hệ điều hành (`cp`, `rsync`) không điều phối khóa trang hoặc điểm nhất quán với engine cơ sở dữ liệu."
+          - id: B
+            answer: "Trang và log có thể không cùng điểm nhất quán nếu thiếu cơ chế DB."
+            explanation: "Đúng vì trong khi copy, các trang dữ liệu đang bị ghi dở (torn pages) hoặc trang trên đĩa và transaction log không khớp cùng một LSN/checkpoint, dẫn đến bản backup hỏng không khởi động được."
+          - id: C
+            answer: "Hệ thống tự bảo đảm snapshot nhất quán ở mọi lệnh copy file."
+            explanation: "Sai vì sao chép tệp tuần tự mất thời gian nên phần đầu và phần cuối thư mục dữ liệu sẽ phản ánh các thời điểm khác nhau nếu DB đang ghi."
+          - id: D
+            answer: "Chỉ file chỉ mục thay đổi trong khi các file dữ liệu đứng yên."
+            explanation: "Sai vì mọi thao tác INSERT/UPDATE/DELETE đều làm thay đổi đồng thời cả tệp dữ liệu bảng, tệp index và transaction log."
+        correctAnswerId: B
+      - index: 2
+        question: "Có base backup và transaction log liên tục. Muốn phục hồi trước lệnh DELETE nhầm phải làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng bản dump đã tạo sau DELETE rồi replay tới hiện tại."
+            explanation: "Sai vì bản dump tạo sau sự cố đã không còn dữ liệu bị xóa, replay thêm tới hiện tại càng không thể lấy lại các dòng đã mất."
+          - id: B
+            answer: "Khôi phục base backup rồi replay log tới mốc trước DELETE."
+            explanation: "Đúng vì quy trình Point-In-Time Recovery (PITR) sử dụng bản base backup có trước thời điểm lỗi rồi phát lại WAL/binlog đến đúng thời điểm hoặc LSN/GTID ngay trước lệnh DELETE nhầm."
+          - id: C
+            answer: "Dùng một replica đã nhận DELETE rồi promote ngay lập tức."
+            explanation: "Sai vì replica thông thường áp dụng ngay lệnh DELETE từ primary nên cũng đã mất dữ liệu (trừ trường hợp có delayed replica cố tình giữ trễ hơn thời điểm xóa)."
+          - id: D
+            answer: "Chạy rebuild index để khôi phục các dòng đã bị xóa."
+            explanation: "Sai vì rebuild index chỉ tái cấu trúc chỉ mục từ dữ liệu hiện còn trên bảng chứ không hồi sinh bản ghi đã bị xóa."
+        correctAnswerId: B
+      - index: 3
+        question: "Chuỗi archive log bị thiếu một đoạn giữa hai mốc backup. Hậu quả với PITR là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vẫn replay được mọi mốc nếu bản backup full đủ lớn."
+            explanation: "Sai vì kích thước bản full backup không bù đắp được khoảng trống thay đổi giao dịch bị mất ở các archive log phát sinh sau đó."
+          - id: B
+            answer: "Phục hồi tới mốc mong muốn bằng snapshot dữ liệu cuối."
+            explanation: "Sai vì snapshot dữ liệu cuối đã mang trạng thái sau sự cố hoặc không thay thế được khả năng tua lại chính xác tới mốc thời gian nằm sau đoạn log bị đứt."
+          - id: C
+            answer: "Phục hồi từ backup logic mà không cần chuỗi log."
+            explanation: "Sai vì backup logic chỉ khôi phục được tại đúng thời điểm chạy dump, không thể phục hồi chính xác từng thời điểm trung gian như PITR."
+          - id: D
+            answer: "Có thể không replay liên tục qua đoạn thiếu để đạt mốc mong muốn."
+            explanation: "Đúng vì PITR đòi hỏi chuỗi transaction log liên tục không đứt gãy từ điểm đầu của base backup; khi thiếu một đoạn log ở giữa, quá trình recovery sẽ phải dừng lại trước đoạn thiếu."
+        correctAnswerId: D
+      - index: 4
+        question: "Hệ thống đặt RPO là 15 phút. Điều kiện nghiệm thu nào diễn đạt chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu mất tối đa 15 phút tính từ thời điểm sự cố."
+            explanation: "Đúng vì Recovery Point Objective (RPO) xác định lượng dữ liệu tối đa có thể chấp nhận bị mất đo bằng khoảng thời gian từ điểm dữ liệu khôi phục gần nhất đến lúc xảy ra sự cố."
+          - id: B
+            answer: "Dịch vụ phải mở lại tối đa 15 phút tính từ lúc phát hiện."
+            explanation: "Sai vì thời gian khôi phục dịch vụ trở lại hoạt động là định nghĩa của RTO (Recovery Time Objective), không phải RPO."
+          - id: C
+            answer: "Bản backup phải chạy đúng mỗi 15 phút, không cần kiểm thử."
+            explanation: "Sai vì dù đặt lịch backup hoặc archive log mỗi 15 phút nhưng nếu chưa kiểm chứng restore thành công thì không bảo đảm đạt RPO thực tế."
+          - id: D
+            answer: "Replica phải cách primary tối đa 15 phút, kể cả khi đã mất log."
+            explanation: "Sai vì RPO đo lượng dữ liệu mất tối đa sau khi khôi phục sự cố; nếu đã mất log thì dù replica từng bám sát vẫn có thể mất dữ liệu vượt ngưỡng."
+        correctAnswerId: A
+      - index: 5
+        question: "Hệ thống cam kết RTO một giờ. Kiểm thử nên đo khoảng thời gian nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ backup gần nhất đến thời điểm transaction cuối được ghi."
+            explanation: "Sai vì khoảng thời gian mất dữ liệu giữa bản backup gần nhất và thời điểm sự cố là RPO, không phải RTO."
+          - id: B
+            answer: "Từ sự cố đến khi dịch vụ trở lại mức hoạt động chấp nhận được."
+            explanation: "Đúng vì Recovery Time Objective (RTO) đo toàn bộ thời gian gián đoạn tính từ lúc xảy ra sự cố cho đến khi khôi phục DB, kiểm tra tính toàn vẹn và ứng dụng phục vụ lại bình thường."
+          - id: C
+            answer: "Từ lúc chạy query tới lúc query nhanh nhất được trả về."
+            explanation: "Sai vì đây là độ trễ thực thi của một câu truy vấn đơn lẻ, không liên quan đến thời gian phục hồi hệ thống sau thảm họa."
+          - id: D
+            answer: "Từ khi mở dashboard đến khi cảnh báo đầu tiên được phát."
+            explanation: "Sai vì đây chỉ là thời gian phát hiện cảnh báo (MTTD), mới là một phần nhỏ ban đầu chứ chưa bao gồm quá trình khôi phục dịch vụ."
+        correctAnswerId: B
+      - index: 6
+        question: "Cháy toàn bộ một vùng đặt máy chủ DB và bản backup cục bộ. Thiết kế nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nhiều bản sao cùng ổ đĩa để tăng số lượng bản backup."
+            explanation: "Sai vì tất cả bản sao trên cùng ổ đĩa hoặc cùng vùng sự cố sẽ bị thiêu rụi đồng loạt khi mất cả vùng máy chủ."
+          - id: B
+            answer: "Giữ backup trên primary rồi đặt lịch nén mỗi ngày."
+            explanation: "Sai vì đặt backup ngay trên máy chủ primary không chống lại được rủi ro mất cả node lẫn thảm họa toàn vùng."
+          - id: C
+            answer: "Giữ bản snapshot cùng trung tâm và dùng chung tài khoản xóa."
+            explanation: "Sai vì cùng trung tâm dữ liệu vẫn chịu chung bán kính hư hỏng (blast radius) khi cháy/mất điện vùng, và dùng chung tài khoản xóa tăng rủi ro bị xóa nhầm hoặc ransomware."
+          - id: D
+            answer: "Giữ bản sao ngoài vùng lỗi với quyền tách biệt và thử restore."
+            explanation: "Đúng vì lưu bản sao offsite/cross-region (quy tắc 3-2-1), tách biệt quyền truy cập xóa và diễn tập khôi phục định kỳ bảo đảm có thể dựng lại hệ thống ở vùng khác khi mất toàn bộ vùng chính."
+        correctAnswerId: D
+      - index: 7
+        question: "Định kỳ diễn tập khôi phục từ backup, tiêu chí PASS mạnh nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Restore cô lập và kiểm tra dữ liệu, ứng dụng, RPO/RTO thực tế."
+            explanation: "Đúng vì bản backup chỉ thực sự đáng tin khi đã dựng lại thành công trên môi trường cô lập, xác minh tính nhất quán dữ liệu, chạy thử ứng dụng và đo thời gian đạt cam kết RPO/RTO."
+          - id: B
+            answer: "Job backup đã báo success và kích thước tệp khá lớn."
+            explanation: "Sai vì job báo thành công hoặc tệp có dung lượng lớn vẫn có thể chứa dữ liệu hỏng, thiếu file log hoặc không có khóa giải mã."
+          - id: C
+            answer: "File backup mở được trong trình quản lý tệp trên server."
+            explanation: "Sai vì tệp tồn tại trên hệ thống tệp không chứng minh cấu trúc dữ liệu bên trong có thể khởi động thành công một thực thể DB hoàn chỉnh."
+          - id: D
+            answer: "Số lượng file backup đúng kế hoạch dù chưa từng restore."
+            explanation: "Sai vì backup chưa từng được phục hồi thử (untested backup) không bảo đảm khả năng cứu hệ thống khi sự cố thật xảy ra."
+        correctAnswerId: A
+      - index: 8
+        question: "Ransomware có quyền xóa backup trực tuyến. Biện pháp nào tăng khả năng phục hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng bản sao bất biến với quyền xóa tách biệt khỏi production."
+            explanation: "Đúng vì cơ chế bất biến (WORM/Object Lock) kết hợp tách biệt tài khoản/IAM khỏi hạ tầng production ngăn chặn việc sửa đổi hoặc xóa sớm bản sao lưu ngay cả khi môi trường chính bị chiếm quyền."
+          - id: B
+            answer: "Mã hóa backup nhưng giữ quyền xóa chung với production."
+            explanation: "Sai vì ransomware hoặc kẻ tấn công không cần đọc nội dung backup mà chỉ cần xóa hoặc mã hóa đè lên tệp backup nếu dùng chung quyền."
+          - id: C
+            answer: "Tăng số backup nhưng lưu cùng nơi và cùng quyền xóa."
+            explanation: "Sai vì tăng số lượng bản sao trong cùng vùng lưu trữ và cùng quyền quản trị vẫn bị xóa sạch cùng lúc khi bị xâm nhập."
+          - id: D
+            answer: "Nhân bản đồng bộ dữ liệu sang cùng vùng bị ảnh hưởng."
+            explanation: "Sai vì nhân bản đồng bộ sao chép tức thời cả thao tác xóa hoặc mã hóa phá hoại dữ liệu sang bản sao."
+        correctAnswerId: A
+      - index: 9
+        question: "Backup incremental nhiều ngày phụ thuộc nhau. Cách kiểm chứng chuỗi trước khi cần restore?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra kích thước file incremental cuối của chuỗi."
+            explanation: "Sai vì tệp cuối hợp lệ vẫn vô dụng nếu tệp full gốc hoặc một mắt xích incremental ở giữa bị hỏng hoặc bị xóa mất."
+          - id: B
+            answer: "Kiểm tra đủ mắt xích và định kỳ restore thử toàn chuỗi."
+            explanation: "Đúng vì kiểm tra tính liên tục toàn vẹn của chuỗi (full + tất cả incremental liên tiếp) và thực hiện restore thử định kỳ xác nhận chuỗi không bị đứt gãy."
+          - id: C
+            answer: "Kiểm tra full đầu chuỗi rồi loại bỏ bản tăng dần đã cũ."
+            explanation: "Sai vì nếu xóa bớt một bản incremental cũ nằm giữa chuỗi đang dùng thì tất cả các bản incremental phụ thuộc phía sau sẽ không thể ghép vào bản full gốc."
+          - id: D
+            answer: "Đếm file theo lịch backup mà không restore đọc thử."
+            explanation: "Sai vì đủ số lượng tệp về mặt tên gọi không phát hiện được lỗi hỏng bit (corruption) hoặc thiếu sự kiện log bên trong tệp."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Replication, failover và tính nhất quán đọc ghi"
+    questions:
+      - index: 0
+        question: "Primary hỏng khi replica bất đồng bộ chưa nhận hết log. Rủi ro nào cần chấp nhận trong RPO?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không mất bản ghi đã ACK vì replica luôn đồng bộ trước commit."
+            explanation: "Sai vì trong replication bất đồng bộ, primary trả ACK thành công cho client ngay sau khi ghi log cục bộ mà không chờ replica xác nhận."
+          - id: B
+            answer: "Mất phần cache ứng dụng nhưng toàn bộ commit vẫn đã có."
+            explanation: "Sai vì phần commit mới nhất trên primary nhưng chưa kịp truyền sang replica sẽ bị mất nếu primary chết hẳn và phải promote replica."
+          - id: C
+            answer: "Có thể mất bản ghi đã ACK mà replica chưa nhận hoặc apply."
+            explanation: "Đúng vì khoảng trễ giữa thời điểm primary phản hồi commit cho client và thời điểm replica nhận được log tương đương một cửa sổ dữ liệu có thể mất (RPO > 0) khi failover bất đồng bộ."
+          - id: D
+            answer: "Mất giao dịch chưa COMMIT nhưng giữ mọi bản ghi đã ACK."
+            explanation: "Sai vì giao dịch chưa COMMIT đương nhiên bị hủy bỏ, nhưng cả những giao dịch đã COMMIT (đã ACK) chưa kịp gửi tới replica cũng có nguy cơ thất lạc."
+        correctAnswerId: C
+      - index: 1
+        question: "Replication đồng bộ thường ảnh hưởng đến độ trễ giao dịch ghi theo cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "COMMIT có thể chờ replica xác nhận theo mức bền đã chọn."
+            explanation: "Đúng vì tùy chế độ (như `synchronous_commit` trong PostgreSQL hay semi-sync/group replication trong MySQL), lệnh `COMMIT` trên primary phải đợi ít nhất một replica xác nhận đã nhận hoặc ghi xuống đĩa xong mới trả kết quả về client, làm tăng độ trễ theo RTT mạng."
+          - id: B
+            answer: "COMMIT luôn hoàn tất trước khi replica nhận bất kỳ thay đổi nào."
+            explanation: "Sai vì hoàn tất trước khi gửi/xác nhận từ replica là cơ chế của replication bất đồng bộ."
+          - id: C
+            answer: "COMMIT đợi backup full mới bắt đầu phản hồi cho ứng dụng."
+            explanation: "Sai vì replication đồng bộ phối hợp ghi log giữa các node trong cụm chứ không chờ chạy tác vụ backup full."
+          - id: D
+            answer: "COMMIT tự chuyển thành transaction chỉ đọc khi replica chậm."
+            explanation: "Sai vì khi replica chậm hoặc mất kết nối trong chế độ đồng bộ nghiêm ngặt, lệnh COMMIT có thể bị treo chờ hoặc timeout chứ không tự biến đổi thành giao dịch chỉ đọc."
+        correctAnswerId: A
+      - index: 2
+        question: "Ứng dụng yêu cầu đọc thấy bản ghi vừa ghi, nhưng đang đọc qua replica trễ. Cách xử lý phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số replica rồi chọn ngẫu nhiên bất kể độ trễ log."
+            explanation: "Sai vì thêm replica bất đồng bộ không giải quyết được vấn đề bảo đảm đọc thấy dữ liệu vừa ghi (read-your-own-writes) nếu replica được chọn vẫn có độ trễ."
+          - id: B
+            answer: "Đọc từ primary hoặc chờ replica tới vị trí log của lần ghi."
+            explanation: "Đúng vì định tuyến các truy vấn cần tính nhất quán ngay sau ghi (read-your-writes) về primary, hoặc dùng cơ chế kiểm tra LSN/GTID đợi replica phát lại qua mốc vừa ghi sẽ đảm bảo thấy đúng dữ liệu mới."
+          - id: C
+            answer: "Chỉ thêm index ở replica và giữ chính sách đọc cũ."
+            explanation: "Sai vì index ở replica có thể làm truy vấn SELECT nhanh hơn (hoặc ngược lại làm chậm bước ghi replay), nhưng không xử lý được độ trễ truyền/apply log từ primary."
+          - id: D
+            answer: "Tắt mọi ghi trong hệ thống cho tới khi replica bắt kịp."
+            explanation: "Sai vì chặn toàn bộ giao dịch ghi trên hệ thống production chỉ để chờ replica bắt kịp sẽ gây gián đoạn dịch vụ nghiêm trọng."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong failover có nguy cơ primary cũ vẫn cho ghi trong khi node mới đã promote. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho cả hai node nhận ghi rồi hợp nhất dữ liệu sau sự cố."
+            explanation: "Sai vì để hai primary cùng nhận ghi độc lập sẽ gây tình trạng split-brain, dẫn đến xung đột khóa chính và sai lệch dữ liệu rất khó gộp lại."
+          - id: B
+            answer: "Đổi DNS sang node mới dù node cũ vẫn nhận request ghi."
+            explanation: "Sai vì các kết nối dài hạn đang giữ pool hoặc client lưu cache DNS cũ vẫn tiếp tục ghi vào primary cũ trong một khoảng thời gian."
+          - id: C
+            answer: "Cô lập primary cũ trước khi bật ghi trên primary mới."
+            explanation: "Đúng vì cơ chế fencing/STONITH (cô lập mạng, ngắt nguồn hoặc ép chuyển sang read-only và cắt phiên ghi trên primary cũ) trước khi mở ghi trên primary mới là bắt buộc để chống split-brain."
+          - id: D
+            answer: "Chỉ tăng tốc heartbeat mà không giới hạn quyền ghi node cũ."
+            explanation: "Sai vì heartbeat nhanh không ngăn được node cũ tiếp tục phục vụ các phiên ghi đang kết nối nếu nó bị chia cắt mạng khỏi hệ thống điều phối."
+        correctAnswerId: C
+      - index: 4
+        question: "Sau khi promote standby thành primary, bước xác minh đầy đủ nào nên có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra hostname mới đã ping được từ mọi ứng dụng."
+            explanation: "Sai vì ping ICMP thông suốt chỉ chứng minh kết nối mạng cơ bản chứ không xác nhận node mới đã thoát chế độ read-only và đồng bộ đúng cấu hình cụm."
+          - id: B
+            answer: "Kiểm tra khả năng ghi, mất log và topology kết nối."
+            explanation: "Đúng vì sau failover cần kiểm tra node mới thực sự ở trạng thái read-write, đối chiếu mức chênh lệch LSN/GTID xem có mất giao dịch nào không, bảo đảm các replica còn lại đã bám theo primary mới và endpoint định tuyến chỉ đúng hướng."
+          - id: C
+            answer: "Xác nhận DB trên node mới đã lên và nhận kết nối TCP."
+            explanation: "Sai vì một node standby vẫn có thể mở cổng TCP và nhận kết nối nhưng đang ở trạng thái chỉ đọc (`read_only`), chưa thể nhận ghi."
+          - id: D
+            answer: "Tăng pool kết nối rồi kiểm tra một truy vấn đọc nhẹ."
+            explanation: "Sai vì một truy vấn đọc nhẹ không xác minh được quyền ghi, tình trạng phân nhánh topology hay lượng dữ liệu thất lạc khi chuyển đổi."
+        correctAnswerId: B
+  - groupID: 6
+    groupName: "Nâng cấp, thay đổi schema và xử lý sự cố vận hành"
+    questions:
+      - index: 0
+        question: "Nâng major version hệ quản trị với downtime nhỏ, bước chuẩn bị nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nâng trực tiếp production rồi kiểm tra tương thích sau."
+            explanation: "Sai vì nâng cấp major version trực tiếp trên production rất dễ gặp lỗi cú pháp SQL thay đổi, extension không tương thích hoặc hỏng kế hoạch thực thi mà khó quay lui nhanh."
+          - id: B
+            answer: "Bỏ qua plugin và driver vì mọi major version giữ ABI."
+            explanation: "Sai vì nâng major version thường thay đổi định dạng nội bộ, loại bỏ hàm cũ hoặc đổi hành vi giao thức xác thực nên plugin/extension và driver bắt buộc phải kiểm tra tương thích."
+          - id: C
+            answer: "Diễn tập trên bản sao và kiểm tra driver, extension, schema."
+            explanation: "Đúng vì chạy thử quy trình nâng cấp (ví dụ `pg_upgrade` hoặc logical replication sang cụm phiên bản mới) trên dữ liệu giống production giúp kiểm chứng driver, extension, hiệu năng query và đo thời gian chuyển đổi cùng kế hoạch rollback."
+          - id: D
+            answer: "Tăng RAM node mới rồi chạy migration lúc cao điểm."
+            explanation: "Sai vì thực hiện nâng cấp major version vào giờ cao điểm mà không diễn tập trước làm tăng tối đa rủi ro gián đoạn dịch vụ."
+        correctAnswerId: C
+      - index: 1
+        question: "Cần thêm cột NOT NULL vào bảng lớn đang phục vụ client cũ. Cách triển khai schema nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa cột cũ trước khi client nâng cấp để giảm dung lượng."
+            explanation: "Sai vì xóa cột khi phiên bản ứng dụng cũ vẫn đang đọc/ghi cột đó sẽ gây lỗi truy vấn hàng loạt."
+          - id: B
+            answer: "Thêm cột bắt buộc và cập nhật toàn bảng trong một khóa dài."
+            explanation: "Sai vì vừa sửa cấu trúc kèm viết lại toàn bảng trong một transaction giữ AccessExclusive/table lock kéo dài sẽ làm treo toàn bộ ứng dụng đang truy cập bảng."
+          - id: C
+            answer: "Thêm cột tương thích, backfill từng phần rồi siết ràng buộc."
+            explanation: "Đúng vì áp dụng chiến lược expand-and-contract: thêm cột cho phép NULL (hoặc default không viết lại bảng), cập nhật ứng dụng ghi đồng thời, backfill dữ liệu theo lô nhỏ để tránh khóa dài rồi mới thêm ràng buộc `NOT NULL` (dùng `NOT VALID` rồi `VALIDATE` nếu DB hỗ trợ)."
+          - id: D
+            answer: "Dừng mọi client cũ ngay khi bắt đầu tiến hành deploy schema."
+            explanation: "Sai vì dừng toàn bộ client gây downtime không cần thiết trong khi có thể triển khai tương thích ngược theo từng pha."
+        correctAnswerId: C
+      - index: 2
+        question: "Tạo index cho bảng rất lớn trong giờ chạy, muốn giảm gián đoạn. Tiêu chí chọn cách tạo nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa toàn bảng đến khi xây xong dù truy vấn không dùng index."
+            explanation: "Sai vì lệnh `CREATE INDEX` thông thường trên một số DB có thể khóa toàn bộ thao tác ghi (INSERT/UPDATE/DELETE) suốt thời gian xây index trên bảng lớn."
+          - id: B
+            answer: "Ưu tiên tạo online/concurrent nếu DB hỗ trợ, theo dõi tài nguyên."
+            explanation: "Đúng vì `CREATE INDEX CONCURRENTLY` (PostgreSQL) hoặc Online DDL (`ALGORITHM=INPLACE, LOCK=NONE` trong MySQL) cho phép đọc/ghi bình thường trong lúc dựng index, kết hợp giám sát I/O, CPU và replication lag."
+          - id: C
+            answer: "Bỏ theo dõi log vì việc tạo index không gây ảnh hưởng I/O."
+            explanation: "Sai vì xây dựng index trên bảng rất lớn phải đọc toàn bộ bảng và sắp xếp dữ liệu, tiêu tốn đáng kể I/O đĩa, bộ nhớ và có thể gây lỗi nếu trùng khóa duy nhất."
+          - id: D
+            answer: "Restart máy ngay sau CREATE INDEX mà không kiểm tra trạng thái."
+            explanation: "Sai vì nếu tạo index bị lỗi giữa chừng (ví dụ `INVALID` index) hoặc đang đồng bộ, restart máy không giải quyết mà còn gây gián đoạn thêm."
+        correctAnswerId: B
+      - index: 3
+        question: "Mỗi thay đổi cấu hình production cần có điều kiện rollback. Cách đặt điều kiện nào đo được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Căn cứ cảm nhận người triển khai về sự ổn định."
+            explanation: "Sai vì cảm nhận chủ quan thiếu ngưỡng định lượng dễ dẫn đến chậm trễ phản ứng hoặc quay lui không nhất quán giữa các ca trực."
+          - id: B
+            answer: "Theo dõi số dòng cấu hình vừa đổi thay cho metric."
+            explanation: "Sai vì số lượng dòng tệp cấu hình thay đổi không phản ánh tác động vận hành của thay đổi đó lên hiệu năng hay tỷ lệ lỗi dịch vụ."
+          - id: C
+            answer: "Đặt ngưỡng p95, lỗi, lock wait và thời hạn quan sát cụ thể."
+            explanation: "Đúng vì tiêu chí rollback định lượng dựa trên SLO/SLI thực tế (như độ trễ p95, tỷ lệ lỗi SQL/HTTP 5xx, lock wait, replication lag) kèm cửa sổ thời gian theo dõi rõ ràng giúp ra quyết định nhanh và khách quan."
+          - id: D
+            answer: "Xem CPU trung bình rồi suy ra tỷ lệ lỗi và độ trễ."
+            explanation: "Sai vì nhiều sự cố DB (như tắc lock hoặc sai kế hoạch câu truy vấn nhỏ) khiến độ trễ và lỗi tăng vọt dù CPU trung bình vẫn thấp."
+        correctAnswerId: C
+      - index: 4
+        question: "Sau release, lỗi deadlock tăng mạnh dù CPU DB vẫn thấp. Bước chẩn đoán và sửa nào có cơ sở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem graph deadlock, thống nhất thứ tự khóa và retry."
+            explanation: "Đúng vì đọc log/graph deadlock cho thấy hai transaction đang khóa chéo tài nguyên theo thứ tự ngược nhau; khắc phục tận gốc bằng cách chuẩn hóa thứ tự khóa tài nguyên, thu gọn transaction và bổ sung retry có giới hạn ở ứng dụng."
+          - id: B
+            answer: "Tăng lock timeout và giữ nguyên thứ tự cập nhật dữ liệu."
+            explanation: "Sai vì deadlock là chu trình chờ vòng tròn không tự giải tỏa được theo thời gian; giữ nguyên thứ tự khóa ngược nhau thì tăng timeout chỉ làm lỗi deadlock xảy ra hoặc bị giữ khóa vô ích."
+          - id: C
+            answer: "Tăng số connection để các giao dịch chờ khóa ngắn hơn."
+            explanation: "Sai vì tăng số kết nối càng làm nhiều transaction tranh chấp đồng thời trên cùng tập bản ghi và phát sinh thêm deadlock."
+          - id: D
+            answer: "Giảm log deadlock và tăng kích thước pool của ứng dụng."
+            explanation: "Sai vì ẩn log deadlock chỉ làm mất dấu vết chẩn đoán sự cố chứ không sửa được xung đột thứ tự khóa."
+        correctAnswerId: A
+      - index: 5
+        question: "Ổ đĩa DB sắp đầy do transaction log chưa được dọn. Hành động an toàn trước tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa thủ công mọi log chưa archive để có ngay dung lượng."
+            explanation: "Sai vì xóa tay transaction log (WAL/binlog/redo log) đang cần cho crash recovery hoặc chưa archive sẽ làm hỏng khả năng phục hồi và có thể khiến DB không thể khởi động lại."
+          - id: B
+            answer: "Vô hiệu transaction log rồi tiếp tục nhận giao dịch ghi."
+            explanation: "Sai vì tắt cơ chế transaction log làm mất tính bền vững ACID và phá hỏng hoàn toàn replication cũng như khả năng phục hồi khi sập nguồn."
+          - id: C
+            answer: "Đổi tên thư mục log rồi bỏ qua tác vụ replication đang chạy."
+            explanation: "Sai vì đổi tên thư mục log đang mở sẽ khiến tiến trình DB báo lỗi ghi và sập ngay lập tức."
+          - id: D
+            answer: "Xác định nguyên nhân giữ log, giải phóng an toàn và bảo vệ PITR."
+            explanation: "Đúng vì transaction log bị giữ lại thường do replication slot chết, archive command lỗi hoặc checkpoint bị kẹt; cần xử lý đúng nguyên nhân (hoặc mở rộng tạm dung lượng đĩa) và dọn qua cơ chế an toàn của DB để không đứt chuỗi PITR."
+        correctAnswerId: D
+      - index: 6
+        question: "Sau khôi phục từ backup, ứng dụng trả HTTP 200. Cần kiểm tra thêm gì để công nhận phục hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra dữ liệu phục hồi và mức mất ghi với RPO."
+            explanation: "Đúng vì HTTP 200 chỉ xác nhận API đang phản hồi; đội vận hành phải đối chiếu tính toàn vẹn nghiệp vụ (số dư, đơn hàng gần nhất, khóa ngoại) và kiểm tra điểm dữ liệu cuối có đáp ứng đúng RPO cam kết hay không."
+          - id: B
+            answer: "Đo số kết nối thành công và mã HTTP của ứng dụng."
+            explanation: "Sai vì ứng dụng vẫn có thể kết nối DB và trả mã HTTP 200 ngay cả khi dữ liệu bị phục hồi về bản sao quá cũ hoặc bị thiếu bảng."
+          - id: C
+            answer: "Kiểm tra kết nối mạng tới host và khả năng ping."
+            explanation: "Sai vì thông mạng ở tầng IP hoàn toàn không xác nhận được chất lượng và tính đầy đủ của dữ liệu sau khi restore."
+          - id: D
+            answer: "Xác nhận service healthy mà chưa đối chiếu dữ liệu."
+            explanation: "Sai vì trạng thái healthy kỹ thuật không thay thế bước đối soát dữ liệu nghiệp vụ và xác minh RPO."
+        correctAnswerId: A
+      - index: 7
+        question: "Sau sự cố downtime kéo dài, đầu ra postmortem nào giúp giảm lặp lại tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách người trực ca cùng nhận xét không gắn số liệu."
+            explanation: "Sai vì postmortem tập trung vào hệ thống và quy trình (blameless) dựa trên dữ liệu chứ không chỉ liệt kê tên người trực hay cảm tính."
+          - id: B
+            answer: "Ảnh dashboard cuối sự cố mà không có trình tự thay đổi."
+            explanation: "Sai vì ảnh chụp cuối sự cố thiếu ngữ cảnh các thay đổi cấu hình/code trước đó và không xác định được chuỗi nguyên nhân gốc rễ."
+          - id: C
+            answer: "Dòng thời gian, ảnh hưởng, bằng chứng và hành động có owner."
+            explanation: "Đúng vì bản postmortem chuẩn gồm timeline chính xác, phạm vi tác động, phân tích nguyên nhân gốc rễ dựa trên bằng chứng/metric và các hạng mục khắc phục (action items) có người chịu trách nhiệm cùng hạn hoàn thành."
+          - id: D
+            answer: "Báo cáo backup tháng trước mà bỏ qua nguyên nhân sự cố."
+            explanation: "Sai vì báo cáo cũ không phân tích cơ chế gây lỗi của sự cố vừa xảy ra và không đề xuất biện pháp phòng ngừa tái diễn."
+        correctAnswerId: C

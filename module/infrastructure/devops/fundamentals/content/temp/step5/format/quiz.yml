@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Văn hóa DevOps, Quy trình Git và Chỉ số DORA"
+    questions:
+      - index: 0
+        question: "Hai nhóm Dev và Ops thường đổ lỗi cho nhau khi phát hành gặp sự cố. Cách tổ chức nào phù hợp nhất với DevOps?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để nhóm Dev sở hữu mã, nhóm Ops sở hữu mọi lỗi phát hành."
+            explanation: "Sai. Chia tách trách nhiệm kiểu ném code qua tường (wall of confusion) khiến Dev thiếu động lực viết mã dễ vận hành và Ops phải gánh rủi ro từ thay đổi mà mình không nắm rõ."
+          - id: B
+            answer: "Tách hoàn toàn trực vận hành khỏi nhóm phát triển sản phẩm cốt lõi."
+            explanation: "Sai. Tách rời hoàn toàn khiến vòng phản hồi từ production quay về đội phát triển bị đứt gãy, kéo dài thời gian khắc phục sự cố."
+          - id: C
+            answer: "Chia sẻ mục tiêu, dữ liệu vận hành và trách nhiệm chất lượng."
+            explanation: "Đúng. Cốt lõi văn hóa DevOps là đồng sở hữu (shared ownership): Dev và Ops dùng chung thước đo độ tin cậy/tốc độ, truy cập cùng dữ liệu giám sát và cùng chịu trách nhiệm chất lượng dịch vụ từ code tới production."
+          - id: D
+            answer: "Chỉ yêu cầu nhóm Ops duyệt release sau khi Dev giao mã."
+            explanation: "Sai. Thêm cổng bàn giao thủ công ở cuối quy trình không giải quyết sự đứt gãy phối hợp và thường tạo nút cổ chai chậm phát hành."
+        correctAnswerId: C
+      - index: 1
+        question: "Nhóm thường giữ feature branch nhiều tuần, đến ngày phát hành mới gặp xung đột lớn. Thay đổi nào giúp tăng phản hồi sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia thay đổi nhỏ, tích hợp thường xuyên qua nhánh tồn tại ngắn."
+            explanation: "Đúng. Thực hành Continuous Integration / Trunk-Based Development với lô thay đổi nhỏ và nhánh ngắn hạn (kết hợp feature flag nếu tính năng chưa xong) giúp phát hiện xung đột và lỗi tích hợp ngay trong ngày."
+          - id: B
+            answer: "Gộp tất cả nhánh lớn vào cuối kỳ rồi mới giải quyết xung đột."
+            explanation: "Sai. Dồn nhiều tuần thay đổi để merge một lần chính là nguyên nhân tạo ra xung đột lớn (merge hell) và rủi ro lỗi hồi quy khó khoanh vùng."
+          - id: C
+            answer: "Đợi tính năng hoàn chỉnh mới cho chạy pipeline kiểm thử."
+            explanation: "Sai. Trì hoãn chạy kiểm thử tự động tới khi hoàn thành toàn bộ tính năng làm mất lợi ích phản hồi nhanh của CI."
+          - id: D
+            answer: "Tăng số nhánh dài hạn để mỗi nhóm ít sửa chung tệp."
+            explanation: "Sai. Tăng thêm nhánh dài hạn chỉ làm mã nguồn phân mảnh lâu hơn và khiến độ lệch khi tích hợp về nhánh chính càng nghiêm trọng."
+        correctAnswerId: A
+      - index: 2
+        question: "Một merge request sửa logic thanh toán có nguy cơ gây regression. Kiểm soát nào nên được tự động hóa trước merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy kiểm thử liên quan trong CI và chặn merge khi thất bại."
+            explanation: "Đúng. Tích hợp kiểm thử hồi quy tự động vào pipeline của merge request và cấu hình status check bắt buộc (required check) ngăn mã lỗi đi vào nhánh chính."
+          - id: B
+            answer: "Chờ đợt kiểm thử cuối sprint rồi mới gộp mọi thay đổi."
+            explanation: "Sai. Dồn kiểm thử vào cuối sprint làm chậm vòng phản hồi và tăng chi phí sửa lỗi khi nhiều thay đổi chồng chéo lên nhau."
+          - id: C
+            answer: "Cho phép merge nếu developer xác nhận đã chạy thử trên máy cá nhân."
+            explanation: "Sai. Kiểm thử thủ công trên máy cá nhân dễ bỏ sót ca biên, khác biệt môi trường và không đảm bảo tính lặp lại nhất quán cho cả đội."
+          - id: D
+            answer: "Đẩy mã lên staging trước rồi bỏ qua kết quả unit test."
+            explanation: "Sai. Bỏ qua unit test và đẩy thẳng mã có thể hỏng lên staging làm mất thời gian gỡ lỗi trên môi trường tích hợp chung."
+        correctAnswerId: A
+      - index: 3
+        question: "Đội muốn đo lead time for changes cho phần mềm chạy production. Khoảng thời gian nào phản ánh chỉ số này theo cách đo DORA thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ khi commit được tạo đến lúc thay đổi có trên production."
+            explanation: "Đúng. Theo định nghĩa chuẩn của DORA, Lead Time for Changes đo tổng thời gian từ thời điểm mã nguồn được commit cho tới khi thay đổi đó chạy thành công trên môi trường production."
+          - id: B
+            answer: "Từ khi issue được mở đến lúc developer bắt đầu lập trình tính năng."
+            explanation: "Sai. Khoảng thời gian chờ trước khi lập trình thuộc giai đoạn lập kế hoạch sản phẩm (product/backlog lead time), không phải chỉ số phân phối kỹ thuật của DORA."
+          - id: C
+            answer: "Từ khi unit test bắt đầu đến lúc pipeline build hoàn tất."
+            explanation: "Sai. Thời gian chạy build và unit test chỉ là một phần nhỏ của toàn bộ đường ống đưa commit tới production."
+          - id: D
+            answer: "Từ khi container được tạo đến lúc upload lên registry."
+            explanation: "Sai. Quá trình đóng gói và đẩy image mới dừng ở kho artifact, chưa bao gồm bước kiểm thử tích hợp, phê duyệt và triển khai lên production."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong 30 lần triển khai production, có 3 lần gây lỗi dịch vụ cần khắc phục. Change failure rate theo quy ước này là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "3% trên tổng số lần triển khai production được ghi nhận trong kỳ."
+            explanation: "Sai. 3 là số lần triển khai gây lỗi, không phải tỷ lệ phần trăm trên 30 lần triển khai (3 / 30 = 10%, không phải 3%)."
+          - id: B
+            answer: "10% trên tổng số lần triển khai production được ghi nhận."
+            explanation: "Đúng. Change Failure Rate bằng số lần triển khai gây suy giảm dịch vụ cần sửa nóng/rollback (3) chia cho tổng số lần triển khai production trong kỳ (30), tức 3 / 30 = 10%."
+          - id: C
+            answer: "30% trên tổng số lần triển khai production được ghi nhận."
+            explanation: "Sai. 30 là tổng số lần triển khai chứ không phải tỷ lệ phần trăm thất bại (3 / 30 = 10%)."
+          - id: D
+            answer: "90% trên tổng số lần triển khai production được ghi nhận."
+            explanation: "Sai. 90% (27 / 30) là tỷ lệ triển khai thành công không gây lỗi, ngược lại với định nghĩa Change Failure Rate."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "CI/CD, Artifact Bất biến, IaC và Bảo mật Pipeline"
+    questions:
+      - index: 0
+        question: "Ứng dụng đã được kiểm thử trên staging. Để production chạy đúng nội dung đã kiểm chứng, pipeline nên xử lý artifact thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Build lại từ cùng Git tag bằng runner riêng của production."
+            explanation: "Sai. Biên dịch lại trên môi trường khác có thể kéo các dependency hoặc bản vá hệ điều hành mới hơn, tạo ra binary khác với bản đã kiểm thử trên staging."
+          - id: B
+            answer: "Build lại từ cùng commit với cấu hình build của production."
+            explanation: "Sai. Build lại lần thứ hai luôn tiềm ẩn sai lệch công cụ build, cache hoặc thư viện phụ thuộc chưa khóa cứng; cấu hình riêng của môi trường nên đưa vào runtime config chứ không build lại binary."
+          - id: C
+            answer: "Gắn lại version release rồi biên dịch từ mã đã được duyệt."
+            explanation: "Sai. Biên dịch lại sau khi đã kiểm thử trên staging làm mất bảo chứng rằng mã chạy thật giống hệt từng byte với bản đã test."
+          - id: D
+            answer: "Triển khai đúng artifact đã kiểm thử theo digest bất biến."
+            explanation: "Đúng. Nguyên tắc build once, deploy many (thăng hạng artifact) yêu cầu đẩy cùng một artifact bất biến (tham chiếu qua SHA-256 digest) từ staging sang production và chỉ thay đổi cấu hình môi trường bên ngoài."
+        correctAnswerId: D
+      - index: 1
+        question: "Máy chủ production bị chỉnh cấu hình bằng tay, khiến môi trường lệch khỏi khai báo. Phương án nào giảm drift bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi lại toàn bộ thao tác thủ công vào nhật ký sau mỗi đợt triển khai."
+            explanation: "Sai. Ghi chép thủ công chỉ mang tính đối phó sau sự cố và không ngăn được cấu hình thực tế trôi dạt khỏi mã nguồn khai báo."
+          - id: B
+            answer: "Đồng bộ cấu hình bằng script do quản trị viên chạy tùy ý."
+            explanation: "Sai. Chạy script tự do không qua kiểm soát phiên bản và rà soát tập trung vẫn gây lệch trạng thái giữa các máy chủ."
+          - id: C
+            answer: "Chụp image máy chủ hiện tại rồi bỏ các file cấu hình cũ."
+            explanation: "Sai. Chụp lại trạng thái đã bị sửa tay sẽ hợp thức hóa các thay đổi thiếu kiểm soát và mất khả năng tái tạo hạ tầng sạch từ đầu."
+          - id: D
+            answer: "Quản lý cấu hình bằng IaC, review và kiểm tra sai lệch định kỳ."
+            explanation: "Đúng. Infrastructure as Code lưu trạng thái mong muốn trong Git có quy trình PR review, hạn chế quyền sửa trực tiếp trên máy chủ và chạy drift detection định kỳ để đồng bộ lại khi có sai lệch."
+        correctAnswerId: D
+      - index: 2
+        question: "CI phát hiện dependency có lỗ hổng nghiêm trọng vượt ngưỡng policy trước khi deploy. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho deploy chạy rồi bổ sung finding vào báo cáo định kỳ."
+            explanation: "Sai. Tiếp tục triển khai sẽ đưa lỗ hổng nghiêm trọng ra môi trường phục vụ người dùng trước khi có biện pháp kiểm soát."
+          - id: B
+            answer: "Chặn release theo policy và quản lý ngoại lệ được phê duyệt."
+            explanation: "Đúng. Security gate trong CI phải dừng phát hành khi vượt ngưỡng policy (fail-closed), đồng thời chỉ cho phép đi tiếp nếu có ngoại lệ tạm thời được người có thẩm quyền thẩm định và phê duyệt."
+          - id: C
+            answer: "Tắt quy tắc quét khi unit test và integration test đều đạt yêu cầu."
+            explanation: "Sai. Bài test chức năng không phát hiện được lỗ hổng bảo mật CVE trong thư viện bên thứ ba."
+          - id: D
+            answer: "Chỉ chuyển cảnh báo cho nhóm Ops sau khi ứng dụng chạy."
+            explanation: "Sai. Cảnh báo thụ động sau deploy khiến lỗ hổng đã lộ diện trên production rồi mới bắt đầu xử lý."
+        correctAnswerId: B
+      - index: 3
+        question: "Job CI cần đọc credential để phát hành nhưng mã từ fork không tin cậy cũng được chạy. Cách phân quyền nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp secret cho mọi job nếu giá trị đã được che trong log."
+            explanation: "Sai. Cơ chế che chuỗi trong log không ngăn được mã độc từ fork đọc biến môi trường rồi mã hóa hoặc gửi bí mật ra máy chủ bên ngoài."
+          - id: B
+            answer: "Đặt cùng token vào biến môi trường của mọi nhánh."
+            explanation: "Sai. Chia sẻ token triển khai cho mọi nhánh khiến nhánh không tin cậy hoặc PR từ fork có thể chiếm dụng quyền phát hành."
+          - id: C
+            answer: "Chỉ cấp secret ngắn hạn, đúng quyền cho job tin cậy."
+            explanation: "Đúng. Cô lập ranh giới tin cậy bằng cách không cấp secret cho job chạy từ fork, chỉ cấp thông tin xác thực ngắn hạn (như OIDC) với quyền tối thiểu cho job release trên nhánh được bảo vệ."
+          - id: D
+            answer: "Đưa secret vào cache để các job không phải truy cập vault."
+            explanation: "Sai. Cache là bộ nhớ chia sẻ không bảo mật tương đương vault; đưa secret vào cache khiến các job không tin cậy có thể đọc trộm dữ liệu."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Chiến lược Triển khai An toàn và Cơ sở dữ liệu"
+    questions:
+      - index: 0
+        question: "Nhóm chọn blue-green deployment để giảm gián đoạn khi đổi phiên bản. Thao tác nào đúng với chiến lược này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra môi trường green rồi chuyển lưu lượng khỏi blue."
+            explanation: "Đúng. Blue-green duy trì hai môi trường song song: triển khai và kiểm chứng bản mới trên môi trường green trước, sau đó chuyển mạch bộ định tuyến/load balancer từ blue sang green và giữ blue sẵn sàng để rollback nhanh."
+          - id: B
+            answer: "Tăng dần tỷ lệ lưu lượng vào từng instance của bản mới."
+            explanation: "Sai. Mô tả tăng dần phần trăm lưu lượng vào bản mới là đặc trưng của chiến lược canary deployment, không phải chuyển mạch toàn phần blue-green."
+          - id: C
+            answer: "Cập nhật trực tiếp toàn bộ instance trong cùng một môi trường."
+            explanation: "Sai. Thay thế trực tiếp tại chỗ (in-place) trên cùng một môi trường gây gián đoạn dịch vụ hoặc không giữ được môi trường cũ nguyên vẹn để quay lui tức thì."
+          - id: D
+            answer: "Đẩy release lên staging rồi thay database production tại chỗ."
+            explanation: "Sai. Blue-green là kỹ thuật tách hai môi trường song song khi phát hành production chứ không phải cập nhật DB production trực tiếp từ staging."
+        correctAnswerId: A
+      - index: 1
+        question: "Dịch vụ cần đổi schema database, nhưng phiên bản cũ và mới có thể chạy đồng thời khi rolling update. Chiến lược nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa cột cũ ngay trước khi triển khai phiên bản mới."
+            explanation: "Sai. Xóa cột cũ ngay sẽ làm các instance phiên bản cũ đang chạy song song trong lúc rolling update gặp lỗi truy vấn ngay lập tức."
+          - id: B
+            answer: "Đổi tên các cột đang dùng rồi mới tạo artifact mới."
+            explanation: "Sai. Đổi tên cột trực tiếp phá vỡ tính tương thích ngược, khiến toàn bộ code phiên bản cũ đang phục vụ traffic bị lỗi SQL."
+          - id: C
+            answer: "Thay đổi schema theo expand–contract, tương thích chuyển tiếp."
+            explanation: "Đúng. Mô hình expand-contract chia migration thành các bước tương thích: mở rộng schema (thêm cột/bảng mới, ghi song song nếu cần) để bản cũ và mới cùng chạy an toàn, rồi mới thu gọn (xóa cột cũ) sau khi toàn bộ cụm đã lên bản mới."
+          - id: D
+            answer: "Đợi traffic về không rồi thay schema trực tiếp, không cần kiểm thử."
+            explanation: "Sai. Chờ traffic về 0 gây downtime đi ngược mục tiêu rolling update, còn bỏ qua kiểm thử migration tiềm ẩn rủi ro hỏng dữ liệu."
+        correctAnswerId: C
+      - index: 2
+        question: "Một rollout canary làm tỷ lệ lỗi vượt ngưỡng sức khỏe đã xác định. Automation nên thực hiện hành động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng lưu lượng canary để thu thêm dữ liệu phân tích lỗi."
+            explanation: "Sai. Đẩy thêm traffic sang bản canary đang lỗi chỉ làm tăng số lượng người dùng thật bị ảnh hưởng và tiêu thụ cạn error budget."
+          - id: B
+            answer: "Tiếp tục triển khai nếu build và test trước đó đều xanh."
+            explanation: "Sai. Pipeline CI xanh không đảm bảo không có lỗi trên dữ liệu và lưu lượng thật ở production; tín hiệu sức khỏe runtime phải được ưu tiên bảo vệ người dùng."
+          - id: C
+            answer: "Chờ hết cửa sổ phát hành rồi cập nhật dashboard của sự cố."
+            explanation: "Sai. Chờ hết cửa sổ phát hành mới xử lý khiến sự cố kéo dài không cần thiết thay vì tận dụng cơ chế rollback tự động."
+          - id: D
+            answer: "Dừng tăng lưu lượng và rollback theo health gate đã đặt."
+            explanation: "Đúng. Mục đích của progressive delivery (canary) gắn health gate là tự động tạm dừng quá trình đẩy lưu lượng và điều hướng toàn bộ traffic quay về phiên bản ổn định ngay khi chỉ số lỗi vượt ngưỡng."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Quan sát Hệ thống, SLO, Quản lý Sự cố và Cải tiến"
+    questions:
+      - index: 0
+        question: "Sau một release, độ trễ API tăng nhưng chỉ một số request gặp lỗi. Dữ liệu nào giúp truy nguyên từ triệu chứng đến request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lưu log build và số lượng commit trên nhánh chính."
+            explanation: "Sai. Log build và số lượng commit chỉ cho biết lịch sử mã nguồn, không ghi nhận hành vi runtime của từng yêu cầu API sau triển khai."
+          - id: B
+            answer: "Chỉ theo dõi CPU bình quân và số job CI chạy trong pipeline."
+            explanation: "Sai. CPU trung bình che khuất các điểm bất thường theo phân vị (p95/p99) và không truy vết được từng request bị chậm hoặc lỗi."
+          - id: C
+            answer: "Chỉ xem trạng thái deployment mà bỏ qua luồng request."
+            explanation: "Sai. Pod hay bản deploy vẫn có thể báo Ready trong khi một số nhánh xử lý yêu cầu gặp độ trễ cao hoặc trả lỗi."
+          - id: D
+            answer: "Kết hợp metric, log và trace gắn request cùng phiên bản."
+            explanation: "Đúng. Ba trụ cột quan sát (metrics phát hiện xu hướng độ trễ theo version, distributed traces chỉ rõ span chậm, logs gắn trace ID/release tag giải thích ngữ cảnh lỗi) cho phép lần ngược từ triệu chứng tổng thể tới từng request cụ thể."
+        correctAnswerId: D
+      - index: 1
+        question: "Một dịch vụ đặt SLO khả dụng 99,9% trong tháng. Đội muốn dùng error budget để quyết định có nên phát hành tiếp. Error budget nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lỗi unit test tối đa được bỏ qua trong sprint hiện tại."
+            explanation: "Sai. Error budget là khái niệm đo lường độ tin cậy vận hành gắn với SLO của dịch vụ thật, không phải ngưỡng bỏ qua unit test."
+          - id: B
+            answer: "Phần mức độ không đạt SLO còn được chấp nhận trong kỳ."
+            explanation: "Đúng. Với SLO khả dụng 99,9% trong tháng, phần bù 0,1% còn lại chính là error budget (khoảng gián đoạn/lỗi tối đa cho phép); khi quỹ này còn dư đội có thể phát hành nhanh, khi sắp cạn cần ưu tiên ổn định."
+          - id: C
+            answer: "Số lần pipeline deploy được phép thất bại trong một tháng."
+            explanation: "Sai. Error budget đo tác động lên độ tin cậy mà người dùng dịch vụ trải nghiệm chứ không đếm số lần job CI/CD chạy lỗi."
+          - id: D
+            answer: "Phần ngân sách cloud dành cho khôi phục khi có sự cố."
+            explanation: "Sai. Error budget là ngân sách độ tin cậy tính bằng tỷ lệ lỗi hoặc thời gian gián đoạn cho phép, không phải chi phí tiền bạc trên hóa đơn cloud."
+        correctAnswerId: B
+      - index: 2
+        question: "Sau sự cố production, buổi postmortem có xu hướng tập trung tìm người gây lỗi. Cách thực hành nào phù hợp với DevOps?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi tên cá nhân vào KPI để giảm số thay đổi rủi ro."
+            explanation: "Sai. Trừng phạt cá nhân tạo tâm lý sợ hãi, khiến kỹ sư giấu thông tin sự cố và không giải quyết được điểm yếu trong quy trình hay hệ thống."
+          - id: B
+            answer: "Phân tích yếu tố hệ thống và theo dõi hành động cải tiến."
+            explanation: "Đúng. Thực hành blameless postmortem tập trung tìm nguyên nhân ở lớp công cụ, kiểm thử, thiết kế hệ thống và quy trình đã để lỗi lọt qua, rồi giao các hành động phòng ngừa cụ thể có theo dõi hoàn thành."
+          - id: C
+            answer: "Chỉ báo cáo thời gian phục hồi rồi đóng mọi action item đã tạo."
+            explanation: "Sai. Đóng ngay các action item mà không thực thi cải tiến khiến nguyên nhân gốc vẫn tồn tại và sự cố sẽ lặp lại."
+          - id: D
+            answer: "Chuyển toàn bộ nhiệm vụ khắc phục sang nhóm vận hành."
+            explanation: "Sai. Đẩy hết việc sửa lỗi hệ thống cho Ops phá vỡ nguyên tắc trách nhiệm chung của DevOps."
+        correctAnswerId: B
+      - index: 3
+        question: "Đội vận hành phát hiện một kiểu lỗi mới lặp lại sau deploy. Hành động nào tạo vòng phản hồi cải tiến liên tục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng mức cảnh báo mà không thay đổi quy trình kiểm thử."
+            explanation: "Sai. Chỉ chỉnh cảnh báo giúp phát hiện khi lỗi đã xảy ra trên production nhưng không ngăn được lỗi tái diễn ngay từ bước CI."
+          - id: B
+            answer: "Đưa lỗi vào changelog rồi đóng incident sau khi phục hồi."
+            explanation: "Sai. Ghi vào changelog chỉ mang tính thông báo lịch sử, không cải thiện cơ chế phòng ngừa hay phát hiện tự động."
+          - id: C
+            answer: "Bổ sung kiểm thử hồi quy và điều chỉnh alert từ sự cố."
+            explanation: "Đúng. Chuyển bài học từ sự cố thành bộ test hồi quy tự động trong CI (shift-left) và tinh chỉnh ngưỡng cảnh báo/runbook giúp khép kín vòng phản hồi từ vận hành về phát triển."
+          - id: D
+            answer: "Hoãn các cuộc họp cải tiến cho đến kỳ phát hành kế tiếp."
+            explanation: "Sai. Trì hoãn cải tiến khiến lỗi có thể tái diễn qua nhiều lần phát hành tiếp theo trước khi được xử lý."
+        correctAnswerId: C

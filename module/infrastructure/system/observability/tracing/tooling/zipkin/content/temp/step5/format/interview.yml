@@ -1,0 +1,739 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm Distributed Tracing, mô hình Span và phân tích Trace"
+    questions:
+      - index: 0
+        question: "Distributed tracing giải quyết những câu hỏi điều tra nào khi một request đi qua nhiều dịch vụ độc lập?"
+        knowledge: "Giá trị điều tra đặc thù của distributed tracing: theo dõi toàn bộ đường đi nhân-quả của một request xuyên qua nhiều microservice, xác định dịch vụ/dependency nào gây tăng độ trễ, nơi phát sinh lỗi, số lần gọi lặp hoặc thực thi tuần tự/song song bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt distributed tracing với logging và metrics dựa trên loại bằng chứng mỗi tín hiệu cung cấp như thế nào?"
+        knowledge: "Phân biệt ba tín hiệu quan sát theo loại bằng chứng: metrics cung cấp số đo tổng hợp theo thời gian để phát hiện bất thường (tỷ lệ lỗi, p99); logs ghi sự kiện rời rạc chi tiết trong từng dịch vụ; traces tái dựng cây ngữ cảnh liên dịch vụ của từng request cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả mối quan hệ giữa trace, span và các span con trong một request đi qua gateway, service và database như thế nào?"
+        knowledge: "Cấu trúc phân cấp cây của trace: một trace đại diện cho hành trình trọn vẹn của request bắt đầu từ root span (như API gateway), phân nhánh xuống các child span cho từng dịch vụ nội bộ, HTTP client, truy vấn database hoặc message queue tham gia xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích trace ID, span ID và parent span ID giúp tái dựng luồng xử lý phân tán ra sao?"
+        knowledge: "Cơ chế liên kết đồ thị bằng định danh: mọi span thuộc cùng request dùng chung traceId; mỗi thao tác có spanId riêng; trường parentId trỏ về spanId của thao tác gọi trực tiếp, giúp collector và UI dựng lại chính xác cấu trúc cây cha-con bất kể thứ tự span tới sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định ranh giới bắt đầu và kết thúc của một span cho HTTP request, database call và tác vụ nền như thế nào?"
+        knowledge: "Xác định phạm vi vòng đời span theo loại thao tác: HTTP server/client span bắt đầu khi nhận/gửi request và kết thúc khi trả/nhận xong response; database span bao trọn thời gian mượn kết nối/thực thi query; tác vụ nền có root span hoặc span liên kết riêng cho mỗi job/message."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn tên span để vừa thể hiện thao tác có ý nghĩa vừa tránh tạo quá nhiều tên biến động như thế nào?"
+        knowledge: "Quy ước đặt tên span chuẩn hóa (low-cardinality span name): dùng tên khái quát phản ánh thao tác nghiệp vụ hoặc mẫu route (như HTTP GET /orders/{id}, SELECT orders) thay vì nhét path parameter động, user ID hay timestamp làm phình số lượng tên thao tác trên UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt span kind CLIENT, SERVER, PRODUCER, CONSUMER và INTERNAL trong mô hình tracing như thế nào?"
+        knowledge: "Ngữ nghĩa năm loại span kind: CLIENT đại diện đầu gọi đồng bộ ra ngoài; SERVER đại diện đầu tiếp nhận xử lý request; PRODUCER đại diện thao tác gửi thông điệp bất đồng bộ; CONSUMER đại diện bên nhận xử lý message; INTERNAL đại diện thao tác nội bộ trong một tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn diễn giải timestamp, duration, local endpoint và remote endpoint để xác định nơi một thao tác được thực hiện như thế nào?"
+        knowledge: "Giải đọc ngữ cảnh thực thi trong mô hình span Zipkin: timestamp và duration xác định thời điểm bắt đầu và độ dài thao tác (microseconds); localEndpoint chỉ dịch vụ/IP tạo span đó; remoteEndpoint chỉ đích bên ngoài (như database, Redis hoặc dịch vụ không gửi span riêng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt span annotation với span tag và quyết định loại thông tin nào phù hợp cho từng loại ra sao?"
+        knowledge: "Khác biệt giữa annotation và tag trong Zipkin: annotations là các sự kiện gắn mốc thời gian xảy ra bên trong vòng đời span (như cs/sr/ss/cr hoặc sự kiện cache miss); tags (binary annotations) là cặp key-value tĩnh mô tả thuộc tính ngữ cảnh để lọc và tìm kiếm trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng error tag hoặc status của span để phản ánh lỗi kỹ thuật và lỗi nghiệp vụ như thế nào?"
+        knowledge: "Biểu diễn lỗi trong Zipkin span: gắn tag error (chứa thông điệp lỗi ngắn hoặc loại ngoại lệ) và/hoặc trạng thái lỗi chuẩn OTel trên span để UI tô nổi bật span lỗi; phân biệt lỗi kỹ thuật hạ tầng (5xx, timeout, exception) với kết quả nghiệp vụ hợp lệ (như 404/validation) tránh làm nhiễu cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn giải thích một trace có thể chứa nhiều nhánh gọi song song và cách xác định quan hệ giữa chúng như thế nào?"
+        knowledge: "Biểu diễn xử lý song song trong một trace: khi một span cha phát động nhiều lời gọi bất đồng bộ hoặc đa luồng cùng lúc, các span con có chung parentId nhưng khoảng thời gian (timestamp..timestamp+duration) chồng lấn lên nhau trên biểu đồ waterfall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định một span chậm có phải nguyên nhân chính làm request chậm hay chỉ là hệ quả của việc chờ downstream như thế nào?"
+        knowledge: "Phân tách thời gian tự xử lý (self-time) và thời gian chờ hạ lưu: nếu tổng thời gian các child span chiếm gần trọn duration của span cha, span cha chỉ đang chờ downstream; nếu có khoảng trống lớn không có child span bao phủ thì độ trễ nằm ở chính logic, CPU, GC hoặc khóa đồng bộ nội bộ của dịch vụ cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân tích critical path trong trace để tìm thành phần quyết định thời gian phản hồi tổng thể ra sao?"
+        knowledge: "Phân tích đường găng (critical path) trên waterfall trace: lần theo chuỗi các đoạn thực thi nối tiếp nhau quyết định trực tiếp tổng thời gian từ lúc root span bắt đầu đến khi kết thúc (bỏ qua các nhánh song song kết thúc sớm hơn không làm chậm nhánh chính) để tối ưu đúng chỗ mang lại hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn dùng timeline để phân biệt thời gian span thực thi với khoảng chờ giữa các span trong cùng trace như thế nào?"
+        knowledge: "Đọc biểu đồ timeline phát hiện khoảng chờ ẩn: các khoảng hở (gap) giữa thời điểm kết thúc một span con và bắt đầu span con tiếp theo, hoặc giữa client send và server receive, phản ánh thời gian xếp hàng thread pool, serialization, độ trễ mạng hoặc chờ kết nối từ pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn nhận diện trace không đầy đủ do thiếu instrumentation, mất context hoặc sampling bằng những dấu hiệu nào?"
+        knowledge: "Dấu hiệu nhận diện trace bị khuyết mảnh: UI hiển thị cảnh báo missing parent span, chỉ thấy client span mà thiếu server span tương ứng (dịch vụ đích không instrument hoặc hỏng propagation), nhánh gọi bất đồng bộ đứt gãy tạo trace riêng, hoặc tỷ lệ sampling không đồng bộ làm mất span trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc Zipkin, Collector, Lưu trữ và Vận hành Server"
+    questions:
+      - index: 0
+        question: "Bạn giải thích kiến trúc tổng thể của Zipkin từ nơi instrument ứng dụng tới collector, storage, query API và giao diện như thế nào?"
+        knowledge: "Kiến trúc tổng thể của Zipkin gồm 4 thành phần chính: lớp instrumentation + reporter ở ứng dụng (gửi span qua HTTP/Kafka/gRPC), Zipkin Collector tiếp nhận/giải mã/lọc và xác thực span, lớp Storage lưu trữ chỉ mục và dữ liệu thô, cùng Query API/Web UI để tìm kiếm và hiển thị waterfall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt Zipkin reporter hoặc exporter với Zipkin server về trách nhiệm gửi và tiếp nhận span như thế nào?"
+        knowledge: "Phân tách trách nhiệm giữa client-side reporter/exporter và Zipkin server: reporter/exporter nằm trong ứng dụng (hoặc Collector trung gian) để gom lô, mã hóa định dạng Zipkin v2 JSON/Protobuf và đẩy bất đồng bộ; Zipkin server chỉ chịu trách nhiệm nhận tại /api/v2/spans, lưu vào storage và phục vụ truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả luồng một span được tạo trong ứng dụng, mã hóa và gửi tới Zipkin collector theo những bước nào?"
+        knowledge: "Chuỗi xử lý một span từ ứng dụng tới Zipkin collector: ứng dụng tạo và đóng span trong bộ nhớ, sampler quyết định giữ lại, reporter đưa vào hàng đợi bất đồng bộ gom thành batch, serialize sang JSON/Protobuf v2 (nén gzip nếu bật) rồi gửi HTTP POST tới /api/v2/spans hoặc qua broker/OTel Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn triển khai Zipkin server theo mô hình đơn lẻ hay phân tách thành phần dựa trên lưu lượng và yêu cầu sẵn sàng như thế nào?"
+        knowledge: "Tiêu chí chọn mô hình triển khai Zipkin: gói all-in-one (một jar/container gộp collector + query + UI) phù hợp môi trường dev, test hoặc tải nhỏ; khi lưu lượng lớn và cần sẵn sàng cao (HA), tách riêng các instance Collector và Query service độc lập phía sau load balancer nối chung tới cụm Storage bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định phạm vi mạng và quyền truy cập phù hợp cho endpoint tiếp nhận span và API truy vấn của Zipkin như thế nào?"
+        knowledge: "Phân tách ranh giới mạng cho hai mặt giao diện Zipkin: cổng nhận dữ liệu (/api/v2/spans) chỉ mở cho mạng nội bộ ứng dụng/Collector hoặc qua xác thực bảo vệ tránh bơm span rác; cổng Query API và Web UI (/zipkin) giới hạn chỉ cho mạng vận hành/VPN kèm lớp xác thực truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt vai trò của collector, storage component và query service trong kiến trúc Zipkin như thế nào?"
+        knowledge: "Vai trò ba khối xử lý phía máy chủ Zipkin: Collector lắng nghe HTTP/Kafka/gRPC để giải mã và ghi span bất đồng bộ; Storage component trừu tượng hóa thao tác ghi/đánh chỉ mục và truy vấn theo backend; Query service đọc từ Storage qua API (/api/v2/traces, /services) phục vụ UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn storage backend dựa trên khối lượng span, thời gian lưu, khả năng truy vấn và yêu cầu phục hồi ra sao?"
+        knowledge: "Tiêu chí lựa chọn storage backend cho Zipkin: cân nhắc quy mô spans/ngày, nhu cầu tìm kiếm linh hoạt theo tag tùy ý, thời gian lưu trữ (retention), khả năng mở rộng ngang và kinh nghiệm vận hành—như Elasticsearch/OpenSearch mạnh về tìm kiếm/retention TTL, Cassandra tối ưu ghi phân tán cao, MySQL chỉ hợp tải nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá giới hạn của lưu trữ in-memory khi dùng Zipkin trong môi trường phát triển hoặc production như thế nào?"
+        knowledge: "Hạn chế của storage in-memory mặc định trong Zipkin: giữ toàn bộ span trên heap RAM với giới hạn số lượng span tối đa (FIFO đẩy cũ ra ngoài), làm mất sạch lịch sử trace khi container restart, dễ gây OOM dưới tải cao và không chia sẻ dữ liệu giữa nhiều replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế dung lượng và retention cho kho trace dựa trên tốc độ ingest, kích thước span và tỷ lệ sampling ra sao?"
+        knowledge: "Ước lượng dung lượng và retention cho kho trace: tính bằng (RPS tổng × tỷ lệ sampling × số span trung bình mỗi request × kích thước trung bình một span đã đánh chỉ mục × số giây retention), cộng thêm hệ số nhân chỉ mục (index overhead) của Elasticsearch/Cassandra để dự trù đĩa và vòng đời xóa tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra Zipkin đã nhận span và lưu thành công bằng những dấu hiệu ở API, log và metric nào?"
+        knowledge: "Xác minh Zipkin đã nhận và lưu span thành công: kiểm tra phản hồi HTTP 202 Accepted từ POST /api/v2/spans, kiểm tra metric nội bộ Zipkin collector (spans/messages nhận, lưu thành công, bị drop), log lỗi lưu trữ của server và truy vấn trực tiếp qua GET /api/v2/trace/{traceId}."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt lỗi ứng dụng không gửi span với lỗi collector từ chối span hoặc lỗi storage không ghi được như thế nào?"
+        knowledge: "Khoanh vùng lỗi theo ba điểm gãy: ứng dụng không gửi span thể hiện qua không có kết nối tới cổng 9411 và metric reporter ở app bằng 0/lỗi mạng; collector từ chối thể hiện qua mã HTTP 400/413/429 và log giải mã sai định dạng; storage lỗi thể hiện qua collector nhận 202 nhưng tăng metric storage dropped/errors."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định cách kiểm soát kích thước batch và tần suất gửi span để cân bằng độ trễ xuất dữ liệu với hiệu năng ứng dụng ra sao?"
+        knowledge: "Cân chỉnh thông số reporter (batch size, messageMaxBytes, messageTimeout): gom batch đủ lớn giúp giảm số HTTP request và CPU serialize trên ứng dụng, trong khi messageTimeout (thường vài giây) bảo đảm span không bị giữ quá lâu trong RAM lúc ít tải; giới hạn kích thước hàng đợi ngăn phình bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xử lý tình huống Zipkin collector chậm hoặc tạm ngừng nhận dữ liệu để tránh làm nghẽn luồng request nghiệp vụ như thế nào?"
+        knowledge: "Bảo vệ luồng request nghiệp vụ khi Zipkin chậm hoặc ngừng hoạt động: reporter bắt buộc chạy bất đồng bộ với hàng đợi hữu hạn (bounded queue) và cơ chế tự động drop span mới/cũ khi queue đầy kèm timeout mạng ngắn, bảo đảm sự cố của Zipkin không bao giờ gây block hoặc OOM ứng dụng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế nhiều Zipkin server hoặc collector để tăng khả năng tiếp nhận span mà không tạo điểm lỗi đơn ra sao?"
+        knowledge: "Kiến trúc sẵn sàng cao (HA) cho tầng thu nhận Zipkin: triển khai nhiều replica Zipkin collector (hoặc stateless Zipkin server) phía sau load balancer hoặc đặt Kafka/RabbitMQ làm buffer trung gian cho collector tiêu thụ, kết hợp cụm storage có replication để chịu lỗi đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định những metric vận hành nào cần theo dõi cho Zipkin server, collector và storage như thế nào?"
+        knowledge: "Bộ chỉ số vận hành cốt lõi cho Zipkin server: theo dõi tốc độ spans nhận vào và ghi thành công, số span/message bị drop, độ trễ ghi xuống storage, tỷ lệ lỗi HTTP 4xx/5xx tại collector và query API, độ đầy hàng đợi nội bộ cùng mức dùng JVM heap/GC của Zipkin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Truyền ngữ cảnh (Context Propagation): B3, W3C và Async"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt B3 propagation với W3C Trace Context về định dạng header và khả năng tương tác giữa các hệ thống như thế nào?"
+        knowledge: "Khác biệt giữa B3 Propagation và W3C Trace Context: B3 (chuẩn gốc của Zipkin) dùng các header X-B3-* hoặc header đơn b3 (hỗ trợ cả traceId 64-bit và 128-bit); W3C Trace Context là chuẩn công nghiệp hiện đại dùng cặp header chuẩn hóa traceparent và tracestate bắt buộc traceId 128-bit để tương tác đa vendor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả vai trò của traceparent và tracestate trong W3C Trace Context khi một request đi qua nhiều service như thế nào?"
+        knowledge: "Cấu trúc và vai trò hai header W3C Trace Context: traceparent mang định danh cốt lõi bất biến theo định dạng version-trace_id-parent_id-trace_flags (giúp mọi dịch vụ nối đúng cây và biết cờ sampled); tracestate mang các cặp key=value đặc thù từng hệ thống tracing để truyền ngữ cảnh bổ sung không chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt B3 single-header và multi-header propagation và lựa chọn định dạng phù hợp với hệ thống hiện hữu ra sao?"
+        knowledge: "Phân biệt B3 multi-header và single-header: B3 multi-header tách thành X-B3-TraceId, X-B3-SpanId, X-B3-ParentSpanId, X-B3-Sampled, X-B3-Flags (dài nhưng tương thích hệ thống Zipkin/Brave cũ); B3 single-header gộp gọn vào một header b3 theo định dạng {TraceId}-{SpanId}-{SamplingState}-{ParentSpanId}, giảm chi phí header qua proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý một luồng request đi qua service sử dụng B3 và service sử dụng W3C Trace Context để không làm đứt trace như thế nào?"
+        knowledge: "Chiến lược tương tác giữa dịch vụ dùng B3 và dịch vụ dùng W3C: cấu hình thư viện tracing (Brave/Micrometer/OTel) chạy ở chế độ hỗ trợ đọc đa định dạng và tiêm đồng thời (composite propagator như w3c,b3) tại tầng dịch vụ giao tiếp hoặc chuyển đổi chuẩn hóa thống nhất qua API gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định header propagation nào cần được giữ qua API gateway, reverse proxy và load balancer như thế nào?"
+        knowledge: "Danh sách header propagation cần bảo toàn qua tầng mạng trung gian: bảo đảm API gateway, reverse proxy (Nginx, Envoy, ALB) và load balancer cho phép đi qua nguyên vẹn các header traceparent, tracestate, b3, X-B3-TraceId, X-B3-SpanId, X-B3-ParentSpanId, X-B3-Sampled (và baggage nếu dùng) mà không lọc bỏ hoặc ghi đè."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra nguyên nhân trace ID bị thay đổi khi request đi qua một proxy hoặc service trung gian bằng cách nào?"
+        knowledge: "Chẩn đoán nguyên nhân traceId bị đổi giữa đường truyền: kiểm tra xem proxy/gateway hay dịch vụ trung gian có xóa header tracing, không hỗ trợ định dạng header mà dịch vụ trước gửi (ví dụ gửi W3C nhưng dịch vụ sau chỉ đọc B3 nên tự sinh traceId mới), hay dùng HTTP client mới chưa được instrument tiêm header ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn truyền trace context qua message broker khi producer và consumer không xử lý cùng thời điểm như thế nào?"
+        knowledge: "Truyền trace context qua message broker bất đồng bộ (Kafka, RabbitMQ): producer tiêm trace context (W3C/B3) vào message headers/properties trước khi gửi; consumer trích xuất context từ header message để tạo span CONSUMER làm con của producer span (hoặc liên kết qua span link), thay vì dựa vào thread-local."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt parent-child relationship với span link khi một consumer xử lý message liên quan đến nhiều trace nguồn như thế nào?"
+        knowledge: "Phân biệt quan hệ parent-child và span link trong xử lý bất đồng bộ: parent-child phù hợp khi một consumer xử lý đơn lẻ một message thuộc đúng một trace nguồn; span link phù hợp khi một consumer gom batch nhiều message từ nhiều trace nguồn khác nhau để xử lý chung một lần (fan-in) mà không thể có nhiều cha trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế propagation cho tác vụ bất đồng bộ hoặc scheduled job không có request HTTP ban đầu ra sao?"
+        knowledge: "Thiết kế tracing cho scheduled job hoặc tác vụ nền không có HTTP request đầu vào: chủ động khởi tạo một root span mới cho mỗi lần chạy job/tác vụ (hoặc từng item công việc cụ thể), gắn tag định danh tên job/batch ID và truyền context mới này xuống mọi lời gọi DB/HTTP bên trong job đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý trường hợp client bên ngoài gửi trace header giả mạo hoặc không hợp lệ để bảo vệ hệ thống như thế nào?"
+        knowledge: "Phòng vệ trước trace header giả mạo hoặc dị dạng từ bên ngoài: ở biên mạng công cộng (edge/API gateway), kiểm tra tính hợp lệ định dạng header (độ dài hex, tránh toàn số 0), không tin cờ sampled=1 hoặc debug flag X-B3-Flags từ client Internet để tránh bị ép ghi trace làm cạn tài nguyên (sampling DoS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định khi nào nên tiếp tục trace context từ bên ngoài và khi nào nên tạo trace mới tại ranh giới tin cậy như thế nào?"
+        knowledge: "Quy tắc ranh giới tin cậy (trust boundary) cho context propagation: chỉ tiếp tục (extract) traceparent/B3 từ các client nội bộ hoặc đối tác tin cậy đã xác thực; đối với traffic từ người dùng cuối trên Internet, luôn tạo root trace mới tại API gateway (và có thể lưu header client vào một tag riêng nếu cần đối chiếu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra việc truyền baggage hoặc metadata qua nhiều service để tránh làm lộ thông tin nhạy cảm ra sao?"
+        knowledge: "Kiểm soát rủi ro rò rỉ thông qua baggage: baggage (như header baggage trong W3C) tự động lan truyền qua tất cả dịch vụ hạ lưu và dễ bị chuyển thành tag span/log; tuyệt đối không đặt PII, token hay dữ liệu nhạy cảm vào baggage và giới hạn danh sách khóa baggage được phép truyền qua ranh giới dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt trace ID với request ID và correlation ID khi thiết kế khả năng tìm kiếm xuyên log và trace như thế nào?"
+        knowledge: "Phân biệt traceId, requestId và correlationId: traceId là định danh chuẩn phân cấp cho toàn bộ cây distributed tracing (dùng nối span và chèn vào MDC log); requestId/correlationId thường là mã theo dõi do gateway/nghiệp vụ tự sinh cho một bước HTTP hoặc giao dịch kinh doanh—có thể ánh xạ hoặc giữ làm tag bổ trợ nhưng không thay thế cấu trúc cha-con của spanId."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn định dạng propagation để các thư viện Brave, Micrometer Tracing và OpenTelemetry có thể tương tác ra sao?"
+        knowledge: "Cấu hình liên thông propagation giữa Brave, Micrometer Tracing và OpenTelemetry: thống nhất chọn W3C Trace Context làm chuẩn chung (hoặc bật đồng thời w3c + b3 trong management.tracing.propagation.type của Spring Boot / OTEL_PROPAGATORS=tracecontext,b3multi) để cả ứng dụng dùng Brave cũ và ứng dụng dùng OTel mới đều nối mạch cùng một trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Truy vấn trên Zipkin UI và phân tích độ trễ, lỗi liên dịch vụ"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng Zipkin UI để tìm trace theo trace ID, service, operation hoặc thời gian trong một hệ thống có nhiều request như thế nào?"
+        knowledge: "Kỹ thuật tìm kiếm trace hiệu quả trên Zipkin UI: tra cứu trực tiếp bằng traceId khi đã có từ log/response header; hoặc lọc kết hợp theo serviceName, spanName, khoảng thời gian (lookback/start-end), minDuration/maxDuration để cô lập các request chậm trong khung giờ sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kết hợp service name, span name, annotation và tag để thu hẹp kết quả tìm trace khi điều tra sự cố như thế nào?"
+        knowledge: "Thu hẹp phạm vi tìm kiếm trên Zipkin UI bằng tagQuery và annotation: kết hợp serviceName + spanName với biểu thức tagQuery (như error, http.status_code=500, http.method=POST) để lọc chính xác các trace lỗi hoặc khớp điều kiện nghiệp vụ cụ thể giữa hàng nghìn trace bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế tag có giá trị ổn định để truy vấn trace mà không làm tăng cardinality hoặc lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Thiết kế span tags phục vụ truy vấn bền vững: ưu tiên các trường có tập giá trị hữu hạn và hữu ích cho lọc (service, http.method, http.route template, status_code, db.system, region, tenant_tier); tránh gắn chuỗi tự do, payload lớn hoặc dữ liệu cá nhân trực tiếp vào tag đánh chỉ mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cách dùng local endpoint và remote endpoint để nhận diện service nguồn và service đích khi đọc trace như thế nào?"
+        knowledge: "Đọc đúng hướng giao tiếp qua localEndpoint và remoteEndpoint: localEndpoint.serviceName xác định dịch vụ đang ghi nhận span đó; remoteEndpoint xác định dịch vụ/hạ tầng đích mà một CLIENT/PRODUCER span gọi tới, giúp vẽ bản đồ phụ thuộc (dependency graph) ngay cả khi bên đích (như DB) không chạy agent tracing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích một trace có nhiều span lồng nhau để tìm service hoặc dependency làm tăng p99 latency ra sao?"
+        knowledge: "Phân tích trace nhiều tầng sâu tìm nguyên nhân p99 latency: mở chế độ hiển thị cây phân cấp trên waterfall, xác định dịch vụ có tổng duration lớn nhất trên đường găng, tách phần thời gian chờ các span con ra khỏi phần xử lý nội bộ và kiểm tra sự khác biệt giữa trace p50 bình thường với trace p99 chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận diện một span bị thiếu hoặc có parent không tồn tại trong trace và xác định nguyên nhân propagation như thế nào?"
+        knowledge: "Chẩn đoán lỗi propagation khi thấy span mồ côi hoặc mất nhánh: dấu hiệu là UI báo thiếu parent span ID hoặc nhánh hạ lưu tách thành một trace hoàn toàn khác; cần kiểm tra dịch vụ gọi ngay phía trên xem đã inject header chưa, proxy có cắt header không và hai dịch vụ có khớp định dạng B3/W3C không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn điều tra trường hợp trace xuất hiện nhiều root span dù thực tế chỉ có một request xuyên dịch vụ như thế nào?"
+        knowledge: "Điều tra hiện tượng xuất hiện nhiều root span cho cùng một hành trình request: nguyên nhân thường do dịch vụ trung gian khởi tạo span mới mà quên extract context từ request đến (hoặc tạo tracer/span bất đồng bộ không gắn parent), hoặc sử dụng mô hình Zipkin shared span bị vô hiệu hóa/lệch định dạng giữa client và server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt một service xử lý chậm với một service chỉ chờ kết quả từ downstream bằng cách đọc timeline trace ra sao?"
+        knowledge: "Phân biệt dịch vụ chậm nội bộ với dịch vụ bị chậm lây từ downstream: nhìn thanh thời gian trên waterfall—nếu span dịch vụ A kéo dài nhưng 95% thời gian được lấp đầy bởi span con gọi sang dịch vụ B hoặc DB, lỗi nằm ở B/DB; nếu phần lớn thanh của A không có span con nào nằm bên dưới thì chính A đang xử lý chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định dấu hiệu retry hoặc gọi lặp một dependency trong trace để đánh giá tác động lên độ trễ như thế nào?"
+        knowledge: "Nhận diện mẫu retry và khuếch đại độ trễ trong trace: biểu hiện là dưới một span cha xuất hiện liên tiếp nhiều span CLIENT cùng tên đích (các lần đầu có tag error/timeout, lần cuối thành công hoặc tất cả đều lỗi), làm tổng duration của span cha bằng tổng thời gian các lần thử cộng với khoảng backoff ở giữa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn dùng trace để phát hiện N+1 query, fan-out quá lớn hoặc gọi tuần tự những dependency có thể chạy song song như thế nào?"
+        knowledge: "Phát hiện anti-pattern hiệu năng bằng cấu trúc waterfall: N+1 query lộ rõ qua hàng chục/hàng trăm DB span lặp lại nối tiếp dưới một request; gọi tuần tự lãng phí thể hiện qua các span gọi dịch vụ độc lập xếp nối đuôi bậc thang thay vì chồng lấn song song; fan-out quá lớn hiện qua số lượng lớn span con bung ra từ một điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kết hợp trace với log có trace ID để đi từ span lỗi tới stack trace và thông tin chi tiết của ứng dụng như thế nào?"
+        knowledge: "Quy trình đối chiếu chéo từ Trace sang Log (Trace-to-Log correlation): cấu hình logging pattern (MDC) in traceId và spanId vào mọi dòng log ứng dụng; khi phát hiện span có tag error trên Zipkin UI, lấy traceId đó truy vấn ngay trên hệ thống log (ELK/Loki) để đọc đầy đủ stack trace và ngữ cảnh nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kết hợp trace với metric latency, throughput và error rate để xác định thời điểm bắt đầu sự cố ra sao?"
+        knowledge: "Kết hợp Metrics và Traces trong điều tra sự cố: dùng Metrics (RED/USE dashboard) để phát hiện thời điểm bắt đầu tăng đột biến error rate hoặc p99 latency và xác định dịch vụ bị ảnh hưởng; sau đó lọc trên Zipkin đúng khung thời gian và service đó để xem chi tiết nguyên nhân ở từng request mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đối chiếu client span và server span để xác định tầng phát sinh lỗi của một request như thế nào?"
+        knowledge: "Đối chiếu cặp CLIENT span và SERVER span trong một lời gọi RPC: CLIENT span đo góc nhìn từ bên gọi (bao gồm cả thời gian kết nối mạng, TLS, xếp hàng gửi và chờ phản hồi); SERVER span đo thời gian bên nhận thực sự xử lý từ lúc đọc xong request đến khi gửi response, giúp cô lập độ trễ nằm ở mạng hay ở xử lý server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn diễn giải trường hợp client span có lỗi nhưng server span không có lỗi để tìm vấn đề ở mạng hoặc gateway ra sao?"
+        knowledge: "Giải thích tình huống CLIENT span báo lỗi nhưng SERVER span thành công (hoặc không tồn tại): nếu SERVER span không có, kết nối chưa tới được dịch vụ đích (DNS, firewall, LB/gateway từ chối); nếu SERVER span báo OK nhưng CLIENT span báo lỗi/timeout, nguyên nhân là client đặt timeout ngắn hơn thời gian xử lý thực của server hoặc mạng đứt lúc trả response."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân tích trace có khoảng trống thời gian lớn giữa hai span để xác định nơi request đang chờ như thế nào?"
+        knowledge: "Giải mã khoảng trống thời gian (gap) giữa các span trên timeline: khoảng hở giữa client send và server receive chỉ ra độ trễ mạng, TLS handshake hoặc hàng đợi tại ingress/proxy; khoảng hở giữa hai span con trong cùng service chỉ ra thời gian thực thi CPU, chờ lock, GC pause hoặc chờ thread pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra tính nhất quán của đồng hồ giữa các máy khi timestamp của span có vẻ chồng lấn hoặc sai thứ tự ra sao?"
+        knowledge: "Nhận diện lệch đồng hồ hệ thống (clock skew) trên biểu đồ Zipkin: dấu hiệu kinh điển là child/server span hiển thị bắt đầu trước thời điểm parent/client span gửi đi hoặc kết thúc sau khi parent đã đóng (timestamp chồng lấn nghịch lý); Zipkin hỗ trợ thuật toán chỉnh lệch đồng hồ dựa trên cặp cs/sr/ss/cr nhưng vẫn cần đồng bộ NTP/chrony chuẩn trên các node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định những hạn chế của việc dùng duration từ trace khi đồng hồ các node bị lệch như thế nào?"
+        knowledge: "Giới hạn phân tích độ trễ khi đồng hồ các node bị lệch: khi không dùng chung một nguồn đồng hồ chính xác, không thể tính độ trễ mạng bằng hiệu (server.timestamp - client.timestamp); chỉ nên tin vào duration nội bộ đo bằng đồng hồ đơn điệu (monotonic clock) trên từng máy và xem xét lại độ chính xác thứ tự nhân-quả nếu lệch quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tích hợp Java, Spring Boot và Micrometer Tracing với Zipkin"
+    questions:
+      - index: 0
+        question: "Bạn tích hợp tracing vào ứng dụng Java để theo dõi HTTP server, HTTP client và lời gọi database như thế nào?"
+        knowledge: "Tích hợp tracing chuẩn cho ứng dụng Java: sử dụng bộ thư viện Micrometer Tracing (trong Spring Boot 3+) hoặc OpenTelemetry Java Agent/SDK để tự động gắn instrumentation vào tầng HTTP server (Servlet/WebFlux), HTTP client (RestClient/WebClient/RestTemplate/Feign) và tầng truy cập dữ liệu (JDBC/DataSource)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt cách instrument thủ công và tự động trong ứng dụng Java khi dùng thư viện tracing như thế nào?"
+        knowledge: "So sánh instrumentation tự động và thủ công trong Java: tự động (Spring Boot auto-configuration hoặc Java Agent bytecode instrumentation) tự bắt toàn bộ framework phổ biến với ít mã nguồn nhất; thủ công dùng API Observation hoặc Tracer để bao bọc các đoạn nghiệp vụ đặc thù, thuật toán nặng hoặc thư viện nội bộ không được hỗ trợ sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn Brave hoặc OpenTelemetry làm nền instrumentation cho một ứng dụng Java dựa trên hệ sinh thái hiện tại ra sao?"
+        knowledge: "Tiêu chí chọn Brave hay OpenTelemetry làm nền tảng tracing trong Java: chọn Brave khi hệ thống đang gắn chặt với hệ sinh thái Spring Cloud Sleuth cũ, B3 propagation truyền thống và xuất thẳng Zipkin; chọn OpenTelemetry khi muốn chuẩn hóa đa tín hiệu (traces/metrics/logs), dùng W3C/OTLP và kết nối OpenTelemetry Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vai trò của Micrometer Observation và Micrometer Tracing trong việc tạo và truyền span ở Spring Boot như thế nào?"
+        knowledge: "Vai trò của Micrometer Observation và Micrometer Tracing trong Spring Boot 3+: Micrometer Observation cung cấp một API hợp nhất (\"instrument once\") tự động tạo cả metrics và traces; Micrometer Tracing đóng vai trò lớp facade trừu tượng quản lý vòng đời span, scope hiện hành và context propagation bên dưới thông qua bridge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tích hợp Micrometer Tracing với backend Zipkin trong Spring Boot để xuất trace mà không gắn chặt nghiệp vụ vào Zipkin như thế nào?"
+        knowledge: "Kiến trúc tách coupling giữa nghiệp vụ Spring Boot và backend Zipkin: mã nguồn ứng dụng chỉ lập trình dựa trên giao diện chuẩn Micrometer Observation/Tracing; việc chuyển đổi sang định dạng Zipkin và gửi qua HTTP chỉ được cấu hình bằng dependency cầu nối (bridge + zipkin reporter) và file cấu hình ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn bridge Brave hay OpenTelemetry cho Micrometer Tracing dựa trên khả năng tương thích và hệ sinh thái hiện có như thế nào?"
+        knowledge: "Lựa chọn bridge Brave vs OpenTelemetry cho Micrometer Tracing: dùng micrometer-tracing-bridge-brave khi cần gọn nhẹ, tương thích hoàn toàn kiểu shared span của Zipkin và hệ thống Brave cũ; dùng micrometer-tracing-bridge-otel khi cần tương thích OTLP/OpenTelemetry Collector, span links và hệ sinh thái OTel rộng hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn dependency và cấu hình tracing cho ứng dụng Spring Boot theo phiên bản framework và yêu cầu exporter ra sao?"
+        knowledge: "Bộ dependency và cấu hình cốt lõi cho Spring Boot 3+ xuất sang Zipkin: cần spring-boot-starter-actuator, micrometer-tracing-bridge-brave (hoặc otel), và reporter/exporter tương ứng (zipkin-reporter-brave hoặc opentelemetry-exporter-zipkin); cấu hình management.zipkin.tracing.endpoint và management.tracing.sampling.probability trong application.yml."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra trace được tạo tự động cho controller và RestClient hoặc HTTP client sau khi bật instrumentation như thế nào?"
+        knowledge: "Kiểm chứng auto-instrumentation cho HTTP server và client trong Spring Boot: không tự khởi tạo RestClient/RestTemplate bằng toán tử new (sẽ mất bean post-processor gắn interceptor); phải inject RestClient.Builder/RestTemplateBuilder/WebClient.Builder do Spring quản lý, gửi request test và kiểm tra span SERVER cùng span CLIENT nối liền nhau trên Zipkin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn instrument thủ công một đoạn nghiệp vụ Java bằng observation hoặc tracer khi cần thêm span có ý nghĩa như thế nào?"
+        knowledge: "Instrument thủ công nghiệp vụ Java bằng Micrometer: inject ObservationRegistry dùng Observation.createNotStarted(...).observe(...) để vừa tạo span vừa sinh timer metric, hoặc dùng Tracer.nextSpan().name(...).start() kèm try (SpanInScope) và tracer.currentSpan().tag/event để bổ sung ngữ cảnh chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quyết định thao tác nội bộ nào cần span riêng dựa trên giá trị chẩn đoán và độ phức tạp trace như thế nào?"
+        knowledge: "Tiêu chí tạo span thủ công hợp lý trong Java: chỉ tạo thêm span cho các thao tác có thời gian thực thi đáng kể, gọi hệ thống ngoài, bước xử lý nghiệp vụ cốt lõi hay điểm hay nghẽn (như parse file lớn, tính toán phức tạp); tránh bọc mọi hàm getter/vòng lặp nhỏ gây phình số span và làm chậm ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tracing bất đồng bộ, JDBC/Messaging và kiểm thử tích hợp Java"
+    questions:
+      - index: 0
+        question: "Bạn truyền context qua executor, CompletableFuture hoặc thread pool trong Java để child span vẫn thuộc đúng trace như thế nào?"
+        knowledge: "Cơ chế truyền context qua ranh giới thread trong Java: thread-local mặc định không tự sao chép sang worker thread của ExecutorService hoặc CompletableFuture; cần bọc executor bằng ContextExecutorService / ContextSnapshotFactory.wrap() (Micrometer context-propagation) hoặc Context.taskWrapping() (OpenTelemetry) để snapshot và khôi phục scope trên thread mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý context bị mất khi một tác vụ chuyển thread hoặc chạy bất đồng bộ trong ứng dụng Spring như thế nào?"
+        knowledge: "Khắc phục mất context trong xử lý bất đồng bộ Spring (@Async, thread pool): cấu hình TaskDecorator sử dụng Micrometer ContextSnapshotFactory cho ThreadPoolTaskExecutor của Spring, hoặc bật Reactor automatic context propagation (Hooks.enableAutomaticContextPropagation) cho pipeline reactive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra propagation qua Spring MVC, WebFlux hoặc lời gọi gRPC khi các mô hình thực thi khác nhau ra sao?"
+        knowledge: "So sánh propagation trên ba mô hình thực thi Java: Spring MVC dùng thread-per-request nên dựa vào ThreadLocal/MDC tự động; Spring WebFlux/Reactor chuyển đổi thread liên tục nên phải truyền context qua Reactor Context + context-propagation; gRPC dùng interceptor riêng (ClientInterceptor/ServerInterceptor) đọc/ghi metadata thay cho HTTP headers."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cấu hình tracing cho truy vấn JDBC hoặc truy cập database để thể hiện thời gian chờ và lỗi mà không ghi SQL nhạy cảm như thế nào?"
+        knowledge: "Cấu hình tracing tầng database/JDBC an toàn: sử dụng datasource-micrometer hoặc OpenTelemetry JDBC instrumentation để tự tạo span cho kết nối và thực thi câu lệnh SQL (ghi nhận db.system, db.operation, bảng truy vấn và lỗi), đồng thời tắt hoặc tham số hóa SQL để không ghi giá trị literal nhạy cảm (mật khẩu, số thẻ, PII) vào tag db.statement."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế span cho thao tác gửi và nhận message trong ứng dụng Spring để nối trace giữa producer và consumer ra sao?"
+        knowledge: "Thiết kế tracing cho Spring Kafka / RabbitMQ / AMQP: bật observation trên KafkaTemplate / ConcurrentKafkaListenerContainerFactory (hoặc RabbitTemplate) để tự động tiêm trace header vào ProducerRecord/Message ở đầu gửi tạo span PRODUCER và trích xuất header ở đầu nhận tạo span CONSUMER nối tiếp đúng traceId."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn các tag cho span Java như service, route, status và database operation mà tránh gắn dữ liệu cá nhân như thế nào?"
+        knowledge: "Lựa chọn tag có giá trị chẩn đoán cao mà an toàn cho span Java: gắn http.route (mẫu đường dẫn thay vì URL chứa ID), http.status_code, service.version, db.operation, outcome/exception; tuân thủ quy tắc low-cardinality và lọc bỏ mọi dữ liệu định danh cá nhân (email, SĐT, token) khỏi tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định nguyên nhân trace không xuất hiện trên Zipkin dù ứng dụng Spring Boot vẫn chạy bình thường bằng những bước nào?"
+        knowledge: "Quy trình chẩn đoán khi Spring Boot chạy bình thường nhưng Zipkin không có trace: kiểm tra tỷ lệ sampling (probability có bị đặt 0 hoặc quá thấp không), kiểm tra log ứng dụng xem có span ID xuất hiện trong MDC không, kiểm tra kết nối tới management.zipkin.tracing.endpoint, và kiểm tra đường truyền qua Zipkin UI/API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra việc cấu hình endpoint Zipkin, batch reporter và kết nối mạng khi span không được xuất ra như thế nào?"
+        knowledge: "Kiểm tra cấu hình reporter và endpoint Zipkin trong ứng dụng: xác minh đúng URL đầy đủ (http://<host>:9411/api/v2/spans), kiểm tra trạng thái bean AsyncZipkinSpanHandler / ZipkinSpanExporter và các metric gửi/drop của reporter (như zipkin_reporter.spans_dropped), đồng thời kiểm tra timeout và tường lửa giữa pod ứng dụng và cổng 9411."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt lỗi tạo span, lỗi truyền context và lỗi export span khi chẩn đoán tích hợp Java như thế nào?"
+        knowledge: "Phân tách ba điểm lỗi trong pipeline tracing Java: lỗi tạo span (thiếu dependency bridge/observation hoặc tỷ lệ sample bằng 0 dẫn tới log không có traceId); lỗi truyền context (traceId có ở dịch vụ A nhưng bị sinh mới ở dịch vụ B do thiếu Builder hoặc mất qua thread/header); lỗi export (spanId thay đổi bình thường trong app nhưng reporter báo lỗi HTTP/connection)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá tác động của instrumentation tự động đến CPU, bộ nhớ, số lượng span và latency của ứng dụng Java ra sao?"
+        knowledge: "Đánh giá chi phí hiệu năng của instrumentation Java: tự động gắn interceptor cho mọi controller/HTTP/JDBC/method nhỏ làm tăng cấp phát đối tượng (GC pressure), thêm vài trăm microsecond tới vài millisecond overhead tùy độ sâu span; cần đo benchmark tải thực tế, tắt instrumentation cho endpoint nhiễu (/actuator/health) và điều chỉnh sampling hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế kiểm thử tích hợp chứng minh trace xuyên qua hai ứng dụng Spring Boot và xuất hiện đầy đủ trên Zipkin như thế nào?"
+        knowledge: "Thiết kế integration test đầu-cuối cho hai dịch vụ Spring Boot và Zipkin: dùng Testcontainers khởi chạy Zipkin (hoặc MockWebServer/WireMock đóng vai trò /api/v2/spans) với sampling probability = 1.0, gọi HTTP từ Service A sang Service B qua RestClient đã inject, sau đó chờ bất đồng bộ (Awaitility) truy vấn GET /api/v2/traces để khẳng định có đủ cả 2 service và quan hệ parent-child."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tích hợp OpenTelemetry SDK, Collector và tương thích dữ liệu Zipkin"
+    questions:
+      - index: 0
+        question: "Bạn tích hợp OpenTelemetry SDK hoặc agent với Zipkin exporter theo kiến trúc nào để gửi span tới Zipkin như thế nào?"
+        knowledge: "Các kiến trúc tích hợp OpenTelemetry với Zipkin: ứng dụng dùng OpenTelemetry SDK hoặc Java Agent có thể xuất trực tiếp tới Zipkin bằng ZipkinSpanExporter (định dạng Zipkin v2 tới /api/v2/spans), hoặc xuất chuẩn OTLP tới OpenTelemetry Collector rồi Collector dùng zipkin exporter chuyển tiếp sang Zipkin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt Zipkin exporter trực tiếp với việc gửi OTLP tới OpenTelemetry Collector rồi chuyển tiếp sang Zipkin như thế nào?"
+        knowledge: "So sánh xuất trực tiếp Zipkin exporter với đi qua OpenTelemetry Collector: xuất thẳng từ SDK đơn giản cho hệ thống nhỏ nhưng gắn chặt endpoint/format vào app và không có tail sampling hay làm sạch tập trung; gửi OTLP qua OpenTelemetry Collector giúp ứng dụng chỉ nói một chuẩn OTLP, tách coupling backend, tập trung hóa batching/redaction/tail_sampling và chịu lỗi tốt hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn nơi thực hiện batching, retry và export timeout khi ứng dụng gửi trace qua Collector hay gửi trực tiếp như thế nào?"
+        knowledge: "Phân bổ trách nhiệm batching, retry và timeout theo mô hình tích hợp: khi gửi trực tiếp từ app, BatchSpanProcessor và ZipkinExporter phải tự cấu hình queue nhỏ an toàn và timeout ngắn để không ảnh hưởng RAM/thread ứng dụng; khi qua Collector, SDK dùng OTLP nhẹ đẩy nhanh tới Collector cục bộ, còn batch lớn, persistent queue và retry dài đặt ở Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra khả năng tương thích giữa semantic conventions của OpenTelemetry và cách Zipkin biểu diễn span, tag hoặc endpoint ra sao?"
+        knowledge: "Tương thích ánh xạ mô hình dữ liệu OpenTelemetry sang Zipkin: OpenTelemetry dùng semantic conventions (service.name, span.kind, status, events, attributes) và mô hình hai span riêng cho CLIENT và SERVER; khi chuyển sang định dạng Zipkin, service.name ánh xạ thành localEndpoint.serviceName, events thành annotations, attributes thành tags, còn shared span cần lưu ý sự khác biệt ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý trường hợp một trace được tạo bởi nhiều SDK khác nhau nhưng tên span và attribute không thống nhất như thế nào?"
+        knowledge: "Xử lý bất nhất tên span và attributes khi trộn nhiều SDK (Brave + OpenTelemetry): các phiên bản SDK khác nhau có thể đặt tên span hoặc khóa HTTP khác nhau (http.method vs http.request.method); cần chuẩn hóa quy ước propagation chung (W3C/B3) và dùng processor biến đổi (transform processor trên OTel Collector) để thống nhất tên khóa phục vụ truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cách chuyển đổi hoặc chuẩn hóa span trước khi lưu Zipkin mà không làm mất ngữ nghĩa nguồn như thế nào?"
+        knowledge: "Nguyên tắc chuẩn hóa span trước khi lưu vào Zipkin: giữ nguyên định danh traceId/spanId/parentId và timestamp gốc; dùng OTTL transform ở Collector để ánh xạ các khóa cũ sang chuẩn thống nhất (hoặc giữ bản sao tương thích), làm gọn tag quá dài và gắn nhãn môi trường nhất quán mà không làm sai lệch span kind hay trạng thái lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định phiên bản giao thức hoặc định dạng span mà ứng dụng và Zipkin server cùng hỗ trợ bằng cách nào?"
+        knowledge: "Kiểm chứng tương thích phiên bản giao thức giữa exporter và Zipkin server: Zipkin server hiện đại nhận chuẩn v2 JSON/Protobuf qua POST /api/v2/spans (v1 đã lỗi thời); cần kiểm tra cấu hình encoder (JSON_V2 vs PROTO3) của reporter/exporter khớp với endpoint /api/v2/spans và độ dài traceId (64-bit vs 128-bit) được các bên hỗ trợ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra một exporter gửi dữ liệu không tương thích hoặc payload lỗi định dạng tới Zipkin collector như thế nào?"
+        knowledge: "Phát hiện lỗi payload không tương thích tại Zipkin collector: khi exporter gửi sai endpoint (v1 vs v2), sai Content-Type hoặc JSON/Protobuf lỗi định dạng, Zipkin collector trả mã HTTP 400 Bad Request hoặc 415 Unsupported Media Type kèm log lỗi giải mã và tăng bộ đếm spans dropped của collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt lỗi HTTP từ Zipkin collector với lỗi serialize hoặc buffer tại OpenTelemetry SDK như thế nào?"
+        knowledge: "Phân biệt lỗi phía Zipkin collector với lỗi nội bộ OpenTelemetry SDK: lỗi HTTP 4xx/5xx hay timeout trả về khi gửi thể hiện trong log lỗi của OTel exporter sau bước gọi mạng; lỗi serialize hoặc tràn hàng đợi tại SDK (như BatchSpanProcessor dropped spans do queue đầy trước khi gửi) thể hiện qua metric/log nội bộ của SDK ngay cả khi mạng không có request đi ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chiến lược Sampling và kiểm soát tải dữ liệu Trace"
+    questions:
+      - index: 0
+        question: "Bạn quyết định lấy mẫu ở SDK, agent hay Collector dựa trên yêu cầu chi phí và khả năng giữ trace lỗi như thế nào?"
+        knowledge: "Tiêu chí chọn tầng thực hiện sampling (SDK vs Agent vs Collector): sampling ở SDK giúp tiết kiệm CPU tạo span và băng thông ngay từ gốc (phù hợp hệ thống siêu lớn chỉ cần tỷ lệ mẫu cố định); sampling ở Collector gateway cho phép đổi chính sách tập trung không cần deploy lại app và thực hiện được tail sampling thông minh dựa trên lỗi/độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh head-based sampling và tail-based sampling về thời điểm quyết định, tài nguyên cần thiết và khả năng giữ trace lỗi như thế nào?"
+        knowledge: "So sánh head-based sampling và tail-based sampling: head sampling quyết định ngay tại điểm bắt đầu request dựa trên xác suất hoặc quy tắc đầu vào (rất nhẹ, không giữ trạng thái nhưng không biết trước request sẽ lỗi hay chậm); tail sampling đợi đủ toàn bộ span của trace tại Collector rồi mới quyết định (bắt trọn lỗi/chậm nhưng tốn RAM, độ trễ chờ và đòi hỏi trace-ID routing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định xác suất sampling cho một dịch vụ dựa trên lưu lượng, ngân sách lưu trữ và mục tiêu quan sát như thế nào?"
+        knowledge: "Tính toán tỷ lệ head sampling hợp lý: dựa trên tổng lưu lượng request/giây, số span trung bình mỗi request, ngân sách lưu trữ/throughput của Zipkin storage và ngưỡng mẫu tối thiểu mỗi phút cần có để quan sát hành vi của cả endpoint chính lẫn endpoint ít traffic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá nguy cơ sampling bỏ sót một lỗi hiếm gặp và cách ưu tiên giữ lại trace có lỗi hoặc độ trễ cao ra sao?"
+        knowledge: "Giảm thiểu rủi ro bỏ sót lỗi hiếm gặp khi sampling: head sampling ngẫu nhiên (ví dụ 1%) có thể bỏ lỡ 99% lỗi hiếm; khắc phục bằng cách chuyển sang tail_sampling trên OpenTelemetry Collector đứng trước Zipkin để giữ 100% trace có lỗi hoặc độ trễ vượt ngưỡng p99, kết hợp giữ tỷ lệ thấp cho traffic thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định ảnh hưởng của sampling không nhất quán giữa các service đến khả năng giữ đủ trace xuyên hệ thống như thế nào?"
+        knowledge: "Hệ quả của cấu hình sampling không đồng nhất giữa các service: nếu dịch vụ nguồn lấy mẫu 10% nhưng một dịch vụ trung gian tự quyết định lại (không dùng ParentBased sampler) với tỷ lệ 5%, hoặc chỉ một số dịch vụ bật cờ debug, các trace thu được trên Zipkin sẽ bị thiếu mảnh hoặc mất phần đuôi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế chính sách sampling khác nhau cho endpoint quan trọng, request bình thường và môi trường thử nghiệm ra sao?"
+        knowledge: "Thiết kế chính sách sampling phân tầng theo ngữ cảnh: đặt xác suất 100% ở môi trường dev/staging để gỡ lỗi đầy đủ; ở production áp dụng quy tắc lọc/tỷ lệ cao cho endpoint giao dịch quan trọng (thanh toán, đăng nhập), tỷ lệ thấp (1–5%) cho endpoint đọc thông thường và 0% (hoặc drop) cho health check."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cân bằng tỷ lệ sampling với dung lượng storage, thời gian truy vấn và overhead instrumentation như thế nào?"
+        knowledge: "Cân bằng chi phí và hiệu quả của tỷ lệ sampling: tỷ lệ mẫu quá cao làm phình dung lượng đĩa, chậm tốc độ truy vấn chỉ mục trên Zipkin storage và tăng overhead mạng/CPU; tỷ lệ quá thấp khiến khó tìm đủ mẫu điều tra sự cố cục bộ; cần kết hợp metric tổng hợp đầy đủ (không sample) để theo dõi xu hướng chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng trace sampling có kiểm soát để giảm chi phí nhưng vẫn giữ được tính đại diện của các nhóm request như thế nào?"
+        knowledge: "Duy trì tính đại diện thống kê khi giảm chi phí bằng sampling: dùng deterministic hash sampling theo traceId (cùng kết hợp rule giữ theo nhóm endpoint/tenant hoặc rate-limiting per service) để các dịch vụ ít traffic không bị biến mất hoàn toàn trong khi vẫn giảm được lưu lượng của dịch vụ quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra liệu số trace xuất hiện trên Zipkin có phản ánh đúng tỷ lệ sampling cấu hình trong ứng dụng hay không như thế nào?"
+        knowledge: "Kiểm chứng tỷ lệ sampling thực tế trên Zipkin: phát một lượng request chuẩn xác định (ví dụ 1.000 request mới không có parent header) và so sánh số lượng root trace xuất hiện trên Zipkin với tỷ lệ cấu hình (như 10% xấp xỉ 100 trace), đồng thời kiểm tra bộ đếm dropped/sampled trong metric reporter/Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý trường hợp trace bị thiếu span do một service lấy mẫu hoặc export theo chính sách khác các service còn lại như thế nào?"
+        knowledge: "Khắc phục trace khuyết span do lệch chính sách lấy mẫu: cấu hình tất cả các service hạ lưu sử dụng ParentBased sampler (tôn trọng bit sampled trong W3C traceparent hoặc X-B3-Sampled từ upstream), đồng thời kiểm tra cấu hình tail sampling và timeout exporter trên từng service để không có dịch vụ nào tự ý drop span của trace đã được chọn giữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn giới hạn số span, kích thước attribute và thời gian export để ngăn trace bất thường gây quá tải như thế nào?"
+        knowledge: "Đặt ngưỡng bảo vệ chống trace dị thường (oversized/runaway traces): giới hạn max attributes per span, max events per span và max attribute value length tại SDK hoặc Collector processor, đặt giới hạn kích thước batch gửi tới /api/v2/spans và timeout export để một vòng lặp N+1 tạo hàng chục nghìn span không làm OOM ứng dụng hay Zipkin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá tác động của exporter queue đầy hoặc collector unavailable đến việc mất trace và hoạt động ứng dụng ra sao?"
+        knowledge: "Ảnh hưởng của hàng đợi exporter đầy hoặc Zipkin collector mất kết nối: nếu cấu hình bất đồng bộ non-blocking đúng chuẩn, các span mới sẽ bị drop (tăng metric dropped spans) gây mất một phần lịch sử trace nhưng ứng dụng nghiệp vụ vẫn phục vụ request bình thường; ngược lại nếu dùng queue chặn hoặc timeout dài sẽ gây nghẽn thread pool của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Bảo vệ dữ liệu nhạy cảm, phân quyền và Retention trên Zipkin"
+    questions:
+      - index: 0
+        question: "Bạn xác định những thông tin nào trong trace có thể chứa token, email, user ID hoặc dữ liệu nghiệp vụ nhạy cảm như thế nào?"
+        knowledge: "Nhận diện điểm rò rỉ dữ liệu nhạy cảm trong trace: các trường thường chứa token, mật khẩu, email hoặc dữ liệu kinh doanh nhạy cảm bao gồm tag http.url (query string chứa token/PII), tag db.statement (SQL chưa tham số hóa), header request/response, thông điệp ngoại lệ trong error tag, annotation và baggage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế chính sách lọc hoặc redaction span tag, annotation và baggage trước khi dữ liệu được lưu ở Zipkin ra sao?"
+        knowledge: "Chính sách lọc và làm sạch (redaction) trước khi lưu vào Zipkin: xác định danh sách allowlist các tag và annotation được phép lưu, xóa hoặc che (mask/hash) các khóa nhạy cảm, lọc bỏ chuỗi mẫu token/JWT/email trong error message và kiểm soát chặt danh sách baggage keys được phép chuyển thành tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tránh ghi URL đầy đủ, query parameter hoặc SQL literal có dữ liệu nhạy cảm vào span như thế nào?"
+        knowledge: "Ngăn ghi URL đầy đủ và SQL literal nhạy cảm ngay từ gốc: cấu hình instrumentation ghi http.route (pattern như /users/{id}) thay cho URL chứa query params nhạy cảm (hoặc lọc bỏ danh sách query key như token/code/password), và bật chế độ chuẩn hóa SQL (PreparedStatement placeholders ?) ở tầng JDBC tracing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh redaction tại instrumentation với redaction tại Collector theo ranh giới tin cậy và nguy cơ dữ liệu thô bị lưu tạm như thế nào?"
+        knowledge: "So sánh vị trí redaction theo mô hình bảo mật: thực hiện tại SDK/ứng dụng là an toàn nhất vì dữ liệu nhạy cảm không bao giờ rời tiến trình hay đi qua mạng/bộ đệm tạm; thực hiện tại OpenTelemetry Collector trung gian giúp quản lý quy tắc tập trung cho nhiều ngôn ngữ nhưng dữ liệu thô đã đi qua mạng nội bộ (và có nguy cơ lọt xuống queue nếu đặt sau)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát quyền truy cập Zipkin UI và query API khi trace chứa metadata nội bộ hoặc thông tin người dùng ra sao?"
+        knowledge: "Kiểm soát truy cập vào Zipkin UI và Query API: vì Zipkin server mặc định không tích hợp sẵn hệ thống phân quyền người dùng phức tạp, cần đặt Zipkin sau reverse proxy/API gateway (Nginx, OAuth2 Proxy, Envoy) bắt buộc xác thực SSO/OIDC và phân quyền RBAC chỉ cho nhóm kỹ sư được phép xem trace nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn retention và chính sách xóa trace dựa trên giá trị điều tra, yêu cầu tuân thủ và chi phí lưu trữ như thế nào?"
+        knowledge: "Thiết kế chính sách retention và xóa dữ liệu trace: cân nhắc giữa cửa sổ điều tra sự cố thực tế (thường 3–14 ngày cho trace chi tiết), chi phí lưu trữ chỉ mục và quy định tuân thủ dữ liệu (GDPR/PCI-DSS); cấu hình ILM/TTL tự động xóa chỉ mục cũ trên Elasticsearch/Cassandra để không lưu dữ liệu quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn bảo vệ endpoint nhận span để tránh nguồn không đáng tin gửi trace giả hoặc làm tăng tải collector như thế nào?"
+        knowledge: "Bảo vệ cổng thu nhận span (/api/v2/spans) của Zipkin: giới hạn truy cập mạng chỉ từ mạng nội bộ ứng dụng hoặc cụm OpenTelemetry Collector (NetworkPolicy/firewall), bật TLS và xác thực (mTLS hoặc token tại proxy/Collector phía trước) cùng giới hạn kích thước body và rate limit để ngăn bên ngoài bơm trace giả hoặc làm tràn đĩa storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Giám sát, xử lý sự cố đường truyền Trace và nghiệm thu Zipkin"
+    questions:
+      - index: 0
+        question: "Bạn xác định các metric và log cần giám sát để phát hiện Zipkin ingest chậm, storage lỗi hoặc query API suy giảm như thế nào?"
+        knowledge: "Bộ chỉ số và log cần giám sát cho hạ tầng Zipkin: theo dõi các metric collector của Zipkin (spans/messages nhận, lưu thành công, bị drop), độ trễ và tỷ lệ lỗi ghi xuống storage backend (Elasticsearch/Cassandra/MySQL), dung lượng đĩa còn trống của storage, và tỷ lệ lỗi 5xx/latency của Query API (/api/v2/traces)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn điều tra tình huống Zipkin UI mở được nhưng không tìm thấy trace theo service hoặc khoảng thời gian dự kiến như thế nào?"
+        knowledge: "Điều tra tình huống Zipkin UI mở được nhưng không tìm thấy trace: kiểm tra bộ lọc thời gian (lookback/múi giờ UTC vs local của node), kiểm tra chính xác serviceName (chữ hoa/thường), thử tìm trực tiếp theo traceId lấy từ log ứng dụng, và kiểm tra kết quả GET /api/v2/services xem dịch vụ đó đã từng gửi span thành công chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt trace không được gửi, trace bị sampling, trace hết retention và trace không truy vấn được bằng những bằng chứng nào?"
+        knowledge: "Bằng chứng phân biệt bốn nguyên nhân thiếu trace trên Zipkin: chưa từng gửi (app log không có traceId hoặc reporter metric lỗi/drop = tăng); bị sampling (tạo traceId với cờ sampled=0 nên app chạy bình thường nhưng không export); hết retention (trace quá cũ vượt TTL của storage); lỗi truy vấn/storage (collector log báo lỗi ghi hoặc index bị đầy/read-only)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý tình huống Zipkin collector trả lỗi hoặc storage backend hết dung lượng mà không ảnh hưởng request nghiệp vụ ra sao?"
+        knowledge: "Ứng phó khi Zipkin collector lỗi hoặc storage hết dung lượng mà không ảnh hưởng nghiệp vụ: bảo đảm reporter ở ứng dụng và OTel Collector dùng chế độ drop khi queue đầy/quá hạn (non-blocking), tạm thời hạ tỷ lệ sampling để giảm áp lực ingest, giải phóng hoặc mở rộng dung lượng storage, và tách riêng cảnh báo pipeline quan sát khỏi luồng xử lý chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích sự tăng đột biến số span sau một lần nâng cấp instrumentation và xác định nguồn phát sinh như thế nào?"
+        knowledge: "Truy tìm nguyên nhân tăng vọt số lượng span sau nâng cấp instrumentation: so sánh danh sách spanName và localEndpoint.serviceName theo sản lượng trước và sau thời điểm nâng cấp trên Zipkin/metrics, kiểm tra xem phiên bản mới có tự bật thêm instrumentation cho SQL/cache/health-check/internal methods hay thay đổi tỷ lệ sampling mặc định thành 1.0 hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế dashboard hoặc quy trình cảnh báo cho tỷ lệ lỗi export, số span nhận được và độ trễ truy vấn của Zipkin như thế nào?"
+        knowledge: "Thiết kế dashboard và cảnh báo vận hành Zipkin: hiển thị tốc độ span ingest vs span dropped tại ứng dụng/OTel Collector/Zipkin collector, độ trễ ghi storage, dung lượng lưu trữ còn lại và độ trễ Query API; thiết lập cảnh báo khi tỷ lệ drop > 0 kéo dài, storage gần đầy (>80%) hoặc mất hoàn toàn dữ liệu từ một service đang có traffic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng runbook điều tra một request chậm xuyên nhiều service bằng Zipkin, log và metric theo trình tự nào?"
+        knowledge: "Trình tự chuẩn trong runbook điều tra request chậm xuyên dịch vụ: dùng metrics xác định khung thời gian và endpoint tăng p99 -> lọc trace trên Zipkin theo service, operation và minDuration -> đọc waterfall xác định critical path và phân biệt self-time vs chờ downstream/gap/retry -> lấy traceId tra cứu chi tiết log lỗi và tài nguyên hạ tầng của dịch vụ nút thắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác lập tiêu chí nghiệm thu end-to-end để chứng minh trace context được truyền đúng, span được lưu và sự cố có thể được điều tra trên Zipkin như thế nào?"
+        knowledge: "Bộ tiêu chí nghiệm thu end-to-end cho hệ thống tracing với Zipkin: chứng minh trace xuyên suốt qua các dịch vụ HTTP/async/DB giữ đúng một traceId và cây parent-child đầy đủ (không gãy span, không lệch giờ nghiêm trọng), tỷ lệ sampling và p99 overhead trong ngưỡng cho phép, dữ liệu nhạy cảm được che sạch và không gây block ứng dụng khi Zipkin ngắt kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []

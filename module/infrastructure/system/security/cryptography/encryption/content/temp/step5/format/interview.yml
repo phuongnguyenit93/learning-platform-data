@@ -1,0 +1,382 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Cơ sở mã hóa đối xứng, bất đối xứng, Hybrid Encryption và lựa chọn thuật toán"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt mục tiêu bảo mật của mã hóa với hashing, signing và message authentication code như thế nào?"
+        knowledge: "Phân tách 4 nhóm nguyên thủy mật mã theo tính chất bảo mật: Encryption bảo vệ bí mật (confidentiality, có thể giải ngược bằng khóa), Hashing tạo bản tóm tắt một chiều (preimage/collision resistance), Digital Signature dùng khóa bất đối xứng bảo đảm tính toàn vẹn, xác thực nguồn gốc và chống chối bỏ (non-repudiation), còn MAC dùng khóa bí mật chung bảo đảm tính toàn vẹn và xác thực đối xứng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn giải thích sự khác nhau giữa confidentiality, integrity và authenticity trong một thiết kế mã hóa ra sao?"
+        knowledge: "Phân biệt ba thuộc tính cốt lõi: Confidentiality (ngăn bên không có khóa đọc nội dung), Integrity (phát hiện mọi thay đổi trái phép trên ciphertext hoặc dữ liệu đi kèm) và Authenticity (chứng minh dữ liệu thực sự do thực thể nắm giữ khóa hợp lệ tạo ra); hiểu vì sao mã hóa thuần túy không tự động mang lại integrity và authenticity nếu thiếu cơ chế xác thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Trong mã hóa đối xứng, khóa bí mật được dùng ở bước mã hóa và giải mã như thế nào?"
+        knowledge: "Cơ chế Symmetric Encryption: cả bên mã hóa và giải mã sử dụng chung một secret key (hoặc hai khóa dẫn xuất từ cùng bí mật), dẫn đến bài toán phân phối và quản lý khóa an toàn giữa các bên tham gia trước khi trao đổi hoặc lưu trữ dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn đánh giá ưu điểm và giới hạn của mã hóa đối xứng khi xử lý lượng dữ liệu lớn ra sao?"
+        knowledge: "Đánh đổi của mã hóa đối xứng (như AES, ChaCha20): ưu điểm là thông lượng rất cao, hỗ trợ tăng tốc phần cứng (AES-NI/ARMv8 Crypto) và kích thước ciphertext gần tương đương plaintext; giới hạn nằm ở bài toán chia sẻ khóa ban đầu, mở rộng số lượng khóa theo cặp giao tiếp và yêu cầu quản lý chặt chẽ nonce/IV."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Trong mã hóa bất đối xứng, vai trò của public key và private key khác nhau như thế nào?"
+        knowledge: "Nguyên lý Asymmetric Cryptography: Public Key được phân phối công khai để mã hóa dữ liệu gửi tới chủ sở hữu (hoặc xác minh chữ ký), trong khi Private Key phải được giữ bí mật tuyệt đối để giải mã ciphertext tương ứng (hoặc tạo chữ ký), giúp loại bỏ nhu cầu chia sẻ bí mật chung từ trước."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Vì sao mã hóa bất đối xứng thường không được dùng trực tiếp để mã hóa toàn bộ tệp dữ liệu lớn?"
+        knowledge: "Giới hạn toán học và hiệu năng của Asymmetric Encryption: các phép toán số học trên trường hữu hạn/đường cong elliptic chậm hơn hàng bậc độ lớn so với block/stream cipher, đồng thời mỗi khối đầu vào bị giới hạn chặt theo kích thước khóa (như RSA modulus trừ padding) và sinh chi phí mở rộng dữ liệu lớn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt encryption key với signing key và giải thích vì sao không nên tái sử dụng cùng một khóa cho cả hai mục đích như thế nào?"
+        knowledge: "Nguyên tắc Key Separation (một khóa một mục đích): tái sử dụng cùng cặp khóa cho cả giải mã và ký số có thể mở ra tấn công chéo giao thức (như lừa đối tượng ký một thông điệp thực chất là bản giải mã hoặc lợi dụng khác biệt padding/oracle) và làm phức tạp chính sách xoay vòng/backup khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thiết kế hybrid encryption kết hợp mã hóa bất đối xứng và đối xứng cho việc chia sẻ tệp ra sao?"
+        knowledge: "Kiến trúc Hybrid Encryption: sinh một khóa đối xứng ngẫu nhiên dùng một lần (DEK/session key) để mã hóa tệp dữ liệu lớn bằng AEAD, sau đó dùng public key của người nhận bọc (wrap/encapsulate) khóa đối xứng đó và đóng gói cùng metadata, nonce và authentication tag."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Trong mô hình KEM-DEM, encapsulation và data encryption đảm nhiệm những vai trò nào?"
+        knowledge: "Phân tách hai tầng trong chuẩn KEM-DEM: KEM (Key Encapsulation Mechanism) dùng khóa công khai tạo ra một shared secret ngẫu nhiên cùng bản đóng gói ciphertext nhỏ để chuyển khóa an toàn; DEM (Data Encryption Mechanism) dùng khóa đối xứng dẫn xuất từ shared secret đó (thường qua KDF) để mã hóa và xác thực toàn bộ dữ liệu thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn chọn RSA-OAEP hoặc một cơ chế dựa trên elliptic curve cho bài toán bảo vệ khóa như thế nào?"
+        knowledge: "Tiêu chí lựa chọn thuật toán bất đối xứng bọc khóa: RSA-OAEP (tránh RSA PKCS#1 v1.5 vì dễ dính Bleichenbacher padding oracle; khóa >= 2048–3072 bit nên kích thước lớn, giải mã chậm) so với cơ chế Elliptic Curve (ECIES/X25519+HKDF+AEAD có khóa nhỏ, tốc độ cao, bảo mật tương đương ở 256 bit, phù hợp hệ thống hiện đại)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn giải thích vì sao elliptic-curve Diffie-Hellman thường là cơ chế thỏa thuận khóa chứ không phải thuật toán mã hóa dữ liệu trực tiếp như thế nào?"
+        knowledge: "Bản chất của ECDH: hai bên kết hợp private key của mình với public key của đối phương để cùng tính ra một điểm bí mật chung, sau đó đưa qua KDF để sinh khóa đối xứng (và có thể dùng ephemeral key để đạt forward secrecy); bản thân ECDH không trực tiếp biến đổi plaintext thành ciphertext."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn phân biệt key agreement và key transport trong một giao thức bảo mật ra sao?"
+        knowledge: "Sự khác biệt về cơ chế hình thành khóa: Key Agreement (như Diffie-Hellman/ECDH) đòi hỏi đóng góp vật liệu khóa từ cả hai phía để cùng dẫn xuất khóa phiên, giúp đạt forward secrecy nếu dùng khóa tạm; Key Transport (như mã hóa khóa phiên bằng RSA-OAEP) do một bên tự sinh khóa và chuyển trực tiếp sang bên kia."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn chọn kích thước khóa và thuật toán dựa trên mức độ nhạy cảm, vòng đời dữ liệu và yêu cầu tương thích như thế nào?"
+        knowledge: "Cân nhắc Security Margin và Crypto Longevity: đối chiếu thời gian dữ liệu cần giữ bí mật với ước lượng năng lực tính toán tương lai (ví dụ mức bảo mật >= 128 bit cho hiện tại hoặc 256 bit cho lưu trữ dài hạn chống lưu trước giải sau), giới hạn phần cứng thiết bị đầu cuối và yêu cầu tương thích chuẩn ngành."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn đánh giá AES-128 và AES-256 theo mức an toàn, hiệu năng và môi trường triển khai ra sao?"
+        knowledge: "So sánh AES-128 (10 vòng) và AES-256 (14 vòng): cả hai đều rất an toàn trước tấn công cổ điển, nhưng AES-256 tăng biên độ an toàn trước tìm kiếm lượng tử (thuật toán Grover giảm độ khó xuống căn bậc hai còn ~128 bit) và thường được yêu cầu bởi chính sách tuân thủ, đánh đổi khoảng 20–40% chi phí CPU nếu không bị nghẽn I/O."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Chế độ mã hóa (ECB, CBC, CTR, GCM), AEAD và Additional Authenticated Data"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao ECB không phù hợp để mã hóa dữ liệu có cấu trúc lặp lại như thế nào?"
+        knowledge: "Lỗ hổng tất định của Electronic Codebook (ECB): mỗi khối plaintext giống nhau luôn cho ra cùng một khối ciphertext với cùng khóa, làm lộ mẫu hình/cấu trúc dữ liệu và cho phép kẻ tấn công tráo đổi, lặp lại hoặc xóa từng khối mà không bị phát hiện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn mô tả cách CBC sử dụng IV và padding, cùng những yêu cầu bảo mật đi kèm ra sao?"
+        knowledge: "Cơ chế Cipher Block Chaining (CBC): XOR mỗi khối plaintext với khối ciphertext trước đó (khối đầu XOR với IV) và đệm phần dư bằng padding (như PKCS#7); bắt buộc IV phải ngẫu nhiên, không đoán trước được từ CSPRNG và phải kết hợp thêm MAC theo mô hình Encrypt-then-MAC để chống sửa đổi và padding oracle."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân tích rủi ro khi tái sử dụng IV hoặc nonce trong các chế độ mã hóa khác nhau như thế nào?"
+        knowledge: "Hậu quả của IV/Nonce Reuse theo từng mode: với CBC làm lộ phần tiền tố plaintext trùng lặp giữa các thông điệp; với CTR/ChaCha20 (stream cipher) khiến XOR hai ciphertext triệt tiêu keystream và lộ trực tiếp XOR hai plaintext; với GCM còn phá hủy luôn khóa xác thực GHASH dẫn đến giả mạo tag tùy ý."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt yêu cầu IV ngẫu nhiên khó đoán của CBC với yêu cầu nonce không lặp lại của CTR và GCM ra sao?"
+        knowledge: "Khác biệt yêu cầu tính ngẫu nhiên vs tính duy nhất: CBC đòi hỏi IV không đoán trước được (unpredictable) để chặn tấn công chosen-plaintext kiểu BEAST nên không được dùng bộ đếm tuần tự dự đoán được; ngược lại CTR và GCM chỉ đòi hỏi cặp (key, nonce) tuyệt đối duy nhất (uniqueness), cho phép dùng counter tất định miễn không bao giờ lặp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn giải thích cách CTR biến block cipher thành luồng keystream và điều gì xảy ra nếu nonce-counter bị lặp như thế nào?"
+        knowledge: "Nguyên lý Counter (CTR) mode: mã hóa các giá trị tăng dần (nonce || counter) bằng block cipher để sinh chuỗi keystream rồi XOR với plaintext (không cần padding); nếu cùng một giá trị nonce-counter lặp lại với cùng khóa, keystream bị trùng lặp làm kẻ tấn công khôi phục được quan hệ XOR giữa các bản rõ (two-time pad)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn mô tả cách GCM kết hợp mã hóa và xác thực dữ liệu trong một thao tác AEAD ra sao?"
+        knowledge: "Cấu trúc Galois/Counter Mode (GCM): dùng chế độ CTR để mã hóa tạo ciphertext bảo đảm confidentiality, đồng thời tính hàm băm đa thức trên trường hữu hạn (GHASH) qua dữ liệu AAD và ciphertext rồi kết hợp với khối counter đầu tiên để tạo Authentication Tag bảo đảm integrity và authenticity."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn giải thích vai trò của authentication tag trong AES-GCM và cách ứng dụng nên xử lý khi xác minh tag thất bại như thế nào?"
+        knowledge: "Ý nghĩa của Authentication Tag trong AEAD: xác nhận toàn vẹn cho cả ciphertext, nonce và AAD; khi giải mã mà tag không khớp (xác minh bằng so sánh hằng thời gian), ứng dụng bắt buộc phải hủy bỏ toàn bộ plaintext tạm thời, từ chối thao tác và trả lỗi tổng quát thay vì dùng dữ liệu đã giải mã một phần."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt dữ liệu được mã hóa với Additional Authenticated Data trong AEAD ra sao?"
+        knowledge: "Hai phần đầu vào của AEAD: Payload/Plaintext được cả mã hóa (giữ bí mật) và bảo vệ toàn vẹn; Additional Authenticated Data (AAD) giữ ở dạng đọc được (không mã hóa) để các lớp định tuyến hoặc hệ thống có thể đọc header/ID nhưng vẫn được ràng buộc toàn vẹn vào authentication tag để chống giả mạo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn chọn AAD nào để ràng buộc ciphertext với metadata như tenant, phiên bản bản ghi hoặc loại nội dung như thế nào?"
+        knowledge: "Thiết kế AAD chống tấn công thay thế ngữ cảnh (Context Substitution / Confused Deputy): đưa các định danh bất biến gắn với ngữ cảnh lưu trữ/truyền tải như tenant_id, record_id, column_name, key_version hoặc protocol_version vào AAD để kẻ tấn công không thể sao chép ciphertext từ bản ghi hay tenant này sang bản ghi hay tenant khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Quản lý Nonce, chống Padding Oracle, xử lý lỗi giải mã và CSPRNG"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao không được sử dụng lại nonce với cùng khóa trong AES-GCM và hậu quả có thể xảy ra như thế nào?"
+        knowledge: "Thảm họa Nonce Reuse trong AES-GCM (Forbidden Attack): dùng lại cùng cặp (key, nonce) không chỉ làm lộ XOR của hai bản rõ qua lớp CTR mà còn tạo phương trình đa thức GHASH giúp kẻ tấn công giải ngược trực tiếp authentication subkey H và tự ký giả mạo tag cho bất kỳ thông điệp nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế cách sinh và lưu nonce để tránh trùng lặp khi nhiều worker cùng mã hóa bằng một khóa như thế nào?"
+        knowledge: "Chiến lược quản lý Nonce ở hệ thống phân tán: tránh rủi ro birthday bound của nonce ngẫu nhiên 96-bit khi mã hóa số lượng cực lớn bằng một khóa; sử dụng cấu trúc phân vùng (worker_id cố định || atomic counter), dùng mỗi DEK riêng cho từng đối tượng (envelope encryption), hoặc chuyển sang XChaCha20-Poly1305 / AES-GCM-SIV (nonce 192-bit hoặc kháng lặp nonce)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn so sánh AES-GCM với ChaCha20-Poly1305 theo yêu cầu phần cứng, hiệu năng và khả năng triển khai như thế nào?"
+        knowledge: "So sánh hai chuẩn AEAD phổ biến: AES-GCM đạt hiệu năng vượt trội trên CPU có tập lệnh AES-NI/CLMUL nhưng triển khai phần mềm thuần dễ dính cache-timing side-channel; ChaCha20-Poly1305 chạy nhanh, hằng thời gian tự nhiên trên thiết bị di động/nhúng không có tăng tốc AES phần cứng và biến thể XChaCha20 hỗ trợ nonce 192-bit dễ sinh ngẫu nhiên hơn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn giải thích lợi ích của AEAD so với việc tự ghép một chế độ mã hóa với MAC theo cách thủ công như thế nào?"
+        knowledge: "Ưu thế của Authenticated Encryption with Associated Data (AEAD): đóng gói chuẩn xác các bước mã hóa và xác thực (như Encrypt-then-MAC), loại bỏ các lỗi ghép nối kinh điển khi tự cài đặt (dùng nhầm MAC-then-Encrypt, quên đưa IV/metadata vào phạm vi MAC, tái sử dụng cùng khóa cho cipher và HMAC, hoặc rò rỉ thông báo lỗi khác biệt)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân tích giới hạn của AES-XTS khi dùng để mã hóa sector trên thiết bị lưu trữ và vì sao nó không thay thế AEAD ra sao?"
+        knowledge: "Đặc thù của AES-XTS: thiết kế chuyên biệt cho mã hóa block/sector cố định kích thước trên ổ đĩa mà không làm phình dung lượng (không có chỗ lưu authentication tag); do thiếu xác thực toàn vẹn, kẻ tấn công có quyền ghi lên đĩa vẫn có thể lật bit hoặc khôi phục snapshot sector cũ — vì vậy XTS không thay thế AEAD ở tầng ứng dụng hay mạng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn chế độ mã hóa khi cần cả confidentiality và integrity thay vì chỉ che nội dung như thế nào?"
+        knowledge: "Nguyên tắc lựa chọn Authenticated Encryption mặc định: luôn ưu tiên các chế độ AEAD chuẩn (AES-GCM, ChaCha20-Poly1305, AES-GCM-SIV) thay cho chế độ chỉ mã hóa (CBC, CTR, OFB); nếu bất khả kháng phải dùng CBC/CTR cũ thì bắt buộc bổ sung HMAC theo thứ tự Encrypt-then-MAC (tính MAC trên IV || ciphertext) với khóa độc lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xử lý padding oracle risk trong hệ thống dùng chế độ CBC và thông báo lỗi giải mã như thế nào?"
+        knowledge: "Cơ chế Padding Oracle và cách triệt tiêu tận gốc: kẻ tấn công thay đổi ciphertext và quan sát phản hồi lỗi padding hay lỗi nghiệp vụ khác nhau (hoặc độ trễ) để giải mã từng byte; biện pháp căn bản là chuyển sang AEAD, hoặc xác minh HMAC bằng constant-time trên (IV || ciphertext) trước khi thực hiện giải mã CBC và luôn trả về một lỗi chung duy nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn giải thích vì sao plaintext không nên được sử dụng trước khi authentication tag của AEAD được xác minh thành công như thế nào?"
+        knowledge: "Nguy cơ xử lý dữ liệu chưa xác thực (Release of Unverified Plaintext): nếu ứng dụng giải mã từng phần (streaming) và parse hoặc hiển thị plaintext trước khi kiểm tra xong authentication tag, kẻ tấn công có thể đưa ciphertext giả mạo vào gây lỗi logic, đọc oracle qua parser hoặc tiêm dữ liệu độc hại trước khi tag bị từ chối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn thiết kế xử lý lỗi giải mã sao cho không tiết lộ thông tin qua thông báo lỗi, thời gian phản hồi hoặc hành vi khác biệt ra sao?"
+        knowledge: "Nguyên tắc Constant-behavior Decryption Error Handling: hợp nhất mọi nguyên nhân thất bại (tag sai, định dạng độ dài lỗi, version khóa không tồn tại, padding hỏng) thành một mã lỗi và thông điệp chung ra bên ngoài, dùng so sánh constant-time và tránh nhánh xử lý sớm làm lộ oracle qua timing."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xác định yêu cầu về random number generator và entropy khi tạo khóa, nonce hoặc IV như thế nào?"
+        knowledge: "Yêu cầu nguồn ngẫu nhiên mật mã học: khóa và IV/nonce ngẫu nhiên phải lấy từ nguồn CSPRNG của hệ điều hành có đủ entropy khởi tạo (như /dev/urandom, getrandom, BCryptGenRandom), bảo đảm tính không đoán trước (unpredictability) và độ dài bit chuẩn (128/256 bit cho key, 96/128/192 bit tùy mode)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn phân biệt cryptographically secure random generator với bộ sinh số giả ngẫu nhiên thông thường trong ứng dụng mật mã ra sao?"
+        knowledge: "Khác biệt giữa CSPRNG và PRNG thường (như LCG, Mersenne Twister): PRNG thường chỉ tối ưu phân bố thống kê và tốc độ, có thể suy ngược toàn bộ trạng thái nội tại hoặc dự đoán đầu ra tiếp theo khi quan sát một số mẫu; CSPRNG có tính kháng dự đoán ngược và xuôi (forward/backward security) để dùng cho khóa, salt, IV và token."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Vòng đời khóa, KMS/HSM, Envelope Encryption và Crypto Agility"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng vòng đời khóa từ sinh, phân phối, lưu trữ, sử dụng, xoay vòng đến hủy bỏ như thế nào?"
+        knowledge: "Quản trị Key Lifecycle toàn diện (NIST SP 800-57): Pre-operational (sinh khóa bằng CSPRNG/HSM, phân phối an toàn), Operational (lưu trữ mã hóa/KMS, kiểm soát quyền dùng, giới hạn crypto period và xoay vòng định kỳ), và Post-operational (lưu trữ phục vụ giải mã dữ liệu cũ có kiểm soát, thu hồi hoặc tiêu hủy an toàn khi hết vòng đời)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn KMS hoặc HSM cho hệ thống có yêu cầu bảo vệ khóa ở mức cao dựa trên tiêu chí nào?"
+        knowledge: "So sánh KMS (dịch vụ quản lý khóa phần mềm/đám mây tiện tích hợp IAM, audit, auto-rotation) và HSM (module phần cứng chống giả mạo đạt chuẩn FIPS 140-2/140-3 bảo đảm khóa gốc không xuất ra ngoài bộ nhớ vật lý); lựa chọn dựa trên yêu cầu tuân thủ, kiểm soát khóa riêng (BYOK/HYOK), độ trễ và chi phí."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt data encryption key và key encryption key trong mô hình envelope encryption như thế nào?"
+        knowledge: "Phân tầng khóa trong Envelope Encryption: DEK (Data Encryption Key) là khóa đối xứng trực tiếp mã hóa dữ liệu cục bộ với tốc độ cao; KEK (Key Encryption Key / Master Key) nằm trong KMS/HSM dùng để mã hóa (wrap) và giải mã (unwrap) các DEK, giúp khóa chủ không bao giờ phải rời vùng bảo vệ và giảm lưu lượng gọi KMS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn mô tả quy trình envelope encryption khi mã hóa một đối tượng dữ liệu và lưu wrapped data key cùng ciphertext ra sao?"
+        knowledge: "Luồng Envelope Encryption: ứng dụng xin KMS sinh (hoặc unwrap) một DEK mới, dùng DEK này mã hóa dữ liệu bằng AEAD (kèm AAD), xóa plaintext DEK khỏi bộ nhớ ngay sau khi dùng, rồi lưu trữ bản DEK đã mã hóa bởi KEK (wrapped DEK) cùng key_id, nonce, tag và ciphertext."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xoay vòng key encryption key mà không phải giải mã và mã hóa lại toàn bộ dữ liệu lớn bằng cách nào?"
+        knowledge: "Cơ chế Key Wrapping Rotation: khi xoay vòng KEK tạo phiên bản KEK mới trong KMS, giữ lại phiên bản cũ để đọc dữ liệu lịch sử hoặc chỉ thực hiện re-wrap (giải mã wrapped DEK bằng KEK cũ và mã hóa lại chính DEK đó bằng KEK mới) — thao tác này chỉ chạm vào vài chục byte khóa bọc thay vì toàn bộ GB/TB ciphertext."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xử lý việc xoay vòng data encryption key để bảo vệ dữ liệu cũ và dữ liệu mới như thế nào?"
+        knowledge: "Quản lý xoay vòng DEK (giới hạn khối lượng dữ liệu/số lần dùng nonce trên một khóa): dữ liệu mới luôn mã hóa bằng DEK mới; dữ liệu cũ giữ key_version để giải mã minh bạch hoặc re-encrypt nền sang DEK mới khi truy cập/chạy batch, đồng thời đặt ngưỡng giới hạn số thông điệp trên mỗi khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn lập kế hoạch re-encryption khi thuật toán hoặc khóa hiện tại không còn đáp ứng yêu cầu bảo mật ra sao?"
+        knowledge: "Quy trình Re-encryption an toàn không gián đoạn: hỗ trợ đọc song song định dạng cũ và ghi mặc định định dạng mới, chạy worker nền theo lô (idempotent, có checkpoint và xác minh integrity trước khi ghi đè) hoặc lazy re-encryption khi người dùng truy cập, sau đó mới thu hồi khóa/thuật toán cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn kiểm soát quyền truy cập khóa theo danh tính workload, vai trò vận hành và nguyên tắc least privilege như thế nào?"
+        knowledge: "Kiểm soát truy cập KMS/Key Policy theo Least Privilege: gắn chính sách khóa vào workload identity (IAM role/mTLS), giới hạn cụ thể thao tác được phép (ví dụ service A chỉ được encrypt/generateDataKey, service B chỉ được decrypt với điều kiện EncryptionContext/AAD khớp) và ghi audit mọi lệnh gọi KMS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn phân tách quyền quản trị khóa với quyền sử dụng khóa để giảm rủi ro nội bộ ra sao?"
+        knowledge: "Nguyên tắc Separation of Duties trong quản lý khóa: tách biệt vai trò Key Administrator (tạo, đặt lịch xoay vòng, phân quyền khóa nhưng không được phép gọi lệnh decrypt dữ liệu) với vai trò Cryptographic User / Workload (chỉ sử dụng khóa để mã hóa/giải mã nhưng không thể sửa policy hay xóa khóa)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn bảo vệ bản sao lưu khóa và quy trình khôi phục khi KMS hoặc HSM gặp sự cố như thế nào?"
+        knowledge: "Quản trị Key Backup & Disaster Recovery: thực hiện sao lưu khóa được bọc mật mã (key wrapping) theo cơ chế đa vùng/đa người giữ mảnh khóa (M-of-N quorum / Shamir secret sharing), kiểm soát vật lý và logic chặt chẽ, tránh single point of failure làm mất vĩnh viễn khả năng giải mã dữ liệu và diễn tập khôi phục định kỳ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn phản ứng ra sao khi nghi ngờ khóa mã hóa đã bị lộ hoặc bị sử dụng trái phép?"
+        knowledge: "Quy trình Incident Response cho Key Compromise: khoanh vùng phạm vi sử dụng khóa qua audit log KMS, ngừng ngay việc phát hành/mã hóa mới bằng khóa nghi lộ, sinh khóa mới và thực hiện re-encryption ưu tiên cho dữ liệu nhạy cảm còn giá trị bảo mật, vô hiệu hóa/thu hồi khóa bị lộ và đánh giá dữ liệu có nguy cơ đã bị giải mã."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn đánh giá tác động của việc thu hồi khóa đối với dữ liệu đã mã hóa, bản sao lưu và dịch vụ đang hoạt động như thế nào?"
+        knowledge: "Đánh giá Crypto-shredding và Availability Impact: vô hiệu hóa hoặc xóa khóa vĩnh viễn khiến mọi dữ liệu phụ thuộc khóa đó (kể cả snapshot/backup cũ) không thể giải mã được nữa; cần phân biệt trạng thái disable/pending deletion (có thể khôi phục) với destroy vĩnh viễn, và kiểm tra phụ thuộc giữa dịch vụ và bản sao lưu trước khi thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn quản lý phiên bản metadata mã hóa để biết ciphertext được tạo bằng thuật toán, nonce và key version nào ra sao?"
+        knowledge: "Thiết kế Ciphertext Envelope/Header có phiên bản: đính kèm trường format_version, algorithm_id/cipher_suite, key_id/key_version, wrapped_dek (nếu envelope), nonce/IV và authentication tag (hoặc gói theo chuẩn như JWE/COSE/CMS) để mọi bản giải mã tự động chọn đúng tham số tương ứng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn thiết kế định dạng lưu ciphertext sao cho có thể hỗ trợ thay đổi thuật toán và crypto agility như thế nào?"
+        knowledge: "Nguyên lý Crypto Agility ở tầng dữ liệu: trừu tượng hóa giao diện mã hóa khỏi chi tiết thuật toán cụ thể, không giả định cố định độ dài nonce/tag hay một thuật toán duy nhất trong schema DB, và gắn version/algorithm identifier vào từng payload để nâng cấp trơn tru mà không phải đổi toàn bộ cấu trúc lưu trữ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Bảo vệ dữ liệu At Rest, In Transit (TLS) và thư viện mật mã"
+    questions:
+      - index: 0
+        question: "Bạn mã hóa dữ liệu at rest ở cấp thiết bị, volume, cơ sở dữ liệu và ứng dụng khác nhau ra sao?"
+        knowledge: "Phân tầng Encryption at Rest theo phạm vi bảo vệ: Disk/Volume encryption (chống trộm ổ đĩa vật lý), Database TDE (chống lộ file dữ liệu/backup ở tầng đĩa), và Application-level/Field-level encryption (mã hóa trước khi ghi vào DB, bảo vệ ngay cả khi quản trị viên DB, SQL injection đọc bảng hoặc bản dump DB bị rò rỉ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn mã hóa toàn đĩa hay mã hóa ở cấp ứng dụng dựa trên ranh giới tin cậy và mô hình đe dọa như thế nào?"
+        knowledge: "Đánh đổi theo Trust Boundary: nếu mối đe dọa chỉ là mất thiết bị vật lý/ổ cứng khi tắt máy thì Full-Disk Encryption là đủ và hiệu quả; nếu cần bảo vệ dữ liệu nhạy cảm (PII, secret, khóa khách hàng) trước DBA, nhà cung cấp lưu trữ hoặc lỗ hổng đọc DB khi hệ thống đang chạy, bắt buộc phải mã hóa ở cấp ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn đánh giá giới hạn của mã hóa toàn đĩa khi hệ điều hành hoặc ứng dụng đã được mở khóa như thế nào?"
+        knowledge: "Điểm mù của Full-Disk Encryption (FDE): một khi hệ điều hành boot và mount volume, hệ thống tệp tự động giải mã trong suốt cho mọi tiến trình/người dùng có quyền đọc file hoặc truy vấn DB; do đó FDE không bảo vệ trước truy cập trái phép qua mạng, lỗi phân quyền ứng dụng, SQL injection hay sao chép logic khi máy đang chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn bảo vệ dữ liệu trong backup, snapshot, object storage và bản sao dữ liệu bằng chính sách mã hóa nào?"
+        knowledge: "Chính sách bảo mật cho Secondary Copies: mã hóa toàn bộ backup/snapshot và object storage (ưu tiên khóa tách biệt theo môi trường hoặc CMEK/KMS), bảo đảm vòng đời khóa đồng bộ với chính sách lưu giữ backup, áp dụng mã hóa cấp trường trước khi đưa dữ liệu sản xuất vào kho phân tích và không đưa khóa thật sang staging."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn giải thích vai trò của TLS trong bảo vệ dữ liệu in transit và phân biệt nó với mã hóa dữ liệu lưu trữ ra sao?"
+        knowledge: "Phân biệt In-Transit (TLS) và At-Rest Encryption: TLS bảo vệ kênh truyền giữa hai điểm cuối khỏi nghe lén và sửa đổi gói tin trên mạng (dùng khóa phiên tạm thời cho kết nối), nhưng sau khi kết thúc TLS tại điểm nhận thì dữ liệu trở lại dạng rõ nếu không tiếp tục được mã hóa trước khi lưu xuống đĩa/DB."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn mô tả cách TLS sử dụng chứng thư, thỏa thuận khóa và mã hóa đối xứng để bảo vệ một phiên kết nối như thế nào?"
+        knowledge: "Cơ chế TLS Handshake và Record Layer (đặc biệt TLS 1.3): xác thực danh tính server (và client nếu mTLS) bằng X.509 certificate chain và chữ ký, thỏa thuận khóa phiên đối xứng qua (EC)DHE, dẫn xuất khóa phiên bằng HKDF rồi dùng AEAD (AES-GCM hoặc ChaCha20-Poly1305) bảo vệ toàn bộ dữ liệu truyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn đánh giá forward secrecy và vai trò của ephemeral key exchange trong việc giảm tác động khi khóa dài hạn bị lộ ra sao?"
+        knowledge: "Nguyên lý Perfect Forward Secrecy (PFS): dùng cặp khóa tạm thời (Ephemeral ECDHE) riêng cho từng phiên TLS và hủy ngay sau phiên, thay vì dùng private key tĩnh của chứng thư để truyền khóa phiên; nhờ đó ngay cả khi private key của server bị lộ về sau, kẻ tấn công đã ghi lại lưu lượng cũ vẫn không thể giải mã được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thiết kế quản lý certificate và private key cho dịch vụ để hạn chế nguy cơ lộ khóa hoặc hết hạn chứng thư như thế nào?"
+        knowledge: "Thực hành quản trị TLS Certificate & Key: giới hạn quyền đọc private key trên host/secret store, ưu tiên chứng thư thời hạn ngắn tự động gia hạn (ACME/cert-manager), giám sát cảnh báo hết hạn sớm và hỗ trợ xoay vòng/thu hồi nhanh khi khóa riêng bị xâm phạm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn lựa chọn thư viện mật mã và API cấp cao thay vì tự triển khai thuật toán như thế nào?"
+        knowledge: "Tiêu chí chọn Crypto Library an toàn: ưu tiên thư viện cấp cao, misuse-resistant (như Tink, libsodium, KMS SDK chính thức) tự động chọn AEAD, quản lý nonce và định dạng phiên bản thay vì API nguyên thủy cấp thấp dễ cấu hình nhầm; kiểm tra lịch sử audit bảo mật và bảo trì tích cực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn đánh giá một thuật toán hoặc chế độ mã hóa đã lỗi thời và lập kế hoạch thay thế mà vẫn tương thích dữ liệu cũ ra sao?"
+        knowledge: "Quy trình Deprecation & Migration mật mã: nhận diện thuật toán yếu (DES, 3DES, RC4, ECB, SHA-1, RSA PKCS#1 v1.5), khóa hoàn toàn tùy chọn dùng cho dữ liệu/kết nối mới, giữ bộ giải mã cũ chỉ ở chế độ đọc có kiểm soát cho dữ liệu gắn tag phiên bản cũ, chạy re-encryption hàng loạt và đặt mốc loại bỏ hoàn toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Dẫn xuất khóa (KDF, HKDF), Domain Separation và xác thực Metadata"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt mã hóa mật khẩu bằng encryption với lưu mật khẩu bằng password hashing có salt và work factor như thế nào?"
+        knowledge: "Sự khác biệt giữa Password Encryption (có thể giải ngược nếu lộ encryption key) và Password Hashing (băm một chiều bằng KDF có salt riêng và work factor cao để chỉ cho phép xác minh chứ không khôi phục mật khẩu gốc); trừ trường hợp hệ thống là trình quản lý mật khẩu cần lấy lại mật khẩu cho bên thứ ba thì xác thực luôn phải dùng hashing."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn KDF như Argon2id, scrypt hoặc PBKDF2 cho mục đích dẫn xuất khóa từ mật khẩu dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí chọn Password-based KDF (PBKDF) để biến mật khẩu có entropy thấp thành khóa mã hóa đối xứng: ưu tiên Argon2id (memory-hard kháng GPU/ASIC và side-channel), scrypt (memory-hard tốt), chỉ dùng PBKDF2-HMAC-SHA256/512 với số vòng lặp cao khi môi trường bắt buộc chuẩn FIPS hoặc chưa hỗ trợ Argon2id."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sử dụng HKDF để dẫn xuất các khóa độc lập từ một secret gốc và phân tách mục đích sử dụng ra sao?"
+        knowledge: "Cơ chế HKDF (RFC 5869 — Extract-then-Expand dựa trên HMAC): dùng khi đầu vào đã có entropy cao (như shared secret từ ECDH hoặc master secret), tách bước Extract (nén thành PRK với salt tùy chọn) và Expand (sinh nhiều subkey độc lập nhau thông qua tham số info mô tả ngữ cảnh sử dụng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn giải thích vì sao cần domain separation khi một secret hoặc key derivation process phục vụ nhiều mục đích như thế nào?"
+        knowledge: "Nguyên lý Domain Separation: gắn chuỗi ngữ cảnh duy nhất (info/context label) vào KDF, MAC hoặc chữ ký khi dùng chung một bí mật gốc để đảm bảo khóa sinh cho mục đích A (ví dụ mã hóa) độc lập thống kê hoàn toàn với khóa sinh cho mục đích B (ví dụ xác thực hoặc tenant khác), chặn tấn công tái sử dụng chéo miền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế cơ chế xác thực tính toàn vẹn cho metadata hoặc header đi kèm ciphertext như thế nào?"
+        knowledge: "Bảo vệ Header/Metadata đi kèm ciphertext: tuyệt đối không chỉ xác thực phần ciphertext mà bỏ qua header (key_version, algorithm, tenant_id, record_id); phải đưa toàn bộ header có thể ảnh hưởng đến cách giải mã hay ngữ cảnh nghiệp vụ vào làm AAD của AEAD (hoặc tính MAC phủ cả header và ciphertext)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Kiểm thử mật mã, Side-channel, bảo vệ khóa và Migration sang AEAD"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử hệ thống mã hóa bằng known-answer test và test vector để xác minh điều gì?"
+        knowledge: "Vai trò của Known-Answer Tests (KAT) và Test Vectors chuẩn (như NIST CAVP, RFC test vectors, Wycheproof): xác minh cài đặt thuật toán, thứ tự byte, padding, tạo nonce và authentication tag cho ra kết quả khớp tuyệt đối với đặc tả chuẩn, phát hiện lỗi thư viện hoặc cấu hình sai."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xây dựng negative test cho nonce lặp, tag sai, ciphertext bị sửa và key version không hợp lệ như thế nào?"
+        knowledge: "Thiết kế Negative Crypto Tests: kiểm thử lật từng bit trong ciphertext, tag, nonce và AAD để khẳng định giải mã phải thất bại hoàn toàn (fail-closed) và không trả về plaintext từng phần; kiểm tra từ chối key_version không hợp lệ/đã thu hồi và xác minh bộ sinh nonce không trùng lặp khi chạy đồng thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm thử khả năng tương tác giữa nhiều thư viện hoặc nền tảng khi trao đổi ciphertext ra sao?"
+        knowledge: "Cross-Platform Interoperability Testing: dùng bộ test fixture chuẩn hóa (mã hóa từ dịch vụ/ngôn ngữ A rồi giải mã ở B và ngược lại), kiểm tra đồng nhất encoding (UTF-8, Base64/raw bytes), thứ tự ghép trường (nonce || ciphertext || tag), kích thước tag (128-bit) và biểu diễn AAD."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sử dụng fuzzing và kiểm thử biên để tìm lỗi trong parser, định dạng ciphertext và quy trình giải mã như thế nào?"
+        knowledge: "Fuzzing và Boundary Testing cho Crypto Envelope Parser: đưa vào dữ liệu cắt cụt, độ dài 0, kích thước cực lớn, header version lạ, trường độ dài âm/tràn số và mã hóa sai để bảo đảm lớp giải mã không bị panic, OOM, đọc vượt biên hay phân nhánh lỗi khác biệt gây oracle."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn đánh giá side-channel risk như timing, cache behavior hoặc lỗi xử lý khóa trong môi trường triển khai ra sao?"
+        knowledge: "Nhận diện Side-Channel trong vận hành: kiểm tra việc dùng so sánh constant-time cho tag/HMAC/token, chọn cài đặt thuật toán kháng cache-timing (ưu tiên phần cứng AES-NI hoặc ChaCha20), đánh giá rủi ro đồng cư trú trên hạ tầng chia sẻ và xử lý lỗi nhất quán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn bảo vệ secret key khỏi bị ghi vào log, crash dump, telemetry hoặc file cấu hình không an toàn như thế nào?"
+        knowledge: "Vệ sinh bí mật (Secret Hygiene): không hardcode hoặc commit khóa vào repo/config tĩnh, nạp khóa qua secret manager hoặc KMS ở runtime, tắt ghi biến môi trường/payload nhạy cảm vào log, APM trace hay core dump và cấu hình scanner phát hiện lộ khóa tự động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xử lý dữ liệu plaintext trong bộ nhớ để giảm nguy cơ lộ qua bản sao tạm, swap hoặc dump tiến trình ra sao?"
+        knowledge: "Giảm thiểu thời gian tồn tại của Plaintext/Key trong RAM: giới hạn phạm vi sống của buffer chứa khóa hoặc dữ liệu nhạy cảm, xóa trắng (zeroize) vùng nhớ ngay sau khi dùng xong nếu ngôn ngữ hỗ trợ, hạn chế sao chép chuỗi bất biến dư thừa, tắt swap/core dump trên node xử lý bí mật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xây dựng quy trình migration từ thuật toán cũ sang AEAD mà vẫn đọc được dữ liệu lịch sử và xác minh tính toàn vẹn như thế nào?"
+        knowledge: "Lộ trình Migration sang AEAD: gắn version envelope để tách biệt bản ghi cũ (ví dụ CBC) và bản ghi mới (AES-GCM/ChaCha20-Poly1305); bật ghi 100% theo AEAD với AAD đầy đủ, đọc linh hoạt cả hai định dạng (nếu dữ liệu cũ chưa có MAC thì cô lập rủi ro và ưu tiên chạy job re-encrypt càng sớm càng tốt), sau đó vô hiệu hóa bộ giải mã cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xác định tiêu chí nghiệm thu cho một hệ thống encryption về confidentiality, integrity, key lifecycle, hiệu năng và khả năng phục hồi như thế nào?"
+        knowledge: "Bộ tiêu chí nghiệm thu toàn diện cho Encryption System: xác minh dùng AEAD chuẩn với AAD ràng buộc ngữ cảnh và nonce duy nhất, quản lý khóa tách biệt qua KMS/HSM với rotation/revocation không gián đoạn, đạt negative/Wycheproof/interop tests, không lộ secret trong log/bộ nhớ, đáp ứng SLA thông lượng-độ trễ và đã diễn tập key recovery."
+        answer: ""
+        readmeRelated: {anchorList: []}

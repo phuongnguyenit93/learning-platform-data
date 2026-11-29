@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm runtime, tiến trình và bộ nhớ"
+    questions:
+      - index: 0
+        question: "Khi nói một lỗi chỉ xuất hiện ở runtime, thời điểm xảy ra lỗi là khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi mã nguồn đang được đóng gói phát hành"
+            explanation: "Sai vì đóng gói phát hành thuộc giai đoạn build/packaging trước lúc chạy chương trình, không phải thời điểm runtime."
+          - id: "B"
+            answer: "Khi tệp thực thi đang được liên kết"
+            explanation: "Sai vì lỗi xảy ra lúc liên kết (linking) tạo tệp thực thi là lỗi link-time trước khi chương trình thực thi."
+          - id: "C"
+            answer: "Khi mã nguồn được phân tích cú pháp"
+            explanation: "Sai vì phân tích cú pháp thuộc giai đoạn biên dịch hoặc kiểm tra tĩnh (compile-time/parse-time), không phải runtime."
+          - id: "D"
+            answer: "Khi chương trình đang thực thi các lệnh"
+            explanation: "Đúng vì runtime là khoảng thời gian chương trình thực sự được nạp và thực thi các chỉ thị trên CPU hoặc môi trường thực thi, nơi các lỗi phụ thuộc dữ liệu hay tài nguyên mới bộc lộ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Bộ nạp chương trình (loader) thường làm gì trước khi chương trình bắt đầu chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra cú pháp các tệp nguồn trước khi chạy"
+            explanation: "Sai vì kiểm tra cú pháp tệp nguồn thuộc vai trò của trình biên dịch hoặc trình thông dịch ở tầng mã nguồn, còn loader làm việc với tệp thực thi đã dựng."
+          - id: "B"
+            answer: "Biên dịch các tệp nguồn thành mã máy khi xây dựng"
+            explanation: "Sai vì biên dịch mã nguồn thành mã máy lúc xây dựng (build) là nhiệm vụ của compiler, không phải loader."
+          - id: "C"
+            answer: "Ánh xạ mã và dữ liệu vào bộ nhớ tiến trình"
+            explanation: "Đúng vì bộ nạp (program loader) đọc phần header của tệp thực thi, ánh xạ các đoạn mã lệnh, dữ liệu tĩnh, thiết lập không gian bộ nhớ (và nạp thư viện động nếu có) trước khi chuyển quyền điều khiển tới điểm vào chương trình."
+          - id: "D"
+            answer: "Đóng gói toàn bộ thư viện thành tệp triển khai"
+            explanation: "Sai vì đóng gói thư viện vào tệp triển khai là công việc của linker hoặc công cụ build/packaging trước khi vận hành."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Điểm khác biệt thường gặp giữa các thread trong cùng một process là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi thread giữ một bản sao mã thực thi độc lập"
+            explanation: "Sai vì các thread trong cùng một process chia sẻ chung phân đoạn mã lệnh (code/text segment) chứ không nhân bản mã thực thi cho từng thread."
+          - id: "B"
+            answer: "Mỗi thread cần một tiến trình hệ điều hành riêng"
+            explanation: "Sai vì một tiến trình hệ điều hành có thể chứa một hoặc nhiều thread chạy đồng thời bên trong cùng một không gian địa chỉ."
+          - id: "C"
+            answer: "Các thread chung địa chỉ nhưng giữ ngữ cảnh riêng"
+            explanation: "Đúng vì các thread cùng process dùng chung không gian địa chỉ (code, dữ liệu tĩnh, heap) và tài nguyên tiến trình, nhưng mỗi thread giữ bộ thanh ghi CPU, con trỏ lệnh và ngăn xếp (stack) riêng."
+          - id: "D"
+            answer: "Mỗi thread sử dụng không gian địa chỉ tách biệt"
+            explanation: "Sai vì không gian địa chỉ tách biệt là đặc trưng cô lập giữa các process khác nhau, không phải giữa các thread trong cùng một process."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Địa chỉ bộ nhớ ảo của tiến trình giúp đạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp cho mỗi tiến trình một vùng RAM vật lý cố định"
+            explanation: "Sai vì địa chỉ ảo cho phép hệ điều hành ánh xạ linh hoạt các trang nhớ tới bất kỳ khung RAM vật lý trống nào (hoặc vùng hoán đổi) thay vì cố định trước."
+          - id: "B"
+            answer: "Cho mọi tiến trình đọc trực tiếp bộ nhớ của nhau"
+            explanation: "Sai vì ngược lại, cơ chế bộ nhớ ảo dùng để cô lập tiến trình, ngăn tiến trình này đọc hoặc ghi đè vùng nhớ của tiến trình khác nếu không có cơ chế chia sẻ tường minh."
+          - id: "C"
+            answer: "Bỏ mọi cơ chế phân trang khi RAM còn dung lượng"
+            explanation: "Sai vì phân trang (paging) chính là cơ chế cốt lõi để MMU và hệ điều hành thực hiện ánh xạ và bảo vệ địa chỉ ảo sang địa chỉ vật lý."
+          - id: "D"
+            answer: "Tạo không gian địa chỉ được ánh xạ và bảo vệ"
+            explanation: "Đúng vì bộ nhớ ảo cung cấp cho mỗi tiến trình một dải địa chỉ riêng thống nhất, được phần cứng và hệ điều hành ánh xạ sang bộ nhớ vật lý kèm kiểm soát quyền đọc/ghi/thực thi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong nhiều môi trường thực thi, stack thường gắn với thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bộ nhớ chung dành cho mọi lần cấp phát động"
+            explanation: "Sai vì vùng bộ nhớ dành cho các lần cấp phát động có kích thước và vòng đời linh hoạt là heap, không phải stack."
+          - id: "B"
+            answer: "Khung gọi hàm và vị trí quay về sau lời gọi"
+            explanation: "Đúng vì call stack lưu trữ các stack frame theo cơ chế vào sau ra trước (LIFO), chứa địa chỉ trả về (return address), tham số và biến cục bộ của từng lời gọi hàm."
+          - id: "C"
+            answer: "Vùng dữ liệu tồn tại độc lập với chuỗi lời gọi"
+            explanation: "Sai vì dữ liệu trên stack gắn chặt với vòng đời của từng lời gọi hàm và tự động được giải phóng khi hàm trả về."
+          - id: "D"
+            answer: "Vùng đệm hệ thống khi đọc ghi tệp qua ổ đĩa"
+            explanation: "Sai vì vùng đệm đọc ghi tệp nằm ở buffer/page cache của hệ điều hành hoặc buffer I/O, không phải vai trò của execution stack."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Heap thường được dùng cho nhu cầu nào khi chương trình chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu các khung gọi hàm theo thứ tự vào ra"
+            explanation: "Sai vì cấu trúc lưu khung gọi hàm theo thứ tự LIFO là execution stack, không phải heap."
+          - id: "B"
+            answer: "Giữ bộ đệm lệnh bên trong bộ xử lý vật lý"
+            explanation: "Sai vì bộ đệm lệnh (instruction cache) là phần cứng nằm trên chip CPU, không phải vùng heap trong bộ nhớ tiến trình."
+          - id: "C"
+            answer: "Lưu địa chỉ của lệnh CPU kế tiếp cần chạy"
+            explanation: "Sai vì địa chỉ lệnh kế tiếp do thanh ghi con trỏ lệnh (program counter / instruction pointer) của CPU nắm giữ."
+          - id: "D"
+            answer: "Cấp phát vùng nhớ có vòng đời sử dụng linh hoạt"
+            explanation: "Đúng vì heap hỗ trợ cấp phát bộ nhớ động ở runtime cho các dữ liệu có kích thước chỉ biết lúc chạy hoặc cần tồn tại vượt ra ngoài phạm vi một lời gọi hàm."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Điều gì mô tả đúng hiện tượng rò rỉ bộ nhớ khi chương trình chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu bộ đệm CPU bị thay thế bởi dữ liệu mới"
+            explanation: "Sai vì việc thay thế dòng cache trong CPU là cơ chế hoạt động phần cứng bình thường khi truy cập dữ liệu mới, không phải rò rỉ bộ nhớ."
+          - id: "B"
+            answer: "Bộ nhớ hết cần dùng vẫn bị giữ và chưa giải phóng"
+            explanation: "Đúng vì memory leak xảy ra khi chương trình không còn sử dụng vùng nhớ đã cấp phát nhưng vẫn giữ tham chiếu hoặc quên giải phóng, khiến mức tiêu thụ RAM tăng dần theo thời gian."
+          - id: "C"
+            answer: "Các trang bộ nhớ ảo được ánh xạ sang RAM vật lý"
+            explanation: "Sai vì ánh xạ trang ảo sang RAM là hoạt động bình thường của hệ thống quản lý bộ nhớ ảo."
+          - id: "D"
+            answer: "Tiến trình được cấp thêm RAM khi nhu cầu tăng"
+            explanation: "Sai vì tăng cấp phát RAM khi khối lượng công việc thực tế tăng lên là nhu cầu hợp lệ, khác với việc giữ lại bộ nhớ thừa không còn dùng."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Đa luồng, lập lịch và cơ chế hệ điều hành"
+    questions:
+      - index: 0
+        question: "Khi hai luồng cập nhật dữ liệu chung mà thiếu đồng bộ, lỗi nào có thể xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hệ thống xếp thao tác theo lúc các luồng được tạo"
+            explanation: "Sai vì thứ tự tạo luồng không đảm bảo thứ tự thực thi hay thứ tự truy cập dữ liệu dùng chung khi chạy song song."
+          - id: "B"
+            answer: "Các luồng thấy cùng giá trị nhờ bộ đệm CPU"
+            explanation: "Sai vì thiếu đồng bộ (barrier/lock) có thể khiến các lõi CPU giữ giá trị cũ trong cache hoặc ghi đè lẫn nhau thay vì đảm bảo nhìn thấy nhất quán."
+          - id: "C"
+            answer: "Mỗi lệnh ghi được coi như một giao dịch nguyên tử"
+            explanation: "Sai vì các thao tác đọc-sửa-ghi thông thường không tự động nguyên tử; nhiều luồng có thể xen ngang giữa các bước gây mất cập nhật."
+          - id: "D"
+            answer: "Kết quả phụ thuộc vào thứ tự xen kẽ các thao tác"
+            explanation: "Đúng vì khi không có cơ chế đồng bộ hóa (như khóa hoặc thao tác nguyên tử), race condition xảy ra làm kết quả cuối cùng thay đổi bất định tùy vào thứ tự thực thi của các luồng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Bế tắc (deadlock) thường xảy ra trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai luồng thay phiên lấy một khóa và hoàn tất"
+            explanation: "Sai vì khi hai luồng luân phiên giữ rồi nhả cùng một khóa, cả hai vẫn tiến triển và hoàn tất công việc bình thường."
+          - id: "B"
+            answer: "Một luồng ngủ chờ tín hiệu rồi tiếp tục chạy"
+            explanation: "Sai vì chờ tín hiệu và tiếp tục chạy khi được đánh thức là cơ chế phối hợp luồng bình thường, không phải bế tắc vĩnh viễn."
+          - id: "C"
+            answer: "Một luồng chờ khóa đến khi chủ khóa giải phóng"
+            explanation: "Sai vì việc một luồng tạm dừng chờ một khóa đang bận sẽ kết thúc ngay khi luồng giữ khóa hoàn thành và nhả khóa."
+          - id: "D"
+            answer: "Hai luồng giữ khóa rồi chờ khóa của nhau"
+            explanation: "Đúng vì deadlock tạo ra chu trình chờ đợi vòng tròn: mỗi bên nắm giữ một tài nguyên và đồng thời bị chặn chờ tài nguyên mà bên kia đang giữ nên không bên nào tiến triển được."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Chuyển ngữ cảnh (context switch) là thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mã nguồn thành mã máy trước khi khởi chạy"
+            explanation: "Sai vì chuyển mã nguồn sang mã máy là quá trình biên dịch trước lúc thực thi, không phải context switch lúc chạy."
+          - id: "B"
+            answer: "Lưu và phục hồi trạng thái khi đổi tác vụ"
+            explanation: "Đúng vì khi chuyển CPU từ luồng/tiến trình này sang luồng/tiến trình khác, runtime hoặc hệ điều hành phải lưu tập thanh ghi, con trỏ stack, con trỏ lệnh của tác vụ cũ rồi nạp lại trạng thái đã lưu của tác vụ mới."
+          - id: "C"
+            answer: "Chuyển dữ liệu từ RAM sang nơi lưu trữ phụ"
+            explanation: "Sai vì chuyển trang bộ nhớ từ RAM ra đĩa là thao tác swapping/paging, không phải định nghĩa của chuyển ngữ cảnh CPU."
+          - id: "D"
+            answer: "Đổi tập thư viện mà chương trình đang sử dụng"
+            explanation: "Sai vì context switch chuyển đổi ngữ cảnh thực thi giữa các tác vụ chứ không thay đổi bộ thư viện của chương trình."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Bộ lập lịch (scheduler) quyết định điều gì khi nhiều luồng sẵn sàng chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luồng nào phải tự giải phóng bộ nhớ đã cấp phát"
+            explanation: "Sai vì quản lý giải phóng bộ nhớ thuộc trách nhiệm của chương trình, allocator hoặc bộ thu gom rác, không phải của bộ lập lịch CPU."
+          - id: "B"
+            answer: "Thứ tự các luồng được tạo mới trong mã nguồn"
+            explanation: "Sai vì thứ tự tạo luồng do luồng logic của mã nguồn quyết định, còn scheduler điều phối những luồng đã ở trạng thái sẵn sàng (runnable)."
+          - id: "C"
+            answer: "Luồng nào được cấp CPU để thực thi tiếp theo"
+            explanation: "Đúng vì scheduler lựa chọn trong hàng đợi sẵn sàng xem luồng/tác vụ nào được phân bổ lõi CPU tiếp theo và trong khoảng thời gian bao lâu dựa trên chính sách ưu tiên/công bằng."
+          - id: "D"
+            answer: "Kích thước vùng nhớ stack tối đa cho mỗi luồng"
+            explanation: "Sai vì kích thước stack của luồng được thiết lập lúc tạo luồng hoặc theo giới hạn hệ thống, không do scheduler quyết định mỗi lần chọn chạy."
+        correctAnswerId: "C"
+      - index: 4
+        question: "System call được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc CPU thực hiện mọi lệnh ở chế độ đặc quyền"
+            explanation: "Sai vì CPU chỉ chuyển tạm thời sang chế độ đặc quyền trong thời gian kernel xử lý đúng dịch vụ được gọi rồi quay lại user mode ngay khi xong."
+          - id: "B"
+            answer: "Cho ứng dụng truy cập thiết bị mà không qua kernel"
+            explanation: "Sai vì mục đích của system call chính là đi qua kernel để đảm bảo an toàn và kiểm soát quyền truy cập thiết bị."
+          - id: "C"
+            answer: "Yêu cầu kernel thực hiện dịch vụ có kiểm soát"
+            explanation: "Đúng vì system call là giao diện chuẩn hóa để chương trình ứng dụng yêu cầu nhân hệ điều hành thực hiện các tác vụ đặc quyền (như mở tệp, gửi mạng, tạo tiến trình, cấp phát bộ nhớ) dưới sự kiểm tra quyền hạn."
+          - id: "D"
+            answer: "Đổi thư viện tĩnh thành thư viện động lúc biên dịch"
+            explanation: "Sai vì lựa chọn liên kết tĩnh hay động diễn ra ở bước liên kết/build, không phải mục đích của system call."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao hệ điều hành thường phân biệt user mode và kernel mode?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấm các chương trình cùng chạy chia sẻ dữ liệu"
+            explanation: "Sai vì các chương trình vẫn có thể chia sẻ dữ liệu hợp lệ qua IPC, socket hoặc bộ nhớ dùng chung dưới sự quản lý của hệ điều hành."
+          - id: "B"
+            answer: "Giữ cho mọi tiến trình đạt tốc độ xử lý như nhau"
+            explanation: "Sai vì ranh giới hai chế độ nhằm bảo vệ tính toàn vẹn và an toàn của hệ thống, không nhằm cân bằng tốc độ xử lý giống hệt nhau cho mọi tiến trình."
+          - id: "C"
+            answer: "Cho mỗi chương trình một bộ lệnh CPU hoàn toàn khác"
+            explanation: "Sai vì các chương trình chạy trên cùng một kiến trúc CPU dùng chung tập lệnh cơ bản, chỉ khác ở việc user mode bị phần cứng chặn thực thi các lệnh đặc quyền."
+          - id: "D"
+            answer: "Giới hạn thao tác đặc quyền mà ứng dụng được làm"
+            explanation: "Đúng vì phân tách mức đặc quyền giúp ngăn lỗi hoặc mã độc trong một ứng dụng tự ý can thiệp vào phần cứng, bảng trang bộ nhớ hoặc tiến trình khác."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Ngữ cảnh tiến trình, liên kết và mô hình I/O"
+    questions:
+      - index: 0
+        question: "Điều nào đúng về stdout và stderr của một tiến trình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luồng lỗi được dùng để nhận dữ liệu đầu vào"
+            explanation: "Sai vì luồng nhận dữ liệu đầu vào chuẩn là `stdin`, còn `stderr` là luồng xuất dùng để ghi thông báo lỗi hoặc chẩn đoán."
+          - id: "B"
+            answer: "Hai luồng xuất có thể được chuyển hướng độc lập"
+            explanation: "Đúng vì `stdout` (FD 1) và `stderr` (FD 2) là hai luồng đầu ra tách biệt, cho phép chuyển hướng kết quả chính và thông báo lỗi tới các tệp, pipe hoặc đích khác nhau."
+          - id: "C"
+            answer: "Luồng xuất chuẩn mặc định ghi dữ liệu vào tệp cấu hình"
+            explanation: "Sai vì mặc định `stdout` gắn với thiết bị đầu cuối (terminal) hoặc đích được tiến trình cha truyền xuống chứ không ghi vào tệp cấu hình."
+          - id: "D"
+            answer: "Luồng lỗi bị tắt mặc định khi tiến trình khởi chạy"
+            explanation: "Sai vì khi tiến trình khởi chạy bình thường, cả ba luồng chuẩn `stdin`, `stdout`, `stderr` đều được mở sẵn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Mã thoát (exit code) thường phản ánh thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số luồng được bộ lập lịch chạy trong tiến trình"
+            explanation: "Sai vì mã thoát chỉ là một giá trị trạng thái tổng kết khi tiến trình kết thúc, không đếm số luồng đã chạy."
+          - id: "B"
+            answer: "Kết quả kết thúc do tiến trình báo về bên gọi"
+            explanation: "Đúng vì exit code là mã trạng thái tiến trình trả về cho tiến trình cha hoặc shell (quy ước `0` là thành công, khác `0` là lỗi hoặc mã tình huống cụ thể)."
+          - id: "C"
+            answer: "Thời gian CPU tích lũy lúc chương trình kết thúc"
+            explanation: "Sai vì thời gian CPU tích lũy do bộ đếm tài nguyên của hệ điều hành thống kê (rusage), không được mã hóa vào exit code."
+          - id: "D"
+            answer: "Số byte của tệp thực thi đã được nạp vào RAM"
+            explanation: "Sai vì kích thước tệp thực thi đã nạp không liên quan đến mã thoát lúc tiến trình chấm dứt."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Biến môi trường khi khởi chạy tiến trình thường cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình dạng cặp tên và giá trị cho tiến trình"
+            explanation: "Đúng vì environment variables là tập các cặp `KEY=VALUE` được truyền từ tiến trình cha vào vùng môi trường của tiến trình mới để cấu hình đường dẫn, ngôn ngữ, thông số chạy hoặc bí mật."
+          - id: "B"
+            answer: "Chuỗi lệnh điều khiển CPU của kernel"
+            explanation: "Sai vì biến môi trường chỉ là dữ liệu chuỗi cấu hình trong không gian người dùng của tiến trình, không phải tập lệnh điều khiển CPU của kernel."
+          - id: "C"
+            answer: "Mã máy mà tiến trình sẽ dùng để thực thi"
+            explanation: "Sai vì mã máy được nạp từ các phân đoạn thực thi của tệp chương trình và thư viện, không truyền qua biến môi trường."
+          - id: "D"
+            answer: "Bố cục bộ nhớ vật lý của cả hệ thống"
+            explanation: "Sai vì bố cục RAM vật lý do firmware/bootloader báo cho kernel quản lý, ứng dụng không nhận thông tin đó qua biến môi trường."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một đường dẫn tương đối thường được diễn giải theo đâu khi tiến trình mở tệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thư mục làm việc hiện tại của tiến trình"
+            explanation: "Đúng vì hệ điều hành phân giải mọi đường dẫn tương đối tính từ Current Working Directory (CWD) gắn với tiến trình tại thời điểm gọi mở tệp."
+          - id: "B"
+            answer: "Thư mục cài đặt hệ điều hành trên máy"
+            explanation: "Sai vì hệ điều hành không lấy thư mục cài đặt OS làm mốc mặc định cho các đường dẫn tương đối của từng tiến trình."
+          - id: "C"
+            answer: "Thư mục chứa tệp thực thi đã được nạp"
+            explanation: "Sai vì vị trí đặt tệp thực thi trên đĩa độc lập với thư mục làm việc hiện tại nơi người dùng hoặc tiến trình cha khởi chạy nó."
+          - id: "D"
+            answer: "Thư mục chứa mã nguồn của chương trình"
+            explanation: "Sai vì ở môi trường chạy thực tế thậm chí có thể không tồn tại mã nguồn trên máy triển khai."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Liên kết động khác liên kết tĩnh ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã thư viện được sao chép trực tiếp vào tệp thực thi khi liên kết"
+            explanation: "Sai vì sao chép trực tiếp mã thư viện vào tệp thực thi đầu ra lúc build là đặc trưng của liên kết tĩnh (static linking)."
+          - id: "B"
+            answer: "Tệp thực thi phải biên dịch lại từ mã nguồn trước khi khởi chạy"
+            explanation: "Sai vì liên kết động sử dụng tệp thực thi và thư viện nhị phân đã biên dịch sẵn, chỉ thực hiện nạp và gắn kết địa chỉ lúc chạy."
+          - id: "C"
+            answer: "Bộ nạp chương trình tự loại bỏ các phụ thuộc thư viện lúc chạy"
+            explanation: "Sai vì bộ nạp động (dynamic linker/loader) phải tìm và nạp các thư viện phụ thuộc cần thiết thay vì loại bỏ chúng."
+          - id: "D"
+            answer: "Thư viện có thể được nạp và giải quyết tham chiếu lúc chạy"
+            explanation: "Đúng vì trong liên kết động (dynamic linking), tệp thực thi chỉ lưu tham chiếu tới thư viện dùng chung (như `.so`, `.dll`, `.dylib`), còn việc nạp vào bộ nhớ và gắn địa chỉ hàm diễn ra ở runtime."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Nếu thiếu thư viện dùng để liên kết động, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chương trình không thể nạp vì thiếu phụ thuộc"
+            explanation: "Đúng vì khi trình nạp động không tìm thấy tệp thư viện cần thiết (hoặc sai phiên bản/ký hiệu yêu cầu), tiến trình thất bại ngay lúc khởi động hoặc khi gọi nạp động."
+          - id: "B"
+            answer: "Heap tự mở rộng để thay thế thư viện bị thiếu"
+            explanation: "Sai vì heap là vùng dữ liệu động chứ không thể tự sinh mã thư viện còn thiếu."
+          - id: "C"
+            answer: "Bộ lập lịch từ chối chạy các tiến trình khác"
+            explanation: "Sai vì lỗi thiếu thư viện chỉ làm chính chương trình phụ thuộc thư viện đó không khởi chạy được, không ảnh hưởng các tiến trình độc lập khác."
+          - id: "D"
+            answer: "Hệ điều hành biên dịch lại thư viện từ mã nguồn"
+            explanation: "Sai vì hệ điều hành chỉ tìm tệp thư viện nhị phân tại các đường dẫn tìm kiếm thư viện, không tự tải hay biên dịch lại mã nguồn."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một luồng bị chặn khi chờ I/O đồng bộ thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luồng kết thúc ngay nếu chưa có dữ liệu đầu vào"
+            explanation: "Sai vì trong I/O đồng bộ có chặn (blocking I/O), luồng chỉ tạm dừng đợi chứ không tự thoát."
+          - id: "B"
+            answer: "Luồng tiếp tục dùng CPU để xử lý tác vụ khác"
+            explanation: "Sai vì luồng bị chặn (blocked) sẽ được hệ điều hành đưa ra khỏi hàng đợi CPU để nhường lõi xử lý cho luồng khác trong lúc đợi."
+          - id: "C"
+            answer: "Luồng chờ thao tác hoàn tất rồi mới tiếp tục"
+            explanation: "Đúng vì khi gọi I/O đồng bộ bị chặn, luồng chuyển sang trạng thái ngủ/chờ cho đến khi dữ liệu sẵn sàng hoặc thao tác xong mới được đánh thức để thực thi lệnh kế tiếp."
+          - id: "D"
+            answer: "Luồng được cấp thêm RAM khi dữ liệu chưa sẵn"
+            explanation: "Sai vì việc chờ dữ liệu từ đĩa hoặc mạng không làm hệ điều hành cấp thêm RAM cho luồng."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Với I/O không chặn, lời gọi đọc khi chưa có dữ liệu thường cho kết quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả về ngay với báo hiệu chưa sẵn sàng"
+            explanation: "Đúng vì ở chế độ non-blocking I/O, nếu bộ đệm chưa có dữ liệu, lời gọi hệ thống trả về ngay lập tức kèm mã trạng thái báo thử lại sau (như `EAGAIN`/`EWOULDBLOCK`) thay vì làm luồng bị ngủ chờ."
+          - id: "B"
+            answer: "Tạo một luồng mới để xử lý lần đọc tiếp theo"
+            explanation: "Sai vì hệ điều hành không tự sinh thêm luồng mới cho ứng dụng khi gọi non-blocking read."
+          - id: "C"
+            answer: "Chuyển lời gọi thành I/O đồng bộ ở tầng kernel"
+            explanation: "Sai vì non-blocking được bật tường minh để tránh bị chặn ở kernel, không tự chuyển ngược thành chế độ chặn đồng bộ."
+          - id: "D"
+            answer: "Đợi cho tới khi dữ liệu đến rồi mới trả về"
+            explanation: "Sai vì đợi đến khi có dữ liệu mới trả về là hành vi của blocking I/O, ngược với non-blocking."
+        correctAnswerId: "A"
+      - index: 8
+        question: "I/O bất đồng bộ thường khác I/O đồng bộ ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu luôn phải có một luồng riêng để xử lý"
+            explanation: "Sai vì I/O bất đồng bộ (như `io_uring`, IOCP hoặc event loop) cho phép một luồng khởi phát và quản lý đồng thời rất nhiều tác vụ I/O mà không cần tạo mỗi tác vụ một luồng riêng."
+          - id: "B"
+            answer: "Yêu cầu được bắt đầu và nhận kết quả qua thông báo sau"
+            explanation: "Đúng vì trong I/O bất đồng bộ (asynchronous I/O), luồng gọi gửi yêu cầu và tiếp tục làm việc khác ngay; khi thao tác hoàn tất hoàn toàn, kết quả được giao lại thông qua callback, sự kiện hoàn thành hoặc hàng đợi thông báo."
+          - id: "C"
+            answer: "Yêu cầu được thực hiện mà không qua hệ điều hành"
+            explanation: "Sai vì thao tác với thiết bị phần cứng hay socket vẫn đi qua kernel hoặc giao diện I/O của hệ điều hành."
+          - id: "D"
+            answer: "Yêu cầu chỉ hoàn tất sau khi tiến trình đã thoát"
+            explanation: "Sai vì tiến trình phải còn chạy để nhận thông báo hoàn tất và xử lý dữ liệu kết quả."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Bảo mật, vòng đời và kiến trúc runtime"
+    questions:
+      - index: 0
+        question: "Một tiến trình thường truy cập tệp theo quyền nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quyền của danh tính và ngữ cảnh bảo mật đang chạy"
+            explanation: "Đúng vì kernel kiểm tra quyền mở, đọc hoặc ghi tệp dựa trên danh tính người dùng hiệu lực (effective UID/GID), token hoặc capability/security context gắn với tiến trình đang thực thi."
+          - id: "B"
+            answer: "Quyền của tiến trình khác đang giữ cùng tệp dữ liệu"
+            explanation: "Sai vì quyền của tiến trình khác không được chia sẻ sang tiến trình hiện tại khi kiểm tra truy cập hệ thống tệp."
+          - id: "C"
+            answer: "Quyền cao nhất được kernel hỗ trợ trên hệ thống"
+            explanation: "Sai vì tiến trình người dùng thông thường chạy với đặc quyền hạn chế theo nguyên tắc tối thiểu chứ không mặc định mang quyền tối cao của hệ thống."
+          - id: "D"
+            answer: "Quyền của tác giả đã tạo ra mã nguồn chương trình"
+            explanation: "Sai vì hệ điều hành xét danh tính tài khoản/ngữ cảnh chạy tiến trình lúc runtime chứ không xét người viết mã nguồn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi tiến trình kết thúc, việc nào thường do hệ điều hành đảm nhiệm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu hồi bộ nhớ và tài nguyên còn giữ"
+            explanation: "Đúng vì khi tiến trình thoát (hoặc bị hủy), hệ điều hành tự động giải phóng bảng trang bộ nhớ, đóng các file descriptor/socket còn mở và thu hồi các khóa hệ điều hành thuộc về tiến trình đó."
+          - id: "B"
+            answer: "Hoàn tác các thay đổi đã ghi xuống tệp dữ liệu"
+            explanation: "Sai vì dữ liệu đã ghi xuống hệ thống tệp vẫn tồn tại bền vững; hệ điều hành không tự rollback nội dung tệp của ứng dụng."
+          - id: "C"
+            answer: "Hủy các giao dịch đã được hệ thống khác xác nhận"
+            explanation: "Sai vì hệ điều hành cục bộ không quản lý hay hủy bỏ giao dịch nghiệp vụ đã xác nhận ở hệ thống từ xa."
+          - id: "D"
+            answer: "Xóa các bản ghi ứng dụng đã gửi tới máy chủ"
+            explanation: "Sai vì gói tin hay yêu cầu đã gửi ra ngoài qua mạng nằm ngoài phạm vi thu hồi của hệ điều hành khi tiến trình đóng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tại sao dùng timeout khi chương trình gọi dịch vụ bên ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm phản hồi có đúng định dạng dữ liệu yêu cầu"
+            explanation: "Sai vì kiểm tra định dạng phản hồi là việc của parser hoặc schema validation, không phải tác dụng của timeout."
+          - id: "B"
+            answer: "Giới hạn thời gian đợi khi dịch vụ không đáp"
+            explanation: "Đúng vì timeout đặt trần thời gian chờ phản hồi, giúp giải phóng luồng, kết nối và bộ nhớ thay vì để chương trình bị treo vô thời hạn khi mạng chậm hoặc dịch vụ đích ngừng hoạt động."
+          - id: "C"
+            answer: "Tự tăng tốc xử lý ở máy ngoài nhờ ưu tiên CPU"
+            explanation: "Sai vì timeout phía client không làm tăng tốc độ thực thi hay ưu tiên CPU trên máy chủ bên ngoài."
+          - id: "D"
+            answer: "Loại bỏ nhu cầu thử lại khi có sự cố đường truyền"
+            explanation: "Sai vì timeout chỉ giúp phát hiện sớm sự cố treo chờ, từ đó kết hợp chiến lược retry/backoff hoặc fallback hợp lý chứ không thay thế cơ chế thử lại."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi tác vụ chạy trong môi trường sandbox, giới hạn thường áp dụng lên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định dạng của các tệp nguồn ứng dụng được dùng"
+            explanation: "Sai vì sandbox kiểm soát hành vi thực thi và quyền truy cập lúc chạy, không áp đặt định dạng tệp mã nguồn."
+          - id: "B"
+            answer: "Tốc độ biên dịch chương trình trước khi triển khai"
+            explanation: "Sai vì sandbox bảo vệ lúc thực thi runtime (execution isolation), không nhằm kiểm soát tốc độ biên dịch lúc xây dựng."
+          - id: "C"
+            answer: "Quyền truy cập tài nguyên và hành động của tác vụ"
+            explanation: "Đúng vì sandbox cô lập tác vụ bằng cách hạn chế các system call, đường dẫn tệp, kết nối mạng, bộ nhớ hoặc thiết bị mà tác vụ được phép chạm tới."
+          - id: "D"
+            answer: "Thuật toán chia thời gian CPU của cả hệ điều hành"
+            explanation: "Sai vì thuật toán lập lịch toàn cục của kernel áp dụng chung cho hệ thống chứ không bị sandbox của một tác vụ thay đổi."
+        correctAnswerId: "C"
+      - index: 4
+        question: "JIT compilation mô tả cách tạo mã máy nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dịch một phần chương trình sang mã máy lúc đang chạy"
+            explanation: "Đúng vì trình biên dịch Just-In-Time (JIT) quan sát hành vi thực thi trong runtime (thường là các đoạn mã trung gian chạy nhiều lần) và biên dịch chúng sang mã máy bản địa ngay khi đang chạy để tối ưu tốc độ."
+          - id: "B"
+            answer: "Biên dịch toàn bộ mã trước khi phân phối ứng dụng"
+            explanation: "Sai vì biên dịch toàn bộ trước khi phát hành là mô hình biên dịch trước (Ahead-Of-Time / AOT)."
+          - id: "C"
+            answer: "Kết nối các thư viện đã được biên dịch sẵn"
+            explanation: "Sai vì nối các thư viện biên dịch sẵn là công việc của linker/loader, không phải quá trình sinh mã máy của JIT."
+          - id: "D"
+            answer: "Thực thi lệnh trung gian mà không sinh mã máy"
+            explanation: "Sai vì thực thi tuần tự mã trung gian mà không sinh mã máy là cách hoạt động của trình thông dịch thuần túy (pure interpreter)."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Runtime dựa trên virtual machine có thể đảm nhiệm vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo phân vùng đĩa riêng cho từng tiến trình chạy"
+            explanation: "Sai vì phân vùng ổ đĩa do quản trị lưu trữ và hệ điều hành quản lý, không phải nhiệm vụ của lớp máy ảo ngôn ngữ/ứng dụng."
+          - id: "B"
+            answer: "Phân phối xung nhịp CPU cho các lõi xử lý vật lý"
+            explanation: "Sai vì điều chỉnh xung nhịp CPU thuộc phần cứng và trình điều khiển quản lý năng lượng của kernel."
+          - id: "C"
+            answer: "Thực thi mã trung gian và quản lý ngữ cảnh chạy"
+            explanation: "Đúng vì runtime dạng virtual machine (nói chung cho các nền tảng chạy bytecode/IR) thông dịch hoặc JIT mã trung gian, quản lý bộ nhớ, call stack, ngoại lệ và trừu tượng hóa môi trường thực thi."
+          - id: "D"
+            answer: "Thay kernel điều khiển trực tiếp thiết bị hệ thống"
+            explanation: "Sai vì process VM vẫn chạy như tiến trình ở user space bên trên hệ điều hành chủ và nhờ system call của kernel để giao tiếp thiết bị."
+        correctAnswerId: "C"

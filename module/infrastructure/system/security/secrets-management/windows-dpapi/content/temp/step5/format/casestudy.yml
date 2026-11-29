@@ -1,0 +1,385 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phạm vi bảo vệ User Scope và Machine Scope"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng desktop gọi `CryptProtectData` theo user scope khi người dùng đăng nhập, nhưng tác vụ Scheduled Task chạy dưới service account khác phải đọc blob và liên tục nhận lỗi giải mã."
+        resolve: "Thống nhất ngữ cảnh bảo mật giữa tiến trình ghi và tiến trình đọc: nếu tác vụ nền phải chạy dưới tài khoản dịch vụ riêng, chuyển sang chạy dưới đúng ngữ cảnh sở hữu hoặc nâng cấp lên DPAPI-NG (CNG DPAPI) với protection descriptor cho phép cả tài khoản người dùng lẫn tài khoản dịch vụ (hoặc nhóm AD tin cậy), hay dùng kho bí mật tách biệt có phân quyền riêng. Không hạ cấp sang machine scope nếu máy có nhiều người dùng không tin cậy cùng đăng nhập."
+        knowledge: "DPAPI ở chế độ mặc định (user scope) dẫn xuất khóa bảo vệ từ master key gắn với SID và thông tin xác thực của đúng tài khoản đã gọi CryptProtectData. Mọi tiến trình chạy dưới tài khoản khác (như Scheduled Task dưới service account riêng) không có quyền giải mã blob user-scoped của tài khoản kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng bật `CRYPTPROTECT_LOCAL_MACHINE` để nhiều người dùng trên cùng máy đọc chung blob; tệp chứa blob được đặt trong thư mục mà mọi tài khoản cục bộ đều có quyền đọc."
+        resolve: "Di chuyển tệp chứa blob vào thư mục chuyên biệt (như thư mục dữ liệu ứng dụng) và khóa chặt Windows NTFS ACL chỉ cho phép đúng tập người dùng, nhóm bảo mật hoặc Service SID được ủy quyền có quyền đọc/ghi (loại bỏ quyền Everyone và Users phổ thông). Nếu cần kiểm soát tách biệt hơn trong domain, thay machine scope bằng DPAPI-NG trỏ tới nhóm bảo mật cụ thể, hoặc tách secret theo từng user scope nếu không bắt buộc chia sẻ."
+        knowledge: "Cờ CRYPTPROTECT_LOCAL_MACHINE cho phép bất kỳ tài khoản hoặc tiến trình nào trên cùng máy tính gọi CryptUnprotectData thành công miễn là nó đọc được nội dung blob. Do đó, khi dùng machine scope, độ an toàn của bí mật phụ thuộc hoàn toàn vào NTFS/Registry ACL của nơi lưu blob và optional entropy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm sao chép blob được bảo vệ theo machine scope sang máy chủ dự phòng khác; `CryptUnprotectData` trên máy mới không thể giải mã dữ liệu."
+        resolve: "Không sao chép thô blob machine-scoped giữa các máy chủ vật lý hoặc VM; chuyển dữ liệu cấu hình cần di chuyển hoặc dự phòng sang giải pháp chia sẻ đa máy như DPAPI-NG (trỏ tới AD group chứa cả máy chính và máy dự phòng hoặc gMSA), bảo vệ qua KMS/Vault tập trung, hoặc thực hiện giải mã trên máy nguồn bằng ngữ cảnh hợp lệ rồi mã hóa lại qua kênh an toàn khi nạp sang máy đích."
+        knowledge: "Khóa master key của machine scope được sinh ngẫu nhiên và lưu cục bộ trong hệ thống của từng máy (kèm ràng buộc LSA của máy đó), không đồng bộ qua Active Directory như user scope domain. Vì vậy, blob machine-scoped gắn chặt vĩnh viễn với máy chủ đã tạo ra nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Blob được bảo vệ theo user scope được sao chép sang profile của người dùng khác trên cùng máy; nhóm hỗ trợ nhầm lỗi thành hỏng dữ liệu."
+        resolve: "Hướng dẫn đội hỗ trợ và cải thiện xử lý lỗi trong ứng dụng để phân biệt rõ lỗi sai ngữ cảnh bảo mật/khóa DPAPI (như NTE_BAD_KEY_STATE hoặc lỗi giải mã khi đổi user) với lỗi hỏng tệp lưu trữ; thiết kế quy trình xuất/nhập cấu hình giải mã ở phiên người dùng nguồn (hoặc yêu cầu nhập lại credential ở tài khoản đích) thay vì sao chép tệp blob thô giữa các user profile."
+        knowledge: "DPAPI trả lỗi giải mã thất bại ở tầng mật mã khi sai SID hoặc thiếu master key tương ứng mà không hiển thị thông báo phân biệt chi tiết cho người dùng cuối. Sao chép tệp cấu hình chứa blob user-scoped sang profile khác chắc chắn thất bại vì không có master key phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Master Key, thay đổi mật khẩu và Domain Backup Key"
+    cases:
+      - index: 0
+        situation: "Nhân viên đổi mật khẩu Windows theo quy trình có xác thực mật khẩu cũ, nhưng ứng dụng vẫn báo lỗi DPAPI do profile chưa được nạp đầy đủ trong phiên mới."
+        resolve: "Đảm bảo quy trình đăng nhập sau khi đổi mật khẩu thực hiện tải đầy đủ user profile (interactive logon hoặc cấu hình nạp profile cho dịch vụ) để Windows tự động mở master key bằng mật khẩu cũ và bọc lại bằng dẫn xuất mật khẩu mới; tránh thao tác chỉ dùng network logon không tải profile ngay sau lần đổi mật khẩu đầu tiên. Kiểm tra Event Log trạng thái đồng bộ master key trước khi kết luận lỗi."
+        knowledge: "Khi người dùng tự đổi mật khẩu hợp lệ (có xác thực mật khẩu cũ), Windows dùng mật khẩu cũ giải mã các DPAPI master key hiện hữu trong thư mục Protect của profile rồi mã hóa lại bằng mật khẩu mới. Nếu phiên mới chưa nạp user profile, DPAPI không truy cập được bộ master key đã cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Quản trị viên reset cưỡng bức mật khẩu tài khoản cục bộ sau khi người dùng quên mật khẩu; các blob DPAPI cũ không còn giải mã được bằng thông tin đăng nhập mới."
+        resolve: "Triển khai chính sách cảnh báo và biện pháp dự phòng trước khi reset cưỡng bức mật khẩu tài khoản cục bộ: khôi phục mật khẩu cũ qua Password Reset Disk hoặc dùng bản sao lưu bí mật/recovery key tách biệt (không phụ thuộc hoàn toàn vào DPAPI local user đối với dữ liệu không thể tái tạo). Nếu buộc phải reset mật khẩu cục bộ khi mất hẳn mật khẩu cũ, xác nhận chấp nhận mất khả năng mở blob cũ và cấp lại credential cho ứng dụng."
+        knowledge: "Đối với tài khoản Windows cục bộ (không gia nhập Active Directory), không có Domain Controller lưu bản sao khóa dự phòng (Domain Backup Key). Master key chỉ được bảo vệ bằng khóa dẫn xuất từ mật khẩu người dùng, nên reset mật khẩu bởi quản trị viên mà không có mật khẩu cũ sẽ làm mất vĩnh viễn khả năng giải mã các master key và blob cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Tài khoản domain bị reset mật khẩu trong tình huống khẩn cấp; máy trạm ngoại tuyến không thể liên hệ domain controller để sử dụng cơ chế phục hồi master key."
+        resolve: "Kết nối máy trạm vào mạng nội bộ (hoặc VPN trước đăng nhập) để hệ thống liên lạc được với Domain Controller thực hiện giao thức khôi phục master key thông qua Domain Backup Key (MS-BKRP), sau đó đăng nhập lại bằng mật khẩu mới để cập nhật bản sao master key cục bộ. Đưa bước kiểm tra kết nối DC vào quy trình hỗ trợ sau reset mật khẩu domain."
+        knowledge: "Trong môi trường Active Directory, mọi user master key đều có một bản sao được bọc thêm bằng Domain DPAPI Backup Key lưu kèm trong tệp master key. Khi quản trị viên reset mật khẩu domain, máy trạm không mở được master key bằng mật khẩu mới và buộc phải gọi giao thức MS-BKRP tới Domain Controller để giải mã phục hồi master key, việc này thất bại khi máy ngoại tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Domain backup key dùng cho DPAPI bị mất trong quá trình di chuyển domain controller; tổ chức không còn khả năng phục hồi một số master key của người dùng domain từ bản backup."
+        resolve: "Khẩn trương khôi phục Domain DPAPI Backup Key (lưu trong System State / AD LSA secrets) từ bản sao lưu System State hợp lệ của Domain Controller cũ trước khi mất hoàn toàn; nếu không còn bản sao lưu nào, tạo mới Backup Key trên DC và lập kế hoạch cho người dùng đăng nhập bình thường (hoặc tái bảo vệ master key khi phiên còn mở khóa) để bọc lại master key theo backup key mới. Luôn kiểm thử sao lưu System State đầy đủ trong mọi đợt di chuyển DC."
+        knowledge: "Domain DPAPI Backup Key là khóa gốc cấp domain dùng chung cho cơ chế phục hồi toàn bộ user master key của tài khoản AD. Mất khóa này không làm hỏng ngay phiên đang đăng nhập bình thường bằng mật khẩu hiện tại, nhưng sẽ làm mọi kịch bản khôi phục sau reset mật khẩu hoặc chuyển máy thất bại vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Khóa backup DPAPI cấp domain bị truy cập trái phép; nhóm ứng phó chưa xác định được phạm vi master key và dữ liệu người dùng có thể bị giải mã ngoại tuyến."
+        resolve: "Giả định kẻ tấn công có thể giải mã ngoại tuyến bất kỳ user master key domain nào từng được bảo vệ bởi backup key đó nếu thu thập được thư mục Protect và blob từ máy trạm, máy chủ hoặc bản backup; lập tức tạo Domain DPAPI Backup Key mới làm khóa ưu tiên trên DC, buộc xoay vòng toàn bộ bí mật nghiệp vụ, token, chứng chỉ cá nhân và mật khẩu ứng dụng từng lưu qua DPAPI trên các máy thuộc domain, đồng thời kiểm toán lại đặc quyền Domain Admin và bảo vệ System State backup."
+        knowledge: "Domain DPAPI Backup Key có giá trị tương đương khóa khôi phục chủ cho toàn bộ người dùng trong Active Directory: bất kỳ ai nắm được khóa này cùng tệp master key và DPAPI blob đều có thể giải mã toàn bộ bí mật của mọi tài khoản domain hoàn toàn ngoại tuyến mà không cần biết mật khẩu người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Optional Entropy, Description, ACL và toàn vẹn DPAPI Blob"
+    cases:
+      - index: 0
+        situation: "Ứng dụng bổ sung optional entropy khi gọi `CryptProtectData`, nhưng phiên bản mới tạo entropy khác phiên bản cũ nên dữ liệu đã lưu không còn giải mã được."
+        resolve: "Gắn thẻ phiên bản định dạng (schema/entropy version không nhạy cảm) đi kèm với DPAPI blob để phiên bản ứng dụng mới nhận diện chính xác cách tái tạo hoặc tra cứu bộ entropy tương ứng của dữ liệu cũ, sau đó tự động bảo vệ lại blob sang định dạng/entropy mới nhất khi đọc thành công. Không thay đổi logic tạo entropy khi chưa có lộ trình nâng cấp tương thích ngược."
+        knowledge: "Optional entropy tham gia trực tiếp vào hàm dẫn xuất khóa mã hóa và kiểm tra toàn vẹn bên trong DPAPI blob. Nếu bên giải mã không cung cấp lại chính xác từng byte chuỗi entropy đã truyền lúc bảo vệ, thao tác CryptUnprotectData sẽ từ chối giải mã hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Optional entropy được lưu cạnh blob trong cùng database và nhóm phát triển xem nó như một bí mật bổ sung độc lập với DPAPI."
+        resolve: "Không lưu optional entropy ngay cạnh blob nếu kỳ vọng nó chống lại tác nhân đọc được database; nếu muốn ngăn ứng dụng khác trong cùng ngữ cảnh người dùng giải mã, lưu giá trị entropy tách biệt ở nơi có quyền/ACL tách rời hoặc dùng thiết kế bảo vệ độc lập phù hợp mô hình đe dọa thay vì coi entropy lưu chung là khóa bí mật bổ sung."
+        knowledge: "Optional entropy không có hệ thống quản lý khóa riêng: nếu được lưu chung trong cùng bảng database hay tệp cấu hình với DPAPI blob, bất kỳ tiến trình nào đọc được blob cũng đọc được luôn entropy và truyền lại cho CryptUnprotectData, khiến entropy chỉ còn tác dụng phân tách logic chứ không tăng cường bí mật độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Entropy được tạo từ username có thể thay đổi khi người dùng đổi tên tài khoản; ứng dụng không lưu phiên bản hoặc giá trị entropy ban đầu để giải mã dữ liệu cũ."
+        resolve: "Tuyệt đối không dùng thuộc tính có thể thay đổi (như username, display name, email, hostname) làm đầu vào tính optional entropy; thay vào đó dùng định danh bất biến (như UUID ứng dụng cố định hoặc hằng số ngữ cảnh theo phiên bản) kết hợp lưu kèm version metadata. Với dữ liệu đã mã hóa bằng username cũ, giữ bảng ánh xạ lịch sử hoặc hỗ trợ nhập lại tên cũ một lần để di trú sang định dạng mới."
+        knowledge: "DPAPI đã tự động gắn danh tính người dùng thông qua SID bất biến bên trong hệ thống master key; việc cộng thêm optional entropy dựa trên username có thể thay đổi vừa dư thừa vừa gây mất khả năng giải mã mỗi khi tài khoản đổi tên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành dùng trường description của DPAPI blob để ghi token và thông tin nhạy cảm vì cho rằng metadata này được mã hóa cùng payload."
+        resolve: "Xóa toàn bộ token và thông tin nhạy cảm khỏi trường description (szDataDescr) của mọi blob hiện có, đóng gói toàn bộ thông tin nhạy cảm vào payload dữ liệu chính (pDataIn) trước khi gọi CryptProtectData, và chỉ dùng trường description cho nhãn phân loại không nhạy cảm (hoặc để rỗng). Xoay vòng ngay các token từng ghi vào trường description."
+        knowledge: "Trường description (szDataDescr) trong cấu trúc DPAPI blob chỉ được gắn vào tiêu đề để mô tả dữ liệu và dù được bảo toàn tính toàn vẹn, nó không hề được mã hóa—bất kỳ ai đọc được blob thô đều trích xuất trực tiếp được chuỗi description ở dạng plaintext."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Blob DPAPI được lưu trong registry nhưng ACL của key registry cho phép nhóm người dùng không liên quan sửa hoặc thay thế giá trị blob."
+        resolve: "Siết chặt Windows Registry ACL trên nhánh lưu blob DPAPI: tắt kế thừa quyền lỏng từ khóa cha nếu cần, chỉ cấp Full Control cho SYSTEM/Administrators và quyền đọc/ghi tối thiểu chỉ cho đúng tài khoản dịch vụ hoặc người dùng sở hữu blob; loại bỏ mọi quyền ghi của nhóm Users, Authenticated Users hay nhóm vận hành không liên quan. Bổ sung kiểm tra Registry ACL vào baseline hardening."
+        knowledge: "DPAPI bảo vệ tính bí mật và toàn vẹn nội tại của blob, nhưng nếu tác nhân khác có quyền ghi đè lên khóa Registry, chúng có thể xóa blob (gây từ chối dịch vụ), thay thế bằng blob tự tạo trong ngữ cảnh của mình (blob substitution) hoặc hoàn nguyên về blob phiên bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Database lưu blob DPAPI bị truncate trong một lần ghi dở; ứng dụng không có kiểm tra tính toàn vẹn ở tầng lưu trữ và báo lỗi giải mã không phân biệt được với lỗi khóa."
+        resolve: "Áp dụng ghi giao dịch nguyên tử (atomic transaction và kiểm tra checksum/độ dài kỳ vọng ở tầng lưu trữ trước khi gọi DPAPI) và kiểm tra mã lỗi trả về chi tiết của Windows API (GetLastError) để phân tách rõ lỗi định dạng/dữ liệu bị cắt cụt với lỗi thiếu master key, profile chưa sẵn sàng hoặc sai entropy. Không tự ý ghi đè hoặc xóa blob khi chưa xác minh nguyên nhân lỗi."
+        knowledge: "Một DPAPI blob có cấu trúc tiêu đề, tham số thuật toán, ciphertext và chữ ký toàn vẹn (MAC) ở cuối; mọi thao tác cắt cụt (truncation) dù chỉ vài byte trong DB hoặc tệp cấu hình đều khiến CryptUnprotectData thất bại do sai cấu trúc hoặc sai MAC, dễ bị chẩn đoán nhầm thành mất khóa nếu thiếu kiểm tra tầng lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý User Profile, tài khoản dịch vụ và ngữ cảnh impersonation"
+    cases:
+      - index: 0
+        situation: "Một bản backup chỉ giữ các blob đã mã hóa mà không giữ profile người dùng hoặc thông tin phục hồi cần thiết; khi khôi phục máy, dữ liệu không thể sử dụng."
+        resolve: "Đảm bảo chiến lược sao lưu cho hệ thống dùng DPAPI bao gồm đồng bộ toàn bộ thư mục User Profile (AppData\\Roaming\\Microsoft\\Protect cho user scope và thư mục System Protect cho machine scope) cùng System State/Domain Backup Key (trong môi trường AD) tại cùng mốc thời gian với dữ liệu ứng dụng. Diễn tập khôi phục định kỳ để kiểm chứng blob giải mã thành công sau restore."
+        knowledge: "DPAPI blob không tự chứa khóa giải mã ở dạng mở mà tham chiếu tới GUID của master key nằm trong thư mục Protect của User/System Profile. Sao lưu blob tách rời khỏi tập tin master key và cơ chế mở khóa tương ứng khiến dữ liệu khôi phục vĩnh viễn không thể giải mã khi mất máy gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Profile người dùng được chuyển sang file server bằng roaming profile nhưng thư mục chứa DPAPI master key bị loại khỏi chính sách đồng bộ."
+        resolve: "Rà soát chính sách Roaming Profile / Folder Redirection / Profile Container để gỡ bỏ quy tắc loại trừ thư mục AppData\\Roaming\\Microsoft\\Protect và Credentials khỏi danh sách đồng bộ; đồng thời kiểm tra quyền trên file server đảm bảo người dùng có quyền đọc/ghi đồng bộ đầy đủ cho thư mục này và kiểm chứng bằng đăng nhập chéo trên hai máy trạm khác nhau."
+        knowledge: "DPAPI lưu các tệp master key trong thư mục Protect bên trong Roaming AppData của User Profile. Nếu chính sách roaming profile bỏ qua thư mục này khi đồng bộ, người dùng sang máy khác vẫn thấy tệp ứng dụng chứa blob nhưng thiếu master key cục bộ để giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ Windows chạy dưới tài khoản service chuyên dụng nhưng profile của tài khoản chưa được tạo hoặc nạp; thao tác DPAPI thất bại khi khởi động dịch vụ."
+        resolve: "Cấu hình khởi tạo và nạp đầy đủ user profile cho tài khoản dịch vụ chuyên dụng (đảm bảo khóa ProfileImagePath hợp lệ, chạy phiên khởi tạo profile hoặc dùng Managed Service Account / gMSA được hệ điều hành hỗ trợ nạp profile đúng cách), hoặc chuyển sang DPAPI-NG / kho bí mật tách biệt không phụ thuộc profile tương tác. Kiểm thử khởi động lại máy chủ để xác minh dịch vụ giải mã được ngay khi boot."
+        knowledge: "Khác với tài khoản người dùng đăng nhập qua màn hình desktop, một Windows Service (đặc biệt khi dùng tài khoản mới hoặc chạy non-interactive) không tự động tạo đầy đủ user profile trên đĩa trừ khi được cấu hình đúng, dẫn tới DPAPI không tìm thấy nơi lưu hoặc đọc master key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ impersonate người dùng để giải mã blob rồi quay lại service identity trước khi gọi `CryptUnprotectData`; thread context thay đổi khiến API dùng sai ngữ cảnh."
+        resolve: "Kiểm soát chặt phạm vi khối lệnh impersonation: gọi CryptUnprotectData (cùng các bước chuẩn bị đầu vào cần ngữ cảnh người dùng) ngay trong khi thread đang impersonate hợp lệ và đã nạp profile người dùng, sau đó mới hoàn nguyên trở lại danh tính dịch vụ; hoặc thiết kế để dịch vụ tự quản lý bí mật bằng danh tính dịch vụ của chính mình thay vì phụ thuộc vào impersonation token."
+        knowledge: "Windows DPAPI xác định ngữ cảnh người dùng (user scope) bằng cách đọc token hiệu lực của thread đang thực thi (impersonation token nếu có, nếu không mới dùng process token). Hoàn nguyên danh tính trước khi gọi CryptUnprotectData làm API dùng sai ngữ cảnh của tiến trình dịch vụ thay vì người dùng đã mã hóa blob."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng chuyển từ tài khoản dịch vụ cũ sang tài khoản dịch vụ mới nhưng vẫn kỳ vọng service identity mới giải mã được blob user-scoped do tài khoản cũ tạo."
+        resolve: "Thực hiện bước chuyển đổi dữ liệu trong quá trình thay đổi service account: sử dụng ngữ cảnh của tài khoản dịch vụ cũ (hoặc quy trình migration một lần trước khi tắt tài khoản cũ) để giải mã toàn bộ blob hiện hữu và mã hóa lại ngay dưới tài khoản dịch vụ mới, hoặc chuyển sang DPAPI-NG trỏ tới nhóm bảo mật chứa cả tài khoản cũ và mới (hay KMS tập trung) để tránh phụ thuộc cứng vào một service account SID đơn lẻ."
+        knowledge: "Mỗi tài khoản dịch vụ mới có một SID riêng biệt và master key DPAPI độc lập; việc đổi sang tài khoản dịch vụ mới tương đương đổi sang một người dùng hoàn toàn khác, nên không thể tự động giải mã các blob user-scoped đã tạo trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm triển khai dịch vụ dưới LocalSystem và dùng machine scope; nhiều tiến trình khác chạy trên máy có quyền truy cập blob do ACL chia sẻ quá rộng."
+        resolve: "Hạ đặc quyền dịch vụ từ LocalSystem xuống tài khoản chuyên biệt tối thiểu (Virtual Service Account NT SERVICE\\<Name> hoặc gMSA), bảo vệ dữ liệu bằng user scope của chính service account đó (hoặc nếu buộc dùng machine scope thì khóa NTFS/Registry ACL chỉ cấp quyền đọc cho đúng Service SID của dịch vụ đó và xóa quyền Users/Authenticated Users). Đồng thời kiểm toán mọi tiến trình chạy cùng máy để bảo đảm cô lập đúng mức."
+        knowledge: "Chạy dưới LocalSystem kết hợp CRYPTPROTECT_LOCAL_MACHINE và ACL lỏng lẻo mở rộng bề mặt lộ bí mật tới mọi tiến trình chạy trên máy chủ có quyền đọc tệp blob, phá bỏ nguyên tắc phân tách đặc quyền giữa các dịch vụ cùng host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phiên không tương tác, lưu trữ dùng chung, VDI và sai lệch snapshot"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng desktop gọi API bảo vệ dữ liệu trong session không tương tác và bị chặn bởi cấu hình UI prompt; nhóm vận hành không phân biệt lỗi UI với lỗi master key."
+        resolve: "Khi gọi CryptProtectData / CryptUnprotectData từ tác vụ nền, dịch vụ hoặc phiên không tương tác, luôn truyền cờ CRYPTPROTECT_UI_FORBIDDEN để cấm DPAPI hiển thị hộp thoại xác nhận tương tác và đặt cấu trúc prompt là NULL. Phía vận hành cần ghi nhận mã lỗi Win32 cụ thể để tách biệt lỗi chặn UI trong session 0 với lỗi hỏng master key."
+        knowledge: "Nếu cấu hình truyền vào DPAPI yêu cầu hộp thoại nhắc người dùng hoặc thiếu cờ CRYPTPROTECT_UI_FORBIDDEN trong phiên không tương tác (Session 0), Windows không thể mở cửa sổ tương tác và trả lỗi thất bại dù master key hoàn toàn bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng lưu DPAPI blob trong thư mục tạm có ACL kế thừa từ thư mục dùng chung; người dùng khác có thể sao chép blob và thử giải mã trong ngữ cảnh của họ."
+        resolve: "Di chuyển nơi lưu DPAPI blob từ thư mục tạm dùng chung sang thư mục dữ liệu riêng của người dùng (LocalAppData hoặc AppData có quyền riêng chỉ thuộc user và SYSTEM) hoặc thư mục ứng dụng được thiết lập ACL tường minh (explicit ACL không kế thừa quyền đọc của Users). Kể cả với user-scoped blob, vẫn phải khóa ACL để chặn đọc description/kích thước hoặc tấn công ghi đè/xóa tệp."
+        knowledge: "Thư mục tạm dùng chung thường có quyền đọc và liệt kê rộng cho nhiều người dùng cục bộ. Lưu blob tại đó làm lộ sự tồn tại, metadata description không mã hóa và tạo điều kiện cho người dùng khác đánh cắp tệp blob (đặc biệt nguy hiểm nếu ứng dụng cấu hình nhầm sang machine scope)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Blob user-scoped được đồng bộ qua cloud drive sang máy cá nhân; người dùng kỳ vọng dữ liệu tự giải mã trên máy khác dù master key và ngữ cảnh bảo vệ khác nhau."
+        resolve: "Ngăn đồng bộ tệp chứa DPAPI blob sang máy không cùng ngữ cảnh bằng cách lưu ở thư mục không đồng bộ đám mây (như LocalAppData) và buộc ứng dụng xử lý tình huống không giải mã được bằng thông báo yêu cầu người dùng đăng nhập/cấp lại credential trên thiết bị mới. Nếu nghiệp vụ bắt buộc đồng bộ bí mật đa thiết bị, dùng cơ chế bảo vệ đa máy có mã hóa riêng gắn với danh tính tập trung (KMS/Vault/DPAPI-NG trong domain) thay cho DPAPI cục bộ."
+        knowledge: "Trên các máy cá nhân độc lập (workgroup hoặc không dùng chung AD domain backup và roaming profile), mỗi máy giữ SID cục bộ và master key hoàn toàn riêng biệt, nên đồng bộ tệp blob qua cloud drive không thể mang theo ngữ cảnh giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng chạy trong VDI non-persistent; profile bị xóa sau mỗi phiên nhưng blob được lưu ở ổ đĩa bền vững, khiến lần đăng nhập tiếp theo không còn ngữ cảnh giải mã."
+        resolve: "Trong hạ tầng VDI non-persistent, triển khai giải pháp quản lý profile bền vững (như Profile Container / Roaming Profile có đồng bộ thư mục Protect) hoặc nếu cố ý không lưu profile giữa các phiên thì chuyển lưu trữ bí mật dài hạn của ứng dụng sang kho bí mật mạng trung tâm (KMS/Vault gắn với SSO/OIDC người dùng) thay vì DPAPI cục bộ gắn vào VDI profile tạm thời."
+        knowledge: "Non-persistent VDI tái tạo trạng thái hệ điều hành và profile sau mỗi lần đăng xuất; nếu tệp blob nằm trên ổ đĩa bền vững ngoài profile nhưng tệp master key trong profile lại bị xóa sạch, người dùng mất hoàn toàn khóa giải mã ở phiên làm việc kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Máy trạm được khôi phục về snapshot cũ trong khi blob trên ổ dữ liệu đã được cập nhật bằng master key mới; hai trạng thái không còn tương thích."
+        resolve: "Thực hiện đồng bộ điểm khôi phục (consistent snapshot) giữa phân vùng hệ thống chứa thư mục Protect và phân vùng dữ liệu chứa blob khi rollback máy trạm; nếu snapshot hệ thống đã cũ hơn master key mới, trong môi trường Active Directory tiến hành kết nối DC để khôi phục nếu còn tệp master key hoặc yêu cầu cấp lại credential nếu master key mới chưa từng được sao lưu."
+        knowledge: "DPAPI xoay vòng master key định kỳ tạo GUID master key mới trong thư mục Protect. Khôi phục ổ hệ điều hành về snapshot cũ trong khi giữ ổ dữ liệu mới tạo ra trạng thái sai lệch khiến blob mới trỏ tới một master key GUID không tồn tại trên bản snapshot cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giới hạn mô hình đe dọa, bảo vệ plaintext và kiến trúc đa nút"
+    cases:
+      - index: 0
+        situation: "Ứng dụng dùng DPAPI để bảo vệ refresh token nhưng malware chạy dưới cùng user context có thể gọi API giải mã và lấy plaintext khi người dùng đăng nhập."
+        resolve: "Bổ sung các lớp phòng vệ bảo vệ user context (EDR và kiểm soát thực thi ứng dụng AppLocker/WDAC chặn mã độc chạy dưới quyền user), giữ token ở mức ngắn hạn kèm cơ chế phát hiện reuse (refresh token rotation) hoặc ràng buộc khóa phần cứng không thể xuất (TPM-backed key / device-bound token) cho credential tối quan trọng thay vì chỉ trông chờ vào DPAPI trước tiến trình độc hại cùng user."
+        knowledge: "Mô hình đe dọa của DPAPI bảo vệ dữ liệu tĩnh trên đĩa khỏi các user khác và truy cập vật lý offline; nó không cô lập được giữa hai tiến trình chạy dưới cùng một user SID trong phiên đang hoạt động, vì hệ điều hành cho phép tiến trình cùng danh tính gọi CryptUnprotectData hợp pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm bảo mật coi DPAPI là ranh giới chống local administrator; quản trị viên máy có thể kiểm soát tiến trình, profile hoặc môi trường thực thi của người dùng."
+        resolve: "Điều chỉnh lại mô hình đe dọa và kiến trúc: không coi DPAPI là hàng rào chống lại quản trị viên cục bộ trên máy; để bảo vệ bí mật cấp tổ chức trước admin máy trạm/máy chủ, giữ khóa giải mã và thao tác nhạy cảm trên dịch vụ từ xa tách biệt (server-side backend/KMS với xác thực phiên người dùng riêng hoặc HSM/TPM attestation) và siết chặt số lượng local administrator bằng PAW/JIT."
+        knowledge: "Local Administrator (và SYSTEM) trên Windows có đặc quyền gỡ lỗi tiến trình, chèn mã vào tiến trình người dùng, đọc bộ nhớ RAM hoặc thao tác LSA/registry để trích xuất khóa DPAPI khi người dùng đang hoạt động. Do đó DPAPI không cung cấp khả năng chống lại quản trị viên toàn quyền của chính máy đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng giải mã secret bằng DPAPI rồi giữ plaintext trong bộ nhớ toàn bộ thời gian chạy; memory dump phục vụ chẩn đoán làm lộ token."
+        resolve: "Áp dụng cơ chế xử lý bí mật trong bộ nhớ tối thiểu (just-in-time decryption): chỉ giải mã secret ngay lúc cần sử dụng rồi xóa sạch (zeroize) vùng nhớ chứa plaintext ngay sau khi hoàn tất, hạn chế tạo nhiều bản sao chuỗi bất biến trong bộ nhớ quản lý (ưu tiên bộ đệm byte có thể xóa hoặc mã hóa bộ nhớ như CryptProtectMemory), và tắt chế độ thu thập full memory dump (hoặc đặt ACL nghiêm ngặt + mã hóa tệp dump) trên môi trường production."
+        knowledge: "DPAPI chỉ bảo vệ dữ liệu khi lưu trữ nghỉ (at rest); ngay sau khi CryptUnprotectData trả về, dữ liệu nằm dạng plaintext trong không gian địa chỉ của tiến trình và sẽ lộ nguyên văn trong crash dump, tệp ngủ đông (hibernation) hoặc khi tiến trình bị đọc bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Blob được bảo vệ an toàn trên đĩa nhưng ứng dụng ghi giá trị sau giải mã vào log khi gặp lỗi kết nối; log được gửi tới hệ thống tập trung có nhiều người đọc."
+        resolve: "Tách biệt rõ ràng lớp giải mã cấu hình khỏi lớp logging: thực thi bộ lọc redaction/masking tự động cho mọi trường nhạy cảm (connection string, password, token, API key) trước khi ghi log, chỉ log mã lỗi kết nối và tên định danh secret (không log giá trị sau giải mã), đồng thời dọn sạch và xoay vòng ngay các secret đã lỡ gửi vào kho log tập trung."
+        knowledge: "Bảo vệ mật mã mạnh ở tầng lưu trữ (DPAPI) trở nên vô nghĩa nếu vòng đời dữ liệu bị rò rỉ ngay sau bước giải mã qua thông báo lỗi, exception trace hoặc debug log chuyển sang kho lưu trữ dùng chung có mức kiểm soát thấp hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhiều người dùng dùng chung một tài khoản Windows để chạy ứng dụng kiosk; blob user-scoped của tài khoản đó trở thành bí mật chung không thể quy trách nhiệm."
+        resolve: "Chuyển sang cấp tài khoản định danh cá nhân riêng biệt cho từng người dùng (hoặc đăng nhập phiên ứng dụng riêng bằng OIDC/SSO với token lưu tạm trong bộ nhớ phiên không ghi bền vững xuống profile dùng chung), thiết lập kiosk tự động dọn sạch phiên và xóa bộ nhớ/credential mỗi lần người dùng kết thúc thao tác (auto-logoff và session cleanup)."
+        knowledge: "DPAPI user scope gắn khóa bảo vệ với Windows account SID chứ không phân biệt được ai đang ngồi trước bàn phím nếu nhiều người dùng chung một tài khoản hệ điều hành; mọi bí mật lưu theo tài khoản chung đều mất tính riêng tư và không thể quy trách nhiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Máy chủ ứng dụng dùng machine scope để bảo vệ cấu hình; một tiến trình không tin cậy có quyền đọc blob và chạy dưới cùng máy có thể yêu cầu giải mã."
+        resolve: "Không dùng machine scope trên máy chủ chia sẻ nhiều workload có mức tin cậy khác nhau; chuyển sang chạy từng ứng dụng dưới tài khoản dịch vụ riêng (Virtual Account hoặc gMSA) kết hợp user scope, khóa chặt NTFS ACL chỉ cấp quyền cho đúng Service SID sở hữu tệp cấu hình, hoặc tách ứng dụng ra VM/container cô lập riêng kết hợp lấy bí mật qua KMS/Vault có xác thực workload riêng biệt."
+        knowledge: "Ở chế độ machine scope, DPAPI chỉ xác minh yêu cầu giải mã xuất phát từ chính máy chủ đó chứ không kiểm tra danh tính tiến trình gọi API. Vì vậy, trên máy chủ đa dịch vụ (shared host), mọi tiến trình đọc được tệp blob đều có thể nhờ OS giải mã giùm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng lưu blob trong database dùng chung cho nhiều node; mỗi node có machine scope riêng nên node dự phòng không thể giải mã dữ liệu do node chính tạo."
+        resolve: "Loại bỏ DPAPI machine scope cho dữ liệu lưu tập trung dùng chung đa node; thay thế bằng DPAPI-NG cấu hình descriptor trỏ tới nhóm Active Directory chứa các tài khoản máy chủ/gMSA của cụm, hoặc dùng mô hình Envelope Encryption với KMS/HSM tập trung (hay Vault) để mọi node hợp lệ trong cụm đều unwrap được khóa giải mã dữ liệu nhất quán."
+        knowledge: "DPAPI truyền thống (CryptProtectData với CRYPTPROTECT_LOCAL_MACHINE) được thiết kế gắn liền với từng máy đơn lẻ, không có cơ chế đồng bộ machine master key giữa các máy chủ trong cụm HA hoặc cân bằng tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một cụm máy dùng chung user profile để chạy tác vụ nền; việc đồng thời cập nhật master key hoặc profile gây lỗi giải mã không ổn định giữa các node."
+        resolve: "Không dùng chung một thư mục roaming profile đồng thời cho nhiều node chạy song song; chuyển cụm tác vụ nền sang dùng gMSA (Group Managed Service Accounts) kết hợp DPAPI-NG hoặc kho bí mật phân tán tập trung (KMS/Vault) vốn được thiết kế cho truy cập đồng thời an toàn, tách biệt lưu trữ cấu hình theo từng node."
+        knowledge: "User profile trên Windows (NTUSER.DAT và thư mục DPAPI Protect) không được thiết kế cho cơ chế đa máy chủ ghi đồng thời (concurrent shared profile access); việc hai node cùng lúc cập nhật hoặc xoay vòng master key gây xung đột tệp, khóa tệp và sai lệch bản đồ khóa giữa các máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Khôi phục sao lưu, chẩn đoán lỗi giải mã và di chuyển hệ thống"
+    cases:
+      - index: 0
+        situation: "Người dùng xóa profile cục bộ để giải phóng dung lượng nhưng không biết thư mục DPAPI master key chứa dữ liệu cần thiết để mở các blob đã lưu."
+        resolve: "Bảo vệ thư mục Protect bằng chính sách sao lưu tự động, áp dụng quy trình chuẩn khi xử lý lỗi profile (sao lưu/di chuyển AppData\\Roaming\\Microsoft\\Protect và Credentials trước khi tái tạo profile), và với dữ liệu dài hạn quan trọng không phụ thuộc duy nhất vào profile cục bộ mà dùng thêm lớp khôi phục ở tầng domain/KMS."
+        knowledge: "Thư mục DPAPI master key ẩn nằm trong User Profile cục bộ; việc xóa hẳn profile trên máy không có domain backup hay bản sao lưu đồng bộ sẽ phá hủy vĩnh viễn các khóa đối xứng cần thiết để mở mọi tệp/token từng bảo vệ bởi DPAPI trên máy đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm hỗ trợ khôi phục file dữ liệu từ backup nhưng không kiểm tra rằng blob DPAPI và profile/master key thuộc cùng thời điểm snapshot."
+        resolve: "Cập nhật runbook khôi phục dữ liệu yêu cầu kiểm tra tính đồng bộ điểm khôi phục (point-in-time consistency): luôn khôi phục đồng thời tệp blob dữ liệu và thư mục DPAPI master key trong profile từ cùng một mốc backup (hoặc nếu đã mất master key cũ ở bản cục bộ trong môi trường AD thì kiểm tra phục hồi qua Domain Backup Key nếu tệp master key có trong backup). Thực hiện kiểm thử giải mã ngay sau khi khôi phục trên môi trường cô lập."
+        knowledge: "Nếu chỉ khôi phục tệp blob từ quá khứ trong khi master key hiện tại trên máy đã bị xóa hoặc xoay vòng không còn tệp khóa cũ, chuỗi tham chiếu GUID trong blob sẽ không khớp với tập master key hiện có trên hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng xử lý lỗi `CryptUnprotectData` bằng cách xóa blob và tạo secret mới mặc định; lỗi do profile chưa sẵn sàng khiến dữ liệu cũ bị mất vĩnh viễn."
+        resolve: "Sửa logic xử lý lỗi trong ứng dụng theo nguyên tắc fail-safe (không tự hủy dữ liệu khi giải mã lỗi): khi CryptUnprotectData thất bại, phân loại lỗi tạm thời (như profile chưa sẵn sàng hoặc dịch vụ nền chưa khởi động xong) để thực hiện retry có backoff và cảnh báo quản trị viên; nếu lỗi kéo dài, giữ nguyên hoặc di chuyển blob cũ sang tệp sao lưu cách ly (quarantine) kèm log chi tiết thay vì tự động xóa ghi đè bằng secret mới."
+        knowledge: "Hành vi tự động reset hoặc xóa blob khi gặp ngoại lệ giải mã biến một lỗi tạm thời có thể phục hồi (như race condition khi khởi động hoặc độ trễ tải profile) thành sự cố mất mát credential/khóa vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng gặp lỗi giải mã sau khi cập nhật Windows; nhóm vận hành chưa phân biệt thay đổi quyền profile, lỗi master key, entropy mismatch và blob corruption."
+        resolve: "Xây dựng quy trình chẩn đoán có cấu trúc gồm 4 bước: (1) Kiểm tra danh tính tiến trình thực thi và xác minh profile đã nạp đầy đủ kèm quyền NTFS trên thư mục Protect; (2) Đối chiếu mã lỗi chuẩn Win32 (GetLastError) và Event Log Microsoft-Windows-Crypto-DPAPI; (3) Kiểm tra tính toàn vẹn/hash của blob lưu trữ để loại trừ truncation hoặc corruption; (4) Xác minh phiên bản ứng dụng xem logic truyền optional entropy hay flags có thay đổi sau bản cập nhật hay không."
+        knowledge: "Lỗi CryptUnprotectData có thể bắt nguồn từ nhiều lớp khác nhau (ACL profile, trạng thái master key/DC, sai lệch entropy hoặc hỏng dữ liệu blob). Có nhật ký chẩn đoán Crypto-DPAPI và phân tách kiểm tra từng lớp giúp rút ngắn đáng kể thời gian xác định nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "DPAPI blob được dùng để bảo vệ khóa mã hóa dữ liệu dài hạn nhưng không có inventory ghi nhận blob thuộc user, máy, phiên bản ứng dụng hoặc dữ liệu nào."
+        resolve: "Thiết kế inventory quản lý khóa/secret tối thiểu cho mọi tài sản sử dụng DPAPI dài hạn: ghi nhận blob_id, scope (user/machine/DPAPI-NG), định danh chủ thể (SID/service account/machine name), đường dẫn lưu blob, app_version, loại dữ liệu phụ thuộc và phương án sao lưu/khôi phục tương ứng. Hạn chế dùng DPAPI trực tiếp bảo vệ dữ liệu nghiệp vụ lưu trữ nhiều năm; ưu tiên lưu master key trong KMS/HSM có quản lý vòng đời chuẩn."
+        knowledge: "DPAPI ban đầu được thiết kế để bảo vệ secret cục bộ cho hệ điều hành và ứng dụng đầu cuối; dùng nó làm neo bảo vệ khóa mã hóa dữ liệu dài hạn mà thiếu inventory sẽ dẫn tới mất kiểm soát khi thay đổi máy chủ, nâng cấp OS hoặc luân chuyển nhân sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức cần di chuyển ứng dụng sang máy mới; blob hiện tại gắn với machine scope nhưng quy trình migration chỉ sao chép file cấu hình và database."
+        resolve: "Đưa bước chuyển đổi bí mật vào runbook migration máy chủ: trước khi tắt máy cũ, chạy công cụ chuyển đổi trên máy cũ để giải mã các blob machine-scoped bằng chính ngữ cảnh máy cũ, chuyển dữ liệu qua kênh mã hóa (hoặc bọc tạm bằng khóa chuyển giao ngắn hạn) sang máy mới rồi gọi CryptProtectData lại trên máy mới (tốt nhất chuyển hẳn sang DPAPI-NG dùng AD group/gMSA hoặc KMS tập trung để các lần chuyển máy sau không còn phụ thuộc machine scope)."
+        knowledge: "Machine scope ràng buộc blob vào bộ master key cục bộ duy nhất của phần cứng/cài đặt Windows trên máy cũ. Sao chép tệp cấu hình thô sang máy mới chắc chắn gây lỗi giải mã sau cutover nếu thiếu bước giải mã-tái mã hóa hoặc tái nhập credential."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chuyển đổi sang dịch vụ, kiểm soát ACL theo SID và ranh giới tenant"
+    cases:
+      - index: 0
+        situation: "Ứng dụng desktop lưu secret bằng user scope nhưng được chuyển sang Windows service chạy dưới virtual account; danh tính chạy thực tế khác với danh tính tạo blob."
+        resolve: "Không sao chép blob cũ do tài khoản người dùng desktop tạo để dùng trực tiếp cho dịch vụ; thực hiện bước tái cấu hình/nạp lại credential trong ngữ cảnh của tài khoản dịch vụ mới (NT SERVICE\\<ServiceName> hoặc gMSA) sau khi đảm bảo profile của tài khoản dịch vụ đã được nạp sẵn sàng (hoặc nếu cần cả ứng dụng desktop quản lý cấu hình lẫn service đọc cấu hình thì chuyển sang DPAPI-NG descriptor cấp quyền cho đúng cả hai danh tính hoặc dùng kho cấu hình/secret tập trung)."
+        knowledge: "Tài khoản ảo dịch vụ (NT SERVICE\\<Name>) có một Service SID duy nhất tách biệt hoàn toàn với tài khoản người dùng tương tác trước đó. Vì vậy nó không thể giải mã blob user-scoped do tài khoản desktop cũ tạo ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tiến trình chạy dưới impersonation token có quyền đọc file blob nhưng token không có profile tương ứng; thao tác unprotect thất bại dù file ACL cho phép."
+        resolve: "Khi dịch vụ cần thao tác DPAPI thay mặt người dùng qua impersonation, đảm bảo user profile của người dùng đó được tải trước khi gọi API (qua LoadUserProfile nếu tiến trình có đặc quyền phù hợp hoặc sử dụng luồng xác thực đầy đủ), hoặc thiết kế lại kiến trúc để phần client chạy trong phiên người dùng tự giải mã rồi gửi token qua kênh an toàn (hay để dịch vụ dùng chính danh tính dịch vụ/KMS của mình thay vì phụ thuộc vào DPAPI user profile trong impersonation token)."
+        knowledge: "Nhiều loại impersonation token (như network logon token, S4U2Self hoặc token cấp độ Identification) không kích hoạt tải user profile cục bộ hay mở khóa user master key vào bộ nhớ LSA; do đó ngay cả khi NTFS ACL cho phép đọc tệp, DPAPI vẫn thiếu khóa người dùng để thực hiện unprotect."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm triển khai `CRYPTPROTECT_LOCAL_MACHINE` cho dữ liệu cần chia sẻ trong máy nhưng không giới hạn ACL theo service SID; mọi service có quyền đọc file đều có thể yêu cầu unprotect."
+        resolve: "Thiết lập Windows NTFS/Registry ACL tường minh trên tệp/khóa chứa blob machine-scoped chỉ cấp quyền Read cho đúng Service SID cụ thể (NT SERVICE\\<ServiceA>, NT SERVICE\\<ServiceB>) hoặc nhóm bảo mật chuyên biệt chứa các dịch vụ được phép, gỡ bỏ hoàn toàn quyền đọc của Users, Authenticated Users và các tài khoản dịch vụ khác. Cân nhắc chuyển sang DPAPI-NG hoặc tách secret theo từng dịch vụ nếu không cần chia sẻ."
+        knowledge: "Với machine scope, hệ điều hành không phân biệt service nào đang gọi CryptUnprotectData; kiểm soát truy cập ở mức tiến trình/dịch vụ hoàn toàn dựa vào Service SID (một định danh riêng mà Windows gán cho từng dịch vụ độc lập ngay cả khi dùng Virtual Account) đặt trên ACL của nơi chứa blob."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng đặt `CRYPTPROTECT_UI_FORBIDDEN` để chạy không tương tác nhưng một nhánh xử lý vẫn kỳ vọng hiển thị prompt xác nhận; lỗi phát sinh chỉ trên máy chủ không có desktop session."
+        resolve: "Rà soát và loại bỏ hoàn toàn các nhánh xử lý phụ thuộc vào UI prompt trong các tác vụ chạy trên máy chủ hoặc dịch vụ nền (cách ly logic UI xác nhận ra khỏi thư viện xử lý secret cốt lõi), thay thế xác nhận tương tác bằng kiểm soát quyền truy cập ở mức tài khoản/ACL và chính sách vận hành trước khi chạy dịch vụ. Kiểm thử toàn bộ các luồng thực thi trên môi trường Session 0 / máy chủ không có desktop session."
+        knowledge: "Khi cờ CRYPTPROTECT_UI_FORBIDDEN được đặt, DPAPI sẽ ngay lập tức trả lỗi thay vì hiển thị hộp thoại nếu gặp cờ prompt hoặc tình huống cần tương tác người dùng; các ứng dụng desktop chuyển sang chạy trên server thường vấp lỗi này ở các nhánh ít chạy nếu không tách biệt giao diện khỏi tầng bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Blob được truyền giữa các thành phần qua message queue; message bị gửi nhầm tenant và consumer dùng cùng service identity có thể giải mã dữ liệu ngoài phạm vi nghiệp vụ."
+        resolve: "Gắn tenant_id (lấy từ ngữ cảnh đã xác thực) làm optional entropy hoặc Authenticated Associated Data (AAD) ở tầng mã hóa/DPAPI trước khi đưa thông điệp lên queue, và trên consumer bắt buộc kiểm tra đối chiếu tenant_id đích của queue/request trước khi giải mã bằng entropy tương ứng. Tốt hơn nữa, không truyền DPAPI blob cục bộ qua message queue phân tán giữa nhiều máy; sử dụng mã hóa đầu-cuối hoặc envelope encryption với khóa và ngữ cảnh tách biệt theo từng tenant."
+        knowledge: "Dùng chung một service identity (hoặc DPAPI machine scope) để giải mã thông điệp của nhiều tenant khiến bảo mật cô lập dữ liệu phụ thuộc hoàn toàn vào tính đúng đắn của định tuyến queue. Ràng buộc tenant_id trực tiếp vào phép biến đổi mật mã (entropy/AAD) bảo đảm consumer sai tenant không thể giải mã dù nhận nhầm bản tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Bảo vệ phân tán và quản trị descriptor với DPAPI-NG"
+    cases:
+      - index: 0
+        situation: "DPAPI-NG protection descriptor trỏ tới SID của một nhóm Active Directory; sau khi nhóm được tái cấu trúc, thành viên hợp lệ không còn giải mã được secret."
+        resolve: "Quản trị các nhóm AD dùng cho DPAPI-NG Protection Descriptor dưới dạng nhóm bảo mật chuyên dụng ổn định tách khỏi các nhóm thay đổi theo cơ cấu tổ chức phòng ban, đồng thời lập quy trình pre-rotation: trước khi xóa hoặc thay thế nhóm AD cũ, tạo/cập nhật protection descriptor bao gồm cả SID nhóm cũ và nhóm mới (dùng toán tử OR) để tái bọc secret, kiểm thử toàn bộ thành viên nhóm mới giải mã thành công rồi mới gỡ nhóm cũ."
+        knowledge: "DPAPI-NG (CNG DPAPI) gắn khóa bảo vệ với chuỗi Protection Descriptor tham chiếu trực tiếp tới SID bất biến của đối tượng hoặc nhóm trong Active Directory. Khi xóa hoặc thay nhóm AD mà không re-protect dữ liệu bằng descriptor mới trước, chuỗi khóa phân quyền bị đứt gãy và thành viên mới không thể mở lại secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "DPAPI-NG dùng descriptor quá rộng trỏ tới nhóm chứa cả tài khoản nhà thầu; người dùng ngoài đội vận hành vẫn có thể được phép unprotect dữ liệu."
+        resolve: "Tạo nhóm bảo mật riêng biệt có phạm vi hẹp chỉ gồm đúng tài khoản dịch vụ (gMSA) hoặc nhân sự vận hành được phê duyệt cho ứng dụng đó, thực hiện re-protect (mã hóa lại secret bằng NCryptProtectSecret với descriptor thu hẹp mới), thu hồi và xoay vòng giá trị secret gốc bên trong (API key, DB password) vì các tài khoản nhà thầu từng nằm trong nhóm rộng trước đây có thể đã đọc được plaintext. Kiểm toán định kỳ thành viên các nhóm nằm trong DPAPI-NG descriptor."
+        knowledge: "DPAPI-NG ủy quyền quyết định giải mã dựa trên tập hợp thực thể thỏa mãn Protection Descriptor (SID người dùng, nhóm AD hoặc điều kiện thuộc tính). Dùng chung nhóm AD rộng sẵn có khiến mọi thành viên thừa hưởng mặc nhiên quyền giải mã từ Domain Controller (KDC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng dùng DPAPI-NG để chia sẻ secret giữa nhiều máy domain-joined nhưng máy mới chưa có kết nối domain hoặc không đáp ứng điều kiện xác thực cần thiết."
+        resolve: "Đảm bảo máy chủ mới đã gia nhập Active Directory domain hoàn chỉnh, có kết nối mạng tới Domain Controller (KDC) hỗ trợ chuẩn KDC key distribution cho DPAPI-NG và cập nhật xong ticket/group membership trước khi khởi chạy ứng dụng. Khi cần ứng dụng chạy ở môi trường DMZ/tách rời không có kết nối tới DC lúc runtime, không dùng DPAPI-NG làm cơ chế chính mà chuyển sang giải pháp secret store hỗ trợ truy cập qua API/mTLS độc lập."
+        knowledge: "Khác với DPAPI truyền thống giải mã hoàn toàn cục bộ bằng master key trên máy, DPAPI-NG sử dụng cơ chế bảo vệ nhóm dựa trên khóa phân phối từ Active Directory KDC (MS-GKDI). Máy mới chưa có liên lạc tới DC hoặc thiếu quyền xác thực KDC sẽ không lấy được khóa nhóm để giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quyền thành viên Active Directory vừa thay đổi nhưng token hoặc thông tin nhóm chưa được cập nhật trên máy; kết quả truy cập DPAPI-NG khác nhau giữa các phiên đăng nhập."
+        resolve: "Sau khi cập nhật thành viên nhóm bảo mật trên Active Directory cho tài khoản người dùng hoặc máy tính/service, thực hiện làm mới Kerberos TGT/token (đăng xuất đăng nhập lại đối với user, khởi động lại dịch vụ hoặc xóa cache ticket Kerberos và khởi tạo lại phiên cho tài khoản máy/gMSA) và tính đến độ trễ đồng bộ giữa các Domain Controller. Ghi rõ bước làm mới token vào runbook cấp/thu hồi quyền DPAPI-NG."
+        knowledge: "Thông tin thành viên nhóm trong Active Directory được đóng gói vào Kerberos PAC tại thời điểm cấp phát TGT; thay đổi nhóm trên AD không cập nhật tức thời vào các phiên đăng nhập đang tồn tại cho đến khi ticket được cấp mới hoặc hết hạn, gây ra hành vi giải mã không đồng nhất giữa phiên cũ và phiên mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tài khoản dịch vụ được thêm vào nhóm bảo vệ DPAPI-NG để xử lý tác vụ nền; sau khi tài khoản bị thay thế, descriptor vẫn tham chiếu SID cũ."
+        resolve: "Áp dụng Group Managed Service Accounts (gMSA) kết hợp nhóm bảo mật trung gian ổn định làm điểm neo cho DPAPI-NG Protection Descriptor thay vì gắn trực tiếp SID của một tài khoản dịch vụ đơn lẻ; khi cần thay đổi tài khoản dịch vụ, thêm tài khoản mới vào nhóm bảo mật đó, kiểm tra hoạt động giải mã ổn định rồi mới gỡ tài khoản cũ. Nếu descriptor bắt buộc trỏ trực tiếp SID tài khoản cũ, dùng ngữ cảnh còn quyền giải mã để re-protect sang SID mới trước khi xóa tài khoản cũ."
+        knowledge: "Mỗi tài khoản mới tạo trong AD mang một ObjectSID hoàn toàn mới; DPAPI-NG descriptor chỉ định đích danh SID của tài khoản cũ sẽ từ chối tài khoản thay thế ngay cả khi đặt trùng tên đăng nhập. Thiết kế descriptor qua Security Group hoặc kèm điều kiện dự phòng giúp duy trì khả năng kế thừa quyền khi luân chuyển tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng dùng DPAPI-NG cho dữ liệu cần chia sẻ giữa các máy nhưng vẫn lưu thêm bản DPAPI user-scoped; nhóm vận hành không xác định được bản nào là nguồn dữ liệu chuẩn khi phục hồi."
+        resolve: "Chọn một định dạng lưu trữ chuẩn duy nhất (DPAPI-NG cho dữ liệu chia sẻ đa máy trong domain) làm Single Source of Truth, lập kế hoạch chuyển đổi toàn bộ bản ghi cũ từ DPAPI user-scoped sang DPAPI-NG có gắn metadata phiên bản và checksum, sau khi xác minh toàn bộ node đọc/ghi ổn định bằng DPAPI-NG thì xóa bỏ hoàn toàn cơ chế lưu song song và ghi rõ sơ đồ phục hồi trong tài liệu vận hành."
+        knowledge: "Duy trì song song hai cơ chế bảo vệ khác mô hình tin cậy (DPAPI cục bộ và DPAPI-NG tập trung theo AD) cho cùng một secret gây phân mảnh cấu hình (split-brain), khiến quá trình xoay vòng secret hoặc khôi phục sau thảm họa dễ khôi phục nhầm giá trị cũ lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []

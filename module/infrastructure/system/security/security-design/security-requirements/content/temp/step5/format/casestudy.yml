@@ -1,0 +1,444 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Đặc tả xác thực, quản lý danh tính, token và vòng đời phiên"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng quản lý hồ sơ khách hàng được yêu cầu phải an toàn nhưng tài liệu sản phẩm chưa xác định dữ liệu nào nhạy cảm, hành vi nào cần ngăn chặn và tiêu chí nào chứng minh hệ thống đạt yêu cầu."
+        resolve: "Phân loại dữ liệu trong hồ sơ khách hàng (PII, thông tin xác thực, lịch sử giao dịch), lập mô hình mối đe dọa cho từng luồng dữ liệu và chuyển đổi mục tiêu chung thành các yêu cầu bảo mật cụ thể, đo được (như kiểm soát truy cập theo từng tenant/chủ thể, mã hóa truyền tải/lưu trữ, che dữ liệu log) đi kèm tiêu chí nghiệm thu âm tính (negative test cases) để QA và kỹ sư cùng kiểm chứng."
+        knowledge: "Yêu cầu phi chức năng mơ hồ như hệ thống phải an toàn không thể triển khai nhất quán hay kiểm thử đạt/không đạt. Kỹ thuật đặc tả yêu cầu bảo mật (Security Requirements Engineering) đòi hỏi liên kết giữa phân loại tài sản, mô hình đe dọa và tiêu chí kiểm chứng đo được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Threat model xác định kẻ tấn công có thể chiếm tài khoản người dùng nhưng backlog chỉ ghi yêu cầu chung là tăng cường đăng nhập, không nêu điều kiện kích hoạt MFA hoặc cách kiểm thử."
+        resolve: "Viết lại backlog thành yêu cầu xác thực đo lường được liên kết trực tiếp với mã rủi ro chiếm tài khoản trong threat model: quy định rõ điều kiện bắt buộc kích hoạt MFA (toàn bộ người dùng hoặc bắt buộc khi đăng nhập thiết bị mới, hành vi bất thường, thao tác nhạy cảm), loại yếu tố được phép (FIDO2/TOTP, loại bỏ kênh yếu nếu rủi ro cao), giới hạn thử sai và tiêu chí kiểm thử từ chối khi thiếu bước xác thực thứ hai."
+        knowledge: "Khi chuyển từ threat model sang backlog, mỗi biện pháp giảm thiểu (mitigation) phải xác định rõ phạm vi áp dụng, điều kiện kích hoạt, ngưỡng ngoại lệ và đầu ra mong đợi ở cả luồng thành công lẫn luồng bị từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một yêu cầu bảo mật ghi rằng mật khẩu phải mạnh nhưng không quy định độ dài tối thiểu, danh sách mật khẩu bị cấm, giới hạn thử sai hay cách xác minh chính sách được thực thi."
+        resolve: "Đặc tả định lượng chính sách mật khẩu theo chuẩn hiện hành (như NIST SP 800-63B): nêu chính xác độ dài tối thiểu (ví dụ 12–15 ký tự khi chỉ dùng mật khẩu, cho phép ký tự Unicode/dấu cách, bỏ quy tắc ép đổi mật khẩu định kỳ vô cớ), bắt buộc kiểm tra đối chiếu với danh sách mật khẩu bị lộ hoặc phổ biến, quy định ngưỡng khóa/làm chậm khi thử sai và tiêu chí kiểm thử tự động xác nhận từ chối mật khẩu nằm trong blocklist."
+        knowledge: "Yêu cầu mật khẩu mạnh thiếu thông số định lượng dẫn tới cách hiểu khác nhau giữa các đội phát triển (như áp quy tắc ký tự phức tạp lỗi thời thay vì kiểm tra mật khẩu bị lộ hoặc chống brute-force). Các tiêu chuẩn như OWASP ASVS và NIST SP 800-63B chuẩn hóa chính xác các ngưỡng đo được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng phục vụ nhân viên và đối tác bên ngoài; nhóm phân tích yêu cầu xác thực chưa phân biệt mức độ đảm bảo danh tính và chính sách phiên cho hai nhóm người dùng."
+        resolve: "Phân tách yêu cầu xác thực và phiên theo nhóm chủ thể: quy định nhân viên nội bộ dùng SSO doanh nghiệp kèm MFA chống phishing (AAL2/AAL3) và idle/absolute timeout ngắn hơn theo mức đặc quyền, còn đối tác bên ngoài phải có quy trình xác minh danh tính rõ ràng (IAL), phân tách tenant/vai trò chặt chẽ và giới hạn thiết bị/phiên phù hợp mức tin cậy thấp hơn."
+        knowledge: "Các nhóm người dùng có mô hình đe dọa, quy trình cấp tài khoản và mức rủi ro dữ liệu khác nhau không thể dùng chung một chính sách phiên và mức đảm bảo danh tính (IAL/AAL trong NIST SP 800-63). Phân tầng yêu cầu giúp tránh nới lỏng quá mức cho đối tác hoặc gây cản trở sai đối tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống xử lý giao dịch có yêu cầu MFA nhưng không xác định thao tác nào cần xác thực tăng cường, thời gian hiệu lực của lần xác thực gần nhất và hành vi khi yếu tố thứ hai không khả dụng."
+        resolve: "Đặc tả chi tiết luồng Step-up Authentication: liệt kê danh sách thao tác nhạy cảm bắt buộc xác thực tăng cường (chuyển tiền, đổi email/MFA, xuất dữ liệu), quy định cửa sổ hiệu lực xác thực gần nhất (max age ví dụ 5–15 phút), và xác định rõ quy trình khôi phục danh tính có kiểm duyệt khi mất yếu tố thứ hai (không tự động hạ cấp về kênh yếu dễ chiếm đoạt)."
+        knowledge: "Yêu cầu MFA tổng quát thường bị triển khai thiếu bước step-up ở các hành động rủi ro cao hoặc thiếu quy tắc an toàn ở nhánh khôi phục (recovery fallback)—vốn là đường vòng phổ biến nhất để kẻ tấn công vượt qua MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Yêu cầu đăng nhập qua SSO chỉ nêu hỗ trợ nhà cung cấp danh tính mà không xác định issuer, audience, chữ ký, thời hạn assertion và cách xử lý replay."
+        resolve: "Chuẩn hóa bộ yêu cầu bảo mật cho tích hợp SSO (OIDC/SAML): bắt buộc xác minh chữ ký qua khóa tin cậy/JWKS với thuật toán trong allowlist, đối chiếu chính xác iss và aud khớp ứng dụng/tenant, giới hạn độ lệch đồng hồ và thời hạn assertion (exp/nbf), kiểm tra nonce hoặc cache jti/Assertion ID một lần để chống replay, kèm kiểm thử âm tính cho từng trường hợp giả mạo."
+        knowledge: "Tích hợp SSO nếu chỉ kiểm tra luồng đăng nhập thành công mà không đặc tả các bước xác minh mật mã và ngữ cảnh (issuer, audience, anti-replay) dễ phát sinh lỗ hổng giả mạo đăng nhập hoặc tấn công xuyên tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API dùng bearer token nhưng đặc tả không quy định audience, scope, thời hạn, cơ chế thu hồi hoặc hành vi khi token hết hạn giữa một tác vụ dài."
+        resolve: "Bổ sung đặc tả vòng đời token API: xác định rõ aud mục tiêu của dịch vụ, tập scope tối thiểu theo endpoint, thời hạn sống access token ngắn (ví dụ 5–15 phút), cơ chế làm mới (refresh/rotation) hoặc tác vụ bất đồng bộ dùng job token cho tiến trình chạy dài thay vì kéo dài TTL token, và cơ chế thu hồi tức thời khi khóa phiên hoặc đổi quyền."
+        knowledge: "Đặc tả đầy đủ ranh giới hiệu lực và thu hồi của bearer token ngăn tình trạng nhà phát triển tự đặt TTL hàng ngày hoặc hàng tháng để né lỗi hết hạn giữa tác vụ dài, vốn làm tăng mạnh rủi ro lạm dụng nếu token bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm sản phẩm yêu cầu người dùng duy trì đăng nhập trong 30 ngày; nhóm bảo mật cần làm rõ giới hạn idle timeout, absolute lifetime, rotation và điều kiện chấm dứt phiên sau sự cố."
+        resolve: "Chuyển yêu cầu 30 ngày thành đặc tả kỹ thuật an toàn theo mức độ nhạy cảm: tách rõ absolute lifetime (tối đa 30 ngày cho tác vụ thông thường, ngắn hơn cho ứng dụng tài chính/quản trị) và idle timeout (ví dụ 7 ngày không hoạt động), bắt buộc dùng refresh token rotation kèm reuse detection, yêu cầu step-up MFA trước thao tác nhạy cảm dù phiên dài hạn vẫn còn, và bảo đảm cơ chế thu hồi toàn bộ phiên lập tức khi đổi mật khẩu hoặc phát hiện sự cố."
+        knowledge: "Cho phép phiên kéo dài 30 ngày không đồng nghĩa với giữ một token tĩnh suốt 30 ngày không kiểm soát. Phân tách absolute timeout, idle timeout, cơ chế xoay vòng credential và step-up auth giúp đáp ứng trải nghiệm sản phẩm mà vẫn kiểm soát được rủi ro chiếm phiên dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng hỗ trợ khôi phục tài khoản qua email nhưng yêu cầu chưa quy định token dùng một lần, thời hạn, chống dò tài khoản và thu hồi các phiên hiện hữu."
+        resolve: "Đặc tả đầy đủ yêu cầu bảo mật cho luồng khôi phục tài khoản: token đặt lại mật khẩu phải có entropy tối thiểu 128 bit, lưu dạng hash trong DB, chỉ dùng một lần với TTL ngắn (ví dụ 15–30 phút), phản hồi thông báo đồng nhất bất kể email có tồn tại hay không (kèm rate limit chống dò tài khoản), và tự động vô hiệu hóa toàn bộ phiên/refresh token đang hoạt động ngay khi đặt lại mật khẩu thành công."
+        knowledge: "Luồng khôi phục tài khoản là con đường thay thế trực tiếp cơ chế xác thực chính; bất kỳ thiếu sót nào về entropy token, tái sử dụng link cũ hay quên hủy phiên đang mở đều giúp kẻ tấn công duy trì quyền kiểm soát tài khoản ngay cả sau khi nạn nhân đổi mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tính năng cho phép đổi địa chỉ email đăng nhập; đặc tả chưa nêu bước xác minh chủ tài khoản, thông báo đến địa chỉ cũ và xử lý khi yêu cầu bị chiếm đoạt."
+        resolve: "Đặc tả quy trình đổi email đăng nhập theo cơ chế hai bước: bắt buộc xác thực lại mật khẩu hoặc MFA hiện tại (step-up) trước khi khởi tạo yêu cầu, gửi mã xác nhận tới địa chỉ email mới đồng thời gửi cảnh báo kèm liên kết hủy nhanh/khóa khẩn cấp tới địa chỉ email cũ, giữ thời gian chờ hoặc chặn kích hoạt nếu có tranh chấp, và thu hồi các phiên cũ hoặc ghi audit log đầy đủ khi hoàn tất."
+        knowledge: "Thay đổi email đăng nhập không kèm tái xác thực và thông báo tới địa chỉ cũ là vector phổ biến để khóa chủ sở hữu hợp pháp khỏi tài khoản (account lockout/takeover) sau một phiên bị chiếm ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đặc tả phân quyền, cô lập tenant và kiểm soát truy cập tài nguyên"
+    cases:
+      - index: 0
+        situation: "Nhân viên hỗ trợ có thể xem hồ sơ khách hàng; yêu cầu phân quyền chỉ ghi theo vai trò mà chưa mô tả giới hạn theo tenant, vùng dữ liệu, quan hệ sở hữu và mục đích truy cập."
+        resolve: "Mở rộng đặc tả phân quyền sang mô hình kết hợp RBAC và ABAC: quy định rõ nhân viên hỗ trợ chỉ được xem hồ sơ khách hàng thuộc đúng tenant/region được phân công, chỉ trong thời gian có ticket hỗ trợ đang mở hợp lệ (purpose/case_id binding), yêu cầu lý do truy cập được ghi vào audit log và che mặc định các trường cực nhạy cảm nếu không cần cho tác vụ hỗ trợ."
+        knowledge: "Phân quyền thuần túy theo vai trò thô (coarse-grained RBAC) cấp quyền ngang nhau trên toàn bộ dữ liệu hệ thống, không ngăn được nhân viên truy cập trái phép hồ sơ khách hàng ngoài phạm vi nhiệm vụ hoặc vượt ranh giới khu vực dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API nhận object identifier từ client; đặc tả chưa yêu cầu kiểm tra quyền trên từng object nên người dùng có thể thử truy cập dữ liệu của người khác."
+        resolve: "Bổ sung yêu cầu bắt buộc kiểm tra phân quyền cấp đối tượng (Object-Level Authorization) tại mọi endpoint nhận định danh tài nguyên từ client: hệ thống phải xác minh quan hệ sở hữu hoặc quyền hợp lệ giữa principal_id (lấy từ phiên/token đã xác thực, không lấy từ payload client) với bản ghi đích ở tầng server, mặc định từ chối (403/404) nếu không khớp, và đưa kịch bản test IDOR chéo người dùng vào tiêu chí nghiệm thu bắt buộc."
+        knowledge: "Kiểm tra xác thực hợp lệ và kiểm tra quyền gọi loại API là chưa đủ nếu thiếu kiểm tra quyền sở hữu đối với từng bản ghi cụ thể (OWASP API1 - Broken Object Level Authorization). Đặc tả yêu cầu phải nêu rõ ràng buộc giữa danh tính đã xác thực và đối tượng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quản trị viên cần quyền khẩn cấp để hỗ trợ production; yêu cầu chưa quy định phê duyệt, thời hạn quyền, ghi nhận lý do và hậu kiểm sau khi sử dụng."
+        resolve: "Đặc tả quy trình cấp quyền khẩn cấp (JIT / Break-glass Privileged Access) với các thông số bắt buộc: yêu cầu gắn incident_id và lý do nghiệp vụ, phê duyệt từ người thứ hai (trừ chế độ offline break-glass có cảnh báo tức thời), thời hạn tự động thu hồi tối đa (ví dụ 1–4 giờ), ghi nhận đầy đủ nhật ký thao tác trong phiên, và bắt buộc hoàn tất rà soát hậu kiểm (post-incident review) trong thời hạn SLA quy định."
+        knowledge: "Quyền quản trị khẩn cấp thiếu giới hạn thời gian và cơ chế hậu kiểm nhanh chóng biến thành đặc quyền thường trực (standing privilege) và điểm mù kiểm toán cho các hành động thay đổi dữ liệu hoặc hạ tầng ngoài quy trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống có nhiều nhóm quyền lồng nhau; yêu cầu phân quyền không nói rõ cách xử lý xung đột giữa quyền cho phép, quyền từ chối và quyền kế thừa."
+        resolve: "Quy định rõ mô hình đánh giá chính sách phân quyền trong đặc tả: áp dụng mặc định default-deny, tường minh quy tắc ưu tiên explicit deny luôn thắng allow kế thừa, làm rõ cách tính quyền khi kế thừa qua nhiều tầng nhóm lồng nhau và cung cấp bộ test ma trận xung đột quyền (allow vs deny vs multi-group inheritance) để kiểm chứng động cơ phân quyền."
+        knowledge: "Khi hệ thống hỗ trợ phân cấp nhóm hoặc nhiều nguồn policy mà không chuẩn hóa thứ tự ưu tiên giải quyết xung đột (precedence rules), mỗi module có thể diễn giải khác nhau dẫn tới kẽ hở bỏ sót lệnh cấm (deny bypass)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ nội bộ gọi API của dịch vụ khác bằng service identity; đặc tả chỉ nêu xác thực giữa dịch vụ mà chưa quy định định danh workload, audience và quyền tối thiểu."
+        resolve: "Đặc tả chi tiết kiểm soát truy cập service-to-service: mỗi microservice phải sở hữu định danh workload riêng (không dùng chung một tài khoản nội bộ cho toàn cụm), giao tiếp dùng mTLS hoặc token ngắn hạn có ràng buộc chính xác aud dịch vụ đích, và dịch vụ nhận phải áp đặt bảng phân quyền liệt kê chính xác workload ID nào được gọi endpoint/method nào theo nguyên tắc đặc quyền tối thiểu."
+        knowledge: "Xác thực thành công danh tính giữa hai dịch vụ (Authentication) không đồng nghĩa với việc dịch vụ gọi được phép thực hiện mọi thao tác trên dịch vụ nhận (Authorization). Đặc tả giao tiếp nội bộ cần tách bạch danh tính, phạm vi đích (aud) và ma trận quyền theo từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng đa tenant lưu dữ liệu chung trong cùng cơ sở dữ liệu; yêu cầu bảo mật chưa nêu cách cô lập tenant trong truy vấn, cache, tìm kiếm và export."
+        resolve: "Đặc tả yêu cầu cô lập đa tenant xuyên suốt toàn bộ đường đi dữ liệu: mọi truy vấn DB bắt buộc kèm điều kiện lọc hoặc cơ chế Row-Level Security theo tenant_id trích từ ngữ cảnh xác thực; khóa cache và chỉ mục tìm kiếm phải chứa tenant_id làm tiền tố bắt buộc; và tác vụ xuất báo cáo/tệp bất đồng bộ phải gắn và kiểm tra lại tenant_id trước khi trả kết quả, kèm test tự động kiểm tra rò rỉ dữ liệu chéo tenant."
+        knowledge: "Rò rỉ dữ liệu đa tenant thường không xảy ra ở API CRUD cơ bản mà phát sinh ở các đường dẫn phụ như shared cache thiếu tenant key, search index dùng chung hoặc background export worker thiếu ngữ cảnh tenant. Đặc tả phải bao phủ toàn bộ các bề mặt dữ liệu này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nghiệp vụ cho phép nhân viên xuất báo cáo; yêu cầu chưa phân biệt quyền xem dữ liệu trên màn hình với quyền tải toàn bộ dữ liệu về thiết bị."
+        resolve: "Tách biệt rõ hai quyền riêng trong đặc tả chức năng và phân quyền: quyền view_record (xem từng hồ sơ có phân trang và che dữ liệu nhạy cảm trên giao diện) và quyền export_bulk (tải dữ liệu hàng loạt), áp đặt giới hạn số lượng bản ghi/tần suất xuất, watermark hoặc mã hóa tệp xuất, bắt buộc step-up/phê duyệt cho xuất dữ liệu nhạy cảm số lượng lớn và ghi audit log riêng cho mọi sự kiện export."
+        knowledge: "Xem từng bản ghi trên màn hình và tải toàn bộ tập dữ liệu về máy trạm có mức rủi ro mất mát dữ liệu (data exfiltration) hoàn toàn khác nhau. Tách quyền và kiểm soát ngưỡng bulk export là biện pháp chuẩn để giảm thiểu thiệt hại khi một tài khoản nhân viên bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đặc tả phân loại dữ liệu, mã hóa lưu trữ và bảo vệ truyền tải"
+    cases:
+      - index: 0
+        situation: "Dữ liệu khách hàng gồm thông tin định danh và dữ liệu thanh toán; đặc tả chưa gắn từng loại dữ liệu với yêu cầu mã hóa, masking, retention và quyền truy cập."
+        resolve: "Xây dựng bảng Data Classification & Control Matrix trong tài liệu yêu cầu: gắn từng trường dữ liệu cụ thể với phân loại (Public, Internal, Confidential/PII, Restricted/Payment), quy định tương ứng chuẩn mã hóa lưu trữ và truyền tải (ví dụ tokenization hoặc không lưu mã bảo mật thẻ thô theo chuẩn ngành), quy tắc che hiển thị (masking) trên UI/log, nhóm được phép truy cập và thời hạn lưu giữ/xóa an toàn (retention & disposal)."
+        knowledge: "Không phải mọi trường dữ liệu đều có cùng mức nhạy cảm và yêu cầu pháp lý; ánh xạ trực tiếp từ phân loại dữ liệu sang tập kiểm soát kỹ thuật (control baseline) giúp kỹ sư áp dụng đúng mức bảo vệ cho PII và dữ liệu thanh toán mà không bỏ sót trường nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một luồng tích hợp gửi dữ liệu cá nhân sang nhà cung cấp phân tích; yêu cầu chưa nêu trường dữ liệu được phép chia sẻ, mục đích, vùng lưu trữ và thời hạn xóa."
+        resolve: "Đặc tả chặt chẽ hợp đồng dữ liệu cho luồng tích hợp: liệt kê allowlist chính xác các trường được phép truyền ra ngoài (tối thiểu hóa dữ liệu, pseudonymization/hashing định danh trực tiếp trước khi gửi nếu mục đích phân tích không cần PII thô), ghi rõ mục đích xử lý hợp pháp, vùng địa lý lưu trữ được phép và cơ chế/SLA xóa dữ liệu khi người dùng thu hồi đồng ý hoặc hết hạn lưu trữ."
+        knowledge: "Tích hợp phân tích bên thứ ba thường dẫn tới data leakage by design khi toàn bộ hồ sơ người dùng bị đẩy sang nhà cung cấp ngoài ý muốn. Nguyên tắc Data Minimization và Purpose Limitation yêu cầu đặc tả tường minh từng trường và vòng đời lưu trữ trước khi phát triển tích hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng cần mã hóa dữ liệu lưu trữ; yêu cầu chỉ ghi phải dùng encryption at rest mà không xác định phạm vi volume, backup, replica, snapshot và cách quản lý khóa."
+        resolve: "Chuyển yêu cầu chung chung thành đặc tả kỹ thuật đầy đủ: chỉ rõ thuật toán tối thiểu (ví dụ AES-256-GCM), phạm vi bắt buộc bao phủ toàn bộ ổ đĩa ứng dụng, cơ sở dữ liệu chính, read replica, snapshot, tệp backup và hàng đợi/cache đĩa; đồng thời quy định kiến trúc quản lý khóa (KMS/HSM tách biệt kho dữ liệu, chu kỳ rotation khóa, phân tách quyền đọc dữ liệu với quyền dùng khóa giải mã và mã hóa cấp trường/envelope cho dữ liệu cực nhạy cảm)."
+        knowledge: "Mã hóa ở tầng ổ đĩa chỉ bảo vệ phần cứng lưu trữ ngoại tuyến nếu không đi kèm bảo vệ bản sao lưu, snapshot và quản lý khóa tách biệt. Đặc tả encryption at rest thiếu phạm vi và quản lý khóa thường khiến backup hoặc replica nằm ở trạng thái không mã hóa hoặc khóa nằm chung chỗ với dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API truyền dữ liệu nhạy cảm qua mạng nội bộ; yêu cầu chưa nêu phiên bản TLS tối thiểu, xác minh danh tính peer và cách xử lý chứng thư hết hạn."
+        resolve: "Bổ sung vào đặc tả giao tiếp mạng nội bộ: bắt buộc sử dụng tối thiểu TLS 1.2 (ưu tiên TLS 1.3) với cipher suite có Perfect Forward Secrecy (AEAD), thực hiện xác thực chứng chỉ hai chiều (mTLS) kèm kiểm tra chính xác định danh peer (SAN/SPIFFE ID, không tắt kiểm tra hostname/CA), quy định cơ chế xoay vòng chứng chỉ tự động trước hạn và chính sách từ chối kết nối (fail-closed) khi chứng chỉ hết hạn hoặc bị thu hồi."
+        knowledge: "Kết nối TLS một chiều hoặc bỏ qua xác minh chứng chỉ peer trên mạng nội bộ vẫn mở cửa cho tấn công nghe lén/MITM nếu mạng bị xâm nhập. Đặc tả truyền tải an toàn cần quy định đồng bộ cả phiên bản giao thức, xác thực danh tính hai đầu và vòng đời chứng thư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đặc tả logging bảo mật, audit trail và ngưỡng cảnh báo"
+    cases:
+      - index: 0
+        situation: "Nhóm phát triển muốn lưu thông tin thanh toán trong log để hỗ trợ điều tra; yêu cầu logging chưa quy định trường nào phải che, trường nào bị cấm và ai được đọc log."
+        resolve: "Ban hành đặc tả Logging & Data Redaction Policy: lập danh sách cấm tuyệt đối ghi log (mật khẩu, token phiên, khóa bí mật, mã bảo mật thẻ, số thẻ đầy đủ), danh sách trường bắt buộc che/mask (chỉ giữ 4 số cuối thẻ hoặc mã tham chiếu giao dịch không nhạy cảm), quy định bộ lọc redaction tập trung trước khi đẩy log ra ngoài và giới hạn quyền đọc kho log theo nguyên tắc cần biết (RBAC kèm audit truy cập kho log)."
+        knowledge: "Log chẩn đoán thường được lưu tập trung trong thời gian dài và chia sẻ rộng cho nhiều kỹ sư hoặc công cụ bên thứ ba, trở thành kho chứa bí mật thứ cấp nếu không tách biệt dữ liệu nhạy cảm khỏi luồng nhật ký ngay từ giai đoạn thiết kế yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống cần audit các thay đổi quyền truy cập; đặc tả chưa yêu cầu ghi actor, target, thời điểm, nguồn yêu cầu, kết quả và tính toàn vẹn của bản ghi."
+        resolve: "Định nghĩa schema chuẩn bắt buộc cho sự kiện audit bảo mật: mọi thay đổi quyền, vai trò, khóa hoặc cấu hình an ninh phải ghi nhận đầy đủ actor (kèm ngữ cảnh ủy quyền), hành động cùng giá trị trước/sau, target chịu tác động, dấu thời gian UTC đồng bộ, IP nguồn và correlation ID, kết quả thành công/từ chối và đẩy về kho audit bất biến (append-only/WORM) tách biệt quyền chỉnh sửa của quản trị viên ứng dụng."
+        knowledge: "Nhật ký chỉ ghi đã thay đổi quyền mà thiếu ngữ cảnh ai làm, đổi cho ai, thành công hay thất bại và thiếu bảo vệ toàn vẹn sẽ không thể dùng làm bằng chứng điều tra pháp chứng hoặc đáp ứng kiểm toán tuân thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Yêu cầu lưu log trong một năm chưa phân biệt log bảo mật, log nghiệp vụ và dữ liệu cá nhân; nhóm chưa xác định cơ sở lưu giữ và quy trình xóa an toàn."
+        resolve: "Phân tách chính sách lưu giữ log theo phân loại dữ liệu: tách dòng security audit logs (lưu bất biến theo chu kỳ tuân thủ, tối thiểu hóa PII bằng định danh ẩn danh/user ID nội bộ thay cho họ tên hoặc email thô), application debug logs (giữ ngắn ngày hơn, lọc sạch PII/secret) và business records (tuân theo chu kỳ lưu giữ nghiệp vụ/pháp lý), kèm quy định rõ cơ chế tự động xóa hoặc crypto-shredding khi hết hạn lưu giữ."
+        knowledge: "Gộp chung tất cả loại log vào một chính sách lưu giữ một năm vừa làm phình chi phí lưu trữ, vừa tạo xung đột giữa nghĩa vụ lưu dấu vết an ninh (cần giữ lâu) với nguyên tắc tối thiểu hóa và xóa dữ liệu cá nhân theo luật bảo vệ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành cần phát hiện đăng nhập bất thường; yêu cầu chỉ nói phải có cảnh báo mà không quy định tín hiệu, ngưỡng, độ trễ phát hiện, người nhận và SLA xử lý."
+        resolve: "Chuyển yêu cầu phát hiện bất thường thành đặc tả vận hành đo được: liệt kê tín hiệu đầu vào (impossible travel, sai mật khẩu liên tiếp, đăng nhập từ IP/ASN mới hoặc thiết bị lạ lúc bất thường), ngưỡng kích hoạt theo từng mức độ, độ trễ phát hiện tối đa (ví dụ dưới 5 phút từ lúc phát sinh sự kiện), kênh nhận cảnh báo (SOC và chủ tài khoản), hành động tự động kèm theo (step-up MFA/khóa tạm) và SLA phản hồi của đội trực sự cố."
+        knowledge: "Một yêu cầu giám sát không gắn ngưỡng định lượng, nguồn tín hiệu và quy trình phản hồi sẽ dẫn tới hệ thống cảnh báo nhiễu (alert fatigue) hoặc cảnh báo trễ nhiều giờ khi kẻ tấn công đã hoàn tất chiếm quyền và rút dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đặc tả chống lạm dụng, kiểm soát đầu vào, rate limit và tích hợp webhook"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ có yêu cầu chống brute force nhưng tiêu chí nghiệm thu chỉ kiểm tra một IP; chưa có kịch bản phân tán nguồn, password spraying hoặc ảnh hưởng người dùng hợp lệ."
+        resolve: "Mở rộng đặc tả chống brute-force và tiêu chí nghiệm thu bao phủ cả 3 mẫu tấn công: (1) thử nhiều mật khẩu vào một tài khoản từ một hoặc nhiều IP (làm chậm/thử thách tăng dần theo cặp account_id), (2) password spraying thử một vài mật khẩu phổ biến lên hàng loạt tài khoản (đếm ngưỡng theo IP/subnet/ASN/fingerprint và mật khẩu trùng), và (3) kiểm thử chống khóa nhầm tài khoản người dùng hợp lệ (account lockout DoS) bằng progressive delay hoặc step-up thay vì khóa cứng vĩnh viễn theo username."
+        knowledge: "Chỉ kiểm thử chặn theo một IP bỏ sót thực tế tấn công dùng botnet phân tán và password spraying (mỗi IP chỉ thử 1–2 lần mỗi tài khoản để né ngưỡng). Ngược lại, khóa cứng tài khoản chỉ theo username dễ bị lợi dụng để gây từ chối dịch vụ cho người dùng hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng upload tài liệu; yêu cầu bảo mật chưa xác định giới hạn kích thước, loại nội dung, thời gian xử lý, cách cô lập parser và hành vi khi tệp độc hại."
+        resolve: "Đặc tả kiểm soát an toàn toàn diện cho luồng upload tệp: giới hạn kích thước tối đa theo endpoint và loại tệp, kiểm tra loại tệp theo danh sách allowlist bằng magic bytes và cấu trúc nội dung thực tế (không tin phần mở rộng hay Content-Type header), đặt timeout và giới hạn bộ nhớ/CPU cho parser trong sandbox hoặc worker cô lập tách khỏi tiến trình chính, quét malware/tái mã hóa tài liệu, lưu ở object storage tách domain thực thi và quy định hành vi cách ly/từ chối rõ ràng khi phát hiện tệp bất thường."
+        knowledge: "Xử lý tệp tải lên (PDF, Office, ảnh, XML) là bề mặt tấn công giàu rủi ro (RCE trong parser, zip bomb, XSS qua SVG/HTML, XXE). Đặc tả phải kiểm soát cả đầu vào, môi trường thực thi cô lập cho parser lẫn cách lưu trữ phục vụ tải về an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chức năng tìm kiếm nhận biểu thức lọc do client cung cấp; đặc tả chưa nêu giới hạn độ sâu, độ phức tạp, thời gian chạy và cách ngăn truy vấn gây cạn tài nguyên."
+        resolve: "Bổ sung vào đặc tả API tìm kiếm các giới hạn định lượng chống lạm dụng tài nguyên: độ sâu lồng nhau tối đa của biểu thức lọc, số lượng điều kiện/trường cho phép trong một truy vấn, danh sách allowlist các trường và toán tử được phép lọc/sắp xếp, giới hạn kích thước trang tối đa, timeout thực thi bắt buộc ở cả tầng ứng dụng lẫn câu truy vấn cơ sở dữ liệu và trả mã lỗi chuẩn khi vượt ngưỡng phức tạp."
+        knowledge: "Biểu thức lọc hoặc đồ thị truy vấn phức tạp không giới hạn là nguyên nhân phổ biến gây cạn kiệt CPU và bộ nhớ (Algorithmic Complexity DoS / ReDoS / Query Bomb) chỉ với một số lượng nhỏ request hợp lệ về mặt xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API công khai có yêu cầu rate limit nhưng chưa xác định đơn vị tính theo tài khoản, token, IP, tenant hay endpoint và cách phản hồi khi vượt ngưỡng."
+        resolve: "Đặc tả rõ kiến trúc rate limiting đa chiều cho API công khai: định nghĩa khóa đếm riêng theo từng lớp (per-IP ở biên chống ngập lưu lượng thô, per-user_id/token và per-tenant_id ở tầng ứng dụng, ngưỡng riêng khắt khe hơn cho các endpoint tốn tài nguyên như đăng nhập, OTP, tìm kiếm, export), quy định thuật toán cửa sổ trượt/token bucket, mã phản hồi chuẩn (429 Too Many Requests kèm header Retry-After) và log giám sát hành vi vượt ngưỡng."
+        knowledge: "Một ngưỡng rate limit duy nhất theo IP sẽ thất bại trước client sau NAT dùng chung IP (chặn nhầm người dùng thật) và trước kẻ tấn công dùng nhiều IP nhưng cùng một token hoặc tenant. Chọn đúng khóa phân tầng và phản hồi chuẩn giúp bảo vệ dịch vụ công bằng và ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống xử lý webhook từ đối tác; yêu cầu chưa quy định xác minh chữ ký, timestamp, chống replay, giới hạn payload và xử lý sự kiện gửi trùng."
+        resolve: "Đặc tả chuẩn bảo mật cho tiếp nhận webhook: bắt buộc xác minh chữ ký HMAC hoặc chữ ký bất đối xứng trên raw payload bằng so sánh hằng thời gian (constant-time comparison), kiểm tra timestamp trong cửa sổ hợp lệ (ví dụ ±5 phút) kết hợp lưu cache event_id/delivery_id ngắn hạn để chống replay (cùng cơ chế idempotency xử lý gửi trùng hợp lệ từ đối tác mà không lặp tác vụ nghiệp vụ), giới hạn kích thước payload và validate schema chặt chẽ trước khi đẩy vào hàng đợi xử lý."
+        knowledge: "Webhook là endpoint công khai nhận dữ liệu bất đồng bộ từ bên ngoài; thiếu xác minh chữ ký, giới hạn thời gian và idempotency khiến hệ thống dễ bị giả mạo sự kiện nghiệp vụ, phát lại giao dịch cũ hoặc cạn kiệt tài nguyên xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đặc tả sẵn sàng, sao lưu, phục hồi và hành vi fail-safe"
+    cases:
+      - index: 0
+        situation: "Ứng dụng cần đạt độ sẵn sàng cao; yêu cầu bảo mật và phục hồi chưa xác định RTO, RPO, thời gian phát hiện, thời gian cô lập và tiêu chí khôi phục an toàn."
+        resolve: "Bổ sung vào đặc tả độ tin cậy và phục hồi các chỉ số định lượng gắn với kịch bản sự cố an ninh: xác định rõ RPO (mất dữ liệu tối đa), RTO (thời gian khôi phục dịch vụ) theo từng phân hạng hệ thống, mục tiêu MTTD (thời gian phát hiện) và MTTC (thời gian cô lập) cho sự cố xâm nhập, cùng bộ tiêu chí phục hồi an toàn bắt buộc (vá lỗ hổng gốc, xoay vòng toàn bộ credential/key nghi lộ, xác minh tính toàn vẹn bản sạch và kiểm tra baseline trước khi mở lại traffic)."
+        knowledge: "Yêu cầu độ sẵn sàng cao truyền thống chỉ tính tới lỗi phần cứng tự nhiên mà bỏ qua sự cố bảo mật (ransomware, xâm nhập hệ thống). Nếu không định nghĩa tiêu chí phục hồi sạch (clean recovery criteria), việc khôi phục nhanh có thể đưa luôn mã độc hoặc cửa hậu quay trở lại production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cơ sở dữ liệu chứa dữ liệu quan trọng được sao lưu hằng ngày; đặc tả chưa yêu cầu mã hóa bản sao, kiểm soát quyền restore, kiểm thử khôi phục và bảo vệ khỏi xóa đồng thời."
+        resolve: "Hoàn thiện đặc tả bảo vệ sao lưu dữ liệu: bắt buộc mã hóa bản backup bằng khóa tách biệt khỏi khóa và tài khoản vận hành DB chính, áp dụng immutability (WORM / Object Lock) ngăn xóa đồng thời ngay cả khi tài khoản quản trị bị chiếm, tách quyền tạo backup định kỳ khỏi quyền thực hiện restore (cần phê duyệt kép cho restore production) và quy định lịch diễn tập kiểm thử khôi phục toàn phần định kỳ kèm đo thời gian phục hồi thực tế."
+        knowledge: "Một bản backup chỉ có giá trị khi vừa còn nguyên vẹn trước tấn công phá hủy có chủ đích vừa được kiểm chứng có thể giải mã và phục hồi thành công trong ngưỡng RTO/RPO cam kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống phải tiếp tục hoạt động khi nhà cung cấp danh tính gián đoạn; yêu cầu chưa xác định hành vi fail-open hay fail-closed cho từng chức năng nhạy cảm."
+        resolve: "Lập ma trận hành vi chịu lỗi theo mức độ rủi ro của từng chức năng khi IdP gián đoạn: bắt buộc fail-closed (từ chối ngay) đối với mọi luồng đăng nhập mới, nâng quyền, thanh toán, thay đổi cấu hình bảo mật và truy cập dữ liệu nhạy cảm; chỉ cho phép duy trì có giới hạn (grace period ngắn hạn đối với phiên/JWT đã xác thực trước đó bằng JWKS cache cục bộ) cho các tác vụ đọc ít nhạy cảm nếu nghiệp vụ yêu cầu, kèm cảnh báo vận hành tức thời."
+        knowledge: "Lựa chọn fail-open toàn bộ khi thành phần xác thực gặp sự cố mở ra lỗ hổng vượt qua xác thực (authentication bypass) nghiêm trọng chỉ bằng cách gây quá tải IdP. Đặc tả phải phân định rõ ranh giới fail-closed và khả năng suy giảm có kiểm soát theo từng mức rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ có thể chạy ở chế độ degraded khi hệ thống audit không khả dụng; nhóm cần xác định thao tác nào phải dừng và cách bảo toàn bằng chứng trước khi tiếp tục."
+        resolve: "Phân loại thao tác trong đặc tả khả năng chịu lỗi của hệ thống audit: quy định các thao tác rủi ro cao (thay đổi phân quyền, xuất dữ liệu hàng loạt, giao dịch tài chính, xóa tài khoản) phải tạm dừng (fail-closed) nếu không ghi được audit trail bền vững; đối với thao tác nghiệp vụ thường nhật được phép tiếp tục trong chế độ degraded, yêu cầu bộ đệm đĩa cục bộ có mã hóa, chữ ký/hash chuỗi sự kiện và giới hạn dung lượng đệm (dừng phục vụ nếu bộ đệm đầy) để tự động đồng bộ lại khi audit phục hồi mà không mất bằng chứng."
+        knowledge: "Kẻ tấn công thường tìm cách làm ngập hoặc ngắt kết nối hệ thống log/audit để xóa dấu vết trước khi thực hiện hành vi đặc quyền. Chính sách degraded mode phải bảo đảm không tạo ra khoảng mù kiểm toán cho các thay đổi nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Liên kết threat model, tiêu chí nghiệm thu kiểm thử và đánh đổi hiệu năng"
+    cases:
+      - index: 0
+        situation: "Yêu cầu bảo mật cho API mới được viết sau khi kiến trúc đã hoàn tất; không có liên kết từ rủi ro, trust boundary và data flow đến từng yêu cầu cần triển khai."
+        resolve: "Áp dụng quy trình Security by Design đưa threat modeling và đặc tả yêu cầu bảo mật vào ngay giai đoạn thiết kế kiến trúc trước khi chốt thiết kế chi tiết: lập Data Flow Diagram (DFD) đánh dấu rõ các ranh giới tin cậy (trust boundaries), ánh xạ từng mối đe dọa tại mỗi boundary và luồng dữ liệu sang một mã yêu cầu bảo mật cụ thể và chặn phê duyệt thiết kế nếu còn ranh giới tin cậy chưa có yêu cầu kiểm soát tương ứng."
+        knowledge: "Viết yêu cầu bảo mật sau khi kiến trúc đã cố định thường dẫn tới các biện pháp vá víu rời rạc, khó khắc phục các lỗi thiết kế mang tính cấu trúc (như thiếu phân tách tenant hoặc sai ranh giới tin cậy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Backlog chứa nhiều yêu cầu bảo mật nhưng không gắn mã rủi ro, control owner hoặc thành phần kiến trúc; khi một rủi ro thay đổi nhóm không biết yêu cầu và kiểm thử nào cần xem lại."
+        resolve: "Chuẩn hóa cấu trúc backlog bảo mật với các trường truy xuất bắt buộc cho mỗi yêu cầu: requirement_id, threat_or_risk_id liên kết về threat model, architecture_component, control_owner và danh sách test_case_id kiểm chứng tương ứng. Khi có thay đổi ở threat model hoặc kiến trúc, sử dụng ma trận liên kết (RTM) này để truy vấn tức thời toàn bộ yêu cầu và bộ kiểm thử cần rà soát lại."
+        knowledge: "Ma trận truy xuất yêu cầu (Requirements Traceability Matrix) biến danh sách checklist bảo mật tĩnh thành một hệ thống quản trị sống, bảo đảm mọi giả định rủi ro đều có chủ thể chịu trách nhiệm và phản ứng kịp thời khi bối cảnh đe dọa thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một yêu cầu bảo mật ghi phải ngăn truy cập trái phép nhưng không có điều kiện đầu vào, kết quả mong đợi hoặc phép thử âm tính để xác định đạt hay không."
+        resolve: "Viết lại yêu cầu theo cấu trúc Given / When / Then (Behavior-Driven Security) cho từng vai trò và endpoint: nêu rõ điều kiện đầu vào hợp lệ và không hợp lệ (như thiếu token, token hết hạn, token sai aud, user thuộc tenant khác, thiếu quyền), kết quả kỳ vọng chính xác (mã HTTP 401/403, không rò rỉ dữ liệu trong body, có ghi nhận log từ chối truy cập), biến yêu cầu thành tiêu chí pass/fail chạy được tự động trong bộ kiểm thử."
+        knowledge: "Một yêu cầu bảo mật không thể kiểm chứng (untestable requirement) không có giá trị đảm bảo chất lượng triển khai; kiểm thử bảo mật cốt lõi nằm ở các ca negative testing (chứng minh hệ thống từ chối đúng mọi đầu vào và trạng thái trái phép)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm QA có tiêu chí kiểm thử chức năng nhưng chưa có security acceptance criteria; các kiểm thử phân quyền, session expiry và xử lý lỗi bị bỏ khỏi kế hoạch release."
+        resolve: "Nhúng Security Acceptance Criteria (SAC) trực tiếp vào từng User Story và Definition of Done (DoD) của nhóm phát triển và QA thay vì tách thành đợt kiểm thử riêng biệt cuối chu kỳ; yêu cầu mỗi tính năng chạm tới dữ liệu, API hoặc xác thực phải có sẵn bộ test tự động cho phân quyền chéo vai trò/tenant, hết hạn phiên/token và xử lý lỗi không lộ thông tin nội bộ trước khi được phép hợp nhất và phát hành."
+        knowledge: "Đưa bảo mật vào Definition of Done (Shift-Left Security Testing) giúp phát hiện lỗ hổng logic nghiệp vụ và sai sót phân quyền ngay trong sprint phát triển với chi phí sửa thấp nhất, thay vì phát hiện muộn sát ngày release hoặc qua pentest định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một yêu cầu ghi hệ thống phải phản hồi nhanh trong khi thực hiện kiểm tra chống lạm dụng; chưa có ngưỡng độ trễ và tải thử để đánh giá đánh đổi giữa bảo mật và hiệu năng."
+        resolve: "Đặc tả ngân sách độ trễ và thông lượng đo được (ví dụ p95 latency tăng tối đa không quá ngưỡng ms cho phép cho bước kiểm tra rate limit, chữ ký token, lọc đầu vào), thiết lập kịch bản security-under-load testing mô phỏng đồng thời lưu lượng hợp lệ lẫn tấn công lạm dụng (burst/bot traffic) trên staging để hiệu chỉnh kiến trúc (như cache quyết định an toàn ngắn hạn, xử lý bất đồng bộ phần không chặn đường đi chính) nhằm đạt cả mục tiêu bảo mật lẫn SLO hiệu năng."
+        knowledge: "Yêu cầu bảo mật và yêu cầu hiệu năng thường cạnh tranh tài nguyên trên cùng đường xử lý request. Không lượng hóa ngưỡng latency chấp nhận được khiến đội kỹ thuật dễ tắt bớt kiểm tra bảo mật ở production khi hệ thống gặp tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng cần hỗ trợ thiết bị cũ không còn cập nhật; yêu cầu bảo mật chưa quy định phiên bản giao thức tối thiểu, thời hạn ngoại lệ và điều kiện loại bỏ thiết bị."
+        resolve: "Đưa chính sách kiểm soát thiết bị cũ vào đặc tả: quy định mức giao thức và cipher tối thiểu không được phép hạ xuống thấp hơn (hard floor), tách riêng cổng hoặc phân vùng cô lập cho nhóm thiết bị cũ nếu buộc phải duy trì tạm thời kèm cơ chế giám sát tăng cường (compensating controls), đặt ngày hết hạn ngoại lệ (sunset date) rõ ràng và tiêu chí kỹ thuật bắt buộc khóa hẳn quyền truy cập đối với thiết bị quá ngưỡng rủi ro."
+        knowledge: "Hỗ trợ tương thích ngược vô thời hạn cho thiết bị không còn bản vá kéo toàn bộ hệ thống xuống mức bảo mật yếu nhất. Đặc tả ngoại lệ bắt buộc phải có ranh giới cô lập và lộ trình loại bỏ (deprecation lifecycle)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Yêu cầu bên thứ ba, cổng phát hành và đồng bộ khi thay đổi sản phẩm"
+    cases:
+      - index: 0
+        situation: "Nhà cung cấp bên thứ ba xử lý dữ liệu và xác thực người dùng; yêu cầu tích hợp chưa quy định trách nhiệm kiểm soát, thông báo sự cố, bằng chứng kiểm toán và quyền đánh giá."
+        resolve: "Bổ sung phụ lục Third-Party Security Requirements vào đặc tả tích hợp và hợp đồng kỹ thuật: phân định rõ Ma trận Trách nhiệm Chia sẻ (Shared Responsibility Matrix) cho bảo vệ dữ liệu và xác thực, yêu cầu chứng chỉ kiểm toán độc lập định kỳ (như SOC 2 Type II / ISO 27001), SLA thông báo sự cố an ninh (ví dụ trong 24–72 giờ), quyền đánh giá tuân thủ định kỳ và điều kiện thu hồi quyền tích hợp/xóa dữ liệu khi chấm dứt hợp tác."
+        knowledge: "Thuê ngoài xử lý dữ liệu hoặc xác thực không chuyển giao trách nhiệm pháp lý và rủi ro uy tín khỏi tổ chức sở hữu sản phẩm. Quản trị rủi ro chuỗi cung ứng đòi hỏi ràng buộc nghĩa vụ bảo mật, minh bạch kiểm toán và phối hợp ứng cứu sự cố ngay từ khâu đặc tả tích hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một SDK bên ngoài được nhúng vào ứng dụng khách; đặc tả chưa xác định dữ liệu SDK được phép thu thập, endpoint đích, quyền thiết bị và cách cập nhật khi có lỗ hổng."
+        resolve: "Thiết lập bộ yêu cầu kiểm duyệt SDK bên thứ ba: liệt kê chặt danh mục trường dữ liệu SDK được phép tiếp cận (cấm thu thập PII hoặc token ngoài phạm vi), khóa tên miền endpoint đích được phép gửi dữ liệu (qua CSP/network allowlist), áp đặt đặc quyền tối thiểu đối với quyền thiết bị (camera, vị trí, bộ nhớ), kiểm tra hành vi mạng thực tế khi review bản cập nhật và quy định SLA nâng cấp/gỡ bỏ khẩn cấp khi SDK phát sinh lỗ hổng nghiêm trọng."
+        knowledge: "SDK nhúng chạy trong cùng không gian tiến trình và quyền hạn của ứng dụng khách, nên nó kế thừa toàn bộ quyền truy cập bộ nhớ, dữ liệu và quyền thiết bị của app chính. Thiếu đặc tả ranh giới thu thập dữ liệu và cơ chế cập nhật biến SDK thành điểm rò rỉ dữ liệu và rủi ro chuỗi cung ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Pipeline triển khai có thể bỏ qua bước security scan khi build khẩn cấp; yêu cầu release chưa xác định gate bắt buộc, thẩm quyền phê duyệt ngoại lệ và kiểm tra bù sau triển khai."
+        resolve: "Phân tách cổng kiểm tra trong pipeline thành hard gates không thể bỏ qua (như kiểm tra lộ secret/credential cứng, chữ ký artifact) và conditional gates có thể dùng luồng emergency bypass: yêu cầu phê duyệt khẩn cấp từ người có thẩm quyền độc lập (Security/Engineering Lead), tự động gắn ticket kiểm tra bù (post-deployment scan & remediation) bắt buộc hoàn tất trong SLA ngắn (ví dụ 24 giờ) và ghi log audit mọi lần bỏ qua gate."
+        knowledge: "Đường tắt khẩn cấp (emergency bypass) là cần thiết khi xử lý sự cố production, nhưng nếu không gắn điều kiện phê duyệt, phạm vi chặn tối thiểu và nghĩa vụ kiểm tra bù sau triển khai thì nó sẽ bị lạm dụng thường xuyên để lách toàn bộ kiểm soát DevSecOps."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thay đổi schema làm thêm trường chứa dữ liệu nhạy cảm; quy trình quản lý yêu cầu không kích hoạt đánh giá phân loại dữ liệu, masking, logging và retention liên quan."
+        resolve: "Tích hợp Security & Privacy Impact Trigger vào quy trình thay đổi schema/DB migration: gắn nhãn phân loại dữ liệu (data classification annotation) bắt buộc cho mọi cột mới trong tệp migration hoặc schema registry; nếu cột chứa dữ liệu nhạy cảm/PII, CI gate tự động yêu cầu cập nhật đồng thời quy tắc masking hiển thị/API, cấu hình log redaction, chính sách mã hóa/phân quyền và thời hạn retention trước khi cho phép merge."
+        knowledge: "Dữ liệu nhạy cảm mới thường phát sinh âm thầm qua các thay đổi schema nhỏ hàng ngày mà không đi qua đợt đánh giá kiến trúc lớn. Gắn kiểm tra tự động ngay tại điểm thay đổi schema giữ cho các kiểm soát bảo vệ dữ liệu luôn đồng bộ với mô hình dữ liệu thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển thay đổi luồng đăng nhập từ mật khẩu sang passkey; bộ yêu cầu cũ vẫn giả định password reset và không bao phủ đăng ký, thu hồi hoặc khôi phục authenticator."
+        resolve: "Cập nhật lại toàn bộ bộ yêu cầu xác thực theo chuẩn WebAuthn/FIDO2 khi chuyển sang passkey: bổ sung đặc tả xác minh danh tính trước khi đăng ký authenticator mới, kiểm tra attestation/origin/RP ID/signCount chống clone, hỗ trợ đăng ký nhiều authenticator dự phòng, cơ chế thu hồi tức thời từng passkey khi mất thiết bị, quy trình khôi phục tài khoản an toàn không hạ cấp về yếu tố yếu hơn và cập nhật lại toàn bộ kịch bản kiểm thử cho QA."
+        knowledge: "Thay đổi cơ chế xác thực làm thay đổi hoàn toàn bề mặt tấn công và vòng đời credential (từ bí mật ghi nhớ sang khóa bất đối xứng gắn phần cứng/platform). Bộ yêu cầu cũ thiết kế xoay quanh mật khẩu sẽ bỏ trống toàn bộ rủi ro đặc thù của quá trình đăng ký, đồng bộ và thu hồi passkey."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Đặc tả chi tiết cho chia sẻ công khai, xóa dữ liệu, truy cập tạm, secret và audit bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng bổ sung tính năng chia sẻ tài liệu công khai theo liên kết; yêu cầu chưa xác định entropy của link token, thời hạn, thu hồi, phạm vi quyền và khả năng lập chỉ mục."
+        resolve: "Đặc tả bộ yêu cầu an toàn cho tính năng chia sẻ theo liên kết công khai: sinh token bằng CSPRNG có entropy tối thiểu 128 bit (không dùng ID tuần tự hay hash dự đoán được), bắt buộc hỗ trợ đặt ngày hết hạn và mật khẩu/giới hạn người xem cho tài liệu nhạy cảm, tách biệt quyền chỉ-xem với quyền sửa hoặc tải về, hỗ trợ thu hồi link có hiệu lực tức thời, và gắn header X-Robots-Tag: noindex, nofollow cùng Referrer-Policy: no-referrer để ngăn công cụ tìm kiếm lập chỉ mục hoặc lộ token qua Referer."
+        knowledge: "Chia sẻ theo liên kết (anyone with the link) biến token trên URL thành bearer credential ẩn danh; nếu token dễ đoán, không hết hạn hoặc bị rò rỉ qua công cụ tìm kiếm hay Referer, toàn bộ tài liệu riêng tư sẽ bị thu thập tự động công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Chức năng xóa tài khoản được triển khai nhưng chưa có yêu cầu xác định dữ liệu nào phải xóa, dữ liệu nào phải giữ theo nghĩa vụ và thời hạn xóa bản sao trong backup."
+        resolve: "Xây dựng ma trận vòng đời xóa tài khoản: liệt kê rõ tập dữ liệu cá nhân phải xóa hoặc ẩn danh hóa hoàn toàn trên hệ thống chính, search index, cache và bên thứ ba, phân tách rõ phần dữ liệu bắt buộc giữ theo nghĩa vụ pháp lý/kế toán (cách ly quyền truy cập và gắn hạn xóa riêng), quy định SLA hoàn tất xóa trên hệ thống đang chạy và phương án xử lý bản sao trong backup (như crypto-erasure hoặc giữ danh sách suppression tái áp dụng nếu phải restore backup cũ trước khi backup hết hạn tự nhiên)."
+        knowledge: "Nút xóa tài khoản nếu chỉ đánh dấu cờ deleted=true hoặc xóa trong DB chính mà quên cache, bản sao phân tích và quy trình khôi phục backup sẽ không đáp ứng quy định bảo vệ dữ liệu và có thể vô tình khôi phục lại dữ liệu người dùng đã yêu cầu xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Yêu cầu lưu trữ dữ liệu theo khu vực địa lý chưa mô tả cách xử lý log, telemetry, backup và bản sao hỗ trợ vận hành được gửi ra ngoài khu vực."
+        resolve: "Mở rộng đặc tả Data Residency bao phủ toàn bộ đường dẫn dữ liệu thứ cấp: bắt buộc lưu trữ và xử lý tại đúng vùng địa lý quy định không chỉ đối với cơ sở dữ liệu chính mà cả kho log, hệ thống APM/telemetry, kho backup/snapshot, tệp đính kèm và môi trường sao chép phục vụ hỗ trợ kỹ thuật; đồng thời áp đặt chính sách chặn luân chuyển dữ liệu đa vùng tự động ở tầng hạ tầng và che/ẩn danh hóa mọi PII nếu buộc phải gửi chỉ số kỹ thuật tổng hợp ra ngoài vùng."
+        knowledge: "Vi phạm cư trú dữ liệu (data residency) thường xảy ra ở các luồng phụ như log error dump chứa thông tin người dùng được đẩy về dịch vụ quan sát đặt tại quốc gia khác hoặc nhân viên hỗ trợ tải bản sao DB về máy trạm ngoài khu vực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm đề xuất dùng CAPTCHA để chống bot; yêu cầu chưa xác định điều kiện kích hoạt, khả năng tiếp cận, phương án cho người dùng không thể hoàn thành và cách đo hiệu quả."
+        resolve: "Đặc tả cơ chế chống bot theo hướng thích ứng và toàn diện: đặt CAPTCHA hoặc thử thách tương tác ở chế độ risk-based trigger (chỉ kích hoạt khi điểm rủi ro hoặc tần suất vượt ngưỡng thay vì chặn 100% lưu lượng), đáp ứng tiêu chuẩn tiếp cận (WCAG audio/non-visual challenge hoặc chuyển sang cơ chế xác minh im lặng như Proof-of-Work/WebAuthn/Private Access Tokens), có phương án hỗ trợ thay thế hợp lệ cho người dùng khuyết tật và theo dõi tỷ lệ giải thành công, tỷ lệ bot lọt qua lẫn tỷ lệ bỏ cuộc của người dùng thật để tinh chỉnh ngưỡng."
+        knowledge: "Dùng CAPTCHA cứng mọi lúc gây cản trở lớn cho trải nghiệm người dùng và khả năng tiếp cận (accessibility), trong khi các dịch vụ giải CAPTCHA tự động khiến biện pháp này kém hiệu quả nếu không kết hợp tín hiệu hành vi, rate limiting và đo lường thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống hỗ trợ quyền truy cập tạm thời; yêu cầu chưa nêu thời gian tối đa, tự động hết hạn, gia hạn, thu hồi sớm và cách xác minh quyền đã mất hiệu lực."
+        resolve: "Đặc tả vòng đời cấp quyền tạm thời (Ephemeral Access Grant): quy định thời lượng tối đa theo mức độ rủi ro của quyền, bắt buộc gán expires_at ngay lúc tạo và có cơ chế nền thu hồi tự động khi hết hạn (cùng cảnh báo trước hết hạn nếu cần gia hạn có phê duyệt mới), hỗ trợ thu hồi sớm tức thì (cắt đồng thời cả quyền trong DB/IAM lẫn phiên/token đang hoạt động gắn với grant đó), và kiểm chứng quyền mất hiệu lực bằng cả kiểm tra trạng thái lẫn audit event xác nhận thu hồi."
+        knowledge: "Quyền tạm thời nếu thiếu cơ chế dọn dẹp tự động và thu hồi phiên đang mở sẽ biến thành quyền vĩnh viễn trên thực tế hoặc tiếp tục có hiệu lực cho tới khi token dài hạn của người dùng hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm bảo mật yêu cầu mọi secret phải được xoay vòng định kỳ; đặc tả chưa xác định loại secret, chu kỳ, overlap, phát hiện thất bại và tiêu chí xác nhận credential cũ đã bị thu hồi."
+        resolve: "Phân loại và đặc tả chính sách rotation chi tiết cho từng nhóm bí mật (API keys, DB credentials, signing keys, encryption keys, service tokens): quy định chu kỳ xoay vòng riêng, cơ chế dual-credential overlap (hỗ trợ song song bí mật mới và cũ trong khoảng chuyển tiếp để tránh downtime), giám sát phát hiện lỗi xoay vòng tự động kèm cảnh báo escalation, và bước xác minh chủ động rằng credential cũ không còn nhận lưu lượng trước khi thu hồi hoàn toàn."
+        knowledge: "Một yêu cầu xoay vòng mọi secret thiếu chi tiết về tính tương thích hai pha (overlap) và kiểm chứng thu hồi rất dễ gây sập hệ thống khi triển khai tự động hoặc để sót credential cũ vẫn còn hiệu lực song song vô thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng ghi nhận sự kiện bảo mật không đồng bộ; yêu cầu chưa quy định thứ tự, chống mất log, xử lý queue đầy và cách phát hiện khoảng trống trong audit trail."
+        resolve: "Đặc tả kiến trúc tin cậy cho asynchronous security logging: gán sequence number và timestamp chuẩn xác ở nguồn sinh sự kiện để bảo toàn thứ tự, dùng persistent local buffer (disk-backed queue) kết hợp retry có backoff để chống mất log khi dịch vụ nhận gián đoạn, quy định hành vi rõ ràng khi queue đầy (backpressure hoặc từ chối thao tác nhạy cảm thay vì âm thầm drop audit event quan trọng), và triển khai cơ chế kiểm tra tính liên tục chuỗi sequence (gap detection alert) tại kho audit trung tâm."
+        knowledge: "Ghi log bất đồng bộ giúp giảm độ trễ cho request chính, nhưng nếu hàng đợi chỉ nằm trong bộ nhớ RAM và mặc định bỏ sự kiện khi quá tải (drop on full), sự cố sập ứng dụng hoặc tấn công làm ngập log sẽ xóa sạch bằng chứng của chính cuộc tấn công đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Truy xuất nguồn gốc, bằng chứng kiểm chứng, quản trị ngoại lệ và tiến hóa kiến trúc"
+    cases:
+      - index: 0
+        situation: "Đội sản phẩm cần chứng minh một yêu cầu bảo mật đã được triển khai; hiện tại không có liên kết từ requirement đến commit, cấu hình, test case, kết quả kiểm thử và bằng chứng production."
+        resolve: "Thiết lập quy trình Automated Security Compliance & Traceability: gắn mã REQ-SEC vào mô tả PR/commit, tệp cấu hình IaC/policy-as-code, mã nguồn test case tự động, báo cáo kết quả chạy test trong CI/CD và ảnh chụp cấu hình hoặc telemetry kiểm chứng trên môi trường production, tổng hợp thành gói bằng chứng kiểm toán gắn với từng phiên bản phát hành."
+        knowledge: "Trong kiểm toán kỹ thuật và tuân thủ (SOC 2, ISO 27001, PCI-DSS), đã viết code chưa đủ làm bằng chứng; tổ chức phải chứng minh được chuỗi liên kết kiểm chứng được (verifiable chain of evidence) từ yêu cầu thiết kế tới thực thi và vận hành thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong một kỳ đánh giá, threat model thay đổi vì thêm đối tác và API mới; quy trình quản lý yêu cầu chưa xác định cách phân tích tác động và cập nhật tiêu chí nghiệm thu liên quan."
+        resolve: "Gắn quy trình Threat Model Change Trigger vào quản trị thay đổi kiến trúc: mỗi khi thêm tích hợp đối tác, API công khai, luồng dữ liệu nhạy cảm mới hoặc phát hiện vector tấn công mới, bắt buộc cập nhật threat model, thực hiện impact analysis truy vết qua RTM để xác định các yêu cầu bảo mật hiện hữu cần bổ sung hoặc sửa đổi, cập nhật security acceptance criteria và chạy lại bộ regression tests liên quan trước khi phát hành thay đổi."
+        knowledge: "Threat model và bộ yêu cầu bảo mật không phải tài liệu làm một lần lúc khởi tạo dự án; khi bề mặt tấn công mở rộng mà yêu cầu và tiêu chí kiểm thử không tiến hóa theo, hệ thống sẽ xuất hiện khoảng trống bảo vệ tại chính các điểm mở rộng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một yêu cầu bảo mật được đánh dấu hoàn thành sau khi code merge; chưa có bằng chứng cấu hình production, kiểm thử triển khai và giám sát vận hành đáp ứng tiêu chí đã đặt ra."
+        resolve: "Định nghĩa lại trạng thái hoàn thành (Code Merged vs Verified in Production) cho yêu cầu bảo mật: một yêu cầu chỉ được đóng hoàn toàn sau khi vượt qua kiểm thử trên môi trường triển khai thực tế (cấu hình production/IaC áp đúng tham số như TLS, KMS, IAM, rate limit; smoke/security test sau deploy đạt; rule cảnh báo và dashboard giám sát liên quan đã kích hoạt và nhận dữ liệu)."
+        knowledge: "Nhiều lỗ hổng nghiêm trọng không nằm trong mã nguồn ứng dụng mà phát sinh từ sai cấu hình khi triển khai (misconfiguration) hoặc thiếu giám sát ở production. Đóng ticket ngay khi merge code bỏ qua toàn bộ rủi ro ở tầng hạ tầng và vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ban quản lý chấp nhận ngoại lệ cho một yêu cầu chưa đáp ứng vì phụ thuộc hệ thống cũ; hồ sơ không ghi rủi ro còn lại, biện pháp bù trừ, người phê duyệt và ngày hết hạn."
+        resolve: "Chuẩn hóa Security Exception Register với các trường bắt buộc không được bỏ trống: mã yêu cầu bị ngoại lệ, phạm vi hệ thống áp dụng, phân tích rủi ro còn lại (residual risk), danh sách biện pháp bù trừ kỹ thuật phải triển khai song song, danh tính lãnh đạo có thẩm quyền phê duyệt chấp nhận rủi ro, kế hoạch khắc phục triệt để và ngày hết hạn bắt buộc (tối đa 3–6 tháng) có tự động nhắc tái thẩm định trước khi hết hạn."
+        knowledge: "Chấp nhận ngoại lệ không ghi nhận rủi ro còn lại, kiểm soát bù trừ và ngày hết hạn sẽ biến ngoại lệ tạm thời thành nợ kỹ thuật an ninh vĩnh viễn và làm mất trách nhiệm giải trình của cấp quản trị rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một yêu cầu được áp dụng cho mọi hệ thống dù một số workload có mức nhạy cảm và mô hình đe dọa khác nhau; nhóm chưa có quy tắc phân tầng yêu cầu theo rủi ro."
+        resolve: "Xây dựng khung Risk-Tiered Security Requirements (ví dụ phân 3–4 cấp độ rủi ro dựa trên phân loại dữ liệu, mức độ phơi nhiễm Internet và tác động sẵn sàng—tương đồng mô hình phân cấp ASVS Level 1/2/3): định nghĩa tập yêu cầu nền tối thiểu bắt buộc cho mọi hệ thống và bổ sung các yêu cầu nâng cao (như HSM, hardware MFA, mTLS, audit bất biến, quorum) cho các workload thuộc nhóm rủi ro cao/nhạy cảm."
+        knowledge: "Áp dụng cùng một bộ yêu cầu khắt khe nhất cho cả công cụ nội bộ ít nhạy cảm gây lãng phí nguồn lực kỹ thuật, trong khi hạ chuẩn để phù hợp đại trà lại khiến hệ thống lõi thiếu lớp bảo vệ xứng đáng. Phân tầng theo rủi ro tối ưu hóa chi phí bảo mật và mức độ an toàn tổng thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một sản phẩm hoạt động ở nhiều quốc gia với quy định dữ liệu khác nhau; bộ yêu cầu chưa chỉ rõ yêu cầu pháp lý nào áp dụng cho tenant, loại dữ liệu và khu vực triển khai nào."
+        resolve: "Tạo bảng ánh xạ Compliance-to-Control Matrix liên kết từng quy định pháp lý và khu vực (GDPR, PCI-DSS, HIPAA, luật dữ liệu quốc gia) tới đúng tenant_region, data_classification và tập yêu cầu kỹ thuật cụ thể cần bật (cư trú dữ liệu, thời hạn xóa, thông báo sự cố, mã hóa, consent); triển khai dưới dạng cấu hình/policy theo tenant và region để kiểm thử tự động tuân thủ theo từng khu vực triển khai."
+        knowledge: "Trong sản phẩm đa quốc gia, các yêu cầu pháp lý có thể khác nhau hoặc xung đột giữa các khu vực (ví dụ quy định lưu giữ vs quyền xóa). Thiếu ánh xạ rõ ràng theo tenant và vùng triển khai dễ dẫn tới vi phạm tuân thủ khi mở rộng thị trường mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống thay đổi từ kiến trúc đơn khối sang microservices; yêu cầu bảo mật cũ không đề cập service-to-service identity, phân đoạn mạng, traceability và xử lý lỗi giữa các dịch vụ."
+        resolve: "Cập nhật bộ chuẩn yêu cầu kiến trúc bảo mật cho microservices bao phủ 4 trụ cột mới: (1) Định danh workload và xác thực/ủy quyền từng chặng (mTLS/JWT delegation có aud, act, tránh tin cậy ngầm mạng nội bộ); (2) Phân đoạn mạng tầng dịch vụ (default-deny NetworkPolicy / service mesh policy); (3) Truy xuất chuỗi yêu cầu đầu-cuối (truyền correlation_id và ngữ cảnh người dùng đã ký qua các hop để audit xuyên dịch vụ); và (4) Hành vi xử lý lỗi, timeout và circuit breaker fail-closed giữa các dịch vụ để không rò rỉ stack trace hoặc bỏ qua kiểm tra khi dịch vụ phụ thuộc lỗi."
+        knowledge: "Chuyển từ monolith sang microservices biến các lời gọi hàm nội bộ an toàn trong bộ nhớ thành lời gọi mạng qua các ranh giới tin cậy phân tán mới. Bộ yêu cầu bảo mật cũ chỉ kiểm tra ở cổng vào biên ngoài không đủ để bảo vệ lưu lượng đông-tây (east-west) giữa hàng chục dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

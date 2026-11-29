@@ -1,0 +1,667 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiểm kê và phân loại dữ liệu"
+    questions:
+      - index: 0
+        question: "Một data inventory cần hỗ trợ phân loại và xóa dữ liệu. Bộ metadata nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhóm vận hành, số dòng, tốc độ truy vấn và mức sử dụng CPU."
+            explanation: "Sai: Thông số hạ tầng/hiệu năng (số dòng, CPU, tốc độ truy vấn) không cho biết ai chịu trách nhiệm dữ liệu, mục đích xử lý hay chính sách lưu giữ để thực hiện xóa."
+          - id: "B"
+            answer: "Owner, vị trí, mục đích, nhãn, retention và bản sao liên quan."
+            explanation: "Đúng: Để phân loại và xóa dữ liệu đầy đủ, inventory phải ghi nhận rõ chủ sở hữu (owner), vị trí lưu trữ, mục đích xử lý, nhãn nhạy cảm, thời hạn lưu giữ (retention) và toàn bộ bản sao/luồng phát sinh."
+          - id: "C"
+            answer: "Tên ứng dụng, phiên bản triển khai, vùng mạng và loại database."
+            explanation: "Sai: Tên ứng dụng và phiên bản triển khai chỉ định vị phần mềm chứ không phản ánh nhãn dữ liệu, thời hạn lưu giữ hay bản sao dữ liệu."
+          - id: "D"
+            answer: "Tên bảng, dung lượng, định dạng và ngày tạo gần nhất."
+            explanation: "Sai: Dung lượng và định dạng kỹ thuật không cung cấp ngữ cảnh nghiệp vụ, owner hay quy tắc retention cần thiết cho việc xóa dữ liệu."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Ngày sinh và mã bưu chính riêng lẻ ít nhạy cảm nhưng kết hợp có thể nhận diện người. Nên phân loại thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nhãn thấp vì từng trường không phải định danh trực tiếp."
+            explanation: "Sai: Chỉ xét từng trường tách rời sẽ đánh giá thấp rủi ro khi nhiều thuộc tính bán định danh (quasi-identifier) kết hợp lại trong cùng một tập dữ liệu."
+          - id: "B"
+            answer: "Gắn nhãn theo trường có độ nhạy cao nhất khi đứng riêng."
+            explanation: "Sai: Mức nhạy cảm của từng trường đơn lẻ đều thấp hơn mức nhạy cảm của tổ hợp sau khi ghép nối; gán theo giá trị đơn lẻ sẽ phân loại thiếu."
+          - id: "C"
+            answer: "Đánh giá độ nhạy của tổ hợp theo rủi ro tái nhận diện."
+            explanation: "Đúng: Cần đánh giá phân loại ở cấp tập dữ liệu/tổ hợp trường dựa trên rủi ro tái nhận diện (linkage/re-identification risk) khi nhiều quasi-identifier cùng xuất hiện."
+          - id: "D"
+            answer: "Chỉ nâng nhãn nếu tên và email cũng xuất hiện trong cùng bảng."
+            explanation: "Sai: Nhiều trường hợp các tổ hợp thuộc tính gián tiếp (như ngày sinh, giới tính và mã bưu chính) đã đủ để định danh cá nhân dù không có tên hay email."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một tập dữ liệu nhạy cảm không còn data owner sau tái cơ cấu. Hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép dữ liệu sang kho mới rồi tìm owner sau khi migration."
+            explanation: "Sai: Di chuyển và nhân bản dữ liệu nhạy cảm khi chưa có người chịu trách nhiệm càng làm mất kiểm soát phạm vi lưu trữ."
+          - id: "B"
+            answer: "Giữ quyền hiện tại vì hệ thống vẫn cần phục vụ nghiệp vụ."
+            explanation: "Sai: Duy trì quyền truy cập cũ khi không có owner giám sát dễ dẫn đến quyền bị treo (orphan permissions) và không ai rà soát rủi ro."
+          - id: "C"
+            answer: "Chuyển nhãn sang Internal để nhóm vận hành dễ tiếp tục dùng."
+            explanation: "Sai: Hạ nhãn xuống Internal chỉ để tiện vận hành sẽ làm suy yếu các biện pháp bảo vệ bắt buộc đối với dữ liệu nhạy cảm."
+          - id: "D"
+            answer: "Hạn chế truy cập và chỉ định owner có trách nhiệm rà soát."
+            explanation: "Đúng: Áp dụng nguyên tắc thận trọng: thu hẹp/hạn chế quyền truy cập không thiết yếu ngay và chỉ định data owner kế nhiệm chịu trách nhiệm rà soát mục đích, quyền hạn và retention."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Dữ liệu Restricted được xuất sang kho cộng tác nhưng nhãn không đi theo file. Kiểm soát nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn nhãn lại theo mặc định của kho đích sau khi upload."
+            explanation: "Sai: Gắn theo mặc định của kho đích (thường là Internal hoặc ít hạn chế hơn) sẽ vô tình làm hạ cấp bảo vệ dữ liệu Restricted."
+          - id: "B"
+            answer: "Truyền nhãn và policy cùng dữ liệu qua export và import."
+            explanation: "Đúng: Phải bảo đảm nhãn phân loại (metadata/tag) và chính sách kiểm soát truy cập/DLP tương ứng được truyền đồng bộ xuyên suốt qua bước export và import."
+          - id: "C"
+            answer: "Chỉ ghi nhãn trong catalog nguồn và không đưa vào file xuất."
+            explanation: "Sai: Chỉ lưu nhãn trong catalog nguồn khiến hệ thống đích hoặc công cụ chia sẻ không biết tệp xuất ra là dữ liệu Restricted để áp dụng kiểm soát."
+          - id: "D"
+            answer: "Dựa vào tên file và thư mục để người nhận tự suy ra nhãn."
+            explanation: "Sai: Đặt tên file hoặc thư mục thủ công rất dễ sai lệch, bị đổi tên và không thể tự động thực thi chính sách bảo mật."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Công cụ tự động phân loại có confidence thấp nhưng gắn trường định danh là Public. Nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ Public vì mô hình đã trả về một nhãn có xác suất cao nhất."
+            explanation: "Sai: Độ tin cậy (confidence) thấp trên trường có dấu hiệu định danh mà chấp nhận nhãn Public có thể làm lộ dữ liệu nhạy cảm ra ngoài."
+          - id: "B"
+            answer: "Bỏ nhãn tự động và cho mọi nhóm tự chọn theo nhu cầu sử dụng."
+            explanation: "Sai: Tự chọn nhãn theo nhu cầu sử dụng dễ dẫn đến gán nhãn tùy tiện, thiếu nhất quán và hạ cấp bảo vệ."
+          - id: "C"
+            answer: "Đưa kết quả vào review và áp dụng nhãn bảo thủ trong lúc chờ."
+            explanation: "Đúng: Khi công cụ tự động có confidence thấp (đặc biệt với dữ liệu có thể là định danh), cần chuyển vào hàng đợi con người rà soát (human review) và áp dụng nhãn bảo thủ (mức bảo vệ cao hơn) trong thời gian chờ."
+          - id: "D"
+            answer: "Hạ nhãn các trường lân cận để tránh tạo quá nhiều dữ liệu Restricted."
+            explanation: "Sai: Hạ nhãn các trường xung quanh chỉ để tránh cảnh báo nhiều sẽ tạo lỗ hổng phân loại sai trên diện rộng."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Giới hạn mục đích và tối thiểu hóa dữ liệu"
+    questions:
+      - index: 0
+        question: "Một nhóm muốn dùng dữ liệu chăm sóc khách hàng để huấn luyện mô hình mới. Bước đầu tiên nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xin quyền truy cập rộng hơn rồi ghi mục đích mới vào audit log."
+            explanation: "Sai: Xin quyền rộng và chỉ ghi log không thay thế cho việc kiểm tra tính hợp pháp và tính tương thích của mục đích sử dụng mới."
+          - id: "B"
+            answer: "Dùng ngay vì dữ liệu đã được thu thập hợp lệ cho dịch vụ."
+            explanation: "Sai: Dữ liệu được thu thập hợp lệ cho mục đích hỗ trợ khách hàng không mặc nhiên được phép tái sử dụng cho mọi mục đích khác như huấn luyện mô hình mới."
+          - id: "C"
+            answer: "Chỉ xóa tên trước khi train vì mục đích phân tích luôn tương thích."
+            explanation: "Sai: Xóa tên vẫn chưa giải quyết tính hợp pháp của mục đích mới và rủi ro tái nhận diện qua nội dung hội thoại hoặc ngữ cảnh hỗ trợ."
+          - id: "D"
+            answer: "Đánh giá mục đích mới, tính tương thích và cơ sở xử lý."
+            explanation: "Đúng: Theo nguyên tắc giới hạn mục đích (purpose limitation), trước hết phải đánh giá mục đích mới, mức độ tương thích với mục đích ban đầu, cơ sở xử lý/sự đồng ý và yêu cầu tối thiểu hóa dữ liệu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Form chỉ cần xác minh người dùng đủ tuổi nhưng yêu cầu ngày sinh đầy đủ. Cách giảm dữ liệu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính kết quả đủ tuổi ở phía tin cậy và chỉ lưu kết quả cần thiết."
+            explanation: "Đúng: Áp dụng tối thiểu hóa dữ liệu ngay tại nguồn thu thập/xử lý: tính trạng thái boolean đủ tuổi ở phía tin cậy (hoặc ngưỡng tuổi cần thiết) và chỉ lưu kết quả tối thiểu thay vì lưu ngày sinh chi tiết."
+          - id: "B"
+            answer: "Yêu cầu thêm giấy tờ và địa chỉ để tăng độ chính xác xác minh."
+            explanation: "Sai: Thu thập thêm giấy tờ và địa chỉ làm phình to lượng dữ liệu nhạy cảm vượt xa nhu cầu xác minh độ tuổi."
+          - id: "C"
+            answer: "Mã hóa ngày sinh trước khi lưu nhưng vẫn thu thập nguyên giá trị."
+            explanation: "Sai: Mã hóa vẫn là lưu trữ ngày sinh đầy đủ không cần thiết; nguyên tắc minimization ưu tiên không thu thập hoặc không giữ dữ liệu thô nếu không cần."
+          - id: "D"
+            answer: "Lưu ngày sinh đầy đủ để có thể xác minh lại trong mọi tình huống."
+            explanation: "Sai: Lưu ngày sinh đầy đủ phòng trường hợp mơ hồ đi ngược nguyên tắc chỉ thu thập đúng những gì cần cho mục đích đã công bố."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Client chỉ cần tên hiển thị và trạng thái nhưng API trả toàn bộ hồ sơ. Cách sửa nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả entity đầy đủ và yêu cầu client tự bỏ các trường nhạy cảm."
+            explanation: "Sai: Trả toàn bộ hồ sơ qua API vẫn làm rò rỉ dữ liệu nhạy cảm trên đường truyền và qua công cụ kiểm tra HTTP của bất kỳ người dùng nào."
+          - id: "B"
+            answer: "Dùng response projection hoặc allowlist field theo mục đích."
+            explanation: "Đúng: Triển khai response projection hoặc allowlist các trường được phép trả về ở phía server (DTO chuyên biệt theo từng use case) để không bao giờ truyền dữ liệu dư thừa."
+          - id: "C"
+            answer: "Ẩn trường trong giao diện nhưng giữ nguyên dữ liệu trong response."
+            explanation: "Sai: Ẩn trên giao diện không ngăn dữ liệu nhạy cảm xuất hiện trong payload JSON trả về từ API."
+          - id: "D"
+            answer: "Nén payload để giảm lượng dữ liệu truyền qua mạng."
+            explanation: "Sai: Nén payload (như gzip) chỉ giảm kích thước băng thông chứ không giảm lượng thông tin nhạy cảm bị phơi bày."
+        correctAnswerId: "B"
+      - index: 3
+        question: "SDK analytics ghi email và nội dung màn hình vào telemetry. Kiểm soát nào giảm rò rỉ hiệu quả nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa payload sau khi SDK đã thu thập toàn bộ trường dữ liệu."
+            explanation: "Sai: Mã hóa sau khi thu thập vẫn khiến email và nội dung màn hình bị đẩy vào kho telemetry, làm tăng rủi ro lưu trữ dữ liệu nhạy cảm ngoài mục đích."
+          - id: "B"
+            answer: "Giữ nguyên dữ liệu rồi giới hạn quyền xem dashboard phân tích."
+            explanation: "Sai: Giới hạn quyền xem dashboard không ngăn việc thu thập trái phép và lưu trữ dữ liệu cá nhân trong hệ thống analytics."
+          - id: "C"
+            answer: "Chặn hoặc lọc trường nhạy cảm trước khi gửi telemetry."
+            explanation: "Đúng: Lọc, chặn hoặc mask trường nhạy cảm (allowlist telemetry event/property) ngay tại phía client/ingestion trước khi gửi dữ liệu ra ngoài hoặc lưu trữ."
+          - id: "D"
+            answer: "Rút ngắn thời hạn lưu nhưng tiếp tục gửi mọi thuộc tính."
+            explanation: "Sai: Rút ngắn thời hạn lưu vẫn để dữ liệu nhạy cảm bị thu thập, truyền đi và tồn tại trong hệ thống telemetry."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Đối tác cần đối soát giao dịch nhưng yêu cầu dump toàn bộ bảng khách hàng. Phản hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi bản dump sau khi nén và đặt mật khẩu trong email riêng."
+            explanation: "Sai: Đặt mật khẩu file nén gửi qua email không giải quyết việc chia sẻ dữ liệu cá nhân dư thừa vượt quá phạm vi đối soát, đồng thời email là kênh truyền thiếu kiểm soát."
+          - id: "B"
+            answer: "Ẩn tên khách hàng nhưng giữ mọi định danh và thuộc tính khác."
+            explanation: "Sai: Giữ toàn bộ định danh và thuộc tính khác vẫn cho phép tái nhận diện và cung cấp nhiều dữ liệu hơn mức cần thiết cho đối soát."
+          - id: "C"
+            answer: "Gửi toàn bộ bảng vì đối tác đã ký hợp đồng bảo mật dữ liệu."
+            explanation: "Sai: Hợp đồng bảo mật (NDA/DPA) là điều kiện pháp lý đi kèm chứ không thay thế nguyên tắc data minimization về mặt kỹ thuật."
+          - id: "D"
+            answer: "Chia sẻ tập trường tối thiểu cần cho đối soát theo thỏa thuận."
+            explanation: "Đúng: Chỉ trích xuất và chia sẻ đúng tập trường tối thiểu phục vụ đối soát (ví dụ mã giao dịch, số tiền, trạng thái) theo hợp đồng chia sẻ dữ liệu đã phê duyệt."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Môi trường kiểm thử cần dữ liệu đại diện nhưng không cần bản ghi production thật. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép production rồi giới hạn quyền đọc của đội QA."
+            explanation: "Sai: Đưa dữ liệu production thật sang môi trường test (thường có kiểm soát lỏng lẻo hơn) mở rộng đáng kể bề mặt rò rỉ dữ liệu khách hàng."
+          - id: "B"
+            answer: "Ẩn tên và email trên bản dump nhưng giữ mọi giá trị khác."
+            explanation: "Sai: Chỉ xóa tên và email trên dump thật vẫn còn hàng loạt thuộc tính nhận diện gián tiếp và nội dung nghiệp vụ nhạy cảm của người dùng thật."
+          - id: "C"
+            answer: "Dùng một vài bản ghi thật vì dữ liệu tổng hợp thiếu tính thực tế."
+            explanation: "Sai: Dùng bản ghi thật dù chỉ vài dòng vẫn làm lộ thông tin cá nhân thực tế vào môi trường phát triển/QA."
+          - id: "D"
+            answer: "Tạo dữ liệu tổng hợp có quan hệ và phân bố cần thiết."
+            explanation: "Đúng: Sinh dữ liệu tổng hợp (synthetic data) mô phỏng đúng schema, khóa ngoại và phân bố thống kê cần thiết cho kiểm thử mà không chứa bản ghi thật nào."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Masking, pseudonymization và ẩn danh hóa"
+    questions:
+      - index: 0
+        question: "Pseudonymization thay định danh bằng token ổn định. Bảng ánh xạ nên được bảo vệ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa bảng ánh xạ bằng khóa dùng chung với mọi kho dữ liệu."
+            explanation: "Sai: Dùng khóa chung với các kho dữ liệu khác khiến bất kỳ hệ thống nào có khóa đó đều có thể đảo ngược token về danh tính gốc."
+          - id: "B"
+            answer: "Lưu riêng và giới hạn quyền truy cập bảng ánh xạ."
+            explanation: "Đúng: Bảng ánh xạ (re-identification lookup table) và khóa bí mật phải được tách riêng khỏi tập dữ liệu đã pseudonymize, lưu ở kho cô lập với phân quyền chặt chẽ và audit log."
+          - id: "C"
+            answer: "Đặt cùng tập dữ liệu đã thay thế để dễ tái liên kết khi cần."
+            explanation: "Sai: Đặt bảng ánh xạ cạnh tập dữ liệu đã thay thế làm mất tác dụng của pseudonymization vì ai đọc được dữ liệu cũng ghép lại được danh tính thật."
+          - id: "D"
+            answer: "Cấp quyền đọc cho nhóm phân tích để họ tự xử lý dữ liệu."
+            explanation: "Sai: Nhóm phân tích chỉ cần làm việc trên dữ liệu đã thay thế bằng token; cấp quyền đọc bảng ánh xạ làm lộ trực tiếp danh tính cá nhân."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một tập dữ liệu xóa tên và email nhưng vẫn giữ nghề nghiệp hiếm và khu vực nhỏ. Rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ có nguy cơ nếu khóa mã hóa dữ liệu bị lộ ra ngoài."
+            explanation: "Sai: Rủi ro tái nhận diện ở đây không phụ thuộc vào khóa mã hóa mà nằm ở tính duy nhất của tổ hợp thuộc tính công khai trong tập dữ liệu."
+          - id: "B"
+            answer: "Tập dữ liệu chỉ rủi ro khi còn giữ số tài khoản hoặc mật khẩu."
+            explanation: "Sai: Không cần số tài khoản hay mật khẩu, các thuộc tính nhân khẩu học và nghề nghiệp hiếm vẫn đủ để khoanh vùng một cá nhân cụ thể."
+          - id: "C"
+            answer: "Dữ liệu luôn được anonymize khi không còn định danh trực tiếp."
+            explanation: "Sai: Xóa định danh trực tiếp (direct identifiers) mới chỉ là bước đầu chứ chưa bảo đảm tập dữ liệu đã được ẩn danh hoàn toàn (true anonymization)."
+          - id: "D"
+            answer: "Có thể tái nhận diện bằng cách liên kết thuộc tính gián tiếp."
+            explanation: "Đúng: Nghề nghiệp hiếm kết hợp khu vực địa lý nhỏ là tổ hợp quasi-identifier có tính phân biệt cao, dễ bị tái nhận diện (re-identification) khi đối chiếu với nguồn thông tin công khai hoặc tập dữ liệu phụ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Báo cáo tổng hợp có một nhóm chỉ gồm hai người. Cách giảm suy luận thuộc tính cá nhân nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho hiển thị nhóm nhỏ nhưng làm tròn tổng số liệu đến số nguyên."
+            explanation: "Sai: Làm tròn số liệu trong một nhóm chỉ có 2 người vẫn dễ dàng cho phép người trong nhóm (hoặc người biết thông tin 1 người) suy ra giá trị của người còn lại (singling out / inference)."
+          - id: "B"
+            answer: "Thêm tên nhóm vào báo cáo để người xem hiểu ngữ cảnh dữ liệu."
+            explanation: "Sai: Hiển thị rõ tên nhóm càng giúp xác định chính xác hai cá nhân thuộc nhóm nhỏ đó."
+          - id: "C"
+            answer: "Ẩn hoặc gộp nhóm nhỏ theo ngưỡng công bố đã xác định."
+            explanation: "Đúng: Áp dụng ngưỡng ẩn/gộp nhóm nhỏ (k-anonymity / cell suppression hoặc aggregation threshold), không công bố các ô thống kê có số lượng cá nhân dưới ngưỡng an toàn."
+          - id: "D"
+            answer: "Tăng số bộ lọc để người dùng tự chọn nhóm so sánh phù hợp."
+            explanation: "Sai: Cho phép tùy ý nhiều bộ lọc càng giúp kẻ tấn công thực hiện truy vấn giao thoa (differencing attack) để cô lập từng cá nhân."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một dịch vụ công bố nhiều thống kê gần giống nhau từ cùng dữ liệu cá nhân. Differential privacy cần kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi privacy budget và giới hạn truy vấn tích lũy."
+            explanation: "Đúng: Mỗi truy vấn tiêu tốn một phần ngân sách riêng tư (epsilon); cần theo dõi tổng privacy budget tích lũy và giới hạn truy vấn để nhiễu không bị triệt tiêu qua nhiều lần hỏi lặp lại."
+          - id: "B"
+            answer: "Bỏ kiểm soát truy vấn vì mỗi kết quả riêng lẻ đã được làm nhiễu."
+            explanation: "Sai: Nếu cho phép hỏi vô hạn lần các truy vấn tương tự nhau, việc lấy trung bình nhiều kết quả sẽ loại bỏ lớp nhiễu ngẫu nhiên và làm lộ dữ liệu gốc."
+          - id: "C"
+            answer: "Tăng kích thước mẫu mà không cần theo dõi số lần truy vấn."
+            explanation: "Sai: Tăng kích thước mẫu không ngăn được rò rỉ thông tin nếu cho phép chạy số lượng truy vấn tích lũy không giới hạn."
+          - id: "D"
+            answer: "Chỉ thêm nhiễu ở truy vấn đầu tiên rồi cache mọi biến thể."
+            explanation: "Sai: Chỉ thêm nhiễu một lần rồi giữ nguyên hoặc không quản lý ngân sách cho các truy vấn biến thể khác nhau không bảo vệ được trước chuỗi truy vấn tương quan."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nhân viên cần đối chiếu bốn số cuối tài khoản nhưng giao diện chỉ cho xem toàn bộ hoặc che hết. Cải tiến nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hiển thị toàn bộ giá trị trong thời gian ngắn rồi tự ẩn."
+            explanation: "Sai: Hiển thị toàn bộ dù trong thời gian ngắn vẫn cho phép nhân viên nhìn thấy, chụp màn hình hoặc đọc được số tài khoản đầy đủ không cần thiết."
+          - id: "B"
+            answer: "Che toàn bộ dữ liệu và yêu cầu khách hàng tự xác minh."
+            explanation: "Sai: Che toàn bộ khiến nhân viên không thể hoàn thành nghiệp vụ đối chiếu bốn số cuối hợp lệ."
+          - id: "C"
+            answer: "Cho phép tải bản CSV đầy đủ khi nhân viên có role hỗ trợ."
+            explanation: "Sai: Cho phép tải CSV đầy đủ làm lộ hàng loạt số tài khoản nguyên bản ra máy trạm nhân viên."
+          - id: "D"
+            answer: "Hiển thị có kiểm soát phần cuối cần cho tác vụ."
+            explanation: "Đúng: Áp dụng partial masking (chỉ hiện 4 ký tự cuối theo đúng tác vụ, che phần đầu ở phía server trước khi trả về UI) kết hợp kiểm soát quyền và audit."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một log cần liên kết các sự kiện cùng giao dịch mà không lưu số định danh thật. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi số định danh nguyên bản rồi hạn chế quyền truy cập log."
+            explanation: "Sai: Ghi nguyên bản số định danh vào log khiến bất kỳ hệ thống thu thập log hoặc người vận hành nào cũng tiếp xúc trực tiếp với dữ liệu nhạy cảm."
+          - id: "B"
+            answer: "Dùng surrogate identifier hoặc token không tiết lộ giá trị gốc."
+            explanation: "Đúng: Sử dụng correlation ID / surrogate token riêng cho giao dịch (hoặc keyed HMAC nếu cần đối chiếu ổn định có kiểm soát) để liên kết log mà không làm lộ định danh thật."
+          - id: "C"
+            answer: "Băm nhanh số định danh bằng hash không khóa trong mọi trường hợp."
+            explanation: "Sai: Hash không khóa (như SHA-256 thuần) trên không gian định danh nhỏ hoặc có cấu trúc (như SĐT, CCCD) dễ dàng bị tra ngược bằng brute-force hoặc rainbow table."
+          - id: "D"
+            answer: "Cắt bớt vài ký tự đầu nhưng giữ phần còn lại của định danh."
+            explanation: "Sai: Chỉ cắt vài ký tự đầu vẫn giữ lại phần lớn chuỗi định danh gốc, có thể kết hợp thông tin khác để suy ra giá trị đầy đủ."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Chính sách lưu trữ, bảo lưu và xóa dữ liệu"
+    questions:
+      - index: 0
+        question: "Retention period nên được xác định dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khoảng thời gian dài nhất mà nhóm phân tích có thể cần dữ liệu."
+            explanation: "Sai: Giữ dữ liệu càng lâu càng tốt theo mong muốn tiềm năng vi phạm nguyên tắc giới hạn lưu trữ (storage limitation)."
+          - id: "B"
+            answer: "Dung lượng kho còn trống và tốc độ tăng dữ liệu hàng tháng."
+            explanation: "Sai: Dung lượng lưu trữ còn trống là yếu tố hạ tầng, không phải căn cứ pháp lý hay nghiệp vụ để quyết định thời hạn giữ dữ liệu nhạy cảm."
+          - id: "C"
+            answer: "Mục đích, nghĩa vụ lưu giữ và nhu cầu vận hành đã chứng minh."
+            explanation: "Đúng: Thời hạn lưu giữ (retention period) phải được xác lập dựa trên mục đích sử dụng đã công bố, nghĩa vụ pháp lý/tuân thủ bắt buộc và nhu cầu vận hành có cơ sở chứng minh."
+          - id: "D"
+            answer: "Thời hạn mặc định của nền tảng lưu trữ đang được sử dụng."
+            explanation: "Sai: Cấu hình mặc định của dịch vụ lưu trữ (như giữ vĩnh viễn hoặc 30 ngày tùy ý) không phản ánh chính sách dữ liệu thực tế của từng loại thông tin."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Dữ liệu được migration sang kho mới và timestamp tạo bản sao bị cập nhật. Điều gì ngăn retention bị kéo dài ngoài ý muốn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ metadata thời điểm gốc và chuyển tiếp retention policy."
+            explanation: "Đúng: Phải bảo toàn nguyên vẹn timestamp gốc (created_at / event_time / retention_expires_at) và di trú kèm chính sách retention sang kho mới thay vì tính lại từ ngày copy."
+          - id: "B"
+            answer: "Tạo retention schedule mới theo ngày ingest ở kho đích."
+            explanation: "Sai: Tính lại lịch retention từ ngày ingest ở kho đích sẽ vô tình kéo dài tuổi thọ dữ liệu cũ thêm một chu kỳ lưu trữ nữa."
+          - id: "C"
+            answer: "Tắt job xóa ở nguồn cho đến khi kho mới ổn định hoàn toàn."
+            explanation: "Sai: Tắt job xóa ở nguồn mà không bảo đảm kho mới thực thi đúng hạn gốc dễ khiến dữ liệu quá hạn bị bỏ quên ở cả hai nơi."
+          - id: "D"
+            answer: "Dùng timestamp migration làm mốc mới cho toàn bộ bản ghi."
+            explanation: "Sai: Dùng thời điểm migration làm mốc mới khiến dữ liệu sắp hết hạn bị gia hạn thời gian lưu trữ trái chính sách."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Yêu cầu xóa đã xử lý ở database chính nhưng dữ liệu còn trong cache, index và replica. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu bản ghi đã xóa trong database chính và kết thúc yêu cầu."
+            explanation: "Sai: Chỉ đánh dấu xóa ở DB chính sẽ để sót dữ liệu người dùng tiếp tục xuất hiện qua search index, cache hoặc read replica."
+          - id: "B"
+            answer: "Xóa cache gần nhất vì index và replica sẽ tự đồng bộ ngay."
+            explanation: "Sai: Chỉ xóa một tầng cache gần nhất không tự động xóa dữ liệu trong search index, warehouse hay các bản sao khác nếu thiếu cơ chế lan truyền lệnh xóa."
+          - id: "C"
+            answer: "Ẩn kết quả khỏi giao diện nhưng giữ bản sao để phục hồi nhanh."
+            explanation: "Sai: Chỉ ẩn trên UI mà giữ bản sao là chưa thực hiện xóa dữ liệu thực sự theo yêu cầu hoặc chính sách retention."
+          - id: "D"
+            answer: "Theo dõi và thực hiện deletion propagation trên mọi bản sao."
+            explanation: "Đúng: Thiết kế luồng deletion propagation có theo dõi trạng thái qua event/job bất đồng bộ để xóa đồng bộ khỏi DB chính, read replica, cache, search index và kho phân tích liên quan."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Backup bất biến còn chứa bản ghi đã xóa. Khi restore, làm thế nào tránh dữ liệu quay lại hoạt động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo backup mới ngay sau restore để ghi đè bản backup cũ."
+            explanation: "Sai: Tạo backup mới ngay sau khi vừa restore dữ liệu đã xóa vẫn chưa ngăn được việc các bản ghi bị xóa xuất hiện trở lại trong hệ thống sản xuất."
+          - id: "B"
+            answer: "Khôi phục nguyên trạng rồi chờ lần xóa định kỳ tiếp theo."
+            explanation: "Sai: Chờ lần xóa định kỳ tiếp theo để dữ liệu đã bị xóa quay lại hoạt động trên hệ thống trong khoảng thời gian giữa chừng."
+          - id: "C"
+            answer: "Bỏ qua yêu cầu xóa vì backup được bảo vệ chống chỉnh sửa."
+            explanation: "Sai: Tính bất biến của backup bảo vệ chống sửa xóa trái phép, nhưng vẫn phải có quy trình kỹ thuật bảo đảm yêu cầu xóa được tôn trọng khi khôi phục."
+          - id: "D"
+            answer: "Áp dụng lại deletion ledger hoặc tombstone sau restore."
+            explanation: "Đúng: Duy trì sổ cái xóa (deletion ledger / tombstone log) độc lập với backup để tự động áp dụng lại toàn bộ lệnh xóa đã phát sinh sau thời điểm snapshot ngay sau khi restore và trước khi mở lại traffic."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Legal hold được áp dụng cho toàn bộ kho thay vì hồ sơ liên quan. Vấn đề nào cần khắc phục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển toàn bộ kho sang nhãn Restricted để đáp ứng hold."
+            explanation: "Sai: Đổi nhãn lên Restricted không giải quyết việc giữ lại hàng loạt dữ liệu không liên quan vượt quá thời hạn xóa."
+          - id: "B"
+            answer: "Giới hạn hold theo phạm vi dữ liệu và thời hạn được phê duyệt."
+            explanation: "Đúng: Legal hold chỉ được phép tạm dừng xóa đối với đúng phạm vi hồ sơ/chủ thể có liên quan đến vụ việc và phải gắn thời hạn, điều kiện gỡ bỏ rõ ràng được phê duyệt."
+          - id: "C"
+            answer: "Xóa legal hold khỏi kho và lưu một bản dump riêng biệt."
+            explanation: "Sai: Tự ý xóa legal hold khi chưa được bộ phận pháp lý phê duyệt vi phạm nghĩa vụ bảo toàn chứng cứ, còn tạo thêm dump riêng càng nhân bản dữ liệu."
+          - id: "D"
+            answer: "Giữ toàn bộ dữ liệu cho đến khi mọi cuộc điều tra kết thúc."
+            explanation: "Sai: Giữ toàn bộ kho dữ liệu của mọi khách hàng khác làm vi phạm nghiêm trọng nguyên tắc tối thiểu hóa và giới hạn lưu trữ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Cryptographic erasure được dùng để xóa dữ liệu. Thiết kế khóa nào hỗ trợ xóa đúng phạm vi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng khóa dữ liệu riêng hoặc tách biệt theo tập cần xóa."
+            explanation: "Đúng: Để xóa bằng cách hủy khóa (crypto-shredding) chính xác theo từng tenant, người dùng hoặc nhóm bản ghi, cần phân tách khóa mã hóa riêng theo đúng đơn vị phạm vi cần xóa đó."
+          - id: "B"
+            answer: "Dùng một khóa chung để giảm chi phí quản lý và backup."
+            explanation: "Sai: Dùng một khóa chung cho toàn bộ dữ liệu khiến bạn không thể hủy khóa cho một người dùng hay một tập dữ liệu mà không làm hỏng dữ liệu của những người khác."
+          - id: "C"
+            answer: "Lưu bản sao khóa trong cùng backup với dữ liệu đã mã hóa."
+            explanation: "Sai: Lưu bản sao khóa giải mã trong cùng backup khiến việc hủy khóa ở hệ thống chính trở nên vô nghĩa nếu backup vẫn giải mã được."
+          - id: "D"
+            answer: "Xoay khóa định kỳ nhưng vẫn giữ mọi khóa cũ để giải mã."
+            explanation: "Sai: Giữ lại toàn bộ khóa cũ để giải mã đồng nghĩa dữ liệu chưa hề bị xóa về mặt mật mã."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một job xóa báo completed dù một partition bị timeout. Cách xác minh nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác nhận log không có exception nghiêm trọng trong lần chạy."
+            explanation: "Sai: Việc job nuốt lỗi hoặc chỉ log mức nhẹ khi timeout khiến kiểm tra không có exception nghiêm trọng dễ bỏ sót partition chưa được xóa."
+          - id: "B"
+            answer: "Tin trạng thái completed do scheduler trả về sau khi chạy job."
+            explanation: "Sai: Scheduler chỉ biết tiến trình job đã kết thúc (exit status) chứ không tự kiểm chứng mọi bản ghi ở từng partition đã thực sự bị xóa hết hay chưa."
+          - id: "C"
+            answer: "Kiểm tra một vài dòng ngẫu nhiên trong database chính."
+            explanation: "Sai: Kiểm tra vài dòng ngẫu nhiên không có giá trị chứng minh trên partition đã bị timeout."
+          - id: "D"
+            answer: "Đối soát kết quả theo partition và kiểm tra bản sao liên quan."
+            explanation: "Đúng: Phải thực hiện đối soát đầy đủ theo từng partition/shard (kiểm tra số bản ghi còn tồn tại quá hạn) và xác minh trạng thái xóa ở các bản sao/index liên quan trước khi kết luận hoàn tất."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Bảo vệ log, trace và dữ liệu kiểm thử"
+    questions:
+      - index: 0
+        question: "Application log ghi query string chứa email và số hồ sơ. Điểm kiểm soát nào nên áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa log sau khi toàn bộ request đã được ghi ra file."
+            explanation: "Sai: Mã hóa file log sau khi ghi vẫn để dữ liệu nhạy cảm tồn tại trong hệ thống log và lộ cho các công cụ/nhân sự có quyền giải mã đọc log."
+          - id: "B"
+            answer: "Redact dữ liệu nhạy cảm trước khi ghi hoặc chuyển tiếp log."
+            explanation: "Đúng: Che, ẩn hoặc loại bỏ (redact/scrub) các tham số nhạy cảm và PII trước khi ghi ra log hoặc gửi sang log pipeline tập trung (đồng thời tránh đưa PII vào URL query string ngay từ thiết kế API)."
+          - id: "C"
+            answer: "Chỉ tắt quyền tìm kiếm các trường email trong dashboard."
+            explanation: "Sai: Chỉ tắt tìm kiếm trên dashboard không xóa dữ liệu khỏi kho lưu trữ log và vẫn lộ khi xem chi tiết log thô hoặc xuất file."
+          - id: "D"
+            answer: "Giữ nguyên log nhưng giới hạn retention xuống một ngày."
+            explanation: "Sai: Giữ log nguyên bản dù chỉ 1 ngày vẫn tạo cửa sổ rò rỉ dữ liệu nhạy cảm vào hệ thống giám sát."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Distributed trace tự động thu thập toàn bộ request header và body. Cách giảm rủi ro phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ toàn bộ trace nhưng giảm sampling rate của request."
+            explanation: "Sai: Giảm sampling rate chỉ làm giảm số lượng trace bị rò rỉ chứ không ngăn dữ liệu nhạy cảm tiếp tục bị ghi vào hệ thống tracing."
+          - id: "B"
+            answer: "Chỉ thu thập attribute allowlist và loại trường nhạy cảm."
+            explanation: "Đúng: Cấu hình agent/collector chỉ thu thập các thuộc tính/header nằm trong danh sách cho phép (allowlist), tắt thu thập body mặc định và áp dụng bộ lọc/redaction trường nhạy cảm trước khi xuất trace."
+          - id: "C"
+            answer: "Chỉ ẩn dữ liệu trong giao diện xem trace sau khi lưu trữ."
+            explanation: "Sai: Dữ liệu nhạy cảm đã được truyền qua mạng và lưu vào backend tracing trước khi UI ẩn đi."
+          - id: "D"
+            answer: "Bật mã hóa exporter nhưng không thay đổi các attribute được thu thập."
+            explanation: "Sai: Mã hóa đường truyền exporter (TLS) chỉ bảo vệ khi truyền tới collector, không ngăn dữ liệu nhạy cảm lưu tràn lan trong trace store."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Audit log cần hỗ trợ điều tra truy cập dữ liệu nhạy cảm. Nguyên tắc ghi nhận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi actor, hành động, đối tượng và kết quả mà không sao chép giá trị nhạy cảm."
+            explanation: "Đúng: Audit log chuẩn ghi nhận đầy đủ ai làm gì, trên đối tượng nào (ID tham chiếu), thời điểm và kết quả (allow/deny) mà không sao chép nguyên văn dữ liệu nhạy cảm hay bí mật xác thực."
+          - id: "B"
+            answer: "Chỉ ghi số lượng request thành công theo từng tài khoản."
+            explanation: "Sai: Chỉ đếm số lượng request không cho biết đối tượng cụ thể nào đã bị truy cập khi cần điều tra sự cố."
+          - id: "C"
+            answer: "Ghi toàn bộ bản ghi được đọc để điều tra có đủ nội dung."
+            explanation: "Sai: Sao chép toàn bộ nội dung bản ghi nhạy cảm vào audit log biến chính hệ thống audit log thành kho chứa dữ liệu nhạy cảm rủi ro cao."
+          - id: "D"
+            answer: "Ghi access token và payload để liên kết chính xác mọi request."
+            explanation: "Sai: Ghi access token và payload vào audit log cho phép người đọc log tái sử dụng token để chiếm quyền truy cập."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một bản dump production được dùng trong kiểm thử tích hợp. Biện pháp nào giảm nguy cơ lộ dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ẩn tên và email nhưng giữ nguyên ngày sinh và địa chỉ chi tiết."
+            explanation: "Sai: Ngày sinh và địa chỉ chi tiết vẫn đủ để tái nhận diện chính xác cá nhân dù đã xóa tên và email."
+          - id: "B"
+            answer: "Mask hoặc tổng hợp trước khi đưa dữ liệu vào môi trường test."
+            explanation: "Đúng: Phải thực hiện masking/ẩn danh hoặc thay thế bằng dữ liệu tổng hợp (synthetic) trong pipeline tách biệt trước khi dữ liệu được nạp vào môi trường kiểm thử."
+          - id: "C"
+            answer: "Mã hóa dump rồi chia khóa giải mã cho toàn bộ nhóm phát triển."
+            explanation: "Sai: Chia sẻ khóa giải mã bản dump production cho toàn bộ nhóm phát triển đồng nghĩa dữ liệu thật vẫn bị phơi bày trên môi trường test."
+          - id: "D"
+            answer: "Đặt dump trong thư mục dùng chung và giới hạn thời gian truy cập."
+            explanation: "Sai: Dù giới hạn thời gian truy cập, việc đặt dữ liệu production thật trên thư mục dùng chung cho môi trường test vẫn là rủi ro rò rỉ rất lớn."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Masking dữ liệu kiểm thử làm hỏng khóa ngoại và phân bố dữ liệu. Cách cải tiến nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay mỗi trường bằng chuỗi ngẫu nhiên độc lập không lưu mapping."
+            explanation: "Sai: Thay ngẫu nhiên độc lập từng bảng/cột sẽ phá vỡ toàn bộ liên kết khóa ngoại (referential integrity) giữa các bảng."
+          - id: "B"
+            answer: "Giữ nguyên khóa chính và chỉ thay đổi vài trường hiển thị."
+            explanation: "Sai: Giữ nguyên khóa chính thật (đặc biệt nếu khóa mang ý nghĩa định danh) hoặc giữ nguyên các trường nhạy cảm khác sẽ làm sót dữ liệu thật."
+          - id: "C"
+            answer: "Dùng masking nhất quán và bảo toàn quan hệ cùng đặc tính cần test."
+            explanation: "Đúng: Áp dụng kỹ thuật masking tất định/nhất quán theo khóa bí mật tạm (consistent/format-preserving masking) trên các bảng liên quan để giữ nguyên toàn vẹn tham chiếu và phân bố thống kê cần test."
+          - id: "D"
+            answer: "Dùng dữ liệu production nguyên bản để bảo toàn mọi quan hệ."
+            explanation: "Sai: Dùng dữ liệu production nguyên bản vi phạm nghiêm trọng nguyên tắc bảo vệ dữ liệu môi trường phi sản xuất."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Dữ liệu tổng hợp được tạo để kiểm thử nhưng vô tình tái tạo bản ghi thật. Cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh dung lượng file với bản production để bảo đảm tương đương."
+            explanation: "Sai: Dung lượng file tương đương không phát hiện được việc mô hình sinh dữ liệu đã học thuộc lòng (memorize) các bản ghi thật."
+          - id: "B"
+            answer: "Chỉ kiểm tra schema và số lượng dòng có đúng yêu cầu không."
+            explanation: "Sai: Kiểm tra schema và số dòng chỉ xác nhận cấu trúc bảng chứ không kiểm tra mức độ rò rỉ dữ liệu nguồn."
+          - id: "C"
+            answer: "Đánh giá nguy cơ memorization và khả năng trùng với dữ liệu nguồn."
+            explanation: "Đúng: Phải chạy kiểm tra đánh giá rủi ro bảo mật dữ liệu tổng hợp (khoảng cách bản ghi gần nhất, kiểm tra trùng lặp chính xác/memorization) để bảo đảm không sao chép hoặc tái tạo bản ghi thật."
+          - id: "D"
+            answer: "Xác nhận generator chạy thành công và không tạo giá trị null."
+            explanation: "Sai: Generator chạy thành công và không có null không bảo đảm dữ liệu sinh ra an toàn khỏi việc lặp lại bản ghi nhạy cảm."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Quản trị chia sẻ, đồng ý và tuân thủ vòng đời"
+    questions:
+      - index: 0
+        question: "Nhà cung cấp dùng subprocessor để xử lý dữ liệu khách hàng. Điều kiện nào nên được quản lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mục đích, phạm vi, thời hạn và nghĩa vụ xóa của từng bên nhận."
+            explanation: "Đúng: Cần kiểm soát chặt chẽ hợp đồng và kỹ thuật đối với từng subprocessor: giới hạn đúng mục đích, phạm vi trường dữ liệu được chia sẻ, thời hạn xử lý và nghĩa vụ xóa/trả dữ liệu khi chấm dứt."
+          - id: "B"
+            answer: "Quyền tự quyết định retention của subprocessor theo nền tảng."
+            explanation: "Sai: Subprocessor không được tự ý đặt chính sách lưu giữ lâu hơn phạm vi mà bên kiểm soát dữ liệu đã thỏa thuận."
+          - id: "C"
+            answer: "Chỉ địa điểm đặt trung tâm dữ liệu và dung lượng lưu trữ."
+            explanation: "Sai: Chỉ biết vị trí trung tâm dữ liệu và dung lượng chưa kiểm soát được việc họ dùng dữ liệu vào mục đích gì hay khi nào phải xóa."
+          - id: "D"
+            answer: "Chỉ tên nhà cung cấp chính và thời hạn hợp đồng tổng thể."
+            explanation: "Sai: Chỉ quản lý nhà cung cấp chính mà bỏ qua chuỗi subprocessor bên dưới tạo điểm mù tuân thủ và rò rỉ dữ liệu qua bên thứ tư."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Classification label bị mất khi file được export rồi import vào kho khác. Kiểm soát nào ngăn việc hạ nhãn ngoài ý muốn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán mọi file nhập mới thành Internal để tránh chặn pipeline."
+            explanation: "Sai: Tự động gán mọi file nhập mới là Internal sẽ hạ nhãn các tệp Restricted hoặc Confidential bị mất nhãn."
+          - id: "B"
+            answer: "Dựa vào thư mục upload để suy ra nhãn phù hợp của file."
+            explanation: "Sai: Suy đoán nhãn theo tên thư mục mang tính thủ công và dễ sai lệch khi người dùng di chuyển hoặc upload nhầm thư mục."
+          - id: "C"
+            answer: "Gắn nhãn vào metadata mang theo và xác minh khi ingest."
+            explanation: "Đúng: Đóng gói nhãn phân loại vào metadata đi kèm tệp/gói truyền và cấu hình bước kiểm tra xác minh nhãn bắt buộc (reject hoặc cách ly nếu thiếu nhãn) khi ingest vào kho đích."
+          - id: "D"
+            answer: "Yêu cầu người dùng chọn nhãn sau khi file đã được chia sẻ."
+            explanation: "Sai: Để người dùng tự chọn nhãn sau khi tệp đã được chia sẻ tạo ra khoảng trống không được bảo vệ trước thời điểm gán nhãn."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một schema mới thêm trường nhạy cảm nhưng thiếu owner và purpose tag. Policy-as-code nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn hoặc yêu cầu phê duyệt trước khi schema được triển khai."
+            explanation: "Đúng: Policy-as-code trong CI/CD nên chặn tự động việc triển khai (hoặc yêu cầu quy trình phê duyệt bắt buộc) cho tới khi schema bổ sung đầy đủ classification, owner và purpose tag."
+          - id: "B"
+            answer: "Chỉ cảnh báo trên dashboard mà không ảnh hưởng quy trình deploy."
+            explanation: "Sai: Chỉ cảnh báo thụ động trên dashboard dễ bị bỏ qua, khiến các bảng thiếu metadata nhạy cảm đi thẳng vào production."
+          - id: "C"
+            answer: "Cho phép deploy rồi tạo ticket bổ sung metadata sau phát hành."
+            explanation: "Sai: Cho deploy trước rồi bổ sung sau thường dẫn đến nợ kỹ thuật kéo dài và dữ liệu không được bảo vệ ngay từ lúc phát sinh."
+          - id: "D"
+            answer: "Tự gán nhãn Public để pipeline không bị gián đoạn."
+            explanation: "Sai: Tự gán nhãn Public cho trường nhạy cảm mới thêm sẽ làm mất mọi kiểm soát truy cập và tạo ra sự cố lộ dữ liệu ngay lập tức."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Tính năng mới bổ sung nguồn dữ liệu và bên nhận sau khi DPIA đã hoàn tất. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá lại tác động theo thay đổi mục đích và luồng dữ liệu."
+            explanation: "Đúng: Khi mục đích, nguồn dữ liệu nhạy cảm hoặc bên nhận thay đổi đáng kể, DPIA (Đánh giá tác động bảo vệ dữ liệu) cũ không còn bao phủ rủi ro mới và phải được cập nhật/đánh giá lại trước khi phát hành."
+          - id: "B"
+            answer: "Chỉ cập nhật sơ đồ kiến trúc mà không xem xét rủi ro mới."
+            explanation: "Sai: Chỉ vẽ lại sơ đồ kiến trúc mà không đánh giá lại rủi ro và biện pháp giảm thiểu sẽ bỏ sót các mối nguy quyền riêng tư mới."
+          - id: "C"
+            answer: "Chờ đánh giá định kỳ hằng năm để tránh làm chậm phát hành."
+            explanation: "Sai: Trì hoãn đến kỳ rà soát hằng năm khiến luồng dữ liệu mới vận hành trong thời gian dài mà chưa được đánh giá rủi ro."
+          - id: "D"
+            answer: "Giữ nguyên DPIA vì tính năng đã qua phê duyệt ban đầu."
+            explanation: "Sai: DPIA chỉ có giá trị cho phạm vi thiết kế tại thời điểm phê duyệt; thay đổi luồng dữ liệu đòi hỏi đánh giá bổ sung."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Người dùng rút lại sự đồng ý cho mục đích marketing. Hệ thống cần cập nhật điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ẩn hồ sơ trong giao diện marketing và giữ các export cũ."
+            explanation: "Sai: Chỉ ẩn trên giao diện mà vẫn giữ nguyên các tệp export hoặc danh sách gửi chiến dịch cũ sẽ khiến hệ thống tiếp tục gửi marketing trái phép."
+          - id: "B"
+            answer: "Xóa tài khoản chính nhưng không cần thông báo cho processor."
+            explanation: "Sai: Người dùng chỉ rút đồng ý cho mục đích marketing chứ không yêu cầu xóa tài khoản chính; đồng thời các bên xử lý liên quan bắt buộc phải được đồng bộ trạng thái ngừng xử lý."
+          - id: "C"
+            answer: "Trạng thái mục đích và các bản sao hoặc bên nhận phụ thuộc."
+            explanation: "Đúng: Phải cập nhật trạng thái consent/purpose ở nguồn chân lý và đồng bộ ngay tới toàn bộ hệ thống phụ thuộc, bản sao phân tích, danh sách chiến dịch và bên nhận (processor) để ngừng xử lý marketing."
+          - id: "D"
+            answer: "Giữ nguyên dữ liệu và đổi nhãn từ Confidential sang Internal."
+            explanation: "Sai: Đổi nhãn phân loại từ Confidential sang Internal không làm thay đổi trạng thái đồng ý của người dùng cho mục đích marketing."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một tổ chức cần chứng minh dữ liệu đã được xóa khỏi nhiều hệ thống và processor. Bằng chứng nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết quả đối soát theo hệ thống, bản sao, thời điểm và bên xử lý."
+            explanation: "Đúng: Bằng chứng kiểm toán thuyết phục nhất là báo cáo/nhật ký đối soát có cấu trúc ghi nhận rõ từng hệ thống, bản sao, chỉ mục, bên xử lý thứ ba, thời điểm hoàn tất và xác nhận kết quả xóa."
+          - id: "B"
+            answer: "Ảnh chụp màn hình cho thấy bản ghi không còn trong giao diện."
+            explanation: "Sai: Ảnh chụp màn hình giao diện chỉ cho thấy dữ liệu không hiển thị ở UI tại một thời điểm, không chứng minh dữ liệu đã xóa khỏi database, replica, cache hay processor."
+          - id: "C"
+            answer: "Một log duy nhất từ job xóa tại database chính."
+            explanation: "Sai: Một log xóa đơn lẻ ở database chính không chứng minh được quá trình lan truyền xóa tới các kho phụ, backup hoặc đối tác bên ngoài."
+          - id: "D"
+            answer: "Email xác nhận chung của quản trị viên kho lưu trữ."
+            explanation: "Sai: Email xác nhận chung mang tính chủ quan, thiếu dấu vết đối soát chi tiết theo từng hệ thống và thời điểm cho mục đích kiểm toán."
+        correctAnswerId: "A"

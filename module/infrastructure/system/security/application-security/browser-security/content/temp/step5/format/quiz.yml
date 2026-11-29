@@ -1,0 +1,734 @@
+quiz:
+  - groupID: 1
+    groupName: "Origin, Same-Origin Policy và CORS"
+    questions:
+      - index: 0
+        question: "Một origin trong trình duyệt được xác định bởi những thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Scheme, host và path."
+            explanation: "Sai, `path` không thuộc về origin; hai URL `/app` và `/admin` trên cùng `https://example.com` vẫn có cùng origin với nhau."
+          - id: "B"
+            answer: "Scheme, host và port."
+            explanation: "Đúng, theo chuẩn Web Origin (RFC 6454), một origin là bộ ba `(scheme, host, port)` (với port mặc định theo scheme như 80 cho http, 443 cho https); chỉ cần khác một trong ba thành phần này thì trình duyệt coi là cross-origin."
+          - id: "C"
+            answer: "Host, path và query string."
+            explanation: "Sai, `path` và `query string` không quyết định origin, trong khi bỏ sót `scheme` và `port` (ví dụ `http://` và `https://` cùng host là hai origin khác nhau)."
+          - id: "D"
+            answer: "Tên miền đăng ký và path gốc."
+            explanation: "Sai, cặp `(scheme, registrable domain)` gọi là `site` (dùng cho SameSite cookie), còn `origin` yêu cầu khớp chính xác cả `scheme`, `host` (kể cả subdomain) và `port`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Same-Origin Policy chủ yếu hạn chế hành vi nào của script?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngăn trang nhúng mọi hình ảnh từ một origin khác."
+            explanation: "Sai, Same-Origin Policy (SOP) vẫn cho phép nhúng tài nguyên cross-origin (như `<img>`, `<script>`, `<link>`) và gửi form, chỉ hạn chế script đọc dữ liệu thô hoặc DOM bên trong."
+          - id: "B"
+            answer: "Ngăn tab điều hướng đến một URL thuộc origin khác."
+            explanation: "Sai, liên kết `<a>` hay `window.location` vẫn có thể điều hướng sang bất kỳ origin khác nào."
+          - id: "C"
+            answer: "Ngăn browser gửi bất kỳ request nào đến origin khác."
+            explanation: "Sai, SOP không chặn việc gửi simple request ra ngoài (đây cũng là lý do có lỗ hổng CSRF), mà chặn script đọc lại nội dung response từ origin khác."
+          - id: "D"
+            answer: "Ngăn script đọc dữ liệu được bảo vệ từ origin khác."
+            explanation: "Đúng, SOP cô lập ranh giới đọc: script ở origin A không thể đọc DOM của frame/window thuộc origin B, đọc `fetch()`/`XHR` response từ B hay truy cập `localStorage`/`IndexedDB` của B trừ khi có cơ chế mở phép như CORS."
+        correctAnswerId: "D"
+      - index: 2
+        question: "CORS cho phép server thực hiện điều gì đối với script ở origin khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho server từ xa đọc DOM và storage của tab gọi."
+            explanation: "Sai, các header CORS là chỉ dẫn từ server đích cho trình duyệt để mở quyền đọc HTTP response, không cho phép server đọc DOM hay storage trong tab người dùng."
+          - id: "B"
+            answer: "Cho phép người dùng đăng nhập mà không xác minh danh tính."
+            explanation: "Sai, CORS hoàn toàn không phải cơ chế xác thực hay bỏ qua đăng nhập."
+          - id: "C"
+            answer: "Tắt kiểm tra quyền phía server cho API được gọi."
+            explanation: "Sai, CORS chỉ nới lỏng SOP ở trình duyệt cho client web; server vẫn phải tự thực thi xác thực, phân quyền trên mọi API vì attacker có thể gọi trực tiếp bằng `curl` mà không qua trình duyệt."
+          - id: "D"
+            answer: "Cho phép script đọc response cross-origin khi server đồng ý."
+            explanation: "Đúng, thông qua các header như `Access-Control-Allow-Origin` và `Access-Control-Allow-Credentials`, server báo cho trình duyệt biết origin nào được phép đọc dữ liệu phản hồi HTTP cross-origin."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi request cross-origin cần preflight, trình duyệt thường gửi request nào trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi HEAD để xem metadata trước request thật."
+            explanation: "Sai, `HEAD` dùng để lấy header của một tài nguyên giống `GET` không kèm body, không phải phương thức preflight của CORS."
+          - id: "B"
+            answer: "Gửi OPTIONS để hỏi method và header được phép."
+            explanation: "Đúng, với non-simple request (như `PUT`/`DELETE`, `Content-Type: application/json`, hay custom header `Authorization`), trình duyệt tự động gửi trước `OPTIONS` kèm `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers` để xin phép server."
+          - id: "C"
+            answer: "Gửi GET để lấy cookie và token từ origin đích."
+            explanation: "Sai, trình duyệt không tự động gửi `GET` thăm dò để lấy cookie hay token trước khi thực hiện request cross-origin."
+          - id: "D"
+            answer: "Gửi POST rỗng để kiểm tra server còn hoạt động."
+            explanation: "Sai, gửi `POST` rỗng có thể gây tác dụng phụ thay đổi dữ liệu trên server chứ không phải phương thức kiểm tra an toàn của CORS preflight."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Header nào cho biết các method được phép trong CORS preflight?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Access-Control-Allow-Credentials."
+            explanation: "Sai, `Access-Control-Allow-Credentials: true` chỉ xác nhận trình duyệt có thể đính kèm và cho phép script đọc response của request có credentials (cookie/TLS client cert/auth header)."
+          - id: "B"
+            answer: "Access-Control-Max-Age."
+            explanation: "Sai, `Access-Control-Max-Age` chỉ định thời gian (giây) mà trình duyệt được phép cache kết quả preflight `OPTIONS`."
+          - id: "C"
+            answer: "Access-Control-Expose-Headers."
+            explanation: "Sai, `Access-Control-Expose-Headers` cho phép JavaScript phía client đọc thêm các response header không nằm trong danh sách CORS-safelisted."
+          - id: "D"
+            answer: "Access-Control-Allow-Methods."
+            explanation: "Đúng, `Access-Control-Allow-Methods` trong phản hồi preflight `OPTIONS` liệt kê các HTTP method (như `GET, POST, PUT, DELETE`) mà origin đích cho phép gọi cross-origin."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một request CORS có credentials cần response đáp ứng điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Origin cụ thể và Allow-Credentials là false."
+            explanation: "Sai, nếu thiếu `Access-Control-Allow-Credentials: true`, trình duyệt sẽ từ chối không cho JavaScript đọc response khi request bật `credentials: 'include'` (`withCredentials = true`)."
+          - id: "B"
+            answer: "Origin cụ thể và Allow-Credentials là true."
+            explanation: "Đúng, đặc tả Fetch/CORS cấm dùng wildcard `*` cho `Access-Control-Allow-Origin` khi kèm credentials; server bắt buộc phải trả về đúng origin cụ thể được phép và `Access-Control-Allow-Credentials: true`."
+          - id: "C"
+            answer: "Wildcard origin và Allow-Credentials là true."
+            explanation: "Sai, trình duyệt chặn sự kết hợp `Access-Control-Allow-Origin: *` cùng `Access-Control-Allow-Credentials: true` để tránh mọi website lạ đều đọc được dữ liệu riêng tư có cookie của người dùng."
+          - id: "D"
+            answer: "Wildcard origin và Allow-Headers liệt kê Cookie."
+            explanation: "Sai, không được dùng wildcard origin với credentials, và header `Cookie` là forbidden header do trình duyệt tự quản lý chứ không khai báo trong `Allow-Headers`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Server phản hồi Access-Control-Allow-Origin theo origin request; header nào hỗ trợ cache đúng theo biến thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vary: Origin làm cache phân biệt origin request."
+            explanation: "Đúng, khi server sinh động `Access-Control-Allow-Origin` theo danh sách whitelist dựa trên `Origin` gửi đến, phải kèm `Vary: Origin` để CDN/proxy và browser cache phân tách cache key theo từng origin, tránh trả nhầm header của origin A cho origin B."
+          - id: "B"
+            answer: "Cache-Control: private ngăn mọi cache trung gian."
+            explanation: "Sai, `Cache-Control: private` vẫn không giải quyết trường hợp trình duyệt cache nhầm nếu cùng tài nguyên được nhúng/gọi từ hai ngữ cảnh hoặc không chỉ định khóa biến thể `Origin` cho cache dùng chung."
+          - id: "C"
+            answer: "Access-Control-Max-Age đặt thời gian cache preflight."
+            explanation: "Sai, `Access-Control-Max-Age` chỉ đặt thời lượng cache nội bộ cho riêng kết quả preflight chứ không hướng dẫn HTTP cache phân biệt theo request header `Origin`."
+          - id: "D"
+            answer: "Origin: * phân tách cache theo từng website gọi."
+            explanation: "Sai, `Origin` là request header do trình duyệt gửi lên (chứ không dùng giá trị `*` ở response để phân tách cache)."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Một request cross-origin dùng method đơn giản và header safelisted có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Request đó luôn được đọc response mà không cần CORS header."
+            explanation: "Sai, dù không cần preflight, trình duyệt vẫn kiểm tra `Access-Control-Allow-Origin` trên phản hồi trước khi cho phép JavaScript đọc nội dung."
+          - id: "B"
+            answer: "Browser tự chuyển request cross-origin thành same-origin."
+            explanation: "Sai, request vẫn giữ nguyên bản chất cross-origin và mang header `Origin` của trang gọi."
+          - id: "C"
+            answer: "Có thể bỏ preflight, nhưng CORS vẫn kiểm soát việc đọc response."
+            explanation: "Đúng, simple request (`GET`/`HEAD`/`POST` với safelisted headers và `Content-Type` chuẩn như `text/plain`, `application/x-www-form-urlencoded`, `multipart/form-data`) được gửi thẳng không cần preflight `OPTIONS`, nhưng script vẫn bị chặn đọc response nếu thiếu header CORS hợp lệ."
+          - id: "D"
+            answer: "Request đó bỏ qua SOP và có thể đọc mọi response."
+            explanation: "Sai, SOP vẫn được áp dụng chặt chẽ lên chiều đọc response của simple request."
+        correctAnswerId: "C"
+
+  - groupID: 2
+    groupName: "Cookie và Thuộc tính Bảo mật Cookie"
+    questions:
+      - index: 0
+        question: "Cookie không khai báo thuộc tính Domain thường được giới hạn thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cookie chỉ gửi path hiện tại trên mọi host khác."
+            explanation: "Sai, cookie không bao giờ được gửi sang các host không liên quan khác."
+          - id: "B"
+            answer: "Cookie chỉ gửi đến đúng host đã tạo nó."
+            explanation: "Đúng, đây là host-only cookie: khi `Set-Cookie` không có `Domain=`, trình duyệt chỉ gửi cookie cho chính xác host đã đặt (ví dụ `app.example.com` sẽ không gửi cho `sub.app.example.com` hay `api.example.com`)."
+          - id: "C"
+            answer: "Cookie gửi đến mọi subdomain cùng registrable domain."
+            explanation: "Sai, cookie chỉ mở rộng xuống các subdomain khi server khai báo tường minh thuộc tính `Domain=example.com`."
+          - id: "D"
+            answer: "Cookie gửi đến mọi host cùng scheme và port."
+            explanation: "Sai, cookie gắn với định danh host/domain chứ không dựa vào việc các host khác có cùng scheme hoặc port hay không."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Thuộc tính Path của cookie nên được xem là cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Path xác thực người dùng cho từng endpoint của ứng dụng."
+            explanation: "Sai, `Path` không thực hiện xác thực hay kiểm tra danh tính người dùng."
+          - id: "B"
+            answer: "Path cách ly mạnh các ứng dụng chạy trên cùng host."
+            explanation: "Sai, hai ứng dụng khác path trên cùng origin (`/app1` và `/app2`) chia sẻ chung Same-Origin Policy nên một XSS ở `/app1` vẫn mở được iframe tới `/app2` để đọc `document.cookie` của `/app2`."
+          - id: "C"
+            answer: "Path giới hạn URL gửi cookie, không tạo ranh giới bảo mật."
+            explanation: "Đúng, `Path` chỉ giúp trình duyệt lọc xem cookie nào được đính vào header `Cookie` theo tiền tố đường dẫn (tối ưu gọn header), chứ không thể ngăn truy cập chéo giữa các path trên cùng một origin."
+          - id: "D"
+            answer: "Path mã hóa cookie trước khi trình duyệt lưu giá trị."
+            explanation: "Sai, `Path` là thuộc tính phạm vi đường dẫn, không thực hiện mã hóa giá trị cookie."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Cookie cần được gửi trong ngữ cảnh cross-site để hỗ trợ luồng đăng nhập; cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SameSite=Lax đi kèm Domain."
+            explanation: "Sai, `SameSite=Lax` không gửi cookie trong các subrequest cross-site (như `fetch`/`POST`/iframe từ trang khác), chỉ gửi ở top-level navigation an toàn như `GET`."
+          - id: "B"
+            answer: "SameSite=None đi kèm Path=/."
+            explanation: "Sai, các trình duyệt hiện đại sẽ từ chối lưu hoặc bỏ qua cookie đặt `SameSite=None` nếu thiếu thuộc tính `Secure`."
+          - id: "C"
+            answer: "SameSite=Strict đi kèm HttpOnly."
+            explanation: "Sai, `SameSite=Strict` chặn gửi cookie trong mọi ngữ cảnh cross-site (kể cả khi bấm link hay redirect từ IdP ngoài quay về)."
+          - id: "D"
+            answer: "SameSite=None đi kèm Secure."
+            explanation: "Đúng, theo chuẩn RFC/trình duyệt hiện đại, để gửi cookie trong các request cross-site (ví dụ POST callback OIDC/SSO hoặc nhúng cross-site hợp lệ), bắt buộc đặt `SameSite=None; Secure` (và chỉ truyền qua HTTPS)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "HttpOnly trên cookie phiên giúp giảm rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngăn JavaScript đọc trực tiếp giá trị cookie."
+            explanation: "Đúng, cờ `HttpOnly` ẩn cookie khỏi `document.cookie` (và các Web API phía client), giúp kẻ tấn công khi khai thác XSS không thể đánh cắp trực tiếp chuỗi session token đem ra ngoài dùng."
+          - id: "B"
+            answer: "Ngăn XSS thực hiện hành động bằng phiên hiện tại."
+            explanation: "Sai, ngay cả khi có `HttpOnly`, payload XSS chạy trên cùng origin vẫn có thể gọi `fetch()` tới API cùng origin và trình duyệt sẽ tự động đính kèm cookie đó."
+          - id: "C"
+            answer: "Ngăn trình duyệt tự gửi cookie trong request."
+            explanation: "Sai, `HttpOnly` vẫn cho phép trình duyệt tự động gửi cookie kèm theo các HTTP request hợp lệ (chỉ chặn script đọc giá trị)."
+          - id: "D"
+            answer: "Ngăn server nhận cookie qua kết nối HTTP."
+            explanation: "Sai, ngăn gửi cookie qua kết nối HTTP không mã hóa là vai trò của thuộc tính `Secure`, không phải `HttpOnly`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Thuộc tính Secure trên cookie có tác dụng chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa giá trị cookie bằng khóa của trình duyệt."
+            explanation: "Sai, `Secure` bảo vệ kênh truyền qua TLS/HTTPS chứ không tự mã hóa giá trị cookie bên trong kho lưu trữ trình duyệt."
+          - id: "B"
+            answer: "Ngăn JavaScript đọc cookie từ document.cookie."
+            explanation: "Sai, ngăn JavaScript truy cập cookie là tác dụng của cờ `HttpOnly`, không phải `Secure`."
+          - id: "C"
+            answer: "Giới hạn gửi cookie qua kênh HTTPS an toàn."
+            explanation: "Đúng, cờ `Secure` yêu cầu trình duyệt chỉ gửi cookie khi kết nối sử dụng giao thức mã hóa HTTPS (hoặc ngữ cảnh trustworthy như localhost tùy trình duyệt), ngăn rò rỉ cookie ở dạng plaintext qua HTTP."
+          - id: "D"
+            answer: "Giới hạn cookie chỉ được gửi trong request POST."
+            explanation: "Sai, `Secure` chỉ xét kênh truyền mã hóa TLS chứ không phân biệt giữa `GET`, `POST` hay method khác."
+        correctAnswerId: "C"
+
+  - groupID: 3
+    groupName: "Phòng vệ CSRF"
+    questions:
+      - index: 0
+        question: "Vì sao cookie phiên tự động đính kèm request có thể tạo rủi ro CSRF?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SOP cho phép trang ngoài đọc nội dung cookie phiên."
+            explanation: "Sai, SOP không cho trang ngoài đọc nội dung cookie của origin đích; vấn đề là trình duyệt tự động gắn cookie khi trang ngoài phát sinh HTTP request."
+          - id: "B"
+            answer: "Trình duyệt tự chuyển request GET thành request POST."
+            explanation: "Sai, trình duyệt không tự biến đổi GET thành POST; chính trang độc hại có thể tự dựng `<form method=\"POST\">` ẩn và submit tới origin đích."
+          - id: "C"
+            answer: "Trang ngoài có thể kích hoạt request kèm cookie phiên."
+            explanation: "Đúng, vì trình duyệt tự động đính kèm cookie hợp lệ (nếu không bị SameSite chặn) vào mọi request tới domain đích, kẻ tấn công chỉ cần dụ người dùng mở trang chứa form/image/script tự động gửi yêu cầu thay đổi trạng thái."
+          - id: "D"
+            answer: "Cookie được gửi đến mọi server bất kể domain."
+            explanation: "Sai, trình duyệt chỉ gửi cookie về đúng host/domain sở hữu cookie, không gửi sang các domain khác."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Synchronizer token chống CSRF thường được kiểm tra như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Server xác minh token khó đoán gắn với phiên hiện tại."
+            explanation: "Đúng, server sinh một token ngẫu nhiên đủ mạnh gắn với session người dùng và nhúng vào form/header; khi nhận request thay đổi trạng thái, server so sánh hằng số thời gian token gửi lên với token lưu trong phiên."
+          - id: "B"
+            answer: "Browser tự kiểm tra token trước khi gửi request thay đổi trạng thái."
+            explanation: "Sai, trình duyệt không hiểu hay tự xác minh ứng dụng CSRF token; bước kiểm tra bắt buộc phải thực hiện ở phía server."
+          - id: "C"
+            answer: "Server so sánh token với một secret cố định toàn ứng dụng."
+            explanation: "Sai, dùng một chuỗi cố định chung cho mọi người dùng sẽ cho phép kẻ tấn công tự lấy chuỗi đó từ phiên của chính mình để đánh lừa nạn nhân."
+          - id: "D"
+            answer: "Server chấp nhận token bất kỳ khớp một cookie không liên quan."
+            explanation: "Sai, token không gắn với định danh phiên hoặc người dùng hiện tại có thể bị hoán đổi qua cookie/token do kẻ tấn công tự đặt (cookie tossing/fixation)."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong mô hình double-submit cookie, điều gì giúp token chống giả mạo tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Token dùng chung một giá trị cố định cho mọi phiên."
+            explanation: "Sai, giá trị cố định không đổi khiến attacker dễ dàng biết trước token để điền vào cả form lẫn cookie nếu có lỗ hổng phụ."
+          - id: "B"
+            answer: "Token được ký hoặc ràng buộc mật mã với phiên."
+            explanation: "Đúng, trong mô hình double-submit cookie đơn thuần, nếu kẻ tấn công ghi đè được cookie (từ subdomain hàng xóm hoặc kết nối HTTP), kiểm tra bằng nhau đơn thuần sẽ thất bại; ký HMAC token kèm session ID phía server (Signed Double-Submit) ngăn attacker tự tạo cặp khớp."
+          - id: "C"
+            answer: "Token được đặt trong URL để trình duyệt tự gửi."
+            explanation: "Sai, đặt token bí mật trong URL làm rò rỉ token qua lịch sử trình duyệt, access log và header `Referer`."
+          - id: "D"
+            answer: "Token chỉ chứa tên host và không cần kiểm tra."
+            explanation: "Sai, tên host là thông tin công khai và không kiểm tra thì hoàn toàn không có tác dụng phòng vệ CSRF."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Kiểm tra Origin hoặc Referer trên request thay đổi trạng thái có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm request đã bắt không thể bị phát lại."
+            explanation: "Sai, header `Origin`/`Referer` không phải nonce một lần nên không chống lại tấn công replay nếu request bị bắt lại."
+          - id: "B"
+            answer: "Mã hóa body trước khi ứng dụng xử lý dữ liệu."
+            explanation: "Sai, hai header này chỉ mang thông tin nguồn gốc điều hướng/gọi API, không mã hóa payload request."
+          - id: "C"
+            answer: "Thay thế xác thực và phân quyền phía server."
+            explanation: "Sai, kiểm tra `Origin`/`Referer` chỉ xác nhận yêu cầu xuất phát từ chính website của bạn trên trình duyệt, không thể thay thế xác thực người dùng hay kiểm tra quyền."
+          - id: "D"
+            answer: "Kiểm tra nguồn gửi bổ sung bên cạnh CSRF token."
+            explanation: "Đúng, đối chiếu header `Origin` (hoặc `Referer` khi thiếu `Origin`) với target origin tạo thành lớp phòng vệ theo chiều sâu (defense-in-depth) rất hiệu quả bên cạnh CSRF token và SameSite."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao SameSite cookie không nên là biện pháp CSRF duy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Same-site và client cũ vẫn cần lớp CSRF bổ sung."
+            explanation: "Đúng, `SameSite` chỉ chặn ngữ cảnh cross-site (không chặn request xuất phát từ một subdomain cùng site bị chiếm quyền — same-site nhưng cross-origin), hơn nữa một số trình duyệt/client cũ không hỗ trợ hoặc có ngoại lệ như cửa sổ 2 phút của `Lax` trên Chrome cho POST."
+          - id: "B"
+            answer: "SameSite tự xác minh quyền của người dùng ở server."
+            explanation: "Sai, `SameSite` là cơ chế lọc gửi cookie ở phía trình duyệt, hoàn toàn không kiểm tra quyền nghiệp vụ phía server."
+          - id: "C"
+            answer: "SameSite chỉ có hiệu lực với cookie không có Secure."
+            explanation: "Sai, `SameSite=Lax`/`Strict` hoạt động với cả cookie có `Secure` và không có `Secure`, còn `SameSite=None` thậm chí bắt buộc phải có `Secure`."
+          - id: "D"
+            answer: "SameSite ngăn mọi request cross-origin kể cả điều hướng."
+            explanation: "Sai, `SameSite=Lax` (mặc định của các trình duyệt hiện đại) vẫn gửi cookie trong các điều hướng top-level an toàn như bấm thẻ `<a>`."
+        correctAnswerId: "A"
+
+  - groupID: 4
+    groupName: "Phân loại XSS, Output Encoding và Sanitization"
+    questions:
+      - index: 0
+        question: "Một trang phản chiếu chuỗi từ query parameter vào HTML mà không mã hóa; đây là dạng XSS nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stored XSS: nội dung độc hại được lưu và hiển thị lại."
+            explanation: "Sai, Stored XSS đòi hỏi payload phải được lưu trữ bền vững ở database/file phía server và hiển thị lại cho các lần truy cập sau."
+          - id: "B"
+            answer: "DOM clobbering: phần tử HTML làm đổi tra cứu thuộc tính."
+            explanation: "Sai, DOM clobbering là kỹ thuật dùng thuộc tính `id`/`name` của thẻ HTML để ghi đè thuộc tính trên `document`/`window`, không phải phản chiếu trực tiếp chuỗi query vào HTML."
+          - id: "C"
+            answer: "CSRF: browser có phiên hợp lệ bị dụ gửi request."
+            explanation: "Sai, CSRF lợi dụng cookie tự gửi để thực thi hành động ngoài ý muốn chứ không chèn mã thực thi vào HTML trả về."
+          - id: "D"
+            answer: "Reflected XSS: dữ liệu request được phản chiếu ngay."
+            explanation: "Đúng, trong Reflected XSS, dữ liệu không tin cậy từ HTTP request (như query parameter) được server đưa thẳng vào HTML response ngay trong phản hồi đó mà thiếu output encoding."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một comment độc hại được lưu trong cơ sở dữ liệu và chạy khi người khác mở trang; đây là dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DOM-based XSS: client script đưa dữ liệu vào DOM sink."
+            explanation: "Sai, DOM-based XSS xuất phát hoàn toàn từ mã JavaScript phía client đọc source (như `location.hash`) và ghi vào sink nguy hiểm mà không cần server nhúng trực tiếp vào HTML trả về."
+          - id: "B"
+            answer: "CSRF: browser có phiên hợp lệ bị dụ gửi request."
+            explanation: "Sai, đây là lỗ hổng thực thi script do dữ liệu lưu trữ độc hại gây ra (XSS), không phải giả mạo yêu cầu liên trang (CSRF)."
+          - id: "C"
+            answer: "Stored XSS: nội dung độc hại được lưu và phát lại."
+            explanation: "Đúng, Stored (Persistent) XSS xảy ra khi payload độc hại được lưu trữ lâu dài trong cơ sở dữ liệu (như comment, hồ sơ người dùng) và thực thi trên trình duyệt của mọi nạn nhân xem trang đó về sau."
+          - id: "D"
+            answer: "Reflected XSS: dữ liệu request phản chiếu vào response."
+            explanation: "Sai, Reflected XSS chỉ phản chiếu tức thời từ request hiện tại của nạn nhân chứ không lưu trữ bền vững trong database."
+        correctAnswerId: "C"
+      - index: 2
+        question: "JavaScript lấy dữ liệu từ location.hash rồi gán vào innerHTML; điểm yếu chính thuộc dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CORS sai cấu hình khi API thiếu header cho phép."
+            explanation: "Sai, thao tác đọc `location.hash` và gán `innerHTML` diễn ra hoàn toàn trong DOM phía trình duyệt, không liên quan đến header CORS của API."
+          - id: "B"
+            answer: "DOM-based XSS: script đưa dữ liệu vào sink DOM không an toàn."
+            explanation: "Đúng, đây là mẫu điển hình của DOM-based XSS: luồng dữ liệu từ client-side source (`location.hash`) đi thẳng tới DOM execution sink (`element.innerHTML`) mà không qua `textContent` hay sanitize."
+          - id: "C"
+            answer: "CSRF xảy ra khi browser tự gửi cookie xác thực."
+            explanation: "Sai, lỗ hổng ở đây là chèn và thực thi mã JS tùy ý trong trình duyệt nạn nhân chứ không phải giả mạo request kèm cookie."
+          - id: "D"
+            answer: "Clickjacking che một nút nhạy cảm bằng frame trong suốt."
+            explanation: "Sai, Clickjacking là kỹ thuật lừa người dùng click vào iframe ẩn, không liên quan đến việc gán `location.hash` vào `innerHTML`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Cách nào phù hợp khi chèn dữ liệu không tin cậy vào HTML text node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa URL rồi chèn nguyên chuỗi vào HTML."
+            explanation: "Sai, URL encoding (`%3Cscript%3E`) chỉ dùng cho thành phần URL; trình duyệt không tự giải mã URL encoding bên trong HTML text node và hiển thị sai dữ liệu."
+          - id: "B"
+            answer: "Loại bỏ dấu ngoặc kép rồi giữ nguyên ký tự còn lại."
+            explanation: "Sai, giữ nguyên `<` và `>` vẫn cho phép kẻ tấn công chèn trực tiếp thẻ `<script>` hoặc `<img onerror=...>`."
+          - id: "C"
+            answer: "Dùng Base64 để trình duyệt tự giải mã an toàn."
+            explanation: "Sai, trình duyệt không tự giải mã Base64 thành văn bản hiển thị trong HTML text node."
+          - id: "D"
+            answer: "Dùng output encoding phù hợp với ngữ cảnh HTML."
+            explanation: "Đúng, mã hóa các ký tự đặc biệt theo ngữ cảnh HTML (`<` -> `&lt;`, `>` -> `&gt;`, `&` -> `&amp;`, `\"` -> `&quot;`, `'` -> `&#x27;`) hoặc gán qua `element.textContent` ở DOM bảo đảm dữ liệu chỉ hiển thị như văn bản thuần."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Ứng dụng cho phép người dùng đăng nội dung rich text; cách phòng vệ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sanitize rich text bằng allowlist thẻ và thuộc tính."
+            explanation: "Đúng, vì rich text cần giữ lại một số định dạng HTML hợp lệ (`<p>`, `<b>`, `<a href=\"https://...\">`), phải dùng thư viện HTML sanitizer uy tín (như DOMPurify hoặc OWASP Java HTML Sanitizer) phân tích cây DOM theo allowlist chặt chẽ (cả thẻ, thuộc tính và scheme URL)."
+          - id: "B"
+            answer: "Escape toàn bộ nội dung rồi cho phép mọi thẻ."
+            explanation: "Sai, nếu escape toàn bộ thì định dạng rich text sẽ hiển thị thành mã thẻ thô; còn nếu cho phép mọi thẻ thì XSS vẫn thực thi bình thường."
+          - id: "C"
+            answer: "Chặn ký tự nhỏ hơn và lớn hơn ở phía client."
+            explanation: "Sai, kiểm tra phía client có thể bị bypass dễ dàng bằng proxy/curl và làm hỏng luôn các thẻ rich text hợp lệ."
+          - id: "D"
+            answer: "Chỉ xóa thẻ script bằng biểu thức chính quy."
+            explanation: "Sai, dùng regex xóa `<script>` rất dễ bị vượt qua bằng các vector khác như `<img src=x onerror=...>`, `<svg onload=...>` hay thẻ lồng nhau."
+        correctAnswerId: "A"
+
+  - groupID: 5
+    groupName: "Content Security Policy (CSP) và Trusted Types"
+    questions:
+      - index: 0
+        question: "CSP dùng nonce để cho phép inline script an toàn hơn cần điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nonce chỉ cần có trong thẻ script, policy không cần khai báo."
+            explanation: "Sai, nếu header `Content-Security-Policy` không khai báo `'nonce-<giá_trị>'` trong `script-src`, trình duyệt vẫn chặn thực thi inline script đó."
+          - id: "B"
+            answer: "Nonce ngẫu nhiên theo response, khớp giữa header và script."
+            explanation: "Đúng, mỗi HTTP response phải sinh một giá trị nonce ngẫu nhiên đủ dài không đoán trước được bằng CSPRNG, gắn đồng thời vào `script-src 'nonce-...'` của header CSP và thuộc tính `nonce=\"...\"` trên thẻ `<script>` hợp lệ."
+          - id: "C"
+            answer: "Nonce cố định được dùng chung qua mọi response."
+            explanation: "Sai, nếu nonce cố định lặp lại qua mọi response, kẻ tấn công chỉ cần đọc nguồn trang một lần rồi chèn `<script nonce=\"cố_định\">` để vượt qua CSP."
+          - id: "D"
+            answer: "Nonce được tạo từ URL và gửi trong query string."
+            explanation: "Sai, giá trị tạo từ URL có thể đoán trước hoặc bị kẻ tấn công kiểm soát trực tiếp qua query string."
+        correctAnswerId: "B"
+      - index: 1
+        question: "CSP hash phù hợp nhất với trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hash cho phép script động bất kỳ do người dùng nhập."
+            explanation: "Sai, hash là hàm băm mật mã của một đoạn mã cố định nên chỉ khớp đúng nội dung đã tính trước, không dùng để cho phép script động do người dùng nhập."
+          - id: "B"
+            answer: "Hash cho phép script từ mọi origin HTTPS không cần nguồn."
+            explanation: "Sai, không có cơ chế hash nào mở quyền chạy mọi script từ bất kỳ origin HTTPS nào; hash khớp theo nội dung byte cụ thể."
+          - id: "C"
+            answer: "Hash bật eval mà không cần directive script bổ sung."
+            explanation: "Sai, việc cho phép `eval()` phụ thuộc vào `'unsafe-eval'`, hoàn toàn không phải tác dụng của CSP hash."
+          - id: "D"
+            answer: "Hash cho phép inline script tĩnh khớp nội dung policy."
+            explanation: "Đúng, với các trang tĩnh hoặc thẻ `<script>` có nội dung không đổi, tính SHA-256/384/512 rồi đưa `'sha256-...'` vào `script-src` giúp trình duyệt chỉ cho phép chạy đúng đoạn inline script có mã băm trùng khớp."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Content-Security-Policy-Report-Only được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ áp dụng policy cho request cùng origin."
+            explanation: "Sai, header `Report-Only` kiểm tra mọi tài nguyên theo policy khai báo (kể cả bên thứ ba), chỉ khác ở chỗ không thực thi chặn."
+          - id: "B"
+            answer: "Tắt CSP trên trang sau lần vi phạm đầu tiên."
+            explanation: "Sai, trình duyệt tiếp tục đánh giá policy và gửi báo cáo cho mọi vi phạm diễn ra trong vòng đời trang."
+          - id: "C"
+            answer: "Chỉ báo cáo vi phạm, không chặn nội dung."
+            explanation: "Đúng, dùng `Content-Security-Policy-Report-Only` kèm `report-to` hoặc `report-uri` trong giai đoạn triển khai thử nghiệm giúp thu thập cảnh báo các tài nguyên/script bị vi phạm mà không làm gãy tính năng người dùng."
+          - id: "D"
+            answer: "Chặn nội dung vi phạm và bỏ qua báo cáo."
+            explanation: "Sai, chế độ `Report-Only` làm điều ngược lại hoàn toàn: không chặn nội dung mà chỉ gửi báo cáo vi phạm."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong CSP, default-src thường đóng vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ áp dụng cho tài nguyên tải từ cùng origin."
+            explanation: "Sai, `default-src` có thể cấu hình `'none'`, `'self'` hoặc danh sách origin cụ thể chứ không bị cố định chỉ cho cùng origin."
+          - id: "B"
+            answer: "Nguồn fallback khi directive fetch riêng chưa khai báo."
+            explanation: "Đúng, khi một fetch directive (như `script-src`, `style-src`, `img-src`, `connect-src`) không được khai báo tường minh trong CSP, trình duyệt sẽ quay về dùng giá trị của `default-src` (lưu ý một số directive như `frame-ancestors`, `base-uri`, `form-action` không fallback về `default-src`)."
+          - id: "C"
+            answer: "Directive luôn ghi đè script-src và style-src."
+            explanation: "Sai, ngược lại: nếu `script-src` hoặc `style-src` được khai báo tường minh thì chúng sẽ ghi đè `default-src` cho loại tài nguyên đó."
+          - id: "D"
+            answer: "Chỉ kiểm soát request điều hướng top-level."
+            explanation: "Sai, điều hướng top-level chịu sự chi phối của `navigate-to` (nếu hỗ trợ) hoặc không thuộc phạm vi fallback của `default-src`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trusted Types giúp giảm rủi ro XSS ở nhóm thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi request mạng phát sinh từ script trong trang."
+            explanation: "Sai, kiểm soát đích gọi mạng thuộc về `connect-src` trong CSP, không phải mục tiêu của Trusted Types."
+          - id: "B"
+            answer: "Mọi cookie được lưu bởi trình duyệt của người dùng."
+            explanation: "Sai, cookie chịu kiểm soát của `HttpOnly`, `Secure`, `SameSite` và SOP, không phải Trusted Types."
+          - id: "C"
+            answer: "Yêu cầu giá trị trusted tại DOM injection sink thay vì chuỗi tùy ý."
+            explanation: "Đúng, bật `require-trusted-types-for 'script'` trong CSP buộc các DOM sink nguy hiểm (như `innerHTML`, `outerHTML`, `document.write`, `eval`, `script.src`) chỉ chấp nhận đối tượng `TrustedHTML`/`TrustedScript`/`TrustedScriptURL` do policy đã kiểm duyệt tạo ra, chặn đứng chuỗi thô gây DOM-based XSS."
+          - id: "D"
+            answer: "Mọi truy vấn SQL được tạo từ mã JavaScript client."
+            explanation: "Sai, SQL injection xảy ra ở backend database chứ không phải DOM injection sink trong trình duyệt."
+        correctAnswerId: "C"
+
+  - groupID: 6
+    groupName: "Phòng vệ Clickjacking và Iframe Sandbox"
+    questions:
+      - index: 0
+        question: "Ứng dụng muốn ngăn website khác nhúng trang nhạy cảm vào iframe; CSP directive nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "default-src kiểm soát mọi frame cha theo mặc định."
+            explanation: "Sai, `frame-ancestors` không kế thừa từ `default-src`; nếu không khai báo `frame-ancestors`, trang vẫn có thể bị nhúng vào iframe khác."
+          - id: "B"
+            answer: "frame-ancestors chỉ định origin được phép nhúng."
+            explanation: "Đúng, `Content-Security-Policy: frame-ancestors 'none'` (hoặc `'self'` / các origin tin cậy) quy định chính xác trang nào được phép làm frame cha nhúng trang hiện tại, thay thế hiện đại cho `X-Frame-Options`."
+          - id: "C"
+            answer: "form-action giới hạn trang nào được phép tạo iframe."
+            explanation: "Sai, `form-action` kiểm soát danh sách URL đích mà thẻ `<form>` trên trang hiện tại được phép submit tới."
+          - id: "D"
+            answer: "frame-src chỉ định origin được phép nhúng trang hiện tại."
+            explanation: "Sai, `frame-src` làm chiều ngược lại: giới hạn những nguồn tài nguyên nào mà trang hiện tại được phép nhúng vào thẻ `<iframe>` con bên trong nó."
+        correctAnswerId: "B"
+      - index: 1
+        question: "X-Frame-Options thường được dùng để kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngăn trình duyệt gửi cookie trong request cross-site."
+            explanation: "Sai, kiểm soát gửi cookie cross-site là chức năng của thuộc tính `SameSite` trên `Set-Cookie`, không phải `X-Frame-Options`."
+          - id: "B"
+            answer: "Giới hạn origin được phép đọc response qua CORS."
+            explanation: "Sai, chia sẻ đọc response cross-origin do `Access-Control-Allow-Origin` của CORS quản lý."
+          - id: "C"
+            answer: "Ngăn hoặc giới hạn việc nhúng trang trong frame."
+            explanation: "Đúng, header `X-Frame-Options: DENY` hoặc `SAMEORIGIN` ngăn trang bị nhúng trong `<frame>`, `<iframe>`, `<embed>` hay `<object>` nhằm phòng chống tấn công clickjacking (thường kết hợp cùng CSP `frame-ancestors`)."
+          - id: "D"
+            answer: "Chặn script inline và script từ bên thứ ba."
+            explanation: "Sai, kiểm soát thực thi script là nhiệm vụ của `script-src` trong Content Security Policy."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi nhúng nội dung bên thứ ba bằng iframe, thuộc tính sandbox có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hạn chế capability iframe trừ khi token cụ thể mở lại."
+            explanation: "Đúng, gắn `sandbox` lên `<iframe>` mặc định cô lập iframe thành opaque origin, tắt chạy script, tắt submit form, tắt popup và truy cập storage; chỉ những quyền liệt kê rõ (như `allow-scripts`, `allow-forms`, tránh ghép `allow-scripts` cùng `allow-same-origin` với nội dung không tin cậy) mới được mở lại."
+          - id: "B"
+            answer: "Mã hóa dữ liệu truyền giữa iframe và parent."
+            explanation: "Sai, `sandbox` áp dụng các giới hạn năng lực thực thi ở trình duyệt, không mã hóa dữ liệu giao tiếp giữa iframe và cửa sổ cha."
+          - id: "C"
+            answer: "Chia sẻ cookie phiên của parent cho iframe."
+            explanation: "Sai, ngược lại: `sandbox` không có `allow-same-origin` sẽ gán cho iframe một opaque origin (`null`), khiến nó mất quyền truy cập cookie/storage của parent origin."
+          - id: "D"
+            answer: "Bỏ Same-Origin Policy để iframe trao đổi dữ liệu."
+            explanation: "Sai, `sandbox` tăng cường cô lập chứ không nới lỏng Same-Origin Policy."
+        correctAnswerId: "A"
+
+  - groupID: 7
+    groupName: "Cross-Origin Isolation và Security Headers"
+    questions:
+      - index: 0
+        question: "COOP với giá trị same-origin chủ yếu tạo ra thay đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngăn trang sử dụng cookie first-party của chính nó."
+            explanation: "Sai, Cross-Origin-Opener-Policy (`COOP`) không vô hiệu hóa cookie first-party của chính trang đó."
+          - id: "B"
+            answer: "Tách cửa sổ khỏi context group khác origin."
+            explanation: "Đúng, `Cross-Origin-Opener-Policy: same-origin` cách ly tài liệu top-level vào một browsing context group riêng, cắt đứt tham chiếu `window.opener` từ các cửa sổ khác origin để chống tấn công cross-origin leak/Spectre."
+          - id: "C"
+            answer: "Bắt buộc mọi response ảnh phải có CORS header."
+            explanation: "Sai, việc yêu cầu tài nguyên nhúng phải khai báo cho phép (CORP hoặc CORS) là chức năng của `COEP` (`Cross-Origin-Embedder-Policy`), không phải `COOP`."
+          - id: "D"
+            answer: "Chặn mọi request tài nguyên cross-origin của trang."
+            explanation: "Sai, `COOP` quản lý mối quan hệ giữa các cửa sổ top-level (tab/popup), không chặn tải các tài nguyên con cross-origin trên trang."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Để bật cross-origin isolation cho nhiều API trình duyệt, cấu hình nào thường cần phối hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HSTS cùng Permissions-Policy geolocation=() tạo isolation."
+            explanation: "Sai, HSTS ép HTTPS và `Permissions-Policy` giới hạn quyền thiết bị/API trình duyệt, không tạo trạng thái `crossOriginIsolated`."
+          - id: "B"
+            answer: "CORS wildcard cùng X-Frame-Options DENY tạo isolation cho tab."
+            explanation: "Sai, CORS và `X-Frame-Options` không đủ để trình duyệt bật các API đòi hỏi `crossOriginIsolated = true` như `SharedArrayBuffer`."
+          - id: "C"
+            answer: "COOP same-origin cùng COEP require-corp hoặc credentialless."
+            explanation: "Đúng, để đạt trạng thái `window.crossOriginIsolated === true` (mở khóa `SharedArrayBuffer`, bộ đếm thời gian độ phân giải cao), trang phải gửi đồng thời `Cross-Origin-Opener-Policy: same-origin` và `Cross-Origin-Embedder-Policy: require-corp` (hoặc `credentialless`)."
+          - id: "D"
+            answer: "CORP same-site cùng Referrer-Policy no-referrer tạo isolation."
+            explanation: "Sai, `CORP` chỉ bảo vệ một tài nguyên riêng lẻ khỏi bị trang khác nhúng, còn `Referrer-Policy` ẩn URL nguồn; cả hai không kích hoạt cross-origin isolation cho document."
+        correctAnswerId: "C"
+      - index: 2
+        question: "CORP response header chủ yếu kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm soát nhúng tài nguyên cross-origin trong no-cors."
+            explanation: "Đúng, `Cross-Origin-Resource-Policy` (`same-origin`, `same-site`, `cross-origin`) cho phép server từ chối không cho website ngoài nhúng tài nguyên (ảnh, script, media...) ở chế độ `no-cors`, phòng ngừa các cuộc tấn công đọc lén bộ nhớ cùng tiến trình như Spectre."
+          - id: "B"
+            answer: "Việc script cross-origin đọc response qua CORS."
+            explanation: "Sai, quyền cho script đọc nội dung response trong `fetch`/`XHR` do bộ header `Access-Control-Allow-*` của CORS điều khiển."
+          - id: "C"
+            answer: "Việc trang hiện tại được nhúng vào iframe bên ngoài."
+            explanation: "Sai, kiểm soát nhúng trang HTML vào iframe bên ngoài là vai trò của CSP `frame-ancestors` và `X-Frame-Options`."
+          - id: "D"
+            answer: "Việc trình duyệt gửi cookie trong request cross-site."
+            explanation: "Sai, việc gửi cookie kèm request cross-site phụ thuộc vào thuộc tính `SameSite` trên cookie chứ không phải header `CORP`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "X-Content-Type-Options: nosniff giúp ngăn hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngăn MIME sniffing khác Content-Type khai báo."
+            explanation: "Đúng, `X-Content-Type-Options: nosniff` buộc trình duyệt tuân thủ đúng `Content-Type` do server trả về (không tự đoán MIME để chạy một file ảnh/text như `text/html` hoặc `application/javascript`), giảm rủi ro XSS từ file upload hay nhầm lẫn MIME."
+          - id: "B"
+            answer: "Trang khác origin đọc response không có CORS header."
+            explanation: "Sai, ngăn script khác origin đọc response thuộc về Same-Origin Policy và CORS, không phải `nosniff`."
+          - id: "C"
+            answer: "Script inline chạy khi CSP không khai báo nonce."
+            explanation: "Sai, chặn inline script là chức năng của Content Security Policy (`script-src`), không phải `X-Content-Type-Options`."
+          - id: "D"
+            answer: "Trình duyệt tự gửi referrer đầy đủ đến mọi origin."
+            explanation: "Sai, cắt gọn thông tin `Referer` là vai trò của header `Referrer-Policy`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Referrer-Policy kiểm soát thông tin nào khi điều hướng hoặc tải tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại script nào được phép chạy trong document."
+            explanation: "Sai, kiểm soát loại và nguồn script thực thi thuộc về `Content-Security-Policy`."
+          - id: "B"
+            answer: "Cookie nào được đính kèm trong request cross-site."
+            explanation: "Sai, thuộc tính `SameSite`, `Domain`, `Path` và `Secure` quyết định việc gửi cookie."
+          - id: "C"
+            answer: "Origin nào được phép đọc response của tài nguyên."
+            explanation: "Sai, quyền đọc response cross-origin do CORS (`Access-Control-Allow-Origin`) kiểm soát."
+          - id: "D"
+            answer: "Mức thông tin URL nguồn được gửi trong Referer."
+            explanation: "Đúng, `Referrer-Policy` (như `strict-origin-when-cross-origin`, `no-referrer`, `same-origin`) quyết định giữ lại toàn bộ URL, chỉ giữ origin hay bỏ hẳn trong header `Referer`, tránh rò rỉ path/query nhạy cảm sang bên thứ ba."
+        correctAnswerId: "D"
+
+  - groupID: 8
+    groupName: "postMessage, HSTS và Lưu trữ Token phía Client"
+    questions:
+      - index: 0
+        question: "Khi dùng window.postMessage giữa hai cửa sổ khác origin, cách kiểm tra nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh event.origin, event.source và cấu trúc dữ liệu."
+            explanation: "Đúng, bên nhận `message` listener phải kiểm tra chính xác `event.origin` (so khớp tuyệt đối với allowlist, tránh chỉ dùng `includes`/`startsWith`), đối chiếu `event.source` nếu cần và validate schema của `event.data` trước khi xử lý hay đưa vào DOM; bên gửi cũng cần chỉ định `targetOrigin` cụ thể."
+          - id: "B"
+            answer: "Chỉ kiểm tra event.data có phải chuỗi JSON hợp lệ."
+            explanation: "Sai, bất kỳ trang web độc hại nào mở popup hoặc nhúng iframe đều có thể gửi một chuỗi JSON hợp lệ qua `postMessage` nếu bạn không kiểm tra `event.origin`."
+          - id: "C"
+            answer: "Chấp nhận mọi origin nếu message có nonce bất kỳ."
+            explanation: "Sai, nonce do trang ngoài tự tạo có thể là chuỗi bất kỳ; bỏ qua xác minh `event.origin` khiến listener mở toang cho mọi origin lạ gửi lệnh."
+          - id: "D"
+            answer: "Dùng targetOrigin=\"*\" để trình duyệt tự xác thực người gửi."
+            explanation: "Sai, `targetOrigin=\"*\"` khi gọi `postMessage()` cho phép mọi origin nhận được dữ liệu bạn gửi đi (rò rỉ thông tin nếu cửa sổ đích bị điều hướng sang trang lạ), và không liên quan đến xác thực người gửi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Header Strict-Transport-Security (HSTS) chủ yếu giúp bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu trình duyệt dùng HTTPS cho các lần truy cập tiếp theo."
+            explanation: "Đúng, khi nhận `Strict-Transport-Security: max-age=...` qua kết nối HTTPS hợp lệ, trình duyệt ghi nhớ nâng cấp mọi truy cập `http://` sang `https://` ở phía client (và từ chối bỏ qua lỗi chứng thư), giúp chống tấn công SSL stripping và downgrade."
+          - id: "B"
+            answer: "Giới hạn website được phép nhúng trang hiện tại trong frame."
+            explanation: "Sai, hạn chế nhúng frame là nhiệm vụ của CSP `frame-ancestors` và `X-Frame-Options`."
+          - id: "C"
+            answer: "Buộc trình duyệt gửi cookie chỉ trong request cùng site."
+            explanation: "Sai, giới hạn gửi cookie theo cùng site thuộc về `SameSite=Strict`/`Lax` trên `Set-Cookie`."
+          - id: "D"
+            answer: "Cho phép script đọc response từ các origin được liệt kê."
+            explanation: "Sai, cho phép script đọc response cross-origin là vai trò của CORS `Access-Control-Allow-Origin`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao không nên lưu session token nhạy cảm trong localStorage?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "localStorage được mã hóa tự động bằng khóa riêng của tab."
+            explanation: "Sai, `localStorage` lưu dữ liệu bền vững theo origin trên đĩa dưới dạng mà mọi script cùng origin đều đọc được trực tiếp, không cô lập theo tab hay mã hóa riêng cho từng tab."
+          - id: "B"
+            answer: "Trình duyệt tự gửi localStorage trong mọi request cross-site."
+            explanation: "Sai, khác với cookie, trình duyệt không tự động đính kèm dữ liệu `localStorage` vào HTTP request."
+          - id: "C"
+            answer: "Script cùng origin, kể cả script do XSS thực thi, có thể đọc giá trị."
+            explanation: "Đúng, `localStorage` có thể truy cập trực tiếp từ JavaScript (`window.localStorage.getItem(...)`), nên chỉ cần một lỗ hổng XSS hoặc thư viện bên thứ ba bị nhiễm độc chạy trên trang là kẻ tấn công có thể đánh cắp token ngay lập tức, trái với cookie `HttpOnly`."
+          - id: "D"
+            answer: "localStorage chỉ hoạt động khi server bật CORS cho origin."
+            explanation: "Sai, `localStorage` là API lưu trữ cục bộ theo origin trong trình duyệt, hoạt động độc lập với header CORS của server."
+        correctAnswerId: "C"

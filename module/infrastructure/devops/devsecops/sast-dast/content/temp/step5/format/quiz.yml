@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Phân biệt SAST, DAST và công cụ Semgrep, CodeQL, ZAP"
+    questions:
+      - index: 0
+        question: "Pipeline chưa triển khai ứng dụng; cần lần đường dữ liệu từ HTTP input đến câu SQL ghép chuỗi. Kỹ thuật nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng ZAP active scan trên endpoint SQL của production."
+            explanation: "Sai. ZAP active scan là kiểm thử động (DAST) đòi hỏi ứng dụng đã chạy và không nên gửi payload tấn công lên môi trường production."
+          - id: B
+            answer: "Dùng DAST crawl các đường dẫn ở staging."
+            explanation: "Sai. DAST kiểm thử hộp đen trên ứng dụng đang chạy ở staging, không trực tiếp đọc mã nguồn để truy vết đường truyền biến từ HTTP input tới câu SQL ghép chuỗi."
+          - id: C
+            answer: "Dùng SAST phân tích taint flow trong mã ứng dụng."
+            explanation: "Đúng. SAST phân tích tĩnh mã nguồn (hoặc bytecode) ngay trước khi triển khai và có thể thực hiện phân tích taint flow từ nguồn dữ liệu HTTP (source) đến hàm thực thi SQL ghép chuỗi (sink)."
+          - id: D
+            answer: "Dùng kiểm thử tải để theo dõi truy vấn SQL."
+            explanation: "Sai. Kiểm thử tải (load testing) đo hiệu năng chịu tải của ứng dụng đang chạy, không phân tích tĩnh đường truyền dữ liệu ô nhiễm trong mã nguồn."
+        correctAnswerId: C
+      - index: 1
+        question: "Nhóm muốn viết kiểm tra Semgrep tìm mẫu gọi API nguy hiểm trong pull request. Cách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo URL để ZAP crawl trên môi trường test của PR."
+            explanation: "Sai. ZAP là công cụ DAST quét qua HTTP trên ứng dụng đang chạy, không phải kiểm tra mẫu gọi API trong mã nguồn bằng Semgrep."
+          - id: B
+            answer: "Viết rule YAML với pattern và chạy Semgrep trong CI."
+            explanation: "Đúng. Semgrep sử dụng các rule định nghĩa bằng YAML (khai báo `patterns`/`pattern`, ngôn ngữ và thông điệp) để phân tích AST nhanh ngay trong job CI của pull request."
+          - id: C
+            answer: "Dùng CodeQL queries cho dòng dữ liệu trước khi build."
+            explanation: "Sai. Đây là câu hỏi về cách viết kiểm tra bằng Semgrep; hơn nữa CodeQL cho ngôn ngữ biên dịch như Java/C# thường cần tạo database trong quá trình build."
+          - id: D
+            answer: "Sửa cấu hình scanner để đọc log HTTP của app."
+            explanation: "Sai. Semgrep quét trực tiếp mã nguồn trong repository chứ không phân tích log HTTP runtime."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong CodeQL, để phân tích dữ liệu không tin cậy tới hàm thực thi lệnh shell, cần mô hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mô hình truy vấn chỉ dựa trên call graph tổng thể."
+            explanation: "Sai. Call graph chỉ cho biết hàm nào có thể gọi hàm nào, không theo dõi được dữ liệu do người dùng kiểm soát có chảy qua biến/tham số tới lệnh shell hay đã được làm sạch."
+          - id: B
+            answer: "Mô hình source, sink và luồng dữ liệu/taint."
+            explanation: "Đúng. Phân tích taint tracking trong CodeQL yêu cầu định nghĩa điểm nguồn dữ liệu không tin cậy (`isSource`), điểm nhạy cảm thực thi lệnh (`isSink`), cùng luồng truyền dữ liệu và bộ lọc (`isBarrier`/sanitizer)."
+          - id: C
+            answer: "Mô hình khớp literal URL trong file cấu hình."
+            explanation: "Sai. Khớp chuỗi URL cố định trong file cấu hình không theo dõi được đường truyền dữ liệu động từ input tới hàm gọi shell."
+          - id: D
+            answer: "Mô hình thời gian phản hồi HTTP khi chạy app."
+            explanation: "Sai. Thời gian phản hồi HTTP là thông số runtime dùng trong DAST (như blind injection timing), không phải mô hình phân tích tĩnh của CodeQL."
+        correctAnswerId: B
+      - index: 3
+        question: "ZAP Baseline Scan chạy xong không thấy cảnh báo. Kết luận nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng đã được xác nhận không còn SQL injection."
+            explanation: "Sai. ZAP Baseline Scan mặc định chỉ crawl và chạy passive scan (đọc phản hồi thụ động, không chèn payload tấn công chủ động) nên không phát hiện được SQL injection cần active scan."
+          - id: B
+            answer: "Có thể bỏ mọi bước kiểm thử chủ động ở staging."
+            explanation: "Sai. Baseline Scan không thay thế được active scan có xác thực và kiểm thử nghiệp vụ trên staging."
+          - id: C
+            answer: "Đã kiểm chứng toàn bộ endpoint có phân quyền đúng."
+            explanation: "Sai. Passive scan không kiểm thử bẻ khóa phân quyền (IDOR/broken access control) trên các vai trò người dùng khác nhau."
+          - id: D
+            answer: "Chưa đủ để loại trừ lỗ hổng cần active testing."
+            explanation: "Đúng. ZAP Baseline Scan chủ yếu chạy spider và passive rules để kiểm tra nhanh cấu hình header, cookie hay thông tin lộ lọt; các lỗ hổng như SQLi, XSS hay lỗi phân quyền cần active testing và kiểm tra xác thực đầy đủ mới phát hiện được."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Xác minh finding SAST và cấu hình DAST an toàn"
+    questions:
+      - index: 0
+        question: "Semgrep báo command injection, nhưng dev cho rằng đường input đã được lọc. Trước khi đóng finding, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra nhãn severity của finding ở mức thấp hay cao."
+            explanation: "Sai. Nhãn severity chỉ phản ánh mức nghiêm trọng mặc định của rule, không chứng minh bộ lọc input của lập trình viên có thực sự vô hiệu hóa được lỗ hổng hay không."
+          - id: B
+            answer: "Đối chiếu trạng thái xanh của unit test trên pipeline CI."
+            explanation: "Sai. Unit test thông thường kiểm tra luồng nghiệp vụ chuẩn chứ hiếm khi kiểm chứng đầy đủ các payload vượt qua bộ lọc command injection."
+          - id: C
+            answer: "Thử gửi payload mẫu trên localhost để xem phản hồi."
+            explanation: "Sai. Chỉ thử một vài payload mẫu dễ bỏ sót cách vượt lọc (bypass) nếu không đọc kỹ logic mã nguồn từ điểm nhận input đến hàm thực thi lệnh."
+          - id: D
+            answer: "Truy vết đầu vào, biến đổi dữ liệu và sink liên quan."
+            explanation: "Đúng. Trước khi kết luận false positive hay đã giảm thiểu, cần kiểm tra xuyên suốt từ nguồn đầu vào (tất cả đường gọi tới hàm), logic làm sạch/allowlist hoặc tách tham số truyền vào sink xem có thể bị qua mặt không."
+        correctAnswerId: D
+      - index: 1
+        question: "ZAP quét ứng dụng có màn hình quản trị yêu cầu login nhưng không phát hiện `/admin`. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình context, xác thực và user cho phiên quét."
+            explanation: "Đúng. Khi phần quản trị yêu cầu đăng nhập, cần khai báo Context (phạm vi URL), phương thức xác thực (form/JSON/bearer), thông tin user hợp lệ và dấu hiệu logged-in/logged-out để ZAP đăng nhập và crawl được `/admin`."
+          - id: B
+            answer: "Tăng thời gian chờ phản hồi của scan request."
+            explanation: "Sai. Tăng timeout không giúp ZAP vượt qua màn hình đăng nhập để khám phá các đường dẫn chỉ hiển thị sau khi xác thực."
+          - id: C
+            answer: "Đổi mức cảnh báo từ low lên high trong rule."
+            explanation: "Sai. Thay đổi alert threshold chỉ lọc độ nhạy báo cáo cảnh báo, không cung cấp phiên đăng nhập để spider tiếp cận `/admin`."
+          - id: D
+            answer: "Chỉ tăng số luồng quét cho endpoint công khai."
+            explanation: "Sai. Tăng số luồng trên vùng công khai chỉ làm tăng tốc quét các trang không cần đăng nhập, vẫn bỏ sót toàn bộ khu vực quản trị."
+        correctAnswerId: A
+      - index: 2
+        question: "Muốn kiểm tra khả năng reflected XSS trên bản build đang chạy trong staging, phương án nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy Semgrep đối chiếu quy tắc cú pháp Java có xử lý input."
+            explanation: "Sai. Semgrep chỉ quét tĩnh mã nguồn Java, không kiểm chứng được hành vi thực tế của template/browser trên bản build đang chạy ở staging."
+          - id: B
+            answer: "Chạy CodeQL để tạo đồ thị hàm gọi Java ở server."
+            explanation: "Sai. CodeQL phân tích mã nguồn tĩnh phía server, không thực thi payload trên bản build đang chạy ở staging để kiểm tra phản xạ và thực thi trên trình duyệt."
+          - id: C
+            answer: "Thử payload qua HTTP và quan sát thực thi trình duyệt."
+            explanation: "Đúng. Kiểm tra reflected XSS trực tiếp trên ứng dụng đang chạy ở staging cần gửi payload qua yêu cầu HTTP (hoặc DAST/browser automation) và xác minh payload phản chiếu không bị mã hóa đúng cách và thực thi được trong ngữ cảnh DOM/HTML của trình duyệt."
+          - id: D
+            answer: "Đọc SBOM để suy ra phản hồi HTML có escaping."
+            explanation: "Sai. SBOM chỉ liệt kê danh sách thư viện và phiên bản, không thể cho biết từng endpoint ứng dụng có thực hiện HTML escaping đúng ngữ cảnh hay không."
+        correctAnswerId: C
+      - index: 3
+        question: "Ứng dụng staging có endpoint xóa dữ liệu; muốn active DAST an toàn. Nên thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng dữ liệu thử, cô lập môi trường và giới hạn phạm vi quét."
+            explanation: "Đúng. Active DAST gửi nhiều yêu cầu thay đổi trạng thái (POST/DELETE/fuzzing); chạy trên staging cô lập với dữ liệu giả lập (có khả năng reset) và exclude hoặc kiểm soát chặt các endpoint phá hủy giúp quét an toàn không ảnh hưởng dữ liệu thật."
+          - id: B
+            answer: "Dùng dữ liệu thật, chạy trên production ngoài giờ."
+            explanation: "Sai. Chạy active DAST trên production dù ngoài giờ vẫn có thể xóa hoặc làm hỏng dữ liệu thật của người dùng và gây gián đoạn hệ thống."
+          - id: C
+            answer: "Dùng token quản trị thật và quét toàn bộ dữ liệu."
+            explanation: "Sai. Dùng token quản trị trên dữ liệu thật mà không giới hạn phạm vi có thể dẫn tới xóa hàng loạt tài nguyên hoặc kích hoạt các hành động nhạy cảm."
+          - id: D
+            answer: "Dùng mọi endpoint trong production rồi chỉ lưu báo cáo kết quả."
+            explanation: "Sai. Quét chủ động toàn bộ endpoint trên production gây rủi ro mất dữ liệu và quá tải hệ thống trực tiếp."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Bao phủ DAST, xác minh thực thi và quản lý baseline"
+    questions:
+      - index: 0
+        question: "ZAP không thấy API chỉ xuất hiện sau khi JavaScript tải trang. Điều chỉnh nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ quét các URL cố định trong sitemap XML thay vì dùng browser."
+            explanation: "Sai. Sitemap XML thường chỉ chứa đường dẫn tĩnh công khai chứ không liệt kê các lời gọi API XHR/Fetch sinh ra động bởi JavaScript trên SPA."
+          - id: B
+            answer: "Dùng AJAX Spider hoặc browser crawl và kiểm coverage."
+            explanation: "Đúng. Với ứng dụng dùng nhiều JavaScript/SPA, cần bật AJAX Spider (hoặc kết hợp OpenAPI/Postman definition và kiểm tra URL coverage) để trình duyệt thực thi JS và phát hiện đầy đủ các API endpoint."
+          - id: C
+            answer: "Tăng alert threshold của passive scanner lên high."
+            explanation: "Sai. Tăng alert threshold chỉ làm giảm số cảnh báo phát ra trên các request đã thu thập, không giúp spider khám phá thêm API từ JavaScript."
+          - id: D
+            answer: "Chạy SAST trên cache asset của trình duyệt để tìm API."
+            explanation: "Sai. SAST không dùng để thu thập sitemap runtime cho phiên quét DAST bằng ZAP."
+        correctAnswerId: B
+      - index: 1
+        question: "Cảnh báo DAST cho rằng XSS tồn tại vì tham số được phản chiếu trong HTML. Làm gì để xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra context và việc payload thực thi ở trình duyệt."
+            explanation: "Đúng. Phản chiếu chuỗi trong HTML không đồng nghĩa chắc chắn có XSS nếu ký tự nguy hiểm đã được encode đúng ngữ cảnh (HTML body, attribute, JS string) hoặc bị CSP chặn; cần kiểm tra ngữ cảnh phản hồi và xác minh thực thi script thực tế."
+          - id: B
+            answer: "Chỉ căn cứ vào HTTP 200 và chuỗi payload có xuất hiện trong HTML."
+            explanation: "Sai. Nếu payload xuất hiện dưới dạng thực thể đã escape (như `&lt;script&gt;`) trong phản hồi HTTP 200 thì trình duyệt không thực thi mã độc, dẫn tới kết luận false positive."
+          - id: C
+            answer: "Chỉ đọc tên alert mà không thử tái hiện hành vi."
+            explanation: "Sai. Chỉ dựa vào tên alert của máy quét mà không xem request/response và tái hiện thực thi rất dễ nhận nhầm cảnh báo giả."
+          - id: D
+            answer: "Tắt escaping để so sánh response trong lần scan."
+            explanation: "Sai. Tắt cơ chế bảo vệ escaping sẽ tự tạo ra lỗ hổng thật trên ứng dụng thay vì xác minh cảnh báo trên hành vi hiện tại."
+        correctAnswerId: A
+      - index: 2
+        question: "Pipeline SAST đang tạo lại hàng trăm finding cũ mỗi PR. Cách kiểm soát nhiễu hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So findings với baseline được quản lý, ưu tiên lỗi mới."
+            explanation: "Đúng. Thiết lập cơ chế diff-aware/baseline (chặn ngay các finding mới phát sinh trên PR, đồng thời tách tồn đọng cũ vào backlog xử lý theo kế hoạch) giúp lập trình viên không bị ngợp bởi cảnh báo cũ mà vẫn giữ an toàn cho code mới."
+          - id: B
+            answer: "Bỏ quét những module có quá nhiều kết quả lịch sử."
+            explanation: "Sai. Loại hẳn các module có nhiều nợ kỹ thuật khỏi danh sách quét khiến lỗ hổng mới nghiêm trọng trong các module đó không bao giờ bị phát hiện."
+          - id: C
+            answer: "Chỉ chuyển các báo cáo sang dạng text để giảm log."
+            explanation: "Sai. Đổi định dạng báo cáo sang text không làm giảm số lượng cảnh báo cũ lặp lại trên mỗi pull request."
+          - id: D
+            answer: "Bỏ toàn bộ cảnh báo severity trung bình trong CI."
+            explanation: "Sai. Tắt toàn bộ nhóm severity trung bình không giải quyết triệt để cảnh báo cũ mức cao và còn bỏ sót nhiều lỗi trung bình mới phát sinh."
+        correctAnswerId: A
+      - index: 3
+        question: "Muốn phát hiện cookie session thực tế thiếu cờ HttpOnly trên phản hồi đã triển khai, nên dùng phép kiểm tra nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc code xây cookie mà không chạy ứng dụng."
+            explanation: "Sai. Reverse proxy, gateway hoặc cấu hình server runtime có thể ghi đè hoặc xóa thuộc tính cookie khi triển khai, nên chỉ đọc code không phản ánh chắc chắn header thực tế."
+          - id: B
+            answer: "Quét dependency của framework theo danh sách CVE."
+            explanation: "Sai. Quét CVE thư viện kiểm tra lỗ hổng đã công bố trong gói phụ thuộc, không kiểm tra cấu hình thuộc tính cookie trên ứng dụng đang chạy."
+          - id: C
+            answer: "Dùng DAST/HTTP kiểm tra header `Set-Cookie` trả về."
+            explanation: "Đúng. Kiểm tra trực tiếp phản hồi HTTP (hoặc passive rule của DAST như ZAP) đọc header `Set-Cookie` từ hệ thống đang chạy (bao gồm cả proxy/ingress) để xác nhận cookie phiên có cờ `HttpOnly` thực tế hay không."
+          - id: D
+            answer: "Chạy parser Semgrep trên file cấu hình build."
+            explanation: "Sai. File cấu hình build (như `pom.xml`/`build.gradle`) không quyết định và không phản ánh đầy đủ header `Set-Cookie` sinh ra tại runtime."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Tích hợp CI/CD, ngoại lệ, kiểm thử rule và coverage"
+    questions:
+      - index: 0
+        question: "Nhóm muốn gate SAST và DAST trong pipeline theo điểm mạnh của từng kỹ thuật. Cách bố trí nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy DAST trước khi build, SAST sau khi deploy prod."
+            explanation: "Sai. DAST cần ứng dụng đã build và triển khai chạy được, còn chạy SAST sau khi deploy production là quá muộn để chặn mã lỗi trước khi phát hành."
+          - id: B
+            answer: "Chỉ chạy SAST sau khi release để tránh chặn PR."
+            explanation: "Sai. Trì hoãn SAST tới sau khi phát hành làm mất lợi thế phản hồi sớm ngay khi lập trình viên viết code trên PR."
+          - id: C
+            answer: "Thay cả hai bằng kiểm tra dependency ở giai đoạn build."
+            explanation: "Sai. SCA kiểm tra CVE trong thư viện bên thứ ba, không phát hiện được lỗ hổng tự viết trong mã nguồn (vai trò của SAST) hay lỗi cấu hình/hành vi runtime (vai trò của DAST)."
+          - id: D
+            answer: "Chạy SAST trên PR, DAST ở staging và gate theo policy."
+            explanation: "Đúng. SAST chạy nhanh trên mã nguồn nên phù hợp đặt ở bước PR/CI để phản hồi sớm, còn DAST cần ứng dụng đang chạy nên đặt sau bước triển khai staging và áp ngưỡng policy chặn rõ ràng trước khi lên production."
+        correctAnswerId: D
+      - index: 1
+        question: "Finding Semgrep được xác nhận là false positive sau review. Cách quản lý ngoại lệ nào tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt rule đó cho mọi repository để giảm cảnh báo."
+            explanation: "Sai. Tắt toàn bộ rule trên mọi repository sẽ làm mất khả năng phát hiện các lỗ hổng thật ở những vị trí khác."
+          - id: B
+            answer: "Ghi căn cứ, phạm vi hẹp, owner và ngày xem lại."
+            explanation: "Đúng. Ngoại lệ chuẩn (như comment `nosemgrep` có lý do hoặc bản ghi ngoại lệ có kiểm soát) phải giới hạn đúng dòng/tệp cụ thể, nêu rõ lý do kỹ thuật, người chịu trách nhiệm và thời hạn rà soát lại."
+          - id: C
+            answer: "Xóa đoạn mã liên quan khỏi quá trình scan mà không ghi lý do."
+            explanation: "Sai. Loại trừ tệp hoặc đoạn mã không kèm giải trình khiến các thành viên khác và kiểm toán viên không hiểu lý do và dễ bỏ sót nếu mã thay đổi sau này."
+          - id: D
+            answer: "Bỏ mọi alert tương tự khi xuất hiện tại repository khác."
+            explanation: "Sai. Một mẫu code là an toàn ở ngữ cảnh này chưa chắc an toàn ở repository khác nơi dữ liệu đầu vào hoặc cấu hình khác biệt."
+        correctAnswerId: B
+      - index: 2
+        question: "Nhóm xây rule SAST riêng phát hiện API nguy hiểm. Trước khi bật gate bắt buộc, nên kiểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chạy rule trên một commit có lỗi đã biết."
+            explanation: "Sai. Chỉ thử trên một ca có lỗi (positive case) không kiểm tra được rule có bắt nhầm code an toàn (false positive) hàng loạt khi bật chặn PR hay không."
+          - id: B
+            answer: "Chỉ kiểm tra cú pháp rule mà không xem kết quả."
+            explanation: "Sai. Rule hợp lệ về mặt cú pháp vẫn có thể viết mẫu quá rộng hoặc quá hẹp dẫn đến sai lệch phát hiện trên mã thật."
+          - id: C
+            answer: "So số cảnh báo mới với số commit trong nhánh."
+            explanation: "Sai. Tỷ lệ cảnh báo theo số commit không đánh giá được độ chính xác (precision/recall) của rule tùy chỉnh."
+          - id: D
+            answer: "Thử bộ ví dụ có/không có lỗi, đo false positive."
+            explanation: "Đúng. Trước khi đặt thành gate bắt buộc, cần kiểm thử rule bằng bộ test fixture gồm cả mẫu có lỗi (`ruleid`) và mẫu an toàn (`ok`), rồi chạy thử ở chế độ audit trên repo thật để đo tỷ lệ false positive."
+        correctAnswerId: D
+      - index: 3
+        question: "DAST trả hàng loạt HTTP 403 ở trang quản trị. Có thể kết luận phần đó không có lỗ hổng không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, vì HTTP 403 chứng minh mọi API đã được chặn khi scan."
+            explanation: "Sai. HTTP 403 chỉ cho thấy tài khoản dùng để quét không đủ quyền hoặc phiên đăng nhập chưa hợp lệ với trang quản trị, không chứng minh phần code bên trong không có lỗi."
+          - id: B
+            answer: "Có, vì mọi phép thử DAST đều hoàn tất đúng quy trình."
+            explanation: "Sai. Nếu crawler/scanner chỉ nhận 403 thì các chức năng và tham số thực tế phía sau màn hình quản trị chưa hề được chạm tới và kiểm thử."
+          - id: C
+            answer: "Không; cần xác minh đăng nhập, quyền và coverage quét."
+            explanation: "Đúng. Hàng loạt HTTP 403 thường báo hiệu phiên xác thực bị hết hạn, sai vai trò user hoặc thiếu header/CSRF token khiến DAST không có độ phủ thực sự trên khu vực quản trị; cần kiểm tra lại cấu hình auth và scan coverage."
+          - id: D
+            answer: "Không; chỉ cần tăng scan strength là có đủ kết quả."
+            explanation: "Sai. Tăng mức độ tấn công (scan strength) trên các request đang bị 403 chỉ gửi thêm payload vô ích vào lớp từ chối truy cập nếu chưa xử lý đúng xác thực."
+        correctAnswerId: C

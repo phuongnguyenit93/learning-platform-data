@@ -1,0 +1,88 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Yêu cầu kiến trúc, Mạng & Lựa chọn Compute"
+    questions:
+      - index: 0
+        question: "Khi tiếp nhận yêu cầu xây dựng hệ thống đặt hàng cho mùa cao điểm, bạn sẽ khai thác và chuyển các mục tiêu nghiệp vụ thành chỉ tiêu kiến trúc đo được như SLO, độ trễ, lưu lượng đỉnh, RTO/RPO và ngân sách như thế nào?"
+        knowledge: "Phương pháp chuyển đổi yêu cầu phi chức năng (NFR) từ bài toán nghiệp vụ: phân biệt SLI, SLO và SLA cùng ngân sách lỗi (error budget); mô hình hóa tải đỉnh (RPS/QPS, tỷ lệ đọc/ghi, đột biến flash sale) và độ trễ theo phân vị p95/p99; ánh xạ chi phí gián đoạn và mất dữ liệu sang RTO/RPO; nguyên lý cân bằng ràng buộc ngân sách với độ sẵn sàng và khả năng mở rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với một ứng dụng web ba tầng, bạn sẽ bố trí mạng ảo, subnet công khai và riêng tư, cân bằng tải, định tuyến và kiểm soát lưu lượng vào/ra thế nào để các dịch vụ nội bộ không bị phơi lộ?"
+        knowledge: "Nguyên lý phân tách mạng trên cloud: quy hoạch CIDR không chồng lấn cho VPC/VNet và phân vùng public, private, isolated subnet theo tầng ứng dụng; vai trò Internet Gateway, NAT Gateway, bảng định tuyến (route table) và bộ cân bằng tải L4/L7 đặt ở biên; cơ chế kiểm soát lưu lượng theo lớp bằng Security Group (stateful), Network ACL (stateless), WAF và các tuyến truy cập nội bộ riêng tư (private endpoint/VPC peering) theo nguyên tắc defense-in-depth."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một API có lưu lượng thất thường và các tác vụ nền chạy dài cần triển khai trên cloud; bạn chọn máy ảo, container hay serverless theo tiêu chí nào và sẽ kiểm chứng lựa chọn đó bằng phép đo gì?"
+        knowledge: "Tiêu chí đánh đổi giữa các mô hình compute (IaaS/VM, CaaS/Container orchestration, FaaS/Serverless): đặc tính cold start, giới hạn thời gian thực thi và bộ nhớ, chi phí ở trạng thái rỗi so với tải ổn định, mức độ kiểm soát runtime và gánh nặng vận hành. Nguyên lý kết hợp mô hình hybrid cho workload đồng bộ ngắn và tác vụ nền dài, cùng phương pháp kiểm chứng bằng benchmark tải thực tế (độ trễ p95/p99, thông lượng, tỷ lệ lỗi, chi phí trên mỗi triệu request hoặc mỗi giờ chạy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Độ tin cậy & Khôi phục thảm họa"
+    questions:
+      - index: 0
+        question: "Nếu một vùng sẵn sàng (availability zone) bất ngờ ngừng hoạt động, kiến trúc ứng dụng và lớp dữ liệu cần được thiết kế và kiểm thử ra sao để đáp ứng mục tiêu sẵn sàng đã cam kết?"
+        knowledge: "Kiến trúc đa vùng sẵn sàng (Multi-AZ): khái niệm fault isolation boundary của AZ; thiết kế tầng ứng dụng phi trạng thái (stateless), trải đều tải qua health check và auto scaling; cơ chế sao chép đồng bộ (synchronous replication) và tự động failover cho lớp dữ liệu để đạt RPO gần bằng không; nguyên lý kiểm thử khả năng chịu lỗi bằng Chaos Engineering, game day và diễn tập cô lập AZ định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một doanh nghiệp yêu cầu tiếp tục phục vụ sau sự cố toàn region nhưng dữ liệu khách hàng phải ở đúng quốc gia; bạn xây dựng phương án sao lưu, sao chép, chuyển vùng và khôi phục thế nào để cân bằng RTO/RPO, tuân thủ và chi phí?"
+        knowledge: "Chiến lược Disaster Recovery (DR) đa region (Backup & Restore, Pilot Light, Warm Standby, Multi-Site Active-Active) gắn với mục tiêu RTO/RPO và chi phí duy trì; nguyên lý tuân thủ cư trú dữ liệu (data residency/sovereignty) khi chọn region dự phòng trong cùng biên giới pháp lý; cơ chế sao chép bất đồng bộ (asynchronous replication), định tuyến DNS/Global Load Balancer chuyển hướng lưu lượng, tránh split-brain và kiểm chứng DR qua diễn tập thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiến trúc dữ liệu & Khả năng mở rộng"
+    questions:
+      - index: 0
+        question: "Một nền tảng thương mại có giao dịch đơn hàng cần tính nhất quán và nhật ký hành vi tăng rất nhanh; bạn quyết định dùng cơ sở dữ liệu quan hệ, NoSQL, bộ nhớ đệm và object storage cho từng phần dữ liệu ra sao, và vì sao?"
+        knowledge: "Nguyên lý Polyglot Persistence: lựa chọn hệ lưu trữ theo mô hình truy cập (access pattern), cấu trúc dữ liệu, mức độ nhất quán (ACID so với eventual consistency) và đặc tính tăng trưởng dung lượng; đánh đổi giữa RDBMS cho dữ liệu giao dịch có ràng buộc toàn vẹn, NoSQL cho dữ liệu phân tán thông lượng ghi cao, in-memory cache (cache-aside, TTL, invalidation) để giảm tải đọc, và object storage kết hợp lifecycle policy cho dữ liệu phi cấu trúc hoặc nhật ký dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi lượng yêu cầu tăng gấp mười trong vài phút và hệ thống thanh toán bên thứ ba đáp ứng chậm, bạn sẽ dùng hàng đợi, xử lý bất đồng bộ, tự mở rộng và cơ chế chống xử lý trùng lặp như thế nào để giữ hệ thống ổn định?"
+        knowledge: "Các mẫu kiến trúc giảm ghép nối và chịu tải đột biến: Queue-Based Load Leveling để làm phẳng đỉnh tải, tách luồng tiếp nhận với xử lý hậu kỳ bất đồng bộ; cơ chế bảo vệ khi phụ thuộc chậm như timeout, retry kèm exponential backoff + jitter, circuit breaker và dead-letter queue (DLQ); thiết kế autoscaling dựa trên độ sâu hàng đợi (queue depth) thay vì chỉ CPU; và nguyên lý idempotency key kết hợp deduplication để đảm bảo an toàn khi giao dịch được gửi lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật, Giám sát & Vận hành triển khai"
+    questions:
+      - index: 0
+        question: "Đối với nhiều nhóm triển khai dịch vụ độc lập trên cùng môi trường cloud, bạn sẽ thiết kế phân quyền IAM, quản lý secret, mã hóa và ranh giới truy cập ra sao để giới hạn ảnh hưởng khi một dịch vụ bị xâm nhập?"
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (least privilege) và giới hạn bán kính ảnh hưởng (blast radius): phân tách môi trường bằng multi-account/subscription hoặc namespace, dùng short-lived credentials và IAM role theo workload thay cho khóa tĩnh; quản lý vòng đời bí mật tập trung có cơ chế xoay vòng (secret rotation); mã hóa dữ liệu in-transit (TLS/mTLS) và at-rest (KMS/customer-managed keys); kết hợp ranh giới mạng, permission boundary và chính sách phòng vệ theo lớp (zero trust)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một lần phát hành làm tỷ lệ lỗi tăng nhưng các chỉ số tài nguyên hạ tầng vẫn bình thường; bạn cần thiết kế metrics, logs, traces, cảnh báo và quy trình ứng phó thế nào để chẩn đoán và khôi phục nhanh?"
+        knowledge: "Ba trụ cột Observability (Metrics, Logs, Distributed Traces) gắn với Golden Signals/RED method để phân biệt lỗi logic ứng dụng với nghẽn hạ tầng; chuẩn hóa structured logging kèm correlation/trace ID; thiết kế cảnh báo theo triệu chứng ảnh hưởng người dùng và tốc độ đốt error budget (burn rate) thay vì ngưỡng CPU đơn thuần; quy trình ứng phó sự cố ưu tiên giảm thiểu tác động (rollback/feature flag) trước khi phân tích nguyên nhân gốc (RCA/postmortem)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức Infrastructure as Code và quy trình triển khai từ môi trường phát triển sang production thế nào để kiểm soát sai lệch cấu hình, kiểm định thay đổi, phát hành dần và rollback an toàn?"
+        knowledge: "Nguyên lý Infrastructure as Code (IaC) khai báo (declarative) và quản lý trạng thái tập trung có khóa (remote state locking) để phát hiện và xử lý configuration drift; quy trình CI/CD cho hạ tầng gồm kiểm tra tĩnh (lint, policy-as-code), xem trước kế hoạch thay đổi (plan/diff) và quảng bá bất biến qua các môi trường; chiến lược phát hành giảm rủi ro (Blue/Green, Canary, feature flags) gắn với kiểm tra sức khỏe tự động và đường lui rollback xác định trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tối ưu chi phí & Đánh giá Well-Architected"
+    questions:
+      - index: 0
+        question: "Chi phí cloud tháng vừa rồi tăng 40% trong khi mức phục vụ không đổi; bạn sẽ phân tích hóa đơn, mức sử dụng và cấu trúc kiến trúc ra sao để đề xuất phương án tiết kiệm mà vẫn bảo đảm hiệu năng, độ tin cậy và bảo mật?"
+        knowledge: "Khung thực hành FinOps và trụ cột Cost Optimization: phân bổ chi phí theo tag/account để cô lập nguồn phát sinh (compute, storage, data transfer/egress, dịch vụ quản lý); đối chiếu chi phí với dữ liệu sử dụng thực tế (rightsizing, tài nguyên nhàn rỗi/orphaned, chính sách lưu trữ phân tầng); kết hợp mô hình giá (On-Demand, Reserved/Savings Plans, Spot) theo đặc tính workload và đánh giá tác động ngược lại lên hiệu năng, độ sẵn sàng và bảo mật trước khi cắt giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trước khi đưa một hệ thống lên production, bạn sẽ đánh giá theo các trụ cột Well-Architected như thế nào, định lượng và ưu tiên các rủi ro ra sao, và quyết định chấp nhận rủi ro dựa trên bằng chứng gì?"
+        knowledge: "Phương pháp rà soát kiến trúc theo các trụ cột Well-Architected (Operational Excellence, Security, Reliability, Performance Efficiency, Cost Optimization, Sustainability): kiểm tra chéo sự đánh đổi giữa các trụ cột với NFR đã cam kết; phân loại mức độ nghiêm trọng của rủi ro (High/Medium Risk Issues) dựa trên xác suất xảy ra và tác động tới nghiệp vụ/SLO; tiêu chí lập kế hoạch khắc phục (remediation) hoặc chấp nhận rủi ro có căn cứ bằng dữ liệu kiểm thử, biện pháp giảm nhẹ (compensating controls), chủ sở hữu và thời hạn rà soát lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []

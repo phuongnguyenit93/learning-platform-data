@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Ranh giới tin cậy và Bảo vệ Mã nguồn, Workflow"
+    questions:
+      - index: 0
+        question: "Bạn xác định những ranh giới tin cậy nào giữa mã nguồn, định nghĩa workflow, runner, kho artifact và môi trường triển khai để xây dựng mô hình mối đe dọa cho pipeline CI/CD?"
+        knowledge: "Mô hình hóa mối đe dọa cho hệ thống CI/CD theo các ranh giới tin cậy (trust boundaries): mã nguồn đóng góp bên ngoài vs. nhánh được bảo vệ, định nghĩa pipeline vs. môi trường thực thi runner, runner vs. kho artifact/registry và artifact vs. hạ tầng triển khai; nhận diện các vectơ tấn công chuỗi cung ứng (như poisoned pipeline execution, rò rỉ token, giả mạo artifact) theo từng ranh giới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi pipeline chạy cho pull request từ fork bên ngoài, bạn thiết kế sự kiện kích hoạt, quyền của token và phạm vi secrets như thế nào để kiểm thử thay đổi mà không trao quyền phát hành cho mã chưa được tin cậy?"
+        knowledge: "Rủi ro của mã không tin cậy (untrusted PR/fork) khi được chạy trong ngữ cảnh có quyền ghi hoặc truy cập secrets; cơ chế tách biệt trigger (như pull_request chỉ dùng token read-only, không cấp secrets so với pull_request_target có nguy cơ pwn request nếu checkout mã fork), tách workflow kiểm thử khỏi workflow phát hành và yêu cầu phê duyệt thủ công trước khi chạy CI cho người đóng góp mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ bảo vệ việc sửa file workflow và các script CI bằng cơ chế xét duyệt mã, bảo vệ nhánh và kiểm toán thay đổi như thế nào để hạn chế kẻ tấn công sửa quy trình build?"
+        knowledge: "Cơ chế bảo vệ nhánh (branch protection ruleset) yêu cầu chữ ký commit (GPG/SSH) và kiểm tra trạng thái bắt buộc; áp dụng CODEOWNERS bắt buộc đội bảo mật/nền tảng rà soát khi có thay đổi thư mục workflow/script CI (.github/workflows, Jenkinsfile, build scripts); tách biệt định nghĩa pipeline nhạy cảm sang kho hoặc reusable workflow được quản trị tập trung và ghi nhật ký kiểm toán mọi thay đổi cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cô lập Runner, Đặc quyền tối thiểu và Quản lý Secrets"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn runner dùng chung hay runner chuyên biệt và thiết lập cơ chế cô lập, dọn trạng thái sau job như thế nào để một job độc hại không ảnh hưởng đến các lần build hoặc môi trường khác?"
+        knowledge: "Đánh đổi giữa runner dùng chung đa người thuê (multi-tenant shared) với runner chuyên biệt và giữa persistent runner với ephemeral runner (tạo mới VM/container cho mỗi job rồi hủy ngay sau khi xong); nguy cơ tồn dư tệp, credential, biến môi trường hoặc tiến trình ngầm trên runner tái sử dụng; yêu cầu cô lập mạng, phân tách runner theo mức độ tin cậy (PR build vs. release/deploy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi pipeline cần đẩy artifact lên registry và triển khai lên cloud, bạn cấp quyền tối thiểu và thiết kế xác thực bằng thông tin định danh ngắn hạn thay cho thông tin xác thực tồn tại lâu dài như thế nào?"
+        knowledge: "Cơ chế liên kết định danh OIDC (OpenID Connect) giữa nền tảng CI/CD và cloud/registry để cấp token ngắn hạn (short-lived token) dựa trên claims (repository, branch, environment, workflow ref) mà không lưu static access key; kết hợp phân tách IAM role theo môi trường (staging vs. production) và giới hạn quyền tối thiểu chỉ cho phép thao tác trên tài nguyên đích cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng quy trình quản lý secrets từ cấp phát, sử dụng trong job đến luân chuyển và thu hồi ra sao, đồng thời kiểm tra nguy cơ lộ thông tin qua log, biến môi trường hoặc artifact như thế nào?"
+        knowledge: "Vòng đời quản lý secrets trong CI/CD: phân phạm vi theo environment có cổng phê duyệt (environment secrets), tích hợp kho bí mật tập trung để cấp phát động và xoay vòng định kỳ; cơ chế che giá trị bí mật trong log (secret masking), kiểm soát không truyền secret qua đối số dòng lệnh hoặc ghi vào artifact build, tránh script debug in toàn bộ biến môi trường và dùng công cụ quét phát hiện secret rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chuỗi cung ứng Dependency, Bảo vệ Cache và Nguồn gốc Build"
+    questions:
+      - index: 0
+        question: "Bạn kiểm soát nguồn gốc, phiên bản và tính toàn vẹn của action, plugin, container image và dependency mà workflow tải từ bên ngoài bằng những tiêu chí nào?"
+        knowledge: "Rủi ro tấn công chuỗi cung ứng qua thành phần bên thứ ba (thay thế tag, dependency confusion, typosquatting); nguyên tắc khóa phiên bản bất biến bằng commit SHA đầy đủ (với CI actions/plugins) hoặc SHA-256 digest (với container image) kết hợp lockfile có checksum và kho proxy nội bộ; kiểm soát danh sách cho phép (allowlist) nguồn xuất bản tin cậy trước khi nạp vào pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu job kiểm thử trên nhánh không đáng tin cậy dùng chung cache với job phát hành, bạn sẽ phân tích nguy cơ đầu độc cache và thay đổi cấu hình cache như thế nào để bảo vệ kết quả build?"
+        knowledge: "Cơ chế tấn công đầu độc bộ nhớ đệm (cache poisoning) khi job từ nhánh PR/fork có quyền ghi vào khóa cache dùng chung với nhánh chính hoặc job phát hành, dẫn đến chèn mã độc vào thư viện/binary biên dịch sẵn; nguyên tắc phân vùng phạm vi cache theo nhánh/mức độ tin cậy, cấu hình chế độ chỉ đọc cho PR từ fork và xác minh lại tính toàn vẹn dependency khi build phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tạo và kiểm chứng bằng chứng nguồn gốc bản dựng như thế nào để liên kết một artifact với commit, định nghĩa workflow, hệ thống build và lần chạy CI đã tạo ra nó?"
+        knowledge: "Khung bảo mật SLSA (Supply-chain Levels for Software Artifacts) và khái niệm build provenance attestation (liên kết bất biến giữa digest đầu ra với source repo/commit SHA, workflow builder ID và tham số build); cơ chế tạo chứng thực từ nền tảng build tin cậy (hermetic/hosted builder), ký bằng mật mã (như Sigstore/Cosign) và xác minh chữ ký cùng nguồn gốc trước khi chấp nhận sử dụng artifact."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Security Gate, Kiểm toán Triển khai và Ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế các cổng bảo mật trong pipeline dựa trên quét mã nguồn, dependency, secrets và artifact như thế nào để xử lý cảnh báo sai, ngoại lệ có thời hạn và yêu cầu chặn phát hành?"
+        knowledge: "Tích hợp đa lớp kiểm tra tự động trong pipeline gồm SAST, SCA (dependency/license), secret scanning và quét container/IaC; nguyên tắc phân tầng phản hồi (cảnh báo sớm ở PR so với chặn cứng ở nhánh phát hành theo mức độ nghiêm trọng và khả năng khai thác); quy trình quản trị ngoại lệ minh bạch có người phê duyệt, lý do kỹ thuật và ngày hết hạn tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong quá trình thăng hạng từ staging lên production, bạn kiểm chứng digest hoặc chữ ký của artifact và ghi lại quyền phê duyệt, danh tính triển khai cùng kết quả kiểm tra sau triển khai ra sao?"
+        knowledge: "Nguyên tắc build once, deploy many gắn với tham chiếu bất biến (SHA-256 digest) và kiểm tra chữ ký/attestation tại cổng triển khai production để bảo đảm artifact chạy thật trùng khớp bản đã kiểm thử ở staging; tách bạch người viết mã với người phê duyệt triển khai (separation of duties), lưu vết bất biến gồm người duyệt, OIDC identity thực thi và kết quả smoke test/health check sau phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu phát hiện runner có dấu hiệu bị xâm nhập hoặc token CI bị lộ, bạn sẽ sử dụng nhật ký kiểm toán để khoanh vùng ảnh hưởng, thu hồi quyền và xác minh lại các artifact đã phát hành như thế nào?"
+        knowledge: "Quy trình ứng phó sự cố CI/CD theo chuỗi: thu hồi ngay lập tức token/secret/OIDC trust và cô lập runner bị nghi ngờ; truy vết nhật ký kiểm toán (CI audit logs, SCM commit/workflow logs, cloud API logs và registry push logs) theo mốc thời gian để xác định mọi job và artifact chạy trên runner hoặc dùng token đó; tái xây dựng sạch từ nguồn đã xác minh và thay thế các bản phát hành bị ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

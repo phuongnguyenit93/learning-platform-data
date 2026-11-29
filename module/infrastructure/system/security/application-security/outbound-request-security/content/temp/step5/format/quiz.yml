@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Phân tích URL, Chuẩn hóa tên miền và Phân giải DNS/IP"
+    questions:
+      - index: 0
+        question: "Một API nhận URL do người dùng cung cấp để tạo bản xem trước. Cách kiểm tra nào giảm nguy cơ parser và HTTP client diễn giải URL khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng regex tìm chuỗi https ở đầu rồi giữ nguyên URL ban đầu"
+            explanation: "Sai vì kiểm tra tiền tố https bằng regex rồi gửi nguyên chuỗi ban đầu dễ bị qua mặt bởi khoảng trắng, ký tự điều khiển, userinfo (@) hoặc khác biệt giữa regex với cách HTTP client phân tích authority và port."
+          - id: "B"
+            answer: "Dùng cùng URL parser với HTTP client, chuẩn hóa rồi kiểm tra scheme, host và port"
+            explanation: "Đúng vì dùng chung URL parser với HTTP client rồi chuẩn hóa trước khi kiểm tra scheme, host và port giúp loại bỏ sai lệch diễn giải (parser differential) giữa lớp kiểm tra và lớp gửi request."
+          - id: "C"
+            answer: "Tách chuỗi tại dấu gạch chéo đầu tiên rồi kiểm tra phần còn lại"
+            explanation: "Sai vì tách chuỗi tại dấu / đầu tiên sẽ cắt sai phần https:// hoặc không xử lý đúng đường dẫn tương đối, dấu gạch chéo ngược, userinfo (@) và ký tự đặc biệt trong authority."
+          - id: "D"
+            answer: "Chỉ chuyển hostname sang lowercase rồi dùng regex so khớp phần host với allowlist"
+            explanation: "Sai vì chỉ chuyển hostname sang chữ thường rồi so khớp regex không giải quyết sai lệch trích xuất host so với HTTP client và bỏ qua kiểm tra scheme lẫn port."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một hostname ban đầu trỏ tới IP công khai nhưng có thể đổi DNS trước lúc kết nối. Biện pháp nào chống DNS rebinding hiệu quả nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin TTL DNS và dùng lại kết quả phân giải trong cache hệ điều hành"
+            explanation: "Sai vì kẻ tấn công có thể đặt TTL=0 hoặc rất ngắn cho bản ghi DNS, khiến cache hệ điều hành hết hạn ngay giữa bước kiểm tra và bước mở kết nối của HTTP client."
+          - id: "B"
+            answer: "Chặn hostname có chữ localhost và giữ nguyên các tên còn lại"
+            explanation: "Sai vì lọc theo tên miền chứa chữ localhost không ngăn được một tên miền công khai hợp lệ phân giải thành 127.0.0.1 hoặc địa chỉ mạng nội bộ."
+          - id: "C"
+            answer: "Kiểm tra mọi IP được phân giải rồi kết nối tới IP đã xác thực, giữ TLS hostname"
+            explanation: "Đúng vì xác thực toàn bộ IP phân giải được rồi ép kết nối trực tiếp tới IP đã kiểm tra (trong khi giữ hostname gốc cho TLS SNI và header Host) sẽ ngăn client phân giải lại sang IP nội bộ lúc kết nối."
+          - id: "D"
+            answer: "Chỉ phân giải DNS lúc lưu URL, sau đó tái sử dụng IP đã cache cho mọi request sau"
+            explanation: "Sai vì đóng băng IP lúc lưu URL dễ làm gián đoạn dịch vụ khi đích hợp lệ đổi IP/CDN hoặc dẫn tới gửi request nhầm sang IP đã bị thu hồi và cấp lại cho tài nguyên khác."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một tên miền trả về đồng thời địa chỉ công khai và địa chỉ thuộc mạng private. Chính sách nào an toàn cho dịch vụ fetch URL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ chối hostname nếu bất kỳ kết quả DNS nào thuộc dải không công khai"
+            explanation: "Đúng vì nếu một tên miền trả về cả IP công khai lẫn IP nội bộ, từ chối toàn bộ hostname sẽ ngăn HTTP client vô tình chọn hoặc fallback sang địa chỉ private khi kết nối."
+          - id: "B"
+            answer: "Chọn IP đầu tiên vì resolver thường ưu tiên địa chỉ hợp lệ"
+            explanation: "Sai vì DNS round-robin có thể đảo thứ tự bản ghi, đồng thời HTTP client hoặc cơ chế Happy Eyeballs có thể thử kết nối tới các IP tiếp theo trong danh sách."
+          - id: "C"
+            answer: "Chỉ kiểm tra bản ghi A, còn AAAA để hệ điều hành tự lựa chọn theo cấu hình mạng"
+            explanation: "Sai vì bỏ qua bản ghi AAAA khiến hệ điều hành trên mạng dual-stack có thể ưu tiên kết nối tới địa chỉ IPv6 nội bộ như ::1, fc00::/7 hoặc IPv4-mapped ::ffff:127.0.0.1."
+          - id: "D"
+            answer: "Cho phép nếu URL dùng HTTPS và certificate của hostname hợp lệ"
+            explanation: "Sai vì tên miền có chứng chỉ TLS công khai hợp lệ vẫn có thể trỏ bản ghi DNS về IP nội bộ, khiến dịch vụ kết nối vào hạ tầng private hoặc kích hoạt hành vi bất thường trên mạng nội bộ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một allowlist domain phải hỗ trợ tên miền quốc tế hóa. Cách so khớp nào tránh bypass bằng Unicode và Punycode?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh tên miền Unicode sau khi bỏ dấu chấm cuối và chuyển toàn bộ về chữ thường"
+            explanation: "Sai vì so sánh trực tiếp chuỗi Unicode dễ bị qua mặt bởi các biến thể ký tự tương đồng hoặc khác biệt chuẩn hóa giữa dạng Unicode hiển thị và dạng Punycode mà DNS/HTTP client thực sự truy vấn."
+          - id: "B"
+            answer: "Dùng phép contains trên hostname để nhận mọi subdomain liên quan"
+            explanation: "Sai vì phép kiểm tra contains sẽ chấp nhận cả các tên miền giả mạo có chứa chuỗi allowlist ở bất kỳ vị trí nào, ví dụ trusted.example.attacker.com."
+          - id: "C"
+            answer: "Chuẩn hóa IDNA thành ASCII rồi so khớp hostname đầy đủ theo allowlist"
+            explanation: "Đúng vì chuyển đổi IDNA sang dạng ASCII (Punycode) theo chuẩn thống nhất rồi so khớp toàn bộ hostname với allowlist giúp loại bỏ sai lệch mã hóa Unicode và ngăn khớp nhầm subdomain."
+          - id: "D"
+            answer: "Chuyển hostname về lowercase rồi so sánh hậu tố bằng chuỗi thường"
+            explanation: "Sai vì so sánh hậu tố dạng chuỗi thường thiếu ranh giới dấu chấm (cho phép eviltrusted.example) và không xử lý ánh xạ chuẩn hóa IDNA từ Unicode sang ASCII."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một validator chặn IPv4 private nhưng không xét địa chỉ IPv6 tương đương. Cần bổ sung bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ từ chối IPv6 có hai dấu hai chấm và địa chỉ bắt đầu bằng fe80"
+            explanation: "Sai vì cách này bỏ sót địa chỉ loopback ::1, dải ULA fc00::/7, địa chỉ IPv4-mapped ::ffff:127.0.0.1, dải NAT64 cũng như các dạng viết không rút gọn dấu ::."
+          - id: "B"
+            answer: "Chặn mọi hostname có bản ghi AAAA dù địa chỉ đó công khai"
+            explanation: "Sai vì chặn toàn bộ bản ghi AAAA gây lỗi không cần thiết cho dịch vụ IPv6 hợp lệ mà vẫn không kiểm soát được URL dùng trực tiếp IPv6 literal thuộc dải đặc biệt."
+          - id: "C"
+            answer: "Chuẩn hóa IP sang dạng nhị phân rồi kiểm tra các dải special-use"
+            explanation: "Đúng vì chuyển đổi IP sang biểu diễn nhị phân (32-bit cho IPv4, 128-bit cho IPv6) rồi đối chiếu theo các khối CIDR special-use (loopback, ULA, link-local, IPv4-mapped) sẽ bao phủ mọi biến thể viết."
+          - id: "D"
+            answer: "Chuyển IPv6 sang dạng text đầy đủ trước khi so sánh chuỗi"
+            explanation: "Sai vì đối chiếu chuỗi văn bản cho IPv6 rất dễ sai sót khi áp dụng độ dài tiền tố CIDR, kiểm tra dải số hoặc bóc tách địa chỉ IPv4 nhúng bên trong."
+        correctAnswerId: "C"
+      - index: 5
+        question: "URL chứa userinfo dạng https://trusted.example@127.0.0.1/ vượt qua bộ lọc kiểm tra chuỗi. Cách xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin phần hostname xuất hiện trước ký tự @ trong URL"
+            explanation: "Sai vì trong cú pháp authority userinfo@host, phần nằm trước ký tự @ là thông tin xác thực còn máy chủ đích thực tế mà HTTP client kết nối tới lại là 127.0.0.1."
+          - id: "B"
+            answer: "Bỏ path rồi so sánh authority mà không xác minh host sau parse"
+            explanation: "Sai vì thành phần authority vẫn chứa nguyên cụm userinfo@host:port nên so sánh authority mà không tách riêng trường host vẫn bị qua mặt bởi ký tự @."
+          - id: "C"
+            answer: "Chỉ từ chối userinfo khi username hoặc password không rỗng"
+            explanation: "Sai vì URL chứa userinfo rỗng như https://@127.0.0.1/ hoặc nhiều ký tự @ vẫn có thể gây lệch diễn giải giữa các parser, trong khi outbound request không nên chứa userinfo."
+          - id: "D"
+            answer: "Dùng URL parser xác định host thực tế và từ chối URL có userinfo"
+            explanation: "Đúng vì dùng URL parser chuẩn để trích xuất đúng trường host thực sự và từ chối mọi URL có thành phần userinfo sẽ triệt tiêu kỹ thuật đánh lừa bộ lọc bằng ký tự @."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Redirect, Port, Pinning IP và Bảo mật TLS Outbound"
+    questions:
+      - index: 0
+        question: "Một dịch vụ tải tài liệu tự động theo redirect. URL công khai trả 302 tới địa chỉ loopback. Kiểm soát nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra lại scheme, hostname và IP đích ở từng hop redirect"
+            explanation: "Đúng vì mỗi lần nhận phản hồi 3xx có thể chuyển hướng sang scheme nguy hiểm, hostname khác hoặc IP loopback/private, nên phải chạy lại đầy đủ bộ kiểm tra đích trước khi theo hop tiếp theo."
+          - id: "B"
+            answer: "Chỉ xác minh URL ban đầu rồi cho phép tối đa năm redirect"
+            explanation: "Sai vì chỉ cần một hop redirect đầu tiên trỏ về 127.0.0.1 hoặc metadata endpoint là SSRF đã xảy ra, bất kể giới hạn tối đa năm hop."
+          - id: "C"
+            answer: "Tin redirect nếu response đầu tiên có certificate hợp lệ"
+            explanation: "Sai vì máy chủ bên ngoài hoàn toàn có thể sở hữu chứng chỉ TLS hợp lệ nhưng vẫn trả về header Location trỏ tới tài nguyên nội bộ."
+          - id: "D"
+            answer: "Chặn redirect chỉ khi hostname đích khác domain gốc"
+            explanation: "Sai vì cùng một domain gốc vẫn có thể trỏ DNS sang địa chỉ loopback hoặc trỏ tới cổng dịch vụ nội bộ thông qua subdomain hoặc bản ghi DNS thay đổi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "HTTP client gửi Authorization header tới URL ban đầu rồi nhận redirect sang origin khác. Cách bảo vệ credential nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không chuyển credential qua origin khác và chỉ forward header được cho phép"
+            explanation: "Đúng vì khi redirect đổi origin (scheme, host hoặc port), client phải gỡ bỏ Authorization, Cookie và các header xác thực, đồng thời chỉ giữ lại những header nằm trong allowlist an toàn."
+          - id: "B"
+            answer: "Giữ nguyên mọi header nhạy cảm để endpoint redirect có thể tiếp tục xác thực caller"
+            explanation: "Sai vì tự động gửi tiếp Authorization hoặc Cookie sang origin mới sẽ làm lộ trực tiếp credential của người gọi cho máy chủ bên thứ ba."
+          - id: "C"
+            answer: "Chỉ xóa Cookie khi redirect đổi hostname nhưng giữ bearer token"
+            explanation: "Sai vì bearer token trong Authorization header cũng là thông tin xác thực nhạy cảm tương đương Cookie và còn không bị ràng buộc bởi tên miền hay cổng."
+          - id: "D"
+            answer: "Chuyển Authorization sang query parameter để tránh mất header"
+            explanation: "Sai vì đưa token vào query string làm lộ bí mật qua access log, lịch sử proxy, header Referer và vẫn rò rỉ sang đích redirect."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một URL shortener có thể tạo chuỗi redirect nhiều bước. Chính sách nào hạn chế SSRF và lạm dụng tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép mọi redirect HTTPS miễn response có Content-Type hợp lệ"
+            explanation: "Sai vì Content-Type do server đích tự trả về có thể bị giả mạo và không ngăn được redirect vô hạn hay redirect sang endpoint nội bộ dùng HTTPS."
+          - id: "B"
+            answer: "Chỉ xác minh URL ban đầu, giới hạn số hop nhưng không kiểm tra lại từng đích"
+            explanation: "Sai vì kẻ tấn công có thể dùng hop thứ hai để chuyển hướng về mạng nội bộ nếu không áp dụng lại bộ kiểm tra URL, DNS và IP tại mỗi bước."
+          - id: "C"
+            answer: "Giới hạn hop, phát hiện vòng lặp và áp lại policy đích cho từng hop"
+            explanation: "Đúng vì giới hạn số hop tối đa và phát hiện vòng lặp ngăn cạn kiệt tài nguyên, còn áp dụng lại policy đích ở từng hop giúp chặn redirect-based SSRF."
+          - id: "D"
+            answer: "Chỉ giới hạn tổng thời gian request và giữ nguyên đích cuối cùng"
+            explanation: "Sai vì giới hạn thời gian không ngăn được việc gửi request vào IP nội bộ trong khoảng thời gian cho phép."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một tích hợp chỉ được phép gọi HTTPS trên cổng 443. URL có port tùy chỉnh vẫn vượt qua kiểm tra scheme. Cần xác minh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra port hiệu lực sau parse và chỉ cho phép cặp scheme/port đã duyệt"
+            explanation: "Đúng vì sau khi URL parser chuẩn hóa cổng mặc định (như 443 cho HTTPS) và cổng tường minh, kiểm tra cổng hiệu lực theo cặp scheme/port được phép sẽ chặn truy cập vào các cổng nội bộ khác."
+          - id: "B"
+            answer: "Chỉ kiểm tra scheme và để HTTP client tự chọn cổng mặc định"
+            explanation: "Sai vì nếu URL chỉ định tường minh cổng như https://host:8443 hoặc https://host:6379, HTTP client sẽ kết nối tới cổng tùy chỉnh đó thay vì 443."
+          - id: "C"
+            answer: "Chặn mọi URL có dấu hai chấm sau hostname kể cả port mặc định"
+            explanation: "Sai vì cách kiểm tra ký tự dấu hai chấm trên chuỗi thô có thể từ chối nhầm URL hợp lệ như https://api.example.com:443/ hoặc xử lý sai địa chỉ IPv6 dạng [::1]."
+          - id: "D"
+            answer: "So sánh port trong chuỗi gốc trước khi chuẩn hóa scheme và hostname của URL"
+            explanation: "Sai vì kiểm tra trên chuỗi chưa parse dễ bị đánh lừa bởi khoảng trắng, số 0 dẫn đầu, hoặc phần tử userinfo chứa dấu hai chấm như https://user:pass@host/."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một worker resolve hostname để kiểm tra IP nhưng HTTP client lại tự resolve lần nữa. Thiết kế nào giảm race condition?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng hostname để resolve DNS rồi để HTTP client tự chọn IP từ cache hiện có cho từng request"
+            explanation: "Sai vì giữa lúc worker kiểm tra và lúc HTTP client mở socket, bản ghi DNS TTL ngắn có thể hết hạn khiến client phân giải lại ra địa chỉ nội bộ."
+          - id: "B"
+            answer: "Pin kết nối tới IP đã xác thực, đồng thời giữ hostname cho TLS/SNI và Host"
+            explanation: "Đúng vì ép socket kết nối trực tiếp tới IP đã vượt qua bước kiểm tra (custom DNS resolver/dialer) trong khi vẫn truyền hostname cho TLS SNI, xác minh chứng chỉ và header Host sẽ loại bỏ cửa sổ TOCTOU."
+          - id: "C"
+            answer: "Tăng TTL DNS để giảm khả năng thay đổi bản ghi trong lúc request"
+            explanation: "Sai vì ứng dụng không kiểm soát được TTL do authoritative DNS của kẻ tấn công trả về, nên không thể dựa vào TTL để chống DNS rebinding."
+          - id: "D"
+            answer: "Tắt xác minh certificate để client có thể kết nối trực tiếp tới IP"
+            explanation: "Sai vì tắt xác minh chứng chỉ khiến kết nối dễ bị tấn công MitM; kỹ thuật đúng là pin IP ở tầng kết nối nhưng vẫn giữ hostname để xác minh TLS."
+        correctAnswerId: "B"
+      - index: 5
+        question: "DNS resolver không trả lời trong lúc ứng dụng kiểm tra đích outbound. Hành vi nào an toàn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng hostname trực tiếp vì HTTP client có thể tự xử lý phân giải"
+            explanation: "Sai vì đẩy thẳng hostname xuống HTTP client khi lớp kiểm tra thất bại sẽ bỏ qua hoàn toàn bước xác minh IP đích, tạo lỗ hổng fail-open."
+          - id: "B"
+            answer: "Fail closed khi DNS lỗi, retry giới hạn và không fallback"
+            explanation: "Đúng vì theo nguyên tắc fail closed, khi không thể xác minh IP đích do lỗi DNS thì phải từ chối request (chỉ retry ngắn có giới hạn nếu phù hợp) chứ không bỏ qua kiểm tra."
+          - id: "C"
+            answer: "Dùng IP gần nhất trong cache dù kết quả đó đã quá hạn"
+            explanation: "Sai vì dùng kết quả cache hết hạn có thể gửi request tới IP đã đổi chủ hoặc đã chuyển sang tài nguyên nội bộ khác ngoài dự kiến."
+          - id: "D"
+            answer: "Bỏ bước kiểm tra DNS nếu URL dùng HTTPS và có hostname hợp lệ"
+            explanation: "Sai vì cú pháp hostname hợp lệ và scheme HTTPS không đảm bảo bản ghi DNS không trỏ vào dải IP private hoặc loopback."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một đối tác dùng certificate TLS tự ký. Cách hỗ trợ mà vẫn xác minh peer phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình trust anchor hoặc certificate pinning có quản lý cho đối tác"
+            explanation: "Đúng vì thêm chứng chỉ hoặc CA riêng của đối tác vào trust store cục bộ theo phạm vi kết nối đó (hoặc pin khóa công khai có cơ chế xoay vòng) vẫn duy trì đầy đủ xác minh chữ ký và hostname."
+          - id: "B"
+            answer: "Tắt certificate verification cho hostname đối tác trong mọi môi trường"
+            explanation: "Sai vì tắt xác minh chứng chỉ khiến mọi kẻ tấn công trên đường truyền hoặc giả mạo DNS đều có thể chặn đọc và giả danh đối tác."
+          - id: "C"
+            answer: "Chấp nhận mọi certificate miễn kết nối được mã hóa bằng TLS"
+            explanation: "Sai vì mã hóa không có xác thực danh tính peer không chống được tấn công MitM chủ động."
+          - id: "D"
+            answer: "Bỏ hostname verification nhưng vẫn kiểm tra thời hạn chứng chỉ"
+            explanation: "Sai vì nếu không đối chiếu SAN/hostname, bất kỳ chứng chỉ hợp lệ nào của một tên miền khác cũng có thể dùng để giả mạo đối tác."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Một URL bắt đầu bằng HTTPS nhưng redirect cuối cùng hạ xuống HTTP. Chính sách nào giữ bảo mật đường truyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận HTTP nếu hostname không đổi và hop đầu có certificate hợp lệ"
+            explanation: "Sai vì hop cuối cùng truyền qua HTTP thuần túy vẫn bị nghe lén, sửa đổi nội dung và làm lộ header hoặc dữ liệu phản hồi trên mạng."
+          - id: "B"
+            answer: "Chỉ kiểm tra certificate ở hop đầu tiên của chuỗi redirect"
+            explanation: "Sai vì chứng chỉ ở hop đầu không bảo vệ cho kết nối ở các hop chuyển hướng tiếp theo."
+          - id: "C"
+            answer: "Bắt buộc HTTPS và xác minh certificate cùng hostname tại mọi hop"
+            explanation: "Đúng vì từ chối hạ cấp giao thức sang HTTP và ép xác minh đầy đủ chứng chỉ TLS lẫn hostname ở từng hop redirect giúp bảo toàn tính bí mật và toàn vẹn trên toàn chuỗi."
+          - id: "D"
+            answer: "Chỉ từ chối HTTP khi request có header Authorization"
+            explanation: "Sai vì ngay cả khi không có Authorization header, dữ liệu payload, cookie phiên hoặc nội dung phản hồi nhạy cảm truyền qua HTTP vẫn có thể bị nghe lén hoặc chèn mã độc."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Chính sách Egress, Chống lộ Credential và Kiểm tra lúc thực thi"
+    questions:
+      - index: 0
+        question: "Nhiều workload dùng chung một client certificate mTLS để gọi dịch vụ đối tác. Rủi ro quản lý danh tính nào phát sinh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không thể xác minh certificate chain khi nhiều workload dùng chung khóa"
+            explanation: "Sai vì phía server vẫn xác minh được chuỗi chứng chỉ X.509 bình thường ngay cả khi nhiều workload sử dụng cùng một cặp khóa và chứng chỉ."
+          - id: "B"
+            answer: "Mọi request tự động được mã hóa bằng cùng một session key cố định"
+            explanation: "Sai vì mỗi phiên TLS vẫn thương lượng khóa phiên đối xứng riêng (nhất là với ECDHE), không phụ thuộc vào việc dùng chung chứng chỉ client."
+          - id: "C"
+            answer: "Khó cô lập quyền và thu hồi riêng workload khi một client key bị lộ"
+            explanation: "Đúng vì khi dùng chung một danh tính mTLS, đối tác không phân biệt được workload nào gọi API và nếu một workload bị lộ private key thì khi thu hồi sẽ ảnh hưởng toàn bộ workload còn lại."
+          - id: "D"
+            answer: "Certificate hết hạn nhanh hơn khi được nhiều process sử dụng"
+            explanation: "Sai vì thời hạn hiệu lực của chứng chỉ được cố định theo trường NotAfter khi cấp phát, không bị rút ngắn theo số lượng process sử dụng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một endpoint fetch URL chuyển tiếp header của request inbound sang máy chủ đích. Cách thiết kế nào giảm rò rỉ thông tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo header outbound theo allowlist và không chuyển credential inbound"
+            explanation: "Đúng vì xây dựng mới tập header outbound dựa trên allowlist (như Accept hoặc Content-Type cần thiết) và loại bỏ hoàn toàn Authorization, Cookie hay header nội bộ sẽ ngăn rò rỉ thông tin xác thực và danh tính."
+          - id: "B"
+            answer: "Forward header inbound trừ các trường client không hỗ trợ"
+            explanation: "Sai vì cách tiếp cận blocklist dễ bỏ sót các header tùy chỉnh mang token nội bộ (như X-Api-Key, X-Forwarded-User, Cookie) và vô tình gửi ra bên ngoài."
+          - id: "C"
+            answer: "Chỉ xóa User-Agent và giữ Cookie cùng Authorization"
+            explanation: "Sai vì Cookie và Authorization chính là những header chứa phiên đăng nhập và token nhạy cảm nhất cần phải chặn chuyển tiếp sang máy chủ đích."
+          - id: "D"
+            answer: "Chuyển header nhạy cảm thành query parameter trước khi gửi"
+            explanation: "Sai vì đưa bí mật vào query parameter không những vẫn gửi dữ liệu nhạy cảm ra ngoài mà còn làm lộ thêm trong access log và proxy log."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một dịch vụ ghi toàn bộ URL outbound vào log, trong khi URL có signed query token. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi URL đầy đủ vì log chỉ nhân viên vận hành được xem"
+            explanation: "Sai vì hệ thống log thường được đồng bộ sang nhiều công cụ giám sát và lưu trữ dài hạn, làm tăng mạnh nguy cơ lạm dụng nếu signed token còn hiệu lực bị lộ."
+          - id: "B"
+            answer: "Mã hóa log file nhưng vẫn lưu nguyên query string"
+            explanation: "Sai vì mã hóa file log khi lưu trữ không bảo vệ được dữ liệu khi nhân sự hoặc dịch vụ có quyền đọc log truy vấn trực tiếp nội dung query string."
+          - id: "C"
+            answer: "Chỉ xóa scheme và hostname trước khi ghi log"
+            explanation: "Sai vì xóa scheme và hostname nhưng giữ nguyên path và query string vẫn làm lộ nguyên vẹn signed token nằm trong phần query."
+          - id: "D"
+            answer: "Redact token query và không đặt secret trong URL"
+            explanation: "Đúng vì che mờ (redact) các tham số nhạy cảm khi ghi log và tránh truyền bí mật qua URL (ưu tiên header hoặc kênh trao đổi phù hợp) sẽ ngăn rò rỉ token qua hệ thống telemetry."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một tính năng tạo preview có thể truy cập cloud metadata endpoint qua SSRF. Lớp phòng vệ nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn chuỗi hostname metadata bằng so khớp văn bản trong URL"
+            explanation: "Sai vì kẻ tấn công dễ dàng vượt qua lọc chuỗi bằng IP dạng thập phân/hex, bản ghi DNS trỏ tới 169.254.169.254, IPv6-mapped hoặc redirect 302."
+          - id: "B"
+            answer: "Yêu cầu HTTPS tới metadata và tin certificate của máy chủ"
+            explanation: "Sai vì cloud metadata endpoint chuẩn (như IMDS trên 169.254.169.254) thường chạy HTTP nội bộ và mục tiêu chính là chặn hoàn toàn khả năng chạm tới endpoint đó."
+          - id: "C"
+            answer: "Giảm timeout kết nối tới metadata endpoint xuống một giây"
+            explanation: "Sai vì endpoint metadata nằm cục bộ trên host hoặc mạng link-local có độ trễ rất thấp, nên timeout một giây vẫn đủ để hoàn tất truy vấn và lấy credential."
+          - id: "D"
+            answer: "Chặn egress metadata và mạng nhạy cảm, giảm quyền workload"
+            explanation: "Đúng vì chặn kết nối ra dải link-local 169.254.0.0/16 và các mạng nội bộ nhạy cảm ở cả tầng ứng dụng lẫn mạng (cùng IMDSv2 nếu có), kết hợp nguyên tắc tối thiểu quyền cho workload sẽ giảm triệt để tác động SSRF."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một pod có thể gọi bất kỳ IP nào trong VPC do không có chính sách egress. Kiểm soát nào giảm phạm vi SSRF?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng NetworkPolicy ingress để giới hạn ai gọi được pod"
+            explanation: "Sai vì chính sách ingress chỉ kiểm soát luồng đi vào pod chứ không ngăn được pod mở kết nối outbound tới các dịch vụ khác trong VPC."
+          - id: "B"
+            answer: "Tắt DNS trong pod nhưng vẫn cho phép kết nối IP trực tiếp"
+            explanation: "Sai vì kẻ tấn công có thể truyền thẳng địa chỉ IP nội bộ trong URL hoặc dựa vào bản ghi DNS phân giải từ bên ngoài trỏ về IP trong VPC."
+          - id: "C"
+            answer: "Áp dụng default-deny egress rồi chỉ mở các đích cần thiết cho workload"
+            explanation: "Đúng vì mô hình default-deny egress kết hợp whitelist chính xác IP/CIDR/port hoặc proxy outbound được phép sẽ thu hẹp tối đa bề mặt mà SSRF có thể chạm tới trong VPC."
+          - id: "D"
+            answer: "Mã hóa traffic bằng service mesh mà không giới hạn đích đến"
+            explanation: "Sai vì mã hóa mTLS giữa các service không ngăn cản workload gọi tới các endpoint không thuộc phạm vi nghiệp vụ nếu thiếu chính sách cho phép (authorization/egress policy)."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Ứng dụng đã kiểm tra URL ở tầng code nhưng worker vẫn có thể kết nối tới mọi subnet. Phòng vệ bổ sung nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số lần kiểm tra URL trong cùng một hàm validation"
+            explanation: "Sai vì lặp lại cùng logic kiểm tra ở tầng ứng dụng không khắc phục được lỗi bypass mới ở parser/client hay tình huống worker bị thực thi mã độc."
+          - id: "B"
+            answer: "Chỉ ghi log các IP đích để điều tra sau khi có sự cố"
+            explanation: "Sai vì ghi log chỉ hỗ trợ phát hiện và điều tra hậu kiểm, không có tác dụng ngăn chặn kết nối trái phép vào subnet nội bộ tại thời điểm xảy ra."
+          - id: "C"
+            answer: "Áp dụng egress firewall hoặc network policy làm lớp giới hạn độc lập"
+            explanation: "Đúng vì tường lửa egress hoặc Kubernetes NetworkPolicy/egress proxy hoạt động ở tầng mạng độc lập với code ứng dụng, tạo phòng vệ nhiều lớp (defense in depth) khi lớp URL validation bị vượt qua."
+          - id: "D"
+            answer: "Chuyển mọi outbound request qua một HTTP client dùng chung"
+            explanation: "Sai vì dùng chung một thư viện HTTP client giúp thống nhất cấu hình nhưng vẫn nằm trong cùng process và chưa chặn được kết nối mức socket/mạng tới các subnet nội bộ."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Một tenant tự cấu hình webhook URL và có thể thay đổi DNS sau khi lưu cấu hình. Cách xử lý nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra URL khi tenant lưu cấu hình rồi tin hostname đó trong mọi lần gửi"
+            explanation: "Sai vì tenant có thể dùng tên miền hợp lệ trỏ ra IP công khai lúc đăng ký rồi đổi bản ghi DNS sang IP nội bộ trước khi hệ thống bắn webhook."
+          - id: "B"
+            answer: "Kiểm tra policy lúc gửi, resolve và pin IP, rồi xác minh redirect từng lần"
+            explanation: "Đúng vì đánh giá lại toàn bộ policy đích tại thời điểm gửi thực tế, kiểm tra mọi IP phân giải và pin IP kết nối cũng như xác minh từng hop redirect sẽ chống được cả DNS thay đổi sau cấu hình lẫn DNS rebinding."
+          - id: "C"
+            answer: "Chỉ kiểm tra IP lúc lưu webhook, không kiểm tra lại khi worker gửi request"
+            explanation: "Sai vì IP của một tên miền có thể thay đổi sau khi lưu và còn có nguy cơ chuyển hướng 3xx tại thời điểm gửi request."
+          - id: "D"
+            answer: "Chỉ ký payload webhook để endpoint không thể sửa nội dung request"
+            explanation: "Sai vì chữ ký HMAC chỉ giúp bên nhận xác thực nguồn gửi, hoàn toàn không ngăn được hệ thống gửi request tới địa chỉ mạng nội bộ."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một job lưu URL để xử lý sau vài giờ. DNS của hostname thay đổi trước lúc worker thực thi. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng kết quả DNS đã lưu khi tạo job dù thời điểm thực thi đã khác"
+            explanation: "Sai vì kết quả DNS lưu từ vài giờ trước có thể đã trỏ sang một hệ thống khác hoặc dẫn tới thất bại khi đích hợp lệ đổi IP trên cloud/CDN."
+          - id: "B"
+            answer: "Tin cache DNS của node để bảo đảm tính nhất quán giữa các job"
+            explanation: "Sai vì cache DNS của node có thể giữ giá trị cũ hoặc bị đầu độc/hết hạn không đồng bộ với bước kiểm tra bảo mật."
+          - id: "C"
+            answer: "Chỉ xác minh TLS certificate sau khi worker đã mở kết nối"
+            explanation: "Sai vì tới bước kiểm tra TLS thì kết nối TCP tới IP nội bộ đã được thiết lập và dịch vụ không dùng TLS hoặc có chứng chỉ nội bộ vẫn bị chạm tới."
+          - id: "D"
+            answer: "Resolve và áp policy đích tại thời điểm thực thi từng request"
+            explanation: "Đúng vì thực hiện phân giải DNS, kiểm tra dải IP và áp policy đích ngay lúc worker thực thi (kèm pin IP cho kết nối đó) giúp loại bỏ lỗ hổng thời gian trễ (TOCTOU)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Một URL hợp lệ redirect tới địa chỉ thuộc mạng quản trị. Kiểm soát nào ngăn redirect-based SSRF?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra hostname gốc vì redirect là hành vi của máy chủ đích"
+            explanation: "Sai vì máy chủ bên ngoài hoàn toàn có thể trả về status 302 với Location trỏ vào mạng quản trị nếu client tự động theo redirect."
+          - id: "B"
+            answer: "Cho phép redirect nếu response có status code thuộc nhóm 3xx"
+            explanation: "Sai vì mọi mã trạng thái 301/302/303/307/308 đều có thể mang header Location trỏ tới tài nguyên nội bộ."
+          - id: "C"
+            answer: "Chặn redirect cross-origin nhưng không cần kiểm tra IP cùng origin"
+            explanation: "Sai vì ngay cả khi cùng origin (cùng scheme, host, port), bản ghi DNS của hostname đó vẫn có thể phân giải sang IP mạng quản trị ở lần redirect."
+          - id: "D"
+            answer: "Xác minh lại hostname, IP, port và scheme của từng đích redirect"
+            explanation: "Đúng vì xử lý redirect thủ công (hoặc hook vào redirect handler) để kiểm tra lại toàn bộ scheme, hostname, port và IP đã phân giải của từng đích trước khi gửi tiếp sẽ chặn được redirect-based SSRF."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Kiểm soát Payload, Timeout, Retry và Scheme được phép"
+    questions:
+      - index: 0
+        question: "Một endpoint proxy nhận URL cùng method, body và header do caller chỉ định. Cách giảm bề mặt lạm dụng nào tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép mọi method nhưng giới hạn số byte của response"
+            explanation: "Sai vì cho phép method tùy ý như POST, PUT, DELETE cho phép kẻ tấn công gửi request làm thay đổi trạng thái hoặc kích hoạt lệnh trên các dịch vụ khác."
+          - id: "B"
+            answer: "Chỉ cho phép method, header, content type và body theo use case cụ thể"
+            explanation: "Đúng vì áp đặt allowlist chặt chẽ cho HTTP method (chỉ GET/HEAD nếu chỉ đọc), header, Content-Type và cấu trúc body theo đúng nghiệp vụ sẽ ngăn biến endpoint thành proxy tự do hoặc công cụ tấn công request smuggling."
+          - id: "C"
+            answer: "Forward method, body và header inbound theo request gốc"
+            explanation: "Sai vì chuyển tiếp nguyên vẹn method, body và header từ caller biến dịch vụ thành open proxy, dễ bị lợi dụng để giả mạo request nội bộ hoặc phát tán tấn công."
+          - id: "D"
+            answer: "Chỉ thay đổi User-Agent trước khi gửi request ra ngoài"
+            explanation: "Sai vì thay đổi mỗi User-Agent không kiểm soát được hành động thay đổi dữ liệu của method nguy hiểm, header độc hại hay payload tùy ý."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một fetch service tải response lớn từ host bên ngoài; Content-Length có thể thiếu hoặc sai. Giới hạn nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa hoàn toàn vào Content-Length để từ chối response lớn"
+            explanation: "Sai vì máy chủ độc hại có thể dùng chunked transfer encoding không kèm Content-Length hoặc khai báo Content-Length nhỏ hơn lượng dữ liệu thực tế truyền về."
+          - id: "B"
+            answer: "Giới hạn số byte thực tế khi stream và dừng ngay khi vượt ngưỡng"
+            explanation: "Đúng vì vừa đọc stream vừa đếm tổng byte thực nhận rồi đóng kết nối ngay khi chạm ngưỡng tối đa sẽ chặn được cạn kiệt bộ nhớ và băng thông bất kể header Content-Length có chính xác hay không."
+          - id: "C"
+            answer: "Chỉ giới hạn thời gian đọc response và không cần giới hạn byte"
+            explanation: "Sai vì trên đường truyền tốc độ cao, kẻ tấn công có thể đẩy hàng trăm megabyte hoặc gigabyte dữ liệu trong vài giây trước khi hết thời gian đọc."
+          - id: "D"
+            answer: "Đọc toàn bộ body vào RAM rồi mới kiểm tra kích thước thực tế"
+            explanation: "Sai vì đợi đọc hết body vào bộ nhớ rồi mới kiểm tra kích thước đã làm ứng dụng bị OutOfMemory hoặc sập worker trước khi kịp từ chối."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một response gzip nhỏ sau giải nén tạo ra nhiều gigabyte dữ liệu. Cách hạn chế resource exhaustion nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giới hạn kích thước compressed body trước khi giải nén"
+            explanation: "Sai vì một payload gzip bomb chỉ vài chục kilobyte nén cũng có thể bung ra hàng gigabyte dữ liệu sau khi giải nén."
+          - id: "B"
+            answer: "Tắt timeout đọc vì decompression có thể cần nhiều thời gian"
+            explanation: "Sai vì tắt timeout khiến kết nối và tiến trình giải nén có thể bị treo vô thời hạn, làm trầm trọng hơn tình trạng cạn kiệt CPU và worker."
+          - id: "C"
+            answer: "Tin Content-Type của máy chủ để xác định dữ liệu có an toàn hay không"
+            explanation: "Sai vì Content-Type và Content-Encoding đều do máy chủ đích tự khai báo và hoàn toàn có thể dùng để che giấu gzip bomb."
+          - id: "D"
+            answer: "Giới hạn kích thước sau giải nén, tỷ lệ nén và tài nguyên parser"
+            explanation: "Đúng vì áp trần số byte đầu ra khi giải nén theo luồng, giới hạn tỷ lệ nén bất thường và ràng buộc ngân sách bộ nhớ/thời gian của parser (hoặc tắt auto-decompress nếu không cần) sẽ chặn hiệu quả decompression bomb."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một request outbound treo khi server đích nhận kết nối nhưng gửi dữ liệu rất chậm. Timeout nào cần phối hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng deadline tổng cùng timeout riêng cho DNS, connect, TLS và read"
+            explanation: "Đúng vì timeout từng pha (DNS, TCP connect, TLS handshake, read) chặn việc treo ở từng bước, trong khi deadline tổng cho toàn request ngăn tấn công kiểu slowloris nhỏ giọt từng byte kéo dài vô tận."
+          - id: "B"
+            answer: "Chỉ đặt connect timeout để tránh chờ thiết lập TCP quá lâu"
+            explanation: "Sai vì khi server đã bắt tay TCP thành công rồi mới gửi response cực chậm, connect timeout không còn tác dụng và kết nối vẫn bị giữ mãi."
+          - id: "C"
+            answer: "Chỉ đặt read timeout và để DNS cùng TLS handshake không giới hạn"
+            explanation: "Sai vì tiến trình vẫn có thể bị treo vô thời hạn ngay từ pha phân giải DNS hoặc pha bắt tay TLS trước khi bước vào đọc HTTP body."
+          - id: "D"
+            answer: "Đặt timeout rất dài để không hủy response của đối tác hợp lệ"
+            explanation: "Sai vì timeout quá dài giúp kẻ tấn công dễ dàng chiếm dụng toàn bộ thread pool hoặc connection pool bằng ít request chậm."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một client tự retry POST sau timeout; server đích có thể đã xử lý lần đầu. Chính sách nào giảm tác dụng phụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry ngay mọi lỗi mạng để tăng khả năng giao dịch hoàn tất"
+            explanation: "Sai vì tự động retry không kiểm soát với các thao tác ghi như POST khi bị timeout có thể gây thực thi trùng lặp (ví dụ tạo đơn hoặc trừ tiền hai lần)."
+          - id: "B"
+            answer: "Chỉ retry khi status code là 5xx mà không xét tính idempotent"
+            explanation: "Sai vì một số lỗi 502/504 vẫn có thể xảy ra sau khi server đích đã xử lý thành công một phần hoặc toàn bộ request không idempotent."
+          - id: "C"
+            answer: "Retry không giới hạn với exponential delay để tránh mất request"
+            explanation: "Sai vì retry không giới hạn vừa không giải quyết được lỗi trùng lặp giao dịch vừa dễ tạo retry storm làm nghẽn hệ thống."
+          - id: "D"
+            answer: "Giới hạn retry và chỉ lặp thao tác an toàn hoặc có idempotency key"
+            explanation: "Đúng vì giới hạn số lần retry (kèm backoff và jitter) và chỉ cho phép retry tự động với method an toàn/idempotent hoặc khi request có idempotency key giúp tránh xử lý trùng lặp và cạn kiệt tài nguyên."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một ứng dụng gọi API đối tác bằng service token. Người dùng điều khiển URL đích của request. Cách bảo vệ token nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn token vào URL để HTTP client quản lý header tự động"
+            explanation: "Sai vì đặt token vào URL vẫn gửi bí mật tới URL do người dùng kiểm soát, đồng thời còn làm lộ token vào log và công cụ giám sát."
+          - id: "B"
+            answer: "Dùng token riêng cho từng đối tác và chỉ gửi tới origin đã tin cậy"
+            explanation: "Đúng vì tách biệt token theo từng đối tác (giảm phạm vi ảnh hưởng) và chỉ đính kèm credential khi URL khớp chính xác origin đã đăng ký trước (không cho người dùng điều hướng đích mang token) sẽ ngăn rò rỉ token."
+          - id: "C"
+            answer: "Gửi token cho mọi host rồi dựa vào TLS để bảo vệ bí mật"
+            explanation: "Sai vì TLS chỉ mã hóa đường truyền tới host đích; nếu người dùng trỏ URL về server của họ thì server đó nhận nguyên token qua kênh TLS hợp lệ."
+          - id: "D"
+            answer: "Mã hóa token bằng Base64 trước khi đặt trong request body"
+            explanation: "Sai vì Base64 chỉ là mã hóa biểu diễn dữ liệu chứ không phải mật mã, bất kỳ host đích nào nhận được request đều giải mã được ngay."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một tính năng import tài liệu hỗ trợ scheme ngoài HTTP/HTTPS nhưng không cần các giao thức đó. Cách giảm bề mặt tấn công là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép mọi scheme mà thư viện client hỗ trợ sẵn"
+            explanation: "Sai vì nhiều client hoặc thư viện tải tài nguyên hỗ trợ sẵn file://, ftp://, gopher:// hoặc jar://, tạo điều kiện đọc file cục bộ hoặc khai thác dịch vụ khác."
+          - id: "B"
+            answer: "Allowlist rõ ràng scheme cần thiết và từ chối scheme ngoài phạm vi"
+            explanation: "Đúng vì chỉ cho phép tường minh các scheme thực sự cần (ví dụ chỉ https hoặc http/https sau chuẩn hóa lowercase) và từ chối mọi giao thức khác sẽ thu hẹp triệt để bề mặt khai thác."
+          - id: "C"
+            answer: "Chỉ chặn file:// và giữ lại các scheme khác theo mặc định"
+            explanation: "Sai vì blocklist file:// vẫn để lọt các scheme nguy hiểm khác như ftp://, gopher://, dict:// hoặc ldap:// tùy theo thư viện client sử dụng."
+          - id: "D"
+            answer: "Kiểm tra phần mở rộng URL để suy ra scheme an toàn"
+            explanation: "Sai vì phần mở rộng tên file ở cuối URL (như .pdf) không liên quan gì đến giao thức ở đầu URL (như file:///etc/passwd#.pdf)."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Chống dò mạng, Telemetry, Cô lập và Kiến trúc Policy"
+    questions:
+      - index: 0
+        question: "Một endpoint outbound bị lạm dụng để quét cổng nhiều host nội bộ. Kiểm soát nào hạn chế khả năng dò mạng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn tổng số lần gọi theo phút tại gateway"
+            explanation: "Sai vì rate limit tổng ở gateway không ngăn được người gọi thăm dò chậm các cổng khác nhau trên dải IP nội bộ và thường không phân biệt theo đích đến."
+          - id: "B"
+            answer: "Ẩn địa chỉ IP đích khỏi response nhưng vẫn cho phép gọi"
+            explanation: "Sai vì ngay cả khi response bị ẩn hoặc chung chung (blind SSRF), kẻ tấn công vẫn dựa vào độ trễ thời gian (timing side-channel) hoặc thông báo lỗi khác nhau để suy ra cổng mở hay đóng."
+          - id: "C"
+            answer: "Giới hạn dải đích, port, tốc độ và egress theo workload"
+            explanation: "Đúng vì chặn dải IP nội bộ, chỉ mở cặp scheme/port hợp lệ, áp rate limit theo tenant/đích và kết hợp egress firewall theo workload sẽ triệt tiêu cả khả năng chạm tới host nội bộ lẫn tốc độ dò quét."
+          - id: "D"
+            answer: "Yêu cầu người dùng đăng nhập trước khi gửi URL"
+            explanation: "Sai vì bất kỳ tài khoản người dùng hợp lệ hoặc bị chiếm quyền nào vẫn có thể lạm dụng endpoint để quét mạng nội bộ nếu thiếu kiểm soát đích và egress."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một webhook sender nhận response 302 và payload chứa dữ liệu khách hàng có thể bị gửi sang host khác. Cách xử lý nào giảm rò rỉ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không tự động chuyển payload nhạy cảm sang origin mới nếu chưa được policy cho phép"
+            explanation: "Đúng vì tắt tự động theo redirect (hoặc chỉ theo redirect khi đích mới nằm trong policy/allowlist hợp lệ và được xác minh lại đầy đủ) sẽ ngăn webhook sender đẩy dữ liệu khách hàng và chữ ký sang máy chủ lạ."
+          - id: "B"
+            answer: "Luôn forward payload và header qua mọi redirect để giao nhận thành công"
+            explanation: "Sai vì tự động gửi tiếp payload chứa dữ liệu khách hàng và header xác thực sang origin tùy ý do bên nhận chỉ định sẽ gây rò rỉ dữ liệu nghiêm trọng."
+          - id: "C"
+            answer: "Tắt TLS verification khi redirect để tránh lỗi chứng chỉ đích"
+            explanation: "Sai vì tắt xác minh TLS ở hop redirect khiến kết nối dễ bị nghe lén và giả mạo, làm tăng thêm nguy cơ lộ dữ liệu khách hàng."
+          - id: "D"
+            answer: "Chỉ giới hạn redirect tối đa mười hop rồi tiếp tục gửi payload"
+            explanation: "Sai vì chỉ cần một hop redirect duy nhất sang host của kẻ tấn công là toàn bộ payload nhạy cảm đã bị gửi đi."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một hệ thống tích hợp OAuth cho phép tenant nhập issuer URL tùy ý; token request có thể gửi client secret tới host đó. Kiểm soát nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chấp nhận issuer đăng ký trước và allowlist endpoint từ discovery metadata"
+            explanation: "Đúng vì bắt buộc issuer phải nằm trong danh sách đăng ký tin cậy và xác thực các endpoint lấy từ OAuth discovery metadata (cùng kiểm tra SSRF/TLS/origin) sẽ ngăn gửi client_secret hoặc gọi token endpoint tới host giả mạo hay mạng nội bộ."
+          - id: "B"
+            answer: "Chỉ kiểm tra HTTPS và certificate hợp lệ cho issuer do tenant nhập"
+            explanation: "Sai vì bất kỳ kẻ tấn công nào cũng có thể đăng ký tên miền riêng với chứng chỉ HTTPS hợp lệ để dụ hệ thống gửi client_secret hoặc trỏ metadata về endpoint nội bộ."
+          - id: "C"
+            answer: "Mã hóa client secret trước khi gửi tới endpoint do tenant nhập"
+            explanation: "Sai vì OAuth token endpoint cần nhận được client_secret hợp lệ để xác thực, nên nếu gửi tới endpoint không tin cậy thì bên nhận vẫn dùng được thông tin đó."
+          - id: "D"
+            answer: "Tin discovery metadata khi tải qua TLS và cache theo TTL"
+            explanation: "Sai vì tải qua TLS không ngăn được issuer độc hại khai báo token_endpoint trỏ tới IP nội bộ hoặc host thu thập secret của kẻ tấn công."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một nhóm điều tra SSRF cần biết request nào đã truy cập IP nội bộ nhưng log chỉ lưu status code. Telemetry nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu tổng số outbound request theo phút và response status"
+            explanation: "Sai vì số liệu tổng hợp không cho biết request nào, workload nào hay người gọi nào đã kết nối tới IP nội bộ cụ thể."
+          - id: "B"
+            answer: "Ghi correlation ID, hostname chuẩn hóa, IP kết nối và policy decision"
+            explanation: "Đúng vì correlation ID gắn luồng inbound với outbound, kết hợp hostname đã chuẩn hóa, IP thực tế đã kết nối (cùng các hop redirect nếu có), workload identity và kết quả quyết định của policy (allow/deny, lý do) cho phép truy vết chính xác mà không làm lộ bí mật."
+          - id: "C"
+            answer: "Ghi nguyên request header cùng body để tái hiện toàn bộ nội dung"
+            explanation: "Sai vì ghi toàn bộ header và body rất dễ làm lộ token, cookie và dữ liệu nhạy cảm của người dùng vào hệ thống log."
+          - id: "D"
+            answer: "Chỉ lưu DNS query time và bỏ qua redirect chain cùng workload identity"
+            explanation: "Sai vì thiếu chuỗi redirect và danh tính workload thì không thể xác định tác nhân kích hoạt hay hop nào đã dẫn tới địa chỉ nội bộ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một worker outbound bị khai thác và attacker muốn dùng nó làm bàn đạp vào hệ thống. Kiến trúc nào giới hạn thiệt hại tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy worker với quyền mạng và quyền cloud giống ứng dụng chính"
+            explanation: "Sai vì dùng chung quyền mạng và IAM role với ứng dụng chính giúp kẻ tấn công mở rộng ngay phạm vi xâm nhập vào cơ sở dữ liệu và hạ tầng cloud."
+          - id: "B"
+            answer: "Dùng chung secret và filesystem để worker dễ truy cập dữ liệu nghiệp vụ"
+            explanation: "Sai vì dùng chung secret và filesystem khiến worker bị xâm nhập có thể đọc trực tiếp khóa bí mật và dữ liệu của các dịch vụ lõi."
+          - id: "C"
+            answer: "Chỉ tăng logging mức debug để phát hiện hành vi sau khi xảy ra"
+            explanation: "Sai vì log debug chỉ hỗ trợ điều tra sau sự cố (lại dễ làm lộ secret), không tạo rào cản ngăn chặn di chuyển ngang (lateral movement)."
+          - id: "D"
+            answer: "Cô lập worker, giới hạn egress, credential và quyền truy cập tài nguyên"
+            explanation: "Đúng vì tách riêng worker outbound ở vùng mạng cô lập, áp chính sách egress tối thiểu, không gắn IAM role/secret thừa và giới hạn chặt quyền truy cập filesystem/tài nguyên sẽ khoanh vùng bán kính nổ (blast radius) khi bị khai thác."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một nền tảng fetch URL phục vụ nhiều tenant cần chính sách outbound nhất quán. Thiết kế nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi endpoint tự kiểm tra URL, DNS, redirect và TLS theo logic riêng đã triển khai"
+            explanation: "Sai vì triển khai rời rạc ở từng endpoint dễ dẫn đến thiếu nhất quán, bỏ sót kiểm tra IPv6/redirect ở một số chỗ và khó cập nhật khi phát hiện kỹ thuật bypass mới."
+          - id: "B"
+            answer: "Dùng chung allowlist hostname nhưng không kiểm tra DNS hoặc redirect"
+            explanation: "Sai vì allowlist hostname đứng riêng lẻ không chặn được trường hợp hostname trỏ DNS về IP nội bộ hoặc trả về redirect sang mạng private."
+          - id: "C"
+            answer: "Chỉ dựa vào firewall để kiểm soát IP đích, bỏ qua xác minh URL ở tầng ứng dụng"
+            explanation: "Sai vì firewall tầng mạng không kiểm soát được scheme nguy hiểm, userinfo parser differential, quy tắc header/credential theo origin hay giới hạn redirect ở tầng HTTP."
+          - id: "D"
+            answer: "Policy tập trung cho URL, DNS, IP, redirect và egress theo cùng một chuẩn"
+            explanation: "Đúng vì gom toàn bộ kiểm soát outbound (chuẩn hóa URL, allowlist scheme/port, phân giải và lọc IP, pin IP, xác minh redirect, TLS và giới hạn payload/timeout) vào một thư viện hoặc egress proxy tập trung kết hợp network egress policy giúp mọi tenant tuân thủ đồng nhất một chuẩn bảo mật."
+        correctAnswerId: "D"

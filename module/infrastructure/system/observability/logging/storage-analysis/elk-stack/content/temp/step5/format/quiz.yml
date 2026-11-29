@@ -1,0 +1,805 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Elasticsearch, Mapping và Shards"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc ELK, vai trò nào mô tả đúng Elasticsearch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Index, lưu trữ và tìm kiếm tài liệu log"
+            explanation: "Chính xác. Elasticsearch là công cụ tìm kiếm và phân tích phân tán, đảm nhiệm đánh chỉ mục (index), lưu trữ tài liệu JSON và thực thi truy vấn tìm kiếm, thống kê."
+          - id: B
+            answer: "Thu thập log từ file và hệ điều hành"
+            explanation: "Việc đọc file log hoặc thu thập sự kiện trực tiếp từ máy chủ thuộc về các agent nhẹ như Filebeat hoặc Elastic Agent, không phải Elasticsearch."
+          - id: C
+            answer: "Chuyển đổi log thô thành cấu trúc trường"
+            explanation: "Chuyển đổi và chuẩn hóa log thô thường do Logstash (hoặc Ingest Pipeline/Beats processor) đảm nhận trước khi lưu vào Elasticsearch."
+          - id: D
+            answer: "Hiển thị dashboard và truy vấn tương tác"
+            explanation: "Giao diện trực quan hóa dashboard, biểu đồ và khám phá log tương tác thuộc về Kibana."
+        correctAnswerId: A
+      - index: 1
+        question: "Elasticsearch lưu một document theo dạng dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một tài liệu JSON trong một index"
+            explanation: "Chính xác. Mỗi bản ghi log hoặc sự kiện trong Elasticsearch được tuần tự hóa thành tài liệu JSON (JSON document) và lưu trữ trong một index cụ thể."
+          - id: B
+            answer: "Một file nhị phân trong Logstash pipeline"
+            explanation: "Logstash pipeline xử lý sự kiện ở tầng thu thập và lọc trước khi xuất sang Elasticsearch, không phải kho lưu trữ tài liệu của Elasticsearch."
+          - id: C
+            answer: "Một bản ghi CSV trong Kibana dashboard"
+            explanation: "Kibana là giao diện hiển thị và phân tích dữ liệu lấy từ Elasticsearch, không lưu trữ document dạng CSV."
+          - id: D
+            answer: "Một hàng SQL trong một database quan hệ"
+            explanation: "Elasticsearch là kho lưu trữ tìm kiếm hướng tài liệu (document-oriented dựa trên Apache Lucene), không lưu dữ liệu dưới dạng bảng và hàng SQL quan hệ."
+        correctAnswerId: A
+      - index: 2
+        question: "Inverted index giúp Elasticsearch thực hiện thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng bộ bản sao giữa các cluster Elasticsearch"
+            explanation: "Đồng bộ giữa các cluster khác nhau do cơ chế Cross-Cluster Replication (CCR) đảm nhiệm, không phải cấu trúc inverted index."
+          - id: B
+            answer: "Sắp xếp tài liệu theo thứ tự file được gửi"
+            explanation: "Inverted index lập chỉ mục ánh xạ từ khóa tới danh sách document ID, không dùng để duy trì thứ tự tuần tự của file đầu vào."
+          - id: C
+            answer: "Nén toàn bộ document thành một trường duy nhất"
+            explanation: "Inverted index lập bảng tra cứu cho từng trường đã index; việc lưu nguyên văn document JSON nằm ở trường `_source`."
+          - id: D
+            answer: "Tìm document theo term đã được index"
+            explanation: "Chính xác. Inverted index lưu bảng ánh xạ từ mỗi từ khóa (term) tới danh sách các document chứa nó, giúp tìm kiếm toàn văn (full-text search) cực nhanh."
+        correctAnswerId: D
+      - index: 3
+        question: "Mapping trong Elasticsearch chủ yếu định nghĩa điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự các bước trong Logstash pipeline"
+            explanation: "Thứ tự `input`, `filter`, `output` được cấu hình trong file pipeline của Logstash, không nằm trong index mapping của Elasticsearch."
+          - id: B
+            answer: "Lịch làm mới dashboard của Kibana"
+            explanation: "Tần suất auto-refresh giao diện biểu đồ là thiết lập hiển thị phía Kibana, độc lập với cấu trúc mapping của index."
+          - id: C
+            answer: "Địa chỉ mạng của từng Elasticsearch node"
+            explanation: "Địa chỉ mạng và cấu hình giao tiếp node nằm trong `elasticsearch.yml` (`network.host`, `discovery.seed_hosts`), không phải trong mapping."
+          - id: D
+            answer: "Kiểu dữ liệu và thuộc tính của field"
+            explanation: "Chính xác. Mapping đóng vai trò như schema của index, quy định tên trường, kiểu dữ liệu (`keyword`, `text`, `date`, `long`, `ip`...) và cách phân tích/lập chỉ mục từng field."
+        correctAnswerId: D
+      - index: 4
+        question: "Dynamic mapping có thể tạo ra kết quả nào khi index document mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cluster tự tạo replica cho từng document mới"
+            explanation: "Số lượng replica được cấu hình ở mức index settings (`index.number_of_replicas`), không tự sinh theo từng document khi dynamic mapping chạy."
+          - id: B
+            answer: "Elasticsearch suy luận kiểu field từ dữ liệu"
+            explanation: "Chính xác. Khi nhận một field chưa được khai báo trước trong mapping, cơ chế dynamic mapping mặc định của Elasticsearch tự suy đoán kiểu dữ liệu (như `text`+`keyword`, `long`, `date`) và bổ sung vào mapping."
+          - id: C
+            answer: "Kibana tự tạo dashboard từ mọi field mới"
+            explanation: "Kibana chỉ nhận diện field mới khi làm mới field list của data view chứ không tự động thiết kế dashboard mới."
+          - id: D
+            answer: "Logstash tự tạo output cho từng field mới"
+            explanation: "Logstash output plugin được cấu hình tĩnh trong pipeline, không thay đổi theo dynamic mapping của Elasticsearch."
+        correctAnswerId: B
+      - index: 5
+        question: "Một analyzer cho trường text thường gồm các bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Input plugin, filter plugin và output plugin"
+            explanation: "Đây là ba giai đoạn kiến trúc của một Logstash pipeline, không phải cấu trúc của text analyzer trong Elasticsearch."
+          - id: B
+            answer: "Primary shard, replica shard và coordinator node"
+            explanation: "Đây là các thành phần phân tán dữ liệu và điều phối truy vấn của cluster Elasticsearch, không phải các bước phân tích văn bản."
+          - id: C
+            answer: "Character filters, tokenizer và token filters"
+            explanation: "Chính xác. Một Elasticsearch analyzer xử lý văn bản theo thứ tự: 0 hoặc nhiều character filters (tiền xử lý ký tự), đúng 1 tokenizer (tách từ thành token) và 0 hoặc nhiều token filters (chuyển thường, bỏ stopword...)."
+          - id: D
+            answer: "Index template, data stream và lifecycle policy"
+            explanation: "Index template, data stream và ILM là các cơ chế quản lý cấu hình và vòng đời của index chứ không phải các thành phần bên trong một text analyzer."
+        correctAnswerId: C
+      - index: 6
+        question: "Khác biệt chính giữa `text` và `keyword` trong mapping là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`text` chỉ nhận số, `keyword` chỉ nhận ngày giờ"
+            explanation: "Cả `text` và `keyword` đều là kiểu dữ liệu chuỗi (string); dữ liệu số dùng `long`/`double`, còn ngày giờ dùng `date`."
+          - id: B
+            answer: "`text` dùng cho metadata, `keyword` dùng cho JSON"
+            explanation: "Cả hai đều là kiểu trường nằm bên trong tài liệu JSON và hoàn toàn có thể dùng cho metadata tùy mục đích tìm kiếm hay thống kê."
+          - id: C
+            answer: "`text` giữ nguyên giá trị, `keyword` tách thành token"
+            explanation: "Phát biểu này đảo ngược cơ chế của hai kiểu: `text` mới tách chuỗi qua analyzer, còn `keyword` giữ nguyên toàn bộ chuỗi làm một term duy nhất."
+          - id: D
+            answer: "`text` phân tích nội dung, `keyword` giữ giá trị nguyên"
+            explanation: "Chính xác. Kiểu `text` đi qua analyzer để tách token phục vụ full-text search, còn `keyword` lưu nguyên vẹn chuỗi để lọc chính xác (exact match), sắp xếp và aggregation."
+        correctAnswerId: D
+      - index: 7
+        question: "Multi-field cho phép một giá trị được lập chỉ mục thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hiển thị một field trên nhiều Kibana dashboard"
+            explanation: "Hiển thị một field trên nhiều dashboard là tính năng trực quan hóa bình thường của Kibana, không cần định nghĩa `fields` (multi-field) trong mapping."
+          - id: B
+            answer: "Tạo nhiều bản sao vật lý của một document"
+            explanation: "Multi-field không nhân bản toàn bộ document JSON mà chỉ lập chỉ mục cùng một giá trị field theo nhiều cách trong inverted index/doc_values."
+          - id: C
+            answer: "Index cùng field theo nhiều kiểu con khác nhau"
+            explanation: "Chính xác. Bằng thuộc tính `fields` trong mapping, một trường (ví dụ `message` hoặc `service.name`) có thể vừa là `text` để tìm kiếm từ khóa vừa có sub-field `.keyword` để lọc chính xác và gom nhóm."
+          - id: D
+            answer: "Gửi cùng log qua nhiều Logstash pipeline"
+            explanation: "Định tuyến qua nhiều pipeline là cấu hình `pipelines.yml` của Logstash, không liên quan đến tính năng multi-field trong Elasticsearch mapping."
+        correctAnswerId: C
+      - index: 8
+        question: "Primary shard trong Elasticsearch đảm nhiệm vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều phối truy vấn Kibana đến mọi data view"
+            explanation: "Nhận request từ client và điều phối tìm kiếm qua các shard là vai trò của coordinating node, không phải bản thân primary shard."
+          - id: B
+            answer: "Nhận log thô trước khi Logstash parse chúng"
+            explanation: "Log thô trước khi vào Logstash nằm ở nguồn log (file, Beats, Kafka), chưa được ghi vào shard của Elasticsearch."
+          - id: C
+            answer: "Lưu bản sao dự phòng của mọi index trong cluster"
+            explanation: "Lưu bản sao dự phòng của dữ liệu là chức năng của replica shard, không phải primary shard."
+          - id: D
+            answer: "Lưu một phần dữ liệu được phân vùng của index"
+            explanation: "Chính xác. Mỗi index được chia thành một hoặc nhiều primary shard (là các Lucene index độc lập); mỗi document thuộc đúng một primary shard và mọi thao tác ghi đi qua primary shard trước khi nhân bản sang replica."
+        correctAnswerId: D
+      - index: 9
+        question: "Replica shard mang lại lợi ích chính nào cho index?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quản lý thời gian lưu log theo từng ngày"
+            explanation: "Quản lý thời gian lưu trữ và xóa dữ liệu theo ngày thuộc về ILM hoặc index theo ngày, không phải nhiệm vụ của replica shard."
+          - id: B
+            answer: "Dự phòng dữ liệu và hỗ trợ năng lực đọc"
+            explanation: "Chính xác. Replica shard sao lưu dữ liệu trên node khác với primary để đảm bảo chịu lỗi (HA) khi node sập, đồng thời phục vụ song song các truy vấn tìm kiếm/đọc."
+          - id: C
+            answer: "Thay thế mapping khi field đổi kiểu dữ liệu"
+            explanation: "Replica shard dùng chung mapping với primary shard của index, không thể tự đổi kiểu dữ liệu field."
+          - id: D
+            answer: "Phân tích văn bản trước khi ghi document"
+            explanation: "Phân tích văn bản là việc của analyzer khi index document, không phải lợi ích đặc thù của replica shard."
+        correctAnswerId: B
+      - index: 10
+        question: "Khi một primary shard mất node, replica phù hợp có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được đổi thành index template cho index mới"
+            explanation: "Index template là cấu hình mẫu áp dụng khi tạo index mới, hoàn toàn khác với shard lưu dữ liệu."
+          - id: B
+            answer: "Được gửi sang Kibana để dựng dashboard"
+            explanation: "Replica shard nằm trên các data node của Elasticsearch chứ không chuyển sang Kibana."
+          - id: C
+            answer: "Được nâng thành primary để duy trì hoạt động"
+            explanation: "Chính xác. Khi node chứa primary shard bị mất, master node sẽ bầu chọn một in-sync replica shard đang ở node khác lên làm primary shard mới để index tiếp tục đọc/ghi."
+          - id: D
+            answer: "Được chuyển thành Logstash persistent queue"
+            explanation: "Persistent queue là bộ đệm đĩa của Logstash, không liên quan đến quá trình failover shard trong Elasticsearch."
+        correctAnswerId: C
+      - index: 11
+        question: "Refresh trong Elasticsearch ảnh hưởng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm thay đổi gần đây có thể được tìm kiếm"
+            explanation: "Chính xác. Thao tác refresh (mặc định mỗi 1 giây) đẩy các document mới trong indexing buffer thành một Lucene segment mới trong filesystem cache, khiến chúng sẵn sàng cho truy vấn tìm kiếm (near real-time)."
+          - id: B
+            answer: "Chuyển replica thành primary trong mọi trường hợp"
+            explanation: "Việc thăng cấp replica thành primary chỉ xảy ra khi primary shard gặp sự cố mất kết nối, không phải tác dụng của refresh định kỳ."
+          - id: C
+            answer: "Xóa document hết hạn theo chính sách ILM"
+            explanation: "Xóa index hết hạn là hành động `delete` trong ILM policy, không phải thao tác refresh."
+          - id: D
+            answer: "Ghi snapshot đầy đủ lên kho lưu trữ từ xa"
+            explanation: "Sao lưu lên kho lưu trữ từ xa (như S3/GCS) do Snapshot Lifecycle Management (SLM) hoặc Snapshot API thực hiện."
+        correctAnswerId: A
+      - index: 12
+        question: "Bulk API thường cải thiện ingest bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi từng document qua một request riêng"
+            explanation: "Gửi từng document qua các HTTP request riêng lẻ làm tăng chi phí mạng, TLS handshake và điều phối trên mỗi tài liệu, gây chậm ingest."
+          - id: B
+            answer: "Gửi nhiều thao tác index trong một request"
+            explanation: "Chính xác. `_bulk` API gom hàng trăm đến hàng nghìn thao tác index/update/delete vào một HTTP request NDJSON duy nhất, giảm mạnh network overhead và tăng thông lượng ghi."
+          - id: C
+            answer: "Gộp nhiều index thành một shard duy nhất"
+            explanation: "Bulk API chỉ đóng gói nhiều thao tác ghi vào một request; số shard của mỗi index vẫn giữ nguyên theo cấu hình."
+          - id: D
+            answer: "Đưa toàn bộ log vào một field text duy nhất"
+            explanation: "Bulk API giữ nguyên cấu trúc từng document JSON trong batch chứ không gộp các trường lại thành một field text."
+        correctAnswerId: B
+      - index: 13
+        question: "Trường `_source` trong document thường lưu nội dung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trạng thái replica của shard đang lưu document"
+            explanation: "Trạng thái replica của shard thuộc cluster state/cat shards API, không lưu trong trường `_source` của từng document."
+          - id: B
+            answer: "Thống kê thời gian xử lý của Logstash filter"
+            explanation: "Thời gian xử lý của Logstash thuộc metric giám sát Logstash pipeline, không nằm trong `_source` mặc định của document."
+          - id: C
+            answer: "Danh sách term của inverted index đã tạo"
+            explanation: "Inverted index lưu các term đã phân tích riêng biệt; `_source` giữ lại dữ liệu JSON gốc trước khi phân tích."
+          - id: D
+            answer: "Nội dung document gốc được gửi để index"
+            explanation: "Chính xác. Trường `_source` lưu trữ nguyên bản JSON document được gửi lên lúc index, giúp trả về nội dung gốc khi tìm kiếm và cho phép chạy `reindex` hoặc `update` về sau."
+        correctAnswerId: D
+      - index: 14
+        question: "Ingest pipeline của Elasticsearch xử lý document ở thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định tuyến alert sau khi Kibana phát hiện lỗi"
+            explanation: "Phát hiện lỗi và gửi cảnh báo sau khi dữ liệu đã lưu là chức năng của Kibana Alerting/Watcher, không phải Ingest pipeline."
+          - id: B
+            answer: "Áp dụng processor trước khi document được index"
+            explanation: "Chính xác. Ingest pipeline chạy trên ingest node để biến đổi, trích xuất (grok/dissect), đổi tên hoặc làm giàu trường JSON ngay trước khi document đi vào quá trình đánh chỉ mục."
+          - id: C
+            answer: "Chạy truy vấn sau khi document đã được tìm kiếm"
+            explanation: "Ingest pipeline chỉ thực thi ở luồng ghi dữ liệu (ingest time), không chạy ở luồng đọc tìm kiếm."
+          - id: D
+            answer: "Tạo snapshot sau khi index đã rollover"
+            explanation: "Việc tạo snapshot định kỳ hoặc sau rollover thuộc về SLM/ILM, không phải Ingest pipeline."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Thu thập, Chuẩn hóa với Logstash, Beats và Kibana"
+    questions:
+      - index: 0
+        question: "Trong Logstash, pipeline tiêu chuẩn gồm những phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`source`, `mapping` và `dashboard`"
+            explanation: "`source`, `mapping` thuộc về Elasticsearch index, còn `dashboard` là thành phần giao diện của Kibana."
+          - id: B
+            answer: "`primary`, `replica` và `coordinator`"
+            explanation: "Đây là vai trò của các shard và node trong cụm Elasticsearch, không phải cấu trúc pipeline xử lý sự kiện của Logstash."
+          - id: C
+            answer: "`input`, `filter` và `output`"
+            explanation: "Chính xác. Một Logstash pipeline đọc dữ liệu từ plugin `input`, biến đổi/làm giàu qua các plugin `filter` (tùy chọn) và đẩy ra đích qua plugin `output`."
+          - id: D
+            answer: "`agent`, `fleet` và `integration`"
+            explanation: "Agent, Fleet và Integration là mô hình thu thập và quản trị tập trung của Elastic Agent chứ không phải ba giai đoạn cấu hình trong Logstash pipeline."
+        correctAnswerId: C
+      - index: 1
+        question: "Grok filter trong Logstash thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo biểu đồ thời gian từ dữ liệu đã index"
+            explanation: "Dựng biểu đồ trực quan hóa theo thời gian là chức năng của Kibana Lens/Visualize sau khi log đã được index."
+          - id: B
+            answer: "Mã hóa TLS cho kết nối giữa các Elasticsearch node"
+            explanation: "TLS giữa các node thuộc cấu hình bảo mật tầng vận chuyển của Elasticsearch, không liên quan đến plugin grok của Logstash."
+          - id: C
+            answer: "Chia index thành primary shard và replica shard"
+            explanation: "Phân chia shard được cấu hình ở index settings của Elasticsearch chứ không phải bằng grok filter."
+          - id: D
+            answer: "Trích xuất field từ dòng log có cấu trúc mẫu"
+            explanation: "Chính xác. Grok sử dụng các mẫu biểu thức chính quy đặt tên sẵn (regex patterns) để phân tách chuỗi log văn bản tự do (như Nginx/Syslog) thành các trường có cấu trúc."
+        correctAnswerId: D
+      - index: 2
+        question: "Mutate filter của Logstash thường hỗ trợ thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo snapshot và phục hồi một Elasticsearch index"
+            explanation: "Tạo và khôi phục snapshot là API quản trị sao lưu của Elasticsearch cluster, không phải filter xử lý event trong Logstash."
+          - id: B
+            answer: "Phân phối replica shard sang node khác"
+            explanation: "Điều phối phân bổ shard giữa các node do Elasticsearch master/cluster allocator thực hiện."
+          - id: C
+            answer: "Đổi tên, xóa hoặc chuyển kiểu field"
+            explanation: "Chính xác. Plugin `mutate` cho phép thực hiện các biến đổi phổ biến trên trường của event như `rename`, `remove_field`, `convert` (ép kiểu sang integer/float/boolean), `gsub` hoặc `lowercase`."
+          - id: D
+            answer: "Tạo role và API key trong Kibana"
+            explanation: "Quản lý role và API key thuộc hệ thống phân quyền bảo mật của Elasticsearch/Kibana."
+        correctAnswerId: C
+      - index: 3
+        question: "Date filter trong Logstash hữu ích nhất cho công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo thời gian chạy của từng filter plugin"
+            explanation: "Thời gian xử lý của các plugin được theo dõi qua Logstash monitoring/node stats API chứ không dùng `date` filter."
+          - id: B
+            answer: "Phân tích timestamp và gán thời gian sự kiện"
+            explanation: "Chính xác. `date` filter phân tích chuỗi thời gian trích xuất từ dòng log (kèm timezone/format) và ghi đè vào trường `@timestamp` để phản ánh đúng thời điểm sự kiện thực sự xảy ra."
+          - id: C
+            answer: "Định tuyến log đến dashboard theo người dùng"
+            explanation: "Định tuyến đích xuất thực hiện bằng câu điều kiện `if/else` ở khối `output`, không phải bằng `date` filter."
+          - id: D
+            answer: "Tạo lịch rollover cho index theo dung lượng"
+            explanation: "Cấu hình rollover theo dung lượng hoặc tuổi index thuộc về ILM policy của Elasticsearch."
+        correctAnswerId: B
+      - index: 4
+        question: "Persistent queue của Logstash chủ yếu giúp ích điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế hoàn toàn cơ chế retry của output"
+            explanation: "Output plugin vẫn cần retry khi kết nối tới Elasticsearch chập chờn; persistent queue giúp giữ event an toàn trên đĩa trong lúc chờ output xử lý."
+          - id: B
+            answer: "Đệm event trên đĩa khi output chậm hoặc gián đoạn"
+            explanation: "Chính xác. Khi `queue.type: persisted` được bật, Logstash ghi event vào bộ đệm trên ổ đĩa giữa giai đoạn input và filter/output, chống mất dữ liệu khi Logstash restart hoặc đích output tạm nghẽn."
+          - id: C
+            answer: "Lưu bản sao index Elasticsearch sang vùng khác"
+            explanation: "Persistent queue chỉ là bộ đệm tạm thời của Logstash pipeline, không lưu bản sao index của Elasticsearch sang vùng khác."
+          - id: D
+            answer: "Giữ lịch sử truy vấn KQL trên Kibana"
+            explanation: "Lịch sử truy vấn trong Kibana Discover được lưu trong index hệ thống `.kibana`, không liên quan đến hàng đợi của Logstash."
+        correctAnswerId: B
+      - index: 5
+        question: "Dead letter queue của Logstash phù hợp lưu loại event nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Event đang chờ trong hàng đợi đọc từ file đầu vào"
+            explanation: "Các event bình thường đang chờ xử lý nằm ở hàng đợi chính (memory hoặc persistent queue), không vào dead letter queue."
+          - id: B
+            answer: "Event có thời gian xử lý filter dưới một giây"
+            explanation: "Các event xử lý bình thường và nhanh chóng sẽ đi thẳng tới output plugin chứ không bị đẩy vào DLQ."
+          - id: C
+            answer: "Event bị từ chối do lỗi không thể retry như mapping"
+            explanation: "Chính xác. Dead letter queue (DLQ) lưu các event mà Elasticsearch từ chối với mã lỗi không thể tự phục hồi bằng retry (như HTTP 400/404 do xung đột mapping kiểu dữ liệu), giúp pipeline không bị kẹt và dễ kiểm tra lại."
+          - id: D
+            answer: "Event đã được index thành công vào Elasticsearch"
+            explanation: "Event đã index thành công không cần giữ lại trong DLQ."
+        correctAnswerId: C
+      - index: 6
+        question: "Beats truyền thống được thiết kế chủ yếu cho vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Engine xử lý truy vấn SQL trên dữ liệu log"
+            explanation: "Truy vấn SQL/ES|QL trên log do Elasticsearch engine thực thi, không phải các shipper Beats."
+          - id: B
+            answer: "Agent nhẹ thu thập và gửi dữ liệu đến hệ thống"
+            explanation: "Chính xác. Các Beats (như Filebeat, Metricbeat, Packetbeat) là những shipper gọn nhẹ cài trên server/node để đọc file log, số liệu hệ thống và gửi về Logstash hoặc Elasticsearch."
+          - id: C
+            answer: "Cơ sở dữ liệu phân tán lưu và tìm kiếm document"
+            explanation: "Vai trò cơ sở dữ liệu phân tán lưu và tìm kiếm tài liệu thuộc về Elasticsearch, không phải Beats."
+          - id: D
+            answer: "Công cụ dashboard phân tích log trên trình duyệt"
+            explanation: "Giao diện web dựng dashboard phân tích log là Kibana, không phải Beats."
+        correctAnswerId: B
+      - index: 7
+        question: "Elastic Agent khác cách triển khai nhiều Beat riêng lẻ ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một agent chỉ hỗ trợ đúng một loại log file"
+            explanation: "Ngược lại, một Elastic Agent có thể chạy nhiều integration cùng lúc cho cả log, metrics và bảo mật trên cùng một host."
+          - id: B
+            answer: "Một agent thay thế Elasticsearch data node"
+            explanation: "Elastic Agent là tác nhân thu thập dữ liệu tại edge/host, không lưu trữ shard thay cho Elasticsearch data node."
+          - id: C
+            answer: "Một agent lưu dashboard thay cho Kibana"
+            explanation: "Dashboard và saved objects vẫn được lưu trữ và hiển thị qua Kibana/Elasticsearch."
+          - id: D
+            answer: "Một agent hợp nhất nhiều chức năng thu thập"
+            explanation: "Chính xác. Thay vì phải cài đặt và cấu hình rời rạc Filebeat, Metricbeat, Auditbeat..., Elastic Agent cung cấp một tiến trình thống nhất tích hợp nhiều nguồn thu thập dữ liệu."
+        correctAnswerId: D
+      - index: 8
+        question: "Fleet trong Elastic Stack giúp quản lý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chính sách và vòng đời của Elastic Agent"
+            explanation: "Chính xác. Fleet (cùng Fleet Server trong Kibana) quản lý tập trung hàng loạt Elastic Agent: triển khai integration, cập nhật agent policy từ xa, nâng cấp phiên bản và theo dõi trạng thái agent."
+          - id: B
+            answer: "Truy vấn KQL và dashboard của người dùng"
+            explanation: "Truy vấn KQL và dashboard được thao tác trong Kibana Discover/Dashboard chứ không quản lý qua Fleet."
+          - id: C
+            answer: "Snapshot repository của cluster Elasticsearch"
+            explanation: "Kho snapshot được quản lý qua Snapshot and Restore hoặc SLM trong Stack Management, không phải Fleet."
+          - id: D
+            answer: "Mapping và replica của từng Elasticsearch index"
+            explanation: "Mapping và cấu hình replica được quản lý thông qua Index Management và Index Templates."
+        correctAnswerId: A
+      - index: 9
+        question: "Data view trong Kibana cung cấp khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn tập index hoặc data stream để khám phá"
+            explanation: "Chính xác. Data view (trước đây gọi là index pattern) định nghĩa mẫu tên các index/data stream (như `logs-app-*`) và trường thời gian chính (`@timestamp`) để Kibana Discover, Lens và Dashboard truy vấn."
+          - id: B
+            answer: "Tạo primary shard cho một index mới"
+            explanation: "Số lượng primary shard được quy định khi tạo index hoặc trong index template của Elasticsearch, không phải trong Kibana data view."
+          - id: C
+            answer: "Định nghĩa processor chạy trong Logstash"
+            explanation: "Data view là lớp ánh xạ đọc dữ liệu trong Kibana, không định nghĩa processor của Logstash."
+          - id: D
+            answer: "Quản lý API key cho từng Elasticsearch node"
+            explanation: "API key được tạo và quản trị trong mục Security của Elasticsearch/Kibana."
+        correctAnswerId: A
+      - index: 10
+        question: "KQL trong Kibana thường được dùng cho mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa pipeline xử lý event trong Logstash"
+            explanation: "Logstash pipeline dùng ngôn ngữ cấu hình riêng của Logstash (`input`/`filter`/`output`), không dùng KQL."
+          - id: B
+            answer: "Lọc và tìm kiếm document theo field"
+            explanation: "Chính xác. Kibana Query Language (KQL) là cú pháp đơn giản, hỗ trợ gợi ý tự động giúp người dùng lọc nhanh document theo biểu thức trường (như `service.name: payment and http.response.status_code >= 500`)."
+          - id: C
+            answer: "Quản lý shard allocation giữa các node"
+            explanation: "Phân bổ shard được điều khiển qua Cluster Settings API của Elasticsearch, không bằng KQL."
+          - id: D
+            answer: "Tạo mapping và analyzer cho index mới"
+            explanation: "Mapping và analyzer được khai báo qua JSON API của Elasticsearch (như trong Dev Tools Console), không bằng KQL."
+        correctAnswerId: B
+      - index: 11
+        question: "Dashboard trong Kibana giúp người vận hành làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo chứng chỉ TLS cho Elasticsearch cluster"
+            explanation: "Chứng chỉ TLS được tạo bằng công cụ như `elasticsearch-certutil` hoặc CA nội bộ, không phải qua Kibana dashboard."
+          - id: B
+            answer: "Kết hợp biểu đồ và dữ liệu thành màn hình theo dõi"
+            explanation: "Chính xác. Kibana Dashboard cho phép ghép nhiều panel (biểu đồ chuỗi thời gian, bảng tổng hợp lỗi, danh sách log, bộ lọc chung) vào một màn hình trực quan phục vụ giám sát và điều tra sự cố."
+          - id: C
+            answer: "Chuyển document thành inverted index trên node"
+            explanation: "Việc lập chỉ mục document vào inverted index diễn ra ở tầng Lucene bên trong các data node Elasticsearch."
+          - id: D
+            answer: "Phân phối event giữa các Logstash worker"
+            explanation: "Phân phối batch event cho các worker thread là cơ chế nội bộ của Logstash engine."
+        correctAnswerId: B
+      - index: 12
+        question: "Elastic Common Schema (ECS) giúp hệ thống logging đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nén mọi event thành một định dạng nhị phân"
+            explanation: "ECS là quy chuẩn đặt tên và kiểu dữ liệu trường trên JSON (ví dụ `source.ip`, `http.request.method`), không phải định dạng nén nhị phân."
+          - id: B
+            answer: "Đồng bộ thời gian scrape của các Beats agent"
+            explanation: "Beats gửi dữ liệu theo cơ chế đọc sự kiện/lập lịch riêng; ECS không làm nhiệm vụ đồng bộ đồng hồ hay lịch thu thập."
+          - id: C
+            answer: "Giới hạn mọi index chỉ có một primary shard"
+            explanation: "ECS chuẩn hóa lược đồ trường tài liệu, không quy định số lượng primary shard của index."
+          - id: D
+            answer: "Chuẩn hóa tên field giữa các nguồn log"
+            explanation: "Chính xác. ECS định nghĩa bộ tên trường và kiểu dữ liệu thống nhất cho log từ nhiều nguồn khác nhau (firewall, web server, ứng dụng Java...), giúp viết một truy vấn KQL hoặc dashboard dùng chung cho tất cả."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Quản lý Vòng đời Dữ liệu, Bảo mật và Lưu trữ"
+    questions:
+      - index: 0
+        question: "Index Lifecycle Management (ILM) hỗ trợ tự động hóa việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng ký Elastic Agent với Fleet Server"
+            explanation: "Việc đăng ký (enroll) và cấp policy cho Elastic Agent do Fleet đảm nhận, không phải chính sách ILM."
+          - id: B
+            answer: "Phân tích nội dung log thành token tìm kiếm"
+            explanation: "Tách văn bản log thành các token tìm kiếm là công việc của text analyzer khi lập chỉ mục."
+          - id: C
+            answer: "Định tuyến từng request KQL đến Kibana node"
+            explanation: "Định tuyến request KQL tới Kibana node thuộc về load balancer hoặc reverse proxy phía trước Kibana."
+          - id: D
+            answer: "Chuyển index qua các giai đoạn lưu trữ và xóa"
+            explanation: "Chính xác. ILM tự động quản lý vòng đời index theo tuổi hoặc dung lượng qua các pha `hot`, `warm`, `cold`, `frozen` và `delete` (kèm rollover, shrink, force merge, searchable snapshot)."
+        correctAnswerId: D
+      - index: 1
+        question: "Rollover action trong ILM thường tạo kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo index ghi mới khi index hiện tại đạt điều kiện"
+            explanation: "Chính xác. Khi index ghi hiện tại chạm ngưỡng `max_age`, `max_primary_shard_size` hoặc `max_docs`, hành động `rollover` tạo một backing index mới và chuyển alias/data stream trỏ luồng ghi sang index mới đó."
+          - id: B
+            answer: "Tạo snapshot mới mỗi khi có document được index"
+            explanation: "Snapshot chạy theo lịch riêng (SLM) để sao lưu toàn bộ index, không chạy sau từng document hay do riêng hành động rollover tạo ra."
+          - id: C
+            answer: "Đổi mọi field text thành keyword trong index"
+            explanation: "Rollover giữ nguyên index template và mapping đã cấu hình, không biến đổi field `text` thành `keyword`."
+          - id: D
+            answer: "Chuyển tất cả replica shard thành primary shard"
+            explanation: "Rollover tạo một index mới với số primary/replica shard theo template chứ không biến replica của index cũ thành primary."
+        correctAnswerId: A
+      - index: 2
+        question: "Data stream phù hợp nhất với kiểu dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu quan hệ có nhiều khóa ngoại bắt buộc"
+            explanation: "Elasticsearch nói chung và data stream nói riêng không hỗ trợ ràng buộc khóa ngoại (foreign key) hay giao dịch JOIN quan hệ."
+          - id: B
+            answer: "Dữ liệu nhị phân không có timestamp sự kiện"
+            explanation: "Mọi document ghi vào data stream bắt buộc phải có trường `@timestamp` để sắp xếp và phân tách theo thời gian."
+          - id: C
+            answer: "Dữ liệu giao dịch cần cập nhật tại chỗ thường xuyên"
+            explanation: "Data stream chỉ cho phép append thêm mới (append-only); các thao tác update/delete trực tiếp theo ID trên data stream không được khuyến nghị và bị hạn chế."
+          - id: D
+            answer: "Dữ liệu sự kiện append theo thời gian"
+            explanation: "Chính xác. Data stream được thiết kế chuyên biệt cho chuỗi sự kiện append-only gắn `@timestamp` (như logs, metrics, traces), tự động kết hợp nhiều backing index ẩn phía sau và tích hợp mượt với ILM."
+        correctAnswerId: D
+      - index: 3
+        question: "Snapshot Elasticsearch nên được hiểu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản sao lưu index và trạng thái cluster được chọn"
+            explanation: "Chính xác. Snapshot là bản sao lưu tăng dần (incremental) lưu trữ các index, data stream và cluster metadata/state ra kho lưu trữ ngoài (như S3, GCS, Azure Blob hoặc NFS dùng chung)."
+          - id: B
+            answer: "File log tạm do Logstash ghi trước khi gửi"
+            explanation: "File đệm tạm của Logstash là persistent queue hoặc dead letter queue, không phải snapshot của Elasticsearch."
+          - id: C
+            answer: "Replica shard luôn đồng bộ trong cùng cluster"
+            explanation: "Replica shard chỉ giúp chịu lỗi phần cứng cục bộ trong cluster chứ không thay thế được backup ngoài cluster (chống xóa nhầm hoặc hỏng toàn cụm)."
+          - id: D
+            answer: "Cache của các truy vấn KQL gần đây"
+            explanation: "Cache truy vấn của Elasticsearch là shard request cache/query cache trên node, hoàn toàn khác với snapshot sao lưu."
+        correctAnswerId: A
+      - index: 4
+        question: "Muốn phục hồi dữ liệu sau khi cluster gặp sự cố, cần chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kibana dashboard đã export thành file JSON"
+            explanation: "File export dashboard chỉ chứa cấu hình giao diện trực quan hóa, không chứa dữ liệu log đã index trong Elasticsearch."
+          - id: B
+            answer: "Snapshot repository đã cấu hình và snapshot hợp lệ"
+            explanation: "Chính xác. Để restore được dữ liệu sau thảm họa hoặc mất index, cần có sẵn snapshot repository dùng chung (ví dụ S3/NFS) chứa các snapshot còn nguyên vẹn và được kiểm thử phục hồi định kỳ."
+          - id: C
+            answer: "Logstash pipeline đã giữ lại mọi event đã xử lý"
+            explanation: "Logstash chỉ đệm tạm các event chưa gửi đi; sau khi index xong event sẽ bị xóa khỏi hàng đợi Logstash."
+          - id: D
+            answer: "Replica shard duy nhất còn nằm trên node lỗi"
+            explanation: "Nếu node chứa replica duy nhất đó cũng bị lỗi hỏng ổ đĩa thì không thể phục hồi từ replica."
+        correctAnswerId: B
+      - index: 5
+        question: "ILM cold hoặc frozen phase thường phục vụ mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ nhu cầu snapshot và backup định kỳ"
+            explanation: "Thực tế searchable snapshots trong pha cold/frozen vẫn dựa trên nền tảng snapshot repository, và cluster vẫn cần chính sách backup đúng chuẩn."
+          - id: B
+            answer: "Tăng tốc ghi cho dữ liệu mới đến liên tục"
+            explanation: "Dữ liệu mới ghi liên tục (ingest) nằm ở pha `hot` trên phần cứng SSD/NVMe nhanh nhất; pha `cold`/`frozen` chỉ chứa dữ liệu cũ đã chuyển sang read-only."
+          - id: C
+            answer: "Giảm chi phí cho dữ liệu ít được truy cập"
+            explanation: "Chính xác. Pha `cold` và `frozen` chuyển các index cũ ít đọc sang node cấu hình rẻ hơn hoặc dùng searchable snapshots trực tiếp từ object storage, giảm mạnh chi phí ổ đĩa và RAM."
+          - id: D
+            answer: "Giữ toàn bộ dữ liệu trong bộ nhớ nóng"
+            explanation: "Giữ dữ liệu trên node hiệu năng cao tốn nhiều RAM/SSD là đặc điểm của pha `hot`, ngược với mục tiêu tiết kiệm của `cold`/`frozen`."
+        correctAnswerId: C
+      - index: 6
+        question: "Role-based access control trong Elasticsearch giúp kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền đọc, ghi và quản trị theo vai trò"
+            explanation: "Chính xác. RBAC gán các quyền hạn chi tiết (ở mức cluster, index, thậm chí document/field-level security và Kibana spaces) cho từng role rồi gán role đó cho user hoặc API key."
+          - id: B
+            answer: "Tốc độ refresh của từng primary shard"
+            explanation: "Tốc độ refresh do `index.refresh_interval` quy định, không phải chức năng kiểm soát của RBAC."
+          - id: C
+            answer: "Số lượng event Logstash nhận mỗi giây"
+            explanation: "RBAC kiểm soát quyền truy cập dữ liệu, không điều tiết tốc độ nhận event của Logstash input."
+          - id: D
+            answer: "Thứ tự field được Kibana hiển thị mặc định"
+            explanation: "Thứ tự cột hiển thị mặc định được cấu hình ở góc độ giao diện Kibana Discover/Saved Search, không do RBAC quy định."
+        correctAnswerId: A
+      - index: 7
+        question: "TLS giữa Beats hoặc Logstash và Elasticsearch bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mapping khỏi mọi thay đổi của quản trị viên"
+            explanation: "Bảo vệ mapping khỏi thay đổi ngoài ý muốn thực hiện qua quyền RBAC và thiết lập `dynamic: strict`, không phải nhờ TLS."
+          - id: B
+            answer: "Replica shard khỏi lỗi phần cứng của node"
+            explanation: "TLS mã hóa đường truyền mạng, không ngăn được hư hỏng phần cứng ổ đĩa hay RAM trên node."
+          - id: C
+            answer: "Dữ liệu và thông tin xác thực khi truyền"
+            explanation: "Chính xác. TLS mã hóa toàn bộ luồng log (có thể chứa thông tin nội bộ), token/password xác thực khi truyền qua mạng (encryption in transit) và xác minh danh tính server/client chống nghe lén hoặc giả mạo."
+          - id: D
+            answer: "Dữ liệu đã index khỏi mọi thao tác xóa"
+            explanation: "Chống xóa dữ liệu trái phép phụ thuộc phân quyền RBAC và chính sách bảo vệ snapshot, không phải giao thức TLS."
+        correctAnswerId: C
+      - index: 8
+        question: "Khi log có password hoặc token, nên xử lý ở bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ hoặc che dữ liệu nhạy cảm trước lưu trữ"
+            explanation: "Chính xác. Cần lọc bỏ hoặc che mờ (mask/redact) password, token, PII ngay ở tầng ứng dụng, Beats processor hoặc Logstash/Ingest pipeline trước khi document được ghi xuống đĩa trong Elasticsearch."
+          - id: B
+            answer: "Đưa bí mật vào tên index để dễ tìm kiếm"
+            explanation: "Đưa bí mật vào tên index càng làm phơi bày thông tin nhạy cảm qua các API liệt kê index và log hệ thống."
+          - id: C
+            answer: "Thêm bí mật thành tag cho mọi event liên quan"
+            explanation: "Lưu bí mật vào tag vẫn ghi nguyên văn thông tin nhạy cảm vào Elasticsearch, gây rò rỉ dữ liệu nghiêm trọng."
+          - id: D
+            answer: "Giữ nguyên bí mật rồi chỉ ẩn trên dashboard"
+            explanation: "Nếu vẫn lưu nguyên văn vào Elasticsearch thì bất kỳ ai có quyền truy vấn API/Discover hay đọc snapshot đều thấy được bí mật đó."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Tối ưu Mapping và Vận hành Xử lý Sự cố Ingest"
+    questions:
+      - index: 0
+        question: "Vì sao dynamic field tùy ý từ log có thể gây mapping explosion?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều tên field mới làm mapping phình lớn"
+            explanation: "Chính xác. Khi ứng dụng xuất các khóa JSON động (như `user_123`, `req_xyz`), dynamic mapping liên tục thêm định nghĩa trường mới làm `cluster state` phình to, ngốn heap của master/data node và chạm giới hạn `index.mapping.total_fields.limit`."
+          - id: B
+            answer: "Nhiều replica shard làm Kibana ngừng truy vấn"
+            explanation: "Replica shard còn tăng khả năng phục vụ truy vấn song song; nguyên nhân mapping explosion là sự tăng không kiểm soát số lượng định nghĩa field."
+          - id: C
+            answer: "Nhiều pipeline output làm timestamp tự đổi"
+            explanation: "Số lượng output trong Logstash không làm thay đổi cấu trúc định nghĩa trường trong mapping của index."
+          - id: D
+            answer: "Nhiều document cùng index làm mất inverted index"
+            explanation: "Ghi nhiều document có cùng tập field chuẩn không gây mất inverted index hay gây mapping explosion."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi field đã có kiểu dữ liệu sai trong index hiện tại, cách sửa phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa analyzer rồi refresh index đang có"
+            explanation: "Không thể xóa analyzer hay đổi cấu trúc kiểu dữ liệu của field đã index bằng lệnh refresh."
+          - id: B
+            answer: "Đổi trực tiếp kiểu field đã tồn tại tại chỗ"
+            explanation: "Trong Elasticsearch/Lucene, kiểu dữ liệu của một field đã được tạo trong mapping là bất biến (immutable) và không thể sửa trực tiếp in-place."
+          - id: C
+            answer: "Tạo index mới với mapping đúng rồi reindex"
+            explanation: "Chính xác. Vì mapping field hiện tại không thể đổi kiểu, giải pháp chuẩn là tạo index mới (hoặc cập nhật index template cho rollover mới) với mapping đúng rồi chạy `_reindex` (kèm ingest pipeline chuyển đổi nếu cần)."
+          - id: D
+            answer: "Đổi tên data view để mapping tự cập nhật"
+            explanation: "Data view chỉ là bộ lọc hiển thị phía Kibana, không thay đổi cấu trúc mapping vật lý lưu trên các shard Elasticsearch."
+        correctAnswerId: C
+      - index: 2
+        question: "Index template thường được áp dụng vào thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi mỗi document được truy vấn bằng KQL"
+            explanation: "Index template chỉ ảnh hưởng tới cấu trúc thiết lập lúc khởi tạo index, không chạy khi truy vấn KQL."
+          - id: B
+            answer: "Khi snapshot được phục hồi vào repository"
+            explanation: "Thao tác restore snapshot khôi phục lại nguyên vẹn settings và mapping đã lưu trong snapshot đó chứ không áp lại index template mới."
+          - id: C
+            answer: "Khi một shard replica chuyển thành primary"
+            explanation: "Chuyển replica thành primary là cơ chế failover của index đang tồn tại, giữ nguyên mapping cũ."
+          - id: D
+            answer: "Khi index mới được tạo và khớp pattern"
+            explanation: "Chính xác. Ngay lúc một index mới được khởi tạo (thủ công, tự động khi ghi hoặc qua rollover) có tên khớp `index_patterns`, Elasticsearch áp dụng settings, mappings và aliases từ composable index template."
+        correctAnswerId: D
+      - index: 3
+        question: "Elasticsearch trả HTTP 429 khi ingest tải cao thường báo hiệu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Index không có mapping cho bất kỳ field nào"
+            explanation: "Nếu index chưa có mapping, Elasticsearch mặc định dùng dynamic mapping để tiếp nhận dữ liệu chứ không trả 429."
+          - id: B
+            answer: "Node từ chối tạm thời do áp lực tài nguyên"
+            explanation: "Chính xác. HTTP 429 (`Too Many Requests` / `es_rejected_execution_exception`) xảy ra khi hàng đợi thread pool `write` đầy hoặc JVM circuit breaker bộ nhớ chạm ngưỡng, báo hiệu client/Logstash cần backoff và retry."
+          - id: C
+            answer: "Document có JSON sai cú pháp trong request"
+            explanation: "Document sai cú pháp JSON hoặc sai kiểu mapping sẽ nhận mã lỗi phía client HTTP 400 (`Bad Request`), không phải 429."
+          - id: D
+            answer: "Client thiếu quyền đọc data view trong Kibana"
+            explanation: "Thiếu quyền xác thực/phân quyền trả về mã lỗi HTTP 401 hoặc 403, không phải 429."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi Elasticsearch trả lỗi mapping cho một event Logstash, bước xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số replica để tự sửa kiểu field sai"
+            explanation: "Replica shard sao chép y nguyên mapping của primary shard nên tăng số replica không giải quyết được xung đột kiểu dữ liệu."
+          - id: B
+            answer: "Xóa toàn bộ pipeline rồi gửi lại mọi event"
+            explanation: "Gửi lại nguyên trạng event sai kiểu vào cùng index cũ sẽ tiếp tục bị từ chối với lỗi mapping y hệt."
+          - id: C
+            answer: "Kiểm tra field và mapping, định tuyến lỗi để xử lý"
+            explanation: "Chính xác. Cần đọc thông báo lỗi từ log/DLQ để xác định field xung đột kiểu (ví dụ chuỗi gửi vào field `long` hoặc object thay vì string), chỉnh filter chuẩn hóa trong Logstash hoặc cập nhật mapping cho index mới."
+          - id: D
+            answer: "Ẩn lỗi trong Kibana và bỏ qua dữ liệu bị từ chối"
+            explanation: "Bỏ qua âm thầm sẽ làm mất log quan trọng (thường là chính các log lỗi có cấu trúc bất thường) mà không khắc phục nguyên nhân gốc."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi log đến chậm hơn thời điểm sự kiện, field nào nên giữ timestamp gốc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`_index` thể hiện thời điểm sự kiện đã xảy ra"
+            explanation: "`_index` là trường metadata chứa tên index nơi lưu document, không phải trường kiểu `date` lưu timestamp chi tiết."
+          - id: B
+            answer: "`_routing` thể hiện thời điểm sự kiện đã xảy ra"
+            explanation: "`_routing` là giá trị khóa dùng để xác định shard lưu document, không liên quan đến thời gian sự kiện."
+          - id: C
+            answer: "`@timestamp` thể hiện thời điểm sự kiện đã xảy ra"
+            explanation: "Chính xác. Theo chuẩn ECS và Kibana, trường `@timestamp` cần được phân tích từ thời gian gốc trong nội dung log (nhờ Logstash `date` filter hoặc Ingest `date` processor) để biểu đồ phản ánh đúng thời điểm sự cố, còn thời điểm thu thập có thể lưu riêng ở `event.ingested`."
+          - id: D
+            answer: "`_id` thể hiện thời điểm sự kiện đã xảy ra"
+            explanation: "`_id` là định danh duy nhất của document trong index, không dùng để lưu hay lọc chuỗi thời gian."
+        correctAnswerId: C
+      - index: 6
+        question: "Filebeat registry lưu thông tin nào để tiếp tục đọc file sau khi khởi động lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vị trí đọc của file đã được harvest"
+            explanation: "Chính xác. Filebeat lưu trạng thái file (inode/device ID và byte offset đã đọc và được output xác nhận ACK) vào file registry trên đĩa, giúp đọc nối tiếp đúng vị trí sau khi restart mà không bỏ sót hoặc gửi trùng toàn bộ file."
+          - id: B
+            answer: "Danh sách dashboard đang mở trong Kibana"
+            explanation: "Filebeat chỉ phụ trách đọc log trên host và gửi đi, không giao tiếp hay theo dõi các dashboard đang mở trên trình duyệt Kibana."
+          - id: C
+            answer: "Mapping của index nhận log từ file"
+            explanation: "Mapping nằm trong cluster state của Elasticsearch; registry của Filebeat chỉ theo dõi trạng thái các tệp tin cục bộ."
+          - id: D
+            answer: "Trạng thái replica của Elasticsearch shard"
+            explanation: "Filebeat không giám sát hay lưu trạng thái phân bổ shard nội bộ của Elasticsearch."
+        correctAnswerId: A

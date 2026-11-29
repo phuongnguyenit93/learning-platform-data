@@ -1,0 +1,880 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cơ chế phân giải DNS, Resolver, Cache ứng dụng và Search Suffix"
+    cases:
+      - index: 0
+        situation: "Một sàn thương mại điện tử chuyển website sang hạ tầng mới nhưng chỉ một số khách truy cập được tên miền sau khi đổi địa chỉ IP; nhóm vận hành cần phân biệt dữ liệu trên authoritative DNS, recursive resolver và cache tại máy khách trước khi kết luận sự cố mạng."
+        resolve: "Thực hiện kiểm tra phân tầng từ gốc ra ngoài bằng `dig` trước khi kết luận lỗi hạ tầng web: (1) truy vấn trực tiếp toàn bộ **authoritative nameservers** của domain (`dig @ns1.example.com example.com A +norecurse`) để xác nhận tất cả bản sao authoritative đã cập nhật sang IP mới; (2) truy vấn các **recursive resolver** phổ biến (ISP, `8.8.8.8`, `1.1.1.1`) để xem TTL còn lại đang đếm ngược bao nhiêu; (3) hướng dẫn kiểm tra cache OS/trình duyệt phía khách (`ipconfig /flushdns`, `chrome://net-internals/#dns`). Với các lần chuyển đổi IP sau này, luôn hạ TTL xuống 60–300 giây trước thời điểm cắt chuyển ít nhất bằng thời gian TTL cũ."
+        knowledge: "Chuỗi phân giải DNS gồm 3 tầng tách biệt: **Authoritative DNS** giữ bản ghi gốc của tên miền, **Recursive Resolver** thực hiện tìm kiếm đệ quy và lưu cache theo TTL cho nhiều người dùng, và **Stub Resolver / Browser Cache** lưu tạm tại máy khách; độ trễ lan truyền sau khi đổi IP chính là thời gian hết hạn của bản ghi cũ đang nằm trong các lớp cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java dùng tên miền của dịch vụ thanh toán để kết nối; DNS truy vấn trực tiếp trả IP mới nhưng ứng dụng vẫn cố truy cập IP cũ trong nhiều giờ, khiến nhóm phát triển cần điều tra vòng đời cache phân giải tên trong runtime và hệ điều hành."
+        resolve: "Kiểm tra đồng thời 3 lớp giữ địa chỉ sau DNS trên máy chủ ứng dụng Java: (1) cấu hình **`networkaddress.cache.ttl`** trong JVM (`java.security` hoặc `Security.setProperty` — ở một số cấu hình JVM có `SecurityManager` cũ mặc định cache thành công vô hạn `-1` cho tới khi restart tiến trình) và hạ xuống mức ngắn như `5`–`30` giây (cùng `networkaddress.cache.negative.ttl=0` hoặc ngắn); (2) kiểm tra **HTTP/DB connection pool** đang giữ kết nối TCP mở dài hạn tới IP cũ dù DNS đã đổi (cần cấu hình `maxConnectionAge` / idle eviction); (3) kiểm tra local OS DNS cache daemon (`systemd-resolved`, `nscd`, `dnsmasq`) xem có giữ cache lâu hơn kỳ vọng không."
+        knowledge: "Nhiều runtime (đặc biệt JVM) và connection pool duy trì **DNS cache nội tại trong bộ nhớ** hoặc giữ kết nối TCP keepalive tới IP đã phân giải ban đầu mà không tuân theo việc hỏi lại DNS theo mỗi request; ngay cả khi `dig` trả IP mới, tiến trình Java vẫn tiếp tục dùng IP cũ nếu `networkaddress.cache.ttl` quá lớn hoặc pool không đóng socket cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Mạng nội bộ doanh nghiệp có hai recursive resolver ở hai trung tâm dữ liệu; nhân viên dùng resolver thứ nhất tìm được ứng dụng nhân sự còn người dùng resolver thứ hai nhận lỗi, đặt ra yêu cầu kiểm tra chuỗi phân giải và cấu hình từng resolver."
+        resolve: "Truy vấn thử trực tiếp vào từng resolver (`dig @resolver1 hr.corp.local` và `dig @resolver2 hr.corp.local`) để so sánh cờ phản hồi (`NOERROR` vs `NXDOMAIN`/`SERVFAIL`), giá trị `AUTHORITY`/`ANSWER` và đường forwarding: kiểm tra tệp cấu hình của `resolver2` xem có thiếu **conditional forwarding rule** (hoặc `stub-zone`) cho domain nội bộ `corp.local` về DNS authoritative nội bộ không, có bị lỗi tường lửa/ACL chặn từ DC2 về authoritative nội bộ không, hay đang dùng stale negative cache. Đồng bộ cấu hình resolver giữa hai DC bằng IaC (Ansible/GitOps) và kiểm thử đối chiếu tự động."
+        knowledge: "Tên miền nội bộ (`.corp`, `.internal` hoặc split-horizon private domain) không thể phân giải qua cây DNS công cộng từ Root server; mỗi recursive resolver trong mạng doanh nghiệp bắt buộc phải có cùng quy tắc chuyển tiếp (conditional forwarder/stub zone) và kết nối mạng thông suốt tới authoritative DNS nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy chủ chưa từng truy vấn tên miền của đối tác có độ trễ DNS đầu tiên hơn một giây, trong khi các lần truy vấn sau chỉ vài mili giây; đội SRE cần xác định thời gian tiêu tốn ở các bước từ root, TLD đến authoritative server."
+        resolve: "Sử dụng `dig +trace partner.example.com` (và đo thời gian từng chặng tới từng nameserver bằng `dig @<server> ...`) để tách rõ độ trễ ở từng bước của cây phân giải: hỏi Root server (`.`), hỏi TLD server (`.com`), theo dõi chuỗi CNAME/NS nếu có nhiều lớp ủy quyền chéo, và cuối cùng hỏi authoritative server của đối tác; kiểm tra xem nguyên nhân >1 giây là do recursive resolver nội bộ nằm xa về mặt địa lý với authoritative server, do chuỗi CNAME dài qua nhiều nhà cung cấp, do một NS trong danh sách không phản hồi làm resolver mất 1–2 giây timeout trước khi chuyển NS khác, hay do cache TTL quá ngắn."
+        knowledge: "Khi cache của recursive resolver bị **cold miss**, nó phải thực hiện chuỗi truy vấn tuần tự qua Root -> TLD -> Authoritative (cộng thêm các bước theo dõi `CNAME` và tìm địa chỉ `A`/`AAAA` cho tên `NS` nếu nằm ngoài zone); từ lần thứ hai trở đi, kết quả được phục vụ trực tiếp từ RAM cache của resolver chỉ mất vài mili-giây cho đến khi hết TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ API công khai được truy vấn từ nhiều quốc gia nhưng có lúc resolver quay lại cùng authoritative server không phản hồi; khách tại một số khu vực báo lỗi phân giải dù máy chủ web vẫn hoạt động bình thường."
+        resolve: "Kiểm tra danh sách toàn bộ bản ghi `NS` của dịch vụ (`dig example.com NS` và kiểm tra từng NS bằng `dig @nsX.example.com api.example.com`) để phát hiện **một nameserver bị chết, bị chặn cổng 53 UDP/TCP ở một vùng địa lý hoặc trả phản hồi lỗi (lame delegation)** trong khi các NS khác vẫn sống; gỡ bỏ ngay nameserver lỗi hoặc khắc phục vấn đề mạng/Anycast tại PoP gặp sự cố, đồng thời triển khai authoritative DNS phân tán đa vùng (Anycast toàn cầu hoặc Secondary DNS đa nhà cung cấp) kèm giám sát từ nhiều điểm đo quốc tế."
+        knowledge: "Recursive resolver chọn trong tập hợp `NS` dựa trên thuật toán đo độ trễ (RTT smoothing / SRTT) và lưu tạm trạng thái lỗi; nếu một authoritative NS bị sập cục bộ theo khu vực hoặc cấu hình bất đồng bộ, resolver tại khu vực đó vẫn có thể thử lặp lại vào NS lỗi gây timeout hoặc nhận phản hồi `SERVFAIL` dù máy chủ web vẫn khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng dùng hostname ngắn để gọi dịch vụ trong mạng doanh nghiệp; máy tính ở văn phòng tự bổ sung search suffix còn container production thì không, khiến hai môi trường phân giải tên sang các đích khác nhau."
+        resolve: "Loại bỏ hoàn toàn việc phụ thuộc vào hostname ngắn (unqualified single-label name như `auth-service`) trong cấu hình ứng dụng: chuẩn hóa mọi biến môi trường kết nối trên cả môi trường dev, văn phòng lẫn container production dùng **FQDN đầy đủ** (ví dụ `auth-service.prod.internal` hoặc có dấu chấm cuối trong một số ngữ cảnh cần tránh ghép suffix); kiểm tra `/etc/resolv.conf` (`search` và `ndots`) giữa máy trạm văn phòng và container production để cấu hình nhất quán hoặc tắt search domain tự động gây mơ hồ."
+        knowledge: "Stub resolver của hệ điều hành khi nhận tên miền có ít dấu chấm hơn ngưỡng `ndots` sẽ tự động ghép lần lượt các hậu tố trong danh sách `search` của `/etc/resolv.conf` (do DHCP/VPN cấp ở văn phòng nhưng khác hoàn toàn trong container/Kubernetes); dùng FQDN đầy đủ loại bỏ sự phụ thuộc vào cấu hình `resolv.conf` từng môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ủy quyền Zone (NS), Glue Record, SOA và Đồng bộ Secondary"
+    cases:
+      - index: 0
+        situation: "Sau khi công ty mua thêm một tên miền, kỹ sư cập nhật bản ghi tại nhà cung cấp DNS cũ nhưng truy vấn của khách vẫn trả kết quả từ nhà cung cấp mới; cần xác định NS delegation đang thực sự có hiệu lực tại cấp đăng ký."
+        resolve: "Chạy `dig +trace example.com` (hoặc truy vấn trực tiếp TLD server như `dig @a.gtld-servers.net example.com NS`) và kiểm tra thông tin WHOIS/RDAP của registrar để xem **bản ghi `NS` ủy quyền ở cấp domain cha (registry)** hiện đang trỏ về nhà cung cấp nào; nếu registry đã trỏ sang nhà cung cấp mới thì mọi chỉnh sửa trên bảng điều khiển nhà cung cấp cũ hoàn toàn không có tác dụng với người dùng ngoài Internet — cần thực hiện cập nhật bản ghi tại đúng nhà cung cấp DNS đang được ủy quyền (hoặc đổi lại nameserver ở registrar nếu muốn dùng nhà cung cấp cũ)."
+        knowledge: "Chuỗi phân giải DNS đi từ trên xuống (Root -> TLD Registry -> Nameserver được ủy quyền): tập bản ghi `NS` khai báo tại **parent zone (registry/registrar)** mới là điểm quyết định recursive resolver trên Internet sẽ đi tới nhà cung cấp DNS nào, bất kể bạn vẫn còn một bản sao zone cũ nằm trên hệ thống của nhà cung cấp khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tên miền được đăng ký thành công và có A record tại bảng quản trị DNS, nhưng công cụ truy vấn đi từ root không tìm thấy máy chủ có thẩm quyền cho zone; đội hạ tầng cần xem lại chuỗi ủy quyền từ domain cha."
+        resolve: "Kiểm tra tại bảng quản trị của **Registrar** xem đã khai báo cặp nameserver (`NS` delegation) vào domain cha (TLD registry) chưa, và kiểm tra trạng thái domain (`clientHold` / `serverHold` do chưa xác minh email WHOIS hoặc tên miền hết hạn khiến registry tạm ngừng xuất bản NS delegation); sau khi cập nhật đúng cặp `NS` của nhà cung cấp DNS tại Registrar và xác nhận trạng thái domain `Active`/`ok`, kiểm tra lại bằng `dig +trace` cho tới khi thấy TLD trả về đúng phần `AUTHORITY` chứa `NS` của bạn."
+        knowledge: "Việc tạo zone và bản ghi `A` trên authoritative DNS server chỉ có hiệu lực nội bộ trên server đó cho tới khi **parent zone (TLD)** xuất bản bản ghi ủy quyền `NS` trỏ tới nameserver đó; thiếu bước ủy quyền ở Registrar hoặc bị trạng thái `Hold` khiến chuỗi phân giải từ Root dừng ngay ở tầng TLD với `NXDOMAIN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức chuyển toàn bộ authoritative DNS sang nhà cung cấp khác, nhưng bản ghi NS ở registry và NS bên trong zone không đồng nhất; người dùng nhận phản hồi không ổn định tùy đường đi của resolver."
+        resolve: "Thực hiện rà soát và đồng bộ tuyệt đối tập bản ghi `NS` giữa **parent zone (tại Registrar)** và **child zone (bên trong file/cấu hình zone của authoritative DNS mới)**: bảo đảm cả hai nơi liệt kê **cùng một tập tên `NS` giống hệt nhau**, và trong giai đoạn chuyển tiếp hai nhà cung cấp DNS nếu muốn chạy song song không gián đoạn thì phải đồng bộ nội dung zone (bản ghi `A`/`TXT`/`MX`) giống nhau giữa cả hai hệ thống trước khi cắt bỏ NS cũ khỏi cả registry lẫn child zone."
+        knowledge: "Mặc dù ủy quyền bắt đầu từ bản ghi `NS` ở parent zone, theo giao thức DNS thì bản ghi `NS` nằm bên trong child zone mới có thẩm quyền cao hơn (authoritative) và được recursive resolver dùng để ghi đè vào cache; sự bất đồng nhất giữa parent `NS` và child `NS` (lame/split delegation) khiến resolver lúc hỏi nhà cung cấp cũ lúc hỏi nhà cung cấp mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy chủ có thẩm quyền cho zone của doanh nghiệp nằm ngay dưới chính tên miền được ủy quyền; khi sửa NS của domain cha nhưng thiếu thông tin địa chỉ tương ứng, một số resolver không tìm được đường tới nameserver mới."
+        resolve: "Đăng ký và xuất bản **Glue Records (`A`/`AAAA` của `ns1.example.com`, `ns2.example.com`) ngay tại domain cha (Registrar / Registry)** đối với các nameserver nằm bên trong chính zone mà nó phục vụ (**in-bailiwick nameservers**); kiểm chứng lại bằng cách hỏi trực tiếp TLD server (`dig @tld-server example.com NS`) và xác nhận trong phần `ADDITIONAL SECTION` của gói trả lời có kèm sẵn IP của `ns1.example.com` và `ns2.example.com`."
+        knowledge: "Khi nameserver của `example.com` mang tên `ns1.example.com` (in-bailiwick), để tìm IP của `ns1.example.com` thì resolver lại cần hỏi chính `example.com`, tạo ra vòng lặp phụ thuộc (chicken-and-egg problem); **Glue Record** là bản ghi `A`/`AAAA` đi kèm trong phần `Additional` của bản ủy quyền ở parent zone để phá vỡ vòng lặp này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp có hai authoritative server được khai báo trong NS nhưng chỉ một máy phục vụ bản zone mới; truy vấn trực tiếp từng máy trả đáp án khác nhau, làm quá trình đổi IP của ứng dụng bị phân mảnh theo người dùng."
+        resolve: "Truy vấn kiểm tra `SOA serial` trực tiếp trên từng máy trong danh sách `NS` (`dig @ns1... example.com SOA +short` vs `dig @ns2...`) để xác định ngay node nào đang bị lệch phiên bản zone; khắc phục bằng cách kiểm tra cấu hình đồng bộ (tại sao `NOTIFY`/`AXFR`/`IXFR` hoặc API đồng bộ giữa primary và secondary NS bị lỗi — thường do tường lửa chặn TCP/53, sai khóa TSIG hoặc quên tăng `SOA serial`), buộc đồng bộ lại (`rndc retransfer` / đồng bộ cấu hình) và thêm giám sát kiểm tra `SOA serial` khớp nhau 100% trên mọi `NS` trước khi kết thúc mọi đợt thay đổi DNS."
+        knowledge: "Recursive resolver coi mọi máy chủ liệt kê trong tập `NS` đều ngang quyền và tự do chọn một máy dựa trên độ trễ hoặc vòng tròn; nếu `ns1` và `ns2` giữ hai phiên bản dữ liệu khác nhau, người dùng sẽ nhận hai địa chỉ IP khác nhau tùy thuộc resolver của họ hỏi trúng nameserver nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau khi người quản trị thay SOA serial nhưng bản zone trên secondary DNS vẫn giữ dữ liệu của tuần trước, đội vận hành cần điều tra cơ chế đồng bộ zone và việc secondary phát hiện thay đổi."
+        resolve: "Kiểm tra theo 3 bước: (1) xác nhận `SOA serial` mới **lớn hơn** serial cũ (theo chuẩn `YYYYMMDDnn` và đúng số học serial) chứ không nhỏ hơn hoặc giữ nguyên (nếu sửa nhầm số serial nhỏ hơn khiến secondary bỏ qua); (2) kiểm tra luồng `DNS NOTIFY` từ primary tới IP của secondary và mở thông **TCP cổng 53** (kèm ACL `allow-transfer` + khóa TSIG khớp) giữa primary và secondary để secondary thực hiện `AXFR`/`IXFR` ngay lập tức; (3) kiểm tra thông số `SOA refresh` và `retry` (nếu `refresh` đặt quá dài hoặc `NOTIFY` bị chặn, secondary chỉ kiểm tra lại sau hết chu kỳ `refresh`), đọc log lỗi transfer trên secondary và ép tải lại thủ công (`rndc retransfer`) sau khi thông luồng."
+        knowledge: "Secondary authoritative server chỉ kéo bản zone mới (`IXFR`/`AXFR`) khi nhận được gói `NOTIFY` từ primary hoặc khi hết thời gian `SOA Refresh`, và **chỉ tải về nếu `SOA serial` của primary lớn hơn serial hiện tại của nó** theo phép so sánh Serial Number Arithmetic (RFC 1982); quên tăng serial hoặc chặn TCP/53 làm secondary giữ mãi bản cũ cho tới khi hết `SOA Expire`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tên miền có SOA và các bản ghi phân giải hợp lệ trên authoritative server nhưng resolver công cộng trả SERVFAIL; nhóm kỹ thuật cần so sánh truy vấn authoritative với recursive để tìm chỗ phát sinh lỗi."
+        resolve: "So sánh kết quả `dig @authoritative_ip domain` với `dig @8.8.8.8 domain +cd` (checking disabled): (1) nếu thêm `+cd` mà `8.8.8.8` trả kết quả bình thường còn bỏ `+cd` trả `SERVFAIL`, nguyên nhân chắc chắn là **lỗi xác thực DNSSEC** (sai DS ở parent, RRSIG hết hạn, thiếu NSEC/NSEC3); (2) nếu `+cd` vẫn `SERVFAIL`, kiểm tra bằng `dig +trace` xem có lỗi chuỗi ủy quyền NS ở parent (lame delegation, firewall chặn truy vấn từ resolver công cộng, sai EDNS/MTU hoặc vòng lặp CNAME) mà khi hỏi trực tiếp vào authoritative từ mạng nội bộ không gặp phải."
+        knowledge: "Authoritative server không chạy quy trình xác thực chuỗi tin cậy DNSSEC hay đi tìm ủy quyền từ Root, nên hỏi trực tiếp authoritative vẫn thấy `NOERROR`; trong khi đó recursive resolver trả `SERVFAIL` mỗi khi gặp lỗi DNSSEC validation, đứt chuỗi ủy quyền từ domain cha, hết thời gian chờ toàn bộ danh sách NS hoặc vòng lặp CNAME vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một công ty dùng cùng hostname cho ứng dụng web và hệ thống giám sát; thay bản ghi A được vài phút thì một số người dùng truy cập nhầm môi trường staging, đòi hỏi xác minh tác động của zone và cấu hình resolver đang sử dụng."
+        resolve: "Tách biệt tên miền rõ ràng giữa các môi trường và dịch vụ (dùng `app.example.com` cho production, `app.staging.example.com` cho staging, `monitor.example.com` cho giám sát) thay vì tái sử dụng cùng hostname hay ghi đè lẫn nhau; kiểm tra ngay trên **authoritative zone** công khai lẫn **internal/split-horizon zone** xem kỹ sư có sửa nhầm bản ghi `A` của production thành IP của staging hay không, hoặc có máy client nào đang dùng search suffix/file `/etc/hosts` trỏ nhầm vào bản ghi staging nội bộ rồi khắc phục triệt để."
+        knowledge: "Dùng chung hostname hoặc chia sẻ cùng một cấu trúc search suffix giữa môi trường staging và production rất dễ gây nhầm lẫn khi cập nhật zone hoặc khi resolver bổ sung hậu tố tìm kiếm khác nhau giữa các phân mạng, dẫn lưu lượng người dùng thật vào hệ thống thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bản ghi cơ bản: A, AAAA, CNAME, Alias và TXT"
+    cases:
+      - index: 0
+        situation: "Một nhóm thêm CNAME cho tên phụ của website nhưng vẫn giữ A record ngay trên cùng tên đó; công cụ quản lý từ chối cấu hình hoặc các nhà cung cấp thể hiện kết quả khác nhau, khiến nhóm cần đánh giá ràng buộc loại bản ghi."
+        resolve: "Tuân thủ nghiêm ngặt quy tắc RFC bằng cách **xóa bỏ hoàn toàn bản ghi `A` (hoặc `AAAA`, `MX`, `TXT`) trên cùng nhãn tên miền nếu muốn đặt `CNAME`** tại nhãn đó (`sub.example.com` chỉ được giữ duy nhất một `CNAME`, ngoại trừ các bản ghi DNSSEC như `RRSIG`/`NSEC` đi kèm); ngược lại, nếu bắt buộc cần giữ nhiều loại bản ghi khác nhau trên cùng tên đó (như cả `A` và `TXT`/`MX`), hãy bỏ `CNAME` và trỏ trực tiếp bằng `A`/`AAAA` (hoặc dùng tên phụ riêng như `_verify.sub.example.com` cho `TXT`)."
+        knowledge: "Theo chuẩn DNS (RFC 1034 / RFC 1912), bản ghi `CNAME` mang tính độc quyền tuyệt đối (**CNAME and other data rule**): một tên miền có `CNAME` không được phép tồn tại bất kỳ bản ghi tài nguyên thông thường nào khác trên chính tên đó vì `CNAME` biến toàn bộ tên đó thành bí danh sang đích khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp muốn đặt CNAME trực tiếp tại đỉnh zone đang có SOA và NS; giao diện nhà cung cấp hỗ trợ một cơ chế alias riêng nhưng đội phát triển tưởng đó là CNAME chuẩn, dẫn đến khác biệt khi chuyển nhà cung cấp."
+        resolve: "Hiểu rõ tại đỉnh zone (`apex`, ví dụ `example.com`) **không bao giờ được phép đặt `CNAME` chuẩn** vì đỉnh zone bắt buộc phải chứa `SOA` và `NS`; khi dùng cơ chế đặc thù của từng nhà cung cấp (`AWS Route 53 Alias`, `Cloudflare CNAME Flattening`, `NS1/DNSimple ALIAS/ANAME`), hệ thống DNS đó thực chất tự phân giải đích phía sau rồi trả ra bản ghi **`A`/`AAAA` phẳng** cho client. Khi chuẩn bị chuyển sang nhà cung cấp DNS khác, phải kiểm tra trước xem nhà cung cấp đích có hỗ trợ tính năng `ALIAS`/`ANAME`/flattening tương đương tại apex hay không (hoặc đặt web chính ở `www.example.com` dùng `CNAME` chuẩn và redirect từ apex dùng `A` tĩnh)."
+        knowledge: "Vì đỉnh zone luôn chứa `SOA` và `NS`, quy tắc cấm `CNAME` tồn tại chung với bản ghi khác khiến `CNAME` chuẩn bất hợp pháp tại apex; `ALIAS`/`ANAME`/`CNAME Flattening` là mở rộng độc quyền phía authoritative server giúp tổng hợp tự động bản ghi `A`/`AAAA` tại apex chứ không phải bản ghi `CNAME` trong giao thức DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cổng thương mại đặt chuỗi CNAME qua ba nhà cung cấp dịch vụ; một đích trung gian bị xóa khiến khách truy cập không được dù hostname công khai vẫn có CNAME, buộc nhóm kiểm tra toàn bộ đường tham chiếu."
+        resolve: "Chạy `dig portal.example.com` (hoặc `dig +trace`) để kiểm tra đầy đủ **toàn bộ chuỗi `CNAME` từ đầu đến bản ghi `A`/`AAAA` cuối cùng**: xác định mắt xích trung gian nào đang trả `NXDOMAIN` (dangling CNAME) hoặc mất bản ghi ở nhà cung cấp thứ ba, khôi phục hoặc trỏ lại `CNAME` về đích đang hoạt động (hoặc rút gọn chuỗi CNAME xuống còn 1 bước trực tiếp nếu được để giảm độ trễ phân giải và tránh rủi ro subdomain takeover); đồng thời thiết lập giám sát định kỳ kiểm tra phân giải đầu-cuối tới IP thật và cảnh báo khi chuỗi CNAME trỏ tới đích `NXDOMAIN`."
+        knowledge: "Khi bản ghi `CNAME` trỏ qua nhiều tên trung gian (`A -> B -> C -> IP`), sự sẵn sàng của dịch vụ phụ thuộc vào toàn bộ chuỗi liên kết: nếu tên trung gian `B` hoặc đích cuối `C` bị xóa (`dangling DNS`), hệ thống không chỉ mất kết nối mà còn mở ra lỗ hổng **Subdomain Takeover** nếu kẻ tấn công đăng ký lại tên tài nguyên đích trên nhà cung cấp cloud đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng nội bộ đã chuyển sang IPv6 nhưng hostname vẫn trả cả bản ghi A và AAAA; một phần máy khách thử IPv6 đến máy chủ chưa cấu hình đúng rồi phản hồi chậm, khiến nhóm mạng cần đánh giá hai đường kết nối."
+        resolve: "Kiểm tra lại khả năng phục vụ thực tế trên địa chỉ IPv6 của từng máy chủ backend: nếu máy chủ đích chưa lắng nghe cổng dịch vụ trên IPv6 hoặc firewall/routing IPv6 chưa thông suốt thì **gỡ bỏ bản ghi `AAAA`** khỏi DNS (hoặc sửa hoàn chỉnh cấu hình dịch vụ + firewall IPv6 trước rồi mới công bố `AAAA`), không để tồn tại `AAAA` 'chết'; đồng thời kiểm tra cơ chế **Happy Eyeballs (RFC 8305)** của client vì các thư viện mạng cũ không có Happy Eyeballs sẽ chờ hết TCP SYN timeout trên IPv6 (vài chục giây) trước khi thử fallback sang IPv4."
+        knowledge: "Hệ điều hành hiện đại (RFC 6724) thường ưu tiên địa chỉ IPv6 (`AAAA`) hơn IPv4 (`A`) khi DNS trả về cả hai (dual-stack): nếu hạ tầng IPv6 bị drop gói im lặng ở firewall thay vì trả ICMPv6/TCP RST, các client không cài Happy Eyeballs sẽ bị treo chờ timeout rất lâu trước khi quay về IPv4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ mới khai báo duy nhất AAAA record nhưng có khách ở mạng chỉ hỗ trợ IPv4; lỗi truy cập bị báo thành lỗi DNS mặc dù resolver trả lời bình thường, khiến đội hỗ trợ cần phân biệt phân giải tên với kết nối IP."
+        resolve: "Hướng dẫn bộ phận hỗ trợ và giám sát kiểm tra tách biệt hai lớp bằng `dig service.example.com A` và `dig service.example.com AAAA`: ở đây DNS vẫn trả lời bình thường (`NOERROR` với phần `ANSWER` rỗng khi hỏi `A` — gọi là `NODATA`, và có IPv6 khi hỏi `AAAA`), lỗi nằm ở chỗ máy khách IPv4-only không có bản ghi `A` để mở socket TCP tới dịch vụ IPv6-only; khắc phục triệt để bằng cách triển khai **Dual-Stack** (cấp thêm IPv4 qua Load Balancer/CDN/NAT64 gateway và xuất bản đồng thời bản ghi `A` bên cạnh `AAAA`) nếu còn phục vụ người dùng mạng IPv4-only."
+        knowledge: "Phản hồi `NOERROR` không có bản ghi `A` (`NODATA`) khi hỏi dịch vụ chỉ có `AAAA` không phải là lỗi máy chủ DNS mà là tín hiệu chính xác cho biết tên miền chỉ có địa chỉ IPv6; người dùng ở mạng chỉ có IPv4 bắt buộc cần địa chỉ `A` (hoặc lớp dịch giao thức NAT64/Proxy dual-stack) mới thiết lập được kết nối IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm vận hành thêm bản ghi TXT để xác minh quyền sở hữu domain với nền tảng SaaS; bản ghi được tạo ở tên sai cấp trong zone nên nền tảng tiếp tục báo không xác minh được."
+        resolve: "Kiểm tra lại hướng dẫn xác minh của nền tảng SaaS và truy vấn đúng tên miền kiểm chứng bằng `dig _verify.example.com TXT` (hoặc `dig example.com TXT` nếu đặt ở apex): lỗi phổ biến nhất khi nhập trên giao diện quản trị DNS là **gõ lặp lại tên miền cha** (ví dụ nhập `_saas-challenge.example.com` vào ô `Host/Name` vốn tự động nối thêm `.example.com` thành `_saas-challenge.example.com.example.com`), hoặc thiếu dấu chấm cuối `.` trong bind zone file, hoặc đặt nhầm lên subdomain thay vì apex `@`; sửa lại đúng tên `Host/Name` (dùng `@` cho apex hoặc chỉ phần tiền tố con theo quy ước giao diện nhà cung cấp) và kiểm tra lại bằng `dig`."
+        knowledge: "Hầu hết giao diện quản lý DNS tự động nối tên zone gốc vào sau trường `Name/Host` nếu không có quy ước khác (hoặc yêu cầu `@` đại diện cho đỉnh zone); một sai sót nhỏ ở cấp tên miền tạo ra bản ghi ở sai nhánh cây DNS khiến mọi truy vấn xác minh từ bên ngoài nhận `NXDOMAIN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bản ghi Email và Chứng chỉ: MX, SPF, DKIM, DMARC và CAA"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp đổi nhà cung cấp email nhưng bản ghi MX vẫn trỏ máy chủ cũ ở mức ưu tiên thấp hơn; thư gửi tới tên miền thỉnh thoảng đi sai hệ thống và bị trả lại, khiến nhóm cần kiểm tra thứ tự cùng trạng thái máy chủ nhận thư."
+        resolve: "Kiểm tra tập bản ghi `MX` (`dig example.com MX +short`): theo chuẩn DNS, giá trị số `preference` **nhỏ hơn có độ ưu tiên cao hơn** (ví dụ `10` ưu tiên hơn `20`), nhưng khi máy chủ chính (`10`) tạm bận, lỗi mạng tạm thời hoặc có spammer cố tình nhắm vào MX dự phòng (`20`), máy gửi sẽ chuyển sang máy chủ cũ có số ưu tiên lớn hơn và bị trả lại thư nếu hòm thư cũ đã tắt. Khắc phục bằng cách **xóa hoàn toàn bản ghi `MX` trỏ về nhà cung cấp email cũ** ngay sau khi hoàn tất chuyển đổi hòm thư (giảm TTL trước lúc chuyển để cập nhật nhanh), chỉ giữ các máy chủ nhận thư thực sự đang hoạt động của hệ thống mới."
+        knowledge: "Trong bản ghi `MX`, số ưu tiên nhỏ hơn được thử trước (`priority 10` trước `priority 20`), nhưng mọi bản ghi `MX` tồn tại trong zone đều có thể được máy gửi sử dụng làm điểm dự phòng khi máy ưu tiên cao bị trễ hoặc timeout; giữ lại `MX` cũ sau khi đã đóng hộp thư cũ chắc chắn gây thất lạc hoặc trả lại thư (bounce)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống email doanh nghiệp gửi qua hai dịch vụ nhưng bản ghi SPF chỉ cho phép một nguồn; thư đi từ dịch vụ còn lại bị đánh dấu giả mạo, đòi hỏi đội vận hành đánh giá bản ghi TXT và giới hạn của các truy vấn xác minh."
+        resolve: "Hợp nhất cả hai dịch vụ gửi thư vào **duy nhất một bản ghi `TXT` bắt đầu bằng `v=spf1`** tại tên miền gửi (tuyệt đối **không tạo hai bản ghi SPF riêng biệt** vì sẽ làm vô hiệu cả hai với kết quả `PermError`), ví dụ `v=spf1 include:_spf.provider1.com include:spf.provider2.com ~all`; đồng thời kiểm tra tổng số lượt tra cứu DNS lồng nhau (**SPF 10 DNS lookup limit** theo RFC 7208 — bao gồm mọi `include`, `a`, `mx`, `ptr`, `exists`, `redirect`): nếu tổng số lookup vượt quá 10 sẽ gặp `PermError`, cần tối ưu bằng cách thay `a`/`mx` dư thừa thành `ip4:` trực tiếp, dùng subdomain riêng (`mail.example.com`) cho dịch vụ marketing hoặc dùng kỹ thuật SPF flattening được tự động hóa."
+        knowledge: "Giao thức SPF (RFC 7208) quy định: (1) mỗi tên miền chỉ được có **tối đa một bản ghi `TXT` `v=spf1`**; (2) bộ kiểm tra chỉ được phép thực hiện tối đa **10 DNS lookup** để giải mã toàn bộ cây `include`; vi phạm một trong hai quy tắc trên đều dẫn tới `SPF PermError` và khiến thư bị đánh dấu giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi thay khóa ký email DKIM, thư từ hệ thống mới không vượt kiểm tra tại một số nhà nhận; DNS selector đã có hai phiên bản ở những resolver khác nhau và nhóm cần phân tích quá trình chuyển khóa cùng thời gian tồn tại cache."
+        resolve: "Không bao giờ ghi đè trực tiếp khóa công khai mới lên cùng tên **DKIM selector** cũ khi hệ thống đang gửi thư: chuẩn hóa quy trình xoay khóa DKIM không gián đoạn bằng **hai selector khác tên** (ví dụ cũ là `s1._domainkey.example.com`, mới là `s2._domainkey.example.com`): (1) xuất bản bản ghi `TXT` cho selector mới `s2` lên DNS trước và kiểm tra lan truyền xong trên toàn bộ resolver (đợi đủ thời gian TTL); (2) chuyển máy chủ gửi thư sang ký bằng khóa riêng của `s2`; (3) chỉ xóa bản ghi `s1` cũ sau khi mọi email cũ còn nằm trong hàng đợi retry (thường 3–7 ngày) đã giao hết và cache DNS của `s1` đã hết hạn."
+        knowledge: "Vì máy chủ nhận thư truy vấn bản ghi `TXT` tại `<selector>._domainkey.<domain>` và lưu cache theo TTL DNS, việc sửa đè khóa mới lên cùng một selector khiến thư đang xếp hàng ký bằng khóa cũ bị kiểm tra bằng khóa mới (hoặc ngược lại do cache cũ), gây thất bại chữ ký DKIM hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Tổ chức bật chính sách DMARC chặt hơn nhưng chưa thống nhất cấu hình của các dịch vụ gửi mail thay mặt domain; một số hóa đơn hợp lệ bị từ chối, khiến đội kỹ thuật cần đối chiếu kết quả xác thực và chính sách xuất bản qua DNS."
+        resolve: "Hạ tạm chính sách tại `_dmarc.example.com` từ `p=reject` xuống `p=none` (hoặc `p=quarantine` kèm `pct=10`) với địa chỉ nhận báo cáo tổng hợp `rua=mailto:dmarc-reports@example.com` để thu thập ngay báo cáo DMARC XML hằng ngày mà không chặn hóa đơn thật; phân tích báo cáo để liệt kê đủ mọi dịch vụ gửi mail bên thứ ba (hóa đơn điện tử, CRM, CSKH), kiểm tra từng nguồn đã đạt **SPF alignment hoặc DKIM alignment** (tên miền ký DKIM `d=` hoặc `Return-Path` khớp với domain trong header `From:`, tốt nhất dùng subdomain riêng như `billing.example.com` cho bên thứ ba) rồi mới nâng dần `p=quarantine` lên `p=reject`."
+        knowledge: "DMARC chỉ đạt `PASS` khi **ít nhất một trong hai cơ chế SPF hoặc DKIM vừa vượt qua xác thực kỹ thuật vừa thỏa mãn alignment** (tên miền xác thực khớp với tên miền hiển thị ở `From:`); bật `p=reject` khi chưa rà soát xong toàn bộ dịch vụ gửi mail thứ ba qua báo cáo `rua` ở chế độ `p=none` tất yếu làm rớt email nghiệp vụ hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhà cung cấp chứng chỉ không cấp được chứng chỉ TLS cho domain dù website hoạt động bình thường; bản ghi CAA giới hạn nhà cấp phép đã được thiết lập từ trước và nhóm vận hành cần đánh giá quyền cấp chứng chỉ."
+        resolve: "Truy vấn kiểm tra toàn bộ cây bản ghi `CAA` từ tên miền con lên tới apex (`dig sub.example.com CAA` và `dig example.com CAA`): xác minh xem danh sách tag `issue` (cho chứng chỉ thường) và `issuewild` (cho chứng chỉ wildcard `*.example.com`) có liệt kê tên miền CA mới đang xin cấp hay không, và kiểm tra không có bản ghi `CAA` ở tầng domain con vô tình ghi đè chính sách của apex. Cập nhật bổ sung bản ghi `CAA` cho phép CA mới (ví dụ `0 issue \"letsencrypt.org\"` — viết không ngoặc kép trong YAML hoặc dùng tên CA hợp lệ) hoặc giữ chặt danh sách CA được duyệt theo chính sách bảo mật tổ chức."
+        knowledge: "Theo quy định bắt buộc của CA/Browser Forum (RFC 8659), mọi Certificate Authority trước khi cấp phát chứng chỉ TLS phải kiểm tra bản ghi `CAA` đi ngược từ hostname lên tới đỉnh zone: nếu tồn tại ít nhất một bản ghi `CAA` mà không liệt kê CA đó trong `issue`/`issuewild`, CA **bắt buộc phải từ chối cấp chứng chỉ** để ngăn việc cấp chứng chỉ trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bản ghi dịch vụ và Phân giải ngược: SRV, MX-CNAME, PTR và HTTPS/SVCB"
+    cases:
+      - index: 0
+        situation: "Ứng dụng điện thoại nội bộ sử dụng SRV để tìm máy chủ thoại theo giao thức và cổng; bản ghi SRV có trọng số và mức ưu tiên không đúng khiến cuộc gọi dồn vào một máy dù còn nhiều máy khỏe."
+        resolve: "Kiểm tra cấu trúc 4 trường của bản ghi `SRV` (`_sip._tcp.example.com` -> `priority weight port target`) bằng `dig _sip._tcp.example.com SRV`: xác nhận hai máy chủ cần chia tải đang có **cùng giá trị `priority`** (vì trong SRV, client luôn dùng máy có số `priority` nhỏ nhất trước và chỉ chuyển sang `priority` lớn hơn khi máy ưu tiên cao chết), và điều chỉnh trường **`weight`** tỷ lệ thuận với năng lực chia tải mong muốn (ví dụ đều để `weight = 50` và `50` thay vì một máy `100` máy kia `0` hoặc khác `priority`); đồng thời đảm bảo `target` của SRV trỏ về hostname có bản ghi `A`/`AAAA` trực tiếp (không trỏ qua `CNAME`)."
+        knowledge: "Trong bản ghi `SRV` (RFC 2782), `priority` quy định thứ bậc ưu tiên nghiêm ngặt (số nhỏ hơn được chọn trước tuyệt đối), còn `weight` chỉ dùng để chia tải xác suất giữa các máy chủ có **cùng giá trị `priority`**; đặt nhầm `priority` khác nhau cho các máy active-active sẽ dồn 100% lưu lượng vào đúng một máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống thư tín sử dụng dịch vụ nhận email bên ngoài nhưng bản ghi MX tham chiếu một tên chỉ có CNAME; nhóm quản trị nhận phản ánh một số bên gửi từ chối phát thư và phải đánh giá tính tương thích của cấu hình."
+        resolve: "Sửa lại bản ghi `MX` để trường đích (`target`) trỏ trực tiếp tới **hostname chính thức (canonical hostname) có bản ghi `A`/`AAAA` trực tiếp** do nhà cung cấp dịch vụ email cung cấp (ví dụ `mx1.mailprovider.net` thay vì một bí danh nội bộ `mail-alias.example.com` vốn là `CNAME`), đồng thời xóa bỏ trung gian `CNAME` ra khỏi đường trỏ `MX`. Nếu cần dùng tên miền riêng dễ nhớ, đặt trực tiếp bản ghi `A`/`AAAA` cho `mail.example.com` rồi trỏ `MX` về `mail.example.com`."
+        knowledge: "Chuẩn DNS và SMTP (RFC 2181 & RFC 5321) **cấm bản ghi `MX` (cũng như `NS`, `SRV`) trỏ đến một `CNAME`**: dù một số MTA khoan dung vẫn tự giải mã thêm bước nữa, nhiều máy chủ email tuân thủ chuẩn chặt sẽ từ chối giao thư hoặc phát sinh lỗi tra cứu bổ sung không ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty kiểm soát đăng nhập máy chủ bằng PTR cho IP đầu vào; reverse lookup trả tên khác với hostname chính và chính sách xác minh bị lỗi, khiến nhóm mạng cần xem xét zone reverse và đối chiếu chiều thuận."
+        resolve: "Kiểm tra phân giải hai chiều bằng `dig -x <IP>` (lấy tên `PTR` trong zone `in-addr.arpa`/`ip6.arpa`) và kiểm tra ngược lại `dig <tên_PTR> A`: thực hiện **Forward-Confirmed Reverse DNS (FCrDNS)** bằng cách cập nhật bản ghi `PTR` của IP đầu vào tại nơi quản lý dải IP (ISP hoặc bảng quản trị Reverse DNS của nhà cung cấp cloud) sao cho trả về đúng hostname chính thức, đồng thời bảo đảm hostname chính thức đó cũng có bản ghi `A`/`AAAA` trỏ ngược lại chính xác địa chỉ IP kia; tuy nhiên về mặt an ninh đăng nhập, bổ sung xác thực mật mã (SSH keys/mTLS) thay vì chỉ tin cậy PTR vốn phụ thuộc bên giữ IP."
+        knowledge: "Xác minh **FCrDNS (Forward-Confirmed Reverse DNS)** đòi hỏi hai chiều khớp nhau hoàn toàn: `IP -> PTR -> Hostname` và `Hostname -> A/AAAA -> đúng IP ban đầu`; do bản ghi `PTR` nằm trong zone `in-addr.arpa` thuộc quyền quản lý của nhà cung cấp sở hữu khối IP chứ không nằm trong zone tên miền thông thường của doanh nghiệp, hai bản ghi thường bị lệch nhau nếu không đồng bộ cả hai nơi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp gửi email từ nhiều hostname dùng chung IP công cộng; PTR đã khai báo trả tên không khớp với bản ghi thuận của máy gửi, còn nhà cung cấp IP quản lý zone reverse, khiến việc xác minh máy chủ gửi thư thất bại."
+        resolve: "Thống nhất **một định danh HELO/EHLO chính thức duy nhất** cho máy chủ/relay gửi thư (ví dụ `smtp-out1.example.com`), thiết lập bản ghi thuận `A` cho `smtp-out1.example.com` trỏ đúng vào IP công cộng đó, và gửi yêu cầu tới nhà cung cấp hạ tầng/ISP (hoặc cấu hình trong trang quản lý cloud IP) cập nhật bản ghi `PTR` của IP công cộng đó trả về chính xác `smtp-out1.example.com` (một IP gửi thư chuẩn chỉ nên gắn với một PTR chính khớp với `HELO` banner của MTA, không cần nhiều PTR cho nhiều tên miền gửi bên trong header `From:` — vì tên miền `From:` được xác thực bằng SPF/DKIM/DMARC)."
+        knowledge: "Bản ghi `PTR` xác thực danh tính hạ tầng của **máy chủ MTA đang mở kết nối TCP** (`HELO/EHLO` + FCrDNS) chứ không phải từng tên miền thương hiệu ở trường `From:` của email; nhiều hostname dùng chung một IP chỉ cần một `PTR` chuẩn khớp với `HELO` và bản ghi `A` của chính máy gửi đó, cùng với SPF/DKIM hợp lệ cho từng tên miền gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng mới thử sử dụng bản ghi HTTPS/SVCB để công bố thông tin điểm cuối dịch vụ; khách hàng cũ vẫn đi theo bản ghi A/AAAA còn khách mới chọn đường khác, gây hai kiểu kết nối và kết quả hiệu năng không thống nhất."
+        resolve: "Kiểm tra đồng bộ cấu hình bản ghi `HTTPS`/`SVCB` (`dig example.com HTTPS`) so với bản ghi `A`/`AAAA` truyền thống: bảo đảm thông số `ipv4hint`/`ipv6hint`, `alpn` (như `h3`, `h2`), `port` và `TargetName` trong bản ghi `HTTPS` trỏ tới **cùng cụm hạ tầng/CDN chuẩn** và tương đương chính sách bảo mật/định tuyến với bản ghi `A`/`AAAA` (hoặc tạm thời gỡ/tắt công bố bản ghi `HTTPS` nếu chưa cấu hình đồng bộ HTTP/3/QUIC hay định tuyến cho client mới); kiểm thử cả hai đường kết nối (client cũ dùng `A`/`AAAA` và trình duyệt mới dùng `HTTPS` RR) trước khi bật rộng rãi."
+        knowledge: "Bản ghi `HTTPS`/`SVCB` (RFC 9460) cho phép trình duyệt và client hiện đại nhận trước gợi ý giao thức (`ALPN` như HTTP/3), cổng, ECH và `ipv4hint`/`ipv6hint` chỉ trong một lượt hỏi, khiến client mới kết nối thẳng qua HTTP/3 hoặc đích khác trong khi client cũ không hiểu bản ghi `HTTPS` vẫn fallback về `A`/`AAAA` truyền thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Wildcard DNS, Ủy quyền Subdomain và Split-Horizon DNS"
+    cases:
+      - index: 0
+        situation: "Nền tảng khách sạn dùng wildcard DNS cho toàn bộ subdomain của khách hàng; một tenant có hostname riêng bị trùng với tên đã khai báo và kết quả phân giải không theo kỳ vọng của bộ phận hỗ trợ."
+        resolve: "Kiểm tra danh sách các bản ghi tường minh trong zone bằng `dig` cho đúng tên tenant đang lỗi (bao gồm cả trường hợp có bản ghi bất kỳ loại nào như `TXT`, `MX`, `CNAME` tại tên đó hay tên con bên dưới nó): theo quy tắc DNS, **bất kỳ nhãn tên miền tường minh nào đã tồn tại (dù chỉ có bản ghi `TXT` mà không có `A`) hoặc tồn tại nhãn con dưới nó sẽ NGĂN KHÔNG CHO wildcard `*.example.com` khớp với tên đó**! Do đó nếu đã khai báo riêng tên miền cho tenant, phải bổ sung đầy đủ bản ghi `A`/`AAAA`/`CNAME` tại chính nhãn đó (hoặc dùng tên riêng cho bản ghi `TXT` xác minh nếu muốn giữ wildcard)."
+        knowledge: "Theo đặc tả DNS (RFC 1034 / RFC 4592), wildcard `*.domain` chỉ khớp cho các tên hoàn toàn **chưa tồn tại** trong cây zone (non-existent domain/empty non-terminal): nếu tại `hotel-a.domain` đã có bất kỳ bản ghi nào (ví dụ `TXT`), truy vấn `A` cho `hotel-a.domain` sẽ **không** rơi về `*.domain` mà trả về `NOERROR` rỗng (`NODATA`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp ủy quyền subdomain đối tác cho nhóm khác quản lý; nhóm cha vẫn thêm A record bên dưới điểm ủy quyền và bất ngờ khi các recursive resolver không nhìn thấy bản ghi đó."
+        resolve: "Xóa bản ghi `A` đặt nhầm bên trong zone cha (bên dưới điểm cắt ủy quyền `partner.example.com`) vì zone cha không còn thẩm quyền cho bất kỳ tên nào nằm dưới `partner.example.com` (trừ glue record cho chính NS); chuyển yêu cầu tạo bản ghi `app.partner.example.com` sang quản trị viên đang nắm giữ **child zone `partner.example.com`** trên authoritative nameserver đã được ủy quyền."
+        knowledge: "Khi zone cha khai báo `partner.example.com IN NS ns-partner...`, tại nút đó tạo thành **zone cut (điểm cắt ủy quyền)**: recursive resolver đi theo `NS` xuống nameserver của `partner.example.com` để hỏi mọi tên con bên dưới (`*.partner.example.com`), nên mọi bản ghi nằm khuất dưới điểm cắt trong zone cha (occluded records) đều bị bỏ qua hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức chia zone nội bộ và zone công khai cho cùng tên miền; người dùng VPN phải nhận IP riêng còn người dùng ngoài Internet nhận IP công cộng, nhưng một số máy truy vấn sai resolver nên không mở được dịch vụ."
+        resolve: "Kiểm tra cấu hình **Split-Horizon DNS** trên client VPN và mạng văn phòng: khi kết nối VPN, cấu hình VPN client bắt buộc đẩy **DNS nội bộ** làm resolver ưu tiên (hoặc quy tắc split-DNS riêng cho tên miền doanh nghiệp trỏ về resolver nội bộ) và chặn/tắt tính năng trình duyệt tự dùng DoH công cộng (`8.8.8.8`/`1.1.1.1`) bỏ qua resolver của hệ thống đối với domain nội bộ; đồng thời bảo đảm hai bản sao zone (internal view vs public view) được quản lý bằng IaC để đồng bộ mọi bản ghi dùng chung, chỉ tách biệt IP riêng cho dịch vụ nội bộ."
+        knowledge: "Split-Horizon DNS trả về đáp án khác nhau cho cùng một tên miền tùy theo nguồn truy vấn (resolver nội bộ vs resolver công cộng); nếu máy đang bật VPN vẫn gửi truy vấn DNS sang resolver công cộng (do lỗi push DNS của VPN, thứ tự interface hoặc trình duyệt bật DoH), người dùng sẽ nhận IP công cộng (hoặc `NXDOMAIN`) không kết nối được vào dịch vụ nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty thử tạo bản ghi cho ứng dụng nhạy cảm chỉ trên authoritative DNS nội bộ nhưng người dùng gửi truy vấn qua resolver công cộng vẫn nhận NXDOMAIN; bộ phận IT cần xác định phạm vi hiển thị của private zone."
+        resolve: "Giải thích rõ và điều hướng kiến trúc đúng phạm vi hiển thị của **Private DNS Zone**: bản ghi nằm chỉ trên authoritative DNS nội bộ vốn được thiết kế để **ẩn hoàn toàn khỏi Internet công cộng** nên mọi resolver công cộng (`8.8.8.8`, `1.1.1.1`) tất yếu trả `NXDOMAIN`. Nếu ứng dụng nhạy cảm chỉ phục vụ nhân viên nội bộ, buộc thiết bị nhân viên dùng VPN + resolver nội bộ để phân giải; còn nếu cần truy cập từ ngoài mà không dùng VPN, phải xuất bản tên miền qua public zone kết hợp xác thực mạnh (Zero Trust Proxy/IdP/mTLS) chứ không thể trông chờ resolver công cộng tự biết đường vào private zone."
+        knowledge: "Private zone trên DNS nội bộ (hoặc AWS Route 53 Private Hosted Zone) không hề được kết nối hay ủy quyền trên hệ thống DNS công cộng từ Root/TLD; sự cô lập phạm vi hiển thị này là tính chất thiết kế cốt lõi để không rò rỉ tên miền và địa chỉ IP hạ tầng nội bộ ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quản lý TTL, Negative Caching, Geo-DNS và Dự phòng Resolver"
+    cases:
+      - index: 0
+        situation: "Website đổi IP trước khi sự kiện trực tuyến bắt đầu hai giờ, nhưng bản ghi cũ có TTL một ngày ở nhiều resolver; khách vẫn vào máy cũ dù kỹ sư đã sửa authoritative zone từ trước."
+        resolve: "Ghi nhận bài học cho quy trình cắt chuyển: trong sự kiện hiện tại, nếu máy chủ cũ vẫn còn chạy, thiết lập **proxy/chuyển tiếp lưu lượng tạm thời (HTTP/TCP forwarder) từ IP máy chủ cũ sang IP máy chủ mới** trong vòng 24 giờ cho tới khi hết sạch cache `86400s` của bản ghi cũ trên toàn cầu. Với mọi lần đổi IP có kế hoạch về sau, thực hiện quy trình 2 bước: **giảm TTL từ 86400s xuống 60s–300s trước thời điểm đổi IP tối thiểu bằng giá trị TTL cũ (24 giờ)**, đợi toàn bộ cache cũ hết hạn rồi mới đổi IP, sau khi ổn định mới tăng TTL lại."
+        knowledge: "Giá trị **TTL (Time-To-Live)** là thời gian tính bằng giây mà recursive resolver được phép giữ lại bản ghi trong cache kể từ lúc truy vấn; thay đổi giá trị TTL tại thời điểm đổi IP không thể rút ngắn thời gian sống của các bản ghi đã nằm sẵn trong cache toàn cầu từ trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội vận hành hạ TTL xuống 60 giây ngay sau khi đổi IP rồi kỳ vọng tất cả cache tự cập nhật trong một phút; một số khách vẫn nhận địa chỉ cũ do bản ghi với TTL dài đã được lưu trước đó."
+        resolve: "Không rút ngắn TTL *sau* hoặc *cùng lúc* với thời điểm đổi IP vì mọi resolver đã cache bản ghi cũ trước đó vẫn tiếp tục đếm ngược theo **TTL cũ dài** (ví dụ 1 giờ hay 24 giờ) và hoàn toàn không quay lại hỏi authoritative server để biết bạn vừa hạ TTL xuống 60 giây; trong lúc chờ hết hạn TTL cũ, giữ máy chủ cũ tiếp tục phục vụ hoặc chuyển tiếp request sang máy chủ mới, và áp dụng đúng nguyên tắc hạ TTL trước ít nhất `old_TTL` trong runbook chuẩn."
+        knowledge: "DNS hoạt động theo mô hình kéo (pull-based caching) không có cơ chế đẩy lệnh xóa cache toàn cầu (no global DNS cache invalidation push): một bản ghi đã lưu vào cache của resolver luôn giữ nguyên hạn đếm ngược TTL tại thời điểm nó được tải về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một domain từng không tồn tại nhưng mới được tạo bản ghi để phục vụ launch; nhiều người dùng tiếp tục nhận NXDOMAIN dù authoritative DNS đã trả địa chỉ đúng, khiến nhóm cần xem xét negative caching."
+        resolve: "Kiểm tra ngay trường **`MINIMUM` (cột cuối cùng của bản ghi `SOA`)** và `TTL` của chính bản ghi `SOA` tại authoritative zone (vì thời gian lưu cache phản hồi âm `NXDOMAIN`/`NODATA` được quyết định bởi `min(SOA.TTL, SOA.MINIMUM)` theo RFC 2308): tránh tuyệt đối việc truy vấn thử một hostname sắp launch **trước khi tạo bản ghi** (nếu đã lỡ hỏi trước hoặc người dùng gõ sớm khi chưa tạo bản ghi, nhiều resolver sẽ giữ `NXDOMAIN` trong bộ nhớ đệm suốt thời gian negative TTL); trước khi launch, đặt giá trị `SOA MINIMUM` vừa phải (ví dụ 60–300 giây thay vì 3600–86400 giây) và tạo xong bản ghi DNS trước khi công bố tên miền."
+        knowledge: "Theo RFC 2308 (**Negative Caching**), recursive resolver không chỉ lưu cache các bản ghi có dữ liệu mà còn lưu cache cả câu trả lời âm (`NXDOMAIN` và `NODATA`) trong khoảng thời gian lấy từ `SOA` (`minimum` field); điều này giải thích vì sao truy vấn thử tên miền chưa tạo lại làm kẹt `NXDOMAIN` ngay cả sau khi bạn vừa thêm bản ghi `A`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong một sự cố xóa nhầm TXT record, kỹ sư thêm lại ngay nhưng dịch vụ xác minh của đối tác tiếp tục báo không tồn tại; việc kiểm tra SOA và thời gian cache phản hồi âm trở thành trọng tâm chẩn đoán."
+        resolve: "Truy vấn bản ghi `SOA` của zone (`dig example.com SOA`) để xác định giá trị negative caching TTL (`SOA MINIMUM` / `SOA TTL`): khoảng thời gian mà resolver của đối tác giữ phản hồi `NXDOMAIN`/`NODATA` vừa nhận lúc bản ghi `TXT` bị xóa nhầm chính bằng giá trị này (có thể tới 1 giờ nếu `SOA MINIMUM = 3600`, trừ khi một số resolver lớn chặn trần negative TTL ở mức 15–30 phút hoặc hỗ trợ xóa cache thủ công qua công cụ public resolver như Google/Cloudflare Flush Cache). Khắc phục ngay bằng cách hạ `SOA MINIMUM` xuống 60–300 giây cho zone năng động, sử dụng công cụ Flush Cache nếu đối tác dùng public DNS, hoặc dùng tên xác minh/retry lại sau khi hết negative TTL."
+        knowledge: "Xóa nhầm bản ghi đang hoạt động dù chỉ trong vài giây nhưng nếu đúng lúc có truy vấn tới sẽ kích hoạt **Negative Caching** tại resolver trung gian dựa trên giá trị `SOA MINIMUM` (RFC 2308), khiến lỗi `không tồn tại` kéo dài gấp nhiều lần thời gian xóa nhầm thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ phân giải tên trong doanh nghiệp trả lời nhanh nhờ cache, nhưng khi hết TTL nhiều request cùng truy vấn ngược lên authoritative server khiến độ trễ p99 tăng mạnh; nhóm vận hành cần đo tải cache miss và nguồn truy vấn."
+        resolve: "Thu thập thống kê tỷ lệ `cache hit` vs `cache miss` trên recursive resolver nội bộ (Unbound/CoreDNS/BIND) và đo thời gian `upstream lookup`: để xóa bỏ gai độ trễ P99 lúc hết TTL (cache stampede), bật tính năng **Serve-Stale (RFC 8767)** và **Prefetching** trên resolver nội bộ (ví dụ `prefetch: yes` và `serve-expired: yes` trong Unbound, hoặc `cache` plugin kèm `prefetch` trong CoreDNS — khi một bản ghi phổ biến sắp hết TTL ở mức <10% thời gian còn lại, resolver chủ động làm mới ngầm ở nền trong khi vẫn trả ngay đáp án cache cho client hiện tại); đồng thời cân nhắc tăng TTL hợp lý cho các tên miền ít thay đổi."
+        knowledge: "Khi một bản ghi DNS có tần suất hỏi cao vừa hết TTL, hàng trăm/nghìn truy vấn đồng thời gặp cache miss sẽ đồng loạt đẩy ra upstream cùng lúc (cache stampede) và làm P99 nhảy vọt từ <1 ms lên hàng trăm ms; **Prefetch** làm mới trước khi hết TTL kết hợp **Serve-Stale** giúp giữ ổn định P99 ngay cả khi upstream chậm tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nền tảng CDN cấp địa chỉ khác nhau theo vị trí resolver; người dùng tại Việt Nam dùng DNS công cộng có điểm ra quốc tế nên nhận IP không tối ưu, khiến trải nghiệm tải trang khác người dùng dùng DNS của ISP."
+        resolve: "Kiểm tra hỗ trợ **EDNS Client Subnet (ECS - RFC 7871)** trên chuỗi phân giải: đảm bảo authoritative DNS / hệ thống Geo-DNS của CDN hỗ trợ nhận và phản hồi theo ECS (`subnet` rút gọn `/24` IPv4 của người dùng cuối) và kiểm tra xem public resolver mà người dùng chọn có gửi ECS sang authoritative server của bạn hay không (như Google `8.8.8.8` có gửi ECS trừ khi bị tắt, còn Cloudflare `1.1.1.1` mặc định không gửi ECS vì quyền riêng tư mà dựa vào vị trí PoP anycast gần nhất — nếu điểm ra của resolver không có PoP tại Việt Nam thì sẽ định tuyến sai vùng). Phối hợp triển khai PoP anycast tại Việt Nam cho DNS/CDN hoặc dùng cơ chế định tuyến tầng ứng dụng/Anycast cho chính endpoint CDN."
+        knowledge: "Authoritative Geo-DNS truyền thống chỉ nhìn thấy IP nguồn của **recursive resolver** chứ không thấy IP của người dùng cuối; nếu người dùng ở Việt Nam trỏ DNS sang một resolver có egress IP nằm ở Singapore/Mỹ không hỗ trợ ECS (hoặc CDN không bật ECS), Geo-DNS sẽ trả nhầm IP server tại Singapore/Mỹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội SRE sử dụng hai resolver được cấu hình dự phòng nhưng khi resolver chính chậm, ứng dụng mất nhiều giây mới thử resolver còn lại; thời gian phản hồi vượt SLA ngay cả khi resolver dự phòng vẫn hoạt động tốt."
+        resolve: "Tinh chỉnh tham số stub resolver trong `/etc/resolv.conf` trên các máy chủ ứng dụng: đặt **`options timeout:1 attempts:2 rotate`** (giảm thời gian chờ mỗi lần thử từ mặc định `5 giây` xuống `1 giây`, và bật `rotate` để chia đều tải qua cả hai resolver thay vì luôn đập vào `nameserver` đầu tiên bị chậm) — hoặc triển khai **local caching DNS proxy trên từng node (`systemd-resolved` / `dnsmasq` / `NodeLocal DNSCache`)** có cơ chế theo dõi sức khỏe upstream resolver thông minh và chuyển mạch tức thì dưới 100 ms thay vì phụ thuộc vào stub resolver tuần tự của `glibc`."
+        knowledge: "Stub resolver mặc định của Linux (`glibc`) không lưu trạng thái resolver nào đang hỏng: ở mỗi truy vấn mới, nó vẫn thử `nameserver` thứ nhất với timeout mặc định tới **5 giây** rồi mới chuyển sang `nameserver` thứ hai, khiến mọi lệnh phân giải đều bị cộng thêm 5 giây trễ khi resolver chính suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một doanh nghiệp triển khai bản ghi DNS với TTL 30 giây để chuyển failover nhanh; lượng truy vấn đến authoritative tăng mạnh và chi phí dịch vụ DNS cao hơn dự kiến, buộc nhóm cân đối tốc độ chuyển với tải truy vấn."
+        resolve: "Phân loại các bản ghi theo nhu cầu failover thực tế thay vì áp dụng `TTL = 30s` đồng loạt cho toàn bộ zone: chỉ đặt TTL ngắn (60–120 giây) cho đúng các **endpoint dịch vụ trọng yếu cần DNS failover** (và sử dụng **Anycast/Load Balancer/BGP** cho chuyển vùng tức thời ở tầng IP để không phải hạ TTL DNS xuống quá thấp), còn tất cả các tên miền ít thay đổi (website tĩnh, MX, TXT, NS, bản ghi nội bộ ổn định) nâng TTL lên 3600–14400 giây để tăng tối đa tỷ lệ cache hit tại recursive resolver và cắt giảm phần lớn chi phí truy vấn trên authoritative DNS."
+        knowledge: "Mối quan hệ giữa TTL và lượng truy vấn tới authoritative server là tỷ lệ nghịch: hạ TTL từ 3600 giây xuống 30 giây làm tăng lưu lượng truy vấn lên authoritative server gấp nhiều chục lần (tương ứng tăng chi phí theo triệu queries trên cloud DNS), trong khi nhiều client/ISP vẫn áp mức TTL sàn tối thiểu (minimum TTL floor) nên TTL quá ngắn không bảo đảm failover nhanh hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chuyển vùng kết nối, Forwarding Cache, Connection Pool và Round-Robin"
+    cases:
+      - index: 0
+        situation: "Khi chuyển traffic giữa hai region bằng DNS, một số phiên đăng nhập vẫn kết nối tới region cũ sau khi DNS đã cập nhật; nhóm thiết kế cần phân biệt chuyển hướng các kết nối mới với những kết nối TCP đang mở."
+        resolve: "Hiểu rõ DNS chỉ tác động lên bước thiết lập **kết nối mới sau khi hết cache**, không thể tự động ngắt hoặc di chuyển các **kết nối TCP / HTTP/2 / gRPC / WebSocket đang mở sẵn** tới region cũ: trong quy trình chuyển vùng có kế hoạch, sau khi đổi DNS về region mới, phải giữ region cũ chạy chế độ thoát tải (graceful drain) hoặc chủ động đóng các kết nối giữ dài (idle connection eviction / trả `Connection: close` hoặc gRPC `GOAWAY`) ở LB region cũ để ép client mở kết nối mới và phân giải lại DNS sang region mới."
+        knowledge: "DNS nằm ở giai đoạn phân giải tên thành IP trước khi gọi `connect()`; một khi socket TCP/TLS (nhất là HTTP/2 multiplexed hoặc WebSocket) đã thiết lập thành công, toàn bộ các request tiếp theo đi trên socket đó sẽ tiếp tục chảy về IP region cũ mà hoàn toàn không hỏi lại DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tên miền bị xóa bản ghi A trong năm phút rồi khôi phục; người dùng tại một ISP không truy cập được thêm hàng giờ còn ISP khác hoạt động ngay, khiến nhóm vận hành phải so sánh negative cache, forwarding và chính sách resolver."
+        resolve: "Kiểm tra bản ghi `SOA` của zone (cụ thể `SOA MINIMUM` quyết định negative caching TTL lên tới hàng giờ nếu đặt quá lớn), so sánh hành vi giữa các ISP: ISP hoạt động ngay có khả năng chưa từng hỏi tên miền trong 5 phút bị xóa (hoặc có ngưỡng giới hạn negative TTL tối đa thấp hơn, hoặc có bản ghi tích cực cũ còn TTL), còn ISP bị lỗi hàng giờ đã truy vấn trúng trong 5 phút xóa nên lưu `NXDOMAIN` theo đúng `SOA MINIMUM` (hoặc tầng forwarder của ISP cộng dồn/giữ cache riêng). Cần hạ `SOA MINIMUM` xuống 60–300 giây, đặt khóa bảo vệ chống xóa nhầm bản ghi quan trọng (IaC + review) và liên hệ hỗ trợ/dùng công cụ flush cache ở các public resolver nếu sự cố lớn."
+        knowledge: "Thời gian ảnh hưởng của một lần xóa nhầm bản ghi không chỉ bằng thời gian xóa trên authoritative server, mà phụ thuộc vào xác suất từng resolver gặp truy vấn đúng lúc xóa và giá trị **Negative Caching TTL (`SOA MINIMUM`)** kết hợp chính sách giữ/giới hạn TTL riêng của từng ISP hay DNS forwarder."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống kiểm thử chỉ gọi công cụ truy vấn authoritative và xác nhận IP mới, nhưng người dùng thực tế truy vấn qua DNS forwarding nhiều tầng; đội kỹ thuật cần kiểm tra các lớp cache trung gian trước khi công bố rollout hoàn tất."
+        resolve: "Không dựa vào mỗi kết quả kiểm tra `dig @authoritative` để tuyên bố hoàn tất cắt chuyển DNS: bổ sung vào checklist nghiệm thu bước kiểm tra trực tiếp trên **các recursive resolver và DNS forwarder thực tế** mà người dùng sử dụng (DNS doanh nghiệp nội bộ, VPC resolver, và các public resolver phổ biến ở khu vực phục vụ) để xác nhận `ANSWER` đã chuyển sang IP mới và kiểm tra TTL còn lại trước khi đóng cửa sổ chuyển đổi hoặc tắt máy chủ cũ."
+        knowledge: "Authoritative DNS luôn phản ánh tức thời dữ liệu vừa cập nhật, nhưng người dùng cuối luôn đi qua một hoặc nhiều tầng **recursive/forwarding cache** có tuổi đời bản ghi độc lập; tắt hạ tầng cũ ngay khi chỉ mới thấy authoritative cập nhật là nguyên nhân phổ biến gây gián đoạn diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng phân giải tên tới dịch vụ nội bộ ngay sau khi deploy, sau đó không truy vấn DNS nữa dù backend thay đổi; đội kỹ thuật cần phân biệt cache của client, connection pool và cơ chế lấy lại địa chỉ."
+        resolve: "Kiểm tra tầng giữ địa chỉ trong ứng dụng theo 3 lớp: (1) kiểm tra code ứng dụng có lưu cứng kết quả `InetAddress.getByName` / biến toàn cục lúc khởi động không — sửa thành tra cứu lại khi mở kết nối hoặc dùng thư viện HTTP/gRPC hỗ trợ **DNS-based load balancing / periodic re-resolution**; (2) với JVM, kiểm tra `networkaddress.cache.ttl`; (3) với **Connection Pool** (HTTP keepalive, HikariCP/DB pool), cấu hình `maxLifetime` / `connectionTimeToLive` (ví dụ 5–10 phút) để các kết nối dài tự động đóng và mở lại định kỳ, kích hoạt phân giải DNS mới khi IP backend thay đổi."
+        knowledge: "Ngay cả khi OS và runtime không cache DNS lâu, một **connection pool** giữ kết nối sống vô thời hạn tới một VIP/Pod IP cụ thể sau lần khởi động đầu tiên sẽ không bao giờ gọi hàm phân giải DNS lại trừ khi kết nối bị đóng do lỗi mạng hoặc hết `maxLifetime`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Tổ chức dùng DNS round-robin để phân phối bốn IP máy chủ; một máy bị ngừng dịch vụ nhưng vẫn còn trong tập bản ghi khiến một phần request kết nối thất bại, đặt ra yêu cầu quản lý sức khỏe đích sau khi phân giải."
+        resolve: "Không dùng DNS round-robin tĩnh làm cơ chế chịu lỗi (failover) trực tiếp cho các máy chủ backend: đặt một **Load Balancer thực thụ (L4/L7 có Active Health Check)** phía trước 4 máy chủ và cho DNS trỏ về VIP ổn định của Load Balancer; nếu bắt buộc phải dùng nhiều IP ở mức DNS (như cân bằng tải đa vùng), phải kết hợp với hệ thống **DNS Health Check tự động** (Route 53 Health Checks / Cloudflare Load Balancing) để tự động rút IP của máy chết khỏi bản ghi DNS trong vòng 30–60 giây kèm TTL ngắn."
+        knowledge: "DNS chuẩn không biết trạng thái sống/chết của máy chủ đích (`A`/`AAAA`) và vẫn tiếp tục trả về cả danh sách 4 IP trong đó có IP đã tắt; thêm vào đó cache DNS ở resolver khiến IP chết tiếp tục được trả cho client trong suốt thời gian TTL trừ khi có Load Balancer trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng API trả nhiều địa chỉ IP trong một câu trả lời DNS nhưng ứng dụng chỉ thử địa chỉ đầu tiên; một backend gặp sự cố làm nhiều request thất bại dù các địa chỉ còn lại phục vụ bình thường."
+        resolve: "Cấu hình HTTP/TCP client trên ứng dụng hỗ trợ duyệt thử tuần tự danh sách IP trả về từ DNS (**multi-IP fallback / Happy Eyeballs** với connection timeout ngắn cho mỗi IP, ví dụ 1–2 giây, thay vì chỉ lấy `ips[0]` rồi báo lỗi ngay khi `ips[0]` không kết nối được); đồng thời ở tầng hạ tầng DNS, gắn thêm Health Check tự động loại bỏ IP lỗi khỏi danh sách trả về và kiểm tra lại cơ chế sắp xếp danh sách IP theo RFC 6724 trên OS client."
+        knowledge: "Theo giao thức DNS, thứ tự nhiều bản ghi `A`/`AAAA` trong một phản hồi được authoritative/resolver xoay vòng (round-robin), nhưng các thư viện mạng đơn giản chỉ kết nối tới phần tử đầu tiên của mảng kết quả `getaddrinfo`; client cần thử lần lượt các IP dự phòng với connect timeout ngắn mới tận dụng được tính sẵn sàng của nhiều địa chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Truyền tải UDP/TCP, EDNS, MTU và Cờ cắt ngắn (Truncation)"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng truy vấn DNS qua UDP ổn với bản ghi A, nhưng khi hỏi tập TXT dài phục vụ xác thực email lại bị timeout; nhóm vận hành cần điều tra giới hạn kích thước phản hồi, cờ cắt ngắn và cơ chế thử lại bằng TCP."
+        resolve: "Chạy kiểm tra trực tiếp bằng `dig example.com TXT` (thử thêm `+notcp` và `+tcp` để so sánh): nếu `dig +notcp` trả về cờ **`flags: ... tc`** (Truncated) hoặc timeout còn `dig +tcp` trả đủ danh sách `TXT` ngay lập tức, nguyên nhân là gói phản hồi vượt giới hạn kích thước UDP (512 bytes chuẩn cũ hoặc ngưỡng EDNS0 1232 bytes) nhưng ứng dụng/mạng giữa đường không chuyển sang **TCP cổng 53** thành công. Khắc phục bằng cách mở thông **TCP cổng 53** ở cả hai chiều firewall, cập nhật thư viện DNS client của ứng dụng hỗ trợ tự retry qua TCP khi nhận cờ `TC=1`, và dọn gọn các bản ghi `TXT` thừa để giữ phản hồi gọn nhẹ."
+        knowledge: "DNS truyền thống dùng UDP tối đa 512 bytes (và tối đa 1232 bytes theo khuyến nghị EDNS0 hiện đại để tránh phân mảnh IP); khi câu trả lời vượt kích thước đó, server đặt cờ **TC (Truncated)** để báo client phải mở kết nối **TCP cổng 53** tải toàn bộ câu trả lời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cụm firewall cho phép UDP cổng 53 ra Internet nhưng chặn TCP cổng 53; tên miền thông thường phân giải được còn các câu trả lời DNS lớn thường lỗi, khiến đội mạng phải xác định đường truyền bị chặn."
+        resolve: "Mở quy tắc tường lửa cho phép **cả UDP và TCP trên cổng 53** giữa recursive resolver (hoặc client) với Internet/nameserver đích; xác minh lại bằng lệnh `dig @8.8.8.8 large-record.example.com +tcp` và `dig @authoritative +tcp` để bảo đảm bắt tay TCP 3 bước trên cổng 53 thông suốt không bị drop."
+        knowledge: "Quan niệm sai lầm phổ biến là \"DNS chỉ chạy trên UDP 53\": thực tế giao thức DNS quy định **mọi máy chủ và resolver chuẩn đều phải hỗ trợ cả UDP và TCP cổng 53**; chặn TCP 53 sẽ phá vỡ các phản hồi DNSSEC, bản ghi TXT/SPF dài, nhiều bản ghi SRV/A hoặc khi kích hoạt cơ chế chống giả mạo nguồn qua TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một resolver sử dụng EDNS để xin kích thước phản hồi UDP lớn hơn, nhưng các gói có phân mảnh IP bị thiết bị mạng giữa đường loại bỏ; truy vấn DNSSEC có phản hồi lớn thất bại không đều theo tuyến."
+        resolve: "Hạ kích thước đệm **EDNS0 UDP payload size (`edns-buffer-size`) xuống tối đa `1232` bytes** (theo khuyến nghị Flag Day 2020) trên cả recursive resolver và authoritative DNS server thay vì để mức cũ `4096` bytes; mức `1232` bytes đảm bảo mọi gói DNS qua UDP đều nằm gọn trong MTU chuẩn của IPv6 (1280) và Ethernet/PPPoE không bị phân mảnh IP, còn các phản hồi DNSSEC lớn hơn `1232` bytes sẽ chủ động gắn cờ `TC=1` chuyển sang dùng **TCP cổng 53** tin cậy."
+        knowledge: "Khi `edns-buffer-size` đặt quá lớn (như 4096 bytes), gói UDP phản hồi bị chia thành nhiều mảnh IP (IP fragmentation) trên đường truyền có MTU 1500; nhiều firewall và router trên Internet chặn gói IP fragment hoặc lỗi Path MTU Discovery khiến gói DNSSEC lớn bị rơi âm thầm không tới đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Khách hàng ở mạng di động báo thời gian phân giải tăng đột biến khi dùng đường hầm VPN giảm MTU; phản hồi DNS lớn bị thất lạc còn phản hồi nhỏ vẫn thành công, khiến nhóm hạ tầng cần đo kích thước và cơ chế dự phòng của truy vấn."
+        resolve: "Đo kích thước gói phản hồi DNS thực tế và giá trị MTU hiệu dụng qua đường hầm VPN (`ping -M do -s ...` hoặc `dig +bufsize=1200`): do phần header đóng gói VPN (WireGuard/IPsec/GRE) làm MTU hữu dụng tụt xuống khoảng `1280`–`1420` bytes, cần giảm `edns-buffer-size` trên VPN/internal resolver xuống khoảng **`1200`–`1232` bytes** (hoặc cấu hình VPN dùng TCP/DoH/DoT cho truy vấn DNS hoặc đảm bảo MSS clamping + cho phép ICMP Fragmentation Needed hoạt động đúng) để gói phản hồi lớn tự động chuyển sang TCP sạch sẽ thay vì bị drop và chờ timeout nhiều giây."
+        knowledge: "Đường hầm VPN tiêu tốn thêm vài chục đến gần trăm byte header, làm gói UDP phản hồi DNS cỡ 1400 bytes bị vượt MTU đường hầm và rơi âm thầm nếu cờ DF bật mà ICMP PTB bị chặn; hạ ngưỡng EDNS buffer size dưới MTU đường hầm kích hoạt fallback sang TCP tức thì giúp tránh timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống giám sát thấy nhiều truy vấn DNS bị đánh dấu truncated nhưng client không phát sinh truy vấn TCP tiếp theo; ứng dụng gặp lỗi tên miền ngẫu nhiên dù authoritative server luôn có dữ liệu."
+        resolve: "Kiểm tra phân tích gói tin (`tcpdump` cổng 53) giữa ứng dụng/stub resolver và recursive resolver: xác định xem thư viện DNS nội nhúng trong ứng dụng (hoặc proxy/container sidecar tự viết) có bị **thiếu logic fallback TCP khi nhận cờ `TC=1`** hay có firewall/Security Group chặn chiều **TCP cổng 53 từ client tới resolver**; nâng cấp thư viện DNS client hỗ trợ đầy đủ RFC 1035/7766 (tự động chuyển sang TCP khi `TC=1`), mở TCP/53 nội bộ và triển khai resolver cục bộ chuẩn (CoreDNS/Unbound/systemd-resolved) xử lý việc chuyển đổi TCP ở giữa."
+        knowledge: "Gói UDP gắn cờ `TC=1` chỉ chứa phần trả lời bị cắt dở (hoặc trống) nhằm báo hiệu chuyển sang TCP; nếu thư viện ứng dụng không xử lý cờ `TC=1` hoặc TCP/53 bị chặn ở chính máy client, ứng dụng sẽ coi phản hồi cắt ngắn đó là lỗi hoặc rỗng dù dữ liệu trên authoritative hoàn toàn đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp khóa hoàn toàn UDP cổng 53 vì yêu cầu an ninh nhưng vẫn cho TCP; một số client có khả năng dùng TCP ngay từ đầu hoạt động, trong khi ứng dụng cũ không tương thích và báo lỗi phân giải."
+        resolve: "Không khóa cứng hoàn toàn UDP cổng 53 trên toàn bộ phân mạng nội bộ nếu còn tồn tại thiết bị/ứng dụng cũ chỉ nói UDP DNS (chuẩn RFC bắt buộc hỗ trợ cả UDP và TCP 53, ngoại trừ khi chuyển hẳn sang DoT/DoH qua proxy cục bộ); giải pháp chuẩn là đặt một **local DNS forwarder/resolver ngay trên node hoặc trong phân mạng nội bộ** tiếp nhận cả UDP/TCP từ các ứng dụng cũ tại biên tin cậy, rồi chính resolver đó mới dùng **TCP 53 hoặc DoT/DoH (port 853/443)** đi ra ngoài firewall an ninh."
+        knowledge: "Hầu hết stub resolver truyền thống và thiết bị cũ mặc định gửi mọi truy vấn đầu tiên bằng **UDP cổng 53** và chỉ dùng TCP khi nhận cờ `TC=1` hoặc cấu hình cờ đặc biệt (`use-vc` trong `resolv.conf`); chặn UDP 53 thẳng tay mà không có proxy chuyển đổi giao thức tại chỗ làm gãy toàn bộ client không hỗ trợ `use-vc`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng truy vấn ngược tên miền qua DNS proxy không hỗ trợ một số tùy chọn EDNS; các truy vấn đơn giản thành công nhưng truy vấn yêu cầu tính năng mở rộng liên tục nhận FORMERR."
+        resolve: "Kiểm tra khả năng tương thích EDNS0 của DNS proxy/forwarder trung gian bằng `dig @proxy +edns=0 ...` (và kiểm tra từng option như ECS, DNS Cookie, `DO` bit): nâng cấp phần mềm DNS proxy/firewall ALG lỗi thời lên phiên bản tuân thủ đầy đủ **EDNS0 (RFC 6891)** (hoặc tắt các tính năng DNS inspection/ALG cũ trên thiết bị tường lửa vốn thường làm hỏng gói EDNS); nếu proxy chỉ là thiết bị cũ tạm thời chưa thay được, tắt các tùy chọn mở rộng không cần thiết ở client hoặc định tuyến truy vấn thẳng tới resolver chuẩn hỗ trợ EDNS0."
+        knowledge: "Khi một client gửi bản ghi giả `OPT` (EDNS0) kèm cờ DNSSEC (`DO`) hay tùy chọn mở rộng tới một DNS proxy lỗi thời không hiểu cấu trúc EDNS0, proxy sẽ từ chối gói tin với mã **`FORMERR` (Format Error)** hoặc `NOTIMP`; kiểm tra tuân thủ EDNS là bước chẩn đoán bắt buộc khi chỉ các truy vấn có option mở rộng bị lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tải truy vấn bất thường, Anycast, NAT UDP và Hạ tầng lai"
+    cases:
+      - index: 0
+        situation: "Trong giờ cao điểm, recursive resolver nhận lượng truy vấn rất lớn với tên ngẫu nhiên dưới cùng một zone; cache gần như vô dụng và authoritative DNS đối tác quá tải, khiến đội bảo mật và vận hành cần xem xét kiểu tải truy vấn bất thường."
+        resolve: "Nhận diện ngay dấu hiệu tấn công **DNS Water Torture (Random Subdomain Attack)** hoặc rò rỉ vòng lặp truy vấn tự động: kiểm tra log truy vấn tại recursive resolver để tìm nguồn IP nội bộ đang phát ra hàng loạt tên miền ngẫu nhiên (`<random>.partner.com`) — thường do mã độc, botnet trên máy trạm hoặc vòng lặp cấu hình ứng dụng; cô lập ngay máy khách phát nguồn tấn công, kích hoạt **Rate Limiting / Response Rate Limiting (RRL)** và **Aggressive Use of DNSSEC-Validated Cache (RFC 8198 — dùng NSEC/NSEC3 cache để tự trả NXDOMAIN mà không phải hỏi lên authoritative)** hoặc giới hạn số truy vấn `NXDOMAIN`/phút theo từng client IP trên resolver."
+        knowledge: "Tấn công **Random Subdomain (Water Torture)** sinh hàng triệu tiền tố ngẫu nhiên không tồn tại dưới một tên miền thật để **làm vô hiệu hóa cache (cache busting)** trên recursive resolver và ép chuyển toàn bộ tải xuống làm sập authoritative server phía sau; kỹ thuật RFC 8198 (NSEC aggressive negative caching) và rate limit theo client là biện pháp phòng vệ cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhà cung cấp DNS dùng anycast cho nhiều điểm hiện diện; tại một khu vực mạng, truy vấn được định tuyến đến điểm xa hơn và độ trễ tăng gấp năm, dù IP anycast được quảng bá không thay đổi."
+        resolve: "Thu thập bằng chứng định tuyến BGP và điểm PoP đang phục vụ thực tế từ khu vực bị chậm bằng cách truy vấn bản ghi chuẩn đoán **`CHAOS TXT`** (`dig @anycast_ip id.server CH TXT` hoặc `hostname.bind CH TXT` — dùng cho các DNS hỗ trợ như Cloudflare/Google/BIND/Knot) kết hợp `traceroute`/`mtr` để xác định PoP nào đang nhận gói tin; nguyên nhân thường do sự cố rút route BGP ở PoP gần, chính sách peering của ISP địa phương đi vòng ra quốc tế, hoặc lỗi định tuyến của nhà cung cấp DNS — phối hợp với nhà cung cấp DNS và ISP điều chỉnh quảng bá BGP/peering hoặc cung cấp thêm resolver dự phòng khác nhà mạng."
+        knowledge: "Trong **BGP Anycast**, nhiều PoP trên toàn cầu cùng quảng bá một dải IP duy nhất và giao thức BGP của Internet chọn đường đi theo độ dài AS-path và chính sách peering của các ISP chứ không bảo đảm luôn chọn điểm gần nhất về mặt địa lý; thay đổi peering hoặc bảo trì BGP có thể khiến lưu lượng của một khu vực bị đẩy sang châu lục khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp sử dụng load balancer UDP trước các DNS resolver; sau khi đổi cấu hình NAT, một phần phản hồi từ cổng 53 trở về sai địa chỉ nguồn khiến client bỏ qua dù máy chủ vẫn xử lý truy vấn."
+        resolve: "Kiểm tra cấu hình **SNAT / DSR (Direct Server Return) / Conntrack UDP** trên Load Balancer đứng trước các DNS resolver: trong mô hình NAT đối xứng chuẩn, gói UDP trả lời từ resolver phải đi ngược trở lại **chính node Load Balancer đã tiếp nhận request** để LB dịch lại địa chỉ nguồn (`source IP`) thành **đúng IP VIP của Load Balancer** mà client đã gửi tới (nếu server trả thẳng về client với IP riêng của backend hoặc qua tuyến đường khác không qua LB, client nhận gói từ IP lạ sẽ loại bỏ ngay lập tức); sửa lại routing đối xứng (hoặc cấu hình đúng loopback VIP nếu dùng DSR) và kiểm tra `tcpdump` trên cả hai đầu client và backend."
+        knowledge: "Vì UDP là giao thức phi trạng thái (stateless) dựa vào bộ đôi `(IP nguồn, port nguồn, IP đích, port đích)` ở bảng conntrack và socket client để ghép cặp câu hỏi–câu trả lời, bất kỳ sự bất đối xứng đường về (asymmetric routing) hoặc cấu hình NAT sai làm thay đổi `source IP` của gói phản hồi đều khiến stub resolver vứt bỏ câu trả lời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy chủ DNS chỉ trả kết quả khi hỏi qua IPv4 nhưng không phản hồi qua IPv6; tên miền vẫn có NS hợp lệ và người dùng trong môi trường ưu tiên IPv6 gặp lỗi ngắt quãng."
+        resolve: "Kiểm tra khả năng phản hồi trên **cả địa chỉ IPv4 lẫn IPv6 của từng authoritative `NS`** (`dig @ns1_ipv4 ...` và `dig @ns1_ipv6 ...`): xác nhận dịch vụ DNS (`named`/`knotd`/`coredns`) có lắng nghe trên interface IPv6 (`listen-on-v6`), tường lửa (`ip6tables`/Security Group IPv6) có mở **UDP & TCP cổng 53** cho IPv6 hay không, và định tuyến IPv6 có thông suốt; nếu nameserver chưa sẵn sàng hạ tầng IPv6 ổn định, **gỡ bỏ bản ghi `AAAA` khỏi glue/tên miền của nameserver** đó thay vì quảng bá một địa chỉ IPv6 không trả lời."
+        knowledge: "Recursive resolver dual-stack sẽ ưu tiên hoặc trộn lẫn truy vấn tới bản ghi `AAAA` của các `NS`; nếu `ns1` có quảng bá IPv6 trong glue/zone nhưng cổng 53 IPv6 bị chặn hoặc daemon quên bind IPv6, mọi truy vấn đi qua đường IPv6 đều bị timeout trước khi resolver kịp chuyển sang IPv4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm vận hành chuyển nameserver sang hạ tầng cloud nhưng bỏ quên giới hạn số lượng request UDP trên tường lửa; đợt tăng traffic làm DNS timeout trước khi CPU máy chủ chạm ngưỡng cảnh báo."
+        resolve: "Kiểm tra ngay bảng theo dõi kết nối trạng thái (**`nf_conntrack` table full** trên Linux host / Security Group / stateful firewall cloud hoặc hạn mức **PPS — Packets Per Second** của card mạng ảo VM): đối với các DNS server chịu tải cao, hạn chế đặt stateful firewall/conntrack ghi trạng thái từng cặp gói UDP cổng 53 (dùng `NOTRACK` trong `iptables raw` cho cổng 53 nếu vận hành trực tiếp hoặc chọn VM/Managed DNS có giới hạn PPS cao hơn), tăng `nf_conntrack_max` và giảm `nf_conntrack_udp_timeout` nếu bắt buộc phải qua stateful NAT, đồng thời giám sát chỉ số `packet drops` và `conntrack_count` bên cạnh CPU."
+        knowledge: "Mỗi truy vấn DNS UDP đơn lẻ tạo ra một mục nhập (entry) tồn tại trong bảng **conntrack** của stateful firewall trong 30–180 giây; khi lưu lượng DNS tăng đột biến, bảng conntrack hoặc ngưỡng **PPS** của tường lửa ảo trên cloud sẽ bão hòa và drop gói tin từ rất lâu trước khi CPU của tiến trình DNS đạt mức cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội SRE thấy truy vấn DNS trực tiếp từ máy chủ trong cùng VPC có độ trễ thấp nhưng ứng dụng ở on-premises bị timeout; đường truyền lai qua firewall và resolver forwarding làm xuất hiện điểm lỗi mới."
+        resolve: "Dùng `dig` kiểm tra từng chặng trên đường truyền lai (On-prem App -> On-prem DNS Forwarder -> Firewall/VPN/Direct Connect -> Cloud Inbound Resolver Endpoint): xác định rõ bước nào đang làm mất gói hoặc chặn (1) kiểm tra firewall giữa hai môi trường có mở cả **UDP và TCP cổng 53** từ đúng IP của on-prem resolver tới IP của Cloud Inbound Endpoint không; (2) kiểm tra độ trễ và mất gói trên đường hầm VPN/Direct Connect và cấu hình `timeout`/`retry` của forwarder; (3) đặt **local caching resolver ngay tại on-premises** (hoặc đồng bộ bản sao secondary zone về on-premises) để giảm phụ thuộc vào truy vấn xuyên WAN cho mọi request."
+        knowledge: "Kiến trúc Hybrid DNS phụ thuộc vào chuỗi forwarding đi xuyên qua đường truyền liên mạng và nhiều lớp tường lửa: chỉ cần tường lửa chặn phản hồi từ Inbound Endpoint về hoặc gói tin bị drop trên tunnel VPN lúc nghẽn, ứng dụng on-premises lập tức gặp timeout dù bên trong VPC chạy mượt mà."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Bảo mật DNSSEC: Chuỗi tin cậy DS, RRSIG và Đồng bộ thời gian"
+    cases:
+      - index: 0
+        situation: "Một tổ chức bật DNSSEC cho domain nhưng chưa công bố DS record tại parent zone; nhóm bảo mật nghĩ domain đã được bảo vệ toàn bộ trong khi các validating resolver vẫn coi chuỗi tin cậy chưa hoàn chỉnh."
+        resolve: "Xuất bản ngay **bản ghi `DS` (Delegation Signer)** chứa mã băm digest của khóa **KSK (Key Signing Key)** đang hoạt động tại **Registrar / Parent Zone** (sau khi xác minh `DNSKEY` và `RRSIG` bên trong child zone đã ký hợp lệ và có thể xác minh tự thân qua `delv` hoặc DNSViz); kiểm chứng lại chuỗi tin cậy hoàn chỉnh từ Root (`.`) -> TLD -> `DS` -> `DNSKEY` -> `RRSIG` bằng `dig +dnssec` (thấy xuất hiện cờ **`ad` — Authenticated Data**) và công cụ trực quan DNSViz."
+        knowledge: "Chuỗi tin cậy (Chain of Trust) của DNSSEC bắt đầu từ Root Trust Anchor đi xuống từng cấp thông qua cặp **`DS` ở parent zone khớp với `DNSKEY` ở child zone**: nếu thiếu `DS` ở domain cha, mọi validating resolver sẽ coi tên miền là **`Insecure`** (không xác minh chữ ký) chứ không hề bảo vệ khỏi giả mạo DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi thay khóa ký DNSSEC trên authoritative server, DS record tại registrar vẫn chứa digest của khóa cũ; một số resolver bật validation trả SERVFAIL còn resolver không xác minh vẫn trả IP đúng."
+        resolve: "Khắc phục khẩn cấp bằng một trong hai cách: (1) cập nhật ngay bản ghi **`DS` mới** (mang key tag và digest của KSK mới đang dùng) tại Registrar để khớp với `DNSKEY` hiện hành trên authoritative server; hoặc (2) nếu còn lưu khóa KSK cũ, tạm thời công bố lại cả khóa `DNSKEY` cũ song song trong child zone trong lúc chờ `DS` mới lan truyền xong ở parent zone rồi mới thực hiện quy trình KSK rollover chuẩn (xuất bản `DS` mới + đợi hết TTL -> ký bằng khóa mới -> gỡ `DS` và `DNSKEY` cũ)."
+        knowledge: "Khi `DS` ở domain cha không khớp với bất kỳ `DNSKEY` nào trong child zone (broken chain of trust), mọi **validating recursive resolver** (như `8.8.8.8`, `1.1.1.1`) bắt buộc đánh dấu trạng thái **`Bogus`** và trả về **`SERVFAIL`** cho người dùng nhằm chống lại giả mạo, trong khi resolver không xác minh DNSSEC bỏ qua kiểm tra này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp chuyển nhà cung cấp authoritative DNS của domain đã ký DNSSEC nhưng không đồng bộ kế hoạch khóa và DS ở zone cha; website ngừng phân giải đối với validating resolver ngay ngày cutover."
+        resolve: "Để tránh sự cố cắt chuyển làm đứt chuỗi DNSSEC, luôn thực hiện chuyển đổi nhà cung cấp DNS cho domain có DNSSEC theo một trong hai quy trình chuẩn: (1) **Tắt DNSSEC có trật tự trước khi chuyển** (gỡ `DS` tại Registrar -> đợi hết TTL `DS` tại parent zone thường 24–48 giờ để resolver không còn yêu cầu DNSSEC -> chuyển NS sang nhà cung cấp mới -> bật ký DNSSEC mới và xuất bản `DS` mới); hoặc (2) **Multi-signer / Pre-publish DS** (công bố đồng thời cả `DS` của nhà cung cấp cũ và mới tại Registrar trước lúc đổi `NS`, nếu cả hai bên hỗ trợ). Khi đã lỡ sự cố ngay ngày cutover, khẩn cấp cập nhật `DS` tại Registrar khớp với khóa của nhà cung cấp mới (hoặc tạm gỡ `DS` nếu nhà cung cấp mới chưa bật DNSSEC)."
+        knowledge: "Chuyển `NS` sang nhà cung cấp DNS mới có bộ khóa ký khác (hoặc chưa bật DNSSEC) trong khi `DS` tại domain cha vẫn trỏ vào khóa của nhà cung cấp cũ lập tức khiến toàn bộ validating resolver từ chối phân giải tên miền với lỗi `SERVFAIL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống tự động ký DNSSEC gặp lỗi cập nhật RRSIG trước ngày hết hạn; dịch vụ web và DNS authoritative vẫn hoạt động nhưng những client có validation không còn truy cập được sau thời điểm chữ ký hết hiệu lực."
+        resolve: "Kiểm tra ngay giá trị `inception` và `expiration` trong bản ghi `RRSIG` (`dig example.com A +dnssec`): sửa lại tiến trình tự động ký lại zone (re-signing daemon như `opendnssec` / `bind auto-dnssec` / `knot` hoặc job CI ký zone) và chạy ký lại khẩn cấp ngay lập tức để xuất bản `RRSIG` mới có thời hạn hợp lệ; thiết lập giám sát chủ động cảnh báo **trước khi `RRSIG` hết hạn ít nhất 3–7 ngày** (cùng kiểm tra vòng đời ký lại định kỳ ở khoảng 1/3 đến 1/2 thời hạn chữ ký)."
+        knowledge: "Mọi bản ghi `RRSIG` đều mang khoảng thời gian hiệu lực cố định (`Signature Expiration` và `Inception`) nhằm ngăn kẻ tấn công phát lại (replay attack) bản ghi cũ đã ký từ lâu; một khi đồng hồ vượt quá thời điểm hết hạn mà zone chưa được tái ký (re-sign), chữ ký trở thành vô hiệu (`Bogus`) và validating resolver trả `SERVFAIL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm quản trị đổi đồng hồ hệ thống trên DNS server bị lệch nhiều giờ; các bản ký DNSSEC mới có thời điểm bắt đầu chưa hợp lệ đối với resolver khác, khiến lỗi xuất hiện không nhất quán giữa các mạng."
+        resolve: "Khôi phục ngay đồng bộ thời gian chính xác bằng **NTP/Chrony** trên toàn bộ máy chủ authoritative DNS (và cả recursive resolver nội bộ), sau đó thực hiện tái ký lại zone với giá trị **`Signature Inception` đặt lùi lại một khoảng an toàn (clock skew margin, ví dụ lùi 1 giờ trước thời điểm hiện tại)** để khắc phục sai lệch đồng hồ nhỏ trên các hệ thống khác; kiểm tra lại tất cả các trường `Inception` và `Expiration` trong `RRSIG` qua `dig +dnssec`."
+        knowledge: "Xác thực DNSSEC đòi hỏi thời gian hiện tại của validating resolver phải nằm trong khoảng `[Signature Inception, Signature Expiration]`: nếu đồng hồ máy chủ ký chạy nhanh hơn thực tế vài giờ, `Inception` của bản ký mới sẽ nằm ở **tương lai** so với các resolver chuẩn giờ, làm xác thực thất bại cho tới khi thời gian thực đuổi kịp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Vận hành DNSSEC: Bằng chứng âm, Xoay khóa và Phân phối khu vực"
+    cases:
+      - index: 0
+        situation: "Ứng dụng quan trọng truy vấn thông qua validating recursive resolver và nhận SERVFAIL chỉ với một subdomain; truy vấn trực tiếp authoritative cho nội dung đúng nhưng chuỗi bằng chứng DNSSEC của subdomain bị gián đoạn."
+        resolve: "Kiểm tra xem subdomain đó có bị **ủy quyền tách riêng (`NS` delegation xuống một zone con khác)** hay nằm trong cùng zone cha: sử dụng `dig +trace +dnssec sub.example.com` và kiểm tra trực tiếp tại cấp cắt ủy quyền (xem zone cha có đặt `DS` cho `sub.example.com` nhưng zone con lại không ký DNSSEC hoặc dùng khóa khác không, hay thiếu bản ghi `NSEC`/`NSEC3` chứng minh ủy quyền không ký `Insecure`), và chạy công cụ DNSViz để chỉ ra chính xác mắt xích bị đứt giữa `example.com` và `sub.example.com` để sửa đồng bộ cặp `DS`/`DNSKEY` hoặc gỡ `DS` thừa."
+        knowledge: "Khi một subdomain được ủy quyền thành một zone con độc lập, chuỗi tin cậy DNSSEC phải nối tiếp qua bản ghi `DS` tại zone cha hoặc chứng minh hợp lệ bằng `NSEC`/`NSEC3` rằng subdomain đó không ký DNSSEC; nếu có `DS` nhưng zone con không ký (hoặc sai chữ ký `NS`/chứng minh `NSEC`), chỉ riêng subdomain đó nhận `SERVFAIL` còn phần còn lại của domain vẫn bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp ký zone chứa hàng nghìn tên miền con và bật cơ chế trả lời âm đã xác thực; cấu hình phủ nhận sự tồn tại không chính xác khiến validating resolver bác bỏ phản hồi cho hostname chưa tạo."
+        resolve: "Kiểm tra chuỗi bằng chứng phủ nhận sự tồn tại (`NSEC` hoặc `NSEC3` + `NSEC3PARAM` kèm `RRSIG`) khi hỏi một tên miền không tồn tại (`dig unknown.example.com +dnssec`): xác định xem phần mềm DNS (hoặc bộ sinh phản hồi động `online signing` / `NSEC3 opt-out` trên cấu trúc cân bằng tải tự viết) có bị lỗi tạo sai dải khoảng băm `NSEC3`, thiếu chữ ký `RRSIG` cho `NSEC`/`NSEC3`, hoặc không đồng bộ giữa các backend authoritative khi bật `NSEC3` salt mới hay không; sử dụng engine ký DNSSEC chuẩn (PowerDNS, Knot, BIND) thay vì tự chế phản hồi động, kiểm tra lại bằng `delv` và DNSViz."
+        knowledge: "Trong DNSSEC, máy chủ không thể chỉ trả `NXDOMAIN` suông (vì kẻ tấn công có thể giả mạo `NXDOMAIN` để từ chối dịch vụ), mà bắt buộc phải gửi kèm **bằng chứng phủ nhận tồn tại đã ký (`NSEC` hoặc `NSEC3`)** chứng minh khoảng tên/hash giữa hai bản ghi kế tiếp không chứa tên được hỏi; bằng chứng thiếu hoặc sai khoảng làm validating resolver coi phản hồi là giả mạo (`SERVFAIL`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong quá trình đổi tên DNSSEC key, đội hạ tầng xóa khóa cũ ngay khi xuất bản khóa mới; recursive resolver vẫn còn cache bản ký trước đó nên một phần truy vấn bị từ chối đến khi dữ liệu ký và khóa thống nhất."
+        resolve: "Tuân thủ quy trình **ZSK Pre-Publish Rollover** (hoặc **Double-Signature KSK Rollover**) chuẩn RFC 6781 thay vì thay thế tức thời (swap-in-place): (1) xuất bản khóa công khai **ZSK mới** vào bản ghi `DNSKEY` song song với khóa cũ nhưng **vẫn tiếp tục ký bằng khóa cũ** trong khoảng thời gian ít nhất bằng `max(TTL của DNSKEY, TTL của bản ghi dài nhất)` để mọi resolver nạp đủ khóa mới vào cache; (2) chuyển sang ký toàn bộ zone bằng ZSK mới (vẫn giữ cả khóa cũ trong `DNSKEY`); (3) đợi hết TTL của các `RRSIG` cũ nằm trong cache toàn cầu rồi mới xóa ZSK cũ khỏi `DNSKEY`."
+        knowledge: "Các recursive resolver cache độc lập `RRset DNSKEY` và các bản ghi `A`/`RRSIG`: nếu xóa ngay khóa cũ khỏi `DNSKEY` cùng lúc tạo khóa mới, resolver lấy `DNSKEY` mới nhưng vẫn còn giữ `RRSIG` cũ trong cache (hoặc ngược lại) sẽ xác thực thất bại và trả `SERVFAIL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng thương mại trả kết quả DNS khác nhau theo khu vực qua hệ thống phân phối; sau khi bật DNSSEC, một vùng địa lý có chữ ký không khớp dữ liệu trả về khiến người dùng vùng đó không thể truy cập."
+        resolve: "Kiểm tra sự đồng bộ giữa cơ chế **Dynamic Geo-DNS** và **DNSSEC Signing**: khi một hệ thống DNS tạo câu trả lời động theo vị trí địa lý người dùng (khác IP giữa các vùng), **mọi phản hồi động ở mỗi vùng phải được ký trực tiếp bằng cùng khóa ZSK hợp lệ (on-the-fly signing hoặc ký riêng đầy đủ từng bản zone địa lý/view trước khi phân phối)** chứ không được ghép một chữ ký `RRSIG` tính sẵn của tập IP vùng A vào tập IP trả về ở vùng B; đồng thời đồng bộ chính xác `DNSKEY` và `NSEC/NSEC3` trên mọi node phân phối địa lý."
+        knowledge: "Bản ghi `RRSIG` là chữ ký mật mã tính trực tiếp trên nội dung nhị phân của `RRset` (tập IP `A`/`AAAA` trả về); do đó nếu bộ điều phối Geo-DNS trả về danh sách IP động theo vùng nhưng không tái ký lại đúng tập IP đó (hoặc phát nhầm chữ ký từ zone view khác), hàm băm mật mã không khớp và DNSSEC sẽ chặn vùng đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "An ninh vận hành DNS: Cache Poisoning, Open Resolver, AXFR và TSIG"
+    cases:
+      - index: 0
+        situation: "Một nhóm điều tra nghi vấn DNS cache poisoning khi resolver nội bộ trả IP của trang đăng nhập giả còn authoritative public trả địa chỉ đúng; đội an ninh cần xác định dữ liệu bị can thiệp ở cache, forwarder hay zone gốc."
+        resolve: "Thực hiện truy vết cô lập từng tầng ngay lập tức (giữ lại ảnh chụp `dig` và cache dump làm bằng chứng điều tra số trước khi flush): (1) truy vấn trực tiếp **toàn bộ authoritative NS** và kiểm tra audit log thay đổi ở nhà cung cấp DNS để loại trừ khả năng bị chiếm tài khoản sửa zone gốc; (2) truy vấn lần lượt từng tầng **upstream forwarder** rồi tới **resolver nội bộ** xem IP giả bắt đầu xuất hiện từ hop nào (`+trace`, kiểm tra `TTL` và cờ `ad`); (3) kiểm tra xem resolver nội bộ có bật **DNSSEC validation**, ngẫu nhiên hóa source port & query ID, hoặc có bị cấu hình nhầm override/hosts file hay tấn công ARP/MITM trên đường truyền không bảo mật tới forwarder; sau khi thu thập bằng chứng, cô lập nguồn nhiễm độc, flush cache, bật DNSSEC validation và dùng DoT/VPN cho đường forwarding."
+        knowledge: "So sánh phản hồi giữa authoritative DNS gốc, các forwarder trung gian và resolver nội bộ giúp phân biệt rõ giữa **tấn công chiếm quyền zone gốc** với **tấn công đầu độc cache (Cache Poisoning)** hay giả mạo trên đường truyền; bật DNSSEC validation tại resolver nội bộ ngăn chặn triệt để việc chấp nhận bản ghi giả mạo chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tổ chức vô tình cho phép recursive resolver nội bộ nhận truy vấn từ mọi địa chỉ trên Internet; trong một đợt tấn công amplification, server bị khai thác để trả phản hồi lớn cho nguồn giả mạo và băng thông tăng đột biến."
+        resolve: "Đóng ngay tình trạng **Open Resolver** khẩn cấp ở hai lớp: (1) tại tường lửa/Security Group biên, chặn toàn bộ truy cập vào **UDP & TCP cổng 53 từ Internet (`0.0.0.0/0`)** đối với máy chủ recursive resolver (chỉ cho phép dải IP nội bộ/VPN truy vấn); (2) trong cấu hình phần mềm DNS (`BIND allow-recursion` / `Unbound access-control`), chỉ định ACL chặt chẽ cho mạng nội bộ (`allow-query { trusted_nets; }; allow-recursion { trusted_nets; };`), tách biệt hoàn toàn vai trò Authoritative Public Server (tắt `recursion: no`) khỏi Internal Recursive Resolver và bật **Response Rate Limiting (RRL)** trên authoritative server để giảm rủi ro khuếch đại."
+        knowledge: "Vì DNS chạy trên UDP không bắt tay xác thực IP nguồn, kẻ tấn công gửi truy vấn nhỏ (~60 bytes, hỏi `ANY`/`DNSKEY`/`TXT`) với IP nguồn giả mạo của nạn nhân tới **Open Resolver** để nhận phản hồi khuếch đại gấp 30–50 lần dội thẳng vào nạn nhân (DNS Amplification DDoS); mọi recursive resolver nội bộ tuyệt đối không được mở công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Máy chủ authoritative DNS có cấu hình cho phép zone transfer từ bất kỳ IP; một đợt kiểm tra an ninh phát hiện bên ngoài có thể lấy danh sách hostname nội bộ và dữ liệu hạ tầng từ zone."
+        resolve: "Khóa chặt quyền **Zone Transfer (`AXFR`/`IXFR`)** trên toàn bộ primary và secondary authoritative server: cấu hình **`allow-transfer` chỉ cho phép đúng IP của các máy chủ secondary DNS tin cậy** (và mặc định `allow-transfer { none; };` ở cấp global nếu không cần transfer), bắt buộc yêu cầu **xác thực mật mã bằng khóa chia sẻ `TSIG` (Transaction Signature)** cho mọi yêu cầu AXFR/IXFR chứ không chỉ tin cậy mỗi IP, đồng thời tách biệt hoàn toàn hostname hạ tầng nội bộ sang **Private DNS Zone** không tồn tại trong public zone; kiểm tra lại bằng `dig @ns example.com AXFR` từ ngoài Internet phải nhận `Transfer failed` / `REFUSED`."
+        knowledge: "Giao thức `AXFR` cho phép tải toàn bộ mọi bản ghi của một zone trong một kết nối TCP duy nhất; để mặc định hoặc cấu hình `allow-transfer { any; }` làm lộ toàn bộ bản đồ hạ tầng, tên máy chủ nội bộ và dịch vụ của doanh nghiệp cho giai đoạn trinh sát tấn công (reconnaissance)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành có primary và secondary authoritative DNS, nhưng firewall chặn trao đổi NOTIFY và IXFR; bản ghi mới không xuất hiện trên secondary cho tới khi chạy đồng bộ thủ công."
+        resolve: "Cấu hình tường lửa hai chiều chính xác giữa cặp IP primary và secondary DNS: (1) mở **UDP và TCP cổng 53 từ primary tới secondary** cho gói tin **`NOTIFY`** (bảo đảm secondary nhận thông báo tức thì khi primary cập nhật zone); (2) mở **TCP cổng 53 từ secondary tới primary** cho giao thức đồng bộ **`IXFR` và `AXFR`**; (3) khai báo tường minh `also-notify` và `allow-transfer` khớp IP hai bên (kèm `TSIG`) rồi kiểm chứng bằng cách tăng `SOA serial` trên primary và theo dõi log secondary tự kéo bản mới trong vài giây."
+        knowledge: "`DNS NOTIFY` (RFC 1996) chạy chủ yếu qua UDP/53 từ primary báo cho secondary biết có bản zone mới, sau đó secondary chủ động mở kết nối **TCP/53** tới primary để xin **`IXFR` (chỉ tải phần chênh lệch) hoặc `AXFR` (tải toàn bộ)**; chặn một trong hai chiều tường lửa làm mất cơ chế tự đồng bộ tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức dùng TSIG khi đồng bộ zone giữa hai nhà cung cấp DNS; sau khi luân chuyển khóa, cả AXFR và IXFR đều bị từ chối dù TCP cổng 53 thông suốt."
+        resolve: "Kiểm tra log zone transfer ở cả primary và secondary để xác nhận mã lỗi `BADKEY`, `BADSIG` hoặc `BADTIME`: (1) đối chiếu chính xác **tên khóa (`key name`), thuật toán băm (`hmac-sha256`...) và giá trị secret base64** giữa hai nhà cung cấp (mọi sai khác một ký tự hoặc lệch tên khóa đều trả `BADSIG`/`BADKEY`); (2) kiểm tra đồng bộ thời gian **NTP** giữa hai máy chủ DNS vì chữ ký TSIG có trường thời gian `Time Signed` và `Fudge` mặc định chỉ 300 giây (lệch quá 5 phút sẽ bị từ chối với `BADTIME`); (3) áp dụng quy trình **xoay khóa TSIG hai pha** (cấu hình nhận cả khóa cũ + khóa mới trên cả hai bên trước khi chuyển sang ký bằng khóa mới rồi mới xóa khóa cũ)."
+        knowledge: "`TSIG` (RFC 8945) xác thực gói tin DNS bằng mã MAC (HMAC-SHA256) gắn kèm dấu thời gian chống phát lại; cả hai phía primary và secondary phải khớp đồng thời tên khóa, thuật toán, khóa bí mật và đồng hồ hệ thống trong biên độ `Fudge` (thường ±5 phút) thì `AXFR`/`IXFR` mới được chấp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống quản trị domain nhận yêu cầu thêm bản ghi động từ nhiều pipeline CI/CD; một pipeline cập nhật nhầm hostname của môi trường production và nhóm cần xây dựng cách xác định nguồn thay đổi qua lịch sử zone."
+        resolve: "Chuyển toàn bộ quản trị zone DNS sang mô hình **DNS-as-Code (GitOps với Terraform/OctoDNS/ExternalDNS có kiểm soát)** kết hợp **phân quyền API theo phạm vi zone/subdomain (Scoped Permissions)** và bật **Audit Log**: (1) cấp riêng cho mỗi pipeline CI/CD một API token/role chỉ được phép sửa đúng tiền tố/subdomain của môi trường tương ứng (ví dụ `*.staging.example.com`), tuyệt đối chặn token của môi trường test chạm vào tên miền production; (2) kích hoạt audit log tại nhà cung cấp DNS ghi rõ danh tính token/actor, timestamp, bản ghi trước–sau cho mọi thay đổi; (3) với tên miền production trọng yếu, yêu cầu Pull Request review qua GitOps thay vì cho phép nhiều pipeline ghi động tự do."
+        knowledge: "Nếu nhiều pipeline CI/CD dùng chung một khóa API quản trị toàn zone mà thiếu phân quyền theo nhánh tên miền và audit log từng actor, một cấu hình sai biến môi trường có thể ghi đè trực tiếp lên bản ghi production mà không biết pipeline nào đã thực hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "DNS mã hóa (DoH/DoT): Vượt kiểm soát nội bộ, Chứng chỉ và Phạm vi bảo vệ"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp bật DNS over HTTPS trong trình duyệt để bảo vệ truy vấn trên Wi-Fi công cộng; ứng dụng intranet chỉ có trong private DNS không còn tìm được khi trình duyệt bỏ qua resolver nội bộ."
+        resolve: "Cấu hình chính sách quản trị thiết bị doanh nghiệp (MDM / Group Policy) đối với trình duyệt: tắt chế độ ép dùng DoH công cộng (`DoH mode: off` khi đang ở mạng nội bộ/VPN, hoặc cấu hình **split-DNS / enterprise DoH resolver nội bộ** của chính doanh nghiệp), đồng thời xuất bản bản ghi đặc biệt **`use-application-dns.net` trả `NXDOMAIN`** trên resolver nội bộ để ra hiệu cho các trình duyệt tuân thủ (như Firefox) tự động vô hiệu hóa DoH mặc định khi kết nối vào mạng công ty có private DNS."
+        knowledge: "Khi trình duyệt bật DoH trỏ thẳng tới resolver công cộng (`dns.google`, `cloudflare-dns.com`) qua HTTPS cổng 443, nó bỏ qua hoàn toàn resolver nội bộ mà hệ điều hành nhận từ DHCP/VPN; vì resolver công cộng không biết tới private DNS zone nội bộ, toàn bộ tên miền intranet sẽ trả `NXDOMAIN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trường học triển khai chặn tên miền độc hại tại recursive resolver của mạng; sau khi trình duyệt tự chuyển sang DNS over HTTPS của nhà cung cấp bên ngoài, chính sách lọc không còn được áp dụng như dự kiến."
+        resolve: "Phối hợp hai lớp kiểm soát tại mạng trường học: (1) triển khai chính sách trình duyệt trên máy tính quản lý (MDM/GPO) chỉ định dùng resolver của trường hoặc tắt DoH ngoài, đồng thời chặn phản hồi của canary domain (`use-application-dns.net` -> `NXDOMAIN`); (2) tại tường lửa biên/proxy, chặn kết nối tới danh sách **các IP/hostname nhà cung cấp DoH công cộng phổ biến** và **cổng 853 (DoT)** đối với thiết bị chưa được quản lý, kết hợp cung cấp giải pháp **DoH nội bộ có bộ lọc bảo mật** của chính nhà trường để vẫn bảo vệ đường truyền cục bộ mà không bị vượt rào chính sách lọc độc hại."
+        knowledge: "Vì DoH đóng gói truy vấn DNS bên trong lưu lượng **HTTPS cổng 443 thông thường**, tường lửa chặn cổng 53 truyền thống không thể nhìn thấy hay chặn được lưu lượng DoH đi ra resolver ngoài, làm vô hiệu toàn bộ cơ chế lọc tên miền độc hại/kiểm soát nội dung đặt tại resolver của mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty cấu hình DNS over TLS từ máy trạm đến resolver tập trung; chứng chỉ TLS của resolver hết hạn khiến nhiều máy mất khả năng phân giải dù truy vấn DNS truyền thống vẫn trả lời."
+        resolve: "Gia hạn ngay chứng chỉ TLS trên máy chủ resolver DoT (tự động hóa gia hạn qua ACME/cert-manager với reload không downtime trước hạn 30 ngày) kèm thiết lập cảnh báo giám sát ngày hết hạn chứng chỉ của riêng dịch vụ **cổng 853 (DoT) / 443 (DoH)**; kiểm tra tên hostname/IP SAN trong chứng chỉ khớp với `TLS Authentication Name` đã cấu hình trên máy trạm, và tách chính sách xử lý giữa chế độ Strict TLS (an ninh cao nhưng đòi hỏi HA + giám sát chứng chỉ tuyệt đối) với Opportunistic."
+        knowledge: "Trong chế độ **Strict DoT** (cổng 853), stub resolver của máy trạm kiểm tra nghiêm ngặt tính hợp lệ và thời hạn của chứng chỉ TLS do resolver trình ra: khi chứng chỉ hết hạn, kết nối bị từ chối ở bước bắt tay TLS khiến toàn bộ phân giải tên trên máy trạm bị tê liệt dù cổng 53 truyền thống vẫn sống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội mạng cho phép HTTPS ra Internet và chặn DNS truyền thống; một ứng dụng dùng DNS over HTTPS tới dịch vụ công cộng hoạt động nhưng đội kiểm toán không thể giải thích vì sao truy vấn không xuất hiện trong log resolver nội bộ."
+        resolve: "Kiểm tra phân tích lưu lượng tường lửa/proxy theo **SNI và IP đích cổng 443** để nhận diện ứng dụng đang tự đóng gói **DoH tới endpoint công cộng** (bỏ qua stub resolver OS và resolver nội bộ dù UDP/TCP 53 đã bị khóa); khắc phục về quản trị bằng cách chặn kết nối ra các DoH endpoint công cộng không nằm trong danh sách duyệt, cấu hình ứng dụng sử dụng resolver nội bộ (hoặc **DoH nội bộ** có ghi audit log tập trung) và bổ sung kiểm tra chính sách DNS trong tiêu chuẩn đóng gói ứng dụng."
+        knowledge: "Chặn cổng 53 truyền thống không ngăn được một ứng dụng tự nhúng thư viện DoH gọi thẳng qua cổng **HTTPS 443**; vì lưu lượng đi thẳng ra máy chủ DoH bên ngoài bằng HTTPS, resolver nội bộ không hề nhận được gói tin nào nên log kiểm toán hoàn toàn trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp muốn bảo vệ thông tin truy vấn DNS khỏi mạng công cộng nên bật DNS over TLS trên thiết bị đầu cuối; nhóm bảo mật cần đánh giá phạm vi được mã hóa khi resolver vẫn phải hỏi authoritative DNS theo cơ chế thông thường."
+        resolve: "Đánh giá trung thực ranh giới mô hình đe dọa (threat model) cho lãnh đạo: DoT/DoH trên thiết bị đầu cuối **mã hóa hoàn toàn chặng giữa thiết bị và recursive resolver** (chống nghe lén/giả mạo trên Wi-Fi công cộng, quán cà phê hay ISP truy cập), nhưng **chặng từ recursive resolver tới authoritative DNS** phần lớn vẫn đi qua UDP/TCP 53 không mã hóa (hoặc ADoT mới ở bước thử nghiệm) — và bản thân nhà cung cấp recursive resolver vẫn nhìn thấy mọi tên miền bạn hỏi. Vì vậy cần chọn recursive resolver đáng tin cậy (chính sách no-log/resolver của doanh nghiệp), bật thêm **DNSSEC** để chống giả mạo dữ liệu chặng authoritative, và hiểu rõ giới hạn riêng tư nếu chưa có ECH (Encrypted Client Hello) trên kết nối HTTPS tiếp theo."
+        knowledge: "DoT và DoH chỉ là **transport encryption ở chặng hop đầu tiên (Stub-to-Recursive)** chứ không phải mã hóa đầu-cuối (end-to-end) tới tận authoritative server và cũng không thay thế xác thực toàn vẹn dữ liệu của **DNSSEC**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Triển khai DoH/DoT: Fallback an toàn, Hiệu năng kết nối và Split-Horizon"
+    cases:
+      - index: 0
+        situation: "Tổ chức triển khai DNS over HTTPS cho ứng dụng di động, nhưng khi điểm cuối DoH bị lỗi HTTPS, ứng dụng tự chuyển sang DNS không mã hóa mà không phát cảnh báo; đội phát triển cần xem xét hành vi dự phòng và yêu cầu bảo mật."
+        resolve: "Định rõ chính sách kết nối theo mức độ nhạy cảm bảo mật thay vì cho phép **silent downgrade** không kiểm soát: nếu yêu cầu bảo mật bắt buộc chống nghe lén/chèn chặn trên mạng công cộng, cấu hình chế độ **Strict (fail-closed không tự hạ cấp xuống UDP 53 thuần)** kết hợp dự phòng sang **điểm cuối DoH/DoT thứ cấp đáng tin cậy khác**; nếu bắt buộc phải giữ tính khả dụng cho người dùng khi cả hai endpoint DoH lỗi và cho phép hạ cấp tạm thời (Opportunistic), phải **phát log/telemetry cảnh báo bảo mật ngay lập tức** về hệ thống giám sát để phát hiện tấn công hạ cấp (downgrade attack) hoặc sự cố endpoint DoH."
+        knowledge: "Cơ chế tự động chuyển từ DoH về UDP cổng 53 không mã hóa (opportunistic fallback) tạo ra kẽ hở cho **Downgrade Attack**: kẻ tấn công trên mạng công cộng chỉ cần chặn cổng 443 tới DoH server là ép toàn bộ ứng dụng quay về gửi truy vấn DNS văn bản thuần để nghe lén và giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng IoT dùng resolver DoT có độ trễ kết nối TCP và bắt tay TLS đáng kể khi mở kết nối cho mỗi câu hỏi; sau khi bật mã hóa, thời gian khởi động hàng nghìn thiết bị tăng mạnh."
+        resolve: "Tối ưu giao thức truyền tải cho DoT trên thiết bị IoT: (1) tuyệt đối không mở–đóng kết nối TCP + TLS mới cho từng câu hỏi DNS đơn lẻ; kích hoạt **Connection Reuse / Persistent TLS Connection (RFC 7858)** kết hợp **Pipelining / Out-of-order processing** (gửi nhiều truy vấn song song trên cùng một kết nối TLS đang mở); (2) bật **TLS Session Resumption** (TLS 1.3 PSK/0-RTT hoặc session tickets) để giảm chi phí bắt tay lại khi thiết bị thức dậy; (3) thiết lập **DNS cache cục bộ** trên thiết bị hoặc qua gateway IoT cục bộ ở biên mạng nhà máy (gateway gom giữ kết nối DoT dài hạn lên cloud còn thiết bị IoT hỏi nhanh qua mạng LAN nội bộ)."
+        knowledge: "Mỗi lần mở kết nối TCP + bắt tay TLS mới cho một truy vấn DNS tốn thêm 2–3 vòng khứ hồi mạng (RTT) và chi phí CPU mật mã nặng nề gấp nhiều lần so với một gói UDP đơn; giữ kết nối DoT bền vững (persistent connection) và tái sử dụng phiên TLS là bắt buộc để đạt hiệu năng tương đương DNS truyền thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp bật chính sách DNS mã hóa nhưng vẫn cần dùng split-horizon DNS cho tên miền nội bộ; một số thiết bị chỉ truy vấn resolver DoH công cộng và không thể tìm được máy in hay API riêng."
+        resolve: "Triển khai **Enterprise Encrypted DNS Resolver (DoH/DoT nội bộ)** do chính doanh nghiệp vận hành (chạy trên hạ tầng nội bộ/VPN và có định tuyến truy cập được các private zone + máy in nội bộ rồi forward tên miền công cộng ra ngoài), đồng thời cấu hình thiết bị đầu cuối qua MDM/VPN sử dụng chính địa chỉ DoH/DoT nội bộ đó (hoặc dùng **split-DNS client policy** chỉ định riêng domain nội bộ đi qua resolver nội bộ còn domain công cộng qua DoH được duyệt)."
+        knowledge: "Các nhà cung cấp DoH công cộng bên ngoài không có quyền truy cập vào private zone hay bản đồ IP nội bộ của doanh nghiệp; chỉ có việc tự triển khai điểm cuối DoH/DoT nội bộ hoặc cấu hình split-DNS theo hậu tố tên miền mới kết hợp được cả mã hóa DNS lẫn phân giải Split-Horizon."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm pháp chế cần ghi nhận truy vấn DNS để điều tra sự cố nhưng các client dùng nhiều endpoint DoH riêng; đội vận hành phải xác định cơ chế quan sát phù hợp mà không làm lộ dữ liệu truy vấn nhạy cảm."
+        resolve: "Thay vì giải mã TLS (TLS MITM inspection) bất hợp pháp hoặc không bền vững trên hàng chục endpoint DoH bên ngoài, chuẩn hóa quản trị DNS về **một điểm cuối DoH/DoT tập trung được doanh nghiệp cấp phép** (qua MDM/network policy chặn DoH ngoài không duyệt); bật ghi log truy vấn có kiểm soát tại chính resolver tập trung đó với các biện pháp bảo vệ quyền riêng tư: **chỉ ghi dữ liệu tối thiểu cần điều tra (timestamp, queried domain, response code, anonymized/hashed client ID hoặc IP thiết bị)**, mã hóa kho log, phân quyền RBAC chặt cho đội an ninh/pháp chế và đặt chính sách retention tự động xóa theo quy định."
+        knowledge: "Khi client dùng phân tán nhiều endpoint DoH ngoài, hệ thống giám sát mạng truyền thống mất hoàn toàn khả năng quan sát (blind spot); hợp nhất luồng truy vấn về một resolver mã hóa do tổ chức quản lý giúp vừa có log điều tra sự cố tập trung vừa kiểm soát được quyền riêng tư của dữ liệu truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "DNS trên Cloud: Hybrid VPC, Private Zone, Geo-Failover và Apex Alias"
+    cases:
+      - index: 0
+        situation: "Một công ty vừa chuyển backend lên cloud vừa giữ domain nội bộ trên máy chủ tại văn phòng; ứng dụng trong VPC không phân giải được hostname on-premises vì private resolver chưa có quy tắc forward phù hợp."
+        resolve: "Thiết lập kết nối **Hybrid Cloud DNS Forwarding** theo đúng hai chiều trên VPC: triển khai **Outbound Resolver Endpoint** trong VPC (ví dụ AWS Route 53 Resolver Outbound Endpoint / Azure Private DNS Resolver / GCP Cloud DNS Forwarding Zone) kèm **Forwarding Rule** cho tên miền nội bộ văn phòng (`corp.local`) trỏ qua đường truyền VPN/Direct Connect tới IP máy chủ DNS tại văn phòng, đồng thời mở **UDP/TCP cổng 53** giữa Outbound Endpoint ENI trong VPC và DNS on-premises. (Tương tự nếu on-premises cần hỏi tên miền VPC private hosted zone, dựng thêm Inbound Endpoint trong VPC)."
+        knowledge: "Cloud VPC Resolver mặc định (như `.2` VPC DNS của AWS) chỉ biết phân giải các Private Hosted Zone gắn vào VPC đó và tên miền Internet công cộng; nó không tự biết đường hỏi DNS nội bộ qua VPN/Direct Connect trừ khi được cấu hình tường minh **Outbound Endpoint + Forwarding Rule**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai VPC của doanh nghiệp sử dụng private hosted zone cùng tên nhưng có tập bản ghi khác nhau; ứng dụng được chuyển giữa VPC nhận IP khác dù cùng truy vấn một hostname và code ứng dụng không thay đổi."
+        resolve: "Kiểm tra danh sách Private Hosted Zone đang gắn kết (associated) với từng VPC trong bảng quản trị cloud DNS: thống nhất một **Centralized Private Hosted Zone** (chia sẻ qua VPC association) cho các tên miền dùng chung toàn doanh nghiệp để bảo đảm tính nhất quán, hoặc nếu cố tình dùng hai private zone tách biệt theo môi trường (`prod` vs `staging`), **đặt tên miền/subdomain phân biệt rõ theo môi trường** (`db.prod.internal` vs `db.staging.internal`) và kiểm tra quy trình deploy IaC không gắn nhầm private zone của môi trường này vào VPC của môi trường kia."
+        knowledge: "Trong cloud DNS, hai VPC hoàn toàn có thể liên kết với hai **Private Hosted Zone khác nhau mang cùng tên miền** (ví dụ cùng là `internal.company.com`), dẫn đến cùng một câu truy vấn từ cùng một code ứng dụng nhưng chạy ở hai VPC lại phân giải ra hai địa chỉ IP hoàn toàn khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức cấu hình private DNS cho endpoint cơ sở dữ liệu do cloud cung cấp; máy chủ trong VPC dùng IP riêng còn máy chạy ngoài VPN nhận IP công cộng và bị firewall từ chối, gây hiểu nhầm rằng database bị lỗi."
+        resolve: "Xác nhận bản chất Split-Horizon của Managed Cloud Database endpoint (`db-xxx.rds.amazonaws.com` trả Private IP khi hỏi từ VPC DNS và trả Public IP khi hỏi từ ngoài Internet nếu bật Publicly Accessible): (1) kiểm tra **từ máy ngoài VPN xem luồng truy vấn DNS có đi qua VPC Inbound Resolver qua VPN hay đang hỏi DNS công cộng** — nếu muốn kết nối an toàn qua VPN dùng IP riêng, cấu hình VPN client đẩy split-DNS trỏ về Inbound Endpoint trong VPC (và tắt hoàn toàn cờ `Publicly Accessible` của database để bảo mật); (2) cập nhật quy trình chẩn đoán sự cố để luôn chạy `dig` kiểm tra IP trả về là Private IP (`10.x`/`172.16.x`) hay Public IP trước khi kết luận DB chết."
+        knowledge: "Các dịch vụ PaaS/DBaaS trên cloud thường sử dụng tên miền trung gian (`CNAME`) giải mã theo **Split-Horizon DNS**: truy vấn từ bên trong VPC cho ra IP riêng trong subnet, còn truy vấn từ bên ngoài cho ra IP công cộng vốn thường bị Security Group chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi chuyển traffic ứng dụng giữa hai region cloud bằng DNS, hệ thống vẫn có nhiều request vào region vừa bị cô lập; nhóm vận hành cần phân tích health check, TTL và cache của client trước khi đánh giá failover."
+        resolve: "Phân tích và đo kiểm đầy đủ 4 độ trễ tích lũy trong **Cloud DNS Failover**: (1) thời gian phát hiện lỗi của DNS Health Check (`interval × failure_threshold`, ví dụ `30s × 3 = 90s` mới bắt đầu sửa bản ghi DNS); (2) thời gian **TTL** còn lại tại các recursive resolver; (3) **cache của runtime/trình duyệt/JVM** phía client; (4) các **kết nối TCP/HTTP keepalive đang mở sẵn** vào region cũ. Nếu yêu cầu chuyển vùng dưới vài giây (RTO < 10s), không dùng DNS failover đơn thuần mà phải đặt **Anycast Global Accelerator / Anycast Load Balancer** với IP tĩnh toàn cầu ở tầng mạng trước hai region."
+        knowledge: "Tổng thời gian chuyển tải thực tế của DNS failover bằng `Thời gian phát hiện Health Check + TTL còn lại trên resolver + Client DNS Cache + Thời gian đóng socket giữ sẵn`; vì vậy DNS failover chỉ phù hợp cho RTO tính bằng vài phút chứ không thể cắt chuyển tức thời ở mức giây như Anycast IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp dùng alias DNS của nhà cung cấp cloud trỏ tới load balancer; khi chuyển sang nhà cung cấp DNS khác, tính năng alias đặc thù không còn sẵn và cách khai báo tại apex gặp trở ngại."
+        resolve: "Đánh giá tính tương thích trước khi rời bỏ nhà cung cấp DNS cloud: (1) kiểm tra nhà cung cấp DNS mới có hỗ trợ tính năng tương đương **`ALIAS` / `ANAME` / `CNAME Flattening` tại apex** không — nếu có thì chuyển sang dùng bản ghi flattening/ALIAS tại apex trỏ tới hostname động của Load Balancer; (2) nếu nhà cung cấp DNS mới không hỗ trợ flattening tại apex và LB cloud thay đổi IP động, giải pháp chuẩn là giữ **apex domain dùng dịch vụ redirect/LB có IP tĩnh (hoặc Anycast static IP)** chuyển hướng `301/308` sang **`www.example.com` vốn dùng `CNAME` chuẩn** trỏ tới Load Balancer của cloud, hoặc ủy quyền lại DNS về nhà cung cấp có hỗ trợ apex flattening."
+        knowledge: "Bản ghi `Alias` của AWS Route 53 (hay `ALIAS`/`CNAME Flattening` của các hãng khác) là tính năng đặc thù ngoài chuẩn RFC cho phép trỏ đỉnh zone tới một hostname động mà vẫn trả về `A`/`AAAA`; khi di chuyển nhà cung cấp DNS, cần thiết kế kiến trúc tương thích tại apex (`www` CNAME hoặc nhà cung cấp hỗ trợ flattening) để tránh bị khóa chặt (vendor lock-in)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ nhiều vùng dùng geo-based DNS để chọn region gần khách; một vùng bị sự cố nhưng health check chỉ kiểm tra cổng TCP vẫn thành công, khiến DNS tiếp tục trả endpoint không phục vụ được yêu cầu thực tế."
+        resolve: "Nâng cấp **DNS Health Check** từ kiểm tra TCP/ping cổng đơn giản lên **HTTPS Deep Health Check** kiểm tra mã trạng thái HTTP `200 OK` và khớp chuỗi nội dung phản hồi từ một endpoint `/health/ready` thực sự xác minh được khả năng kết nối tới các thành phần cốt lõi của region (như DB nội vùng và dịch vụ trọng yếu); đặt ngưỡng `failure_threshold` hợp lý và cấu hình kiểm tra từ nhiều vị trí toàn cầu để tránh false-positive nhưng bảo đảm DNS failover tự động loại bỏ IP của vùng hỏng khỏi Geo-DNS ngay khi ứng dụng ở vùng đó mất khả năng phục vụ."
+        knowledge: "Trong kiến trúc Geo-DNS, Load Balancer hoặc reverse proxy có thể vẫn mở cổng TCP 443 (`TCP check PASS`) ngay cả khi backend phía sau sập hoàn toàn hoặc mất kết nối DB nội vùng; chỉ có health check tầng ứng dụng (`/health/ready`) mới phản ánh đúng tình trạng sống thực sự để kích hoạt rút bản ghi DNS kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhà cung cấp SaaS dùng wildcard certificate và wildcard DNS cho tenant, nhưng một khách cần bản ghi TXT xác minh riêng cùng hostname; cách tổ chức zone hiện tại gây xung đột với yêu cầu của nhà cung cấp xác thực."
+        resolve: "Hiểu rõ xung đột đặc tả DNS: ngay khi bạn thêm `khachhang.saas.com IN TXT \"verify=...\"` vào zone đang dùng `*.saas.com IN A ...`, tên `khachhang.saas.com` **không còn khớp với wildcard `*.saas.com`** nữa và sẽ mất bản ghi `A` (trả `NODATA`)! Khắc phục bằng cách: (1) bất cứ khi nào tạo một bản ghi `TXT` (hoặc bất kỳ loại nào) tại một hostname cụ thể dưới wildcard, bắt buộc phải **tạo kèm bản ghi `A`/`AAAA`/`CNAME` tường minh** cho chính hostname đó (hoặc dùng tên riêng dạng `_verify.khachhang.saas.com` nếu đối tác cho phép); (2) tự động hóa quy tắc kiểm tra trong công cụ quản lý zone để luôn sinh kèm bản ghi định tuyến khi thêm `TXT` dưới vùng wildcard."
+        knowledge: "Theo quy tắc wildcard matching của DNS (RFC 4592), sự tồn tại của một bản ghi `TXT` tại `tenant.saas.com` che khuất hoàn toàn bản ghi `A` của wildcard `*.saas.com` đối với mọi truy vấn gửi tới `tenant.saas.com`; vì vậy các bản ghi riêng lẻ đặt dưới wildcard phải tự khai báo đầy đủ cả địa chỉ định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Kubernetes DNS: Namespace, ndots, CoreDNS và Headless Service"
+    cases:
+      - index: 0
+        situation: "Ứng dụng chạy trong Kubernetes gọi service bằng tên ngắn và hoạt động trong namespace mặc định, nhưng khi chuyển pod sang namespace khác thì DNS tìm nhầm service cùng tên ở namespace mới."
+        resolve: "Chuyển mọi cấu hình gọi service nội bộ trong Kubernetes từ tên ngắn đơn lẻ (`order-svc`) sang tên đầy đủ có kèm namespace hoặc FQDN (`order-svc.orders.svc.cluster.local.` — thậm chí giữ cấu trúc tối thiểu `<service>.<namespace>.svc.cluster.local`), đặc biệt đối với các dịch vụ dùng chung xuyên namespace; kiểm tra `/etc/resolv.conf` của pod để thấy rõ hậu tố đầu tiên trong danh sách `search` luôn là `<namespace-hiện-tại>.svc.cluster.local` nên tên ngắn luôn ưu tiên phân giải trong chính namespace của pod."
+        knowledge: "Kubelet tự động cấu hình `/etc/resolv.conf` cho mỗi pod với `search <pod-ns>.svc.cluster.local svc.cluster.local cluster.local`: do đó một tên ngắn `db-svc` không phải là tham chiếu toàn cục mà tự động gắn với namespace của chính pod đang gọi, dẫn đến định tuyến nhầm khi chuyển pod sang namespace khác có service trùng tên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pod Kubernetes truy vấn dịch vụ ở namespace khác bằng tên chưa đủ chuẩn và nhận NXDOMAIN; cùng endpoint hoạt động khi dùng tên đầy đủ, khiến nhóm ứng dụng cần đánh giá search domain và cách ghép tên trong resolv.conf."
+        resolve: "Kiểm tra số lượng dấu chấm và cấu trúc tên được truyền vào lời gọi: muốn gọi service ở namespace khác (`payment-svc` ở namespace `billing`) từ pod ở namespace `orders`, bắt buộc truyền ít nhất dạng **`<service>.<namespace>`** (hoặc đầy đủ nhất là **`payment-svc.billing.svc.cluster.local`** — có dấu chấm kết thúc để tránh chạy qua search list); không gọi tên ngắn `payment-svc` (sẽ chỉ tìm `payment-svc.orders.svc.cluster.local` rồi trả `NXDOMAIN`) và tránh nhầm lẫn thứ tự tên miền."
+        knowledge: "Danh sách `search` mặc định của Kubernetes gồm `<pod-ns>.svc.cluster.local`, `svc.cluster.local`, `cluster.local`: tên một nhãn `svc` chỉ thử ghép vào namespace hiện tại, còn tên dạng `svc.ns` mới khớp được mẫu `svc.ns.svc.cluster.local` thông qua hậu tố thứ hai `svc.cluster.local`; dùng FQDN đầy đủ với dấu chấm cuối là cách chuẩn và nhanh nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống Kubernetes có hàng nghìn pod mỗi giây truy vấn một hostname công khai; cấu hình ndots cao làm client thử nhiều hậu tố cluster trước khi hỏi tên ngoài, khiến CoreDNS có lượng truy vấn âm rất lớn."
+        resolve: "Giảm mạnh số lượng truy vấn âm (`NXDOMAIN`) vô ích vào CoreDNS bằng một hoặc kết hợp hai cách: (1) trên các pod thường xuyên gọi domain công cộng bên ngoài (`api.partner.com`, có 2 dấu chấm < `ndots:5` mặc định của K8s), cấu hình **`dnsConfig: options: [{name: ndots, value: \"2\"}]`** (ghi trong YAML bằng `'2'`) trong Pod spec (hoặc thêm **dấu chấm kết thúc `.`** như `api.partner.com.` trong cấu hình URL nếu thư viện HTTP/TLS chấp nhận SNI hợp lệ, lưu ý kiểm tra TLS SNI trước khi thêm dấu chấm cuối); (2) triển khai **NodeLocal DNSCache** trên mỗi node để hấp thụ và cache phản hồi âm tại chỗ ngay trên node thay vì đẩy qua CoreDNS tập trung."
+        knowledge: "Kubernetes đặt mặc định **`ndots: 5`** trong `/etc/resolv.conf`: mọi hostname có ít hơn 5 dấu chấm (kể cả `api.stripe.com` chỉ có 2 dấu chấm) đều bị stub resolver coi là tên nội bộ và thử tuần tự 3–4 hậu tố `.svc.cluster.local` (mỗi lần cả `A` và `AAAA` = 6–8 gói `NXDOMAIN`) trước khi chịu hỏi `api.stripe.com` thật, nhân tải CoreDNS lên gấp nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong giờ cao điểm, CoreDNS pod đạt giới hạn CPU và bắt đầu timeout, khiến một phần workload báo lỗi kết nối database qua tên miền dù database vẫn hoạt động; đội SRE cần khảo sát nhu cầu truy vấn DNS trong cluster."
+        resolve: "Thực hiện đồng bộ 4 bước giải tỏa nút nghẽn CoreDNS: (1) kiểm tra metrics và log CoreDNS (`coredns_dns_requests_total` theo `rcode`, `type`) xem lưu lượng cao đến từ workload nào và có bị bão `ndots:5` / `AAAA` / truy vấn lặp không cache từ client không; (2) triển khai ngay **NodeLocal DNSCache** (DaemonSet chạy cache trên từng worker node qua IP link-local, giảm tới 80–90% tải lên CoreDNS và tránh chạm bảng `conntrack` UDP); (3) cấu hình **Horizontal Pod Autoscaler (HPA) / Cluster Proportional Autoscaler** cho CoreDNS cùng `cache` plugin hợp lý và đặt CPU limits/requests đủ cao; (4) tối ưu `ndots` và bật connection/DNS caching chuẩn ở phía ứng dụng."
+        knowledge: "Trong Kubernetes tiêu chuẩn, tất cả các pod đều trỏ về cùng một Service IP của CoreDNS (`kube-dns`) qua kết nối UDP đi qua `kube-proxy` conntrack: khi số pod và QPS tăng cao lúc cao điểm, CoreDNS dễ chạm giới hạn CPU hoặc bảng `conntrack` bị đầy gây timeout dây chuyền tới mọi kết nối tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống Kubernetes có service tên đúng và endpoint khỏe, nhưng sau khi service đổi namespace, bản ghi DNS cũ vẫn được một số ứng dụng cache; các request mới có lúc đi tới địa chỉ ClusterIP không còn tồn tại."
+        resolve: "Kiểm tra lớp cache ngoài CoreDNS đang giữ bản ghi ClusterIP cũ: trong Kubernetes, CoreDNS mặc định cấp TTL rất ngắn (30 giây cho ClusterIP service) và cập nhật gần như tức thì qua watch API; nguyên nhân ứng dụng vẫn gọi ClusterIP cũ là do **runtime DNS cache dài của ứng dụng (như JVM `networkaddress.cache.ttl`)**, **HTTP/DB connection pool giữ kết nối cũ** hoặc **NodeLocal DNSCache** bị cấu hình TTL giữ quá lâu. Khắc phục bằng cách đồng bộ lại tên đầy đủ `<svc>.<new-ns>.svc.cluster.local`, đặt TTL cache ứng dụng <= 5–30s, hoặc khởi động lại rolling các pod ứng dụng giữ cấu hình/socket cũ (và kiểm tra `conntrack` cleanup trên node)."
+        knowledge: "Vì `ClusterIP` là địa chỉ ảo nội bộ gắn chặt với vòng đời của đối tượng `Service` trong một namespace, việc xóa/tạo lại Service ở namespace mới cấp một `ClusterIP` hoàn toàn khác; mọi ứng dụng còn cache DNS cũ hoặc giữ kết nối TCP cũ sẽ gửi gói tin vào địa chỉ ClusterIP đã bị `kube-proxy` xóa luật định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng dùng headless Service để tìm từng pod backend; khi một pod khởi động lại và IP thay đổi, client vẫn kết nối tới địa chỉ cũ do giữ danh sách endpoint trong bộ nhớ lâu hơn TTL trả về."
+        resolve: "Sửa cơ chế phân giải và tái kết nối ở phía client: khi dùng **Headless Service (`clusterIP: None`)**, CoreDNS trả về danh sách trực tiếp các Pod IP hiện hành với TTL ngắn (thường 30s hoặc 5s); client tuyệt đối không phân giải DNS một lần lúc khởi động rồi giữ vĩnh viễn mảng IP đó trong RAM mà phải cấu hình **periodic DNS re-resolution** (hỏi lại DNS theo chu kỳ ngắn, ví dụ 10–30 giây) kết hợp tự động loại bỏ IP lỗi kết nối khi pod restart (`load balancer / gRPC round_robin resolver`), hoặc chuyển sang **ClusterIP Service / Service Mesh** nếu client không tự quản lý được danh sách Pod IP động."
+        knowledge: "Khác với `ClusterIP` Service giữ một IP ảo ổn định nhờ `kube-proxy` cập nhật đích phía sau, **Headless Service (`clusterIP: None`)** trả trực tiếp các IP tạm thời (ephemeral Pod IPs) cho client tự cân bằng tải; do đó client dùng Headless Service bắt buộc phải tuân thủ TTL và làm mới danh sách IP liên tục khi pod biến động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một StatefulSet cần mỗi replica có tên DNS riêng để hình thành cụm phân tán; sau khi thay headless Service hoặc subdomain, các replica không tìm thấy nhau dù các pod đều đang Running."
+        resolve: "Kiểm tra hai trường cấu hình bắt buộc khớp tuyệt đối trên manifest của **StatefulSet** và **Headless Service**: (1) tên `spec.serviceName` trong `StatefulSet` bắt buộc phải **trùng khớp chính xác** với `metadata.name` của `Service` có `spec.clusterIP: None` trong cùng namespace; (2) nếu pod chưa chuyển sang trạng thái `Ready` (ví dụ vì đang chờ đồng bộ cụm trong readiness probe), CoreDNS mặc định **không xuất bản bản ghi DNS cho pod chưa Ready** trừ khi khai báo `publishNotReadyAddresses: true` trên Headless Service (rất cần thiết cho các cụm phân tán bootstrap lần đầu như ZooKeeper, Kafka, Etcd, ClickHouse). Kiểm tra kết quả bằng `dig <pod-0>.<headless-svc>.<ns>.svc.cluster.local`."
+        knowledge: "Kubernetes chỉ tự động tạo bản ghi DNS dạng `<pod-name>.<serviceName>.<ns>.svc.cluster.local` khi `StatefulSet.spec.serviceName` khớp đúng tên một Headless Service, và mặc định chỉ đưa Pod IP vào DNS khi pod đạt `Ready`; cụm phân tán cần tìm nhau lúc khởi tạo sẽ rơi vào deadlock nếu thiếu `publishNotReadyAddresses: true` hoặc sai `serviceName`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Vận hành K8s DNS: NodeLocal DNSCache, ExternalName, NetworkPolicy và Mesh"
+    cases:
+      - index: 0
+        situation: "Nền tảng Kubernetes dùng NodeLocal DNSCache để giảm tải CoreDNS; sau lần nâng cấp, các node mới gửi truy vấn đến địa chỉ DNS cũ trong resolv.conf và chỉ pod trên những node đó bị lỗi."
+        resolve: "Kiểm tra cấu hình `kubelet` (`--cluster-dns`) trên node pool mới tạo và DaemonSet `node-local-dns`: bảo đảm `NodeLocal DNSCache` DaemonSet đã chạy thành công trên node mới (kiểm tra `tolerations` / `nodeSelector` nếu node mới có taint riêng) và kiểm tra xem IP link-local của NodeLocal DNSCache (thường `169.254.20.10` hoặc chạy chế độ thay thế `kube-dns` IP qua iptables) có khớp với tham số `--cluster-dns` được cấu hình trong Launch Template / Node Group của kubelet mới hay không; đồng bộ cấu hình node pool và khởi động lại các pod bị kẹt `/etc/resolv.conf` sai sau khi sửa."
+        knowledge: "`kubelet` chỉ ghi trường `nameserver` vào `/etc/resolv.conf` của pod tại thời điểm khởi tạo pod dựa trên cờ `--cluster-dns` của node đó; nếu node pool mới sau nâng cấp trỏ sai IP hoặc DaemonSet `node-local-dns` chưa được lập lịch chạy trên node mới, mọi truy vấn DNS từ pod trên node đó sẽ đi vào khoảng không hoặc timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm dùng ExternalName Service trong Kubernetes để ánh xạ tới hostname của đối tác; kết quả DNS có CNAME hợp lệ nhưng kết nối TLS thất bại do ứng dụng dùng tên không phù hợp với chứng chỉ endpoint bên ngoài."
+        resolve: "Hiểu rõ cơ chế của `ExternalName`: nó tạo một bản ghi **`CNAME` từ `partner-svc.<ns>.svc.cluster.local` sang `api.partner.com`**, nên khi ứng dụng gọi tới `https://partner-svc` thì kết nối TLS gửi **SNI và kiểm tra SAN chứng chỉ bằng tên `partner-svc`** (hoặc `partner-svc.<ns>.svc.cluster.local`) chứ **không** kiểm tra tên `api.partner.com`, gây lỗi TLS hostname mismatch! Khắc phục bằng cách cấu hình ứng dụng gọi trực tiếp tên miền chuẩn `https://api.partner.com` (qua ConfigMap/Secret theo môi trường thay vì dùng `ExternalName`), hoặc đặt một **egress proxy/gateway** (Envoy/Istio ServiceEntry) đứng trung gian viết lại header `Host` và mở kết nối TLS với SNI `api.partner.com`."
+        knowledge: "`Service` loại `ExternalName` chỉ hoạt động thuần túy ở tầng DNS (trả về bản ghi `CNAME`) mà không hề tạo proxy IP hay thay đổi HTTP `Host` header / TLS SNI; các giao thức có xác thực danh tính như HTTPS/TLS luôn kiểm tra chứng chỉ dựa trên tên miền mà client ban đầu yêu cầu chứ không dựa trên đích của `CNAME`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một cluster có network policy hạn chế egress, pod ở namespace bảo mật không kết nối được đến CoreDNS trong khi các pod khác phân giải bình thường; nhóm mạng cần phân biệt quyền truy cập DNS với lỗi bản ghi."
+        resolve: "Kiểm tra ngay các `NetworkPolicy` áp dụng lên namespace bảo mật (đặc biệt các rule `egress` mặc định chặn tất cả `default-deny-egress`): bổ sung quy tắc **cho phép Egress UDP & TCP cổng 53** đi tới các pod `CoreDNS` trong namespace `kube-system` (lọc theo `namespaceSelector` + `podSelector: k8s-app=kube-dns`) và cả tới IP cục bộ của `NodeLocal DNSCache` nếu cluster có bật; dùng pod debug trong chính namespace đó chạy `dig` kiểm tra phân biệt lỗi timeout kết nối (bị NetworkPolicy chặn) với lỗi `NXDOMAIN` (lỗi tên bản ghi)."
+        knowledge: "Khi áp đặt `NetworkPolicy` chặn toàn bộ lưu lượng ra (`Egress deny-all`) mà quên mở ngoại lệ cho cổng 53 tới CoreDNS/NodeLocal DNSCache, pod không thể gửi bất kỳ gói tin DNS nào và nhận lỗi timeout trông giống như dịch vụ đích không tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Pod Kubernetes nhận lỗi phân giải tên không đều khi một node gặp sự cố mạng; truy vấn trực tiếp từ node vẫn thành công nhưng truy vấn từ pod lỗi, khiến nhóm SRE phải kiểm tra đường DNS trong mạng overlay và cấu hình resolver."
+        resolve: "Tách biệt đường đi mạng giữa host và pod để tìm điểm gãy: kiểm tra truy vấn từ bên trong network namespace của pod (`kubectl exec ... -- dig @10.96.0.10 ...`) so với truy vấn trực tiếp từ host node: nếu host hỏi được DNS ngoài nhưng pod không hỏi được CoreDNS trên node khác, kiểm tra **mạng overlay CNI (VXLAN/Geneve/MTU giữa các node, `kube-proxy` IPVS/iptables rules và conntrack UDP trên node đó)**, hoặc xác định xem các pod CoreDNS đang nằm tập trung trên cùng một node bị sự cố không (bổ sung `podAntiAffinity` và `PodDisruptionBudget` để rải đều CoreDNS trên nhiều node, và dùng `NodeLocal DNSCache` để giảm lệ thuộc mạng overlay)."
+        knowledge: "Lưu lượng từ pod tới `ClusterIP` của CoreDNS đi qua veth pair, CNI overlay network và luật NAT của `kube-proxy`, hoàn toàn khác với lưu lượng DNS xuất phát từ host network namespace của chính worker node đó; lỗi MTU mạng overlay hay mất kết nối giữa hai node chỉ ảnh hưởng các pod gọi CoreDNS xuyên node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Kubernetes service vừa được tạo nhưng ứng dụng khởi động trước khi bản ghi có hiệu lực nhận NXDOMAIN và giữ lỗi trong cache; quá trình retry của ứng dụng không phục hồi dù service đã sẵn sàng vài giây sau."
+        resolve: "Xử lý ở cả hai phía khởi tạo và ứng dụng: (1) thiết lập thứ tự triển khai để `Service` (và backend sẵn sàng) được tạo trước khi khởi chạy workload phụ thuộc (hoặc dùng `InitContainer` đợi cổng/DNS sẵn sàng trước khi khởi động container chính); (2) hạ **negative cache TTL** ở runtime ứng dụng (như JVM `-Dsun.net.inetaddr.negative.ttl=0` hoặc `1` giây thay vì mặc định 10 giây hay dài hơn trên một số thư viện/proxy), kiểm tra cấu hình negative TTL của `CoreDNS`/`NodeLocal DNSCache` (`cache` plugin `denial` TTL ngắn như 5 giây), và đảm bảo vòng lặp retry của ứng dụng thực hiện tra cứu tên miền lại mỗi lần thử thay vì cache cứng lỗi DNS."
+        knowledge: "Nếu ứng dụng khởi động song song với lúc tạo Service và gọi DNS sớm hơn vài trăm mili-giây, phản hồi `NXDOMAIN` ban đầu sẽ bị lưu vào **negative cache** của CoreDNS/NodeLocal DNSCache hoặc runtime ứng dụng (như `networkaddress.cache.negative.ttl`), khiến các lần retry ngay sau đó tiếp tục fail từ cache dù Service đã sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp triển khai service mesh trên Kubernetes và thấy truy vấn DNS từ sidecar khác với truy vấn trong container ứng dụng; traffic kết nối sai backend sau khi cập nhật service discovery và nhóm cần điều tra thành phần nào đang giữ dữ liệu cũ."
+        resolve: "Kiểm tra cấu hình **DNS Capture / DNS Proxying của Service Mesh sidecar** (như Istio `ISTIO_META_DNS_CAPTURE` / Envoy DNS filter) so với `/etc/resolv.conf` trong container ứng dụng: khi bật DNS proxy trên sidecar, mọi truy vấn UDP 53 từ container ứng dụng đều bị `iptables` điều hướng vào **sidecar proxy cục bộ** thay vì đi thẳng ra CoreDNS; do đó cần kiểm tra trạng thái đồng bộ cấu hình từ **Control Plane của Mesh (`istiod`)** xuống chính sidecar đó (dùng `istioctl proxy-config` / kiểm tra xDS sync status và TTL của ServiceEntry/Envoy EDS cluster cache) để tìm xem xDS đẩy chậm hay ứng dụng đang giữ connection pool cũ."
+        knowledge: "Trong Service Mesh có bật DNS interception, container ứng dụng và sidecar cùng chia sẻ một Network Namespace nên mọi truy vấn DNS bị chặn hướng vào sidecar proxy (vốn lấy bảng ánh xạ từ Control Plane xDS chứ không chỉ từ CoreDNS); vì vậy chẩn đoán phải đối chiếu cả cache CoreDNS lẫn trạng thái đồng bộ xDS của sidecar."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức có cluster Kubernetes dùng DNS tên riêng cho môi trường staging; workload được sao chép sang production nhưng vẫn giữ search suffix cũ, khiến một phần truy vấn tới dịch vụ sai môi trường."
+        resolve: "Rà soát và gỡ bỏ ngay cấu hình **`spec.dnsConfig.searches`** (và biến môi trường URL chứa tên ngắn hoặc domain staging bị copy nhầm) trong Helm chart / Kubernetes manifest của workload production; áp dụng quy tắc quản trị manifest bằng CI linter (như OPA Gatekeeper/Kyverno/Conftest) chặn tuyệt đối mọi Deployment trên namespace production có chứa hậu tố `staging` trong `dnsConfig` hoặc biến cấu hình, và bắt buộc mọi tham chiếu dịch vụ dùng biến môi trường FQDN tiêm riêng theo từng môi trường."
+        knowledge: "Trường `dnsConfig.searches` trong Pod manifest ghi đè hoặc bổ sung trực tiếp danh sách hậu tố tìm kiếm vào `/etc/resolv.conf` của pod bất chấp pod đang chạy ở cluster hay namespace nào; sao chép manifest giữa staging và production mà quên tham số hóa `dnsConfig` khiến workload production phân giải tên ngắn sang các dịch vụ staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nền tảng giám sát hiển thị lỗi truy vấn DNS trên Kubernetes nhưng chỉ đo CoreDNS và bỏ qua cache ở node; số liệu báo hệ thống DNS khỏe trong khi ứng dụng thực tế vẫn nhận phản hồi cũ hoặc timeout."
+        resolve: "Mở rộng phạm vi giám sát DNS Kubernetes lên đầy đủ **ba lớp**: (1) thu thập metrics Prometheus từ toàn bộ các pod **NodeLocal DNSCache** trên từng worker node (giám sát cache hit/miss, `coredns_forward_requests`, lỗi upstream và latency ngay tại node vì đa số truy vấn của pod dừng ở đây chứ không tới CoreDNS); (2) giám sát **CoreDNS** trung tâm; (3) triển khai **Synthetic DNS Probe (Blackbox Exporter / DaemonSet probe)** chạy từ bên trong một pod ứng dụng thật thực hiện truy vấn tên miền nội bộ và công khai mỗi vài giây để đo đúng thời gian phân giải và tỷ lệ thành công đầu-cuối mà workload thực tế trải nghiệm."
+        knowledge: "Khi bật `NodeLocal DNSCache`, 80–90% truy vấn DNS của pod được xử lý cục bộ tại node và không bao giờ đi tới CoreDNS trung tâm; chỉ giám sát CoreDNS sẽ tạo ra điểm mù hoàn toàn trước lỗi cache cũ, quá tải hoặc đứt kết nối trên chính các node cache cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Công cụ truy vấn dig/nslookup và Phân lập lỗi phân giải"
+    cases:
+      - index: 0
+        situation: "Trong sự cố truy cập website, công cụ dig trên máy trạm trả IP đúng còn nslookup trong container trả NXDOMAIN; nhóm kỹ thuật cần so sánh resolver được lựa chọn, search suffix và cách từng công cụ thực hiện truy vấn."
+        resolve: "So sánh đầy đủ ngữ cảnh thực thi giữa hai lệnh thay vì chỉ nhìn kết quả cuối: (1) kiểm tra phần `;; SERVER:` của `dig` và `Server:` của `nslookup` xem hai công cụ có đang hỏi cùng một IP resolver không (`/etc/resolv.conf` trên máy trạm khác trong container); (2) lưu ý mặc định **`dig` KHÔNG áp dụng danh sách `search` suffix** trong `/etc/resolv.conf` (trừ khi thêm `+search`) trong khi **`nslookup` TỰ ĐỘNG ghép `search` suffix và bị ảnh hưởng bởi `ndots`** — do đó nếu tên truyền vào không có dấu chấm cuối và `search` trong container trỏ sai hoặc gặp bản ghi lỗi trên domain nội bộ, `nslookup` có thể trả `NXDOMAIN` khác với `dig`; (3) chạy đối chiếu lại bằng `dig +search` và `nslookup <fqdn>.` (có dấu chấm cuối) trên cùng IP `@resolver`."
+        knowledge: "Khác biệt hành vi giữa các công cụ chẩn đoán (`dig` mặc định hỏi nguyên tên không ghép `search` và bỏ qua `/etc/hosts`, còn `nslookup` áp dụng `search` list trong `resolv.conf`, và thư viện `glibc` của ứng dụng dùng cả `/etc/hosts` lẫn `nsswitch.conf`) giải thích vì sao hai lệnh cho kết quả trái ngược nhau trên cùng một tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành dùng dig truy vấn recursive resolver và thấy bản ghi A không giống kết quả truy vấn trực tiếp authoritative DNS; cần xác định TTL còn lại, chính sách cache và liệu resolver có đang trả dữ liệu cũ."
+        resolve: "Chạy song song `dig @recursive_ip example.com A` và `dig @authoritative_ip example.com A` để đối chiếu ba dấu hiệu chính: (1) so sánh **giá trị TTL trong phần `ANSWER SECTION`**: trên authoritative TTL luôn là giá trị gốc cố định (ví dụ `3600`), còn trên recursive resolver TTL là **thời gian đếm ngược còn lại** (ví dụ `1420`) cho thấy bản ghi đã nằm trong cache được `3600 - 1420 = 2180` giây (từ trước khi bạn đổi bản ghi trên authoritative); (2) kiểm tra cờ **`aa` (Authoritative Answer)** và thời gian phản hồi (`Query time`); (3) tính chính xác mốc hết hạn cache còn `1420` giây nữa (hoặc flush cache nếu là resolver nội bộ bạn kiểm soát)."
+        knowledge: "Bằng chứng rõ ràng nhất để phân biệt recursive resolver đang trả dữ liệu cache cũ hay lấy dữ liệu mới là **so sánh giá trị TTL đếm ngược** ở recursive resolver với TTL gốc trên authoritative server (kèm cờ `aa` chỉ xuất hiện khi trả lời trực tiếp từ máy chủ có thẩm quyền)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm phát triển kiểm tra DNS bằng cách chỉ ping hostname và kết luận dịch vụ phân giải bị lỗi khi ping không phản hồi; đội SRE cần tách bạch lỗi tra cứu tên, tuyến mạng và chính sách chặn ICMP."
+        resolve: "Đào tạo chuẩn hóa quy trình chẩn đoán mạng theo từng lớp: tuyệt đối **không dùng `ping` để kết luận DNS sống hay chết** vì `ping` gộp chung cả bước tra cứu tên, định tuyến IP và gói tin ICMP Echo (vốn bị tắt trên phần lớn máy chủ cloud/load balancer). Luôn dùng `dig` / `nslookup` (kiểm tra rõ trả về `IP` với `NOERROR` hay `NXDOMAIN`/`SERVFAIL`/timeout) để xác minh riêng tầng DNS, rồi mới kiểm tra tầng kết nối ứng dụng tới IP vừa phân giải được bằng `curl -v` / `nc -vz <ip> <port>` / `traceroute -T -p <port>`."
+        knowledge: "Lệnh `ping` gửi gói tin **ICMP Echo Request** sau khi gọi `getaddrinfo`: khi một máy chủ chặn ICMP trên firewall (như mặc định của nhiều Cloud Load Balancer) dù cổng HTTPS 443 và bản ghi DNS hoạt động hoàn toàn bình thường, `ping` vẫn báo `Request timed out` dễ dẫn tới chẩn đoán sai là lỗi DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sự cố tên miền xảy ra sau khi đổi nhà cung cấp NS; truy vấn dig +trace dừng ở một cấp trong chuỗi ủy quyền, trong khi truy vấn trực tiếp DNS mới vẫn có dữ liệu, đòi hỏi xác định chính xác bản ghi bị thiếu ở cấp cha."
+        resolve: "Đọc kỹ dòng cuối cùng nơi **`dig +trace example.com`** dừng lại hoặc chuyển hướng sai: xác định chính xác xem cấp TLD/domain cha (`AUTHORITY SECTION` ở hop trước khi dừng) đang trả về tên `NS` mới đúng chưa, và ngay bên dưới phần **`ADDITIONAL SECTION` có chứa bản ghi `A`/`AAAA` (Glue Record)** cho các `NS` đó chưa nếu `NS` nằm dưới chính tên miền được ủy quyền (hoặc nếu `NS` nằm ở domain khác thì kiểm tra tên miền của `NS` đó có phân giải được không). Cập nhật ngay cặp `NS` và/hoặc **Glue Record** còn thiếu tại cấp cha (Registrar/Parent zone)."
+        knowledge: "Lệnh `dig +trace` mô phỏng quy trình phân giải đệ quy từ Root -> TLD -> Authoritative từng bước một mà không dùng cache của recursive resolver; vị trí chuỗi dừng lại trong `dig +trace` chỉ ra chính xác bản ghi ủy quyền `NS` hoặc `Glue` bị thiếu/sai tại domain cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một authoritative server phục vụ đúng zone khi hỏi trực tiếp nhưng recursive resolver trả REFUSED; đội kỹ thuật cần kiểm tra vai trò server, quyền recursion, ACL và thông tin truy vấn đến máy chủ nào."
+        resolve: "Kiểm tra thông tin `;; SERVER:` và mục đích truy vấn trong hai ngữ cảnh khác nhau để không nhầm lẫn: (1) nếu recursive resolver nội bộ trả `REFUSED` cho client, kiểm tra **ACL `allow-query` / `access-control`** của recursive resolver đó xem IP nguồn của client (hoặc dải subnet mới thêm) có bị thiếu trong danh sách được phép truy vấn không; (2) nếu client/ứng dụng vô tình trỏ thẳng cấu hình DNS sang IP của **authoritative server** (vốn cấu hình `recursion no` và `allow-query` chỉ cho các zone nó quản lý), authoritative server sẽ từ chối truy vấn đệ quy cho các domain khác bằng **`REFUSED`** — cần sửa cấu hình DNS của client trỏ về recursive resolver đúng thay vì mở recursion trên authoritative."
+        knowledge: "Mã phản hồi **`REFUSED`** mang ý nghĩa từ chối vì **chính sách phân quyền/vai trò server** (ACL chặn IP client hoặc hỏi đệ quy vào một authoritative server đã tắt recursion) chứ không phải tên miền không tồn tại (`NXDOMAIN`) hay lỗi hệ thống (`SERVFAIL`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 20
+    groupName: "Giám sát DNS thực tế, Phân tích độ trễ và Diễn tập dự phòng"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng gặp SERVFAIL trên tên miền đã ký DNSSEC; khi kiểm tra cùng truy vấn qua resolver không xác minh DNSSEC thì nhận A record, khiến nhóm phải đánh giá nguyên nhân xác thực trước khi thay cấu hình bảo mật."
+        resolve: "Tuyệt đối **không tắt DNSSEC validation trên resolver** làm cách khắc phục (vì sẽ bỏ qua bảo vệ chống giả mạo và không cứu được người dùng dùng public resolver như `8.8.8.8`/`1.1.1.1` vốn vẫn sẽ lỗi); thực hiện chẩn đoán ngay bằng **`dig +dnssec +cd` kết hợp `delv @8.8.8.8 domain`** và công cụ kiểm tra chuỗi DNSSEC (DNSViz / Verisign DNSSEC Debugger) để xác định đúng lỗi mật mã đang xảy ra (`DS` lệch `DNSKEY` ở Registrar, `RRSIG` hết hạn, thiếu `NSEC`/`NSEC3`, hay lệch đồng hồ server) rồi sửa tận gốc tại zone/Registrar của domain đó."
+        knowledge: "Sự khác biệt giữa kết quả `SERVFAIL` (trên validating resolver) và `NOERROR + A` (trên non-validating resolver hoặc khi bật cờ `+cd` — Checking Disabled) là bằng chứng khẳng định 100% chuỗi xác thực **DNSSEC** đang bị gãy; tắt xác thực là hành động che giấu triệu chứng nguy hiểm về an ninh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức theo dõi DNS chỉ qua tỉ lệ ping thành công của các nameserver; trong một sự cố, máy vẫn trả ICMP nhưng truy vấn DNS timeout hàng loạt, khiến nhóm vận hành cần xây dựng giám sát trên hành vi phân giải thực tế."
+        resolve: "Thay thế giám sát ICMP ping bằng **Synthetic DNS Query Monitoring (giám sát tổng hợp phân giải thật)**: triển khai probe (như Prometheus Blackbox Exporter `dns` module hoặc agent kiểm tra định kỳ) thực hiện gửi truy vấn DNS thật (kiểm tra cả **UDP 53 lẫn TCP 53**, hoặc DoT/DoH nếu dùng) đối với các tên miền chuẩn đại diện (cả tên miền nội bộ, bản ghi công khai và bản ghi cần xác thực DNSSEC), xác minh đồng thời **RCODE (`NOERROR`), nội dung câu trả lời mong đợi, thời gian phản hồi (< SLA ms) và ngày hết hạn `RRSIG`**; đồng thời thu thập metrics nội bộ từ daemon DNS (số lỗi `SERVFAIL`/`NXDOMAIN`, hàng đợi UDP drops, CPU/conntrack)."
+        knowledge: "ICMP Echo hoạt động ở tầng mạng (OS kernel) độc lập hoàn toàn với tiến trình ứng dụng DNS ở tầng ứng dụng: tiến trình DNS có thể đã crash, treo khóa, rớt khỏi cổng 53, chặn TCP 53 hoặc hết worker/conntrack trong khi nhân Linux vẫn trả ping bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội SRE nhận cảnh báo p99 DNS latency tăng khi lưu lượng ứng dụng lên cao nhưng thời gian truy vấn authoritative không đổi; nhóm cần phân tách độ trễ resolver, cache, kết nối mạng và hành vi client."
+        resolve: "Phân tách 4 đoạn đường để đo kiểm chính xác điểm phát sinh độ trễ P99 khi tải ứng dụng tăng cao: (1) **tại tầng ứng dụng & OS client**: kiểm tra nghẽn `ndots:5` (gây bão truy vấn thừa), hết giới hạn kết nối/UDP buffer hoặc timeout resolver chính bị chờ 5s ở `glibc`; (2) **tại đường mạng giữa client và resolver**: kiểm tra drop gói UDP do tràn **`nf_conntrack`**, bão hòa PPS của card mạng ảo, hoặc tắc nghẽn `kube-proxy`/Load Balancer; (3) **tại recursive resolver**: kiểm tra tỷ lệ cache hit/miss, CPU/worker bão hòa, thiếu **Prefetch/Serve-Stale** lúc hết TTL, hoặc nghẽn kết nối tới downstream forwarder; đối chiếu thời gian đo tại client với `Query time` bên trong log của resolver để biết độ trễ nằm trước hay bên trong resolver."
+        knowledge: "Khi authoritative server vẫn phản hồi nhanh không đổi nhưng P99 đo từ client tăng mạnh lúc cao điểm, nút cổ chai nằm ở **lớp cache/resolver nội bộ, bảng `conntrack` UDP trên đường truyền hoặc hành vi truy vấn dư thừa từ phía client** chứ không phải ở máy chủ gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API nội bộ thỉnh thoảng trả lỗi tên miền không tồn tại sau khi rollout, nhưng dashboard chỉ ghi nhận lỗi HTTP; nhóm kỹ thuật cần bổ sung quan sát mã phản hồi DNS và phân biệt NXDOMAIN, SERVFAIL, REFUSED với timeout."
+        resolve: "Bổ sung **DNS Telemetry & Observability** vào cả resolver (CoreDNS/Unbound metrics theo `rcode` và `qtype`) lẫn client/proxy ứng dụng (phân tách chi tiết lỗi kết nối ở tầng HTTP client thành `dns_nxdomain`, `dns_servfail`, `dns_refused`, `dns_timeout` thay vì gộp chung `502`/`ConnectException`): từ đó dashboard cho phép phân biệt tức thời **`NXDOMAIN`** (sai tên miền/search suffix/chưa tạo service hoặc negative cache), **`SERVFAIL`** (lỗi DNSSEC/hỏng upstream/đứt ủy quyền), **`REFUSED`** (bị ACL/NetworkPolicy tầng DNS từ chối) và **Timeout** (rớt gói UDP, cạn `conntrack` hay CoreDNS quá tải)."
+        knowledge: "Mỗi mã phản hồi DNS (`RCODE`) và trạng thái timeout phản ánh một nhóm nguyên nhân gốc hoàn toàn khác nhau; ẩn toàn bộ lỗi tra cứu tên dưới một mã lỗi HTTP chung khiến đội trực mất hàng giờ điều tra sai hướng sang backend dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp dự định diễn tập mất một authoritative DNS server; trong kiểm thử, resolver ở một khu vực vẫn truy vấn máy chết nhiều lần trước khi dùng NS còn lại, làm thời gian phân giải vượt SLA dù tên miền có dự phòng."
+        resolve: "Phân tích và tối ưu cơ chế chịu lỗi đa nameserver qua kết quả diễn tập: (1) hiểu rằng các recursive resolver dùng cơ chế đo RTT/lùi tải dần nên nếu một trong hai IP `NS` chết hoàn toàn (drop gói không trả ICMP unreachable), một số resolver chưa có thông tin RTT mới có thể mất 1–2 lần thử timeout (vài giây) cho truy vấn đầu tiên mới chuyển sang NS sống — giảm tác động lên người dùng bằng cách chạy **Authoritative DNS Anycast** (nếu một node/PoP Anycast chết, BGP rút route tự động để cùng IP `NS` đó chuyển hướng sang PoP sống trong vài giây mà resolver không phải đổi IP `NS` đích); (2) bật **Serve-Stale (RFC 8767)** trên resolver nội bộ và giữ cấu hình `NS` gọn sạch, kiểm chứng lại toàn bộ qua diễn tập định kỳ."
+        knowledge: "Dự phòng bằng nhiều bản ghi `NS` (`ns1`, `ns2`) hoạt động ở cấp độ thuật toán chọn lọc của từng recursive resolver và vẫn chịu độ trễ timeout ban đầu khi một IP `NS` bị rớt gói im lặng (blackhole); kết hợp **BGP Anycast** cho các IP `NS` giúp thu hồi điểm lỗi ở tầng định tuyến nhanh và mượt hơn nhiều so với chỉ dựa vào failover danh sách `NS`."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,1325 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Rò rỉ Credentials và PII trong Logs ứng dụng và Gateway"
+    cases:
+      - index: 0
+        situation: "Một API đăng nhập Spring Boot ghi toàn bộ Authorization header khi xác thực thất bại; bearer token còn hiệu lực xuất hiện trong log tập trung dù thông điệp nghiệp vụ chỉ cần mã lỗi và loại xác thực."
+        resolve: "Sửa bộ xử lý lỗi xác thực trong Spring Boot (AuthenticationEntryPoint/OncePerRequestFilter) chỉ trích xuất tên scheme xác thực (Bearer/Basic) và trạng thái lỗi (`auth_error=invalid_signature|expired`) thay vì ghi nguyên giá trị header `Authorization`; đồng thời cấu hình Logback masking converter và Collector redaction làm lớp chặn dự phòng, rồi thu hồi ngay các token đã bị ghi vào log."
+        knowledge: "Giá trị phía sau tiền tố Bearer/Basic trong header `Authorization` là thông tin xác thực sống; chỉ cần ghi nhận loại scheme và mã lý do từ chối là đủ chẩn đoán lỗi đăng nhập mà không biến log thành kho lưu credential."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway ghi access log với toàn bộ query string; URL đặt lại mật khẩu chứa token dùng một lần nên token được sao chép vào nhiều hệ thống tìm kiếm và lưu trữ."
+        resolve: "Tái cấu trúc luồng đặt lại mật khẩu sang gửi token qua POST request body hoặc header riêng thay vì URL query parameter; tại API Gateway cấu hình format access log tách riêng `$uri` (path không kèm `$args`) hoặc chạy regex mask che tất cả tham số nhạy cảm (`token`, `reset_token`, `code`, `sig`) trước khi ghi log ra đĩa."
+        knowledge: "Query string trong URL bị ghi tự động ở mọi thiết bị trung gian (CDN, Load Balancer, Reverse Proxy, trình duyệt); đưa token khôi phục tài khoản lên URL chắc chắn làm nhân bản bí mật ra ngoài tầm kiểm soát của logger ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng ghi Cookie header để điều tra lỗi phiên đăng nhập; session ID có thể tái sử dụng vẫn còn nguyên trong log sau khi người dùng đã đăng xuất."
+        resolve: "Loại bỏ hoàn toàn việc ghi header `Cookie` và `Set-Cookie` trong access log và application debug log; khi cần đối chiếu sự cố phiên đăng nhập, tạo một `session_trace_ref` ngẫu nhiên không mang quyền xác thực hoặc dùng giá trị `HMAC-SHA256` cắt ngắn của session ID, kết hợp rút ngắn TTL và vô hiệu hóa session phía server khi đăng xuất."
+        knowledge: "Cookie chứa session identifier là bằng chứng sở hữu phiên (session hijacking vector); hệ thống quan sát chỉ cần một mã tham chiếu phiên đã giả danh hóa hoặc phi đặc quyền chứ không cần token phiên gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ OAuth ghi request và response của token endpoint ở mức DEBUG; access token, refresh token và client secret xuất hiện trong cùng một bản ghi."
+        resolve: "Tắt ngay chế độ logging DEBUG payload cho các endpoint `/oauth/token` và `/oauth/introspect` trên môi trường ngoài local; nếu cần theo dõi vận hành OAuth, chỉ xuất metadata an toàn như `grant_type`, `client_id`, `scope`, `http.status` và `error_code`, đồng thời bắt buộc xoay vòng ngay client secret và thu hồi các refresh/access token đã lọt vào log."
+        knowledge: "Token endpoint của OAuth trao đổi đồng thời bí mật dài hạn (`client_secret`, `refresh_token`) và token truy cập; bất kỳ cấu hình HTTP wire/debug logging nào trên endpoint này đều gây rò rỉ toàn bộ chuỗi tin cậy xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "SDK thanh toán trả exception có chứa API key trong thông báo lỗi; ứng dụng ghi nguyên exception stack trace khiến thông tin xác thực bị lưu dù request body đã được che."
+        resolve: "Bắt ngoại lệ từ SDK thanh toán tại tầng wrapper trước khi đưa ra logger: không log trực tiếp chuỗi `e.getMessage()` của SDK mà ánh xạ sang exception nội bộ chỉ mang mã lỗi đối tác và mô tả an toàn đã chạy qua bộ scrub regex API key (`sk_live_...`, `Bearer ...`) trên toàn bộ chuỗi thông điệp và suppressed exceptions."
+        knowledge: "Che request body không bảo vệ được thông báo lỗi sinh ra bởi thư viện bên thứ ba (SDK exception message); quá trình redaction bắt buộc phải bao phủ cả thuộc tính thông điệp và stack trace của ngoại lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng ghi nguyên JSON payload khi validation thất bại; nested object chứa password, câu trả lời bảo mật và thông tin cá nhân mà đội hỗ trợ không cần để xác định trường sai."
+        resolve: "Sửa bộ xử lý `MethodArgumentNotValidException` / JSON Schema validator chỉ ghi danh sách tên đường dẫn trường vi phạm (`field_path`, ví dụ `credentials.password`, `profile.dob`) và mã lỗi ràng buộc (`NotBlank`, `PatternMismatch`) thay vì in giá trị người dùng nhập hoặc toàn bộ JSON body."
+        knowledge: "Thông tin cần thiết để gỡ lỗi validation là trường nào bị sai và vi phạm quy tắc gì; ghi kèm giá trị sai làm rò rỉ nguyên văn mật khẩu gõ nhầm và câu trả lời bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một logger ghi đối tượng JPA bằng toString(); phương thức này tự đưa email, số điện thoại và địa chỉ vào log khi phát sinh lỗi cập nhật hồ sơ."
+        resolve: "Loại bỏ các trường PII (`email`, `phone`, `address`) khỏi phương thức `toString()` của các JPA Entity/DTO (sử dụng `@ToString.Exclude` của Lombok hoặc viết `toString()` tường minh chỉ trả về `id` và `version`), đồng thời bổ sung quy tắc tĩnh Semgrep/SonarQube cấm truyền trực tiếp entity hồ sơ làm đối số logger."
+        knowledge: "Phương thức `toString()` sinh tự động trên Entity đưa toàn bộ thuộc tính đối tượng vào chuỗi log mỗi khi đối tượng bị nối chuỗi hoặc in trong ngoại lệ, tạo điểm rò rỉ ngoài dự kiến của lập trình viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm bật Hibernate SQL và bind parameter logging để tìm truy vấn chậm; giá trị tham số có số tài khoản và mã định danh cá nhân được ghi cùng câu SQL."
+        resolve: "Tắt cấu hình logging tham số ràng buộc (`logging.level.org.hibernate.orm.jdbc.bind=OFF` / `show_sql=false`) trên mọi môi trường dùng dữ liệu thật; để điều tra truy vấn chậm, dùng slow query log của DB hoặc APM với câu SQL đã chuẩn hóa (parameterized fingerprint dấu `?`) và đo `EXPLAIN ANALYZE` trực tiếp trên bản dữ liệu ẩn danh."
+        knowledge: "Bật log bind parameters phơi bày toàn bộ giá trị thực tế truyền vào câu lệnh INSERT/UPDATE/WHERE; tối ưu hiệu năng truy vấn chỉ cần cấu trúc câu SQL, vị trí cột đánh index và thống kê chi phí thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "HTTP client interceptor ghi toàn bộ request và response để debug tích hợp; response từ đối tác đôi khi chứa dữ liệu khách hàng và token phiên trong header tùy chỉnh."
+        resolve: "Thay HTTP logging interceptor mặc định ghi full body/headers bằng một `SanitizingLoggingInterceptor` chỉ ghi `method`, `url_path` sạch, `status_code`, `duration_ms` và whitelist header chẩn đoán cụ thể (`X-Request-Id`, `Content-Type`, `Retry-After`), che cứng giá trị mọi header tùy chỉnh khác và không bao giờ ghi raw body ở production."
+        knowledge: "Thư viện HTTP interceptor (RestTemplate/WebClient/OkHttp) can thiệp cả chiều đi lẫn chiều về; response của bên thứ ba thường chèn token phiên vào các header tùy biến (`X-Session-Token`, `X-Auth-*`) nên phải dùng chính sách allowlist header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Rò rỉ dữ liệu nhạy cảm trong Traces, Metrics và Exemplars"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ ghi URL đầy đủ vào span attribute http.url; tham số tìm kiếm chứa email và access token khiến dữ liệu nhạy cảm xuất hiện trong kho tracing."
+        resolve: "Cấu hình OpenTelemetry Java Instrumentation hoặc Collector Transform Processor cắt bỏ query string khỏi `http.url`/`url.full` (hoặc dùng `replace_pattern` chỉ che giá trị mọi query parameter không nằm trong allowlist) và chỉ giữ `http.route` + `url.path` sạch làm khóa nhóm phân tích span."
+        knowledge: "Auto-instrumentation mặc định lưu đầy đủ URL bao gồm query string vào `http.url`/`url.full`; đường dẫn tìm kiếm hay callback OAuth khiến email và token lọt thẳng vào thuộc tính span nếu thiếu bước làm sạch query string."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng gắn request body vào span event khi lỗi 500; payload thanh toán có số thẻ và địa chỉ thanh toán được xuất qua OTLP tới Collector dùng chung."
+        resolve: "Xóa mã gắn raw request body vào `span.addEvent(...)` trong bộ xử lý lỗi 500 của ứng dụng; thay vào đó chỉ đính kèm `error.code`, `validation_error_fields` và `request.content_length`, đồng thời cấu hình Collector `transform` processor quét xóa mọi khóa payload/PII trên cả `span.events[].attributes` trước khi xuất sang kho tracing."
+        knowledge: "Span event lưu trữ trực tiếp bên trong dữ liệu trace và đi qua cùng đường OTLP; đẩy payload thanh toán vào span event khi lỗi 500 vi phạm nghiêm trọng chuẩn bảo mật PCI-DSS và đưa dữ liệu thẻ lên Collector dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm thêm toàn bộ baggage của request vào span con; baggage chứa email và tenant identifier được truyền qua nhiều dịch vụ không có nhu cầu xử lý các trường này."
+        resolve: "Áp dụng kỷ luật tối giản OpenTelemetry Baggage: loại bỏ email khỏi baggage ngay tại cổng vào (nếu cần đối chiếu dùng mã giả danh không chứa PII), cấu hình `BaggageSpanProcessor` chỉ sao chép một tập allowlist khóa kỹ thuật cần thiết xuống span attributes chứ không copy mù toàn bộ baggage, và lọc bỏ baggage nhạy cảm khi gọi API đối tác ngoài."
+        knowledge: "OpenTelemetry Baggage tự động lan truyền qua HTTP header sang mọi dịch vụ kế tiếp; sao chép toàn bộ baggage thành span attributes khuếch tán dữ liệu nhạy cảm theo cấp số nhân trên toàn bộ sơ đồ microservices."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trace của một workflow có span attributes chứa Authorization header đã được sao chép từ context; token xuất hiện trong nhiều span dù chỉ một service thực hiện xác thực."
+        resolve: "Ngừng trích xuất header `Authorization` vào OpenTelemetry context/span attributes ở gateway và mọi service trong workflow; chỉ truyền kết quả xác thực phi bí mật (như `auth.scheme`, `actor.pseudo_id`, `auth.scopes`), đồng thời thiết lập rule xóa bắt buộc `*.header.authorization` tại Collector pipeline `traces`."
+        knowledge: "Sao chép header xác thực vào context dùng chung biến một lần xác thực tại biên thành hàng chục bản sao bearer token rải rác trên tất cả các span con của dịch vụ phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng ghi SQL statement có literal parameter vào span database; nội dung truy vấn chứa email khách hàng và mã giao dịch dù đội điều tra chỉ cần loại thao tác và tên bảng."
+        resolve: "Bật tính năng SQL query sanitization tích hợp sẵn của OpenTelemetry agent (`otel.instrumentation.jdbc.statement-sanitizer.enabled=true`) hoặc Collector OTTL sanitizer để thay mọi literal string/number bằng `?`, bảo đảm `db.statement` chỉ giữ cấu trúc câu lệnh an toàn cùng với `db.operation` và `db.sql.table`."
+        knowledge: "Sanitizer câu truy vấn SQL biến đổi chuỗi `WHERE email = 'a@b.com'` thành `WHERE email = ?`, giữ trọn vẹn giá trị điều tra chỉ mục và lock database mà không làm lộ tham số dữ liệu khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service gắn customer_id vào metric label để tìm lỗi theo khách; nhãn có giá trị riêng cho từng người làm lộ định danh và tăng cardinality của time series."
+        resolve: "Xóa ngay attribute `customer_id` khỏi định nghĩa metric Counter/Histogram và cấu hình OpenTelemetry Metric View (attribute filter) loại bỏ mọi khóa định danh khách hàng trước khi tổng hợp series; dùng label phân loại thô như `customer.tier` cho metric và tra cứu chi tiết theo khách hàng qua Logs/Traces đã giả danh hóa."
+        knowledge: "Nhãn metric có tập giá trị riêng theo từng cá nhân vừa làm sập TSDB do bùng nổ cardinality vừa biến hệ thống metrics thành bảng tra cứu định danh khó thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Counter lỗi SMS dùng phone_number làm label; danh sách số điện thoại xuất hiện trong API labels và dashboard ngay cả khi người xem không có quyền truy vấn log."
+        resolve: "Loại bỏ `phone_number` khỏi nhãn metric lỗi SMS ngay tại mã nguồn, thay bằng nhãn có tập giá trị hữu hạn (`country_code`, `carrier_gateway`, `error_reason`); đồng thời cấu hình lại quyền đọc trên Prometheus/Mimir và xóa hoặc chờ hết hạn retention block chứa các label cũ có số điện thoại."
+        knowledge: "Các API siêu dữ liệu của hệ thống metrics (như `/api/v1/label/__name__/values`) trả về toàn bộ danh sách nhãn cho mọi người dùng xem dashboard; bỏ qua redaction ở metrics tạo ra kênh rò rỉ PII vượt qua kiểm soát truy cập log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Metric HTTP tạo label từ URL thực tế gồm order_id; redaction ở log pipeline không áp dụng cho metrics exporter nên mã đơn vẫn được lưu dưới dạng nhãn."
+        resolve: "Cấu hình bộ lọc ở lớp instrumentation metrics và Collector pipeline `metrics` ép dùng `http.route` đã tham số hóa (`/orders/{id}`) làm nhãn HTTP thay cho `url.path`/`http.target` thô; nếu exporter tự gắn path thực tế, dùng Collector `metricstransform` / `transform` processor chuẩn hóa chuỗi URL về route template trước khi xuất."
+        knowledge: "Mỗi trụ cột telemetry (Logs, Traces, Metrics) đi theo luồng exporter và pipeline riêng; áp dụng redaction ở log pipeline hoàn toàn không bảo vệ các nhãn sinh ra bởi metrics exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng đưa exception message chứa tên khách hàng vào label error_type; mỗi lỗi tạo một chuỗi khác nhau và dữ liệu cá nhân đi vào kho metrics."
+        resolve: "Sửa mã phát metric chỉ truyền tên lớp ngoại lệ đơn giản (`exception.getClass().getSimpleName()`) hoặc mã enum lỗi cố định vào label `error_type`, tuyệt đối không bao giờ truyền `exception.getMessage()` vào bất kỳ nhãn metric nào."
+        knowledge: "Thông điệp exception là chuỗi tự do thường chèn biến định danh người dùng; đặt nó làm metric label vừa làm rò rỉ PII vào chuỗi thời gian vừa tạo lỗi high-cardinality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Exporter tự động gắn user.id vào mọi metric JVM; một tiến trình phục vụ nhiều người dùng khiến metric tài nguyên chứa định danh request không cần thiết."
+        resolve: "Xóa `user.id` khỏi `Resource` attributes hoặc Context toàn cục dùng chung cho Metric MeterProvider (giữ Resource attributes thuần túy ở cấp tiến trình/container như `service.name`, `host.name`, `k8s.pod.name`), và thiết lập OpenTelemetry Metric Views lọc bỏ `user.id` khỏi tất cả các JVM runtime metrics (`jvm.memory.*`, `jvm.gc.*`)."
+        knowledge: "Metric tài nguyên hệ thống (JVM/CPU/Memory) phản ánh trạng thái chia sẻ của toàn bộ tiến trình chứ không thuộc về một yêu cầu đơn lẻ; gắn `user.id` vào metric JVM vừa vô nghĩa về mặt chẩn đoán vừa gây rò rỉ và tăng cardinality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Metric histogram có exemplar liên kết tới trace; label đã được làm sạch nhưng trace đích vẫn chứa request payload và thông tin định danh nguyên bản."
+        resolve: "Thực thi nhất quán quy tắc redaction trên pipeline `traces` song song với `metrics` để mọi trace mà exemplar trỏ tới đều đã bị loại bỏ payload và thông tin định danh cá nhân; đồng thời đồng bộ chính sách RBAC bảo đảm người xem metrics chỉ nhảy sang trace khi có đủ quyền đọc tracing tương ứng."
+        knowledge: "Exemplar nối trực tiếp một điểm dữ liệu trên biểu đồ metric sang một bản ghi trace chi tiết; nếu trace đích chưa được làm sạch, người chỉ có quyền xem metric tổng hợp vẫn truy cập được dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Nhận diện biến thể PII, văn bản tự do và thuộc tính kết hợp"
+    cases:
+      - index: 0
+        situation: "Ứng dụng Java ghi thông tin người dùng vào MDC; log pattern xuất MDC đầy đủ nên các trường như email và account number được thêm vào mọi dòng log của request."
+        resolve: "Thay thế mẫu `%X` in toàn bộ MDC trong Logback/Log4j2 bằng danh sách tường minh các khóa MDC kỹ thuật an toàn (`%X{trace_id} %X{span_id} %X{tenant_tier}`), và chặn ở mức `MDC` helper/interceptor không cho phép đưa PII thô (`email`, `accountNumber`) vào MDC ngay từ đầu."
+        knowledge: "Cấu hình `%X` không tham số trong Logback tự động in tất cả cặp key-value đang nằm trong ThreadLocal MDC vào mọi dòng log của luồng đó, làm phát tán PII trên quy mô lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm chỉ che trường password trong JSON nhưng ứng dụng có nested field credentials.password; các log từ nhánh đăng nhập phụ vẫn chứa mật khẩu rõ."
+        resolve: "Nâng cấp logic redaction JSON cả ở thư viện serializer ứng dụng lẫn Collector Transform Processor để duyệt đệ quy mọi cấp độ cây JSON và khớp theo mẫu đường dẫn đuôi (`*.password`, `..password`, `*.secret`) thay vì chỉ đối chiếu khóa ở mức gốc (top-level)."
+        knowledge: "Cấu trúc payload đa tầng thường lồng các trường xác thực bên trong đối tượng con; quy tắc lọc phẳng không hỗ trợ đệ quy sẽ dễ dàng bỏ sót bí mật ở các nhánh con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API dùng tên trường accessToken ở phiên bản mới thay cho authorization_token; bộ lọc chỉ nhận diện tên cũ nên dữ liệu token mới lọt vào kho."
+        resolve: "Bổ sung phát hiện độc lập với tên trường dựa trên cấu trúc/pattern giá trị (nhận diện JWT `eyJ...`, chuỗi hex/base64 độ dài và entropy cao) kết hợp cấu hình biến thể tên khóa bằng regex không phân biệt hoa thường (`(?i).*(access_?token|auth_?token|bearer).*`), đồng thời đưa kiểm thử schema telemetry vào CI."
+        knowledge: "Quy tắc redaction phụ thuộc cứng vào một danh sách tên trường cũ sẽ bị vô hiệu hóa ngay sau một đợt refactor đặt tên biến; phải kết hợp khớp tên chuẩn hóa lẫn quét mẫu giá trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service dùng camelCase, service khác dùng snake_case cho cùng trường số tài khoản; quy tắc redaction dựa trên một cách viết khiến một phần log không được xử lý."
+        resolve: "Chuẩn hóa tên khóa trước khi so khớp quy tắc redaction (chuyển toàn bộ tên trường về chữ thường và bỏ ký tự `_`, `-`, `.` để `accountNumber`, `account_number`, `Account-Number` đều quy về `accountnumber`), đồng thời thống nhất quy chuẩn đặt tên telemetry theo OpenTelemetry Semantic Conventions cho toàn tổ chức."
+        knowledge: "Sự khác biệt quy ước đặt tên giữa các ngôn ngữ lập trình (`camelCase` vs `snake_case` vs `kebab-case`) làm vỡ các bộ lọc so khớp chuỗi chính xác từng ký tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Log message chứa email ở dạng văn bản tự do thay vì trường JSON; processor chỉ kiểm tra structured attributes nên PII trong message vẫn còn nguyên."
+        resolve: "Cấu hình Collector `transform` / `redaction` processor và Logback `MaskingPatternLayout` áp dụng đồng thời bộ quét regex PII trên cả chuỗi văn bản tự do `body`/`message` lẫn từng giá trị của `attributes` map."
+        knowledge: "Thông điệp log thường ghép biến vào chuỗi văn bản tự do (`\"User a@b.com failed\"`); bộ lọc chỉ duyệt bản đồ thuộc tính JSON sẽ bỏ qua hoàn toàn phần nội dung PII nhúng trong câu văn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Thông báo lỗi được tạo bằng cách nối URL vào chuỗi văn bản; token trong query parameter không còn tách thành trường riêng để bộ lọc hiện tại nhận diện."
+        resolve: "Sửa mã ứng dụng không nối trực tiếp URL đầy đủ vào chuỗi thông báo lỗi (tách `url_path` sạch thành trường cấu trúc riêng), và nâng cấp regex tại lớp redaction chuỗi tự do để quét khớp mẫu URL query parameters nhạy cảm ngay bên trong văn bản (`([?&](token|access_token|code|secret|sig)=)[^&\\s\"']+`)."
+        knowledge: "Khi URL bị nhúng vào chuỗi thông báo lỗi tự do, bộ lọc ở cấp trường JSON không còn tác dụng; chỉ có regex quét mẫu query string trong văn bản kết hợp loại bỏ tại nguồn mới bắt được token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng ghi số thẻ có dấu cách và dấu gạch ngang; pattern phát hiện chuỗi chữ số liên tiếp không nhận diện biến thể định dạng này."
+        resolve: "Mở rộng regex nhận diện số thẻ thanh toán (PAN) hỗ trợ dấu phân tách khoảng trắng hoặc gạch nối tùy chọn giữa các nhóm chữ số (`(?:\\d[ -]*?){13,19}`) đi kèm hàm kiểm tra checksum Luhn để giữ độ chính xác cao, và thực thi che ngay ở tầng DTO/serializer trước khi phát log."
+        knowledge: "Người dùng và giao diện nhập liệu thường định dạng số thẻ hoặc số tài khoản theo nhóm 4 chữ số cách nhau bằng khoảng trắng hoặc dấu gạch ngang; regex chỉ bắt `\\d{16}` dễ dàng bị lọt qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Thông tin tài khoản được chia thành nhiều trường như bank_code và account_suffix; từng trường riêng không bị đánh dấu nhạy cảm nhưng kết hợp lại có thể nhận diện tài khoản cụ thể."
+        resolve: "Đánh giá rủi ro theo tổ hợp trường trong cùng một bản ghi (record-level sensitivity assessment): nếu `bank_code` + `branch_code` + `account_suffix` (ví dụ 4–6 số cuối) kết hợp đủ để thu hẹp tài khoản trong hệ thống, áp dụng che hoặc hash cho `account_suffix` và chỉ giữ nguyên `bank_code` phục vụ chẩn đoán kênh ngân hàng."
+        knowledge: "Nhiều mảnh dữ liệu bán định danh (quasi-identifiers) riêng lẻ trông vô hại nhưng khi xuất hiện cùng nhau trong một bản ghi sẽ tái tạo đủ thông tin định danh tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Log hỗ trợ có trường customer_name được che nhưng vẫn giữ ngày sinh đầy đủ và mã bưu chính; các thuộc tính kết hợp có thể xác định một người trong nhóm dân số nhỏ."
+        resolve: "Thực hiện tổng quát hóa (generalization) các thuộc tính bán định danh ngay trước khi xuất log hỗ trợ: chuyển ngày sinh đầy đủ thành năm sinh hoặc nhóm tuổi, rút gọn mã bưu chính từ 5–6 chữ số xuống 2–3 chữ số đầu (cấp vùng rộng), loại bỏ nếu không phục vụ mục tiêu kỹ thuật."
+        knowledge: "Sự kết hợp giữa ngày sinh chính xác, giới tính và mã bưu chính có thể định danh duy nhất tới >80% cá nhân ngay cả khi đã xóa họ tên; che dữ liệu hiệu quả đòi hỏi tổng quát hóa cả các quasi-identifiers."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng ghi địa chỉ IP IPv6 đầy đủ vào log; quy tắc chỉ che IPv4 nên thông tin thiết bị và mạng của người dùng vẫn được giữ."
+        resolve: "Bổ sung ngay quy tắc nhận diện và xử lý chuẩn IPv6 (kể cả dạng rút gọn `::`) vào bộ lọc redaction/anonymization của proxy và Collector: che hoặc cắt về tiền tố mạng `/48` (hoặc `/64` tùy mức rủi ro) đối với IPv6 song song với `/24` đối với IPv4, hoặc thay thế bằng mã giả danh HMAC ngắn hạn và trường GeoIP vùng."
+        knowledge: "Hạ tầng mạng hiện đại dùng song song dual-stack IPv4 và IPv6; địa chỉ IPv6 thường chứa `/64` interface identifier gắn với thiết bị nên bộ lọc chỉ nhận diện định dạng chấm IPv4 sẽ bỏ lọt hoàn toàn định danh mạng IPv6."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Dịch vụ IoT ghi tọa độ GPS chính xác vào span event; nhóm vận hành chỉ cần biết vùng lỗi nhưng trace lưu hành trình chi tiết của thiết bị."
+        resolve: "Chuyển đổi tọa độ GPS chi tiết sang mã ô lưới không gian thô (ví dụ Geohash 3–4 ký tự hoặc mã khu vực/tỉnh thành) ngay tại edge gateway hoặc Processor đầu vào trước khi ghi span event, và xóa bỏ cặp `latitude`/`longitude` chính xác khỏi tất cả dữ liệu trace."
+        knowledge: "Tọa độ vị trí chính xác là dữ liệu định danh hành vi nhạy cảm bậc cao; giảm độ phân giải không gian (spatial truncation) trước khi lưu trữ đáp ứng đúng nhu cầu giám sát vùng kết nối mà xóa sạch dấu vết di chuyển cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Hệ thống y tế ghi nội dung exception có chẩn đoán và mã hồ sơ bệnh nhân; pipeline che tên trường patient_name nhưng phần mô tả tự do vẫn chứa thông tin sức khỏe."
+        resolve: "Ngừng đưa thông tin lâm sàng, chẩn đoán hay mã hồ sơ bệnh nhân vào chuỗi message ngoại lệ tại mã nguồn (tách lỗi kỹ thuật dùng mã lỗi chuẩn hóa `MED_SYNC_ERR_01`), và cấu hình pipeline lọc nhận diện mẫu mã hồ sơ bệnh nhân/PII trên cả chuỗi tự do `exception.message` lẫn log ở kênh riêng đạt chuẩn bảo mật y tế."
+        knowledge: "Trong hệ thống y tế, dữ liệu sức khỏe đi kèm ngữ cảnh văn bản tự do vẫn là Protected Health Information (PHI); chỉ che tên trường cố định `patient_name` không ngăn được rò rỉ trong thông điệp ngoại lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Ứng dụng HR ghi object nhân viên khi lỗi đồng bộ bảng lương; trường lương, mã nhân viên và tài khoản ngân hàng bị đưa vào log dù chỉ cần biết mã lỗi đồng bộ."
+        resolve: "Sửa bộ xử lý lỗi đồng bộ bảng lương chỉ ghi `sync_batch_id`, `payroll_step`, mã lỗi chuẩn hóa và một mã tham chiếu bản ghi đã giả danh hóa (`emp_ref_hmac`), đồng thời dùng annotation che dữ liệu trên DTO nhân viên/lương để mọi lời gọi logger hoặc exception serializer không bao giờ xuất số lương và số tài khoản ngân hàng."
+        knowledge: "Dữ liệu lương thưởng và tài khoản ngân hàng nhân viên có độ nhạy cảm nội bộ cực cao; việc tuần tự hóa toàn bộ DTO khi gặp lỗi đồng bộ tạo nguy cơ lộ thông tin tài chính ngay trong nội bộ đội vận hành IT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Log hỗ trợ khách hàng chứa nội dung chat tự do; người dùng thường tự nhập email, số điện thoại và thông tin định danh nên việc lọc theo tên trường không đủ."
+        resolve: "Tắt việc đưa nội dung tin nhắn chat của khách hàng vào kho log kỹ thuật chung (chỉ ghi `conversation_id`, độ dài tin nhắn, trạng thái gửi/lỗi); nếu buộc phải xử lý log văn bản hỗ trợ, áp dụng bộ nhận diện thực thể PII (NER/Regex cho email, SĐT quốc tế, số CCCD, số thẻ có kiểm tra Luhn) trên toàn văn đoạn chat trước khi lưu."
+        knowledge: "Văn bản do người dùng tự nhập (user-generated free text) không tuân theo schema định sẵn và chứa hỗn hợp nhiều loại PII; cần tránh đưa vào log kỹ thuật hoặc áp dụng máy quét nội dung đa mẫu (content-based DLP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một dịch vụ ghi tên tệp do người dùng tải lên; tên file có thể chứa số hồ sơ hoặc họ tên nhưng pipeline chỉ kiểm tra nội dung tệp, không kiểm tra metadata."
+        resolve: "Áp dụng quy tắc redaction/allowlist lên cả trường metadata `file.name` / `original_filename`: lưu nội bộ tên tệp bằng UUID sinh ngẫu nhiên trong log vận hành và chỉ giữ lại phần mở rộng chuẩn hóa (`file.ext` như `.pdf`, `.jpg`) cùng kích thước và content-type phục vụ chẩn đoán."
+        knowledge: "Metadata do người dùng cung cấp (như tên tệp tải lên hoặc tiêu đề biểu mẫu) thường chứa tên thật và mã hồ sơ y tế/tài chính; bỏ qua metadata trong chính sách redaction tạo ra lỗ hổng ngay cả khi không log nội dung tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Ứng dụng upload multipart ghi toàn bộ header và boundary; tên tệp, content-disposition và metadata biểu mẫu chứa thông tin cá nhân được lưu cùng access log."
+        resolve: "Cấu hình bộ lọc ghi log trên web server và ứng dụng loại bỏ toàn bộ phần thân `multipart/form-data` và che/xóa các phần `Content-Disposition` filename hay metadata biểu mẫu khỏi log; chỉ ghi `Content-Type: multipart/form-data`, tổng `Content-Length` và trạng thái xử lý HTTP."
+        knowledge: "Biên phân tách (multipart boundary) và header `Content-Disposition` trong luồng upload mang theo tên trường, tên tệp và đoạn đầu giá trị biểu mẫu người dùng; bật log payload thô mà không lọc multipart sẽ ghi nhận trực tiếp dữ liệu này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xử lý Encoding, định dạng nhị phân và chuỗi phức hợp"
+    cases:
+      - index: 0
+        situation: "Nhóm dùng regex che token có tiền tố cố định nhưng nhà cung cấp đổi định dạng API key; credential mới không còn khớp pattern cũ và được ghi nguyên."
+        resolve: "Kết hợp cơ chế phát hiện theo ngữ cảnh tên trường (`key`, `token`, `secret`, `auth`) và độ đo Shannon Entropy (bắt chuỗi ký tự ngẫu nhiên dài có entropy cao trong các trường cấu hình/header) bên cạnh bộ regex chữ ký tiền tố cập nhật định kỳ từ vendor, đồng thời ưu tiên chặn ghi biến credential ngay tại SDK gọi API."
+        knowledge: "Regex khớp tiền tố cứng (như `sk_live_`) luôn bị lỗi thời khi đối tác thay đổi cấu trúc phát hành khóa; kết hợp nhận diện entropy kết hợp ngữ cảnh tên khóa giúp phát hiện các biến thể secret chưa từng thấy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Secret được URL-encode trước khi xuất hiện trong log; bộ phát hiện chỉ tìm chuỗi ký tự gốc nên không nhận ra dạng mã hóa phần trăm."
+        resolve: "Thực thi bước chuẩn hóa giải mã URL (URL-decode lặp có giới hạn bước, ví dụ 1–2 lần bằng OTTL `DecodeURL` hoặc custom processor) trên chuỗi mục tiêu TRƯỚC khi áp dụng quy tắc regex phát hiện/che PII và secret, hoặc mở rộng pattern bắt trực tiếp dấu mã hóa phần trăm (như `%40` cho `@` trong email hay `%2B`/`%3D` trong token)."
+        knowledge: "URL-encoding thay thế các ký tự phân tách chuẩn (`@`, `=`, `+`, `/`) bằng mã hex phần trăm (`%40`, `%3D`), khiến mọi regex đối chiếu chuỗi thuần thất bại nếu không chuẩn hóa giải mã trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Token xuất hiện dưới dạng Base64 trong payload debug; quy tắc redaction văn bản không giải mã nội dung nên giá trị nhạy cảm vẫn tồn tại."
+        resolve: "Cấm ghi payload debug dạng Base64 trong production; tại tầng Collector hoặc scanner phát hiện, bổ sung bộ nhận diện chuỗi Base64 dài có entropy cao hoặc thực hiện giải mã thử an toàn (bounded base64 decode & scan) đối với các trường nghi vấn, nếu bên trong chứa JSON/JWT/secret thì che toàn bộ chuỗi Base64 gốc."
+        knowledge: "Mã hóa Base64 không phải là mã hóa bảo mật mà chỉ là biểu diễn văn bản; nó vô hiệu hóa các bộ quét từ khóa/regex thông thường trong khi bất kỳ ai có quyền đọc log đều giải mã lại dễ dàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng ghi nội dung JSON đã nén và mã hóa ở dạng chuỗi debug; pipeline không thể phân tích cấu trúc nhưng vẫn chuyển nguyên blob sang kho lưu trữ."
+        resolve: "Áp đặt chính sách Fail-Safe cho các blob nhị phân/nén/không phân tích được (opaque blobs): tắt việc ghi chuỗi debug nén/blob ở nguồn ứng dụng, và tại Collector nếu gặp trường payload không giải mã/không parse được vượt ngưỡng độ dài cho phép thì cắt bỏ (`truncate` hoặc thay bằng `[UNPARSED_BLOB_REDACTED length=...]`) thay vì chuyển nguyên vẹn sang kho lưu trữ."
+        knowledge: "Chuyển tiếp nguyên vẹn một khối dữ liệu nén hoặc mã hóa không kiểm tra được nội dung vi phạm nguyên tắc kiểm soát đầu ra (fail-open với dữ liệu mờ đục), tạo kênh tuồn dữ liệu nhạy cảm ra khỏi phạm vi kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Log gRPC ghi metadata headers nhưng không xử lý trường binary metadata; một credential được mã hóa trong metadata nhị phân thoát khỏi quy tắc lọc header văn bản."
+        resolve: "Mở rộng bộ lọc interceptor gRPC cả phía client lẫn server để áp dụng danh sách allowlist metadata áp dụng cho TẤT CẢ khóa gRPC metadata bao gồm cả khóa nhị phân hậu tố `-bin` (`*-bin`), mặc định loại bỏ hoặc thay giá trị các khóa `-bin` bằng kích thước byte trừ khi khóa đó nằm trong danh mục an toàn đã kiểm duyệt."
+        knowledge: "Giao thức gRPC quy ước các khóa metadata có đuôi `-bin` mang dữ liệu nhị phân mã hóa Base64 trên đường truyền; bộ lọc chỉ xử lý header văn bản ASCII thông thường sẽ bỏ qua hoàn toàn các khóa `-bin` này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dữ liệu nhạy cảm nằm trong protobuf Any payload; parser chỉ giải mã các message đã biết nên loại message mới được ghi nguyên dạng khi không thể parse."
+        resolve: "Cấu hình bộ ghi log Protobuf sử dụng bộ mô tả schema đầy đủ (DescriptorPool) kết hợp custom annotation `(sensitive) = true` trên định nghĩa `.proto` để tự động che trước khi serialize; đối với `google.protobuf.Any` chứa `@type` lạ chưa được đăng ký trong descriptor, chuyển sang hành vi an toàn chỉ ghi tên `type_url` và byte length thay vì dump nguyên payload thô."
+        knowledge: "Định dạng `protobuf Any` có thể gói bất kỳ kiểu thông điệp mới nào chưa có trong cấu hình parser hiện tại; xử lý an toàn đòi hỏi ẩn mặc định phần `value` khi gặp `type_url` chưa được phân loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng log một object chứa byte array bằng biểu diễn hex; secret không còn khớp regex token thông thường nhưng có thể khôi phục từ chuỗi hex."
+        resolve: "Cập nhật phương thức tuần tự hóa/logging đối với `byte[]` hoặc `ByteBuffer` chỉ in ra kiểu và độ dài mảng (`byte[32]`) thay vì dump chuỗi hex đầy đủ ở production; tại Collector, thêm quy tắc nhận diện và che các chuỗi hex dài có entropy cao (`[0-9a-fA-F]{32,}`) ngoài các trường kỹ thuật được miễn trừ như `trace_id`, `span_id`, `sha256_hash`."
+        knowledge: "Biểu diễn mảng byte dưới dạng chuỗi thập lục phân (hex dump) giữ nguyên 100% giá trị bí mật gốc dưới lớp vỏ ký tự `0-9a-f`, dễ dàng vượt qua các quy tắc regex tìm tiền tố JWT hay API key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một trường chứa nhiều giá trị được phân tách bằng dấu phẩy; bộ lọc chỉ che giá trị đầu tiên nên token thứ hai vẫn xuất hiện trong log."
+        resolve: "Đảm bảo tất cả các hàm thay thế regex trong ứng dụng và Collector (`replace_all_patterns` / flag global `/g`) thực hiện quét và thay thế toàn cục trên tất cả các lần xuất hiện trong chuỗi thay vì dừng lại sau lần khớp đầu tiên, kèm kiểm thử với chuỗi đa giá trị ngăn cách bởi dấu phẩy (như danh sách header `X-Forwarded-For`, multi-token, danh sách email)."
+        knowledge: "Hàm thay thế chuỗi mặc định ở một số ngôn ngữ hoặc biểu thức không bật cờ lặp toàn cục (global match) chỉ xử lý lần xuất hiện đầu tiên, để lọt các giá trị nhạy cảm thứ hai trở đi trong cùng một trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Thông tin xác thực bị chia qua hai trường trước khi được nối ở bước transform; redaction chạy trước bước nối nên chuỗi cuối cùng chứa secret không được che."
+        resolve: "Sắp xếp lại thứ tự pipeline xử lý theo nguyên tắc bất biến: mọi bước nối chuỗi, giải mã và biến đổi cấu trúc (`transform`/enrichment) đều phải chạy TRƯỚC chốt chặn `redaction` + `allowlist` cuối cùng ngay trước exporter (hoặc chạy redaction hai lần: đầu vào để bảo vệ bộ đệm và đầu ra sau mọi transform để chặn dữ liệu tái tổ hợp)."
+        knowledge: "Thứ tự thực thi processor quyết định độ an toàn của pipeline: một phép biến đổi nối chuỗi chạy sau bước redaction có thể ghép các mảnh rời rạc thành bí mật hoàn chỉnh ngay trước khi xuất ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiến trúc Redaction tại Collector, Agent và Đa Tenant"
+    cases:
+      - index: 0
+        situation: "Collector parse log thành JSON rồi che trường password, nhưng exporter debug ghi lại event gốc trước processor; bản sao chưa làm sạch vẫn xuất hiện trong log nội bộ của Collector."
+        resolve: "Tắt ngay exporter `debug` (hoặc gỡ nó khỏi cấu hình pipeline production), chỉ cho phép sử dụng exporter `debug` trên luồng đã đi qua toàn bộ chuỗi processor làm sạch trên môi trường thử nghiệm với dữ liệu giả lập, và rà soát dọn sạch tệp log nội bộ của pod/node Collector."
+        knowledge: "Trong cấu hình Collector, `debug` exporter ghi chi tiết toàn bộ record ngay tại vị trí nó được gắn trong pipeline hoặc qua kênh log nội bộ; chạy nó trên dữ liệu chưa qua redaction làm lộ thẳng bí mật ra stdout của hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pipeline OpenTelemetry Collector áp dụng transform cho logs nhưng pipeline traces không dùng cùng quy tắc; PII đã biến mất khỏi log song vẫn có trong span attributes."
+        resolve: "Khai báo đầy đủ các processor `transform` (OTTL) và `redaction` cho CẢ `service.pipelines.traces` lẫn `service.pipelines.logs` trong cấu hình Collector dùng chung (hoặc dùng anchor YAML tái sử dụng cùng danh sách quy tắc cho mọi tín hiệu), và kiểm chứng bằng bài test gửi canary PII đồng thời trên cả log lẫn trace."
+        knowledge: "Trong OpenTelemetry Collector, từng loại tín hiệu (`logs`, `traces`, `metrics`) chạy trên một định nghĩa pipeline tách biệt; gắn processor làm sạch ở nhánh `logs` không tự động áp dụng sang nhánh `traces`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Collector có hai exporter gửi dữ liệu tới kho chính và kho phân tích; bộ lọc chỉ được gắn trên nhánh chính nên nhánh phụ vẫn lưu dữ liệu nguyên bản."
+        resolve: "Tái cấu trúc topology Collector theo mô hình tập trung trước khi phân nhánh: đặt một ingestion pipeline chung thực thi 100% các bước redaction và allowlist rồi dùng `forward` connector chia sang các exporter kho chính và kho phân tích (hoặc áp bộ lọc nghiêm ngặt hơn ở đầu vào nhánh phân tích)."
+        knowledge: "Khi tách nhiều pipeline độc lập từ cùng một receiver để xuất sang nhiều đích, bất kỳ nhánh phụ nào thiếu bộ lọc chung đều trở thành đường rò rỉ dữ liệu nguyên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm triển khai redaction ở Collector gateway nhưng một số ứng dụng gửi trực tiếp tới backend lưu trữ qua endpoint cũ; đường đi bỏ qua chính sách trung tâm."
+        resolve: "Chặn hoàn toàn kết nối mạng từ các pod ứng dụng tới endpoint lưu trữ backend cũ thông qua Kubernetes NetworkPolicy / Firewall / thu hồi API token cũ, ép buộc 100% lưu lượng telemetry đi qua cổng Collector gateway duy nhất đã cài đặt redaction chính thức."
+        knowledge: "Chính sách redaction tập trung ở Gateway chỉ có giá trị bảo đảm khi không tồn tại đường đi tắt (bypass path) ở tầng mạng hoặc thông tin xác thực cũ cho phép ứng dụng đẩy thẳng tới kho lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Agent tại node lọc log trước khi gửi nhưng một ứng dụng dùng exporter OTLP riêng; telemetry từ exporter này không đi qua agent và không được che."
+        resolve: "Chuẩn hóa kiến trúc thu thập bắt buộc mọi ứng dụng gửi OTLP tới endpoint của local Agent hoặc Gateway Collector trung tâm (thay vì đẩy thẳng tới SaaS/backend qua exporter riêng), kết hợp áp dụng chính sách lọc ngay trong OTel SDK của ứng dụng như lớp phòng vệ đầu tiên."
+        knowledge: "Dùng nhiều con đường xuất dữ liệu song song (Node Agent cho stdout logs + Direct OTLP exporter trong app cho traces/logs) tạo ra khoảng trống nhất quán nơi chính sách lọc của Agent bị vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm áp dụng processor xóa trường sensitive ở pipeline logs nhưng quên pipeline metrics và traces; dashboard metrics vẫn hiển thị định danh bị loại khỏi log."
+        resolve: "Đưa quy tắc lọc trường nhạy cảm sang áp dụng đồng bộ trên TẤT CẢ ba pipeline (`logs`, `traces` và `metrics`) của Collector (dùng `metricstransform` / `transform` processor xóa các datapoint attribute nhạy cảm trên metrics tương ứng với spans và logs), đồng thời sửa lại nguồn phát metric trong ứng dụng không gắn định danh làm label."
+        knowledge: "Xóa trường nhạy cảm ở logs mà bỏ qua pipeline metrics và traces để lại bản sao định danh trong metric labels và span attributes, làm thất bại mục tiêu bảo vệ toàn diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Redaction processor được đặt sau batch và queue; dữ liệu gốc nằm trong bộ đệm trung gian lâu hơn chính sách cho phép trước khi được làm sạch."
+        resolve: "Sắp xếp lại thứ tự trong cấu hình `service.pipelines`: luôn đặt các processor lọc và redaction (`transform`, `redaction`, `attributes`) ở vị trí ĐẦU TIÊN trước `batch` và trước các exporter sử dụng `sending_queue` / persistent queue để dữ liệu thô bị loại bỏ ngay khi vừa vào bộ nhớ Collector."
+        knowledge: "Đặt `batch` hoặc persistent disk queue trước bước redaction khiến dữ liệu chưa che tồn tại trên bộ nhớ đệm và ổ đĩa trong thời gian chờ gửi hoặc khi hệ thống ùn tắc/sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một Collector retry gửi dữ liệu sau khi backend tạm ngừng; hàng đợi persistent giữ bản ghi chưa redacted từ phiên bản cấu hình cũ và gửi lại sau khi pipeline mới hoạt động."
+        resolve: "Thực thi hai biện pháp đồng thời: (1) thiết lập redaction trước khi ghi vào persistent queue như thiết kế chuẩn cho mọi bản ghi mới, và (2) đối với hàng đợi cũ còn tồn đọng từ phiên bản trước khi vá lỗi, tách hoặc đẩy qua một pipeline xử lý lại (replay sanitization pipeline) hoặc xả/làm sạch queue cũ trước khi mở kết nối đẩy lại vào backend mới."
+        knowledge: "Persistent queue lưu dữ liệu đã qua bước processor tại thời điểm ghi hàng đợi; thay đổi cấu hình Collector mới sẽ không hồi tố làm sạch các bản ghi đã nằm sẵn trong file hàng đợi trước đó trừ khi được xử lý lại qua pipeline mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm nâng cấp Collector và đổi tên processor; cấu hình redaction không còn được nạp nhưng service vẫn khởi động do nhánh pipeline khác hợp lệ."
+        resolve: "Chạy lệnh `otelcol validate --config=...` như một cổng bắt buộc trong CI trước khi triển khai bất kỳ thay đổi phiên bản hay cấu hình Collector nào, đồng thời bật kiểm tra danh sách processor đang hoạt động trong mỗi pipeline (`zpages`/startup assertions) và bài test gửi canary PII qua Collector mới để chắc chắn processor redaction đang thực thi."
+        knowledge: "Khi nâng cấp Collector hoặc tái cấu trúc file YAML, một processor bị đổi tên nhưng không còn gắn vào danh sách `service.pipelines.*.processors` vẫn có thể hợp lệ về cú pháp khởi động trong khi thực tế không hề chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một Collector chạy DaemonSet đã được cập nhật quy tắc nhưng một replica ở node cô lập không nhận cấu hình mới; một phần log production tiếp tục chứa PII."
+        resolve: "Gắn giá trị SHA256 của ConfigMap cấu hình Collector vào annotation của Pod template trong DaemonSet để ép Kubernetes rollout lại toàn bộ pod trên mọi node; kiểm tra trạng thái DaemonSet (`kubectl rollout status ds/otel-collector`) và chạy metric giám sát `policy_version` từ từng node để phát hiện ngay replica chạy cấu hình cũ."
+        knowledge: "Cập nhật ConfigMap trên Kubernetes không đảm bảo pod Collector tự reload tức thì (đặc biệt ở node gặp sự cố kết nối hay volume sync trễ); cần gắn hash cấu hình vào PodSpec và giám sát phiên bản policy theo từng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Gateway nhận OTLP từ nhiều tenant nhưng chỉ có một policy redaction chung; trường nhạy cảm riêng của tenant tài chính không được xử lý vì schema của họ khác các tenant khác."
+        resolve: "Áp dụng mô hình định tuyến đa tenant trong Gateway Collector bằng `routing` connector dựa trên thuộc tính/header `tenant.id`: mọi tenant đi qua lớp quy tắc chung nền tảng trước, sau đó luồng của tenant tài chính đi tiếp qua nhánh pipeline bổ sung các quy tắc lọc chuyên biệt cho schema tài chính của riêng họ."
+        knowledge: "Mỗi lĩnh vực nghiệp vụ (tài chính, y tế, bán lẻ) có cấu trúc và danh mục dữ liệu nhạy cảm đặc thù; một bộ lọc chung tối giản duy nhất sẽ bỏ sót các trường riêng biệt của những tenant có yêu cầu tuân thủ cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thứ tự Transform, Allowlist/Denylist và bản sao hạ tầng"
+    cases:
+      - index: 0
+        situation: "Ứng dụng thêm trường mới chứa refresh token trong bản phát hành; allowlist redaction ở Collector chưa cập nhật và trường mới được chuyển tiếp nguyên vẹn."
+        resolve: "Kiểm tra lại cấu hình `redaction` processor: bảo đảm tham số `allow_all_keys` được đặt bằng `false` (chế độ chặn mặc định đối với mọi khóa không nằm trong `allowed_keys`) thay vì bật chế độ mở, nhờ đó bất kỳ trường mới nào như `refresh_token` chưa có trong allowlist đều bị tự động xóa/chặn tại Collector ngay cả khi quy tắc chưa kịp cập nhật."
+        knowledge: "Allowlist chỉ bảo vệ được trước thuộc tính mới chưa khai báo khi thiết lập chính sách mặc định loại bỏ (`allow_all_keys: false`); nếu để lọt khóa lạ đi qua thì cơ chế đó thực chất biến thành denylist thụ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm dùng denylist tên trường để che dữ liệu; một vendor library bổ sung thuộc tính credential_value mà không có trong danh sách và secret bị lưu."
+        resolve: "Chuyển trọng tâm từ denylist tĩnh sang kết hợp `allowed_keys` (allowlist) cùng quy tắc quét mẫu tên/giá trị rộng (`(?i).*(secret|credential|token|password|key).*` trên khóa và Shannon entropy/regex trên giá trị), và chạy bài kiểm thử quét trường mới trên staging mỗi khi nâng cấp phiên bản vendor library."
+        knowledge: "Danh sách từ chối (denylist) mang tính phản ứng và luôn thất bại trước các tên thuộc tính mới từ thư viện bên thứ ba; allowlist kết hợp khớp từ khóa mơ hồ và phát hiện mẫu giá trị tạo hàng rào phòng thủ chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Pipeline đổi tên field trước redaction; chính sách chỉ tìm tên cũ nên thuộc tính đã đổi tên thoát khỏi bước che."
+        resolve: "Thống nhất quy tắc kiến trúc trong Collector pipeline: đồng bộ tên trường đích trong bộ quy tắc redaction HOẶC đặt bước kiểm tra redaction cho thuộc tính gốc chạy TRƯỚC bước đổi tên (và giữ thêm bước quét giá trị ở cuối pipeline) để mọi biến thể tên đều được xử lý triệt để."
+        knowledge: "Thứ tự thực thi giữa `attributes/rename` và `redaction` tạo ra khoảng mù cấu hình nếu bộ quy tắc lọc không tham chiếu cùng tên thuộc tính tại thời điểm nó được đánh giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Collector làm giàu event bằng metadata từ Kubernetes sau khi redaction; metadata mới chứa annotation nhạy cảm và không được lọc trước khi export."
+        resolve: "Giới hạn danh sách allowlist các pod labels/annotations trong cấu hình `k8sattributes` processor (chỉ trích xuất các metadata kỹ thuật an toàn như `app.kubernetes.io/*`, `tags.datadoghq.com/*`, không hút toàn bộ annotations tùy ý của Pod), đồng thời đặt bước `redaction` cuối cùng sau `k8sattributes`."
+        knowledge: "Các processor làm giàu metadata hạ tầng (như `k8sattributes` hoặc cloud metadata) có thể nạp các annotation do đội ứng dụng gắn nhầm thông tin nhạy cảm vào telemetry sau khi bước lọc đầu vào đã chạy xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Processor xóa trường nhạy cảm nhưng không xóa bản sao trong event.original; người dùng có thể truy xuất giá trị gốc bằng API tìm kiếm."
+        resolve: "Cấu hình bước cuối cùng của pipeline ingest (Logstash/Collector/Elastic Ingest Pipeline) xóa dứt điểm trường `event.original` (cùng các trường phụ giữ nguyên văn tương tự) sau khi bước parse và che PII đã thành công, và thực hiện kiểm thử truy vấn API thô xác nhận trường này không tồn tại trong tài liệu lưu trữ."
+        knowledge: "Việc giữ lại `event.original` trong quá trình parse tạo ra một bản sao nguyên vẹn nằm ngoài phạm vi làm sạch của các trường cấu trúc đã được bóc tách, vô hiệu hóa nỗ lực bảo vệ quyền riêng tư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm che nội dung message hiển thị trên Kibana nhưng giữ nguyên raw_message trong index; người dùng có quyền truy vấn trực tiếp đọc được dữ liệu nhạy cảm."
+        resolve: "Loại bỏ trường `raw_message` ngay trước khi ghi vào index Elasticsearch (không dựa vào Kibana field formatter hay scripted field để che khi hiển thị), và kiểm tra lại index mapping/template để đảm bảo dữ liệu chưa làm sạch không bao giờ được lưu xuống đĩa."
+        knowledge: "Che dữ liệu ở lớp trình bày (UI field formatting) chỉ đánh lừa giao diện xem mặc định trong khi dữ liệu gốc trong `raw_message` vẫn có thể bị trích xuất trọn vẹn qua Dev Tools hoặc API `_source`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng ghi log đã được redaction tại source nhưng sidecar proxy ghi access log riêng có query string đầy đủ; nhóm bảo mật chỉ kiểm tra log ứng dụng và bỏ sót bản sao."
+        resolve: "Áp dụng đồng bộ chính sách che query string và header nhạy cảm cho cấu hình access log của container sidecar proxy (như Envoy Lua/access_log format chỉ ghi path đã bỏ query string hoặc đưa access log của sidecar qua cùng agent/Collector pipeline redaction), và đưa toàn bộ log hạ tầng vào phạm vi quét canary audit."
+        knowledge: "Mỗi lớp hạ tầng xử lý request đều phát sinh luồng log độc lập; làm sạch kỹ lưỡng tại logger ứng dụng nhưng bỏ sót access log của sidecar proxy vẫn để lại bản sao chứa đầy đủ dữ liệu nhạy cảm trên cùng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Service mesh tạo access log với header và URL trong khi application logger đã che; cùng request để lại dữ liệu nhạy cảm ở lớp proxy."
+        resolve: "Cập nhật cấu hình Telemetry API của Service Mesh (như Istio `Telemetry` CRD / Envoy access log provider) tắt xuất các header xác thực (`Authorization`, `Cookie`) và thay thế `%REQ(:PATH)%` bằng biến hoặc filter loại bỏ query parameters nhạy cảm; nếu không cần log thành công ở mesh, chuyển access log sidecar sang chỉ ghi khi lỗi hoặc tắt ở namespace đã có APM."
+        knowledge: "Service mesh proxy quan sát toàn bộ lưu lượng HTTP thô trước khi ứng dụng xử lý; cấu hình access log mặc định của mesh sẽ ghi chép lại nguyên vẹn URL và header mà ứng dụng đã cố công che giấu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Gateway Nginx ghi request URI trước khi chuyển tới ứng dụng; ứng dụng redaction thành công nhưng token trong query string vẫn có mặt ở access log của gateway."
+        resolve: "Chỉnh sửa `log_format` trong cấu hình Nginx sử dụng biến đã được làm sạch qua chỉ thị `map` regex (thay thế giá trị của `token=`, `code=`, `key=`, `email=` trong `$request_uri` bằng `REDACTED` hoặc chỉ ghi `$uri` không kèm `$args` ở các route nhạy cảm) và đẩy access log Nginx qua Collector redaction làm lớp bảo vệ thứ hai."
+        knowledge: "Biến `$request_uri` mặc định của Nginx lưu toàn bộ URI gốc kèm chuỗi tham số truy vấn chưa chỉnh sửa; mọi xử lý làm sạch bên trong ứng dụng phía sau đều diễn ra quá trễ so với thời điểm Nginx ghi access log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Logstash mutate filter che trường authorization nhưng pipeline Elasticsearch ingest cũng lưu event.original; truy vấn raw document vẫn trả lại token."
+        resolve: "Kiểm tra chuỗi xử lý đầu cuối từ Logstash tới Elasticsearch Ingest Pipeline: xóa `event.original` tại Logstash sau khi lọc xong VÀ thêm processor `remove` trên Elasticsearch Ingest Pipeline cho các trường `event.original` / `log.original`, đồng thời xóa và reindex lại các tài liệu cũ chứa token đã lưu."
+        knowledge: "Sự phối hợp giữa hai tầng pipeline (Logstash và Elasticsearch Ingest) có thể tái lưu hoặc giữ sót trường bản sao gốc nếu chỉ dọn dẹp ở một tầng mà không kiểm chứng tài liệu JSON thực tế lưu trong index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Pseudonymization, Correlation và lỗi che quá mức"
+    cases:
+      - index: 0
+        situation: "Một bộ lọc regex thay toàn bộ chuỗi giống số thẻ bằng [REDACTED], nhưng vô tình che cả mã lỗi và số phiên bản cần để xác định loại lỗi."
+        resolve: "Bổ sung xác thực thuật toán Luhn (Luhn checksum validation) cho biểu thức nhận diện số thẻ thanh toán và áp dụng bộ lọc theo phạm vi trường (chỉ quét regex số thẻ trên các trường tự do/payload, loại trừ tường minh các trường kỹ thuật như `error.code`, `service.version`, `trace_id`, `span_id`, `build_id`) để tránh dương tính giả."
+        knowledge: "Regex khớp độ dài chữ số đơn thuần không phân biệt được số thẻ ngân hàng với số phiên bản, timestamp nano giây hay mã định danh kỹ thuật; kết hợp Luhn check và nhận thức ngữ cảnh trường là bắt buộc để giữ khả năng chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Redaction xóa toàn bộ URL để loại token query; đội trực mất route template và không phân biệt được lỗi ở endpoint đăng nhập với endpoint thanh toán."
+        resolve: "Thay việc xóa cả URL bằng tách biệt thành phần URL trước khi làm sạch: giữ nguyên mẫu đường dẫn chuẩn `http.route` (như `/api/v1/auth/login`, `/api/v1/payments/{id}`) và phần `url.path` đã tham số hóa, chỉ xóa hoặc thay bằng `REDACTED` phần query string sau dấu `?` (hoặc dùng allowlist query parameter an toàn)."
+        knowledge: "Giá trị chẩn đoán của URL nằm ở đường dẫn endpoint (`http.route`/`url.path`), còn bí mật thường nằm ở query parameters hoặc ID nhúng; xóa trắng cả URL làm mất hoàn toàn phân tách lỗi theo API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm che toàn bộ exception message để tránh PII; thông tin SQLState, error code và loại exception cũng biến mất khiến việc phân loại lỗi database khó hơn."
+        resolve: "Tách các thuộc tính cấu trúc an toàn ra thành các trường riêng trước khi che thông điệp lỗi: luôn giữ nguyên `exception.type` (tên lớp ngoại lệ), `db.sqlstate`, `error.code` và tên constraint vi phạm; chỉ chạy regex/masking trên phần `exception.message` nhằm che các literal giá trị (như chuỗi trong nháy đơn hoặc email) mà không xóa toàn bộ câu mô tả kỹ thuật."
+        knowledge: "Che toàn bộ chuỗi ngoại lệ thay vì che chọn lọc biến bên trong là giải pháp thô bạo làm triệt tiêu ngữ cảnh kỹ thuật; cấu trúc hóa `exception.type` và `error.code` tách bạch khỏi giá trị dữ liệu cho phép bảo vệ PII mà vẫn phân loại lỗi DB chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng thay mọi giá trị account_id bằng chuỗi cố định [MASKED]; nhóm điều tra không thể biết nhiều sự kiện thuộc cùng một tài khoản hay các tài khoản khác nhau."
+        resolve: "Chuyển từ thay thế hằng số cố định sang giả danh hóa tất định (deterministic pseudonymization): băm `account_id` bằng `HMAC-SHA256(secret_key, account_id)` cắt lấy 12–16 ký tự hex (gắn tiền tố `acct_pseudo_`), giúp nhóm điều tra gom chuỗi sự kiện của cùng một tài khoản qua nhiều bước mà không biết số tài khoản gốc."
+        knowledge: "Static masking biến mọi thực thể khác nhau thành cùng một chuỗi `[MASKED]`, xóa sạch tính chất liên kết (correlation); keyed HMAC tạo ánh xạ một chiều ổn định giữ được quan hệ nhóm mà vẫn bảo vệ bí mật định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội dùng hash không khóa cho email để giữ khả năng đối chiếu; giá trị phổ biến có thể bị dò ngược bằng từ điển và vẫn tạo định danh ổn định xuyên hệ thống."
+        resolve: "Nâng cấp từ SHA-256 trần (unsalted hash) sang `HMAC-SHA256` với khóa bí mật độ dài tối thiểu 256-bit lưu trong KMS/Vault, sử dụng khóa riêng theo từng phạm vi dịch vụ hoặc xoay vòng theo chu kỳ dữ liệu để vô hiệu hóa tấn công từ điển tính sẵn (rainbow table) và hạn chế liên kết xuyên hệ thống ngoài phạm vi cho phép."
+        knowledge: "Không gian email thực tế dễ bị vét cạn từ điển; hàm băm thuần không có khóa bí mật không đủ an toàn để ẩn danh địa chỉ email trong dữ liệu log chia sẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm dùng HMAC với một khóa chung để giả danh customer_id; khóa bị lộ ở môi trường staging khiến các định danh đã tạo ở production có thể bị liên kết."
+        resolve: "Thực thi cô lập khóa mật mã tuyệt đối giữa các môi trường: tách riêng khóa HMAC trên KMS/Secret Manager độc lập cho `dev`, `staging` và `production` (không bao giờ cấp quyền đọc khóa production cho môi trường staging); đồng thời tiến hành xoay vòng ngay khóa HMAC production và phân tách các bản ghi cũ/mới theo `key_version`."
+        knowledge: "Sử dụng chung một khóa HMAC giữa môi trường thử nghiệm (ít kiểm soát) và production biến mọi sự cố lộ bí mật ở staging thành phá vỡ trực tiếp cơ chế giả danh hóa trên toàn bộ dữ liệu production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng thay email bằng token giả danh nhưng mỗi service dùng salt khác nhau; cùng người dùng có mã khác nhau giữa log gateway và log backend nên correlation bị đứt."
+        resolve: "Chọn một trong hai mô hình đồng nhất: (1) Tập trung hóa bước tính `HMAC-SHA256` với cùng một khóa bí mật của môi trường tại Gateway/Collector chung trước khi lưu trữ, hoặc (2) Cấp phát một dịch vụ/khóa giả danh thống nhất cấp môi trường (hoặc truyền sẵn một `user_correlation_id` ổn định tách biệt khỏi email ngay tại cổng xác thực đầu vào) để mọi dịch vụ dùng chung một mã đại diện."
+        knowledge: "Tính liên kết xuyên dịch vụ đòi hỏi cùng một đầu vào trong cùng môi trường phải sinh ra cùng một mã giả danh; mỗi service tự dùng một salt riêng lẻ sẽ tạo ra các chuỗi không thể khớp nối với nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội che một phần số điện thoại bằng dấu sao nhưng vẫn giữ bốn số cuối; trong tenant nhỏ, kết hợp thời điểm và địa điểm vẫn đủ để nhận diện người dùng."
+        resolve: "Loại bỏ việc giữ 4 số cuối của số điện thoại đối với các tenant nhỏ hoặc môi trường yêu cầu ẩn danh cao; thay bằng giả danh hóa hoàn toàn toàn bộ chuỗi qua `HMAC-SHA256` (chỉ gắn ở định danh kỹ thuật nội bộ khi cần truy vết phiên) hoặc thay toàn bộ bằng `[REDACTED_PHONE]` nếu nghiệp vụ hỗ trợ không cần nối chuỗi theo số điện thoại."
+        knowledge: "Che một phần (partial masking giữ 4 số cuối) chỉ tạo cảm giác an toàn; với tập khách hàng nhỏ (low k-anonymity) kết hợp cùng thời gian giao dịch hoặc tên tenant, 4 chữ số cuối đủ để xác định chính xác người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm giữ ngày sinh theo ngày/tháng/năm để phân tích sự cố; yêu cầu vận hành chỉ cần nhóm tuổi nhưng dữ liệu chính xác vẫn được xuất trong log."
+        resolve: "Thực hiện tổng quát hóa (bucketization) ngay tại ứng dụng trước khi ghi telemetry: tính nhóm tuổi rộng (như `age_bracket: 25-34`) hoặc đơn giản là xóa hoàn toàn ngày sinh khỏi log kỹ thuật (chỉ đưa vào kho phân tích sản phẩm đã khử định danh), bảo đảm không bao giờ xuất ngày/tháng/năm sinh đầy đủ vào log."
+        knowledge: "Ngày sinh đầy đủ là một thuộc tính bán định danh mạnh (quasi-identifier); áp dụng nguyên tắc chỉ giữ mức độ chi tiết vừa đủ cho mục đích (nhóm tuổi thay cho ngày sinh) giúp giảm đáng kể rủi ro tái nhận diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Redaction thay tên người bằng mã ngẫu nhiên mới ở từng log event; dữ liệu giảm nhạy cảm nhưng không còn khả năng liên kết các bước của một phiên sự cố."
+        resolve: "Phân tách mục đích: xóa tên người ở mức trường hiển thị, đồng thời dùng `trace_id`, `request_id` và một `session_pseudo_id` ổn định trong phạm vi phiên/giao dịch (hoặc `HMAC-SHA256` tất định cho định danh kỹ thuật `user_id`) thay vì sinh UUID ngẫu nhiên mới cho từng dòng log riêng lẻ."
+        knowledge: "Thay thế bằng giá trị ngẫu nhiên không lặp lại (random replacement per event) đảm bảo chống liên kết tối đa nhưng phá hủy hoàn toàn khả năng nối chuỗi điều tra qua nhiều dòng log cùng phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Ứng dụng giữ trace_id để nối các dịch vụ nhưng bộ lọc coi mọi UUID là định danh cá nhân và xóa chúng; log và trace không còn liên kết được."
+        resolve: "Thiết lập danh sách miễn trừ theo tên trường (Protected Field Allowlist) cho các định danh kỹ thuật sinh ngẫu nhiên (`trace_id`, `span_id`, `parent_span_id`, `correlation_id`, `request_id`, `k8s.pod.uid`) để bộ lọc quét PII/UUID bỏ qua hoàn toàn các trường này; thay vì xóa mọi UUID mù quáng."
+        knowledge: "UUID sinh cho mục đích tương quan kỹ thuật (`trace_id`, `request_id`) không gắn với dữ liệu cá nhân cố định; bộ lọc chỉ dựa vào dạng chuỗi UUID mà không kiểm tra tên trường sẽ cắt đứt toàn bộ hệ thống quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhóm giữ user_id giả danh nhưng không có kiểm soát truy cập cho bảng ánh xạ; nhân viên hỗ trợ có thể khôi phục danh tính người dùng từ kho phụ."
+        resolve: "Áp dụng mô hình phân tách quyền lực (Separation of Duties) cho kho ánh xạ Tokenization Vault: chuyển bảng ánh xạ vào dịch vụ/database tách biệt hoàn toàn với tài khoản vận hành và hỗ trợ thông thường, chỉ cấp quyền tra cứu ngược (detokenize) theo quy trình phê duyệt từng ticket cụ thể (just-in-time access) kèm ghi nhận audit log bắt buộc."
+        knowledge: "Dữ liệu giả danh hóa có thể đảo ngược (reversible tokenization) chỉ được bảo vệ ngang mức kiểm soát truy cập đối với khóa hoặc bảng ánh xạ giải mã; nếu cùng một nhóm nhân sự đọc được cả hai thì tính ẩn danh bằng không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo toàn ngữ cảnh chẩn đoán khi che Logs và Traces"
+    cases:
+      - index: 0
+        situation: "Một API nhận Authorization header và cần biết loại scheme để chẩn đoán lỗi; chính sách xóa toàn bộ header làm mất dấu hiệu phân biệt Bearer, Basic và lỗi định dạng."
+        resolve: "Thay thế phần token bí mật trong header `Authorization` bằng chiến lược che giữ lại tiền tố giao thức (Prefix-preserving Redaction): giữ nguyên phần scheme đầu như `Bearer [REDACTED]`, `Basic [REDACTED]` (hoặc trích xuất thêm `auth.scheme`, `auth.token_format_valid` trước khi xóa giá trị) để kỹ sư phân biệt ngay lỗi gửi nhầm scheme với lỗi hết hạn token."
+        knowledge: "Phần tên giao thức (`Bearer`, `Basic`, `ApiKey`) không phải là bí mật; giữ lại phần scheme khi che phần credential phía sau giúp giữ nguyên khả năng chẩn đoán lỗi xác thực ở cổng API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm muốn che token nhưng giữ phần tiền tố để phân loại nhà cung cấp; regex thay toàn bộ header khiến đội vận hành không biết lỗi thuộc hệ thống OAuth nào."
+        resolve: "Sử dụng regex có capturing group giữ lại đúng tiền tố phân loại an toàn hoặc chuyển việc nhận diện sang thuộc tính riêng trước khi che (ví dụ giữ `sk_live_[REDACTED]`, `ghp_[REDACTED]` hoặc trích xuất `oauth.issuer`/`oauth.provider` từ claim `iss` của token đã kiểm tra hợp lệ thay vì che sạch cả tên tiền tố nhà cung cấp)."
+        knowledge: "Tiền tố định danh chuẩn (như `ghp_`, `xoxb-` hoặc tên `oauth.provider`) chỉ cho biết loại khóa/nhà cung cấp chứ không đủ để khôi phục bí mật, giúp định vị nhanh nguồn tích hợp gây lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Redaction xóa toàn bộ db.statement để tránh lộ bind values; đội database mất tên bảng và loại thao tác cần thiết để phân tích truy vấn chậm."
+        resolve: "Không xóa trắng `db.statement`; sử dụng SQL Sanitizer (của OpenTelemetry agent hoặc regex/AST parser tại Collector) thay thế mọi giá trị literal (chuỗi trong dấu nháy đơn và hằng số) bằng `?`, hoặc trích xuất bắt buộc các trường cấu trúc `db.operation` (`SELECT`/`UPDATE`), `db.sql.table` và `db.statement_template` trước khi loại bỏ câu lệnh thô."
+        knowledge: "Che câu lệnh SQL bằng tham số hóa (`WHERE id = ? AND status = ?`) bảo toàn hoàn toàn thông tin bảng, cột lọc và phép toán DB trong khi loại bỏ 100% giá trị dữ liệu nhạy cảm của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng che mọi giá trị trong SQL nhưng cũng xóa tên cột và dấu hiệu JOIN; trace không còn đủ thông tin để nhận diện truy vấn gây lock."
+        resolve: "Điều chỉnh quy tắc làm sạch SQL chỉ tác động lên các node hằng số dữ liệu (literal constants bên trong nháy đơn `'...'` hoặc số sau toán tử so sánh `= 12345`), tuyệt đối giữ nguyên các định danh cấu trúc của câu lệnh SQL như từ khóa (`SELECT`, `JOIN`, `FOR UPDATE`), tên bảng, tên cột và cấu trúc điều kiện `WHERE/ON`."
+        knowledge: "Tên bảng, tên cột và cấu trúc `JOIN`/`LOCK` là siêu dữ liệu lược đồ (schema metadata) không phải PII; xóa chúng khiến DBA không thể xác định chỉ mục thiếu hay nguyên nhân deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một log HTTP được làm sạch body nhưng không giữ status code và content length; sau redaction, nhóm không thể phân biệt lỗi payload lớn với lỗi xác thực."
+        resolve: "Trích xuất và lưu giữ các trường siêu dữ liệu giao vận HTTP an toàn trước khi xóa `http.request.body`: ghi đầy đủ `http.response.status_code`, `http.request.body.size`, `http.response.body.size`, `http.request.method` và `content_type`, giúp nhận biết ngay lỗi 413 Payload Too Large hay 401/403 Authentication Failed."
+        knowledge: "Kích thước nội dung (`Content-Length`) và mã trạng thái HTTP là số liệu kỹ thuật hoàn toàn phi nhạy cảm; tách và giữ lại metadata này trước khi bỏ body giúp duy trì khả năng phân loại lỗi giao thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm xóa địa chỉ IP khỏi mọi access log; đội mạng không thể xác định request lỗi tập trung ở một proxy hoặc một vùng nguồn cụ thể."
+        resolve: "Thay việc xóa trắng hoàn toàn địa chỉ IP bằng bộ ba trường thay thế an toàn: làm giàu sớm tại edge/Collector để lấy `geo.country`, `geo.region`, `network.asn` (hoặc tên proxy hop từ danh sách proxy nội bộ đã biết) kết hợp giữ tiền tố subnet rút gọn (`/24` cho IPv4, `/48` cho IPv6) hoặc `HMAC` ngắn hạn theo ca của IP nguồn."
+        knowledge: "Chẩn đoán sự cố mạng theo vùng hay cô lập nguồn tấn công từ một dải mạng/proxy không đòi hỏi IP chính xác từng cá nhân; địa lý vùng, ASN và tiền tố mạng `/24` giữ trọn giá trị vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng chỉ giữ subnet đã rút gọn thay cho IP đầy đủ nhưng không ghi rõ cách rút gọn; dashboard địa lý và log security không thể so sánh nhất quán."
+        resolve: "Chuẩn hóa một quy tắc rút gọn IP duy nhất toàn tổ chức (ví dụ IPv4 luôn đưa về dạng CIDR `/24` như `203.0.113.0/24` thay vì thay bằng chuỗi tùy biến, IPv6 về `/48`), ghi rõ thuộc tính `client.network_prefix_len` và đồng bộ việc gắn trường GeoIP từ IP gốc TRƯỚC khi cắt ngắn ở cả proxy lẫn Collector."
+        knowledge: "Làm giàu GeoIP sau khi đã rút gọn IP làm mất độ chính xác bản đồ vùng, và không chuẩn hóa định dạng CIDR khiến các công cụ phân tích mạng và bảo mật không khớp được với nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Redaction loại bỏ hostname và pod name vì cho rằng đó là metadata nhạy cảm; nhóm vận hành không thể khoanh vùng instance lỗi khi một replica bị cấu hình sai."
+        resolve: "Cập nhật chính sách phân loại metadata hạ tầng: phân loại `host.name`, `k8s.pod.name`, `k8s.node.name`, `container.id`, `service.instance.id` là thông tin vận hành nội bộ không chứa PII người dùng (Internal Operational Metadata) và đưa vào allowlist bắt buộc phải giữ trong mọi log, metric và span."
+        knowledge: "Nhầm lẫn giữa định danh người dùng (PII) với định danh tài nguyên hạ tầng (pod, host, container) làm tê liệt khả năng cô lập lỗi phần cứng hoặc cấu hình lệch ở từng replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm che tên database trong connection string nhưng xóa luôn db.system và db.operation khỏi span; trace không phân biệt được PostgreSQL với Redis."
+        resolve: "Chỉ áp dụng redaction lên chuỗi URI kết nối (`db.connection_string` để che `user:password@host`), đồng thời đưa `db.system` (`postgresql`, `redis`), `db.operation` (`SELECT`, `GET`) và tên logic database vào danh sách trường được phép giữ nguyên trong OpenTelemetry spans."
+        knowledge: "Connection string cần được che thông tin xác thực và địa chỉ nhạy cảm, nhưng thuộc tính `db.system` và `db.operation` là dữ liệu phân loại công nghệ hoàn toàn an toàn và thiết yếu trên Service Map và Trace View."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng che nội dung message nhưng giữ error.type, error.code và route template; đội bảo mật cần xác minh rằng các trường còn lại đủ chẩn đoán mà không tiết lộ payload."
+        resolve: "Thực hiện kiểm định đồng thời hai tiêu chí (Dual Verification): (1) Quét xác minh `error.type`, `error.code` và `http.route` đều lấy từ danh mục enum/template hữu hạn không chứa tham số người dùng (zero payload leakage), và (2) Chạy diễn tập sự cố mẫu (5xx DB timeout, 400 validation, 502 upstream) để kiểm chứng đội trực xác định được nguyên nhân trong SLA mà không cần đọc payload."
+        knowledge: "Một tập hợp trường tối thiểu hóa đạt chuẩn phải chứng minh được cả hai chiều: tĩnh (giá trị thuộc không gian mẫu cố định không mang payload) và động (vẫn đủ thông tin cho quy trình điều tra vận hành thực tế)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Xử lý Parser, Unicode, Nested structures và Escape"
+    cases:
+      - index: 0
+        situation: "Một bộ lọc thay các giá trị nhạy cảm bằng chuỗi rỗng; parser downstream hiểu trường rỗng là dữ liệu hợp lệ và dashboard thống kê số người dùng thiếu chính xác."
+        resolve: "Không thay thế giá trị đã che bằng chuỗi rỗng `\"\"` hay `null`; sử dụng chuỗi đánh dấu chuẩn hóa rõ ràng như `[REDACTED]` hoặc `[REDACTED:EMAIL]` (kèm giữ đúng kiểu dữ liệu mong đợi hoặc cờ đánh dấu riêng nếu trường yêu cầu kiểu số/boolean, ví dụ chuyển giá trị số nhạy cảm sang trường ẩn hoặc đặt `is_redacted=true`), và cập nhật bộ phân tích dashboard bỏ qua giá trị sentinel."
+        knowledge: "Chuỗi rỗng hoặc giá trị `0` dễ bị nhầm với dữ liệu hợp lệ bị thiếu ở tầng ứng dụng hoặc công cụ BI; sử dụng chuỗi đánh dấu rõ ngữ nghĩa (`[REDACTED]`) tránh làm sai lệch phép đếm thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Redaction thay chuỗi bí mật bằng giá trị có độ dài khác biệt; log chứa kích thước đã thay đổi làm sai phép đo payload length trong một số dashboard."
+        resolve: "Trích xuất và lưu các chỉ số đo kích thước gốc (`http.request.body.size`, `message.original_length`) vào thuộc tính số nguyên riêng TRƯỚC khi thực hiện redaction/cắt chuỗi (thay vì suy ra kích thước từ độ dài chuỗi sau khi đã thay thế bằng `[REDACTED]`)."
+        knowledge: "Mọi phép thay thế văn bản (redaction) làm thay đổi độ dài ký tự thực của trường dữ liệu; các chỉ số độ dài phải được đo trước bước làm sạch và lưu ở một thuộc tính metadata độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm che trường password nhưng không loại bỏ trường xác nhận password; hai giá trị còn lại có thể được so sánh và tiết lộ mật khẩu mà người dùng nhập."
+        resolve: "Cấu hình bộ lọc khớp theo nhóm từ khóa mở rộng và đệ quy (`password`, `confirm_password`, `password_confirmation`, `new_password`, `old_password`, `passcode`, `pin`) để che đồng bộ toàn bộ các trường mật khẩu và trường xác nhận mật khẩu; tốt nhất là chỉ ghi tên trường lỗi khi validation không khớp chứ không log payload biểu mẫu đăng ký."
+        knowledge: "Trường xác nhận mật khẩu (`confirmPassword`) chứa giá trị giống hệt `password`; bỏ sót trường tương đồng ngữ nghĩa này làm vô hiệu hóa việc che trường mật khẩu chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bản ghi có token ở trường nested array gồm nhiều thiết bị; processor chỉ duyệt object cấp đầu nên các phần tử trong mảng vẫn giữ credential."
+        resolve: "Nâng cấp bộ duyệt cấu trúc dữ liệu trong ứng dụng và Collector Transform Processor (dùng duyệt đệ quy JSON hỗ trợ cả `Map` lẫn `List/Array` phần tử lồng nhau, kết hợp regex quét trên bản serialized string như chốt chặn cuối) để mọi phần tử trong `devices[].token` đều được kiểm tra và che."
+        knowledge: "Tài liệu JSON trong log thường chứa mảng đối tượng (`items[]`, `devices[]`); trình duyệt cấu trúc chỉ đi theo khóa object phẳng hoặc bỏ qua phần tử mảng sẽ để lọt credential bên trong danh sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Log chứa nhiều JSON object nối tiếp trong cùng message; parser chỉ đọc object đầu tiên và không phát hiện token trong object thứ hai."
+        resolve: "Sửa mã ứng dụng chỉ phát ra đúng một bản ghi JSON hợp lệ cho mỗi sự kiện log (một dòng = một sự kiện); tại Collector, nếu nhận chuỗi chứa nhiều JSON nối tiếp (NDJSON/concatenated JSON), tách dòng trước khi parse và bắt buộc chạy regex redaction toàn văn trên toàn bộ chuỗi `body` bất kể việc parse JSON có thành công hay không."
+        knowledge: "Bộ parser JSON tiêu chuẩn dừng lại ngay sau dấu `}` đóng của object đầu tiên (hoặc báo lỗi trailing characters), bỏ qua mọi dữ liệu nằm ở phần đuôi của cùng chuỗi log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng ghi dữ liệu XML trong message; quy tắc redaction chỉ parse JSON và không che các thẻ chứa thông tin cá nhân."
+        resolve: "Ngừng dump nguyên tài liệu XML vào log ứng dụng (chỉ ghi `document_type`, `node_count` hoặc thẻ lỗi cấu trúc); đồng thời bổ sung quy tắc redaction trên chuỗi văn bản thô bắt cả định dạng thẻ XML (`(?i)<(password|ssn|cardNumber|token|email)[^>]*>.*?</\\1>`) tại Collector để chặn cả dữ liệu XML từ dịch vụ cũ."
+        knowledge: "Hệ thống tích hợp SOAP/ngân hàng cũ thường phát sinh lỗi chứa payload XML; chính sách redaction chỉ hỗ trợ JSON parser sẽ bỏ sót hoàn toàn các thẻ XML chứa PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Log được escape ký tự xuống dòng và dấu nháy; bộ lọc tìm PII chạy trước bước unescape nên không nhận ra giá trị bị chia bởi escape sequence."
+        resolve: "Đưa bước giải mã chuỗi escape (JSON unescape / parse lồng nhau khi một chuỗi JSON được serialize bên trong một trường string khác) chạy TRƯỚC bước kiểm tra và che PII/secret, đồng thời ngăn ứng dụng ghi JSON-encoded-inside-string (double-encoded JSON) vào thông điệp log."
+        knowledge: "Khi JSON bị serialize hai lần hoặc có ký tự escape (`\\\"`, `\\n`), chuỗi token hoặc email bị chèn dấu gạch chéo ngược làm hỏng mẫu khớp regex nếu không được unescape/parse trước khi lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Secret xuất hiện qua Unicode homoglyph hoặc ký tự zero-width trong chuỗi; regex phát hiện token không chuẩn hóa văn bản nên bỏ sót giá trị có thể sử dụng."
+        resolve: "Thực hiện bước chuẩn hóa văn bản Unicode (Unicode NFKC normalization và loại bỏ các ký tự điều khiển/zero-width vô hình như `\\u200B`, `\\uFEFF`) trên dữ liệu chuỗi trước khi chạy bộ quét phát hiện secret/PII, kết hợp dùng allowlist tên trường để không phụ thuộc hoàn toàn vào khớp chuỗi văn bản."
+        knowledge: "Kẻ xấu hoặc dữ liệu sao chép từ trình soạn thảo có thể chứa ký tự zero-width (`U+200B`) hoặc homoglyph làm gãy mẫu nhận diện regex thông thường trong khi mắt thường hoặc một số parser vẫn đọc được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng ghi số thẻ dưới dạng chữ số Unicode; bộ lọc chỉ nhận chữ số ASCII và không phát hiện dữ liệu nhạy cảm trong bản ghi."
+        resolve: "Bật chuẩn hóa Unicode (NFKC chuyển các chữ số full-width/toán học Unicode như `１２３４` về chữ số ASCII chuẩn `0-9`, hoặc dùng lớp ký tự Unicode `\\p{Nd}` trong biểu thức nhận diện) trước khi thực thi regex phát hiện số thẻ và kiểm chứng Luhn tại tầng lọc."
+        knowledge: "Các ký tự số Unicode full-width (`０-９`) hoặc chữ số theo hệ chữ khác không khớp với mẫu regex ASCII `[0-9]` hay `\\d` mặc định ở chế độ ASCII, tạo lỗ hổng vượt qua bộ lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một trường email được chia thành nhiều mảnh ở các log event khác nhau; từng bản ghi riêng không khớp pattern nhưng chuỗi ghép theo session có thể tái tạo địa chỉ."
+        resolve: "Chấm dứt việc ghi từng phần ký tự/phần đoạn của dữ liệu đầu vào người dùng trong quy trình kiểm tra/parse từng bước (như debug từng token của lexer/autocomplete); áp đặt bộ lọc ngay ở ngữ cảnh tạo sự kiện (không log ký tự nhập từng phần gắn `session_id`) để loại bỏ nguy cơ tái tạo chuỗi nhạy cảm xuyên nhiều dòng log."
+        knowledge: "Tấn công hoặc rò rỉ phân mảnh (fragmentation leakage) làm vô hiệu hóa mọi bộ lọc chỉ xét độc lập từng bản ghi đơn lẻ (`stateless single-event regex`); cần ngăn nguồn phát sinh log phân mảnh dữ liệu nhập liệu theo phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm dùng regex để phát hiện private key PEM nhưng log chỉ chứa phần nội dung key đã bỏ dòng BEGIN/END; pattern hiện tại không nhận ra khóa bị cắt."
+        resolve: "Bổ sung quy tắc nhận diện phần thân khóa mã hóa ngay cả khi thiếu header PEM (ví dụ phát hiện chuỗi Base64 có cấu trúc ASN.1 đặc trưng như `MII...`, `LS0tLS1...` hoặc chuỗi Base64 dài có entropy cao nằm gần từ khóa `key`, `cert`, `pem`, `pkcs8`), đồng thời cấm ghi nội dung tệp chứng chỉ/khóa khi nạp cấu hình ở ứng dụng."
+        knowledge: "Nhiều bộ lọc chỉ tìm tiêu đề `-----BEGIN PRIVATE KEY-----`; nếu ứng dụng cắt bỏ dòng header hoặc tách dòng, phần thân ASN.1 Base64 của private key vẫn khôi phục sử dụng được hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng vô tình ghi file cấu hình có chứa private key vào log khi khởi động; quy tắc chỉ tìm chuỗi PEM đầy đủ nên không phát hiện dạng một dòng đã escape."
+        resolve: "Tắt việc in toàn bộ nội dung file cấu hình khi khởi động ứng dụng (chỉ in tên tệp và checksum cấu hình sạch, hoặc bọc config loader che mọi giá trị khớp khóa nhạy cảm trước khi dump); trong regex phát hiện PEM của Collector, hỗ trợ cả ký tự `\\n` đã escape dạng văn bản (`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\\\n|\\s|[A-Za-z0-9+/=])+`)."
+        knowledge: "Khi private key PEM được đưa vào trường JSON một dòng, dấu xuống dòng biến thành chuỗi literal `\\n`; regex đa dòng truyền thống đòi hỏi ký tự xuống dòng thực sẽ bỏ sót dạng một dòng đã escape này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Che Secrets đặc thù (Cloud Keys, CI/CD, URL, OTP)"
+    cases:
+      - index: 0
+        situation: "Cloud access key có tiền tố mới được nhà cung cấp phát hành; bộ quét secret chưa cập nhật pattern nên các key mới bị ghi vào log deploy."
+        resolve: "Áp dụng chiến lược phòng vệ đa tầng: quản lý credential triển khai bằng Short-lived OIDC/Workload Identity thay cho static access key dài hạn, kết hợp tích hợp nguồn cập nhật chữ ký secret chuẩn hóa (như bộ quy tắc Gitleaks/TruffleHog cập nhật định kỳ) và bộ phát hiện entropy cao theo tên biến môi trường (`*_KEY`, `*_SECRET`, `*_TOKEN`) ngay trong log pipeline."
+        knowledge: "Phụ thuộc hoàn toàn vào một danh sách tiền tố tĩnh (như `AKIA...`) khiến bộ quét tụt hậu khi cloud provider ra mắt định dạng khóa mới; dùng token ngắn hạn qua OIDC và phát hiện entropy kết hợp ngữ cảnh tên biến là lớp bảo vệ bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Log CI/CD chứa lệnh shell với biến môi trường được mở rộng; secret xuất hiện ở command line dù ứng dụng không ghi credential trực tiếp."
+        resolve: "Không dùng `set -x` (`bash -x`) hay `echo` mở rộng biến chứa secret trên command line CI/CD; truyền secret qua biến môi trường/stdin/file tạm với quyền hạn chế thay vì tham số dòng lệnh CLI, đồng thời cấu hình secret masking tích hợp sẵn của nền tảng CI (GitHub Actions `::add-mask::`, GitLab CI Masked Variables) và chạy quét redaction cho job logs."
+        knowledge: "Chế độ trace lệnh shell (`set -x`) hoặc truyền bí mật dưới dạng cờ CLI tự động in nguyên giá trị đã giải nén của biến môi trường ra stdout của CI/CD và bảng tiến trình `ps`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service ghi exception từ thư viện kết nối database, trong đó connection string bao gồm username và password; redaction chỉ áp cho request log chứ không áp cho log khởi tạo kết nối."
+        resolve: "Áp dụng cùng bộ quy tắc redaction/scrubbing cho TOÀN BỘ dòng log từ lúc ứng dụng khởi tạo (startup lifecycle logs, Spring BeanCreationException, HikariCP init) chứ không chỉ ở HTTP request filter; đồng thời viết regex che mật khẩu trong URI chuẩn (`([a-zA-Z0-9+.-]+://[^:/\\s]+:)[^@\\s]+(@)` thành `$1[REDACTED]$2`) và chuyển sang xác thực IAM/mTLS không mật khẩu nếu hỗ trợ."
+        knowledge: "Lỗi kết nối DB lúc khởi động thường ném exception chứa nguyên chuỗi JDBC/URI bao gồm username và password; đặt bộ lọc ở mức HTTP request filter sẽ hoàn toàn bỏ sót log giai đoạn boot ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng ghi URL signed download có chữ ký và thời hạn truy cập; bộ lọc xóa query parameter phổ biến nhưng bỏ sót chữ ký có tên vendor-specific."
+        resolve: "Chuyển cơ chế lọc URL query parameters sang mặc định Allowlist: chỉ giữ các query key phi nhạy cảm đã khai báo tường minh cho từng endpoint và tự động thay toàn bộ các query key lạ (bao gồm cả `X-Amz-Signature`, `Policy`, `Key-Pair-Id`, `sas`, `sig`, `auth_*` đặc thù của vendor) bằng `[REDACTED]` ở cả gateway lẫn Collector."
+        knowledge: "Pre-signed URL mang quyền truy cập trực tiếp tệp dữ liệu thông qua các tham số chữ ký đặc thù theo từng cloud/CDN (`X-Amz-Signature`, `sig`, `se`); danh sách denylist tên tham số phổ biến luôn bỏ sót chữ ký của vendor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Webhook callback URL chứa secret path segment thay vì query parameter; redaction chỉ kiểm tra query và header nên URL đầy đủ vẫn được lưu."
+        resolve: "Chuẩn hóa log URL webhook chỉ giữ `url.host` và mẫu tuyến đã tham số hóa (`https://hooks.partner.com/services/[REDACTED_PATH]`) ở mức cấu hình HTTP client/outbound logger, không lưu nguyên path chứa secret ngẫu nhiên; đồng thời bổ sung quy tắc phát hiện chuỗi entropy cao nằm trong `url.path` của các trường URL tại Collector."
+        knowledge: "Nhiều hệ thống webhook (như Slack, Teams, dịch vụ thanh toán) nhúng bí mật xác thực trực tiếp vào phân đoạn đường dẫn URL (capability URL path); chỉ lọc query string và header sẽ để lọt trọn vẹn link kích hoạt webhook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống lưu mã OTP trong span event để điều tra lỗi xác thực; OTP có thời hạn ngắn nhưng vẫn có thể được sử dụng trong thời gian log được truy vấn."
+        resolve: "Cấm tuyệt đối ghi mã OTP, mã xác minh 2FA hay link kích hoạt một lần vào bất kỳ span event hay log nào (kể cả ở môi trường staging); chỉ ghi trạng thái kiểm tra OTP (`otp.result=mismatch|expired`, `otp.attempt_number=2`) và mã băm đối chiếu nếu thực sự cần kiểm tra trùng lặp phiên."
+        knowledge: "Bí mật ngắn hạn như OTP (hiệu lực 1–5 phút) vẫn có thể bị khai thác ngay lập tức qua hệ thống Live Tail / real-time log streaming nếu xuất hiện trong telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Log audit ghi câu hỏi và câu trả lời xác minh danh tính; đội vận hành chỉ cần kết quả pass/fail nhưng nội dung xác minh vẫn được giữ."
+        resolve: "Làm sạch sự kiện kiểm toán xác minh danh tính (KBA/KYC audit log) trước khi lưu trữ: loại bỏ hoàn toàn câu trả lời bí mật và câu hỏi nhạy cảm của người dùng, chỉ lưu `verification_method`, `question_id` kỹ thuật, `verification_outcome=pass|fail` và `attempt_count`."
+        knowledge: "Câu hỏi và câu trả lời bảo mật là thông tin xác thực dài hạn gần như không thay đổi của cá nhân; lưu nguyên văn vào log audit vi phạm nguyên tắc tối thiểu hóa và tạo rủi ro chiếm đoạt tài khoản kéo dài nhiều năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng ghi địa chỉ IP và user-agent đầy đủ; nhóm muốn giảm khả năng nhận diện nhưng vẫn cần phân biệt bot, browser và loại client để điều tra lỗi tương thích."
+        resolve: "Phân tích và trích xuất sớm chuỗi `User-Agent` tại gateway hoặc Collector thành các nhóm giá trị hữu hạn (`client.family=Chrome|Safari|Bot`, `client.major_version`, `os.family`, `device.type=mobile|desktop`) và làm tròn/rút gọn IP sang GeoIP vùng + `/24`, sau đó xóa bỏ `user_agent.original` và IP đầy đủ chi tiết."
+        knowledge: "Chuỗi `User-Agent` chi tiết kết hợp địa chỉ IP tạo thành dấu vân tay trình duyệt (browser fingerprinting) có độ nhận diện cá nhân rất cao; tổng quát hóa sang họ trình duyệt và phiên bản chính giữ trọn giá trị debug tương thích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Redaction làm sạch email nhưng giữ tên miền và phần local-part đã che không đồng nhất; một số địa chỉ nội bộ vẫn có thể nhận diện phòng ban và người dùng."
+        resolve: "Chuyển từ partial masking giữ một phần ký tự + tên miền (như `n***@dept.company.com`) sang thay thế thống nhất hoàn toàn email bằng `[REDACTED_EMAIL]` hoặc một token giả danh `HMAC-SHA256` đồng nhất không mang cấu trúc tên miền hay độ dài phần tên gốc (hoặc chỉ giữ nhóm phân loại `domain_type=internal|external` nếu cần)."
+        knowledge: "Giữ lại tên miền con nội bộ (như `@hr-payroll.company.com`) và 1–2 ký tự đầu/độ dài thật của local-part giúp người đọc dễ dàng suy luận chính xác danh tính người dùng trong tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Đường xuất phụ, Dead-letter Queue và Fail-open/Fail-closed"
+    cases:
+      - index: 0
+        situation: "Một dashboard hiển thị dữ liệu đã che nhưng tính năng CSV export trả các trường gốc; kiểm tra giao diện bằng mắt không phát hiện lỗ hổng ở đường xuất dữ liệu."
+        resolve: "Di chuyển logic redaction từ lớp hiển thị frontend/UI xuống tầng lưu trữ trước khi index (hoặc ít nhất tại lớp API/Query Engine dùng chung cho cả hiển thị lẫn xuất CSV/JSON), đồng thời bổ sung bài test tự động gọi trực tiếp endpoint CSV export kiểm tra không chứa canary PII."
+        knowledge: "Ẩn hoặc che dữ liệu chỉ ở tầng giao diện trình duyệt không bảo vệ được các luồng xuất dữ liệu phụ (CSV/PDF export, API tải về); mọi kiểm soát phải thực thi trước khi lưu hoặc ở tầng truy xuất dữ liệu gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API truy vấn trace áp redaction khi trả response cho dashboard, nhưng endpoint export archive trả tài liệu gốc; cùng một quyền đọc có thể lấy dữ liệu chưa làm sạch."
+        resolve: "Thực hiện redaction triệt để TRƯỚC khi ghi vào kho lưu trữ trace và kho archive (đảm bảo dữ liệu nằm trên đĩa lẫn S3/object storage archive đều đã sạch), đồng thời siết RBAC tách quyền đọc archive thô riêng biệt và kiểm toán mọi endpoint xuất dữ liệu dùng chung bộ lọc chính sách."
+        knowledge: "Dynamic read-time redaction áp trên một API không bảo vệ được các endpoint xuất archive hoặc công cụ đọc trực tiếp storage; làm sạch lúc ingestion (write-time sanitization) mới bảo đảm đồng nhất cho mọi đường truy xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Collector gửi dữ liệu đã redacted tới Elasticsearch nhưng đồng thời ghi event thô vào dead-letter queue khi lỗi parse; người quản trị đọc queue có thể thấy secret nguyên bản."
+        resolve: "Áp dụng bộ lọc văn bản thô (regex + entropy scrubber che token/PII và cắt giới hạn độ dài payload) TRƯỚC khi đẩy bản ghi lỗi sang Dead-Letter Queue (DLQ); mã hóa dữ liệu trong DLQ với retention cực ngắn (24–72 giờ) và giới hạn quyền truy cập DLQ chỉ cho nhóm xử lý hạ tầng được kiểm toán."
+        knowledge: "Dead-Letter Queue thường nhận chính những bản tin dị dạng hoặc lỗi dữ liệu thô chưa qua xử lý cấu trúc thành công; lưu event gốc vào DLQ biến hàng đợi sửa lỗi thành kho rò rỉ dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Pipeline redaction thất bại khi regex timeout; cấu hình hiện chuyển tiếp event gốc để tránh mất log, khiến dữ liệu nhạy cảm lọt qua trong điều kiện tải cao."
+        resolve: "Loại bỏ các biểu thức regex dễ gây ReDoS/backtracking thảm họa (chuyển sang engine regex thời gian tuyến tính như RE2 hoặc đặt giới hạn kích thước chuỗi đầu vào trước khi quét); đồng thời đổi cơ chế fallback khi timeout redaction sang cắt bỏ phần payload lớn hoặc thay thế toàn bộ body bằng `[REDACTED_ON_FILTER_TIMEOUT]` thay vì fail-open chuyển event gốc."
+        knowledge: "Regex viết kém (catastrophic backtracking) dễ bị timeout khi tải cao hoặc gặp chuỗi dài; kết hợp động cơ RE2 tuyến tính với hành vi fallback an toàn (fail-safe masking thay cho pass-through) ngăn rò rỉ lúc nghẽn tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một processor không xử lý được loại log mới và ghi warning rồi bỏ qua redaction; hệ thống vẫn báo ingest thành công nên không ai phát hiện dữ liệu thô đã được lưu."
+        resolve: "Thay đổi xử lý lỗi của processor sang không bao giờ bỏ qua bước làm sạch âm thầm: nếu gặp định dạng không nhận diện được, chuyển sang lớp fallback quét toàn văn bản thô/che toàn bộ trường payload lạ, tăng metric đếm lỗi xử lý (`redaction.processor_fallback_total`) để kích hoạt cảnh báo cho SRE ngay lập tức."
+        knowledge: "Xử lý lỗi dạng warning và cho qua (silent pass-through) kết hợp báo cáo ingest thành công tạo ra vùng mù tuân thủ kéo dài; mọi bất thường của processor bảo mật đều phải fail-safe và phát metric cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội chọn fail-closed khi redaction lỗi và loại bỏ toàn bộ event; trong một đợt lỗi parser, audit log quan trọng cũng bị mất khiến việc điều tra bảo mật không đầy đủ."
+        resolve: "Thiết kế chiến lược phản ứng phân hóa theo loại dữ liệu thay vì drop mù toàn bộ sự kiện: khi lỗi parse cấu trúc xảy ra ở processor, chuyển sang chế độ làm sạch bảo thủ (conservative scrubbing: che mọi chuỗi dài/token nghi ngờ hoặc giữ lại phần metadata cốt lõi `timestamp`, `service`, `actor_pseudo`, `action`, `outcome` và tách body lỗi sang vùng kiểm dịch mã hóa ngắn hạn) để vừa không làm mất dấu vết audit vừa không lộ PII."
+        knowledge: "Fail-closed theo kiểu hủy bỏ hoàn toàn sự kiện bảo vệ được bí mật nhưng lại phá hủy tính toàn vẹn của audit log đúng lúc có lỗi bất thường; fail-safe scrubbing giữ lại khung siêu dữ liệu kiểm toán sạch là phương án cân bằng hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm chọn fail-open để bảo toàn telemetry khi bộ lọc gặp sự cố; token và PII được gửi nguyên vẹn trong vài giờ trước khi có người khắc phục."
+        resolve: "Loại bỏ cấu hình fail-open chuyển tiếp dữ liệu gốc không qua kiểm duyệt: chuyển sang cấu trúc phòng vệ đa tầng (làm sạch sẵn tại nguồn ứng dụng để giảm phụ thuộc đơn điểm vào Collector) và cấu hình Collector chạy fallback sanitizer dự phòng đơn giản chi phí CPU cực thấp (hoặc cách ly/tạm giữ hàng đợi cục bộ có cảnh báo) khi bộ lọc chính gặp lỗi."
+        knowledge: "Chính sách fail-open khi bộ lọc redaction lỗi khiến mọi sự cố kỹ thuật hoặc quá tải của Collector trở thành sự cố rò rỉ dữ liệu diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một Collector nhận batch chứa cả event hợp lệ và event có PII; processor loại cả batch khi phát hiện một event không hợp lệ, làm mất nhiều tín hiệu chẩn đoán không nhạy cảm."
+        resolve: "Cấu hình processor thực thi xử lý ở cấp từng phần tử bản ghi (per-record / per-log-item sanitization) thay vì hủy bỏ toàn bộ lô (batch-level rejection): chỉ che hoặc cách ly đúng bản ghi vi phạm bên trong lô và chuyển tiếp bình thường toàn bộ các bản ghi sạch còn lại."
+        knowledge: "Một batch telemetry thường gom hàng trăm bản ghi từ nhiều request và dịch vụ khác nhau; cơ chế từ chối cả lô khi một bản ghi gặp lỗi gây mất mát dây chuyền các tín hiệu vận hành vô tội."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Redaction được thực hiện sau bước sampling; các span không được chọn vẫn tồn tại trong buffer trung gian chưa làm sạch và có thể bị ghi ra debug log khi exporter lỗi."
+        resolve: "Đặt tất cả các processor làm sạch và redaction (`transform`, `redaction`) chạy TRƯỚC `tail_sampling` và `batch` processor trong pipeline Collector để toàn bộ span nằm trong bộ nhớ đệm chờ quyết định sampling đều đã được khử nhạy cảm từ đầu."
+        knowledge: "Tail sampling cần giữ toàn bộ span trong buffer RAM trong khoảng `decision_wait` (10–30 giây); nếu redaction đặt phía sau sampling thì dữ liệu nhạy cảm nguyên vẹn nằm phơi trong memory dump hoặc debug log suốt thời gian đệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 12
+    groupName: "Sampling, dữ liệu lịch sử, Replay và đồng bộ cấu hình"
+    cases:
+      - index: 0
+        situation: "Sampling được quyết định dựa trên thuộc tính user_id trước khi redaction; giá trị định danh vẫn được dùng trong metadata của quyết định và có thể xuất hiện trong log nội bộ."
+        resolve: "Thực thi bước redaction/pseudonymization trên `user_id` TRƯỚC khi dữ liệu đi tới Tail Sampling Processor; cấu hình các rule sampling chỉ sử dụng thuộc tính đã giả danh (`user.pseudo_id`), hạng gói dịch vụ (`tenant.tier`) hoặc các trường kỹ thuật an toàn (`status_code`, `duration`), và tắt debug log quyết định sampling chứa thuộc tính thô."
+        knowledge: "Chính sách sampling vận hành trước bước làm sạch làm dữ liệu nhạy cảm tham gia vào nhật ký quyết định và cấu trúc bộ nhớ đánh dấu của sampler; pseudonymize sớm giúp sampling chạy an toàn trên khóa giả danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm tăng tỷ lệ lấy mẫu trace khi có lỗi 500; lỗi hiếm có payload chứa secret được giữ lại nhiều hơn bình thường và mức phơi lộ tăng đúng lúc điều tra."
+        resolve: "Áp dụng nguyên tắc không tách rời lấy mẫu lỗi với làm sạch đầu vào: mọi exception message, header và payload trên trace đều bắt buộc đi qua bước redaction secrets ở cả Java SpanProcessor lẫn Collector pipeline TRƯỚC bước Tail Sampling 100% lỗi 500."
+        knowledge: "Tăng cường giữ mẫu các giao dịch lỗi 500 làm khuếch đại tỷ trọng lưu trữ đúng vào các luồng thất bại xác thực hay lỗi parse dễ chứa secret; lớp lọc secret phải luôn là điều kiện tiên quyết trước khi tăng sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Policy redaction mới chỉ áp dụng cho dữ liệu đi vào, không xử lý log lịch sử đã nằm trong snapshot; sau khi phát hiện secret, các bản sao cũ vẫn còn truy cập được."
+        resolve: "Xây dựng quy trình xử lý dữ liệu lịch sử (Retroactive Remediation): ngay khi phát hiện secret lọt vào log cũ, thực hiện đồng thời thu hồi/xoay vòng secret bị lộ, chạy tác vụ cập nhật/xóa (`delete_by_query` / reindex qua ingest redaction pipeline mới) trên chỉ mục hiện tại và xoay vòng/xóa hoặc tái tạo các snapshot chứa dữ liệu nhiễm bẩn."
+        knowledge: "Cấu hình bộ lọc ingestion mới chỉ bảo vệ luồng dữ liệu tương lai (prospective); các snapshot và chỉ mục lịch sử là bất biến theo thời điểm chụp nên đòi hỏi quy trình dọn dẹp hồi tố riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội xóa index chứa log nhạy cảm nhưng bản sao vẫn tồn tại trong snapshot, searchable archive và bản export của nhóm hỗ trợ; quy trình xử lý sự cố dữ liệu chưa bao phủ các bản sao."
+        resolve: "Lập bản đồ vòng đời dữ liệu toàn diện (Telemetry Data Lineage Inventory) ghi rõ mọi kho lưu trữ hạ lưu: hot indices, frozen/searchable snapshots, object storage archives, dead-letter queues và thư mục tải về của nhóm hỗ trợ; tích hợp bước xử lý triệt để tất cả các điểm lưu bản sao đó vào Incident Playbook khi có sự cố rò rỉ dữ liệu."
+        knowledge: "Dữ liệu quan sát thường được nhân bản sang nhiều tầng lưu trữ nóng/lạnh và tệp đính kèm xử lý sự cố; xóa chỉ mục chính mà bỏ qua snapshot và bản xuất sẽ để lại lỗ hổng tuân thủ kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một queue bền vững trên node giữ event chưa che qua lần restart; Collector mới có redaction policy nhưng dữ liệu cũ được replay từ queue theo pipeline cũ."
+        resolve: "Đẩy dữ liệu replay từ persistent queue đi xuyên qua điểm vào (`receivers`) của pipeline Collector mới có bật đầy đủ `redaction` và `transform` processor thay vì nối thẳng tới `exporter` cũ, đồng thời di chuyển vị trí che dữ liệu lên trước bước lưu queue cho mọi dữ liệu mới phát sinh về sau."
+        knowledge: "Persistent queue lưu cả dữ liệu đã serialize lẫn vị trí tuyến xử lý lúc ghi nhận; replay dữ liệu tồn đọng cần đi qua cổng lọc hiện hành để áp dụng chính sách bảo mật mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng đã redacted trước khi ghi file nhưng agent backup thư mục log thô cũ vẫn tiếp tục gửi dữ liệu tới kho thứ hai; đường thu thập dự phòng chưa áp chính sách mới."
+        resolve: "Kiểm kê và ngưng ngay các agent/cronjob thu thập từ thư mục log thô cũ (hoặc đổi thư mục đầu ra, xóa sạch các file log thô tồn đọng trước khi nâng cấp sau khi đã hoàn tất bàn giao), và thống nhất mọi đích lưu trữ phụ đều chỉ đọc dữ liệu đã đi qua pipeline redaction chuẩn."
+        knowledge: "Tồn tại song song hai luồng thu thập (kênh chính đã sửa và kênh backup đọc lại tệp log thô cũ) khiến dữ liệu nhạy cảm tiếp tục chảy vào kho phụ mà đội ngũ khó phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm cập nhật regex redaction trong production nhưng chỉ một số Collector replica được reload; dữ liệu đi qua các replica khác nhau có mức làm sạch không đồng nhất."
+        resolve: "Chuẩn hóa việc cập nhật cấu hình Collector bằng chiến lược bất biến (Immutable Config Deployment): thay đổi ConfigMap luôn gắn mã băm cấu hình vào annotation PodSpec để Kubernetes thực hiện RollingUpdate đồng bộ tất cả các replica thay cho lệnh reload tại chỗ thủ công, và theo dõi metric `redaction_policy_version` từ từng pod."
+        knowledge: "Reload cấu hình từng phần giữa các replica trong cụm cân bằng tải tạo ra hành vi không tất định, nơi dữ liệu nhạy cảm vẫn lọt qua tỷ lệ `1/N` số replica chạy bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Policy redaction được triển khai bằng GitOps nhưng một hotfix thủ công ở Collector bị ghi đè sau sync; nhóm không có metric cho biết phiên bản policy đang chạy ở từng replica."
+        resolve: "Cấm chỉnh sửa trực tiếp ConfigMap trên cụm bằng RBAC (chỉ cho phép tài khoản GitOps ghi), mọi hotfix bắt buộc qua fast-track PR trên Git; đồng thời gắn nhãn tĩnh `redaction.policy.version` làm Resource attribute hoặc metric gauge trên chính Collector để kiểm tra tính nhất quán giữa mọi replica và kho Git."
+        knowledge: "Thiếu chỉ số đo lường phiên bản cấu hình đang thực thi (active policy version telemetry) và bỏ qua quy trình GitOps khiến các bản vá khẩn cấp dễ bị ghi đè âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm lưu version của redaction policy trong metadata nhưng không ghi vào audit log; khi phát hiện PII, không xác định được bản ghi nào đã đi qua phiên bản quy tắc nào."
+        resolve: "Gắn kèm thẻ `redaction.policy_version` (mã commit/tag ngắn) trực tiếp vào từng sự kiện (hoặc metadata index theo lô) khi đi qua processor, và ghi nhận đầy đủ lịch sử thời điểm hiệu lực từng phiên bản policy trên mọi Collector replica vào Audit Log thay đổi cấu hình để phục vụ truy vết phạm vi ảnh hưởng khi cần."
+        knowledge: "Khả năng điều tra phạm vi rò rỉ (blast radius assessment) đòi hỏi liên kết được dấu thời gian của từng bản ghi dữ liệu với phiên bản bộ lọc đã xử lý nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Kiểm thử Redaction, Canary Secrets và đánh giá chất lượng"
+    cases:
+      - index: 0
+        situation: "Một vendor integration đổi schema mà không thông báo; field nhạy cảm mới được phát hành vào production và không có kiểm thử hợp đồng schema để chặn."
+        resolve: "Áp dụng bước kiểm thử hợp đồng telemetry tự động trong pipeline CI/CD trước khi nâng cấp bất kỳ integration/dependency nào: chạy tải mẫu qua phiên bản vendor mới trong môi trường sandbox, so sánh schema đầu ra và chạy quét canary secret/PII, kết hợp cấu hình `allow_all_keys: false` ở Collector để tự động chặn trường mới chưa đăng ký."
+        knowledge: "Phụ thuộc vào thông báo thủ công từ nhà cung cấp không ngăn được schema drift; sự kết hợp giữa kiểm thử hợp đồng đầu ra trước nâng cấp và chế độ allowlist chặn mặc định ở Collector cung cấp lớp phòng thủ tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội bảo mật có danh sách từ khóa nhạy cảm bằng tiếng Anh nhưng ứng dụng ghi tên trường tiếng Việt và viết tắt nội bộ; bộ quét không nhận diện các biến thể."
+        resolve: "Mở rộng từ điển phát hiện khóa nhạy cảm bao gồm đầy đủ tên trường tiếng Việt không dấu/có dấu và viết tắt nghiệp vụ nội bộ (`so_cmnd`, `cccd`, `mat_khau`, `sdt`, `stk`, `ho_ten`, `ngay_sinh`), đồng thời áp dụng quy ước đặt tên trường telemetry hoàn toàn bằng tiếng Anh chuẩn hóa kết hợp allowlist và pattern phát hiện theo giá trị."
+        knowledge: "Các hệ thống nội địa thường dùng tên biến bằng ngôn ngữ bản địa hoặc chữ viết tắt (`sdt`, `cccd`, `stk`); bộ quét cài sẵn từ khóa tiếng Anh chuẩn sẽ hoàn toàn bỏ sót chúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng hỗ trợ nhiều locale, số định danh có dấu phân cách khác nhau; quy tắc phát hiện chỉ được thử với dữ liệu Việt Nam chuẩn nên bỏ sót định dạng quốc tế."
+        resolve: "Xây dựng bộ test vector đa quốc gia (International PII Test Corpus) gồm số điện thoại định dạng E.164/khoảng trắng/ngoặc đơn, số thẻ/tài khoản có dấu chấm/gạch ngang, số định danh/thuế nhiều nước và ký tự địa phương Unicode để kiểm thử liên tục các quy tắc phát hiện của cả ứng dụng và Collector."
+        knowledge: "Định dạng dữ liệu cá nhân thay đổi mạnh theo từng quốc gia (số điện thoại, mã bưu chính, giấy tờ tùy thân); bộ kiểm thử bó hẹp trong một vùng địa lý sẽ đánh giá quá cao độ phủ của bộ lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thư viện mới chuyển thông tin nhạy cảm từ header sang cookie; test redaction chỉ kiểm tra header và không phát hiện đường dữ liệu mới."
+        resolve: "Thiết kế kiểm thử redaction dựa trên tập dữ liệu canary toàn diện gắn vào mọi vector vận chuyển của giao thức HTTP/gRPC (headers, cookies, query string, path segment, request body, response body, gRPC metadata) và kiểm chứng đầu ra sau mọi lần nâng cấp thư viện."
+        knowledge: "Kiểm thử bám vào vị trí lưu trữ cũ (chỉ kiểm tra HTTP header) không phát hiện được sự dịch chuyển dữ liệu nhạy cảm sang kênh phụ mới (cookie hoặc query param) khi nâng cấp thư viện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm kiểm thử redaction bằng vài giá trị giả cố định; dữ liệu thật có Unicode, escape, nested arrays và ký tự phân tách khác nên nhiều trường hợp lọt qua."
+        resolve: "Tạo bộ kiểm thử hồi quy đa dạng (Fuzz & Edge-case Redaction Suite) gồm các payload thực tế đã ẩn danh: chuỗi JSON lồng 4–5 cấp, mảng đối tượng, chuỗi escaped JSON trong string, ký tự Unicode/tiếng Việt, giá trị phân tách bằng phẩy/khoảng trắng/gạch ngang và chạy tự động ở mọi PR sửa quy tắc redaction."
+        knowledge: "Các bộ test đơn giản ('happy path' với vài chuỗi phẳng) bỏ sót phần lớn lỗi biên thực tế của parser và regex như mảng lồng nhau, ký tự thoát escape hay Unicode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một unit test xác nhận hàm mask email hoạt động nhưng không kiểm tra logger thực tế, appender, agent và Collector; production vẫn ghi email nguyên bản qua một nhánh khác."
+        resolve: "Bổ sung bài Integration Test / End-to-End Pipeline Test chạy ứng dụng với cấu hình Spring Boot/Logback thật đẩy qua Log agent và Dockerized OpenTelemetry Collector rồi truy vấn kiểm tra đầu ra thực tế từ mock sink, xác nhận không có email rò rỉ qua bất kỳ nhánh logger hay appender phụ nào."
+        knowledge: "Unit test trên một hàm mask chứng minh logic hàm đúng chứ không chứng minh hàm đó được gọi ở mọi đường đi của framework logging, async appender và Collector thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội viết test kiểm tra log đã che bằng cách so sánh chuỗi chứa [REDACTED]; test không quét các trường khác trong cùng event nên token vẫn tồn tại ở raw body."
+        resolve: "Sửa assertion trong test: thay vì chỉ kiểm tra `contains(\"[REDACTED]\")`, bắt buộc khẳng định phủ định toàn bộ sự kiện JSON đã serialize (`NOT contains(CANARY_SECRET)` và quét mọi giá trị ở cả `body`, `attributes`, `raw_body`, `event.original`) để chắc chắn không còn bất kỳ bản sao thô nào sót lại ở trường khác."
+        knowledge: "Kiểm tra sự xuất hiện của chuỗi `[REDACTED]` chỉ xác nhận một trường nào đó đã bị che (positive presence check), không chứng minh được rằng token gốc đã hoàn toàn biến mất khỏi mọi trường còn lại của bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Pipeline có kiểm thử positive cho email và password nhưng không có negative test để đảm bảo route, error code và trace_id còn nguyên sau khi redaction."
+        resolve: "Thiết lập song song cả hai nhóm assertion trong bộ test pipeline: Positive Security Assertions (khẳng định 100% canary email/password/token bị che) và Preservation Assertions (khẳng định `trace_id`, `span_id`, `http.route`, `error.code`, `service.name`, `http.response.status_code` giữ nguyên chính xác giá trị ban đầu sau redaction)."
+        knowledge: "Kiểm thử tối thiểu hóa thiếu bước kiểm chứng bảo toàn (preservation testing) dễ bỏ qua các thay đổi regex gây hại ngầm lên chính các trường chẩn đoán cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một thay đổi regex che số điện thoại thành công nhưng làm mất phần cuối của mã giao dịch có cùng định dạng; bộ test không xác minh trường chẩn đoán được bảo toàn."
+        resolve: "Thu hẹp phạm vi áp dụng regex số điện thoại bằng ngữ cảnh trường hoặc tiền tố thực tế (không chạy regex số 9–11 chữ số tự do lên các trường kỹ thuật như `transaction_id`, `order_code`, `trace_id`), đồng thời bổ sung các mã giao dịch/error code mẫu thực tế vào bộ Golden Preservation Tests bắt buộc chạy trước khi merge."
+        knowledge: "Biểu thức regex cho số điện thoại thiếu ranh giới từ (word boundary) và thiếu ngữ cảnh tên trường rất dễ đè nhầm lên mã giao dịch số học hoặc timestamp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm chạy canary secret qua ứng dụng và Collector rồi chỉ kiểm tra Elasticsearch index chính; secret vẫn xuất hiện trong debug logs, dead-letter queue và exporter phụ."
+        resolve: "Mở rộng bài kiểm thử Synthetic Canary Secret Audit để truy vấn xác minh tất cả các điểm lưu trữ và đầu ra phụ trong hệ thống: Elasticsearch main index, audit index, DLQ queue, S3 archive, Collector stdout debug log và mọi exporter phụ."
+        knowledge: "Canary audit chỉ kiểm tra đích lưu trữ chính sẽ bỏ sót rò rỉ tại các nhánh xử lý phụ (DLQ, debug log, exporter phân tích) vốn thường ít được áp đặt chính sách bảo vệ ngang bằng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội kiểm thử chỉ xác minh dữ liệu ở một service; request qua gateway, worker Kafka và scheduled job dùng các logger khác nhau nên một số đường đi chưa được kiểm tra."
+        resolve: "Thiết kế ma trận kiểm thử phủ hết mọi điểm phát sinh telemetry của hệ thống (API Gateway, Web Controller, Async Kafka Producer/Consumer, Scheduled Job, Batch CLI) bảo đảm từng loại runtime/logger đều đi qua lớp thư viện masking chuẩn hóa và được kiểm chứng đầu ra."
+        knowledge: "Mỗi thành phần thực thi (gateway, worker nền, cronjob) thường sử dụng cấu hình appender, định dạng context hoặc thư viện serialization khác nhau, tạo ra độ phủ không đồng nhất nếu chỉ test một service web."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng Spring Boot thay đổi cấu hình Logback theo profile production; test chạy profile test nên không phát hiện appender production ghi raw request body."
+        resolve: "Bổ sung bài kiểm thử cấu hình logging chạy trực tiếp với Spring profile `production` (kích hoạt `logback-spring.xml` nhánh `springProfile name=\"prod\"` trỏ tới mock Collector/sink) trong giai đoạn CI integration test, bảo đảm chính cấu hình log production thực tế được xác minh."
+        knowledge: "Cấu hình Logback có điều kiện theo `<springProfile>` dễ tạo sự khác biệt chí mạng giữa môi trường test và production; test chỉ chạy trên profile mặc định sẽ không phát hiện lỗi cấu hình appender của production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Collector pipeline có processor redaction nhưng config test chỉ khởi động receiver và kiểm tra endpoint health; không có event mẫu để xác minh dữ liệu đầu ra đã được làm sạch."
+        resolve: "Xây dựng bước kiểm thử hộp đen (Black-box Collector Pipeline Test) trong CI bằng `otelcol` container + OTLP test harness: bắn tập bản ghi mẫu chứa PII/secrets vào receiver thật, thu kết quả từ memory/file exporter của Collector và đối chiếu từng thuộc tính với kết quả kỳ vọng trước khi xuất bản config."
+        knowledge: "Kiểm tra Collector khởi động khỏe (`health_check`) chỉ xác nhận cú pháp YAML hợp lệ, hoàn toàn không kiểm chứng được logic chuyển đổi và thứ tự chạy của các processor redaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm dùng synthetic data để đo tỷ lệ phát hiện PII; dữ liệu tổng hợp không mô phỏng secret có khoảng trắng, prefix mới hoặc chuỗi bị chia nên kết quả đánh giá quá lạc quan."
+        resolve: "Làm giàu tập dữ liệu kiểm định bằng các mẫu biến dạng lấy cảm hứng từ sự cố thực tế (chèn khoảng trắng, gạch nối, URL-encoding, Base64, chuỗi bị escape, các định dạng token mới và ngữ cảnh lồng ghép), và rà soát bổ sung định kỳ từ kết quả quét mẫu ẩn danh thực tế."
+        knowledge: "Tập kiểm thử tổng hợp quá sạch sẽ tạo ra sai lệch đo lường (optimistic bias); chất lượng phát hiện thực sự phải được thử thách bằng các biến thể nhiễu và mã hóa giống dữ liệu thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Đội an ninh kiểm tra bằng cách tìm token canary trong kho log sau ingest; họ không kiểm tra metric labels, trace attributes, exemplars và metadata nên một số bản sao không được phát hiện."
+        resolve: "Chuẩn hóa quy trình kiểm toán bảo mật đa tín hiệu: mọi chiến dịch bắn canary token đều phải thực thi truy vấn quét đồng bộ trên cả bốn mặt: Logs (`_search`), Traces (`spans/events/resource`), Metrics (`/api/v1/series` & `labels`) và Exemplars/Metadata."
+        knowledge: "Một canary token gửi qua HTTP request có thể đi xuyên qua auto-instrumentation vào URL trace span, metric label hoặc exemplar ngay cả khi hệ thống log đã che sạch hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một chính sách redaction thay đổi từ xóa hoàn toàn sang tokenization; nhóm chỉ so sánh dung lượng log mà không đo khả năng liên kết các sự kiện cùng người dùng trong cuộc điều tra."
+        resolve: "Đo lường hiệu quả sau chuyển đổi sang tokenization bằng bài kiểm thử khả năng tương quan thực tế (Correlation Verification): kiểm tra xuyên suốt các service xem cùng một thực thể đầu vào có sinh ra cùng một token nhất quán ở cả gateway, backend API lẫn worker hay không, và đo tốc độ ghép chuỗi sự cố của on-call."
+        knowledge: "Chuyển sang tokenization là để phục vụ khả năng điều tra tương quan mà không lộ danh tính gốc; nếu chỉ đo dung lượng lưu trữ mà bỏ qua kiểm tra tính nhất quán liên dịch vụ của token thì mục tiêu cốt lõi vẫn có thể thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Nhóm đánh giá chất lượng sau redaction bằng số lượng trường còn lại; không có bài tập điều tra mẫu để xác nhận mã lỗi, route, service, thời gian và correlation ID vẫn đủ dùng."
+        resolve: "Đưa tiêu chí xác minh năng lực chẩn đoán (Diagnostic Utility Verification) thành cổng nghiệm thu bắt buộc: chạy các tình huống điều tra sự cố giả lập (GameDay checklist) kiểm tra khả năng truy vấn theo `service.name`, `http.route`, `error.code`, `@timestamp` và nối chuỗi qua `trace_id`/`correlation_id`."
+        knowledge: "Số lượng trường giữ lại nhiều không đồng nghĩa với hữu ích nếu các trường mang khóa chẩn đoán và liên kết cốt lõi đã bị làm hỏng; giá trị vận hành chỉ được kiểm chứng qua bài tập điều tra thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Khôi phục metadata chẩn đoán và rò rỉ gián tiếp"
+    cases:
+      - index: 0
+        situation: "Trong diễn tập incident, đội trực không thể xác định service gây lỗi vì redaction đã xóa service.name và deployment version cùng với các trường nhạy cảm."
+        resolve: "Khôi phục đưa toàn bộ các Resource attributes hạ tầng chuẩn (`service.name`, `service.namespace`, `service.version`, `deployment.environment`, `k8s.pod.name`) vào danh sách trường được bảo vệ bất khả xâm phạm trong Collector và SDK allowlist để bộ lọc PII không bao giờ xóa mất chúng."
+        knowledge: "Thiếu `service.name` và `service.version` làm toàn bộ hệ thống observability mất định danh nguồn phát và khả năng đối chiếu đợt triển khai, khiến quá trình khoanh vùng sự cố bế tắc ngay từ bước đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lỗi database chỉ có thể phân biệt theo SQLState và tên operation; policy mới xóa toàn bộ exception detail khiến đội trực không xác định được lỗi deadlock hay vi phạm constraint."
+        resolve: "Cập nhật chính sách xử lý ngoại lệ DB chỉ che phần dữ liệu tham số trong thông báo hoặc chuỗi ràng buộc (như che giá trị khóa trùng lặp bị lộ trong thông điệp constraint), nhưng bảo toàn tuyệt đối `db.sqlstate` (ví dụ `40P01` deadlock, `23505` unique violation), `db.operation`, tên bảng và tên constraint kỹ thuật."
+        knowledge: "Mã SQLState và tên loại thao tác là mã trạng thái kỹ thuật chuẩn hóa không chứa dữ liệu cá nhân; giữ lại chúng cho phép phân biệt tức thì deadlock, timeout hay vi phạm ràng buộc dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm che toàn bộ URL path để tránh lộ mã khách hàng; route template cũng biến mất nên các lỗi theo endpoint không thể tổng hợp trên dashboard."
+        resolve: "Tận dụng thuộc tính `http.route` từ framework web (Spring MVC/WebFlux tự động gắn `/api/orders/{orderId}`) làm khóa nhóm chính trên dashboard và metrics; đối với `url.path` thô từ proxy không biết route framework, chạy quy tắc tham số hóa path biến các phân đoạn UUID/số nguyên thành `{id}` thay vì xóa trắng cả đường dẫn."
+        knowledge: "Tham số hóa đường dẫn (path normalization/route templating) loại bỏ chính xác phần định danh động nằm trong URL nhưng vẫn giữ nguyên cấu trúc phân cấp API để nhóm dashboard theo từng endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng loại bỏ toàn bộ header để tránh secret; thông tin content-type và request method cần cho chẩn đoán lỗi giao thức cũng không còn."
+        resolve: "Chuyển từ xóa sạch toàn bộ danh mục headers sang chính sách Allowlist header an toàn (chỉ cho phép ghi `Content-Type`, `Accept`, `Content-Length`, `User-Agent` đã rút gọn, `X-Request-Id`, `Traceparent`) và luôn tách `http.request.method` từ dòng yêu cầu HTTP riêng biệt khỏi danh sách header nhạy cảm."
+        knowledge: "Phương thức HTTP và các header mô tả định dạng truyền tải (`Content-Type`, `Accept`) là dữ liệu giao thức không mang bí mật; danh sách cho phép (allowlist) bảo toàn khả năng xử lý lỗi 406/415/CORS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Redaction thay các trường nhạy cảm bằng giá trị cùng kiểu nhưng không ghi rõ trạng thái đã che; người phân tích nhầm [REDACTED] là giá trị người dùng thật và thống kê sai."
+        resolve: "Dùng chuỗi sentinel thống nhất dễ nhận diện (`[REDACTED:<FIELD_TYPE>]`), tránh đặt các chuỗi giống dữ liệu thật (như `0000` hay `unknown@example.com`), và ghi thêm thuộc tính metadata đánh dấu những trường đã qua xử lý hoặc giữ riêng mảng `redacted_fields: [...]` để người phân tích và truy vấn BI tự động loại trừ."
+        knowledge: "Thay thế dữ liệu bị che bằng giá trị giả mạo trông giống thật (fake-looking placeholder) dễ gây nhầm lẫn dữ liệu thật với dữ liệu đã che trong báo cáo thống kê; cần ký hiệu phân biệt rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm thay dữ liệu nhạy cảm bằng token ổn định nhưng không ghi phiên bản thuật toán hoặc key ID; sau khi xoay khóa, cùng một người dùng có nhiều mã giả danh không thể đối chiếu."
+        resolve: "Đưa tiền tố phiên bản khóa trực tiếp vào định dạng mã giả danh (ví dụ `ps_v2_<hmac_hex>`) hoặc gắn kèm thuộc tính `pseudonym.key_id` trên bản ghi, đồng thời lập lịch xoay vòng khóa theo chu kỳ hợp lý (có giai đoạn gối đầu hoặc đối chiếu qua bảng ánh xạ an toàn riêng biệt khi thật sự cần điều tra vắt qua mốc xoay khóa)."
+        knowledge: "Khi khóa HMAC được xoay vòng định kỳ để đảm bảo an toàn mật mã, đầu ra cho cùng một thực thể sẽ thay đổi; gắn mã định danh phiên bản khóa (`key_id`) giúp người trực nhận biết ngay ranh giới xoay khóa chứ không kết luận nhầm là hai người dùng khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội dùng mã giả danh có thể giải ngược trong dịch vụ riêng; quyền truy cập kho ánh xạ quá rộng khiến redaction không giảm được nguy cơ khi tài khoản vận hành bị lộ."
+        resolve: "Áp dụng kiểm soát tối thiểu đặc quyền (Least Privilege) và Audit cho Tokenization Mapping Service: tách hoàn toàn tài khoản/Role đọc telemetry khỏi quyền gọi API giải ngược, yêu cầu xác thực đa yếu tố kèm mã sự cố đã phê duyệt cho từng lượt giải mã giới hạn số lượng, và chuyển các trường không cần giải ngược sang dùng HMAC một chiều."
+        knowledge: "Giả danh hóa đảo ngược được có độ an toàn tối đa bằng độ an toàn của dịch vụ ánh xạ (vault); phân tách quyền truy cập và dùng hàm một chiều ở nơi không cần khôi phục là nguyên tắc bảo vệ cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một log có trường account_number được che một phần nhưng trường display_name chứa cả số tài khoản; policy chỉ xét schema chính và bỏ sót bản sao trong phần hiển thị."
+        resolve: "Mở rộng kiểm tra nội dung trên tất cả các trường văn bản mô tả hoặc hiển thị (`display_name`, `description`, `label`, `summary`) bằng bộ quét mẫu giá trị (regex tài khoản/số thẻ/email) chứ không chỉ dựa vào tên trường `account_number`, và sửa mã nguồn không ghép nối số tài khoản vào chuỗi `display_name` khi xuất log."
+        knowledge: "Thông tin nhạy cảm thường bị sao chép gián tiếp vào các trường chuỗi hiển thị tổng hợp (`display_name`, `title`); kiểm tra dựa trên tên trường chính sẽ luôn bỏ sót các bản sao nhúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng ghi object lỗi với cả trường public_message và internal_message; redaction che thông tin ở public_message nhưng internal_message vẫn chứa token và stack context nhạy cảm."
+        resolve: "Áp dụng bộ lọc redaction đệ quy trên TOÀN BỘ đối tượng lỗi bao gồm cả `internal_message`, `developer_details` và `cause.message`, đồng thời tắt việc nhúng credential/headers vào `internal_message` ngay tại bộ tạo exception của ứng dụng."
+        knowledge: "Các trường thông báo nội bộ (`internal_message`) thường giàu thông tin debug nhạy cảm hơn thông báo công khai (`public_message`); chính sách che dữ liệu phải bao phủ mọi biến thể thông điệp bên trong đối tượng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm xóa trường request.body khỏi logs nhưng hệ thống audit ghi cùng nội dung vào event.payload; hai loại sự kiện được lưu ở hai index và chỉ một index được kiểm tra."
+        resolve: "Thống nhất áp dụng cấu hình redaction dùng chung ở tầng Gateway/Collector trước khi phân luồng sang các index khác nhau, đồng thời mở rộng quy tắc lọc bao gồm cả đường dẫn `event.payload` và bắt buộc chạy kiểm toán canary trên TẤT CẢ các index (bao gồm cả Audit Index)."
+        knowledge: "Đặt tên trường khác nhau giữa các luồng log (`request.body` vs `event.payload`) và lưu ở hai index tách biệt dễ tạo vùng mù trong chính sách lọc và quy trình kiểm tra tuân thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong một trace, span đầu đã được redacted nhưng span con từ thư viện bên thứ ba chứa dữ liệu gốc; nhóm chỉ kiểm tra span server và bỏ qua client span."
+        resolve: "Áp dụng OpenTelemetry `SpanProcessor` lọc ở tầng SDK toàn cục (can thiệp `onStart`/`onEnd` của MỌI span không phân biệt `SpanKind.SERVER`, `CLIENT`, `INTERNAL`) kết hợp Collector `transform`/`redaction` processor duyệt toàn bộ danh sách span trong mỗi batch OTLP."
+        knowledge: "Thư viện tích hợp (HTTP client, gRPC client, DB client) tự động phát ra `CLIENT` spans mang theo URL, header và tham số riêng; làm sạch chỉ trên `SERVER` spans bỏ ngỏ dữ liệu rò rỉ ở các span con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Metric label được chuẩn hóa thành error_family nhưng exemplars và annotation dashboard vẫn giữ giá trị nguyên gốc từ exception; dữ liệu nhạy cảm còn ở đường liên kết."
+        resolve: "Làm sạch giá trị thuộc tính trước khi gắn vào Exemplar (`filtered_attributes` trên trace/metric exemplar) và tắt việc tự động đẩy chuỗi `exception.message` thô làm Dashboard Annotation Events; chỉ đưa `error_family`, `service.name` và mã phát hành an toàn vào annotation."
+        knowledge: "Ngoài time series labels chính, cơ chế Exemplars và Dashboard Annotations cũng mang thuộc tính chuỗi và đường liên kết dữ liệu thô; phải đồng bộ chính sách redaction cho cả các kênh siêu dữ liệu đi kèm dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Đội dùng một redaction policy chung cho tất cả dịch vụ; trường customer_ref là dữ liệu nội bộ không nhạy cảm ở hệ thống A nhưng là định danh cá nhân ở hệ thống B, dẫn tới xử lý không phù hợp theo ngữ cảnh."
+        resolve: "Hỗ trợ chính sách phân tầng theo ngữ cảnh dịch vụ (`service.name` / `domain` routing trong Collector hoặc cấu hình riêng theo service trong Policy-as-Code): giữ lớp quy tắc nền tảng bắt buộc chung toàn công ty (secrets, email, số thẻ) và áp dụng thêm bộ quy tắc chuyên biệt theo phạm vi từng service để che/pseudonymize `customer_ref` riêng tại hệ thống B."
+        knowledge: "Cùng một tên trường có thể mang ngữ nghĩa và mức độ nhạy cảm khác nhau giữa các domain nghiệp vụ (bounded contexts); chính sách redaction cần hỗ trợ ghi đè hoặc bổ sung quy tắc theo dịch vụ/miền dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một chính sách cho phép giữ 4 ký tự cuối của mọi mã định danh; với mã ngắn hoặc nhóm người dùng ít, phần còn lại vẫn đủ để nhận diện đối tượng."
+        resolve: "Loại bỏ quy tắc giữ 4 ký tự cuối đồng phục đối với các mã có độ dài ngắn (ví dụ mã 6–8 ký tự thì giữ 4 ký tự cuối để lộ quá nửa thông tin) hoặc tập người dùng nhỏ; chuyển sang tỷ lệ che tối thiểu hoặc dùng hẳn `HMAC-SHA256` / `[REDACTED]` toàn phần trừ những trường hợp chuẩn ngành (như 4 số cuối thẻ thanh toán PAN dài 16 số theo PCI-DSS)."
+        knowledge: "Partial redaction giữ N ký tự cuối làm giảm entropy tuyến tính theo độ dài mã gốc; đối với mã ngắn hoặc tập dân số nhỏ, vài ký tự cuối đủ để định danh duy nhất đối tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Ứng dụng log giá trị thời gian chính xác và vị trí chính xác; từng trường không phải tên hay email nhưng tổ hợp hiếm có thể tái nhận diện hành vi của cá nhân."
+        resolve: "Giảm độ phân giải của các thuộc tính liên kết hành vi trong log chung: làm tròn tọa độ địa lý sang vùng hành chính/GeoIP thô (hoặc loại bỏ vị trí chi tiết khỏi log vận hành), tách biệt khỏi định danh phiên dài hạn để ngăn việc lập hồ sơ theo dõi không gian-thời gian."
+        knowledge: "Dấu vết không gian-thời gian chính xác (spatiotemporal traces: vị trí + thời gian chi tiết) là một trong những bộ bán định danh có khả năng tái nhận diện cá nhân cao nhất ngay cả khi không có tên hay email."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Nhóm redaction log nhưng không xử lý thông tin trong tên metric và label values; secret được dùng nhầm làm label xuất hiện trong metadata của time series."
+        resolve: "Áp đặt bộ lọc allowlist tên metric và label values ở tầng OpenTelemetry Metric View và Collector `metricstransform` / `redaction` (xóa mọi label không nằm trong danh mục định sẵn và quét giá trị entropy cao), đồng thời thu hồi ngay secret đã lọt vào nhãn metric và xóa/chờ hết hạn TSDB block nhiễm bẩn."
+        knowledge: "Cấu trúc TSDB lập chỉ mục vĩnh viễn mọi giá trị label trong suốt vòng đời lưu trữ block dữ liệu và phơi bày qua API `/labels`; để lọt secret vào metric label khó xử lý thu hồi hơn rất nhiều so với xóa một dòng log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Tự rò rỉ trong Collector, vòng đời tệp và giám sát Redaction"
+    cases:
+      - index: 0
+        situation: "Collector che secret trong nội dung log nhưng log nội bộ của processor ghi giá trị đầu vào khi phát hiện lỗi cấu hình; chính thành phần bảo vệ lại tạo bản sao nhạy cảm."
+        resolve: "Tắt log mức `debug` của các processor và kiểm tra mã/cấu hình processor redaction đảm bảo log lỗi nội bộ chỉ in tên trường bị lỗi hoặc độ dài chuỗi chứ không bao giờ in giá trị input thô vào `service.telemetry.logs` của Collector."
+        knowledge: "Hệ thống trung gian làm nhiệm vụ lọc (Collector/Agent) vẫn có kênh log vận hành nội bộ; nếu processor ghi nguyên payload đầu vào khi báo lỗi, chính công cụ bảo mật sẽ trở thành nguồn phát tán secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội bật tracing debug cho exporter để tìm lỗi gửi OTLP; debug output in toàn bộ span attributes trước bước redaction nên dữ liệu được ghi vào tệp trên node."
+        resolve: "Cấm bật chế độ in payload/wire-level debug trên exporter ở môi trường production; nếu cần gỡ lỗi kết nối OTLP, chỉ bật log cấp `info`/`warn` ghi lỗi mạng/HTTP status và dùng công cụ đo chỉ số nội bộ của Collector (`otelcol_exporter_send_failed_spans`) hoặc tái hiện bằng dữ liệu tổng hợp trên staging."
+        knowledge: "Log debug của exporter thường in toàn bộ dữ liệu bộ đệm trước hoặc trong quá trình đóng gói gửi đi ra tệp log cục bộ trên node, tạo ra bản sao văn bản thuần ngoài vòng kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng có log rotation và agent đọc lại file cũ; redaction mới chỉ áp dụng cho dòng phát sinh sau triển khai, còn các tệp chưa đọc tiếp tục chứa dữ liệu thô."
+        resolve: "Khi nâng cấp chính sách lọc cho ứng dụng ghi log ra tệp có log rotation: ép rotate ngay lập tức tệp log cũ và chạy quét chuyển tiếp các tệp tồn đọng qua bộ lọc Collector redaction mới (hoặc thực thi làm sạch tại chỗ tệp cũ chưa gửi trước khi để agent đọc tiếp), tránh gửi thẳng dữ liệu thô qua cấu hình cũ."
+        knowledge: "Cơ chế theo dõi tệp xoay vòng (file tailing + checkpoint) tiếp tục đọc phần dư của các tệp cũ theo đúng nội dung đã ghi trước thời điểm deploy bản vá ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một pipeline redaction loại bỏ PII nhưng không đánh dấu loại trường đã xử lý; hệ thống downstream chạy thêm processor thứ hai và che nhầm correlation ID đã được pseudonymize."
+        resolve: "Gắn tiền tố định dạng rõ ràng cho chuỗi giả danh (`ps_v1_<hex>`) và đưa tên trường kỹ thuật (`correlation_id`, `user_pseudo_id`, `trace_id`) vào danh sách miễn trừ (exemption list) của processor tầng sau để tránh bị quét nhầm như chuỗi hex secret."
+        knowledge: "Chuỗi giả danh hóa `HMAC` có dạng hex entropy cao rất giống token thật; nếu thiếu tiền tố phân biệt hoặc danh sách miễn trừ cho processor tầng downstream, nó sẽ bị xử lý đè (double redaction) làm hỏng giá trị tương quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm phát hiện token trong log đã lưu và chạy tác vụ xóa theo chuỗi khớp; truy vấn xóa quá rộng làm mất cả các bản ghi đã được redacted và cần giữ cho kiểm toán."
+        resolve: "Viết truy vấn xóa/cập nhật có điều kiện phân biệt rõ ràng: khớp chính xác mẫu token thật còn nguyên vẹn kết hợp loại trừ những bản ghi đã chứa dấu hiệu che (`AND NOT message:\"[REDACTED]\"`) và lọc hẹp theo khung thời gian/index bị ảnh hưởng, đồng thời chạy dry-run kiểm tra số lượng khớp trước khi thực thi xóa thật."
+        knowledge: "Truy vấn dọn dẹp dữ liệu nhạy cảm viết quá rộng sẽ phá hủy tính toàn vẹn của nhật ký kiểm toán sạch; cần luôn kiểm tra thử (dry-run count) và loại trừ bản ghi đã được làm sạch đúng chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội vận hành cần chứng minh quy tắc redaction đã chạy trước khi dữ liệu rời mạng nội bộ; hiện chỉ có cấu hình trong repository mà không có bằng chứng kiểm tra đầu ra ở từng điểm xuất."
+        resolve: "Thiết lập cơ chế kiểm chứng liên tục tại ranh giới xuất (Egress Verification Evidence): triển khai định kỳ bộ phát dữ liệu canary qua đường ống nội bộ tới điểm kiểm tra trước Gateway xuất ra ngoài, lưu lại báo cáo kiểm định tự động (audit report kèm checksum cấu hình Collector, danh sách node đã sync và kết quả zero-leak) làm bằng chứng tuân thủ."
+        knowledge: "Tệp cấu hình lưu trong Git chỉ chứng minh ý định thiết kế, không chứng minh được cấu hình đó đang thực thi thực tế ở mọi điểm xuất ra khỏi mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một bản phát hành thay đổi parser, redaction và exporter cùng lúc; khi số log giảm, nhóm không biết do dữ liệu được lọc đúng hay pipeline bị lỗi và không có metric phân biệt hai trường hợp."
+        resolve: "Tách nhỏ từng bước thay đổi phát hành độc lập và bổ sung đầy đủ bộ metric quan sát cho từng chặng bên trong Collector pipeline: `receiver_accepted`, `parser_errors`, `redacted_fields_count`, `dropped_records_count` và `exporter_sent`, kèm lý do phân biệt rõ giữa cố ý drop với lỗi xử lý."
+        knowledge: "Thay đổi đồng loạt nhiều thành phần pipeline mà thiếu metric nội tại (pipeline observability) làm nhóm vận hành không thể phân tách giảm tải chủ ý với mất dữ liệu do lỗi kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm xây cảnh báo khi phát hiện chuỗi giống secret ở output Collector nhưng không có cảnh báo khi processor ngừng chạy; sự cố cấu hình có thể khiến dữ liệu thô được gửi mà không tạo tín hiệu."
+        resolve: "Bổ sung metric và monitor kiểm tra hoạt động tích cực của chính processor redaction (`otelcol_processor_redaction_processed_total` hoặc tỷ lệ bản ghi đi qua processor so với bản ghi vào receiver > 99%), kết hợp với kiểm tra định kỳ bằng sự kiện canary tổng hợp để phát hiện ngay nếu processor bị tắt hoặc bị bỏ qua."
+        knowledge: "Cảnh báo thụ động dựa vào phát hiện lỗi đầu ra (im lặng khi bình thường) sẽ không kêu nếu thành phần kiểm soát bị vô hiệu hóa; cần giám sát cả nhịp đập thực thi (active heartbeat) của chính processor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội đo tỷ lệ sự kiện bị redaction nhưng không ghi số lượng event đã xử lý và event bị drop; dashboard cho thấy tỷ lệ che cao mà không phát hiện mất dữ liệu hàng loạt."
+        resolve: "Hiển thị đồng bộ bộ ba chỉ số trên dashboard sức khỏe pipeline: tổng lưu lượng đầu vào (`accepted`), tổng số sự kiện được làm sạch và chuyển tiếp (`sanitized_forwarded`), tổng số sự kiện bị loại bỏ hoàn toàn (`dropped_by_reason`) và tổng xuất thành công (`exported`), đảm bảo tỷ lệ bảo toàn sự kiện chẩn đoán nằm trong ngưỡng bình thường."
+        knowledge: "Đo tỷ lệ phần trăm che dữ liệu tách rời khỏi mẫu số tổng lưu lượng vào và tỷ lệ drop làm ẩn đi các sự cố rơi rớt log hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một quy tắc redaction mới che trường token trong log thành công nhưng không kiểm tra trace, metric, archive và bản sao; cuộc rà soát sau phát hành phát hiện cùng token ở các hệ thống phụ."
+        resolve: "Áp đặt checklist nghiệm thu đa kênh (Cross-Pipeline Verification Gate) cho mọi quy tắc redaction mới: bắt buộc xác nhận đồng nhất quy tắc trên đủ 5 mặt trận — Logs pipeline, Traces pipeline, Metrics pipeline, Cold Archive/Object Storage và Bản sao phụ trợ/DLQ — trước khi đánh dấu hoàn thành."
+        knowledge: "Một bí mật xuất hiện tại đầu vào hệ thống thường phân nhánh ra nhiều kho lưu trữ khác nhau; nghiệm thu phiến diện chỉ trên log chính luôn để sót bản sao ở các hệ thống phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong quá trình điều tra, nhóm tạm vô hiệu hóa redaction cho một endpoint để xem payload lỗi; thay đổi không có phạm vi giới hạn, thời hạn tự phục hồi hay phê duyệt và để lại dữ liệu thô sau incident."
+        resolve: "Cấm tắt trực tiếp bộ lọc redaction trên production; thay bằng quy trình Break-Glass kiểm soát chặt: yêu cầu phê duyệt 2 lớp gắn mã sự cố, giới hạn cực hẹp cho 1 request/phiên thử cụ thể qua feature flag có TTL tự động tắt tối đa 30 phút, và ép cô lập dữ liệu debug thu được vào kho riêng tự xóa sau khi đóng sự cố."
+        knowledge: "Vô hiệu hóa quy tắc redaction thủ công mà không có phạm vi hẹp và cơ chế tự động khôi phục (auto-expiration) gần như chắc chắn dẫn đến rò rỉ dữ liệu kéo dài sau khi sự cố kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Tái hiện lỗi, đa luồng xuất và tiến hóa Schema"
+    cases:
+      - index: 0
+        situation: "Một đội dùng mẫu dữ liệu sản xuất đã khử định danh để tái hiện lỗi; dữ liệu vẫn chứa các thuộc tính hiếm có thể ghép với nguồn công khai và nhận diện khách hàng."
+        resolve: "Áp dụng chuẩn ẩn danh hóa mạnh trước khi xuất mẫu dữ liệu tái hiện lỗi ra ngoài production: áp dụng tổng quát hóa (k-anonymity) và nhiễu hóa/xóa các thuộc tính hiếm (ngày sinh, mã vùng hẹp, giá trị giao dịch đặc biệt, thời điểm chính xác), hoặc ưu tiên sinh dữ liệu tổng hợp (synthetic data generator) mô phỏng cấu trúc lỗi mà không trích từ bản ghi khách hàng thật."
+        knowledge: "Dữ liệu khử định danh trực tiếp (xóa tên/email) nhưng giữ nguyên các thuộc tính hành vi hiếm vẫn rất dễ bị tấn công liên kết (linkage attack) khi đối chiếu với dữ liệu công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm triển khai redaction theo allowlist trường được phép giữ nhưng một dịch vụ cũ gửi toàn bộ payload vào trường message; vì message được allowlist cho mục đích chẩn đoán, PII không bị loại."
+        resolve: "Không tin cậy trường văn bản tự do `message` chỉ bằng cơ chế allowlist tên trường; luôn áp dụng máy quét nội dung bắt buộc (regex PII/secret + cắt giới hạn kích thước + chặn chuỗi JSON lớn) bên trong chính giá trị của trường `message`, đồng thời từng bước cải tạo dịch vụ cũ chuyển sang structured logging tách trường rõ ràng."
+        knowledge: "Trường `message` được phép giữ lại làm kênh 'thùng rác' dễ bị các dịch vụ cũ nhồi nguyên payload JSON chưa lọc vào bên trong, vượt qua hoàn toàn hàng rào allowlist tên khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng ghi log đã che ở logger chính nhưng một thư viện native ghi ra stderr; agent thu thập stdout và stderr như nhau nên secret từ thư viện vẫn tới Collector."
+        resolve: "Áp dụng hai lớp kiểm soát song song: chuyển hướng hoặc cấu hình mức log tối thiểu cho thư viện native tránh ghi nội dung nhạy cảm ra `stderr`, đồng thời bảo đảm Collector trên node (cùng gateway Collector) chạy bộ lọc redaction bắt buộc lên TOÀN BỘ dòng log thu từ cả `stdout` lẫn `stderr` của container."
+        knowledge: "Thư viện JNI/C/C++ hoặc tiến trình con bên trong container ghi trực tiếp ra file descriptor `stderr`, bỏ qua hoàn toàn cấu hình Logback/SLF4J và lớp masking ở tầng ứng dụng Java."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội cấu hình redaction tại Collector sau khi nhận telemetry qua TLS; dữ liệu đã được mã hóa trên đường truyền nhưng vẫn hiện nguyên trong buffer và memory dump khi Collector gặp sự cố."
+        resolve: "Đẩy điểm thực thi redaction và loại bỏ dữ liệu nhạy cảm lên sát nguồn phát nhất có thể (ngay trong ứng dụng/SDK trước khi phát telemetry qua mạng) để Collector không bao giờ nhận dữ liệu chứa secret thô vào RAM, đồng thời tắt core/memory dump của container Collector trên production và mã hóa disk buffer."
+        knowledge: "TLS chỉ bảo vệ dữ liệu trên đường truyền mạng; dữ liệu chưa được làm sạch tại nguồn vẫn tồn tại nguyên văn trong bộ nhớ RAM và hàng đợi của Collector, có nguy cơ lộ khi crash dump."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm áp dụng chính sách che trên API trả dữ liệu cho người dùng nhưng không áp dụng khi tạo snapshot và backup; bản khôi phục sau sự cố đưa dữ liệu nhạy cảm trở lại môi trường tìm kiếm."
+        resolve: "Thực thi redaction trước khi dữ liệu chạm vào tầng lưu trữ (write-time sanitization) để cả index sống, snapshot lẫn bản backup đều chỉ chứa dữ liệu sạch; đối với các snapshot cũ đã tạo trước khi áp dụng chính sách, thực hiện thanh lọc hoặc tách quy trình khôi phục bắt buộc chạy qua pipeline sanitize trước khi mở tìm kiếm."
+        knowledge: "Bảo vệ ở tầng API đọc (read-time redaction) không làm sạch dữ liệu trên đĩa; trong kịch bản Disaster Recovery, khôi phục từ bản backup cũ có thể vô tình khôi phục lại dữ liệu nhạy cảm đã bị ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống dùng nhiều region và mỗi region có phiên bản Collector khác nhau; policy redaction mới được bật ở vùng chính nhưng vùng dự phòng vẫn xuất dữ liệu theo quy tắc cũ."
+        resolve: "Quản trị cấu hình và hình ảnh Collector tập trung bằng cùng một pipeline GitOps đa vùng (Multi-Region GitOps Deployment): mọi vùng chính và vùng dự phòng dùng chung một Helm chart/ConfigMap versioned, chặn deploy khác phiên bản giữa các vùng và chạy kiểm tra canary tự động ở từng region."
+        knowledge: "Độ lệch phiên bản và cấu hình giữa vùng chính và vùng dự phòng (cross-region configuration drift) tạo lỗ hổng rò rỉ dữ liệu đúng lúc chuyển tải hoặc định tuyến lưu lượng sang vùng phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội phát triển muốn giữ một phần context để phân biệt lỗi do khách hàng, dịch vụ hay hạ tầng; policy hiện che mọi identifier cùng lúc và làm mất khả năng xác định phạm vi ảnh hưởng."
+        resolve: "Phân loại các định danh theo mục đích và tách cách xử lý tương ứng thay vì che đồng loạt: giữ nguyên 100% metadata định vị dịch vụ/hạ tầng (`service.name`, `k8s.pod.name`, `k8s.node.name`), giữ `http.route` và `error.category` (`client_4xx`, `upstream_5xx`, `infra_timeout`), và chỉ áp dụng giả danh hóa `HMAC-SHA256` cho `tenant_id`/`user_id` giúp phân biệt ảnh hưởng một khách hàng hay diện rộng mà không lộ danh tính."
+        knowledge: "Tối thiểu hóa thông minh phân tách rạch ròi ba chiều định danh: hạ tầng (giữ nguyên), dịch vụ/lỗi (giữ nguyên) và người dùng/khách hàng (giả danh ổn định hoặc tổng quát hóa), giữ nguyên năng lực phân định phạm vi sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong bài kiểm thử cuối, nhóm gửi canary email, token, private key và số tài khoản qua logs, traces, metrics; một tín hiệu xuất hiện ở exporter phụ nên chưa thể chứng minh redaction đã bao phủ toàn bộ đường đi."
+        resolve: "Ngừng nghiệm thu và điều tra ngay cấu hình pipeline liên quan tới exporter phụ vừa phát hiện rò rỉ canary: sửa kiến trúc đưa exporter phụ đi phía sau chuỗi processor redaction chung (hoặc loại bỏ exporter phụ không kiểm soát), sau đó chạy lại toàn bộ bài test canary đa tín hiệu đến khi 0/4 loại canary xuất hiện ở TẤT CẢ các exporter mới cấp phép hoàn thành."
+        knowledge: "Nguyên tắc nghiệm thu redaction là chứng minh 0 rò rỉ trên mọi điểm đích (all-exporters coverage); chỉ một tín hiệu lọt qua exporter phụ đã đủ chứng minh hàng rào kiểm soát vẫn có lỗ hổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng ghi JWT đầy đủ trong exception khi kiểm tra chữ ký thất bại; bộ lọc chỉ che access token dạng opaque nên header Authorization vẫn để lộ claim và chữ ký của token."
+        resolve: "Sửa exception handler xác thực JWT tuyệt đối không đưa chuỗi JWT gốc vào thông điệp lỗi (chỉ ghi lý do thất bại như `expired`, `invalid_signature`, `missing_kid`), và bổ sung quy tắc regex chuyên biệt bắt định dạng 3 phần ngăn cách bởi dấu chấm của JWT (`eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*`) tại cả logger ứng dụng và Collector."
+        knowledge: "Chuỗi JWT có cấu trúc Base64URL ba phần (`header.payload.signature`) chứa thông tin người dùng (claims) và chữ ký sống; nếu bộ lọc chỉ tìm prefix khóa opaque sẽ để lọt trọn vẹn JWT trong log ngoại lệ xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Regex redaction nhận diện số điện thoại nhưng tạo nhiều false positive trên mã đơn và error code; sau khi bật policy, đội vận hành mất các giá trị cần để nối log với ticket sự cố."
+        resolve: "Áp dụng bộ nhận diện số điện thoại chặt chẽ hơn kết hợp nhận thức ngữ cảnh: yêu cầu đúng định dạng đầu số quốc gia/mã vùng thực tế (`+84`, `03/05/07/08/09...` theo chuẩn `libphonenumber`) hoặc gần từ khóa ngữ cảnh (`phone`, `tel`, `sdt`), đồng thời đưa các trường kỹ thuật chuẩn (`order_id`, `error_code`, `ticket_id`) vào danh sách miễn trừ khỏi regex văn bản tự do."
+        knowledge: "Regex đếm chữ số rộng (như `\\d{8,12}`) để bắt số điện thoại luôn xung đột với mã đơn hàng, timestamp và mã lỗi; kết hợp ranh giới ngữ cảnh trường và định dạng chuẩn vùng tránh làm hỏng dữ liệu đối soát sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm nâng cấp OpenTelemetry semantic conventions làm đổi tên thuộc tính URL và user agent; quy tắc redaction vẫn kiểm tra tên trường cũ nên các span mới mang dữ liệu nhạy cảm qua Collector."
+        resolve: "Cập nhật bộ quy tắc Collector hỗ trợ đồng thời cả hai thế hệ tên thuộc tính OpenTelemetry (tên cũ `http.url`, `http.user_agent` VÀ tên mới ổn định `url.full`, `url.query`, `user_agent.original`), kết hợp dùng `redaction` allowlist (`allow_all_keys: false`) để mọi tên trường mới sinh ra từ SDK nâng cấp đều bị kiểm tra trước khi chuyển tiếp."
+        knowledge: "Sự chuyển dịch phiên bản của OpenTelemetry Semantic Conventions làm đổi tên nhiều khóa thuộc tính nhạy cảm (`http.url` → `url.full`); bộ lọc dựa trên tên trường cũ sẽ tự động mất hiệu lực sau khi nâng cấp SDK nếu không chạy kiểm thử tương thích schema trước phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []

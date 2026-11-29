@@ -1,0 +1,879 @@
+caseStudy:
+- groupID: 1
+  groupName: Thu thập Log với Beats, Elastic Agent và Fleet
+  cases:
+  - index: 0
+    situation: Một nền tảng thương mại điện tử chạy 30 microservice trên Kubernetes nhưng mỗi nhóm tự lưu log trong container; khi dịch vụ thanh toán lỗi, pod đã được thay thế và đội trực không còn log của phiên bản vừa hỏng.
+    resolve: "Cấu hình toàn bộ microservice xuất log ra `stdout`/`stderr` (nên dùng định dạng JSON có cấu trúc) thay vì ghi tệp cô lập bên trong container, đồng thời triển khai collector dạng `DaemonSet` (Filebeat hoặc Elastic Agent) trên mọi node Kubernetes để đọc log từ tầng runtime và đẩy tập trung về Elasticsearch (hoặc qua Kafka)."
+    knowledge: "Container trong Kubernetes có vòng đời nhất thời (ephemeral): khi pod bị xóa, OOMKill hoặc tái lập lịch, hệ thống tệp ghi bên trong container biến mất theo. Log chỉ được bảo toàn khi đẩy ra ngoài pod theo thời gian thực qua node-level collector."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một ứng dụng Java ghi log vào cả stdout và tệp trong container, trong khi Filebeat thu thập cả hai nguồn; trên Kibana cùng một exception xuất hiện hai lần với timestamp gần như giống nhau.
+    resolve: "Loại bỏ việc ghi trùng lặp trong container (chỉ ghi ra `stdout` khi chạy trong Kubernetes hoặc tắt một trong hai đường thu thập), đồng thời giới hạn cấu hình input của Filebeat chỉ quét đúng một nguồn duy nhất thay vì đọc cả thư mục log ứng dụng lẫn `/var/log/containers/`."
+    knowledge: "Cấu hình nhiều input cùng đọc hai bản sao của một sự kiện log tạo ra trùng lặp toàn phần trong Elasticsearch, gây sai lệch gấp đôi mọi bộ đếm thống kê và làm tốn gấp đôi dung lượng lưu trữ/ingest."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Đội triển khai Filebeat trên các node Kubernetes nhưng chỉ chọn một số đường dẫn log container; dịch vụ chạy ở node mới không xuất hiện trong Elasticsearch dù pod vẫn ghi log liên tục.
+    resolve: "Triển khai Filebeat/Elastic Agent dưới dạng Kubernetes `DaemonSet` kèm tolerations đầy đủ để tự động chạy trên tất cả node (kể cả node mới scale-out), và sử dụng `autodiscover` (kubernetes provider) hoặc đường dẫn glob chuẩn `/var/log/containers/*.log` thay vì liệt kê đường dẫn thủ công cục bộ."
+    knowledge: "Cấu hình đường dẫn tĩnh hoặc thiếu `DaemonSet` không thích ứng được với hạ tầng đàn hồi khi pod được lập lịch sang các node mới. Kubernetes tập trung toàn bộ `stdout`/`stderr` của container qua symlink chuẩn trên từng node."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một ứng dụng ghi stack trace Java thành nhiều dòng; Filebeat gửi mỗi dòng thành sự kiện riêng khiến người điều tra chỉ thấy nửa cuối exception và mất thông tin nguyên nhân gốc.
+    resolve: "Giải pháp triệt để là chuyển ứng dụng Java sang ghi log JSON một dòng (ví dụ dùng `logstash-logback-encoder` để gộp toàn bộ stack trace vào một thuộc tính `stack_trace` trong JSON); nếu chưa thể đổi format ứng dụng, bật cấu hình `multiline` trên Filebeat (khớp dòng đầu có timestamp với `negate: true` và `match: after`)."
+    knowledge: "Agent thu thập log mặc định xử lý từng dòng xuống dòng (`\\n`) là một sự kiện riêng biệt. Stack trace nhiều dòng sẽ bị cắt rời và mất ngữ cảnh ngoại lệ gốc trừ khi được đóng gói trong JSON một dòng hoặc ghép lại bằng `multiline` tại nguồn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Nhóm vừa thay cấu hình multiline cho stack trace, nhưng một số log ngắn ngay sau exception bị ghép vào sự kiện lỗi trước đó; số lượng sự kiện và thời gian trong dashboard trở nên sai lệch.
+    resolve: "Siết chặt biểu thức `multiline.pattern` khớp chính xác định dạng header đầu dòng chuẩn của log (ví dụ `^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}`), đặt `multiline.max_lines` và `multiline.timeout` hợp lý để tự xả sự kiện khi kết thúc, hoặc chuyển hẳn sang JSON logging để loại bỏ hoàn toàn sự phụ thuộc vào regex ghép dòng."
+    knowledge: "Regex `multiline` viết quá lỏng sẽ nhận nhầm các dòng log bình thường kế tiếp (không có định dạng đầu dòng khớp pattern) là phần tiếp theo của stack trace trước đó, làm gộp sai sự kiện và sai lệch timestamp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một dịch vụ ghi JSON log trên stdout và Logstash tiếp tục áp bộ phân tích văn bản tự do; một số bản ghi JSON bị bỏ hoặc mất trường level sau đợt phát hành định dạng mới.
+    resolve: "Cấu hình bộ phân tích JSON gốc ngay ở Filebeat (`ndjson` parser) hoặc ở Logstash (`json` filter) / Elasticsearch Ingest Pipeline (`json` processor) cho luồng log JSON, và chỉ đẩy các dòng không phải JSON sang nhánh grok dự phòng thông qua điều kiện kiểm tra định dạng."
+    knowledge: "Áp bộ phân tích văn bản tự do (như grok regex) lên log JSON vừa tốn CPU không cần thiết vừa dễ gãy mỗi khi ứng dụng thêm/đổi thứ tự các trường JSON. Parsing JSON cấu trúc giữ nguyên toàn bộ schema linh hoạt."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Filebeat đang theo dõi tệp log của ứng dụng nhưng hệ thống xoay tệp và xóa bản cũ rất nhanh; trong giờ cao điểm một phần sự kiện biến mất trước khi agent đọc kịp.
+    resolve: "Tăng số lượng tệp xoay giữ lại tối thiểu (ví dụ giữ 3–5 file backup trước khi xóa thay vì xóa ngay sau rotate), tối ưu tốc độ đọc của Filebeat (`scan_frequency`, `harvester_buffer_size`) và cân nhắc xuất log ra `stdout` (hoặc qua Kafka/socket buffer) đối với dịch vụ tạo log tốc độ cực cao để tránh race condition với thao tác xóa tệp cục bộ."
+    knowledge: "Agent đọc tệp theo cơ chế tail bất đồng bộ. Nếu chu kỳ tạo và xóa tệp xoay vòng (logrotate) nhanh hơn tốc độ đọc hết buffer của Filebeat trong lúc nghẽn mạng/output, dữ liệu chưa đọc kịp sẽ mất vĩnh viễn khi tệp bị unlink."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Ứng dụng Java liên tục ghi vào tệp đã được đổi tên bởi logrotate, trong khi Filebeat bắt đầu đọc tệp mới; đội vận hành thấy log của cùng service bị chia giữa hai file sau thời điểm rotation.
+    resolve: "Cấu hình ứng dụng Java sử dụng RollingFileAppender chuẩn của Logback/Log4j2 (tự đóng tệp cũ và mở tệp mới đồng bộ) thay vì để `logrotate` bên ngoài đổi tên tệp trong lúc JVM vẫn giữ file descriptor ghi tiếp vào tệp cũ; đồng thời bảo đảm Filebeat không đóng harvester quá sớm (`close_renamed: false`) để đọc nốt phần còn lại của inode cũ trước khi chuyển sang tệp mới."
+    knowledge: "Trên Linux, khi `logrotate` đổi tên tệp đang mở mà không gửi tín hiệu mở lại file descriptor cho tiến trình Java, JVM vẫn tiếp tục ghi vào inode cũ dưới tên mới. Filebeat theo dõi theo inode nên sẽ giữ kết nối tới file đã đổi tên nếu cấu hình `close_renamed` không cản trở."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một máy chủ chạy nhiều bản sao ứng dụng ghi vào tệp có tên khác nhau mỗi lần khởi động; cấu hình input Filebeat quá hẹp nên các file mới không được thu thập.
+    resolve: "Chuẩn hóa quy ước đặt tên tệp log theo mẫu cố định (hoặc đặt đường dẫn `paths:` trong Filebeat dùng wildcard glob bao phủ toàn bộ mẫu tên động như `/var/log/apps/*.log` kèm `ignore_older` dọn trạng thái tệp cũ), hoặc chuyển sang ghi tập trung qua `stdout`/tệp cố định theo từng instance."
+    knowledge: "Filebeat chỉ mở harvester cho những tệp khớp mẫu đường dẫn `paths` đã khai báo. Tên tệp chứa PID hoặc timestamp khởi động ngoài phạm vi glob sẽ bị bỏ qua hoàn toàn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Agent chạy bằng tài khoản không có quyền đọc thư mục audit log trên máy Linux; Kibana hiển thị đầy đủ application log nhưng không có bất kỳ sự kiện audit nào kể từ ngày siết quyền.
+    resolve: "Cấp quyền đọc tối thiểu (least privilege) cho tài khoản chạy agent đối với thư mục audit log (ví dụ thêm user agent vào nhóm đọc log hệ thống như `adm` hoặc dùng POSIX ACL `setfacl -m u:elastic-agent:rx`), tránh chạy agent với quyền `root` toàn phần không cần thiết nếu chính sách bảo mật hạn chế, và bật cảnh báo trên log/metric lỗi mở tệp của agent."
+    knowledge: "Thu thập log cục bộ yêu cầu tiến trình agent có quyền đọc thư mục và tệp nguồn. Khi hệ thống siết quyền tệp audit nhạy cảm mà không cập nhật quyền đọc cho user của agent, việc thu thập sẽ dừng âm thầm tại nguồn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Đội kỹ thuật cập nhật cấu hình parser cho một loại log nhưng bỏ qua nhãn phân biệt nguồn; log Nginx và log Spring Boot bị xử lý cùng một pipeline rồi xuất hiện nhiều trường sai kiểu.
+    resolve: "Gắn metadata định danh nguồn ứng dụng ngay tại agent thu thập (ví dụ `fields.log_type: nginx` hoặc `data_stream.dataset` riêng cho từng input trong Filebeat/Elastic Agent), rồi dùng nhánh điều kiện `if [fields][log_type] == ...` tại Logstash hoặc các Ingest Pipeline tách biệt để mỗi loại log đi qua đúng bộ phân tích của mình."
+    knowledge: "Trộn nhiều định dạng log khác nhau vào chung một pipeline xử lý mà thiếu nhãn phân biệt nguồn gây ra lỗi phân tích cú pháp hàng loạt và xung đột kiểu dữ liệu trường (mapping conflict) trong Elasticsearch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một container ngừng hoạt động đột ngột khi host hết đĩa; file log cục bộ chưa được agent chuyển hết lên máy trung tâm và các sự kiện cuối trước khi lỗi không thể tìm được.
+    resolve: "Áp đặt giới hạn dung lượng tối đa cho log cục bộ trên host (như thiết lập `max-size` và `max-file` cho Docker/CRI log driver), thiết lập cảnh báo sớm ngưỡng đĩa trước khi đầy hẳn, và tách phân vùng lưu log riêng khỏi phân vùng hệ điều hành/dữ liệu, kết hợp tối ưu thông lượng đẩy ra buffer ngoài (Kafka) để giảm tồn đọng cục bộ."
+    knowledge: "Khi đĩa host đầy 100%, cả ứng dụng lẫn agent thu thập log đều không thể ghi thêm sự kiện hoặc cập nhật tệp trạng thái registry, làm mất đúng những dòng log quan trọng nhất ngay trước lúc hệ thống sụp đổ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Ứng dụng ghi log ở múi giờ địa phương nhưng Filebeat không truyền đủ thông tin múi giờ; Kibana xếp các lỗi trước thời điểm request thực tế vài giờ.
+    resolve: "Cấu hình ứng dụng ghi timestamp theo chuẩn ISO-8601 có kèm múi giờ rõ ràng hoặc theo UTC (`Z`), hoặc nếu log legacy không có múi giờ thì chỉ định tường minh tham số `timezone` trong `date` filter của Logstash / Ingest Pipeline tương ứng với múi giờ thực tế của máy chủ phát sinh log để chuẩn hóa `@timestamp` về UTC chính xác."
+    knowledge: "Elasticsearch lưu trữ toàn bộ trường `@timestamp` theo chuẩn UTC và Kibana tự chuyển đổi sang múi giờ trình duyệt khi hiển thị. Nếu log ghi giờ địa phương mà thiếu offset múi giờ, pipeline sẽ hiểu nhầm là giờ UTC dẫn tới lệch thời gian cố định nhiều giờ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một số node Kubernetes lệch đồng hồ hệ thống, khiến log gateway xuất hiện sau log backend dù request đã đi qua gateway trước; nhóm ứng cứu dựng timeline sự cố sai thứ tự.
+    resolve: "Đồng bộ hóa đồng hồ hệ thống trên tất cả các node Kubernetes và máy chủ bằng NTP/`chrony` kèm cảnh báo giám sát độ lệch thời gian (`clock skew`), đồng thời sử dụng `trace.id` và quan hệ cha-con của span trong distributed tracing để dựng lại thứ tự nhân quả chính xác thay vì chỉ dựa vào timestamp giữa các máy khác nhau."
+    knowledge: "Đồng hồ vật lý giữa các máy phân tán luôn có sai số nhất định (clock skew) nếu thiếu NTP đồng bộ chặt. Sắp xếp dòng thời gian sự cố xuyên nhiều dịch vụ dựa trên timestamp cục bộ bị lệch sẽ đảo ngược trình tự nhân quả."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Filebeat đọc lại các tệp cũ sau khi mất registry state trong lúc container được tạo lại; Elasticsearch có thêm hàng nghìn bản ghi trùng dù không có traffic nghiệp vụ mới.
+    resolve: "Lưu trữ thư mục trạng thái registry của Filebeat (`/var/lib/filebeat` / `/usr/share/filebeat/data`) trên volume bền vững (`hostPath` hoặc `PersistentVolume`) khi chạy container để giữ nguyên offset đã đọc qua mỗi lần pod restart, kết hợp đặt `ignore_older` hợp lý và sinh `_id` tài liệu xác định (deterministic ID) nếu cần chống trùng tuyệt đối."
+    knowledge: "Filebeat ghi lại vị trí byte (offset) và inode của từng tệp đã đọc vào tệp registry cục bộ. Nếu thư mục này nằm trong lớp writable tạm của container và mất khi tạo lại pod, Filebeat sẽ đọc lại toàn bộ tệp hiện có từ đầu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Đội triển khai Elastic Agent cùng Filebeat độc lập trên một số máy; hai agent thu thập cùng tệp, làm số lượng sự kiện và chi phí ingest cao gấp đôi trên các máy đó.
+    resolve: "Rà soát inventory các host đang di cư, gỡ bỏ hoặc vô hiệu hóa dịch vụ Filebeat độc lập ngay khi máy chủ được chuyển sang chính sách Elastic Agent của Fleet, và đặt kiểm tra đối chiếu số lượng collector đang chạy trên mỗi host để không bao giờ có hai agent cùng tail một tệp log."
+    knowledge: "Chạy song song cả Beats truyền thống và Elastic Agent trên cùng nguồn dữ liệu làm nhân đôi lưu lượng mạng, chi phí xử lý ingest và số lượng bản ghi trùng trên Kibana."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Nhóm chuyển từ Beats độc lập sang Elastic Agent quản lý qua Fleet; một số host vẫn giữ cấu hình cũ nên log gửi đến hai data stream khác nhau và dashboard thiếu tính nhất quán.
+    resolve: "Hoàn tất kế hoạch chuyển đổi thống nhất toàn bộ host sang Elastic Agent/Fleet để chuẩn hóa dữ liệu vào hệ thống data stream theo chuẩn ECS (`logs-<dataset>-<namespace>`); trong thời gian di cư chuyển tiếp, cấu hình Data View trên Kibana bao phủ cả hai mẫu index cũ và mới kèm chuẩn hóa tên trường hiển thị."
+    knowledge: "Beats độc lập và Elastic Agent mặc định ghi vào các index/data stream và cấu trúc schema khác nhau nếu không đồng nhất. Duy trì trạng thái lai kéo dài làm phân mảnh khả năng tìm kiếm và bảng điều khiển."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Elastic Agent đã được đăng ký trên Fleet nhưng policy chưa có integration thu thập log của ứng dụng; máy hiển thị trạng thái healthy song Elasticsearch không nhận được log nghiệp vụ.
+    resolve: "Kiểm tra Agent Policy được gán cho nhóm máy chủ trên giao diện Fleet, bổ sung Integration thu thập log ứng dụng phù hợp (như Custom Logs integration với đường dẫn log chính xác và ECS dataset), rồi xác nhận policy mới đã được đẩy xuống và ở trạng thái `Up-to-date` trên các agent."
+    knowledge: "Trạng thái `Healthy` của Elastic Agent chỉ chứng minh tiến trình agent vẫn sống và giữ nhịp kết nối (checkin) được với Fleet Server, không đồng nghĩa policy đã có đầy đủ integration thu thập dữ liệu nghiệp vụ cần thiết."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một nhóm máy chủ ở chi nhánh không kết nối được Fleet Server qua proxy doanh nghiệp; Elastic Agent vẫn có tiến trình chạy nhưng không nhận được thay đổi chính sách thu thập mới.
+    resolve: "Cấu hình thông số proxy HTTPS cho Elastic Agent khi kết nối Fleet Server và Elasticsearch output (`proxy_url` trong Fleet Agent settings), mở quyền truy cập qua proxy doanh nghiệp cho các endpoint Fleet/ES, hoặc triển khai một Fleet Server proxy/relay tại vùng mạng chi nhánh để chuyển tiếp dữ liệu quản trị an toàn."
+    knowledge: "Elastic Agent tách biệt luồng chạy thu thập hiện tại (dựa trên cấu hình đã cache) và luồng giao tiếp kiểm soát với Fleet Server để nhận cập nhật policy mới. Mất đường truyền tới Fleet khiến agent bị kẹt ở bản policy cũ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Agent được chuyển sang kết nối HTTPS với Fleet Server sử dụng CA nội bộ; một số host báo lỗi chứng chỉ và mất khả năng cập nhật policy sau khi CA được xoay.
+    resolve: "Thực hiện quy trình xoay chứng chỉ CA có giai đoạn gối đầu (dual-trust): thêm chứng chỉ CA mới vào trust bundle của Fleet Agent (`ssl.certificate_authorities`) và phân phối policy xuống các host *trước* khi đổi chứng chỉ trên Fleet Server, sau đó mới gỡ CA cũ khi toàn bộ agent đã cập nhật."
+    knowledge: "Nếu xoay CA đột ngột mà agent chưa tin cậy chứng chỉ gốc mới, bắt tay TLS giữa agent và Fleet Server lập tức thất bại, cắt đứt luôn kênh đẩy cấu hình để agent tự cập nhật CA mới."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Một hệ thống thu thập log từ nhiều môi trường dev, staging và production nhưng resource labels không nhất quán; cùng một service hiển thị trong hai không gian tìm kiếm khác nhau.
+    resolve: "Chuẩn hóa tên nhãn môi trường (`dev`, `staging`, `production`) và định danh `service.name` thông qua metadata thống nhất của orchestrator/Fleet (`data_stream.namespace` và `add_kubernetes_metadata` hoặc `service.environment`), sau đó cấu hình Kibana Spaces/Data Views tách biệt rạch ròi theo từng môi trường."
+    knowledge: "Elastic Data Streams phân vùng dữ liệu chuẩn theo cấu trúc `<type>-<dataset>-<namespace>` (ví dụ `logs-payment-prod`). Gắn nhãn môi trường nhất quán ở tầng thu thập là nền tảng để cô lập tìm kiếm và quyền truy cập."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Đội vận hành muốn phân loại log ứng dụng theo tenant, nhưng agent chỉ biết metadata của pod và namespace; các sự kiện nhiều tenant trong cùng tiến trình không thể được phân biệt chính xác.
+    resolve: "Bổ sung `tenant.id` vào ngữ cảnh log ngay bên trong mã nguồn ứng dụng Java (ví dụ đưa vào SLF4J `MDC.put(\"tenant.id\", ...)` để xuất hiện trong từng dòng JSON log), thay vì phụ thuộc vào metadata cấp pod/namespace của agent vốn chỉ phản ánh hạ tầng dùng chung."
+    knowledge: "Agent thu thập ở cấp hệ điều hành/Kubernetes chỉ nhìn thấy metadata tĩnh của pod và container. Thông tin ngữ cảnh nghiệp vụ theo từng request như `tenant.id`, `trace.id` hay `user.id` bắt buộc phải do chính ứng dụng phát ra trên từng bản ghi log."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 2
+  groupName: Chuẩn hóa, Phân tích và Ẩn danh Log với Logstash và Ingest Pipeline
+  cases:
+  - index: 0
+    situation: Logstash nhận log qua Beats input nhưng pipeline đầu vào chưa gắn nhãn nguồn ứng dụng; các filter dựa trên đường dẫn tệp phân loại nhầm khi nhóm phát triển đổi tên thư mục log.
+    resolve: "Gắn nhãn định danh nguồn ứng dụng tường minh ngay tại Beats/Elastic Agent bằng `fields` (ví dụ `fields.service_type: payment-api`) hoặc `data_stream.dataset`, thay vì dựa vào regex phân tích đường dẫn thư mục vật lý trên host; đồng thời tách cổng/pipeline hoặc dùng `tags` chuẩn hóa để phân nhánh filter ổn định."
+    knowledge: "Đường dẫn tệp log là chi tiết triển khai dễ thay đổi khi nâng cấp ứng dụng hoặc chuyển sang container. Metadata nguồn khai báo tường minh tại collector giúp tách rời logic phân loại của Logstash khỏi cấu trúc thư mục cục bộ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một dịch vụ gửi bản ghi JSON với trường message chứa chuỗi JSON lồng bên trong; Logstash parse lớp ngoài thành công nhưng các thuộc tính nghiệp vụ quan trọng vẫn nằm trong chuỗi văn bản.
+    resolve: "Bổ sung một bước `json` filter thứ hai trong Logstash (hoặc `json` processor trong Elasticsearch Ingest Pipeline) trỏ `source => \"message\"` để giải nén tiếp chuỗi JSON lồng vào các trường cấu trúc (hoặc `target => \"payload\"`), và về dài hạn sửa logger ứng dụng phát trực tiếp đối tượng JSON lồng hoặc phẳng chuẩn ECS."
+    knowledge: "Cơ chế tự động giải mã JSON lớp ngoài chỉ chuyển đổi cấu trúc tầng một; nếu thuộc tính `message` tự thân là một chuỗi văn bản chứa JSON đã escape, hệ thống lưu trữ sẽ coi nó như chuỗi thuần và không lập chỉ mục từng trường bên trong."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Nhóm dùng grok để xử lý access log Nginx; một bản phát hành thêm trường upstream_response_time làm nhiều sự kiện không khớp pattern và chuyển vào nhánh lỗi.
+    resolve: "Cập nhật mẫu `grok` cho phép các trường mới ở cuối dòng là tùy chọn (`(?: %{NUMBER:upstream_response_time:float})?`) hoặc hỗ trợ danh sách nhiều pattern dự phòng; tốt hơn hết là cấu hình Nginx xuất trực tiếp access log dạng JSON có cấu trúc (`log_format json_ecs escape=json ...`) để bổ sung trường mới không làm gãy parser."
+    knowledge: "Biểu thức `grok` mang tính phụ thuộc vị trí chặt chẽ: chỉ một thay đổi nhỏ trong chuỗi log văn bản không khớp toàn bộ mẫu sẽ đẩy sự kiện sang nhánh `_grokparsefailure` và mất toàn bộ trường trích xuất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Pipeline Logstash áp grok quá phức tạp lên hàng trăm nghìn bản ghi mỗi giây; CPU tăng mạnh trong khi cấu trúc log thực tế có các phần được phân tách cố định.
+    resolve: "Thay thế `grok` nặng nề bằng bộ lọc `dissect` trong Logstash (hoặc `dissect` processor trong Elasticsearch) cho các dòng log có dấu phân cách cố định, chỉ giữ `grok` cho phần biến thiên phức tạp nếu còn lại; đồng thời gom các regex phổ biến và kiểm tra chi phí CPU của từng filter bằng Logstash pipeline stats."
+    knowledge: "`grok` sử dụng engine biểu thức chính quy (regex backtracking) nên tiêu tốn CPU lớn khi lưu lượng đạt hàng trăm nghìn bản ghi/giây. Ngược lại, `dissect` tách chuỗi theo ký tự phân cách cố định với độ phức tạp tuyến tính, nhanh hơn gấp nhiều lần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một file log CSV của hệ thống legacy có giá trị chứa dấu phẩy bên trong dấu nháy kép; Logstash tách sai cột và nhập mã khách hàng vào trường số tiền.
+    resolve: "Sử dụng `csv` filter chuyên dụng của Logstash (hoặc `csv` processor trong Ingest Pipeline) với cấu hình đúng ký tự bao bọc `quote_char => '\"'` và danh sách cột tường minh thay cho `mutate { split => ... }` hay regex thủ công; thêm kiểm tra kiểu số học cho cột tiền trước khi ghi vào Elasticsearch."
+    knowledge: "Hàm `split` đơn giản theo dấu phẩy không nhận biết ngữ cảnh dấu nháy kép theo chuẩn RFC 4180, dẫn đến dịch cột toàn bộ các trường phía sau mỗi khi dữ liệu chuỗi chứa dấu phẩy."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Ứng dụng thay đổi thứ tự trường trong log văn bản mà chưa thông báo đội vận hành; cùng một grok pattern vẫn khớp một phần nhưng giá trị IP và response time bị đảo chỗ.
+    resolve: "Chuyển ứng dụng sang định dạng log JSON hoặc `key=value` (kết hợp `kv` filter của Logstash) để ý nghĩa dữ liệu gắn chặt với tên khóa thay vì thứ tự vị trí; đồng thời thiết lập hợp đồng schema log và bài test parser tự động trong CI trước khi phát hành thay đổi format log."
+    knowledge: "Phân tích log văn bản theo vị trí có nguy cơ sai lệch âm thầm (silent corruption) khi hai cột cùng kiểu chuỗi/số đổi chỗ nhau mà regex vẫn khớp hợp lệ một phần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một số log Java có ký tự Unicode và emoji, còn các tệp khác dùng bảng mã cũ; sau khi nhập vào pipeline tập trung, Kibana hiển thị thông điệp bị lỗi mã hóa.
+    resolve: "Chuẩn hóa bảng mã đầu vào ngay tại Beats/Logstash bằng tham số `encoding` tương ứng với nguồn legacy (ví dụ `plain { charset => \"ISO-8859-1\" }` hoặc `encoding: windows-1252` trên Filebeat input) để chuyển đổi chuẩn xác sang `UTF-8`, và cấu hình thống nhất toàn bộ ứng dụng Java xuất log bằng `UTF-8`."
+    knowledge: "Elasticsearch và chuẩn JSON yêu cầu toàn bộ dữ liệu chuỗi phải mã hóa bằng `UTF-8`. Nhận trực tiếp byte từ bảng mã cũ như ISO-8859-1 hay Windows-1252 mà không khai báo chuyển mã sẽ tạo ra ký tự lỗi thay thế (``)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Logstash dùng date filter đọc timestamp ISO 8601 nhưng một service phát định dạng ngày tháng không kèm múi giờ; các sự kiện được gán @timestamp khác với thời điểm diễn ra.
+    resolve: "Cấu hình tường minh tham số `timezone` trong `date` filter của Logstash (hoặc `date` processor của Ingest Pipeline) tương ứng với múi giờ của máy nguồn phát sinh timestamp thiếu offset, và cập nhật formatter log ứng dụng sang chuẩn ISO-8601 có kèm offset hoặc `Z` (UTC)."
+    knowledge: "Khi chuỗi thời gian không chứa thông tin múi giờ, `date` filter mặc định giả định chuỗi đó theo múi giờ cục bộ của máy chạy Logstash (hoặc UTC), gây dịch chuyển toàn bộ dòng thời gian nếu máy phát log chạy ở múi giờ khác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một pipeline dùng thời điểm ingest làm @timestamp cho log đến muộn qua đường truyền chi nhánh; trong khoảng mất mạng, các sự cố hôm trước xuất hiện như thể vừa xảy ra.
+    resolve: "Dùng `date` filter (hoặc `date` processor) phân tích chính xác timestamp phát sinh sự kiện từ nội dung log để ghi đè vào `@timestamp`, thay vì để thời điểm pipeline nhận tin làm `@timestamp`. Nhờ vậy log bị trễ đường truyền vẫn xếp đúng vào thời điểm lịch sử thực tế của sự cố."
+    knowledge: "Trong hệ thống ELK, `@timestamp` đại diện cho thời điểm sự kiện *xảy ra* (event time) làm trục chính cho mọi biểu đồ Kibana và truy vấn điều tra, không phải thời điểm hệ thống log nhận được bản ghi (ingest time)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Nhóm muốn giữ cả thời điểm sự kiện lẫn thời điểm Elasticsearch nhận dữ liệu, nhưng pipeline chỉ lưu một trường thời gian; điều tra lỗi truyền log không phân biệt được độ trễ vận chuyển với sự cố ứng dụng.
+    resolve: "Lưu thời điểm sự kiện thực tế vào `@timestamp` qua `date` filter, đồng thời ghi thời điểm hệ thống tiếp nhận vào trường chuẩn ECS `event.ingested` (bằng cách giữ lại `@timestamp` ban đầu trước khi chạy `date` filter trong Logstash hoặc dùng `{{_ingest.timestamp}}` trong Elasticsearch Ingest Pipeline), từ đó tính `ingest_lag = event.ingested - @timestamp`."
+    knowledge: "Lưu tách biệt `event time` (`@timestamp`) và `ingest time` (`event.ingested`) cho phép vừa dựng lại đúng dòng thời gian sự cố nghiệp vụ vừa đo lường được độ trễ vận chuyển/backpressure của đường ống logging."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một số sự kiện có trường status là chuỗi chữ trong khi những sự kiện khác có status là số; Elasticsearch từ chối phần dữ liệu mới vì mapping của trường đã được tạo trước đó.
+    resolve: "Định nghĩa mapping tường minh trong Index Template (ví dụ `http.response.status_code` kiểu `long` và `status` kiểu `keyword` nếu mang ý nghĩa chữ), đồng thời chuẩn hóa/ép kiểu dữ liệu trong Logstash hoặc Ingest Pipeline (tách chuỗi và số ra hai trường khác nhau hoặc `convert` thống nhất) trước khi index để tránh lỗi mapper parsing exception."
+    knowledge: "Mỗi trường trong một index Elasticsearch chỉ được phép có một kiểu dữ liệu duy nhất trong mapping. Nếu kiểu được tạo động (dynamic mapping) từ sự kiện đầu tiên là `long`, mọi tài liệu sau chứa chuỗi chữ cho cùng trường đó sẽ bị từ chối."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Service Java đổi trường latency_ms từ số sang chuỗi có hậu tố 'ms'; dashboard thống kê phân vị latency dừng hiển thị đúng dù Discover vẫn tìm được message tương ứng.
+    resolve: "Dùng `mutate { gsub => [\"latency_ms\", \"ms$\", \"\"] }` và `convert => { \"latency_ms\" => \"float\" }` (hoặc processor `gsub` + `convert` trong Elasticsearch) để làm sạch hậu tố đơn vị về số thực thuần trước khi ghi, khai báo cứng kiểu `double`/`float` (hoặc chuẩn ECS `event.duration` đơn vị nano-giây) trong index template, và sửa ứng dụng chỉ xuất giá trị số."
+    knowledge: "Các phép tính thống kê số học như phân vị (percentiles), trung bình hoặc histogram trên Kibana chỉ chạy được trên trường kiểu số (`long`, `float`, `double`). Nếu bản ghi mới lưu chuỗi `'12ms'` vào trường khác hoặc index mới bị tự động nhận diện thành `text`/`keyword`, các trực quan hóa số học sẽ ngưng hoạt động."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một đội đặt trường user trong JSON log lúc là đối tượng, lúc là chuỗi; mapping conflict xuất hiện khi ingest từ nhiều phiên bản ứng dụng vào cùng data stream.
+    resolve: "Áp đặt schema ECS nhất quán: quy ước `user` luôn là một đối tượng (`user.name`, `user.id`), kiểm tra trong Logstash/Ingest pipeline nếu trường `user` đến dưới dạng chuỗi đơn thì chuyển nó vào `[user][name]` (`mutate { rename => ... }` trên bản sao) trước khi gửi tới Elasticsearch và cấu hình mapping cố định cho `user` trong index template."
+    knowledge: "Trong Elasticsearch, một trường không thể vừa là `object` (chứa các trường con như `user.id`) vừa là giá trị vô hướng (`string`/`keyword`) trong cùng một index hoặc data stream. Xung đột cấu trúc đối tượng-chuỗi gây rơi bản ghi khi ingest."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Hàng nghìn loại thuộc tính tùy ý được đưa vào event.fields từ request payload; số mapping fields của index tăng nhanh và cụm Elasticsearch phải xử lý nhiều field mới liên tục.
+    resolve: "Tắt dynamic mapping tự do ở các vùng chứa payload tùy ý (`\"dynamic\": false` hoặc `\"dynamic\": \"strict\"` trong index template), thay vào đó chỉ lập chỉ mục danh sách trường chuẩn đã phê duyệt (whitelist), hoặc lưu các bản đồ khóa-giá trị tùy biến dưới dạng trường kiểu `flattened` (chỉ tính là 1 field trong mapping) để tránh vượt ngưỡng `index.mapping.total_fields.limit` (mặc định 1000)."
+    knowledge: "Hiện tượng bùng nổ mapping (mapping explosion) xảy ra khi nhiều khóa động từ payload tạo ra hàng nghìn trường mới trong cluster state của Elasticsearch, làm tăng nặng bộ nhớ master/data node và làm chậm cập nhật metadata toàn cụm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Nhóm chuẩn hóa log Nginx và Spring Boot theo Elastic Common Schema (ECS) nhưng một đội dùng client.ip cho IP proxy, đội khác dùng cho IP người dùng; dashboard địa chỉ nguồn cho kết quả trái ngược.
+    resolve: "Tuân thủ nghiêm ngặt đặc tả Elastic Common Schema (ECS): luôn gán IP người dùng cuối thực sự (đã trích xuất tin cậy) vào `client.ip` / `source.ip`, còn IP của proxy trung gian lưu ở trường riêng (`observer.ip` hoặc `http.x_forwarded_for`), đồng thời thiết lập bảng quy chuẩn ECS dùng chung và kiểm thử pipeline trước khi triển khai."
+    knowledge: "ECS chỉ phát huy tác dụng phân tích liên dịch vụ khi mọi nhóm dùng chung ngữ nghĩa cho từng tên trường. Dùng cùng `client.ip` cho hai vai trò khác nhau (người dùng vs proxy) làm sai lệch hoàn toàn các dashboard bảo mật và địa lý."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Log của một ứng dụng đặt service.name bằng tên Kubernetes deployment còn log dịch vụ khác dùng tên artifact Java; cùng service bị tách thành hai nhóm dù chạy chung một phiên bản.
+    resolve: "Chuẩn hóa một nguồn chân lý duy nhất cho `service.name` (ví dụ đọc từ biến môi trường chuẩn `OTEL_SERVICE_NAME` / `SPRING_APPLICATION_NAME` hoặc annotation Kubernetes thống nhất), và thêm bước ánh xạ chuẩn hóa trong pipeline/agent metadata để mọi định dạng tên khác nhau của cùng dịch vụ hội tụ về đúng một giá trị `service.name`."
+    knowledge: "Trên Kibana Discover, Lens và APM, trường `service.name` là khóa chính liên kết log, metric và trace của một dịch vụ. Sai lệch quy ước đặt tên giữa nền tảng hạ tầng và ứng dụng làm tách mảnh khả năng quan sát của cùng một dịch vụ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một pipeline Logstash xóa message sau khi trích xuất trường và quên giữ nội dung gốc cho loại log lỗi; khi parser sai, người trực không còn chuỗi ban đầu để đối chiếu.
+    resolve: "Bảo toàn nội dung log thô nguyên bản vào trường ECS `event.original` trước khi phân tích (hoặc chỉ xóa/biến đổi trường `message` khi quá trình parse thành công không có `_grokparsefailure`, còn khi lỗi parse vẫn giữ nguyên chuỗi gốc để đối chiếu và phát lại từ Dead-Letter/sửa parser)."
+    knowledge: "Xóa dữ liệu thô quá sớm trong pipeline làm mất bằng chứng gốc khi biểu thức phân tích bị lỗi hoặc thay đổi định dạng ngoài dự kiến. Lưu `event.original` (có kiểm soát dung lượng/che PII) giúp phục hồi và kiểm chứng kết quả parsing."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Đội kỹ thuật áp mutate filter đổi tên nhiều trường ở Logstash nhưng downstream dashboard vẫn truy vấn tên cũ; sau phát hành log vẫn tới Elasticsearch nhưng các biểu đồ trống.
+    resolve: "Sử dụng kiểu trường `alias` trong Elasticsearch index template (ánh xạ tên trường cũ trỏ về tên trường mới đã chuẩn hóa) để các dashboard Kibana cũ tiếp tục hoạt động minh bạch trong thời gian chuyển tiếp, hoặc triển khai đồng bộ cập nhật Saved Objects/dashboards cùng lúc với pipeline Logstash qua CI/CD."
+    knowledge: "Đổi tên trường trong Logstash làm gãy ngay lập tức mọi truy vấn, visualization và rule cảnh báo trên Kibana đang tham chiếu tên trường cũ. Trường `alias` của Elasticsearch cho phép tương thích ngược không tốn thêm dung lượng lưu trữ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một pipeline nhánh lỗi thêm tag _grokparsefailure cho hàng nghìn log mới; cảnh báo chỉ dựa trên số event đầu vào nên đội trực không nhận ra chất lượng dữ liệu đang suy giảm.
+    resolve: "Thiết lập cảnh báo giám sát chất lượng dữ liệu pipeline: đặt alert trên số lượng hoặc tỷ lệ tài liệu mang tag `_grokparsefailure` / `_jsonparsefailure` (và metric lỗi của Ingest Processor), đồng thời xây dựng dashboard riêng theo dõi các nhánh lỗi parsing để xử lý kịp thời mỗi khi ứng dụng thay đổi định dạng log."
+    knowledge: "Đếm tổng số sự kiện đi qua pipeline không phản ánh chất lượng cấu trúc hóa dữ liệu: pipeline vẫn chạy thông suốt nhưng toàn bộ log rơi vào `_grokparsefailure`, khiến các dashboard dựa vào trường trích xuất bị mù dữ liệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Logstash lọc bỏ các request 2xx để giảm dung lượng, nhưng nhóm điều tra cần so sánh tỷ lệ request thành công với lỗi 5xx trong cùng khoảng thời gian và không còn dữ liệu nền.
+    resolve: "Không xóa mù toàn bộ log `2xx` nếu chưa có nguồn đếm mẫu số thay thế; thay vào đó giữ mẫu số bằng cách lấy metric đếm từ proxy/gateway (Prometheus/Metricbeat) hoặc trích xuất metric đếm theo status ngay tại Logstash (`metrics` filter) / giữ bản ghi 2xx lấy mẫu (ví dụ giữ 5–10% hoặc chỉ bỏ phần thân chi tiết) để vừa tiết kiệm lưu trữ vừa giữ được tỷ lệ đối chiếu."
+    knowledge: "Nhiệm vụ của log chi tiết và metric tổng hợp có thể tách rời: để tính tỷ lệ lỗi (5xx / tổng request), cần số đếm tổng đáng tin cậy từ tầng metric hoặc log được lấy mẫu có kiểm soát chứ không thể tính chỉ từ tập log lỗi còn giữ lại."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Một đội dùng drop filter để loại bỏ health check nhưng biểu thức khớp quá rộng, khiến một endpoint nghiệp vụ có tên đường dẫn tương tự cũng biến mất khỏi kho log.
+    resolve: "Viết điều kiện `drop` thật chặt chẽ với khớp chính xác hoặc neo đầu-cuối (`if [url][path] == \"/actuator/health\" and [http][response][status_code] == 200`), giữ lại các health check thất bại (`status >= 400`) để điều tra, và kiểm thử filter với bộ URL thực tế của sản phẩm trước khi đưa vào production."
+    knowledge: "Biểu thức lọc chứa từ khóa rộng (như `\"health\" in [message]`) dễ khớp nhầm vào các endpoint nghiệp vụ quan trọng (như `/api/health-insurance` hoặc `/check-health-status`), gây mất log âm thầm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Pipeline thu thập log có cột chứa email và số điện thoại; nhóm chuẩn hóa nội dung nhưng chưa ẩn danh dữ liệu trước khi gửi đến hệ thống lưu trữ tập trung dùng chung.
+    resolve: "Áp dụng bộ lọc che/ẩn danh dữ liệu nhạy cảm ngay trong Logstash hoặc Elasticsearch Ingest Pipeline trước khi ghi vào kho lưu trữ (dùng `mutate { gsub }` che phần email/số điện thoại, hoặc `fingerprint`/HMAC băm một chiều nếu cần đối chiếu tương quan mà không lộ giá trị thật), kết hợp chấn chỉnh tại mã nguồn ứng dụng không ghi PII thô vào log."
+    knowledge: "Dữ liệu nhạy cảm (PII) đi vào Elasticsearch sẽ bị sao chép qua replica, cache và các bản snapshot lưu dài hạn. Kiểm soát ẩn danh hóa phải được thực hiện càng gần nguồn càng tốt (shift-left) và bắt buộc trước bước lưu trữ tập trung."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: Đội vận hành bật log debug chứa Authorization header trong thời gian sự cố; các bản ghi nhạy cảm được lưu cả ở Logstash, Elasticsearch và snapshot mà chưa có chính sách xử lý.
+    resolve: "Tắt ngay mức log debug chứa header nhạy cảm ở ứng dụng, thu hồi và xoay vòng các token/credential đã bị lộ trong log, thêm quy tắc tự động tẩy xóa (`Authorization: Bearer ***`) ở Logstash/Ingest Pipeline làm lớp phòng vệ thứ hai, và thực hiện xóa chọn lọc (`_delete_by_query` / reindex sang index mới sạch) kèm tái tạo/loại bỏ các snapshot chứa bí mật cũ."
+    knowledge: "Elasticsearch lưu trữ bất biến các segment và bản snapshot theo thời điểm chụp. Chỉ tắt cấu hình debug cho tương lai không loại bỏ được các thông tin xác thực đã lọt vào index lịch sử và snapshot."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Một service gửi địa chỉ IP thực của khách qua X-Forwarded-For; pipeline chỉ lưu IP Nginx proxy, khiến phân tích sự cố theo vị trí người dùng bị sai lệch.
+    resolve: "Cấu hình pipeline đọc chuỗi IP trong header `X-Forwarded-For` và trích xuất IP người dùng thực sự (phần tử bên phải ngoài cùng không thuộc dải CIDR của các proxy nội bộ đáng tin cậy) lưu vào `client.ip` / `source.ip`, đồng thời giữ lại IP của Nginx proxy ở trường `observer.ip` (và sử dụng GeoIP processor trên `client.ip`)."
+    knowledge: "Vì client có thể giả mạo phần đầu của `X-Forwarded-For`, trích xuất an toàn cần duyệt từ phải sang trái bỏ qua các proxy tin cậy thuộc hệ thống của mình để lấy đúng IP thực kết nối tới biên mạng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 3
+  groupName: Thiết kế Pipeline Logstash Bền vững, Queue và Backpressure
+  cases:
+  - index: 0
+    situation: Logstash chuyển log đến Elasticsearch bằng bulk output nhưng máy chủ trả HTTP 429 trong đợt nhập dữ liệu lớn; hàng đợi gửi tăng liên tục và log hiển thị chậm hơn thực tế.
+    resolve: "Giảm áp lực từ chối 429 bằng cách phối hợp nhiều lớp: tối ưu phía Elasticsearch (tăng số lượng hot data node hoặc dàn đều primary shard, điều chỉnh `refresh_interval` lên 15s–30s cho log), tối ưu batch của Logstash (giữ kích thước lô bulk khoảng 5–15 MB và bật retry exponential backoff), và đặt Kafka làm bộ đệm bền vững phía trước Logstash để hấp thụ các đợt tăng đột biến mà không nghẽn tới agent."
+    knowledge: "Mã HTTP 429 (`es_rejected_execution_exception`) xảy ra khi hàng đợi `write` thread pool trên data node Elasticsearch bị đầy do tốc độ đẩy bulk vượt quá năng lực index thực tế của đĩa/CPU."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một cụm Elasticsearch ngừng hoạt động vài phút; Logstash chạy với hàng đợi chỉ ở bộ nhớ và khởi động lại trong lúc mất kết nối, dẫn tới khoảng trống dữ liệu sau phục hồi.
+    resolve: "Chuyển cấu hình hàng đợi của Logstash từ bộ nhớ (`memory`) sang hàng đợi bền vững trên đĩa (`queue.type: persisted` với `queue.max_bytes` đủ lớn cho thời gian outage dự kiến), hoặc tốt hơn là đặt một cụm Kafka HA làm tầng đệm trung gian trước Logstash để cả quá trình restart Logstash lẫn mất kết nối Elasticsearch đều không làm mất dữ liệu."
+    knowledge: "Hàng đợi mặc định `memory` trong Logstash chỉ giữ event trên heap JVM; mọi sự cố restart hoặc crash tiến trình Logstash trong lúc output bị tắc sẽ xóa sạch các event chưa kịp ghi ra ngoài."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Nhóm bật persistent queue của Logstash trên volume tạm trong container; khi pod được tạo lại sau sự cố, các event đang đợi gửi không còn trên ổ đĩa mới.
+    resolve: "Gắn thư mục `path.queue` của Logstash persistent queue vào một `PersistentVolumeClaim` bền vững (chạy Logstash bằng `StatefulSet` thay vì `Deployment` với `emptyDir`), hoặc loại bỏ nhu cầu lưu trạng thái tại pod Logstash bằng cách đưa bộ đệm bền vững về cụm Kafka bên ngoài để các pod Logstash giữ được tính stateless dễ scale."
+    knowledge: "Persistent queue chỉ bảo toàn dữ liệu qua lần restart nếu thư mục lưu trữ của nó nằm trên đĩa bền vững gắn với định danh pod. Lưu trên volume tạm của container đồng nghĩa dữ liệu hàng đợi biến mất ngay khi pod bị tái lập lịch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một pipeline Logstash nhận dữ liệu từ Kafka rất nhanh nhưng exporter Elasticsearch xử lý chậm; consumer lag tăng, persistent queue gần đầy và agent bắt đầu chịu áp lực ngược.
+    resolve: "Xử lý nút nghẽn tại đầu ra Elasticsearch bằng cách mở rộng thêm hot data node/shard cho index ghi, đơn giản hóa mapping và giảm số lượng processor nặng trong ingest pipeline, tăng `refresh_interval` (ví dụ 30s) để tăng thông lượng index, đồng thời scale số lượng consumer Logstash cân xứng và phân tách các topic log ồn ào khỏi luồng quan trọng."
+    knowledge: "Trong chuỗi Kafka -> Logstash -> Elasticsearch, tốc độ tiêu thụ bị giới hạn bởi mắt xích chậm nhất (tầng output Elasticsearch). Kafka đóng vai trò giảm xóc qua `consumer lag` nhưng nếu thông lượng ghi trung bình của ES vẫn thấp hơn tốc độ sinh log kéo dài, hàng đợi sẽ dần bão hòa."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Logstash dùng một pipeline nặng để xử lý mọi nguồn log; khi parser của một ứng dụng sinh lỗi liên tục, các nguồn còn lại cũng chậm gửi tới Elasticsearch.
+    resolve: "Tách cấu hình Logstash đơn khối thành nhiều pipeline độc lập trong `pipelines.yml` (`pipeline.id` riêng theo từng nguồn hoặc nhóm dịch vụ như `audit`, `nginx`, `java-app`), cấp bộ worker và queue riêng cho mỗi pipeline để lỗi parser hay nghẽn tài nguyên của một nguồn không bao giờ chặn hoặc kéo chậm các nguồn log khác."
+    knowledge: "Cơ chế Multiple Pipelines của Logstash cô lập luồng thực thi filter và bộ đệm đầu ra theo từng domain, loại bỏ lỗi nhiễu chéo (head-of-line blocking) trong kiến trúc thu thập đa nguồn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Đội cấu hình dead-letter queue cho các sự kiện bị Elasticsearch từ chối, nhưng không có quy trình đọc lại dữ liệu sau khi sửa mapping; dashboard tiếp tục thiếu log từ một ngày quan trọng.
+    resolve: "Thiết lập quy trình giám sát và phát lại Dead-Letter Queue (DLQ): đặt cảnh báo khi kích thước DLQ tăng (`dlq` bytes > 0), kiểm tra nguyên nhân từ chối trong metadata `[@metadata][dead_letter_queue][reason]`, sửa lại mapping/filter gây lỗi (ví dụ ép kiểu trường xung đột), rồi chạy một pipeline chuyên biệt dùng input `dead_letter_queue` để phát lại toàn bộ bản ghi vào Elasticsearch."
+    knowledge: "Dead-Letter Queue của Logstash chỉ lưu lại những sự kiện bị Elasticsearch từ chối (như lỗi HTTP 400 mapping conflict) để tránh làm kẹt pipeline chính; DLQ không tự động sửa dữ liệu hay tự gửi lại nếu thiếu quy trình xử lý và replay chủ động."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Logstash retry một lô bulk sau timeout mạng dù Elasticsearch có thể đã lưu một phần bản ghi; cùng sự kiện xuất hiện trùng khi pipeline không có cơ chế định danh tài liệu ổn định.
+    resolve: "Sinh giá trị `_id` tài liệu xác định (deterministic document ID) bằng `fingerprint` filter trong Logstash (băm tổ hợp các trường ổn định như `@timestamp`, `host.name`, `log.file.path`, `log.offset` hoặc `event.id`) và truyền vào `document_id` của Elasticsearch output; khi retry lô bulk sau timeout, Elasticsearch dùng cùng `_id` (hoặc `op_type => \"create\"` trên data stream) nên không ghi đúp bản ghi."
+    knowledge: "Nếu không chỉ định `document_id`, Elasticsearch tự sinh ID ngẫu nhiên mới ở mỗi lần bulk request. Khi Logstash retry sau timeout mạng trong lúc ES thực tế đã xử lý xong lô trước, dữ liệu bị nhân đôi hoàn toàn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Hệ thống muốn theo dõi tính đầy đủ của pipeline nhưng chỉ có metric tổng số event vào Logstash; không có cách đối chiếu số bị loại, số lỗi parse, số đã gửi và số đã lưu.
+    resolve: "Thu thập đầy đủ bộ metric kế toán toàn tuyến (pipeline accounting): tại Logstash theo dõi `events.in`, `events.filtered`, `events.out`, `queue` depth và `dlq` events (qua Logstash Monitoring API / Prometheus exporter); tại Beats theo dõi `libbeat.output.events.acked/dropped`; tại Elasticsearch theo dõi `indices.indexing.index_total` và lỗi bulk 400/429 để đối soát chính xác nơi thất thoát dữ liệu."
+    knowledge: "Chỉ đo tổng sự kiện đi vào đầu ống không phân biệt được sự kiện bị drop có chủ đích (drop filter), sự kiện lỗi rơi vào DLQ hay sự kiện bị từ chối ở đầu ra. Giám sát đầu-cuối yêu cầu đếm tại mọi ranh giới chuyển tiếp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Nhóm tăng số worker và batch size của Logstash để tăng throughput; heap JVM và thời gian GC tăng, còn Elasticsearch bắt đầu từ chối bulk request trong giờ cao điểm.
+    resolve: "Tinh chỉnh `pipeline.workers` tương ứng số lõi CPU vật lý và giữ `pipeline.batch.size` / `flush_size` sao cho kích thước mỗi yêu cầu bulk tới Elasticsearch ổn định trong khoảng 5–15 MB thay vì tăng batch quá lớn; cấp heap JVM vừa đủ (thường 1–4 GB cho Logstash, không quá lớn tránh GC pause dài) và thử tải từng nấc nhỏ để tìm điểm tối ưu trước khi chạm ngưỡng 429 của ES."
+    knowledge: "Batch size quá lớn vừa làm tăng mạnh áp lực bộ nhớ và thời gian GC pause trên JVM của Logstash, vừa tạo ra các gói HTTP bulk khổng lồ dễ chạm giới hạn bộ nhớ circuit breaker và thread-pool của Elasticsearch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một máy Logstash có nhiều pipeline nhưng cấu hình queue và worker không phản ánh độ ưu tiên nguồn audit; khi hệ thống gặp nghẽn, log audit quan trọng đến muộn hơn log debug.
+    resolve: "Tách riêng luồng log `audit` quan trọng khỏi log `debug` ồn ào vào một pipeline độc lập (hoặc cụm Logstash / topic Kafka riêng biệt) có cấu hình worker đảm bảo, persistent queue ưu tiên và băng thông đầu ra riêng tới cụm/index chuyên dụng, đồng thời áp đặt hạn mức hoặc giảm thiểu log debug ở nguồn khi hệ thống nghẽn."
+    knowledge: "Trong một pipeline dùng chung, mọi sự kiện chia sẻ chung queue và worker nên lưu lượng log debug khổng lồ sẽ gây tắc nghẽn FIFO làm trễ các bản ghi audit ít nhưng tối quan trọng cho bảo mật và tuân thủ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 4
+  groupName: Quản lý Index, Data Stream, Mapping, Shards và Sức khỏe Elasticsearch
+  cases:
+  - index: 0
+    situation: Một cụm Elasticsearch có ba node nhưng shard của data stream log được phân bổ không đồng đều; một node dùng gần hết đĩa và CPU trong khi các node còn lại nhàn rỗi.
+    resolve: "Điều chỉnh số lượng `number_of_shards` của data stream là bội số của số lượng data node (ví dụ 3 hoặc 6 primary shards cho cụm 3 node thay vì 1 hoặc 4), kiểm tra thiết lập `cluster.routing.allocation` hoặc `total_shards_per_node` và ngưỡng disk watermark xem có node nào bị chặn phân bổ shard không, từ đó giúp các shard nóng phân tán đồng đều cả về CPU ghi lẫn dung lượng đĩa."
+    knowledge: "Một primary shard không thể chia nhỏ qua nhiều node. Nếu một index ghi lớn chỉ có 1 primary shard trên cụm 3 node (với 1 replica), hoặc tổng số shard không chia đều, tải ghi và tìm kiếm sẽ dồn lệch lên các node chứa primary."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Đội vận hành tạo một index mới mỗi giờ cho mọi dịch vụ nhỏ; số lượng shard và index metadata tăng nhanh dù nhiều index chỉ chứa vài nghìn bản ghi.
+    resolve: "Chuyển từ mô hình tạo index theo giờ cho từng dịch vụ nhỏ sang sử dụng Data Stream dùng chung theo nhóm dịch vụ/môi trường kết hợp chính sách rollover ILM dựa trên kích thước shard mục tiêu (`max_primary_shard_size: 20gb–50gb` và `max_age` hợp lý như `7d`–`30d`) nhằm tránh hiện tượng quá nhiều shard nhỏ (oversharding)."
+    knowledge: "Mỗi shard là một Lucene index hoàn chỉnh tiêu tốn bộ nhớ heap JVM, file descriptor và làm phình cluster state trên master node. Hàng nghìn shard nhỏ vài nghìn tài liệu gây cạn heap và chậm toàn cụm (oversharding)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một data stream chứa log của hàng trăm service có tốc độ ghi rất khác nhau; rollover theo dung lượng chung khiến một số service không có ranh giới lưu trữ phù hợp nhu cầu điều tra riêng.
+    resolve: "Phân tách các dịch vụ vào một số nhóm Data Stream theo tầng lưu lượng và yêu cầu lưu trữ (ví dụ `logs-highvol-prod`, `logs-standard-prod`, `logs-audit-prod` qua `data_stream.dataset`), áp dụng chính sách ILM rollover (theo dung lượng + thời gian) và số shard phù hợp cho từng tầng thay vì dồn tất cả hàng trăm service vào một data stream duy nhất hoặc tách quá nhỏ."
+    knowledge: "Cân bằng giữa gom nhóm và tách biệt: tách quá nhỏ gây oversharding, gộp chung quá rộng làm mất quyền kiểm soát vòng đời/retention riêng. Phân tầng data stream theo workload/retention giải quyết hài hòa cả hai."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Nhóm định tuyến event vào index dựa trên trường environment nhưng nhiều log thiếu trường đó; một số sự kiện production được lưu trong index mặc định có vòng đời ngắn hơn.
+    resolve: "Kiểm tra bắt buộc trường định danh môi trường ở tầng thu thập/pipeline trước khi định tuyến index; nếu bản ghi thiếu trường `environment`, điều hướng vào một fallback index/data stream an toàn có thời hạn lưu giữ dài (kèm cảnh báo để sửa cấu hình nguồn) thay vì để rơi vào index mặc định có retention ngắn ngày."
+    knowledge: "Định tuyến động dựa trên giá trị trường (`%{[environment]}`) mà thiếu kiểm tra mặc định an toàn sẽ vô tình hạ cấp khả năng lưu trữ của log production quan trọng khi một dịch vụ mới quên gắn trường nhãn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một nhóm chuyển từ index theo ngày sang data stream nhưng ứng dụng ingest vẫn cố ghi trực tiếp bằng thao tác cập nhật tài liệu; các sự kiện bị từ chối trong khi data stream hoạt động với kiểu ghi thêm.
+    resolve: "Đảm bảo mọi thao tác ghi log vào Elasticsearch Data Stream chỉ dùng kiểu ghi thêm (`op_type: create` — không cập nhật/ghi đè theo ID cố định); đối với dữ liệu trạng thái thực thể cần cập nhật (`update`/`upsert`), sử dụng index truyền thống kèm alias thay cho Data Stream."
+    knowledge: "Data Stream của Elasticsearch được tối ưu hóa riêng cho dữ liệu chuỗi thời gian chỉ ghi thêm (append-only). Thao tác ghi đè hoặc cập nhật trực tiếp lên tên Data Stream sẽ bị từ chối vì tài liệu cũ có thể đã nằm ở các backing index chỉ đọc trước đó."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Elasticsearch nhận log thông qua ingest pipeline nhưng pipeline index template của data stream trỏ tới processor đã đổi tên; một số bản ghi mới không được lưu khi rolling deployment.
+    resolve: "Áp dụng quy trình cập nhật Ingest Pipeline an toàn tương thích ngược: tạo pipeline phiên bản mới (ví dụ `logs-app-v2`), kiểm thử trước bằng `_ingest/pipeline/_simulate`, cập nhật index template trỏ `default_pipeline` sang bản mới (hoặc cập nhật động cho backing index hiện tại), và chỉ xóa tên pipeline cũ sau khi xác nhận không còn template hay rollover index nào tham chiếu."
+    knowledge: "Nếu một index hoặc data stream cấu hình `default_pipeline` trỏ tới tên pipeline không tồn tại, Elasticsearch sẽ từ chối toàn bộ yêu cầu ghi vào index đó cho tới khi pipeline được khôi phục hoặc đổi lại."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Đội quản trị thay index template cho log tương lai và kỳ vọng mapping của các index cũ tự thay đổi; Kibana vẫn gặp lỗi field conflict khi truy vấn toàn bộ lịch sử.
+    resolve: "Hiểu rằng thay đổi Index Template chỉ có hiệu lực đối với các index *được tạo mới sau đó* (khi rollover hoặc tạo index kế tiếp); để sửa mapping xung đột trên các index cũ đang giữ dữ liệu, phải dùng `_reindex` sang index mới mang template đã sửa (hoặc kích hoạt rollover ngay cho dữ liệu mới và dùng `runtime` fields / alias tạm thời cho truy vấn lịch sử nếu chưa reindex ngay)."
+    knowledge: "Trong Elasticsearch/Lucene, kiểu dữ liệu của một trường đã tồn tại trong mapping của một index không thể thay đổi tại chỗ (immutable mapping) vì cấu trúc chỉ mục đảo và doc values trên đĩa đã được ghi cố định."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một trường error_code được tự động phân tích như text; người trực tìm theo mã chính xác nhưng nhận cả những bản ghi có mã chứa các token tương tự.
+    resolve: "Khai báo tường minh mapping của `error_code` là kiểu `keyword` trong Index Template (thay vì `text` mặc định của dynamic mapping), hoặc trên truy vấn hiện tại sử dụng trường phụ `.keyword` (`error_code.keyword`) nếu template mặc định đã tạo cả hai kiểu để tìm kiếm khớp chính xác nguyên mã lỗi."
+    knowledge: "Trường kiểu `text` đi qua bộ phân tích (analyzer) tách chuỗi theo dấu câu/khoảng trắng thành các token chữ thường, nên tìm kiếm có thể khớp một phần chuỗi. Trường `keyword` lưu nguyên vẹn chuỗi gốc không phân tích phục vụ lọc chính xác và tổng hợp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Log message được index để tìm kiếm toàn văn nhưng truy vấn exact-match theo message gốc trả ít kết quả hơn dự kiến do analyzer tách và chuẩn hóa từ.
+    resolve: "Dùng truy vấn `match_phrase` (khớp đúng cụm từ theo thứ tự) trên trường `text` khi tìm kiếm đoạn văn bản log, hoặc nếu cần so khớp chính xác tuyệt đối toàn chuỗi thông điệp ngắn thì sử dụng trường phụ `keyword` (ví dụ `message.keyword` hoặc một trường mã lỗi chuẩn hóa) thay cho truy vấn trên trường `text` đã bị tách từ và lowercase."
+    knowledge: "Standard analyzer biến đổi `text` thành chữ thường, bỏ dấu câu và tách từ rời rạc, nên truy vấn `term` hoặc khớp chính xác nguyên chuỗi có ký tự đặc biệt trên trường `text` thường trả về rỗng hoặc sai lệch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Nhóm lưu mọi trường JSON ở cả text và keyword, làm kích thước index tăng nhanh; nhiều trường chỉ dùng để hiển thị lại mà không được tìm kiếm hay tổng hợp.
+    resolve: "Tối ưu Index Template bằng cách tắt dynamic multi-field (`text` + `keyword`) tràn lan: chỉ gán `keyword` cho các trường lọc/thống kê (như `service.name`, `status`), chỉ gán `text` (hoặc `match_only_text` tiết kiệm đĩa hơn cho log) cho trường nội dung tìm kiếm như `message`, đặt `index: false` hoặc `doc_values: false` cho các trường chỉ hiển thị lại (hoặc bật nén `index.codec: best_compression`)."
+    knowledge: "Theo dynamic mapping mặc định của Elasticsearch, mọi chuỗi mới đều bị index nhân đôi thành cả `text` (inverted index) và `keyword` (`doc_values` + BKD/terms), làm tăng mạnh kích thước đĩa và áp lực bộ nhớ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một bộ truy vấn Kibana lọc trên trường response_time dạng keyword; dashboard không thể tính histogram số học như nhóm mong muốn vì dữ liệu đã được lưu sai kiểu.
+    resolve: "Sửa Index Template định nghĩa trường `response_time` (hoặc chuẩn ECS `event.duration`) theo kiểu số học (`double`/`long`), ép kiểu dữ liệu sạch ở Logstash/Ingest Pipeline rồi kích hoạt `_rollover` cho các bản ghi mới; với dữ liệu lịch sử đang nằm ở kiểu `keyword`, dùng Elasticsearch `runtime_fields` ép kiểu tạm sang `double` lúc truy vấn (hoặc `_reindex` sang mapping chuẩn)."
+    knowledge: "Phép tính histogram và phần vị số học đòi hỏi kiểu dữ liệu số học có `doc_values` số học. Dữ liệu đã lưu dưới dạng chuỗi `keyword` không hỗ trợ trực tiếp aggregation số học nếu không có runtime field hoặc reindex."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Elasticsearch heap tăng mạnh sau khi nhóm chạy aggregation có cardinality rất cao trên trường trace_id; các truy vấn dashboard khác chậm đi trong cùng khoảng thời gian.
+    resolve: "Không chạy các aggregation `terms` trên trường có cardinality siêu cao như `trace_id` trong dashboard định kỳ; chuyển sang dùng trường đó như bộ lọc điều kiện (`trace.id: \"...\"`) kết hợp giới hạn `search.max_buckets` và theo dõi mức dùng heap circuit breaker trên coordinator/data node."
+    knowledge: "Aggregation `terms` trên trường chứa hàng triệu giá trị duy nhất buộc các shard và coordinator node phải cấp phát cây bucket khổng lồ trong JVM heap để đếm và gộp toàn cục, dễ gây đột biến GC hoặc chạm ngưỡng circuit breaker."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Đội trực chạy truy vấn wildcard bắt đầu bằng ký tự bất kỳ trên message của hàng trăm triệu log; CPU tăng cao và nhiều người dùng Kibana nhận timeout khi tìm lỗi.
+    resolve: "Thay thế truy vấn wildcard mở đầu (`*keyword*`) bằng tìm kiếm từ khóa chuẩn trên trường `text` (hoặc `match_phrase`), bắt buộc lọc trước theo khoảng thời gian hẹp và các trường `keyword` có chỉ mục (`service.name`, `env`); trường hợp bắt buộc tìm chuỗi con bất kỳ trên chuỗi dài, cân nhắc dùng kiểu trường `wildcard` chuyên dụng của Elasticsearch (dùng n-gram index tối ưu) thay cho `keyword` wildcard."
+    knowledge: "Truy vấn wildcard bắt đầu bằng `*` trên trường `keyword` hoặc `text` thông thường buộc Elasticsearch phải quét tuần tự toàn bộ từ điển (term dictionary scan) trên hàng trăm triệu tài liệu, tiêu tốn CPU rất lớn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Nhóm thay đổi analyzer cho một trường đã index trong hàng trăm triệu tài liệu; các bản ghi cũ và mới cho kết quả tìm kiếm khác nhau sau đợt cập nhật mapping.
+    resolve: "Không sửa trực tiếp analyzer cho các trường đã có dữ liệu chỉ trên mapping hiện hành; sau khi cập nhật analyzer mới trong Index Template cho các index tương lai, cần chạy `_reindex` (hoặc `_update_by_query` chỉ khi thêm multi-field mới, còn đổi analyzer trường cũ bắt buộc `_reindex` sang index mới) để toàn bộ tài liệu lịch sử được phân tích lại đồng nhất."
+    knowledge: "Thay đổi analyzer chỉ ảnh hưởng tới bước lập chỉ mục các tài liệu mới ghi vào sau thời điểm sửa (hoặc chuỗi tìm kiếm lúc query); các inverted index của dữ liệu cũ trên đĩa vẫn giữ nguyên token đã phân tích theo analyzer cũ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Đội vận hành tạo quá nhiều primary shard cho một index log nhỏ; chi phí quản lý shard và heap tăng nhưng tốc độ tìm kiếm không cải thiện tương ứng.
+    resolve: "Giảm `number_of_shards` xuống `1` (hoặc số nhỏ sao cho mỗi shard đạt kích thước khuyến nghị 10–50 GB) trong Index Template của dịch vụ nhỏ, và sử dụng API `_shrink` trên các index chỉ đọc hiện có quá nhiều primary shard để gộp bớt shard, giải phóng heap và metadata cluster state."
+    knowledge: "Quá nhiều primary shard cho lượng dữ liệu nhỏ làm tăng chi phí bộ nhớ JVM trên mỗi data node, giảm hiệu quả cache của từng shard và buộc mọi truy vấn phải điều phối gom kết quả từ quá nhiều mảnh."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một index ghi log lớn có quá ít primary shard so với lưu lượng; một số node nhận nhiều thao tác ghi hơn hẳn các node khác và bulk ingestion trở thành điểm nghẽn.
+    resolve: "Tăng `number_of_shards` trong Index Template của data stream ghi lớn sao cho bằng hoặc là bội số của số lượng hot data node (ví dụ 3 hoặc 6 primary shards cho 3 hot node) kết hợp thiết lập cân bằng phân bổ (`total_shards_per_node`), rồi thực hiện `_rollover` để áp dụng ngay cho backing index đang ghi hiện tại."
+    knowledge: "Mỗi thao tác ghi tài liệu chỉ thực thi trên một primary shard duy nhất (và các replica tương ứng). Số lượng primary shard ít hơn số data node làm giới hạn khả năng mở rộng ghi song song của cả cụm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Cụm Elasticsearch tăng số replica nhằm cải thiện khả năng tìm kiếm, nhưng tốc độ ghi và lưu trữ tăng ngoài dự tính; ingest bắt đầu chậm trong đợt nhập log lớn.
+    resolve: "Điều chỉnh `number_of_replicas` phù hợp với yêu cầu khả dụng và giai đoạn vòng đời (giữ `1` replica ở hot tier cho HA và có thể giảm xuống `0` ở warm/cold nếu đã có bản sao snapshot/searchable snapshots, hoặc `0` cho môi trường dev), đồng thời tăng `refresh_interval` (ví dụ `30s`) để giảm tải ghi kép lên replica khi lưu lượng ingest cao."
+    knowledge: "Mỗi replica đều phải thực hiện lại toàn bộ quá trình phân tích, lập chỉ mục Lucene và ghi đĩa tương tự primary shard. Tăng số replica giúp tăng thông lượng đọc song song nhưng nhân tỷ lệ thuận chi phí ghi và dung lượng lưu trữ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Elasticsearch chuyển trạng thái yellow sau khi một data node ngừng hoạt động; log mới vẫn được ghi nhưng một phần replica chưa được phân bổ nên mức an toàn dữ liệu bị giảm.
+    resolve: "Kiểm tra nguyên nhân node mất kết nối và khôi phục data node bị lỗi (hoặc bổ sung node mới sao cho số data node tối thiểu lớn hơn hoặc bằng `1 + number_of_replicas` và còn đủ đĩa dưới ngưỡng watermark), dùng `_cluster/allocation/explain` để xác nhận lý do replica chưa phân bổ nhằm đưa cụm trở lại trạng thái `green`."
+    knowledge: "Trạng thái `yellow` của Elasticsearch cho biết toàn bộ *primary shard* đều hoạt động (dữ liệu vẫn đọc/ghi được), nhưng có ít nhất một *replica shard* chưa được phân bổ nên khả năng chịu lỗi nếu mất thêm node bị suy giảm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một index trở thành red sau khi hai node hỏng gần như đồng thời; người trực không thể tìm log sự cố ở một số khoảng thời gian và chưa có bản sao khôi phục đã được kiểm chứng.
+    resolve: "Khôi phục ngay các node/ổ đĩa bị hỏng để đưa primary shard trở lại nếu đĩa chưa mất dữ liệu; trường hợp mất vĩnh viễn cả primary lẫn replica trên hai node hỏng, khôi phục index bị ảnh hưởng từ Snapshot đã kiểm chứng, đồng thời cấu hình `cluster.routing.allocation.awareness.attributes` (theo `zone`/`rack`) để primary và replica không bao giờ nằm cùng một miền lỗi."
+    knowledge: "Trạng thái `red` nghĩa là có ít nhất một *primary shard* không tồn tại bản sao khả dụng trên cụm, gây mất dữ liệu/gián đoạn tìm kiếm cục bộ ở khoảng thời gian tương ứng. Shard allocation awareness ngăn hai bản sao của cùng một shard nằm chung một node hay cùng một rack/AZ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Ổ đĩa một data node chạm ngưỡng watermark khiến Elasticsearch hạn chế phân bổ shard và có thể chặn ghi ở các index chịu ảnh hưởng; Logstash tiếp tục gửi nhưng backlog tăng liên tục.
+    resolve: "Giải phóng ngay dung lượng đĩa trên node chạm ngưỡng watermark (xóa các index cũ quá hạn qua ILM hoặc mở rộng ổ đĩa/thêm data node) và sau khi dung lượng xuống dưới ngưỡng `flood_stage` (95%), kiểm tra và gỡ bỏ block `index.blocks.read_only_allow_delete` nếu index vẫn bị khóa ghi; đồng thời đặt cảnh báo đĩa sớm ở 75–80% để can thiệp trước khi chạm watermark."
+    knowledge: "Elasticsearch bảo vệ cluster khỏi hỏng dữ liệu do hết đĩa bằng ba mức watermark: `low` (85% - ngừng chuyển thêm shard mới vào node), `high` (90% - ép di chuyển shard ra khỏi node) và `flood_stage` (95% - khóa ghi read-only toàn bộ index có shard trên node đó)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 5
+  groupName: Quản lý Vòng đời Dữ liệu (ILM), Rollover, Tiering và Backup/Restore
+  cases:
+  - index: 0
+    situation: Một nhóm tăng dung lượng ổ đĩa để chữa lỗi đầy cluster nhưng policy ILM vẫn giữ log chi tiết không giới hạn; sau vài tuần vấn đề dung lượng tái diễn.
+    resolve: "Thiết lập giai đoạn `delete` với `min_age` rõ ràng bên trong chính sách ILM gắn vào Data Stream và Index Template thay vì chỉ tăng thêm ổ đĩa vật lý; kết hợp kiểm tra định kỳ xem toàn bộ index mới tạo đều đang kế thừa đúng ILM policy và đặt cảnh báo dung lượng sớm trước khi chạm ngưỡng watermark."
+    knowledge: "Tăng dung lượng đĩa cho một cụm log không có chính sách xóa/retention theo ILM chỉ trì hoãn thời điểm đầy đĩa chứ không giải quyết được tốc độ tăng trưởng tuyến tính của dữ liệu chuỗi thời gian."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Đội đặt ILM xóa log sau bảy ngày cho mọi loại dữ liệu; bộ phận an ninh cần kiểm tra truy cập trái phép sau ba tháng nhưng log audit đã bị xóa.
+    resolve: "Phân tách chính sách ILM theo loại dữ liệu và yêu cầu tuân thủ thay vì áp dụng chung 7 ngày cho tất cả: giữ vòng đời ngắn (7–30 ngày) cho debug/application log phổ thông, và tạo Data Stream + ILM policy riêng lưu dài hạn (90–365+ ngày qua warm/cold/frozen tiers và snapshot) cho audit log bảo mật."
+    knowledge: "Chi phí và giá trị pháp lý của các loại log rất khác nhau: log ứng dụng phục vụ gỡ lỗi tức thời có giá trị giảm nhanh theo ngày, trong khi log audit truy cập phục vụ điều tra an ninh và kiểm toán dài hạn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Log ứng dụng cần tra cứu thường xuyên trong ba ngày đầu và hiếm dùng sau sáu tháng; cấu hình hiện giữ toàn bộ trên node hot đắt tiền trong một năm nên chi phí tăng mạnh.
+    resolve: "Áp dụng kiến trúc phân tầng Hot-Warm-Cold-Frozen trong ILM: giữ log 3–7 ngày đầu trên node `hot` (NVMe/SSD hiệu năng cao cho ghi và tìm kiếm nhanh), chuyển sang `warm` (chỉ đọc, `_shrink`, `_forcemerge` để nén segment) sau giai đoạn nóng, và đưa dữ liệu ít dùng sang `cold`/`frozen` lưu trên object storage (S3/GCS) qua Searchable Snapshots để giảm mạnh chi phí phần cứng."
+    knowledge: "Tần suất truy vấn log giảm theo hàm mũ theo tuổi dữ liệu. ILM Data Tiers cho phép khớp phần cứng đắt tiền với dữ liệu mới nhất và phần cứng dung lượng lớn giá rẻ với dữ liệu lịch sử mà vẫn tra cứu được khi cần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Nhóm áp ILM đưa index cũ sang tier warm trước khi các thao tác rollover hoàn tất đúng; một số index tiếp tục nhận log nhưng đã nằm trên phần cứng ít tối ưu cho ghi.
+    resolve: "Đưa bước `rollover` vào giai đoạn `hot` của ILM policy và chỉ chuyển các backing index đã rollover (không còn nhận dữ liệu ghi mới) sang giai đoạn `warm`, nơi thực thi thêm `readonly`, `forcemerge` và `allocate` sang các node warm tối ưu lưu trữ dung lượng lớn."
+    knowledge: "Chuyển một index vẫn đang là write index sang phần cứng `warm` (thường dùng đĩa HDD/IOPS thấp hơn) gây nghẽn nghiêm trọng thao tác ghi bulk và ngăn cản việc thực thi tối ưu chỉ đọc như `forcemerge`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Đội sử dụng searchable snapshots cho dữ liệu log lâu năm; trong một cuộc điều tra truy cập trái phép, truy vấn bản ghi cũ chậm hơn đáng kể so với dữ liệu trên hot tier.
+    resolve: "Tối ưu khả năng truy vấn Searchable Snapshots trên tầng cold/frozen bằng cách dự phòng dung lượng local disk cache đủ cho phân khúc dữ liệu hay tra cứu, luôn thu hẹp bộ lọc thời gian và trường chính xác (`user.id`, `service.name`) trước khi chạy tìm kiếm dài ngày, và trong trường hợp điều tra khẩn cấp chuyên sâu có thể mount/restore tạm thời lát cắt ngày cần thiết lên tầng warm/hot."
+    knowledge: "Searchable Snapshots (đặc biệt ở tầng `frozen`) tải lười các khối dữ liệu từ object storage qua mạng khi có truy vấn nên độ trễ cao hơn nhiều so với SSD cục bộ trên tầng `hot`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một index được đưa sang tier cold có khả năng truy vấn hạn chế hơn trước, nhưng dashboard Kibana vẫn truy vấn toàn bộ thời gian một năm theo cùng tần suất; latency tăng và chi phí tài nguyên đột biến.
+    resolve: "Cấu hình giới hạn khoảng thời gian mặc định trên các Kibana Data View và dashboard vận hành thường xuyên trong phạm vi dữ liệu `hot`/`warm` (ví dụ mặc định `Last 24 hours` hoặc `7 days`), tách riêng Data View chuyên cho điều tra lịch sử dài hạn ở tầng cold/frozen, và dùng Elasticsearch Transforms/Rollups hoặc metrics nếu cần thống kê tổng hợp cả năm."
+    knowledge: "Truy vấn thường xuyên qua khoảng thời gian 1 năm trên Kibana ép Elasticsearch phải quét hàng trăm index ở cả tầng cold và tải dữ liệu từ object storage liên tục, gây nghẽn tài nguyên cụm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Nhóm áp chính sách rollover theo max_age nhưng bỏ qua dung lượng thực tế; ngày khuyến mãi lượng log tăng gấp mười làm một index chưa rollover trở nên quá lớn.
+    resolve: "Luôn kết hợp điều kiện dung lượng (`max_primary_shard_size: 20gb–50gb` hoặc `max_docs`) song song với `max_age` trong action `rollover` của ILM policy. Nhờ đó trong ngày khuyến mãi lưu lượng tăng gấp 10 lần, index tự động rollover sớm ngay khi chạm trần kích thước shard an toàn thay vì phình to mất kiểm soát."
+    knowledge: "Chỉ đặt `max_age` làm điều kiện rollover khiến kích thước shard biến thiên trực tiếp theo đột biến lưu lượng, dễ tạo ra các shard khổng lồ hàng trăm GB rất chậm khi phân bổ lại (relocation) hoặc phục hồi sau lỗi node."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Đội thiết lập snapshot repository cho Elasticsearch nhưng chưa kiểm thử khôi phục một data stream sau khi xóa nhầm; khi gặp sự cố, không biết bản sao có đủ index metadata và dữ liệu hay không.
+    resolve: "Thiết lập chính sách Snapshot Lifecycle Management (SLM) tự động sao lưu định kỳ và tổ chức diễn tập khôi phục định kỳ (DR drill) sang một cụm hoặc namespace thử nghiệm để kiểm chứng snapshot chứa đầy đủ `include_global_state`, metadata data stream và khôi phục được toàn vẹn các backing index để tìm kiếm trên Kibana."
+    knowledge: "Một bản snapshot chưa từng được kiểm thử khôi phục không thể xem là bản sao lưu đáng tin cậy: các lỗi phân quyền repository, thiếu metadata template hoặc hỏng chính sách SLM chỉ lộ ra khi thử restore thực tế."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một quản trị viên xóa index theo nhầm biểu thức tên; Kibana mất toàn bộ log của một service trong ngày và hệ thống chưa có quy trình xác nhận phạm vi khôi phục dữ liệu.
+    resolve: "Bật cài đặt an toàn cụm `action.destructive_requires_name: true` (chặn tuyệt đối thao tác xóa index bằng wildcard `*`), siết chặt quyền RBAC không cấp quyền `delete_index` cho tài khoản vận hành thông thường (để ILM tự quản lý xóa theo tuổi), và chuẩn hóa runbook khôi phục từ snapshot kèm bước đối soát số lượng tài liệu và dải `@timestamp` trước/sau khi restore."
+    knowledge: "Lệnh xóa index theo biểu thức wildcard rất dễ xóa nhầm dữ liệu đang hoạt động trên production. Kết hợp cơ chế chặn wildcard ở mức cluster và phân quyền chặt giúp giảm thiểu rủi ro thao tác con người."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Elasticsearch phục hồi sau outage bằng cách replay các request từ buffer; số document count tăng nhưng dashboard có dữ liệu trùng do các event cũ được gửi lại với ID mới.
+    resolve: "Sử dụng định danh tài liệu xác định (deterministic `_id` sinh từ hash nội dung sự kiện + timestamp + offset nguồn) ngay tại tầng pipeline ingest khi phát lại từ buffer (hoặc trên data stream sử dụng `op_type: create` kết hợp `_id` xác định để Elasticsearch từ chối bản ghi trùng lặp thay vì tạo bản mới), đồng thời đối chiếu sau phục hồi trước khi mở lại dashboard cho người dùng."
+    knowledge: "Khi dữ liệu buffer được replay sau outage mà không có `_id` xác định, Elasticsearch coi mỗi bản ghi phát lại là một tài liệu hoàn toàn mới và chèn trùng lặp vào index."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Nhóm giảm độ dài retention để tiết kiệm đĩa mà không thống nhất với yêu cầu pháp lý và vận hành; khi cần đối chiếu lịch sử sự cố một năm trước, dữ liệu không còn.
+    resolve: "Xây dựng bảng ma trận phân loại retention có sự đồng thuận bằng văn bản giữa Pháp chế, An ninh thông tin và SRE cho từng nhóm dữ liệu (audit, thanh toán, ứng dụng, debug); áp dụng tầng lưu trữ chi phí thấp (cold/frozen hoặc snapshot lưu kho đối tượng dài hạn) để đáp ứng yêu cầu lưu 1 năm trở lên mà không làm phình chi phí đĩa SSD nóng."
+    knowledge: "Thời hạn lưu giữ log là bài toán cân bằng giữa chi phí hạ tầng với nghĩa vụ tuân thủ pháp lý và điều tra sự cố dài hạn, không thể cắt giảm đơn phương theo áp lực dung lượng ngắn hạn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Đội cấu hình lifecycle cho data stream mới nhưng một số index cũ vẫn nằm ngoài policy; dung lượng cluster tiếp tục tăng dù dashboard ILM cho biết policy mới hoạt động.
+    resolve: "Rà soát toàn bộ các index cũ không gắn ILM policy thông qua `_ilm/explain`, sau đó gán bổ sung ILM policy phù hợp cho từng nhóm index cũ (`PUT <old-index>/_settings { \"index.lifecycle.name\": \"...\" }`), hoặc thực hiện dọn dẹp/chuyển đổi thủ công có kiểm soát để đưa toàn bộ dữ liệu cũ vào vòng đời quản lý tự động."
+    knowledge: "Cập nhật ILM policy trên Index Template chỉ tự động áp dụng cho những index/data stream tạo mới sau thời điểm sửa. Các index tồn tại trước đó tiếp tục nằm ngoài vòng kiểm soát ILM nếu không được gán setting thủ công."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 6
+  groupName: Tìm kiếm, Thống kê, Dashboard và Cảnh báo trên Kibana
+  cases:
+  - index: 0
+    situation: Người vận hành xem Elasticsearch cluster health xanh nên kết luận hệ thống logging khỏe; trong cùng thời điểm Logstash bị tắc và Elasticsearch không có log mới trong gần một giờ.
+    resolve: "Bổ sung bộ chỉ số giám sát toàn trình (end-to-end logging freshness): đặt cảnh báo khi tốc độ index vào Elasticsearch giảm đột ngột về 0 (`indices.indexing.index_total` rate), cảnh báo khi độ trễ dữ liệu mới nhất trên index tăng cao (`now - max(@timestamp)` hoặc `event.ingested`), kết hợp giám sát hàng đợi Logstash và Beats ack rate thay vì chỉ dựa vào màu `green` của cụm Elasticsearch."
+    knowledge: "Trạng thái `green` của Elasticsearch chỉ xác nhận tất cả primary và replica shard của các index hiện hữu đang trực tuyến khỏe mạnh; nó không thể phát hiện việc upstream (Beats, Kafka, Logstash) đã ngừng gửi log mới vào cụm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một service Java gửi log với service.name thay đổi theo pod name sau rollout; Kibana Discover cho thấy nhiều dòng log nhưng dashboard theo service cố định gần như trống.
+    resolve: "Cố định giá trị trường `service.name` theo tên dịch vụ logic ổn định (như `payment-service` từ `spring.application.name` hoặc label `app.kubernetes.io/name`), còn tên pod thay đổi sau rollout tách riêng vào trường ECS `kubernetes.pod.name` / `host.name`, và cập nhật dashboard Kibana lọc theo `service.name`."
+    knowledge: "Đưa định danh nhất thời cấp pod vào trường đại diện cho tên dịch vụ `service.name` làm phân mảnh hoàn toàn dữ liệu qua mỗi lần deploy và phá vỡ tính liên tục của dashboard theo dịch vụ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Người dùng Kibana chỉ tìm log trong 15 phút gần nhất trong khi sự kiện mới được ingest muộn hơn một giờ; truy vấn theo @timestamp không hiển thị các bản ghi mà nhóm nghĩ đã thất lạc.
+    resolve: "Mở rộng khoảng thời gian tìm kiếm trên Kibana lùi về thời điểm phát sinh sự kiện thực tế (hoặc chuyển sang lọc theo `event.ingested` nếu cần xem mọi bản ghi vừa mới tới Elasticsearch trong 15 phút qua bất kể thời gian gốc), đồng thời sửa nút nghẽn đường truyền đang gây trễ ingest hơn 1 giờ."
+    knowledge: "Kibana Discover và các dashboard mặc định lọc theo trường `@timestamp` (thời điểm sự kiện xảy ra), không phải thời điểm tài liệu được ghi vào Elasticsearch. Do đó các log đến trễ hơn độ rộng bộ lọc thời gian sẽ không hiển thị trong cửa sổ '15 phút gần nhất'."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Đội điều tra chọn data view bao phủ index logs-web-* nhưng log của mobile backend được ghi vào logs-mobile-*; bộ lọc trong Kibana không bao giờ thấy lỗi từ ứng dụng di động.
+    resolve: "Mở rộng mẫu index pattern của Kibana Data View để bao phủ toàn bộ các nguồn cần điều tra liên quan (ví dụ `logs-*-prod*` hoặc `logs-web-*,logs-mobile-*`), hoặc tạo Data View tổng hợp theo môi trường và kiểm tra lại lựa chọn Data View trên từng panel khi chuyển đổi giữa dịch vụ web và mobile."
+    knowledge: "Kibana Data View quyết định tập các index hoặc data stream mà truy vấn KQL/Lens được gửi tới. Nếu nguồn dữ liệu nằm ngoài pattern của Data View đang chọn, truy vấn sẽ luôn thiếu nhóm log đó mà không báo lỗi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một dashboard Lens đếm tổng request thành công qua log Nginx nhưng dữ liệu đã được thu thập cả tại proxy và backend; số lượt truy cập được hiển thị gần gấp đôi thực tế.
+    resolve: "Cập nhật bộ lọc trong dashboard Lens để chọn chính xác một lớp nguồn đại diện duy nhất (ví dụ chỉ lọc `data_stream.dataset: \"nginx.access\"` hoặc `observer.type: \"proxy\"`) thay vì đếm toàn bộ tài liệu trong Data View chung nơi cả proxy và backend cùng ghi lại sự kiện cho một request."
+    knowledge: "Trong hệ thống nhiều lớp có logging ở cả reverse proxy và microservice backend, mỗi request đi qua hệ thống tạo ra nhiều bản ghi log ở các tầng khác nhau. Thống kê tổng lưu lượng yêu cầu lọc rõ một điểm đo chuẩn duy nhất để tránh đếm trùng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Nhóm tạo Kibana visualization tổng số lỗi 500 theo environment, nhưng môi trường staging và production có nhãn khác tên; biểu đồ gộp chung hoặc bỏ sót một phần dữ liệu.
+    resolve: "Chuẩn hóa tên trường và bộ giá trị môi trường (`service.environment`: `production`, `staging`) ở mọi agent/pipeline ngay từ đầu vào, bổ sung `alias` hoặc `runtime_fields` tạm thời cho các index lịch sử bị lệch tên trường, và cập nhật visualization dùng chung trường chuẩn duy nhất đó."
+    knowledge: "Visualization phân nhóm (breakdown) theo trường không đồng nhất trên nhiều index sẽ bỏ qua các tài liệu thiếu trường chuẩn hoặc hiển thị thành nhiều nhóm tách biệt."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Dashboard tìm kiếm sử dụng trường user.id của ECS nhưng pipeline ingest một số log dưới user_id; khi điều tra một tài khoản, kết quả chỉ có log từ vài service.
+    resolve: "Chuẩn hóa toàn bộ pipeline Logstash/Ingest để đổi tên `user_id` sang chuẩn ECS `user.id` (`mutate { rename => { \"user_id\" => \"[user][id]\" } }`), đồng thời khai báo `alias` trường trong index template chuyển tiếp để các truy vấn vào `user.id` tìm được đầy đủ cả log cũ lẫn log mới từ mọi microservice."
+    knowledge: "Không tuân thủ nhất quán schema chung (ECS) giữa các nhóm phát triển tạo ra tình trạng cùng một thực thể có nhiều tên trường khác nhau, làm đứt gãy khả năng truy vết xuyên dịch vụ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một chuyên viên dùng KQL để tìm log lỗi theo status và đường dẫn, nhưng cú pháp lọc chuỗi trên trường analyzed text khác với truy vấn chính xác mong đợi; nhiều sự kiện không liên quan xuất hiện.
+    resolve: "Sử dụng cú pháp KQL phù hợp với kiểu mapping của từng trường: dùng trường `.keyword` cho lọc giá trị chính xác (`url.path.keyword: \"/api/v1/orders\"` và `http.response.status_code: 500`), còn với trường `text` đã phân tích thì dùng dấu ngoặc kép tìm cụm từ chính xác (`message: \"connection timeout\"`) thay vì gõ chuỗi không ngoặc vốn bị tách thành phép OR/từ đơn."
+    knowledge: "KQL xử lý khác nhau tùy kiểu mapping của trường: trên trường `text`, truy vấn không trích dẫn hoặc chứa ký tự phân tách (`/`, `-`) bị bộ phân tích chia nhỏ thành nhiều token rời rạc, trả về nhiều kết quả trùng lặp không mong muốn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Đội vận hành muốn tìm giao dịch theo trace.id từ log Spring Boot đến Nginx, nhưng pipeline proxy không giữ correlation ID nên việc nối các sự kiện giữa hệ thống phải dựa vào timestamp gần đúng.
+    resolve: "Cấu hình reverse proxy (Nginx) ghi nhận và chuyển tiếp header `traceparent` / `X-Request-ID` vào trong log truy cập (JSON log format), sau đó cập nhật pipeline ingest của proxy trích xuất giá trị đó vào trường chuẩn ECS `trace.id`, giúp nối liền mạch chuỗi sự kiện từ biên mạng tới từng service Java."
+    knowledge: "Correlation ID (`trace.id`) là sợi dây liên kết bắt buộc giữa log của lớp hạ tầng biên và log của ứng dụng nội bộ; thiếu nó ở tầng proxy sẽ cắt đứt khả năng dựng lại hành trình một request bị lỗi ngay tại biên."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một request qua gateway, order-service và payment-service sinh log có trace.id nhưng một số event có trường dạng chữ hoa khác; liên kết giữa Kibana Discover và trace viewer bị đứt.
+    resolve: "Chuẩn hóa định dạng của `trace.id` về chữ thường theo chuẩn W3C Trace Context (32 ký tự hex lowercase) ở cả thư viện logging của ứng dụng lẫn bước xử lý pipeline (`mutate { lowercase => [\"[trace][id]\"] }`) và ánh xạ `trace.id` thành kiểu `keyword` phân biệt chữ hoa/thường nhất quán để liên kết giữa Kibana Discover và APM/Trace Viewer hoạt động thông suốt."
+    knowledge: "Trường `trace.id` kiểu `keyword` so khớp chính xác từng ký tự bao gồm cả hoa/thường. Chỉ một dịch vụ xuất mã hex chữ hoa trong khi các dịch vụ khác xuất chữ thường sẽ làm truy vấn `trace.id` bị đứt đoạn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Trong một outage, Kibana báo thời gian không thể truy vấn dữ liệu nhưng Elasticsearch API vẫn trả kết quả; dashboard đang dùng quyền truy cập hoặc data view khác với tài khoản quản trị thử nghiệm.
+    resolve: "Kiểm tra phân quyền của tài khoản đang dùng trên Kibana (vai trò truy cập index/data stream, Document/Field-Level Security), kiểm tra Kibana Space và cấu hình Data View hiện hành xem có bộ lọc mặc định hay giới hạn timeout thấp không, cũng như kiểm tra kết nối và chứng chỉ giữa server Kibana và coordinator node Elasticsearch."
+    knowledge: "Kibana thực thi truy vấn thay mặt quyền hạn của người dùng đăng nhập và trong ngữ cảnh của Kibana Space/Data View hiện tại. Khác biệt kết quả giữa API quản trị trực tiếp và UI Kibana thường đến từ tầng phân quyền, Space hoặc timeout HTTP phía Kibana."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Nhóm tạo alert trong Kibana khi số log lỗi vượt ngưỡng, nhưng các bản ghi bị gửi muộn vào hôm sau; cảnh báo kích hoạt sau khi sự cố đã kết thúc từ lâu.
+    resolve: "Khắc phục tận gốc độ trễ đường truyền gửi log trước tiên; đối với các luồng chấp nhận trễ có chủ đích, cấu hình rule cảnh báo Kibana truy vấn dựa trên trường thời điểm tiếp nhận (`event.ingested`) hoặc mở rộng cửa sổ lookback của rule lớn hơn độ trễ vận chuyển, đồng thời bổ sung cảnh báo riêng phát hiện độ trễ pipeline (`ingest_lag`) tăng cao."
+    knowledge: "Kibana Alerting mặc định quét dữ liệu theo trường `@timestamp` trong khoảng lookback vài phút gần nhất. Nếu log đến chậm qua ngày hôm sau mới có mặt ở ES, cảnh báo theo `@timestamp` sẽ bỏ lỡ lúc xảy ra sự cố hoặc kích hoạt muộn vô ích."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Đội vận hành đặt cảnh báo dựa trên tổng số log ERROR mỗi phút; sau khi bật debug và đổi cách phân loại log, số thông báo tăng dù tỷ lệ request lỗi thực tế không thay đổi.
+    resolve: "Không đặt pager cảnh báo sự cố dựa trên số đếm thô số dòng log `ERROR` mỗi phút; thay vào đó chuẩn hóa bằng tỷ lệ lỗi trên tổng số request (`ERROR / total requests` hoặc số mã 5xx trên access log/metrics) và thiết lập chuẩn phân loại log level nghiêm ngặt để lỗi logic ứng dụng hay cấu hình debug không gây bão cảnh báo giả."
+    knowledge: "Số dòng log `ERROR` nhạy cảm với thay đổi mức độ ghi log của lập trình viên (ví dụ một exception in thêm nhiều dòng hoặc một hàm retry ghi ERROR mỗi lần thử). Tỷ lệ lỗi nghiệp vụ/HTTP chuẩn hóa mới phản ánh đúng tác động người dùng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 7
+  groupName: Bảo mật Hệ thống Log, Kiểm soát Truy cập và Tuân thủ Dữ liệu
+  cases:
+  - index: 0
+    situation: Một nhân viên được phép xem log của một môi trường staging nhưng có thể chuyển data view sang production; chính sách Kibana Spaces chưa phản ánh đầy đủ ranh giới quyền đọc dữ liệu.
+    resolve: "Siết chặt phân quyền đọc ở tầng Elasticsearch bằng Role-Based Access Control (RBAC): giới hạn vai trò của nhân viên chỉ được `read` trên mẫu index `logs-*-staging*`, tách riêng các Kibana Space theo từng môi trường, và đảm bảo không cấp quyền đọc vào mẫu index `logs-*-production*` hay `logs-*` quá rộng."
+    knowledge: "Kibana Spaces chỉ là lớp phân chia không gian giao diện (UI isolation), không phải ranh giới bảo mật dữ liệu. Quyền truy cập thực tế được cưỡng chế tại Elasticsearch RBAC dựa trên index privileges gắn với vai trò người dùng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm cấp quyền đọc toàn bộ index logs-* cho các thành viên hỗ trợ; Kibana cho phép xem cả log chứa thông tin thanh toán mà nhóm này không có nhu cầu nghiệp vụ.
+    resolve: "Phân tách log chứa dữ liệu thanh toán nhạy cảm vào Data Stream/index riêng (ví dụ `logs-payment-prod`) tách khỏi `logs-app-prod`, sau đó sửa role của nhóm hỗ trợ để chỉ cấp quyền `read` trên danh sách index cụ thể được phép xem (whitelist) thay vì cấp quyền đại diện rộng `logs-*`."
+    knowledge: "Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) cho quyền đọc log đòi hỏi phân mảnh dữ liệu theo độ nhạy cảm ở mức index/data stream thay vì gộp chung dưới một tiền tố mở rộng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Đội bảo mật sử dụng field-level security để ẩn email nhưng một pipeline mới lưu email trong message chưa được làm sạch; người dùng chỉ có quyền hạn chế vẫn tìm thấy dữ liệu cá nhân trong log thô.
+    resolve: "Triển khai bộ lọc làm sạch/che giấu PII (dùng `redact` processor hoặc `mutate { gsub }` nhận diện pattern email/SĐT) ngay tại Logstash hoặc Elasticsearch Ingest Pipeline đối với cả trường `message` và `event.original` trước khi lập chỉ mục, đồng thời sửa logger ứng dụng không ghi chuỗi email thô vào nội dung thông điệp."
+    knowledge: "Field-Level Security (FLS) của Elasticsearch chỉ ẩn toàn bộ các trường có tên nằm trong danh sách cấm (như ẩn trường `user.email`), không thể lọc bỏ chuỗi văn bản nhạy cảm nằm lồng bên trong trường tự do `message`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Hệ thống nhiều tenant lưu log cùng index và dựa vào bộ lọc dashboard để phân tách dữ liệu; người dùng đổi truy vấn và nhìn thấy bản ghi của tenant khác vì quyền truy cập không giới hạn ở tầng Elasticsearch.
+    resolve: "Kích hoạt Document-Level Security (DLS) trong cấu hình Elasticsearch Role của từng tenant (ràng buộc truy vấn cố định `{\"term\": {\"tenant.id\": \"<tenant_a>\"}}` ở tầng server) hoặc tốt hơn là tách riêng Data Stream/index theo từng tenant (`logs-<dataset>-<tenant>`) kết hợp RBAC theo tên index; không bao giờ dựa vào bộ lọc UI trên dashboard Kibana để cô lập đa thuê bao."
+    knowledge: "Bộ lọc trên giao diện Kibana chỉ là tham số truy vấn phía client mà người dùng có thể sửa đổi hoặc bỏ qua khi gọi trực tiếp Elasticsearch/Kibana API. Cô lập đa thuê bao an toàn bắt buộc phải thực thi ở tầng Elasticsearch RBAC/DLS."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Elasticsearch và Kibana được truy cập qua mạng nội bộ nên nhóm chưa bật TLS cho kết nối client; sau khi mở VPN cho đối tác, lưu lượng quản trị và thông tin xác thực đi qua vùng mạng ít tin cậy hơn.
+    resolve: "Bật mã hóa TLS toàn diện cho cả lớp HTTP (kết nối từ client/Kibana/Logstash/Beats tới Elasticsearch và từ trình duyệt tới Kibana) lẫn lớp Transport (giao tiếp nội bộ giữa các node Elasticsearch), áp dụng bắt buộc HTTPS trước khi mở kết nối mạng qua VPN đối tác và hạn chế truy cập quản trị bằng firewall/IP allowlist."
+    knowledge: "Truyền thông tin xác thực (Basic Auth, API Key, Bearer token) và dữ liệu log nhạy cảm qua HTTP thuần trên mạng dùng chung hoặc VPN đối tác khiến dữ liệu dễ bị nghe lén và đánh cắp phiên quản trị."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một Logstash output sử dụng tài khoản Elasticsearch có quyền quản trị toàn cụm; khi thông tin xác thực bị lộ trong tệp cấu hình, phạm vi rủi ro lớn hơn nhu cầu chỉ ghi log.
+    resolve: "Thu hồi tài khoản quản trị trên cấu hình Logstash output và thay bằng tài khoản dịch vụ hoặc API key có quyền tối thiểu chỉ dành cho ghi log (ví dụ chỉ có cluster privilege `monitor` và index privilege `create_doc`, `create`, `auto_configure` trên đúng mẫu `logs-*` mục tiêu, tuyệt đối không có quyền `delete_index`, `manage` hay `read` dữ liệu nhạy cảm khác)."
+    knowledge: "Nếu tệp cấu hình Logstash bị lộ với credential `superuser`, kẻ tấn công có thể xóa toàn bộ cụm Elasticsearch, đọc toàn bộ log bí mật hoặc thay đổi cấu hình bảo mật toàn hệ thống."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Đội vận hành lưu mật khẩu và API key cho Beats, Logstash cùng Elasticsearch trực tiếp trong repository; sau khi thay đổi quyền đọc repository, nhiều bí mật tích hợp cần được rà soát.
+    resolve: "Xóa bỏ hoàn toàn mật khẩu và API key dạng văn bản thuần khỏi repository Git, xoay vòng (rotate) ngay toàn bộ các credential đã từng xuất hiện trong lịch sử commit (kể cả dọn lịch sử Git nếu cần), và chuyển sang lưu trữ/tiêm bí mật lúc chạy thông qua Secret Manager (Vault, Kubernetes Secrets) hoặc `filebeat keystore` / `logstash-keystore` được mã hóa."
+    knowledge: "Lưu credential trong mã nguồn Git biến bất kỳ người nào có quyền đọc repository hoặc bản sao lưu mã nguồn đều sở hữu khóa truy cập hệ thống logging production."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một bộ Elastic Agent hết hạn API key sau thay đổi chính sách bảo mật; Fleet hiển thị lỗi xác thực và log ứng dụng từ các host liên quan không còn được gửi.
+    resolve: "Thiết lập quy trình cấp phát và gia hạn tự động vòng đời API key cho Elastic Agent/Fleet (hoặc dùng enrollment token kết hợp công cụ điều phối tự động xoay key trước khi hết hạn kèm cảnh báo sớm hạn API key), và cấp lại key/re-enroll ngay cho các agent chi nhánh đang báo lỗi xác thực `401` trên Fleet."
+    knowledge: "API key của Elastic Agent có thời hạn hiệu lực hoặc có thể bị thu hồi khi chính sách bảo mật thay đổi. Nếu không có cơ chế tự xoay hoặc cảnh báo trước hạn, luồng log sẽ đứt hàng loạt đúng thời điểm key hết hạn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Logstash gửi log tới Elasticsearch qua TLS nhưng không tin CA vừa được xoay; sau đợt gia hạn chứng chỉ, pipeline tích lũy hàng đợi dù cluster vẫn hoạt động bình thường.
+    resolve: "Cập nhật chứng chỉ CA mới vào truststore của Logstash (`ssl_certificate_authorities` / `cacert`) và triển khai giai đoạn gối đầu (chứa cả CA cũ lẫn CA mới trong bundle tin cậy của Logstash) *trước* khi kích hoạt chứng chỉ server mới trên Elasticsearch, đồng thời đặt cảnh báo trên lỗi bắt tay TLS và kích thước persistent queue của Logstash."
+    knowledge: "Khi Elasticsearch xoay sang chứng chỉ ký bởi CA mới mà Logstash chưa cập nhật truststore, mọi lô bulk gửi đi đều thất bại ở bước TLS handshake và ứ đọng tại hàng đợi dù cluster ES hoàn toàn khỏe mạnh."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Đội bật audit logging của Elasticsearch sau một sự cố quyền truy cập, nhưng bản ghi audit và application log được giữ chung chính sách ILM ngắn ngày; điều tra sau vài tháng thiếu lịch sử thay đổi quyền.
+    resolve: "Tách riêng Elasticsearch security audit logs vào một Data Stream/index chuyên biệt (ví dụ `logs-es_audit-prod`) tách khỏi application log thông thường, áp dụng chính sách ILM lưu giữ dài hạn (180–365 ngày trở lên trên warm/cold/snapshot) và giới hạn quyền đọc/xóa nghiêm ngặt chỉ dành cho nhóm An ninh thông tin để chống chỉnh sửa dấu vết."
+    knowledge: "Audit log ghi lại ai đã truy cập dữ liệu, đổi quyền RBAC hay xóa index; nếu gộp chung chu kỳ xóa ngắn ngày với application log thường thì bằng chứng điều tra an ninh sẽ bị mất trước khi sự cố được phát hiện."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Nhóm điều tra phát hiện dữ liệu nhạy cảm đã vào index log trước khi bộ lọc che thông tin được áp dụng; các snapshot cũ và bản sao dữ liệu vẫn còn nội dung chưa được làm sạch.
+    resolve: "Triển khai ngay bộ lọc che thông tin cho dữ liệu mới, sau đó chạy tác vụ làm sạch hồi tố trên các index đang mở chứa dữ liệu nhạy cảm (`_update_by_query` hoặc `_reindex` qua Ingest Pipeline có processor tẩy xóa, kèm `_forcemerge` để xóa vật lý các segment đã đánh dấu delete), và thực hiện quy trình dọn/tạo lại các bản snapshot cũ theo quy định tuân thủ dữ liệu (GDPR/PCI-DSS)."
+    knowledge: "Thao tác xóa hoặc cập nhật tài liệu trong Lucene ban đầu chỉ đánh dấu xóa mềm (`deleted`) cho tới khi segment được gộp (merge), còn dữ liệu trong snapshot cũ là bất biến theo thời điểm chụp; xử lý triệt để rò rỉ dữ liệu đòi hỏi rà soát cả index sống lẫn kho snapshot."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 8
+  groupName: Tối ưu Truy vấn, Giám sát Pipeline và Điều tra Sự cố Vận hành
+  cases:
+  - index: 0
+    situation: Đội triển khai giới hạn số truy vấn đồng thời trên Elasticsearch nhưng dashboard Kibana có nhiều panel tự refresh mỗi vài giây; trong giờ cao điểm các truy vấn người dùng bị trì hoãn.
+    resolve: "Tăng chu kỳ tự động làm mới (auto-refresh) của các dashboard Kibana nặng lên mức hợp lý (ví dụ 1–5 phút hoặc tắt auto-refresh mặc định cho dashboard phân tích dài ngày), gộp hoặc tối ưu các panel trùng truy vấn, chuyển các bảng tổng hợp nặng sang dùng dữ liệu pre-aggregated (Transforms/Rollups hoặc metrics), và cô lập tải người dùng bằng dedicated coordinating nodes hoặc search rate limits hợp lý."
+    knowledge: "Mỗi panel trên Kibana phát đi một hoặc nhiều truy vấn Elasticsearch độc lập ở mỗi lần refresh. Mười người cùng mở dashboard 15 panel với auto-refresh 5 giây có thể tạo ra hàng chục truy vấn song song liên tục gây nghẽn hàng đợi `search` thread pool."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một truy vấn log rất lớn lấy hàng trăm nghìn kết quả bằng phân trang sâu; Kibana và ứng dụng tìm kiếm nội bộ phản hồi chậm dù chỉ cần xác định vài dòng quan trọng.
+    resolve: "Thay thế phân trang sâu (`from + size`) bằng API `search_after` kết hợp `Point in Time (PIT)` cho nhu cầu xuất hoặc duyệt tuần tự nhiều kết quả; trên Kibana hướng dẫn người điều tra thu hẹp bộ lọc thời gian, dịch vụ và sử dụng aggregation thống kê thay vì kéo hàng trăm nghìn dòng log thô cùng lúc."
+    knowledge: "Phân trang sâu bằng `from + size` buộc mỗi shard phải sắp xếp và trả về `from + size` tài liệu lên coordinator node rồi mới cắt bỏ phần đầu, khiến chi phí CPU và heap tăng theo cấp số nhân (mặc định ES chặn vượt quá `index.max_result_window = 10000`). `PIT` + `search_after` duy trì con trỏ không trạng thái ổn định với chi phí O(1)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một chương trình xuất log phục vụ đối soát đọc rất nhiều tài liệu từ Elasticsearch trong giờ cao điểm; search latency tăng và việc ingest log mới cũng bị ảnh hưởng bởi CPU/heap dùng chung.
+    resolve: "Lên lịch tác vụ xuất dữ liệu đối soát chạy ngoài giờ cao điểm, giới hạn tốc độ đọc bằng `PIT` + `search_after` theo batch vừa phải hoặc dùng Elasticsearch Transforms tính sẵn bảng tổng hợp đối soát theo giờ; nếu cần chạy trong giờ làm việc ở quy mô lớn, hướng tác vụ đọc nặng sang cụm replica/Cross-Cluster Search (CCS) hoặc các node warm tách biệt để không ảnh hưởng tới node hot đang ingest."
+    knowledge: "Trong Elasticsearch, truy vấn đọc nặng và quá trình ghi/merge segment chia sẻ chung CPU, I/O đĩa và JVM heap trên cùng data node. Cô lập tài nguyên hoặc dời lịch tác vụ batch bảo vệ độ trễ tìm kiếm thời gian thực và thông lượng ingest."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Đội phát triển xem slow logs của Elasticsearch và thấy nhiều truy vấn trên trường message; chưa phân biệt được thời gian nằm ở phân tích truy vấn, truy xuất shard hay tổng hợp kết quả.
+    resolve: "Sử dụng Search Profiler của Elasticsearch (`\"profile\": true` trong Dev Tools hoặc tab Search Profiler trên Kibana) trên một truy vấn chậm đại diện từ slow log để phân rã thời gian chi tiết: thời gian phân tích/rewrite query, thời gian thực thi từng loại Lucene collector trên mỗi shard (như quét wildcard/regex), thời gian fetch `_source` từ đĩa và thời gian merge ở coordinator."
+    knowledge: "Elasticsearch Slow Logs chỉ cho biết tổng thời gian chạy ở pha `query` và pha `fetch` vượt ngưỡng chứ không chỉ rõ cấu phần bên trong nào tốn thời gian. Search Profiler cung cấp biểu đồ phân tích từng bước thực thi bên trong Lucene."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Ứng dụng gửi bản ghi audit ít nhưng quan trọng, còn dịch vụ debug tạo hàng triệu log mỗi giờ; khi pipeline gặp nghẽn, cả hai loại sự kiện đến muộn và đội chưa có tiêu chí ưu tiên.
+    resolve: "Tách biệt đường truyền và tài nguyên xử lý cho hai lớp ưu tiên: đặt log `audit` vào topic Kafka, pipeline Logstash và Data Stream riêng có tài nguyên đảm bảo (worker và queue độc lập), đồng thời kiểm soát sản lượng log debug bằng cách tắt debug mặc định ở production, áp dụng rate limit/sampling ở nguồn hoặc cô lập debug vào pipeline ưu tiên thấp có thể drop khi nghẽn."
+    knowledge: "Khi dữ liệu quan trọng ít (audit) và dữ liệu ồn ào khổng lồ (debug) chia sẻ chung hàng đợi FIFO, nghẽn cục bộ sẽ làm tắc nghẽn toàn bộ luồng audit. Cô lập theo cấp độ quan trọng (QoS / multi-pipeline isolation) là bắt buộc."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Trong một ca trực, dashboard báo số lượng event giảm đột ngột nhưng error rate ứng dụng vẫn tăng; nhóm chưa có metric giám sát đầy đủ từ Filebeat, Logstash tới Elasticsearch để xác định nơi mất dữ liệu.
+    resolve: "Thiết lập cụm giám sát (monitoring stack độc lập) thu thập đầy đủ metric dọc toàn bộ pipeline: số lượng sự kiện đọc/ack/drop của Filebeat, consumer lag của Kafka, `events.in`/`filtered`/`out`/DLQ/PQ của Logstash, và tỷ lệ index/reject của Elasticsearch; đặt cảnh báo so sánh chênh lệch đầu vào-đầu ra để phát hiện chính xác tầng nào đang làm rơi hoặc tắc log."
+    knowledge: "Không thể chẩn đoán điểm nghẽn hoặc mất dữ liệu trong chuỗi logging nhiều bước nếu thiếu telemetry tại từng hop trung gian. Đặt hệ thống giám sát sức khỏe ELK tách rời khỏi chính cụm đang bị sự cố giúp tránh điểm mù."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Đội SRE đổi cấu hình grok parser, ILM và Kibana dashboard trong cùng một lần phát hành; sau đó báo cáo lỗi không khớp nhưng không có baseline để phân biệt sai lệch ingest, schema hay visualization.
+    resolve: "Triển khai thay đổi theo từng lớp tách biệt có kiểm chứng tuần tự (one layer at a time): kiểm thử trước grok/ingest pipeline bằng dữ liệu mẫu golden fixtures (`_ingest/pipeline/_simulate` hoặc Logstash test), ghi nhận số liệu baseline trước khi sửa, sau đó phát hành lần lượt parser -> index template/ILM -> dashboard Kibana để quy kết ngay chính xác lớp gây sai lệch nếu số liệu không khớp."
+    knowledge: "Thay đổi đồng thời logic trích xuất (ingest), vòng đời lưu trữ (ILM) và câu truy vấn hiển thị (visualization) làm mất khả năng cô lập nguyên nhân khi dữ liệu đầu ra sai khác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một sự cố diễn ra lúc 02:15, nhưng người điều tra chỉ dùng từ khóa 'timeout' trong Kibana và bỏ qua lọc theo service, environment, thời gian cũng như trace.id; kết quả quá nhiều và không xây được timeline nguyên nhân.
+    resolve: "Áp dụng quy trình điều tra sự cố có cấu trúc trên Kibana: khoanh vùng hẹp khoảng thời gian (ví dụ `02:10–02:20`), lọc chính xác theo `service.environment: \"production\"`, `service.name` và `log.level: \"error\"` trước khi tìm từ khóa `timeout`, sau đó lấy `trace.id` của một giao dịch lỗi mẫu để lọc toàn bộ các dòng log liên quan xuyên suốt các dịch vụ và sắp xếp tăng dần theo `@timestamp` dựng thành timeline nguyên nhân."
+    knowledge: "Tìm kiếm toàn văn một từ khóa phổ biến như `timeout` trên toàn bộ kho log tạo ra hàng nghìn kết quả nhiễu đa dịch vụ. Lọc có cấu trúc kết hợp correlation ID (`trace.id`) biến dữ liệu log rời rạc thành dòng thời gian nhân quả chính xác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Trong lúc khắc phục sự cố dữ liệu, đội trực khôi phục Elasticsearch từ snapshot sang cluster mới; dữ liệu đã trở lại nhưng Kibana báo thiếu data view và các truy vấn dựa trên alias cũ không hiển thị.
+    resolve: "Sao lưu và quản lý các đối tượng Kibana Saved Objects (Data Views, Dashboards, Alerts) cùng Index Templates và cấu hình Alias dưới dạng mã (GitOps/Export NDJSON) song song với quy trình Snapshot Elasticsearch; trong bước DR restore sang cluster mới, thực hiện import lại Index Templates/Saved Objects, khôi phục alias trỏ tới các index đã restore và kiểm chứng truy vấn mẫu trên Kibana."
+    knowledge: "Snapshot dữ liệu log chỉ chứa index/data stream tương ứng nếu không bao gồm `.kibana` system index hoặc cấu hình Saved Objects riêng; khi phục hồi sang cụm mới sạch hoàn toàn, thiếu Data View và Alias sẽ khiến Kibana không hiển thị được dữ liệu dù index đã tồn tại."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một team thay đổi ngưỡng cảnh báo dung lượng storage để giảm nhiễu; sau đó cụm vượt disk watermark trước khi có người kiểm tra log pipeline, khiến nhiều sự kiện quan trọng không được index đúng hạn.
+    resolve: "Khôi phục cảnh báo dung lượng storage sớm ở ngưỡng hành động (75–80% dung lượng đĩa hoặc dự báo ngày đầy đĩa bằng xu hướng tăng trưởng) gắn với hành động tự động/bán tự động (kiểm tra ILM xóa index quá hạn, bổ sung node hoặc giảm log debug ồn ào) thay vì nới lỏng ngưỡng cảnh báo; đồng thời giám sát trực tiếp trạng thái block `read_only_allow_delete` và log cảnh báo watermark của Elasticsearch."
+    knowledge: "Tắt hoặc nới ngưỡng cảnh báo dung lượng để giảm nhiễu mà không giải quyết nguyên nhân tăng trưởng dữ liệu sẽ đẩy cụm chạm thẳng vào `high`/`flood_stage` watermark (90–95%), dẫn tới dừng ghi toàn bộ hệ thống logging."
+    answer: ''
+    readmeRelated:
+      anchorList: []

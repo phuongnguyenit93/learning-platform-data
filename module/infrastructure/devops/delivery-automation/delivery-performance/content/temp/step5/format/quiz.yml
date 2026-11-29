@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Bốn chỉ số DORA cốt lõi và cách tính"
+    questions:
+      - index: 0
+        question: "Nhóm đo deployment frequency của một dịch vụ theo tuần. Sự kiện nào nên được đếm nếu phạm vi đo là production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lần phiên bản mới được triển khai thành công vào production."
+            explanation: "Đúng. Với phạm vi production, Deployment Frequency (tần suất triển khai) đếm số lần bản phát hành thành công đến tay người dùng hoặc môi trường production trong kỳ đo."
+          - id: B
+            answer: "Số lần pipeline build hoàn thành thành công trong tuần trên CI."
+            explanation: "Sai. Pipeline build thành công trên CI chỉ phản ánh tần suất tích hợp và đóng gói, chưa chứng minh thay đổi đó đã được triển khai ra production."
+          - id: C
+            answer: "Số commit được đưa vào nhánh chính của dự án trong tuần."
+            explanation: "Sai. Một bản triển khai production có thể gộp nhiều commit hoặc có commit chưa được phát hành ngay, nên số commit không bằng số lần triển khai."
+          - id: D
+            answer: "Số image được đẩy lên container registry trong tuần."
+            explanation: "Sai. Đẩy image lên registry chỉ tạo artifact ứng viên; một số image có thể chỉ dùng cho staging, kiểm thử hoặc không bao giờ lên production."
+        correctAnswerId: A
+      - index: 1
+        question: "Đội muốn đo lead time for changes từ Git và nhật ký phát hành. Cặp mốc nào phản ánh thời gian đưa một thay đổi tới người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ khi ticket được tạo đến khi được đưa vào sprint kế tiếp."
+            explanation: "Sai. Khoảng thời gian từ khi tạo ticket đến khi vào sprint là thời gian chờ lập kế hoạch ở thượng nguồn (cycle/planning time), không phản ánh quy trình kỹ thuật đưa thay đổi mã nguồn lên production."
+          - id: B
+            answer: "Từ khi merge request mở đến khi review được duyệt."
+            explanation: "Sai. Thời gian review merge request chỉ là một đoạn trong luồng phát triển, chưa bao gồm thời gian build, kiểm thử và phát hành ra production."
+          - id: C
+            answer: "Từ lúc commit được tạo đến khi thay đổi chạy trên production."
+            explanation: "Đúng. Trong DORA, Lead Time for Changes đo khoảng thời gian từ lúc thay đổi mã nguồn được commit cho tới khi chạy thành công trên môi trường production phục vụ người dùng."
+          - id: D
+            answer: "Từ lúc build hoàn thành đến khi kiểm thử staging đạt."
+            explanation: "Sai. Khoảng từ build đến staging bỏ qua cả thời gian trước khi build và bước chờ/triển khai từ staging lên production."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong 40 lần triển khai production, 4 lần gây suy giảm dịch vụ cần khắc phục. Theo quy ước đó, change failure rate là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "10% tổng số lần triển khai production trong kỳ."
+            explanation: "Đúng. Change Failure Rate được tính bằng số lần triển khai gây sự cố/suy giảm dịch vụ phải khắc phục chia cho tổng số lần triển khai trong kỳ: 4 / 40 = 0,10 (tức 10%)."
+          - id: B
+            answer: "4% tổng số lần triển khai production trong kỳ."
+            explanation: "Sai. 4 là số lần triển khai gây suy giảm dịch vụ, không phải tỷ lệ phần trăm vì mẫu số trong kỳ là 40 lần chứ không phải 100."
+          - id: C
+            answer: "25% tổng số lần triển khai production trong kỳ."
+            explanation: "Sai. 25% tương ứng với phép tính 10/40 hoặc nhầm lẫn quy đổi; tỷ số đúng là 4 chia cho 40 bằng 10%."
+          - id: D
+            answer: "40% tổng số lần triển khai production trong kỳ."
+            explanation: "Sai. 40 là tổng số lần triển khai production (mẫu số), không phải tỷ lệ lỗi Change Failure Rate."
+        correctAnswerId: A
+      - index: 3
+        question: "Một bản phát hành lúc 09:00 gây lỗi từ 09:10; rollback lúc 09:30 và dịch vụ phục hồi lúc 09:40. Khoảng nào thể hiện thời gian phục hồi sự cố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ 09:00 khi triển khai đến 09:30 khi thực hiện rollback."
+            explanation: "Sai. Từ 09:00 đến 09:10 dịch vụ chưa lỗi và tại 09:30 mới bắt đầu thao tác rollback chứ dịch vụ chưa hồi phục hoàn toàn."
+          - id: B
+            answer: "Từ 09:10 khi lỗi bắt đầu đến 09:40 khi dịch vụ phục hồi."
+            explanation: "Đúng. Thời gian phục hồi sự cố (Failed Deployment Recovery Time / MTTR) tính từ lúc sự cố/lỗi dịch vụ bắt đầu phát sinh (09:10) cho đến khi dịch vụ phục hồi hoạt động bình thường (09:40), tức 30 phút."
+          - id: C
+            answer: "Từ 09:00 khi triển khai đến 09:10 khi phát hiện lỗi."
+            explanation: "Sai. Khoảng 09:00 đến 09:10 chỉ là thời gian từ lúc phát hành tới khi lỗi xuất hiện hoặc được phát hiện, không phản ánh thời gian khắc phục đến lúc ổn định."
+          - id: D
+            answer: "Từ 09:30 khi rollback đến 09:40 khi dịch vụ hoạt động."
+            explanation: "Sai. Khoảng 09:30 đến 09:40 bỏ qua thời gian phát hiện, chẩn đoán và quyết định rollback từ 09:10 đến 09:30."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Chuẩn hóa phạm vi đo và nguồn dữ liệu"
+    questions:
+      - index: 0
+        question: "Một lần phát hành gộp nhiều commit. Để tính lead time cho từng commit, bộ dữ liệu nào cần liên kết với nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã issue, ngày tạo sprint và kết quả kiểm thử trước phát hành."
+            explanation: "Sai. Ngày tạo sprint thuộc quy trình quản lý backlog và kết quả kiểm thử không cho biết thời điểm từng commit lên tới production."
+          - id: B
+            answer: "Thời điểm review và số dòng mã trong từng merge request."
+            explanation: "Sai. Số dòng mã và thời điểm review không đủ để xác định mốc khởi tạo commit và thời điểm bản phát hành chứa commit đó chạy trên production."
+          - id: C
+            answer: "Commit SHA, thời điểm commit và bản production chứa commit."
+            explanation: "Đúng. Cần ánh xạ danh sách commit SHA (kèm timestamp tạo commit) vào đúng deployment production đầu tiên đưa commit đó lên môi trường sống để tính hiệu thời gian cho từng commit."
+          - id: D
+            answer: "Kích thước artifact, số runner và lịch sử cache của build."
+            explanation: "Sai. Kích thước artifact, số runner hay cache thuộc hiệu năng hạ tầng CI, không cung cấp liên kết định danh giữa từng commit và bản release production."
+        correctAnswerId: C
+      - index: 1
+        question: "Một pipeline triển khai cùng phiên bản tới dev, staging và production. Với deployment frequency ở production, ghi nhận thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ba lần triển khai vì pipeline sử dụng ba môi trường."
+            explanation: "Sai. Đếm cả dev và staging vào deployment frequency của production sẽ làm thổi phồng gấp ba lần số lần thực sự đưa phần mềm tới người dùng."
+          - id: B
+            answer: "Một lần cho mỗi stage trong pipeline của bản phát hành."
+            explanation: "Sai. Một pipeline có thể gồm nhiều stage (build, test, dev, staging, prod); đếm theo stage sẽ gây nhiễu chỉ số phát hành production."
+          - id: C
+            answer: "Một lần triển khai production của dịch vụ đang xét."
+            explanation: "Đúng. Theo phạm vi đo production, chỉ tính bước triển khai thành công vào môi trường production của dịch vụ đang xét là một lần deployment."
+          - id: D
+            answer: "Không ghi nhận vì ba môi trường dùng chung một pipeline."
+            explanation: "Sai. Dù dùng chung một pipeline đa môi trường, lần phát hành thành công vào production vẫn là một sự kiện triển khai hợp lệ cần được ghi nhận."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong kỳ, 2 lần triển khai production gây gián đoạn phải khắc phục; 5 pipeline kiểm thử thất bại trước phát hành. Tử số change failure rate là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảy lần lỗi gồm cả kiểm thử và triển khai production."
+            explanation: "Sai. Pipeline kiểm thử thất bại trước khi phát hành là dấu hiệu CI đang chặn lỗi đúng cách, không phải sự cố phát hành trên production nên không cộng vào tử số Change Failure Rate."
+          - id: B
+            answer: "Hai lần triển khai production gây gián đoạn dịch vụ."
+            explanation: "Đúng. Tử số của Change Failure Rate chỉ đếm các lần triển khai ra production thực sự gây lỗi, suy giảm dịch vụ hoặc buộc phải rollback/hotfix (ở đây là 2 lần)."
+          - id: C
+            answer: "Năm lần kiểm thử thất bại trước khi triển khai thực tế."
+            explanation: "Sai. Kiểm thử thất bại ở bước CI trước deploy không ảnh hưởng tới người dùng production; nếu đưa vào tử số sẽ làm đội ngũ e ngại viết test bắt lỗi sớm."
+          - id: D
+            answer: "Tất cả lần triển khai lẫn job kiểm thử trong cùng kỳ."
+            explanation: "Sai. Gộp cả job kiểm thử vào tử số hoặc mẫu số đều làm sai lệch định nghĩa của Change Failure Rate vốn đo tỷ lệ thất bại của các lần triển khai production."
+        correctAnswerId: B
+      - index: 3
+        question: "Một release lỗi được khắc phục bằng fix-forward thay vì rollback. Khi đo tốc độ phục hồi, mốc kết thúc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi pipeline sửa lỗi bắt đầu chạy job triển khai vào production."
+            explanation: "Sai. Khi job triển khai bản sửa lỗi mới bắt đầu chạy thì mã sửa lỗi chưa có hiệu lực và dịch vụ vẫn đang gặp sự cố."
+          - id: B
+            answer: "Khi dịch vụ trở lại trạng thái phục vụ bình thường."
+            explanation: "Đúng. Bất kể khắc phục bằng rollback hay fix-forward, thời gian phục hồi chỉ kết thúc khi bản sửa lỗi triển khai xong và các chỉ số sức khỏe xác nhận dịch vụ đã phục vụ bình thường trở lại."
+          - id: C
+            answer: "Khi merge request sửa lỗi vừa được review xong."
+            explanation: "Sai. Review xong merge request mới chỉ ở giai đoạn mã nguồn, chưa build, chưa triển khai và chưa khôi phục dịch vụ cho người dùng."
+          - id: D
+            answer: "Khi ticket sự cố được chuyển sang trạng thái đóng."
+            explanation: "Sai. Ticket sự cố thường được đóng muộn hơn nhiều (sau khi viết báo cáo hoặc họp hậu kiểm), không phản ánh chính xác thời điểm kỹ thuật mà dịch vụ phục hồi."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Phân tích luồng giá trị và cải tiến cân bằng"
+    questions:
+      - index: 0
+        question: "Phân tích value stream cho thấy phần lớn lead time nằm ở hàng đợi phê duyệt trước production. Hướng cải tiến nào tác động trực tiếp nút thắt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm thời gian chờ phê duyệt bằng quy trình kiểm soát phù hợp."
+            explanation: "Đúng. Theo nguyên lý tối ưu nút thắt cổ chai (Theory of Constraints), phần lớn thời gian nằm ở hàng đợi phê duyệt thì việc chuẩn hóa tiêu chí tự động, phân loại rủi ro thấp hoặc tinh gọn quy trình duyệt sẽ rút ngắn trực tiếp lead time."
+          - id: B
+            answer: "Tăng cache ở bước compile dù build chỉ mất vài phút mỗi lần."
+            explanation: "Sai. Bước compile chỉ chiếm phần nhỏ tổng thời gian nên tối ưu ở đó không giải quyết được hàng đợi chờ phê duyệt kéo dài ở cuối luồng."
+          - id: C
+            answer: "Thêm runner cho test dù thời gian test đã rất ngắn."
+            explanation: "Sai. Thêm runner khi bước kiểm thử không phải điểm nghẽn sẽ tốn chi phí hạ tầng mà không làm giảm đáng kể lead time tổng thể."
+          - id: D
+            answer: "Đổi công cụ build image khi chưa có giới hạn tài nguyên."
+            explanation: "Sai. Thay đổi công cụ build image không tác động vào khâu chờ phê duyệt thủ công đang chiếm phần lớn thời gian luồng giá trị."
+        correctAnswerId: A
+      - index: 1
+        question: "Một đội triển khai thủ công ngoài GitLab CI nhưng dashboard chỉ đếm pipeline deploy. Rủi ro chính với deployment frequency là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm thừa các lần release vì các job kiểm thử chạy song song."
+            explanation: "Sai. Việc triển khai thủ công ngoài pipeline làm thiếu sự kiện chứ không gây đếm thừa do job kiểm thử chạy song song."
+          - id: B
+            answer: "Đếm cả môi trường staging khi chỉ có môi trường production."
+            explanation: "Sai. Nếu dashboard chỉ đếm job deploy production của GitLab CI thì vấn đề phát sinh từ kênh thủ công nằm ở việc thiếu hụt dữ liệu, không phải đếm nhầm staging."
+          - id: C
+            answer: "Đếm gộp các commit khác nhau thành một thay đổi duy nhất."
+            explanation: "Sai. Deployment frequency đếm số lần triển khai chứ không đếm từng commit riêng lẻ; rủi ro ở đây là bỏ sót các lần triển khai thực hiện ngoài CI."
+          - id: D
+            answer: "Bỏ sót các lần phát hành thủ công ngoài nguồn pipeline CI."
+            explanation: "Đúng. Khi nguồn đo chỉ lấy sự kiện từ GitLab CI, mọi bản vá nóng hoặc phát hành thủ công ngoài pipeline đều không được ghi nhận, khiến Deployment Frequency thấp hơn thực tế và làm lệch các chỉ số liên quan như CFR."
+        correctAnswerId: D
+      - index: 2
+        question: "Median lead time giảm mạnh nhưng p95 còn cao. Cách diễn giải nào hữu ích nhất khi chọn cải tiến tiếp theo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Median thấp chứng minh mọi thay đổi đều được giao nhanh."
+            explanation: "Sai. Median (p50) chỉ phản ánh nửa nhanh hơn của phân phối; p95 cao cho thấy vẫn còn ít nhất 5% thay đổi bị kẹt rất lâu."
+          - id: B
+            answer: "p95 cao là bình thường nên không cần kiểm tra dữ liệu."
+            explanation: "Sai. Đuôi phân phối (long tail) p95 cao thường ẩn chứa các nút thắt nghiêm trọng như chờ duyệt kéo dài, kẹt môi trường hoặc batch lớn."
+          - id: C
+            answer: "Chỉ dùng median vì p95 luôn bị sai lệch bởi số commit."
+            explanation: "Sai. Chính vì median che khuất các trường hợp chậm cực đoan nên cần xem kèm p90/p95 để nhìn thấy vấn đề ở phần đuôi phân phối."
+          - id: D
+            answer: "Điều tra các thay đổi chậm để tìm phần chờ đợi kéo dài."
+            explanation: "Đúng. Sự chênh lệch lớn giữa median và p95 cho thấy phần lớn thay đổi đi nhanh nhưng nhóm đuôi chậm gặp nghẽn cục bộ; kiểm tra các ca p95 giúp phát hiện chính xác khâu chờ đợi hoặc lỗi quy trình cần tháo gỡ."
+        correctAnswerId: D
+      - index: 3
+        question: "Sau một đợt cải tiến, deployment frequency tăng nhưng change failure rate cũng tăng rõ rệt. Đánh giá nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đã cải thiện toàn diện vì số lần đưa phần mềm lên nhiều hơn."
+            explanation: "Sai. DORA đánh giá cân bằng giữa tốc độ (DF, Lead Time) và độ ổn định (CFR, MTTR); phát hành nhiều hơn nhưng gây lỗi nhiều hơn không phải cải thiện toàn diện."
+          - id: B
+            answer: "Tốc độ phát hành tăng nhưng cần xử lý rủi ro chất lượng."
+            explanation: "Đúng. Việc deployment frequency tăng đi kèm change failure rate tăng cảnh báo quy trình tăng tốc đang bỏ qua kiểm thử hoặc giảm chất lượng kiểm soát phát hành, cần củng cố quality gate và tự động hóa kiểm thử."
+          - id: C
+            answer: "Có thể bỏ qua lỗi vì nhiều bản phát hành giúp thử nhanh."
+            explanation: "Sai. Thử nhanh trên production mà gây suy giảm dịch vụ liên tục làm giảm độ tin cậy hệ thống và ảnh hưởng trực tiếp tới người dùng."
+          - id: D
+            answer: "Chỉ cần giảm thời gian build là chất lượng sẽ cải thiện."
+            explanation: "Sai. Giảm thời gian build giúp pipeline nhanh hơn nhưng không trực tiếp sửa lỗi kiểm thử thiếu sót hay lỗi phát hành làm tăng Change Failure Rate."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "So sánh theo bối cảnh, dữ liệu commit và sự cố"
+    questions:
+      - index: 0
+        question: "Hai dịch vụ có mức độ rủi ro và quy trình phê duyệt khác nhau. Nên so sánh chỉ số DORA như thế nào để tránh kết luận sai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thống nhất cách đo, xét bối cảnh rồi theo dõi xu hướng riêng."
+            explanation: "Đúng. Cần chuẩn hóa định nghĩa phép đo giữa các đội, nhưng khi đánh giá hiệu quả phải đặt trong bối cảnh kiến trúc, yêu cầu tuân thủ và theo dõi xu hướng cải tiến theo thời gian của chính dịch vụ đó thay vì xếp hạng thô."
+          - id: B
+            answer: "So tốc độ triển khai tuyệt đối rồi xếp hạng hiệu quả dịch vụ."
+            explanation: "Sai. Xếp hạng cứng theo con số tuyệt đối bỏ qua khác biệt về rủi ro nghiệp vụ hay quy định tuân thủ và dễ dẫn đến hành vi đối phó số liệu (gaming metrics)."
+          - id: C
+            answer: "So số lần triển khai mà bỏ qua phạm vi mỗi dịch vụ."
+            explanation: "Sai. Bỏ qua phạm vi và đặc thù kiến trúc (ví dụ microservice so với hệ thống lõi có kiểm toán bắt buộc) sẽ dẫn đến kết luận sai lệch."
+          - id: D
+            answer: "Chỉ so thời gian build vì hai hệ thống đều có CI."
+            explanation: "Sai. Thời gian build chỉ là một phần nhỏ của quá trình phát hành, không đại diện cho đầy đủ tốc độ và độ ổn định phân phối của hai dịch vụ."
+        correctAnswerId: A
+      - index: 1
+        question: "Một release gộp 10 commit được đưa lên production cùng lúc. Khi đo lead time for changes theo từng commit, cách tính nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy thời điểm merge của commit cuối làm mốc chung cho tất cả."
+            explanation: "Sai. Nếu lấy mốc của commit cuối cho toàn bộ 10 commit, các commit tạo từ nhiều ngày trước sẽ có lead time giả tạo ngắn hơn thực tế chờ phát hành."
+          - id: B
+            answer: "Tính từ lúc job deploy bắt đầu đến khi job trả về success."
+            explanation: "Sai. Thời gian chạy job deploy chỉ đo tốc độ thực thi bước triển khai, bỏ qua toàn bộ thời gian chờ đợi của các commit trước khi được đóng gói và phát hành."
+          - id: C
+            answer: "Chỉ đo commit mới nhất vì các commit cũ đã được kiểm thử."
+            explanation: "Sai. Bỏ qua 9 commit cũ hơn sẽ che khuất thời gian tồn đọng (batching delay) của mã nguồn chưa được đưa đến người dùng."
+          - id: D
+            answer: "Dùng mốc tạo từng commit và lúc bản chứa nó lên production."
+            explanation: "Đúng. Tính riêng cho từng commit từ thời điểm commit đó được tạo (hoặc merge vào nhánh phát hành theo quy ước nhất quán) đến thời điểm bản release chứa nó lên production phản ánh trung thực tác động của việc gom batch lớn."
+        correctAnswerId: D
+      - index: 2
+        question: "Sau deploy, tính năng mới làm tăng lỗi. Nhóm tắt feature flag và dịch vụ hồi phục trước khi rollback code. Thời điểm nào kết thúc thời gian phục hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi pipeline deploy gần nhất chuyển về trạng thái thành công."
+            explanation: "Sai. Pipeline deploy trước đó đã hoàn thành trước khi tắt feature flag, hoặc rollback code diễn ra sau khi dịch vụ đã ổn định."
+          - id: B
+            answer: "Khi ticket sự cố đã được giao cho người trực ca xử lý."
+            explanation: "Sai. Giao ticket mới là bước bắt đầu điều phối xử lý sự cố, lúc này dịch vụ vẫn đang gặp lỗi với người dùng."
+          - id: C
+            answer: "Khi commit sửa lỗi vừa được tạo trên nhánh chính."
+            explanation: "Sai. Tạo commit sửa lỗi trên nhánh chính chưa tác động tới môi trường chạy thực tế nên chưa làm dịch vụ phục hồi."
+          - id: D
+            answer: "Khi dịch vụ thực tế phục hồi sau thao tác tắt feature flag."
+            explanation: "Đúng. Mục tiêu của chỉ số thời gian phục hồi (MTTR) là đo khoảng thời gian người dùng chịu ảnh hưởng; khi tắt feature flag giúp tỷ lệ lỗi và dịch vụ trở về bình thường thì thời gian phục hồi kết thúc tại mốc đó."
+        correctAnswerId: D
+      - index: 3
+        question: "Để điều tra sự cố liên quan phát hành và tính thời gian phục hồi, mỗi bản ghi incident cần thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Người review, độ dài diff và thời lượng unit test."
+            explanation: "Sai. Các thông tin này thuộc giai đoạn phát triển trước phát hành, không cho biết sự cố bắt đầu lúc nào, hồi phục lúc nào hay do lần triển khai nào gây ra."
+          - id: B
+            answer: "Runner ID, loại build image và dung lượng cache."
+            explanation: "Sai. Dữ liệu hạ tầng runner CI không đủ để liên kết sự cố production với deployment cụ thể và tính khoảng thời gian gián đoạn."
+          - id: C
+            answer: "Deployment ID liên quan, lúc bắt đầu lỗi và lúc phục hồi."
+            explanation: "Đúng. Lưu vết Deployment ID giúp gắn sự cố với đúng bản phát hành để tính Change Failure Rate, còn mốc thời gian bắt đầu lỗi và lúc phục hồi dùng để tính chính xác thời gian phục hồi sự cố."
+          - id: D
+            answer: "Sprint ID, số story point và lượt bình luận trên issue phát hành."
+            explanation: "Sai. Dữ liệu quản lý sprint và bình luận không cung cấp dấu thời gian vận hành hay mã deployment để tính các chỉ số ổn định DORA."
+        correctAnswerId: C

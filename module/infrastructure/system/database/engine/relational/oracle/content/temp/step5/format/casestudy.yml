@@ -1,0 +1,423 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiến trúc instance, CDB/PDB và dịch vụ kết nối"
+    cases:
+      - index: 0
+        situation: "Sau khi chuyển hệ thống từ một Oracle database độc lập sang kiến trúc CDB/PDB, ứng dụng báo ORA-00942 dù bảng ORDERS vẫn tồn tại trong PDB nghiệp vụ; kết nối kiểm thử cho thấy một số phiên đang vào container khác với container dự kiến."
+        resolve: "Cập nhật chuỗi kết nối của ứng dụng để trỏ đích danh tới service name của PDB chứa bảng nghiệp vụ (thay cho SID hoặc service trỏ vào `CDB$ROOT`), kiểm tra lại container hiện hành của phiên qua `SYS_CONTEXT('USERENV', 'CON_NAME')` và xác nhận `CURRENT_SCHEMA` nếu tài khoản đăng nhập không phải chủ bảng."
+        knowledge: "Trong kiến trúc multitenant, `CDB$ROOT` và từng PDB có từ điển dữ liệu tách biệt; khi phiên đăng nhập rơi vào `CDB$ROOT` hoặc sai PDB thì đối tượng chỉ tồn tại trong PDB mục tiêu sẽ trả lỗi `ORA-00942: table or view does not exist`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai môi trường kế toán và bán hàng cùng chạy trên một CDB nhưng mỗi môi trường có PDB và service riêng; sau lần cập nhật cấu hình, dịch vụ bán hàng đọc được một bộ dữ liệu không đúng môi trường dù thông tin đăng nhập vẫn hợp lệ."
+        resolve: "Rà soát và tách riêng `service_name` của từng PDB trong chuỗi kết nối của mỗi dịch vụ, dùng tài khoản và mật khẩu riêng biệt cho PDB kế toán và PDB bán hàng để chặn đăng nhập nhầm môi trường, đồng thời kiểm tra `CON_NAME` lúc khởi động dịch vụ để fail-fast nếu cấu hình sai PDB."
+        knowledge: "Một listener Oracle điều phối kết nối tới nhiều PDB trong cùng CDB dựa vào `service_name`; nếu tệp cấu hình dịch vụ trỏ nhầm service name của PDB khác mà thông tin xác thực trùng khớp, kết nối vẫn hợp lệ nhưng truy cập dữ liệu của môi trường kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đợt tăng từ 100 lên 800 phiên báo cáo khiến tiến trình Oracle dùng nhiều bộ nhớ hơn giới hạn máy chủ; chỉ số PGA tăng mạnh khi nhiều truy vấn sắp xếp chạy đồng thời còn cấu hình SGA không thay đổi."
+        resolve: "Giới hạn lại độ đồng thời phiên báo cáo qua connection pool hoặc Oracle Database Resource Manager, thiết lập `PGA_AGGREGATE_LIMIT` an toàn để bảo vệ RAM hệ điều hành, và tối ưu các câu SQL báo cáo (bổ sung index, giảm độ lớn tập sắp xếp/hash) nhằm thu hẹp bộ nhớ workarea cho mỗi phiên."
+        knowledge: "Khác với SGA chia sẻ chung toàn instance, `PGA` được cấp phát riêng cho từng server process để chứa biến phiên và workarea của các phép `SORT`/`HASH JOIN`; khi số phiên chạy đồng thời tăng từ 100 lên 800, tổng PGA tăng theo số phiên và dễ vượt bộ nhớ máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ngay sau khi đổi service name cho PDB, ứng dụng Java bắt đầu nhận ORA-12514 theo từng đợt; listener vẫn hoạt động và một số công cụ quản trị kết nối được qua service cũ."
+        resolve: "Kiểm tra danh sách dịch vụ đã đăng ký với listener bằng `lsnrctl services` và `V$SERVICES` trong PDB, tạo và bật service mới qua `DBMS_SERVICE` (hoặc `srvctl`), lưu trạng thái PDB bằng `ALTER PLUGGABLE DATABASE ... SAVE STATE` và cập nhật đồng loạt JDBC URL trước khi gỡ service cũ."
+        knowledge: "`ORA-12514` phát sinh khi listener không tìm thấy `service_name` mà client yêu cầu trong bảng dịch vụ được instance đăng ký; đổi tên service chưa đăng ký xong lên listener hoặc còn pod giữ cấu hình cũ sau khi gỡ service sẽ gây lỗi gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý tablespace, undo, redo và phiên làm việc"
+    cases:
+      - index: 0
+        situation: "Job tổng hợp doanh thu sắp xếp và nhóm dữ liệu trên hàng chục triệu giao dịch; giữa giờ cao điểm, truy vấn báo lỗi không cấp phát được không gian TEMP dù tablespace chứa bảng giao dịch vẫn còn nhiều dung lượng."
+        resolve: "Tra cứu `V$TEMPSEG_USAGE` để xác định câu truy vấn tiêu thụ nhiều TEMP nhất, tối ưu kế hoạch thực thi (thêm index phục vụ `ORDER BY`/`GROUP BY`, lọc dữ liệu sớm hơn) để giảm dữ liệu tràn đĩa và mở rộng dung lượng `TEMP` tablespace hoặc bật `AUTOEXTEND` có `MAXSIZE` phù hợp."
+        knowledge: "Tablespace dữ liệu nghiệp vụ và `TEMP` tablespace là hai vùng tách biệt; khi bộ nhớ workarea trong PGA không đủ cho phép `SORT`, `HASH JOIN` hoặc bảng tạm toàn cục, Oracle ghi phần tràn xuống `TEMP` nên vùng này có thể cạn riêng dù tablespace bảng vẫn còn trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một báo cáo đọc dữ liệu liên tục trong hơn một giờ, đồng thời hệ thống xử lý nhiều giao dịch cập nhật cùng bảng; báo cáo thỉnh thoảng gặp ORA-01555 trong khi các truy vấn ngắn chạy bình thường."
+        resolve: "Tối ưu SQL để rút ngắn thời gian chạy báo cáo xuống dưới cửa sổ giữ undo (hoặc đẩy báo cáo nặng sang standby Active Data Guard / tách đọc theo lô nhỏ), đồng thời mở rộng dung lượng `UNDO` tablespace và tăng `UNDO_RETENTION` vượt thời gian thực thi của báo cáo dài nhất."
+        knowledge: "Oracle sử dụng dữ liệu trong `UNDO` để tái tạo ảnh nhất quán tại thời điểm câu truy vấn đọc bắt đầu (read consistency); khi báo cáo chạy quá lâu trong lúc giao dịch khác liên tục ghi đè lên các block `UNDO` cũ trước khi báo cáo đọc tới, Oracle báo lỗi `ORA-01555: snapshot too old`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Bảng ghi sự kiện tăng nhanh sau khi mở rộng số thiết bị; lệnh INSERT bắt đầu báo không thể mở rộng segment trong tablespace, dù ổ đĩa vật lý vẫn còn trống và cấu hình autoextend của datafile chưa được kiểm tra."
+        resolve: "Kiểm tra `DBA_DATA_FILES` để xác định datafile đã tắt `AUTOEXTEND` hoặc chạm ngưỡng `MAXBYTES` (hoặc giới hạn ~32 GiB của smallfile datafile block 8 KB), sau đó bật `AUTOEXTEND ON` với `MAXSIZE` phù hợp hoặc bổ sung thêm datafile mới cho tablespace kết hợp chính sách lưu trữ/xóa phân vùng cũ."
+        knowledge: "Khả năng mở rộng segment phụ thuộc vào dung lượng trống bên trong các datafile thuộc tablespace đó và giới hạn tăng trưởng của chúng (`MAXSIZE`), hoàn toàn độc lập với dung lượng trống còn lại trên phân vùng ổ đĩa vật lý của hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong giờ đóng sổ, nhiều lệnh COMMIT nhỏ làm thời gian chờ ghi redo tăng bất thường; theo dõi hệ thống cho thấy log switch diễn ra thường xuyên, trong khi CPU của máy chủ cơ sở dữ liệu chưa quá tải."
+        resolve: "Gom các thao tác ghi nhỏ thành xử lý theo lô (batch commit hợp lý thay vì commit từng bản ghi), tăng kích thước các nhóm `online redo log` để giảm tần suất log switch về mức ổn định (khoảng 15–30 phút/lần lúc cao điểm) và kiểm tra băng thông/độ trễ I/O của ổ đĩa chứa redo log."
+        knowledge: "Mỗi lệnh `COMMIT` buộc tiến trình `LGWR` ghi đồng bộ redo buffer xuống đĩa (`log file sync`); quá nhiều commit nhỏ gây nghẽn I/O ghi đồng bộ và kích thước file redo nhỏ khiến `log switch` xảy ra liên tục kèm checkpoint dù CPU còn dư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API dùng connection pool giữ hàng trăm phiên Oracle; sau khi ứng dụng bị ngắt mạng đột ngột, số session ở trạng thái INACTIVE không giảm ngay và đội vận hành chưa phân biệt được phiên nhàn rỗi với phiên còn giữ tài nguyên giao dịch."
+        resolve: "Đối chiếu `V$SESSION` với `V$TRANSACTION` (và `V$LOCK`) để tách biệt phiên `INACTIVE` sạch với phiên đang mở giao dịch treo giữ khóa, cấu hình `SQLNET.EXPIRE_TIME` (Dead Connection Detection) trong `sqlnet.ora` hoặc `IDLE_TIME` trong profile để thu hồi kết nối chết, đồng thời tinh chỉnh kiểm tra hợp lệ và timeout ở pool Java."
+        knowledge: "Khi kết nối TCP từ client đứt đột ngột không có gói đóng phiên, Oracle server process giữ session ở trạng thái `INACTIVE` tới khi phát hiện chết hoặc bị thu hồi; trạng thái `INACTIVE` chỉ cho biết phiên hiện không chạy SQL chứ không đồng nghĩa phiên đã commit hay nhả hết khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế schema, kiểu dữ liệu và ràng buộc toàn vẹn"
+    cases:
+      - index: 0
+        situation: "Ứng dụng quốc tế lưu tên khách hàng có dấu vào cột VARCHAR2 giới hạn theo byte; dữ liệu tiếng Việt và tiếng Nhật thường bị từ chối vì độ dài, trong khi tên tiếng Anh với cùng số ký tự vẫn lưu được."
+        resolve: "Chuyển khai báo cột từ mặc định `BYTE` sang `CHAR` (ví dụ `VARCHAR2(100 CHAR)`), đặt `NLS_LENGTH_SEMANTICS=CHAR` cho các đối tượng tạo mới và kiểm tra bộ mã cơ sở dữ liệu (`AL32UTF8`) để mọi ngôn ngữ có thể lưu đủ số ký tự thiết kế."
+        knowledge: "Với bộ mã đa byte như `AL32UTF8` và mặc định `NLS_LENGTH_SEMANTICS=BYTE`, `VARCHAR2(N)` giới hạn theo số byte thay vì số ký tự; chữ tiếng Việt có dấu hay tiếng Nhật chiếm 2–4 byte mỗi ký tự nên vượt trần byte nhanh hơn chữ ASCII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống thu phí dùng cột NUMBER có precision và scale không phù hợp với số tiền cần lưu; các khoản phí nhỏ sau khi nhập được làm tròn khác kỳ vọng và báo cáo tổng hợp chênh lệch so với hệ thống nguồn."
+        resolve: "Mở rộng `precision` và `scale` của cột `NUMBER(p, s)` ở cả bảng thu phí lẫn bảng tổng hợp theo độ chính xác nhỏ nhất của nghiệp vụ (ví dụ `NUMBER(19, 4)` hoặc `NUMBER(19, 6)`), đồng thời rà soát lớp ánh xạ `BigDecimal` trong Java để bảo toàn đúng scale trước khi ghi."
+        knowledge: "Trong Oracle, khi gán giá trị có số chữ số sau dấu phẩy lớn hơn `scale` (`s`) của cột `NUMBER(p, s)`, hệ thống tự động làm tròn về `s` chữ số mà không báo lỗi (chỉ lỗi `ORA-01438` khi vượt phần nguyên `p - s`), gây sai lệch cộng dồn trên hàng loạt khoản phí nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng đặt chuyến bay lưu thời gian bay dưới nhiều kiểu DATE, TIMESTAMP và TIMESTAMP WITH TIME ZONE; khi người dùng đổi múi giờ, một số mốc hiển thị lệch hoặc mất phần giây so với dữ liệu ban đầu."
+        resolve: "Chuẩn hóa cột lưu thời gian sự kiện hàng không sang `TIMESTAMP WITH TIME ZONE` (gắn vùng múi giờ IANA chuẩn như `Asia/Ho_Chi_Minh`) hoặc thống nhất lưu `TIMESTAMP` theo UTC kèm cột múi giờ sân bay riêng; tránh trung gian qua kiểu `DATE` để không cắt mất phần phân số giây."
+        knowledge: "Kiểu `DATE` của Oracle chỉ lưu độ chính xác tới giây và không mang thông tin múi giờ; `TIMESTAMP` bổ sung phần giây lẻ nhưng vẫn thiếu múi giờ; chỉ `TIMESTAMP WITH TIME ZONE` mới lưu cả phần giây lẻ lẫn múi giờ để quy đổi nhất quán khi hiển thị toàn cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm phát triển kỳ vọng unique constraint trên email sẽ ngăn mọi hồ sơ chưa nhập email trùng nhau; sau đợt nhập dữ liệu, nhiều hồ sơ có email NULL cùng tồn tại và quy trình đối soát gặp trường hợp không xác định được bản ghi."
+        resolve: "Nếu nghiệp vụ cho phép nhiều người chưa có email nhưng email đã nhập phải duy nhất, không dùng cột `email` làm khóa đối soát khi giá trị là `NULL` mà dùng khóa định danh riêng (`customer_id`); nếu chỉ cho phép tối đa một bản ghi thiếu email, đặt ràng buộc `NOT NULL` hoặc dùng function-based unique index thay thế giá trị `NULL`."
+        knowledge: "Theo chuẩn SQL và cấu trúc B-tree index của Oracle, các giá trị `NULL` không được xem là bằng nhau và khóa B-tree toàn `NULL` không được đưa vào index; do đó unique constraint trên cột cho phép `NULL` vẫn cho phép tồn tại nhiều hàng có `email IS NULL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Khi người quản trị xóa một khách hàng thử nghiệm, Oracle báo ORA-02292 do dữ liệu đơn hàng còn tham chiếu đến bản ghi đó; ứng dụng cần giữ lịch sử giao dịch nhưng luồng xóa tài khoản chưa xử lý quan hệ khóa ngoại."
+        resolve: "Chuyển luồng xóa tài khoản thành xóa mềm (cập nhật cột trạng thái `status` hoặc `deleted_at` kết hợp ẩn danh thông tin định danh cá nhân nếu cần tuân thủ bảo mật) thay vì xóa vật lý; không bật `ON DELETE CASCADE` vì sẽ xóa mất dữ liệu lịch sử đơn hàng bắt buộc phải lưu giữ."
+        knowledge: "Ràng buộc khóa ngoại mặc định từ chối xóa bản ghi cha khi còn bản ghi con tham chiếu (`ORA-02292: integrity constraint violated - child record found`) để bảo toàn toàn vẹn tham chiếu; khi lịch sử bảng con không thể xóa theo cha, nghiệp vụ phải dùng xóa mềm thay vì xóa dòng gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Truy vấn SQL, phân vùng, hàm phân tích và NLS"
+    cases:
+      - index: 0
+        situation: "Bảng giao dịch được partition theo tháng nhưng một phần báo cáo chỉ lọc theo chuỗi hiển thị của ngày; sau khi thêm nhiều partition, thời gian quét tăng mạnh và nhóm cần đối chiếu điều kiện truy vấn với cơ chế partition pruning."
+        resolve: "Sửa mệnh đề `WHERE` để lọc trực tiếp trên cột khóa phân vùng kiểu `DATE`/`TIMESTAMP` bằng điều kiện khoảng (`tx_date >= TO_DATE(...) AND tx_date < TO_DATE(...) + 1`) thay vì bọc hàm chuyển chuỗi (`TO_CHAR(tx_date, ...)`), sau đó đối chiếu execution plan để xác nhận đã chuyển về `PARTITION RANGE SINGLE`/`ITERATOR`."
+        knowledge: "Partition pruning chỉ hoạt động khi bộ lọc tác động trực tiếp lên cột khóa phân vùng ở đúng kiểu dữ liệu (sargable predicate); bọc cột khóa trong hàm như `TO_CHAR(...)` khiến optimizer không tính được dải partition mục tiêu và buộc phải quét `PARTITION RANGE ALL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Báo cáo liệt kê tất cả khách hàng kể cả người chưa có đơn hàng bằng LEFT JOIN, nhưng điều kiện lọc trạng thái đơn được đặt ở WHERE; khách hàng chưa mua hàng biến mất khỏi kết quả sau lần tối ưu SQL."
+        resolve: "Đưa điều kiện lọc thuộc bảng bên phải (`o.status = 'COMPLETED'`) từ mệnh đề `WHERE` vào trong điều kiện nối `ON` của `LEFT JOIN`, giúp giữ nguyên mọi dòng khách hàng bên trái ngay cả khi không có đơn hàng thỏa trạng thái đó."
+        knowledge: "Theo thứ tự xử lý SQL, `LEFT JOIN` thực hiện nối trước rồi mệnh đề `WHERE` mới lọc kết quả sau nối; với khách chưa có đơn hàng, các cột bảng `orders` đều là `NULL` nên điều kiện `o.status = ...` tại `WHERE` loại bỏ hết những khách hàng này và vô tình biến `LEFT JOIN` thành `INNER JOIN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API lấy đơn hàng mới nhất của từng khách dùng RANK trên thời điểm tạo; khi hai đơn có cùng timestamp, có khách nhận hai bản ghi thay vì một và luồng đồng bộ phía Java chỉ xử lý được một kết quả."
+        resolve: "Thay `RANK()` bằng `ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY created_at DESC, order_id DESC)` rồi lọc `rn = 1`, bổ sung `order_id DESC` làm tiêu chí phân định khi trùng thời điểm để mỗi khách luôn nhận đúng một đơn hàng duy nhất."
+        knowledge: "Hàm `RANK()` cấp cùng hạng `1` cho các dòng đồng giá trị `created_at` trong cùng phân vùng, dẫn đến trả nhiều bản ghi khi trùng mốc thời gian; `ROW_NUMBER()` gán thứ tự duy nhất `1, 2, 3...` và kết hợp cột tie-breaker bảo đảm tính xác định của kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một báo cáo ghép hàng nghìn mã hàng trong mỗi đơn bằng LISTAGG; đa số đơn trả kết quả bình thường nhưng đơn doanh nghiệp lớn báo lỗi chuỗi kết quả quá dài khi kết hợp các giá trị."
+        resolve: "Nếu báo cáo chỉ cần hiển thị tóm tắt độ dài hữu hạn, dùng tùy chọn `ON OVERFLOW TRUNCATE '...' WITH COUNT` (từ Oracle 12cR2+) trong `LISTAGG`; nếu bắt buộc xuất đầy đủ hàng nghìn mã hàng không cắt bớt, chuyển sang ghép dạng `CLOB` bằng `XMLAGG` hoặc `JSON_ARRAYAGG(... RETURNING CLOB)` (hoặc truy vấn chi tiết tách dòng)."
+        knowledge: "`LISTAGG` trả về kiểu `VARCHAR2` bị giới hạn tối đa 4000 byte (hoặc 32767 byte nếu bật `MAX_STRING_SIZE=EXTENDED`); khi tổng độ dài chuỗi ghép của một nhóm vượt ngưỡng này, Oracle ném lỗi `ORA-01489: result of string concatenation is too long`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Cùng một câu SQL lọc giao dịch bằng ngày viết dạng chuỗi chạy đúng trong môi trường kiểm thử nhưng lỗi hoặc lấy sai ngày ở môi trường production; hai môi trường có thiết lập NLS_DATE_FORMAT khác nhau."
+        resolve: "Loại bỏ hoàn toàn ép kiểu chuỗi-ngày ngầm định phụ thuộc `NLS_DATE_FORMAT`: luôn dùng `TO_DATE('2026-05-01', 'YYYY-MM-DD')` với định dạng tường minh, literal chuẩn ANSI `DATE '2026-05-01'`, hoặc truyền trực tiếp bind parameter kiểu ngày (`LocalDate`/`java.sql.Date`) từ tầng Java."
+        knowledge: "Khi so sánh cột `DATE` với chuỗi ký tự không kèm format mask, Oracle dùng tham số phiên `NLS_DATE_FORMAT` để chuyển đổi ngầm; khác biệt cấu hình `NLS` giữa client, môi trường test và production khiến cùng một chuỗi có thể gây lỗi hoặc hoán đổi ngày và tháng âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Job đồng bộ danh mục dùng MERGE để cập nhật và thêm sản phẩm; khi tệp đầu vào chứa nhiều dòng cho cùng một mã sản phẩm, lệnh lỗi do không xác định được tập dòng ổn định và một phần quy trình batch bị gián đoạn."
+        resolve: "Khử trùng lặp dữ liệu đầu vào ngay trong truy vấn con `USING (...)` trước khi vào `MERGE` (ví dụ dùng `ROW_NUMBER() OVER (PARTITION BY product_code ORDER BY updated_at DESC)` giữ bản ghi mới nhất, hoặc `GROUP BY` tổng hợp trước nếu nghiệp vụ cần cộng dồn), sau đó chạy lại lô bị lỗi trong transaction sạch."
+        knowledge: "Lệnh `MERGE` của Oracle yêu cầu một dòng ở bảng đích chỉ được khớp tối đa một dòng ở nguồn `USING` để xác định duy nhất thao tác `UPDATE`/`DELETE`; khi nguồn có nhiều dòng trùng khóa nối, Oracle ném lỗi `ORA-30926: unable to get a stable set of rows in the source tables`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Lập trình PL/SQL, xử lý lỗi và bảo mật mã lưu trữ"
+    cases:
+      - index: 0
+        situation: "Package PL/SQL đối soát hóa đơn duyệt từng hàng bằng vòng lặp và gọi SQL cập nhật riêng cho mỗi bản ghi; khi dữ liệu tăng từ 20 nghìn lên hai triệu hóa đơn, batch vượt khung giờ bảo trì dù kế hoạch truy vấn đơn lẻ không thay đổi nhiều."
+        resolve: "Ưu tiên viết lại bằng một lệnh SQL tập hợp duy nhất (`UPDATE` hoặc `MERGE` set-based); nếu bắt buộc phải xử lý logic theo từng lô trong PL/SQL, chuyển sang `BULK COLLECT` với mệnh đề `LIMIT` (ví dụ 500–1000 dòng mỗi đợt) kết hợp `FORALL` để cập nhật hàng loạt."
+        knowledge: "Thực thi câu SQL bên trong vòng lặp duyệt từng hàng (row-by-row) gây ra 2 triệu lượt chuyển ngữ cảnh (context switch) giữa động cơ PL/SQL và SQL; thao tác tập hợp hoặc `BULK COLLECT`/`FORALL` gộp nhiều bản ghi trong một lần chuyển ngữ cảnh giúp giảm mạnh chi phí CPU và thời gian batch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một procedure PL/SQL bắt WHEN OTHERS rồi ghi thông báo chung mà không chuyển tiếp lỗi; API Java nhận trạng thái hoàn tất nhưng bảng tổng hợp vẫn thiếu dữ liệu ở một số lần chạy."
+        resolve: "Gỡ bỏ cách bắt `WHEN OTHERS` nuốt lỗi: chỉ bắt đúng ngoại lệ có phương án xử lý phục hồi xác định, còn sau khi ghi log lỗi trong `WHEN OTHERS` bắt buộc gọi `RAISE;` (hoặc `RAISE_APPLICATION_ERROR`) để truyền lỗi lên Java thực hiện rollback và báo thất bại."
+        knowledge: "Trong PL/SQL, bắt `WHEN OTHERS` mà không ném lại ngoại lệ (`RAISE`) khiến thủ tục kết thúc bình thường trong mắt caller Java, vừa làm ứng dụng tưởng giao dịch thành công vừa có thể bỏ lại dữ liệu dở dang nếu giao dịch không được rollback đúng cách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm viết log nghiệp vụ bằng autonomous transaction bên trong procedure cập nhật đơn hàng; khi thao tác đơn hàng bị rollback, bảng log vẫn ghi nhận đã xử lý thành công khiến bộ phận đối soát không khớp dữ liệu."
+        resolve: "Không dùng `PRAGMA AUTONOMOUS_TRANSACTION` cho bản ghi phản ánh trạng thái thành công nghiệp vụ; đưa thao tác ghi log đối soát vào chung transaction chính để cùng commit hoặc rollback với đơn hàng, và chỉ giữ `AUTONOMOUS_TRANSACTION` cho mục đích ghi log lỗi kỹ thuật cần lưu vết ngay cả khi giao dịch chính rollback."
+        knowledge: "`PRAGMA AUTONOMOUS_TRANSACTION` tạo ra một giao dịch tách biệt hoàn toàn với giao dịch đang gọi; lệnh `COMMIT` bên trong khối tự trị có hiệu lực vĩnh viễn và không bị ảnh hưởng khi giao dịch chính bên ngoài bị `ROLLBACK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một chức năng tìm kiếm cho phép chọn cột sắp xếp từ tham số request rồi ghép trực tiếp vào dynamic SQL của PL/SQL; sau khi mở API cho đối tác, audit ghi nhận những câu truy vấn bất thường ngoài các cột được phép."
+        resolve: "Loại bỏ việc nối chuỗi trực tiếp tham số đầu vào vào dynamic SQL; dùng bảng ánh xạ whitelist (như `CASE` chỉ chấp nhận danh sách cột và hướng `ASC`/`DESC` hợp lệ cố định trong mã nguồn hoặc kiểm tra bằng `DBMS_ASSERT.SIMPLE_SQL_NAME` sau bước whitelist) và luôn dùng bind variable cho giá trị dữ liệu."
+        knowledge: "Bind variable không thể thay thế định danh SQL như tên cột trong `ORDER BY`, nên ghép trực tiếp tham số người dùng vào `EXECUTE IMMEDIATE` tạo lỗ hổng SQL Injection cho phép chèn biểu thức hoặc truy vấn con trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Procedure báo cáo dùng quyền của schema sở hữu và chạy thành công khi chủ schema đăng nhập trực tiếp; khi một tài khoản ứng dụng khác gọi qua package, truy cập vào bảng thuộc schema thứ ba gặp ORA-00942 dù quyền đó xuất hiện trong role."
+        resolve: "Cấp quyền `SELECT` (hoặc quyền đối tượng cần thiết) trên bảng của schema thứ ba trực tiếp cho schema sở hữu package (`GRANT SELECT ON schema3.table TO pkg_owner`) thay vì cấp qua `ROLE`, hoặc chuyển package sang `AUTHID CURRENT_USER` nếu thiết kế đòi hỏi dùng quyền trực tiếp của người gọi."
+        knowledge: "Procedure PL/SQL mặc định chạy theo `AUTHID DEFINER` (Definer's Rights) và không kích hoạt các `ROLE` được cấp khi thực thi trong named PL/SQL block; do đó quyền truy cập bảng thuộc schema khác bắt buộc phải được cấp trực tiếp cho chủ sở hữu procedure."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giao dịch, khóa (Locking) và mức cô lập dữ liệu"
+    cases:
+      - index: 0
+        situation: "Chức năng chuyển tiền cập nhật tài khoản nguồn, tài khoản đích và bảng lịch sử qua ba thao tác; khi thao tác cuối thất bại, số dư hai bên có lúc đã được commit trong khi bảng lịch sử không có giao dịch tương ứng."
+        resolve: "Tắt `autoCommit` ở JDBC (hoặc gom cả ba thao tác vào chung một transaction ở lớp dịch vụ/PL/SQL), chỉ gọi `COMMIT` sau khi cả ba bước trừ tiền, cộng tiền và ghi lịch sử đều thành công, và thực hiện `ROLLBACK` toàn bộ ngay khi bất kỳ bước nào ném lỗi."
+        knowledge: "Khi bật `autoCommit` hoặc chạy mỗi câu SQL trong một transaction riêng, hai lệnh cập nhật số dư đã được commit vĩnh viễn trước khi bước thứ ba chạy, khiến lỗi ở bước ghi lịch sử không thể hoàn tác số dư đã thay đổi và phá vỡ tính nguyên tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai dịch vụ xử lý đơn hàng và tồn kho cập nhật cùng hai bảng nhưng theo thứ tự ngược nhau; dưới tải đồng thời, một số transaction bị ORA-00060 và yêu cầu phía người dùng đôi khi phải thực hiện lại."
+        resolve: "Chuẩn hóa thứ tự khóa và cập nhật tài nguyên nhất quán giữa hai dịch vụ (ví dụ luôn cập nhật bảng đơn hàng trước bảng tồn kho và sắp xếp theo khóa chính tăng dần khi khóa nhiều dòng), giữ transaction thật ngắn và bổ sung cơ chế retry có backoff sau khi rollback khi gặp `ORA-00060`."
+        knowledge: "Deadlock (`ORA-00060`) xảy ra khi hai transaction giữ khóa ở hai tài nguyên khác nhau và chờ chéo lẫn nhau; Oracle tự động phát hiện vòng chờ và hủy câu lệnh trong một transaction để giải tỏa, đòi hỏi ứng dụng phải rollback/retry và thống nhất thứ tự lấy khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Worker lấy công việc chưa xử lý bằng SELECT FOR UPDATE NOWAIT để tránh xử lý trùng; khi hai worker tranh cùng hàng, một worker nhận lỗi không lấy được lock ngay và hàng đợi công việc có lúc ngừng tiến triển."
+        resolve: "Chuyển sang dùng `SELECT ... FOR UPDATE SKIP LOCKED` (lấy từng lô nhỏ với `FETCH FIRST N ROWS ONLY`) để mỗi worker tự động bỏ qua các hàng đang bị worker khác khóa và nhận ngay các công việc kế tiếp, hoặc dùng Oracle Advanced Queuing cho mô hình hàng đợi."
+        knowledge: "`FOR UPDATE NOWAIT` ném lỗi `ORA-00054` ngay khi hàng đầu tiên trong tập kết quả đang bị giữ khóa bởi phiên khác; trái lại, `SKIP LOCKED` bỏ qua các dòng đang có khóa và trả về các dòng tự do tiếp theo để nhiều worker xử lý song song không chặn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một giao dịch thanh toán thực hiện UPDATE rồi chờ phản hồi từ API bên ngoài trong 25 giây trước khi COMMIT; giờ cao điểm, nhiều phiên Oracle bị chặn ở lệnh cập nhật cùng dữ liệu dù truy vấn SQL thuần chỉ mất vài mili giây."
+        resolve: "Đưa lời gọi API bên ngoài ra khỏi transaction database: cập nhật trạng thái xử lý trung gian và `COMMIT` nhanh trong vài mili giây để nhả khóa, gọi API ngoài, rồi mở transaction ngắn thứ hai cập nhật kết quả cuối (hoặc dùng bảng Outbox xử lý bất đồng bộ)."
+        knowledge: "Khóa dòng (row-level lock) được Oracle giữ suốt từ lúc thực thi lệnh `UPDATE` cho đến khi `COMMIT` hoặc `ROLLBACK`; giữ khóa trong khi chờ I/O mạng bên ngoài 25 giây làm các phiên khác cần cập nhật cùng hàng bị chặn nối đuôi nhau và làm cạn connection pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Màn hình quản trị đọc số lượng sản phẩm còn hàng hai lần trong cùng request dưới mức cô lập READ COMMITTED; giữa hai lần đọc có giao dịch khác commit, khiến hai số liệu trong một thao tác hiển thị không giống nhau."
+        resolve: "Gộp hai lần truy vấn thành một câu lệnh duy nhất nếu có thể, hoặc bọc toàn bộ các truy vấn đọc của màn hình trong một transaction dùng `SET TRANSACTION READ ONLY` để toàn bộ request nhìn cùng một ảnh dữ liệu nhất quán tại một thời điểm."
+        knowledge: "Mức cô lập mặc định `READ COMMITTED` của Oracle bảo đảm tính nhất quán ở cấp từng câu lệnh SQL (statement-level), không khóa ảnh dữ liệu xuyên suốt cả transaction; các giao dịch khác commit ở giữa hai câu `SELECT` sẽ làm lần đọc sau nhìn thấy dữ liệu mới hơn (non-repeatable read)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một script bảo trì thay đổi cấu trúc bảng bằng DDL sau khi đã cập nhật bản ghi thử nghiệm; khi lệnh phía sau lỗi và script gọi ROLLBACK, các cập nhật trước DDL vẫn được lưu khiến nhóm nghĩ rollback không có hiệu lực."
+        resolve: "Tách riêng phần DML thử nghiệm khỏi phần DDL thay đổi cấu trúc: xác nhận hoặc `ROLLBACK` toàn bộ DML trước khi thực thi bất kỳ lệnh DDL nào, và không dựa vào khả năng rollback giao dịch để hoàn tác thay đổi dữ liệu đã chạy trước một lệnh DDL."
+        knowledge: "Trong Oracle, mọi lệnh `DDL` (`ALTER`, `CREATE`, `DROP`, `TRUNCATE`) đều tự động phát hành một `COMMIT` ngầm định trước và sau khi thực thi DDL; do đó mọi thao tác DML nằm trước lệnh DDL đã được commit vĩnh viễn và không thể `ROLLBACK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống đặt vé dùng mức cô lập SERIALIZABLE để giữ một cách nhìn nhất quán trong quy trình dài; khi nhiều người cùng thay đổi các hàng liên quan, một số transaction báo ORA-08177 dù luồng retry hiện tại xem đó là lỗi kết nối thông thường."
+        resolve: "Phân loại riêng `ORA-08177` (`can't serialize access for this transaction`) là lỗi xung đột đồng thời mức giao dịch để thực hiện `ROLLBACK` và retry lại toàn bộ transaction từ đầu (có backoff và giới hạn số lần thử), đồng thời rút ngắn độ dài transaction hoặc cân nhắc `READ COMMITTED` kèm kiểm soát phiên bản lạc quan (`version`) nếu tranh chấp cao."
+        knowledge: "Dưới mức cô lập `SERIALIZABLE`, khi transaction cố sửa bản ghi đã bị giao dịch khác thay đổi và commit sau thời điểm snapshot bắt đầu, Oracle ném `ORA-08177` nhằm bảo toàn tính tuần tự hóa; đây là lỗi xung đột dữ liệu bình thường cần chạy lại giao dịch chứ không phải lỗi mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Gateway ngắt request sau 5 giây đúng lúc ứng dụng Java gọi COMMIT; khi người dùng thử lại, hệ thống tạo hai yêu cầu thu tiền giống nhau vì phía ứng dụng không biết lần commit đầu đã thành công hay chưa."
+        resolve: "Bổ sung khóa idempotency duy nhất do client/nghiệp vụ sinh (cột `request_id` có `UNIQUE` constraint trong bảng thanh toán hoặc dùng Oracle Transaction Guard / Application Continuity trên hạ tầng hỗ trợ) để lần thử lại phát hiện giao dịch trước đã commit và trả kết quả cũ thay vì tạo giao dịch thu tiền thứ hai."
+        knowledge: "Nếu kết nối bị cắt ngay sau khi ứng dụng gửi lệnh `COMMIT`, client không nhận được gói phản hồi nên không xác định được giao dịch đã commit trên server hay chưa; thiếu cơ chế idempotency hoặc Transaction Guard sẽ dẫn tới thực hiện lặp giao dịch khi retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Lập chỉ mục, bộ tối ưu (Optimizer) và phân tích Execution Plan"
+    cases:
+      - index: 0
+        situation: "Bảng mã hợp đồng có index kết hợp trên (tenant_id, created_at), nhưng API thường chỉ lọc created_at trên toàn hệ thống; khi dữ liệu tăng, execution plan chuyển sang duyệt nhiều bản ghi dù index đã tồn tại."
+        resolve: "Tạo index riêng trên `(created_at)` (hoặc đảo thứ tự thành `(created_at, tenant_id)` nếu truy vấn lọc `created_at` toàn hệ thống chiếm đa số và không cần lọc riêng `tenant_id` đơn lẻ), đồng thời xem xét partition bảng theo `created_at` nếu dữ liệu lớn."
+        knowledge: "Index B-tree ghép `(tenant_id, created_at)` sắp xếp khóa theo `tenant_id` trước; khi điều kiện lọc bỏ qua cột dẫn đầu `tenant_id`, Oracle không thể dùng `INDEX RANGE SCAN` thông thường mà phải rơi sang `FULL TABLE SCAN` hoặc `INDEX SKIP SCAN` (chỉ hiệu quả nếu số `tenant_id` rất ít)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Màn hình tìm khách hàng dùng UPPER(name) để so khớp không phân biệt chữ hoa chữ thường; index B-tree trên cột name có sẵn nhưng một số truy vấn vẫn quét toàn bảng và độ trễ tăng theo số lượng khách hàng."
+        resolve: "Tạo function-based index trên biểu thức tương ứng: `CREATE INDEX idx_cust_upper_name ON customers(UPPER(name))` (hoặc từ Oracle 12cR2 dùng cột có collation không phân biệt hoa thường `BINARY_CI`), sau đó thu thập lại thống kê bảng để optimizer chọn `INDEX RANGE SCAN`."
+        knowledge: "Bọc cột trong hàm `UPPER(name)` ở mệnh đề `WHERE` làm vô hiệu hóa B-tree index thông thường trên `name` vì index lưu giá trị gốc phân biệt hoa thường; optimizer chỉ dùng được index khi có function-based index (hoặc virtual column được đánh index) khớp đúng biểu thức đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phân tích tạo bitmap index cho cột trạng thái ít giá trị trên bảng đơn hàng nhận hàng nghìn UPDATE mỗi giây; sau thay đổi, các giao dịch ghi bắt đầu chờ khóa nhiều hơn dù truy vấn thống kê đọc nhanh hơn."
+        resolve: "Gỡ bỏ ngay `bitmap index` trên bảng đơn hàng OLTP có tải ghi/cập nhật cao, thay bằng B-tree index (ghép với cột có tính chọn lọc cao hơn hoặc virtual column chỉ đánh index các trạng thái hiếm) và chuyển nhu cầu thống kê nặng sang read-replica/data warehouse nếu cần dùng bitmap index."
+        knowledge: "Một mục trong `bitmap index` đại diện cho rất nhiều hàng nằm trong một dải `ROWID`; khi một phiên sửa cột được đánh bitmap index trên một hàng, Oracle phải khóa toàn bộ bitmap segment liên quan và chặn các lệnh `INSERT`/`UPDATE` đồng thời chạm vào cùng dải đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau đợt nhập 40 triệu bản ghi, câu SQL tổng hợp trước đây chạy bằng index bỗng chuyển sang full table scan và chậm hơn rõ rệt; nhóm chưa kiểm tra thống kê optimizer và phân bố dữ liệu mới sau import."
+        resolve: "Chạy `DBMS_STATS.GATHER_TABLE_STATS` (kèm thu thập histogram cho các cột có phân bố dữ liệu lệch) ngay sau khi nạp 40 triệu bản ghi, rồi kiểm tra lại kế hoạch thực thi và hiệu quả index trên phân bố dữ liệu mới."
+        knowledge: "Cost-Based Optimizer (CBO) tính toán chi phí giữa `INDEX SCAN` và `FULL TABLE SCAN` dựa vào thống kê bảng, số dòng và phân bố min/max trong data dictionary; sau khi nạp thêm 40 triệu bản ghi mà chưa cập nhật statistics, ước lượng cardinality bị sai lệch hoặc dữ liệu vượt biên thống kê cũ khiến CBO chọn kế hoạch kém tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Truy vấn đơn hàng dùng bind variable cho tenant_id; với tenant nhỏ truy vấn chỉ mất vài mili giây nhưng với tenant rất lớn mất hàng chục giây, trong khi một execution plan được tái sử dụng qua các lần gọi."
+        resolve: "Thu thập histogram cho cột `tenant_id` bị nghiêng lệch dữ liệu, xác nhận Adaptive Cursor Sharing đang hoạt động để tách child cursor riêng cho nhóm tenant nhỏ (nested loop/index) và tenant khổng lồ (hash join/full scan), hoặc tách riêng câu truy vấn/cố định SQL Plan Baseline phù hợp cho tenant lớn."
+        knowledge: "Khi dùng bind variable, lần hard parse đầu tiên thực hiện bind peeking lấy giá trị cụ thể đầu tiên (như tenant nhỏ) để lập plan và dùng chung trong shared pool; với dữ liệu lệch cực lớn giữa các tenant, một plan duy nhất không phù hợp cho cả tập nhỏ lẫn tập khổng lồ nếu Adaptive Cursor Sharing chưa tách được plan riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Kết quả EXPLAIN PLAN dự kiến dùng index nhưng khi truy vấn chạy trong sản xuất lại đọc nhiều block và đi qua bước join khác; người phân tích chỉ có bản kế hoạch dự kiến và chưa thu thập số hàng thực tế từng bước."
+        resolve: "Thu thập kế hoạch thực thi thực tế khi truy vấn chạy bằng hint `/*+ GATHER_PLAN_STATISTICS */` hoặc xem trực tiếp từ bộ nhớ qua `DBMS_XPLAN.DISPLAY_CURSOR(sql_id, child_number, 'ALLSTATS LAST')` (hoặc SQL Monitor) để đối chiếu `E-Rows` với `A-Rows` và `Buffers` ở từng bước."
+        knowledge: "`EXPLAIN PLAN` chỉ tạo bản kế hoạch dự đoán tĩnh không chạy thật và không phản ánh bind peeking hay trạng thái runtime; chỉ `DBMS_XPLAN.DISPLAY_CURSOR` với thống kê thực thi mới cho biết chính xác kế hoạch thực tế đang chạy và bước nào ước lượng sai số dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API phân trang hóa đơn dùng OFFSET 500000 FETCH NEXT 20 ROWS theo ngày phát hành; trang đầu trả nhanh nhưng các trang sâu tốn nhiều thời gian và dữ liệu thay đổi giữa hai lần xem tạo bản ghi lặp trên các trang."
+        resolve: "Chuyển sang phân trang bằng con trỏ/keyset (seek pagination) dựa trên cặp khóa sắp xếp duy nhất như `(issue_date, invoice_id)` kèm index tương ứng: lọc bản ghi đứng sau phần tử cuối trang trước kết hợp `FETCH FIRST 20 ROWS ONLY` để truy cập thẳng với chi phí ổn định và không bị trượt lặp trang."
+        knowledge: "`OFFSET 500000` vẫn buộc Oracle đọc và sắp xếp qua toàn bộ 500.000 dòng đầu trước khi bỏ đi để trả 20 dòng kế tiếp, đồng thời mọi thay đổi chèn/xóa ở vùng đầu giữa hai lần gọi sẽ làm dịch chuyển vị trí offset gây trùng lặp hoặc sót bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Bảng sự kiện được partition theo ngày và điều kiện thời gian nhận từ API; một phiên bản ứng dụng áp dụng hàm TRUNC lên cột thời gian trong WHERE, làm truy vấn phải đọc nhiều partition hơn so với phiên bản trước."
+        resolve: "Loại bỏ hàm `TRUNC` trên cột khóa phân vùng trong `WHERE`, viết lại điều kiện thành khoảng liên tục trên cột gốc (`event_time >= :from_date AND event_time < :to_date_exclusive`), rồi kiểm tra `Pstart`/`Pstop` trong execution plan để bảo đảm partition pruning hoạt động trở lại."
+        knowledge: "Cũng giống index B-tree, bọc cột khóa phân vùng trong hàm `TRUNC(event_time)` làm bộ tối ưu không thể ánh xạ trực tiếp điều kiện lọc vào ranh giới partition (trừ khi bảng được partition trên virtual column tương ứng), dẫn đến quét nhiều partition thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội phát triển thêm nhiều index riêng lẻ cho mỗi trường tìm kiếm của bảng hóa đơn; sau vài tháng, insert và update chậm rõ rệt còn chi phí lưu trữ index tăng, dù chỉ một số ít truy vấn được cải thiện."
+        resolve: "Theo dõi tần suất sử dụng thực tế của các index (qua `DBA_INDEX_USAGE` hoặc giám sát plan), loại bỏ các index không được dùng hoặc bị bao phủ bởi prefix của index ghép khác, và hợp nhất thành ít compound index được thiết kế chuẩn theo các truy vấn trọng yếu."
+        knowledge: "Mỗi index bổ sung buộc Oracle phải cập nhật thêm một cây B-tree cùng `redo` và `undo` tương ứng cho mọi thao tác `INSERT`, `DELETE` và `UPDATE` tác động tới cột trong index; tạo quá nhiều index đơn lẻ làm giảm mạnh thông lượng ghi OLTP và tốn bộ đệm/đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Optimizer ước lượng phép join giữa bảng đơn hàng và chi tiết trả vài trăm dòng nhưng thực tế có hàng triệu dòng do một số khách hàng có đơn rất lớn; execution plan chọn nested loops khiến báo cáo cuối tháng chậm bất thường."
+        resolve: "Thu thập histogram cho các cột có dữ liệu nghiêng lệch mạnh và tạo extended statistics cho nhóm cột có tương quan, kiểm tra lại ước lượng `E-Rows` so với `A-Rows` qua `DISPLAY_CURSOR`, và dùng SQL Plan Baseline hoặc hint phù hợp cho truy vấn báo cáo lớn để chuyển sang `HASH JOIN`."
+        knowledge: "`NESTED LOOPS` hiệu quả khi tập nguồn ngoài nhỏ (vài chục đến vài trăm dòng), nhưng tốn chi phí duyệt index lặp lại khổng lồ khi tập ngoài thực tế có hàng triệu dòng; ước lượng thiếu cardinality khiến CBO chọn nhầm `NESTED LOOPS` thay cho `HASH JOIN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân quyền, kiểm toán (Audit) và mã hóa TDE"
+    cases:
+      - index: 0
+        situation: "Một bảng dữ liệu tài chính chứa thông tin nhạy cảm được ứng dụng phân quyền bằng role chung; tài khoản chỉ thực hiện báo cáo vẫn có thể đọc các cột không phục vụ công việc sau khi một role được cấp thêm quyền."
+        resolve: "Tách role riêng theo từng chức năng tối thiểu, thu hồi quyền `SELECT` trực tiếp trên bảng gốc đối với tài khoản báo cáo và cấp quyền thông qua `VIEW` chỉ gồm các cột được phép (hoặc bật Column-level VPD / Oracle Data Redaction để che giấu cột nhạy cảm)."
+        knowledge: "Quyền `SELECT` cấp ở mức bảng cho phép đọc mọi cột của bảng đó, và mọi người dùng được gán cùng `ROLE` sẽ tự động nhận thêm mọi quyền mới gán vào role; cần phân tách role theo đặc quyền tối thiểu kết hợp `VIEW`/Data Redaction để kiểm soát truy cập cấp cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống bật audit cho mọi thao tác SELECT trên bảng giao dịch có lưu lượng đọc rất cao; lượng bản ghi audit và chi phí ghi tăng mạnh nhưng đội kiểm toán vẫn chưa phân biệt được truy cập hợp lệ với truy cập bất thường."
+        resolve: "Thu hẹp chính sách Unified Auditing có điều kiện (`WHEN`): loại trừ luồng ứng dụng chuẩn hợp lệ hoặc tập trung audit vào phiên ngoài tầng ứng dụng (truy cập ad-hoc của người dùng/DBA), thao tác tài khoản đặc quyền, thay đổi `DDL`/`DCL` và các lần truy cập bị từ chối, kèm quy trình dọn/lưu trữ bảng audit định kỳ."
+        knowledge: "Audit vô điều kiện mọi lệnh `SELECT` trên bảng OLTP đọc nhiều làm bùng nổ I/O ghi audit và tạo khối lượng nhiễu quá lớn, khiến đội kiểm toán khó lọc ra hành vi rà quét hoặc truy xuất bất thường thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi kích hoạt mã hóa TDE cho tablespace, việc khởi động lại Oracle trên máy dự phòng khiến một số dữ liệu không truy cập được; nhật ký chỉ ra keystore chưa ở trạng thái mở dù các datafile vẫn tồn tại."
+        resolve: "Thiết lập Auto-Login Keystore (`cwallet.sso`) trên môi trường cho phép mở ví tự động khi instance khởi động (hoặc tích hợp bước mở software keystore vào quy trình startup vận hành), đồng thời sao lưu và đồng bộ tệp keystore mới nhất sang máy chủ dự phòng."
+        knowledge: "Transparent Data Encryption (TDE) mã hóa dữ liệu trên đĩa nhưng giữ master key bên ngoài datafile trong keystore (wallet); nếu dùng password keystore mà chưa mở lại ví sau khi khởi động lại hoặc chưa đồng bộ ví sang standby, Oracle không thể giải mã các tablespace đã mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Sao lưu, phục hồi RMAN và kiến trúc dự phòng Data Guard"
+    cases:
+      - index: 0
+        situation: "Đội vận hành có bản sao lưu RMAN của database mỗi tối nhưng không xác nhận đủ archived redo log cần thiết; sau khi người dùng xóa nhầm bảng lúc 15 giờ, yêu cầu khôi phục về thời điểm ngay trước khi xóa gặp khoảng trống dữ liệu phục hồi."
+        resolve: "Bật `ARCHIVELOG` đầy đủ và cấu hình RMAN sao lưu archived redo log theo chu kỳ ngắn (ví dụ mỗi 15–30 phút) trước khi xóa log cũ, kết hợp định kỳ chạy `RESTORE VALIDATE` / diễn tập PITR để kiểm chứng chuỗi log liên tục; với sự cố vừa xảy ra nếu undo/recyclebin còn giữ, kiểm tra khả năng dùng `FLASHBACK TABLE`."
+        knowledge: "Bản backup RMAN hàng đêm chỉ khôi phục được tới thời điểm sao lưu; muốn thực hiện Point-In-Time Recovery (PITR) tới đúng 15 giờ trước lúc xóa bảng, RMAN bắt buộc phải có chuỗi `archived redo log` liên tục không đứt quãng từ lúc bắt đầu bản backup đó tới thời điểm mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Vùng Fast Recovery Area bị các archived log chiếm gần hết trong kỳ đối soát; Oracle bắt đầu cảnh báo không thể lưu trữ redo mới và ứng dụng ghi giao dịch gặp gián đoạn dù tablespace nghiệp vụ còn chỗ."
+        resolve: "Khẩn cấp sao lưu và dọn các archived log đã backup an toàn qua RMAN (`BACKUP ARCHIVELOG ALL DELETE INPUT`) hoặc tăng `DB_RECOVERY_FILE_DEST_SIZE` nếu ổ đĩa còn dư; về dài hạn rút ngắn chu kỳ backup/xóa archived log, tối ưu chính sách retention và đặt cảnh báo sớm khi FRA đạt 80%."
+        knowledge: "Khi `Fast Recovery Area` đầy 100% và tiến trình archiver không thể lưu các redo log đã chuyển đổi, các nhóm `online redo log` không được phép ghi đè vòng lặp, làm toàn bộ các lệnh ghi của ứng dụng bị treo (`archiver stuck`) dù tablespace dữ liệu vẫn còn dung lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một PDB chứa dữ liệu khách hàng bị thao tác nhầm trong khi các PDB khác trên cùng CDB vẫn hoạt động; nhóm vận hành cần đánh giá phạm vi phục hồi phù hợp từ các bản RMAN hiện có để không ảnh hưởng dữ liệu tenant khác."
+        resolve: "Thực hiện phục hồi RMAN giới hạn ở cấp PDB (`RESTORE PLUGGABLE DATABASE ...` và `RECOVER PLUGGABLE DATABASE ... UNTIL TIME ...`) hoặc khôi phục riêng bảng/PDB qua auxiliary instance (RMAN Table/PDB PITR) để đưa đúng PDB sự cố về trước thời điểm lỗi mà vẫn giữ các PDB khác hoạt động liên tục."
+        knowledge: "Kiến trúc CDB/PDB cho phép RMAN thực hiện sao lưu và Point-In-Time Recovery độc lập cho từng PDB riêng lẻ (hoặc từng bảng qua auxiliary instance) mà không phải tắt hay phục hồi lùi thời gian toàn bộ CDB làm mất dữ liệu của các tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống chạy primary Oracle và standby Data Guard để phục hồi thảm họa; sau khi đường truyền giữa hai trung tâm dữ liệu chập chờn, độ trễ apply redo tại standby tăng trong khi dashboard nghiệp vụ vẫn báo primary đang hoạt động bình thường."
+        resolve: "Giám sát trực tiếp `transport lag` và `apply lag` qua `V$DATAGUARD_STATS` (hoặc Data Guard Broker) với ngưỡng cảnh báo riêng độc lập với dashboard nghiệp vụ, kiểm tra và khắc phục đường truyền WAN, bật nén redo transport nếu băng thông hạn chế và xác nhận gap resolution hoàn tất để standby bắt kịp primary."
+        knowledge: "Trong chế độ Data Guard `Maximum Performance`, giao dịch trên primary vẫn commit bình thường mà không đợi standby áp dụng xong redo; do đó lỗi đường truyền chỉ làm tích tụ `transport lag` và `apply lag` trên standby, làm tăng rủi ro mất dữ liệu (RPO) nếu primary gặp sự cố lúc đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tích hợp ứng dụng Java/JDBC và quản lý kết nối Oracle"
+    cases:
+      - index: 0
+        situation: "Ứng dụng Java kết nối đến Oracle bằng JDBC URL cũ chứa SID, nhưng môi trường mới công bố service name của PDB; kết nối trong một môi trường bị từ chối, còn công cụ quản trị dùng service name vẫn đăng nhập được."
+        resolve: "Chuyển đổi JDBC URL của ứng dụng từ cú pháp SID (`jdbc:oracle:thin:@host:1521:SID`) sang cú pháp service name (`jdbc:oracle:thin:@//host:1521/pdb_service_name` hoặc descriptor `(SERVICE_NAME=...)`) đồng nhất trên tất cả môi trường."
+        knowledge: "Trong kiến trúc CDB/PDB, các PDB không có SID riêng mà được định danh và định tuyến qua `SERVICE_NAME` đăng ký với listener; sử dụng cú pháp `:SID` trong JDBC Thin URL khiến listener tìm instance theo SID thay vì service của PDB và từ chối kết nối (`ORA-12505`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ Spring Boot mở và giữ JDBC Connection khi thực hiện gọi HTTP ra bên ngoài; trong đợt giảm giá, pool chạm mức kết nối tối đa dù số session Oracle xử lý SQL tại một thời điểm không cao."
+        resolve: "Tách lời gọi HTTP bên ngoài ra khỏi phạm vi `@Transactional` và tắt `spring.jpa.open-in-view` (`false`), chỉ mở transaction và giữ kết nối DB quanh các thao tác truy vấn/cập nhật ngắn gọn, còn giao tiếp HTTP thực hiện trước hoặc sau transaction (kèm Outbox nếu cần đảm bảo đồng bộ)."
+        knowledge: "Trong Spring Boot, kết nối pool được giữ suốt vòng đời của `@Transactional` (hoặc suốt HTTP request nếu bật Open Session In View); chờ phản hồi HTTP bên ngoài trong lúc giữ `Connection` làm các phiên Oracle đứng `INACTIVE` nhưng vẫn chiếm trọn khe của pool Java."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một job Java dùng PreparedStatement để ghi hàng trăm nghìn hóa đơn nhưng tạo và đóng statement cho từng bản ghi; CPU phía ứng dụng và số lần thực thi round trip tăng, khiến tốc độ nạp dữ liệu thấp hơn dự kiến."
+        resolve: "Tạo một `PreparedStatement` duy nhất bên ngoài vòng lặp trong `try-with-resources`, gom các bản ghi bằng `addBatch()` và thực thi `executeBatch()` theo lô kích thước hợp lý (ví dụ 500–1000 dòng mỗi đợt), đồng thời bật statement caching của Oracle JDBC/pool (hoặc UCP)."
+        knowledge: "Tạo/đóng `PreparedStatement` và gọi `executeUpdate()` cho từng dòng một trên hàng trăm nghìn bản ghi tạo ra hàng trăm nghìn lượt round-trip mạng và lặp lại chi phí quản lý cursor; `executeBatch()` gom nhiều bộ tham số trong mỗi lượt gửi mạng giúp tăng thông lượng nạp lên nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API Java đọc CLOB chứa nội dung hợp đồng qua ResultSet rồi truyền dần cho client; khi khách hủy tải giữa chừng, cursor và Connection không được giải phóng đúng lúc và số phiên đang dùng trong pool tăng dần qua mỗi đợt tải."
+        resolve: "Đọc nội dung `CLOB` vào luồng đệm hoặc tệp tạm trên máy chủ, gọi `clob.free()` và đóng ngay `ResultSet`, `Statement`, `Connection` trong `try-with-resources` trước khi stream dữ liệu HTTP ra cho client (hoặc chuyển sang tải bất đồng bộ), bảo đảm giải phóng tài nguyên DB ngay cả khi client ngắt tải."
+        knowledge: "Đối tượng `CLOB` đọc từ `ResultSet` giữ LOB locator và gắn với `Connection`/cursor mở cho đến khi được giải phóng tường minh hoặc đóng kết nối; stream trực tiếp từ `CLOB` ra HTTP response mà thiếu đóng tài nguyên trong `finally`/`try-with-resources` khi client hủy tải sẽ gây rò rỉ cả cursor lẫn kết nối pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng Java đặt autoCommit=false để thực hiện hai thao tác Oracle; khi bước thứ hai ném SQLException, code chỉ đóng Connection ở nhánh thành công nên các request sau bắt đầu chờ pool và trạng thái giao dịch treo cần được kiểm tra."
+        resolve: "Quản lý `Connection` bằng `try-with-resources` (hoặc khối `finally`), gọi `connection.rollback()` tường minh trong khối `catch` trước khi đóng, khôi phục `setAutoCommit(true)` nếu pool không tự reset, và ưu tiên chuyển sang quản lý transaction khai báo của framework để tự động rollback và trả kết nối ở mọi nhánh lỗi."
+        knowledge: "Không gọi `close()` ở nhánh ngoại lệ làm kết nối không bao giờ được hoàn trả về pool; hơn nữa với `autoCommit=false`, các thay đổi ở bước 1 vẫn mở transaction và giữ khóa hàng trên Oracle cho tới khi gọi `ROLLBACK` hoặc đóng phiên vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau khi cơ sở dữ liệu Oracle chuyển vai trò trong đợt diễn tập failover, một số pod Java tiếp tục mượn kết nối vật lý cũ từ pool và gặp lỗi socket; các pod khởi động mới dùng cùng service vẫn truy vấn được."
+        resolve: "Sử dụng Oracle UCP tích hợp Fast Connection Failover (FCF) nhận thông báo ONS/FAN để dọn sạch kết nối tới node cũ ngay lập tức khi failover, hoặc cấu hình kiểm tra tính hợp lệ kết nối (`isValid`/validation), `maxLifetime` hợp lý và cơ chế retry an toàn cho thao tác đọc/idempotent."
+        knowledge: "Sau khi chuyển vai trò primary/standby, các kết nối socket mở sẵn trong pool ở các pod đang chạy vẫn trỏ vào địa chỉ/instance cũ cho tới khi request sử dụng phát sinh lỗi socket; các pod mới khởi động mở kết nối mới qua listener nên định tuyến thẳng tới primary hiện hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []

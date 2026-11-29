@@ -1,0 +1,860 @@
+"caseStudy":
+  - "groupID": 1
+    "groupName": "Proxy thuận: Vị trí đặt, Cấu hình Client, PAC và HTTP CONNECT"
+    "cases":
+      - "index": 0
+        "situation": "Một doanh nghiệp muốn mọi máy trạm truy cập Internet qua proxy thuận để kiểm soát truy cập, nhưng các ứng dụng nội bộ dùng cùng proxy bị chậm khi gọi API trong mạng riêng; nhóm hạ tầng cần xác định vị trí đặt proxy và những luồng nào thực sự cần đi qua nó."
+        "resolve": "Đặt forward proxy ở ranh giới egress giữa mạng nội bộ và Internet, không đặt trên đường gọi API nội bộ trong LAN/VPC; cấu hình danh sách ngoại lệ `NO_PROXY` / bypass trên máy trạm và file PAC cho các dải IP riêng (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) và hậu tố tên miền nội bộ (`*.internal`, `*.corp.local`) để lưu lượng nội bộ đi trực tiếp."
+        "knowledge": "Forward proxy đại diện cho client đi ra Internet nhằm kiểm soát truy cập, lọc nội dung và ghi log egress; ép lưu lượng nội bộ đi vòng qua proxy biên gây thêm chặng mạng (hairpinning), tăng độ trễ và làm nghẽn băng thông proxy không cần thiết."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Nhóm phát triển cài một reverse proxy trước ba service web để công bố một địa chỉ chung, nhưng lại cấu hình trình duyệt sử dụng nó như proxy thuận; một số yêu cầu ra Internet nhận lỗi và đội kỹ thuật phải làm rõ vai trò của từng loại proxy."
+        "resolve": "Tách biệt hoàn toàn hai thành phần: giữ reverse proxy phía trước ba service web để nhận lưu lượng từ Internet/người dùng vào, còn trên trình duyệt hoặc hệ điều hành máy trạm phải gỡ cấu hình trỏ reverse proxy làm HTTP proxy (dùng kết nối trực tiếp hoặc trỏ sang một forward proxy chuyên dụng có hỗ trợ `CONNECT` và outbound routing)."
+        "knowledge": "Reverse proxy đứng trước tập server đích cố định để tiếp nhận request cho chính các domain nó quản lý, còn forward proxy đứng cạnh client để chuyển tiếp truy vấn tới bất kỳ máy chủ nào trên Internet (kèm xử lý absolute-URI và `HTTP CONNECT`)."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Ứng dụng quản lý kho trên máy nhân viên hoạt động khi kết nối trực tiếp nhưng thất bại qua explicit forward proxy của công ty; thông tin cấu hình proxy chỉ có trong trình duyệt còn tiến trình Java không đọc cùng cài đặt."
+        "resolve": "Cấu hình tường minh proxy cho tiến trình Java bằng tham số JVM hoặc biến môi trường chuẩn (`-Dhttp.proxyHost`, `-Dhttp.proxyPort`, `-Dhttps.proxyHost`, `-Dhttps.proxyPort`, `-Dhttp.nonProxyHosts`) hoặc bật `-Djava.net.useSystemProxies=true` nếu muốn đọc cài đặt của hệ điều hành (và dùng HTTP client tuân thủ proxy hệ thống thay vì socket thô)."
+        "knowledge": "Khác với trình duyệt tự đọc cấu hình proxy của OS hoặc PAC file, nhiều runtime và thư viện ứng dụng như JVM, Go, Python hay CLI không tự động áp dụng proxy trình duyệt nếu không được truyền qua JVM properties hoặc `HTTP_PROXY`/`HTTPS_PROXY`."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Một pipeline CI/CD cần tải thư viện từ Internet qua proxy thuận, nhưng cùng proxy đó chặn truy cập registry container nội bộ; nhóm DevOps phải xác định phạm vi biến môi trường proxy và danh sách đích được đi trực tiếp."
+        "resolve": "Thiết lập biến môi trường `HTTP_PROXY`/`HTTPS_PROXY` kèm biến `NO_PROXY` (cả chữ hoa và chữ thường `no_proxy`) liệt kê chính xác hostname/domain của container registry nội bộ (ví dụ `.registry.internal,10.0.0.0/8,localhost,127.0.0.1`), đồng thời cấu hình riêng `HTTP_PROXY`/`NO_PROXY` cho Docker/containerd daemon (`daemon.json` hoặc systemd drop-in) vì build tool chạy dưới daemon chứ không kế thừa biến môi trường shell của job."
+        "knowledge": "Biến môi trường `NO_PROXY` chỉ định các đích đi thẳng không qua forward proxy, nhưng không phải mọi công cụ (đặc biệt container daemon hoặc một số thư viện cũ) đều hỗ trợ wildcard CIDR hay cả hai dạng viết hoa/thường giống nhau."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Nhân viên truy cập ứng dụng nhân sự bằng hostname ngắn trong mạng nội bộ; sau khi trình duyệt tự động áp dụng PAC file, một số máy chọn proxy ngoài mạng cho hostname đó và nhận lỗi phân giải."
+        "resolve": "Cập nhật PAC file bổ sung điều kiện kiểm tra sớm `isPlainHostName(host)` (trả về `DIRECT` cho hostname không chứa dấu chấm) và kiểm tra hậu tố nội bộ (`dnsDomainIs`, `localHostOrDomainIs`), sau đó mới chạy các hàm phân giải DNS (`dnsResolve`/`isInNet`) ở nhánh cuối để mọi tên ngắn nội bộ đi thẳng trước khi chạm tới proxy ngoài mạng."
+        "knowledge": "Hàm `FindProxyForURL(url, host)` trong PAC chạy theo thứ tự ưu tiên từ trên xuống; nếu một nhánh phía trên gọi proxy ngoài hoặc gọi `dnsResolve(host)` không phân giải được tên ngắn nội bộ ở góc nhìn ngoài mạng, client sẽ định tuyến nhầm."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Doanh nghiệp dùng PAC để lựa chọn proxy theo tên miền, nhưng một quy tắc chứa wildcard quá rộng làm truy cập cổng thanh toán bên ngoài đi trực tiếp thay vì qua proxy kiểm soát; đội an ninh cần đánh giá hành vi chọn đường của client."
+        "resolve": "Thu hẹp các quy tắc wildcard trong PAC file bằng `shExpMatch` hoặc `dnsDomainIs` chặt chẽ (ví dụ khớp đúng hậu tố `.internal.company.com` thay vì `*payment*` hay `*.com`), tách danh sách bypass chỉ dành cho domain tin cậy được phê duyệt, đồng thời chặn kết nối HTTP/HTTPS trực tiếp ra Internet tại firewall để client không thể tự ý đi `DIRECT` vượt qua proxy."
+        "knowledge": "PAC file chỉ là logic gợi ý phía client và dễ bị sai đường nếu dùng wildcard quá rộng như `*...*`; vì vậy kiểm soát egress an toàn bắt buộc kết hợp quy tắc PAC chặt chẽ với tường lửa chặn đi thẳng tại ranh giới mạng."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 6
+        "situation": "Một ứng dụng chỉ được phép ra Internet qua proxy thuận có xác thực; sau khi đổi mật khẩu tài khoản dịch vụ, hàng nghìn request trả HTTP 407 trong khi kết nối tới proxy vẫn thông suốt."
+        "resolve": "Cập nhật ngay mật khẩu tài khoản dịch vụ mới vào hệ thống quản lý bí mật (Secret Manager/Vault) của ứng dụng, kích hoạt nạp lại cấu hình trên toàn bộ instance và thiết kế cơ chế xoay mật khẩu không gián đoạn (hỗ trợ hai thông tin xác thực song song hoặc chuyển sang xác thực chứng chỉ mTLS/token tự động thay vì mật khẩu tĩnh gửi qua `Proxy-Authorization`)."
+        "knowledge": "Mã trạng thái `HTTP 407 Proxy Authentication Required` cho biết kết nối TCP tới forward proxy đã thông nhưng proxy từ chối chuyển tiếp vì thông tin trong header `Proxy-Authorization` sai, thiếu hoặc đã hết hạn."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 7
+        "situation": "Một hệ thống tích hợp đối tác sử dụng proxy thuận để kiểm toán outbound HTTP; ứng dụng gọi HTTPS bằng CONNECT nhưng bộ giám sát chỉ nhìn thấy hostname và cổng đích, khiến đội tuân thủ cần xác định giới hạn quan sát khi không giải mã TLS."
+        "resolve": "Làm rõ phạm vi giám sát cho đội tuân thủ: giữ `HTTP CONNECT` dạng passthrough sẽ chỉ cung cấp metadata (`Host:Port`, thời điểm, dung lượng byte qua tunnel); nếu bắt buộc kiểm toán URL chi tiết, header và payload HTTPS, phải triển khai TLS interception có kiểm soát kèm phân phát Root CA nội bộ và chính sách miễn trừ dữ liệu nhạy cảm, hoặc thu thập log trực tiếp ở tầng ứng dụng gọi đi."
+        "knowledge": "Trong `HTTP CONNECT`, proxy chỉ thiết lập một đường hầm TCP mù giữa client và máy chủ đích rồi chuyển tiếp nguyên văn các byte đã mã hóa TLS, nên proxy không thể đọc đường dẫn URL, HTTP method hay payload bên trong nếu không giải mã TLS."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 2
+    "groupName": "Bảo mật và Vận hành Egress Proxy: TLS Interception, SOCKS và Kiểm soát lưu lượng"
+    "cases":
+      - "index": 0
+        "situation": "Mạng doanh nghiệp yêu cầu proxy kiểm tra nội dung HTTPS bằng cơ chế TLS interception; ứng dụng di động sử dụng certificate pinning từ chối kết nối còn trình duyệt trên laptop vẫn mở website bình thường."
+        "resolve": "Không ép giải mã TLS bằng chứng chỉ doanh nghiệp đối với ứng dụng di động đã bật certificate pinning: tạo quy tắc miễn trừ TLS interception (SSL bypass list) theo domain hoặc nhóm thiết bị/ứng dụng được cấp phép trên proxy, hoặc triển khai phiên bản ứng dụng doanh nghiệp cấu hình chấp nhận chứng chỉ CA nội bộ trong phạm vi MDM quản trị."
+        "knowledge": "Cơ chế certificate pinning ghim sẵn khóa công khai/chứng chỉ thật của server đích trong mã ứng dụng; khi proxy đóng vai trò MITM để kiểm tra TLS và trình ra chứng chỉ được ký bởi CA nội bộ, ứng dụng phát hiện sai pin và chủ động ngắt kết nối."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Ứng dụng thanh toán qua HTTP CONNECT dùng được cổng 443 nhưng thất bại khi đối tác chuyển dịch vụ sang cổng TLS khác; firewall cho phép kết nối tới proxy còn chính sách CONNECT của proxy từ chối đích mới."
+        "resolve": "Kiểm tra danh sách ACL cổng được phép trong cấu hình forward proxy (như directive `Safe_ports` và `SSL_ports` trong Squid) rồi bổ sung có kiểm soát đúng cặp `(hostname đích, cổng mới)` vào danh sách cho phép của proxy cùng rule firewall tương ứng sau khi xác minh cổng mới của đối tác."
+        "knowledge": "Theo mặc định an toàn, forward proxy chỉ cho phép phương thức `HTTP CONNECT` tới một số cổng chuẩn như `443` để ngăn bị lợi dụng tạo đường hầm kết nối tới dịch vụ SSH, SMTP hay các cổng nội bộ khác."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Một nhóm triển khai proxy thuận dạng transparent interception để tránh cấu hình từng máy trạm, nhưng ứng dụng dùng TLS báo lỗi chứng chỉ và đội kỹ thuật cần phân biệt việc chuyển hướng lưu lượng với khả năng kết thúc phiên TLS."
+        "resolve": "Chuyển đổi giữa hai mô hình rõ ràng: nếu chỉ chuyển hướng TCP 443 ở firewall/router (transparent proxy) thì chỉ chuyển tiếp gói theo SNI (`TCP splice`/`SSL peeking`) chứ không giả mạo TLS; còn nếu muốn đọc/cache HTTPS ở chế độ transparent TLS interception, bắt buộc cài đặt chứng chỉ Root CA của proxy lên toàn bộ máy trạm (qua MDM/GPO) và bảo đảm proxy sinh chứng chỉ động khớp đúng SNI/SAN đích."
+        "knowledge": "Chuyển hướng lưu lượng ở tầng mạng (iptables/WCCP) chỉ đưa gói tin tới proxy; ngay khi proxy tự kết thúc phiên TLS (terminate) thay cho máy chủ gốc trên Internet mà máy trạm không tin cậy CA của proxy, trình duyệt/ứng dụng sẽ báo lỗi chứng chỉ không hợp lệ."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Doanh nghiệp dùng hai tầng forward proxy, một tại chi nhánh và một tại trung tâm dữ liệu; khi proxy trung tâm mất kết nối, log ở chi nhánh chỉ ghi timeout mà không chỉ ra chặng nào bị lỗi."
+        "resolve": "Bổ sung trường ghi nhận định danh và trạng thái từng chặng trong access log của proxy chi nhánh (ví dụ IP next-hop/upstream proxy, kết quả kết nối TCP upstream, trạng thái lỗi `HIER_DIRECT` hay `FIRSTUP_PARENT` và thời gian từng pha kết nối), đồng thời triển khai health check chủ động từ proxy chi nhánh tới proxy trung tâm kèm cảnh báo và failover sang node dự phòng."
+        "knowledge": "Khi chuỗi có nhiều proxy nối tiếp (`proxy chaining`), một kết nối tới proxy tầng sau bị treo hoặc mất gói sẽ chỉ hiện timeout tổng quát ở tầng trước nếu log không tách riêng thời gian thiết lập TCP với upstream và phản hồi HTTP."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Một service Java gọi API đối tác bằng SOCKS proxy trong khi công cụ kiểm thử sử dụng HTTP proxy; hai đường đi xử lý DNS và kết nối khác nhau khiến môi trường thử nghiệm thành công còn ứng dụng production thất bại."
+        "resolve": "Thống nhất cấu hình giao thức proxy giữa môi trường kiểm thử và production: trong Java nếu dùng SOCKS5 trong mạng cách ly mà chỉ proxy mới phân giải được tên miền ngoài, dùng giao thức `socks5h://` (hoặc bảo đảm JVM phân giải DNS qua SOCKS thay vì tự hỏi DNS cục bộ với SOCKS4/SOCKS5 mặc định), hoặc chuyển hẳn service Java sang dùng cùng `HTTP CONNECT` proxy như công cụ kiểm thử."
+        "knowledge": "HTTP proxy nhận tên miền đích trong `CONNECT host:port` để tự phân giải DNS tại proxy, còn SOCKS4/một số cấu hình SOCKS5 ở client cố phân giải DNS cục bộ lấy IP trước rồi mới gửi IP qua tunnel nên sẽ lỗi nếu mạng ứng dụng không phân giải được tên miền ngoài."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Ứng dụng ở vùng mạng cách ly chỉ có quyền kết nối tới một outbound proxy; khi đối tác thêm hostname mới cho quy trình đăng nhập OAuth, trang đầu tải được nhưng bước chuyển hướng sang hostname mới bị chặn."
+        "resolve": "Rà soát toàn bộ luồng OAuth/OIDC với đối tác để lập danh sách đầy đủ các hostname liên quan (trang đăng nhập, endpoint cấp token, JWKS, CDN tài nguyên tĩnh) vào allowlist của outbound proxy và thiết lập quy trình cảnh báo khi proxy chặn domain mới (HTTP 403) kết hợp theo dõi thông báo thay đổi hạ tầng từ đối tác."
+        "knowledge": "Allowlist tĩnh theo từng hostname trên outbound proxy dễ bị gãy khi ứng dụng bên thứ ba bổ sung subdomain mới, dùng redirect OAuth nhiều bước hoặc đổi domain CDN phục vụ xác thực."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 6
+        "situation": "Doanh nghiệp dùng egress proxy cho hàng trăm microservice nhưng không truyền danh tính workload trong request outbound; log chỉ ghi IP của node và nhóm bảo mật không xác định được service nào đã truy cập một domain lạ."
+        "resolve": "Bổ sung định danh workload ở tầng egress thông qua một trong ba cơ chế: cấp xác thực mTLS riêng theo từng microservice tới egress proxy (ví dụ Envoy sidecar -> egress gateway với SPIFFE/SPIRE SAN), truyền token/credential định danh service khi gọi proxy, hoặc gán IP nguồn/sidecar proxy riêng biệt để gắn `service_name` vào mọi dòng access log outbound."
+        "knowledge": "Khi nhiều pod dùng chung IP worker node thông qua SNAT để đi qua một egress proxy tập trung, proxy chỉ nhìn thấy IP của node nên mất khả năng truy vết chính xác microservice nào đã phát sinh truy vấn outbound."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 7
+        "situation": "Hệ thống cập nhật phần mềm sử dụng proxy thuận với giới hạn băng thông theo văn phòng; khi hàng nghìn máy đồng thời tải bản cập nhật lớn, các ứng dụng nghiệp vụ dùng chung proxy tăng độ trễ bất thường."
+        "resolve": "Phân tách luồng tải bản cập nhật lớn khỏi luồng ứng dụng nghiệp vụ: áp dụng QoS/rate-limit riêng cho domain kho cập nhật trên proxy, giới hạn băng thông tối đa mỗi kết nối/nhóm tải file lớn, lập lịch tải cập nhật ngoài giờ cao điểm hoặc dựng bản sao cục bộ/cache server nội bộ (mirror) để hàng nghìn máy lấy dữ liệu trong LAN mà không chiếm dụng proxy Internet."
+        "knowledge": "Proxy thuận chia sẻ chung worker, socket và đường truyền egress: một luồng tải file hàng loạt không được điều tiết (QoS) sẽ làm cạn băng thông và nghẽn hàng đợi, gây tăng độ trễ dây chuyền cho các request API nghiệp vụ nhỏ."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 3
+    "groupName": "Reverse Proxy: Ranh giới mạng, Định tuyến đường dẫn, Virtual Host và Tiền tố"
+    "cases":
+      - "index": 0
+        "situation": "Một API nội bộ được thiết kế để chỉ truy cập qua reverse proxy, nhưng firewall chưa chặn kết nối trực tiếp tới origin; khách hàng tìm được địa chỉ backend và gọi thẳng để bỏ qua giới hạn tốc độ ở cửa ngoài, buộc nhóm hạ tầng đánh giá ranh giới bảo vệ thực tế."
+        "resolve": "Khóa chặt tầng mạng quanh origin backend bằng Firewall / Security Group / NetworkPolicy: chỉ mở cổng ứng dụng cho đúng dải IP hoặc danh tính mTLS của reverse proxy đi vào (allowlist ingress) và chặn toàn bộ kết nối từ bên ngoài lẫn các phân mạng không tin cậy khác tới trực tiếp backend."
+        "knowledge": "Reverse proxy chỉ tạo thành ranh giới bảo vệ thực tế (như rate limit, WAF, xác thực) khi hạ tầng mạng bên dưới bảo đảm nguyên tắc không thể đi vòng qua proxy (no direct origin access)."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Ứng dụng web có hai backend trên cùng domain và reverse proxy định tuyến theo tiền tố đường dẫn; request tới /api/v2 thỉnh thoảng bị chuyển sang backend của /api vì cấu hình ưu tiên quy tắc không như nhóm phát triển dự kiến."
+        "resolve": "Rà soát quy tắc so khớp và thứ tự ưu tiên định tuyến trong reverse proxy: đặt các đường dẫn cụ thể dài hơn (`/api/v2` hoặc exact match / prefix `/api/v2/`) lên trước quy tắc tổng quát `/api`, hoặc sử dụng bộ khớp ranh giới phân đoạn đường dẫn chuẩn (như `PathPrefix` chặt chẽ và lưu ý quy tắc ưu tiên regex vs prefix trong Nginx/Envoy/Ingress)."
+        "knowledge": "Mỗi reverse proxy áp dụng thứ tự ưu tiên khác nhau giữa khớp chính xác, khớp tiền tố dài nhất và biểu thức chính quy (regex); hiểu sai thứ tự ưu tiên khiến các đường dẫn con như `/api/v2` hoặc `/api-docs` rơi nhầm vào rule ngắn `/api`."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Một doanh nghiệp công bố nhiều website trên cùng IP reverse proxy bằng virtual host; sau khi thêm site mới, request dùng Host chưa được nhận diện lại đi vào ứng dụng quản trị mặc định thay vì bị xử lý riêng."
+        "resolve": "Khai báo rõ một server block / virtual host mặc định (`default_server`) chuyên trả về lỗi `404` hoặc `421`/`444` (chặn thẳng kết nối có `Host` lạ) thay vì trỏ mặc định vào ứng dụng quản trị; đồng thời kiểm tra việc nạp cấu hình site mới đã có hiệu lực và khớp đúng tên miền/cổng lắng nghe hay chưa."
+        "knowledge": "Khi nhiều website dùng chung IP trên reverse proxy, nếu request mang header `Host` chưa khớp với virtual host nào thì proxy sẽ định tuyến về virtual host mặc định đầu tiên — đây là rủi ro lộ ứng dụng quản trị rất phổ biến."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Hệ thống đa tenant sử dụng subdomain để chọn backend tại reverse proxy; tên tenant chứa ký tự hoặc dạng tên không được xử lý đúng làm một số request đi sai môi trường, khiến nhóm kỹ thuật cần đánh giá ánh xạ tên và quy tắc mặc định."
+        "resolve": "Chuẩn hóa biểu thức tách tenant từ subdomain (ví dụ chỉ chấp nhận `[a-z0-9-]` ở đúng cấp nhãn thứ nhất, chuẩn hóa chữ thường trước khi đối chiếu), dùng bảng ánh xạ tường minh (allowlist/lookup map) gắn chặt tên tenant với cụm backend/môi trường tương ứng và trả lỗi `404`/`400` khi tên tenant không hợp lệ thay vì rơi về môi trường mặc định."
+        "knowledge": "Trích xuất động tên tenant bằng wildcard subdomain hoặc regex thiếu neo biên (`^...$`) dễ bị sai lệch với ký tự đặc biệt, đa cấp subdomain hoặc viết hoa, dẫn tới định tuyến nhầm sang backend hoặc môi trường khác."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Một ứng dụng đặt phòng được đặt dưới đường dẫn /booking sau reverse proxy nhưng backend giả định mình chạy ở root; redirect đăng nhập quay về /login thay vì /booking/login và người dùng lặp vòng xác thực."
+        "resolve": "Ưu tiên triển khai ứng dụng ở subdomain riêng (`booking.example.com`) nếu ứng dụng không hỗ trợ chạy dưới sub-path; nếu bắt buộc giữ đường dẫn `/booking`, phải cấu hình `base path` / `context path` ở cả ứng dụng backend lẫn viết lại header `Location` (`proxy_redirect`) hoặc dùng `X-Forwarded-Prefix` để ứng dụng sinh đúng URL `/booking/login`."
+        "knowledge": "Reverse proxy cắt tiền tố `/booking` trước khi gửi cho backend giúp endpoint khớp nhưng bản thân ứng dụng không biết tiền tố công khai, nên mọi đường dẫn redirect tuyệt đối (`/login`) hoặc link HTML tự sinh sẽ trỏ ra ngoài phạm vi `/booking`."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Proxy chuyển tiếp HTTP request sang upstream bằng cách loại bỏ tiền tố /service, nhưng một endpoint tạo URL tuyệt đối dựa trên request path gốc; tài nguyên tĩnh bị tải từ đường dẫn sai sau khi triển khai."
+        "resolve": "Cấu hình backend nhận biết tiền tố công khai qua cấu hình tĩnh hoặc header `X-Forwarded-Prefix: /service` khi sinh URL tuyệt đối và liên kết tài nguyên tĩnh; hoặc giữ nguyên đường dẫn `/service` khi chuyển tiếp qua proxy và cấu hình router của chính ứng dụng lắng nghe dưới tiền tố đó để tránh lệch pha giữa request path thật và URL sinh ra."
+        "knowledge": "Việc cắt tiền tố (strip prefix) tại proxy làm thay đổi góc nhìn đường dẫn giữa client và upstream: mọi logic backend dựa vào `request.path` gốc để tạo link tài nguyên hoặc liên kết tự tham chiếu sẽ sinh sai đường dẫn."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 4
+    "groupName": "Hạ tầng Reverse Proxy, Chuyển hướng nhiều lớp và Proxy TCP"
+    "cases":
+      - "index": 0
+        "situation": "Doanh nghiệp chạy reverse proxy tại DMZ trước các máy ứng dụng ở mạng riêng; một đợt thay đổi firewall chỉ mở chiều client đến proxy mà quên kết nối proxy đến upstream, làm trang chủ trả 502 dù proxy vẫn khỏe."
+        "resolve": "Kiểm tra kết nối từ chính máy chủ proxy ở DMZ tới IP và cổng của từng upstream bằng `curl`/`nc`/`tcpdump`, đối chiếu các rule tường lửa giữa vùng DMZ và mạng riêng (cả chiều gửi đi lẫn chính sách Security Group của upstream cho phép từ IP DMZ proxy), sau đó mở đúng cặp IP proxy -> upstream:port và bổ sung kiểm tra end-to-end sau mọi đợt đổi firewall."
+        "knowledge": "Reverse proxy ở DMZ là điểm trung chuyển hai chặng độc lập (Client -> Proxy và Proxy -> Upstream): khi chặng 1 thông suốt nhưng chặng 2 bị tường lửa mạng riêng chặn kết nối TCP tới upstream, proxy trả về ngay mã lỗi `502 Bad Gateway`."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Một tổ chức đặt reverse proxy ở từng vùng địa lý rồi chuyển request về cùng một data center; khi vùng đó lỗi, tất cả người dùng chịu ảnh hưởng dù lớp proxy bên ngoài vẫn hoạt động, khiến nhóm kiến trúc đánh giá điểm lỗi đơn."
+        "resolve": "Triển khai bản sao ứng dụng backend và cơ sở dữ liệu dự phòng đa vùng (multi-region active-active hoặc active-passive có failover tự động), đồng thời cấu hình mỗi reverse proxy vùng ưu tiên định tuyến về backend cùng vùng và tự động chuyển hướng sang vùng dự phòng khỏe khi backend nội vùng gặp sự cố."
+        "knowledge": "Đặt nhiều proxy phân tán địa lý nhưng vẫn dồn toàn bộ lưu lượng về một data center duy nhất chỉ giảm được độ trễ bắt tay TLS chứ không loại bỏ điểm lỗi đơn (SPOF) ở tầng ứng dụng và trung tâm dữ liệu gốc."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Hai lớp reverse proxy cùng thực hiện chuyển hướng HTTP sang HTTPS; request qua load balancer bên ngoài không kết thúc được vòng redirect vì proxy bên trong không nhận đúng trạng thái giao thức của client."
+        "resolve": "Ngắt quy tắc ép redirect HTTPS dư thừa ở proxy lớp trong (hoặc cấu hình proxy lớp trong chỉ kiểm tra header `X-Forwarded-Proto == https` do load balancer/proxy lớp ngoài gắn sau khi đã TLS termination); đồng thời bảo đảm proxy lớp ngoài ghi đè và truyền đúng `X-Forwarded-Proto` chứ không tin header từ client."
+        "knowledge": "Khi proxy ngoài kết thúc TLS và gọi proxy trong bằng HTTP thuần mà không truyền `X-Forwarded-Proto: https`, proxy trong tưởng client đang dùng HTTP nên trả `301/302` chuyển sang `https://...`, khiến trình duyệt tiếp tục gửi tới proxy ngoài tạo thành vòng lặp vô hạn (`ERR_TOO_MANY_REDIRECTS`)."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Ứng dụng có endpoint REST và một dịch vụ TCP tùy biến trên cùng cụm; nhóm vận hành cố áp các quy tắc định tuyến theo HTTP path cho lưu lượng TCP thô nên không thể phân chia backend như kỳ vọng."
+        "resolve": "Tách riêng điểm tiếp nhận theo giao thức ở tầng listener: cho dịch vụ TCP tùy biến chạy trên một cổng/IP riêng với chế độ L4 TCP proxy (hoặc phân tách bằng TLS SNI nếu cùng cổng 443 với giao thức bọc TLS), còn cụm REST HTTP chạy qua L7 HTTP reverse proxy để định tuyến theo URL path và header."
+        "knowledge": "Định tuyến theo URL path, method hoặc HTTP header chỉ tồn tại ở lớp ứng dụng (L7 HTTP); với lưu lượng TCP thô không nói HTTP, proxy L7 không thể phân tích khung thông điệp HTTP nên bắt buộc phải dùng proxy tầng giao vận (L4) dựa vào cổng hoặc SNI."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Nền tảng trò chơi dùng proxy TCP cho kết nối kéo dài nhiều giờ; sau khi proxy chuyển vùng bảo trì, các kết nối đang mở bị cắt dù DNS đã chuyển tới cụm mới, làm nhóm hạ tầng phải xác định cách quản lý vòng đời phiên."
+        "resolve": "Thiết kế quy trình bảo trì có kiểm soát vòng đời kết nối dài cho proxy TCP: đưa node proxy sắp bảo trì vào chế độ rút tải (draining — ngừng nhận kết nối mới trên DNS/LB nhưng giữ các kết nối đang mở một khoảng thời gian hợp lý), đồng thời phía client trò chơi phải cài đặt cơ chế tự động kết nối lại kèm khôi phục trạng thái phiên qua kho phiên phân tán khi socket bị đóng."
+        "knowledge": "Khác với request HTTP ngắn chỉ sống vài mili-giây, kết nối TCP bền vững được gắn chặt vào bảng socket/conntrack của node proxy đã tiếp nhận nó; thay đổi DNS chỉ ảnh hưởng tới các phiên mới tạo sau đó chứ không tự di chuyển socket đang mở sang cụm mới."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 5
+    "groupName": "WebSocket, gRPC, HTTP/2, Payload lớn và Streaming Body"
+    "cases":
+      - "index": 0
+        "situation": "Một API dùng WebSocket để cập nhật giá theo thời gian thực; sau khi đưa qua reverse proxy, các request HTTP thông thường vẫn thành công nhưng WebSocket handshake không nâng cấp được kết nối do header và cách chuyển tiếp giao thức không phù hợp."
+        "resolve": "Cấu hình reverse proxy truyền đúng giao thức HTTP/1.1 tới upstream và giữ nguyên các header nâng cấp hop-by-hop bắt buộc (`Upgrade: $http_upgrade` và `Connection: \"upgrade\"` hoặc bật hỗ trợ WebSocket tường minh trên Ingress/LB), đồng thời tắt buffering và điều chỉnh timeout phù hợp cho đường dẫn WebSocket."
+        "knowledge": "WebSocket bắt đầu bằng một HTTP/1.1 `Upgrade` handshake; vì `Upgrade` và `Connection` là các header hop-by-hop nên theo mặc định proxy HTTP chuẩn sẽ lược bỏ chúng khi chuyển tiếp nếu không cấu hình cho phép truyền qua."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Hệ thống chat WebSocket hoạt động khi ít người dùng nhưng hàng nghìn kết nối bị đóng sau một khoảng không có dữ liệu; proxy có idle timeout ngắn hơn khoảng gửi heartbeat của ứng dụng."
+        "resolve": "Điều chỉnh thống nhất khoảng thời gian timeout và heartbeat ở cả hai phía: cấu hình WebSocket client hoặc server gửi khung `Ping`/`Pong` định kỳ với chu kỳ nhỏ hơn nhiều so với `idle timeout` của proxy (ví dụ gửi ping mỗi 20–30 giây trong khi proxy đặt `proxy_read_timeout`/idle timeout từ 60–120 giây trở lên), và rà soát mọi tầng LB/NAT trên đường đi."
+        "knowledge": "Proxy luôn đóng các kết nối không phát sinh lưu lượng đọc/ghi sau khi vượt ngưỡng `idle timeout` để giải phóng socket và bộ nhớ; nếu khoảng trống giữa hai tin nhắn WebSocket dài hơn ngưỡng này mà không có gói heartbeat, kết nối sẽ bị cắt ngang."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Ứng dụng gRPC giao tiếp HTTP/2 giữa các service; một tầng proxy chỉ nói HTTP/1.1 tới upstream làm gRPC thất bại trong khi các endpoint REST trên cùng hostname vẫn hoạt động."
+        "resolve": "Cấu hình proxy sử dụng HTTP/2 ở cả phía downstream lẫn kết nối tới upstream (chẳng hạn bật `h2c` không mã hóa hoặc HTTP/2 over TLS tới backend gRPC trong Nginx/Envoy/ALB), kiểm tra đảm bảo không hạ cấp về HTTP/1.1 và không chỉnh sửa mất header `TE: trailers` hay HTTP trailers của gRPC."
+        "knowledge": "gRPC phụ thuộc bắt buộc vào các cơ chế đặc trưng của HTTP/2 như ghép kênh stream (multiplexing), khung nhị phân và `HTTP trailers` để truyền mã trạng thái kết thúc RPC; ép chuyển đổi sang HTTP/1.1 ở đoạn tới upstream sẽ làm gãy giao thức gRPC."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Một reverse proxy công bố cả HTTP/1.1 và HTTP/2 cho client nhưng backend cũ chỉ chấp nhận HTTP/1.1; sau khi bật multiplexing, một số request đồng thời gặp lỗi khó tái hiện và nhóm cần xác định ranh giới chuyển đổi giao thức."
+        "resolve": "Kiểm tra giới hạn và hành vi dịch giao thức của reverse proxy khi hạ từ HTTP/2 xuống HTTP/1.1: rà soát việc tách stream song song sang nhiều kết nối HTTP/1.1 riêng biệt, cách xử lý header chữ thường/trùng lặp, chuẩn hóa `Content-Length`/`Transfer-Encoding`, và ưu tiên nâng cấp backend lên hỗ trợ HTTP/2 (hoặc chạy HTTP/1.1 đồng nhất cho dịch vụ cũ nếu lỗi dịch khung chưa xử lý triệt để)."
+        "knowledge": "Reverse proxy làm cầu nối HTTP/2 -> HTTP/1.1 phải ánh xạ nhiều stream đồng thời trên một kết nối TCP thành nhiều kết nối HTTP/1.1 tuần tự tới backend cũ; sự khác biệt về quy tắc framing, header và trạng thái kết nối dễ phát sinh lỗi đồng thời khó tái hiện."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Ứng dụng upload tập tin nhiều gigabyte qua reverse proxy; file nhỏ luôn thành công nhưng file lớn nhận lỗi 413 trước khi backend ghi log, khiến đội vận hành phải xác định nơi áp đặt giới hạn kích thước body."
+        "resolve": "Điều chỉnh giới hạn kích thước request body tối đa trên chính reverse proxy (ví dụ `client_max_body_size` trong Nginx hoặc tham số body limit trên Ingress/WAF) đồng bộ với giới hạn của ứng dụng backend, hoặc chuyển kiến trúc upload file hàng gigabyte sang tải trực tiếp lên Object Storage bằng pre-signed URL / chia nhỏ từng phần (multipart/chunked upload)."
+        "knowledge": "Reverse proxy kiểm tra header `Content-Length` và luồng dữ liệu đến ngay tại biên trước khi chuyển cho upstream; khi payload vượt ngưỡng cấu hình mặc định (thường chỉ vài MB), proxy ngắt ngay với mã `HTTP 413 Payload Too Large` nên backend không nhận được request."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Hệ thống xử lý video cho phép client gửi request body theo luồng; proxy cấu hình đệm toàn bộ dữ liệu trước khi chuyển tiếp làm thời gian xử lý bắt đầu muộn và ổ đĩa tạm của proxy gần đầy."
+        "resolve": "Tắt cơ chế request buffering tại reverse proxy cho các đường dẫn upload/stream dung lượng lớn (`proxy_request_buffering off` trên Nginx hoặc cấu hình streaming tương ứng trên Envoy), giúp từng gói dữ liệu của client được đẩy thẳng sang upstream ngay khi tới nơi mà không phải ghi tạm toàn bộ ra đĩa của proxy."
+        "knowledge": "Mặc định nhiều reverse proxy đọc và đệm toàn bộ request body vào RAM hoặc file tạm trên đĩa trước khi mở kết nối tới upstream nhằm bảo vệ backend chậm; hành vi này làm chậm thời điểm bắt đầu xử lý ở backend và dễ làm đầy ổ đĩa proxy khi nhận luồng dữ liệu lớn."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 6
+        "situation": "Một API tạo báo cáo trả kết quả streaming theo từng phần trong nhiều phút; proxy gom dữ liệu đầu ra thành buffer khiến người dùng chỉ nhận nội dung sau khi tác vụ kết thúc và tưởng ứng dụng đứng."
+        "resolve": "Tắt response buffering tại reverse proxy đối với các endpoint trả kết quả theo luồng (`proxy_buffering off` hoặc yêu cầu backend trả header `X-Accel-Buffering: no` và `Cache-Control: no-transform`), đồng thời tăng `read timeout` giữa proxy và upstream cho khớp với thời gian chạy tối đa của báo cáo."
+        "knowledge": "Proxy mặc định gom các phần dữ liệu nhỏ từ backend vào buffer nội bộ rồi mới giải phóng kết nối upstream nhanh chóng; với các response streaming tạo từng phần trong nhiều phút, việc gom buffer giữ chặt dữ liệu ở proxy khiến client không thấy phản hồi theo thời gian thực."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 6
+    "groupName": "Server-Sent Events, Header/URI lớn và Pool kết nối Keep-Alive/HTTP2"
+    "cases":
+      - "index": 0
+        "situation": "Ứng dụng dùng Server-Sent Events để đẩy trạng thái giao dịch; qua reverse proxy mới, client chỉ nhận nhiều sự kiện cùng lúc thay vì từng sự kiện ngay khi phát sinh, gây trễ trên giao diện."
+        "resolve": "Cấu hình riêng location cho endpoint Server-Sent Events (`/events`): tắt response buffering (`proxy_buffering off`), tắt nén trung gian hoặc `gzip` trên luồng `text/event-stream` (tránh nén giữ buffer), bật HTTP/1.1 hoặc HTTP/2 sạch kèm `Connection: ''` và đặt `read timeout` dài kết hợp gửi comment keepalive (`: ping\\n\\n`) từ backend."
+        "knowledge": "SSE gửi các sự kiện nhỏ liên tục trên một HTTP response mở dài hạn; nếu proxy bật response buffering hoặc nén gzip theo khối, từng sự kiện đơn lẻ bị giữ lại trong bộ đệm của proxy cho đến khi đầy khối mới được đẩy xuống trình duyệt."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Một endpoint có request header chứa cookie và token lớn; khi số phiên đăng nhập tăng, một số client nhận lỗi 431 từ proxy mà ứng dụng chưa hề tiếp nhận request."
+        "resolve": "Xử lý ở cả hạ tầng lẫn ứng dụng: tạm thời tăng ngưỡng kích thước buffer header trên proxy (chỉ ở mức hợp lý để không mở rủi ro cạn RAM), đồng thời khắc phục tận gốc bằng cách giảm kích thước cookie/JWT (lưu session ID ngắn gọn thay vì nhồi hàng chục quyền/claim vào cookie gửi kèm mọi request) để tổng header luôn gọn nhẹ."
+        "knowledge": "Proxy đặt giới hạn cứng cho từng dòng header và tổng kích thước tất cả request header; khi tổng độ dài cookie hoặc token vượt ngưỡng này, proxy từ chối ngay từ ngoài biên bằng mã `HTTP 431 Request Header Fields Too Large`."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Hệ thống khách hàng sử dụng đường dẫn có nhiều tham số để truy vấn báo cáo; proxy từ chối URI quá dài trong khi backend chấp nhận, làm người dùng tưởng API mới bị lỗi sau release."
+        "resolve": "Chuyển các bộ lọc truy vấn báo cáo phức tạp từ query string trên `GET` sang gửi qua request body của phương thức `POST` (hoặc lưu cấu hình bộ lọc trên server lấy theo ID ngắn), đồng thời kiểm tra thống nhất giới hạn `large_client_header_buffers` / max URI length giữa proxy và backend nếu cần hỗ trợ tạm thời cho khách hàng cũ."
+        "knowledge": "URL có quá nhiều tham số vượt qua bộ đệm đọc dòng yêu cầu (request line) của proxy hoặc WAF sẽ bị từ chối với mã `HTTP 414 URI Too Long` trước khi tới backend, vì mọi tầng proxy đều có ngưỡng riêng thấp hơn giới hạn của một số ứng dụng."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Đội vận hành muốn giữ kết nối HTTP keep-alive từ proxy đến upstream để giảm chi phí bắt tay; sau khi backend đặt idle timeout ngắn hơn proxy, các request tái sử dụng connection đôi lúc nhận 502."
+        "resolve": "Đặt ngưỡng `idle keep-alive timeout` trên proxy **ngắn hơn đáng kể** so với `keepalive_timeout` trên máy chủ backend (ví dụ proxy đóng kết nối nhàn rỗi ở 55 giây trong khi backend giữ tới 65–75 giây), đồng thời đảm bảo cấu hình retry an toàn cho các request idempotent nếu kết nối vừa tái sử dụng đúng khoảnh khắc backend đóng socket."
+        "knowledge": "Hiện tượng race condition xảy ra khi proxy bắt đầu ghi request mới vào một kết nối keep-alive đúng tích tắc backend chủ động gửi gói FIN/RST đóng kết nối do hết idle timeout phía backend, khiến proxy nhận lỗi đọc/ghi và trả `502 Bad Gateway`."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Một ứng dụng client mở hàng nghìn kết nối HTTP/1.1 tới reverse proxy trong khi upstream chỉ có ít connection; độ trễ tăng do pool kết nối upstream quá nhỏ mặc dù CPU backend vẫn còn dư."
+        "resolve": "Tăng quy mô pool kết nối giữ sẵn (upstream keep-alive pool / `max_connections`) và số file descriptor/worker trên cả proxy lẫn backend tương xứng với tải đồng thời, hoặc bật HTTP/2 multiplexing tới upstream hỗ trợ để tái sử dụng hiệu quả ít kết nối TCP nhưng gánh nhiều request song song."
+        "knowledge": "Khi số lượng request từ client tới proxy vượt quá sức chứa pool kết nối giữa proxy và upstream, các request đến sau phải nằm chờ socket trống trong hàng đợi của proxy, làm độ trễ P95/P99 tăng vọt dù CPU máy chủ backend vẫn nhàn rỗi."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Nền tảng gửi yêu cầu HTTP/2 qua proxy nhưng server upstream giới hạn số stream đồng thời; tải cao tạo hàng đợi mà nhóm phát triển nhầm là lỗi DNS vì kết nối TCP đã được tái sử dụng."
+        "resolve": "Kiểm tra thiết lập `SETTINGS_MAX_CONCURRENT_STREAMS` trên máy chủ upstream (thường mặc định là 100 hoặc 128 stream mỗi kết nối TCP HTTP/2): cấu hình proxy mở **nhiều kết nối TCP HTTP/2 song song** tới cùng một upstream (connection pool cho H2) thay vì dồn toàn bộ tải cao vào duy nhất một kết nối TCP, đồng thời theo dõi chỉ số hàng đợi stream trên proxy để không chẩn đoán nhầm sang DNS."
+        "knowledge": "Mặc dù HTTP/2 cho phép ghép nhiều stream trên một kết nối TCP, mỗi kết nối đều bị giới hạn bởi `MAX_CONCURRENT_STREAMS` do upstream quy định; khi lượng request đồng thời vượt ngưỡng này trên một socket duy nhất, các request mới bị giữ lại ở hàng đợi."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 7
+    "groupName": "TLS Termination, SNI, Nạp lại chứng chỉ và Mã hóa đoạn nội bộ"
+    "cases":
+      - "index": 0
+        "situation": "Một doanh nghiệp cần chuyển mọi truy cập công khai sang HTTPS và kết thúc TLS tại reverse proxy; sau thay đổi, backend vẫn tạo liên kết HTTP và trình duyệt cảnh báo mixed content trên trang thanh toán."
+        "resolve": "Chuyển thông tin giao thức gốc của người dùng từ reverse proxy xuống backend bằng header chuẩn (`X-Forwarded-Proto: https` hoặc `Forwarded: proto=https`) và cấu hình framework ứng dụng đọc header này (trust proxy) để sinh mọi đường dẫn, URL chuyển hướng và tài nguyên theo scheme `https://`, hoặc dùng đường dẫn tương đối (`//` hoặc `/...`)."
+        "knowledge": "Sau khi reverse proxy thực hiện TLS termination, giao tiếp giữa proxy và backend thường là HTTP thuần; nếu backend không được thông báo giao thức ban đầu là HTTPS, nó sẽ tạo các liên kết và script bắt đầu bằng `http://` gây lỗi mixed content trên trình duyệt."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Một reverse proxy có nhiều chứng chỉ TLS phục vụ các domain khác nhau trên cùng IP; kết nối tới một tên miền mới nhận chứng chỉ của site mặc định do SNI hoặc cấu hình virtual host không khớp."
+        "resolve": "Kiểm tra chứng chỉ đang gắn trên virtual host khớp với domain mới (chắc chắn danh sách SAN chứa tên miền mới, cấu hình chứng chỉ đúng khối `server`/listener HTTPS và đã reload proxy), sau đó xác minh bằng `openssl s_client -connect <proxy_ip>:443 -servername <new_domain>` để xem SNI có được client gửi và proxy đối chiếu chọn đúng chứng chỉ hay chưa."
+        "knowledge": "Để phục vụ nhiều chứng chỉ TLS trên cùng một cặp IP:Port, proxy dựa vào phần mở rộng **SNI (Server Name Indication)** trong gói ClientHello để chọn chứng chỉ; nếu không có virtual host TLS khớp tên miền đó, proxy sẽ rơi về chứng chỉ mặc định của listener."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Một nền tảng gia hạn chứng chỉ tự động cho reverse proxy nhưng chỉ cập nhật file trên đĩa; tiến trình proxy vẫn dùng chứng chỉ cũ trong bộ nhớ, khiến khách hàng gặp lỗi sau ngày hết hạn."
+        "resolve": "Bổ sung bước gửi tín hiệu reload nhẹ nhàng không ngắt kết nối (graceful reload, ví dụ `nginx -s reload` hoặc `systemctl reload haproxy`) ngay trong hook hậu gia hạn (deploy-hook) của Certbot/ACME client, hoặc sử dụng proxy hỗ trợ nạp chứng chỉ động không cần reload (như Envoy SDS, Caddy hoặc Traefik) kèm giám sát chứng chỉ qua kết nối TLS thực tế thay vì chỉ xem file trên đĩa."
+        "knowledge": "Đa số reverse proxy đọc file chứng chỉ và private key từ đĩa nạp vào RAM tại lúc khởi động hoặc reload: cập nhật file mới trên hệ thống tệp không làm tiến trình đang chạy tự đổi chứng chỉ trong bộ nhớ."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Doanh nghiệp kết thúc TLS tại edge proxy rồi gửi HTTP rõ về backend trên mạng chia sẻ; đội an ninh phát hiện token truy cập đi qua đoạn mạng không được mã hóa dù người dùng ngoài luôn thấy HTTPS."
+        "resolve": "Bật **Re-encryption (TLS end-to-end hoặc mTLS)** trên đoạn từ edge proxy tới các máy chủ backend thay vì đi HTTP rõ trên mạng chia sẻ (kể cả dùng chứng chỉ từ Internal CA riêng), kết hợp cô lập phân mạng riêng/VPC Security Group để token xác thực và dữ liệu nhạy cảm luôn được mã hóa ở mọi chặng mạng."
+        "knowledge": "TLS termination ở biên chỉ bảo vệ chặng giữa trình duyệt và edge proxy; nếu chặng tiếp theo từ proxy đến backend đi HTTP thuần qua hạ tầng chia sẻ hoặc đa tenant, bất kỳ thành phần nào có quyền nghe lén mạng nội bộ đều đọc được header `Authorization` và cookie phiên."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Một ứng dụng yêu cầu xác thực mTLS giữa proxy và upstream; sau khi thay chứng chỉ client của proxy, backend từ chối toàn bộ kết nối dù kiểm tra TLS từ trình duyệt đến edge vẫn thành công."
+        "resolve": "Kiểm tra chuỗi tin cậy mTLS ở máy chủ upstream: xác nhận chứng chỉ client mới của proxy được ký bởi đúng Root/Intermediate CA mà upstream đang tin cậy trong truststore, kiểm tra thuộc tính `Extended Key Usage: Client Authentication`, hạn hiệu lực chứng chỉ và thuộc tính `CN`/`SAN` nếu upstream đối chiếu whitelist danh tính; nạp lại truststore trên backend nếu mới đổi CA."
+        "knowledge": "Trong xác thực hai chiều **mTLS** giữa proxy và upstream, kết nối thành công từ trình duyệt tới edge proxy không liên quan tới bắt tay TLS ở chặng trong: backend sẽ từ chối ngay tại handshake nếu chứng chỉ client mà proxy trình ra không khớp CA hoặc chính sách định danh của backend."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 8
+    "groupName": "Client Certificate, HSTS và Đánh đổi TLS Passthrough"
+    "cases":
+      - "index": 0
+        "situation": "Nền tảng đối tác cung cấp API yêu cầu client certificate tại edge; khi chuyển sang reverse proxy mới, ứng dụng backend không còn thấy chứng chỉ gốc để thực thi chính sách phân quyền và cần làm rõ cơ chế truyền danh tính đã xác thực."
+        "resolve": "Khi kết thúc mTLS tại reverse proxy mới, cấu hình proxy trích xuất thông tin đã xác thực từ chứng chỉ client (như Subject DN, SAN, fingerprint, serial hoặc toàn bộ chứng chỉ đã URL-encode) gán vào header chuyển tiếp tin cậy (như `X-Forwarded-Client-Cert`), đồng thời **lọc xóa (strip)** mọi header cùng tên do bên ngoài tự gửi vào và khóa mạng để backend chỉ nhận header từ proxy tin cậy; nếu backend bắt buộc giữ nguyên socket mTLS, chuyển sang TLS passthrough."
+        "knowledge": "Sau khi TLS termination hoàn tất tại proxy biên, chứng chỉ gốc của client không còn nằm trên kết nối TLS ở chặng sau nữa; vì vậy muốn phân quyền dựa trên danh tính chứng chỉ thì proxy phải truyền metadata đã xác thực một cách an toàn hoặc dùng passthrough."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Ứng dụng dùng HSTS trên domain công khai nhưng môi trường staging dùng cùng tên miền con và cấu hình TLS chưa hoàn chỉnh; trình duyệt từ chối downgrade khiến kỹ sư không thể mở trang kiểm thử trong quá trình sửa lỗi."
+        "resolve": "Khắc phục ngay bằng cách hoàn thiện cấu hình HTTPS/TLS hợp lệ cho môi trường staging (cấp chứng chỉ hợp lệ cho subdomain staging hoặc dùng CA nội bộ tin cậy trên máy kỹ sư), đồng thời rà soát chính sách HSTS trên domain gốc: **tránh bật `includeSubDomains`** nếu còn tồn tại subdomain nội bộ/staging chưa hỗ trợ HTTPS đầy đủ, hoặc tách môi trường staging sang một domain hoàn toàn độc lập."
+        "knowledge": "Header `Strict-Transport-Security` (HSTS) kèm `includeSubDomains` buộc trình duyệt ghi nhớ chỉ truy cập bằng HTTPS hợp lệ cho cả domain chính và mọi tên miền con trong suốt `max-age`, khiến trình duyệt từ chối hoàn toàn kết nối HTTP hoặc nhấn bỏ qua cảnh báo chứng chỉ lỗi trên staging."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Đội hạ tầng bật TLS passthrough trên proxy TCP để ứng dụng tự kết thúc TLS, nhưng vẫn kỳ vọng proxy đọc HTTP path và cookie để định tuyến; yêu cầu định tuyến không thể thực hiện như mô hình cũ."
+        "resolve": "Tái thiết kế theo nhu cầu định tuyến: nếu bắt buộc định tuyến theo HTTP path, query hoặc cookie thì phải chuyển về mô hình **TLS termination** tại proxy (hoặc đặt một reverse proxy L7 riêng phía sau proxy passthrough); còn nếu giữ **TLS passthrough** ở proxy L4 để bảo toàn TLS đầu-cuối cho backend tự xử lý thì chỉ có thể định tuyến theo **tên miền SNI** hoặc chuyển sang kiến trúc chia theo subdomain/IP riêng."
+        "knowledge": "Ở chế độ **TLS passthrough**, proxy chỉ nhìn thấy dữ liệu TCP đã mã hóa và tên miền SNI trong bản tin ClientHello ban đầu, hoàn toàn không giải mã được luồng HTTP bên trong nên không thể đọc đường dẫn URL, method hay cookie."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Một nhóm chuyển từ TLS termination sang passthrough để bảo toàn chứng chỉ đầu cuối; hệ thống thu thập log HTTP ở proxy mất thông tin URL và mã phản hồi, khiến hoạt động giám sát thay đổi đột ngột."
+        "resolve": "Bù đắp phần quan sát HTTP bị mất khi dùng TLS passthrough bằng cách chuyển điểm thu thập access log HTTP (URL, method, status code, latency) xuống **tầng ứng dụng backend hoặc reverse proxy kết thúc TLS nằm ngay tại cụm backend**, còn ở proxy biên L4 thu thập log cấp phiên TCP (SNI, IP nguồn/đích, byte truyền, thời lượng kết nối, mã lỗi socket) và liên kết bằng IP/cổng nguồn hoặc PROXY protocol."
+        "knowledge": "TLS termination cho phép proxy biên giải mã và ghi nhật ký chi tiết ở tầng HTTP (L7), trong khi TLS passthrough đẩy việc giải mã về backend nên proxy biên chỉ thấy các phiên TCP/SNI ở tầng 4."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 9
+    "groupName": "Tin cậy IP thực, PROXY Protocol và Header chuyển tiếp"
+    "cases":
+      - "index": 0
+        "situation": "Một chuỗi gồm CDN, load balancer và reverse proxy chuyển tiếp request người dùng; backend chỉ thấy địa chỉ IP của proxy cuối cùng, làm giới hạn truy cập theo địa chỉ khách và báo cáo địa lý trở nên sai."
+        "resolve": "Cấu hình mỗi tầng trung gian (CDN -> Load Balancer -> Reverse Proxy) truyền tiếp đúng thông tin địa chỉ khách ban đầu qua header chuẩn (`X-Forwarded-For`, `Forwarded` hoặc `CF-Connecting-IP`) hoặc dùng `PROXY protocol` ở lớp L4, đồng thời cấu hình tường minh trên ứng dụng backend danh sách dải IP proxy tin cậy (`trusted_proxies`) để tách đúng IP thật của client khỏi chuỗi proxy."
+        "knowledge": "Khi kết nối đi qua nhiều tầng proxy L7 (NAT/proxy), kết nối TCP mà backend nhận được luôn mang địa chỉ IP nguồn của tầng proxy liền kề ngay trước nó chứ không phải IP gốc của người dùng cuối."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Ứng dụng dùng X-Forwarded-For để ghi IP thực nhưng reverse proxy tin giá trị header do client gửi trực tiếp; người dùng có thể tự khai IP tùy ý và vượt quy tắc giới hạn yêu cầu theo địa chỉ."
+        "resolve": "Cấu hình tại reverse proxy biên nhận trực tiếp kết nối từ Internet: **xóa bỏ hoặc ghi đè hoàn toàn** header `X-Forwarded-For` / `X-Real-IP` do client gửi lên trước khi gán giá trị `$remote_addr` thật của socket kết nối (chỉ giữ lại/nối thêm phần tử nếu request thực sự đến từ các IP upstream/CDN nằm trong `trusted_proxies`)."
+        "knowledge": "`X-Forwarded-For` chỉ là một HTTP header văn bản bình thường mà client có thể tự giả mạo từ đầu; nếu proxy ngoài cùng nối thêm IP thật vào một chuỗi `XFF` giả có sẵn hoặc tin luôn phần tử đầu, kẻ tấn công có thể qua mặt rate limit và chặn IP."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Một load balancer TCP đứng trước reverse proxy HTTP và gửi PROXY protocol để bảo toàn IP nguồn; reverse proxy chưa hỗ trợ định dạng mở đầu kết nối này nên coi dữ liệu metadata là HTTP request hỏng."
+        "resolve": "Đồng bộ bật cấu hình hỗ trợ **`PROXY protocol` (v1 hoặc v2)** trên listener của reverse proxy HTTP (ví dụ thêm `proxy_protocol` trong chỉ thị `listen` của Nginx hoặc bật `accept-proxy` trên HAProxy), kèm khai báo dải IP tin cậy của Load Balancer TCP để proxy đọc phần header PROXY protocol trước khi phân tích HTTP request; nếu reverse proxy cũ không hỗ trợ, tạm tắt PROXY protocol trên LB và chuyển sang LB L7 gắn `X-Forwarded-For`."
+        "knowledge": "`PROXY protocol` chèn một đoạn metadata ngắn mô tả IP/port gốc ngay ở những byte đầu tiên của luồng TCP trước gói tin HTTP đầu tiên; nếu bên nhận chưa bật chế độ đọc PROXY protocol, bộ phân tích HTTP sẽ đọc nhầm tiền tố này thành phương thức HTTP sai cú pháp và đóng kết nối (`400 Bad Request`)."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Một hệ thống có ba tầng proxy đều nối thêm địa chỉ vào X-Forwarded-For; ứng dụng chọn nhầm phần tử đầu hoặc cuối chuỗi khi phân quyền, khiến người dùng hợp lệ bị chặn còn request từ mạng không tin cậy được chấp nhận."
+        "resolve": "Áp dụng thuật toán trích xuất IP đáng tin cậy chuẩn hóa (duyệt ngược từ phải sang trái trên chuỗi `X-Forwarded-For`): lần lượt bóc bỏ các IP nằm trong danh sách **`trusted_proxies`** đã biết của hệ thống (tối đa đúng số tầng proxy tin cậy), và phần tử đầu tiên ngay bên trái ngoài vùng tin cậy chính là IP thật không thể giả mạo của client — tuyệt đối không lấy phần tử đầu tiên (`[0]`) vì client có thể chèn giả trước chuỗi."
+        "knowledge": "Trong chuỗi nhiều proxy nối tiếp (`Client giả, Client thật, Proxy1, Proxy2`), các phần tử bên trái dễ bị client đầu nguồn chèn thêm, còn các phần tử bên phải được từng lớp proxy kiểm soát thêm vào; chỉ khi biết chính xác tập proxy tin cậy mới tách đúng ranh giới IP thật."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Ứng dụng xác định HTTPS thông qua X-Forwarded-Proto và gửi cookie Secure; khi header không được thiết lập ở lớp proxy kết thúc TLS, trình duyệt bị redirect lặp và trạng thái đăng nhập biến mất."
+        "resolve": "Cấu hình rõ tại lớp proxy kết thúc TLS để gán và bảo vệ header `X-Forwarded-Proto: https` (hoặc `Forwarded: proto=https`) cho mọi kết nối HTTPS đi vào, đồng thời cấu hình ứng dụng backend nhận diện danh sách proxy tin cậy để đọc `X-Forwarded-Proto` xác định đúng trạng thái HTTPS khi phát hành cookie `Secure` và kiểm tra điều kiện redirect."
+        "knowledge": "Nếu backend chỉ kiểm tra kết nối trực tiếp xem có dùng TLS hay không mà bỏ qua `X-Forwarded-Proto` (hoặc proxy quên gán header này), ứng dụng sẽ hiểu nhầm phiên là HTTP không an toàn, dẫn tới ép redirect HTTPS lặp vòng và trình duyệt từ chối lưu/gửi cookie `Secure`."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Một reverse proxy truyền Host header không đúng cho ứng dụng đa tenant; backend tạo đường dẫn reset mật khẩu trỏ sang tên miền do request khai báo, đặt ra yêu cầu kiểm soát nguồn Host và URL công khai."
+        "resolve": "Chuẩn hóa xử lý `Host` tại cả hai lớp: tại reverse proxy, chỉ định giá trị `Host` tường minh cho virtual host đã xác thực (hoặc đối chiếu `Host` với danh sách allowlist domain hợp lệ và từ chối mọi request có `Host` lạ với `400/421`), đồng thời ở backend không bao giờ dùng thẳng giá trị header `Host` hay `X-Forwarded-Host` chưa kiểm chứng để ghép link nhạy cảm (reset mật khẩu, kích hoạt tài khoản) mà phải lấy từ cấu hình domain công khai cố định của hệ thống/tenant."
+        "knowledge": "Lỗ hổng **Host Header Injection** xảy ra khi proxy chuyển nguyên vẹn `Host` (hoặc `X-Forwarded-Host`) tùy ý từ client vào backend và ứng dụng dùng giá trị đó tạo liên kết email, cho phép kẻ tấn công đánh cắp token đặt lại mật khẩu qua tên miền của chính chúng."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 10
+    "groupName": "Cookie Domain/SameSite, CORS trùng lặp, Chuẩn hóa đường dẫn và Smuggling"
+    "cases":
+      - "index": 0
+        "situation": "Trang đăng nhập đặt thuộc tính Domain của cookie theo hostname nội bộ và SameSite không phù hợp với luồng xác thực xuyên site; khi chuyển qua reverse proxy trên tên miền công khai, trình duyệt không gửi cookie cho request đăng nhập tiếp theo."
+        "resolve": "Cập nhật cấu hình phát hành cookie tại ứng dụng backend cho phù hợp với tên miền công khai trên proxy: bỏ thuộc tính `Domain` nội bộ (hoặc sửa thành tên miền công khai qua biến môi trường/proxy rewrite `proxy_cookie_domain`), đồng thời đặt `SameSite=Lax` (hoặc `SameSite=None; Secure` qua HTTPS nếu quy trình đăng nhập là chuyển hướng cross-site từ IdP ngoài như OAuth/SAML)."
+        "knowledge": "Trình duyệt chỉ gửi cookie kèm theo request nếu thuộc tính `Domain`/`Path` của cookie khớp với tên miền hiển thị trên thanh địa chỉ công khai và tuân theo chính sách `SameSite` đối với luồng điều hướng xuyên trang."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Một hệ thống cấu hình CORS ở cả reverse proxy và backend; khi gọi API từ ứng dụng web, response chứa hai Access-Control-Allow-Origin khác nhau và trình duyệt từ chối dù API thực sự trả HTTP 200."
+        "resolve": "Chọn duy nhất một nơi chịu trách nhiệm sinh các header CORS (thường là ở edge reverse proxy/API gateway hoặc tại chính ứng dụng backend, không để cả hai cùng thêm), xóa toàn bộ chỉ thị `add_header Access-Control-Allow-*` bị trùng ở lớp còn lại (hoặc bật chế độ thay thế `proxy_hide_header` trước khi proxy thêm header chuẩn) và kiểm thử lại cả preflight `OPTIONS` lẫn request chính."
+        "knowledge": "Đặc tả Fetch/CORS chỉ cho phép một giá trị hợp lệ duy nhất hoặc một danh sách nhất quán cho `Access-Control-Allow-Origin`; khi cả proxy lẫn backend đều gắn header này khiến phản hồi có hai dòng `Access-Control-Allow-Origin`, trình duyệt lập tức chặn truy cập trên JS dù HTTP status là `200`."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Một service nội bộ dùng redirect tuyệt đối theo header Forwarded, nhưng proxy và ứng dụng diễn giải cú pháp header khác nhau; người dùng bị chuyển sang scheme và host không mong đợi."
+        "resolve": "Thống nhất chuẩn định dạng header chuyển tiếp giữa proxy và ứng dụng: nếu dùng chuẩn RFC 7239 `Forwarded` (`for=...;host=...;proto=https`), phải dùng thư viện parser chuẩn RFC trên cả hai phía để xử lý đúng dấu ngoặc kép, dấu phẩy nhiều hop và tham số `host`/`proto`; nếu stack ứng dụng không hỗ trợ đầy đủ RFC 7239, chuyển sang bộ header đơn giản tách biệt `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-For` và chuẩn hóa chỉ giữ giá trị tin cậy từ lớp proxy ngoài."
+        "knowledge": "Header `Forwarded` theo RFC 7239 dùng cú pháp cặp `key=value` phân tách bằng dấu `;` và hỗ trợ chuỗi nhiều tầng phân cách bằng dấu `,`; nếu proxy xuất định dạng chưa chuẩn hoặc ứng dụng tự parse chuỗi bằng `split` thô sơ, các thông số `host` và `proto` sẽ bị đọc sai lệch dẫn tới redirect sai đích."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Đội an ninh lọc truy cập vào /admin tại reverse proxy nhưng backend nhận đường dẫn đã được chuẩn hóa theo quy tắc khác; request có dấu chấm hoặc ký tự mã hóa đôi đi qua bộ lọc ngoài và tới endpoint quản trị."
+        "resolve": "Đồng bộ quy tắc chuẩn hóa URL (path normalization) trước khi đánh giá phân quyền ở proxy và cấu hình chặn chặt chẽ các ký tự nguy hiểm (`..`, `%2e`, `%2f`, backslash `\\`, mã hóa đôi `%252f`) ngay tại lớp proxy ngoài theo nguyên tắc allowlist đường dẫn hợp lệ, đồng thời áp đặt lại bước kiểm tra phân quyền (authentication/authorization) ngay bên trong ứng dụng backend chứ không giao phó hoàn toàn cho bộ lọc đường dẫn tại proxy."
+        "knowledge": "Sự khác biệt trong cách phân tích và giải mã URL giữa reverse proxy với backend (Path Normalization Differential) như xử lý dấu `.`, `;` matrix parameter, hay giải mã `%xx` nhiều lần cho phép kẻ tấn công vượt qua luật chặn đường dẫn ngoài biên."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Một hệ thống nhận HTTP request có cả Content-Length và Transfer-Encoding mâu thuẫn qua hai proxy xử lý không thống nhất; một số request làm sai ranh giới thông điệp và bị định tuyến nhầm đến backend khác."
+        "resolve": "Bịt lỗ hổng **HTTP Request Smuggling** khẩn cấp: nâng cấp/cấu hình toàn bộ các tầng proxy từ chối thẳng (`400 Bad Request`) mọi request có cả hai header `Content-Length` và `Transfer-Encoding` hoặc `Transfer-Encoding` sai chuẩn (CL.TE / TE.CL / TE.TE obfuscation), kích hoạt chuyển đổi hoặc chạy đồng bộ HTTP/2 sạch sẽ nếu cấu hình proxy an toàn, và tách biệt kết nối backend nếu cần tránh tái sử dụng socket bị nhiễm ranh giới."
+        "knowledge": "Khi hai lớp proxy diễn giải ranh giới kết thúc của cùng một thông điệp HTTP khác nhau (một lớp ưu tiên `Content-Length`, lớp kia ưu tiên `Transfer-Encoding: chunked`), phần byte dư thừa của request thứ nhất bị hiểu nhầm là phần đầu của request tiếp theo trên cùng kết nối tái sử dụng tới backend."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Nền tảng truyền correlation ID qua các proxy để theo dõi một giao dịch; một tầng tạo ID mới thay vì tiếp tục ID có sẵn khiến log ở edge và backend không thể ghép lại khi điều tra lỗi."
+        "resolve": "Chuẩn hóa quy tắc truyền `Correlation ID` (`X-Request-ID` / `traceparent`) xuyên suốt chuỗi proxy: cấu hình mỗi lớp proxy ưu tiên **giữ nguyên và chuyển tiếp tiếp** ID có sẵn nếu request đi từ tầng proxy nội bộ tin cậy đã gắn ID (chỉ sinh ID mới tại lớp proxy biên ngoài cùng nếu header chưa tồn tại hoặc không hợp lệ) và đưa đúng trường ID đó vào access log của tất cả các tầng cũng như log ứng dụng."
+        "knowledge": "Nếu một proxy trung gian vô điều kiện ghi đè tạo mới `X-Request-ID` cho mỗi request đi qua, dấu vết liên kết (distributed trace) từ edge đến backend bị đứt gãy hoàn toàn khi đối chiếu sự cố."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 11
+    "groupName": "Bảo mật Log Header, Ranh giới CDN/Tenant và Lộ cổng Proxy"
+    "cases":
+      - "index": 0
+        "situation": "Một proxy ghi toàn bộ request header vào access log để phục vụ điều tra; báo cáo kiểm toán phát hiện cookie và Authorization token của người dùng đã bị lưu trong hệ thống quan sát không có chính sách bảo vệ tương ứng."
+        "resolve": "Rà soát và chuẩn hóa cấu hình định dạng access log của proxy: loại bỏ ngay việc ghi toàn bộ request header, chỉ ghi danh sách các header an toàn thật sự cần thiết (như `User-Agent`, `X-Request-ID`, `Host`, `Content-Type`), che mờ/băm (mask/redact) nếu buộc phải ghi phần định danh phiên, đồng thời khoanh vùng xóa dữ liệu nhạy cảm đã lọt vào hệ thống log hiện hành theo quy trình bảo mật."
+        "knowledge": "Ghi toàn bộ header vào access log biến hệ thống quan sát tập trung thành kho lưu trữ mật khẩu/token (`Authorization`, `Cookie`, `X-API-Key`), làm phình to bề mặt rò rỉ thông tin xác thực cho bất kỳ ai có quyền xem log."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Doanh nghiệp giới hạn API quản trị theo IP nguồn tại proxy, nhưng sau khi thêm CDN tất cả request đều đến từ dải IP CDN; quy tắc cũ cho phép cả lưu lượng không mong muốn và đội bảo mật phải xem lại ranh giới tin cậy."
+        "resolve": "Không dựa vào IP nguồn TCP thô (`remote_addr`) tại proxy khi lưu lượng đã đi qua CDN: cấu hình proxy dùng **whitelist các dải IP của chính CDN kết hợp xác thực gốc** (như mTLS từ CDN tới origin, header bí mật xoay vòng hoặc kiểm tra `True-Client-IP`/`X-Forwarded-For` chỉ tin cậy khi request đi từ dải IP CDN + xác thực mTLS), sau đó áp quy tắc hạn chế IP cho API quản trị trên IP thật của client sau khi trích xuất tin cậy (hoặc tách API quản trị ra VPN nội bộ không đi qua CDN công cộng)."
+        "knowledge": "Khi chèn thêm CDN phía trước, mọi kết nối TCP tới origin proxy đều mang IP của node biên CDN; nếu giữ quy tắc phân quyền cũ hoặc mở cả IP công cộng ngoài CDN, tường lửa theo IP sẽ trở nên vô nghĩa hoặc chặn nhầm."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Nền tảng SaaS dùng một reverse proxy cho nhiều khách hàng; cấu hình chọn tenant từ X-Tenant-Id do client gửi mà không đối chiếu với danh tính đăng nhập, khiến dữ liệu có nguy cơ bị gửi tới backend của tổ chức khác."
+        "resolve": "Tuyệt đối không dùng header `X-Tenant-Id` do client tự khai báo để định tuyến hay phân quyền trực tiếp trong reverse proxy: yêu cầu xác thực danh tính người dùng qua JWT/session token tại API gateway/proxy (hoặc dịch vụ auth ext_authz), trích xuất `tenant_id` từ claim đã ký mật mã của token đó (hoặc kiểm tra `X-Tenant-Id` khớp với tập tenant người dùng được cấp quyền) rồi mới gán lại header tin cậy xuống backend."
+        "knowledge": "Header do client gửi lên là dữ liệu không đáng tin cậy (untrusted input); tin thẳng vào `X-Tenant-Id` tại proxy khi định tuyến đa tenant mở ra lỗ hổng leo thang xuyên tenant (IDOR/Cross-Tenant Access)."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Một proxy thuận phục vụ công ty bị cấu hình cho phép người ngoài Internet gửi CONNECT đến bất kỳ địa chỉ nào; đội vận hành phát hiện lượng kết nối lạ tăng và địa chỉ public của công ty xuất hiện trong báo cáo lạm dụng."
+        "resolve": "Đóng ngay tình trạng **Open Proxy** khẩn cấp: trên firewall biên chặn mọi truy cập từ Internet bên ngoài vào cổng proxy thuận, cấu hình ACL trong proxy chỉ cho phép kết nối từ dải IP nội bộ/VPN hợp lệ, bắt buộc xác thực người dùng/dịch vụ kèm whitelist domain/cổng `CONNECT` cho phép, và luân chuyển/kiểm tra rà soát IP đã bị lạm dụng trong các danh sách đen."
+        "knowledge": "Forward proxy mở công khai cho phép mọi IP ngoài Internet gửi yêu cầu `CONNECT` hoặc HTTP tới bên thứ ba dưới danh nghĩa IP doanh nghiệp, biến hạ tầng công ty thành bàn đạp cho tấn công, quét cổng, phát tán spam và vượt tường lửa."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Ứng dụng backend có endpoint chỉ được dùng nội bộ nhưng reverse proxy công khai toàn bộ đường dẫn dưới cùng hostname; người ngoài tìm được endpoint chẩn đoán chưa có xác thực và đội kỹ thuật cần đánh giá phạm vi xuất bản."
+        "resolve": "Áp dụng nguyên tắc **Default Deny (từ chối mặc định)** trên reverse proxy biên: chỉ xuất bản (allowlist) chính xác từng prefix/endpoint công khai đã được kiểm duyệt, chặn tường minh (`403`/`404`) mọi đường dẫn quản trị/chẩn đoán (`/actuator`, `/metrics`, `/debug`, `/internal/*`) ngay tại proxy, hoặc tách hoàn toàn endpoint chẩn đoán sang một cổng lắng nghe nội bộ riêng biệt mà proxy công cộng không bao giờ kết nối tới."
+        "knowledge": "Cấu hình reverse proxy chuyển tiếp nguyên nhánh gốc (`proxy_pass /`) vô tình phơi bày toàn bộ các endpoint kỹ thuật vốn chỉ định dùng nội bộ ra Internet công cộng nếu ứng dụng dùng chung một cổng phục vụ."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 12
+    "groupName": "Egress SSRF, Xác thực Proxy và Giới hạn lưu lượng qua NAT"
+    "cases":
+      - "index": 0
+        "situation": "Một nền tảng công bố URL nhập ảnh cho phép người dùng yêu cầu tải nội dung từ địa chỉ bất kỳ; backend đi qua egress proxy nhưng vẫn truy cập được hostname nội bộ và metadata service, làm lộ điểm yếu trong chính sách truy cập đích."
+        "resolve": "Áp đặt chính sách chống **SSRF** ở cả ứng dụng lẫn egress proxy: tại egress proxy, cấu hình danh sách từ chối tuyệt đối (hard deny) đối với toàn bộ dải IP riêng RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback (`127.0.0.0/8`), link-local và **cloud metadata IP (`169.254.169.254`)**, DNS nội bộ (`*.internal`, `*.local`) cũng như IPv6 riêng (`::1`, `fc00::/7`, `fe80::/10`); thực hiện kiểm tra IP đích **sau khi proxy phân giải DNS** và vô hiệu hóa theo dõi HTTP redirect tới các dải cấm."
+        "knowledge": "Nếu tính năng tải URL từ người dùng chỉ đi qua egress proxy mà proxy không chặn đích là mạng riêng/metadata sau bước phân giải DNS (kể cả DNS rebinding hay redirect 302), kẻ tấn công vẫn có thể khai thác SSRF đọc khóa bí mật cloud qua proxy."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Doanh nghiệp dùng proxy làm điểm áp đặt quyền truy cập với Basic Authentication; một ứng dụng chuyển từ HTTP sang HTTPS qua CONNECT và đội bảo mật cần xác định cách thông tin xác thực tới proxy khác xác thực của website đích."
+        "resolve": "Phân tách rạch ròi hai header xác thực trên đường đi `HTTP CONNECT`: client gửi thông tin xác thực với forward proxy bằng header **`Proxy-Authorization`** trong yêu cầu `CONNECT` mở tunnel (nếu thiếu proxy trả **`407 Proxy Authentication Required`**); sau khi thiết lập đường hầm TLS thành công tới website đích, mọi xác thực cho ứng dụng đích mới được gửi bên trong kênh TLS mã hóa bằng header **`Authorization`** (chỉ server đích đọc được, trả `401` nếu sai)."
+        "knowledge": "HTTP phân biệt hoàn toàn ngữ cảnh xác thực cho hop trung gian (`Proxy-Authorization` / `407`) với xác thực cho origin server đích (`Authorization` / `401`), bảo đảm thông tin đăng nhập tới proxy và mật khẩu dịch vụ đích không lẫn lộn hay lộ cho bên không liên quan."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Hệ thống API dùng reverse proxy để giới hạn request theo địa chỉ client; sau khi bật autoscaling, nhiều người dùng cùng chia sẻ NAT công cộng nên bị áp chung hạn mức và một số khách hợp lệ liên tục nhận HTTP 429."
+        "resolve": "Chuyển chiến lược rate limiting từ giới hạn cứng theo duy nhất IP nguồn sang giới hạn nhiều chiều: ưu tiên định danh theo **API Key, `user_id`/`tenant_id` đã xác thực hoặc token**, nâng ngưỡng hoặc áp dụng thuật toán burst/token bucket hợp lý khi buộc phải dùng IP đối với dải NAT doanh nghiệp/di động lớn, và tách giới hạn khắt khe riêng cho các endpoint nhạy cảm chưa đăng nhập."
+        "knowledge": "Nhiều người dùng thực tế (mạng di động CGNAT, văn phòng doanh nghiệp, hệ thống đối tác sau NAT Gateway) chia sẻ chung một địa chỉ IP public; áp dụng ngưỡng rate limit nhỏ theo IP nguồn sẽ chặn oan người dùng hợp lệ hàng loạt."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Trong một đợt tấn công traffic cao, edge proxy áp WAF và rate limit còn load balancer phía sau tiếp tục nhận lượng lớn kết nối keep-alive; tài nguyên backend vẫn cạn và nhóm vận hành cần đánh giá nơi thực sự tiêu thụ connection."
+        "resolve": "Áp đặt chính sách phòng thủ kết nối trực tiếp ở lớp **edge proxy** (đây mới là điểm chấm dứt kết nối TCP/keep-alive của kẻ tấn công trước khi đi qua mạng trong): cấu hình giới hạn số kết nối đồng thời tối đa theo mỗi IP (`limit_conn`), rút ngắn **`keepalive_timeout`**, **`client_header_timeout`/`client_body_timeout`** ở edge proxy để dọn sớm kết nối nhàn rỗi/Slowloris, và chặn/từ chối sớm ngay tại edge thay vì để giữ kết nối tới load balancer hay backend."
+        "knowledge": "Reverse proxy chấm dứt kết nối TCP phía client tại biên, nhưng nếu chính edge proxy giữ keep-alive quá lâu hoặc chưa giới hạn kết nối mở và vẫn giữ kết nối song song sang pool backend, tài nguyên file descriptor và worker từ edge trở vào vẫn bị vắt kiệt."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 13
+    "groupName": "Proxy Cache: Bảo mật Cache Key, Vary, Query String và Độ tươi dữ liệu"
+    "cases":
+      - "index": 0
+        "situation": "Nền tảng thương mại đặt cache ở reverse proxy để giảm truy vấn danh mục sản phẩm; sau khi đưa trang tài khoản vào chung quy tắc cache, một khách nhìn thấy tên và thông tin đơn của khách khác trong response."
+        "resolve": "Lập tức tắt cache hoặc cô lập quy tắc cache theo danh sách URL công khai tường minh, xóa sạch cache chứa dữ liệu tài khoản bị nhiễm (purge), bảo đảm backend luôn trả `Cache-Control: private, no-store` cho mọi endpoint cá nhân hóa/có phiên đăng nhập, và cấu hình proxy mặc định **không cache (`cache bypass`) bất kỳ request nào có `Cookie` phiên hay `Authorization` header**."
+        "knowledge": "Nếu quy tắc proxy cache gộp chung các trang công khai và trang cá nhân hóa mà cache key chỉ dùng URL (không phân biệt cookie người dùng và bỏ qua trạng thái xác thực), phản hồi chứa thông tin cá nhân của người dùng đầu tiên sẽ bị phát lại cho mọi người dùng tiếp theo (**Web Cache Deception/Poisoning**)."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Một service trả Cache-Control: private cho nội dung theo người dùng, nhưng proxy trung gian vẫn lưu và phát lại response khi cấu hình cache bỏ qua header này; nhóm bảo mật cần điều tra phạm vi rò rỉ dữ liệu."
+        "resolve": "Khẩn cấp cấu hình lại reverse proxy tuân thủ nghiêm ngặt đặc tả `Cache-Control`: xóa bỏ mọi thiết lập ghi đè nguy hiểm như `proxy_ignore_headers Cache-Control Set-Cookie` trên các tuyến API/người dùng, purge toàn bộ cache đang giữ dữ liệu private, xác định lại phạm vi thời gian rò rỉ trong log để xử lý sự cố an ninh, và bổ sung kiểm thử tự động xác minh header `Cache-Control: private` không bao giờ tạo `X-Cache: HIT`."
+        "knowledge": "Chỉ thị `Cache-Control: private` (RFC 9111) quy định phản hồi chỉ được phép lưu ở trình duyệt người dùng cuối và tuyệt đối **cấm lưu ở shared cache (CDN/reverse proxy)**; cấu hình proxy bỏ qua `Cache-Control` là nguyên nhân trực tiếp gây rò rỉ dữ liệu chéo tài khoản."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Trang danh sách sản phẩm dùng cả Accept-Language và Accept-Encoding để thay đổi nội dung; proxy cache chỉ dùng URL làm khóa nên người dùng nhận sai ngôn ngữ hoặc response nén không tương thích."
+        "resolve": "Đảm bảo backend gửi đầy đủ header **`Vary: Accept-Language, Accept-Encoding`** trong phản hồi và bật hỗ trợ tuân thủ header `Vary` tại reverse proxy (hoặc đưa trực tiếp mã ngôn ngữ đã chuẩn hóa vào **cache key** và để proxy tự xử lý nén `Accept-Encoding` nhất quán thay vì cache lẫn lộn các biến thể ngôn ngữ/nén dưới cùng một URL)."
+        "knowledge": "Cache key mặc định chỉ dựa trên `(Method, Scheme, Host, Path + Query)` sẽ không phân biệt được hai phiên bản ngôn ngữ hay bản nén `gzip`/`br` khác nhau tại cùng một URL nếu không đưa các chiều biến thiên vào `Vary` hoặc cấu hình cache key."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Một ứng dụng hiển thị giá theo khu vực nhưng cache tại reverse proxy không phân biệt quốc gia người mua; khách ở vùng khác thấy giá và đơn vị tiền tệ không đúng dù backend tạo dữ liệu chuẩn."
+        "resolve": "Đưa mã quốc gia/vùng địa lý đã được chuẩn hóa (chẳng hạn `X-Country-Code` do lớp edge/GeoIP suy ra thành một tập giá trị hữu hạn như `VN`, `SG`, `US`) vào **cache key** của reverse proxy hoặc phản ánh khu vực ngay vào cấu trúc URL/subdomain (`/vn/...`, `/sg/...`), thay vì phân biệt bằng IP thô của từng client làm vỡ tỷ lệ cache hit."
+        "knowledge": "Để phục vụ cache đúng cho nội dung thay đổi theo vị trí địa lý mà vẫn giữ cache hit cao, proxy phải đưa đúng tham số phân biệt vùng đã chuẩn hóa (không phải từng IP riêng lẻ) vào cache key hoặc tách biến thể bằng URL/Vary."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Đội phát triển thêm tham số tracking vào URL sản phẩm; cache proxy dùng nguyên query string làm khóa nên cùng một trang được lưu thành hàng chục nghìn biến thể, gây giảm hit ratio và tăng áp lực bộ nhớ."
+        "resolve": "Chuẩn hóa cache key tại proxy bằng cách **loại bỏ (strip/ignore) các tham số query string chỉ phục vụ theo dõi tiếp thị** (`utm_source`, `utm_medium`, `fbclid`, `gclid`,...) trước khi tính khóa cache (hoặc dùng chính sách allowlist chỉ giữ lại các query parameter thực sự ảnh hưởng đến nội dung trang như `page`, `sort`, `category`) trong khi vẫn giữ nguyên query gốc trong log analytics nếu cần."
+        "knowledge": "Vì cache key phân biệt chuỗi URL từng ký tự, mỗi biến thể query parameter ngẫu nhiên (`utm_*`, `fbclid`) tạo ra một cache entry trùng lặp nội dung, gây ra hiện tượng **cache key fragmentation** làm tụt thảm hại hit ratio và đầy bộ nhớ cache."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Một trang quản trị có truy vấn GET kèm token trong URL; reverse proxy cache phản hồi dựa trên URL và log cả query string, khiến nhóm bảo mật cần đánh giá đường đi của dữ liệu nhạy cảm qua cache và log."
+        "resolve": "Loại bỏ ngay token bí mật khỏi URL query string ở phía ứng dụng (chuyển token xác thực sang header `Authorization` hoặc body `POST` hay cookie `HttpOnly` để tránh rò rỉ vào lịch sử trình duyệt, proxy cache và `Referer`), đặt `Cache-Control: no-store` cho mọi endpoint quản trị, và rà soát mask/xóa các tham số nhạy cảm khỏi access log của proxy kèm thu hồi các token đã từng bị ghi nhận trong log."
+        "knowledge": "Chuỗi query trong phương thức `GET` đi công khai trong dòng đầu yêu cầu HTTP nên mặc định bị ghi lại nguyên văn vào access log ở mọi tầng mạng, lịch sử trình duyệt và làm khóa cache proxy."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 6
+        "situation": "Nền tảng tin tức cập nhật bài mới nhưng người dùng vẫn thấy tiêu đề cũ vài phút vì TTL ở proxy; đội nội dung yêu cầu làm mới tức thời trong khi đội hạ tầng cần giữ tỷ lệ cache hit cao."
+        "resolve": "Kết hợp **TTL dài ở proxy (giữ cache hit cao) với cơ chế chủ động xóa cache theo sự kiện (`Cache Purge / Surrogate-Key` API)**: ngay khi hệ thống CMS xuất bản hoặc cập nhật bài viết, gọi API purge chính xác URL bài viết và các trang chuyên mục liên quan trên proxy/CDN thông qua tag/surrogate key thay vì hạ TTL toàn hệ thống xuống quá ngắn."
+        "knowledge": "Nếu chỉ dùng TTL thụ động, việc cân bằng giữa độ tươi của tin tức với hiệu năng cache hit là bất khả thi; cơ chế event-driven purge (xóa theo tag/key khi có thay đổi) cho phép đặt TTL rất dài mà vẫn bảo đảm nội dung mới xuất hiện gần như tức thời."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 7
+        "situation": "Một ứng dụng cập nhật trạng thái đơn bằng POST rồi chuyển sang trang GET hiển thị chi tiết; cache tại proxy vẫn trả trạng thái cũ cho request GET ngay sau thay đổi và nhóm sản phẩm nhận nhiều khiếu nại."
+        "resolve": "Thiết lập chính sách freshness đúng chuẩn cho dữ liệu trạng thái thay đổi liên tục: trả `Cache-Control: no-store` (hoặc `max-age=0, must-revalidate`) cho các endpoint chi tiết đơn hàng thay đổi tức thời theo hành động người dùng, hoặc triển khai **tự động purge cache** ngay sau thao tác `POST`/`PUT` kết hợp cơ chế redirect kèm tham số phiên bản/ETag nếu đó là tài nguyên công khai."
+        "knowledge": "Theo HTTP chuẩn, các proxy cache không tự động biết mối liên hệ nghiệp vụ để xóa cache của trang `GET /orders/123` khi vừa có một lệnh `POST /orders/123/cancel` (chỉ có `POST /orders/123` đúng cùng URI mới kích hoạt invalidation tự động theo RFC 9111)."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 14
+    "groupName": "Vận hành Cache: Thundering Herd, Stale-While-Revalidate, ETag, Gzip và Đa tầng"
+    "cases":
+      - "index": 0
+        "situation": "Dịch vụ danh mục có nhiều request đồng thời đến ngay khi một object cache hết hạn; proxy gửi hàng trăm request tương đương về backend, khiến tải tăng đột biến dù trước đó cache hit gần 100%."
+        "resolve": "Bật cơ chế bảo vệ chống bùng phát truy vấn đồng thời (**Request Coalescing / Collapsed Forwarding / Proxy Cache Lock**, chẳng hạn `proxy_cache_lock on` trong Nginx hoặc tính năng request coalescing trên Varnish/CDN) kết hợp làm mới nền bất đồng bộ trước khi hết hạn (`stale-while-revalidate` hoặc background refresh) để chỉ cho **duy nhất 1 request** đại diện xuống backend nạp lại object mới trong khi các request cùng lúc chờ nhận chung kết quả đó."
+        "knowledge": "Hiện tượng **Cache Stampede (Thundering Herd)** xảy ra khi một khóa cache nóng vừa hết hạn đúng lúc lưu lượng cao khiến hàng trăm request song song đều gặp `CACHE MISS` và đánh sập backend cùng lúc."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Một trang tin cấu hình stale-while-revalidate để duy trì khả năng phục vụ khi backend chậm; trong sự cố kéo dài, người dùng tiếp tục thấy tin cũ mà đội vận hành không có thông tin về tuổi thật của nội dung."
+        "resolve": "Giới hạn chặt khoảng thời gian cho phép phục vụ dữ liệu cũ bằng các tham số có cận trên (`stale-while-revalidate=<giây>` và `stale-if-error=<giây>`) sao cho hệ thống dừng phục vụ bản quá cũ nếu backend lỗi kéo dài vượt SLA nghiệp vụ; đồng thời bổ sung header `Age` / `X-Cache-Status` vào response + metrics và đặt cảnh báo tức thời ngay khi proxy phục vụ `STALE` hoặc tỷ lệ làm mới nền tới backend bị lỗi."
+        "knowledge": "`stale-while-revalidate` và `stale-if-error` đánh đổi tính tươi mới của dữ liệu lấy tính sẵn sàng và tốc độ; nếu thiếu giới hạn thời gian cũ tối đa (bound) và thiếu giám sát tỷ lệ lỗi làm mới nền, sự cố sập backend sẽ bị che khuất bởi dữ liệu cũ kéo dài."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Ứng dụng triển khai ETag để xác nhận tài nguyên chưa đổi, nhưng proxy không truyền đúng If-None-Match hoặc xử lý 304 khác kỳ vọng; băng thông tăng vì mọi request đều tải lại toàn bộ nội dung."
+        "resolve": "Kiểm tra cấu hình cache và xử lý nén tại reverse proxy: xác minh proxy có hỗ trợ **conditional GET (`If-None-Match` / `If-Modified-Since`)** với backend và bảo toàn đúng `ETag` hay không; lưu ý nếu proxy tự nén `gzip` trên đường đi thì **bắt buộc phải chuyển `ETag` mạnh sang weak ETag (`W/\"...\"`) hoặc tắt biến đổi body làm gãy ETag**, vì ETag mạnh thay đổi theo biểu diễn nén khác nhau khiến so khớp `304 Not Modified` thất bại."
+        "knowledge": "Theo RFC 9110, hai biểu diễn khác nhau về byte (như bản chưa nén và bản nén gzip do proxy tạo ra) không thể dùng chung một Strong `ETag`; nếu proxy làm sai lệch ETag hoặc xóa header điều kiện, quá trình kiểm chứng `304` thất bại và hệ thống phải tải lại toàn bộ body."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Đội hạ tầng bật gzip tại proxy trong khi backend cũng nén một số loại response; có client nhận nội dung nén hai lần hoặc Content-Length không còn đúng sau khi proxy biến đổi body."
+        "resolve": "Phân công nén ở **duy nhất một nơi**: nếu proxy thực hiện nén cho client thì tắt nén ở backend (chỉ gửi dữ liệu chưa nén qua mạng nội bộ tốc độ cao) hoặc cấu hình proxy kiểm tra trước header `Content-Encoding` để **tuyệt đối không nén lại** response vốn đã được backend nén (`gzip`/`br`); khi proxy có biến đổi body (hoặc nén/giải nén), proxy bắt buộc loại bỏ `Content-Length` cũ và thay bằng chiều dài mới hoặc `Transfer-Encoding: chunked`."
+        "knowledge": "Nén hai lần (`double compression`) làm hỏng hiển thị ở trình duyệt hoặc lãng phí CPU, còn việc proxy sửa đổi/nén nội dung mà vẫn giữ nguyên header `Content-Length` gốc của backend khiến client cắt cụt dữ liệu hoặc treo kết nối chờ đủ byte."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Một website video gửi nhiều request Range để phát từng phần tệp lớn; proxy cache lưu response không phân biệt đủ điều kiện range làm video bị lỗi khi người dùng tua đến đoạn giữa."
+        "resolve": "Cấu hình proxy cache hỗ trợ đúng **HTTP Byte-Range Caching**: hoặc kích hoạt tính năng cache theo từng đoạn (**Slice/Chunked Range Caching**, như module `ngx_http_slice_module` chia tệp video thành từng khối 1MB–5MB độc lập) để proxy tải trước trọn vẹn từng phần và trả chính xác mã **`206 Partial Content`** kèm `Content-Range`, hoặc đảm bảo cache key phân tách riêng theo header `Range` (hoặc proxy cache toàn bộ file gốc trước rồi tự cắt range cho client)."
+        "knowledge": "Nếu reverse proxy cache lưu đè phản hồi `206 Partial Content` của một đoạn byte lên chung cache key URL không phân biệt header `Range` (hoặc phát nhầm bản `200 OK`), trình phát video nhận sai vị trí byte và bị lỗi khi tua."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Một doanh nghiệp muốn cache phản hồi API có Authorization header để giảm độ trễ; response có thể dùng chung cho một số dữ liệu nhưng khác theo quyền khách, khiến nhóm phải xác định điều kiện nào cho phép cache an toàn."
+        "resolve": "Áp dụng quy tắc **an toàn tuyệt đối đối với request mang `Authorization`**: mặc định các shared proxy theo RFC 9111 **không được cache** phản hồi cho request có `Authorization` trừ khi thỏa mãn ba điều kiện: (1) dữ liệu thực sự cho phép dùng chung công khai hoặc phạm vi nhóm rõ ràng với header **`Cache-Control: public`** (hay `s-maxage`) từ backend; (2) nếu dữ liệu khác nhau theo quyền khách, **bắt buộc phải đưa thông tin phân quyền/nhóm quyền đã xác thực (không đưa raw token nếu dễ phân mảnh hoặc lộ bí mật) vào cache key** (ví dụ phân tách theo `role`/`tier` sau lớp auth proxy); (3) tuyệt đối không cache các dữ liệu riêng tư theo cá nhân tại shared cache."
+        "knowledge": "Header `Authorization` gắn liền với danh tính và quyền truy cập của từng người gọi; lưu cache các API có `Authorization` mà không kiểm soát chặt phạm vi quyền sẽ nhanh chóng biến thành lỗ hổng leo thang/rò rỉ dữ liệu người này sang người khác."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 6
+        "situation": "Nền tảng nội dung dùng CDN ngoài và reverse proxy cache trong cùng chuỗi; sau khi phát hành nội dung mới, đội vận hành xóa cache ở một lớp nhưng người dùng vẫn nhận bản cũ từ lớp còn lại."
+        "resolve": "Chuẩn hóa quy trình **Cache Invalidation đa tầng theo thứ tự từ gốc ra ngoài (Origin -> Reverse Proxy Cache nội bộ -> CDN ngoài)**: xây dựng một pipeline phát hành/purge thống nhất tự động xóa cache ở lớp trong trước khi xóa cache tại CDN biên (để CDN khi làm mới không kéo lại nhầm bản cũ vẫn còn nằm trong reverse proxy bên dưới), kết hợp versioning URL cho tài nguyên tĩnh (`app.<hash>.js`) để không phụ thuộc hoàn toàn vào việc xóa cache."
+        "knowledge": "Trong chuỗi đa tầng cache (`CDN -> Reverse Proxy Cache -> Origin`), nếu xóa cache ở CDN ngoài trước hoặc quên xóa ở proxy trong, CDN gặp cache miss sẽ gọi vào proxy trong và tiếp tục nạp lại dữ liệu cũ rồi khóa thêm một vòng TTL mới ở cả hai tầng."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 15
+    "groupName": "Cân bằng tải, Sticky Session, Health Check và Graceful Shutdown"
+    "cases":
+      - "index": 0
+        "situation": "Doanh nghiệp có ba backend phía sau reverse proxy và phân phối round-robin; một máy có CPU thấp hơn hai máy còn lại nên thường xuyên timeout khi tải tăng dù số request được chia đều."
+        "resolve": "Chuyển thuật toán cân bằng tải từ `round-robin` đều nhau sang **Weighted Round-Robin** (gán trọng số `weight` tương xứng với số vCPU/năng lực thực của từng máy, ví dụ máy yếu hơn đặt weight 1, hai máy mạnh đặt weight 2) hoặc dùng **Weighted Least-Connections / Adaptive Load Balancing** (theo độ trễ/tải xử lý) để lưu lượng được điều chỉnh tự động theo sức gánh thực tế của từng backend."
+        "knowledge": "Thuật toán `round-robin` thuần túy giả định mọi backend có cấu hình và tốc độ xử lý đồng đều; khi các node có phần cứng không đồng nhất, chia đều số request sẽ làm node yếu chạm ngưỡng bão hòa CPU trước rất lâu so với các node còn lại."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Một API sử dụng least-connections để cân bằng tải nhưng có hàng nghìn kết nối WebSocket sống lâu ở vài node; lượng request REST mới bị chuyển lệch và thời gian đáp ứng trở nên không ổn định."
+        "resolve": "Tách riêng pool backend (hoặc tách cổng/nhóm tải) cho **WebSocket kết nối dài** và **REST API request ngắn**, hoặc đối với pool dùng chung hãy chuyển thuật toán định tuyến REST sang **Weighted Round-Robin / Power of Two Choices (P2C) / Least-Active-Requests (đếm request đang xử lý thay vì đếm số TCP socket đang mở)** để các kết nối WebSocket nhàn rỗi không làm méo lệch sự phân phối request REST mới."
+        "knowledge": "Thuật toán `least-connections` đếm tổng số socket TCP đang mở bất kể socket đó đang nhàn rỗi hay bận xử lý; các kết nối WebSocket sống dài tuy ít tiêu tốn CPU lúc nhàn rỗi nhưng làm con số kết nối trên vài node luôn cao giả tạo khiến toàn bộ request REST dồn sang một số node ít WebSocket hơn."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Hệ thống thương mại lưu giỏ hàng trong bộ nhớ từng backend; khi reverse proxy đổi phiên sang node khác, giỏ biến mất và người dùng buộc đăng nhập lại dù tài khoản vẫn hợp lệ."
+        "resolve": "Khắc phục tận gốc bằng cách **thiết kế backend phi trạng thái (stateless)**: đưa toàn bộ dữ liệu phiên đăng nhập và giỏ hàng ra một **kho lưu trữ dùng chung bên ngoài** (như Redis Cluster hoặc cơ sở dữ liệu phân tán) để bất kỳ backend node nào sau reverse proxy cũng đọc/ghi chung một trạng thái giỏ hàng khi người dùng chuyển node, lúc scale hoặc thay máy chủ mới."
+        "knowledge": "Lưu trạng thái phiên và giỏ hàng trong RAM cục bộ của từng instance biến backend thành stateful và tạo sự phụ thuộc cứng vào sticky session; mọi sự cố node, cân bằng tải lại hoặc rolling deploy đều làm mất dữ liệu người dùng."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Nền tảng thiết lập sticky session qua cookie của load balancer; sau khi scale-in, những khách bị gắn với node đã xóa nhận lỗi trong khi các khách mới không bị ảnh hưởng."
+        "resolve": "Trước hết chuyển dần ứng dụng sang lưu phiên ở kho dùng chung (Redis) để không lệ thuộc vào node cố định; khi vẫn phải dùng sticky session qua cookie tại load balancer, cấu hình cơ chế **Fallback khi node gắn kết biến mất** (tự động định tuyến lại khách sang node khỏe khác và phục hồi phiên từ kho chung thay vì trả lỗi chết cứng) kết hợp **Connection Draining / Graceful Termination** khi scale-in để hoàn tất các request đang chạy trước khi tắt node."
+        "knowledge": "Sticky session gắn người dùng vào một backend cụ thể thông qua cookie của LB (`route` cookie): khi node đó bị tắt trong đợt scale-in, mọi request mang cookie trỏ về node đã xóa sẽ thất bại nếu proxy không biết chuyển hướng lại hoặc trạng thái phiên chỉ nằm trong RAM của node vừa xóa."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Đội SRE triển khai health check proxy chỉ yêu cầu TCP connect thành công; một backend bị kẹt kết nối database vẫn được đánh dấu khỏe và tiếp tục nhận request trả 500."
+        "resolve": "Thay thế TCP health check đơn giản bằng **HTTP Application Deep Health Check** gọi tới một endpoint riêng (ví dụ `GET /healthz/ready`) có thực thi kiểm tra nhẹ các phụ thuộc sống còn như ping pool kết nối database hoặc bộ nhớ; khi DB kẹt, backend trả HTTP `503` để reverse proxy lập tức rút node lỗi khỏi vòng quay cho đến khi khôi phục kết nối DB."
+        "knowledge": "TCP health check chỉ xác nhận tiến trình ứng dụng đang lắng nghe cổng và nhân OS hoàn tất bắt tay 3 bước, hoàn toàn không phát hiện được tình trạng deadlock worker, cạn thread pool hay mất kết nối tới cơ sở dữ liệu khiến mọi request thực tế trả `500`."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Một dịch vụ trả 503 trong vài chục giây khi khởi động để nạp dữ liệu; health check quá nhạy làm proxy liên tục loại rồi thêm backend vào pool, khiến lưu lượng dao động mạnh."
+        "resolve": "Tinh chỉnh các tham số khởi động và kiểm tra sức khỏe cho khớp thời gian warmup của dịch vụ: cấu hình **`initialDelaySeconds` / startup probe** lớn hơn thời gian nạp dữ liệu ban đầu để không kiểm tra readiness quá sớm, đồng thời đặt ngưỡng **`rise` (số lần PASS liên tiếp trước khi nhận tải) và `fall` (số lần FAIL liên tiếp trước khi rút khỏi pool) >= 2–3** kết hợp sử dụng trạng thái tách biệt `/health/startup` với `/health/ready`."
+        "knowledge": "Health check quá nhạy (ngưỡng 1 lần lỗi hoặc không có trễ khởi động) trong khi ứng dụng cần thời gian warmup gây ra hiện tượng **health-check flapping** (liên tục đưa vào rồi rút khỏi pool), làm rối loạn cân bằng tải và rớt kết nối đang chuyển tiếp."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 6
+        "situation": "Trong khi rolling deployment, proxy tiếp tục gửi request mới tới pod đã nhận tín hiệu tắt; những request dài bị cắt giữa chừng dù pod mới đã sẵn sàng, gây lỗi không ổn định theo từng lần phát hành."
+        "resolve": "Thực thi quy trình **Graceful Shutdown + Connection Draining** chuẩn khi triển khai: (1) ngay khi pod nhận tín hiệu `SIGTERM`, chuyển endpoint readiness sang lỗi/`503` (hoặc đợi `preStop` sleep 5–15 giây) để proxy và `kube-proxy` cập nhật xong danh sách endpoints và **ngừng đẩy request mới** tới pod đang tắt; (2) tiến trình ứng dụng không đóng ngay socket mà chờ hoàn tất mọi request dài đang xử lý (`graceful_shutdown_timeout` >= thời gian xử lý tối đa của request) trước khi thoát."
+        "knowledge": "Trong hệ thống phân tán, quá trình truyền đạt cập nhật endpoint từ orchestrator tới các lớp proxy/load balancer diễn ra bất đồng bộ và có độ trễ vài giây; nếu pod đóng cổng lắng nghe ngay khi nhận `SIGTERM` trong lúc proxy vẫn còn giữ pod trong pool, các request mới và request đang chạy dở lập tức bị đứt kết nối."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 16
+    "groupName": "Timeout Upstream, Retry an toàn, HA Proxy và IP Outbound"
+    "cases":
+      - "index": 0
+        "situation": "Ứng dụng có endpoint báo cáo chạy tới hai phút nhưng proxy có thời gian chờ phản hồi upstream 30 giây; client nhận 504 dù backend vẫn tiếp tục xử lý và hoàn tất công việc."
+        "resolve": "Tách riêng và xử lý đúng kiến trúc cho tác vụ dài: (1) đối với tác vụ tạo báo cáo mất vài phút, chuyển sang **mô hình bất đồng bộ** (`POST /reports` trả ngay `202 Accepted` kèm `job_id`, sau đó client poll trạng thái hoặc nhận thông báo qua webhook/SSE để tải file hoàn tất); (2) nếu tạm thời bắt buộc chạy đồng bộ trên endpoint riêng, tăng đồng bộ **`proxy_read_timeout`** chỉ riêng cho route báo cáo đó lớn hơn thời gian chạy tối đa thay vì giữ mức 30 giây chung hoặc tăng bừa toàn hệ thống."
+        "knowledge": "Mã lỗi `504 Gateway Timeout` xuất hiện khi reverse proxy kết nối được tới backend nhưng backend không kịp gửi phản hồi trong khoảng `read timeout` của proxy; proxy đóng kết nối phía client còn backend thường vẫn tiếp tục chạy nốt tác vụ đang dở gây lãng phí tài nguyên."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Một API đôi lúc mất kết nối upstream ngay sau khi proxy đã gửi POST tạo đơn; proxy tự thử lại trên backend khác và khách bị tạo hai đơn vì thao tác có tác dụng phụ không được kiểm soát."
+        "resolve": "Ngăn chặn tuyệt đối tự động thử lại cho các thao tác làm thay đổi dữ liệu không idempotent: (1) cấu hình reverse proxy **chỉ retry cho các method an toàn/idempotent** (`GET`, `HEAD`, `OPTIONS`) hoặc chỉ retry khi lỗi xảy ra **trước lúc gửi byte dữ liệu nào tới backend** (`non_idempotent` tắt); (2) ở tầng ứng dụng API tạo đơn, bắt buộc áp dụng **`Idempotency-Key`** cho mọi request `POST` tạo giao dịch để dù mạng hay client có retry cũng chỉ tạo đúng 1 đơn hàng."
+        "knowledge": "Một kết nối TCP bị ngắt sau khi proxy đã đẩy xong gói tin `POST /orders` lên socket không đồng nghĩa với việc backend chưa xử lý nó; việc proxy tự ý retry sang backend khác cho các request `POST` chưa có cơ chế idempotency là nguyên nhân kinh điển gây trùng đơn hàng và trừ tiền hai lần."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Một dịch vụ đọc GET được proxy retry sau khi upstream reset kết nối, nhưng request có mã giao dịch được tạo động ở backend; kết quả trả về không ổn định giữa hai lần thử và nhóm cần đánh giá phạm vi an toàn của retry."
+        "resolve": "Sửa thiết kế API tuân thủ đúng bản chất giao thức HTTP: **không bao giờ dùng phương thức `GET` để thực hiện thao tác có tác dụng phụ hoặc sinh mã giao dịch mới mỗi lần gọi** (chuyển hành động sinh giao dịch sang `POST` có `Idempotency-Key`); chỉ cấu hình proxy retry tự động cho các endpoint `GET` thực sự thuần đọc và idempotent (đọc lặp lại cho kết quả và trạng thái hệ thống không đổi)."
+        "knowledge": "Reverse proxy mặc định coi `GET` là method an toàn và bất biến (idempotent) nên được phép tự động thử lại khi upstream gặp lỗi mạng; nếu ứng dụng vi phạm nguyên tắc HTTP gắn logic tạo dữ liệu/giao dịch vào `GET`, cơ chế retry của proxy sẽ tạo ra tác dụng phụ ngoài ý muốn."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Nền tảng ngân hàng dùng active-passive proxy ở hai trung tâm dữ liệu; khi node chính ngừng hoạt động, địa chỉ VIP không chuyển kịp khiến tất cả request mới lỗi dù backend vẫn khỏe."
+        "resolve": "Kiểm tra cấu hình HA của cụm active-passive và tốc độ chuyển dịch địa chỉ dự phòng: đối với hạ tầng cùng DC, kiểm tra daemon `Keepalived`/VRRP (`gratuitous ARP` cập nhật bảng MAC switch có bị chặn hay chậm không, ưu tiên failover sub-second); đối với mô hình trải hai DC khác mạng L2 (không thể dùng chung VRRP ARP), chuyển sang dùng **BGP Anycast** hoặc **cơ chế chuyển mạch active-active đa proxy kết hợp Global Load Balancing/Health Check DNS TTL ngắn** để không phụ thuộc việc di chuyển một VIP L2 giữa hai trung tâm dữ liệu."
+        "knowledge": "VIP truyền thống (VRRP/Keepalived) phụ thuộc vào việc phát gói ARP trong cùng miền broadcast L2 để chuyển IP sang máy dự phòng; ở mô hình hai trung tâm dữ liệu cách biệt hoặc khi gói ARP bị lọc, thời gian chuyển VIP sẽ kéo dài hoặc thất bại."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Một dịch vụ đặt vé triển khai hai lớp load balancer, mỗi lớp có timeout và retry riêng; lúc cao điểm một yêu cầu từ client có thể tới backend nhiều lần, khiến tổng tải tăng thay vì giảm."
+        "resolve": "Phối hợp ngân sách thời gian chờ (Timeout & Retry Budget) đồng nhất từ ngoài vào trong: đặt **timeout lớp ngoài dài hơn tổng thời gian timeout + retry của lớp trong**, chỉ cho phép retry ở **duy nhất một lớp** (thường tại edge hoặc chính client, tắt retry ở tầng LB trung gian) hoặc áp dụng **Retry Budget** (giới hạn phần trăm retry tối đa trên tổng lưu lượng, ví dụ <= 10–20%) kèm backoff + jitter để dập tắt hiệu ứng khuếch đại bão retry lúc cao điểm."
+        "knowledge": "Hiện tượng **Retry Amplification (khuếch đại thử lại)** xảy ra theo cấp số nhân qua nhiều lớp proxy/LB: nếu 2 lớp đều cấu hình `retry = 3` khi timeout, một yêu cầu chậm ở client có thể nhân thành `3 × 3 = 9` lần tải dội thẳng xuống backend đang quá tải, biến suy giảm nhỏ thành sập toàn hệ thống."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Hệ thống nhiều region dùng reverse proxy gần người dùng để chuyển tới backend trong vùng; một region bị mất database nhưng health check vẫn báo khỏe và traffic không được chuyển sang region dự phòng."
+        "resolve": "Nâng cấp health check ở tầng định tuyến đa vùng (Global Load Balancer / Geo-DNS và proxy vùng) sang kiểm tra **deep readiness theo vùng** có bao gồm kiểm tra kết nối DB nội vùng (trả `503` khi mất DB nội vùng), đặt cấu hình fallback routing tự động chuyển hướng traffic sang cụm backend ở region dự phòng khi health check vùng chính FAIL, và đảm bảo kiến trúc DB giữa hai region hỗ trợ failover đọc/ghi hợp lý."
+        "knowledge": "Proxy vùng chỉ chuyển hướng sang region khác khi chính điểm kiểm tra sức khỏe của region đó báo lỗi; nếu health check chỉ kiểm tra bản thân tiến trình web server còn sống mà bỏ qua trạng thái DB nội vùng, lưu lượng người dùng tiếp tục bị giữ lại ở vùng lỗi thay vì kích hoạt failover liên vùng."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 6
+        "situation": "Ứng dụng B2B có khách hàng chỉ cho phép IP outbound cố định; khi proxy được mở rộng sang node mới, IP nguồn ra Internet thay đổi và API của đối tác bắt đầu từ chối một phần request."
+        "resolve": "Cố định tập địa chỉ IP outbound cho kết nối B2B thay vì để mỗi node proxy đi thẳng ra ngoài bằng IP động: triển khai một **Dedicated Outbound Egress NAT Gateway / Egress Proxy tập trung** (dùng cặp Elastic IP / Static IP cố định ở từng vùng AZ), định tuyến toàn bộ lưu lượng gọi tới đối tác B2B đi qua điểm egress cố định đó và đăng ký trước trọn bộ dải IP cố định dự phòng với đối tác trước khi mở rộng số lượng node proxy."
+        "knowledge": "Khi cụm proxy tự động scale-out thêm các node hoặc Pod mới không đi qua NAT tĩnh, mỗi node mang một địa chỉ IP public mới; đối tác áp dụng chính sách `IP allowlist` chặt chẽ sẽ lập tức từ chối lưu lượng phát sinh từ các IP chưa được khai báo."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 17
+    "groupName": "Giới hạn Socket/Port và Truy tìm lỗi 502/503/504/499 qua nhiều lớp"
+    "cases":
+      - "index": 0
+        "situation": "Đội hạ tầng thấy proxy sử dụng ít CPU nhưng số kết nối tới upstream đạt giới hạn file descriptor; request mới bị từ chối dù ứng dụng backend vẫn còn dư tài nguyên."
+        "resolve": "Nâng giới hạn **file descriptor (`ulimit -n` / `LimitNOFILE` trong systemd và `fs.file-max` ở kernel)** cho tiến trình proxy cũng như tham số `worker_rlimit_nofile` trong cấu hình proxy (nhớ rằng mỗi kết nối qua proxy thường tiêu tốn ít nhất **2 file descriptor**: 1 cho client và 1 cho upstream, cộng thêm log/cache file), đồng thời tối ưu tái sử dụng keep-alive pool với upstream để giảm tổng số socket đồng thời."
+        "knowledge": "Reverse proxy hoạt động như điểm trung chuyển hai đầu nên mỗi kết nối mở tiêu tốn tối thiểu hai socket (file descriptor) ở OS; dù CPU rất nhàn rỗi, tiến trình vẫn báo lỗi `Too many open files` và từ chối mọi request mới ngay khi chạm giới hạn `RLIMIT_NOFILE` mặc định (thường chỉ 1024 hoặc 4096)."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Một nền tảng chạy proxy trên máy có giới hạn ephemeral port cho kết nối outbound; khi traffic tăng và upstream đóng kết nối ngắn liên tục, proxy không tạo được kết nối mới dù mạng không bị ngắt."
+        "resolve": "Giải quyết cạn kiệt **ephemeral port (tình trạng hàng chục nghìn socket ở trạng thái `TIME_WAIT`)** bằng 3 biện pháp kết hợp: (1) bật **HTTP keep-alive** từ proxy tới upstream để tái sử dụng kết nối thay vì đóng-mở liên tục cho từng request; (2) mở rộng dải cổng nguồn tạm trên Linux (`net.ipv4.ip_local_port_range = 1024 65535`) và bật `net.ipv4.tcp_tw_reuse = 1` cho kết nối outbound tin cậy (không dùng `tcp_tw_recycle` đã bị loại bỏ); (3) gán nhiều địa chỉ IP nguồn cục bộ hoặc IP đích upstream khác nhau để mở rộng không gian 4-tuple `(src_ip, src_port, dst_ip, dst_port)`."
+        "knowledge": "Mỗi kết nối TCP outbound tới cùng một `(upstream_IP, port)` tiêu thụ một ephemeral port ở proxy và sau khi đóng sẽ nằm kẹt ở trạng thái **`TIME_WAIT` khoảng 60 giây** (2MSL); khi tần suất đóng mở kết nối ngắn vượt ~500–1000 req/giây tới một upstream đơn lẻ, toàn bộ dải cổng tạm bị cạn kiệt và proxy không thể gọi `connect()` thêm."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Trong một lần nâng cấp reverse proxy, cấu hình giới hạn số worker connection không đổi trong khi lượng client tăng gấp năm; error rate tăng nhưng dashboard chỉ theo dõi CPU nên không phát hiện bão hòa kết nối."
+        "resolve": "Tăng ngay thông số giới hạn kết nối đồng thời trên worker (như `worker_connections` trên Nginx hay `maxconn` trên HAProxy, lưu ý tổng `worker_processes × worker_connections` phải lớn hơn tổng số client kết nối + số kết nối upstream dự kiến và nhỏ hơn `worker_rlimit_nofile`), đồng thời bổ sung các chỉ số bão hòa kết nối (**active connections, waiting/dropped connections, connection saturation %**) vào dashboard và cảnh báo thay vì chỉ nhìn CPU."
+        "knowledge": "Proxy giới hạn số kết nối theo tham số cấu hình cứng (`maxconn`/`worker_connections`) độc lập với mức sử dụng CPU; đối với lưu lượng nhiều kết nối nhẹ hoặc keep-alive dài, proxy chạm trần slot kết nối rất sớm trong khi CPU vẫn thấp."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Một hệ thống có proxy HTTP trước ứng dụng nhưng backend còn một tầng TCP load balancer; log edge cho thấy 502, log ứng dụng không có request và đội SRE cần khoanh vùng lỗi trong chuỗi nhiều chặng."
+        "resolve": "Truy vết cô lập từng chặng từ log edge proxy -> TCP load balancer -> ứng dụng bằng cách kiểm tra: (1) trên edge HTTP proxy xem lỗi `502` phát sinh ở pha `connect` (timeout/connection refused tới TCP LB) hay pha `read` (`upstream prematurely closed connection` do TCP LB cắt giữa chừng); (2) kiểm tra **health check, connection limit và idle timeout trên chính tầng TCP LB** cũng như từ chối kết nối / backlog TCP (`somaxconn`/`syn backlog`) trên node ứng dụng bằng công cụ `ss`/`tcpdump`/`nc` từ TCP LB sang backend."
+        "knowledge": "Khi giữa edge proxy và ứng dụng có một tầng trung gian (TCP Load Balancer) mà ứng dụng không hề ghi nhận request, nguyên nhân `502` chắc chắn nằm ở kết nối giữa edge -> TCP LB hoặc giữa TCP LB -> socket lắng nghe của ứng dụng (cổng sai, pool rỗng, ACL chặn hoặc TCP LB tự cắt kết nối)."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Người dùng thấy 504 Gateway Timeout sau một phút, trong khi backend ghi rằng đã xử lý 200 thành công; đội phát triển phải so sánh timeout client, proxy và thời điểm upstream gửi byte đầu tiên."
+        "resolve": "So sánh mốc thời gian trên chuỗi từ client -> proxy -> backend bằng timestamp đồng bộ NTP: đối chiếu tổng thời gian xử lý tại backend (ví dụ 62 giây rồi mới gửi byte đầu tiên và trả `200`) với ngưỡng `read_timeout` tại proxy (60 giây) và timeout ở client; từ đó xác định lý do `504` là **proxy cắt kết nối trước khi backend kịp trả byte header đầu tiên** — xử lý bằng cách tối ưu hiệu năng truy vấn/stream byte sớm (keep-alive/chunked progress) hoặc cân chỉnh lại chuỗi `client_timeout > proxy_read_timeout > backend_processing_SLA`."
+        "knowledge": "`504 Gateway Timeout` phản ánh ranh giới chờ ở **proxy** đã hết trước khi backend hoàn thành xử lý, trong khi bản thân backend không tự động hủy luồng xử lý trừ khi ứng dụng kiểm tra tín hiệu hủy kết nối socket từ client/proxy nên backend vẫn ghi nhận `200` muộn sau đó."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Một trình duyệt hiện 502 Bad Gateway ngay sau khi backend vừa deploy; kiểm tra ứng dụng bằng curl trực tiếp qua localhost cho kết quả bình thường, nhưng proxy đang kết nối tới cổng cũ của bản phát hành trước."
+        "resolve": "Kiểm tra cấu hình địa chỉ/cổng upstream trong proxy và quy trình deploy: xác nhận tên service/cổng mới của bản phát hành đang lắng nghe là gì (qua `ss -tlnp`), sửa cấu hình `upstream`/port đích trên reverse proxy hoặc chuẩn hóa dùng **cổng cố định qua container/service discovery hoặc symlink socket** cho mọi bản deploy (blue-green sử dụng cổng qua cấu hình cập nhật nguyên tử + reload proxy trước khi tắt bản cũ)."
+        "knowledge": "Lỗi `502 Bad Gateway` kèm thông báo `Connection refused` xảy ra ngay lập tức khi proxy thử kết nối TCP tới cổng cũ nơi bản phát hành trước đã tắt, trong khi kiểm tra `localhost` trực tiếp tới cổng mới của bản deploy lại chạy bình thường."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 6
+        "situation": "Một API trả 503 qua proxy trong đợt scale-out dù tất cả backend có thể trả 200 khi truy cập trực tiếp; danh sách upstream được cập nhật chậm và health check đánh dấu toàn bộ backend chưa sẵn sàng."
+        "resolve": "Đồng bộ cơ chế đăng ký dịch vụ (Service Discovery) và cửa sổ readiness trong quy trình scale-out: bảo đảm node backend mới chỉ được quảng bá vào danh sách upstream của proxy **sau khi quá trình khởi động xong và tự kiểm tra khỏe hoàn tất**, cấu hình proxy hỗ trợ cập nhật danh sách upstream động nhanh (hoặc dùng `re-resolve` TTL ngắn / Kubernetes Endpoints Watch) và tách ngưỡng `503` chỉ trả khi toàn bộ node trong pool thực sự mất sức khỏe chứ không rút nhầm các node cũ đang chạy tốt trong lúc cập nhật."
+        "knowledge": "Mã `503 Service Unavailable` từ reverse proxy cho biết **pool upstream không còn bất kỳ node khỏe nào khả dụng** tại thời điểm định tuyến — nguyên nhân phổ biến trong scale-out là cấu hình upstream nạp lại sai/chậm hoặc các node mới trả lỗi trong pha khởi động làm hỏng trạng thái toàn bộ pool."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 7
+        "situation": "Đội vận hành nhận nhiều lỗi 499 trên reverse proxy khi người dùng hủy request tìm kiếm; backend vẫn tiếp tục truy vấn database trong thời gian dài, làm nhóm kỹ thuật phải phân tích vòng đời request sau khi client ngắt."
+        "resolve": "Truyền tín hiệu hủy kết nối từ proxy xuống backend khi client ngắt giữa chừng và thiết kế ứng dụng biết dừng xử lý: (1) ở ứng dụng backend, lắng nghe tín hiệu đóng kết nối HTTP (`Request Cancellation Context` trong Go/Node/Java WebFlux và truyền `ctx` xuống driver truy vấn Database) để hủy ngay câu lệnh SQL đang chạy dài khi client rời đi; (2) tối ưu truy vấn tìm kiếm chậm, đặt `statement_timeout` ở DB và bật tùy chọn ngắt kết nối upstream tương ứng trên proxy (lưu ý cấu hình `proxy_ignore_client_abort off` mặc định để không giữ tác vụ vô ích, chỉ bật `on` cho tác vụ bắt buộc chạy trọn vẹn)."
+        "knowledge": "Mã `499` (Client Closed Request, phổ biến trên Nginx/Ingress) xuất hiện khi client chủ động đóng kết nối trước lúc nhận xong phản hồi; nếu tầng backend hoặc driver DB không kiểm tra trạng thái socket hủy (`cancellation propagation`), tác vụ nặng vẫn tiếp tục chạy cạn kiệt tài nguyên DB dù không còn ai nhận kết quả."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+  - "groupID": 18
+    "groupName": "MTU, IPv6, DNS Upstream, NAT Kubernetes, Tracing, WAF và Cổng quản trị"
+    "cases":
+      - "index": 0
+        "situation": "Một ứng dụng chạy ổn trên mạng nội bộ nhưng kết nối qua proxy tại chi nhánh bị reset ngẫu nhiên; chỉ những response lớn mới gặp lỗi và nhóm mạng nghi ngờ MTU hoặc thiết bị trung gian làm thay đổi đường truyền."
+        "resolve": "Kiểm tra tình trạng **Path MTU Discovery (PMTUD) bị hỏng (blackhole)** trên đường hầm chi nhánh (VPN/IPsec/PPPoE có MTU nhỏ hơn 1500 byte chuẩn): dùng `ping -M do -s 1472` dò MTU thật xuyên qua chi nhánh và chạy `tcpdump` xem gói TCP có cờ `DF` (Don't Fragment) cỡ lớn có bị thiết bị giữa đường drop mà chặn gói ICMP `Fragmentation Needed` phản hồi lại hay không; khắc phục bằng cách kích hoạt **TCP MSS Clamping** tại router/VPN chi nhánh (hạ MSS xuống khoảng 1360–1400 byte) và mở thông ICMP cần thiết cho PMTUD."
+        "knowledge": "Các phản hồi nhỏ nằm gọn trong một gói MTU đường hầm VPN nên đi qua dễ dàng, còn phản hồi lớn tạo ra gói TCP kích thước đầy MTU 1500 byte sẽ bị thiết bị trung gian đánh rớt âm thầm nếu cờ DF bật nhưng ICMP báo giảm MTU bị firewall chặn."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 1
+        "situation": "Một hệ thống có máy khách hỗ trợ IPv6, proxy công bố cả A và AAAA nhưng listener chỉ hoạt động trên IPv4; một số client ưu tiên IPv6 báo timeout dù truy cập qua địa chỉ IPv4 bình thường."
+        "resolve": "Cấu hình dịch vụ reverse proxy mở **listener trên cả IPv4 lẫn IPv6** (ví dụ `listen [::]:443 ssl; listen 443 ssl;` kèm rule Firewall/Security Group IPv6 cho cổng 80/443) và kiểm tra kết nối trực tiếp bằng `curl -6`; nếu hạ tầng backend hoặc proxy chưa hỗ trợ IPv6 đầy đủ và ổn định, **xóa ngay bản ghi DNS `AAAA`** cho tới khi listener IPv6 sẵn sàng hoàn toàn."
+        "knowledge": "Các hệ điều hành và trình duyệt hiện đại ưu tiên thử **IPv6 trước (hoặc chạy Happy Eyeballs song song IPv6/IPv4)** khi tên miền có cả `A` và `AAAA`; công bố bản ghi `AAAA` trong khi proxy quên bind socket IPv6 (hoặc tường lửa chặn IPv6) gây timeout hoặc chậm đáng kể cho client mạng dual-stack."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 2
+        "situation": "Dịch vụ backend dùng DNS để khám phá node mới, nhưng reverse proxy tiếp tục kết nối tới IP cũ sau khi node đã bị thay thế; đội hạ tầng cần kiểm tra thời điểm proxy phân giải lại và thời gian tồn tại kết nối."
+        "resolve": "Xử lý hiện tượng proxy cache vĩnh viễn IP backend từ lần đọc cấu hình ban đầu: sử dụng **cơ chế phân giải DNS động tôn trọng TTL** ở proxy (ví dụ khai báo `resolver` + dùng biến cho `proxy_pass` trên Nginx, bật `resolve` trên server upstream Nginx Plus/HAProxy `resolvers`, hoặc cấu hình cluster `STRICT_DNS`/`LOGICAL_DNS` trên Envoy với `dns_refresh_rate` ngắn), kết hợp giới hạn thời gian sống tối đa (`maxLifetime`) cho connection pool để mở kết nối tới IP node mới thay thế."
+        "knowledge": "Nhiều reverse proxy (như Nginx cấu hình `proxy_pass` tĩnh với tên miền trực tiếp) chỉ phân giải DNS duy nhất một lần lúc khởi động hoặc reload; do đó khi backend thay đổi IP (auto-scaling, failover, thay container), proxy tiếp tục giữ và gọi vào IP cũ đã chết mãi mãi."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 3
+        "situation": "Nền tảng ứng dụng trong Kubernetes gọi reverse proxy qua Service, nhưng log proxy ghi sai địa chỉ IP nguồn do nhiều lớp NAT; nhóm vận hành cần xác định thông tin mạng nào có thể được tin cậy để theo dõi lỗi."
+        "resolve": "Giữ lại IP nguồn thật qua các lớp NAT của Kubernetes: (1) trên `Service` loại `LoadBalancer`/`NodePort` đứng trước Ingress/Reverse Proxy, đặt **`externalTrafficPolicy: Local`** để tránh bước `kube-proxy` SNAT làm biến mất IP nguồn thành IP của node trung gian; (2) nếu phía trước còn Cloud Load Balancer, cấu hình truyền `PROXY protocol` hoặc tin cậy cặp header `X-Forwarded-For` được chuẩn hóa ở biên ngoài cùng; (3) với lưu lượng pod gọi nội bộ trong cluster không cần dựa vào IP pod hay thay đổi, dùng danh tính mTLS/ServiceAccount để xác thực và truy vết."
+        "knowledge": "Mặc định `externalTrafficPolicy: Cluster` trong Kubernetes thực hiện SNAT khi điều hướng gói tin từ node nhận sang node chứa pod proxy, khiến reverse proxy chỉ nhìn thấy IP nội bộ của node thay vì địa chỉ IP nguồn gốc của người dùng."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 4
+        "situation": "Một đội SRE truy vết request chậm qua CDN, ingress proxy và API gateway; mỗi lớp ghi một định dạng timestamp và request ID khác nhau, khiến họ không phân biệt được thời gian chờ tại proxy với thời gian xử lý backend."
+        "resolve": "Chuẩn hóa **Distributed Tracing & Structured Logging** đồng bộ xuyên suốt CDN -> Ingress Proxy -> API Gateway -> Backend: dùng chung một header định danh chuẩn **W3C Trace Context (`traceparent`)** hoặc `X-Request-ID` truyền nối tiếp qua mọi lớp, đồng bộ thời gian NTP trên toàn bộ hệ thống ghi log định dạng ISO-8601 UTC (có độ phân giải mili-giây), và tách riêng các trường metric độ trễ từng chặng (`total_request_time`, `upstream_connect_time`, `upstream_header_time`, `upstream_response_time`) để đo chính xác thời gian chờ ở proxy so với thời gian xử lý của backend."
+        "knowledge": "Không có chung chuẩn `trace ID`, đồng hồ NTP đồng nhất và tách biệt thời gian proxy vs thời gian upstream, các đội SRE không thể đối chiếu chênh lệch từng miligiây qua các lớp proxy để kết luận điểm nghẽn nằm ở mạng, hàng đợi proxy hay ứng dụng."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 5
+        "situation": "Website doanh nghiệp chỉ gặp lỗi sau khi bật WAF của reverse proxy; request JSON chứa một chuỗi hợp lệ bị coi là nguy hiểm và chặn ở edge, trong khi backend chưa hề nhận request."
+        "resolve": "Phân tích chi tiết rule WAF đã kích hoạt dựa trên request ID trong WAF audit log (kiểm tra đúng trường JSON và biểu thức regex gây **False Positive** chẳng hạn chuỗi SQL/script hợp lệ trong trường mô tả văn bản): thực hiện **tinh chỉnh ngoại lệ hẹp nhất có thể** (chỉ miễn trừ đúng cặp `(URI path, tên field JSON cụ thể, rule ID bị nhầm)`) thay vì tắt cả rule hoặc tắt toàn bộ WAF, rồi kiểm thử hồi quy qua chế độ giám sát (detection/log-only) trước khi đưa lại về chế độ chặn (blocking)."
+        "knowledge": "WAF tại reverse proxy kiểm tra cú pháp payload trước khi chuyển tiếp xuống ứng dụng, nên các chuỗi JSON chứa ký tự đặc biệt hoặc từ khóa giống SQLi/XSS rất dễ kích hoạt **False Positive** trả `403` ngay tại biên dù dữ liệu hoàn toàn hợp lệ với nghiệp vụ."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 6
+        "situation": "Một API xử lý dữ liệu thời gian thực sử dụng proxy như điểm chung cho HTTP và WebSocket; khi bật kết nối dài, bộ nhớ và số socket tăng mạnh trong khi số request mỗi giây ít thay đổi, làm các ngưỡng cảnh báo cũ không còn phù hợp."
+        "resolve": "Cập nhật toàn diện kiến trúc giám sát và cấp phát tài nguyên cho proxy kết nối dài: bổ sung cảnh báo dựa trên **số kết nối đồng thời đang mở (`active_connections`), mức sử dụng RAM theo socket, tỷ lệ chạm ngưỡng `max_connections`/`RLIMIT_NOFILE`** bên cạnh chỉ số RPS truyền thống; đồng thời **tách riêng pool/cụm proxy hoặc listener cho kết nối WebSocket dài hạn** khỏi luồng HTTP ngắn để tính đột biến bộ nhớ/socket không ảnh hưởng đến REST API."
+        "knowledge": "Thông số RPS (Requests Per Second) chỉ đo số lượt giao dịch ngắn mà không phản ánh tải của các giao thức giữ socket lâu như WebSocket hay gRPC streaming; mỗi kết nối giữ mở dài tiêu thụ liên tục bộ nhớ đệm kernel/user-space và slot file descriptor ngay cả khi không truyền dữ liệu."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []
+      - "index": 7
+        "situation": "Doanh nghiệp vừa thiết lập reverse proxy để ẩn backend vừa mở kết nối quản trị trực tiếp qua cổng khác phục vụ bảo trì; một lần kiểm tra bảo mật phát hiện quy tắc xác thực và log ở cổng quản trị không giống đường proxy chính."
+        "resolve": "Đóng ngay cổng quản trị phơi trực tiếp ra ngoài và áp dụng kiểm soát truy cập đồng nhất theo mô hình **Zero Trust / Bastion / VPN**: tuyệt đối không để cổng bảo trì đi vòng qua reverse proxy chính với bộ luật yếu hơn; bắt buộc mọi thao tác bảo trì quản trị đi qua VPN riêng / Identity-Aware Proxy (có MFA, phân quyền RBAC) và đẩy toàn bộ log xác thực, audit thao tác trên cổng quản trị về cùng hệ thống SIEM/log tập trung với đường proxy chính."
+        "knowledge": "Mở một cổng bảo trì phụ đi thẳng tới backend (backdoor admin port) vô hiệu hóa toàn bộ hàng rào bảo vệ, WAF, xác thực và audit log đã thiết lập tại reverse proxy, tạo thành đường tấn công trực tiếp rất dễ bị khai thác."
+        "answer": ""
+        "readmeRelated":
+          "anchorList": []

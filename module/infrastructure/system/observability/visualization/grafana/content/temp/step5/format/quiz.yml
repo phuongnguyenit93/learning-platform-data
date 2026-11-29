@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Datasource, PromQL, LogQL và Liên kết Tín hiệu"
+    questions:
+      - index: 0
+        question: "Trong dashboard Grafana, vì sao nên tham chiếu datasource bằng UID ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "UID tự động sao chép dữ liệu giữa các datasource cùng loại."
+            explanation: "Sai. UID chỉ là mã định danh duy nhất của datasource trong Grafana, không có cơ chế đồng bộ hay sao chép dữ liệu giữa các backend."
+          - id: "B"
+            answer: "UID quyết định quyền truy cập của mọi user vào backend."
+            explanation: "Sai. Quyền truy cập được quản lý qua Datasource Permissions/RBAC và credential cấu hình trên datasource, không phải bởi giá trị UID."
+          - id: "C"
+            answer: "UID buộc mọi panel dùng chung một truy vấn và khoảng thời gian."
+            explanation: "Sai. Mỗi panel vẫn có query riêng và chia sẻ time range theo dashboard (hoặc time override), không bị ràng buộc bởi UID datasource."
+          - id: "D"
+            answer: "UID giữ tham chiếu khi tên datasource thay đổi."
+            explanation: "Đúng. Grafana lưu `uid` (không đổi kể cả khi đổi `name` hiển thị hoặc import sang môi trường khác có cùng UID provisioning) nên các panel và data link không bị gãy tham chiếu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với metric Prometheus dạng counter, cách nào phù hợp để hiển thị tốc độ request mỗi giây?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `avg_over_time(counter[5m])` để suy ra số request mỗi giây."
+            explanation: "Sai. `avg_over_time` tính trung bình giá trị thô tích lũy (luôn tăng dần hoặc reset) chứ không tính đạo hàm tốc độ tăng theo giây."
+          - id: "B"
+            answer: "Dùng `count_over_time(counter[5m])` để đếm số lần scrape."
+            explanation: "Sai. `count_over_time` chỉ đếm số mẫu dữ liệu thu thập được trong cửa sổ `[5m]` (phản ánh tần suất scrape), không phải số request mỗi giây."
+          - id: "C"
+            answer: "Dùng `rate(counter[5m])` để tính tốc độ tăng trong cửa sổ."
+            explanation: "Đúng. `rate()` tính tốc độ tăng trung bình mỗi giây của counter trong range vector `[5m]` và tự động xử lý trường hợp counter bị reset khi ứng dụng restart."
+          - id: "D"
+            answer: "Dùng `delta(counter[5m])` để lấy tổng tích lũy từ lúc khởi động."
+            explanation: "Sai. `delta()` dùng cho gauge để tính hiệu số đầu-cuối (không xử lý counter reset và không chia cho số giây như `rate()`), còn tổng tăng của counter dùng `increase()`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi tính p95 từ Prometheus histogram, truy vấn cần giữ label nào qua bước tổng hợp bucket?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ label `__name__` để phân biệt các bucket theo metric."
+            explanation: "Sai. Khi đã chọn đúng metric `*_bucket`, việc giữ `__name__` không cung cấp các ngưỡng ranh giới bucket mà `histogram_quantile` cần."
+          - id: "B"
+            answer: "Giữ `le` để `histogram_quantile` tính quantile."
+            explanation: "Đúng. Hàm `histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))` bắt buộc phải giữ label `le` (less than or equal) để biết ranh giới từng bucket khi nội suy phân vị."
+          - id: "C"
+            answer: "Giữ label `instance` để mỗi pod tạo một quantile riêng."
+            explanation: "Sai. Chỉ giữ `instance` mà bỏ `le` khiến mất toàn bộ cấu trúc bucket của histogram và hàm `histogram_quantile` sẽ thất bại hoặc trả sai."
+          - id: "D"
+            answer: "Giữ label `job` để hàm tự suy ra ranh giới bucket."
+            explanation: "Sai. Label `job` chỉ phân nhóm theo nhóm target scrape, không mang thông tin ranh giới ngưỡng của các bucket."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong LogQL, cách nào thường giảm lượng log Loki phải quét trước khi lọc nội dung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn stream bằng selector hẹp trước line filter."
+            explanation: "Đúng. Loki chỉ lập chỉ mục cho stream labels; viết log stream selector càng cụ thể (như `{namespace=\"prod\", app=\"checkout\"}`) càng thu hẹp số chunk phải tải về trước khi áp dụng line filter `|=` hoặc `|~`."
+          - id: "B"
+            answer: "Chạy regex trên toàn bộ message rồi mới chọn namespace."
+            explanation: "Sai. LogQL không cho phép lọc nội dung trước khi xác định stream selector, và quét regex diện rộng gây tốn CPU/I/O cực lớn."
+          - id: "C"
+            answer: "Dùng `unwrap` trước selector để Loki lập chỉ mục message."
+            explanation: "Sai. `unwrap` là phép trích số liệu từ label đã parse để tạo metric query, không phải công cụ lập chỉ mục trước stream selector."
+          - id: "D"
+            answer: "Bỏ selector và tăng limit để Loki tự tìm stream phù hợp."
+            explanation: "Sai. Cú pháp LogQL bắt buộc có ít nhất một stream selector và tăng `limit` chỉ tăng số dòng trả về chứ không giảm phạm vi quét."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một panel Loki cần trích trường JSON `status` rồi chỉ hiển thị lỗi 5xx. Cách viết pipeline nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng label selector `status=500` dù status chỉ nằm trong JSON."
+            explanation: "Sai. Stream selector `{...}` chỉ khớp được các nhãn đã gán lúc đẩy log vào Loki, không đọc được trường nằm bên trong nội dung JSON nếu chưa parse."
+          - id: "B"
+            answer: "Dùng `rate()` trên message để phân loại mã HTTP."
+            explanation: "Sai. `rate()` biến log stream thành metric series đếm tốc độ dòng log chứ không trích xuất hay lọc theo giá trị trường `status`."
+          - id: "C"
+            answer: "Dùng `| unwrap status` trước khi parse JSON của message."
+            explanation: "Sai. Phải có stage parser (`| json`) trích trường `status` thành label trước thì các stage sau mới dùng được giá trị `status`; hơn nữa `unwrap` dùng cho metric query chứ không dùng để hiển thị dòng log."
+          - id: "D"
+            answer: "Dùng `| json` để trích field, sau đó lọc theo `status`."
+            explanation: "Đúng. Trong LogQL, log pipeline chạy tuần tự: `| json` giải mã payload JSON thành labels (như `status`), tiếp theo label filter `| status >= 500` (hoặc `status=~\"5..\"`) giữ lại đúng các dòng log 5xx."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Muốn mở trace từ một dòng log Loki có chứa trace ID, cấu hình nào hỗ trợ liên kết này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết lập transformation Reduce để ghép log với trace theo thời gian."
+            explanation: "Sai. Transformation `Reduce` chỉ rút gọn các trường số liệu trong panel bảng/stat, không tạo liên kết điều hướng từ dòng log sang trace."
+          - id: "B"
+            answer: "Thiết lập dashboard variable chỉ lấy tên service từ log stream."
+            explanation: "Sai. Dashboard variable chỉ dùng lọc chung trên toàn dashboard, không trích xuất `trace_id` động trên từng dòng log để mở Tempo."
+          - id: "C"
+            answer: "Thiết lập derived field trích trace ID và trỏ tới Tempo datasource."
+            explanation: "Đúng. Trong cấu hình Loki datasource của Grafana, `Derived fields` dùng regex trích xuất `trace_id` từ nội dung/label log và gắn liên kết nội bộ tới Tempo datasource để mở thẳng trace chi tiết."
+          - id: "D"
+            answer: "Thiết lập annotation query để chuyển message thành span tự động."
+            explanation: "Sai. Annotation query chỉ vẽ mốc sự kiện lên biểu đồ thời gian, không chuyển đổi dòng log thành trace hay mở sang Tempo."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Exemplar trong biểu đồ Prometheus hữu ích nhất khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi cần thay thế toàn bộ histogram bằng một metric Gauge."
+            explanation: "Sai. Exemplar đi kèm với metric (đặc biệt histogram/counter) để đính kèm `trace_id`, không thay thế kiểu dữ liệu histogram bằng Gauge."
+          - id: "B"
+            answer: "Dùng điểm metric để mở trace mẫu liên quan."
+            explanation: "Đúng. Khi bật Exemplars trên panel Time series Prometheus, Grafana hiển thị các điểm mẫu (diamond markers) kèm link trực tiếp tới Tempo/tracing backend thông qua `trace_id`, giúp khoan sâu từ spike độ trễ sang trace cụ thể."
+          - id: "C"
+            answer: "Khi cần lưu mọi log của request vào chính time series metric."
+            explanation: "Sai. Exemplar chỉ giữ tham chiếu gọn nhẹ (như `traceID`) cho một vài điểm mẫu, không lưu trữ toàn bộ nội dung log."
+          - id: "D"
+            answer: "Khi cần gộp nhiều datasource thành một query duy nhất."
+            explanation: "Sai. Việc chạy nhiều datasource trong một panel sử dụng chế độ `Mixed` datasource, không phải tính năng của Exemplar."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Variables, Transformations, Đơn vị và Annotations"
+    questions:
+      - index: 0
+        question: "Một biến Grafana cho phép chọn nhiều service và dùng trong PromQL. Matcher nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng matcher phủ định `!~` để kết hợp các service được chọn."
+            explanation: "Sai. `!~` là phép loại trừ các series khớp regex, ngược với mục tiêu lọc hiển thị các service được chọn."
+          - id: "B"
+            answer: "Dùng matcher regex `=~` với định dạng biến nhiều giá trị."
+            explanation: "Đúng. Khi biến bật `Multi-value` (hoặc `Include All option`), Grafana nối các giá trị được chọn thành biểu thức regex dạng `auth|order|billing`, nên PromQL cần dùng `service=~\"$service\"` (hoặc `\"${service:regex}\"`)."
+          - id: "C"
+            answer: "Dùng phép so sánh số `>=` trên nhãn service."
+            explanation: "Sai. Label selector trong PromQL chỉ hỗ trợ 4 toán tử khớp chuỗi: `=`, `!=`, `=~`, `!~`; không có toán tử `>=` cho nhãn."
+          - id: "D"
+            answer: "Dùng matcher bằng `=` vì Grafana tự tách từng service."
+            explanation: "Sai. Với `=`, PromQL so khớp chuỗi nguyên văn (literal); khi chọn nhiều service, chuỗi nối dạng `a|b` sẽ không khớp với giá trị đơn `a` hay `b`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong truy vấn Prometheus dùng `rate()`, biến tích hợp nào tự điều chỉnh cửa sổ theo khoảng thời gian và độ phân giải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`$__rate_interval` để chọn cửa sổ rate phù hợp."
+            explanation: "Đúng. `$__rate_interval` được Grafana tự tính toán bằng ít nhất `max($__interval + Scrape interval, 4 * Scrape interval)` giúp cửa sổ `rate()` luôn đủ rộng để có tối thiểu hai mẫu dữ liệu ngay cả khi người dùng phóng to/thu nhỏ time range."
+          - id: "B"
+            answer: "`$__dashboard` để lấy khoảng thời gian của panel cha."
+            explanation: "Sai. `$__dashboard` trả về thông tin tên/UID của dashboard hiện tại chứ không phải cửa sổ thời gian cho `rate()`."
+          - id: "C"
+            answer: "`$__from` để lấy thời gian bắt đầu của từng scrape."
+            explanation: "Sai. `$__from` là timestamp bắt đầu của toàn bộ time range dashboard đang xem, không phải khoảng thời gian trượt của hàm `rate()`."
+          - id: "D"
+            answer: "`$__to` để đặt số mẫu tối đa cho mỗi series."
+            explanation: "Sai. `$__to` là timestamp kết thúc của time range dashboard hiện tại, không giới hạn số mẫu hay làm đối số range cho `rate()`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi cần lặp lại cùng một panel cho từng giá trị của biến `cluster`, nên dùng tính năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Transformation Reduce để nhân bản panel theo từng series."
+            explanation: "Sai. `Reduce` biến đổi dữ liệu bên trong một panel duy nhất (thu gọn time series thành giá trị tóm tắt), không tự tạo ra nhiều panel riêng."
+          - id: "B"
+            answer: "Dashboard link để mở một trang mới cho từng cluster."
+            explanation: "Sai. Dashboard link chỉ tạo liên kết điều hướng ở thanh đầu dashboard sang dashboard/URL khác, không lặp lại panel ngay trên cùng dashboard."
+          - id: "C"
+            answer: "Annotation query để tạo panel từ các sự kiện deploy."
+            explanation: "Sai. Annotation chỉ phủ các vạch mốc sự kiện lên biểu đồ có sẵn, không nhân bản cấu trúc panel."
+          - id: "D"
+            answer: "Panel repeat theo biến để tạo một panel cho mỗi giá trị."
+            explanation: "Đúng. Tùy chọn `Repeat options` (`Repeat by variable` = `cluster`) trên panel (hoặc trên Row) sẽ tự động render một bản sao panel riêng cho từng giá trị được chọn của biến `$cluster`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Hai query trả về bảng có trường `service` chung và cần ghép thành một bảng. Transformation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reduce để cộng mọi trường có cùng tên giữa hai query."
+            explanation: "Sai. `Reduce` áp dụng phép tính tổng hợp (Min, Max, Mean, Last...) trên từng chuỗi/trường chứ không nối hai bảng theo khóa chung."
+          - id: "B"
+            answer: "Join by field theo khóa `service` giữa các frame."
+            explanation: "Đúng. Transformation `Join by field` (cùng khóa `service`) đối chiếu các hàng có cùng giá trị `service` từ các data frame khác nhau để gộp thành một bảng thống nhất."
+          - id: "C"
+            answer: "Labels to fields để nối hai bảng theo thứ tự truy vấn."
+            explanation: "Sai. `Labels to fields` chỉ tách nhãn của time series thành các cột riêng lẻ trong bảng, không thực hiện phép join nhiều query theo khóa."
+          - id: "D"
+            answer: "Organize fields để tự ghép hàng theo nhãn service."
+            explanation: "Sai. `Organize fields` dùng để đổi tên, sắp xếp lại hoặc ẩn bớt cột trong bảng đã có, không ghép nối các data frame."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một panel Stat nhận nhiều time series và chỉ cần giá trị cuối của từng series. Transformation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reduce dùng Last để lấy giá trị cuối mỗi series."
+            explanation: "Đúng. Transformation `Reduce` (chế độ `Series to rows` hoặc `Reduce fields` với phép tính `Last` / `Last *` không null) rút gọn mỗi time series thành giá trị mới nhất để panel Stat hiển thị gọn cho từng series."
+          - id: "B"
+            answer: "Series to rows để giữ toàn bộ mẫu trong từng series."
+            explanation: "Sai. `Series to rows` trải phẳng mọi điểm dữ liệu theo thời gian thành các hàng trong một frame chứ không rút lấy giá trị cuối cùng."
+          - id: "C"
+            answer: "Outer join để nối các mẫu thời gian thành một cột cuối."
+            explanation: "Sai. `Outer join` dùng gộp nhiều frame theo trường khóa chung (như `Time`), không rút gọn lịch sử series về một giá trị cuối."
+          - id: "D"
+            answer: "Filter data by values để giữ mọi mẫu có timestamp mới nhất."
+            explanation: "Sai. `Filter data by values` lọc bản ghi theo điều kiện ngưỡng tĩnh của giá trị trường, không phải phép tổng hợp lấy giá trị cuối theo từng series."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi ghép dữ liệu từ hai query có tập service không trùng hoàn toàn, phép join nào giữ cả các hàng không khớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Inner join để giữ mọi hàng có ít nhất một trường bất kỳ."
+            explanation: "Sai. Ngược lại: `INNER` join trong `Join by field` chỉ giữ lại những hàng có khóa xuất hiện ở cả hai phía và loại bỏ phần không khớp."
+          - id: "B"
+            answer: "Outer join để giữ hàng từ cả hai phía dù thiếu đối tác."
+            explanation: "Đúng. Chế độ `OUTER` (trong transformation `Join by field`) giữ toàn bộ khóa từ cả hai query và điền trống (`null`) ở các cột thiếu đối tác thay vì đánh rơi service."
+          - id: "C"
+            answer: "Concatenate fields để loại các hàng không có khóa chung."
+            explanation: "Sai. `Concatenate fields` ghép nối trực tiếp các cột theo chỉ số hàng mà không đối chiếu khóa chung hay giữ đúng bản ghi không khớp theo khóa."
+          - id: "D"
+            answer: "Reduce row để thay các hàng không khớp bằng giá trị trung bình."
+            explanation: "Sai. `Reduce` tính toán tổng hợp trên các trường số theo hàng/series, không phải phép join giữa hai query."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Panel nhận latency milliseconds và cần hiển thị đúng đơn vị. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt min interval bằng một giây để Grafana tự đổi đơn vị."
+            explanation: "Sai. `Min interval` kiểm soát bước thời gian tối thiểu gửi tới datasource, không liên quan đến đơn vị đo lường hiển thị của giá trị trục Y."
+          - id: "B"
+            answer: "Dùng threshold để chia mọi giá trị cho một nghìn khi hiển thị."
+            explanation: "Sai. Threshold chỉ vẽ ngưỡng màu sắc cảnh báo trên biểu đồ chứ không thực hiện phép chia hay chuyển đổi đơn vị giá trị."
+          - id: "C"
+            answer: "Đổi tên legend thành seconds mà không thay đổi unit của panel."
+            explanation: "Sai. Đổi chữ trong legend chỉ gây hiểu nhầm nghiêm trọng (ví dụ số `250` ms lại chú thích là `seconds`), trong khi hệ thống đơn vị của panel vẫn sai."
+          - id: "D"
+            answer: "Đặt unit milliseconds hoặc đổi dữ liệu sang seconds."
+            explanation: "Đúng. Chọn đúng `Standard options > Unit` là `Time > milliseconds (ms)` để Grafana tự định dạng (như tự quy đổi sang `s` khi vượt `1000 ms`), hoặc chuẩn hóa chia 1000 trong query và đặt unit `seconds (s)`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Data link trên một panel cần truyền giá trị của field đang được chọn sang URL đích. Nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến liên kết của Grafana để chèn giá trị field hoặc series."
+            explanation: "Đúng. Trong cấu hình `Data links`, Grafana cung cấp các built-in link variables như `${__data.fields.service}`, `${__value.raw}` hoặc `${__series.name}` để chèn động giá trị đang click vào query parameter của URL đích."
+          - id: "B"
+            answer: "Annotation query để biến điểm đang chọn thành tham số URL."
+            explanation: "Sai. Annotation query chỉ truy vấn sự kiện hiển thị trên biểu đồ, không cung cấp biến nội suy cho Data link URL."
+          - id: "C"
+            answer: "Datasource UID để Grafana tự suy ra giá trị đang được chọn."
+            explanation: "Sai. Datasource UID chỉ trỏ tới nguồn dữ liệu cấu hình trong Explore link chứ không trích được giá trị cụ thể của điểm dữ liệu đang click."
+          - id: "D"
+            answer: "Panel repeat để truyền toàn bộ dữ liệu frame vào URL."
+            explanation: "Sai. Panel repeat nhân bản panel theo dashboard variable, không truyền dữ liệu hàng/điểm được click qua URL Data link."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Dashboard cần đánh dấu thời điểm deploy để đối chiếu với latency tăng. Thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Threshold để lưu lịch sử deploy thành đường ngang cố định."
+            explanation: "Sai. Threshold vẽ đường giới hạn theo trục giá trị Y (ví dụ ngưỡng ms), không biểu diễn mốc thời điểm sự kiện theo trục thời gian X."
+          - id: "B"
+            answer: "Transformation để đổi timestamp metric thành tên phiên bản."
+            explanation: "Sai. Transformation chỉ biến đổi cấu trúc bảng/frame từ query trả về, không phủ các mốc sự kiện deploy độc lập lên biểu đồ metric."
+          - id: "C"
+            answer: "Annotation để hiển thị mốc deploy trên trục thời gian."
+            explanation: "Đúng. Grafana `Annotations` truy vấn các sự kiện từ Loki, Prometheus, Git/CI API hoặc annotation tích hợp để vẽ các đường dọc/vùng đánh dấu mốc deploy trực tiếp lên trục thời gian của các panel."
+          - id: "D"
+            answer: "Variable để chèn commit SHA vào mọi điểm dữ liệu."
+            explanation: "Sai. Dashboard variable tạo bộ lọc dropdown ở đầu dashboard, không vẽ mốc sự kiện deploy trên đồ thị."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Explore, Query Inspector, Hiệu năng và Datasource Access"
+    questions:
+      - index: 0
+        question: "Khi điều tra một sự cố chưa có dashboard phù hợp, Grafana Explore hữu ích ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế datasource bằng dữ liệu mẫu để tránh tải backend."
+            explanation: "Sai. Explore truy vấn trực tiếp datasource thật để điều tra sự cố đang xảy ra, không dùng dữ liệu giả để tránh backend."
+          - id: "B"
+            answer: "Cho phép chạy và tinh chỉnh query trực tiếp trên datasource."
+            explanation: "Đúng. Grafana Explore cung cấp giao diện ad-hoc (kèm split view để đối chiếu metrics/logs/traces song song và lịch sử truy vấn) giúp lặp nhanh câu query điều tra mà không cần tạo hay lưu dashboard trước."
+          - id: "C"
+            answer: "Tự động sửa mọi query lỗi trước khi gửi tới datasource."
+            explanation: "Sai. Explore hỗ trợ gợi ý cú pháp (autocomplete) và báo lỗi trả về từ backend chứ không tự ý sửa logic truy vấn sai."
+          - id: "D"
+            answer: "Tự động tạo dashboard production và provision file JSON."
+            explanation: "Sai. Người dùng có thể bấm `Add to dashboard` thủ công từ Explore, nhưng Explore không tự động biến query nháp thành file provisioning JSON cho production."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Panel trả dữ liệu khác với kỳ vọng. Công cụ nào giúp xem query thực gửi, request và response?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Playlist settings để xem thứ tự refresh các dashboard."
+            explanation: "Sai. Playlist chỉ cấu hình danh sách dashboard luân phiên trình chiếu trên màn hình, không kiểm tra query hay HTTP response."
+          - id: "B"
+            answer: "Dashboard version history để xem lịch sử sửa JSON."
+            explanation: "Sai. Version history chỉ cho biết các bản sửa cấu hình dashboard đã lưu trước đó, không hiển thị query sau nội suy biến hay phản hồi thực tế từ datasource."
+          - id: "C"
+            answer: "Folder permissions để kiểm tra quyền của người tạo panel."
+            explanation: "Sai. Folder permissions chỉ quản lý quyền View/Edit/Admin trên thư mục chứa dashboard."
+          - id: "D"
+            answer: "Query Inspector để kiểm tra truy vấn và phản hồi datasource."
+            explanation: "Đúng. `Inspect > Query` (Query Inspector) hiển thị chính xác câu query sau khi thay biến (`$__rate_interval`, `$service`...), request payload gửi lên datasource, thời gian thực thi, lỗi và JSON/data frame trả về."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Dashboard được dùng bởi nhóm ở nhiều múi giờ. Cách nào giúp thống nhất cách diễn giải thời điểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn timezone dashboard hoặc browser theo quy ước của nhóm."
+            explanation: "Đúng. Grafana cho phép đặt `Time options > Timezone` ở cấp dashboard (ví dụ chuẩn `UTC` để đối chiếu log/incident toàn cầu, hoặc `Local browser time` theo múi giờ từng kỹ sư) giúp mọi người hiểu thống nhất mốc thời gian."
+          - id: "B"
+            answer: "Đổi timestamp trong từng query bằng offset cố định cho mọi người."
+            explanation: "Sai. Cộng/trừ offset thủ công trong từng query rất dễ gây sai lệch kép và phá vỡ bộ lọc time picker toàn cục của Grafana."
+          - id: "C"
+            answer: "Đặt refresh interval bằng UTC để Grafana đổi múi giờ tự động."
+            explanation: "Sai. `Refresh interval` chỉ quy định chu kỳ tự làm mới dữ liệu (như `30s`, `1m`), không có giá trị UTC hay chức năng quy đổi múi giờ."
+          - id: "D"
+            answer: "Dùng annotation để thay thế timezone của datasource."
+            explanation: "Sai. Annotation hiển thị mốc sự kiện theo cùng trục thời gian của dashboard chứ không thay đổi cài đặt timezone của dashboard hay datasource."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một panel truy vấn 30 ngày nhưng cần giới hạn số điểm trả về theo kích thước hiển thị. Thiết lập nào có tác động trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Max data points để giới hạn số điểm theo độ phân giải panel."
+            explanation: "Đúng. `Query options > Max data points` giới hạn số lượng điểm dữ liệu tối đa trên mỗi series (thường tự tính theo chiều rộng pixel của panel), từ đó Grafana điều chỉnh `$__interval`/step để tránh kéo hàng triệu mẫu cho 30 ngày."
+          - id: "B"
+            answer: "Dashboard UID để giới hạn số timestamp trong query."
+            explanation: "Sai. Dashboard UID chỉ là chuỗi định danh cố định trong URL và cấu hình dashboard, không ảnh hưởng tới tham số step hay số điểm query."
+          - id: "C"
+            answer: "Panel description để đặt bước lấy mẫu cho datasource."
+            explanation: "Sai. `Panel description` chỉ là văn bản mô tả hiển thị ở biểu tượng tooltip chữ `i` của panel."
+          - id: "D"
+            answer: "Legend placement để giảm số mẫu Prometheus trả về."
+            explanation: "Sai. Vị trí legend (Bottom/Right/Hidden) chỉ thay đổi bố cục hiển thị chú thích trên trình duyệt, không đổi tham số query gửi tới Prometheus."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Dashboard có nhiều panel và tự refresh mỗi giây dù không có người theo dõi liên tục. Cách nào giảm tải truy vấn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt unit chung để Grafana cache mọi truy vấn khác nhau."
+            explanation: "Sai. `Unit` chỉ ảnh hưởng cách hiển thị giá trị trên UI, không kích hoạt cache hay giảm tần suất gửi query."
+          - id: "B"
+            answer: "Giảm refresh interval để mỗi query xử lý ít dữ liệu hơn."
+            explanation: "Sai. Giảm refresh interval (ví dụ từ `1m` xuống `1s`) làm tăng số lần bắn query mỗi phút lên gấp nhiều lần, khiến tải backend tăng vọt chứ không giảm."
+          - id: "C"
+            answer: "Tăng refresh interval và tối ưu query theo nhu cầu quan sát."
+            explanation: "Đúng. Nâng `Refresh` interval lên mức hợp lý (như `30s` hoặc `1m`, phù hợp chu kỳ scrape) hoặc tắt auto-refresh mặc định, đồng thời rút gọn số panel/query trùng lặp giúp giảm mạnh áp lực truy vấn liên tục."
+          - id: "D"
+            answer: "Bật repeat panel cho mọi biến để chia tải giữa các panel."
+            explanation: "Sai. Bật repeat panel cho mọi biến sẽ nhân bản số lượng panel và số lượng query gửi song song lên gấp bội theo số giá trị biến."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Biến `namespace` cần lọc danh sách theo lựa chọn `cluster`. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng query biến namespace tham chiếu `$cluster` để lọc danh sách."
+            explanation: "Đúng. Trong cấu hình Query variable cho `namespace`, chèn biến cha vào bộ lọc (như `label_values(kube_pod_info{cluster=~\"$cluster\"}, namespace)`) để tạo chained variables tự cập nhật khi `$cluster` thay đổi."
+          - id: "B"
+            answer: "Tắt refresh của biến namespace để giữ lựa chọn người dùng."
+            explanation: "Sai. Nếu tắt refresh (`Never`), biến `namespace` sẽ giữ danh sách tĩnh từ lúc lưu dashboard và không cập nhật theo `cluster` mới chọn."
+          - id: "C"
+            answer: "Dùng biến All cố định để namespace không phụ thuộc cluster."
+            explanation: "Sai. Bỏ phụ thuộc `cluster` khiến dropdown `namespace` hiển thị cả các namespace không tồn tại trên cluster đang xem, dẫn đến nhiều panel trả về `No data`."
+          - id: "D"
+            answer: "Chuyển namespace thành annotation để tự cập nhật theo thời gian."
+            explanation: "Sai. Annotation không tạo bộ lọc dropdown tương tác và không truyền lựa chọn `namespace` vào các câu query PromQL/LogQL."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một dashboard cần query Prometheus và Loki trong cùng một panel. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một query PromQL để đọc trực tiếp cả log stream Loki."
+            explanation: "Sai. Prometheus datasource chỉ hiểu PromQL trên time-series metric, không thể truy vấn trực tiếp log stream của Loki."
+          - id: "B"
+            answer: "Tạo hai panel tách biệt vì Grafana không hỗ trợ nhiều datasource."
+            explanation: "Sai. Grafana hỗ trợ hoàn toàn việc kết hợp nhiều datasource trong một panel thông qua datasource tích hợp `-- Mixed --`."
+          - id: "C"
+            answer: "Đổi Loki thành Prometheus datasource để dùng chung cú pháp query."
+            explanation: "Sai. Loki và Prometheus có API, mô hình dữ liệu và ngôn ngữ truy vấn (LogQL vs PromQL) khác nhau, không thể đổi loại datasource tùy tiện."
+          - id: "D"
+            answer: "Dùng Mixed datasource cho các query riêng rồi ghép dữ liệu khi cần."
+            explanation: "Đúng. Chọn `-- Mixed --` làm datasource của panel cho phép tạo Query A trỏ tới Prometheus (PromQL) và Query B trỏ tới Loki (LogQL metric/logs), sau đó có thể vẽ chung hoặc ghép bằng Transformations."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Datasource Grafana dùng chế độ proxy access. Đặc điểm nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Proxy access tự động mã hóa dữ liệu lưu trong datasource."
+            explanation: "Sai. Chế độ access (`Server (default)` / proxy) quy định đường đi của truy vấn HTTP qua Grafana backend, không liên quan đến mã hóa dữ liệu tại tầng lưu trữ của database."
+          - id: "B"
+            answer: "Browser kết nối trực tiếp backend và đọc credential từ dashboard JSON."
+            explanation: "Sai. Ngược lại, browser gọi trực tiếp backend là chế độ `Browser` (direct); hơn nữa dashboard JSON không bao giờ chứa credential của datasource."
+          - id: "C"
+            answer: "Grafana server gửi request tới backend thay vì browser gọi trực tiếp."
+            explanation: "Đúng. Ở chế độ `Server` (proxy access), trình duyệt gửi yêu cầu về Grafana server (`/api/ds/query`), sau đó Grafana server mới đính kèm credential bí mật và gọi tới Prometheus/Loki nội bộ, giúp bảo vệ secret và tránh lỗi CORS."
+          - id: "D"
+            answer: "Proxy access buộc backend chỉ nhận truy vấn từ người dùng đăng nhập."
+            explanation: "Sai. Proxy access chỉ định tuyến request qua Grafana server; backend vẫn nhận kết nối từ Grafana server (thường bằng service credential cấu hình trên datasource), còn việc kiểm tra đăng nhập diễn ra ở phía Grafana."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Provisioning, Phân quyền RBAC và Bảo mật OIDC/API"
+    questions:
+      - index: 0
+        question: "Dashboard được provision từ file JSON trong repository. Cách nào giúp giữ liên kết ổn định giữa các môi trường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt UID dashboard ổn định và quản lý JSON trong source control."
+            explanation: "Đúng. Grafana định danh dashboard qua trường `uid` trong URL (`/d/<uid>/...`) và trong `Data links`; đặt `uid` tường minh, cố định trong file JSON lưu ở Git giúp các liên kết chéo hoạt động đồng nhất ở dev, staging và production."
+          - id: "B"
+            answer: "Để Grafana sinh UID ngẫu nhiên mỗi lần import dashboard."
+            explanation: "Sai. Nếu để trống `uid` hoặc sinh ngẫu nhiên ở mỗi lần import, URL dashboard và toàn bộ Data link trỏ tới nó sẽ bị gãy giữa các môi trường."
+          - id: "C"
+            answer: "Dùng tên folder làm UID và đổi tên folder theo từng môi trường."
+            explanation: "Sai. Nếu UID thay đổi theo từng môi trường, mọi liên kết tham chiếu cố định tới dashboard sẽ không còn hợp lệ khi triển khai sang môi trường khác."
+          - id: "D"
+            answer: "Lưu dashboard trong browser local storage của người tạo."
+            explanation: "Sai. Local storage chỉ nằm cục bộ trên một trình duyệt cá nhân, không thể chia sẻ, kiểm soát phiên bản hay provision lên server."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một dashboard được provision từ file và thường xuyên được triển khai lại. Nguồn nào nên là nơi quản lý thay đổi chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Snapshot công khai được tạo sau mỗi lần người dùng mở dashboard."
+            explanation: "Sai. Snapshot chỉ đóng băng trạng thái dữ liệu tại một thời điểm để chia sẻ tĩnh, không phải nguồn cấu hình dashboard để triển khai lại."
+          - id: "B"
+            answer: "Bộ nhớ cache của browser để giữ phiên bản mới nhất."
+            explanation: "Sai. Cache trình duyệt là dữ liệu tạm phía client, không lưu mã nguồn dashboard chuẩn cho hệ thống."
+          - id: "C"
+            answer: "Bản chỉnh sửa trực tiếp trên UI của một replica Grafana bất kỳ."
+            explanation: "Sai. Dashboard được provision từ file (thường khóa `allowUiUpdates: false` hoặc bị ghi đè mỗi lần deploy) sẽ mất mọi thay đổi làm tay trên UI khi container/pod khởi động lại."
+          - id: "D"
+            answer: "File provisioning trong source control theo quy trình review và deploy."
+            explanation: "Đúng. Quản lý file JSON và cấu hình YAML provisioning như Infrastructure-as-Code trong Git (có code review, CI kiểm tra và deploy tự động) đảm bảo tính nhất quán và không bị trôi cấu hình."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi provision datasource có credential, cách nào giảm nguy cơ lộ secret trong cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng UID datasource làm khóa bí mật thay cho credential backend."
+            explanation: "Sai. UID của datasource không phải mật khẩu xác thực của backend như Prometheus/Loki và luôn hiển thị công khai trong cấu hình panel."
+          - id: "B"
+            answer: "Lấy secret từ secret store hoặc biến môi trường và tránh commit giá trị rõ."
+            explanation: "Đúng. Trong file provisioning YAML (`secureJsonData`), Grafana hỗ trợ nội suy biến môi trường dạng `$ENV_VAR` được tiêm từ Kubernetes Secret/Vault ở runtime, tránh đưa mật khẩu hay API key dạng plaintext vào Git."
+          - id: "C"
+            answer: "Ghi token trực tiếp trong JSON dashboard để panel tự xác thực."
+            explanation: "Sai. Token không nằm trong dashboard JSON và lưu secret trong file dashboard JSON đẩy lên repository sẽ làm lộ bí mật cho mọi người đọc repo."
+          - id: "D"
+            answer: "Đưa mật khẩu vào tên datasource để không cần trường credential."
+            explanation: "Sai. Tên datasource hiển thị công khai trên UI cho mọi người xem và không dùng để gửi trong header xác thực tới backend."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Cần giới hạn một nhóm chỉ xem dashboard trong folder của team. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ẩn tên folder khỏi menu nhưng giữ quyền truy cập mặc định."
+            explanation: "Sai. Ẩn trên giao diện chỉ là che mắt người dùng chứ không chặn quyền truy cập; ai có URL hoặc gọi API vẫn xem/sửa được nếu quyền mặc định vẫn mở."
+          - id: "B"
+            answer: "Đổi datasource UID để người dùng không tìm được dashboard."
+            explanation: "Sai. Datasource UID không kiểm soát quyền truy cập vào folder hay dashboard trong Grafana."
+          - id: "C"
+            answer: "Gán quyền folder cho team với role chỉ xem cần thiết."
+            explanation: "Đúng. Tổ chức dashboard theo Folder riêng của team, gỡ quyền mặc định rộng (như Viewer toàn tổ chức nếu cần tách biệt) và gán quyền `View` cho Team/Group tương ứng trên Folder đó."
+          - id: "D"
+            answer: "Tắt Explore toàn cục để thay thế mọi quyền folder."
+            explanation: "Sai. Tắt Explore chỉ ẩn giao diện Explore của Grafana chứ không phân tách quyền xem dashboard giữa các folder của từng team."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Người dùng chỉ được xem dashboard nhưng có thể truy vấn trực tiếp datasource ngoài phạm vi team. Cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quyền datasource và quyền Explore ngoài quyền xem folder."
+            explanation: "Đúng. Quyền trên Folder chỉ bảo vệ dashboard chứ không hạn chế truy vấn trực tiếp vào API datasource (`/api/ds/query`); cần kiểm tra Role (`Viewer` vs `Editor`), cấu hình `Datasource permissions` (Enterprise/RBAC) và quyền truy cập `Explore`."
+          - id: "B"
+            answer: "UID dashboard và thứ tự panel trong folder của team."
+            explanation: "Sai. UID và thứ tự panel chỉ ảnh hưởng bố cục hiển thị của dashboard, không cấp hay chặn quyền gọi trực tiếp datasource."
+          - id: "C"
+            answer: "Refresh interval và max data points của các panel liên quan."
+            explanation: "Sai. Đây là thiết lập hiệu năng truy vấn của từng panel, không liên quan đến cơ chế phân quyền người dùng trên datasource."
+          - id: "D"
+            answer: "Màu threshold và unit của panel đang hiển thị dữ liệu."
+            explanation: "Sai. Threshold và unit chỉ định dạng trực quan cho đồ thị, hoàn toàn không kiểm soát bảo mật hay phạm vi truy vấn backend."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Grafana dùng OIDC và cần gán role theo nhóm từ identity provider. Cấu hình nào liên quan trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Annotation query đồng bộ nhóm người dùng theo thời gian."
+            explanation: "Sai. Annotation query dùng hiển thị sự kiện lên biểu đồ thời gian, không xử lý phân quyền hay ánh xạ nhóm từ OIDC."
+          - id: "B"
+            answer: "Dashboard variable lấy danh sách group từ Prometheus label."
+            explanation: "Sai. Biến dashboard chỉ phục vụ lọc truy vấn hiển thị trên UI, không ánh xạ vai trò đăng nhập OIDC."
+          - id: "C"
+            answer: "Datasource transformation chuyển group name thành quyền folder."
+            explanation: "Sai. Transformation chỉ xử lý dữ liệu bảng/series bên trong panel, không liên quan tới RBAC hoặc OIDC."
+          - id: "D"
+            answer: "Role mapping dựa trên group claim trong thông tin xác thực."
+            explanation: "Đúng. Trong mục `[auth.generic_oauth]` (hoặc cấu hình OIDC), Grafana dùng `role_attribute_path` (JMESPath) đọc claim từ ID token/userinfo (như `groups` hoặc `roles`) để tự động ánh xạ sang `Admin`, `Editor`, `Viewer` (và có thể kết hợp Team Sync)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Một integration chỉ cần tạo và cập nhật dashboard qua Grafana API. Nên cấp credential thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng token Admin chung để mọi API endpoint luôn truy cập được."
+            explanation: "Sai. Cấp quyền Admin toàn cục cho một script tích hợp vi phạm nguyên tắc đặc quyền tối thiểu; nếu lộ token, kẻ tấn công có thể chiếm toàn bộ hệ thống và datasource."
+          - id: "B"
+            answer: "Dùng mật khẩu của người quản trị đang đăng nhập trên trình duyệt."
+            explanation: "Sai. Dùng mật khẩu cá nhân của người quản trị gây khó kiểm soát vòng đời/thu hồi, dễ bị khóa bởi MFA và gắn trách nhiệm vào cá nhân thay vì hệ thống tự động."
+          - id: "C"
+            answer: "Dùng UID của datasource để thay thế token khi gọi Grafana API."
+            explanation: "Sai. Datasource UID chỉ là định danh công khai, không phải thông tin xác thực Bearer token của Grafana HTTP API."
+          - id: "D"
+            answer: "Dùng service account token với quyền tối thiểu cho thao tác cần thiết."
+            explanation: "Đúng. Tạo một Grafana `Service Account` riêng cho integration đó với role/RBAC tối thiểu (chỉ đủ quyền tạo/sửa dashboard trên folder mục tiêu) và sinh Service Account Token kèm thời hạn phù hợp."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Alerting, Tối ưu Backend, Khắc phục sự cố và HA"
+    questions:
+      - index: 0
+        question: "Một alert rule cần phát hiện error rate cao theo service. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng dashboard variable để tự gửi notification khi người dùng đổi service."
+            explanation: "Sai. Dashboard variable chỉ lọc giao diện khi có người mở trình duyệt, không chạy đánh giá cảnh báo nền và không gửi thông báo."
+          - id: "B"
+            answer: "Dựa vào số lần refresh dashboard để xác định error rate tăng."
+            explanation: "Sai. Tần suất refresh dashboard phản ánh cài đặt trình duyệt, không đo lường tỷ lệ lỗi HTTP/RPC của các dịch vụ."
+          - id: "C"
+            answer: "Tạo query và expression trong alert rule rồi đặt điều kiện ngưỡng."
+            explanation: "Đúng. Trong Grafana Unified Alerting, cấu hình query A tính tỷ lệ lỗi theo nhãn `service` (như `rate(http_requests_total{status=~\"5..\"}[5m]) / rate(http_requests_total[5m])`), dùng expression `Reduce`/`Threshold` để đánh giá đa chiều từng service và kích hoạt notification theo contact point."
+          - id: "D"
+            answer: "Dùng màu đỏ của panel làm điều kiện kích hoạt cảnh báo."
+            explanation: "Sai. Màu threshold của panel chỉ đổi hiển thị trực quan trên đồ thị; Grafana Alerting đánh giá độc lập qua Alert Rule trên server kể cả khi không ai mở dashboard."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một Grafana alert rule trả về No Data khi datasource không có mẫu. Nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt đánh giá rule cho tới khi có người mở dashboard."
+            explanation: "Sai. Alert rule phải chạy định kỳ trên server; tắt đánh giá khi mất mẫu khiến hệ thống mù hoàn toàn trước sự cố ngừng gửi metric."
+          - id: "B"
+            answer: "Đặt hành vi No Data riêng để phân biệt thiếu dữ liệu với trạng thái OK."
+            explanation: "Đúng. Grafana Alerting cung cấp cấu hình `Alert state if no data or all values are null` (ví dụ `NoData`, `Alerting` hoặc `Keep Last State`) để không nhầm lẫn việc mất kết nối/scraper chết với trạng thái hệ thống khỏe mạnh `OK`."
+          - id: "C"
+            answer: "Coi No Data luôn là OK để tránh mọi cảnh báo ngoài ý muốn."
+            explanation: "Sai. Nếu quy hết `No Data` về `OK`, khi dịch vụ chết hẳn hoặc pipeline metric bị đứt, hệ thống sẽ báo xanh giả và không cảnh báo người trực."
+          - id: "D"
+            answer: "Thay mọi giá trị thiếu bằng zero trước khi đánh giá rule."
+            explanation: "Sai. Ép mọi dữ liệu thiếu thành `0` sẽ khiến rule hiểu nhầm tỷ lệ lỗi bằng 0% hoặc dịch vụ đang rảnh, che lấp lỗi mất telemetry."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nhiều panel Prometheus truy vấn cùng metric thô trên khoảng thời gian dài. Cách nào giảm tải backend hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số panel để chia truy vấn lớn thành nhiều truy vấn nhỏ."
+            explanation: "Sai. Tăng số panel đồng nghĩa với việc Grafana bắn nhiều HTTP query đồng thời hơn tới Prometheus, làm tăng tải tổng thể chứ không giảm."
+          - id: "B"
+            answer: "Đặt refresh interval thấp để Prometheus giữ cache nóng hơn."
+            explanation: "Sai. Đặt refresh interval thấp (làm mới liên tục) buộc Prometheus tính toán lại các truy vấn phạm vi dài liên miên, gây quá tải CPU/RAM."
+          - id: "C"
+            answer: "Tối ưu selector và step, cân nhắc recording rules cho phép tính lặp."
+            explanation: "Đúng. Thu hẹp label selector, tăng `Min step` phù hợp với cửa sổ 30 ngày để giảm số điểm đánh giá, và tạo Prometheus `recording rules` tính sẵn các tổng hợp nặng lặp đi lặp lại (như error rate, p95 theo service) để dashboard đọc trực tiếp."
+          - id: "D"
+            answer: "Ẩn legend để giảm lượng dữ liệu Prometheus phải tính toán."
+            explanation: "Sai. Ẩn legend chỉ ẩn phần chữ hiển thị trên trình duyệt; Prometheus vẫn thực hiện đầy đủ câu truy vấn và trả về toàn bộ series như cũ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Dashboard hiển thị No data trong khi datasource có dữ liệu. Trình tự kiểm tra nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng timeout mọi datasource trước khi xem nội dung truy vấn."
+            explanation: "Sai. Khi datasource bị timeout, panel thường báo lỗi timeout chứ không âm thầm hiện `No data`; cần kiểm tra câu query và bộ lọc thực tế trước."
+          - id: "B"
+            answer: "Đổi panel sang Stat vì Time series có thể không nhận dữ liệu rỗng."
+            explanation: "Sai. Cả Stat và Time series đều hiển thị `No data` nếu query trả về rỗng; đổi loại visualization không khắc phục được nguyên nhân query không khớp dữ liệu."
+          - id: "C"
+            answer: "Kiểm tra time range, biến, query và datasource bằng Explore hoặc Inspector."
+            explanation: "Đúng. Mở `Query Inspector` để xem câu query thực sau khi nội suy biến, đối chiếu lại `time range` (hoặc múi giờ), kiểm tra tên label trong biến và chạy thử trực tiếp trên `Explore` giúp phát hiện ngay điểm sai lệch."
+          - id: "D"
+            answer: "Xóa dashboard rồi tạo lại để Grafana dựng query mặc định mới."
+            explanation: "Sai. Xóa dashboard làm mất toàn bộ cấu hình panel và biến hiện có, trong khi vấn đề thường chỉ nằm ở time range, giá trị biến hoặc label selector."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một dashboard có nhiều người dùng đồng thời và Grafana cần chạy nhiều replica. Thành phần nào nên dùng chung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một thư mục tạm riêng cho từng replica để lưu user và datasource."
+            explanation: "Sai. Mỗi replica lưu cấu hình riêng khiến người dùng đăng nhập hoặc chỉnh sửa trên pod này không đồng bộ sang pod khác (split-brain trạng thái)."
+          - id: "B"
+            answer: "Cơ sở dữ liệu Grafana bên ngoài được các replica cùng truy cập."
+            explanation: "Đúng. Để chạy Grafana HA nhiều replica, tất cả instance phải cấu hình `[database]` trỏ tới cùng một cơ sở dữ liệu bên ngoài (như PostgreSQL hoặc MySQL) thay vì SQLite cục bộ, đồng thời chia sẻ cấu hình provisioning/secrets thống nhất."
+          - id: "C"
+            answer: "SQLite riêng trong writable layer của từng replica Grafana."
+            explanation: "Sai. SQLite cục bộ trên từng container không chia sẻ giữa các replica và bị mất sạch dữ liệu người dùng/session/alert state khi pod bị thay thế."
+          - id: "D"
+            answer: "Browser local storage đồng bộ dashboard giữa các replica."
+            explanation: "Sai. Local storage nằm trên máy của từng trình duyệt người dùng, không phải cơ sở dữ liệu phía server để các replica Grafana chia sẻ trạng thái."
+        correctAnswerId: "B"

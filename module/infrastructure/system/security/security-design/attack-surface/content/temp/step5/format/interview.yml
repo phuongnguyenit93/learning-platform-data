@@ -1,0 +1,439 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiểm kê tài sản và đánh giá mức độ phơi lộ"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định bề mặt tấn công của một hệ thống gồm những thành phần và tương tác nào?"
+        knowledge: "Cần nắm khái niệm toàn diện về Attack Surface: không chỉ là tập máy chủ hay cổng mạng mở công khai, mà là tổng hợp mọi **điểm vào/ra** (HTTP API, UI, webhook, cổng mạng, IPC, file upload, email), **thành phần hạ tầng và phần mềm** (cloud resource, container, thư viện, CI/CD), **danh tính và quyền** (người dùng, service account, token, trust relationship) và **luồng dữ liệu/tương tác** với bên thứ ba. Phân tách rõ bề mặt **external** (Internet-facing), **internal** (mạng nội bộ/lateral movement) và **supply-chain/human**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào xây dựng inventory tài sản đủ bao quát ứng dụng, API, hạ tầng, dữ liệu, danh tính và dịch vụ bên thứ ba?"
+        knowledge: "Cần hiểu cách kết hợp cả hai hướng tiếp cận kiểm kê tài sản (CAASM — Cyber Asset Attack Surface Management): **từ trên xuống (inside-out)** dựa vào CMDB, Cloud API, IaC state, Kubernetes API, IdP/IAM directory, API gateway/OpenAPI spec và danh mục nhà cung cấp SaaS; kết hợp **từ dưới lên (outside-in)** qua quét mạng, DNS, Certificate Transparency và discovery chủ động. Mọi tài sản cần được chuẩn hóa định danh duy nhất, liên kết chéo giữa ứng dụng–API–hạ tầng–kho dữ liệu–danh tính vận hành để không bỏ sót điểm mù."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xác định owner, mục đích nghiệp vụ, mức độ quan trọng và môi trường triển khai cho từng tài sản như thế nào?"
+        knowledge: "Cần nắm quy trình gán siêu dữ liệu quản trị (asset metadata & classification): bắt buộc gắn thẻ chuẩn hóa (tagging policy qua IaC/cloud governance) gồm `owner` (đội ngũ/cá nhân chịu trách nhiệm kỹ thuật lẫn nghiệp vụ), `business_purpose`, `data_classification` / `criticality` (dựa trên tác động CIA nếu bị xâm phạm — Crown Jewels vs hệ thống phụ trợ) và `environment` (`prod`, `staging`, `dev`, `sandbox`). Với tài sản phát hiện ngoài quy trình chưa có tag, đối chiếu thông qua audit log người tạo, Git repo/CI pipeline nguồn, tên miền và luồng traffic để truy tìm owner."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những nguồn dữ liệu nào giúp phát hiện tài sản chưa được đăng ký hoặc không còn người chịu trách nhiệm?"
+        knowledge: "Cần nắm các nguồn tín hiệu khách quan nằm ngoài CMDB thủ công (vốn dễ lỗi thời) để phát hiện **unmanaged/orphan assets**: Cloud Control Plane API và billing/cost explorer (phát hiện tài nguyên đang chạy tốn phí nhưng vắng mặt trong CMDB); DNS zone files, bản ghi BGP/ASN và Certificate Transparency logs (phát hiện subdomain/endpoint lạ); VPC Flow Logs, NetFlow, proxy/firewall logs và EDR telemetry (phát hiện giao tiếp tới máy chủ không đăng ký); cùng log IdP/HRIS (đối chiếu owner đã nghỉ việc hoặc team đã giải thể)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị phân biệt tài sản đang hoạt động, tài sản dự phòng, tài sản ngừng sử dụng và tài sản bị bỏ quên ra sao?"
+        knowledge: "Cần nắm tiêu chí phân loại trạng thái vòng đời tài sản dựa trên bằng chứng kỹ thuật thực tế thay vì chỉ dựa vào trạng thái khai báo trên giấy: kiểm tra lưu lượng mạng thực tế (flow logs/access logs), tần suất đăng nhập/deployment gần nhất, trạng thái cân bằng tải/DNS trỏ tới, tình trạng vá lỗi (patch cadence) và xác nhận của owner. Tài sản **dự phòng (DR/standby)** vẫn có chủ sở hữu, bản vá định kỳ và kịch bản kích hoạt rõ; tài sản **ngừng sử dụng (decommissioned)** phải tắt hẳn nguồn/DNS/quyền; còn tài sản **bị bỏ quên (zombie/orphan)** vẫn chạy hoặc mở DNS nhưng không còn người bảo trì, không nhận bản vá và là mục tiêu ưu tiên cao cho kẻ tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Trong môi trường nhiều cloud account và subscription, anh/chị hợp nhất inventory mà vẫn giữ được ranh giới quản trị như thế nào?"
+        knowledge: "Cần hiểu kiến trúc thu thập tập trung nhưng giữ nguyên ngữ cảnh phân tách (multi-account aggregation with governance boundaries): sử dụng cơ chế tổ chức gốc của cloud (AWS Organizations / Azure Management Groups / GCP Organization) kết hợp vai trò đọc chỉ mục (read-only security audit role) để đổ dữ liệu tài sản về một kho phân tích trung tâm. Trong mô hình dữ liệu inventory, bắt buộc giữ trường `organization_unit`, `account_id`/`subscription_id`, `region` và `environment` để phục vụ lọc theo phạm vi trách nhiệm, tính toán rủi ro theo từng ranh giới cách ly và giao ticket xử lý về đúng chủ tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào phát hiện domain, subdomain, IP, certificate và endpoint công khai mới xuất hiện ngoài quy trình thay đổi chính thức?"
+        knowledge: "Cần nắm phương pháp giám sát bề mặt tấn công bên ngoài liên tục (External Attack Surface Management - EASM): kết hợp theo dõi sự kiện **Certificate Transparency (CT)** stream cho mọi tên miền tổ chức sở hữu, kiểm tra định kỳ các thay đổi bản ghi DNS (zone transfer/API diff/passive DNS), quét dải IP/ASN được cấp phát của tổ chức và đối chiếu cấu hình public IP/LB từ Cloud API. Mọi tên miền, IP hoặc endpoint mới phát hiện tự động đối soát với hệ thống Change Management/IaC pipeline để gắn cờ nếu không khớp yêu cầu thay đổi đã duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị đánh giá mức độ phơi lộ của một tài sản dựa trên khả năng truy cập, dữ liệu xử lý và quyền mà nó nắm giữ như thế nào?"
+        knowledge: "Cần nắm mô hình chấm điểm phơi lộ đa chiều (Exposure Scoring) vượt lên trên việc chỉ đếm cổng mở: đánh giá đồng thời ba trục: (1) **Reachability** (có lộ trực tiếp ra Internet không, có qua WAF/auth không, hay nằm sau VPN/mạng nội bộ); (2) **Data Sensitivity** (có lưu/xử lý PII, tài chính, bí mật hệ thống hoặc kết nối tới kho dữ liệu nhạy cảm không); (3) **Identity & Privilege** (tài sản đó mang IAM role/service account hoặc token mạnh đến mức nào nếu bị chiếm quyền làm bàn đạp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm kê và đánh giá điểm vào (Entry Points)"
+    questions:
+      - index: 0
+        question: "Những tiêu chí nào giúp phân biệt một điểm vào được dự kiến với một điểm vào không cần thiết hoặc không được quản lý?"
+        knowledge: "Cần nắm bộ tiêu chí thẩm định Entry Point: một điểm vào hợp lệ và được kiểm soát phải có (1) mục đích nghiệp vụ và chủ sở hữu rõ ràng; (2) tài liệu đặc tả/cấu hình khai báo trong IaC hoặc API catalog; (3) cơ chế xác thực, phân quyền, giới hạn tốc độ (rate limit) và ghi log tương ứng với mức độ nhạy cảm; (4) lộ trình bảo trì/vá lỗi. Ngược lại, điểm vào mở mặc định (cổng quản trị/metrics/health/debug), không có luồng traffic nghiệp vụ hợp pháp hoặc vắng mặt trong thiết kế/IaC là điểm vào dư thừa hoặc không được quản lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị kiểm kê các điểm vào từ web, mobile, API, webhook, remote access, admin console và giao thức quản trị ra sao?"
+        knowledge: "Cần nắm phương pháp kiểm kê bao phủ toàn bộ các lớp giao tiếp chứ không chỉ HTTP port 80/443: thu thập danh sách route từ reverse proxy/API gateway/OpenAPI/GraphQL schema (web, API, webhook nhận callback bên ngoài); trích xuất endpoint backend và deep-link/URI scheme từ bản dựng ứng dụng mobile; kiểm kê bastion, VPN, RDP/SSH/WinRM, cổng quản trị database, Kubernetes API, BMC/IPMI/out-of-band management và giao diện admin của các thành phần hạ tầng (Jenkins, Grafana, Prometheus, Kibana) từ cấu hình mạng và quét dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào xác định endpoint cũ, API version không còn dùng hoặc giao diện quản trị vẫn mở trên Internet?"
+        knowledge: "Cần nắm kỹ thuật phát hiện **Zombie/Shadow APIs và Exposed Admin Consoles**: đối chiếu giữa đặc tả API hiện hành đang phục vụ trên gateway với lịch sử route trong mã nguồn/Git cũ và log truy cập thực tế (access logs/APM traces) để tìm endpoint legacy (như `/v1/`, `/legacy/`, `/admin`, `/actuator`, `/swagger-ui`) vẫn còn định tuyến được. Đồng thời dùng EASM/quét HTTP fingerprint trên toàn bộ dải IP/subdomain công khai để nhận diện trang đăng nhập quản trị hoặc API version cũ chưa bị gỡ khỏi load balancer/DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị phát hiện các cổng mạng, dịch vụ và giao thức đang lắng nghe khác với cấu hình thiết kế bằng cách nào?"
+        knowledge: "Cần hiểu cách đối chiếu giữa **Intended State** (thiết kế mạng, Terraform/firewall rules, danh sách port khai báo) và **Observed State** (thực tế đang mở): kết hợp kiểm tra từ bên ngoài (port scanning theo vùng mạng: từ Internet, từ DMZ, từ internal subnet) với kiểm tra trên chính host/container (`ss`/`netstat`/agent kiểm tra tiến trình lắng nghe trên `0.0.0.0` vs `127.0.0.1`). Sự kết hợp trong–ngoài giúp phát hiện cả dịch vụ tự mở cổng trên host lẫn luật firewall/security group cho phép traffic đi qua ngoài thiết kế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một load balancer, reverse proxy hoặc API gateway định tuyến tới nhiều backend, anh/chị xác định đầy đủ điểm vào thực tế như thế nào?"
+        knowledge: "Cần nắm tư duy phân tích chuỗi định tuyến (routing topology analysis) thay vì chỉ nhìn điểm đầu: đọc toàn bộ bảng định tuyến (`Ingress`, virtual hosts, path prefix, header/SNI-based routing, rewrite rules) trên LB/Proxy/API Gateway để lập danh sách đầy đủ mọi backend dịch vụ phía sau. Đồng thời kiểm tra **direct-to-origin exposure** (liệu backend IP/origin server có thể bị gọi trực tiếp bỏ qua gateway hay không) và rủi ro **path normalization / request smuggling** làm lệch đường dẫn giữa proxy và backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị đánh giá rủi ro từ endpoint chỉ dành cho nội bộ nhưng có thể truy cập qua VPN, peering hoặc mạng đối tác ra sao?"
+        knowledge: "Cần phá bỏ giả định sai lầm rằng \"nội bộ = an toàn\": một endpoint chỉ gắn mác internal nhưng mở rộng qua VPN nhân viên, VPC peering, Transit Gateway hoặc mạng đối tác B2B vẫn có bề mặt tấn công lớn nếu thiếu xác thực mạnh và phân đoạn chi tiết. Khi đánh giá cần xem xét phạm vi người dùng/máy chủ ở đầu bên kia (tất cả nhân viên hay đối tác kém tin cậy?), cơ chế xác thực tại endpoint (có thiếu auth vì tin tưởng mạng nội bộ không?), và khả năng kẻ tấn công dùng một máy trạm hoặc đối tác bị xâm nhập để tấn công thẳng endpoint đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những nguy cơ nào xuất hiện khi hệ thống có nhiều đường truy cập thay thế để phục vụ quản trị, hỗ trợ và khôi phục?"
+        knowledge: "Cần nhận diện rủi ro của các kênh truy cập song song/dự phòng (break-glass accounts, jump host phụ, cổng hỗ trợ từ xa của vendor, trực tiếp SSH vào instance ngoài bastion chuẩn, bypass SSO): mỗi đường thay thế thường có mức giám sát yếu hơn, thiếu MFA hoặc ít được kiểm tra vòng đời quyền hơn đường chính. Nếu không quản lý chặt (giới hạn thời gian kích hoạt, cảnh báo tức thì khi sử dụng, kiểm toán định kỳ), kẻ tấn công sẽ nhắm vào chính các đường phụ ít được phòng vệ này để xâm nhập và duy trì truy cập bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bản đồ luồng dữ liệu và ranh giới tin cậy (Trust Boundaries)"
+    questions:
+      - index: 0
+        question: "Anh/chị lập bản đồ luồng dữ liệu để xác định dữ liệu nhạy cảm đi qua những thành phần và vùng tin cậy nào như thế nào?"
+        knowledge: "Cần nắm phương pháp lập Data Flow Diagram (DFD) gắn với phân loại dữ liệu (data classification): bắt đầu từ điểm thu thập/nhập dữ liệu, lần theo đường đi qua các tiến trình xử lý, API trung gian, hàng đợi, kho lưu trữ, hệ thống log/telemetry và điểm xuất ra bên thứ ba. Trên mỗi chặng, đánh dấu loại dữ liệu nhạy cảm (PII, thẻ thanh toán, secret, token), giao thức truyền tải, cơ chế mã hóa/xác thực và các ranh giới tin cậy (trust boundaries) mà luồng dữ liệu cắt qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào nhận diện nơi dữ liệu được tạo, xử lý, lưu trữ, sao chép, xuất ra và xóa trong toàn bộ vòng đời?"
+        knowledge: "Cần áp dụng góc nhìn vòng đời dữ liệu toàn phần (Data Lifecycle Mapping) để tránh chỉ bảo vệ database chính mà bỏ quên các bản sao thứ cấp: truy vết điểm **tạo/nhập** (form, webhook, import), **xử lý** (bộ nhớ đệm, worker, hàm serverless), **lưu trữ** (DB chính, replica, object storage, search index), **sao chép** (backup, snapshot, môi trường dev/staging seed, ETL sang data warehouse, log/APM trace), **xuất ra** (export CSV, email, webhook đối tác) và **xóa/ẩn danh hóa**. Các bản sao phụ (log, analytics, snapshot, dev DB) thường có mức bảo vệ yếu hơn nhiều nhưng vẫn chứa cùng dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xác định các trust boundary giữa trình duyệt, ứng dụng, API gateway, dịch vụ nội bộ, database và nhà cung cấp ra sao?"
+        knowledge: "Cần hiểu định nghĩa **Trust Boundary**: là ranh giới nơi mức độ tin cậy, quyền sở hữu dữ liệu, cơ chế xác thực hoặc thẩm quyền thực thi thay đổi (chẳng hạn giữa trình duyệt không tin cậy với CDN/API Gateway; giữa API Gateway với microservice nội bộ; giữa tầng ứng dụng với database; giữa hệ thống tổ chức với SaaS/đối tác; hay giữa tenant A và tenant B). Tại mọi đường đi của DFD cắt qua trust boundary, bắt buộc phải có điểm kiểm soát rõ ràng về xác thực, ủy quyền, xác thực đầu vào và kiểm tra tính toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những dấu hiệu nào cho thấy một trust boundary chỉ tồn tại trên sơ đồ nhưng không được thực thi bằng kiểm soát kỹ thuật?"
+        knowledge: "Cần nhận diện các dấu hiệu \"trust boundary ảo\" (paper boundary): hai vùng được vẽ tách biệt trên kiến trúc nhưng mạng vẫn thông hoàn toàn (security group `0.0.0.0/0` nội bộ hoặc không có NetworkPolicy); dịch vụ nội bộ tin mù quáng vào HTTP header như `X-User-Id` hay `X-Forwarded-For` mà không xác minh chữ ký hay mTLS từ gateway; nhiều môi trường hoặc nhiều dịch vụ dùng chung một tài khoản database/root key; hoặc client có thể gọi thẳng dịch vụ backend vượt qua API Gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị đánh giá dữ liệu đi qua message broker, queue, event stream và batch file có thể mở thêm đường tấn công nào?"
+        knowledge: "Cần hiểu bề mặt tấn công đặc thù của kênh giao tiếp bất đồng bộ (async messaging & batch): nhiều hệ thống kiểm tra đầu vào rất kỹ ở REST API đồng bộ nhưng lại hoàn toàn tin cậy thông điệp lấy từ Kafka/RabbitMQ/SQS hoặc tệp từ S3/SFTP. Các rủi ro gồm: đầu độc thông điệp/poison pill gây crash consumer hoặc injection gián tiếp (second-order SQLi/XSS/command injection khi consumer xử lý payload), thiếu xác thực/mã hóa ở tầng topic/queue dẫn tới nghe lén hoặc chèn message giả mạo, lưu trữ dữ liệu nhạy cảm quá lâu trong hàng đợi/Dead Letter Queue và path traversal/deserialization qua batch file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào theo dõi luồng dữ liệu khi một giao dịch đi qua nhiều microservice và nhiều vùng mạng khác nhau?"
+        knowledge: "Cần nắm phương pháp kết hợp phân tích tĩnh (kiến trúc, cấu hình service mesh, API spec, định nghĩa topic) với quan sát động (distributed tracing / eBPF / service mesh telemetry / flow logs): dùng `traceId`/`correlationId` xuyên suốt để dựng bản đồ phụ thuộc dịch vụ thực tế (runtime service dependency graph), đối chiếu xem có luồng gọi ngầm nào đi vòng qua ranh giới vùng mạng hoặc gửi dữ liệu nhạy cảm sang dịch vụ không nằm trong thiết kế ban đầu hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị xác định nơi dữ liệu hoặc credential có thể vượt qua ranh giới tenant và môi trường như thế nào?"
+        knowledge: "Cần tìm các điểm giao cắt dễ làm rò rỉ xuyên ranh giới (cross-tenant / cross-environment bleed): kiểm tra nơi dùng chung tài nguyên (shared DB/cache/search index/queue có thiếu `tenant_id` trong khóa phân vùng hoặc truy vấn không?), kiểm tra luồng sao chép dữ liệu production xuống staging/dev (có che/ẩn PII và loại bỏ token thật không?), kiểm tra dùng chung IAM role/KMS key/Vault mount/CI runner giữa các tenant hoặc giữa non-prod và prod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một dịch vụ nhận dữ liệu từ nhiều nguồn có mức tin cậy khác nhau, anh/chị đánh giá các điểm chuyển đổi trust ra sao?"
+        knowledge: "Cần nắm nguyên tắc phòng vệ tại điểm hội tụ nhiều nguồn dữ liệu (multi-source trust boundary): không bao giờ trộn dữ liệu từ nguồn kém tin cậy (user input, webhook bên ngoài, file đối tác, public feed) vào cùng cấu trúc/luồng thực thi với dữ liệu tin cậy cao mà không qua bước **xác thực cấu trúc (schema validation), làm sạch (sanitization), gán nhãn nguồn gốc (provenance/taint tracking)** và kiểm soát ranh giới thực thi (ví dụ phân tách chỉ dẫn hệ thống với dữ liệu người dùng hoặc dùng định dạng an toàn theo ngữ cảnh đầu ra)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đồ thị tấn công, đường tấn công và Blast Radius"
+    questions:
+      - index: 0
+        question: "Anh/chị xây dựng attack graph từ tài sản, điểm vào, lỗ hổng, danh tính và quyền truy cập như thế nào?"
+        knowledge: "Cần nắm mô hình đồ thị tấn công (Attack Graph): biểu diễn **nút (nodes)** là tài sản, điểm vào, danh tính (user, role, service account), kho bí mật và mục tiêu nhạy cảm; biểu diễn **cạnh (edges)** là khả năng chuyển tiếp trạng thái của kẻ tấn công — gồm kết nối mạng được phép, lỗ hổng có thể khai thác, bước leo thang quyền IAM (`AssumeRole`, RBAC, `sudo`), bí mật/token lưu trên máy có thể đọc được, hoặc quan hệ tin cậy CI/CD. Đồ thị giúp nhìn ra các chuỗi nối tiếp nhiều bước chứ không chỉ các điểm lỗi rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào xác định một chuỗi tấn công có thể đi từ tài sản Internet-facing tới dữ liệu hoặc hệ thống quan trọng?"
+        knowledge: "Cần nắm kỹ thuật truy tìm đường đi từ ngoài vào lõi (external-to-crown-jewels path analysis): xác định tập **nguồn (sources)** là mọi điểm vào tiếp xúc Internet (hoặc đối tác/người dùng cuối) và tập **đích (targets/crown jewels)** là kho dữ liệu nhạy cảm, hệ thống thanh toán, khóa ký hoặc quyền quản trị toàn cục. Dùng thuật toán duyệt đồ thị kết hợp kiểm tra điều kiện khả thi ở mỗi bước (có đường mạng không, có credential/lỗ hổng thực tế không, có lớp chặn MFA/WAF/network policy nào không) để phát hiện đường tấn công ngắn nhất hoặc ít ma sát nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những yếu tố nào giúp phân biệt một lỗ hổng riêng lẻ với một đường tấn công có thể dẫn tới tác động lớn?"
+        knowledge: "Cần hiểu vì sao đánh giá rủi ro chỉ dựa trên điểm CVSS đơn lẻ thường gây nhiễu: một lỗ hổng CVSS cao nhưng nằm trên dịch vụ cô lập hoàn toàn, không có đường vào và không giữ quyền/dữ liệu giá trị có tác động thực tế thấp hơn nhiều so với một chuỗi gồm lỗi mức trung bình (ví dụ SSRF hoặc lộ token ở dịch vụ phụ Internet-facing) kết nối được tới metadata service hoặc database nội bộ chứa dữ liệu trọng yếu. Đường tấn công có tác động lớn hội tụ đủ **khả năng tiếp cận (reachability), tính khả thi chuỗi khai thác (exploitability chain) và giá trị đích cuối (impact/blast radius)**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị đánh giá rủi ro kết hợp giữa misconfiguration, credential exposure và quyền quá rộng trong một attack path ra sao?"
+        knowledge: "Cần nắm khái niệm **Toxic Combination (Tổ hợp độc hại)** trong bảo mật đám mây và hệ thống hiện đại: rủi ro tăng theo cấp số nhân khi ba yếu tố cùng xuất hiện trên một mắt xích — ví dụ một tài sản có **misconfiguration** lộ ra ngoài (như container/máy chủ chạy dịch vụ lỗi cấu hình), chứa **credential exposure** (token/secret trong biến môi trường hoặc IMDS không khóa), và credential đó lại có **quyền quá rộng** (admin IAM hoặc truy cập trực tiếp database/bucket nhạy cảm). Đánh giá phải xét cả tổ hợp chứ không chấm điểm từng lỗi tách rời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi có nhiều đường tấn công dẫn tới cùng tài sản quan trọng, anh/chị ưu tiên xử lý theo tiêu chí nào?"
+        knowledge: "Cần nắm tư duy cắt nút cổ chai (**chokepoint analysis**) trên đồ thị tấn công: ưu tiên khắc phục các mắt xích chung mà nhiều attack path bắt buộc phải đi qua (gỡ một chokepoint có thể ngắt đồng thời hàng chục đường tấn công), kết hợp ưu tiên những đường có số bước ít nhất, điểm vào phơi lộ công khai, dễ khai thác tự động và chi phí/thời gian triển khai bản sửa hợp lý nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị xác định blast radius nếu một tài khoản quản trị, workload identity hoặc dịch vụ trung gian bị chiếm quyền như thế nào?"
+        knowledge: "Cần nắm phương pháp phân tích **Blast Radius (bán kính nổ)** theo giả định bị xâm nhập (Assume Breach): đặt câu hỏi nếu thực thể X bị chiếm hoàn toàn, kẻ tấn công từ đó có thể đọc/sửa những dữ liệu nào, gọi được những API/dịch vụ nào qua mạng được phép, assume thêm được những role nào (transitive permissions), truy cập được bí mật nào trong secret store và tác động lên những tenant/môi trường nào. Qua đó phát hiện các điểm tập trung quyền lực quá lớn (over-privileged hub) cần chia nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào phát hiện một tài sản ít quan trọng trở thành bước đệm tới hệ thống có mức độ nhạy cảm cao?"
+        knowledge: "Cần nhận diện bài toán **Stepping Stone / Weakest Link**: các hệ thống tưởng chừng ít quan trọng (máy chủ thử nghiệm, công cụ marketing, wiki nội bộ, server log, máy trạm dev) thường nằm chung mạng phẳng, dùng chung tài khoản quản trị, dùng chung SSO không phân tách MFA/conditional access, hoặc kết nối với hệ thống giám sát/CI-CD có quyền chạm tới production. Khi lập attack graph, phải đưa cả tài sản hạng thấp vào cùng bản đồ kết nối mạng và quan hệ danh tính để phát hiện lối đi vòng này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bề mặt tấn công ứng dụng, API và Mobile"
+    questions:
+      - index: 0
+        question: "Anh/chị đánh giá bề mặt tấn công của API dựa trên authentication, authorization, input, versioning và chức năng quản trị như thế nào?"
+        knowledge: "Cần nắm khung đánh giá bề mặt API (tham chiếu OWASP API Security Top 10): kiểm tra độ bao phủ **Authentication** trên mọi route (không bỏ sót endpoint nội bộ/cũ); kiểm tra **Authorization** ở cấp đối tượng và chức năng (BOLA/IDOR, BFLA — đặc biệt các endpoint admin/bulk); đánh giá **Input & Payload** (mass assignment, giới hạn kích thước, SSRF, injection); rà soát **Versioning/Inventory** (các bản `v1`/`beta` cũ thiếu vá lỗi); và kiểm tra tách biệt các chức năng quản trị/nội bộ khỏi API công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những cách nào giúp phát hiện API ẩn, endpoint không có tài liệu hoặc chức năng debug bị triển khai nhầm ra môi trường thật?"
+        knowledge: "Cần kết hợp phân tích mã nguồn/hạ tầng với quan sát thực tế để tìm **Shadow/Undocumented APIs và Exposed Debug Endpoints**: trích xuất toàn bộ route table trực tiếp từ mã nguồn/framework router và cấu hình reverse proxy/API gateway rồi so sánh diff với tài liệu OpenAPI chính thức; phân tích lưu lượng thực tế (API discovery từ gateway logs/eBPF/WAF); kiểm tra cấu hình build/deploy để phát hiện các route debug, profiling, metrics, test harness hoặc feature flag nội bộ bị bật trên môi trường thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị kiểm tra liệu schema, GraphQL introspection, API documentation hoặc error response có làm lộ thêm thông tin về hệ thống ra sao?"
+        knowledge: "Cần nắm các kênh rò rỉ siêu dữ liệu (information disclosure) hỗ trợ kẻ tấn công lập bản đồ bề mặt API: kiểm tra xem môi trường production có mở công khai tài liệu OpenAPI/Swagger, GraphQL Introspection (`__schema`) hoặc WSDL không (giúp kẻ tấn công biết toàn bộ endpoint, tham số ẩn và mô hình dữ liệu nội bộ); đồng thời kiểm tra phản hồi lỗi (4xx/5xx) xem có trả về stack trace, tên bảng/truy vấn SQL, đường dẫn thư mục, phiên bản thư viện/runtime hoặc tên dịch vụ nội bộ giúp tinh chỉnh payload tấn công hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi API được gọi trực tiếp mà bỏ qua gateway, anh/chị xác định những kiểm soát nào có thể bị vượt qua như thế nào?"
+        knowledge: "Cần hiểu rủi ro kiến trúc khi các kiểm soát bảo mật quan trọng (xác thực JWT/OAuth, rate limiting, WAF, IP allowlist, kiểm tra schema) chỉ đặt ở **API Gateway** mà backend vẫn mở IP/endpoint trực tiếp hoặc tin cậy mù quáng header do gateway gắn thêm. Khi rà soát, phải kiểm tra xem có đường truy cập trực tiếp từ Internet, từ mạng nội bộ khác hoặc qua DNS gốc tới backend không; và áp dụng nguyên tắc **Defense in Depth**: khóa mạng chỉ nhận kết nối từ gateway (mTLS/network policy) đồng thời xác minh lại danh tính/ủy quyền tại tầng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị đánh giá bề mặt tấn công từ ứng dụng mobile, deep link, callback URL và các kênh giao tiếp với backend ra sao?"
+        knowledge: "Cần nắm bề mặt tấn công đặc thù của hệ sinh thái Mobile + Backend (tham chiếu OWASP MASVS): client mobile là môi trường không tin cậy mà kẻ tấn công có thể dịch ngược (lấy API endpoint ẩn, key cấu hình cứng, logic kiểm tra phía client); kiểm tra bề mặt **Deep Link / Universal Link / Custom URL Scheme** và **OAuth Redirect/Callback URL** (nguy cơ chiếm link, open redirect, đánh cắp authorization code nếu thiếu PKCE/App Links verification); kiểm tra kênh giao tiếp backend (TLS validation, certificate pinning nếu áp dụng, bảo vệ API trước bot/replay khi không có trình duyệt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bề mặt tấn công Cloud, Container, Danh tính và Mạng"
+    questions:
+      - index: 0
+        question: "Những thành phần nào của cloud control plane, data plane, metadata service và public storage cần được đưa vào attack surface inventory?"
+        knowledge: "Cần nắm cách phân tách bề mặt tấn công trên Cloud: **Control Plane** (API quản trị cloud, IAM/STS, console đăng nhập, khóa API quản trị, IaC state bucket); **Data Plane** (compute/VM/serverless, load balancer, API gateway, database, message queue); **Metadata Service** (IMDS endpoint `169.254.169.254` cấp credential cho workload — mục tiêu hàng đầu khi có lỗ hổng SSRF); và **Public Storage/Sharing** (object storage buckets, snapshots, AMIs, container registries, public endpoints/URLs được chia sẻ công khai hoặc liên tài khoản)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị phát hiện storage bucket, database, snapshot hoặc dashboard bị cấu hình công khai ngoài chủ đích như thế nào?"
+        knowledge: "Cần kết hợp kiểm tra cấu hình tự động (CSPM — Cloud Security Posture Management) với rà soát chính sách truy cập: kiểm tra đồng thời cờ public access block cấp tài khoản/bucket, resource-based policy (như `Principal: \"*\"` không có điều kiện giới hạn), ACL công khai, security group mở `0.0.0.0/0` tới cổng database/dashboard (`3306`, `5432`, `6379`, `9200`, `5601`), trạng thái `publicly_accessible` của managed DB/snapshot/disk và quét bề mặt bên ngoài xác nhận dữ liệu có thực sự truy cập được không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào đánh giá rủi ro từ container image, registry, orchestration API, Kubernetes dashboard và control plane endpoint?"
+        knowledge: "Cần nắm bề mặt tấn công của nền tảng container/Kubernetes: kiểm tra **Image & Registry** (image chứa secret nhúng, chạy bằng `root`, base image nhiều CVE hoặc registry mở pull/push công khai không ký image); **Control Plane & API** (`kube-apiserver` mở `0.0.0.0/0` không giới hạn IP, bật anonymous auth, etcd phơi lộ, kubelet port 10250 không xác thực, Kubernetes Dashboard còn tồn tại hoặc cấp quyền rộng); và cấu hình Pod/Runtime (container `privileged`, `hostPath`/`hostNetwork`, chia sẻ Docker/containerd socket)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị xác định các đường truy cập tới workload thông qua service account, managed identity, metadata endpoint và secret store ra sao?"
+        knowledge: "Cần rà soát chuỗi danh tính mà workload nắm giữ (Non-Human Identity Surface): kiểm tra xem workload lấy danh tính qua **IMDSv1** (dễ bị SSRF khai thác hơn IMDSv2) hay **Workload Identity Federation / projected ServiceAccount token**, liệt kê toàn bộ quyền IAM gắn với ServiceAccount/Managed Identity đó (chú ý quyền đọc Secret Store như Secrets Manager/Key Vault/Vault và quyền đọc storage/KMS). Một lỗ hổng trên ứng dụng cho phép đọc tệp, biến môi trường hoặc gọi SSRF sẽ kế thừa toàn bộ quyền của danh tính workload đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một workload có thể truy cập nhiều subnet hoặc dịch vụ cloud, anh/chị đánh giá quyền di chuyển ngang như thế nào?"
+        knowledge: "Cần đánh giá khả năng **Lateral Movement** từ một workload đã bị xâm nhập trên cả hai mặt phẳng **Network** và **Identity**: về mạng, kiểm tra bảng định tuyến, VPC peering, egress firewall và security group xem workload có kết nối được tới subnet quản trị, database khác ứng dụng hay các dịch vụ nội bộ không liên quan hay không; về danh tính, kiểm tra IAM policy/RBAC xem workload có thể assume role khác, gọi API quản lý cloud để sửa cấu hình mạng/tạo VM mới hoặc truy cập control plane để nhảy sang workload khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị xem xét DNS, certificate, domain ownership và quy trình gia hạn để tìm các điểm yếu trong bề mặt Internet-facing ra sao?"
+        knowledge: "Cần nắm các điểm yếu phổ biến ở lớp định tuyến tên miền và chứng thư công khai: kiểm tra danh sách toàn bộ domain/registrar xem có bật domain lock, DNSSEC, bảo vệ tài khoản registrar bằng MFA cứng không (tránh chiếm quyền tên miền làm mất toàn bộ traffic và nhận email/chứng thư giả); kiểm tra bản ghi `CAA` (hạn chế CA được phép cấp chứng thư); kiểm tra chứng thư hết hạn, thuật toán yếu hoặc SAN thừa; và rà soát bản ghi DNS trỏ tới tài nguyên bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những rủi ro nào phát sinh từ subdomain takeover, DNS record cũ hoặc endpoint trỏ tới dịch vụ đã ngừng hoạt động?"
+        knowledge: "Cần hiểu cơ chế **Dangling DNS & Subdomain Takeover**: khi một bản ghi `CNAME` hoặc `A`/`ALIAS` trên DNS của tổ chức vẫn trỏ tới tài nguyên bên thứ ba hoặc IP đám mây đã bị xóa/giải phóng (như SaaS app, cloud storage, PaaS app, Elastic IP cũ), kẻ tấn công có thể đăng ký lại đúng định danh tài nguyên đó trên nền tảng cung cấp để kiểm soát hoàn toàn nội dung dưới subdomain tin cậy của tổ chức. Hệ quả gồm: lừa đảo (phishing) trên domain chính thống, đánh cắp cookie phạm vi domain cha, vượt qua whitelist CORS/OAuth redirect URI và xin chứng thư TLS hợp lệ cho subdomain đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị đánh giá bề mặt tấn công của VPN, bastion, remote administration và kết nối giữa mạng đối tác như thế nào?"
+        knowledge: "Cần đánh giá đặc biệt các điểm vào đặc quyền phục vụ quản trị và liên kết ngoài: kiểm tra thiết bị **VPN/Bastion** về tình trạng vá lỗ hổng (thường là mục tiêu zero-day hàng đầu), bắt buộc MFA chống phishing, kiểm soát tư thế thiết bị (device posture) và phân mảnh quyền truy cập (ZTNA theo ứng dụng thay vì cấp quyền vào cả dải mạng sau khi qua VPN). Với **kết nối đối tác (B2B VPN/peering)**, cần rà soát dải IP được phép (NAT/chống trùng IP), cô lập vào DMZ riêng và không cho đối tác nhìn thấy toàn bộ mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Làm thế nào xác định firewall rule, security group, network route và peering đang mở rộng phạm vi truy cập vượt nhu cầu?"
+        knowledge: "Cần nắm quy trình kiểm toán cấu hình mạng tự động (Network Posture & Rule Analysis): phân tích tĩnh tất cả Security Group, NACL, NetworkPolicy, firewall rule và route table để gắn cờ các quy tắc quá rộng (`0.0.0.0/0` hoặc `::/0` trên cổng phi web, dải CIDR `/8`–`/16` thay vì `/32` hay security group reference, `All Traffic`, luật cho phép hai chiều không cần thiết trên VPC peering/Transit Gateway). Kết hợp đối chiếu với **VPC Flow Logs / firewall hit count** để xác định các rule mở rộng nhưng không hề phát sinh traffic hợp pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Anh/chị phân tích tác động của một hệ thống flat network hoặc thiếu segmentation tới các đường tấn công như thế nào?"
+        knowledge: "Cần phân tích hệ quả của **Flat Network**: khi không phân đoạn mạng theo vùng tin cậy (public, app, data, management, dev vs prod), mọi máy chủ đều có thể quét cổng và kết nối trực tiếp tới mọi máy chủ khác. Trên đồ thị tấn công, điều này làm **đường kính đồ thị thu ngắn tối đa**: chỉ cần chiếm một máy chủ ít quan trọng hoặc một trạm làm việc duy nhất, kẻ tấn công có thể thử khai thác trực tiếp mọi database nội bộ, giao diện quản trị và hệ thống lõi mà không gặp bất kỳ rào cản mạng hay điểm giám sát trung gian nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chuỗi cung ứng, CI/CD và bên thứ ba"
+    questions:
+      - index: 0
+        question: "Những điểm vào nào có thể xuất hiện qua email, file upload, webhook, CI runner và công cụ hỗ trợ vận hành?"
+        knowledge: "Cần nhận diện các **điểm vào gián tiếp và vận hành** thường bị bỏ sót khi chỉ quét port HTTP: **Email** (phishing nhắm vào quản trị viên, tệp đính kèm độc hại, spoofing nếu thiếu SPF/DKIM/DMARC); **File upload** (chứa payload thực thi, XML/XXE, PDF/image parser exploit, lưu trữ thực thi nhầm); **Webhook** (nhận payload từ ngoài không xác minh chữ ký HMAC hoặc kích hoạt SSRF); **CI Runner** (chạy code từ PR ngoài); và **Công cụ hỗ trợ** (ticketing, chatbot, monitoring agent có quyền chạy script hoặc nhận dữ liệu người dùng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị đưa nhà cung cấp SaaS, đối tác tích hợp và managed service vào sơ đồ trust boundary như thế nào?"
+        knowledge: "Cần mở rộng sơ đồ trust boundary ra khỏi phạm vi hạ tầng tự quản lý để bao gồm **Third-Party & SaaS Surface**: xác định mọi nhà cung cấp (IdP, observability/APM, CI/CD SaaS, payment, CRM, managed DB/K8s) dưới dạng thực thể bên ngoài có kết nối dữ liệu hoặc quyền truy cập vào hệ thống. Với từng bên, ghi rõ loại dữ liệu được chia sẻ, quyền OAuth/IAM/API key họ nắm giữ (ví dụ cross-account IAM role của công cụ monitoring), cơ chế xác thực SSO/SCIM và giới hạn phạm vi nếu nhà cung cấp đó bị xâm phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào đánh giá rủi ro từ thư viện, package registry, build system, artifact repository và quy trình cập nhật dependency?"
+        knowledge: "Cần nắm bề mặt tấn công chuỗi cung ứng phần mềm (Software Supply Chain Attack Surface): rà soát lỗ hổng ở **Dependencies** (tấn công dependency confusion khi tên gói nội bộ trùng gói công cộng, typosquatting, mã độc trong phiên bản mới), **Package Registry & Artifact Repo** (thiếu lockfile/hash pinning, thiếu chữ ký artifact/SBOM, cho phép ghi đè tag như `:latest`), và **Build System** (plugin/action bên thứ ba chạy với quyền truy cập secret build, không tách môi trường build khỏi nguồn mã ngoài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị xác định một pipeline build hoặc deployment có thể trở thành đường truy cập vào production thông qua quyền và secret nào?"
+        knowledge: "Cần kiểm tra pipeline CI/CD như một hạ tầng đặc quyền bậc nhất (Tier-0 asset): rà soát danh sách **secrets/variables** lưu trong CI, quyền **OIDC trust policy / IAM deploy role** gắn với pipeline (có quyền `Admin` hoặc sửa IAM/database production không?), quyền ghi vào container registry/artifact production và quyền truy cập tới Kubernetes/cloud control plane. Nếu kẻ tấn công sửa được script build/workflow (ví dụ qua PR không kiểm soát hoặc tài khoản developer bị lộ thiếu branch protection), chúng có thể lợi dụng chính các quyền và secret này để triển khai mã độc thẳng lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một nhà cung cấp thay đổi endpoint, quyền tích hợp hoặc vùng xử lý dữ liệu, anh/chị cập nhật đánh giá attack surface ra sao?"
+        knowledge: "Cần nắm quy trình quản lý thay đổi bên thứ ba (Third-Party Change Management): yêu cầu theo dõi thông báo thay đổi kỹ thuật/sub-processor của nhà cung cấp và cấu hình giám sát mạng/IAM để phát hiện biến động thực tế (endpoint webhook mới, dải IP mới, yêu cầu thêm OAuth scope/IAM permission hoặc chuyển dữ liệu sang region khác). Khi có thay đổi, phải rà soát lại DFD, trust boundary, chính sách firewall/allowlist, điều khoản tuân thủ dữ liệu (data residency) và cập nhật lại inventory trước khi cấp quyền mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phát hiện thay đổi, Telemetry và Baseline Drift"
+    questions:
+      - index: 0
+        question: "Anh/chị phát hiện shadow IT, tài khoản cloud thử nghiệm và dịch vụ SaaS được triển khai ngoài quy trình phê duyệt bằng cách nào?"
+        knowledge: "Cần kết hợp các nguồn dữ liệu tài chính, danh tính và mạng để phát hiện **Shadow IT**: đối chiếu chi phí thẻ doanh nghiệp/báo cáo tài chính (phát hiện đăng ký SaaS hoặc cloud account dùng email công ty ngoài quy trình mua sắm); kiểm tra log đăng nhập OAuth/SSO của IdP (phát hiện nhân viên cấp quyền OAuth cho ứng dụng SaaS lạ — Shadow OAuth apps); theo dõi CASB/DNS/proxy logs (truy cập tới dịch vụ lưu trữ/AI/cloud lạ); và quét EASM/CT logs tìm tên miền/tài nguyên gắn thương hiệu tổ chức trên hạ tầng không thuộc org cloud chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những nguồn telemetry nào có thể hỗ trợ phát hiện tài sản mới, cổng mở, DNS thay đổi và cấu hình phơi lộ theo thời gian?"
+        knowledge: "Cần nắm hệ thống telemetry đa lớp cho Continuous Attack Surface Monitoring: (1) **Cloud Audit Logs** (CloudTrail, Azure Activity Log, GCP Audit Logs) ghi nhận theo thời gian thực các sự kiện tạo VM/LB/bucket, đổi Security Group, đổi IAM/trust policy; (2) **DNS & Certificate Logs** (DNS query/audit logs, CT log monitors); (3) **Network & Edge Telemetry** (VPC Flow Logs, firewall logs, API Gateway/WAF logs); (4) **Periodic Discovery Scans** (CSPM/EASM chạy theo lịch phát hiện trạng thái mở thực tế và đối chiếu diff theo chuỗi thời gian)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào phân biệt một thay đổi bề mặt tấn công hợp lệ với một thay đổi bất thường cần điều tra?"
+        knowledge: "Cần nắm cơ chế **Change Correlation** (đối chiếu thay đổi với nguồn ủy quyền): tự động khớp sự kiện thay đổi phơi lộ (mở cổng, tạo public endpoint, cấp quyền mới) với dấu vết từ **Change Management / Git PR / CI-CD deploy pipeline** (được thực hiện bởi service account triển khai hợp lệ trong cửa sổ deploy đã duyệt hay do thao tác thủ công trực tiếp trên console?). Các thay đổi thực hiện ngoài giờ, bởi tài khoản cá nhân ngoài luồng IaC, tắt cơ chế bảo vệ (như tắt public access block/audit log) hoặc mở rộng sang `0.0.0.0/0` phải được gắn nhãn bất thường và cảnh báo ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị thiết lập baseline để theo dõi drift về endpoint, quyền truy cập, network exposure và cấu hình cloud như thế nào?"
+        knowledge: "Cần hiểu cách xây dựng **Security Baseline & Drift Detection**: định nghĩa trạng thái chuẩn mong muốn dưới dạng mã (Infrastructure as Code + Policy-as-Code + danh mục endpoint/cổng đã phê duyệt cho từng dịch vụ/môi trường) làm mốc baseline; định kỳ hoặc theo sự kiện quét trạng thái thực tế từ Cloud API, Kubernetes API, IAM và EASM để so sánh (diff) với baseline. Mọi sai lệch (drift) như thêm port ngoài manifest, gắn thêm quyền IAM thủ công trên console, hay xuất hiện endpoint không có trong OpenAPI đều tạo cảnh báo kèm diff chi tiết để hoàn nguyên hoặc cập nhật phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những thay đổi nào cần kích hoạt đánh giá lại attack surface trước khi triển khai hoặc đưa tính năng mới vào sử dụng?"
+        knowledge: "Cần xác định các **Security Review Triggers** trong quy trình SDLC/Change Management: thêm mới endpoint công khai hoặc mở port/dịch vụ mới; thay đổi cơ chế xác thực, phân quyền hoặc luồng SSO/OAuth; tích hợp nhà cung cấp/API/webhook bên thứ ba mới; xử lý hoặc mở rộng lưu trữ loại dữ liệu nhạy cảm mới (PII/tài chính); thay đổi kiến trúc mạng (VPC peering, ingress, VPN); thay đổi quyền IAM/service account hoặc cấu hình CI/CD deploy pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm thử bề mặt tấn công có phạm vi"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định phạm vi kiểm thử bề mặt tấn công để bao phủ đúng tài sản mà vẫn tránh ảnh hưởng dịch vụ như thế nào?"
+        knowledge: "Cần nắm quy trình lập phạm vi kiểm thử an toàn (Scoped Testing): xác định danh sách chính xác tài sản mục tiêu (IP, domain, API endpoint, môi trường) và danh sách loại trừ (hệ thống mong manh, third-party không có ủy quyền, các bài thử DoS/stress); điều phối thời gian kiểm thử ngoài giờ cao điểm hoặc ưu tiên môi trường staging giống hệt production cho các phép thử có nguy cơ thay đổi trạng thái; giới hạn tốc độ quét (rate/concurrency throttling), dùng tài khoản test chuyên biệt và chuẩn bị kênh liên lạc trực tiếp với đội vận hành (NOC/SRE) để dừng khẩn cấp nếu có tác động ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào phối hợp asset discovery, vulnerability scanning, penetration testing và threat modeling mà không xem chúng là các hoạt động thay thế nhau?"
+        knowledge: "Cần phân biệt vai trò bổ trợ của bốn hoạt động (không hoạt động nào thay thế hoàn toàn được hoạt động kia): **Asset Discovery (ASM)** trả lời \"ta có những gì đang phơi lộ?\" để không bỏ sót mục tiêu; **Threat Modeling** trả lời \"kiến trúc, luồng dữ liệu và trust boundary có lỗ hổng thiết kế nào?\" từ sớm; **Vulnerability Scanning** tự động phát hiện diện rộng các CVE và misconfiguration đã biết theo quy mô lớn; **Penetration Testing** dùng tư duy con người kiểm chứng khả năng xâu chuỗi (chaining), lỗ hổng logic nghiệp vụ và đường tấn công thực tế tới crown jewels."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị kiểm soát phạm vi và quyền cho phép khi kiểm thử tài sản do nhà cung cấp hoặc đối tác sở hữu như thế nào?"
+        knowledge: "Cần nắm nguyên tắc pháp lý và kỹ thuật khi kiểm thử hạ tầng chia sẻ/bên thứ ba (Shared Responsibility & Rules of Engagement): tuyệt đối không quét hay khai thác tài sản thuộc sở hữu hoàn toàn của SaaS/đối tác nếu chưa có văn bản cho phép chính thức (authorization letter / penetration test notification theo chính sách của cloud provider hoặc đối tác); tách rõ ranh giới giữa tài sản thuộc phạm vi kiểm thử của tổ chức (ví dụ ứng dụng/cấu hình tenant của mình) với hạ tầng dùng chung bên dưới để tránh vi phạm hợp đồng hoặc gây gián đoạn cho khách hàng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi scanner không thể xác minh một tài sản hoặc endpoint, anh/chị ghi nhận giới hạn coverage và xử lý khoảng trống đó ra sao?"
+        knowledge: "Cần hiểu cách quản trị **Testing Coverage Gaps** thay vì ngộ nhận \"quét không ra lỗi = an toàn\": ghi nhận rõ nguyên nhân scanner không phủ tới (endpoint yêu cầu xác thực đa bước/MFA, nằm sau WAF/rate limit chặn scanner, giao thức đặc thù không phải HTTP, dịch vụ nội bộ không có tuyến mạng từ scanner, hoặc cấu hình chỉ kiểm tra được bằng quyền agent/white-box). Xử lý khoảng trống bằng cách bổ sung quét có xác thực (authenticated scan), đặt scanner cục bộ trong vùng mạng tương ứng, kết hợp CSPM/agent-based inspection hoặc kiểm thử thủ công có mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Ưu tiên gia cố, vận hành giảm bề mặt và đo lường hiệu quả"
+    questions:
+      - index: 0
+        question: "Anh/chị đánh giá mức độ ưu tiên xử lý dựa trên khả năng bị khai thác, mức phơi lộ, giá trị tài sản và đường tấn công như thế nào?"
+        knowledge: "Cần nắm mô hình ưu tiên dựa trên rủi ro thực tế (Risk-Based Prioritization): kết hợp bốn yếu tố thay vì xếp hàng theo mức độ nghiêm trọng chung chung: (1) **Exposure/Reachability** (có lộ Internet hoặc dễ tiếp cận từ nhiều nguồn không?); (2) **Exploitability** (đã có mã khai thác công khai/KEV hoặc cấu hình sai dễ lạm dụng trực tiếp không?); (3) **Asset Criticality** (giá trị dữ liệu/chức năng bảo vệ); và (4) **Attack Path Position** (có nằm trên đường tấn công tới crown jewels hoặc là chokepoint cắt nhiều đường cùng lúc không?)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào cân bằng việc giảm số lượng điểm vào với yêu cầu khả dụng, tích hợp đối tác và vận hành khẩn cấp?"
+        knowledge: "Cần nắm tư duy kỹ thuật cân bằng giữa giảm thiểu bề mặt tấn công (hardening) và duy trì vận hành kinh doanh: trước khi đóng hoặc siết điểm vào, cần đánh giá dependency bằng telemetry thực tế (flow logs, API logs) xem còn đối tác hay quy trình khẩn cấp nào sử dụng; thay thế điểm vào rộng bằng điểm vào thu hẹp phạm vi (đưa admin console ra sau ZTNA/VPN + MFA thay vì đóng hẳn gây mất khả năng cứu hộ; cấp tài khoản break-glass chỉ kích hoạt tạm thời qua quy trình JIT); và triển khai thay đổi theo từng giai đoạn (canary/audit mode trước khi block)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị quyết định khi nào nên đóng endpoint, khi nào cần giới hạn truy cập và khi nào phải bổ sung lớp kiểm soát như thế nào?"
+        knowledge: "Cần nắm thang quyết định **Attack Surface Reduction Hierarchy** (từ triệt để nhất đến giảm nhẹ): (1) **Đóng/Loại bỏ hoàn toàn** khi endpoint, cổng hoặc tài nguyên không còn mục đích nghiệp vụ (zombie API, trang debug, dịch vụ cũ — cách duy nhất đưa rủi ro về 0); (2) **Giới hạn truy cập (Restrict)** khi vẫn cần dùng nhưng chỉ cho đối tượng hẹp (chuyển từ public sang private subnet, IP allowlist, mTLS, thu hẹp IAM scope); (3) **Bổ sung lớp kiểm soát (Compensating Controls)** khi bắt buộc mở rộng công khai (áp dụng MFA, WAF, rate limiting, schema validation, runtime monitoring)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những bằng chứng nào chứng minh một điểm vào đã được loại bỏ hoặc một đường tấn công đã bị ngắt thực sự?"
+        knowledge: "Cần nắm nguyên tắc xác minh khắc phục bằng bằng chứng khách quan (Verification Evidence) chứ không chỉ tin vào việc đóng ticket: xác nhận ở cả **tầng cấu hình** (PR/IaC đã merge và trạng thái Cloud API/firewall/K8s đã cập nhật) lẫn **tầng kiểm thử thực tế từ góc nhìn kẻ tấn công** (re-scan cổng/URL xác nhận kết nối bị từ chối/404, kiểm tra phân giải DNS không còn dangling record, kiểm tra lại bài toán đường đi trên attack graph xác nhận path đã gãy, và kiểm tra log không còn phát sinh phiên kết nối trái phép)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị kiểm tra các đường truy cập dự phòng và cơ chế rollback để bảo đảm chúng không vô tình mở lại bề mặt đã được thu hẹp ra sao?"
+        knowledge: "Cần nhận diện rủi ro hồi quy cấu hình (security regression): khi xử lý sự cố vận hành, kỹ sư có thể thực hiện rollback IaC về bản cũ trước khi gia cố, dùng console sửa nóng (hotfix) làm trôi cấu hình hoặc bật lại đường truy cập dự phòng. Để ngăn chặn, phải đồng bộ mọi thay đổi gia cố vào mã nguồn IaC (single source of truth), cài đặt **Policy-as-Code guardrails** trong CI/CD và cloud (như SCP/admission controller chặn mở lại cổng/public bucket), và chạy kiểm tra drift liên tục sau mỗi lần deploy hoặc rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào duy trì trách nhiệm owner và thời hạn xử lý cho các tài sản không rõ nguồn gốc hoặc không còn được sử dụng?"
+        knowledge: "Cần nắm quy trình quản trị xử lý tài sản vô chủ (Orphan Asset Governance): thiết lập quy tắc truy tìm owner mặc định theo cấp quản lý tài khoản cloud/VPC/team quản trị billing; gắn SLA xử lý rõ ràng theo mức phơi lộ (ví dụ Internet-facing không có owner phải cô lập/chặn truy cập tạm thời sau khoảng thời gian cảnh báo ngắn — scream test có kiểm soát); tự động tạo ticket gắn vào quy trình vận hành chuẩn thay vì gửi email rời rạc và theo dõi tỷ lệ tồn đọng quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị đo lường hiệu quả chương trình attack surface management bằng những chỉ số nào ngoài số lượng tài sản đã phát hiện?"
+        knowledge: "Cần nắm bộ chỉ số hướng kết quả (Outcome-oriented ASM Metrics) thay cho chỉ số đếm đơn thuần: **Exposure Reduction Rate** (tỷ lệ giảm số điểm vào Internet-facing không cần thiết hoặc thiếu kiểm soát); **Toxic Attack Path Count & Chokepoint Closure** (số đường tấn công tới crown jewels bị cắt đứt); **Mean Time to Detect (MTTD) & Mean Time to Remediate (MTTR)** cho drift/tài sản phơi lộ mới (như bucket công khai, dangling DNS); **Inventory Coverage & Ownership Rate** (% tài sản có owner và phân loại rõ); và **Preventive Block Rate** (% cấu hình phơi lộ bị chặn ngay tại CI/CD trước khi lên production)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những thông tin nào cần được báo cáo cho lãnh đạo để thể hiện thay đổi về exposure, attack paths và rủi ro còn lại?"
+        knowledge: "Cần nắm cách chuyển hóa dữ liệu kỹ thuật thành báo cáo điều hành (Executive Risk Reporting): trình bày xu hướng thay đổi mức độ phơi lộ của các hệ thống trọng yếu (Crown Jewels), số lượng và mức độ rủi ro của các đường tấn công từ Internet tới dữ liệu nhạy cảm theo thời gian, hiệu quả khắc phục so với SLA, các ngoại lệ/rủi ro chấp nhận còn tồn đọng (accepted residual risk kèm chủ sở hữu ký duyệt và lý do nghiệp vụ), và đề xuất ưu tiên đầu tư vào các kiểm soát cắt giảm nhiều rủi ro nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị đưa bài học từ incident, threat intelligence và hoạt động red team vào quy trình cập nhật attack surface như thế nào?"
+        knowledge: "Cần nắm vòng phản hồi cải tiến liên tục (Continuous Feedback Loop): sau mỗi sự cố bảo mật, báo cáo Red Team hoặc thông tin Threat Intelligence về kỹ thuật khai thác mới (TTPs nhắm vào công nghệ đang dùng), phải rà soát lại xem tổ chức có tài sản tương tự chưa nằm trong inventory không, cập nhật quy tắc discovery/CSPM để phát hiện điểm yếu tương tự trên toàn bộ môi trường, bổ sung điều kiện mới vào mô hình attack graph và cập nhật checklist review kiến trúc/CI guardrails để ngăn tái diễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

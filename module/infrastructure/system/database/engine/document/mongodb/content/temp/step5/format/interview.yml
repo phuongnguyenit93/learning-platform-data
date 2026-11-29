@@ -1,0 +1,646 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mô hình dữ liệu Document, BSON và thiết kế Schema"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mô hình document của MongoDB khác mô hình bảng quan hệ như thế nào khi thiết kế dữ liệu cho một ứng dụng thực tế?"
+        knowledge: "Mô hình document lưu trữ dữ liệu dạng cây phân cấp linh hoạt (nhúng mảng/sub-document) khớp trực tiếp với cấu trúc đối tượng ứng dụng thay vì tách bảng chuẩn hóa và JOIN lúc đọc; cần nắm tính cục bộ dữ liệu (data locality), nguyên tử ở cấp một document và cách thiết kế schema theo mẫu truy cập (access patterns)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "BSON bổ sung những kiểu dữ liệu và khả năng biểu diễn nào so với JSON thông thường?"
+        knowledge: "BSON là định dạng nhị phân của MongoDB: ngoài tốc độ phân tích và trường độ dài giúp duyệt nhanh, BSON bổ sung các kiểu dữ liệu không có trong JSON như ObjectId, Date (UTC millisecond), Decimal128, Int32/Int64, BinData, Regular Expression và Timestamp nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn kiểu BSON cho mã định danh, thời điểm, số tiền và giá trị có độ chính xác cao theo những tiêu chí nào?"
+        knowledge: "Chọn ObjectId hoặc UUID/BinData làm mã định danh (lưu ý kích thước index và tính phân tán); dùng BSON Date cho mốc thời gian UTC; dùng Decimal128 (thay vì Double dấu phẩy động) cho tiền tệ và số thập phân cần độ chính xác tuyệt đối; dùng Int32/Int64 cho số nguyên theo biên độ giá trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích đặc điểm của trường _id và các giả định cần tránh khi dùng ObjectId để sắp xếp dữ liệu như thế nào?"
+        knowledge: "Trường _id là khóa chính bắt buộc, duy nhất và luôn được đánh index mặc định trong mỗi collection; ObjectId gồm timestamp theo giây, giá trị ngẫu nhiên theo tiến trình và bộ đếm tăng dần, nhưng không đảm bảo thứ tự tuyệt đối giữa nhiều client (lệch đồng hồ, độ phân giải giây) nên không thay thế hoàn toàn trường thời gian nghiệp vụ chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức collection và document cho hệ thống quản lý đơn hàng dựa trên cách ứng dụng đọc và ghi dữ liệu ra sao?"
+        knowledge: "Phân tích tần suất và tỷ lệ đọc/ghi: nhúng thông tin tĩnh hoặc snapshot tại thời điểm đặt hàng (như địa chỉ giao, danh sách item đơn hàng) để đọc một lần, đồng thời tách tham chiếu tới collection khách hàng hoặc kho và lịch sử sự kiện thay đổi độc lập để tránh phình document và xung đột cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định nhúng document hay lưu tham chiếu giữa các collection dựa trên tần suất truy cập và cập nhật như thế nào?"
+        knowledge: "Ưu tiên nhúng (embedding) khi dữ liệu con gắn bó chặt, thường đọc cùng cha và kích thước có giới hạn; chọn tham chiếu (referencing) khi dữ liệu dùng chung nhiều nơi, cập nhật độc lập tần suất cao, kích thước tăng không giới hạn hoặc cần truy vấn riêng lẻ ngoài ngữ cảnh document cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Trong trường hợp nào việc phi chuẩn hóa dữ liệu giúp giảm truy vấn, và bạn sẽ kiểm soát dữ liệu trùng lặp ra sao?"
+        knowledge: "Phi chuẩn hóa (lặp lại một số trường hay đọc như tên sản phẩm/khách hàng) giúp loại bỏ phép $lookup hoặc nhiều vòng truy vấn khi tải đọc lớn hơn tải ghi; cần kiểm soát tính nhất quán bằng cách phân biệt dữ liệu lịch sử (snapshot bất biến) với dữ liệu đồng bộ qua cập nhật bất đồng bộ, hàng đợi sự kiện hoặc chấp nhận nhất quán cuối cùng (eventual consistency)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý quan hệ một-nhiều có số phần tử tăng không giới hạn mà không tạo document quá lớn như thế nào?"
+        knowledge: "Tránh nhúng mảng tăng vô hạn làm vượt ngưỡng document hoặc tốn chi phí viết lại toàn document: chuyển sang tham chiếu từ phía con (parent-referencing), dùng mẫu Subset (giữ N phần tử mới nhất trong cha, phần còn lại ở collection riêng) hoặc mẫu Bucket (gom nhóm theo khoảng thời gian hoặc số lượng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Giới hạn kích thước document tác động ra sao đến cách lưu lịch sử sự kiện, log hoặc danh sách giao dịch?"
+        knowledge: "Giới hạn kích thước BSON tối đa 16 MB trên một document buộc không thể nhồi log, sự kiện hoặc giao dịch tăng không giới hạn vào một document đơn; cần tách mỗi sự kiện thành document riêng hoặc gom theo bucket (theo giờ, ngày hoặc kích thước lô) để vừa tối ưu đọc theo dải vừa giữ kích thước dưới ngưỡng an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế mô hình dữ liệu cho một thực thể có nhiều phiên bản và cần truy vết thay đổi như thế nào?"
+        knowledge: "Cân nhắc các mẫu thiết kế theo yêu cầu truy vấn: thêm trường schemaVersion hoặc revision trong document hiện hành cho dữ liệu ít biến động, kết hợp collection lịch sử riêng (Document Versioning hoặc Audit/Event collection) lưu các bản ghi bất biến theo phiên bản để vừa truy vấn bản mới nhanh vừa truy vết đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ sử dụng các quy tắc xác thực schema trong MongoDB ra sao khi ứng dụng cần vừa linh hoạt vừa nhất quán?"
+        knowledge: "Sử dụng JSON Schema Validation ($jsonSchema) ở mức collection với validationLevel (strict hoặc moderate) và validationAction (error hoặc warn): bắt buộc kiểu dữ liệu, trường cốt lõi và ràng buộc miền giá trị cho phần dữ liệu quan trọng nhưng vẫn cho phép các trường mở rộng linh hoạt theo từng loại thực thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ tổ chức việc bổ sung, đổi tên hoặc loại bỏ trường dữ liệu qua nhiều phiên bản ứng dụng như thế nào?"
+        knowledge: "Áp dụng chiến lược tiến hóa schema không downtime: thêm trường mới dạng tùy chọn kèm giá trị mặc định ở tầng ứng dụng, đọc hỗ trợ song song tên/cấu trúc cũ và mới (dual-read), ghi chuyển tiếp (backfill dần hoặc lazy migration khi đọc/ghi) rồi mới dọn trường cũ sau khi mọi phiên bản ứng dụng đã nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Với một trường có thể vắng mặt, bằng null hoặc chứa giá trị rỗng, bạn sẽ phân biệt các trạng thái này khi truy vấn ra sao?"
+        knowledge: "Phân biệt ba trạng thái trong MongoDB: trường không tồn tại (missing), trường tồn tại có giá trị null và trường chuỗi hoặc mảng rỗng; chú ý truy vấn {field: null} khớp cả document có giá trị null lẫn document thiếu trường đó, nên cần kết hợp $exists hoặc $type để lọc chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ lựa chọn tên trường, cấu trúc lồng nhau và quy ước dữ liệu để tránh gây khó khăn cho truy vấn về sau như thế nào?"
+        knowledge: "Đặt tên trường ngắn gọn nhưng rõ nghĩa, nhất quán kiểu dữ liệu trên cùng một đường dẫn (tránh vừa là chuỗi vừa là mảng), giữ độ sâu lồng nhau vừa phải và tránh dùng giá trị động (dynamic keys như ID hoặc ngày) làm tên trường vì khó đánh index và tổng hợp bằng pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định các mẫu truy cập chủ đạo trước khi tạo collection và index như thế nào?"
+        knowledge: "Liệt kê các luồng đọc và ghi chính kèm tần suất, độ trễ mục tiêu, tiêu chí lọc/sắp xếp, tỷ lệ tăng trưởng và vòng đời dữ liệu; thiết kế cấu trúc nhúng/tham chiếu và bộ index bám sát các mẫu truy cập có tần suất cao nhất trước khi chốt schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thao tác CRUD, nguyên tử Document, truy vấn và quản lý Cursor"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vòng đời của thao tác tạo, đọc, cập nhật và xóa document từ yêu cầu ứng dụng đến kết quả trả về ra sao?"
+        knowledge: "Theo dõi luồng từ driver (xây dựng truy vấn BSON, mượn kết nối pool, gửi wire protocol kèm write/read concern) tới MongoDB server (định tuyến shard nếu có, chọn kế hoạch thực thi/index, thực hiện đọc/ghi ở storage engine WiredTiger kèm khóa mức document, ghi oplog/journal và trả kết quả hoặc cursor về ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng bộ lọc truy vấn theo nhiều điều kiện và kiểm soát lỗi do kiểu BSON không khớp như thế nào?"
+        knowledge: "Kết hợp các toán tử so sánh và logic ($and, $or, $in, $elemMatch) theo đúng cấu trúc lồng nhau hoặc mảng; lưu ý MongoDB so khớp chặt theo kiểu BSON (ví dụ Int32/Int64 so với String, Date so với chuỗi ISO) nên cần chuẩn hóa kiểu dữ liệu từ lớp DTO/codec và tránh ép kiểu ngầm gây trượt kết quả hoặc không dùng được index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng projection để hạn chế dữ liệu trả về và đánh giá lợi ích của việc đó ra sao?"
+        knowledge: "Dùng projection (chọn trường bao gồm hoặc loại trừ, trừ _id) để chỉ truyền qua mạng và giải mã BSON những trường ứng dụng thực sự dùng; giúp giảm băng thông mạng, giảm RAM phía client và có thể đạt covered query khi kết hợp đủ với index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích khác biệt giữa thay thế toàn bộ document và cập nhật từng trường trong các tình huống nghiệp vụ nào?"
+        knowledge: "Phân biệt replaceOne (thay thế toàn bộ nội dung document trừ _id, phù hợp khi đồng bộ trọn vẹn trạng thái thực thể nhưng có thể vô tình xóa mất trường mới khi schema tiến hóa) với updateOne/updateMany (dùng toán tử cập nhật cục bộ từng trường, giữ nguyên các trường khác và an toàn hơn trước cập nhật đồng thời)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tận dụng tính nguyên tử của thao tác ghi trên một document để bảo vệ bất biến dữ liệu như thế nào?"
+        knowledge: "Trong MongoDB, mọi thao tác ghi đơn lẻ trên một document đều có tính nguyên tử (atomic) ở cấp độ toàn document đó; đặt các dữ liệu bất biến cần cập nhật cùng nhau (như số dư và nhật ký trạng thái nội bộ, hoặc tồn kho và số lượng đã giữ) vào cùng một document để đảm bảo nhất quán mà không cần transaction nhiều document."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế cập nhật có điều kiện để tránh ghi đè dữ liệu do hai người dùng sửa đồng thời ra sao?"
+        knowledge: "Sử dụng khóa lạc quan (optimistic concurrency control): thêm trường version hoặc etag hay điều kiện kiểm tra giá trị cũ ngay trong bộ lọc của updateOne/findOneAndUpdate (ví dụ {_id, version: v}), chỉ cập nhật khi khớp và trả về lỗi xung đột hoặc retry nếu modifiedCount = 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn các toán tử cập nhật cho giá trị số, trường lồng nhau và mảng dựa trên yêu cầu nào?"
+        knowledge: "Lựa chọn đúng toán tử tránh đọc-sửa-ghi ở client: dùng $inc/$mul cho giá trị số; $set/$unset và dot-notation cho trường lồng nhau; $push/$addToSet/$pull/$pop cho mảng (trong đó $addToSet tránh trùng phần tử và $each/$slice giới hạn kích thước mảng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ cập nhật một phần tử cụ thể trong mảng lồng nhau mà không làm thay đổi các phần tử khác như thế nào?"
+        knowledge: "Dùng toán tử vị trí $: $ (cập nhật phần tử đầu tiên khớp điều kiện lọc), $[] (cập nhật mọi phần tử) và đặc biệt $[identifier] kết hợp arrayFilters để lọc chính xác một hoặc nhiều phần tử theo điều kiện lồng nhau trong mảng mà không ghi đè toàn mảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ sử dụng upsert khi nào và kiểm soát nguy cơ tạo document trùng lặp trong các request đồng thời ra sao?"
+        knowledge: "Dùng upsert: true khi muốn tạo mới nếu chưa tồn tại hoặc cập nhật nếu đã có trong một lệnh (kết hợp $setOnInsert cho trường chỉ gán lúc tạo); để chống tạo trùng khi nhiều request đồng thời cùng upsert trên trường nghiệp vụ ngoài _id, bắt buộc phải có unique index trên bộ trường lọc để một luồng thắng và luồng khác nhận lỗi DuplicateKey."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt hành vi ghi hàng loạt có thứ tự và không có thứ tự khi xảy ra lỗi như thế nào?"
+        knowledge: "bulkWrite với ordered: true thực thi tuần tự các thao tác ghi và dừng ngay tại thao tác lỗi đầu tiên; ordered: false cho phép server thực thi độc lập/song song (tối ưu thông lượng), tiếp tục chạy các thao tác còn lại dù có lỗi và tổng hợp danh sách lỗi theo chỉ số sau khi hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế thao tác xóa an toàn để tránh xóa nhầm nhiều document hoặc phá vỡ dữ liệu liên quan ra sao?"
+        knowledge: "Kiểm tra điều kiện lọc rõ ràng (tránh filter rỗng gây xóa toàn bộ, ưu tiên deleteOne khi chỉ xóa một bản ghi), cân nhắc xóa mềm (soft delete bằng cờ/timestamp kèm TTL hoặc partial index) thay cho xóa cứng khi cần khôi phục hoặc giữ toàn vẹn tham chiếu từ collection khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Khi ứng dụng thử lại một thao tác ghi sau lỗi mạng, bạn sẽ thiết kế tính idempotent như thế nào?"
+        knowledge: "Phân biệt tính idempotent tự nhiên (như $set một giá trị cố định, replace theo _id tự sinh phía client) với thao tác không idempotent (như $inc, $push, insert không có _id); để retry an toàn cần dùng retryable writes của driver kết hợp khóa idempotency key/unique index hoặc trạng thái đã xử lý lưu trong cùng document."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải quyết lỗi trùng khóa duy nhất khi nhiều request cùng tạo một thực thể như thế nào?"
+        knowledge: "Xử lý mã lỗi E11000 (DuplicateKeyError) một cách tường minh: phân biệt đây là xung đột tạo trùng thực sự (trả lỗi xung đột nghiệp vụ hoặc đọc lại bản ghi hiện có nếu thao tác mang tính idempotent) thay vì xem như lỗi hệ thống hoặc retry vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm soát sự khác biệt giữa dữ liệu thời gian UTC trong BSON và múi giờ hiển thị tại ứng dụng ra sao?"
+        knowledge: "BSON Date luôn lưu mốc thời gian theo chuẩn UTC (epoch milliseconds); cần lưu trữ thống nhất UTC ở DB, tránh lưu chuỗi ngày giờ địa phương khó so sánh hoặc dùng TTL, và chỉ chuyển đổi sang múi giờ người dùng (hoặc lưu kèm timezone IANA riêng nếu nghiệp vụ cần lịch địa phương) tại tầng trình bày hoặc logic hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ lựa chọn collation để so khớp và sắp xếp chuỗi có dấu, không dấu hoặc khác kiểu chữ như thế nào?"
+        knowledge: "Cấu hình Collation (locale, strength mức 1 đến 5 để kiểm soát phân biệt dấu và chữ hoa-thường) ở cấp collection, truy vấn hoặc index; lưu ý truy vấn có collation chỉ tận dụng được index khi index đó được tạo với đúng cấu hình collation tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ triển khai phân trang bằng skip và limit hay phân trang theo khóa dựa trên kích thước và biến động dữ liệu như thế nào?"
+        knowledge: "skip() + limit() vẫn phải duyệt và đếm bỏ qua toàn bộ bản ghi trước offset nên chậm dần tuyến tính khi trang sâu và dễ lệch/trùng dòng nếu dữ liệu thêm xóa liên tục; phân trang theo khóa (keyset/seek pagination dùng điều kiện phạm vi trên trường sắp xếp có index kèm _id) giữ chi phí ổn định ở mọi trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ bảo đảm thứ tự kết quả ổn định khi nhiều document có cùng giá trị trường sắp xếp ra sao?"
+        knowledge: "Nếu trường sắp xếp chính có nhiều giá trị trùng lặp, thứ tự giữa các lần truy vấn có thể thay đổi; cần bổ sung trường phá vỡ thế hòa duy nhất (tie-breaker), phổ biến nhất là _id, vào cuối biểu thức sort (và đưa vào keyset cursor cùng compound index)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ đánh giá chi phí của truy vấn biểu thức chính quy hoặc bộ lọc không đủ chọn lọc như thế nào?"
+        knowledge: "Regex không neo đầu chuỗi (không bắt đầu bằng ^) hoặc dùng cờ không phân biệt hoa thường (/i) thường buộc quét toàn bộ khóa index hoặc toàn bộ collection; bộ lọc độ chọn lọc thấp (khớp phần lớn document) khiến index kém hiệu quả, cần đánh giá bằng explain và cân nhắc text/search index hoặc chuẩn hóa trường tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ quản lý cursor và luồng dữ liệu trả về để tránh giữ tài nguyên quá lâu trong ứng dụng như thế nào?"
+        knowledge: "Cursor trên server giữ tài nguyên bộ nhớ/snapshot và có timeout mặc định (tắt bằng noCursorTimeout dễ gây rò rỉ nếu không đóng); phía ứng dụng phải đọc theo batchSize hợp lý, luôn đóng cursor bằng try-with-resources khi xong hoặc hủy sớm, và không giữ cursor mở quá lâu qua các thao tác I/O chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Aggregation Pipeline và phân tích dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các giai đoạn của một aggregation pipeline và cách document được biến đổi qua từng giai đoạn ra sao?"
+        knowledge: "Aggregation pipeline xử lý luồng document tuần tự qua chuỗi các stage ($match, $project, $unwind, $group, $lookup, $sort, $limit...), trong đó đầu ra của stage trước làm đầu vào cho stage tiếp theo, cho phép lọc, biến đổi hình dạng, tách mảng, gom nhóm và tính toán ngay tại server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định vị trí của các bước lọc, chọn trường và sắp xếp trong pipeline để giảm lượng dữ liệu xử lý như thế nào?"
+        knowledge: "Nguyên tắc tối ưu pipeline: đặt $match và $sort sớm nhất có thể ở đầu pipeline để tận dụng index của collection và loại bỏ sớm document thừa; đặt $project/$unset trước các stage tốn bộ nhớ như $group/$lookup để giảm kích thước document truyền qua các bước, và kết hợp $sort + $limit để kích hoạt tối ưu top-K."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng nhóm và tính tổng hợp để xây dựng báo cáo doanh thu theo ngày, sản phẩm hoặc khu vực như thế nào?"
+        knowledge: "Sử dụng $match lọc khoảng thời gian và trạng thái hợp lệ, sau đó dùng $group với khóa _id tổng hợp theo ngày ($dateTrunc/$dateToString kèm timezone), mã sản phẩm hoặc khu vực cùng các toán tử tích lũy ($sum, $avg, $min, $max, $addToSet) để tạo số liệu báo cáo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý các mảng bằng những giai đoạn aggregation phù hợp mà vẫn giữ được ý nghĩa của từng document như thế nào?"
+        knowledge: "Dùng $unwind để tách từng phần tử mảng thành một document riêng khi cần nhóm hoặc lọc theo phần tử mảng (chú ý tùy chọn preserveNullAndEmptyArrays để không làm mất document có mảng rỗng/null), hoặc dùng các toán tử mảng tại chỗ ($filter, $map, $reduce) để tính toán ngay trong document mà không nhân bản dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng phép kết hợp dữ liệu giữa hai collection trong aggregation khi nào và cân nhắc chi phí ra sao?"
+        knowledge: "Dùng $lookup (left outer join) khi cần kết hợp dữ liệu tham chiếu ở tần suất vừa phải hoặc báo cáo nội bộ; cân nhắc chi phí quét lặp sang collection đích, yêu cầu bắt buộc có index trên foreignField, giới hạn kích thước document kết quả 16 MB và hạn chế lạm dụng thay thế cho thiết kế schema nhúng hợp lý ở đường nóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế một báo cáo có nhiều tập chỉ số xuất phát từ cùng dữ liệu đầu vào như thế nào?"
+        knowledge: "Dùng stage $facet để chạy nhiều nhánh pipeline con (ví dụ vừa lấy danh sách phân trang vừa đếm tổng và thống kê theo nhóm) trên cùng tập dữ liệu sau bước $match ban đầu; cần lưu ý kết quả toàn bộ $facet nằm gọn trong một document duy nhất chịu giới hạn 16 MB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt nhu cầu dùng aggregation với việc tổng hợp sẵn dữ liệu để phục vụ dashboard tải cao ra sao?"
+        knowledge: "Aggregation trực tiếp phù hợp báo cáo ad-hoc hoặc tập dữ liệu vừa phải nhưng tốn CPU/RAM nếu chạy lặp lại ở tải cao; với dashboard lưu lượng lớn cần tiền tổng hợp (pre-aggregation) theo cửa sổ thời gian bằng $merge/$out định kỳ, Change Streams hoặc cập nhật tăng dần (rollup collections)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định nguyên nhân một pipeline tiêu thụ nhiều bộ nhớ hoặc cần ghi dữ liệu tạm như thế nào?"
+        knowledge: "Kiểm tra các stage chặn luồng (blocking stages) như $sort toàn cục không dùng index, $group có độ phân biệt khóa quá cao, $facet hoặc $lookup lớn vượt ngưỡng RAM mặc định của mỗi stage (100 MB) dẫn tới lỗi vượt bộ nhớ hoặc buộc bật allowDiskUse: true làm tăng I/O đĩa tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra tính đúng đắn của kết quả aggregation trước những document thiếu trường, sai kiểu hoặc có mảng rỗng ra sao?"
+        knowledge: "Kiểm thử với dữ liệu biên (missing field, giá trị null, sai kiểu số/chuỗi, mảng rỗng): xử lý phòng thủ bằng $ifNull, $convert/$toDecimal/$toInt (kèm onError/onNull), lọc trước bằng $type/$exists và đặt preserveNullAndEmptyArrays phù hợp khi $unwind."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ dùng các khả năng tính toán theo cửa sổ trong aggregation cho yêu cầu phân tích chuỗi thời gian như thế nào?"
+        knowledge: "Vận dụng stage $setWindowFields để chia phân vùng (partitionBy), sắp xếp theo thời gian (sortBy) và tính các phép đo theo cửa sổ trượt/tích lũy (rolling average, running total, rank, so sánh kỳ trước $shift) trực tiếp trên chuỗi thời gian mà không cần kéo toàn bộ dữ liệu về ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Index, tối ưu truy vấn và phân tích Explain"
+    questions:
+      - index: 0
+        question: "Index giúp truy vấn MongoDB tránh đọc những document không cần thiết bằng cơ chế nào?"
+        knowledge: "MongoDB dùng cấu trúc cây B-tree (cho index thường) lưu khóa đã sắp xếp trỏ tới vị trí bản ghi trong storage engine; nhờ đó bộ máy truy vấn tìm trực tiếp các khóa khớp điều kiện (IXSCAN) thay vì đọc tuần tự mọi document trên đĩa hoặc RAM (COLLSCAN)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn giữa index một trường và index ghép theo bộ lọc, điều kiện sắp xếp và mẫu truy cập như thế nào?"
+        knowledge: "Chọn single-field index khi truy vấn đơn giản theo một thuộc tính độc lập; chọn compound index khi các truy vấn kết hợp nhiều trường lọc và/hoặc sắp xếp, giúp một index phục vụ đồng thời nhiều tiền tố truy vấn và tránh bước sắp xếp trong bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Thứ tự các trường trong index ghép ảnh hưởng thế nào đến điều kiện bằng, điều kiện phạm vi và sắp xếp?"
+        knowledge: "Áp dụng quy tắc ESR (Equality - Sort - Range) khi sắp xếp thứ tự trường trong compound index: đặt các trường lọc bằng (=) lên đầu, tiếp theo là trường sắp xếp (ORDER BY) để giữ thứ tự sẵn trên cây index, và đặt trường điều kiện phạm vi (>, <, $in) ở cuối để tránh chia nhánh làm mất thứ tự sort."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá độ chọn lọc của từng trường trước khi quyết định tạo index như thế nào?"
+        knowledge: "Đánh giá cardinality (số giá trị phân biệt) và phân phối dữ liệu của trường: trường có độ chọn lọc cao (khớp tỷ lệ nhỏ document) thu hẹp tập ứng viên tốt nhất; trường độ chọn lọc rất thấp (như boolean hoặc trạng thái ít giá trị) hiếm khi hiệu quả đứng một mình trừ khi kết hợp trong compound index hoặc partial index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế index cho truy vấn trên trường lồng nhau hoặc giá trị trong mảng như thế nào?"
+        knowledge: "Dùng dot-notation (ví dụ 'customer.email' hoặc 'items.sku') để tạo index trên trường lồng nhau hoặc phần tử trong mảng (MongoDB tự tạo multikey index cho mỗi phần tử mảng); khi truy vấn nhiều điều kiện trên cùng một phần tử mảng lồng nhau, cần kết hợp $elemMatch để điều kiện khớp đồng nhất trên cùng phần tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Đặc điểm của multikey index ảnh hưởng thế nào đến những truy vấn và cách sắp xếp có nhiều trường mảng?"
+        knowledge: "Multikey index lập chỉ mục cho từng phần tử trong mảng nên kích thước lớn và ghi chậm hơn; MongoDB không cho phép lập compound index chứa từ hai trường mảng song song trở lên (tránh bùng nổ tích Đề-các), và có ràng buộc nghiêm ngặt về khả năng dùng multikey index cho sắp xếp và covered query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn partial index khi chỉ một phần document thường xuyên được truy vấn như thế nào?"
+        knowledge: "Dùng partialFilterExpression để chỉ đánh index tập con document thỏa điều kiện thường truy vấn (ví dụ status: 'ACTIVE' hoặc trường tồn tại), giúp giảm mạnh kích thước index, tiết kiệm RAM (working set) và giảm chi phí cập nhật index khi ghi các document không nằm trong tập con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt cách xử lý trường thiếu và giá trị null khi thiết kế unique index hoặc sparse index ra sao?"
+        knowledge: "Unique index mặc định chỉ cho phép tối đa một document thiếu trường hoặc có giá trị null (vì coi missing như null); sparse index bỏ qua document thiếu trường nhưng vẫn đánh index document có giá trị null rõ ràng, trong khi partial index cho phép kiểm soát chính xác hơn bằng điều kiện $exists: true hoặc $type."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ sử dụng TTL index cho dữ liệu hết hạn và kiểm tra kỳ vọng về thời điểm xóa thực tế như thế nào?"
+        knowledge: "TTL index dùng trường kiểu BSON Date để tự động xóa document sau expireAfterSeconds; cần lưu ý tiến trình nền xóa TTL chạy định kỳ (khoảng mỗi 60 giây) theo lịch và tải hệ thống nên thời điểm xóa thực tế không chính xác từng giây, không phù hợp thay thế điều kiện lọc nghiệp vụ về hạn sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ quyết định dùng index văn bản, khả năng tìm kiếm chuyên dụng hay một giải pháp tìm kiếm khác dựa trên loại truy vấn như thế nào?"
+        knowledge: "Text index tích hợp sẵn phù hợp tìm kiếm từ khóa đơn giản nhưng hạn chế về ngôn ngữ/tiếng Việt, xếp hạng phức tạp, tìm mờ (fuzzy) và hiệu năng khi kết hợp lọc/sắp xếp lớn; với yêu cầu tìm kiếm toàn văn nâng cao, autocomplete hay faceted search cần dùng Atlas Search hoặc công cụ tìm kiếm chuyên dụng (Elasticsearch/OpenSearch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế truy vấn và index địa lý để tìm vị trí gần nhất theo bán kính như thế nào?"
+        knowledge: "Dùng kiểu dữ liệu GeoJSON (Point/Polygon) kết hợp index 2dsphere để hỗ trợ hình học trên mặt cầu trái đất; dùng toán tử $near/$nearSphere hoặc aggregation $geoNear để tìm điểm gần nhất theo bán kính ($maxDistance) và tận dụng sắp xếp sẵn theo khoảng cách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định một truy vấn có thể được phục vụ từ index mà không cần đọc document đầy đủ ra sao?"
+        knowledge: "Một truy vấn đạt covered query khi mọi trường trong bộ lọc và projection đều nằm hoàn toàn trong cùng một index (không chứa trường mảng/multikey và phải loại trừ _id nếu _id không nằm trong index); xác minh qua explain khi totalDocsExamined = 0 trong executionStats."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đọc các số liệu từ explain và execution statistics để nhận diện collection scan, index scan và chi phí thực thi như thế nào?"
+        knowledge: "Đọc explain('executionStats'): kiểm tra winningPlan xem là COLLSCAN hay IXSCAN (và có stage SORT trong bộ nhớ hay không); đối chiếu nReturned với totalKeysExamined và totalDocsExamined (tỷ lệ gần 1 là tối ưu, chênh lớn báo hiệu index chưa khớp tốt) cùng executionTimeMillis."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Nếu truy vấn chậm dù có index, bạn sẽ kiểm tra kế hoạch truy vấn, số document được xét và cách lọc dữ liệu theo thứ tự nào?"
+        knowledge: "Kiểm tra theo thứ tự: (1) explain có thực sự chọn đúng index hay chọn nhầm plan kém (plan cache), (2) tỷ lệ totalKeysExamined/nReturned và totalDocsExamined/nReturned có quá cao do thứ tự trường ESR hoặc regex/điều kiện phủ định không, (3) có stage SORT tràn RAM hay không, (4) tài nguyên I/O hoặc working set RAM của WiredTiger có bị thiếu gây đọc đĩa không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá tác động của quá nhiều index đến tốc độ ghi, dung lượng lưu trữ và bộ nhớ như thế nào?"
+        knowledge: "Mỗi index bổ sung đều buộc mọi thao tác insert/update/delete liên quan phải cập nhật thêm cây B-tree, làm tăng độ trễ ghi và oplog/I/O, tốn dung lượng đĩa và tranh chấp bộ nhớ đệm WiredTiger cache với dữ liệu nóng; cần định kỳ rà soát thống kê sử dụng ($indexStats) để gỡ index thừa hoặc trùng tiền tố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ tổ chức xây dựng hoặc thay đổi index trên collection lớn với ảnh hưởng vận hành chấp nhận được ra sao?"
+        knowledge: "Trên các phiên bản MongoDB hiện đại, tạo index chạy theo quy trình tối ưu nền giảm khóa toàn cục nhưng vẫn tiêu tốn nhiều CPU, disk I/O và bộ nhớ (đặc biệt trên replica set khi index cũng được xây trên secondary); cần lập lịch ngoài giờ cao điểm, theo dõi bộ nhớ/replication lag và đảm bảo đủ không gian lưu trữ tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân tích một truy vấn có phân trang và sắp xếp chậm dần khi dữ liệu tăng để điều chỉnh index như thế nào?"
+        knowledge: "Phân tích tương quan giữa offset/skip hoặc vị trí trường sắp xếp trong compound index: nếu thiếu trường sắp xếp ở đúng vị trí ESR, DB phải quét và sort toàn tập kết quả hoặc duyệt qua lượng lớn key bằng skip; khắc phục bằng cách chỉnh lại compound index theo ESR và chuyển sang phân trang theo khóa (keyset pagination)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Replica Set, tính sẵn sàng cao và Sharding phân tán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các vai trò primary, secondary và cơ chế bầu chọn trong một MongoDB replica set ra sao?"
+        knowledge: "Replica set gồm một nút Primary nhận toàn bộ lệnh ghi và các nút Secondary sao chép dữ liệu bất đồng bộ qua oplog để dự phòng/chia tải đọc (có thể có Arbiter chỉ bỏ phiếu); khi Primary mất liên lạc qua cơ chế heartbeat, các nút đủ điều kiện dùng giao thức bầu chọn dựa trên Raft để chọn Primary mới theo đa số phiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi primary mất kết nối hoặc chuyển vai trò, bạn sẽ phân tích tác động đến các thao tác ghi và đọc như thế nào?"
+        knowledge: "Khi Primary mất kết nối hoặc step down, thao tác ghi tạm thời không thực hiện được trong cửa sổ bầu chọn (vài giây) cho đến khi có Primary mới; dữ liệu chưa kịp nhân bản tới nút thắng cử có thể bị rollback nếu ghi với writeConcern yếu hơn majority, còn đọc trên Secondary vẫn tiếp tục được nếu readPreference cho phép (chấp nhận dữ liệu cũ hơn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Replication oplog hỗ trợ đồng bộ dữ liệu giữa các thành viên và tác động thế nào đến khả năng bắt kịp của secondary?"
+        knowledge: "Oplog (operations log) là capped collection đặc biệt lưu tuần tự các thao tác ghi đã chuẩn hóa (idempotent) trên Primary để Secondary kéo về áp dụng lại; kích thước oplog quyết định cửa sổ thời gian Secondary được phép tụt hậu trước khi rơi vào trạng thái stale và buộc phải initial sync lại toàn bộ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá replication lag qua các chỉ số vận hành và phân biệt dữ liệu cũ với lỗi truy vấn như thế nào?"
+        knowledge: "Đo replication lag qua chênh lệch thời gian optime giữa Primary và từng Secondary (qua rs.printSecondaryReplicationInfo() hoặc metric opTime); phân biệt dữ liệu cũ do replication lag (đọc trên Secondary chưa thấy bản ghi mới commit ở Primary) với lỗi truy vấn bằng cách kiểm tra readPreference, đối chiếu dữ liệu trực tiếp trên Primary và giám sát tốc độ ghi/I/O của Secondary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn read preference cho một hệ thống cần cân bằng độ mới dữ liệu và khả năng phân tải đọc ra sao?"
+        knowledge: "Chọn readPreference dựa trên yêu cầu nhất quán và khả năng chịu tải: primary (mặc định, đảm bảo đọc mới nhất), primaryPreferred (dự phòng đọc secondary khi mất primary), secondary/secondaryPreferred (giảm tải đọc báo cáo nhưng chấp nhận dữ liệu trễ và cần lưu ý rủi ro khi đọc-sau-ghi hoặc khi một secondary sập dồn tải về primary)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt các mức read concern và hệ quả đối với tính nhất quán dữ liệu như thế nào?"
+        knowledge: "Phân biệt các mức readConcern: local (đọc dữ liệu mới nhất trên nút được hỏi, có nguy cơ đọc phải dữ liệu bị rollback nếu primary sập), majority (chỉ đọc dữ liệu đã xác nhận trên đa số thành viên replica set nên không bị rollback), linearizable (đảm bảo đọc dữ liệu mới nhất theo thời gian thực trên primary) và snapshot (dùng cho transaction nhất quán)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn write concern theo yêu cầu về độ bền, độ trễ và khả năng chịu lỗi của nghiệp vụ như thế nào?"
+        knowledge: "Lựa chọn writeConcern theo đánh đổi độ bền và độ trễ: w: 1 (chỉ chờ Primary xác nhận, nhanh nhưng có thể mất dữ liệu khi failover), w: 'majority' (chờ đa số nút ghi nhận nên bền vững trước failover nhưng độ trễ phụ thuộc mạng giữa các nút), kết hợp j: true (chờ ghi xuống journal trên đĩa của nút)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích tương tác giữa read concern, write concern và read preference trong một luồng ghi rồi đọc như thế nào?"
+        knowledge: "Để đảm bảo read-your-own-writes (ghi xong đọc thấy ngay và không đọc dữ liệu ma), luồng ghi cần dùng writeConcern: 'majority' và luồng đọc dùng readConcern: 'majority' kết hợp readPreference: 'primary' (hoặc causal consistency session); đọc từ secondary với readPreference: 'secondary' có thể thấy dữ liệu cũ dù đã ghi thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế thử nghiệm failover để kiểm chứng tính sẵn sàng và cách ứng dụng khôi phục kết nối như thế nào?"
+        knowledge: "Thiết kế kiểm thử failover (bằng stepDown hoặc ngắt mạng nút Primary dưới tải giả lập): đo thời gian bầu chọn và hội tụ topology của driver, xác minh retryable writes/reads của MongoDB driver tự động thử lại thành công không mất dữ liệu majority và kiểm tra hành vi timeout/circuit breaker phía ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý các thao tác đọc và ghi bị gián đoạn hoặc trả về kết quả chưa rõ trong thời gian bầu chọn primary ra sao?"
+        knowledge: "Trong thời gian bầu chọn, yêu cầu ghi mới gặp lỗi NotWritablePrimary hoặc lỗi mạng và các lệnh đang gửi có thể trả kết quả không xác định; tận dụng cơ chế retryable writes/reads tích hợp của driver, kiểm soát retry có giới hạn/backoff ở tầng ứng dụng cho thao tác idempotent và báo lỗi rõ ràng nếu quá thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt replication để tăng khả năng sẵn sàng với sharding để phân phối dữ liệu và tải như thế nào?"
+        knowledge: "Replication sao chép toàn bộ cùng một tập dữ liệu ra nhiều nút để đạt tính sẵn sàng cao (HA) và dự phòng phần cứng; Sharding chia nhỏ một tập dữ liệu quá lớn thành nhiều mảnh (chunk) phân bổ qua các replica set độc lập (shard) để mở rộng dung lượng lưu trữ và thông lượng đọc/ghi theo chiều ngang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ mô tả vai trò của shard, router và máy chủ cấu hình trong cụm MongoDB phân mảnh ra sao?"
+        knowledge: "Kiến trúc cụm phân mảnh gồm: Shard (mỗi shard là một replica set lưu trữ một phần dữ liệu thực tế), mongos Router (tầng định tuyến stateless tiếp nhận truy vấn từ driver và điều hướng tới shard liên quan) và Config Server Replica Set (CSRS - lưu metadata ánh xạ chunk/shard và cấu hình cụm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ chọn shard key cho collection lớn dựa trên độ phân bố, khả năng định tuyến và mẫu truy cập như thế nào?"
+        knowledge: "Ba tiêu chí cốt lõi khi chọn shard key: độ phân bố giá trị đủ cao (cardinality) để chia được nhiều chunk, tần suất phân bố đều (frequency) tránh một giá trị chiếm hết dữ liệu (jumbo chunk), và độ tương thích với mẫu truy vấn (query isolation) để định tuyến truy vấn tới đúng một shard thay vì phát tán toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ so sánh shard key theo phạm vi với shard key băm trong trường hợp dữ liệu có tốc độ tăng nhanh như thế nào?"
+        knowledge: "Ranged sharding (theo phạm vi giá trị) giữ các khóa gần nhau trên cùng shard nên rất tối ưu cho truy vấn dải giá trị (range query), nhưng dễ gây điểm nóng ghi nếu khóa tăng đơn điệu; Hashed sharding băm giá trị khóa giúp rải đều thao tác ghi ngẫu nhiên trên mọi shard nhưng buộc truy vấn phạm vi phải phát tán (scatter-gather) tới tất cả các shard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ chẩn đoán một shard trở thành điểm nóng khi khóa phân mảnh có giá trị tăng tuần tự như thế nào?"
+        knowledge: "Khi dùng shard key tăng tuần tự (như timestamp hoặc ObjectId) với ranged sharding, toàn bộ bản ghi mới đều rơi vào dải giá trị cao nhất nằm trên một shard duy nhất; dấu hiệu nhận biết là chỉ một shard có CPU/IOPS ghi và dung lượng tăng vọt trong khi các shard khác nhàn rỗi, xác nhận qua phân bố chunk và tốc độ thao tác trên từng shard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ nhận diện truy vấn có thể định tuyến đến shard đích và truy vấn phải phân tán đến nhiều shard ra sao?"
+        knowledge: "Targeted query chứa đầy đủ shard key (hoặc tiền tố của shard key dạng ranged) trong bộ lọc nên mongos chỉ gửi tới một hoặc vài shard chứa dải đó; scatter-gather query thiếu shard key buộc mongos gửi tới toàn bộ shard rồi tổng hợp kết quả, làm tăng độ trễ theo shard chậm nhất và nhân bội tải cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ đánh giá chi phí di chuyển dữ liệu và cân bằng phân mảnh đối với hiệu năng truy vấn như thế nào?"
+        knowledge: "Khi kích thước chunk lệch, balancer tự động di chuyển chunk giữa các shard (moveChunk); quá trình này tiêu tốn băng thông mạng, CPU, disk I/O và tài nguyên bộ nhớ đệm trên cả shard nguồn lẫn shard đích, có thể làm tăng độ trễ truy vấn thông thường nếu không đặt cửa sổ cân bằng (balancing window) hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ lên kế hoạch thay đổi shard key hoặc phân bố lại dữ liệu khi mẫu truy cập thay đổi như thế nào?"
+        knowledge: "Vì shard key gắn liền với vị trí vật lý của document (từ MongoDB 5.0 hỗ trợ reshardCollection và 4.4 cho phép tinh chỉnh/thêm hậu tố shard key), việc thay đổi shard key trên dữ liệu lớn vẫn đòi hỏi nhân bản và di chuyển khối lượng dữ liệu lớn kèm dung lượng đĩa dự phòng; cần đánh giá kỹ chi phí tài nguyên, kiểm thử trên staging và lên kế hoạch bảo trì cẩn trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Transaction nhiều Document và Bảo mật MongoDB"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định dùng thao tác nguyên tử trong một document hay transaction nhiều document dựa trên bất biến nghiệp vụ nào?"
+        knowledge: "Mặc định ưu tiên thiết kế schema để gói bất biến vào thao tác nguyên tử trên một document (hiệu năng cao, không khóa phân tán); chỉ dùng multi-document transaction khi nghiệp vụ bắt buộc phải đảm bảo tính nguyên tử (all-or-nothing) và nhất quán đồng thời trên nhiều document hoặc nhiều collection tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả vai trò của session và vòng đời transaction trong MongoDB khi cập nhật nhiều collection như thế nào?"
+        knowledge: "Multi-document transaction luôn gắn với một ClientSession: ứng dụng khởi tạo session, gọi startTransaction() (có thể cấu hình readConcern/writeConcern/readPreference), truyền đối tượng session vào mọi thao tác CRUD bên trong transaction để gắn cùng ngữ cảnh giao dịch rồi kết thúc bằng commit hoặc abort."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức commit, abort và giải phóng session khi transaction thành công hoặc ném ngoại lệ ra sao?"
+        knowledge: "Sử dụng cấu trúc try-catch-finally hoặc API callback (withTransaction) để đảm bảo mọi nhánh thành công đều gọi commitTransaction(), mọi ngoại lệ nghiệp vụ/lỗi đều gọi abortTransaction() nhằm giải phóng khóa và snapshot sớm, và luôn đóng session (session.close()) trong finally."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý lỗi transaction tạm thời và kết quả commit chưa xác định bằng cách thử lại an toàn như thế nào?"
+        knowledge: "Khi transaction gặp lỗi gắn nhãn TransientTransactionError (xung đột ghi, bầu chọn lại) hoặc UnknownTransactionCommitResult (mất kết nối lúc commit), có thể retry an toàn toàn bộ khối transaction hoặc bước commit (MongoDB driver cung cấp withTransaction() tích hợp sẵn cơ chế retry theo các nhãn lỗi này trong giới hạn thời gian)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá chi phí và giới hạn của transaction kéo dài, đặc biệt khi liên quan nhiều shard như thế nào?"
+        knowledge: "Transaction kéo dài giữ snapshot bộ nhớ WiredTiger lâu (gây áp lực bộ nhớ/cache eviction), giữ khóa ghi làm chặn các luồng khác và chịu giới hạn thời gian tối đa (mặc định transactionLifetimeLimitSeconds = 60 giây); trên cụm sharded, transaction xuyên nhiều shard còn dùng giao thức two-phase commit nên tốn nhiều vòng mạng và dễ xung đột hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế nghiệp vụ chuyển trạng thái đơn hàng và điều chỉnh tồn kho để bảo đảm tính nhất quán như thế nào?"
+        knowledge: "Đánh giá hai hướng theo kiến trúc: (1) dùng multi-document transaction giữa collection đơn hàng và tồn kho kèm điều kiện kiểm tra số lượng tồn >= số lượng trừ ngay trong bộ lọc cập nhật (tránh race condition), hoặc (2) tách bước giữ kho/Outbox pattern bất đồng bộ để giảm thời gian khóa trên hệ thống tải cực cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn chiến lược xác thực và phân quyền theo nguyên tắc tối thiểu quyền cho từng ứng dụng như thế nào?"
+        knowledge: "Bật xác thực bắt buộc (SCRAM-SHA-256 hoặc x.509/OIDC), tạo user riêng cho từng dịch vụ ứng dụng với vai trò (role) tối thiểu quyền (chỉ đọc/ghi trên đúng database và collection cần thiết, không dùng role root/readWriteAnyDatabase) và kết hợp giới hạn mạng (VPC, security group, IP allowlist)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ cấu hình mã hóa kết nối và xác minh danh tính máy chủ MongoDB trong môi trường triển khai như thế nào?"
+        knowledge: "Cấu hình TLS/SSL cho toàn bộ lưu lượng giữa client-server và giữa các node nội bộ cụm (net.tls): cung cấp chứng chỉ hợp lệ từ CA tin cậy, cấu hình truststore/certificate verification ở driver để xác minh danh tính máy chủ (tránh bỏ qua kiểm tra hostname/CA), và cân nhắc xác thực hai chiều (mTLS) cho môi trường nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ bảo vệ thông tin nhạy cảm trong document và cân nhắc mã hóa ở tầng ứng dụng ra sao?"
+        knowledge: "Với dữ liệu nhạy cảm (PII, thẻ, bí mật), kết hợp mã hóa khi lưu trữ (Encryption at Rest của WiredTiger/KMS) để bảo vệ tầng đĩa với mã hóa ở tầng ứng dụng hoặc Client-Side Field Level Encryption (CSFLE / Queryable Encryption) để giữ dữ liệu ở dạng mã hóa ngay cả khi truy vấn và trong RAM của DB server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ ngăn nguy cơ chèn toán tử truy vấn từ đầu vào không đáng tin cậy bằng cách xây dựng filter an toàn như thế nào?"
+        knowledge: "Nguy cơ NoSQL Injection phát sinh khi chắp ghép trực tiếp JSON/Map từ người dùng vào bộ lọc truy vấn (cho phép chèn toán tử như $ne, $gt, $where); ngăn chặn bằng cách ánh xạ đầu vào qua DTO định kiểu chặt, chỉ dùng builder API có kiểu của driver (Filters.eq...) thay vì parse chuỗi JSON thô, và vô hiệu hóa server-side JavaScript nếu không cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ quản lý bí mật kết nối, xoay vòng tài khoản và tránh ghi thông tin nhạy cảm vào log như thế nào?"
+        knowledge: "Không hardcode URI/mật khẩu trong mã nguồn hay file cấu hình công khai; nạp thông tin kết nối từ secret manager/vault, thiết kế quy trình xoay vòng thông tin đăng nhập không gián đoạn (tạo tài khoản/mật khẩu mới song song trước khi thu hồi cái cũ), và che mờ mật khẩu trong connection string khi ghi log hoặc báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ sử dụng nhật ký kiểm toán và phân quyền truy cập để điều tra thao tác nhạy cảm như thế nào?"
+        knowledge: "Bật audit logging (ghi lại sự kiện xác thực, thay đổi quyền, DDL và truy cập nhạy cảm theo bộ lọc) đẩy ra hệ thống log tập trung bất biến; kết hợp định danh tài khoản riêng theo từng dịch vụ hoặc người vận hành để truy vết chính xác nguồn phát sinh thao tác bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tích hợp ứng dụng Java, Giám sát hiệu năng và Vận hành sản xuất"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kết nối ứng dụng Java với MongoDB driver và cấu hình thời gian chờ cùng connection pool dựa trên tải như thế nào?"
+        knowledge: "Cấu hình MongoClientSettings (hoặc connection string URI): thiết lập minPoolSize/maxPoolSize phù hợp tải đồng thời và số instance ứng dụng, cùng các timeout phân tầng gồm connectTimeout, socketTimeout, waitQueueTimeoutMS (thời gian chờ mượn kết nối từ pool) và serverSelectionTimeoutMS (thời gian tìm node khả dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ ánh xạ document BSON sang POJO trong Java và xử lý trường thiếu hoặc thay đổi kiểu dữ liệu như thế nào?"
+        knowledge: "Dùng PojoCodecProvider (hoặc cơ chế mapping của Spring Data MongoDB) để ánh xạ BSON <-> POJO và thiết lập quy ước _id/Id; xử lý tiến hóa dữ liệu bằng cách dùng kiểu wrapper/Optional cho trường có thể thiếu, đặt giá trị mặc định ở lớp đọc, cấu hình bỏ qua trường lạ (@BsonIgnoreExtraElements) và viết custom codec khi đổi kiểu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn cách sử dụng MongoDB driver trực tiếp hay Spring Data MongoDB theo nhu cầu kiểm soát truy vấn như thế nào?"
+        knowledge: "MongoDB Java Driver trực tiếp mang lại hiệu năng tối ưu, ít lớp trừu tượng và kiểm soát sát pipeline/bulk/codec/session; Spring Data MongoDB giúp tăng tốc phát triển nhờ Repository, MongoTemplate, chuyển đổi đối tượng và quản lý transaction tích hợp, phù hợp ứng dụng Spring khi vẫn có thể xuống mức MongoTemplate hoặc driver cho truy vấn phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt phương pháp gọi đồng bộ với luồng xử lý bất đồng bộ hoặc reactive khi truy cập MongoDB trong Java ra sao?"
+        knowledge: "Driver đồng bộ (mongodb-driver-sync) đơn giản, dễ debug nhưng chặn thread gọi trong lúc chờ I/O mạng; driver bất đồng bộ/reactive (mongodb-driver-reactivestreams, Project Reactor/WebFlux) sử dụng I/O non-blocking và backpressure giúp phục vụ lượng kết nối đồng thời lớn với ít thread, đòi hỏi toàn chuỗi xử lý không chứa lệnh chặn (blocking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế vòng đời MongoClient và cách tái sử dụng kết nối trong ứng dụng có nhiều request đồng thời như thế nào?"
+        knowledge: "MongoClient là đối tượng thread-safe quản lý sẵn một connection pool nội bộ và luồng theo dõi topology cụm; trong ứng dụng Java phải khởi tạo MongoClient như một singleton dùng chung suốt vòng đời ứng dụng (đóng sạch lúc shutdown), tuyệt đối không tạo mới MongoClient cho mỗi request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đặt timeout, giới hạn đồng thời và hành vi retry để tránh làm MongoDB quá tải khi lưu lượng tăng như thế nào?"
+        knowledge: "Phối hợp các cơ chế bảo vệ chống quá tải lan truyền: đặt maxTimeMS cho truy vấn/aggregation để DB tự hủy lệnh chạy quá lâu, giới hạn maxPoolSize và waitQueueTimeoutMS để fail-fast khi bão hòa, hạn chế tự động retry vô tội vạ (dùng exponential backoff + jitter chỉ cho lỗi tạm thời) và đặt bulkhead/circuit breaker trước DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ theo dõi độ trễ truy vấn, tỷ lệ lỗi, áp lực pool kết nối, bộ nhớ và replication lag để phát hiện nút nghẽn ra sao?"
+        knowledge: "Theo dõi đồng thời cả phía ứng dụng (driver connection pool metrics: số kết nối checked-out, hàng đợi chờ, timeout, độ trễ đầu cuối và tỷ lệ lỗi) lẫn phía MongoDB server (opcounters, query latency, WiredTiger cache dirty/eviction ratio, số lượng page faults, locks/queues và replication lag)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kết hợp profiler, slow query log và explain để tìm nguyên nhân một API Java truy vấn MongoDB chậm như thế nào?"
+        knowledge: "Quy trình điều tra API chậm: bật slow query logging (slowOpThresholdMs) hoặc Database Profiler mức 1 để bắt chính xác câu lệnh/pipeline chậm thực tế kèm thông số thực thi (keysExamined, docsExamined, nreturned, thời gian chờ khóa), sau đó chạy explain('executionStats') trên đúng bộ lọc và sort đó để xác định thiếu index, chọn sai plan hay tràn RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xây dựng bộ kiểm thử tích hợp để xác minh schema, aggregation, index, transaction và lỗi kết nối như thế nào?"
+        knowledge: "Dùng Testcontainers (chạy container MongoDB thật, có thể dựng replica set cho transaction hoặc change streams) trong bộ integration test để kiểm thử sát thực tế: xác minh schema validation, kết quả aggregation pipeline, kiểm tra explain đảm bảo dùng index, luồng commit/rollback transaction và xử lý ngoại lệ kết nối/duplicate key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức sao lưu và thử khôi phục dữ liệu khi hệ thống yêu cầu giới hạn thời gian mất dữ liệu như thế nào?"
+        knowledge: "Xác định mục tiêu RPO (thời gian mất dữ liệu tối đa chấp nhận được) và RTO (thời gian khôi phục): kết hợp snapshot định kỳ của dữ liệu với sao lưu liên tục oplog để hỗ trợ khôi phục theo mốc thời gian (Point-in-Time Recovery - PITR), và thực hành diễn tập khôi phục định kỳ lên môi trường cô lập để đo thời gian thực tế và kiểm chứng tính toàn vẹn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lập kế hoạch chuyển đổi schema và triển khai ứng dụng tương thích khi collection đã chứa hàng triệu document ra sao?"
+        knowledge: "Áp dụng chiến lược expand-and-contract trên dữ liệu lớn: triển khai code tương thích cả schema cũ và mới trước khi đổi dữ liệu, xây index mới trước khi chuyển truy vấn, chạy backfill dữ liệu theo từng lô nhỏ có kiểm soát tốc độ (rate-throttled) để tránh làm tăng replication lag hoặc nghẽn I/O, rồi mới xóa trường/index cũ ở đợt phát hành sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý sự cố khi một secondary tụt lại, truy vấn phân tán tăng đột biến và pool kết nối ứng dụng bị bão hòa như thế nào?"
+        knowledge: "Ứng phó sự cố phối hợp theo thứ tự ưu tiên bảo vệ ổn định cụm: tạm chuyển hoặc hạn chế đọc từ secondary bị lag (hoặc cô lập nút hỏng để kiểm tra tài nguyên/I/O), giảm áp lực truy vấn phân tán/truy vấn nặng bằng cách hủy op treo hoặc giảm tải (load shedding) ở API, sau đó giải tỏa bão hòa pool ứng dụng và xử lý nguyên nhân gốc (index thiếu, chunk lệch, quá tải ghi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định những tiêu chí kỹ thuật và phép đo nào trước khi đưa thiết kế MongoDB vào vận hành với tải sản xuất?"
+        knowledge: "Thiết lập bộ tiêu chí nghiệm thu trước sản xuất (production readiness): kiểm thử tải với dữ liệu kích thước tương đương thực tế, xác nhận mọi truy vấn đường nóng có kế hoạch dùng index đạt ngưỡng độ trễ p95/p99, kích thước working set + index nằm gọn trong WiredTiger cache, kiểm chứng failover replica set, kiểm tra backup/restore và thiết lập đủ dashboard/cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []

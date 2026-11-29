@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Mục tiêu RTO/RPO, phân tích tác động và giới hạn của replication"
+    questions:
+      - index: 0
+        question: "Cổng thanh toán chấp nhận mất tối đa 10 phút giao dịch khi xảy ra thảm họa. Mục tiêu nào diễn đạt giới hạn mất dữ liệu đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RTO 10 phút: thời hạn đưa dịch vụ hoạt động lại."
+            explanation: "Sai vì RTO (Recovery Time Objective) đo khoảng thời gian tối đa cho phép để khôi phục dịch vụ hoạt động trở lại, không đo lượng dữ liệu mất."
+          - id: "B"
+            answer: "MTTR 10 phút: thời gian khắc phục sự cố trung bình."
+            explanation: "Sai vì MTTR (Mean Time To Repair/Recover) là chỉ số vận hành đo thời gian trung bình để xử lý một sự cố, không phải mục tiêu giới hạn mất dữ liệu."
+          - id: "C"
+            answer: "RPO 10 phút: khoảng dữ liệu có thể bị mất."
+            explanation: "Đúng vì RPO (Recovery Point Objective) xác định khoảng thời gian dữ liệu tối đa mà nghiệp vụ chấp nhận mất tính từ điểm khôi phục gần nhất trước khi xảy ra thảm họa."
+          - id: "D"
+            answer: "SLA 10 phút: tổng downtime cho phép trong kỳ."
+            explanation: "Sai vì SLA (Service Level Agreement) là cam kết mức dịch vụ tổng thể (thường gắn với tỷ lệ khả dụng hoặc thời gian phản hồi) chứ không định nghĩa mức mất dữ liệu giao dịch."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Dịch vụ đặt hàng phải hoạt động lại trong 30 phút sau sự cố, dù vẫn chấp nhận mất 5 phút dữ liệu. Mốc 30 phút thuộc mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RTO: giới hạn thời gian phục hồi dịch vụ."
+            explanation: "Đúng vì RTO (Recovery Time Objective) biểu thị khoảng thời gian tối đa từ lúc sự cố xảy ra cho tới khi dịch vụ đặt hàng được khôi phục và vận hành lại."
+          - id: "B"
+            answer: "RPO: giới hạn độ cũ dữ liệu có thể mất."
+            explanation: "Sai vì RPO tương ứng với mốc 5 phút dữ liệu có thể mất, không phải mốc 30 phút thời gian khôi phục hệ thống."
+          - id: "C"
+            answer: "MTTD: thời gian trung bình nhận biết lỗi."
+            explanation: "Sai vì MTTD (Mean Time To Detect) chỉ đo tốc độ phát hiện sự cố, không bao gồm quá trình khôi phục và đưa dịch vụ hoạt động lại."
+          - id: "D"
+            answer: "Backup window: thời lượng dành cho sao lưu."
+            explanation: "Sai vì backup window là khung thời gian thực hiện tác vụ sao lưu định kỳ khi hệ thống bình thường, không phải giới hạn thời gian phục hồi sau thảm họa."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Doanh nghiệp có 20 dịch vụ và cần xếp thứ tự khôi phục sau mất cả trung tâm dữ liệu. Phương pháp nào xét cả tác động kinh doanh lẫn phụ thuộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên khôi phục các dịch vụ có chi phí vận hành cao nhất trước."
+            explanation: "Sai vì chi phí hạ tầng cao không đồng nghĩa dịch vụ đó quan trọng nhất về mặt doanh thu, pháp lý hay là thành phần nền cho dịch vụ khác."
+          - id: "B"
+            answer: "Xếp thứ tự theo dung lượng dữ liệu lưu trữ từ lớn đến nhỏ."
+            explanation: "Sai vì khôi phục dữ liệu lớn trước có thể kéo dài thời gian chờ đợi trong khi các dịch vụ cốt lõi hoặc dịch vụ nền tảng lại chưa được bật."
+          - id: "C"
+            answer: "Bắt đầu từ nhóm dịch vụ có bản sao lưu hoàn tất gần nhất."
+            explanation: "Sai vì thời điểm hoàn tất backup gần nhất không phản ánh mức độ ưu tiên nghiệp vụ hay quan hệ phụ thuộc kỹ thuật giữa 20 dịch vụ."
+          - id: "D"
+            answer: "Thực hiện BIA để phân hạng ưu tiên và lập đồ thị liên kết."
+            explanation: "Đúng vì BIA (Business Impact Analysis) xác định mức độ quan trọng và RTO/RPO theo tác động kinh doanh, còn đồ thị phụ thuộc bảo đảm các dịch vụ nền được khôi phục trước dịch vụ gọi tới chúng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong kiến trúc cơ sở dữ liệu có replica đồng bộ giữa hai vùng, vì sao tổ chức vẫn cần duy trì bản backup độc lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Replica chỉ hỗ trợ truy vấn đọc nên không giữ đủ bảng dữ liệu gốc."
+            explanation: "Sai vì replica đồng bộ vẫn nhận toàn bộ thay đổi dữ liệu từ primary để có thể thăng cấp khi failover, không phải vì thiếu bảng."
+          - id: "B"
+            answer: "Backup giúp giảm độ trễ ghi giao dịch so với kết nối mạng liên vùng."
+            explanation: "Sai vì bản backup độc lập phục vụ khôi phục về mốc thời gian trước đó, không làm giảm độ trễ của cơ chế nhân bản đồng bộ giữa các vùng."
+          - id: "C"
+            answer: "Replica tự động giữ toàn bộ các mốc thời gian cũ để quay lui khi cần."
+            explanation: "Sai vì replica phản chiếu trạng thái hiện tại mới nhất của dữ liệu nên không tự lưu trữ lịch sử các bản chụp theo từng mốc thời gian như backup."
+          - id: "D"
+            answer: "Lỗi logic hoặc thao tác xóa nhầm cũng được nhân bản sang các nút phụ."
+            explanation: "Đúng vì replication sao chép cả lệnh phá hủy hợp lệ (như DROP/DELETE nhầm hoặc dữ liệu bị mã hóa/hỏng logic) sang replica ngay lập tức, nên cần bản backup độc lập để quay lui về trạng thái sạch trước đó."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Chiến lược sao lưu, tính nhất quán dữ liệu và mô hình DR"
+    questions:
+      - index: 0
+        question: "Kẻ tấn công chiếm quyền ứng dụng và cố xóa mọi bản sao lưu bằng cùng thông tin xác thực. Biện pháp nào tăng khả năng cứu dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng tần suất backup nhưng giữ nguyên quyền xóa."
+            explanation: "Sai vì nếu kẻ tấn công dùng cùng thông tin xác thực có quyền xóa backup, chúng vẫn có thể xóa sạch toàn bộ các bản sao lưu mới được tạo thường xuyên hơn."
+          - id: "B"
+            answer: "Giữ backup bất biến, tách quyền quản trị xóa."
+            explanation: "Đúng vì lưu trữ bất biến (WORM/Object Lock) ngăn sửa hoặc xóa bản sao lưu trước hạn, còn tách biệt tài khoản và quyền quản trị xóa ngăn kẻ chiếm quyền ứng dụng chạm tới kho backup."
+          - id: "C"
+            answer: "Sao chép thêm dữ liệu vào ổ đĩa đang vận hành."
+            explanation: "Sai vì bản sao nằm trên cùng ổ đĩa hoặc cùng hệ thống vận hành sẽ bị mã hóa, sửa đổi hoặc xóa theo ngay khi kẻ tấn công kiểm soát ứng dụng."
+          - id: "D"
+            answer: "Chuyển backup sang cùng tài khoản với ứng dụng."
+            explanation: "Sai vì đặt backup trong cùng ranh giới tài khoản với ứng dụng lại giúp kẻ tấn công dễ dàng truy cập và phá hủy bản sao lưu hơn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "DB giao dịch bị xóa bảng lúc 14:07; cần quay về 14:06 thay vì snapshot lúc 00:00. Cơ chế nào đáp ứng được nếu đã chuẩn bị đầy đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Snapshot hằng ngày không có transaction log."
+            explanation: "Sai vì snapshot lúc 00:00 chỉ khôi phục được trạng thái đầu ngày, làm mất hơn 14 giờ giao dịch phát sinh trước sự cố lúc 14:07."
+          - id: "B"
+            answer: "Replica đồng bộ tự động theo lệnh xóa bảng."
+            explanation: "Sai vì replica đồng bộ đã thực thi ngay lệnh xóa bảng lúc 14:07 nên trạng thái trên replica cũng đã mất bảng đó."
+          - id: "C"
+            answer: "PITR từ backup và transaction log được lưu."
+            explanation: "Đúng vì PITR (Point-in-Time Recovery) khôi phục từ bản backup nền (như 00:00) rồi phát lại các transaction log/WAL liên tục tới đúng mốc 14:06 trước thời điểm xóa bảng."
+          - id: "D"
+            answer: "Khởi động lại database trên máy chủ mới."
+            explanation: "Sai vì khởi động lại tiến trình database chỉ dùng lại dữ liệu hiện có trên đĩa vốn đã bị xóa bảng lúc 14:07, không thể quay ngược lịch sử giao dịch."
+        correctAnswerId: "C"
+      - index: 2
+        question: "DB đang ghi nhiều giao dịch; cần backup có thể restore ở trạng thái nhất quán ứng dụng trên nhiều volume. Cách thực hiện nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạm dừng ghi DB, snapshot nhất quán và giữ log."
+            explanation: "Đúng vì tạm dừng/flush các thao tác ghi (quiesce/lock ngắn) trước khi chụp đồng thời các volume bảo đảm dữ liệu và nhật ký trên nhiều đĩa khớp cùng một mốc giao dịch nhất quán, kết hợp giữ log để phục hồi đầy đủ."
+          - id: "B"
+            answer: "Chụp tuần tự từng volume trong lúc ghi liên tục."
+            explanation: "Sai vì chụp từng volume ở các thời điểm khác nhau khi đang ghi liên tục khiến volume dữ liệu và volume log bị lệch mốc (crash-inconsistent), dễ gây hỏng DB khi restore."
+          - id: "C"
+            answer: "Chỉ sao chép tệp đang mở bằng đồng bộ thư mục."
+            explanation: "Sai vì sao chép tệp dữ liệu đang mở ở mức hệ thống tệp trong khi DB ghi đồng thời thường thu được các trang dữ liệu dở dang, không bảo đảm tính toàn vẹn giao dịch."
+          - id: "D"
+            answer: "Tăng số bản snapshot mà không điều phối giao dịch."
+            explanation: "Sai vì tăng tần suất snapshot nhưng không đồng bộ bộ nhớ đệm và điều phối đa volume vẫn tạo ra các bản snapshot không nhất quán."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vùng dự phòng chỉ giữ hạ tầng lõi và bản sao dữ liệu; khi thảm họa mới triển khai đủ lớp ứng dụng. Đây là chiến lược nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pilot light: giữ lõi, mở rộng khi có sự cố."
+            explanation: "Đúng vì Pilot light duy trì liên tục các thành phần lõi như dữ liệu sao chép và hạ tầng mạng/bảo mật cơ bản ở vùng DR, còn lớp máy chủ ứng dụng chỉ được khởi tạo và mở rộng khi kích hoạt failover."
+          - id: "B"
+            answer: "Warm standby: ứng dụng chạy thu nhỏ sẵn."
+            explanation: "Sai vì Warm standby luôn chạy sẵn các dịch vụ ứng dụng ở quy mô thu nhỏ để có thể nhận tải ngay và scale lên, chứ không chờ tới thảm họa mới triển khai lớp ứng dụng."
+          - id: "C"
+            answer: "Active-active: cả hai vùng nhận traffic thực."
+            explanation: "Sai vì Active-active vận hành đầy đủ năng lực ứng dụng và dữ liệu ở cả hai vùng đồng thời trong điều kiện bình thường."
+          - id: "D"
+            answer: "Backup/restore: chỉ lưu backup, chưa giữ lõi."
+            explanation: "Sai vì mô hình Backup/restore chỉ lưu trữ các bản sao lưu và dựng lại toàn bộ hạ tầng lẫn dữ liệu từ đầu khi có sự cố, không chạy sẵn hạ tầng lõi hay bản sao dữ liệu nóng."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Kiến trúc dự phòng, thứ tự khôi phục, failover và failback"
+    questions:
+      - index: 0
+        question: "Một vùng DR luôn chạy bản ứng dụng quy mô nhỏ cùng bản sao dữ liệu; khi failover sẽ tăng công suất để nhận tải chính. Tên chiến lược phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pilot light: chỉ duy trì phần lõi tối thiểu."
+            explanation: "Sai vì Pilot light không chạy sẵn tầng ứng dụng ở vùng dự phòng mà chỉ giữ phần lõi dữ liệu và mạng tối thiểu."
+          - id: "B"
+            answer: "Active-active: hai vùng cùng nhận tải sản xuất."
+            explanation: "Sai vì trong Active-active, cả hai vùng đều chạy ở quy mô đủ để phục vụ lưu lượng sản xuất liên tục chứ không chỉ chạy thu nhỏ chờ failover."
+          - id: "C"
+            answer: "Backup/restore: chỉ khởi dựng sau khi lỗi."
+            explanation: "Sai vì Backup/restore có thời gian phục hồi dài do chưa triển khai sẵn cả lớp ứng dụng lẫn bản sao dữ liệu hoạt động trước sự cố."
+          - id: "D"
+            answer: "Warm standby: chạy ứng dụng với công suất giảm."
+            explanation: "Đúng vì Warm standby duy trì một phiên bản đầy đủ của hệ thống nhưng ở quy mô nhỏ để tiết kiệm chi phí, và nhanh chóng mở rộng công suất khi chuyển lưu lượng sang DR."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Runbook dự kiến bật giao diện web trước khi IAM và cơ sở dữ liệu phục hồi, dẫn tới health check liên tục thất bại. Nên cải tiến gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng CPU frontend để vượt qua kiểm tra sức khỏe."
+            explanation: "Sai vì health check thất bại do thiếu dịch vụ xác thực IAM và kết nối cơ sở dữ liệu, không phải do thiếu tài nguyên CPU của frontend."
+          - id: "B"
+            answer: "Chuyển giao diện sang AZ khác nhưng giữ thứ tự."
+            explanation: "Sai vì thay đổi Availability Zone mà vẫn giữ nguyên thứ tự bật web trước IAM và DB thì ứng dụng vẫn không thể xác thực hay truy vấn dữ liệu."
+          - id: "C"
+            answer: "Giảm tần suất kiểm tra kết nối tới DB."
+            explanation: "Sai vì giảm tần suất health check chỉ trì hoãn việc phát hiện lỗi chứ không giúp giao diện web hoạt động được khi DB và IAM chưa phục hồi."
+          - id: "D"
+            answer: "Lập dependency graph và phục hồi dịch vụ nền trước."
+            explanation: "Đúng vì xây dựng đồ thị phụ thuộc (dependency graph) giúp xác định thứ tự khởi động chuẩn: phục hồi IAM và cơ sở dữ liệu trước, sau đó mới bật tầng giao diện web."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Hai vùng mất kết nối mạng; nếu cùng nhận ghi giao dịch sẽ sinh split-brain. Cơ chế nào bảo vệ tính nhất quán khi failover?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm DNS TTL để cả hai vùng cùng nhận write."
+            explanation: "Sai vì để cả hai vùng cùng nhận ghi khi mất kết nối mạng chính là nguyên nhân trực tiếp tạo ra split-brain và xung đột dữ liệu nghiêm trọng."
+          - id: "B"
+            answer: "Giữ cả hai writer rồi đối soát thủ công sau đó."
+            explanation: "Sai vì cho phép ghi phân kỳ ở hai nơi trên hệ thống giao dịch dễ gây xung đột số dư, ghi đè khóa chính và cực kỳ rủi ro khi hợp nhất thủ công."
+          - id: "C"
+            answer: "Dùng fencing hoặc lease để chỉ một writer hợp lệ."
+            explanation: "Đúng vì cơ chế fencing (cách ly/thu hồi quyền ghi của nút cũ) hoặc distributed lease/quorum bảo đảm tại bất kỳ thời điểm nào chỉ có duy nhất một vùng được phép nhận ghi."
+          - id: "D"
+            answer: "Tăng số read replica để bù trễ liên vùng."
+            explanation: "Sai vì read replica chỉ phục vụ đọc và vẫn cần nguồn primary duy nhất; thêm read replica không ngăn được hai primary cùng ghi khi đứt mạng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Sau sáu giờ chạy tại DR, vùng chính đã hoạt động trở lại. Trước khi failback lưu lượng ghi, nhóm cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển DNS về vùng chính ngay khi máy chủ khởi động."
+            explanation: "Sai vì trong sáu giờ chạy tại DR đã phát sinh dữ liệu ghi mới; chuyển DNS ngay sẽ khiến người dùng đọc dữ liệu cũ ở vùng chính và làm mất hoặc phân mảnh giao dịch."
+          - id: "B"
+            answer: "Đồng bộ ngược, đối soát dữ liệu rồi chuyển ghi."
+            explanation: "Đúng vì trước khi failback phải nhân bản ngược toàn bộ dữ liệu phát sinh trong thời gian chạy DR về vùng chính, kiểm tra tính toàn vẹn/đối soát xong xuôi rồi mới cắt luồng ghi."
+          - id: "C"
+            answer: "Xóa vùng DR trước khi tạo tài nguyên chính."
+            explanation: "Sai vì xóa vùng DR trước khi đồng bộ xong sẽ làm mất toàn bộ dữ liệu giao dịch phát sinh suốt sáu giờ chạy dự phòng và mất luôn đường lùi nếu failback gặp lỗi."
+          - id: "D"
+            answer: "Bật hai vùng cùng ghi để tránh mất dịch vụ."
+            explanation: "Sai vì bật hai vùng cùng ghi khi chưa thiết kế kiến trúc active-active và cơ chế giải quyết xung đột sẽ gây sai lệch dữ liệu ngay lập tức."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Diễn tập DR, DNS failover, kiểm chứng backup và runbook"
+    questions:
+      - index: 0
+        question: "Kế hoạch yêu cầu RTO 45 phút và RPO 5 phút, nhưng nhóm mới chỉ viết runbook. Hoạt động nào kiểm chứng hai mục tiêu thực tế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Diễn tập khôi phục thực tế, đo thời gian và đối soát dữ liệu."
+            explanation: "Đúng vì chỉ thông qua diễn tập DR (DR drill/game day) chạy thực tế từ khôi phục hạ tầng tới kiểm tra dữ liệu mới đo được RTO thực tế có đạt 45 phút và dữ liệu mất có nằm trong 5 phút RPO hay không."
+          - id: "B"
+            answer: "Rà soát từng bước runbook trên giấy cùng quản trị viên."
+            explanation: "Sai vì kiểm tra trên giấy (tabletop review) giúp phát hiện lỗ hổng logic nhưng không kiểm chứng được hiệu năng hạ tầng, quyền truy cập thực tế hay thời gian khôi phục thật."
+          - id: "C"
+            answer: "Kiểm tra nhật ký để xác nhận các tác vụ backup hoàn tất."
+            explanation: "Sai vì backup chạy xong không chứng minh được tốc độ và khả năng restore thành công toàn bộ hệ thống trong giới hạn RTO 45 phút."
+          - id: "D"
+            answer: "Quan sát độ trễ replication trên dashboard thay cho phục hồi."
+            explanation: "Sai vì chỉ xem độ trễ replication trên biểu đồ không kiểm tra được các bước chuyển đổi ứng dụng, DNS, cấu hình bảo mật và thao tác vận hành khi sự cố thật."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Đã đổi bản ghi DNS khi failover và đặt TTL mới 30 giây nhưng một số client vẫn truy cập endpoint cũ nhiều phút. Giải thích nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "TTL mới buộc resolver lập tức hủy mọi cache cũ."
+            explanation: "Sai vì các resolver và trình duyệt đã lưu bản ghi cũ sẽ tiếp tục dùng cache đó cho đến khi hết TTL trước đó, không tự hủy ngay khi máy chủ DNS đổi bản ghi."
+          - id: "B"
+            answer: "DB replica còn trễ nên DNS giữ địa chỉ nguồn."
+            explanation: "Sai vì hệ thống phân giải tên miền DNS không phụ thuộc vào độ trễ đồng bộ của cơ sở dữ liệu replica."
+          - id: "C"
+            answer: "Resolver có cache cũ hoặc kết nối vẫn còn mở."
+            explanation: "Đúng vì các DNS resolver trung gian/client vẫn giữ cache theo giá trị TTL cũ trước lúc đổi, đồng thời các kết nối TCP/HTTP keep-alive hoặc connection pool đã mở trước đó vẫn trỏ về IP cũ."
+          - id: "D"
+            answer: "Load balancer ngăn DNS phân giải bản ghi mới."
+            explanation: "Sai vì load balancer xử lý lưu lượng sau khi client đã phân giải DNS hoặc qua kết nối hiện hữu, không can thiệp vào quá trình phân giải bản ghi DNS mới của resolver."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Backup job báo thành công, nhưng đội vận hành chưa chắc ứng dụng khởi động được từ bản sao. Kiểm tra nào có giá trị nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So kích thước và số tệp backup với lịch cũ."
+            explanation: "Sai vì kích thước tệp tương đương chỉ là kiểm tra sơ bộ, không phát hiện được lỗi hỏng cấu trúc dữ liệu, thiếu khóa giải mã hoặc không tương thích schema khi ứng dụng khởi động."
+          - id: "B"
+            answer: "Restore thử, đối soát dữ liệu và nghiệp vụ."
+            explanation: "Đúng vì chỉ khi thực hiện restore vào môi trường cô lập, kết nối ứng dụng chạy thử và đối soát dữ liệu cùng luồng nghiệp vụ chính mới xác nhận chắc chắn bản backup dùng được khi có sự cố."
+          - id: "C"
+            answer: "Kiểm tra mã checksum của các tệp backup nguồn."
+            explanation: "Sai vì checksum chỉ chứng minh tệp không bị lỗi bit khi truyền hoặc lưu trữ, không bảo đảm bản backup nhất quán về mặt ứng dụng hay đủ thành phần để khởi động."
+          - id: "D"
+            answer: "Đối chiếu thời gian hoàn thành của backup job."
+            explanation: "Sai vì thời gian chạy job nằm trong ngưỡng bình thường không phản ánh tính toàn vẹn hay khả năng phục hồi thành công của dữ liệu bên trong."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Nhân sự trực ca thường xuyên thay đổi; khi thảm họa cần thao tác DR có thể lặp lại và phân rõ người quyết định. Runbook nên chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách máy chủ và dung lượng từng bản sao."
+            explanation: "Sai vì chỉ liệt kê danh sách máy chủ và dung lượng không cung cấp quy trình hành động từng bước, ngưỡng quyết định hay người chịu trách nhiệm khi trực ca."
+          - id: "B"
+            answer: "Điều kiện kích hoạt, vai trò, các bước và kiểm tra."
+            explanation: "Đúng vì runbook hiệu quả phải nêu rõ điều kiện/thẩm quyền kích hoạt failover, phân công vai trò rõ ràng, các câu lệnh/thao tác tuần tự có thể lặp lại và tiêu chí kiểm tra xác nhận sau mỗi bước."
+          - id: "C"
+            answer: "Danh sách lịch backup và thời hạn lưu dữ liệu."
+            explanation: "Sai vì lịch backup và chính sách lưu trữ chỉ là thông tin cấu hình nền, không hướng dẫn cách xử lý sự cố hay phân quyền quyết định lúc khôi phục thảm họa."
+          - id: "D"
+            answer: "Các đường dẫn dashboard và biểu đồ gần đây."
+            explanation: "Sai vì liên kết dashboard chỉ hỗ trợ quan sát tại thời điểm xem, không thay thế được kịch bản thao tác chuẩn và quy trình kiểm chứng phục hồi."
+        correctAnswerId: "B"

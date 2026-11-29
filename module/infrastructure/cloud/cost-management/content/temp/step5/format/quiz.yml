@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Đọc hóa đơn, tag và phân bổ chi phí"
+    questions:
+      - index: 0
+        question: "Báo cáo chi phí sử dụng ghi 80 triệu đồng, nhưng số tiền phải trả trên hóa đơn là 86 triệu. Cách đối soát nào xác định đúng phần chênh lệch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh số lượng tài nguyên theo từng tag đã ghi trên hai kỳ hóa đơn."
+            explanation: "Sai: số lượng tài nguyên theo tag giữa hai kỳ chỉ phản ánh biến động quy mô, không giải thích khoảng chênh giữa chi phí sử dụng và tổng tiền hóa đơn trong cùng một kỳ."
+          - id: "B"
+            answer: "So sánh số máy ảo đang chạy ở thời điểm cuối của mỗi kỳ."
+            explanation: "Sai: ảnh chụp số máy ảo tại cuối kỳ bỏ qua các tài nguyên đã chạy rồi tắt giữa kỳ và không thể hiện thuế, tín dụng hay phí dịch vụ cộng thêm trên hóa đơn."
+          - id: "C"
+            answer: "Đối chiếu dòng thuế, tín dụng, phí hỗ trợ với chi phí sử dụng."
+            explanation: "Đúng: hóa đơn cuối cùng thường cộng thêm thuế, phí gói hỗ trợ và trừ đi tín dụng hoặc chiết khấu, nên đối chiếu các dòng này mới giải thích được chênh lệch 6 triệu."
+          - id: "D"
+            answer: "Đối chiếu số vùng triển khai và loại máy giữa hai kỳ hóa đơn."
+            explanation: "Sai: kiểm tra vùng triển khai và loại máy giữa hai kỳ giúp xem thay đổi kiến trúc theo thời gian, không đối soát được sự khác nhau giữa báo cáo sử dụng và hóa đơn hiện tại."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Nhiều tài nguyên mới không có tag dự án nên báo cáo chi phí theo nhóm thiếu dữ liệu. Biện pháp nào xử lý từ gốc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa trên tên tài nguyên để tự đoán dự án vào cuối tháng."
+            explanation: "Sai: suy đoán theo tên tài nguyên dễ sai lệch khi đặt tên không đồng nhất và chỉ là xử lý thủ công về sau chứ không ngăn tài nguyên mới thiếu tag."
+          - id: "B"
+            answer: "Gộp chi phí chưa có tag vào nhóm đang có ngân sách lớn nhất trong kỳ."
+            explanation: "Sai: dồn phần chưa gắn tag vào nhóm có ngân sách lớn nhất làm méo mó dữ liệu phân bổ chi phí thực tế và che khuất nhóm phát sinh chi tiêu."
+          - id: "C"
+            answer: "Lập bảng tính phân bổ các tài nguyên thủ công vào cuối tháng."
+            explanation: "Sai: phân bổ thủ công bằng bảng tính tốn nhiều công sức, dễ sai sót và không ngăn được tình trạng tiếp tục tạo mới tài nguyên thiếu tag ở các kỳ sau."
+          - id: "D"
+            answer: "Bắt buộc tag dự án khi tạo tài nguyên và theo dõi phần thiếu tag."
+            explanation: "Đúng: áp dụng chính sách bắt buộc gắn tag ngay lúc khởi tạo kết hợp kiểm tra định kỳ các tài nguyên thiếu tag giúp xử lý tận gốc lỗ hổng dữ liệu phân bổ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Hai ứng dụng A và B dùng chung NAT gateway. Khi cần phân bổ phần phí truyền dữ liệu, cách nào có cơ sở nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân bổ theo lưu lượng thực tế của từng ứng dụng qua gateway."
+            explanation: "Đúng: phí truyền dữ liệu qua NAT gateway phát sinh theo dung lượng dữ liệu đi qua, nên chia theo tỷ lệ lưu lượng thực tế của từng ứng dụng phản ánh đúng mức tiêu thụ."
+          - id: "B"
+            answer: "Chia đều chi phí hằng tháng, không xét lưu lượng qua gateway."
+            explanation: "Sai: chia đều bỏ qua sự chênh lệch lưu lượng giữa hai ứng dụng, khiến ứng dụng dùng ít phải gánh chi phí cho ứng dụng truyền tải lớn."
+          - id: "C"
+            answer: "Dồn toàn bộ chi phí cho ứng dụng được triển khai sớm hơn."
+            explanation: "Sai: thời điểm triển khai không liên quan đến lượng dữ liệu mà mỗi ứng dụng truyền qua gateway trong kỳ tính phí."
+          - id: "D"
+            answer: "Dồn chi phí cho ứng dụng có ngân sách được cấp lớn hơn."
+            explanation: "Sai: phân bổ theo quy mô ngân sách đi ngược nguyên tắc minh bạch chi phí theo mức sử dụng thực tế trong FinOps."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Lập ngân sách, dự báo và điều tra biến động chi phí"
+    questions:
+      - index: 0
+        question: "Ngày 20, chi phí thực tế đạt 72% ngân sách tháng, nhưng dự báo cuối tháng là 115%. Hành động nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ gửi cảnh báo khi chi phí thực tế đạt 100% ngân sách."
+            explanation: "Sai: đợi chi phí chạm 100% ngân sách mới cảnh báo khiến nhóm không còn thời gian điều chỉnh trước khi hóa đơn vượt hạn mức cuối tháng."
+          - id: "B"
+            answer: "Nâng ngân sách tự động để chỉ số tiêu dùng không vượt ngưỡng."
+            explanation: "Sai: tự ý nâng ngưỡng ngân sách chỉ che giấu vấn đề chi tiêu tăng bất thường mà không tìm hiểu nguyên nhân hay kiểm soát lãng phí."
+          - id: "C"
+            answer: "Cảnh báo nguy cơ vượt ngân sách, kiểm tra nguồn tăng chi phí."
+            explanation: "Đúng: dự báo 115% là tín hiệu sớm để phát cảnh báo ngay tại ngày 20 và điều tra dịch vụ hoặc tài nguyên đang đẩy tốc độ chi tiêu tăng cao."
+          - id: "D"
+            answer: "Chờ hóa đơn chốt cuối tháng rồi mới phân tích lý do vượt."
+            explanation: "Sai: chờ đến khi chốt hóa đơn cuối tháng là phản ứng chậm, làm mất cơ hội can thiệp trong 10 ngày còn lại của tháng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Dữ liệu hai năm cho thấy tải cửa hàng trực tuyến tăng mạnh mỗi dịp lễ; tháng tới có chiến dịch marketing. Dự báo nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy chi phí ngày gần nhất nhân với số ngày tháng tiếp theo."
+            explanation: "Sai: phép nhân tuyến tính theo ngày gần nhất bỏ qua tính mùa vụ của dịp lễ và phần tải tăng thêm từ chiến dịch marketing sắp diễn ra."
+          - id: "B"
+            answer: "Dùng lịch sử mùa vụ và kế hoạch chiến dịch để dự báo nhu cầu."
+            explanation: "Đúng: kết hợp dữ liệu tăng trưởng theo mùa vụ của hai năm trước với thông tin lưu lượng dự kiến từ chiến dịch marketing tạo ra dự báo sát thực tế."
+          - id: "C"
+            answer: "Giữ dự báo bằng đúng hạn mức ngân sách đã duyệt cho tháng."
+            explanation: "Sai: đồng nhất dự báo với ngân sách cố định không phản ánh nhu cầu hạ tầng thực tế khi lưu lượng tăng đột biến trong dịp lễ và chiến dịch."
+          - id: "D"
+            answer: "Lấy trung bình toàn bộ tháng trước rồi bỏ qua ngày cao điểm."
+            explanation: "Sai: loại bỏ các ngày cao điểm làm dự báo thấp hơn nhiều so với nhu cầu thực tế trong tháng có lễ và chiến dịch lớn."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Chi phí lưu trữ của một nhóm tăng gấp ba sau lần phát hành, dù lưu lượng khách hàng không đổi. Bước điều tra đầu tiên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng ngân sách lưu trữ để cảnh báo không tiếp tục kích hoạt."
+            explanation: "Sai: tăng ngân sách chỉ tắt thông báo cảnh báo chứ không giúp xác định nguyên nhân chi phí lưu trữ tăng vọt sau bản phát hành."
+          - id: "B"
+            answer: "Tắt các bucket mới trong nhóm để loại ngay phần chi phí tăng."
+            explanation: "Sai: tắt hoặc xóa ngay các bucket khi chưa điều tra có thể làm gián đoạn ứng dụng hoặc mất dữ liệu vừa được tạo bởi bản phát hành mới."
+          - id: "C"
+            answer: "Đổi toàn bộ dữ liệu sang lớp lưu trữ lạnh trong ngày phát hiện."
+            explanation: "Sai: chuyển lớp lưu trữ khi chưa rõ nguyên nhân có thể phát sinh phí chuyển đổi, phí lưu tối thiểu hoặc gây lỗi truy xuất dữ liệu đang dùng."
+          - id: "D"
+            answer: "Phân rã phí theo bucket, loại phí và mức dùng so với trước."
+            explanation: "Đúng: tách nhỏ chi phí theo từng bucket, loại phí như dung lượng, API request hay snapshot và so với giai đoạn trước phát hành giúp khoanh vùng đúng nguồn phát sinh."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Rightsizing, tài nguyên nhàn rỗi và mô hình giá compute"
+    questions:
+      - index: 0
+        question: "Một VM có CPU trung bình 12% nhưng CPU p99 là 90%, RAM p95 là 78% và độ trễ tăng giờ cao điểm. Quyết định rightsizing nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu nhỏ VM theo CPU trung bình để giảm phí ngay, rồi đánh giá sau."
+            explanation: "Sai: dựa vào CPU trung bình 12% để thu nhỏ ngay sẽ khiến VM thiếu tài nguyên trầm trọng ở đỉnh p99 90% và RAM p95 78%, làm dịch vụ chậm hoặc lỗi."
+          - id: "B"
+            answer: "Thử kích thước khác theo tải đỉnh, RAM và SLO trước khi đổi."
+            explanation: "Đúng: rightsizing an toàn phải xét đồng thời chỉ số phân vị cao của CPU, RAM và cam kết SLO giờ cao điểm, kèm kiểm thử trước khi áp dụng chính thức."
+          - id: "C"
+            answer: "Tắt VM ngoài giờ cao điểm để tối ưu lượng CPU sử dụng."
+            explanation: "Sai: tắt VM ngoài giờ cao điểm làm gián đoạn tính sẵn sàng của dịch vụ nếu vẫn có người dùng truy cập, và không xử lý bài toán chọn kích thước máy."
+          - id: "D"
+            answer: "Tăng thêm VM cùng loại để phân tán đỉnh CPU trên nhiều máy."
+            explanation: "Sai: tăng thêm máy cùng cấu hình mà chưa đánh giá lại tỷ lệ CPU/RAM và kiến trúc chạy thực tế có thể làm tăng chi phí không cần thiết."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một volume không gắn với VM nào trong 45 ngày nhưng vẫn tính phí. Cách xử lý nào cân bằng tiết kiệm và rủi ro mất dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh chủ sở hữu và nhu cầu, sao lưu cần thiết rồi mới xóa."
+            explanation: "Đúng: xác nhận với chủ sở hữu xem dữ liệu còn giá trị không và tạo bản sao lưu trước khi xóa giúp thu hồi chi phí lãng phí mà vẫn tránh mất dữ liệu quan trọng."
+          - id: "B"
+            answer: "Xóa ngay volume vì không còn gắn với máy chủ chạy thực tế."
+            explanation: "Sai: volume chưa gắn có thể vẫn chứa dữ liệu dự phòng hoặc dữ liệu kiểm toán cần giữ, xóa ngay không kiểm tra tiềm ẩn rủi ro mất mát không thể khôi phục."
+          - id: "C"
+            answer: "Giữ nguyên volume và tăng ngưỡng cảnh báo chi phí lưu trữ."
+            explanation: "Sai: giữ nguyên volume mồ côi tiếp tục phát sinh chi phí lãng phí hằng tháng và việc tăng ngưỡng cảnh báo chỉ làm che khuất khoản chi thừa."
+          - id: "D"
+            answer: "Sao chép volume sang vùng khác để hạn chế nguy cơ bị mất."
+            explanation: "Sai: nhân bản volume sang vùng khác làm phát sinh thêm chi phí lưu trữ và truyền dữ liệu trong khi volume gốc vẫn chưa được xử lý."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Nhóm có phần tải compute chạy ổn định 24/7 trong 18 tháng, và phần tăng tải khó dự báo. Chiến lược mua compute nào có hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng toàn bộ on-demand kể cả tải nền để tránh cam kết."
+            explanation: "Sai: chạy tải nền ổn định suốt 18 tháng bằng giá on-demand bỏ lỡ mức chiết khấu đáng kể từ các gói cam kết dài hạn."
+          - id: "B"
+            answer: "Cam kết toàn bộ công suất giờ cao điểm rồi để phần dư chạy nhàn rỗi."
+            explanation: "Sai: mua cam kết theo mức cao điểm khiến phần công suất vượt trên tải nền không được dùng hết vào giờ thấp điểm, làm giảm hiệu quả tiết kiệm."
+          - id: "C"
+            answer: "Cam kết cho tải nền ổn định, dùng on-demand cho tải biến động."
+            explanation: "Đúng: dùng cam kết dài hạn cho phần tải nền 24/7 để hưởng chiết khấu cao, kết hợp on-demand cho các đợt tăng tải bất thường nhằm giữ tính linh hoạt."
+          - id: "D"
+            answer: "Dùng spot cho toàn bộ tải nền và bỏ cấu hình chịu gián đoạn."
+            explanation: "Sai: chạy tải nền quan trọng trên spot mà không có cơ chế chịu gián đoạn khiến dịch vụ dễ ngừng hoạt động khi nhà cung cấp thu hồi tài nguyên."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đội dữ liệu chạy batch chuyển đổi ảnh; tác vụ có checkpoint và có thể chạy lại khi bị ngắt. Mô hình compute nào nên xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy máy on-demand cố định cả tháng để luôn có công suất."
+            explanation: "Sai: trả giá on-demand cả tháng cho tác vụ batch chạy định kỳ và chịu được gián đoạn gây lãng phí lớn cả về đơn giá lẫn thời gian nhàn rỗi."
+          - id: "B"
+            answer: "Dùng spot cho batch và cấu hình tiếp tục từ checkpoint."
+            explanation: "Đúng: tác vụ batch có checkpoint và chạy lại an toàn rất phù hợp với spot để giảm mạnh chi phí compute mà vẫn giữ được tiến độ khi máy bị thu hồi."
+          - id: "C"
+            answer: "Mua cam kết công suất đỉnh dù tác vụ chỉ chạy mỗi tuần."
+            explanation: "Sai: cam kết công suất đỉnh cho tác vụ chỉ chạy hằng tuần khiến phần lớn thời gian cam kết bị bỏ trống, không mang lại lợi ích chi phí."
+          - id: "D"
+            answer: "Dùng máy chuyên dụng riêng và vô hiệu cơ chế retry job."
+            explanation: "Sai: máy chuyên dụng riêng có chi phí cao và việc tắt retry làm tác vụ mất khả năng tự phục hồi khi gặp sự cố."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Sản phẩm mới chưa có lịch sử tải và số lượt yêu cầu biến động lớn. Kế hoạch mua năng lực compute ban đầu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mua cam kết dài hạn theo công suất dự báo cao nhất."
+            explanation: "Sai: khóa cam kết dài hạn khi chưa có dữ liệu tải thực tế dễ dẫn tới thừa công suất và lãng phí ngân sách nếu nhu cầu thấp hơn dự báo."
+          - id: "B"
+            answer: "Mua spot cho mọi thành phần kể cả giao dịch thời gian thực."
+            explanation: "Sai: spot có thể bị thu hồi bất ngờ nên không phù hợp làm hạ tầng chính cho thành phần giao dịch thời gian thực nhạy cảm với gián đoạn."
+          - id: "C"
+            answer: "Giữ máy cố định theo cấu hình cao nhất của môi trường test."
+            explanation: "Sai: giữ cấu hình cố định theo mức cao nhất của môi trường thử nghiệm vừa tốn kém khi tải thực thấp vừa không linh hoạt khi tải tăng đột biến."
+          - id: "D"
+            answer: "Bắt đầu on-demand, đo tải nền rồi cân nhắc mua cam kết."
+            explanation: "Đúng: khởi đầu bằng on-demand giúp co giãn theo biến động ban đầu, thu thập dữ liệu tải thực tế rồi mới mua cam kết đúng với mức tải nền ổn định."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Tối ưu lưu trữ, mạng và chi tiêu gắn với giá trị sử dụng"
+    questions:
+      - index: 0
+        question: "Log bảo mật được đọc thường xuyên trong 14 ngày đầu, sau đó hiếm truy cập nhưng phải lưu 24 tháng. Lựa chọn lưu trữ nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duy trì lớp nóng 24 tháng để không phát sinh phí truy xuất."
+            explanation: "Sai: giữ dữ liệu hiếm đọc suốt gần 24 tháng ở lớp nóng làm phí lưu trữ hằng tháng cao hơn nhiều so với phí truy xuất thỉnh thoảng ở lớp lạnh."
+          - id: "B"
+            answer: "Chuyển hết sang lớp archive từ ngày đầu để tối thiểu tiền lưu."
+            explanation: "Sai: 14 ngày đầu log được đọc thường xuyên, đưa vào archive ngay sẽ làm chậm thời gian khôi phục và phát sinh nhiều phí truy xuất, lưu trữ tối thiểu."
+          - id: "C"
+            answer: "Tạo lifecycle từ lớp nóng sang lớp rẻ theo nhu cầu truy xuất."
+            explanation: "Đúng: cấu hình chính sách lifecycle giữ log ở lớp nóng trong 14 ngày đầu rồi tự động chuyển dần sang lớp lưu trữ lạnh hoặc archive cho 24 tháng giúp tối ưu tổng chi phí."
+          - id: "D"
+            answer: "Tải log về máy chủ xử lý, sau đó dừng lưu trong object storage."
+            explanation: "Sai: lưu trên ổ đĩa máy chủ xử lý kém bền vững hơn, khó mở rộng dung lượng cho 24 tháng và làm tăng chi phí quản trị, sao lưu."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Chi phí truyền dữ liệu liên vùng tăng sau khi tách dịch vụ. Biện pháp nào nên đánh giá đầu tiên để tránh giảm chi phí sai cách?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm TTL DNS của các dịch vụ liên vùng để ép kết nối chuyển lại."
+            explanation: "Sai: giảm TTL DNS chỉ làm tăng tần suất truy vấn phân giải tên miền chứ không thay đổi lưu lượng dữ liệu trao đổi giữa các dịch vụ đặt khác vùng."
+          - id: "B"
+            answer: "Buộc truyền qua Internet công cộng để tránh các khoản phí nội vùng."
+            explanation: "Sai: lưu lượng đi ra Internet công cộng thường có đơn giá truyền tải cao hơn lưu lượng nội bộ, đồng thời làm tăng độ trễ và rủi ro bảo mật."
+          - id: "C"
+            answer: "Tăng kích thước các VM để giảm số yêu cầu giữa các vùng."
+            explanation: "Sai: nâng cấu hình CPU/RAM của VM không làm giảm khối lượng dữ liệu nghiệp vụ mà các dịch vụ đang gọi qua lại giữa các vùng."
+          - id: "D"
+            answer: "Đo luồng truyền liên vùng và cân nhắc đặt gần dịch vụ phụ thuộc."
+            explanation: "Đúng: đo lường cặp dịch vụ phát sinh nhiều lưu lượng liên vùng giúp xác định nguyên nhân gốc và xem xét đặt gần nhau hoặc giảm dữ liệu truyền tải hợp lý."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Chi phí cloud giảm 10%, nhưng số đơn hoàn tất giảm 30% và thời gian xử lý tăng. Chỉ số nào phản ánh giá trị tốt hơn tổng chi phí?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chi phí trên mỗi đơn thành công, kèm chỉ số độ trễ dịch vụ."
+            explanation: "Đúng: chi phí đơn vị trên mỗi đơn hàng thành công kết hợp độ trễ cho thấy thực chất hệ thống đang đắt hơn trên mỗi đơn và chất lượng trải nghiệm đang suy giảm."
+          - id: "B"
+            answer: "Tổng số VM giảm trong tháng, kèm thay đổi kích thước máy."
+            explanation: "Sai: số lượng hay kích thước VM giảm chỉ phản ánh thay đổi hạ tầng, không đo được tác động đến sản lượng đơn hàng và tốc độ xử lý."
+          - id: "C"
+            answer: "Tổng mức chi cloud so với tháng trước, không xét số đơn xử lý."
+            explanation: "Sai: chỉ nhìn tổng hóa đơn dễ đánh giá sai rằng việc cắt giảm hạ tầng thành công dù hiệu quả kinh doanh trên mỗi đơn đã xấu đi."
+          - id: "D"
+            answer: "Số nhóm dự án được gắn tag, kèm tỷ lệ tài nguyên có tag."
+            explanation: "Sai: tỷ lệ gắn tag đánh giá độ sạch của dữ liệu phân bổ chi phí, không đo hiệu quả chi tiêu gắn với giá trị kinh doanh tạo ra."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Doanh nghiệp đã trả trước cam kết compute nhưng nhiều giờ năng lực mua trước không được dùng. Phân tích nào phát hiện lãng phí thực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo tỷ lệ sử dụng cam kết và so sánh với mức tải nền."
+            explanation: "Đúng: theo dõi tỷ lệ sử dụng cam kết giúp phát hiện số giờ đã trả tiền nhưng bỏ trống, đồng thời đối chiếu với tải nền để điều chỉnh kỳ mua tiếp theo."
+          - id: "B"
+            answer: "Đo phần trăm giờ VM chạy của toàn hệ thống theo mỗi vùng."
+            explanation: "Sai: tổng giờ VM chạy theo vùng không tách bạch phần chạy bằng cam kết hay on-demand và không chỉ ra phần cam kết đã trả tiền bị bỏ phí."
+          - id: "C"
+            answer: "Đo số lần triển khai phần mềm trên từng máy trong tháng."
+            explanation: "Sai: tần suất triển khai phần mềm phản ánh nhịp phát hành ứng dụng, không đo mức độ lấp đầy năng lực compute đã cam kết."
+          - id: "D"
+            answer: "Đo tỷ lệ tăng ngân sách đã phê duyệt từ đầu mỗi quý."
+            explanation: "Sai: mức tăng ngân sách theo quý chỉ thể hiện kế hoạch tài chính tổng thể, không phát hiện được năng lực compute trả trước đang bị dư thừa."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Đề xuất tiết kiệm bằng cách giảm replica làm chi phí giảm, nhưng p95 latency vượt SLO. Nhóm FinOps nên quyết định thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên thay đổi để tiết kiệm dù độ trễ tăng khi tải cao."
+            explanation: "Sai: đánh đổi vi phạm SLO để lấy tiết kiệm trực tiếp làm giảm trải nghiệm người dùng và ảnh hưởng đến uy tín, doanh thu dịch vụ."
+          - id: "B"
+            answer: "Đảm bảo lại SLO, rồi tối ưu chi phí trên mỗi đơn thành công."
+            explanation: "Đúng: FinOps ưu tiên giữ vững cam kết chất lượng SLO cho nghiệp vụ trước, sau đó tìm cách tối ưu kiến trúc và hiệu suất chi phí trên mỗi đơn thành công."
+          - id: "C"
+            answer: "Tăng ngân sách để hệ thống tiếp tục chạy với độ trễ hiện tại."
+            explanation: "Sai: tăng ngân sách mà vẫn giữ cấu hình đang vi phạm SLO không giải quyết được vấn đề độ trễ lẫn hiệu quả chi tiêu."
+          - id: "D"
+            answer: "Dừng theo dõi SLO vì ngân sách là ưu tiên của kỳ đánh giá."
+            explanation: "Sai: bỏ qua SLO khiến đội ngũ mất thước đo độ tin cậy và chất lượng dịch vụ, trái với nguyên tắc cân bằng giữa chi phí và giá trị."
+        correctAnswerId: "B"

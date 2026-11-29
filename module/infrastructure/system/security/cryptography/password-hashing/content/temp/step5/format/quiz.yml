@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý Password Hashing, Salt và Pepper"
+    questions:
+      - index: 0
+        question: "Một hệ thống cần lưu mật khẩu để xác minh lần đăng nhập sau; lựa chọn nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa mật khẩu bằng khóa đối xứng lưu trong secret store riêng."
+            explanation: "Sai. Mã hóa đối xứng là phép biến đổi hai chiều (có thể giải mã ngược nếu lộ khóa), khiến toàn bộ mật khẩu bị lộ plaintext khi khóa mã hóa bị đánh cắp cùng dữ liệu."
+          - id: "B"
+            answer: "Dùng Base64 để có thể khôi phục chuỗi gốc khi cần."
+            explanation: "Sai. Base64 chỉ là mã hóa biểu diễn ký tự (encoding) không có khóa và không có tính một chiều, ai cũng giải mã lại mật khẩu gốc ngay lập tức."
+          - id: "C"
+            answer: "Dùng SHA-256 trực tiếp vì hàm băm đã không thể giải mã."
+            explanation: "Sai. SHA-256 là hàm băm đa dụng quá nhanh và thiếu salt/chi phí tài nguyên, khiến kẻ tấn công dùng GPU/ASIC dò đoán hàng tỷ mật khẩu mỗi giây nếu database bị lộ."
+          - id: "D"
+            answer: "Dùng password hashing chuyên dụng một chiều với salt riêng."
+            explanation: "Đúng. Lưu mật khẩu phải dùng hàm password hashing một chiều chuyên dụng (như Argon2id, bcrypt, scrypt) có độ chậm có kiểm soát (work factor) kết hợp salt ngẫu nhiên riêng cho từng mật khẩu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao SHA-256 trực tiếp không phù hợp để lưu password dù là hàm băm mật mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SHA-256 có output cố định nên không thể lưu salt cùng digest."
+            explanation: "Sai. Dù đầu ra SHA-256 cố định 256 bit, hệ thống hoàn toàn có thể lưu salt ở cột hoặc trường cạnh digest; vấn đề cốt lõi nằm ở tốc độ tính toán quá nhanh."
+          - id: "B"
+            answer: "SHA-256 nhanh nên attacker thử nhiều mật khẩu ngoại tuyến."
+            explanation: "Đúng. SHA-256 được thiết kế để chạy cực nhanh trên phần cứng song song (GPU, ASIC), nên khi file hash bị lộ, kẻ tấn công có thể brute-force/tấn công từ điển ngoại tuyến với tốc độ khổng lồ."
+          - id: "C"
+            answer: "SHA-256 không xử lý chuỗi Unicode có nhiều byte sau encoding."
+            explanation: "Sai. SHA-256 xử lý chuỗi byte bất kỳ (bao gồm UTF-8 của Unicode) một cách bình thường."
+          - id: "D"
+            answer: "SHA-256 cần giữ khóa bí mật cạnh mỗi bản ghi tài khoản."
+            explanation: "Sai. SHA-256 là hàm băm không khóa (keyless hash), không sử dụng khóa bí mật gắn theo từng bản ghi tài khoản."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Mục đích chính của salt trong password hashing là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Salt phải được giữ bí mật ngoài database để ngăn dò đoán ngoại tuyến."
+            explanation: "Sai. Salt không phải bí mật (nó được lưu công khai ngay cạnh hash trong database); nhiệm vụ chống lộ khi mất DB là của pepper hoặc work factor."
+          - id: "B"
+            answer: "Làm mỗi hash khác nhau và ngăn tái sử dụng bảng dò có sẵn."
+            explanation: "Đúng. Salt ngẫu nhiên riêng cho mỗi tài khoản khiến hai mật khẩu giống hệt nhau tạo ra hai chuỗi hash hoàn toàn khác nhau, đồng thời vô hiệu hóa bảng tra cứu tính sẵn (rainbow table) và ngăn tấn công đồng loạt nhiều tài khoản."
+          - id: "C"
+            answer: "Thay thế cost parameter để tăng số vòng tính toán mà không đổi hàm băm."
+            explanation: "Sai. Salt không thay thế tham số chi phí (cost factor / iterations / memory cost) trong thuật toán password hashing."
+          - id: "D"
+            answer: "Salt đóng vai trò khóa để giải mã hash khi cần xác minh lại."
+            explanation: "Sai. Password hashing là một chiều, không có thao tác giải mã bằng salt; salt chỉ là đầu vào phụ khi tính lại hash để so sánh."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Cách tạo salt nào phù hợp nhất cho mỗi mật khẩu mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng user ID để tạo salt ổn định giữa các lần đổi mật khẩu."
+            explanation: "Sai. Dùng user ID làm salt tạo ra giá trị dự đoán trước được và lặp lại cùng salt khi người dùng đổi mật khẩu hoặc giữa các hệ thống."
+          - id: "B"
+            answer: "Dùng một salt chung cho toàn bộ người dùng của hệ thống."
+            explanation: "Sai. Dùng một salt chung khiến hai người dùng đặt cùng mật khẩu có hash giống nhau và cho phép kẻ tấn công dựng bảng từ điển dùng chung cho toàn bộ database."
+          - id: "C"
+            answer: "Sinh ngẫu nhiên bằng nguồn mật mã và lưu riêng cùng hash."
+            explanation: "Đúng. Mỗi lần tạo hoặc đổi mật khẩu phải sinh một salt mới (ít nhất 128 bit) bằng CSPRNG (nguồn ngẫu nhiên an toàn mật mã) và lưu kèm ngay với chuỗi hash."
+          - id: "D"
+            answer: "Dùng timestamp làm salt để không cần lưu giá trị."
+            explanation: "Sai. Timestamp có entropy thấp, dễ bị đoán trúng và cần lưu lại giá trị salt thực tế để xác minh về sau."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nhận định nào mô tả đúng nhất sự khác nhau giữa salt và pepper?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Salt là khóa bí mật trong HSM; pepper được công khai trong hash."
+            explanation: "Sai. Thứ tự bị đảo ngược: salt được lưu công khai cạnh hash trong database, còn pepper mới là bí mật bảo vệ tách biệt."
+          - id: "B"
+            answer: "Salt dùng để tăng CPU; pepper dùng để tăng RAM cho mỗi lần xác minh password."
+            explanation: "Sai. Cả salt và pepper đều là dữ liệu đầu vào cho hàm băm chứ không trực tiếp điều khiển tham số CPU hay RAM như cost factor."
+          - id: "C"
+            answer: "Salt không cần bí mật và lưu cùng hash; pepper là secret lưu tách biệt."
+            explanation: "Đúng. Salt là giá trị ngẫu nhiên không bí mật lưu chung bản ghi với hash, còn pepper là một bí mật bổ sung (như HMAC/input secret) lưu tách biệt hoàn toàn ngoài database (secret manager/HSM)."
+          - id: "D"
+            answer: "Salt được dùng chung; pepper phải ngẫu nhiên mới cho mỗi tài khoản."
+            explanation: "Sai. Salt phải ngẫu nhiên duy nhất cho từng tài khoản/mật khẩu, còn pepper thường là secret dùng chung theo phiên bản của ứng dụng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một tổ chức muốn dùng pepper để giảm tác động khi database bị dump; nên quản lý pepper thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu pepper ngoài database trong secret manager hoặc HSM với quyền hạn chế."
+            explanation: "Đúng. Để phát huy tác dụng khi chỉ database bị dump (SQL injection, lộ backup), pepper phải lưu bên ngoài database trong Secret Manager, KMS hoặc HSM với quyền truy cập giới hạn cho service xác thực."
+          - id: "B"
+            answer: "Lưu pepper ở cùng bảng password hash để verifier dễ truy cập và xoay vòng cùng database."
+            explanation: "Sai. Lưu pepper trong cùng bảng hoặc cùng database khiến kẻ tấn công lấy được cả hash lẫn pepper trong một lần dump."
+          - id: "C"
+            answer: "Ghi pepper vào cấu hình client để không cần secret manager và dễ phân phối tới verifier."
+            explanation: "Sai. Đưa pepper ra client làm lộ bí mật ứng dụng cho mọi người dùng cuối."
+          - id: "D"
+            answer: "Dùng pepper làm salt công khai rồi lưu giá trị đó cạnh từng hash."
+            explanation: "Sai. Nếu lưu pepper công khai cạnh từng hash thì nó trở thành salt thứ hai và không còn giá trị bảo mật bổ sung khi lộ database."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "So sánh Thuật toán và Tham số Chi phí (Argon2id, scrypt, bcrypt, PBKDF2)"
+    questions:
+      - index: 0
+        question: "Argon2id thường được ưu tiên cho password hashing mới vì đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết hợp memory hardness với thiết kế cân bằng chống side-channel."
+            explanation: "Đúng. Argon2id kết hợp cơ chế phụ thuộc dữ liệu của Argon2d (tăng chi phí bộ nhớ chống GPU/ASIC) và cơ chế độc lập dữ liệu của Argon2i ở lượt đầu (chống side-channel như cache-timing)."
+          - id: "B"
+            answer: "Chỉ dùng CPU và không cấp phát bộ nhớ trong quá trình xác minh."
+            explanation: "Sai. Ngược lại, ưu điểm lớn nhất của Argon2id là tính chất memory-hard, chủ động yêu cầu cấp phát và truy cập vùng RAM lớn."
+          - id: "C"
+            answer: "Mã hóa mật khẩu bằng khóa công khai để hỗ trợ giải mã có kiểm soát."
+            explanation: "Sai. Argon2id là hàm băm mật khẩu một chiều (KDF), không phải thuật toán mã hóa khóa công khai có thể giải mã."
+          - id: "D"
+            answer: "Tạo hash cố định mà không cần salt hoặc cost parameter."
+            explanation: "Sai. Argon2id bắt buộc sử dụng salt ngẫu nhiên và bộ tham số chi phí (`m`, `t`, `p`) để cấu hình độ mạnh."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Argon2id, memory cost, time cost và parallelism điều khiển điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ dài mật khẩu, số salt, số lần so sánh hash và lượng dữ liệu lưu trong database."
+            explanation: "Sai. Các tham số của Argon2id không điều khiển độ dài mật khẩu người dùng hay số lượng salt trong database."
+          - id: "B"
+            answer: "Kích thước output, số user cùng đăng nhập và thời hạn phiên."
+            explanation: "Sai. Không liên quan tới số user đồng thời hay thời hạn session; chỉ `m`, `t`, `p` cấu hình tài nguyên của chính phép băm."
+          - id: "C"
+            answer: "Số khóa pepper, số bản sao database và mức sử dụng mạng trong hệ thống."
+            explanation: "Sai. Pepper, bản sao DB hay băng thông mạng nằm ngoài cấu hình thuật toán Argon2id."
+          - id: "D"
+            answer: "Bộ nhớ sử dụng, số lượt xử lý và mức độ song song của phép băm."
+            explanation: "Đúng. Trong Argon2id: memory cost (`m`) quy định lượng RAM cấp phát (KiB), time cost (`t`) quy định số vòng lặp xử lý, và parallelism (`p`) quy định số làn/luồng tính toán song song."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một dịch vụ đặt memory cost Argon2id cao nhưng RAM giới hạn; điều gì cần cân nhắc trước khi triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ latency trung bình của một lần xác minh trên máy nhàn rỗi, không có request đồng thời."
+            explanation: "Sai. Đo đơn lẻ trên máy nhàn rỗi bỏ qua kịch bản nhiều người đăng nhập cùng lúc hoặc bị tấn công flood gây cạn kiệt RAM (OOM)."
+          - id: "B"
+            answer: "Số lượng salt đang lưu vì mỗi salt chiếm RAM bằng memory cost."
+            explanation: "Sai. Salt lưu tĩnh trên đĩa rất nhỏ; RAM chỉ bị cấp phát tạm thời trong lúc thực thi hàm băm Argon2id cho các request đang chạy đồng thời."
+          - id: "C"
+            answer: "Độ dài output hash vì output càng dài thì cần nhiều worker hơn."
+            explanation: "Sai. Độ dài digest đầu ra (ví dụ 32 byte) không quyết định lượng RAM hay số worker; chính memory cost nhân với concurrency mới chi phối RAM."
+          - id: "D"
+            answer: "Tổng RAM theo số phép xác minh đồng thời và ngân sách tải đỉnh."
+            explanation: "Đúng. Tổng bộ nhớ tiêu thụ tại một thời điểm xấp xỉ `memory_cost × số phép xác minh đồng thời`, nên cần tính toán theo ngân sách RAM ở tải đỉnh và giới hạn concurrency."
+        correctAnswerId: "D"
+      - index: 3
+        question: "scrypt dùng những tham số nào để điều chỉnh chi phí và mức song song?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "N, r và p điều khiển chi phí CPU, bộ nhớ và song song."
+            explanation: "Đúng. Thuật toán scrypt dùng `N` (chi phí CPU/bộ nhớ tổng thể theo lũy thừa 2), `r` (kích thước khối - block size ảnh hưởng băng thông/RAM) và `p` (mức độ song song)."
+          - id: "B"
+            answer: "m, t và lanes điều khiển thời gian, bộ nhớ và số luồng."
+            explanation: "Sai. `m`, `t` và `lanes` (`p`) là bộ tham số của Argon2, không phải ký hiệu chuẩn của scrypt."
+          - id: "C"
+            answer: "cost và version quyết định số vòng bcrypt theo cấp số nhân."
+            explanation: "Sai. `cost` (log2 số vòng) và version (`$2a$`, `$2b$`, `$2y$`) là của thuật toán bcrypt."
+          - id: "D"
+            answer: "iterations và PRF điều khiển số lần gọi hàm giả ngẫu nhiên."
+            explanation: "Sai. `iterations` và `PRF` (như HMAC-SHA256) là tham số của PBKDF2."
+        correctAnswerId: "A"
+      - index: 4
+        question: "bcrypt điều chỉnh chi phí xử lý mật khẩu chủ yếu bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cost factor làm số vòng xử lý tăng theo cấp số nhân."
+            explanation: "Đúng. Tham số `cost` (work factor) của bcrypt điều khiển số vòng mở rộng khóa Blowfish theo cấp số mũ $2^{cost}$, nên tăng cost lên 1 làm chi phí CPU tăng khoảng gấp đôi."
+          - id: "B"
+            answer: "Memory cost cấp phát vùng RAM lớn cho từng phép xác minh."
+            explanation: "Sai. bcrypt chỉ dùng một vùng trạng thái nhỏ cố định (~4 KiB) vừa trong L1 cache chứ không cấp phát lượng RAM lớn như scrypt hay Argon2id."
+          - id: "C"
+            answer: "Salt length quyết định số vòng lặp CPU được thực hiện."
+            explanation: "Sai. Độ dài salt của bcrypt cố định 128 bit (16 byte), không điều chỉnh số vòng CPU."
+          - id: "D"
+            answer: "Parallelism quyết định số lần gọi hàm băm độc lập."
+            explanation: "Sai. bcrypt truyền thống không có tham số parallelism như Argon2id hay scrypt."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một hệ thống chọn PBKDF2 vì yêu cầu tương thích hoặc tuân thủ; đặc điểm nào cần hiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PBKDF2 yêu cầu bộ nhớ lớn để kháng GPU tương tự Argon2id."
+            explanation: "Sai. PBKDF2 không phải thuật toán memory-hard; nó chỉ tiêu tốn rất ít bộ nhớ nên dễ bị tăng tốc song song trên GPU/ASIC hơn Argon2id và scrypt."
+          - id: "B"
+            answer: "PBKDF2 tự sinh pepper bí mật, gắn vào từng tài khoản và lưu trong kết quả hash."
+            explanation: "Sai. PBKDF2 không tự sinh hay quản lý pepper bí mật; nó nhận đầu vào là mật khẩu, salt, số vòng lặp và PRF."
+          - id: "C"
+            answer: "PBKDF2 lặp PRF theo iteration count nhưng không memory-hard."
+            explanation: "Đúng. PBKDF2 (Password-Based Key Derivation Function 2) lặp hàm giả ngẫu nhiên PRF (thường là HMAC-SHA256/SHA-512) theo `iteration count`; ưu điểm là được chuẩn hóa FIPS/NIST nhưng nhược điểm là không kháng phần cứng GPU tốt do thiếu memory-hardness."
+          - id: "D"
+            answer: "PBKDF2 chỉ hỗ trợ SHA-1 và không thể dùng PRF nào khác trong cấu hình."
+            explanation: "Sai. PBKDF2 hỗ trợ nhiều hàm băm trong HMAC như SHA-256 hoặc SHA-512 (ngày nay khuyến nghị HMAC-SHA256/SHA-512 thay cho SHA-1)."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi so sánh Argon2id, bcrypt, scrypt và PBKDF2, tiêu chí lựa chọn nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chọn thuật toán có tên mới nhất mà không cần benchmark trên môi trường thực tế."
+            explanation: "Sai. Chọn theo tên mới nhất mà bỏ qua benchmark trên hạ tầng thực tế dễ gây quá tải CPU/RAM hoặc latency quá cao trong production."
+          - id: "B"
+            answer: "Chọn thuật toán tạo chuỗi hash ngắn nhất để giảm dung lượng database mà không xét tốc độ dò."
+            explanation: "Sai. Kích thước chuỗi hash chỉ vài chục đến hơn trăm byte, không đáng kể so với rủi ro bị dò đoán ngoại tuyến nếu thuật toán quá yếu."
+          - id: "C"
+            answer: "Chọn thuật toán chạy nhanh nhất để rút ngắn mọi lần đăng nhập."
+            explanation: "Sai. Password hashing cố ý phải đủ chậm (tốn tài nguyên ở mức hợp lý) để làm chậm kẻ tấn công; chọn thuật toán nhanh nhất đi ngược hoàn toàn mục đích bảo mật."
+          - id: "D"
+            answer: "Mức bảo vệ, chuẩn tuân thủ, thư viện tin cậy và ngân sách tài nguyên."
+            explanation: "Đúng. Quyết định chọn thuật toán cần cân đối: khả năng kháng GPU/ASIC/side-channel (ưu tiên Argon2id), yêu cầu tuân thủ (như FIPS cần PBKDF2), chất lượng thư viện bảo trì tốt và ngân sách CPU/RAM/latency của hệ thống."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Lưu trữ Metadata, Xác minh An toàn, Timing Side-channel và Flood"
+    questions:
+      - index: 0
+        question: "Một bản ghi password hash cần hỗ trợ nâng cấp thuật toán trong tương lai; nên lưu những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Plaintext, username, timestamp đăng ký và khóa mã hóa toàn cục."
+            explanation: "Sai. Tuyệt đối không bao giờ lưu mật khẩu plaintext hay dùng khóa mã hóa toàn cục để khôi phục mật khẩu."
+          - id: "B"
+            answer: "Chỉ kết quả hash vì thuật toán có thể suy ra từ độ dài chuỗi."
+            explanation: "Sai. Chỉ lưu digest thô mà không có phiên bản thuật toán, cost và salt khiến verifier không biết cách tính lại hash hay nâng cấp dần về sau."
+          - id: "C"
+            answer: "Algorithm/version, cost parameters, salt và kết quả hash."
+            explanation: "Đúng. Chuỗi lưu trữ chuẩn (như định dạng PHC `$argon2id$v=19$m=...,t=...,p=...$salt$hash`) gói đủ định danh thuật toán/phiên bản, toàn bộ cost parameter, salt và hash output (hoặc thêm `pepper_version`), cho phép xác minh lẫn nâng cấp an toàn."
+          - id: "D"
+            answer: "Salt và pepper plaintext để verifier không cần cấu hình thêm."
+            explanation: "Sai. Pepper phải giữ bí mật tách biệt ngoài database, không lưu plaintext cùng bản ghi hash."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi xác minh mật khẩu, quy trình nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc metadata, tính hash ứng viên với salt/tham số lưu và so sánh."
+            explanation: "Đúng. Khi người dùng đăng nhập, verifier đọc metadata (thuật toán, phiên bản, cost, salt) từ bản ghi lưu trữ, kết hợp pepper (nếu có) để băm mật khẩu người dùng vừa nhập bằng đúng tham số đó rồi so sánh an toàn với hash đã lưu."
+          - id: "B"
+            answer: "Mã hóa mật khẩu nhập vào rồi so sánh ciphertext với hash lưu."
+            explanation: "Sai. Password hashing là một chiều chứ không phải mã hóa tạo ciphertext."
+          - id: "C"
+            answer: "Băm mật khẩu nhập vào bằng SHA-256 rồi so với mọi thuật toán."
+            explanation: "Sai. Phải dùng đúng thuật toán và tham số đã sinh ra bản ghi hash (Argon2id/bcrypt/PBKDF2), không thể lấy SHA-256 so với mọi loại hash."
+          - id: "D"
+            answer: "So sánh độ dài mật khẩu, salt và metadata trước khi chạy phép xác minh hash."
+            explanation: "Sai. Rút ngắn bằng kiểm tra độ dài mật khẩu trước có thể tạo timing side-channel; chỉ cần truyền vào đúng quy trình xác minh của thư viện."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao so sánh kết quả hash nên tránh dừng ngay tại byte đầu tiên khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh constant-time làm salt bí mật và ngăn attacker biết dữ liệu trong database."
+            explanation: "Sai. So sánh constant-time không làm salt bí mật; nó che giấu vị trí byte đầu tiên bị sai khác."
+          - id: "B"
+            answer: "Thời gian so sánh có thể tiết lộ thông tin qua timing side-channel."
+            explanation: "Đúng. Hàm so sánh chuỗi thông thường dừng ngay khi gặp byte khác đầu tiên, tạo độ trễ hơi ngắn hơn so với trường hợp khớp nhiều byte đầu; so sánh thời gian hằng (constant-time comparison) loại bỏ timing side-channel này."
+          - id: "C"
+            answer: "So sánh constant-time khiến hash không thể bị dò ngoại tuyến."
+            explanation: "Sai. Constant-time bảo vệ bước đối chiếu trực tuyến trên server chứ không ảnh hưởng tới tốc độ tấn công ngoại tuyến trên file database đã bị lộ."
+          - id: "D"
+            answer: "So sánh constant-time tự động giới hạn số lần đăng nhập sai."
+            explanation: "Sai. Giới hạn số lần đăng nhập sai là nhiệm vụ của rate limiting và account lockout/backoff, không phải của hàm so sánh byte."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một login endpoint trả lỗi nhanh cho username không tồn tại nhưng chậm với mật khẩu sai; rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Attacker có thể suy ra pepper từ chênh lệch thời gian giữa hai nhánh."
+            explanation: "Sai. Sự chênh lệch giữa nhánh không tìm thấy user và nhánh có user chạy hàm băm không tiết lộ giá trị bí mật pepper."
+          - id: "B"
+            answer: "Attacker có thể dò sự tồn tại của tài khoản qua response timing."
+            explanation: "Đúng. Nếu username không tồn tại mà endpoint trả về ngay (vài ms) còn username tồn tại phải chạy Argon2id/bcrypt mất hàng trăm ms, kẻ tấn công có thể đo thời gian phản hồi để thu thập danh sách tài khoản hợp lệ (account enumeration)."
+          - id: "C"
+            answer: "Attacker có thể suy ra cost parameter chính xác từ một lần phản hồi."
+            explanation: "Sai. Chênh lệch này chỉ cho thấy nhánh có chạy hàm băm hay không, không giải mã được cấu hình tham số chi tiết."
+          - id: "D"
+            answer: "Attacker có thể thay đổi password hash trong database qua request đăng nhập."
+            explanation: "Sai. Phản hồi thời gian chỉ đọc thông tin gián tiếp (side-channel), không cho phép sửa đổi dữ liệu trong database."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Cách nào giúp giảm chênh lệch thời gian giữa tài khoản không tồn tại và mật khẩu sai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua password hashing khi username không tồn tại."
+            explanation: "Sai. Bỏ qua hàm băm khi username không tồn tại chính là nguyên nhân trực tiếp tạo ra chênh lệch thời gian lớn giữa hai nhánh."
+          - id: "B"
+            answer: "Trả lỗi khác nhau nhưng thêm cùng một khoảng delay cố định ngắn."
+            explanation: "Sai. Thêm một delay cố định ngắn vẫn không khớp với thời gian biến thiên thực tế của phép băm password hashing và vẫn dễ bị phân biệt bằng thống kê."
+          - id: "C"
+            answer: "Thực hiện dummy verification bằng hash có cost tương đương."
+            explanation: "Đúng. Khi không tìm thấy tài khoản, server vẫn thực hiện một phép băm giả (dummy verification) trên chuỗi giả và salt ngẫu nhiên với đúng thuật toán và cost chuẩn để cân bằng thời gian xử lý, đồng thời trả thông báo lỗi chung giống nhau."
+          - id: "D"
+            answer: "Tạo tài khoản giả trong database cho mọi username được thử."
+            explanation: "Sai. Chèn bản ghi giả vào database cho mọi username bị thử sẽ làm rác/phình database và tạo vector DoS lưu trữ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Argon2id dùng nhiều RAM cho mỗi phép xác minh; cách bảo vệ login endpoint trước flood nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng memory cost vô hạn để request từ attacker luôn chậm dù RAM không giới hạn."
+            explanation: "Sai. Tăng memory cost lên mức quá cao trên RAM hữu hạn tự biến login endpoint thành mục tiêu DoS dễ bị đánh sập bằng vài request đồng thời."
+          - id: "B"
+            answer: "Cho phép hàng đợi không giới hạn để không từ chối request hợp lệ."
+            explanation: "Sai. Hàng đợi không giới hạn làm tăng dần bộ nhớ/thời gian chờ cho tới khi toàn bộ service hết tài nguyên và treo."
+          - id: "C"
+            answer: "Giới hạn concurrency và queue, kết hợp rate limit theo nhiều tín hiệu."
+            explanation: "Đúng. Để chống DoS tiêu hao RAM/CPU trên endpoint xác minh mật khẩu nặng, cần giới hạn số phép băm đồng thời (concurrency semaphore/worker pool), giới hạn kích thước hàng đợi (fail-fast khi đầy) kết hợp rate limit theo IP, tài khoản và tín hiệu bot."
+          - id: "D"
+            answer: "Chuyển mọi phép xác minh sang request thread mà không giới hạn."
+            explanation: "Sai. Chạy không giới hạn trực tiếp trên request thread khiến attacker gửi flood dễ dàng gây OutOfMemoryError hoặc cạn thread pool."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Benchmark password hashing trước production nên đo những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo riêng thời gian hash của một request trên máy không có tải nền."
+            explanation: "Sai. Đo đơn lẻ trên máy không tải không phản ánh hiện tượng tranh chấp CPU, áp lực cấp phát RAM và phân mảnh bộ nhớ khi nhiều user đăng nhập cùng lúc."
+          - id: "B"
+            answer: "CPU, RAM, concurrency và p95/p99 latency dưới tải đại diện."
+            explanation: "Đúng. Benchmark trước production phải đo CPU, đỉnh RAM, mức concurrency tối đa chịu tải và các phân vị độ trễ p95/p99 dưới lưu lượng đại diện (tải bình thường lẫn tải cao điểm) để tinh chỉnh cost parameter an toàn."
+          - id: "C"
+            answer: "Dung lượng ổ đĩa của file log và số bản ghi người dùng."
+            explanation: "Sai. Dung lượng ổ đĩa log hay số lượng bản ghi user không quyết định năng lực xử lý CPU/RAM của phép băm mỗi lần login."
+          - id: "D"
+            answer: "Dựa vào iteration count công bố mà không đo trên hệ thống."
+            explanation: "Sai. Cùng một iteration/memory cost có thời gian chạy rất khác nhau tùy phần cứng CPU, kiến trúc tập lệnh và thư viện triển khai."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Nâng cấp Hash, Migration, Giới hạn Đầu vào và Chuẩn hóa Unicode"
+    questions:
+      - index: 0
+        question: "Một hash cũ dùng cost thấp nhưng người dùng vừa nhập đúng mật khẩu; cách nâng cấp thường phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh hash cũ rồi rehash mật khẩu vừa nhập với tham số mới."
+            explanation: "Đúng. Khi người dùng đăng nhập thành công, hệ thống có tạm thời mật khẩu plaintext hợp lệ trong bộ nhớ; sau khi xác minh khớp hash cũ, lập tức băm lại mật khẩu đó bằng thuật toán/cost mới và cập nhật bản ghi."
+          - id: "B"
+            answer: "Tạo hash mới từ hash cũ mà không cần biết mật khẩu người dùng."
+            explanation: "Sai. Không thể nâng cấp trực tiếp một hash cost thấp thành hash cost cao của thuật toán mới chỉ từ chuỗi hash cũ mà không có mật khẩu gốc."
+          - id: "C"
+            answer: "Đổi salt trong database và giữ nguyên output hash hiện tại."
+            explanation: "Sai. Đổi salt mà không tính lại hash từ plaintext sẽ làm hỏng hoàn toàn bản ghi khiến lần sau người dùng không thể đăng nhập."
+          - id: "D"
+            answer: "Yêu cầu reset tất cả tài khoản ngay cả khi chưa có rủi ro."
+            explanation: "Sai. Ép toàn bộ người dùng đặt lại mật khẩu khi chưa có sự cố lộ dữ liệu gây trải nghiệm kém không cần thiết khi có thể nâng cấp mượt lúc đăng nhập."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao không thể rehash toàn bộ mật khẩu cũ sang thuật toán mới chỉ từ các hash hiện có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hash cũ không chứa username nên không thể xác định bản ghi tài khoản cần đổi."
+            explanation: "Sai. Metadata bản ghi trong database luôn gắn liền với user ID/username; lý do nằm ở tính chất toán học một chiều."
+          - id: "B"
+            answer: "Salt cũ không thể được đọc sau khi lưu vào database."
+            explanation: "Sai. Salt được lưu công khai cùng hash và luôn đọc lại được bình thường."
+          - id: "C"
+            answer: "Hash một chiều không cung cấp plaintext cần thiết để tạo hash mới."
+            explanation: "Đúng. Vì hàm băm mật khẩu là một chiều, hệ thống không thể giải mã hash cũ để lấy lại plaintext password mà tính lại hash theo thuật toán hoặc cost mới, trừ khi người dùng nhập lại lúc đăng nhập (hoặc bọc tạm legacy hash nếu cần chuyển gấp)."
+          - id: "D"
+            answer: "Thuật toán mới luôn yêu cầu cùng một salt cho mọi tài khoản."
+            explanation: "Sai. Mọi thuật toán mật khẩu an toàn đều yêu cầu salt ngẫu nhiên riêng cho từng mật khẩu."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi chuyển từ MD5 hoặc SHA-1 trực tiếp sang Argon2id, chiến lược migration nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Băm lại chuỗi hash cũ bằng Argon2id và coi đó là mật khẩu mới."
+            explanation: "Sai. Nếu chuyển hẳn sang coi `Argon2id(MD5(pw))` là mật khẩu mới thì sau khi migration mọi client/hệ thống vẫn phải chạy qua bước MD5 trước mãi mãi hoặc sai lệch nếu không bọc tầng (pepper-wrapping)."
+          - id: "B"
+            answer: "Đổi thuật toán identifier trong metadata mà không tính lại hash."
+            explanation: "Sai. Đổi tên định danh trong metadata mà không đổi giá trị hash bên dưới sẽ khiến verifier tính Argon2id trên mật khẩu và so với chuỗi MD5 -> xác minh luôn thất bại."
+          - id: "C"
+            answer: "Giữ legacy hash cho mọi tài khoản để tránh thay đổi luồng login."
+            explanation: "Sai. Giữ nguyên MD5/SHA-1 khiến toàn bộ tài khoản tiếp tục đối mặt rủi ro bị dò đoán siêu nhanh khi database bị lộ."
+          - id: "D"
+            answer: "Xác minh legacy hash khi đăng nhập thành công rồi lưu hash mới."
+            explanation: "Đúng. Quy trình lazy migration chuẩn: khi người dùng đăng nhập, xác minh mật khẩu với legacy hash cũ (và có thể bọc thêm lớp Argon2id ở DB nếu cần bảo vệ ngay các user chưa đăng nhập); ngay khi xác minh thành công, tính và lưu thẳng `Argon2id(password)` mới."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Làm thế nào tránh migration vô tình hạ cấp hash của tài khoản đã nâng cấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng metadata version và policy chỉ cho phép nâng cấp cost/algorithm."
+            explanation: "Đúng. Ghi rõ phiên bản thuật toán và tham số chi phí trong metadata (`alg_version`, cost), đồng thời chỉ cho phép cập nhật bản ghi hash mới khi cấu hình mục tiêu cao hơn hoặc ngang chuẩn hiện hành (monotonic upgrade policy)."
+          - id: "B"
+            answer: "Chọn thuật toán theo giá trị do client gửi trong login request và tin metadata đó."
+            explanation: "Sai. Không bao giờ để client chọn thuật toán hay gửi metadata hash trong request đăng nhập; đây là lỗ hổng hạ cấp nghiêm trọng."
+          - id: "C"
+            answer: "Ghi hash theo thuật toán cũ nếu xác minh thành công nhanh hơn."
+            explanation: "Sai. Chạy nhanh hơn không có nghĩa tốt hơn; ghi ngược về thuật toán cũ sẽ phá hủy mọi nỗ lực nâng cấp bảo mật."
+          - id: "D"
+            answer: "Dùng một định dạng hash duy nhất và bỏ thông tin phiên bản."
+            explanation: "Sai. Thiếu thông tin phiên bản trong định dạng lưu trữ khiến hệ thống không phân biệt được hash cũ yếu và hash mới đã nâng cấp."
+        correctAnswerId: "A"
+      - index: 4
+        question: "bcrypt có giới hạn đầu vào phổ biến 72 byte trong nhiều triển khai; điều gì cần chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn 72 ký tự Unicode áp dụng giống nhau cho mọi thư viện."
+            explanation: "Sai. Giới hạn của bcrypt là 72 byte (tính sau encoding UTF-8), không phải 72 ký tự hiển thị Unicode (vì một ký tự có dấu hoặc emoji có thể tốn 2-4 byte)."
+          - id: "B"
+            answer: "bcrypt tự băm phần dư bằng SHA-256 trước khi xử lý cost factor."
+            explanation: "Sai. Thuật toán bcrypt gốc không tự động pre-hash bằng SHA-256; đó chỉ là cách một số ứng dụng tự bọc thêm bên ngoài (và cần thận trọng với NUL byte/encoding)."
+          - id: "C"
+            answer: "Mọi mật khẩu dài hơn 72 byte đều bị thư viện từ chối theo chuẩn."
+            explanation: "Sai. Nhiều thư viện bcrypt âm thầm cắt bỏ phần từ byte thứ 73 trở đi thay vì ném lỗi, dẫn tới hai mật khẩu khác nhau phần đuôi lại cho cùng một hash."
+          - id: "D"
+            answer: "Một số triển khai cắt phần vượt giới hạn nên cần kiểm soát nhất quán."
+            explanation: "Đúng. Vì nhiều triển khai bcrypt âm thầm cắt cụt dữ liệu quá 72 byte (hoặc dừng ở ký tự NUL), hệ thống phải quy định rõ chính sách xử lý nhất quán (từ chối vượt quá 72 byte hoặc áp dụng pre-hash chuẩn hóa có kiểm soát)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một mật khẩu Unicode có nhiều byte UTF-8; giới hạn bcrypt nên được đánh giá theo đơn vị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số grapheme người dùng nhìn thấy trên màn hình nhập mật khẩu."
+            explanation: "Sai. Một grapheme (ví dụ emoji tổ hợp) có thể gồm nhiều code point và tốn nhiều byte UTF-8 hơn rất nhiều."
+          - id: "B"
+            answer: "Số code point sau khi browser hiển thị chuỗi."
+            explanation: "Sai. Số code point không phản ánh đúng kích thước mảng byte mà hàm C/crypto bên dưới nhận vào."
+          - id: "C"
+            answer: "Số byte đầu vào sau encoding mà thư viện thực sự xử lý."
+            explanation: "Đúng. Giới hạn 72 byte của bcrypt áp dụng trên chuỗi byte đầu vào sau khi đã mã hóa (thường là UTF-8) mà thư viện mật mã thực sự tiếp nhận."
+          - id: "D"
+            answer: "Số ký tự ASCII sau khi loại bỏ toàn bộ ký tự ngoài bảng."
+            explanation: "Sai. Loại bỏ ký tự ngoài ASCII sẽ làm hỏng mật khẩu hợp lệ của người dùng và làm giảm entropy mật khẩu."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Hai dịch vụ xác minh cùng mật khẩu nhưng cho kết quả khác nhau sau migration; điều gì cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra username vì password hash không phụ thuộc đầu vào."
+            explanation: "Sai. Cùng một mật khẩu nhập vào có thể cho ra hash khác nhau hoàn toàn nếu hai dịch vụ xử lý chuỗi hoặc secret khác nhau."
+          - id: "B"
+            answer: "Độ dài salt trong database vì mọi thuật toán dùng salt cùng kích thước."
+            explanation: "Sai. Kích thước salt nằm sẵn trong bản ghi đã lưu mà cả hai dịch vụ cùng đọc, không phải nguyên nhân hai dịch vụ đọc cùng bản ghi mà ra kết quả khác."
+          - id: "C"
+            answer: "Encoding, normalization, pepper version và hành vi thư viện."
+            explanation: "Đúng. Sự khác biệt thường xuất phát từ bộ mã hóa ký tự (UTF-8 vs UTF-16/Latin-1), chuẩn hóa Unicode (NFC vs NFD), phiên bản pepper chưa đồng bộ giữa các service, hoặc khác biệt thư viện (như xử lý prefix `$2a$`/`$2b$` hay cắt 72 byte của bcrypt)."
+          - id: "D"
+            answer: "Thứ tự cột database vì verifier đọc hash theo vị trí lưu trữ."
+            explanation: "Sai. Verifier chuẩn đọc trường hash theo tên cột/tài liệu cấu trúc chứ không phụ thuộc thứ tự cột vật lý."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Ứng dụng muốn hỗ trợ Unicode password; nguyên tắc nào giúp xác minh nhất quán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động trim mọi khoảng trắng và đổi chữ hoa thành chữ thường để tránh nhập sai."
+            explanation: "Sai. Tự động cắt khoảng trắng (trim) hoặc chuyển thành chữ thường sẽ làm giảm entropy mật khẩu và từ chối/làm sai mật khẩu có chủ đích dùng khoảng trắng hoặc chữ hoa."
+          - id: "B"
+            answer: "Quy định rõ encoding/normalization và áp dụng nhất quán khi tạo lẫn xác minh."
+            explanation: "Đúng. Cần thống nhất quy chuẩn mã hóa UTF-8 và chuẩn hóa Unicode (thường là NFC hoặc NFKC tùy chính sách, áp dụng nhất quán ở cả bước tạo/đổi mật khẩu lẫn bước xác minh trên mọi dịch vụ)."
+          - id: "C"
+            answer: "Chuyển mọi ký tự sang chữ thường trước khi tính hash ở mọi dịch vụ."
+            explanation: "Sai. Chuyển toàn bộ về chữ thường làm mất phân biệt hoa-thường và giảm mạnh độ phức tạp mật khẩu."
+          - id: "D"
+            answer: "Loại bỏ ký tự ngoài ASCII để mọi thư viện cho cùng kết quả."
+            explanation: "Sai. Chặn ký tự ngoài ASCII làm mất khả năng dùng mật khẩu đa ngôn ngữ hoặc passphrase tự nhiên của người dùng."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Một tổ chức muốn xoay pepper nhưng không có plaintext của toàn bộ người dùng; cách tiếp cận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duy trì version pepper để xác minh rồi rehash khi có mật khẩu đúng; reset khi cần."
+            explanation: "Đúng. Vì hash cũ được tính kèm pepper v1 nên không thể đổi sang pepper v2 nếu không có plaintext; giải pháp đúng là gắn `pepper_version` cho từng bản ghi hash để verifier dùng đúng pepper cũ xác minh rồi rehash sang pepper mới khi đăng nhập, hoặc buộc reset với tài khoản nghi ngờ/hết hạn."
+          - id: "B"
+            answer: "Tính pepper mới từ hash cũ để đổi toàn bộ bản ghi ngay lập tức mà không cần plaintext hay reset."
+            explanation: "Sai. Không thể tính toán biến đổi từ `hash(pw, pepper_v1)` sang `hash(pw, pepper_v2)` mà không biết `pw` gốc."
+          - id: "C"
+            answer: "Thay salt bằng pepper mới trong database mà giữ nguyên hash hiện tại."
+            explanation: "Sai. Thay giá trị salt bằng pepper làm sai lệch salt cần thiết để xác minh và làm lộ pepper vào database."
+          - id: "D"
+            answer: "Bỏ pepper khỏi verifier trước rồi coi hash cũ là hash mới trong database."
+            explanation: "Sai. Bỏ pepper khỏi verifier sẽ làm toàn bộ các hash từng tính với pepper trước đây bị từ chối khi người dùng đăng nhập."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Xử lý Sự cố, Chính sách Mật khẩu, Bảo vệ Dữ liệu và Vận hành"
+    questions:
+      - index: 0
+        question: "Sau khi pepper bị lộ cùng database hash, đánh giá nào đúng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay salt trong database vì pepper cũ không ảnh hưởng hash đã lưu."
+            explanation: "Sai. Đổi salt mà không tính lại hash làm hỏng xác thực; hơn nữa salt không bảo vệ khi cả hash lẫn pepper đều đã bị lộ."
+          - id: "B"
+            answer: "Xem xét phạm vi dò đoán ngoại tuyến và yêu cầu rotation/reset theo rủi ro."
+            explanation: "Đúng. Khi kẻ tấn công có cả database hash lẫn pepper, lợi thế bảo vệ của pepper bị triệt tiêu và attacker có thể dò đoán ngoại tuyến theo độ mạnh của thuật toán/cost; cần đánh giá rủi ro (cost có đủ mạnh không, mật khẩu có yếu không) để xoay pepper và ép buộc reset mật khẩu cho các tài khoản rủi ro cao."
+          - id: "C"
+            answer: "Không phát sinh phản ứng nếu pepper không được ghi trong bảng người dùng."
+            explanation: "Sai. Dù pepper nằm ngoài database, một khi nó đã bị lộ cùng bản dump hash thì coi như attacker nắm đủ toàn bộ nguyên liệu để dò đoán ngoại tuyến."
+          - id: "D"
+            answer: "Revoke session hiện tại là đủ vì password hash không thể bị tấn công."
+            explanation: "Sai. Thu hồi session chỉ cắt phiên hiện tại, không ngăn được attacker dò ra mật khẩu từ bản dump ngoại tuyến rồi đăng nhập lại."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao salt không đủ bảo vệ mật khẩu yếu khi database hash bị đánh cắp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Salt làm cho mọi password hash không thể được tính lại ngoại tuyến nếu attacker chỉ có database."
+            explanation: "Sai. Salt không ngăn được việc tính lại hash ngoại tuyến; attacker đọc được salt ngay cạnh hash trong database và vẫn chạy thử được từng ứng viên mật khẩu."
+          - id: "B"
+            answer: "Attacker vẫn có thể thử từng mật khẩu đoán được với salt công khai."
+            explanation: "Đúng. Vì salt lưu công khai cùng mỗi bản ghi hash, kẻ tấn công chỉ cần ghép salt đó với danh sách mật khẩu phổ biến/dễ đoán để thử từng mật khẩu yếu ngoại tuyến."
+          - id: "C"
+            answer: "Salt tự giới hạn số lần thử dựa trên địa chỉ IP của người dùng ở server."
+            explanation: "Sai. Salt là dữ liệu tĩnh gắn với phép băm, không liên quan đến kiểm soát rate limit theo IP ở tầng mạng."
+          - id: "D"
+            answer: "Salt biến password hashing thành dạng mã hóa cần khóa bí mật để giải mã."
+            explanation: "Sai. Password hashing với salt vẫn là hàm một chiều, không phải mã hóa hai chiều cần khóa giải mã."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Password blocklist bổ sung lớp bảo vệ nào bên cạnh password hashing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế salt riêng vì mật khẩu phổ biến đã được loại bỏ."
+            explanation: "Sai. Password blocklist không thay thế salt; ngay cả mật khẩu không nằm trong blocklist vẫn cần salt riêng để chống bảng dò và trùng lặp hash."
+          - id: "B"
+            answer: "Làm cho hash chậm hơn mà không cần điều chỉnh cost parameters."
+            explanation: "Sai. Blocklist kiểm tra lúc đăng ký/đổi mật khẩu, không làm chậm thời gian tính hash khi dò đoán ngoại tuyến."
+          - id: "C"
+            answer: "Cho phép khôi phục mật khẩu khi người dùng quên."
+            explanation: "Sai. Blocklist dùng để từ chối mật khẩu yếu, không phải cơ chế khôi phục mật khẩu."
+          - id: "D"
+            answer: "Ngăn chọn mật khẩu phổ biến hoặc đã xuất hiện trong dữ liệu rò rỉ."
+            explanation: "Đúng. Blocklist chặn người dùng đặt những mật khẩu phổ biến (`123456`, tên công ty) hoặc đã từng xuất hiện trong các vụ lộ dữ liệu trước đó (compromised password corpus), giảm hiệu quả tấn công từ điển và credential stuffing."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một bản dump database chứa password hash được sao chép vào backup và file export; kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa hash vào log để nhóm vận hành phát hiện bản sao bị thiếu."
+            explanation: "Sai. Ghi chuỗi hash vào log làm mở rộng bề mặt rò rỉ dữ liệu xác thực sang các hệ thống log ít được bảo vệ chặt bằng database chính."
+          - id: "B"
+            answer: "Coi hash không nhạy cảm vì không thể giải mã như ciphertext."
+            explanation: "Sai. Dù không giải mã ngược trực tiếp, password hash vẫn là dữ liệu cực kỳ nhạy cảm vì cho phép kẻ tấn công dò đoán mật khẩu ngoại tuyến không giới hạn tốc độ."
+          - id: "C"
+            answer: "Chia sẻ file export rộng rãi vì salt đã ngăn mọi dạng dò đoán."
+            explanation: "Sai. Salt chỉ ngăn tra bảng tính sẵn toàn cục chứ không ngăn attacker brute-force từng mật khẩu yếu nếu có bản export."
+          - id: "D"
+            answer: "Giới hạn quyền truy cập, mã hóa bản sao và kiểm soát vòng đời lưu trữ."
+            explanation: "Đúng. Mọi bản dump, backup và export chứa password hash phải được phân quyền tối thiểu, mã hóa ở trạng thái lưu trữ và truyền tải, che/loại bỏ khi export môi trường test, và quản lý thời hạn lưu giữ/xóa an toàn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một dịch vụ cần hỗ trợ reset password; nên lưu reset token như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh token ngẫu nhiên, lưu bản hash và giới hạn thời hạn cùng trạng thái dùng một lần."
+            explanation: "Đúng. Reset token phải được sinh bằng CSPRNG đủ dài, chỉ gửi raw token cho người dùng còn database chỉ lưu giá trị hash (ví dụ SHA-256), kèm TTL ngắn và xóa/đánh dấu đã dùng nguyên tử ngay lần sử dụng đầu tiên."
+          - id: "B"
+            answer: "Lưu plaintext token lâu dài để gửi lại khi người dùng yêu cầu."
+            explanation: "Sai. Lưu token plaintext lâu dài cho phép kẻ đọc được database hoặc backup chiếm ngay quyền đặt lại mật khẩu tài khoản."
+          - id: "C"
+            answer: "Dùng password hash hiện tại làm reset token để không tạo bí mật mới."
+            explanation: "Sai. Dùng password hash làm reset token là lỗ hổng nghiêm trọng vì nó không ngẫu nhiên độc lập, có thể lộ từ nhiều nguồn và không giới hạn mục đích/thời hạn."
+          - id: "D"
+            answer: "Mã hóa token bằng salt của password rồi cho phép dùng nhiều lần."
+            explanation: "Sai. Mã hóa bằng salt công khai và cho phép dùng nhiều lần tạo rủi ro tái sử dụng và lộ token."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Đội vận hành muốn điều tra login performance mà không làm lộ credential; dữ liệu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Plaintext password cùng hash để tái hiện chính xác lần đăng nhập."
+            explanation: "Sai. Ghi plaintext password và hash vào log vi phạm nghiêm trọng an toàn thông tin, biến hệ thống log thành kho lộ mật khẩu."
+          - id: "B"
+            answer: "Pepper, salt và toàn bộ hash string cho mọi request bị lỗi."
+            explanation: "Sai. Pepper, salt và hash string là dữ liệu bí mật/nhạy cảm tuyệt đối không được xuất ra telemetry hay log."
+          - id: "C"
+            answer: "Password reset token và request body để hỗ trợ debug nhanh."
+            explanation: "Sai. Reset token và request body đăng nhập chứa bí mật xác thực; ghi vào log debug làm lộ trực tiếp credential."
+          - id: "D"
+            answer: "Latency theo giai đoạn, thuật toán/cost version và mã sự kiện không chứa bí mật."
+            explanation: "Đúng. Để phân tích hiệu năng xác thực an toàn, chỉ thu thập thời gian thực thi từng bước (DB lookup, hash verify, rehash), tên thuật toán/cost version, kích thước hàng đợi và mã sự kiện/correlation ID không chứa bất kỳ bí mật nào."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Cost factor bcrypt tăng thêm một đơn vị thường ảnh hưởng chi phí xác minh như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số vòng xử lý giảm một nửa để bù độ trễ."
+            explanation: "Sai. Tăng cost factor làm phép tính nặng hơn (nhiều vòng hơn), không phải giảm một nửa."
+          - id: "B"
+            answer: "Số vòng xử lý xấp xỉ tăng gấp đôi theo cost."
+            explanation: "Đúng. Trong bcrypt, số vòng xử lý tỷ lệ theo hàm mũ $2^{cost}$, vì vậy tăng cost thêm 1 đơn vị sẽ làm số vòng tính toán và thời gian CPU tăng xấp xỉ gấp đôi."
+          - id: "C"
+            answer: "Bộ nhớ sử dụng tăng gấp đôi nhưng CPU giữ nguyên."
+            explanation: "Sai. bcrypt sử dụng lượng bộ nhớ nhỏ cố định (~4 KiB), tăng cost làm tăng thời gian CPU chứ không tăng gấp đôi RAM."
+          - id: "D"
+            answer: "Kích thước salt tăng gấp đôi nhưng số vòng giữ nguyên."
+            explanation: "Sai. Kích thước salt của bcrypt cố định 16 byte (128 bit) và hoàn toàn không phụ thuộc vào cost factor."
+        correctAnswerId: "B"

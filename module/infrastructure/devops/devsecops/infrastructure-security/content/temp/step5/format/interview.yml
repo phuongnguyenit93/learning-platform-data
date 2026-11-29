@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Quản trị danh tính, phân đoạn mạng, hardening và mã hóa"
+    questions:
+      - index: 0
+        question: "Khi đánh giá hạ tầng cloud phục vụ CI/CD, bạn sẽ xác định những tài sản và bề mặt tấn công quan trọng nào, đồng thời phân định trách nhiệm bảo mật giữa nhà cung cấp cloud và đội vận hành ra sao?"
+        knowledge: "Cần nắm phương pháp mô hình hóa tài sản và bề mặt tấn công hạ tầng CI/CD (runner/agent, kho bí mật, artifact registry, IAM role triển khai, mạng kết nối tới môi trường production và trạng thái IaC), kết hợp Mô hình Trách nhiệm Chia sẻ (Shared Responsibility Model) phân biệt lớp nhà cung cấp bảo vệ (hạ tầng vật lý, control plane quản lý) với lớp đội vận hành chịu trách nhiệm (cấu hình IAM, mạng, vá OS trên VM tự quản, bảo vệ bí mật và mã nguồn pipeline)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một runner CI/CD cần triển khai ứng dụng lên cloud, bạn sẽ thiết kế quyền IAM tối thiểu, cơ chế cấp danh tính ngắn hạn và quy trình rà soát quyền như thế nào để hạn chế tác động nếu runner bị xâm nhập?"
+        knowledge: "Cần hiểu nguyên tắc đặc quyền tối thiểu (least privilege) tách quyền theo từng môi trường/dịch vụ thay vì cấp quyền admin chung, cơ chế liên kết danh tính OIDC (Workload Identity Federation) để runner nhận STS token ngắn hạn gắn chặt điều kiện repository/branch thay cho static credentials, cô lập runner theo phiên (ephemeral) và dùng dữ liệu nhật ký API (như IAM Access Analyzer) để rà soát cắt giảm quyền thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thiết kế mạng cho hệ thống gồm máy chủ ứng dụng, cơ sở dữ liệu và dịch vụ quản trị, bạn sẽ phân đoạn subnet, kiểm soát luồng vào ra và giới hạn di chuyển ngang giữa các thành phần như thế nào?"
+        knowledge: "Cần nắm kiến trúc phân vùng tin cậy và phòng thủ theo chiều sâu (defense-in-depth): tách subnet riêng theo tầng (public/DMZ cho cổng vào, private cho ứng dụng, isolated cho DB và management subnet tách biệt), áp dụng tường lửa có trạng thái/phi trạng thái (Security Group, NACL) theo nguyên tắc chặn mặc định cả ingress lẫn egress, loại bỏ IP công khai trực tiếp trên DB/máy quản trị và dùng bastion/Zero Trust tunnel để chặn di chuyển ngang (lateral movement)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng và kiểm chứng baseline hardening cho máy chủ Linux chạy build agent như thế nào, xét đến cấu hình SSH, tài khoản đặc quyền, bản vá, dịch vụ đang mở và khả năng kiểm toán?"
+        knowledge: "Cần nắm chuẩn làm cứng hệ điều hành Linux (như CIS Benchmark) đóng gói vào golden image bất biến: vô hiệu hóa đăng nhập mật khẩu và root qua SSH, giới hạn quyền `sudo` tối thiểu, gỡ bỏ gói/dịch vụ và cổng mạng không cần thiết, bật tự động cập nhật bản vá bảo mật, cấu hình kiểm soát truy cập bắt buộc (SELinux/AppArmor) cùng `auditd`/chuyển log ra ngoài, và kiểm chứng tự động cấu hình bằng công cụ tuân thủ (như OpenSCAP/InSpec)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Đối với dữ liệu và secrets được sử dụng trong hạ tầng DevSecOps, bạn sẽ lựa chọn cơ chế mã hóa khi truyền và khi lưu trữ, quản lý khóa và luân chuyển thông tin nhạy cảm như thế nào?"
+        knowledge: "Cần hiểu phân tách dữ liệu và bí mật: bảo vệ truyền tải bằng TLS 1.2+/mTLS nội bộ, bảo vệ lưu trữ bằng mã hóa tầng khối/object (AES-256) kết hợp KMS (phân quyền giải mã tách khỏi quyền quản trị lưu trữ, bật envelope encryption và chính sách xoay khóa định kỳ), đồng thời nạp secrets động qua Secrets Manager/Vault với thời gian sống ngắn (dynamic/leased secrets) và xoay vòng tự động (rotation) không lưu dạng văn bản thuần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Bảo mật tài nguyên cloud và Kubernetes"
+    questions:
+      - index: 0
+        question: "Nếu một tài nguyên lưu trữ trên cloud bị phát hiện có thể truy cập công khai ngoài dự kiến, bạn sẽ xác minh phạm vi phơi lộ, nguyên nhân cấu hình sai và ảnh hưởng tới dữ liệu như thế nào trước khi khắc phục?"
+        knowledge: "Cần nắm quy trình đánh giá sự cố phơi lộ lưu trữ theo thứ tự ưu tiên: kiểm tra đồng thời nhiều lớp kiểm soát truy cập (resource policy, ACL, cấu hình Block Public Access ở cấp tài khoản/bucket và kết nối qua CDN/presigned URL) để xác định đường truy cập thực sự, đối chiếu nhật ký truy cập dữ liệu (data access logs) để phát hiện có tải xuống trái phép hay không, kiểm tra lịch sử thay đổi (IaC/audit log) tìm nguồn gốc drift trước khi khóa công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một workload Kubernetes yêu cầu chạy container đặc quyền và sử dụng service account, bạn sẽ đánh giá nhu cầu thực tế và áp dụng các kiểm soát RBAC, security context và Pod Security Standards ra sao?"
+        knowledge: "Cần hiểu rủi ro leo thang đặc quyền và chiếm quyền node khi bật `privileged: true`, `hostNetwork`/`hostPID` hoặc gắn token ServiceAccount mặc định. Cần nắm cách thay thế bằng tập quyền tối thiểu: dùng `securityContext` (`runAsNonRoot`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem`, chỉ cấp đúng Linux capability cần thiết thay vì privileged), áp dụng Pod Security Standards mức `Restricted`/`Baseline`, tắt `automountServiceAccountToken` nếu không gọi API và ràng buộc RBAC chặt theo namespace/resource."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế và xác minh NetworkPolicy cho các namespace Kubernetes như thế nào để giới hạn giao tiếp giữa pod, vẫn duy trì kết nối cần thiết và bảo đảm chính sách thực sự được hạ tầng mạng thực thi?"
+        knowledge: "Cần nắm ngữ nghĩa mặc định cho phép tất cả (allow-all) của Kubernetes khi chưa có NetworkPolicy và nguyên tắc áp dụng chính sách `default-deny` (cho cả Ingress và Egress) theo từng namespace trước khi mở chọn lọc theo `podSelector`/`namespaceSelector` (nhớ mở rõ cổng UDP/TCP 53 tới CoreDNS). Đặc biệt phải hiểu NetworkPolicy chỉ có hiệu lực khi CNI plugin của cluster (như Calico, Cilium) hỗ trợ thực thi, nên cần kiểm thử kết nối thực tế giữa các pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm tra Infrastructure as Code và Policy as Code"
+    questions:
+      - index: 0
+        question: "Trong một pull request thay đổi Terraform để mở cổng quản trị ra Internet, bạn sẽ tích hợp quét Infrastructure as Code và đánh giá kết quả như thế nào để ngăn cấu hình nguy hiểm trước khi triển khai?"
+        knowledge: "Cần hiểu vị trí đặt cổng kiểm tra bảo mật IaC trong luồng PR: chạy công cụ phân tích tĩnh (như tfsec, Checkov, Trivy) trên cả mã HCL và tệp kế hoạch đã giải tham số (`terraform plan -out` chuyển sang JSON để bắt các biến truyền động mở `0.0.0.0/0` vào cổng 22/3389). Cần biết cách phân loại mức độ nghiêm trọng, gắn chú thích trực tiếp lên PR, chặn merge khi vi phạm quy tắc nghiêm trọng và đối chiếu bối cảnh mạng trước khi xem xét ngoại lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ triển khai policy as code trong pipeline và tại bước chấp nhận tài nguyên cloud hoặc Kubernetes như thế nào để kiểm soát cấu hình, xử lý ngoại lệ có thời hạn và tránh chính sách làm gián đoạn thay đổi hợp lệ?"
+        knowledge: "Cần nắm kiến trúc phòng ngừa hai lớp với Policy as Code (OPA/Conftest trong CI và Kyverno/OPA Gatekeeper tại Kubernetes Admission Controller hoặc cloud guardrails): triển khai chính sách mới ở chế độ cảnh báo/kiểm toán (dry-run/audit) trước khi chuyển sang chặn (enforce) để đo tác động lên hệ thống đang chạy, đồng thời xây dựng cơ chế ngoại lệ khai báo tường minh (PolicyException) có lý do, người phê duyệt và ngày hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giám sát phát hiện bất thường và ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn log, audit event và chỉ số giám sát nào để phát hiện các hành vi bất thường như tăng quyền IAM, thay đổi firewall hoặc truy cập Kubernetes trái phép, đồng thời giảm cảnh báo nhiễu ra sao?"
+        knowledge: "Cần nắm nguồn tín hiệu cốt lõi cho phát hiện mối đe dọa hạ tầng: Cloud Control Plane Audit Logs (CloudTrail, Activity Log) bắt sự kiện sửa policy IAM/STS/security group, Kubernetes Audit Logs bắt thao tác `exec`, `create RoleBinding`, tạo Pod đặc quyền, kết hợp runtime telemetry (eBPF/Falco) và VPC Flow Logs. Để giảm nhiễu (alert fatigue), cần lọc bỏ hoạt động hợp lệ từ pipeline tự động hóa đã biết và tương quan nhiều sự kiện theo ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu nghi ngờ một Kubernetes workload bị xâm nhập và thông tin xác thực đã bị lộ, bạn sẽ ưu tiên những bước nào để cô lập ảnh hưởng, bảo toàn bằng chứng, thu hồi quyền và khôi phục dịch vụ an toàn?"
+        knowledge: "Cần nắm thứ tự ưu tiên ứng phó sự cố container/cloud: cô lập mạng ngay bằng NetworkPolicy chặn egress/ingress tới pod nghi nhiễm (tránh xóa pod ngay làm mất tiến trình bộ nhớ và filesystem tạm thời), thu thập bằng chứng pháp y (pod logs, container diff, memory/process dump, audit log), thu hồi và xoay vòng toàn bộ secrets/IAM token/ServiceAccount đã cấp cho workload đó, rồi xây dựng lại từ image sạch đã vá lỗ hổng trước khi đưa vào phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

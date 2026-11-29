@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên tắc cốt lõi, kiến trúc PE/PA/PEP và tín hiệu tin cậy"
+    questions:
+      - index: 0
+        question: "Nguyên tắc cốt lõi nào định hướng kiến trúc Zero Trust?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi request đều được đánh giá theo identity, thiết bị và resource."
+            explanation: "Đúng. Zero Trust bác bỏ giả định tin cậy theo vị trí mạng; mọi yêu cầu truy cập đều được xác minh danh tính, trạng thái thiết bị/workload và quyền tối thiểu cho đúng tài nguyên đích."
+          - id: B
+            answer: "Tin cậy mọi thiết bị thuộc mạng doanh nghiệp sau khi xác thực VPN."
+            explanation: "Sai. Tin cậy mặc định thiết bị trong mạng nội bộ hoặc sau khi vào VPN là mô hình bảo mật biên truyền thống, trái với nguyên tắc Zero Trust."
+          - id: C
+            answer: "Chỉ yêu cầu MFA khi người dùng truy cập từ Internet bên ngoài."
+            explanation: "Sai. Zero Trust yêu cầu kiểm soát xác thực mạnh nhất quán cả bên trong lẫn bên ngoài mạng, không miễn trừ truy cập nội bộ."
+          - id: D
+            answer: "Dùng firewall biên để phân biệt người dùng nội bộ với người dùng bên ngoài."
+            explanation: "Sai. Firewall biên chỉ kiểm soát lưu lượng theo vị trí mạng, không đủ để đánh giá danh tính, ngữ cảnh và quyền truy cập từng tài nguyên."
+        correctAnswerId: A
+      - index: 1
+        question: "Một người dùng đã kết nối VPN vào mạng nội bộ; quyết định tin cậy nào phù hợp với Zero Trust?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin cậy phiên cho tới khi người dùng ngắt VPN hoặc đóng trình duyệt."
+            explanation: "Sai. Nếu thiết bị bị nhiễm mã độc hoặc quyền người dùng thay đổi trong lúc kết nối VPN, giữ niềm tin tĩnh suốt phiên sẽ tạo lỗ hổng kéo dài."
+          - id: B
+            answer: "Cho phép mọi dịch vụ nội bộ vì kết nối đã đi qua VPN doanh nghiệp."
+            explanation: "Sai. Mở toàn bộ dịch vụ nội bộ cho người dùng VPN phá vỡ nguyên tắc quyền tối thiểu và mở đường cho di chuyển ngang."
+          - id: C
+            answer: "Xác minh lại identity, posture và quyền cho từng resource được yêu cầu."
+            explanation: "Đúng. Đường hầm VPN chỉ bảo vệ kênh truyền mạng; Zero Trust đòi hỏi mỗi yêu cầu tới từng ứng dụng/resource vẫn phải được xác minh danh tính, trạng thái thiết bị và quyền hạn cụ thể."
+          - id: D
+            answer: "Chỉ kiểm tra danh tính lại khi địa chỉ IP của người dùng thay đổi."
+            explanation: "Sai. Rủi ro danh tính và thiết bị vẫn có thể phát sinh ngay cả khi địa chỉ IP không thay đổi."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong kiến trúc Zero Trust theo mô hình policy decision và enforcement, các thành phần PE, PA và PEP phối hợp thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "PE thực thi lưu lượng, PA đánh giá rủi ro, PEP quản lý danh tính."
+            explanation: "Sai. Vai trò bị đảo lộn: thực thi lưu lượng tại điểm truy cập là PEP, còn đánh giá chính sách quyết định là PE."
+          - id: B
+            answer: "PE quyết định policy; PA cấu hình PEP; PEP áp dụng kiểm soát."
+            explanation: "Đúng. Theo NIST SP 800-207, Policy Engine (PE) ra quyết định cấp/từ chối/thu hồi dựa trên policy và tín hiệu, Policy Administrator (PA) thiết lập/ngắt phiên trên đường truyền thông qua lệnh tới Policy Enforcement Point (PEP)."
+          - id: C
+            answer: "PE quản lý thiết bị, PA xác minh MFA, PEP phát hành chứng thư."
+            explanation: "Sai. Quản lý thiết bị (MDM/UEM), xác minh MFA (IdP) và cấp chứng thư (PKI) là các hệ thống nguồn tín hiệu đầu vào cho PE chứ không phải vai trò của PE/PA/PEP."
+          - id: D
+            answer: "PE thu thập log, PA lưu trữ telemetry, PEP phân tích threat intelligence."
+            explanation: "Sai. Thu thập log, lưu trữ telemetry và phân tích threat intelligence là nhiệm vụ của hệ thống giám sát/SIEM cung cấp tín hiệu cho Control Plane."
+        correctAnswerId: B
+      - index: 3
+        question: "Policy Engine chịu trách nhiệm chính cho hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết lập tunnel mạng giữa client và resource sau khi có yêu cầu."
+            explanation: "Sai. Việc thiết lập hoặc đóng đường kết nối qua PEP do Policy Administrator (PA) điều phối sau khi có quyết định."
+          - id: B
+            answer: "Đánh giá policy và tín hiệu để cấp, từ chối hoặc thu hồi quyền."
+            explanation: "Đúng. Policy Engine là bộ não ra quyết định của Zero Trust Control Plane, tổng hợp chính sách tổ chức và các tín hiệu ngữ cảnh để quyết định cho phép, chặn hoặc thu hồi truy cập."
+          - id: C
+            answer: "Chuyển cấu hình enforcement tới PEP theo quyết định đã được tạo."
+            explanation: "Sai. Giao tiếp lệnh cấu hình/phiên xuống PEP là trách nhiệm của Policy Administrator."
+          - id: D
+            answer: "Thu thập log endpoint rồi lưu vào kho telemetry dùng chung."
+            explanation: "Sai. PE tiêu thụ dữ liệu telemetry từ EDR/SIEM để đánh giá policy chứ không đóng vai trò hệ thống thu thập log endpoint."
+        correctAnswerId: B
+      - index: 4
+        question: "Policy Administrator đảm nhiệm vai trò nào trong luồng cấp quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đạo PEP thiết lập hoặc chấm dứt đường truy cập theo quyết định."
+            explanation: "Đúng. Policy Administrator nhận quyết định từ Policy Engine và gửi lệnh cấu hình phiên, cấp credential tạm thời hoặc ngắt kết nối tại Policy Enforcement Point."
+          - id: B
+            answer: "Đánh giá trực tiếp mọi tín hiệu và tự đưa ra quyết định cuối cùng."
+            explanation: "Sai. Đánh giá tín hiệu và ra quyết định policy là vai trò của Policy Engine, không phải Policy Administrator."
+          - id: C
+            answer: "Xác minh mật khẩu người dùng và đăng ký thiết bị mới trong directory."
+            explanation: "Sai. Xác thực mật khẩu và đăng ký thiết bị thuộc về IdP và hệ thống quản lý thiết bị."
+          - id: D
+            answer: "Phân tích log bảo mật để phát hiện hành vi bất thường của workload."
+            explanation: "Sai. Phân tích bất thường thuộc về hệ thống SIEM/EDR/UEBA, cung cấp tín hiệu rủi ro đầu vào cho PE."
+        correctAnswerId: A
+      - index: 5
+        question: "Policy Enforcement Point thực hiện chức năng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính điểm rủi ro tổng thể và xây dựng policy cho toàn tổ chức."
+            explanation: "Sai. Tính điểm rủi ro và đánh giá policy nằm ở Control Plane (Policy Engine), tách biệt khỏi Data Plane."
+          - id: B
+            answer: "Cấp danh tính cho người dùng và phát hành token truy cập dài hạn."
+            explanation: "Sai. Cấp phát danh tính và token là nhiệm vụ của IdP/Authorization Server; Zero Trust ưu tiên credential ngắn hạn."
+          - id: C
+            answer: "Đồng bộ thuộc tính thiết bị và nhóm người dùng giữa các directory."
+            explanation: "Sai. Đồng bộ thuộc tính thuộc lớp quản trị danh tính và thiết bị, không phải chức năng thực thi ở điểm chặn lưu lượng."
+          - id: D
+            answer: "Áp dụng quyết định cho phép hoặc từ chối tại điểm truy cập tới resource."
+            explanation: "Đúng. PEP nằm trên Data Plane ngay trước tài nguyên (dưới dạng proxy, gateway hoặc agent), chịu trách nhiệm kích hoạt, giám sát và chấm dứt kết nối theo chỉ thị từ PA/PE."
+        correctAnswerId: D
+      - index: 6
+        question: "Những tín hiệu nào nên được Policy Engine xem xét khi đánh giá một yêu cầu truy cập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP nguồn và việc request có xuất phát từ mạng nội bộ hay không."
+            explanation: "Sai. Chỉ dựa vào IP nguồn và vị trí mạng nội bộ bỏ qua danh tính, tình trạng thiết bị và mức độ nhạy cảm của tài nguyên."
+          - id: B
+            answer: "Identity, device posture, resource sensitivity, hành vi và context."
+            explanation: "Đúng. Policy Engine cần đánh giá đa chiều kết hợp danh tính đã xác thực, tình trạng tuân thủ thiết bị, phân loại độ nhạy của tài nguyên đích, bất thường hành vi và ngữ cảnh truy cập."
+          - id: C
+            answer: "Tên miền của thiết bị và số lần người dùng đăng nhập trong tuần."
+            explanation: "Sai. Các thông tin đơn lẻ này không phản ánh tình trạng bảo mật hiện tại của thiết bị hay rủi ro của hành động đang yêu cầu."
+          - id: D
+            answer: "Nhóm phòng ban và vị trí văn phòng được khai báo khi tạo tài khoản."
+            explanation: "Sai. Dữ liệu hành chính tĩnh lúc tạo tài khoản không phản ánh ngữ cảnh rủi ro thực tế tại thời điểm truy cập."
+        correctAnswerId: B
+      - index: 7
+        question: "Đánh giá device posture nên dựa trên bằng chứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP, tên máy và hệ điều hành do client tự khai trong request."
+            explanation: "Sai. Thông tin tự khai (như User-Agent hay hostname) có thể bị giả mạo tùy ý bằng công cụ gửi HTTP request."
+          - id: B
+            answer: "Vị trí địa lý ước lượng và tên trình duyệt của người dùng cuối."
+            explanation: "Sai. Vị trí địa lý hay tên trình duyệt không cho biết thiết bị có được vá lỗi, mã hóa ổ đĩa hay có EDR bảo vệ hay không."
+          - id: C
+            answer: "Số lượng ứng dụng cài đặt mà người dùng khai báo khi đăng ký thiết bị."
+            explanation: "Sai. Khai báo thủ công ban đầu nhanh chóng lỗi thời và không phải bằng chứng xác thực tình trạng bảo mật hiện tại."
+          - id: D
+            answer: "Tình trạng quản lý, bản vá, mã hóa, EDR và cấu hình bảo mật thiết bị."
+            explanation: "Đúng. Tín hiệu device posture tin cậy phải thu từ chứng thư thiết bị, MDM/UEM và EDR để kiểm chứng thiết bị được quản lý, đã mã hóa đĩa, cập nhật bản vá, không jailbreak/root và agent bảo vệ đang hoạt động."
+        correctAnswerId: D
+      - index: 8
+        question: "Workload identity nên được thiết kế theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chung một API key dài hạn cho mọi dịch vụ cùng môi trường."
+            explanation: "Sai. Dùng chung khóa dài hạn giữa các dịch vụ làm mất khả năng cô lập quyền tối thiểu và khó truy vết/thu hồi khi một dịch vụ bị xâm nhập."
+          - id: B
+            answer: "Tin cậy workload theo subnet triển khai mà không cần xác minh danh tính."
+            explanation: "Sai. Tin theo subnet vi phạm Zero Trust; kẻ tấn công chiếm được một pod/VM trong subnet sẽ giả danh mọi dịch vụ khác."
+          - id: C
+            answer: "Danh tính workload riêng và credential ngắn hạn theo resource."
+            explanation: "Đúng. Mỗi workload có định danh mật mã riêng (như SPIFFE/SVID, mTLS cert hoặc cloud IAM/OIDC workload identity) kèm chứng thực ngắn hạn tự xoay vòng và chỉ cấp quyền đúng tài nguyên cần thiết."
+          - id: D
+            answer: "Lưu secret trong image để mọi replica có thể khởi động độc lập."
+            explanation: "Sai. Nhúng secret tĩnh vào container image khiến bí mật bị lộ trong registry/layer và không xoay vòng linh hoạt theo từng phiên."
+        correctAnswerId: C
+      - index: 9
+        question: "Conditional access nên kết hợp những yếu tố nào khi quyết định cho phép truy cập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP, thời gian trong ngày và tên trình duyệt đang sử dụng."
+            explanation: "Sai. Thiếu đánh giá danh tính mạnh, tình trạng thiết bị và mức độ nhạy cảm của tài nguyên đích."
+          - id: B
+            answer: "Danh tính, độ mạnh xác thực, device posture, rủi ro và độ nhạy tài nguyên."
+            explanation: "Đúng. Conditional access tổng hợp độ tin cậy xác thực (như MFA chống phishing/passkey), trạng thái thiết bị, tín hiệu rủi ro phiên/người dùng và yêu cầu bảo vệ tương ứng với độ nhạy của ứng dụng/dữ liệu đích."
+          - id: C
+            answer: "Nhóm directory, vị trí văn phòng và trạng thái kết nối VPN hiện tại."
+            explanation: "Sai. Dựa vào vị trí văn phòng và trạng thái VPN là tư duy tin cậy theo mạng truyền thống, bỏ qua posture thiết bị và rủi ro động."
+          - id: D
+            answer: "Loại mạng truy cập và số lần người dùng đã mở ứng dụng trong ngày."
+            explanation: "Sai. Các thông số này không đủ để đánh giá độ tin cậy xác thực hay rủi ro truy cập tài nguyên nhạy cảm."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Quyền tối thiểu, phân đoạn mạng, ZTNA và đánh giá liên tục"
+    questions:
+      - index: 0
+        question: "Least privilege trong Zero Trust được áp dụng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp role rộng cho người dùng rồi dựa vào audit để phát hiện lạm dụng."
+            explanation: "Sai. Để quyền dư thừa thường trực và chỉ trông chờ hậu kiểm tạo cửa sổ rủi ro lớn trước khi phát hiện sự cố."
+          - id: B
+            answer: "Cho phép mọi thao tác trong subnet nếu người dùng đã qua MFA."
+            explanation: "Sai. Đã qua MFA chỉ chứng minh danh tính người dùng mạnh, không phải căn cứ để mở toàn bộ thao tác trong một subnet."
+          - id: C
+            answer: "Giới hạn principal theo resource, action và thời gian cần thiết."
+            explanation: "Đúng. Zero Trust thực thi quyền tối thiểu ở mức chi tiết (granular): đúng chủ thể, đúng tài nguyên, đúng hành động được phép và chỉ trong khoảng thời gian cần thiết."
+          - id: D
+            answer: "Dùng cùng quyền mặc định cho mọi ứng dụng có mức độ nhạy cảm tương tự."
+            explanation: "Sai. Mỗi ứng dụng có phạm vi nghiệp vụ và đối tượng khác nhau; cấp quyền mặc định giống nhau gây dư thừa quyền chéo."
+        correctAnswerId: C
+      - index: 1
+        question: "Just-in-Time access giúp giảm rủi ro đặc quyền ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền quản trị thường trực cho nhóm vận hành để xử lý nhanh."
+            explanation: "Sai. Quyền quản trị thường trực (standing privilege) làm tăng rủi ro tài khoản quản trị bị chiếm đoạt bất cứ lúc nào."
+          - id: B
+            answer: "Chỉ yêu cầu người dùng ghi lý do sau khi hoàn tất thao tác đặc quyền."
+            explanation: "Sai. Hậu kiểm không ngăn được hành vi lạm dụng hoặc sai sót diễn ra trước đó."
+          - id: C
+            answer: "Dùng tài khoản chia sẻ và luân phiên mật khẩu sau mỗi ca trực."
+            explanation: "Sai. Tài khoản dùng chung làm mất khả năng quy trách nhiệm về từng cá nhân thực hiện thao tác."
+          - id: D
+            answer: "Cấp quyền cao tạm thời khi cần, sau phê duyệt và tự động hết hạn."
+            explanation: "Đúng. JIT access loại bỏ đặc quyền thường trực: quyền nâng cao chỉ kích hoạt theo yêu cầu đã được duyệt với phạm vi hẹp và tự thu hồi khi hết TTL."
+        correctAnswerId: D
+      - index: 2
+        question: "Microsegmentation nhằm đạt mục tiêu bảo mật nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn toàn bộ lưu lượng Internet nhưng giữ kết nối nội bộ mặc định."
+            explanation: "Sai. Mở kết nối nội bộ mặc định đi ngược mục tiêu cô lập của microsegmentation và tạo đường cho di chuyển ngang."
+          - id: B
+            answer: "Tách subnet theo phòng ban mà không kiểm soát luồng giữa các subnet."
+            explanation: "Sai. Chỉ chia subnet mà thiếu chính sách lọc lưu lượng giữa các phân đoạn không mang lại khả năng ngăn chặn truy cập trái phép."
+          - id: C
+            answer: "Mã hóa mọi kết nối nội bộ nhưng không xét principal hoặc resource."
+            explanation: "Sai. Mã hóa đường truyền mà không kiểm soát ai được phép gọi tài nguyên nào vẫn cho phép workload bị xâm nhập tấn công các dịch vụ khác."
+          - id: D
+            answer: "Giới hạn lưu lượng east-west theo workload và quan hệ cần thiết."
+            explanation: "Đúng. Microsegmentation chia nhỏ ranh giới kiểm soát tới từng workload/dịch vụ, chỉ cho phép các luồng east-west hợp lệ đã xác định để cô lập sự cố và chặn di chuyển ngang."
+        correctAnswerId: D
+      - index: 3
+        question: "Chính sách mặc định phù hợp cho luồng east-west giữa các workload là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Allow mặc định giữa workload cùng cluster để giảm độ trễ ứng dụng."
+            explanation: "Sai. Allow mặc định giữa các workload trong cùng cluster cho phép mã độc từ một container yếu tấn công sang toàn bộ dịch vụ khác."
+          - id: B
+            answer: "Deny mặc định và chỉ mở các luồng đã được xác định, phê duyệt."
+            explanation: "Đúng. Áp dụng nguyên tắc default deny cho lưu lượng east-west kết hợp allowlist theo danh tính workload, cổng và giao thức cần thiết."
+          - id: C
+            answer: "Cho phép theo dải IP nguồn và chỉ kiểm tra danh tính tại gateway biên."
+            explanation: "Sai. IP nguồn của workload động (như pod/VM) dễ thay đổi và kiểm tra ở gateway biên không bảo vệ các luồng giao tiếp nội bộ."
+          - id: D
+            answer: "Chỉ chặn port có dấu hiệu tấn công đã xuất hiện trong log."
+            explanation: "Sai. Chặn phản ứng theo danh sách đen (blocklist) luôn chậm hơn kẻ tấn công và bỏ sót các dịch vụ mở thừa."
+        correctAnswerId: B
+      - index: 4
+        question: "Khác biệt quan trọng giữa ZTNA và VPN truyền thống là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ZTNA tạo tunnel mạng toàn phần; VPN chỉ cho phép từng ứng dụng riêng lẻ."
+            explanation: "Sai. Mô tả này bị đảo ngược: VPN truyền thống thường nối thiết bị vào một vùng mạng/subnet, còn ZTNA cấp quyền chi tiết tới từng ứng dụng/tài nguyên."
+          - id: B
+            answer: "ZTNA chỉ mã hóa kết nối; VPN thực hiện xác minh danh tính liên tục."
+            explanation: "Sai. Chính ZTNA mới kết hợp kiểm tra danh tính, device posture và ngữ cảnh liên tục cho từng ứng dụng thay vì chỉ mở tunnel."
+          - id: C
+            answer: "ZTNA cấp quyền theo ứng dụng/resource; VPN thường mở kết nối ở mức mạng."
+            explanation: "Đúng. ZTNA ẩn hạ tầng mạng phía sau broker/PEP và chỉ cho phép truy cập đúng ứng dụng đã cấp quyền sau khi kiểm tra danh tính và posture, giảm bề mặt quét mạng so với VPN truyền thống."
+          - id: D
+            answer: "Hai công nghệ tương đương nếu cả hai đều yêu cầu MFA khi đăng nhập."
+            explanation: "Sai. MFA lúc đăng nhập chưa giải quyết việc kiểm soát truy cập chi tiết ở tầng ứng dụng hay đánh giá lại posture liên tục trong suốt phiên như ZTNA."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao triển khai VPN không tự động đồng nghĩa với Zero Trust?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "VPN luôn bỏ qua mã hóa nên không thể đáp ứng bất kỳ yêu cầu Zero Trust nào."
+            explanation: "Sai. VPN có mã hóa đường truyền qua mạng không tin cậy, nhưng mã hóa kênh truyền chỉ là một phần nhỏ chứ không phải toàn bộ kiến trúc Zero Trust."
+          - id: B
+            answer: "VPN chỉ phù hợp cho người dùng ẩn danh và không hỗ trợ xác thực danh tính."
+            explanation: "Sai. VPN doanh nghiệp có xác thực người dùng/chứng thư lúc thiết lập tunnel, nhưng hạn chế nằm ở mô hình tin cậy rộng sau khi kết nối."
+          - id: C
+            answer: "VPN chỉ tạo tunnel, không tự đánh giá quyền từng resource liên tục."
+            explanation: "Đúng. Nếu sau khi vào VPN thiết bị được nối vào dải mạng nội bộ rộng mà không đánh giá liên tục posture, rủi ro và phân quyền chi tiết tới từng tài nguyên thì chưa đạt Zero Trust."
+          - id: D
+            answer: "VPN tự động phân đoạn workload và đánh giá device posture theo thời gian thực."
+            explanation: "Sai. Bản thân VPN truyền thống không cung cấp microsegmentation cho workload nội bộ hay đánh giá posture liên tục."
+        correctAnswerId: C
+      - index: 6
+        question: "Continuous evaluation có ý nghĩa gì sau khi phiên truy cập đã được cấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xác minh một lần khi mở phiên rồi giữ quyền đến khi hết hạn."
+            explanation: "Sai. Tin cậy tĩnh cho tới hết phiên cho phép phiên tiếp tục hoạt động ngay cả khi thiết bị bị nhiễm mã độc hoặc tài khoản bị khóa giữa phiên."
+          - id: B
+            answer: "Đánh giá lại tín hiệu và điều chỉnh hoặc thu hồi quyền trong suốt phiên."
+            explanation: "Đúng. Continuous evaluation liên tục theo dõi thay đổi về posture thiết bị, bất thường hành vi, trạng thái tài khoản/nhóm và threat intel để step-up MFA, hạ quyền hoặc thu hồi phiên kịp thời."
+          - id: C
+            answer: "Gia hạn session định kỳ mà không đánh giá thay đổi danh tính hoặc thiết bị."
+            explanation: "Sai. Tự động gia hạn mà bỏ qua tín hiệu mới đi ngược bản chất thích ứng của đánh giá liên tục."
+          - id: D
+            answer: "Chỉ đánh giá lại khi người dùng thay đổi địa chỉ IP công khai."
+            explanation: "Sai. Nhiều thay đổi rủi ro nghiêm trọng (như tắt EDR, lộ token trên cùng máy, thay đổi vai trò) diễn ra ngay trên cùng một địa chỉ IP."
+        correctAnswerId: B
+      - index: 7
+        question: "Thiết bị đang truy cập bị mất trạng thái compliant; hệ thống nên phản ứng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên quyền đến hết phiên vì posture chỉ có ý nghĩa lúc đăng nhập."
+            explanation: "Sai. Nếu thiết bị mất tuân thủ giữa phiên (ví dụ tắt mã hóa, EDR báo xâm nhập) mà vẫn giữ nguyên quyền thì rủi ro rò rỉ dữ liệu xảy ra ngay."
+          - id: B
+            answer: "Chuyển thiết bị sang mạng nội bộ tin cậy để tránh gián đoạn công việc."
+            explanation: "Sai. Đưa thiết bị không đạt chuẩn vào vùng tin cậy cao hơn làm tăng nguy cơ lây lan sang hệ thống nội bộ."
+          - id: C
+            answer: "Hạ quyền hoặc chấm dứt phiên theo policy khi posture không còn đạt."
+            explanation: "Đúng. Policy Engine và PA/PEP cần phản ứng tự động theo mức độ vi phạm: thu hồi phiên truy cập tài nguyên nhạy cảm hoặc cô lập thiết bị tới khi khắc phục tuân thủ."
+          - id: D
+            answer: "Bỏ qua tín hiệu thiết bị và chỉ đánh giá lại sau lần đăng nhập kế tiếp."
+            explanation: "Sai. Chờ đến lần đăng nhập sau mới kiểm tra làm chậm phản ứng trước thiết bị đang bị xâm phạm."
+        correctAnswerId: C
+      - index: 8
+        question: "Risk score nên được sử dụng ra sao trong quyết định truy cập động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết hợp mức độ tin cậy, tác động resource và ngưỡng policy có thể giải thích."
+            explanation: "Đúng. Risk score cần đi kèm ngữ cảnh độ nhạy/tác động của tài nguyên đích, có quy tắc ngưỡng rõ ràng (allow / step-up / deny) và lý do minh bạch để kiểm toán, điều chỉnh."
+          - id: B
+            answer: "Dùng điểm rủi ro làm quyền truy cập trực tiếp mà không xét resource."
+            explanation: "Sai. Một người dùng có điểm rủi ro thấp cũng không được truy cập tài nguyên ngoài phạm vi quyền hạn được cấp; risk score bổ trợ chứ không thay thế phân quyền."
+          - id: C
+            answer: "Cộng mọi tín hiệu thành một điểm cố định dùng chung cho tất cả ứng dụng."
+            explanation: "Sai. Ngưỡng rủi ro chấp nhận được đối với tài nguyên công khai nội bộ khác hoàn toàn với hệ thống tài chính hay quản trị hạ tầng."
+          - id: D
+            answer: "Chỉ dùng điểm rủi ro để gửi báo cáo, không ảnh hưởng quyết định truy cập."
+            explanation: "Sai. Trong Zero Trust, tín hiệu rủi ro động phải tham gia vào phản ứng thích ứng (adaptive access) như yêu cầu step-up MFA hoặc chặn truy cập bất thường."
+        correctAnswerId: A
+      - index: 9
+        question: "Policy decision cache cần được thiết kế thế nào để không giữ quyền đã lỗi thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ quyết định Allow đến khi người dùng đăng xuất để giảm tải policy engine."
+            explanation: "Sai. Nếu quyền bị thu hồi hoặc thiết bị mất compliant giữa phiên, giữ cache Allow tới khi đăng xuất sẽ làm mất hiệu lực thu hồi tức thời."
+          - id: B
+            answer: "Giới hạn TTL, ràng buộc context và hỗ trợ invalidation khi policy thay đổi."
+            explanation: "Đúng. Cache tại PEP phải dùng khóa cache gồm đầy đủ principal/resource/action/context phiên, đặt TTL ngắn phù hợp rủi ro và có cơ chế đẩy/xóa cache ngay khi có sự kiện thu hồi hoặc đổi policy."
+          - id: C
+            answer: "Cache theo địa chỉ IP để tái sử dụng quyền giữa các thiết bị cùng mạng."
+            explanation: "Sai. Cache theo IP khiến người dùng khác đi qua cùng NAT/proxy thừa hưởng nhầm quyết định phân quyền của người trước."
+          - id: D
+            answer: "Bỏ cache mọi quyết định để mỗi request phải gọi toàn bộ hệ thống directory."
+            explanation: "Sai. Không có phân tầng hay cache hợp lý dễ gây quá tải độ trễ cho Control Plane; giải pháp đúng là cache có kiểm soát TTL và invalidation."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Giám sát telemetry, kiến trúc hybrid/legacy và quản trị truy cập đặc biệt"
+    questions:
+      - index: 0
+        question: "Telemetry nào hỗ trợ đánh giá liên tục trong kiến trúc Zero Trust?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IdP, EDR, posture, SIEM, threat intel và resource telemetry."
+            explanation: "Đúng. Đánh giá liên tục cần tín hiệu tổng hợp từ nhiều lớp gồm danh tính (IdP), thiết bị đầu cuối (EDR/MDM posture), tương quan nhật ký (SIEM), tình báo đe dọa và hành vi trên tài nguyên đích."
+          - id: B
+            answer: "Chỉ firewall log và danh sách địa chỉ IP được phép truy cập."
+            explanation: "Sai. Log firewall và IP không cung cấp ngữ cảnh danh tính người dùng, trạng thái bảo mật thiết bị hay hành vi bất thường ở tầng ứng dụng."
+          - id: C
+            answer: "Chỉ log đăng nhập thành công cùng số lượng request từ từng subnet."
+            explanation: "Sai. Chỉ đếm đăng nhập thành công và lưu lượng theo subnet sẽ bỏ sót mã độc endpoint, truy cập trái phép trong phiên hoặc lạm dụng API."
+          - id: D
+            answer: "Thông tin thiết bị do người dùng tự nhập trong biểu mẫu onboarding."
+            explanation: "Sai. Dữ liệu khai báo thủ công tĩnh lúc onboarding không phản ánh tình trạng rủi ro thời gian thực của thiết bị."
+        correctAnswerId: A
+      - index: 1
+        question: "Audit record cho một quyết định truy cập nên lưu những dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Principal, resource, action, context, policy version và kết quả."
+            explanation: "Đúng. Lưu đủ định danh chủ thể, tài nguyên đích, thao tác, ngữ cảnh đánh giá (thiết bị/rủi ro), phiên bản policy đã áp dụng và quyết định Allow/Deny giúp điều tra sự cố và giải trình kiểm toán chính xác."
+          - id: B
+            answer: "Chỉ lưu địa chỉ IP và kết quả allow hoặc deny để giảm dung lượng log."
+            explanation: "Sai. Thiếu principal, resource và lý do/phiên bản policy khiến đội bảo mật không thể truy vết người thực hiện hay lý do cấp quyền."
+          - id: C
+            answer: "Chỉ lưu tên người dùng và thời gian đăng nhập gần nhất của họ."
+            explanation: "Sai. Chỉ lưu thông tin đăng nhập không phản ánh từng quyết định truy cập theo từng tài nguyên trong kiến trúc Zero Trust."
+          - id: D
+            answer: "Lưu toàn bộ payload ứng dụng thay cho thông tin về quyết định policy."
+            explanation: "Sai. Lưu toàn bộ payload vừa tốn dung lượng vừa có nguy cơ làm lộ dữ liệu nhạy cảm/bí mật mà không cho biết policy nào đã quyết định truy cập."
+        correctAnswerId: A
+      - index: 2
+        question: "Để tránh Policy Engine hoặc Policy Administrator trở thành điểm lỗi đơn, kiến trúc nên có đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt toàn bộ quyết định và enforcement trên một máy chủ duy nhất."
+            explanation: "Sai. Gom toàn bộ vào một máy chủ đơn lẻ tạo trực tiếp điểm lỗi duy nhất (single point of failure) làm gián đoạn toàn hệ thống khi bảo trì hoặc gặp sự cố."
+          - id: B
+            answer: "Tắt kiểm tra policy khi control plane quá tải để giữ mọi dịch vụ hoạt động."
+            explanation: "Sai. Tắt kiểm tra policy (fail open) khi quá tải mở đường cho kẻ tấn công cố tình gây tải cao để vượt qua kiểm soát bảo mật."
+          - id: C
+            answer: "Sao chép log sau mỗi ngày để có thể khôi phục policy khi cần."
+            explanation: "Sai. Sao lưu log theo ngày không giúp duy trì tính sẵn sàng thời gian thực khi PE/PA bị gián đoạn."
+          - id: D
+            answer: "Dự phòng, health check, state nhất quán và failover đã thử."
+            explanation: "Đúng. Control plane của Zero Trust cần triển khai đa node/đa vùng có tính sẵn sàng cao, kiểm tra sức khỏe tự động, đồng bộ trạng thái/policy nhất quán và diễn tập failover định kỳ."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong cloud, cách nào phù hợp để bảo vệ quyền truy cập giữa workload và tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chung một role quản trị cho mọi workload trong cùng cloud account."
+            explanation: "Sai. Dùng chung một role quản trị phá vỡ quyền tối thiểu và mở rộng bán kính ảnh hưởng ra toàn bộ cloud account khi một workload bị lộ."
+          - id: B
+            answer: "Dùng workload identity và quyền IAM giới hạn theo resource, action."
+            explanation: "Đúng. Mỗi workload sử dụng danh tính do nền tảng cloud cấp (IAM role/workload identity federation) kèm chính sách IAM giới hạn chính xác tài nguyên đích và thao tác cần thiết."
+          - id: C
+            answer: "Tin cậy mọi workload có private IP thuộc virtual network của tổ chức."
+            explanation: "Sai. Tin theo private IP trong VPC bỏ qua phân tách quyền giữa các dịch vụ chạy cùng mạng ảo."
+          - id: D
+            answer: "Lưu access key dài hạn trong image và chỉ giới hạn quyền ở firewall."
+            explanation: "Sai. Access key tĩnh lưu trong image dễ bị trích xuất và firewall mạng không kiểm soát được quyền chi tiết ở mức API cloud IAM."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi áp dụng Zero Trust cho môi trường hybrid, điều gì cần được thống nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Identity, policy, resource classification, telemetry và enforcement."
+            explanation: "Đúng. Môi trường hybrid gồm cả on-premises và đa cloud cần liên kết thống nhất nguồn danh tính, mô hình chính sách, phân loại độ nhạy tài nguyên, thu thập telemetry và điểm thực thi để tránh tạo khoảng trống ở vùng chuyển tiếp."
+          - id: B
+            answer: "Chỉ dải IP riêng và giao thức VPN giữa các trung tâm dữ liệu."
+            explanation: "Sai. Chỉ kết nối IP và VPN giữa các site mới giải quyết tầng truyền dẫn mạng, chưa thống nhất được danh tính, phân loại dữ liệu và chính sách truy cập."
+          - id: C
+            answer: "Cấu hình firewall biên và danh sách subnet được phép trao đổi dữ liệu."
+            explanation: "Sai. Quy tắc firewall biên và subnet chỉ là một phần kiểm soát mạng, không thay thế kiểm soát danh tính và thiết bị đồng bộ trên môi trường hybrid."
+          - id: D
+            answer: "Nhà cung cấp cloud và on-premises dùng cùng một dải địa chỉ mạng."
+            explanation: "Sai. Trùng dải địa chỉ IP thực tế còn gây xung đột định tuyến chứ không phải điều kiện thống nhất bảo mật Zero Trust."
+        correctAnswerId: A
+      - index: 5
+        question: "Di chuyển ứng dụng legacy chưa hỗ trợ xác thực hiện đại nên bắt đầu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay toàn bộ ứng dụng cũ ngay lập tức trước khi phân tích phụ thuộc."
+            explanation: "Sai. Thay thế nóng không kiểm kê phụ thuộc rất dễ làm đứt nghiệp vụ quan trọng đang vận hành."
+          - id: B
+            answer: "Cho phép ứng dụng cũ truy cập mọi mạng nội bộ để tránh thay đổi luồng."
+            explanation: "Sai. Giữ quyền truy cập mạng nội bộ rộng cho ứng dụng cũ nhiều lỗ hổng biến nó thành bàn đạp cho kẻ tấn công xâm nhập sâu."
+          - id: C
+            answer: "Tắt xác minh người dùng tại gateway vì ứng dụng chưa hỗ trợ identity hiện đại."
+            explanation: "Sai. Khi ứng dụng cũ chưa tự xác thực hiện đại được thì càng cần đặt kiểm soát xác thực mạnh tại gateway/PEP phía trước."
+          - id: D
+            answer: "Kiểm kê luồng, đặt gateway kiểm soát và áp dụng biện pháp bù có giới hạn."
+            explanation: "Đúng. Tiếp cận từng bước an toàn: lập bản đồ luồng dữ liệu, bọc ứng dụng cũ sau ZTNA/identity-aware proxy (PEP), cô lập phân đoạn chặt và áp dụng biện pháp bù (compensating controls) cho tới khi nâng cấp."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi dịch vụ điều khiển policy tạm thời mất kết nối, PEP nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng policy cache có giới hạn và mức quyền an toàn theo độ nhạy resource."
+            explanation: "Đúng. PEP cần áp dụng cơ chế suy giảm an toàn được thiết kế trước: fail-closed với tài nguyên nhạy cảm/hành động đặc quyền, hoặc chỉ dùng bản cache policy đã ký có TTL ngắn cho luồng ít rủi ro theo chính sách."
+          - id: B
+            answer: "Cho phép mọi request mới và giữ quyền cũ vô thời hạn khi policy lỗi."
+            explanation: "Sai. Cho phép mọi request mới khi control plane mất kết nối là fail-open cực kỳ nguy hiểm."
+          - id: C
+            answer: "Tắt PEP trên toàn hệ thống để các ứng dụng tự quyết định truy cập."
+            explanation: "Sai. Tắt PEP bỏ toàn bộ lớp thực thi thống nhất và mở truy cập trực tiếp không kiểm soát vào ứng dụng."
+          - id: D
+            answer: "Chuyển mọi resource sang chế độ public cho đến khi control plane phục hồi."
+            explanation: "Sai. Công khai toàn bộ tài nguyên nội bộ khi gặp sự cố sẽ làm rò rỉ dữ liệu ngay lập tức."
+        correctAnswerId: A
+      - index: 7
+        question: "Phát hiện danh tính người dùng bị compromise trong lúc phiên vẫn hoạt động; hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ phiên hết hạn tự nhiên để tránh tác động tới người dùng hợp lệ."
+            explanation: "Sai. Chờ phiên tự hết hạn để kẻ tấn công tiếp tục trích xuất dữ liệu hoặc nâng quyền trong suốt thời gian còn lại."
+          - id: B
+            answer: "Chỉ đổi mật khẩu mà không đánh giá token hoặc session đã phát hành."
+            explanation: "Sai. Đổi mật khẩu không tự động vô hiệu hóa các access/refresh token hoặc cookie phiên đang hoạt động ở nhiều hệ thống nếu không thu hồi chủ động."
+          - id: C
+            answer: "Thu hồi session/token, đánh giá lại risk và chặn các resource nhạy cảm."
+            explanation: "Đúng. Cần phản ứng ngay qua Control Plane (PA/PEP) để chấm dứt toàn bộ phiên và thu hồi token hiện hành, nâng mức rủi ro tài khoản, chặn truy cập tài nguyên nhạy cảm và yêu cầu xác thực lại an toàn."
+          - id: D
+            answer: "Cho phép tiếp tục truy cập nếu request vẫn đi từ địa chỉ IP quen thuộc."
+            explanation: "Sai. Kẻ tấn công có thể đang điều khiển từ chính thiết bị của nạn nhân hoặc qua proxy cùng dải IP quen thuộc."
+        correctAnswerId: C
+      - index: 8
+        question: "Break-glass access nên được quản trị theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng thường xuyên cho tác vụ quản trị để kiểm tra tài khoản còn hoạt động."
+            explanation: "Sai. Break-glass chỉ dành cho tình huống khẩn cấp; việc sử dụng hằng ngày làm mất ranh giới giám sát bất thường (nên kiểm tra định kỳ qua diễn tập có kiểm soát)."
+          - id: B
+            answer: "Chia sẻ credential khẩn cấp cho đội trực và không ghi log để bảo mật."
+            explanation: "Sai. Không ghi log làm mất hoàn toàn khả năng kiểm toán xem ai đã kích hoạt quyền cứu hộ khẩn cấp."
+          - id: C
+            answer: "Bỏ MFA và mọi bước xác minh để giảm thời gian phản ứng sự cố."
+            explanation: "Sai. Tài khoản break-glass có quyền tối cao nên càng cần xác thực mạnh (như khóa phần cứng FIDO2 lưu két an toàn) và kiểm soát truy cập chặt."
+          - id: D
+            answer: "Cô lập, phê duyệt nhiều bên, thời hạn ngắn và audit sau sử dụng."
+            explanation: "Đúng. Tài khoản break-glass phải được tách biệt khỏi hạ tầng IdP thông thường khi cần, áp dụng dual control/phê duyệt, bật tạm thời trong thời gian ngắn, phát cảnh báo tức thời và kiểm toán hậu kiểm kèm xoay vòng credential."
+        correctAnswerId: D
+      - index: 9
+        question: "Truy cập của nhà thầu bên thứ ba nên được cấp theo mô hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Federated identity, quyền theo resource, expiry và monitoring."
+            explanation: "Đúng. Liên kết danh tính (federation) hoặc cấp tài khoản tách biệt rõ gắn với hợp đồng, chỉ cấp quyền tối thiểu tới đúng ứng dụng/tài nguyên cần thiết, đặt ngày hết hạn tự động và giám sát chặt."
+          - id: B
+            answer: "Cấp VPN toàn mạng và tài khoản dùng chung cho toàn bộ nhà thầu."
+            explanation: "Sai. Mở VPN toàn mạng và dùng chung tài khoản khiến không thể quy trách nhiệm cá nhân và mở rộng rủi ro sang toàn bộ hệ thống nội bộ."
+          - id: C
+            answer: "Cho phép truy cập vĩnh viễn từ IP đối tác đã đăng ký ban đầu."
+            explanation: "Sai. Quyền vĩnh viễn không hết hạn sau khi kết thúc dự án và chỉ tin vào IP đối tác vi phạm nguyên tắc Zero Trust."
+          - id: D
+            answer: "Dùng tài khoản nội bộ của nhân viên bảo trợ để mọi nhà thầu đăng nhập."
+            explanation: "Sai. Dùng chung tài khoản nhân viên nội bộ làm mất dấu vết ai thao tác và trao nhầm toàn bộ quyền nội bộ của nhân viên đó cho nhà thầu."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "BYOD, đa tenant, lộ trình chuyển đổi và vận hành Zero Trust"
+    questions:
+      - index: 0
+        question: "Thiết bị BYOD không đạt đầy đủ posture có thể được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin cậy thiết bị vì người dùng đã hoàn tất MFA trên thiết bị đó."
+            explanation: "Sai. MFA chỉ xác thực người dùng, không chứng minh thiết bị cá nhân an toàn hay không bị nhiễm mã độc."
+          - id: B
+            answer: "Cho phép truy cập mọi ứng dụng nội bộ nếu thiết bị có phần mềm diệt virus."
+            explanation: "Sai. Chỉ có phần mềm diệt virus chưa đủ để đánh giá toàn diện posture và không nên mở toàn bộ ứng dụng nội bộ cho thiết bị không quản lý."
+          - id: C
+            answer: "Cấp quyền giới hạn qua broker hoặc môi trường cách ly theo mức rủi ro."
+            explanation: "Đúng. Với BYOD chưa đạt chuẩn quản lý đầy đủ, có thể chặn tải dữ liệu về máy và chỉ cho truy cập ứng dụng mức rủi ro thấp qua trình duyệt cách ly (RBI), VDI hoặc proxy kiểm soát phiên."
+          - id: D
+            answer: "Tắt đánh giá device posture cho BYOD để tránh phân biệt thiết bị cá nhân."
+            explanation: "Sai. Miễn trừ kiểm tra posture cho BYOD tạo lỗ hổng để thiết bị kém an toàn tiếp cận dữ liệu doanh nghiệp."
+        correctAnswerId: C
+      - index: 1
+        question: "Kiểm soát nào giúp ngăn truy cập chéo tenant trong kiến trúc Zero Trust?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dùng tenant ID do client gửi lên để chọn dữ liệu cần truy cập."
+            explanation: "Sai. Tenant ID từ phía client có thể bị giả mạo; tin cậy trực tiếp gây ra lỗ hổng truy cập chéo tenant (BOLA/IDOR)."
+          - id: B
+            answer: "Dùng chung cache authorization cho mọi tenant để giảm độ trễ."
+            explanation: "Sai. Dùng chung vùng cache không gắn khóa tenant dễ gây rò rỉ dữ liệu hoặc quyết định quyền giữa các tenant."
+          - id: C
+            answer: "Ẩn tenant ID trong giao diện để người dùng không thể thay đổi giá trị."
+            explanation: "Sai. Ẩn ở giao diện không ngăn người dùng chỉnh sửa request HTTP trực tiếp tới API."
+          - id: D
+            answer: "Ràng buộc principal, tenant, resource và policy ở mỗi lần truy cập."
+            explanation: "Đúng. Thực thi phân quyền đầy đủ tại PEP và tầng dữ liệu bằng cách đối chiếu danh tính đã xác thực, tư cách thành viên tenant và quyền sở hữu tài nguyên trên từng request."
+        correctAnswerId: D
+      - index: 2
+        question: "Một luồng east-west mới cần mở giữa hai workload; quy trình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mở kết nối toàn bộ subnet trước rồi quan sát log để quyết định sau."
+            explanation: "Sai. Mở toàn bộ subnet trước làm suy yếu microsegmentation và dễ bị lợi dụng nếu quên thu hẹp lại."
+          - id: B
+            answer: "Cho phép mọi port giữa hai workload nếu cùng thuộc một namespace."
+            explanation: "Sai. Nằm cùng namespace không đồng nghĩa mọi cổng dịch vụ (admin/debug/metrics) đều cần mở cho nhau."
+          - id: C
+            answer: "Thêm rule allow rộng và giữ vô thời hạn để tránh lỗi triển khai."
+            explanation: "Sai. Rule quá rộng giữ vô thời hạn làm tích tụ đặc quyền mạng (policy bloat) và tăng rủi ro di chuyển ngang."
+          - id: D
+            answer: "Xác định owner, mục đích, luồng cần thiết và kiểm thử policy tối thiểu."
+            explanation: "Đúng. Mọi thay đổi luồng east-west phải có chủ sở hữu, mục đích rõ ràng, xác định chính xác identity nguồn/đích, giao thức/port tối thiểu và kiểm thử trước khi áp dụng."
+        correctAnswerId: D
+      - index: 3
+        question: "Lộ trình Zero Trust nên bắt đầu bằng hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Triển khai agent enforcement đồng loạt rồi mới xác định tài sản cần bảo vệ."
+            explanation: "Sai. Cài đặt enforcement đồng loạt khi chưa hiểu tài sản và luồng phụ thuộc dễ gây gián đoạn hệ thống nghiêm trọng."
+          - id: B
+            answer: "Thay VPN bằng ZTNA trước khi kiểm kê ứng dụng và phụ thuộc mạng."
+            explanation: "Sai. Chuyển đổi hạ tầng truy cập trước khi kiểm kê ứng dụng và xác định mức độ nhạy cảm dữ liệu sẽ thiếu cơ sở để thiết lập policy chính xác."
+          - id: C
+            answer: "Kiểm kê danh tính, tài sản, luồng và mức độ rủi ro trước khi ưu tiên."
+            explanation: "Đúng. Giai đoạn nền tảng của lộ trình Zero Trust (xác định protect surface) là kiểm kê đầy đủ người dùng/workload, dữ liệu/tài sản quan trọng, bản đồ luồng giao tiếp và ưu tiên triển khai theo rủi ro."
+          - id: D
+            answer: "Bắt buộc MFA cho mọi tài khoản rồi xem như đã hoàn thành chuyển đổi."
+            explanation: "Sai. MFA chỉ là một phần của trụ cột Identity; Zero Trust còn bao gồm device posture, microsegmentation, workload identity, giám sát liên tục và dữ liệu."
+        correctAnswerId: C
+      - index: 4
+        question: "Chỉ số nào phản ánh tiến độ và hiệu quả triển khai Zero Trust tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm số sản phẩm Zero Trust đã mua và số agent đã cài đặt."
+            explanation: "Sai. Số lượng công cụ hay agent cài đặt chỉ phản ánh đầu tư hạ tầng, không đo được tài nguyên đã thực sự được bảo vệ đúng policy hay chưa."
+          - id: B
+            answer: "Đo số lần người dùng đăng nhập và tổng số firewall rule hiện có."
+            explanation: "Sai. Số lượt đăng nhập hay số lượng rule firewall không phản ánh chất lượng kiểm soát quyền tối thiểu hay khả năng đánh giá rủi ro liên tục."
+          - id: C
+            answer: "Theo dõi tài nguyên được bảo vệ và chất lượng quyết định."
+            explanation: "Đúng. Đo lường theo tỷ lệ protect surface/ứng dụng trọng yếu được kiểm soát qua PEP, tỷ lệ áp dụng MFA chống phishing/device posture, thời gian thu hồi phiên bất thường và tỷ lệ quyết định chính xác (ít ngoại lệ kéo dài)."
+          - id: D
+            answer: "Đếm số subnet đã tạo mà không đánh giá luồng hoặc quyền thực tế."
+            explanation: "Sai. Tạo nhiều subnet nhưng không kiểm soát chính sách truy cập thực tế không đem lại giá trị Zero Trust."
+        correctAnswerId: C
+      - index: 5
+        question: "Kiểm chứng một policy Zero Trust mới nên thực hiện ra sao trước khi mở rộng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra người dùng hợp lệ truy cập thành công trong mạng thử nghiệm."
+            explanation: "Sai. Chỉ kiểm tra trường hợp hợp lệ (positive test) không phát hiện được lỗi cấu hình cho phép lọt các trường hợp bị cấm."
+          - id: B
+            answer: "Đánh giá policy qua tài liệu thiết kế mà không thực thi request thực tế."
+            explanation: "Sai. Đọc tài liệu không kiểm chứng được hành vi thực thi của PEP/PA và tích hợp tín hiệu thực tế."
+          - id: C
+            answer: "Bật policy cho toàn bộ production rồi dùng số lượng alert làm tiêu chí."
+            explanation: "Sai. Áp dụng thẳng toàn bộ production không qua chế độ report-only/canary dễ gây gián đoạn diện rộng cho người dùng."
+          - id: D
+            answer: "Thử các tình huống hợp lệ và bị cấm, mô phỏng risk và xác minh log."
+            explanation: "Đúng. Chạy thử cả luồng hợp lệ lẫn luồng phải chặn (negative test), mô phỏng thiết bị mất compliant/rủi ro cao, dùng chế độ monitor-only/canary và kiểm tra audit log ghi nhận chính xác trước khi bật enforce rộng."
+        correctAnswerId: D
+      - index: 6
+        question: "Quản trị policy tập trung nên áp dụng kiểm soát nào để tránh drift và quyền ngoại lệ kéo dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quản lý policy có lịch sử, người chịu trách nhiệm và hạn review."
+            explanation: "Đúng. Áp dụng Policy-as-Code có kiểm soát phiên bản, quy trình phê duyệt thay đổi, gắn owner rõ ràng cho từng quy tắc/ngoại lệ kèm ngày hết hạn tự động và lịch rà soát định kỳ."
+          - id: B
+            answer: "Cho phép từng nhóm tự sửa policy production mà không lưu lịch sử."
+            explanation: "Sai. Sửa đổi không qua review và không lưu lịch sử gây sai lệch chính sách (policy drift) và mất khả năng kiểm toán."
+          - id: C
+            answer: "Giữ ngoại lệ vô thời hạn nếu ban đầu được quản lý cấp cao phê duyệt."
+            explanation: "Sai. Ngoại lệ không có thời hạn xem xét lại sẽ trở thành lỗ hổng thường trực khi bối cảnh hệ thống thay đổi."
+          - id: D
+            answer: "Chỉ rà soát policy sau khi phát hiện một sự cố truy cập nghiêm trọng."
+            explanation: "Sai. Rà soát bị động sau sự cố không ngăn được tích tụ quyền dư thừa trước khi thiệt hại xảy ra."
+        correctAnswerId: A
+      - index: 7
+        question: "Làm thế nào cân bằng bảo mật với trải nghiệm người dùng khi tín hiệu rủi ro thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng step-up hoặc hạn chế theo resource dựa trên risk và tín hiệu tin cậy."
+            explanation: "Đúng. Kiểm soát thích ứng (adaptive access) giữ trải nghiệm mượt khi thiết bị đạt chuẩn và rủi ro thấp, chỉ yêu cầu step-up MFA hoặc thu hẹp quyền vào tài nguyên nhạy cảm khi tín hiệu rủi ro tăng."
+          - id: B
+            answer: "Yêu cầu MFA lặp lại ở mọi request bất kể hành vi hoặc độ nhạy resource."
+            explanation: "Sai. Bắt nhập MFA liên tục cho mọi thao tác dù rủi ro thấp gây mệt mỏi xác thực (MFA fatigue) và khiến người dùng tìm cách né tránh."
+          - id: C
+            answer: "Bỏ qua tín hiệu rủi ro khi người dùng phản ánh có quá nhiều bước xác thực."
+            explanation: "Sai. Bỏ qua tín hiệu rủi ro tạo kẽ hở an ninh; thay vào đó cần tối ưu tín hiệu tin cậy (như passkey, thiết bị quản lý) để giảm phiền hà hợp lệ."
+          - id: D
+            answer: "Cho phép truy cập rộng hơn khi người dùng gặp lỗi xác minh thiết bị."
+            explanation: "Sai. Mở quyền rộng khi không xác minh được thiết bị vi phạm nguyên tắc fail securely."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi một workload có dấu hiệu bị xâm nhập, biện pháp Zero Trust nào nên được phối hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chặn IP bên ngoài nhưng giữ mọi quyền east-west của workload."
+            explanation: "Sai. Giữ nguyên kết nối east-west cho phép kẻ tấn công tiếp tục di chuyển ngang từ workload bị nhiễm sang các dịch vụ và database nội bộ."
+          - id: B
+            answer: "Cô lập workload, thu hồi identity và đánh giá lại luồng liên quan."
+            explanation: "Đúng. Phối hợp cả mạng và danh tính: cách ly luồng east-west/egress của workload qua PEP, thu hồi ngay workload identity/token/chứng thư, đồng thời rà soát log các tài nguyên mà workload đó từng chạm tới."
+          - id: C
+            answer: "Chờ EDR xác nhận malware rồi mới thu hồi credential dịch vụ."
+            explanation: "Sai. Trì hoãn thu hồi credential trong khi đã có dấu hiệu xâm nhập tạo thêm thời gian cho kẻ tấn công trích xuất dữ liệu hoặc leo thang."
+          - id: D
+            answer: "Khởi động lại workload để xóa dấu hiệu bất thường trước khi điều tra."
+            explanation: "Sai. Khởi động lại vội vàng có thể xóa bằng chứng bộ nhớ/tiến trình phục vụ điều tra và không giải quyết lỗ hổng gốc hoặc credential đã bị sao chép."
+        correctAnswerId: B
+      - index: 9
+        question: "Vì sao cần lập bản đồ luồng dữ liệu và phụ thuộc trước khi phân đoạn mạng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo rule chặn theo subnet trước rồi điều chỉnh khi ứng dụng báo lỗi."
+            explanation: "Sai. Chặn mù quáng trước khi nắm phụ thuộc rất dễ làm sập dịch vụ sản xuất quan trọng."
+          - id: B
+            answer: "Xác định phụ thuộc thực tế để đặt policy không làm đứt luồng hợp lệ."
+            explanation: "Đúng. Lập bản đồ phụ thuộc (dựa trên flow logs, service telemetry và kiến trúc) giúp xác định đúng các luồng hợp pháp cần giữ lại trong allowlist và phát hiện các luồng thừa cần cắt bỏ."
+          - id: C
+            answer: "Chỉ lập sơ đồ thiết bị vật lý mà không cần mô tả dữ liệu trao đổi."
+            explanation: "Sai. Sơ đồ thiết bị vật lý không cho biết dịch vụ nào đang gọi dịch vụ nào qua cổng và giao thức nào."
+          - id: D
+            answer: "Dùng sơ đồ mạng cũ làm cơ sở vì luồng ứng dụng ít thay đổi theo thời gian."
+            explanation: "Sai. Hệ thống liên tục thay đổi khi triển khai dịch vụ mới; dựa vào sơ đồ lỗi thời sẽ dẫn tới policy sai lệch thực tế."
+        correctAnswerId: B

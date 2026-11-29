@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "RP ID, Origin và kiểm soát tên miền tin cậy"
+    cases:
+      - index: 0
+        situation: "Một website xác minh chữ ký assertion thành công nhưng chỉ kiểm tra hostname gần đúng; request từ origin khác cùng chứa chuỗi tên miền được chấp nhận dù scheme hoặc port không thuộc origin tin cậy."
+        resolve: "So sánh chính xác toàn bộ origin từ clientDataJSON.origin với danh sách origin tin cậy được cấu hình tĩnh (allowlist) theo từng thành phần scheme, host và port, tuyệt đối không khớp chuỗi con hay biểu thức lỏng lẻo trên hostname. Chỉ chấp nhận HTTPS trên cổng xác định (hoặc ngữ cảnh loopback hợp lệ khi phát triển cục bộ)."
+        knowledge: "Trong WebAuthn, origin gồm ba thành phần (scheme, host, port) do trình duyệt điền vào clientDataJSON để gắn kết assertion với đúng nguồn web đang thực thi. Kiểm tra hostname gần đúng hoặc bỏ qua scheme/port phá vỡ ranh giới Same-Origin và làm mất khả năng chống phishing theo nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy chủ cấu hình RP ID là domain cha để dùng passkey trên nhiều subdomain; một subdomain cũ do bên thứ ba quản lý bị chiếm và trở thành bề mặt đăng nhập cho cùng RP ID."
+        resolve: "Thu hẹp RP ID về đúng hostname cụ thể của dịch vụ xác thực thay vì domain cha nếu có subdomain do bên thứ ba vận hành hoặc kém tin cậy; trong trường hợp buộc dùng domain cha, phải kiểm soát chặt toàn bộ bản ghi DNS để chống subdomain takeover, kiểm tra nghiêm ngặt origin cụ thể trong clientDataJSON và tách riêng tài khoản nhạy cảm."
+        knowledge: "Theo đặc tả WebAuthn, RP ID là một registrable domain suffix của origin hiện tại, nên khi đặt RP ID ở domain cha, bất kỳ subdomain nào dưới nó đều thuộc phạm vi hợp lệ để gọi API và yêu cầu assertion. Một subdomain bị chiếm quyền (subdomain takeover) dưới cùng RP ID có thể hợp pháp hóa luồng đăng nhập chống lại tài khoản của toàn domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm đặt RP ID thành public suffix như com để dùng chung passkey cho nhiều website; trình duyệt từ chối vì RP ID phải là domain hợp lệ gắn với origin và không thể mở rộng tùy ý tới public suffix."
+        resolve: "Cấu hình RP ID là một effective domain hợp lệ thuộc quyền kiểm soát thực sự của tổ chức (trùng với host của origin hoặc là hậu tố đăng ký được phép dưới nó, không phải public suffix như .com hay .co.uk). Nếu cần đăng nhập thống nhất nhiều domain độc lập, sử dụng cơ chế liên kết định danh như SSO/OIDC hoặc chuẩn Related Origin Requests được trình duyệt hỗ trợ."
+        knowledge: "Trình duyệt tra cứu Public Suffix List (PSL) và từ chối mọi RP ID là public suffix nhằm ngăn một website chia sẻ hoặc thu thập credential trên phạm vi cả tên miền cấp cao. Mối quan hệ RP ID và origin là ranh giới mật mã cốt lõi đảm bảo passkey không bị dùng chéo giữa các tổ chức khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng nằm sau reverse proxy và lấy host header do client gửi để tạo expected origin; attacker thay Host hoặc forwarded-host khiến server xác minh assertion theo origin do attacker kiểm soát."
+        resolve: "Không bao giờ dựng expected origin động từ các header do client có thể giả mạo như Host hay X-Forwarded-Host; thay vào đó cấu hình cố định danh sách expected origin tin cậy từ cấu hình máy chủ hoặc biến môi trường triển khai. Nếu buộc phải đọc header chuyển tiếp từ reverse proxy, chỉ tin cậy khi proxy ghi đè hoàn toàn header từ client và kênh proxy–app được cô lập."
+        knowledge: "Expected origin phải đại diện cho danh tính thực sự của Relying Party mà quản trị viên công nhận, không phải dữ liệu đến từ yêu cầu HTTP chưa xác thực. Tin cậy Host header để tự đối chiếu với clientDataJSON.origin biến bước kiểm tra origin thành vô nghĩa vì kẻ tấn công có thể tự điều khiển cả hai vế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Website chạy production qua HTTPS nhưng allowlist origin vẫn chấp nhận HTTP và nhiều port không cần thiết; assertion từ môi trường kém tin cậy có thể được ghép vào luồng xác thực."
+        resolve: "Loại bỏ hoàn toàn scheme HTTP và các cổng thử nghiệm khỏi danh sách expected origin trên môi trường production; chỉ giữ đúng origin HTTPS chính thức của hệ thống. Tách biệt hoàn toàn tệp cấu hình allowlist giữa môi trường phát triển và production trong quy trình triển khai."
+        knowledge: "WebAuthn yêu cầu secure context (HTTPS) để bảo vệ tính toàn vẹn của luồng gọi API giữa trang web và authenticator. Nếu backend vẫn cho phép origin HTTP hoặc cổng không an toàn trong allowlist production, ranh giới tin cậy sẽ bị hạ cấp và dễ bị lợi dụng thông qua các điểm cuối không mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Sinh, gắn kết và tiêu thụ Challenge"
+    cases:
+      - index: 0
+        situation: "Server tạo WebAuthn challenge bằng giá trị tuần tự hoặc timestamp; attacker dự đoán được challenge kế tiếp và có cơ hội chuẩn bị assertion ngoài phiên dự kiến."
+        resolve: "Sinh challenge bằng bộ tạo số ngẫu nhiên an toàn về mặt mật mã (CSPRNG) với độ dài tối thiểu 16 byte (128 bit) cho mỗi lượt đăng ký hoặc xác thực. Tuyệt đối không dùng giá trị tuần tự, bộ đếm hay dấu thời gian làm challenge."
+        knowledge: "Challenge trong WebAuthn đóng vai trò nonce mật mã chống tấn công phát lại (replay attack) bằng cách buộc authenticator ký lên một giá trị tươi mới không thể đoán trước. Nếu challenge có thể dự đoán, kẻ tấn công có thể chuẩn bị sẵn hoặc lừa người dùng ký assertion trước khi phiên mục tiêu diễn ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Challenge được tạo ngẫu nhiên nhưng không gắn với phiên đăng nhập hoặc user đang thực hiện thao tác; assertion hợp lệ từ một phiên khác có thể bị ghép nhầm vào request hiện tại."
+        resolve: "Lưu trữ challenge ở phía máy chủ gắn chặt với đúng định danh phiên, mã giao dịch (transaction ID) và bối cảnh người dùng/thao tác tương ứng; khi nhận phản hồi xác minh, chỉ đối chiếu với challenge thuộc đúng phiên đang gửi yêu cầu. Nếu là luồng discoverable login chưa biết user trước, gắn challenge vào phiên trình duyệt hiện tại."
+        knowledge: "Challenge ngẫu nhiên nhưng trôi nổi (không ràng buộc ngữ cảnh phiên/giao dịch) vẫn cho phép tấn công ghép phiên (session splicing), trong đó assertion hợp lệ tạo ra cho một ngữ cảnh hoặc người dùng này được nộp vào một phiên khác để đánh tráo danh tính hoặc trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một challenge đã được xác minh vẫn còn trong cache và có thể dùng lại; attacker phát lại assertion đã ghi nhận trước đó để tạo phiên mới."
+        resolve: "Áp dụng cơ chế tiêu thụ một lần (single-use / atomic consume): xóa hoặc vô hiệu hóa challenge khỏi kho lưu trữ máy chủ ngay lập tức khi bắt đầu xác minh (bất kể xác minh thành công hay thất bại) bằng thao tác nguyên tử. Đặt TTL ngắn cho challenge chưa sử dụng để tự động hết hạn."
+        knowledge: "Nếu challenge không bị hủy ngay sau lần sử dụng đầu tiên, bản ghi assertion đã được ký trước đó vẫn khớp với challenge còn lưu trong cache, cho phép kẻ tấn công thực hiện replay attack nhiều lần trong suốt thời gian tồn tại của challenge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Server so sánh challenge dạng base64url bằng cách decode một phía nhưng không chuẩn hóa padding và encoding; dữ liệu tương đương bị so sánh sai hoặc các biến thể không hợp lệ lọt qua."
+        resolve: "Decode challenge từ clientDataJSON (dạng base64url không padding) và challenge gốc phía server về cùng dạng mảng byte thô (raw bytes) trước khi so sánh theo thời gian hằng (constant-time comparison), đồng thời kiểm tra định dạng base64url nghiêm ngặt không chứa ký tự lạ hoặc padding sai quy cách."
+        knowledge: "Đặc tả WebAuthn quy định trường challenge trong clientDataJSON được mã hóa bằng base64url không có ký tự đệm (=). So sánh chuỗi trực tiếp giữa hai định dạng có hoặc không có padding hay dùng base64 chuẩn sẽ gây từ chối nhầm hoặc tạo kẽ hở chuẩn hóa dữ liệu không nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xác minh clientDataJSON, authenticatorData, chữ ký và cờ UP/UV"
+    cases:
+      - index: 0
+        situation: "Endpoint xác minh assertion chỉ kiểm tra chữ ký mà không kiểm tra type trong clientDataJSON; response cho thao tác đăng ký có thể bị đưa nhầm vào luồng đăng nhập."
+        resolve: "Kiểm tra tường minh trường clientDataJSON.type ở cả hai endpoint: endpoint đăng ký chỉ chấp nhận giá trị webauthn.create và endpoint xác thực chỉ chấp nhận webauthn.get. Từ chối ngay lập tức mọi phản hồi sai loại thao tác trước khi kiểm tra chữ ký hay lưu credential."
+        knowledge: "Trường type trong clientDataJSON xác nhận mục đích của nghi thức WebAuthn mà trình duyệt vừa thực thi. Thiếu kiểm tra type có thể dẫn đến tấn công nhầm lẫn loại thông điệp (ceremony confusion) giữa dữ liệu đăng ký và dữ liệu xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy chủ xác minh challenge và chữ ký nhưng không kiểm tra origin trong clientDataJSON; assertion từ website giả mạo có thể bị chấp nhận nếu credential public key bị dùng sai ngữ cảnh."
+        resolve: "Thực hiện đầy đủ tất cả các bước xác minh clientDataJSON theo chuẩn trước hoặc song song với xác minh chữ ký: phân tích JSON an toàn, kiểm tra type, so sánh challenge khớp phiên và kiểm tra clientDataJSON.origin nằm chính xác trong tập expected origins của Relying Party."
+        knowledge: "Chữ ký hợp lệ chỉ chứng minh rằng cặp khóa tương ứng đã ký lên dữ liệu clientDataJSON, chứ không chứng minh dữ liệu đó đến từ website của bạn. Trường origin do trình duyệt cung cấp bên trong khối dữ liệu được ký là bằng chứng mật mã chống phishing giúp verifier xác nhận người dùng thực sự đứng ở đúng trang web hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng nhúng WebAuthn trong cross-origin iframe nhưng không kiểm tra chính sách Permissions Policy và top-level origin; luồng được nhúng ngoài website dự kiến có thể khởi tạo thao tác xác thực."
+        resolve: "Nếu không có nhu cầu nhúng đăng nhập qua iframe khác nguồn, chặn nhúng hoàn toàn bằng chính sách trình duyệt (CSP frame-ancestors) và không bật delegation WebAuthn. Khi bắt buộc dùng cross-origin iframe, phải cấu hình rõ Permissions Policy (publickey-credentials-get / publickey-credentials-create) chỉ cho đúng origin tin cậy và kiểm tra thêm crossOrigin cùng topOrigin trong clientDataJSON theo chính sách cho phép."
+        knowledge: "Trình duyệt sử dụng Permissions Policy để kiểm soát xem một cross-origin iframe có được phép gọi WebAuthn API hay không, đồng thời đánh dấu thuộc tính crossOrigin và topOrigin trong clientDataJSON. Không kiểm soát ngữ cảnh nhúng iframe có thể khiến thao tác xác thực bị kích hoạt từ một trang bao ngoài ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Server chỉ so sánh origin với RP ID mà bỏ qua quy tắc quan hệ giữa origin và RP ID; một origin không thuộc phạm vi RP vẫn có thể được xử lý sai."
+        resolve: "Thực hiện kiểm tra độc lập cả hai điều kiện: origin trong clientDataJSON phải khớp tuyệt đối danh sách expected origins (scheme, host, port), và RP ID đã cấu hình phải là effective domain hợp lệ của chính origin đó (trùng host hoặc là hậu tố tên miền hợp lệ). Không suy diễn hoặc thay thế bước kiểm tra origin bằng cách chỉ so sánh với chuỗi RP ID."
+        knowledge: "Quan hệ giữa origin và RP ID là một chiều ràng buộc (origin quyết định tập RP ID được phép sử dụng), trong đó một RP ID ở domain cha có thể bao phủ nhiều origin subdomain khác nhau. Do đó kiểm tra hợp lệ với RP ID không thay thế được việc xác minh chính xác từng origin được phép xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Authenticator data có rpIdHash không khớp RP ID đã cấu hình sau khi đổi domain; server chỉ kiểm tra chữ ký và chấp nhận assertion cho relying party khác."
+        resolve: "Tính hàm băm SHA-256 của RP ID chính thức đang cấu hình trên server và so sánh khớp từng byte với 32 byte rpIdHash đầu tiên trong authenticatorData cho mọi yêu cầu đăng ký và xác thực. Khi đổi domain/RP ID mới, không chấp nhận assertion mang rpIdHash cũ cho tới khi có kế hoạch chuyển đổi rõ ràng hoặc tách credential theo RP ID."
+        knowledge: "Authenticator tự động băm RP ID nhận được từ trình duyệt bằng SHA-256 và nhúng vào authenticatorData trước khi ký. Kiểm tra rpIdHash là cơ chế bảo vệ ở tầng authenticator giúp Relying Party chắc chắn assertion này thực sự được cấp cho đúng danh tính RP của mình chứ không phải một RP khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Server xác minh chữ ký bằng public key nhưng không kiểm tra algorithm được credential đăng ký cho phép; parser chấp nhận thuật toán hoặc key type ngoài chính sách."
+        resolve: "Lưu lại thuật toán COSE (alg) đã đàm phán trong quá trình đăng ký cùng với public key của credential, và khi xác minh assertion chỉ dùng đúng thuật toán đã đăng ký đó nằm trong danh sách thuật toán được phép theo chính sách bảo mật (ví dụ ES256, EdDSA, RS256). Từ chối mọi khóa hoặc chữ ký dùng thuật toán yếu hoặc không khớp bản ghi đăng ký."
+        knowledge: "Trong cấu trúc COSE_Key của WebAuthn, khóa công khai đi kèm định danh thuật toán mật mã (alg) cụ thể. Nếu verifier tự động suy diễn thuật toán từ đầu vào hoặc chấp nhận thuật toán ngoài danh sách cho phép (algorithm confusion/downgrade), tính toàn vẹn của bước xác minh chữ ký có thể bị suy yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một verifier tự viết ghép sai authenticatorData và hash của clientDataJSON trước khi kiểm tra chữ ký; một số assertion hợp lệ bị từ chối và có nguy cơ tạo lỗ hổng nếu xác minh không đúng cấu trúc chuẩn."
+        resolve: "Sử dụng thư viện WebAuthn chuẩn đã được kiểm toán rộng rãi thay vì tự ghép byte kiểm tra chữ ký thủ công; nếu phải bảo trì verifier, tuân thủ chính xác công thức chuẩn: tính clientDataHash = SHA-256(raw clientDataJSON bytes), nối liền authenticatorData || clientDataHash theo đúng thứ tự, rồi xác minh chữ ký trên chuỗi byte nối đó."
+        knowledge: "Trong WebAuthn, authenticator không ký lên chuỗi JSON đã phân tích lại mà ký lên dữ liệu ghép giữa mảng byte thô authenticatorData và giá trị băm SHA-256 của mảng byte gốc clientDataJSON. Mọi sai lệch thứ tự ghép, tái tuần tự hóa JSON hoặc băm hai lần đều làm sai lệch thông điệp gốc dẫn đến lỗi xác minh hoặc lỗ hổng logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Server chỉ kiểm tra chữ ký assertion mà bỏ qua cờ UP trong authenticatorData; response không chứng minh authenticator đã ghi nhận thao tác hiện diện của người dùng."
+        resolve: "Kiểm tra bắt buộc bit User Present (UP - bit 0 trong byte flags của authenticatorData) phải bằng 1 trên mọi assertion và attestation hợp lệ (trừ trường hợp đặc thù rất hiếm của luồng ngầm được cho phép tường minh). Từ chối ngay bất kỳ response nào có cờ UP=0."
+        knowledge: "Cờ User Present (UP) xác nhận rằng người dùng đã có thao tác tương tác vật lý hoặc chủ ý (như chạm khóa hoặc bấm xác nhận) tại thời điểm authenticator tạo chữ ký. Bỏ qua cờ UP khiến hệ thống không thể chắc chắn thao tác đăng nhập xuất phát từ hành vi hiện diện thực sự của chủ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Chính sách yêu cầu xác minh người dùng nhưng server chỉ kiểm tra cờ UP, không kiểm tra UV; thao tác chỉ cần chạm khóa hoặc nhấn nút vẫn được coi như đã xác minh user."
+        resolve: "Phân tách rạch ròi yêu cầu kiểm tra UP và UV ở tầng verifier: đối với mọi thao tác yêu cầu đăng nhập không mật khẩu (passwordless) hoặc giao dịch nhạy cảm, bắt buộc cờ User Verified (UV - bit 2 trong flags của authenticatorData) phải bằng 1, không chấp nhận trạng thái chỉ có UP=1."
+        knowledge: "UP (User Presence) chỉ chứng minh có ai đó vừa chạm vào thiết bị, trong khi UV (User Verification) chứng minh thiết bị đã xác thực đúng chủ sở hữu qua sinh trắc học hoặc mã PIN cục bộ. Nhầm lẫn UP với UV làm giảm mức độ đảm bảo xuống chỉ còn sở hữu phần cứng mà thiếu yếu tố xác minh con người."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "RP gửi userVerification=required nhưng verifier vẫn chấp nhận assertion không có UV flag trong authenticatorData; chính sách FIDO2/CTAP2 yêu cầu PIN hoặc xác minh sinh trắc học tại authenticator bị vô hiệu hóa ở phía server."
+        resolve: "Thực thi chính sách đối xứng giữa hai đầu (tạo yêu cầu và xác minh): khi server gửi userVerification=required trong options, trạng thái yêu cầu phải được gắn vào phiên challenge để bước xác minh phía server bắt buộc kiểm tra cờ UV=1 trong authenticatorData. Không tin tưởng tham số client tự gửi hay mặc định bỏ qua kiểm tra UV."
+        knowledge: "Tham số userVerification=required gửi xuống trình duyệt chỉ là chỉ thị đề nghị client và authenticator thực hiện xác minh; kẻ tấn công hoàn toàn có thể chỉnh sửa options phía client để bỏ qua bước kiểm tra PIN/sinh trắc. Chỉ khi server kiểm chứng lại cờ UV trong dữ liệu đã được authenticator ký mới đảm bảo chính sách được thực thi thật sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Authenticator, Attestation và Metadata Service"
+    cases:
+      - index: 0
+        situation: "Người dùng nghĩ biometric template được gửi lên website khi dùng passkey; đội sản phẩm thiết kế luồng thu thập dấu vân tay trong khi thao tác xác minh thường diễn ra cục bộ tại authenticator."
+        resolve: "Loại bỏ hoàn toàn luồng thu thập dữ liệu sinh trắc học (vân tay, khuôn mặt) về phía ứng dụng hay máy chủ; chỉ gọi WebAuthn API và để authenticator tự xác minh sinh trắc học hoặc PIN cục bộ. Truyền thông minh bạch trong giao diện rằng dữ liệu sinh trắc học không bao giờ rời khỏi thiết bị người dùng."
+        knowledge: "Trong kiến trúc FIDO2/WebAuthn, xác minh sinh trắc học diễn ra hoàn toàn nội bộ trong vùng bảo mật (TEE/Secure Enclave) của authenticator để mở khóa quyền sử dụng private key; website chỉ nhận chữ ký mật mã cùng cờ UV=1 mà không bao giờ tiếp cận mẫu sinh trắc học."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng chỉ hỗ trợ platform authenticator và không cho dùng security key roaming; nhân viên dùng thiết bị không có authenticator phù hợp không thể đăng nhập dù credential đã đăng ký ở khóa bảo mật ngoài."
+        resolve: "Không đặt cứng authenticatorAttachment=platform cho toàn bộ hệ thống trừ khi chính sách thiết bị bắt buộc; bỏ trống authenticatorAttachment (hoặc cung cấp lựa chọn linh hoạt cả platform lẫn cross-platform) để hỗ trợ cả khóa bảo mật roaming và đăng nhập liên thiết bị qua hybrid transport. Ghi nhận transports gợi ý khi lưu credential để tối ưu luồng gọi."
+        knowledge: "Thuộc tính authenticatorAttachment giới hạn loại authenticator mà trình duyệt ưu tiên hoặc cho phép khi đăng ký (platform gắn liền thiết bị, cross-platform là khóa rời hoặc điện thoại qua hybrid). Ép buộc platform sẽ chặn khả năng di động và dự phòng bằng khóa bảo mật vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội bảo mật yêu cầu attestation trực tiếp cho mọi người dùng nhưng không cân nhắc quyền riêng tư và tương thích; trình duyệt hoặc authenticator trả attestation none khiến đăng ký hợp lệ bị từ chối."
+        resolve: "Đặt attestation=none cho các ứng dụng phổ thông không cần định danh model phần cứng để bảo vệ quyền riêng tư và đạt độ tương thích tối đa. Chỉ yêu cầu direct hoặc enterprise attestation trong môi trường doanh nghiệp quản lý thiết bị chặt chẽ, đồng thời có luồng xử lý dự phòng hoặc thông báo rõ nếu trình duyệt ẩn danh hóa attestation."
+        knowledge: "Attestation chứng minh nguồn gốc nhà sản xuất hoặc mẫu thiết bị của authenticator nhưng tiềm ẩn rủi ro theo dõi phần cứng; do đó nhiều trình duyệt mặc định trả attestation none hoặc tự ẩn danh (anonymized attestation) khi người dùng từ chối chia sẻ thông tin thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Server nhận attestation object nhưng chỉ kiểm tra định dạng CBOR, không xác minh chuỗi chứng chỉ hoặc trust anchor theo chính sách; thiết bị ngoài danh sách được chấp nhận như authenticator đáng tin."
+        resolve: "Khi bật chính sách yêu cầu attestation, cấu hình verifier xác minh đầy đủ chuỗi chứng chỉ x5c từ leaf tới bộ trust anchor được công nhận (như FIDO Metadata Service hoặc kho CA doanh nghiệp được duyệt), kiểm tra chữ ký trên attestation statement và từ chối mọi chứng chỉ tự ký hoặc không thuộc danh sách tin cậy."
+        knowledge: "Kiểm tra cấu trúc CBOR chỉ xác nhận gói dữ liệu hợp lệ về mặt cú pháp chứ không chứng minh tính xác thực của phần cứng. Chỉ khi xác minh chữ ký của attStmt bằng chứng chỉ lá nối về trust anchor hợp lệ trong kho tin cậy thì nguồn gốc authenticator mới được bảo chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Attestation được xác minh nhưng server không kiểm tra format-specific statement và chứng chỉ leaf đúng theo định dạng; dữ liệu giả mạo có thể qua một verifier tổng quát quá lỏng."
+        resolve: "Áp dụng bộ xác minh attestation chuyên biệt cho từng định dạng fmt chuẩn (như packed, tpm, fido-u2f, android-key, apple), kiểm tra đầy đủ các ràng buộc đặc thù của định dạng (như EKU, extension AAGUID trên leaf certificate hoặc TPM certifyInfo) và từ chối mọi định dạng không được hỗ trợ hoặc không khớp khóa công khai trong authData."
+        knowledge: "Mỗi attestation format trong WebAuthn có quy tắc đóng gói dữ liệu ký, cấu trúc chứng chỉ lá và ràng buộc mở rộng riêng biệt. Một verifier tổng quát bỏ qua quy tắc kiểm chứng riêng của từng fmt có thể chấp nhận attestation statement được ngụy tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm lưu attestation certificate và AAGUID đầy đủ cho mọi tài khoản dù không có nhu cầu quản lý thiết bị; dữ liệu có thể tăng khả năng fingerprint người dùng và thiết bị."
+        resolve: "Áp dụng nguyên tắc tối thiểu hóa dữ liệu: với dịch vụ phổ thông chỉ dùng attestation=none và không lưu attestation certificate hay AAGUID gắn vào hồ sơ người dùng. Nếu cần AAGUID để hiển thị tên thiết bị thân thiện hoặc thống kê tương thích, chỉ lưu nhãn tên thiết bị chung hoặc tổng hợp ẩn danh theo chính sách quyền riêng tư."
+        knowledge: "Attestation certificate kết hợp với AAGUID có thể tiết lộ chính xác dòng thiết bị, nhà sản xuất hoặc giúp liên kết chéo nhiều tài khoản dùng chung một khóa. Lưu trữ dữ liệu phần cứng không cần thiết làm gia tăng rủi ro dấu vân tay thiết bị (device fingerprinting)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Metadata service của authenticator được dùng để đánh giá trạng thái model nhưng danh sách metadata không được cập nhật; thiết bị đã bị cảnh báo hoặc thu hồi vẫn được coi là đạt chính sách."
+        resolve: "Thiết lập cơ chế đồng bộ tự động và xác minh chữ ký cho FIDO Metadata Service (MDS) BLOB theo lịch định kỳ (ví dụ hàng ngày) và cập nhật khẩn cấp khi có cảnh báo bảo mật, đồng thời kiểm tra statusReports của từng AAGUID để từ chối hoặc gắn cờ các model bị thu hồi hay mang lỗ hổng nghiêm trọng."
+        knowledge: "FIDO Metadata Service (MDS) công bố thông tin cập nhật liên tục về chứng nhận an ninh, lỗ hổng firmware và trạng thái thu hồi của các mẫu authenticator theo AAGUID. Dữ liệu MDS lỗi thời khiến hệ thống tiếp tục tin cậy những mẫu thiết bị đã bị mất an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản lý User Handle, Credential ID và ràng buộc tài khoản"
+    cases:
+      - index: 0
+        situation: "Trong đăng ký, server tạo user ID từ email rồi tin userHandle client gửi lại; client có thể thay handle để gắn credential vào tài khoản khác nếu server không ràng buộc với phiên đăng ký."
+        resolve: "Sinh user.id (user handle) dưới dạng chuỗi byte ngẫu nhiên bất biến (16–64 byte, không chứa email hay PII), lưu user.id vào phiên đăng ký phía máy chủ và khi nhận phản hồi đăng ký thì dùng chính user.id từ phiên phía server để gắn credential, tuyệt đối không tin định danh do client tự gửi lại."
+        knowledge: "Trong đặc tả WebAuthn, user.id là định danh nội bộ bất biến không chứa thông tin cá nhân để authenticator liên kết credential với tài khoản trong một RP. Tin cậy định danh do client nộp lại mà không ràng buộc với phiên máy chủ cho phép kẻ tấn công đánh tráo user.id nhằm cấy khóa của mình vào tài khoản người khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Quy trình registration không yêu cầu phiên đã xác thực hoặc bằng chứng kiểm soát tài khoản; attacker có thể đăng ký passkey của mình vào tài khoản nạn nhân qua endpoint công khai."
+        resolve: "Bắt buộc người dùng phải có phiên đã xác thực hợp lệ (kèm xác thực bổ sung cho thao tác nhạy cảm) hoặc bằng chứng xác minh quyền sở hữu tài khoản hợp lệ (như luồng tạo tài khoản mới / mã kích hoạt một lần bảo mật cao) trước khi khởi tạo challenge đăng ký và lưu credential vào tài khoản."
+        knowledge: "Đăng ký passkey là thao tác thêm một nhân tố xác thực mới có quyền truy cập lâu dài vào tài khoản. Nếu endpoint đăng ký mở công khai mà không xác minh quyền kiểm soát tài khoản trước, kẻ tấn công có thể tự gắn credential của mình vào tài khoản nạn nhân để chiếm quyền truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Server lưu credential ID nhưng không áp dụng uniqueness constraint; một credential được gắn vào nhiều user record và kết quả đăng nhập có thể ánh xạ nhầm danh tính."
+        resolve: "Áp đặt ràng buộc duy nhất (unique constraint) trên credential ID (hoặc cặp rp_id và credential_id) ở tầng lưu trữ ngay khi đăng ký; từ chối ghi nhận nếu credential ID đã tồn tại và đảm bảo mỗi bản ghi credential chỉ thuộc về duy nhất một user record nội bộ."
+        knowledge: "Credential ID là khóa tra cứu để Relying Party tìm public key và xác định chủ thể sở hữu khi xác thực. Thiếu ràng buộc duy nhất có thể dẫn tới ánh xạ mơ hồ một credential cho nhiều tài khoản hoặc ghi đè chéo danh tính người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng dùng discoverable credentials nhưng không xử lý userHandle opaque do authenticator trả về; server giả định userHandle luôn là email và không tìm được đúng tài khoản."
+        resolve: "Thiết kế user.id (userHandle) là định danh ngẫu nhiên bất biến (opaque handle) tách biệt hoàn toàn khỏi email; lưu ánh xạ user_handle tới tài khoản nội bộ trên server. Khi xác thực discoverable credential, tra cứu tài khoản qua response.userHandle (hoặc qua credential_id duy nhất nếu userHandle vắng mặt trong luồng non-discoverable) rồi đối chiếu nhất quán hai thông tin."
+        knowledge: "Với discoverable credentials (resident keys), authenticator lưu và trả về userHandle dạng byte mà server đã cấp lúc đăng ký (vốn không nên là email dễ thay đổi). Giả định userHandle là email sẽ làm gãy luồng đăng nhập không cần nhập tên tài khoản (autofill/conditional UI) hoặc hỏng khi người dùng đổi email."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Luồng đăng nhập có allowCredentials list nhưng server không kiểm tra credential ID trả về có nằm trong danh sách đã gửi; assertion từ credential khác có thể được dùng trong phiên."
+        resolve: "Lưu danh sách allowCredentials đã phát hành cùng challenge trong phiên xác thực phía server; khi nhận assertion, kiểm tra bắt buộc credential ID trả về nằm đúng trong danh sách allowCredentials của phiên đó và thuộc đúng tài khoản đang xác thực."
+        knowledge: "Danh sách allowCredentials gửi xuống trình duyệt chỉ là gợi ý lọc lựa chọn ở phía client; kẻ tấn công có thể tự sửa tham số phía client để gửi assertion từ một credential khác. Server phải tự xác minh rằng credential được sử dụng khớp với tập credential cho phép của đúng phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Website đặt userVerification=preferred nhưng giao diện tuyên bố mọi lần đăng nhập đều yêu cầu biometric hoặc PIN; thiết bị chỉ thực hiện user presence vẫn được chấp nhận theo semantics của preferred."
+        resolve: "Đồng bộ chính xác cấu hình userVerification với cam kết giao diện và mức độ rủi ro: nếu nghiệp vụ yêu cầu sinh trắc học hoặc PIN (như đăng nhập không mật khẩu hoặc thao tác nhạy cảm), đặt userVerification=required và kiểm tra UV=1 tại server. Chỉ dùng preferred khi chấp nhận rơi về UP=1 trên thiết bị không hỗ trợ UV và mô tả trung thực trên giao diện."
+        knowledge: "Giá trị userVerification=preferred cho phép authenticator hoàn tất xác thực với chỉ cờ UP=1 nếu phần cứng không cấu hình PIN hoặc sinh trắc học. Đặt preferred nhưng tuyên bố bảo mật như required gây lệch kỳ vọng tin cậy và làm giảm mức độ đảm bảo xác thực người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "SignCount, Passkey đồng bộ và cờ Backup"
+    cases:
+      - index: 0
+        situation: "Authenticator trả signCount bằng 0 hoặc counter không tăng sau mỗi lần dùng; server khóa tài khoản ngay lập tức dù một số passkey đồng bộ hoặc authenticator đa thiết bị không cung cấp counter đơn điệu đáng tin cậy."
+        resolve: "Xử lý signCount theo ngữ cảnh thiết bị: nếu giá trị đã lưu và giá trị nhận được đều bằng 0 thì chấp nhận bình thường (trạng thái chuẩn của passkey đồng bộ đa thiết bị). Chỉ kích hoạt cảnh báo hoặc khóa credential khi thiết bị vốn có signCount lớn hơn 0 nhưng giá trị mới không tăng nghiêm ngặt (newSignCount <= storedSignCount) kết hợp đánh giá rủi ro."
+        knowledge: "Nhiều authenticator phần mềm và passkey đồng bộ trên đám mây không duy trì bộ đếm đơn điệu toàn cục giữa nhiều thiết bị nên luôn trả signCount bằng 0 theo đúng đặc tả WebAuthn. Khóa tài khoản chỉ vì signCount=0 sẽ làm gián đoạn hàng loạt người dùng passkey đồng bộ hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Server không lưu signCount cuối cùng hoặc bỏ qua mọi bất thường; với authenticator có counter đáng tin cậy, việc credential bị clone có thể không được phát hiện qua dấu hiệu counter."
+        resolve: "Lưu trữ signCount mới nhất sau mỗi lần xác thực thành công và luôn kiểm tra khi có bộ đếm hoạt động: nếu storedSignCount > 0 hoặc newSignCount > 0 mà newSignCount <= storedSignCount, đánh dấu nghi vấn nhân bản khóa (cloning), từ chối phiên hoặc yêu cầu xác thực bổ sung và cảnh báo người dùng kiểm tra khóa bảo mật."
+        knowledge: "Trên các khóa bảo mật phần cứng hỗ trợ bộ đếm đơn điệu, mỗi lần tạo chữ ký assertion giá trị signCount đều tăng lên. Nếu khóa bị sao chép trái phép, bộ đếm giữa bản gốc và bản sao sẽ mất đồng bộ và xuất hiện hiện tượng tụt hoặc không tăng giá trị signCount."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Assertion từ passkey đồng bộ có backup-eligible và backup-state flags; server bỏ qua hai cờ này nên không phân biệt được credential có thể sao lưu với credential đang ở trạng thái đã backup."
+        resolve: "Phân tích và lưu trữ cả hai cờ BE (Backup Eligible - bit 3) khi đăng ký và BS (Backup State - bit 4) trong cả đăng ký lẫn xác thực từ authenticatorData.flags. Sử dụng hai cờ này để phân loại passkey đồng bộ (BE=1) so với credential gắn thiết bị (BE=0), theo dõi việc chuyển trạng thái từ chưa sao lưu sang đã sao lưu và hiển thị minh bạch trong trang quản lý thiết bị."
+        knowledge: "Trong WebAuthn Level 3, cờ BE cho biết credential có đủ điều kiện được sao lưu/đồng bộ hay không, còn cờ BS phản ánh tại thời điểm xác thực credential đó thực sự đang nằm trong trạng thái đã sao lưu. Bỏ qua hai cờ này khiến hệ thống không thể phân biệt mức độ gắn kết phần cứng của credential."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Chính sách doanh nghiệp yêu cầu credential device-bound nhưng verifier chỉ kiểm tra UV; passkey đồng bộ được chấp nhận dù mô hình rủi ro yêu cầu credential gắn với thiết bị quản lý."
+        resolve: "Khi chính sách doanh nghiệp bắt buộc credential phải gắn cứng thiết bị quản lý (device-bound), verifier phải kiểm tra bắt buộc cờ BE=0 (và BS=0) trong authenticatorData lúc đăng ký lẫn xác thực, kết hợp attestation hoặc MDS để xác minh đúng model khóa phần cứng được phép và từ chối mọi passkey đồng bộ có BE=1."
+        knowledge: "Kiểm tra cờ UV=1 chỉ chứng minh người dùng đã mở khóa thiết bị cục bộ tại thời điểm ký, không ngăn được việc khóa riêng được đồng bộ qua tài khoản đám mây. Chỉ có cờ BE=0 (cùng attestation khi cần) mới giúp Relying Party thực thi chính sách credential không thể sao lưu khỏi phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng đồng bộ passkey qua cloud account cá nhân; tài khoản cloud bị chiếm và attacker khôi phục được passkey trên thiết bị khác, vượt kỳ vọng rằng credential chỉ nằm trên thiết bị ban đầu."
+        resolve: "Đánh giá rõ mô hình rủi ro khi chấp nhận passkey đồng bộ: khuyến cáo người dùng bảo vệ tài khoản đám mây đồng bộ bằng mật khẩu mạnh và MFA độc lập; đối với các tài khoản đặc quyền cao hoặc quản trị hệ thống, bắt buộc sử dụng credential device-bound (BE=0) trên khóa phần cứng hoặc bổ sung bước kiểm tra tín hiệu rủi ro thiết bị."
+        knowledge: "Passkey đồng bộ đánh đổi tính gắn kết phần cứng đơn lẻ lấy sự tiện lợi và khả năng khôi phục đa thiết bị, làm mở rộng ranh giới tin cậy sang tài khoản hệ sinh thái đám mây. Nếu tài khoản cloud cá nhân bị chiếm quyền, kẻ tấn công có thể khôi phục passkey đã đồng bộ lên một thiết bị mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm coi passkey đồng bộ là bản sao lưu do website kiểm soát; khi nhà cung cấp hệ sinh thái mất tài khoản đồng bộ, website không thể tự khôi phục private key và người dùng cần phương án recovery khác."
+        resolve: "Không xem passkey đồng bộ là bản sao lưu thuộc quyền kiểm soát của website; luôn khuyến khích người dùng đăng ký tối thiểu hai phương thức độc lập (như passkey trên hai nền tảng khác nhau hoặc khóa phần cứng dự phòng) và thiết kế quy trình khôi phục tài khoản an toàn thuộc quyền kiểm soát trực tiếp của Relying Party."
+        knowledge: "Relying Party chỉ lưu public key và không có quyền truy cập hay can thiệp vào hạ tầng đồng bộ khóa riêng của nhà cung cấp hệ sinh thái. Khi người dùng mất quyền truy cập tài khoản cloud đồng bộ, chỉ cơ chế recovery độc lập tại chính dịch vụ mới giúp khôi phục quyền vào tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Người dùng mất điện thoại đã chứa passkey device-bound và không đăng ký thiết bị hoặc authenticator dự phòng; tài khoản không thể truy cập dù mật khẩu cũ đã bị tắt."
+        resolve: "Áp dụng thiết kế chống khóa cứng tài khoản (anti-lockout): khuyến khích hoặc yêu cầu đăng ký nhiều hơn một authenticator độc lập (ví dụ thêm khóa bảo mật dự phòng hoặc passkey trên thiết bị thứ hai), cấp mã khôi phục dùng một lần được bảo vệ an toàn khi tắt mật khẩu, và xây dựng quy trình xác minh danh tính khôi phục có kiểm soát."
+        knowledge: "Credential gắn cứng thiết bị (device-bound) không được sao lưu lên đám mây nên sẽ mất vĩnh viễn cùng với thiết bị khi hỏng hoặc thất lạc. Loại bỏ mật khẩu mà không thiết lập nhân tố dự phòng trước sẽ đẩy người dùng vào tình huống tự khóa ngoài tài khoản không thể phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đăng nhập liên thiết bị, mô hình đe dọa và bối cảnh trình duyệt"
+    cases:
+      - index: 0
+        situation: "Luồng cross-device authentication hiển thị QR code trên máy tính; attacker dụ người dùng quét QR từ phiên đăng nhập của attacker và xác nhận trên điện thoại mà không kiểm tra ngữ cảnh thiết bị."
+        resolve: "Trong đăng nhập liên thiết bị (cross-device authentication), sử dụng đúng chuẩn FIDO hybrid transport (caBLE) có kiểm tra tiệm cận Bluetooth (BLE proximity) thay vì luồng quét QR tự dựng qua mạng Internet thuần túy. Đồng thời hiển thị rõ thông tin phiên, tên dịch vụ và cảnh báo người dùng chỉ xác nhận trên điện thoại khi chính họ vừa khởi tạo đăng nhập trên thiết bị bên cạnh."
+        knowledge: "Tấn công lừa quét mã QR từ xa (remote QR phishing) lợi dụng người dùng xác nhận assertion cho phiên trình duyệt do kẻ tấn công mở ở nơi khác. Cơ chế hybrid transport chuẩn WebAuthn sử dụng quảng bá Bluetooth ở khoảng cách gần để chứng minh điện thoại đang đứng sát máy tính yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hybrid transport dùng QR và Bluetooth proximity để liên kết điện thoại với trình duyệt khác; đội vận hành bỏ qua bước xác nhận proximity và thông tin phiên, làm tăng nguy cơ relay hoặc nhầm phiên."
+        resolve: "Tuân thủ cơ chế hybrid transport chuẩn của trình duyệt và hệ điều hành (nơi kiểm tra BLE proximity và kênh tunnel được thực thi tự động ở tầng CTAP2/client), không tự dựng cầu nối đăng nhập QR qua web bỏ qua bước kiểm chứng tiệm cận. Với thao tác đặc biệt nhạy cảm, kết hợp hiển thị thông tin ngữ cảnh thiết bị và đối chiếu bất thường địa điểm/IP phiên."
+        knowledge: "Hybrid transport kết hợp mã QR (trao đổi khóa công khai tạm thời và thông tin phiên) với tín hiệu Bluetooth Low Energy (BLE) ở cự ly gần nhằm chống tấn công chuyển tiếp từ xa (relay attack). Bỏ qua xác minh tiệm cận biến luồng đăng nhập liên thiết bị thành mục tiêu dễ bị lừa xác nhận qua ảnh chụp QR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người dùng được yêu cầu quét QR để đăng nhập vào website hỗ trợ nhưng trang đích có domain gần giống thương hiệu; passkey vẫn chống phishing theo RP ID, song người dùng có thể bị dụ xác nhận một giao dịch hoặc phiên khác."
+        resolve: "Dù passkey tự động từ chối ký cho domain giả mạo không khớp RP ID, vẫn phải bảo vệ bề mặt xung quanh bằng giám sát tên miền lookalike, chỉ sử dụng luồng liên thiết bị chuẩn WebAuthn/CTAP2 trong trình duyệt (không dùng QR chuyển hướng qua trang trung gian tự chế) và hiển thị rõ ràng ngữ cảnh hành động trước khi xác nhận."
+        knowledge: "WebAuthn chống phishing theo RP ID ở tầng mật mã nên điện thoại sẽ không tìm thấy hoặc không ký passkey của domain thật cho domain lookalike. Tuy nhiên nếu hệ thống dùng luồng QR tùy biến ngoài chuẩn hoặc lừa người dùng thực hiện hành động phụ trên giao diện khác, rủi ro social engineering vẫn tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Attacker chiếm quyền điều khiển trình duyệt sau khi người dùng đăng nhập bằng passkey; passkey chống giả mạo website nhưng không tự bảo vệ session cookie hoặc hành động sau xác thực."
+        resolve: "Kết hợp passkey với kiểm soát bảo vệ phiên sau đăng nhập (post-authentication security): đặt thuộc tính cookie an toàn (HttpOnly, Secure, SameSite), rút ngắn thời hạn phiên, áp dụng cơ chế ràng buộc phiên vào thiết bị khi khả dụng, phát hiện bất thường phiên và bắt buộc xác thực lại (step-up) bằng passkey ngay trước các hành động nhạy cảm."
+        knowledge: "Passkey/WebAuthn giải quyết bài toán xác thực ban đầu chống phishing nhưng không tự bảo vệ session cookie hay token nếu trình duyệt hoặc máy trạm bị xâm nhập sau khi đăng nhập (post-auth session hijacking). Phòng vệ chiều sâu đòi hỏi bảo vệ toàn bộ vòng đời phiên sau xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Website triển khai passkey nhưng vẫn giữ password fallback không có MFA và cho phép reset bằng email yếu; attacker bỏ qua luồng chống phishing bằng đường đăng nhập dự phòng."
+        resolve: "Loại bỏ dần hoặc nâng cấp các đường fallback yếu: tắt mật khẩu đơn thuần đối với tài khoản đã bật passkey hoặc buộc MFA chống phishing cho mọi phương thức đăng nhập thay thế; thắt chặt quy trình đặt lại tài khoản qua email bằng bước xác minh bổ sung hoặc thời gian chờ an toàn để không tạo lối tắt yếu hơn."
+        knowledge: "Mức độ chống phishing thực tế của tài khoản bị giới hạn bởi phương thức xác thực yếu nhất còn đang hoạt động (weakest-link / downgrade risk). Giữ mật khẩu không có MFA hoặc reset qua email đơn giản sẽ vô hiệu hóa lợi ích chống phishing của passkey."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trình duyệt không có secure context vì website chạy HTTP; WebAuthn API không hoạt động như production và nhóm cố khắc phục bằng cách tắt các kiểm tra bảo mật phía server."
+        resolve: "Triển khai HTTPS hợp lệ trên mọi môi trường thử nghiệm/staging và production (chỉ sử dụng ngoại lệ localhost đúng chuẩn secure context khi phát triển cục bộ). Tuyệt đối không nới lỏng hoặc tắt bỏ các bước kiểm tra origin, rpIdHash, chữ ký hay flags ở phía server để né lỗi cấu hình môi trường."
+        knowledge: "Trình duyệt chỉ cung cấp WebAuthn API trong Secure Context (HTTPS hoặc localhost) nhằm ngăn chặn việc can thiệp mã nguồn hay đánh tráo tùy chọn gọi authenticator trên kênh truyền không mã hóa. Tắt kiểm tra phía server để chạy tạm trên HTTP tạo ra lỗ hổng chí mạng nếu cấu hình lọt lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng chạy trên nhiều subdomain và nhúng WebAuthn trong iframe; trình duyệt yêu cầu cấu hình cho phép public-key credentials qua Permissions Policy nhưng response bị lỗi do quyền delegation không đúng."
+        resolve: "Nếu bắt buộc nhúng WebAuthn qua cross-origin iframe, cấu hình chính xác HTTP header Permissions-Policy (cho phép publickey-credentials-get và publickey-credentials-create với đúng origin tin cậy) kết hợp thuộc tính allow tương ứng trên thẻ iframe, đồng thời xác minh khớp cả origin lẫn topOrigin ở backend. Nếu không thật sự cần thiết, đưa luồng xác thực ra trang top-level cùng origin."
+        knowledge: "Chính sách Permissions Policy kiểm soát chặt chẽ việc một iframe khác nguồn có được ủy quyền gọi WebAuthn API dưới ngữ cảnh của trang bao ngoài hay không. Thiếu delegation đồng bộ giữa HTTP header của trang cha và thuộc tính iframe sẽ khiến trình duyệt chặn lời gọi hoặc gây sai lệch ngữ cảnh crossOrigin/topOrigin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Vòng đời Challenge, đa tab, thu hồi và step-up đăng ký"
+    cases:
+      - index: 0
+        situation: "Server đặt timeout challenge dài nhiều giờ để người dùng có thời gian hoàn tất cross-device sign-in; challenge tồn tại quá lâu và tăng cửa sổ replay nếu phiên bị lộ."
+        resolve: "Đặt thời hạn sống (TTL) ngắn cho challenge (thường khoảng 2–5 phút, đủ cho người dùng chạm khóa hoặc quét QR liên thiết bị), kết hợp xóa challenge ngay khi tiếp nhận phản hồi xác minh đầu tiên và cung cấp nút tạo lại challenge mới trên giao diện khi quá hạn."
+        knowledge: "Challenge tồn tại quá lâu làm mở rộng cửa sổ thời gian cho tấn công phát lại hoặc ghép phiên nếu thông tin phiên bị rò rỉ trước khi challenge được tiêu thụ. Thời hạn ngắn cân bằng giữa khả năng hoàn thành nghi thức liên thiết bị và giới hạn phơi nhiễm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Challenge hết hạn ở backend nhưng frontend vẫn cho gửi assertion; hệ thống trả lỗi chung và không phân biệt challenge expired với chữ ký không hợp lệ, khiến hỗ trợ khó chẩn đoán."
+        resolve: "Phân loại mã lỗi rõ ràng trong log nội bộ và luồng xử lý giao diện: ghi nhận riêng trường hợp challenge hết hạn so với lỗi chữ ký không hợp lệ để đội vận hành chẩn đoán chính xác, đồng thời cho phép frontend tự động làm mới challenge khi hết hạn mà vẫn giữ thông báo người dùng an toàn không làm lộ trạng thái tồn tại tài khoản."
+        knowledge: "Tách biệt lỗi hết hạn challenge tạm thời khỏi lỗi thất bại mật mã giúp nâng cao khả năng quan sát hệ thống (observability) và tự phục hồi trải nghiệm người dùng. Tuy nhiên thông điệp trả ra bên ngoài vẫn cần tuân thủ quy tắc chống dò tìm tài khoản trước khi xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người dùng mở đồng thời hai tab đăng nhập; server chỉ giữ một challenge hiện hành cho toàn tài khoản nên challenge ở tab sau ghi đè tab trước và tạo lỗi xác thực khó tái hiện."
+        resolve: "Lưu trữ mỗi challenge gắn với một mã giao dịch nghi thức độc lập (ceremony_id) thay vì ghi đè một biến duy nhất theo user ID hoặc session cookie chung. Trả ceremony_id về cho tab khởi tạo và gửi kèm khi xác minh để mỗi tab dùng đúng challenge riêng mà không xung đột lẫn nhau."
+        knowledge: "Khi người dùng mở nhiều tab song song dưới cùng một phiên trình duyệt, nhiều challenge sẽ được cấp phát đồng thời. Nếu server chỉ giữ một challenge duy nhất cho cả phiên hoặc tài khoản, lượt khởi tạo sau sẽ làm vô hiệu hóa challenge của tab mở trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Server lưu challenge trong cache theo user ID nhưng không ràng buộc với transaction hoặc tab; hai luồng registration và authentication song song có thể tiêu thụ nhầm challenge của nhau."
+        resolve: "Phân tách không gian lưu trữ và gắn nhãn tường minh loại nghi thức (ceremony_type là registration hoặc authentication) cùng ceremony_id duy nhất cho từng bản ghi challenge trong cache. Endpoint đăng ký chỉ chấp nhận challenge có ceremony_type=registration và endpoint xác thực chỉ tiêu thụ challenge có ceremony_type=authentication."
+        knowledge: "Dùng chung khóa cache theo user ID cho cả đăng ký lẫn đăng nhập mà không tách loại nghi thức và mã giao dịch khiến các luồng chạy song song có thể ghi đè hoặc tiêu thụ chéo challenge của nhau, gây lỗi xác thực hoặc sai lệch ngữ cảnh kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Credential được đổi tên hoặc xóa trong trang quản lý thiết bị nhưng server chỉ ẩn khỏi giao diện; public key vẫn còn trong kho xác minh và credential bị đánh cắp tiếp tục đăng nhập được."
+        resolve: "Khi người dùng xóa passkey trong trang quản lý thiết bị, thực hiện xóa vĩnh viễn bản ghi credential khỏi kho xác minh (hoặc đánh dấu trạng thái revoked=true và loại trừ tuyệt đối khỏi mọi truy vấn xác thực) kèm ghi audit log sự kiện thu hồi, không bao giờ chỉ ẩn hiển thị ở giao diện. Yêu cầu step-up auth trước khi xóa."
+        knowledge: "Xóa mềm ở tầng hiển thị nhưng giữ nguyên public key hoạt động trong kho xác minh khiến credential bị mất hoặc bị đánh cắp vẫn hợp lệ về mặt mật mã. Thu hồi triệt để tại phía máy chủ là điều kiện bắt buộc để cắt quyền truy cập ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Người dùng báo mất security key; đội hỗ trợ xóa session hiện tại nhưng không revoke credential ID đã đăng ký, nên khóa bị mất vẫn có thể tạo assertion mới."
+        resolve: "Triển khai quy trình xử lý mất khóa bảo mật gồm hai hành động đồng thời: vô hiệu hóa hoặc xóa ngay credential_id tương ứng khỏi danh sách khóa hợp lệ của tài khoản để chặn mọi assertion mới, và thu hồi toàn bộ phiên đăng nhập/token đang hoạt động để đóng phiên cũ."
+        knowledge: "Xóa session chỉ hủy phiên làm việc hiện tại chứ không ảnh hưởng tới khóa riêng nằm trên security key vật lý; người nhặt được khóa vẫn có thể thực hiện đăng nhập mới nếu public key còn hiệu lực ở server. Do WebAuthn không có danh sách thu hồi toàn cầu cho từng khóa cá nhân, Relying Party phải tự revoke theo credential ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Người dùng xóa passkey trên thiết bị nhưng relying party không nhận được thông báo xóa; server vẫn giữ credential và cần quy trình quản lý/revoke độc lập phía tài khoản."
+        resolve: "Cung cấp trang quản lý credential rõ ràng (hiển thị tên thiết bị, thời điểm tạo, lần dùng gần nhất, trạng thái đồng bộ) để người dùng tự chủ nhận diện và thu hồi các passkey không còn sử dụng phía tài khoản, đồng thời hỗ trợ các cơ chế đồng bộ tín hiệu chuẩn (như Signal API khi trình duyệt hỗ trợ) để dọn dẹp credential dư thừa."
+        knowledge: "Vì lý do quyền riêng tư, authenticator và hệ điều hành không tự động gửi thông báo cho website khi người dùng xóa một passkey cục bộ trên thiết bị. Vì vậy phía tài khoản luôn cần giao diện và quy trình quản trị thu hồi credential độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Người dùng đăng ký passkey thứ hai từ một session đang mở nhưng session đó bị chiếm; attacker thêm credential của mình rồi dùng nó lâu dài dù chủ tài khoản đổi mật khẩu."
+        resolve: "Ngăn chặn hành vi duy trì quyền truy cập qua passkey phụ: bắt buộc xác thực tăng cường (step-up auth) ngay trước khi đăng ký passkey mới, gửi thông báo bảo mật tức thời tới kênh liên hệ tin cậy kèm liên kết rà soát thu hồi nhanh, và đảm bảo quy trình xử lý sự cố chiếm tài khoản luôn buộc rà soát/thu hồi các credential vừa thêm bất thường."
+        knowledge: "Khác với mật khẩu, việc đổi mật khẩu không tự động vô hiệu hóa các passkey đã đăng ký trước đó trên tài khoản. Nếu kẻ tấn công lợi dụng phiên bị chiếm để gắn thêm một credential mới, chúng sẽ có đường truy cập bền vững bất chấp việc nạn nhân đổi mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Quy trình thêm passkey mới không yêu cầu reauthentication hoặc step-up bằng credential hiện có; một session bị đánh cắp có thể thêm authenticator do attacker kiểm soát."
+        resolve: "Áp đặt chính sách reauthentication bắt buộc (yêu cầu người dùng vừa xác thực lại bằng nhân tố hiện có trong khoảng thời gian ngắn gần nhất, ưu tiên kiểm tra qua passkey/MFA hiện tại thay vì chỉ tin session cookie cũ) tại mọi thao tác thêm mới hoặc xóa credential."
+        knowledge: "Phiên đăng nhập dài hạn dễ bị đánh cắp hoặc lạm dụng khi thiết bị bị bỏ ngỏ. Yêu cầu xác thực bước tăng cường (step-up authentication) đảm bảo chỉ chủ thể đang thực sự nắm giữ yếu tố xác thực hiện hành mới có thể thay đổi danh sách khóa đăng nhập của tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Khôi phục tài khoản và chính sách thiết bị doanh nghiệp"
+    cases:
+      - index: 0
+        situation: "Khôi phục tài khoản cho người mất tất cả passkey chỉ dựa vào SMS OTP; SIM swap trở thành đường vòng yếu hơn cơ chế passkey vốn chống phishing."
+        resolve: "Không dùng SMS OTP làm con đường khôi phục duy nhất cho tài khoản đã bật passkey chống phishing; thay thế bằng thiết kế ưu tiên nhiều passkey dự phòng độc lập, mã khôi phục dùng một lần (recovery codes) bảo mật cao, hoặc quy trình khôi phục nhiều yếu tố có độ đảm bảo tương xứng kết hợp thời gian trì hoãn an toàn kèm thông báo cảnh báo."
+        knowledge: "SMS OTP dễ bị đánh cắp qua tấn công hoán đổi SIM (SIM swapping), khai thác mạng viễn thông hoặc phishing thời gian thực. Cho phép một kênh yếu như SMS OTP đặt lại toàn bộ passkey sẽ hạ cấp độ an toàn của tài khoản xuống ngang mức yếu nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Help desk cho phép thay email recovery và xóa toàn bộ passkey sau vài câu hỏi thông tin cá nhân công khai; social engineering có thể chiếm tài khoản mà không cần phá WebAuthn."
+        resolve: "Thắt chặt quy trình xác minh tại bộ phận hỗ trợ (help desk): cấm dùng các câu hỏi thông tin cá nhân dễ thu thập công khai làm căn cứ đặt lại tài khoản; yêu cầu xác minh danh tính cường độ cao (như đối chiếu giấy tờ/kênh xác nhận nội bộ đã tin cậy), ghi audit log đầy đủ mọi thao tác hỗ trợ và áp dụng thời gian chờ kích hoạt kèm cảnh báo ra các kênh cũ."
+        knowledge: "Social engineering nhắm vào quy trình hỗ trợ con người là lối tắt phổ biến để vượt qua các lớp xác thực mật mã mạnh. Một khâu hỗ trợ lỏng lẻo cho phép kẻ tấn công chiếm tài khoản mà không cần chạm vào cơ chế bảo vệ của WebAuthn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng không cung cấp recovery code hoặc phương thức dự phòng có kiểm soát; người dùng mất thiết bị đồng bộ và không thể khôi phục tài khoản dù danh tính ngoài đời đã được xác minh."
+        resolve: "Cung cấp sẵn phương án dự phòng có kiểm soát ngay từ khi người dùng bật passkey: hỗ trợ tạo và lưu mã khôi phục dùng một lần (được băm an toàn phía server), khuyến khích đăng ký nhiều authenticator độc lập, và xây dựng quy trình khôi phục ngoại lệ chính thức cho trường hợp mất toàn bộ thiết bị sau khi xác minh danh tính ngoài đời chặt chẽ."
+        knowledge: "Khả năng khôi phục có kiểm soát (controlled account recovery) là phần không thể tách rời của vòng đời xác thực không mật khẩu. Thiếu kênh dự phòng chuẩn hóa sẽ khiến người dùng bị khóa cứng vĩnh viễn hoặc buộc vận hành phải xử lý thủ công thiếu nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Doanh nghiệp yêu cầu attestation để chỉ chấp nhận authenticator được quản lý; chính sách không xác định rõ metadata, model và trạng thái firmware được phép nên kết quả khác nhau giữa các vùng."
+        resolve: "Chuẩn hóa chính sách kiểm định thiết bị doanh nghiệp dưới dạng cấu hình tập trung dựa trên FIDO Metadata Service (MDS): định nghĩa rõ danh sách AAGUID được phê duyệt, mức chứng nhận FIDO tối thiểu, yêu cầu cờ BE=0 và UV=1, cùng trạng thái firmware hợp lệ, rồi đồng bộ tự động cấu hình đó tới mọi cụm verifier."
+        knowledge: "Chính sách attestation doanh nghiệp dễ bị lệch chuẩn (policy drift) giữa các vùng nếu dựa vào cấu hình thủ công rời rạc. Sử dụng metadata chuẩn theo AAGUID kết hợp ngưỡng kiểm tra thống nhất đảm bảo mức độ tin cậy phần cứng đồng nhất trên toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Thiết bị được chấp nhận lúc đăng ký nhưng sau đó authenticator model bị đưa vào danh sách cảnh báo; hệ thống không đánh giá lại credential hiện có hoặc yêu cầu phương thức thay thế."
+        resolve: "Lưu trữ AAGUID gắn với các credential thuộc diện quản lý thiết bị doanh nghiệp và định kỳ đối chiếu danh sách credential đang hoạt động với dữ liệu MDS mới nhất. Khi một model phát sinh trạng thái cảnh báo nghiêm trọng hoặc thu hồi trong MDS, tự động gắn cờ để hạn chế quyền truy cập nhạy cảm, yêu cầu cập nhật firmware hoặc buộc đăng ký lại trên thiết bị đạt chuẩn."
+        knowledge: "Mức độ an toàn của một mẫu authenticator có thể thay đổi sau thời điểm đăng ký khi lỗ hổng phần cứng hoặc firmware mới được công bố. Đánh giá liên tục các credential hiện hữu theo MDS giúp tổ chức kịp thời cô lập rủi ro từ những thiết bị đã mất chuẩn tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quyền riêng tư, Anti-Enumeration, kiểm thử và xác nhận ngữ cảnh"
+    cases:
+      - index: 0
+        situation: "Ứng dụng log toàn bộ clientDataJSON, authenticatorData và attestation object để debug; challenge, origin, user handle hoặc thông tin thiết bị có thể bị lưu quá mức và làm tăng rủi ro riêng tư."
+        resolve: "Áp dụng nguyên tắc tối thiểu hóa dữ liệu trong nhật ký (log minimization): chỉ ghi các trường kỹ thuật an toàn phục vụ truy vết như correlation ID, mã lỗi chuẩn hóa, RP ID, các cờ flags (UP/UV/BE/BS) và mã tham chiếu ẩn danh của credential. Không ghi nguyên văn payload clientDataJSON, attestationObject, userHandle thô hay thông tin phần cứng chi tiết vào log chung và thiết lập chu kỳ xóa log rõ ràng."
+        knowledge: "Dữ liệu thô của WebAuthn có thể chứa thông tin định danh tài khoản, chi tiết dòng thiết bị (từ AAGUID hoặc attestation certificate) và ngữ cảnh phiên nhạy cảm. Ghi tràn lan các đối tượng này vào log vận hành làm tăng nguy cơ rò rỉ dữ liệu riêng tư và khả năng theo dõi người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Verifier trả thông báo khác nhau cho tài khoản không có credential, credential không tồn tại và chữ ký sai; attacker có thể dùng endpoint để dò tài khoản hoặc trạng thái đăng ký passkey."
+        resolve: "Thiết kế phản hồi chống dò tìm tài khoản (anti-enumeration): chuẩn hóa thông báo lỗi chung và hành vi thời gian đáp ứng đồng nhất cho mọi lỗi xác thực trước khi hoàn tất kiểm tra mật mã. Với luồng nhập tên tài khoản trước, phát sinh challenge giả (decoy options) khi tài khoản không tồn tại hoặc chưa bật passkey, hoặc ưu tiên dùng discoverable credentials (conditional UI) để không tiết lộ trạng thái tài khoản."
+        knowledge: "Sự khác biệt về mã lỗi, cấu trúc JSON trả về hoặc danh sách allowCredentials giữa tài khoản có passkey và tài khoản không tồn tại tạo thành kênh rò rỉ (enumeration oracle) giúp kẻ tấn công tự động quét danh sách người dùng hợp lệ của hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thư viện xác minh được nâng cấp nhưng nhóm không kiểm thử vector chuẩn cho origin, RP ID hash, challenge, flags, attestation và signature; một thay đổi parser làm từ chối hàng loạt thiết bị hợp lệ."
+        resolve: "Xây dựng bộ kiểm thử tự động toàn diện dựa trên các vector chuẩn WebAuthn (gồm cả positive và negative test cases) chạy trước mỗi lần nâng cấp thư viện hoặc thay đổi parser: kiểm thử các định dạng khóa COSE (ES256, EdDSA, RS256), chuẩn hóa base64url, kiểm tra origin, rpIdHash, challenge, flags (UP/UV/BE/BS), signCount và các định dạng attestation phổ biến."
+        knowledge: "Thay đổi phiên bản thư viện WebAuthn hoặc bộ giải mã CBOR/COSE có thể làm thay đổi ngầm cách xử lý padding, thứ tự khóa hoặc ràng buộc attestation. Kiểm thử hồi quy bằng bộ vector chuẩn là hàng rào bắt buộc để phát hiện sớm lỗi tương thích lẫn lỗ hổng nới lỏng xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội sản phẩm đánh giá passkey thành công chỉ bằng tỷ lệ đăng nhập; không đo lỗi theo browser, platform authenticator, roaming key, hybrid flow và recovery nên không phát hiện một nhóm thiết bị bị khóa ngoài."
+        resolve: "Thiết lập hệ thống đo lường chất lượng chi tiết theo từng phân khúc kỹ thuật (ẩn danh tôn trọng quyền riêng tư): theo dõi tỷ lệ hoàn tất và mã lỗi theo trình duyệt, hệ điều hành, loại luồng (platform, roaming security key, hybrid QR, conditional UI) và tỷ lệ rơi về khôi phục tài khoản để phát hiện và xử lý kịp thời các nhóm thiết bị gặp trở ngại."
+        knowledge: "Chỉ số tỷ lệ đăng nhập thành công tổng thể thường che giấu thất bại cục bộ ở những nhóm người dùng đặc thù (như người dùng khóa rời hoặc luồng quét QR liên thiết bị). Quan sát chi tiết theo từng phân khúc luồng xác thực giúp bảo đảm khả năng tiếp cận đồng đều và phát hiện sớm lỗi tương thích trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Passkey được dùng cho thao tác nhạy cảm nhưng ứng dụng không hiển thị rõ tài khoản, RP và hành động cần xác nhận; người dùng có thể xác thực đúng website nhưng không nhận biết họ đang phê duyệt phiên hoặc giao dịch nào."
+        resolve: "Hiển thị minh bạch trên giao diện ngữ cảnh đầy đủ trước khi kích hoạt WebAuthn (tên tài khoản, tên dịch vụ/RP và chi tiết thao tác hoặc thông số giao dịch cần phê duyệt), đồng thời ràng buộc challenge mật mã ở backend với chính dữ liệu giao dịch cụ thể đó (ví dụ băm chi tiết giao dịch vào challenge hoặc dùng cơ chế xác nhận thanh toán chuẩn) để chữ ký chỉ hợp lệ cho đúng hành động đã hiển thị."
+        knowledge: "WebAuthn bảo đảm người dùng đang xác thực với đúng website (qua RP ID và origin), nhưng hộp thoại hệ điều hành mặc định của passkey không hiển thị nội dung nghiệp vụ của giao dịch. Thiếu gắn kết ngữ cảnh giao dịch vào challenge khiến người dùng dễ bị nhầm lẫn phê duyệt một phiên hoặc thao tác nhạy cảm khác với dự định."
+        answer: ""
+        readmeRelated:
+          anchorList: []

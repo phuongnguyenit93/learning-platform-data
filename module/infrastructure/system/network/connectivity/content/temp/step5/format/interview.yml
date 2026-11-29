@@ -1,0 +1,1408 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Kết nối Mạng, Mô hình TCP/IP và Khoanh vùng sự cố"
+    questions:
+      - index: 0
+        question: "Bạn mô tả hành trình một yêu cầu từ ứng dụng đến dịch vụ ở máy khác qua những thành phần mạng nào?"
+        knowledge: "Cần nắm chuỗi đóng gói và chuyển tiếp từ tầng ứng dụng xuống vật lý và ngược lại: ứng dụng phân giải tên miền qua `DNS`, hệ điều hành chọn `socket` (IP nguồn/cổng tạm thời) và tra `routing table` để tìm interface/next-hop, tìm địa chỉ `MAC` chặng kế tiếp qua `ARP`/`NDP`, gửi qua switch/router/NAT/firewall/proxy/load balancer, hoàn tất bắt tay `TCP` (và `TLS` nếu có) trước khi tiến trình đích nhận dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng mô hình TCP/IP hoặc OSI để khoanh vùng lỗi mất kết nối như thế nào?"
+        knowledge: "Cần biết phương pháp kiểm tra tuần tự theo tầng (bottom-up hoặc top-down): kiểm tra link vật lý/L2 (`ip link`, ARP/MAC), sang L3 định tuyến/IP (`ip route`, ping), lên L4 cổng/socket/TCP (`ss`, `nc`, bắt tay SYN/ACK, firewall), kiểm tra phân giải `DNS` và `TLS`, rồi mới tới giao thức ứng dụng (HTTP status, auth, payload). Loại trừ dứt điểm từng tầng giúp tránh đoán mò."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt địa chỉ IP, địa chỉ MAC, hostname và cổng dịch vụ trong một phiên kết nối ra sao?"
+        knowledge: "Cần phân rõ phạm vi và vai trò của bốn định danh: `MAC` (L2) dùng chuyển khung tin trong phạm vi một mạng cục bộ (thay đổi qua mỗi chặng router); `IP` (L3) định danh nút mạng đầu-cuối để định tuyến qua nhiều mạng (trừ khi qua NAT); `hostname` là tên gợi nhớ cho con người được ánh xạ sang IP qua DNS; còn `port` (L4) phân biệt từng tiến trình/dịch vụ cụ thể đang chạy trên cùng một máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định các điều kiện tối thiểu để hai tiến trình trên hai máy giao tiếp được như thế nào?"
+        knowledge: "Cần kiểm tra đủ bốn điều kiện đồng thời: có địa chỉ IP và định tuyến **hai chiều** thông suốt giữa hai máy (chiều đi lẫn chiều về); mọi firewall/ACL/Security Group trên đường đi cho phép đúng giao thức và cổng ở cả hai phía; dịch vụ đích thực sự đang `LISTEN` trên đúng giao diện IP (không bị kẹt ở `127.0.0.1`) và cổng; và hai bên dùng tương thích giao thức (TCP/UDP, TLS, tên miền)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích vai trò của card mạng, interface và bảng định tuyến trong kết nối ứng dụng ra sao?"
+        knowledge: "Cần phân biệt phần cứng/trình điều khiển `NIC` (card mạng vật lý hoặc ảo hóa) với `network interface` ở tầng hệ điều hành (nơi gắn IP, subnet mask, MTU và trạng thái UP/DOWN, bao gồm cả `lo`, `eth0`, `tun0`, `veth`), và `routing table` là bảng quyết định gói tin gửi tới một IP đích sẽ đi ra qua interface nào và đẩy tới `next-hop` gateway nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt lỗi phân giải tên, lỗi định tuyến và lỗi ở tầng ứng dụng bằng những dấu hiệu nào?"
+        knowledge: "Cần dựa vào bằng chứng thời điểm thất bại và mã lỗi: lỗi `DNS` xảy ra trước khi gửi gói TCP (`Could not resolve host`, `NXDOMAIN`, `SERVFAIL`); lỗi `định tuyến / mạng` báo `ENETUNREACH`/`EHOSTUNREACH` hoặc `ETIMEDOUT` khi gửi `SYN` không nhận phản hồi; còn lỗi `tầng ứng dụng` diễn ra **sau** khi kết nối TCP (và TLS) đã thiết lập thành công, thể hiện qua mã HTTP 4xx/5xx hay lỗi giao thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế một sơ đồ luồng kết nối từ client đến backend để hỗ trợ vận hành như thế nào?"
+        knowledge: "Cần thể hiện đầy đủ trên sơ đồ luồng tất cả các điểm chạm mạng thực tế chứ không chỉ vẽ hai hộp Client-Server: dải CIDR và vùng mạng (Internet, VPC, AZ, subnet), điểm phân giải DNS, các thiết bị thay đổi gói/kết nối (`NAT`, `Firewall/SG/NACL`, `Proxy/Load Balancer`, `Ingress/Service`), vị trí chấm dứt TLS (TLS termination), cổng nguồn/đích và tuyến phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định nơi có thể xảy ra timeout trong chuỗi kết nối gồm nhiều hop ra sao?"
+        knowledge: "Cần phân tầng giá trị và vị trí sinh timeout dọc theo chuỗi `Client -> Proxy/LB -> Backend -> DB`: tách bạch `connect timeout` (chờ TCP SYN-ACK ở từng hop, thường do gói rơi ở firewall `DROP` hoặc sai route), `TLS handshake timeout`, và `read/response timeout` (TCP đã nối nhưng ứng dụng/upstream xử lý chậm hoặc gói lớn kẹt PMTU), đồng thời đối chiếu log và mốc timeout ở từng hop để biết hop nào ngắt trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Địa chỉ IPv4, CIDR, Subnet Mask và Default Gateway"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt IPv4 public, private và loopback khi triển khai dịch vụ như thế nào?"
+        knowledge: "Cần nắm phạm vi và khả năng định tuyến của từng loại: `public IP` định danh duy nhất và định tuyến trực tiếp trên Internet toàn cầu; `private IP` (RFC 1918: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, cùng `100.64.0.0/10` cho CGNAT) chỉ dùng nội bộ và không định tuyến trên Internet công cộng nếu thiếu NAT/VPN; còn `loopback` (`127.0.0.0/8`, phổ biến `127.0.0.1`) chỉ tồn tại nội bộ bên trong chính host/network namespace đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tính dải địa chỉ và số địa chỉ khả dụng từ một tiền tố CIDR bằng cách nào?"
+        knowledge: "Cần vận dụng toán nhị phân với độ dài tiền tố `/n` (trên tổng 32 bit IPv4): số bit dành cho phần host là `h = 32 - n`, tổng số địa chỉ trong khối là `2^h`, và số địa chỉ gán được cho host thông thường là `2^h - 2` (trừ địa chỉ mạng toàn bit 0 và broadcast toàn bit 1; lưu ý ngoại lệ `/31` cho liên kết point-to-point RFC 3021, `/32` cho 1 host đơn và một số cloud provider giữ thêm 3 IP đầu/cuối)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định network address, broadcast address và địa chỉ host trong một subnet IPv4 ra sao?"
+        knowledge: "Cần biết cách tính trực tiếp từ IP và subnet mask (hoặc `/n`): thực hiện phép toán `AND` theo từng bit giữa IP và subnet mask để ra `network address` (mọi bit host bằng 0), bật toàn bộ bit host lên 1 để ra `broadcast address`, và khoảng địa chỉ nằm giữa hai mốc này (`network + 1` đến `broadcast - 1`) là dải địa chỉ host hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn subnet mask và chia dải mạng để tránh chồng lấn giữa các môi trường như thế nào?"
+        knowledge: "Cần lập quy hoạch IP (IPAM) phân cấp theo quy mô tăng trưởng (kèm biên dự phòng cho pod/VM/LB) và dùng kỹ thuật `VLSM` chia các khối CIDR tách rời nhau hoàn toàn giữa các môi trường (`dev`, `staging`, `prod`), các VPC/region và mạng văn phòng/VPN để khi cần nối peering hoặc site-to-site VPN không bị xung đột dải địa chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra hai địa chỉ IPv4 có thuộc cùng subnet hay không bằng cách nào?"
+        knowledge: "Cần kiểm tra bằng phép `bitwise AND` với chính subnet mask được cấu hình trên máy gửi: `(IP_A & Mask) == (IP_B & Mask)`. Lưu ý nếu hai máy trên cùng switch vật lý bị cấu hình sai subnet mask lệch nhau (ví dụ một máy `/24`, máy kia `/25`), một phía có thể nghĩ đang cùng subnet (gửi ARP trực tiếp) trong khi phía kia nghĩ khác subnet (đẩy qua gateway), gây mất liên lạc một chiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn mô tả việc một máy liên lạc với host cùng subnet khác gì với host khác subnet ra sao?"
+        knowledge: "Cần phân biệt cơ chế ở L2 và L3: khi **cùng subnet**, máy gửi dùng `ARP` tìm trực tiếp `MAC` của máy đích và đóng gói khung L2 gửi thẳng tới máy đích; khi **khác subnet**, máy gửi không ARP tìm IP đích ở xa mà dùng `ARP` tìm `MAC` của `default gateway` (hoặc next-hop router), rồi đóng gói frame có IP đích vẫn giữ nguyên là máy xa nhưng MAC đích là của router để chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định default gateway cần được cấu hình theo sơ đồ mạng như thế nào?"
+        knowledge: "Cần hiểu `default gateway` (`0.0.0.0/0`) phải là một địa chỉ IP của giao diện router **nằm bên trong chính subnet** của máy chủ đó để máy có thể giao tiếp ở L2 tới nó. Ngoài ra khi máy có nhiều interface, chỉ nên có một default gateway chính (hoặc cấu hình metric/policy routing rõ ràng) để tránh lưu lượng đi ra nhầm cổng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý trường hợp IP và subnet mask hợp lệ nhưng default gateway sai ra sao?"
+        knowledge: "Cần nhận diện triệu chứng đặc trưng: máy vẫn ping và giao tiếp được với các máy **cùng subnet** (vì không đi qua gateway), nhưng mọi kết nối ra ngoài subnet hoặc Internet đều thất bại (`ENETUNREACH` hoặc mất phản hồi ARP tìm gateway không tồn tại). Cách kiểm tra là đối chiếu `ip route` (tuyến `default via ...`) với dải subnet của interface và IP thực tế của router."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn giải thích ý nghĩa của địa chỉ IPv4 0.0.0.0 khi dùng để bind socket và khi xuất hiện trong routing như thế nào?"
+        knowledge: "Cần phân biệt hai ngữ cảnh hoàn toàn khác nhau của `0.0.0.0`: khi **bind socket** ở server, `0.0.0.0` là địa chỉ wildcard nghĩa là lắng nghe kết nối đến trên **tất cả** interface IPv4 của máy (`INADDR_ANY`); còn trong **bảng định tuyến**, `0.0.0.0/0` biểu thị tuyến mặc định (default route — khớp mọi IP đích nếu không có tuyến cụ thể hơn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Địa chỉ IPv6, Dual-Stack và NAT64/DNS64"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt địa chỉ IPv6 global unicast, link-local, unique local và loopback trong ứng dụng ra sao?"
+        knowledge: "Cần nắm dải tiền tố và phạm vi sử dụng của bốn loại địa chỉ IPv6 (128-bit): `Global Unicast` (`2000::/3`) định tuyến công khai trên Internet; `Unique Local` (`fc00::/7`, thường `fd00::/8`) tương đương private IP nội bộ không định tuyến ra Internet; `Link-Local` (`fe80::/10`) tự sinh trên mọi interface, chỉ có hiệu lực trong đúng một phân đoạn L2; và `Loopback` (`::1`) chỉ dùng nội bộ máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đọc và áp dụng prefix IPv6 khi thiết kế nhiều mạng con như thế nào?"
+        knowledge: "Cần nắm quy tắc rút gọn/viết đầy đủ địa chỉ IPv6 (`::` chỉ dùng tối đa một lần, bỏ số 0 đầu mỗi nhóm 16-bit) và cấu trúc phân bổ chuẩn: nhà cung cấp thường cấp `/48` hoặc `/56` cho tổ chức, để lại phần giữa (ví dụ 16 bit từ `/48` đến `/64`) làm Subnet ID chia tới 65.536 mạng con, và luôn giữ chuẩn `/64` cho mỗi subnet người dùng/máy chủ để SLAAC hoạt động bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định phạm vi interface cần chỉ rõ khi truy cập địa chỉ IPv6 link-local như thế nào?"
+        knowledge: "Cần hiểu vì sao cùng tiền tố `fe80::/10` xuất hiện trên mọi card mạng của một máy: địa chỉ link-local không mang thông tin định danh card mạng nên hệ điều hành không biết phải gửi gói qua interface nào nếu thiếu `Zone ID` / `Scope ID` (`fe80::1%eth0`). Khi kiểm tra bằng `ping`/`curl` hoặc cấu hình, phải chỉ định rõ interface kèm ký tự `%` (và bọc ngoặc vuông `[...]` trong URL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích sự khác biệt giữa SLAAC, DHCPv6 và cấu hình IPv6 tĩnh ra sao?"
+        knowledge: "Cần phân biệt ba phương thức cấp phát IPv6: `SLAAC` (Stateless Address Autoconfiguration) cho phép máy tự ghép prefix `/64` từ thông điệp `Router Advertisement (RA)` của router với Interface ID (EUI-64 hoặc ngẫu nhiên bảo mật) mà không cần server lưu trạng thái; `DHCPv6` (stateful) quản lý cấp phát IP tập trung kèm DNS/option chi tiết như DHCPv4; còn `cấu hình tĩnh` gán cố định cho server, router và hạ tầng cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích tác động của việc dịch vụ chỉ lắng nghe IPv4 khi client ưu tiên IPv6 như thế nào?"
+        knowledge: "Cần nắm quy tắc ưu tiên giao thức của hệ điều hành và thuật toán `Happy Eyeballs` (RFC 8305): nếu DNS trả về cả `A` và `AAAA` (hoặc service bind ở `::` nhưng cấu hình sai `IPV6_V6ONLY`, hoặc service chỉ bind `0.0.0.0` nhưng DNS có `AAAA`), client ưu tiên kết nối IPv6 trước sẽ gặp `ECONNREFUSED` hoặc timeout (gây tăng độ trễ trước khi fallback về IPv4, thậm chí lỗi hẳn nếu client không fallback)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra ứng dụng có hoạt động đúng trong môi trường dual-stack IPv4/IPv6 bằng cách nào?"
+        knowledge: "Cần kiểm thử tường minh cả hai đường truyền thay vì mặc định để tự chọn: dùng `ss -tulnp` xác minh socket lắng nghe đúng trên IPv4/IPv6, dùng `curl -4` và `curl -6` (hoặc `nc -4`/`-6`) kiểm tra kết nối, TLS SNI và firewall/Security Group cho cả bản ghi `A` lẫn `AAAA`, đồng thời kiểm tra logic lưu/validate IP, `X-Forwarded-For` và allowlist ở ứng dụng có hỗ trợ chuỗi địa chỉ 128-bit IPv6 hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt cơ chế NAT64/DNS64 với kết nối IPv6 trực tiếp trong trường hợp nào?"
+        knowledge: "Cần hiểu bài toán chuyển đổi giao thức khi mạng client là **IPv6-only** nhưng đích đến chỉ hỗ trợ **IPv4**: `DNS64` tổng hợp một bản ghi `AAAA` giả (nhúng địa chỉ IPv4 đích vào tiền tố như `64:ff9b::/96`) khi không có `AAAA` thật, và `NAT64` dịch gói IPv6 gửi tới tiền tố đó thành gói IPv4 ra đích — khác với IPv6 thuần đầu-cuối (native IPv6) không qua dịch giao thức và không làm gãy xác thực IP/literal IPv4 cứng trong code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá rủi ro khi chỉ kiểm thử IPv4 trong khi DNS trả cả bản ghi A và AAAA ra sao?"
+        knowledge: "Cần nhận diện lỗ hổng mù điểm kiểm thử: khi chỉ test qua IPv4 (`-4` hoặc mạng lab không có IPv6), các lỗi như firewall chặn riêng IPv6, chứng chỉ/allowlist thiếu cấu hình IPv6, route IPv6 hỏng hoặc ứng dụng chỉ bind `0.0.0.0` sẽ không bị phát hiện — tới khi người dùng thực (nhất là mạng di động/ISP bật IPv6) kết nối qua bản ghi `AAAA` thì dịch vụ lỗi hoặc chậm bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tầng liên kết dữ liệu (ARP, Neighbor Discovery, VLAN, MTU và Path MTU)"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vai trò của ARP trong việc gửi gói IPv4 đến thiết bị ở cùng mạng như thế nào?"
+        knowledge: "Cần nắm cơ chế phân giải L3 -> L2 của `ARP` (Address Resolution Protocol): trước khi gửi frame Ethernet tới một IPv4 cùng subnet (hoặc tới IP của default gateway), máy gửi tra `ARP cache`; nếu chưa có, nó phát quảng bá (`ARP Request` tới `ff:ff:ff:ff:ff:ff`) hỏi ai sở hữu IP đó, và máy đích trả lời đơn hướng (`ARP Reply`) chứa địa chỉ `MAC` của mình để máy gửi lưu cache và đóng gói truyền đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng bảng ARP hoặc neighbor cache để kiểm tra vấn đề liên lạc nội bộ ra sao?"
+        knowledge: "Cần biết đọc lệnh `ip neigh` (hoặc `arp -a`) và phân biệt các trạng thái: `REACHABLE` / `STALE` (đã từng phân giải được MAC hợp lệ), `INCOMPLETE` / `FAILED` (đã phát ARP nhưng không có máy nào trả lời — báo hiệu máy đích tắt, sai VLAN, cáp đứt hoặc sai subnet mask), và kiểm tra xem một IP có bị tráo sang nhiều MAC khác nhau (xung đột IP hoặc ARP spoofing) hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích Neighbor Discovery của IPv6 thay thế các chức năng ARP theo cách nào?"
+        knowledge: "Cần hiểu `NDP` (Neighbor Discovery Protocol chạy trên `ICMPv6`, dùng multicast thay cho broadcast tốn kém của ARP): `Neighbor Solicitation (NS)` và `Neighbor Advertisement (NA)` thay thế ARP để phân giải L2 MAC và phát hiện trùng địa chỉ (`DAD` - Duplicate Address Detection), đồng thời `Router Solicitation/Advertisement (RS/RA)` hỗ trợ tìm gateway và cấu hình SLAAC. Do đó chặn nhầm toàn bộ ICMPv6 trên firewall sẽ làm sập hoàn toàn kết nối IPv6."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện dấu hiệu xung đột địa chỉ IP hoặc trùng cấu hình trên cùng mạng ra sao?"
+        knowledge: "Cần nhận biết triệu chứng đặc trưng của IP conflict trên cùng broadcast domain: kết nối tới IP đó lúc được lúc mất, rớt ngẫu nhiên khi chuyển phiên, trên bảng ARP (`ip neigh`) thấy địa chỉ MAC gắn với IP thay đổi qua lại giữa hai giá trị khác nhau, hoặc bắt gói bằng `tcpdump`/`arping` thấy nhiều thiết bị cùng gửi `ARP Reply`/`Gratuitous ARP` cho cùng một IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt tác dụng của switch, router và gateway trong một luồng dữ liệu cụ thể như thế nào?"
+        knowledge: "Cần phân tách rạch ròi theo tầng hoạt động: `Switch` hoạt động ở L2, học bảng địa chỉ `MAC` theo cổng để chuyển tiếp frame giữa các máy trong cùng VLAN/mạng nội bộ; `Router` hoạt động ở L3, đọc IP đích và tra bảng định tuyến để chuyển tiếp gói tin giữa các mạng/subnet khác nhau; còn `Gateway` là vai trò của giao diện router (hoặc cổng ra L3) đóng vai trò cửa ngõ mặc định đưa gói tin ra khỏi subnet hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ảnh hưởng của VLAN đến việc hai máy có thể giao tiếp trực tiếp ra sao?"
+        knowledge: "Cần hiểu `VLAN` (802.1Q) chia tách logic một switch vật lý thành nhiều broadcast domain độc lập ở L2: hai máy nằm trên hai VLAN khác nhau **không thể** nhìn thấy ARP hay giao tiếp L2 trực tiếp dù cắm chung switch và thậm chí đặt chung dải IP, mà bắt buộc phải đi qua một router/L3 switch (inter-VLAN routing) kèm kiểm tra cấu hình access port so với trunk port."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định nguyên nhân một máy có link up nhưng vẫn không truy cập được default gateway như thế nào?"
+        knowledge: "Cần kiểm tra các nguyên nhân phổ biến ở ranh giới L2-L3 khi cáp đã thông (`LOWER_UP`): cấu hình sai VLAN tag trên switch port hoặc NIC ảo, sai IP/subnet mask hoặc sai địa chỉ gateway, không phân giải được ARP của gateway (`ip neigh` báo `FAILED`/`INCOMPLETE`), port security/MAC filtering trên switch chặn, hoặc firewall nội bộ trên host chặn lưu lượng đi ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra tốc độ liên kết, lỗi giao diện và tình trạng mất gói ở tầng liên kết bằng cách nào?"
+        knowledge: "Cần sử dụng công cụ kiểm tra NIC và bộ đếm kernel (`ethtool eth0`, `ip -s link show`, `/proc/net/dev`): xem tốc độ và duplex (tránh duplex mismatch), theo dõi các bộ đếm `RX/TX errors`, `dropped`, `overruns`, `CRC/frame errors` hoặc `ring buffer` đầy — nếu các bộ đếm lỗi tăng liên tục trong lúc có tải, vấn đề nằm ở phần cứng cáp/transceiver, driver hoặc quá tải NIC trước khi lên tới TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn giải thích MTU và ảnh hưởng của kích thước gói tới truyền dữ liệu như thế nào?"
+        knowledge: "Cần nắm định nghĩa `MTU` (Maximum Transmission Unit — kích thước gói L3 tối đa bao gồm header IP + TCP/UDP + payload mà một link truyền được không cần phân mảnh, chuẩn Ethernet thường 1500 byte, dẫn tới TCP MSS 1460 byte ở IPv4) so với `Jumbo Frame` (9000 byte). Gói vượt MTU của một chặng trên đường truyền hoặc phải phân mảnh (tốn CPU, dễ mất) hoặc bị rơi nếu đặt cờ cấm phân mảnh (`DF`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phát hiện lỗi Path MTU Discovery khi gói nhỏ thành công nhưng yêu cầu lớn bị treo ra sao?"
+        knowledge: "Cần hiểu cơ chế `PMTUD` và hiện tượng `PMTUD Black Hole`: gói TCP lớn bật cờ `DF (Don't Fragment)` khi gặp một chặng có MTU nhỏ hơn (như đường hầm VPN/PPPoE/overlay) sẽ bị router chặng đó đánh rơi và gửi ngược `ICMP Fragmentation Needed` (IPv4 type 3 code 4) hoặc `ICMPv6 Packet Too Big`; nếu firewall chặn mất thông điệp ICMP này, máy gửi không giảm kích thước gói và liên tục retransmit gây treo kết nối ngay sau bắt tay TCP/TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn hướng xử lý MTU không tương thích trong VPN hoặc mạng overlay như thế nào?"
+        knowledge: "Cần nắm ba biện pháp xử lý chuẩn khi encapsulation (VXLAN, Geneve, IPSec, WireGuard) thêm header làm giảm MTU hiệu dụng của payload: (1) cấu hình giảm trực tiếp `MTU` trên giao diện tunnel/pod/VM (ví dụ xuống 1420 hoặc 1450) và bật PMTUD (không chặn ICMP lỗi); (2) bật `TCP MSS Clamping` trên router/gateway để tự động hạ giá trị MSS ngay trong gói `SYN`/`SYN-ACK`; (3) tăng `underlay MTU` (Jumbo Frame) trong hạ tầng DC/cloud nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt fragmentation IPv4 và cách IPv6 xử lý các gói vượt MTU ra sao?"
+        knowledge: "Cần nắm khác biệt kiến trúc giữa hai phiên bản: trong `IPv4`, nếu gói không đặt cờ `DF`, các **router trung gian** trên đường đi được phép tự cắt gói lớn thành nhiều mảnh nhỏ rồi máy đích mới ghép lại; còn trong `IPv6`, **router trung gian tuyệt đối không phân mảnh**, hễ gói vượt MTU của chặng kế tiếp thì router đánh rơi và trả về `ICMPv6 Packet Too Big` để **chỉ máy nguồn** thực hiện PMTUD hoặc tự phân mảnh qua extension header trước khi gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Định tuyến (Routing Table, Longest-Prefix Match, Metric và Asymmetric Routing)"
+    questions:
+      - index: 0
+        question: "Bạn xác định bảng định tuyến chọn next hop cho một địa chỉ đích bằng cách nào?"
+        knowledge: "Cần nắm thứ tự đánh giá của routing engine khi tra IP đích: lọc ra tất cả các route trong bảng có mạng khớp với IP đích, áp dụng quy tắc ưu tiên `longest-prefix match` trước, nếu vẫn có nhiều route cùng độ dài prefix mới xét tới `administrative distance`/độ ưu tiên bảng và `route metric`, rồi lấy `next-hop` (hoặc `directly connected` nếu cùng subnet) cùng giao diện ra tương ứng (`ip route get <dest>`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích quy tắc longest-prefix match khi có nhiều route cùng khớp một đích như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc `Longest-Prefix Match`: độ dài tiền tố (`/n`) càng lớn tức mạng con càng cụ thể thì càng được ưu tiên tuyệt đối bất kể metric hay thứ tự dòng (ví dụ gói tới `10.20.1.5` sẽ chọn route `10.20.1.0/24` thay vì `10.20.0.0/16` hay mặc định `0.0.0.0/0`). Nhờ đó có thể tạo ngoại lệ tuyến riêng cho một IP (`/32`) hoặc subnet nhỏ mà không phá vỡ tuyến mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá ảnh hưởng của route metric khi hệ thống có nhiều tuyến đến cùng mạng ra sao?"
+        knowledge: "Cần nắm vai trò `tie-breaker` của `metric` (chi phí tuyến): khi và chỉ khi có hai route cùng khớp một đích với **cùng độ dài prefix** (ví dụ hai tuyến mặc định `0.0.0.0/0` qua `eth0` metric 100 và `wlan0` metric 600), kernel/router mới chọn route có `metric` **nhỏ hơn** (ưu tiên cao hơn), hoặc chia tải ECMP nếu hỗ trợ và metric bằng nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đọc kết quả lệnh xem routing table để tìm nguyên nhân gói tin đi sai interface như thế nào?"
+        knowledge: "Cần biết đọc từng cột trong `ip route show` / `route print` và lệnh mô phỏng trực tiếp `ip route get <IP_đích>`: kiểm tra `prefix`, `via <gateway>`, `dev <interface>`, `src <preferred_source_IP>` và `metric`; phát hiện nhanh lỗi như thiếu route cụ thể khiến gói rơi vào `default`, tồn tại route `/24` hoặc `/32` cũ trỏ sang VPN/interface ảo đã tắt, hoặc có hai default route với metric sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế tuyến mặc định và tuyến cụ thể cho máy có hai card mạng như thế nào?"
+        knowledge: "Cần tránh bẫy `dual default gateway` trên máy multi-homed (một card mạng nội bộ và một card mạng quản trị/public): chỉ đặt một `default route` (`0.0.0.0/0`) ra hướng Internet/public, còn với card nội bộ chỉ cấu hình các **static route cụ thể** cho các dải CIDR nội bộ (hoặc dùng `Policy-Based Routing` theo IP nguồn) để gói phản hồi không đi nhầm ra card khác gây mất kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích tình huống gói yêu cầu đến được server nhưng phản hồi đi theo tuyến khác ra sao?"
+        knowledge: "Cần hiểu định tuyến trong IP là độc lập theo từng chiều (hop-by-hop routing): tuyến từ A đến B dựa trên bảng định tuyến về B, còn tuyến trả về từ B đến A dựa trên bảng định tuyến về A (có thể đi qua router/interface hoàn toàn khác, đặc biệt trên máy có 2 NIC hoặc mạng nhiều kết nối). Cần kiểm tra `ip route get <client_IP>` ngay trên server và bắt gói ở cả các interface để thấy đường về bị lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phát hiện và xử lý asymmetric routing khi firewall có theo dõi trạng thái kết nối như thế nào?"
+        knowledge: "Cần hiểu vì sao `stateful firewall` (hoặc NAT/IPS) làm gãy kết nối khi có `asymmetric routing`: firewall chỉ thấy chiều `SYN` đi qua nhưng không thấy `SYN-ACK` (hoặc thấy `SYN-ACK` đi qua mà chưa từng thấy `SYN` trong bảng trạng thái `conntrack`), nên coi gói trả về là lưu lượng lạ không hợp lệ và đánh rơi (`invalid state drop`). Cách xử lý gồm chỉnh route đối xứng hai chiều, đặt SNAT tại cổng vào, hoặc đồng bộ/chuyển sang định tuyến đối xứng theo source-based routing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng policy-based routing cho các nguồn hoặc loại lưu lượng khác nhau trong trường hợp nào?"
+        knowledge: "Cần biết giới hạn của định tuyến truyền thống (chỉ nhìn mỗi IP đích) và khi nào dùng `Policy-Based Routing (PBR)` (`ip rule` + nhiều bảng định tuyến trên Linux): khi máy chủ có hai đường ra hoặc hai IP nguồn và cần bảo đảm gói tin có **IP nguồn thuộc interface A** bắt buộc trả về qua gateway của interface A (tránh asymmetric routing), hoặc tách lưu lượng theo port/protocol/mark đi qua VPN riêng hay đường truyền riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định nguy cơ route loop khi hai router chuyển gói qua lại như thế nào?"
+        knowledge: "Cần nhận diện nguyên nhân `routing loop` (router R1 đẩy đích D sang R2, R2 lại đẩy đích D ngược về R1 do cấu hình static route sai hoặc hội tụ giao thức định tuyến chậm): gói tin chạy vòng lặp cho đến khi `TTL`/`Hop Limit` giảm về 0 và bị hủy kèm `ICMP Time Exceeded`. Dấu hiệu rõ nhất trên `traceroute` là hai địa chỉ IP router lặp đi lặp lại qua nhiều hop liên tiếp cho tới hết TTL tối đa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Traceroute, ECMP và Kiểm tra đường đi mạng"
+    questions:
+      - index: 0
+        question: "Bạn giải thích TTL hoặc Hop Limit giúp phát hiện vấn đề tuyến đường ra sao?"
+        knowledge: "Cần hiểu cơ chế hoạt động của trường `TTL` (IPv4) / `Hop Limit` (IPv6): mỗi router khi chuyển tiếp gói tin đều trừ giá trị này đi 1; nếu giảm về 0, router hủy gói và gửi thông báo `ICMP Time Exceeded` về máy nguồn. `traceroute` tận dụng chính cơ chế này bằng cách gửi các gói thử với TTL tăng dần `1, 2, 3...` để ghi nhận từng router dọc đường đi và phát hiện nơi gói bị vòng lặp hoặc dừng hẳn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn diễn giải kết quả traceroute khi một số hop không phản hồi ICMP bằng cách nào?"
+        knowledge: "Cần tránh kết luận vội vàng khi thấy dấu `* * *` ở một hop trung gian trong `traceroute`: nếu các hop **phía sau** hop `* * *` vẫn phản hồi bình thường và đích cuối cùng đạt tới được, thì hop `* * *` chỉ đơn giản là router đó không trả lời ICMP Time Exceeded (hoặc rate-limit ICMP control plane) chứ không phải mất gói dữ liệu; chỉ khi dấu `* * *` kéo dài liên tục từ một hop trở đi không bao giờ tới đích mới là điểm đứt hoặc chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng traceroute cùng ping và thông tin route để phân biệt lỗi ở hop trung gian hay đích như thế nào?"
+        knowledge: "Cần phối hợp phân tích theo bằng chứng đa chiều (nhất là dùng `mtr` chạy liên tục nhiều chu kỳ): kiểm tra `ip route get` tại nguồn để chắc gói đi đúng hướng; so sánh mất gói tại hop `k` so với các hop `k+1..n` (nếu mất gói chỉ cao ở riêng hop `k` nhưng hop sau là 0% thì hop `k` chỉ giới hạn ICMP chứ không mất traffic thật; nếu mất gói hoặc độ trễ tăng vọt bắt đầu từ hop `k` và duy trì tới tận đích thì lỗi nằm đúng tại liên kết tới hop `k`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá ảnh hưởng của ECMP và nhiều đường đi tới kết quả traceroute ra sao?"
+        knowledge: "Cần hiểu `ECMP` (Equal-Cost Multi-Path) phân tải các gói tin qua nhiều tuyến song song dựa trên hàm băm 5-tuple (IP nguồn/đích, port nguồn/đích, giao thức): `traceroute` truyền thống dùng UDP/ICMP thay đổi port nguồn ở mỗi lần dò nên các gói thử có thể đi theo các router khác nhau tại cùng một TTL (gây hiển thị nhiều IP xen kẽ hoặc khó đoán). Khi có ECMP, cần dùng chế độ cố định flow như `Paris traceroute` hoặc `TCP traceroute` cùng cổng đích dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế kết nối giữa hai subnet mà không gây chồng lấn dải địa chỉ như thế nào?"
+        knowledge: "Cần đảm bảo hai subnet muốn định tuyến qua lại với nhau phải có hai dải CIDR rời nhau hoàn toàn (disjoint prefixes) trên bảng định tuyến ở cả hai đầu, sử dụng router chung hoặc tunnel/peering có route đối xứng hai chiều trỏ chính xác về nhau; và nếu hai mạng đã lỡ dùng trùng dải RFC 1918 (như cùng `192.168.1.0/24`), phải tái đánh số một bên hoặc dùng NAT hai chiều tại ranh giới kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt định tuyến nội bộ và tuyến ra Internet trong sơ đồ hạ tầng như thế nào?"
+        knowledge: "Cần nắm cách tách luồng lưu lượng theo đích đến: các dải mạng riêng (RFC 1918 nội bộ, VPN, VPC peering) được định tuyến qua các tuyến cụ thể (`10.0.0.0/8`, `172.16.0.0/12`, ...) đi qua tunnel/gateway nội bộ không cần NAT công cộng; còn mọi lưu lượng không khớp dải nội bộ sẽ rơi về tuyến mặc định `0.0.0.0/0` đi qua `NAT Gateway` / `Internet Gateway` / Proxy công ty."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định lý do một route đã tồn tại nhưng gói vẫn bị chặn ở thiết bị khác như thế nào?"
+        knowledge: "Cần phân biệt hai tầng kiểm soát độc lập: `routing` chỉ quyết định **đường đi** của gói tin (nếu thiếu route thì báo unreachable hoặc đi sai hướng), nhưng ngay cả khi bảng route ở mọi router đều đúng hai chiều, gói tin vẫn bị chặn nếu một `firewall` / `Security Group` / `Network ACL` nằm trên tuyến đó từ chối cổng/giao thức, thiếu route **chiều về**, hoặc thiết bị thực hiện `uRPF` (Unicast Reverse Path Forwarding) chặn gói có nguồn không khớp đường về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "DNS: Cơ chế phân giải, Bản ghi, Cache TTL và Lỗi DNS"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vai trò của DNS resolver, authoritative server và cache trong quá trình phân giải tên ra sao?"
+        knowledge: "Cần nắm chu trình phân giải phân cấp của DNS: ứng dụng gọi `stub resolver` của OS (kiểm tra `/etc/hosts` và cache cục bộ) gửi truy vấn tới `recursive resolver` (nhà mạng/CoreDNS/8.8.8.8); nếu cache hết hạn, recursive resolver lần lượt hỏi `Root` -> `TLD (.com, .vn)` -> `Authoritative Nameserver` (nơi giữ bản ghi gốc chính xác của miền) rồi lưu kết quả vào cache theo thời gian `TTL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn theo dõi các bước phân giải một hostname đến địa chỉ IP bằng công cụ nào và giải thích kết quả như thế nào?"
+        knowledge: "Cần phân biệt công cụ truy vấn trực tiếp DNS (`dig`, `dig +trace`, `nslookup`, `host`) với công cụ dùng luồng phân giải đầy đủ của hệ điều hành (`getent ahosts <name>` vốn đọc cả `/etc/hosts`, `nsswitch.conf`, mDNS và `/etc/resolv.conf`): khi đọc `dig`, chú ý phần `ANSWER SECTION` (chuỗi `CNAME` -> `A`/`AAAA`, `TTL` còn lại), `SERVER` đã trả lời, `Query time` và mã `status` (`NOERROR`, `NXDOMAIN`, `SERVFAIL`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt bản ghi A, AAAA, CNAME và PTR khi điều tra kết nối dịch vụ ra sao?"
+        knowledge: "Cần nắm chức năng từng loại bản ghi DNS: `A` ánh xạ tên miền sang địa chỉ IPv4; `AAAA` ánh xạ sang IPv6; `CNAME` tạo bí danh trỏ tên miền này sang tên miền chuẩn khác (canonical name — không đặt chung với các bản ghi khác ở apex domain như `example.com`); còn `PTR` thực hiện phân giải ngược từ IP về hostname (thường dùng kiểm tra danh tính server mail/log)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định tác dụng của TTL trong DNS và ảnh hưởng của cache tới thời gian đổi địa chỉ ra sao?"
+        knowledge: "Cần hiểu `TTL` (Time To Live tính bằng giây) là thời gian tối đa resolver trung gian và OS được phép lưu cache bản ghi trước khi phải hỏi lại authoritative server: đặt TTL quá thấp làm tăng lưu lượng và độ trễ truy vấn DNS, nhưng giữ TTL quá cao (như 86400s) khiến quá trình chuyển đổi IP/failover qua DNS kéo dài; vì vậy trước khi migrate IP cần hạ TTL xuống thấp (ví dụ 60s) **trước** tối thiểu bằng thời gian TTL cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý tình huống DNS vừa cập nhật nhưng một nhóm client vẫn kết nối tới IP cũ như thế nào?"
+        knowledge: "Cần kiểm tra đủ bốn lớp cache có thể giữ IP cũ ngoài authoritative DNS: (1) recursive DNS resolver trung gian còn `TTL` cũ chưa hết hạn; (2) OS DNS cache hoặc systemd-resolved trên máy client; (3) cache nội bộ của **runtime/ứng dụng** (như JVM `networkaddress.cache.ttl`, trình duyệt, hoặc HTTP/DB connection pool vẫn giữ kết nối TCP mở tới IP cũ); và (4) ghi đè tĩnh trong `/etc/hosts`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra nhiều resolver trả kết quả khác nhau cho cùng một tên miền bằng cách nào?"
+        knowledge: "Cần truy vấn so sánh có chủ đích tới từng máy chủ DNS khác nhau bằng `dig @<resolver_IP> <domain>` (ví dụ hỏi thẳng resolver nội bộ, `8.8.8.8`, `1.1.1.1` và hỏi trực tiếp `authoritative nameserver` lấy từ bản ghi `NS`), đối chiếu kết quả và giá trị TTL còn lại để phân biệt giữa chưa đồng bộ cache, cấu hình GeoDNS/split-horizon cố ý, hay lỗi đồng bộ giữa các authoritative NS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt lỗi NXDOMAIN, SERVFAIL và timeout DNS khi phân tích nhật ký ra sao?"
+        knowledge: "Cần đọc đúng ngữ nghĩa mã phản hồi DNS: `NXDOMAIN` khẳng định tên miền **không tồn tại** theo câu trả lời chính thức từ authoritative server (sai chính tả tên miền, thiếu record hoặc sai search domain); `SERVFAIL` báo resolver không thể hoàn tất phân giải dù có phản hồi (authoritative server lỗi, vòng lặp CNAME, hoặc **lỗi xác thực chữ ký DNSSEC**); còn `DNS timeout` báo gói UDP/TCP tới cổng 53 bị rơi, chặn firewall hoặc resolver chết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định nguyên nhân phân giải tên thành công ở máy host nhưng thất bại trong container như thế nào?"
+        knowledge: "Cần kiểm tra ba khác biệt cấu hình mạng của container: nội dung `/etc/resolv.conf` bên trong container (container mặc định dùng DNS nhúng như `127.0.0.11` của Docker hoặc `CoreDNS` của Kubernetes chứ không dùng resolver của host, hoặc thừa hưởng `127.0.0.53` của systemd-resolved trên host vốn không gọi được từ network namespace của container); chính sách firewall/NetworkPolicy chặn UDP/TCP cổng 53 egress từ bridge/pod; và sự thiếu khớp `search domain` nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn giải thích search domain và ndots có thể thay đổi những truy vấn DNS do ứng dụng phát sinh ra sao?"
+        knowledge: "Cần hiểu cơ chế nối đuôi `search` và ngưỡng `ndots` trong `/etc/resolv.conf` (đặc biệt mặc định `ndots:5` trong Kubernetes pod): nếu một hostname có số dấu chấm ít hơn `ndots` (ví dụ `api.github.com` chỉ có 2 dấu chấm < 5), stub resolver sẽ **không** hỏi tên tuyệt đối ngay mà thử lần lượt nối tất cả `search domains` (`api.github.com.ns.svc.cluster.local`, ...) gây khuếch đại số truy vấn `NXDOMAIN` và độ trễ phân giải — có thể giảm bằng viết dấu chấm cuối (`FQDN.`) hoặc chỉnh `ndots`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "DNS Nâng cao: Split-Horizon, Round-Robin, SRV, DNSSEC và DoT/DoH"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế split-horizon DNS cho một dịch vụ có địa chỉ truy cập nội bộ và công khai như thế nào?"
+        knowledge: "Cần nắm nguyên lý `Split-Horizon DNS` (Split-View DNS): cùng một tên miền `api.company.com`, máy chủ DNS công khai trả về `Public IP` (của WAF/Load Balancer ngoài Internet) cho người dùng bên ngoài, trong khi DNS nội bộ (Private Hosted Zone / internal resolver) trả về `Private IP` nội bộ cho các dịch vụ trong VPC/văn phòng để lưu lượng không phải đi vòng ra Internet rồi quay ngược vào (giảm độ trễ, tránh lỗi hairpin NAT và tăng bảo mật)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra một chuỗi CNAME và các bản ghi cuối cùng khi dịch vụ đổi tên hoặc nhà cung cấp ra sao?"
+        knowledge: "Cần dùng `dig +trace` hoặc `dig <domain> A` / `AAAA` để kiểm tra toàn bộ chuỗi chuyển tiếp `CNAME` (`alias -> target1 -> target2 -> IP`): đảm bảo đích cuối cùng tồn tại bản ghi `A`/`AAAA` hợp lệ (không đứt giữa chừng gây `NXDOMAIN`), không tạo vòng lặp CNAME, không đặt CNAME tại zone apex vi phạm RFC (phải dùng `ALIAS`/`ANAME` hoặc bản ghi `A` trực tiếp), và kiểm tra tổng TTL dọc chuỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá rủi ro khi dùng IP cố định trong cấu hình ứng dụng thay vì hostname như thế nào?"
+        knowledge: "Cần liệt kê các rủi ro vận hành khi hard-code IP: mất khả năng chuyển đổi nhanh khi IP thay đổi (cloud VM thay mới, failover DB sang node khác, đổi nhà cung cấp), làm hỏng cơ chế kiểm tra tên miền trên chứng chỉ `TLS` (SAN hostname mismatch) và `SNI`, không tận dụng được load balancing/health check qua DNS hoặc service discovery, và buộc phải sửa cấu hình/deploy lại hàng loạt ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích DNS round-robin khác gì với load balancing có health check ra sao?"
+        knowledge: "Cần phân biệt hai cơ chế: `DNS round-robin` chỉ trả về danh sách nhiều bản ghi `A`/`AAAA` xoay vòng thứ tự cho client, hoàn toàn **không biết** backend nào đang sống hay quá tải nên client vẫn kết nối vào IP chết (chỉ giảm nhẹ nếu client có logic thử IP kế tiếp), và bị phụ thuộc vào DNS cache của client/resolver khiến tải phân bố không đều; còn `Load Balancer` chủ động chạy `health check`, loại ngay node lỗi khỏi pool và điều phối tải theo thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định khi nào cần dùng DNS SRV hoặc cơ chế service discovery thay cho bản ghi địa chỉ đơn giản như thế nào?"
+        knowledge: "Cần nhận biết giới hạn của bản ghi `A`/`AAAA` (chỉ trả về IP, không mang thông tin **cổng**, trọng số hay độ ưu tiên): khi dịch vụ chạy trên cổng động (microservices, VoIP/SIP, XMPP, database cluster như MongoDB `+srv`) hoặc các instance lên/xuống liên tục trong container/cloud, cần bản ghi `DNS SRV` (`_service._proto.domain` chứa priority, weight, port, target) hoặc hệ thống `Service Discovery` chuyên dụng (Consul, etcd, Kubernetes Endpoints) có kiểm tra sức khỏe tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra tác động của DNSSEC hoặc chính sách resolver khi một miền phân giải không thành công ra sao?"
+        knowledge: "Cần biết cách xác minh lỗi xác thực chữ ký `DNSSEC` (thường gây `SERVFAIL` dù authoritative server vẫn sống): chạy thử `dig +dnssec <domain>` so sánh với `dig +cd <domain>` (`Checking Disabled` — bỏ qua kiểm tra DNSSEC); nếu `+cd` trả về IP bình thường còn mặc định bị `SERVFAIL`, nguyên nhân chính là chuỗi chữ ký RRSIG/DS hết hạn hoặc lệch cấu hình DNSSEC (hoặc firewall cắt gói UDP DNS lớn hơn 512/1232 byte làm mất fallback sang TCP cổng 53)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt DNS truyền thống, DNS over TLS và DNS over HTTPS đối với chẩn đoán kết nối ra sao?"
+        knowledge: "Cần hiểu tác động của mã hóa DNS lên khả năng quan sát và lọc mạng: `DNS truyền thống` (UDP/TCP 53) đi dạng văn bản rõ nên dễ bắt gói bằng `tcpdump`/Wireshark nhưng dễ bị nghe lén/giả mạo; `DoT` (TCP 853) và `DoH` (HTTPS TCP 443) mã hóa truy vấn DNS — khiến công cụ bắt gói mạng thông thường không đọc được nội dung truy vấn DNS và ứng dụng/trình duyệt bật DoH có thể bỏ qua DNS nội bộ hoặc chính sách split-horizon của công ty."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn điều tra trường hợp DNS trả IPv6 trước nhưng đường đi IPv6 không hoạt động như thế nào?"
+        knowledge: "Cần kiểm tra toàn bộ đường truyền IPv6 từ client tới đích: kiểm tra `dig AAAA` thấy bản ghi IPv6, kiểm tra `ip -6 addr` và `ip -6 route` trên client xem có địa chỉ global IPv6 và default gateway IPv6 hợp lệ không, thử `ping6` / `curl -6 -v`, và xem ứng dụng có hỗ trợ `Happy Eyeballs` (fallback nhanh sang IPv4) hay treo hết timeout IPv6 rồi mới báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Socket, Cổng dịch vụ, Trạng thái TCP và Three-Way Handshake"
+    questions:
+      - index: 0
+        question: "Bạn mô tả ý nghĩa của socket, địa chỉ bind và cặp IP:cổng trong một kết nối như thế nào?"
+        knowledge: "Cần nắm khái niệm `socket` là điểm đầu-cuối giao tiếp mạng do hệ điều hành quản lý: một socket lắng nghe của server gắn (`bind`) với một cặp `IP:port` cục bộ để chờ kết nối; còn một kết nối TCP đã thiết lập được định danh duy nhất trên toàn máy bởi bộ **5-tuple** (`protocol, src_ip, src_port, dst_ip, dst_port`), cho phép một cổng dịch vụ như `:443` phục vụ đồng thời hàng chục nghìn client khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt cổng mà server lắng nghe với cổng nguồn tạm thời do client sử dụng ra sao?"
+        knowledge: "Cần phân tách hai đầu cổng trong một kết nối: `destination/listening port` của server là cổng cố định đã biết trước (như 80, 443, 5432) để client tìm tới; còn khi client gọi `connect()`, hệ điều hành tự cấp một `ephemeral port` (cổng nguồn tạm thời trong dải cấu hình như `32768-60999` trên Linux) cho kết nối đi ra đó và thu hồi sau khi kết nối đóng hẳn. Hiểu điều này giúp cấu hình đúng chiều firewall (cho phép cổng nguồn tạm thời bất kỳ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích vì sao một dịch vụ lắng nghe trên 127.0.0.1 không thể truy cập từ máy khác như thế nào?"
+        knowledge: "Cần hiểu đặc tính cô lập của giao diện `loopback` (`127.0.0.1` / `::1`): kernel chỉ định tuyến các gói tin gửi tới `127.0.0.1` quay vòng bên trong chính máy đó và từ chối/không gắn bất kỳ gói tin nào đi vào từ card mạng vật lý bên ngoài (`eth0`) tới socket chỉ bind trên `127.0.0.1`. Muốn nhận kết nối từ máy khác, tiến trình phải bind vào IP của card mạng cụ thể hoặc wildcard `0.0.0.0` (hoặc `::`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra một tiến trình đang lắng nghe trên cổng và địa chỉ nào bằng công cụ nào?"
+        knowledge: "Cần biết sử dụng lệnh kiểm tra socket trên máy chủ (`ss -tulnp` hoặc `netstat -tulnp`, `lsof -i :<port>` trên Linux/macOS, `Get-NetTCPConnection` trên Windows): đọc kỹ cột `Local Address:Port` để phân biệt tiến trình đang lắng nghe trên `127.0.0.1:<port>` (chỉ nội bộ), `0.0.0.0:<port>` / `[::]:<port>` (mọi interface) hay một IP cụ thể, đồng thời xác minh đúng `PID/Program name` sở hữu cổng đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt trạng thái LISTEN, ESTABLISHED và TIME_WAIT trong các kết nối TCP ra sao?"
+        knowledge: "Cần nắm ý nghĩa ba trạng thái phổ biến nhất trong `ss -tan`: `LISTEN` là socket của server đang mở chờ kết nối mới đến; `ESTABLISHED` là phiên TCP đã hoàn tất bắt tay ba bước và đang sẵn sàng truyền dữ liệu hai chiều; còn `TIME_WAIT` là trạng thái chờ an toàn (`2 * MSL`, khoảng 60s trên Linux) ở phía chủ động đóng kết nối (`active closer`) nhằm đảm bảo gói `ACK` cuối tới nơi và tránh gói tin trễ từ phiên cũ xen vào phiên mới dùng lại cùng cặp `IP:port`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn mô tả quá trình TCP three-way handshake và dấu hiệu mỗi bước trên bản bắt gói như thế nào?"
+        knowledge: "Cần nắm chính xác trình tự 3 gói tin thiết lập kết nối tin cậy hai chiều: (1) Client gửi cờ `SYN` kèm `seq = x` (chuyển sang `SYN_SENT`); (2) Server nhận được, cấp phát tài nguyên và trả về `SYN, ACK` với `seq = y, ack = x + 1` (trạng thái `SYN_RECV`); (3) Client xác nhận bằng `ACK` với `seq = x + 1, ack = y + 1` và hai bên cùng chuyển sang `ESTABLISHED` (kèm thương lượng `MSS`, `Window Scale`, `SACK` trong TCP options)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích sự khác biệt giữa SYN không có phản hồi, SYN bị RST và bắt tay thành công ra sao?"
+        knowledge: "Cần đọc được nguyên nhân gốc từ phản ứng đối với gói `SYN` đầu tiên: `SYN không có phản hồi` (client retry nhiều lần rồi báo `ETIMEDOUT`) thường do firewall `DROP` âm thầm, sai route, server tắt hoặc mạng đứt giữa chừng; `SYN bị trả về RST/ACK` (báo `ECONNREFUSED` ngay lập tức) chứng tỏ gói tin **đã đi qua mạng tới được đích** (hoặc thiết bị từ chối `REJECT`), nhưng không có tiến trình nào đang `LISTEN` ở cổng đó; còn nhận được `SYN-ACK` rồi `ACK` xác nhận L3/L4 thông suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích cách TCP sequence number và acknowledgement hỗ trợ truyền dữ liệu tin cậy như thế nào?"
+        knowledge: "Cần hiểu cơ chế đánh số theo **từng byte** của luồng TCP: `Sequence Number (SEQ)` đánh dấu vị trí byte đầu tiên của payload trong gói tin hiện tại, còn `Acknowledgement Number (ACK)` báo cho bên kia biết tổng số byte liên tiếp đã nhận đủ và kỳ vọng byte kế tiếp (`next expected byte`). Nhờ cặp `SEQ/ACK`, TCP phát hiện chính xác gói bị mất (qua timeout hoặc `Duplicate ACK`), sắp xếp lại gói đến sai thứ tự và loại bỏ gói trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "TCP Retransmission, Flow/Congestion Control, Timeout và Cạn cổng"
+    questions:
+      - index: 0
+        question: "Bạn xác định nguyên nhân TCP retransmission tăng dù ứng dụng không báo lỗi ngay như thế nào?"
+        knowledge: "Cần hiểu cơ chế tự che giấu lỗi tạm thời của TCP: khi xảy ra mất gói nhẹ hoặc nghẽn mạng, tầng TCP tự động truyền lại (`retransmission`) nên ứng dụng tầng trên chưa thấy lỗi ngay nhưng độ trễ request (tail latency p95/p99) tăng vọt theo RTO hoặc giảm thông lượng. Nguyên nhân có thể do suy hao đường truyền, đầy buffer trên switch/NIC, MTU black hole hoặc quá tải ở phía nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng chỉ số RTT, packet loss và retransmission để đánh giá chất lượng đường truyền ra sao?"
+        knowledge: "Cần phối hợp phân tích ba chỉ số: `RTT` (Round-Trip Time — độ trễ vòng khứ hồi cơ sở và độ dao động `jitter`); `packet loss` (tỷ lệ gói mất dọc đường truyền); và `retransmission rate` (`ss -ti`, `netstat -s` hoặc bắt gói): lưu ý ngay cả tỷ lệ mất gói nhỏ (1-2%) trên đường truyền có RTT cao cũng làm thông lượng TCP sụt giảm nghiêm trọng do kích hoạt liên tục cơ chế giảm cửa sổ tắc nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt TCP flow control với congestion control khi thông lượng giảm như thế nào?"
+        knowledge: "Cần phân biệt hai cơ chế điều tiết tốc độ phát dữ liệu hoàn toàn khác nhau: `Flow Control` bảo vệ **máy nhận** không bị tràn bộ đệm bằng trường `rwnd` (Receive Window — nếu thấy `TCP ZeroWindow` trong Wireshark tức ứng dụng đích đọc socket quá chậm); còn `Congestion Control` bảo vệ **mạng trung gian** khỏi sập vì tắc nghẽn dựa trên `cwnd` (Congestion Window), tự động giảm tốc khi phát hiện mất gói hoặc tăng RTT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá ảnh hưởng của TCP receive window và độ trễ cao đến tốc độ truyền ra sao?"
+        knowledge: "Cần vận dụng công thức `Bandwidth-Delay Product (BDP = Bandwidth * RTT)` để hiểu giới hạn tốc độ TCP (`Throughput <= Window Size / RTT`): trên đường truyền băng thông lớn nhưng độ trễ liên vùng cao (ví dụ 1 Gbps với RTT 100 ms -> BDP = 12.5 MB), nếu `receive window` nhỏ (như 64 KB khi tắt `TCP Window Scaling`) thì bên gửi cứ gửi hết 64 KB lại phải ngồi chờ 100 ms đợi ACK, làm tốc độ thực tế không vượt nổi ~5 Mbps."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích sự khác nhau giữa đóng TCP bằng FIN và kết thúc bất thường bằng RST như thế nào?"
+        knowledge: "Cần phân biệt hai cờ kết thúc kết nối: `FIN` thực hiện đóng êm (graceful four-way teardown), mỗi bên báo đã hết dữ liệu gửi nhưng vẫn có thể đọc nốt dữ liệu đang trên đường (half-close); còn `RST` (Reset) cắt đứt kết nối ngay lập tức theo một chiều hoặc báo lỗi (`Connection reset by peer`), xảy ra khi tiến trình crash, gọi đóng socket khi còn dữ liệu chưa đọc, kết nối tới cổng không mở, hoặc bị firewall/NAT/LB hết hạn state cắt ngang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt connection timeout, read timeout và idle timeout trong cấu hình ứng dụng ra sao?"
+        knowledge: "Cần phân tầng rõ ràng ba loại timeout ở client/server: `connection timeout` giới hạn thời gian chờ bắt tay TCP (hoặc thêm TLS/mượn pool) kết nối tới đích; `read/socket timeout` giới hạn thời gian chờ tối đa giữa hai gói dữ liệu phản hồi liên tiếp sau khi đã kết nối thành công; còn `idle timeout` quy định thời gian một kết nối nhàn rỗi trong pool/keep-alive được giữ mở trước khi đóng chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn keepalive và giới hạn kết nối rảnh để phát hiện phiên bị mất mà tránh tăng tải ra sao?"
+        knowledge: "Cần phân biệt hai cơ chế `keepalive` và điều chỉnh phù hợp với NAT/firewall: `TCP Keepalive` (cấp OS với `tcp_keepalive_time`, `intvl`, `probes`) gửi gói rỗng định kỳ giữ bảng trạng thái NAT/firewall không bị xóa và phát hiện máy kia chết im lặng; còn `HTTP Keep-Alive` là tái sử dụng kết nối TCP cho nhiều request (cần đặt idle timeout phía client **nhỏ hơn** phía server/LB để tránh race condition client gửi đúng lúc server đang đóng gửi `FIN`/`RST`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định tình trạng cạn ephemeral ports trên client và dấu hiệu đi kèm như thế nào?"
+        knowledge: "Cần hiểu giới hạn bộ 5-tuple khi một máy client/proxy mở quá nhiều kết nối ngắn tới **cùng một IP:cổng đích**: vì `dst_ip` và `dst_port` cố định nên số lượng kết nối đồng thời (kể cả đang ở `TIME_WAIT`) bị giới hạn bởi dải `ip_local_port_range` (thường ~28.000 cổng). Khi cạn cổng nguồn, lời gọi `connect()` báo lỗi ngay tại chỗ `EADDRNOTAVAIL` (`Cannot assign requested address`), thấy rõ khi đếm socket theo đích bằng `ss`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá ảnh hưởng của quá nhiều kết nối ở TIME_WAIT lên việc tạo kết nối mới ra sao?"
+        knowledge: "Cần hiểu đúng vai trò và giới hạn của `TIME_WAIT`: ở phía **server** có hàng nghìn `TIME_WAIT` với nhiều client IP:port khác nhau thường tiêu tốn rất ít RAM và ít khi gây cản trở tạo kết nối mới; nhưng ở phía **client/reverse proxy** mở/đóng liên tục hàng chục nghìn kết nối ngắn tới cùng một upstream `IP:port`, các socket `TIME_WAIT` chiếm giữ `ephemeral ports` làm cạn cổng mới — giải pháp chuẩn là bật **HTTP connection pooling / keep-alive** thay vì tắt an toàn TCP hay dùng `tcp_tw_recycle` đã bị loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra tình trạng listen backlog đầy khi số lượng kết nối đến tăng đột biến như thế nào?"
+        knowledge: "Cần nắm hai hàng đợi của socket `LISTEN` trên Linux: `SYN queue` (chờ hoàn tất bắt tay 3 bước, `tcp_max_syn_backlog`) và `Accept queue` (kết nối đã `ESTABLISHED` chờ tiến trình gọi `accept()`, giới hạn bởi `min(backlog, somaxconn)`). Khi ứng dụng nhận kết nối chậm khiến Accept queue đầy, Linux mặc định bỏ qua `ACK` cuối hoặc gửi `RST`, kiểm tra được qua `ss -lnt` (so sánh cột `Recv-Q` với `Send-Q`) và bộ đếm `ListenOverflows`/`ListenDrops` trong `netstat -s`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "UDP, QUIC và Bảo mật tầng truyền tải TLS (Handshake, SNI, ALPN)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt TCP và UDP theo yêu cầu độ tin cậy, độ trễ và bảo toàn ranh giới thông điệp ra sao?"
+        knowledge: "Cần so sánh hai giao thức tầng L4: `TCP` hướng kết nối, truyền dòng byte liên tục (không tự giữ ranh giới thông điệp — app phải tự framing), đảm bảo tin cậy/đúng thứ tự bằng ACK và retransmission (tốn độ trễ bắt tay và rủi ro head-of-line blocking); còn `UDP` không kết nối, giữ nguyên ranh giới từng datagram, không bắt tay/không tự truyền lại nên độ trễ thấp nhất (phù hợp DNS, VoIP, streaming, QUIC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cách ứng dụng UDP xử lý mất gói, trùng gói hoặc đảo thứ tự khi cần thiết như thế nào?"
+        knowledge: "Cần nắm rằng bản thân UDP không cung cấp bất kỳ cơ chế khôi phục nào, nên ứng dụng chạy trên UDP phải tự quyết định ở tầng ứng dụng: bỏ qua gói mất cho dữ liệu thời gian thực (âm thanh/video), hoặc tự triển khai số thứ tự (`sequence number`), bộ đệm sắp xếp lại (jitter buffer), `ACK`/truyền lại có chọn lọc và chống trùng lặp (như cơ chế mà QUIC, RTP/RTCP hay giao thức game thực hiện)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra khả năng trao đổi UDP khi công cụ thử TCP cùng cổng vẫn thành công ra sao?"
+        knowledge: "Cần hiểu vì sao thử TCP (`telnet`/`nc <ip> <port>`) không có giá trị cho dịch vụ UDP (như DNS 53, NTP 123, syslog 514, WireGuard): hai không gian cổng TCP và UDP độc lập nhau hoàn toàn và UDP không có bắt tay `SYN-ACK`. Khi kiểm tra UDP (`nc -u` hoặc gửi payload chuẩn giao thức như `dig`, `tcpdump -i any udp port ...`), lưu ý gửi không báo lỗi chưa chắc dịch vụ nhận được — chỉ khi thấy gói phản hồi ứng dụng hoặc `ICMP Port Unreachable` (báo cổng đóng) mới kết luận được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định các điều kiện mạng có thể khiến kết nối QUIC trên UDP gặp lỗi nhưng HTTPS trên TCP vẫn hoạt động như thế nào?"
+        knowledge: "Cần nhận diện các rào cản mạng hay gặp với `QUIC` (HTTP/3 trên `UDP 443`): firewall doanh nghiệp/cloud thường mở mặc định TCP 443 nhưng chặn hoặc rate-limit mạnh `UDP 443`; các thiết bị NAT có timeout cho trạng thái UDP ngắn hơn nhiều so với TCP; và vì QUIC ép cờ cấm phân mảnh `DF` với kích thước gói khởi đầu tối thiểu ~1200 byte để chống tấn công khuếch đại, đường truyền có MTU nhỏ hoặc PMTUD lỗi dễ làm rớt QUIC (trình duyệt khi đó phải fallback về TCP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt lỗi TLS handshake với lỗi TCP handshake khi client truy cập dịch vụ HTTPS ra sao?"
+        knowledge: "Cần nhìn theo trình tự thời gian của kết nối: `TCP handshake` diễn ra trước (3 gói `SYN`, `SYN-ACK`, `ACK` ở L4 — nếu lỗi sẽ báo timeout/refused); sau khi TCP đã `ESTABLISHED`, `TLS handshake` mới bắt đầu với `ClientHello` -> `ServerHello` -> kiểm tra chứng chỉ/khóa. Nếu lỗi xảy ra ở bước này (trong `curl -v` hoặc Wireshark thấy TCP xong rồi mới nhận `TLS Alert` hay `RST`), vấn đề thuộc về chứng chỉ, cipher/phiên bản TLS, SNI hay proxy cắt TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra chứng chỉ, hostname, chuỗi tin cậy và thời hạn trong một kết nối TLS như thế nào?"
+        knowledge: "Cần biết dùng `openssl s_client -connect host:443 -servername host -showcerts` (hoặc `curl -vI`) để kiểm tra bốn yếu tố bắt buộc của chứng chỉ X.509: (1) thời hạn `Not Before` / `Not After` còn hiệu lực; (2) `SAN` (Subject Alternative Name) khớp chính xác hostname hoặc wildcard hợp lệ; (3) chuỗi chứng chỉ đầy đủ từ Leaf -> Intermediate CA -> Root CA tin cậy trong truststore của client; và (4) trạng thái thu hồi/phiên bản TLS tương thích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích vai trò của SNI khi nhiều tên miền dùng chung một địa chỉ và cổng HTTPS ra sao?"
+        knowledge: "Cần nắm cơ chế `SNI` (Server Name Indication — phần mở rộng của TLS `ClientHello`): vì mã hóa TLS diễn ra **trước** khi gửi HTTP `Host` header, server cần biết client đang muốn truy cập tên miền nào ngay ở gói `ClientHello` để chọn đúng cặp chứng chỉ/khóa riêng tương ứng trên cùng một IP:443. Nếu client/công cụ quên gửi SNI (hoặc kết nối bằng IP trần), server có thể trả về chứng chỉ mặc định sai tên miền gây lỗi TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích tác động của ALPN khi client và server thương lượng HTTP/2 hoặc HTTP/1.1 như thế nào?"
+        knowledge: "Cần hiểu `ALPN` (Application-Layer Protocol Negotiation) trong TLS handshake: thay vì tốn thêm round-trip để hỏi xem hỗ trợ HTTP/2 (`h2`) hay HTTP/1.1 (`http/1.1`), client gửi danh sách giao thức ưu tiên trong `ClientHello` và server chọn một giao thức trong `ServerHello`. Nếu cấu hình ALPN lệch giữa proxy và upstream hoặc phần mềm trung gian không hỗ trợ `h2`, kết nối có thể rớt hoặc tụt về `http/1.1` (ảnh hưởng đặc biệt với gRPC vốn bắt buộc `h2`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định nguồn gốc lỗi kết nối khi proxy hoặc load balancer chấm dứt TLS thay cho backend ra sao?"
+        knowledge: "Cần tách rời hai đoạn kết nối trong kiến trúc `TLS Termination`: đoạn 1 (`Client <-> LB/Proxy` dùng HTTPS, lỗi chứng chỉ/SNI nằm ở cấu hình LB) và đoạn 2 (`LB/Proxy <-> Backend` có thể dùng HTTP thường hoặc re-encrypt HTTPS với chứng chỉ nội bộ). Khi backend chạy HTTP nhưng LB lại cấu hình gửi HTTPS xuống backend (hoặc ngược lại), hoặc LB quên truyền `X-Forwarded-Proto: https`, ứng dụng sẽ gặp lỗi bắt tay hoặc vòng lặp redirect vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế chiến lược timeout cho nhiều hop client, proxy và backend để tránh chờ đợi kéo dài như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc phân tầng timeout đồng bộ (`Timeout Budgeting`): đặt `read timeout` ở lớp ngoài (Client/API Gateway) **lớn hơn** một biên an toàn so với lớp trong (Proxy -> Backend -> DB) để lớp trong kịp xử lý/hủy tác vụ và trả mã lỗi rõ ràng thay vì bị lớp ngoài cắt ngang để lại truy vấn mồ côi vẫn chạy ngầm; đồng thời `idle keepalive timeout` của hop trước phải **nhỏ hơn** hop sau để tránh gửi request vào kết nối vừa bị đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Cơ chế NAT (SNAT, DNAT, PAT, Hairpin NAT, CGNAT và Cạn bảng phiên)"
+    questions:
+      - index: 0
+        question: "Bạn mô tả SNAT, DNAT và PAT qua luồng truy cập một dịch vụ nội bộ từ Internet như thế nào?"
+        knowledge: "Cần phân biệt hướng biến đổi địa chỉ của ba cơ chế trên NAT gateway: `DNAT` (Destination NAT / Port Forwarding) đổi IP đích công khai (và cổng) thành IP riêng của server nội bộ ở chiều **đi vào**; `SNAT` (Source NAT) đổi IP nguồn riêng thành IP công khai ở chiều **đi ra** (hoặc đổi IP nguồn thành IP của proxy/LB để ép luồng trả về đi qua nó); còn `PAT` (Port Address Translation / NAPT) dùng thêm `cổng nguồn` trong bảng ánh xạ để nhiều máy nội bộ dùng chung một IP công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định địa chỉ nguồn và đích thay đổi tại điểm NAT bằng cách nào?"
+        knowledge: "Cần theo dõi gói tin ở cả hai giao diện trước và sau thiết bị NAT (dùng `tcpdump` hai đầu hoặc đọc bảng `conntrack -L`): với luồng đi ra qua SNAT/MASQUERADE, gói vào NAT mang `(private_src_ip:p1 -> public_dst_ip:p2)` và gói rời NAT đổi thành `(public_nat_ip:p_mapped -> public_dst_ip:p2)`; ở chiều phản hồi, NAT tự tra ngược bảng trạng thái để đổi lại thành `(public_dst_ip:p2 -> private_src_ip:p1)`. Ngược lại với DNAT ở chiều vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích lý do hai thiết bị trong mạng private có thể dùng chung một public IP để ra Internet ra sao?"
+        knowledge: "Cần nắm cơ chế `PAT / NAPT` (NAT Overload): gateway cấp cho mỗi kết nối đi ra một **cổng nguồn bên ngoài duy nhất** ánh xạ tương ứng với cặp `(private_IP, private_port)` trong bảng trạng thái `NAT translation table` (conntrack). Khi gói phản hồi từ Internet gửi tới `public_IP:mapped_port`, gateway tra bảng để chuyển chính xác về đúng thiết bị nội bộ tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá ảnh hưởng của NAT tới các kết nối cần server chủ động gọi ngược về client như thế nào?"
+        knowledge: "Cần hiểu tính chất bất đối xứng của NAT thông thường: thiết bị NAT chỉ mở lối đi vào cho gói phản hồi khớp với một phiên đã được client **chủ động khởi tạo từ bên trong trước**; nếu một server ngoài Internet cố tình mở kết nối mới trỏ tới public IP của NAT mà không có quy tắc `DNAT/port forwarding` tĩnh hay kỹ thuật xuyên NAT (như STUN/TURN/ICE hoặc client giữ kết nối dài/WebSocket gọi ra), gói tin sẽ bị NAT loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quy tắc port forwarding để xuất bản một dịch vụ nội bộ an toàn như thế nào?"
+        knowledge: "Cần kết hợp cấu hình `DNAT` đúng luồng với kiểm soát bảo mật chặt chẽ: chỉ forward đúng cổng dịch vụ cần thiết (tránh mở dải cổng hay cổng quản trị/DB) tới IP cố định (hoặc đặt qua DMZ/reverse proxy thay vì chọc thẳng vào LAN nội bộ), giới hạn IP nguồn được phép nếu là dịch vụ đối tác, kèm firewall rule cho phép chuyển tiếp (`FORWARD`) và xác minh route chiều về đi qua đúng thiết bị NAT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt lỗi NAT và lỗi firewall khi gói vào được một phía nhưng không có phản hồi ra sao?"
+        knowledge: "Cần đối chiếu bảng trạng thái NAT (`conntrack`) và packet capture ở giao diện trong-ngoài của gateway: nếu gói đến cổng ngoài bị rơi ngay không thấy đi qua giao diện trong và log firewall ghi `DROP` thì do **firewall chặn**; nếu thấy gói đã được DNAT đi vào server nội bộ nhưng server lại trả thẳng phản hồi ra một gateway khác không đi qua thiết bị NAT ban đầu (asymmetric routing) hoặc thiếu SNAT/tạo entry lỗi thì do **lỗi tuyến/NAT**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phát hiện cạn cổng hoặc bảng phiên NAT trên gateway khi lượng kết nối tăng cao như thế nào?"
+        knowledge: "Cần nắm hai điểm nghẽn tài nguyên của gateway NAT (kể cả Cloud NAT Gateway): (1) cạn bảng `conntrack` (`nf_conntrack: table full, dropping packet`, theo dõi `nf_conntrack_count / max`); (2) cạn `ephemeral ports` (tối đa ~64k cổng trên 1 public IP khi nhiều máy nội bộ cùng gọi tới **cùng một IP:port đích**, dẫn tới `SNAT port allocation failed` và rớt gói ngẫu nhiên ở tải đỉnh). Giải pháp là thêm public IP cho NAT pool và dùng connection pooling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý trường hợp kết nối dài bị gián đoạn do timeout của trạng thái NAT như thế nào?"
+        knowledge: "Cần hiểu vì sao kết nối TCP nhàn rỗi (như SSH, JDBC pool, WebSocket) chết âm thầm sau 5-15 phút: mọi gateway NAT đều có `idle connection tracking timeout` để giải phóng bảng phiên; khi hết hạn này, NAT xóa entry âm thầm mà không gửi `FIN`/`RST`. Khi ứng dụng gửi gói tiếp theo, NAT từ chối hoặc không nhận ra phiên. Cách xử lý gồm bật `TCP/Application Keepalive` định kỳ **nhỏ hơn** ngưỡng timeout của NAT và đặt pool `maxLifetime`/`idleTimeout` phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích hairpin NAT khi client nội bộ truy cập dịch vụ qua địa chỉ công khai như thế nào?"
+        knowledge: "Cần nắm kịch bản `Hairpin NAT` (NAT Loopback): client A (`10.0.0.5`) gọi vào `Public_IP` của chính router NAT để truy cập server B (`10.0.0.10`) nằm cùng mạng nội bộ. Nếu router chỉ thực hiện `DNAT` đổi đích thành `10.0.0.10` mà không kèm `SNAT` đổi IP nguồn thành IP router, server B sẽ trả thẳng gói tin ở L2 về `10.0.0.5` thay vì quay lại router; khi đó A thấy gói trả lời đến từ `10.0.0.10` thay vì `Public_IP` nên vứt bỏ! Giải pháp là bật hairpin NAT (SNAT+DNAT) hoặc dùng `Split-Horizon DNS`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định những giới hạn của kết nối ngang hàng trong môi trường có carrier-grade NAT ra sao?"
+        knowledge: "Cần hiểu `CGNAT` (`100.64.0.0/10`, dùng phổ biến ở mạng di động 4G/5G và nhiều ISP) đặt thêm một tầng NAT ở nhà mạng phía ngoài router của người dùng (Double NAT): người dùng không thể tự mở port forwarding trên router nhà mạng, không có IPv4 công khai riêng nên kết nối trực tiếp P2P (symmetric NAT) rất khó xuyên qua nếu không có relay server (`TURN`), đồng thời nhiều thuê bao dùng chung một public IP khiến rate-limit/ban theo IP dễ ảnh hưởng lây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra IP mà backend thực sự nhìn thấy khi yêu cầu đi qua NAT và reverse proxy như thế nào?"
+        knowledge: "Cần phân biệt `remote_addr` ở tầng socket L4 (khi đi qua SNAT hoặc L7 reverse proxy, socket TCP tới backend mang IP của thiết bị NAT/proxy chứ không phải IP gốc của client) với thông tin IP gốc được chuyển tiếp ở L4 (`PROXY protocol`) hoặc L7 (`X-Forwarded-For` / `Forwarded` header). Kiểm tra bằng log kết nối/header trên backend và cấu hình chỉ tin cậy proxy đã xác định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá ảnh hưởng của NAT khi áp dụng allowlist theo địa chỉ IP nguồn như thế nào?"
+        knowledge: "Cần nhận diện hai mặt của allowlist theo IP nguồn qua NAT: một mặt cho phép nhiều server nội bộ dùng chung một hoặc vài Static Egress NAT IP cố định để đối tác dễ whitelist; mặt khác nếu allowlist đặt nhầm IP của một `shared NAT/CGNAT/proxy` công cộng, toàn bộ người dùng khác đi chung NAT đó đều vượt qua được lớp lọc IP — vì vậy không bao giờ coi IP allowlist là cơ chế xác thực thay cho TLS/token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Firewall Cơ bản: Rule, Stateful vs Stateless và Quyền tối thiểu"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy tắc firewall theo địa chỉ nguồn, đích, giao thức và cổng dựa trên luồng nghiệp vụ như thế nào?"
+        knowledge: "Cần lập ma trận luồng dữ liệu (traffic flow matrix) từ thiết kế hệ thống trước khi viết rule: xác định rõ từng cặp `Source CIDR/Tag -> Destination CIDR/Tag`, `Protocol` (`TCP`/`UDP`), `Destination Port`, chiều kết nối (`Ingress`/`Egress`) và mục đích nghiệp vụ (ví dụ `App Subnet -> DB Subnet TCP 5432`), loại bỏ hoàn toàn các rule mở rộng `0.0.0.0/0` hay `Any Port` không có căn cứ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt firewall stateful và stateless trong việc cho phép luồng phản hồi như thế nào?"
+        knowledge: "Cần nắm cơ chế theo dõi bảng trạng thái kết nối (`conntrack`) của hai loại firewall: `Stateful firewall` (như `iptables/nftables` dùng `ESTABLISHED,RELATED`, `ufw`, AWS Security Group) ghi nhận kết nối hợp lệ ở chiều đi và **tự động cho phép** lưu lượng phản hồi tương ứng ở chiều về; còn `Stateless firewall` (như Cloud NACL, router ACL thuần) đánh giá từng gói độc lập nên bắt buộc phải viết thêm rule cho phép chiều về khớp với dải **`ephemeral ports`** của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định thứ tự ưu tiên của các quy tắc cho phép và từ chối trong một firewall cụ thể ra sao?"
+        knowledge: "Cần hiểu mô hình đánh giá rule của từng công cụ để tránh đặt rule sai vị trí: đa số firewall tuần tự (`iptables`, `Network ACL` theo rule number, router ACL) áp dụng nguyên tắc **first-match wins** (gặp rule khớp đầu tiên là dừng — nên một rule `DENY` đặt trên sẽ vô hiệu hóa rule `ALLOW` bên dưới); trong khi các hệ tập hợp hợp nhất như `AWS Security Group` mặc định chặn hết và chỉ có rule `ALLOW` (chỉ cần có bất kỳ rule khớp là cho qua)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vì sao mở cổng trên host chưa chắc giúp kết nối đi qua security group hoặc firewall mạng như thế nào?"
+        knowledge: "Cần nhìn tổng thể chuỗi phòng thủ nhiều lớp dọc đường đi của gói tin: một gói tin từ ngoài tới ứng dụng phải lần lượt vượt qua **tất cả** các lớp lọc (`Cloud NACL` -> `Security Group` -> `Network Firewall/Gateway` -> `Host Firewall (ufw/iptables/firewalld)` -> rồi mới tới `Socket LISTEN` của tiến trình). Mở cổng ở host chỉ giải quyết lớp cuối cùng trên máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra cả chiều đi và chiều về của một kết nối khi nhiều lớp lọc gói được áp dụng ra sao?"
+        knowledge: "Cần kiểm tra đối xứng cả hai chiều trên mọi lớp (đặc biệt với lớp stateless hoặc khi có cả `egress rule` ở phía client lẫn `ingress rule` ở phía server): kết nối từ A tới B bị chặn có thể do `A egress` cấm ra, `mạng giữa` chặn, `B ingress` cấm vào, hoặc chiều trả về từ `B egress` / `A ingress` (trên NACL stateless) bị chặn. Kiểm tra từng lớp bằng log flow/rule hit counters và bắt gói ở hai đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt hành vi DROP và REJECT khi phân tích thời gian chờ hoặc lỗi từ client ra sao?"
+        knowledge: "Cần nhận diện ngay dấu hiệu của hai hành động trên client và `tcpdump`: `DROP` vứt bỏ gói tin hoàn toàn im lặng không gửi bất kỳ phản hồi nào, khiến client phải thử gửi lại nhiều lần rồi treo tới khi hết `connect timeout` (`ETIMEDOUT`); còn `REJECT` chủ động trả về `ICMP Port/Admin Prohibited` hoặc `TCP RST`, làm client thất bại ngay lập tức (`ECONNREFUSED` / connection rejected) giúp đỡ treo thread nhưng cũng tiết lộ sự tồn tại của thiết bị lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức firewall rule theo nguyên tắc quyền tối thiểu mà vẫn hỗ trợ vận hành như thế nào?"
+        knowledge: "Cần cân bằng giữa bảo mật và khả năng vận hành (observability/administration): mặc định `deny-all` ở cuối chuỗi, chỉ mở đúng cổng dịch vụ tới đúng nhóm nguồn (theo Security Group/tag thay vì dải IP rộng), tách riêng vùng quản trị SSH/RDP qua Bastion/VPN (không mở 22/3389 ra Internet), mở đúng các truy vấn giám sát/health check/ICMP cần thiết cho PMTUD, và quản lý mọi rule dưới dạng Infrastructure-as-Code (IaC) có review."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Kiểm thử, Chẩn đoán Firewall và Chính sách Egress"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy trình kiểm thử rule mới trước khi áp dụng vào hệ thống sản xuất ra sao?"
+        knowledge: "Cần thực hiện quy trình thay đổi an toàn: rà soát cú pháp và thứ tự ưu tiên trên staging/dry-run trước, xác định sẵn danh sách kiểm tra tích cực lẫn tiêu cực (đảm bảo luồng hợp lệ thông và luồng cấm thực sự bị chặn), triển khai theo từng bước kèm bộ đếm hit/log và cơ chế tự động hoàn nguyên (`rollback`/`at` timeout trên host) phòng trường hợp cắt nhầm kết nối quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tìm nguyên nhân vì sao chỉ một subnet được truy cập dịch vụ còn subnet khác bị chặn như thế nào?"
+        knowledge: "Cần đối chiếu các điểm khác biệt cấu hình giữa hai subnet nguồn: kiểm tra rule `Ingress` trên firewall/Security Group của đích (có ghi đúng CIDR của subnet bị lỗi chưa), kiểm tra `Network ACL` gắn riêng cho từng subnet, kiểm tra `Route Table` của subnet bị lỗi (có đường đi tới đích và đích có đường về tới subnet đó không), và kiểm tra xem lưu lượng có đi qua NAT gateway với IP công khai khác nhau hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích log firewall để xác định thiết bị nào chặn lưu lượng và quy tắc nào khớp ra sao?"
+        knowledge: "Cần biết cách đối chiếu `VPC Flow Logs` / `iptables LOG` / `firewall log` theo mốc thời gian và bộ 5-tuple (`src_ip, src_port, dst_ip, dst_port, proto`): tìm bản ghi mang trạng thái `REJECT`/`DROP`/`DENY` tại từng chặng từ nguồn đến đích; đọc `rule ID` hoặc chuỗi (`chain`) khớp để biết rule nào đã kích hoạt, đồng thời kiểm tra bộ đếm gói (`iptables -vnL` / `nft list ruleset`) tăng theo mỗi lần thử kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá khả năng một firewall làm rơi gói do bảng trạng thái đầy hoặc quá tải bằng cách nào?"
+        knowledge: "Cần nhận biết sự cố nghẽn ngầm ở stateful firewall khi mọi rule đều đúng nhưng kết nối chập chờn dưới tải cao: kiểm tra thông số sử dụng bảng `conntrack` (`nf_conntrack_count` so với `nf_conntrack_max`) và log kernel (`table full, dropping packet`), kiểm tra tỷ lệ CPU softirq xử lý gói, drops trên interface và số gói `SYN` bị bỏ qua ở giờ cao điểm so với giờ thấp tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra một ứng dụng bị chặn khi bật firewall trên máy chủ nhưng hoạt động khi tắt firewall như thế nào?"
+        knowledge: "Cần tận dụng sự đối chứng rõ ràng này (tuyệt đối không tắt hẳn firewall ở production để 'chữa cháy' lâu dài): bật lại firewall ở chế độ log các gói bị drop (`LOG` trước `DROP`), kích hoạt một kết nối thử nghiệm từ ứng dụng để ghi chính xác `interface`, `protocol`, `src/dst IP` và `dst_port` bị chặn (thường gặp là cổng phụ, DNS, loopback nội bộ, hoặc traffic giữa các bridge container như `docker0`), rồi bổ sung đúng rule tối thiểu cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định ảnh hưởng của chính sách egress đối với việc ứng dụng gọi API bên ngoài ra sao?"
+        knowledge: "Cần rà soát các kết nối đi ra (`Outbound / Egress`) thường bị bỏ quên khi siết bảo mật: ngoài cổng HTTPS 443 tới domain API bên ngoài, ứng dụng còn cần mở egress tới **DNS** (UDP/TCP 53), **NTP** (UDP 123 để đồng bộ giờ cho TLS/token), điểm kiểm tra **OCSP/CRL** nếu bật kiểm tra thu hồi chứng chỉ, hoặc qua **HTTP Proxy** / **NAT Gateway**; đồng thời lưu ý API bên ngoài dùng CDN/Cloud có IP thay đổi liên tục nên lọc egress theo IP tĩnh dễ bị gãy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý thay đổi rule mà tránh làm mất kết nối quản trị vào máy chủ từ xa như thế nào?"
+        knowledge: "Cần áp dụng kỹ thuật phòng chống tự khóa cửa (anti-lockout): luôn đảm bảo rule cho phép `ESTABLISHED,RELATED` và cổng quản trị (SSH/VPN từ IP Bastion) nằm ở đầu chuỗi **trước** khi đặt chính sách mặc định `DROP`; trên Linux, lên lịch tác vụ hoàn nguyên tự động (như `at` hoặc `sleep 60 && restore_rules` chạy nền rồi hủy khi xác nhận còn kết nối) hoặc dùng `nftables` nạp nguyên tử; và luôn giữ một phiên SSH mở để test trong khi giữ kênh quản trị out-of-band (serial console)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Forward Proxy, Reverse Proxy và Xử lý lỗi Upstream (502/503/504)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt forward proxy với reverse proxy trong luồng truy cập ứng dụng như thế nào?"
+        knowledge: "Cần phân biệt dựa trên vị trí đại diện trong kiến trúc mạng: `Forward Proxy` đứng **phía trước client** (đại diện cho các máy khách nội bộ ra ngoài Internet để kiểm soát truy cập, lọc nội dung, ẩn IP client hoặc cache); còn `Reverse Proxy` đứng **phía trước server** (đại diện cho cụm backend tiếp nhận request từ client bên ngoài để chấm dứt TLS, định tuyến, cân bằng tải, nén và che giấu cấu trúc nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cách HTTP CONNECT cho phép chuyển tiếp kết nối HTTPS qua forward proxy ra sao?"
+        knowledge: "Cần nắm cơ chế đường hầm của phương thức `HTTP CONNECT`: vì dữ liệu HTTPS được mã hóa TLS đầu-cuối nên forward proxy không thể đọc trực tiếp gói HTTP bên trong để định tuyến. Thay vào đó, client gửi trước một yêu cầu văn bản rõ `CONNECT target_host:443 HTTP/1.1` tới proxy; proxy mở một kết nối TCP thuần tới `target_host:443`, trả về `200 Connection Established` rồi chuyển tiếp nguyên vẹn luồng byte TLS mã hóa giữa client và đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện dấu hiệu ứng dụng dùng proxy nhưng công cụ kiểm tra trực tiếp không dùng proxy như thế nào?"
+        knowledge: "Cần hiểu sự khác biệt hành vi giữa hai môi trường: nhiều thư viện HTTP/runtime tự đọc biến môi trường (`HTTP_PROXY`, `HTTPS_PROXY`) hoặc JVM system properties (`-Dhttp.proxyHost`) trong khi lệnh `nc`/`ping` hoặc `curl --noproxy '*'` lại đi thẳng (hoặc ngược lại). Dấu hiệu nhận diện là log/lỗi chỉ ra IP hoặc tên của proxy, lỗi `407 Proxy Authentication Required`, hoặc `curl -v` hiện `Uses proxy env variable`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra các biến môi trường proxy và danh sách NO_PROXY khi một dịch vụ không truy cập được endpoint nội bộ ra sao?"
+        knowledge: "Cần rà soát cả viết hoa/thường (`http_proxy`/`HTTP_PROXY`, `https_proxy`/`HTTPS_PROXY`, `no_proxy`/`NO_PROXY`) trong môi trường tiến trình (`/proc/<pid>/environ` hoặc `env`): nếu thiếu tên miền nội bộ, dải CIDR (lưu ý một số thư viện cũ không hiểu cú pháp CIDR trong `NO_PROXY`, chỉ khớp hậu tố tên miền như `.svc.cluster.local` hoặc `169.254.169.254` metadata), dịch vụ sẽ đẩy request nội bộ ra forward proxy công ty và bị từ chối hoặc không phân giải được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt lỗi từ proxy và lỗi thực sự từ máy chủ backend dựa trên HTTP status và log như thế nào?"
+        knowledge: "Cần đối chiếu đồng thời `access log` của proxy (ví dụ Nginx/Envoy `upstream_status`, `upstream_addr`, `upstream_response_time`) với `log` trên backend: nếu proxy trả `502`/`504` hoặc `403 WAF` mà backend **không hề có log** nhận request (hoặc `upstream_status` trống/`-`), lỗi phát sinh tại tầng kết nối/proxy; ngược lại nếu backend có log và trả `500`/`503` kèm thời gian xử lý khớp với proxy thì lỗi nằm ở chính ứng dụng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định tác động của reverse proxy tới địa chỉ nguồn, host header và đường dẫn yêu cầu ra sao?"
+        knowledge: "Cần nắm ba biến đổi mặc định khi request đi qua reverse proxy: (1) địa chỉ IP nguồn kết nối TCP tới backend biến thành **IP của proxy** (cần header chuyển tiếp IP thật); (2) `Host` header và `X-Forwarded-Proto` có thể bị ghi đè thành tên upstream nội bộ hoặc `http` nếu không giữ nguyên (`proxy_set_header Host $host`), làm sai logic tạo link/cookie/redirect của backend; và (3) tiền tố đường dẫn (path prefix rewrite) có thể bị cắt hoặc giữ lại sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế header X-Forwarded-For hoặc Forwarded để truy vết client mà tránh tin dữ liệu giả mạo như thế nào?"
+        knowledge: "Cần hiểu lỗ hổng giả mạo `X-Forwarded-For` (`XFF`): nếu client tự gửi sẵn header `X-Forwarded-For: 1.2.3.4` và backend lấy bừa phần tử đầu tiên thì client có thể qua mặt IP allowlist hoặc rate limit. Cách chuẩn là cấu hình edge proxy đáng tin cậy ghi đè hoặc nối tiếp theo thứ tự, và cấu hình ở backend danh sách `trusted_proxies` (chỉ bóc tách từ phải sang trái bỏ qua đúng số hop proxy tin cậy mới lấy được IP client thực)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý tình huống proxy trả 502, 503 hoặc 504 bằng cách xác định lỗi ở upstream nào?"
+        knowledge: "Cần phân biệt đúng ngữ nghĩa ba mã lỗi gateway để điều tra đúng hướng: `502 Bad Gateway` nghĩa là proxy đã kết nối nhưng nhận phản hồi **không hợp lệ** từ upstream (upstream đóng kết nối đột ngột `RST`/`FIN` giữa chừng, sai giao thức HTTP/HTTPS, header quá lớn, DNS upstream lỗi); `503 Service Unavailable` nghĩa là không có upstream khỏe mạnh hoặc proxy quá tải/mở circuit breaker; còn `504 Gateway Timeout` nghĩa là upstream nhận được kết nối nhưng **không phản hồi kịp** trước `proxy_read_timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Load Balancer (L4/L7, Health Check, Affinity, Timeout và Rate Limiting)"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra health check của load balancer khi backend chạy nhưng vẫn bị đánh dấu không khỏe như thế nào?"
+        knowledge: "Cần đối chiếu cấu hình `health check` trên LB với hành vi thực tế của backend: kiểm tra đúng giao thức (HTTP/HTTPS/TCP), cổng, đường dẫn (`/healthz`), mã trạng thái kỳ vọng (`200` hay `2xx`), thời gian `timeout` và ngưỡng `unhealthy threshold`, `Host` header mà LB gửi (nếu app kiểm tra virtual host hoặc redirect `301` HTTP->HTTPS làm health check fail), Security Group cho phép IP nguồn của LB health checker, và trạng thái phụ thuộc bên trong endpoint health của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh load balancing ở tầng 4 và tầng 7 theo yêu cầu ứng dụng như thế nào?"
+        knowledge: "Cần phân biệt theo đơn vị chuyển tiếp và khả năng kiểm tra gói tin: `L4 LB` chuyển tiếp ở mức gói TCP/UDP (dựa trên IP:port, cực nhanh, chi phí thấp, giữ nguyên được TLS passthrough cho mTLS đầu-cuối, nhưng không đọc được HTTP path/header để routing và không chia tải từng request HTTP/2 trên cùng 1 TCP); còn `L7 LB` chấm dứt kết nối tại proxy, đọc được URL/header/cookie để định tuyến thông minh, retry ở mức HTTP và thêm WAF, nhưng tốn CPU hơn và cần tin cậy về TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn chính sách phân phối kết nối và session affinity khi backend lưu trạng thái theo phiên ra sao?"
+        knowledge: "Cần cân nhắc thuật toán điều phối (`Round Robin`, `Least Connections` cho request thời gian xử lý lệch nhau, `Consistent Hashing` cho cache cục bộ) với `Sticky Session / Session Affinity` (qua cookie do LB cấp hoặc IP hash): sticky session giúp tránh mất phiên trên ứng dụng stateful cũ, nhưng gây mất cân bằng tải khi lượng lớn người dùng chung NAT hoặc một phiên hoạt động nặng và làm rớt phiên khi instance đó restart — giải pháp lâu dài vẫn là đưa session sang Redis/stateless."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá sự khác nhau giữa timeout của client, proxy và backend khi một truy vấn xử lý lâu như thế nào?"
+        knowledge: "Cần phân tích tương tác lệch pha giữa các lớp timeout: nếu `proxy timeout` (ví dụ 60s của ALB/Nginx) **nhỏ hơn** thời gian xử lý của backend (90s), proxy cắt kết nối và trả `504` cho client (thậm chí client/proxy có thể tự retry tạo đơn kép!) trong khi backend vẫn chạy tiếp tới 90s; ngược lại nếu proxy `idle timeout` ngắn hơn backend trên kết nối giữ lâu không truyền byte, cần dùng heartbeat/SSE hoặc chuyển sang mô hình bất đồng bộ (async job + polling)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phát hiện lỗi khi backend dùng HTTP nhưng proxy cấu hình kết nối upstream qua HTTPS ra sao?"
+        knowledge: "Cần nhận diện triệu chứng lệch giao thức ở chặng proxy-backend: client nhận ngay `502 Bad Gateway` từ proxy; trên `error log` của proxy thấy lỗi bắt tay TLS upstream (`SSL routines:wrong version number` hoặc `plain HTTP request was sent to HTTPS port`); còn trên bắt gói `tcpdump` giữa proxy và backend thấy proxy gửi gói `TLS ClientHello` trong khi backend trả về thông báo lỗi HTTP `400` bằng văn bản rõ hoặc `RST`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế truy cập dịch vụ nội bộ qua reverse proxy mà không vô tình công khai cổng quản trị như thế nào?"
+        knowledge: "Cần áp dụng phòng thủ tách biệt đường vào: không gắn cổng quản trị (`/actuator`, `/admin`, metrics, pprof) vào cùng listener hoặc server block public trên reverse proxy (hoặc chặn rõ ở tầng proxy nếu dùng chung cổng); tốt nhất tách các endpoint quản trị sang một **cổng nội bộ riêng** chỉ bind `127.0.0.1`/mạng quản trị, bảo vệ thêm bằng Security Group chỉ cho phép Bastion/Prometheus và kiểm thử quét cổng từ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định vị trí có thể giới hạn tốc độ hoặc số kết nối trong chuỗi proxy và load balancer ra sao?"
+        knowledge: "Cần rà soát toàn bộ ngưỡng giới hạn dọc theo chuỗi `CDN/WAF -> L4/L7 LB -> Ingress/API Gateway -> Backend Server`: kiểm tra cấu hình `rate limit` (429 Too Many Requests), giới hạn kết nối đồng thời (`max_connections` / `worker_connections` / `upstream max_conns`), hàng đợi backlog, và lưu ý xem lớp giới hạn có đang đếm theo `IP nguồn` của proxy thay vì IP client thực hay không (gây chặn nhầm toàn bộ lưu lượng người dùng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Kết nối VPN (Site-to-Site, Remote-Access, Tunneling, MTU và Định tuyến)"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cơ chế VPN tạo đường hầm và ảnh hưởng tới định tuyến máy khách như thế nào?"
+        knowledge: "Cần nắm nguyên lý `encapsulation` (đóng gói gói tin gốc vào bên trong một gói tin mới đã mã hóa giữa hai đầu đường hầm như IPSec hoặc WireGuard/OpenVPN) và tạo một giao diện mạng ảo (`tun`/`tap` với IP ảo cấp bởi VPN). Khi bật VPN, hệ điều hành cập nhật `routing table` (và DNS) để đẩy các gói có đích phù hợp đi qua giao diện ảo đó thay vì đi thẳng ra card mạng vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt VPN site-to-site và remote-access theo trường hợp kết nối như thế nào?"
+        knowledge: "Cần phân biệt hai mô hình triển khai: `Site-to-Site VPN` kết nối trực tiếp hai mạng/gateway cố định với nhau (ví dụ nối văn phòng với Cloud VPC hoặc giữa hai DC) để mọi thiết bị hai bên liên lạc minh bạch qua router không cần cài phần mềm client; còn `Remote-Access VPN` (Client-to-Site) cấp một đường hầm mã hóa cho từng máy tính/thiết bị cá nhân của nhân viên từ xa truy cập vào mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn split tunneling hay full tunneling dựa trên yêu cầu truy cập và bảo mật ra sao?"
+        knowledge: "Cần cân nhắc đánh đổi giữa hiệu năng mạng và kiểm soát bảo mật: `Full tunneling` ép 100% lưu lượng (kể cả Internet công cộng) đi qua VPN công ty (giúp áp dụng đồng bộ firewall/DLP/allowlist IP công ty nhưng tốn băng thông VPN gateway và tăng độ trễ); còn `Split tunneling` chỉ đưa lưu lượng tới dải CIDR nội bộ qua VPN và cho lưu lượng Internet đi thẳng ở máy người dùng (nhanh, nhẹ tải VPN nhưng giảm giám sát tập trung)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn điều tra trường hợp kết nối VPN thành công nhưng không truy cập được subnet đích như thế nào?"
+        knowledge: "Cần kiểm tra đủ bốn mắt xích sau khi tunnel báo `Connected`: (1) trên máy client xem `ip route` đã có tuyến tới subnet đích qua `tun0` chưa (hay bị thiếu trong `AllowedIPs` / traffic selector / split-tunnel list); (2) phân giải DNS nội bộ xem có đúng IP đích không; (3) trên mạng đích, router/VPC có tuyến **trả về** tới dải IP pool cấp cho VPN client hay cần SNAT; và (4) firewall trên VPN gateway/máy đích có mở quyền cho dải IP VPN hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra route, DNS và firewall được áp dụng sau khi kết nối VPN như thế nào?"
+        knowledge: "Cần đối chiếu trạng thái trước và ngay sau khi bật VPN: dùng `ip route` / `route print` xác minh tuyến mới gắn với interface tunnel và metric ưu tiên; kiểm tra `/etc/resolv.conf` / `resolvectl status` / `scutil --dns` xem DNS server nội bộ và search domain đã được đẩy xuống chưa (tránh DNS leak ra ngoài khiến không phân giải được tên nội bộ); và kiểm tra quy tắc firewall cho traffic trên interface tunnel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá nguy cơ subnet trùng địa chỉ giữa mạng tại nhà và mạng công ty khi dùng VPN ra sao?"
+        knowledge: "Cần nhận diện xung đột dải địa chỉ phổ biến (như mạng Wi-Fi ở nhà dùng `192.168.1.0/24` và mạng văn phòng qua VPN cũng là `192.168.1.0/24`): vì tuyến trực tiếp kết nối vào mạng Wi-Fi cục bộ có metric ưu tiên hơn hoặc khớp cụ thể, gói tin gửi tới server công ty `192.168.1.10` bị đẩy ra mạng Wi-Fi ở nhà thay vì đi vào đường hầm VPN! Giải pháp là tránh dùng các dải phổ thông (`192.168.0.0/24`, `192.168.1.0/24`) ở hạ tầng công ty."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định tác động của MTU và encapsulation tới một ứng dụng chỉ lỗi khi truyền payload lớn qua VPN như thế nào?"
+        knowledge: "Cần hiểu vì sao đường hầm VPN thu hẹp `MTU`: lớp header đóng gói thêm (IPSec/UDP/ESP/WireGuard thường cộng thêm 40-80 byte) khiến gói 1500 byte sau khi bọc vượt quá MTU 1500 của mạng Internet; nếu đường truyền chặn ICMP PMTUD, các lệnh `ping` nhỏ và bắt tay TCP vẫn qua nhưng HTTP/TLS/SQL có gói đầy kích thước bị rơi âm thầm gây treo. Cần kiểm chứng bằng `ping -M do -s <size>` giảm dần tìm ngưỡng tối đa rồi cấu hình hạ `MTU` tunnel / bật `TCP MSS clamping`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra nguyên nhân VPN ngắt kết nối định kỳ do timeout, NAT hoặc mạng di động như thế nào?"
+        knowledge: "Cần phân tích ba nguyên nhân làm đường hầm VPN rớt theo chu kỳ: (1) thiết bị NAT gia đình/di động xóa trạng thái phiên UDP/IPSec do không có gói tin đi qua (cần bật `PersistentKeepalive` / `DPD - Dead Peer Detection`); (2) lệch chu kỳ gia hạn khóa (`IKE Phase 1/Phase 2 rekey lifetime`) giữa hai đầu site-to-site; và (3) đổi IP công khai trên mạng di động (cần giao thức hỗ trợ roaming như WireGuard hoặc MOBIKE)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt vấn đề chứng thực VPN với vấn đề đường hầm đã thiết lập nhưng không chuyển dữ liệu ra sao?"
+        knowledge: "Cần tách rời `Control Plane` (xác thực/thương lượng khóa) với `Data Plane` (chuyển tiếp gói dữ liệu): lỗi chứng thực xảy ra ngay lúc thiết lập kết nối (sai chứng chỉ/PSK/MFA/IKE Phase 1 fail, đường hầm không lên trạng thái UP); còn khi đường hầm đã UP nhưng không có lưu lượng đi qua (bộ đếm TX tăng mà RX = 0), nguyên nhân nằm ở lệch `Phase 2 traffic selectors` (`AllowedIPs`), sai bảng `route`, thiếu chính sách firewall hoặc NAT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế kết nối site-to-site có tuyến dự phòng mà tránh tạo định tuyến vòng như thế nào?"
+        knowledge: "Cần thiết kế kiến trúc multi-tunnel an toàn bằng định tuyến động (`BGP` qua đường hầm VTI/route-based VPN thay vì policy-based tĩnh dễ xung đột): gắn trọng số ưu tiên nhất quán (`AS_PATH prepend`, `LOCAL_PREF`, `MED`) cho cả hai chiều giữa tuyến chính và tuyến phụ để tránh asymmetric routing qua firewall stateful, đồng thời ngăn quảng bá ngược lại chính các prefix đã học để không tạo vòng lặp định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Mạng Container (Bridge, NAT, Localhost, Port Publish, Overlay và CNI)"
+    questions:
+      - index: 0
+        question: "Bạn mô tả mạng bridge và NAT mặc định của container ảnh hưởng đến đường đi của lưu lượng như thế nào?"
+        knowledge: "Cần nắm kiến trúc mạng `bridge` mặc định trên Docker/container runtime: mỗi container chạy trong một `network namespace` riêng với một đầu cặp `veth` nối vào cầu nối ảo trên host (như `docker0`, nhận IP nội bộ kiểu `172.17.x.x`). Lưu lượng từ container đi ra ngoài host sẽ qua quy tắc `MASQUERADE/SNAT` đổi IP nguồn sang IP của host; còn lưu lượng từ ngoài vào phải qua rule `DNAT` của cổng được publish."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định cách một tiến trình trong container truy cập dịch vụ đang lắng nghe trên host ra sao?"
+        knowledge: "Cần kiểm tra hai phía: từ bên trong container, `127.0.0.1` trỏ vào chính container đó chứ không phải máy host, nên cần gọi qua IP bridge gateway của host (hoặc DNS đặc biệt như `host.docker.internal` trên Docker Desktop/cấu hình `--add-host`), ĐỒNG THỜI dịch vụ chạy trên host phải bind vào IP bridge/wildcard `0.0.0.0` (không chỉ `127.0.0.1`) và host firewall phải cho phép lưu lượng từ interface bridge (`docker0`) đi vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích vì sao localhost bên trong container khác localhost trên máy chủ như thế nào?"
+        knowledge: "Cần hiểu cơ chế cô lập `Linux Network Namespace`: mỗi container được kernel cấp một ngăn xếp mạng tách biệt hoàn toàn với giao diện `lo` (`127.0.0.1`), bảng IP và routing table riêng (trừ khi chạy chế độ `--network host` hoặc các container trong cùng một Kubernetes Pod dùng chung một network namespace). Do đó một tiến trình bind `127.0.0.1` trong container sẽ không thể truy cập được từ máy host hay container khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt việc publish cổng container với việc tiến trình thực sự bind trên địa chỉ phù hợp ra sao?"
+        knowledge: "Cần kiểm tra đồng bộ hai điều kiện khi xuất bản cổng (`-p 8080:80` hay `0.0.0.0:8080->80`): (1) lớp bên ngoài (Docker proxy / `iptables DNAT`) chuyển gói tin từ cổng `8080` trên host vào IP container cổng `80`; (2) tiến trình bên trong container **bắt buộc phải `LISTEN` trên `0.0.0.0:80` (hoặc IP container)** chứ không phải `127.0.0.1:80`, nếu không mọi gói chuyển tiếp từ ngoài vào đều bị từ chối với `Connection refused`/`reset`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra DNS nội bộ container khi tên dịch vụ phân giải được trên host nhưng không phân giải được trong container ra sao?"
+        knowledge: "Cần kiểm tra sự khác biệt của tên dịch vụ theo loại mạng container: trên mạng `bridge mặc định` (`docker0`), Docker không hỗ trợ phân giải tên container qua DNS tự động mà bắt buộc phải tạo `user-defined bridge network` để dùng embedded DNS (`127.0.0.11`); đồng thời kiểm tra `/etc/resolv.conf` trong container, firewall chặn gói tới `127.0.0.11`/CoreDNS hoặc host sử dụng `127.0.0.53` khiến container không gọi tới được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định nguyên nhân hai container không liên lạc được dù cùng chạy trên một máy như thế nào?"
+        knowledge: "Cần kiểm tra theo danh sách nguyên nhân cô lập mạng trên cùng host: hai container đang gắn vào **hai bridge network khác nhau** không có đường nối; một trong hai container dùng mạng `--internal` hoặc bị chặn bởi `ICC` (Inter-Container Communication) / firewall `DOCKER-USER`; tiến trình đích bind nhầm `127.0.0.1`; hoặc gọi sai cổng (khi giao tiếp trực tiếp giữa hai container cùng network phải dùng **cổng nội bộ container** chứ không phải cổng đã publish ra host)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích mạng overlay khi pod hoặc container cần giao tiếp giữa nhiều node ra sao?"
+        knowledge: "Cần nắm cơ chế truyền thông đa node của `overlay network` (như VXLAN, Geneve trong Docker Swarm hoặc CNI Flannel/Calico/Cilium): gói tin của pod/container được đóng gói (encapsulate) trong gói UDP/IP của node vật lý (`underlay`), gửi sang node đích rồi mở gói đưa vào đúng network namespace đích. Cần chú ý chi phí CPU đóng/mở gói, giảm MTU hiệu dụng và cổng UDP overlay (`4789` VXLAN, `8472`, v.v.) phải được mở trên firewall giữa các node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích vai trò của CNI trong việc cấp địa chỉ và thiết lập kết nối pod như thế nào?"
+        knowledge: "Cần hiểu `CNI` (Container Network Interface) là chuẩn giao diện plugin giúp Kubernetes/container runtime thiết lập mạng lúc Pod khởi tạo và dọn dẹp lúc Pod tắt: plugin CNI (cùng IPAM) cấp IP duy nhất cho Pod từ Pod CIDR, tạo cặp `veth`, gắn vào bridge/eBPF dataplane của node, cấu hình route/overlay liên node để đảm bảo mô hình phẳng của Kubernetes (mọi Pod có thể giao tiếp trực tiếp với mọi Pod khác không qua NAT) và thực thi `NetworkPolicy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Mạng Kubernetes (Pod/ClusterIP/NodePort, NetworkPolicy, Ingress và Service Mesh)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt địa chỉ Pod, ClusterIP và NodePort trong đường đi đến một dịch vụ Kubernetes ra sao?"
+        knowledge: "Cần nắm vai trò từng lớp địa chỉ trong Kubernetes: `Pod IP` là IP thực nhưng ngắn hạn gắn với vòng đời một Pod cụ thể; `ClusterIP` là IP ảo ổn định nội bộ cluster (không gắn vào card mạng thật nào, do `kube-proxy`/CNI dùng iptables/IPVS/eBPF dịch `DNAT` sang tập các Pod IP khỏe mạnh); còn `NodePort` mở một cổng tĩnh (`30000-32767`) trên IP của **mọi Node** trong cluster rồi chuyển tiếp nội bộ vào `ClusterIP` để nhận truy cập từ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn điều tra một Kubernetes Service có DNS đúng nhưng không có endpoint khỏe như thế nào?"
+        knowledge: "Cần thực hiện quy trình kiểm tra từ `Service` xuống `Endpoints/EndpointSlice` và `Pod`: chạy `kubectl get endpoints/endpointslices <svc>` và `kubectl describe svc <svc>`; nếu danh sách endpoint rỗng, kiểm tra `selector` của Service có khớp chính xác `labels` trên Pod không; nếu có Pod khớp nhưng vẫn không vào endpoint khỏe, kiểm tra `readinessProbe` của Pod có đang fail không, và xác nhận `targetPort` trên Service khớp đúng `containerPort` đang `LISTEN` trong Pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định lý do ứng dụng trong pod không kết nối được tới database nằm ngoài cluster ra sao?"
+        knowledge: "Cần kiểm tra đủ chuỗi từ Pod ra ngoài cluster: (1) DNS phân giải tên DB từ bên trong Pod (`CoreDNS`, lưu ý `ndots:5` hoặc tên miền nội bộ cần forwarder/Private DNS); (2) `NetworkPolicy Egress` trong namespace của Pod có chặn IP/port DB hoặc chặn DNS UDP 53 không; (3) cơ chế `SNAT/ip-masq-agent` khi Pod ra ngoài (Security Group của DB bên ngoài phải mở cho **IP của Node / NAT Gateway** chứ không phải Pod CIDR ảo); và (4) bảng route/VPC peering tới DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra tác động của Kubernetes NetworkPolicy tới lưu lượng ingress và egress như thế nào?"
+        knowledge: "Cần nắm quy tắc cốt lõi của `NetworkPolicy` (yêu cầu CNI hỗ trợ thực thi): mặc định khi chưa có NetworkPolicy nào chọn Pod thì mọi chiều đều được phép; nhưng hễ có **bất kỳ** NetworkPolicy nào chọn Pod qua `podSelector` kèm `policyTypes: [Ingress/Egress]`, chiều đó lập tức chuyển sang **mặc định từ chối tất cả** ngoại trừ những luồng được khai báo tường minh. Đặc biệt khi bật `Egress` policy, lỗi hay gặp nhất là quên mở rule cho **DNS** (`UDP/TCP 53` tới `kube-dns/CoreDNS`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích vấn đề dịch vụ chỉ truy cập được trong cùng namespace nhưng không từ namespace khác ra sao?"
+        knowledge: "Cần kiểm tra hai nguyên nhân phổ biến giữa các namespace trong Kubernetes: (1) `DNS naming`: trong cùng namespace có thể gọi tên ngắn `http://my-svc`, nhưng từ namespace khác bắt buộc phải dùng tên đầy đủ tối thiểu `<svc>.<namespace>` hoặc FQDN `<svc>.<namespace>.svc.cluster.local`; và (2) `NetworkPolicy`: quy tắc `namespaceSelector` / `podSelector` chỉ mở cho các Pod cùng namespace hiện tại mà chưa thêm `namespaceSelector` cho phép namespace nguồn gọi tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vì sao Ingress hoặc Gateway báo lỗi upstream khi pod vẫn đáp ứng trực tiếp như thế nào?"
+        knowledge: "Cần kiểm tra chặng giữa `Ingress Controller / Gateway` với `Service/Pod`: Ingress có thể đọc sai cổng/tên `service.port`, dùng sai giao thức kết nối backend (`backend-protocol: HTTPS` trong khi Pod chạy HTTP), `NetworkPolicy` của Pod chặn riêng traffic đến từ namespace của Ingress Controller, kích thước header/body vượt giới hạn proxy của Ingress, hoặc chứng chỉ/timeout của Ingress không khớp với ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định tác động của kube-proxy hoặc cơ chế chuyển tiếp service traffic đến kết nối ứng dụng ra sao?"
+        knowledge: "Cần hiểu cách `kube-proxy` (chế độ `iptables`, `IPVS`, hoặc thay thế bằng `eBPF` của Cilium) thực hiện cân bằng tải dịch vụ: ở chế độ `iptables`, các quy tắc DNAT chỉ đánh giá khi thiết lập kết nối mới nên **kết nối TCP giữ lâu (keep-alive/gRPC/DB pool)** không tự chia đều sang các Pod mới mở rộng (`scale out`), đồng thời lượng Service cực lớn làm chuỗi iptables dài gây tăng độ trễ, và có độ trễ nhỏ đồng bộ rule khi Pod thay đổi liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra MTU của mạng pod khi workload chạy tốt trên node nhưng lỗi qua overlay như thế nào?"
+        knowledge: "Cần đối chiếu `MTU` trên interface của Node với interface `eth0` bên trong Pod và interface overlay (`vxlan.calico`, `flannel.1`): khi giao tiếp cùng node, gói không đi qua đường hầm overlay nên MTU 1500 vẫn chạy; nhưng khi hai Pod ở hai node khác nhau giao tiếp qua VXLAN/Geneve mà `Pod MTU` đặt bằng 1500 (không trừ 50 byte header overlay), gói lớn bị đánh rơi hoặc phân mảnh sai. Phải kiểm tra cấu hình MTU của CNI và bật PMTUD/ICMP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá ảnh hưởng của sự dịch chuyển pod hoặc node đến kết nối TCP đang tồn tại ra sao?"
+        knowledge: "Cần nắm quy trình ngắt kết nối an toàn khi Pod bị xóa, scale-in hoặc reschedule sang Node khác (`Pod termination lifecycle`): vì việc rút Pod khỏi `EndpointSlice`/`kube-proxy` diễn ra **bất đồng bộ** song song với tín hiệu `SIGTERM`, có một khoảng cửa sổ race condition mà LB/node vẫn gửi request mới tới Pod đang tắt! Giải pháp chuẩn là dùng `preStop` hook ngủ vài giây trước khi ngừng lắng nghe, xử lý `graceful shutdown` hoàn tất các request đang dở và đóng kết nối sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra kết nối của ứng dụng khi service mesh thêm sidecar proxy vào đường đi như thế nào?"
+        knowledge: "Cần hiểu `sidecar proxy` (như Envoy trong Istio/Linkerd) dùng `iptables/eBPF` trong network namespace của Pod để chặn toàn bộ lưu lượng vào/ra qua cổng proxy: khi điều tra lỗi, cần kiểm tra xem sự cố xảy ra ở chặng `App <-> Sidecar` hay `Sidecar <-> Đích`, rà soát chính sách `mTLS` (`STRICT` vs `PERMISSIVE`), `PeerAuthentication`/`AuthorizationPolicy`, cấu hình `ServiceEntry` cho endpoint ngoài cluster (dễ chặn lưu lượng egress nếu bật `REGISTRY_ONLY`), và soi log/stats của sidecar."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt DNS và service discovery trong container orchestration khi endpoint thay đổi liên tục ra sao?"
+        knowledge: "Cần hiểu giới hạn của `DNS` truyền thống trong môi trường container biến động nhanh: DNS thường chỉ trả về một hoặc tập IP (trong Kubernetes `ClusterIP` ổn định che sau Pod IP động, nhưng với `Headless Service` trả về trực tiếp danh sách Pod IP thì DNS cache ở JVM/ứng dụng dễ giữ mãi Pod IP đã chết); trong khi `Service Discovery` (xDS/Consul/EndpointSlice watch) đẩy cập nhật danh sách endpoint khỏe gần như tức thời (push-based) và hỗ trợ L7 load balancing/health check tốt hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế các bước kiểm tra network namespace riêng của container để xác định khác biệt với host như thế nào?"
+        knowledge: "Cần biết các kỹ thuật kiểm tra trực tiếp vào `netns` của container ngay cả với image tối giản (distroless) không có công cụ mạng bên trong: dùng `kubectl debug` (ephemeral debug container) hoặc từ máy host tìm `PID` của container rồi dùng `nsenter -t <pid> -n ip addr`, `ip route`, `ss -tulnp`, `tcpdump` — cho phép quan sát chính xác interface, bảng route, socket và gói tin bên trong không gian mạng của container mà không cần sửa image."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 20
+    groupName: "Mạng Cloud (VPC/VNet, Subnet, IGW/NAT GW, Security Group và NACL)"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vai trò của VPC hoặc VNet, subnet và route table trong kết nối mạng đám mây ra sao?"
+        knowledge: "Cần nắm ba thành phần nền tảng của mạng ảo đám mây: `VPC/VNet` là không gian mạng logic cô lập hoàn toàn của bạn gắn với một hoặc nhiều dải `CIDR` chính; `Subnet` chia nhỏ dải CIDR đó (thường gắn theo từng `Availability Zone` để phân tách lỗi vật lý); và `Route Table` gắn với từng subnet quy định hướng đi của mọi gói tin rời khỏi subnet đó (local VPC, Internet Gateway, NAT Gateway, Peering hay Transit Gateway)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt public subnet và private subnet bằng các tuyến và điểm truy cập thực tế như thế nào?"
+        knowledge: "Cần xác định bản chất kỹ thuật chứ không chỉ dựa vào tên gọi: một subnet là `Public Subnet` khi và chỉ khi `Route Table` gắn với nó có tuyến mặc định `0.0.0.0/0` trỏ thẳng tới `Internet Gateway (IGW)` (nơi tài nguyên mang Public IP nhận kết nối trực tiếp hai chiều với Internet); còn `Private Subnet` không có tuyến đi thẳng qua IGW (hoặc chỉ có tuyến `0.0.0.0/0` qua `NAT Gateway` để đi ra một chiều) nên không thể truy cập trực tiếp từ ngoài Internet vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định những điều kiện để một máy ảo trong private subnet có thể truy cập Internet như thế nào?"
+        knowledge: "Cần kiểm tra đủ bốn điều kiện: (1) Route table của **private subnet** có `0.0.0.0/0` trỏ tới `NAT Gateway` (hoặc NAT instance/egress proxy) đặt ở một **public subnet**; (2) Route table của **public subnet** chứa NAT Gateway có `0.0.0.0/0` trỏ ra `Internet Gateway`; (3) Security Group `egress` và Network ACL của cả hai subnet cho phép chiều đi và chiều phản hồi (`ephemeral ports` trên NACL); và (4) DNS phân giải tên miền hoạt động bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh Internet gateway và NAT gateway trong luồng lưu lượng ra và vào như thế nào?"
+        knowledge: "Cần phân biệt chức năng và hướng kết nối: `Internet Gateway (IGW)` thực hiện NAT 1-1 cho các máy có `Public/Elastic IP`, cho phép kết nối **hai chiều** (từ Internet chủ động gọi vào và từ máy trong public subnet gọi ra); còn `NAT Gateway` thực hiện NAT nhiều-1 (PAT) cho các máy chỉ có `Private IP` ở private subnet, chỉ cho phép máy nội bộ **chủ động gọi ra ngoài** Internet và chặn mọi kết nối mới khởi tạo từ Internet đi vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra cloud security group và network ACL cùng host firewall theo trình tự nào khi kết nối bị chặn?"
+        knowledge: "Cần kiểm tra dọc theo đường đi thực tế của gói tin và tận dụng `VPC Flow Logs` để tránh sót lớp: (1) `Network ACL` ở biên subnet (stateless, kiểm tra cả Inbound lẫn Outbound theo thứ tự rule); (2) `Security Group` ở biên ENI máy ảo (stateful, kiểm tra Egress của nguồn và Ingress của đích); (3) `Host Firewall` (`iptables/nftables/ufw`) bên trong hệ điều hành; và (4) trạng thái `LISTEN` của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt security group stateful với network ACL stateless khi xử lý lưu lượng phản hồi ra sao?"
+        knowledge: "Cần nắm khác biệt vận hành cốt lõi giữa hai lớp bảo vệ cloud: `Security Group` là **stateful** ở cấp ENI — khi bạn mở Ingress TCP 443 thì gói phản hồi Outbound tự động được phép (và ngược lại với Outbound); còn `Network ACL` là **stateless** ở cấp Subnet — chỉ mở Inbound TCP 443 là **chưa đủ**, bắt buộc phải có rule Outbound cho phép dải `ephemeral ports` (ví dụ `1024-65535`) để gói phản hồi đi ra khỏi subnet được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định rủi ro khi kết nối hai VPC có dải CIDR chồng lấn như thế nào?"
+        knowledge: "Cần hiểu vì sao `CIDR overlap` ngăn chặn kết nối trực tiếp qua `VPC Peering` hoặc `Transit Gateway` chuẩn: bảng định tuyến không thể phân biệt gói gửi tới cùng một địa chỉ IP đích (ví dụ `10.0.1.5`) thuộc về VPC cục bộ hay VPC đối tác (tuyến `local` luôn có ưu tiên cao nhất không thể ghi đè). Nếu buộc phải nối hai VPC đã lỡ trùng CIDR, phải tách subnet không trùng, dùng `PrivateLink / Private Endpoint`, hoặc đặt lớp NAT hai chiều phức tạp ở giữa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá lựa chọn VPC peering, transit gateway hoặc VPN cho kết nối các mạng riêng ra sao?"
+        knowledge: "Cần so sánh theo quy mô số lượng mạng (topology) và băng thông/chi phí: `VPC Peering` kết nối điểm-điểm 1-1 đơn giản, không có điểm nghẽn băng thông và phí thấp nhưng không hỗ trợ **transitive routing** nên nối `N` VPC tạo `N*(N-1)/2` liên kết khó quản lý; `Transit Gateway` đóng vai trò hub trung tâm hỗ trợ transitive routing cho hàng chục-hàng trăm VPC và kết nối on-prem; còn `Site-to-Site VPN` dùng khi cần kết nối mã hóa qua Internet tới mạng on-premise hoặc giữa các cloud khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 21
+    groupName: "Kết nối Đa VPC, Private Endpoint, Cloud DNS và Độ trễ liên vùng"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra tác động của route table trên cả hai phía của kết nối peering hoặc VPN như thế nào?"
+        knowledge: "Cần nhớ nguyên tắc bất biến của mạng: một kết nối `VPC Peering` ở trạng thái `Active` chỉ thiết lập cầu nối hạ tầng chứ **không** tự động định tuyến gói tin; bắt buộc phải thêm route ở **cả hai phía** (Route Table của VPC A trỏ CIDR VPC B về `pcx-xxx`, VÀ Route Table của VPC B trỏ CIDR VPC A về `pcx-xxx`) kèm mở Security Group/NACL tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định nguyên nhân dịch vụ có địa chỉ IP public nhưng không thể truy cập từ Internet ra sao?"
+        knowledge: "Cần rà soát đủ năm điểm kiểm tra trên cloud: (1) Subnet chứa máy ảo có route `0.0.0.0/0` trỏ tới `IGW` hay lại nằm ở private subnet chỉ có NAT GW (hoặc thiếu IGW gắn vào VPC); (2) `Security Group` và `Network ACL` (cả Inbound lẫn Outbound ephemeral ports) có cho phép cổng đích từ `0.0.0.0/0` không; (3) firewall bên trong OS có chặn không; (4) dịch vụ có đang bind `0.0.0.0` không; và (5) dịch vụ yêu cầu đi qua proxy/SNI cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích các đường đi qua load balancer public đến backend trong private subnet như thế nào?"
+        knowledge: "Cần nắm kiến trúc chuẩn bảo vệ backend: `Public Load Balancer` nằm trong các **Public Subnet** (có route ra IGW để nhận traffic Internet với Public IP), nhận request của người dùng, kiểm tra WAF/TLS rồi dùng giao diện mạng nội bộ (Private IP) chuyển tiếp lưu lượng qua mạng nội bộ VPC tới các backend đặt ở **Private Subnet**. Security Group của backend chỉ mở cổng cho chính Security Group của LB chứ không mở ra Internet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế truy cập database qua private endpoint để tránh xuất bản dịch vụ công khai ra sao?"
+        knowledge: "Cần nắm cơ chế `Private Endpoint` / `PrivateLink`: dịch vụ DB (hoặc SaaS/Managed Service trong VPC khác) được phơi bày qua một `Interface Endpoint (ENI)` mang **Private IP** ngay bên trong private subnet của VPC ứng dụng (kết hợp Private DNS phân giải tên dịch vụ về Private IP đó). Toàn bộ lưu lượng đi hoàn toàn trên mạng xương sống nội bộ của nhà cung cấp cloud, không qua IGW/NAT Gateway và không đòi hỏi VPC peering toàn phần (tránh được cả vấn đề trùng CIDR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt DNS công khai với private DNS zone trong truy cập dịch vụ cloud như thế nào?"
+        knowledge: "Cần phân tách hai phạm vi phân giải: `Public Hosted Zone` lưu các bản ghi công khai trên Internet (như `api.example.com` trỏ tới Public LB); còn `Private DNS Zone` chỉ gắn kết và phân giải được bởi DNS resolver bên trong các VPC được liên kết (ví dụ `db.internal.company` trả về Private IP `10.x.x.x` hoặc ghi đè Public DNS thành Private Endpoint). Nếu từ VPN on-premise muốn phân giải Private DNS của cloud, cần cấu hình `DNS Inbound Endpoint` / forwarding."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra chính sách egress và bảng route khi ứng dụng cloud không gọi được một API bên ngoài ra sao?"
+        knowledge: "Cần kiểm tra tuần tự đường đi ra ngoài: DNS trong VPC có phân giải được API công khai không; `Security Group` egress của ứng dụng và `Network ACL` (inbound + outbound) có chặn TCP 443 hay DNS không; `Route Table` của subnet có tuyến `0.0.0.0/0` ra `NAT Gateway` / `IGW` / `Egress Firewall` không; `NAT Gateway` có đang cạn cổng SNAT hoặc đặt nhầm vào private subnet thiếu IGW không; và IP nguồn NAT có bị API đối tác chặn hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích vì sao kết nối xuyên vùng hoặc xuyên nhà cung cấp có độ trễ lớn hơn kết nối cùng mạng như thế nào?"
+        knowledge: "Cần lượng hóa nguồn gốc vật lý của độ trễ: truyền dữ liệu xuyên vùng địa lý (cross-region) hoặc xuyên nhà cung cấp (multi-cloud qua Internet công cộng) chịu giới hạn tốc độ ánh sáng trong cáp quang (khoảng ~1 ms cho mỗi 100-150 km khứ hồi), cộng thêm số hop chuyển mạch/peering BGP nhiều hơn, dễ mất gói/jitter làm giảm cửa sổ TCP, và nhân lên gấp bội khi bắt tay TCP + TLS + nhiều truy vấn tuần tự (chatty protocols)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định tác động của thay đổi IP máy ảo hoặc node lên cấu hình firewall và DNS ra sao?"
+        knowledge: "Cần nhận diện tính mong manh của việc gắn cấu hình vào IP động (khi VM restart thiếu Elastic IP, autoscaling hoặc pod thay mới): nếu firewall rule hoặc DNS `A` record không tự động cập nhật theo danh tính động, traffic bị chặn hoặc định tuyến nhầm sang máy mới khác được cấp lại IP cũ. Giải pháp là tham chiếu theo `Security Group / Tag` thay vì IP tĩnh trong cloud firewall, và dùng DNS TTL ngắn / Service Discovery tự động cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 22
+    groupName: "Công cụ Chẩn đoán Mạng (ping, traceroute, dig, ip, ss, curl, TLS)"
+    questions:
+      - index: 0
+        question: "Bạn dùng ping và ICMP để kiểm tra điều gì, và giới hạn kết luận từ kết quả ping thất bại như thế nào?"
+        knowledge: "Cần hiểu đúng phạm vi của `ping` (dùng `ICMP Echo Request/Reply` ở tầng L3): dùng để kiểm tra nhanh khả năng phân giải tên sơ bộ, sự thông suốt định tuyến hai chiều L3 tới IP đích, `RTT` và tỷ lệ mất gói. Giới hạn quan trọng là **ping thất bại không đồng nghĩa dịch vụ chết** (nhiều server/cloud firewall mặc định chặn ICMP) và **ping thành công cũng không đảm bảo cổng TCP/UDP dịch vụ đang mở**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng traceroute, tracepath hoặc mtr để xác định hop có thay đổi độ trễ hoặc mất gói ra sao?"
+        knowledge: "Cần nắm cách dùng từng công cụ và đọc đúng dữ liệu: `traceroute` (hỗ trợ `-T -p 443` dùng TCP SYN khi ICMP/UDP bị chặn) và `tracepath` (đo kèm `PMTU` mà không cần quyền root) chụp tuyến đường tại một thời điểm; còn `mtr` kết hợp ping + traceroute chạy liên tục giúp phân biệt hop trung gian rate-limit ICMP (chỉ mất gói ở hop đó, hop sau 0%) với điểm nghẽn/mất gói thật sự lan truyền tới tận đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng nslookup, dig hoặc resolver của hệ điều hành để kiểm tra đường phân giải DNS khác nhau như thế nào?"
+        knowledge: "Cần phân biệt hai nhóm công cụ khi gỡ lỗi DNS: `dig` và `nslookup` truy vấn **trực tiếp** máy chủ DNS (bỏ qua `/etc/hosts`, nsswitch và đôi khi bỏ qua `search domain` nếu không chỉ định `+search`), rất mạnh để kiểm tra `A/AAAA/CNAME/TXT/SRV`, `TTL`, `DNSSEC` và hỏi từng resolver cụ thể (`@8.8.8.8`); trong khi `getent hosts <name>` đi qua đúng hàm phân giải của OS (`glibc`/nsswitch) như ứng dụng thực sự thấy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng ip addr, ip route hoặc công cụ tương đương để kiểm tra cấu hình interface và tuyến ra sao?"
+        knowledge: "Cần biết đọc bộ lệnh `iproute2` hiện đại trên Linux: `ip -br link` / `ip addr` để kiểm tra tên interface, trạng thái `UP`/`LOWER_UP`, địa chỉ IPv4/IPv6, tiền tố CIDR và `MTU`; `ip route` và đặc biệt `ip route get <dest_ip>` để biết chính xác OS sẽ chọn interface, `src IP` và `next-hop gateway` nào khi gửi tới một đích cụ thể; và `ip neigh` để kiểm tra bảng ARP/NDP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng ss, netstat hoặc lsof để xác định cổng đang lắng nghe và tiến trình sở hữu như thế nào?"
+        knowledge: "Cần nắm cách dùng `ss -tulnp` (thay thế `netstat` cũ đã lỗi thời, nhanh hơn qua netlink) hoặc `lsof -i :<port> -nP`: đọc chính xác `Local Address:Port` (`127.0.0.1` vs `0.0.0.0` vs IP riêng), giao thức (`tcp`/`udp`), trạng thái (`LISTEN`, `ESTAB`, `TIME-WAIT`), PID tiến trình sở hữu (cần `sudo` để thấy PID của dịch vụ khác), và `ss -s` / `ss -ti` để xem tóm tắt socket và RTT/retrans."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra kết nối TCP tới một hostname và cổng cụ thể khi ping bị chặn bằng cách nào?"
+        knowledge: "Cần dùng các công cụ kiểm tra bắt tay TCP trực tiếp vào đúng cổng đích (TCP probe) vì thiết bị tường lửa thường chặn ICMP nhưng mở cổng dịch vụ: dùng `nc -vz <host> <port>` (`netcat`), `Test-NetConnection <host> -Port <port>` (PowerShell), `curl -v telnet://<host>:<port>`, hoặc `nmap -Pn -p <port> <host>` (cờ `-Pn` bỏ qua bước ping khám phá mặc định)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng curl với chế độ chi tiết để tách thời gian DNS, TCP, TLS và phản hồi HTTP như thế nào?"
+        knowledge: "Cần kết hợp `curl -v` (xem IP đã kết nối, TLS handshake, SNI/ALPN, HTTP request/response headers) với cờ `-w` (write-out) in các biến timing chuẩn: `%{time_namelookup}` (DNS), `%{time_connect}` (TCP handshake), `%{time_appconnect}` (TLS handshake), `%{time_starttransfer}` (TTFB — thời gian backend xử lý) và `%{time_total}` (cộng thêm truyền tải payload), giúp khoanh vùng ngay công đoạn nào gây chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng công cụ kiểm tra TLS để xác định lỗi chứng chỉ hoặc giao thức trên một endpoint ra sao?"
+        knowledge: "Cần biết dùng `openssl s_client -connect <host>:<port> -servername <sni_host> -showcerts` (có thể thêm `-tls1_2` hoặc `-tls1_3` để ép thử phiên bản giao thức, `-alpn h2` để thử ALPN) nhằm kiểm tra toàn bộ chuỗi chứng chỉ trả về, `Verify return code`, SAN/ngày hết hạn, cipher suite được chọn; hoặc dùng `curl -vk` so sánh với `curl -v` để xác nhận lỗi xác thực tin cậy chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 23
+    groupName: "Bắt gói tin (tcpdump, Wireshark) và Đối chiếu Dấu vết Mạng"
+    questions:
+      - index: 0
+        question: "Bạn lập bộ lọc tcpdump để chỉ thu lưu lượng cần điều tra mà hạn chế dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Cần nắm cú pháp `BPF capture filter` của `tcpdump` để lọc chính xác theo `interface` (`-i any` hoặc `-i eth0`), `host`, `port`, `net`, toán tử `and/or` (kèm `-nn` tắt phân giải tên tránh gây nhiễu DNS), đồng thời bảo vệ dữ liệu nhạy cảm và đĩa bằng cách giới hạn độ dài mỗi gói chỉ lấy header (`-s 96` hoặc `-s 128` thay vì full payload), giới hạn số lượng (`-c`) hoặc xoay vòng file (`-W`, `-C`) ghi `.pcap` phân tích ngoại tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đọc packet capture để xác định một yêu cầu SYN có rời client và tới server hay không như thế nào?"
+        knowledge: "Cần theo dõi cặp địa chỉ và cờ `[S]` (`SYN`), `[S.]` (`SYN-ACK`), `[.]` (`ACK`), `[R.]` (`RST-ACK`) theo cùng cặp cổng `src_port -> dst_port`: trên capture ở **client**, thấy gói `SYN` đi ra lặp lại (retransmit `1s, 2s, 4s...`) mà không thấy `SYN-ACK` quay về chứng tỏ gói đi được khỏi app client; trên capture ở **server**, kiểm tra có thấy đúng gói `SYN` đó đến `NIC` server hay không để kết luận gói mất ở mạng giữa hay bị server từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh packet capture ở hai đầu đường truyền để nhận diện điểm gói tin bị mất ra sao?"
+        knowledge: "Cần nắm kỹ thuật `dual-ended packet capture` (bắt gói đồng thời ở cả Client và Server, hoặc cả hai phía của thiết bị NAT/Firewall): khớp từng gói qua IP/port (hoặc `IP ID` / `TCP SEQ` khi không đổi số thứ tự qua NAT). Nếu gói rời giao diện A nhưng **không xuất hiện** ở giao diện B thì mất trên chặng trung gian giữa A và B; nếu gói **đã tới** giao diện B nhưng không thấy phản hồi đi ra thì do firewall trên B chặn hoặc tiến trình B lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận biết TCP retransmission, duplicate ACK và out-of-order trong Wireshark như thế nào?"
+        knowledge: "Cần biết đọc bộ phân tích trạng thái TCP tích hợp trong Wireshark (`tcp.analysis.*`): `TCP Retransmission` (gửi lại đoạn dữ liệu có `SEQ` cũ do hết RTO), `TCP Fast Retransmission` (gửi lại ngay sau khi nhận 3 `TCP Dup ACK` từ bên nhận báo thiếu một đoạn giữa luồng), `TCP Out-Of-Order` (gói sau tới trước gói trước trong khoảng thời gian rất ngắn, thường do ECMP đa đường), và `TCP ZeroWindow` (bên nhận đầy bộ đệm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt hiện tượng packet loss thực sự với gói không xuất hiện do điểm bắt gói hoặc offload như thế nào?"
+        knowledge: "Cần hiểu vị trí đặt hook bắt gói (`AF_PACKET` của `tcpdump` đứng giữa kernel network stack và NIC driver): trên máy **gửi**, `TSO/GSO` (TCP Segmentation Offload) làm `tcpdump` nhìn thấy một gói khổng lồ (ví dụ > 1500 byte, thậm chí > 64KB) trước khi card mạng tự cắt thành các gói 1500 byte; còn `LRO/GRO` ở máy nhận gộp nhiều gói nhỏ; ngoài ra trên firewall host, gói bị drop trước/sau hook có thể không xuất hiện tùy chiều bắt — cần đối chiếu tổng byte `SEQ` liên tục thay vì đếm từng gói thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện bất đồng MTU thông qua các gói ICMP và dấu hiệu retransmission bằng cách nào?"
+        knowledge: "Cần nhận diện chữ ký đặc trưng của lỗi MTU trên capture: sau khi bắt tay TCP/TLS xong bình thường với các gói nhỏ, ngay khi xuất hiện gói dữ liệu kích thước tối đa (`Length = 1514` frame, cờ `DF` bật), gói đó bị truyền lại liên tục (`TCP Retransmission`) mà không có `ACK` từ đầu kia; hoặc thấy gói `ICMP Type 3 Code 4 (Fragmentation needed)` / `ICMPv6 Type 2 (Packet Too Big)` xuất hiện (hoặc bị chặn mất trước khi về tới máy gửi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng mốc thời gian từ log ứng dụng, proxy và gói tin để đối chiếu cùng một yêu cầu ra sao?"
+        knowledge: "Cần đồng bộ và liên kết bằng chứng đa nguồn: trước hết kiểm tra độ lệch đồng hồ (`NTP sync` giữa các máy chủ), dùng `request_id`/`trace_id` để tìm mốc thời gian và `client_src_port` / `upstream_addr` trong log ứng dụng và proxy, rồi lọc trong file `.pcap` theo đúng khoảng giây UTC và cặp `IP:ephemeral_port` đó để khớp chính xác mili-giây nào gửi `SYN`, mili-giây nào gửi request và mili-giây nào nhận `RST`/`FIN`/timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 24
+    groupName: "Phân tích Tình huống Mất kết nối Ứng dụng điển hình"
+    questions:
+      - index: 0
+        question: "Bạn xác định vì sao kết nối IP trực tiếp hoạt động nhưng kết nối theo hostname thất bại như thế nào?"
+        knowledge: "Cần khoanh vùng ngay vấn đề nằm ở **khâu phân giải tên hoặc gắn tên miền**: kiểm tra phân giải `DNS` bên trong đúng ngữ cảnh tiến trình (có bị `NXDOMAIN`/`SERVFAIL`/timeout, sai `/etc/hosts`, trả về IP cũ hoặc trả `AAAA` IPv6 không đi được trong khi test IP trực tiếp lại dùng IPv4); đồng thời kiểm tra hai yếu tố phụ thuộc hostname khác là `TLS SAN` / `SNI` và HTTP `Host` header trên reverse proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn điều tra trường hợp truy cập một cổng thành công trên localhost nhưng thất bại từ máy khác như thế nào?"
+        knowledge: "Cần kiểm tra tuần tự bốn nguyên nhân phổ biến nhất: (1) tiến trình chỉ đang `LISTEN` trên `127.0.0.1` / `::1` thay vì `0.0.0.0` hoặc IP card mạng (`ss -tulnp`); (2) firewall trên chính máy chủ (`ufw`/`iptables`) hoặc Cloud `Security Group`/`NACL` chặn cổng đến từ ngoài; (3) trên container quên publish cổng (`-p`) hoặc dịch vụ trong container bind `127.0.0.1`; và (4) thiếu đường định tuyến hoặc NAT tới máy đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt ECONNREFUSED, ETIMEDOUT, ENETUNREACH và lỗi phân giải tên theo bằng chứng mạng ra sao?"
+        knowledge: "Cần đọc đúng ý nghĩa từ tầng hệ điều hành: `ECONNREFUSED` nghĩa là gói `SYN` tới được đích (hoặc gặp firewall `REJECT`) và nhận về **`RST`** tức thì do không có socket nào lắng nghe ở cổng đó; `ETIMEDOUT` nghĩa là gửi `SYN` nhiều lần nhưng **không nhận được bất kỳ phản hồi nào** (firewall `DROP`, server tắt, mất gói/sai route chiều về); `ENETUNREACH`/`EHOSTUNREACH` nghĩa là ngay tại routing table cục bộ hoặc router báo không có tuyến tới mạng đích; còn lỗi DNS thất bại trước khi gọi `connect()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý tình huống chỉ một nhóm người dùng hoặc khu vực mạng không truy cập được dịch vụ như thế nào?"
+        knowledge: "Cần cô lập điểm chung của nhóm người dùng bị ảnh hưởng (ISP, khu vực địa lý, dải IP văn phòng, mạng di động IPv6/CGNAT) và kiểm tra bốn hướng: phân giải `DNS` tại khu vực đó (GeoDNS, cache cũ, ISP chặn/lỗi DNSSEC); tuyến mạng liên vùng/peering BGP qua `mtr` từ điểm kiểm tra vùng đó; chính sách chặn theo IP/quốc gia trên WAF/CDN/Firewall; và lỗi IPv6/MTU riêng trên mạng di động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tìm nguyên nhân ứng dụng kết nối được ban đầu nhưng mất kết nối sau một thời gian không hoạt động ra sao?"
+        knowledge: "Cần tập trung vào vấn đề **hết hạn trạng thái kết nối nhàn rỗi (idle connection eviction)** ở các thiết bị trung gian: kiểm tra `idle timeout` của NAT Gateway, Firewall stateful, Cloud Load Balancer (như ALB 60s, NLB 350s) và timeout của chính server đích (như `wait_timeout` của DB). Nếu ứng dụng dùng connection pool giữ kết nối lâu hơn ngưỡng này mà không có TCP/App keepalive hoặc `maxLifetime`/`validation`, lượt gửi tiếp theo sẽ đụng kết nối nửa mở (half-open) và gặp `RST`/treo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn điều tra lỗi xảy ra ngẫu nhiên khi traffic đi qua nhiều backend có cấu hình khác nhau như thế nào?"
+        knowledge: "Cần xác định ngay dấu hiệu lệch cấu hình giữa các node trong cụm (configuration drift) sau Load Balancer hoặc ECMP: ghi log kèm định danh backend/upstream IP cho từng request lỗi, rồi so sánh trực tiếp từng node khỏe và node lỗi về cổng lắng nghe, cấu hình TLS/chứng chỉ, phiên bản ứng dụng, firewall cục bộ, biến môi trường `NO_PROXY`, `/etc/hosts` và giới hạn file descriptor (`ulimit -n`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra trường hợp DNS trỏ tới nhiều IP nhưng chỉ một IP có đường đi hoạt động ra sao?"
+        knowledge: "Cần đối chiếu danh sách toàn bộ bản ghi `A`/`AAAA` trả về từ `dig <host>` rồi kiểm tra kết nối riêng lẻ tới **từng IP một** (`curl --resolve host:port:ip` hoặc `nc -vz <ip> <port>`): nếu một IP chết hoặc bị chặn route/firewall trong khi DNS round-robin vẫn trả về, một phần request sẽ lỗi ngẫu nhiên tùy IP client chọn (đặc biệt dễ thấy khi một trong hai IP là IPv6 hỏng hoặc một node sau DNS bị hỏng thiếu health check)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định nguyên nhân một request HTTP thành công với payload nhỏ nhưng timeout với payload lớn như thế nào?"
+        knowledge: "Cần kiểm tra ba nguyên nhân đặc trưng phụ thuộc kích thước gói/dữ liệu: (1) lỗi **MTU / PMTUD Black Hole** (gói nhỏ < MTU qua được còn gói lớn bị chặn kèm rơi ICMP Fragmentation Needed — kiểm tra bằng `ping -M do -s` và `tcpdump`); (2) đường truyền mất gói cao khiến gói lớn tốn nhiều vòng truyền lại vượt `read timeout`; và (3) giới hạn `client_max_body_size` / buffer proxy hoặc thời gian xử lý/đọc payload lớn vượt `proxy_read_timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích các nguyên nhân khiến ứng dụng báo connection reset khi backend vẫn đang chạy ra sao?"
+        knowledge: "Cần truy tìm nguồn phát sinh gói `RST` bằng `tcpdump` và log thiết bị trung gian: dù tiến trình backend vẫn sống, `RST` có thể do (1) thiết bị trung gian (LB/NAT/Firewall) đã xóa trạng thái phiên do hết `idle timeout` hoặc tràn bảng `conntrack`; (2) HTTP Keep-Alive race condition (client gửi request đúng lúc server/proxy vừa đóng socket nhàn rỗi); (3) backend đóng socket khi vẫn còn dữ liệu client gửi tới hoặc tràn `listen backlog`/giới hạn kết nối; hoặc (4) tiến trình con/worker bị restart âm thầm (OOM kill)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt lỗi do hết cổng nguồn trên client với lỗi do cạn NAT connection tracking như thế nào?"
+        knowledge: "Cần so sánh vị trí phát sinh lỗi và triệu chứng: khi **cạn `ephemeral ports` trên chính client**, lời gọi `connect()` thất bại ngay lập tức tại OS với lỗi `EADDRNOTAVAIL` (chưa gửi gói `SYN` nào ra card mạng) và `ss -tan` thấy hàng chục nghìn kết nối (thường ở `TIME_WAIT`) tới cùng một `IP:port` đích; còn khi **cạn NAT `conntrack`/SNAT port trên gateway**, client vẫn mở được socket và gửi `SYN` ra ngoài bình thường nhưng bị rớt/timeout hoặc gateway báo `SNAT port allocation failed` / `nf_conntrack table full`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định vì sao kết nối hai chiều trong mạng nội bộ thất bại khi chỉ một chiều có route hợp lệ ra sao?"
+        knowledge: "Cần kiểm tra bảng định tuyến độc lập trên **cả hai máy/cả hai mạng** (`ip route get <đích>` trên A hướng về B và `ip route get <nguồn>` trên B hướng về A): TCP bắt buộc phải hoàn tất trao đổi hai chiều (`SYN` đi và `SYN-ACK` về), nên nếu B không có route về subnet của A (hoặc đẩy gói trả về đi nhầm qua gateway khác bị stateful firewall chặn do asymmetric routing) thì gói `SYN` đến được B nhưng `SYN-ACK` không bao giờ quay lại A."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 25
+    groupName: "Giám sát, Cảnh báo, Runbook và Quy trình Điều tra End-to-End"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức việc lấy dấu vết mạng khi sự cố chỉ xuất hiện trong khoảng thời gian ngắn như thế nào?"
+        knowledge: "Cần thiết lập cơ chế thu thập vòng đệm (ring-buffer capture) và kích hoạt tự động thay vì chờ con người vào gõ lệnh khi lỗi đã qua: chạy `tcpdump` ở chế độ xoay vòng file giới hạn kích thước và số lượng tệp (`-C 100 -W 10`, cắt ngắn `-s 128` bảo vệ payload), kết hợp bật sẵn `VPC Flow Logs`, log chi tiết kết nối proxy/client (`time_namelookup`, `time_connect`, upstream IP) và trigger dừng capture ngay khi phát hiện chuỗi lỗi hoặc đột biến độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn những chỉ số DNS latency, TCP connect time, TLS handshake và request latency để giám sát ra sao?"
+        knowledge: "Cần đo tách biệt từng pha kết nối từ phía client (synthetic probe / Blackbox Exporter / instrumentation trong HTTP client) theo phân vị p50/p95/p99: `DNS lookup duration` phát hiện nghẽn resolver/ndots; `TCP connect duration` phát hiện mất gói SYN, backlog đầy hoặc định tuyến chậm; `TLS handshake duration` phát hiện tải CPU chứng chỉ hoặc OCSP; và `TTFB / request latency` tách bạch thời gian mạng với thời gian xử lý của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng cảnh báo dựa trên mất gói, retransmission và lỗi kết nối mà tránh báo động giả như thế nào?"
+        knowledge: "Cần thiết kế quy tắc cảnh báo dựa trên tỷ lệ và tính bền vững thay vì giá trị tuyệt đối tức thời: tính tỷ lệ retransmission trên tổng số gói gửi (hoặc tỷ lệ lỗi connect/timeout trên tổng request) thay vì cảnh báo khi thấy 1-2 gói truyền lại ngẫu nhiên, kết hợp cửa sổ thời gian duy trì (ví dụ > 3-5 phút liên tục), đối chiếu đa vùng thăm dò (multi-probe quorum) để phân biệt lỗi mạng cục bộ của một điểm đo với sự cố thật của dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lập runbook chẩn đoán kết nối theo thứ tự kiểm tra từ client tới server như thế nào?"
+        knowledge: "Cần cấu trúc hóa `runbook` thành các bước loại trừ nhanh, có lệnh và tiêu chí đạt/hỏng rõ ràng: (1) xác minh phạm vi ảnh hưởng (một client hay toàn bộ, một endpoint hay toàn hệ thống); (2) kiểm tra `DNS` trên đúng môi trường lỗi; (3) kiểm tra `route` và thử `TCP connect`/`curl -v` tách pha DNS/TCP/TLS/HTTP; (4) kiểm tra `Security Group/NACL/Firewall/Proxy/NAT`; (5) kiểm tra trên server đích (`ss -tulnp`, tài nguyên, backlog, log app); và (6) `tcpdump` hai đầu nếu vẫn chưa lộ nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định điều kiện cần có để tuyên bố sự cố kết nối đã được khắc phục hoàn toàn ra sao?"
+        knowledge: "Cần tránh kết luận sớm chỉ dựa vào một lần `curl` thành công: yêu cầu (1) xác nhận nguyên nhân gốc đã được xử lý triệt để hoặc cấu hình IaC đã cập nhật (không chỉ restart tạm); (2) kiểm chứng kết nối thành công từ tất cả các vùng nguồn/mạng liên quan (cả IPv4/IPv6 nếu dual-stack); (3) các chỉ số DNS, TCP connect/retransmission, TLS và tỷ lệ lỗi HTTP 5xx/timeout trở về ngưỡng baseline ổn định trong một cửa sổ quan sát đủ dài; và (4) không còn tác dụng phụ từ biện pháp giảm nhẹ tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế phép thử từ nhiều mạng nguồn để kiểm chứng khả năng truy cập một dịch vụ ra sao?"
+        knowledge: "Cần triển khai các điểm đo đa góc nhìn (multi-vantage point synthetic monitoring) phản ánh đúng các đường đi thực tế: đặt probe ở mạng Internet công cộng (nhiều vùng/ISP, có IPv6), bên trong các private subnet/namespace khác nhau của VPC/Kubernetes, và qua VPN đối tác; chạy định kỳ kiểm tra phân giải DNS, bắt tay TCP, xác thực TLS/hạn chứng chỉ và HTTP health endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lập phương án thay đổi firewall hoặc route có thể hoàn nguyên khi mất kết nối quản trị như thế nào?"
+        knowledge: "Cần chuẩn hóa cơ chế 'dead-man switch' và kiểm soát hai kênh: luôn lưu bản snapshot cấu hình hoạt động tốt trước khi sửa; trên host đặt tác vụ tự động khôi phục sau `T` phút (chỉ hủy nếu admin xác nhận còn SSH vào được sau thay đổi); với cloud/router cấu hình qua IaC kèm pipeline rollback nhanh hoặc giữ sẵn quyền truy cập out-of-band (cloud serial console / bastion ở subnet tách biệt không chịu ảnh hưởng của rule đang sửa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định biện pháp giảm ảnh hưởng của một tuyến mạng bị lỗi trong lúc điều tra nguyên nhân gốc như thế nào?"
+        knowledge: "Cần ưu tiên khôi phục dịch vụ (mitigation) song song với thu thập dấu vết: chuyển hướng traffic khỏi AZ/region hoặc tuyến nhà mạng lỗi qua DNS weighted/failover hoặc Load Balancer health check; tạm chuyển sang endpoint dự phòng hoặc tăng timeout/circuit breaker tránh kẹt thread pool ứng dụng; cô lập một phần tải đọc sang cache/CDN, nhưng luôn lưu giữ log/packet capture trước khi dọn dẹp để không mất bằng chứng tìm nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức kiểm thử trước phát hành khi ứng dụng đổi cổng, hostname, proxy hoặc điểm truy cập mạng như thế nào?"
+        knowledge: "Cần xây dựng checklist kiểm chứng trước cắt chuyển (cutover verification): kiểm tra toàn bộ thay đổi DNS (hạ TTL trước, test phân giải nội bộ/công khai), mở đủ Security Group/NACL/Firewall hai chiều ở staging giống prod, xác minh chứng chỉ TLS/SAN/SNI khớp hostname mới, kiểm tra `NO_PROXY` và chuỗi `X-Forwarded-*`, chạy kiểm thử kết nối đầu-cuối (kể cả payload lớn kiểm tra MTU) trước khi chuyển lưu lượng chính thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá quyền truy cập mạng tối thiểu cần thiết cho một ứng dụng mà vẫn hỗ trợ giám sát và chẩn đoán ra sao?"
+        knowledge: "Cần cân bằng giữa Zero-Trust / Least Privilege với khả năng vận hành: ứng dụng production chỉ mở đúng các cổng/đích nghiệp vụ cần thiết (không mở rộng `0.0.0.0/0` hay shell/SSH trực tiếp vào container), nhưng giữ sẵn đường kết nối có kiểm soát cho agent thu thập metrics/logs/traces, health check từ LB, và khi cần chẩn đoán sâu thì dùng quyền truy cập tạm thời qua ephemeral debug container (`kubectl debug`) hoặc VPC Flow Logs thay vì cài sẵn công cụ quét mạng trong image sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn mô tả phương pháp điều tra một sự cố kết nối end-to-end kết hợp sơ đồ mạng, cấu hình, log và packet capture như thế nào?"
+        knowledge: "Cần trình bày quy trình điều tra tổng hợp có hệ thống: (1) vẽ hoặc đối chiếu sơ đồ luồng end-to-end để liệt kê mọi thành phần từ client đến backend (DNS, NAT, FW, LB, CNI, Host); (2) đọc log/mã lỗi ứng dụng và proxy kèm timing (`curl -w`/APM) để xác định lỗi xảy ra ở pha nào (DNS, TCP, TLS, hay HTTP/timeout); (3) kiểm tra cấu hình bảng route, DNS, firewall và socket tại các điểm nghi ngờ; và (4) đối chiếu `tcpdump`/Wireshark ở cả hai đầu với mốc thời gian đồng bộ để khẳng định chính xác điểm gói tin bị rơi, biến đổi hoặc từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []

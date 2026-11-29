@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Các nguyên tắc nền tảng trong thiết kế an toàn"
+    questions:
+      - index: 0
+        question: "Nguyên tắc least privilege yêu cầu thiết kế quyền truy cập như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cấp quyền cần cho nhiệm vụ, phạm vi tài nguyên và thời hạn xác định."
+            explanation: "Đúng. Đặc quyền tối thiểu (least privilege) yêu cầu mỗi chủ thể chỉ nhận đúng các quyền tối thiểu để hoàn thành công việc trên phạm vi tài nguyên hẹp nhất và chỉ trong khoảng thời gian cần thiết."
+          - id: B
+            answer: "Cho quyền đọc toàn bộ trước rồi giới hạn khi phát hiện lạm dụng."
+            explanation: "Sai. Mở quyền rộng trước tạo ra rủi ro lạm dụng hoặc rò rỉ dữ liệu ngay lập tức trước khi hệ thống kịp phát hiện và phản ứng."
+          - id: C
+            answer: "Dùng một tài khoản dùng chung để giảm chi phí quản lý danh tính."
+            explanation: "Sai. Tài khoản dùng chung phá vỡ trách nhiệm giải trình và buộc phải gộp tất cả quyền của nhiều vai trò vào cùng một danh tính."
+          - id: D
+            answer: "Cấp quyền theo chức danh chung và giữ nguyên khi nhiệm vụ hoặc phạm vi công việc thay đổi."
+            explanation: "Sai. Không thu hồi hoặc điều chỉnh quyền khi thay đổi nhiệm vụ sẽ tạo ra tích tụ đặc quyền (privilege creep) theo thời gian."
+        correctAnswerId: A
+      - index: 1
+        question: "Một kỹ sư cần quyền quản trị trong thời gian xử lý sự cố. Thiết kế nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền đúng phạm vi theo yêu cầu, có thời hạn và ghi nhận phê duyệt."
+            explanation: "Đúng. Mô hình cấp quyền tức thời (just-in-time / JIT) theo phạm vi sự cố, có phê duyệt và tự hết hạn kèm kiểm toán giúp giảm thiểu thời gian tồn tại đặc quyền cao."
+          - id: B
+            answer: "Giữ quyền quản trị thường trực để kỹ sư xử lý mọi sự cố mà không phải xin cấp lại."
+            explanation: "Sai. Đặc quyền quản trị thường trực (standing privilege) biến tài khoản cá nhân thành mục tiêu giá trị cao nếu bị đánh cắp phiên hoặc phishing."
+          - id: C
+            answer: "Chia sẻ tài khoản quản trị giữa ca trực để luôn có người truy cập."
+            explanation: "Sai. Chia sẻ tài khoản quản trị làm mất khả năng quy trách nhiệm về từng cá nhân và khó thu hồi khi nhân sự thay đổi ca hoặc nghỉ việc."
+          - id: D
+            answer: "Cấp quyền quản trị toàn hệ thống rồi thu hồi theo lịch hàng quý."
+            explanation: "Sai. Cấp quyền trên toàn hệ thống vượt phạm vi sự cố và giữ quyền tới hàng quý kéo dài cửa sổ rủi ro không cần thiết."
+        correctAnswerId: A
+      - index: 2
+        question: "Thiết lập mặc định an toàn cho một dịch vụ mới nên ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép truy cập nội bộ mặc định để giảm bước khởi tạo."
+            explanation: "Sai. Mở truy cập nội bộ mặc định có thể bị lợi dụng để di chuyển ngang nếu một dịch vụ khác trong mạng bị xâm nhập."
+          - id: B
+            answer: "Dùng cấu hình tương thích rộng rồi yêu cầu khách hàng gia cố."
+            explanation: "Sai. Đẩy gánh nặng gia cố mặc định sang người vận hành hoặc khách hàng dẫn tới nhiều hệ thống chạy với cấu hình lỏng lẻo ngoài thực tế."
+          - id: C
+            answer: "Tắt chức năng không cần thiết và giới hạn truy cập ngay từ đầu."
+            explanation: "Đúng. Nguyên tắc secure by default đòi hỏi trạng thái xuất xưởng hoặc khởi tạo phải an toàn sẵn: tắt tính năng dư thừa, chặn truy cập mặc định và chỉ mở có chủ đích."
+          - id: D
+            answer: "Bật endpoint phổ biến rồi yêu cầu đội triển khai tự giới hạn quyền truy cập."
+            explanation: "Sai. Bật sẵn các endpoint không dùng làm tăng bề mặt tấn công ngay từ khi triển khai nếu đội vận hành quên tắt bớt."
+        correctAnswerId: C
+      - index: 3
+        question: "Nguyên tắc default deny được thể hiện đúng nhất trong chính sách truy cập nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra quyền ở lần đăng nhập đầu tiên của phiên."
+            explanation: "Sai. Chỉ kiểm tra lúc đăng nhập liên quan đến thời điểm xác thực chứ không mô tả cách xử lý yêu cầu chưa khớp quy tắc cho phép."
+          - id: B
+            answer: "Cho phép yêu cầu nếu chưa có quy tắc từ chối tương ứng."
+            explanation: "Sai. Đây là mô hình mặc định cho phép (default allow / blocklist), rất dễ bỏ sót lỗ hổng khi phát sinh luồng hoặc tài nguyên mới."
+          - id: C
+            answer: "Từ chối yêu cầu trừ khi có quy tắc cho phép rõ ràng."
+            explanation: "Đúng. Default deny (fail-safe defaults) quy định mọi truy cập đều bị chặn mặc định; một hành động chỉ được phép khi khớp với chính sách allowlist tường minh."
+          - id: D
+            answer: "Cho phép mạng nội bộ và chặn riêng các địa chỉ Internet."
+            explanation: "Sai. Tin tưởng mặc định lưu lượng từ mạng nội bộ vi phạm cả default deny lẫn mô hình phòng thủ nhiều lớp."
+        correctAnswerId: C
+      - index: 4
+        question: "Mục đích chính của defense in depth là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng nhiều lớp kiểm soát để lỗi một lớp không làm mất toàn bộ bảo vệ."
+            explanation: "Đúng. Phòng vệ chiều sâu kết hợp các cơ chế độc lập ở nhiều tầng (mạng, danh tính, ứng dụng, dữ liệu, giám sát) để khi một lớp bị vượt qua hoặc lỗi cấu hình vẫn còn các lớp sau ngăn chặn."
+          - id: B
+            answer: "Chuyển mọi quyết định bảo mật sang một thiết bị trung tâm."
+            explanation: "Sai. Phụ thuộc vào một điểm kiểm soát duy nhất tạo ra điểm lỗi duy nhất (single point of failure), trái ngược với defense in depth."
+          - id: C
+            answer: "Đặt nhiều sản phẩm cùng loại tại một điểm vào nhưng dùng chung một quyết định."
+            explanation: "Sai. Lặp lại cùng một cơ chế với cùng giả định tin cậy tại một điểm không tạo ra các lớp bảo vệ độc lập."
+          - id: D
+            answer: "Tăng số bước phê duyệt giống nhau cho mọi yêu cầu truy cập."
+            explanation: "Sai. Tăng lặp lại cùng bước thủ tục gây cản trở vận hành mà không bổ sung lớp kiểm soát kỹ thuật độc lập ở các tầng khác nhau."
+        correctAnswerId: A
+      - index: 5
+        question: "Dịch vụ phân quyền tạm thời không khả dụng. Hành vi nào phù hợp với fail securely?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối thao tác nhạy cảm cho đến khi quyết định quyền được xác minh."
+            explanation: "Đúng. Fail securely (fail closed) đảm bảo khi thành phần kiểm tra bảo mật gặp sự cố, hệ thống chuyển về trạng thái an toàn bằng cách từ chối thao tác nhạy cảm thay vì cho qua."
+          - id: B
+            answer: "Cho phép thao tác khi dịch vụ phân quyền lỗi vì người dùng đã xác thực trước đó."
+            explanation: "Sai. Đã xác thực danh tính không đồng nghĩa người dùng có quyền thực hiện thao tác nhạy cảm đó; bỏ qua kiểm tra khi lỗi là fail open."
+          - id: C
+            answer: "Dùng quyền quản trị mặc định để tránh gián đoạn nghiệp vụ."
+            explanation: "Sai. Nâng lên quyền quản trị khi dịch vụ phân quyền lỗi sẽ mở lỗ hổng leo thang đặc quyền nghiêm trọng (kẻ tấn công có thể cố tình đánh sập dịch vụ phân quyền)."
+          - id: D
+            answer: "Bỏ qua kiểm tra quyền trong thời gian ngắn để giữ khả dụng."
+            explanation: "Sai. Bỏ qua kiểm tra quyền khi gặp lỗi phá vỡ tính toàn vẹn bảo mật của hệ thống."
+        correctAnswerId: A
+      - index: 6
+        question: "Một hệ thống cần xử lý lỗi xác thực khi IdP mất kết nối. Thiết kế nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng header danh tính do client gửi để duy trì đăng nhập khi IdP mất kết nối."
+            explanation: "Sai. Tin tưởng header danh tính từ phía client mà không xác minh cho phép kẻ tấn công tự giả mạo bất kỳ tài khoản nào."
+          - id: B
+            answer: "Chấp nhận mọi danh tính đã gửi để tránh khóa người dùng."
+            explanation: "Sai. Chấp nhận không xác minh biến sự cố gián đoạn IdP thành lỗ hổng vượt qua xác thực toàn diện."
+          - id: C
+            answer: "Tạm tắt MFA và giữ nguyên các quyền sau khi đăng nhập."
+            explanation: "Sai. Tự động hạ chuẩn xác thực bằng cách tắt MFA khi gặp sự cố tạo ra điểm yếu để kẻ tấn công khai thác bằng cách gây gián đoạn IdP."
+          - id: D
+            answer: "Không tạo phiên mới và chỉ giữ phiên cũ còn hạn theo chính sách."
+            explanation: "Đúng. Hệ thống fail closed đối với đăng nhập mới (không cấp phiên khi không xác minh được IdP), đồng thời cho phép các phiên đã xác thực trước đó tiếp tục trong giới hạn thời hạn còn lại theo chính sách rủi ro."
+        correctAnswerId: D
+      - index: 7
+        question: "Complete mediation yêu cầu hệ thống kiểm tra quyền vào thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi vai trò thay đổi hoặc phiên được tạo mới."
+            explanation: "Sai. Chỉ kiểm tra lúc tạo phiên hoặc khi biết vai trò đổi sẽ bỏ sót trường hợp cache quyền cũ hoặc truy cập trực tiếp không đi qua luồng cập nhật."
+          - id: B
+            answer: "Mỗi lần truy cập tài nguyên cần được bảo vệ."
+            explanation: "Đúng. Complete mediation đòi hỏi mọi yêu cầu truy cập tới đối tượng cần bảo vệ đều phải đi qua bước kiểm tra quyền thực thi (không tin vào cache kết quả cũ dài hạn hay kiểm tra một lần đầu phiên)."
+          - id: C
+            answer: "Chỉ khi người dùng đăng nhập vào hệ thống lần đầu."
+            explanation: "Sai. Kiểm tra quyền một lần duy nhất lúc đăng nhập không đảm bảo quyền đó vẫn còn hiệu lực cho mọi thao tác về sau trong phiên."
+          - id: D
+            answer: "Chỉ khi request đến từ một mạng không tin cậy."
+            explanation: "Sai. Complete mediation áp dụng nhất quán cho mọi nguồn yêu cầu tới tài nguyên, không miễn trừ lưu lượng từ mạng nội bộ."
+        correctAnswerId: B
+      - index: 8
+        question: "Thiết kế separation of duties cho việc phát hành thay đổi nhạy cảm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tách người đề xuất và người phê duyệt bằng danh tính riêng."
+            explanation: "Đúng. Phân tách nhiệm vụ (separation of duties) ngăn một cá nhân đơn lẻ vừa tạo thay đổi nhạy cảm vừa tự phê duyệt/triển khai, đòi hỏi tối thiểu hai danh tính độc lập đối chiếu."
+          - id: B
+            answer: "Dùng một tài khoản nhóm để mọi thao tác có cùng quyền."
+            explanation: "Sai. Tài khoản nhóm dùng chung không thể thực thi kiểm soát chéo giữa hai cá nhân khác nhau và làm mất dấu vết người chịu trách nhiệm."
+          - id: C
+            answer: "Yêu cầu hai người đăng nhập nhưng dùng chung một danh tính."
+            explanation: "Sai. Dùng chung một danh tính khiến hệ thống không phân biệt được hai cá nhân độc lập khi kiểm tra quy tắc phê duyệt và ghi audit."
+          - id: D
+            answer: "Cho người triển khai tự phê duyệt khi mọi thao tác đã được ghi audit."
+            explanation: "Sai. Ghi audit chỉ là kiểm soát phát hiện hậu kiểm, không thay thế kiểm soát ngăn ngừa của bước phê duyệt độc lập."
+        correctAnswerId: A
+      - index: 9
+        question: "Nguyên tắc economy of mechanism khuyến khích lựa chọn thiết kế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ẩn logic phức tạp để người dùng không thể suy luận cách hoạt động."
+            explanation: "Sai. Logic phức tạp và che giấu đi ngược cả economy of mechanism lẫn open design, làm tăng nguy cơ tồn tại lỗi bảo mật khó phát hiện."
+          - id: B
+            answer: "Thêm nhiều lớp cấu hình để bao phủ mọi trường hợp hiếm gặp."
+            explanation: "Sai. Phình to cấu hình và rẽ nhánh xử lý phức tạp dễ sinh ra sai sót cấu hình (misconfiguration) và kẽ hở logic."
+          - id: C
+            answer: "Giữ cơ chế bảo mật đơn giản để dễ hiểu, kiểm thử và rà soát."
+            explanation: "Đúng. Economy of mechanism (tính đơn giản và tinh gọn) giúp giảm lỗi lập trình, giảm bề mặt tấn công trong chính thành phần bảo mật và dễ kiểm chứng tính đúng đắn."
+          - id: D
+            answer: "Tạo cơ chế riêng cho từng request để tránh dùng thành phần chung."
+            explanation: "Sai. Tự xây dựng nhiều cơ chế rời rạc làm tăng độ phức tạp bảo trì và dễ dẫn đến thiếu nhất quán khi thực thi kiểm soát."
+        correctAnswerId: C
+      - index: 10
+        question: "Nguyên tắc open design có ý nghĩa gì với kiến trúc bảo mật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "An toàn dựa vào khóa và bí mật cần giữ, không dựa vào giấu thiết kế."
+            explanation: "Đúng. Theo nguyên tắc open design (và nguyên lý Kerckhoffs), độ an toàn của hệ thống không được phụ thuộc vào việc kẻ tấn công không biết kiến trúc hay thuật toán (security through obscurity), mà phải nằm ở bí mật như khóa mật mã và kiểm soát thực thi."
+          - id: B
+            answer: "Giữ kín sơ đồ kiến trúc và chi tiết thuật toán thay cho việc bảo vệ khóa bí mật."
+            explanation: "Sai. Nếu khóa bí mật không được bảo vệ tốt, chỉ giấu kiến trúc hay thuật toán sẽ sụp đổ hoàn toàn ngay khi thiết kế bị dịch ngược hoặc rò rỉ."
+          - id: C
+            answer: "Chỉ dùng thuật toán nội bộ để người ngoài không biết cách xử lý."
+            explanation: "Sai. Thuật toán tự chế khép kín không được cộng đồng mật mã kiểm định thường chứa lỗi nghiêm trọng và vi phạm nguyên tắc open design."
+          - id: D
+            answer: "Dựa vào việc giữ kín sơ đồ và quy trình để hạn chế khả năng phân tích."
+            explanation: "Sai. Giấu kín thiết kế cũng ngăn cản chính các chuyên gia nội bộ và độc lập rà soát tìm điểm yếu trước khi triển khai."
+        correctAnswerId: A
+      - index: 11
+        question: "Một kiểm soát bảo mật gây khó hiểu khiến nhân viên tìm cách né tránh. Nguyên tắc nào cần xem lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ẩn thông báo lỗi để người dùng không biết cơ chế đang hoạt động."
+            explanation: "Sai. Ẩn hoàn toàn phản hồi khiến người dùng càng bối rối và dễ tìm đường vòng không an toàn hơn."
+          - id: B
+            answer: "Tăng số bước bắt buộc để người dùng không thể bỏ qua kiểm soát."
+            explanation: "Sai. Thêm ma sát không cần thiết càng thúc đẩy nhân viên tìm cách lách quy trình (shadow IT)."
+          - id: C
+            answer: "Cho phép bỏ qua kiểm soát khi người dùng báo bất tiện."
+            explanation: "Sai. Bỏ qua kiểm soát làm mất bảo vệ; giải pháp đúng là giữ mức an toàn nhưng cải thiện trải nghiệm sử dụng."
+          - id: D
+            answer: "Thiết kế cần dễ sử dụng để người dùng có thể tuân thủ đúng."
+            explanation: "Đúng. Nguyên tắc psychological acceptability yêu cầu giao diện và quy trình bảo mật phải trực quan, thuận tiện để người dùng thực hiện đúng cách tự nhiên thay vì tìm cách né tránh."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Ranh giới tin cậy, Zero Trust, cô lập và giảm bề mặt tấn công"
+    questions:
+      - index: 0
+        question: "Tại ranh giới tin cậy giữa API gateway và backend, kiểm soát nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh danh tính, quyền và dữ liệu ở phía nhận theo hợp đồng tin cậy."
+            explanation: "Đúng. Mọi dữ liệu và ngữ cảnh danh tính đi qua trust boundary cần được phía backend xác minh lại theo hợp đồng bảo mật tin cậy (ví dụ mTLS hoặc chữ ký token nội bộ), tránh tin mù quáng vào yêu cầu chỉ vì nó từ mạng nội bộ."
+          - id: B
+            answer: "Giả định request nội bộ luôn hợp lệ sau khi qua gateway."
+            explanation: "Sai. Nếu một dịch vụ nội bộ khác bị xâm nhập hoặc request đi vòng qua gateway, giả định mặc nhiên hợp lệ sẽ cho phép vượt qua toàn bộ kiểm soát."
+          - id: C
+            answer: "Chỉ kiểm tra địa chỉ IP vì các dịch vụ nằm trong cùng mạng."
+            explanation: "Sai. Địa chỉ IP nội bộ có thể thay đổi linh hoạt hoặc bị dùng chung giữa nhiều workload trong mạng, không đủ để chứng minh danh tính và quyền của request."
+          - id: D
+            answer: "Tin header do gateway chuyển tiếp vì backend chỉ nhận request từ mạng nội bộ."
+            explanation: "Sai. Header HTTP thuần có thể bị bất kỳ tiến trình nội bộ nào giả mạo nếu backend không xác thực chính gateway hoặc xác minh chữ ký của assertion."
+        correctAnswerId: A
+      - index: 1
+        question: "Cách tiếp cận zero trust phù hợp nhất với nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xác minh người dùng ở biên mạng rồi tin toàn bộ phiên."
+            explanation: "Sai. Đó là mô hình bảo mật biên truyền thống (castle-and-moat), trái với triết lý không tin cậy mặc định của Zero Trust."
+          - id: B
+            answer: "Cho phép dịch vụ nội bộ giao tiếp tự do trong cùng subnet."
+            explanation: "Sai. Giao tiếp tự do trong cùng subnet tạo điều kiện thuận lợi cho di chuyển ngang khi một workload bị tấn công."
+          - id: C
+            answer: "Không cấp niềm tin mặc định; xác minh ngữ cảnh và quyền cho từng truy cập."
+            explanation: "Đúng. Zero Trust luôn xác minh tường minh (never trust, always verify) danh tính, trạng thái thiết bị/workload và quyền tối thiểu cho mọi yêu cầu bất kể vị trí mạng."
+          - id: D
+            answer: "Tin thiết bị đã vào mạng doanh nghiệp và chỉ xác minh lại khi có cảnh báo."
+            explanation: "Sai. Thiết bị trong mạng doanh nghiệp vẫn có thể bị xâm phạm bất cứ lúc nào nên không thể mặc nhiên tin tưởng tới khi có cảnh báo."
+        correctAnswerId: C
+      - index: 2
+        question: "Biện pháp trực tiếp nào giúp giảm attack surface của một máy chủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn truy cập giao diện nhưng giữ endpoint quản trị đang mở."
+            explanation: "Sai. API hoặc endpoint quản trị vẫn đang lắng nghe vẫn có thể bị khai thác trực tiếp qua công cụ tự động."
+          - id: B
+            answer: "Gỡ dịch vụ, cổng và thành phần không cần cho nhiệm vụ của máy chủ."
+            explanation: "Đúng. Loại bỏ phần mềm dư thừa, tắt dịch vụ/cổng không sử dụng và gỡ tài khoản mặc định trực tiếp thu hẹp diện tích bề mặt có thể bị kẻ tấn công khai thác."
+          - id: C
+            answer: "Ẩn banner và đổi cổng mặc định nhưng vẫn giữ dịch vụ không cần thiết."
+            explanation: "Sai. Ẩn thông tin hoặc đổi số cổng chỉ là security through obscurity, dịch vụ thừa vẫn tồn tại và có thể bị quét cổng phát hiện."
+          - id: D
+            answer: "Ẩn banner phiên bản nhưng giữ mọi dịch vụ đang lắng nghe."
+            explanation: "Sai. Giữ nguyên các dịch vụ đang lắng nghe không làm giảm số điểm xâm nhập tiềm năng trên máy chủ."
+        correctAnswerId: B
+      - index: 3
+        question: "Thông báo lỗi cho người dùng nên được thiết kế thế nào để hạn chế lộ thông tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả thông tin cấu hình đầy đủ nhưng mã hóa nội dung bằng Base64."
+            explanation: "Sai. Base64 chỉ là phép mã hóa biểu diễn văn bản công khai, bất kỳ người dùng hay kẻ tấn công nào cũng giải mã được ngay."
+          - id: B
+            answer: "Ẩn mọi lỗi và không ghi lại chi tiết phục vụ điều tra."
+            explanation: "Sai. Không ghi nhận chi tiết lỗi vào log nội bộ sẽ làm đội ngũ kỹ thuật mù thông tin khi điều tra sự cố và phân tích tấn công."
+          - id: C
+            answer: "Trả stack trace cùng tên bảng để người dùng tự xác định lỗi mà không cần hỗ trợ."
+            explanation: "Sai. Stack trace, tên bảng hay câu truy vấn SQL làm lộ cấu trúc nội bộ và giúp kẻ tấn công tối ưu hóa payload khai thác."
+          - id: D
+            answer: "Hiển thị thông tin cần thiết và giữ chi tiết nội bộ trong log được bảo vệ."
+            explanation: "Đúng. Phản hồi cho người dùng chỉ cần thông điệp ngắn gọn, thân thiện kèm mã tham chiếu (correlation ID), còn chi tiết kỹ thuật ghi vào log bảo mật nội bộ."
+        correctAnswerId: D
+      - index: 4
+        question: "Một cơ chế xác thực mới gặp lỗi cấu hình. Hành vi dự phòng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua kiểm tra chữ ký để duy trì luồng đăng nhập."
+            explanation: "Sai. Bỏ qua kiểm tra chữ ký cho phép kẻ tấn công tự tạo token giả mạo để đăng nhập với bất kỳ quyền nào."
+          - id: B
+            answer: "Từ chối xác thực mới và báo lỗi an toàn để quản trị viên xử lý."
+            explanation: "Đúng. Áp dụng fail securely: chặn các yêu cầu xác thực không thể kiểm chứng hợp lệ, trả lỗi an toàn không lộ cấu hình và phát cảnh báo cho đội vận hành khắc phục."
+          - id: C
+            answer: "Chuyển sang mật khẩu mặc định đã dùng trong môi trường thử nghiệm."
+            explanation: "Sai. Dùng mật khẩu mặc định thử nghiệm trên hệ thống thực tế mở ra cửa hậu (backdoor) cực kỳ nguy hiểm."
+          - id: D
+            answer: "Tin vào kết quả xác thực gần nhất cho mọi người dùng tiếp theo."
+            explanation: "Sai. Dùng kết quả xác thực của một phiên trước áp cho các người dùng tiếp theo sẽ gây lẫn lộn danh tính và leo thang quyền nghiêm trọng."
+        correctAnswerId: B
+      - index: 5
+        question: "Nguyên tắc least common mechanism gợi ý điều gì khi thiết kế hệ thống nhiều tenant?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt mọi tenant trong cùng miền tin cậy để giảm cấu hình."
+            explanation: "Sai. Gộp mọi tenant vào cùng một miền tin cậy làm xóa nhòa ranh giới cô lập giữa các khách hàng độc lập."
+          - id: B
+            answer: "Chia sẻ cache toàn cục để các tenant luôn có dữ liệu đồng nhất."
+            explanation: "Sai. Chia sẻ khóa cache hoặc không gian cache chung giữa các tenant rất dễ gây lỗi rò rỉ dữ liệu chéo tenant."
+          - id: C
+            answer: "Dùng một kho dữ liệu, cache và quyền quản trị chung để giảm chi phí vận hành."
+            explanation: "Sai. Dùng chung tài nguyên không tách biệt ranh giới làm tăng nguy cơ một lỗi phần mềm hoặc tài khoản quản trị ảnh hưởng sang toàn bộ các tenant khác."
+          - id: D
+            answer: "Giảm tài nguyên và cơ chế dùng chung có thể tạo luồng rò rỉ giữa tenant."
+            explanation: "Đúng. Least common mechanism khuyến nghị giảm thiểu các thành phần chia sẻ trạng thái/tài nguyên giữa các chủ thể khác miền tin cậy để tránh rò rỉ thông tin hoặc ảnh hưởng chéo."
+        correctAnswerId: D
+      - index: 6
+        question: "Tách chức năng đặc quyền khỏi tiến trình xử lý thông thường giúp ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo tiến trình đặc quyền không cần ghi log hoạt động."
+            explanation: "Sai. Trái lại, các tiến trình nắm đặc quyền cao càng cần được ghi nhận audit log đầy đủ và chặt chẽ hơn."
+          - id: B
+            answer: "Cho toàn bộ ứng dụng chạy với quyền cao để tránh chuyển đổi giữa các tiến trình."
+            explanation: "Sai. Chạy toàn bộ ứng dụng với quyền cao khiến mọi lỗ hổng ở phần xử lý dữ liệu đầu vào đều dẫn tới chiếm toàn quyền hệ thống."
+          - id: C
+            answer: "Giảm số lần xác thực vì mọi thao tác dùng cùng quyền tiến trình."
+            explanation: "Sai. Mục tiêu của tách đặc quyền (privilege separation) là giảm thiểu rủi ro chứ không phải bỏ bớt kiểm tra xác thực."
+          - id: D
+            answer: "Giới hạn phần mã và tài nguyên có thể bị ảnh hưởng khi tiến trình lỗi."
+            explanation: "Đúng. Khi tiến trình xử lý dữ liệu từ bên ngoài bị lỗi hoặc bị khai thác, kẻ tấn công chỉ nắm được quyền hạn tối thiểu của tiến trình đó, không chạm tới phần đặc quyền đã tách riêng."
+        correctAnswerId: D
+      - index: 7
+        question: "Muốn ngăn truy cập chéo tenant, nơi nào nên thực thi kiểm tra quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong báo cáo cuối cùng sau khi dữ liệu đã được truy vấn."
+            explanation: "Sai. Nếu dữ liệu của tenant khác đã được nạp vào bộ nhớ hoặc lớp tổng hợp báo cáo thì vẫn có nguy cơ rò rỉ qua lỗ hổng xử lý hoặc xuất file."
+          - id: B
+            answer: "Chỉ ở gateway, dù backend có thể được gọi trực tiếp."
+            explanation: "Sai. Nếu dịch vụ backend có thể bị gọi từ bên trong hoặc qua đường dẫn khác bỏ qua gateway thì kiểm tra ở mỗi gateway là chưa đủ."
+          - id: C
+            answer: "Tại điểm truy cập dữ liệu hoặc dịch vụ xử lý tài nguyên."
+            explanation: "Đúng. Thực thi kiểm tra phân quyền và lọc phạm vi tenant ngay tại dịch vụ xử lý tài nguyên và lớp truy xuất dữ liệu (enforcement point sát tài nguyên) đảm bảo không có lối đi vòng."
+          - id: D
+            answer: "Chỉ tại giao diện để ẩn bản ghi của tenant khác."
+            explanation: "Sai. Kiểm tra ở phía giao diện người dùng có thể bị vượt qua dễ dàng bằng cách gọi thẳng API với ID tài nguyên của tenant khác (IDOR/BOLA)."
+        correctAnswerId: C
+      - index: 8
+        question: "Một request mang theo tenant ID do client cung cấp. Backend nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra tenant ID ở giao diện trước khi gửi request."
+            explanation: "Sai. Client có thể tự chỉnh sửa request HTTP trước khi gửi lên backend, nên kiểm tra chỉ ở giao diện hoàn toàn vô hiệu."
+          - id: B
+            answer: "Đối chiếu tenant với danh tính và quyền đã xác minh ở phía máy chủ."
+            explanation: "Đúng. Backend phải lấy danh tính đã xác thực (từ token/session tin cậy) để kiểm tra người dùng đó có thật sự thuộc về và có quyền thao tác trên tenant ID được yêu cầu hay không."
+          - id: C
+            answer: "Dùng tenant ID để tự chọn database mà không kiểm tra quyền."
+            explanation: "Sai. Chọn trực tiếp database/schema theo đầu vào chưa kiểm tra quyền của client cho phép người dùng chuyển sang đọc dữ liệu của bất kỳ tenant nào."
+          - id: D
+            answer: "Tin tenant ID nếu đúng định dạng và có trong danh sách tenant đã đăng ký."
+            explanation: "Sai. Hợp lệ về định dạng và tồn tại trong hệ thống không chứng minh người gửi request hiện tại có quyền truy cập tenant đó."
+        correctAnswerId: B
+      - index: 9
+        question: "Cách thiết kế nào bảo vệ tốt hơn khi nhiều service gọi lẫn nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một credential chung cho các service để đơn giản hóa việc tích hợp."
+            explanation: "Sai. Credential dùng chung làm mất khả năng phân biệt từng dịch vụ khi phân quyền và audit, đồng thời một service bị lộ sẽ kéo theo toàn hệ thống."
+          - id: B
+            answer: "Cho mọi service quyền quản trị để tránh lỗi tích hợp."
+            explanation: "Sai. Cấp quyền quản trị rộng cho mọi service vi phạm nghiêm trọng nguyên tắc quyền tối thiểu."
+          - id: C
+            answer: "Dùng danh tính dịch vụ riêng và quyền giới hạn theo từng quan hệ."
+            explanation: "Đúng. Mỗi service sở hữu danh tính riêng (như mTLS/SPIFFE hoặc service account tách biệt) và chỉ được phép gọi đúng các endpoint/dữ liệu cần thiết của service đích."
+          - id: D
+            answer: "Tin mọi request từ subnet nội bộ và bỏ xác thực service."
+            explanation: "Sai. Chỉ dựa vào vị trí subnet khiến một container bị xâm phạm bên trong mạng có thể gọi tùy ý mọi service nội bộ khác."
+        correctAnswerId: C
+      - index: 10
+        question: "Một thành phần bị xâm nhập trong kiến trúc nhiều lớp. Defense in depth cần đạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt mọi bí mật dùng chung để các thành phần còn lại tiếp tục chạy."
+            explanation: "Sai. Dùng chung bí mật giữa các thành phần làm cho việc xâm nhập một thành phần dẫn tới lộ toàn bộ bí mật của các lớp khác."
+          - id: B
+            answer: "Cho thành phần bị xâm nhập truy cập rộng để các dịch vụ còn lại tiếp tục hoạt động."
+            explanation: "Sai. Giữ quyền truy cập rộng cho thành phần đã bị xâm phạm giúp kẻ tấn công nhanh chóng mở rộng tấn công sang phần còn lại."
+          - id: C
+            answer: "Giới hạn khả năng truy cập tiếp và giảm phạm vi ảnh hưởng của thành phần đó."
+            explanation: "Đúng. Defense in depth kết hợp phân đoạn mạng, quyền tối thiểu và giám sát độc lập để kìm hãm (contain) thành phần bị xâm nhập, giảm bán kính ảnh hưởng và phát hiện sớm."
+          - id: D
+            answer: "Chỉ dựa vào firewall biên để ngăn mọi hoạt động sau xâm nhập."
+            explanation: "Sai. Khi kẻ tấn công đã vào được một thành phần bên trong biên mạng, firewall biên không kiểm soát được các luồng di chuyển ngang nội bộ (trừ chiều egress ra ngoài)."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Xử lý lỗi an toàn, kiểm soát thực thi và vận hành tin cậy"
+    questions:
+      - index: 0
+        question: "Khi một dependency bảo mật gặp lỗi, cách suy giảm dịch vụ nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép thao tác đặc quyền bằng cache không giới hạn thời gian."
+            explanation: "Sai. Cache vô thời hạn cho thao tác đặc quyền khiến các quyền đã thu hồi vẫn có hiệu lực vĩnh viễn khi dependency lỗi."
+          - id: B
+            answer: "Chuyển request sang dependency không xác minh danh tính."
+            explanation: "Sai. Bỏ bước xác minh danh tính khi dự phòng mở ra lỗ hổng vượt xác thực toàn diện."
+          - id: C
+            answer: "Tắt mọi kiểm soát bảo mật để giữ toàn bộ chức năng hoạt động như trước."
+            explanation: "Sai. Tắt toàn bộ kiểm soát bảo mật biến sự cố vận hành thành cơ hội tấn công trực tiếp vào hệ thống."
+          - id: D
+            answer: "Tắt thao tác nhạy cảm nhưng duy trì chức năng ít rủi ro nếu được thiết kế."
+            explanation: "Đúng. Suy giảm có kiểm soát (graceful degradation) vẫn giữ fail-closed cho thao tác nhạy cảm (như ghi/thanh toán/quản trị), đồng thời chỉ duy trì các tính năng ít rủi ro đã được đánh giá trước."
+        correctAnswerId: D
+      - index: 1
+        question: "Thiết kế backup và restore an toàn nên bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục dữ liệu trước rồi rà soát quyền và cấu hình sau khi dịch vụ hoạt động."
+            explanation: "Sai. Mở dịch vụ trước khi kiểm tra cấu hình và phân quyền có thể làm lộ dữ liệu hoặc hồi sinh cấu hình yếu trước đó."
+          - id: B
+            answer: "Khôi phục dữ liệu cùng kiểm soát truy cập, cấu hình và kiểm tra tính toàn vẹn."
+            explanation: "Đúng. Quy trình restore an toàn phải xác minh chữ ký/tính toàn vẹn bản sao lưu, khôi phục đồng bộ chính sách phân quyền/mã hóa và áp lại danh sách thu hồi trước khi mở lại lưu lượng."
+          - id: C
+            answer: "Dùng tài khoản quản trị chung để đơn giản hóa quy trình phục hồi."
+            explanation: "Sai. Tài khoản dùng chung làm mất khả năng kiểm toán xem ai đã thực hiện thao tác khôi phục nhạy cảm."
+          - id: D
+            answer: "Giữ bản sao credential cũ để mọi dịch vụ có thể kết nối ngay."
+            explanation: "Sai. Credential cũ có thể đã bị thu hồi hoặc lộ trước thời điểm sao lưu, không nên mặc nhiên kích hoạt lại."
+        correctAnswerId: B
+      - index: 2
+        question: "Một hệ thống cần giữ audit log nhưng không được lộ secret. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không ghi sự kiện xác thực để tránh lưu dữ liệu nhạy cảm."
+            explanation: "Sai. Bỏ ghi sự kiện xác thực khiến đội bảo mật mất dấu vết phát hiện tấn công brute-force hoặc chiếm quyền tài khoản."
+          - id: B
+            answer: "Chỉ mã hóa file log nhưng cho mọi analyst quyền giải mã."
+            explanation: "Sai. Nếu secret vẫn nằm nguyên dạng rõ bên trong log đã mã hóa thì ai xem được log đều đọc được secret."
+          - id: C
+            answer: "Ghi nguyên request để giữ ngữ cảnh điều tra, kể cả credential và token."
+            explanation: "Sai. Ghi đầy đủ credential và token vào log vi phạm nguyên tắc bảo mật dữ liệu nhạy cảm và tạo rủi ro đánh cắp phiên."
+          - id: D
+            answer: "Ghi sự kiện cần thiết và loại bỏ hoặc che credential trước khi lưu."
+            explanation: "Đúng. Audit log lưu đủ thông tin truy vết (principal, hành động, đối tượng, thời gian, kết quả) nhưng phải lọc/che (redact) mật khẩu, token và secret trước khi ghi."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi nào nên đặt kiểm soát bảo mật tại backend thay vì chỉ tại frontend?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi backend là nơi thực thi quyền và truy cập dữ liệu thực tế."
+            explanation: "Đúng. Mọi kiểm soát trên thiết bị/trình duyệt người dùng đều có thể bị chỉnh sửa hoặc bỏ qua; backend là ranh giới tin cậy cuối cùng thực thi phân quyền và xác thực dữ liệu trước khi chạm tài nguyên."
+          - id: B
+            answer: "Khi frontend có thể ẩn nút thao tác khỏi người dùng thông thường."
+            explanation: "Sai. Ẩn nút trên giao diện chỉ phục vụ trải nghiệm người dùng, không ngăn được người dùng gửi request API trực tiếp tới backend."
+          - id: C
+            answer: "Khi API chỉ được gọi từ ứng dụng do tổ chức phát hành."
+            explanation: "Sai. Kẻ tấn công vẫn có thể trích xuất endpoint hoặc giả lập request từ công cụ bên ngoài bất kể ứng dụng chính thức là gì."
+          - id: D
+            answer: "Khi gateway đã kiểm tra định dạng request trước khi chuyển tiếp."
+            explanation: "Sai. Kiểm tra định dạng cú pháp ở gateway không thay thế logic phân quyền nghiệp vụ và sở hữu tài nguyên tại backend."
+        correctAnswerId: A
+      - index: 4
+        question: "Một chức năng quản trị không cần cho phần lớn triển khai. Mặc định nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mở cho mạng nội bộ và yêu cầu người dùng tự giới hạn."
+            explanation: "Sai. Mở sẵn chức năng quản trị cho mạng nội bộ làm tăng rủi ro nếu người triển khai quên cấu hình hoặc có truy cập nội bộ trái phép."
+          - id: B
+            answer: "Vô hiệu hóa và chỉ bật có chủ đích trong môi trường cần sử dụng."
+            explanation: "Đúng. Phù hợp nguyên tắc secure by default và giảm bề mặt tấn công: các tính năng quản trị ít dùng phải tắt mặc định và yêu cầu cấu hình tường minh kèm kiểm soát truy cập khi bật."
+          - id: C
+            answer: "Cho phép sẵn nhưng ẩn liên kết khỏi menu người dùng."
+            explanation: "Sai. Ẩn liên kết giao diện không chặn được việc dò tìm đường dẫn trực tiếp hoặc gọi API."
+          - id: D
+            answer: "Bật trong mọi môi trường nhưng chỉ ghi log khi có truy cập."
+            explanation: "Sai. Chỉ ghi log khi đã bật sẵn tính năng thừa không ngăn ngừa được việc tính năng đó bị khai thác."
+        correctAnswerId: B
+      - index: 5
+        question: "Một dịch vụ có thể chạy với quyền đọc hoặc quyền ghi. Thiết kế nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cấp quyền đọc ở giao diện và giữ quyền ghi trong backend."
+            explanation: "Sai. Nếu toàn bộ backend đều dùng chung credential có quyền ghi thì bất kỳ luồng xử lý chỉ đọc nào bị lỗi cũng có thể làm thay đổi dữ liệu."
+          - id: B
+            answer: "Tách quyền theo chức năng và chỉ cấp quyền ghi cho luồng cần thiết."
+            explanation: "Đúng. Phân tách thành phần/credential theo chức năng (read-only tách khỏi read-write) giúp áp dụng đúng đặc quyền tối thiểu và giới hạn thiệt hại khi một luồng bị xâm nhập."
+          - id: C
+            answer: "Dùng quyền ghi chung rồi dựa vào kiểm thử của client."
+            explanation: "Sai. Không thể dựa vào hành vi client để đảm bảo một dịch vụ đang giữ quyền ghi sẽ không bị lợi dụng để sửa dữ liệu."
+          - id: D
+            answer: "Cấp cả đọc và ghi cho mọi tiến trình để tránh lỗi quyền."
+            explanation: "Sai. Cấp thừa quyền ghi cho mọi tiến trình mở rộng rủi ro phá hoại hoặc chỉnh sửa dữ liệu trái phép."
+        correctAnswerId: B
+      - index: 6
+        question: "Nguyên tắc complete mediation có thể bị vi phạm trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền được kiểm tra lúc tạo phiên nhưng không kiểm tra lại khi truy cập đối tượng."
+            explanation: "Đúng. Nếu chỉ kiểm tra một lần lúc tạo phiên mà không xác minh lại trên từng yêu cầu truy cập tài nguyên cụ thể, thay đổi quyền hoặc thu hồi vai trò giữa phiên sẽ không có hiệu lực."
+          - id: B
+            answer: "Backend xác minh danh tính và quyền trước thao tác ghi dữ liệu."
+            explanation: "Sai. Kiểm tra trước mỗi thao tác ghi là thực hành đúng nguyên tắc complete mediation, không phải vi phạm."
+          - id: C
+            answer: "Mỗi request đều xác minh quyền trên đối tượng đích trước khi xử lý."
+            explanation: "Sai. Đây chính là biểu hiện chuẩn xác của complete mediation."
+          - id: D
+            answer: "Quyền được kiểm tra lại khi vai trò hoặc trạng thái tài khoản đổi."
+            explanation: "Sai. Cập nhật kiểm tra khi trạng thái thay đổi giúp bảo đảm tính nhất quán quyền truy cập, không phải hành vi vi phạm."
+        correctAnswerId: A
+      - index: 7
+        question: "Một nhóm đề xuất chia sẻ thư mục chứa dữ liệu của nhiều nhóm để dễ vận hành. Rủi ro thiết kế chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thư mục chung không thể áp dụng quyền truy cập ở cấp tệp."
+            explanation: "Sai. Hệ thống tệp vẫn có thể đặt ACL ở cấp từng tệp, nhưng mô hình không gian chung làm tăng rủi ro cấu hình nhầm, ghi đè hoặc rò rỉ siêu dữ liệu."
+          - id: B
+            answer: "Việc chia sẻ khiến mọi bản sao lưu tự động bị công khai."
+            explanation: "Sai. Dùng chung thư mục nội bộ không tự động biến bản sao lưu thành công khai trên Internet."
+          - id: C
+            answer: "Cơ chế dùng chung có thể tạo truy cập ngoài ý muốn giữa các nhóm."
+            explanation: "Đúng. Theo nguyên tắc least common mechanism, chia sẻ một kho/thư mục chung giữa nhiều nhóm có mức tin cậy khác nhau dễ dẫn tới lỗi phân quyền kế thừa, đọc nhầm dữ liệu hoặc kênh rò rỉ chéo."
+          - id: D
+            answer: "Chia sẻ thư mục luôn làm dữ liệu mất tính toàn vẹn khi ghi."
+            explanation: "Sai. Hệ điều hành có cơ chế khóa tệp cho phép ghi đồng thời hợp lệ; rủi ro chính là ranh giới cô lập và truy cập ngoài ý muốn."
+        correctAnswerId: C
+      - index: 8
+        question: "Thiết kế xử lý exception trong một thao tác thanh toán nên ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiếp tục giao dịch với quyền rộng để tránh làm gián đoạn người dùng."
+            explanation: "Sai. Nâng quyền hoặc bỏ qua bước xác minh khi gặp ngoại lệ mở ra lỗ hổng gian lận tài chính."
+          - id: B
+            answer: "Giữ trạng thái nhất quán và không bỏ qua kiểm tra bảo mật khi lỗi."
+            explanation: "Đúng. Giao dịch thanh toán khi gặp ngoại lệ phải rollback/giữ trạng thái nhất quán (tránh trừ tiền/cộng tiền sai hoặc race condition), fail securely và không rò rỉ thông tin nhạy cảm."
+          - id: C
+            answer: "Trả thành công mặc định nếu dịch vụ xác minh không phản hồi."
+            explanation: "Sai. Trả thành công mặc định khi dịch vụ xác minh lỗi (fail open) cho phép kẻ tấn công hoàn tất thanh toán gian lận."
+          - id: D
+            answer: "Thực hiện lại vô hạn cho tới khi có kết quả từ dependency."
+            explanation: "Sai. Retry vô hạn không có giới hạn/backoff làm cạn kiệt tài nguyên hệ thống (tự gây DoS) và có thể gây trùng lặp giao dịch nếu thiếu idempotency."
+        correctAnswerId: B
+      - index: 9
+        question: "Một hệ thống có chế độ khẩn cấp khi dịch vụ xác thực gián đoạn. Cần thiết kế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một mật khẩu cố định để toàn bộ nhóm vận hành đăng nhập."
+            explanation: "Sai. Mật khẩu cố định dùng chung làm mất trách nhiệm cá nhân và cực kỳ rủi ro nếu bị lộ sau sự cố."
+          - id: B
+            answer: "Giới hạn rõ thao tác được phép, người phê duyệt và thời gian hiệu lực."
+            explanation: "Đúng. Cơ chế break-glass phải được thiết kế chặt chẽ với phạm vi quyền tối thiểu cần cho cứu hộ, quy trình phê duyệt/cảnh báo tức thời, TTL tự thu hồi và kiểm toán đầy đủ."
+          - id: C
+            answer: "Tắt log trong chế độ khẩn cấp để giảm tải cho hệ thống."
+            explanation: "Sai. Thao tác ở chế độ khẩn cấp có đặc quyền cao nên càng bắt buộc phải ghi nhận audit log không thể sửa xóa."
+          - id: D
+            answer: "Cho phép mọi người dùng đã biết URL truy cập chức năng khẩn cấp."
+            explanation: "Sai. Dựa vào việc giấu URL (security through obscurity) mà không xác thực mạnh và phân quyền sẽ dễ bị dò ra và chiếm quyền."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Đánh giá kiến trúc, kiểm chứng ranh giới và quản trị cấu hình"
+    questions:
+      - index: 0
+        question: "Một kiến trúc dựa vào một firewall duy nhất để bảo vệ dữ liệu nhạy cảm. Đánh giá nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cần đổi địa chỉ IP của firewall theo định kỳ."
+            explanation: "Sai. Đổi IP định kỳ không khắc phục được điểm yếu khi chỉ có một lớp phòng vệ mạng đơn lẻ."
+          - id: B
+            answer: "Firewall đủ nếu tất cả máy chủ đặt trong mạng riêng."
+            explanation: "Sai. Khi một máy chủ hoặc ứng dụng trong mạng riêng bị khai thác từ luồng hợp lệ (như qua HTTP/API), firewall mạng không tự ngăn được truy cập dữ liệu trái phép."
+          - id: C
+            answer: "Nên chuyển firewall ra gần database để tăng số hop mạng."
+            explanation: "Sai. Thay đổi vị trí vật lý/hop mạng vẫn chỉ dựa vào một lớp kiểm soát mạng, chưa bổ sung bảo vệ danh tính và ứng dụng."
+          - id: D
+            answer: "Cần thêm kiểm soát độc lập ở danh tính, ứng dụng và lớp dữ liệu."
+            explanation: "Đúng. Áp dụng defense in depth bằng cách kết hợp kiểm soát mạng với xác thực mạnh, phân quyền ở ứng dụng, mã hóa dữ liệu và giám sát kiểm toán độc lập."
+        correctAnswerId: D
+      - index: 1
+        question: "Cách nào giúp kiểm tra một ranh giới tin cậy có được thực thi thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc sơ đồ kiến trúc và xác nhận các vùng được đặt tên rõ ràng."
+            explanation: "Sai. Sơ đồ kiến trúc chỉ thể hiện thiết kế trên giấy, không chứng minh cấu hình triển khai thực tế có chặn truy cập trái phép hay không."
+          - id: B
+            answer: "Kiểm tra giao diện có hiển thị biểu tượng ổ khóa hay không."
+            explanation: "Sai. Biểu tượng ổ khóa trên trình duyệt chỉ xác nhận kết nối HTTPS tới máy chủ biên, không kiểm chứng được các ranh giới tin cậy phía sau."
+          - id: C
+            answer: "Xác nhận mọi request đều đi qua cùng một tên miền công khai."
+            explanation: "Sai. Dùng chung một tên miền công khai không chứng minh các dịch vụ nội bộ phía sau không thể bị gọi trực tiếp hoặc thiếu xác thực."
+          - id: D
+            answer: "Thử truy cập trực tiếp qua các đường gọi và xác minh kiểm soát ở phía nhận."
+            explanation: "Đúng. Cần kiểm thử chủ động (thử bypass gateway gọi thẳng backend, gửi request thiếu/sai token, kiểm tra chính sách mạng và logic phía nhận) để chứng minh ranh giới tin cậy thật sự có hiệu lực."
+        correctAnswerId: D
+      - index: 2
+        question: "Một thay đổi kiến trúc thêm luồng dữ liệu mới giữa hai vùng. Hành động nào nên làm trước triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép luồng mới mặc định rồi theo dõi cảnh báo sau triển khai."
+            explanation: "Sai. Mở luồng dữ liệu mới trước khi đánh giá bảo mật có thể tạo lối đi vượt ranh giới tin cậy ngay trên production."
+          - id: B
+            answer: "Chỉ cập nhật tài liệu sau khi thay đổi đã chạy ổn định."
+            explanation: "Sai. Trì hoãn đánh giá và cập nhật kiến trúc tới sau khi triển khai khiến các rủi ro thiết kế không được ngăn chặn từ sớm."
+          - id: C
+            answer: "Đánh giá lại trust boundary, luồng dữ liệu và các giả định đe dọa."
+            explanation: "Đúng. Khi xuất hiện luồng dữ liệu mới xuyên qua các vùng, cần cập nhật DFD/threat model để xác định ranh giới tin cậy mới, yêu cầu xác thực/mã hóa và kiểm soát giảm thiểu trước khi triển khai."
+          - id: D
+            answer: "Giữ nguyên threat model nếu không thay đổi giao diện người dùng."
+            explanation: "Sai. Luồng dữ liệu backend mới giữa các vùng tin cậy tác động trực tiếp đến bề mặt tấn công và kịch bản di chuyển ngang dù giao diện không đổi."
+        correctAnswerId: C
+      - index: 3
+        question: "Một kiểm soát dự phòng dùng chung cùng credential với kiểm soát chính. Điểm yếu nào còn tồn tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai lớp cùng credential luôn làm tăng độ tin cậy khi failover."
+            explanation: "Sai. Chia sẻ cùng một điểm yếu mật mã tạo ra sự phụ thuộc lỗi chung (common-mode failure) chứ không tăng cường an toàn độc lập."
+          - id: B
+            answer: "Một lần lộ credential có thể làm mất hiệu lực cả hai lớp bảo vệ."
+            explanation: "Đúng. Để các lớp phòng vệ thực sự độc lập (defense in depth), lớp dự phòng phải tách biệt về danh tính, credential và cơ chế xác minh khỏi lớp chính."
+          - id: C
+            answer: "Credential dùng chung giúp tách biệt quyền giữa hai lớp tốt hơn."
+            explanation: "Sai. Dùng chung credential gộp quyền của hai lớp lại với nhau thay vì phân tách."
+          - id: D
+            answer: "Chỉ cần ghi log riêng thì hai lớp không còn phụ thuộc nhau."
+            explanation: "Sai. Ghi log riêng không ngăn được kẻ tấn công sử dụng cùng một credential bị lộ để vượt qua cả hai lớp."
+        correctAnswerId: B
+      - index: 4
+        question: "Cách đánh giá quyết định kiến trúc bảo mật trước khi triển khai hiệu quả nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn phương án quen thuộc mà không cần ghi nhận giả định."
+            explanation: "Sai. Thiết kế theo thói quen mà không rà soát giả định dễ bỏ sót các mối đe dọa đặc thù của hệ thống mới."
+          - id: B
+            answer: "Chỉ xem xét chi phí triển khai và khả năng mở rộng hệ thống."
+            explanation: "Sai. Chi phí và hiệu năng không đánh giá được các rủi ro bảo mật, bề mặt tấn công hay yêu cầu tuân thủ."
+          - id: C
+            answer: "Đợi penetration test cuối dự án rồi mới xem xét kiến trúc."
+            explanation: "Sai. Phát hiện sai sót kiến trúc ở giai đoạn pentest cuối dự án khiến chi phí sửa chữa rất cao hoặc không kịp khắc phục trước khi ra mắt."
+          - id: D
+            answer: "Đối chiếu threat model, yêu cầu, giả định, trade-off và test evidence."
+            explanation: "Đúng. Security architecture review (ADR bảo mật) cần đối chiếu trực tiếp với threat model, ràng buộc an toàn, các giả định tin cậy, đánh đổi kỹ thuật và bằng chứng kiểm chứng thiết kế."
+        correctAnswerId: D
+      - index: 5
+        question: "Một yêu cầu bảo mật chưa có tiêu chí kiểm chứng rõ ràng. Nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển yêu cầu thành khuyến nghị để không cản trở tiến độ."
+            explanation: "Sai. Hạ cấp yêu cầu bảo mật thành khuyến nghị tự nguyện làm mất tính ràng buộc và dễ bị bỏ qua hoàn toàn."
+          - id: B
+            answer: "Đánh giá bằng cảm nhận của reviewer sau khi hoàn thành."
+            explanation: "Sai. Đánh giá cảm tính thiếu tiêu chuẩn khách quan và không thể lặp lại tự động trong quy trình CI/CD hay kiểm toán."
+          - id: C
+            answer: "Xác định điều kiện đạt, hành vi bị từ chối và bằng chứng cần thu thập."
+            explanation: "Đúng. Cần cụ thể hóa yêu cầu thành tiêu chí nghiệm thu đo kiểm được (acceptance criteria gồm cả luồng cho phép, luồng từ chối/fail-closed và log/test evidence chứng minh)."
+          - id: D
+            answer: "Đưa yêu cầu vào tài liệu và để nhóm triển khai tự diễn giải."
+            explanation: "Sai. Để tự diễn giải dẫn tới triển khai thiếu nhất quán giữa các thành phần và dễ hở tại ranh giới tích hợp."
+        correctAnswerId: C
+      - index: 6
+        question: "Một kiểm soát có thể bị vô hiệu hóa bởi cấu hình thủ công sau triển khai. Cách thiết kế nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quản lý cấu hình như mã, giới hạn quyền sửa và phát hiện drift."
+            explanation: "Đúng. Configuration-as-Code kèm review PR, chặn chỉnh sửa thủ công trên production (immutable/least privilege) và giám sát drift tự động giúp kiểm soát bảo mật duy trì nhất quán suốt vòng đời vận hành."
+          - id: B
+            answer: "Cho phép sửa tự do để đội vận hành phản ứng nhanh hơn."
+            explanation: "Sai. Sửa tự do không kiểm duyệt dễ tạo cấu hình hở kéo dài mà không có dấu vết hay đối chiếu review."
+          - id: C
+            answer: "Ẩn trang cấu hình khỏi giao diện nhưng giữ quyền sửa trực tiếp."
+            explanation: "Sai. Ẩn giao diện không ngăn được thay đổi qua CLI/API hoặc file cấu hình trực tiếp trên máy chủ."
+          - id: D
+            answer: "Chỉ ghi lại cấu hình ban đầu và không theo dõi thay đổi."
+            explanation: "Sai. Nếu không giám sát sai lệch cấu hình (configuration drift), các thay đổi tắt bảo mật về sau sẽ không bao giờ bị phát hiện."
+        correctAnswerId: A

@@ -1,0 +1,406 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nhận diện định dạng tệp và chống giả mạo nội dung"
+    cases:
+      - index: 0
+        situation: "Một cổng tuyển dụng cho phép ứng viên tải CV lên bằng cách kiểm tra phần mở rộng .pdf, nhưng người dùng đổi tên tệp thực thi thành resume.pdf và hệ thống lưu tệp vào vùng được web server phục vụ trực tiếp."
+        resolve: "Xác thực định dạng bằng cách kết hợp kiểm tra magic bytes, phân tích cấu trúc tệp thực tế (parse thử header/trailer PDF bằng thư viện an toàn) và đối chiếu whitelist phần mở rộng cho phép. Đổi tên tệp sang định danh ngẫu nhiên (UUID), lưu ngoài webroot hoặc trên object storage tách biệt, và tắt quyền thực thi (no-exec) tại thư mục lưu trữ để tệp bị gắn nhầm phần mở rộng không thể chạy trực tiếp qua HTTP."
+        knowledge: "Phần mở rộng tệp chỉ là metadata đặt tên do client quyết định và không phản ánh cấu trúc nhị phân bên trong. Khi web server phục vụ trực tiếp thư mục upload có quyền thực thi hoặc suy diễn MIME theo đuôi tệp, tệp giả mạo có thể kích hoạt thực thi mã phía server hoặc trình duyệt; phòng thủ chuẩn là kiểm tra nội dung thực tế kết hợp lưu trữ tách biệt khỏi vùng thực thi web."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ nhận ảnh đại diện chỉ kiểm tra MIME type do trình duyệt gửi trong multipart request; kẻ tấn công gửi tệp HTML với Content-Type image/png khiến nội dung được lưu và phục vụ như ảnh."
+        resolve: "Bỏ qua Content-Type do client gửi như một tín hiệu tin cậy; thực hiện nhận diện chữ ký nhị phân (magic bytes) và giải mã rồi tái mã hóa (re-encode) ảnh qua thư viện xử lý ảnh trong sandbox nhằm loại bỏ payload HTML/script ẩn. Khi lưu và trả tệp, gán Content-Type xác định từ kết quả kiểm tra phía server, thêm header X-Content-Type-Options: nosniff và phục vụ từ domain tĩnh cô lập."
+        knowledge: "Header Content-Type trong multipart HTTP request do trình duyệt hoặc kẻ tấn công tự thiết lập nên có thể bị giả mạo tùy ý. Nếu hệ thống tin tưởng header này mà không phân tích cấu trúc thực tế của byte dữ liệu, trình duyệt hoặc proxy có thể thực hiện MIME sniffing và diễn giải tệp như HTML/JavaScript dẫn đến Stored XSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng tài liệu dùng magic bytes để nhận diện PDF nhưng chấp nhận tệp polyglot vừa hợp lệ với parser ảnh vừa chứa cấu trúc có thể bị trình duyệt diễn giải như nội dung chủ động."
+        resolve: "Không dừng ở việc kiểm tra vài byte đầu (magic bytes); cần parse đầy đủ cấu trúc tài liệu theo đúng đặc tả của một định dạng duy nhất và thực hiện chuyển đổi hoặc tái tạo nội dung (CDR/re-encode) để loại bỏ phần dữ liệu dư thừa hay header song song. Kết hợp giới hạn chặt Content-Type đầu ra và Content-Disposition: attachment trên origin riêng khi cần trả tệp gốc."
+        knowledge: "Tệp polyglot tận dụng sự khác biệt về vị trí offset header hoặc cơ chế bỏ qua dữ liệu rác của nhiều đặc tả định dạng (như GIFAR, PDF/HTML, JPEG/script) để hợp lệ đồng thời với nhiều trình phân tích. Chỉ kiểm tra magic bytes ở đầu tệp không phát hiện được cấu trúc ẩn ở phần sau hoặc trong metadata, đòi hỏi parse toàn phần hoặc tái mã hóa nội dung sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Giới hạn tài nguyên, phòng chống Zip Bomb và DoS khi Parse"
+    cases:
+      - index: 0
+        situation: "Một API upload đọc toàn bộ request vào RAM trước khi kiểm tra kích thước, khiến một client gửi nhiều tệp lớn đồng thời làm worker cạn bộ nhớ và dịch vụ liên tục khởi động lại."
+        resolve: "Áp dụng kiểm tra giới hạn kích thước sớm ở tầng reverse proxy/API gateway (qua Content-Length và giới hạn body tối đa) kết hợp đọc luồng (streaming) với bộ đếm byte tích lũy theo chunk thay vì buffer toàn bộ vào bộ nhớ. Khi luồng dữ liệu vượt ngưỡng cho phép, ngắt kết nối ngay lập tức và giải phóng bộ đệm tạm, đồng thời áp đặt quota đồng thời theo client hoặc IP."
+        knowledge: "Đọc trọn vẹn HTTP body vào RAM trước khi xác thực khiến mức tiêu thụ bộ nhớ tỷ lệ thuận với kích thước payload và số kết nối đồng thời, dễ bị khai thác gây Out-Of-Memory (OOM) cho worker. Streaming kết hợp giới hạn cứng theo chunk bảo đảm chi phí bộ nhớ luôn ở mức hằng số O(1) ngay cả khi client không gửi Content-Length hoặc dùng chunked transfer encoding."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint multipart cho phép số lượng part không giới hạn và chấp nhận header part rất dài; request có kích thước tổng thể vừa phải nhưng làm CPU tăng mạnh trong lúc parser xử lý."
+        resolve: "Cấu hình parser multipart với các ngưỡng giới hạn rõ ràng: số lượng part tối đa mỗi request, độ dài tối đa của tên trường và header từng part, tổng kích thước metadata header, cùng timeout đọc request. Từ chối sớm với mã 413 hoặc 400 ngay khi bộ đếm vượt ngưỡng trong lúc đọc stream."
+        knowledge: "Độ phức tạp xử lý multipart không chỉ phụ thuộc vào tổng dung lượng byte mà còn phụ thuộc vào số lượng ranh giới (boundary), số header và độ dài chuỗi cần tách hoặc đưa vào bảng băm. Tấn công multipart flood dùng hàng nghìn part nhỏ hoặc header cực dài nhằm làm bão hòa CPU phân tích chuỗi và bộ nhớ cấu trúc dữ liệu điều khiển ngay cả dưới giới hạn kích thước tổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống xử lý ảnh chấp nhận ảnh có chiều rộng và chiều cao cực lớn dù kích thước tệp nén nhỏ, khiến thư viện giải mã cấp phát hàng gigabyte bộ nhớ."
+        resolve: "Đọc phần header metadata kích thước ảnh (width, height, bit depth, color channels) trước khi gọi hàm giải mã pixel đầy đủ vào RAM. Tính trước dung lượng bộ nhớ giải nén ước tính (width * height * bytes_per_pixel) và từ chối nếu vượt giới hạn pixel tối đa hoặc tổng RAM cho phép của worker, đồng thời kiểm soát số khung hình với ảnh động."
+        knowledge: "Các định dạng nén ảnh như PNG, JPEG hay TIFF có thể biểu diễn kích thước hàng chục nghìn pixel trên mỗi chiều chỉ trong vài kilobyte dữ liệu nén. Khi thư viện giải mã cấp phát buffer bitmap chưa nén theo khai báo header, một ảnh nhỏ có thể đòi hỏi hàng gigabyte RAM ngay lập tức, gây sập tiến trình (pixel flood DoS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ chuyển đổi PDF nhận tệp vài megabyte nhưng cấu trúc đối tượng lồng sâu khiến parser tiêu thụ CPU trong nhiều phút và chiếm hết worker xử lý."
+        resolve: "Đặt giới hạn tài nguyên mức tiến trình hoặc container cho worker PDF (CPU quota, memory limit, wall-clock timeout cứng) kết hợp cấu hình parser giới hạn độ sâu lồng đối tượng, số lượng object tối đa, số trang và thời gian render mỗi trang. Nếu tác vụ vượt timeout, hủy tiến trình worker cô lập và đưa tệp vào hàng đợi cách ly thay vì thử lại trên worker chính."
+        knowledge: "PDF hỗ trợ tham chiếu gián tiếp, luồng nén lồng nhau, đồ họa vector phức tạp và đệ quy cây trang/đối tượng, tạo ra chênh lệch lớn giữa kích thước tệp đầu vào và thời gian phân tích (algorithmic complexity attack). Vì nhiều lỗi phức tạp chỉ bộc lộ khi parse thực sự, kiểm soát vòng đời thực thi bằng timeout và hạn mức tài nguyên bắt buộc là lớp bảo vệ cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống nhập dữ liệu cho phép người dùng upload ZIP, trong đó một tệp nén nhỏ bung ra hàng trăm gigabyte dữ liệu và làm đầy volume tạm trong lúc giải nén."
+        resolve: "Giải nén bằng stream reader với bộ đếm tổng số byte đã đọc thực tế trên tất cả entry, tuyệt đối không tin vào trường uncompressed size ghi trong header ZIP. Dừng giải nén ngay khi tổng dung lượng thực vượt ngưỡng quota cho phép, xóa tức thì dữ liệu dở dang và chạy quá trình giải nén trên volume tạm riêng có disk quota độc lập."
+        knowledge: "Zip bomb (như 42.zip hoặc dạng chồng lấp dữ liệu overlap trong đặc tả DEFLATE) đạt tỷ lệ nén cực cao nhờ chuỗi byte lặp hoặc dùng chung khối nén giữa nhiều entry. Trường kích thước chưa nén trong header ZIP có thể bị chỉnh sửa giả, nên chỉ có việc đếm byte trực tiếp từ luồng giải mã mới ngăn được cạn kiệt dung lượng lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một bộ xử lý archive giới hạn tổng dung lượng giải nén nhưng không giới hạn tỷ lệ nén, số entry và độ sâu archive lồng nhau nên vẫn bị zip bomb làm cạn CPU và inode."
+        resolve: "Bổ sung bộ luật đa chiều khi xử lý archive: giới hạn tỷ lệ nén tối đa (compression ratio, ví dụ không vượt quá 100:1 trên ngưỡng kích thước tối thiểu), số lượng entry tối đa (cả file và thư mục), kích thước từng entry đơn lẻ và vô hiệu hóa hoặc giới hạn chặt việc giải nén đệ quy archive lồng nhau. Từ chối toàn bộ gói nếu bất kỳ chỉ số nào vượt ngưỡng."
+        knowledge: "Một archive chứa hàng trăm nghìn entry rỗng hoặc cực nhỏ có thể nằm dưới giới hạn tổng dung lượng byte nhưng vẫn làm cạn kiệt inode của hệ thống tệp và làm chậm nặng nề thao tác cấp phát thư mục hay quét bảo mật. Kiểm soát đồng thời tỷ lệ nén, số lượng mục và độ sâu đệ quy bịt kín cả vector tấn công cạn dung lượng lẫn cạn tài nguyên hệ thống tệp và CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ tự động giải nén archive lồng nhiều cấp; mỗi archive riêng lẻ nằm dưới giới hạn kích thước nhưng tổng tài nguyên tiêu thụ sau nhiều vòng lồng vượt xa quota dự kiến."
+        resolve: "Truyền một ngữ cảnh ngân sách tích lũy (cumulative budget context) xuyên suốt toàn bộ cây giải nén đệ quy để cộng dồn tổng byte giải nén, tổng số entry và mức độ sâu hiện tại (ví dụ tối đa 2 đến 3 cấp). Áp đặt giới hạn toàn cục cho cả phiên xử lý gốc thay vì reset bộ đếm ở mỗi archive con, hoặc cấm hoàn toàn archive chứa archive nếu nghiệp vụ không yêu cầu."
+        knowledge: "Nếu bộ kiểm tra chỉ áp dụng quota cục bộ cho từng file nén riêng lẻ, kẻ tấn công có thể phân tầng nhiều archive lồng nhau theo cấp số nhân để nhân bội tổng dung lượng và số lượng tác vụ mà từng lớp vẫn hợp lệ. Ngữ cảnh giới hạn toàn cục theo gốc tác vụ (root job budget) bảo đảm tổng tài nguyên tiêu thụ bị chặn ở mức tuyến tính xác định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phòng chống Path Traversal, Symlink và chuẩn hóa tên tệp"
+    cases:
+      - index: 0
+        situation: "Một hệ thống backup giải nén ZIP bằng cách nối tên entry vào thư mục đích; archive chứa đường dẫn ../../ khiến tệp ghi đè lên cấu hình nằm ngoài thư mục khôi phục."
+        resolve: "Chuẩn hóa đường dẫn đích thành đường dẫn tuyệt đối chuẩn tắc (realpath hoặc Path.normalize) sau khi ghép với thư mục gốc đã chuẩn hóa, rồi xác minh đường dẫn kết quả bắt buộc phải có tiền tố là thư mục gốc kèm dấu phân cách. Từ chối và ghi log cảnh báo ngay mọi entry có thành phần .. thoát ra ngoài ranh giới thay vì tự động cắt sửa rồi tiếp tục giải nén."
+        knowledge: "Lỗ hổng Zip Slip xảy ra khi ứng dụng tin tưởng tên entry trong archive và nối chuỗi trực tiếp vào thư mục đích để mở tệp ghi. Vì định dạng ZIP và TAR cho phép tên entry chứa chuỗi điều hướng cha (../), việc kiểm tra ràng buộc hậu chuẩn hóa (canonical path containment check) đối với thư mục gốc là điều kiện bắt buộc trước mọi thao tác tạo tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ xử lý TAR chạy trên Linux gặp entry có đường dẫn tuyệt đối bắt đầu bằng /etc, khiến nội dung archive được ghi ra ngoài thư mục giải nén."
+        resolve: "Kiểm tra và từ chối mọi entry có đường dẫn tuyệt đối (bắt đầu bằng / hoặc tiền tố gốc hệ thống), hoặc chỉ tước bỏ phần gốc khi nghiệp vụ hợp lệ và vẫn phải chạy bước kiểm tra containment sau chuẩn hóa. Tắt tùy chọn giữ nguyên đường dẫn tuyệt đối mặc định của công cụ giải nén và chạy worker bằng user không có quyền ghi vào thư mục hệ thống."
+        knowledge: "Đặc tả TAR cho phép lưu đường dẫn tuyệt đối; khi nối chuỗi không đúng cách (như os.path.join trong Python hoặc Path.resolve trong Java khi tham số thứ hai là đường dẫn tuyệt đối), thư mục gốc bị bỏ qua hoàn toàn và đường dẫn trở thành vị trí tuyệt đối trên hệ thống tệp. Kết hợp từ chối đường dẫn tuyệt đối ở tầng ứng dụng với quyền tối thiểu ở tầng OS giúp ngăn chặn ghi đè tệp hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một archive chứa tên entry dùng dấu gạch chéo ngược và ký tự ổ đĩa kiểu Windows; bộ lọc chỉ kiểm tra ../ theo kiểu Unix nên đường dẫn thoát khỏi thư mục đích trên worker Windows."
+        resolve: "Chuẩn hóa đồng nhất cả dấu / và \\ trước khi phân tích thành phần đường dẫn, đồng thời kiểm tra và chặn tên ổ đĩa (C:), đường dẫn UNC (\\\\server\\share) hoặc chuỗi điều hướng .. theo quy tắc đa nền tảng. Sử dụng API phân giải đường dẫn chuẩn của hệ điều hành chạy worker (hoặc ánh xạ tên entry sang UUID nội bộ khi không cần giữ cây thư mục gốc) rồi đối chiếu containment."
+        knowledge: "Trên Windows, cả \\ và / đều là ký tự phân tách thư mục và tiền tố ổ đĩa (C:\\) hoặc UNC có thể chuyển hướng thao tác ghi sang vùng khác ngoài thư mục đích. Bộ lọc chuỗi thuần kiểu Unix chỉ tìm ../ sẽ bỏ lọt ..\\ hoặc đường dẫn ổ đĩa, cho thấy kiểm tra chuỗi đơn lẻ dễ sai sót và cần phân giải đường dẫn chuẩn hóa ở mức API hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ giải nén kiểm tra đường dẫn sau khi chuẩn hóa chuỗi nhưng không xử lý đúng symlink entry; archive tạo symlink trỏ ra ngoài thư mục đích rồi ghi tệp qua liên kết đó."
+        resolve: "Từ chối hoàn toàn các entry kiểu symbolic link (cũng như FIFO, device node) ngay khi đọc metadata của archive, không giải nén symlink trong môi trường xử lý tệp không tin cậy. Trước khi mở tệp ghi, kiểm tra bằng lstat trên từng thành phần thư mục cha để bảo đảm không có symlink tồn tại trong đường dẫn đích, đồng thời dùng cờ O_NOFOLLOW khi mở tệp."
+        knowledge: "Kiểm tra chuỗi tên đường dẫn chỉ xác minh cú pháp trước khi ghi, không phát hiện được việc một entry trước đó đã tạo symlink trên đĩa trỏ ra ngoài thư mục giải nén. Khi entry tiếp theo đi qua symlink đó, hệ điều hành đi theo liên kết và ghi đè tài nguyên bên ngoài ranh giới an toàn dù tên entry hoàn toàn bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công cụ phục hồi dữ liệu chấp nhận hard link và symbolic link trong archive; các entry liên kết tới tệp hệ thống làm thay đổi nội dung ngoài phạm vi dữ liệu người dùng."
+        resolve: "Vô hiệu hóa tạo cả symbolic link lẫn hard link khi giải nén archive từ người dùng; nếu kịch bản backup bắt buộc phải hỗ trợ liên kết nội bộ, chỉ chấp nhận liên kết tương đối mà đích sau phân giải nằm hoàn toàn trong thư mục gốc và chỉ tạo liên kết sau khi đã giải nén tệp thường với quyền sở hữu tách biệt. Chạy tiến trình phục hồi trên mount point riêng và tài khoản không có quyền truy cập tệp hệ thống."
+        knowledge: "Khác với symlink lưu đường dẫn văn bản, hard link trỏ trực tiếp tới cùng số inode của một tệp đã tồn tại trên cùng phân vùng, cho phép chỉnh sửa hoặc đọc nội dung tệp gốc nếu tiến trình giải nén có đủ quyền. Nếu archive chứa hard link tới tệp nhạy cảm trên cùng filesystem, mọi thao tác ghi hoặc sửa quyền về sau lên entry đó đều tác động trực tiếp lên tệp gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một pipeline quét malware giải nén archive vào thư mục tạm dùng chung; hai job chạy đồng thời có thể ghi đè hoặc đọc nhầm tệp của nhau do tên entry trùng lặp."
+        resolve: "Tạo thư mục tạm riêng biệt và duy nhất cho từng job bằng API tạo thư mục tạm an toàn (như mkdtemp) với quyền truy cập 0700 chỉ dành cho tiến trình/job sở hữu, hoặc chạy mỗi job trong sandbox/container ephemeral có filesystem riêng. Tuyệt đối không dùng tên thư mục cố định hay dự đoán được trong vùng tạm dùng chung, và dọn sạch thư mục theo mã job khi kết thúc."
+        knowledge: "Thư mục tạm dùng chung tạo ra xung đột tên tệp (filename collision) và lỗ hổng điều kiện tranh chấp (race condition), khiến dữ liệu giữa các tenant hoặc job bị trộn lẫn, ghi đè hoặc lộ chéo. Cô lập không gian làm việc theo từng phiên xử lý bảo đảm tính toàn vẹn và bảo mật dữ liệu trong pipeline xử lý song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ quét tệp kiểm tra file trong thư mục quarantine rồi chuyển file sang vùng xử lý bằng đường dẫn; giữa lúc kiểm tra và lúc mở file, một tiến trình khác thay thế nội dung tại đường dẫn đó."
+        resolve: "Loại bỏ khoảng hở thời gian giữa kiểm tra và sử dụng bằng cách mở tệp một lần lấy file descriptor/handle hoặc tính hash SHA-256 trên bản sao bất biến trong vùng lưu trữ chỉ tiến trình pipeline có quyền ghi (immutable staging). Thực hiện bước quét và bước parse trên cùng bản sao bất biến hoặc truyền trực tiếp qua stream/file descriptor đã xác minh hash thay vì mở lại theo đường dẫn trên đĩa dùng chung."
+        knowledge: "Lỗi TOCTOU (Time-of-Check to Time-of-Use) xảy ra khi hệ thống kiểm tra an toàn tại thời điểm T1 theo đường dẫn tên tệp nhưng đến thời điểm T2 lại truy cập lại đường dẫn đó khi nội dung hoặc symlink tại chỗ đã bị thay thế. Thao tác trên file descriptor cố định hoặc bản sao bất biến gắn với định danh hash giúp đồng nhất đối tượng được kiểm tra và đối tượng được sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng tải tệp cho phép tên file chứa Unicode normalization khác nhau và ký tự điều khiển; hai tên hiển thị giống nhau nhưng ánh xạ tới đối tượng lưu trữ hoặc đường dẫn khác nhau."
+        resolve: "Chuẩn hóa mọi tên tệp người dùng theo dạng chuẩn thống nhất (thường là NFC) ngay tại lớp tiếp nhận, loại bỏ hoàn toàn ký tự điều khiển ASCII/Unicode (bao gồm null byte U+0000 và ký tự đảo chiều văn bản RLO U+202E). Dùng khóa lưu trữ nội bộ sinh ngẫu nhiên (UUID) làm tên tệp vật lý trên đĩa hoặc object storage và chỉ giữ tên gốc đã làm sạch để hiển thị trong metadata."
+        knowledge: "Cùng một chuỗi ký tự nhìn thấy có thể được biểu diễn bằng nhiều chuỗi mã Unicode khác nhau (NFC so với NFD) hoặc chứa ký tự vô hình/đảo chiều làm đánh lừa người dùng về phần mở rộng thực sự. Ngoài ra, sự khác biệt cách chuẩn hóa giữa tầng ứng dụng, filesystem và object storage có thể gây bypass kiểm tra trùng lặp hoặc kiểm soát truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một dịch vụ lưu upload theo tên gốc do người dùng cung cấp; tên chứa ký tự phân cách, tên thiết bị dành riêng hoặc hậu tố khoảng trắng khiến hành vi khác nhau giữa Linux, Windows và object storage."
+        resolve: "Không dùng tên tệp do người dùng cung cấp làm tên tệp vật lý khi lưu trữ; thay thế bằng định danh nội bộ sinh từ hệ thống (UUIDv4 hoặc hash) và tách riêng tên hiển thị. Nếu bắt buộc phải xuất tệp theo tên hợp lệ khi tải về, áp dụng whitelist ký tự an toàn, cắt bỏ khoảng trắng và dấu chấm ở cuối, chặn tên thiết bị dành riêng Windows (CON, PRN, AUX, NUL, COM1-COM9, LPT1-LPT9) và giới hạn độ dài tên tệp."
+        knowledge: "Mỗi hệ điều hành và kho lưu trữ có quy tắc đặt tên khác nhau: Windows cấm các tên thiết bị truyền thống (kể cả khi thêm phần mở rộng) và tự động tước dấu chấm/khoảng trắng ở cuối tên, trong khi Linux phân biệt hoa thường và chấp nhận nhiều ký tự hơn, còn object storage xem / như tiền tố khóa phẳng. Dùng định danh hệ thống tách biệt lớp lưu trữ khỏi tên gốc giúp triệt tiêu rủi ro khác biệt nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cô lập lưu trữ, phân phối tệp và kiểm soát luồng quét"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng ghi tệp tải lên vào thư mục public cùng origin với trang quản trị; tệp HTML hoặc SVG được mở trực tiếp và chạy script trong ngữ cảnh đáng tin cậy của website."
+        resolve: "Tách biệt lưu trữ và phân phối tệp người dùng sang một domain/origin hoàn toàn độc lập (không dùng chung cookie hay session với trang quản trị) hoặc qua object storage riêng. Đồng thời ép tải về dưới dạng đính kèm (Content-Disposition: attachment) đối với các định dạng có khả năng chạy script như HTML, SVG, XML."
+        knowledge: "Chính sách Same-Origin Policy (SOP) của trình duyệt coi mọi tài nguyên phục vụ trên cùng scheme, host và port thuộc cùng một ranh giới tin cậy. Khi tệp HTML hoặc SVG chứa JavaScript được mở trực tiếp trên cùng origin với ứng dụng quản trị, mã độc có quyền truy cập DOM, đọc token cục bộ hoặc gửi request hợp lệ dưới danh nghĩa phiên đăng nhập của nạn nhân (Stored XSS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống tài liệu trả file người dùng tải lên với Content-Type suy ra từ phần mở rộng và không đặt Content-Disposition phù hợp, khiến browser sniff nội dung và hiển thị tệp chủ động."
+        resolve: "Luôn gán Content-Type dựa trên kết quả xác thực nội dung phía server (hoặc dùng application/octet-stream cho tệp không cần hiển thị inline), kèm header X-Content-Type-Options: nosniff trên mọi phản hồi tải tệp. Đặt Content-Disposition: attachment kèm tên tệp đã làm sạch cho mọi tệp không nằm trong danh sách định dạng tĩnh an toàn được phép xem trực tiếp."
+        knowledge: "Khi thiếu X-Content-Type-Options: nosniff hoặc có Content-Type mơ hồ, nhiều trình duyệt thực hiện MIME sniffing bằng cách đọc các byte đầu nội dung để tự đoán định dạng, có thể biến tệp văn bản hay ảnh lỗi thành HTML thực thi script. Kết hợp nosniff, Content-Type chính xác và Content-Disposition: attachment khóa chặt cách trình duyệt xử lý luồng byte tải về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ lưu trữ dùng URL có thể đoán được và không kiểm tra quyền sở hữu khi tải xuống; người dùng thay object key trong URL để lấy tài liệu của tenant khác."
+        resolve: "Triển khai kiểm tra phân quyền ở tầng ứng dụng (authorization check theo user_id và tenant_id sở hữu đối tượng) trước khi phục vụ nội dung hoặc trước khi phát hành presigned URL có thời hạn rất ngắn. Đặt object key bằng chuỗi ngẫu nhiên mật mã (UUIDv4/CSPRNG) thay cho số thứ tự tăng dần, nhưng chỉ xem tính khó đoán là lớp phụ trợ chứ không thay thế kiểm tra quyền."
+        knowledge: "Lỗ hổng Insecure Direct Object Reference (IDOR) xảy ra khi hệ thống cho phép truy cập tài nguyên chỉ dựa vào định danh hoặc đường dẫn mà không xác minh quyền của người gọi. Ngay cả với key ngẫu nhiên, URL vẫn có thể bị rò rỉ qua log, lịch sử trình duyệt hay header Referer; do đó xác thực quyền sở hữu ở mọi luồng đọc là nguyên tắc bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống tạo presigned upload URL với thời hạn dài và quyền ghi rộng; URL bị lộ trong ticket hỗ trợ vẫn cho phép thay thế đối tượng đã upload sau khi quy trình kiểm tra hoàn tất."
+        resolve: "Giảm TTL của presigned upload URL xuống mức tối thiểu đủ cho thao tác upload (ví dụ vài phút), ràng buộc chặt điều kiện trong chính sách ký (Content-Length tối đa, Content-Type cụ thể, chỉ cho phép ghi vào một object key duy nhất ở vùng quarantine). Sau khi quét và duyệt xong, di chuyển tệp sang bucket sạch chỉ cho phép ghi từ pipeline nội bộ và vô hiệu hóa ghi đè từ bên ngoài hoặc bật Object Versioning."
+        knowledge: "Presigned URL hoạt động như một bearer token tạm thời cấp thẳng quyền thao tác lên object storage mà không đi qua logic xác thực ứng dụng lúc thực thi. Nếu thời hạn quá dài hoặc dùng chung một key có thể ghi đè (overwrite), kẻ nắm giữ URL có thể thay thế nội dung sạch bằng payload độc hại sau bước kiểm tra an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một pipeline xử lý tệp chạy antivirus trước khi parse, nhưng parser và scanner nhận các phiên bản nội dung khác nhau do tệp có thể bị thay thế giữa hai bước."
+        resolve: "Thiết kế pipeline theo mô hình dữ liệu bất biến (immutable artifact): tính SHA-256 nội dung khi đưa vào quarantine, truyền chính bản sao bất biến đó (hoặc object version ID cụ thể) qua cả bước quét antivirus lẫn bước parse, và kiểm tra lại hash khớp hoàn toàn trước khi parser đọc hoặc trước khi đánh dấu đạt chuẩn. Khóa quyền ghi vùng staging để không tiến trình ngoài luồng nào sửa đổi được tệp đang xử lý."
+        knowledge: "Khi các bước bảo mật và xử lý nghiệp vụ truy cập tệp qua đường dẫn dùng chung có thể thay đổi, tính liên tục an toàn giữa hai bước bị phá vỡ. Gắn trạng thái kiểm định vào digest mật mã hoặc version bất biến bảo đảm chuỗi byte mà parser xử lý chính xác là chuỗi byte đã vượt qua kiểm tra bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống upload đưa tệp vào trạng thái approved ngay khi antivirus trả về không phát hiện mã độc; parser chuyên biệt chỉ chạy sau đó và gặp lỗi khai thác làm lộ dữ liệu trên worker."
+        resolve: "Chỉ chuyển trạng thái tệp sang approved sau khi hoàn tất thành công toàn bộ chuỗi kiểm tra: xác thực định dạng thực tế, quét antivirus và parse hoặc tái tạo an toàn trong sandbox cô lập hoàn toàn. Thiết kế máy trạng thái theo nguyên tắc fail-closed: nếu parser crash hoặc timeout, tệp bị giữ ở trạng thái rejected hoặc quarantined và tuyệt đối không được phát hành."
+        knowledge: "Phần mềm antivirus chủ yếu phát hiện chữ ký mã độc thực thi hoặc mẫu hành vi đã biết, không bảo vệ trước các tệp cấu trúc dị dạng (malformed file) nhắm vào lỗ hổng zero-day hay memory corruption trong chính thư viện parser. Trạng thái tin cậy chỉ có giá trị khi mọi lớp phân tích rủi ro đều đã hoàn tất an toàn trong môi trường không có dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phòng chống XXE, Entity Expansion và Deserialization nguy hiểm"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ đọc XML từ đối tác chấp nhận DOCTYPE và external entity; một tài liệu XML tham chiếu file nội bộ khiến parser đọc nội dung hệ thống rồi đưa vào kết quả xử lý."
+        resolve: "Cấu hình tường minh tắt hoàn toàn DOCTYPE (disallow-doctype-decl = true) trên tất cả XML parser; nếu nghiệp vụ bắt buộc phải nhận DTD, phải tắt đồng thời external-general-entities, external-parameter-entities và tải DTD ngoài (load-external-dtd = false). Bật chế độ xử lý bảo mật mặc định (như FEATURE_SECURE_PROCESSING trong Java hoặc dùng defusedxml trong Python) và kiểm thử tự động bằng payload XXE."
+        knowledge: "Lỗ hổng XML External Entity (XXE) xuất phát từ việc đặc tả XML cho phép khai báo thực thể tham chiếu URI (file://, http://) bên trong khối DOCTYPE. Khi parser mặc định tự phân giải các thực thể này, kẻ tấn công có thể đọc tệp cục bộ trên máy chủ, dò quét cổng mạng nội bộ hoặc gây SSRF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint chuyển đổi XML sang JSON bật XInclude và tải tài nguyên bên ngoài; tệp đầu vào khiến worker gửi request đến địa chỉ nội bộ của hạ tầng."
+        resolve: "Tắt tính năng XInclude (setXIncludeAware(false)) và vô hiệu hóa mọi EntityResolver/URIResolver mặc định cho phép truy cập mạng hoặc hệ thống tệp cục bộ. Đồng thời tắt hỗ trợ XSLT từ nguồn không tin cậy hoặc chạy parser trong sandbox không có kết nối mạng nội bộ để tạo lớp phòng thủ chiều sâu chống SSRF."
+        knowledge: "Ngay cả khi đã chặn DOCTYPE, các cơ chế khác trong hệ sinh thái XML như XInclude (xi:include), XSLT (document()) hay XLink vẫn có khả năng kích hoạt parser tự động lấy tài nguyên từ URI bên ngoài. Vì vậy cần rà soát và tắt toàn bộ tính năng phân giải tham chiếu ngoài trên thư viện XML đang sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một parser XML giới hạn kích thước đầu vào nhưng không giới hạn entity expansion; một tài liệu nhỏ tạo ra lượng nội dung mở rộng khổng lồ và làm cạn bộ nhớ."
+        resolve: "Tắt hoàn toàn DOCTYPE và khai báo entity nội bộ nếu không cần thiết; trường hợp bắt buộc phải dùng DTD, cấu hình giới hạn chặt số lượng mở rộng thực thể (entityExpansionLimit) hoặc tổng kích thước văn bản sau mở rộng trong thư viện parser. Kết hợp giới hạn bộ nhớ và thời gian thực thi của tiến trình parser để chặn sớm trước khi OOM."
+        knowledge: "Tấn công Billion Laughs (XML Bomb) lợi dụng cơ chế định nghĩa thực thể lồng nhau theo cấp số nhân: chỉ chưa đến 1 KB XML nhưng sau khi parser mở rộng đệ quy sẽ phình thành hàng gigabyte chuỗi trong bộ nhớ. Giới hạn kích thước file upload không ngăn được dạng tấn công này vì bùng nổ dữ liệu diễn ra trong pha mở rộng sau khi đọc xong đầu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ xác thực hóa đơn dùng XML schema từ URL trong tài liệu; parser tự tải schema bên ngoài và có thể truy cập dịch vụ nội bộ qua mạng của worker."
+        resolve: "Cấu hình parser bỏ qua gợi ý schemaLocation và noNamespaceSchemaLocation bên trong tài liệu XML của người dùng, luôn ép xác thực bằng tệp XSD tin cậy lưu trữ cục bộ và quản lý phiên bản trong hệ thống. Cài đặt LSResourceResolver hoặc thiết lập ACCESS_EXTERNAL_SCHEMA rỗng để chặn mọi yêu cầu tải schema qua mạng hay đọc tệp ngoài danh sách cho phép."
+        knowledge: "Các thuộc tính như xsi:schemaLocation cho phép chính tài liệu XML không tin cậy chỉ định URL để parser tự động tải về làm lược đồ kiểm tra. Nếu parser mặc định thực hiện HTTP hoặc file fetch theo URL này, kẻ tấn công có thể chuyển hướng request tới dịch vụ metadata đám mây hoặc API nội bộ (SSRF) và chèn schema giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống nhập cấu hình YAML sử dụng loader hỗ trợ object construction tùy ý; tệp do người dùng upload kích hoạt hành vi ngoài ý muốn trong lúc deserialize."
+        resolve: "Thay thế ngay loader không an toàn bằng SafeLoader (như yaml.safe_load trong PyYAML, SafeConstructor trong SnakeYAML, hoặc parser chỉ hỗ trợ kiểu dữ liệu cơ bản gồm chuỗi, số, mảng, map). Xác thực cấu trúc dữ liệu sau khi parse bằng schema cố định (như JSON Schema) trước khi ánh xạ vào đối tượng nghiệp vụ."
+        knowledge: "Chuẩn YAML cho phép gắn tag định kiểu (như !!python/object hay !!javax.script.ScriptEngineManager) để khởi tạo lớp tùy ý trong runtime khi giải tuần tự. Dùng loader đầy đủ trên dữ liệu người dùng biến tệp cấu hình thụ động thành vector thực thi mã từ xa (RCE) thông qua constructor hoặc phương thức khởi tạo của lớp có sẵn trong classpath."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ nhận dữ liệu cache đã serialize từ nhiều nguồn nhưng không xác minh nguồn gốc hoặc kiểu đối tượng; payload crafted kích hoạt gadget chain trong quá trình giải tuần tự."
+        resolve: "Loại bỏ định dạng object serialization gốc ngôn ngữ (Java Serialization, Python pickle, PHP unserialize) khỏi giao thức trao đổi hoặc cache dùng chung, chuyển sang định dạng dữ liệu thuần túy như JSON hoặc Protobuf kèm xác thực schema. Nếu bắt buộc giữ dữ liệu tuần tự cũ trong giai đoạn chuyển đổi, phải ký toàn vẹn bằng HMAC trước khi lưu, xác minh chữ ký trước khi đọc và áp dụng allowlist nghiêm ngặt các lớp được phép (như ObjectInputFilter)."
+        knowledge: "Deserialization không tin cậy xảy ra khi luồng byte chứa thông tin kiểu lớp cho phép tạo đồ thị đối tượng tùy ý; kẻ tấn công ghép nối các lớp có sẵn trong thư viện (gadget chain) để kích hoạt thực thi mã ngay trong lúc giải tuần tự trước khi chạy logic kiểm tra của ứng dụng. Thiếu xác thực tính toàn vẹn nguồn dữ liệu khiến cache trở thành điểm tiêm payload nguy hiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nền tảng lưu phiên bản tài liệu dùng định dạng object serialization nhị phân có tham chiếu lớp; sau khi thư viện phụ thuộc được nâng cấp, một tệp cũ không tin cậy gây thực thi hành vi nguy hiểm khi deserialize."
+        resolve: "Di chuyển dữ liệu phiên bản cũ sang định dạng dữ liệu thuần phi thực thi (JSON hoặc Protobuf) độc lập với tên lớp nội bộ và loại bỏ hoàn toàn giải tuần tự nhị phân gắn với class runtime. Trong thời gian còn tồn tại bản ghi cũ, cô lập bước đọc dữ liệu cũ vào sandbox không quyền hạn, dùng bộ lọc allowlist chỉ cho phép chính xác các DTO dữ liệu thuần và kiểm tra lại sau mỗi lần nâng cấp dependency."
+        knowledge: "Cơ chế serialization gắn chặt với tên lớp khiến bề mặt tấn công thay đổi liên tục mỗi khi ứng dụng thêm hoặc nâng cấp thư viện bên thứ ba vì có thể xuất hiện gadget chain mới trên classpath. Định dạng lưu trữ bền vững cho tài liệu phải độc lập với cấu trúc lớp runtime để vừa bảo đảm an toàn bảo mật vừa tránh gãy tương thích khi nâng cấp mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xử lý an toàn CSV, Markdown, SVG và tài liệu Office"
+    cases:
+      - index: 0
+        situation: "Một API nhận tệp CSV và tự động mở bằng phần mềm bảng tính; các ô bắt đầu bằng ký tự công thức khiến dữ liệu do người dùng kiểm soát được thực thi khi nhân viên mở báo cáo."
+        resolve: "Khi xuất hoặc chuyển tiếp CSV tới người dùng mở bằng phần mềm bảng tính, làm sạch mọi ô văn bản bắt đầu bằng =, +, -, @, ký tự tab (\\t) hoặc carriage return (\\r) bằng cách thêm dấu nháy đơn (') đứng trước (hoặc từ chối ô chứa công thức ngay khi nhập nếu không cần giữ nguyên). Nếu chỉ xử lý nội bộ hoặc hiển thị bảng trên web, ưu tiên xuất JSON hoặc XLSX an toàn không chứa công thức chủ động."
+        knowledge: "CSV/Formula Injection khai thác tính năng tự động diễn giải công thức của Excel hoặc LibreOffice Calc khi mở tệp văn bản phẳng; các hàm như HYPERLINK hoặc DDE có thể rò rỉ dữ liệu trong bảng tính hay kích hoạt thực thi lệnh bên ngoài. Đây là rủi ro ở ranh giới phần mềm tiêu thụ dữ liệu nên cần trung hòa cú pháp công thức trước khi tệp tới máy người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ render Markdown cho phép HTML nhúng và URL scheme không an toàn; tài liệu được upload chứa nội dung chủ động và thực thi trong trang xem trước của người dùng khác."
+        resolve: "Tắt tùy chọn cho phép HTML thô (raw HTML) trong bộ chuyển đổi Markdown, hoặc luôn đưa đầu ra HTML qua thư viện HTML sanitizer cấu hình theo allowlist thẻ và thuộc tính an toàn. Kiểm tra và chỉ chấp nhận URL scheme an toàn (http://, https://, mailto:), loại bỏ javascript:, data:, vbscript: ở mọi thuộc tính href và src, đồng thời áp dụng Content Security Policy (CSP) chặt cho trang xem trước."
+        knowledge: "Nhiều đặc tả Markdown (như CommonMark hoặc GFM) cho phép nhúng trực tiếp thẻ HTML và liên kết tùy ý trong văn bản, biến nội dung Markdown không tin cậy thành vector Stored XSS. Việc chỉ lọc thẻ script bằng regex dễ bị vượt qua qua event handler (onload, onerror) hoặc URL javascript:, đòi hỏi HTML sanitizer phân tích cây DOM đầy đủ kết hợp whitelist scheme và CSP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng xem trước SVG sử dụng renderer có thể tải font, ảnh hoặc stylesheet từ URL bên ngoài; tệp SVG do khách hàng gửi khiến parser truy cập metadata endpoint trong mạng nội bộ."
+        resolve: "Cấu hình công cụ render SVG ở chế độ offline tuyệt đối, vô hiệu hóa trình tải tài nguyên mạng và chặn tải các tham chiếu ngoài trong thẻ image, @import, xlink:href hay url(). Trước khi render hoặc chuyển sang ảnh raster, sanitize cây XML của SVG theo allowlist phần tử đồ họa tĩnh (loại bỏ script, foreignObject, event handler và liên kết ngoài) và cô lập worker render không có kết nối tới mạng nội bộ."
+        knowledge: "SVG thực chất là tài liệu XML phức tạp hỗ trợ scripting, foreignObject chứa HTML và các tham chiếu URI ngoài trong CSS hoặc thuộc tính đồ họa. Khi server dùng headless browser hoặc thư viện render chuyển SVG sang ảnh xem trước, mọi tham chiếu ngoài không bị chặn sẽ biến thành yêu cầu HTTP hoặc đọc file xuất phát từ chính mạng nội bộ của server (SSRF)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống chuyển đổi Office document sang PDF chạy parser có plugin macro và external link; tệp tải lên kích hoạt tải tài nguyên từ xa hoặc xử lý nội dung chủ động trên máy chuyển đổi."
+        resolve: "Tắt hoàn toàn khả năng chạy macro (VBA), ActiveX, script và tự động cập nhật liên kết ngoài (UpdateLinks, DDE, tải template/ảnh từ xa) trong cấu hình công cụ chuyển đổi Office. Quét cấu trúc gói OOXML/OLE2 trước khi chuyển đổi để từ chối tệp chứa phần macro (như vbaProject.bin) nếu nghiệp vụ không cho phép, và chạy bộ chuyển đổi trong container không có mạng outbound."
+        knowledge: "Các định dạng Office (DOCX, XLSX, PPTX, DOC, XLS) chứa cấu trúc XML hoặc OLE nhúng được nhiều tính năng động như macro, template từ xa (attachedTemplate), liên kết dữ liệu ngoài và đối tượng OLE. Nếu trình chuyển đổi xử lý tài liệu như môi trường tương tác thay vì đọc tĩnh, tệp tài liệu có thể rò rỉ NTLM hash, gọi SSRF hoặc thực thi mã trên worker chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cô lập Parser, Sandbox Worker và kiểm soát nâng cấp thư viện"
+    cases:
+      - index: 0
+        situation: "Một worker xử lý PDF và ảnh chạy cùng quyền với ứng dụng chính, có quyền đọc secret và truy cập mạng nội bộ; lỗ hổng trong thư viện parser cho phép tệp crafted ảnh hưởng toàn bộ môi trường ứng dụng."
+        resolve: "Tách chức năng parse tệp không tin cậy ra dịch vụ worker chuyên biệt chạy dưới tài khoản không đặc quyền, không cấp biến môi trường chứa secret ứng dụng chính, không gắn IAM role truy cập dữ liệu sản xuất và chỉ nhận đầu vào qua hàng đợi hoặc luồng dữ liệu tối thiểu. Thực thi parser bằng tiến trình ngắn hạn trong sandbox cấp OS (seccomp, AppArmor/SELinux, namespace cô lập) để một lỗi memory corruption chỉ ảnh hưởng đến worker vô trạng thái đó."
+        knowledge: "Thư viện xử lý media và tài liệu thường viết bằng C/C++ (như libjpeg, Poppler, ImageMagick, Ghostscript) có bề mặt tấn công lớn về tràn bộ đệm, use-after-free và thực thi lệnh. Nguyên tắc đặc quyền tối thiểu (Least Privilege) và phân tách ranh giới tin cậy đòi hỏi cô lập hoàn toàn parser khỏi dữ liệu nhạy cảm và secret hạ tầng để giới hạn bán kính sát thương khi bị khai thác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng upload chạy parser trong container nhưng chia sẻ thư mục host nhạy cảm và socket quản trị; tiến trình parser bị khai thác có thể thoát khỏi ranh giới cô lập dự kiến."
+        resolve: "Gỡ bỏ toàn bộ volume mount tới thư mục host nhạy cảm và tuyệt đối không gắn Docker/containerd socket hay procfs có quyền ghi vào container parser. Cấu hình container bảo mật chặt: root filesystem chỉ đọc (readOnlyRootFilesystem) kèm vùng tạm giới hạn dung lượng, chạy với non-root user, tắt leo thang đặc quyền, bỏ toàn bộ Linux capabilities và áp dụng seccomp/gVisor hoặc microVM cho workload rủi ro cao."
+        knowledge: "Container mặc định chỉ cô lập bằng namespace và cgroup của cùng một nhân Linux; nếu chia sẻ host path nhạy cảm hoặc socket daemon quản trị, tiến trình bị chiếm quyền bên trong có thể thoát container (container escape) để kiểm soát toàn bộ node vật lý. Bảo mật sandbox chỉ có hiệu lực khi loại bỏ các điểm nối đặc quyền với host và giảm thiểu syscall được phép gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ chuyển đổi tệp cho phép parser mở kết nối outbound tùy ý; một tài liệu tham chiếu URL nội bộ làm worker gửi request đến control plane và dịch vụ metadata."
+        resolve: "Áp dụng chính sách mạng mặc định từ chối toàn bộ egress (default-deny egress NetworkPolicy hoặc firewall) cho namespace/container chạy parser, chỉ mở cổng tối thiểu cần thiết tới storage/queue xác định (hoặc cắt hoàn toàn mạng nếu dữ liệu truyền qua stream). Chặn ở tầng mạng mọi truy cập tới dải IP riêng tư RFC 1918, loopback và địa chỉ link-local 169.254.169.254 của dịch vụ metadata cloud."
+        knowledge: "Ngay cả khi đã cấu hình parser tắt tải tài nguyên ngoài ở tầng ứng dụng, một lỗ hổng trong thư viện hoặc tính năng mới vẫn có thể mở socket outbound. Kiểm soát egress ở tầng mạng hoạt động như lớp chặn độc lập cuối cùng, triệt tiêu khả năng SSRF và ngăn kẻ tấn công tuồn dữ liệu ra ngoài hoặc truy vấn thông tin xác thực từ metadata endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một pipeline xử lý tài liệu có hàng đợi retry vô hạn đối với tệp parser luôn crash; một tệp độc hại được gửi lặp lại khiến worker liên tục restart và hàng đợi không thể tiêu thụ."
+        resolve: "Thiết lập giới hạn số lần retry tối đa thấp (ví dụ 2 đến 3 lần đối với lỗi hạ tầng tạm thời, không retry ngay với lỗi crash hoặc timeout parser) và chuyển ngay tệp gây lỗi lặp lại sang Dead-Letter Queue (DLQ) kèm cờ cách ly để không chặn các job hợp lệ phía sau. Áp dụng circuit breaker theo mã lỗi hoặc hash tệp để tránh vòng lặp restart worker."
+        knowledge: "Mẫu lỗi poison pill xảy ra khi một thông điệp độc hại làm sập worker trước khi worker kịp xác nhận hoàn tất (ack), khiến broker đưa lại thông điệp đó vào đầu hàng đợi và tái diễn vòng lặp crash vô tận. Cơ chế giới hạn retry kết hợp Dead-Letter Queue cách ly tải độc hại khỏi luồng chính, giữ tính sẵn sàng cho toàn bộ pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm phát triển nâng cấp thư viện xử lý ảnh để vá CVE nhưng thay đổi hành vi parser; một số tệp hợp lệ trước đây bị từ chối và một số định dạng cũ lại đi qua nhánh parser khác."
+        resolve: "Xây dựng bộ kiểm thử hồi quy gồm cả corpus tệp hợp lệ đa dạng của khách hàng lẫn tập mẫu biên PoC trước khi phát hành bản nâng cấp thư viện. Khóa cấu hình danh sách định dạng cho phép (coder/decoder policy) thay vì để thư viện tự suy đoán nhánh xử lý mới, triển khai canary rollout và theo dõi tỷ lệ lỗi cũng như phân bố định dạng trên production trước khi mở rộng toàn bộ."
+        knowledge: "Các bản vá bảo mật cho thư viện parser thường thắt chặt quy tắc kiểm tra đặc tả hoặc loại bỏ bộ giải mã cũ, có thể phá vỡ tệp hơi lệch chuẩn nhưng vẫn hợp lệ trong thực tế hoặc làm thay đổi thứ tự nhận diện định dạng (parser routing). Kiểm thử hồi quy trên tập mẫu thực tế kết hợp khóa danh sách codec giúp đảm bảo cân bằng giữa vá lỗ hổng và tính tương thích ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một bộ parser hỗ trợ hàng chục định dạng bằng cách đoán định dạng từ phần mở rộng; dữ liệu nhị phân không xác định được đưa tới parser mặc định có bề mặt tấn công lớn."
+        resolve: "Thực hiện nhận diện định dạng nghiêm ngặt theo whitelist các định dạng được phép ở cửa vào dựa trên cấu trúc nội bộ trước khi điều hướng, đồng thời tắt toàn bộ các codec và plugin không sử dụng trong thư viện đa định dạng. Áp dụng nguyên tắc fail-closed: mọi dữ liệu không khớp rõ ràng với bất kỳ định dạng nào trong whitelist phải bị từ chối ngay thay vì chuyển sang bộ phân tích dự phòng."
+        knowledge: "Các bộ giải mã đa năng hỗ trợ hàng chục định dạng ít dùng (như EPS, PostScript, WMF, XBM) làm phình to bề mặt tấn công vì các nhánh mã ít được bảo trì thường ẩn chứa nhiều lỗ hổng nghiêm trọng. Cơ chế fallback đoán định dạng hoặc gọi công cụ ngoài tự động giúp kẻ tấn công cố tình gửi dữ liệu dị dạng để kích hoạt nhánh parser nguy hiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử Fuzzing, giới hạn đệ quy và dọn dẹp tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một hệ thống kiểm tra file chỉ fuzz parser ở chế độ happy path và không theo dõi crash, timeout hoặc memory growth; một đầu vào biên làm parser treo nhưng pipeline CI vẫn báo thành công."
+        resolve: "Tích hợp fuzzer có hướng dẫn bao phủ mã (coverage-guided fuzzer như libFuzzer, AFL++, Jazzer hoặc OSS-Fuzz) chạy liên tục trong CI/CD với các bộ phát hiện lỗi bộ nhớ (ASan, UBSan, MSan) cho mã native. Đặt ngưỡng fail pipeline rõ ràng khi xuất hiện bất kỳ crash, rò rỉ bộ nhớ, vượt ngưỡng RAM hoặc timeout xử lý mẫu biên, đồng thời mở rộng seed corpus bằng cả các tệp dị dạng và tệp thực tế."
+        knowledge: "Kiểm thử đơn vị happy path chỉ xác minh hành vi đúng trên đầu vào chuẩn, không chạm tới hàng nghìn nhánh xử lý lỗi nơi tập trung phần lớn lỗ hổng bảo mật parser. Coverage-guided fuzzing kết hợp sanitizer tự động biến dị byte để tối đa hóa độ phủ nhánh mã và phát hiện ngay các lỗi tràn bộ đệm, treo vòng lặp hoặc bùng nổ bộ nhớ mà không cần đoán trước từng ca biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội bảo mật fuzz thư viện parser bằng corpus nhỏ không lưu lại seed gây lỗi; lỗi chỉ xuất hiện ngẫu nhiên trên production và không thể tái hiện để xác minh bản vá."
+        resolve: "Xây dựng kho corpus chuẩn có phiên bản hóa (seed corpus gồm tài liệu hợp lệ, tệp đa dạng tính năng và mẫu sự cố cũ), tự động lưu trữ toàn bộ crash artifact hoặc reproducer thu gọn kèm phiên bản thư viện khi fuzzer phát hiện lỗi. Khi xảy ra crash trên production, băm và cách ly tệp đầu vào (sau khi xử lý tuân thủ quyền riêng tư) để chuyển thành regression test cố định nhằm xác minh bản vá và ngăn tái phát."
+        knowledge: "Khả năng tái hiện (reproducibility) là điều kiện tiên quyết để gỡ lỗi và chứng minh bản vá thực sự khắc phục được lỗ hổng parser. Việc duy trì corpus giàu cấu trúc và lưu giữ minimized crash input giúp fuzzer tiến sâu vào các nhánh phức tạp thay vì tốn chu kỳ vào phần header cơ bản, đồng thời bảo toàn tri thức kiểm thử qua các chu kỳ phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ nhận tệp có cấu trúc đệ quy cho phép nesting không giới hạn; đầu vào hợp lệ về cú pháp nhưng gây stack exhaustion và làm worker chết."
+        resolve: "Cấu hình giới hạn độ sâu lồng nhau tối đa (maxDepth cho JSON, XML, PDF object tree hoặc cấu trúc nén) ngay trong parser trước khi gọi đệ quy. Với parser tự viết hoặc có thể chỉnh sửa, chuyển thuật toán đệ quy trên call stack sang vòng lặp dùng stack tường minh trên heap kèm kiểm tra độ sâu tối đa để trả về lỗi kiểm soát thay vì StackOverflowError hay SIGSEGV."
+        knowledge: "Mỗi lần gọi hàm đệ quy tiêu tốn một stack frame có kích thước cố định trên call stack hữu hạn của thread (thường chỉ vài trăm KB đến vài MB). Một đầu vào hợp lệ về mặt cú pháp như hàng chục nghìn dấu ngoặc hoặc thẻ lồng nhau đủ sức làm tràn stack (stack exhaustion), gây sập tiến trình đột ngột mà cơ chế bắt ngoại lệ thông thường ở nhiều ngôn ngữ không thể phục hồi an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một parser xử lý archive có thể tạo hàng triệu file rỗng; giới hạn tổng byte không bị vượt nhưng số inode và thời gian tạo file khiến filesystem tạm không còn phục vụ job khác."
+        resolve: "Áp đặt giới hạn cứng về tổng số lượng entry (cả tệp và thư mục) được phép giải nén từ một archive cũng như số lượng tệp tối đa trên mỗi thư mục con. Khi có thể, kiểm tra hoặc xử lý nội dung archive trực tiếp trong luồng bộ nhớ mà không giải nén tràn lan ra đĩa, và cấp cho worker một filesystem tạm riêng biệt có giới hạn cả dung lượng lẫn số lượng inode."
+        knowledge: "Hệ thống tệp (như ext4, xfs) quản lý mỗi tệp và thư mục bằng một cấu trúc siêu dữ liệu gọi là inode có số lượng hữu hạn trên mỗi phân vùng. Ngay cả tệp 0 byte vẫn chiếm một inode và tiêu tốn chi phí syscall cấp phát thư mục, do đó bộ kiểm tra chỉ đếm tổng byte dữ liệu sẽ hoàn toàn bất lực trước cuộc tấn công làm cạn inode khiến các tiến trình khác trên cùng node không thể tạo tệp mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống xóa tệp tạm sau khi parse thất bại nhưng không dọn dẹp khi process bị kill; các tệp lớn tích tụ qua nhiều ngày và lấp đầy vùng lưu trữ."
+        resolve: "Chạy mỗi tác vụ parse trong không gian lưu trữ tạm ngắn hạn (ephemeral storage gắn với vòng đời container/Pod hoặc thư mục tạm gắn ID job) tự động thu hồi toàn bộ ngay khi container dừng. Bổ sung tiến trình dọn dẹp định kỳ (reaper/TTL cleanup) quét xóa các thư mục tạm quá hạn không còn PID hay lock hoạt động, và dùng cơ chế tệp tạm tự hủy khi đóng descriptor nếu không cần chia sẻ đường dẫn."
+        knowledge: "Khi tiến trình bị hệ điều hành kết thúc cưỡng bức bằng tín hiệu SIGKILL (như do OOM killer hoặc hết timeout), các khối finally, destructor hay hook dọn dẹp trong mã ứng dụng hoàn toàn không được thực thi. Vì vậy chiến lược dọn dẹp đáng tin cậy phải dựa vào vòng đời cô lập của hạ tầng và bộ thu gom rác chạy độc lập ngoài tiến trình worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chính sách lưu giữ, khác biệt Parser và ứng phó sự cố"
+    cases:
+      - index: 0
+        situation: "Một nền tảng phân tích dữ liệu giữ nguyên bản gốc, bản giải nén và bản chuyển đổi mà không có retention policy; một đợt upload lớn làm chi phí lưu trữ tăng và dữ liệu nhạy cảm tồn tại lâu hơn dự kiến."
+        resolve: "Thiết lập chính sách vòng đời dữ liệu (Lifecycle/Retention Policy) tách bạch cho từng tầng: tệp trung gian giải nén chỉ giữ trong thời gian xử lý rồi xóa ngay, tệp trong quarantine có TTL ngắn (ví dụ 24 đến 72 giờ hoặc theo quy trình điều tra), và tệp sản xuất áp dụng thời hạn lưu giữ tối thiểu theo quy định nghiệp vụ và pháp lý. Tự động hóa quy tắc xóa hết hạn ở cấp storage (như S3 Lifecycle Rules) và xóa khóa mã hóa với dữ liệu nhạy cảm."
+        knowledge: "Lưu giữ thừa các bản sao trung gian làm phình to bề mặt lộ dữ liệu nhạy cảm (PII) và tăng chi phí lưu trữ mà không mang lại giá trị nghiệp vụ. Nguyên tắc tối thiểu hóa dữ liệu (data minimization) trong bảo mật và tuân thủ yêu cầu mỗi loại artifact phải có mục đích, thời hạn sống rõ ràng và cơ chế thu hồi tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ cho phép người dùng tải lên tệp đã mã hóa bằng mật khẩu nhưng scanner không thể kiểm tra nội dung; quy trình vẫn tự động chuyển tệp sang vùng được tin cậy."
+        resolve: "Áp dụng chính sách fail-closed: từ chối mặc định mọi archive hoặc tài liệu được bảo vệ bằng mật khẩu không thể giải mã để kiểm tra bảo mật, hoặc giữ ở trạng thái untrusted/quarantined và không chuyển sang quy trình xử lý tự động. Chỉ tiếp nhận khi có quy trình ngoại lệ rõ ràng (người dùng cung cấp mật khẩu qua kênh kiểm soát để giải mã quét trong sandbox, hoặc phân phối tải về có cảnh báo cho đối tác đã xác thực)."
+        knowledge: "Tệp mã hóa bằng mật khẩu tạo ra điểm mù hoàn toàn (blind spot) khiến bộ quét antivirus, kiểm tra magic bytes và bộ lọc nội dung đều không thể đánh giá rủi ro bên trong. Tin tưởng và phê duyệt một đối tượng không thể kiểm định vi phạm nguyên tắc kiểm soát đầu vào, thường bị kẻ tấn công lợi dụng để tuồn mã độc qua lớp kiểm tra cổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống xử lý tệp chấp nhận archive có entry trùng tên; scanner kiểm tra bản đầu tiên nhưng extractor ghi đè bằng bản cuối cùng, tạo khác biệt giữa nội dung đã quét và nội dung được xử lý."
+        resolve: "Phát hiện và từ chối ngay lập tức mọi archive chứa hai entry có đường dẫn trùng nhau (kể cả trùng sau khi chuẩn hóa chữ hoa/thường đối với hệ thống tệp không phân biệt hoa thường). Đọc và chuyển tiếp trực tiếp từng entry đã kiểm tra theo luồng duy nhất (single-pass extract-and-scan hoặc đọc bằng chỉ mục entry duy nhất) để loại bỏ bước ghi đè theo tên đường dẫn."
+        knowledge: "Định dạng ZIP lưu danh sách tệp trong Central Directory cho phép tồn tại nhiều mục có cùng tên; các thư viện khác nhau có thể chọn bản đầu tiên (first-win) hoặc bản cuối cùng (last-win) khi đọc hay giải nén. Sự bất đồng nhất này (archive parser differential) giúp kẻ tấn công giấu nội dung sạch cho máy quét đọc trước rồi để bộ giải nén ghi đè bằng payload độc hại ở vị trí sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bộ chuyển đổi định dạng dùng hai thư viện parser khác nhau ở bước kiểm tra và bước xử lý; hai parser diễn giải cùng một tệp theo cách khác nhau khiến nội dung bị bỏ qua kiểm tra an toàn."
+        resolve: "Hợp nhất kiến trúc để bước xác thực bảo mật và bước trích xuất sử dụng cùng một thư viện parser với cùng phiên bản và cấu hình, hoặc thực hiện tái tạo nội dung chuẩn hóa (CDR / re-serialize sang định dạng sạch) ngay sau khi parse ở cửa vào rồi chỉ chuyển bản sạch đó cho hệ thống phía sau. Bổ sung kiểm thử đối chiếu với tệp dị dạng nếu bắt buộc có nhiều thành phần đọc lại dữ liệu."
+        knowledge: "Hiện tượng parser differential xảy ra khi hai bộ phân tích khác nhau áp dụng quy tắc xử lý lỗi, độ lệch offset hoặc ưu tiên cấu trúc khác nhau trên cùng một luồng byte (như giữa scanner và backend parser). Tái tạo nội dung sạch (Content Disarm and Reconstruction) ở ranh giới vào bảo đảm mọi thành phần nội bộ chỉ tiêu thụ một biểu diễn chuẩn tắc duy nhất không còn phần mơ hồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng lưu tệp tải lên trong bucket dùng chung với quyền đọc rộng; tên object ngẫu nhiên nhưng policy IAM cho phép worker của tenant này đọc dữ liệu của tenant khác."
+        resolve: "Siết chặt phân quyền IAM theo nguyên tắc đặc quyền tối thiểu và phân tách theo tenant: dùng prefix key gắn tenant_id kết hợp IAM condition hoặc Session Policy ràng buộc truy cập chỉ vào prefix của tenant đang xử lý, hoặc dùng bucket và KMS key riêng cho từng tenant có độ nhạy cảm cao. Không phụ thuộc vào tính ngẫu nhiên của object key để thay thế ranh giới phân quyền trên hạ tầng lưu trữ."
+        knowledge: "Tên đối tượng ngẫu nhiên chỉ chống đoán mò đường dẫn chứ không ngăn được truy vấn liệt kê (ListObjects) hoặc truy cập chéo khi policy IAM cấp quyền đọc trên toàn bucket. Nếu một worker xử lý tệp cho tenant A bị khai thác lỗ hổng parser, quyền IAM quá rộng sẽ cho phép kẻ tấn công đọc toàn bộ tệp của mọi tenant khác trong cùng bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ xử lý tài liệu ghi toàn bộ nội dung lỗi parse, đường dẫn nội bộ và một phần dữ liệu đầu vào vào log; log tập trung trở thành nơi lưu trữ PII và nội dung độc hại."
+        resolve: "Chuẩn hóa log lỗi parse để chỉ ghi mã lỗi phân loại, ID tác vụ, hash SHA-256 của tệp, kích thước, định dạng khai báo và tên phiên bản parser; tuyệt đối không dump raw payload, chuỗi văn bản trích xuất hay đường dẫn hệ thống nhạy cảm vào log tập trung. Nếu cần lưu mẫu lỗi phục vụ điều tra, mã hóa và lưu riêng tệp vào vùng cách ly có kiểm soát truy cập chặt và tự động xóa theo TTL."
+        knowledge: "Nhật ký lỗi chứa dữ liệu đầu vào chưa lọc vừa làm rò rỉ dữ liệu cá nhân (PII) hay bí mật khách hàng sang hệ thống log vốn có nhiều người truy cập hơn, vừa có nguy cơ gây Log Injection hoặc kích hoạt lỗi hiển thị trên công cụ xem log. Tách biệt siêu dữ liệu chẩn đoán khỏi mẫu hiện vật thô giúp vừa gỡ lỗi hiệu quả vừa bảo vệ tính riêng tư và an toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống tiếp nhận tệp từ đối tác cần xử lý khẩn cấp sau khi parser phát hiện crash lặp lại; nhóm vận hành chưa có thông tin về định dạng, phiên bản thư viện, hash tệp và phạm vi worker bị ảnh hưởng."
+        resolve: "Trước mỗi phiên parse, gắn correlation ID, file_sha256, định dạng nhận diện, ID đối tác và parser_name/parser_version vào ngữ cảnh telemetry (metrics, structured log và trace) của worker để truy xuất tức thì khi sự cố xảy ra. Thiết lập playbook ứng phó sự cố: cách ly ngay tệp theo hash, xác định phạm vi worker chạy phiên bản thư viện bị lỗi qua SBOM, bảo toàn mẫu trong quarantine để tái hiện trong sandbox và phối hợp nâng cấp hoặc áp dụng rule chặn tạm thời."
+        knowledge: "Khả năng quan sát (observability) và quản lý danh mục thành phần phần mềm (SBOM) quyết định tốc độ khoanh vùng và xử lý sự cố zero-day hay poison pill trên parser. Khi không gắn được hash hiện vật với phiên bản thư viện xử lý tương ứng, đội vận hành không thể phân biệt lỗi đơn lẻ với chiến dịch tấn công có chủ đích hay xác định chính xác nhóm dịch vụ cần vá khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []

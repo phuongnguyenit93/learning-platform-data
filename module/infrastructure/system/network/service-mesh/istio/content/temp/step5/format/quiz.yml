@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Istio, Sidecar Mode và Ambient Mode"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính khi đưa dịch vụ Kubernetes vào Istio service mesh là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay Kubernetes scheduler để quyết định node chạy từng Pod."
+            explanation: "Sai vì việc lập lịch Pod lên node vẫn do `kube-scheduler` của Kubernetes đảm nhiệm, không phải chức năng của service mesh Istio."
+          - id: B
+            answer: "Điều phối traffic, áp bảo mật và quan sát giữa các dịch vụ."
+            explanation: "Đúng vì Istio tách lớp quản lý mạng dịch vụ khỏi mã ứng dụng, cung cấp định tuyến L4/L7, mTLS cùng chính sách phân quyền và telemetry thống nhất."
+          - id: C
+            answer: "Thay container runtime để thực thi code ứng dụng trong Pod."
+            explanation: "Sai vì container được khởi chạy bởi CRI như containerd hoặc CRI-O; Istio chỉ can thiệp tầng mạng proxy xung quanh ứng dụng."
+          - id: D
+            answer: "Thay PersistentVolume để lưu trạng thái chung giữa dịch vụ."
+            explanation: "Sai vì Istio xử lý giao tiếp mạng giữa các dịch vụ, không thay thế cơ chế lưu trữ bền vững như PersistentVolume trong Kubernetes."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong kiến trúc Istio, thành phần nào phân phối cấu hình và hỗ trợ cấp chứng thư workload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Envoy ingress gateway làm control plane và ký mọi manifest."
+            explanation: "Sai vì Envoy ingress gateway thuộc data plane ở biên cluster để nhận lưu lượng vào, không phải control plane cấp phát chứng thư hay đẩy cấu hình."
+          - id: B
+            answer: "CoreDNS trực tiếp cấp chứng thư mTLS cho từng service."
+            explanation: "Sai vì CoreDNS chỉ phân giải tên miền DNS nội bộ cluster, không đóng vai trò CA cấp phát chứng thư mTLS cho workload."
+          - id: C
+            answer: "istiod đảm nhiệm control plane, xDS và chức năng CA mesh."
+            explanation: "Đúng vì `istiod` hợp nhất chức năng dịch tài nguyên Istio sang cấu hình xDS cho data plane và hoạt động như Certificate Authority cấp, ký chứng thư danh tính workload."
+          - id: D
+            answer: "kube-proxy làm control plane và gửi route theo giao thức xDS."
+            explanation: "Sai vì `kube-proxy` chỉ duy trì luật iptables/IPVS cho Kubernetes Service ở node, không sử dụng giao thức xDS hay làm control plane của Istio."
+        correctAnswerId: C
+      - index: 2
+        question: "Ở sidecar mode, Envoy được triển khai gần ứng dụng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proxy chạy duy nhất ở control plane cho mọi Pod ứng dụng."
+            explanation: "Sai vì chạy một proxy tập trung ở control plane không phải mô hình sidecar và sẽ không chặn được lưu lượng trực tiếp tại từng Pod."
+          - id: B
+            answer: "Envoy chạy cùng Pod để xử lý traffic inbound/outbound."
+            explanation: "Đúng vì trong sidecar mode, container `istio-proxy` (Envoy) được tiêm vào cùng Pod, dùng chung network namespace và chặn lưu lượng vào/ra qua iptables hoặc eBPF."
+          - id: C
+            answer: "Proxy chạy trong CoreDNS và chỉ thấy các truy vấn DNS."
+            explanation: "Sai vì Envoy sidecar chặn toàn bộ lưu lượng TCP/HTTP của Pod ứng dụng, không nằm trong CoreDNS."
+          - id: D
+            answer: "Proxy chạy thay tiến trình ứng dụng ở container chính."
+            explanation: "Sai vì sidecar chạy song song như một container phụ bên cạnh container ứng dụng chính chứ không thay thế ứng dụng."
+        correctAnswerId: B
+      - index: 3
+        question: "Namespace đã gắn nhãn istio-injection=enabled nhưng Pod cũ chưa có sidecar. Thao tác nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo lại Pod để webhook injection tác động tới Pod mới."
+            explanation: "Đúng vì MutatingAdmissionWebhook của Istio chỉ can thiệp tại thời điểm Pod được tạo mới (CREATE), nên cần rollout/tạo lại Pod để sidecar được tiêm vào."
+          - id: B
+            answer: "Đợi istiod tự thêm container vào Pod đang hoạt động."
+            explanation: "Sai vì Kubernetes không cho phép thêm container sidecar chuẩn vào một Pod đang chạy bằng cơ chế sidecar injection thông thường."
+          - id: C
+            answer: "Chỉ khởi động lại CoreDNS để sidecar xuất hiện trong Pod."
+            explanation: "Sai vì CoreDNS chỉ xử lý phân giải tên miền, khởi động lại CoreDNS không kích hoạt webhook injection lên các Pod ứng dụng."
+          - id: D
+            answer: "Cấp thêm IP cho Service để kích hoạt injection trên Pod cũ."
+            explanation: "Sai vì Service chỉ là lớp trừu tượng định tuyến mạng, thay đổi IP Service không làm thay đổi spec của các Pod đang chạy."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong sidecar mode, xDS chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng bộ route, listener, cluster và endpoint tới Envoy."
+            explanation: "Đúng vì xDS (RDS, LDS, CDS, EDS...) là bộ API gRPC mà `istiod` dùng để đẩy cấu hình định tuyến, listener, upstream cluster và danh sách endpoint động tới Envoy."
+          - id: B
+            answer: "Chuyển nội dung HTTP giữa hai ứng dụng qua cổng 443."
+            explanation: "Sai vì xDS là kênh điều khiển giữa control plane (`istiod`) và Envoy, không phải kênh truyền dữ liệu HTTP giữa hai ứng dụng."
+          - id: C
+            answer: "Tạo PersistentVolume cho từng container của ứng dụng."
+            explanation: "Sai vì xDS thuộc giao thức cấu hình proxy Envoy, hoàn toàn không quản lý lưu trữ hay PersistentVolume."
+          - id: D
+            answer: "Thay thuật toán scheduling của Kubernetes khi Pod bị evict."
+            explanation: "Sai vì xDS chỉ cấu hình data plane Envoy, không tác động tới cơ chế lập lịch hay thu hồi Pod của Kubernetes."
+        correctAnswerId: A
+      - index: 5
+        question: "Muốn tham gia Istio ambient bằng nhãn namespace thông dụng, chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "istio-injection=enabled để bật dataplane không sidecar."
+            explanation: "Sai vì `istio-injection=enabled` là nhãn kích hoạt cơ chế tiêm container sidecar truyền thống, không phải ambient mode."
+          - id: B
+            answer: "istio.io/rev=ambient để đặt chính sách ingress toàn cục."
+            explanation: "Sai vì nhãn `istio.io/rev` dùng để chọn bản cài đặt (revision) control plane khi nâng cấp canary, không bật chế độ ambient dataplane."
+          - id: C
+            answer: "sidecar.istio.io/inject=true để chạy ztunnel từng Pod."
+            explanation: "Sai vì `sidecar.istio.io/inject` điều khiển việc tiêm Envoy sidecar theo Pod, còn ztunnel chạy dạng DaemonSet theo node."
+          - id: D
+            answer: "Nhãn istio.io/dataplane-mode=ambient để tham gia mesh."
+            explanation: "Đúng vì gắn nhãn `istio.io/dataplane-mode=ambient` lên namespace (hoặc Pod) sẽ đưa workload vào mesh không sidecar thông qua ztunnel trên node."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong ambient mode, vai trò chính của ztunnel là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proxy theo Pod xử lý mọi HTTP header và route L7."
+            explanation: "Sai vì `ztunnel` chạy theo từng node (DaemonSet) và chỉ xử lý tầng L4/HBONE chứ không phân tích HTTP header L7."
+          - id: B
+            answer: "Proxy gateway ngoài cluster xử lý Internet ingress."
+            explanation: "Sai vì xử lý lưu lượng vào từ Internet là nhiệm vụ của Istio Ingress Gateway, không phải `ztunnel`."
+          - id: C
+            answer: "Proxy trong istiod xử lý toàn bộ TLS từ client công cộng."
+            explanation: "Sai vì `istiod` thuộc control plane không đứng trên đường truyền dữ liệu, còn `ztunnel` là agent data plane chạy trên từng worker node."
+          - id: D
+            answer: "Proxy theo node thực hiện mTLS, định tuyến và policy L4."
+            explanation: "Đúng vì `ztunnel` (Zero Trust Tunnel) chạy mỗi node một bản, chịu trách nhiệm danh tính workload, mã hóa mTLS qua HBONE, chuyển tiếp L4 và áp AuthorizationPolicy tầng L4."
+        correctAnswerId: D
+      - index: 7
+        question: "HBONE trong Istio ambient được dùng chủ yếu cho tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tunnel mã hóa giữa các proxy dữ liệu trong mesh."
+            explanation: "Đúng vì HBONE (HTTP-Based Overlay Network Encapsulation) sử dụng HTTP/2 CONNECT bọc trong mTLS trên cổng 15008 để thiết lập đường hầm an toàn giữa ztunnel, waypoint và sidecar."
+          - id: B
+            answer: "Mã hóa riêng file cấu hình của Kubernetes API server."
+            explanation: "Sai vì bảo mật tệp etcd/manifest của API server do cơ chế encryption-at-rest của Kubernetes đảm nhiệm, không phải giao thức HBONE."
+          - id: C
+            answer: "Phân giải DNS cho Service có nhiều endpoint khác nhau."
+            explanation: "Sai vì HBONE là giao thức đường hầm truyền tải gói tin TCP/HTTP trong ambient mesh, không làm nhiệm vụ phân giải DNS."
+          - id: D
+            answer: "Phân phối container image tới node không có registry."
+            explanation: "Sai vì HBONE vận chuyển lưu lượng ứng dụng qua tunnel mTLS giữa các proxy, không liên quan đến kéo hoặc phân phối container image."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi cần định tuyến HTTP và chính sách L7 trong ambient mode, thành phần nào cần thêm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ztunnel tự đọc HTTP path và áp chính sách L7 mặc định."
+            explanation: "Sai vì `ztunnel` cố ý giữ thiết kế gọn nhẹ ở Layer 4 để giảm chi phí CPU/RAM, không giải mã hay xử lý logic HTTP Layer 7."
+          - id: B
+            answer: "Waypoint Envoy xử lý route và policy HTTP ở Layer 7."
+            explanation: "Đúng vì trong kiến trúc ambient, các tính năng Layer 7 (VirtualService HTTP routing, fault injection, AuthorizationPolicy L7) được tách riêng sang Waypoint proxy dựa trên Envoy."
+          - id: C
+            answer: "CoreDNS áp luật HTTP dựa trên hostname của request."
+            explanation: "Sai vì CoreDNS chỉ xử lý truy vấn DNS ở tầng tên miền, không thấy được HTTP request hay áp luật L7."
+          - id: D
+            answer: "Kube-proxy áp luật HTTP dựa trên header và method."
+            explanation: "Sai vì `kube-proxy` chỉ chuyển tiếp gói tin L4 theo IP/port của Service, không có khả năng đọc HTTP header hay method."
+        correctAnswerId: B
+      - index: 9
+        question: "Workload ambient dùng ztunnel mà không gắn waypoint. Tính năng nào thường chưa có ở tầng đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa mTLS giữa các workload đã gia nhập ambient mesh."
+            explanation: "Sai vì `ztunnel` đã thực hiện mã hóa mTLS qua HBONE giữa các workload trong ambient mesh ngay cả khi chưa có waypoint."
+          - id: B
+            answer: "Xác thực danh tính peer ở đường truyền do ztunnel bảo vệ."
+            explanation: "Sai vì `ztunnel` nắm giữ chứng thư danh tính SPIFFE của từng Pod trên node nên vẫn xác thực được danh tính peer ở tầng truyền tải."
+          - id: C
+            answer: "Route theo HTTP path và kiểm tra HTTP method tại L7."
+            explanation: "Đúng vì chỉ có `ztunnel` (tầng L4) thì không phân tích HTTP payload nên chưa thể định tuyến theo URL path hay lọc theo HTTP method nếu thiếu waypoint proxy."
+          - id: D
+            answer: "Policy L4 dựa trên danh tính nguồn và port dịch vụ."
+            explanation: "Sai vì kiểm soát truy cập L4 theo principal nguồn, namespace và cổng đích được `ztunnel` hỗ trợ trực tiếp."
+        correctAnswerId: C
+      - index: 10
+        question: "Dịch vụ sidecar và dịch vụ ambient cùng thuộc một Istio mesh. Nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai mode không thể giao tiếp trừ khi tắt mTLS toàn mesh."
+            explanation: "Sai vì cả Envoy sidecar (phiên bản hỗ trợ ambient) lẫn `ztunnel`/waypoint đều hiểu giao thức HBONE và dùng chung hệ thống chứng thư từ `istiod` nên vẫn giao tiếp mTLS bình thường."
+          - id: B
+            answer: "Sidecar luôn phải đổi thành waypoint cho mọi Pod ambient."
+            explanation: "Sai vì các Pod dùng sidecar giữ nguyên kiến trúc sidecar của mình và vẫn nói chuyện được với Pod ở chế độ ambient."
+          - id: C
+            answer: "Workload sidecar vẫn tương tác được với ambient trong cùng mesh."
+            explanation: "Đúng vì Istio thiết kế khả năng tương tác chéo giữa sidecar và ambient qua HBONE/mTLS cùng chung control plane `istiod`, hỗ trợ chuyển đổi từng phần."
+          - id: D
+            answer: "Ambient chỉ hoạt động ở cluster không hề có sidecar."
+            explanation: "Sai vì Istio hỗ trợ chạy song song cả namespace dùng sidecar lẫn namespace dùng ambient trong cùng một cluster."
+        correctAnswerId: C
+      - index: 11
+        question: "Service có waypoint cho HTTP, nhưng client gọi thẳng Pod IP, bỏ qua đường Service. Rủi ro nào cần xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Istiod sẽ tự thêm waypoint vào Pod đích ngay tức thì."
+            explanation: "Sai vì waypoint không được tiêm vào Pod đích như sidecar mà là thành phần proxy riêng được điều hướng khi đi qua Service (hoặc workload được gắn waypoint)."
+          - id: B
+            answer: "Ztunnel vẫn tự thực thi mọi kiểm tra HTTP header như waypoint."
+            explanation: "Sai vì `ztunnel` không đọc HTTP header, nên nếu luồng đi bỏ qua waypoint thì các luật kiểm tra L7 không được áp dụng."
+          - id: C
+            answer: "Kube-proxy luôn viết lại Pod IP thành Service để giữ L7."
+            explanation: "Sai vì `kube-proxy` chỉ dịch chiều ngược lại từ ClusterIP của Service sang Pod IP, không biến kết nối Pod IP trực tiếp thành kết nối Service."
+          - id: D
+            answer: "Đường đi có thể không qua waypoint nên bỏ qua L7 policy."
+            explanation: "Đúng vì khi waypoint gắn ở cấp Service (hoặc traffic đi thẳng Pod IP ngoài luồng định tuyến Service), gói tin chỉ qua `ztunnel` L4 mà không ghé waypoint, dẫn tới bỏ sót các L7 policy."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Điều phối Lưu lượng, Connection Pool và Khả năng chịu lỗi"
+    questions:
+      - index: 0
+        question: "Muốn chuyển 10% request từ reviews v1 sang v2 ở sidecar mesh dùng API Istio. Chọn cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "VirtualService route tới hai subset với weight 90/10."
+            explanation: "Đúng vì `VirtualService` cho phép chia tỷ lệ lưu lượng HTTP theo `weight` giữa các điểm đích `subset` (ví dụ `v1` nhận `weight: 90` và `v2` nhận `weight: 10`)."
+          - id: B
+            answer: "DestinationRule chỉ định mỗi Pod dùng CPU theo tỷ lệ 90/10."
+            explanation: "Sai vì `DestinationRule` cấu hình chính sách lưu lượng sau khi chọn đích (subset, load balancer, TLS, outlier detection), không chia tỷ lệ request hay giới hạn CPU Pod."
+          - id: C
+            answer: "PeerAuthentication phân phối kết nối mTLS theo tỷ lệ 90/10."
+            explanation: "Sai vì `PeerAuthentication` chỉ quy định chế độ xác thực mTLS (STRICT/PERMISSIVE/DISABLE), không điều phối chia tải giữa các phiên bản."
+          - id: D
+            answer: "RequestAuthentication chọn phiên bản dựa trên JWT issuer."
+            explanation: "Sai vì `RequestAuthentication` dùng để xác thực chữ ký và thông tin JWT ở tầng đầu vào, không chia tỷ lệ lưu lượng sang các subset."
+        correctAnswerId: A
+      - index: 1
+        question: "DestinationRule khai báo subset v2 cho Service reviews dựa trên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa trên nhãn Pod như version: v2 để nhóm các endpoint."
+            explanation: "Đúng vì mỗi `subset` trong `DestinationRule` định nghĩa trường `labels` (chẳng hạn `version: v2`) để lọc các Pod endpoint thuộc tập đó."
+          - id: B
+            answer: "Tên Deployment được ghép trực tiếp từ giá trị TLS SNI."
+            explanation: "Sai vì `DestinationRule` không dựa vào tên Deployment hay chuỗi SNI để tự suy ra nhóm Pod cho `subset`."
+          - id: C
+            answer: "Tên namespace của client gọi tới service đích."
+            explanation: "Sai vì `subset` phân loại các phiên bản của chính service đích dựa trên nhãn của Pod đích, không dựa vào namespace của phía gọi."
+          - id: D
+            answer: "Số port trên Service để phân chia phiên bản ứng dụng."
+            explanation: "Sai vì `subset` nhóm các endpoint theo label selector của Pod chứ không chia phiên bản bằng số port."
+        correctAnswerId: A
+      - index: 2
+        question: "VirtualService định tuyến đến subset v2 nhưng DestinationRule chưa định nghĩa v2. Hệ quả nào khả dĩ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Envoy sẽ tự tạo Deployment v2 để hoàn thành routing."
+            explanation: "Sai vì Envoy chỉ là proxy dữ liệu, không có quyền hay chức năng tạo Deployment Kubernetes."
+          - id: B
+            answer: "Istiod sẽ đổi v2 thành v1 mà không cần cập nhật policy."
+            explanation: "Sai vì `istiod` không tự ý chuyển hướng sang subset khác khi cấu hình tham chiếu tới một subset không tồn tại."
+          - id: C
+            answer: "Route thiếu subset hợp lệ nên có thể gặp lỗi 503."
+            explanation: "Đúng vì Envoy không tìm thấy cluster tương ứng cho `subset: v2` (hoặc không có endpoint hợp lệ), dẫn tới trả lỗi `503 Service Unavailable` (NR/UH)."
+          - id: D
+            answer: "Kubernetes tự đổi nhãn v1 sang v2 của toàn bộ Pod."
+            explanation: "Sai vì Istio/Kubernetes không tự sửa label trên các Pod đang chạy để khớp với cấu hình VirtualService."
+        correctAnswerId: C
+      - index: 3
+        question: "Để gửi yêu cầu có HTTP header x-canary=yes đến v2, Istio dùng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DestinationRule tls.mode khớp x-canary rồi thay subset."
+            explanation: "Sai vì `DestinationRule` không có cơ chế kiểm tra HTTP header của từng request để chọn subset."
+          - id: B
+            answer: "VirtualService match HTTP header rồi route tới v2."
+            explanation: "Đúng vì trong `VirtualService`, khối `http[].match[].headers` cho phép so khớp header `x-canary: { exact: yes }` và định tuyến trực tiếp tới `subset: v2`."
+          - id: C
+            answer: "PeerAuthentication mtls.mode khớp header rồi chọn Pod v2."
+            explanation: "Sai vì `PeerAuthentication` hoạt động ở tầng xác thực TLS kết nối, không đọc HTTP header để định tuyến."
+          - id: D
+            answer: "ServiceEntry endpoints khớp header để sửa nhãn Pod."
+            explanation: "Sai vì `ServiceEntry` chỉ đăng ký dịch vụ ngoài mesh vào registry của Istio, không đọc HTTP header hay sửa nhãn Pod."
+        correctAnswerId: B
+      - index: 4
+        question: "Một VirtualService có nhiều quy tắc HTTP match cùng đúng với request. Istio chọn route nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rule match đầu tiên theo thứ tự trong VirtualService."
+            explanation: "Đúng vì Envoy đánh giá danh sách khối `http` trong `VirtualService` từ trên xuống dưới và áp dụng quy tắc đầu tiên thỏa mãn điều kiện khớp."
+          - id: B
+            answer: "Quy tắc khớp cuối cùng vì nó ghi đè quy tắc trước."
+            explanation: "Sai vì thứ tự đánh giá là first-match wins; quy tắc khớp đầu tiên được chọn ngay nên quy tắc phía sau không ghi đè."
+          - id: C
+            answer: "Quy tắc có trọng số lớn nhất bất kể thứ tự match."
+            explanation: "Sai vì `weight` chỉ dùng để chia tải giữa các điểm đến bên trong một quy tắc route đã được chọn, không dùng để chọn giữa các khối `match` khác nhau."
+          - id: D
+            answer: "Quy tắc được sắp lại theo tên Pod trước khi route."
+            explanation: "Sai vì Istio giữ nguyên thứ tự khai báo trong manifest `VirtualService`, không sắp xếp lại theo tên Pod."
+        correctAnswerId: A
+      - index: 5
+        question: "Muốn hạn chế số kết nối upstream mà Envoy tạo ra cho Service. Nên cấu hình phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "VirtualService http.match.uri với tiền tố tên endpoint."
+            explanation: "Sai vì `http.match.uri` chỉ dùng để khớp đường dẫn URL khi định tuyến, không giới hạn số lượng kết nối đồng thời tới upstream."
+          - id: B
+            answer: "PeerAuthentication mtls.mode với giá trị STRICT."
+            explanation: "Sai vì `PeerAuthentication` chỉ quy định bắt buộc mTLS ở chiều đến, không giới hạn kích thước pool kết nối upstream."
+          - id: C
+            answer: "RequestAuthentication jwtRules.audiences theo tên upstream."
+            explanation: "Sai vì `RequestAuthentication` kiểm tra claim `aud` trong JWT token, không liên quan đến kiểm soát connection pool."
+          - id: D
+            answer: "DestinationRule connectionPool giới hạn kết nối upstream."
+            explanation: "Đúng vì `trafficPolicy.connectionPool` trong `DestinationRule` cho phép đặt `tcp.maxConnections`, `http.http1MaxPendingRequests` hoặc `http2MaxRequests` để thực hiện circuit breaking."
+        correctAnswerId: D
+      - index: 6
+        question: "Một Pod upstream liên tục trả 5xx; muốn tạm loại endpoint khỏi pool cân bằng. Dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "VirtualService http.rewrite để đổi URI lỗi thành URI khác."
+            explanation: "Sai vì `http.rewrite` chỉ viết lại URL trước khi chuyển tiếp chứ không phát hiện lỗi 5xx hay cô lập Pod upstream đang hỏng."
+          - id: B
+            answer: "DestinationRule outlierDetection tạm loại endpoint lỗi."
+            explanation: "Đúng vì `trafficPolicy.outlierDetection` trong `DestinationRule` theo dõi lỗi liên tiếp (`consecutive5xxErrors`, `consecutiveGatewayErrors`) và đẩy endpoint bất thường ra khỏi pool trong thời gian `baseEjectionTime`."
+          - id: C
+            answer: "PeerAuthentication chuyển mTLS từ STRICT sang PERMISSIVE."
+            explanation: "Sai vì thay đổi chế độ mTLS không giúp phát hiện hay cô lập một endpoint đang trả mã lỗi HTTP 5xx."
+          - id: D
+            answer: "Telemetry customTags để thay nhãn metric cho endpoint lỗi."
+            explanation: "Sai vì `Telemetry` chỉ tùy chỉnh dữ liệu quan sát (metrics/logs/traces), không tác động đến hành vi cân bằng tải."
+        correctAnswerId: B
+      - index: 7
+        question: "Retry tự động một POST tạo đơn không có idempotency key có nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn an toàn vì Envoy chỉ retry khi chưa mở TCP connection."
+            explanation: "Sai vì chính sách retry mặc định của Envoy/Istio thường kích hoạt cả với các lỗi như `reset`, `retriable-4xx`, `5xx` hoặc timeout sau khi request đã được gửi tới server."
+          - id: B
+            answer: "Không bao giờ được Istio phép cấu hình retry cho HTTP POST."
+            explanation: "Sai vì Istio cho phép cấu hình `retries` trên mọi route HTTP kể cả `POST`; người vận hành phải tự đánh giá tính an toàn."
+          - id: C
+            answer: "Tự hoàn tác lần ghi đầu bằng transaction chung của mesh."
+            explanation: "Sai vì service mesh hoạt động ở tầng truyền tải/HTTP và không có cơ chế rollback giao dịch nghiệp vụ ở database của ứng dụng."
+          - id: D
+            answer: "Có thể nhân đôi đơn nếu lần đầu đã ghi thành công nhưng response mất."
+            explanation: "Đúng vì khi server đã xử lý ghi đơn thành công nhưng kết nối bị ngắt hoặc timeout trước khi client/Envoy nhận được phản hồi, việc retry gửi lại `POST` không idempotent sẽ tạo đơn hàng trùng lặp."
+        correctAnswerId: D
+      - index: 8
+        question: "Muốn giới hạn thời gian xử lý của một HTTP request khi dùng API Istio. Đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DestinationRule trafficPolicy.loadBalancer cho HTTP route."
+            explanation: "Sai vì `loadBalancer` trong `DestinationRule` chỉ định thuật toán chọn endpoint (như `ROUND_ROBIN`, `LEAST_REQUEST`), không đặt timeout cho HTTP request."
+          - id: B
+            answer: "VirtualService http.timeout cho route ứng dụng tương ứng."
+            explanation: "Đúng vì trường `timeout` trong khối route `http` của `VirtualService` giới hạn tổng thời gian chờ phản hồi cho request (lưu ý cần cân chỉnh phù hợp nếu kết hợp cùng `retries`)."
+          - id: C
+            answer: "PeerAuthentication mtls.mode cho workload được gọi."
+            explanation: "Sai vì `PeerAuthentication` chỉ kiểm soát cấu hình mTLS inbound, không có thuộc tính timeout xử lý HTTP request."
+          - id: D
+            answer: "ServiceEntry location để giới hạn thời gian chờ."
+            explanation: "Sai vì `ServiceEntry.spec.location` chỉ phân biệt dịch vụ nằm trong (`MESH_INTERNAL`) hay ngoài (`MESH_EXTERNAL`) mesh, không cấu hình timeout."
+        correctAnswerId: B
+      - index: 9
+        question: "Thử nghiệm độ bền khi backend phản hồi chậm, muốn chủ động thêm độ trễ một số request. Dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "VirtualService fault.delay với một tỷ lệ request."
+            explanation: "Đúng vì `fault.delay` trong `VirtualService` (kết hợp `percentage` và `fixedDelay`) cho phép tiêm độ trễ nhân tạo trên đường truyền HTTP để kiểm thử khả năng chịu lỗi của hệ thống."
+          - id: B
+            answer: "DestinationRule subsets.labels để trì hoãn scheduler."
+            explanation: "Sai vì `subsets.labels` chỉ dùng để chọn các Pod khớp nhãn, không tạo độ trễ hay can thiệp vào scheduler."
+          - id: C
+            answer: "AuthorizationPolicy action DENY để tạo độ trễ từng request."
+            explanation: "Sai vì `AuthorizationPolicy` với action `DENY` từ chối ngay request bằng mã 403 chứ không giữ chậm phản hồi."
+          - id: D
+            answer: "PeerAuthentication mtls.mode để giả lập delay HTTP."
+            explanation: "Sai vì `PeerAuthentication` không có tính năng fault injection hay trì hoãn HTTP request."
+        correctAnswerId: A
+      - index: 10
+        question: "Bật HTTP traffic mirroring tới bản canary. Cách hoạt động chuẩn của mirror là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay route chính bằng canary rồi trả response của mirror."
+            explanation: "Sai vì như vậy là chuyển hẳn lưu lượng sang canary chứ không phải mirroring (shadowing)."
+          - id: B
+            answer: "Chờ cả hai response và luôn chọn kết quả nhanh hơn."
+            explanation: "Sai vì Envoy gửi bản sao bất đồng bộ (fire-and-forget) và bỏ qua hoàn toàn response trả về từ service mirror."
+          - id: C
+            answer: "Gửi bản sao best-effort, trả response từ route gốc."
+            explanation: "Đúng vì traffic mirroring nhân bản request sang bản canary theo cơ chế best-effort (không chặn luồng chính) để thử nghiệm tải/log thực tế trong khi client vẫn nhận response từ route gốc."
+          - id: D
+            answer: "Buộc canary trả ACK rồi mới thực hiện route ban đầu."
+            explanation: "Sai vì nếu đợi canary xác nhận mới gọi route chính thì độ trễ và lỗi ở bản canary sẽ ảnh hưởng trực tiếp đến người dùng thật."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Ingress Gateway, Egress và ServiceEntry"
+    questions:
+      - index: 0
+        question: "Dùng Istio Gateway và VirtualService CRD để mở ingress cho app. Quan hệ chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gateway nhận traffic; VirtualService điều phối route đích."
+            explanation: "Đúng vì tài nguyên `Gateway` cấu hình cổng lắng nghe, giao thức và TLS ở biên, còn `VirtualService` gắn vào `gateways` đó để định nghĩa quy tắc khớp host/path và trỏ về Service bên trong."
+          - id: B
+            answer: "DestinationRule trực tiếp mở cổng public mà không cần Gateway."
+            explanation: "Sai vì `DestinationRule` chỉ cấu hình chính sách đến service đích chứ không mở cổng lắng nghe biên cluster."
+          - id: C
+            answer: "AuthorizationPolicy tạo LoadBalancer rồi tự chỉ route HTTP."
+            explanation: "Sai vì `AuthorizationPolicy` là chính sách kiểm soát truy cập, không khởi tạo LoadBalancer hay định tuyến HTTP."
+          - id: D
+            answer: "Sidecar annotation tự sinh DNS công cộng cho mọi workload."
+            explanation: "Sai vì annotation trên Pod chỉ tùy chỉnh hành vi tiêm sidecar, không quản lý bản ghi DNS công cộng hay ingress."
+        correctAnswerId: A
+      - index: 1
+        question: "Ingress gateway cần kết thúc HTTPS để xem HTTP path. Cấu hình TLS phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng TLS passthrough nhưng vẫn match HTTP path tại gateway."
+            explanation: "Sai vì ở chế độ `PASSTHROUGH`, gateway không giải mã TLS nên không thể đọc được HTTP path bên trong gói tin mã hóa."
+          - id: B
+            answer: "Gateway terminate TLS bằng cert hợp lệ rồi định tuyến HTTP."
+            explanation: "Đúng vì cấu hình `tls.mode: SIMPLE` (kèm Secret/credentialName chứa chứng thư) tại `Gateway` giúp giải mã HTTPS ngay tại ingress để `VirtualService` đọc HTTP path và định tuyến."
+          - id: C
+            answer: "Gửi HTTP từ client lên cổng 443 mà không cấu hình TLS."
+            explanation: "Sai vì cổng 443 chuẩn dành cho HTTPS có mã hóa TLS; gửi HTTP thuần không đáp ứng yêu cầu bảo mật kết thúc HTTPS."
+          - id: D
+            answer: "Chuyển chứng thư private key sang Pod client để giải mã."
+            explanation: "Sai vì phía client ngoài Internet là nơi khởi tạo kết nối HTTPS, không nhận private key của server để giải mã tại phía client."
+        correctAnswerId: B
+      - index: 2
+        question: "Muốn khai báo dịch vụ HTTPS ngoài cluster cho registry Istio. Sử dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ServiceEntry thêm host ngoài cluster vào registry của Istio."
+            explanation: "Đúng vì `ServiceEntry` bổ sung các host hoặc IP bên ngoài (như API đối tác HTTPS) vào service registry nội bộ của Istio để Envoy nhận diện, áp policy và theo dõi telemetry."
+          - id: B
+            answer: "DestinationRule tạo namespace Kubernetes mới ngoài cluster."
+            explanation: "Sai vì `DestinationRule` không tạo namespace Kubernetes và cũng không đăng ký dịch vụ ngoài cluster vào registry."
+          - id: C
+            answer: "RequestAuthentication khai báo IP router của Internet gateway."
+            explanation: "Sai vì `RequestAuthentication` chỉ dùng để xác thực JWT token, không đăng ký dịch vụ ngoài cluster."
+          - id: D
+            answer: "PeerAuthentication tự import DNS record vào service registry."
+            explanation: "Sai vì `PeerAuthentication` cấu hình chế độ mTLS, không nạp bản ghi dịch vụ ngoài cluster vào Istio registry."
+        correctAnswerId: A
+      - index: 3
+        question: "Muốn kiểm soát tập trung traffic outbound của mesh qua một điểm. Chọn thiết kế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt mọi Service thành NodePort để traffic ra qua ingress."
+            explanation: "Sai vì `NodePort` mở cổng nhận lưu lượng từ bên ngoài vào (inbound), không phải cơ chế gom lưu lượng đi ra (egress)."
+          - id: B
+            answer: "Đổi CoreDNS sang external DNS rồi bỏ chính sách route."
+            explanation: "Sai vì thay đổi DNS không định tuyến lưu lượng ra qua một nút kiểm soát tập trung và bỏ chính sách sẽ làm mất khả năng kiểm soát egress."
+          - id: C
+            answer: "Định tuyến outbound qua egress gateway được quản lý."
+            explanation: "Đúng vì sử dụng `Istio Egress Gateway` kết hợp `ServiceEntry` và `VirtualService` giúp tập trung toàn bộ lưu lượng đi ra ngoài qua một nhóm gateway Pod riêng để kiểm toán, áp policy hoặc gắn IP nguồn cố định."
+          - id: D
+            answer: "Bật access log trên mọi Pod và coi như đã chặn egress."
+            explanation: "Sai vì access log chỉ ghi nhận sự kiện đã xảy ra để quan sát chứ không tạo nút chặn hay điểm kiểm soát outbound tập trung."
+        correctAnswerId: C
+      - index: 4
+        question: "Sidecar mesh dùng outboundTrafficPolicy REGISTRY_ONLY. Vì sao chưa thể coi đó là tường lửa chắc chắn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể bypass proxy nếu không chặn egress tại mạng."
+            explanation: "Đúng vì `REGISTRY_ONLY` chỉ thực thi bên trong sidecar Envoy; một tiến trình có quyền hoặc cấu hình bỏ qua chuyển hướng iptables/sidecar vẫn có thể gọi thẳng ra ngoài nếu thiếu `NetworkPolicy` hoặc firewall tầng mạng."
+          - id: B
+            answer: "REGISTRY_ONLY tự tạo NetworkPolicy chặn toàn bộ egress."
+            explanation: "Sai vì tùy chọn này là cấu hình cấp mesh của Istio (`MeshConfig`), không tự động sinh tài nguyên `NetworkPolicy` của Kubernetes."
+          - id: C
+            answer: "REGISTRY_ONLY tự mã hóa mọi kết nối ra Internet bằng mTLS."
+            explanation: "Sai vì tùy chọn này chỉ quyết định cho phép (`ALLOW_ANY`) hay chặn (`REGISTRY_ONLY`) các đích chưa có trong service registry của Istio."
+          - id: D
+            answer: "Mesh tự thu hồi quyền network của Pod sau khi bật tùy chọn."
+            explanation: "Sai vì Istio không tự động gỡ bỏ Linux capabilities hay thu hồi quyền mạng của Pod ở tầng kernel/CNI."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Bảo mật mTLS, PeerAuthentication, RequestAuthentication và AuthorizationPolicy"
+    questions:
+      - index: 0
+        question: "PeerAuthentication mtls.mode STRICT cho một workload yêu cầu điều gì ở kết nối đến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho cả plaintext lẫn mTLS qua proxy để dễ chuyển đổi."
+            explanation: "Sai vì cho phép cả kết nối không mã hóa (plaintext) và mTLS là hành vi của chế độ `PERMISSIVE`, không phải `STRICT`."
+          - id: B
+            answer: "Vô hiệu xác thực peer và giữ mã hóa một chiều TLS."
+            explanation: "Sai vì `STRICT` yêu cầu xác thực hai chiều (mutual TLS), cả client và server đều phải trình chứng thư hợp lệ trong mesh."
+          - id: C
+            answer: "Chuyển toàn bộ traffic sang ingress gateway trước khi chấp nhận."
+            explanation: "Sai vì `PeerAuthentication` kiểm tra giao thức mTLS ngay tại proxy của workload đích, không ép lưu lượng nội bộ phải vòng qua ingress gateway."
+          - id: D
+            answer: "Chỉ chấp nhận kết nối mTLS hợp lệ ở điểm thực thi policy."
+            explanation: "Đúng vì khi đặt `mtls.mode: STRICT`, sidecar hoặc ztunnel tại workload đích sẽ từ chối mọi kết nối plaintext và chỉ cho phép kết nối mTLS hợp lệ từ peer."
+        correctAnswerId: D
+      - index: 1
+        question: "PeerAuthentication đặt PERMISSIVE trong sidecar mesh thường có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối mọi plaintext vì chỉ mTLS được chấp nhận."
+            explanation: "Sai vì hành vi từ chối mọi plaintext là của chế độ `STRICT`, không phải `PERMISSIVE`."
+          - id: B
+            answer: "Cho phép cả mTLS và plaintext đối với kết nối đến."
+            explanation: "Đúng vì `PERMISSIVE` là chế độ chuyển tiếp linh hoạt, cho phép workload đích nhận cả kết nối đã mã hóa mTLS từ các service trong mesh lẫn kết nối plaintext từ workload chưa vào mesh."
+          - id: C
+            answer: "Chỉ cho TCP có JWT, không xét chế độ mTLS của peer."
+            explanation: "Sai vì `PeerAuthentication` không kiểm tra JWT (việc đó thuộc `RequestAuthentication`), mà chỉ quy định chấp nhận mTLS hay plaintext."
+          - id: D
+            answer: "Bắt client dùng chứng thư TLS từ CA công cộng Internet."
+            explanation: "Sai vì mTLS nội bộ mesh sử dụng chứng thư do CA của Istio (`istiod`) cấp, không bắt buộc dùng CA công cộng."
+        correctAnswerId: B
+      - index: 2
+        question: "Danh tính workload trong Istio mTLS thường gắn với đối tượng Kubernetes nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên node đang chạy Pod, kèm dung lượng CPU của node."
+            explanation: "Sai vì Pod có thể được lập lịch sang node khác bất kỳ lúc nào nên danh tính workload không gắn với tên node hay tài nguyên CPU."
+          - id: B
+            answer: "Địa chỉ IP Pod và cổng HTTP được dùng để kết nối."
+            explanation: "Sai vì IP của Pod mang tính tạm thời và thay đổi khi Pod khởi tạo lại; Istio xác thực danh tính bằng chứng thư X.509 thay vì IP."
+          - id: C
+            answer: "ServiceAccount cùng namespace tạo workload identity."
+            explanation: "Đúng vì Istio mã hóa danh tính theo chuẩn SPIFFE dạng `spiffe://<trust-domain>/ns/<namespace>/sa/<service-account>` vào trường SAN của chứng thư mTLS."
+          - id: D
+            answer: "Tên ConfigMap chứa biến môi trường của Deployment."
+            explanation: "Sai vì ConfigMap chỉ lưu dữ liệu cấu hình cho ứng dụng, không đại diện cho danh tính bảo mật của workload."
+        correctAnswerId: C
+      - index: 3
+        question: "Việc cấp và xoay vòng chứng thư mTLS workload trong Istio thường được quản lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi request cần ứng dụng tự ký root CA và cập nhật DNS."
+            explanation: "Sai vì ứng dụng không cần tự xử lý mật mã hay can thiệp DNS; mọi thao tác chứng thư diễn ra tự động giữa proxy và control plane."
+          - id: B
+            answer: "Istio hỗ trợ cấp và luân chuyển cert ngắn hạn cho proxy."
+            explanation: "Đúng vì `istio-agent` (hoặc `ztunnel`) tạo cặp khóa cục bộ, gửi CSR qua SDS tới `istiod` để nhận chứng thư ngắn hạn và tự động gia hạn/xoay vòng trước khi hết hạn."
+          - id: C
+            answer: "Các proxy tải private key chung từ Docker image của app."
+            explanation: "Sai vì nhúng private key dùng chung vào container image là lỗ hổng bảo mật nghiêm trọng và đi ngược cơ chế sinh khóa động trong bộ nhớ của Istio."
+          - id: D
+            answer: "Kube-proxy phát hành chứng thư để mọi namespace dùng chung."
+            explanation: "Sai vì `kube-proxy` không cấp phát chứng thư và Istio cấp chứng thư riêng biệt gắn theo từng `ServiceAccount` và `namespace`."
+        correctAnswerId: B
+      - index: 4
+        question: "DestinationRule tls.mode ISTIO_MUTUAL cho kết nối upstream có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt mTLS để cho phép kết nối thẳng đến workload HTTP."
+            explanation: "Sai vì muốn tắt TLS ở chiều gọi đi phải dùng `tls.mode: DISABLE`, còn `ISTIO_MUTUAL` là bật mTLS nội bộ mesh."
+          - id: B
+            answer: "Chọn certificate của browser để xác thực client Internet."
+            explanation: "Sai vì `DestinationRule` cấu hình kết nối từ proxy phía gọi tới upstream service trong mesh, không dùng chứng thư trình duyệt Internet."
+          - id: C
+            answer: "Buộc upstream dùng chứng thư public CA thay cho Istio CA."
+            explanation: "Sai vì khi muốn xác thực bằng chứng thư bên ngoài/public CA thường dùng `SIMPLE` hoặc `MUTUAL` kèm cấu hình CA riêng, không phải `ISTIO_MUTUAL`."
+          - id: D
+            answer: "Dùng chứng thư và danh tính mesh do Istio cấp cho mTLS."
+            explanation: "Đúng vì `ISTIO_MUTUAL` chỉ định Envoy sử dụng tự động bộ chứng thư SPIFFE và chuỗi tin cậy của Istio CA để bắt tay mTLS với workload upstream."
+        correctAnswerId: D
+      - index: 5
+        question: "Có AuthorizationPolicy DENY và ALLOW cùng khớp một request. Kết quả mong đợi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy tắc ALLOW có ưu tiên và bỏ qua DENY đang khớp."
+            explanation: "Sai vì theo mô hình đánh giá phân quyền của Istio, quy tắc `DENY` luôn được xét trước và không bị `ALLOW` ghi đè."
+          - id: B
+            answer: "Hai quy tắc triệt tiêu nhau nên request luôn được cho qua."
+            explanation: "Sai vì không có cơ chế triệt tiêu để mặc định cho qua; bất kỳ chính sách `DENY` nào khớp đều từ chối truy cập."
+          - id: C
+            answer: "Quy tắc DENY có ưu tiên và chặn request đang khớp."
+            explanation: "Đúng vì Istio đánh giá `CUSTOM` -> `DENY` -> `ALLOW`: nếu request khớp bất kỳ rule `DENY` nào thì bị chặn ngay với 403 bất chấp sự tồn tại của rule `ALLOW`."
+          - id: D
+            answer: "Quy tắc tạo mới hơn sẽ thắng bất kể action."
+            explanation: "Sai vì thứ tự ưu tiên phụ thuộc vào loại `action` (CUSTOM/DENY/ALLOW), không dựa trên thời điểm tạo manifest."
+        correctAnswerId: C
+      - index: 6
+        question: "Không có AuthorizationPolicy ALLOW hay DENY áp dụng cho workload. Mặc định access thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Istio mặc định chặn mọi inbound cho tới khi có ALLOW."
+            explanation: "Sai vì hành vi chặn mặc định (default deny) chỉ kích hoạt khi có ít nhất một chính sách `ALLOW` đang áp dụng lên workload đó."
+          - id: B
+            answer: "Istio tự yêu cầu JWT cho mọi request nội bộ mesh."
+            explanation: "Sai vì yêu cầu JWT chỉ phát sinh khi người dùng chủ động cấu hình `RequestAuthentication` phối hợp `AuthorizationPolicy`."
+          - id: C
+            answer: "Istio chỉ cho phép traffic từ ingress gateway bất kể policy."
+            explanation: "Sai vì khi chưa có `AuthorizationPolicy`, mọi nguồn kết nối hợp lệ theo `PeerAuthentication` đều được phép gọi tới workload."
+          - id: D
+            answer: "Mặc định được phép nếu không có policy áp dụng."
+            explanation: "Đúng vì Istio áp dụng nguyên tắc allow-all mặc định khi workload chưa bị gắn bất kỳ `AuthorizationPolicy` nào."
+        correctAnswerId: D
+      - index: 7
+        question: "Một AuthorizationPolicy ALLOW được áp dụng cho workload với một rule có điều kiện. Request không khớp rule thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request vẫn được cho qua vì ALLOW chỉ ghi log kiểm toán."
+            explanation: "Sai vì ghi log kiểm toán không chặn truy cập là đặc trưng của action `AUDIT`, còn `ALLOW` thực thi chặn ngầm định với những gì không khớp."
+          - id: B
+            answer: "Request tự chuyển sang sidecar khác để thử rule mới."
+            explanation: "Sai vì sidecar tại đích đánh giá trực tiếp các chính sách gắn cho workload đó và trả 403 nếu bị từ chối, không chuyển tiếp sang sidecar khác."
+          - id: C
+            answer: "Không khớp rule ALLOW nào thì request bị chặn."
+            explanation: "Đúng vì ngay khi tồn tại ít nhất một `AuthorizationPolicy` loại `ALLOW` gắn vào workload, chỉ những request khớp rule mới được đi qua, phần còn lại đều bị từ chối."
+          - id: D
+            answer: "Request được đổi principal thành anonymous rồi cho qua."
+            explanation: "Sai vì chính sách `ALLOW` không biến đổi principal hay cho phép request không đạt điều kiện đi qua."
+        correctAnswerId: C
+      - index: 8
+        question: "RequestAuthentication cấu hình JWT ở chế độ mặc định, request không gửi token. Điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request bị chặn 401 vì thiếu JWT bất kể cấu hình khác."
+            explanation: "Sai vì `RequestAuthentication` chỉ từ chối (401) khi client có gửi token nhưng token không hợp lệ; nếu không gửi token, mặc định request vẫn đi qua bước này."
+          - id: B
+            answer: "Request được tự cấp JWT mới từ issuer trong policy."
+            explanation: "Sai vì Istio chỉ kiểm tra chữ ký và thông tin JWT bằng JWKS của issuer, không tự phát hành JWT cho request thiếu token."
+          - id: C
+            answer: "Request luôn có principal từ service account của browser."
+            explanation: "Sai vì trình duyệt Internet không có Kubernetes `ServiceAccount` và cũng không tự tạo `requestPrincipal` khi không có JWT."
+          - id: D
+            answer: "Có thể qua JWT authn nhưng không có request principal."
+            explanation: "Đúng vì theo thiết kế của Istio, `RequestAuthentication` chấp nhận request không mang JWT đi tiếp với `requestPrincipal` trống, và chỉ chặn khi kiểm tra kèm `AuthorizationPolicy`."
+        correctAnswerId: D
+      - index: 9
+        question: "Muốn buộc request HTTP có JWT hợp lệ, nên phối hợp hai chính sách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "PeerAuthentication STRICT và DestinationRule connectionPool."
+            explanation: "Sai vì hai tài nguyên này kiểm soát mTLS giữa các proxy và giới hạn kết nối TCP/HTTP, không xác thực hay bắt buộc JWT tầng ứng dụng."
+          - id: B
+            answer: "ServiceEntry endpoints và VirtualService fault abort."
+            explanation: "Sai vì `ServiceEntry` và `fault.abort` liên quan đến dịch vụ ngoài mesh và tiêm lỗi, không kiểm tra JWT."
+          - id: C
+            answer: "Dùng RequestAuthentication kiểm JWT và AuthorizationPolicy đòi principal."
+            explanation: "Đúng vì `RequestAuthentication` xác minh tính hợp lệ của JWT (nếu có) và gán `requestPrincipals`, còn `AuthorizationPolicy` với điều kiện `requestPrincipals: [\"*\"]` (hoặc issuer cụ thể) sẽ chặn mọi request thiếu JWT."
+          - id: D
+            answer: "RequestAuthentication kết hợp PeerAuthentication STRICT ở workload."
+            explanation: "Sai vì `PeerAuthentication STRICT` chỉ bắt buộc mTLS ở lớp vận chuyển, không ngăn được request thiếu JWT nếu các dịch vụ trong mesh gọi qua mTLS."
+        correctAnswerId: C
+      - index: 10
+        question: "Trong ambient mode, một policy kiểm tra HTTP path cần thực thi ở waypoint. Cách gắn policy phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "AuthorizationPolicy selector áp trên Pod để ztunnel đọc HTTP path."
+            explanation: "Sai vì `ztunnel` chỉ hoạt động ở L4 và sẽ từ chối hoặc không thực thi được policy có thuộc tính HTTP L7 gắn trực tiếp theo Pod selector thuần ztunnel."
+          - id: B
+            answer: "PeerAuthentication STRICT tự kiểm tra tất cả HTTP path."
+            explanation: "Sai vì `PeerAuthentication` chỉ quản lý mTLS ở tầng vận chuyển, hoàn toàn không kiểm tra HTTP path."
+          - id: C
+            answer: "DestinationRule subsets đặt path vào nhãn phiên bản."
+            explanation: "Sai vì `DestinationRule` chia tập endpoint theo nhãn Pod, không phải cơ chế gắn chính sách phân quyền theo HTTP path."
+          - id: D
+            answer: "AuthorizationPolicy targetRefs tham chiếu Service dùng waypoint."
+            explanation: "Đúng vì trong ambient mode, để waypoint thực thi chính sách L7 (như kiểm tra `paths` hoặc `methods`), `AuthorizationPolicy` sử dụng `targetRefs` trỏ tới `Service` (hoặc Gateway) đang gắn waypoint đó."
+        correctAnswerId: D
+      - index: 11
+        question: "Để tránh đường gọi Pod IP bỏ qua waypoint và né L7 policy, biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Policy L4 chỉ cho identity waypoint truy cập Pod đích."
+            explanation: "Đúng vì khi đặt một `AuthorizationPolicy` tầng L4 gắn theo selector trực tiếp lên Pod đích chỉ cho phép `principals` của waypoint ServiceAccount gọi vào, mọi kết nối đi thẳng Pod IP từ nơi khác sẽ bị `ztunnel` chặn lại."
+          - id: B
+            answer: "Bỏ mọi L4 policy vì waypoint mặc định chặn đường Pod IP."
+            explanation: "Sai vì waypoint chỉ xử lý các luồng đi qua nó (như qua Service); bản thân waypoint không tự chặn được kết nối đi vòng thẳng tới Pod IP nếu ztunnel ở Pod đích vẫn cho phép."
+          - id: C
+            answer: "Đổi DNS TTL của Service để Pod IP tự trỏ về waypoint."
+            explanation: "Sai vì DNS TTL chỉ ảnh hưởng thời gian lưu cache tên miền của Service, không ngăn được client gọi trực tiếp bằng địa chỉ Pod IP."
+          - id: D
+            answer: "Tăng replica waypoint để ngăn mọi kết nối trực tiếp."
+            explanation: "Sai vì tăng số lượng bản sao waypoint chỉ tăng khả năng chịu tải cho waypoint chứ không chặn được đường kết nối trực tiếp tới Pod IP."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Telemetry, Quan sát và Chẩn đoán sự cố với istioctl"
+    questions:
+      - index: 0
+        question: "Nhóm metrics nào hữu ích để xem chất lượng gọi giữa các dịch vụ qua Istio?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CPU idle, kích thước image và tuổi node không có request."
+            explanation: "Sai vì các chỉ số hạ tầng tĩnh hoặc mức rỗi của node không phản ánh lưu lượng, lỗi hay độ trễ giao tiếp giữa các microservice."
+          - id: B
+            answer: "Request rate, error rate và latency kèm nhãn dịch vụ liên quan."
+            explanation: "Đúng vì bộ ba tín hiệu vàng (RED: Rate, Errors, Duration) qua các metric chuẩn của Istio như `istio_requests_total` và `istio_request_duration_milliseconds` kèm nhãn nguồn/đích cho thấy ngay sức khỏe gọi dịch vụ."
+          - id: C
+            answer: "Số replica Deployment và thời gian chạy CronJob mỗi ngày."
+            explanation: "Sai vì đây là thông tin trạng thái đối tượng Kubernetes, không đo lường chất lượng kết nối HTTP/gRPC giữa các dịch vụ."
+          - id: D
+            answer: "Kích thước PersistentVolume và ngày gia hạn DNS domain."
+            explanation: "Sai vì dung lượng đĩa và hạn tên miền không cho biết tỷ lệ lỗi hoặc độ trễ xử lý giữa các service trong mesh."
+        correctAnswerId: B
+      - index: 1
+        question: "Các trace span ở hai microservice không nối thành một đường gọi. Cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mesh có tự đồng bộ đồng hồ của mọi node bằng DNS không."
+            explanation: "Sai vì đồng bộ thời gian node là việc của NTP/chrony (không dùng DNS), và dù lệch đồng hồ nhỏ thì các span vẫn liên kết qua `trace-id` nếu context được truyền đúng."
+          - id: B
+            answer: "Workload có cùng phiên bản container image với nhau không."
+            explanation: "Sai vì các microservice khác nhau dùng các image khác nhau và vẫn nối chung một trace bình thường miễn là tuân thủ chuẩn header tracing."
+          - id: C
+            answer: "Ứng dụng có truyền tiếp trace context giữa các hop hay không."
+            explanation: "Đúng vì proxy Envoy chỉ nhìn thấy từng hop riêng lẻ; mã nguồn ứng dụng phải chủ động sao chép các header ngữ cảnh (như `traceparent`, `x-request-id`, `x-b3-traceid`) từ request nhận được sang request gọi đi."
+          - id: D
+            answer: "Gateway có bật certificate revocation check hay không."
+            explanation: "Sai vì kiểm tra thu hồi chứng thư TLS không liên quan đến việc liên kết các distributed tracing span giữa các dịch vụ."
+        correctAnswerId: C
+      - index: 2
+        question: "Muốn cấu hình thu thập access log hoặc tracing theo workload trong Istio, tài nguyên nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ServiceEntry để cấu hình đường dẫn log nội bộ của container."
+            explanation: "Sai vì `ServiceEntry` dùng để khai báo dịch vụ ngoài cluster vào registry, không cấu hình thu thập log hay tracing."
+          - id: B
+            answer: "Telemetry resource để điều khiển logging, tracing và metrics."
+            explanation: "Đúng vì API `Telemetry` (`telemetry.istio.io`) cho phép cấu hình bật/tắt access logging, tỷ lệ lấy mẫu tracing và tùy chỉnh metrics theo phạm vi mesh, namespace hoặc selector workload cụ thể."
+          - id: C
+            answer: "DestinationRule chỉ định tên trace collector trong subset label."
+            explanation: "Sai vì `DestinationRule` cấu hình chính sách định tuyến và kết nối tới upstream, không thiết lập collector tracing."
+          - id: D
+            answer: "PeerAuthentication định nghĩa mẫu log và định dạng span."
+            explanation: "Sai vì `PeerAuthentication` chỉ quản lý xác thực mTLS, không liên quan đến cấu hình định dạng log hay tracing."
+        correctAnswerId: B
+      - index: 3
+        question: "Sau khi thay đổi nhiều manifest mesh, muốn dò lỗi cấu hình trước khi debug gói tin. Lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "istioctl proxy-status để tự sửa toàn bộ manifest thiếu."
+            explanation: "Sai vì `istioctl proxy-status` chỉ hiển thị trạng thái đồng bộ xDS của các proxy chứ không phân tích xung đột manifest hay tự động sửa YAML."
+          - id: B
+            answer: "kubectl rollout undo để phân tích conflict VirtualService."
+            explanation: "Sai vì `kubectl rollout undo` dùng để khôi phục phiên bản Deployment trước đó, không kiểm tra cú pháp hay xung đột tài nguyên Istio."
+          - id: C
+            answer: "istioctl dashboard để tự động sửa quy tắc AuthorizationPolicy."
+            explanation: "Sai vì `istioctl dashboard` chỉ mở giao diện web (Kiali, Grafana, Prometheus, Jaeger) qua port-forward, không kiểm tra hay sửa policy."
+          - id: D
+            answer: "istioctl analyze để kiểm tra và cảnh báo sai cấu hình Istio."
+            explanation: "Đúng vì `istioctl analyze` kiểm tra tĩnh và trực tiếp trên cluster để phát hiện các lỗi phổ biến như VirtualService trỏ tới Gateway/subset không tồn tại, xung đột host hoặc lỗi nhãn injection."
+        correctAnswerId: D
+      - index: 4
+        question: "Sidecar không nhận cấu hình mới từ istiod; nên xem lệnh nào trước để kiểm tra trạng thái đồng bộ xDS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "istioctl analyze để đọc HTTP body của request bị lỗi."
+            explanation: "Sai vì `istioctl analyze` kiểm tra tính hợp lệ cấu hình YAML chứ không đọc HTTP body hay kiểm tra trạng thái kết nối xDS runtime của từng proxy."
+          - id: B
+            answer: "kubectl top nodes để hiển thị xDS route ở tất cả proxy."
+            explanation: "Sai vì `kubectl top nodes` chỉ thống kê mức sử dụng CPU và RAM của các worker node."
+          - id: C
+            answer: "istioctl proxy-status để kiểm tra đồng bộ xDS."
+            explanation: "Đúng vì `istioctl proxy-status` liệt kê các proxy kèm trạng thái `SYNCED`, `STALE` hoặc `NOT SENT` cho từng kênh `CDS`, `LDS`, `EDS`, `RDS` so với `istiod`."
+          - id: D
+            answer: "istioctl manifest generate để so sánh access log request."
+            explanation: "Sai vì `istioctl manifest generate` chỉ kết xuất các manifest cài đặt Istio ra YAML, không kiểm tra trạng thái đồng bộ runtime."
+        correctAnswerId: C
+      - index: 5
+        question: "Muốn kiểm tra route HTTP thật sự đã được đẩy vào Envoy sidecar của Pod, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "istioctl proxy-config secrets <pod> để xem endpoint HTTP."
+            explanation: "Sai vì tùy chọn `secrets` chỉ hiển thị thông tin chứng thư TLS và root CA đang nạp trong Envoy qua SDS, không hiển thị HTTP route."
+          - id: B
+            answer: "istioctl proxy-status <pod> để sửa rule match trực tiếp."
+            explanation: "Sai vì `proxy-status` chỉ báo trạng thái đồng bộ xDS (và so sánh diff khi chỉ định Pod), không cho phép chỉnh sửa trực tiếp rule match."
+          - id: C
+            answer: "istioctl analyze <pod> để đọc route runtime của Envoy."
+            explanation: "Sai vì `analyze` kiểm tra cấu hình Kubernetes/Istio trên API server chứ không truy vấn cấu hình runtime bên trong container Envoy của Pod."
+          - id: D
+            answer: "istioctl proxy-config routes <pod> để xem route đã nạp."
+            explanation: "Đúng vì `istioctl proxy-config routes <pod>` truy vấn trực tiếp Envoy admin API để in ra các VirtualHost, domain, prefix match và cluster đích đang có hiệu lực."
+        correctAnswerId: D
+      - index: 6
+        question: "Envoy trả 503 vì không có upstream khỏe, bước kiểm tra nào trực tiếp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng timeout VirtualService rồi coi endpoint đã tồn tại."
+            explanation: "Sai vì khi không có endpoint khỏe trong pool thì tăng thời gian chờ vẫn trả về 503 ngay lập tức."
+          - id: B
+            answer: "istioctl proxy-config endpoints để kiểm tra upstream."
+            explanation: "Đúng vì `istioctl proxy-config endpoints <pod>` cho biết chính xác danh sách IP endpoint của cluster đích mà Envoy nhận được cùng trạng thái sức khỏe (`HEALTHY`/`UNHEALTHY`)."
+          - id: C
+            answer: "Đổi tên Kubernetes namespace của Service bị trả mã lỗi."
+            explanation: "Sai vì đổi tên namespace sẽ phá vỡ các tham chiếu host hiện có thay vì chẩn đoán nguyên nhân thiếu endpoint khỏe."
+          - id: D
+            answer: "Thay mtls STRICT bằng DISABLE mà không xem cluster."
+            explanation: "Sai vì lỗi 503 do thiếu upstream khỏe có thể xuất phát từ selector sai, Pod chưa Ready hoặc bị outlierDetection loại bỏ, tắt mTLS một cách mù quáng vừa mất an toàn vừa không giải quyết đúng gốc rễ."
+        correctAnswerId: B
+      - index: 7
+        question: "Request bị 403 RBAC: access denied qua sidecar mesh; nên kiểm tra gì đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra AuthorizationPolicy và principal ở đích."
+            explanation: "Đúng vì thông báo `RBAC: access denied` kèm mã 403 được sinh ra trực tiếp bởi bộ lọc RBAC của Envoy từ `AuthorizationPolicy`, nên cần rà soát policy đang áp lên workload đích và kiểm tra xem principal/mTLS của nguồn có khớp rule hay không."
+          - id: B
+            answer: "Kích thước PVC và số lần restart của CoreDNS Pod."
+            explanation: "Sai vì lỗi `RBAC: access denied` xảy ra sau khi kết nối đã định tuyến tới được proxy đích và bị bộ lọc phân quyền chặn, không liên quan đến PVC hay CoreDNS."
+          - id: C
+            answer: "Tên Deployment của istiod và TTL của Service DNS record."
+            explanation: "Sai vì tên Deployment của control plane hay TTL DNS không gây ra quyết định từ chối RBAC 403 tại proxy đích."
+          - id: D
+            answer: "Thứ tự init container và loại storage class đã gắn."
+            explanation: "Sai vì `initContainers` và `StorageClass` thuộc giai đoạn khởi tạo và lưu trữ của Pod, không tham gia vào đánh giá `AuthorizationPolicy` trên request."
+        correctAnswerId: A

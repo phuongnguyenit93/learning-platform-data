@@ -1,0 +1,489 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Ngữ nghĩa Quyết định, Combining Algorithms và Deny-by-Default"
+    cases:
+      - index: 0
+        situation: "Một API xác minh access token hợp lệ rồi cho phép mọi request đọc hoặc sửa mọi tài nguyên; hệ thống nhầm authentication với policy authorization và không đánh giá principal, action, resource cùng context."
+        resolve: "Tách biệt bước xác thực token với lớp Policy Enforcement Point (PEP) gọi Policy Decision Point (PDP) cho mọi endpoint để đánh giá đầy đủ bộ bốn (principal, action, resource, context) trước khi thực thi nghiệp vụ. Từ chối mặc định mọi thao tác nếu chưa có quyết định Permit tường minh."
+        knowledge: "Xác thực (Authentication) chỉ xác minh danh tính người gọi, còn ủy quyền dựa trên chính sách (PBAC) xác định chủ thể đó có được phép thực hiện hành động cụ thể trên tài nguyên cụ thể trong ngữ cảnh hiện tại hay không. Đánh đồng hai bước dẫn đến lỗ hổng Broken Access Control nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint mới được triển khai nhưng chưa có policy allow tương ứng; enforcement point mặc định cho phép khi PDP không tìm thấy rule, trái với nguyên tắc deny-by-default."
+        resolve: "Cấu hình PEP và PDP theo ngữ nghĩa deny-by-default: mọi kết quả không có rule khớp hoặc thiếu policy cho endpoint mới phải trả về Deny (HTTP 403). Bổ sung kiểm tra trong pipeline CI/CD để chặn triển khai endpoint chưa khai báo ánh xạ action/resource và bộ test authorization tương ứng."
+        knowledge: "Nguyên tắc Fail-Safe Defaults / Deny-by-Default quy định quyền truy cập chỉ được cấp khi có quy tắc cho phép rõ ràng; mọi khoảng trống chính sách phải mặc định từ chối để ngăn lộ chức năng mới khi triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong hệ thống kết hợp RBAC và PBAC, role RBAC được dùng làm thuộc tính principal; XACML policy combining algorithm là permit-overrides dù policy set có cả Permit và Deny, khiến rule allow rộng thắng rule deny tài nguyên nhạy cảm."
+        resolve: "Đổi thuật toán kết hợp chính sách (Policy/Rule Combining Algorithm) trong XACML từ permit-overrides sang deny-overrides đối với các tập chính sách có chứa quy tắc cấm bảo vệ tài nguyên nhạy cảm. Kiểm toán lại toàn bộ policy set để đảm bảo không có ngoại lệ permit-overrides vô tình vô hiệu hóa rule Deny."
+        knowledge: "Trong XACML, Combining Algorithm quyết định kết quả cuối khi nhiều rule hoặc policy cùng khớp: permit-overrides ưu tiên Permit hơn Deny nên làm mất tác dụng của các lệnh cấm cụ thể; ngược lại deny-overrides bảo đảm chỉ cần một rule Deny khớp là yêu cầu bị từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm dùng first-applicable trong XACML nhưng sắp xếp rule allow tổng quát trước rule deny cụ thể; kết quả phụ thuộc thứ tự và lệnh cấm không bao giờ được xét."
+        resolve: "Thay thế first-applicable bằng deny-overrides ở những policy set có cả quy tắc cho phép và từ chối; nếu buộc phải dùng first-applicable, sắp xếp các rule Deny và điều kiện ngoại lệ cụ thể lên đầu trước các rule Permit tổng quát và viết test tự động kiểm chứng thứ tự đánh giá."
+        knowledge: "Thuật toán first-applicable dừng đánh giá ngay tại rule hoặc policy đầu tiên cho kết quả Permit hoặc Deny, khiến kết quả phụ thuộc tuyệt đối vào thứ tự khai báo (order-sensitive). Đặt rule tổng quát phía trên sẽ che khuất hoàn toàn (shadowing) các rule cụ thể phía dưới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Policy engine trả NotApplicable khi không có rule khớp nhưng PEP diễn giải trạng thái này thành Permit; request không có chính sách cấp quyền vẫn được thực hiện."
+        resolve: "Sửa logic tại PEP để chỉ thực thi yêu cầu khi quyết định từ PDP đúng là Permit tường minh; mọi trạng thái khác gồm Deny, NotApplicable và Indeterminate đều phải ánh xạ thành từ chối truy cập (403 Forbidden) theo chuẩn deny-biased PEP."
+        knowledge: "XACML định nghĩa mô hình quyết định 4 giá trị (Permit, Deny, NotApplicable, Indeterminate). NotApplicable nghĩa là không có chính sách nào điều chỉnh yêu cầu đó; một PEP an toàn (deny-biased PEP) chỉ coi Permit là được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "PDP trả Indeterminate do thiếu thuộc tính bắt buộc nhưng gateway coi lỗi đánh giá là quyết định cho phép; lỗi dữ liệu context trở thành đường bypass authorization."
+        resolve: "Cấu hình gateway/PEP xử lý Indeterminate theo cơ chế fail-closed (từ chối yêu cầu hoặc trả lỗi an toàn, tuyệt đối không cho phép thực thi). Bổ sung kiểm tra đầu vào bắt buộc (input validation) trước khi gọi PDP và giám sát tỷ lệ Indeterminate để phát hiện lỗi PIP kịp thời."
+        knowledge: "Indeterminate xảy ra khi PDP gặp lỗi cú pháp, lỗi hàm hoặc thiếu thuộc tính bắt buộc khi đánh giá điều kiện. Nếu PEP không xử lý fail-closed đối với Indeterminate, kẻ tấn công có thể cố tình làm thiếu hoặc làm lỗi dữ liệu ngữ cảnh để vượt qua kiểm soát quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Chính sách với Cedar (Ngữ nghĩa, Schema và Context)"
+    cases:
+      - index: 0
+        situation: "Cedar policy có cả permit và forbid áp dụng cho cùng request; nhóm kỳ vọng permit ưu tiên nhưng ngữ nghĩa forbid-overrides khiến request bị từ chối theo thiết kế."
+        resolve: "Thiết kế lại tập policy Cedar theo đúng ngữ nghĩa mặc định của ngôn ngữ: chỉ dùng forbid cho các lệnh cấm bất biến hoặc điều kiện chặn ngoại lệ, và tránh đặt rule forbid quá rộng đè lên nhóm người dùng cần cấp quyền; khi muốn cấp quyền ngoại lệ cho một nhóm con, thu hẹp phạm vi điều kiện unless/when trong rule forbid thay vì trông chờ một rule permit ghi đè."
+        knowledge: "Mô hình đánh giá của Cedar cố định theo ngữ nghĩa forbid-overrides (deny-by-default): yêu cầu chỉ được phép khi có ít nhất một permit khớp và không có bất kỳ forbid nào khớp. Khác với các hệ thống cho phép chọn thuật toán kết hợp, không một permit nào trong Cedar có thể thắng forbid."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cedar policy chỉ khai báo principal và action mà bỏ qua resource type; rule rộng hơn dự kiến áp dụng cho nhiều loại tài nguyên trong cùng namespace."
+        resolve: "Ràng buộc tường minh cả kiểu thực thể resource (resource is EntityType hoặc phạm vi resource in ...) trong phần scope của mọi Cedar policy thay vì để resource không giới hạn, đồng thời bổ sung quy tắc kiểm tra tĩnh trong CI cấm các policy permit dùng resource trần ngoại trừ trường hợp được phê duyệt đặc biệt."
+        knowledge: "Trong Cedar, bỏ trống điều kiện cho resource (dùng resource không kèm ==, in hay is) có nghĩa là khớp mọi thực thể tài nguyên. Nếu một namespace có nhiều loại thực thể dùng chung tên action, rule thiếu giới hạn resource type sẽ vô tình mở quyền trên cả các loại tài nguyên không mong muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Cedar policy tham chiếu action hoặc entity type không có trong schema; lỗi tên bị phát hiện muộn khi request chạy thay vì được validate trong pipeline triển khai."
+        resolve: "Tích hợp bước kiểm tra tĩnh (cedar validate) dựa trên tệp Cedar Schema vào pipeline CI/CD và pre-commit hook để chặn mọi thay đổi tham chiếu sai tên entity type, action, thuộc tính hoặc kiểu dữ liệu. Quản lý schema và policy trong cùng quy trình kiểm soát phiên bản."
+        knowledge: "Cedar hỗ trợ kiểm định tĩnh dựa trên schema (schema-based validation) nhằm đảm bảo mọi policy đều nhất quán về kiểu thực thể, action áp dụng và cấu trúc context trước khi chạy thực tế. Không chạy validation khiến lỗi chính tả hoặc lệch schema biến thành rule chết hoặc lỗ hổng logic âm thầm ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Cedar entity hierarchy biểu diễn membership nhóm nhưng dữ liệu quan hệ không được cập nhật sau khi nhân viên rời nhóm; policy tiếp tục cấp quyền dựa trên quan hệ cũ."
+        resolve: "Thiết lập đồng bộ hóa hướng sự kiện (event-driven sync) giữa hệ thống quản lý danh tính hoặc nhân sự và kho thực thể (entity store) của Cedar để xóa cạnh quan hệ cha-con ngay khi nhân viên rời nhóm hoặc đổi vai trò, kết hợp tác vụ đối soát định kỳ (reconciliation) và TTL ngắn cho dữ liệu thực thể được cache."
+        knowledge: "Toán tử in trong Cedar duyệt đồ thị phân cấp cha-con (entity hierarchy) dựa trên dữ liệu entities nạp vào tại thời điểm đánh giá. Nếu kho thực thể không được cập nhật đồng bộ khi quan hệ thành viên thay đổi, PDP sẽ đánh giá chính xác về mặt logic nhưng trên một đồ thị dữ liệu lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Cedar policy template được tái sử dụng nhưng binding của tenant hoặc resource scope bị điền sai; một policy dành cho nhóm khách hàng áp dụng nhầm sang tenant khác."
+        resolve: "Áp đặt kiểm tra ràng buộc chéo tenant (cross-tenant validation) trước khi liên kết Cedar policy template: xác minh cả principal lẫn resource tham số hóa đều thuộc cùng một tenant_id, đồng thời bổ sung một forbid policy tổng quát ở tầng gốc cấm mọi truy cập khi principal.tenant khác resource.tenant làm chốt chặn an toàn độc lập."
+        knowledge: "Policy template tách phần khung logic khỏi thực thể cụ thể (slot ?principal, ?resource), giúp tái sử dụng nhưng dễ phát sinh lỗi gán sai thực thể lúc tạo template-linked policy. Kết hợp kiểm chứng khi tạo liên kết với một rule forbid cách ly tenant ở tầng cao nhất giúp ngăn chặn rò rỉ dữ liệu liên tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một Cedar policy kiểm tra thuộc tính context do client tự gửi như isManagedDevice; attacker tự đặt true và vượt qua điều kiện yêu cầu thiết bị được quản lý."
+        resolve: "Loại bỏ hoàn toàn việc đọc các thuộc tính bảo mật như isManagedDevice từ payload do client tự khai báo; chỉ tạo đối tượng context ở phía PEP hoặc máy chủ dựa trên nguồn xác thực đáng tin cậy như chứng thư thiết bị mTLS, tín hiệu MDM hoặc claim từ IdP đã xác minh chữ ký."
+        knowledge: "PDP đánh giá trung thực dữ liệu context được cung cấp cho nó (garbage in, garbage out); nếu PEP cho phép client điền trực tiếp các trường ngữ cảnh nhạy cảm, mọi điều kiện ABAC dựa trên context đều bị vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đánh giá Chính sách với OPA/Rego và Quản lý Bundle"
+    cases:
+      - index: 0
+        situation: "OPA/Rego rule trả về undefined khi input thiếu thuộc tính; ứng dụng bọc kết quả bằng logic mặc định Permit thay vì xử lý trường hợp không xác định theo hướng từ chối."
+        resolve: "Khai báo giá trị mặc định tường minh default allow := false ngay trong module Rego để mọi trường hợp không khớp hoặc thiếu thuộc tính đều trả về false thay vì undefined, đồng thời cấu hình phía PEP chỉ cho phép truy cập khi nhận được kết quả boolean true rõ ràng."
+        knowledge: "Trong Rego, nếu thân rule không thỏa mãn (kể cả do thiếu khóa trong input), biểu thức đánh giá thành undefined và không sinh kết quả nếu không có câu lệnh default. Ứng dụng gọi OPA phải coi undefined hoặc vắng mặt trường result là Deny (fail-closed)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Rego policy dùng biến chưa được ràng buộc an toàn trong biểu thức; bundle không compile ở môi trường production dù unit test cục bộ không chạy đúng cùng phiên bản."
+        resolve: "Đồng bộ chính xác phiên bản OPA compiler và chạy opa check --strict cùng opa test trong CI trước khi đóng gói bundle; kiểm tra và ràng buộc an toàn (safety) cho mọi biến cục bộ trong thân rule (đặc biệt trong biểu thức phủ định not hoặc đầu rule) trước khi sử dụng."
+        knowledge: "Ngôn ngữ Datalog/Rego yêu cầu tính an toàn biến (variable safety): mọi biến xuất hiện ở đầu rule hoặc trong phép phủ định phải được gán giá trị (grounded) từ ít nhất một biểu thức dương trong thân rule. Sự lệch phiên bản công cụ giữa môi trường cục bộ và production làm che khuất lỗi biên dịch đến tận lúc tải bundle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "OPA policy kiểm tra input.resource.tenant_id nhưng resource object được lấy trực tiếp từ request; caller sửa tenant_id trong payload và tự gắn tài nguyên sang tenant được phép."
+        resolve: "Không dựng input.resource từ body hay query của client gửi lên; PEP phải truy vấn bản ghi tài nguyên thực tế từ cơ sở dữ liệu nội bộ hoặc kho metadata tin cậy theo resource_id, lấy tenant_id và owner đã lưu ở server rồi mới truyền vào input của OPA. Phân biệt rõ input.params (dữ liệu thô chưa tin cậy) với input.resource (trạng thái thực từ server)."
+        knowledge: "Lỗ hổng tiêm dữ liệu đầu vào chính sách (Policy Input Spoofing) xảy ra khi PEP chuyển nguyên dữ liệu request chưa kiểm chứng vào đối tượng input.resource của PDP. Caller chỉ cần gửi tenant_id giả để đánh lừa điều kiện so khớp sở hữu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "OPA bundle được cập nhật trên một số replica nhưng các node khác giữ bundle cũ; cùng một request nhận kết quả khác nhau tùy gateway xử lý."
+        resolve: "Theo dõi trạng thái phiên bản bundle (revision) của từng OPA replica thông qua Status API và cảnh báo nếu có node tụt hậu quá ngưỡng; triển khai cơ chế phân phối bundle nhất quán (polling tần suất phù hợp kèm ETag/CDN và health check đồng bộ phiên bản) trước khi mở lưu lượng cho cụm node mới."
+        knowledge: "Mô hình sidecar hoặc phân tán của OPA hoạt động theo tính nhất quán cuối cùng (eventual consistency) khi kéo bundle từ bundle server. Nếu không giám sát độ lệch phiên bản (bundle revision skew) giữa các replica, hệ thống sẽ trả quyết định ủy quyền mâu thuẫn tùy bộ cân bằng tải định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "OPA bundle tải qua mạng không xác minh chữ ký hoặc nguồn phát hành; attacker thay policy bundle và mở rộng quyền mà không cần sửa ứng dụng."
+        resolve: "Bật tính năng ký số và xác minh chữ ký OPA Bundle (Signed Bundles) với khóa công khai gắn cố định trên các OPA instance, đồng thời cấu hình xác thực mạnh (mTLS hoặc token truy cập tối thiểu quyền) và HTTPS khi kết nối tới bundle server tin cậy."
+        knowledge: "Policy bundle quyết định toàn bộ logic cho phép hoặc từ chối của hệ thống, nên có độ nhạy cảm tương đương mã thực thi bảo mật. Tải bundle không kiểm tra chữ ký mở ra lỗ hổng thay thế chính sách (policy tampering / MITM) cho phép kẻ tấn công chèn quy tắc cho phép mà không cần chạm vào mã nguồn ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Decision Logging, Coverage và Kiểm thử Chính sách trong CI"
+    cases:
+      - index: 0
+        situation: "Decision log của OPA ghi toàn bộ input context gồm access token, email và dữ liệu cá nhân; hệ thống audit tạo thêm kho bí mật có quyền truy cập quá rộng."
+        resolve: "Cấu hình bộ lọc che giấu hoặc loại bỏ trường nhạy cảm (OPA Decision Log Masking, ví dụ xóa header authorization, token thô, mật khẩu và PII không cần thiết) trước khi đẩy log ra ngoài, đồng thời giới hạn quyền đọc kho decision log theo nguyên tắc tối thiểu đặc quyền và mã hóa dữ liệu lưu trữ."
+        knowledge: "Decision log cần đủ bằng chứng để kiểm toán quyết định nhưng không được trở thành nơi sao chép bí mật xác thực (bearer token) hay dữ liệu cá nhân (PII). Sử dụng hàm mask có chọn lọc giúp giữ lại các định danh truy vết an toàn (sub, jti, resource_id) mà vẫn loại bỏ thông tin nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm bật decision logging nhưng không gắn decision ID với request ID của dịch vụ; khi điều tra một quyết định allow, không thể liên kết log PDP với thao tác thực tế."
+        resolve: "Cấu hình PEP truyền trace_id hoặc request_id vào ngữ cảnh gọi PDP (hoặc lưu lại decision_id do OPA trả về trong nhật ký ứng dụng) để tạo liên kết hai chiều giữa application access log và PDP decision log."
+        knowledge: "Trong hệ thống phân tán, một yêu cầu nghiệp vụ có thể phát sinh nhiều truy vấn tới PDP; nếu thiếu khóa tương quan (correlation_id / decision_id), đội điều tra sự cố không thể chứng minh thao tác bất thường nào tương ứng với phiên bản policy và dữ liệu đầu vào nào đã cấp phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Policy test chỉ kiểm tra trường hợp allow điển hình; thiếu negative test cho missing attributes, wrong tenant, revoked relationship và resource classification cao hơn."
+        resolve: "Xây dựng bộ kiểm thử chính sách theo ma trận kịch bản đối nghịch (negative test matrix) bắt buộc cho mọi rule mới: kiểm tra thiếu thuộc tính, giá trị null hoặc rỗng, sai tenant, quan hệ vừa bị thu hồi, cấp độ phân loại tài nguyên cao hơn quyền của principal và thao tác vượt phạm vi."
+        knowledge: "Kiểm thử phần mềm thông thường thiên về luồng thành công (xác nhận được phép), nhưng trong kiểm thử chính sách bảo mật, giá trị cốt lõi nằm ở các ca từ chối (negative cases) để bảo đảm không có đường rò rỉ quyền khi dữ liệu thiếu hoặc bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Rego test đạt coverage dòng cao nhưng không kiểm tra nhánh deny, undefined và boundary condition; thay đổi logic vẫn có thể mở quyền mà test suite không phát hiện."
+        resolve: "Kết hợp kiểm tra độ phủ nhánh và điều kiện với kiểm thử dựa trên bất biến bảo mật (invariant assertions) và kiểm thử đột biến (mutation testing) để đảm bảo mọi biểu thức phủ định, điều kiện biên (giá trị ngưỡng số, khoảng thời gian) và trạng thái thiếu trường đều có ca kiểm thử khẳng định kết quả là false."
+        knowledge: "Line coverage trong ngôn ngữ khai báo như Rego chỉ cho biết câu lệnh từng được chạm tới chứ không bảo đảm mọi tổ hợp điều kiện logic và nhánh từ chối đã được kiểm chứng. Một rule có thể đạt độ phủ dòng cao nhưng vẫn cho phép sai ở giá trị biên hoặc nhánh thiếu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Pipeline CI chỉ kiểm tra cú pháp Rego mà không chạy test, schema validation hoặc policy simulation; policy sai ngữ nghĩa được phát hành dù compile thành công."
+        resolve: "Nâng cấp pipeline CI thành nhiều cổng kiểm soát bắt buộc: kiểm tra cú pháp và độ an toàn (opa check), kiểm tra schema đầu vào, chạy toàn bộ unit và negative test kèm ngưỡng coverage, thực hiện policy simulation (what-if analysis) trên tập dữ liệu đại diện của production để rà soát độ lệch quyết định trước khi phê duyệt phát hành bundle."
+        knowledge: "Biên dịch thành công chỉ chứng minh tính hợp lệ cú pháp (syntactic correctness), không chứng minh chính sách phản ánh đúng ý định bảo mật nghiệp vụ (semantic correctness). Mô phỏng tác động quyết định trước khi triển khai giúp phát hiện sớm rule vô tình mở rộng hoặc chặn nhầm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "XACML Obligations, Advice và Điểm Thực thi PEP"
+    cases:
+      - index: 0
+        situation: "XACML PDP trả quyết định Permit kèm obligation yêu cầu che một số trường; PEP chỉ kiểm tra decision và bỏ qua obligation nên dữ liệu nhạy cảm được trả nguyên vẹn."
+        resolve: "Nâng cấp PEP để đọc và thực thi đầy đủ danh sách Obligations đi kèm quyết định Permit; nếu PEP không hiểu hoặc không thể thực hiện bất kỳ obligation nào trong kết quả, PEP bắt buộc phải từ chối yêu cầu (chuyển quyết định thành Deny) thay vì trả dữ liệu nguyên vẹn."
+        knowledge: "Theo chuẩn XACML, Obligation là ràng buộc thực thi bắt buộc đi kèm quyết định Permit hoặc Deny; nếu PEP không có khả năng thi hành obligation (như che dữ liệu nhạy cảm hoặc gắn watermark), quyết định Permit mất hiệu lực và PEP phải từ chối truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "XACML Advice được dùng như thể là obligation bắt buộc; PEP từ chối request khi không thực hiện advice vốn chỉ mang tính khuyến nghị theo cấu hình."
+        resolve: "Phân tách rạch ròi cơ chế xử lý tại PEP: chỉ chặn yêu cầu khi thất bại ở Obligations, còn với Advice thì ghi nhận hoặc thực thi theo khả năng (best-effort) mà không làm gián đoạn quyết định Permit. Nếu một hành động thật sự bắt buộc phải thực hiện để đảm bảo an toàn, chuyển định nghĩa từ Advice sang Obligation trong chính sách XACML."
+        knowledge: "Trong XACML, Obligation mang tính cưỡng chế (mandatory — không thực thi được thì phải hủy quyết định), còn Advice mang tính thông tin hoặc khuyến nghị tùy chọn (optional — PEP có thể bỏ qua nếu không hỗ trợ). Nhầm lẫn hai khái niệm làm sai lệch tính khả dụng hoặc tính an toàn của hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "PDP tạo obligation yêu cầu ghi audit trước khi thực hiện giao dịch; PEP thực hiện nghiệp vụ trước rồi mới ghi log, khiến thao tác vẫn thành công khi audit sink đã lỗi."
+        resolve: "Thiết kế trình tự thực thi tại PEP tuân theo ngữ nghĩa thời điểm của obligation (before-action vs after-action): với obligation yêu cầu ghi nhận kiểm toán tiên quyết, PEP phải ghi nhận thành công vào hệ thống audit (hoặc hàng đợi bền vững có cam kết ghi đĩa) trước khi thực thi giao dịch nghiệp vụ; nếu ghi audit thất bại thì hủy bỏ giao dịch ngay."
+        knowledge: "Khi một obligation quy định điều kiện tiên quyết bảo mật (pre-enforcement obligation như ghi nhật ký giao dịch rủi ro cao), thứ tự thực thi quyết định tính tuân thủ. Thực hiện nghiệp vụ trước làm phá vỡ tính nguyên tử giữa thao tác và bằng chứng kiểm toán nếu kênh log gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một PEP kiểm tra quyền ở API gateway nhưng endpoint nội bộ vẫn có thể được gọi trực tiếp; caller bỏ qua gateway và không gặp cùng policy enforcement."
+        resolve: "Cô lập mạng các dịch vụ nội bộ chỉ cho phép nhận kết nối xác thực qua mTLS từ API gateway hoặc service mesh tin cậy, đồng thời đặt thêm PEP kiểm soát quyền ngay tại tầng dịch vụ tài nguyên (local PEP hoặc sidecar) để bảo đảm mọi yêu cầu dù đi đường nào đều phải qua đánh giá chính sách."
+        knowledge: "Đặt PEP duy nhất ở biên ngoài dễ bị vô hiệu hóa khi kẻ tấn công gọi thẳng vào dịch vụ phía sau (direct-to-origin bypass) hoặc khai thác SSRF/di chuyển ngang trong mạng nội bộ. Mô hình Zero Trust yêu cầu thực thi chính sách tại sát tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Độ tin cậy Thuộc tính Ngữ cảnh (PIP) và Fail-Open / Fail-Closed"
+    cases:
+      - index: 0
+        situation: "PDP gọi attribute provider để lấy department nhưng provider trả dữ liệu cache cũ sau khi nhân viên chuyển bộ phận; quyết định cấp quyền không phản ánh trạng thái hiện tại."
+        resolve: "Rút ngắn TTL cache tại Policy Information Point (PIP) cho các thuộc tính biến động nhạy cảm với quyền truy cập (như phòng ban, trạng thái công việc), đồng thời kết nối sự kiện thay đổi nhân sự hoặc tổ chức để xóa cache ngay lập tức khi nhân viên điều chuyển hoặc hạ quyền."
+        knowledge: "Độ chính xác của ABAC/PBAC phụ thuộc trực tiếp vào độ tươi mới của thuộc tính từ PIP. Cache thuộc tính quá lâu tạo ra cửa sổ trễ ủy quyền (authorization staleness window), cho phép người dùng giữ quyền của bộ phận cũ sau khi đã chuyển vị trí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "ABAC policy dựa trên device posture nhưng thuộc tính do agent không được xác thực gửi lên; attacker giả mạo compliant=true và truy cập tài nguyên."
+        resolve: "Yêu cầu thuộc tính trạng thái thiết bị (device posture) phải được cấp từ nguồn MDM hoặc EDR đáng tin cậy thông qua chứng thư thiết bị mTLS hoặc token trạng thái có chữ ký mật mã từ hệ thống quản lý thiết bị (Device Attestation), không đọc trực tiếp cờ boolean do client tự gửi trong header hay payload."
+        knowledge: "Thuộc tính ngữ cảnh chỉ có giá trị bảo mật tương đương độ tin cậy của Policy Information Point (PIP) cung cấp nó. Tin tưởng tự khai báo của thiết bị đầu cuối chưa được xác thực mật mã khiến toàn bộ chính sách Device Trust trở nên vô nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Policy kiểm tra vị trí địa lý từ X-Forwarded-For nhưng không giới hạn proxy tin cậy; client tự đặt IP được allowlist và vượt qua điều kiện location."
+        resolve: "Cấu hình reverse proxy hoặc gateway chỉ tin cậy và đọc địa chỉ IP client từ chuỗi X-Forwarded-For dựa trên danh sách chính xác các trusted proxy đứng trước (loại bỏ hoặc ghi đè header X-Forwarded-For giả mạo từ bên ngoài biên), hoặc lấy trực tiếp IP kết nối TCP từ tầng truyền tải tin cậy trước khi đưa vào context của PDP."
+        knowledge: "HTTP header X-Forwarded-For do client tùy ý đặt được nếu không bị proxy biên loại bỏ hoặc phân tích đúng thứ tự từ phải sang trái qua các hop tin cậy. Sử dụng giá trị thô chưa làm sạch làm đầu vào vị trí cho phép giả mạo IP dễ dàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Điều kiện thời gian trong policy dùng timestamp từ request thay vì đồng hồ tin cậy phía server; caller thay giờ gửi lên để truy cập ngoài khung thời gian cho phép."
+        resolve: "Sửa lớp PEP/PDP để luôn lấy thời gian đánh giá chính sách từ đồng hồ hệ thống đồng bộ NTP phía máy chủ (như hàm thời gian nội bộ của engine hoặc timestamp của server) thay vì bất kỳ tham số thời gian nào trong request của client."
+        knowledge: "Mọi thuộc tính ngữ cảnh môi trường (thời gian, IP nguồn, kênh truyền) dùng trong quyết định bảo mật phải được sinh ra bởi hạ tầng tin cậy phía server. Cho phép client cung cấp thời gian tự do biến mọi giới hạn khung giờ làm việc thành vô hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Thuộc tính classification bị thiếu do dịch vụ metadata tạm ngừng; policy engine coi giá trị null tương đương public và cho phép tải tài liệu confidential."
+        resolve: "Thiết lập giá trị mặc định an toàn theo hướng bảo mật nhất khi thiếu metadata phân loại (coi tài liệu chưa xác định mức phân loại là mức hạn chế cao hoặc từ chối truy cập ngay), đồng thời viết rule kiểm tra tường minh sự tồn tại và kiểu hợp lệ của resource.classification trước khi đánh giá cho phép."
+        knowledge: "Thiếu dữ liệu phân loại tài nguyên là một trạng thái bất định, không phải nhãn public. Áp dụng mặc định mở (fail-open default classification) biến sự cố dịch vụ metadata thành lỗ hổng rò rỉ dữ liệu mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Policy kiểm tra consent=true nhưng consent service bị timeout; adapter trả giá trị mặc định true để tránh lỗi người dùng và cho phép xử lý dữ liệu sau khi consent đã rút."
+        resolve: "Cấu hình adapter của consent service trả về false hoặc báo lỗi Indeterminate (fail-closed) khi timeout hoặc không thể kết nối; tuyệt đối không mặc định consent=true. Có thể kết hợp cache ngắn hạn với trạng thái rút consent được đẩy ưu tiên nếu cần duy trì trải nghiệm cho người dùng đang hoạt động."
+        knowledge: "Đối với điều kiện mang tính tuân thủ và quyền riêng tư như sự đồng ý của người dùng (consent), giả định mặc định đồng ý khi lỗi mạng vi phạm cả nguyên tắc fail-closed lẫn quy định bảo vệ dữ liệu. Lỗi giao tiếp PIP phải dẫn đến từ chối hoặc hoãn xử lý dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "PDP timeout khi tải cao và PEP được cấu hình fail-open; attacker có thể tạo áp lực lên policy service để biến lỗi availability thành bypass quyền."
+        resolve: "Chuyển toàn bộ endpoint bảo vệ tài nguyên và hành động thay đổi trạng thái sang cấu hình fail-closed khi PDP timeout hoặc lỗi; đồng thời bảo vệ PDP bằng rate limiting, circuit breaker trả 503 an toàn, kiến trúc PDP local/sidecar (tránh phụ thuộc mạng đơn điểm) và mở rộng tự động để chống tấn công làm quá tải PDP."
+        knowledge: "Cấu hình PEP fail-open biến tấn công từ chối dịch vụ (DoS) vào PDP thành cuộc tấn công vượt quyền truy cập (Fail-Open Authorization Bypass). Triển khai PDP phân tán gần PEP (sidecar hoặc in-process) vừa giảm độ trễ mạng vừa loại bỏ điểm nghẽn tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "PDP timeout và PEP fail-closed nhưng không phân biệt lỗi hạ tầng với deny policy; toàn bộ thao tác đọc công khai cũng bị gián đoạn khi dịch vụ policy gặp sự cố."
+        resolve: "Phân tách rõ mã phản hồi và ngoại lệ giữa Policy Deny (403 Forbidden) với PDP Unavailable hoặc Timeout (503 Service Unavailable) phục vụ giám sát và xử lý ở client, đồng thời phân tầng chính sách: tách các tuyến đường công khai thực sự không cần định danh khỏi luồng phải hỏi PDP tập trung, hoặc dùng local PDP sidecar có sẵn bundle để không phụ thuộc hoàn toàn vào mạng khi dịch vụ trung tâm gặp sự cố."
+        knowledge: "Fail-closed là bắt buộc cho các tài nguyên cần bảo vệ, nhưng gộp chung lỗi hạ tầng với từ chối nghiệp vụ gây khó khăn cho khắc phục sự cố và làm tăng bán kính ảnh hưởng. Cô lập miền công khai và triển khai PDP gần biên giúp tăng khả năng chống chịu (resilience) mà không hạ cấp bảo mật sang fail-open."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cache Quyết định, Đồng bộ Rollout và Trạng thái Thời gian thực"
+    cases:
+      - index: 0
+        situation: "Policy decision được cache chỉ theo resource ID mà không bao gồm principal, action hoặc context; quyết định allow của người dùng A bị tái sử dụng cho người dùng B."
+        resolve: "Thiết kế lại khóa cache quyết định (cache key) bao gồm đầy đủ tất cả các chiều ảnh hưởng tới quyết định: tenant_id, principal_id (và phiên bản thuộc tính/vai trò của principal), action, resource_id (và phiên bản tài nguyên), các thuộc tính context có tham gia đánh giá, cùng policy_bundle_version. Nếu không thể liệt kê hết ngữ cảnh động, tắt decision cache và đánh giá trực tiếp."
+        knowledge: "Lỗi nhiễm độc cache ủy quyền (Authorization Cache Poisoning / Key Confusion) xảy ra khi cache key bỏ sót một biến đầu vào của hàm quyết định. Vì quyết định PBAC là hàm của (principal, action, resource, context, policy), thiếu bất kỳ thành phần nào cũng gây rò rỉ quyền chéo người dùng hoặc chéo ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cache key của PDP bỏ qua tenant ID; cùng một resource identifier tồn tại ở nhiều tenant và kết quả authorization bị dùng chéo."
+        resolve: "Bắt buộc đưa tenant_id vào vị trí đầu tiên của mọi khóa cache trong kiến trúc multi-tenant (cả decision cache lẫn attribute cache), kết hợp kiểm tra tính nhất quán giữa tenant_id trong khóa cache và ngữ cảnh yêu cầu trước khi trả kết quả."
+        knowledge: "Trong hệ thống nhiều khách hàng dùng chung hạ tầng (multi-tenant), định danh tài nguyên cục bộ hoặc tuần tự dễ trùng lặp giữa các tenant. Bỏ qua tenant_id trong cache key trực tiếp phá vỡ ranh giới cách ly dữ liệu giữa các tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Admin thu hồi quyền nhưng cache decision allow có TTL dài; các PEP tiếp tục cho phép request tới khi cache hết hạn."
+        resolve: "Giảm TTL của decision cache xuống rất ngắn (hoặc chuyển sang đánh giá cục bộ không cache với sidecar OPA/Cedar tốc độ rất nhanh), kết hợp cơ chế xóa cache chủ động theo sự kiện (event-driven invalidation) mỗi khi có thay đổi vai trò, quyền sở hữu hoặc chính sách."
+        knowledge: "Lưu đệm quyết định Permit dài hạn tạo ra độ trễ thực thi thu hồi (revocation lag), khiến thao tác khóa tài khoản hoặc thu hồi quyền của quản trị viên không có tác dụng tức thời. Nếu PDP nhúng hoặc sidecar đạt độ trễ đủ thấp, đánh giá trực tiếp luôn an toàn hơn cache kết quả dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Policy bundle được rollout không đồng bộ giữa các vùng; một vùng áp dụng rule mới còn vùng khác vẫn dùng policy cũ trong cùng thời điểm."
+        resolve: "Áp dụng chiến lược triển khai đa vùng có kiểm soát phiên bản (staged multi-region rollout) và kiểm tra tính tương thích chéo giữa các phiên bản policy trước khi cắt chuyển lưu lượng; theo dõi bảng điều khiển phiên bản bundle trên toàn bộ các vùng để bảo đảm độ lệch hội tụ trong ngưỡng cho phép."
+        knowledge: "Khi triển khai phân tán đa vùng, sự bất đồng bộ phiên bản policy khiến người dùng gặp hành vi nhất quán yếu (khi bị từ chối ở vùng này nhưng lại được phép ở vùng khác). Quy trình rollout phải tính đến trạng thái chuyển tiếp và ưu tiên triển khai quy tắc tương thích an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng lưu policy decision vào JWT claim dài hạn; quyền bị thu hồi phía server nhưng token cũ tiếp tục mang claim allow tới khi hết hạn."
+        resolve: "Không đóng gói quyết định ủy quyền chi tiết hoặc quyền động dài hạn vào access token JWT; chỉ giữ định danh chủ thể (sub) và phạm vi cấp cao trong token ngắn hạn, còn quyết định truy cập chi tiết theo tài nguyên và ngữ cảnh phải do PDP đánh giá lại theo dữ liệu hiện hành tại thời điểm thực thi yêu cầu."
+        knowledge: "JWT chỉ phản ánh trạng thái tại thời điểm phát hành, nên biến JWT thành nơi lưu trữ kết quả ủy quyền dài hạn sẽ làm mất khả năng thu hồi quyền động của PBAC. Tách biệt bằng chứng danh tính (token ngắn hạn) khỏi đánh giá chính sách thời gian thực (PDP) là kiến trúc chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Policy đánh giá quyền trước khi resource owner thay đổi; một giao dịch cập nhật đồng thời làm trạng thái tài nguyên thay đổi trước commit và tạo race condition TOCTOU."
+        resolve: "Đưa bước xác nhận điều kiện sở hữu hoặc phiên bản trạng thái tài nguyên vào cùng giao dịch nguyên tử lúc cập nhật (như optimistic locking kiểm tra version/owner_id trong câu lệnh cập nhật CSDL) sau khi qua PDP, hoặc khóa bản ghi mục tiêu trước khi đánh giá và thực thi thay đổi."
+        knowledge: "Lỗ hổng Time-of-Check to Time-of-Use (TOCTOU) xảy ra khi trạng thái dùng để xét duyệt quyền thay đổi trong khoảng thời gian giữa lúc PDP quyết định và lúc hệ thống ghi nhận thay đổi xuống dữ liệu. Kết hợp kiểm tra chính sách với ràng buộc nguyên tử tại tầng lưu trữ giúp triệt tiêu điều kiện tranh chấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thực thi Quyền trên Tài nguyên, Dữ liệu, GraphQL và Delegation"
+    cases:
+      - index: 0
+        situation: "Một request bulk gồm hàng trăm resource ID chỉ được authorize trên phần tử đầu tiên; các ID còn lại được xử lý mà không có quyết định riêng."
+        resolve: "Thực thi đánh giá chính sách cho từng resource_id trong danh sách yêu cầu hàng loạt (bulk request) thông qua gọi PDP theo lô (batch query hoặc multi-decision request) hay đánh giá từng phần tử trước khi xử lý; từ chối toàn bộ yêu cầu hoặc trả lỗi chi tiết cho từng phần tử không đạt quyết định Permit thay vì kiểm tra đại diện phần tử đầu."
+        knowledge: "Kiểm tra đại diện một phần tử trong thao tác hàng loạt tạo ra lỗ hổng BOLA/IDOR hàng loạt: kẻ tấn công chỉ cần đặt một ID hợp lệ ở vị trí đầu tiên và chèn hàng trăm ID của nạn nhân phía sau để đọc hoặc sửa trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API search áp dụng policy sau khi lấy dữ liệu và phân trang; tổng số kết quả cùng metadata vẫn tiết lộ tài nguyên mà subject không được phép nhìn thấy."
+        resolve: "Đẩy điều kiện lọc chính sách xuống tầng truy vấn dữ liệu (push-down authorization filtering, ví dụ dùng OPA Partial Evaluation biên dịch điều kiện thành mệnh đề lọc của hệ quản trị CSDL hay công cụ tìm kiếm) trước khi đếm tổng số, tính phân trang và tổng hợp facet."
+        knowledge: "Lọc kết quả sau truy vấn (post-query filtering) vừa gây sai lệch kích thước trang vừa rò rỉ siêu dữ liệu (existence oracle) qua tổng số bản ghi, số trang hoặc bộ đếm danh mục. Ủy quyền tìm kiếm an toàn đòi hỏi lọc tại nguồn dữ liệu trước khi tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một báo cáo export chạy truy vấn trực tiếp bỏ qua policy filter đã áp dụng ở màn hình; người dùng tải được bản ghi từ nhiều tenant dù trang danh sách đã giới hạn đúng."
+        resolve: "Hợp nhất điểm thực thi lọc chính sách tại tầng truy cập dữ liệu dùng chung cho mọi luồng (giao diện web, API danh sách, báo cáo bất đồng bộ và export) thay vì viết filter rời rạc ở tầng giao diện; bắt buộc luồng export phải đi qua cùng PDP hoặc bộ lọc partial-evaluation với danh sách thông thường."
+        knowledge: "Phân mảnh logic kiểm soát truy cập giữa các kênh xuất dữ liệu tạo ra điểm mù bảo mật ở các tính năng phụ như export tệp hoặc tác vụ báo cáo. Chính sách dữ liệu phải được áp dụng nhất quán ở lớp dữ liệu và dịch vụ cốt lõi (centralized enforcement)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Policy cho phép xem object nhưng không giới hạn field; response trả thêm internalNotes, riskScore và thông tin định danh không thuộc quyền của caller."
+        resolve: "Áp dụng kiểm soát truy cập ở cấp độ trường (Field-Level Authorization): sử dụng cơ chế lọc trường dựa trên danh sách trường được phép mà PDP trả về (ví dụ obligation hoặc output field mask của Rego) để loại bỏ hoặc che các trường nhạy cảm như internalNotes, riskScore trước khi tuần tự hóa response."
+        knowledge: "Ủy quyền cấp bản ghi (Object-level) không đủ khi một đối tượng chứa các trường có mức độ nhạy cảm khác nhau theo vai trò người xem. Thiếu lọc cấp trường dẫn đến lộ dữ liệu quá mức (Excessive Data Exposure)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "GraphQL root resolver gọi PDP nhưng nested resolver không kiểm tra quyền cho object con; caller truy cập trường nhạy cảm qua quan hệ lồng nhau."
+        resolve: "Áp đặt kiểm tra ủy quyền ở mọi resolver hoặc lớp dịch vụ tải dữ liệu cho từng kiểu thực thể và trường nhạy cảm (bao gồm cả nested fields và edges), sử dụng cơ chế gom lô truy vấn ủy quyền (batch authorization) để giữ hiệu năng mà không bỏ sót bất kỳ nhánh truy vấn lồng nhau nào."
+        knowledge: "Trong đồ thị GraphQL, một thực thể nhạy cảm có thể bị tiếp cận qua nhiều đường dẫn quan hệ lồng nhau khác nhau. Chỉ đặt PEP ở query gốc (root resolver) sẽ bị vượt mặt dễ dàng qua các liên kết từ đối tượng công khai sang đối tượng hạn chế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service dùng danh tính service account để gọi downstream thay cho người dùng; downstream chỉ thấy service principal và thực hiện thao tác rộng hơn quyền được ủy quyền của subject ban đầu."
+        resolve: "Thay thế mô hình gọi bằng service account chung sang cơ chế truyền ngữ cảnh ủy quyền tường minh (On-Behalf-Of / Token Exchange RFC 8693): dịch vụ hạ lưu nhận cả danh tính người dùng gốc (sub) lẫn danh tính dịch vụ trung gian (act), đồng thời thu hẹp scope đúng phần công việc cần làm để PDP ở dịch vụ hạ lưu đánh giá đồng thời quyền của người dùng và dịch vụ gọi."
+        knowledge: "Mẫu thiết kế Trusted Subsystem dùng tài khoản dịch vụ quyền cao làm mất danh tính người dùng cuối và tạo nguy cơ leo thang đặc quyền (Confused Deputy). Duy trì ngữ cảnh người dùng ban đầu kết hợp kiểm tra quyền giao nhau giữa sub và act bảo toàn nguyên tắc quyền tối thiểu xuyên suốt chuỗi dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Delegation token truyền subject nhưng không ràng buộc audience và scope; token dùng cho một dịch vụ bị phát lại ở dịch vụ khác có quyền rộng hơn."
+        resolve: "Ràng buộc chặt chẽ mọi delegation token với aud chỉ định đúng dịch vụ đích duy nhất và tập scope thu hẹp tối thiểu cho thao tác được ủy quyền, kèm thời hạn sống rất ngắn và thông tin chuỗi ủy quyền (act). Các dịch vụ nhận delegation token bắt buộc xác minh cả aud, scope và xem dịch vụ gọi có nằm trong danh sách được phép ủy quyền hay không."
+        knowledge: "Ủy quyền nối tiếp (delegation) không có giới hạn aud và scope cho phép token chuyển tiếp mang theo toàn bộ thẩm quyền của người dùng đi khắp hệ thống, khiến bất kỳ dịch vụ trung gian nào bị thỏa hiệp cũng có thể lạm dụng token ở các dịch vụ cấp cao hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tác vụ Nền, Kết nối Dài hạn, ReBAC và Kế thừa Quyền"
+    cases:
+      - index: 0
+        situation: "Background job được tạo khi người dùng còn quyền; trước lúc worker thực thi, quyền đã bị thu hồi nhưng worker không đánh giá lại policy."
+        resolve: "Lưu ngữ cảnh danh tính người khởi tạo (principal_id, tenant_id, action, resource_id) cùng thông điệp công việc, và bắt buộc worker phải gọi lại PDP để tái đánh giá quyền hiện hành của principal ngay tại thời điểm thực thi công việc (just-in-time authorization) trước khi thực hiện tác vụ thay đổi dữ liệu hoặc xuất báo cáo."
+        knowledge: "Hàng đợi tác vụ nền tạo ra khoảng cách thời gian giữa lúc lên lịch (enqueue) và lúc thực thi (execution). Kiểm tra quyền một lần ở API nhận lệnh không đảm bảo tính hợp lệ ở thời điểm worker chạy nếu quyền đã bị thu hồi hoặc trạng thái tài nguyên đã thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "WebSocket chỉ authorize lúc handshake; membership của user bị thu hồi nhưng kết nối dài hạn vẫn nhận event từ tài nguyên không còn được phép."
+        resolve: "Kết hợp kiểm tra quyền tại thời điểm handshake với hai lớp bảo vệ cho kết nối dài hạn: (1) lắng nghe sự kiện thu hồi quyền hoặc membership để ngắt kết nối hay hủy đăng ký (unsubscribe) các kênh tài nguyên bị ảnh hưởng ngay lập tức; (2) tái xác thực định kỳ hoặc kiểm tra lại quyền trước khi đẩy các sự kiện nhạy cảm trên kết nối đang mở."
+        knowledge: "Kết nối dài hạn (WebSocket, gRPC stream, SSE) tồn tại lâu hơn vòng đời của một HTTP request đơn lẻ; nếu chỉ ủy quyền lúc thiết lập kết nối, quyền truy cập dòng dữ liệu sẽ tiếp tục kéo dài bất chấp thay đổi chính sách hoặc việc thu hồi tư cách thành viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Relationship graph dùng cho ReBAC cập nhật chậm sau khi quyền chia sẻ bị xóa; PDP tiếp tục thấy quan hệ cũ và cho phép truy cập tài liệu."
+        resolve: "Đảm bảo tính nhất quán đọc-sau-ghi cho các thao tác thu hồi quan hệ trong ReBAC (như sử dụng consistency token hay zookie theo mô hình Zanzibar cho các phiên vừa thay đổi quyền hoặc đọc trực tiếp nguồn chân lý cho dữ liệu nhạy cảm cao), đồng thời tối ưu đường ống đồng bộ đồ thị để giảm độ trễ sao chép xuống mức chấp nhận được."
+        knowledge: "Trong mô hình ReBAC (Relationship-Based Access Control), độ trễ đồng bộ bản sao đồ thị quan hệ dẫn đến vấn đề New Enemy hoặc giữ quyền truy cập sau khi gỡ chia sẻ. Kiểm soát độ tươi nhất quán bằng consistency token cho phép cân bằng hiệu năng đọc mà không chấp nhận dữ liệu cũ khi vừa thu hồi quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "ACL của thư mục được kế thừa xuống object con; khi một tài liệu được phân loại confidential, policy không áp dụng deny override nên người có quyền thư mục vẫn đọc được."
+        resolve: "Bổ sung quy tắc từ chối tường minh ở mức cao hơn hoặc kiểm tra điều kiện phân loại tài liệu trong chính sách kế thừa (như yêu cầu quyền truy cập tài liệu confidential phải có sự cho phép trực tiếp hoặc mức clearance tương ứng, và đặt forbid hoặc deny-overrides chặn kế thừa từ thư mục cha đối với tài liệu mật)."
+        knowledge: "Kế thừa quyền từ đối tượng cha (hierarchical inheritance) giúp giảm công sức quản trị nhưng dễ gây leo thang quyền ngầm khi tài nguyên con có mức độ nhạy cảm cao hơn thư mục chứa nó. Chính sách kế thừa an toàn phải cho phép chặn kế thừa (break inheritance) hoặc dùng deny-overrides theo nhãn phân loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Policy cho phép approver duyệt từng khoản chi dưới ngưỡng nhưng không tính tổng giao dịch liên quan; requester chia nhỏ khoản tiền để né giới hạn phê duyệt."
+        resolve: "Nâng cấp PDP/PIP để bổ sung thuộc tính ngữ cảnh tổng hợp theo cửa sổ thời gian hoặc theo đối tượng (như tổng giá trị yêu cầu trong ngày hoặc tháng, tổng giá trị đơn hàng liên quan đã duyệt) và viết policy kiểm tra cả giá trị giao dịch đơn lẻ lẫn ngưỡng lũy kế trước khi cho phép phê duyệt."
+        knowledge: "Chính sách chỉ đánh giá trạng thái cô lập của một yêu cầu đơn lẻ (stateless single-item rule) dễ bị qua mặt bằng kỹ thuật chia nhỏ giao dịch (structuring / smurfing). Để thực thi hạn mức tài chính hoặc tách nhiệm vụ, ngữ cảnh đánh giá phải bao gồm trạng thái lịch sử lũy kế từ PIP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản trị Chính sách, Least Privilege, Audit và Mô phỏng"
+    cases:
+      - index: 0
+        situation: "Quy trình break-glass cấp quyền khẩn cấp nhưng không giới hạn thời gian, không yêu cầu lý do và không có hậu kiểm; quyền tạm thời trở thành đặc quyền lâu dài, vi phạm least privilege."
+        resolve: "Thiết lập quy trình break-glass tự động hết hạn (JIT access với TTL ngắn, ví dụ 1 đến 4 giờ), bắt buộc nhập mã sự cố hoặc lý do hợp lệ khi kích hoạt, phát cảnh báo thời gian thực cho đội bảo mật và quản lý, đồng thời bắt buộc thực hiện hậu kiểm (post-incident review) mọi thao tác đã thực hiện trong phiên khẩn cấp."
+        knowledge: "Break-glass là ngoại lệ có kiểm soát cho tình huống khẩn cấp để bảo đảm tính sẵn sàng mà không phá vỡ nguyên tắc quyền tối thiểu (Least Privilege). Nếu thiếu tự động thu hồi (auto-expiration) và hậu kiểm, quyền khẩn cấp sẽ tích tụ thành đặc quyền vĩnh viễn (privilege creep)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Policy admin có thể vừa viết rule vừa tự phê duyệt và triển khai rule; thiếu separation of duties khiến một người có thể âm thầm mở rộng quyền của chính mình."
+        resolve: "Áp dụng mô hình Policy-as-Code quản lý qua kho mã nguồn kết hợp kiểm soát phân tách nhiệm vụ (Separation of Duties): bắt buộc yêu cầu thay đổi phải được ít nhất một quản trị viên hoặc đại diện bảo mật độc lập rà soát và phê duyệt (cấm tự approve), chỉ pipeline tự động đã ký mới có quyền đóng gói và phát hành policy bundle lên production."
+        knowledge: "Nguyên tắc Separation of Duties (SoD) ngăn chặn rủi ro một cá nhân đơn lẻ vừa tạo ra lỗ hổng hoặc cửa hậu trong chính sách phân quyền vừa tự đưa vào vận hành. Quy trình phê duyệt chéo (four-eyes principle) và triển khai bất biến qua CI/CD bảo đảm tính minh bạch và toàn vẹn của chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Policy được sửa trực tiếp trên production mà không version control; khi phát hiện cấp quyền sai, nhóm không biết chính xác rule nào đã thay đổi và không thể rollback có kiểm chứng."
+        resolve: "Khóa hoàn toàn quyền chỉnh sửa chính sách thủ công trực tiếp trên giao diện hoặc máy chủ production; đưa toàn bộ policy, schema và dữ liệu cấu hình tĩnh vào hệ thống quản lý phiên bản với mỗi bản phát hành gắn mã phiên bản hoặc hash bất biến để có thể đối chiếu lịch sử thay đổi và rollback tức thì về phiên bản đã kiểm chứng."
+        knowledge: "Quản trị chính sách theo hướng Policy-as-Code đảm bảo mọi thay đổi quy tắc truy cập đều có dấu vết tác giả, lý do, lịch sử sai khác (diff) và khả năng khôi phục nhanh. Chỉnh sửa trực tiếp trên production tạo ra lệch cấu hình (configuration drift) và làm mất khả năng kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Audit log chỉ ghi Permit hoặc Deny mà không lưu policy version, principal, action, resource, context source và obligation; quyết định không thể tái dựng khi có tranh chấp."
+        resolve: "Chuẩn hóa lược đồ audit log quyết định ủy quyền bao gồm: dấu thời gian, decision_id/correlation_id, phiên bản policy (bundle_revision), principal, action, resource, nguồn gốc thuộc tính ngữ cảnh đã dùng (không lưu bí mật thô), kết quả (Permit/Deny), danh sách rule khớp và các obligations đã áp dụng."
+        knowledge: "Khả năng tái dựng quyết định (decision replayability / auditability) là yêu cầu cốt lõi khi điều tra sự cố hoặc kiểm toán tuân thủ. Chỉ biết kết quả cuối Permit hay Deny mà thiếu ngữ cảnh và phiên bản chính sách tại thời điểm đánh giá khiến tổ chức không thể giải trình vì sao quyền đó từng được cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Policy simulator dùng dữ liệu giả khác cấu trúc production; rule vượt qua thử nghiệm nhưng lỗi thuộc tính hoặc entity relationship xuất hiện khi triển khai thật."
+        resolve: "Đồng bộ hóa dữ liệu kiểm thử và mô phỏng bằng cách trích xuất từ schema chuẩn thức của production hoặc sử dụng dữ liệu bóng ẩn danh hóa (anonymized production snapshots / shadow traffic replay) đúng cấu trúc thuộc tính và đồ thị thực thể thật trước khi phê duyệt thay đổi policy."
+        knowledge: "Mô phỏng trên dữ liệu giả tự tạo dễ bỏ qua các trường hợp biên thực tế như thuộc tính lồng nhau bị thiếu, định dạng ID khác biệt hoặc độ sâu quan hệ phức tạp ở production. Tính đại diện của dữ liệu đầu vào quyết định độ tin cậy của kết quả policy simulation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm dùng mutation testing thay đổi điều kiện policy nhưng test vẫn xanh; điều đó cho thấy bộ test không phát hiện được thay đổi có thể mở rộng quyền."
+        resolve: "Phân tích các đột biến sống sót (những thay đổi logic như đổi toán tử và thành hoặc, xóa kiểm tra tenant_id hoặc đảo ngưỡng so sánh mà test vẫn qua) và bổ sung ngay các negative test case đặc hiệu cho từng nhánh logic đó, đồng thời đặt ngưỡng điểm đột biến tối thiểu (mutation score threshold) trong quy trình đánh giá chất lượng bộ test."
+        knowledge: "Mutation testing đo lường sức mạnh thực sự của bộ kiểm thử chính sách bằng cách cố tình tiêm lỗi logic vào rule để xem test suite có thất bại hay không. Nếu đổi điều kiện mà test vẫn xanh, điều đó chứng tỏ bộ test chưa bao phủ được tác động bảo mật của điều kiện đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Hiệu năng PDP, Partial Evaluation, Rollout An toàn và Fuzzing"
+    cases:
+      - index: 0
+        situation: "PDP latency tăng do mỗi request gọi nhiều attribute provider tuần tự; hệ thống cần đo thời gian từng bước và cân nhắc batching hoặc partial evaluation có kiểm soát."
+        resolve: "Gắn đo lường chi tiết (distributed tracing/metrics) cho từng giai đoạn nạp thuộc tính và đánh giá tại PDP để xác định nút thắt; chuyển sang gọi song song hoặc gộp truy vấn theo lô (batching) tới các PIP, đồng bộ trước các dữ liệu ít biến động vào bộ nhớ cục bộ của PDP, hoặc áp dụng partial evaluation cho các truy vấn danh sách lớn."
+        knowledge: "Nút thắt hiệu năng của PBAC thường không nằm ở phép toán logic của PDP mà ở độ trễ I/O tuần tự khi PEP/PDP thu thập thuộc tính từ nhiều PIP bên ngoài (mạng, CSDL, dịch vụ danh tính). Tối ưu đường đi dữ liệu thuộc tính giúp đạt độ trễ thấp mà không phải hy sinh độ chặt chẽ của fail-closed."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "OPA partial evaluation tạo residual policy theo một tập input cố định; nhóm tái sử dụng kết quả sau khi tenant hoặc resource attributes thay đổi và đưa ra quyết định sai."
+        resolve: "Chỉ sử dụng kết quả biểu thức dư (residual policy) từ Partial Evaluation cho đúng ngữ cảnh unknowns và phần dữ liệu cố định (input hoặc data) tại thời điểm biên dịch; gắn khóa phiên bản dữ liệu/bundle và tenant_id/principal_id vào cache residual policy, và bắt buộc đánh giá lại hoặc vô hiệu hóa kết quả ngay khi dữ liệu đầu vào hoặc chính sách thay đổi."
+        knowledge: "Partial evaluation cố định một phần đầu vào đã biết để rút gọn biểu thức policy cho phần dữ liệu chưa biết (như lọc CSDL). Tái sử dụng residual policy khi phần dữ liệu từng cố định đã thay đổi dẫn đến kết quả ủy quyền sai lệch nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Policy data snapshot được cập nhật độc lập với policy bundle; rule mới giả định thuộc tính mới nhưng replica vẫn dùng dữ liệu cũ và trả kết quả không nhất quán."
+        resolve: "Đóng gói dữ liệu tham chiếu cấu trúc đi kèm chung trong một phiên bản policy bundle nguyên tử (atomic bundle gồm cả mã chính sách và dữ liệu cấu hình), hoặc kiểm tra tương thích ngược và sự tồn tại thuộc tính mới trước khi kích hoạt rule sử dụng thuộc tính đó; thực hiện kích hoạt theo hai bước (nạp dữ liệu mới trước, phát hành rule phụ thuộc dữ liệu mới sau)."
+        knowledge: "Mã chính sách và dữ liệu ngữ cảnh tĩnh có sự phụ thuộc chặt chẽ về lược đồ (schema coupling). Cập nhật bất đồng bộ giữa rule và snapshot dữ liệu tạo ra cửa sổ sai lệch logic trên các node đang chạy phiên bản chéo nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Canary rollout policy mới chỉ theo dõi tỷ lệ lỗi HTTP mà không so sánh decision distribution; một rule mở rộng quyền có thể phát hành mà không tạo lỗi kỹ thuật."
+        resolve: "Triển khai chế độ chạy song song hoặc bóng (shadow evaluation / dark launch) cho policy mới trước khi chuyển enforcement chính thức, đối chiếu tự động sự sai khác quyết định (Permit thành Deny và đặc biệt Deny thành Permit) giữa phiên bản cũ và mới theo từng endpoint và vai trò trên bảng điều khiển giám sát trước khi tăng tỷ lệ canary."
+        knowledge: "Một chính sách bị lỗi mở rộng quyền quá mức sẽ trả HTTP 200 OK bình thường nên chỉ số lỗi kỹ thuật (5xx/4xx) không phát hiện được. So sánh phân phối quyết định (decision diff) giữa bản cũ và bản mới là tín hiệu quan trọng nhất khi canary rollout chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi rollback policy bundle, cache decision và compiled policy ở một số node chưa được làm mới; hành vi vẫn theo rule lỗi dù phiên bản bundle đã quay lại."
+        resolve: "Gắn bundle_revision vào toàn bộ khóa cache quyết định và compiled policy, đồng thời tích hợp hook tự động xóa sạch cache cục bộ và nạp lại engine ngay khi sự kiện cập nhật hoặc rollback bundle hoàn tất; xác minh trạng thái revision thực tế trên mọi node sau khi rollback."
+        knowledge: "Rollback tệp cấu hình hay bundle trên kho lưu trữ không tự động xóa trạng thái đã biên dịch hoặc kết quả đã cache trong bộ nhớ của các PDP/PEP node. Quy trình rollback chỉ hoàn tất khi toàn bộ cụm xác nhận đã phục hồi phiên bản chính sách lẫn làm sạch bộ nhớ đệm liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Kiểm thử authorization chỉ xác nhận administrator được phép; thiếu ma trận test cho anonymous, user thường, cross-tenant, delegated identity và resource owner khác."
+        resolve: "Xây dựng ma trận kiểm thử phân quyền đa vai trò (Authorization Test Matrix) làm tiêu chuẩn cho mọi endpoint và policy: kiểm thử tối thiểu các nhóm chủ thể gồm người dùng ẩn danh, người dùng thường không phải chủ sở hữu, chủ sở hữu hợp lệ, người dùng cùng vai trò nhưng khác tenant, danh tính ủy quyền (delegated) và tài khoản đặc quyền."
+        knowledge: "Chỉ kiểm thử bằng tài khoản quản trị viên che khuất toàn bộ lỗ hổng phân quyền vì admin thường thỏa mãn hầu hết điều kiện. Ma trận đa chủ thể (multi-persona matrix) bảo đảm mọi ranh giới sở hữu, vai trò và tenant đều được kiểm chứng độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Fuzzing policy chỉ thay đổi giá trị scalar mà không thử missing, null, kiểu dữ liệu sai, array lớn hoặc entity reference vòng; nhiều đường xử lý lỗi chưa được kiểm tra."
+        resolve: "Mở rộng bộ sinh dữ liệu fuzzing chính sách (structure-aware fuzzing) để kiểm tra các trường hợp biên cấu trúc: thiếu trường bắt buộc, giá trị null, sai kiểu dữ liệu (số thành chuỗi hoặc mảng), mảng rỗng hoặc quá lớn (kiểm tra nguy cơ DoS độ phức tạp đánh giá), ký tự đặc biệt và đồ thị tham chiếu thực thể có chu trình (cyclic references) nhằm bảo đảm PDP luôn xử lý an toàn theo hướng Deny và không sập hoặc treo."
+        knowledge: "Bộ máy đánh giá chính sách nhận đầu vào bán cấu trúc (JSON hoặc đồ thị thực thể) có thể gặp lỗi logic ngầm, ngoại lệ ép kiểu hoặc bùng nổ thời gian xử lý khi nhận dữ liệu dị thường. Fuzzing cấu trúc giúp phát hiện sớm lỗ hổng bypass do sai kiểu hoặc từ chối dịch vụ trong chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []

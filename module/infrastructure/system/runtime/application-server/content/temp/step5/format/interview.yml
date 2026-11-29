@@ -1,0 +1,538 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Jakarta EE và Đóng gói ứng dụng"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Java application server với servlet container về phạm vi dịch vụ nền tảng mà ứng dụng được cung cấp như thế nào?"
+        knowledge: "Phân biệt theo mức độ tích hợp chuẩn Jakarta EE: Servlet container (như Tomcat, Jetty) chủ yếu cung cấp vòng đời HTTP/Servlet/JSP/WebSocket; trong khi Java application server đầy đủ (như WildFly, Payara) tích hợp trọn bộ dịch vụ doanh nghiệp do container quản lý gồm CDI, EJB, JTA/XA distributed transactions, JPA, JMS messaging, JNDI resource pooling, security realms và clustering."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích kiến trúc Jakarta EE và vai trò của application server trong vòng đời ứng dụng như thế nào?"
+        knowledge: "Hiểu mô hình đảo ngược quyền kiểm soát (Inversion of Control) cấp nền tảng của Jakarta EE: ứng dụng chỉ tập trung vào logic nghiệp vụ và khai báo metadata (annotations, deployment descriptors), còn application server đóng vai trò runtime container chịu trách nhiệm nạp lớp, khởi tạo bean, tiêm phụ thuộc, quản lý giao dịch/bảo mật, cấp phát kết nối và điều phối start/stop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn phiên bản Jakarta EE và JDK tương thích với WildFly hoặc Payara dựa trên những tiêu chí nào?"
+        knowledge: "Đối chiếu ma trận tương thích ba bên: phiên bản đặc tả Jakarta EE mục tiêu (8, 9.1, 10, 11), phiên bản JDK LTS được chứng nhận hỗ trợ bởi phiên bản WildFly/Payara tương ứng, khả năng hỗ trợ thư viện bên thứ ba (Spring/Hibernate/Jackson) theo namespace và chu kỳ hỗ trợ/bảo mật dài hạn của runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá tác động của chuyển đổi namespace từ javax sang jakarta khi nâng cấp ứng dụng như thế nào?"
+        knowledge: "Nắm bước ngoặt chuyển giao từ Java EE 8 / Jakarta EE 8 (`javax.*`) sang Jakarta EE 9+ (`jakarta.*`): toàn bộ gói API chuẩn (Servlet, JPA, CDI, EJB, JAX-RS, JMS) đổi tên gói khiến mọi mã nguồn và thư viện bên thứ ba dùng `javax.*` cũ không tương thích nhị phân trực tiếp với WildFly/Payara đời mới. Cần đánh giá phạm vi sửa import, thay thế dependency tương thích Jakarta hoặc dùng công cụ chuyển đổi bytecode (như Eclipse Transformer) và kiểm thử hồi quy toàn diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt các profile hoặc tập tính năng Jakarta EE theo nhu cầu của một ứng dụng ra sao?"
+        knowledge: "Nắm 3 mức profile trong đặc tả Jakarta EE: `Core Profile` gọn nhẹ hướng tới microservice/REST/CDI/JSON; `Web Profile` bổ sung Servlet, Faces, JPA và EJB Lite cho đa số ứng dụng web hiện đại; `Platform (Full Profile)` cung cấp thêm toàn bộ EJB đầy đủ, Jakarta Messaging (JMS), JCA, Batch và giao dịch phân tán. Chọn đúng profile giúp giảm footprint RAM và thời gian khởi động server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn mô tả các thành phần web, business và persistence trong một ứng dụng Jakarta EE được đóng gói như thế nào?"
+        knowledge: "Hiểu cấu trúc chuẩn của các gói triển khai: tầng web (Servlet, JAX-RS, static assets, `WEB-INF/web.xml`, `WEB-INF/beans.xml`) đóng gói trong cấu trúc WAR; tầng nghiệp vụ EJB có thể đặt trong EJB JAR hoặc trực tiếp trong `WEB-INF/classes` của WAR; tầng persistence (`persistence.xml` và các Entity) đóng gói trong JAR thư viện (`WEB-INF/lib` hoặc `lib/` của EAR) kèm descriptor cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn đóng gói WAR, EJB JAR hoặc EAR theo ranh giới module và yêu cầu triển khai nào?"
+        knowledge: "Cân nhắc giữa tính đơn giản và chia sẻ đa module: hiện nay ưu tiên đóng gói `WAR` duy nhất (Jakarta EE hỗ trợ đặt luôn EJB Lite, CDI, JPA trong WAR) để đơn giản hóa build/deploy; chỉ chọn `EAR` (Enterprise Archive chứa nhiều WAR và EJB JAR dùng chung `lib/` và `application.xml`) khi cần chia sẻ chung các EJB/thư viện giữa nhiều ứng dụng web độc lập hoặc tách ranh giới module di sản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định trách nhiệm của application server đối với dependency injection, transaction, security và resource management như thế nào?"
+        knowledge: "Hiểu vai trò cắt ngang (cross-cutting infrastructure) của container: server quản lý vòng đời và inject bean qua CDI; tự động mở/commit/rollback giao dịch JTA qua interceptor (`@Transactional` / EJB CMT); thực thi xác thực và kiểm soát vai trò (`@RolesAllowed`, Security Realm) trước khi vào logic; và duy trì lifecycle của connection pool/thread pool qua JNDI thay cho ứng dụng tự tạo kết nối thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Triển khai ứng dụng, Classloading và Quản lý phụ thuộc"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vòng đời deploy, start, stop, undeploy và redeploy của một ứng dụng như thế nào?"
+        knowledge: "Nắm máy trạng thái deployment trong application server: `deploy` nạp archive và phân tích descriptor/annotations để tạo cây phụ thuộc; `start` khởi tạo classloader, CDI/EJB container, persistence unit và mở context HTTP phục vụ request; `stop` tạm ngừng tiếp nhận mới và hủy bean/context nhưng giữ artifact đã đăng ký; `undeploy` giải phóng toàn bộ tài nguyên và classloader; `redeploy` thay thế phiên bản mới tuần tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức cấu hình ứng dụng tách khỏi artifact để cùng một bản build có thể chạy ở nhiều môi trường ra sao?"
+        knowledge: "Tuân thủ nguyên tắc Build Once, Deploy Anywhere (12-Factor): không nhúng IP, mật khẩu DB hay cấu hình môi trường vào `WAR`/`EAR`; thay vào đó tham chiếu tài nguyên qua tên `JNDI` cố định (`java:jboss/datasources/...` hoặc `jdbc/...`), đọc tham số qua biến môi trường, system properties hoặc MicroProfile Config trong khi phần cấu hình cụ thể nằm ở server profile/CLI script của từng môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra khả năng tương thích giữa thư viện ứng dụng và các API do server cung cấp như thế nào?"
+        knowledge: "Hiểu quy tắc scope `provided` khi đóng gói ứng dụng cho application server: các API Jakarta EE (Servlet, JPA, CDI, JAX-RS, Bean Validation) và các implementation nội lõi của server (như Hibernate/RESTEasy trong WildFly hay EclipseLink/Jersey trong Payara) đã có sẵn trong server. Cần kiểm tra dependency tree (`mvn dependency:tree`) để tránh đóng gói trùng các gói API/implementation vào `WEB-INF/lib` gây xung đột lớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn cách quản lý thư viện dùng chung và thư viện đóng gói riêng trong ứng dụng như thế nào?"
+        knowledge: "Cân bằng giữa tính cô lập (self-contained) và chia sẻ tài nguyên: các thư viện nghiệp vụ riêng của từng ứng dụng nên đóng gói trong `WEB-INF/lib` để mỗi WAR độc lập phiên bản và dễ nâng cấp; chỉ đưa các thư viện hạ tầng dùng chung (như JDBC driver hoặc module JBoss/Payara common libs) lên cấp server/EAR `lib/` khi cần chia sẻ kết nối cấp server hoặc tránh trùng lặp nặng bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích cách classloader của application server nạp lớp và cô lập module như thế nào?"
+        knowledge: "Phân biệt mô hình phân cấp classloader truyền thống (parent-first trên Payara/GlassFish với ngoại lệ servlet parent-last tùy chỉnh qua `glassfish-web.xml`) với mô hình module graph phi phân cấp của WildFly (JBoss Modules cô lập từng module/deployment và chỉ lộ các dependency được khai báo tường minh qua `MANIFEST.MF` hoặc `jboss-deployment-structure.xml`), giúp ngăn rò rỉ thư viện nội bộ server sang ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định nguyên nhân lỗi ClassNotFoundException, NoClassDefFoundError hoặc LinkageError trong môi trường server ra sao?"
+        knowledge: "Phân biệt 3 lỗi nạp lớp JVM phổ biến trên server: `ClassNotFoundException` xảy ra khi tìm nạp động theo tên không thấy class (thiếu dependency hoặc thiếu khai báo module JBoss); `NoClassDefFoundError` xảy ra khi lớp có mặt lúc biên dịch nhưng mất khi chạy hoặc static initializer của lớp đó ném lỗi trước đó; `LinkageError` / `ClassCastException` cùng tên lớp báo hiệu một lớp bị nạp đồng thời bởi hai classloader khác nhau (thư viện trùng giữa WAR và server)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn điều tra xung đột phiên bản thư viện khi ứng dụng chạy trên WildFly hoặc Payara như thế nào?"
+        knowledge: "Áp dụng quy trình truy vết xung đột classloader: xác định lớp gây lỗi (`Jackson`, `SLF4J`, `Guava`, `Hibernate`) đang được nạp từ JAR nào (dùng cờ JVM chẩn đoán lớp hoặc kiểm tra từ module descriptor); kiểm tra `WEB-INF/lib` của artifact so với thư viện tích hợp sẵn của server; xử lý bằng cách đánh dấu `provided`, loại trừ subsystem/module mặc định qua `jboss-deployment-structure.xml` (WildFly) hoặc bật cấu hình classloader delegation (`delegate='false'`) trên Payara."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá tác động của classloader leak sau nhiều lần redeploy tới bộ nhớ JVM ra sao?"
+        knowledge: "Hiểu cơ chế rò rỉ vùng nhớ Metaspace khi hot-redeploy nhiều lần không restart JVM: mỗi lần deploy, server tạo một `WebappClassLoader` mới; nếu thư viện hoặc code ứng dụng giữ tham chiếu tĩnh từ bên ngoài (ThreadLocal chưa `remove()`, JDBC driver đăng ký vào `DriverManager` chung, background thread chưa dừng khi `undeploy`), toàn bộ classloader cũ và hàng nghìn đối tượng `Class` không thể được GC thu hồi, gây lỗi `OutOfMemoryError: Metaspace`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt lỗi cấu hình deployment descriptor với lỗi thiếu dependency hoặc API không tương thích như thế nào?"
+        knowledge: "Đọc dấu vết phân tầng trong log khởi động server: lỗi deployment descriptor (`web.xml`, `persistence.xml`, `jboss-web.xml`) xảy ra ngay pha parse/validation (báo sai schema XML, sai tên JNDI datasource, thiếu persistence unit hoặc tham chiếu security role không tồn tại); lỗi thiếu dependency báo thiếu module/service capability ở bước nạp phụ thuộc; lỗi API không tương thích báo `NoSuchMethodError` hoặc `AbstractMethodError` lúc liên kết/chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế quy trình build và triển khai artifact có thể tái lập giữa development, staging và production ra sao?"
+        knowledge: "Chuẩn hóa quy trình CI/CD bất biến (immutable artifacts): khóa phiên bản JDK và plugin build (Maven/Gradle) để tạo một `WAR`/`EAR` duy nhất qua CI; dùng cùng phiên bản/base image WildFly hoặc Payara ở mọi môi trường; quản lý cấu hình server (datasource, JMS, security, JVM opts) dưới dạng script CLI/IaC lưu trong Git; triển khai cùng một artifact đã kiểm thử từ staging sang production bằng cách chỉ thay đổi biến cấu hình ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn deployment scanner, management CLI, console hoặc API để triển khai ứng dụng theo quy trình nào?"
+        knowledge: "Chọn phương thức triển khai phù hợp mức độ tự động hóa và kiểm soát: `deployment scanner` (thả file vào thư mục `deployments/` / `autodeploy/`) tiện cho dev nhanh nhưng rủi ro deploy file đang copy dở trên production; `management console` phù hợp thao tác thủ công hoặc kiểm tra trực quan; `management CLI` (`jboss-cli.sh` / `asadmin`) hoặc REST Management API là lựa chọn chuẩn cho CI/CD vì có tính nguyên tử, trả exit code rõ ràng và dễ tự động hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra trạng thái deployment và xác nhận ứng dụng thực sự sẵn sàng phục vụ request bằng cách nào?"
+        knowledge: "Xác nhận hai lớp trước khi mở traffic: kiểm tra trạng thái deployment ở tầng server (qua CLI `deployment-info` / `list-applications` hoặc management API xác nhận status `OK`/enabled, không ở trạng thái `FAILED` hay missing dependencies); sau đó kiểm tra endpoint sức khỏe ứng dụng (`/health/ready` qua MicroProfile Health hoặc smoke request HTTP 200) xác nhận DB pool và bean đã khởi tạo hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế chiến lược rolling deployment để giảm gián đoạn khi cập nhật phiên bản ứng dụng như thế nào?"
+        knowledge: "Kết hợp cân bằng tải và điều phối từng node (hoặc blue-green/canary): rút node A khỏi load balancer (dùng readiness check fail + drain request đang chạy), thực hiện deploy phiên bản mới lên node A và kiểm tra readiness trước khi đưa node A nhận traffic trở lại, rồi lần lượt chuyển sang node B; bảo đảm tương thích ngược schema DB và session trong giai đoạn hai phiên bản chạy song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định điều kiện rollback khi phiên bản mới khởi động được nhưng lỗi trong xử lý nghiệp vụ ra sao?"
+        knowledge: "Thiết lập tiêu chí rollback định lượng vượt ra ngoài kiểm tra khởi động HTTP 200: theo dõi tỷ lệ lỗi 5xx, độ trễ `p95`/`p99`, số lượng rollback transaction JTA, exception nghiệp vụ trong server log và mức tiêu thụ connection pool trong cửa sổ canary ngay sau deploy. Nếu vượt ngưỡng SLA đã định trước, kích hoạt rollback tức thì về artifact + config tương ứng trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý thành phần CDI, EJB và Jakarta Persistence"
+    questions:
+      - index: 0
+        question: "Bạn giải thích CDI container quản lý bean discovery, injection và scope trong Jakarta EE như thế nào?"
+        knowledge: "Nắm cơ chế hoạt động của CDI (Contexts and Dependency Injection): lúc khởi động, container quét archive theo `bean-discovery-mode` trong `beans.xml` (`annotated`, `all`, `none`) để đăng ký các bean; kiểm tra hợp lệ biểu đồ phụ thuộc kiểu tĩnh (type-safe resolution với `@Inject` và qualifiers) ngay lúc deploy; tạo proxy động (client proxy) để gắn đúng vòng đời theo từng `@Scope` khi phương thức được gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt CDI managed bean với EJB về lifecycle, transaction và các dịch vụ container cung cấp ra sao?"
+        knowledge: "So sánh mô hình thành phần nhẹ của CDI với mô hình quản lý chặt của EJB: CDI managed bean tập trung vào dependency injection, events, interceptors và scope ngữ cảnh (dùng `@Transactional` của JTA khi cần giao dịch); EJB (`@Stateless`, `@Stateful`, `@Singleton`) tích hợp sẵn instance pooling, khóa concurrency, container-managed transactions mặc định, remoting và security declarative, dù xu hướng Jakarta EE hiện đại ưu tiên CDI + `@Transactional` cho các trường hợp thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn scope CDI phù hợp cho dữ liệu request, session và application như thế nào?"
+        knowledge: "Ánh xạ vòng đời dữ liệu với CDI scope tương ứng: `@RequestScoped` cho dữ liệu gắn một HTTP/RPC request rồi hủy ngay; `@SessionScoped` cho trạng thái phiên người dùng (lưu ý yêu cầu `Serializable` nếu bật session replication trong cluster); `@ApplicationScoped` cho dịch vụ stateless dùng chung toàn ứng dụng (phải thread-safe); `@Dependent` tạo bản sao gắn vòng đời với bean chủ chứa nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định nguyên nhân dependency injection thất bại do qualifier, bean discovery hoặc ambiguous resolution ra sao?"
+        knowledge: "Đọc thông điệp lỗi `DeploymentException` / `WELD-*` từ CDI container lúc deploy: `UnsatisfiedResolutionException` báo không tìm thấy bean phù hợp (thường do thiếu `@ApplicationScoped`/bean-defining annotation khi `bean-discovery-mode='annotated'`, hoặc sai qualifier); `AmbiguousResolutionException` báo có từ hai implementation trở lên khớp cùng kiểu/qualifier (cần tách bằng `@Qualifier` riêng hoặc `@Alternative`/`@Priority`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích cách application server quản lý EJB stateless, stateful và singleton như thế nào?"
+        knowledge: "Hiểu cơ chế quản lý vòng đời 3 loại Session Bean: `@Stateless` được server giữ trong một instance pool tái sử dụng cho nhiều client đồng thời (mỗi instance phục vụ một lời gọi tại một thời điểm nên không cần đồng bộ nội bộ); `@Stateful` gắn chặt 1-1 với một phiên hội thoại client cho tới khi `@Remove`/timeout (có thể passivation xuống đĩa); `@Singleton` chỉ có một instance duy nhất toàn ứng dụng kèm cơ chế quản lý concurrency đọc/ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn loại EJB theo trạng thái nghiệp vụ, concurrency và mô hình xử lý request nào?"
+        knowledge: "Ánh xạ yêu cầu nghiệp vụ vào đúng Session Bean: chọn `@Stateless` cho phần lớn service nghiệp vụ REST/RPC không giữ trạng thái giữa các request nhằm tối ưu thông lượng qua pooling; chọn `@Stateful` chỉ khi thật sự cần giữ trạng thái hội thoại đa bước gắn với client (và chấp nhận chi phí bộ nhớ/failover); chọn `@Singleton` cho cache cấu hình, bộ đếm toàn cục hoặc tác vụ khởi tạo `@Startup`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá tác động của transaction attribute và concurrency management lên hành vi EJB ra sao?"
+        knowledge: "Hiểu tương tác giữa giao dịch và khóa trên EJB: thuộc tính `@TransactionAttribute` (`REQUIRED` mặc định, `REQUIRES_NEW` tách giao dịch mới dễ gây giữ 2 kết nối DB cùng lúc và deadlock nếu cập nhật cùng bản ghi, `NOT_SUPPORTED` tạm treo JTA) kiểm soát ranh giới JTA; với `@Singleton`, mặc định dùng `Container-Managed Concurrency` khóa `@Lock(WRITE)` toàn bộ phương thức gây nghẽn cổ chai nếu quên chuyển các hàm chỉ đọc sang `@Lock(READ)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế ứng dụng Jakarta Persistence với EntityManager và persistence context do container quản lý như thế nào?"
+        knowledge: "Vận dụng `Container-Managed EntityManager` qua `@PersistenceContext`: server tự động khởi tạo `EntityManagerFactory` dựa trên `persistence.xml` (trỏ `jta-data-source` tới JNDI datasource), cung cấp một `EntityManager` proxy thread-safe gắn liền với giao dịch JTA hiện tại, và tự động `flush` cũng như đóng persistence context khi transaction kết thúc mà không cần code tự `close()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt transaction-scoped với extended persistence context trong các luồng nghiệp vụ ra sao?"
+        knowledge: "Phân tách phạm vi sống của bộ nhớ cấp 1 (`PersistenceContextType`): `TRANSACTION` (mặc định) chỉ sống trong một giao dịch JTA—khi commit/rollback mọi entity trở thành `detached` và xóa cache cấp 1; `EXTENDED` (chỉ dùng hợp lệ trong `@Stateful` bean) giữ nguyên các entity ở trạng thái `managed` xuyên qua nhiều phương thức/giao dịch cho tới khi stateful bean bị `@Remove`, đổi lại tốn RAM và rủi ro dữ liệu cũ (stale data)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định nguyên nhân lazy loading thất bại khi entity được truy cập ngoài persistence context như thế nào?"
+        knowledge: "Hiểu cơ chế proxy lười của JPA và lỗi `LazyInitializationException`: các quan hệ `@OneToMany`/`@ManyToOne(fetch = LAZY)` được đại diện bằng proxy chưa tải dữ liệu từ DB; khi kết thúc giao dịch JTA ở tầng service, transaction-scoped `PersistenceContext` đóng lại làm entity thành `detached`. Nếu tầng web/JSON serializer truy cập trường lazy sau đó sẽ ném lỗi; khắc phục bằng `JOIN FETCH` trong query, `EntityGraph` hoặc map sang DTO ngay trong ranh giới transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Datasource và Connection Pool"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình JNDI datasource để ứng dụng tra cứu kết nối database do server quản lý ra sao?"
+        knowledge: "Nắm quy trình thiết lập Datasource ở cấp server: cài đặt JDBC driver phù hợp (deploy JAR hoặc đăng ký module JBoss/Payara lib), khai báo `datasource` (hoặc `xa-datasource` nếu cần 2PC) gắn với tên `JNDI` duy nhất (`java:jboss/datasources/...` hoặc `jdbc/...`), URL kết nối, credentials (nên dùng secret/alias) và tham số pool; ứng dụng chỉ tra cứu qua `@Resource(lookup=...)` hoặc `persistence.xml`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn pool size, connection timeout và validation query dựa trên tải ứng dụng và giới hạn database như thế nào?"
+        knowledge: "Tính toán tham số pool tránh quá tải cho cả server lẫn DB: `max-pool-size` phải cân đối với số lượng node app nhân lên không vượt quá `max_connections` của DB (thường đặt nhỏ vừa phải dựa trên số CPU core/IOPS thay vì đặt quá lớn gây context switch ở DB); `blocking-timeout` đặt ngưỡng chờ hợp lý để fail-fast thay vì treo vô hạn thread HTTP; cấu hình `valid-connection-checker` / `validation` để loại kết nối chết trước khi giao cho app."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện connection pool exhaustion và phân biệt với database từ chối kết nối như thế nào?"
+        knowledge: "Phân biệt lỗi hết chỗ chờ tại app pool với lỗi từ phía DB server qua stack trace và metric pool: `pool exhaustion` báo timeout lấy kết nối từ pool (`No ManagedConnections available within configured blocking timeout`) trong khi `ActiveCount == MaxPoolSize` và `WaitCount` tăng vọt; còn `DB từ chối kết nối` xảy ra khi pool cố mở kết nối vật lý mới nhưng DB trả lỗi `Too many connections`, `Connection refused` hoặc lỗi xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định connection leak từ số kết nối đang dùng, thời gian giữ kết nối và log pool như thế nào?"
+        knowledge: "Chẩn đoán rò rỉ kết nối (ứng dụng mượn `Connection` từ `DataSource` nhưng quên `close()` trong nhánh exception): quan sát metric `ActiveCount`/`InUseCount` tăng tịnh tiến chạm `MaxPoolSize` và không giảm khi hết traffic; bật cơ chế phát hiện rò rỉ của server (như `connection-leak-timeout` trên Payara hoặc `cached-connection-manager` debug stack trace trên WildFly) để in ra chính xác dòng code đã mượn mà không trả kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tác động của statement cache và prepared statement pooling tới hiệu năng ứng dụng ra sao?"
+        knowledge: "Hiểu cơ chế cache câu lệnh biên dịch sẵn (`prepared-statement-cache-size` trên từng kết nối vật lý trong pool): giúp tái sử dụng kế hoạch thực thi và giảm chi phí parse SQL lặp lại ở cả JDBC driver và DB server, cải thiện rõ rệt CPU/latency; nhưng đặt kích thước cache quá lớn trên pool nhiều kết nối sẽ làm tăng mạnh bộ nhớ heap/cursor mở phía DB (rủi ro vượt `max_open_cursors`), đặc biệt khi code nối chuỗi tạo SQL động không dùng tham số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản lý giao dịch JTA và Giao dịch phân tán"
+    questions:
+      - index: 0
+        question: "Bạn giải thích JTA transaction manager phối hợp giao dịch giữa nhiều tài nguyên như thế nào?"
+        knowledge: "Hiểu vai trò điều phối trung tâm của JTA `TransactionManager` (như Narayana trong WildFly hay JTS trong Payara): khi một giao dịch bắt đầu, manager gắn đối tượng `Transaction` vào ngữ cảnh luồng hiện tại, tự động đăng ký (enlist) mọi tài nguyên hỗ trợ JTA (`DataSource`, `JMS ConnectionFactory`) được dùng trong giao dịch đó và điều phối quyết định commit hoặc rollback thống nhất khi kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt local transaction với JTA transaction khi ứng dụng truy cập một hoặc nhiều resource manager ra sao?"
+        knowledge: "Phân biệt phạm vi bảo đảm ACID: `local transaction` (`RESOURCE_LOCAL` trên một kết nối JDBC/JMS đơn lẻ) chỉ đảm bảo nguyên tử trong nội bộ một resource manager và không phối hợp được với tài nguyên khác; `JTA transaction` do container quản lý cho phép gộp nhiều thao tác trên nhiều database hoặc kết hợp database với JMS broker vào cùng một đơn vị công việc nguyên tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn transaction boundary để tránh giữ kết nối database quá lâu như thế nào?"
+        knowledge: "Áp dụng nguyên tắc đặt ranh giới giao dịch ngắn và gọn quanh lớp nghiệp vụ (`@Transactional` ở service layer thay vì mở từ filter/controller): tuyệt đối không thực hiện các lời gọi mạng bên ngoài (REST/gRPC sang dịch vụ thứ ba), chờ người dùng hoặc xử lý tệp lớn ở bên trong một JTA transaction đang mở, nhằm giải phóng sớm connection về pool và giảm giữ row lock trong DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý rollback khi một thao tác database thành công nhưng gửi message thất bại ra sao?"
+        knowledge: "Phân tích hai hướng đảm bảo nhất quán giữa DB và messaging: nếu dùng chung một `JTA XA transaction` (với `XADataSource` và `XA ConnectionFactory`), lỗi ở bước gửi JMS sẽ làm `TransactionManager` rollback cả bản ghi DB; nếu không dùng XA (non-XA), cần áp dụng mẫu `Transactional Outbox` (lưu sự kiện cần gửi vào bảng outbox trong cùng local/JTA transaction DB rồi dùng relay chuyển tiếp sang broker với cơ chế idempotent)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích vai trò của XA resource và two-phase commit trong giao dịch phân tán như thế nào?"
+        knowledge: "Nắm giao thức `2PC` (Two-Phase Commit) thông qua giao diện `XAResource`: ở Phase 1 (Prepare), Transaction Manager hỏi tất cả resource manager ghi trạng thái chuẩn bị xuống log bền vững và biểu quyết đồng ý/từ chối; nếu mọi bên đều đồng ý và bản ghi quyết định được lưu vào transaction log, Phase 2 (Commit) mới yêu cầu các bên hoàn tất thực sự (hoặc rollback toàn bộ nếu có bất kỳ bên nào từ chối)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá trade-off giữa XA transaction và transactional outbox cho tích hợp database với messaging ra sao?"
+        knowledge: "Cân nhắc độ nhất quán tức thời với hiệu năng và độ phức tạp vận hành: `XA/2PC` mang lại tính nhất quán mạnh trực tiếp trong code nhưng chi phí đồng bộ mạng/disk log cao hơn, giữ lock DB lâu hơn trong pha Prepare và có rủi ro kẹt giao dịch `in-doubt` khi mất kết nối giữa hai pha; `Transactional Outbox` tránh 2PC và đạt thông lượng cao hơn, đổi lại chấp nhận tính nhất quán cuối cùng (eventual consistency) và yêu cầu consumer xử lý idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chẩn đoán transaction timeout, rollback-only và heuristic outcome từ log của server như thế nào?"
+        knowledge: "Đọc đúng trạng thái JTA trong server log: `transaction timeout` xảy ra khi giao dịch chạy quá `default-timeout` khiến reaper thread đánh dấu hủy giao dịch giữa chừng (ứng dụng sau đó thấy `TransactionRolledbackException` hoặc kết nối bị đóng); `rollback-only` (`ARJUNA`/`STATUS_MARKED_ROLLBACK`) báo một thành phần con đã gọi `setRollbackOnly()` hoặc ném system exception khiến bước commit cuối bị từ chối; `heuristic outcome` là tình huống nghiêm trọng khi một resource tự commit/rollback trong lúc mất liên lạc 2PC cần can thiệp kiểm tra dữ liệu thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định nguyên nhân transaction bị treo do lock contention hoặc resource không phản hồi như thế nào?"
+        knowledge: "Kết hợp bằng chứng từ thread dump JVM, log JTA và giám sát phía backend DB/broker: kiểm tra thread dump xem các thread HTTP/MDB có đang bị kẹt ở `socketRead0` chờ phản hồi JDBC/XA trong khi giữ giao dịch JTA không; đối chiếu trạng thái lock/blocking session trên database (`pg_locks`/`v$lock`/`SHOW ENGINE INNODB STATUS`) và kiểm tra các giao dịch `in-doubt` đang treo qua JTA recovery log / CLI quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Jakarta Messaging và Xử lý bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình Jakarta Messaging connection factory và destination trong application server như thế nào?"
+        knowledge: "Hiểu cấu hình JMS subsystem trên application server (ActiveMQ Artemis tích hợp trong WildFly hoặc OpenMQ/Resource Adapter trong Payara): khai báo `ConnectionFactory` (dùng pooled connection factory hỗ trợ JTA/XA nếu cần đồng bộ giao dịch), định nghĩa các `Destination` (`jms-queue` hoặc `jms-topic`) và gắn tên tra cứu `JNDI` chuẩn (vd `java:/jms/queue/...`) để ứng dụng inject qua `@Resource` hoặc `@JMSConnectionFactory`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt queue và topic trong messaging theo mô hình consumer và yêu cầu phân phối message ra sao?"
+        knowledge: "Phân tách hai mô hình phân phối của JMS: `Queue` (Point-to-Point) giao mỗi message cho đúng một consumer đang lắng nghe (phù hợp chia tải xử lý tác vụ nền giữa nhiều worker/node); `Topic` (Publish-Subscribe) phát bản sao message tới mọi subscriber đang đăng ký (hoặc dùng `Shared Subscription` trong JMS 2.0/Jakarta Messaging 3+ để nhiều consumer trong cùng nhóm chia tải đọc một bản sao duy nhất)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế MDB hoặc message-driven consumer để xử lý message bất đồng bộ và kiểm soát concurrency như thế nào?"
+        knowledge: "Vận dụng `Message-Driven Bean` (`@MessageDriven`) kết hợp `ActivationConfigProperty`: cấu hình `destinationLookup`, `destinationType`, `acknowledgeMode` (hoặc Container-Managed Transaction `REQUIRED`), và kiểm soát số lượng consumer đồng thời qua thuộc tính pool (`maxSession` trên WildFly Artemis hoặc `max-pool-size` trên Payara) cân đối với kích thước DB connection pool để tránh consumer mở quá nhiều kết nối DB cùng lúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định nguyên nhân message backlog tăng dù consumer đang hoạt động như thế nào?"
+        knowledge: "Khoanh vùng mất cân đối tốc độ sản xuất và tiêu thụ (produce rate > consume rate): kiểm tra xem consumer có bị chậm do chờ DB/downstream hoặc cấu hình `maxSession` quá thấp không; kiểm tra tỷ lệ rollback/redelivery lặp lại (một nhóm poison message liên tục lỗi chiếm hết các slot consumer đang chạy); kiểm tra `prefetch`/buffer khiến một consumer ôm giữ message chưa xử lý trong khi node khác rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý redelivery, retry và dead-letter queue để tránh message lỗi lặp vô hạn ra sao?"
+        knowledge: "Cấu hình chính sách `redelivery` ở cấp JMS broker/address settings kết hợp xử lý lỗi ở MDB: phân biệt lỗi tạm thời (nên rollback để thử lại có độ trễ `redelivery-delay`) với lỗi dữ liệu không hợp lệ (không nên retry mãi); đặt trần `max-delivery-attempts` và chỉ định `dead-letter-address` (DLQ) cùng `expiry-address` để broker tự chuyển các poison message sang DLQ cho phép kiểm tra và xử lý riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá tác động của transaction giữa message consumption và cập nhật database tới khả năng xử lý trùng như thế nào?"
+        knowledge: "Hiểu cơ chế giao dịch JTA quanh MDB `onMessage`: nếu cập nhật DB và nhận message dùng chung JTA XA transaction thì cả hai commit/rollback đồng thời; nhưng nếu broker bị mất kết nối ngay sau khi DB commit (hoặc dùng `AUTO_ACKNOWLEDGE`/non-XA) thì message có thể được giao lại lần hai (at-least-once delivery). Vì vậy logic consumer luôn cần thiết kế `idempotent` (kiểm tra `messageId` hoặc khóa duy nhất trong DB)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "JNDI Naming và Managed Concurrency"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình JNDI naming và tra cứu tài nguyên theo namespace phù hợp giữa ứng dụng và server như thế nào?"
+        knowledge: "Nắm quy chuẩn các JNDI namespace trong Jakarta EE: `java:comp` (cục bộ từng component như EJB/WAR), `java:module` (trong cùng module), `java:app` (trong cùng EAR), `java:global` (chia sẻ toàn server); trên WildFly còn dùng `java:jboss/` cho tài nguyên toàn server. Ưu tiên dùng `@Resource(lookup=...)` hoặc khai báo `<resource-ref>` ánh xạ tên logic trong `web.xml` sang tên vật lý của server qua descriptor riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vai trò của server-managed executors và managed concurrency trong ứng dụng Jakarta EE ra sao?"
+        knowledge: "Hiểu đặc tả Jakarta Concurrency (`ManagedExecutorService`, `ManagedScheduledExecutorService`, `ManagedThreadFactory`, `ContextService`): cho phép ứng dụng chạy tác vụ bất đồng bộ song song mà vẫn sử dụng thread pool do application server quản lý tập trung, giám sát được kích thước hàng đợi/luồng và tự động kế thừa ngữ cảnh Jakarta EE (JNDI, SecurityContext, ClassLoader) sang luồng con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn ManagedExecutorService hoặc managed scheduled executor thay cho tự tạo thread trong container khi nào?"
+        knowledge: "Luôn chọn `ManagedExecutorService` cho xử lý bất đồng bộ (tác vụ song song, `CompletableFuture`, `@Asynchronous`) và `ManagedScheduledExecutorService` cho tác vụ định kỳ bên trong ứng dụng Jakarta EE thay vì `new Thread()` hay `Executors.newCachedThreadPool()`; cấu hình pool riêng theo nhóm tải trên server để cô lập I/O chậm khỏi HTTP worker pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định rủi ro tạo thread thủ công làm mất context, transaction hoặc lifecycle management như thế nào?"
+        knowledge: "Nhận diện 4 rủi ro khi tự ý `new Thread()` trong application server: (1) mất ThreadLocal context khiến tra cứu `java:comp` JNDI, `SecurityContext` hay CDI request/application context thất bại; (2) JTA transaction không gắn vào luồng mới nên DB/JPA hoạt động ngoài giao dịch hoặc không rollback đồng bộ; (3) không tuân thủ cạn kiệt pool của server; (4) không bị hủy sạch khi `undeploy`, gây classloader leak dẫn tới tràn Metaspace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo mật ứng dụng, TLS và Endpoint quản trị"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình security realm hoặc identity store để xác thực người dùng ứng dụng theo nền tảng triển khai ra sao?"
+        knowledge: "Phân tách cấu hình xác thực theo cơ chế chuẩn và nền tảng: sử dụng Jakarta Security (`@DatabaseIdentityStoreDefinition`, `@LdapIdentityStoreDefinition` hoặc custom `IdentityStore` + OIDC/JWT) gắn trực tiếp với ứng dụng để di động giữa các server; hoặc cấu hình Security Domain / Elytron Realm (WildFly) và File/LDAP/JDBC Realm (Payara) ở cấp server để quản trị tập trung thông tin xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt authentication với authorization và cách ánh xạ role ứng dụng sang quyền truy cập tài nguyên như thế nào?"
+        knowledge: "Phân biệt xác minh danh tính (`Authentication`: kiểm tra chứng chỉ, token, username/password để xác định `Principal` và tập nhóm) với cấp phép hành động (`Authorization`: kiểm tra nhóm/role của người dùng có được phép gọi URL/phương thức không). Ánh xạ từ nhóm người dùng của LDAP/OIDC sang logical roles trong code (`@RolesAllowed`, `security-constraint` trong `web.xml`) thông qua bảng role-mapping ở tầng descriptor hoặc Elytron role-decoder."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế bảo mật endpoint quản trị application server tách biệt với bảo mật ứng dụng như thế nào?"
+        knowledge: "Áp dụng cô lập mặt phẳng điều khiển (control plane vs data plane): gắn management interface (cổng 9990 trên WildFly, 4848 trên Payara) lên network interface quản trị nội bộ/loopback riêng thay vì interface phục vụ traffic ứng dụng (`0.0.0.0`); tách riêng `ManagementRealm`/admin identity store khỏi user identity store của ứng dụng; bắt buộc TLS cho management API và giới hạn qua firewall/VPN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý secret, keystore và truststore cho kết nối HTTPS hoặc kết nối backend ra sao?"
+        knowledge: "Loại bỏ plaintext password khỏi file `standalone.xml` / `domain.xml`: sử dụng `Credential Store` (Elytron trên WildFly) hoặc `Password Aliases` (`asadmin create-password-alias` trên Payara) kết hợp biến môi trường/Secret Vault; quản lý tách biệt `Keystore` (chứa private key + cert chuỗi của server) và `Truststore` (chứa CA tin cậy để xác minh kết nối TLS outbound tới DB/API/LDAP) với quyền file chặt chẽ `0600`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cấu hình TLS và kiểm tra chứng chỉ, cipher suite cùng hostname verification như thế nào?"
+        knowledge: "Thiết lập chuẩn TLS an toàn trên listener HTTP (Undertow/Grizzly) và client kết nối ngoài: chỉ bật `TLSv1.2` và `TLSv1.3`, chọn bộ cipher suite mạnh (loại bỏ RC4, 3DES, TLS 1.0/1.1), nạp đầy đủ intermediate certificate vào keystore và kiểm tra hạn sử dụng định kỳ; đối với kết nối outbound (REST/LDAPS/DB TLS), giữ bật `hostname verification` và kiểm chứng bằng `openssl s_client` hoặc công cụ quét TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá nguy cơ chạy console hoặc management API trên mạng công khai và cách giới hạn truy cập ra sao?"
+        knowledge: "Nhận diện rủi ro nghiêm trọng khi phơi bày admin console/management API ra internet: kẻ tấn công có thể dò mật khẩu, khai thác lỗ hổng giao diện quản trị để deploy một file `WAR` độc hại nhằm thực thi mã từ xa (RCE) trực tiếp trên máy chủ. Biện pháp phòng vệ là chỉ bind management interface vào loopback hoặc mạng quản trị nội bộ, chặn bằng firewall/security group, tắt console web trên production nếu chỉ dùng CLI/IaC và bật MFA/SSO qua bastion/VPN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Mô hình vận hành và Quản lý cấu hình Server"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt cấu hình standalone mode với domain mode trong WildFly hoặc các mô hình quản trị tập trung tương ứng như thế nào?"
+        knowledge: "So sánh hai mô hình vận hành của WildFly (tương đồng với Payara Standalone/Payara Server Domain): `Standalone mode` mỗi instance là một tiến trình độc lập có file cấu hình riêng (`standalone.xml`), rất gọn và phù hợp cho container/Kubernetes, auto-scaling VM; `Domain mode` dùng một Domain Controller quản lý tập trung cấu hình và triển khai cho nhiều Host Controller và nhiều server instance qua cùng một giao diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức server group, profile và cấu hình nhiều instance để triển khai các ứng dụng khác nhau ra sao?"
+        knowledge: "Nắm cách tái sử dụng và phân tách cấu hình trong Domain mode (`domain.xml`): mỗi `profile` định nghĩa bộ subsystem (ví dụ profile nhẹ cho web so với `full-ha` có JMS + clustering); mỗi `server-group` gắn với một `profile` + `socket-binding-group` + tập artifact deploy chung; các `server` instance trên từng host tham gia vào đúng server group tương ứng với nhóm ứng dụng để tránh cài thừa subsystem không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn management CLI, administration console hoặc file configuration để quản lý thay đổi theo môi trường như thế nào?"
+        knowledge: "Lựa chọn công cụ dựa trên tính tái lập và an toàn: `management CLI` (`jboss-cli.sh` / `asadmin`) nên là lựa chọn chính cho cấu hình có kiểm soát vì thao tác qua model quản trị hợp lệ (validate trước khi ghi file XML và hỗ trợ script/batch trong CI/CD); `administration console` dùng cho quan sát trực quan hoặc môi trường thử nghiệm; chỉnh sửa file XML trực tiếp dễ sai schema và có thể bị server ghi đè khi đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cách lưu version và review cấu hình server để phát hiện configuration drift ra sao?"
+        knowledge: "Quản trị cấu hình theo mô hình Infrastructure as Code (IaC): lưu trữ toàn bộ CLI provisioning scripts, cấu hình domain/standalone chuẩn và biến môi trường trong Git (bắt buộc Pull Request review trước khi áp dụng); tắt chỉnh sửa thủ công trực tiếp trên console production; định kỳ xuất/so sánh cấu hình runtime (`read-resource` / export XML đã loại bỏ phần động) với baseline trong Git để phát hiện drift."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Clustering, Cân bằng tải và Session Failover"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế clustering và session replication để ứng dụng duy trì phiên khi một node gặp sự cố như thế nào?"
+        knowledge: "Hiểu cơ chế phân tán phiên trong cluster (`distributable` trong `web.xml`): các node khám phá nhau qua giao thức cluster (JGroups trên WildFly hoặc Hazelcast Data Grid trên Payara), kết hợp Infinispan/Hazelcast cache phân vùng (distributed mode với `owners >= 2`) để sao chép bản dự phòng `HttpSession` sang node khác, giúp người dùng không bị mất phiên đăng nhập khi một node chết đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt load balancing với clustering và session failover trong kiến trúc nhiều application server ra sao?"
+        knowledge: "Phân tách 3 khái niệm thường bị nhầm lẫn: `load balancing` (Nginx, HAProxy, ALB, mod_cluster) chỉ làm nhiệm vụ phân phối lưu lượng mạng đến các node sống và phát hiện node chết; `clustering` là cơ chế các node application server liên kết nhận biết lẫn nhau thành một cụm thống nhất; `session failover` là khả năng một node còn sống đọc được trạng thái phiên của node vừa sập từ bộ nhớ sao chép hoặc kho lưu trữ ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn sticky session hay session replication dựa trên đặc điểm ứng dụng và yêu cầu khả dụng nào?"
+        knowledge: "Cân nhắc giữa tối ưu hiệu năng và tính sẵn sàng cao: `sticky session` (affinity theo JSESSIONID cookie) gửi mọi request của một user về cùng một node để tận dụng cache cục bộ và giảm lưu lượng đồng bộ mạng; `session replication` (thường kết hợp cùng sticky session) bảo toàn phiên khi node chết nhưng tốn băng thông serialize/mạng; kiến trúc stateless (JWT/lưu session tập trung ở Redis/DB ngoài) loại bỏ hẳn nhu cầu replication giữa các node app."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá giới hạn của distributed session state khi ứng dụng lưu nhiều dữ liệu hoặc object không serialize được như thế nào?"
+        knowledge: "Nhận diện hai nút thắt phổ biến của replicated session: mọi thuộc tính lưu trong `HttpSession` (hoặc `@SessionScoped` CDI / `@Stateful` EJB) bắt buộc phải cài đặt `Serializable` hợp lệ nếu không bước replication sẽ ném `NotSerializableException` làm mất phiên khi failover; ngoài ra nhồi nhét danh sách lớn hoặc entity JPA nặng vào session gây tốn CPU serialize, tăng trễ request và làm phình bộ nhớ heap của toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra health check và readiness của từng node trước khi load balancer đưa traffic vào như thế nào?"
+        knowledge: "Phối hợp giao thức kiểm tra sức khỏe giữa Load Balancer và Application Server: dùng MicroProfile Health endpoint (`/health/ready` tách biệt với `/health/live`) hoặc mod_cluster dynamic advertise để chỉ báo sẵn sàng sau khi WAR deploy xong, datasource ping được DB và node đã gia nhập cluster thành công; cấu hình LB yêu cầu đủ số lần check thành công liên tiếp trước khi nhận tải và drain graceful khi shutdown."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định hành vi khi một node rời cluster trong lúc đang xử lý request hoặc transaction ra sao?"
+        knowledge: "Phân biệt dừng có kế hoạch (graceful shutdown / suspend) với sập đột ngột: khi suspend/drain sạch, node từ chối request mới, hoàn tất request và JTA transaction đang chạy dở rồi rời cluster êm đẹp; khi node sập giữa chừng, kết nối HTTP in-flight đứt và transaction chưa commit bị rollback (hoặc được node khác/recovery process hoàn tất qua shared transaction log), đồng thời cluster rebalance lại dữ liệu session sở hữu bởi node đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế rolling upgrade cho cluster để duy trì khả năng phục vụ và tương thích session như thế nào?"
+        knowledge: "Xây dựng quy trình nâng cấp từng phần an toàn: đưa từng node về trạng thái drain/offline khỏi load balancer -> nâng cấp phiên bản server/ứng dụng -> kiểm tra readiness rồi đưa lại vào cụm. Cần đặc biệt lưu ý tính tương thích serialization của session/cache và phiên bản giao thức cluster (JGroups/Hazelcast) giữa node cũ và node mới; nếu thay đổi cấu trúc class trong `HttpSession`, phải tách cụm blue-green thay vì để hai phiên bản ghi chéo lên cùng một session cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Quan sát hệ thống, Tối ưu hiệu năng và Xử lý sự cố"
+    questions:
+      - index: 0
+        question: "Bạn theo dõi heap, garbage collection, thread pool và connection pool để đánh giá sức khỏe application server ra sao?"
+        knowledge: "Xây dựng bộ chỉ số sức khỏe đa tầng cho Java Application Server (thu thập qua JMX, Prometheus/MicroProfile Metrics hoặc OpenTelemetry): theo dõi `Heap`/`Metaspace` usage và tần suất/thời gian pause `GC` (đặc biệt Old Gen sau Full GC); độ bão hòa `HTTP/Worker Thread Pool` (active threads, queue depth, rejected tasks); và `Datasource Connection Pool` (`ActiveCount`, `AvailableCount`, `MaxWaitTime`, `TimedOut`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định dấu hiệu thread pool saturation từ active thread, queue length và request latency như thế nào?"
+        knowledge: "Nhận diện bão hòa worker pool của HTTP subsystem (Undertow/Grizzly): số `active threads` chạm trần `max-threads`, `task queue length` tăng nhanh liên tục và `request latency` tăng vọt theo thời gian chờ hàng đợi (trong khi CPU máy chủ có thể lại thấp nếu các thread đang kẹt chờ DB/API ngoài). Cần mở rộng pool hợp lý chỉ khi downstream chịu được, hoặc tối ưu lời gọi blocking/chuyển sang xử lý bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích deadlock hoặc thread starvation từ thread dump khi server phản hồi chậm ra sao?"
+        knowledge: "Thu thập chuỗi nhiều thread dump liên tiếp cách nhau vài giây (`jstack`/`jcmd <pid> Thread.print`) khi server chậm hoặc treo: tìm thông báo deadlock trực tiếp ở cuối dump (hai luồng giữ chéo khóa `waiting to lock ... held by ...`); đối với `thread starvation`, thống kê các worker thread cùng đang ở trạng thái `BLOCKED` hoặc `WAITING`/`TIMED_WAITING` trên cùng một stack trace (chờ lock synchronized, chờ `DataSource.getConnection()` hoặc chờ HTTP client không đặt timeout)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định memory leak do static reference, application classloader hoặc session state qua heap dump như thế nào?"
+        knowledge: "Chụp heap dump (`jcmd <pid> GC.heap_dump` hoặc `-XX:+HeapDumpOnOutOfMemoryError`) và phân tích Dominator Tree trong Eclipse MAT: xem đối tượng nào chiếm giữ nhiều Retained Heap nhất (mảng/collection gắn vào biến `static`, hàng trăm nghìn `HttpSession` chưa expire giữ payload lớn, hoặc nhiều bản `WebappClassLoader`/`ModuleClassLoader` cũ còn sống sau redeploy trỏ ngược từ ThreadLocal/DriverManager)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt CPU-bound, lock contention, GC pressure và downstream latency khi response time tăng như thế nào?"
+        knowledge: "Phân loại nút thắt hiệu năng bằng dữ liệu đối chiếu: `CPU-bound` có CPU usage chạm 100% và profiler/JFR cho thấy các thread đang `RUNNABLE` thực thi tính toán/regex/serialize; `lock contention` có CPU thấp-trung bình nhưng nhiều thread `BLOCKED` tranh nhau một monitor; `GC pressure` có tỷ lệ phân bổ thời gian cho GC pause cao liên tục và heap Old Gen đầy sát trần; `downstream latency` có nhiều thread `WAITING`/`RUNNABLE` ở socket I/O chờ DB/API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng server log, access log, metrics và trace để dựng lại luồng một request lỗi như thế nào?"
+        knowledge: "Áp dụng tương quan đa tín hiệu qua `correlation_id`/`trace_id`: bắt đầu từ `access log` xác định thời điểm, URI, HTTP status code và thời lượng phản hồi của request lỗi; dùng `trace_id` mở distributed trace để xác định hop/EJB/SQL chậm hoặc lỗi; tra cứu `server.log` theo `trace_id`/tên thread để đọc đầy đủ stack trace exception, cảnh báo JTA rollback hay SQL error; và đối chiếu metrics pool/GC tại đúng thời điểm đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định nguyên nhân deployment thất bại từ server log và trạng thái service thay vì chỉ dựa vào thông báo trên console như thế nào?"
+        knowledge: "Đào sâu nguyên nhân gốc trong `server.log` (WildFly) hoặc `server.log` của domain (Payara) khi CLI/console chỉ báo lỗi chung chung: tìm dòng `ERROR` đầu tiên hoặc danh sách `Services that may be the cause` / `Missing/unavailable dependencies` (WildFly MSC service container report) để biết chính xác là thiếu datasource JNDI, lỗi `PersistenceUnit`, xung đột CDI bean hay thiếu module class."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn điều tra lỗi datasource, transaction, JMS và security theo thứ tự bằng chứng nào khi ứng dụng khởi động nhưng không xử lý được nghiệp vụ?"
+        knowledge: "Khoanh vùng từng subsystem theo thứ tự phụ thuộc runtime: (1) Kiểm tra Security Realm/token mapping nếu request trả 401/403 ngay tầng web/EJB; (2) Kiểm tra Datasource pool (`test-connection-in-pool`, blocking timeout, lỗi SQL/credentials) nếu lỗi truy vấn dữ liệu; (3) Kiểm tra JTA log xem có transaction timeout hoặc đánh dấu `rollback-only` không; (4) Kiểm tra JMS connection factory, queue depth và DLQ nếu luồng bất đồng bộ không chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của logging level quá chi tiết tới hiệu năng và dung lượng lưu trữ như thế nào?"
+        knowledge: "Nhận diện chi phí ẩn của việc để `DEBUG`/`TRACE` trên production (đặc biệt trên các logger sinh nhiều dòng như Hibernate SQL, HTTP wire log hoặc security debug): ghi log đồng bộ làm tăng mạnh disk I/O và lock contention trên file appender, sinh hàng triệu chuỗi tạm làm tăng áp lực Young/Old Gen GC, nhanh chóng lấp đầy ổ đĩa và làm chìm các thông điệp lỗi quan trọng. Nên dùng `INFO`/`WARN` mặc định và async log handler."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế dashboard và alert cho request rate, error rate, latency, pool utilization và JVM health ra sao?"
+        knowledge: "Thiết kế bộ giám sát theo triệu chứng người dùng và chỉ báo bão hòa tài nguyên: bảng chính hiển thị RED metrics (RPS, tỷ lệ 4xx/5xx, `p95`/`p99` latency); bảng sức khỏe server hiển thị tỷ lệ dùng `Heap`/`Metaspace`, `GC pause %`, `Thread Pool utilization %` + queue size, `Datasource Pool utilization %` + wait count và JTA rollback rate. Cảnh báo ưu tiên kích hoạt theo vi phạm SLO và tình trạng tiệm cận bão hòa pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn cách cấu hình health endpoint để phân biệt tiến trình còn sống với ứng dụng đã sẵn sàng phục vụ như thế nào?"
+        knowledge: "Tách biệt rõ hai endpoint theo chuẩn MicroProfile Health (tích hợp sẵn trên WildFly/Payara): `/health/live` (`@Liveness`) chỉ kiểm tra tiến trình JVM và các thành phần lõi không bị deadlock (tránh đặt kiểm tra DB vào liveness để không gây restart vòng lặp khi DB tạm chậm); `/health/ready` (`@Readiness`) kiểm tra toàn diện khả năng kết nối datasource, JMS broker, cache và hoàn tất khởi tạo dữ liệu để điều khiển traffic từ load balancer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác minh nguyên nhân gốc và hiệu quả khắc phục sau khi thay đổi cấu hình hoặc nâng cấp application server bằng phép thử nào?"
+        knowledge: "Thực hiện kiểm chứng đối chiếu trước-sau có định lượng: tái hiện kịch bản tải hoặc lỗi trước đó trên môi trường staging (load test với JMeter/k6/Gatling), đo đạc lại các chỉ số mục tiêu (latency p99, error rate, GC pause, độ ổn định thread/connection pool và kiểm tra leak sau redeploy nếu liên quan classloader), đồng thời theo dõi canary trên production với ngưỡng rollback rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

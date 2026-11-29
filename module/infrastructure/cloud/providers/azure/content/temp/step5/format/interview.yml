@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Quản trị tài nguyên, danh tính và mạng ảo Azure"
+    questions:
+      - index: 0
+        question: "Khi một doanh nghiệp có nhiều nhóm sản phẩm và môi trường phát triển, kiểm thử, production trên Azure, bạn sẽ tổ chức management group, subscription, resource group, tag và Azure Policy như thế nào để quản lý quyền, tiêu chuẩn cấu hình và chi phí?"
+        knowledge: "Cần nắm hệ thống phân cấp quản trị 4 tầng của Azure (Management Group → Subscription → Resource Group → Resource) cùng cơ chế kế thừa quyền và chính sách xuống các tầng dưới. Cần hiểu cách tách Subscription theo ranh giới thanh toán/hạn mức/môi trường, gom tài nguyên cùng vòng đời vào Resource Group, áp dụng Azure Policy (deny, audit, modify/inherit tags) để cưỡng chế chuẩn cấu hình và dùng tag làm chiều phân bổ chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một ứng dụng cho phép nhân viên đăng nhập bằng Microsoft Entra ID và cần đọc bí mật trong Azure Key Vault mà không lưu thông tin xác thực trong mã nguồn; bạn sẽ phối hợp Azure RBAC, managed identity và nguyên tắc đặc quyền tối thiểu như thế nào?"
+        knowledge: "Cần phân biệt xác thực người dùng qua Microsoft Entra ID (OIDC/OAuth 2.0, token theo phiên) với định danh cho dịch vụ chạy trên Azure qua Managed Identity (System-assigned gắn vòng đời tài nguyên hoặc User-assigned dùng chung). Kết hợp phân quyền theo mô hình Azure RBAC ở phạm vi hẹp nhất (như Key Vault Secrets User trên đúng vault hoặc secret cụ thể) thay cho access policy rộng hay chuỗi bí mật tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Với ứng dụng web ba tầng có giao diện công khai nhưng cơ sở dữ liệu chỉ được truy cập nội bộ, bạn sẽ bố trí Azure Virtual Network, subnet, Network Security Group, Application Gateway và Private Endpoint như thế nào để kiểm soát luồng mạng?"
+        knowledge: "Cần hiểu phân đoạn mạng trong Azure Virtual Network theo từng subnet chuyên biệt (subnet riêng cho Application Gateway đóng vai trò reverse proxy/WAF tầng 7, subnet cho tầng ứng dụng và subnet cho cơ sở dữ liệu/Private Endpoint). Kết hợp Network Security Group (NSG) và Application Security Group (ASG) lọc luồng vào/ra theo nguyên tắc chặn mặc định, đồng thời dùng Private Endpoint ánh xạ dịch vụ PaaS vào IP riêng trong VNet để loại bỏ truy cập công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Dịch vụ tính toán, cân bằng tải và mở rộng"
+    questions:
+      - index: 0
+        question: "Khi triển khai một API dài hạn, một tác vụ xử lý sự kiện ngắn và nhiều microservice, bạn sẽ chọn giữa Azure Virtual Machines, App Service, Azure Container Apps, AKS và Azure Functions dựa trên tiêu chí quản trị, độ linh hoạt, mở rộng và chi phí nào?"
+        knowledge: "Cần đối chiếu phổ dịch vụ tính toán Azure theo mức độ trừu tượng hóa hạ tầng: Virtual Machines (toàn quyền OS, tự vá và vận hành), App Service (PaaS cho web/API chuẩn hóa, hỗ trợ deployment slot), Azure Container Apps (chạy container serverless tự co giãn theo HTTP/KEDA không phải quản trị control plane Kubernetes), AKS (kiểm soát sâu orchestration Kubernetes cho hệ sinh thái microservice lớn) và Azure Functions (FaaS hướng sự kiện, co giãn về 0)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một hệ thống bán hàng trên Azure thường ít truy cập nhưng tăng tải đột biến và phải chịu được sự cố một availability zone; bạn sẽ thiết kế cân bằng tải, autoscale, health probe và phân bổ năng lực tính toán ra sao để đáp ứng mục tiêu sẵn sàng?"
+        knowledge: "Cần hiểu kiến trúc zone-redundant trên Azure bằng cách đặt Load Balancer/Application Gateway hỗ trợ đa Availability Zone kết hợp phân bổ các instance (VM Scale Sets hoặc container/app instances) trải đều qua các zone. Cần nắm cấu hình health probe để loại bỏ node lỗi kịp thời, quy tắc autoscale theo chỉ số tải thực (kết hợp cooldown và số instance tối thiểu/tối đa) và lựa chọn tầng dịch vụ hoặc warm capacity để hấp thụ xung tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Lưu trữ, cơ sở dữ liệu và xử lý sự kiện"
+    questions:
+      - index: 0
+        question: "Một nền tảng cần lưu ảnh sản phẩm, ổ dữ liệu của máy ảo và thư mục chia sẻ giữa nhiều máy chủ; bạn sẽ phân biệt Azure Blob Storage, Azure Managed Disks và Azure Files theo kiểu truy cập, độ trễ, khả năng chia sẻ và giá thành như thế nào?"
+        knowledge: "Cần phân biệt ba dịch vụ lưu trữ cốt lõi của Azure: Managed Disks (lưu trữ khối gắn trực tiếp cho VM, độ trễ rất thấp và IOPS cao theo các tầng Ultra/Premium/Standard), Azure Files (hệ thống tệp chia sẻ qua SMB/NFS để nhiều máy mount đồng thời như ổ mạng dùng chung) và Azure Blob Storage (lưu trữ đối tượng phi cấu trúc qua HTTP/REST với các tầng truy cập Hot/Cool/Cold/Archive tối ưu chi phí theo tần suất đọc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Ứng dụng đặt hàng yêu cầu giao dịch nhất quán trong khi hệ thống ghi nhận hành vi người dùng cần xử lý lượng lớn bản ghi linh hoạt; bạn sẽ so sánh Azure SQL Database với Azure Cosmos DB và xác định chiến lược phân vùng, mở rộng, sao lưu như thế nào?"
+        knowledge: "Cần nắm đặc điểm kiến trúc của Azure SQL Database (CSDL quan hệ, giao dịch ACID chặt chẽ, lược đồ cố định, mở rộng theo vCore/DTU hoặc read replica) so với Azure Cosmos DB (NoSQL đa mô hình phân tán toàn cầu, thông lượng đo bằng RU/s, 5 mức nhất quán tùy chỉnh). Cần hiểu vai trò quyết định của partition key trong Cosmos DB để tránh hot partition cùng cơ chế Point-in-Time Restore và geo-replication."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một hệ thống lưu hợp đồng khách hàng trong Azure Blob Storage cần ngăn tải xuống trái phép nhưng vẫn cho phép chia sẻ có thời hạn; bạn sẽ kết hợp quyền truy cập, SAS, mã hóa, Private Endpoint, versioning và chính sách vòng đời như thế nào?"
+        knowledge: "Cần nắm các lớp bảo vệ dữ liệu trên Azure Blob Storage: tắt anonymous public access ở mức storage account, dùng User Delegation SAS (ký bằng Entra ID, thời hạn ngắn, quyền hẹp chỉ đọc đúng blob) hoặc Stored Access Policy để có thể thu hồi, mã hóa dữ liệu bằng khóa quản lý (SSE/CMK), cô lập đường truyền qua Private Endpoint và bật blob versioning/soft delete kèm Lifecycle Management tự chuyển tầng lưu trữ theo tuổi tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi ảnh được tải lên Blob Storage, hệ thống cần tạo ảnh thu nhỏ và gửi thông báo bất đồng bộ; bạn sẽ phối hợp Event Grid, Azure Functions và Service Bus ra sao để chịu được lỗi tạm thời, sự kiện gửi lặp và thời điểm xử lý tăng đột biến?"
+        knowledge: "Cần phân biệt vai trò giữa Event Grid (định tuyến sự kiện nhẹ theo cơ chế push gần thời gian thực từ nguồn như Blob Created) và Service Bus (hàng đợi thông điệp doanh nghiệp có bộ đệm lưu trữ, cơ chế lock-timeout, dead-letter queue và điều tiết tốc độ tiêu thụ). Kết hợp Azure Functions xử lý theo hướng bất đồng bộ cùng thiết kế hàm lũy đẳng (idempotent) và chính sách retry có backoff để chống trùng lặp hoặc lỗi tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giám sát, sao lưu khôi phục và kiểm soát chi phí"
+    questions:
+      - index: 0
+        question: "Sau khi phát hành phiên bản mới, người dùng báo API chậm nhưng tài nguyên máy chủ chưa quá tải; bạn sẽ sử dụng Azure Monitor, Application Insights và Log Analytics để liên kết metrics, logs, traces, đặt cảnh báo và xác định nguyên nhân như thế nào?"
+        knowledge: "Cần hiểu hệ sinh thái quan sát của Azure: Azure Monitor thu thập metrics (chỉ số chuỗi thời gian độ trễ thấp để phát hiện bất thường và kích hoạt alert) và logs đổ về Log Analytics Workspace (truy vấn bằng KQL), trong khi Application Insights cung cấp distributed tracing, biểu đồ phụ thuộc (Application Map) và profiler để đối chiếu từng request chậm qua Operation ID nhằm tách biệt lỗi nội bộ mã nguồn với nghẽn ở DB hoặc API ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một availability zone ngừng hoạt động hoặc dữ liệu production bị xóa nhầm, bạn sẽ lựa chọn giải pháp dự phòng, Azure Backup, Azure Site Recovery và kiểm thử phục hồi theo RTO/RPO như thế nào để bảo đảm ứng dụng tiếp tục phục vụ?"
+        knowledge: "Cần phân biệt giải pháp sẵn sàng cao tại chỗ (Zone-Redundant/Geo-Redundant như ZRS, GRS, multi-AZ compute) với cơ chế bảo vệ dữ liệu và khôi phục thảm họa: Azure Backup (sao lưu theo lịch có điểm khôi phục độc lập và bất biến chống xóa nhầm/ransomware) và Azure Site Recovery (sao chép trạng thái máy ảo liên tục sang vùng dự phòng kèm kế hoạch failover và diễn tập non-disruptive DR drill để đo thực tế theo RTO/RPO)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nhiều nhóm cùng triển khai hạ tầng Azure và hóa đơn tháng đầu vượt dự toán, bạn sẽ dùng Bicep, kiểm soát thay đổi, tag, Azure Cost Management và budget alert như thế nào để giảm sai lệch cấu hình và tối ưu chi phí mà không ảnh hưởng mức phục vụ?"
+        knowledge: "Cần nắm cách kết hợp Hạ tầng dưới dạng mã (Azure Bicep) chạy qua quy trình what-if và kiểm duyệt PR để ngăn cấp phát nhầm SKU đắt tiền hay cấu hình trôi lệch, với bộ công cụ FinOps trên Azure: gắn tag bắt buộc theo nhóm/môi trường, phân tích chi phí theo chiều tag trên Azure Cost Management, cấu hình Budget Alert kèm Action Group cảnh báo sớm theo tỷ lệ tiêu thụ và áp dụng Azure Advisor, auto-shutdown hay Reserved Instances."
+        answer: ""
+        readmeRelated:
+          anchorList: []

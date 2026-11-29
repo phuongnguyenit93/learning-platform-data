@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình OSI/TCP-IP, Switching và Ethernet"
+    questions:
+      - index: 0
+        question: "Thiết bị chọn next hop dựa trên địa chỉ IP để chuyển gói giữa các mạng hoạt động ở tầng OSI nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Data Link (tầng 2), chuyển frame bằng địa chỉ MAC nguồn."
+            explanation: "Sai. Tầng Data Link (tầng 2) như switch xử lý chuyển tiếp frame dựa trên địa chỉ MAC đích trong phạm vi cùng mạng cục bộ, không định tuyến giữa các mạng bằng IP."
+          - id: B
+            answer: "Transport (tầng 4), gửi dữ liệu theo cổng TCP hoặc UDP."
+            explanation: "Sai. Tầng Transport (tầng 4) quản lý truyền dữ liệu đầu-cuối giữa các tiến trình thông qua số hiệu cổng TCP/UDP chứ không chọn đường next hop."
+          - id: C
+            answer: "Network (tầng 3), xử lý định tuyến gói IP qua các mạng."
+            explanation: "Đúng. Router hoạt động ở tầng Network (tầng 3) sử dụng địa chỉ IP đích và bảng định tuyến để xác định next hop nhằm chuyển gói tin liên mạng."
+          - id: D
+            answer: "Application (tầng 7), xử lý yêu cầu ứng dụng của người dùng."
+            explanation: "Sai. Tầng Application (tầng 7) cung cấp giao thức cho ứng dụng người dùng như HTTP, DNS hay SMTP, không đảm nhiệm định tuyến gói IP."
+        correctAnswerId: C
+      - index: 1
+        question: "Switch Ethernet lớp 2 thường dựa vào thông tin gì để chọn cổng chuyển frame unicast?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP đích đối chiếu bảng định tuyến của router."
+            explanation: "Sai. Tra cứu địa chỉ IP đích trong bảng định tuyến là chức năng của router tầng 3, không phải switch lớp 2 thuần."
+          - id: B
+            answer: "Tên miền đích đối chiếu bản ghi DNS trên máy chủ."
+            explanation: "Sai. Tên miền và bản ghi DNS thuộc tầng ứng dụng, switch lớp 2 không phân giải tên miền."
+          - id: C
+            answer: "Địa chỉ MAC đích đối chiếu bảng MAC học trên switch."
+            explanation: "Đúng. Switch Ethernet lớp 2 tra cứu địa chỉ MAC đích của frame trong bảng địa chỉ MAC (CAM table) đã học để chuyển frame chính xác ra cổng đích (nếu chưa biết thì flood ra các cổng trong cùng VLAN trừ cổng vào)."
+          - id: D
+            answer: "Cổng TCP đích đối chiếu bảng phiên của ứng dụng."
+            explanation: "Sai. Cổng TCP thuộc tầng Transport (tầng 4), không dùng để chuyển tiếp frame ở switch lớp 2."
+        correctAnswerId: C
+      - index: 2
+        question: "TCP và UDP được xếp vào tầng nào trong mô hình OSI, với vai trò chính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Network, chuyển datagram dựa theo subnet mask và next hop."
+            explanation: "Sai. Định tuyến datagram dựa theo subnet mask và next hop là nhiệm vụ của giao thức IP ở tầng Network (tầng 3)."
+          - id: B
+            answer: "Transport, phân phối dữ liệu theo port giữa các tiến trình."
+            explanation: "Đúng. TCP và UDP hoạt động ở tầng Transport (tầng 4), thực hiện ghép kênh/tách kênh dữ liệu theo số cổng (port) tới đúng tiến trình ứng dụng giữa hai đầu cuối."
+          - id: C
+            answer: "Data Link, xác nhận và chuyển frame trong mạng Ethernet."
+            explanation: "Sai. Truyền frame trong mạng Ethernet là nhiệm vụ của tầng Data Link (tầng 2)."
+          - id: D
+            answer: "Session, mã hóa và xác minh chứng thư máy chủ từ xa."
+            explanation: "Sai. Mã hóa và xác minh chứng thư máy chủ là nhiệm vụ của TLS (thường xếp ở tầng Presentation/Session hoặc trên tầng Transport), không phải vai trò của TCP/UDP."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi gửi dữ liệu HTTP trên TCP/IP qua Ethernet, thứ tự đóng gói từ trong ra ngoài là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP → IP packet → TCP segment → Ethernet frame."
+            explanation: "Sai. Dữ liệu HTTP phải được bọc bởi TCP header trước khi bọc IP header, không phải IP bọc trước TCP."
+          - id: B
+            answer: "HTTP → TCP segment → IP packet → Ethernet frame."
+            explanation: "Đúng. Theo quá trình đóng gói (encapsulation) từ tầng trên xuống tầng dưới: dữ liệu HTTP đi xuống tầng Transport thành TCP segment, xuống tầng Network thành IP packet, rồi xuống tầng Data Link thành Ethernet frame (header và FCS)."
+          - id: C
+            answer: "HTTP → Ethernet frame → IP packet → TCP segment."
+            explanation: "Sai. Ethernet frame là lớp bọc ngoài cùng ở tầng 2 để truyền trên đường dây vật lý chứ không nằm bên trong IP packet."
+          - id: D
+            answer: "HTTP → TCP segment → Ethernet frame → IP packet."
+            explanation: "Sai. IP packet nằm bên trong Ethernet frame chứ không bọc bên ngoài Ethernet frame."
+        correctAnswerId: B
+      - index: 4
+        question: "Switch L2 học địa chỉ MAC của thiết bị kết nối từ thành phần nào trên frame nhận được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MAC đích và cổng egress của frame sắp chuyển."
+            explanation: "Sai. MAC đích dùng để tra cứu cổng gửi ra (egress), không thể dùng để học vị trí thiết bị nguồn đang cắm vào cổng nào."
+          - id: B
+            answer: "IP nguồn và cổng TCP của segment bên trong frame."
+            explanation: "Sai. Switch L2 thuần không kiểm tra phần IP header hay TCP header bên trong payload để xây dựng bảng MAC."
+          - id: C
+            answer: "MAC nguồn và cổng ingress của frame vừa nhận."
+            explanation: "Đúng. Khi nhận một frame đi vào cổng ingress, switch L2 đọc địa chỉ MAC nguồn (Source MAC) của frame đó và ghi cặp (MAC nguồn, cổng ingress, VLAN) vào bảng MAC của mình."
+          - id: D
+            answer: "IP đích và trường TTL của packet bên trong frame."
+            explanation: "Sai. IP đích và TTL thuộc IP header tầng 3, không dùng cho quá trình học bảng MAC tầng 2."
+        correctAnswerId: C
+      - index: 5
+        question: "Máy A cần gửi gói IPv4 cho máy B cùng subnet nhưng chưa biết MAC của B. Máy A dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ARP request để tìm MAC tương ứng địa chỉ IPv4 của B."
+            explanation: "Đúng. Trong IPv4, máy A gửi broadcast ARP Request trên LAN để hỏi ai sở hữu địa chỉ IPv4 của B, và máy B phản hồi bằng ARP Reply chứa địa chỉ MAC của mình."
+          - id: B
+            answer: "DNS query để tìm MAC tương ứng tên host của B."
+            explanation: "Sai. DNS phân giải tên miền sang địa chỉ IP, không phân giải địa chỉ IP sang địa chỉ MAC."
+          - id: C
+            answer: "DHCP discover để tìm MAC tương ứng địa chỉ của B."
+            explanation: "Sai. DHCP dùng để cấp phát tự động địa chỉ IP và thông số mạng cho client mới tham gia mạng."
+          - id: D
+            answer: "ICMP Echo để tìm MAC tương ứng địa chỉ của B."
+            explanation: "Sai. ICMP Echo là gói tin kiểm tra kết nối (ping) ở tầng 3, chỉ gửi được sau khi đã biết (hoặc đang phân giải) địa chỉ MAC đích qua ARP."
+        correctAnswerId: A
+      - index: 6
+        question: "Máy A gửi tới IPv4 ngoài subnet. Trong frame Ethernet đầu tiên, MAC đích thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MAC của máy đích trên mạng từ xa qua Internet."
+            explanation: "Sai. Địa chỉ MAC chỉ có ý nghĩa trong phạm vi liên kết cục bộ (L2 broadcast domain); máy A không thể biết hay gửi trực tiếp tới MAC của máy đích từ xa qua Internet."
+          - id: B
+            answer: "MAC của DNS resolver đã trả lời địa chỉ IP."
+            explanation: "Sai. DNS resolver chỉ cung cấp địa chỉ IP của tên miền, không đóng vai trò router chuyển tiếp gói ra ngoài subnet."
+          - id: C
+            answer: "MAC của DHCP server đã cấp địa chỉ cho A."
+            explanation: "Sai. DHCP server chỉ cấp cấu hình mạng ban đầu, không phải nút chuyển tiếp lưu lượng trừ khi chạy chung trên thiết bị gateway."
+          - id: D
+            answer: "MAC của default gateway trên liên kết cục bộ."
+            explanation: "Đúng. Khi IP đích nằm ngoài subnet, máy A chọn default gateway làm next hop nên gói tin vẫn giữ IP đích từ xa, nhưng Ethernet frame chặng đầu đặt MAC đích là MAC của cổng default gateway."
+        correctAnswerId: D
+      - index: 7
+        question: "Hai nhóm máy nằm trong hai VLAN khác nhau trên cùng switch L2. Muốn trao đổi IP giữa hai VLAN cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Switch L2 chỉ cần học thêm MAC ở hai VLAN."
+            explanation: "Sai. Mỗi VLAN là một broadcast domain tách biệt hoàn toàn ở tầng 2; switch L2 thuần không cho phép frame đi chéo giữa hai VLAN."
+          - id: B
+            answer: "Máy khách đổi TCP port cho phù hợp từng VLAN."
+            explanation: "Sai. Thay đổi cổng TCP tầng 4 không vượt qua được ranh giới phân tách tầng 2 giữa các VLAN."
+          - id: C
+            answer: "Bật ARP broadcast qua mọi VLAN mà không định tuyến."
+            explanation: "Sai. ARP broadcast bị chặn trong từng VLAN và không thể định tuyến liên VLAN nếu thiếu thiết bị tầng 3."
+          - id: D
+            answer: "Thiết bị hoặc giao diện định tuyến giữa các VLAN."
+            explanation: "Đúng. Giao tiếp giữa hai VLAN (thường ứng với hai subnet IP khác nhau) bắt buộc phải thực hiện định tuyến tầng 3 (Inter-VLAN routing) qua router hoặc switch L3 với giao diện SVI/sub-interface tương ứng."
+        correctAnswerId: D
+      - index: 8
+        question: "Hai switch cần mang lưu lượng của nhiều VLAN qua một đường Ethernet. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trunk 802.1Q mang VLAN ID trên frame được gắn thẻ."
+            explanation: "Đúng. Cổng trunk chuẩn IEEE 802.1Q chèn thêm thẻ tag 4 byte (chứa VLAN ID 12-bit) vào header Ethernet frame, cho phép nhiều VLAN cùng chia sẻ một liên kết vật lý mà vẫn phân biệt được lưu lượng."
+          - id: B
+            answer: "Access port buộc mọi frame vào một VLAN duy nhất."
+            explanation: "Sai. Access port chỉ phục vụ một VLAN duy nhất (untagged) kết nối tới thiết bị đầu cuối, không mang nhiều VLAN."
+          - id: C
+            answer: "EtherChannel tự gom nhiều VLAN mà không có trunk."
+            explanation: "Sai. EtherChannel (link aggregation) gộp nhiều cổng vật lý thành một kênh logic để tăng băng thông/dự phòng, nhưng vẫn phải cấu hình mode trunk nếu muốn truyền nhiều VLAN."
+          - id: D
+            answer: "Đặt mọi VLAN cùng một subnet để frame tự đi qua."
+            explanation: "Sai. Đặt chung subnet trên hai VLAN tách biệt vẫn không giúp frame tầng 2 đi qua giữa các VLAN trên cổng access."
+        correctAnswerId: A
+      - index: 9
+        question: "Liên kết Ethernet full-duplex giữa hai thiết bị hoạt động bình thường. Nhận định nào về va chạm là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vẫn dùng CSMA/CD để phát hiện va chạm khi gửi cùng lúc."
+            explanation: "Sai. CSMA/CD chỉ cần thiết trên môi trường half-duplex chia sẻ (như hub hoặc cáp đồng trục cũ), nơi gửi và nhận không thể diễn ra đồng thời."
+          - id: B
+            answer: "Dùng CSMA/CA với ACK ở mức truy cập môi trường dây."
+            explanation: "Sai. CSMA/CA và ACK ở lớp MAC là cơ chế của mạng không dây Wi-Fi (802.11), không phải Ethernet có dây."
+          - id: C
+            answer: "Không dùng CSMA/CD để xử lý va chạm trên liên kết này."
+            explanation: "Đúng. Trên kết nối Ethernet full-duplex (ví dụ cáp xoắn đôi qua switch), cặp dây truyền và nhận tách biệt hoàn toàn nên hai chiều truyền đồng thời không thể va chạm và CSMA/CD được tắt."
+          - id: D
+            answer: "Phải chia hai hướng gửi nhận thành hai collision domain."
+            explanation: "Sai. Mỗi cổng switch full-duplex là kết nối điểm-điểm không va chạm chứ không chia một liên kết thành hai collision domain."
+        correctAnswerId: C
+      - index: 10
+        question: "Trường FCS/CRC ở cuối frame Ethernet dùng để thực hiện mục đích chủ yếu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa chính xác các bit bị lỗi rồi chuyển frame đi."
+            explanation: "Sai. FCS (Frame Check Sequence) chỉ phát hiện lỗi bit để loại bỏ frame hỏng chứ không có khả năng tự sửa lỗi (ECC/FEC) rồi chuyển tiếp."
+          - id: B
+            answer: "Bảo đảm frame được ứng dụng nhận theo đúng thứ tự."
+            explanation: "Sai. Bảo đảm thứ tự dữ liệu cho ứng dụng là nhiệm vụ của tầng Transport (như TCP), không phải Ethernet FCS."
+          - id: C
+            answer: "Mã hóa nội dung frame trước khi phát trên đường dây."
+            explanation: "Sai. FCS là giá trị kiểm tra dư vòng CRC-32 không khóa, không thực hiện mã hóa bảo mật nội dung."
+          - id: D
+            answer: "Phát hiện frame bị lỗi bit trong quá trình truyền."
+            explanation: "Đúng. Bên gửi tính toán mã CRC-32 đặt vào trường FCS cuối frame; bên nhận tính lại để phát hiện sai lệch bit phát sinh trên đường truyền vật lý và hủy bỏ frame bị lỗi."
+        correctAnswerId: D
+      - index: 11
+        question: "Khi một host phát Ethernet broadcast trong một VLAN, router thường xử lý frame đó ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển nguyên broadcast L2 tới mọi mạng có route."
+            explanation: "Sai. Chức năng cốt lõi của router là phân tách các broadcast domain; nếu chuyển tiếp broadcast L2 đi khắp nơi sẽ gây bão broadcast toàn mạng."
+          - id: B
+            answer: "Đổi broadcast thành TCP unicast để truyền qua WAN."
+            explanation: "Sai. Router không đóng gói Ethernet broadcast L2 thành TCP unicast để truyền qua WAN."
+          - id: C
+            answer: "Tự gửi lại broadcast qua tất cả cổng trunk VLAN."
+            explanation: "Sai. Router không phát tán lại broadcast L2 ra các VLAN khác qua cổng trunk."
+          - id: D
+            answer: "Không tự chuyển tiếp broadcast L2 sang subnet khác."
+            explanation: "Đúng. Broadcast tầng 2 (FF:FF:FF:FF:FF:FF) chỉ giới hạn trong phạm vi một broadcast domain (một VLAN/subnet); router mặc định chặn không chuyển tiếp broadcast L2 sang các subnet khác."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Mạng không dây Wi-Fi"
+    questions:
+      - index: 0
+        question: "Wi-Fi dùng phương pháp nào để giảm khả năng hai trạm cùng chiếm sóng vô tuyến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CSMA/CD: phát hiện va chạm khi đang gửi trên sóng."
+            explanation: "Sai. Trạm không dây không thể vừa phát công suất lớn vừa nghe chính xác tín hiệu yếu của trạm khác trên cùng tần số để phát hiện va chạm (CSMA/CD)."
+          - id: B
+            answer: "Full-duplex Ethernet: phát và nhận đồng thời cùng kênh."
+            explanation: "Sai. Wi-Fi truyền thống hoạt động ở chế độ half-duplex chia sẻ kênh vô tuyến chung, không phải full-duplex Ethernet."
+          - id: C
+            answer: "CSMA/CA: nghe kênh, backoff và dùng ACK ở MAC."
+            explanation: "Đúng. Chuẩn 802.11 dùng CSMA/CA (Carrier Sense Multiple Access with Collision Avoidance): lắng nghe kênh rảnh, chờ khoảng thời gian backoff ngẫu nhiên trước khi phát và đòi hỏi gói ACK ở tầng MAC để xác nhận thành công."
+          - id: D
+            answer: "Token passing: chờ được cấp token trước khi phát sóng."
+            explanation: "Sai. Token passing là cơ chế của mạng Token Ring cũ, không phải phương thức truy cập chuẩn của Wi-Fi."
+        correctAnswerId: C
+      - index: 1
+        question: "Khu vực có nhiều AP Wi-Fi 2,4 GHz dùng các kênh chồng lấn gây nhiễu. Bước tối ưu hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng công suất tất cả AP để loại bỏ nhiễu đồng kênh."
+            explanation: "Sai. Tăng công suất phát cho tất cả AP càng làm mở rộng vùng phủ chồng lấn, tăng nhiễu đồng kênh/lân cận và khiến client bám dính AP xa yếu."
+          - id: B
+            answer: "Đo phổ rồi chọn kênh ít chồng lấn, giảm tranh chấp."
+            explanation: "Đúng. Ở băng tần 2,4 GHz chỉ có 3 kênh không chồng lấn hoàn toàn (1, 6, 11); khảo sát phổ tần và quy hoạch phân bổ lại các kênh không chồng lấn (kèm điều chỉnh công suất vừa đủ) giúp giảm mạnh nhiễu và tranh chấp."
+          - id: C
+            answer: "Đặt tất cả AP cạnh nhau dùng cùng một kênh cố định."
+            explanation: "Sai. Ép mọi AP cạnh nhau chạy chung một kênh sẽ tạo nhiễu đồng kênh cực nặng vì mọi thiết bị phải chờ phiên phát của nhau trên cùng một băng thông."
+          - id: D
+            answer: "Tắt cơ chế backoff để các máy phát gói không phải đợi."
+            explanation: "Sai. Tắt backoff (nếu có thể) sẽ phá vỡ CSMA/CA và khiến các trạm phát đè lên nhau liên tục."
+        correctAnswerId: B
+      - index: 2
+        question: "Máy báo sóng Wi-Fi mạnh nhưng thông lượng thấp và nhiều lần gửi lại. Nên đo gì để tìm nguyên nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SNR, độ bận kênh và tỷ lệ retry của kết nối."
+            explanation: "Đúng. Mức tín hiệu mạnh (RSSI cao) chưa đảm bảo chất lượng kênh tốt; cần đo tỷ lệ tín hiệu trên nhiễu (SNR), độ bận kênh (channel utilization/airtime) và tỷ lệ khung phải truyền lại (retry rate) để phát hiện nhiễu RF hoặc nghẽn trạm chia sẻ sóng."
+          - id: B
+            answer: "Bảng ARP của router và tổng số bản ghi DNS A."
+            explanation: "Sai. Bảng ARP và bản ghi DNS không phản ánh chất lượng truyền dẫn sóng vô tuyến gây retry ở lớp 2."
+          - id: C
+            answer: "TTL của gói IPv4 và số chặng khi traceroute."
+            explanation: "Sai. TTL và traceroute kiểm tra định tuyến tầng 3 trở lên, không đo được nhiễu vô tuyến hoặc tranh chấp airtime."
+          - id: D
+            answer: "Số entry trong bảng MAC của switch có dây."
+            explanation: "Sai. Bảng MAC của switch có dây không chứa thông số nhiễu hay retry trên liên kết không dây."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi dùng mạng Wi-Fi với WPA2/WPA3-Personal, yếu tố nào trực tiếp hỗ trợ bảo mật liên kết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác thực và mã hóa lưu lượng radio theo khóa đã thiết lập."
+            explanation: "Đúng. WPA2/WPA3-Personal thực hiện bắt tay xác thực dựa trên mật khẩu chia sẻ trước (PSK hoặc SAE ở WPA3) và sinh khóa phiên để mã hóa toàn bộ lưu lượng khung dữ liệu vô tuyến giữa client và AP."
+          - id: B
+            answer: "Thay thế DNS để ẩn tên miền của mọi website đã truy cập."
+            explanation: "Sai. WPA2/WPA3 bảo vệ liên kết lớp 2 trên không trung, không phải dịch vụ thay thế DNS."
+          - id: C
+            answer: "Bỏ yêu cầu TLS vì kết nối HTTPS đã được mã hóa ở Wi-Fi."
+            explanation: "Sai. Bảo mật Wi-Fi chỉ mã hóa chặng vô tuyến giữa client và AP; lưu lượng sau AP đi qua mạng LAN/Internet vẫn cần TLS đầu-cuối (HTTPS) để bảo vệ."
+          - id: D
+            answer: "Tự tạo VPN từ AP tới toàn bộ server ngoài Internet."
+            explanation: "Sai. AP Wi-Fi không tự thiết lập VPN tới mọi server trên Internet nhờ bật WPA2/WPA3."
+        correctAnswerId: A
+      - index: 4
+        question: "Thiết bị đi giữa hai AP cùng SSID. Vai trò chính trong quyết định roaming của Wi-Fi client là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DNS server chọn AP rồi đổi IP cho mỗi frame của máy khách."
+            explanation: "Sai. DNS server không điều khiển lựa chọn AP lớp 2 và việc roaming trong cùng mạng L2 giữ nguyên địa chỉ IP của client."
+          - id: B
+            answer: "Router Internet chọn AP dựa trên địa chỉ đích của gói IP."
+            explanation: "Sai. Router tầng 3 không chọn AP cho thiết bị khách."
+          - id: C
+            answer: "Máy khách chọn AP dựa vào tín hiệu và chính sách roaming."
+            explanation: "Đúng. Trong chuẩn Wi-Fi 802.11, chính client (máy khách) là bên chủ động quyết định khi nào chuyển sang AP mới (dựa trên ngưỡng RSSI/SNR và thuật toán driver của từng hãng, có thể được hỗ trợ thêm gợi ý từ 802.11k/v/r)."
+          - id: D
+            answer: "Switch lõi ấn định AP bằng bảng NAT của mọi thiết bị."
+            explanation: "Sai. Switch lõi không dùng bảng NAT để ép client gắn vào AP."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Địa chỉ IP, Subnet, Định tuyến, DHCP, IPv6 và NAT"
+    questions:
+      - index: 0
+        question: "Trong các địa chỉ IPv4 sau, địa chỉ nào thuộc dải private RFC 1918?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "172.20.5.10 thuộc dải private 172.16.0.0/12."
+            explanation: "Đúng. Ba dải IPv4 private theo RFC 1918 là 10.0.0.0/8, 172.16.0.0/12 (từ 172.16.0.0 đến 172.31.255.255) và 192.168.0.0/16; nên 172.20.5.10 nằm hoàn toàn trong 172.16.0.0/12."
+          - id: B
+            answer: "172.32.5.10 thuộc dải private 172.16.0.0/12."
+            explanation: "Sai. 172.32.5.10 vượt quá giới hạn trên 172.31.255.255 của dải 172.16.0.0/12, do đó là địa chỉ IP public."
+          - id: C
+            answer: "169.254.5.10 thuộc dải private 172.16.0.0/12."
+            explanation: "Sai. 169.254.0.0/16 là dải Link-Local (APIPA - RFC 3927), không thuộc dải private RFC 1918."
+          - id: D
+            answer: "100.64.5.10 thuộc dải private 172.16.0.0/12."
+            explanation: "Sai. 100.64.0.0/10 là dải Shared Address Space dành riêng cho Carrier-Grade NAT (RFC 6598), không phải dải RFC 1918."
+        correctAnswerId: A
+      - index: 1
+        question: "Subnet IPv4 /26 có bao nhiêu địa chỉ host sử dụng được trong mô hình mạng thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "30 host sử dụng được trong 32 địa chỉ của subnet."
+            explanation: "Sai. 30 host khả dụng (trong 32 địa chỉ) ứng với subnet /27 (5 bit host: 2^5 - 2 = 30)."
+          - id: B
+            answer: "126 host sử dụng được trong 128 địa chỉ của subnet."
+            explanation: "Sai. 126 host khả dụng (trong 128 địa chỉ) ứng với subnet /25 (7 bit host: 2^7 - 2 = 126)."
+          - id: C
+            answer: "62 host sử dụng được trong 64 địa chỉ của subnet."
+            explanation: "Đúng. Subnet /26 dành 32 - 26 = 6 bit cho phần host, tạo tổng cộng 2^6 = 64 địa chỉ; trừ đi 1 địa chỉ mạng (network) và 1 địa chỉ broadcast còn lại 62 địa chỉ host sử dụng được."
+          - id: D
+            answer: "254 host sử dụng được trong 256 địa chỉ của subnet."
+            explanation: "Sai. 254 host khả dụng (trong 256 địa chỉ) ứng với subnet /24 (8 bit host: 2^8 - 2 = 254)."
+        correctAnswerId: C
+      - index: 2
+        question: "Với subnet 192.168.10.64/27, địa chỉ broadcast của subnet là địa chỉ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "192.168.10.94 là broadcast của mạng /27 này."
+            explanation: "Sai. 192.168.10.94 là địa chỉ host khả dụng cuối cùng của subnet này chứ chưa phải broadcast."
+          - id: B
+            answer: "192.168.10.95 là broadcast của mạng /27 này."
+            explanation: "Đúng. Subnet /27 có kích thước khối (block size) là 2^(32-27) = 32 địa chỉ; bắt đầu từ địa chỉ mạng .64, dải địa chỉ kéo dài đến .64 + 32 - 1 = .95, nên 192.168.10.95 là địa chỉ broadcast."
+          - id: C
+            answer: "192.168.10.96 là broadcast của mạng /27 này."
+            explanation: "Sai. 192.168.10.96 là địa chỉ mạng bắt đầu của subnet /27 kế tiếp (192.168.10.96/27)."
+          - id: D
+            answer: "192.168.10.63 là broadcast của mạng /27 này."
+            explanation: "Sai. 192.168.10.63 là địa chỉ broadcast của subnet /27 đứng liền trước (192.168.10.32/27)."
+        correctAnswerId: B
+      - index: 3
+        question: "Hai host 192.168.5.17/27 và 192.168.5.29/27 có ở cùng một subnet IPv4 không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không, host thứ hai thuộc dải .32 đến .63."
+            explanation: "Sai. Với mặt nạ /27 (bước nhảy 32), các dải mạng lần lượt là .0-.31, .32-.63... nên cả .17 và .29 đều nằm dưới .31, không thuộc .32-.63."
+          - id: B
+            answer: "Không, host thứ nhất thuộc dải .0 đến .15."
+            explanation: "Sai. Bước nhảy 16 (.0-.15) là của subnet /28, không phải /27."
+          - id: C
+            answer: "Có, cả hai thuộc dải 192.168.5.0 đến .31."
+            explanation: "Đúng. Subnet /27 có bước nhảy 32 nên khối đầu tiên là 192.168.5.0/27 (từ .0 đến .31, với dải host .1 đến .30); cả .17 và .29 đều nằm trong cùng subnet này."
+          - id: D
+            answer: "Có, nhưng chỉ vì cùng tiền tố /24 của lớp C."
+            explanation: "Sai. Hai host cùng subnet là nhờ phép AND với mặt nạ /27 cho cùng địa chỉ mạng 192.168.5.0, không phải vì quy tắc lớp C /24 cũ."
+        correctAnswerId: C
+      - index: 4
+        question: "Tuyến mặc định 0.0.0.0/0 trong bảng định tuyến IPv4 có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn được ưu tiên hơn mọi tuyến /16 hoặc /24 đã có."
+            explanation: "Sai. Theo nguyên tắc Longest Prefix Match, mọi tuyến cụ thể như /16 hoặc /24 luôn có độ dài tiền tố lớn hơn /0 nên luôn được ưu tiên hơn 0.0.0.0/0."
+          - id: B
+            answer: "Chọn next hop khi không có tuyến cụ thể hơn khớp đích."
+            explanation: "Đúng. Tuyến 0.0.0.0/0 (default route / gateway of last resort) khớp mọi địa chỉ IPv4 nhưng có prefix ngắn nhất (/0), chỉ được dùng để chuyển gói tới next hop mặc định khi không có tuyến cụ thể nào khác khớp."
+          - id: C
+            answer: "Chuyển mọi gói IPv4 thành broadcast trong LAN hiện tại."
+            explanation: "Sai. Tuyến mặc định chỉ định đường chuyển tiếp gói đi qua gateway chứ không biến gói tin thành broadcast LAN."
+          - id: D
+            answer: "Cho phép bỏ qua next hop và phát trực tiếp ra mọi cổng."
+            explanation: "Sai. Tuyến mặc định vẫn phải có next hop hoặc giao diện ra xác định, không phát bừa ra mọi cổng."
+        correctAnswerId: B
+      - index: 5
+        question: "Router có tuyến 10.5.0.0/16 và 10.5.8.0/24. Gói tới 10.5.8.20 thường theo tuyến nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tuyến 10.5.8.0/24 do tiền tố khớp dài hơn."
+            explanation: "Đúng. Theo quy tắc Longest Prefix Match của định tuyến IP, khi nhiều tuyến cùng khớp địa chỉ đích 10.5.8.20, router luôn chọn tuyến có độ dài tiền tố lớn nhất (/24 > /16), tức 10.5.8.0/24."
+          - id: B
+            answer: "Tuyến 10.5.0.0/16 do bao trùm phạm vi lớn hơn."
+            explanation: "Sai. Dù 10.5.0.0/16 cũng bao trùm IP đích nhưng tiền tố /16 ngắn hơn (ít cụ thể hơn) /24 nên không được chọn."
+          - id: C
+            answer: "Tuyến mặc định 0.0.0.0/0 dù có cả hai tuyến."
+            explanation: "Sai. 0.0.0.0/0 có độ dài tiền tố /0 ngắn nhất nên chỉ là phương án dự phòng cuối cùng."
+          - id: D
+            answer: "Tuyến chọn ngẫu nhiên vì hai prefix đều khớp IP."
+            explanation: "Sai. Định tuyến IP chọn tất định tuyến khớp dài nhất (Longest Prefix Match), không chọn ngẫu nhiên giữa các prefix độ dài khác nhau."
+        correctAnswerId: A
+      - index: 6
+        question: "Router giảm trường TTL của IPv4 packet khi chuyển tiếp để đạt mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo packet luôn đi qua đúng số router đã đặt."
+            explanation: "Sai. TTL là giới hạn tối đa số chặng để bảo vệ mạng, không ép gói tin phải đi đủ đúng ngần ấy router."
+          - id: B
+            answer: "Xác minh chữ ký số của gói tin trước khi định tuyến."
+            explanation: "Sai. Trường TTL là bộ đếm 8-bit không chứa chữ ký số xác thực."
+          - id: C
+            answer: "Ngăn gói lặp vô hạn; TTL về 0 thì bị loại bỏ."
+            explanation: "Đúng. Mỗi router khi định tuyến sẽ trừ TTL đi 1; nếu TTL giảm về 0 trước khi tới đích, router hủy bỏ gói tin và gửi lại ICMP Time Exceeded, qua đó ngăn chặn vòng lặp định tuyến (routing loop) làm nghẽn mạng vô hạn."
+          - id: D
+            answer: "Tăng độ ưu tiên QoS của packet qua từng chặng."
+            explanation: "Sai. Độ ưu tiên QoS nằm ở trường DSCP/ECN (Type of Service), không phải TTL."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi host dùng DHCPv4 cấp địa chỉ tự động, thứ tự trao đổi DORA thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Discover → Offer → Request → Acknowledge."
+            explanation: "Đúng. Quy trình cấp phát IP tự động DHCPv4 gồm 4 bước tuần tự DORA: Client gửi DHCP Discover -> Server đề xuất DHCP Offer -> Client xác nhận chọn qua DHCP Request -> Server chốt cấp qua DHCP Acknowledge (ACK)."
+          - id: B
+            answer: "Discover → Request → Offer → Acknowledge."
+            explanation: "Sai. Client phải nhận được đề xuất (Offer) từ server trước rồi mới gửi Request yêu cầu thuê địa chỉ đó."
+          - id: C
+            answer: "Request → Discover → Acknowledge → Offer."
+            explanation: "Sai. Giao dịch luôn bắt đầu bằng Discover từ client, không bắt đầu bằng Request hay Acknowledge."
+          - id: D
+            answer: "Offer → Discover → Request → Acknowledge."
+            explanation: "Sai. Server không tự phát Offer trước khi nhận được gói Discover từ client."
+        correctAnswerId: A
+      - index: 8
+        question: "Ngoài địa chỉ IPv4, DHCPv4 có thể cung cấp thông tin cấu hình nào cho client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MAC của từng host từ xa và bảng route của mọi router."
+            explanation: "Sai. DHCPv4 cấp thông số cấu hình cho client chứ không phân phối bảng route toàn mạng hay MAC của các host từ xa."
+          - id: B
+            answer: "Port TCP của ứng dụng và chứng thư TLS cho website."
+            explanation: "Sai. Port TCP ứng dụng và chứng thư TLS không được cấp qua DHCPv4."
+          - id: C
+            answer: "Số sequence TCP và khóa mã hóa cho phiên HTTP."
+            explanation: "Sai. Số sequence TCP và khóa TLS được thương lượng trực tiếp giữa client và server ở các phiên TCP/TLS."
+          - id: D
+            answer: "Subnet mask, default gateway và địa chỉ DNS server."
+            explanation: "Đúng. Thông qua các DHCP options (như Option 1, 3, 6), DHCPv4 cấp đồng thời subnet mask, default gateway (router), địa chỉ DNS server, tên miền và thời hạn thuê IP (lease time)."
+        correctAnswerId: D
+      - index: 9
+        question: "Đâu là điểm khác biệt cơ bản về độ dài địa chỉ giữa IPv4 và IPv6?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IPv4 dùng 48 bit, còn IPv6 có không gian địa chỉ 128 bit."
+            explanation: "Sai. 48 bit là độ dài của địa chỉ MAC Ethernet, không phải địa chỉ IPv4."
+          - id: B
+            answer: "IPv4 dùng 32 bit, còn IPv6 có không gian địa chỉ 128 bit."
+            explanation: "Đúng. Địa chỉ IPv4 dài 32 bit (thường viết dạng 4 octet thập phân), còn địa chỉ IPv6 dài 128 bit (viết dạng 8 nhóm hexa), mở rộng cực lớn không gian địa chỉ."
+          - id: C
+            answer: "IPv4 dùng 32 bit, còn IPv6 có không gian địa chỉ 64 bit."
+            explanation: "Sai. Địa chỉ IPv6 dài 128 bit (trong đó 64 bit thường là tiền tố mạng và 64 bit là định danh giao diện), không phải chỉ 64 bit tổng."
+          - id: D
+            answer: "IPv4 dùng 128 bit, còn IPv6 có không gian địa chỉ 32 bit."
+            explanation: "Sai. Độ dài 32 bit và 128 bit bị đảo ngược giữa IPv4 và IPv6."
+        correctAnswerId: B
+      - index: 10
+        question: "Trong IPv6, cơ chế nào thường tìm địa chỉ lớp liên kết của một neighbor cùng mạng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ARP request gửi trên IPv6 multicast để hỏi địa chỉ MAC."
+            explanation: "Sai. IPv6 đã loại bỏ hoàn toàn giao thức ARP truyền thống của IPv4."
+          - id: B
+            answer: "DNS AAAA lookup lấy trực tiếp MAC của neighbor gần nhất."
+            explanation: "Sai. Bản ghi DNS AAAA trả về địa chỉ IPv6 128-bit chứ không trả địa chỉ MAC."
+          - id: C
+            answer: "DHCPv6 Request tự truy vấn MAC của neighbor theo từng packet."
+            explanation: "Sai. DHCPv6 dùng để cấp phát địa chỉ/tham số cấu hình, không phân giải địa chỉ MAC của neighbor."
+          - id: D
+            answer: "Neighbor Discovery dựa trên ICMPv6 Neighbor Solicitation."
+            explanation: "Đúng. IPv6 sử dụng Neighbor Discovery Protocol (NDP) trên nền ICMPv6: gửi bản tin Neighbor Solicitation tới địa chỉ multicast tương ứng và nhận Neighbor Advertisement chứa địa chỉ lớp liên kết (MAC)."
+        correctAnswerId: D
+      - index: 11
+        question: "Địa chỉ IPv6 thuộc dải fe80::/10 thường được dùng cho phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Global unicast, router chuyển tiếp trên Internet công cộng."
+            explanation: "Sai. Địa chỉ Global Unicast công cộng trên Internet thường nằm trong dải 2000::/3, không phải fe80::/10."
+          - id: B
+            answer: "Multicast, phát đến mọi router trên nhiều mạng WAN."
+            explanation: "Sai. Địa chỉ Multicast trong IPv6 bắt đầu bằng tiền tố ff00::/8."
+          - id: C
+            answer: "Link-local, giao tiếp trên cùng liên kết và không được route."
+            explanation: "Đúng. Dải fe80::/10 là địa chỉ Link-Local IPv6 được tự động gán trên mỗi giao diện mạng, chỉ dùng để giao tiếp trong cùng liên kết vật lý/VLAN (như NDP hoặc làm next hop định tuyến) và không bao giờ được router chuyển tiếp ra ngoài liên kết."
+          - id: D
+            answer: "Loopback, chỉ xử lý lưu lượng trong một host cục bộ."
+            explanation: "Sai. Địa chỉ Loopback của IPv6 là ::1/128."
+        correctAnswerId: C
+      - index: 12
+        question: "NAT/PAT ở gateway thường làm gì với luồng IPv4 từ LAN ra Internet?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi địa chỉ MAC đích ở mọi router mà giữ nguyên IP."
+            explanation: "Sai. Đổi địa chỉ MAC qua từng chặng là hoạt động chuyển tiếp L2 thông thường của mọi router, không phải bản chất của NAT/PAT."
+          - id: B
+            answer: "Đổi địa chỉ/cổng nguồn và giữ ánh xạ cho gói trả về."
+            explanation: "Đúng. Khi gói tin đi từ LAN private ra Internet, NAT/PAT (Port Address Translation) viết lại địa chỉ IP nguồn (và số cổng nguồn nếu cần chia sẻ một IP public cho nhiều máy) sang địa chỉ public của gateway, đồng thời lưu bảng ánh xạ trạng thái để dịch ngược cho gói trả về."
+          - id: C
+            answer: "Đổi DNS A record thành địa chỉ IP private cho mọi domain."
+            explanation: "Sai. NAT/PAT xử lý địa chỉ/cổng ở tiêu đề IP và TCP/UDP chứ không sửa bản ghi DNS A thành IP private."
+          - id: D
+            answer: "Đổi trường TTL thành port để thiết lập một kết nối TCP."
+            explanation: "Sai. NAT/PAT không biến trường TTL thành số cổng TCP."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "ICMP, PMTU và Giao thức vận chuyển TCP/UDP"
+    questions:
+      - index: 0
+        question: "Lệnh ping IPv4 thông thường dùng cặp thông điệp nào để kiểm tra host phản hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TCP SYN và TCP SYN-ACK tới port đang mở trên host."
+            explanation: "Sai. Gửi TCP SYN tới một cổng cụ thể là kỹ thuật kiểm tra port (như tcping/nmap), không phải cơ chế chuẩn của lệnh ping thông thường."
+          - id: B
+            answer: "UDP Query và UDP Reply từ DNS server được cấu hình."
+            explanation: "Sai. UDP Query/Reply dùng cho dịch vụ như DNS, không phải cơ chế ping chuẩn."
+          - id: C
+            answer: "ARP Request và ARP Reply qua tất cả router trung gian."
+            explanation: "Sai. ARP chỉ hoạt động ở tầng 2 trong cùng subnet cục bộ, không đi qua router trung gian như ping IPv4."
+          - id: D
+            answer: "ICMP Echo Request và ICMP Echo Reply giữa hai host."
+            explanation: "Đúng. Lệnh ping hoạt động ở tầng Network bằng cách gửi gói ICMP Echo Request (Type 8) tới IP đích và đo thời gian khứ hồi (RTT) khi nhận được ICMP Echo Reply (Type 0)."
+        correctAnswerId: D
+      - index: 1
+        question: "Traceroute thường khám phá các hop dọc đường đi bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi truy vấn DNS A lặp lại rồi suy ra router trung gian."
+            explanation: "Sai. Truy vấn DNS chỉ dùng (tùy chọn) để phân giải ngược tên cho các IP router sau khi đã thu được chúng, không dùng để tìm ra các chặng hop."
+          - id: B
+            answer: "Gửi gói với TTL/Hop Limit tăng dần và quan sát phản hồi."
+            explanation: "Đúng. Traceroute gửi lần lượt các gói dò với giá trị TTL (IPv4) hoặc Hop Limit (IPv6) tăng dần 1, 2, 3...; mỗi router khi làm TTL giảm về 0 sẽ loại bỏ gói và trả về thông điệp ICMP Time Exceeded kèm IP nguồn của router tại chặng đó."
+          - id: C
+            answer: "Gửi ARP broadcast qua WAN để mỗi router phản hồi MAC."
+            explanation: "Sai. ARP broadcast không đi qua router WAN."
+          - id: D
+            answer: "Đọc chứng thư TLS để suy ra danh sách next hop trên mạng."
+            explanation: "Sai. Chứng thư TLS chỉ chứng thực danh tính máy chủ đích chứ không chứa đường đi mạng."
+        correctAnswerId: B
+      - index: 2
+        question: "Đường truyền có MTU nhỏ hơn kích thước IP packet và cấm phân mảnh. Dấu hiệu nào gợi ý cần xử lý PMTU?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Switch tự tăng MTU của mọi chặng để đủ chứa packet lớn."
+            explanation: "Sai. Switch không thể tự tăng MTU của đường truyền vật lý hay cấu hình phía đầu xa."
+          - id: B
+            answer: "DNS tự cắt packet IP thành nhiều response theo từng route."
+            explanation: "Sai. DNS không liên quan đến việc chia nhỏ gói IP đang truyền giữa các chặng."
+          - id: C
+            answer: "Thiết bị báo cần giảm cỡ gói; ứng dụng cần dùng MTU phù hợp."
+            explanation: "Đúng. Khi router gặp gói lớn hơn MTU chặng tiếp theo mà cờ DF (Don't Fragment) được bật, router sẽ hủy gói và trả về ICMP Fragmentation Needed (Type 3, Code 4 trong IPv4) hoặc Packet Too Big (ICMPv6) kèm MTU tối đa để bên gửi hạ kích thước gói (Path MTU Discovery)."
+          - id: D
+            answer: "TCP bỏ checksum gói để giảm kích thước xuống dưới MTU."
+            explanation: "Sai. Bỏ checksum không làm giảm đáng kể kích thước gói và làm mất cơ chế phát hiện lỗi dữ liệu TCP."
+        correctAnswerId: C
+      - index: 3
+        question: "Thứ tự bắt tay ba bước của TCP khi phía client chủ động kết nối là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client SYN → Server ACK → Client SYN-ACK."
+            explanation: "Sai. Server không thể chỉ gửi ACK rồi để client gửi SYN-ACK; server phải gửi SYN-ACK để đồng bộ số thứ tự chiều về."
+          - id: B
+            answer: "Client ACK → Server SYN-ACK → Client SYN."
+            explanation: "Sai. Client không thể gửi ACK trước khi nhận SYN-ACK từ server."
+          - id: C
+            answer: "Client SYN-ACK → Server SYN → Client ACK."
+            explanation: "Sai. Phía khởi tạo kết nối (client) luôn gửi SYN đầu tiên chứ không gửi SYN-ACK."
+          - id: D
+            answer: "Client SYN → Server SYN-ACK → Client ACK."
+            explanation: "Đúng. Quy trình bắt tay 3 bước (3-way handshake) chuẩn của TCP là: Client gửi SYN -> Server phản hồi SYN-ACK -> Client xác nhận bằng ACK, sau đó kết nối chuyển sang trạng thái ESTABLISHED."
+        correctAnswerId: D
+      - index: 4
+        question: "TCP bảo đảm dữ liệu đến tin cậy và đúng thứ tự nhờ nhóm cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TTL trong IP header cùng bảng route của router giúp tái truyền."
+            explanation: "Sai. TTL và bảng route giúp chuyển gói qua mạng IP (tầng 3) nhưng IP chỉ cung cấp dịch vụ best-effort, không bảo đảm tin cậy hay truyền lại."
+          - id: B
+            answer: "MAC nguồn và MAC đích trong frame Ethernet giúp tái truyền."
+            explanation: "Sai. MAC nguồn/đích chỉ phục vụ truyền frame trên từng chặng L2, không bảo đảm thứ tự đầu-cuối cho luồng byte."
+          - id: C
+            answer: "DNS TTL và cache của recursive resolver giúp tái truyền."
+            explanation: "Sai. DNS TTL và cache chỉ phục vụ phân giải tên miền trước khi kết nối."
+          - id: D
+            answer: "Sequence number, ACK và retransmission khi cần thiết."
+            explanation: "Đúng. TCP đánh số thứ tự từng byte bằng Sequence Number để bên nhận sắp xếp lại đúng trật tự, xác nhận dữ liệu đã nhận bằng ACK và tự động truyền lại (retransmission) khi hết timeout hoặc nhận duplicate ACK."
+        correctAnswerId: D
+      - index: 5
+        question: "TCP receive window chủ yếu hỗ trợ cơ chế điều khiển nào giữa hai đầu truyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Flow control, tránh gửi vượt khả năng đệm của bên nhận."
+            explanation: "Đúng. Trường Window Size (rwnd - receive window) trong TCP header thông báo cho bên gửi biết dung lượng bộ đệm còn trống tại bên nhận, thực hiện điều khiển luồng (flow control) để bên gửi không làm tràn bộ đệm của bên nhận."
+          - id: B
+            answer: "Congestion control, đo tỷ lệ nghẽn của mọi router trung gian."
+            explanation: "Sai. Kiểm soát tắc nghẽn mạng (congestion control) dựa vào congestion window (cwnd) do bên gửi tự ước lượng chứ không phải receive window từ bên nhận."
+          - id: C
+            answer: "Routing control, chọn next hop dựa theo tốc độ đường truyền."
+            explanation: "Sai. Định tuyến next hop là việc của tầng 3 (router), không do TCP receive window điều khiển."
+          - id: D
+            answer: "Name resolution, chọn địa chỉ IP từ các DNS record."
+            explanation: "Sai. Phân giải tên miền là chức năng của DNS."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi mạng nghẽn làm tăng mất gói hoặc độ trễ, TCP congestion control thường thay đổi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều chỉnh tốc độ gửi qua congestion window của phía gửi."
+            explanation: "Đúng. Khi phát hiện dấu hiệu nghẽn (mất gói qua timeout/3 duplicate ACK hoặc tín hiệu ECN/RTT tăng), bên gửi giảm kích thước cửa sổ tắc nghẽn cwnd (congestion window) để hạ tốc độ đẩy gói vào mạng rồi mới dò tăng dần lại."
+          - id: B
+            answer: "Tăng receive buffer của bên nhận bất kể khả năng bộ nhớ."
+            explanation: "Sai. Bên gửi không thể tùy tiện tăng bộ nhớ đệm của bên nhận."
+          - id: C
+            answer: "Thay địa chỉ IP đích thành router có RTT nhỏ hơn hiện tại."
+            explanation: "Sai. TCP không thay đổi địa chỉ IP đích của kết nối đang mở."
+          - id: D
+            answer: "Thay DNS TTL của tên miền để giảm lưu lượng phát lại."
+            explanation: "Sai. DNS TTL không liên quan đến cơ chế kiểm soát tắc nghẽn của một phiên TCP."
+        correctAnswerId: A
+      - index: 7
+        question: "UDP khác TCP ở điểm cốt lõi nào đối với ứng dụng gửi datagram?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn bảo đảm đúng thứ tự nhờ ACK của tầng transport."
+            explanation: "Sai. UDP không có cơ chế ACK hay sắp xếp thứ tự ở tầng Transport."
+          - id: B
+            answer: "Không tự bảo đảm giao hàng, thứ tự hay truyền lại dữ liệu."
+            explanation: "Đúng. UDP là giao thức phi kết nối, tối giản header: nó gửi từng datagram độc lập theo kiểu best-effort, không bắt tay, không bảo đảm gói tới đích, không giữ thứ tự và không tự truyền lại (nhưng đổi lại độ trễ và overhead rất thấp)."
+          - id: C
+            answer: "Phải bắt tay ba bước trước khi gửi datagram đầu tiên."
+            explanation: "Sai. Bắt tay ba bước là đặc trưng của TCP, không có ở UDP."
+          - id: D
+            answer: "Tự mã hóa các datagram bằng TLS trước khi đi vào mạng."
+            explanation: "Sai. Bản thân UDP không tự mã hóa bằng TLS; nếu muốn mã hóa trên UDP cần dùng giao thức bổ sung như DTLS hoặc QUIC."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "DNS, TLS và Chẩn đoán sự cố mạng"
+    questions:
+      - index: 0
+        question: "Khi một hostname có cả DNS A và AAAA record, từng loại trả về thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "A ánh xạ tới IPv4; AAAA ánh xạ tới IPv6."
+            explanation: "Đúng. Trong DNS, bản ghi A (Address) ánh xạ tên miền tới địa chỉ IPv4 32-bit, còn bản ghi AAAA (Quad-A) ánh xạ tới địa chỉ IPv6 128-bit."
+          - id: B
+            answer: "A ánh xạ tới IPv6; AAAA ánh xạ tới IPv4."
+            explanation: "Sai. Vai trò giữa A (IPv4) và AAAA (IPv6) bị đảo ngược."
+          - id: C
+            answer: "A ánh xạ tới mail server; AAAA ánh xạ tới IPv6."
+            explanation: "Sai. Bản ghi trỏ tới mail server là bản ghi MX, không phải bản ghi A."
+          - id: D
+            answer: "A ánh xạ tới alias; AAAA ánh xạ tới name server."
+            explanation: "Sai. Bản ghi alias là CNAME và bản ghi name server là NS, không phải A hay AAAA."
+        correctAnswerId: A
+      - index: 1
+        question: "DNS TTL ảnh hưởng trực tiếp thế nào đến kết quả được resolver lưu trong cache?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian cache dùng lại bản ghi trước khi cần làm mới."
+            explanation: "Đúng. TTL (Time-To-Live, tính bằng giây) trên bản ghi DNS cho biết recursive resolver (hoặc client) được phép lưu và tái sử dụng câu trả lời đó trong cache bao lâu trước khi hết hạn và phải truy vấn lại."
+          - id: B
+            answer: "Ấn định thời gian tối đa một TCP session được giữ kết nối."
+            explanation: "Sai. DNS TTL chỉ áp dụng cho vòng đời cache bản ghi DNS, không giới hạn thời gian giữ kết nối TCP tới server đích."
+          - id: C
+            answer: "Quy định số chặng mạng gói tin DNS được đi qua Internet."
+            explanation: "Sai. Số chặng mạng (hop limit) là TTL ở tầng IP, hoàn toàn khác với TTL tính bằng giây trong bản ghi DNS."
+          - id: D
+            answer: "Quy định thời gian chứng thư TLS của website còn hiệu lực."
+            explanation: "Sai. Thời hạn hiệu lực của chứng thư TLS do trường Validity (Not Before / Not After) bên trong chứng thư X.509 quy định."
+        correctAnswerId: A
+      - index: 2
+        question: "Vai trò của recursive DNS resolver khác authoritative DNS server chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resolver giữ khóa TLS; authoritative chuyển tiếp TCP segment."
+            explanation: "Sai. Cả resolver và authoritative DNS server đều không giữ khóa TLS của website đích hay chuyển tiếp TCP segment của ứng dụng."
+          - id: B
+            answer: "Resolver cấp DHCP lease; authoritative định tuyến gói tin IP."
+            explanation: "Sai. Cấp DHCP lease là việc của DHCP server và định tuyến IP là việc của router."
+          - id: C
+            answer: "Resolver đặt VLAN ID; authoritative lưu bảng MAC của switch."
+            explanation: "Sai. VLAN ID và bảng MAC thuộc về thiết bị chuyển mạch L2."
+          - id: D
+            answer: "Resolver tra cứu thay client; authoritative cung cấp bản ghi vùng."
+            explanation: "Đúng. Recursive resolver thay mặt client đi hỏi lần lượt từ root -> TLD -> authoritative (hoặc trả từ cache), còn authoritative DNS server là máy chủ nắm giữ dữ liệu chính thức của zone tên miền và trả lời có thẩm quyền cho tên miền thuộc vùng mình quản lý."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong DNS, CNAME record thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu địa chỉ IPv4 trực tiếp của tên DNS đang được hỏi."
+            explanation: "Sai. Lưu địa chỉ IPv4 trực tiếp là nhiệm vụ của bản ghi A."
+          - id: B
+            answer: "Lưu địa chỉ IPv6 trực tiếp của tên DNS đang được hỏi."
+            explanation: "Sai. Lưu địa chỉ IPv6 trực tiếp là nhiệm vụ của bản ghi AAAA."
+          - id: C
+            answer: "Khai báo một tên DNS là alias của tên DNS khác."
+            explanation: "Đúng. CNAME (Canonical Name) khai báo một tên miền là bí danh (alias) trỏ tới một tên miền chuẩn khác (ví dụ www.example.com -> edge.cdn.net), giúp tách biệt tên miền thương hiệu khỏi hạ tầng đích."
+          - id: D
+            answer: "Khai báo mail exchanger cho domain ở cùng một vùng."
+            explanation: "Sai. Khai báo máy chủ nhận thư cho domain là nhiệm vụ của bản ghi MX."
+        correctAnswerId: C
+      - index: 4
+        question: "DNS truy vấn truyền thống dùng giao thức vận chuyển và port nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chủ yếu TCP port 53; UDP chỉ khi TCP không thể kết nối."
+            explanation: "Sai. Theo chuẩn DNS truyền thống, truy vấn thông thường ưu tiên dùng UDP port 53 vì nhẹ và nhanh, chỉ chuyển sang TCP khi cần thiết."
+          - id: B
+            answer: "Thường UDP port 53; TCP port 53 cũng được sử dụng."
+            explanation: "Đúng. DNS truyền thống dùng port 53: mặc định gửi qua UDP port 53 cho các truy vấn/phản hồi nhỏ và dùng TCP port 53 khi phản hồi vượt giới hạn kích thước UDP (cờ TC truncated), zone transfer (AXFR/IXFR) hoặc kết nối bắt buộc tin cậy."
+          - id: C
+            answer: "Thường UDP port 67; TCP port 67 khi dữ liệu dài."
+            explanation: "Sai. Port 67 (và 68) dành cho giao thức DHCPv4, không phải DNS."
+          - id: D
+            answer: "Chủ yếu UDP port 443; TCP port 443 khi cần fallback."
+            explanation: "Sai. Port 443 dùng cho HTTPS (và DoH - DNS over HTTPS), còn DoT dùng port 853, không phải DNS truyền thống."
+        correctAnswerId: B
+      - index: 5
+        question: "Trình duyệt xác minh chứng thư TLS khi truy cập HTTPS. Kiểm tra nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuỗi tin cậy, thời hạn và hostname trong chứng thư."
+            explanation: "Đúng. Khi nhận chứng thư X.509 từ server trong TLS handshake, trình duyệt bắt buộc xác minh: chữ ký chuỗi tin cậy dẫn về Root CA uy tín trong trust store, chứng thư chưa hết hạn hoặc bị thu hồi, và tên miền đang truy cập khớp với trường SAN (Subject Alternative Name) trong chứng thư."
+          - id: B
+            answer: "Địa chỉ MAC router, địa chỉ subnet và VLAN của client."
+            explanation: "Sai. Địa chỉ MAC, subnet và VLAN là thông tin mạng cục bộ, không nằm trong cơ chế xác minh chứng thư TLS."
+          - id: C
+            answer: "TTL của gói IPv4, cổng ARP và số hop của phiên TCP."
+            explanation: "Sai. TTL của gói IP, ARP hay số hop TCP không phải tiêu chí xác thực chứng thư TLS."
+          - id: D
+            answer: "Mức bận kênh Wi-Fi, RSSI và số lần thử lại frame."
+            explanation: "Sai. Chất lượng sóng Wi-Fi như RSSI hoặc retry rate không liên quan đến xác minh danh tính TLS."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong kết nối HTTPS qua TCP, TLS cung cấp chức năng nào khác với TCP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định tuyến gói qua mạng và giảm TTL tại từng router."
+            explanation: "Sai. Định tuyến và giảm TTL là chức năng của tầng IP (tầng 3)."
+          - id: B
+            answer: "Phân giải tên domain thành địa chỉ IPv4 hoặc IPv6."
+            explanation: "Sai. Phân giải tên miền sang IP là chức năng của DNS."
+          - id: C
+            answer: "Bảo đảm đúng thứ tự segment bằng ACK và retransmit."
+            explanation: "Sai. Bảo đảm đúng thứ tự và truyền lại segment là vai trò sẵn có của giao thức TCP."
+          - id: D
+            answer: "Mã hóa, bảo vệ toàn vẹn và xác thực đầu xa theo chứng thư."
+            explanation: "Đúng. TCP chỉ tạo kênh truyền byte tin cậy nhưng dữ liệu vẫn ở dạng văn bản rõ; TLS bổ sung lớp bảo mật gồm mã hóa bí mật dữ liệu trên đường truyền, kiểm tra toàn vẹn (AEAD/HMAC) chống sửa đổi và xác thực danh tính server (hoặc cả client trong mTLS) bằng chứng thư."
+        correctAnswerId: D
+      - index: 7
+        question: "Trình duyệt báo lỗi không tìm được hostname; cần phân biệt lỗi DNS với lỗi TCP. Nên kiểm tra gì đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng traceroute tới domain rồi bỏ kiểm tra kết quả DNS."
+            explanation: "Sai. Nếu không tách riêng bước kiểm tra DNS, bạn sẽ không biết lỗi xảy ra do phân giải tên hay do đường truyền tới IP."
+          - id: B
+            answer: "Đổi TLS certificate ở server trước khi phân giải hostname."
+            explanation: "Sai. Chứng thư TLS chỉ được kiểm tra sau khi đã phân giải được IP và thiết lập xong kết nối TCP."
+          - id: C
+            answer: "Đo độ trễ TCP qua port 443 mà không cần địa chỉ IP."
+            explanation: "Sai. Không thể thực hiện kết nối TCP tới port 443 nếu chưa phân giải được tên miền sang địa chỉ IP (trừ khi nhập thẳng IP)."
+          - id: D
+            answer: "Dùng dig/nslookup để kiểm tra phân giải tên và DNS server."
+            explanation: "Đúng. Sử dụng dig hoặc nslookup để xác minh tên miền có phân giải được ra địa chỉ IP hay báo NXDOMAIN/SERVFAIL/timeout ở DNS server là bước cô lập nhanh nhất giữa lỗi DNS và lỗi kết nối TCP."
+        correctAnswerId: D
+      - index: 8
+        question: "Máy ping được default gateway nhưng ping IPv4 công cộng không được. Bước chẩn đoán tiếp theo phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra cookie HTTP và thời gian sống của phiên trình duyệt."
+            explanation: "Sai. Cookie HTTP là dữ liệu lớp ứng dụng trên trình duyệt, không liên quan đến khả năng thông suốt ICMP/IPv4 ở tầng 3."
+          - id: B
+            answer: "Kiểm tra default route, next hop và traceroute tới IP đích."
+            explanation: "Đúng. Ping được default gateway chứng tỏ liên kết L2/L3 nội bộ tới gateway ổn; bước tiếp theo cần kiểm tra bảng định tuyến (default route 0.0.0.0/0), trạng thái đường ra trên next hop/NAT và chạy traceroute tới IP công cộng để xem gói tin bị dừng hoặc chặn ở chặng nào."
+          - id: C
+            answer: "Thay chứng thư TLS rồi kiểm tra lại thông báo trên browser."
+            explanation: "Sai. Chứng thư TLS không ảnh hưởng tới lệnh ping ở tầng mạng (ICMP)."
+          - id: D
+            answer: "Đổi bản ghi DNS A trước khi kiểm tra lưu lượng ra ngoài."
+            explanation: "Sai. Khi ping thẳng một địa chỉ IPv4 công cộng bị lỗi thì không liên quan tới bản ghi DNS."
+        correctAnswerId: B
+      - index: 9
+        question: "DNS phân giải đúng IP, capture tại client chỉ thấy TCP SYN đi mà không có SYN-ACK về. Nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên hostname trong chứng thư TLS mà server đang gửi."
+            explanation: "Sai. Chứng thư TLS chỉ được trao đổi trong TLS handshake sau khi bắt tay TCP 3 bước đã hoàn thành (đã có SYN-ACK)."
+          - id: B
+            answer: "Listener, firewall và đường đi/chiều về tới server đích."
+            explanation: "Đúng. Client đã gửi TCP SYN nhưng không nhận được SYN-ACK (và cũng không nhận RST) thường do gói SYN bị firewall/security group âm thầm drop dọc đường, tiến trình đích chưa lắng nghe/sai IP-port, hoặc lỗi định tuyến bất đối xứng làm gói SYN-ACK chiều về bị rơi."
+          - id: C
+            answer: "HTTP status code trong response của ứng dụng trên server."
+            explanation: "Sai. HTTP status code chỉ xuất hiện sau khi kết nối TCP và gửi HTTP request thành công."
+          - id: D
+            answer: "DNS TTL của bản ghi A đã được resolver lưu trong cache."
+            explanation: "Sai. DNS đã phân giải ra đúng địa chỉ IP nên DNS TTL không phải nguyên nhân khiến TCP SYN không nhận được SYN-ACK."
+        correctAnswerId: B

@@ -1,0 +1,83 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiến trúc controller–agent, Multibranch Pipeline và trạng thái build"
+    cases:
+      - index: 0
+        situation: "Một máy Jenkins vừa đảm nhiệm controller vừa chạy các job biên dịch Java nên giao diện phản hồi chậm khi nhiều pull request đến cùng lúc. Nhóm đã bổ sung hai agent Linux có JDK khác nhau, nhưng phần lớn build vẫn xếp hàng với thông báo không có executor phù hợp dù một agent đang rảnh. Đội DevOps cần phân tích cách phân công controller–agent, nhãn node và yêu cầu tài nguyên để xác định nguyên nhân nghẽn."
+        resolve: "Đặt số executor trên built-in node (controller) về `0` để giải phóng CPU/RAM cho giao diện và điều phối pipeline, ép toàn bộ job biên dịch Java chạy trên các agent. Kiểm tra nhãn (`label`) khai báo trong khối `agent { label '...' }` của Jenkinsfile đối chiếu với nhãn thực tế gán cho hai agent Linux (và chế độ Usage: `Only build jobs with label expressions matching this node`), đồng thời rà soát cấu hình công cụ JDK (`tools { jdk '...' }`) trên từng agent để khớp đúng yêu cầu build."
+        knowledge: "Trong kiến trúc controller–agent của Jenkins, controller chỉ nên phụ trách lập lịch, lưu cấu hình và phục vụ UI/API; chạy biên dịch nặng trực tiếp trên controller sẽ gây nghẽn toàn hệ thống. Jenkins khớp job với agent qua biểu thức nhãn (`label`), số executor và điều kiện Usage của node, nên cấu hình sai nhãn sẽ khiến job treo chờ dù vẫn còn agent nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án Spring Boot dùng Multibranch Pipeline với Jenkinsfile lưu trong Git; webhook từ máy chủ Git kích hoạt cả cập nhật nhánh lẫn pull request, khiến cùng một commit được kiểm thử hai lần. Đáng lo hơn, một nhánh tính năng chưa được duyệt vẫn đi đến stage đóng gói bản phát hành do điều kiện trong Declarative Pipeline quá rộng. Nhóm cần đánh giá luồng sự kiện, mức độ tin cậy của nhánh và điều kiện thực thi từng stage."
+        resolve: "Cấu hình chiến lược khám phá nhánh trong Multibranch Pipeline (Branch Sources -> Discover branches `Exclude branches that are also filed as PRs`) để tránh kích hoạt trùng một commit khi vừa đẩy nhánh vừa mở pull request. Siết chặt điều kiện thực thi stage đóng gói/phát hành trong Declarative Pipeline bằng khối `when { branch 'main' }` (hoặc `tag` phát hành hợp lệ kết hợp `not { changeRequest() }`) và bật kiểm soát bảo vệ nhánh trên Git server để mọi nhánh tính năng chưa được duyệt không thể kích hoạt luồng đóng gói."
+        knowledge: "Multibranch Pipeline tự động quét và tạo job cho từng nhánh và pull request theo cấu hình Branch Discovery; nếu bật đồng thời khám phá mọi nhánh và mọi PR mà không loại trừ nhánh đã có PR, một push sẽ kích hoạt hai build song song. Khối `when` trong Declarative Pipeline cho phép lọc chính xác theo `branch`, `tag` hoặc `changeRequest()` nhằm cô lập hoàn toàn nhánh không tin cậy khỏi bước phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Jenkinsfile của ứng dụng Java có các stage build, unit test, kiểm thử tích hợp và đóng gói; gần đây stage kiểm thử tích hợp đôi khi báo kết quả UNSTABLE nhưng stage phát hành vẫn chạy, còn dashboard chỉ hiển thị tổng thời gian pipeline. Đội phát triển cần làm rõ cách Jenkins xác định trạng thái build và quyết định những kết quả kiểm thử nào phải chặn việc phát hành."
+        resolve: "Thêm kiểm tra trạng thái ở đầu stage phát hành bằng điều kiện `when { expression { currentBuild.currentResult == 'SUCCESS' } }` (hoặc cấu hình plugin JUnit/kiểm thử đặt `healthScaleFactor` và đánh dấu thất bại thay vì chỉ UNSTABLE khi lỗi kiểm thử tích hợp xảy ra) để chặn ngay việc đóng gói/phát hành khi kiểm thử tích hợp không xanh hoàn toàn. Kích hoạt thu thập thống kê theo từng stage (Pipeline Stage View/Blue Ocean hoặc xuất metric OpenTelemetry/Prometheus) nhằm quan sát riêng tỷ lệ đạt và thời gian từng stage thay vì chỉ xem tổng thời gian."
+        knowledge: "Trong Jenkins, kết quả build có thứ bậc `SUCCESS` -> `UNSTABLE` (thường do bước báo cáo test như `junit` phát hiện test fail mà tiến trình shell trả mã 0 hoặc plugin chỉ hạ cấp trạng thái) -> `FAILURE`. Theo mặc định, Declarative Pipeline vẫn tiếp tục chạy các stage kế tiếp khi `currentBuild.currentResult` chuyển sang `UNSTABLE`, trừ phi stage sau có điều kiện `when` kiểm tra trạng thái hoặc pipeline chủ động `error(...)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý workspace song song, dependency cache và chuyển giao artifact"
+    cases:
+      - index: 0
+        situation: "Nhóm muốn kiểm thử một thư viện Java trên JDK 17 và 21, đồng thời chạy các bộ kiểm thử song song để rút ngắn pipeline. Sau khi chuyển sang các nhánh parallel trên cùng một workspace, báo cáo JUnit bị ghi đè và có lúc file JAR chứa đầu ra của nhánh khác. Người phụ trách cần phân tích ranh giới workspace, kết quả từng nhánh và tiêu chí tổng hợp để tránh công bố một bản build chưa được kiểm chứng."
+        resolve: "Không để các nhánh `parallel` dùng chung một thư mục workspace trên cùng agent; cấu hình mỗi nhánh trong `parallel` tự cấp agent/workspace riêng (khai báo `agent { ... }` bên trong từng branch hoặc dùng `ws()` tách thư mục riêng theo phiên bản JDK) để cô lập hoàn toàn mã nguồn biên dịch và thư mục `target/`. Thu thập báo cáo JUnit và JAR theo định danh từng nhánh (ví dụ `target/surefire-reports-*.xml` hoặc lưu riêng theo biến `JDK_VERSION`) và dùng khối `post` kiểm tra mọi nhánh đều `SUCCESS` trước khi tổng hợp phát hành."
+        knowledge: "Khi dùng khối `agent` ở cấp toàn pipeline, tất cả nhánh `parallel` sẽ mặc định chia sẻ cùng một thư mục workspace (trừ khi tách bằng `agent` riêng trong từng nhánh hoặc khối `ws`), dẫn đến xung đột ghi đè file biên dịch trong `target/` và kết quả kiểm thử. Cô lập workspace trên từng nhánh song song là điều kiện bắt buộc để kết quả test đa phiên bản JDK đáng tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Các agent Jenkins tự động cấp phát để build dự án Maven sử dụng những kho phụ thuộc khác nhau: agent A đã tải thư viện SNAPSHOT từ hôm trước, còn agent B mới khởi tạo lấy bản mới nhất. Hai lượt chạy cùng commit và cùng Jenkinsfile nhưng cho kết quả kiểm thử không giống nhau; việc xóa toàn bộ cache lại làm thời gian build tăng mạnh. Nhóm cần điều tra tính tái lập của dependency, cấu hình Maven và cách quản lý bộ nhớ đệm trên agent."
+        resolve: "Loại bỏ phụ thuộc `-SNAPSHOT` trong nhánh kiểm thử/phát hành ổn định và khóa phiên bản dependency tường minh trong `pom.xml`, hoặc buộc Maven kiểm tra cập nhật snapshot khi cần bằng cờ `-U` (`--update-snapshots`) đối với kho nội bộ mà không xóa toàn bộ `.m2/repository`. Thay vì xóa trắng cache mỗi lần chạy, lưu trữ bộ nhớ đệm `.m2` có kiểm soát theo khóa cố định kết hợp cấu hình mirror trỏ qua repository manager (như Nexus) và giữ tính bất biến cho các phiên bản release."
+        knowledge: "Theo mặc định của Maven, kho local `.m2/repository` chỉ kiểm tra cập nhật `-SNAPSHOT` từ kho từ xa theo chính sách `updatePolicy` (mặc định là `daily`), nên các agent dùng cache cũ và agent mới sẽ tải khác phiên bản dù cùng commit Git. Để đảm bảo build tái lập (reproducible build) mà vẫn nhanh, cần giữ cache cho thư viện release bất biến và tránh dùng phiên bản động/snapshot ở các nhánh cần độ tin cậy cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Stage kiểm thử của Jenkins chạy trên agent Linux ngắn hạn, tạo JAR đã vượt qua các bài kiểm thử; stage triển khai sau đó chạy trên agent khác và không tìm thấy file, nên pipeline tự biên dịch lại trước khi chuyển sang staging. Checksum bản được triển khai khác bản đã kiểm thử dù cả hai stage đều xanh. Đội vận hành cần xem xét cách bảo quản, chuyển giao và đối chiếu artifact giữa các stage và các lần chạy."
+        resolve: "Cấm biên dịch lại ở stage triển khai; tại cuối stage kiểm thử, sử dụng `stash` (cho chuyển giao tạm trong cùng một lượt chạy pipeline) hoặc `archiveArtifacts` / đẩy lên repository artifact trung tâm (như Nexus) kèm tệp checksum SHA256. Ở stage triển khai trên agent khác, dùng `unstash` hoặc tải đúng artifact theo build/checksum đã lưu ở bước trước và đối chiếu lại mã băm trước khi đưa lên staging."
+        knowledge: "Các agent Jenkins ngắn hạn (ephemeral agents) có workspace độc lập và bị hủy sau khi stage hoặc job kết thúc, nên tệp biên dịch ở agent này không tồn tại trên agent khác. Nguyên tắc CI/CD chuẩn là Build Once, Deploy Many: chỉ biên dịch một lần, lưu giữ kèm chữ ký/checksum và truyền đúng artifact đã kiểm thử qua các môi trường bằng `stash`/`unstash` hoặc artifact repository."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo vệ credentials và quản lý cập nhật plugin Jenkins"
+    cases:
+      - index: 0
+        situation: "Kho credentials của Jenkins chứa token registry và tài khoản triển khai production được chia sẻ cho nhiều folder. Một Jenkinsfile trong nhánh pull request do cộng tác viên ngoài gửi được phép chạy trên agent có quyền truy cập các credential này, trong khi một bản báo cáo build còn đính kèm tệp cấu hình nhạy cảm. Nhóm bảo mật cần xác định phạm vi lộ lọt có thể xảy ra và cách kiểm soát danh tính, quyền truy cập, log và artifact của pipeline."
+        resolve: "Chuyển ngay các credentials sản xuất và token registry từ cấp toàn cục (System/Global) vào đúng Folder hoặc Job phạm vi sản xuất (Folder-scoped Credentials), đồng thời tách riêng luồng PR từ fork/cộng tác viên ngoài chạy trên agent cô lập không có quyền truy cập secret sản xuất và yêu cầu người bảo trì duyệt trước khi chạy build từ PR bên ngoài. Sử dụng khối `withCredentials` kèm cơ chế che giấu log tự động, loại bỏ ngay các tệp cấu hình chứa mật khẩu khỏi danh sách `archiveArtifacts` và xoay vòng toàn bộ token/mật khẩu đã có nguy cơ lộ lọt."
+        knowledge: "Trong Jenkins, Credentials lưu ở phạm vi Global có thể bị bất kỳ pipeline nào (kể cả Jenkinsfile bị sửa trong PR từ bên ngoài) gọi qua `withCredentials` nếu không cô lập theo Folder và Trust/Approval policy. Ngoài ra, cơ chế che giấu log của Jenkins không tự lọc nội dung nằm trong tệp đính kèm của `archiveArtifacts`, nên cần kiểm soát chặt đường dẫn tệp lưu trữ và phạm vi danh tính theo môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi quản trị viên cập nhật một loạt plugin Jenkins liên quan tới Pipeline, Git và Credentials, nhiều job Java trước đây chạy tốt bắt đầu dừng ở bước nạp Jenkinsfile hoặc liên kết credential; một số job khác vẫn bình thường. Đội nền tảng chưa ghi lại danh sách phiên bản plugin và chỉ có bản sao lưu cấu hình từ tuần trước. Nhóm cần lập hướng điều tra tương thích plugin, đánh giá ảnh hưởng và yêu cầu khôi phục dịch vụ an toàn."
+        resolve: "Thu thập ngay stack trace từ `jenkins.log` trên controller và kiểm tra trang Quản lý Plugin xem có plugin nào báo lỗi phụ thuộc không tương thích hoặc yêu cầu bản Jenkins core mới hơn. Không khôi phục mù toàn bộ bản sao lưu từ tuần trước (sẽ làm mất lịch sử build và thay đổi cấu hình gần đây); thay vào đó kiểm tra danh sách plugin đang cài ở `$JENKINS_HOME/plugins/` (và bản `.bak` của plugin vừa nâng cấp nếu Jenkins vừa giữ lại trước khi khởi động lại), hạ cấp có chọn lọc đúng cụm plugin gây lỗi hoặc nâng đồng bộ các plugin phụ thuộc còn thiếu trên môi trường thử nghiệm rồi áp dụng lại."
+        knowledge: "Hệ sinh thái Jenkins gồm hàng trăm plugin phụ thuộc chéo nhau (Pipeline, Git, Credentials); nâng cấp hàng loạt không qua môi trường staging dễ gây lệch API giữa các plugin hoặc với phiên bản Jenkins core. Trước khi cập nhật plugin sản xuất, cần xuất danh sách phiên bản hiện tại (như `plugins.txt` qua Plugin Installation Manager/JCasC) và sao lưu `$JENKINS_HOME` ngay sát thời điểm bảo trì để có thể rollback chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phê duyệt triển khai ứng dụng và chẩn đoán lỗi agent container"
+    cases:
+      - index: 0
+        situation: "Pipeline phát hành ứng dụng Java triển khai trước lên staging rồi chờ người phụ trách duyệt để đưa lên production. Hai build từ hai commit khác nhau cùng chờ duyệt, sau đó lần lượt được chấp thuận nhưng tác vụ deploy chạy chồng lấp và bản cũ vô tình thay thế bản mới; lịch sử phê duyệt chỉ lưu số build. Nhóm cần thiết kế cách gắn danh tính artifact với lần duyệt, kiểm soát thứ tự triển khai và chứng minh production đang chạy đúng bản."
+        resolve: "Thêm tùy chọn `disableConcurrentBuilds()` (hoặc khối `lock(resource: 'prod-deploy', inversePrecedence: true)`) và cấu hình `milestone` trong pipeline để khi có bản build mới hơn đi qua bước triển khai hoặc phê duyệt, các lượt cũ đang chờ hoặc chạy trước đó tự động bị hủy bỏ thay vì ghi đè ngược lên bản mới. Trong bước `input`, hiển thị và lưu lại đầy đủ mã commit Git, mã phiên bản artifact/checksum SHA256 và danh tính người duyệt (`submitterParameter`) vào thông tin bản build lẫn hệ thống theo dõi phát hành."
+        knowledge: "Lệnh `input` mặc định tạm dừng pipeline trên controller mà không khóa tài nguyên triển khai hay ngăn các lượt build cũ tiếp tục chạy khi được duyệt muộn hơn lượt mới. Kết hợp `milestone` (hủy build cũ khi build mới vượt qua mốc), `lock` (tuần tự hóa tác vụ deploy) và định danh bất biến theo commit/checksum đảm bảo thứ tự phát hành nhất quán trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pipeline Jenkins Java có tỉ lệ lỗi tăng đột biến sau khi chuyển sang agent chạy trong container; log kết thúc bằng thông báo mất kết nối agent, nhưng đôi khi job vẫn được đánh dấu SUCCESS dù không có báo cáo JUnit hoặc artifact lưu trữ. Nhóm trực vận hành cần phân biệt lỗi hạ tầng với lỗi kiểm thử, xác định thông tin cần thu thập từ controller và agent, đồng thời đánh giá cách ghi nhận kết quả khi stage hoặc agent kết thúc bất thường."
+        resolve: "Thu thập đồng thời nhật ký kết nối agent trên controller (`jenkins.log`), trạng thái pod/container từ hệ thống điều phối (như `kubectl describe pod` và log sự kiện OOMKilled/Evicted/Spot preemption của container agent) để xác định nguyên nhân mất kết nối thường do cạn bộ nhớ JVM vượt giới hạn container hoặc nút bị thu hồi. Sửa Jenkinsfile để tắt chế độ bỏ qua lỗi kiểm thử/lưu trữ (đặt `allowEmptyResults: false` trên bước `junit`, bật `allowEmptyArchive: false` trên `archiveArtifacts` và không nuốt ngoại lệ trong khối `catchError` hoặc `post`) nhằm bảo đảm build kết thúc bất thường không thể báo `SUCCESS` giả."
+        knowledge: "Khi container agent bị hủy đột ngột (thường do JVM heap + metaspace vượt giới hạn memory cgroup khiến kernel kích hoạt OOMKill), kênh JNLP/WebSocket với controller bị ngắt giữa chừng. Nếu Jenkinsfile dùng cấu trúc `try-catch` nuốt lỗi hoặc cấu hình `junit`/`archiveArtifacts` cho phép rỗng, Jenkins vẫn ghi nhận trạng thái `SUCCESS` dù bước kiểm thử thực tế chưa hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,355 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng phân quyền: Chủ thể, Hành động, Tài nguyên, Ngữ cảnh và Default Deny"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt xác thực danh tính và phân quyền truy cập như thế nào trong một ứng dụng web?"
+        knowledge: "Phân tách hai pha độc lập: Authentication (xác minh danh tính người gọi để trả lời câu hỏi ai đang truy cập) và Authorization (đánh giá chính sách dựa trên danh tính đã xác thực cùng ngữ cảnh để quyết định chủ thể đó có được thực hiện hành động trên tài nguyên mục tiêu hay không)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Trong một quyết định cấp quyền, chủ thể, hành động, tài nguyên và ngữ cảnh đại diện cho những yếu tố nào?"
+        knowledge: "Mô hình hóa bộ tứ cấu thành quyết định truy cập: Subject (người dùng, dịch vụ hoặc phiên ủy quyền khởi phát yêu cầu), Action (thao tác đọc, ghi, phê duyệt, xóa), Resource (đối tượng dữ liệu, endpoint hoặc tenant cụ thể) và Context/Environment (thời điểm, mạng, thiết bị, mức xác thực phiên)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn mô hình hóa principal và subject ra sao khi người dùng hành động thay mặt một dịch vụ hoặc tổ chức?"
+        knowledge: "Phân biệt danh tính gốc (End-user Principal), thực thể gọi trung gian (Acting Service/Actor) và ngữ cảnh đại diện (Tenant/Organization context); hiểu cách biểu diễn chuỗi ủy quyền (act claim hoặc composite subject) để chính sách kiểm tra được cả quyền của người dùng lẫn phạm vi của dịch vụ trung gian."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Những thuộc tính ngữ cảnh nào có thể làm thay đổi quyết định cấp quyền dù vai trò người dùng không đổi?"
+        knowledge: "Tác động của thuộc tính động (Dynamic Context) lên quyết định cấp quyền: trạng thái tài nguyên (bản nháp so với đã khóa), mức độ tin cậy của phiên (vừa MFA hay chưa), vị trí mạng/IP, thời gian làm việc, thiết bị quản lý và giới hạn tenant hiện hành."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Vì sao hệ thống nên từ chối mặc định khi không có chính sách cho phép rõ ràng?"
+        knowledge: "Nguyên lý Fail-safe Defaults / Default Deny: mọi truy cập đều bị chặn trừ khi khớp một quy tắc cho phép tường minh, giúp ngăn rủi ro mở quyền ngoài ý muốn khi thêm endpoint mới, thiếu cấu hình policy, lỗi phân tích đầu vào hoặc bỏ sót nhánh điều kiện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đặt ranh giới trách nhiệm giữa authentication middleware và authorization layer như thế nào?"
+        knowledge: "Phân tầng trách nhiệm rõ ràng: lớp Authentication chỉ xác minh credential/token/session và gắn danh tính tin cậy vào ngữ cảnh yêu cầu; lớp Authorization tiêu thụ danh tính đó kết hợp thông tin tài nguyên ở tầng nghiệp vụ để ra quyết định cho phép hoặc từ chối (401 so với 403)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Trong luồng đăng nhập thành công, những bước nào vẫn cần diễn ra trước khi cho phép truy cập một tài nguyên cụ thể?"
+        knowledge: "Chuỗi kiểm tra hậu xác thực: nạp trạng thái tài khoản (chưa bị khóa/vô hiệu hóa), xác định tenant và quyền/vai trò hiệu lực hiện tại, kiểm tra yêu cầu step-up hoặc scope, truy vấn tài nguyên đích và đối chiếu chính sách cấp đối tượng trước khi thực thi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt identity, role, permission và scope như thế nào khi thiết kế API?"
+        knowledge: "Ranh giới giữa 4 khái niệm: Identity (định danh bất biến của chủ thể), Role (nhóm chức năng gán cho chủ thể), Permission (quyền thao tác chi tiết trên loại tài nguyên), và Scope (giới hạn ủy quyền mà người dùng cấp cho ứng dụng client trong OAuth — quyền thực tế chỉ là phần giao giữa quyền của user và scope của token)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Những rủi ro nào phát sinh nếu ứng dụng tin trực tiếp vào vai trò do client gửi lên?"
+        knowledge: "Vi phạm ranh giới tin cậy (Client-side Trust Vulnerability): header, query param, form field hoặc payload JWT chưa xác minh chữ ký đều có thể bị giả mạo để leo thang đặc quyền ngay lập tức; thuộc tính quyền chỉ được lấy từ nguồn server tin cậy hoặc token đã xác minh chữ ký và độ tươi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xác định nguồn đáng tin cậy cho thuộc tính người dùng, tài nguyên và môi trường bằng cách nào?"
+        knowledge: "Xác định Authoritative Source cho từng loại thuộc tính: thuộc tính chủ thể từ IdP/IAM hoặc DB nội bộ đã xác thực; thuộc tính tài nguyên từ chính kho dữ liệu backend; thuộc tính môi trường từ hạ tầng kiểm soát được (TLS/mTLS, trusted proxy, đồng hồ server) thay vì dữ liệu thô do client tự khai."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Mô hình RBAC và nguyên tắc đặc quyền tối thiểu"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế mô hình RBAC từ người dùng, vai trò và quyền thao tác như thế nào?"
+        knowledge: "Cấu trúc quan hệ nhiều-nhiều trong Role-Based Access Control: tách User khỏi Permission thông qua thực thể Role (User-Role Assignment và Role-Permission Assignment), đặt tên permission theo hành động trên tài nguyên (resource:action) và tách biệt việc quản trị gán vai trò khỏi logic nghiệp vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi nào nên dùng phân cấp vai trò và làm sao kiểm soát quyền được kế thừa?"
+        knowledge: "Cơ chế Role Hierarchy (kế thừa quyền từ vai trò con lên vai trò cấp trên): chỉ dùng khi mối quan hệ bao hàm nghiệp vụ thực sự ổn định; kiểm soát bằng cách giới hạn độ sâu cây kế thừa, tránh vòng lặp và ngoại trừ các quyền nhạy cảm không được kế thừa tự động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định quyền tối thiểu cho từng vai trò dựa trên nhiệm vụ công việc ra sao?"
+        knowledge: "Nguyên lý Least Privilege trong thiết kế vai trò: phân tích quy trình công việc thực tế để chỉ cấp các permission bắt buộc, tách quyền đọc khỏi quyền ghi/phê duyệt/xóa, và định kỳ đối chiếu quyền đã cấp với quyền thực sự sử dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Những dấu hiệu nào cho thấy hệ thống RBAC đang gặp role explosion?"
+        knowledge: "Hiện tượng Role Explosion: số lượng vai trò tăng bùng nổ tiệm cận số người dùng hoặc tổ hợp phòng ban/dự án/khách hàng (ví dụ Editor_TeamA_RegionX), gây khó hiểu khi gán quyền, chồng chéo chính sách và cần chuyển các điều kiện ngữ cảnh sang ABAC hoặc quyền cấp đối tượng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xử lý yêu cầu một người dùng có nhiều vai trò chồng lấn như thế nào?"
+        knowledge: "Quy tắc kết hợp đa vai trò (Union vs Deny-Overrides): thông thường quyền hiệu lực là hợp của các vai trò đang kích hoạt nhưng mọi quy tắc deny tường minh luôn thắng; với vai trò nhạy cảm, hỗ trợ cơ chế chọn kích hoạt vai trò theo phiên (session-scoped role activation)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn áp dụng separation of duties để ngăn một người vừa tạo vừa phê duyệt giao dịch ra sao?"
+        knowledge: "Mô hình Separation of Duties (SoD): Static SoD (cấm một người giữ đồng thời hai vai trò xung đột như Creator và Approver) và Dynamic SoD (cho phép giữ hai vai trò ở cấp hệ thống nhưng cấm cùng một cá nhân thực hiện cả hai bước trên cùng một đối tượng giao dịch)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Trong tình huống cần nâng quyền tạm thời, bạn sẽ thiết kế thời hạn và quy trình thu hồi như thế nào?"
+        knowledge: "Nguyên tắc Just-in-Time (JIT) Privilege Elevation: yêu cầu phê duyệt có lý do rõ ràng, cấp vai trò hoặc token có TTL ngắn tự động hết hạn, tách biệt với quyền mặc định hàng ngày, ghi audit toàn bộ thao tác trong cửa sổ nâng quyền và hỗ trợ thu hồi thủ công sớm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn đánh giá việc gán vai trò theo nhóm tổ chức hoặc phòng ban có thể gây thừa quyền ở đâu?"
+        knowledge: "Rủi ro Over-privileging từ Group-based Mapping: quyền theo phòng ban thường phản ánh vai trò rộng nhất trong nhóm thay vì nhiệm vụ từng cá nhân, và dễ sót quyền cũ khi nhân sự chuyển bộ phận hoặc kiêm nhiệm tạm thời (privilege creep)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Mô hình ABAC và đánh giá chính sách theo thuộc tính"
+    questions:
+      - index: 0
+        question: "Bạn mô hình hóa ABAC bằng thuộc tính subject, resource, action và environment như thế nào?"
+        knowledge: "Cơ chế Attribute-Based Access Control (ABAC): biểu diễn chính sách dưới dạng biểu thức logic so khớp thuộc tính của Subject (phòng ban, clearance), Resource (owner, classification, tenant), Action (read, approve) và Environment (IP, thời gian, mức rủi ro) để đánh giá linh hoạt mà không cần tạo hàng loạt vai trò tĩnh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định nguồn gốc, độ tin cậy và độ mới của thuộc tính dùng trong chính sách ABAC ra sao?"
+        knowledge: "Quản trị chất lượng thuộc tính (Attribute Provenance & Freshness): phân loại thuộc tính tĩnh/chậm thay đổi (cache được với TTL ngắn) và thuộc tính nhạy cảm/biến động nhanh (lấy trực tiếp từ PIP tin cậy tại thời điểm đánh giá), kèm xác minh chữ ký hoặc nguồn nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi một thuộc tính bắt buộc bị thiếu, chính sách ABAC nên phản ứng thế nào và vì sao?"
+        knowledge: "Hành vi Fail-closed khi thiếu thuộc tính: biểu thức chính sách phải đánh giá về Deny (hoặc Indeterminate dẫn đến từ chối truy cập), tuyệt đối không ngầm suy diễn giá trị mặc định cho phép hoặc bỏ qua điều kiện kiểm tra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế thứ tự ưu tiên giữa các chính sách allow và deny khi nhiều rule cùng khớp ra sao?"
+        knowledge: "Thuật toán kết hợp quyết định (Policy Combining Algorithms): phổ biến nhất là Deny-Overrides (chỉ cần một rule Deny khớp thì từ chối bất kể có Allow, kết hợp mặc định Deny nếu không rule nào khớp), giúp các rào cản bảo mật toàn cục luôn giữ quyền ưu tiên cao nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xử lý xung đột giữa thuộc tính của người dùng và thuộc tính của tài nguyên như thế nào?"
+        knowledge: "Nguyên tắc đánh giá quan hệ thuộc tính (ví dụ clearance level, nhãn dữ liệu, tenant, trạng thái sở hữu): xác định quy tắc so sánh rõ ràng giữa tập thuộc tính hai phía, tách bạch điều kiện bắt buộc (mandatory constraints như tenant/classification) với điều kiện cấp phép bổ sung."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Trong trường hợp nào mô hình kết hợp RBAC và ABAC phù hợp hơn việc chỉ dùng một mô hình?"
+        knowledge: "Kiến trúc lai RBAC + ABAC: dùng RBAC cho phân quyền chức năng thô dễ quản trị và kiểm toán (ai làm chức năng nào), đồng thời dùng ABAC cho điều kiện ngữ cảnh chi tiết (truy cập bản ghi thuộc dự án nào, trong giờ nào, dữ liệu trạng thái nào) để tránh role explosion."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn kiểm soát rủi ro giả mạo thuộc tính môi trường như địa chỉ IP, thiết bị hoặc vị trí bằng cách nào?"
+        knowledge: "Chống spoofing thuộc tính ngữ cảnh: không tin các header dễ giả mạo như X-Forwarded-For hoặc User-Agent thô từ client; chỉ đọc IP từ kết nối của reverse proxy tin cậy, xác thực thiết bị bằng chứng chỉ mTLS/MDM attestation và xem vị trí địa lý là tín hiệu bổ trợ thay vì bằng chứng duy nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn cân nhắc hiệu năng và khả năng cache khi đánh giá chính sách ABAC phức tạp ra sao?"
+        knowledge: "Tối ưu hóa hiệu năng PDP cho ABAC: biên dịch chính sách trước, đẩy điều kiện lọc thuộc tính xuống truy vấn dữ liệu (partial evaluation) cho danh sách lớn, chỉ nạp các thuộc tính thực sự cần thiết từ PIP, và cache kết quả có kiểm soát TTL/invalidation cho thuộc tính ít đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Phân quyền cấp đối tượng (BOLA/IDOR), Tenant Isolation và quan hệ chia sẻ"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra quyền trên từng đối tượng dữ liệu như thế nào khi API nhận một object ID từ client?"
+        knowledge: "Nguyên tắc Object-level Authorization: không bao giờ truy vấn theo mỗi object ID do client gửi rồi trả về; luôn ràng buộc điều kiện quyền sở hữu/tenant/chia sẻ cùng danh tính chủ thể đã xác thực từ server (trong truy vấn DB hoặc ngay sau khi tải bản ghi trước khi thao tác)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Một lỗi BOLA hoặc IDOR có thể xuất hiện trong luồng đọc và cập nhật tài nguyên ra sao?"
+        knowledge: "Cơ chế phát sinh BOLA/IDOR (Broken Object Level Authorization): API chỉ kiểm tra người dùng đã đăng nhập hoặc có role hợp lệ (ví dụ GET/PATCH /orders/{id}) nhưng bỏ qua bước xác minh chủ thể hiện tại có liên kết hợp lệ với đối tượng {id} đó hay không, kể cả khi dùng UUID."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Vì sao kiểm tra người dùng đã đăng nhập vẫn chưa đủ để chứng minh họ được truy cập một bản ghi cụ thể?"
+        knowledge: "Phân biệt Coarse-grained Authentication/Role Check với Fine-grained Object Check: hai người dùng cùng vai trò Customer đều đã đăng nhập hợp lệ nhưng mỗi người chỉ được phép xem và sửa đơn hàng của chính mình; xác thực chỉ xác định họ là ai chứ không xác định tài nguyên thuộc về ai."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác minh quyền sở hữu tài nguyên và quyền được chia sẻ cho người khác như thế nào?"
+        knowledge: "Kiểm tra kết hợp Ownership và Access Control List (ACL)/Share Grants: đối chiếu owner_id hoặc tìm bản ghi chia sẻ khớp (resource_id, subject_id/group_id, permission_level, chưa hết hạn) tại server trước khi cho phép thực hiện hành động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn lấy tenant context từ nguồn nào để tránh client tự đổi tenant ID trong request?"
+        knowledge: "Xác lập Tenant Context tin cậy: rút trích tenant_id từ token/session đã xác thực ở server (hoặc đối chiếu người dùng thực sự thuộc tenant được chọn qua bảng membership trong DB nếu user thuộc nhiều tenant), tuyệt đối không tin tenant_id truyền qua body, query hay header chưa đối chiếu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn thiết kế ranh giới cô lập dữ liệu giữa các tenant ở tầng API và tầng lưu trữ như thế nào?"
+        knowledge: "Phòng vệ nhiều lớp cho Tenant Isolation: ở tầng ứng dụng/API bắt buộc gắn tenant_id tin cậy vào mọi truy vấn và kiểm tra chéo khóa ngoại; ở tầng lưu trữ áp dụng tách schema/DB hoặc Row-Level Security (RLS) theo tenant context để ngăn rò rỉ dữ liệu nếu code ứng dụng sót bộ lọc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Với endpoint trả về danh sách, bạn bảo đảm mọi bản ghi trong kết quả đều thuộc phạm vi được phép ra sao?"
+        knowledge: "Bảo mật truy vấn tập hợp (Collection Filtering): đẩy điều kiện lọc quyền/tenant/sở hữu trực tiếp vào câu truy vấn lưu trữ (query scoping) trước khi phân trang và đếm tổng số, tránh tải toàn bộ dữ liệu rồi lọc trên bộ nhớ vừa rò rỉ count/metadata vừa gây lỗi phân trang."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xử lý authorization cho thao tác hàng loạt khi một số object được phép và một số object bị từ chối như thế nào?"
+        knowledge: "Nguyên tắc Bulk/Batch Authorization: phải đánh giá quyền độc lập cho từng object ID trong danh sách đầu vào; lựa chọn rõ ngữ nghĩa nguyên tử (atomic all-or-nothing từ chối toàn bộ batch nếu có ID trái phép) hoặc kết quả từng phần (partial success) mà không làm lộ thông tin tồn tại của ID bị từ chối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn kiểm tra quyền trên tài nguyên con khi quyền truy cập tài nguyên cha đã được cấp ra sao?"
+        knowledge: "Kiểm tra phân cấp cha-con (Hierarchical Resource Authorization): xác minh cả tính toàn vẹn quan hệ (child thực sự thuộc parent trong URL) lẫn quyền hiệu lực trên child, vì một số tài nguyên con nhạy cảm có thể có chính sách hạn chế riêng hoặc không kế thừa quyền ghi/xóa từ cha."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn mô hình hóa quyền chia sẻ theo quan hệ giữa người dùng, nhóm và tài nguyên như thế nào?"
+        knowledge: "Mô hình Relationship-Based Access Control (ReBAC): biểu diễn đồ thị quan hệ (user -> group/team -> folder -> document với các cạnh owner, editor, viewer) để duyệt kiểm tra đường dẫn quyền động theo thời gian thực khi phân cấp nhóm hoặc chia sẻ lồng nhau thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Kiến trúc thực thi ở Server (PEP, PDP, PAP, PIP), RLS và ngữ cảnh thực thi"
+    questions:
+      - index: 0
+        question: "Vì sao giao diện ẩn nút hoặc menu không thể thay thế kiểm tra quyền ở server?"
+        knowledge: "Nguyên tắc UI Authorization chỉ phục vụ trải nghiệm (UX), không phải bảo mật: kẻ tấn công có thể gọi trực tiếp API, sửa DOM/JavaScript hoặc thay đổi request HTTP qua proxy; mọi ranh giới tin cậy bắt buộc phải được cưỡng chế hoàn toàn ở phía server."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn đặt enforcement point ở middleware, controller, service hay repository theo nguyên tắc nào?"
+        knowledge: "Phân bổ lớp thực thi theo phạm vi dữ liệu sẵn có: kiểm tra thô theo route/scope/role ở tầng biên (gateway/middleware); kiểm tra logic nghiệp vụ và quyền cấp đối tượng gần với tầng domain/service hoặc data access nơi đã có đầy đủ bản ghi và ngữ cảnh thao tác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn giải thích vai trò của Policy Enforcement Point và Policy Decision Point trong một kiến trúc authorization như thế nào?"
+        knowledge: "Tách biệt PEP và PDP: PEP (Policy Enforcement Point) nằm trên đường đi yêu cầu để chặn, thu thập ngữ cảnh, hỏi quyết định và cưỡng chế cho phép/từ chối; PDP (Policy Decision Point) đánh giá tập chính sách độc lập với code nghiệp vụ và trả về quyết định Allow/Deny."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Policy Administration Point và Policy Information Point có thể tham gia quy trình quản lý chính sách ra sao?"
+        knowledge: "Vai trò hỗ trợ trong kiến trúc chuẩn XACML/NIST: PAP (Policy Administration Point) là nơi soạn thảo, kiểm duyệt, quản lý phiên bản và phân phối chính sách cho PDP; PIP (Policy Information Point) cung cấp thuộc tính bổ sung về chủ thể, tài nguyên hoặc môi trường mà yêu cầu ban đầu chưa mang đủ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn bảo đảm mọi đường gọi API, gồm REST, GraphQL và RPC, đều thực thi cùng một chính sách như thế nào?"
+        knowledge: "Nguyên tắc Single Source of Truth cho Authorization: không viết lặp lại logic kiểm tra quyền riêng lẻ ở từng controller/resolver; tập trung hóa quyết định qua service/PDP dùng chung hoặc tầng domain/use-case bên dưới để cả REST, GraphQL field resolver và RPC handler cùng đi qua một cơ chế kiểm soát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sử dụng row-level security ở cơ sở dữ liệu như một lớp phòng vệ bổ sung ra sao?"
+        knowledge: "Cơ chế Row-Level Security (RLS) làm lớp Defense-in-Depth: gắn tenant_id hoặc subject_id tin cậy vào session/transaction context của kết nối DB và định nghĩa policy ở mức bảng để chính engine CSDL từ chối đọc/ghi hàng ngoài phạm vi ngay cả khi tầng ứng dụng quên điều kiện WHERE."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Với background job chạy thay mặt người dùng, bạn truyền và xác minh quyền gốc như thế nào?"
+        knowledge: "Ngữ cảnh ủy quyền cho Async/Background Jobs: không chạy job bằng quyền siêu quản trị mù quáng; đính kèm danh tính chủ thể và phạm vi hẹp lúc khởi tạo, và tại thời điểm job thực thi phải kiểm tra lại quyền hiện hành của chủ thể trong DB xem còn hợp lệ hay đã bị thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thiết kế danh tính và quyền tối thiểu cho giao tiếp giữa các service như thế nào?"
+        knowledge: "Phân quyền Service-to-Service (Zero Trust): cấp workload identity riêng cho từng microservice (qua mTLS/OIDC/IAM), phân biệt rõ quyền của chính service với quyền ủy quyền thay mặt người dùng (token exchange / OBO) và giới hạn chặt các endpoint/action mỗi service được phép gọi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Cache quyền, Token cũ, Fail-closed và ánh xạ Permission"
+    questions:
+      - index: 0
+        question: "Cache quyết định authorization có thể tạo ra lỗi bảo mật nào khi quyền người dùng vừa bị thu hồi?"
+        knowledge: "Lỗ hổng Time-of-Check to Time-of-Use / Stale Cache Window: người dùng đã bị hạ quyền, khóa tài khoản hoặc rút khỏi tenant nhưng vẫn tiếp tục truy cập được tài nguyên trong suốt khoảng TTL còn lại của cache quyết định hoặc cache thuộc tính."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xử lý việc role hoặc permission trong JWT đã cũ trước thời điểm token hết hạn như thế nào?"
+        knowledge: "Giải quyết Stale Claims trong Stateless Token: giữ TTL của access token thật ngắn kết hợp kiểm tra lại quyền mới nhất cho thao tác nhạy cảm; hoặc dùng token tham chiếu (opaque/introspection), danh sách thu hồi/permission_version lưu trong cache phân tán để vô hiệu hóa sớm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt OAuth scope với role nội bộ của ứng dụng trong quyết định cấp quyền ra sao?"
+        knowledge: "Hai chiều kiểm tra bổ sung nhau: OAuth Scope giới hạn những gì ứng dụng client bên thứ ba/frontend được phép làm thay mặt user, còn Internal Role/Permission xác định những gì bản thân user được phép làm trong hệ thống; một thao tác chỉ hợp lệ khi cả hai đều cho phép."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi cấp signed URL cho tải tệp, bạn giới hạn tài nguyên, hành động và thời hạn sử dụng như thế nào?"
+        knowledge: "Nguyên tắc Pre-signed / Signed URL an toàn: chỉ phát hành sau khi server xác minh quyền sở hữu/truy cập tệp, khóa chặt chữ ký với đúng object key, đúng HTTP method (ví dụ chỉ GET), kích thước/Content-Type (nếu upload) và đặt TTL thật ngắn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế hành vi fail-closed khi policy engine không phản hồi hoặc trả kết quả không xác định ra sao?"
+        knowledge: "Nguyên tắc Fail-closed ở PEP: mọi trạng thái ngoại lệ từ PDP (lỗi parse, kết quả Indeterminate/NotApplicable, hoặc exception mạng) đều phải ánh xạ về quyết định Deny (từ chối truy cập), tuyệt đối không mặc định cho qua để giữ uptime."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xử lý timeout hoặc lỗi kết nối tới dịch vụ quyết định chính sách mà vẫn bảo vệ tài nguyên như thế nào?"
+        knowledge: "Cân bằng Availability và Security khi PDP gặp sự cố: đặt timeout ngắn và circuit breaker trả về từ chối an toàn (fail-closed), giảm phụ thuộc mạng bằng cách chạy PDP cục bộ dạng sidecar/embedded bundle đồng bộ định kỳ cho các chính sách đọc thường xuyên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn bảo đảm quyền được kiểm tra lại khi một tác vụ bất đồng bộ chạy lâu sau khi người dùng khởi tạo ra sao?"
+        knowledge: "Tái xác minh trước khi ghi kết quả (Re-authorization at Execution/Commit): không chỉ kiểm tra quyền ở thời điểm xếp hàng (enqueue); trước mỗi pha xử lý nặng hoặc trước bước ghi dữ liệu/xuất kết quả cuối cùng cần xác minh lại trạng thái chủ thể và quyền trên tài nguyên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn ánh xạ HTTP method và hành động nghiệp vụ thành permission như thế nào để tránh cấp quyền quá rộng?"
+        knowledge: "Phân tách Action-level Permission theo ngữ nghĩa nghiệp vụ: tránh dùng wildcard hoặc chỉ gán theo HTTP verb chung chung (ví dụ mọi POST đều là write); đặt permission gắn rõ tài nguyên và hành động cụ thể (ví dụ invoice:approve tách khỏi invoice:create và invoice:refund)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Quản lý chính sách (Policy-as-Code), Kiểm toán và Thu hồi quyền"
+    questions:
+      - index: 0
+        question: "Bạn quản lý policy-as-code qua review, version control và quy trình phê duyệt như thế nào?"
+        knowledge: "Vòng đời Policy-as-Code: lưu trữ chính sách phân quyền dưới dạng mã khai báo trong Git, bắt buộc peer review/security sign-off qua pull request, chạy unit test tự động cho rule Allow/Deny trước khi đóng gói và gắn phiên bản cho từng bản phát hành chính sách."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn triển khai thay đổi chính sách theo từng giai đoạn để phát hiện tác động ngoài dự kiến ra sao?"
+        knowledge: "Chiến lược Safe Policy Rollout: chạy chế độ Shadow/Dry-run (so sánh quyết định giữa policy cũ và policy mới trên lưu lượng thật mà chưa chặn), kết hợp Canary release và cảnh báo tỷ lệ Deny tăng đột biến trước khi bật cưỡng chế toàn hệ thống."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn ghi audit event cho quyết định allow hoặc deny với những trường thông tin nào?"
+        knowledge: "Cấu trúc Audit Event chuẩn cho Authorization: ghi lại timestamp UTC, subject/principal (và actor nếu ủy quyền), tenant_id, action, resource type/ID, decision (allow/deny), policy/rule_id khớp, correlation_id và nguồn yêu cầu để phục vụ truy vết và kiểm toán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế audit log để hỗ trợ điều tra mà không vô tình lưu token hoặc dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Cân bằng giữa Khả năng điều tra và Bảo mật nhật ký: chỉ ghi định danh tham chiếu (user_id, token_id/jti, resource_id) và lý do quyết định; tuyệt đối redaction/loại bỏ access token thô, session cookie, bí mật người dùng hay nội dung PII nhạy cảm trong payload."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn tổ chức quy trình break-glass cho truy cập khẩn cấp và kiểm soát hậu kiểm ra sao?"
+        knowledge: "Kiểm soát Break-glass Access: tài khoản/vai trò khẩn cấp được cô lập mặc định khóa, chỉ kích hoạt khi có sự cố nghiêm trọng với lý do/ticket bắt buộc và phê duyệt kép hoặc cảnh báo tức thì tới bảo mật, giới hạn TTL ngắn, ghi audit toàn bộ thao tác và bắt buộc hậu kiểm sau sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn thiết kế delegation để người dùng ủy quyền hành động cho người khác mà vẫn giữ được dấu vết trách nhiệm như thế nào?"
+        knowledge: "Nguyên lý Delegation & Accountability: phát hành ủy quyền giới hạn phạm vi (scope/action cụ thể) và thời hạn rõ ràng thay vì chia sẻ mật khẩu; lưu và kiểm tra đồng thời cả người ủy quyền (delegator) lẫn người thực hiện (delegate/actor) trong ngữ cảnh yêu cầu và audit log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn thu hồi quyền khẩn cấp trên nhiều service và cache trong hệ thống phân tán ra sao?"
+        knowledge: "Cơ chế Distributed Revocation Propagation: phát sự kiện thu hồi qua pub/sub hoặc stream để xóa/cập nhật ngay cache phân tán ở mọi PEP/PDP, kết hợp tăng epoch/version trong bảng quyền và giữ TTL cache/token đủ ngắn làm lưới an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn tổ chức rà soát định kỳ quyền của nhân viên, service account và nhóm đặc quyền như thế nào?"
+        knowledge: "Quy trình Access Certification / Entitlement Review: định kỳ đối chiếu danh sách vai trò và quyền đang nắm giữ của nhân sự, service account và nhóm đặc quyền với nhu cầu công việc hiện tại (so sánh cả nhật ký sử dụng thực tế) để thu hồi kịp thời quyền dư thừa (privilege creep)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Kiểm thử lỗ hổng phân quyền và Giám sát Telemetry"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng ma trận kiểm thử authorization theo chủ thể, hành động, tài nguyên và ngữ cảnh ra sao?"
+        knowledge: "Thiết kế Authorization Test Matrix: lập bảng đối chiếu chéo giữa các vai trò/chủ thể đại diện (ẩn danh, user thường, thành viên tenant khác, admin, service) với từng endpoint/hành động và trạng thái tài nguyên/ngữ cảnh để bảo đảm 100% tổ hợp có kỳ vọng Allow/Deny rõ ràng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế negative test để phát hiện truy cập ngang quyền và leo thang đặc quyền như thế nào?"
+        knowledge: "Kiểm thử phủ định (Negative Authorization Testing): tự động hóa việc hoán đổi token giữa hai user ngang cấp để thử BOLA/IDOR (horizontal privilege escalation) và dùng token quyền thấp gọi chức năng quản trị hoặc chèn trường nhạy cảm/role vào payload (vertical privilege escalation / mass assignment) để khẳng định đều nhận 403/404."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm thử ranh giới tenant bằng dữ liệu và danh tính giả lập ra sao?"
+        knowledge: "Chiến lược Multi-Tenant Isolation Testing: khởi tạo tối thiểu hai tenant độc lập (Tenant A và Tenant B) với dữ liệu trùng khớp cấu trúc; kiểm tra mọi luồng đọc, tìm kiếm, liệt kê, cập nhật, xóa, export và background job từ danh tính Tenant A cố chạm tới ID hoặc tài nguyên của Tenant B."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác minh cache, token refresh và thu hồi quyền trong integration test như thế nào?"
+        knowledge: "Kiểm thử vòng đời thay đổi quyền (Revocation & Staleness Integration Tests): thiết lập kịch bản người dùng đang có session/token hợp lệ gọi thành công tài nguyên, sau đó hạ quyền hoặc xóa khỏi nhóm/tenant và kiểm chứng truy cập tiếp theo (kể cả qua cache và refresh token) bị từ chối trong ngưỡng SLA cho phép."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn dùng property-based testing hoặc fuzzing để tìm các trường hợp vượt qua policy ngoài dự kiến ra sao?"
+        knowledge: "Áp dụng Property-based Testing / Policy Fuzzing: định nghĩa các bất biến bảo mật (ví dụ mọi tổ hợp input mà tenant_id khác nhau phải luôn trả Deny) rồi sinh ngẫu nhiên hàng loạt bộ thuộc tính, đường dẫn biến thể (path traversal, encoding, HTTP method override) để phát hiện góc khuất chính sách hoặc parser mismatch."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn theo dõi tỷ lệ allow, deny và các mẫu truy cập bất thường mà không tạo cardinality telemetry quá lớn như thế nào?"
+        knowledge: "Thiết kế Authorization Telemetry tối ưu cardinality: tổng hợp metrics theo các chiều bị giới hạn giá trị (decision, route_template/action, resource_type, reason_code) thay vì gắn user_id hay object_id vào metric label; đồng thời đẩy chi tiết từng ID sang hệ thống audit log hoặc tracing lấy mẫu có chọn lọc."
+        answer: ""
+        readmeRelated: {anchorList: []}

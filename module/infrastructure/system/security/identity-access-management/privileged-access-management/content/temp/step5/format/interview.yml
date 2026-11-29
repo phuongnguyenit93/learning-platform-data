@@ -1,0 +1,496 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phạm vi, Kiểm kê và Đánh giá rủi ro tài khoản đặc quyền"
+    questions:
+      - index: 0
+        question: "Bạn xác định phạm vi của chương trình Privileged Access Management như thế nào khi tổ chức có máy chủ, thiết bị mạng, cloud, cơ sở dữ liệu và ứng dụng SaaS?"
+        knowledge: "Cần nắm nguyên tắc xác định ranh giới tin cậy và tài sản trọng yếu (crown jewels) trên môi trường lai gồm hạ tầng on-premise, thiết bị mạng, cloud control plane, cơ sở dữ liệu và SaaS admin console. Việc định phạm vi dựa trên phân lớp đặc quyền (OS, mạng, dữ liệu, ứng dụng, CI/CD), mức độ tác động kinh doanh, bề mặt tấn công và yêu cầu tuân thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng inventory cho tài khoản đặc quyền bằng cách kết hợp directory, hệ điều hành, nền tảng cloud và hệ thống nghiệp vụ ra sao?"
+        knowledge: "Vận dụng cơ chế khám phá và đối soát đa nguồn giữa thư mục định danh tập trung (AD/LDAP/IdP), tài khoản cục bộ trên hệ điều hành, Cloud IAM roles/keys, quyền quản trị CSDL và tài khoản quản trị ứng dụng. Cần chuẩn hóa thuộc tính (loại tài khoản, hệ thống đích, chủ sở hữu, cấp quyền) và duy trì đồng bộ liên tục để tránh sai lệch dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân loại tài khoản đặc quyền theo người dùng, tài khoản dùng chung, service account, emergency account và machine identity như thế nào?"
+        knowledge: "Cần hiểu hệ thống phân loại tài khoản theo bản chất vận hành: tài khoản quản trị cá nhân tương tác, tài khoản dùng chung/tích hợp sẵn (root, Administrator), service account phi tương tác, tài khoản khẩn cấp (break-glass) và machine/workload identity (SSH key, API key, certificate). Mỗi nhóm đòi hỏi mô hình xác thực, lưu trữ bí mật và vòng đời kiểm soát khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện tài khoản quản trị không có chủ sở hữu hoặc không còn được sử dụng bằng những nguồn dữ liệu và tín hiệu nào?"
+        knowledge: "Áp dụng kỹ thuật đối chiếu chéo giữa dữ liệu nhân sự/IdP (trạng thái nghỉ việc, chuyển bộ phận) với nhật ký xác thực (lastLogonTimestamp, CloudTrail, SSH/sudo/RDP logs), danh sách trong vault và CMDB. Các tín hiệu gồm thời gian không hoạt động kéo dài (dormant), thiếu metadata chủ sở hữu (orphaned) hoặc khóa/bí mật không gắn với ứng dụng còn chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá mức độ rủi ro của một privileged account dựa trên quyền được cấp, phạm vi truy cập, khả năng khai thác và mức ảnh hưởng ra sao?"
+        knowledge: "Sử dụng khung chấm điểm rủi ro đa chiều: độ rộng đặc quyền (domain/org admin so với local admin), bán kính ảnh hưởng (blast radius tới production và dữ liệu nhạy cảm), mức độ dễ bị khai thác (mật khẩu tĩnh, dùng chung nhiều máy, thiếu MFA, lộ qua mạng) và tác động vận hành hoặc tuân thủ nếu tài khoản bị chiếm đoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định tài sản và hệ thống nào cần được đưa vào PAM trước khi mở rộng kiểm soát trên toàn tổ chức như thế nào?"
+        knowledge: "Cần vận dụng phương pháp ưu tiên theo rủi ro và phân tầng hạ tầng: đặt trọng tâm vào hệ thống Tier-0 (Domain Controllers, IdP, CA), cơ sở dữ liệu chứa dữ liệu nhạy cảm, hạ tầng hướng Internet và môi trường production. Đồng thời đánh giá mức độ sẵn sàng về giao thức/connector và tác động vận hành để chọn phạm vi thí điểm trước khi nhân rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt privileged access với quyền truy cập thông thường và xác định tiêu chí nào khiến một tài khoản cần được quản lý tập trung?"
+        knowledge: "Cần làm rõ ranh giới giữa quyền người dùng tiêu chuẩn và privileged access thông qua khả năng thay đổi cấu hình bảo mật, truy cập/xuất dữ liệu hàng loạt, quản trị tài khoản khác, thực thi lệnh hệ thống hoặc tác động control plane. Tiêu chí đưa vào PAM tập trung gồm mức nhạy cảm tài sản, khả năng leo thang đặc quyền và yêu cầu kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Least Privilege, Separation of Duties và JIT/JEA"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế mô hình least privilege cho quản trị viên hạ tầng để họ hoàn thành nhiệm vụ mà không giữ quyền thường trực quá rộng như thế nào?"
+        knowledge: "Áp dụng nguyên lý Least Privilege và Zero Standing Privileges (ZSP): tách biệt tài khoản làm việc thường ngày với tài khoản quản trị riêng, phân rã quyền theo vai trò và nhiệm vụ cụ thể (RBAC/ABAC), giới hạn phạm vi tài nguyên quản lý và thay thế quyền thường trực bằng cấp phát tạm thời khi có nhu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn rà soát quyền thực tế của tài khoản quản trị bằng cách so sánh quyền được cấp với hành động đã sử dụng ra sao?"
+        knowledge: "Vận dụng phương pháp phân tích sử dụng quyền (entitlement rightsizing): thu thập tập quyền đang được gán và đối chiếu với nhật ký thực thi thực tế (lệnh sudo, PowerShell, API calls, IAM access history) trong một chu kỳ quan sát để nhận diện quyền dư thừa (over-privileged) và thu hẹp về đúng tập quyền cần thiết mà không gây gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý quyền đặc quyền phát sinh gián tiếp qua group, nested group, role kế thừa hoặc quyền trên tài nguyên cha như thế nào?"
+        knowledge: "Cần hiểu cơ chế kế thừa quyền bắc cầu (transitive entitlements) thông qua nested groups, delegation ACL/GPO trong directory và phân cấp tài nguyên cha trên cloud (organization, folder, subscription). Cần phân tích quyền hiệu lực (effective permissions) và đồ thị đường dẫn leo thang (attack paths) để làm phẳng cấu trúc nhóm hoặc chặn điểm kế thừa ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn áp dụng separation of duties cho quy trình yêu cầu, phê duyệt và thực hiện thao tác quản trị nhạy cảm ra sao?"
+        knowledge: "Vận dụng nguyên lý Separation of Duties (SoD) để ngăn xung đột lợi ích và rủi ro nội gián bằng cách tách biệt người gửi yêu cầu, người phê duyệt, người thực thi phiên quản trị và người kiểm toán log. Cần phân biệt Static SoD (không gán đồng thời các vai trò xung đột) và Dynamic SoD (kiểm soát xung đột theo từng ngữ cảnh yêu cầu hoặc phiên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quy trình phê duyệt truy cập đặc quyền theo mức độ rủi ro, môi trường và loại tài sản như thế nào?"
+        knowledge: "Áp dụng mô hình phê duyệt phân tầng theo rủi ro (risk-based approval): cho phép tự động duyệt khi có change ticket hợp lệ ở môi trường ít nhạy cảm, nhưng yêu cầu phê duyệt từ chủ sở hữu tài sản, quản lý hoặc đa chữ ký (quorum) đối với hệ thống production, Tier-0 và các thao tác có nguy cơ phá hủy cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn triển khai Just-in-Time access để quyền chỉ được cấp trong khoảng thời gian và phạm vi cần thiết ra sao?"
+        knowledge: "Nắm vững kiến trúc Just-in-Time (JIT) access: loại bỏ standing access bằng luồng yêu cầu theo ngữ cảnh (lý do, mã ticket), xác thực tăng cường, cấp phát tạm thời (temporary group membership, ephemeral role assignment hoặc dynamic credential có TTL) và tự động thu hồi quyền ngay khi hết thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt JIT và Just-Enough-Administration, và kết hợp hai cách tiếp cận này như thế nào trong vận hành hạ tầng?"
+        knowledge: "Cần phân biệt hai chiều kiểm soát: JIT giới hạn chiều thời gian (khi nào và trong bao lâu được cấp quyền), còn Just-Enough-Administration (JEA) giới hạn chiều chức năng (chỉ chạy đúng tập lệnh, tham số hoặc API cho phép thay vì toàn quyền shell). Kết hợp cả hai giúp vừa giảm cửa sổ phơi nhiễm thời gian vừa thu hẹp phạm vi thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định thời hạn cấp quyền JIT và điều kiện tự động thu hồi khi công việc kết thúc hoặc người yêu cầu không còn hoạt động ra sao?"
+        knowledge: "Dựa vào thời lượng trung bình của tác vụ chuẩn và mức nhạy cảm tài sản để đặt TTL tối thiểu cùng thời hạn gia hạn tối đa. Cơ chế thu hồi cần kết hợp hết hạn cứng (hard timeout), check-in chủ động khi đóng ticket, phát hiện không hoạt động (idle) và đồng bộ sự kiện từ IdP/HR để thu hồi ngay nếu nhân sự thay đổi trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Truy cập khẩn cấp (Break-Glass) và Tài khoản dùng chung"
+    questions:
+      - index: 0
+        question: "Bạn xử lý tình huống cần quyền khẩn cấp ngoài giờ nhưng người phê duyệt thông thường không sẵn sàng như thế nào?"
+        knowledge: "Cần thiết kế cơ chế dự phòng trong quy trình khẩn cấp: chuỗi phê duyệt trực chiến luân phiên (on-call escalation matrix), cơ chế phê duyệt hậu kiểm (post-facto approval) gắn với incident ticket đang mở ở mức ưu tiên cao, đồng thời phát cảnh báo thời gian thực cho đội bảo mật và giới hạn chặt thời lượng sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế quy trình break-glass để đảm bảo có thể khôi phục dịch vụ trong sự cố mà vẫn phát hiện và kiểm toán được việc sử dụng?"
+        knowledge: "Nắm nguyên tắc thiết kế tài khoản break-glass: tách biệt khỏi các phụ thuộc dễ lỗi đồng loạt (như IdP hoặc VPN chính), không sử dụng trong vận hành thường ngày, kích hoạt cảnh báo SIEM/SOAR mức khẩn cấp ngay khi đăng nhập, ghi nhận toàn bộ thao tác phiên và bắt buộc kiểm tra đối soát sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo vệ credential break-glass, kiểm tra định kỳ khả năng sử dụng và thay đổi credential sau mỗi lần kích hoạt như thế nào?"
+        knowledge: "Vận dụng kiểm soát bảo vệ bí mật tối mật (dual custody/split-knowledge hoặc két lưu trữ độc lập có mã hóa), kết hợp quy trình kiểm thử định kỳ (break-glass drill) để bảo đảm tài khoản không bị khóa hay hết hạn khi cần thiết, và bắt buộc xoay vòng (rotate) credential ngay sau mỗi lần kích hoạt hoặc kiểm thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng chính sách sử dụng tài khoản quản trị cá nhân thay cho tài khoản dùng chung như thế nào để duy trì trách nhiệm giải trình?"
+        knowledge: "Áp dụng nguyên tắc non-repudiation và individual accountability: ánh xạ 1-1 giữa con người và tài khoản quản trị cá nhân qua thư mục tập trung, federation hoặc quy tắc sudo/RBAC; vô hiệu hóa đăng nhập trực tiếp bằng tài khoản dùng chung và kiểm soát chặt mọi ngoại lệ bằng quy trình phê duyệt rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong trường hợp buộc phải dùng tài khoản dùng chung của thiết bị hoặc hệ thống cũ, bạn kiểm soát việc cấp phát, checkout và quy trách nhiệm ra sao?"
+        knowledge: "Cần nắm các kiểm soát bù trừ (compensating controls) cho shared accounts trên hệ thống legacy: lưu trữ bí mật trong vault với cơ chế exclusive checkout (chỉ một người giữ tại một thời điểm), ép buộc kết nối qua session proxy để gắn danh tính người checkout với session recording, và xoay vòng mật khẩu tự động sau khi check-in."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Vault, Discovery, Onboarding và Luân chuyển Credential"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt vault lưu trữ bí mật với session broker/proxy thực thi truy cập đặc quyền, và xác định khi nào cần từng khả năng?"
+        knowledge: "Cần phân biệt vai trò kiến trúc của Credential Vault (lưu trữ mã hóa, quản lý vòng đời, checkout và tự động xoay vòng bí mật) với Session Broker/Proxy (đứng trung gian giao thức SSH/RDP/DB, tiêm bí mật không để lộ cho người dùng, lọc lệnh và ghi hình phiên). Việc chọn sử dụng phụ thuộc vào ngữ cảnh là ứng dụng/API lấy secret hay con người thao tác tương tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn kiến trúc password vault tập trung dựa trên yêu cầu HA, khả năng tích hợp, phân vùng mạng và phục hồi như thế nào?"
+        knowledge: "Đánh giá kiến trúc vault dựa trên cơ chế High Availability (cluster active-passive hoặc quorum), mô hình kết nối phân tán qua các connector/satellite đặt tại từng phân vùng mạng cô lập, giao diện API/SDK tích hợp IdP-ITSM-CI/CD và năng lực sao lưu/phục hồi thảm họa đáp ứng mục tiêu RPO/RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy trình onboarding credential vào vault để phát hiện tài khoản, xác minh chủ sở hữu và chuyển đổi mật khẩu an toàn ra sao?"
+        knowledge: "Nắm quy trình onboarding có kiểm soát: khám phá tài khoản trên hệ thống mục tiêu, đối soát chủ sở hữu và bản đồ phụ thuộc dịch vụ (dependency mapping) để tránh gián đoạn ứng dụng, phân loại vào đúng safe/policy trong vault và thực hiện đổi mật khẩu lần đầu (hoặc reconcile) để vault nắm quyền kiểm soát độc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý credential discovery trên nhiều hệ điều hành, thiết bị mạng, database và nền tảng cloud như thế nào?"
+        knowledge: "Vận dụng các cơ chế quét đa nền tảng (agentless hoặc agent-based) với tài khoản quét tối thiểu qua WMI/WinRM, SSH, SNMP/CLI, truy vấn danh mục CSDL và Cloud IAM APIs. Cần thu thập cả local accounts, SSH keys và service dependencies, đưa vào hàng đợi phân loại để xác minh trước khi onboard chính thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý tài khoản đặc quyền có cùng mật khẩu trên nhiều máy chủ để giảm nguy cơ một lần lộ credential dẫn tới lateral movement ra sao?"
+        knowledge: "Nhận diện rủi ro di chuyển ngang (lateral movement) từ mật khẩu local admin dùng chung trên nhiều máy và áp dụng cơ chế sinh mật khẩu ngẫu nhiên duy nhất cho từng máy chủ (tương tự LAPS hoặc vault unique-per-host rotation). Kết hợp chính sách hệ điều hành chặn đăng nhập từ xa qua mạng đối với tài khoản cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế chính sách password rotation theo mức rủi ro, khả năng hỗ trợ của hệ thống và giới hạn vận hành như thế nào?"
+        knowledge: "Xây dựng chính sách luân chuyển cân đối giữa yêu cầu giảm cửa sổ lộ bí mật và giới hạn kỹ thuật của hệ thống đích (độ dài, ký tự đặc biệt hỗ trợ trên thiết bị mạng hoặc legacy OS). Cần phân nhóm tài khoản theo độ nhạy cảm, quy định tần suất xoay vòng, cửa sổ bảo trì và ngưỡng cảnh báo khi lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thực hiện rotation cho tài khoản dịch vụ mà không làm gián đoạn workload đang sử dụng credential như thế nào?"
+        knowledge: "Áp dụng kỹ thuật xoay vòng không gián đoạn (zero-downtime rotation): lập bản đồ phụ thuộc để vault cập nhật đồng bộ Windows Services, scheduled tasks, app pools hoặc tệp cấu hình; dùng mô hình dual-account/dual-password gối đầu hiệu lực hoặc chuyển sang workload lấy bí mật động qua API/sidecar."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý trường hợp rotation thất bại sau khi vault đã đổi mật khẩu nhưng hệ thống đích chưa cập nhật đồng bộ ra sao?"
+        knowledge: "Cần hiểu cơ chế xử lý trạng thái mất đồng bộ (out-of-sync): vault phải lưu lịch sử mật khẩu trước đó (password versioning) để đối chiếu/xác thực thử, sử dụng tài khoản reconciliation riêng có quyền đặt lại mật khẩu trên đích, thực hiện thử lại có kiểm soát và tự động mở cảnh báo hoặc ticket cho đội vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn giữa rotation theo lịch, sau mỗi lần checkout và sau mỗi phiên sử dụng dựa trên rủi ro nào?"
+        knowledge: "Đánh giá đánh đổi theo mô hình mối đe dọa: rotation theo lịch giảm rủi ro lộ bí mật tích tụ theo thời gian cho tài khoản dịch vụ/ít tương tác; rotation sau checkout (one-time password) ngăn tái sử dụng khi người dùng đã xem mật khẩu thô; rotation sau phiên brokered giảm nguy cơ trích xuất bí mật từ bộ nhớ/cache sau khi đóng phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quản lý SSH key, certificate và API key đặc quyền như thế nào để có chủ sở hữu, thời hạn và quy trình thu hồi rõ ràng?"
+        knowledge: "Quản trị vòng đời non-password credentials bằng cách gắn bắt buộc metadata chủ sở hữu, mục đích và hệ thống phạm vi ngay từ lúc tạo; kiểm kê tệp authorized_keys và kho khóa trên máy đích, thiết lập thời hạn hiệu lực và xoay vòng định kỳ, đồng thời có cơ chế thu hồi tập trung khi thay đổi nhân sự hoặc nghi ngờ lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thay thế SSH private key phân phối thủ công bằng certificate-based authentication hoặc brokered access như thế nào?"
+        knowledge: "Áp dụng hai hướng loại bỏ static SSH keys: triển khai SSH Certificate Authority (CA) để cấp chứng chỉ ký số có thời hạn ngắn gắn với danh tính người dùng từ IdP, hoặc dùng SSH session broker lưu private key tập trung trong vault và chỉ ủy quyền kết nối sau khi xác thực MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn quản lý credential của thiết bị mạng và tài khoản quản trị database có giao thức hoặc cơ chế xác thực đặc thù ra sao?"
+        knowledge: "Cần hiểu đặc thù xác thực của hạ tầng mạng (nhiều cấp đặc quyền, enable secret, giao thức TACACS+/RADIUS tập trung) và CSDL (quyền SYSDBA/sa, chứng thực qua TLS/wallet hoặc client driver). Cần dùng plugin/connector chuyên dụng hoặc chuyển hướng xác thực về máy chủ AAA/IdP tập trung, giữ tài khoản cục bộ chỉ cho break-glass."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật Vault, Phân tách quyền và Automation Secrets"
+    questions:
+      - index: 0
+        question: "Bạn bảo vệ secret trong vault bằng encryption key, HSM/KMS, phân tách quyền quản trị và kiểm soát truy cập như thế nào?"
+        knowledge: "Vận dụng kiến trúc phòng thủ nhiều lớp cho vault: mã hóa dữ liệu theo mô hình phong bì (DEK/KEK), neo khóa gốc trên HSM hoặc Cloud KMS, áp dụng cơ chế chia tách khóa khôi phục (quorum/Shamir), làm cứng hệ điều hành nền (hardening), cô lập mạng truy cập vault và áp đặt RBAC tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tách quyền giữa vault administrator, security administrator, credential owner và người checkout bí mật ra sao?"
+        knowledge: "Thực thi nguyên tắc phân tách nhiệm vụ nội bộ PAM: Vault/System Admin vận hành hạ tầng và sao lưu nhưng không xem được nội dung bí mật; Security/Audit Admin quản lý chính sách tuân thủ và nhật ký kiểm toán; Credential Owner quản trị vòng đời tài khoản trong safe được giao; người dùng cuối chỉ checkout hoặc khởi tạo phiên theo quyền duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm soát quyền đọc, copy, export hoặc reveal mật khẩu trong vault như thế nào để giảm nguy cơ credential bị lấy ra ngoài?"
+        knowledge: "Ưu tiên cơ chế tiêm bí mật mù (blind credential injection) qua session proxy thay vì cho hiển thị mật khẩu thô. Với trường hợp bắt buộc phải xem, cần áp đặt chính sách ở cấp safe: tắt quyền copy/export hàng loạt, yêu cầu lý do/mã ticket, giới hạn thời gian hiển thị và ghi log kiểm toán mọi thao tác reveal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế dual control hoặc quorum approval cho thao tác truy cập bí mật có mức độ ảnh hưởng rất cao như thế nào?"
+        knowledge: "Áp dụng nguyên tắc xác nhận đa bên (two-person integrity / M-of-N quorum) cho các bí mật Tier-0 hoặc thao tác thay đổi cấu hình bảo mật cốt lõi của vault. Thiết kế phải bảo đảm các bên phê duyệt độc lập về vai trò, yêu cầu có thời hạn hết hiệu lực và toàn bộ chuỗi đề nghị - phê duyệt được lưu vết bất biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát quyền của automation account khi cần lấy secret từ vault để triển khai hoặc vận hành hệ thống ra sao?"
+        knowledge: "Quản trị truy cập secrets cho CI/CD và công cụ tự động hóa theo phạm vi tối thiểu: cấp danh tính ứng dụng riêng cho từng pipeline/dịch vụ, chỉ cho phép đọc đúng bí mật được phân quyền, sử dụng cơ chế xác thực động (OIDC/JWT, mTLS, host attestation) thay cho token tĩnh và ràng buộc thêm điều kiện IP/môi trường gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế machine identity và workload identity cho công cụ tự động để tránh dùng credential của quản trị viên con người như thế nào?"
+        knowledge: "Tách biệt hoàn toàn danh tính máy/workload (non-human identity) khỏi tài khoản quản trị con người bằng các chuẩn định danh hiện đại (SPIFFE/SPIRE, Cloud IAM Roles, Managed Identity, OIDC workload federation). Nhờ đó workload chứng thực ngữ cảnh chạy để nhận chứng thực ngắn hạn thay vì nhúng mật khẩu tĩnh vào mã nguồn hay script."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý credential không thể rotation tự động vì ứng dụng cũ hoặc nhà cung cấp không hỗ trợ API như thế nào?"
+        knowledge: "Áp dụng khung kiểm soát bù trừ cho bí mật không thể tự động xoay vòng: đăng ký ngoại lệ có thời hạn, lưu giữ trong vault và che giấu hoàn toàn khỏi người dùng bằng session proxy, thiết lập lịch nhắc xoay vòng thủ công có giám sát thay đổi, cô lập truy cập mạng tới tài sản đích và tăng mức độ cảnh báo bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Session Brokering, Giám sát phiên và Bằng chứng Session Recording"
+    questions:
+      - index: 0
+        question: "Bạn triển khai session brokering để quản trị viên kết nối SSH hoặc RDP mà không nhìn thấy mật khẩu gốc như thế nào?"
+        knowledge: "Nắm cơ chế hoạt động của Session Broker/Proxy: quản trị viên xác thực vào cổng PAM bằng danh tính cá nhân và MFA; broker lấy bí mật từ vault trong bộ nhớ, tự thiết lập kết nối SSH/RDP tới máy đích (chấm dứt và tái tạo phiên tại proxy) rồi chuyển tiếp giao diện làm việc về người dùng mà không bao giờ tiết lộ credential gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định khi nào cần proxy phiên đặc quyền và khi nào có thể dùng credential injection trực tiếp vào client như thế nào?"
+        knowledge: "Cân nhắc đánh đổi giữa Full Session Proxy (kiểm soát tập trung, ghi hình và lọc lệnh độc lập với máy trạm, nhưng có thể tăng độ trễ hoặc hạn chế công cụ đồ họa chuyên biệt) và Client-side Credential Injection (hỗ trợ native client/IDE độ trễ thấp, nhưng phụ thuộc an toàn của endpoint người dùng và khó kiểm soát thao tác chi tiết trong phiên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế kiểm soát clipboard, file transfer, drive mapping và copy/paste trong phiên RDP, đồng thời giới hạn SCP/SFTP trong phiên SSH như thế nào?"
+        knowledge: "Hiểu rủi ro rò rỉ dữ liệu và đưa mã độc qua các kênh phụ (side channels) trong giao thức quản trị: cấu hình chính sách proxy tắt hoặc giới hạn một chiều clipboard, chặn chuyển hướng ổ đĩa/USB/máy in trên RDP, vô hiệu hóa hoặc kiểm soát luồng SCP/SFTP/port forwarding trên SSH và áp dụng quy trình trung gian có quét mã độc nếu buộc phải truyền tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ghi hình hoặc ghi lệnh trong privileged session như thế nào để có bằng chứng điều tra mà vẫn bảo vệ dữ liệu nhạy cảm?"
+        knowledge: "Nắm các phương thức ghi nhận phiên gồm video/protocol stream cho phiên đồ họa (RDP) và nhật ký gõ phím/lệnh có dấu thời gian cho phiên dòng lệnh (SSH/DB). Để bảo vệ bí mật và quyền riêng tư, cần áp dụng cơ chế tạm dừng ghi hoặc che mờ/redaction tự động chuỗi mật khẩu và dữ liệu nhạy cảm mà không làm mất tính liên tục điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết lập session timeout, idle timeout và giới hạn concurrent session dựa trên loại tài sản và mức độ nhạy cảm ra sao?"
+        knowledge: "Áp dụng kiểm soát vòng đời phiên dựa trên mức rủi ro tài sản: cấu hình thời gian tối đa của phiên (max session duration) phù hợp cửa sổ tác vụ, ngưỡng ngắt khi không thao tác (idle timeout) ngắn hơn với hệ thống trọng yếu để chống chiếm phiên bỏ ngỏ, và giới hạn số phiên đồng thời (concurrent sessions) nhằm giữ rõ trách nhiệm cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giám sát phiên đặc quyền theo thời gian thực để phát hiện hành vi bất thường và quyết định chấm dứt phiên như thế nào?"
+        knowledge: "Vận dụng cơ chế giám sát phiên chủ động (live session monitoring): phân tích chuỗi lệnh, tiêu đề cửa sổ và hành vi lệch chuẩn (UEBA) theo thời gian thực; cho phép đội SOC quan sát trực tiếp phiên nghi vấn (session shadowing) và thiết lập quy trình phân cấp quyết định ngắt phiên tức thì (session kill) khi có dấu hiệu xâm nhập hoặc phá hoại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định những lệnh hoặc thao tác quản trị có rủi ro cao cần cảnh báo, yêu cầu phê duyệt bổ sung hoặc chặn thực thi ra sao?"
+        knowledge: "Thiết kế bộ quy tắc kiểm soát lệnh tại tầng proxy hoặc endpoint (command filtering/allowlisting-denylisting): phân loại lệnh theo mức độ rủi ro (xóa dữ liệu, chỉnh sửa cấu hình bảo mật, trích xuất secret, tắt logging) để ánh xạ hành động phù hợp gồm ghi cảnh báo, yêu cầu phê duyệt bước hai (step-up) hoặc chặn cứng trước khi thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý một phiên quản trị đang hoạt động khi tài khoản người dùng bị nghi xâm nhập như thế nào để giảm thiệt hại ngay lập tức?"
+        knowledge: "Thực hiện chuỗi phản ứng nhanh cô lập phiên: ngắt ngay kết nối tại session proxy/bastion, thu hồi phiên SSO và refresh/access token tại IdP (Continuous Access Evaluation), vô hiệu hóa tài khoản nguồn, xoay vòng mọi credential đã tiếp xúc trong phiên và niêm phong bản ghi phiên phục vụ điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn bảo đảm session recording có tính toàn vẹn, timestamp đáng tin cậy và chain of custody phục vụ kiểm toán ra sao?"
+        knowledge: "Áp dụng các nguyên tắc forensic readiness cho bằng chứng phiên: đồng bộ thời gian chuẩn qua NTP bảo mật, tính mã băm mật mã hoặc ký số cho tệp ghi ngay khi đóng phiên, lưu trữ vào kho bất biến (WORM/Object Lock) tách biệt với hệ thống vận hành và ghi nhật ký đầy đủ mọi lượt truy cập hoặc trích xuất bản ghi (chain of custody)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giới hạn người được xem session recording và thiết lập retention để cân bằng điều tra, quyền riêng tư và chi phí như thế nào?"
+        knowledge: "Áp dụng kiểm soát truy cập theo nguyên tắc Need-to-Know: tách quyền quản trị PAM khỏi quyền xem bản ghi và yêu cầu phê duyệt khi mở xem phiên nhạy cảm. Thiết lập chính sách lưu trữ phân tầng (hot/cold/archive) dựa trên yêu cầu tuân thủ, độ quan trọng của tài sản và tối ưu nén/chỉ mục metadata để kiểm soát chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tích hợp IAM/MFA, Cloud PAM, Endpoint và Phân vùng mạng"
+    questions:
+      - index: 0
+        question: "Bạn kết hợp PAM với MFA và conditional access để xác minh lại danh tính trước khi cấp phiên quản trị nhạy cảm ra sao?"
+        knowledge: "Áp dụng xác thực tăng cường (Step-up MFA) và Conditional Access tại cổng PAM: bắt buộc phương thức MFA chống phishing (FIDO2/WebAuthn, smartcard) ngay cả khi đã có phiên SSO thường ngày, kết hợp kiểm tra trạng thái tuân thủ thiết bị (EDR/MDM), vị trí mạng và điểm rủi ro trước khi cho phép checkout hoặc mở phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý việc MFA bị mất hoặc thiết bị xác thực không khả dụng khi cần truy cập khẩn cấp vào hệ thống trọng yếu như thế nào?"
+        knowledge: "Thiết kế quy trình khôi phục và dự phòng MFA an toàn: chuẩn bị sẵn yếu tố xác thực dự phòng (như hardware token thứ hai lưu bảo mật), hoặc quy trình cấp quyền truy cập tạm thời/break-glass có xác minh danh tính đa kênh (identity proofing) và phê duyệt cấp quản lý, tránh hạ chuẩn xác thực thành kênh yếu dễ bị khai thác social engineering."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tích hợp PAM với directory hoặc identity provider tập trung để quản lý vòng đời tài khoản quản trị ra sao?"
+        knowledge: "Liên kết chặt vòng đời danh tính từ nguồn nhân sự (HR/IGA) qua IdP/Directory tới PAM bằng các chuẩn SAML/OIDC, LDAP và SCIM. IdP đóng vai trò nguồn xác thực trung tâm cho quản trị viên, ánh xạ danh tính cá nhân với quyền PAM và tự động đồng bộ trạng thái kích hoạt hoặc vô hiệu hóa để tránh tài khoản mồ côi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đồng bộ group và role từ nguồn danh tính vào PAM như thế nào để thay đổi tổ chức không tạo ra quyền dư thừa?"
+        knowledge: "Áp dụng mô hình RBAC đồng bộ từ nguồn danh tính: tách riêng các security group dùng cho PAM khỏi nhóm chức năng thông thường, cấu hình đồng bộ dựa trên sự kiện thay đổi vai trò (mover) để tự động thu hồi nhóm quyền cũ trước khi gán quyền mới và kiểm soát chặt quyền chỉnh sửa thành viên các nhóm ánh xạ vào PAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quy trình joiner, mover và leaver riêng cho privileged identity như thế nào để thu hồi nhanh hơn tài khoản thông thường?"
+        knowledge: "Thiết kế luồng JML nâng cao cho đặc quyền: Joiner không cấp sẵn quyền đặc quyền mặc định mà phải qua phê duyệt riêng; Mover kích hoạt rà soát và cắt quyền cũ ngay lập tức; Leaver ưu tiên ngắt phiên PAM đang hoạt động, hủy token/JIT grants, khóa tài khoản quản trị và xoay vòng mọi bí mật dùng chung mà người rời đi từng tiếp cận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm kê và kiểm soát service account có quyền quản trị trên nhiều hệ thống như thế nào khi chúng không gắn với một cá nhân?"
+        knowledge: "Áp dụng nguyên tắc gắn trách nhiệm cho danh tính phi con người: bắt buộc mỗi service account phải có chủ sở hữu kỹ thuật/nghiệp vụ chịu trách nhiệm gia hạn định kỳ; kiểm kê phạm vi dùng chung chéo máy chủ để tách nhỏ theo từng ứng dụng hoặc môi trường, đồng thời chặn quyền đăng nhập tương tác (interactive logon) cho loại tài khoản này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giảm phụ thuộc vào service account dùng mật khẩu tĩnh bằng managed identity, workload federation hoặc credential ngắn hạn ra sao?"
+        knowledge: "Chuyển đổi sang mô hình xác thực không mật khẩu tĩnh (secretless): sử dụng Managed Identity/IAM Role gắn với tài nguyên điện toán, Workload Identity Federation (trao đổi token OIDC/SAML giữa nền tảng) hoặc secrets engine cấp phát credential động cho CSDL/cloud với thời gian sống (TTL) ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm soát quyền sudo, local administrator và quyền quản trị endpoint trên số lượng lớn máy trạm như thế nào?"
+        knowledge: "Vận dụng mô hình Endpoint Privilege Management (EPM): loại bỏ quyền local administrator thường trực trên máy trạm; áp dụng nâng quyền theo từng ứng dụng hoặc quy tắc sudoers quản lý tập trung chỉ cho phép lệnh đã duyệt, kết hợp giải pháp xoay vòng mật khẩu local admin duy nhất cho từng máy (như LAPS) để chặn leo thang và lây lan ngang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế JEA hoặc administrative role giới hạn tập lệnh và thao tác được phép thay vì cấp shell quản trị toàn quyền ra sao?"
+        knowledge: "Áp dụng nguyên lý Just-Enough-Administration (JEA) và môi trường thực thi bị ràng buộc: thay thế full shell bằng constrained endpoints (như PowerShell JEA runspace, restricted sudo wrappers hoặc administrative API/role chuyên biệt) chỉ cho phép chạy đúng danh sách lệnh, tham số và đường dẫn đã định nghĩa thông qua tài khoản ảo tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quản lý quyền truy cập đặc quyền trên cloud console, CLI, API và control plane như thế nào để tránh credential tồn tại lâu dài?"
+        knowledge: "Quản trị cloud control plane bằng chứng thực ngắn hạn: cấm dùng IAM user có static access keys dài hạn cho quản trị viên; ép buộc đăng nhập qua SSO/Federation để nhận token tạm thời (STS), giới hạn thời lượng phiên CLI/console và áp dụng permission boundaries hoặc Service Control Policies (SCP) để giới hạn trần đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kết hợp PAM với cloud IAM và just-in-time role assumption để quản trị tài nguyên cloud theo phiên như thế nào?"
+        knowledge: "Kết hợp PAM JIT với cơ chế AssumeRole/PIM của cloud: quản trị viên không giữ quyền admin thường trực trên subscription/account mà yêu cầu kích hoạt qua PAM để tạm thời nhận quyền assume vào role mục tiêu, có gắn MFA, giới hạn TTL phiên và ghi vết toàn bộ API call về danh tính gốc của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý quyền truy cập đặc quyền qua nhà cung cấp, nhà thầu và bên hỗ trợ từ xa như thế nào để giới hạn thời gian và phạm vi?"
+        knowledge: "Áp dụng mô hình Zero Trust cho bên thứ ba (Vendor PAM): không cấp VPN toàn mạng hay tài khoản thường trực; ép buộc truy cập qua cổng proxy không cần VPN, chỉ định đích tài sản cụ thể, yêu cầu phê duyệt theo từng cửa sổ hỗ trợ gắn với ticket, ghi hình 100% phiên và tự động vô hiệu hóa quyền khi hết thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế network segmentation và jump host/bastion để chỉ cho phép truy cập quản trị đi qua các điểm kiểm soát nào?"
+        knowledge: "Áp dụng kiến trúc phân tách mặt phẳng quản trị (Management Plane Segmentation): cô lập các cổng quản trị (SSH, RDP, iLO/iDRAC, DB admin, Kubernetes API) khỏi mạng người dùng; cấu hình tường lửa máy đích chỉ chấp nhận kết nối từ phân vùng quản trị nơi đặt PAM Session Proxy/Bastion, đồng thời chặn quản trị ngang hàng giữa các máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tính sẵn sàng cao (HA/DR), Giám sát PAM và Tích hợp SIEM"
+    questions:
+      - index: 0
+        question: "Bạn xử lý tình huống một quản trị viên cần truy cập trực tiếp hệ thống khi PAM hoặc session broker gặp sự cố như thế nào?"
+        knowledge: "Cần nắm kế hoạch dự phòng khi PAM gián đoạn (PAM outage contingency): sử dụng kho lưu trữ ngoại tuyến/read-only dự phòng hoặc tài khoản break-glass cục bộ được bảo vệ chặt; yêu cầu ghi chép lý do ngoại tuyến, tự động đồng bộ cảnh báo khi hệ thống phục hồi, kiểm tra lại thay đổi trên máy đích và xoay vòng toàn bộ mật khẩu khẩn cấp đã dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế HA và disaster recovery cho PAM vault, session proxy và các connector như thế nào để không biến PAM thành điểm lỗi đơn?"
+        knowledge: "Thiết kế kiến trúc chống điểm lỗi đơn (No SPOF) cho hạ tầng PAM: triển khai vault theo cụm HA kèm đồng bộ dữ liệu sang site DR độc lập, nhân bản các session proxy và connector sau bộ cân bằng tải tại từng vùng mạng/AZ, đồng thời tránh phụ thuộc vòng tròn khiến cần PAM để khôi phục chính nền tảng chạy PAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm thử khả năng khôi phục vault và tính nhất quán của credential sau sự cố như thế nào?"
+        knowledge: "Thực hiện kiểm thử DR và đối soát trạng thái bí mật: diễn tập chuyển đổi failover và khôi phục từ bản sao lưu trong môi trường cô lập, xác minh khóa giải mã/HSM ở site DR, đánh giá độ trễ đồng bộ (RPO) và chạy tác vụ verify/reconcile để phát hiện các mật khẩu bị lệch giữa vault và hệ thống đích quanh thời điểm sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giám sát sức khỏe PAM bằng những chỉ số nào như checkout failure, rotation failure, session concurrency và connector availability?"
+        knowledge: "Xác định bộ chỉ số quan sát vận hành PAM (observability): tỷ lệ lỗi xoay vòng/xác minh mật khẩu (chỉ dấu mất đồng bộ), tỷ lệ lỗi checkout hoặc mở phiên, tình trạng sẵn sàng của connectors/proxies/HSM, độ trễ xác thực, dung lượng kho lưu bản ghi phiên và số lượng phiên đồng thời để kịp thời mở rộng tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng cảnh báo cho credential checkout bất thường, rotation bị vô hiệu hóa, tài khoản mồ côi và phiên ngoài giờ như thế nào?"
+        knowledge: "Vận dụng kỹ thuật phát hiện bất thường đặc thù PAM: thiết lập luật cảnh báo cho hành vi checkout hàng loạt trong thời gian ngắn (credential harvesting), tắt chế độ auto-rotation, truy cập ngoài giờ hoặc từ vị trí bất thường, phát hiện tài khoản đặc quyền mới xuất hiện ngoài quy trình onboarding và mọi lượt sử dụng tài khoản dormant hoặc break-glass."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tích hợp log PAM với SIEM để tương quan danh tính, phê duyệt, credential checkout, lệnh thực thi và thay đổi trên tài sản ra sao?"
+        knowledge: "Áp dụng mô hình tương quan nhật ký đầu-cuối (End-to-End Correlation) trên SIEM: chuẩn hóa và hợp nhất log từ IdP (xác thực/MFA), ITSM (ticket/phê duyệt), PAM Vault (checkout/rotation), Session Proxy (lệnh/phiên) và máy đích (OS/Cloud Audit) theo correlation ID hoặc dấu thời gian để phát hiện truy cập thiếu phê duyệt hoặc lách qua PAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn điều tra trường hợp credential đã được checkout nhưng không có session recording hoặc không có ticket tương ứng như thế nào?"
+        knowledge: "Nắm quy trình điều tra nghi vấn vượt vòng kiểm soát (control bypass): truy vết danh tính và IP nguồn thực hiện checkout, kiểm tra cấu hình chính sách của safe (cho phép reveal trực tiếp hay lỗi connector ghi hình), đối chiếu nhật ký đăng nhập trực tiếp trên hệ thống đích để xác định mức độ sử dụng thực tế và thực hiện cô lập hoặc rotate ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn bảo vệ audit log và session recording khỏi bị sửa, xóa hoặc truy cập bởi chính người có quyền quản trị PAM ra sao?"
+        knowledge: "Bảo đảm tính bất biến của bằng chứng chống rủi ro nội gián: tách biệt quyền quản trị hạ tầng PAM khỏi quyền quản trị kho log/SIEM (SoD), đẩy log thời gian thực ra hệ thống SIEM/Syslog bên ngoài, lưu trữ bản ghi trên hạ tầng WORM/immutable storage và mã hóa bằng khóa mà quản trị viên PAM không có quyền giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Access Certification, Triển khai, Ứng phó sự cố và Kiểm toán"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng access certification định kỳ cho privileged account như thế nào để chủ sở hữu xác nhận quyền vẫn cần thiết?"
+        knowledge: "Vận dụng quy trình tái chứng nhận quyền đặc quyền (Access Recertification): thiết lập chu kỳ rà soát ngắn theo mức độ rủi ro (hàng tháng/quý), cung cấp dữ liệu ngữ cảnh cho người duyệt (chủ sở hữu tài sản, quản lý) gồm lịch sử sử dụng thực tế và vai trò công việc hiện tại, đồng thời áp đặt cơ chế tự động thu hồi nếu quá hạn không xác nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đo hiệu quả chương trình PAM bằng các chỉ số như tỷ lệ tài khoản được vault, credential rotation coverage, JIT adoption và thời gian thu hồi quyền ra sao?"
+        knowledge: "Thiết lập bộ KPI/KRI đo lường mức trưởng thành và hiệu quả giảm rủi ro của PAM: tỷ lệ tài khoản đặc quyền đã đưa vào vault trên tổng kiểm kê, tỷ lệ xoay vòng mật khẩu thành công, tỷ lệ chuyển đổi từ quyền thường trực sang JIT/ZSP, tỷ lệ phiên đi qua session recording và thời gian trung bình thu hồi quyền khi nhân sự nghỉ việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lập kế hoạch triển khai PAM theo từng giai đoạn để ưu tiên tài khoản rủi ro cao mà không làm gián đoạn hoạt động hiện hữu như thế nào?"
+        knowledge: "Nắm phương pháp triển khai theo pha (phased rollout): xây dựng nền tảng HA và tích hợp IdP/SIEM trước, chạy discovery để hiểu phụ thuộc trước khi cưỡng chế, ưu tiên tài khoản rủi ro cao (Tier-0, tài khoản dùng chung, truy cập nhà cung cấp), chuyển tuần tự từ chế độ theo dõi sang cưỡng chế rotation và JIT/proxy kèm kế hoạch rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro và xử lý ngoại lệ khi một hệ thống legacy không thể tích hợp vault hoặc session proxy ra sao?"
+        knowledge: "Áp dụng quy trình quản trị ngoại lệ dựa trên rủi ro: đánh giá bề mặt tiếp cận mạng và độ nhạy cảm dữ liệu của hệ thống legacy, cấp phê duyệt ngoại lệ có thời hạn (time-bound) từ chủ sở hữu rủi ro, triển khai kiểm soát bù trừ (cô lập VLAN, truy cập qua jump host giám sát, xoay vòng thủ công định kỳ) và rà soát lộ trình loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm thử chính sách PAM trước khi áp dụng rộng rãi như thế nào để phát hiện đường truy cập ngoài luồng hoặc quyền quản trị bị khóa nhầm?"
+        knowledge: "Vận dụng phương pháp thử nghiệm an toàn (canary/pilot testing và dry-run): áp dụng chính sách trên nhóm tài sản và quản trị viên thí điểm, đối chiếu log xác thực trên máy đích để phát hiện các luồng truy cập lách PAM (shadow paths) hoặc service dependency bị bỏ sót, và kiểm tra sẵn sàng cơ chế break-glass trước khi bật chế độ chặn diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Sau sự cố lộ credential đặc quyền, bạn phối hợp containment, rotation, session termination, forensic evidence và khôi phục dịch vụ theo trình tự nào?"
+        knowledge: "Nắm trình tự ứng phó sự cố lộ đặc quyền: cô lập phạm vi ảnh hưởng và chấm dứt ngay các phiên đang mở, thu hồi token/JIT grants, bảo toàn bằng chứng điều tra (logs, memory, session recordings) trước khi ghi đè trạng thái, xoay vòng toàn diện các credential liên quan và kiểm tra tài khoản phụ/backdoor phát sinh trước khi xác minh sạch để khôi phục dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chuyển yêu cầu kiểm toán về privileged access thành bằng chứng có thể kiểm chứng cho từng tài khoản, lần phê duyệt và phiên quản trị như thế nào?"
+        knowledge: "Ánh xạ yêu cầu tuân thủ (ISO 27001, SOC 2, PCI-DSS, NIST) thành chuỗi bằng chứng kiểm chứng được (audit trail): cung cấp danh mục kiểm kê đối soát, lịch sử xoay vòng mật khẩu đầy đủ, liên kết 1-1 từ mã ticket/phê duyệt tới lượt checkout/JIT và bản ghi phiên tương ứng, cùng biên bản access certification định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức quy trình thay đổi policy PAM để có người sở hữu, phê duyệt, kiểm thử, audit trail và khả năng rollback rõ ràng ra sao?"
+        knowledge: "Coi thay đổi chính sách PAM (quyền safe, quy tắc rotation, lọc lệnh, luồng JIT) là thay đổi hạ tầng Tier-0: áp dụng quy trình Change Management có chủ sở hữu rõ ràng, tách quyền đề xuất và phê duyệt (dual control), kiểm thử trên môi trường staging/pilot, lưu dấu vết cấu hình (hoặc Policy-as-Code) và chuẩn bị sẵn kịch bản rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []

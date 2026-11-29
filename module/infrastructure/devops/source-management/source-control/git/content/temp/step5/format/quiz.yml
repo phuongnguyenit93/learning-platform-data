@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Working Tree, Staging Area và Commit"
+    questions:
+      - index: 0
+        question: "Đã chạy git add cho App.java, sau đó sửa tiếp mà chưa stage lại. Muốn xem riêng phần đã stage so với HEAD, lệnh nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "git diff -- App.java"
+            explanation: "Sai vì git diff -- App.java mặc định so sánh working tree với staging area (index), nên chỉ hiển thị các thay đổi chưa stage."
+          - id: "B"
+            answer: "git show HEAD:App.java"
+            explanation: "Sai vì git show HEAD:App.java in toàn bộ nội dung tệp App.java tại commit HEAD, không tạo bản diff so với phần đã stage."
+          - id: "C"
+            answer: "git diff --cached -- App.java"
+            explanation: "Đúng vì cờ --cached (tương đương --staged) yêu cầu git diff so sánh nội dung đang nằm trong staging area (index) với HEAD, tách biệt hoàn toàn phần sửa thêm chưa stage."
+          - id: "D"
+            answer: "git log -p -- App.java"
+            explanation: "Sai vì git log -p -- App.java hiển thị lịch sử các commit đã lưu kèm patch của App.java, không so sánh staging area hiện tại với HEAD."
+        correctAnswerId: "C"
+      - index: 1
+        question: "File Cart.java có ba hunk sửa đổi nhưng chỉ một hunk đã sẵn sàng commit. Lệnh nào cho phép chọn từng hunk để stage?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "git add -- Cart.java"
+            explanation: "Sai vì git add -- Cart.java đưa toàn bộ cả ba hunk sửa đổi trong Cart.java vào staging area."
+          - id: "B"
+            answer: "git add -p -- Cart.java"
+            explanation: "Đúng vì cờ -p (--patch) của git add mở chế độ tương tác cho phép xem từng hunk và chọn y (stage), n (bỏ qua) hoặc s (tách nhỏ hunk)."
+          - id: "C"
+            answer: "git commit -am \"Cart\""
+            explanation: "Sai vì git commit -am tự động stage và commit tất cả thay đổi trong mọi tệp đang theo dõi, không cho phép lọc riêng từng hunk."
+          - id: "D"
+            answer: "git restore --staged Cart.java"
+            explanation: "Sai vì git restore --staged Cart.java dùng để đưa thay đổi ra khỏi staging area về working tree chứ không dùng để chọn hunk đưa vào stage."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Đã git add App.java, rồi chỉnh sửa tiếp trong working tree nhưng chưa add lại. Khi chạy git commit, phiên bản nào được ghi vào commit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phiên bản trong index tại lần git add gần nhất."
+            explanation: "Đúng vì git commit chỉ chụp ảnh trạng thái đang nằm trong staging area (index); những sửa đổi sau lần git add gần nhất vẫn ở lại working tree chưa được commit."
+          - id: "B"
+            answer: "Mọi sửa đổi đang nằm trong working tree hiện tại."
+            explanation: "Sai vì thay đổi mới trong working tree chưa qua git add sẽ không tự động đi vào commit khi chạy git commit thông thường."
+          - id: "C"
+            answer: "Phiên bản App.java đang ở remote origin/main."
+            explanation: "Sai vì git commit là thao tác cục bộ tạo commit từ index và HEAD trên máy, không lấy nội dung từ origin/main."
+          - id: "D"
+            answer: "Phiên bản App.java của lần build gần đây nhất."
+            explanation: "Sai vì Git theo dõi nội dung tệp trong index và working tree, không lưu hay commit theo trạng thái của quá trình build."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Đã stage nhầm config.yml, vẫn muốn giữ mọi thay đổi của nó trong working tree nhưng bỏ khỏi staging area. Lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "git restore --staged -- config.yml"
+            explanation: "Đúng vì git restore --staged -- config.yml cập nhật lại index khớp với HEAD (gỡ bỏ trạng thái staged) mà giữ nguyên toàn bộ nội dung đang sửa trong working tree."
+          - id: "B"
+            answer: "git restore -- config.yml"
+            explanation: "Sai vì git restore -- config.yml (không có --staged) sẽ ghi đè và làm mất các thay đổi của config.yml trong working tree."
+          - id: "C"
+            answer: "git reset --hard HEAD~0"
+            explanation: "Sai vì git reset --hard đặt lại cả index lẫn working tree về HEAD, xóa sạch mọi chỉnh sửa chưa commit trên toàn bộ repository."
+          - id: "D"
+            answer: "git clean -fd -- config.yml"
+            explanation: "Sai vì git clean -fd dùng để xóa vĩnh viễn các tệp và thư mục chưa được theo dõi (untracked) khỏi working tree."
+        correctAnswerId: "A"
+      - index: 4
+        question: "App.java đã stage một phần rồi được sửa thêm. Muốn hủy các sửa đổi chưa stage mà giữ nguyên nội dung trong index, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ stage file bằng git restore --staged."
+            explanation: "Sai vì git restore --staged bỏ phần đã stage khỏi index chứ không hủy phần sửa chưa stage trong working tree."
+          - id: "B"
+            answer: "Cất thay đổi file bằng git stash push."
+            explanation: "Sai vì git stash push mặc định cất cả thay đổi đã stage lẫn chưa stage rồi đưa working tree và index về sạch như HEAD."
+          - id: "C"
+            answer: "Reset mọi thay đổi về HEAD bằng git reset --hard."
+            explanation: "Sai vì git reset --hard xóa sạch cả phần đã stage trong index lẫn các sửa đổi chưa stage trong working tree."
+          - id: "D"
+            answer: "Khôi phục worktree bằng git restore App.java."
+            explanation: "Đúng vì mặc định git restore App.java lấy phiên bản trong staging area (index) chép đè ra working tree, nên phần sửa thêm chưa stage bị hủy còn nội dung trong index vẫn được giữ nguyên."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Branch, Merge, Conflict và Rebase"
+    questions:
+      - index: 0
+        question: "Đang ở nhánh main và muốn tạo nhánh feature/search từ HEAD hiện tại, đồng thời chuyển sang nhánh mới. Lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "git branch feature/search"
+            explanation: "Sai vì git branch feature/search chỉ tạo nhánh mới trỏ vào HEAD nhưng vẫn giữ con trỏ HEAD ở lại nhánh main."
+          - id: "B"
+            answer: "git switch feature/search"
+            explanation: "Sai vì git switch feature/search dùng để chuyển sang một nhánh đã tồn tại, sẽ báo lỗi nếu feature/search chưa được tạo."
+          - id: "C"
+            answer: "git switch -c feature/search"
+            explanation: "Đúng vì git switch -c feature/search (--create) tạo nhánh mới tại HEAD hiện tại và chuyển ngay sang làm việc trên nhánh đó."
+          - id: "D"
+            answer: "git checkout -b feature/search HEAD~1"
+            explanation: "Sai vì tham số HEAD~1 tạo nhánh từ commit cha của HEAD thay vì từ HEAD hiện tại trên nhánh main."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Nhánh main chưa có commit mới kể từ khi tách feature, và feature đã tiến xa hơn. Git merge feature mặc định trên main có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo merge commit mới dù lịch sử chưa phân kỳ."
+            explanation: "Sai vì mặc định Git chỉ tạo merge commit khi lịch sử hai nhánh đã phân kỳ (hoặc khi người dùng ép buộc bằng --no-ff)."
+          - id: "B"
+            answer: "Dời main tới tip feature, không tạo merge commit."
+            explanation: "Đúng vì main là tổ tiên trực tiếp của feature, nên Git mặc định thực hiện fast-forward: chỉ dời con trỏ nhánh main tiến thẳng tới commit đầu nhánh feature mà không tạo merge commit."
+          - id: "C"
+            answer: "Viết lại commit hash của mọi commit trên feature."
+            explanation: "Sai vì merge (cả fast-forward lẫn 3-way merge) đều giữ nguyên hoàn toàn commit hash các commit cũ trên feature."
+          - id: "D"
+            answer: "Xóa nhánh feature ngay sau khi hợp nhất thành công."
+            explanation: "Sai vì git merge không tự động xóa nhánh nguồn feature sau khi hợp nhất."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Git merge báo conflict trong service.java; lập trình viên đã sửa file và kiểm thử xong. Bước nào hoàn tất merge đang dở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy git merge --abort để rời trạng thái merge."
+            explanation: "Sai vì git merge --abort hủy bỏ toàn bộ quá trình merge và đưa nhánh quay về trạng thái trước khi merge."
+          - id: "B"
+            answer: "Chạy git restore --ours để lấy một phía sửa đổi."
+            explanation: "Sai vì git restore --ours vứt bỏ toàn bộ phần sửa conflict thủ công vừa làm trong service.java để lấy hoàn toàn bản của nhánh hiện tại, và cũng không hoàn tất merge commit."
+          - id: "C"
+            answer: "Chạy git rebase --continue để tiếp tục lịch sử."
+            explanation: "Sai vì git rebase --continue dùng khi đang ở giữa quá trình rebase, không áp dụng cho trạng thái merge đang dở."
+          - id: "D"
+            answer: "Chạy git add rồi git merge --continue."
+            explanation: "Đúng vì sau khi sửa xong conflict trong tệp, phải đánh dấu đã giải quyết bằng git add vào index rồi chạy git merge --continue (hoặc git commit) để tạo merge commit hoàn tất."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một nhánh đã push và đồng nghiệp đã dựa vào các commit của nó. Vì sao cần thận trọng khi rebase rồi force-push nhánh này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rebase luôn tự đổi HEAD của nhánh main trên remote."
+            explanation: "Sai vì rebase một nhánh feature chỉ viết lại các commit trên nhánh đó, không tự động thay đổi con trỏ HEAD của nhánh main trên remote."
+          - id: "B"
+            answer: "Rebase đổi commit ID, làm lệch lịch sử chung."
+            explanation: "Đúng vì rebase tạo ra các commit mới với commit ID (SHA) hoàn toàn khác dù nội dung tương tự; khi force-push lên nhánh chung, lịch sử trên máy đồng nghiệp bị phân kỳ với remote và dễ gây xung đột hoặc mất commit khi kéo về."
+          - id: "C"
+            answer: "Rebase tự xóa toàn bộ tag liên quan ở remote."
+            explanation: "Sai vì rebase nhánh không tự động xóa các tag đã đẩy lên remote."
+          - id: "D"
+            answer: "Rebase buộc mọi commit thành duy nhất một commit."
+            explanation: "Sai vì rebase tiêu chuẩn phát lại từng commit lên gốc mới chứ không bắt buộc gộp thành một commit duy nhất (trừ khi dùng squash/fixup trong interactive rebase)."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Remote, Upstream và Đảo ngược Thay đổi công khai"
+    questions:
+      - index: 0
+        question: "Nhánh feature/cart mới chỉ có ở local. Muốn push lên origin và cấu hình upstream để lần sau chỉ cần git push, chọn lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "git push -u origin feature/cart"
+            explanation: "Đúng vì cờ -u (--set-upstream) vừa đẩy nhánh feature/cart lên origin vừa liên kết nhánh local với origin/feature/cart để các lần git push/git pull sau không cần chỉ định lại remote và tên nhánh."
+          - id: "B"
+            answer: "git fetch origin feature/cart"
+            explanation: "Sai vì git fetch chỉ tải thông tin từ remote về local chứ không đẩy nhánh local lên origin."
+          - id: "C"
+            answer: "git switch -c origin/feature/cart"
+            explanation: "Sai vì git switch -c tạo một nhánh local mới tên origin/feature/cart trên máy chứ không push hay thiết lập upstream lên remote."
+          - id: "D"
+            answer: "git pull origin feature/cart"
+            explanation: "Sai vì git pull dùng để tải về và hợp nhất thay đổi từ remote, sẽ thất bại vì feature/cart chưa tồn tại trên origin."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Muốn cập nhật origin/main từ remote nhưng chưa merge hoặc rebase vào nhánh local đang checkout. Lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "git pull origin main"
+            explanation: "Sai vì git pull origin main thực chất là fetch kết hợp tự động merge (hoặc rebase) thẳng vào nhánh local đang checkout."
+          - id: "B"
+            answer: "git merge origin/main"
+            explanation: "Sai vì git merge origin/main hợp nhất con trỏ origin/main hiện có sẵn ở local vào nhánh hiện tại mà không liên hệ với remote để tải commit mới."
+          - id: "C"
+            answer: "git fetch origin"
+            explanation: "Đúng vì git fetch origin chỉ tải các object và cập nhật các remote-tracking branch như origin/main mà hoàn toàn không đụng tới nhánh local hay working tree đang checkout."
+          - id: "D"
+            answer: "git rebase origin/main"
+            explanation: "Sai vì git rebase origin/main viết lại các commit trên nhánh local hiện tại lên đầu origin/main hiện có chứ không chỉ cập nhật dữ liệu từ remote."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Commit sai đã được đẩy lên main và nhiều người đang dùng nhánh đó. Cách nào đảo thay đổi mà vẫn giữ lịch sử commit công khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "git reset --hard HEAD~1"
+            explanation: "Sai vì git reset --hard HEAD~1 xóa bỏ commit khỏi lịch sử cục bộ và đòi hỏi force-push để ghi đè main, làm gãy lịch sử của mọi đồng nghiệp đang kéo từ main."
+          - id: "B"
+            answer: "git commit --amend"
+            explanation: "Sai vì git commit --amend thay đổi commit cuối cùng thành một commit ID mới, tức vẫn viết lại lịch sử công khai trên main."
+          - id: "C"
+            answer: "git revert <sha>"
+            explanation: "Đúng vì git revert <sha> tạo ra một commit mới chứa phần đảo ngược của commit sai, vừa khôi phục trạng thái đúng vừa giữ nguyên toàn bộ lịch sử công khai an toàn cho cả nhóm."
+          - id: "D"
+            answer: "git rebase -i HEAD~3"
+            explanation: "Sai vì git rebase -i HEAD~3 viết lại toàn bộ các commit ID trong phạm vi đó, không phù hợp với nhánh chia sẻ công khai như main."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Khôi phục với Reflog, Truy tìm Lỗi và Tag"
+    questions:
+      - index: 0
+        question: "Sau git reset --hard, HEAD không còn trỏ tới commit chứa công việc cũ. Commit chưa bị dọn rác; nên tra cứu đâu để tìm lại mốc HEAD?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng git log --all xem các nhánh hiện còn."
+            explanation: "Sai vì git log --all chỉ duyệt lịch sử có thể truy tới từ các branch và tag hiện còn; sau reset --hard, commit cũ bị tách khỏi nhánh nên không xuất hiện trong git log --all."
+          - id: "B"
+            answer: "Dùng git blame để xem nguồn từng dòng mã."
+            explanation: "Sai vì git blame chỉ hiển thị tác giả và commit gắn với từng dòng của một tệp trong lịch sử hiện hành."
+          - id: "C"
+            answer: "Dùng git diff để đối chiếu hai commit."
+            explanation: "Sai vì git diff dùng để so sánh thay đổi khi bạn đã biết sẵn các mốc tham chiếu cần đối chiếu, không lưu nhật ký di chuyển HEAD."
+          - id: "D"
+            answer: "Dùng git reflog tìm mốc HEAD cũ."
+            explanation: "Đúng vì git reflog lưu nhật ký cục bộ mọi lần con trỏ HEAD và nhánh thay đổi vị trí (kể cả reset --hard hay rebase), giúp tìm lại chính xác SHA commit cũ để khôi phục."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một lỗi xuất hiện giữa phiên bản tốt và phiên bản xấu, có hơn 100 commit ở giữa. Cách nào tìm commit đầu tiên gây lỗi hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng git bisect để khoanh vùng commit lỗi."
+            explanation: "Đúng vì git bisect áp dụng thuật toán tìm kiếm nhị phân (binary search) trên dải commit giữa mốc good và bad, chỉ cần khoảng 7 bước (log2 của 100) để khoanh đúng commit đầu tiên đưa lỗi vào."
+          - id: "B"
+            answer: "Dùng git blame để xem tác giả từng dòng mã."
+            explanation: "Sai vì git blame chỉ tìm commit sửa cuối cùng trên một dòng mã cụ thể, không hữu ích nếu chưa biết tệp/dòng nào gây lỗi hoặc lỗi do xóa/tương tác logic."
+          - id: "C"
+            answer: "Dùng git show để đọc thay đổi của HEAD."
+            explanation: "Sai vì git show chỉ xem chi tiết một commit đơn lẻ (mặc định là HEAD), không tự động dò tìm qua hơn 100 commit."
+          - id: "D"
+            answer: "Dùng git tag để đánh dấu các commit tốt."
+            explanation: "Sai vì git tag chỉ là nhãn đánh dấu các commit đã biết, không phải công cụ tự động tìm kiếm commit phát sinh lỗi."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Muốn biết commit và tác giả đã ghi các dòng 20–40 của file Parser.java hiện tại. Lệnh nào đúng với mục tiêu này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "git log --stat -- Parser.java"
+            explanation: "Sai vì git log --stat -- Parser.java chỉ thống kê số dòng thêm/xóa của Parser.java qua từng commit chứ không chỉ ra thông tin từng dòng từ 20 đến 40."
+          - id: "B"
+            answer: "git show --format=fuller HEAD"
+            explanation: "Sai vì git show --format=fuller HEAD chỉ hiển thị thông tin tác giả/committer và diff của duy nhất commit HEAD."
+          - id: "C"
+            answer: "git diff HEAD~1 HEAD -- Parser.java"
+            explanation: "Sai vì git diff HEAD~1 HEAD -- Parser.java chỉ so sánh sự khác biệt giữa hai commit liên tiếp gần nhất chứ không truy xuất tác giả của mọi dòng trong đoạn 20–40."
+          - id: "D"
+            answer: "git blame -L 20,40 -- Parser.java"
+            explanation: "Đúng vì git blame -L 20,40 -- Parser.java chú thích chính xác từng dòng từ 20 đến 40 với SHA commit, tên tác giả và thời điểm chỉnh sửa gần nhất."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Bản phát hành v2.4.0 cần tag có message, người tạo và ngày tạo gắn vào commit HEAD hiện tại. Nên dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "git tag v2.4.0 trên HEAD hiện tại."
+            explanation: "Sai vì git tag v2.4.0 tạo lightweight tag (chỉ là con trỏ trỏ thẳng tới commit), không tạo tag object riêng nên không lưu message, người tạo hay ngày tạo tag."
+          - id: "B"
+            answer: "git tag -a v2.4.0 -m \"Release\""
+            explanation: "Đúng vì cờ -a (--annotate) tạo annotated tag là một object độc lập trong cơ sở dữ liệu Git lưu đầy đủ thông tin người tạo (tagger), ngày tạo, thông điệp (-m) và có thể ký GPG."
+          - id: "C"
+            answer: "git branch release/v2.4.0 tại HEAD."
+            explanation: "Sai vì git branch tạo một nhánh phát triển mới có thể di chuyển khi commit thêm, không phải mốc tag phát hành bất biến có thông điệp tagger."
+          - id: "D"
+            answer: "git stash push -m \"Release 2.4.0\""
+            explanation: "Sai vì git stash push lưu tạm các thay đổi chưa commit vào ngăn xếp stash chứ không gắn tag phát hành lên commit HEAD."
+        correctAnswerId: "B"

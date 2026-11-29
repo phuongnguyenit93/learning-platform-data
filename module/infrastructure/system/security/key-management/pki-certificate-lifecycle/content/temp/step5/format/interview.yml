@@ -1,0 +1,421 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc PKI, phân cấp CA và chuỗi tin cậy"
+    questions:
+      - index: 0
+        question: "PKI giải quyết những bài toán tin cậy nào trong hệ thống số, và các vai trò CA, RA, subscriber, relying party phối hợp với nhau ra sao?"
+        knowledge: "Cần nắm bài toán cốt lõi của PKI (Public Key Infrastructure): gắn kết mật mã giữa một khóa công khai với một danh tính xác thực để phục vụ xác thực, toàn vẹn, chống chối bỏ và trao đổi khóa tin cậy trên quy mô lớn mà không cần chia sẻ bí mật trước. Phải phân biệt rõ trách nhiệm bốn vai trò theo RFC 5280/PKIX: CA (Certificate Authority — ký phát hành và thu hồi chứng thư), RA (Registration Authority — tiếp nhận CSR và thẩm định danh tính trước khi đề nghị CA ký), Subscriber (chủ thể nắm giữ private key nhận chứng thư) và Relying Party (bên tin cậy xác minh chứng thư dựa trên trust anchor)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế hệ thống phân cấp Root CA và Intermediate CA như thế nào để cân bằng khả năng bảo vệ trust anchor, vận hành và mở rộng cấp phát?"
+        knowledge: "Cần hiểu kiến trúc PKI nhiều tầng (Root CA → Policy/Issuing Intermediate CA → Leaf/End-entity): Root CA chỉ ký cấp chứng thư cho các Intermediate CA nhằm cô lập rủi ro lộ khóa gốc (nếu một Issuing CA bị xâm nhập, chỉ cần thu hồi Intermediate CA đó mà không phải thay trust anchor trên toàn bộ thiết bị). Phân tầng Issuing CA theo môi trường, khu vực địa lý hoặc mục đích sử dụng (TLS server, mTLS workload, thiết bị) giúp áp đặt `pathLenConstraint`, `Name Constraints`, giới hạn tuổi thọ khóa và mở rộng thông lượng cấp phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Vì sao Root CA thường được giữ offline, và một quy trình ceremony để khởi tạo hoặc ký Intermediate CA cần kiểm soát những bước nào?"
+        knowledge: "Cần nắm lý do giữ Root CA offline (air-gapped): loại bỏ hoàn toàn bề mặt tấn công mạng đối với trust anchor tối cao, vì lộ khóa Root CA đồng nghĩa toàn bộ PKI mất tin cậy và phải phân phối lại trust store ở mọi client. Một Key Signing Ceremony chuẩn đòi hỏi kiểm soát đa người (M-of-N quorum/dual control), môi trường phòng sạch hoặc thiết bị ngoại tuyến khởi động tin cậy, tạo/lưu khóa trong HSM, kiểm toán toàn bộ lệnh ký, ký phát CRL đầu tiên/định kỳ với chu kỳ dài cho Root và lưu trữ log cùng bằng chứng ghi hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong trường hợp nào tổ chức cần cross-sign một CA certificate, và làm thế nào đánh giá tác động của cross-signing đến đường dẫn tin cậy của client?"
+        knowledge: "Cần hiểu mục đích của cross-signing (một CA tin cậy sẵn ký cho khóa công khai của một CA mới hoặc CA đối tác): giúp chuyển tiếp trust anchor mới cho client cũ chưa cập nhật trust store, hoặc liên kết tin cậy giữa hai tổ chức sau sáp nhập/hợp tác B2B. Khi đánh giá tác động cần xem xét bài toán đa đường dẫn xác minh (multiple certification paths): khác biệt về `Basic Constraints`, `Name Constraints`, `EKU` hoặc ngày hết hạn của nhánh cross-signed có thể khiến một số client chọn nhầm nhánh hết hạn trước hoặc thất bại khi một trong các chuỗi không đáp ứng chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trust anchor được phân phối và quản lý trong trust store của máy chủ, thiết bị đầu cuối và workload như thế nào để tránh tin cậy ngoài ý muốn?"
+        knowledge: "Cần hiểu Trust Store là tập hợp tối thiểu các Root/Trust Anchor được tin cậy tuyệt đối — bất kỳ CA nào nằm trong đó đều có thể ký chứng thư hợp lệ cho dịch vụ nếu không có ràng buộc thêm. Quản trị trust store đòi hỏi phân phối qua kênh có tính toàn vẹn (MDM, configuration management, base image đã kiểm soát), tách biệt trust store cho PKI nội bộ khỏi trust store công cộng khi chỉ giao tiếp nội bộ, kiểm tra định kỳ để gỡ bỏ CA hết hạn/không còn tin cậy và không thêm tự ký tùy tiện trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích quá trình xây dựng và xác minh certification path từ leaf certificate qua các intermediate đến trust anchor như thế nào?"
+        knowledge: "Cần nắm thuật toán Path Building và Path Validation theo RFC 5280 mục 6: từ leaf certificate, verifier dựng chuỗi ngược theo cặp trường `Issuer` ↔ `Subject` và `Authority Key Identifier (AKI)` ↔ `Subject Key Identifier (SKI)` (hoặc tải bổ sung qua `AIA caIssuers` nếu thiếu) cho đến khi chạm một Trust Anchor trong trust store. Khi xác minh chuỗi, verifier kiểm tra từng chứng thư theo chiều từ root xuống leaf: chữ ký mật mã, hiệu lực thời gian, trạng thái thu hồi (CRL/OCSP), `Basic Constraints` (`cA=TRUE`, `pathLenConstraint`), `Key Usage` (`keyCertSign`), `Name Constraints` và `Policy Constraints`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi server chỉ gửi leaf certificate mà thiếu intermediate certificate, các loại client có thể phản ứng khác nhau ra sao và bạn sẽ chẩn đoán thế nào?"
+        knowledge: "Cần giải thích vì sao lỗi thiếu intermediate certificate gây hành vi không đồng nhất giữa các client: trình duyệt máy tính thường dùng cache intermediate hoặc tự tải intermediate từ extension `AIA (caIssuers)` nên vẫn truy cập được, trong khi các CLI tool, dịch vụ backend, container tối giản hoặc thiết bị nhúng thường không hỗ trợ tải AIA và lập tức báo lỗi `unable to verify the first certificate` / `unknown ca`. Khi chẩn đoán cần kiểm tra danh sách chứng thư thực tế server gửi về trong TLS handshake (`openssl s_client -showcerts`) để đối chiếu chuỗi đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "X.509 Extensions và ràng buộc chứng thư"
+    questions:
+      - index: 0
+        question: "Basic Constraints và pathLenConstraint ảnh hưởng thế nào đến việc một CA được phép phát hành các CA cấp dưới?"
+        knowledge: "Cần nắm ngữ nghĩa RFC 5280 của extension `Basic Constraints` (thường đánh dấu `critical`): trường `cA` (`TRUE`/`FALSE`) phân biệt chứng thư CA với chứng thư thực thể cuối (end-entity không có `cA=TRUE` tuyệt đối không được phép ký chứng thư khác); trường `pathLenConstraint` trên chứng thư CA giới hạn số lượng chứng thư Intermediate CA tối đa được phép đứng sau nó trong chuỗi tới leaf (`0` nghĩa là Issuing CA đó chỉ được ký trực tiếp cho leaf certificate, không thể ủy quyền cho Sub-CA nào bên dưới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Key Usage và Extended Key Usage giới hạn mục đích sử dụng khóa chứng thư ra sao, và điều gì xảy ra khi profile cấp phát đặt các extension này quá rộng?"
+        knowledge: "Cần phân biệt `Key Usage` (ràng buộc tầng mật mã như `digitalSignature`, `keyEncipherment`, `keyCertSign`, `cRLSign`) với `Extended Key Usage - EKU` (ràng buộc tầng giao thức/nghiệp vụ như `serverAuth`, `clientAuth`, `codeSigning`, `emailProtection`, `OCSPSigning`). Nếu profile cấp phát đặt EKU/KU quá rộng hoặc bỏ trống EKU trên leaf certificate, chứng thư server có thể bị lạm dụng để giả mạo client mTLS (hoặc ngược lại), hay chứng thư người dùng bị dùng ký mã/dịch vụ ngoài phạm vi cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Subject Alternative Name đóng vai trò gì trong xác minh danh tính TLS, và vì sao chỉ dựa vào Common Name có thể gây lỗi tương thích hoặc bảo mật?"
+        knowledge: "Cần nắm quy chuẩn RFC 6125 / RFC 2818 và yêu cầu của CA/Browser Forum: việc khớp hostname/IP của TLS hiện đại bắt buộc kiểm tra trên extension `Subject Alternative Name (SAN)` (`dNSName`, `iPAddress`). Trường `Common Name (CN)` trong `Subject` mang tính tự do, không phân biệt rõ loại định danh (hostname vs tên người/dịch vụ) nên các client hiện đại đã bỏ qua `CN` khi xác minh TLS (gây lỗi xác thực ngay cả khi `CN` khớp), và việc tin vào `CN` mơ hồ cũng dễ gây rủi ro nhầm lẫn danh tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế SAN cho một dịch vụ có nhiều DNS name, IP address và alias thay đổi theo môi trường như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc thiết kế SAN cân bằng giữa tính khả dụng và blast radius: chỉ đưa vào SAN những `dNSName` (và `iPAddress` nếu thực sự kết nối trực tiếp bằng IP) đang phục vụ tại đúng dịch vụ và môi trường đó; tách biệt hoàn toàn chứng thư giữa `dev`/`staging`/`prod` để chứng thư môi trường thấp không hợp lệ cho tên miền production. Với dịch vụ có nhiều alias động hoặc microservice sau ingress/load balancer, ưu tiên chuẩn hóa hostname hoặc chia chứng thư theo ranh giới dịch vụ thay vì nhồi hàng trăm SAN vào một chứng thư khó xoay vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Wildcard certificate phù hợp với những mô hình tên miền nào, và rủi ro mở rộng phạm vi tin cậy xuất hiện khi wildcard bao phủ quá nhiều dịch vụ ra sao?"
+        knowledge: "Cần nắm quy tắc khớp của wildcard certificate theo RFC 6125 (`*.example.com` chỉ khớp đúng một nhãn cấp con trực tiếp như `api.example.com`, không khớp `a.b.example.com` hay `example.com`). Wildcard hữu ích cho nhóm subdomain đồng nhất mức tin cậy (ví dụ cụm tenant động cùng ingress), nhưng nếu dùng một wildcard rộng chia sẻ private key cho nhiều dịch vụ độc lập có mức nhạy cảm khác nhau, việc lộ khóa ở một dịch vụ kém an toàn sẽ cho phép mạo danh toàn bộ các subdomain còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Name Constraints có thể giới hạn namespace của chứng thư CA cấp dưới như thế nào, và những tình huống tương thích nào cần kiểm thử trước khi áp dụng?"
+        knowledge: "Cần hiểu cơ chế extension `Name Constraints` (`permittedSubtrees` và `excludedSubtrees` áp dụng trên `dNSName`, `iPAddress`, `rfc822Name`, `directoryName`) theo RFC 5280: cho phép Root CA hoặc Policy CA khóa cứng một Intermediate CA chỉ được cấp chứng thư cho đúng nhánh tên miền nội bộ (ví dụ `.corp.internal`) hoặc dải IP cụ thể, từ chối mọi chứng thư ngoài phạm vi kể cả khi Sub-CA đó bị xâm nhập. Khi kiểm thử cần lưu ý việc đánh dấu `critical` hay không, một số client/TLS stack cũ xử lý sai khi không có `SAN` tương ứng hoặc không hỗ trợ đầy đủ mọi kiểu tên trong `Name Constraints`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Certificate Policy OID và Policy Constraints có thể được dùng để biểu đạt hoặc giới hạn chính sách cấp phát trong một PKI doanh nghiệp ra sao?"
+        knowledge: "Cần nắm vai trò của extension `Certificate Policies` (chứa các `Policy OID` tương ứng với mức độ thẩm định trong CPS/CP — Certificate Practice Statement, như DV/OV/EV hoặc cấp độ tin cậy nội bộ) và `Policy Constraints` (`requireExplicitPolicy`, `inhibitPolicyMapping`) theo RFC 5280. Trong PKI doanh nghiệp hoặc liên kết đa tổ chức, relying party yêu cầu kiểm tra đúng `Policy OID` để bảo đảm chứng thư không chỉ hợp lệ về mặt chữ ký mà còn được cấp theo đúng quy trình kiểm tra danh tính (ví dụ phân biệt chứng thư cấp bằng hardware token với chứng thư cấp tự động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "CSR, cấp phát, cấu hình mật mã và định dạng chứng thư"
+    questions:
+      - index: 0
+        question: "CSR chứa những thông tin nào, và CA kiểm tra bằng cách nào để xác minh người yêu cầu thực sự nắm giữ private key tương ứng?"
+        knowledge: "Cần nắm cấu trúc chuẩn PKCS#10 (RFC 2986) của một Certificate Signing Request (CSR): gồm `CertificationRequestInfo` (phiên bản, `Subject`, `SubjectPublicKeyInfo` chứa khóa công khai và thuộc tính mở rộng như yêu cầu `SAN`/`EKU`) và chữ ký số của chính requester tạo bằng private key tương ứng trên phần info đó. CA bắt buộc xác minh chữ ký này (Proof of Possession - PoP) để bảo đảm người gửi CSR thực sự sở hữu private key, ngăn việc xin cấp chứng thư gắn khóa công khai của người khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhận CSR có SAN hoặc thuộc tính Subject do client tự khai báo, bạn sẽ xác minh quyền sở hữu tên và quyền yêu cầu thuộc tính đó như thế nào?"
+        knowledge: "Cần nắm nguyên tắc không bao giờ tin mù quáng dữ liệu trong CSR (CSR chỉ là đề nghị từ client, không phải nguồn sự thật): RA/CA phải trích xuất các định danh yêu cầu (`SAN`, `Subject` O/OU/CN), đối chiếu với bằng chứng kiểm soát tên miền/IP thực tế (như ACME challenge, xác thực DNS/inventory nội bộ) và quyền hạn của requester theo chính sách profile. Mọi thuộc tính không được phép hoặc không chứng minh được quyền sở hữu phải bị loại bỏ hoặc từ chối toàn bộ yêu cầu thay vì ký nguyên trạng CSR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng certificate profile riêng cho máy chủ TLS, client mTLS, người dùng và thiết bị như thế nào để giảm quyền sử dụng sai mục đích?"
+        knowledge: "Cần nắm nguyên tắc thiết kế Certificate Template/Profile chuyên biệt theo nguyên tắc quyền tối thiểu: tách riêng cấu hình cho từng mục đích về `Key Usage`, `Extended Key Usage` (server chỉ có `serverAuth`, client mTLS chỉ có `clientAuth`, người dùng có `clientAuth`/`emailProtection`), loại định danh bắt buộc trong `SAN` (`dNSName`/`iPAddress` vs `URI` SPIFFE/workload ID vs `rfc822Name`), thời hạn hiệu lực tối đa và thuật toán khóa. Việc tách profile giúp chứng thư bị lộ ở một vai trò không thể dùng chéo cho vai trò khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Quy trình xác minh domain control, tổ chức và danh tính người yêu cầu khác nhau ra sao giữa các mức xác thực chứng thư công khai?"
+        knowledge: "Cần phân biệt ba mức thẩm định của CA công khai theo chuẩn CA/Browser Forum: **DV (Domain Validated)** chỉ xác minh quyền kiểm soát tên miền (qua DNS, HTTP hoặc email quản trị domain); **OV (Organization Validated)** bổ sung xác minh sự tồn tại pháp lý, địa chỉ và thẩm quyền của tổ chức để đưa thông tin tổ chức vào `Subject`; **EV (Extended Validation)** yêu cầu quy trình thẩm định pháp lý, nhân sự ký duyệt và kiểm toán chặt chẽ nhất kèm `Policy OID` riêng. Ngoài ra chứng thư công khai không thay thế kiểm soát phân quyền nội bộ của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "CA cần bảo đảm tính duy nhất và khả năng truy vết của serial number, issuer identity và thông tin phát hành như thế nào?"
+        knowledge: "Cần nắm quy tắc RFC 5280 và CA/Browser Forum về định danh chứng thư phát hành: cặp `(Issuer DN, Serial Number)` phải duy nhất tuyệt đối trên toàn bộ vòng đời CA (sử dụng số serial dương ngẫu nhiên tối thiểu 64 bit entropy để chống tấn công va chạm hash như MD5/SHA-1 trước đây và tránh lộ thông tin số lượng cấp phát). Ngoài ra cần gắn `Authority Key Identifier (AKI)`, `CRL Distribution Points` / `AIA` chính xác và ghi nhận đầy đủ cặp serial–requester vào cơ sở dữ liệu phát hành để phục vụ thu hồi và kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Thời hạn Not Before và Not After nên được lựa chọn dựa trên những yếu tố nào, và bạn xử lý clock skew giữa CA, client và server ra sao?"
+        knowledge: "Cần hiểu cách xác định khoảng hiệu lực `[notBefore, notAfter]`: phụ thuộc vào độ tin cậy của cơ chế thu hồi (chứng thư ngắn hạn vài giờ/ngày cho workload động giảm hẳn sự phụ thuộc vào CRL/OCSP), năng lực tự động gia hạn của hệ thống và chính sách ngành (như giới hạn chứng thư TLS công khai xuống tối đa 398 ngày và xu hướng ngắn hơn nữa). Để xử lý sai lệch đồng hồ (clock skew), cần đồng bộ NTP trên toàn hệ thống và thường lùi nhẹ `notBefore` (backdating vài phút trước thời điểm ký) để chứng thư mới cấp có hiệu lực ngay với các client lệch đồng hồ nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá lựa chọn thuật toán chữ ký, kích thước khóa RSA hoặc đường cong elliptic theo yêu cầu tương thích và vòng đời mật mã như thế nào?"
+        knowledge: "Cần nắm cách cân nhắc thuật toán bất đối xứng và hàm băm theo chuẩn khuyến nghị hiện hành (NIST / CNSA / CA/B Forum): ưu tiên ECDSA (`P-256` / `P-384` với SHA-256/SHA-384) hoặc EdDSA (`Ed25519` nếu client hỗ trợ) vì kích thước khóa nhỏ, bắt tay TLS nhanh và mức bảo mật cao; dùng RSA tối thiểu 2048-bit (hoặc 3072/4096-bit cho CA dài hạn) với SHA-256 trở lên khi cần tương thích ngược hệ thống cũ. Đồng thời phải tính vòng đời khóa CA dài hơn leaf certificate để thuật toán CA vẫn an toàn tới hết thời hạn của leaf cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những tiêu chí nào quyết định việc chuyển từ thuật toán hoặc độ dài khóa cũ sang cấu hình mật mã mạnh hơn mà không làm gián đoạn dịch vụ?"
+        knowledge: "Cần hiểu khái niệm Crypto-Agility và quy trình nâng cấp cấu hình mật mã (ví dụ chuyển từ RSA 2048 sang ECDSA P-256/RSA 3072 hoặc chuẩn bị hậu lượng tử): đánh giá tỷ lệ client cũ còn phụ thuộc qua dữ liệu TLS handshake telemetry (`ClientHello` signature_algorithms), kiểm tra giới hạn phần cứng/HSM, triển khai song song cấu hình kép (dual-certificate ECDSA + RSA trên TLS server nếu cần), thử nghiệm trên nhóm client canary và thiết lập mốc ngừng hỗ trợ rõ ràng dựa trên mức độ rủi ro tồn đọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "PEM, DER và PKCS#12 khác nhau ở cách biểu diễn và đóng gói chứng thư, private key, certificate chain như thế nào, và nên dùng chúng trong những tình huống nào?"
+        knowledge: "Cần phân biệt ba định dạng phổ biến: **DER** là mã hóa nhị phân ASN.1 thô, thường chứa một chứng thư đơn lẻ gọn nhẹ (dùng trong giao thức, thiết bị nhúng/Windows `.cer`/`.der`); **PEM** là bản mã hóa Base64 của DER bọc trong header/footer `-----BEGIN ...-----`, dễ đọc/ghép nhiều đối tượng vào một file (leaf + intermediate chain, phổ biến trên Linux, web server, container); **PKCS#12** (`.p12`/`.pfx`) là container nhị phân được mã hóa bằng mật khẩu, đóng gói đồng thời private key, leaf certificate và certificate chain trong một tệp phục vụ di chuyển hoặc nhập vào thiết bị/ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ bảo vệ file PKCS#12 hoặc bundle chứa private key khi lưu trữ, truyền tải và cấp cho hệ thống triển khai như thế nào?"
+        knowledge: "Cần nắm nguyên tắc bảo vệ vật liệu bí mật (private key material) suốt vòng đời: ưu tiên sinh private key trực tiếp tại đích bằng CSR để private key không bao giờ phải truyền qua mạng dưới dạng `.p12`; nếu bắt buộc đóng gói PKCS#12, phải mã hóa bằng thuật toán PBE hiện đại (AES-256, PBKDF2/HMAC-SHA256 với passphrase đủ mạnh quản lý qua secret manager), truyền qua kênh mã hóa xác thực, đặt quyền truy cập file tối thiểu (`0400`/`0600`), lưu trữ trên tmpfs/vault thay vì git repo hay container image và xóa bản tạm ngay sau khi nạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xác minh TLS, mTLS và ánh xạ danh tính"
+    questions:
+      - index: 0
+        question: "Khi một trình duyệt hoặc client xác minh chứng thư máy chủ TLS, nó kiểm tra những yếu tố nào ngoài chữ ký số của CA?"
+        knowledge: "Cần nắm danh sách đầy đủ các bước xác minh chứng thư server TLS ở phía client: (1) Dựng và xác thực toàn bộ certification path tới một Trust Anchor tin cậy; (2) Kiểm tra thời hiệu hiện tại nằm trong `[notBefore, notAfter]`; (3) Kiểm tra hostname/IP kết nối khớp với extension `SAN`; (4) Kiểm tra `Key Usage` và `EKU` chứa `id-kp-serverAuth` (cùng `Basic Constraints` của từng CA trung gian); (5) Kiểm tra trạng thái thu hồi qua CRL/OCSP/OCSP stapling (và SCT/Certificate Transparency đối với trình duyệt công khai); (6) Kiểm tra server chứng minh sở hữu private key thông qua chữ ký `CertificateVerify` trong TLS handshake."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "SNI ảnh hưởng thế nào đến việc máy chủ chọn certificate khi nhiều hostname cùng dùng một địa chỉ IP, và bạn sẽ chẩn đoán lỗi chọn nhầm chứng thư ra sao?"
+        knowledge: "Cần hiểu cơ chế Server Name Indication (SNI) trong phần mở rộng `ClientHello` của TLS: vì TLS diễn ra trước HTTP, client gửi trước hostname đích trong SNI ở dạng rõ để server/reverse proxy chọn đúng chứng thư và chuỗi chain tương ứng trên cùng IP:port. Nếu client không gửi SNI (tool cũ, kết nối qua IP) hoặc cấu hình vhost thiếu/sai khớp tên, server sẽ trả về default certificate gây lỗi mismatch SAN. Chẩn đoán bằng cách so sánh kết quả kiểm tra có `-servername` và không có `-servername` để xác định lỗi do định tuyến SNI hay thiếu vhost."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong mTLS, client certificate được gửi và xác minh ở giai đoạn nào của TLS handshake, và server cần kiểm tra thêm điều gì sau khi chain hợp lệ?"
+        knowledge: "Cần nắm luồng bắt tay mTLS (TLS 1.2 và TLS 1.3): server gửi thông điệp `CertificateRequest` (kèm danh sách CA chấp nhận); client gửi lại `Certificate` (chuỗi chứng thư của client) và `CertificateVerify` (chữ ký tạo bằng private key của client lên bản băm lịch sử handshake để chứng minh sở hữu khóa). Sau khi TLS stack xác minh chuỗi tin cậy, thời hạn và thu hồi hợp lệ, tầng ứng dụng/proxy còn phải kiểm tra `EKU` (`clientAuth`), kiểm tra danh tính client (`SAN`/`Subject`) có nằm trong danh sách được phép của dịch vụ hay không và áp dụng phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ánh xạ danh tính từ Subject hoặc SAN của client certificate sang principal hay workload identity như thế nào để tránh chỉ dựa vào chuỗi DN dễ thay đổi?"
+        knowledge: "Cần hiểu nhược điểm khi định danh bằng chuỗi `Subject DN` thô (thứ tự RDN, khoảng trắng, mã hóa chuỗi dễ sai khác và `CN` dễ trùng lặp): ưu tiên ánh xạ dựa trên định danh có cấu trúc chuẩn và bất biến trong `SAN` như `URI` (ví dụ SPIFFE ID `spiffe://trust-domain/ns/.../sa/...`), `rfc822Name` hoặc `otherName` (UPN), kết hợp kiểm tra trường `Issuer`/CA nguồn phát hành để bảo đảm hai CA khác nhau không cấp trùng định danh. Chỉ trích xuất trường cụ thể theo parser chuẩn hóa thay vì so sánh chuỗi văn bản toàn phần của DN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi chứng thư client hợp lệ về mật mã nhưng đã hết quyền truy cập nghiệp vụ, kiến trúc nên tách xác minh certificate khỏi quyết định authorization ra sao?"
+        knowledge: "Cần nắm nguyên tắc tách biệt **Authentication** (chứng minh danh tính qua chữ ký và chuỗi PKI hợp lệ tại tầng TLS/gateway) khỏi **Authorization** (quyết định thực thể đó hiện có quyền gọi tài nguyên/API nào tại tầng chính sách). Chứng thư X.509 không nên nhúng quyền nghiệp vụ chi tiết dễ thay đổi vì không thể sửa chứng thư khi quyền đổi mà không thu hồi; thay vào đó, sau khi xác thực mTLS thành công, hệ thống dùng định danh rút ra từ SAN/Subject để tra cứu chính sách quyền động (RBAC/ABAC/OPA/directory) và từ chối ngay nếu quyền đã bị rút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thu hồi chứng thư, CRL và OCSP"
+    questions:
+      - index: 0
+        question: "Thu hồi chứng thư khác gì với để chứng thư hết hạn, và mỗi cơ chế phù hợp với những tình huống vận hành nào?"
+        knowledge: "Cần phân biệt hai cơ chế kết thúc hiệu lực chứng thư: **Hết hạn** (`notAfter`) là ranh giới thời gian cố định ngay lúc phát hành, không cần tra cứu mạng nhưng không thể ngắt hiệu lực sớm khi có sự cố; **Thu hồi (Revocation)** vô hiệu hóa chứng thư trước hạn (`CRL`/`OCSP`) với mã lý do (`keyCompromise`, `cessationOfOperation`, `superseded`, v.v.). Thu hồi bắt buộc cho sự cố lộ khóa hoặc thay đổi danh tính khẩn cấp trên chứng thư dài hạn, trong khi chứng thư cực ngắn hạn (vài giờ) ở workload động giúp giảm đáng kể nhu cầu tra cứu thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "CRL Distribution Points và Authority Information Access cung cấp thông tin gì cho client khi kiểm tra trạng thái chứng thư?"
+        knowledge: "Cần nắm hai extension dẫn đường trong chứng thư X.509 theo RFC 5280: `CRL Distribution Points (CDP)` chứa một hoặc nhiều URI (thường là HTTP/LDAP) trỏ tới tệp danh sách chứng thư bị thu hồi (CRL) do CA phát hành; `Authority Information Access (AIA)` chứa `id-ad-ocsp` (URI của OCSP responder để hỏi trạng thái thời gian thực của từng serial) và `id-ad-caIssuers` (URI tải chứng thư CA cấp trên để hoàn thiện chuỗi khi server gửi thiếu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ vận hành CRL như thế nào để bảo đảm lịch phát hành, nextUpdate, kích thước danh sách và khả năng phân phối phù hợp với quy mô PKI?"
+        knowledge: "Cần hiểu các tham số vận hành của CRL (RFC 5280): `thisUpdate` và `nextUpdate` (client từ chối CRL quá hạn nên CA phải phát hành mới định kỳ trước khi `nextUpdate` trôi qua, ngay cả khi không có thêm chứng thư thu hồi, và tái phát hành khẩn cấp khi có lộ khóa). Với PKI quy mô lớn có hàng chục nghìn chứng thư thu hồi, kích thước CRL phình to gây tốn băng thông khi client tải toàn bộ danh sách; cần phân vùng CRL (partitioned CRL theo CDP), dùng thời hạn chứng thư ngắn để giữ danh sách gọn, hoặc kết hợp CDN có cache kiểm soát và Delta CRL/OCSP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Delta CRL giải quyết vấn đề gì so với CRL đầy đủ, và client cần kết hợp chúng như thế nào để xác định trạng thái thu hồi chính xác?"
+        knowledge: "Cần nắm cơ chế Delta CRL trong RFC 5280 mục 5.2.4: thay vì buộc client tải lại toàn bộ Base CRL dung lượng lớn mỗi chu kỳ ngắn, CA phát hành Base CRL theo chu kỳ dài hơn và liên tục phát hành Delta CRL nhỏ gọn chỉ chứa các thay đổi thu hồi phát sinh kể từ số hiệu `BaseCRLNumber` (extension `Delta CRL Indicator`). Client xác minh bằng cách giữ Base CRL còn hiệu lực trong cache, tải Delta CRL mới nhất có `Delta CRL Indicator` khớp với `CRL Number` của Base CRL (hoặc lớn hơn/bằng) rồi hợp nhất hai danh sách để ra trạng thái hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "OCSP responder xử lý yêu cầu kiểm tra trạng thái chứng thư ra sao, và bạn sẽ bảo vệ tính xác thực cùng khả dụng của responder như thế nào?"
+        knowledge: "Cần nắm cơ chế Online Certificate Status Protocol (RFC 6960): client gửi `OCSPRequest` chứa hash tên/khóa của Issuer và `serialNumber` chứng thư; responder trả về `OCSPResponse` được ký số mang trạng thái `good`, `revoked` (kèm thời gian và lý do) hoặc `unknown` cùng `thisUpdate`/`nextUpdate`. Để bảo vệ tính xác thực, phản hồi được ký trực tiếp bởi CA hoặc bởi một OCSP Signing Certificate ủy quyền riêng (có `EKU: OCSPSigning` và `id-pkix-ocsp-nocheck`); để bảo đảm khả dụng, triển khai responder phân tán không trạng thái sau CDN/load balancer với response ký trước ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "OCSP stapling cải thiện quyền riêng tư và độ trễ kiểm tra thu hồi TLS như thế nào, và server cần quản lý thời hạn OCSP response ra sao?"
+        knowledge: "Cần hiểu cơ chế OCSP Stapling (TLS Certificate Status Request extension - RFC 6066): thay vì mỗi client tự gọi OCSP responder trong lúc bắt tay TLS (gây tăng độ trễ, rủi ro rò rỉ lịch sử truy cập của người dùng tới CA, và lỗi khi client mất kết nối ra ngoài), chính TLS server định kỳ lấy và cache `OCSPResponse` có chữ ký của CA rồi đính kèm (`staple`) trực tiếp vào TLS handshake. Server phải tự động làm mới response trước khi hết `nextUpdate` (ví dụ tại 50% tuổi thọ) và không bao giờ đính kèm response đã hết hạn; kết hợp `OCSP Must-Staple` nếu muốn bắt buộc client kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Trong trường hợp CRL hoặc OCSP không truy cập được, bạn sẽ lựa chọn soft-fail hay hard-fail theo mức độ nhạy cảm của dịch vụ như thế nào?"
+        knowledge: "Cần hiểu sự đánh đổi giữa Availability và Security trong xử lý lỗi kiểm tra thu hồi: **Soft-fail** bỏ qua kiểm tra nếu không tải được CRL/OCSP (giúp dịch vụ không sập khi hạ tầng CA gặp sự cố, nhưng kẻ tấn công có thể cố tình chặn lưu lượng OCSP/CRL để tiếp tục dùng chứng thư đã thu hồi); **Hard-fail** từ chối kết nối khi không xác định được trạng thái thu hồi. Nên dùng hard-fail cho mTLS nội bộ nhạy cảm cao, giao dịch tài chính hoặc chứng thư có gắn cờ `OCSP Must-Staple`, và nếu dùng soft-fail ở môi trường khác phải kết hợp chứng thư TTL ngắn, cảnh báo giám sát lỗi OCSP/CRL và OCSP stapling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giảm khoảng thời gian một chứng thư bị thu hồi nhưng vẫn được chấp nhận bởi client bằng những biện pháp kiến trúc và vận hành nào?"
+        knowledge: "Cần nắm các yếu tố tạo nên độ trễ thu hồi (revocation propagation delay): chu kỳ xuất bản CRL/OCSP response, `nextUpdate`/HTTP `Cache-Control` TTL, cơ chế cache cục bộ trên client/proxy và chính sách soft-fail. Để thu hẹp cửa sổ rủi ro này, cần: rút ngắn vòng đời chứng thư (short-lived certificates) làm tuyến phòng vệ chính; dùng OCSP stapling kết hợp `Must-Staple` với tuổi thọ response ngắn (vài giờ đến vài ngày); phát hành Delta CRL/OCSP cập nhật nhanh ngay sau khi thu hồi; và trên các dịch vụ mTLS nội bộ có thể bổ sung danh sách chặn tức thì (local deny-list) ở API gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Gia hạn, tự động hóa ACME, giám sát và triển khai"
+    questions:
+      - index: 0
+        question: "Quy trình gia hạn certificate nên bắt đầu trước ngày hết hạn bao lâu, và làm thế nào phối hợp thời gian phát hành, triển khai và kiểm tra sau gia hạn?"
+        knowledge: "Cần nắm quy tắc ngưỡng gia hạn chuẩn (thường khi chứng thư còn 1/3 tổng thời hạn hiệu lực, chẳng hạn ~30 ngày trước hạn với chứng thư 90 ngày, hoặc sớm hơn với chứng thư ngắn hạn): khoảng đệm đủ dài cho phép xử lý lỗi tạm thời của CA, kiểm tra tự động và can thiệp thủ công nếu thất bại trước khi dịch vụ gián đoạn. Chuỗi phối hợp phải bảo đảm chứng thư mới được phát hành, kiểm chứng khớp private key và đầy đủ chain, triển khai/reload lên toàn bộ node và kiểm tra lại endpoint thực tế qua TLS probe sau khi triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "ACME tự động hóa việc chứng minh quyền kiểm soát tên miền và cấp phát chứng thư như thế nào, và những thành phần nào cần được bảo vệ trong luồng này?"
+        knowledge: "Cần nắm luồng giao thức ACME (RFC 8555): ACME client tạo cặp khóa tài khoản, gửi `newOrder` cho các identifier, nhận danh sách `authorization` và `challenge`, chứng minh quyền kiểm soát domain bằng cách đáp ứng challenge từ phía ACME server, rồi gửi CSR để `finalize` đơn hàng và tải về chứng thư cùng chain. Các thành phần nhạy cảm cần bảo vệ gồm: khóa riêng của tài khoản ACME (account key), khóa riêng của chứng thư mới tạo, kênh truy cập tới vị trí đặt challenge (web root, DNS zone API, cổng 443) và cấu hình bảo vệ chống thao tác trái phép từ internal network."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn HTTP-01, DNS-01 hay TLS-ALPN-01 cho các mô hình triển khai khác nhau, đặc biệt khi cấp wildcard certificate hoặc dịch vụ không public?"
+        knowledge: "Cần phân biệt điều kiện và giới hạn của ba loại challenge ACME (RFC 8555 & RFC 8737): **HTTP-01** yêu cầu cổng 80 mở công khai tới máy chủ phục vụ `/.well-known/acme-challenge/`, đơn giản cho web server đơn lẻ nhưng không cấp được wildcard và không dùng cho dịch vụ nội bộ không lộ Internet; **TLS-ALPN-01** xác thực ngay trên cổng 443 qua ALPN `acme-tls/1`, phù hợp khi đóng cổng 80 nhưng vẫn cần truy cập công khai và không cấp được wildcard; **DNS-01** tạo bản ghi TXT `_acme-challenge.<domain>`, là cách duy nhất của ACME công khai để cấp wildcard certificate và hỗ trợ dịch vụ nội bộ/private không mở cổng vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "DNS API credential dùng cho DNS-01 challenge có thể tạo ra rủi ro gì, và bạn sẽ giới hạn quyền cùng vòng đời của credential đó như thế nào?"
+        knowledge: "Cần nhận diện rủi ro nghiêm trọng nếu DNS API token cho DNS-01 bị lộ: kẻ tấn công có thể chỉnh sửa toàn bộ bản ghi DNS của tổ chức (điều hướng traffic, chặn email) hoặc tự xin chứng thư ACME hợp lệ cho mọi subdomain. Để giảm rủi ro, áp dụng nguyên tắc quyền tối thiểu: giới hạn token chỉ được sửa bản ghi TXT trên zone hoặc đúng tên `_acme-challenge`, tách riêng DNS zone chuyên dụng cho ACME bằng bản ghi `CNAME` ủy quyền (`_acme-challenge.app.example.com` CNAME sang zone riêng ít nhạy cảm hơn như ACME-DNS), xoay vòng token định kỳ và giám sát thay đổi TXT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi tự động gia hạn certificate cho hàng nghìn endpoint, bạn sẽ tổ chức scheduling, retry, jitter và rate limit ra sao để tránh tạo tải đột biến lên CA?"
+        knowledge: "Cần nắm kiến trúc lập lịch phân tán quy mô lớn: tránh đồng bộ hóa thời điểm cấp phát hàng loạt khiến tất cả chứng thư hết hạn cùng ngày; áp dụng jitter ngẫu nhiên vào thời điểm gia hạn trong cửa sổ cho phép (ví dụ phân bố đều trong khoảng 25%–35% thời hạn còn lại). Khi gặp lỗi tạm thời hoặc `429 Rate Limit` từ CA, phải thực thi exponential backoff kèm jitter và tôn trọng header `Retry-After`, dùng hàng đợi điều tiết lưu lượng (concurrency limit) và ưu tiên các chứng thư sắp hết hạn nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế certificate inventory tập trung như thế nào để phát hiện chứng thư không rõ chủ sở hữu, không rõ mục đích hoặc được cấp ngoài quy trình chuẩn?"
+        knowledge: "Cần hiểu cách xây dựng hệ thống kiểm kê chứng thư toàn diện (Certificate Inventory & Discovery): kết hợp dữ liệu từ nhiều nguồn gồm log cấp phát của các CA nội bộ, quét chủ động cổng TLS trên dải mạng/cloud load balancer, thu thập cấu hình từ Kubernetes/secret manager và giám sát Certificate Transparency logs cho domain công khai (để phát hiện shadow IT certificates). Mỗi bản ghi inventory cần gắn metadata chuẩn: `owner/team`, `service`, `environment`, `issuing CA`, `serial`, `SAN`, `notAfter`, nguồn cấp phát và trạng thái tự động hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những chỉ số và cảnh báo nào giúp phát hiện sớm certificate sắp hết hạn, gia hạn thất bại, chain không hợp lệ hoặc trạng thái thu hồi không được cập nhật?"
+        knowledge: "Cần thiết lập hệ thống giám sát tổng hợp từ phía ngoài (blackbox TLS probing tới endpoint thực tế đang phục vụ) kết hợp telemetry từ trình quản lý gia hạn: theo dõi số ngày/giờ còn lại tới `notAfter` với các ngưỡng cảnh báo phân cấp (warning ở 30 ngày, critical ở 7–14 ngày với chứng thư 90 ngày, hoặc theo tỷ lệ % TTL với chứng thư ngắn hạn); đếm số lần gia hạn thất bại liên tiếp; kiểm tra tính hợp lệ chuỗi tin cậy và khớp hostname trên endpoint; và giám sát thời hạn `nextUpdate` của CRL/OCSP stapling để cảnh báo trước khi hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Một certificate đã được gia hạn thành công tại CA nhưng server vẫn phục vụ certificate cũ; bạn sẽ lần theo pipeline triển khai và reload như thế nào?"
+        knowledge: "Cần nắm quy trình gỡ lỗi theo từng mắt xích từ CA đến TLS socket thực tế: (1) Xác minh chứng thư mới đã được ghi đúng định dạng (đủ leaf + intermediate chain) và khớp private key vào secret store hoặc tệp đĩa đích mà dịch vụ trỏ tới; (2) Kiểm tra tiến trình phân phối (secret syncer, agent, sidecar, CDN/load balancer sync) xem đã đẩy bản mới sang tất cả node chưa; (3) Kiểm tra cơ chế reload của tiến trình đang chạy (nhiều proxy/server cache chứng thư trong RAM lúc khởi động nếu không nhận tín hiệu reload không gián đoạn hoặc watch file); (4) Đối chiếu xem có lớp CDN/LB đứng trước đang phục vụ chứng thư cũ hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thực hiện thay thế certificate và private key theo cách atomic hoặc overlap như thế nào để tránh downtime khi nhiều instance đang chạy?"
+        knowledge: "Cần hiểu rủi ro race condition khi thay thế tệp chứng thư và private key trên hệ thống đang chạy: nếu ghi đè `cert.pem` trước khi ghi đè `key.pem`, tiến trình reload đúng lúc đó sẽ nạp cặp khóa–chứng thư không khớp và làm sập mọi kết nối TLS. Giải pháp chuẩn là: ghi cặp cert + key mới vào thư mục/tệp phiên bản mới hoàn chỉnh rồi đổi con trỏ bằng phép đổi tên/symlink nguyên tử (atomic rename/symlink swap); chỉ tạo cặp khóa mới trước khi hết hạn trong giai đoạn chồng lấn, thực hiện graceful reload (hoặc rolling restart với healthcheck TLS) và xác minh endpoint mới trước khi chuyển sang instance kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo vệ khóa, HSM, quản trị CA và ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Private key cần được tạo và lưu giữ trong HSM hoặc thiết bị bảo vệ khóa ra sao để hạn chế việc khóa bí mật rời khỏi vùng kiểm soát?"
+        knowledge: "Cần nắm nguyên lý bảo vệ khóa bằng phần cứng chuyên dụng (HSM - Hardware Security Module theo chuẩn FIPS 140-2/140-3): private key được sinh trực tiếp bên trong ranh giới phần cứng của HSM với thuộc tính không cho phép xuất bản rõ (`non-extractable`/`sensitive`). Mọi thao tác ký chứng thư hoặc bắt tay TLS đều được gửi vào HSM thực hiện bên trong module bảo mật và chỉ trả về chữ ký, kết hợp kiểm soát truy cập theo vai trò (Crypto Officer vs Crypto User), PIN/quorum và cơ chế tự xóa khóa (zeroization) khi bị can thiệp vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "HSM khác với dịch vụ quản lý khóa tập trung ở những khía cạnh nào, và tiêu chí nào quyết định nên dùng HSM on-premises hay dịch vụ HSM được quản lý?"
+        knowledge: "Cần phân biệt **KMS (Key Management Service)** (dịch vụ API quản lý khóa logic đa thuê bao do cloud vận hành, tối ưu cho mã hóa dữ liệu/envelope encryption) với **HSM chuyên dụng** (thiết bị hoặc phân vùng phần cứng đơn thuê bao đạt chứng nhận FIPS 140-2/3 Level 3, giữ toàn quyền kiểm soát khóa và hỗ trợ giao thức chuẩn như PKCS#11). Lựa chọn giữa on-premises HSM và Cloud Dedicated/Managed HSM dựa trên: yêu cầu tuân thủ pháp lý (WebTrust, PCI-DSS, chủ quyền dữ liệu), độ trễ mạng tới workload/CA, chi phí đầu tư và năng lực vận hành phần cứng, khả năng HA/DR đa vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ bảo đảm entropy và tính ngẫu nhiên khi tạo private key cho CA, server và thiết bị đầu cuối như thế nào?"
+        knowledge: "Cần hiểu vai trò sống còn của entropy cao trong sinh khóa bất đối xứng (như tránh bài học lỗ hổng khóa lặp/yếu ở thiết bị nhúng mới khởi động hoặc VM clone): private key phải được tạo từ Bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG) được cấp mầm từ nguồn entropy phần cứng tin cậy (TRNG trong HSM hoặc thiết bị có nguồn entropy phần cứng, `/dev/urandom` đã seed đầy đủ sau khi hệ điều hành hoàn tất khởi tạo). Đặc biệt tránh sinh khóa ngay lúc boot sớm khi thiếu entropy hoặc dùng lại seed từ snapshot/image nhân bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Quy trình backup và recovery private key của CA cần cân bằng khả năng khôi phục với nguy cơ sao chép hoặc lạm dụng khóa ra sao?"
+        knowledge: "Cần nắm cơ chế sao lưu an toàn khóa CA (đặc biệt với Root/Intermediate CA giữ trong HSM): không bao giờ xuất bản plaintext key để sao lưu; thay vào đó sử dụng tính năng key wrapping/encrypted backup của HSM hoặc chia sẻ bí mật theo ngưỡng M-of-N (Shamir's Secret Sharing / smartcard quorum của HSM) để tách mảnh khóa bảo vệ. Các bản sao lưu mã hóa và thẻ quorum phải được lưu tại các két an toàn tách biệt về mặt địa lý, kiểm soát truy cập hai người và diễn tập quy trình khôi phục định kỳ để bảo đảm sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tách nhiệm vụ giữa người yêu cầu, người phê duyệt, RA operator và CA operator như thế nào để giảm nguy cơ cấp chứng thư trái phép?"
+        knowledge: "Cần nắm nguyên tắc Separation of Duties (SoD) trong quản trị PKI doanh nghiệp: không một cá nhân đơn lẻ nào được phép tự tạo yêu cầu, tự phê duyệt và tự ra lệnh cho CA ký phát hành chứng thư nhạy cảm. Phải tách bạch vai trò: **Requester** gửi CSR, **Approver/RA Officer** kiểm chứng quyền sở hữu và tính hợp lệ nghiệp vụ, **CA Operator/System** chỉ thực thi ký đối với yêu cầu đã qua bước duyệt hợp lệ trên hệ thống quản trị có xác thực mạnh (MFA/phần cứng) và mọi hành động đều được ghi audit log độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi Intermediate CA cần thay khóa hoặc gia hạn CA certificate, bạn sẽ triển khai rollover để duy trì trust path cho client cũ và mới như thế nào?"
+        knowledge: "Cần hiểu quy trình CA Key Rollover không gián đoạn: trước khi Intermediate CA cũ hết hạn (trước cả thời hạn của leaf certificate cuối cùng nó có thể ký), tạo cặp khóa Intermediate CA mới và xin Root CA ký phát chứng thư CA mới với `SKI` mới và `notAfter` mới. Trong giai đoạn chuyển tiếp: triển khai đồng thời chứng thư Intermediate CA mới lên trust store/bundle nếu client cần, chuyển hệ thống cấp phát sang ký leaf mới bằng Intermediate CA mới trong khi vẫn giữ kênh CRL/OCSP cho các leaf còn hạn thuộc Intermediate CA cũ cho tới khi toàn bộ hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những dấu hiệu nào cho thấy Intermediate CA có thể đã bị lộ private key, và các bước containment, revocation cùng tái cấp phát cần được phối hợp ra sao?"
+        knowledge: "Cần nhận diện các chỉ báo xâm phạm Intermediate CA: xuất hiện chứng thư lạ trong Certificate Transparency logs hoặc trên mạng không có trong log cấp phát nội bộ, log sử dụng khóa HSM bất thường ngoài giờ/ngoài RA, hoặc phát hiện rò rỉ cấu hình/backup. Phản ứng phối hợp gồm: (1) Cô lập/tắt ngay khả năng ký của Intermediate CA bị xâm phạm; (2) Root CA thực hiện thu hồi chứng thư Intermediate CA đó và phát hành ngay Root CRL/OCSP mới; (3) Khởi tạo Intermediate CA mới với cặp khóa hoàn toàn mới; (4) Tái cấp phát toàn bộ leaf certificate hợp lệ từ Intermediate CA mới và xác nhận client nhận thông tin thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu Root CA private key bị nghi ngờ xâm phạm, bạn sẽ tổ chức ứng phó, thay trust anchor, thông báo relying party và khôi phục hệ thống tin cậy như thế nào?"
+        knowledge: "Cần hiểu tính chất thảm họa của việc lộ khóa Root CA (vì không có cấp CA nào cao hơn để thu hồi nó qua CRL/OCSP): biện pháp duy nhất là **loại bỏ (distrust/remove)** chứng thư Root CA cũ khỏi trust store của mọi máy chủ, workload và thiết bị đầu cuối. Quy trình ứng phó gồm: khởi tạo Root CA mới hoàn toàn độc lập với cặp khóa mới, dựng các Intermediate CA mới và cấp phát lại leaf certificate; đẩy cập nhật trust store thêm Root mới song song khi chuyển dịch dịch vụ; phát thông báo khẩn và đếm ngược thu hồi Root cũ khỏi tất cả trust store ngay khi mọi dịch vụ đã chuyển đổi xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ điều tra một trường hợp CA cấp nhầm certificate cho hostname không thuộc quyền kiểm soát của requester như thế nào, từ bằng chứng đến thu hồi và ngăn tái diễn?"
+        knowledge: "Cần nắm quy trình điều tra sự cố cấp phát sai (mis-issuance response): (1) Thu thập ngay chứng thư sai phạm (serial, SCT, SAN), truy xuất audit log của RA/CA để xác định ai yêu cầu, quy trình xác thực domain nào đã qua mặt hoặc lỗ hổng cấu hình profile nào cho phép; (2) Thực hiện thu hồi chứng thư khẩn cấp (theo SLA ngắn của ngành nếu là CA công khai, phát hành CRL/OCSP ngay); (3) Kiểm tra phạm vi rộng hơn xem còn chứng thư nào khác được cấp qua cùng lỗ hổng; (4) Vá lỗi logic thẩm định/profile, áp dụng `Name Constraints`/CAA và cập nhật báo cáo sự cố kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Certificate Transparency, đa môi trường, chẩn đoán và kiểm toán"
+    questions:
+      - index: 0
+        question: "Certificate Transparency logs hỗ trợ phát hiện cấp phát chứng thư công khai ngoài dự kiến ra sao, và tổ chức nên giám sát những domain nào?"
+        knowledge: "Cần nắm cơ chế Certificate Transparency (RFC 6962): mọi chứng thư TLS công khai tin cậy đều phải được ghi vào các nhật ký công khai bất biến (CT logs) kèm Signed Certificate Timestamp (SCT) để trình duyệt chấp nhận. Điều này giúp tổ chức phát hiện gần như tức thời các chứng thư bị cấp nhầm, bị CA xâm phạm cấp trộm hoặc shadow IT tự cấp qua ACME cho tên miền công ty. Tổ chức cần thiết lập giám sát CT log tự động (kèm bản ghi DNS `CAA` giới hạn CA được phép cấp) cho tất cả root domain, subdomain quan trọng và thương hiệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá lợi ích và rủi ro của certificate pinning so với việc dựa vào hệ thống CA và trust store được quản lý như thế nào?"
+        knowledge: "Cần hiểu sự đánh đổi của Certificate/Public Key Pinning (cố định hash chứng thư hoặc SPKI của leaf/intermediate trong client thay vì chỉ tin trust store): lợi ích là chống được tấn công từ một CA bất kỳ trong trust store bị xâm phạm cấp giả chứng thư; nhưng rủi ro vận hành rất lớn là dễ gây gián đoạn diện rộng (bricking client) khi xoay vòng khóa, gia hạn tự động ngắn hạn hoặc thay đổi CA khẩn cấp. Vì vậy pinning hiện đại được khuyến nghị hạn chế (nếu dùng thì pin theo SPKI kèm backup pin và cơ chế cập nhật động) hoặc thay bằng PKI riêng có trust store tối thiểu + `Name Constraints` + giám sát CT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong PKI riêng của doanh nghiệp, quy trình phân phối trust anchor đến máy chủ, container, thiết bị IoT và máy trạm nên được quản trị đồng nhất ra sao?"
+        knowledge: "Cần nắm thách thức đa dạng hệ điều hành và runtime của trust store (OS trust store, container base image, trust store riêng của trình duyệt/runtime ngôn ngữ, firmware thiết bị IoT): để tránh phân mảnh và lỗi tin cậy, cần quản lý danh sách trust anchor tập trung như mã nguồn (single source of truth), phân phối tự động qua công cụ quản trị cấu hình/MDM/orchestrator (ConfigMap/CSI volume mount cho container, OTA có chữ ký cho IoT), kiểm thử vòng đời thay thế trust anchor định kỳ và tách rõ CA nội bộ khỏi CA công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một tổ chức vận hành nhiều môi trường cloud, on-premises và nhiều tenant, bạn sẽ phân vùng CA, namespace và certificate policy như thế nào?"
+        knowledge: "Cần nắm chiến lược phân vùng ranh giới tin cậy (trust domain isolation) trong PKI đa môi trường/đa tenant: tránh dùng chung một Issuing CA cho cả dev/staging với production hay giữa các tenant khác nhau. Thay vào đó tách Issuing CA riêng theo môi trường và tenant (áp dụng `Name Constraints` hoặc cấu trúc URI/SPIFFE trust domain riêng cho từng vùng), đặt chính sách `EKU`, TTL và quy trình phê duyệt chặt hơn ở production, đồng thời chuẩn hóa mô hình phát hành tập trung qua API/ACME nội bộ để quản trị thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cấp và luân chuyển certificate cho workload chạy trong container hoặc nền tảng điều phối mà không nhúng private key dài hạn vào image như thế nào?"
+        knowledge: "Cần nắm kiến trúc cấp phát động khi khởi chạy (dynamic runtime provisioning) cho container/orchestrator: tuyệt đối không đóng gói private key hay chứng thư vào container image (vì image dễ bị lộ qua registry và khó xoay vòng). Thay vào đó dùng workload identity agent/operator (như cert-manager, SPIRE agent, hoặc CSI secret provider) sinh cặp khóa mới trong bộ nhớ/tmpfs lúc Pod khởi chạy, tự động chứng thực danh tính workload (qua ServiceAccount token hoặc node attestation), lấy chứng thư ngắn hạn từ CA và tự động xoay vòng cùng cơ chế reload không gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Một dịch vụ mTLS đột ngột từ chối client certificate sau khi thay đổi CA bundle; bạn sẽ kiểm tra chain, trust store, EKU, SAN và cấu hình xác minh theo thứ tự nào?"
+        knowledge: "Cần nắm trình tự chẩn đoán có hệ thống sự cố mTLS: (1) Kiểm tra CA bundle mới trên server đã thực sự chứa đúng Root/Intermediate CA ký cho client certificate (khớp `Issuer`/`AKI` với `Subject`/`SKI`) và tiến trình server đã reload bundle mới chưa; (2) Kiểm tra client có gửi đủ intermediate certificate kèm leaf trong TLS handshake không; (3) Kiểm tra thời hiệu hiện tại và trạng thái CRL/OCSP nếu server bật kiểm tra thu hồi; (4) Kiểm tra `Basic Constraints`, `Key Usage` và `EKU` (`clientAuth`); (5) Kiểm tra quy tắc ánh xạ `SAN`/`Subject` ở tầng authorization/allowlist."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi dùng OpenSSL để kiểm tra một endpoint TLS, bạn sẽ diễn giải thông tin chain, subject, SAN, issuer, validity và verification result như thế nào?"
+        knowledge: "Cần nắm cách đọc kết quả kiểm tra TLS qua công cụ chuẩn như `openssl s_client -connect <host>:<port> -servername <sni> -showcerts` kết hợp `openssl x509 -noout -text`: kiểm tra danh sách `Certificate chain` xem thứ tự từ leaf (depth 0) đến intermediate có đầy đủ và nối khớp `Issuer`–`Subject` không; kiểm tra `Validity` (`Not Before`/`Not After`), `X509v3 Subject Alternative Name`, `Key Usage`/`Extended Key Usage`, và dòng `Verify return code` (`0 (ok)` hay mã lỗi như `20 unable to get local issuer certificate`, `21 unable to verify the first certificate`, `10 certificate has expired`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Client báo lỗi certificate verify failed nhưng server cho rằng certificate vẫn hợp lệ; bạn sẽ thu thập và so sánh những bằng chứng nào để xác định nguyên nhân?"
+        knowledge: "Cần nắm phương pháp khoanh vùng bất đối xứng giữa góc nhìn client và server: thu thập chính xác chuỗi chứng thư thực tế mà client nhận được qua mạng (kiểm tra xem có proxy/load balancer/SSL inspection trung gian chặn đổi chứng thư không, và kiểm tra SNI client gửi); so sánh trust store thực tế của tiến trình client (không chỉ trust store của OS); kiểm tra đồng hồ hệ thống (NTP/timezone) ở cả hai đầu; kiểm tra khả năng client tiếp cận điểm kiểm tra CRL/OCSP; và đối chiếu `SAN`, `EKU` cùng phiên bản TLS/thuật toán chữ ký mà client hỗ trợ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ quản lý việc loại bỏ SHA-1, khóa yếu hoặc certificate profile lỗi thời như thế nào khi vẫn phải hỗ trợ các hệ thống cũ?"
+        knowledge: "Cần nắm chiến lược loại bỏ mật mã lỗi thời (cryptographic deprecation) an toàn: kiểm kê chính xác các hệ thống cũ còn phụ thuộc thuật toán yếu (SHA-1, RSA < 2048-bit) qua telemetry TLS; cô lập chúng vào phân vùng mạng/CA riêng biệt có kiểm soát chặt và `Name Constraints` để không ảnh hưởng toàn bộ PKI; ngừng cấp mới chứng thư yếu ngay lập tức; đặt lộ trình nâng cấp hoặc đặt reverse proxy/TLS terminator hiện đại đứng trước hệ thống cũ; và tắt hoàn toàn hỗ trợ thuật toán yếu trên các endpoint còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Những sự kiện và thuộc tính nào cần được ghi trong audit trail để tái dựng ai yêu cầu, ai phê duyệt, CA nào phát hành, certificate nào bị thu hồi và vì sao?"
+        knowledge: "Cần nắm tập sự kiện và trường bắt buộc trong PKI audit trail phục vụ điều tra và tuân thủ: ghi nhận toàn bộ vòng đời chứng thư gồm tiếp nhận CSR (thời gian UTC, định danh requester, phương thức xác thực, danh sách SAN/profile yêu cầu), quyết định phê duyệt/từ chối (người duyệt, ticket/policy), phát hành chứng thư (CA issuer, serial number, `notBefore`/`notAfter`, fingerprint), gia hạn/thay thế, và thu hồi (thời gian, người ra lệnh, mã lý do `CRLReason`, thời điểm xuất bản CRL/OCSP). Audit log phải chống sửa đổi và giữ nguyên tính liên kết qua `correlationId`/serial."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết lập chính sách phân loại, lưu giữ và bảo vệ dữ liệu CSR, certificate, serial number cùng thông tin định danh trong hệ thống PKI như thế nào?"
+        knowledge: "Cần phân biệt tính chất bảo mật của từng loại dữ liệu PKI: bản thân certificate, public key và serial number thường không phải bí mật (thậm chí công khai trên TLS/CT log), nhưng vẫn phải bảo toàn tính toàn vẹn và lưu giữ đủ lâu phục vụ kiểm toán/xác minh chữ ký cũ; ngược lại, hồ sơ thẩm định danh tính (PII của subscriber, bằng chứng sở hữu, IP nội bộ trong CSR chưa phát hành) cần phân loại theo mức nhạy cảm, mã hóa khi lưu trữ, kiểm soát truy cập theo vai trò và đặt chính sách retention rõ ràng. Private key không bao giờ thuộc diện lưu giữ chung với log hay hồ sơ CSR."
+        answer: ""
+        readmeRelated:
+          anchorList: []

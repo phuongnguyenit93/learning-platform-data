@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình RBAC, Phân cấp Vai trò và Ràng buộc (SoD, Cardinality, Prerequisite)"
+    questions:
+      - index: 0
+        question: "Một tổ chức muốn quản lý quyền của nhân viên qua các chức năng công việc. Mô hình RBAC cơ bản nên biểu diễn quan hệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán người dùng vào vai trò và gán quyền cho vai trò."
+            explanation: "Đúng. Mô hình RBAC cốt lõi tách quyền khỏi người dùng bằng tầng trung gian là vai trò (Role): người dùng được gán vào vai trò (`User-Role Assignment`) và quyền được gán cho vai trò (`Permission-Role Assignment`)."
+          - id: "B"
+            answer: "Gán quyền trực tiếp cho từng người dùng và dùng vai trò để đặt tên nhóm."
+            explanation: "Sai. Gán quyền trực tiếp cho từng người dùng là mô hình ACL/DAC truyền thống, không tận dụng được vai trò làm lớp gom nhóm và phân quyền gián tiếp của RBAC."
+          - id: "C"
+            answer: "Gán tài nguyên vào người dùng và dùng quyền để mô tả các nhóm chức năng."
+            explanation: "Sai. Quyền trong RBAC là cặp (operation, resource) gắn với vai trò, không phải gán trực tiếp tài nguyên vào người dùng."
+          - id: "D"
+            answer: "Gán vai trò vào từng request và lưu quyền riêng trong phiên làm việc."
+            explanation: "Sai. Vai trò gắn với chủ thể (user/identity) và được kích hoạt trong phiên chứ không phải gán cố định vào từng request đơn lẻ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một ứng dụng nội bộ có nhiều nhân viên cùng thực hiện nhiệm vụ kế toán. Cách quản lý quyền nào giảm việc cấp phát lặp lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp mọi quyền cho nhóm kế toán rồi dựa vào hướng dẫn sử dụng nội bộ."
+            explanation: "Sai. Dựa vào hướng dẫn sử dụng nội bộ không có cơ chế thực thi kỹ thuật để kiểm soát quyền hạn của từng nhân viên."
+          - id: "B"
+            answer: "Lưu quyền theo từng phiên đăng nhập và tạo lại khi nhân viên đổi máy."
+            explanation: "Sai. Lưu quyền theo phiên và tạo lại thủ công khi đổi máy vừa rườm rà vừa dễ sai lệch, không giải quyết bài toán quản trị tập trung."
+          - id: "C"
+            answer: "Gán quyền cho vai trò rồi gán nhân viên vào vai trò."
+            explanation: "Đúng. Đóng gói tập quyền nghiệp vụ kế toán vào một vai trò duy nhất rồi gán nhân viên vào vai trò đó giúp quản trị tập trung, nhất quán và giảm thao tác lặp lại khi nhân sự ra vào."
+          - id: "D"
+            answer: "Sao chép danh sách quyền vào từng tài khoản khi nhân viên được tuyển."
+            explanation: "Sai. Sao chép danh sách quyền vào từng tài khoản tạo gánh nặng bảo trì và dễ gây sai khác quyền giữa các nhân viên cùng vị trí."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một người dùng được gán đồng thời hai vai trò hợp lệ trong RBAC cơ bản. Quyền hiệu lực thông thường được xác định ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Là quyền rộng nhất trong hệ thống, miễn người dùng có ít nhất một vai trò."
+            explanation: "Sai. Quyền hiệu lực chỉ bao gồm quyền thuộc các vai trò được gán cho người dùng đó, không tự mở rộng ra quyền rộng nhất toàn hệ thống."
+          - id: "B"
+            answer: "Là giao của các quyền để chỉ giữ phần giống nhau giữa hai vai trò."
+            explanation: "Sai. Lấy phép giao sẽ làm mất các quyền đặc thù của từng vai trò mà người dùng cần để thực hiện nhiệm vụ."
+          - id: "C"
+            answer: "Là quyền của vai trò được tạo gần nhất, còn vai trò cũ bị bỏ qua."
+            explanation: "Sai. Trong RBAC chuẩn, các vai trò hợp lệ gán cho cùng người dùng đều đóng góp quyền chứ không bị ghi đè bởi vai trò mới tạo."
+          - id: "D"
+            answer: "Hợp các quyền từ vai trò đang hiệu lực của người dùng."
+            explanation: "Đúng. Trong RBAC cơ bản (không có lệnh deny tường minh), tập quyền hiệu lực của người dùng là phép hợp (union) các quyền từ những vai trò đang được kích hoạt/hiệu lực của người dùng đó."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong phân cấp vai trò, vai trò Quản lý kế thừa vai trò Nhân viên. Điều này có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhân viên tự động nhận mọi quyền được cấp riêng cho Quản lý."
+            explanation: "Sai. Kế thừa trong role hierarchy đi từ vai trò cấp dưới lên cấp trên: Quản lý kế thừa từ Nhân viên, không phải chiều ngược lại."
+          - id: "B"
+            answer: "Hai vai trò đổi quyền cho nhau mỗi khi người dùng đăng nhập."
+            explanation: "Sai. Phân cấp vai trò là quan hệ thứ tự một chiều (DAG/partial order), hai vai trò không hoán đổi quyền cho nhau."
+          - id: "C"
+            answer: "Quản lý chỉ nhận quyền Nhân viên khi được gán cả hai vai trò riêng."
+            explanation: "Sai. Bản chất của kế thừa là chỉ cần gán vai trò Quản lý thì quyền của Nhân viên đã được thừa hưởng tự động mà không phải gán thủ công cả hai."
+          - id: "D"
+            answer: "Quản lý nhận quyền Nhân viên và có thể nhận thêm quyền riêng."
+            explanation: "Đúng. Khi vai trò Quản lý kế thừa vai trò Nhân viên, Quản lý sở hữu toàn bộ quyền của Nhân viên cộng thêm các quyền đặc thù được gán riêng cho Quản lý."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một mô hình có vai trò Quản lý cấp cao kế thừa Quản lý khu vực, còn Quản lý khu vực kế thừa Nhân viên. Cách tính quyền nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính quyền kế thừa theo quan hệ bắc cầu của role hierarchy."
+            explanation: "Đúng. Quan hệ phân cấp vai trò (Role Hierarchy) có tính bắc cầu (transitive): Quản lý cấp cao kế thừa Quản lý khu vực và qua đó kế thừa luôn cả quyền của Nhân viên."
+          - id: "B"
+            answer: "Người dùng phải được gán thủ công tất cả vai trò ở mọi cấp thấp hơn."
+            explanation: "Sai. Thiết kế phân cấp sinh ra để tránh phải gán thủ công toàn bộ các vai trò cấp thấp hơn cho người ở cấp cao."
+          - id: "C"
+            answer: "Quyền của vai trò cấp thấp thay thế quyền từ vai trò cấp cao hơn."
+            explanation: "Sai. Quyền cấp cao hơn mở rộng hoặc bổ sung trên nền quyền cấp thấp chứ không bị thay thế bởi quyền cấp thấp."
+          - id: "D"
+            answer: "Chỉ quyền từ vai trò cha trực tiếp mới được tính vào quyền hiệu lực."
+            explanation: "Sai. Nếu chỉ tính cha trực tiếp sẽ phá vỡ tính bắc cầu của đồ thị phân cấp vai trò."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một nhân viên không được phép vừa tạo nhà cung cấp vừa phê duyệt thanh toán. Ràng buộc nào ngăn việc cấp đồng thời hai vai trò xung đột?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Role hierarchy cho phép vai trò phê duyệt kế thừa vai trò tạo dữ liệu."
+            explanation: "Sai. Cho phép vai trò phê duyệt kế thừa vai trò tạo nhà cung cấp sẽ hợp nhất hai quyền xung đột vào cùng một người, vi phạm phân tách nhiệm vụ."
+          - id: "B"
+            answer: "Static separation of duties kiểm tra xung đột ngay lúc gán vai trò."
+            explanation: "Đúng. Static Separation of Duties (SSD) ngăn chặn xung đột ngay từ bước quản trị gán vai trò (assignment time): một người dùng không thể được gán đồng thời hai vai trò xung đột."
+          - id: "C"
+            answer: "Dynamic separation of duties chỉ kiểm tra khi người dùng chạy báo cáo."
+            explanation: "Sai. Dynamic SoD kiểm tra tại thời điểm kích hoạt vai trò trong phiên (session/activation time), không phải chỉ khi chạy báo cáo."
+          - id: "D"
+            answer: "Cardinality constraint giới hạn tổng số quyền trong một vai trò."
+            explanation: "Sai. Cardinality constraint giới hạn số lượng người dùng được gán vào một vai trò, không ngăn một người giữ hai vai trò xung đột."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một người dùng có hai vai trò riêng biệt nhưng không được kích hoạt chúng trong cùng một phiên nghiệp vụ. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Static separation of duties cấm người dùng được gán cả hai vai trò."
+            explanation: "Sai. Static SoD cấm gán cả hai vai trò cho cùng người dùng từ đầu, trong khi đề bài cho phép người dùng sở hữu cả hai vai trò miễn là không bật cùng lúc."
+          - id: "B"
+            answer: "Dynamic separation of duties kiểm tra tổ hợp vai trò đang kích hoạt."
+            explanation: "Đúng. Dynamic Separation of Duties (DSD) cho phép người dùng được gán nhiều vai trò khác nhau, nhưng tại thời điểm mở phiên làm việc chỉ được kích hoạt một tập vai trò không xung đột với nhau."
+          - id: "C"
+            answer: "Role hierarchy tự động loại bỏ vai trò ít quyền hơn khi đăng nhập."
+            explanation: "Sai. Role hierarchy làm vai trò cao hơn bao hàm vai trò thấp hơn chứ không tách xung đột theo phiên."
+          - id: "D"
+            answer: "Permission review định kỳ phát hiện người dùng có nhiều vai trò cùng lúc."
+            explanation: "Sai. Permission review định kỳ chỉ phát hiện chậm sau khi sự việc đã xảy ra, không chặn được việc kích hoạt đồng thời trong phiên."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một vai trò nhạy cảm chỉ được phép gán cho tối đa năm người tại cùng thời điểm. Đây là loại ràng buộc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Session constraint giới hạn thời lượng phiên khi kích hoạt vai trò."
+            explanation: "Sai. Giới hạn thời lượng phiên là thuộc tính kiểm soát session/TTL, không giới hạn tổng số người sở hữu vai trò."
+          - id: "B"
+            answer: "Hierarchy constraint giới hạn số cấp kế thừa giữa các vai trò."
+            explanation: "Sai. Giới hạn số cấp kế thừa liên quan đến độ sâu đồ thị role hierarchy, không giới hạn số lượng user được gán."
+          - id: "C"
+            answer: "Prerequisite constraint yêu cầu người dùng có vai trò nền trước đó."
+            explanation: "Sai. Prerequisite constraint quy định điều kiện phải có vai trò nền trước khi được nhận vai trò đích, không giới hạn số lượng tối đa người nắm giữ."
+          - id: "D"
+            answer: "Cardinality constraint giới hạn số người dùng được gán vào một vai trò."
+            explanation: "Đúng. Cardinality constraint giới hạn số lượng thực thể tối đa (ví dụ tối đa 5 người dùng được gán cùng một vai trò đặc quyền tại một thời điểm)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Một vai trò Kiểm toán chỉ được gán cho người đã có vai trò Nhân viên chính thức. Ràng buộc này được mô hình hóa thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Role hierarchy khiến mọi người có vai trò Nhân viên tự nhận quyền Kiểm toán."
+            explanation: "Sai. Nếu cho Nhân viên kế thừa ngược lại sẽ khiến toàn bộ Nhân viên có luôn quyền Kiểm toán; còn Kiểm toán kế thừa Nhân viên không ngăn được việc gán thẳng Kiểm toán cho người chưa phải Nhân viên."
+          - id: "B"
+            answer: "Dynamic separation of duties yêu cầu hai vai trò được bật cùng phiên."
+            explanation: "Sai. Dynamic SoD dùng để cấm bật hai vai trò xung đột trong cùng phiên, trái ngược với yêu cầu điều kiện tiên quyết."
+          - id: "C"
+            answer: "Prerequisite constraint yêu cầu có vai trò điều kiện trước khi gán vai trò đích."
+            explanation: "Đúng. Prerequisite constraint quy định một người dùng chỉ có thể được gán vai trò đích (Kiểm toán) nếu đã sở hữu sẵn vai trò điều kiện bắt buộc (Nhân viên chính thức)."
+          - id: "D"
+            answer: "Cardinality constraint giới hạn số người được cấp vai trò Kiểm toán."
+            explanation: "Sai. Cardinality constraint chỉ giới hạn số lượng người dùng tối đa của vai trò chứ không kiểm tra điều kiện tiên quyết."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Role Explosion, Vòng đời Quyền, Least Privilege và Phân quyền Quản trị"
+    questions:
+      - index: 0
+        question: "Một nền tảng đa tenant có vai trò Analyst ở mỗi khách hàng, nhưng quyền đọc chỉ áp dụng trong tenant tương ứng. Thiết kế nào giữ đúng ranh giới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một vai trò Analyst toàn cục và tin tenant ID do client gửi lên."
+            explanation: "Sai. Tin `tenant_id` do client tự gửi mà không ràng buộc với ngữ cảnh xác thực cho phép người dùng đổi ID để truy cập dữ liệu tenant khác."
+          - id: "B"
+            answer: "Tạo một tài khoản riêng cho mỗi bản ghi dữ liệu của từng khách hàng."
+            explanation: "Sai. Tạo tài khoản riêng cho từng bản ghi không thực tế, gây bùng nổ định danh và không giải quyết bài toán phân quyền đa tenant."
+          - id: "C"
+            answer: "Ràng buộc tenant và resource scope trong quyết định truy cập."
+            explanation: "Đúng. Định nghĩa vai trò Analyst chuẩn hóa theo chức năng nhưng gắn assignment và thực thi kiểm tra theo `tenant_id` / phạm vi tài nguyên từ nguồn tin cậy, giúp tách biệt dữ liệu giữa các tenant."
+          - id: "D"
+            answer: "Ẩn dữ liệu tenant khác ở giao diện nhưng dùng chung quyền đọc backend."
+            explanation: "Sai. Ẩn dữ liệu ở UI nhưng dùng chung quyền đọc ở backend là lỗ hổng bảo mật vì API vẫn trả dữ liệu tenant khác khi bị gọi trực tiếp."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một tổ chức có hàng nghìn vai trò gần giống nhau do tạo riêng theo từng nhân viên. Cách xử lý nào giảm role explosion bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hợp nhất vai trò tương đương theo chức năng và scope."
+            explanation: "Đúng. Chuẩn hóa danh mục vai trò theo nhóm chức năng nghiệp vụ dùng chung và tách phần biến thiên (như tenant, dự án, phòng ban) sang phạm vi tài nguyên/scope giúp loại bỏ hàng nghìn vai trò trùng lặp."
+          - id: "B"
+            answer: "Gộp mọi vai trò thành một vai trò lớn rồi phân biệt bằng tài liệu hướng dẫn."
+            explanation: "Sai. Gộp tất cả vào một vai trò khổng lồ vi phạm nghiêm trọng nguyên tắc đặc quyền tối thiểu (least privilege)."
+          - id: "C"
+            answer: "Chuyển tất cả quyền sang tài khoản cá nhân và ngừng sử dụng vai trò."
+            explanation: "Sai. Gán quyền trực tiếp cho tài khoản cá nhân làm mất hoàn toàn lợi ích quản trị tập trung của RBAC và còn khó kiểm toán hơn."
+          - id: "D"
+            answer: "Tiếp tục tạo vai trò riêng nhưng rút ngắn tên để dễ tìm trong danh sách."
+            explanation: "Sai. Đổi tên ngắn chỉ cải thiện giao diện hiển thị chứ không giảm số lượng vai trò dư thừa hay độ phức tạp vận hành."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Nhóm IAM dùng access log để đề xuất vai trò mới. Bước nào cần thiết trước khi triển khai các role mining result?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một vai trò cho mỗi tổ hợp quyền xuất hiện trong log."
+            explanation: "Sai. Đóng cứng mọi tổ hợp quyền xuất hiện trong log thành vai trò mới sẽ hợp pháp hóa cả các quyền thừa tích tụ (permission creep) và gây role explosion."
+          - id: "B"
+            answer: "Đối chiếu quyền với nhiệm vụ và least privilege."
+            explanation: "Đúng. Role mining từ access log chỉ cho biết dữ liệu thực tế sử dụng trong quá khứ; trước khi ban hành chính thức, phải đối chiếu với chủ sở hữu nghiệp vụ và nguyên tắc least privilege."
+          - id: "C"
+            answer: "Tự động cấp mọi quyền từng được sử dụng trong log cho cùng một nhóm."
+            explanation: "Sai. Tự động cấp toàn bộ quyền từng xuất hiện trong log cho cả nhóm khiến các thành viên nhận cả quyền ngoại lệ của người khác."
+          - id: "D"
+            answer: "Loại bỏ quyền ít được dùng mà không hỏi chủ sở hữu nghiệp vụ."
+            explanation: "Sai. Tự ý xóa quyền ít dùng (như quyền xử lý sự cố cuối quý) mà không xác nhận với chủ sở hữu nghiệp vụ có thể gây gián đoạn vận hành."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một nhân viên chuyển từ bộ phận mua hàng sang tài chính. Quy trình vòng đời quyền nào giảm permission creep?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu hồi assignment cũ rồi cấp vai trò mới theo nhiệm vụ và phê duyệt."
+            explanation: "Đúng. Trong quy trình Mover (luân chuyển nội bộ), cần thu hồi toàn bộ role assignment của vị trí cũ (mua hàng) và cấp mới bộ vai trò của vị trí tài chính theo phê duyệt để ngăn permission creep."
+          - id: "B"
+            answer: "Giữ vai trò cũ để tránh gián đoạn rồi cộng thêm vai trò tài chính."
+            explanation: "Sai. Cộng dồn vai trò mới mà giữ nguyên vai trò cũ là nguyên nhân trực tiếp gây permission creep và có thể tạo xung đột SoD (vừa mua hàng vừa thanh toán)."
+          - id: "C"
+            answer: "Chỉ đổi thuộc tính phòng ban trong hồ sơ và không thay đổi assignment."
+            explanation: "Sai. Chỉ sửa tên phòng ban trong hồ sơ mà giữ nguyên assignment khiến nhân viên vẫn giữ quyền mua hàng cũ và không có quyền tài chính mới."
+          - id: "D"
+            answer: "Chuyển toàn bộ quyền cũ sang người thay thế trước khi cập nhật nhân sự."
+            explanation: "Sai. Chuyển ngang toàn bộ quyền cũ sang người thay thế mà không rà soát tiếp tục nhân bản cả những quyền ngoại lệ không cần thiết."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một vai trò được thiết kế cho nhóm hỗ trợ nhưng chỉ một số thành viên cần xóa hồ sơ. Cách thiết kế nào phù hợp least privilege?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách quyền xóa thành quyền bổ sung, chỉ cấp khi được duyệt."
+            explanation: "Đúng. Giữ vai trò hỗ trợ cơ bản ở mức quyền tối thiểu chung cho cả nhóm, và tách thao tác phá hủy/nhạy cảm (xóa hồ sơ) thành một vai trò hoặc quyền bổ sung chỉ cấp cho người có nhu cầu và được phê duyệt."
+          - id: "B"
+            answer: "Cho mọi người quyền quản trị rồi yêu cầu họ tự giới hạn thao tác."
+            explanation: "Sai. Cấp quyền quản trị cho tất cả rồi tin vào ý thức tự giới hạn là vi phạm least privilege và dễ dẫn tới sai sót hoặc lạm dụng."
+          - id: "C"
+            answer: "Ẩn nút xóa với phần lớn người dùng nhưng giữ quyền ở backend."
+            explanation: "Sai. Ẩn nút ở giao diện trong khi backend vẫn cho phép vai trò đó gọi API xóa là security by obscurity, dễ bị qua mặt qua API."
+          - id: "D"
+            answer: "Cấp quyền xóa cho toàn bộ vai trò hỗ trợ để tránh quy trình ngoại lệ."
+            explanation: "Sai. Cấp sẵn quyền xóa cho toàn bộ nhóm chỉ để tiện vận hành làm tăng đáng kể bán kính ảnh hưởng khi một tài khoản hỗ trợ bị lộ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một API nhận request không có role assignment hợp lệ cho thao tác xóa. Hành vi mặc định nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động gán vai trò gần nhất nếu request đến từ mạng nội bộ."
+            explanation: "Sai. Tự động suy đoán và gán vai trò dựa trên mạng nội bộ là hành vi fail-open cực kỳ nguy hiểm."
+          - id: "B"
+            answer: "Từ chối thao tác nếu không có quyền được cấp rõ ràng."
+            explanation: "Đúng. Nguyên tắc Fail-Safe Defaults / Deny by Default yêu cầu hệ thống mặc định từ chối mọi thao tác nếu không tìm thấy assignment hợp lệ cho phép rõ ràng."
+          - id: "C"
+            answer: "Cho phép thao tác nếu người dùng đã xác thực thành công."
+            explanation: "Sai. Xác thực thành công (authentication) chỉ xác định người dùng là ai, hoàn toàn không đồng nghĩa người đó có quyền thực hiện thao tác xóa (authorization)."
+          - id: "D"
+            answer: "Cho phép thao tác khi giao diện không hiển thị nút xóa."
+            explanation: "Sai. Trạng thái hiển thị của giao diện client không phải bằng chứng hay lý do để backend cho phép thao tác."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một tổ chức rà soát quyền hằng quý và phát hiện nhiều vai trò không còn phù hợp với nhiệm vụ hiện tại. Cách xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên mọi assignment để tránh thay đổi ảnh hưởng hoạt động."
+            explanation: "Sai. Giữ nguyên assignment thừa làm tích tụ permission creep qua thời gian và tăng rủi ro khi tài khoản bị chiếm đoạt."
+          - id: "B"
+            answer: "Xóa toàn bộ vai trò cũ mà không kiểm tra hệ thống đang phụ thuộc."
+            explanation: "Sai. Xóa hàng loạt định nghĩa vai trò mà không kiểm tra hệ thống/tài khoản phụ thuộc có thể làm sập quy trình đang chạy hợp lệ."
+          - id: "C"
+            answer: "Yêu cầu owner xác nhận và thu hồi assignment thừa."
+            explanation: "Đúng. Trong access review (chứng nhận quyền định kỳ), chủ sở hữu nghiệp vụ/tài nguyên xác nhận những quyền còn cần thiết và kích hoạt thu hồi ngay các role assignment dư thừa."
+          - id: "D"
+            answer: "Chỉ kiểm tra ngày tạo vai trò và giữ lại vai trò đã tồn tại lâu năm."
+            explanation: "Sai. Tuổi đời của vai trò không chứng minh vai trò đó vẫn còn phù hợp với nhiệm vụ hiện tại của người dùng."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Một quản lý được phép cấp vai trò cho nhân viên trong nhóm của mình nhưng không được tự cấp quyền quản trị toàn tổ chức. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Static separation of duties cho phép quản lý tự phê duyệt mọi yêu cầu."
+            explanation: "Sai. Static SoD ngăn gán vai trò xung đột, không phải cơ chế ủy quyền quản trị hay cho phép tự phê duyệt."
+          - id: "B"
+            answer: "Một vai trò chung có quyền gán role ở mọi tenant và mọi môi trường."
+            explanation: "Sai. Quyền gán role trên mọi tenant và mọi môi trường phá vỡ ranh giới phạm vi của quản lý nhóm."
+          - id: "C"
+            answer: "Delegated administration giới hạn đối tượng, vai trò và phạm vi quản lý."
+            explanation: "Đúng. Delegated Administration cho phép phân quyền quản trị theo phạm vi giới hạn (chỉ trên tập người dùng thuộc nhóm quản lý, chỉ được cấp tập vai trò cho phép, không tự nâng quyền hay chạm quyền toàn cục)."
+          - id: "D"
+            answer: "Role hierarchy cho quản lý kế thừa mọi quyền của quản trị viên toàn cục."
+            explanation: "Sai. Kế thừa quyền quản trị viên toàn cục cho quản lý nhóm đi ngược lại mục tiêu giới hạn phạm vi quản lý."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Một quy trình thanh toán yêu cầu người tạo lệnh không được là người phê duyệt cùng giao dịch. Kiểm soát nào trực tiếp thực thi nguyên tắc này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Access review định kỳ thay thế kiểm tra xung đột ở thời điểm giao dịch."
+            explanation: "Sai. Rà soát định kỳ chỉ phát hiện sau khi thanh toán đã hoàn tất, không ngăn được hành vi gian lận ngay tại thời điểm phê duyệt."
+          - id: "B"
+            answer: "Ràng buộc SoD kiểm tra người tạo và người phê duyệt của giao dịch."
+            explanation: "Đúng. Cần áp dụng ràng buộc SoD mức giao dịch (object-level/transaction SoD): đối chiếu danh tính người tạo lệnh và người phê duyệt trên chính giao dịch đó để chặn tự phê duyệt."
+          - id: "C"
+            answer: "Cardinality constraint giới hạn số người dùng có vai trò thanh toán."
+            explanation: "Sai. Giới hạn số người nắm vai trò thanh toán không ngăn được một người trong số đó tự duyệt lệnh do chính mình tạo."
+          - id: "D"
+            answer: "Role hierarchy cho phép người phê duyệt kế thừa quyền người tạo lệnh."
+            explanation: "Sai. Cho phép người phê duyệt kế thừa quyền tạo lệnh càng tạo điều kiện cho cùng một cá nhân thực hiện trọn vẹn cả hai khâu."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Session, Quyền Tạm thời, Break-glass và Thực thi Tại Server"
+    questions:
+      - index: 0
+        question: "Một người dùng có nhiều vai trò nhưng chỉ cần kích hoạt vai trò Đọc báo cáo cho một phiên. Thiết kế session nào giảm quyền đang hoạt động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động kích hoạt mọi vai trò đã được gán để tránh thiếu quyền."
+            explanation: "Sai. Tự động bật mọi vai trò đã gán làm tăng quyền đang hoạt động không cần thiết trong phiên và tăng thiệt hại nếu session token bị đánh cắp."
+          - id: "B"
+            answer: "Kích hoạt vai trò có nhiều quyền nhất để giảm số lần kiểm tra policy."
+            explanation: "Sai. Bật vai trò quyền cao nhất đi ngược nguyên tắc đặc quyền tối thiểu trong phiên làm việc."
+          - id: "C"
+            answer: "Chỉ kích hoạt tập vai trò cần thiết cho phiên và thao tác hiện tại."
+            explanation: "Đúng. Thiết kế session kích hoạt vai trò theo nguyên tắc tối thiểu (minimum role activation / step-up activation): chỉ kích hoạt đúng vai trò Đọc báo cáo cần cho phiên hiện tại và chỉ nâng quyền khi thao tác đòi hỏi."
+          - id: "D"
+            answer: "Chọn ngẫu nhiên một vai trò mỗi request để phân tán tải kiểm tra."
+            explanation: "Sai. Chọn ngẫu nhiên vai trò mỗi request gây hành vi không xác định và lỗi phân quyền liên tục."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một nhân viên được cấp vai trò triển khai production trong hai giờ để xử lý sự cố. Kiểm soát nào bảo đảm quyền không tồn tại lâu hơn nhu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Người dùng tự gửi yêu cầu thu hồi khi hoàn tất công việc."
+            explanation: "Sai. Phụ thuộc vào người dùng tự nhớ gửi yêu cầu thu hồi dễ bị bỏ quên, khiến quyền production tồn tại dai dẳng."
+          - id: "B"
+            answer: "Chỉ giới hạn thời gian phiên đăng nhập mà không giới hạn role assignment."
+            explanation: "Sai. Nếu chỉ hết hạn phiên đăng nhập mà role assignment vẫn còn, người dùng đăng nhập lại vẫn giữ nguyên quyền triển khai production."
+          - id: "C"
+            answer: "Assignment có thời hạn và tự động hết hiệu lực sau cửa sổ được duyệt."
+            explanation: "Đúng. Áp dụng cấp quyền đúng lúc và có thời hạn (Just-In-Time / time-bound role assignment) với mốc `expires_at` để hệ thống tự động thu hồi vai trò khi hết cửa sổ 2 giờ."
+          - id: "D"
+            answer: "Vai trò được giữ lại đến kỳ access review tiếp theo của tổ chức."
+            explanation: "Sai. Chờ đến kỳ review định kỳ khiến một quyền khẩn cấp ngắn hạn bị kéo dài hàng tuần hoặc hàng tháng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một tài khoản khẩn cấp cần quyền quản trị khi hệ thống SSO gặp sự cố. Cách quản lý break-glass nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng tài khoản cá nhân của trưởng nhóm và chia sẻ mật khẩu khi cần."
+            explanation: "Sai. Chia sẻ mật khẩu tài khoản cá nhân làm mất tính trách nhiệm giải trình (non-repudiation) và lộ thông tin đăng nhập cá nhân."
+          - id: "B"
+            answer: "Dùng tài khoản quản trị chung cho cả đội và lưu mật khẩu trong wiki nội bộ."
+            explanation: "Sai. Lưu mật khẩu tài khoản chung trên wiki nội bộ tạo nguy cơ rò rỉ nghiêm trọng và ai đọc được cũng có thể đăng nhập âm thầm."
+          - id: "C"
+            answer: "Cho phép tài khoản bỏ qua audit để tránh phụ thuộc hệ thống giám sát."
+            explanation: "Sai. Bỏ qua audit biến tài khoản break-glass thành cửa hậu không thể điều tra khi bị lạm dụng."
+          - id: "D"
+            answer: "Bảo vệ credential, cảnh báo và rà soát mọi lần sử dụng."
+            explanation: "Đúng. Tài khoản break-glass phải được bảo vệ chặt (tách biệt SSO, cất trong két/PAM vault có quy trình mở khóa kiểm soát), phát cảnh báo thời gian thực khi kích hoạt và kiểm toán mọi thao tác sử dụng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một vai trò khẩn cấp có quyền rất rộng nhưng chỉ được dùng khi quy trình thường lệ không khả dụng. Cần kiểm soát bổ sung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi lý do, lưu bằng chứng và thu hồi ngay sau sự cố."
+            explanation: "Đúng. Mọi lần kích hoạt vai trò khẩn cấp phải bắt buộc ghi lý do/mã sự cố, lưu bằng chứng audit đầy đủ và thu hồi quyền (cũng như xoay vòng credential nếu cần) ngay khi sự cố kết thúc."
+          - id: "B"
+            answer: "Cấp vai trò thường trực cho nhóm trực để họ không phải chờ phê duyệt."
+            explanation: "Sai. Cấp thường trực quyền khẩn cấp rất rộng làm vô hiệu hóa mục tiêu giảm thiểu đặc quyền thường nhật."
+          - id: "C"
+            answer: "Bỏ qua kiểm tra SoD vì tình huống khẩn cấp luôn được xem là hợp lệ."
+            explanation: "Sai. Tình huống khẩn cấp không miễn trừ hoàn toàn trách nhiệm kiểm soát; nếu buộc phải vượt rào, càng cần phê duyệt/giám sát bù đắp chặt chẽ."
+          - id: "D"
+            answer: "Chỉ ghi nhận thời điểm đăng nhập mà không lưu các thao tác đã thực hiện."
+            explanation: "Sai. Chỉ ghi thời điểm đăng nhập mà bỏ qua nhật ký hành động không đủ để biết tài khoản khẩn cấp đã thay đổi những gì."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một giao diện ẩn nút quản trị khi người dùng không có vai trò phù hợp. API vẫn nhận request trực tiếp từ client. Kiểm soát nào còn thiếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client cần gửi tên vai trò trong header để backend tin cậy nhanh hơn."
+            explanation: "Sai. Tin tên vai trò do client gửi trong HTTP header cho phép kẻ tấn công tự sửa header thành `Admin` để chiếm quyền."
+          - id: "B"
+            answer: "Chỉ cần xác thực session một lần khi người dùng mở trang chính."
+            explanation: "Sai. Xác thực phiên chỉ chứng minh danh tính đăng nhập; mỗi thao tác nhạy cảm vẫn cần kiểm tra authorization trên vai trò hợp lệ của người dùng."
+          - id: "C"
+            answer: "Giao diện cần ẩn thêm đường dẫn và đổi tên nút để khó phát hiện."
+            explanation: "Sai. Giấu đường dẫn hay đổi tên nút chỉ là security by obscurity, dễ dàng bị phát hiện qua mã nguồn frontend hoặc network trace."
+          - id: "D"
+            answer: "Kiểm tra authorization tại server cho từng thao tác nhạy cảm."
+            explanation: "Đúng. Phải luôn thực thi kiểm tra phân quyền ở phía server (server-side authorization enforcement) cho từng endpoint và thao tác nhạy cảm, coi UI chỉ là lớp hỗ trợ hiển thị."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một người dùng sửa request để thay resource ID sang bản ghi thuộc phòng ban khác. Cách kiểm tra nào cần có trong RBAC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra quyền ở màn hình danh sách trước khi mở chi tiết."
+            explanation: "Sai. Kiểm tra quyền ở màn hình danh sách không bảo vệ endpoint xem/sửa chi tiết khi kẻ tấn công truyền trực tiếp ID bản ghi khác."
+          - id: "B"
+            answer: "Đánh giá quyền trên thao tác và phạm vi tài nguyên được gán cho vai trò."
+            explanation: "Đúng. Để chống BOLA/IDOR, RBAC phải kiểm tra cả quyền thực hiện hành động (action) trên loại tài nguyên lẫn phạm vi tài nguyên cụ thể (như `department_id` hoặc `owner_id`) gắn với chủ thể."
+          - id: "C"
+            answer: "Chỉ kiểm tra người dùng có vai trò bất kỳ trong cùng hệ thống."
+            explanation: "Sai. Chỉ kiểm tra có vai trò bất kỳ không ngăn được người dùng phòng A truy cập hồ sơ của phòng B."
+          - id: "D"
+            answer: "Tin resource ID nếu client gửi kèm tên vai trò hợp lệ."
+            explanation: "Sai. Vai trò hợp lệ ở phòng này không đồng nghĩa được phép đọc mọi resource ID trên toàn hệ thống; cần đối chiếu phạm vi dữ liệu phía server."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Áp dụng RBAC trên Cloud, Kubernetes, Database, OS và IdP"
+    questions:
+      - index: 0
+        question: "Một cloud operator có vai trò quản lý máy ảo nhưng không được sửa chính sách IAM. Cách biểu diễn quyền nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp hai loại quyền vào vai trò Operator vì đều thuộc vận hành cloud."
+            explanation: "Sai. Gộp quyền quản lý hạ tầng compute và quyền thay đổi chính sách IAM cho phép operator tự nâng quyền chính mình thành quản trị viên toàn phần."
+          - id: "B"
+            answer: "Tách quyền quản lý compute khỏi quyền quản trị identity và policy."
+            explanation: "Đúng. Tách riêng vai trò vận hành hạ tầng (Compute Operator) và vai trò quản trị danh tính/chính sách (IAM Admin) giúp ngăn chặn leo thang quyền qua chỉnh sửa policy."
+          - id: "C"
+            answer: "Cho phép quyền IAM nhưng chỉ ẩn màn hình cấu hình khỏi operator."
+            explanation: "Sai. Ẩn màn hình cấu hình nhưng vẫn cấp quyền IAM ở tầng API/CLI cho phép operator gọi thẳng API IAM để sửa quyền."
+          - id: "D"
+            answer: "Dùng vai trò compute để kế thừa toàn bộ quyền quản trị subscription."
+            explanation: "Sai. Kế thừa toàn bộ quyền quản trị subscription sẽ trao luôn cả quyền IAM và thanh toán vượt quá nhu cầu vận hành máy ảo."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một cluster Kubernetes cần cho phép nhóm đọc pod trong namespace A nhưng không ở namespace B. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Role và RoleBinding riêng trong namespace A cho nhóm được phép."
+            explanation: "Đúng. Trong Kubernetes RBAC, `Role` và `RoleBinding` giới hạn phạm vi (namespace-scoped) trong đúng namespace A, nên nhóm được cấp quyền đọc pod tại A nhưng hoàn toàn không có quyền ở namespace B."
+          - id: "B"
+            answer: "Tạo service account mới cho từng pod và cấp cluster-admin cho account."
+            explanation: "Sai. `cluster-admin` cấp toàn quyền trên mọi namespace và tài nguyên cluster, vi phạm nghiêm trọng least privilege."
+          - id: "C"
+            answer: "Ẩn namespace B trong kubeconfig nhưng giữ nguyên quyền API toàn cluster."
+            explanation: "Sai. Cấu hình `kubeconfig` phía client không giới hạn quyền trên Kubernetes API server nếu credential thực tế vẫn có quyền toàn cluster."
+          - id: "D"
+            answer: "Dùng ClusterRoleBinding toàn cluster để gán quyền đọc pod cho nhóm."
+            explanation: "Sai. `ClusterRoleBinding` áp dụng cho toàn bộ cluster nên sẽ cấp quyền đọc pod ở cả namespace B ngoài ý muốn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một database có nhiều nhóm ứng dụng cần cùng tập quyền đọc báo cáo. Cách quản lý nào thể hiện RBAC rõ ràng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu danh sách bảng được đọc trong cấu hình ứng dụng thay cho quyền database."
+            explanation: "Sai. Lưu danh sách bảng trong config ứng dụng không bảo vệ dữ liệu nếu có nhiều ứng dụng hoặc kết nối trực tiếp tới database."
+          - id: "B"
+            answer: "Cấp quyền SELECT trực tiếp cho từng session khi mở kết nối database."
+            explanation: "Sai. Cấp phát quyền ad-hoc cho từng phiên vừa phức tạp vừa thiếu cấu trúc chuẩn hóa theo vai trò."
+          - id: "C"
+            answer: "Dùng một tài khoản DBA chung và phân biệt ứng dụng qua tên client."
+            explanation: "Sai. Dùng chung tài khoản DBA cho mọi ứng dụng báo cáo là cấp quyền quá mức cực kỳ nguy hiểm và không thể kiểm toán tách bạch."
+          - id: "D"
+            answer: "Tạo database role chứa quyền cần thiết rồi gán user hoặc group phù hợp."
+            explanation: "Đúng. Định nghĩa một database role (ví dụ `report_reader`) chỉ chứa quyền `SELECT` trên các bảng/view báo cáo cần thiết rồi gán role đó cho từng user hoặc group ứng dụng giúp quản trị rõ ràng và đúng chuẩn RBAC."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một hệ điều hành dùng nhóm để gán quyền truy cập thư mục cho nhiều người. Điều gì cần lưu ý khi xem nhóm như một phần của RBAC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản trị nhóm theo vai trò công việc và quyền tài nguyên được kiểm soát."
+            explanation: "Đúng. Khi ánh xạ OS group vào mô hình RBAC, mỗi nhóm phải tương ứng với một vai trò/chức năng công việc rõ ràng và chỉ nhận đúng quyền filesystem (read/write/execute) cần thiết trên thư mục mục tiêu."
+          - id: "B"
+            answer: "Chỉ cần tên nhóm trùng tên phòng ban là đủ để bảo đảm least privilege."
+            explanation: "Sai. Tên nhóm trùng phòng ban không tự động bảo đảm quyền thực tế gán cho nhóm đó trên hệ thống tệp tuân thủ least privilege."
+          - id: "C"
+            answer: "Mọi thành viên nhóm nên nhận quyền sở hữu toàn bộ thư mục hệ thống."
+            explanation: "Sai. Trao quyền sở hữu toàn bộ thư mục hệ thống cho thành viên nhóm cho phép họ tự ý thay đổi quyền hoặc chỉnh sửa tệp hệ thống quan trọng."
+          - id: "D"
+            answer: "Quyền filesystem có thể bỏ qua vì người dùng đã được xác thực qua domain."
+            explanation: "Sai. Xác thực domain chỉ xác minh danh tính đăng nhập, còn quyền truy cập tệp cục bộ/chia sẻ vẫn phải kiểm soát chặt qua ACL/RBAC."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một nền tảng SaaS có cùng tên role Admin ở nhiều tenant. Một người dùng là Admin tenant X gửi request tới dữ liệu tenant Y. Kiểm soát nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra người dùng có đăng nhập qua cùng một identity provider."
+            explanation: "Sai. Dùng chung Identity Provider không đồng nghĩa người dùng được phép truy cập dữ liệu của tenant khác."
+          - id: "B"
+            answer: "Ẩn tenant Y trong giao diện và dựa vào bộ lọc phía trình duyệt."
+            explanation: "Sai. Lọc tenant trên trình duyệt dễ dàng bị qua mặt bằng cách sửa tham số request gửi tới API."
+          - id: "C"
+            answer: "Ràng buộc role assignment và quyết định truy cập với tenant/resource context."
+            explanation: "Đúng. Tên vai trò (`Admin`) chỉ có ý nghĩa trong phạm vi tenant được gán; mỗi role assignment phải gắn `tenant_id` tin cậy và tầng thực thi phải kiểm tra `assignment.tenant_id == target_resource.tenant_id`."
+          - id: "D"
+            answer: "Tin role name Admin vì tên vai trò giống nhau giữa các tenant."
+            explanation: "Sai. Chỉ dựa vào tên vai trò `Admin` mà không kiểm tra tenant sở hữu sẽ dẫn đến lỗ hổng vượt biên tenant nghiêm trọng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một tổ chức ánh xạ nhóm từ identity provider bên ngoài thành vai trò nội bộ. Cách nào giảm cấp quyền sai do group claim?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ràng buộc issuer, group identifier và mapping đã được quản trị phê duyệt."
+            explanation: "Đúng. Cần xác minh chặt `issuer` của IdP, đối chiếu bằng mã định danh nhóm bất biến (`group_id`/`object_id`) thay vì tên hiển thị dễ đổi, và chỉ ánh xạ theo danh sách mapping đã được quản trị viên phê duyệt."
+          - id: "B"
+            answer: "Dùng display name của nhóm làm khóa duy nhất cho quyết định truy cập."
+            explanation: "Sai. Dùng display name làm khóa duy nhất có thể gây gán nhầm quyền khi một nhóm mới được đặt cùng tên hiển thị."
+          - id: "C"
+            answer: "Tin mọi group name trong token nếu chữ ký token được xác minh."
+            explanation: "Sai. Token có chữ ký hợp lệ vẫn có thể mang group claim từ một tenant/nhóm không được phép ánh xạ nếu thiếu kiểm tra `iss` và allowlist mapping."
+          - id: "D"
+            answer: "Tự động tạo vai trò mới cho mọi group xuất hiện lần đầu."
+            explanation: "Sai. Tự động tạo vai trò nội bộ cho mọi group lạ làm phình to số lượng vai trò và thiếu kiểm soát cấu hình quyền."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Phê duyệt, Kiểm toán, Cache Thu hồi và Kiểm thử Mô hình RBAC"
+    questions:
+      - index: 0
+        question: "Một yêu cầu cấp vai trò tài chính nhạy cảm được gửi bởi chính người sẽ nhận quyền. Workflow nào duy trì kiểm soát phê duyệt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Người yêu cầu tự phê duyệt nếu đã hoàn thành khóa đào tạo nội bộ."
+            explanation: "Sai. Cho phép người nhận quyền tự phê duyệt phá vỡ nguyên tắc kiểm soát độc lập và tạo điều kiện lạm dụng quyền nhạy cảm."
+          - id: "B"
+            answer: "Quản lý trực tiếp tự động phê duyệt mọi vai trò trong nhóm mình."
+            explanation: "Sai. Tự động phê duyệt mọi yêu cầu bỏ qua bước thẩm định nhu cầu, rủi ro và các ràng buộc phân tách nhiệm vụ (SoD)."
+          - id: "C"
+            answer: "Hệ thống cấp quyền ngay rồi gửi thông báo để kiểm tra sau."
+            explanation: "Sai. Cấp quyền nhạy cảm trước rồi mới kiểm tra sau (post-facto) để lộ khoảng thời gian tài khoản nắm quyền trái phép có thể thực hiện giao dịch tài chính."
+          - id: "D"
+            answer: "Người có thẩm quyền độc lập phê duyệt dựa trên mục đích, phạm vi và thời hạn."
+            explanation: "Đúng. Yêu cầu quyền nhạy cảm phải qua người phê duyệt độc lập (chủ sở hữu vai trò/dữ liệu hoặc quản lý có thẩm quyền) xem xét mục đích nghiệp vụ, phạm vi dữ liệu và thời hạn trước khi kích hoạt."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một cuộc điều tra cần xác định ai đã gán vai trò, cho ai, vào thời điểm nào và trong phạm vi nào. Audit event nên chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ username của người nhận quyền và địa chỉ IP của request."
+            explanation: "Sai. Chỉ có username người nhận và IP không cho biết ai là người đã thực hiện thao tác gán quyền, gán vai trò gì và dựa trên phê duyệt nào."
+          - id: "B"
+            answer: "Toàn bộ nội dung phiên đăng nhập cùng mật khẩu được sử dụng."
+            explanation: "Sai. Lưu mật khẩu hoặc bí mật phiên vào audit log vi phạm nghiêm trọng nguyên tắc bảo mật thông tin xác thực."
+          - id: "C"
+            answer: "Chỉ tên vai trò mới và tổng số người dùng đang được gán."
+            explanation: "Sai. Thiếu thông tin người thao tác (actor), người nhận (subject), phạm vi và thời điểm thì không thể truy vết trách nhiệm."
+          - id: "D"
+            answer: "Actor, subject, role, scope, thời điểm, kết quả và tham chiếu phê duyệt."
+            explanation: "Đúng. Bản ghi audit đầy đủ phải ghi nhận người thao tác (`actor`), đối tượng nhận (`subject`), vai trò (`role`), phạm vi (`scope/tenant`), dấu thời gian (`timestamp`), kết quả và mã phiếu phê duyệt (`ticket/approval_id`)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một vai trò bị thu hồi nhưng ứng dụng cache quyết định authorization trong 30 phút. Rủi ro nào cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần xóa vai trò khỏi giao diện quản trị để chặn request tiếp theo."
+            explanation: "Sai. Chỉ xóa trên giao diện quản trị không tự xóa dữ liệu phân quyền đang nằm trong cache của các ứng dụng."
+          - id: "B"
+            answer: "Việc cache chỉ ảnh hưởng hiệu năng và không thay đổi quyền thực tế."
+            explanation: "Sai. Độ trễ đồng bộ cache trực tiếp kéo dài thời gian người dùng vẫn giữ quyền cũ sau khi đã bị thu hồi."
+          - id: "C"
+            answer: "Quyền cũ có thể tiếp tục hiệu lực đến khi cache hết hạn hoặc bị vô hiệu."
+            explanation: "Đúng. Khi cache quyết định 30 phút, người bị thu hồi vai trò vẫn có thể truy cập trái phép trong suốt khoảng thời gian đó nếu không có cơ chế vô hiệu hóa cache chủ động (event-driven invalidation) hoặc rút ngắn TTL/kiểm tra trạng thái thu hồi."
+          - id: "D"
+            answer: "Thu hồi role assignment tự động xóa mọi token và cache trên toàn hệ thống."
+            explanation: "Sai. Việc thu hồi role assignment ở kho dữ liệu IAM không tự động xóa cache cục bộ hoặc stateless token nếu không có kiến trúc thông báo thu hồi đi kèm."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một vai trò sắp bị xóa nhưng đang được gán cho nhiều người dùng và được vai trò khác kế thừa. Bước nào nên thực hiện trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa role ngay vì hệ thống sẽ tự suy ra quyền thay thế phù hợp."
+            explanation: "Sai. Hệ thống RBAC không tự suy diễn vai trò thay thế khi xóa một vai trò đang được tham chiếu, mà có thể gây lỗi toàn vẹn hoặc mất quyền đột ngột."
+          - id: "B"
+            answer: "Đổi tên role để các assignment cũ tự động chuyển sang role khác."
+            explanation: "Sai. Chỉ đổi tên vai trò không xử lý được xung đột hoặc nhu cầu tách/hợp quyền với các vai trò kế thừa đang phụ thuộc."
+          - id: "C"
+            answer: "Xóa user assignment trước mà không kiểm tra các vai trò kế thừa."
+            explanation: "Sai. Xóa assignment người dùng mà bỏ qua các vai trò con đang kế thừa vẫn làm gãy cấu trúc phân cấp hoặc mất quyền gián tiếp."
+          - id: "D"
+            answer: "Phân tích assignment và dependency, chuyển đổi hoặc thu hồi có kiểm soát."
+            explanation: "Đúng. Trước khi ngừng sử dụng (deprecate/delete) một vai trò, cần rà soát toàn bộ user assignment và đồ thị kế thừa phụ thuộc, thực hiện chuyển đổi sang vai trò mới hoặc thu hồi theo lộ trình kiểm soát."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một vai trò Báo cáo được cấp quyền wildcard trên mọi tài nguyên để tiện triển khai. Cách xử lý nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ẩn tài nguyên nhạy cảm trong giao diện nhưng giữ quyền wildcard ở API."
+            explanation: "Sai. Ẩn tài nguyên trên UI nhưng giữ quyền wildcard (`*`) ở API khiến người có vai trò Báo cáo vẫn truy cập được mọi dữ liệu nhạy cảm qua API."
+          - id: "B"
+            answer: "Thay wildcard bằng tập quyền và phạm vi tài nguyên cần thiết đã xác nhận."
+            explanation: "Đúng. Phải thay thế quyền wildcard bằng danh sách tường minh các quyền (như `read/export`) và phạm vi tài nguyên cụ thể phục vụ đúng mục đích báo cáo sau khi xác nhận với chủ sở hữu dữ liệu."
+          - id: "C"
+            answer: "Tạo thêm vai trò con nhưng để wildcard ở vai trò cha cho tiện kế thừa."
+            explanation: "Sai. Để wildcard ở vai trò cha khiến mọi vai trò con kế thừa đều bị dư thừa quyền trên toàn bộ tài nguyên."
+          - id: "D"
+            answer: "Giữ wildcard nhưng chỉ cấp vai trò cho người dùng đã qua đào tạo."
+            explanation: "Sai. Đào tạo người dùng không thay thế kiểm soát kỹ thuật ngăn truy cập trái phép hoặc rò rỉ khi tài khoản bị xâm nhập."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một nhóm IAM muốn xác minh mô hình RBAC sau khi thay đổi role hierarchy và SoD constraints. Bộ kiểm thử nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ so sánh số lượng role trước và sau khi thay đổi mô hình."
+            explanation: "Sai. Đếm số lượng vai trò không kiểm chứng được liệu quyền kế thừa hay ràng buộc xung đột có hoạt động đúng như thiết kế hay không."
+          - id: "B"
+            answer: "Thử các trường hợp allow, deny, inheritance và tổ hợp vai trò xung đột."
+            explanation: "Đúng. Kiểm thử toàn diện mô hình RBAC phải bao gồm các kịch bản cho phép (allow), từ chối mặc định (deny), quyền kế thừa bắc cầu qua role hierarchy và các trường hợp kích hoạt ràng buộc SoD xung đột."
+          - id: "C"
+            answer: "Chỉ kiểm tra người dùng quản trị có thể truy cập mọi màn hình chính."
+            explanation: "Sai. Chỉ kiểm tra tài khoản quản trị bỏ sót toàn bộ kiểm chứng giới hạn quyền đối với các vai trò thường và ràng buộc từ chối."
+          - id: "D"
+            answer: "Chạy kiểm thử đăng nhập thành công và coi đó là bằng chứng authorization."
+            explanation: "Sai. Đăng nhập thành công chỉ kiểm tra tầng authentication, không chứng minh cấu hình authorization và SoD đúng đắn."
+        correctAnswerId: "B"

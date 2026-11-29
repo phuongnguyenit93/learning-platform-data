@@ -1,0 +1,1109 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Bắt tay ba bước TCP, Listen Backlog và SYN Cookies"
+    cases:
+      - index: 0
+        situation: "Ứng dụng đặt vé gửi kết nối TCP tới máy chủ trong giờ cao điểm, packet capture phía client ghi nhận nhiều gói SYN lặp lại nhưng không có SYN-ACK; đội SRE cần khoanh vùng nguyên nhân trước khi thay timeout kết nối."
+        resolve: "Không vội tăng connect timeout ở client; trước hết kiểm tra đồng thời ở máy chủ đích xem tiến trình có đang lắng nghe đúng cổng và gói SYN có tới card mạng server hay không (tcpdump phía server), đối chiếu hàng đợi SYN/Accept queue (ss -lnt, nstat TcpExtListenOverflows), host firewall/Security Group/NACL và đường mạng giữa hai đầu để xác định gói SYN bị mất trên đường truyền, bị firewall DROP hay bị server bỏ qua do quá tải hàng đợi."
+        knowledge: "Khi client phát lại SYN nhiều lần mà không nhận được SYN-ACK (và cũng không nhận RST), kết nối đang bị chặn âm thầm trên đường đi (routing/firewall DROP) hoặc bị kernel đích bỏ qua do tràn SYN queue/Accept queue mà không bật phản hồi từ chối. Tăng timeout phía client chỉ kéo dài thời gian chờ chứ không giải quyết nguyên nhân mất SYN-ACK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API nội bộ nhận SYN và phản hồi SYN-ACK, nhưng phía máy chủ không thấy ACK cuối của bắt tay ba bước và kết nối không vào ứng dụng; nhóm mạng cần đối chiếu gói tin ở hai đầu đường truyền."
+        resolve: "Bắt gói đồng thời ở phía client và phía server để kiểm tra xem client có thực sự nhận được gói SYN-ACK và gửi lại gói ACK hay không: nếu client không nhận được SYN-ACK, điều tra định tuyến bất đối xứng hoặc firewall chiều về/NAT đang chặn gói SYN-ACK; nếu client đã gửi ACK nhưng server không nhận được, kiểm tra đường quay lên từ client tới server hoặc kiểm tra xem server có đóng/hủy trạng thái nửa mở quá sớm hay không."
+        knowledge: "Trong bắt tay 3 bước TCP, máy chủ chỉ chuyển socket từ hàng đợi SYN sang hàng đợi Accept (để ứng dụng nhận qua accept()) sau khi nhận được gói ACK cuối từ client. Thiếu gói ACK cuối khiến kết nối kẹt ở trạng thái SYN_RECV trên server rồi hết hạn truyền lại SYN-ACK và biến mất mà tiến trình ứng dụng không hề hay biết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Máy chủ cơ sở dữ liệu từ chối kết nối TCP ngay sau khi ứng dụng đổi port, trong khi một dịch vụ khác trên cùng IP vẫn hoạt động; đội vận hành cần phân biệt cổng không lắng nghe với việc gói bị loại bỏ."
+        resolve: "Kiểm tra cổng thực tế mà tiến trình cơ sở dữ liệu đang lắng nghe (ss -tlpn) và đối chiếu với cổng mới trong cấu hình ứng dụng: sửa lại cấu hình cổng kết nối ở ứng dụng hoặc cập nhật port lắng nghe trên database khớp nhau, đồng thời kiểm tra firewall trên host nếu sau khi mở đúng cổng kết nối vẫn bị chặn."
+        knowledge: "Khi có kết nối từ chối tức thì (Connection Refused - gói TCP RST ngay lập tức từ IP đích), điều đó chứng minh gói SYN đã xuyên qua đường mạng và tường lửa tới được hệ điều hành đích nhưng tại cổng đó không có socket nào ở trạng thái LISTEN (khác với gói bị tường lửa âm thầm DROP vốn gây timeout)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng thương mại mở hàng nghìn kết nối TCP cùng lúc sau khi triển khai, số lượng kết nối chưa hoàn tất tăng nhanh dù tiến trình máy chủ vẫn chạy; nhóm kỹ thuật cần đánh giá hàng đợi bắt tay và giới hạn kernel."
+        resolve: "Kiểm tra số kết nối ở trạng thái SYN_RECV và chỉ số tràn hàng đợi (netstat -s / nstat -az | grep -iE 'listen|syn'), tăng tham số kernel net.ipv4.tcp_max_syn_backlog và net.core.somaxconn cùng tham số listen backlog trong cấu hình ứng dụng (như Nginx backlog hoặc Tomcat acceptCount), đồng thời bật tái sử dụng kết nối (keep-alive/connection pool) phía client để giảm bão mở kết nối mới."
+        knowledge: "Kernel quản lý hai hàng đợi riêng biệt cho mỗi socket lắng nghe: SYN queue lưu các kết nối nửa mở (SYN_RECV) chờ ACK cuối, và Accept queue lưu các kết nối đã hoàn tất 3-way handshake chờ ứng dụng gọi accept(). Khi hàng nghìn kết nối ập tới cùng lúc vượt ngưỡng cấu hình mặc định nhỏ của kernel hoặc backlog ứng dụng, các kết nối mới bị rớt hoặc trì hoãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ thanh toán có thể hoàn tất TCP handshake nhưng client chờ rất lâu mới nhận byte phản hồi đầu tiên; nhóm ứng dụng cần phân biệt độ trễ thiết lập kết nối và thời gian xử lý nghiệp vụ."
+        resolve: "Đo tách biệt các mốc thời gian kết nối bằng curl -w (time_namelookup, time_connect, time_appconnect, time_starttransfer) hoặc phân tích khoảng cách từ gói ACK cuối của handshake đến gói HTTP/dữ liệu đầu tiên từ server trong packet capture; khi xác định độ trễ nằm sau lúc hoàn tất TCP handshake (TTFB cao), tập trung điều tra chậm ở TLS handshake, thread pool server, truy vấn DB hoặc API đối tác thay vì chỉnh tham số mạng TCP."
+        knowledge: "TCP 3-way handshake hoàn tất nhanh cho thấy đường mạng, DNS, firewall và tầng kernel chấp nhận kết nối đang thông suốt. Khoảng trễ trước byte phản hồi đầu tiên (Time To First Byte) phát sinh sau handshake phản ánh thời gian thương lượng TLS hoặc thời gian xử lý logic nghiệp vụ/I/O bên trong máy chủ ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng trò chơi đón lượng người chơi đột biến, máy chủ báo quá tải hàng đợi accept trong khi CPU trung bình còn thấp; nhóm hệ thống cần điều tra tương quan giữa listen backlog và tốc độ tiến trình nhận socket."
+        resolve: "Kiểm tra Recv-Q so với Send-Q (backlog limit) của socket đang LISTEN bằng ss -lnt: nếu Recv-Q chạm trần backlog dù CPU thấp, kiểm tra xem luồng gọi accept() của ứng dụng có bị chặn bởi I/O đồng bộ, khóa mutex, GC pause dài hay thiếu worker thread để rút socket ra khỏi Accept queue hay không; tách riêng luồng/event-loop chuyên accept nhanh, nâng somaxconn/backlog hợp lý và cân nhắc dùng SO_REUSEPORT với nhiều worker."
+        knowledge: "Kernel chỉ đưa kết nối đã bắt tay xong vào Accept queue; tiến trình ứng dụng phải liên tục gọi accept() để lấy kết nối ra xử lý. Khi luồng chính của ứng dụng bị kẹt (blocking I/O, lock contention hoặc số worker ít), Accept queue đầy lên nhanh chóng dù CPU tổng thể vẫn thấp vì các luồng đang ngủ chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ public nhận nhiều SYN từ địa chỉ nguồn không phản hồi, gây tranh chấp tài nguyên với khách hàng thật; đội bảo mật cần phân tích trạng thái các kết nối mở dở và biện pháp giảm tác động."
+        resolve: "Bật net.ipv4.tcp_syncookies = 1 trên máy chủ để bảo vệ SYN queue khỏi cạn kiệt khi bị SYN flood, giảm số lần thử lại SYN-ACK (tcp_synack_retries), triển khai lọc/giới hạn tốc độ SYN hoặc SYNPROXY ở lớp firewall biên / thiết bị chống DDoS (hoặc đặt sau CDN/Anycast proxy có khả năng hấp thụ kết nối mở dở) để lọc lưu lượng giả mạo trước khi vào server gốc."
+        knowledge: "Trong tấn công SYN Flood, kẻ tấn công gửi hàng loạt gói SYN với IP nguồn giả mạo không bao giờ trả lời ACK cuối, chiếm đầy bộ nhớ bảng SYN_RECV của kernel và chặn người dùng thật. Cơ chế SYN cookies mã hóa thông tin trạng thái kết nối vào chính Initial Sequence Number của gói SYN-ACK nên không cần cấp phát bộ nhớ lưu trạng thái nửa mở trước khi nhận được ACK hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Sau khi bật SYN cookies trên máy chủ chịu tải lớn, một số khách hàng có đặc điểm đường truyền khác nhau báo thông lượng kém; nhóm vận hành cần kiểm tra khả năng thương lượng TCP options và kết quả trước sau thay đổi."
+        resolve: "Kiểm tra log/thống kê xem máy chủ có thường xuyên rơi vào trạng thái kích hoạt SYN cookies hay không (vì bình thường tcp_syncookies = 1 chỉ kích hoạt khi SYN queue đầy): mở rộng đủ tcp_max_syn_backlog, khắc phục nguyên nhân làm tràn SYN queue hoặc xử lý lọc SYN flood ở lớp proxy/LB biên để tránh kích hoạt SYN cookies trong tải bình thường, và đảm bảo bật TCP timestamps (tcp_timestamps = 1) nếu buộc dùng SYN cookies."
+        knowledge: "Khi SYN cookies đang kích hoạt, server không lưu bảng trạng thái SYN nên không thể lưu toàn bộ các TCP options của gói SYN gốc (như Window Scaling lớn, SACK hoặc các tùy chọn mở rộng) trừ khi mã hóa được một phần hạn chế vào trường Timestamp (khi cả hai đầu bật TCP timestamps). Thiếu Window Scaling hoặc SACK khi SYN cookies bật sẽ làm giảm mạnh thông lượng trên đường truyền có BDP lớn hoặc có mất gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "TCP Options (MSS, Window Scale), đường đi bất đối xứng và giới hạn kết nối"
+    cases:
+      - index: 0
+        situation: "Một thiết bị bảo mật làm thay đổi TCP MSS trên đường đi, khiến kết nối mới hoàn tất handshake nhưng truyền dữ liệu lớn lại bị gián đoạn; nhóm mạng cần so sánh TCP options và kích thước gói ở hai đầu."
+        resolve: "Bắt gói tin SYN và SYN-ACK ở cả hai phía thiết bị bảo mật để kiểm tra giá trị TCP MSS option: nếu thiết bị bảo mật đặt MSS quá lớn so với MTU thực tế của chặng sau (hoặc bỏ qua bước hạ MSS khi đóng gói VPN/tunnel) và chặn ICMP Fragmentation Needed, hãy cấu hình MSS clamping đúng bằng MTU nhỏ nhất trên tuyến trừ 40 bytes (cho IPv4, hoặc trừ 60 bytes cho IPv6) và mở lại thông báo ICMP PMTUD."
+        knowledge: "TCP Maximum Segment Size (MSS) được hai đầu trao đổi trong SYN và SYN-ACK để giới hạn kích thước payload tối đa mỗi phân đoạn TCP. Nếu MSS bị thiết lập cao hơn khả năng truyền tải thực của đường mạng và gói tin có cờ DF (Don't Fragment) không nhận được ICMP báo quá khổ, kết nối vẫn handshake được nhưng sẽ đứng cứng khi truyền payload kích thước lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Máy chủ mới hỗ trợ window scaling nhưng một số thiết bị trung gian xử lý TCP option không nhất quán, khiến vài client truyền file rất chậm; đội kỹ thuật cần đọc thông tin thương lượng trong SYN và SYN-ACK."
+        resolve: "Phân tích trường Window Scale option (WScale) trong gói SYN từ client và SYN-ACK từ server ở cả hai phía thiết bị trung gian xem có thiết bị firewall/proxy cũ nào xóa bỏ hoặc sửa sai WScale option trong lúc handshake không (khiến một đầu tưởng có Window Scale còn đầu kia chỉ dùng 16-bit window tối đa 64KB hoặc tính sai hệ số nhân). Sửa hoặc bỏ qua thiết bị trung gian lỗi đó hoặc bật cấu hình giữ nguyên TCP options chuẩn RFC 7323."
+        knowledge: "Window Scale chỉ có thể thương lượng một lần duy nhất trong gói SYN và SYN-ACK để mở rộng trường Window Size 16-bit (tối đa 65.535 bytes) lên tới 1 GB (nhân với 2^shift_count). Nếu thiết bị trung gian làm hỏng hoặc stripped WScale option trên một chiều, kích thước cửa sổ thực tế bị kẹt ở mức nhỏ hoặc bị hiểu nhầm hệ số nhân làm sụt thông lượng truyền file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp ghi nhận kết nối tới API qua IPv4 thành công nhưng qua IPv6 bị timeout từ bước SYN dù cùng hostname; nhóm mạng cần đối chiếu hai đường kết nối và địa chỉ đích thực tế."
+        resolve: "Kiểm tra tách biệt bản ghi A và AAAA của hostname (dig A / dig AAAA), kiểm tra đường đi và tường lửa riêng của IPv6 (traceroute6/mtr -6, Security Group/firewall IPv6, và socket lắng nghe [::]:port trên máy chủ đích). Khắc phục định tuyến/firewall/socket trên đường IPv6 hoặc tạm gỡ bản ghi AAAA khỏi DNS nếu hạ tầng IPv6 chưa hoàn chỉnh."
+        knowledge: "IPv4 và IPv6 là hai ngăn xếp mạng hoàn toàn độc lập với hai địa chỉ đích, hai bảng định tuyến và hai bộ quy tắc tường lửa tách biệt dù dùng chung một tên miền DNS. Kết nối IPv4 thành công không đảm bảo đường truyền hay firewall trên địa chỉ IPv6 của bản ghi AAAA đã thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi chuyển primary của cơ sở dữ liệu, kết nối TCP cũ vẫn tồn tại trên các client nhưng kết nối mới tới endpoint khác bị reset; đội SRE cần xác định vòng đời kết nối và địa chỉ mà socket thực sự sử dụng."
+        resolve: "Kiểm tra địa chỉ IP đích thực tế của các kết nối mới và cũ bằng ss -tnp (xem DNS cache trên client hoặc cấu hình endpoint mới có trỏ tới đúng node primary mới hay đang trỏ tới node cũ/proxy đóng port, hay firewall chặn endpoint mới), thu hồi kết nối cũ trong pool hướng tới primary cũ (như softEvictConnections) và đồng bộ lại cấu hình TTL DNS cùng quy tắc firewall cho endpoint primary mới."
+        knowledge: "Mỗi socket TCP được định danh bởi cặp 4-tuple (src IP, src port, dst IP, dst port) cố định lúc mở kết nối nên các kết nối cũ đã mở vẫn tiếp tục bám vào địa chỉ IP cũ sau failover, còn các kết nối mới sẽ phân giải lại DNS hoặc gọi vào endpoint mới và bị trả TCP RST nếu endpoint đích chưa lắng nghe hoặc node mới chuyển vai trò không chấp nhận kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng thương mại sử dụng proxy TCP trước cụm backend, phía khách hoàn tất handshake nhưng proxy không mở được kết nối về máy đích; nhóm vận hành cần kiểm tra riêng hai chặng của phiên."
+        resolve: "Tách riêng kiểm tra chặng 2 từ chính máy chủ chạy proxy TCP tới từng backend (kiểm tra DNS backend, bảng route, firewall giữa proxy và backend, cổng backend đang LISTEN và giới hạn kết nối/ephemeral port của proxy). Đồng thời rà soát cấu hình health check trên proxy để loại bỏ ngay backend đang không mở được kết nối khỏi pool."
+        knowledge: "Proxy TCP chia kết nối thành hai phiên TCP độc lập nối tiếp nhau: Client <-> Proxy và Proxy <-> Backend. Khách hàng hoàn tất handshake với proxy chỉ xác nhận chặng 1 thông suốt; toàn bộ lỗi định tuyến, firewall hay quá tải cổng từ proxy sang backend sẽ làm sập phiên ngay sau khi proxy chấp nhận kết nối từ khách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một trung tâm dữ liệu có hai đường mạng bất đối xứng, SYN đi qua firewall thứ nhất còn SYN-ACK quay về đường khác khiến kết nối thất bại; nhóm hạ tầng cần tái dựng đường đi và trạng thái phiên."
+        resolve: "Chạy traceroute/mtr và kiểm tra bảng route ở cả hai chiều (client -> server và server -> client) để xác định điểm phân nhánh gây bất đối xứng; điều chỉnh metric định tuyến/BGP trên hai chiều để ép cả SYN và SYN-ACK đi qua cùng một firewall, hoặc bật SNAT trên firewall thứ nhất / đồng bộ state table giữa hai firewall nếu chạy cụm active-active."
+        knowledge: "Stateful firewall chỉ cho phép gói SYN-ACK và các gói tiếp theo đi qua nếu chính nó đã thấy gói SYN mở phiên ban đầu và ghi vào state table. Khi đường đi bất đối xứng khiến SYN-ACK đi qua firewall thứ hai không có mục state tương ứng, firewall thứ hai hủy gói tin ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống nhận connection timeout chỉ khi mở quá nhiều kết nối từ một tiến trình, còn kết nối đơn lẻ luôn thành công; nhóm SRE cần phân tích giới hạn socket và số phiên tại client, NAT và server."
+        resolve: "Kiểm tra tuần tự bốn điểm nghẽn theo tỷ lệ đồng thời tăng cao: (1) giới hạn file descriptor (ulimit -n) và dải ephemeral port trên máy client; (2) giới hạn bảng NAT/conntrack và SNAT port exhaustion tới cùng IP đích trên NAT gateway; (3) ngưỡng conntrack_max trên firewall giữa đường; (4) SYN queue / Accept queue (somaxconn) trên server đích. Áp dụng connection pooling tái sử dụng kết nối thay vì mở ồ ạt."
+        knowledge: "Kết nối đơn lẻ thành công chứng tỏ đường truyền, DNS, firewall và tiến trình đích đều đúng; lỗi timeout chỉ xuất hiện khi số lượng kết nối mở song song chạm ngưỡng tài nguyên hữu hạn (file descriptor, bảng conntrack, cổng NAT hoặc listen backlog), khiến các gói SYN dư thừa bị âm thầm loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Luồng byte TCP, đóng khung thông điệp (Framing), đồng bộ ghi và Half-close"
+    cases:
+      - index: 0
+        situation: "Ứng dụng trò chuyện gửi hai thông điệp liên tiếp qua một socket TCP rồi xử lý từng lần đọc như một thông điệp riêng, khiến một số thông điệp dính vào nhau; nhóm phát triển phải xác định ranh giới dữ liệu của giao thức ứng dụng."
+        resolve: "Thiết kế cơ chế đóng khung thông điệp (Message Framing) tường minh ở tầng ứng dụng — dùng tiền tố độ dài (Length-Prefixed Framing, ví dụ 4 byte header ghi độ dài payload theo big-endian) hoặc ký tự phân tách chuẩn (delimiter như xuống dòng cho văn bản đã escape) — kết hợp bộ đệm tích lũy (stream buffer) phía nhận để tách từng thông điệp hoàn chỉnh thay vì giả định một lần read() tương ứng với một thông điệp."
+        knowledge: "TCP là giao thức truyền luồng byte liên tục không có khái niệm ranh giới bản tin (byte stream, không phải message stream). Hệ điều hành có thể gộp hai lần send() liên tiếp vào một gói TCP (dính gói) hoặc chia một lần send() thành nhiều lần recv() tùy trạng thái bộ đệm và MTU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cảm biến gửi bản ghi JSON dài qua TCP, nhưng phía nhận đôi lúc chỉ đọc được nửa đối tượng trong một lần recv; nhóm kỹ thuật cần đánh giá cách đọc luồng byte khi dữ liệu bị chia thành nhiều phần."
+        resolve: "Không gọi parse JSON ngay sau một lần recv() duy nhất; hãy duy trì một bộ đệm nhận (receive buffer) riêng cho từng kết nối để tích lũy dần các byte đọc được qua vòng lặp recv(), chỉ trích xuất và giải mã JSON khi đã nhận đủ toàn bộ một frame hoàn chỉnh theo độ dài khai báo hoặc ký tự phân tách kết thúc thông điệp, giữ lại phần byte dư của thông điệp kế tiếp trong buffer."
+        knowledge: "Một lời gọi recv()/read() trên TCP socket chỉ trả về số byte hiện có trong receive buffer của kernel (tối đa bằng kích thước buffer ứng dụng, tối thiểu 1 byte hoặc 0 khi EOF), hoàn toàn không chờ nhận đủ toàn bộ đối tượng JSON lớn vượt một phân đoạn TCP hay bị chia nhỏ trên đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ gửi nhiều bản ghi có tiền tố độ dài qua TCP, một byte độ dài bị giải mã sai khiến tất cả bản ghi sau bị lệch; nhóm phát triển cần kiểm tra cách đóng khung dữ liệu và phục hồi sau bản ghi hỏng."
+        resolve: "Kiểm tra và thống nhất thứ tự byte (endianness — thường là Network Byte Order / Big-Endian) cùng kiểu số nguyên (signed vs unsigned) giữa bên gửi và bên nhận khi đọc tiền tố độ dài, bổ sung kiểm tra ngưỡng độ dài hợp lệ (max frame size) trước khi cấp phát bộ đệm và gắn checksum/magic header cho mỗi frame; vì TCP là luồng byte nối tiếp không tự căn chỉnh lại ranh giới, khi phát hiện frame lệch/vượt ngưỡng hợp lệ phải lập tức đóng kết nối TCP để thiết lập phiên sạch mới."
+        knowledge: "Trong giao thức length-prefixed trên luồng byte TCP, chỉ cần sai lệch 1 byte ở trường độ dài (do nhầm endianness, đọc thiếu hoặc bug ứng dụng) sẽ làm con trỏ giải mã đọc nhầm phần thân bản ghi cũ thành độ dài của bản ghi tiếp theo, gây hiệu ứng domino sai lệch toàn bộ luồng về sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy chấm công gửi chuỗi văn bản phân tách bằng ký tự xuống dòng qua TCP, nhưng một bản ghi chứa xuống dòng bên trong nội dung; nhóm tích hợp cần xác định quy tắc phân tách và escape dữ liệu."
+        resolve: "Chuẩn hóa giao thức ứng dụng để loại bỏ/mã hóa (escape) ký tự xuống dòng bên trong nội dung bản ghi (ví dụ đổi \\n thành \\\\n hoặc mã hóa JSON một dòng NDJSON/Base64 trước khi thêm dấu ngắt dòng \\n cuối bản ghi), hoặc chuyển hoàn toàn sang dùng đóng khung theo tiền tố độ dài (length-prefixed framing) để nội dung văn bản tự do có thể chứa mọi ký tự kể cả xuống dòng mà không phá vỡ ranh giới bản tin."
+        knowledge: "Đóng khung bằng ký tự phân tách (delimiter-based framing như \\n) chỉ an toàn khi ký tự phân tách tuyệt đối không được phép xuất hiện nguyên dạng bên trong dữ liệu payload. Nếu payload chứa ký tự phân tách chưa được escape, bộ phân tích phía nhận sẽ cắt đôi bản ghi thành hai thông điệp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng truyền dữ liệu nhị phân qua TCP dùng ký tự kết thúc để đánh dấu thông điệp, nhưng payload hợp lệ cũng có byte giống dấu kết thúc; nhóm lập trình phải đánh giá tính an toàn của cách đóng khung."
+        resolve: "Thay thế cách đóng khung bằng dấu kết thúc đơn thuần bằng Length-Prefixed Framing (đặt header ghi số byte độ dài payload ở đầu mỗi thông điệp), hoặc nếu bắt buộc giữ byte kết thúc trên luồng nhị phân thì phải áp dụng kỹ thuật nhồi byte (byte stuffing / COBS - Consistent Overhead Byte Stuffing) để mã hóa mọi byte trùng dấu kết thúc trong payload trước khi gửi."
+        knowledge: "Dữ liệu nhị phân có thể chứa ngẫu nhiên mọi giá trị byte từ 0x00 đến 0xFF nên không tồn tại ký tự phân tách an toàn tự nhiên nào ở dạng thô. Dùng header độ dài vừa tránh phải quét từng byte payload, vừa cho phép bên nhận cấp phát chính xác kích thước vùng nhớ cần đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai thread ghi đồng thời lên cùng một TCP socket, phía nhận thấy các phần của thông điệp nghiệp vụ xuất hiện theo thứ tự khó dự đoán; nhóm phát triển cần kiểm tra quy tắc đồng bộ ở phía gửi."
+        resolve: "Không để nhiều thread tự do gọi write()/send() trực tiếp đồng thời lên cùng một socket TCP; hãy đồng bộ hóa thao tác ghi bằng một khóa (mutex/lock) bao trọn toàn bộ một thông điệp/frame hoàn chỉnh, hoặc tốt hơn là dùng mô hình một hàng đợi (single-writer queue / actor / Netty channel event loop) gom các thông điệp hoàn chỉnh để duy nhất một luồng thực hiện ghi tuần tự xuống socket."
+        knowledge: "Hệ điều hành có thể đảm bảo an toàn cấu trúc nội bộ của từng lời gọi write() riêng lẻ nhưng không biết ranh giới thông điệp nghiệp vụ và cũng có thể ghi một phần (partial write). Khi hai thread cùng ghi đồng thời hoặc xen kẽ các lần write nhỏ của hai bản tin vào cùng một luồng byte TCP, các byte của hai thông điệp bị trộn lẫn không thể tách giải mã ở phía nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Client gửi yêu cầu TCP thành công và hàm send trả về số byte đã chấp nhận, nhưng phía server sập trước khi ghi kết quả nghiệp vụ; nhóm ứng dụng cần xác định ý nghĩa thành công của thao tác ghi vào socket."
+        resolve: "Bổ sung cơ chế xác nhận phản hồi tường minh ở tầng ứng dụng (Application-level ACK / Response) sau khi server đã thực sự xử lý và lưu bền kết quả nghiệp vụ xong, tuyệt đối không coi việc hàm send()/write() trả về thành công là giao dịch đã hoàn tất; thiết kế kết hợp idempotency key để client có thể kiểm tra trạng thái hoặc gửi lại an toàn nếu không nhận được xác nhận tầng ứng dụng."
+        knowledge: "Hàm send()/write() trả về thành công chỉ có nghĩa các byte dữ liệu đã được sao chép từ bộ nhớ tiến trình client vào socket send buffer của kernel cục bộ (thậm chí chưa chắc đã rời khỏi card mạng, càng chưa nói tới việc tiến trình server đích đã đọc và lưu bền xuống đĩa hay chưa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng tải tệp nhận giá trị 0 từ thao tác đọc TCP sau khi peer đóng chiều gửi, nhưng chương trình tiếp tục đợi dữ liệu mãi; đội lập trình cần phân biệt kết thúc luồng và thời gian chờ chưa có dữ liệu."
+        resolve: "Sửa vòng lặp đọc trên TCP socket để xử lý ngay giá trị trả về 0 (trên C/POSIX recv) hoặc -1 (InputStream.read trong Java) là tín hiệu End-of-Stream (EOF — peer đã gửi gói FIN đóng chiều truyền dữ liệu): thoát khỏi vòng lặp đọc, hoàn tất xử lý dữ liệu đã nhận và gọi close() đóng đầu socket cục bộ thay vì tiếp tục lặp chờ dữ liệu mới."
+        knowledge: "Trên blocking TCP socket, khi chưa có dữ liệu đến thì hàm read() bị chặn chờ (hoặc trả EAGAIN/EWOULDBLOCK trên non-blocking socket), còn giá trị 0 (hoặc -1 ở Java) mang ý nghĩa hoàn toàn khác: peer đã đóng kết nối chiều gửi (FIN) và sẽ không bao giờ có thêm byte nào nữa trên chiều đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Dịch vụ tải tệp gửi hết nội dung rồi đóng chiều ghi TCP để chờ server phản hồi checksum, nhưng ứng dụng phía nhận coi đó là ngắt kết nối hoàn toàn; nhóm tích hợp cần phân tích half-close và quy ước ứng dụng."
+        resolve: "Hoặc sửa logic phía server để nhận biết EOF (client gọi shutdownOutput() / shutdown(SHUT_WR)) chỉ là kết thúc dữ liệu gửi lên rồi tiếp tục tính checksum, gửi phản hồi qua chiều ngược lại đang còn mở trước khi đóng socket hoàn toàn; hoặc tốt hơn và tương thích nhiều thư viện/proxy hơn là giữ kết nối mở hai chiều hoàn toàn và báo kết thúc tệp bằng đóng khung độ dài (length-prefixed framing) ở tầng ứng dụng thay vì phụ thuộc TCP half-close."
+        knowledge: "TCP là kết nối song công hoàn toàn (full-duplex) cho phép đóng độc lập từng chiều thông qua shutdown(SHUT_WR) (gửi FIN nhưng vẫn giữ chiều đọc mở — trạng thái half-close). Tuy nhiên nhiều framework hoặc proxy trung gian coi việc nhận FIN là tín hiệu ngắt toàn bộ phiên và đóng luôn chiều trả về, nên framing ở tầng ứng dụng thường an toàn hơn half-close."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một client giao dịch dùng nhiều lời gọi write nhỏ để gửi thông điệp TCP, trong khi server thỉnh thoảng phải đợi lâu mới nhận đủ nội dung; đội kỹ thuật cần kiểm tra cơ chế đệm dữ liệu và thời điểm phát gói."
+        resolve: "Gom toàn bộ header và body của một thông điệp ứng dụng vào cùng một buffer trước khi gọi một lần write() duy nhất (hoặc dùng writev/gathering write) thay vì thực hiện nhiều lệnh write nhỏ nối tiếp, đồng thời bật tùy chọn socket TCP_NODELAY (tắt thuật toán Nagle) trên cả phía gửi giao dịch thời gian thực lẫn phía trả phản hồi ngắn để gửi gói ngay lập tức không bị kẹt bởi Delayed ACK."
+        knowledge: "Sự kết hợp giữa thuật toán Nagle phía gửi (hoãn gửi gói nhỏ dưới MSS khi vẫn còn dữ liệu chưa được ACK) và Delayed ACK phía nhận (trì hoãn gửi ACK 40–200ms chờ có dữ liệu gửi kèm) tạo ra độ trễ khựng tới hàng trăm mili-giây cho mỗi chuỗi write nhỏ nối tiếp. Gom thành một lần write hoàn chỉnh hoặc bật TCP_NODELAY loại bỏ hoàn toàn độ trễ chờ này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giải mã luồng byte, tương quan bản tin, đệm dữ liệu và tách tầng ứng dụng"
+    cases:
+      - index: 0
+        situation: "Ứng dụng Java xử lý dữ liệu UTF-8 qua TCP, có lúc một ký tự tiếng Việt bị tách giữa hai lần đọc làm bộ giải mã báo lỗi; nhóm lập trình phải thiết kế giải mã ký tự trên luồng byte liên tục."
+        resolve: "Không tạo chuỗi String trực tiếp từ mảng byte thô của từng lần read() đơn lẻ; hãy dùng CharsetDecoder có trạng thái (hoặc InputStreamReader / bộ đệm tích lũy đủ một frame thông điệp hoàn chỉnh trước khi decode UTF-8), cấu hình xử lý phần byte đa-byte dở dang bằng cách giữ lại các byte cuối chưa đủ ký tự cho lần read() kế tiếp trước khi gọi decode()."
+        knowledge: "Ký tự tiếng Việt trong UTF-8 chiếm từ 2 đến 3 byte liên tiếp; vì luồng byte TCP có thể cắt gói dữ liệu tại ranh giới byte bất kỳ, một ký tự đa-byte có thể bị tách đôi giữa hai lần recv(). Giải mã từng mảng byte rời rạc mà không giữ trạng thái decoder sẽ biến nửa ký tự bị cắt thành lỗi mã hóa (malformed input)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội bảo trì cho rằng mỗi bản tin TLS ứng với một gói TCP, nên đọc packet capture và kết luận thiếu thông điệp khi phân đoạn bị chia khác dự kiến; cần làm rõ ranh giới ở các lớp giao thức."
+        resolve: "Hướng dẫn đội vận hành dùng Wireshark với tính năng giải mã/tái lắp ráp luồng TCP (Enable TCP stream reassembly) để xem các TLS record sau khi ghép đúng theo chuỗi byte TCP, thay vì đếm 1-1 theo số gói TCP thô. Một TLS record lớn (như chứng chỉ 4KB) trải qua nhiều TCP segment, ngược lại nhiều TLS record nhỏ có thể nằm chung trong một TCP segment."
+        knowledge: "TLS là giao thức có cấu trúc bản ghi (TLS record framing) chạy bên trên luồng byte TCP thuần túy. Ở tầng vận chuyển, TCP có quyền chia cắt hoặc gộp các byte thuộc lớp TLS theo MSS, Nagle và cửa sổ truyền mà hoàn toàn không giữ ranh giới 1:1 với các bản tin TLS hay HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một backend dùng TCP để trao đổi bản tin dài có header và body, nhưng chỉ kiểm tra độ dài header rồi đọc body một lần khiến dữ liệu đôi khi thiếu; nhóm phát triển cần xác định điều kiện nhận đủ thông điệp."
+        resolve: "Sau khi đọc đủ chính xác số byte của header và trích xuất trường bodyLength, thực hiện vòng lặp đọc (ví dụ DataInputStream.readFully(body) hoặc vòng lặp tích lũy cho tới khi totalRead == bodyLength, đồng thời kiểm tra kết quả EOF và áp đặt read timeout + maxBodyLength chống tràn RAM) thay vì chỉ gọi read() đúng một lần rồi xử lý."
+        knowledge: "Lệnh read(buffer) trên socket chỉ cam kết đọc từ 1 đến tối đa kích thước buffer chứ không đảm bảo đọc đủ hết số byte yêu cầu trong một lần gọi khi dữ liệu đến theo nhiều phân đoạn TCP hoặc vượt kích thước cửa sổ hiện có."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng điều khiển công nghiệp xử lý bản tin TCP có độ dài biến thiên, một thiết bị gửi chậm từng byte khiến kết nối giữ tài nguyên lâu; nhóm vận hành cần cân bằng timeout nhận và khả năng chấp nhận thiết bị chậm."
+        resolve: "Chuyển kiến trúc máy chủ sang dùng I/O phi chặn (non-blocking event loop / Netty / epoll) để một kết nối gửi chậm không chiếm giữ trọn một OS thread, kết hợp áp đặt đồng thời hai loại timeout và giới hạn: (1) idle read timeout giữa các byte (nếu quá lâu không có byte mới), (2) tổng thời gian tối đa hoàn thành một thông điệp (frame completion timeout) kèm tốc độ đọc tối thiểu và giới hạn độ dài frame tối đa để chống cạn tài nguyên (kiểu tấn công Slowloris)."
+        knowledge: "Trong mô hình thread-per-connection với socket blocking, một thiết bị gửi chậm từng byte mỗi vài giây sẽ khóa chết một worker thread trong suốt nhiều phút, nhanh chóng làm cạn pool thread của server. Dùng non-blocking I/O kết hợp tổng timeout hoàn thành frame bảo vệ tài nguyên server trước thiết bị chậm hoặc lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một server giao thức tự xây dựng có thể nhận nhiều yêu cầu TCP trên một kết nối, nhưng khi phản hồi đến không cùng thứ tự yêu cầu, client gắn nhầm kết quả; đội phát triển cần phân tích cơ chế đánh dấu và tương quan bản tin."
+        resolve: "Bổ sung một trường định danh tương quan duy nhất (correlation_id / request_id / stream_id) vào phần header của cả bản tin yêu cầu lẫn bản tin phản hồi trong giao thức ứng dụng: client sinh ID duy nhất cho từng request, lưu map chờ phản hồi theo ID đó, và server bắt buộc sao chép đúng correlation_id trả về cùng kết quả để ghép đôi chính xác bất kể thứ tự phản hồi (multiplexing)."
+        knowledge: "Mặc dù TCP đảm bảo các byte trên cùng một chiều đến đúng thứ tự gửi, khi một server xử lý đa luồng song song (pipelining/multiplexing) trên cùng kết nối TCP, các tác vụ nhanh hoàn thành trước sẽ ghi phản hồi xuống socket trước các tác vụ chậm. Thiếu correlation_id ở tầng ứng dụng khiến client không thể ghép đúng phản hồi vào yêu cầu tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng đặt hàng ghi nhiều đơn qua một TCP connection và gặp lỗi ở đơn giữa, khiến client không biết những đơn sau đã được xử lý chưa; nhóm tích hợp phải thiết kế cách xác nhận ở mức nghiệp vụ."
+        resolve: "Thiết kế giao thức ứng dụng hỗ trợ xác nhận từng đơn hàng riêng biệt (per-message ACK chứa order_id/request_id và trạng thái SUCCESS/ERROR) kết hợp idempotency_key cho mỗi đơn để khi kết nối đứt hoặc gặp lỗi ở đơn giữa, client biết chính xác những đơn nào chưa nhận được ACK nghiệp vụ để gửi lại an toàn mà không tạo trùng đơn đã thành công."
+        knowledge: "TCP chỉ xác nhận luồng byte đã tới bộ đệm kernel máy đích chứ không báo cho client biết từng thông điệp nghiệp vụ nào đã được xử lý xong ở tầng ứng dụng (đặc biệt khi gửi pipelining nhiều đơn liên tiếp trên một kết nối rồi kết nối bị ngắt). Cần giao thức xác nhận và khóa chống lặp ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống lưu log qua TCP cho rằng byte đã được ACK đồng nghĩa bản ghi đã lưu xuống ổ đĩa máy nhận, nhưng mất điện khiến một phần log biến mất; đội vận hành cần phân biệt xác nhận vận chuyển và xác nhận lưu bền."
+        resolve: "Nếu yêu cầu không mất log khi máy nhận mất điện, phải thiết kế server chỉ gửi thông điệp xác nhận ở tầng ứng dụng (Application ACK) sau khi bản ghi log đã được ghi và đồng bộ xuống đĩa cứng (fsync/flush bền vững), chứ không dựa vào TCP ACK để coi như log đã an toàn."
+        knowledge: "Gói TCP ACK do ngăn xếp mạng trong kernel của máy nhận phát ra ngay khi dữ liệu vào tới RAM receive buffer của kernel — trước cả khi tiến trình ứng dụng đọc dữ liệu ra khỏi socket và ghi xuống đĩa cứng. Nếu máy chủ đích mất điện đột ngột, mọi dữ liệu còn nằm trong RAM receive buffer hoặc OS page cache chưa fsync đều mất vĩnh viễn dù phía gửi đã nhận TCP ACK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng realtime gửi một thông điệp nhỏ cho mỗi lần di chuyển chuột qua TCP, độ trễ tăng khi giao tiếp qua mạng có RTT cao; đội phát triển cần đánh giá tương tác giữa các lần ghi nhỏ và chiến lược phát gói."
+        resolve: "Bật TCP_NODELAY (tắt Nagle) nếu muốn gửi ngay lập tức từng gói nhỏ không chờ ACK trước đó, đồng thời tối ưu ở tầng ứng dụng bằng cách gộp mẫu sự kiện chuột theo nhịp khung hình hợp lý (ví dụ gom/coalesce vị trí mới nhất mỗi 16–33ms hoặc dùng UDP cho cập nhật trạng thái con trỏ liên tục) để giảm nghẽn đường truyền ở mạng RTT cao."
+        knowledge: "Thuật toán Nagle mặc định trên TCP giữ các gói nhỏ tiếp theo lại trong bộ đệm gửi cho đến khi nhận được ACK của gói nhỏ trước đó (tối thiểu 1 RTT) hoặc tích đủ 1 MSS. Khi mạng có RTT cao (100ms+), tần suất di chuyển chuột dày đặc sẽ bị khựng theo từng nhịp RTT do Nagle cộng hưởng với Delayed ACK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một API phản hồi từng phần qua TCP nhưng client hiển thị kết quả chỉ sau khi toàn bộ payload đến, người dùng cho rằng đường truyền không hỗ trợ streaming; nhóm kỹ thuật cần xem xét buffering tại ứng dụng và proxy."
+        resolve: "Kiểm tra và tắt hoặc tinh chỉnh cơ chế gom đệm (buffering) trên toàn bộ các lớp trên đường dữ liệu: gọi flush() tường minh sau mỗi phần dữ liệu ở ứng dụng server, tắt response buffering trên reverse proxy (ví dụ proxy_buffering off và X-Accel-Buffering: no trên Nginx), kiểm tra bộ đệm giải mã của client/trình duyệt và sử dụng định dạng truyền tải streaming chuẩn (như chunked transfer encoding / SSE / gRPC streaming)."
+        knowledge: "Mặc dù TCP truyền tải luồng byte liên tục hỗ trợ streaming tự nhiên, các thư viện I/O ứng dụng (BufferedOutputStream), web server hoặc reverse proxy thường gom đủ một khối đệm lớn (như 4KB–32KB) hoặc đợi kết thúc phản hồi mới đẩy xuống tầng dưới để tối ưu thông lượng, làm mất hiệu ứng hiển thị tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng trò chuyện giữ TCP connection lâu và gửi heartbeat riêng, nhưng hệ thống giám sát chỉ kiểm tra trạng thái socket nên không phát hiện luồng xử lý ứng dụng đã đứng; nhóm phát triển phải xác định kiểm tra sống ở cấp phù hợp."
+        resolve: "Chuyển hệ thống giám sát và kiểm tra sống từ kiểm tra trạng thái socket ESTABLISHED hoặc TCP port sang cơ chế kiểm tra sức khỏe ở tầng ứng dụng (ví dụ endpoint /health hoặc lệnh Ping/Pong xử lý xuyên qua đúng thread pool/event loop của ứng dụng và trả về trạng thái thực tế sau tối đa vài giây), kết hợp ngắt kết nối nếu không nhận được Application Pong đúng hạn."
+        knowledge: "Trạng thái ESTABLISHED hoặc phản hồi TCP ACK/TCP Keepalive đều do kernel hệ điều hành tự xử lý ngay cả khi toàn bộ worker thread của ứng dụng bị deadlock hoặc bị treo do GC pause. Chỉ có thông điệp Ping/Pong được xử lý và phản hồi bởi chính luồng logic của ứng dụng mới chứng minh tiến trình đang thực sự sống và phục vụ được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Hệ thống bán hàng có packet capture cho thấy server đã ACK toàn bộ byte request nhưng ứng dụng không trả phản hồi vì đang chờ khóa cơ sở dữ liệu; đội SRE phải phân biệt tình trạng tầng TCP với thời gian xử lý ứng dụng."
+        resolve: "Dùng packet capture làm bằng chứng loại trừ lỗi đường mạng (chứng minh toàn bộ request đã tới server và được kernel ACK đầy đủ), chuyển hướng điều tra ngay sang tầng ứng dụng và cơ sở dữ liệu (kiểm tra Recv-Q trên socket server xem ứng dụng đã đọc request chưa, kiểm tra thread dump và pg_stat_activity/lock wait trên DB để giải tỏa giao dịch giữ khóa)."
+        knowledge: "TCP ACK xác nhận tầng vận chuyển đã chuyển giao thành công dữ liệu tới máy chủ đích, còn việc phản hồi chậm sau mốc ACK hoàn toàn thuộc về thời gian xử lý bên trong máy chủ (như ứng dụng bận chờ khóa DB, CPU bão hòa hoặc gọi dịch vụ ngoài bị treo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Truyền lại TCP (Retransmission), Duplicate ACK, Out-of-Order, SACK và RTO"
+    cases:
+      - index: 0
+        situation: "Trong mạng nhà máy có mất một phân đoạn TCP khi truyền file, dữ liệu vẫn đến đủ nhưng thời gian hoàn tất tăng mạnh; nhóm vận hành cần đọc dấu hiệu retransmission và độ trễ khôi phục."
+        resolve: "Phân tích file bắt gói bằng Wireshark (lọc tcp.analysis.retransmission và tcp.analysis.duplicate_ack) để xác định gói bị mất xảy ra ở pha nào (mất do nhiễu vật lý, lỗi cáp/switch port errors hay tắc nghẽn), kiểm tra xem phiên có kích hoạt được Fast Retransmit (3 DupACK) hay bị rơi vào chờ RTO dài hàng trăm mili-giây đến vài giây, sau đó xử lý lỗi đường truyền vật lý (kiểm tra CRC error trên cổng switch nhà máy) để chấm dứt mất gói."
+        knowledge: "Dù TCP tự động truyền lại bảo đảm toàn vẹn dữ liệu, mỗi lần mất gói đều kéo theo hai cái giá lớn: thời gian chờ phát hiện/khôi phục (từ 1 RTT với Fast Retransmit đến nhiều giây với RTO) và việc thuật toán kiểm soát nghẽn cắt giảm mạnh cửa sổ gửi (cwnd), làm tốc độ truyền file tụt sâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một client ghi nhận nhiều duplicate ACK khi truyền TCP qua đường truyền có mất gói, nhưng băng thông trung bình không giảm đều; đội mạng cần phân tích thời điểm phát hiện thiếu dữ liệu và thay đổi tốc độ gửi."
+        resolve: "Đọc đồ thị TCP Time-Sequence (Stevens graph) trong Wireshark tại thời điểm xuất hiện chuỗi 3 Duplicate ACK: xác nhận bên gửi kích hoạt Fast Retransmit gửi lại ngay phân đoạn bị thiếu và bước vào pha Fast Recovery (cắt giảm một nửa cwnd hoặc dùng thuật toán như Cubic/BBR điều chỉnh tốc độ) mà không phải chờ hết RTO. Điều tra nguyên nhân gây mất gói rải rác trên đường truyền để ổn định thông lượng."
+        knowledge: "Khi một phân đoạn bị mất nhưng các phân đoạn đến sau vẫn tới đích, bên nhận gửi lặp lại số ACK của phân đoạn cuối liên tiếp trước lỗ hổng (Duplicate ACK). Đủ 3 Duplicate ACK báo hiệu mất gói cục bộ nhưng đường mạng vẫn đang lưu thông, giúp bên gửi truyền lại nhanh (Fast Retransmit) và giảm tốc vừa phải thay vì sụt cwnd về 1 như khi hết RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Truyền tệp giữa hai trung tâm dữ liệu có các phân đoạn đến lệch thứ tự do nhiều đường truyền, công cụ bắt gói đánh dấu out-of-order dù không mất dữ liệu ứng dụng; nhóm SRE cần phân biệt đảo thứ tự với mất gói thật."
+        resolve: "Kiểm tra capture xem các phân đoạn đến lệch thứ tự có đến ngay sau đó trong vòng vài mili-giây mà không cần bên gửi phải thực hiện Retransmission (và nếu có hiện tượng kích hoạt nhầm Fast Retransmit vì ngưỡng 3 DupACK, bật RACK-TLP trên Linux hiện đại hoặc chuyển chính sách cân bằng tải ECMP sang băm theo đủ bộ 5-tuple của từng luồng TCP để các gói cùng một kết nối luôn đi trên cùng một đường vật lý)."
+        knowledge: "Out-of-order xảy ra khi các gói thuộc cùng kết nối đi qua các đường mạng có độ trễ khác nhau (ví dụ ECMP per-packet hoặc thiết bị mạng xử lý đa lõi không giữ thứ tự); dữ liệu không bị mất và bên nhận tự sắp xếp lại bằng sequence number. Khác với mất gói thật (chỉ được bù sau khi bên gửi phát lại), gói đảo thứ tự tới đích sớm với IP ID/thời gian gốc mà không có bản phát lại trước đó từ nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy chủ hỗ trợ TCP SACK và client liên tục nhận dữ liệu có khoảng trống, nhưng số byte truyền lại vẫn cao; đội kỹ thuật cần xem xét thương lượng option và hiệu quả khôi phục khi nhiều phân đoạn bị mất."
+        resolve: "Kiểm tra gói SYN và SYN-ACK trong packet capture xem cả hai đầu (và thiết bị trung gian) có thực sự thương lượng thành công SACK Permitted option hay bị firewall/proxy giữa đường xóa mất option này, đồng thời kiểm tra tỷ lệ mất gói liên tiếp xem mạng có đang bị burst packet loss quá nặng vượt khả năng bù cục bộ hoặc gặp SACK reordering/bug thiết bị hay không."
+        knowledge: "TCP Selective Acknowledgment (SACK) chỉ hoạt động khi cả hai đầu cùng bật tùy chọn SACK Permitted trong bước handshake để bên nhận báo chính xác các dải block đã nhận rời rạc sau lỗ hổng, giúp bên gửi chỉ truyền lại đúng những phân đoạn bị thiếu. Nếu thiếu thương lượng SACK từ một phía (hoặc thiết bị trung gian chặn mất), bên gửi rơi về cơ chế truyền lại tích lũy kém hiệu quả và gửi thừa nhiều dữ liệu đã đến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một kết nối TCP qua mạng vệ tinh có RTT biến thiên mạnh, nhiều lần retransmission timeout xuất hiện dù không thấy gói bị rớt rõ ràng; nhóm mạng cần đánh giá ước lượng RTT và cách bộ hẹn giờ ảnh hưởng phiên."
+        resolve: "Kiểm tra phân bố RTT và biến thiên RTT (RTTVAR) của đường vệ tinh: nếu độ trễ dao động đột ngột vượt ngưỡng RTO (SRTT + 4×RTTVAR) khiến bên gửi kích hoạt Spurious Retransmission Timeout, cần đảm bảo bật TCP Timestamps (RFC 7323) và F-RTO / Eifel detection (net.ipv4.tcp_frto = 2 trên Linux) để nhận diện truyền lại giả và khôi phục cwnd ngay lập tức, đồng thời cân nhắc tinh chỉnh pacing hoặc dùng PEP (Performance Enhancing Proxy) / QUIC tối ưu cho đường vệ tinh."
+        knowledge: "Bộ hẹn giờ RTO được TCP tính động từ giá trị RTT trung bình làm mượt (SRTT) cộng 4 lần độ lệch RTT (RTTVAR). Trên mạng vệ tinh hoặc không dây có độ trễ tăng vọt bất ngờ (delay spike), gói ACK chưa kịp quay về trước khi RTO hết hạn sẽ gây truyền lại giả (spurious timeout) làm bên gửi hiểu nhầm mạng nghẽn nặng và thu hẹp cwnd."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Client gửi dữ liệu lên server rồi mất gói ACK trên đường về, khiến phía gửi có thể truyền lại dù server đã nhận dữ liệu; đội phát triển cần hiểu cách TCP xử lý byte trùng và ý nghĩa đối với nghiệp vụ."
+        resolve: "Không cần viết logic khử byte trùng ở tầng ứng dụng cho các gói truyền lại bên trong cùng một kết nối TCP vì ngăn xếp TCP phía server tự động nhận biết dải sequence number đã nhận và bỏ qua phần byte trùng (chỉ trả lại gói ACK mới nhất xác nhận đã nhận đủ); tuy nhiên ở tầng ứng dụng vẫn phải dùng idempotency key để phòng trường hợp client timeout tạo kết nối TCP mới gửi lại yêu cầu."
+        knowledge: "Mọi phân đoạn TCP đều mang Sequence Number gắn chặt với vị trí byte trong luồng; nếu ACK bị mất trên đường về làm client truyền lại phân đoạn cũ trên cùng socket, tầng TCP của server thấy sequence number nằm sau con trỏ đã nhận (RCV.NXT) sẽ tự loại bỏ bản sao và không bao giờ đưa dữ liệu trùng vào receive buffer cho ứng dụng đọc hai lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống thanh toán mất phản hồi API và thử lại toàn bộ giao dịch qua kết nối TCP mới, dẫn đến hai lần tạo đơn dù đường truyền cũ đã ACK byte request; nhóm phát triển cần tách độ tin cậy TCP khỏi tính duy nhất nghiệp vụ."
+        resolve: "Áp dụng Idempotency Key duy nhất cho mỗi giao dịch thanh toán/tạo đơn (lưu kèm ràng buộc UNIQUE trên database ở máy chủ và gắn theo mã định danh ở client qua mọi lần retry): khi kết nối cũ đứt lúc chờ phản hồi và client mở kết nối TCP mới thử lại cùng idempotency key, máy chủ tra thấy giao dịch đã xử lý và trả lại kết quả cũ thay vì tạo đơn hàng thứ hai."
+        knowledge: "Cơ chế chống trùng bằng sequence number của TCP chỉ có hiệu lực trong phạm vi một kết nối TCP duy nhất. Một khi kết nối đó bị đứt và ứng dụng tạo socket TCP mới để thử lại yêu cầu, TCP coi đây là một luồng byte mới hoàn toàn không liên quan tới phiên cũ, nên tính duy nhất nghiệp vụ (exactly-once processing) bắt buộc phải bảo đảm ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng gửi một luồng dữ liệu lớn qua TCP trong mạng có mất gói rải rác, giao diện người dùng thấy dữ liệu về thành đợt thay vì liên tục; nhóm kỹ thuật cần phân tích tác động của thứ tự byte và chờ phân đoạn thiếu."
+        resolve: "Giảm tỷ lệ mất gói trên đường truyền (hoặc phân tách các thông điệp/tài nguyên độc lập qua nhiều luồng song song như HTTP/2 nhiều kết nối hoặc HTTP/3 QUIC đa luồng độc lập nếu cần giao diện phản hồi mượt khi mất gói), đồng thời đảm bảo cả hai phía bật TCP SACK và RACK để thu hẹp tối đa thời gian khôi phục từng lỗ hổng byte."
+        knowledge: "Vì TCP cam kết giao nhận dữ liệu đúng thứ tự tuyệt đối (in-order byte delivery), khi một phân đoạn ở byte N bị mất, toàn bộ các phân đoạn đến sau (từ N+1 trở đi) dù đã tới máy nhận an toàn vẫn phải nằm chờ trong hàng đợi out-of-order của kernel chứ chưa được đẩy lên cho ứng dụng đọc. Ngay khi phân đoạn N truyền lại đến nơi, toàn bộ khối dữ liệu chờ sau đó mới được giao lên cùng một lúc, tạo hiện tượng dữ liệu về theo từng đợt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đường truyền tới ứng dụng nhận phản hồi chậm ngay sau khi một packet bị mất, bản ghi cho thấy không có duplicate ACK đủ sớm để khôi phục nhanh; nhóm vận hành cần tìm hiểu các tình huống chờ bộ hẹn giờ truyền lại."
+        resolve: "Kiểm tra vị trí gói bị mất trong packet capture: nếu là gói cuối cùng của đợt truyền (tail loss — không còn gói nào gửi tiếp phía sau để kích thích bên nhận gửi 3 Duplicate ACK) hoặc cửa sổ gửi hiện tại quá nhỏ (< 4 phân đoạn), hãy bật Tail Loss Probe (TLP, net.ipv4.tcp_early_retrans) trên hệ điều hành hiện đại (đã mặc định bật trên Linux mới) để thăm dò sớm sau ~2 RTT thay vì chờ hết RTO dài, và cân nhắc tắt Delayed ACK quá dài nếu giao thức tương tác nhạy độ trễ."
+        knowledge: "Cơ chế Fast Retransmit truyền thống chỉ kích hoạt khi bên gửi nhận đủ 3 Duplicate ACK do các phân đoạn đến sau kích thích. Nếu gói bị mất là gói cuối của thông điệp (tail drop) hoặc số gói đang bay quá ít, sẽ không có đủ 3 Duplicate ACK và bên gửi buộc phải chờ hết bộ hẹn giờ RTO (tối thiểu thường 200ms–1s) mới truyền lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tỷ lệ truyền lại, xử lý byte trùng, đứt luồng sớm và Head-of-Line Blocking"
+    cases:
+      - index: 0
+        situation: "Một máy chủ ghi nhận số lần TCP retransmission tăng vào giờ cao điểm, nhưng lưu lượng ứng dụng không giảm nhiều vì số phiên đồng thời cũng tăng; nhóm SRE cần xây dựng chỉ số theo tỷ lệ và phân biệt tăng tải với suy giảm mạng."
+        resolve: "Không dùng số đếm tuyệt đối gói retransmission để cảnh báo suy giảm mạng; hãy chuẩn hóa thành tỷ lệ phần trăm TCP retransmission rate (TcpRetransSegs / TcpOutSegs × 100% từ nstat/node_exporter) kết hợp theo dõi đồng thời độ trễ p95/p99 của request ứng dụng và tỷ lệ sử dụng băng thông liên kết để phân biệt tăng tự nhiên theo lưu lượng với tắc nghẽn mạng thực sự."
+        knowledge: "Khi số lượng kết nối và tổng số gói tin gửi ra tăng gấp 5 lần vào giờ cao điểm, số gói truyền lại tuyệt đối tăng tương ứng là bình thường nếu tỷ lệ phần trăm truyền lại trên tổng số phân đoạn gửi đi (thường dưới 0.1%–0.5% trên mạng khỏe) vẫn ổn định và không kéo tăng độ trễ p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một thiết bị firewall vô tình chặn các segment TCP truyền lại có sequence number cũ, khiến phiên ngưng sau một lần mất gói; đội mạng cần đối chiếu sequence, ACK và chính sách kiểm tra trạng thái."
+        resolve: "Kiểm tra cấu hình TCP sequence checking / strict state enforcement trên firewall hoặc thiết bị IDS trung gian: đảm bảo chính sách stateful firewall cho phép dải sequence number hợp lệ nằm trong cửa sổ trượt đang mở (bao gồm các gói retransmission cho dữ liệu chưa được ACK) và sửa lỗi định tuyến bất đối xứng nếu firewall chỉ thấy một chiều gói tin nên hiểu sai trạng thái ACK/window."
+        knowledge: "Gói truyền lại TCP mang lại đúng dải Sequence Number đã gửi trước đó (nằm sau điểm đã gửi gần nhất nhưng vẫn ở phía trước số ACK mới nhất mà bên nhận đã xác nhận). Nếu firewall trung gian theo dõi sequence window bị lệch do mất đồng bộ hoặc bất đối xứng chiều ACK, nó có thể coi gói truyền lại là gói bất thường ngoài cửa sổ và chặn mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành đọc packet capture phía máy gửi và thấy gói retransmitted nhưng không có bản ghi tương tự ở server, cần xác định điểm mất gói hoặc cách công cụ bắt gói ghi lại traffic ở từng đầu."
+        resolve: "So sánh thời điểm và sequence number giữa hai file capture: nếu phía server không thấy cả gói gốc lẫn gói truyền lại, chứng tỏ gói đã bị đánh rơi trên đường mạng hoặc firewall trước khi tới card mạng server; còn nếu server thấy gói gốc và đã trả ACK nhưng client vẫn truyền lại thì gói ACK trên đường quay về đã bị mất giữa đường (hoặc vị trí bắt gói ở server đặt sau/trước nơi lọc gói trên host)."
+        knowledge: "Đọc packet capture trên một đầu duy nhất không thể phân biệt gói dữ liệu mất ở chiều đi với gói ACK mất ở chiều về. Đối chiếu cùng dải sequence number tại cả hai đầu (client và server) là phương pháp chuẩn để định vị chính xác chiều truyền bị mất gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một kết nối TCP phục hồi sau mất mạng ngắn bằng retransmission, nhưng ứng dụng dùng timeout ngắn hơn thời gian phục hồi nên tự đóng socket; nhóm phát triển cần thiết kế ngân sách thời gian chờ phù hợp."
+        resolve: "Xây dựng ngân sách thời gian chờ (timeout budget) ở ứng dụng lớn hơn độ trễ khôi phục TCP kỳ vọng (connect timeout và read timeout tối thiểu lớn hơn tổng vài lần RTT cộng ngưỡng RTO cơ sở, ví dụ 2–5 giây cho mạng ổn định hoặc cao hơn cho mạng di động/WAN), kết hợp cơ chế retry có backoff cho các thao tác idempotent nếu socket bị đóng sớm khi mạng gián đoạn lâu hơn SLA."
+        knowledge: "Khi mất gói xảy ra, TCP cần từ 1 RTT (Fast Retransmit) đến một hoặc nhiều chu kỳ RTO (hàng trăm mili-giây đến vài giây theo cấp số nhân backoff) để phát hiện và truyền lại thành công. Nếu read/socket timeout của ứng dụng đặt quá sát (ví dụ 100ms trên mạng WAN), ứng dụng sẽ tự ném ngoại lệ hủy socket ngay trong lúc tầng TCP đang khôi phục hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống xử lý stream dài qua TCP có nhiều lần kết nối lại khi mạng di động thay đổi, sau reconnect dữ liệu nghiệp vụ bị trùng ở điểm tiếp tục truyền; nhóm tích hợp cần xác định cách đánh dấu vị trí đã xử lý."
+        resolve: "Thiết kế giao thức truyền stream có khả năng tiếp tục lại (resumable protocol) bằng cách gắn số thứ tự bản tin hoặc offset dữ liệu ứng dụng đơn điệu tăng cho từng bản ghi, phía nhận phản hồi/lưu bền vị trí offset cuối cùng đã xử lý xong; khi kết nối lại trên TCP socket mới, client gửi lại từ offset tiếp theo (hoặc server khử trùng mọi bản ghi có offset <= last_committed_offset)."
+        knowledge: "TCP đảm bảo không trùng lặp byte chỉ trong một kết nối đơn lẻ; khi mạng di động đổi IP buộc phải đóng socket cũ và mở lại socket mới, những dữ liệu đã gửi ở cuối phiên cũ mà chưa kịp nhận xác nhận tầng ứng dụng rất dễ được gửi lại lần nữa trong phiên mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng ghi file từ xa ghi nhận byte TCP đến đúng thứ tự nhưng một số khối dữ liệu sai sau khi giải nén, gây tranh luận liệu lỗi thuộc mạng hay giao thức ứng dụng; nhóm kỹ thuật cần xác định bằng chứng ở từng lớp."
+        resolve: "Thực hiện kiểm tra đối chứng hai lớp: lấy mã băm (SHA-256) của khối byte thô đã gửi từ capture/buffer phía gửi so sánh với khối byte thô nhận được ngay sau recv() ở phía nhận. Nếu hai luồng byte trước khi giải nén hoàn toàn giống hệt nhau, có thể kết luận chắc chắn TCP và mạng truyền đúng và tập trung sửa lỗi ở bộ nén/giải nén, encoding, tràn bộ đệm hoặc đồng bộ luồng của ứng dụng (còn nếu sai lệch byte xảy ra trên đường mạng vượt qua kiểm tra 16-bit yếu của TCP checksum, bổ sung checksum mạnh/TLS ở tầng ứng dụng)."
+        knowledge: "TCP bảo đảm thứ tự và dùng checksum 16-bit (và khi kết hợp TLS thì có xác thực toàn vẹn mật mã AEAD gần như tuyệt đối), nên lỗi hỏng cấu trúc dữ liệu giải nén khi luồng byte đầu-cuối khớp nhau thường xuất phát từ lỗi ghi đè buffer ứng dụng, sai offset frame hoặc lỗi thư viện nén chứ không phải từ đường truyền TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng IoT truyền dữ liệu qua TCP nhưng thiết bị ngắt điện giữa lúc gửi, máy chủ nhận được một phần thông điệp rồi EOF; đội phát triển cần phân biệt bản ghi hoàn chỉnh với byte stream bị kết thúc sớm."
+        resolve: "Bắt buộc sử dụng đóng khung độ dài (Length-Prefixed) hoặc cấu trúc kết thúc tường minh (ví dụ ký tự kết thúc bản tin kèm checksum/CRC) cho mọi thông điệp từ thiết bị IoT; phía máy chủ chỉ chấp nhận giải mã và lưu bản ghi khi đã đọc đủ số byte khai báo trước lúc gặp EOF (hoặc lỗi timeout/RST), còn nếu gặp EOF khi đang đọc dở một thông điệp thì phải loại bỏ phần dữ liệu cụt (truncated frame) đó và ghi log cảnh báo thiết bị ngắt kết nối đột ngột."
+        knowledge: "Trong luồng byte TCP, tín hiệu EOF hay mất kết nối có thể xảy ra ở bất kỳ vị trí byte nào nếu thiết bị mất điện hoặc sập nguồn. Nếu máy chủ không kiểm tra tính đầy đủ của cấu trúc frame mà cứ đọc đến EOF rồi xử lý ngay, nửa thông điệp bị cắt cụt sẽ lọt vào hệ thống dưới dạng dữ liệu sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng video tải nội dung qua một TCP connection gặp head-of-line blocking khi mất một phân đoạn, dù các phần dữ liệu về sau đã đến mạng nhận; nhóm kiến trúc cần đánh giá tác động đến độ trễ trình phát."
+        resolve: "Đối với video theo yêu cầu (VOD/HLS/DASH), chia video thành các phân đoạn ngắn (2–4 giây), dùng Adaptive Bitrate (ABR) tự hạ chất lượng khi băng thông/mất gói tăng và giữ bộ đệm phát trước hợp lý; còn đối với phát trực tiếp độ trễ cực thấp (ultra-low latency) hoặc tương tác thời gian thực, cân nhắc chuyển sang HTTP/3 (QUIC với các stream độc lập không chặn chéo nhau ở tầng transport) hoặc WebRTC trên UDP."
+        knowledge: "Head-of-Line (HoL) Blocking ở tầng TCP xảy ra vì TCP chỉ cung cấp một luồng byte tuần tự duy nhất: một gói tin bị mất ở giữa buộc kernel bên nhận phải giữ lại toàn bộ các gói đến sau cho tới khi gói mất được truyền lại xong, làm trình phát video bị dừng hình dù phần khung hình tiếp theo đã có mặt trong RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hệ thống giao dịch có TCP ACK delay tăng trong khoảng ngắn, khiến nhóm vận hành tưởng máy nhận quá tải; đội SRE phải kiểm tra tương quan giữa lịch sử ACK và dữ liệu nhận thực sự."
+        resolve: "Đối chiếu biểu đồ thời gian gửi gói dữ liệu và thời điểm gửi ACK trong Wireshark (kiểm tra cờ PSH và chu kỳ 40ms–200ms cố định đặc trưng của Delayed ACK) cùng với trạng thái CPU, Recv-Q và TCP Receive Window của máy nhận: nếu Receive Window vẫn rộng, Recv-Q bằng 0 và các khoảng trễ ACK khớp đúng mốc 40ms/200ms khi bên nhận chưa có dữ liệu trả lời ngay, đây chỉ là cơ chế Delayed ACK bình thường chứ không phải server quá tải."
+        knowledge: "Theo RFC 1122/5681, cơ chế Delayed ACK cho phép bên nhận trì hoãn gửi gói ACK tối đa vài chục đến 200ms để chờ gom ACK cho gói thứ hai hoặc gửi kèm (piggyback) vào gói dữ liệu trả lời, giúp giảm số gói ACK trống trên mạng chứ không đồng nghĩa máy nhận bị treo hay nghẽn tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Flow Control (Receive Window), Socket Buffer, BDP và Bufferbloat"
+    cases:
+      - index: 0
+        situation: "Một máy khách truyền dữ liệu tốc độ cao nhưng server tiêu thụ chậm, TCP receive window giảm dần tới zero trong khi đường mạng ít mất gói; nhóm vận hành cần tìm tác nhân gây giới hạn ở phía nhận."
+        resolve: "Xác nhận đây là nút cổ chai điều khiển luồng (Flow Control) từ tiến trình nhận trên server chứ không phải do đường mạng: kiểm tra Recv-Q của socket trên server bằng ss -tn, sau đó dùng profiler/thread dump/metrics kiểm tra tiến trình server xem tại sao ứng dụng không gọi recv()/read() đủ nhanh (do xử lý đồng bộ nặng trên luồng đọc, nghẽn ghi đĩa/DB, hay GC pause) để tối ưu tăng tốc độ tiêu thụ hoặc đẩy dữ liệu sang hàng đợi/worker bất đồng bộ."
+        knowledge: "TCP Flow Control bảo vệ bộ nhớ của máy nhận bằng cách thông báo không gian trống còn lại trong receive buffer qua trường Window Size (rwnd). Khi ứng dụng server đọc dữ liệu ra khỏi socket chậm hơn tốc độ máy khách gửi tới, receive buffer đầy dần làm rwnd giảm về 0 (Zero Window), buộc máy khách phải ngừng gửi để tránh tràn bộ nhớ máy nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Thiết bị giám sát ghi zero-window probe định kỳ từ phía gửi nhưng ứng dụng máy nhận vẫn chạy, khiến tiến trình trao đổi kéo dài; đội kỹ thuật cần xác định nguyên nhân không giải phóng bộ đệm nhận."
+        resolve: "Kiểm tra trạng thái toàn bộ luồng của ứng dụng máy nhận xem có hiện tượng deadlock, nghẽn luồng đọc (ví dụ luồng đọc socket bị chặn vì đang cố ghi đồng bộ trả lại kết quả xuống cùng hoặc khác socket đang đầy Send-Q — TCP deadlock), hay luồng tiêu thụ đang chờ tài nguyên bên ngoài vô thời hạn, rồi tách riêng luồng đọc/ghi bất đồng bộ và đặt timeout cho mọi thao tác I/O nội bộ."
+        knowledge: "Khi máy nhận báo Zero Window (rwnd = 0), máy gửi ngừng truyền dữ liệu chính và định kỳ gửi gói thăm dò 1 byte (Zero-Window Probe) theo chu kỳ backoff để hỏi xem bộ đệm đã trống chưa. Nếu tiến trình máy nhận vẫn chạy nhưng luồng đọc socket bị treo hoặc kẹt chờ luồng khác, rwnd mãi bằng 0 khiến kết nối kéo dài ở trạng thái đóng băng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một máy chủ tăng kích thước receive buffer để cải thiện truyền file, nhưng ở tải nhiều kết nối đồng thời RAM sử dụng vượt dự báo; nhóm hệ thống cần cân nhắc kích thước buffer và số phiên song song."
+        resolve: "Không cấu hình cố định SO_RCVBUF/SO_SNDBUF khổng lồ cho mọi kết nối ở cấp ứng dụng (vì gọi setsockopt cố định sẽ tắt cơ chế tự động điều chỉnh kích thước đệm TCP auto-tuning của kernel); hãy để kernel tự quản lý bộ đệm động qua net.ipv4.tcp_rmem / tcp_wmem (với giá trị default nhỏ như 87KB và max chỉ cấp phát khi lưu lượng thực sự cần), đồng thời tính toán tổng giới hạn net.ipv4.tcp_mem và giới hạn số kết nối tối đa phù hợp với RAM vật lý."
+        knowledge: "Mỗi kết nối TCP đang mở có thể tiêu tốn lượng RAM kernel lên tới giá trị cấu hình receive + send buffer nếu truyền dữ liệu tích cực. Cấp phát buffer tĩnh lớn trên hàng chục nghìn kết nối đồng thời làm mức sử dụng RAM nhân với số phiên và có thể gây cạn bộ nhớ nhân hệ điều hành; cơ chế TCP buffer auto-tuning chỉ mở rộng đệm cho các phiên tốc độ cao thực sự cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống sao chép dữ liệu giữa hai khu vực có băng thông cao nhưng RTT lớn, cửa sổ TCP nhỏ khiến thông lượng kém; đội SRE cần đo băng thông, RTT và giới hạn dữ liệu đang truyền chưa được ACK."
+        resolve: "Đo RTT và băng thông đường truyền bằng iperf3, tính giá trị Bandwidth-Delay Product (BDP = Bandwidth × RTT) và kiểm tra xem giới hạn bị nghẽn bởi rwnd (thiếu TCP Window Scaling hoặc tcp_rmem/tcp_wmem max nhỏ hơn BDP) hay cwnd (mất gói nhẹ trên đường RTT lớn làm loss-based congestion control cắt cửa sổ). Mở rộng giới hạn max của tcp_rmem/tcp_wmem >= 2×BDP, bật window scaling và cân nhắc dùng BBR hoặc truyền nhiều luồng song song."
+        knowledge: "Để lấp đầy một đường ống có băng thông lớn và độ trễ cao (Long Fat Network - LFN), lượng dữ liệu tối đa chưa được ACK nằm trên đường truyền (in-flight bytes) bắt buộc phải đạt ít nhất bằng BDP. Nếu cửa sổ TCP nhỏ hơn BDP, bên gửi truyền xong một cửa sổ nhỏ rồi phải ngồi chờ hết 1 RTT mới được gửi tiếp, làm phần lớn băng thông liên kết bị bỏ trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai client cùng truyền dữ liệu qua một đường mạng bị nghẽn, một client chiếm gần hết băng thông còn client kia giảm tốc mạnh; nhóm mạng cần phân tích thuật toán congestion control và khả năng chia sẻ đường truyền."
+        resolve: "Kiểm tra sự khác biệt giữa hai client về RTT, thuật toán congestion control đang dùng (như BBR đối đầu Cubic, hoặc một bên dùng nhiều kết nối TCP song song hơn bên kia) và cấu hình hàng đợi trên router tắc nghẽn; áp dụng quản lý hàng đợi công bằng tại nút cổ chai (như FQ-CoDel / CAKE trên router/gateway) và đồng bộ thuật toán kiểm soát nghẽn hoặc giới hạn tốc độ (traffic shaping) công bằng giữa hai luồng."
+        knowledge: "Các thuật toán kiểm soát nghẽn tăng tốc theo chu kỳ RTT (luồng có RTT ngắn hơn tăng cwnd nhanh hơn luồng RTT dài) và phản ứng khác nhau trước mất gói/độ trễ (như Cubic dựa theo mất gói còn BBR dựa theo ước lượng băng thông-độ trễ), nên trên cùng một hàng đợi FIFO đơn giản, một luồng có thể chiếm ưu thế áp đảo băng thông so với luồng kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm ứng dụng đổi thuật toán congestion control của TCP trên máy chủ, độ trễ P99 giảm nhưng tỷ lệ retransmission tăng; đội SRE phải thiết kế phép đo để xác định hiệu quả trên nhiều loại đường mạng."
+        resolve: "Thực hiện thử nghiệm A/B có đối chứng trên nhiều phân khúc đường mạng khác nhau (LAN RTT thấp, WAN ổn định, mạng di động mất gói/jitter cao), đo đồng thời bộ chỉ số đầy đủ gồm: goodput thực tế, độ trễ p50/p95/p99 của tầng ứng dụng, tỷ lệ TCP retransmission và tính công bằng khi chạy song song với các luồng Cubic hiện có; chỉ triển khai rộng thuật toán mới (như BBR) cho các phân khúc chứng minh cải thiện hiệu năng tổng thể mà không gây mất gói quá mức cho các luồng lân cận."
+        knowledge: "Một số thuật toán kiểm soát nghẽn (ví dụ BBR đời đầu khi đi qua nút cổ chai có hàng đợi nông) chủ động thăm dò băng thông cao hơn mức khả dụng hoặc ít nhường bước trước mất gói hơn Cubic, giúp giảm xếp hàng độ trễ (bufferbloat) nhưng có thể làm tăng tỷ lệ gói rơi/truyền lại tại bộ đệm nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Khi bắt đầu truyền file lớn, tốc độ TCP tăng dần rồi ổn định, nhưng bộ phận kinh doanh muốn đạt băng thông tối đa ngay từ giây đầu; nhóm kỹ thuật cần phân tích quá trình tăng tốc của kết nối mới."
+        resolve: "Giải thích giới hạn vật lý của giai đoạn Slow Start khi mở kết nối TCP mới nhằm tránh làm sập đường truyền khi chưa biết công suất mạng; để giảm thời gian làm nóng trên thực tế, hãy tái sử dụng các kết nối TCP dài hạn đã mở sẵn (persistent connection / connection pooling với HTTP/2 hoặc keep-alive) để bỏ qua bước handshake và tận dụng trạng thái cửa sổ đã mở rộng, hoặc kiểm tra hệ thống chạy trên Linux hiện đại có bật initcwnd=10 và cân nhắc vô hiệu hóa tcp_slow_start_after_idle = 0 nếu dùng kết nối giữ lâu."
+        knowledge: "Mọi kết nối TCP mới đều phải bắt đầu từ Initial Congestion Window (IW, thường 10 MSS) và tăng gấp đôi sau mỗi RTT trong pha Slow Start cho tới khi đạt băng thông liên kết hoặc chạm ngưỡng tắc nghẽn. Trên các tệp tải ngắn hoặc kết nối mở mới liên tục, phần lớn thời gian truyền diễn ra ngay trong pha Slow Start chưa kịp đạt hết tốc độ đường dây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đường WAN bị bufferbloat khi chạy backup, tốc độ truyền tệp cao nhưng các request API nhỏ bị chậm hàng giây; đội mạng phải đối chiếu hàng đợi mạng, RTT và hành vi điều khiển nghẽn."
+        resolve: "Bật Active Queue Management (AQM như FQ-CoDel hoặc CAKE) kết hợp traffic shaping đặt giới hạn hơi thấp hơn tốc độ đường truyền thật một chút tại router biên WAN để giữ hàng đợi luôn nông và tách riêng các luồng nhỏ không bị kẹt sau luồng backup lớn; đồng thời áp dụng QoS ưu tiên lưu lượng API tương tác và giới hạn tốc độ (rate-limit) hoặc chuyển sang thuật toán kiểm soát nghẽn nhạy độ trễ (như BBR) cho job backup."
+        knowledge: "Bufferbloat xảy ra khi thiết bị mạng có bộ đệm quá lớn kết hợp với thuật toán congestion control dựa trên mất gói (như Cubic): luồng backup liên tục bơm dữ liệu làm đầy cứng hàng đợi bộ đệm trước khi có gói nào bị rớt để kích hoạt giảm tốc, khiến mọi gói tin API nhỏ đi chung đường phải xếp hàng chờ hàng giây trong bộ đệm phình to."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Congestion Control, phân biệt Flow vs Congestion Control và cân bằng độ trễ"
+    cases:
+      - index: 0
+        situation: "Ứng dụng gửi file nén lớn làm các phiên TCP trên cùng máy tăng retransmission, trong khi đồ thị CPU chưa đạt giới hạn; nhóm SRE cần xác định tắc nghẽn liên kết hoặc điểm cuối."
+        resolve: "Kiểm tra băng thông thực tế trên giao diện mạng (sar -n DEV / ifstat), bộ đếm rớt gói ở ring buffer/qdisc của card mạng (ethtool -S, tc -s qdisc) và kết quả mtr tới máy đích để xác định xem đường truyền uplink từ máy chủ đã chạm trần băng thông hay bộ đệm qdisc/switch đang bị tràn do luồng file nén đẩy quá tải; áp dụng giới hạn tốc độ (pacing/rate limit) hoặc QoS cho tác vụ gửi file lớn."
+        knowledge: "Việc truyền dữ liệu lớn qua NIC tốc độ cao tận dụng DMA và offload nên không tốn nhiều CPU, nhưng vẫn có thể bão hòa 100% băng thông đường uplink hoặc hàng đợi đầu ra (txqueuelen/switch port buffer), gây mất gói và tăng retransmission cho mọi phiên TCP khác đi chung liên kết đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong mạng dữ liệu di động, tốc độ tải xuống thay đổi nhanh khi người dùng di chuyển, TCP connection mất thời gian tăng tốc lại sau mỗi lần suy giảm; nhóm kỹ thuật cần đánh giá độ ổn định của đường truyền và phản ứng kiểm soát nghẽn."
+        resolve: "Trên các kết nối hướng tới người dùng di động, cân nhắc bật TCP BBR ở phía server để ước lượng băng thông thực theo cửa sổ trượt thay vì cắt đôi cwnd cứng nhắc mỗi khi mạng di động mất gói tạm thời do chuyển trạm (handover) hoặc nhiễu vô tuyến, đồng thời sử dụng Adaptive Bitrate / kích thước chunk hợp lý hoặc HTTP/3 QUIC hỗ trợ chuyển đổi mạng mượt mà (connection migration)."
+        knowledge: "Các thuật toán kiểm soát nghẽn truyền thống (Reno/Cubic) giả định mọi mất gói đều do tắc nghẽn bộ đệm nên cắt giảm mạnh cwnd sau mỗi lần nhiễu vô tuyến trên mạng di động, dẫn đến thời gian phục hồi chậm khi băng thông thực tế mở lại ngay sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một máy chủ nhận dữ liệu qua TCP nhanh nhưng ứng dụng xử lý từng bản ghi chậm khiến cửa sổ nhận thu hẹp, nhóm vận hành lại định tăng băng thông Internet; cần xác định giới hạn thực nằm ở flow control hay congestion control."
+        resolve: "Dùng packet capture chứng minh cho đội vận hành thấy trường TCP Window Size (rwnd) do chính máy chủ đích quảng bá giảm dần về mức rất thấp hoặc bằng 0 và Recv-Q trên socket server luôn đầy, trong khi tỷ lệ mất gói/retransmission gần như bằng 0; do đó hủy kế hoạch nâng băng thông Internet vô ích và tập trung tối ưu tốc độ đọc/xử lý bản ghi trên máy chủ nhận."
+        knowledge: "Flow Control (giới hạn bởi Receive Window rwnd do bên nhận công bố) bảo vệ tốc độ tiêu thụ của ứng dụng nhận, còn Congestion Control (giới hạn bởi Congestion Window cwnd do bên gửi ước lượng) bảo vệ sức chứa của đường mạng. Tăng băng thông đường truyền hoàn toàn không cải thiện được tốc độ khi nút cổ chai là flow control do ứng dụng nhận xử lý chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Truyền dữ liệu giữa hai trung tâm qua TCP có tốc độ thấp, phía gửi còn dữ liệu chờ nhưng trace cho thấy receive window rộng và ít mất gói; đội mạng cần kiểm tra giới hạn tốc độ do congestion window và đường truyền."
+        resolve: "Kiểm tra kích thước Send Buffer (net.ipv4.tcp_wmem / SO_SNDBUF) trên máy gửi và kích thước Congestion Window thực tế của socket (lệnh ss -ti hiển thị cwnd, pacing_rate, rtt, bytes_acked): nếu receive window rộng nhưng cwnd không tăng được (hoặc bị giới hạn bởi ứng dụng không ghi kịp / Send-Q luôn thấp / pacing thấp / app-limited), kiểm tra xem luồng có bị bóp băng thông ở thiết bị trung gian (policer/shaper làm tăng RTT hoặc drop nhẹ) hay bị giới hạn bởi SO_SNDBUF nhỏ."
+        knowledge: "Tốc độ truyền thực tế bị chặn bởi giá trị nhỏ nhất trong ba yếu tố: kích thước Send Buffer ứng dụng, Receive Window (rwnd) của bên nhận, và Congestion Window (cwnd) của bên gửi. Khi rwnd rộng và mất gói ít nhưng tốc độ vẫn thấp, cần xem ss -ti để phân biệt giới hạn nằm ở send buffer cục bộ hay cwnd."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội kỹ thuật thấy TCP window size trong packet capture nhỏ hơn cấu hình socket buffer, nhưng hai bên đã thương lượng window scale; cần xác định cách đọc giá trị cửa sổ và hệ số thương lượng."
+        resolve: "Kiểm tra lại gói SYN và SYN-ACK của đúng phiên kết nối đó để lấy giá trị Shift Count (Window Scale factor) của mỗi bên, sau đó nhân giá trị trường Window 16-bit thô trong header TCP của các gói sau với 2^(shift_count) (hoặc mở tính năng Calculate Window Size tự động trong Wireshark sau khi đã bắt đủ gói handshake đầu phiên) để có kích thước Receive Window thực tế tính bằng byte."
+        knowledge: "Trường Window Size trong header TCP chỉ rộng 16 bit (giá trị tối đa 65.535), nên giá trị thực tế luôn bằng (raw_window << shift_count) đã thương lượng lúc handshake. Nếu bắt gói giữa chừng mà thiếu SYN/SYN-ACK đầu phiên, công cụ phân tích không biết hệ số shift_count nên chỉ hiển thị con số thô nhỏ hơn thực tế rất nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ backup dùng nhiều kết nối TCP song song để tăng thông lượng, khiến đường WAN quá tải và ảnh hưởng giao dịch thanh toán; nhóm vận hành phải thiết kế giới hạn số phiên và ngân sách băng thông."
+        resolve: "Giới hạn chặt số lượng luồng song song tối đa và đặt trần băng thông (rate limiting / QoS shaping) cho dịch vụ backup thấp hơn tổng dung lượng WAN để luôn chừa phần dự phòng an toàn cho lưu lượng thanh toán, đồng thời bật phân loại lưu lượng QoS (DSCP + priority queueing) trên router WAN ưu tiên tuyệt đối các giao dịch thanh toán thời gian thực trước lưu lượng backup nền."
+        knowledge: "Mỗi kết nối TCP song song giành một phần băng thông riêng tại nút cổ chai (N kết nối song song có xu hướng chiếm gấp N lần băng thông so với một kết nối đơn lẻ). Không kiểm soát số luồng và QoS sẽ khiến các luồng nền làm ngập hàng đợi WAN và đẩy độ trễ của các giao dịch nhạy cảm tăng vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Sau khi giảm kích thước socket send buffer, độ trễ một số thao tác nhỏ thấp hơn nhưng throughput chuyển file lớn giảm; đội phát triển cần đo cả băng thông và độ trễ trên các kiểu tải."
+        resolve: "Phân tách hai loại lưu lượng thay vì ép một kích thước buffer cố định cho cả hai: với luồng tương tác nhỏ nhạy độ trễ, giữ gửi nhỏ, bật TCP_NODELAY và tránh xếp hàng sâu trong send buffer (hoặc chỉnh TCP_NOTSENT_LOWAT trên Linux); với luồng truyền file lớn cần băng thông cao, dùng socket/kết nối riêng cho phép kernel auto-tuning mở rộng send buffer đủ lớn theo BDP."
+        knowledge: "Send buffer quá lớn cho phép ứng dụng đổ nhiều dữ liệu chờ gửi dẫn đến hiệu ứng xếp hàng cục bộ (tăng độ trễ phát đi cho các thông điệp nhỏ ưu tiên — local bufferbloat), trong khi send buffer quá nhỏ dưới mức BDP lại không giữ đủ lượng dữ liệu đang bay trên mạng để đạt thông lượng tối đa khi truyền file lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống điều khiển robot cần gửi lệnh rất nhỏ nhưng quan trọng, ứng dụng chọn TCP để giữ thứ tự rồi gặp độ trễ tăng khi một segment mất; nhóm kiến trúc cần cân nhắc yêu cầu độ tin cậy, thứ tự và hạn phản hồi."
+        resolve: "Đánh giá kỹ bản chất lệnh điều khiển: nếu lệnh sau thay thế hoàn toàn lệnh trước và phải tới trong thời hạn vài chục mili-giây (bỏ qua lệnh cũ trễ), chuyển sang giao thức trên nền UDP (gắn sequence number để bỏ qua gói cũ đến muộn, hoặc lặp lại gói quan trọng với FEC/ACK nhanh); nếu mọi lệnh rời rạc đều bắt buộc thực hiện tuần tự không thể bỏ qua thì vẫn giữ kết nối tin cậy nhưng bổ sung đường dự phòng chất lượng cao/QoS ưu tiên hoặc kiểm soát an toàn ở robot (watchdog dừng khẩn cấp khi quá hạn phản hồi)."
+        knowledge: "TCP đảm bảo tin cậy tuyệt đối và đúng thứ tự, đồng nghĩa nó chấp nhận trì hoãn vô hạn việc giao các lệnh mới cho tới khi lệnh cũ bị mất được truyền lại thành công (Head-of-Line blocking). Trong hệ thống điều khiển thời gian thực cứng, một gói tin đến quá muộn vượt deadline thường vô giá trị và thậm chí nguy hiểm nếu kéo trễ theo các lệnh điều khiển tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Vòng đời đóng kết nối TCP (FIN, RST, CLOSE_WAIT, TIME_WAIT) và Keepalive"
+    cases:
+      - index: 0
+        situation: "Máy chủ IoT duy trì kết nối TCP hàng ngày, nhưng sau khi NAT xóa trạng thái trong lúc thiết bị không gửi dữ liệu, phiên tưởng còn mở ở cả hai đầu; nhóm phát triển cần xác định cách phát hiện đường truyền đã mất."
+        resolve: "Bổ sung gói heartbeat/ping-pong định kỳ ở tầng ứng dụng (ví dụ chu kỳ 30–60 giây, ngắn hơn timeout của mọi bảng NAT trung gian) kèm read timeout phía server và client để tự động phát hiện phiên chết và tái kết nối chủ động, kết hợp tinh chỉnh TCP keepalive ngắn hơn ngưỡng NAT nếu cần giữ trạng thái ở tầng vận chuyển."
+        knowledge: "Khi hai đầu đều im lặng không trao đổi dữ liệu, không có gói tin nào đi qua NAT để làm mới timer, nên NAT gateway xóa ánh xạ phiên âm thầm mà không gửi thông báo FIN hay RST cho hai đầu. Cả client và server vẫn hiển thị trạng thái ESTABLISHED (half-open connection) cho tới khi một bên cố gửi dữ liệu mới hoặc hết ngưỡng keepalive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng dùng TCP keepalive mặc định của hệ điều hành để kiểm tra peer nhưng không phát hiện mất mạng trong thời hạn SLA vài phút; đội kỹ thuật cần phân biệt keepalive hệ thống và heartbeat ứng dụng."
+        resolve: "Cấu hình cơ chế Heartbeat (Ping/Pong) ở tầng ứng dụng với chu kỳ vài giây đến vài chục giây phù hợp SLA (hoặc tinh chỉnh tham số socket TCP_KEEPIDLE, TCP_KEEPINTVL, TCP_KEEPCNT riêng cho socket nếu chỉ muốn dò tầng mạng ở ngưỡng ngắn hơn), kết hợp setSoTimeout / read timeout cho phản hồi Pong để phát hiện cả đứt mạng lẫn treo tiến trình ứng dụng đối tác."
+        knowledge: "Thông số TCP Keepalive mặc định của hệ điều hành (như Linux mặc định tcp_keepalive_time = 7200 giây tức 2 giờ, cộng thêm 9 lần probe cách nhau 75 giây) hoàn toàn quá chậm cho các SLA vài phút, và TCP keepalive chỉ kiểm tra kernel máy kia còn sống chứ không kiểm tra được tiến trình ứng dụng đã bị treo hay chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm backend thấy số socket ở trạng thái CLOSE_WAIT tăng dần theo thời gian sau khi phía khách đóng kết nối, gây hết file descriptor; cần xác định trách nhiệm đóng socket và vòng đời tiến trình."
+        resolve: "Rà soát mã nguồn server tại các chỗ đọc/mượn socket và HTTP client: xác định nơi không gọi close() trong khối finally / try-with-resources sau khi đọc thấy EOF (hoặc giữ tham chiếu socket bị rò rỉ trong map/pool), bổ sung đóng socket chắc chắn khi read() trả về EOF hoặc xảy ra ngoại lệ, và đặt idle/read timeout hợp lý để không bao giờ kẹt tiến trình trước khi đóng socket."
+        knowledge: "Trạng thái CLOSE_WAIT xuất hiện trên máy chủ sau khi đã nhận được gói FIN từ phía client và kernel đã gửi ACK lại cho client, nhưng bản thân tiến trình ứng dụng trên máy chủ chưa gọi hàm close() trên socket đó để gửi gói FIN chiều ngược lại. CLOSE_WAIT tích tụ tăng dần là dấu hiệu kinh điển của lỗi rò rỉ socket (socket leak) trong code ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API dùng nhiều kết nối TCP ngắn, phía client có hàng chục nghìn socket ở TIME_WAIT sau giờ cao điểm và đôi lúc không mở được phiên mới; đội vận hành phải đánh giá vòng đời cổng tạm và tái sử dụng kết nối."
+        resolve: "Chuyển kiến trúc gọi API sang tái sử dụng kết nối lâu dài bằng Connection Pool / HTTP Keep-Alive (hoặc gRPC/HTTP/2 multiplexing) để loại bỏ việc đóng-mở TCP liên tục; đồng thời nới rộng dải ip_local_port_range và bật tcp_tw_reuse = 1 trên máy client khi cần xử lý mật độ kết nối chiều đi cao, hoặc phân bổ thêm IP nguồn cho client nếu mở kết nối tới một đích duy nhất quá lớn."
+        knowledge: "Bên nào chủ động đóng kết nối trước (gửi gói FIN đầu tiên) sẽ giữ trạng thái TIME_WAIT trong 2×MSL (~60 giây trên Linux) để bảo vệ mạng khỏi các gói tin trễ từ phiên cũ. Nếu client đóng hàng chục nghìn kết nối ngắn tới cùng một IP:port đích trong vòng 1 phút, toàn bộ ephemeral port của client bị khóa trong TIME_WAIT gây cạn cổng mở phiên mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Máy chủ nhận FIN từ client nhưng còn dữ liệu phải gửi, trong khi client đóng toàn bộ socket và không chờ phản hồi cuối; nhóm phát triển cần xác định trình tự đóng kết nối hai chiều."
+        resolve: "Sửa mã nguồn phía client để chỉ đóng chiều gửi bằng shutdownOutput() / shutdown(SHUT_WR) sau khi gửi hết yêu cầu, giữ chiều nhận mở để đọc cho tới khi nhận được EOF (FIN từ server) sau khi server truyền xong phản hồi cuối cùng rồi mới gọi close() giải phóng hoàn toàn socket (hoặc tốt hơn là dùng giao thức ứng dụng có framing độ dài rõ ràng để đọc hết phản hồi trước khi đóng kết nối)."
+        knowledge: "Đóng kết nối chuẩn của TCP gồm 4 bước (two-way FIN/ACK) cho phép hai chiều đóng độc lập: phía client gọi close() toàn bộ socket ngay sau khi gửi xong làm hệ điều hành thu hồi descriptor; nếu dữ liệu từ server tới sau khi socket đã close(), client sẽ trả về TCP RST làm hủy bỏ dữ liệu phản hồi cuối chưa kịp đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một chương trình truyền file đóng socket ngay sau write cuối, bên nhận đôi lúc thiếu dữ liệu và thấy RST thay vì FIN; đội kỹ thuật cần kiểm tra hành vi đóng socket và dữ liệu chưa gửi hết."
+        resolve: "Kiểm tra tùy chọn socket SO_LINGER trên bên gửi (tuyệt đối không đặt SO_LINGER với l_onoff=1 và l_linger=0 vì nó ép hủy kết nối bằng RST và vứt bỏ dữ liệu chưa gửi trong send buffer), không đóng cưỡng bức tiến trình trước khi đẩy hết dữ liệu, hoặc tốt hơn là chờ nhận xác nhận ứng dụng (hoặc FIN từ bên nhận sau khi bên nhận đọc đủ độ dài file) trước khi gọi close()."
+        knowledge: "Cấu hình SO_LINGER(on, 0) buộc kernel hủy bỏ ngay lập tức các dữ liệu còn nằm trong send buffer chưa được ACK và gửi gói TCP RST thay cho quy trình đóng êm FIN, làm bên nhận mất phần đuôi dữ liệu chưa kịp truyền sang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng tải bản ghi qua TCP chờ peer kết thúc truyền nhưng server luôn giữ kết nối mở cho yêu cầu tiếp theo, khiến client chờ vô hạn; nhóm tích hợp cần xác định tín hiệu kết thúc thông điệp và kết thúc kết nối."
+        resolve: "Bổ sung ranh giới kết thúc thông điệp tường minh ở tầng giao thức ứng dụng (như trường Content-Length, Transfer-Encoding: chunked, prefix độ dài bản ghi hoặc bản tin END_OF_BATCH) để client nhận biết thời điểm hoàn tất một lượt tải bản ghi mà không phải chờ đóng kết nối TCP (EOF), giữ nguyên kết nối mở phục vụ tái sử dụng cho lượt yêu cầu tiếp theo."
+        knowledge: "Trong kết nối dài hạn (persistent connection / keep-alive), việc truyền xong một thông điệp hoàn toàn khác với việc đóng kết nối TCP: server không gửi FIN sau mỗi response nên client nào đọc theo kiểu đợi EOF (read đến khi trả 0/-1) sẽ bị treo vô hạn ngay sau khi nhận xong bản ghi cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Sau khi triển khai tính năng hủy yêu cầu, server chủ động gửi RST cho kết nối TCP đang truyền dữ liệu, làm client mất cả phản hồi hợp lệ đã nhận trước đó; nhóm lập trình cần phân tích tác động của cách đóng phiên."
+        resolve: "Khi cần hủy một yêu cầu hoặc từ chối êm, ưu tiên gửi thông điệp báo hủy/lỗi có cấu trúc ở tầng ứng dụng (ví dụ khung HTTP/2 RST_STREAM hoặc bản tin lỗi JSON) rồi đóng kết nối bằng FIN chuẩn (close() thông thường không đặt SO_LINGER=0) sau khi đã đọc cạn/đợi dữ liệu đang truyền; chỉ dùng TCP RST trong tình huống khẩn cấp cần cắt kết nối hỏng hoặc chống tấn công."
+        knowledge: "Gói TCP RST là lệnh hủy bỏ thô bạo (abortive release): khi nhận được RST, ngăn xếp TCP phía client có thể xóa bỏ dữ liệu chưa kịp đọc trong receive buffer và ném ngay ngoại lệ Connection Reset cho ứng dụng, khiến client mất cả những phản hồi hợp lệ vừa tới trước đó vài mili-giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một server có số lượng kết nối FIN_WAIT_2 kéo dài bất thường khi giao tiếp với thiết bị cũ, nhưng không rõ bên nào chưa đóng nửa còn lại; đội SRE cần quan sát thứ tự FIN và trạng thái TCP."
+        resolve: "Kiểm tra packet capture cho một phiên bị kẹt ở FIN_WAIT_2 trên server: xác nhận server đã chủ động gọi close()/shutdown gửi FIN trước và đã nhận được ACK từ thiết bị cũ, nhưng thiết bị cũ (lỗi firmware hoặc không gọi close() sau khi đọc EOF) không bao giờ gửi lại gói FIN chiều về (nằm kẹt ở CLOSE_WAIT phía thiết bị). Đặt net.ipv4.tcp_fin_timeout hợp lý (ví dụ 30–60 giây) để kernel server tự dọn dẹp FIN_WAIT_2 nếu thiết bị không phản hồi, đồng thời khắc phục firmware thiết bị nếu có quyền."
+        knowledge: "FIN_WAIT_2 là trạng thái của bên đã chủ động gửi FIN và đã nhận được ACK, đang ngồi chờ phía đối diện hoàn tất đóng nửa còn lại bằng cách gửi FIN về. Khác với TIME_WAIT có bộ đếm cố định 2×MSL, một socket đóng nửa bằng shutdown(SHUT_WR) có thể giữ FIN_WAIT_2 rất lâu nếu bên kia quên gọi close() (trừ khi đã gọi close() đầy đủ để kích hoạt bộ đếm tcp_fin_timeout của kernel)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội vận hành nhìn thấy socket ESTABLISHED ở phía client nhưng máy chủ ứng dụng đã khởi động lại, yêu cầu mới chỉ timeout; nhóm kỹ thuật cần tìm cách xác nhận tình trạng peer thay vì chỉ dựa trên trạng thái cục bộ."
+        resolve: "Triển khai kiểm tra tính sống trước khi mượn kết nối từ pool hoặc heartbeat định kỳ kết hợp read timeout ngắn: khi client thực sự gửi một gói tin (kể cả probe nhỏ) lên socket cũ sau khi server đã khởi động lại, server mới không còn trạng thái socket đó sẽ trả về TCP RST (hoặc nếu server tắt hẳn không trả lời thì read timeout sẽ hết hạn), lúc đó client loại bỏ ngay socket hỏng và mở lại kết nối mới."
+        knowledge: "Trạng thái ESTABLISHED trong bảng socket của client chỉ phản ánh ký ức cục bộ của nhân client về phiên cũ trước đây; nếu server khởi động lại đột ngột mà không kịp gửi FIN (hoặc gói FIN/RST bị mất trên đường), client vẫn giữ trạng thái ESTABLISHED cho tới khi thực sự gửi gói dữ liệu/keepalive và bị peer trả RST hoặc hết thời gian chờ ACK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Bind Socket, Non-blocking/Event Loop, Connection Pool và Timeout trên đường truyền"
+    cases:
+      - index: 0
+        situation: "Hai ứng dụng dùng cùng cổng TCP ở hai địa chỉ IP khác nhau trên một host, sau thay đổi bind address một tiến trình không thể khởi động; nhóm kỹ thuật cần xác định phạm vi ràng buộc địa chỉ và cổng."
+        resolve: "Kiểm tra lệnh ss -tlpn | grep :<port> xem tiến trình kia đang lắng nghe ở 0.0.0.0:<port> (hoặc [::]:<port>) hay một IP cụ thể; cấu hình lại tiến trình đầu tiên chỉ bind tường minh vào đúng địa chỉ IP riêng của nó (ví dụ 10.0.1.10:8080) thay vì wildcard 0.0.0.0:8080 thì tiến trình thứ hai mới bind được vào IP còn lại (10.0.1.11:8080)."
+        knowledge: "Trong hệ điều hành, địa chỉ wildcard 0.0.0.0 (INADDR_ANY) đại diện cho tất cả mọi địa chỉ IP trên máy host đó. Do đó nếu một tiến trình đã bind 0.0.0.0:8080 thì mọi địa chỉ IP khác trên cùng host ở cổng 8080 đều bị coi là đã bị chiếm chỗ, ngăn tiến trình thứ hai khởi động với lỗi EADDRINUSE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ cần chạy nhiều worker nhận kết nối trên cùng một cổng TCP, nhưng lưu lượng không phân bố như mong muốn và có worker bị nghẽn; nhóm phát triển phải đánh giá cơ chế chia sẻ socket lắng nghe."
+        resolve: "Chuyển từ mô hình nhiều tiến trình dùng chung một socket kế thừa qua fork() (dễ bị phân bố lệch hoặc tranh chấp accept lock) sang bật tùy chọn SO_REUSEPORT để mỗi worker process tự mở một socket lắng nghe riêng trên cùng IP:port (kernel tự động băm phân phối kết nối đều theo 4-tuple và tách riêng Accept queue cho từng worker), hoặc dùng kiến trúc một acceptor phân phối công việc đều sang worker pool qua hàng đợi/eBPF."
+        knowledge: "Khi nhiều worker cùng gọi accept() trên một file descriptor chia sẻ duy nhất, sự cạnh tranh khóa ở Accept queue và đánh thức không đều làm một số worker nhận phần lớn kết nối hoặc gặp thundering herd. Tùy chọn SO_REUSEPORT cho phép mỗi worker có queue riêng ở nhân Linux và kernel phân tải kết nối đều ngay từ pha SYN/ACK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng Java sử dụng nonblocking TCP socket, đôi khi thao tác write trả ít byte hơn phần cần gửi và gói phản hồi bị thiếu cuối; nhóm lập trình cần xây dựng trạng thái gửi còn dở khi socket chưa sẵn sàng."
+        resolve: "Trong mã nguồn NIO non-blocking (SocketChannel.write(ByteBuffer)), không giả định một lần gọi write() sẽ ghi hết toàn bộ ByteBuffer; hãy kiểm tra buffer.hasRemaining() sau mỗi lần write(): nếu còn byte chưa ghi hết (do kernel send buffer đang đầy), lưu lại ByteBuffer đang gửi dở trong trạng thái của kết nối, đăng ký sự kiện SelectionKey.OP_WRITE trên Selector để ghi tiếp phần còn lại khi socket sẵn sàng ghi trở lại rồi mới hủy đăng ký OP_WRITE sau khi ghi xong."
+        knowledge: "Khác với blocking I/O sẽ dừng luồng chờ cho tới khi chép hết dữ liệu vào send buffer, hàm write() trên non-blocking socket chỉ chép tối đa phần không gian còn trống trong kernel send buffer tại thời điểm đó rồi trả về ngay số byte đã ghi (có thể ít hơn tổng chiều dài hoặc bằng 0). Bỏ qua phần remaining làm dữ liệu gửi đi bị cắt cụt âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một server dùng event loop nhận dữ liệu từ hàng chục nghìn socket TCP, một client gửi chậm từng byte khiến một worker xử lý lâu và ảnh hưởng các phiên khác; nhóm thiết kế cần cân bằng timeout và giới hạn tài nguyên."
+        resolve: "Tuyệt đối không dùng thao tác đọc chờ (blocking read) hay đợi đủ toàn bộ thông điệp bên trong callback của event loop thread; giữ event loop chỉ thực hiện đọc không chặn các byte sẵn có vào buffer riêng của từng kết nối và chỉ kích hoạt giải mã/xử lý khi đã tích đủ frame hoàn chỉnh. Đồng thời áp đặt idle read timeout, frame completion timeout và giới hạn kích thước buffer tối đa trên mỗi kết nối để ngắt sớm các client gửi chậm bất thường."
+        knowledge: "Sức mạnh của kiến trúc event loop (Netty/Node.js/Nginx) nằm ở việc một số ít luồng phục vụ hàng chục nghìn kết nối mà không bao giờ dừng chờ một client đơn lẻ. Nếu để một luồng event loop chờ đọc hoặc xử lý đồng bộ nặng cho một client chậm, toàn bộ các kết nối khác gắn trên cùng event loop đó đều bị treo theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng gửi lệnh qua TCP với nhiều socket trong pool, server chỉ cho phép số kết nối đồng thời giới hạn và từ chối thêm dù hầu hết socket đang rỗi; nhóm SRE cần phân tích kích thước pool và khả năng tái sử dụng."
+        resolve: "Tính toán lại ngân sách kết nối giữa tổng số replica client × kích thước max pool của mỗi replica sao cho luôn nằm dưới ngưỡng giới hạn max_connections của server; hạ minIdle/maxPoolSize xuống mức gọn đủ dùng theo thông lượng thực tế, bật timeout thu hồi kết nối nhàn rỗi dư thừa và cân nhắc nâng cấp giao thức sang multiplexing (như HTTP/2 hoặc gRPC cho phép hàng trăm request chạy song song trên một kết nối TCP duy nhất) nếu server hỗ trợ."
+        knowledge: "Connection pool giữ sẵn các kết nối TCP ở trạng thái ESTABLISHED tiêu tốn slot kết nối và bộ nhớ trên server ngay cả khi các kết nối đó hoàn toàn nhàn rỗi. Khi mở rộng số lượng instance client mà không giảm kích thước pool trên mỗi instance, tổng số socket nhàn rỗi vượt ngưỡng trần của server khiến các instance khác bị từ chối kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một load balancer cắt TCP connection sau thời gian idle ngắn hơn client pool, khiến lần gọi đầu sau một khoảng nghỉ thường lỗi rồi thử lại thành công; đội vận hành cần đối chiếu timeout ở các điểm trên đường."
+        resolve: "Đặt maxLifetime và idleTimeout của connection pool phía client nhỏ hơn ít nhất vài chục giây so với idle timeout của Load Balancer (hoặc bật keepalive kiểm tra định kỳ ở client ngắn hơn timeout của LB, chẳng hạn LB cắt ở 60s thì pool cắt idle ở 45s hoặc ping mỗi 20s), kết hợp kiểm tra hợp lệ kết nối hoặc tự động retry an toàn đối với thao tác idempotent khi gặp lỗi stale connection."
+        knowledge: "Khi Load Balancer hết idle timeout trước connection pool của client, LB âm thầm xóa bảng ánh xạ phiên hoặc gửi RST một phía mà client chưa đọc kịp khi socket đang nằm nhàn rỗi trong pool. Đến khi client mượn lại socket cũ đó để gửi request đầu tiên sau khoảng nghỉ, yêu cầu gặp lỗi kết nối đã đóng rồi lần thử lại mở socket mới thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Máy chủ ứng dụng dùng cùng một địa chỉ IP để kết nối đến nhiều dịch vụ, lượng kết nối outbound tăng khiến hết cổng nguồn tạm thời; nhóm hạ tầng phải xác định số kết nối theo bộ địa chỉ và cổng."
+        resolve: "Xác nhận xem các kết nối outbound có dồn phần lớn vào một vài cặp (IP đích, port đích) cố định hay không (vì giới hạn ~64K ephemeral port được tính theo từng bộ (src IP, dst IP, dst port)), sau đó bật connection pooling tái sử dụng kết nối, nới dải ip_local_port_range trên Linux, và nếu vẫn vượt ~60.000 kết nối đồng thời tới một đích duy nhất thì gắn thêm nhiều IP nguồn phụ trên máy chủ để xoay vòng IP nguồn."
+        knowledge: "Mỗi kết nối TCP được nhận diện duy nhất bằng bộ 4-tuple (src_ip, src_port, dst_ip, dst_port). Do đó một IP nguồn kết nối tới nhiều dịch vụ đích khác nhau không dùng chung giới hạn cổng, nhưng nếu mở hàng chục nghìn kết nối (hoặc giữ ở TIME_WAIT) tới cùng một (dst_ip, dst_port) thì sẽ cạn dải ephemeral port trên IP nguồn đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng đổi port dịch vụ trong lúc cập nhật nhưng health check chỉ kiểm tra tiến trình tồn tại, khiến client nhận connection refused; đội triển khai cần xác định cách quan sát socket lắng nghe theo phiên bản."
+        resolve: "Nâng cấp health check và readiness probe từ kiểm tra PID/tiến trình sang kiểm tra trực tiếp khả năng kết nối tới đúng IP:port mới đang LISTEN và phản hồi endpoint ứng dụng (ví dụ HTTP/TCP probe vào đúng cổng mục tiêu), đồng thời đảm bảo cấu hình cổng ở Service/Load Balancer được cập nhật đồng bộ với cấu hình cổng lắng nghe trong phiên bản mới trước khi chuyển lưu lượng."
+        knowledge: "Tiến trình hệ điều hành vẫn tồn tại (PID running) hoàn toàn không chứng minh tiến trình đó đang mở đúng cổng dịch vụ mong đợi. Nếu phiên bản mới đổi cổng lắng nghe mà health check không thử kết nối tới cổng cấu hình mới, bộ điều phối vẫn đánh dấu instance khỏe mạnh và đẩy traffic vào cổng cũ không có ai nghe (gây connection refused)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng phân phối nội dung dùng TCP qua proxy nhưng proxy đóng một chiều phiên khi upstream timeout, tạo nhiều kết nối nửa đóng; đội vận hành cần theo dõi trạng thái socket ở client, proxy và backend."
+        resolve: "Kiểm tra cấu hình proxy cho hành vi khi upstream timeout (chỉnh proxy đóng sạch toàn bộ hai chiều phiên kèm thông báo lỗi hoặc status chuẩn khi upstream quá hạn thay vì chỉ gửi FIN một chiều rồi bỏ lửng nửa còn lại), đồng thời theo dõi thống kê trạng thái socket (FIN_WAIT_2, CLOSE_WAIT) đồng thời trên cả ba lớp client, proxy và backend kèm thiết lập timeout dọn dẹp phiên nửa đóng hợp lý."
+        knowledge: "Vì proxy duy trì hai kết nối TCP tách biệt (Client-Proxy và Proxy-Backend), nếu proxy xử lý lỗi upstream không đồng bộ hoặc chỉ thực hiện shutdown một chiều, một trong hai đầu có thể bị treo ở trạng thái half-open/CLOSE_WAIT/FIN_WAIT_2 gây rò rỉ tài nguyên phiên trên proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "UDP Datagram thời gian thực, thứ tự, chống trùng lặp và Jitter"
+    cases:
+      - index: 0
+        situation: "Trò chơi nhiều người gửi tọa độ nhân vật 30 lần mỗi giây và ưu tiên dữ liệu mới hơn dữ liệu cũ, nhưng truyền qua TCP khiến vị trí hiện lên giật khi mất gói; nhóm thiết kế cần so sánh đánh đổi với datagram UDP."
+        resolve: "Chuyển luồng cập nhật trạng thái liên tục (tọa độ, góc nhìn) sang UDP (hoặc kênh datagram không tin cậy của WebRTC/QUIC) kết hợp gắn số thứ tự tăng dần (sequence/tick ID) cho mỗi datagram: phía nhận chỉ áp dụng datagram có sequence mới hơn trạng thái hiện tại và bỏ qua datagram cũ đến trễ mà không cần chờ truyền lại gói cũ đã lỗi thời."
+        knowledge: "Với dữ liệu trạng thái thay thế liên tục (state snapshot 30Hz), một gói tin cũ bị mất sẽ tự động trở nên lỗi thời sau 33ms khi gói tọa độ mới hơn được gửi đi. Dùng TCP buộc máy nhận dừng toàn bộ khung hình mới để chờ truyền lại gói tọa độ cũ (Head-of-Line blocking), gây giật hình rồi nhảy vọt vị trí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng gọi video gửi khung âm thanh bằng UDP nhưng các datagram có thể đến trễ hoặc không theo thứ tự, làm tiếng phát lại bị đứt; nhóm phát triển cần xác định cách xử lý thứ tự, thời hạn và dữ liệu thiếu."
+        resolve: "Sử dụng giao thức RTP trên nền UDP (gắn sequence number và media timestamp cho mỗi gói âm thanh), triển khai Jitter Buffer thích ứng ở phía nhận để sắp xếp lại thứ tự các datagram đến lệch trong một khoảng cửa sổ trễ nhỏ (ví dụ 20–80ms), áp dụng kỹ thuật che giấu mất gói (Packet Loss Concealment - PLC) hoặc FEC cho các gói không kịp đến trước thời hạn phát (playout deadline) và loại bỏ các gói đến quá muộn."
+        knowledge: "UDP không đảm bảo thứ tự và không giữ thời gian giao hàng đồng đều. Hệ thống âm thanh thời gian thực khắc phục bằng cách dùng sequence number để sắp xếp lại trong một jitter buffer có giới hạn thời gian: chấp nhận trễ cố định vài chục mili-giây để đổi lấy luồng phát mượt mà thay vì chờ vô hạn như TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cảm biến dùng UDP gửi bản tin một lần rồi không chờ phản hồi, sau vài giờ máy chủ thiếu một số phép đo mà phía gửi không phát hiện; đội tích hợp phải đánh giá mức tin cậy cần thiết ở tầng ứng dụng."
+        resolve: "Đánh giá tính quan trọng của phép đo: nếu phép đo mang tính lấy mẫu liên tục chấp nhận thỉnh thoảng rớt vài mẫu thì giữ nguyên UDP đơn giản; ngược lại, nếu bắt buộc không được mất phép đo nào (như chỉ số công tơ hay sự kiện giao dịch), phải tự xây dựng ở tầng ứng dụng cặp Sequence ID + bản tin Application ACK + hàng đợi thử lại ở cảm biến (hoặc chuyển sang TCP/MQTT/CoAP Confirmable)."
+        knowledge: "UDP là dịch vụ truyền tải nỗ lực tối đa (best-effort) không kết nối, không có ACK và không truyền lại tự động: hàm sendto() thành công trên cảm biến chỉ nghĩa là gói tin đã được đưa xuống card mạng, hoàn toàn không biết gói đó có bị mất trên đường truyền hay bị rơi tại bộ đệm nhận của máy chủ hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống điều khiển trò chơi gửi lệnh UDP giống nhau vài lần để tăng khả năng đến đích, nhưng server áp dụng cùng lệnh nhiều lần làm nhân vật di chuyển quá mức; nhóm lập trình cần xác định cơ chế phát hiện bản tin trùng."
+        resolve: "Gắn cho mỗi lệnh hành động một mã định danh tuần tự/duy nhất (command_id / sequence_number) trên mỗi phiên người chơi; phía server duy trì bộ nhớ cửa sổ các command_id đã xử lý gần đây (hoặc chỉ chấp nhận lệnh có ID lớn hơn last_processed_id và bỏ qua mọi bản sao trùng lặp hoặc lặp lại một cách lũy đẳng)."
+        knowledge: "Chiến lược gửi lặp nhiều bản sao (packet duplication) hoặc retry qua UDP giúp tăng xác suất đến đích khi mạng mất gói, nhưng nếu thiếu cơ chế khử trùng lặp theo ID ở tầng ứng dụng thì bên nhận sẽ thực thi lặp lại cùng một hành động mỗi lần nhận được bản sao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng tài chính dùng UDP để truyền bản tin giá có sequence number, một bản tin đến sau bản tin mới hơn khiến bảng giá quay ngược; nhóm phát triển phải xác định cách đánh giá độ mới và thứ tự datagram."
+        resolve: "Kiểm tra số sequence trên từng kênh/mã chứng khoán (symbol) trước khi cập nhật bảng giá: chỉ chấp nhận cập nhật khi incoming_seq > last_applied_seq (có xử lý tràn số nguyên wrap-around bằng số học modulo), và bỏ qua ngay bất kỳ datagram nào có sequence nhỏ hơn hoặc bằng giá trị đã áp dụng gần nhất (nếu phát hiện khoảng trống sequence quá ngưỡng cho phép thì đồng bộ lại snapshot qua kênh dự phòng TCP)."
+        knowledge: "UDP không có cơ chế tự động sắp xếp lại gói tin ở kernel như TCP nên các datagram đi qua hai tuyến mạng khác nhau có thể đến đích đảo thứ tự. Không kiểm tra đơn điệu của sequence number ở tầng ứng dụng khiến gói tin cũ đến muộn ghi đè lên giá mới hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng phát audio UDP nhận gói đúng thứ tự nhưng thời điểm đến dao động rất lớn khi mạng Wi-Fi đông người, khiến âm thanh giật; đội kỹ thuật cần đo jitter và chọn ngân sách phát lại."
+        resolve: "Đo phân phối độ trễ đến giữa các gói (inter-arrival jitter theo RFC 3550 hoặc qua iperf3 UDP / thống kê RTCP) trong giờ Wi-Fi cao điểm, từ đó thiết lập Adaptive Jitter Buffer tự động nới kích thước đệm phát lại theo mức jitter đo được (ví dụ từ 20ms lên 80–120ms khi Wi-Fi nhiễu) để hấp thụ độ dao động, đồng thời bật ưu tiên WMM/QoS cho luồng âm thanh trên mạng Wi-Fi nội bộ nếu kiểm soát được."
+        knowledge: "Ngay cả khi không mất gói và không đảo thứ tự, biến thiên thời gian đến (jitter) làm các gói lúc đến dồn dập lúc cách quãng xa nhau; nếu bộ phát phát ngay lập tức khi nhận gói mà không có jitter buffer đủ lớn hơn độ trễ lệch p99 của mạng, bộ giải mã audio sẽ bị đói dữ liệu (buffer underrun) và gây tiếng giật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một camera IP gửi video UDP trong mạng mất gói, ứng dụng muốn phục hồi khung nhưng gửi lại quá muộn sẽ không còn ích lợi; nhóm kiến trúc cần đánh giá phương án phục hồi với hạn thời gian thực."
+        resolve: "Áp dụng kết hợp Forward Error Correction (FEC — gửi kèm dữ liệu dư thừa mã sửa lỗi trong luồng để bên nhận tự tái tạo gói mất ngay không cần chờ 1 RTT hỏi lại) và NACK truyền lại có giới hạn thời gian (chỉ yêu cầu gửi lại nếu RTT < thời hạn trước lúc trình chiếu khung hình), kết hợp đặt khung I-frame định kỳ hợp lý để cắt chuỗi lỗi hình ảnh."
+        knowledge: "Khác với truyền lại vô điều kiện của TCP, luồng video thời gian thực có giới hạn trễ cứng (real-time deadline). Nếu thời gian hỏi-trả lời (RTT) lớn hơn ngân sách trễ cho phép, gói truyền lại đến nơi đã quá giờ phát nên hoàn toàn vô dụng; FEC cho phép phục hồi mất gói cục bộ chỉ với độ trễ bằng kích thước nhóm gói mà không cần khứ hồi mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "UDP Buffer Truncation, Fragmentation, Receive Queue Drop và Retry"
+    cases:
+      - index: 0
+        situation: "Hệ thống đo đạc UDP gửi một datagram gồm nhiều phép đo, nhưng phía nhận chỉ cấp buffer nhỏ khiến nội dung bị cắt mà ứng dụng vẫn ghi nhận thành công; nhóm tích hợp cần xem xét kích thước gói và cách phát hiện truncation."
+        resolve: "Cấp phát bộ đệm đọc datagram phía nhận đủ lớn hơn kích thước thông điệp tối đa giao thức cho phép (hoặc chuẩn hóa giới hạn mỗi datagram dưới 1200–1400 bytes để vừa tránh cắt buffer vừa tránh phân mảnh IP), và dùng hàm nhận có trả về cờ cắt cụt như recvmsg() kiểm tra cờ MSG_TRUNC (trên C/Linux) hoặc kiểm tra tính toàn vẹn qua trường độ dài/checksum bên trong payload để loại bỏ bản tin bị cắt thay vì lưu thiếu phép đo."
+        knowledge: "Vì UDP bảo toàn ranh giới datagram, khi một gói UDP lớn hơn mảng buffer mà ứng dụng truyền vào lệnh recvfrom()/DatagramSocket.receive(), hệ điều hành chép phần vừa buffer rồi vứt bỏ phần byte dư thừa của datagram đó mà không báo lỗi trả về mặc định (khác với TCP giữ phần dư lại cho lần đọc sau)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Thiết bị giám sát gửi datagram UDP rất lớn qua VPN, chỉ các bản tin lớn bị mất còn các bản nhỏ luôn tới; nhóm mạng cần điều tra phân mảnh IP, MTU và cách xử lý packet fragments."
+        resolve: "Đặt kích thước tối đa mỗi datagram UDP ở tầng ứng dụng thấp hơn MTU đường hầm VPN (ví dụ dưới 1200–1360 bytes) bằng cách chia nhỏ thành nhiều bản tin độc lập, và kiểm tra thiết lập VPN/firewall xem có đang đặt cờ DF (Don't Fragment) trên gói UDP hoặc chặn các gói phân mảnh IP (fragments) trên đường đi hay không."
+        knowledge: "Một datagram UDP lớn hơn MTU của đường hầm VPN buộc tầng IP phải phân mảnh thành nhiều mảnh (IP fragments) hoặc bị loại bỏ nếu bật cờ DF. Chỉ cần một mảnh bị mất trên đường truyền hoặc bị firewall chặn lọc mảnh (thường gặp để chống tấn công fragment), toàn bộ datagram UDP gốc sẽ bị máy nhận hủy bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một máy chủ UDP nhận hàng trăm nghìn datagram mỗi giây, bộ đếm NIC tăng bình thường nhưng ứng dụng mất gói ở giờ cao điểm; đội vận hành cần kiểm tra receive buffer và thống kê drop của hệ điều hành."
+        resolve: "Kiểm tra số liệu gói UDP bị rơi do đầy bộ đệm kernel bằng nstat -az UdpInErrors UdpRcvbufErrors (hoặc netstat -su), tăng net.core.rmem_max và cấu hình SO_RCVBUF lớn hơn trên socket nhận, kích hoạt nhiều luồng/tiến trình nhận song song cùng cổng bằng SO_REUSEPORT và dùng recvmmsg() đọc nhiều datagram một lần syscall, đồng thời tách khâu xử lý nặng sang worker pool riêng."
+        knowledge: "NIC nhận gói vào kernel bình thường nhưng UDP không có cơ chế flow control để hãm bên gửi khi ứng dụng đọc chậm. Nếu luồng đọc UDP bận xử lý logic hoặc nhận đơn luồng chậm hơn tốc độ hàng trăm nghìn gói/giây, kernel socket receive buffer bị tràn và tự động đánh rơi các datagram mới đến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một server game muốn ưu tiên datagram mới nhưng queue nhận dài khiến ứng dụng xử lý tọa độ đã cũ; nhóm phát triển cần xác định chiến lược đệm và bỏ dữ liệu quá hạn."
+        resolve: "Không để queue nhận của socket hay hàng đợi nội bộ phình lớn vô hạn; hãy thiết kế một luồng chuyên đọc rút cạn nhanh socket nhận vào cấu trúc hàng đợi có giới hạn kích thước/ưu tiên theo sequence mới nhất (hoặc drop head — tự động vứt bỏ các gói trạng thái tọa độ cũ đã quá hạn thời gian hoặc có sequence nhỏ hơn gói mới đã có trong hàng đợi) trước khi chuyển vào vòng lặp mô phỏng game."
+        knowledge: "Tăng kích thước buffer quá lớn cho luồng trạng thái thời gian thực tạo ra độ trễ xếp hàng (queueing delay) làm người chơi nhìn thấy dữ liệu quá khứ thay vì hiện tại. Với dữ liệu mang tính cập nhật mới nhất thay thế cũ, chiến lược hàng đợi nông kết hợp hủy bỏ dữ liệu cũ hơn là cách duy nhất giữ độ trễ thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng gửi thông điệp UDP đến một cổng không có tiến trình lắng nghe, một số máy nhận được lỗi ICMP còn máy khác im lặng; đội hỗ trợ cần phân biệt phản hồi mạng với việc datagram đã được ứng dụng xử lý."
+        resolve: "Xây dựng cơ chế xác nhận phản hồi tường minh ở tầng ứng dụng nếu cần biết datagram đã được xử lý, không bao giờ dựa vào việc không thấy lỗi ICMP Port Unreachable để kết luận server đã nhận và xử lý thành công. Kiểm tra firewall giữa hai đầu nếu cần giải thích lý do máy này nhận lỗi ICMP còn máy kia chỉ im lặng."
+        knowledge: "Khi cổng UDP đóng, hệ điều hành đích có thể trả về gói ICMP Destination Unreachable (Port Unreachable) giúp socket UDP đang connect() báo lỗi, nhưng nhiều firewall/router biên chặn bản tin ICMP này (hoặc tắt phản hồi để chống quét cổng) khiến bên gửi hoàn toàn im lặng không nhận biết được gói đã rơi hay đã tới ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một client UDP đặt timeout 100 ms và gửi lại yêu cầu khi không có phản hồi, nhưng mạng di động có RTT biến thiên khiến yêu cầu xử lý nhiều lần; nhóm kỹ thuật cần xác định mã tương quan và cách chống thực thi trùng."
+        resolve: "Gắn mỗi yêu cầu với một request_id duy nhất do client sinh và lưu kết quả/trạng thái đã xử lý theo (client_id, request_id) ở server để chống thực thi trùng (idempotency), điều chỉnh timeout thử lại thích ứng theo RTT thực tế hoặc tăng lên với exponential backoff + jitter (thay vì cố định 100ms quá ngắn trên mạng di động), và trả lại phản hồi đã cache nếu nhận lại request_id trùng."
+        knowledge: "Trên mạng di động có RTT thường xuyên dao động trên 100ms, việc phát lại gói UDP quá sớm khi yêu cầu đầu vẫn đang trên đường xử lý hoặc gói trả lời đang quay về sẽ tạo ra bão yêu cầu trùng lặp. Giao thức request-reply tin cậy trên UDP bắt buộc phải có mã tương quan chống trùng và cơ chế backoff thích ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng thu thập telemetry dùng UDP từ nhiều thiết bị, bản tin không có mã định danh và server không biết datagram thuộc phép đo nào sau khi thứ tự đảo; đội tích hợp phải xác định cấu trúc payload thích hợp."
+        resolve: "Thiết kế phần header cố định cho mỗi datagram telemetry UDP bao gồm tối thiểu: version giao thức, device_id (không phụ thuộc IP nguồn vì thiết bị sau NAT có thể đổi IP), metric_type/stream_id, sequence_number tăng đơn điệu, timestamp phát sinh tại thiết bị và checksum toàn vẹn (nếu cần), để server giải mã độc lập từng datagram bất kể thứ tự hay nguồn NAT."
+        knowledge: "Mỗi datagram UDP đến độc lập nhau không gắn ngữ cảnh luồng liên tục và IP:port nguồn có thể bị thay đổi bởi NAT. Mọi thông tin định danh thiết bị, loại phép đo, thứ tự và thời gian bắt buộc phải tự chứa đầy đủ bên trong chính datagram đó (self-contained payload)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "UDP qua NAT, Broadcast/Multicast, connect() và tin cậy ở tầng ứng dụng"
+    cases:
+      - index: 0
+        situation: "Ứng dụng họp trực tuyến dùng UDP qua NAT, server nhận datagram đầu tiên nhưng phản hồi về địa chỉ nguồn khác với endpoint NAT đang giữ; nhóm mạng cần kiểm tra bộ địa chỉ và cổng của luồng thực tế."
+        resolve: "Cấu hình server media phản hồi lại đúng địa chỉ IP và port nguồn thực tế quan sát được ở tầng IP/UDP của gói tin vừa nhận (symmetric RTP / rport) thay vì địa chỉ IP:port khai báo bên trong payload SDP/ứng dụng, đồng thời dùng cơ chế STUN/ICE (kèm TURN relay khi gặp Symmetric NAT hai đầu) và gửi gói keepalive UDP mỗi 15–25 giây để giữ mapping NAT không bị hết hạn."
+        knowledge: "Thiết bị phía sau NAT thường chỉ biết IP nội bộ của mình và mở mapping tạm thời trên NAT gateway theo địa chỉ IP:port public được cấp cho đích cụ thể. Nếu server gửi phản hồi về IP/port khác với bộ nguồn mà NAT vừa mở mapping (hoặc nếu client nằm sau Symmetric NAT đổi cổng cho từng đích), NAT gateway sẽ chặn bỏ toàn bộ gói phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một client UDP phát bản tin broadcast để tìm thiết bị cùng LAN, nhưng tìm kiếm từ subnet khác không thấy thiết bị dù gateway hoạt động; đội mạng cần xác định phạm vi của broadcast và phương án khám phá thiết bị."
+        resolve: "Nếu phải giữ tìm kiếm thiết bị giữa nhiều subnet khác nhau, không dựa vào UDP broadcast (255.255.255.255 hoặc subnet broadcast); thay vào đó triển khai máy chủ đăng ký/khám phá dịch vụ tập trung (service registry / DNS-SD / mDNS proxy hoặc DHCP option chỉ định địa chỉ server), hoặc sử dụng UDP multicast có định tuyến multicast (PIM) giữa các subnet nếu hạ tầng mạng hỗ trợ."
+        knowledge: "Các gói IP/UDP broadcast là lưu lượng tầng 2/miền broadcast cục bộ và bị mọi router mặc định chặn không chuyển tiếp sang subnet khác để tránh bão broadcast diện rộng. Vì vậy khám phá thiết bị đa subnet cần chuyển sang giao thức unicast qua registry/DNS hoặc multicast có cấu hình định tuyến chuyên biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống IPTV dùng multicast UDP trên mạng nội bộ, một số switch không chuyển luồng tới nhóm người xem mới dù unicast vẫn hoạt động; nhóm vận hành phải xác định trạng thái thành viên nhóm và đường multicast."
+        resolve: "Kiểm tra cấu hình IGMP Snooping trên các switch và kiểm tra xem trên VLAN đó đã có thiết bị đóng vai trò IGMP Querier gửi gói truy vấn định kỳ hay chưa: bật IGMP Querier (trên router/L3 switch hoặc một switch hỗ trợ) và kiểm tra bảng nhóm multicast trên switch xem gói IGMP Join của người xem mới có được nhận đúng VLAN và cổng switch không bị lọc mất địa chỉ multicast hay không."
+        knowledge: "Switch bật IGMP Snooping chỉ đẩy luồng multicast tới những cổng đã gửi bản tin IGMP Membership Report (Join) tham gia nhóm multicast tương ứng. Nếu trong VLAN thiếu IGMP Querier duy trì trạng thái thành viên định kỳ hoặc switch chặn bản tin IGMP Join, switch sẽ không biết người xem mới cần nhận luồng và ngừng chuyển tiếp gói multicast."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng điều khiển công nghiệp dùng UDP multicast, hai nhà máy có topology khác nhau nên chỉ một nơi nhận được dữ liệu; nhóm mạng cần đánh giá khả năng multicast của thiết bị và cấu hình đường chuyển tiếp."
+        resolve: "So sánh cấu hình mạng giữa hai nhà máy: kiểm tra xem ở nhà máy bị lỗi, router/switch trung gian có hỗ trợ và bật định tuyến multicast (PIM-SM/PIM-DM, IGMP) nếu nguồn và đích khác subnet hay không, kiểm tra giá trị IP TTL của gói UDP multicast phát ra (mặc định nhiều thư viện đặt TTL=1 khiến gói bị hủy ngay ở router đầu tiên), và kiểm tra ACL/firewall xem có cho phép dải 224.0.0.0/4 cùng IGMP hay chưa."
+        knowledge: "Khác với định tuyến unicast luôn bật sẵn, truyền multicast qua nhiều subnet/router đòi hỏi toàn bộ đường đi phải bật giao thức định tuyến multicast (PIM) và giá trị IP TTL của gói UDP phải lớn hơn số hop router cần vượt qua (mặc định TTL=1 chỉ đi được trong 1 subnet)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ UDP bind cổng trên địa chỉ wildcard, nhiều tiến trình cùng muốn nhận datagram nhưng hành vi phân phối khác nhau giữa Linux và Windows; đội kỹ thuật cần kiểm tra semantics của tùy chọn chia sẻ socket trên từng hệ."
+        resolve: "Không dựa vào việc cùng bật SO_REUSEADDR trên nhiều tiến trình UDP độc lập để kỳ vọng chia tải đồng nhất đa nền tảng; trên Linux sử dụng tường minh SO_REUSEPORT để kernel băm 4-tuple phân phối gói đều giữa các tiến trình worker, còn trên Windows tránh dùng nhiều tiến trình bind trùng cổng UDP (thay bằng một tiến trình/I/O Completion Port dùng chung một socket và phân phối datagram sang nhiều worker thread nội bộ)."
+        knowledge: "Ý nghĩa của SO_REUSEADDR và SO_REUSEPORT trên UDP khác biệt lớn giữa các hệ điều hành: trên Windows SO_REUSEADDR có thể cho phép tiến trình khác chiếm dụng cổng gây rủi ro bảo mật hoặc nhận gói không đồng đều, còn trên Linux chỉ SO_REUSEPORT (cùng UID) mới thực sự cung cấp load balancing theo flow giữa nhiều tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một chương trình Java gọi connect trên UDP socket và mặc định cho rằng đã bắt tay với máy đích, nhưng datagram vẫn bị mất khi máy đích tắt; nhóm phát triển cần làm rõ ý nghĩa connect đối với UDP."
+        resolve: "Sửa lại kỳ vọng và logic ứng dụng: không coi DatagramSocket.connect() là bằng chứng kết nối đang sống; nếu cần biết máy đích có hoạt động và nhận được dữ liệu hay không, phải gửi bản tin thăm dò/yêu cầu và chờ phản hồi ACK ở tầng ứng dụng kèm timeout, đồng thời xử lý PortUnreachableException (do ICMP trả về) như một tín hiệu lỗi tùy chọn chứ không phải tín hiệu duy nhất khi đích tắt."
+        knowledge: "Hàm connect() trên UDP socket hoàn toàn không gửi bất kỳ gói tin bắt tay nào qua mạng tới máy đích; nó chỉ là thao tác cục bộ trong kernel gắn cố định địa chỉ IP:port đích mặc định cho hàm send()/recv() và lọc bỏ gói đến từ nguồn khác (nhờ vậy mới cho phép nhận lỗi ICMP Port Unreachable bất đồng bộ nếu có)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ đo độ trễ bằng UDP gửi probe có mã lượt, phản hồi đến sau nhiều giây hoặc sai thứ tự khiến phép đo bị gắn nhầm; nhóm kỹ thuật phải thiết kế nhận diện phép đo và xử lý timeout."
+        resolve: "Mỗi gói UDP probe phải chứa probe_id duy nhất (kết hợp sequence + epoch/session ID) và timestamp gửi đi ngay trong payload (hoặc lưu bảng map pending_probes[probe_id] = sent_monotonic_time ở bên đo); khi nhận phản hồi, tra đúng probe_id để tính RTT chính xác, loại bỏ phản hồi có probe_id đã hết hạn timeout hoặc không nằm trong bảng đang chờ để không bao giờ gắn nhầm vào lượt đo mới."
+        knowledge: "UDP không đảm bảo thứ tự và không giữ ngữ cảnh kết nối, nên một gói probe cũ đi vòng qua mạng và quay về trễ hàng giây có thể xen vào ngay giữa lượt đo mới. Tương quan theo ID duy nhất kết hợp dọn dẹp các probe quá hạn timeout triệt tiêu hoàn toàn sai số gắn nhầm lượt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng truyền file bằng UDP ở mạng nội bộ nhanh nhưng khi chuyển sang WAN thường thiếu khối, cơ chế retry hiện chỉ xử lý cả tệp nên lãng phí băng thông; đội phát triển cần đánh giá chiến lược kiểm tra và truyền lại."
+        resolve: "Chia tệp thành các khối nhỏ có kích thước vừa MTU (ví dụ 1024–1200 bytes) gắn số thứ tự block_id và mã kiểm tra toàn vẹn (CRC/hash tổng tệp), triển khai cơ chế Selective ACK / bitmask (SACK ở tầng ứng dụng) hoặc NACK danh sách block_id bị thiếu để bên gửi chỉ truyền lại đúng những khối thực sự bị mất thay vì gửi lại toàn bộ tệp, kết hợp điều khiển tốc độ gửi (pacing) phù hợp băng thông WAN."
+        knowledge: "Truyền lại toàn bộ tệp khi chỉ mất vài phần trăm gói trên mạng WAN làm xác suất hoàn thành một lượt sạch gần như bằng 0 khi tệp lớn và gây lãng phí băng thông nghiêm trọng. Selective retransmission theo từng block nhỏ kèm pacing/congestion control (hoặc dùng thẳng QUIC/TCP) mới truyền tệp lớn tin cậy qua WAN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng đặt vé muốn dùng UDP để giảm chi phí mở kết nối nhưng mỗi lệnh mua phải có một kết quả xác định và không trùng; nhóm kiến trúc cần đánh giá những bảo đảm phải tự xây dựng ở tầng ứng dụng."
+        resolve: "Chuyển sang dùng giao thức tin cậy chuẩn sẵn có như HTTPS/TCP (tái sử dụng kết nối keep-alive/HTTP/2 hoặc HTTP/3 QUIC có 0-RTT/1-RTT) thay vì tự chế lại tầng vận chuyển trên UDP thô cho nghiệp vụ đặt vé tài chính; còn nếu bắt buộc dùng UDP vì yêu cầu đặc biệt, phải tự xây đủ bộ: mã hóa/xác thực (DTLS), tương quan request_id, retry có backoff, idempotency key chống mua trùng tại server và kiểm soát tắc nghẽn."
+        knowledge: "UDP thô chỉ tiết kiệm được 1 RTT bắt tay TCP ban đầu nhưng lại thiếu toàn bộ: mã hóa kênh truyền, kiểm soát toàn vẹn chống giả mạo, truyền lại có kiểm soát nghẽn, và bảo đảm không trùng lặp. Tự tái phát minh một phần nhỏ của TCP/QUIC trên UDP cho nghiệp vụ giao dịch thường tốn kém và dễ sinh lỗ hổng hơn dùng kết nối persistent TCP/QUIC kết hợp idempotency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "DNS UDP/TCP, QUIC trên UDP, Checksum IPv6, Payload rỗng và thiếu Backpressure"
+    cases:
+      - index: 0
+        situation: "Máy chủ DNS trả lời qua UDP cho truy vấn nhỏ nhưng client gặp lỗi với phản hồi nhiều bản ghi và đôi khi phải chuyển sang TCP; nhóm vận hành cần kiểm tra kích thước phản hồi và hành vi xử lý truncated reply."
+        resolve: "Kiểm tra cấu hình kích thước đệm EDNS0 (ví dụ đặt 1232 bytes để tránh phân mảnh UDP), đảm bảo cả client resolver lẫn firewall trên đường truyền đều cho phép chuyển sang truy vấn lại qua TCP cổng 53 khi nhận được gói UDP có cờ TC (Truncated = 1), đồng thời tối giản số lượng bản ghi trả về không cần thiết nếu phải hỗ trợ các thiết bị nhúng không có DNS-over-TCP."
+        knowledge: "Theo chuẩn DNS, khi câu trả lời vượt quá giới hạn kích thước gói UDP cho phép (512 bytes chuẩn cũ hoặc giới hạn EDNS0), DNS server cắt bớt phần dư và bật cờ TC=1 để yêu cầu client mở kết nối TCP cổng 53 lấy trọn vẹn phản hồi. Nếu firewall chặn TCP 53 hoặc client không xử lý cờ TC, các phản hồi lớn sẽ thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đơn vị triển khai dịch vụ QUIC chạy trên UDP 443, firewall công ty cho TCP 443 nhưng chặn UDP 443 nên ứng dụng đổi đường truyền và tăng độ trễ; đội mạng cần phân biệt giao thức ở từng lớp."
+        resolve: "Kiểm tra chính sách firewall doanh nghiệp đối với UDP cổng 443: nếu chính sách bảo mật cho phép lưu lượng HTTP/3 đi qua, mở UDP 443 (kèm bộ đếm trạng thái UDP timeout phù hợp) để ứng dụng dùng được QUIC; nếu công ty bắt buộc chặn UDP 443 để kiểm tra nội dung HTTP/2 qua proxy, hãy tắt quảng bá Alt-Svc HTTP/3 hoặc tinh chỉnh client fallback ngay lập tức sang TCP 443 (Happy Eyeballs) để tránh mất thời gian chờ UDP timeout."
+        knowledge: "Cùng sử dụng số cổng 443 nhưng HTTPS truyền thống chạy trên TCP còn HTTP/3 (QUIC) chạy trên UDP — hai giao thức tầng 4 tách biệt hoàn toàn trong quy tắc firewall. Khi firewall chặn âm thầm UDP 443, client tốn thời gian thử thăm dò QUIC trước khi rơi về TCP 443."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển cho rằng QUIC trên UDP không thể phục hồi gói mất vì UDP không bảo đảm, nhưng trace trình duyệt vẫn cho thấy dữ liệu đến đủ; nhóm kỹ thuật cần phân tích trách nhiệm của tầng giao thức chạy trên UDP."
+        resolve: "Làm rõ kiến trúc phân lớp giao thức cho đội phát triển: UDP chỉ đóng vai trò lớp vận chuyển datagram tối giản xuyên qua NAT/firewall hiện có trên Internet, còn chính bản thân giao thức QUIC (nằm phía trên UDP trong user space) tự thực hiện toàn bộ cơ chế ACK, phát hiện mất gói, truyền lại theo từng stream độc lập, kiểm soát tắc nghẽn và mã hóa TLS 1.3."
+        knowledge: "Các đặc tính như tin cậy, truyền lại và kiểm soát tắc nghẽn không nhất thiết phải do kernel thực hiện trong TCP; một giao thức chạy trên nền UDP như QUIC hoàn toàn có thể tự cài đặt các cơ chế này ở lớp cao hơn, thậm chí khắc phục được nhược điểm Head-of-Line blocking giữa các stream độc lập của TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà cung cấp IoT truyền dữ liệu UDP trên IPv6, một số thiết bị tạo checksum sai khiến gói bị loại bỏ ở đích; đội vận hành cần đối chiếu định dạng datagram và cơ chế kiểm tra toàn vẹn."
+        resolve: "Kiểm tra firmware/ngăn xếp mạng trên thiết bị IoT ở khâu tính UDP Checksum cho IPv6: đảm bảo thiết bị luôn tính đúng UDP Checksum bao gồm đầy đủ IPv6 Pseudo-Header (Source IPv6, Destination IPv6, UDP Length và Next Header = 17) và tuyệt đối không đặt giá trị checksum bằng 0x0000 khi gửi gói UDP trên IPv6; cập nhật firmware hoặc bật sửa checksum hợp lệ ở gateway biên nếu chưa nâng cấp ngay được thiết bị."
+        knowledge: "Trong IPv4, trường UDP Checksum là tùy chọn (có thể đặt bằng 0 để bỏ qua kiểm tra), nhưng trong IPv6 (RFC 8200) trường UDP Checksum là bắt buộc vì IPv6 header không còn header checksum riêng; mọi gói UDP trên IPv6 có checksum bằng 0 hoặc tính sai pseudo-header sẽ bị ngăn xếp mạng đích âm thầm loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một thiết bị gửi bản tin UDP có payload trống để báo còn sống, ứng dụng phía nhận coi độ dài bằng không là kết nối bị đóng; nhóm tích hợp phải làm rõ sự khác nhau giữa datagram rỗng và EOF của TCP."
+        resolve: "Sửa mã nguồn xử lý nhận UDP ở server: không diễn giải độ dài payload == 0 là EOF hay đóng kết nối (vì UDP không có khái niệm kết nối hay EOF); hãy xử lý datagram 0-byte hợp lệ như một gói heartbeat báo còn sống (hoặc quy chuẩn thiết bị gửi tối thiểu 1 byte định danh/magic header trong bản tin keepalive để phân biệt rõ ràng)."
+        knowledge: "Trên TCP stream, read() trả về 0 byte (hoặc -1 ở Java) là tín hiệu duy nhất báo hiệu peer đã đóng chiều gửi (FIN/EOF). Ngược lại, một datagram UDP hợp lệ hoàn toàn có thể mang phần dữ liệu dài 0 byte (chỉ có 8 byte UDP header) và việc nhận được 0 byte trên UDP socket chỉ có nghĩa vừa nhận một datagram rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ UDP trả lời đúng IP nhưng đổi cổng nguồn ở mỗi phản hồi, khiến client có chính sách chỉ nhận từ một endpoint bỏ qua dữ liệu; nhóm phát triển cần xác định quy ước địa chỉ nguồn và kiểm tra peer."
+        resolve: "Sửa dịch vụ UDP phía server để luôn gửi phản hồi ra từ chính socket đang lắng nghe (hoặc socket gắn đúng cổng nguồn cố định mà client đã gửi tới) thay vì tạo một socket tạm thời với ephemeral port ngẫu nhiên để trả lời, vì làm vậy không chỉ khiến client dùng connected UDP socket bỏ qua phản hồi mà còn bị firewall/NAT phía client chặn do lệch 4-tuple."
+        knowledge: "Cả NAT gateway, stateful firewall lẫn connected UDP socket của client đều đối chiếu chính xác cặp (IP nguồn, port nguồn) của gói phản hồi với (IP đích, port đích) của gói yêu cầu ban đầu. Khi server dùng cổng nguồn khác để trả lời, các thiết bị trạng thái coi đó là gói tin lạ không thuộc phiên và loại bỏ ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng thương mại dùng UDP gửi log quan trọng tới trung tâm phân tích, nhưng khi bộ thu quá tải không có tín hiệu backpressure như TCP và dữ liệu bị rơi; nhóm kiến trúc cần xác định yêu cầu mất dữ liệu chấp nhận được."
+        resolve: "Đánh giá lại mức độ quan trọng của dữ liệu: đối với log kiểm toán/nghiệp vụ không được phép mất khi bộ thu quá tải, chuyển từ UDP sang giao thức có backpressure và đệm tin cậy (như TCP kết hợp hàng đợi đệm cục bộ có giới hạn trên đĩa, hoặc agent như Fluent Bit/Vector đẩy vào Kafka có cơ chế ACK/retry), chỉ giữ UDP cho dữ liệu syslog/metric thống kê không quan trọng chấp nhận mất khi quá tải."
+        knowledge: "UDP không có cửa sổ trượt Flow Control (rwnd) nên phía gửi hoàn toàn không biết bộ thu đang quá tải để giảm tốc độ gửi (thiếu backpressure); kết quả là hàng loạt gói tin bị âm thầm rơi rụng tại receive buffer của bộ thu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một router Wi-Fi hạn chế UDP khi số phiên tăng đột biến, hệ thống trò chơi mất gói trong khi kết nối TCP web vẫn hoạt động; đội vận hành cần đo riêng hành vi và giới hạn của hai giao thức."
+        resolve: "Kiểm tra tách biệt giới hạn tốc độ (UDP flood protection / UDP rate limit), ngưỡng kích thước bảng NAT/conntrack cho các phiên UDP và thời gian UDP session timeout trên router Wi-Fi; nới ngưỡng UDP session/rate-limit hợp lý cho tải trò chơi hợp lệ hoặc gom dữ liệu điều khiển tần suất hợp lý để không kích hoạt cơ chế phòng chống UDP flood của router."
+        knowledge: "Nhiều router và thiết bị tường lửa áp đặt ngưỡng kiểm soát tốc độ và hạn mức bảng phiên riêng khắt khe hơn cho UDP so với TCP (nhằm chống tấn công khuếch đại UDP flood), vì thế mất gói hoặc nghẽn UDP có thể xảy ra cục bộ ngay cả khi đường truyền cho TCP vẫn hoàn toàn thông suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Đánh đổi TCP vs UDP, đo kiểm iperf, Container MTU và Load Balancer"
+    cases:
+      - index: 0
+        situation: "Một nhà phát triển chọn TCP để đồng bộ trạng thái trò chơi nhưng độ trễ tăng mỗi khi có segment mất, trong khi UDP giảm độ trễ nhưng mất sự kiện quan trọng; nhóm thiết kế cần phân loại dữ liệu theo yêu cầu thứ tự và tin cậy."
+        resolve: "Phân loại dữ liệu trò chơi thành hai kênh riêng biệt (hoặc dùng thư viện truyền tải lai / đa kênh trên UDP hoặc QUIC): các trạng thái cập nhật liên tục (vị trí, hướng di chuyển) gửi qua kênh không tin cậy không cần truyền lại (chỉ giữ bản mới nhất); các sự kiện rời rạc quan trọng (nhặt vật phẩm, sát thương, chat, mua đồ) gửi qua kênh tin cậy (TCP riêng hoặc lớp tin cậy chọn lọc theo ID trên UDP)."
+        knowledge: "Không có giao thức đơn lẻ nào tối ưu đồng thời cho cả hai thái cực dữ liệu: dùng TCP cho mọi dữ liệu gây trễ dây chuyền cho trạng thái liên tục (HoL blocking), còn dùng UDP thô cho mọi dữ liệu làm mất các sự kiện quan trọng không tự tái sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng giao thông truyền tốc độ xe liên tục bằng UDP, nhưng cảnh báo phanh khẩn cấp không thể bỏ sót như các mẫu đo thông thường; nhóm kiến trúc cần xác định cơ chế phân phối phù hợp với các loại thông điệp."
+        resolve: "Tách riêng luồng truyền theo mức độ quan trọng: giữ các mẫu đo tốc độ định kỳ trên kênh UDP không cần ACK, còn đối với bản tin cảnh báo phanh khẩn cấp bắt buộc phải gắn mã sự kiện, thiết lập gửi lặp tức thì kèm cơ chế chờ xác nhận (ACK) ở tầng ứng dụng với retry nhanh (hoặc gửi qua một kênh TCP/QUIC ưu tiên cao riêng biệt) và cơ chế khử trùng lặp theo ID sự kiện ở đầu nhận."
+        knowledge: "Cùng chạy trên một thiết bị cảm biến nhưng hai loại thông điệp mang yêu cầu QoS khác hẳn nhau: mẫu đo định kỳ mang tính thay thế nhau nên mất một mẫu không sao, còn cảnh báo phanh là sự kiện rời rạc tối quan trọng đòi hỏi độ tin cậy cao với xác nhận và truyền lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống chăm sóc khách hàng dùng TCP cho thông báo mới, client kết nối lại sau mất mạng rồi thiếu những thông báo khi offline dù transport tin cậy; nhóm phát triển cần phân biệt độ tin cậy trong một phiên và lịch sử ứng dụng."
+        resolve: "Bổ sung cơ chế đồng bộ bù sau khi tái kết nối ở tầng ứng dụng: lưu bền các thông báo kèm số thứ tự/mốc thời gian (offset/cursor) trên server, và ngay khi client mở lại kết nối TCP sau lúc offline, client gửi lên cursor thông báo cuối cùng đã nhận để server truy vấn và đẩy bổ sung toàn bộ thông báo phát sinh trong thời gian client mất mạng."
+        knowledge: "Độ tin cậy của TCP chỉ đảm bảo giao đủ byte trong vòng đời của một kết nối đang sống chứ không lưu trữ lịch sử thông điệp khi phiên kết nối đã đứt hoặc khi client đang offline. Khôi phục tin nhắn bị lỡ sau reconnect là trách nhiệm của lớp ứng dụng và lưu trữ phía server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội SRE chạy iperf qua TCP được 800 Mbps nhưng thử UDP 800 Mbps ghi nhận nhiều datagram rớt, đồng nghiệp lại so sánh hai kết quả như cùng phép đo; cần thiết kế cách diễn giải loss, jitter và throughput theo từng giao thức."
+        resolve: "Diễn giải đúng bản chất hai phép đo: trong iperf TCP, TCP tự điều chỉnh giảm tốc độ theo congestion control (và đệm gói) để thích ứng đúng công suất khả dụng của liên kết (~800 Mbps không mất dữ liệu ứng dụng); còn trong iperf UDP, bên gửi bắn mù ở tốc độ mục tiêu 800 Mbps không dừng lại khi hàng đợi đầy, nên nếu thấy rớt gói ở 800 Mbps thì cần thử dò ở các mức bitrate thấp hơn (600, 700 Mbps...) để tìm ngưỡng băng thông sạch không mất gói kèm chỉ số jitter."
+        knowledge: "TCP tự đo và tự hãm tốc độ phát (self-clocking + congestion control) để khớp với nút cổ chai mạng, trong khi UDP sender phát theo tốc độ cố định được chỉ định bất chấp mạng hay bên nhận có theo kịp hay không; vì thế thông lượng nhận thực tế (goodput), loss và jitter mới là bộ chỉ số so sánh công bằng cho UDP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Máy chủ giám sát phát hiện TCP retransmission cao nhưng ứng dụng không có lỗi, trong khi UDP loss thấp trên cùng tuyến; nhóm mạng cần xác định khác biệt về tốc độ gửi, đo đạc và cơ chế phản hồi giữa hai luồng."
+        resolve: "So sánh cấu hình, tốc độ phát và kích thước gói của hai luồng trước khi kết luận tuyến mạng thiên vị: luồng TCP thường đẩy burst lưu lượng lớn tối đa công suất đường truyền (chạm ngưỡng tràn hàng đợi bộ đệm router để dò băng thông, tự nhiên sinh một tỷ lệ mất gói nhỏ và retransmission rồi tự phục hồi nên ứng dụng không lỗi), trong khi luồng UDP giám sát thường gửi các gói nhỏ đều đặn ở tốc độ thấp không làm đầy hàng đợi nên ít bị rớt hơn."
+        knowledge: "Tỷ lệ mất gói và truyền lại trên TCP là cơ chế phản hồi bình thường của các thuật toán congestion control dạng loss-based (như Cubic) khi chúng chủ động tăng tốc đến khi chạm trần hàng đợi gây rớt gói. Không thể so sánh trực tiếp retransmission của một luồng truyền tải lớn với tỷ lệ mất gói của một luồng UDP probe nhỏ tốc độ thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong một cuộc kiểm thử, công cụ netcat mở được kết nối TCP tới cổng dịch vụ UDP nhưng hệ thống vẫn không nhận dữ liệu; nhóm QA phải xác định cách kiểm thử đúng giao thức vận chuyển mà ứng dụng sử dụng."
+        resolve: "Kiểm tra lại xem tiến trình thực sự đang mở cổng nào bằng ss -ulpn (UDP) và ss -tlpn (TCP) vì có thể có một tiến trình khác đang nghe TCP cùng số cổng đó hoặc cấu hình kiểm thử chạy nhầm port; cập nhật kịch bản kiểm thử QA sử dụng đúng cờ UDP (nc -u / socat UDP) kết hợp gửi bản tin payload đúng định dạng giao thức ứng dụng và kiểm tra phản hồi hoặc log tiếp nhận ở server."
+        knowledge: "Không gian cổng của TCP và UDP trên cùng một máy chủ hoàn toàn độc lập nhau (cổng TCP 5000 khác hoàn toàn cổng UDP 5000). Mở kết nối TCP thành công tới cổng N chỉ chứng minh có tiến trình (hoặc proxy) đang lắng nghe TCP ở cổng N chứ hoàn toàn không kiểm thử được dịch vụ UDP ở cổng N."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng bị lỗi chỉ khi gửi datagram UDP lớn trong môi trường container, nhưng chạy trên host thì bình thường; đội SRE cần điều tra MTU của mạng ảo, encapsulation và kích thước payload."
+        resolve: "Kiểm tra MTU thực tế của giao diện mạng bên trong container (ip link show eth0) và giao diện overlay CNI/Docker trên node (thường nhỏ hơn 1500, ví dụ 1450 hoặc 1420 bytes do trừ overhead VXLAN/Geneve), sau đó cấu hình MTU đồng bộ chính xác trên CNI/Docker network và giảm kích thước payload UDP ứng dụng xuống dưới ngưỡng MTU container (ví dụ <= 1350 bytes) để tránh phân mảnh hoặc rơi gói qua đường hầm overlay."
+        knowledge: "Lưu lượng container liên node thường được đóng gói thêm header mạng ảo (như 50 bytes cho VXLAN) nên MTU khả dụng bên trong container thấp hơn MTU 1500 của mạng vật lý. Nếu cấu hình MTU của giao diện container vẫn để 1500 hoặc ứng dụng gửi datagram UDP lớn sát 1500 bytes, gói bị vượt chuẩn khi qua mạng overlay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một load balancer hỗ trợ chuyển tiếp TCP và UDP qua cùng số cổng, nhưng UDP dùng cơ chế phân phối theo flow khác TCP làm yêu cầu của thiết bị đến sai backend; nhóm vận hành cần kiểm tra thiết kế định tuyến phiên."
+        resolve: "Kiểm tra thuật toán cân bằng tải và session affinity cho UDP trên Load Balancer (thường LB tạo flow entry dựa trên 5-tuple với thời gian hết hạn ngắn hơn TCP và có thể xóa mapping khi im lặng vài giây hoặc đổi cổng NAT thiết bị); bật sticky session theo IP nguồn (hoặc theo token ứng dụng nếu LB hỗ trợ) cho các luồng UDP cần giữ trạng thái trên một backend, hoặc tốt hơn là thiết kế các backend UDP không lưu trạng thái phiên cục bộ (stateless/shared state) để request tới bất kỳ backend nào cũng xử lý đúng."
+        knowledge: "Khác với TCP có bắt tay SYN và đóng phiên FIN/RST rõ ràng để Load Balancer giữ ánh xạ tới một backend cố định suốt vòng đời kết nối, UDP không có trạng thái phiên tự nhiên nên LB phải dựa vào flow timeout ngắn hoặc phân phối từng datagram độc lập, dễ dẫn đến nhảy backend khi thiết bị đổi cổng NAT hoặc tạm dừng gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hệ thống đặt phòng có client timeout sau khi gửi request TCP, thử gửi lại qua UDP để giảm độ trễ khiến kết quả khó đối soát; nhóm kiến trúc phải xác định các bảo đảm độc lập với lựa chọn transport."
+        resolve: "Loại bỏ việc đổi tùy tiện sang UDP cho giao dịch đặt phòng và giữ nguyên một giao thức tin cậy thống nhất (HTTPS/TCP), đồng thời bổ sung các bảo đảm ở tầng ứng dụng độc lập với transport: idempotency_key cho mỗi yêu cầu đặt phòng, trạng thái giao dịch lưu bền trong DB và API truy vấn kết quả giao dịch theo mã yêu cầu để client đối soát chính xác sau bất kỳ sự cố timeout nào."
+        knowledge: "Đổi từ TCP sang UDP không giải quyết được bài toán không rõ trạng thái khi server xử lý chậm hoặc đứt mạng lúc trả lời (mà còn làm mất cả kiểm soát thứ tự và tin cậy). Tính nguyên tử, chống trùng lặp (idempotency) và khả năng đối soát kết quả là các bảo đảm kiến trúc ở tầng ứng dụng/CSDL, hoàn toàn độc lập với giao thức tầng 4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Phân tích gói tin (tcpdump, Wireshark), Offload (TSO/GSO) và đối chiếu hai đầu"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp dùng tcpdump bắt gói trên client và thấy TCP checksum được đánh dấu sai ở gói outbound dù server nhận đầy đủ; đội vận hành cần kiểm tra tác động của checksum offload trước khi kết luận dữ liệu hỏng."
+        resolve: "Xác nhận nguyên nhân bằng cách kiểm tra trạng thái TX Checksum Offload trên card mạng client (ethtool -k <iface> | grep tx-checksumming) và bắt gói ở phía server hoặc trên switch mirror: nếu server nhận được gói với checksum hợp lệ, không cần chỉnh sửa ứng dụng mà chỉ cần tắt cảnh báo kiểm tra checksum TCP/UDP trong Wireshark (hoặc tắt tạm tx offload chỉ khi bắt buộc debug) thay vì kết luận mạng làm hỏng gói."
+        knowledge: "Khi bật tính năng Hardware Checksum Offload trên card mạng (NIC), nhân hệ điều hành đẩy gói tin outbound xuống tầng driver khi chưa tính TCP/UDP checksum thật (để trống hoặc điền giá trị giả) vì phần cứng NIC sẽ tự tính và chèn checksum ngay trước lúc phát ra dây mạng. Tcpdump bắt gói ở điểm nằm giữa kernel và NIC nên nhìn thấy checksum chưa được tính và báo sai giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Packet capture ở máy gửi hiển thị một TCP segment rất lớn vượt MTU, trong khi thiết bị mạng nhận nhiều frame nhỏ hợp lệ; nhóm kỹ thuật cần xem xét TSO/GSO và vị trí bắt gói khi phân tích."
+        resolve: "Kiểm tra tính năng TCP Segmentation Offload (TSO) / Generic Segmentation Offload (GSO) trên máy gửi (ethtool -k <iface> | grep segmentation) và đặt điểm bắt gói ở đầu nhận hoặc thiết bị mạng trung gian nếu cần nhìn chính xác kích thước frame vật lý thực tế đi trên dây mạng (hoặc tắt tạm TSO/GSO trên môi trường test khi cần đo đếm phân đoạn chính xác ở máy gửi)."
+        knowledge: "Với TSO/GSO bật mặc định trên Linux, kernel tạo một siêu phân đoạn TCP lớn (lên tới 64KB) để giảm chi phí xử lý CPU rồi giao cho NIC tự cắt nhỏ thành các frame chuẩn <= MTU (1500 bytes) trước khi truyền lên cáp. Vì tcpdump gắn tap trước bước cắt gói của NIC nên nhìn thấy các siêu gói lớn hơn MTU dù mạng truyền hoàn toàn bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm SRE phân tích Wireshark thấy hàng nghìn dòng TCP retransmission ở file capture nhưng công cụ ghi nhận bị rớt packet do quá tải; cần kiểm tra độ đầy đủ của capture trước khi kết luận lỗi đường mạng."
+        resolve: "Kiểm tra dòng thống kê cuối của tcpdump (packets dropped by kernel / dropped by interface) và dấu hiệu cảnh báo trong Wireshark (TCP Previous segment not captured) xem công cụ bắt gói có bị tràn ring buffer làm rớt mất gói tin hay không; tối ưu lệnh bắt gói bằng bộ lọc chặt (BPF filter), giới hạn snaplen (-s 96 chỉ lấy header), tăng buffer của tcpdump (-B) và ghi trực tiếp ra đĩa nhanh (hoặc dùng thống kê trực tiếp từ kernel nstat/ss -ti) trước khi kết luận mạng mất gói."
+        knowledge: "Khi tcpdump không kịp ghi gói vào đĩa dưới tải lưu lượng cao, kernel đánh rơi gói khỏi bản capture (capture drop). Nếu bản capture bị thiếu gói gốc hoặc gói ACK tại điểm đo, Wireshark sẽ diễn giải nhầm các gói đến sau hoặc gói thật là Out-of-Order / Previous segment not captured / Retransmission giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai đội cùng bắt gói một phiên TCP ở hai đầu, timestamp trên hai máy lệch nhau vài phút khiến thứ tự sự kiện tưởng bị đảo; nhóm vận hành phải đồng bộ mốc thời gian và dùng sequence number để đối chiếu."
+        resolve: "Bật đồng bộ thời gian NTP/chrony chuẩn xác trên tất cả máy chủ trước khi vận hành, còn để đối chiếu hai file capture đã bắt sẵn bị lệch đồng hồ thì không so sánh timestamp tuyệt đối giữa hai máy mà dùng bộ khóa bất biến của chính gói tin TCP (cặp Sequence Number + Acknowledgment Number, hoặc IP ID và mốc bắt tay SYN đầu phiên làm gốc t=0) để ghép cặp chính xác từng gói giữa client và server."
+        knowledge: "Dấu thời gian (timestamp) trong tệp pcap do đồng hồ cục bộ của máy thực hiện bắt gói gắn vào nên có thể lệch nhau nhiều giây hoặc nhiều phút nếu thiếu đồng bộ NTP. Trong khi đó, giá trị TCP Sequence/ACK Number và chuỗi dữ liệu payload là bất biến dọc theo đường truyền giữa hai đầu cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống hỗ trợ khách hàng bị timeout nhưng tcpdump chỉ được chạy ở interface quản trị, trong khi lưu lượng ứng dụng đi qua interface khác; nhóm SRE cần xác định đúng điểm quan sát và điều kiện lọc packet."
+        resolve: "Kiểm tra bảng định tuyến (ip route get <target_ip>) để xác định chính xác tên giao diện mạng vật lý/ảo (hoặc dùng -i any trên Linux khi chưa rõ giao diện) mà lưu lượng ứng dụng thực sự đi qua, sau đó chạy tcpdump trên đúng interface đó với bộ lọc BPF chính xác theo IP/port ứng dụng."
+        knowledge: "Tcpdump mặc định chỉ lắng nghe trên một giao diện mạng đầu tiên (thường là eth0/management interface) nếu không chỉ định cờ -i. Trên máy chủ có nhiều card mạng (tách mạng quản trị và mạng dữ liệu/container bridge), bắt gói nhầm interface sẽ thu được tệp trống và dẫn đến kết luận sai rằng không có gói tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội vận hành bắt gói chỉ ở cổng 443 và không thấy TCP SYN của ứng dụng, nhưng ứng dụng thực tế dùng UDP 443; cần xây dựng bộ lọc gói phù hợp với giao thức và hướng truyền."
+        resolve: "Kiểm tra lại giao thức thực tế ứng dụng sử dụng (HTTP/3 QUIC dùng UDP 443 thay vì TCP 443) và viết bộ lọc capture bao quát đúng giao thức hoặc cả hai giao thức trên cổng 443 (ví dụ tcpdump -i any 'port 443' không khóa riêng từ khóa tcp, hoặc lọc riêng 'udp port 443'), đồng thời kiểm tra cả lưu lượng đi qua proxy/NAT nếu có đổi cổng trên đường."
+        knowledge: "Từ khóa lọc tcp port 443 trong tcpdump loại bỏ toàn bộ gói tin UDP trên cổng 443 (như giao thức QUIC/HTTP/3 đang ngày càng phổ biến trên trình duyệt và ứng dụng di động). Dùng bộ lọc theo cổng không giới hạn giao thức (port 443) giúp phát hiện nhanh lưu lượng thuộc tầng vận chuyển nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhà máy gửi UDP datagram tới máy chủ, capture phía gửi có đủ gói nhưng phía nhận thiếu gói trong giờ cao điểm; nhóm mạng cần phối hợp capture hai đầu và số liệu bộ đệm để phân biệt mạng với ứng dụng."
+        resolve: "Thực hiện đo đối chứng đồng thời tại ba điểm trên máy nhận và đường mạng: (1) kiểm tra gói có vào tới NIC máy nhận qua tcpdump hay không — nếu tcpdump phía nhận đã thấy thiếu gói so với capture phía gửi thì gói bị mất trên đường mạng/firewall; (2) nếu tcpdump phía nhận thấy đủ 100% gói tới card mạng nhưng ứng dụng thiếu dữ liệu và nstat báo tăng UdpRcvbufErrors thì gói bị rơi ngay trong receive buffer của kernel do ứng dụng đọc không kịp."
+        knowledge: "Vì tcpdump hoạt động ở tầng liên kết/driver ngay khi NIC nhận được gói (trước khi đẩy vào socket receive buffer của kernel), phối hợp tcpdump phía nhận với bộ đếm UdpRcvbufErrors tách bạch rạch ròi giữa lỗi mất gói trên mạng với lỗi tràn bộ đệm ứng dụng đọc chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng streaming qua TCP chậm sau khi thay router, mtr cho thấy mất gói tại một hop trung gian nhưng cuối đường không mất; đội vận hành cần tránh diễn giải nhầm ưu tiên phản hồi ICMP của router."
+        resolve: "Bỏ qua tỷ lệ mất gói đơn lẻ tại hop trung gian đó khi đích cuối vẫn 0% loss trên mtr, và chuyển sang điều tra nguyên nhân thực sự làm TCP streaming chậm sau khi thay router bằng cách kiểm tra cấu hình MTU/MSS clamping, TCP options (Window Scale/SACK), giới hạn tốc độ (shaper/policer) hoặc định tuyến bất đối xứng trên router mới."
+        knowledge: "Router trung gian thường giới hạn tốc độ (rate-limit) hoặc hạ thấp ưu tiên của gói ICMP Time Exceeded trả về cho mtr ở control plane, tạo ra mất gói giả trên hop đó trong khi vẫn chuyển tiếp lưu lượng TCP bình thường (0% loss ở đích cuối). Nguyên nhân chậm TCP sau thay router thường nằm ở MTU/MSS, shaper hoặc route chứ không phải hop có mất gói ICMP cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Máy chủ API có TCP state ESTABLISHED và nhận đầy đủ ACK từ client, nhưng thao tác nghiệp vụ chậm vì tiến trình không đọc socket kịp; nhóm SRE cần đối chiếu trace mạng với thread và queue ứng dụng."
+        resolve: "Kiểm tra đồng thời kết quả ss -tnp (xem cột Recv-Q tăng cao chứng tỏ dữ liệu đã nằm sẵn trong kernel buffer chờ ứng dụng đọc) với trace mạng (cho thấy kernel đã ACK nhận hết byte của client nhưng ứng dụng chưa xử lý để gửi phản hồi) và thread dump/CPU profile của tiến trình API để xử lý điểm nghẽn bên trong ứng dụng."
+        knowledge: "Chỉ số Recv-Q trên socket ESTABLISHED đo chính xác số byte dữ liệu hợp lệ đã được kernel nhận và xác nhận ACK nhưng vẫn đang nằm chờ tiến trình ứng dụng gọi recv()/read() lấy ra. Recv-Q liên tục lớn xác nhận vấn đề nằm ở tốc độ tiêu thụ của ứng dụng chứ không phải tầng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống nhận log TCP từ đối tác có lúc dữ liệu tới chậm, Wireshark hiển thị zero window do phía nhận dù đội mạng cam kết không mất gói; cần phân tích tác động của flow control tới thời gian hoàn tất."
+        resolve: "Dùng các gói TCP ZeroWindow và Window Update trong Wireshark làm bằng chứng chỉ rõ phía nhận (hệ thống nhận log) đang đọc/ghi log xuống đĩa hoặc xử lý chậm làm đầy bộ đệm nhận, buộc phía đối tác phải tạm dừng truyền; tối ưu luồng đọc log phía nhận (tăng tốc ghi đĩa, dùng bộ đệm bất đồng bộ hoặc mở rộng worker tiêu thụ) để giữ cửa sổ nhận luôn mở rộng."
+        knowledge: "TCP Flow Control không làm mất gói mà hãm trực tiếp tốc độ truyền của bên gửi xuống bằng 0 mỗi khi bên nhận phát gói ZeroWindow (rwnd=0). Dù mạng hoàn toàn sạch không mất một gói nào, tổng thời gian truyền toàn bộ log vẫn kéo dài tương ứng với tổng thời gian bên nhận phát ZeroWindow."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Giả lập suy giảm mạng, giám sát Recv-Q/Send-Q và thiết kế giao thức ứng dụng"
+    cases:
+      - index: 0
+        situation: "Đội QA muốn tái hiện lỗi mạng bằng cách thêm RTT, jitter và loss trên môi trường thử nghiệm, nhưng ứng dụng TCP và UDP phản ứng khác nhau; nhóm kỹ thuật phải thiết kế kịch bản đo riêng theo giao thức."
+        resolve: "Sử dụng công cụ giả lập mạng (như Linux tc netem hoặc Toxiproxy) tách riêng kịch bản kiểm thử theo đặc tính từng giao thức: với TCP đo độ trễ hoàn tất giao dịch p95/p99, thông lượng sụt giảm khi có RTT + loss, ngưỡng timeout và khả năng khôi phục khi đứt ngắn; với UDP đo tỷ lệ mất bản tin đầu-cuối, mức độ đảo thứ tự khi có jitter, tác động lên jitter buffer và khả năng phát hiện bản tin trùng/quá hạn ở tầng ứng dụng."
+        knowledge: "Cùng một mức suy giảm mạng (ví dụ 100ms RTT, 30ms jitter, 2% loss), TCP tự che giấu mất gói bằng truyền lại nhưng trả giá bằng tăng độ trễ và sụt băng thông (HoL blocking), còn UDP giữ nguyên độ trễ thấp nhưng bộc lộ trực tiếp tỷ lệ mất và đảo gói lên tầng ứng dụng. Kịch bản QA cần đo đúng bộ chỉ số phản ứng của từng giao thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chương trình kiểm tra socket chỉ đọc thời gian connect và báo dịch vụ hoạt động, trong khi server nhận kết nối nhưng không gửi dữ liệu; nhóm QA cần xác định các mốc đo từ thiết lập phiên tới phản hồi ứng dụng."
+        resolve: "Mở rộng công cụ kiểm tra sức khỏe và đo hiệu năng để tách bạch và ghi nhận đầy đủ cả bốn mốc thời gian: DNS lookup time, TCP connect time (3-way handshake), TLS handshake time (nếu dùng TLS) và thời gian chờ byte phản hồi ứng dụng đầu tiên/hoàn tất giao dịch (TTFB / Application response time) kèm read timeout chặt chẽ để phát hiện chính xác server bị treo sau bước accept."
+        knowledge: "Hàm connect() hoàn tất chỉ xác minh nhân hệ điều hành máy đích chấp nhận bắt tay 3 bước và còn chỗ trong Accept queue, không phản ánh việc tiến trình ứng dụng đã gọi accept() đọc yêu cầu và đủ sức xử lý trả lời hay chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sự cố API chỉ xảy ra trong một số giờ cao điểm, ss trên máy chủ cho thấy Recv-Q và Send-Q tăng trên nhiều socket; đội SRE cần so sánh lượng dữ liệu chờ với tình trạng người gửi, người nhận và tải ứng dụng."
+        resolve: "Phân tích tách biệt hai cột trên từng trạng thái socket trong ss -tnp: trên socket LISTEN, Recv-Q cao báo hiệu ứng dụng gọi accept() không kịp (tràn Accept queue); trên socket ESTABLISHED, Recv-Q cao cho thấy tiến trình trên máy này đọc dữ liệu từ kernel chậm, còn Send-Q cao cho thấy mạng tắc nghẽn hoặc đối tác bên kia nhận chậm (Zero Window/cwnd nghẽn) khiến dữ liệu ghi ra chưa được đẩy đi và ACK hết. Đối chiếu kết quả này với CPU, thread dump và capture để xử lý đúng nút cổ chai."
+        knowledge: "Cột Recv-Q và Send-Q trong lệnh ss (tương ứng trên LISTEN và ESTABLISHED) là thước đo trực tiếp tình trạng nghẽn hàng đợi giữa tầng ứng dụng và nhân hệ điều hành theo hai chiều nhận-gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng xử lý ảnh gửi dữ liệu bằng TCP từ nhiều worker, một kết nối gặp mất gói làm chậm cả tác vụ của worker đó nhưng các kết nối khác vẫn nhanh; nhóm phát triển cần xác định phạm vi ảnh hưởng của thứ tự và tái truyền."
+        resolve: "Tận dụng tính chất độc lập này trong thiết kế bằng cách phân chia các ảnh độc lập qua nhiều kết nối TCP song song (hoặc chuyển sang giao thức hỗ trợ đa luồng độc lập như HTTP/3 QUIC) thay vì dồn toàn bộ ảnh của mọi tác vụ qua một kết nối TCP duy nhất; đối với worker đang bị chậm trên một kết nối cụ thể, theo dõi đường mạng đích/route của kết nối đó hoặc thiết lập timeout + retry chuyển sang kết nối/endpoint dự phòng nếu phiên bị suy giảm kéo dài."
+        knowledge: "Thứ tự byte, cơ chế truyền lại (retransmission) và Head-of-Line blocking của TCP chỉ áp dụng cục bộ trong phạm vi từng kết nối TCP đơn lẻ (4-tuple). Mất gói trên một kết nối TCP không làm nghẽn trực tiếp hàng đợi tuần tự của các kết nối TCP khác trừ khi chúng cùng chia sẻ một liên kết vật lý đã bão hòa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống UDP cho thiết bị nhà thông minh nhận một lệnh nhiều lần do người dùng bấm lại sau timeout, trong khi không có ACK ở tầng ứng dụng; nhóm tích hợp phải xác định cách phản hồi trạng thái và ngăn thao tác trùng."
+        resolve: "Bổ sung cho mỗi lệnh một command_id duy nhất do ứng dụng điều khiển sinh ra và duy trì trạng thái xử lý command_id trên thiết bị/hub (idempotency cache ngắn hạn); khi thiết bị nhận và thực thi lệnh, gửi ngay bản tin Application ACK mang đúng command_id kèm trạng thái hiện tại của thiết bị (ví dụ Đã bật) về cho ứng dụng, để nếu người dùng bấm lại hoặc app tự retry cùng command_id thì thiết bị chỉ gửi lại ACK trạng thái mà không thực thi lặp lại."
+        knowledge: "Thiếu phản hồi xác nhận (Application ACK) khiến người dùng/client không biết lệnh gửi qua UDP đã tới thiết bị hay bị mất trên đường nên bấm lại liên tục. Kết hợp Application ACK với idempotency theo command_id giải quyết đồng thời cả tính tin cậy phản hồi và chống lặp thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhà cung cấp API muốn mở rộng dịch vụ sang nhiều vùng, người dùng di động đổi địa chỉ IP khi di chuyển làm TCP connection cũ không còn sử dụng được; nhóm kiến trúc cần đánh giá vòng đời phiên và chiến lược kết nối lại."
+        resolve: "Hỗ trợ HTTP/3 (QUIC) ở lớp biên CDN/Load Balancer để tận dụng tính năng Connection Migration (giữ nguyên phiên logic bằng Connection ID ngay cả khi thiết bị di chuyển đổi IP từ Wi-Fi sang 4G/5G), đồng thời ở tầng ứng dụng di động phải luôn thiết kế logic nhận diện thay đổi mạng (network change listener), chủ động đóng socket TCP cũ, tự động tái kết nối và đồng bộ lại trạng thái phiên/offset qua token không phụ thuộc IP."
+        knowledge: "Kết nối TCP gắn chết với 4-tuple (src IP, src port, dst IP, dst port); khi thiết bị di động đổi mạng làm thay đổi src IP, kết nối TCP cũ lập tức mất khả năng định danh đường trả về. Ngược lại, QUIC định danh kết nối bằng Connection ID độc lập với IP nguồn nên chuyển tiếp liền mạch qua đổi mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội trực điều tra kết nối TCP bị reset sau thời gian idle, log ứng dụng không có lệnh đóng nhưng load balancer có cơ chế cắt phiên; cần đối chiếu RST/FIN trong capture và timeout của từng lớp."
+        resolve: "Bắt gói đồng thời ở phía client, phía backend và kiểm tra log/config của Load Balancer để đối chiếu thời điểm gói RST xuất hiện với khoảng thời gian nhàn rỗi của phiên (so sánh chính xác với idle timeout cấu hình trên Load Balancer); sau đó cấu hình idle timeout của connection pool phía client ngắn hơn ngưỡng của LB (hoặc bật heartbeat ứng dụng/TCP keepalive ngắn hơn LB timeout) để chủ động làm mới hoặc giữ sống phiên êm đẹp."
+        knowledge: "Khi Load Balancer đạt ngưỡng idle timeout, nó thường chủ động phát gói TCP RST về cả hai đầu để xóa bảng phiên mà không để lại dấu vết đóng chủ động trong log ứng dụng. So khớp khoảng thời gian im lặng ngay trước gói RST với thông số idle timeout của từng lớp trung gian sẽ định vị đúng thiết bị cắt phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một trạm quan trắc sử dụng UDP để chuyển số đo không quan trọng, nhưng khi thiết bị gửi quá nhanh thì bản tin cảnh báo đi cùng cổng cũng bị rớt; đội hệ thống phải xác định mức ưu tiên và giới hạn gửi theo loại dữ liệu."
+        resolve: "Tách bản tin cảnh báo khẩn cấp ra khỏi cổng/hàng đợi chung với số đo định kỳ (chuyển cảnh báo sang một kênh tin cậy có ACK/retry riêng hoặc socket/cổng riêng được đánh dấu DSCP ưu tiên cao), đồng thời áp đặt rate-limit/pacing phía thiết bị trạm quan trắc cho luồng số đo thông thường để không bao giờ làm tràn bộ đệm gửi/nhận dùng chung."
+        knowledge: "UDP truyền chung trên một cổng và một receive buffer không phân biệt độ quan trọng giữa các loại datagram: khi luồng số đo rác dội tới làm tràn buffer nhận của server hoặc hàng đợi truyền của thiết bị, mọi bản tin cảnh báo khẩn đi chung hàng đợi đều bị đánh rơi ngang hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng truyền nhiều lệnh điều khiển qua TCP để đảm bảo thứ tự, một lệnh chờ rất lâu sau khi mất gói dù lệnh mới không phụ thuộc lệnh cũ; nhóm thiết kế cần xem xét ranh giới luồng và yêu cầu thứ tự của nghiệp vụ."
+        resolve: "Phân tách các luồng lệnh độc lập không phụ thuộc thứ tự lẫn nhau ra nhiều kết nối TCP riêng (hoặc chạy trên các stream độc lập của giao thức QUIC/WebRTC DataChannel — nơi mất gói trên stream A không chặn việc giao dữ liệu của stream B), chỉ giữ các lệnh thực sự phụ thuộc nhân quả nối tiếp nhau trên cùng một luồng có thứ tự."
+        knowledge: "Đặt nhiều luồng nghiệp vụ độc lập vào chung một kết nối TCP sẽ buộc chúng phải chịu chung ràng buộc thứ tự toàn cục và Head-of-Line blocking khi có mất gói ở tầng vận chuyển. Tách ranh giới luồng theo đúng tính phụ thuộc nghiệp vụ (hoặc dùng đa stream độc lập trên QUIC) loại bỏ sự chờ đợi chéo không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một đội lập trình muốn kiểm tra cổng UDP mở bằng kết quả port scan duy nhất, nhưng các gói UDP không được phản hồi khi dịch vụ chỉ nhận dữ liệu; nhóm vận hành cần diễn giải trạng thái cổng từ nhiều nguồn bằng chứng."
+        resolve: "Không dựa vào kết quả port scan không phản hồi (open|filtered) để kết luận cổng UDP mở hay bị chặn; hãy kết hợp nhiều nguồn bằng chứng: kiểm tra trực tiếp trên server bằng ss -ulpn xem tiến trình có LISTEN không, kiểm tra log/metrics nhận gói của tiến trình ứng dụng hoặc chạy tcpdump trên interface server khi gửi datagram thử nghiệm từ client, và dùng gói probe đúng định dạng giao thức ứng dụng để nhận phản hồi xác nhận."
+        knowledge: "Trong UDP port scan, cả hai trường hợp (1) cổng đang mở nhưng dịch vụ chỉ nhận mà không trả lời gói rác và (2) gói tin bị firewall âm thầm DROP đều cho cùng kết quả không có phản hồi nào quay về. Do đó xác minh cổng UDP bắt buộc phải đối chiếu tại máy chủ nhận hoặc dùng payload ứng dụng hợp lệ có phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong một sự cố tải mạng, TCP throughput giảm nhưng UDP sender vẫn báo tốc độ cao dù receiver mất nhiều gói, khiến bộ phận kinh doanh cho rằng UDP nhanh hơn; đội kỹ thuật cần xác định chỉ số tốc độ được nhận thực tế."
+        resolve: "Đo và báo cáo Goodput (lượng dữ liệu ứng dụng hữu ích thực sự được phía nhận thu nhận toàn vẹn mỗi giây) kèm tỷ lệ packet loss ở phía nhận cho luồng UDP thay vì dùng tốc độ gửi (send rate) tại phía phát, đồng thời giải thích rõ việc UDP phát nhanh hơn ngưỡng chịu tải của mạng thực chất đang làm trầm trọng thêm tắc nghẽn và mất dữ liệu."
+        knowledge: "UDP sender chỉ đo số byte đẩy vào card mạng cục bộ mà không có ACK phản hồi từ đầu nhận, nên tốc độ phát có thể giữ ở mức rất cao ngay cả khi 50% gói bị rơi giữa đường. Ngược lại, tốc độ báo cáo của TCP phản ánh trực tiếp lượng dữ liệu đã được đầu nhận xác nhận thực sự (goodput) sau khi thích ứng với tắc nghẽn mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Hệ thống thông báo nội bộ dùng TCP và giữ socket lâu để giảm chi phí handshake, nhưng sau failover máy chủ mới không biết phiên cũ đã xử lý đến sự kiện nào; nhóm phát triển cần xác định cơ chế khôi phục trạng thái sau reconnect."
+        resolve: "Thiết kế giao thức đồng bộ trạng thái bền vững cho kiến trúc kết nối lại: mọi thông báo phát ra đều gắn event_id/offset đơn điệu tăng và lưu trong bộ lưu trữ dùng chung (DB/Kafka/Redis) giữa các node máy chủ; mỗi khi client xử lý xong thì gửi ACK offset và lưu lại last_processed_offset cục bộ, để sau khi failover kết nối sang server mới, client gửi bắt tay ứng dụng kèm last_processed_offset giúp server mới phát nối tiếp chính xác không mất và không trùng sự kiện."
+        knowledge: "Trạng thái của kết nối TCP (sequence number, bộ đệm gửi/nhận) chỉ nằm cục bộ trong RAM kernel của một máy chủ vật lý cụ thể và mất hoàn toàn khi máy chủ đó failover sang máy khác. Để duy trì tính liên tục dữ liệu xuyên suốt failover, tiến độ xử lý phải được lưu bền ngoài RAM của socket và đồng bộ lại qua giao thức tầng ứng dụng khi tái kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []

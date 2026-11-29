@@ -1,0 +1,1769 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Traffic Management, SLO và phân tích tải"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục tiêu chính của traffic management đối với độ trễ, thông lượng và độ sẵn sàng của dịch vụ như thế nào?"
+        knowledge: "Mục tiêu tam giác của traffic management: kiểm soát độ trễ (latency, đặc biệt p95/p99), tối ưu thông lượng hiệu dụng (goodput/throughput) và bảo vệ tính khả dụng (availability) trước quá tải cục bộ hoặc sự cố hạ tầng thông qua điều hướng, phân tải và điều tiết chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt điều hướng lưu lượng, phân phối tải và điều tiết tốc độ dựa trên mục đích kỹ thuật ra sao?"
+        knowledge: "Phân tách ba trụ cột kỹ thuật: traffic routing quyết định đường đi/đích đến theo thuộc tính mạng hoặc ngữ cảnh request; load balancing phân phối đều tải trên các backend đủ năng lực; rate limiting/shaping giới hạn tốc độ hoặc lưu lượng đi qua để bảo vệ ngưỡng an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định những loại traffic quan trọng nhất của một hệ thống từ yêu cầu nghiệp vụ bằng cách nào?"
+        knowledge: "Ánh xạ tác động kinh doanh thành phân lớp lưu lượng: phân biệt luồng tạo doanh thu/tương tác thời gian thực (thanh toán, đăng nhập, API lõi) với tác vụ nền/báo cáo/batch dựa trên chi phí gián đoạn, SLA cam kết và mức độ phụ thuộc của người dùng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả đường đi của một request từ client qua DNS, load balancer, proxy đến backend như thế nào?"
+        knowledge: "Hành trình đầu-cuối của một request qua các điểm kiểm soát: phân giải DNS (routing địa lý/weighted), edge/L4-L7 load balancer, API gateway hoặc reverse proxy (auth, rate limit, TLS termination) trước khi tới instance backend đích và quay ngược phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận diện các điểm có thể điều khiển lưu lượng ở tầng mạng và tầng ứng dụng ra sao?"
+        knowledge: "Các điểm can thiệp theo mô hình phân tầng: tầng mạng (router, BGP/ECMP, QoS/DSCP, firewall/tc) điều khiển ở mức packet/flow và giao diện mạng; tầng ứng dụng (DNS, proxy/API gateway, service mesh, client SDK) điều khiển theo request, header, tenant và trạng thái nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt điều khiển lưu lượng inbound, outbound và east-west trong một kiến trúc dịch vụ như thế nào?"
+        knowledge: "Phân biệt ba chiều lưu lượng theo ranh giới tin cậy và điểm kiểm soát: inbound (north-south từ client ngoài vào edge), outbound/egress (từ hệ thống ra đối tác/Internet, cần quản lý IP nguồn và chi phí đường truyền) và east-west (giữa các dịch vụ nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng sơ đồ phụ thuộc giữa dịch vụ để đánh giá hậu quả của việc đổi tuyến ra sao?"
+        knowledge: "Lập bản đồ phụ thuộc (service dependency graph) kèm hệ số khuếch đại (fan-out), đồng bộ/bất đồng bộ và đường dẫn tới kho dữ liệu để dự báo hiệu ứng dây chuyền (cascading impact), nghẽn cổ chai hạ nguồn hoặc sai lệch data locality khi thay đổi hướng traffic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn các SLO cần bảo vệ trước khi xây dựng chính sách điều tiết traffic dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí chọn SLI/SLO làm kim chỉ nam cho chính sách điều tiết: ưu tiên các chỉ số phản ánh trải nghiệm người dùng (success rate, p99 latency, availability) và độ trễ mục tiêu theo từng hạng dịch vụ thay vì chỉ tối ưu chỉ số hạ tầng thô như CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt mục tiêu tối ưu chi phí với mục tiêu giảm độ trễ trong việc đặt chính sách định tuyến ra sao?"
+        knowledge: "Đánh đổi giữa tối ưu chi phí mạng (tránh cross-AZ/cross-region egress, tận dụng hạ tầng giá rẻ) và tối ưu độ trễ (định tuyến về vùng gần nhất, multi-active); cần lượng hóa chi phí truyền tải tăng thêm so với giá trị kinh doanh của mỗi mili-giây độ trễ giảm được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá các đánh đổi giữa throughput tối đa, tail latency và tỷ lệ lỗi khi tải tăng như thế nào?"
+        knowledge: "Đường cong hiệu năng khi tải tiến gần điểm bão hòa (knee of the curve): khi vượt ngưỡng công suất, queue phình to khiến tail latency (p99) tăng phi tuyến trước khi throughput sụt giảm và tỷ lệ lỗi/timeout bùng phát; chính sách cần giữ hệ thống hoạt động dưới điểm bão hòa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn dự đoán các đỉnh tải theo thời gian trong ngày và theo chiến dịch kinh doanh bằng cách nào?"
+        knowledge: "Phương pháp dự báo tải đỉnh dựa trên dữ liệu lịch sử (diurnal pattern theo giờ/ngày/tuần), hệ số tăng trưởng tự nhiên và lịch sự kiện kinh doanh (flash sale, thông báo đẩy, trả lương) để tính trước headroom, chu kỳ warm-up và ngưỡng điều tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định những workload có thể trì hoãn so với workload bắt buộc phản hồi tức thời ra sao?"
+        knowledge: "Phân tách workload đồng bộ nhạy cảm độ trễ (interactive) với workload bất đồng bộ chịu trễ (batch, webhook, đồng bộ dữ liệu, thumbnail) để thiết kế hàng đợi tách biệt, lịch chạy ngoài giờ cao điểm và cơ chế hạ ưu tiên khi hệ thống căng tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn chọn đơn vị đo lưu lượng theo request, connection, byte hay packet dựa trên ứng dụng như thế nào?"
+        knowledge: "Chọn đơn vị đo phù hợp đặc thù tải: request/s cho API chuẩn, concurrent connections/streams cho WebSocket/gRPC/kết nối dài, bytes/s (bps) cho truyền tải media/file lớn và packets/s (pps) khi thiết bị mạng bị giới hạn bởi năng lực xử lý gói nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân tích sự khác nhau giữa traffic burst ngắn và mức tải cao duy trì liên tục ra sao?"
+        knowledge: "Khác biệt giữa microburst/spike ngắn hạn (xử lý bằng buffer/token bucket capacity và headroom ngắn) với tải cao kéo dài (sustained overload) vốn làm cạn token/hàng đợi và đòi hỏi load shedding, rate limit dài hạn hoặc scale công suất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế chính sách traffic management có thể thay đổi mà không ảnh hưởng cấu hình không liên quan như thế nào?"
+        knowledge: "Nguyên tắc mô-đun hóa chính sách traffic (tách theo namespace/service/route, sử dụng cấu trúc phân tầng rõ ràng và phạm vi khớp điều kiện chặt chẽ) để thay đổi một rule cục bộ không gây rò rỉ hoặc ghi đè ngoài ý muốn lên các luồng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định tiêu chí thành công và tiêu chí dừng triển khai trước khi thay đổi chính sách lưu lượng ra sao?"
+        knowledge: "Thiết lập bộ tiêu chí Go/No-Go trước khi triển khai cấu hình mới: xác định rõ chỉ số thành công (KPI/SLO mục tiêu), ngưỡng dừng khẩn cấp (guardrail metrics như error rate, p99 latency, drop bất thường) và quy trình rollback tự động hoặc nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Định tuyến IP, Policy-Based Routing và phân tải ECMP"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cách router chọn tuyến cho một gói tin dựa trên bảng định tuyến như thế nào?"
+        knowledge: "Nguyên lý chuyển tiếp gói tin ở tầng 3 (RIB/FIB): router kiểm tra địa chỉ IP đích trong header gói tin, đối chiếu bảng định tuyến để tìm tuyến khớp nhất, xác định next-hop và interface ra tương ứng rồi đóng gói lại frame tầng 2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra sự khác nhau giữa route cụ thể và default route khi xác định đường đi thực tế ra sao?"
+        knowledge: "Vai trò của route cụ thể (prefix dài như /24, /32) so với default route (0.0.0.0/0 hoặc ::/0): default route chỉ là tuyến bắt mọi gói không khớp tuyến cụ thể nào; cần kiểm tra bảng định tuyến đầy đủ để phát hiện trường hợp tuyến cụ thể hơn chiếm quyền hoặc thiếu tuyến gây rơi vào default route."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng longest-prefix match để lý giải tại sao traffic chọn một tuyến nhất định như thế nào?"
+        knowledge: "Quy tắc Longest-Prefix Match (LPM): khi một IP đích khớp đồng thời nhiều tiền tố mạng trong bảng định tuyến, router luôn ưu tiên tuyến có subnet mask dài nhất (đặc hiệu nhất), bất kể metric hay administrative distance của các tuyến khác có tiền tố ngắn hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá vai trò của route metric khi có nhiều đường đi đến cùng mạng đích ra sao?"
+        knowledge: "Vai trò của Administrative Distance (chọn nguồn giao thức định tuyến đáng tin cậy hơn) và Route Metric (cost, hop count, bandwidth) để chọn đường tốt nhất giữa nhiều tuyến có cùng độ dài tiền tố đến cùng một mạng đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định khi nào dùng policy-based routing dựa trên nguồn, đích hoặc loại traffic như thế nào?"
+        knowledge: "Cơ chế Policy-Based Routing (PBR): vượt ra ngoài tiêu chí IP đích thuần túy để định tuyến dựa trên IP nguồn, giao thức, cổng, DSCP hoặc fwmark; thường dùng khi cần ép traffic theo từng tenant, ứng dụng hoặc đường truyền chuyên biệt bất chấp bảng định tuyến chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế tách tuyến giữa lưu lượng người dùng, sao lưu và quản trị để giảm tranh chấp tài nguyên ra sao?"
+        knowledge: "Cô lập đường đi giữa luồng interactive người dùng, lưu lượng sao lưu/replication nặng và lưu lượng quản trị (OOB/management) bằng PBR, VLAN/VRF hoặc giao diện riêng để tránh lưu lượng nền lớn làm nghẽn hoặc chiếm băng thông luồng quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra tuyến đi và tuyến về của một kết nối khi routing không đối xứng như thế nào?"
+        knowledge: "Phân tích định tuyến bất đối xứng (asymmetric routing): chiều đi và chiều về đi qua hai đường/thiết bị khác nhau; cần kiểm tra bảng route và PBR ở cả hai đầu, trace đường đi hai chiều (traceroute/tcpdump) để xác định nguyên nhân lệch tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích ảnh hưởng của stateful firewall đến kết nối khi traffic chuyển sang tuyến khác ra sao?"
+        knowledge: "Xung đột giữa asymmetric routing và stateful firewall/NAT: stateful firewall lưu bảng trạng thái kết nối (SYN -> SYN-ACK -> ACK); nếu gói phản hồi hoặc gói giữa phiên đi qua firewall khác chưa có state entry, kết nối sẽ bị drop âm thầm khi chuyển tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn ECMP để phân tải trên nhiều tuyến có chi phí tương đương theo điều kiện nào?"
+        knowledge: "Điều kiện áp dụng ECMP (Equal-Cost Multi-Path): nhiều tuyến tới cùng đích có cùng prefix, administrative distance và metric tương đương nhau, cho phép router băm lưu lượng qua song song các next-hop để cộng gộp băng thông và tăng dự phòng khi một đường đứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt phân phối ECMP theo flow và phân phối theo packet về rủi ro đảo thứ tự gói ra sao?"
+        knowledge: "So sánh per-flow ECMP (băm theo 5-tuple giữ tất cả gói cùng kết nối đi một đường, tránh đảo thứ tự gói gây TCP spurious retransmission) với per-packet ECMP (chia đều từng gói nhưng dễ gây out-of-order delivery khi độ trễ các đường lệch nhau)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định nguyên nhân một đường ECMP quá tải dù tổng băng thông còn dư bằng cách nào?"
+        knowledge: "Hiện tượng ECMP hash polarization và mất cân bằng tải: dù tổng băng thông dư, thuật toán hash tĩnh trên 5-tuple có thể ánh xạ nhiều flow nặng vào cùng một đường (hash collision) hoặc khi lưu lượng ít flow đa dạng (ít IP/port nguồn-đích)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá tác động của hash theo địa chỉ và cổng khi phần lớn traffic thuộc một vài flow lớn như thế nào?"
+        knowledge: "Hạn chế của hash 5-tuple trước các elephant flow (như sao lưu dữ liệu, tunnel VPN/IPsec hoặc kết nối đơn dài): vì toàn bộ lưu lượng một flow lớn luôn đi qua một link duy nhất, link đó có thể bão hòa 100% trong khi các link ECMP khác vẫn rảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Hội tụ định tuyến, chuyển tuyến dự phòng và kiểm soát Egress"
+    questions:
+      - index: 0
+        question: "Bạn kiểm soát thay đổi route để tránh tạo loop hoặc làm rơi kết nối đang hoạt động ra sao?"
+        knowledge: "Quản trị thay đổi bảng định tuyến an toàn: tránh tạo routing loop tạm thời (micro-loop) khi cập nhật không đồng bộ giữa các router, dùng cơ chế graceful restart/drain trước khi rút route và xác minh trạng thái kết nối stateful trước khi đổi đường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định ảnh hưởng của BGP hoặc routing động tới quá trình chuyển tuyến khi một đường bị lỗi như thế nào?"
+        knowledge: "Cơ chế chuyển tuyến động với BGP/OSPF: cách giao thức rút route lỗi (withdrawal), lan truyền cập nhật (AS-path, local-pref, MED), ảnh hưởng của hold-timer, route damping và cơ chế phát hiện nhanh như BFD (Bidirectional Forwarding Detection) để giảm thời gian mất gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá thời gian hội tụ định tuyến so với yêu cầu phục hồi của ứng dụng như thế nào?"
+        knowledge: "So sánh routing convergence time (từ lúc đứt liên kết tới khi toàn mạng cập nhật FIB xong) với ngưỡng timeout và RTO/SLO của ứng dụng; nếu hội tụ mất hàng chục giây (BGP mặc định), ứng dụng có thể bị đứt kết nối TCP hàng loạt nếu không dùng BFD hoặc route dự phòng cài sẵn (PIC/FRR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn route ưu tiên và tuyến dự phòng khi đường chính bị mất kết nối ra sao?"
+        knowledge: "Thiết lập tuyến chính và tuyến dự phòng (floating static route với AD cao hơn, BGP Local Preference hoặc MED): đảm bảo tuyến dự phòng chỉ kích hoạt khi đường chính mất hoàn toàn hoặc không đạt kiểm tra reachability, và có quy tắc quay lại (preemption) hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phát hiện một tuyến vẫn tồn tại nhưng chất lượng suy giảm bằng những phép đo nào?"
+        knowledge: "Phát hiện suy giảm chất lượng mềm (soft/brownout failure) khi giao diện vật lý vẫn UP: sử dụng phép đo chủ động (IP SLA, synthetic probe, BFD echo, ICMP/TCP probe) và bị động (TCP retransmission, packet loss, RTT tăng vọt) thay vì chỉ dựa vào link state."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế chuyển tuyến dựa trên packet loss, RTT và reachability thay vì chỉ trạng thái link như thế nào?"
+        knowledge: "Định tuyến thông minh theo chất lượng đường truyền (SD-WAN / performance-based routing): chuyển hướng dựa trên ngưỡng packet loss, jitter, RTT và end-to-end reachability kèm cơ chế hysteresis (ngưỡng vào/ra và thời gian giữ ổn định) để tránh nhảy tuyến liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cân nhắc chi phí đường truyền liên vùng khi điều hướng traffic qua nhiều tuyến như thế nào?"
+        knowledge: "Bài toán tối ưu chi phí đường truyền liên vùng (inter-region/WAN egress cost): gắn trọng số chi phí vào quyết định định tuyến, ưu tiên tuyến nội bộ/peering chi phí thấp và chỉ đẩy qua đường transit/cross-region đắt tiền khi đường chính nghẽn hoặc lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định các trường hợp VRF hoặc phân đoạn mạng giúp tách chính sách lưu lượng ra sao?"
+        knowledge: "Vai trò của VRF (Virtual Routing and Forwarding) và phân đoạn mạng: tạo nhiều bảng định tuyến độc lập trên cùng thiết bị vật lý để tách biệt hoàn toàn lưu lượng và chính sách bảo mật giữa các tenant, môi trường hoặc phân khu chức năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra tác động của NAT và địa chỉ nguồn sau khi đổi tuyến ra Internet như thế nào?"
+        knowledge: "Tác động của NAT (SNAT/masquerading) khi đổi tuyến egress ra Internet: mỗi ISP/NAT gateway thường gắn dải IP public khác nhau; chuyển tuyến đột ngột làm đổi IP nguồn của kết nối đang mở hoặc phá vỡ danh sách IP whitelist phía đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế chính sách egress routing cho ứng dụng cần địa chỉ IP nguồn ổn định ra sao?"
+        knowledge: "Thiết kế egress ổn định cho ứng dụng yêu cầu IP allowlist: dùng NAT gateway tập trung có IP tĩnh/Elastic IP cố định, dải IP BGP Anycast/BYOIP của riêng tổ chức hoặc egress proxy chuyên dụng để không phụ thuộc biến động đường truyền vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt định tuyến ở tầng IP với định tuyến request ở tầng HTTP như thế nào?"
+        knowledge: "Phân biệt IP routing (định tuyến gói tin dựa trên địa chỉ IP đích trong mạng L3) với HTTP routing (định tuyến request dựa trên Host, URI path, header, cookie tại L7 proxy/gateway); hai tầng này bổ sung cho nhau và có phạm vi quan sát hoàn toàn khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cân bằng tải L4/L7, thuật toán phân tải và Session Affinity"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn L4 load balancing hay L7 load balancing theo loại giao thức và yêu cầu xử lý ra sao?"
+        knowledge: "Đánh đổi giữa L4 load balancing (chuyển tiếp dựa trên IP/port ở TCP/UDP, hiệu năng cực cao, chi phí CPU thấp, hỗ trợ mọi giao thức) và L7 load balancing (chấm dứt kết nối để đọc HTTP/gRPC, hỗ trợ path/header routing, TLS termination, retry/rate limit tinh vi hơn nhưng tốn tài nguyên hơn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cách load balancer phân phối kết nối khác với phân phối từng request như thế nào?"
+        knowledge: "Khác biệt giữa connection-level balancing (chọn backend một lần khi mở TCP/TLS, toàn bộ request trên kết nối keep-alive hoặc HTTP/2 stream đó dồn về cùng backend) và request-level balancing (L7 proxy phân phối độc lập từng request sang các backend khác nhau)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế thuật toán round-robin cho nhiều backend có cấu hình tương đương trong trường hợp nào?"
+        knowledge: "Điều kiện để round-robin phát huy hiệu quả tối đa: các backend đồng nhất về phần cứng/năng lực xử lý, các request có chi phí CPU/thời gian xử lý tương đồng nhau, và lưu lượng được phân phối ở mức request thay vì kẹt trong kết nối dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá giới hạn của round-robin khi request có thời gian xử lý chênh lệch lớn ra sao?"
+        knowledge: "Giới hạn của round-robin trước workload không đồng nhất: một số request nặng kéo dài làm một backend bị tích tụ hàng đợi và cạn thread, nhưng round-robin mù quáng vẫn tiếp tục chia đều request mới vào backend đang nghẽn đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn least connections khi tải được giữ bằng các kết nối dài dựa trên những rủi ro nào?"
+        knowledge: "Rủi ro của thuật toán least connections với kết nối dài hoặc lỗi: ở tầng L4 hoặc keep-alive, số kết nối mở không phản ánh đúng số request đang thực thi; ngoài ra một backend bị lỗi trả về cực nhanh (fail-fast) có thể giảm kết nối mở về 0 và hút hết lưu lượng mới (blackhole effect)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt least connections với least outstanding requests đối với HTTP keepalive và HTTP/2 như thế nào?"
+        knowledge: "Phân biệt least connections (đếm tổng TCP connection đang mở, dễ sai lệch khi HTTP keep-alive nhàn rỗi hoặc HTTP/2 ghép kênh nhiều stream trên một kết nối) với least outstanding requests (đếm số request/stream đang thực sự chờ xử lý ở L7)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đặt trọng số cho các backend có năng lực xử lý khác nhau dựa trên dữ liệu tải nào?"
+        knowledge: "Đặt trọng số (weight) dựa trên năng lực thực nghiệm: cấu hình CPU/RAM, thông lượng bão hòa đo qua load test (RPS tối đa giữ được SLO), hoặc điều chỉnh động (dynamic feedback) từ metric tải thực tế của từng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm chứng weighted round-robin thực sự phân phối lưu lượng theo tỷ lệ mong muốn như thế nào?"
+        knowledge: "Kiểm chứng weighted round-robin: thu thập counter số request/bytes tới từng backend trong cửa sổ thời gian đủ lớn, đối chiếu tỷ lệ thực tế với tỷ lệ trọng số kỳ vọng và kiểm tra cả hiệu ứng smooth WRR (tránh dồn burst vào backend trọng số cao liên tiếp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định khi nào cần weighted least connections thay vì chỉ dựa trên số kết nối ra sao?"
+        knowledge: "Khi nào cần weighted least connections: hệ thống vừa có các backend cấu hình phần cứng khác nhau (không đồng nhất), vừa có thời gian xử lý mỗi request biến thiên lớn hoặc kết nối giữ dài, cần chuẩn hóa số kết nối/tải hiện tại theo năng lực tương đối từng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn dùng consistent hashing cho các yêu cầu có dữ liệu hoặc cache gắn với backend như thế nào?"
+        knowledge: "Cơ chế consistent hashing (vòng băm / Maglev / Rendezvous hashing) theo khóa (user ID, tenant ID, cache key): định tuyến các request cùng khóa về cùng backend để tối ưu tỷ lệ cache hit cục bộ hoặc định vị shard dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá ảnh hưởng của việc thêm hoặc xóa backend đến phân phối khóa trong consistent hashing ra sao?"
+        knowledge: "Tính ổn định của consistent hashing khi thay đổi tập backend: khác với modulo hash làm xáo trộn gần 100% khóa, consistent hashing chỉ di chuyển khoảng K/N khóa (với K là tổng khóa, N là số node) và dùng virtual nodes để giữ phân bố khóa đều khi thêm/xóa node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn session affinity khi backend lưu trạng thái phiên và đánh giá các hạn chế như thế nào?"
+        knowledge: "Cơ chế session affinity (sticky session bằng cookie hoặc IP nguồn) cho ứng dụng có state trong bộ nhớ; các hạn chế cốt lõi gồm lệch tải giữa backend, mất phiên khi backend lỗi hoặc scale-in, và cản trở rolling deployment/draining."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định rủi ro hot backend khi nhiều người dùng chia sẻ một địa chỉ IP dưới NAT như thế nào?"
+        knowledge: "Rủi ro hot backend khi sticky theo client IP: hàng nghìn người dùng doanh nghiệp, di động (CGNAT) hoặc proxy chung một IP public sẽ bị băm vào duy nhất một backend, gây quá tải cục bộ trong khi các backend khác nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế loại bỏ phụ thuộc sticky session bằng cách chuyển trạng thái phiên ra kho lưu chung như thế nào?"
+        knowledge: "Chiến lược làm ứng dụng stateless: chuyển trạng thái phiên (session state, giỏ hàng, token) ra kho dữ liệu dùng chung tốc độ cao (Redis/Memcached) hoặc đóng gói trạng thái đã ký/mã hóa trong JWT/cookie để mọi backend đều xử lý được mọi request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt cân bằng tải nội bộ giữa service với cân bằng tải ở edge public ra sao?"
+        knowledge: "Khác biệt giữa edge load balancing (tiếp xúc Internet, chống DDoS/WAF, TLS termination, geo/DNS, đa dạng client yếu) và internal/service-to-service load balancing (độ trễ cực thấp, mTLS, kết nối tin cậy, gắn chặt service discovery và retry/circuit breaker)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Health Check, Connection Draining, Timeout và Outlier Detection"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng health check để phản ánh khả năng phục vụ nghiệp vụ thay vì chỉ kiểm tra cổng mở như thế nào?"
+        knowledge: "Thiết kế deep/readiness health check: kiểm tra tiến trình thực sự sẵn sàng xử lý nghiệp vụ (nạp xong cấu hình, kết nối được tới phụ thuộc thiết yếu như DB cục bộ/pool chưa cạn) thay vì chỉ kiểm tra TCP port mở hoặc endpoint HTTP trả 200 tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định interval, timeout và ngưỡng lỗi liên tiếp cho health check theo tiêu chí nào?"
+        knowledge: "Cân bằng bộ ba thông số health check (interval, timeout, unhealthy/healthy threshold): thời gian phát hiện lỗi bằng interval x unhealthy_threshold + timeout; cần đủ nhanh để bảo vệ SLO nhưng đủ biên độ tránh loại nhầm do jitter mạng hoặc garbage collection ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt active health check với passive health check từ lỗi request thực tế như thế nào?"
+        knowledge: "So sánh active health check (load balancer chủ động gửi probe định kỳ độc lập với traffic thật) và passive health check / outlier detection (theo dõi lỗi 5xx, reset, timeout trực tiếp trên request thật của người dùng để cô lập tức thì mà không tốn probe)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tránh tình trạng backend bị đánh dấu unhealthy vì chính health check tạo tải quá lớn như thế nào?"
+        knowledge: "Tránh hiệu ứng tự làm sập bởi health check: không để endpoint health chạy truy vấn nặng hoặc gọi đồng loạt sang downstream; tách endpoint nhẹ, giới hạn tần suất từ nhiều LB node (thêm jitter) và phân biệt probe liveness nhẹ với readiness check."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá nguy cơ health check đồng loạt chuyển trạng thái khi backend chỉ chậm tạm thời ra sao?"
+        knowledge: "Nguy cơ đồng loạt đánh dấu unhealthy (cascading eviction) khi backend chỉ chậm tạm thời: nếu timeout health check quá khắt khe và nhiều LB node cùng probe đồng bộ, toàn bộ backend có thể bị rút cùng lúc khiến traffic còn lại dồn ép hoặc sập hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức cơ chế đưa backend mới vào phục vụ dần để tránh nhận quá nhiều request ngay khi khởi động như thế nào?"
+        knowledge: "Cơ chế Slow Start / Warm-up: khi backend mới khởi động hoặc vừa hồi phục, bộ nhớ đệm còn lạnh (cold cache) và JIT/connection pool chưa nóng; tăng dần trọng số từ thấp lên 100% trong khoảng thời gian cấu hình để tránh sốc tải tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế connection draining khi backend cần bảo trì mà không cắt ngang các request đang xử lý ra sao?"
+        knowledge: "Quy trình connection draining (graceful shutdown): load balancer ngừng gửi kết nối/request mới tới backend sắp bảo trì, đồng thời vẫn giữ mở các kết nối đang xử lý đến khi hoàn tất hoặc hết ngưỡng drain timeout rồi mới đóng hẳn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định cách xử lý kết nối WebSocket dài khi muốn đưa một backend ra khỏi cụm như thế nào?"
+        knowledge: "Xử lý kết nối dài (WebSocket, gRPC stream) khi bảo trì backend: không thể chờ vô hạn drain tự nhiên; cần đặt giới hạn drain timeout tối đa, phát tín hiệu đóng mềm (WebSocket Close frame / HTTP2 GOAWAY) để client chủ động mở kết nối mới sang backend khác kèm jitter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm chứng failover của load balancer khi một backend chết giữa lúc xử lý request như thế nào?"
+        knowledge: "Kiểm chứng failover khi backend chết giữa chừng (in-flight crash): kiểm tra hành vi LB với kết nối TCP reset/timeout, xác nhận LB chỉ tự động retry sang backend khác cho các request an toàn (idempotent hoặc chưa gửi body) và cắt nhanh kết nối chết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định lúc nào nên retry sang backend khác và khi nào retry có thể gây tác dụng phụ trùng lặp ra sao?"
+        knowledge: "Quy tắc an toàn khi retry ở tầng proxy/LB: chỉ retry khi lỗi xảy ra trước khi backend xử lý (connect failure) hoặc thao tác có tính idempotent (GET/HEAD/PUT hoặc có Idempotency-Key); tránh retry mù quáng POST thanh toán hoặc khi lỗi do quá tải toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế retry budget để tránh traffic tăng gấp nhiều lần khi backend lỗi hàng loạt như thế nào?"
+        knowledge: "Cơ chế Retry Budget (giới hạn tỷ lệ request retry trên tổng số request hiện tại, ví dụ tối đa 10-20% cộng thêm một lượng tối thiểu cho tải thấp) nhằm chặn đứng hiện tượng retry làm nhân bội lưu lượng (retry amplification) khi hệ thống đang suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn điều chỉnh connect timeout và response timeout của load balancer theo thời gian xử lý thực tế như thế nào?"
+        knowledge: "Hiệu chỉnh connect timeout (ngắn, vài trăm ms đến vài giây để phát hiện node chết nhanh) và response/read timeout (dựa trên phân bố độ trễ thực tế p99/p99.9 của endpoint cộng biên độ an toàn) thay vì để mặc định quá dài gây treo kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn giải thích vì sao timeout ở client, proxy và backend cần được thiết kế phối hợp ra sao?"
+        knowledge: "Phối hợp chuỗi timeout (timeout hierarchy): timeout lớp ngoài (client -> edge/proxy) phải lớn hơn tổng timeout lớp trong (backend + retry), và timeout lớp trong phải nhỏ hơn lớp ngoài để tránh proxy/client hủy kết nối trong khi backend vẫn tốn CPU xử lý công việc đã vô nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định cách dùng outlier detection để tạm loại backend có lỗi cao hơn các backend khác như thế nào?"
+        knowledge: "Cơ chế Outlier Detection (cắt mạch cục bộ cho từng host): theo dõi tỷ lệ lỗi 5xx liên tiếp, lỗi gateway hoặc độ trễ bất thường của từng backend so với trung bình cụm (baseline) để tạm thời cách ly (eject) trong thời gian tăng dần mà vẫn giữ cơ chế thử lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xử lý trường hợp toàn bộ backend đều báo unhealthy mà vẫn cần giới hạn thiệt hại như thế nào?"
+        knowledge: "Chế độ Panic Mode / Fail-open threshold khi toàn bộ backend đều báo lỗi: khi tỷ lệ backend khỏe tụt xuống dưới ngưỡng sàn (ví dụ < 50%), LB bỏ qua bộ lọc health để chia tải đều lên tất cả backend, tránh dồn 100% tải vào vài node còn sót làm sập dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra phân phối request theo từng backend để phát hiện lệch tải do thuật toán hoặc session affinity ra sao?"
+        knowledge: "Kiểm tra độ cân bằng thực tế trên từng backend: thu thập phân phối RPS, số active connection, CPU và latency trên từng instance; tính độ lệch chuẩn hoặc tỷ lệ max/min để phát hiện lệch tải do sticky session, keep-alive dài hoặc lỗi thuật toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Định tuyến L7, Geo/Weighted DNS và phân luồng Tenant"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn địa chỉ đích, hostname hoặc đường dẫn URL để định tuyến traffic ở tầng ứng dụng như thế nào?"
+        knowledge: "Tiêu chí định tuyến L7 tại Gateway/Ingress: dùng Host header để phân tách tên miền/dịch vụ, URI path/prefix để định tuyến tới từng microservice hoặc phiên bản API, và kết hợp rewrite/strip path cẩn thận trước khi chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế routing theo header hoặc cookie khi nhiều phiên bản ứng dụng cùng tồn tại như thế nào?"
+        knowledge: "Định tuyến dựa trên HTTP header (như X-Version, Authorization claims) hoặc cookie: dùng cho kiểm thử nội bộ (dogfooding), gắn cố định nhóm người dùng vào phiên bản beta hoặc A/B testing mà không cần đổi URL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định ưu tiên và xung đột giữa các quy tắc route theo path, host và điều kiện khác ra sao?"
+        knowledge: "Quản lý thứ tự ưu tiên (precedence) trong bảng rule L7: quy tắc khớp chính xác (exact match) ưu tiên trước prefix/regex, kết hợp thứ tự đánh giá tường minh và kiểm thử xung đột để tránh một rule rộng nuốt mất các rule đặc thù đứng sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng cơ chế phân luồng theo tenant để ngăn một tenant gây nghẽn toàn hệ thống như thế nào?"
+        knowledge: "Chiến lược cô lập theo tenant (tenant-aware routing / sharding): định tuyến tenant lớn hoặc tenant hay gây đột biến tải vào pool/shard riêng (cell-based architecture) để hạn chế bán kính ảnh hưởng (noisy neighbor) tới các tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn geo routing hoặc latency-based routing cho người dùng ở nhiều khu vực như thế nào?"
+        knowledge: "So sánh GeoDNS (dựa trên vị trí địa lý IP suy đoán) và Latency-based routing (dựa trên RTT đo thực tế từ mạng người dùng tới các điểm POP/region): latency-based phản ánh đường truyền thực tốt hơn vì khoảng cách địa lý không luôn đồng nghĩa độ trễ mạng thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá những hạn chế của định tuyến theo vị trí IP khi người dùng sử dụng VPN hoặc mạng di động ra sao?"
+        knowledge: "Hạn chế của Geo/IP-based DNS routing: người dùng dùng VPN/proxy doanh nghiệp, mạng di động CGNAT hoặc resolver công cộng (như 8.8.8.8 không hỗ trợ EDNS Client Subnet đầy đủ) có thể khiến hệ thống nhận diện sai vị trí thực của user và đẩy traffic đi vòng xa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế weighted DNS để dịch chuyển một phần traffic giữa hai cụm theo từng giai đoạn như thế nào?"
+        knowledge: "Dịch chuyển traffic theo trọng số bằng Weighted DNS: chia tỷ lệ (ví dụ 95/5 -> 80/20 -> 50/50 -> 0/100) giữa hai cụm/endpoint; tuy nhiên phân phối thực tế chỉ mang tính thống kê thô ở mức resolver/client chứ không chính xác từng request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định tác động của DNS TTL và cache resolver tới tốc độ thay đổi phân phối traffic ra sao?"
+        knowledge: "Tác động của DNS TTL và các tầng cache lên tốc độ cắt/chuyển tải: thời gian chuyển dịch thực tế không bao giờ tức thời mà phụ thuộc TTL cũ; cần hạ TTL xuống thấp trước thời điểm chuyển đổi (pre-lowering TTL) để các resolver kịp làm mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra lý do DNS đã chuyển tuyến nhưng nhiều client vẫn tiếp tục truy cập đích cũ như thế nào?"
+        knowledge: "Nguyên nhân lưu lượng vẫn bám đích cũ sau khi đổi DNS: client/OS/ISP recursive resolver bỏ qua TTL thấp (TTL clamping), ứng dụng cache địa chỉ IP vô thời hạn (như cấu hình JVM/connection pool cũ), hoặc kết nối keep-alive/HTTP2 dài chưa được đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt điều hướng bằng DNS với cân bằng tải qua proxy ở mức độ kiểm soát kết nối ra sao?"
+        knowledge: "So sánh điều hướng ở tầng DNS với điều hướng qua Proxy/LB: DNS chỉ trả về địa chỉ IP, không nhìn thấy kết nối/request, không thể drain kết nối đang mở và không kiểm soát được tỷ lệ chính xác như L7 proxy/Anycast edge có quyền điều khiển từng luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Failover đa vùng, Canary và Blue-Green Routing"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế failover liên vùng khi vùng chính không đáp ứng SLO mà DNS vẫn phân giải bình thường như thế nào?"
+        knowledge: "Failover liên vùng dựa trên sức khỏe SLO (không chỉ ping/DNS): kết hợp kiểm tra tổng hợp (synthetic health check từ nhiều điểm) đo tỷ lệ lỗi 5xx và độ trễ ở tầng ứng dụng của vùng chính để kích hoạt chuyển DNS/Anycast hoặc GSLB sang vùng dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn định nghĩa điều kiện chuyển vùng để tránh flip-flop giữa hai vùng khi tín hiệu sức khỏe dao động ra sao?"
+        knowledge: "Chống dao động flip-flop khi failover liên vùng: thiết lập ngưỡng kích hoạt tách biệt với ngưỡng phục hồi (hysteresis), thời gian làm nguội tối thiểu (hold-down timer) trước khi failback và ưu tiên failback có kiểm soát thủ công/từng bước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định những loại request không thể chuyển vùng an toàn vì dữ liệu hoặc session chưa đồng bộ như thế nào?"
+        knowledge: "Ràng buộc nhất quán dữ liệu khi chuyển vùng: các request ghi đồng bộ, giao dịch gắn khóa cục bộ hoặc session chưa kịp replicate xuyên vùng (cross-region replication lag) có nguy cơ mất dữ liệu hoặc xung đột split-brain nếu tự động chuyển vùng mù quáng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh active-active với active-passive theo yêu cầu độ trễ, dữ liệu và năng lực dự phòng như thế nào?"
+        knowledge: "So sánh kiến trúc Active-Active (cả hai vùng cùng phục vụ để giảm độ trễ và tận dụng công suất, nhưng phức tạp ở đồng bộ dữ liệu đa chiều) với Active-Passive (đơn giản về nhất quán dữ liệu, nhưng tốn tài nguyên dự phòng nhàn rỗi và có độ trễ chuyển đổi/warm-up khi failover)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định năng lực cần dự trữ để vùng dự phòng tiếp nhận traffic sau một lần failover như thế nào?"
+        knowledge: "Hoạch định công suất dự phòng (N+1 / headroom planning) cho kịch bản failover: vùng còn lại phải gánh được tổng tải của vùng sập (hoặc tỷ lệ tải ưu tiên sau load shedding) mà không vượt ngưỡng bão hòa, bao gồm cả thời gian warm-up cache và autoscale."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế canary routing để một tỷ lệ nhỏ request đi tới phiên bản mới như thế nào?"
+        knowledge: "Thiết kế Canary routing ở tầng L7 proxy/mesh: tách một tỷ lệ nhỏ traffic (1-5%) hoặc nhóm người dùng thử nghiệm tới tập backend phiên bản mới, theo dõi song song chỉ số lỗi/độ trễ so với baseline trước khi tăng dần tỷ trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn phân luồng canary theo request, user hoặc session để tránh trải nghiệm không nhất quán ra sao?"
+        knowledge: "Chiến lược gắn kết Canary: chia theo request đơn lẻ dễ kiểm tra đồng đều hiệu năng nhưng có thể gây giao diện/dữ liệu nhảy qua lại với user; chia theo user ID hoặc session cookie giữ trải nghiệm nhất quán xuyên suốt phiên dùng thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng blue-green routing để chuyển phiên bản với khả năng quay lại nhanh như thế nào?"
+        knowledge: "Cơ chế Blue-Green routing: duy trì song song hai môi trường hoàn chỉnh (Blue đang phục vụ, Green là bản mới đã kiểm thử); chuyển đổi tức thời ở router/LB bằng cách trỏ đích sang Green và giữ Blue ở chế độ sẵn sàng để rollback ngay nếu phát sinh sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm chứng quá trình chuyển route không gây lỗi cho các kết nối hoặc giao dịch đang mở ra sao?"
+        knowledge: "Bảo toàn kết nối đang mở khi chuyển route (Blue-Green/Canary): kết hợp graceful draining cho các kết nối đang xử lý trên phiên bản cũ, tránh cắt ngang giao dịch in-flight và đảm bảo khả năng tương thích ngược của schema dữ liệu/session giữa hai phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá khi nào nên chuyển traffic dựa trên độ trễ thay vì số request mỗi backend ra sao?"
+        knowledge: "Định tuyến thích ứng theo độ trễ (latency-based / Peak EWMA LB): hữu ích khi cùng số lượng request nhưng một cụm/backend gặp nghẽn I/O, noisy neighbor hoặc khác biệt khoảng cách mạng, giúp tự động chuyển bớt traffic sang đích phản hồi nhanh hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiến trúc QoS, phân loại lưu lượng và đánh dấu DSCP"
+    questions:
+      - index: 0
+        question: "Bạn phân tích những vấn đề QoS giải quyết được mà việc tăng băng thông đơn thuần chưa xử lý được ra sao?"
+        knowledge: "Giới hạn của việc chỉ nâng băng thông trước bài toán QoS: băng thông lớn không ngăn được microburst tức thời, nghẽn tại điểm thắt cổ chai ở hop khác hoặc tình trạng các luồng truyền file lớn chiếm hết hàng đợi (bufferbloat) làm tăng độ trễ và jitter cho lưu lượng thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các lớp traffic cần ưu tiên dựa trên mức nhạy cảm với latency, jitter và packet loss ra sao?"
+        knowledge: "Phân lớp lưu lượng theo độ nhạy SLA mạng: lưu lượng điều khiển mạng/thoại/video thời gian thực nhạy cảm cực cao với latency và jitter; giao dịch tương tác nhạy cảm mất gói và trễ; còn sao lưu/batch chỉ cần thông lượng nền và chịu được trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế phân loại lưu lượng theo IP, port, giao thức hoặc thuộc tính ứng dụng như thế nào?"
+        knowledge: "Kỹ thuật phân loại gói tin (traffic classification): nhận diện lưu lượng tại biên dựa trên 5-tuple (IP nguồn/đích, port, giao thức), chữ ký ứng dụng (DPI/NBAR) hoặc ánh xạ từ các trường tin cậy như VLAN/MPLS/metadata nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt classification với marking và enforcement trong một chính sách QoS ra sao?"
+        knowledge: "Ba giai đoạn trong chuỗi thực thi QoS: Classification (nhận diện gói thuộc lớp nào), Marking (gắn nhãn ưu tiên vào header như DSCP/CoS để các hop sau đọc nhanh) và Enforcement/PHB (xếp hàng, ưu tiên, policing hoặc shaping dựa trên nhãn đã gắn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích ý nghĩa DSCP trong trường IP và cách nó hỗ trợ phân loại dịch vụ như thế nào?"
+        knowledge: "Cấu trúc DSCP (Differentiated Services Code Point - 6 bit trong trường ToS/Traffic Class của IP header): cho phép mã hóa các lớp hành vi per-hop (PHB) như EF (Expedited Forwarding cho thoại/realtime), AF (Assured Forwarding với mức ưu tiên và xác suất drop) và CS/BE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế miền tin cậy DSCP khi client có thể tự đánh dấu lưu lượng ưu tiên cao ra sao?"
+        knowledge: "Khái niệm QoS Trust Boundary (miền tin cậy): thiết bị đầu cuối không tin cậy có thể giả mạo gắn DSCP ưu tiên cao để chiếm băng thông; do đó phải đặt ranh giới tin cậy tại switch access hoặc gateway biên để kiểm tra, phân loại lại thay vì tin mặc định nhãn từ client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định khi nào cần remark hoặc xóa nhãn DSCP ở biên mạng như thế nào?"
+        knowledge: "Chính sách Remarking hoặc Bleach/Zero DSCP tại biên mạng: xóa hoặc gán lại DSCP về mức mặc định (Best Effort) khi gói tin đi vào từ nguồn không tin cậy hoặc khi đi ra mạng công cộng/đối tác có bộ quy ước QoS khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra DSCP có được giữ nguyên qua router, tunnel hoặc nhà cung cấp dịch vụ không bằng cách nào?"
+        knowledge: "Xác minh bảo toàn DSCP trên đường truyền thực tế: dùng packet capture (tcpdump/Wireshark) ở đầu gửi và đầu nhận qua router, IPsec/GRE tunnel (kiểm tra cơ chế copy ToS vào outer header) hoặc WAN ISP để phát hiện hop nào đã xóa trắng (remark về 0) nhãn DSCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cân nhắc khả năng các thiết bị trung gian xử lý DSCP khác nhau trong thiết kế QoS end-to-end như thế nào?"
+        knowledge: "Thách thức đồng bộ QoS đầu-cuối (end-to-end): mỗi nhà mạng hoặc thiết bị trung gian có thể ánh xạ DSCP vào số lượng hàng đợi khác nhau (4, 8 class) hoặc bỏ qua DSCP trên Internet công cộng; thiết kế phải tính đến tính nhất quán trên đoạn đường có thể kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt class of service ở tầng liên kết với các chính sách QoS ở tầng IP ra sao?"
+        knowledge: "Đối chiếu CoS (Class of Service - 3 bit PCP trong tag 802.1Q tầng 2, chỉ tồn tại trên frame Ethernet có VLAN trunk) với DSCP (6 bit ở tầng 3 IP, đi xuyên suốt qua các hop định tuyến L3); cần bảng ánh xạ CoS-to-DSCP nhất quán tại biên L2/L3."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Các thuật toán xếp hàng QoS và phân bổ băng thông"
+    questions:
+      - index: 0
+        question: "Bạn xác định điểm nghẽn thực sự mà bộ xếp hàng QoS có thể tác động như thế nào?"
+        knowledge: "Nguyên lý điểm nghẽn (congestion point): các bộ lập lịch xếp hàng QoS (scheduler) chỉ thực sự phát huy tác dụng tại interface mà lưu lượng đến vượt quá tốc độ truyền ra (thường ở các liên kết WAN chậm hơn cổng LAN); khi đường truyền nhàn rỗi, mọi gói đều đi ngay không cần xếp hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cơ chế FIFO và rủi ro khi trộn traffic realtime với truyền file dung lượng lớn ra sao?"
+        knowledge: "Hạn chế của FIFO (First-In, First-Out): chỉ có một hàng đợi duy nhất nên gói tin lớn từ tác vụ truyền file/backup chèn đầy hàng đợi, gây độ trễ xếp hàng cao, jitter thất thường và rơi gói đuôi (tail drop) cho các gói thoại/điều khiển đi sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn strict priority queueing khi có traffic quan trọng nhưng vẫn cần tránh bỏ đói lớp khác như thế nào?"
+        knowledge: "Cơ chế Strict Priority Queueing (PQ / LLQ): luôn phục vụ sạch hàng đợi ưu tiên cao nhất trước khi xét các hàng đợi khác để tối thiểu hóa độ trễ và jitter; bắt buộc phải gắn bộ giới hạn (policer/rate cap) cho hàng đợi ưu tiên để ngăn tình trạng làm chết đói (starvation) các lớp lưu lượng thấp hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh weighted fair queueing với weighted round-robin trong phân chia băng thông như thế nào?"
+        knowledge: "So sánh Weighted Round-Robin (WRR - chia lượt theo số lượng gói mỗi vòng, dễ lệch băng thông nếu kích thước gói giữa các lớp khác nhau) với Weighted Fair Queueing (WFQ - lập lịch theo byte/tốc độ bit công bằng gần với mô hình dòng chảy liên tục, phức tạp tính toán hơn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng deficit round robin khi kích thước packet khác nhau để giữ công bằng ra sao?"
+        knowledge: "Nguyên lý Deficit Round Robin (DRR): khắc phục nhược điểm của WRR với gói kích thước biến thiên bằng cách cấp cho mỗi hàng đợi một định mức byte (quantum) mỗi vòng và giữ lại phần dư (deficit counter) cho vòng sau để đảm bảo công bằng theo băng thông thực tế với độ phức tạp O(1)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế nhiều class với băng thông đảm bảo và khả năng dùng băng thông nhàn rỗi như thế nào?"
+        knowledge: "Thiết kế phân cấp đảm bảo băng thông tối thiểu và chia sẻ phần dư (như CBWFQ / HTB - Hierarchical Token Bucket): mỗi lớp được cam kết băng thông tối thiểu (CIR/assured rate) khi nghẽn, đồng thời được phép mượn băng thông nhàn rỗi từ các lớp khác khi rảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt bandwidth reservation với giới hạn băng thông tối đa áp dụng cho một class ra sao?"
+        knowledge: "Phân biệt Bandwidth Reservation (cam kết tối thiểu khi có tranh chấp, vẫn có thể dùng thêm phần dư nếu không bị chặn trần) với Bandwidth Cap/Ceiling (giới hạn trần tối đa dù đường truyền còn trống hoàn toàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá tác động của kích thước queue lên latency và tỷ lệ mất gói như thế nào?"
+        knowledge: "Đánh đổi của kích thước hàng đợi (queue depth): queue quá nhỏ gây rơi gói sớm ngay cả với microburst hợp lệ (giảm throughput); queue quá lớn tích tụ độ trễ xếp hàng khổng lồ (latency spike) và che giấu tín hiệu tắc nghẽn cho TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Bufferbloat, AQM, ECN và tác động QoS lên TCP/VPN"
+    questions:
+      - index: 0
+        question: "Bạn nhận diện bufferbloat khi throughput cao nhưng thời gian phản hồi tương tác tăng mạnh ra sao?"
+        knowledge: "Bản chất Bufferbloat: các bộ đệm mạng cấu hình quá lớn khiến khi đường truyền bão hòa, hàng đợi luôn đầy ắp gói tin; throughput vẫn đạt mức cao nhưng RTT và độ trễ tương tác (interactive/ping/SSH) tăng vọt lên hàng trăm mili-giây tới nhiều giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định khi nào áp dụng active queue management như RED hoặc CoDel thay vì chỉ tăng bộ đệm ra sao?"
+        knowledge: "Cơ chế Active Queue Management (RED, PIE, CoDel / FQ-CoDel): chủ động theo dõi độ dài hàng đợi hoặc thời gian lưu trú gói trong queue (sojourn time) để phát tín hiệu rơi/đánh dấu sớm trước khi bộ đệm đầy tràn, giữ queue nông mà vẫn cho phép burst ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích cách ECN có thể thông báo tắc nghẽn mà không cần loại bỏ packet như thế nào?"
+        knowledge: "Nguyên lý ECN (Explicit Congestion Notification - RFC 3168): thay vì làm rơi gói khi chớm tắc nghẽn, router bật cờ CE (Congestion Experienced) trong IP header; bên nhận phản hồi qua cờ ECE của TCP để bên gửi giảm cửa sổ tắc nghẽn (cwnd) mà không mất gói hay phải truyền lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra những điều kiện cần để ECN có hiệu quả từ thiết bị mạng đến endpoint ra sao?"
+        knowledge: "Điều kiện để ECN hoạt động hiệu quả đầu-cuối: cả hai endpoint phải đàm phán hỗ trợ ECN khi bắt tay TCP (ECE/CWR), router/AQM tại điểm nghẽn phải bật ECN marking (ECT(0)/ECT(1) -> CE) và các firewall/middlebox trung gian không được xóa hoặc drop gói có cờ ECN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá ảnh hưởng của QoS tới TCP congestion control và tốc độ phát lại packet như thế nào?"
+        knowledge: "Tương tác giữa chính sách QoS và thuật toán điều khiển tắc nghẽn TCP: tail drop đồng bộ làm nhiều luồng TCP đồng loạt giảm tốc độ rồi tăng lại cùng lúc (TCP global synchronization); policing gắt gây rơi burst làm giảm mạnh goodput, trong khi AQM/shaping giúp TCP duy trì cửa sổ ổn định hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích tác động của jitter đến cuộc gọi thoại hoặc video trong môi trường có traffic nền lớn ra sao?"
+        knowledge: "Tác động của jitter (biến thiên độ trễ giữa các gói liên tiếp) lên thoại/video thời gian thực: traffic nền truyền khối lớn tạo độ trễ thất thường khiến gói media đến muộn; bên nhận buộc phải tăng jitter buffer (làm trễ đàm thoại) hoặc bỏ gói gây giật, méo tiếng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng bài thử đối chiếu latency, jitter và loss cho từng class trước và sau khi áp dụng QoS như thế nào?"
+        knowledge: "Phương pháp kiểm chứng định lượng QoS trước/sau: chạy đồng thời tải nền bão hòa đường truyền và luồng đo kiểm từng class (như iperf3/RTP probe), đo đối chiếu latency p99, jitter, packet loss và thông lượng thực tế của cả lớp ưu tiên lẫn lớp nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định trường hợp QoS ở một hop không giúp được gì khi nghẽn nằm ở hop khác như thế nào?"
+        knowledge: "Hạn chế cục bộ của QoS: nếu điểm nghẽn thực sự nằm ở thiết bị/đường truyền upstream hoặc downstream (ví dụ hàng đợi tại thiết bị ISP không tôn trọng chính sách), việc xếp hàng QoS ở router cục bộ sẽ không có tác dụng vì gói tin không bị xếp hàng tại đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế QoS cho đường truyền VPN có overhead và MTU nhỏ hơn mạng vật lý như thế nào?"
+        knowledge: "Thiết kế QoS qua VPN/Tunnel (IPsec, WireGuard, GRE): cần tính toán phần header đóng gói tăng thêm (overhead) vào tốc độ shaping hiệu dụng, đảm bảo bảo toàn DSCP từ inner header ra outer header (pre-classify/copy) trước khi mã hóa và điều chỉnh MSS/MTU tránh phân mảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra sự khác biệt giữa chính sách QoS theo chiều egress và chiều ingress trên một interface ra sao?"
+        knowledge: "Khác biệt giữa QoS chiều egress và chiều ingress: thiết bị hoàn toàn kiểm soát được thứ tự gửi gói ra khỏi interface (egress queueing/shaping); ở chiều ingress gói tin đã tiêu tốn băng thông đường truyền trước khi tới cổng nhận nên chỉ áp dụng được policing/remarking hoặc đẩy shaping sang phía gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Traffic Shaping, Policing và thuật toán Token/Leaky Bucket"
+    questions:
+      - index: 0
+        question: "Bạn giải thích traffic shaping và traffic policing khác nhau ở cách xử lý lưu lượng vượt ngưỡng như thế nào?"
+        knowledge: "Khác biệt cốt lõi: Traffic Shaping giữ các gói vượt ngưỡng vào bộ đệm (queue) và phát ra từ từ theo tốc độ quy định (làm mượt burst, tăng độ trễ nhẹ nhưng hạn chế mất gói); Traffic Policing cắt bỏ (drop) hoặc hạ mức ưu tiên (remark) ngay lập tức các gói vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn shaping khi cần làm mượt burst nhưng vẫn giữ dữ liệu không bị rơi ngay như thế nào?"
+        knowledge: "Tình huống ưu tiên Traffic Shaping: kết nối với đường truyền tốc độ thấp hơn cổng vật lý, lưu lượng nhạy cảm với packet loss (TCP bulk sync/replication) hoặc muốn làm mượt burst ở phía gửi để không bị nhà mạng policing thẳng tay ở đầu nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn policing khi cần thực thi hợp đồng băng thông và chấp nhận drop hoặc remark ra sao?"
+        knowledge: "Tình huống ưu tiên Traffic Policing: thực thi hợp đồng băng thông tại biên mạng/nhà cung cấp dịch vụ (ISP), bảo vệ thiết bị ở chiều ingress không thể xếp hàng, hoặc giới hạn cứng lưu lượng bất thường/lớp ưu tiên cao để tránh chiếm dụng đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích cơ chế token bucket với token rate và bucket capacity bằng ví dụ lưu lượng thực tế như thế nào?"
+        knowledge: "Mô hình Token Bucket: thùng chứa token tối đa B (bucket capacity/burst size), được nạp đều với tốc độ R (token rate/CIR); mỗi gói/request đi qua phải lấy lượng token tương ứng—nếu còn đủ token có thể bùng phát tức thời bằng B, nếu cạn phải chờ nạp (shaping) hoặc bị từ chối (policing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tính mức burst cho phép từ bucket size và tốc độ nạp token theo yêu cầu ứng dụng ra sao?"
+        knowledge: "Công thức tính toán tham số burst từ Token Bucket: dung lượng burst tối đa trong khoảng thời gian ngắn phụ thuộc kích thước bucket (Bc/Be) và tốc độ nạp R; nếu đặt bucket quá nhỏ so với MTU hoặc cửa sổ gửi TCP (BDP), tốc độ truyền thực tế không thể đạt được mức cam kết R."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt token bucket với leaky bucket về hành vi xử lý burst như thế nào?"
+        knowledge: "So sánh Token Bucket và Leaky Bucket: Token Bucket cho phép tích lũy token khi nhàn rỗi để xả một đợt burst ngắn với tốc độ cao trong giới hạn bucket capacity; Leaky Bucket (mô hình hàng đợi rò đều) ép lưu lượng đầu ra luôn chảy đều đặn ở tốc độ hằng số, triệt tiêu hoàn toàn burst."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá hệ quả của bucket quá nhỏ với ứng dụng có traffic hợp lệ nhưng phát sinh từng đợt ra sao?"
+        knowledge: "Hệ quả khi cấu hình bucket capacity quá nhỏ cho traffic hợp lệ có tính đột biến nhẹ: các gói ở đầu đợt burst bị đánh dấu exceed/drop liên tiếp dù tốc độ trung bình dài hạn thấp hơn giới hạn, buộc TCP giảm cửa sổ tắc nghẽn và làm sụt giảm nghiêm trọng thông lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế hierarchy shaping để nhiều tenant dùng chung đường truyền mà vẫn bảo đảm công bằng như thế nào?"
+        knowledge: "Cơ chế Hierarchical Shaping (như HTB / HQoS): phân tầng cây giới hạn gồm nút cha (tổng băng thông đường truyền thực) và các nút con (từng tenant/ứng dụng), vừa giới hạn trần tổng, vừa đảm bảo băng thông cam kết từng tenant và điều phối mượn băng thông nhàn rỗi theo trọng số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định thông số shaping phù hợp khi băng thông đường truyền thực thấp hơn tốc độ cổng mạng ra sao?"
+        knowledge: "Xử lý chênh lệch giữa tốc độ cổng vật lý (ví dụ 1Gbps Ethernet) và tốc độ hợp đồng WAN (ví dụ 100Mbps CIR): nếu không shape egress xuống xấp xỉ 95-98% tốc độ hợp đồng tại router gửi, gói tin sẽ dồn vào hàng đợi/policer của thiết bị ISP và bị drop ngẫu nhiên không theo chính sách QoS nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân tích lý do shaping ở phía gửi có thể tránh packet loss tốt hơn policing tại phía nhận như thế nào?"
+        knowledge: "Lý do shaping ở phía gửi ưu việt hơn policing ở phía nhận: shaping giữ gói trong bộ đệm có kiểm soát theo lớp ưu tiên và phát tín hiệu áp lực ngược (backpressure/AQM) êm ái cho TCP, trong khi policing ở đầu nhận cắt thẳng gói tin khiến bên gửi phải timeout/retransmit và lãng phí băng thông đoạn đường đã đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra vị trí áp dụng rate limit để không giới hạn hai lần trên cùng một luồng ra sao?"
+        knowledge: "Kiểm tra chồng chéo lớp giới hạn (double rate limiting): lập bản đồ toàn bộ điểm kiểm soát trên đường đi gói tin/request (CDN -> Edge -> Gateway -> Router -> Service); đảm bảo mỗi lớp giữ một vai trò rõ ràng hoặc có tỷ lệ ngưỡng phối hợp nhau tránh triệt tiêu công suất vô lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn giới hạn theo byte/s hay packet/s khi bảo vệ thiết bị trước các loại traffic khác nhau như thế nào?"
+        knowledge: "Phân biệt giới hạn theo băng thông (bps/byte) và giới hạn theo tốc độ gói (pps/packet): đường truyền bão hòa theo bps khi truyền file/packet lớn, nhưng CPU/forwarding plane của router, firewall hoặc NIC lại quá tải theo pps khi nhận bão gói tin kích thước nhỏ (SYN flood, DNS/UDP nhỏ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phát hiện trường hợp packet rate cao khiến CPU thiết bị quá tải dù bandwidth chưa đầy bằng cách nào?"
+        knowledge: "Nhận diện nghẽn do packet rate (pps): quan sát chỉ số CPU softirq/forwarding engine, số packet drop ở NIC ring buffer (rx_missed/rx_dropped) và tỷ lệ kích thước gói trung bình thấp dù đồ thị băng thông Mbps vẫn còn dư rất nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đo hiệu quả policing bằng số packet conform, exceed và bị drop như thế nào?"
+        knowledge: "Đánh giá vận hành policing qua bộ đếm ba màu (Two-Rate Three-Color Marker / Conform-Exceed-Violate): theo dõi tỷ lệ gói conform (xanh - cho qua), exceed (vàng - có thể remark giảm ưu tiên) và violate/drop (đỏ) để hiệu chỉnh CIR/PIR và burst size sát nhu cầu thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tránh việc một lớp traffic bị starvation khi ưu tiên nghiêm ngặt trên đường truyền chật như thế nào?"
+        knowledge: "Ngăn chặn starvation dưới chính sách ưu tiên nghiêm ngặt: áp đặt rate limit/policer trần cho lớp strict priority (LLQ) hoặc dành băng thông tối thiểu riêng cho các lớp dữ liệu quan trọng khác bằng WFQ/DRR để phần còn lại luôn lưu thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định chính sách hạ ưu tiên traffic nền khi cuộc gọi trực tuyến bắt đầu như thế nào?"
+        knowledge: "Cơ chế điều chỉnh động theo ngữ cảnh (dynamic priority / bandwidth borrowing): khi không có cuộc gọi thoại/video, traffic nền được mượn tối đa phần băng thông trống; ngay khi phát hiện phiên realtime bắt đầu, scheduler lập tức thu hồi băng thông về đúng cam kết của lớp ưu tiên cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn kiểm tra ảnh hưởng của burst và shaping đến TCP retransmission và goodput ra sao?"
+        knowledge: "Tác động của burst và shaping tới TCP goodput: shaping có kích thước hàng đợi hợp lý kết hợp AQM giúp giảm retransmission giả; ngược lại, shaping với queue quá sâu làm tăng RTT khiến RTO giãn rộng, còn bucket/queue quá nông gây tail drop làm tăng tỷ lệ retransmit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn đánh giá khi nào giới hạn tốc độ tại edge sẽ hiệu quả hơn giới hạn ở từng backend như thế nào?"
+        knowledge: "Lợi thế của giới hạn tốc độ tại Edge so với từng Backend: chặn sớm lưu lượng dư thừa/tấn công ở biên mạng trước khi tiêu tốn CPU giải mã/xác thực, kết nối mạng và bộ nhớ tại các tầng sâu bên trong; tuy nhiên backend vẫn cần cơ chế tự vệ cục bộ (admission control) trước lỗi nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Rate Limiting ứng dụng: Thuật toán và thiết kế Quota"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt rate limiting theo request với concurrency limiting theo số tác vụ đang xử lý ra sao?"
+        knowledge: "Phân biệt Rate Limiting (giới hạn tần suất request theo thời gian như RPS/RPM để kiểm soát quota và chặn lạm dụng) với Concurrency Limiting (giới hạn số lượng tác vụ/request đang xử lý đồng thời để bảo vệ trực tiếp thread pool, DB connection và RAM của backend)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế fixed-window rate limiter và xử lý khả năng vượt hạn mức ở ranh giới cửa sổ như thế nào?"
+        knowledge: "Cơ chế Fixed-Window Counter: chia thời gian thành các khung cố định (ví dụ mỗi phút) và đếm số request; nhược điểm lớn nhất là hiệu ứng ranh giới (boundary burst) cho phép client gửi gấp đôi hạn mức trong một khoảng ngắn vắt ngang cuối cửa sổ cũ và đầu cửa sổ mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn sliding-window log hay sliding-window counter dựa trên độ chính xác và chi phí lưu trạng thái ra sao?"
+        knowledge: "Đánh đổi giữa Sliding-Window Log (lưu timestamp từng request—độ chính xác tuyệt đối, triệt tiêu boundary burst nhưng tốn RAM O(N) theo số request) và Sliding-Window Counter (nội suy trọng số giữa cửa sổ trước và hiện tại—tốn O(1) bộ nhớ với sai số xấp xỉ rất nhỏ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn áp dụng token bucket để cho phép burst ngắn nhưng giữ tốc độ trung bình theo chính sách như thế nào?"
+        knowledge: "Ứng dụng Token Bucket trong API rate limiting: giữ tốc độ trung bình ổn định theo gói cước (refill rate) đồng thời cho phép client thực hiện một đợt burst ngắn hợp lệ (ví dụ tải trang web gọi nhiều API song song) nhờ dung lượng token tích lũy sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng leaky bucket khi cần làm đều tốc độ request đi vào một backend có khả năng xử lý ổn định ra sao?"
+        knowledge: "Ứng dụng Leaky Bucket (Queue-based pacing) ở tầng ứng dụng: làm phẳng hoàn toàn các đợt tăng đột biến đầu vào thành dòng request đi ra với tốc độ đều đặn, rất hữu ích khi bảo vệ hệ thống đích kế thừa (legacy DB/API đối tác) không chịu được burst."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn khóa rate limiting theo IP, API key, user hoặc tenant theo trường hợp nào?"
+        knowledge: "Lựa chọn khóa định danh (rate limit key) theo ngữ cảnh: dùng IP cho luồng ẩn danh/chưa đăng nhập, dùng API key/client ID cho tích hợp B2B, dùng user ID cho phiên đã xác thực, và dùng tenant ID kết hợp endpoint để thực thi quota công bằng đa khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá sự thiếu công bằng khi hàng nghìn người dùng đi qua một NAT và bị giới hạn theo IP như thế nào?"
+        knowledge: "Vấn đề công bằng với khóa IP sau NAT/CGNAT hoặc proxy doanh nghiệp: hàng nghìn người dùng hợp lệ dùng chung một IP public sẽ chia nhau cùng một hạn mức khiến tất cả bị chặn oan; cần kết hợp xác thực token/user ID, thiết bị hoặc chính sách ngưỡng theo tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế nhiều mức quota theo tenant, tài khoản và endpoint mà tránh xung đột chính sách ra sao?"
+        knowledge: "Thiết kế phân cấp quota đa tầng (hierarchical quota): áp dụng đánh giá từ tầng hẹp đến tầng rộng hoặc theo thứ tự ưu tiên rõ ràng (ví dụ: per-endpoint cost -> per-user -> per-tenant -> global cluster cap), tránh rule rộng ghi đè mất rule bảo vệ riêng của endpoint nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định những endpoint cần rate limit chặt hơn vì có chi phí xử lý hoặc rủi ro abuse cao như thế nào?"
+        knowledge: "Chiến lược weighted/cost-based rate limiting cho endpoint tốn tài nguyên (tìm kiếm phức tạp, xuất báo cáo, gửi OTP, đăng nhập): gán chi phí token cao hơn cho mỗi request hoặc áp dụng hạn mức riêng chặt chẽ hơn thay vì dùng chung một con số RPS cho mọi API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra hành vi rate limiter khi nhiều instance cùng nhận request cho một người dùng bằng cách nào?"
+        knowledge: "Kiểm chứng rate limiter trong môi trường nhiều node: đẩy tải song song của cùng một user ID tới tất cả các instance gateway/proxy khác nhau để kiểm tra xem tổng request lọt qua có vượt quá hạn mức toàn cục do tách rời bộ đếm cục bộ hay lỗi đồng bộ phân tán không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 13
+    groupName: "Rate Limiting phân tán, HTTP 429 và phối hợp Client Retry"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn state cục bộ hoặc state tập trung cho rate limiter phân tán dựa trên tradeoff nào?"
+        knowledge: "Đánh đổi giữa Local State (tốc độ cực nhanh không tốn round-trip mạng, chịu lỗi tốt, nhưng cho phép tổng tải vượt N lần số node nếu LB chia không đều hoặc không đồng bộ) và Centralized State (như Redis/Memcached—đồng bộ chính xác toàn cụm nhưng thêm độ trễ mạng và điểm phụ thuộc đơn lẻ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý clock skew và thao tác đồng thời khi triển khai sliding window phân tán như thế nào?"
+        knowledge: "Xử lý đồng thời và lệch đồng hồ (clock skew) trong phân tán: dùng giờ chuẩn của kho dữ liệu trung tâm (như Redis TIME hoặc server timestamp) thay vì đồng hồ máy client; thực thi phép kiểm tra và cập nhật (check-and-increment) nguyên tử bằng Lua script hoặc atomic CAS để tránh race condition."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cơ chế giới hạn toàn cục có thể tiếp tục hoạt động hợp lý khi kho quota gặp sự cố ra sao?"
+        knowledge: "Chiến lược dự phòng (graceful fallback) khi kho quota trung tâm (Redis) chậm hoặc mất kết nối: tự động chuyển sang bộ đếm cục bộ trên từng node với hạn mức chia tỷ lệ (global_limit / active_nodes) để tiếp tục bảo vệ hệ thống mà không sập hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn chính sách fail-open hay fail-closed cho rate limiting tùy độ quan trọng của dịch vụ như thế nào?"
+        knowledge: "Chọn chính sách Fail-Open (cho qua request khi limiter lỗi để giữ trải nghiệm và availability cho luồng kinh doanh chính) hay Fail-Closed (từ chối request để bảo vệ tuyệt đối tài nguyên nhạy cảm/chi phí cao hoặc chống brute-force bảo mật như login/OTP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng HTTP 429 và Retry-After để hướng dẫn client điều chỉnh nhịp gửi request ra sao?"
+        knowledge: "Chuẩn phản hồi HTTP 429 Too Many Requests: trả kèm header Retry-After (số giây hoặc mốc thời gian chờ) và các header RateLimit-* (Limit, Remaining, Reset) để client hợp lệ chủ động giãn nhịp gửi mà không đoán mò bằng retry liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định những thông tin giới hạn còn lại có thể trả về client mà không lộ chính sách bảo vệ nhạy cảm như thế nào?"
+        knowledge: "Cân bằng tính minh bạch và bảo mật thông tin khi trả header giới hạn: có thể cung cấp thông tin reset/remaining cho API hợp lệ đã xác thực để tối ưu tích hợp, nhưng hạn chế tiết lộ chi tiết cấu trúc rule nội bộ/ngưỡng chống DDoS cho client ẩn danh hoặc kẻ tấn công dò quét."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá rủi ro retry dồn dập sau mã 429 làm quá tải tăng thêm như thế nào?"
+        knowledge: "Hiện tượng vòng lặp tự khuếch đại từ HTTP 429: nếu client cấu hình retry ngay lập tức khi gặp 429, mỗi request bị từ chối lại tạo thêm nhiều request mới tiêu tốn CPU xác thực/kiểm tra rate limit ở gateway, biến trạng thái quá tải nhẹ thành sập diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế exponential backoff và jitter ở client để tránh nhiều request thử lại đồng thời ra sao?"
+        knowledge: "Thiết kế client retry an toàn: áp dụng Exponential Backoff (tăng thời gian chờ theo hàm mũ sau mỗi lần thất bại, ưu tiên tôn trọng Retry-After nếu có) kèm Full/Decorrelated Jitter (ngẫu nhiên hóa thời điểm thử lại) để phân tán đều các luồng thử lại theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra sự khác nhau giữa rate limiter trước authentication và sau authentication như thế nào?"
+        knowledge: "Phân tách vị trí đặt Rate Limiter trước và sau Authentication: trước auth (dựa theo IP/TLS fingerprint) giúp chặn sớm flood vô danh tốn CPU giải mã/tra DB xác thực; sau auth (dựa theo user/tenant/tier) cho phép áp dụng quota chính xác và công bằng theo gói khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phối hợp giới hạn per-user với giới hạn tổng cho cụm backend theo nguyên tắc nào?"
+        knowledge: "Phối hợp hạn mức per-user/per-tenant với hạn mức tổng cụm (global capacity limit): ngay cả khi từng user đều nằm trong quota riêng, hàng triệu user truy cập đồng thời vẫn có thể vượt sức chịu đựng của backend; cần kết hợp giới hạn tổng hoặc ưu tiên theo hạng dịch vụ khi cụm chạm ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn bảo vệ các endpoint sức khỏe và quản trị khi rate limiting đang kích hoạt dưới tải cao ra sao?"
+        knowledge: "Cơ chế Allowlist / Bypass ưu tiên cho endpoint thiết yếu: tách riêng hoặc miễn áp dụng rate limit người dùng cho các đường dẫn health check (/healthz, /readyz), metrics scraping và API quản trị khẩn cấp (dùng kênh riêng/mTLS) để hệ thống vận hành không bị mù khi tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế chính sách giới hạn riêng cho request ghi và request đọc có chi phí khác nhau như thế nào?"
+        knowledge: "Tách biệt chính sách cho Read vs Write (hoặc phân nhóm chi phí): thao tác ghi thường giữ lock DB, phát sinh replication và tốn IOPS cao hơn nhiều so với đọc có cache; do đó cần đặt hạn mức riêng, chi phí token cao hơn hoặc bảo vệ độc lập cho các đường dẫn ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn tính toán tác động của tỷ lệ retry tới effective request rate trên backend như thế nào?"
+        knowledge: "Công thức tính Effective Request Rate (tải thực tế đi vào backend): nếu tỷ lệ lỗi hoặc timeout gây retry là p và số lần thử lại tối đa là k, lưu lượng thực tế có thể nhân lên theo chuỗi cấp số nhân (1 + p + p^2 + ...), làm cạn kiệt công suất nhanh hơn nhiều so với tải gốc của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định tình huống giới hạn theo RPS chưa đủ vì mỗi request có mức tiêu thụ CPU khác nhau ra sao?"
+        knowledge: "Giới hạn của chỉ số RPS thuần túy khi chi phí xử lý từng request chênh lệch lớn (ví dụ tìm kiếm nặng vs ping nhẹ): cần chuyển sang Cost-based Rate Limiting (tính trọng số theo độ phức tạp/kích thước truy vấn) hoặc kết hợp Concurrency Limiting dựa trên thời gian đáp ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Kiểm soát quá tải: Admission Control, Load Shedding, Circuit Breaker và Bulkhead"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cơ chế admission control quyết định chấp nhận hoặc từ chối request trước khi backend quá tải như thế nào?"
+        knowledge: "Nguyên lý Admission Control: kiểm tra sức khỏe và năng lực rảnh hiện tại của server (độ dài hàng đợi, concurrency, CPU/latency) ngay ở cửa vào để từ chối sớm (fail-fast) các request dư thừa trước khi chúng tiêu tốn tài nguyên và kéo tụt toàn bộ tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn giới hạn số request đang xử lý dựa trên concurrency, latency và thông lượng bằng cách nào?"
+        knowledge: "Cơ chế Adaptive Concurrency Limiting (như Vegas, Gradient2): tự động điều chỉnh giới hạn số request đồng thời tối đa (inflight limit) bằng cách so sánh độ trễ tối thiểu không tải (RTT_min) với độ trễ hiện tại để phát hiện sớm thời điểm bắt đầu xếp hàng trên backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng định luật Little để liên hệ request rate, thời gian đáp ứng và số request đang xử lý ra sao?"
+        knowledge: "Áp dụng Định luật Little (L = lambda * W): số lượng request đang xử lý đồng thời (L) bằng tốc độ đến (lambda) nhân với thời gian xử lý trung bình (W); khi W tăng do chậm DB hoặc nghẽn khóa, L tăng tương ứng—nếu không giới hạn L, hệ thống sẽ tràn bộ nhớ và sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá khi nào tăng queue depth làm thời gian chờ tăng nhưng không cải thiện thông lượng như thế nào?"
+        knowledge: "Hệ quả của hàng đợi quá sâu khi backend đã bão hòa CPU/IO: tăng queue depth không làm tăng thông lượng đầu ra (throughput bị chặn bởi tốc độ xử lý thực), mà chỉ khiến thời gian chờ trong queue cộng dồn làm mọi request đều quá timeout của client trước khi kịp được xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế queue giới hạn chiều dài với deadline để tránh xử lý những request đã hết giá trị ra sao?"
+        knowledge: "Thiết kế Bounded Queue kèm Deadline & LIFO/CoDel: giới hạn cứng chiều dài hàng đợi để chống OOM, kiểm tra thời hạn còn lại (deadline) trước khi lấy việc ra xử lý (bỏ ngay việc đã hết hạn của client), và cân nhắc LIFO khi quá tải để cứu các request mới còn cơ hội kịp SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt load shedding với rate limiting chủ động theo tín hiệu vận hành như thế nào?"
+        knowledge: "Phân biệt Rate Limiting chủ động (kiểm soát lưu lượng theo hợp đồng/quota người dùng bất kể tải server thấp hay cao) với Load Shedding phản ứng (vứt bỏ có chọn lọc request dựa trên tín hiệu bão hòa nội tại của chính server để tự cứu mình khỏi sập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn tiêu chí loại bỏ request ít quan trọng trước khi hệ thống đạt điểm bão hòa như thế nào?"
+        knowledge: "Tiêu chí ưu tiên khi Load Shedding (Criticality-based shedding): gắn nhãn mức độ quan trọng cho từng loại request (CRITICAL_PLUS -> CRITICAL -> SHEDDABLE_PLUS -> SHEDDABLE) hoặc giữ request đã đi sâu vào giao dịch sắp xong thay vì vứt ngẫu nhiên mọi request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế circuit breaker để ngăn request mới tới backend đang lỗi liên tục ra sao?"
+        knowledge: "Mẫu thiết kế Circuit Breaker: theo dõi tỷ lệ lỗi/timeout tới một phụ thuộc hạ nguồn; khi vượt ngưỡng, mạch ngắt chuyển sang OPEN để trả lỗi tức thì (fail-fast) tại client/proxy mà không gửi tiếp request tới backend đang hấp hối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định ngưỡng chuyển trạng thái mở và điều kiện half-open của circuit breaker như thế nào?"
+        knowledge: "Máy trạng thái Circuit Breaker (Closed -> Open -> Half-Open): xác định kích thước cửa sổ trượt, số request tối thiểu trước khi đánh giá tỷ lệ lỗi (tránh ngắt nhầm khi tải quá thấp), thời gian chờ ở trạng thái Open và số lượng probe hạn chế cho phép đi qua ở Half-Open để kiểm tra phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra nguy cơ nhiều client đồng thời thử lại backend ngay khi circuit breaker đóng như thế nào?"
+        knowledge: "Phòng tránh thundering herd khi nhiều client đồng thời rời trạng thái Open sang Half-Open: bổ sung jitter vào thời gian Open timeout giữa các client, giới hạn số request thăm dò tối đa ở Half-Open và áp dụng slow-start sau khi đóng mạch trở lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt bulkhead isolation với circuit breaker trong bảo vệ tài nguyên giữa các workload ra sao?"
+        knowledge: "Phân biệt Bulkhead Isolation (cô lập tài nguyên như thread pool, connection pool, semaphore riêng cho từng phụ thuộc/workload để một phần hỏng không chiếm hết tài nguyên phần khác) với Circuit Breaker (ngắt luồng gọi tới một phụ thuộc đã lỗi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân chia worker pool hoặc connection pool để traffic nền không làm nghẽn request quan trọng như thế nào?"
+        knowledge: "Thiết kế phân vùng pool tài nguyên theo workload: tách riêng worker pool, database connection pool và HTTP client pool cho traffic tương tác quan trọng với traffic nền/báo cáo hoặc dịch vụ bên thứ ba chậm để ngăn hiệu ứng cạn kiệt tài nguyên chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Retry Budget, Deadline Propagation, Graceful Degradation và Autoscaling"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá tác động của retry storm khi nhiều lớp proxy và client cùng tự động retry ra sao?"
+        knowledge: "Hiệu ứng nhân tầng của Retry Storm: nếu một chuỗi gọi có N hop và mỗi hop tự động thử lại R lần khi gặp lỗi/timeout, tải thực tế đẩy xuống dịch vụ gốc dưới cùng có thể khuếch đại lên tới (1+R)^N lần, làm sập cả cụm khi đang phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế retry budget theo toàn bộ call chain để tránh nhân tải tại nhiều hop như thế nào?"
+        knowledge: "Chiến lược kiểm soát retry toàn chuỗi (end-to-end retry budget): ưu tiên chỉ retry tại một lớp thích hợp (thường là lớp gần người dùng/gateway hoặc SDK có kiểm soát), gắn header đếm số lần đã retry/budget còn lại và dừng retry ở các hop sâu hoặc khi nhận tín hiệu quá tải rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt request có thể retry an toàn với thao tác không idempotent dựa trên semantics nghiệp vụ ra sao?"
+        knowledge: "Ràng buộc Idempotency khi retry: các thao tác đọc hoặc cập nhật trạng thái đích tuyệt đối (GET, HEAD, PUT/DELETE chuẩn) thường an toàn để retry; thao tác tạo mới hoặc trừ tiền (POST) bắt buộc phải có Idempotency-Key do client sinh và server kiểm tra khử trùng lặp trước khi retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn timeout cho từng hop để deadline end-to-end không bị vượt quá như thế nào?"
+        knowledge: "Phân bổ timeout ngân sách theo chuỗi gọi (timeout budgeting): tổng thời gian chờ cộng dồn (kể cả retry) ở các hop bên trong không được vượt quá deadline tổng tại edge; mỗi hop cần tính deadline còn lại trừ đi chi phí mạng và xử lý của chính mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế truyền deadline từ edge vào các dịch vụ phía sau để không xử lý công việc vô ích ra sao?"
+        knowledge: "Cơ chế Deadline Propagation (như gRPC-Timeout hoặc header X-Request-Deadline): truyền thời điểm hết hạn tuyệt đối từ edge xuyên suốt xuống từng microservice và truy vấn DB để bất kỳ tầng nào nhận thấy thời gian đã cạn đều hủy bỏ xử lý ngay (work cancellation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định tình huống hedged request giúp giảm tail latency và rủi ro tăng tải kèm theo như thế nào?"
+        knowledge: "Kỹ thuật Hedged Requests (gửi thêm bản sao request tới replica khác nếu bản gốc chưa phản hồi sau ngưỡng p95/p99): giúp cắt giảm mạnh tail latency; tuy nhiên chỉ áp dụng cho thao tác idempotent và làm tăng tải tổng thể nếu không kiểm soát chặt ngưỡng kích hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát số lượng request dự phòng hoặc speculative request để không tạo quá tải như thế nào?"
+        knowledge: "Giới hạn an toàn cho Hedged/Speculative Requests: chỉ kích hoạt hedge sau khi request gốc vượt ngưỡng trễ cao (như p95), kèm token bucket giới hạn tỷ lệ request dự phòng tối đa (ví dụ <= 5-10% tổng tải) và hủy ngay yêu cầu chậm hơn khi có một phản hồi thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn cơ chế giảm chất lượng dịch vụ có kiểm soát khi không đủ tài nguyên xử lý như thế nào?"
+        knowledge: "Cơ chế Graceful Degradation (suy giảm chất lượng có kiểm soát): khi thiếu tài nguyên hoặc phụ thuộc lỗi, tự động tắt tính năng phụ (gợi ý cá nhân hóa, đếm thông báo, hình ảnh độ phân giải cao), trả dữ liệu cache hơi cũ (stale-if-error) hoặc phản hồi mặc định nhẹ thay vì trả lỗi 500 toàn trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quyết định ưu tiên giữ chức năng cốt lõi nào trong tình huống hệ thống bị quá tải nghiêm trọng ra sao?"
+        knowledge: "Xác định tập chức năng cốt lõi tối thiểu (Core Business Continuity): phân hạng rõ luồng sinh tồn (xem sản phẩm, đặt hàng, thanh toán) so với luồng bổ trợ trước khi sự cố xảy ra để kích hoạt công tắc ngắt (feature flag / kill switch) dứt khoát khi khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt bảo vệ availability với tối đa hóa số request được chấp nhận tại mọi thời điểm như thế nào?"
+        knowledge: "Nghịch lý giữa cố gắng nhận mọi request và bảo vệ Availability: khi hệ thống chấp nhận quá công suất, độ trễ tăng khiến gần như 100% request đều timeout (goodput về 0); chủ động từ chối sớm phần dư (giữ tải ở mức ~80-90% công suất tối đa) giúp phần request được nhận hoàn thành nhanh và chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế overload control có xét sự khác nhau giữa lỗi tạm thời và lỗi do thiếu công suất kéo dài như thế nào?"
+        knowledge: "Phân biệt phản ứng với lỗi thoáng qua (transient spike - dùng retry có jitter, queue ngắn, circuit breaker tạm thời) và thiếu công suất kéo dài (sustained overload - circuit breaker/retry không tạo thêm tài nguyên, buộc phải load shedding, hạ cấp tính năng và scale out)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đo tỷ lệ request bị từ chối có chủ đích so với tỷ lệ request lỗi do backend không đáp ứng như thế nào?"
+        knowledge: "Phân tách đo lường lỗi có chủ đích (intentional rejection: 429 rate limit, 503 load shed, circuit open) với lỗi không kiểm soát (unintended failure: 500 crash, timeout, OOM) trên dashboard để đánh giá đúng hiệu quả của các cơ chế tự vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn tính đến độ trễ khởi tạo instance khi xác định ngưỡng autoscale để điều tiết tải như thế nào?"
+        knowledge: "Độ trễ mở rộng công suất (Autoscaling Lag: thời gian thu thập metric + ra quyết định + cấp phát VM/pod + khởi động app + warm-up cache); ngưỡng kích hoạt autoscale phải đặt thấp hơn điểm bão hòa đủ xa để hệ thống kịp mở rộng trước khi tải chạm trần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kết hợp autoscaling với rate limiting để ứng phó burst nhanh hơn tốc độ scale như thế nào?"
+        knowledge: "Phối hợp Autoscaling và Rate Limiting/Load Shedding: vì scale-out mất vài phút trong khi flash burst xảy ra trong vài giây, rate limiting và load shedding đóng vai trò lá chắn tức thời bảo vệ các instance hiện hữu cho đến khi instance mới sẵn sàng nhận tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân tích tác động của scale-out không đồng đều tới phân phối request và hiệu suất cache như thế nào?"
+        knowledge: "Rủi ro khi scale-out không đồng đều hoặc ấm máy chậm: các instance mới khởi tạo có cold cache và JVM chưa tối ưu có thể gặp latency cao hơn hoặc gây bão truy vấn vào DB dùng chung; cần slow-start ramp-up và kiểm soát connection pool tới DB khi số lượng replica tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Chính sách ưu tiên, công bằng (Weighted Fairness) và chống Starvation"
+    questions:
+      - index: 0
+        question: "Bạn xác định các nhóm traffic cần ưu tiên trong một hệ thống có SLA khác nhau như thế nào?"
+        knowledge: "Phân loại nhóm lưu lượng theo SLA và gói dịch vụ: xác định độ nhạy cảm độ trễ, mức độ ưu tiên kinh doanh và ranh giới chịu lỗi của từng phân khúc (như khách hàng Enterprise vs Free, API điều khiển vs truy vấn báo cáo) làm đầu vào cho bộ phân lớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế chính sách ưu tiên cho request tương tác, batch job và đồng bộ dữ liệu ra sao?"
+        knowledge: "Thiết kế hàng đợi và kênh xử lý tách biệt theo tính chất workload: ưu tiên tuyệt đối (kèm ngưỡng trần) cho request tương tác người dùng, đặt batch job và đồng bộ dữ liệu ở lớp ưu tiên thấp hoặc chỉ chạy qua cơ chế rút tải khi công suất nền nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt priority queue với hàng đợi công bằng khi nhiều lớp cùng tranh chấp năng lực xử lý như thế nào?"
+        knowledge: "So sánh Strict Priority Queue (lớp cao luôn lấy toàn bộ quyền ưu tiên trước, dễ làm lớp thấp kiệt quệ khi tải cao) với Fair Queueing / Weighted Fair Queueing (mỗi lớp đều được chia phần công suất ổn định theo trọng số ngay cả khi tranh chấp gay gắt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý nguy cơ traffic ưu tiên thấp không bao giờ được phục vụ khi lớp ưu tiên cao luôn có tải như thế nào?"
+        knowledge: "Các kỹ thuật chống Starvation cho lớp ưu tiên thấp: áp dụng Weighted Fair Queueing thay cho strict priority thuần túy, giới hạn trần tối đa cho lớp ưu tiên cao, hoặc cơ chế Aging (tăng dần điểm ưu tiên của tác vụ chờ lâu theo thời gian)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn áp dụng weighted fairness để phân phối công suất cho nhiều khách hàng theo gói dịch vụ ra sao?"
+        knowledge: "Áp dụng Weighted Fairness (như WFQ/DRR ở tầng request hoặc công suất worker): phân bổ tỷ lệ băng thông/worker theo trọng số gói dịch vụ (ví dụ Enterprise:Pro:Free = 5:3:1) chỉ phát huy hiệu lực ép tỷ lệ khi hệ thống đang ở trạng thái tranh chấp tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định mức băng thông hoặc năng lực xử lý tối thiểu bảo đảm cho một tenant như thế nào?"
+        knowledge: "Đảm bảo mức công suất tối thiểu (Minimum Guarantee / Floor) cho mỗi tenant: tách trước phần quota/pool dự trữ tối thiểu hoặc dùng bộ lập lịch có bảo chứng CIR để một tenant lớn bùng phát tải không thể nuốt hết tài nguyên tối thiểu của các tenant nhỏ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế chính sách mượn tài nguyên nhàn rỗi mà không làm mất cam kết cho các lớp khác ra sao?"
+        knowledge: "Cơ chế Work-Conserving / Bandwidth Borrowing: cho phép một lớp hoặc tenant tạm thời dùng phần tài nguyên nhàn rỗi chưa sử dụng của lớp khác khi hệ thống rảnh, nhưng phải có cơ chế thu hồi tức thì (hoặc không giữ trạng thái khóa dài) ngay khi chủ sở hữu có tải trở lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn admission control theo mức độ quan trọng của giao dịch thay vì chỉ dựa trên thứ tự đến như thế nào?"
+        knowledge: "Priority-based Admission Control (thay thế FIFO đơn thuần): khi hàng đợi chạm ngưỡng, thay vì từ chối ngẫu nhiên hoặc theo thứ tự đến sau, bộ điều khiển đánh giá mức độ quan trọng (priority/tier) để giữ giao dịch giá trị cao và loại bỏ giao dịch ưu tiên thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý traffic không thể phân loại khi có metadata thiếu hoặc sai bằng một lớp mặc định ra sao?"
+        knowledge: "Chính sách Fallback cho lưu lượng không xác định (Unclassified / Default class): mọi gói tin hoặc request thiếu nhãn, sai định dạng metadata hoặc từ nguồn lạ phải bị rơi về lớp mặc định có mức ưu tiên thấp/hạn mức an toàn chặt chẽ thay vì được ưu tiên cao ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá rủi ro khi cho phép client tự gắn header ưu tiên mà proxy tin tưởng tuyệt đối như thế nào?"
+        knowledge: "Lỗ hổng tin cậy header ưu tiên từ phía client (Priority Spoofing): nếu proxy tin tưởng trực tiếp header như X-Priority do client gửi, kẻ tấn công hoặc client lỗi có thể tự gắn mức ưu tiên cao nhất để cướp tài nguyên; bắt buộc phải xóa/ghi đè nhãn ưu tiên tại edge dựa trên danh tính đã xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế quy trình kiểm tra và phê duyệt thay đổi thứ tự ưu tiên của một dịch vụ như thế nào?"
+        knowledge: "Quản trị thay đổi bảng ưu tiên (Priority Governance): tránh hiện tượng lạm phát ưu tiên (ai cũng xin làm P0 khiến P0 mất ý nghĩa); yêu cầu hồ sơ đánh giá tác động tài nguyên, giới hạn tỷ trọng tổng cho lớp cao nhất và phê duyệt liên nhóm trước khi áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định cách ghi nhận lý do một request bị điều hướng, giới hạn hoặc từ chối như thế nào?"
+        knowledge: "Ghi nhận nguyên nhân quyết định điều tiết (Decision Reason Attribution): gắn mã lý do tường minh vào response header nội bộ, metric và access log (như rate_limit_tenant, load_shed_priority_low, circuit_open_upstream) để hỗ trợ điều tra và minh bạch với đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn tổ chức quy tắc ưu tiên giữa tầng edge và backend để tránh hai lớp có chính sách trái ngược ra sao?"
+        knowledge: "Đồng bộ chính sách ưu tiên xuyên suốt Edge và Backend: tránh tình trạng Edge ưu tiên request A nhưng Backend lại đẩy A vào hàng đợi thấp hoặc giới hạn nhầm; truyền thống nhất nhãn mức độ quan trọng (criticality propagation) đã được ký/xác thực nội bộ từ Edge vào trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đo mức công bằng của hệ thống bằng latency và tỷ lệ thành công của từng nhóm người dùng ra sao?"
+        knowledge: "Đo lường tính công bằng (Fairness Observability): theo dõi phân tách SLI (success rate, p95/p99 latency, throttle rate) theo từng tenant/nhóm gói dịch vụ và tính chỉ số công bằng (như Jain's Fairness Index hoặc độ lệch giữa các nhóm cùng hạng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra trường hợp traffic ít quan trọng bị trì hoãn vượt thời hạn nghiệp vụ như thế nào?"
+        knowledge: "Giám sát SLA quá hạn đối với lưu lượng ưu tiên thấp: theo dõi tuổi thọ hàng đợi (queue wait time) và tỷ lệ tác vụ hết hạn nghiệp vụ trước khi xử lý; đặt cảnh báo khi thời gian chờ vượt quá SLA chấp nhận được để tránh việc che giấu tình trạng thiếu công suất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế ưu tiên theo deadline cho các công việc có hạn xử lý cụ thể như thế nào?"
+        knowledge: "Lập lịch ưu tiên theo Deadline (Earliest Deadline First - EDF): sắp xếp xử lý các tác vụ dựa trên thời gian còn lại trước khi hết hạn thay vì độ ưu tiên tĩnh; tác vụ nào sắp quá hạn (nhưng vẫn còn đủ thời gian xử lý) được đẩy lên trước, tác vụ đã trễ hẳn bị hủy sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đánh giá chi phí và độ phức tạp khi dùng nhiều mức ưu tiên thay vì vài lớp traffic rõ ràng như thế nào?"
+        knowledge: "Đánh đổi số lượng mức ưu tiên (Granularity vs Complexity): dùng quá nhiều mức ưu tiên (hàng chục cấp) làm phức tạp kiểm thử, dễ xung đột cấu hình và tăng chi phí bộ lập lịch; thực tế nên chuẩn hóa gọn trong 3-5 lớp rõ ràng (ví dụ Control, Critical, Standard, Background)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xác định dấu hiệu traffic ưu tiên cao đang gây ảnh hưởng tới toàn bộ hệ thống bằng cách nào?"
+        knowledge: "Dấu hiệu lưu lượng ưu tiên cao đang bóp nghẹt toàn hệ thống: tỷ trọng lưu lượng lớp cao tăng bất thường vượt công suất dự trù, lớp thấp bị rơi/timeout 100% (starvation), và chính lớp ưu tiên cao bắt đầu tăng độ trễ vì thiếu tài nguyên dùng chung (DB/lock)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Điều tiết lưu lượng trong Doanh nghiệp, Microservices và Container"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế phân bổ băng thông cho mạng văn phòng có thoại, video, họp trực tuyến và tải file lớn ra sao?"
+        knowledge: "Thiết kế QoS cho mạng văn phòng đa dịch vụ: áp dụng LLQ/strict priority (có giới hạn trần) cho thoại/hội nghị truyền hình (RTP/WebRTC nhạy jitter), bảo chứng băng thông cho ứng dụng nghiệp vụ (AF) và đặt tải file lớn/cập nhật OS vào lớp Scavenger/Best-Effort có trần băng thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế điều tiết traffic sao lưu database để không ảnh hưởng tới giao dịch trực tuyến như thế nào?"
+        knowledge: "Cách ly lưu lượng sao lưu/phân tích DB khỏi giao dịch trực tuyến: chạy backup/ETL từ read-replica riêng, áp dụng traffic shaping giới hạn băng thông mạng và IOPS ở tầng OS/storage (như tc, cgroups) và lên lịch tăng tốc vào khung giờ thấp điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn cách giới hạn các job đồng bộ giữa vùng để tránh nghẽn đường WAN trong giờ cao điểm ra sao?"
+        knowledge: "Kiểm soát job đồng bộ dữ liệu xuyên WAN giờ cao điểm: thiết lập khung giờ chạy động (time-windowed rate limit), giới hạn concurrency truyền tệp, sử dụng nén và deduplication, đồng thời cấu hình DSCP thấp để nhường đường hoàn toàn cho traffic tương tác khi WAN nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát traffic giữa microservices khi một service phụ thuộc bị chậm hoặc trả lỗi liên tục như thế nào?"
+        knowledge: "Kiểm soát lan truyền lỗi trong kiến trúc Microservices: khi dịch vụ B chậm hoặc lỗi, dịch vụ A cần tách timeout ngắn, cắt mạch bằng circuit breaker, cô lập bulkhead pool gọi B và áp dụng cơ chế fallback để không làm cạn kiệt thread của A dẫn tới sập các dịch vụ gọi A."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tác động của request fan-out lên tải downstream và giới hạn concurrency như thế nào?"
+        knowledge: "Kiểm soát hệ số khuếch đại Fan-out (1 request ngoài tạo ra N request nội bộ): giới hạn concurrency cho từng nhánh gọi song song, gộp/batch truy vấn (DataLoader/coalescing), cache kết quả lặp lại và cắt bớt các nhánh phụ (optional fan-out) khi tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế policy cho API public vừa bảo vệ hệ thống vừa giữ công bằng giữa khách hàng như thế nào?"
+        knowledge: "Thiết kế chính sách bảo vệ Public API đa chiều: kết hợp giới hạn chống lạm dụng ở edge (WAF/IP burst), quota theo API key/gói khách hàng, cost-based limit cho truy vấn nặng và chính sách phản hồi 429 rõ ràng để giữ công bằng giữa mọi đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn áp dụng QoS trong mạng container hoặc Kubernetes khi nhiều pod dùng chung node như thế nào?"
+        knowledge: "Điều tiết mạng trong Container/Kubernetes: dùng CNI bandwidth plugin (tc ingress/egress shaping theo annotation pod), NetworkPolicy cô lập luồng không hợp lệ, và cấu hình CPU/memory requests-limits hợp lý để tránh nghẽn I/O/mạng ảnh hưởng các Pod cùng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định giới hạn của QoS ở tầng IP khi traffic qua tunnel, overlay hoặc proxy mã hóa như thế nào?"
+        knowledge: "Giới hạn của QoS IP thuần túy trong hạ tầng hiện đại: khi traffic đi qua overlay (VXLAN/Geneve), tunnel mã hóa hoặc L7 proxy termination, thông tin flow gốc bị che giấu hoặc gom chung vào một kết nối; cần kiểm tra ánh xạ DSCP vào outer header hoặc điều tiết trực tiếp ở tầng L7 proxy/mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Service Mesh, API Gateway, CDN và định tuyến đa vùng"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn điều khiển traffic bằng service mesh hay gateway dựa trên phạm vi và độ phức tạp ra sao?"
+        knowledge: "Phân định phạm vi giữa API Gateway (kiểm soát lưu lượng north-south tại biên cụm: auth, API composition, public rate limit, WAF) và Service Mesh (kiểm soát east-west nội bộ: mTLS, traffic splitting, retry/circuit breaker đồng nhất giữa các microservice mà ít sửa code app)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt chức năng traffic splitting của service mesh với phân tải của load balancer bên ngoài ra sao?"
+        knowledge: "Khác biệt chức năng: External Load Balancer phân phối tải từ ngoài vào tập gateway/ingress ở mức L4/L7 thô; Service Mesh thực hiện traffic splitting tinh vi bên trong cụm theo L7 header, trọng số canary từng phiên bản dịch vụ và chính sách retry/outlier từng hop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra ảnh hưởng của chính sách proxy sidecar lên số hop và độ trễ request như thế nào?"
+        knowledge: "Đánh giá chi phí của Sidecar Proxy trong Service Mesh: mỗi hop giao tiếp tăng thêm hai lần qua proxy (outbound sidecar + inbound sidecar), làm tăng độ trễ p99 (vài ms mỗi hop) và tiêu tốn CPU/RAM; cần đo benchmark trước/sau hoặc cân nhắc mô hình ambient/sidecarless khi nhạy cảm trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế canary cho một microservice sử dụng nhiều upstream có sự phụ thuộc phiên bản ra sao?"
+        knowledge: "Triển khai Canary cho chuỗi dịch vụ có phụ thuộc phiên bản: sử dụng baggage/header propagation (như x-canary hoặc trace context) xuyên suốt các hop để đảm bảo request đi vào bản canary của dịch vụ A sẽ đồng nhất định tuyến tới bản canary tương thích của dịch vụ B thay vì trộn lẫn phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng cơ chế cô lập traffic thử nghiệm để không tranh tài nguyên với production như thế nào?"
+        knowledge: "Cô lập lưu lượng thử nghiệm (Traffic Shadowing / Mirroring & Staging Lane): dùng shadow/mirror bất đồng bộ (fire-and-forget, bỏ qua phản hồi) hoặc tách pool tài nguyên và kho dữ liệu riêng cho traffic test để tránh thao tác thử nghiệm làm sai lệch dữ liệu thật hay tranh chấp CPU production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá việc định tuyến request theo vùng dữ liệu khi có yêu cầu data residency như thế nào?"
+        knowledge: "Định tuyến tuân thủ Data Residency (như GDPR): phân mảnh người dùng theo khu vực lưu trữ dữ liệu ngay ở edge/gateway dựa trên metadata tài khoản hoặc token claim, ép buộc request chỉ đi vào cụm và DB thuộc vùng pháp lý quy định, cấm failover tự động sang vùng ngoài phạm vi cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát chi phí egress khi cần chuyển một phần traffic từ một vùng sang vùng khác ra sao?"
+        knowledge: "Kiểm soát chi phí Egress khi điều hướng xuyên vùng: ưu tiên locality-aware routing giữ traffic nội vùng ở điều kiện bình thường; khi phải tràn tải (spillover) sang vùng khác, thiết lập ngưỡng tối đa tỷ lệ chuyển vùng và nén dữ liệu trên đường truyền liên vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích tình huống CDN hoặc cache tại edge làm thay đổi lượng traffic thực đi tới backend như thế nào?"
+        knowledge: "Tác động của CDN/Edge Cache lên lưu lượng thực về Origin: CDN hấp thụ phần lớn tải đọc tĩnh/cacheable (giảm mạnh tải origin), nhưng khi xảy ra cache miss hàng loạt (cache stampede), hết TTL đồng thời hoặc thay đổi URL query string, lượng traffic dội về backend có thể tăng đột biến gấp nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế chính sách fallback khi CDN miss hoặc không thể truy cập origin như thế nào?"
+        knowledge: "Chiến lược bảo vệ Origin trước sự cố CDN: cấu hình Origin Shield (tầng cache gom miss), Request Collapsing (gom nhiều miss trùng khóa thành một truy vấn về origin), stale-while-error/stale-if-error tại CDN khi origin quá tải, và cơ chế failover sang secondary origin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định nơi áp dụng rate limit phù hợp khi hệ thống có CDN, API gateway và service mesh ra sao?"
+        knowledge: "Phân tầng Rate Limiting trong kiến trúc CDN -> API Gateway -> Service Mesh: chặn bão traffic/DDoS thô và bot theo IP ở CDN; áp dụng quota xác thực theo tenant/API key và endpoint cost ở API Gateway; đặt concurrency limit và circuit breaker bảo vệ từng service đích trong Service Mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn lớp chống traffic bất thường để bảo vệ dịch vụ mà không chặn nhầm request hợp lệ như thế nào?"
+        knowledge: "Chiến lược lọc lưu lượng bất thường (Anomaly/Bot Mitigation) ít dương tính giả: kết hợp nhiều tín hiệu (hành vi, TLS/JA3 fingerprint, tốc độ, danh tiếng IP), dùng chế độ shadow/log-only trước khi chặn, và ưu tiên challenge (CAPTCHA/JS proof) hoặc hạ ưu tiên thay vì drop cứng ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Đo lường lưu lượng, Metrics, Flow Logs và Packet Capture"
+    questions:
+      - index: 0
+        question: "Bạn quan sát sự khác nhau giữa bandwidth, goodput, packet rate và request rate bằng các phép đo nào?"
+        knowledge: "Phân biệt các phép đo lưu lượng ở các tầng: Bandwidth/Throughput đo tổng bit/s trên đường truyền (gồm cả overhead/retransmission); Goodput chỉ đo dữ liệu ứng dụng hữu ích đến đích; Packet rate (pps) đo số gói/giây; Request rate (RPS) đo số giao dịch nghiệp vụ/giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn các chỉ số p50, p95 và p99 latency khi đánh giá chất lượng điều tiết lưu lượng như thế nào?"
+        knowledge: "Vai trò các phân vị Latency (p50, p95, p99): p50 phản ánh trải nghiệm thông thường (nhưng che giấu tốt các nghẽn cục bộ); p95 và p99 phơi bày hiện tượng xếp hàng, retry, garbage collection hoặc lỗi một phần backend mà người dùng vẫn đang gánh chịu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng request rate, error rate và duration để giám sát hiệu quả điều hướng ở tầng ứng dụng ra sao?"
+        knowledge: "Phương pháp RED (Rate, Errors, Duration) cho quan sát tầng ứng dụng: theo dõi đồng thời lưu lượng vào (Rate), tỷ lệ phản hồi lỗi 4xx/5xx (Errors) và phân bố thời gian xử lý (Duration) theo từng route/backend để phát hiện ngay khi đổi chính sách định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kết hợp CPU, bộ nhớ, queue depth và connection pool với metric traffic để nhận biết điểm nghẽn như thế nào?"
+        knowledge: "Đối chiếu phương pháp USE (Utilization, Saturation, Errors) với metric traffic: kết hợp CPU, RAM, độ dài hàng đợi (run queue, socket listen backlog) và tỷ lệ sử dụng connection pool để xác định chính xác tài nguyên nào đang là nút thắt cổ chai khi traffic tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định mức độ bão hòa của backend khi CPU chưa cao nhưng hàng đợi request đã dài ra sao?"
+        knowledge: "Nhận diện bão hòa phi CPU (như hết DB connection pool, khóa lock, giới hạn thread/worker hoặc hết file descriptor): CPU vẫn thấp nhưng thời gian chờ xếp hàng tăng vọt, active connections chạm trần cấu hình pool và latency kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích thay đổi số active connections và connection establishment rate sau khi bật một chính sách mới như thế nào?"
+        knowledge: "Theo dõi Active Connections và Connection Establishment Rate (CPS): CPS tăng đột biến báo hiệu mất keep-alive, client không dùng pool hoặc lỗi TLS handshake liên tục; active connections tăng chậm kéo dài báo hiệu backend xử lý chậm (slowloris hoặc connection leak)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng flow logs để xác định nguồn, đích và mức tải của các luồng traffic như thế nào?"
+        knowledge: "Khai thác Flow Logs (NetFlow, sFlow, VPC Flow Logs): tổng hợp cặp IP/port nguồn-đích, số bytes/packets và cờ ACCEPT/REJECT theo thời gian để nhận diện top talkers, traffic lệch vùng (cross-AZ), elephant flows và các luồng bị tường lửa chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng packet capture để kiểm tra packet marking, drop hoặc retransmission khi nghi ngờ chính sách QoS ra sao?"
+        knowledge: "Phân tích Packet Capture (tcpdump, Wireshark) khi chẩn đoán QoS và tầng vận chuyển: kiểm tra trường DSCP/ECN trong IP header, phát hiện TCP DupACK/Fast Retransmit/Spurious Retransmit (dấu hiệu mất gói hoặc đảo thứ tự gói) và thời gian trễ thực tế giữa các gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra phân phối DSCP trước và sau một thiết bị trung gian bằng cách nào?"
+        knowledge: "Quy trình kiểm tra DSCP qua thiết bị trung gian: bắt gói đồng thời tại interface vào (ingress) và interface ra (egress) của router/firewall/VPN gateway, thống kê phân phối giá trị DSCP ở hai đầu để xác định chính xác điểm nào đã sửa hoặc xóa mất nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xây dựng dashboard so sánh traffic theo tuyến, vùng, backend và lớp ưu tiên như thế nào?"
+        knowledge: "Thiết kế Dashboard Traffic Management đa chiều: chia nhỏ biểu đồ theo từng tuyến/chính sách, vùng địa lý (AZ/Region), từng backend instance và từng lớp ưu tiên (class), giúp nhận ra ngay hiện tượng lệch tải hay suy giảm cục bộ bị che lấp bởi giá trị trung bình toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn quan sát tỷ lệ cache hit, request retry và traffic tới origin để giải thích tải backend như thế nào?"
+        knowledge: "Giải mã tải thực tới Origin qua mối liên hệ giữa Edge RPS, Cache Hit Ratio và Retry Rate: tải về backend = Edge RPS x (1 - Cache Hit Ratio) x (1 + Retry Amplification); chỉ cần tỷ lệ cache hit giảm nhẹ (ví dụ từ 95% xuống 90%) tải về origin đã tăng gấp đôi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế metric cho các quyết định throttle, reject, queue và shed để xác định nguyên nhân request chậm ra sao?"
+        knowledge: "Thu thập Telemetry cho mọi quyết định điều tiết: xuất riêng counter và histogram cho từng hành động (admitted, queued, throttled/429, shed/503, circuit_rejected, retried) cũng như queue wait time để tách biệt thời gian chờ xếp hàng với thời gian thực thi của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 20
+    groupName: "Tracing, Cảnh báo SLO và đối chiếu Log đa tầng"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng distributed tracing để xác định hop nào tạo thời gian chờ hoặc retry trong chuỗi dịch vụ như thế nào?"
+        knowledge: "Khai thác Distributed Tracing (OpenTelemetry/Jaeger): phân tích waterfall các span để phân biệt độ trễ do chờ kết nối/queue tại proxy, do thực hiện nhiều lần retry tuần tự tại một hop, hay do thời gian xử lý thực sự tại một microservice hạ nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt traffic tăng thực từ người dùng với traffic tăng do retry nội bộ bằng những tín hiệu nào?"
+        knowledge: "Phân biệt tải tăng hữu cơ từ người dùng với bão retry nội bộ: đối chiếu ingress RPS tại biên (ít đổi hoặc bình thường) với RPS nội bộ tại các dịch vụ sâu tăng vọt, kèm theo tỷ lệ lỗi 5xx/timeout và số lượng retry counter/span retry tăng mạnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định sự thay đổi phân bố payload size ảnh hưởng đến throughput và chi phí như thế nào?"
+        knowledge: "Giám sát phân bố kích thước payload (request/response size histograms): sự tăng vọt payload size (như API trả thiếu phân trang) làm bão hòa băng thông mạng, tăng thời gian serialize/TLS và làm tăng chi phí egress dù số lượng RPS không hề thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn cảnh báo dựa trên SLO burn rate thay vì chỉ ngưỡng CPU hoặc băng thông ra sao?"
+        knowledge: "Cảnh báo dựa trên SLO Burn Rate (tốc độ tiêu thụ ngân sách lỗi - Error Budget): thay vì cảnh báo ồn ào theo ngưỡng CPU/băng thông tức thời, multi-window burn rate alerting phát hiện nhanh các sự cố thực sự ảnh hưởng người dùng (error rate/latency vượt SLO) và bỏ qua dao động vô hại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phát hiện một nhóm tenant bị ảnh hưởng riêng lẻ dù SLO toàn hệ thống vẫn đạt bằng cách nào?"
+        knowledge: "Phát hiện tác động cục bộ theo Tenant (Tail-tenant blindness): các chỉ số tổng hợp toàn cụm có thể vẫn xanh nếu một tenant nhỏ gặp sự cố hoàn toàn; cần tính SLI theo từng phân khúc/tenant chính, theo dõi worst-performing tenant hoặc dùng exemplar/log phân tích lỗi 429/5xx theo tenant ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng baseline theo thời gian để nhận diện mất cân bằng traffic bất thường ra sao?"
+        knowledge: "Phát hiện lệch tải bằng đường cơ sở thời gian (Time-series Baseline / Seasonality): so sánh phân phối tỷ trọng traffic giữa các vùng/backend so với cùng khung giờ ngày/tuần trước để bắt sớm sự cố trôi route, lệch cân bằng hoặc sụt tải bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế log có thể giải thích backend được chọn và chính sách routing nào đã áp dụng ra sao?"
+        knowledge: "Thiết kế Structured Access Log phục vụ truy vết định tuyến: ghi đầy đủ request ID/trace ID, rule/route ID đã khớp, nhãn ưu tiên được gán, địa chỉ backend đã chọn, số lần thử lại và chi tiết mã lý do (upstream_addr, route_name, decision_reason)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt lỗi do client bị rate limit với lỗi do proxy hoặc backend overload trong log như thế nào?"
+        knowledge: "Phân tách rõ nguồn gốc lỗi trong Log: đánh dấu trường phản hồi (ví dụ response_flags trong Envoy như RL cho rate limit, UO cho upstream overflow/circuit, UT cho timeout, URX cho retry limit) để không nhầm lẫn lỗi 429/503 do proxy tự cắt với lỗi 500/503 do backend trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định phương pháp lấy mẫu log và trace để tránh observability tự gây thêm tải như thế nào?"
+        knowledge: "Chiến lược lấy mẫu (Sampling) giữ hiệu năng hệ thống: áp dụng head-based sampling tỷ lệ thấp cho traffic thành công bình thường, kết hợp tail-based sampling hoặc lưu 100% log/trace cho các giao dịch lỗi, độ trễ cao (slow requests) hoặc bị throttle/shed để không tốn tài nguyên vô ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức đối chiếu số liệu tại router, load balancer, gateway và ứng dụng để kiểm chứng một giả thuyết ra sao?"
+        knowledge: "Quy trình đối chiếu số liệu đa tầng (Cross-layer Reconciliation): liên kết timestamp và request/trace ID xuyên suốt từ router/flow log -> edge LB -> gateway -> app metrics để xác định gói tin hay request bị rơi, chậm hoặc định tuyến sai ở đúng ranh giới nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 21
+    groupName: "Kiểm thử tải, mô phỏng sự cố (Chaos) và nghiệm thu cấu hình"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn công cụ tạo tải để tái hiện request burst, kết nối lâu và traffic đa vùng như thế nào?"
+        knowledge: "Chọn công cụ và mô hình sinh tải (như k6, Gatling, Locust, Vegeta, wrk2): chú ý chọn open-loop workload generator (giữ cố định tốc độ đến bất kể server chậm để tránh hiệu ứng coordinated omission) và hỗ trợ mô phỏng burst, kết nối dài (WebSocket/gRPC) cũng như phân bổ đa vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng bộ workload đại diện có request nhanh, request nặng và luồng streaming như thế nào?"
+        knowledge: "Xây dựng bộ Traffic Mix đại diện sản xuất: kết hợp nhiều loại request (đọc nhẹ có cache, ghi nặng vào DB, truy vấn phức tạp, luồng streaming/long-lived) theo đúng tỷ trọng và phân bố kích thước payload thực tế thay vì chỉ bắn một endpoint ping đơn giản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định những yếu tố trong môi trường thử nghiệm cần giống production để kết quả điều tiết đáng tin ra sao?"
+        knowledge: "Điều kiện môi trường thử nghiệm đáng tin cậy: đồng bộ cấu hình hạ tầng (tỷ lệ công suất, giới hạn CPU/RAM, độ dài queue, cấu trúc proxy/mesh, độ trễ mạng RTT giữa các vùng và kích thước dữ liệu nền) với production, hoặc dùng thuật toán ngoại suy có kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử đường đi khi một tuyến mạng mất hoàn toàn và thời gian chuyển tuyến bằng cách nào?"
+        knowledge: "Kiểm thử mất đường truyền và thời gian hội tụ định tuyến: chủ động ngắt interface/BGP session hoặc rút route trong môi trường staging/game-day khi đang có luồng tải liên tục, đo chính xác khoảng thời gian mất gói và tỷ lệ kết nối rớt trước khi lưu lượng ổn định qua tuyến dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô phỏng một backend tăng latency nhưng chưa lỗi để kiểm tra thuật toán phân tải như thế nào?"
+        knowledge: "Mô phỏng Brownout / Gray Failure (tăng độ trễ mà không ngắt cổng hay trả 500): dùng công cụ tiêm lỗi mạng (tc netem delay, proxy fault injection) trên một backend để kiểm chứng xem thuật toán cân bằng tải (least outstanding requests / Peak EWMA / outlier detection) có tự động giảm tải sang backend chậm đó không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra health-check flapping và tác động lên quá trình đưa backend ra vào nhóm phục vụ ra sao?"
+        knowledge: "Kiểm thử Health-Check Flapping: mô phỏng endpoint health chập chờn (lúc pass lúc fail theo chu kỳ ngắn hoặc trễ sát ngưỡng timeout) để xác nhận ngưỡng hysteresis/unhealthy threshold hoạt động ổn định và không gây dao động rút/thêm backend liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá độ chính xác của phân phối weighted traffic trên từng cửa sổ thời gian như thế nào?"
+        knowledge: "Đánh giá độ chính xác Weighted Traffic Splitting theo cửa sổ thời gian: lấy mẫu số request tới từng nhóm (canary vs baseline) trong từng khoảng ngắn (10s, 1m, 5m) để kiểm tra độ lệch thống kê ở lưu lượng thấp và tính chính xác ở lưu lượng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm thử hành vi rate limiter ở ranh giới cửa sổ, khi burst và khi nhiều node cùng nhận traffic ra sao?"
+        knowledge: "Kiểm thử biên cho Rate Limiter: thiết kế test case bắn dồn vào giây cuối cửa sổ cũ và giây đầu cửa sổ mới (boundary spike), test đợt burst bằng đúng dung lượng bucket, và test phân tán gửi đồng thời vào nhiều instance gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định mức tải khiến request queue bắt đầu tăng liên tục trong bài thử tải bằng cách nào?"
+        knowledge: "Xác định điểm bão hòa (Saturation Knee Point) bằng Stress/Step-load Test: tăng tải theo từng bậc thang và vẽ biểu đồ đồng thời của throughput, active queue depth và p99 latency; điểm tải tại đó throughput ngừng tăng trong khi queue và p99 tăng vọt chính là ngưỡng công suất an toàn tối đa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm thử QoS khi hai loại traffic cùng đẩy đường truyền đến bão hòa như thế nào?"
+        knowledge: "Bài thử bão hòa đường truyền cho QoS: sử dụng bộ phát lưu lượng đẩy song song luồng nền lớn vượt 100% băng thông link cùng luồng ưu tiên cao (thoại/tương tác) để xác nhận bộ xếp hàng thực sự bảo vệ được lớp ưu tiên khi có tranh chấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn so sánh loss, jitter và tail latency trước và sau khi áp dụng traffic shaping bằng cách nào?"
+        knowledge: "Kiểm thử định lượng hiệu quả Traffic Shaping: đo đối chiếu packet loss, jitter (RFC 3550) và p99 latency của các class khi chưa bật shaping (chịu policing của ISP hoặc tail drop) so với sau khi bật shaping đúng tốc độ thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định dữ liệu chứng minh strict priority đã gây starvation cho lớp ưu tiên thấp như thế nào?"
+        knowledge: "Phương pháp chứng minh Starvation dưới Strict Priority: trong bài test bão hòa, tăng lưu lượng lớp ưu tiên cao chạm mức 100% đường truyền và quan sát throughput của lớp ưu tiên thấp giảm về 0 kèm thời gian chờ hàng đợi tăng vô hạn (hoặc drop 100%)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế chaos test cắt một vùng hoặc backend trong lúc traffic tăng cao ra sao?"
+        knowledge: "Thiết kế Chaos Test (Zone/Backend Evacuation) dưới tải cao: cắt đột ngột một Availability Zone hoặc 1/3 cụm backend ngay lúc tải ở mức 70-80% để đo khả năng chịu tải của các vùng còn lại, tốc độ chuyển hướng của GSLB/LB và thời gian ổn định SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm thử retry storm và circuit breaker khi một dependency trả lỗi hàng loạt như thế nào?"
+        knowledge: "Kiểm thử Retry Storm và Circuit Breaker: tiêm lỗi 503/timeout 100% vào một dịch vụ hạ nguồn trong vài chục giây rồi phục hồi lại; quan sát xem retry budget có kìm được bội số tải tại lớp gọi hay không và circuit breaker có mở/đóng êm đẹp không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đo tác động của autoscaling delay tới khả năng bảo vệ SLO trong một đợt tăng tải bất ngờ ra sao?"
+        knowledge: "Đo khoảng trống bảo vệ do Autoscaling Delay: tạo đợt tăng tải đột ngột (step spike) để quan sát đường cong lỗi/độ trễ trong khoảng thời gian từ lúc tải tăng đến lúc instance mới qua readiness và ấm máy, từ đó hiệu chỉnh ngưỡng load shedding bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế kiểm thử fail-open và fail-closed khi kho trạng thái rate limiter mất kết nối như thế nào?"
+        knowledge: "Kiểm thử Fail-open và Fail-closed khi mất kho Quota: ngắt mạng hoặc tiêm độ trễ cực lớn vào cụm Redis/state store của rate limiter trong lúc chạy tải để xác minh hệ thống chuyển sang chế độ fallback (open/local/closed) đúng như thiết kế mà không làm treo thread gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định các trường hợp test phải xác nhận dữ liệu không bị ghi trùng sau failover hoặc retry ra sao?"
+        knowledge: "Kiểm thử tính toàn vẹn dữ liệu (No Duplicate Writes) sau Failover/Retry: gửi các thao tác thay đổi dữ liệu (thanh toán/tạo đơn hàng) kèm giả lập đứt kết nối giữa chừng hoặc chậm phản hồi để kiểm chứng cơ chế Idempotency-Key và quy tắc cấm retry không an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn chọn chỉ tiêu nghiệm thu về độ trễ, lỗi và tính công bằng trước khi triển khai chính sách traffic management như thế nào?"
+        knowledge: "Xây dựng bộ tiêu chí nghiệm thu tổng thể trước Go-Live: định lượng rõ ngưỡng đạt cho p99 latency, tỷ lệ lỗi tối đa khi failover/scale, sai số phân phối tải/rate limit cho phép, và mức công bằng giữa các lớp tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 22
+    groupName: "Triển khai thay đổi an toàn, CI/CD cấu hình và kiểm soát xung đột Rule"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức canary rollout thay đổi traffic policy để chỉ tác động một phần người dùng như thế nào?"
+        knowledge: "Quy trình Canary Rollout cho cấu hình Traffic Policy: áp dụng chính sách mới trên một tỷ lệ nhỏ traffic, một POP/cluster thử nghiệm hoặc nhóm người dùng nội bộ trước, giám sát chặt guardrail metrics trước khi mở rộng dần phạm vi ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định tín hiệu nào kích hoạt rollback tự động khi một cấu hình mới làm giảm chất lượng dịch vụ ra sao?"
+        knowledge: "Cơ chế Auto-Rollback dựa trên Guardrail Signals: gắn triển khai cấu hình với các ngưỡng cảnh báo tự động (error rate 5xx tăng, p99 latency vượt trần, tỷ lệ 429/503 tăng bất thường so với nhóm đối chứng) để tự động hoàn tác ngay về phiên bản cấu hình ổn định trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy trình thay đổi route với khả năng phục hồi nếu mất kết nối quản trị như thế nào?"
+        knowledge: "An toàn thao tác khi thay đổi cấu hình mạng/route từ xa (phòng tự khóa mình - lock-out): sử dụng tính năng commit-confirm / automatic rollback timer trên router/firewall (tự động khôi phục cấu hình cũ nếu không nhận được xác nhận sau N phút) và duy trì kênh quản trị ngoài băng (OOB)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định các bước kiểm tra cấu hình và kiểm thử trong CI trước khi áp dụng thay đổi lên proxy hoặc router ra sao?"
+        knowledge: "Pipeline CI/CD kiểm thử cấu hình mạng/proxy (Config-as-Code): kiểm tra lint/cú pháp, chạy unit test cho các rule routing/rate-limit (xác minh path/header nào đi đâu), mô phỏng trên môi trường twin/staging và sinh bản diff tác động trước khi merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích sự khác biệt giữa cấu hình hợp lệ về cú pháp và chính sách đúng theo nghiệp vụ như thế nào?"
+        knowledge: "Phân biệt tính hợp lệ cú pháp (Syntactic Validity - file YAML/Nginx/Envoy/router config không lỗi parser) với tính đúng đắn ngữ nghĩa nghiệp vụ (Semantic Correctness - không tạo vòng lặp, không chặn nhầm API lõi, không đặt nhầm đơn vị bps thành kbps hoặc thứ tự rule sai)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quản lý phiên bản, phê duyệt và lịch sử thay đổi của chính sách QoS và rate limiting ra sao?"
+        knowledge: "Quản trị vòng đời chính sách QoS và Rate Limiting (GitOps): lưu toàn bộ cấu hình dưới dạng mã trong Git có phân phiên bản, yêu cầu peer review/phê duyệt theo phân quyền (CODEOWNERS), ghi rõ lý do thay đổi và giữ lịch sử để kiểm toán hoặc quay lui tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra xung đột giữa nhiều rule routing, shaping và throttling trước khi đưa vào production như thế nào?"
+        knowledge: "Phát hiện và giải quyết xung đột Rule trước Production: kiểm tra các rule chồng lấn phạm vi (overlapping prefix/path/selector), mâu thuẫn giữa giới hạn tầng trên với cam kết tầng dưới, và chuẩn hóa bảng thứ tự ưu tiên đánh giá rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 23
+    groupName: "Runbook điều tra sự cố lưu lượng và đánh giá kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng runbook xử lý khi một đường truyền bão hòa dù lưu lượng trung bình vẫn bình thường ra sao?"
+        knowledge: "Runbook điều tra bão hòa đường truyền khi lưu lượng trung bình thấp: kiểm tra đồ thị độ phân giải cao (1s-10s) để phát hiện microburst, kiểm tra lệch tải ECMP/elephant flow dồn vào một link, hoặc lỗi packet rate (pps) cao làm nghẽn thiết bị dù băng thông Mbps thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn điều tra việc một backend bị quá tải dù load balancer còn nhiều backend khỏe như thế nào?"
+        knowledge: "Điều tra một backend quá tải đơn lẻ dù cụm vẫn còn nhiều node khỏe: kiểm tra cấu hình sticky session/consistent hashing gây hot key hoặc IP NAT tập trung, kết nối keep-alive/HTTP2 cũ ghim vào một backend, chênh lệch trọng số, hoặc trạng thái warm-up/lỗi của các backend khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định nguyên nhân hệ thống trả nhiều mã 429 sau khi triển khai limiter mới ra sao?"
+        knowledge: "Chẩn đoán bùng phát HTTP 429 sau triển khai limiter mới: kiểm tra sai lệch đơn vị/cửa sổ cấu hình (giây vs phút), lỗi dùng nhầm khóa định danh quá rộng (ví dụ mọi user chung IP NAT của CDN/proxy do thiếu X-Forwarded-For), hoặc xung đột cộng dồn với các rule rate limit sẵn có."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích vì sao tail latency tăng sau khi thêm queue dù tỷ lệ lỗi giảm như thế nào?"
+        knowledge: "Giải thích nghịch lý thêm hàng đợi giúp giảm tỷ lệ lỗi nhưng tăng mạnh Tail Latency: hàng đợi giữ lại các request vượt đỉnh tải thay vì fail-fast, nhưng thời gian chờ tích lũy trong queue làm p95/p99 tăng vọt—cần giới hạn kích thước queue, đặt deadline và cân nhắc load shedding sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra trường hợp người dùng một vùng bị định tuyến sang vùng xa sau thay đổi DNS ra sao?"
+        knowledge: "Điều tra hiện tượng người dùng bị định tuyến sai vùng sau cập nhật DNS: kiểm tra độ chính xác của cơ sở dữ liệu GeoIP, kiểm tra cơ chế EDNS Client Subnet (ECS) tới resolver công cộng, kiểm tra TTL cache cũ còn tồn đọng và xem health check vùng gần có đang fail ngầm khiến GSLB đẩy sang vùng xa không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định hướng xử lý khi hệ thống vừa bị tăng RPS vừa bị tăng chi phí mỗi request như thế nào?"
+        knowledge: "Ứng phó sự cố kép (tăng cả RPS lẫn chi phí xử lý mỗi request): nhanh chóng phân tích nhóm API/tenant gây tải nặng, siết chặt cost-based rate limit cho các truy vấn đắt đỏ, kích hoạt graceful degradation tắt tính năng phụ tốn CPU, đồng thời tăng cường cache và chuẩn bị scale công suất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế kế hoạch giảm tải khẩn cấp theo mức ưu tiên nghiệp vụ trong một sự cố lớn ra sao?"
+        knowledge: "Kế hoạch giảm tải khẩn cấp theo thứ bậc nghiệp vụ (Emergency Load Shedding Playbook): chuẩn bị sẵn các công tắc cấu hình trước sự cố để lần lượt tắt luồng background/batch, hạ cấp tính năng bổ trợ, chặn hạng người dùng miễn phí/tải không thiết yếu nhằm giữ sống luồng giao dịch lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác minh dịch vụ thực sự phục hồi theo trải nghiệm từng nhóm người dùng sau khi chuyển tuyến như thế nào?"
+        knowledge: "Xác minh phục hồi toàn diện sau chuyển tuyến: không chỉ nhìn tổng lưu lượng hay CPU toàn cụm trở lại bình thường, mà phải kiểm tra SLI thành công và p99 latency trên từng nhóm người dùng/vùng/tenant và xác nhận các kết nối cũ hoặc hàng đợi tồn đọng đã thoát hết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức postmortem để cải thiện chính sách load balancing hoặc overload protection dựa trên số liệu ra sao?"
+        knowledge: "Quy trình Postmortem dựa trên bằng chứng định lượng: tái dựng dòng thời gian từ metric/trace/log để tìm điểm gãy đầu tiên (như ngưỡng timeout sai, thiếu retry budget, queue quá sâu), và chuyển hóa thành các hạng mục cải tiến đo lường được kèm bài kiểm thử hồi quy (chaos test)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định khi nào cần đầu tư tăng công suất thay vì liên tục siết rate limit và traffic shaping như thế nào?"
+        knowledge: "Nhận diện ngưỡng cần đầu tư mở rộng công suất (Capacity Upgrade): khi tải nền hợp lệ (organic traffic) thường xuyên chạm ngưỡng rate limit hoặc gây kích hoạt load shedding ngoài sự cố, điều tiết chỉ là giải pháp bảo vệ tạm thời—bắt buộc phải scale kiến trúc hoặc nâng cấp hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn cân đối chi phí, mức độ phức tạp và khả năng vận hành của các lớp traffic control trước khi đưa ra kiến trúc ra sao?"
+        knowledge: "Đánh giá kiến trúc đa lớp Traffic Control theo chi phí và độ phức tạp vận hành: tránh chồng chất quá nhiều lớp điều tiết trùng lắp (DNS + CDN + Gateway + Mesh + App SDK) khiến khó chẩn đoán và tăng độ trễ mỗi hop; chỉ thêm lớp mới khi giải quyết được bài toán rõ ràng mà lớp hiện tại không đáp ứng được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn mô tả phương pháp chứng minh một hệ thống traffic management vừa giữ SLO vừa bảo đảm công bằng khi tải tăng như thế nào?"
+        knowledge: "Phương pháp chứng minh hệ thống vừa giữ SLO vừa bảo đảm công bằng dưới tải tăng: kết hợp bộ kịch bản thử tải đa hạng (noisy neighbor + traffic ưu tiên cao) với bằng chứng SLI phân tách theo lớp/tenant cho thấy lớp cốt lõi và các tenant tuân thủ quota vẫn đạt p99/success rate cam kết trong khi tải dư thừa bị cô lập hoặc từ chối có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,448 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Sinh, phát hành và giới hạn phạm vi token"
+    cases:
+      - index: 0
+        situation: "Một nền tảng đăng ký thành viên sinh mã kích hoạt tài khoản bằng cách ghép thời gian hiện tại với số thứ tự tăng dần; nhóm kiểm thử nhận thấy có thể đoán được mã của tài khoản khác, buộc đội bảo mật đánh giá độ khó dự đoán của token khi phát hành."
+        resolve: "Thay thế cơ chế ghép thời gian và bộ đếm tuần tự bằng bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG) tạo token có tối thiểu 128 bit entropy (khuyến nghị 256 bit cho mã nhạy cảm); lưu token phía máy chủ dưới dạng giá trị băm một chiều (SHA-256) gắn cứng với tài khoản đích, áp đặt TTL ngắn và giới hạn số lần thử sai (rate limiting), đồng thời thu hồi toàn bộ mã kích hoạt cũ sinh theo quy luật cũ."
+        knowledge: "Token bảo mật và mã kích hoạt bắt buộc phải có tính không thể dự đoán (unpredictability) nhờ entropy cao từ CSPRNG. Các giá trị phụ thuộc timestamp hoặc sequence tăng dần có không gian tìm kiếm hẹp, dễ bị tấn công dò tìm (enumeration) để chiếm tài khoản khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong đợt đăng ký cao điểm, dịch vụ cấp token cho ứng dụng mua sắm đôi lúc đưa định danh người dùng trước đó vào access token mới do tái sử dụng ngữ cảnh yêu cầu; một khách hàng đã xem được dữ liệu đơn hàng của tài khoản khác, khiến nhóm phải điều tra tính chính xác của bước phát hành."
+        resolve: "Loại bỏ hoàn toàn việc tái sử dụng hoặc chia sẻ biến ngữ cảnh người dùng có thể thay đổi giữa các luồng xử lý tại dịch vụ phát hành token; sử dụng ngữ cảnh bất biến cô lập riêng cho từng request (request-scoped isolation), thêm bước kiểm tra khẳng định `subject` trong token vừa tạo khớp chính xác với danh tính đã xác thực ở đầu yêu cầu trước khi ký trả về, và thu hồi toàn bộ token nghi ngờ phát hành trong khung thời gian lỗi."
+        knowledge: "Lỗi trộn lẫn ngữ cảnh yêu cầu (cross-request context contamination) làm phá vỡ ranh giới cô lập danh tính ngay tại gốc phát hành, cấp ra token hợp lệ về chữ ký nhưng mang định danh của người dùng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng quản lý kho chỉ cần đọc danh sách sản phẩm nhưng token cấp cho ứng dụng lại có quyền sửa giá và xóa hàng hóa; đội vận hành cần đánh giá phạm vi quyền ngay tại thời điểm cấp phát."
+        resolve: "Áp dụng nguyên tắc đặc quyền tối thiểu (Least Privilege) ngay tại bước cấu hình client và cấp phát token: tách nhỏ `scope`/`permissions` theo hành động (chỉ cấp `products:read` cho ứng dụng quản lý kho, bỏ hoàn toàn quyền ghi/sửa giá/xóa), đồng thời cấu hình Authorization Server từ chối các yêu cầu xin `scope` vượt quá danh sách đã phê duyệt sẵn cho ứng dụng đó."
+        knowledge: "Access token đại diện cho tập quyền được ủy quyền của client khi gọi API. Cấp dư phạm vi quyền (over-scoped token) làm gia tăng trực tiếp thiệt hại nếu token bị lộ hoặc ứng dụng gặp lỗ hổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng di động được cấp access token có hiệu lực 90 ngày để người dùng ít phải đăng nhập; sau khi điện thoại bị mất, chủ tài khoản lo ngại token cũ vẫn cho phép truy cập dữ liệu cá nhân, đặt ra bài toán thời hạn truy cập."
+        resolve: "Tách biệt vòng đời truy cập thành hai lớp: rút ngắn thời hạn sống của access token xuống mức ngắn (ví dụ 5–15 phút), kết hợp cấp refresh token lưu trong vùng bảo mật phần cứng của thiết bị (Keychain/Keystore) với cơ chế xoay vòng và giao diện quản lý phiên cho phép người dùng thu hồi từ xa ngay khi báo mất điện thoại."
+        knowledge: "Access token thường được xác minh độc lập với thời hạn hiệu lực tự chứa, nên TTL càng dài thì rủi ro kéo dài khi mất thiết bị càng lớn. Dùng access token ngắn hạn đi kèm refresh token có khả năng thu hồi tập trung giúp vừa giữ trải nghiệm liền mạch vừa cắt được truy cập nhanh khi xảy ra mất máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng nội bộ phát hành hàng nghìn token dịch vụ mỗi ngày nhưng không ghi nhận token được cấp cho ứng dụng nào; khi phát hiện yêu cầu bất thường, nhóm ứng cứu không xác định được nguồn cấp phát cần điều tra."
+        resolve: "Gắn bắt buộc định danh ứng dụng gọi (`client_id`/`azp`) và mã định danh token duy nhất (`jti`) vào mọi token dịch vụ được phát hành; ghi nhận đầy đủ nhật ký kiểm toán phát hành gồm `client_id`, `jti`, `scope`, IP nguồn và dấu thời gian UTC, đồng thời yêu cầu API đích ghi nhận `jti` và `client_id` vào access log để truy vết đầu-cuối và thu hồi đích danh khi có sự cố."
+        knowledge: "Token dịch vụ thiếu định danh ứng dụng sở hữu và mã `jti` duy nhất làm mất tính giải trình (non-attribution), khiến đội ứng phó không thể xác định ứng dụng nguồn phát sinh lưu lượng bất thường hay cô lập đúng dịch vụ bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Xác minh JWT, chữ ký, khóa ký, claims và sai lệch thời gian"
+    cases:
+      - index: 0
+        situation: "Hệ thống thử nghiệm và hệ thống sản xuất dùng cùng một bên phát hành token; API sản xuất đang chấp nhận token được cấp từ môi trường thử nghiệm, khiến nhóm phải đánh giá ranh giới tin cậy giữa các môi trường."
+        resolve: "Tách biệt hoàn toàn bên phát hành (`iss`) và cặp khóa ký JWKS giữa môi trường thử nghiệm và môi trường sản xuất (hoặc tối thiểu sử dụng các giá trị `aud` và client riêng biệt cho từng môi trường kèm kiểm tra chặt ở API đích); bảo đảm API sản xuất chỉ cấu hình tin cậy duy nhất `iss`, tập khóa JWKS và `aud` của môi trường sản xuất."
+        knowledge: "Dùng chung một `iss` và khóa ký giữa staging và production phá vỡ ranh giới tin cậy liên môi trường, cho phép tài khoản hoặc dữ liệu kiểm thử ở staging xin được token hợp lệ để truy cập trực tiếp vào API sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một access token được cấp riêng cho API hồ sơ khách hàng vẫn được dịch vụ thanh toán chấp nhận để tạo giao dịch; nhóm bảo mật cần xác định nguyên nhân token có thể được dùng ngoài đối tượng nhận dự kiến."
+        resolve: "Bắt buộc cấu hình kiểm tra claim `aud` (Audience) và `scope` ở mọi Resource Server: Authorization Server chỉ điền đúng định danh dịch vụ đích vào `aud` (ví dụ `profile-api`), còn dịch vụ thanh toán (`payment-api`) phải kiểm tra `aud` chứa chính xác định danh của mình và xác nhận có `scope` thanh toán hợp lệ, từ chối mọi token không khớp."
+        knowledge: "Theo RFC 7519 và RFC 8725, claim `aud` xác định các bên nhận hợp lệ của JWT. Bỏ qua kiểm tra `aud` tại Resource Server cho phép kẻ tấn công mang token đánh cắp từ một API ít nhạy cảm sang phát lại trên API nhạy cảm hơn (cross-service token replay)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng đăng nhập bằng nhà cung cấp danh tính chuyển trực tiếp ID token cho API đặt hàng như một access token; API vẫn trả dữ liệu do chỉ kiểm tra chữ ký, khiến đội tích hợp phải xem xét mục đích sử dụng từng loại token."
+        resolve: "Phân tách và kiểm chứng nghiêm ngặt loại token tại API đặt hàng: sử dụng tiêu đề `typ` tường minh (như `at+jwt` theo RFC 9068 cho JWT access token thay vì `JWT` của ID token), kiểm tra `aud` phải khớp với định danh API đặt hàng (ID token mang `aud = client_id` của app) và bắt buộc có `scope` ủy quyền API; đồng thời sửa ứng dụng chỉ gửi `access_token` khi gọi API và giữ `id_token` phục vụ nhận biết phiên đăng nhập tại client."
+        knowledge: "Trong OIDC/OAuth 2.0, ID token chứng minh sự kiện xác thực người dùng dành cho client, còn Access token chứng minh quyền truy cập API dành cho Resource Server. Chấp nhận nhầm ID token làm access token bỏ qua kiểm soát `scope` và phá vỡ ranh giới `aud`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cổng API chấp nhận JWT khai báo không dùng thuật toán ký trong phần đầu token; nhóm thử nghiệm có thể thay đổi nội dung quyền truy cập mà cổng không phát hiện, đặt ra yêu cầu đánh giá chính sách xác minh chữ ký."
+        resolve: "Cấu hình bộ xác minh JWT tại cổng API sử dụng danh sách thuật toán cho phép cố định (strict algorithm allowlist, ví dụ chỉ chấp nhận `RS256`, `ES256` hoặc `EdDSA` tương ứng với khóa cấu hình), từ chối tuyệt đối `alg: \"none\"` và không lấy thuật toán kiểm tra từ header của chính JWT gửi lên (tránh cả lỗi nhầm lẫn thuật toán bất đối xứng sang đối xứng HMAC)."
+        knowledge: "Theo RFC 8725, header `alg` của JWT do phía gửi cung cấp nên hoàn toàn không đáng tin cậy nếu được dùng làm chỉ dẫn xác minh. Chấp nhận `alg: none` hoặc tự suy diễn thuật toán từ header tạo ra lỗ hổng giả mạo toàn bộ payload token không cần khóa ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ báo cáo đọc thông tin vai trò trong phần nội dung JWT rồi quyết định quyền truy cập trước khi hoàn tất kiểm tra tính xác thực; một token đã bị chỉnh sửa vẫn lọt qua một số nhánh xử lý, khiến nhóm phải rà soát quy trình xác minh."
+        resolve: "Áp đặt trình tự xác minh bất biến trước mọi bước phân tích hay phân quyền: toàn bộ logic đọc claims (`roles`, `sub`, `tenant`) chỉ được thực thi **sau khi** thư viện xác minh hoàn tất kiểm tra định dạng, thuật toán hợp lệ, chữ ký mật mã, `iss`, `aud`, `exp` và `nbf`; loại bỏ hoàn toàn các hàm decode payload thô không xác minh chữ ký khỏi luồng xử lý request."
+        knowledge: "Header và payload của JWS chỉ được mã hóa Base64URL công khai chứ không bảo mật nội dung, nên bất kỳ bên nào cũng có thể chỉnh sửa claims. Mọi giá trị trích xuất trước khi hoàn tất xác minh chữ ký đều là đầu vào không tin cậy và không được dùng để quyết định logic bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống đăng nhập thay khóa ký JWT nhưng một dịch vụ ở vùng khác vẫn chỉ tải khóa cũ; ngay sau đợt chuyển khóa, nhiều yêu cầu hợp lệ bị từ chối, đòi hỏi nhóm đánh giá cách phối hợp thay khóa giữa các dịch vụ."
+        resolve: "Thực thi quy trình xoay vòng khóa nhiều pha không gián đoạn: (1) công bố khóa công khai mới trên endpoint JWKS trước khi dùng khóa mới để ký tối thiểu bằng khoảng cache TTL tối đa của các dịch vụ tiêu thụ, và giữ khóa công khai cũ trong JWKS thêm tối thiểu bằng thời hạn tối đa của access token sau khi ngừng ký; (2) trên các dịch vụ xác minh, cài đặt cơ chế làm mới JWKS ngay khi gặp `kid` mới chưa có trong cache (kèm cooldown/rate-limit tránh bị lợi dụng gửi `kid` rác gây DoS)."
+        knowledge: "Xoay khóa ký JWT không gây gián đoạn đòi hỏi cửa sổ chồng lấn (key overlap window) cho cả khóa mới lẫn khóa cũ, kết hợp khả năng cache-miss refresh theo `kid` tại phía xác minh để xử lý lệch pha bộ nhớ đệm giữa các vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhà cung cấp danh tính công bố nhiều khóa xác minh JWT với các mã nhận diện khác nhau; một API tự động tin bất kỳ khóa nào do token chỉ ra, khiến nhóm an ninh cần kiểm tra ranh giới nguồn khóa được phép sử dụng."
+        resolve: "Vô hiệu hóa hoàn toàn việc lấy khóa từ các tham số nhúng hoặc liên kết trong header JWT như `jku`, `x5u` hay `jwk`; bộ xác minh API chỉ được nạp tập khóa từ nguồn JWKS URI/trust store đã cấu hình tĩnh tin cậy theo đúng `iss` được phép, và chỉ dùng trường `kid` làm chỉ mục tra cứu trong chính tập khóa tin cậy đó."
+        knowledge: "Các trường header như `jku`, `x5u` và `jwk` thuộc quyền kiểm soát của người gửi token. Nếu verifier tin cậy khóa lấy trực tiếp theo chỉ dẫn từ header token, kẻ tấn công có thể tự sinh cặp khóa riêng và chèn khóa công khai của mình để vượt qua xác minh chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hai máy chủ xác minh token có đồng hồ lệch nhau gần bốn phút; người dùng vừa đăng nhập đã gặp lỗi token chưa có hiệu lực trên một máy, khiến nhóm vận hành phải đánh giá cách xử lý sai lệch thời gian."
+        resolve: "Kích hoạt đồng bộ thời gian NTP/chrony liên tục trên toàn bộ máy chủ phát hành và xác minh để giữ sai lệch đồng hồ dưới ngưỡng vài chục mili-giây kèm cảnh báo giám sát lệch đồng hồ; tại tầng xác minh JWT, cấu hình khoảng dung sai thời gian (clock skew leeway) giới hạn nhỏ hợp lý (ví dụ 30–60 giây) thay vì nới lỏng quá mức."
+        knowledge: "Đánh giá các claim thời gian `iat`, `nbf` và `exp` phụ thuộc vào tính đồng nhất của đồng hồ UTC giữa các máy chủ phân tán. Sai lệch đồng hồ vượt quá ngưỡng leeway khiến token hợp lệ vừa phát hành bị từ chối nhầm vì `nbf` nằm ở tương lai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một dịch vụ chấp nhận access token thêm 20 phút sau thời điểm hết hạn để tránh làm gián đoạn người dùng; người từng bị mất token vẫn thấy các yêu cầu cũ thành công, đặt ra vấn đề cân bằng giữa thời hạn hiệu lực và khả năng sử dụng."
+        resolve: "Giảm ngay khoảng dung sai thời gian (clock skew leeway) về ngưỡng kỹ thuật chuẩn (30–60 giây) để tôn trọng đúng thời điểm `exp`; khắc phục nguy cơ gián đoạn trải nghiệm người dùng bằng cách triển khai làm mới token chủ động phía client (proactive refresh khi access token còn khoảng 20–30% thời hạn, hoặc tự động refresh + retry một lần khi gặp 401) thay vì kéo dài hiệu lực token đã hết hạn ở server."
+        knowledge: "Leeway chỉ dùng để bù sai số đồng hồ nhỏ giữa máy chủ, không phải cơ chế gia hạn phiên ngầm. Chấp nhận token quá `exp` tới 20 phút thực chất làm tăng thêm 20 phút thời gian sống hiệu lực và mở rộng cửa sổ rủi ro khi token bị rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm phát triển đặt số căn cước và địa chỉ của khách hàng trong các trường thông tin của JWT; token được ứng dụng bên thứ ba đọc trực tiếp, buộc nhóm đánh giá mức lộ dữ liệu từ nội dung token."
+        resolve: "Loại bỏ toàn bộ PII nhạy cảm (số căn cước, địa chỉ, số điện thoại) khỏi payload của JWT, chỉ giữ các định danh kỹ thuật và thông tin phân quyền tối thiểu (`sub`, `aud`, `scope`, `jti`, `exp`); khi ứng dụng được ủy quyền cần thông tin hồ sơ chi tiết, cung cấp qua API bảo vệ chuyên biệt (như `/userinfo` kiểm soát theo `scope` đã duyệt), hoặc chuyển sang opaque token / JWE mã hóa payload nếu buộc phải bảo mật nội dung qua khâu trung chuyển."
+        knowledge: "JWT dạng ký (JWS) chỉ mã hóa Base64URL để bảo đảm tính toàn vẹn chữ ký chứ không mã hóa giữ bí mật dữ liệu. Mọi ứng dụng hoặc thiết bị trung gian nắm giữ JWS đều đọc được toàn bộ claims bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "So sánh JWT với Opaque Token, Cache xác minh và Độ trễ thu hồi"
+    cases:
+      - index: 0
+        situation: "Một API nhận opaque token và kiểm tra trạng thái với dịch vụ xác thực trung tâm ở mỗi yêu cầu; khi dịch vụ xác thực gặp sự cố mạng, toàn bộ API đồng loạt chậm hoặc lỗi, khiến nhóm phải phân tích phụ thuộc khi xác minh token."
+        resolve: "Tối ưu kiến trúc xác minh bằng cách triển khai cụm Token Introspection sẵn sàng cao đa vùng, kết hợp cache ngắn hạn kết quả introspection theo `token_hash` tại API Gateway (TTL ngắn như 30–60 giây kèm cơ chế xóa cache tức thì khi có sự kiện thu hồi) hoặc áp dụng mô hình Phantom Token (Gateway đổi opaque token từ bên ngoài thành JWT ngắn hạn ở rìa mạng để các microservice bên trong tự xác minh không phụ thuộc gọi tập trung trên từng hop)."
+        knowledge: "Opaque token cho phép thu hồi tập trung tức thì và che giấu dữ liệu nội bộ khỏi client, nhưng đánh đổi bằng độ trễ mạng và sự phụ thuộc vào tính sẵn sàng của endpoint introspection. Mẫu Phantom Token dung hòa hai yếu tố bằng cách giữ opaque ở biên ngoài và JWT ngắn hạn ở tầng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ quản lý thuê bao lưu kết quả kiểm tra opaque token trong bộ nhớ đệm 30 phút; sau khi nhân viên bị thu hồi quyền, API vẫn chấp nhận token trong thời gian bộ nhớ đệm còn hiệu lực, đặt ra yêu cầu về độ trễ thu hồi."
+        resolve: "Rút ngắn thời gian lưu đệm (cache TTL) của kết quả introspection xuống mức đáp ứng SLA thu hồi (ví dụ 30–60 giây thay vì 30 phút), đồng thời bổ sung kênh phát sự kiện thu hồi bất đồng bộ (pub/sub invalidation) xóa ngay bản ghi cache tương ứng trên mọi gateway/API node ngay khi có thao tác thu hồi; với các API tác động đặc biệt nhạy cảm, tắt cache để kiểm tra trực tiếp trạng thái."
+        knowledge: "Mọi lớp cache kết quả xác minh đều tạo ra độ trễ thu hồi (revocation latency) tối đa bằng chính TTL của lớp cache đó. Thời gian cache 30 phút triệt tiêu lợi thế thu hồi nhanh của mô hình opaque token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng sử dụng JWT tự xác minh tại từng API nhưng yêu cầu khóa tài khoản bị đánh cắp phải có hiệu lực trong vòng một phút; nhóm kiến trúc cần đánh giá khả năng chặn access token còn hạn khi không có bước kiểm tra trạng thái tập trung."
+        resolve: "Bổ sung cơ chế cắt ngắn cửa sổ hiệu lực để đạt SLA dưới 1 phút: kết hợp đặt TTL JWT access token rất ngắn (ví dụ 1–3 phút, làm mới qua refresh token có kiểm tra trạng thái tài khoản) hoặc triển khai danh sách thu hồi tốc độ cao trên bộ nhớ chia sẻ (in-memory revocation list theo `jti` hoặc `sub + iat < revoked_at` đồng bộ thời gian thực tới các API Gateway/Resource Server); nếu cần thu hồi tuyệt đối tức thời mà không dùng cache denylist, chuyển sang opaque token/Phantom Token."
+        knowledge: "Stateless JWT tự xác minh không có khái niệm thu hồi trước `exp` vì Resource Server không hỏi lại bên cấp phát. Để đáp ứng SLA thu hồi chặt dưới 1 phút, kiến trúc buộc phải rút ngắn thời hạn JWT tương đương hoặc đưa vào trạng thái kiểm tra thu hồi tập trung phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Người dùng bấm đăng xuất trên ứng dụng web nhưng access token đã sao chép vào công cụ API vẫn gọi dịch vụ thành công cho đến khi hết hạn; đội sản phẩm cần làm rõ ý nghĩa và phạm vi của thao tác đăng xuất."
+        resolve: "Chuẩn hóa quy trình đăng xuất đầy đủ: xóa sạch token/cookie tại client, gọi endpoint `/revoke` (RFC 7009) ở Authorization Server để hủy ngay refresh token và phiên phía server, duy trì TTL của access token ở mức ngắn (vài phút), và nếu ứng dụng yêu cầu chấm dứt tức thì mọi access token đã cấp trước khi hết hạn (như ngân hàng/cổng quản trị), ghi nhận `jti` của access token vào revocation denylist (giữ tới `exp`) hoặc dùng opaque token."
+        knowledge: "Trong mô hình stateless access token, thao tác đăng xuất mặc định chỉ xóa token trên trình duyệt và hủy refresh token để chặn làm mới tiếp, không tự vô hiệu hóa được bản sao access token đã bị trích xuất trước đó cho tới khi hết hạn `exp` nếu thiếu denylist hoặc trạng thái máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi khách hàng thay mật khẩu vì nghi bị lộ, refresh token trên máy tính cũ vẫn có thể xin thêm access token; nhóm bảo mật cần phân tích mối liên hệ giữa thay đổi thông tin đăng nhập và phiên hiện có."
+        resolve: "Liên kết sự kiện đổi mật khẩu/đặt lại mật khẩu/thay đổi MFA với cơ chế thu hồi phiên tại Authorization Server: tự động thu hồi toàn bộ refresh token và phiên đang hoạt động của tài khoản khi có đặt lại mật khẩu hoặc báo nghi lộ (cho phép tùy chọn chỉ giữ lại phiên hiện tại vừa xác thực lại nếu đổi mật khẩu chủ động), kèm cập nhật mốc `tokens_valid_after` để từ chối mọi token phát hành trước thời điểm đổi thông tin xác thực."
+        knowledge: "Thay đổi mật khẩu chỉ ngăn chặn các lần đăng nhập mới; các refresh token đã cấp trước đó đại diện cho phiên đã được ủy quyền sẵn nên vẫn tiếp tục gia hạn truy cập lâu dài nếu không có chính sách thu hồi dây chuyền (session invalidation on credential change)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhân viên nghỉ việc bị vô hiệu hóa tài khoản trong hệ thống nhân sự, nhưng ứng dụng quản trị vẫn chấp nhận token đã phát hành trước đó; đội an ninh cần đánh giá thời điểm quyền truy cập thực sự chấm dứt."
+        resolve: "Tích hợp sự kiện nghỉ việc từ hệ thống HR/IAM (như SCIM `active: false` hoặc offboarding webhook) trực tiếp với lệnh thu hồi 100% refresh token, hủy phiên IdP và ghi dấu mốc thu hồi `sub` trên tầng kiểm tra token; giữ TTL access token của ứng dụng quản trị ở mức rất ngắn (hoặc kiểm tra trạng thái tài khoản/denylist theo `sub` qua cơ chế Shared Signals/CAEP) để quyền truy cập chấm dứt trong vòng vài giây–phút sau khi khóa tài khoản."
+        knowledge: "Khóa tài khoản ở thư mục danh tính chỉ ngăn quá trình xác thực mới; quyền truy cập thực tế chỉ thực sự chấm dứt khi toàn bộ refresh token, phiên cục bộ và access token còn hiệu lực tại ứng dụng đích đều hết hạn hoặc bị thu hồi đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý, lưu trữ và xoay vòng Refresh Token"
+    cases:
+      - index: 0
+        situation: "Ứng dụng tài chính lưu refresh token dưới dạng văn bản thuần trong cơ sở dữ liệu phiên; một tài khoản sao lưu bị lộ quyền đọc dữ liệu này, khiến nhóm phải đánh giá rủi ro lưu trữ token dài hạn."
+        resolve: "Không bao giờ lưu plaintext refresh token trong cơ sở dữ liệu hay bản sao lưu: khi cấp phát, trả giá trị gốc cho client nhưng chỉ lưu vào database giá trị băm mật mã một chiều (SHA-256 hoặc HMAC với secret phía server) để đối chiếu lúc làm mới; mã hóa cơ sở dữ liệu và các bản sao lưu, đồng thời lập tức thu hồi và cấp mới toàn bộ refresh token thuộc bản sao lưu từng bị lộ quyền đọc."
+        knowledge: "Refresh token là credential dài hạn có giá trị tương đương mật khẩu duy trì phiên truy cập. Lưu trữ dưới dạng giá trị băm một chiều bảo đảm dữ liệu DB hoặc bản sao lưu bị rò rỉ không thể dùng trực tiếp để tạo access token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau mỗi lần làm mới, ứng dụng khách hàng nhận refresh token mới nhưng hệ thống vẫn chấp nhận refresh token cũ vô thời hạn; một token từng bị đánh cắp có thể tiếp tục tạo các phiên mới, đặt ra bài toán quản lý vòng đời token đã thay thế."
+        resolve: "Áp dụng Refresh Token Rotation đúng chuẩn (single-use refresh tokens): ngay khi một refresh token được dùng hợp lệ để cấp cặp token mới, thực hiện đánh dấu token cũ đã tiêu thụ (`used`/`revoked`) trong cùng giao dịch nguyên tử (atomic transaction) sao cho mỗi refresh token chỉ được phép đổi đúng một lần duy nhất; kết hợp giới hạn tuổi thọ tuyệt đối cho cả chuỗi phiên."
+        knowledge: "Xoay vòng refresh token mà vẫn giữ hiệu lực cho token cũ sẽ tạo ra nhiều nhánh phiên độc lập song song, khiến kẻ tấn công đánh cắp được bất kỳ token cũ nào cũng có thể gia hạn quyền truy cập vô hạn mà không xung đột với người dùng hợp pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ xác thực ghi nhận một refresh token đã dùng xuất hiện lại từ thiết bị khác sau khi đã được xoay vòng; nhóm ứng cứu cần xác định phạm vi phiên có nguy cơ bị chiếm quyền."
+        resolve: "Kích hoạt cơ chế Phát hiện tái sử dụng (Refresh Token Reuse Detection): khi một refresh token đã đánh dấu tiêu thụ xuất hiện lại (đặc biệt từ thiết bị/IP khác), lập tức kết luận cả chuỗi phiên (`token_family_id`) đã bị lộ — tự động thu hồi toàn bộ tất cả các refresh token thuộc cùng `family_id` đó (bao gồm cả token mới nhất đang giữ ở client hợp pháp), chấm dứt phiên hiện tại, yêu cầu xác thực lại bằng MFA và gửi cảnh báo cho chủ tài khoản cùng đội SOC kiểm tra nhật ký truy cập của token bị đánh cắp."
+        knowledge: "Theo OAuth 2.0 Security Best Current Practice (RFC 9700), việc một refresh token dùng một lần bị gửi lại chứng tỏ tồn tại bản sao bị đánh cắp ở phía client hoặc đường truyền; thu hồi trọn bộ `token family` là biện pháp duy nhất bảo đảm cắt đứt quyền của cả kẻ tấn công lẫn phiên bị ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng di động mở đồng thời ba yêu cầu API lúc access token hết hạn, khiến cả ba luồng cùng dùng một refresh token để làm mới; hai luồng sau bị từ chối và người dùng bất ngờ bị đăng xuất, đặt ra vấn đề xử lý cạnh tranh khi xoay vòng."
+        resolve: "Giải quyết triệt để tại ứng dụng khách bằng cơ chế khóa đồng bộ (single-flight refresh lock/mutex): khi access token hết hạn và nhiều lời gọi API gặp 401 cùng lúc, chỉ cho phép một luồng duy nhất gửi yêu cầu `/token` làm mới, các luồng còn lại chờ đợi kết quả và dùng lại access token mới nhận được; tránh nới lỏng Reuse Detection quá rộng ở server (nếu cần hỗ trợ trường hợp mạng rớt response ở mobile, chỉ cân nhắc grace window cực ngắn cho cùng thiết bị và trả nguyên giá trị mới đã cấp trước khi cắt nếu sai ngữ cảnh)."
+        knowledge: "Single-use refresh token kết hợp với Reuse Detection nhạy cảm với các yêu cầu song song (race condition) từ chính client hợp lệ khi nhiều request hết hạn cùng thời điểm. Đồng bộ hóa luồng làm mới ở phía client là điều kiện bắt buộc để xoay vòng token hoạt động ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một thiết bị gia dụng thông minh duy trì refresh token nhiều năm mà không yêu cầu xác thực lại; khi thiết bị được bán cho chủ mới, quyền truy cập dữ liệu của chủ cũ vẫn còn, khiến nhà sản xuất phải đánh giá giới hạn tuổi thọ phiên."
+        resolve: "Áp đặt thời hạn sống tối đa tuyệt đối (`absolute_max_lifetime`) và `idle_timeout` hợp lý cho refresh token, thiết kế cơ chế thu hồi tự động toàn bộ phiên và hủy ghép nối thiết bị khi thực hiện factory reset hoặc khi thiết bị được đăng ký sang tài khoản chủ sở hữu mới (ràng buộc `token` theo cặp `device_id + ownership_epoch` ở server); đồng thời cung cấp trang quản lý thiết bị giúp chủ cũ gỡ quyền từ xa."
+        knowledge: "Refresh token sống vô hạn gắn với phần cứng tạo thành quyền truy cập vĩnh viễn vượt qua vòng đời sở hữu thiết bị. Quản trị token cho thiết bị IoT đòi hỏi giới hạn tuổi thọ tuyệt đối và tự động thu hồi khi chuyển quyền sở hữu hoặc đặt lại thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo vệ token khi truyền tải và lưu trữ phía client"
+    cases:
+      - index: 0
+        situation: "Một nhóm lập trình bật giao thức HTTP nội bộ để chuyển bearer token qua mạng giữa hai máy chủ vì cho rằng mạng riêng đã an toàn; nhóm kiểm toán phát hiện token có thể bị quan sát tại một điểm trung gian, đặt ra vấn đề bảo vệ token khi truyền."
+        resolve: "Bắt buộc sử dụng TLS (HTTPS/mTLS) cho 100% kết nối mạng truyền token kể cả trong mạng nội bộ riêng; vô hiệu hóa các listener HTTP không mã hóa, áp dụng chứng thư nội bộ tin cậy giữa các dịch vụ (như Service Mesh mTLS) và nâng cấp lên token ràng buộc người gửi (sender-constrained token) cho luồng nhạy cảm để ngăn dùng lại nếu bị lộ trên đường truyền."
+        knowledge: "Bearer token cho phép bất kỳ chủ thể nào sở hữu chuỗi token đều có quyền truy cập (RFC 6750). Theo nguyên tắc Zero Trust, mạng nội bộ vẫn tiềm ẩn nguy cơ nghe lén từ thành phần trung gian hoặc workload khác bị xâm nhập nên mọi đường truyền token đều phải mã hóa đầu-cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đường dẫn tải báo cáo chứa access token trong tham số truy vấn; khi người dùng mở báo cáo từ trang có công cụ phân tích bên thứ ba, token xuất hiện trong dữ liệu truy cập và nhật ký URL, khiến nhóm phải xem xét cách truyền thông tin xác thực."
+        resolve: "Cấm hoàn toàn việc đặt access token vào query string của URL; truyền token qua HTTP header `Authorization: Bearer <token>` (hoặc với liên kết tải tệp trực tiếp từ trình duyệt, đổi access token lấy một mã tải dùng một lần cực ngắn qua `POST` rồi xóa ngay sau khi tải, hoặc dùng cookie `HttpOnly`), đồng thời cấu hình header `Referrer-Policy: no-referrer` và thu hồi ngay các token đã lọt vào log/analytics."
+        knowledge: "URL query parameters bị lưu lại ở nhiều nơi ngoài tầm kiểm soát như lịch sử trình duyệt, log máy chủ/proxy/CDN và bị gửi sang bên thứ ba qua HTTP `Referer` header. Chuẩn RFC 6750 mục 2.3 nghiêm cấm hoặc khuyến cáo tránh truyền bearer token qua URI query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng theo thời gian thực gửi token trong URL khi mở kết nối WebSocket; hệ thống cân bằng tải lưu toàn bộ URL vào nhật ký tập trung, tạo nguy cơ lộ token cho nhân sự có quyền xem log."
+        resolve: "Loại bỏ token dài hạn khỏi URL bắt tay WebSocket (`wss://`); thay bằng một trong hai cơ chế an toàn: (1) dùng cookie phiên `HttpOnly; Secure; SameSite` kèm kiểm tra chặt `Origin` ở server chống Cross-Site WebSocket Hijacking; hoặc (2) gọi API HTTPS `POST` (mang `Authorization` header) xin một one-time WebSocket ticket ngắn hạn (10–30 giây) chỉ dùng một lần để nâng cấp kết nối, hoặc gửi token trong khung dữ liệu đầu tiên sau khi `wss://` đã mở, đồng thời cấu hình che tham số nhạy cảm trong log của load balancer."
+        knowledge: "Bắt tay WebSocket khởi đầu bằng HTTP `GET Upgrade`, nên mọi tham số trên URL đều đi vào access log của load balancer và reverse proxy dưới dạng văn bản rõ. Sử dụng one-time ticket hoặc xác thực bên trong kênh `wss://` đã thiết lập giữ bí mật access/session token khỏi log hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng web lưu access token dài hạn trong bộ nhớ trình duyệt mà mã JavaScript trên trang có thể đọc; sau khi thư viện giao diện bị chèn mã lạ, nhóm bảo mật phát hiện token bị gửi đến máy chủ ngoài."
+        resolve: "Loại bỏ việc lưu trữ token trong `localStorage`/`sessionStorage` hoặc biến JavaScript đọc được; chuyển sang mẫu kiến trúc Backend-for-Frontend (BFF) giữ access/refresh token hoàn toàn ở máy chủ và chỉ cấp xuống trình duyệt qua cookie `HttpOnly; Secure; SameSite=Lax/Strict`, kết hợp giữ thời hạn token ngắn, áp dụng Content Security Policy (CSP) chặt chẽ và kiểm tra Subresource Integrity (SRI) cho thư viện bên thứ ba."
+        knowledge: "Mọi vùng lưu trữ mà JavaScript đọc được trên trình duyệt (`localStorage`, `sessionStorage`, bộ nhớ JS) đều bị đánh cắp tức thì khi xảy ra lỗ hổng XSS hoặc tấn công chuỗi cung ứng script phía client. Cookie `HttpOnly` kết hợp BFF loại bỏ khả năng đọc token từ mã JavaScript."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Cổng khách hàng sử dụng cookie mang token xác thực tự động trong yêu cầu trình duyệt; một trang web bên ngoài có thể kích hoạt thao tác đổi địa chỉ giao hàng khi khách hàng đang đăng nhập, khiến nhóm phải phân tích nguy cơ yêu cầu giả mạo từ trang khác."
+        resolve: "Bảo vệ toàn diện các endpoint dùng cookie xác thực khỏi tấn công CSRF: gắn thuộc tính `SameSite=Lax` (hoặc `Strict`) cho cookie phiên, bắt buộc kiểm tra Anti-CSRF Token (Synchronizer Token hoặc Signed Double-Submit Cookie) trên mọi yêu cầu làm thay đổi trạng thái (`POST`/`PUT`/`PATCH`/`DELETE`), xác minh chặt header `Origin`/`Referer` ở phía máy chủ và yêu cầu xác thực bổ sung (step-up auth) cho thao tác nhạy cảm như đổi địa chỉ nhận hàng hay email."
+        knowledge: "Cookie xác thực được trình duyệt tự động đính kèm theo tên miền đích kể cả khi yêu cầu phát sinh từ trang web của kẻ tấn công (Cross-Site Request Forgery - CSRF). Bảo mật cookie phải kết hợp đồng thời `HttpOnly` (chống XSS đọc), `Secure` (chỉ HTTPS), `SameSite` và anti-CSRF token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng chăm sóc sức khỏe trên điện thoại sao lưu thư mục ứng dụng lên dịch vụ đồng bộ cá nhân, trong đó có refresh token còn hiệu lực; sau khi bản sao lưu bị chia sẻ nhầm, nhóm phải đánh giá nơi lưu token trên thiết bị."
+        resolve: "Di chuyển refresh token và khóa xác thực ra khỏi thư mục dữ liệu ứng dụng thông thường, lưu vào vùng bảo mật phần cứng của hệ điều hành với cờ chặn đồng bộ/sao lưu (iOS Keychain với `ThisDeviceOnly` như `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`; Android Keystore kết hợp tắt backup trong cấu hình backup rules đối với tệp chứa token); thu hồi ngay toàn bộ refresh token thuộc bản sao lưu từng bị chia sẻ."
+        knowledge: "Lưu trữ bí mật trong tệp cấu hình hoặc cơ sở dữ liệu thông thường của ứng dụng di động khiến token tự động đi vào bản sao lưu đám mây cá nhân. Chỉ các vùng lưu trữ mật mã gắn với phần cứng thiết bị (Keychain/Keystore không cho phép xuất sang bản sao lưu) mới bảo vệ được token dài hạn trên thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một máy tính dùng chung trong thư viện vẫn giữ phiên đăng nhập của người trước sau khi họ đóng cửa sổ trình duyệt; người kế tiếp mở lại trang và xem được thông tin tài khoản, đặt ra yêu cầu quản lý token trên thiết bị dùng chung."
+        resolve: "Áp dụng kiểm soát phiên chặt chẽ cho thiết bị không tin cậy: không cấp cookie dài hạn (`Max-Age`/`Expires`) hay refresh token bền vững khi người dùng không chọn chế độ thiết bị tin cậy, thiết lập thời gian hết hạn không hoạt động ngắn tại phía máy chủ (server-side idle timeout 10–15 phút), cung cấp nút Đăng xuất rõ ràng thực hiện thu hồi phiên phía máy chủ, gửi header `Cache-Control: no-store` cho trang chứa dữ liệu cá nhân và khuyến cáo sử dụng chế độ ẩn danh trên máy công cộng."
+        knowledge: "Đóng cửa sổ trình duyệt không còn bảo đảm xóa phiên do tính năng khôi phục tab/phiên của trình duyệt hiện đại và cơ chế lưu cache trang. Bảo vệ tài khoản trên máy dùng chung phụ thuộc vào thời hạn không hoạt động tại máy chủ (server-side idle timeout) và tách biệt chế độ thiết bị tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xác thực máy với máy, ranh giới tầng và chống phát lại"
+    cases:
+      - index: 0
+        situation: "Nhà cung cấp ứng dụng desktop phân phối cùng một bí mật ứng dụng trong mọi bản cài đặt để xin token dịch vụ; khi bí mật bị trích xuất từ một máy, người ngoài có thể giả làm ứng dụng chính thức, khiến nhóm phải đánh giá cách xác thực ứng dụng phân phối công khai."
+        resolve: "Xếp loại ứng dụng desktop phân phối tới máy người dùng là Public Client: loại bỏ ngay `client_secret` tĩnh khỏi mã nguồn và gói cài đặt, chuyển sang luồng OAuth 2.0 Authorization Code kết hợp PKCE (RFC 7636) qua trình duyệt hệ thống (hoặc kết hợp Dynamic Client Registration / chứng thư riêng từng thiết bị nếu cần quản trị thiết bị doanh nghiệp), và không bao giờ coi bí mật nhúng trong binary client là bằng chứng tin cậy cho danh tính ứng dụng."
+        knowledge: "Theo chuẩn OAuth 2.0 cho Native Apps (RFC 8252), bất kỳ ứng dụng nào chạy trên thiết bị người dùng cuối đều không thể giữ bí mật chung an toàn vì kẻ tấn công có thể dịch ngược hoặc đọc bộ nhớ tiến trình. Do đó, Public Client bắt buộc dùng PKCE và xác thực theo từng phiên/thiết bị thay vì `client_secret` tĩnh dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ tự động hóa lấy token máy với máy bằng thông tin xác thực được lưu trực tiếp trong tập lệnh triển khai; sau khi kho mã nguồn bị công khai nhầm, đội vận hành cần đánh giá phạm vi token và thông tin xác thực bị ảnh hưởng."
+        resolve: "Lập tức thu hồi cặp credential M2M bị lộ cùng toàn bộ access token đang hiệu lực đã cấp từ credential đó, kiểm tra nhật ký truy cập API trong toàn bộ khoảng thời gian từ lúc commit lên Git tới lúc thu hồi để xác định dữ liệu hoặc tài nguyên bị tác động, tạo mới credential hoặc chuyển hẳn sang cơ chế liên kết danh tính không khóa tĩnh (OIDC Workload Identity Federation / secret manager động), và kích hoạt quét phát hiện bí mật (secret scanning) trên mọi commit."
+        knowledge: "Mọi bí mật từng xuất hiện trên kho mã nguồn công khai (kể cả đã xóa ở commit sau trong lịch sử Git) phải được coi là đã bị lộ vĩnh viễn cho bot quét tự động. Xử lý đúng bắt buộc thu hồi ngay tại nguồn phát hành, truy vết nhật ký và thay thế bí mật tĩnh bằng credential ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai dịch vụ nội bộ chia sẻ một token có quyền quản trị chung để trao đổi dữ liệu; sau khi một dịch vụ bị xâm nhập, kẻ tấn công có thể dùng token tới dịch vụ còn lại, đặt ra bài toán giới hạn quyền của danh tính máy."
+        resolve: "Tách biệt danh tính máy độc lập cho từng dịch vụ (mỗi microservice có `client_id`/service account riêng biệt), loại bỏ quyền quản trị chung không cần thiết để chỉ cấp đúng `aud` và `scope` tối thiểu mà dịch vụ gọi thực sự cần trên dịch vụ đích, và dùng token ngắn hạn cấp riêng cho từng mối quan hệ giao tiếp."
+        knowledge: "Dùng chung một credential đặc quyền cao giữa các dịch vụ vi phạm nguyên tắc cô lập đặc quyền tối thiểu (Least Privilege) và mở rộng bán kính ảnh hưởng (blast radius) khi một thành phần trong hệ thống bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API chỉ kiểm tra token tại cổng truy cập công khai, trong khi hệ thống quản trị cho phép gọi thẳng dịch vụ phía sau từ mạng đối tác; một đối tác đã thực hiện yêu cầu không qua bước xác minh token, khiến nhóm phải đánh giá ranh giới bảo vệ giữa các tầng."
+        resolve: "Thực thi kiểm soát Zero Trust ở nhiều tầng (Defense in Depth): ngoài lớp API Gateway biên, bắt buộc chính dịch vụ backend (hoặc sidecar proxy của Service Mesh) tự xác minh token (chữ ký, `iss`, `aud`, `exp`, `scope`) trên mọi yêu cầu đi vào; đồng thời siết chặt tường lửa/NetworkPolicy chặn mạng đối tác kết nối trực tiếp vào backend bỏ qua cổng xác thực."
+        knowledge: "Mô hình chỉ xác thực tại biên (perimeter-only verification) mất hoàn toàn tác dụng khi có đường truy cập ngang từ mạng đối tác, VPN hoặc một dịch vụ nội bộ khác. Mỗi ranh giới tin cậy ở tầng ứng dụng phải tự kiểm chứng danh tính và quyền hạn của yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng tài chính ghi nhận một bearer token hợp lệ được sử dụng gần đồng thời từ hai quốc gia trên hai thiết bị khác nhau; chưa có bằng chứng người dùng chủ động đăng nhập lần hai, nên nhóm giám sát cần phân tích dấu hiệu token bị phát lại."
+        resolve: "Xác nhận đây là chỉ báo mạnh của sự cố đánh cắp và phát lại token (token replay): lập tức thu hồi toàn bộ phiên, refresh token và access token liên quan (qua revocation list/`jti`), buộc người dùng xác thực lại kèm MFA, kiểm toán toàn bộ giao dịch phát sinh từ thiết bị/IP bất thường để hoàn tác/ngăn chặn thiệt hại; về dài hạn, chuyển các API tài chính nhạy cảm sang sử dụng Sender-Constrained Token (mTLS hoặc DPoP) để vô hiệu hóa việc mang token sang thiết bị khác."
+        knowledge: "Bearer token thuần túy có thể bị đánh cắp và phát lại từ bất kỳ máy nào khác (impossible travel / concurrent multi-device anomaly). Phát hiện bất thường giúp kích hoạt ứng phó kịp thời, trong khi ràng buộc token với khóa riêng của thiết bị (Proof-of-Possession) giúp chặn đứng hành vi phát lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đối tác tích hợp yêu cầu mỗi lần gọi API phải đi kèm token ràng buộc với khóa của thiết bị; sau khi chuyển sang máy chủ mới, mọi yêu cầu bị từ chối dù access token chưa hết hạn, đặt ra vấn đề gắn token với bên đang sử dụng."
+        resolve: "Cấu hình máy chủ mới sử dụng cặp khóa/chứng thư mTLS (hoặc khóa DPoP) hợp lệ đã đăng ký của chính máy chủ mới đó để gọi Authorization Server xin cấp phát một access token mới (mang claim ràng buộc `cnf` khớp dấu vân tay khóa mới), tuyệt đối không sao chép access token đã gắn với khóa của máy chủ cũ sang dùng tiếp; bổ sung bước xin token mới khi khởi tạo hoặc thay thế node trong quy trình triển khai."
+        knowledge: "Với Sender-Constrained Token (như mTLS Certificate-Bound Token theo RFC 8705 hoặc DPoP theo RFC 9449), access token mang dấu vân tay khóa công khai của client (`cnf.x5t#S256` / `cnf.jkt`). Máy chủ khác không sở hữu đúng private key tương ứng sẽ bị Resource Server từ chối dù token còn thời hạn `exp`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Token dùng một lần (One-time Token), liên kết mời và chống lặp"
+    cases:
+      - index: 0
+        situation: "Hệ thống gửi lời mời vào không gian làm việc bằng liên kết chứa token dùng một lần; sau khi người nhận sử dụng liên kết, người khác vẫn dùng lại được liên kết để tham gia, khiến nhóm phải đánh giá điều kiện tiêu thụ token."
+        resolve: "Cập nhật luồng tiêu thụ token mời ở máy chủ: ngay khi người nhận hoàn tất kích hoạt lời mời, phải thực hiện đánh dấu `used_at = NOW()` (hoặc xóa token) trong cùng giao dịch cơ sở dữ liệu nguyên tử và kiểm tra điều kiện `used_at IS NULL AND expires_at > NOW()` trước khi gán thành viên vào không gian làm việc; kiểm toán vô hiệu hóa toàn bộ token mời cũ đã qua sử dụng trong DB."
+        knowledge: "One-time token nếu không bị đánh dấu tiêu thụ ngay sau lần sử dụng thành công đầu tiên sẽ biến thành liên kết cấp quyền tái sử dụng nhiều lần, cho phép bất kỳ ai thấy được liên kết từ email chuyển tiếp hoặc log đều có thể gia nhập không gian làm việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng đăng nhập qua liên kết gửi email nhưng công cụ quét an toàn email mở liên kết trước người nhận; khi người dùng bấm sau đó, token đã bị đánh dấu sử dụng, buộc nhóm phải phân tích sự tương tác giữa kiểm tra liên kết tự động và token dùng một lần."
+        resolve: "Không tiêu thụ token dùng một lần ngay tại yêu cầu `GET` khi mở URL từ email; thay vào đó, trang `GET` chỉ hiển thị một trang trung gian có nút bấm xác nhận (ví dụ 'Hoàn tất đăng nhập') thực hiện gửi yêu cầu `POST` mang token lên máy chủ để tiêu thụ token và tạo phiên, hoặc kết hợp yêu cầu nhập thêm mã OTP ngắn/xác nhận phiên trình duyệt gốc đã yêu cầu gửi email."
+        knowledge: "Các hệ thống bảo vệ email doanh nghiệp (Secure Email Gateways / Safe Links) tự động thực hiện HTTP `GET` để quét URL trước khi giao email. Vì yêu cầu `GET` có thể đến từ bot quét chứ không phải người dùng thật, thao tác tiêu thụ trạng thái một lần chỉ được phép xảy ra qua tương tác `POST` chủ động trên trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một khách hàng hoàn tất đặt lại mật khẩu qua đường dẫn trong email, nhưng đường dẫn cũ vẫn có thể được dùng lần nữa để thay đổi mật khẩu; nhóm vận hành cần đánh giá việc kết thúc hiệu lực token khôi phục."
+        resolve: "Đánh dấu tiêu thụ token đặt lại mật khẩu ngay trong giao dịch đổi mật khẩu thành công, đồng thời vô hiệu hóa toàn bộ các reset token khác đang còn hiệu lực của cùng tài khoản đó và thu hồi tất cả phiên đăng nhập/refresh token hiện có; lưu reset token dưới dạng giá trị băm trong cơ sở dữ liệu với TTL ngắn."
+        knowledge: "Token khôi phục mật khẩu trao toàn quyền chiếm đoạt tài khoản. Nếu không kết thúc hiệu lực ngay khi sử dụng xong (single-use consumption) và dọn sạch các token khôi phục trước đó, kẻ tấn công đọc được email cũ hoặc lịch sử trình duyệt vẫn có thể tiếp tục đặt lại mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ khôi phục tài khoản gửi token có hiệu lực 48 giờ qua email; người dùng báo mất quyền kiểm soát hộp thư trong thời gian đó, đặt ra yêu cầu đánh giá thời hạn token cho thao tác nhạy cảm."
+        resolve: "Thu ngắn thời hạn sống (TTL) của token khôi phục mật khẩu và liên kết đăng nhập nhạy cảm xuống còn 10–15 phút (tối đa đủ cho thời gian giao nhận email bình thường), tự động hủy mã cũ nếu người dùng yêu cầu cấp lại mã mới, kết hợp yêu cầu bước xác minh MFA nếu tài khoản đã đăng ký và cung cấp cơ chế thu hồi mọi token khôi phục đang chờ khi người dùng báo mất kiểm soát email."
+        knowledge: "Đặt TTL quá dài (48 giờ) cho one-time token khôi phục qua email mở rộng đáng kể cửa sổ rủi ro nếu hộp thư người dùng bị xâm nhập tạm thời hoặc truy cập từ thiết bị dùng chung sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng gửi liên kết mời nhân viên có gắn token cho một địa chỉ email cụ thể; người nhận chuyển tiếp liên kết cho đồng nghiệp và đồng nghiệp có thể kích hoạt quyền vào cùng tổ chức, khiến nhóm bảo mật phải phân tích quan hệ giữa token và danh tính người nhận."
+        resolve: "Ràng buộc chặt invite token với định danh người nhận dự kiến (`invited_email`) lưu ở phía máy chủ: khi người dùng truy cập liên kết mời, yêu cầu họ đăng nhập hoặc xác minh quyền sở hữu đúng địa chỉ email đã được mời và từ chối kích hoạt nếu email xác thực không khớp với `invited_email` gắn trên token."
+        knowledge: "Một one-time token không gắn với chủ thể đích (unbound bearer invite) có thể bị chuyển tiếp tự do cho người không có thẩm quyền. Ràng buộc giữa token và danh tính xác thực của người nhận bảo đảm đúng đối tượng được mời mới kích hoạt được quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng liên kết với nhà cung cấp danh tính mở hai phiên đăng nhập ở hai tab cùng lúc; phản hồi của phiên đầu bị gắn nhầm với tài khoản thuộc phiên thứ hai, đặt ra vấn đề theo dõi trạng thái của quá trình trao đổi token."
+        resolve: "Sinh cặp tham số ngẫu nhiên `state`, `nonce` và PKCE `code_verifier` độc lập cho mỗi yêu cầu đăng nhập được khởi tạo, lưu trữ ánh xạ theo từng `state` (ví dụ map các phiên chờ ngắn hạn thay vì một khóa duy nhất bị ghi đè giữa các tab) trên trình duyệt/máy chủ, và bắt buộc đối chiếu chính xác `state` trả về trên callback cùng `nonce` trong ID token trước khi hoàn tất trao đổi token và tạo phiên."
+        knowledge: "Trong luồng OAuth 2.0 / OIDC, `state` liên kết phản hồi callback với đúng yêu cầu khởi tạo ban đầu để chống Login CSRF và trộn phiên đa tab, còn `nonce` ràng buộc ID token với phiên khách hàng cụ thể để chống phát lại ID token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dịch vụ thanh toán nhận yêu cầu xác nhận kèm token giao dịch dùng một lần; hai yêu cầu giống nhau đến song song trước khi trạng thái token được cập nhật, khiến hệ thống ghi nhận hai giao dịch, đặt ra bài toán chống sử dụng token đồng thời."
+        resolve: "Thực thi tiêu thụ one-time token bằng lệnh nguyên tử ở tầng dữ liệu (như `UPDATE ... SET used_at = NOW() WHERE token_hash = ? AND used_at IS NULL AND expires_at > NOW()` kiểm tra số dòng cập nhật bằng 1, hoặc `GETDEL`/Lua atomic script trên Redis) **trước khi** thực hiện nghiệp vụ thanh toán; kết hợp dùng `Idempotency-Key` ở tầng giao dịch để chặn xử lý trùng nếu hai yêu cầu đến đồng thời."
+        knowledge: "Mẫu kiểm tra trước rồi mới cập nhật sau (Check-Then-Act không nguyên tử) tạo ra lỗ hổng Race Condition (TOCTOU), cho phép hai luồng song song đều đọc thấy token chưa dùng và cùng thực thi thao tác thanh toán hai lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống nhận thông báo giao hàng từ đối tác chấp nhận lại cùng một mã xác thực và nội dung thông báo sau nhiều giờ; thông báo cũ bị gửi lại làm thay đổi trạng thái đơn hàng, khiến nhóm cần đánh giá khả năng phát hiện thông điệp lặp."
+        resolve: "Áp đặt cơ chế chống phát lại (anti-replay) cho thông điệp webhook/tích hợp đối tác: bắt buộc mọi thông điệp đều kèm `timestamp` và `event_id`/`nonce` duy nhất nằm trong phạm vi chữ ký số/HMAC; máy chủ tiếp nhận phải từ chối mọi yêu cầu có `timestamp` lệch ngoài cửa sổ cho phép (ví dụ 5 phút) và ghi nhớ `event_id`/`nonce` vào bộ nhớ chống lặp (replay cache có TTL tối thiểu bằng cửa sổ thời gian đó) để chặn phát lại nhiều lần."
+        knowledge: "Chữ ký HMAC hợp lệ chỉ bảo đảm thông điệp không bị sửa đổi, không ngăn được việc gửi lại nguyên vẹn thông điệp cũ từ nhiều giờ trước (Replay Attack). Cần kết hợp kiểm tra cửa sổ thời gian tươi mới (`timestamp`) với kiểm tra duy nhất `nonce`/`event_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thay đổi quyền, đa khách thuê, rò rỉ token và ứng phó sự cố"
+    cases:
+      - index: 0
+        situation: "Một khách hàng bị hạ vai trò từ quản trị viên xuống người xem, nhưng JWT đã phát hành vẫn chứa quyền quản trị cho đến khi hết hạn; nhóm sản phẩm cần xem xét khi nào việc thay đổi quyền phải tác động tới token đang lưu hành."
+        resolve: "Phân tầng theo mức độ nhạy cảm của thay đổi quyền: giữ TTL của JWT access token ngắn (5–15 phút) cho tác vụ thông thường; khi hạ cấp vai trò quản trị hoặc thu hồi đặc quyền cao, lập tức cập nhật mốc thời gian thu hồi theo người dùng (`revoked_before` lưu trên bộ nhớ nhanh để từ chối mọi JWT có `iat` trước mốc thay đổi quyền, buộc client làm mới nhận bộ claims mới), và tại các endpoint quản trị nhạy cảm nhất, đối chiếu quyền hiện hành từ nguồn chuẩn thay vì tin hoàn toàn claims tĩnh trong JWT."
+        knowledge: "Claims phân quyền bên trong JWT phản ánh trạng thái tại thời điểm ký phát hành chứ không tự động cập nhật khi quyền thay đổi ở máy chủ. Để hạ cấp đặc quyền có hiệu lực tức thời, phải kết hợp TTL ngắn, cơ chế epoch/revocation check hoặc kiểm tra phân quyền động tại đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API phục vụ nhiều doanh nghiệp dùng chung một bên cấp token; một số yêu cầu mang token của doanh nghiệp A vẫn truy vấn được tài nguyên doanh nghiệp B nếu đường dẫn chứa mã B, đặt ra vấn đề ràng buộc token với phạm vi khách thuê."
+        resolve: "Gắn bắt buộc định danh khách thuê (`tenant_id`/`org_id`) vào claims của token do Authorization Server phát hành; tại mọi tầng xử lý API và truy vấn dữ liệu của Resource Server, lấy `tenant_id` trực tiếp từ token đã xác minh làm điều kiện ràng buộc cứng và từ chối bằng HTTP 403 nếu tham số doanh nghiệp trong URL/body không khớp với `tenant_id` trong token."
+        knowledge: "Xác minh chữ ký và `exp` của token chỉ giải quyết bài toán Authentication, không tự đảm bảo Tenant Isolation. Trong kiến trúc multi-tenant, mọi truy vấn tài nguyên đều phải kiểm tra khớp `tenant_id` từ ngữ cảnh token đã xác thực để chặn BOLA/IDOR xuyên tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống thu hồi token tại trung tâm dữ liệu chính nhưng cụm API ở vùng dự phòng chỉ đồng bộ danh sách thu hồi mỗi 15 phút; trong diễn tập sự cố, tài khoản đã khóa vẫn truy cập được tại vùng dự phòng, khiến nhóm phải đánh giá độ trễ thu hồi liên vùng."
+        resolve: "Thay thế đồng bộ danh sách thu hồi theo lô 15 phút bằng cơ chế phát tán sự kiện thu hồi gần như thời gian thực (event-driven pub/sub replication liên vùng với độ trễ vài giây) tới bộ nhớ đệm/store của mọi vùng, thiết lập giám sát và cảnh báo ngay khi replication lag vượt ngưỡng SLA, và thu ngắn TTL của access token xuống mức an toàn để giới hạn rủi ro tối đa trong tình huống đứt kết nối liên vùng."
+        knowledge: "Độ trễ đồng bộ danh sách thu hồi giữa các vùng địa lý (cross-region revocation lag) tạo ra khoảng thời gian bất nhất quán cho phép kẻ tấn công chuyển hướng request sang cụm dự phòng để dùng tiếp token vừa bị khóa ở cụm chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội ứng cứu phát hiện khóa ký JWT của môi trường sản xuất có thể đã bị sao chép từ kho cấu hình; dù chưa biết token nào bị giả mạo, các API vẫn đang tin chữ ký tạo bằng khóa đó, đặt ra vấn đề xác định phạm vi ảnh hưởng và ứng phó sự cố."
+        resolve: "Thực hiện quy trình ứng phó lộ khóa ký khẩn cấp: (1) sinh ngay cặp khóa ký mới (lưu trong KMS/HSM thay vì file cấu hình plaintext) với `kid` mới; (2) gỡ bỏ lập tức khóa công khai bị lộ khỏi JWKS endpoint và trust store của toàn bộ API (không giữ khóa bị lộ trong overlap window); (3) hủy bỏ toàn bộ phiên/refresh token và ép người dùng/dịch vụ xác thực lại nhận token mới; (4) kiểm toán log API tìm mọi yêu cầu bất thường hoặc token không có bản ghi phát hành tương ứng ở Authorization Server."
+        knowledge: "Khi khóa ký bí mật của JWT bị lộ, kẻ tấn công có thể tự tạo vô số token giả với bất kỳ danh tính, quyền hạn hay `exp` nào mà không cần thông qua máy chủ xác thực. Ngắt tin cậy tức thì đối với khóa cũ và điều tra dấu vết token không khớp nhật ký phát hành là bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm hỗ trợ yêu cầu người dùng gửi bản chụp yêu cầu API có đầy đủ tiêu đề xác thực để chẩn đoán lỗi; bearer token của khách hàng xuất hiện trong hệ thống hỗ trợ có nhiều người truy cập, khiến đội an ninh phải đánh giá quy trình thu thập dữ liệu hỗ trợ."
+        resolve: "Cấm tuyệt đối việc thu thập header `Authorization`, `Cookie` hay token thô vào hệ thống ticket hỗ trợ: chuẩn hóa mẫu yêu cầu hỗ trợ chỉ thu thập `request_id`/`correlation_id`, đường dẫn, mã lỗi và hướng dẫn người dùng che ẩn thông tin xác thực trước khi gửi; đồng thời triển khai quét tự động phát hiện chuỗi token trên hệ thống ticket để che ẩn và thu hồi ngay các token đã lọt vào."
+        knowledge: "Lưu bearer token của khách hàng vào hệ thống hỗ trợ mở rộng phạm vi tiếp cận bí mật tới nhiều nhân sự vận hành không có nhu cầu và lưu trữ lâu dài, biến sự cố hỗ trợ kỹ thuật thành nguy cơ chiếm quyền tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Công cụ theo dõi lỗi ứng dụng tự động thu thập toàn bộ thông tin yêu cầu khi máy chủ báo lỗi 500; trong lần sự cố, hàng trăm access token được đẩy sang dịch vụ giám sát bên ngoài, đặt ra bài toán giám sát mà không làm lộ bí mật."
+        resolve: "Cấu hình bộ lọc làm sạch dữ liệu nhạy cảm (scrubbing/redaction) ngay tại SDK/agent theo dõi lỗi bên trong ứng dụng để xóa hoàn toàn header `Authorization`, `Cookie`, `X-Api-Key` và các trường bí mật trước khi gửi bất kỳ sự kiện lỗi nào ra ngoài; đồng thời thu hồi ngay các token đã đẩy sang dịch vụ bên ngoài trong sự cố vừa qua và xóa sạch dữ liệu nhạy cảm khỏi kho lưu trữ của công cụ giám sát."
+        knowledge: "Công cụ giám sát lỗi và APM mặc định thu thập toàn bộ ngữ cảnh HTTP để phục vụ gỡ lỗi. Nếu không cấu hình chặn/ẩn bí mật tại nguồn trước khi xuất ra ngoài, lỗi ứng dụng hàng loạt sẽ chuyển hóa thành sự cố rò rỉ token hàng loạt sang nhà cung cấp thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhân viên phát hiện access token thật bị dán vào đoạn hội thoại công khai của nhóm dự án; token còn hạn và chưa xác định người ngoài đã sử dụng hay chưa, khiến đội ứng cứu phải xác định mức độ khẩn cấp và phạm vi kiểm tra truy cập."
+        resolve: "Xử lý ngay lập tức như sự cố lộ thông tin xác thực đang hoạt động: (1) thu hồi tức thì access token đó (cùng refresh token/phiên hoặc tài khoản dịch vụ liên quan); (2) xóa nội dung khỏi kênh chat (nhưng vẫn coi như đã bị lộ hoàn toàn từ thời điểm đăng); (3) truy vấn nhật ký kiểm toán API theo định danh `jti`/token/`sub` từ thời điểm tin nhắn được gửi để xác định toàn bộ IP nguồn và thao tác đã dùng token đó, đánh giá tác động và khắc phục nếu có truy cập trái phép."
+        knowledge: "Token từng xuất hiện ở không gian công khai hoặc kênh chat nhóm phải được giả định là đã bị thu thập tức thời. Chỉ xóa tin nhắn không hủy được hiệu lực mật mã của token; thu hồi ngay lập tức kết hợp kiểm toán lịch sử truy cập là bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm soát URL ký, tin cậy issuer, hàng đợi bất đồng bộ và vận hành quy mô lớn"
+    cases:
+      - index: 0
+        situation: "Hệ thống bán vé tự động phát hành token tải vé dưới dạng URL có chữ ký, nhưng người mua có thể chia sẻ URL để người khác tải vé nhiều lần sau khi yêu cầu hoàn tiền, đặt ra bài toán kiểm soát thời hạn và phạm vi sử dụng URL mang quyền."
+        resolve: "Giới hạn thời hạn hiệu lực của URL ký xuống rất ngắn (chỉ vài phút ngay tại lúc người dùng bấm tải vé thay vì phát hành URL tĩnh sống lâu dài) và đối với dữ liệu chịu chi phối bởi trạng thái nghiệp vụ như vé đã hoàn tiền, không cho URL ký trỏ thẳng tới tệp tĩnh công cộng; thay vào đó định tuyến qua endpoint ứng dụng kiểm tra lại trạng thái hợp lệ của vé (`paid`, chưa hoàn tiền) và quyền người dùng trước khi xuất tệp hoặc cấp URL tải ngắn hạn dùng một lần."
+        knowledge: "Pre-signed URL là một dạng bearer capability token tự chứa: bất kỳ ai nắm được URL đều tải được trực tiếp từ storage trong suốt hạn ký mà bỏ qua hoàn toàn các thay đổi trạng thái nghiệp vụ (như hoàn tiền) ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng nhận token từ một nhà cung cấp danh tính mới nhưng vẫn tin tất cả đơn vị phát hành có khóa hợp lệ trong kho chung; một token đến từ tổ chức đối tác được dùng để truy cập dữ liệu nội bộ, khiến nhóm phải đánh giá chính sách tin cậy đơn vị cấp phát."
+        resolve: "Áp đặt chính sách tin cậy chặt theo từng bên phát hành (Issuer-Pinned Verification): không dùng một kho khóa công khai trộn chung cho mọi tổ chức; bộ xác minh bắt buộc đối chiếu chính xác claim `iss` nằm trong danh sách tổ chức được phép cho đúng tài nguyên/tenant mục tiêu, chỉ dùng đúng tập khóa JWKS gắn với `iss` đó để xác minh chữ ký và kiểm tra đồng thời `aud` cùng `tenant_id`."
+        knowledge: "Trong kiến trúc xác thực đa nhà cung cấp hoặc liên kết nhiều tổ chức, tin cậy khóa chữ ký mà thiếu kiểm tra ràng buộc `iss` với phạm vi quyền được phép dẫn đến lỗ hổng Issuer Confusion, cho phép token hợp lệ từ đối tác vượt biên truy cập dữ liệu nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng tích hợp gọi API bên ngoài bằng access token của người dùng và lưu bản sao token vào hàng đợi chờ thử lại trong nhiều ngày; khi người dùng thu hồi quyền tích hợp, các tác vụ chờ vẫn có thể gửi token cũ, đặt ra vấn đề thời hạn lưu token trong công việc bất đồng bộ."
+        resolve: "Cấm lưu trữ bản sao access token vào hàng đợi tác vụ nền dài hạn; chỉ lưu tham chiếu định danh công việc (`user_id`, `connection_id`) trong message của hàng đợi, để worker tại thời điểm thực thi gọi kho kết nối tập trung lấy access token ngắn hạn mới nhất (nếu người dùng đã thu hồi ủy quyền, kho kết nối sẽ lập tức hủy refresh token và từ chối cung cấp token cho worker), kết hợp giữ TTL access token ở mức vài phút."
+        knowledge: "Sao chép access token vào hàng đợi bất đồng bộ kéo dài vòng đời sử dụng tách rời khỏi trạng thái ủy quyền thực tế, làm vô hiệu hóa thao tác thu hồi quyền của người dùng đối với các tác vụ nền đang chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành chuyển sang xác minh opaque token qua dịch vụ trung tâm nhưng bật chế độ tiếp tục cho qua yêu cầu khi dịch vụ xác minh không phản hồi; trong một đợt mất mạng, API xử lý cả yêu cầu mang token không hợp lệ, khiến nhóm cần đánh giá hành vi khi xác minh thất bại."
+        resolve: "Thay đổi ngay cấu hình bộ lọc xác thực sang chế độ **Fail-Closed** tuyệt đối: từ chối mọi yêu cầu bằng HTTP 503/401 khi dịch vụ xác minh token không phản hồi hoặc lỗi timeout, tuyệt đối không cho phép bypass xác thực; để tăng tính sẵn sàng mà vẫn an toàn, triển khai cụm introspection HA đa vùng hoặc áp dụng mẫu Phantom Token/JWT ngắn hạn tự xác minh thay cho thiết kế fail-open."
+        knowledge: "Thiết kế Fail-Open tại khâu xác minh token biến sự cố mất kết nối hoặc tấn công làm nghẽn dịch vụ xác thực thành lỗ hổng vượt qua xác thực hoàn toàn (Authentication Bypass), chấp nhận cả token giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng phát hiện lịch sử đăng nhập có một thiết bị lạ nhưng màn hình quản lý phiên không cho biết token nào thuộc thiết bị nào; nhóm sản phẩm cần phân tích dữ liệu theo dõi cần thiết để thu hồi đúng phiên bị nghi ngờ."
+        resolve: "Lưu trữ metadata thiết bị và phiên gắn liền với từng refresh token family ở cơ sở dữ liệu phiên (`session_id`, `token_family_id`, tên thiết bị/OS/trình duyệt, IP/vị trí gần đúng, thời điểm đăng nhập và hoạt động gần nhất); hiển thị đầy đủ trên giao diện quản lý phiên để người dùng nhận diện chính xác thiết bị lạ và thực hiện thu hồi đích danh đúng phiên đó (cùng tùy chọn đăng xuất toàn bộ thiết bị khác)."
+        knowledge: "Quản trị phiên phía người dùng hiệu quả yêu cầu ánh xạ rõ ràng 1-1 giữa chuỗi refresh token với danh tính thiết bị và ngữ cảnh đăng nhập, cho phép cắt quyền chính xác thiết bị nghi ngờ mà không phải reset mù toàn bộ phiên hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau khi áp dụng giới hạn tần suất lên đầu cuối làm mới token, một số ứng dụng hợp lệ tạo cơn bão làm mới khi access token của nhiều người dùng đồng loạt hết hạn; hệ thống xác thực bị quá tải và khách hàng bị đăng xuất hàng loạt, đặt ra yêu cầu đánh giá khả năng phục vụ tại thời điểm hết hạn tập trung."
+        resolve: "Loại bỏ sự đồng bộ thời điểm hết hạn bằng cách: (1) thêm jitter ngẫu nhiên vào TTL khi phát hành access token (ví dụ 15 phút +/- 2 phút) và thêm jitter ở client khi làm mới chủ động (làm mới ở ngưỡng ngẫu nhiên 70–85% TTL thay vì chờ sát hạn); (2) triển khai single-flight refresh ở client để tránh nhiều request gửi lặp cho cùng một phiên; (3) cấu hình rate limit trên endpoint `/token` theo từng `user_id`/`client_id` kèm vùng đệm burst hợp lý và tăng khả năng mở rộng ngang cho dịch vụ xác thực."
+        knowledge: "Khi lượng lớn client hết hạn token cùng lúc hoặc khởi động lại đồng thời, lưu lượng gọi endpoint làm mới tăng vọt theo hiệu ứng đàn cừu (thundering herd / refresh storm). Thêm jitter phân tán thời gian làm mới và điều tiết rate limit theo chủ thể giúp hệ thống ổn định ở quy mô lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

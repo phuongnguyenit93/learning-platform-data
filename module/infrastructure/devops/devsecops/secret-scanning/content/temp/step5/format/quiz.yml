@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Kỹ thuật phát hiện secret trong mã nguồn và cấu hình"
+    questions:
+      - index: 0
+        question: "Scanner cần phát hiện token có tiền tố và cấu trúc đặc thù của một nhà cung cấp. Phương pháp nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cảnh báo chuỗi có entropy cao trong mọi tệp mã nguồn."
+            explanation: "Sai: chỉ dựa vào entropy cao dễ tạo nhiều báo sai trên hash, UUID hay chuỗi Base64 bình thường mà bỏ qua lợi thế nhận diện tiền tố đặc thù của nhà cung cấp."
+          - id: "B"
+            answer: "Dùng mẫu định dạng token kèm kiểm tra cấu trúc hợp lệ."
+            explanation: "Đúng: kết hợp regex khớp tiền tố, độ dài đặc trưng với kiểm tra cấu trúc hoặc checksum nội bộ (nếu có) giúp phát hiện chính xác token nhà cung cấp và giảm báo sai."
+          - id: "C"
+            answer: "Chỉ tìm chuỗi mang tên biến `password` trong source."
+            explanation: "Sai: token nhà cung cấp thường được gán vào tên biến khác như `api_key`, `token` hoặc nhúng trực tiếp trong cấu hình nên tìm theo tên `password` sẽ bỏ sót."
+          - id: "D"
+            answer: "Chỉ so độ dài token với các chuỗi ngẫu nhiên khác."
+            explanation: "Sai: nhiều chuỗi dữ liệu thông thường có cùng độ dài với token, nên chỉ so độ dài không đủ phân biệt credential thật."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Công cụ quét theo entropy cảnh báo UUID và checksum trong source. Bước nào giúp phân loại cảnh báo chính xác hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xét ngữ cảnh sử dụng và xác minh dấu hiệu credential."
+            explanation: "Đúng: kiểm tra tên biến, đường dẫn tệp, cấu trúc giá trị và dấu hiệu credential giúp phân biệt nhanh UUID/checksum hợp lệ với secret thật bị lộ."
+          - id: "B"
+            answer: "Đưa mọi chuỗi entropy cao vào danh sách bị rò rỉ."
+            explanation: "Sai: coi mọi chuỗi entropy cao là lộ lọt sẽ làm ngập hệ thống bằng báo sai từ UUID, commit hash và giá trị kiểm thử."
+          - id: "C"
+            answer: "Loại bỏ toàn bộ kết quả trong tệp có phần mở rộng JSON."
+            explanation: "Sai: tệp JSON thường chứa tệp cấu hình hoặc service account key thật, nên bỏ qua toàn bộ JSON sẽ tạo lỗ hổng phát hiện lớn."
+          - id: "D"
+            answer: "Chỉ phân loại theo số ký tự mà không xét vị trí tệp."
+            explanation: "Sai: độ dài ký tự đơn lẻ không phân biệt được mã định danh công khai với khóa xác thực nếu bỏ qua ngữ cảnh mã nguồn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một secret được biểu diễn dưới dạng Base64 rồi đưa vào YAML. Muốn tăng khả năng phát hiện dạng này mà vẫn kiểm soát báo sai, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ quét chuỗi ASCII có ký tự `=` ở cuối mọi giá trị."
+            explanation: "Sai: không phải chuỗi Base64 nào cũng kết thúc bằng `=` và nhiều chuỗi thông thường khác vẫn có ký tự đệm `=` hoặc không phải secret."
+          - id: "B"
+            answer: "Bỏ quét YAML vì giá trị mã hóa không còn là credential."
+            explanation: "Sai: Base64 chỉ là phép mã hóa biểu diễn dữ liệu chứ không phải mã hóa bảo mật; bất kỳ ai đọc YAML đều giải mã lại được secret gốc."
+          - id: "C"
+            answer: "Giải mã tất cả tệp nhị phân và coi mọi kết quả là secret."
+            explanation: "Sai: giải mã tràn lan tệp nhị phân và gắn nhãn tất cả là secret gây quá tải báo sai và tốn tài nguyên quét."
+          - id: "D"
+            answer: "Giải mã có giới hạn, áp quy tắc và xác minh ngữ cảnh."
+            explanation: "Đúng: giải mã Base64 trong phạm vi kích thước và trường cấu hình hợp lý, sau đó chạy lại bộ quy tắc token và đối chiếu ngữ cảnh YAML giúp bắt đúng secret mà hạn chế nhiễu."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Scanner không nhận ra mật khẩu tự đặt không theo mẫu token nhà cung cấp. Nhận định nào đúng về phạm vi công cụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần bổ sung regex theo tiền tố token phổ biến."
+            explanation: "Sai: mật khẩu tự đặt thường không có tiền tố cố định nào nên bổ sung regex tiền tố token nhà cung cấp vẫn không phát hiện được."
+          - id: "B"
+            answer: "Cứ dùng entropy cao sẽ phát hiện mọi mật khẩu chắc chắn."
+            explanation: "Sai: nhiều mật khẩu do người đặt có độ ngẫu nhiên thấp hoặc độ dài ngắn nên không vượt ngưỡng entropy, dẫn đến vẫn bị bỏ sót."
+          - id: "C"
+            answer: "Chỉ quét tệp `.env` là đủ để tìm mọi mật khẩu."
+            explanation: "Sai: mật khẩu có thể bị gán cứng trong mã nguồn, tệp cấu hình YAML/XML hoặc script triển khai ngoài tệp `.env`."
+          - id: "D"
+            answer: "Phối hợp mẫu, entropy, ngữ cảnh; vẫn có thể bỏ sót."
+            explanation: "Đúng: secret scanning giảm mạnh rủi ro nhờ phối hợp nhiều tín hiệu, nhưng với chuỗi mật khẩu tự do không theo chuẩn vẫn có giới hạn phát hiện và cần kết hợp review mã cùng quản lý secret tập trung."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Phân loại cảnh báo, kiểm chứng hiệu lực và giảm báo sai"
+    questions:
+      - index: 0
+        question: "Muốn xác định token được scanner phát hiện còn hiệu lực hay không, cách kiểm chứng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử gọi API quản trị có quyền xóa dữ liệu để xác nhận."
+            explanation: "Sai: gọi thao tác phá hủy dữ liệu để thử nghiệm có thể gây sự cố nghiêm trọng hoặc mất dữ liệu thật trên hệ thống đích."
+          - id: "B"
+            answer: "Gọi endpoint có quyền ghi dữ liệu cao nhất mà token cho phép."
+            explanation: "Sai: dùng endpoint ghi dữ liệu ở mức cao làm thay đổi trạng thái hệ thống sản xuất và không cần thiết cho mục đích kiểm tra hiệu lực."
+          - id: "C"
+            answer: "Dùng cơ chế kiểm tra được phép, ít quyền và giới hạn truy vấn."
+            explanation: "Đúng: xác minh tính hiệu lực an toàn phải tuân thủ phạm vi được ủy quyền, dùng API chỉ đọc tối thiểu (như kiểm tra danh tính/introspection) và giới hạn tần suất."
+          - id: "D"
+            answer: "Mở token dưới dạng URL công khai để đối chiếu phản hồi."
+            explanation: "Sai: chèn token vào URL công khai có thể ghi lộ secret vào log proxy, trình duyệt hoặc máy chủ trung gian."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Repository có tệp test chứa chuỗi giả trông như token thật, đã xác nhận không có quyền truy cập. Cách giảm báo sai nào có kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt toàn bộ rule của nhà cung cấp token trên mọi repo."
+            explanation: "Sai: tắt toàn bộ rule sẽ bỏ sót các token thật bị lộ trong mã nguồn sản xuất hoặc ở những repository khác."
+          - id: "B"
+            answer: "Bỏ quét tất cả tệp test của dự án trong mọi trường hợp."
+            explanation: "Sai: lập trình viên vẫn có thể vô tình đưa credential thật vào tệp test tích hợp, nên loại trừ toàn bộ thư mục test tạo ra điểm mù nguy hiểm."
+          - id: "C"
+            answer: "Cho phép ngoại lệ hẹp có lý do và định kỳ xem xét lại."
+            explanation: "Đúng: dùng allowlist/inline ignore giới hạn đúng dòng hoặc hash cụ thể trong tệp test kèm lý do xác minh và rà soát định kỳ giúp giảm báo sai mà không mất bảo vệ."
+          - id: "D"
+            answer: "Chuyển mọi cảnh báo về mức thấp mà không cần xác minh."
+            explanation: "Sai: hạ mức nghiêm trọng đại trà làm cảnh báo thật bị chìm nghỉm và trì hoãn xử lý khi có rò rỉ thật."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Hai cảnh báo phát hiện được: token còn hiệu lực trên repo công khai và token mẫu không có quyền trong fixture. Nên ưu tiên cái nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên token mẫu vì fixture có thể được chạy ở CI."
+            explanation: "Sai: token mẫu đã xác nhận không có quyền truy cập không tạo ra rủi ro khai thác ngay như một token thật đang còn hiệu lực."
+          - id: "B"
+            answer: "Ưu tiên cảnh báo xuất hiện sớm hơn trong hai tệp mã."
+            explanation: "Sai: vị trí dòng trong tệp mã không phản ánh mức độ rủi ro an ninh của cảnh báo."
+          - id: "C"
+            answer: "Ưu tiên token thật theo hiệu lực, mức phơi lộ và đặc quyền."
+            explanation: "Đúng: token còn hiệu lực nằm trên repo công khai có nguy cơ bị lạm dụng tức thời nên phải ưu tiên thu hồi và xử lý trước theo tiêu chí rủi ro thực tế."
+          - id: "D"
+            answer: "Ưu tiên chuỗi dài hơn vì entropy cao thường gợi ý rủi ro lớn hơn."
+            explanation: "Sai: độ dài hay entropy chỉ là dấu hiệu phát hiện ban đầu, không thay thế việc đánh giá hiệu lực thực và mức độ phơi lộ công khai."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Ngăn chặn nhiều lớp trên Git, lịch sử commit và CI/CD"
+    questions:
+      - index: 0
+        question: "Nhóm đã bật hook quét secret trên máy lập trình viên nhưng một số người có thể bỏ qua hook trước khi push. Biện pháp nào chặn secret vào remote hiệu quả nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu mọi developer tự chạy lệnh quét trước commit."
+            explanation: "Sai: dựa vào kỷ luật tự giác phía client không có cơ chế cưỡng chế kỹ thuật khi người dùng quên hoặc dùng `--no-verify`."
+          - id: "B"
+            answer: "Bật cảnh báo trong IDE khi developer mở repository."
+            explanation: "Sai: cảnh báo trên IDE chỉ hỗ trợ nhắc nhở cục bộ và hoàn toàn không ngăn được lệnh `git push` đưa secret lên kho trung tâm."
+          - id: "C"
+            answer: "Gửi báo cáo quét định kỳ cho chủ sở hữu repository."
+            explanation: "Sai: báo cáo định kỳ chỉ phát hiện muộn sau khi secret đã được push lên remote và có thể đã bị sao chép."
+          - id: "D"
+            answer: "Bật push protection ở phía server để từ chối secret."
+            explanation: "Đúng: kiểm soát push protection tại máy chủ Git từ chối tiếp nhận commit chứa secret ngay lúc `git push`, không thể bị vượt qua bằng cách tắt hook cục bộ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một access token đã bị commit ở nhánh cũ, sau đó được xóa ở commit mới. Phạm vi nào cần quét để còn phát hiện dấu vết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ quét các tệp đang có trong working tree hiện tại."
+            explanation: "Sai: token đã bị xóa ở commit mới nên quét working tree hiện tại sẽ hoàn toàn không thấy dấu vết còn nằm trong lịch sử Git."
+          - id: "B"
+            answer: "Chỉ quét nhánh chính kể từ commit merge gần nhất."
+            explanation: "Sai: giới hạn từ commit merge gần nhất hoặc chỉ trên nhánh chính sẽ bỏ sót commit chứa token ở nhánh cũ."
+          - id: "C"
+            answer: "Chỉ quét diff giữa hai bản build mới nhất trên CI."
+            explanation: "Sai: nếu token được đưa vào và xóa ở các commit trước khoảng diff đó thì quét diff gần nhất sẽ không phát hiện được."
+          - id: "D"
+            answer: "Quét lịch sử commit và các ref còn truy cập được."
+            explanation: "Đúng: dữ liệu Git lưu bất biến từng commit cũ qua các nhánh và tag, nên phải quét toàn bộ lịch sử commit cùng các ref còn tồn tại để phát hiện dấu vết."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Job secret scanning chạy trên merge request từ fork lạ. Thiết kế quyền nào an toàn cho chính job quét đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng quyền đọc mã tối thiểu, không cấp secret phát hành."
+            explanation: "Đúng: mã từ fork không tin cậy có thể chỉnh sửa cấu hình quét hoặc script chạy cùng job, nên job chỉ được cấp quyền đọc mã tối thiểu và tách biệt hoàn toàn khỏi secret phát hành."
+          - id: "B"
+            answer: "Cấp token deploy được masked để scanner đọc đủ log."
+            explanation: "Sai: che giá trị trong log không ngăn mã độc từ MR fork đọc biến môi trường chứa token deploy và gửi ra ngoài."
+          - id: "C"
+            answer: "Cho scanner dùng tài khoản ghi repository để sửa diff."
+            explanation: "Sai: cấp quyền ghi repository cho job chạy trên mã từ fork lạ mở ra nguy cơ sửa mã hoặc đẩy commit trái phép."
+          - id: "D"
+            answer: "Cho scanner chạy cùng quyền với job deploy production đã duyệt."
+            explanation: "Sai: dùng chung quyền triển khai production cho job chạy mã MR chưa kiểm chứng vi phạm nghiêm trọng nguyên tắc cô lập đặc quyền."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Pipeline đóng gói ứng dụng và xuất bản `build.zip`; thư mục build vô tình chứa `.env` với credential. Kiểm soát nào đúng điểm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ quét Git diff vì archive luôn lấy từ mã nguồn đã được quét."
+            explanation: "Sai: tệp `.env` có thể được sinh ra hoặc chép từ biến môi trường runner trong quá trình build mà không nằm trong Git diff."
+          - id: "B"
+            answer: "Quét nội dung artifact và chặn xuất bản khi chứa secret."
+            explanation: "Đúng: kiểm tra trực tiếp gói đầu ra `build.zip` trước bước publish giúp phát hiện credential lọt vào trong quá trình đóng gói và chặn phát tán."
+          - id: "C"
+            answer: "Chỉ quét Dockerfile vì `build.zip` không được chạy."
+            explanation: "Sai: Dockerfile không phản ánh nội dung các tệp bị đóng gói nhầm vào `build.zip`, và người tải archive vẫn đọc được `.env` bên trong."
+          - id: "D"
+            answer: "Chỉ giới hạn thời gian lưu artifact sau khi phát hành."
+            explanation: "Sai: rút ngắn thời gian lưu không ngăn được việc credential bị tải xuống hoặc rò rỉ ngay khi artifact vừa được xuất bản."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Nhóm muốn phát hiện secret trước commit nhưng cũng ngăn lộ khi người dùng bỏ qua hook. Cấu hình nhiều lớp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy hook cục bộ rồi tin kết quả, không quét phía server."
+            explanation: "Sai: hook cục bộ có thể bị tắt hoặc bỏ qua bằng `--no-verify`, nên thiếu lớp kiểm soát độc lập phía server."
+          - id: "B"
+            answer: "Quét sớm ở máy và áp gate trong CI hoặc phía server."
+            explanation: "Đúng: kết hợp pre-commit hook để phản hồi nhanh cho lập trình viên cùng cổng kiểm tra bắt buộc tại server/CI tạo phòng thủ nhiều lớp hiệu quả."
+          - id: "C"
+            answer: "Quét định kỳ sau release để không làm chậm bước commit."
+            explanation: "Sai: quét sau release chỉ phát hiện sự cố khi secret đã tồn tại lâu trong kho và có thể đã đi vào gói phát hành."
+          - id: "D"
+            answer: "Chỉ dùng plugin IDE vì CI không đọc được lịch sử Git."
+            explanation: "Sai: hệ thống CI hoàn toàn truy cập được lịch sử Git khi checkout đủ độ sâu, còn plugin IDE chỉ mang tính hỗ trợ trên máy cá nhân."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Ứng phó sự cố, thu hồi, xoay khóa và xác nhận khắc phục"
+    questions:
+      - index: 0
+        question: "API key thật bị ghi vào log của CI và đã có người xem log. Hành động ứng phó đầu tiên nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu hồi hoặc xoay key, kiểm tra quyền xem log và phạm vi lộ."
+            explanation: "Đúng: key đã xuất hiện trong log và có người truy cập phải coi như bị xâm phạm, cần thu hồi hoặc xoay ngay key mới, rà soát audit và siết quyền xem log CI."
+          - id: "B"
+            answer: "Xóa log khỏi giao diện CI rồi giữ key vì source chưa hề chứa key."
+            explanation: "Sai: người xem log trước đó có thể đã sao chép được API key, nên chỉ xóa log mà giữ nguyên key vẫn để mở nguy cơ bị lạm dụng."
+          - id: "C"
+            answer: "Thay tên biến môi trường, giữ nguyên giá trị key đã lộ."
+            explanation: "Sai: đổi tên biến không làm vô hiệu hóa giá trị API key thật đã lộ trong log."
+          - id: "D"
+            answer: "Thêm masked variable để che log cũ và tiếp tục dùng key."
+            explanation: "Sai: thiết lập masking chỉ áp dụng cho các lần chạy sau hoặc che hiển thị chứ không thu hồi key đã bị đọc từ log trước đó."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Developer xóa credential đã lộ khỏi HEAD và đề xuất rewrite lịch sử Git. Điều gì vẫn phải thực hiện để xử lý rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra commit hiện tại đã sạch là đủ để đóng cảnh báo."
+            explanation: "Sai: credential vẫn có thể đã bị sao chép trước khi xóa khỏi HEAD hoặc viết lại lịch sử."
+          - id: "B"
+            answer: "Thu hồi credential vì clone, fork và bản sao vẫn có thể giữ."
+            explanation: "Đúng: rewrite lịch sử chỉ dọn kho trung tâm chứ không thu hồi được các bản clone, fork hay bộ nhớ đệm đã kéo dữ liệu trước đó, nên bắt buộc phải thu hồi và cấp lại credential."
+          - id: "C"
+            answer: "Chỉ xóa branch cũ vì rewrite sẽ tự vô hiệu hóa credential."
+            explanation: "Sai: thao tác Git trên repository không tự động vô hiệu hóa token hay mật khẩu ở dịch vụ đích."
+          - id: "D"
+            answer: "Đổi SHA commit mới vì server sẽ quên credential từ lịch sử."
+            explanation: "Sai: các bản sao bên ngoài hoặc cache của nền tảng Git vẫn có thể giữ commit cũ và credential chưa bị thu hồi vẫn còn hiệu lực."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Chứng chỉ TLS dùng private key bị lộ trong repository và có thể đã được tải xuống. Biện pháp nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên tệp `.pem` rồi chỉ cho tài khoản triển khai truy cập tệp đó."
+            explanation: "Sai: đổi tên hoặc giới hạn quyền tệp hiện tại không vô hiệu hóa bản sao private key đã bị tải về trước đó."
+          - id: "B"
+            answer: "Xóa commit mới nhất để khóa riêng không còn trong HEAD."
+            explanation: "Sai: khóa riêng đã có thể bị tải xuống nên chứng chỉ gắn với khóa đó không còn đáng tin cậy dù xóa commit."
+          - id: "C"
+            answer: "Tạo cặp khóa mới, thay chứng chỉ và thu hồi chứng chỉ cũ."
+            explanation: "Đúng: khi private key bị lộ, phải sinh cặp khóa hoàn toàn mới, phát hành và triển khai chứng chỉ mới rồi yêu cầu CA thu hồi chứng chỉ cũ (CRL/OCSP)."
+          - id: "D"
+            answer: "Chỉ đổi quyền đọc tệp mới, giữ khóa đã bị lộ trước đó."
+            explanation: "Sai: giữ lại cặp khóa cũ cho phép kẻ nắm giữ private key giải mã hoặc giả mạo máy chủ dùng chứng chỉ cũ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Sau khi xoay token bị lộ, đội muốn xác nhận ứng phó đã hoàn tất. Kiểm chứng nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Token cũ hết hiệu lực, token mới hoạt động và nguồn lộ được xử lý."
+            explanation: "Đúng: kiểm chứng toàn diện xác nhận token bị lộ không còn gọi được hệ thống, dịch vụ hoạt động bình thường với token mới và nguyên nhân gây lộ (như in log hay commit cứng) đã được khắc phục."
+          - id: "B"
+            answer: "Token mới đã được commit để người vận hành dễ theo dõi."
+            explanation: "Sai: commit token mới vào kho mã lặp lại chính lỗi làm lộ secret ban đầu."
+          - id: "C"
+            answer: "Log CI được đổi tên và số lượng finding giảm xuống một."
+            explanation: "Sai: đổi tên log hay giảm số đếm cảnh báo không chứng minh được token cũ đã bị thu hồi hoặc dịch vụ chạy ổn với token mới."
+          - id: "D"
+            answer: "Tệp chứa token cũ đã được xóa khỏi nhánh chính và các nhánh phát hành."
+            explanation: "Sai: chỉ xóa tệp khỏi các nhánh không xác minh được token cũ đã hết hiệu lực và cũng chưa chứng minh token mới đã cấu hình đúng vào kho secret an toàn."
+        correctAnswerId: "A"

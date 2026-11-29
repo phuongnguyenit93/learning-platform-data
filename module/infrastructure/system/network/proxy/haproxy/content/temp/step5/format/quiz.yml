@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Frontend, Backend, Listen, ACL và Định tuyến HTTP/TCP"
+    questions:
+      - index: 0
+        question: "Trong HAProxy, khối `frontend` đảm nhiệm công việc chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa máy chủ ứng dụng cùng trọng số cân bằng."
+            explanation: "Sai vì định nghĩa máy chủ đích (`server`) và trọng số (`weight`) thuộc về khối `backend` (hoặc `listen`), không phải `frontend`."
+          - id: B
+            answer: "Lưu dữ liệu phiên đăng nhập trong database backend."
+            explanation: "Sai vì HAProxy là reverse proxy không lưu dữ liệu phiên đăng nhập vào database backend; trạng thái stickiness nếu có chỉ lưu trong bộ nhớ (`stick-table`) hoặc cookie."
+          - id: C
+            answer: "Tạo chứng chỉ TLS cho từng máy chủ ứng dụng đích."
+            explanation: "Sai vì `frontend` chỉ nạp sẵn tệp chứng chỉ TLS đã có (qua `bind ... ssl crt ...`) để kết thúc TLS, không tự sinh chứng chỉ cho từng server đích."
+          - id: D
+            answer: "Nhận kết nối từ client rồi chọn backend theo điều kiện."
+            explanation: "Đúng vì `frontend` khai báo cổng/IP lắng nghe (`bind`), tiếp nhận kết nối từ client, đánh giá ACL và điều hướng sang `backend` phù hợp (`use_backend` / `default_backend`)."
+        correctAnswerId: D
+      - index: 1
+        question: "Khối `backend` trong cấu hình HAProxy mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cổng nghe từ client và quy tắc chọn tên miền HTTP."
+            explanation: "Sai vì cổng nghe client (`bind`) và quy tắc chọn backend theo tên miền thuộc khối `frontend` (hoặc `listen`)."
+          - id: B
+            answer: "Các tài khoản được phép sửa cấu hình runtime socket."
+            explanation: "Sai vì quyền truy cập runtime stats socket được cấu hình ở phần `global` qua chỉ thị `stats socket ... level ...`, không nằm trong `backend`."
+          - id: C
+            answer: "Khai báo nhóm server đích và thuật toán phân phối request."
+            explanation: "Đúng vì `backend` định nghĩa tập hợp máy chủ đích (`server`), thuật toán cân bằng tải (`balance`), health check và các tùy chọn chuyển tiếp tới upstream."
+          - id: D
+            answer: "Các chứng chỉ được phép cài trên hệ điều hành client."
+            explanation: "Sai vì HAProxy không quản lý kho chứng chỉ cài trên hệ điều hành của client."
+        correctAnswerId: C
+      - index: 2
+        question: "Khối `listen` trong HAProxy có đặc điểm thực dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định toàn bộ timeout mặc định cho mọi frontend."
+            explanation: "Sai vì các `timeout` mặc định cho toàn cấu hình được khai báo trong khối `defaults`, không phải `listen`."
+          - id: B
+            answer: "Chỉ định mật khẩu đăng nhập vào trang thống kê HTTP."
+            explanation: "Sai vì mật khẩu đăng nhập trang stats chỉ là tùy chọn (`stats auth`) khi bật thống kê HTTP, không phải đặc điểm chính của khối `listen`."
+          - id: C
+            answer: "Gộp cấu hình điểm nhận kết nối với server phía sau."
+            explanation: "Đúng vì `listen` kết hợp cả phần tiếp nhận kết nối (`bind` như `frontend`) và danh sách `server` phía sau (như `backend`) trong một khối gọn nhẹ, thường dùng cho TCP proxy đơn giản hoặc trang stats."
+          - id: D
+            answer: "Chỉ khai báo hệ thống ghi log mà không thể proxy."
+            explanation: "Sai vì `listen` là một khối proxy hoàn chỉnh có thể nhận và chuyển tiếp lưu lượng, không chỉ dùng để khai báo log."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi một proxy HAProxy chạy ở `mode tcp`, đặc điểm nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tích Host và path HTTP trước mỗi lần chuyển tiếp."
+            explanation: "Sai vì phân tích `Host` và URL path thuộc tầng Layer 7 nên chỉ khả dụng khi proxy chạy ở `mode http`."
+          - id: B
+            answer: "Chuyển tiếp luồng TCP mà không phân tích header HTTP."
+            explanation: "Đúng vì ở `mode tcp` (Layer 4), HAProxy chuyển tiếp luồng byte TCP giữa client và backend mà không giải mã hay phân tích cấu trúc HTTP header."
+          - id: C
+            answer: "Tự chèn cookie phiên HTTP vào response của backend."
+            explanation: "Sai vì thao tác chèn hoặc đọc `cookie` HTTP chỉ thực hiện được ở `mode http` khi HAProxy hiểu thông điệp HTTP."
+          - id: D
+            answer: "Bắt buộc giải mã TLS ở frontend trước khi định tuyến."
+            explanation: "Sai vì `mode tcp` có thể chuyển tiếp nguyên luồng TLS (TLS passthrough) mà không cần giải mã TLS ở frontend."
+        correctAnswerId: B
+      - index: 4
+        question: "`mode http` mở ra khả năng nào so với xử lý thuần TCP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép lọc HTTP theo method, header và URL path trong ACL."
+            explanation: "Đúng vì ở `mode http` (Layer 7), HAProxy phân tích cú pháp thông điệp HTTP nên ACL và quy tắc xử lý có thể kiểm tra hoặc chỉnh sửa method, header, URL path và cookie."
+          - id: B
+            answer: "Luôn chuyển TLS về HTTP không mã hóa cho backend."
+            explanation: "Sai vì HAProxy vẫn có thể kết nối TLS đến backend (`server ... ssl`) ngay cả khi chạy `mode http`, không bắt buộc gửi HTTP thuần không mã hóa."
+          - id: C
+            answer: "Tự đồng bộ session của các server mà không cần app."
+            explanation: "Sai vì `mode http` chỉ hỗ trợ persistence (như chèn cookie) để giữ client về cùng server, không tự đồng bộ dữ liệu session giữa các ứng dụng backend."
+          - id: D
+            answer: "Buộc mọi kết nối phía client dùng giao thức HTTP/2."
+            explanation: "Sai vì `mode http` hỗ trợ cả HTTP/1.x lẫn HTTP/2 tùy cấu hình `alpn`/`proto`, không ép mọi kết nối client phải dùng HTTP/2."
+        correctAnswerId: A
+      - index: 5
+        question: "Cấu hình `bind :443 ssl crt /etc/haproxy/site.pem` thường có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển nguyên luồng TLS đến backend không giải mã."
+            explanation: "Sai vì tham số `ssl crt` khiến HAProxy thực hiện TLS termination tại frontend thay vì chuyển nguyên luồng mã hóa (passthrough)."
+          - id: B
+            answer: "Nhận và giải mã TLS ở frontend với chứng chỉ đã nạp."
+            explanation: "Đúng vì chỉ thị này mở cổng 443, nạp khóa riêng và chứng chỉ từ `/etc/haproxy/site.pem` để giải mã TLS ngay tại `frontend` trước khi xử lý hoặc chuyển tiếp request."
+          - id: C
+            answer: "Buộc backend trả chứng chỉ phía client qua TCP 443."
+            explanation: "Sai vì `bind` cấu hình listener phía client của HAProxy, không ép backend phải gửi chứng chỉ qua TCP 443."
+          - id: D
+            answer: "Tạo chứng chỉ mới sau mỗi lần frontend mở kết nối."
+            explanation: "Sai vì HAProxy nạp chứng chỉ có sẵn từ tệp `.pem` (hoặc thư mục chứa `.pem`), không tự phát hành chứng chỉ mới cho từng kết nối."
+        correctAnswerId: B
+      - index: 6
+        question: "Ý nghĩa của `default_backend web` trong một frontend là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ưu tiên backend web trước mọi điều kiện use_backend."
+            explanation: "Sai vì các quy tắc `use_backend ... if ...` luôn được đánh giá trước; `default_backend` chỉ là nhánh dự phòng cuối cùng."
+          - id: B
+            answer: "Tự biến frontend thành backend cùng tên web hiện có."
+            explanation: "Sai vì `default_backend` chỉ tham chiếu tới một khối `backend` tên `web` đã khai báo riêng, không biến `frontend` thành `backend`."
+          - id: C
+            answer: "Dùng backend web mặc định khi không luật điều hướng nào khớp."
+            explanation: "Đúng vì khi request không khớp bất kỳ quy tắc `use_backend` nào trong `frontend`, HAProxy sẽ chuyển lưu lượng đó tới backend `web`."
+          - id: D
+            answer: "Chỉ nhận request từ server web rồi gửi trả cho client."
+            explanation: "Sai vì `frontend` nhận request từ client và đẩy tới `backend` `web`, không phải chiều ngược lại."
+        correctAnswerId: C
+      - index: 7
+        question: "Lệnh `use_backend api if is_api` trong frontend hoạt động thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn backend api nếu điều kiện ACL có tên is_api khớp."
+            explanation: "Đúng vì HAProxy kiểm tra điều kiện ACL `is_api`; nếu biểu thức đúng, request sẽ được định tuyến tới backend `api`."
+          - id: B
+            answer: "Chọn backend api bất kể kết quả của ACL is_api."
+            explanation: "Sai vì từ khóa `if is_api` là điều kiện bắt buộc phải thỏa mãn thì backend `api` mới được chọn."
+          - id: C
+            answer: "Thay thuật toán cân bằng tải của backend api."
+            explanation: "Sai vì thuật toán cân bằng tải (`balance`) được cấu hình bên trong khối `backend api`, không bị thay đổi bởi `use_backend`."
+          - id: D
+            answer: "Chuyển HTTP method sang API khi is_api phù hợp."
+            explanation: "Sai vì `use_backend` chỉ chọn đích đến cho request, không chỉnh sửa HTTP method."
+        correctAnswerId: A
+      - index: 8
+        question: "Điều kiện `acl api_path path_beg /api` được dùng để khớp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Header Host request chứa đúng tên miền `/api`."
+            explanation: "Sai vì kiểm tra header `Host` phải dùng fetch như `hdr(host)`, còn `path_beg` kiểm tra phần đường dẫn URL."
+          - id: B
+            answer: "Địa chỉ IP nguồn client nằm trong subnet `/api`."
+            explanation: "Sai vì kiểm tra IP nguồn client phải dùng fetch `src`, không phải `path_beg`."
+          - id: C
+            answer: "Đường dẫn của request bắt đầu với tiền tố `/api`."
+            explanation: "Đúng vì sample fetch `path` kết hợp phương thức so khớp `beg` (`path_beg`) kiểm tra xem URL path của request HTTP có bắt đầu bằng tiền tố `/api` hay không."
+          - id: D
+            answer: "Một cookie phía client mang giá trị đúng `/api`."
+            explanation: "Sai vì kiểm tra giá trị cookie của client phải dùng fetch như `cook(...)` hoặc `req.cook(...)`."
+        correctAnswerId: C
+      - index: 9
+        question: "Fetch `hdr(host)` trong ACL HTTP của HAProxy đọc thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP gốc của client theo transport layer."
+            explanation: "Sai vì địa chỉ IP nguồn ở tầng giao vận được đọc bằng fetch `src`, không phải `hdr(host)`."
+          - id: B
+            answer: "Thời gian chờ connect của server phía sau proxy."
+            explanation: "Sai vì `hdr(host)` chỉ đọc dữ liệu từ HTTP header của request, không đọc thông số `timeout connect`."
+          - id: C
+            answer: "Đọc giá trị Host header có trong request do client gửi."
+            explanation: "Đúng vì hàm `hdr(host)` trích xuất giá trị của header `Host` trong HTTP request từ client để so khớp tên miền hoặc cổng được yêu cầu."
+          - id: D
+            answer: "Tên server backend đang được chọn để cân bằng."
+            explanation: "Sai vì tên server backend đã chọn được biểu diễn bằng các fetch trạng thái nội bộ khác (như `srv_name`), không nằm trong header `Host` của client."
+        correctAnswerId: C
+      - index: 10
+        question: "Khi có nhiều `use_backend ... if ...` trong frontend, thứ tự khai báo ảnh hưởng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luật khớp sau luôn ghi đè luật đã khớp trước đó."
+            explanation: "Sai vì HAProxy dừng ngay ở quy tắc `use_backend` đầu tiên thỏa điều kiện, các quy tắc phía sau không ghi đè lại."
+          - id: B
+            answer: "Luật khớp trước được chọn trước các luật phía sau."
+            explanation: "Đúng vì HAProxy đánh giá các chỉ thị `use_backend` tuần tự từ trên xuống dưới và chọn backend của quy tắc khớp đầu tiên."
+          - id: C
+            answer: "Luật có tên backend dài hơn luôn được ưu tiên."
+            explanation: "Sai vì HAProxy hoàn toàn dựa trên thứ tự xuất hiện trong tệp cấu hình, không sắp xếp theo độ dài tên backend."
+          - id: D
+            answer: "HAProxy bắt buộc đánh giá toàn bộ rồi bốc ngẫu nhiên."
+            explanation: "Sai vì `use_backend` là cơ chế định tuyến xác định theo thứ tự khai báo, không chọn ngẫu nhiên giữa các quy tắc khớp."
+        correctAnswerId: B
+      - index: 11
+        question: "`http-request deny deny_status 403 if blocked` chủ yếu làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển request bị chặn đến một backend dự phòng."
+            explanation: "Sai vì `http-request deny` ngắt xử lý và tự trả phản hồi lỗi ngay tại HAProxy chứ không chuyển tiếp tới backend dự phòng."
+          - id: B
+            answer: "Chỉ ghi log request mà vẫn cho phép proxy tiếp."
+            explanation: "Sai vì `deny` từ chối request ngay lập tức và không cho đi tiếp tới backend."
+          - id: C
+            answer: "Chỉ trả 403 sau khi server backend đã phản hồi."
+            explanation: "Sai vì `http-request` được thực thi ở giai đoạn nhận request từ client, trước khi gửi sang server backend."
+          - id: D
+            answer: "Chặn request khớp ACL blocked và trả response HTTP 403."
+            explanation: "Đúng vì khi ACL `blocked` khớp, HAProxy chặn request ngay tại proxy và trả về mã trạng thái HTTP 403 Forbidden cho client."
+        correctAnswerId: D
+      - index: 12
+        question: "`http-request set-header X-Env prod` thường có hiệu lực ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt cookie X-Env trong response trả về client."
+            explanation: "Sai vì chèn hoặc sửa cookie trả về client cần dùng `http-response` hoặc cấu hình `cookie` của backend, còn `http-request set-header` tác động lên HTTP request."
+          - id: B
+            answer: "Đặt server weight theo giá trị header X-Env."
+            explanation: "Sai vì trọng số server (`weight`) không được thiết lập thông qua chỉ thị `http-request set-header`."
+          - id: C
+            answer: "Đặt header X-Env vào request gửi backend."
+            explanation: "Đúng vì `http-request set-header` thêm mới hoặc ghi đè header `X-Env` với giá trị `prod` vào HTTP request trước khi chuyển tiếp tới backend."
+          - id: D
+            answer: "Đặt ACL X-Env cho toàn bộ máy chủ đang chạy."
+            explanation: "Sai vì chỉ thị này chỉnh sửa header của từng request đi qua proxy chứ không tạo điều kiện ACL."
+        correctAnswerId: C
+      - index: 13
+        question: "`option forwardfor` thường phục vụ nhu cầu nào của backend HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận địa chỉ IP thật qua cookie do proxy tạo."
+            explanation: "Sai vì `option forwardfor` truyền IP client thông qua HTTP header `X-Forwarded-For`, không dùng cookie."
+          - id: B
+            answer: "Nhận IP client gốc qua header X-Forwarded-For."
+            explanation: "Đúng vì khi HAProxy đóng vai trò reverse proxy, kết nối TCP tới backend mang IP của HAProxy; `option forwardfor` chèn header `X-Forwarded-For` chứa IP client gốc để ứng dụng backend nhận biết."
+          - id: C
+            answer: "Nhận khóa TLS của client trong header HTTP."
+            explanation: "Sai vì `option forwardfor` chỉ thêm IP nguồn của client, không gửi khóa TLS vào header HTTP."
+          - id: D
+            answer: "Nhận số lượng request qua header Authorization."
+            explanation: "Sai vì header `Authorization` dùng cho xác thực HTTP, không liên quan đến `option forwardfor`."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Cân bằng tải, Session Persistence, Stick-table và Timeout"
+    questions:
+      - index: 0
+        question: "Thuật toán `balance roundrobin` phân phối kết nối mới theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn server có ít kết nối hoạt động nhất."
+            explanation: "Sai vì chọn server có ít kết nối hoạt động nhất là đặc trưng của thuật toán `leastconn`, không phải `roundrobin`."
+          - id: B
+            answer: "Chọn server nhờ hash IP nguồn của client."
+            explanation: "Sai vì hash IP nguồn client là cơ chế của thuật toán `source`."
+          - id: C
+            answer: "Luân phiên chọn server theo trọng số."
+            explanation: "Đúng vì `roundrobin` lần lượt phân phối từng request hoặc kết nối mới qua các server khỏe mạnh theo tỷ lệ `weight` đã khai báo và hỗ trợ chỉnh weight động lúc chạy."
+          - id: D
+            answer: "Chọn server có thời gian đáp ứng thấp nhất."
+            explanation: "Sai vì `roundrobin` xoay vòng tuần tự theo trọng số, không đo thời gian phản hồi của server để chọn."
+        correctAnswerId: C
+      - index: 1
+        question: "Thuật toán `balance leastconn` ưu tiên server theo tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự xuất hiện của server trong cấu hình."
+            explanation: "Sai vì chọn thuần theo thứ tự cấu hình là cách hoạt động của `first`, không phải `leastconn`."
+          - id: B
+            answer: "Hash của địa chỉ IP nguồn của từng client."
+            explanation: "Sai vì băm IP nguồn client là thuật toán `source`."
+          - id: C
+            answer: "Ít kết nối hoạt động sau khi xét trọng số."
+            explanation: "Đúng vì `leastconn` chọn server đang có số kết nối hoạt động ít nhất (được chuẩn hóa theo `weight`), rất hiệu quả với các phiên kết nối kéo dài như TCP dài hạn hoặc cơ sở dữ liệu."
+          - id: D
+            answer: "Thời gian TTL nhỏ nhất trên từng server."
+            explanation: "Sai vì HAProxy không dựa vào giá trị TTL để quyết định phân tải trong `leastconn`."
+        correctAnswerId: C
+      - index: 2
+        question: "Thuật toán `balance source` thường chọn server dựa trên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự số lần request đến ở frontend."
+            explanation: "Sai vì đếm tuần tự số request ở frontend là đặc điểm của phân phối xoay vòng (`roundrobin`), không phải `source`."
+          - id: B
+            answer: "Địa chỉ IP đích đã được DNS resolver trả."
+            explanation: "Sai vì `balance source` sử dụng IP nguồn của client, không phải IP đích do DNS resolver trả về."
+          - id: C
+            answer: "Tốc độ CPU hiện tại của các server backend."
+            explanation: "Sai vì HAProxy mặc định không thu thập chỉ số CPU của server backend để làm thuật toán `balance source`."
+          - id: D
+            answer: "Giá trị hash của địa chỉ IP nguồn client."
+            explanation: "Đúng vì `balance source` băm địa chỉ IP nguồn của client chia cho tổng trọng số các server đang hoạt động để cùng một IP client luôn hướng về cùng một server khi danh sách server ổn định."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi dùng persistence bằng cookie trong HAProxy HTTP, mục đích là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ client quay lại cùng server qua cookie."
+            explanation: "Đúng vì HAProxy chèn hoặc đọc cookie định danh server (như `cookie SERVERID insert indirect nocache`) để định tuyến các request tiếp theo của cùng client quay lại đúng backend server ban đầu."
+          - id: B
+            answer: "Tự chia đều từng request lên server khác nhau."
+            explanation: "Sai vì chia đều từng request sang các server khác nhau là hành vi không sticky, ngược lại với mục đích của cookie persistence."
+          - id: C
+            answer: "Luôn bắt client đăng nhập lại sau mỗi response."
+            explanation: "Sai vì giữ client bám vào một server giúp duy trì phiên làm việc trên bộ nhớ server đó thay vì bắt đăng nhập lại."
+          - id: D
+            answer: "Chặn mọi request nếu browser không hỗ trợ TLS."
+            explanation: "Sai vì cookie persistence hoạt động trên tầng HTTP để gắn kết phiên với backend, không liên quan đến việc chặn trình duyệt không hỗ trợ TLS."
+        correctAnswerId: A
+      - index: 4
+        question: "Stick-table của HAProxy thường phù hợp để lưu loại trạng thái nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nội dung HTML đầy đủ để cache thay server ứng dụng."
+            explanation: "Sai vì `stick-table` là bảng khóa-giá trị trong bộ nhớ dùng để theo dõi khóa (IP, session ID...) và bộ đếm, không dùng để lưu toàn bộ nội dung HTML cache."
+          - id: B
+            answer: "Chứng chỉ TLS gốc từ tất cả backend trong mạng."
+            explanation: "Sai vì chứng chỉ TLS được nạp từ tệp cấu hình chứ không lưu trong `stick-table`."
+          - id: C
+            answer: "Toàn bộ log truy cập để thay thế hệ thống lưu log."
+            explanation: "Sai vì log truy cập được đẩy ra syslog/stdout/tệp qua chỉ thị `log`, còn `stick-table` lưu trạng thái hoặc thống kê ngắn hạn có thời hạn hết hạn."
+          - id: D
+            answer: "Thống kê theo client như số kết nối hoặc tốc độ."
+            explanation: "Đúng vì `stick-table` lưu trữ dữ liệu theo khóa như IP nguồn hoặc header kèm các bộ đếm (`conn_cnt`, `conn_rate`, `http_req_rate`, `gpc0`...) phục vụ rate limiting và stickiness."
+        correctAnswerId: D
+      - index: 5
+        question: "`http-request track-sc0 src` thường giúp thực hiện thao tác gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi IP nguồn qua stick-table."
+            explanation: "Đúng vì chỉ thị này ánh xạ địa chỉ IP nguồn (`src`) vào bộ đếm `stick-table` slot `sc0`, giúp cập nhật và truy vấn thống kê lưu lượng của từng IP client."
+          - id: B
+            answer: "Chuyển request sang backend có tên là sc0."
+            explanation: "Sai vì `sc0` là tên khe theo dõi stick-counter số 0, không phải tên một `backend`."
+          - id: C
+            answer: "Đổi source IP của client thành IP frontend."
+            explanation: "Sai vì `track-sc0 src` chỉ đọc `src` để ghi nhận vào `stick-table`, không thực hiện NAT hay đổi IP nguồn."
+          - id: D
+            answer: "Xóa bản ghi stick-table khi client gửi request."
+            explanation: "Sai vì `track-sc0` tạo hoặc cập nhật bản ghi theo dõi trong `stick-table` chứ không xóa bản ghi mỗi khi nhận request."
+        correctAnswerId: A
+      - index: 6
+        question: "Nếu ACL xác định client vượt mức request-rate, cấu hình deny-status nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả HTTP 301 để chuyển sang backend khác."
+            explanation: "Sai vì mã 301 là chuyển hướng vĩnh viễn (Moved Permanently), không phản ánh đúng tình trạng bị giới hạn tần suất và dễ bị trình duyệt cache nhầm."
+          - id: B
+            answer: "Trả HTTP 204 để báo request đã được xử lý."
+            explanation: "Sai vì mã 204 là thành công (No Content), báo nhầm cho client rằng request đã được chấp nhận."
+          - id: C
+            answer: "Trả HTTP 101 để nâng cấp kết nối WebSocket."
+            explanation: "Sai vì mã 101 dùng cho quá trình chuyển đổi giao thức (Switching Protocols) như WebSocket, không dùng để từ chối rate limit."
+          - id: D
+            answer: "Trả HTTP 429 khi vượt giới hạn request."
+            explanation: "Đúng vì mã HTTP 429 (Too Many Requests) là mã chuẩn biểu thị client đã gửi quá nhiều request vượt ngưỡng cho phép trong một khoảng thời gian."
+        correctAnswerId: D
+      - index: 7
+        question: "`maxconn` ở mức global của HAProxy giúp kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số kết nối đồng thời proxy phục vụ."
+            explanation: "Đúng vì `maxconn` trong khối `global` đặt trần tổng số kết nối đồng thời trên toàn tiến trình HAProxy, bảo vệ hệ thống khỏi cạn kiệt file descriptor và RAM."
+          - id: B
+            answer: "Giới hạn số server trong một khối backend."
+            explanation: "Sai vì số lượng server trong một backend phụ thuộc vào các dòng `server` được khai báo, không bị giới hạn bởi `maxconn` global."
+          - id: C
+            answer: "Giới hạn số lần kiểm tra sức khỏe của Target."
+            explanation: "Sai vì tần suất và ngưỡng health check được kiểm soát qua `inter`, `fall`, `rise`, không phải `maxconn`."
+          - id: D
+            answer: "Giới hạn số đường dẫn HTTP trong frontend."
+            explanation: "Sai vì `maxconn` kiểm soát số lượng kết nối mạng đồng thời, không giới hạn số quy tắc URL path trong frontend."
+        correctAnswerId: A
+      - index: 8
+        question: "Ý nghĩa thường dùng của `timeout connect` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian client gửi toàn bộ header."
+            explanation: "Sai vì thời gian chờ client gửi xong HTTP request/header được kiểm soát bởi `timeout http-request` hoặc `timeout client`."
+          - id: B
+            answer: "Giới hạn thời gian chờ kết nối tới backend."
+            explanation: "Đúng vì `timeout connect` quy định thời gian tối đa HAProxy chờ thiết lập kết nối TCP thành công tới server backend trước khi báo lỗi hoặc thử lại."
+          - id: C
+            answer: "Giới hạn thời gian server trả dữ liệu HTTP."
+            explanation: "Sai vì thời gian chờ backend gửi phản hồi dữ liệu sau khi đã kết nối thuộc về `timeout server`."
+          - id: D
+            answer: "Giới hạn thời gian phiên TLS còn hợp lệ."
+            explanation: "Sai vì thời hạn hiệu lực phiên TLS (như session cache/ticket) do cấu hình TLS quyết định, không phải `timeout connect`."
+        correctAnswerId: B
+      - index: 9
+        question: "`timeout client` thường dùng để xử lý tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng phiên nếu phía client bất hoạt quá thời hạn."
+            explanation: "Đúng vì `timeout client` giới hạn thời gian tối đa chờ phía client gửi hoặc nhận dữ liệu (bất hoạt), tránh giữ kết nối treo gây cạn tài nguyên socket."
+          - id: B
+            answer: "Đóng phiên nếu backend bắt tay TLS vượt thời hạn."
+            explanation: "Sai vì quá trình bắt tay tới backend chịu ảnh hưởng của `timeout connect` và `timeout server`, không phải `timeout client`."
+          - id: C
+            answer: "Đóng phiên khi DNS resolver trả về nhiều IP."
+            explanation: "Sai vì xử lý phân giải nhiều IP từ DNS được cấu hình trong khối `resolvers`, không liên quan `timeout client`."
+          - id: D
+            answer: "Đóng phiên khi client đổi header Host của request."
+            explanation: "Sai vì việc client thay đổi header `Host` giữa các request trên cùng kết nối keep-alive không phải điều kiện kích hoạt `timeout client`."
+        correctAnswerId: A
+      - index: 10
+        question: "`timeout server` ảnh hưởng đến điều gì trong đường proxy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian bất hoạt tối đa từ server."
+            explanation: "Đúng vì `timeout server` đặt ngưỡng thời gian bất hoạt tối đa mà HAProxy chấp nhận ở phía server backend khi chờ server gửi dữ liệu hoặc nhận dữ liệu."
+          - id: B
+            answer: "Thời gian chờ TCP accept ở cổng frontend."
+            explanation: "Sai vì thời gian chờ phía client kết nối và gửi dữ liệu ở frontend do `timeout client` và `timeout http-request` kiểm soát."
+          - id: C
+            answer: "Thời gian cache certificate do client cấp."
+            explanation: "Sai vì `timeout server` đo thời gian bất hoạt của kết nối backend, không liên quan đến cache chứng chỉ client."
+          - id: D
+            answer: "Thời gian chờ người dùng đăng nhập trang stats."
+            explanation: "Sai vì đăng nhập trang stats HTTP là kết nối từ client tới HAProxy nên không chịu sự chi phối của `timeout server` dành cho upstream."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Health Check, Reload, TLS và PROXY Protocol"
+    questions:
+      - index: 0
+        question: "Khai báo `server app1 10.0.0.5:8080 check` bật chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự bật TLS hai chiều ở server app1."
+            explanation: "Sai vì để bật TLS tới backend cần các tham số như `ssl`, `verify` và `crt` (nếu dùng mTLS), không phải từ khóa `check`."
+          - id: B
+            answer: "Tự theo dõi cookie session của server app1."
+            explanation: "Sai vì theo dõi cookie phiên cần cấu hình `cookie` ở backend và server, còn `check` chỉ dùng để kiểm tra sức khỏe server."
+          - id: C
+            answer: "Kiểm tra ACL của request ngay trên app1."
+            explanation: "Sai vì ACL được đánh giá tại `frontend` hoặc `backend` trên proxy, không chạy trên máy chủ `app1` qua tham số `check`."
+          - id: D
+            answer: "Bật health check cho server app1."
+            explanation: "Đúng vì từ khóa `check` kích hoạt health check định kỳ cho `app1` (mặc định bằng TCP handshake nếu chưa cấu hình probe tầng cao hơn) để tự động loại server lỗi khỏi pool cân bằng tải."
+        correctAnswerId: D
+      - index: 1
+        question: "`option httpchk GET /health` thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi probe GET `/health` tới server."
+            explanation: "Đúng vì `option httpchk GET /health` chuyển cơ chế health check của backend từ kiểm tra TCP thuần sang gửi HTTP request `GET /health` để xác minh ứng dụng thực sự phản hồi mã hợp lệ."
+          - id: B
+            answer: "Buộc mọi client gửi request đến path `/health`."
+            explanation: "Sai vì `option httpchk` chỉ gửi probe nội bộ từ HAProxy tới server backend, không ép hay điều hướng request của client sang `/health`."
+          - id: C
+            answer: "Chuyển request lỗi sang backend tên `/health`."
+            explanation: "Sai vì khi server lỗi, HAProxy loại server đó khỏi vòng quay hoặc chuyển sang server `backup`, không định tuyến sang backend tên `/health`."
+          - id: D
+            answer: "Ghi response `/health` vào log của frontend."
+            explanation: "Sai vì `option httpchk` phục vụ kiểm tra sức khỏe server ở `backend`, không dùng để ghi response vào log frontend."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong health check, các tham số `inter`, `fall`, `rise` phối hợp để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt giới hạn request HTTP mỗi giây và phút."
+            explanation: "Sai vì giới hạn request theo giây hoặc phút dùng `stick-table` và ACL, không phải tham số health check của `server`."
+          - id: B
+            answer: "Đặt nhịp probe và ngưỡng xác nhận DOWN/UP."
+            explanation: "Đúng vì `inter` đặt chu kỳ giữa các lần kiểm tra, `fall` là số lần lỗi liên tiếp để đánh dấu server DOWN, còn `rise` là số lần thành công liên tiếp để đưa server trở lại trạng thái UP."
+          - id: C
+            answer: "Đặt mức TLS tối thiểu cho client và backend."
+            explanation: "Sai vì phiên bản TLS tối thiểu được cấu hình qua `ssl-min-ver`, không liên quan đến `inter`, `fall`, `rise`."
+          - id: D
+            answer: "Đặt timeout riêng cho kết nối WebSocket."
+            explanation: "Sai vì timeout WebSocket được điều chỉnh qua `timeout tunnel`, không phải bộ ba tham số health check."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi cấu hình `server standby ... backup`, server standby thường được dùng lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi một request có header Host đúng bằng standby."
+            explanation: "Sai vì `backup` không phải điều kiện lọc theo header `Host`; định tuyến theo `Host` cần ACL `hdr(host)`."
+          - id: B
+            answer: "Khi nhóm server thường đã không sẵn sàng."
+            explanation: "Đúng vì server gắn cờ `backup` chỉ được HAProxy đưa vào nhận lưu lượng khi toàn bộ các server chính (non-backup) trong backend đều ở trạng thái DOWN hoặc không khả dụng."
+          - id: C
+            answer: "Khi frontend nhận một request có method POST."
+            explanation: "Sai vì phân loại theo HTTP method thuộc về ACL (`method POST`) và `use_backend`, không do cờ `backup` quyết định."
+          - id: D
+            answer: "Khi client đã duy trì session đủ thời gian."
+            explanation: "Sai vì cờ `backup` phụ thuộc vào trạng thái sức khỏe của các server chính, không kích hoạt theo thời lượng session của client."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi triển khai HAProxy reload đúng cơ chế graceful, ưu điểm chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa hết kết nối cũ trước khi mở listener mới."
+            explanation: "Sai vì xóa hết kết nối cũ trước khi mở listener mới sẽ gây rớt phiên đột ngột cho người dùng đang kết nối, trái ngược với mục tiêu graceful reload."
+          - id: B
+            answer: "Thực thi lại mọi request đã được backend xử lý."
+            explanation: "Sai vì HAProxy chỉ chuyển giao socket lắng nghe và để tiến trình cũ phục vụ nốt kết nối đang mở, không tự thực thi lại các request đã xử lý."
+          - id: C
+            answer: "Khởi tạo chứng chỉ TLS mới cho mỗi kết nối."
+            explanation: "Sai vì reload chỉ nạp lại cấu hình và chứng chỉ có sẵn trên đĩa, không tự tạo chứng chỉ TLS mới cho mỗi kết nối."
+          - id: D
+            answer: "Nạp config mới mà hạn chế ngắt kết nối cũ."
+            explanation: "Đúng vì với cơ chế graceful reload (như dùng master-worker và `expose-fd listeners` hoặc `SO_REUSEPORT`), tiến trình mới nhận socket lắng nghe cho kết nối mới trong khi tiến trình cũ tiếp tục hoàn tất các kết nối đang mở trước khi thoát."
+        correctAnswerId: D
+      - index: 5
+        question: "Với TLS passthrough qua HAProxy, mô tả nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HAProxy bắt buộc giải mã rồi ký lại HTTP request."
+            explanation: "Sai vì nếu giải mã tại HAProxy thì đó là TLS termination hoặc TLS bridging, không còn là TLS passthrough."
+          - id: B
+            answer: "HAProxy luôn chèn header X-Forwarded-For vào TLS."
+            explanation: "Sai vì trong TLS passthrough, luồng dữ liệu vẫn được mã hóa đầu-cuối nên HAProxy không thể chèn HTTP header `X-Forwarded-For` vào bên trong payload TLS."
+          - id: C
+            answer: "HAProxy chuyển luồng TLS để backend tự xử lý."
+            explanation: "Đúng vì ở chế độ TLS passthrough (`mode tcp`), HAProxy chuyển tiếp nguyên vẹn gói tin TLS đã mã hóa từ client tới backend để backend tự bắt tay TLS và giải mã."
+          - id: D
+            answer: "HAProxy luôn dùng HTTP ACL để lọc đường dẫn."
+            explanation: "Sai vì khi không giải mã TLS tại HAProxy, proxy không thể đọc URL path HTTP để chạy HTTP ACL."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong TCP TLS passthrough, ACL đọc SNI từ ClientHello hữu ích để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định tuyến theo URL path trong payload đã mã hóa."
+            explanation: "Sai vì URL path nằm trong HTTP request đã được mã hóa sau TLS handshake nên TCP passthrough không đọc được."
+          - id: B
+            answer: "Định tuyến theo mã trạng thái HTTP của backend."
+            explanation: "Sai vì mã trạng thái HTTP chỉ xuất hiện trong response từ backend và cũng bị mã hóa trong kênh TLS."
+          - id: C
+            answer: "Định tuyến theo hostname trước khi giải mã HTTP."
+            explanation: "Đúng vì trường SNI (Server Name Indication) nằm ở dạng rõ trong gói TLS ClientHello đầu tiên, cho phép `req.ssl_sni` định tuyến tới đúng backend theo hostname mà không cần giải mã TLS."
+          - id: D
+            answer: "Định tuyến theo HTTP cookie do client trả về."
+            explanation: "Sai vì HTTP cookie cũng nằm trong payload đã mã hóa nên không thể trích xuất trong TLS passthrough."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi HAProxy nối HTTPS đến backend với kiểm tra chứng chỉ, cấu hình nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ssl verify none` để buộc xác thực CA backend."
+            explanation: "Sai vì `ssl verify none` bỏ qua bước xác thực chứng chỉ của server backend, tạo rủi ro chấp nhận chứng chỉ giả mạo."
+          - id: B
+            answer: "`send-proxy` để bắt backend xác thực chứng chỉ."
+            explanation: "Sai vì `send-proxy` gửi thông tin IP/port client theo PROXY protocol tới backend chứ không dùng để HAProxy xác thực CA của backend."
+          - id: C
+            answer: "`balance source` để bật kiểm tra TLS backend."
+            explanation: "Sai vì `balance source` là thuật toán cân bằng tải theo IP nguồn, không liên quan đến xác thực chứng chỉ TLS."
+          - id: D
+            answer: "`ssl verify required ca-file` để kiểm CA backend."
+            explanation: "Đúng vì `ssl verify required` buộc HAProxy kiểm tra tính hợp lệ chứng chỉ do backend trả về, kết hợp `ca-file` chỉ định CA tin cậy dùng để xác minh chuỗi chứng chỉ đó."
+        correctAnswerId: D
+      - index: 8
+        question: "Tùy chọn `send-proxy` tới backend hỗ trợ PROXY protocol có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi IP/port gốc qua header của PROXY protocol."
+            explanation: "Đúng vì `send-proxy` chèn header PROXY protocol ở đầu kết nối TCP tới backend, truyền tải địa chỉ IP và cổng gốc của client ngay cả ở `mode tcp` hoặc khi không thể sửa HTTP header."
+          - id: B
+            answer: "Thêm header HTTP X-Forwarded-For vào request."
+            explanation: "Sai vì thêm header HTTP `X-Forwarded-For` là tác dụng của `option forwardfor` ở `mode http`, không phải `send-proxy`."
+          - id: C
+            answer: "Đổi toàn bộ TCP thành HTTP trước khi chuyển."
+            explanation: "Sai vì `send-proxy` chỉ gửi một tiền tố siêu dữ liệu PROXY protocol trước luồng dữ liệu, không chuyển đổi giao thức TCP thành HTTP."
+          - id: D
+            answer: "Đẩy certificate của frontend sang ứng dụng."
+            explanation: "Sai vì `send-proxy` truyền thông tin kết nối tầng mạng (IP/port nguồn và đích), không chuyển chứng chỉ TLS của frontend sang ứng dụng backend."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Kiểm chứng cấu hình, Runtime Socket, Log và Chẩn đoán lỗi"
+    questions:
+      - index: 0
+        question: "Để kiểm tra cú pháp trước khi áp dụng cấu hình, lệnh nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`haproxy -p -f /etc/haproxy/haproxy.cfg`."
+            explanation: "Sai vì cờ `-p` trong `haproxy` dùng để chỉ định tệp lưu PID (PID file), không phải kiểm tra cấu hình."
+          - id: B
+            answer: "`haproxy -s -f /etc/haproxy/haproxy.cfg`."
+            explanation: "Sai vì `-s` không phải cờ chuẩn để kiểm tra cú pháp tệp cấu hình `haproxy.cfg` trước khi reload."
+          - id: C
+            answer: "`haproxy -r -f /etc/haproxy/haproxy.cfg`."
+            explanation: "Sai vì `-r` không phải tùy chọn kiểm tra cú pháp (check mode) của HAProxy CLI."
+          - id: D
+            answer: "`haproxy -c -f /etc/haproxy/haproxy.cfg`."
+            explanation: "Đúng vì cờ `-c` (check) kết hợp `-f /etc/haproxy/haproxy.cfg` chạy kiểm tra cú pháp và tính hợp lệ của tệp cấu hình mà không khởi động tiến trình proxy."
+        correctAnswerId: D
+      - index: 1
+        question: "Runtime stats socket của HAProxy chủ yếu hỗ trợ nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo schema database cho từng phiên kết nối."
+            explanation: "Sai vì HAProxy là bộ cân bằng tải chạy dựa trên bộ nhớ và cấu hình tĩnh/động, không tạo schema database cho từng phiên."
+          - id: B
+            answer: "Tự cấp quyền đăng nhập Unix cho mọi client."
+            explanation: "Sai vì stats socket là giao diện quản trị qua Unix socket hoặc TCP cho người vận hành, không cấp quyền đăng nhập Unix cho client."
+          - id: C
+            answer: "Lưu file chứng chỉ dùng trong TLS termination."
+            explanation: "Sai vì chứng chỉ TLS được lưu trên hệ thống tệp (hoặc cập nhật qua runtime `set ssl cert` từ dữ liệu đưa vào) chứ bản thân socket không phải nơi lưu trữ tệp chứng chỉ."
+          - id: D
+            answer: "Xem thống kê và đổi trạng thái server lúc chạy."
+            explanation: "Đúng vì stats socket (qua chỉ thị `stats socket`) cho phép truy vấn chỉ số runtime (`show stat`, `show info`) và thao tác trực tiếp như disable/enable/drain server, đổi weight hoặc xem `stick-table` mà không cần reload."
+        correctAnswerId: D
+      - index: 2
+        question: "`option httplog` thường giúp gì trong việc quan sát proxy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi số byte TCP mà không có status HTTP."
+            explanation: "Sai vì chỉ ghi thông tin kết nối TCP cơ bản không có thông tin HTTP là định dạng mặc định (hoặc `option tcplog`), không phải `option httplog`."
+          - id: B
+            answer: "Log status HTTP, thời gian và nội dung request."
+            explanation: "Đúng vì `option httplog` mở rộng định dạng log chi tiết cho HTTP gồm IP client, thời gian qua từng pha (`Tq/Tw/Tc/Tr/Tt`), mã HTTP status, số byte, trạng thái kết thúc và chuỗi request."
+          - id: C
+            answer: "Ghi mật khẩu HTTP của client để phục vụ điều tra."
+            explanation: "Sai vì `option httplog` chỉ ghi dòng request (method, URI, version) và các header được cấu hình capture rõ ràng, không tự giải mã hay log mật khẩu người dùng."
+          - id: D
+            answer: "Đẩy toàn bộ nội dung response vào database."
+            explanation: "Sai vì `option httplog` gửi bản ghi log tới syslog hoặc đầu ra log chuẩn, không đẩy toàn bộ nội dung response body vào database."
+        correctAnswerId: B
+      - index: 3
+        question: "Nếu HAProxy không còn server backend khả dụng để phục vụ request, HTTP status nào thường gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP 201 cho biết tài nguyên đã được tạo thành công."
+            explanation: "Sai vì HTTP 201 (Created) là mã thành công khi tài nguyên mới được tạo trên server, không phải lỗi thiếu backend."
+          - id: B
+            answer: "HTTP 503 cho biết dịch vụ hiện không khả dụng."
+            explanation: "Đúng vì khi tất cả server trong backend được chọn đều DOWN, đang bảo trì hoặc quá tải hàng đợi khiến không thể chuyển tiếp request, HAProxy trả về HTTP 503 Service Unavailable."
+          - id: C
+            answer: "HTTP 304 cho biết dữ liệu cache chưa thay đổi."
+            explanation: "Sai vì HTTP 304 (Not Modified) cho biết tài nguyên trong cache vẫn còn mới từ phía backend, không báo hiệu mất kết nối backend."
+          - id: D
+            answer: "HTTP 101 cho biết kết nối đã được nâng cấp."
+            explanation: "Sai vì HTTP 101 (Switching Protocols) biểu thị nâng cấp giao thức thành công như WebSocket."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi HAProxy trả HTTP 502, nguyên nhân khả dĩ nào liên quan phía upstream?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Response server sai định dạng hoặc có lỗi proxy."
+            explanation: "Đúng vì HAProxy trả HTTP 502 Bad Gateway khi server backend đóng kết nối bất thường trước khi hoàn tất phản hồi, hoặc trả về HTTP response sai định dạng hay lỗi giao thức mà proxy không phân tích được."
+          - id: B
+            answer: "Backend trả về HTTP 200 với nội dung hợp lệ."
+            explanation: "Sai vì nếu backend trả HTTP 200 hợp lệ thì HAProxy sẽ chuyển tiếp nguyên phản hồi 200 đó cho client."
+          - id: C
+            answer: "Frontend ACL chọn backend đang phục vụ bình thường."
+            explanation: "Sai vì nếu ACL chọn backend đang hoạt động bình thường thì request sẽ được xử lý bình thường thay vì phát sinh 502."
+          - id: D
+            answer: "Client gửi request hợp lệ theo HTTP/1.1."
+            explanation: "Sai vì client gửi request HTTP/1.1 hợp lệ là điều kiện bình thường; nếu request từ client sai cú pháp, HAProxy trả 400 Bad Request chứ không phải 502."
+        correctAnswerId: A
+      - index: 5
+        question: "Muốn chẩn đoán backend quá tải trong HAProxy, nhóm metric nào nên xem cùng nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số lượng file cấu hình và số frontend."
+            explanation: "Sai vì số lượng tệp cấu hình hay số khối frontend là thông tin tĩnh về kiến trúc, không phản ánh tải xử lý thời gian thực của backend."
+          - id: B
+            answer: "Queue, sessions, tỷ lệ lỗi và độ trễ."
+            explanation: "Đúng vì kết hợp theo dõi độ dài hàng đợi (`qcur`/`qmax`), số phiên đang hoạt động (`scur`/`smax`), tỷ lệ lỗi (`econ`/`eresp`/`hrsp_5xx`) và thời gian trễ (`qtime`/`ctime`/`rtime`) giúp xác định chính xác backend đang nghẽn hay xử lý chậm."
+          - id: C
+            answer: "Chỉ số lượng người truy cập trang stats."
+            explanation: "Sai vì lượng người truy cập trang stats chỉ phản ánh hoạt động của người vận hành, không đo hiệu năng ứng dụng backend."
+          - id: D
+            answer: "Chỉ số certificate đã cài trong thư mục."
+            explanation: "Sai vì số lượng certificate trong thư mục chỉ là thông tin lưu trữ tĩnh trên đĩa, không cho biết mức độ quá tải của backend."
+        correctAnswerId: B

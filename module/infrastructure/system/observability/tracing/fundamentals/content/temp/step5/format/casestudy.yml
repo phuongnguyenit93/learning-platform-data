@@ -1,0 +1,1445 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mô hình Trace, Span Lifecycle, đặt tên và chi tiết Instrumentation"
+    cases:
+      - index: 0
+        situation: "Một khách hàng đặt hàng qua gateway rồi đi qua inventory, payment và shipping; log ở từng service có request ID riêng nhưng không có trace ID chung, khiến đội SRE mất hàng giờ ghép các mốc thời gian để tìm chặng làm giao dịch thất bại."
+        resolve: "Triển khai OpenTelemetry SDK/Agent thống nhất trên cả gateway, inventory, payment và shipping; cấu hình inject/extract chuẩn W3C `traceparent` qua mọi lời gọi liên dịch vụ và đưa `trace_id`, `span_id` vào MDC/logger của từng service để tương quan log tức thì. Áp dụng cho mọi hệ thống microservice."
+        knowledge: "`request_id` cục bộ chỉ có giá trị trong phạm vi một dịch vụ đơn lẻ, còn `trace_id` phân tán được lan truyền qua header mạng giúp xâu chuỗi toàn bộ log và span của một giao dịch xuyên nhiều service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API gateway tạo root span cho mỗi request nhưng service catalog lại tự tạo trace mới khi nhận HTTP call; các span đều xuất hiện trong backend tracing nhưng không có quan hệ parent-child để dựng hành trình xuyên dịch vụ."
+        resolve: "Cấu hình propagator chuẩn (W3C Trace Context) để gateway inject `traceparent` ở lời gọi outbound và catalog extract header này làm parent context khi tạo server span, đồng thời kiểm tra lớp mạng/proxy ở giữa không tước bỏ header. Áp dụng khi các service đều có span nhưng rời rạc thành nhiều root."
+        knowledge: "Quan hệ parent-child xuyên dịch vụ chỉ hình thành khi service nhận giải mã thành công `trace_id` và `parent_span_id` từ context truyền tới thay vì tự khởi tạo một `trace_id` độc lập mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm phát triển thấy trace có đủ span của gateway và payment nhưng thiếu inventory; inventory vẫn trả kết quả trong log và metric, nên đội kỹ thuật cần xác định lỗi nằm ở instrumentation, propagation hay quá trình export."
+        resolve: "Kiểm tra tuần tự ba lớp trên service inventory: (1) xác minh SDK/agent đã bật và gắn vào framework xử lý của inventory chưa, (2) kiểm tra client của service gọi trước có inject `traceparent` không, và (3) kiểm tra metric exporter/processor cùng tail sampling xem span từ inventory có bị drop hay lỗi mạng không. Áp dụng khi chẩn đoán thiếu span giữa chuỗi."
+        knowledge: "Một service vẫn hoạt động bình thường trên log và metric nhưng vắng mặt trong trace thường do thiếu instrumentation tại service đó, lỗi exporter gửi về collector hoặc bị dropped ở bước sampling/queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống dùng trace ID làm khóa tương quan giữa log và trace, nhưng một số service ghi trace ID dưới dạng chữ hoa còn backend chuẩn hóa chữ thường; tìm kiếm từ log không mở được trace tương ứng dù dữ liệu đã được thu thập."
+        resolve: "Chuẩn hóa cấu hình định dạng `trace_id` khi ghi vào log thành 32 ký tự hex viết thường (lowercase) theo đúng chuẩn W3C Trace Context ngay tại logger/MDC hoặc tầng xử lý log collector trước khi đẩy vào backend tìm kiếm. Áp dụng để liên kết tự động giữa log và trace hoạt động chính xác."
+        knowledge: "Đặc tả W3C Trace Context quy định `trace-id` là chuỗi 32 ký tự hex chữ thường; sự sai khác chữ hoa/thường giữa hệ thống log và backend tracing làm hỏng phép đối chiếu tìm kiếm theo ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng Java tạo span cho controller và database query nhưng quên kết thúc span trong nhánh exception; trace hiển thị request kéo dài lâu hơn thời gian thực tế và các span sau bị gắn sai trạng thái."
+        resolve: "Luôn đóng span trong khối `finally` (và dùng `try (Scope s = span.makeCurrent())` trong Java) đồng thời gọi `span.recordException(ex)` cùng `span.setStatus(StatusCode.ERROR)` trong nhánh `catch` trước khi `span.end()`. Áp dụng bắt buộc cho mọi đoạn mã tạo span thủ công."
+        knowledge: "Span bị bỏ quên không gọi `end()` khi có exception làm thời lượng span đo sai lệch hoặc rò rỉ bộ nhớ, đồng thời khiến `Scope` gắn trên thread không được giải phóng làm nhiễu context các thao tác sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service mở span thủ công cho từng bước nghiệp vụ nhưng không đặt span cha hiện hành trước khi gọi helper; các span xuất hiện thành nhiều root riêng biệt thay vì là con của request HTTP."
+        resolve: "Kích hoạt span nghiệp vụ vừa tạo làm context hiện hành bằng `makeCurrent()` (trong khối `try-with-resources`) trước khi gọi các hàm helper con, hoặc truyền tường minh `Context` và gắn `.setParent(parentContext)` khi khởi tạo child span. Áp dụng khi tự tạo cây span nội bộ qua nhiều lớp hàm."
+        knowledge: "Khi gọi `spanBuilder(...).startSpan()`, OpenTelemetry mặc định lấy `Context.current()` trên luồng đang thực thi làm cha; nếu chưa gắn span cha vào context hiện hành, mọi span con sẽ trở thành các root trace tách rời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm dùng cùng tên span process cho mọi thao tác trong service; dashboard có hàng nghìn span nhưng không phân biệt được bước xác thực, truy vấn kho và tính giá, khiến việc phân tích latency không có giá trị."
+        resolve: "Đặt tên span mô tả rõ thao tác và tài nguyên theo quy ước thống nhất (ví dụ `auth.validate_token`, `inventory.reserve`, `pricing.calculate`) với độ chi tiết phân biệt được các chặng nhưng vẫn giữ cardinality hữu hạn. Áp dụng cho mọi custom span trong service."
+        knowledge: "`span.name` là chiều phân nhóm chính trong flame graph và biểu đồ breakdown độ trễ; dùng chung một tên `process` gộp toàn bộ bước xử lý lại làm mất khả năng định vị chặng chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống tạo span cho mỗi lần gọi hàm nội bộ rất nhỏ; trace của một request có hàng chục nghìn span và tốn nhiều dung lượng, trong khi các chặng I/O quan trọng bị chìm giữa chi tiết không cần thiết."
+        resolve: "Loại bỏ span trên các hàm tính toán thuần nội bộ nhỏ hoặc chạy lặp cường độ cao; chỉ đặt span tại ranh giới dịch vụ (HTTP/gRPC), các thao tác I/O (DB, cache, messaging) và các giai đoạn nghiệp vụ lớn, kết hợp continuous profiler khi cần soi chi tiết cấp hàm CPU. Áp dụng để kiểm soát overhead và dung lượng trace."
+        knowledge: "Tạo span ở cấp từng hàm nhỏ sinh ra hàng chục nghìn span thừa gây tăng chi phí CPU, bộ nhớ, băng thông export và làm loãng thông tin chặng I/O quan trọng khi điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một endpoint trả response sau 200 mili giây nhưng trace hiển thị tổng thời gian 1,5 giây vì span background task vẫn được gắn như con của request; nhóm phát triển cần xác định ranh giới vòng đời giữa request và công việc bất đồng bộ."
+        resolve: "Tách tác vụ nền chạy sau khi trả HTTP response khỏi quan hệ parent-child của request bằng cách khởi tạo root trace riêng (`setNoParent()`) cho background task và dùng **Span Link** (`addLink`) trỏ ngược về `SpanContext` của HTTP request ban đầu. Áp dụng để phản ánh chính xác thời gian phản hồi thực của endpoint."
+        knowledge: "Backend tracing tính thời gian tổng của một trace/nhánh dựa trên khoảng phủ từ điểm bắt đầu sớm nhất tới điểm kết thúc muộn nhất của các span con; gắn tác vụ nền vào cây request làm sai lệch latency trả lời người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng Java sử dụng OpenTelemetry SDK và auto-instrumentation agent cùng lúc; mỗi HTTP request xuất hiện hai span server gần giống nhau, khiến latency và số lượng trace bị đếm trùng."
+        resolve: "Loại bỏ việc khởi tạo kép: nếu đã chạy OpenTelemetry Java agent, chỉ dùng API (`GlobalOpenTelemetry.getTracer(...)`) để thêm custom span nghiệp vụ và tắt thư viện auto-instrument HTTP trùng lặp trong ứng dụng, hoặc tắt module tự động tương ứng của agent nếu muốn tự quản lý bằng SDK. Áp dụng khi phát hiện hai span server cho một request."
+        knowledge: "Chạy đồng thời Java auto-instrumentation agent và thư viện SDK/filter HTTP trong code khiến cả hai cùng chặn vào một request đến và sinh hai span server gần giống hệt nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội nền tảng nâng cấp OpenTelemetry Java agent nhưng một số pod vẫn chạy phiên bản cũ; semantic attributes của span khác nhau và dashboard APM không thể so sánh nhất quán giữa các replica."
+        resolve: "Ghim chặt phiên bản OTel Java agent trong container image và rollout đồng bộ toàn bộ replica; trong thời gian chuyển đổi chuẩn Semantic Conventions, cấu hình biến `OTEL_SEMCONV_STABILITY_OPT_IN` thống nhất hoặc dùng processor ở OpenTelemetry Collector để chuẩn hóa tên attribute về một bộ duy nhất. Áp dụng khi nâng cấp phiên bản agent."
+        knowledge: "Các phiên bản OpenTelemetry agent khác nhau phát ra tên semantic attributes khác nhau (ví dụ chuẩn HTTP cũ vs chuẩn ổn định mới), làm truy vấn và biểu đồ APM không so sánh được giữa các pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một service Spring Boot được instrument tự động nhưng dùng HTTP client do nhóm tự viết; inbound server span có đầy đủ còn outbound call không tạo client span, khiến cây trace dừng tại service trung gian."
+        resolve: "Bổ sung instrumentation thủ công bao quanh HTTP client tự viết: tạo span có `SpanKind.CLIENT`, gắn các HTTP semantic attributes chuẩn, gọi `TextMapPropagator.inject(...)` ghi `traceparent` vào header outbound và đóng span đúng cách trong `finally` (hoặc thay bằng HTTP client chuẩn đã được agent hỗ trợ). Áp dụng khi cây trace bị đứt tại lời gọi ra ngoài."
+        knowledge: "Java auto-instrumentation agent chỉ móc nối (hook) vào các thư viện HTTP phổ biến được hỗ trợ sẵn; client tự viết bỏ qua bước tự động tạo client span và không chèn header `traceparent` sang service đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nhóm thêm custom span cho truy vấn database nhưng không ghi database system, operation và tên query đã chuẩn hóa; người trực thấy span chậm mà không xác định được loại backend đang gây nghẽn."
+        resolve: "Gắn đầy đủ các semantic attributes chuẩn cho database trên custom span gồm `db.system` (như `postgresql`, `mysql`, `redis`), `db.operation.name`/`db.operation`, `db.namespace` và `db.query.text` đã tham số hóa. Áp dụng cho mọi tầng truy cập dữ liệu tự viết instrumentation."
+        knowledge: "Giao diện APM và bản đồ phụ thuộc nhận diện loại cơ sở dữ liệu và nhóm truy vấn dựa trên bộ semantic attributes chuẩn của OpenTelemetry chứ không tự phân tích từ tên span tùy ý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một ứng dụng ghi span attribute là toàn bộ SQL statement có literal email và số tài khoản; trace giúp debug nhanh nhưng dữ liệu nhạy cảm xuất hiện trong hệ quan sát và có thể bị tìm kiếm bởi nhiều nhóm."
+        resolve: "Bật tham số hóa/sanitization SQL (dùng prepared statement hoặc tính năng làm sạch query của SDK/agent để thay giá trị cụ thể bằng `?`) và bổ sung quy tắc redaction trên OpenTelemetry Collector để xóa hoặc che mẫu email, số tài khoản trước khi export. Áp dụng bắt buộc để tuân thủ quyền riêng tư."
+        knowledge: "Ghi nguyên văn chuỗi SQL kèm literal dữ liệu nhạy cảm vào span attribute khiến PII bị lưu trữ, lập chỉ mục và tìm kiếm rộng rãi trong backend quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một service tạo span event khi retry request tới đối tác nhưng chỉ ghi message chung chung; trace cho thấy có retry nhưng không có attempt number, mã lỗi và thời gian từng lần để phân tích nguyên nhân."
+        resolve: "Bổ sung `Attributes` chi tiết cho mỗi span event retry (gồm `retry.attempt`, `error.type` / status code, khoảng thời gian chờ `retry.delay_ms`) hoặc tạo từng `CLIENT` span con tách biệt cho mỗi lần thử gửi mạng thực tế để ghi rõ thời lượng và lỗi của từng attempt. Áp dụng khi cần phân tích hành vi retry."
+        knowledge: "Span event chỉ chứa thông điệp văn bản chung không cho phép thống kê số lần thử, độ trễ từng lần gọi lại hay mã lỗi thay đổi qua các attempt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Span Attributes, Status, Resource Semantics và Cardinality"
+    cases:
+      - index: 0
+        situation: "Một nhóm đánh dấu mọi span có HTTP status dưới 500 là thành công; lỗi nghiệp vụ trả 200 vẫn được xem là thành công trong APM và báo cáo error rate thấp hơn thực tế."
+        resolve: "Cập nhật mã ứng dụng/interceptor để kiểm tra lỗi nghiệp vụ trong response và chủ động gọi `span.setStatus(StatusCode.ERROR, ...)` kèm thuộc tính mô tả lỗi (như `app.error_code`) ngay cả khi HTTP trả `200`, hoặc chuẩn hóa dùng đúng mã trạng thái giao thức cho các lỗi kỹ thuật. Áp dụng cho các API RPC/GraphQL gói lỗi trong HTTP 200."
+        knowledge: "Theo quy ước OpenTelemetry, mã HTTP 2xx không tự đánh dấu lỗi cho server span; chỉ dựa vào mã trạng thái HTTP < 500 làm dashboard APM đánh giá thấp hơn thực tế tỷ lệ giao dịch thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng gRPC trả status RESOURCE_EXHAUSTED nhưng instrumentation chỉ đánh giá HTTP status của transport; trace không đánh dấu lỗi và nhóm SRE bỏ sót sự cố quota ở backend."
+        resolve: "Bật instrumentation chuẩn cho gRPC (kiểm tra trailer `grpc-status` và gắn `rpc.grpc.status_code`) để ánh xạ các mã lỗi server/quota như `RESOURCE_EXHAUSTED`, `UNAVAILABLE`, `INTERNAL` sang span status `ERROR` thay vì chỉ nhìn mã HTTP/2 `200` của tầng vận chuyển. Áp dụng cho mọi dịch vụ giao tiếp qua gRPC."
+        knowledge: "gRPC vận hành trên HTTP/2 và thường trả về mã vận chuyển HTTP `200 OK` ngay cả khi lời gọi RPC thất bại ở tầng ứng dụng với `grpc-status` khác `0`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service nhận request qua reverse proxy và tạo span server với URL nội bộ; thuộc tính host và route không phản ánh endpoint khách gọi, khiến dashboard theo endpoint công khai không thể phân tích đúng."
+        resolve: "Cấu hình instrumentation đọc các header chuyển tiếp chuẩn từ reverse proxy tin cậy (`Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`) và đảm bảo framework gắn `http.route` theo route công khai thay vì đường dẫn nội bộ sau rewrite. Chỉ tin cậy header chuyển tiếp khi đến từ proxy nội bộ được xác thực."
+        knowledge: "Reverse proxy viết lại URL và Host khi chuyển tiếp vào upstream nội bộ; nếu không khôi phục thông tin gốc hoặc ánh xạ `http.route` chuẩn, dashboard theo endpoint công khai sẽ bị sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm gắn user_id và order_id vào span name để tìm kiếm nhanh; mỗi giao dịch tạo một tên span khác nhau, làm aggregation bị phân mảnh và chi phí index tăng cao."
+        resolve: "Đặt `span.name` theo tên thao tác có cardinality thấp (như `process_order`), còn `user_id` (đã ẩn danh nếu cần) và `order_id` đưa vào lưu dưới dạng **span attributes** riêng biệt để hỗ trợ lọc tìm kiếm khi cần. Áp dụng cho mọi custom span nghiệp vụ."
+        knowledge: "Tên span được dùng để tổng hợp metric, vẽ biểu đồ phân bố độ trễ và đánh chỉ mục thao tác; chèn ID giao dịch duy nhất vào `span.name` làm bùng nổ cardinality và phân mảnh hoàn toàn thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API có route /orders/{id} nhưng instrumentation ghi path chứa từng order ID; cardinality span name và resource attributes tăng mạnh sau chiến dịch bán hàng, làm truy vấn latency theo route khó sử dụng."
+        resolve: "Lấy mẫu route dạng template từ framework routing (ví dụ `GET /orders/{id}`) làm `http.route` và `span.name`, không đưa giá trị `order_id` cụ thể vào tên span hay resource attributes; với gateway tùy chỉnh, cấu hình chuẩn hóa tham số đường dẫn thành placeholder trước khi ghi span. Áp dụng cho mọi REST API có tham số trên URL."
+        knowledge: "Gắn path thô chứa ID giao dịch vào `span.name` hoặc `resource` tạo ra hàng triệu chuỗi định danh duy nhất sau chiến dịch lớn, làm quá tải bộ nhớ tổng hợp và chi phí index backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service tạo span thủ công trong một thư viện được gọi từ nhiều ứng dụng nhưng không ghi instrumentation scope; đội observability không phân biệt được span đến từ phiên bản thư viện nào khi hành vi thay đổi."
+        resolve: "Khởi tạo `Tracer` trong thư viện dùng chung bằng tên gói và phiên bản cụ thể qua `openTelemetry.getTracer(\"com.company.lib-name\", \"1.2.3\")` (lấy tự động từ metadata build/manifest) thay vì dùng tên mặc định hoặc không khai báo phiên bản. Áp dụng khi phát triển SDK/thư viện nội bộ dùng chung."
+        knowledge: "`InstrumentationScope` (`scope.name`, `scope.version`) cho phép backend và kỹ sư nhận diện chính xác thư viện nào cùng phiên bản nào đã sinh ra span khi hành vi thay đổi giữa các bản cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng Java dùng nhiều tracer provider do hai thư viện khởi tạo độc lập; một số span được export từ provider thứ nhất, số khác từ provider thứ hai và không cùng trace context dù xử lý thuộc cùng request."
+        resolve: "Khởi tạo duy nhất một `OpenTelemetrySdk` và đăng ký qua `GlobalOpenTelemetry` tại tầng bootstrap của ứng dụng; các thư viện thành phần phải nhận `OpenTelemetry` qua dependency injection hoặc gọi `GlobalOpenTelemetry.get()` thay vì tự build thêm `SdkTracerProvider`. Áp dụng để thống nhất pipeline xuất dữ liệu."
+        knowledge: "Hai `TracerProvider` độc lập vận hành bộ cấu hình propagator, sampler và exporter tách rời, khiến các span của cùng một request có thể bị xuất sang đích khác nhau hoặc mất đồng bộ quyết định lấy mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đội phát triển khởi tạo OpenTelemetry SDK trong static initializer trước khi cấu hình resource attributes; service.name mặc định được gắn vào các span đầu tiên và không thể sửa lại sau khi ứng dụng khởi động."
+        resolve: "Trì hoãn việc khởi tạo `OpenTelemetrySdk` sang giai đoạn bootstrap chính của ứng dụng sau khi đã đọc đầy đủ biến môi trường và cấu hình (`OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`), tránh gọi khởi tạo SDK sớm bên trong các khối `static {}` trước lúc cấu hình sẵn sàng. Áp dụng cho ứng dụng Java khởi động qua SDK code."
+        knowledge: "`Resource` gắn vào `SdkTracerProvider` là bất biến ngay tại thời điểm khởi tạo; thay đổi cấu hình `service.name` sau khi provider đã build không có hiệu lực lên các span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một service chạy trên Kubernetes có nhiều replica nhưng tất cả dùng cùng service.name và không có deployment.environment; trace từ staging và production bị gộp vào cùng dịch vụ trong giao diện phân tích."
+        resolve: "Khai báo tường minh cả `service.name` và `deployment.environment.name` (hoặc `deployment.environment`) qua `OTEL_RESOURCE_ATTRIBUTES` riêng cho từng namespace/cluster (`staging` vs `production`), hoặc dùng `resource` processor trên Collector từng cụm để gắn nhãn môi trường bắt buộc. Áp dụng trên cụm đa môi trường."
+        knowledge: "Backend APM phân tách các dịch vụ trùng tên ở nhiều môi trường dựa vào thuộc tính `deployment.environment`; thiếu trường này làm dữ liệu staging và production bị trộn chung vào cùng biểu đồ độ trễ và lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống dùng service.name lấy từ tên pod có hậu tố ngẫu nhiên; sau mỗi rollout, Datadog hoặc Jaeger hiển thị một service mới và xu hướng độ trễ dài hạn bị chia thành nhiều thực thể."
+        resolve: "Cố định `service.name` theo tên logic của dịch vụ (tên Deployment/ứng dụng như `checkout-service`), còn tên pod có hậu tố ngẫu nhiên đưa vào `k8s.pod.name` và `service.instance.id`. Áp dụng theo quy ước Resource Semantic Conventions trên Kubernetes."
+        knowledge: "Dùng tên pod ngẫu nhiên làm `service.name` khiến mỗi lần rollout tạo ra một thực thể dịch vụ mới trên Jaeger/Datadog, cắt đứt biểu đồ xu hướng độ trễ dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nhóm muốn so sánh latency giữa các phiên bản Java nhưng resource attribute service.version không được gắn ở một số pod; trace không thể lọc chính xác bản phát hành gây ra regression."
+        resolve: "Tự động truyền phiên bản ứng dụng vào `service.version` qua biến môi trường/Kubernetes Downward API trong pipeline CI/CD (ví dụ `OTEL_RESOURCE_ATTRIBUTES=\"service.version=$(VERSION)\"`) và kiểm tra bắt buộc thuộc tính này trong deployment manifest. Áp dụng để theo dõi hồi quy theo bản phát hành."
+        knowledge: "`service.version` là thuộc tính chuẩn giúp lọc và so sánh latency/error rate giữa phiên bản mới (canary) và phiên bản cũ trên cùng một dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng ghi span status ERROR nhưng không đặt exception.type hoặc exception.message; trace được đánh dấu lỗi nhưng người trực phải mở log ở nơi khác để biết loại exception và nguyên nhân cụ thể."
+        resolve: "Gọi `span.recordException(ex)` đi kèm `span.setStatus(StatusCode.ERROR, ex.getMessage())` ở các điểm xử lý ngoại lệ (hoặc gắn `error.type` và mô tả ngắn cho lỗi logic), đảm bảo mọi span lỗi đều tự mang loại exception và thông điệp nguyên nhân. Áp dụng cho mọi khối xử lý lỗi."
+        knowledge: "`StatusCode.ERROR` chỉ đánh dấu trạng thái thất bại chung; chi tiết kỹ thuật như `exception.type` và `exception.message` được lưu trong Span Event `exception` do `recordException` sinh ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nhóm thêm exception stack trace vào cả span attribute và span event; kích thước trace tăng mạnh, một số backend cắt payload và dữ liệu nhạy cảm trong thông báo lỗi bị lưu lặp."
+        resolve: "Chỉ ghi ngoại lệ qua một kênh chuẩn là `span.recordException(ex)` (trong Span Event `exception`) với giới hạn độ dài attribute (`OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT`), không sao chép thêm toàn bộ stack trace vào span attribute thường và che dữ liệu nhạy cảm ở Collector trước khi gửi. Áp dụng để kiểm soát kích thước span và quyền riêng tư."
+        knowledge: "Nhân bản stack trace vào cả span attribute lẫn span event làm tăng gấp đôi dung lượng payload, dễ vượt giới hạn gói tin của exporter/backend khiến phần dữ liệu khác bị cắt bỏ và lặp thông tin nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quan hệ Span (Parent-Child, Link, Kind), Batch và ngữ nghĩa lỗi"
+    cases:
+      - index: 0
+        situation: "Một hệ thống có request timeout tại gateway nhưng service backend tiếp tục xử lý; trace server span kết thúc muộn hơn client span và dashboard latency hiển thị hai con số khác nhau, khiến đội SRE cần hiểu thời điểm đo ở mỗi ranh giới."
+        resolve: "Phân tách hai góc nhìn khi đọc trace (client span đo thời gian chờ tới lúc gateway timeout, server span đo thời gian xử lý thực tế tới khi xong), đồng thời triển khai lan truyền deadline/cancellation từ gateway xuống backend để backend hủy tác vụ sớm khi client đã ngắt, kèm ghi nhận span event `cancelled`/`deadline_exceeded`. Áp dụng cho kiến trúc có timeout đa tầng."
+        knowledge: "Khi không truyền tín hiệu hủy bỏ (cancellation propagation), client span kết thúc sớm với lỗi timeout trong khi server span vẫn tiếp tục chạy cho tới khi hoàn tất công việc, dẫn đến hai con số duration khác nhau hoàn toàn hợp lý ở hai đầu ranh giới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng tạo span cho tác vụ chạy nền sau khi trả HTTP response; span nền được tạo không có link tới span request ban đầu và đội hỗ trợ không thể xác định tác vụ được kích hoạt bởi giao dịch nào."
+        resolve: "Trước khi chuyển sang tác vụ nền sau lúc trả HTTP response, lấy `SpanContext` của request gốc rồi khởi tạo root trace mới (`setNoParent()`) cho tác vụ nền và gắn **Span Link** (`addLink(requestSpanContext)`) trỏ ngược về request đã kích hoạt. Áp dụng cho các tác vụ bất đồng bộ chạy tách rời phản hồi HTTP."
+        knowledge: "Span Link mô hình hóa quan hệ kích hoạt nhân quả giữa hai đơn vị công việc có vòng đời thời gian độc lập mà không làm thời gian chờ của tác vụ nền cộng dồn vào độ trễ của request ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm dùng span link để nối công việc được kích hoạt từ nhiều message nhưng dashboard chỉ hiển thị cây parent-child; nhân viên trực tưởng các message là tác vụ độc lập và bỏ qua quan hệ nhân quả."
+        resolve: "Kiểm tra mục hiển thị Links trong backend tracing (nhiều UI như Jaeger/Tempo/Grafana tách phần Span Links riêng khỏi cây parent-child để điều hướng chéo trace), đồng thời ghi thêm khóa `linked_trace_ids` hoặc `batch_correlation_id` vào attribute/log để đội trực tìm kiếm dễ dàng khi UI chưa vẽ liên kết trực quan. Áp dụng cho xử lý bất đồng bộ hoặc fan-in."
+        knowledge: "Cây `parent-child` chỉ biểu diễn được quan hệ một cha – nhiều con trong cùng một trace, còn `Span Link` biểu diễn quan hệ nhiều cha hoặc xuyên trace nên thường được trình bày tách biệt với cấu trúc cây thác nước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nền tảng xử lý một batch gồm nhiều event từ các trace khác nhau; đội phát triển gắn cả batch dưới parent span của event đầu tiên, làm trace sai lệch quan hệ giữa các giao dịch."
+        resolve: "Khởi tạo span xử lý batch như một root span độc lập (`setNoParent()`), gắn **Span Link** tới `SpanContext` của tất cả các message nguồn nằm trong batch đó (và nếu tách xử lý từng item, có thể gắn link tương ứng lên từng item span), thay vì lấy trace của message đầu tiên làm cha cho cả batch. Áp dụng cho consumer đọc theo lô."
+        knowledge: "Gắn cả batch dưới parent span của message đầu tiên làm sai lệch quan hệ nhân quả và đẩy toàn bộ chi phí xử lý của các giao dịch khác vào cây trace của duy nhất giao dịch thứ nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service gọi song song ba backend và dùng một span chung cho toàn bộ fan-out; khi một backend chậm, trace không thể tách thời gian từng lời gọi để xác định dependency nào làm p99 tăng."
+        resolve: "Tạo ba `SpanKind.CLIENT` span con độc lập cho từng lời gọi tới ba backend song song (kèm truyền đúng parent context vào mỗi luồng bất đồng bộ), bọc bên ngoài bởi một span tổng hợp tùy chọn để vừa nhìn được tổng thời gian fan-out vừa định vị chính xác nhánh backend nào làm tăng p99. Áp dụng cho mọi mẫu gọi song song (scatter-gather)."
+        knowledge: "Thời lượng của thao tác gọi song song bị chi phối bởi nhánh chậm nhất; gom ba lời gọi vào một span chung che mất ranh giới thời gian riêng của từng dependency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm sử dụng span kind INTERNAL cho cả HTTP server và client; service map không nhận diện đúng quan hệ gọi giữa các service và các báo cáo dependency thiếu dữ liệu."
+        resolve: "Gắn đúng `SpanKind` cho từng vai trò: `SERVER` cho điểm nhận HTTP/gRPC, `CLIENT` cho lời gọi outbound tới service/DB/cache, `PRODUCER`/`CONSUMER` cho hàng đợi thông điệp, và chỉ dùng `INTERNAL` cho bước xử lý nội bộ trong cùng tiến trình. Áp dụng cho toàn bộ instrumentation thủ công và tự động."
+        knowledge: "Các công cụ phân tích APM xây dựng Service Map và đo lưu lượng/lỗi giữa các dịch vụ bằng cách ghép cặp `CLIENT`–`SERVER` hoặc `PRODUCER`–`CONSUMER`; gán `INTERNAL` làm các cạnh kết nối biến mất khỏi bản đồ phụ thuộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng Java khởi tạo span trong constructor của singleton service; span tồn tại lâu hơn request và các thao tác đồng thời ghi event vào cùng một span, làm dữ liệu trace của nhiều người dùng bị trộn."
+        resolve: "Không lưu đối tượng `Span` trong trường của lớp singleton; chỉ giữ `Tracer` (stateless và thread-safe) làm biến thành viên, còn mỗi request hoặc thao tác nghiệp vụ phải tạo, kích hoạt `Scope` và đóng `Span` cục bộ trong phạm vi thực thi của chính yêu cầu đó. Áp dụng cho mọi dịch vụ đa luồng."
+        knowledge: "`Span` là đối tượng mang trạng thái và thời gian sống gắn với một tác vụ cụ thể; dùng chung một `Span` trong singleton gây tranh chấp luồng, trộn dữ liệu của nhiều khách hàng và không bao giờ đóng đúng thời điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một service ghi exception vào span rồi bắt lỗi và retry thành công; span cuối vẫn mang status ERROR dù giao dịch hoàn tất, khiến error rate APM cao hơn số giao dịch thất bại."
+        resolve: "Ghi lại lỗi của từng lần thử thất bại ở cấp span `CLIENT` con tương ứng (hoặc Span Event ghi chi tiết lần thử lỗi), còn ở span nghiệp vụ bao ngoài chỉ đặt `StatusCode.OK` (hoặc giữ `UNSET`) nếu quy trình retry đã phục hồi và trả kết quả thành công cuối cùng. Áp dụng để tỷ lệ lỗi APM phản ánh đúng tác động tới người dùng."
+        knowledge: "Nếu đặt `StatusCode.ERROR` trực tiếp trên span cha ngay ở lần thử đầu rồi không cập nhật lại khi retry thành công, dashboard tổng hợp theo span sẽ tính sai cả giao dịch thành công vào tỷ lệ lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một API trả 404 hợp lệ khi người dùng tìm đơn hàng không tồn tại; instrumentation đánh mọi mã 4xx là lỗi và tạo cảnh báo quá nhiều cho hành vi nghiệp vụ bình thường."
+        resolve: "Áp dụng đúng quy ước HTTP Semantic Conventions của OpenTelemetry: trên **server span**, chỉ đặt `StatusCode.ERROR` cho các mã `5xx` và giữ `UNSET` cho mã `4xx` hợp lệ về mặt nghiệp vụ (như `404` không tìm thấy đơn hàng); chỉ đánh giá lỗi `4xx` ở phía client gọi sai hoặc qua alert riêng nếu tỷ lệ 4xx bất thường tăng đột biến. Áp dụng cho API REST."
+        knowledge: "Phản hồi `404` hoặc `400` ở server phản ánh dữ liệu đầu vào hoặc trạng thái tìm kiếm từ phía client chứ không phải lỗi vận hành của máy chủ, nên đánh dấu `ERROR` cho mọi `4xx` tạo nhiều cảnh báo giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một nhóm cấu hình span status dựa trên HTTP response nhưng bỏ qua lỗi xảy ra trong callback sau khi response đã gửi; trace request báo thành công trong khi tác vụ xử lý đơn thất bại."
+        resolve: "Nếu xử lý đơn bắt buộc xong mới thành công thì thực hiện đồng bộ trước khi chốt HTTP response; nếu cố ý chạy callback sau khi đã trả response, tách callback thành tác vụ nền có Span Link về request gốc và gắn `StatusCode.ERROR` cùng cảnh báo riêng trên span của callback khi thất bại. Áp dụng cho xử lý bất đồng bộ sau phản hồi."
+        knowledge: "Server span chốt trạng thái và gọi `end()` ngay lúc gửi xong HTTP response; mọi ngoại lệ xảy ra sau đó trong callback bất đồng bộ không thể cập nhật ngược lại span đã đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đo lường chính xác các chặng I/O (Pool, DNS/TLS, Cache, Streaming)"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dùng JDBC connection pool và instrument span database nhưng không phân biệt thời gian chờ lấy connection với thời gian query; nhóm SRE nhầm nghẽn pool thành truy vấn SQL chậm."
+        resolve: "Bật instrumentation cho lớp connection pool (như HikariCP trong Java agent hoặc tạo span riêng quanh thao tác `getConnection()` tách biệt với span thực thi SQL), kết hợp theo dõi metric `db.client.connections.wait_time` và số kết nối pending. Áp dụng để phân biệt nghẽn pool ở app với slow query tại database."
+        knowledge: "Gộp cả bước chờ mượn kết nối từ pool và bước chạy câu lệnh SQL vào một span duy nhất khiến thời gian cạn kiệt pool bị nhận diện nhầm thành hiệu năng truy vấn database chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service thực hiện DNS lookup và TLS handshake trước khi gọi đối tác nhưng HTTP client span chỉ ghi tổng thời gian request; đội vận hành không biết latency tăng nằm ở phân giải tên, thiết lập kết nối hay xử lý từ xa."
+        resolve: "Bật các hook chi tiết pha kết nối trên thư viện HTTP client (như `EventListener` của OkHttp/Apache HttpClient hoặc cấu hình theo dõi DNS/Connect/TLS trong OTel agent khi cần điều tra sâu) để ghi nhận span con hoặc Span Events cho `dns_lookup`, `tcp_connect`, `tls_handshake` và `ttfb`. Chỉ bật chi tiết ở mức cần thiết để tránh phình số span."
+        knowledge: "Thời lượng tổng của một HTTP client span cộng gộp nhiều bước tuần tự từ phân giải DNS, bắt tay TCP/TLS cho tới xử lý từ xa; thiếu ranh giới từng pha khiến không thể xác định nghẽn ở tầng mạng hay máy chủ đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java sử dụng thư viện HTTP có connection pooling; span client chỉ tạo khi gửi request và không thể hiện thời gian chờ connection pool, khiến một nút thắt quan trọng không được phát hiện."
+        resolve: "Mở span (hoặc ghi pha `connection_acquire` riêng) bao từ thời điểm ứng dụng gọi vào HTTP client trước bước mượn kết nối từ pool, kết hợp theo dõi metric độ dài hàng đợi và số kết nối hoạt động của HTTP connection pool (`http.client.connections`). Áp dụng khi nghi ngờ nghẽn giới hạn kết nối trên mỗi route."
+        knowledge: "Nếu instrumentation chỉ gắn tại interceptor gửi gói tin ra socket, toàn bộ thời gian request phải xếp hàng chờ một kết nối rảnh trong pool nội bộ sẽ không xuất hiện trên trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm instrument database query và ghi nguyên tham số truy vấn vào span; thông tin cá nhân và dữ liệu tài khoản bị gửi sang backend tracing dù chỉ cần loại query và thời gian thực thi."
+        resolve: "Luôn dùng prepared statement với tham số tách rời (`?`), kích hoạt chế độ SQL sanitizer/obfuscation của OpenTelemetry SDK/agent và cấu hình bộ lọc redaction ở Collector để xóa/mask mọi tham số nhạy cảm còn sót lại trước khi xuất sang backend. Áp dụng bắt buộc cho mọi instrumentation cơ sở dữ liệu."
+        knowledge: "Tham số cụ thể trong truy vấn SQL thường chứa email, số tài khoản hoặc PII; chuẩn hóa câu lệnh giữ lại mẫu query phục vụ tối ưu hiệu năng mà không làm rò rỉ dữ liệu người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service có cache hit và cache miss nhưng chỉ tạo span cho truy vấn database; trace của request cache hit không cho biết dữ liệu được lấy từ cache, khiến tỷ lệ cache và đường đi nghiệp vụ khó giải thích."
+        resolve: "Tạo span gọn (hoặc gắn thuộc tính chuẩn `cache.hit=true/false` và `db.system=redis` lên span truy xuất tầng dữ liệu) cho cả nhánh cache hit lẫn cache miss (không ghi dữ liệu nhạy cảm vào tên key), kết hợp metric cache hit ratio nếu tần suất gọi in-memory quá dày. Áp dụng để nhìn rõ đường đi dữ liệu qua cache."
+        knowledge: "Chỉ gắn span khi cache miss tạo ra điểm mù trên các request cache hit, khiến kỹ sư không xác định được dữ liệu trả về đến từ cache cũ hay từ nguồn chính và khó giải thích biến động độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API xử lý upload file lớn và tạo span server cho toàn bộ thời gian truyền dữ liệu; thời gian truyền mạng chiếm phần lớn span nên nhóm phát triển nhầm cho rằng xử lý nghiệp vụ phía server bị chậm."
+        resolve: "Tách nhỏ cấu trúc span bên trong endpoint upload: tạo các span con riêng cho giai đoạn đọc stream/nhận tệp từ mạng (`request.body.read`), kiểm tra hợp lệ và bước xử lý lưu trữ backend, đồng thời gắn `http.request.body.size` vào attribute để phân tách thời gian truyền mạng của client khỏi tốc độ xử lý server."
+        knowledge: "Server span mở từ lúc nhận request đến khi hoàn tất phản hồi; với tệp dung lượng lớn trên mạng chậm, thời gian chờ client đẩy dữ liệu chiếm đa số thời lượng span dù CPU xử lý của server rất nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống streaming response giữ server span mở trong nhiều phút sau khi gửi header đầu tiên; dashboard latency tính tới lúc stream đóng thay vì thời gian phản hồi đầu tiên mà người dùng quan tâm."
+        resolve: "Ghi dấu mốc gửi byte/header phản hồi đầu tiên bằng một **Span Event** (như `http.response.first_byte`) và metric riêng cho TTFB, phân tách rõ với tổng thời gian duy trì kết nối stream (`stream.duration`) khi phân tích SLA trải nghiệm người dùng. Áp dụng cho API SSE, download lớn và streaming response."
+        knowledge: "Server span giữ mở suốt thời gian stream phản ánh độ dài phiên kết nối chứ không đo đúng độ trễ phản hồi đầu tiên (Time-To-First-Byte) mà người dùng cảm nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một service dùng gRPC streaming và tạo một span cho toàn bộ stream kéo dài hàng giờ; đội vận hành không thể phân tích độ trễ từng message và lỗi chỉ xuất hiện ở giữa phiên không được định vị rõ."
+        resolve: "Không giữ một span đơn lẻ mở hàng giờ cho toàn bộ gRPC stream; thay vào đó hãy tạo span ngắn gọn cho từng thông điệp hoặc tác vụ xử lý cụ thể trên stream (gắn `SpanLink` về span khởi tạo phiên stream nếu cần nối ngữ cảnh) để xuất dữ liệu liên tục và định vị rõ lỗi theo từng message."
+        knowledge: "Span chỉ được exporter gửi đi sau khi gọi `end()`; một span sống hàng giờ không xuất hiện kịp thời khi sự cố xảy ra giữa phiên, dễ tràn bộ nhớ event và không tách được độ trễ từng thông điệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Context Propagation qua Thread, Async, Reactive, Virtual Threads và Messaging"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java dùng CompletableFuture để gọi nhiều dependency; span của callback chạy trên common pool không giữ context gốc nên trace bị chia thành nhiều root sau khi đổi thread."
+        resolve: "Bọc executor truyền cho các phương thức `*Async(..., executor)` bằng `Context.taskWrapping(executor)`, hoặc bắt `Context parent = Context.current()` trước khi gọi bất đồng bộ và khôi phục `try (Scope s = parent.makeCurrent())` bên trong từng callback (hoặc bật Java auto-instrumentation agent). Áp dụng cho mọi xử lý `CompletableFuture` đa luồng."
+        knowledge: "`Context` mặc định lưu trên `ThreadLocal`; khi callback `CompletableFuture` chuyển sang luồng khác trong `ForkJoinPool.commonPool`, ngữ cảnh `ThreadLocal` bị mất nếu không được sao chép sang luồng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service sử dụng ExecutorService tùy chỉnh để xử lý ảnh sau request; context propagation chỉ được cài cho ForkJoinPool mặc định nên log và span trên executor riêng thiếu trace ID."
+        resolve: "Bọc toàn bộ `ExecutorService` và `ScheduledExecutorService` tùy chỉnh bằng `Context.taskWrapping(executor)` ngay khi khởi tạo bean/pool, để mọi tác vụ gửi vào đều tự động mang theo `Context` và giải phóng đúng cách sau khi chạy xong. Áp dụng cho mọi thread pool tự định nghĩa trong ứng dụng."
+        knowledge: "Lan truyền context tự động chỉ có hiệu lực trên các executor đã được bọc wrapper hoặc được agent instrument; các pool tùy chỉnh tạo thủ công không tự chuyển giao `ThreadLocal` từ luồng submit sang luồng thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm wrap Runnable để truyền OpenTelemetry Context nhưng quên đóng scope trong finally; thread pool tái sử dụng worker và request sau kế thừa span của request trước."
+        resolve: "Luôn đóng `Scope` trong cấu trúc `try (Scope scope = ctx.makeCurrent()) { ... }` (hoặc `finally { scope.close(); }`), ưu tiên dùng trực tiếp phương thức chuẩn `ctx.wrap(runnable)` của OpenTelemetry API vốn bảo đảm dọn dẹp an toàn kể cả khi ném ngoại lệ. Áp dụng bắt buộc cho mọi wrapper bất đồng bộ."
+        knowledge: "Trên thread pool tái sử dụng worker thread, quên `scope.close()` khiến `ThreadLocal` giữ lại span của request trước và làm request tiếp theo chạy trên cùng worker kế thừa nhầm parent context cũ (context leak)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng Spring dùng @Async để gửi email sau khi tạo đơn; tác vụ gửi email có trace mới không liên kết với request tạo đơn dù message được tạo trong cùng transaction."
+        resolve: "Cấu hình `TaskDecorator` (dùng `Context.current().wrap(...)`) trên `ThreadPoolTaskExecutor` phục vụ `@Async` (hoặc dùng OpenTelemetry Java agent), và cân nhắc tách trace riêng kèm **Span Link** về request tạo đơn nếu tác vụ gửi email chạy tách rời sau khi HTTP đã phản hồi. Áp dụng cho Spring `@Async`."
+        knowledge: "`@Async` đẩy lời gọi hàm sang `TaskExecutor` tách biệt; thiếu lớp `TaskDecorator` truyền `Context` làm mất hoàn toàn liên kết với trace tạo đơn ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service chạy ScheduledExecutorService để retry tác vụ thanh toán sau vài phút; context của request ban đầu được giữ trong task quá lâu và baggage chứa thông tin phiên đăng nhập đã hết hiệu lực."
+        resolve: "Không giữ `Scope`/parent-child của request ban đầu xuyên qua `ScheduledExecutorService` nhiều phút; thay vào đó truyền `SpanContext` gốc hoặc ID giao dịch để khởi tạo một root trace mới khi chạy lịch retry kèm **Span Link** về trace gốc, và loại bỏ `baggage` chứa thông tin phiên ngắn hạn. Áp dụng cho tác vụ trì hoãn dài hạn."
+        knowledge: "Kế thừa trực tiếp parent context từ request cũ vào tác vụ chạy trễ vài phút làm kéo dài sai lệch tổng thời lượng trace gốc và mang theo thông tin phiên `baggage` đã hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng Reactor chuyển scheduler qua publishOn và subscribeOn; trace ở controller đầy đủ nhưng các operator sau khi đổi scheduler không còn context và span không liên kết với request."
+        resolve: "Kích hoạt cơ chế lan truyền context tự động của Reactor (`Hooks.enableAutomaticContextPropagation()` kết hợp thư viện `micrometer-context-propagation` và cấu hình OpenTelemetry Reactive / Java agent), đồng thời lưu dữ liệu tương quan trong Reactor `ContextView` thay vì `ThreadLocal`. Áp dụng cho Spring WebFlux / Project Reactor."
+        knowledge: "Các operator `publishOn`/`subscribeOn` chuyển đổi giữa nhiều event-loop thread; mô hình `ThreadLocal` truyền thống bị đứt đoạn tại mỗi điểm chuyển scheduler nếu không có hook đồng bộ context của Reactor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm dùng ThreadLocal để lưu trace ID trong ứng dụng reactive; các signal chạy trên nhiều thread làm log mang trace ID rỗng hoặc của request khác."
+        resolve: "Loại bỏ việc lưu `trace_id` thủ công qua `ThreadLocal` trong mã nguồn reactive; sử dụng cơ chế context propagation tích hợp của Reactor/OpenTelemetry đồng bộ tự động vào MDC quanh mỗi `Signal`, hoặc đọc trực tiếp từ `ContextView` khi ghi log. Áp dụng để chấm dứt tình trạng lẫn `trace_id` trong ứng dụng non-blocking."
+        knowledge: "Một event-loop thread phục vụ xen kẽ nhiều luồng reactive đồng thời; `ThreadLocal` bám theo thread vật lý chứ không bám theo vòng đời request reactive nên dễ đọc nhầm `trace_id` của người dùng khác hoặc giá trị rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng dùng parallel stream để xử lý danh sách đơn hàng; span tạo bên trong worker thread không có parent và cây trace không thể hiện các nhánh xử lý song song."
+        resolve: "Thay `parallelStream()` bằng `ExecutorService` đã được bọc `Context.taskWrapping` để kiểm soát rõ concurrency và context propagation, hoặc chụp `Context parent = Context.current()` bên ngoài và mở `try (Scope s = parent.makeCurrent())` trong từng bước xử lý phần tử của stream. Áp dụng khi xử lý song song danh sách có tạo span con."
+        knowledge: "`parallelStream()` chạy các nhánh trên `ForkJoinPool.commonPool()`; các worker thread của common pool không tự động kế thừa context của luồng gọi nếu không có lớp truyền tải ngữ cảnh hoặc agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một service dùng virtual threads sau khi nâng cấp Java nhưng thư viện tracing tự viết giả định context gắn cố định với thread pool; correlation ID mất ở một số tác vụ khi chuyển sang virtual thread."
+        resolve: "Thay thế cơ chế theo dõi context tự viết bám theo kích thước thread pool bằng OpenTelemetry Java SDK/agent phiên bản hỗ trợ Virtual Threads (hoặc trên Java 21+ ưu tiên `ScopedValue` / cơ chế không giữ cache nặng trên `ThreadLocal` gắn vĩnh viễn vào thread). Áp dụng khi di trú ứng dụng sang Java Virtual Threads."
+        knowledge: "Virtual threads được tạo và hủy liên tục với số lượng rất lớn thay vì tái sử dụng cố định như platform thread pool; các thư viện tự viết dựa vào nhận diện worker pool cố định sẽ làm mất correlation ID hoặc rò rỉ bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng gửi message vào Kafka rồi consumer xử lý sau vài phút; producer trace và consumer trace độc lập vì traceparent không được đưa vào message headers."
+        resolve: "Cấu hình producer inject W3C `traceparent`/`tracestate` vào `ProducerRecord.headers()` bằng `TextMapPropagator`, và tại consumer extract header từ `ConsumerRecord.headers()` để tạo span `CONSUMER` (gắn quan hệ parent-child hoặc **Span Link** về `SpanContext` của producer tùy kiến trúc batch/trễ). Áp dụng cho hệ thống bất đồng bộ qua Kafka."
+        knowledge: "Khác với HTTP, Kafka không tự vận chuyển ngữ cảnh trace nếu không truyền rõ qua metadata `Headers` của bản ghi; thiếu inject/extract làm producer và consumer trở thành hai trace tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nhóm truyền trace ID trong payload JSON thay vì header chuẩn; consumer đọc payload nhưng một hệ thống trung gian chỉ chuyển headers nên context bị mất sau khi message đi qua broker."
+        resolve: "Chuyển sang truyền `traceparent` và `tracestate` qua **Message Headers** theo chuẩn OpenTelemetry Messaging thay vì chỉ đặt trong body JSON (chỉ đọc payload làm fallback khi bắt buộc tích hợp hệ thống cũ), để tương thích qua các lớp broker/router trung gian. Áp dụng cho mọi giao tiếp event-driven."
+        knowledge: "Các thành phần trung gian và thư viện instrumentation chuẩn đọc và chuyển tiếp ngữ cảnh từ message headers mà không giải mã nội dung JSON nghiệp vụ bên trong payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một consumer Kafka nhận batch chứa nhiều message từ các request khác nhau; chỉ một context hiện hành được dùng cho cả batch và log của từng message bị gắn trace ID của message đầu."
+        resolve: "Trong consumer xử lý batch, thực hiện `extract` context riêng cho từng `ConsumerRecord`: tạo span `process` riêng cho mỗi message (kèm Span Link hoặc parent context của chính message đó) và mở/đóng `try (Scope s = msgSpan.makeCurrent())` cho từng vòng lặp xử lý message thay vì giữ chung một `Scope` cho cả batch. Áp dụng cho Kafka batch listener."
+        knowledge: "Sử dụng duy nhất một `Scope` bao ngoài vòng lặp batch khiến mọi bản ghi log và span con phát sinh cho toàn bộ danh sách message đều mang `trace_id` của phần tử đầu hoặc batch span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một dịch vụ RabbitMQ retry message qua dead-letter queue; message được chuyển sang queue mới nhưng trace context không được giữ, khiến trace dừng ở lần xử lý đầu tiên."
+        resolve: "Bảo đảm luồng chuyển qua Dead-Letter Queue / retry queue của RabbitMQ giữ nguyên toàn bộ AMQP `headers` (chứa `traceparent`), và khi ứng dụng tự đọc republish lại sang retry queue phải trích xuất context gốc gắn Span Link (hoặc inject lại `traceparent` cùng thuộc tính `messaging.retry.attempt`). Áp dụng cho cơ chế retry DLQ trên RabbitMQ."
+        knowledge: "Nếu ứng dụng tự tiêu thụ message lỗi rồi tạo message mới đẩy sang retry queue mà không sao chép hoặc inject lại AMQP headers, ngữ cảnh `traceparent` bị rơi mất ngay sau lần thử đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một ứng dụng dùng SQS và visibility timeout để retry message; mỗi lần nhận lại message tạo root trace mới, không có link hoặc metadata để xem các attempt thuộc cùng một công việc."
+        resolve: "Giữ `traceparent` trong `MessageAttributes` của SQS xuyên suốt các lần retry; khi consumer nhận lại message sau `VisibilityTimeout`, extract `traceparent` từ `MessageAttributes` để tạo span xử lý liên kết (qua **Span Link** hoặc cùng trace gốc) và ghi thuộc tính `ApproximateReceiveCount` cùng `messaging.message.id` để phân biệt từng attempt. Áp dụng cho SQS worker."
+        knowledge: "Retry qua `VisibilityTimeout` của SQS gửi lại chính thông điệp ban đầu mà không tự động nối lịch sử các lần nhận trước; thiếu bảo toàn `MessageAttributes` và đếm attempt khiến mỗi lần thử trông như một root trace rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một webhook nhận traceparent từ đối tác bên ngoài; nhóm phát triển tin hoàn toàn trace ID do client gửi và cho phép metadata không hợp lệ ảnh hưởng trace nội bộ, khiến ranh giới tin cậy chưa được xác định."
+        resolve: "Thiết lập ranh giới tin cậy tại webhook ingress: xác thực cú pháp `traceparent` từ đối tác, không kế thừa làm parent trực tiếp mà tạo **root trace nội bộ mới** (`setNoParent()`) kèm **Span Link** trỏ tới `SpanContext` hợp lệ của đối tác (đồng thời loại bỏ `tracestate`/`baggage` chưa được tin cậy). Áp dụng cho mọi cổng tiếp nhận lưu lượng từ bên ngoài."
+        knowledge: "Tin tưởng trực tiếp `traceparent` bên ngoài cho phép đối tác kiểm soát `trace_id`, cờ `sampled` (ép hệ thống lưu toàn bộ trace) hoặc làm nhiễu cấu trúc cây trace nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chuẩn Propagation (W3C, B3), Baggage, MDC và tương quan Telemetry"
+    cases:
+      - index: 0
+        situation: "Một gateway nhận W3C traceparent và tracestate nhưng service Java chỉ trích xuất định dạng B3; request thành công nhưng trace bị tách tại ranh giới giữa hai thư viện instrumentation."
+        resolve: "Cấu hình `CompositePropagator` (ví dụ `OTEL_PROPAGATORS=tracecontext,b3multi,baggage`) trên các service trong giai đoạn chuyển tiếp để đọc được cả header W3C lẫn B3, và đặt mục tiêu thống nhất toàn bộ fleet về chuẩn W3C Trace Context. Áp dụng khi tích hợp giữa các dịch vụ dùng chuẩn propagation khác nhau."
+        knowledge: "Chuẩn W3C dùng header `traceparent`/`tracestate` còn B3 dùng `X-B3-TraceId`/`X-B3-SpanId`; khi phía nhận chỉ hỗ trợ B3, nó bỏ qua header W3C và khởi tạo trace mới làm gãy chuỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một proxy xóa header traceparent vì cấu hình allowlist chưa cập nhật; backend tự tạo trace mới và đội SRE không nhận ra propagation bị đứt cho tới khi điều tra sự cố xuyên service."
+        resolve: "Cập nhật cấu hình allowlist header trên API Gateway/proxy cho phép truyền qua `traceparent`, `tracestate` và `baggage` (có kiểm soát tin cậy tại biên ngoài), đồng thời thiết lập bài kiểm tra synthetic propagation định kỳ để phát hiện sớm trường hợp tạo root span bất thường phía sau proxy. Áp dụng khi triển khai proxy bảo mật."
+        knowledge: "Proxy loại bỏ header lạ không gây lỗi HTTP nên lưu lượng vẫn thành công bình thường, nhưng làm service phía sau tự tạo `trace_id` mới khiến việc truy vết xuyên dịch vụ đứt đoạn âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service tự tạo traceparent mới cho outbound call thay vì inject context hiện hành; mỗi dependency có trace riêng và service map không thể dựng đúng chuỗi request."
+        resolve: "Xóa bỏ đoạn code tự sinh ngẫu nhiên `traceparent` cho request đi; thay bằng `TextMapPropagator.inject(Context.current(), headers, setter)` trên client span đang kích hoạt trong `Scope` (hoặc sử dụng auto-instrumentation HTTP client chuẩn). Áp dụng để nối đúng quan hệ cha-con tới mọi dependency."
+        knowledge: "Lan truyền ngữ cảnh đúng yêu cầu truyền tiếp `trace_id` của request hiện hành cùng `span_id` của client span làm `parent-id` cho bên nhận; tự tạo ID mới cắt rời toàn bộ cây phụ thuộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống chuyển từ B3 sang W3C Trace Context nhưng một số mobile client vẫn gửi header cũ; backend ưu tiên sai propagator và tạo trace mới cho một phần lưu lượng."
+        resolve: "Cấu hình `CompositePropagator` hỗ trợ trích xuất fallback (đọc `tracecontext` trước, nếu thiếu mới đọc `b3` từ mobile client cũ), đồng thời inject cả hai định dạng ở tầng nội bộ cho đến khi tất cả phiên bản ứng dụng di động cũ được nâng cấp xong. Áp dụng cho quá trình chuyển đổi chuẩn propagation không gián đoạn."
+        knowledge: "Thứ tự ưu tiên và cơ chế fallback của `CompositePropagator` quyết định khả năng đọc đúng ngữ cảnh khi lưu lượng đầu vào chứa lẫn lộn header B3 cũ và W3C mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm dùng tracestate để truyền metadata của nhà cung cấp tracing; proxy cắt bớt header dài và các thông tin vendor-specific biến mất dù traceparent vẫn hợp lệ."
+        resolve: "Giữ nội dung `tracestate` gọn nhẹ (loại bỏ các khóa vendor cũ không còn dùng tại gateway theo khuyến nghị giới hạn mục của W3C) và nới giới hạn kích thước header trên proxy nội bộ đủ chứa `tracestate` hợp lệ. Áp dụng khi truyền đa hệ thống có nhiều vendor metadata."
+        knowledge: "W3C cho phép giữ `traceparent` độc lập với `tracestate`; khi proxy cắt bớt `tracestate` vượt ngưỡng độ dài, cây trace vẫn nối được nhưng metadata riêng của nhà cung cấp hoặc chính sách sampling bị mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng ghi traceparent từ request vào log nhưng không xác thực định dạng trước khi ghi; header rất dài từ client làm log phình và tăng nguy cơ lạm dụng tài nguyên."
+        resolve: "Không ghi trực tiếp chuỗi header `traceparent` thô từ client vào log; hãy để `W3CTraceContextPropagator` xác thực định dạng trước và chỉ trích xuất `trace_id`/`span_id` hợp lệ từ `SpanContext` vào MDC/log, kết hợp giới hạn kích thước header ở ingress. Áp dụng để bảo vệ log khỏi dữ liệu rác hoặc tấn công lạm dụng."
+        knowledge: "Header HTTP từ bên ngoài là đầu vào không đáng tin cậy; ghi thẳng chuỗi chưa kiểm tra hợp lệ vào log tạo rủi ro phình dung lượng log và log injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức dùng baggage để truyền tenant, region và experiment ID; một service trung gian không propagate baggage nên các span cuối không có metadata cần cho phân tích theo tenant."
+        resolve: "Bật đồng bộ `W3CBaggagePropagator` (`OTEL_PROPAGATORS=tracecontext,baggage`) trên tất cả các service trong đường đi — kể cả các service trung gian không trực tiếp đọc giá trị baggage — và kiểm thử tích hợp bảo đảm header `baggage` đi xuyên suốt chuỗi gọi. Áp dụng khi dùng baggage cho phân tích theo tenant/experiment."
+        knowledge: "`baggage` truyền tải từng chặng (hop-by-hop) qua HTTP header; chỉ cần một service ở giữa thiếu baggage propagator trong cấu hình SDK thì toàn bộ khóa baggage bị rơi mất ở các chặng sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm đưa email, số điện thoại và access token vào baggage để mọi service truy cập tiện lợi; các giá trị lan sang traces và log của nhiều backend, tạo rủi ro riêng tư vượt phạm vi mục đích quan sát."
+        resolve: "Loại bỏ ngay `email`, `phone` và `access_token` khỏi `baggage`; chỉ cho phép đưa các khóa vô hại có cardinality thấp (như `experiment_id`, `routing_hint`) và thêm rule chặn/xóa khóa nhạy cảm tại gateway cùng Collector processor trước khi xuất. Áp dụng bắt buộc cho tuân thủ quyền riêng tư."
+        knowledge: "`baggage` tự động lan truyền qua header tới mọi dịch vụ nội bộ lẫn đối tác gọi ra và thường được sao chép vào span/log, gây rò rỉ dữ liệu cá nhân và thông tin xác thực trên diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một gateway chấp nhận tenant_id trong baggage từ client rồi dùng nó để chọn sampling policy; người dùng có thể tự khai tenant VIP và làm tăng lượng trace được lưu ngoài dự toán."
+        resolve: "Xóa bỏ hoặc bỏ qua header `baggage` đến từ client bên ngoài tại API Gateway (untrusted edge stripping), chỉ trích xuất `tenant_id` và gói dịch vụ từ token xác thực phía server rồi mới khởi tạo `baggage` nội bộ tin cậy để điều khiển sampling. Áp dụng để chặn lạm dụng chính sách lấy mẫu."
+        knowledge: "Header HTTP do người dùng tự gửi có thể bị giả mạo; tin tưởng trực tiếp giá trị `baggage` từ client để bật sampling 100% tạo lỗ hổng tăng chi phí quan sát ngoài kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống truyền baggage có hàng chục khóa qua nhiều service; kích thước HTTP header vượt giới hạn ở gateway và request bị trả 431 dù nghiệp vụ không cần tất cả metadata đó."
+        resolve: "Giới hạn tập khóa truyền qua `baggage` ở mức tối giản các định danh cốt lõi (chuyển thông tin chi tiết vào cache/DB tra cứu theo `tenant_id`), thiết lập allowlist khóa được phép và giới hạn kích thước byte tại SDK/gateway để tránh phình header. Áp dụng khi tổng kích thước header vượt trần gateway gây HTTP 431."
+        knowledge: "Các khóa baggage được nối tiếp vào HTTP headers qua từng hop dịch vụ; tích tụ hàng chục khóa khiến tổng kích thước header vượt giới hạn bộ đệm của proxy/server (thường 8–16 KB) và làm request thất bại với lỗi 431."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nhóm dùng correlation ID và trace ID như cùng một giá trị trong mọi hệ thống; khi một tác vụ nền không có request cha, ID được tái sử dụng khiến các hoạt động độc lập bị ghép nhầm."
+        resolve: "Tách biệt `trace_id` (sinh mới cho mỗi luồng thực thi kỹ thuật độc lập) khỏi mã nghiệp vụ `correlation_id` (như `order_id` lưu ở span attribute để nhóm các workflow liên quan qua nhiều thời điểm, kết hợp Span Link khi nối tác vụ nối tiếp). Áp dụng để không làm méo timeline trace."
+        knowledge: "Tái sử dụng cùng một `trace_id` cho các tác vụ nền độc lập diễn ra cách xa nhau khiến hệ thống tracing ghép các giao dịch không liên quan thành một cây khổng lồ sai lệch độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng ghi trace ID trong MDC ở đầu request nhưng không dọn MDC khi exception; thread xử lý request tiếp theo mang trace ID cũ và log của hai khách hàng bị liên kết sai."
+        resolve: "Sử dụng bộ tích hợp MDC tự động của OpenTelemetry theo vòng đời `Scope` hoặc luôn bọc lệnh dọn dẹp `MDC.remove(\"trace_id\")` / `MDC.clear()` trong khối `finally` của filter/interceptor ngoài cùng xử lý request. Áp dụng cho mọi dịch vụ dùng thread pool."
+        knowledge: "MDC lưu trữ trên `ThreadLocal` của luồng xử lý; nếu ngoại lệ thoát qua đoạn xóa MDC không nằm trong `finally`, worker thread tái sử dụng sẽ mang `trace_id` của khách hàng trước sang request kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một service có trace propagation đúng nhưng logger không lấy trace_id và span_id từ context; đội hỗ trợ phải tìm log bằng timestamp và host, mất khả năng điều tra theo một trace cụ thể."
+        resolve: "Kích hoạt module log correlation / MDC bridge của OpenTelemetry cho framework logging đang dùng (Logback/Log4j2) hoặc dùng OTel Log Appender, đồng thời cập nhật mẫu log JSON xuất rõ trường `trace_id` và `span_id` từ `Span.current().getSpanContext()`. Áp dụng để nối trực tiếp log với trace."
+        knowledge: "Truyền context giữa các service chỉ tạo ra quan hệ span; logger cần có cầu nối đọc `Context.current()` lúc ghi từng dòng log thì hệ thống tìm kiếm log mới có `trace_id` để đối chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một nhóm cấu hình log correlation dùng trường traceId nhưng backend log search yêu cầu trace_id; trace và log đều có dữ liệu nhưng liên kết tự động trong giao diện không hoạt động."
+        resolve: "Chuẩn hóa tên khóa tương quan về đúng định dạng kỳ vọng của backend (sửa cấu hình logger xuất `trace_id` thay vì `traceId`, hoặc cấu hình ánh xạ tên trường trong log collector / derived fields trên giao diện tìm kiếm log-trace). Áp dụng khi dữ liệu có đủ nhưng nút nhảy từ log sang trace không hoạt động."
+        knowledge: "Liên kết tự động giữa log và trace trong UI (như Grafana, Kibana) dựa vào khớp chính xác tên trường và định dạng chuỗi ID đã khai báo trong cấu hình data source."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một tổ chức sử dụng trace ID làm nhãn metric để nối biểu đồ với trace; mỗi request tạo series mới và cardinality metrics tăng không kiểm soát, khiến hệ thống quan sát quá tải."
+        resolve: "Gỡ bỏ hoàn toàn nhãn `trace_id` khỏi mọi metric labels; thay thế bằng cơ chế **Exemplars** của OpenTelemetry/Prometheus để gắn mẫu `trace_id` vào các bucket histogram độ trễ mà không sinh time series mới. Áp dụng bắt buộc để bảo vệ hệ thống lưu trữ metric."
+        knowledge: "Mỗi giá trị duy nhất của label trên metric tạo ra một time series mới trong TSDB; dùng `trace_id` làm label gây bùng nổ cardinality không giới hạn làm tràn bộ nhớ Prometheus/Mimir."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một service muốn thêm exemplar trace ID vào histogram latency nhưng SDK metrics và tracing dùng context provider khác nhau; biểu đồ có latency nhưng không có liên kết tới trace mẫu."
+        resolve: "Khởi tạo cả `SdkTracerProvider` và `SdkMeterProvider` trong cùng một `OpenTelemetrySdk` chia sẻ chung `Context` mặc định, đảm bảo trace được đánh dấu `sampled` khi đo histogram (với `ExemplarFilter.traceBased()`) và bật lưu trữ exemplar ở Prometheus/Collector. Áp dụng để liên kết biểu đồ histogram với trace mẫu."
+        knowledge: "Exemplar tự động đọc `SpanContext` từ `Context.current()` lúc ghi giá trị metric; nếu hệ thống metric và tracing dùng provider/context storage tách rời hoặc span không được sample thì exemplar không được gắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Xuất dữ liệu OpenTelemetry (Exporter, Batch, Shutdown, Collector Queue)"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng tạo span trong code nhưng không có exporter được cấu hình; test unit thấy span object tồn tại nên nhóm tưởng tracing hoạt động, trong khi backend không nhận được dữ liệu nào."
+        resolve: "Cấu hình exporter OTLP (`OtlpGrpcSpanExporter` hoặc `OtlpHttpSpanExporter`) gắn vào `BatchSpanProcessor` của `SdkTracerProvider` (và kiểm tra `OTEL_TRACES_EXPORTER` không đặt là `none`), đồng thời dùng `InMemorySpanExporter` hoặc collector giả lập trong integration test để xác nhận dữ liệu thực sự được xuất. Áp dụng khi thiết lập SDK thủ công."
+        knowledge: "OpenTelemetry API cho phép tạo đối tượng `Span` hợp lệ trong bộ nhớ ngay cả khi không gắn exporter; do đó unit test chỉ kiểm tra span tồn tại không bảo đảm span được xuất ra backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một Java service export OTLP tới OpenTelemetry Collector nhưng dùng endpoint HTTP trong khi collector chỉ mở gRPC; Agent báo lỗi kết nối và trace không xuất hiện dù request ứng dụng thành công."
+        resolve: "Đồng bộ giao thức và cổng giữa ứng dụng và OpenTelemetry Collector: cấu hình `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` trỏ tới cổng `:4317` (hoặc cấu hình Collector bật thêm `otlp.protocols.http` ở cổng `:4318` nếu SDK dùng `http/protobuf`), rồi kiểm tra metric tiếp nhận trên Collector. Áp dụng khi kết nối OTLP báo lỗi handshake/connection."
+        knowledge: "OTLP định nghĩa hai giao thức riêng biệt: gRPC (cổng mặc định 4317) và HTTP/Protobuf (cổng mặc định 4318 với đường dẫn `/v1/traces`); lệch giao thức khiến exporter báo lỗi kết nối dù ứng dụng vẫn chạy bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm đặt timeout exporter ngắn hơn thời gian phản hồi bình thường của collector; batch spans bị retry và xuất hiện duplicate trace data khi backend xử lý chậm."
+        resolve: "Tăng `OTEL_EXPORTER_OTLP_TIMEOUT` cao hơn thời gian phản hồi P99 của Collector/backend (ví dụ 15–30 giây), tinh chỉnh kích thước batch và mở rộng năng lực Collector để giảm độ trễ xử lý thay vì để timeout ngắn gây retry trùng lặp. Áp dụng khi thấy span bị ghi trùng lúc backend chậm."
+        knowledge: "Khi exporter ngắt yêu cầu do timeout phía client trong lúc Collector đã nhận và đang xử lý batch, SDK thử gửi lại chính batch đó và tạo ra các span trùng lặp ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng bật BatchSpanProcessor nhưng shutdown hook không flush trước khi JVM thoát; các span của job ngắn hạn bị mất khi container kết thúc ngay sau khi xử lý xong."
+        resolve: "Đăng ký shutdown hook gọi tường minh `openTelemetrySdk.shutdown().join(...)` (hoặc `tracerProvider.forceFlush()`) trước khi tiến trình job ngắn hạn thoát, kết hợp `terminationGracePeriodSeconds` đủ dài; với CLI/job chạy cực ngắn có thể cân nhắc `SimpleSpanProcessor` nếu tải thấp. Áp dụng cho batch job và container vòng đời ngắn."
+        knowledge: "`BatchSpanProcessor` đệm span trong bộ nhớ và gửi theo chu kỳ bất đồng bộ; nếu JVM thoát trước khi bộ đệm kịp flush khi kết thúc job, các span cuối sẽ bị mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service serverless chỉ sống vài giây và export spans đồng bộ khi kết thúc; cold start và giới hạn thời gian shutdown khiến một số trace bị mất trước khi gửi hoàn tất."
+        resolve: "Triển khai OpenTelemetry Lambda Extension / local sidecar collector chạy cùng môi trường thực thi serverless để ứng dụng đẩy span qua localhost cực nhanh trước khi runtime đóng băng, kết hợp gọi `forceFlush()` với timeout ngắn gọn trước khi trả kết quả handler. Áp dụng cho kiến trúc FaaS/Serverless."
+        knowledge: "Hạ tầng serverless đóng băng (freeze) CPU và mạng ngay sau khi hàm trả phản hồi; xuất span đồng bộ trực tiếp qua mạng xa dễ vượt quá ngân sách thời gian tắt hoặc bị cắt ngang giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đội triển khai collector gateway có queue nhưng collector bị restart khi backend ngừng hoạt động; queue chỉ lưu trong bộ nhớ nên tất cả spans chưa gửi biến mất dù SDK đã export thành công."
+        resolve: "Kích hoạt **persistent queue** trên OpenTelemetry Collector (gắn `file_storage` extension vào `sending_queue.storage` trên PVC bền vững) để lưu trữ tạm các batch span trên đĩa khi backend ngừng hoạt động, kết hợp `memory_limiter` để tránh OOM khi queue tăng. Áp dụng cho tầng Collector Gateway production."
+        knowledge: "Hàng đợi `sending_queue` mặc định của exporter trên Collector chỉ lưu trong RAM; nếu pod collector restart trong lúc backend đích gián đoạn, toàn bộ span đang xếp hàng sẽ mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nền tảng có nhiều collector replica nhưng client dùng DNS round-robin; spans của cùng trace được phân tán đến nhiều gateway, làm tail sampling không có đủ dữ liệu của trace để quyết định."
+        resolve: "Triển khai Collector hai lớp với **Load Balancing Exporter** (`loadbalancing` exporter dùng `routing_key: traceID`) ở tầng đầu để băm nhất quán toàn bộ các span có cùng `trace_id` về đúng một pod Collector thực hiện tail sampling. Không dùng DNS round-robin trực tiếp trước tầng tail sampler."
+        knowledge: "Tail sampling yêu cầu tập hợp đủ tất cả span của cùng một `trace_id` trên cùng một bộ nhớ Collector trong cửa sổ chờ; DNS round-robin phân tán các span cùng trace sang nhiều replica khiến quyết định lấy mẫu sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Sampling (Head vs Tail), chính sách lấy mẫu, đồng hồ và Retention"
+    cases:
+      - index: 0
+        situation: "Một tổ chức cấu hình tail sampling giữ trace lỗi ở gateway nhưng SDK đã head-sample chỉ 10%; những trace bị bỏ ở SDK không bao giờ tới gateway để được giữ khi có lỗi."
+        resolve: "Cấu hình head sampler tại SDK thành `AlwaysOn` (100%) khi sử dụng tail-based sampling ở Collector gateway để mọi span đều đi tới tầng gateway trước khi lọc giữ trace lỗi/chậm và loại bỏ trace khỏe không cần thiết. Áp dụng bắt buộc cho kiến trúc tail sampling tập trung."
+        knowledge: "Head sampling loại bỏ trace ngay tại điểm phát sinh ở SDK; một trace đã bị drop ở SDK sẽ không bao giờ tới được Collector để tail sampler kịp giữ lại nếu lỗi xuất hiện ở dịch vụ phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm đặt decision_wait của tail sampler quá ngắn; span database cuối cùng đến muộn sau khi quyết định bỏ trace, khiến sự cố query chậm không có trace hoàn chỉnh."
+        resolve: "Tăng `decision_wait` trong cấu hình `tail_sampling` processor lớn hơn thời lượng P99 của các giao dịch chậm cộng độ trễ batch export từ SDK (ví dụ 15–30 giây), đồng thời cấp đủ RAM và `num_traces` để giữ đồng thời các trace đang chờ. Áp dụng để không bỏ sót các span đến muộn ở cuối giao dịch."
+        knowledge: "Tail sampler chờ trong cửa sổ `decision_wait` tính từ span đầu tiên của trace đến collector; nếu span DB chậm kết thúc sau mốc này, quyết định loại trace đã được thực hiện trước khi span lỗi/chậm kịp tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service có request kéo dài nhiều phút nhưng tail sampler chỉ giữ dữ liệu trong bộ nhớ giới hạn; số trace đồng thời tăng cao và collector loại bỏ một phần trace trước khi có quyết định."
+        resolve: "Tăng tham số `num_traces` và giới hạn bộ nhớ cho Collector, scale ngang nhiều replica tail-sampling đứng sau `loadbalancing` exporter theo `traceID` để giảm lượng trace đồng thời trên mỗi node, và tách các tác vụ kéo dài nhiều phút thành các trace độc lập nối nhau bằng Span Link. Áp dụng khi lưu lượng trace đồng thời cao."
+        knowledge: "Tail sampler giữ toàn bộ span trong bộ nhớ đệm vòng giới hạn bởi `num_traces`; khi số trace đang mở vượt quá sức chứa, các trace cũ chưa chốt quyết định bị đẩy ra (evict) sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng có lỗi nghiệp vụ nhưng HTTP status vẫn 200; tail sampling chỉ giữ trace có span status ERROR nên các giao dịch thất bại không được giữ lại."
+        resolve: "Gắn `Span.setStatus(StatusCode.ERROR)` cho các lỗi nghiệp vụ quan trọng ngay trong code ứng dụng, hoặc bổ sung policy trong `tail_sampling` lọc theo thuộc tính lỗi nghiệp vụ (như `string_attribute` `app.error_code` hoặc `app.success == false`) bên cạnh policy `status_code: ERROR`. Áp dụng cho hệ thống trả HTTP 200 kèm lỗi trong payload."
+        knowledge: "Chính sách `status_code` của tail sampler chỉ kiểm tra trường trạng thái chuẩn của span; nếu lỗi nghiệp vụ không cập nhật `span.status` thì sampler vẫn coi giao dịch đó là thành công bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm sampling dựa trên thời lượng toàn trace từ root span tới span con ở service khác; đồng hồ giữa các service lệch nhau nên timeline bị kéo dài giả tạo và sampler giữ nhầm request nhanh, bỏ request chậm."
+        resolve: "Đồng bộ đồng hồ NTP/chrony chặt chẽ trên toàn bộ máy chủ, và trong cấu hình tail sampler hãy ưu tiên lọc theo **duration của từng span riêng lẻ** (hoặc độ trễ đo tại chính root span trên một máy) thay vì tính hiệu số thời gian xuyên qua đồng hồ của nhiều service khác nhau. Áp dụng khi có sai lệch thời gian giữa các node."
+        knowledge: "Tính tổng thời gian trace bằng chênh lệch `start_time` và `end_time` từ hai máy có đồng hồ lệch pha tạo ra thời lượng giả tạo, khiến bộ lọc `latency` của tail sampler giữ sai mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức dùng probabilistic sampling với tỷ lệ cố định 1% cho mọi service; luồng thanh toán ít lưu lượng và rủi ro cao không có đủ trace để điều tra, trong khi health check chiếm phần lớn trace được giữ."
+        resolve: "Thay tỷ lệ probabilistic cố định bằng chính sách lấy mẫu phân tầng (rule-based/tail sampling): đặt tỷ lệ 0% hoặc cực thấp cho endpoint nhiễu (`/health`, `/metrics`) và ưu tiên tỷ lệ cao (20–100% hoặc giữ mọi lỗi/chậm) cho các luồng quan trọng ít lưu lượng như thanh toán. Áp dụng để tối ưu giá trị quan sát trên từng đồng chi phí."
+        knowledge: "Lấy mẫu xác suất đồng đều 1% làm các endpoint tần suất cực cao như health check chiếm hết dung lượng lưu trữ, trong khi luồng giao dịch trọng yếu ít lượt gọi lại thiếu mẫu để điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống tăng sampling lên 100% trong giờ xảy ra sự cố nhưng quên hạ về mức bình thường; chi phí ingest và lưu trữ tăng mạnh sau khi incident đã kết thúc."
+        resolve: "Quản lý cấu hình sampling bằng GitOps kèm quy trình hoàn nguyên có thời hạn (auto-expire/ticket nhắc) sau sự cố, gắn cảnh báo tăng chi phí hoặc `spans/sec` vượt ngưỡng ngân sách, và tận dụng `tail_sampling` giữ động các trace lỗi/chậm để hạn chế phải bật thủ công 100% toàn bộ traffic. Áp dụng cho vận hành chi phí tracing."
+        knowledge: "Quên tắt chế độ lấy mẫu 100% sau khi khắc phục sự cố làm dung lượng ingest và lưu trữ nhân lên nhiều lần trong suốt thời gian dài sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm giữ tất cả trace có customer tier premium nhưng thuộc tính tier được client tự gửi; người dùng thường có thể tự nâng tier để được lấy mẫu nhiều hơn và gây tăng chi phí."
+        resolve: "Loại bỏ quyền tin cậy vào header/thuộc tính `customer_tier` do client gửi; hãy xác thực người dùng tại API Gateway hoặc Auth Service rồi tự gắn `customer.tier` tin cậy từ cơ sở dữ liệu/JWT đã ký trước khi chạy quy tắc sampling. Áp dụng để ngăn lạm dụng chi phí từ phía client."
+        knowledge: "Nếu quy tắc sampler dựa trực tiếp vào thuộc tính do người dùng truyền lên, client có thể tự gán nhãn VIP để ép hệ thống lưu 100% trace của họ gây phình chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một backend tracing báo số trace ít hơn số request vì sampling; nhóm sản phẩm so sánh trực tiếp hai con số và kết luận mất dữ liệu mà không tính đến tỷ lệ lấy mẫu."
+        resolve: "Sử dụng **Metrics** (hoặc dùng `spanmetrics` connector/processor trên Collector trước tầng tail sampling) để đếm chính xác 100% số lượng request và lỗi, không dùng số lượng trace đã lấy mẫu để báo cáo lưu lượng nghiệp vụ và luôn hiển thị tỷ lệ sampling kèm trên dashboard. Áp dụng để tránh hiểu nhầm mất dữ liệu."
+        knowledge: "Tracing có sampling chỉ lưu một tập con đại diện phục vụ gỡ lỗi chứ không phải hệ thống đếm tổng giao dịch; so sánh trực tiếp số trace sau sample với tổng số request luôn cho thấy sự chênh lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng chỉ lưu trace lỗi trong 24 giờ nhưng ticket hỗ trợ thường được mở sau ba ngày; nhóm điều tra không còn trace để xác minh sự cố dù log vẫn tồn tại."
+        resolve: "Điều chỉnh TTL/retention của dữ liệu tracing dựa theo thời gian tiếp nhận sự cố thực tế từ người dùng (ví dụ giữ trace lỗi/quan trọng 7–14 ngày, trong khi giữ trace `200 OK` thông thường 1–3 ngày để cân đối ngân sách lưu trữ). Áp dụng khi thiết kế vòng đời lưu trữ đa tầng."
+        knowledge: "Nếu thời hạn xóa dữ liệu (24 giờ) ngắn hơn thời gian trung bình khách hàng mở ticket (3 ngày), dữ liệu trace sẽ biến mất trước lúc kỹ sư hỗ trợ bắt đầu điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một doanh nghiệp giữ trace trong backend 30 ngày nhưng sampling policy thay đổi theo từng phiên bản; khi phân tích xu hướng tháng, tập trace không đại diện cùng một tỷ lệ lưu giữa các tuần."
+        resolve: "Gắn siêu dữ liệu tỷ lệ sampling (`sampling.rate` / `sample_weight`) vào span để tính ước lượng có trọng số khi cần, và dùng **Metrics** chuẩn (tính từ 100% traffic trước sampling) cho các báo cáo xu hướng dài hạn 30 ngày thay vì đếm số trace thô qua nhiều phiên bản đổi policy. Áp dụng cho phân tích xu hướng nhiều tuần."
+        knowledge: "Khi tỷ lệ sampling thay đổi giữa các tuần, đường cong số lượng trace thô phản ánh biến động cấu hình lấy mẫu chứ không phản ánh xu hướng thực của lưu lượng hay lỗi hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một nhóm sử dụng trace làm bằng chứng cho giao dịch tài chính; do sampling và giới hạn retention, không phải mọi request đều có trace, khiến nhóm kiểm toán cần xác định loại dữ liệu nào đủ giá trị pháp lý."
+        resolve: "Sử dụng **Audit Log bất biến / Event Store / Database Ledger** (lưu 100% không sample và tuân thủ thời hạn lưu trữ pháp lý) cho yêu cầu bằng chứng tài chính, còn tracing chỉ dùng cho quan sát kỹ thuật (lưu `trace_id` tham chiếu trong audit log khi cần đối chiếu trong thời hạn retention). Áp dụng để đáp ứng tuân thủ kiểm toán."
+        knowledge: "Distributed tracing được thiết kế xoay quanh sampling giảm tải và retention ngắn ngày để tối ưu chi phí vận hành, do đó không đảm bảo đầy đủ 100% giao dịch như hệ thống kiểm toán pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Phân tích độ trễ, Critical Path và xác định nguyên nhân gốc"
+    cases:
+      - index: 0
+        situation: "Một hệ thống phân tán có nhiều service và một request p99 chậm; đội SRE chỉ xem tổng duration của root span và chưa xác định được span con chiếm thời gian, khiến việc khoanh vùng dependency không hiệu quả."
+        resolve: "Mở các trace chậm ở ngưỡng P95/P99 (từ Exemplars hoặc tail sampling), đọc biểu đồ waterfall/critical path để tính self-time từng span con và xác định chính xác dependency hoặc bước xử lý nội bộ nào chiếm phần lớn thời gian thực thi. Kết hợp `spanmetrics` để tổng hợp breakdown theo từng dependency."
+        knowledge: "Tổng duration của root span chỉ phản ánh độ trễ tổng cộng tại biên vào, không phân tách được chi phí xử lý nội bộ của service với thời gian chờ các dịch vụ phụ thuộc phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trace cho thấy span database chiếm 80% thời gian nhưng không có thông tin về connection pool wait; nhóm phát triển cần tách thời gian chờ lấy connection và thời gian thực thi query để tìm nguyên nhân."
+        resolve: "Instrument tách biệt bước lấy kết nối từ pool (`getConnection()`) khỏi bước thực thi câu lệnh SQL (`Statement.execute()`), đồng thời đối chiếu metric `db.client.connections.wait_time` và `pending_requests` với slow query log trên database server. Áp dụng khi span DB chậm nhưng server DB báo tải truy vấn bình thường."
+        knowledge: "Nếu span database bao trùm cả thời gian chờ mượn kết nối từ pool cục bộ, tình trạng cạn kiệt connection pool sẽ biểu hiện giống hệt một truy vấn SQL chạy chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API gọi ba dịch vụ song song và một dịch vụ trả chậm; root span kết thúc khi nhánh cuối hoàn tất nhưng dashboard chỉ hiển thị latency trung bình, khiến p99 và nhánh chậm không được nhận diện."
+        resolve: "Theo dõi các phân vị đuôi (P95, P99, Max) riêng cho từng nhánh `CLIENT` span của ba dịch vụ song song thay vì chỉ nhìn latency trung bình, và mở trace ở nhóm P99 để xác định nhánh nào kết thúc muộn nhất kéo dài root span. Áp dụng cho các API gọi song song nhiều dependency."
+        knowledge: "Trong kiến trúc fan-out song song, root span phải đợi nhánh chậm nhất hoàn tất; biểu đồ trung bình làm mờ các đợt tăng vọt tail latency ở một dịch vụ phụ thuộc lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống có trace span chồng lấn do xử lý song song; nhân viên trực cộng thời lượng tất cả span con và cho rằng request mất nhiều giây hơn thực tế, thay vì xem critical path."
+        resolve: "Đào tạo đội trực đọc **Critical Path** (chuỗi các phân đoạn không chồng lấn quyết định mốc kết thúc của root span) và **Self-Time** thay vì cộng số học tổng thời lượng của tất cả các span chạy song song, tận dụng tính năng tô sáng critical path trên giao diện tracing. Áp dụng khi phân tích các trace có nhánh xử lý đồng thời."
+        knowledge: "Khi nhiều tác vụ chạy song song, khoảng thời gian của các span con gối chồng lên nhau trên trục thời gian thực; cộng đại số toàn bộ duration con sẽ cho con số lớn hơn nhiều so với thời gian thực tế của request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm điều tra trace có khoảng trống 400 mili giây giữa hai span; thời gian này thực tế nằm ở queue hoặc network nhưng không có span ở producer và consumer để phân biệt thời gian chờ với xử lý."
+        resolve: "Bổ sung instrumentation cho ranh giới producer (`SpanKind.PRODUCER`), consumer (`SpanKind.CONSUMER`) và tính toán thời gian nằm chờ trong hàng đợi (`consumer_start - producer_end`), đồng thời kiểm tra các thư viện/lớp mạng chưa được instrument nằm trong khoảng trống 400ms. Áp dụng để xóa điểm mù giữa hai service bất đồng bộ."
+        knowledge: "Khoảng trống (gap) giữa hai span trên waterfall biểu thị khoảng thời gian request nằm trong hàng đợi message, đường truyền mạng hoặc chờ thread pool ở khu vực chưa được gắn span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service mesh tự tạo span cho proxy sidecar và ứng dụng cũng tạo span server; trace hiển thị hai span gần giống nhau và nhóm SRE không biết đo latency ở lớp proxy hay ứng dụng."
+        resolve: "Quy chuẩn hóa chính sách hiển thị: giữ span proxy sidecar khi cần đo chi phí mạng/mTLS và đặt thuộc tính phân biệt rõ (`component=proxy`), hoặc tắt sinh span từ sidecar (chỉ giữ chức năng truyền `traceparent`) nếu muốn APM tập trung vào span ứng dụng và tránh tính trùng hai lớp trên service map. Áp dụng trong cụm dùng Istio/Envoy."
+        knowledge: "Cả proxy sidecar lẫn instrumentation trong ứng dụng đều chặn cùng một luồng HTTP đi qua loopback; sự chênh lệch giữa hai span phản ánh độ trễ xếp hàng và xử lý tại proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một request có retry ba lần tới database và chỉ attempt cuối thành công; trace ghi một span tổng hợp nên đội kỹ thuật không biết hai lần đầu thất bại đã tiêu tốn bao nhiêu thời gian."
+        resolve: "Tạo một `CLIENT` span con riêng cho mỗi attempt thử lại kết nối database (gắn `retry.attempt` và `error.type` cho các lần thất bại), bọc ngoài bằng một span logic tổng hợp để hiển thị rõ số lần retry, thời gian backoff và độ trễ từng lần thất bại. Áp dụng cho tầng truy cập dữ liệu có cơ chế retry."
+        knowledge: "Gộp tất cả các lần retry vào một span duy nhất che giấu thời gian lãng phí ở các lần thất bại đầu tiên và không phân biệt được lỗi tạm thời với truy vấn chậm tự nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống có circuit breaker mở khi dependency lỗi; trace không ghi event trạng thái breaker và không có client span vì request bị chặn trước network, khiến người trực tưởng dependency không được gọi."
+        resolve: "Gắn span nội bộ hoặc **Span Event** ngay tại tầng circuit breaker khi ngắt mạch từ chối nhanh (ví dụ event `circuit_breaker.rejected` kèm `circuit_breaker.state=OPEN` và tên dependency đích) để giải thích rõ lý do không phát sinh `CLIENT` span ra mạng. Áp dụng khi dùng Resilience4j/Hystrix."
+        knowledge: "Khi circuit breaker mở (`OPEN`), yêu cầu bị chặn ngay trong bộ nhớ ứng dụng trước khi gọi tới HTTP/DB client nên không có span mạng nào xuất hiện trên trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một service sử dụng cache nhưng trace chỉ có span database khi cache miss; khi cache hit tăng bất thường và dữ liệu cũ được trả về, trace không có thông tin cache key hoặc kết quả để điều tra."
+        resolve: "Gắn span gọn (hoặc thuộc tính `cache.hit=true/false` và `db.system=redis` lên span truy xuất dữ liệu) cho cả hai nhánh cache hit và cache miss (không ghi PII vào tên key), giúp truy vết rõ request lấy dữ liệu từ cache hay từ database gốc. Áp dụng để điều tra lỗi dữ liệu cũ (stale cache)."
+        knowledge: "Không tạo dấu vết ở nhánh cache hit tạo ra khoảng trống logic trên trace, khiến người điều tra không biết dữ liệu trả về đến từ lớp cache hay nguồn chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng gọi API đối tác qua DNS service discovery; latency tăng theo vùng nhưng trace chỉ ghi tổng thời gian HTTP, không có thông tin peer address và vùng đích để xác định endpoint chậm."
+        resolve: "Bổ sung các semantic attributes mạng `server.address`, `server.port`, `network.peer.address` (IP thực tế đã phân giải) và thẻ vùng/region đích lên `CLIENT` HTTP span để nhóm và lọc độ trễ theo từng endpoint/region cụ thể sau bước service discovery. Áp dụng khi gọi API phân tán đa vùng."
+        knowledge: "Khi DNS service discovery phân giải một tên miền sang nhiều địa chỉ ở các vùng khác nhau, thiếu `network.peer.address` khiến không thể xác định cụm/vùng đích nào đang gặp sự cố chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Phân tích Cancellation, Clock Skew, Blind Spots và Overhead"
+    cases:
+      - index: 0
+        situation: "Một hệ thống có request bị timeout ở client nhưng server vẫn hoàn thành sau đó; trace hiển thị span server thành công và client span lỗi, khiến đội SRE phải phân tích cancellation và deadline propagation."
+        resolve: "Triển khai truyền lan deadline và tín hiệu hủy bỏ (cancellation propagation) từ gateway xuống backend (qua gRPC deadline hoặc HTTP timeout header + kiểm tra hủy kết nối), dừng tác vụ dài sớm khi client đã hủy và ghi rõ sự kiện/trạng thái `CANCELLED` lên server span. Áp dụng để tránh lãng phí tài nguyên backend."
+        knowledge: "Khi thiếu lan truyền hủy bỏ, client đóng span sớm với lỗi timeout trong khi server vẫn tiếp tục chạy xong công việc và đánh dấu server span thành công, tạo hai trạng thái khác nhau ở hai đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng truyền deadline gRPC nhưng service trung gian không chuyển tiếp deadline; request tiếp tục xử lý sau khi người dùng đã hủy và tạo tải không cần thiết, trong khi trace không thể hiện nguyên nhân cancellation."
+        resolve: "Sử dụng `io.grpc.Context` chuẩn để tự động kế thừa và truyền tiếp `Deadline` qua các lời gọi gRPC con ở service trung gian (tránh dùng `Context.ROOT.fork()` làm mất deadline), đồng thời ghi lại thông tin `grpc.deadline_remaining_ms` và lý do hủy (`CANCELLED`/`DEADLINE_EXCEEDED`) trên span. Áp dụng cho chuỗi dịch vụ gRPC nhiều tầng."
+        knowledge: "Deadline trong gRPC gắn vào `Context`; nếu service trung gian làm đứt context hoặc tách thread mà không chuyển giao gRPC context, các service phía sau không nhận biết được yêu cầu đã quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm phân tích trace từ nhiều service có đồng hồ lệch nhau; thời gian span con xuất hiện trước span cha trên timeline và người trực nhầm đây là lỗi propagation dù quan hệ parent-child vẫn đúng."
+        resolve: "Đồng bộ hóa đồng hồ hệ thống bằng NTP/chrony trên toàn bộ máy chủ, bật tính năng tự động hiệu chỉnh lệch đồng hồ (**clock skew adjustment**) trên backend tracing (Jaeger/Tempo căn chỉnh theo cặp `CLIENT`–`SERVER`), và đào tạo kỹ sư dựa vào `parent_span_id` thay vì phán đoán vội khi thấy lệch mốc thời gian nhỏ. Áp dụng cho cụm nhiều node."
+        knowledge: "Các span được đóng dấu thời gian từ đồng hồ cục bộ của từng máy khác nhau; độ lệch vài chục đến vài trăm mili giây giữa hai host khiến span con có thể xuất hiện sớm hơn span cha trên trục thời gian thô dù quan hệ nhân quả hoàn toàn đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng có nhiều region và trace được export qua collector ở vùng khác; latency mạng giữa các vùng bị tính chung với xử lý backend, khiến nhóm kiến trúc khó tách độ trễ ứng dụng khỏi độ trễ truyền dữ liệu."
+        resolve: "Đặt OpenTelemetry Collector cục bộ ngay trong từng region để nhận batch OTLP nội vùng (tránh ảnh hưởng tới ứng dụng), và khi phân tích trace liên vùng hãy đối chiếu hiệu số `(CLIENT.duration - SERVER.duration)` để tách riêng độ trễ truyền mạng giữa các region khỏi thời gian xử lý ứng dụng tại backend. Áp dụng cho kiến trúc multi-region."
+        knowledge: "Thời gian `CLIENT` span bao gồm cả độ trễ truyền mạng hai chiều giữa các region cộng với thời gian xử lý ở `SERVER` span; còn quá trình export từ SDK sang collector chạy bất đồng bộ ngoài request path."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng dùng trace ID để tìm lỗi nhưng một số service ghi log không có trace ID do context bị mất ở executor; đội SRE phải tái hiện lỗi để thu được bằng chứng đầy đủ."
+        resolve: "Khắc phục triệt để việc rơi context ở tất cả `ExecutorService` bằng `Context.taskWrapping` hoặc agent instrumentation và bật đồng bộ tự động `trace_id` vào MDC logger, kèm bài kiểm thử tự động xác nhận log trong tác vụ nền luôn mang `trace_id` để có đủ bằng chứng ngay ở lần lỗi đầu tiên. Áp dụng cho hệ thống xử lý đa luồng."
+        knowledge: "Thiếu `trace_id` trong log của các worker thread làm đứt cầu nối log–trace, buộc kỹ sư phải tái hiện lại lỗi thủ công mới thu thập đủ ngữ cảnh điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service có p95 latency ổn định nhưng một số trace cụ thể kéo dài hàng chục giây; sampling không giữ các trace chậm nên dashboard trung bình không thể chỉ ra nhóm request gây trải nghiệm xấu."
+        resolve: "Áp dụng **tail-based sampling** với chính sách `latency` (giữ 100% các trace có tổng thời gian hoặc thời lượng span vượt ngưỡng SLA/P99) kết hợp bật **Exemplars** trên biểu đồ histogram để luôn lưu lại trace đại diện cho các ngoại lệ chậm hàng chục giây. Áp dụng cho hệ thống có đuôi phân phối dài."
+        knowledge: "Head sampling xác suất thấp dễ bỏ sót các giao dịch chậm cực đoan hiếm gặp, còn chỉ số trung bình hay p95 hoàn toàn che khuất nhóm request chậm bất thường ở p99.9."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm chỉ instrument HTTP và database nhưng không instrument lock contention trong JVM; trace cho thấy khoảng thời gian xử lý nội bộ lớn mà không có span chi tiết, khiến nguyên nhân nằm ở synchronized block không được phát hiện."
+        resolve: "Tích hợp **Continuous Profiling** (như Pyroscope / Java Flight Recorder gắn liên kết `span_id`/`trace_id`) để soi stack trace các thread bị block tại `synchronized` hoặc lock trong khoảng thời gian trống của span, hoặc gắn span ngắn quanh các điểm tranh chấp tài nguyên nghi ngờ. Áp dụng khi trace thấy thời gian xử lý nội bộ dài không rõ nguyên nhân I/O."
+        knowledge: "Tracing ở mức HTTP/DB không tự ghi nhận trạng thái chờ monitor lock trong JVM; kết hợp profiling liên kết theo `span_id` giúp chỉ ra chính xác dòng code gây lock contention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng xử lý CPU-intensive computation và không có span cho giai đoạn tính toán; trace server span dài nhưng không thể phân biệt CPU-bound với chờ I/O, cần kết hợp profiler để giải thích."
+        resolve: "Kết hợp **Continuous Profiling** (CPU profile gắn với `span_id` của OpenTelemetry) để phân biệt khoảng thời gian span dài là do tính toán CPU nặng hay chờ I/O ẩn, và chỉ thêm các span tổng hợp cho giai đoạn tính toán lớn thay vì instrument từng hàm con trong vòng lặp. Áp dụng cho dịch vụ xử lý tính toán nặng."
+        knowledge: "Một server span dài không có span con chỉ cho biết độ trễ phát sinh bên trong dịch vụ đó; profiler bổ sung góc nhìn phân bố CPU theo hàm để giải thích phần thời gian tự thân (self-time) của span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống có lỗi chỉ xuất hiện khi một service phụ thuộc DNS; trace bị cắt ở client span vì resolver không được instrument, khiến nhóm kỹ thuật không biết request chưa bao giờ tới server đích."
+        resolve: "Ghi nhận chi tiết lỗi phân giải tên miền (`UnknownHostException`, `error.type`) và pha DNS trên `CLIENT` span (bật hook chi tiết kết nối HTTP client hoặc theo dõi tầng mạng khi cần), đồng thời dựa vào dấu hiệu `CLIENT` span lỗi DNS và không có `SERVER` span tương ứng để kết luận yêu cầu chưa tới server đích. Áp dụng khi chẩn đoán lỗi phân giải tên miền."
+        knowledge: "Khi lỗi xảy ra ở bước phân giải DNS phía client, gói tin chưa từng được gửi tới server đích nên không có `SERVER` span nào được tạo ra để đối chiếu từ phía nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một đội phát triển thêm span cho mọi lần đọc cache và database; khi tải tăng, overhead instrumentation và export làm latency tăng, khiến dữ liệu quan sát tự tạo ra một phần vấn đề đang đo."
+        resolve: "Giảm độ mịn instrumentation: bỏ tạo span cho các thao tác gọi lặp tần suất cao (như đọc local cache trong vòng lặp), tối ưu `BatchSpanProcessor`, áp dụng head/probabilistic sampling phù hợp ở SDK cho lưu lượng cực cao và luôn chạy benchmark đo CPU/latency trước và sau khi gắn instrumentation. Áp dụng để giữ overhead trong ngưỡng cho phép."
+        knowledge: "Tạo và xuất span cho mọi thao tác nhỏ ở tải cao tiêu tốn đáng kể CPU, cấp phát bộ nhớ và băng thông, tạo hiệu ứng người quan sát (observer effect) tự làm chậm chính hệ thống cần đo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Frontend/External Boundaries, Multi-Tenant và bảo mật Pipeline"
+    cases:
+      - index: 0
+        situation: "Một công ty muốn đo end-to-end latency từ browser tới backend; frontend RUM tạo trace ID nhưng gateway không tiếp nhận context do CORS và header allowlist, khiến hành trình người dùng bị tách."
+        resolve: "Cấu hình CORS trên API Gateway/CDN bổ sung `traceparent` và `tracestate` vào `Access-Control-Allow-Headers` (cho cả preflight `OPTIONS`) đồng thời đưa vào danh sách header chuyển tiếp vào backend, kết hợp kiểm soát biên tin cậy (xác thực cú pháp hoặc tạo root span nội bộ kèm Span Link về browser span). Áp dụng khi nối trace từ frontend RUM."
+        knowledge: "Trình duyệt chặn gửi các header tùy biến như `traceparent` trong yêu cầu cross-origin nếu máy chủ không khai báo rõ trong phản hồi CORS `Access-Control-Allow-Headers`, làm tách rời hành trình từ giao diện người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng mobile gửi traceparent từ thiết bị nhưng mạng di động có proxy xóa header; backend tạo trace mới và đội hỗ trợ không thể nối trải nghiệm trên thiết bị với các span server."
+        resolve: "Không phụ thuộc hoàn toàn vào header `traceparent` qua mạng di động công cộng có proxy không kiểm soát; truyền kèm khóa tương quan ứng dụng an toàn (hoặc gói ID phiên/giao dịch hợp lệ) để liên kết log/trace thiết bị với backend khi header bị xóa, đồng thời dùng Span Link ở tầng ingress nếu nhận được context hợp lệ. Áp dụng cho mobile app."
+        knowledge: "Các proxy trung gian trên mạng di động thường tước bỏ các header HTTP không phổ biến hoặc ngoài danh sách chuẩn cũ trước khi lưu lượng chạm tới gateway của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm dùng synthetic test để tạo trace mẫu mỗi phút; trace synthetic không có thuộc tính phân biệt với traffic thật nên dashboard tính cả hai và báo latency thấp hơn trải nghiệm người dùng thực."
+        resolve: "Gắn thuộc tính nhận diện tường minh cho toàn bộ lưu lượng kiểm thử tổng hợp (như `synthetic.test=true` trên resource/span hoặc tách `service.name`/`environment` riêng), và loại trừ điều kiện `synthetic.test=true` khỏi mọi dashboard SLO phản ánh trải nghiệm người dùng thật. Áp dụng khi chạy synthetic monitoring."
+        knowledge: "Synthetic test chạy định kỳ từ mạng ổn định với độ trễ rất thấp; trộn chung vào tập dữ liệu thật làm sai lệch xuống thấp giả tạo các chỉ số p50/p95/p99 của người dùng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống nhận webhook từ đối tác và tạo root span mới tại ingress; đối tác gửi trace ID của họ nhưng nhóm bảo mật không muốn tin hoàn toàn context bên ngoài, cần chính sách link hoặc tiếp nhận có kiểm soát."
+        resolve: "Tại webhook ingress, tạo **root span nội bộ mới** (`setNoParent()`) cho request từ đối tác, kiểm tra định dạng hợp lệ của `traceparent` gửi lên và nếu hợp lệ thì gắn **Span Link** (`addLink(partnerSpanContext)`) thay vì nối trực tiếp làm parent-child, đồng thời loại bỏ `tracestate` và `baggage` không tin cậy. Áp dụng tại ranh giới tin cậy B2B."
+        knowledge: "Dùng Span Link cho phép giữ liên kết truy vết sang hệ thống đối tác khi cần phối hợp xử lý sự cố mà vẫn bảo vệ toàn quyền kiểm soát `trace_id` và chính sách sampling nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng sử dụng OpenTelemetry Collector để đổi tên service và route trace tới hai backend; processor chỉ áp cho một pipeline nên backend thứ hai nhận attributes khác và hai giao diện hiển thị service map không giống nhau."
+        resolve: "Đặt các processor chuẩn hóa (`resource`, `attributes`, `transform`) vào chung một pipeline đầu vào dùng chung (hoặc định nghĩa pipeline tiền xử lý trước khi fan-out ra hai pipeline exporter đích bằng `routing`/connector) để cả hai backend nhận dữ liệu đồng nhất. Áp dụng cho OpenTelemetry Collector đa đích."
+        knowledge: "Trong cấu hình OpenTelemetry Collector, mỗi pipeline trong `service.pipelines` hoạt động độc lập; processor chỉ gắn ở một nhánh sẽ làm lệch tên service và attributes giữa hai backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức gửi trace tới cả backend nội bộ và nhà cung cấp SaaS; span attributes chứa URL nội bộ và tên database, khiến việc chia sẻ trace bên ngoài cần kiểm tra dữ liệu trước khi export."
+        resolve: "Tách hai nhánh exporter trên Collector với chính sách lọc riêng biệt: giữ ngữ cảnh kỹ thuật cần thiết cho kho nội bộ, còn trên nhánh xuất sang nhà cung cấp SaaS bên ngoài phải đặt `transform`/`attributes` processor xóa URL nội bộ, tên DB, IP riêng và mọi PII trước khi rời hạ tầng. Áp dụng khi chia sẻ telemetry ra ngoài tổ chức."
+        knowledge: "Gửi nguyên vẹn span attributes nội bộ ra SaaS bên ngoài làm rò rỉ thông tin cấu trúc hạ tầng, tên bảng cơ sở dữ liệu và dữ liệu nhạy cảm ra khỏi ranh giới kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một đội bật debug logging của OpenTelemetry SDK trong production; log chẩn đoán chứa trace payload và metadata người dùng, tạo thêm nguồn dữ liệu nhạy cảm ngoài hệ tracing."
+        resolve: "Tắt ngay debug logging của OTel SDK (`OTEL_LOG_LEVEL` về `info`/`warn` và gỡ `LoggingSpanExporter`) trong production; khi cần chẩn đoán chỉ bật tạm trên một pod cô lập có thời hạn ngắn và không đẩy log debug đó vào kho log có quyền truy cập rộng. Áp dụng cho vận hành SDK production."
+        knowledge: "Log chẩn đoán mức debug của SDK in thẳng payload span và thuộc tính người dùng ra stdout/tệp log, bỏ qua các bước redaction và kiểm soát truy cập đặt tại Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một doanh nghiệp có nhiều tenant dùng chung collector; resource tenant_id lấy từ client request chưa được xác thực và có thể làm trace của tenant này xuất hiện trong dashboard tenant khác."
+        resolve: "Cấm sử dụng `tenant_id` chưa xác thực từ header client để phân tách dữ liệu tenant; hãy trích xuất `tenant_id` từ token xác thực/mTLS đã ký ở API Gateway hoặc dùng endpoint Collector xác thực riêng theo từng tenant để ghi đè thuộc tính `tenant_id` đáng tin cậy trước khi lưu. Áp dụng cho hệ thống tracing multi-tenant."
+        knowledge: "Nếu backend hoặc Collector định tuyến và phân quyền dữ liệu dựa vào `tenant_id` lấy trực tiếp từ request chưa xác thực, người dùng có thể giả mạo định danh để đẩy dữ liệu chéo sang tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nhóm phát triển giữ toàn bộ span attributes để điều tra nhưng không đặt giới hạn kích thước; các payload JSON lớn làm exporter batch vượt giới hạn và một số trace bị từ chối."
+        resolve: "Đặt giới hạn kích thước tại nguồn bằng cấu hình SDK (`OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT`, `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`), không ghi payload JSON lớn vào span attribute và cấu hình `batch` processor trên Collector (`send_batch_max_size`) nhỏ hơn trần payload gRPC/HTTP của backend đích. Áp dụng để tránh từ chối batch quá khổ."
+        knowledge: "Các payload JSON lớn làm kích thước một batch vượt giới hạn gói tin của giao thức export (ví dụ 4 MB mặc định gRPC), khiến cả batch gồm nhiều trace hợp lệ đi cùng bị backend từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Kiểm thử Tracing, tối ưu chi phí và quản lý vòng đời dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một service ghi span event mỗi lần message được xử lý; message burst tạo hàng triệu event và chi phí trace tăng nhanh trong khi người trực chỉ cần các sự kiện lỗi và chuyển trạng thái chính."
+        resolve: "Chỉ ghi **Span Event** cho các chuyển đổi trạng thái quan trọng hoặc lỗi/retry bất thường; chuyển việc đếm lưu lượng message burst sang **Metrics** (counter/histogram), và đặt giới hạn `OTEL_SPAN_EVENT_COUNT_LIMIT` ở SDK để ngăn một span phình quá lớn. Áp dụng cho hệ thống xử lý thông điệp tần suất cao."
+        knowledge: "Ghi Span Event cho từng lần xử lý message trong đợt burst làm phình kích thước span theo cấp số nhân, tăng chi phí mạng/lưu trữ mà không mang lại giá trị chẩn đoán tương xứng so với metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức đặt SLO cho tracing pipeline dựa trên tỷ lệ span export thành công nhưng không theo dõi tỷ lệ span bị sampling bỏ có chủ đích; báo cáo chất lượng dữ liệu bị hiểu nhầm là mất dữ liệu."
+        resolve: "Phân tách hai chỉ số trên dashboard vận hành Collector: (1) số lượng span/trace bị loại bỏ có chủ đích bởi chính sách head/tail sampling, và (2) số lượng span rơi rớt bất thường do lỗi exporter/queue đầy (`exporter_send_failed_spans`, `processor_refused_spans`) để chỉ tính lỗi ngoài ý muốn vào SLO độ tin cậy pipeline."
+        knowledge: "Đo SLO dựa trên tổng span đầu ra so với đầu vào mà không trừ tỷ lệ sampling chủ đích sẽ hiểu nhầm việc tiết kiệm chi phí theo cấu hình thành mất dữ liệu hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm viết unit test cho hàm tạo span và chỉ xác minh tên span; test không kiểm tra parent context, status, attributes hoặc việc export, khiến lỗi propagation chỉ lộ ra ở production."
+        resolve: "Dùng `InMemorySpanExporter` (hoặc extension test OpenTelemetry) trong unit test để kiểm tra toàn diện: `parentSpanId` khớp cha mong đợi, `SpanKind`, `StatusCode`, các semantic attributes bắt buộc và việc `end()` được gọi đúng trong cả nhánh thành công lẫn exception. Áp dụng để phát hiện lỗi instrumentation trước khi merge code."
+        knowledge: "Unit test chỉ khẳng định tên span không phát hiện được lỗi quên `makeCurrent()`, quên gọi `end()` khi có ngoại lệ hoặc thiếu thuộc tính quan trọng cho routing/tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội kiểm thử integration trace qua HTTP gateway, Kafka và consumer nhưng chỉ xác nhận request nghiệp vụ thành công; test không kiểm tra trace ID xuyên suốt nên thay đổi middleware làm trace bị đứt mà không ai nhận ra."
+        resolve: "Mở rộng integration test kiểm tra hành trình đầu-cuối (dùng Collector test hoặc `InMemorySpanExporter` chia sẻ giữa các bước HTTP, Kafka và consumer): khẳng định toàn bộ các span đều mang chung một `trace_id` (hoặc `SpanLink` hợp lệ), nối đúng `parent_span_id` và không đứt gãy khi thay đổi middleware. Áp dụng trong pipeline CI/CD."
+        knowledge: "Yêu cầu nghiệp vụ trả về thành công không đảm bảo header `traceparent` đã được truyền xuyên qua middleware HTTP hoặc Kafka headers; thiếu kiểm tra ID liên kết khiến lỗi đứt trace lọt ra production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công ty tạo canary trace đi qua nhiều service và kiểm tra backend mỗi phút; sau deploy, canary có root span nhưng thiếu span ở service cuối, giúp nhóm phát hiện lỗi instrumentation trước khi khách hàng báo."
+        resolve: "Tự động hóa kiểm tra canary trace trong quy trình deploy và giám sát định kỳ: phát sinh giao dịch mẫu (gắn cờ `synthetic.test=true`), truy vấn backend sau vài giây để xác nhận đủ tập span từ gateway tới service cuối và tự động cảnh báo hoặc chặn rollout nếu phát hiện thiếu span. Áp dụng cho bảo vệ liên tục sau mỗi lần phát hành."
+        knowledge: "Synthetic canary trace kiểm chứng toàn diện chuỗi từ instrumentation ứng dụng, context propagation xuyên dịch vụ tới đường truyền Collector và lưu trữ backend theo thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nền tảng có hàng nghìn service và mỗi team tự chọn sampler, exporter và resource attributes; trace không thể so sánh giữa team và chi phí quan sát không dự báo được, khiến tổ chức cần tiêu chuẩn tracing dùng chung."
+        resolve: "Ban hành chuẩn nền tảng chung (Golden Path): đóng gói sẵn cấu hình propagator chuẩn W3C, bộ resource attributes bắt buộc (`service.name`, `deployment.environment`, `service.version`, `team`), định tuyến toàn bộ qua OpenTelemetry Collector quản lý tập trung chính sách sampling và kiểm tra tuân thủ tự động trong CI. Áp dụng cho tổ chức quy mô lớn."
+        knowledge: "Để mỗi nhóm tự chọn cấu hình sampler, exporter và tên thuộc tính gây phân mảnh schema xuyên dịch vụ, đứt propagation giữa các team và không thể dự toán chi phí quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức muốn giảm chi phí tracing 40% mà vẫn giữ khả năng điều tra p99 và lỗi hiếm; hiện không có số liệu span theo service, sampling reason và kích thước payload để xác định phần nào nên giảm."
+        resolve: "Thu thập số liệu chi tiết về cấu trúc chi phí tại Collector (đo `spans/sec` và byte trung bình theo `service.name`, theo loại `SpanKind` và theo lý do giữ ở `tail_sampling`) để nhận diện đúng dịch vụ sinh nhiều span thừa (nhiễu health check, over-instrumentation) và cắt giảm mục tiêu mà vẫn giữ 100% lỗi và p99. Áp dụng trước khi tối ưu chi phí 40%."
+        knowledge: "Giảm chi phí thiếu dữ liệu đo lường bằng cách hạ đồng loạt tỷ lệ sampling sẽ làm mất các tín hiệu hiếm nhưng giá trị cao như lỗi giao dịch và đuôi độ trễ p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đội SRE thay đổi retention trace từ 30 ngày xuống bảy ngày nhưng chưa cập nhật quy trình hỗ trợ khách hàng vốn thường điều tra sau hai tuần; nhóm cần đánh giá tác động lên thời gian phát hiện và xử lý sự cố."
+        resolve: "Đồng bộ chính sách retention với SLA xử lý ticket hỗ trợ (ví dụ giữ lại 14–30 ngày riêng cho trace lỗi/giao dịch trọng yếu và chỉ giảm TTL xuống 3–7 ngày cho trace thành công thông thường, hoặc trích xuất ngữ cảnh lỗi đầy đủ vào hệ thống log/ticket giữ lâu hơn trước khi xóa trace). Áp dụng khi cân đối chi phí lưu trữ và vận hành hỗ trợ."
+        knowledge: "Giảm retention đơn phương thấp hơn thời gian phát hiện và mở ticket của khách hàng làm đội kỹ thuật mất công cụ chẩn đoán trước khi sự cố được tiếp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một doanh nghiệp xóa trace theo retention ở backend nhưng các bản export JSON, snapshot và dữ liệu phân tích phụ vẫn tồn tại; đội bảo mật không thể chứng minh yêu cầu xóa telemetry đã bao phủ mọi bản sao."
+        resolve: "Quản lý vòng đời toàn bộ bản sao telemetry theo chính sách thống nhất: hạn chế export JSON thủ công thiếu kiểm soát, áp dụng TTL đồng bộ trên mọi kho lưu trữ phụ/snapshot/data lake hoặc dùng kỹ thuật crypto-shredding theo khóa tenant, kèm kiểm tra xác nhận xóa xuyên suốt mọi bản sao khi có yêu cầu tuân thủ."
+        knowledge: "Xóa dữ liệu trên cơ sở dữ liệu tracing chính không tự động xóa các bản sao đã export ra file JSON, snapshot backup hay bảng phân tích phụ, tạo rủi ro vi phạm quy định xóa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Backend Tracing (Tempo, Jaeger), Storage Lifecycle và bảo mật dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một hệ thống gửi traces từ OpenTelemetry Collector tới Tempo nhưng backend không nhận được spans do exporter dùng sai protocol; collector vẫn nhận OTLP từ ứng dụng và health endpoint trả 200, khiến nhóm vận hành cần kiểm tra trạng thái từng chặng export."
+        resolve: "Kiểm tra và đồng bộ cấu hình exporter của Collector khớp giao thức và cổng receiver của Tempo (OTLP gRPC `:4317` hoặc OTLP HTTP `:4318`, kiểm tra cả TLS), đồng thời giám sát các metric xuất khẩu nội bộ của Collector (`otelcol_exporter_sent_spans`, `otelcol_exporter_send_failed_spans`) thay vì chỉ nhìn endpoint `/healthz`. Áp dụng khi chẩn đoán lỗi gửi từ Collector sang Tempo."
+        knowledge: "Health endpoint của OpenTelemetry Collector chỉ báo tiến trình đang chạy và sẵn sàng nhận input; lỗi sai giao thức exporter ở tầng xuất ra backend được ghi nhận qua metric lỗi exporter và log của Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội chuyển backend tracing từ Jaeger sang Tempo nhưng giữ nguyên truy vấn dashboard phụ thuộc vào tên tag cũ; trace mới đã lưu nhưng panel latency và service dependency không tìm được dữ liệu theo schema mới."
+        resolve: "Cập nhật các truy vấn dashboard sang cú pháp TraceQL và semantic attributes chuẩn của Tempo/OpenTelemetry (`resource.service.name`, `span.http.request.method`), và nếu cần tương thích tạm thời trong lúc di trú hãy dùng `transform` processor trên Collector để giữ song song tên khóa cũ/mới. Áp dụng khi chuyển backend từ Jaeger sang Tempo."
+        knowledge: "Tempo và TraceQL phân tách rạch ròi phạm vi thuộc tính `resource` với `span` và ưu tiên tên semantic conventions mới của OpenTelemetry, khác với mô hình tag phẳng trong truy vấn Jaeger cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cụm Jaeger lưu trace trong Elasticsearch nhưng index lifecycle xóa dữ liệu nhanh hơn thời hạn công bố; đội hỗ trợ tìm trace của ticket 20 ngày trước và phát hiện backend chỉ còn dữ liệu 7 ngày."
+        resolve: "Kiểm tra và điều chỉnh chính sách Index Lifecycle Management (ILM) cho các index trace của Jaeger trên Elasticsearch (đặt pha `delete` khớp đúng thời hạn công bố 30 ngày thay vì 7 ngày), và thiết lập cảnh báo khi độ tuổi dữ liệu cũ nhất hiện có thấp hơn cam kết retention. Áp dụng cho Jaeger dùng Elasticsearch backend."
+        knowledge: "Vòng đời xóa vật lý dữ liệu của Jaeger trên Elasticsearch do chính sách ILM của Elasticsearch hoặc job `es-index-cleaner` quyết định độc lập với tài liệu vận hành nếu không được đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống Tempo dùng object storage và compactor nhưng quyền xóa object bị thiếu; trace hết hạn không còn xuất hiện trong một số truy vấn nhưng dung lượng bucket vẫn tăng, khiến nhóm phải kiểm tra việc xóa vật lý."
+        resolve: "Cấp đầy đủ quyền xóa tối thiểu (`s3:DeleteObject`, `s3:ListBucket` trên bucket Tempo) cho IAM Role / ServiceAccount của Tempo Compactor, giám sát metric thực thi xóa (`tempodb_compaction_errors_total`, `tempodb_retention_deleted_total`) và xác nhận dung lượng bucket giảm sau chu kỳ compaction. Áp dụng cho vận hành Tempo với object storage."
+        knowledge: "Tempo Compactor thực hiện dọn dẹp và xóa vật lý các block quá hạn khỏi object storage; thiếu quyền xóa khiến chỉ mục hết hạn không còn trả về ở một số truy vấn nhưng tệp dữ liệu thô vẫn nằm mãi trong bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp đặt trace retention 30 ngày nhưng bucket lifecycle xóa chunk sau 10 ngày; dashboard không giải thích khác biệt giữa thời hạn ở tracing backend và vòng đời object storage."
+        resolve: "Quản lý vòng đời xóa dữ liệu từ một nguồn cấu hình duy nhất: giao toàn quyền xóa theo TTL 30 ngày cho Tempo Compactor (tắt hoặc đặt bucket lifecycle S3 lớn hơn 30 ngày làm lớp an toàn cuối cùng), hoặc đồng bộ chính xác thời hạn giữa cả hai lớp. Áp dụng để tránh xóa sớm dữ liệu còn trong hạn truy vấn."
+        knowledge: "Quy tắc lifecycle của object storage vận hành độc lập ở tầng hạ tầng lưu trữ; nếu xóa chunk ở ngày thứ 10 trong khi chỉ mục Tempo giữ 30 ngày, truy vấn trace từ ngày 11 trở đi sẽ thất bại do mất tệp dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm bật block retention dài cho Tempo nhưng không tính dung lượng khi tăng sampling; chi phí object storage tăng gấp nhiều lần sau một đợt incident và đội tài chính không biết service nào tạo nhiều spans nhất."
+        resolve: "Đo lường sản lượng span count và kích thước payload theo từng `service.name` (qua `spanmetrics` / metrics tại Collector hoặc công cụ phân tích block Tempo) để xác định dịch vụ phát sinh nhiều dữ liệu nhất, kết hợp tail sampling giữ chọn lọc và đặt cảnh báo ngân sách/dung lượng S3 theo ngày. Áp dụng khi cân đối block retention dài và chi phí."
+        knowledge: "Dung lượng lưu trữ tỷ lệ thuận với `(tốc độ span * tỷ lệ sampling * kích thước span * số ngày retention)`; tăng sampling mà không theo dõi sản lượng từng service làm chi phí lưu trữ dài hạn tăng theo cấp số nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức muốn tìm trace theo mã giao dịch sau 60 ngày nhưng backend chỉ giữ trace 14 ngày; log vẫn lưu trace ID trong 90 ngày và bộ phận hỗ trợ nhầm rằng có thể truy vấn ngược trace từ ID bất kỳ."
+        resolve: "Thiết kế rạch ròi vai trò lưu trữ: ghi đủ ngữ cảnh điều tra nghiệp vụ và lỗi cần giữ 60–90 ngày vào hệ thống **Log / Audit Log**, còn `trace_id` trong log chỉ dùng đối chiếu sâu trong cửa sổ retention 14 ngày của tracing backend (hoặc nâng TTL lên 60 ngày riêng cho một nhóm trace đặc thù ít dung lượng nếu có ngân sách). Áp dụng khi quy hoạch chi phí quan sát."
+        knowledge: "`trace_id` trong log chỉ là khóa tham chiếu tới dữ liệu span lưu ở backend tracing; một khi trace đã hết hạn TTL 14 ngày và bị xóa, việc còn lưu `trace_id` trong log không thể tái dựng lại cây trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng có nhiều tenant dùng chung tracing backend; tenant ID được lấy từ header client mà không xác thực, khiến người dùng có thể tìm kiếm trace thuộc tổ chức khác."
+        resolve: "Đặt lớp xác thực và gán định danh tenant ở tầng gateway/auth proxy phía trước cả luồng ghi OTLP lẫn luồng truy vấn của backend tracing: trích xuất `tenant_id` từ JWT/mTLS hợp lệ, ghi đè header `X-Scope-OrgID` tin cậy và từ chối/xóa mọi header tenant giả mạo từ phía client. Áp dụng cho hạ tầng tracing đa tenant."
+        knowledge: "Các backend multi-tenant như Tempo dựa vào header phân tách như `X-Scope-OrgID`; tin tưởng header này trực tiếp từ client mà không xác thực cho phép người dùng đọc hoặc ghi chéo vào không gian tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nhóm cấp quyền xem trace theo service nhưng span attributes chứa email và mã khách hàng; người có quyền đọc service kỹ thuật vẫn thấy dữ liệu cá nhân không thuộc nhiệm vụ của họ."
+        resolve: "Thực hiện làm sạch (xóa hoặc hash ẩn danh một chiều) toàn bộ thuộc tính PII như `email` và mã khách hàng ngay tại SDK hoặc OpenTelemetry Collector trước khi lưu vào backend tracing, và chỉ cho phép tra cứu thông tin cá nhân ở kho dữ liệu nghiệp vụ có phân quyền RBAC nghiêm ngặt. Áp dụng để tuân thủ bảo mật nội bộ."
+        knowledge: "Phân quyền xem trace theo tên dịch vụ tại backend không che giấu từng span attribute bên trong trace; bất kỳ kỹ sư nào xem được trace của service sẽ thấy nguyên văn các thông tin nhạy cảm đã ghi vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng ghi URL đầy đủ gồm query token vào span http.url; pipeline chỉ che Authorization header và không xử lý query parameter, khiến credential xuất hiện trong trace search."
+        resolve: "Cấu hình quy tắc che/cắt tham số truy vấn nhạy cảm (`token`, `api_key`, `signature`, `code`) khỏi `url.full`/`http.url` và `url.query` bằng tính năng sanitization của SDK hoặc `transform` processor regex trên Collector trước khi export. Áp dụng bắt buộc khi ứng dụng truyền credential qua URL query string."
+        knowledge: "Chỉ che mỗi `Authorization` HTTP header không bảo vệ được các bí mật đi qua query parameter như pre-signed URL hay OAuth token nằm trong thuộc tính `url.full` của HTTP span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một tổ chức cho phép export trace JSON để gửi nhà cung cấp hỗ trợ; file export chứa span events và baggage nhạy cảm, trong khi chính sách chia sẻ chỉ cho phép metadata đã khử định danh."
+        resolve: "Xây dựng công cụ hoặc quy trình **sanitization tự động** trước khi chia sẻ tệp trace JSON ra bên ngoài: xóa toàn bộ `baggage`, redact PII/bí mật trong attributes và span events, ẩn danh thông tin nội bộ và áp dụng bước kiểm duyệt xuất dữ liệu thay vì cho phép tải JSON thô gửi thẳng nhà cung cấp. Áp dụng cho quy trình hỗ trợ kỹ thuật bên ngoài."
+        knowledge: "Tệp trace JSON xuất trực tiếp từ backend chứa trọn vẹn toàn bộ attributes, span events và baggage thô, dễ vi phạm chính sách bảo mật khi chia sẻ cho bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một nhóm bảo mật yêu cầu xóa trace của một tenant sau khi kết thúc hợp đồng; trace backend có thể lọc theo tenant nhưng snapshot và bản export phân tích vẫn còn dữ liệu cũ, khiến quy trình xóa chưa hoàn tất."
+        resolve: "Tách lưu trữ vật lý theo từng tenant (bucket prefix/tenant partition riêng trên Tempo), áp dụng mã hóa theo khóa riêng từng tenant (crypto-shredding) để vô hiệu hóa vĩnh viễn mọi bản sao khi hủy khóa, và lập danh mục kiểm toán xóa đồng bộ cả snapshot lẫn bản export phân tích phụ. Áp dụng cho quy trình offboarding tenant."
+        knowledge: "Lệnh xóa hoặc ẩn theo bộ lọc ở backend chính không tự động xóa dữ liệu của tenant đó đang nằm trong các bản snapshot sao lưu cũ hoặc bảng dữ liệu phân tích phái sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Edge Cases về Sampling, Context Storage và MDC/Bridge"
+    cases:
+      - index: 0
+        situation: "Một đội SRE chỉ bật tracing cho production và staging dùng tỷ lệ sampling khác nhau; khi điều tra lỗi chỉ xuất hiện ở staging, trace thiếu dữ liệu vì policy môi trường thử nghiệm không đủ chi tiết."
+        resolve: "Áp dụng tỷ lệ sampling cao (ví dụ 50–100% hoặc `tail_sampling` giữ toàn bộ lỗi và request chậm) trên môi trường staging/QA vốn có lưu lượng thấp hơn nhiều so với production, nhằm bảo đảm đủ bằng chứng điều tra mọi lỗi phát sinh trước khi đưa lên production. Áp dụng cho cấu hình môi trường thử nghiệm."
+        knowledge: "Lưu lượng ở staging rất nhỏ nên chi phí giữ trace cao hầu như không đáng kể; áp dụng tỷ lệ lấy mẫu quá thấp giống production làm thiếu dữ liệu khi tái hiện sự cố trên staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service có tỷ lệ lỗi rất thấp nhưng mỗi lỗi gây mất giao dịch; sampling cố định theo tỷ lệ khiến trace của lỗi hiếm thường không được lưu, trong khi yêu cầu của đội sản phẩm là giữ tất cả giao dịch thất bại."
+        resolve: "Sử dụng **tail-based sampling** tại OpenTelemetry Collector với chính sách giữ 100% các trace có lỗi (`status_code == ERROR` hoặc thuộc tính lỗi giao dịch), kết hợp giữ tỷ lệ nhỏ (1–5%) cho các request thành công thông thường. Áp dụng cho hệ thống yêu cầu giữ trọn vẹn bằng chứng mọi giao dịch thất bại."
+        knowledge: "Head-based sampling xác suất cố định quyết định giữ hay bỏ ngay lúc bắt đầu request khi chưa biết kết quả, nên tỷ lệ giữ được các lỗi hiếm gặp giảm theo đúng tỷ lệ mẫu chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống tail sampling giữ trace có span status ERROR nhưng một số lỗi được biểu diễn bằng span event mà status vẫn UNSET; trace lỗi bị bỏ và nhóm cần thống nhất cách gắn trạng thái trước khi áp policy."
+        resolve: "Thống nhất chuẩn instrumentation trong toàn đội: luôn gọi `span.setStatus(StatusCode.ERROR, ...)` đi kèm mỗi khi gọi `span.recordException(ex)` hoặc ghi nhận lỗi nghiệp vụ; trong giai đoạn chuyển đổi code cũ có thể bổ sung thêm policy phụ trên `tail_sampling` kiểm tra event/thuộc tính lỗi liên quan. Áp dụng để tail sampler nhận diện đủ mọi trace lỗi."
+        knowledge: "Hàm `recordException()` chỉ tạo Span Event `exception` chứ không tự chuyển `span.status` sang `ERROR`; chính sách `status_code: [ERROR]` của tail sampler sẽ bỏ qua các span vẫn giữ trạng thái `UNSET`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng có nhiều root span độc lập cho các bước của cùng workflow; tail sampler đánh giá từng trace riêng và không giữ đủ các phần liên quan, khiến việc phân tích hành trình nghiệp vụ không đầy đủ."
+        resolve: "Đối với các bước workflow cần giữ trọn vẹn cùng nhau khi có lỗi, ưu tiên truyền chung một `trace_id` nếu thời gian thực thi phù hợp, hoặc áp dụng quyết định **deterministic head sampling** theo hàm băm của `business_workflow_id` (để các trace liên kết cùng được giữ hoặc cùng bỏ, kết hợp giữ 100% nhánh lỗi). Áp dụng cho workflow nhiều root trace nối bằng Span Link."
+        knowledge: "Tail sampler của Collector nhóm span và ra quyết định độc lập cho từng `trace_id`; quyết định giữ lại trace cuối bị lỗi không tự động khôi phục các trace thành công trước đó chỉ liên kết qua Span Link."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một gateway tail sampling dùng memory limiter và exporter queue chung; trong đợt tải tăng, memory limiter từ chối span trước khi sampler hoàn tất quyết định, làm số trace lỗi được giữ thấp bất thường."
+        resolve: "Cấp thêm RAM cho cụm Collector tail-sampling, đặt `memory_limiter` với ngưỡng hợp lý thấp hơn giới hạn pod, scale ngang nhiều pod tail-sampling phía sau `loadbalancing` exporter theo `traceID`, và lọc bỏ sớm traffic nhiễu (`/health`) ở agent biên để không chiếm bộ nhớ bộ nhớ đệm tail sampler. Áp dụng khi tải cao làm `memory_limiter` từ chối span."
+        knowledge: "`memory_limiter` chặn các span mới đến khi mức sử dụng RAM vượt ngưỡng an toàn để tránh OOMKill; trong lúc `tail_sampling` giữ nhiều trace chờ `decision_wait`, áp lực RAM làm rớt cả các span lỗi đến sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức muốn giữ 100% trace của endpoint chuyển tiền nhưng rule chỉ so khớp tên route đã đổi sau refactor; endpoint mới áp sampling mặc định 2% mà không có cảnh báo cấu hình."
+        resolve: "Gắn điều kiện sampling vào thuộc tính ngữ nghĩa ổn định do ứng dụng hoặc annotation route khai báo (như `business.critical=true` hoặc `sampling.policy=always`) thay vì khớp cứng chuỗi URL dễ biến động khi refactor, kèm kiểm thử tự động trong CI và theo dõi metric lưu lượng theo từng policy rule. Áp dụng cho các endpoint trọng yếu."
+        knowledge: "Đổi tên đường dẫn API khi refactor không gây lỗi khởi động cấu hình `tail_sampling`, nhưng làm rule khớp route cũ mất tác dụng và lưu lượng âm thầm rơi xuống chính sách lấy mẫu mặc định thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm bật parent-based sampler với tỷ lệ thấp ở root nhưng một service downstream tự tạo root span khi mất context; các trace downstream được lấy mẫu độc lập và số liệu trace không còn phản ánh một request xuyên dịch vụ."
+        resolve: "Khắc phục nguyên nhân đứt context propagation ở các ranh giới HTTP/async/queue để không sinh root span giả ở service downstream, đồng thời thiết lập cảnh báo khi các service nội bộ không phải gateway lại phát sinh tỷ lệ root span bất thường. Áp dụng để bảo đảm tính nhất quán của `ParentBased` sampling."
+        knowledge: "`ParentBased` sampler chỉ kế thừa quyết định `sampled` khi nhận được parent context hợp lệ; nếu context bị rơi mất trên đường truyền, service downstream tự trở thành root mới và chạy bộ sampler độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng truyền sampled flag từ client bên ngoài và backend tôn trọng cờ này cho toàn bộ service; người dùng có thể ép hệ thống lưu nhiều trace hơn dự kiến bằng cách gửi cờ sampled bật."
+        resolve: "Tại API Gateway/ingress biên ngoài, cấu hình bỏ qua cờ `sampled` trong `traceparent` đến từ client công cộng (dùng sampler gốc nội bộ của gateway hoặc tạo root span nội bộ mới và gắn Span Link về trace ngoài nếu hợp lệ), chỉ tôn trọng `ParentBased` cho các dịch vụ nội bộ tin cậy. Áp dụng để chặn lạm dụng cờ sampled."
+        knowledge: "Cờ `trace-flags` (`01` = sampled) trong `traceparent` do client gửi dễ dàng bị chỉnh sửa; tin tưởng mặc định qua `ParentBasedSampler` cho phép người dùng ép hệ thống lưu 100% trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một công ty dùng trace ID làm khóa correlation trong hệ thống hỗ trợ khách hàng; trace ID bị rút gọn khi ghi vào log để tiết kiệm dung lượng và không còn đủ thông tin để tìm trace gốc."
+        resolve: "Giữ nguyên đầy đủ 32 ký tự hex (128-bit) của `trace_id` khi ghi vào log JSON/MDC; tuyệt đối không cắt ngắn chuỗi `trace_id` để tiết kiệm vài byte vì log sau nén hầu như không tốn thêm đáng kể mà bảo toàn hoàn toàn khả năng tra cứu. Áp dụng cho mọi cấu hình log correlation."
+        knowledge: "Cắt ngắn `trace_id` phá vỡ khóa định danh 128-bit chuẩn và làm các công cụ đối chiếu log–trace không tìm được bản ghi trace tương ứng trong backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một service có log ghi span_id nhưng không ghi trace_id; nhân viên hỗ trợ lấy span ID từ log và tìm kiếm trong giao diện tracing nhưng không thể xác định trace chứa span đó."
+        resolve: "Cấu hình logger xuất đầy đủ cả `trace_id` và `span_id` (tối thiểu bắt buộc phải có `trace_id`) trong mọi dòng log thông qua MDC bridge hoặc OpenTelemetry Log Appender. Áp dụng để hỗ trợ điều tra nhanh từ log sang waterfall trace."
+        knowledge: "Backend tracing lưu trữ và lập chỉ mục chính theo `trace_id`; chỉ có `span_id` (64-bit) không đủ để tra cứu trực tiếp trace chứa span đó trên hầu hết giao diện backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng Java sử dụng nhiều logging framework và MDC bridge; một framework có trace_id nhưng framework khác không có, khiến log của cùng request bị chia thành bản ghi có và không có correlation."
+        resolve: "Hợp nhất các thư viện logging về một facade duy nhất (điều hướng JUL/JCL/Log4j1 về SLF4J + Logback qua các bridge tương ứng), hoặc bật Java auto-instrumentation agent với hỗ trợ MDC injection cho tất cả các logging framework có mặt trong ứng dụng. Áp dụng cho ứng dụng Java tích hợp nhiều thư viện cũ."
+        knowledge: "Các thư viện logging độc lập sử dụng cơ chế context nội bộ khác nhau; chỉ gắn MDC bridge cho một framework khiến các dòng log phát từ framework khác thiếu `trace_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một hệ thống xử lý request trên thread pool và có filter xóa MDC ở cuối request; exception trước khi filter chạy cleanup khiến thread tiếp theo mang trace context cũ, tạo nhầm lẫn trong log điều tra."
+        resolve: "Luôn đặt lệnh dọn dẹp `MDC.clear()` / `MDC.remove(...)` (hoặc `Scope.close()` của OTel MDC instrumentation) trong khối `finally` của filter/interceptor ngoài cùng xử lý request, kèm unit/integration test kiểm chứng thread sạch sau khi controller ném ngoại lệ. Áp dụng cho mọi máy chủ servlet dùng thread pool."
+        knowledge: "Nếu đoạn code xóa MDC nằm ngoài khối `finally`, khi xử lý ném exception luồng thực thi nhảy qua bước cleanup và để lại `trace_id` cũ trên worker thread cho request tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nhóm sử dụng OpenTelemetry API nhưng tự tạo Context storage riêng; instrumentation tự động dùng Context global còn span thủ công dùng storage riêng, khiến hai loại span không có quan hệ cha-con."
+        resolve: "Thống nhất sử dụng một `ContextStorage` mặc định duy nhất của OpenTelemetry API toàn cục trên toàn ứng dụng (loại bỏ lớp cài đặt `ContextStorage` riêng biệt), và lấy `Tracer` từ `GlobalOpenTelemetry` để span thủ công kế thừa trực tiếp span cha từ auto-instrumentation. Áp dụng khi kết hợp manual và auto instrumentation."
+        knowledge: "Quan hệ cha-con trong cùng tiến trình dựa vào việc đọc `Context.current()` từ chung một `ContextStorage`; dùng hai cơ chế lưu trữ tách biệt khiến span thủ công không nhìn thấy span cha đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một thư viện nội bộ tự wrap HTTP client để inject traceparent nhưng không kiểm tra header đã có; request bị gửi hai giá trị traceparent và server nhận không biết nên dùng context nào."
+        resolve: "Gỡ bỏ code inject `traceparent` thủ công khi HTTP client đã được OpenTelemetry agent/SDK instrument tự động; nếu buộc phải inject thủ công, dùng thao tác ghi đè (`setHeader` thay vì `addHeader`) để đảm bảo chỉ tồn tại duy nhất một header `traceparent` hợp lệ. Áp dụng khi kiểm tra tiêu chuẩn W3C trên request outbound."
+        knowledge: "Dùng `addHeader` khi header `traceparent` đã có sẵn tạo ra hai giá trị `traceparent` trong cùng request HTTP, vi phạm đặc tả W3C Trace Context và làm bên nhận giải mã sai hoặc loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Ranh giới tin cậy Header/Baggage, Double-Instrumentation và kiểm thử tải"
+    cases:
+      - index: 0
+        situation: "Một gateway tạo trace mới cho mỗi request và muốn liên kết với trace ID do đối tác gửi; nhóm phát triển đang cân nhắc tiếp nhận context trực tiếp hay tạo span link để giữ ranh giới tin cậy."
+        resolve: "Chọn giải pháp tạo **root span nội bộ mới** (`setNoParent()`) tại gateway khi nhận webhook từ đối tác ngoài, xác thực cú pháp `traceparent` đối tác và chỉ gắn kết qua **Span Link** (`addLink`) nếu hợp lệ (đồng thời bỏ `tracestate`/`baggage` chưa xác thực). Chỉ nối trực tiếp parent-child trong cùng miền tin cậy nội bộ. Áp dụng cho biên giao tiếp B2B."
+        knowledge: "Tiếp nhận trực tiếp context từ đối tác cho phép bên ngoài chi phối `trace_id`, cờ `sampled` và cấu trúc cây nội bộ; dùng Span Link giữ được khả năng đối chiếu hai bên mà vẫn bảo vệ ranh giới tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng dùng W3C Trace Context nhưng header traceparent bị proxy viết lại version không hợp lệ; backend từ chối context và tạo trace mới mà không ghi metric về số header bị loại."
+        resolve: "Khắc phục cấu hình proxy không cho phép sửa đổi hay làm hỏng header `traceparent` theo chuẩn W3C, và bổ sung metric/log cảnh báo tại gateway/extractor để đếm số lượng header `traceparent` không hợp lệ bị từ chối thay vì âm thầm tạo trace mới không dấu vết. Áp dụng để phát hiện sớm lỗi hỏng propagation do thiết bị mạng."
+        knowledge: "Bộ phân tích W3C bỏ qua `traceparent` sai version hoặc định dạng rồi tạo root trace mới theo cơ chế an toàn; nếu thiếu metric ghi nhận các header bị loại, lỗi cấu hình proxy sẽ kéo dài âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service có tracestate chứa thông tin vendor và dữ liệu nội bộ; header được forward tới đối tác ngoài tổ chức dù chính sách chỉ cho phép truyền traceparent, tạo rủi ro tiết lộ metadata."
+        resolve: "Cấu hình bộ lọc ở cổng egress (custom `TextMapPropagator` hoặc gateway outbound policy) chỉ truyền `traceparent` (hoặc tạo ngữ cảnh sạch mới) và tước bỏ hoàn toàn `tracestate` cùng `baggage` chứa thông tin vendor/nội bộ trước khi gửi request tới đối tác ngoài tổ chức. Áp dụng để kiểm soát rò rỉ metadata ra ngoài."
+        knowledge: "`W3CTraceContextPropagator` mặc định xuất cả `traceparent` và `tracestate` trong mọi lời gọi đi; giữ nguyên `tracestate` khi gọi ra ngoài làm lộ tên vendor, cấu trúc sampler và dữ liệu nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống truyền baggage với khóa debug=true để bật log chi tiết ở downstream; client có thể tự thêm khóa này và kích hoạt chế độ ghi log nhiều dữ liệu nhạy cảm trên nhiều service."
+        resolve: "Xóa sạch toàn bộ khóa `baggage` từ client tại API Gateway và cấm tuyệt đối dùng giá trị `baggage` làm công tắc kích hoạt log debug chi tiết ở downstream; thay bằng cơ chế feature flag quản trị nội bộ có phân quyền hoặc cờ chẩn đoán giới hạn phạm vi theo từng service. Áp dụng để ngăn kích hoạt ghi lộ dữ liệu nhạy cảm từ bên ngoài."
+        knowledge: "`baggage` là dữ liệu tùy ý có thể bị client chèn vào header HTTP; dùng khóa như `debug=true` trong baggage để bật log chi tiết tạo lỗ hổng cho kẻ ngoài ép hệ thống ghi ra dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức dùng baggage để truyền customer tier và region; các service đọc giá trị mà không xác thực nguồn, dẫn đến phân loại sai tenant và route trace vào backend có quyền truy cập khác."
+        resolve: "Tước bỏ header `baggage` chưa xác thực ở biên ingress, chỉ gắn `customer_tier`, `region` hoặc `tenant` từ nguồn xác thực tin cậy phía server (JWT nội bộ/mTLS/Auth service) và không dùng baggage không ký để đưa ra quyết định phân quyền hay định tuyến kho dữ liệu tách biệt. Áp dụng cho kiến trúc đa tenant."
+        knowledge: "Baggage của OpenTelemetry không có cơ chế chữ ký xác thực tính toàn vẹn; tin tưởng trực tiếp các khóa nhạy cảm trong baggage mà không xác minh nguồn cho phép giả mạo phân loại tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng dùng trace ID trong URL callback để tương quan sự kiện; URL được ghi vào access log của proxy và có thể bị chia sẻ ra ngoài, khiến định danh trace bị lộ qua nhiều hệ thống."
+        resolve: "Không chèn `trace_id` nội bộ vào tham số URL query của callback công khai; thay vào đó dùng mã tham chiếu giao dịch công khai/nonce tách biệt (`callback_ref`) và ánh xạ nội bộ tại backend với `trace_id` trong kho dữ liệu nội bộ nếu cần đối chiếu. Áp dụng để bảo vệ định danh hệ thống khỏi lộ qua access log trung gian."
+        knowledge: "URL callback thường bị lưu nguyên văn trong access log của proxy, CDN, trình duyệt và hệ thống đối tác, làm lộ `trace_id` nội bộ ra ngoài tầm kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm instrument ứng dụng bằng agent nhưng không khóa phiên bản agent trong image; sau khi node tải bản mới, các pod cùng service tạo span attributes khác nhau và lỗi chỉ xuất hiện ở một phần replica."
+        resolve: "Đóng gói cố định phiên bản OpenTelemetry agent (ghim version và kiểm tra checksum SHA-256) ngay trong container image ở pipeline CI thay vì tải `:latest` lúc pod khởi động, và giám sát sự đồng nhất qua thuộc tính `telemetry.sdk.version`. Áp dụng để bảo đảm tính bất biến và đồng nhất semantic attributes."
+        knowledge: "Kéo động agent phiên bản mới nhất khi khởi chạy pod làm các replica cùng một service sinh tập semantic attributes khác nhau và có thể mang lỗi không tương thích vào một phần cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một service có instrumentation library được đóng gói riêng trong ứng dụng và Java agent cũng instrument cùng JDBC driver; mỗi query tạo hai client span và flame graph thể hiện thời gian database gấp đôi."
+        resolve: "Giữ duy nhất một lớp instrument cho JDBC: gỡ bỏ thư viện auto-instrument JDBC nhúng trùng lặp trong code ứng dụng nếu đang dùng Java agent, hoặc tắt module JDBC tương ứng của agent (`-Dotel.instrumentation.jdbc.enabled=false`) nếu muốn dùng instrumentation trong code, rồi kiểm tra trace staging chỉ còn một span cho mỗi query. Áp dụng để loại bỏ double-instrumentation."
+        knowledge: "Cả thư viện nhúng trong app và bytecode agent cùng gắn hook vào JDBC `Driver`/`DataSource` sẽ tạo hai span độc lập đo cùng một câu lệnh SQL và nhân đôi thời gian DB trên flame graph."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một tổ chức dùng OpenTelemetry Collector để tail sample nhưng collector nhận spans từ nhiều service qua load balancer không có affinity theo trace ID; trace bị phân tán giữa replica và sampling quyết định không nhất quán."
+        resolve: "Triển khai tầng OpenTelemetry Collector nhận đầu tiên dùng **Load Balancing Exporter** (`loadbalancing` exporter với `routing_key: traceID`) trỏ tới các replica Collector thực hiện `tail_sampling`, thay thế Load Balancer không có affinity để mọi span cùng `trace_id` luôn về đúng một pod sampler. Áp dụng cho cụm tail sampling đa replica."
+        knowledge: "Bộ `tail_sampling` giữ trạng thái chờ trong RAM cục bộ của từng pod Collector; không có băm nhất quán theo `trace_id` làm các span cùng một trace bị chia rẽ sang nhiều pod và cho quyết định sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một đội kiểm thử chỉ chạy trace test trong một request đơn lẻ; lỗi context leak chỉ xuất hiện khi nhiều request đồng thời dùng chung worker thread nên test không phát hiện trước khi deploy."
+        resolve: "Bổ sung bài kiểm thử tải đồng thời (concurrency integration test) trong CI/staging bắn hàng trăm request song song xen kẽ giữa request lỗi và thành công vào pool thread giới hạn, sau đó xác minh từng trace đầu ra không bị lẫn `trace_id` giữa các user và không tích lũy span mồ côi. Áp dụng để bắt lỗi rò rỉ context/MDC trên thread pool."
+        knowledge: "Lỗi rò rỉ `Scope`/`ThreadLocal` khi tái sử dụng worker thread hiếm khi xuất hiện ở test request đơn lẻ tuần tự nhưng bùng phát ngay dưới tải đồng thời thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Giám sát Tracing Pipeline, chất lượng dữ liệu và sai lệch phân tích"
+    cases:
+      - index: 0
+        situation: "Một hệ thống cần kiểm tra trace propagation qua HTTP, Kafka và worker nền; test chỉ xác nhận root trace được export và không so sánh trace ID, parent span ID cùng span link ở từng ranh giới."
+        resolve: "Nâng cấp integration test kiểm chứng đồ thị trace đầu-cuối (thu thập toàn bộ span qua Collector test hoặc `InMemorySpanExporter`): xác nhận sự tồn tại đầy đủ của span gateway, Kafka producer, consumer và kiểm tra tường minh `trace_id` cùng `parent_span_id` / `links` khớp chính xác tại từng ranh giới. Áp dụng trong pipeline CI/CD."
+        knowledge: "Chỉ xác nhận root span xuất hiện tại gateway không chứng minh được ngữ cảnh đã truyền thông suốt qua ranh giới mạng HTTP, broker message và luồng nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm muốn đo tỷ lệ request có trace end-to-end nhưng chỉ kiểm tra số lượng root span tại gateway; downstream spans có thể bị mất mà dashboard coverage vẫn báo 100%."
+        resolve: "Đo lường độ bao phủ tracing bằng chỉ số **Trace Structural Completeness** (kiểm tra tỷ lệ trace có đầy đủ tập span dịch vụ downstream kỳ vọng, không có span mồ côi hay missing child cho các `CLIENT` span) kết hợp synthetic probe kiểm tra toàn trình định kỳ, thay vì chỉ đếm root span ở gateway. Áp dụng để đánh giá đúng coverage đầu-cuối."
+        knowledge: "Đếm số root span ở gateway chỉ phản ánh cửa ngõ vào có tạo trace, hoàn toàn không phát hiện được việc các dịch vụ phía sau mất span do lỗi propagation hoặc lỗi exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng không có monitor cho exporter failures và queue backlog; trace backend dừng nhận dữ liệu trong 40 phút nhưng service vẫn hoạt động, khiến đội SRE phát hiện muộn qua khiếu nại khách hàng."
+        resolve: "Thiết lập giám sát và cảnh báo trực tiếp trên các metric nội bộ của Collector và SDK (`otelcol_exporter_send_failed_spans`, `otelcol_exporter_queue_size`, `otelcol_receiver_refused_spans`), đặt ngưỡng cảnh báo ngay khi có lỗi gửi hoặc hàng đợi tăng bất thường quá vài phút. Áp dụng để phát hiện sự cố pipeline trước khách hàng."
+        knowledge: "Do cơ chế gửi bất đồng bộ không làm lỗi request nghiệp vụ, sự cố gián đoạn ở backend tracing chỉ lộ ra qua metric lỗi exporter và hàng đợi bị ứ đọng tại Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tổ chức xây tracing SLO theo tỷ lệ trace có đủ span ở các service trọng yếu; hệ thống chỉ đếm trace được lưu mà không kiểm tra các span bắt buộc, nên dữ liệu thiếu chặng vẫn được tính là thành công."
+        resolve: "Xây dựng SLO chất lượng dữ liệu tracing dựa trên cả hai tiêu chí: độ sẵn sàng nhận/export của Collector VÀ tỷ lệ **tính đầy đủ cấu trúc** trên bộ giao dịch mẫu (canary traces đi qua các service trọng yếu phải có đủ toàn bộ tập span bắt buộc). Áp dụng để đo lường thực chất chất lượng trace phục vụ vận hành."
+        knowledge: "Một trace được lưu nhưng thiếu mắt xích quan trọng ở service giữa hoặc cuối làm mất giá trị điều tra nguyên nhân gốc; đếm đơn thuần số trace lưu được sẽ đánh giá quá cao chất lượng SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công ty cần giới hạn overhead tracing dưới 2% CPU của service; sau khi thêm custom span cho mọi method, không có benchmark trước và sau nên nhóm không biết instrumentation ảnh hưởng bao nhiêu tới latency."
+        resolve: "Thực hiện benchmark tải có đối chứng (đo CPU, RAM, GC và latency P95/P99 trước và sau khi gắn instrumentation ở tải tương đương production), loại bỏ custom span ở các hàm gọi dày đặc trong vòng lặp và giữ instrumentation tập trung ở biên I/O để bảo đảm overhead dưới 2% CPU. Áp dụng trước khi bật rộng rãi custom span."
+        knowledge: "Chi phí tạo đối tượng span, đồng bộ `ThreadLocal` và serialize batch tỷ lệ thuận với tần suất tạo span; không đo baseline đối chứng khiến nhóm kỹ thuật không kiểm soát được tác động hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng serverless tạo trace cho mỗi invocation nhưng exporter flush khi runtime freeze; các span cuối cùng không được gửi và dashboard cho thấy số trace thấp hơn số invocation."
+        resolve: "Sử dụng OpenTelemetry Lambda Extension / sidecar collector chạy cục bộ cạnh hàm serverless để tiếp nhận span cực nhanh qua loopback trước khi runtime đóng băng, và gọi `forceFlush()` với timeout ngắn gọn trước khi handler trả kết quả. Áp dụng cho kiến trúc serverless vòng đời ngắn."
+        knowledge: "Trong môi trường serverless, runtime đóng băng CPU và mạng ngay sau khi hàm trả phản hồi; `BatchSpanProcessor` bất đồng bộ chưa kịp tới chu kỳ xả batch sẽ giữ nguyên dữ liệu trong RAM bị đóng băng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống dùng trace để tìm nguyên nhân memory leak nhưng sampling chỉ giữ request có lỗi HTTP; memory tăng dần không làm request thất bại nên không có trace nào được giữ ở thời điểm bất thường."
+        resolve: "Bổ sung quy tắc tail sampling giữ theo độ trễ cao (latency spikes do GC pause) và kết hợp **Continuous Profiling** (heap/allocation profiling liên kết theo `span_id` hoặc kích hoạt tự động khi heap vượt ngưỡng 75%), thay vì chỉ giữ mỗi các request lỗi HTTP để tìm memory leak. Áp dụng cho chẩn đoán rò rỉ bộ nhớ."
+        knowledge: "Memory leak tích tụ âm thầm trong lúc các request vẫn trả HTTP `200 OK` cho tới khi bất ngờ gây OOMKill, nên chính sách sampling chỉ giữ `ERROR` bỏ sót toàn bộ giai đoạn tiền sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm phân tích p99 dựa trên trace được lấy mẫu theo xác suất nhưng không hiệu chỉnh trọng số; các request dài hiếm có khả năng bị thiếu và percentile báo thấp hơn phân phối request thực."
+        resolve: "Tính toán chính thức các chỉ số P95/P99 từ **Metrics Histogram** (hoặc dùng `spanmetrics` connector tại Collector trước tầng sampling trên 100% lưu lượng), thay vì tính percentile trên tập trace đã qua lấy mẫu xác suất thấp (hoặc kết hợp tail sampling giữ 100% đuôi chậm). Áp dụng để báo cáo latency chính xác."
+        knowledge: "Tập trace mẫu xác suất nhỏ có sai số thống kê lớn ở các phần tử đuôi hiếm gặp (p99/p99.9) và dễ bị lệch thấp so với phân phối thực tế của toàn bộ lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một công ty thay đổi sampling rate giữa hai tuần và so sánh số lượng trace lỗi trực tiếp; lưu lượng thực tế không đổi nhưng số trace tăng gấp năm do policy, khiến báo cáo chất lượng dịch vụ sai lệch."
+        resolve: "Sử dụng **Metrics** tỷ lệ lỗi chuẩn (tính trên 100% traffic trước bước sampling) để so sánh chất lượng dịch vụ giữa hai tuần, và chuẩn hóa mọi biểu đồ đếm từ trace theo hệ số `1 / sampling_rate` kèm đánh dấu mốc thay đổi chính sách sampling trên dashboard. Áp dụng để tránh hiểu nhầm xu hướng lỗi."
+        knowledge: "Thay đổi tỷ lệ sampling làm thay đổi trực tiếp số lượng trace lưu được trong backend dù lưu lượng và tỷ lệ lỗi thực tế của ứng dụng không hề biến động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống dùng trace để phân tích dependency nhưng các span từ proxy và ứng dụng cùng đại diện một HTTP call; service map đếm hai lần lưu lượng và tỷ lệ lỗi của dependency bị phóng đại."
+        resolve: "Cấu hình quy tắc dựng Service Map và tính toán dependency chỉ dựa trên một lớp đại diện nhất quán (lọc bỏ span proxy sidecar trong trình tính `servicegraph`/`spanmetrics` bằng thuộc tính `scope.name`/`component`, hoặc cấu hình proxy sidecar chỉ chuyển tiếp `traceparent` mà không phát sinh span trùng). Áp dụng khi vận hành service mesh cùng APM."
+        knowledge: "Cộng gộp cả span của proxy sidecar lẫn span của ứng dụng cho cùng một HTTP call làm mọi lượt gọi và lỗi dependency bị tính gấp đôi trên bản đồ phụ thuộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Thách thức nâng cao về Correlation, quyền riêng tư, chi phí và kiểm thử liên tục"
+    cases:
+      - index: 0
+        situation: "Một nhóm điều tra lỗi retry thấy nhiều span client có cùng operation name nhưng không có attempt number hoặc retry reason; họ không xác định được lần thử nào nhận lỗi và lần nào thành công."
+        resolve: "Tạo span `CLIENT` con riêng cho từng attempt thử lại (hoặc Span Event có cấu trúc) gắn đầy đủ thuộc tính `retry.attempt` (`1, 2, 3`), `retry.reason` (như `timeout`, `503`), `error.type` và trạng thái `ERROR` riêng cho các lần thất bại trong khi giữ thành công ở lần cuối. Áp dụng để phân biệt rõ nguyên nhân và chi phí thời gian của từng lần retry."
+        knowledge: "Nhiều span client trùng tên thao tác nhưng thiếu số thứ tự `attempt` và lý do retry làm không thể xác định thứ tự lần nào thất bại, lần nào thành công và thời gian backoff thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng ghi span status OK ở cuối request dù một span con database đã ERROR; dashboard tổng hợp theo root span báo thành công và không hiển thị các lỗi đã được retry hoặc fallback."
+        resolve: "Khi lỗi ở span con đã được bắt và xử lý fallback thành công, gắn thuộc tính đánh dấu suy giảm lên root span (như `app.degraded=true`, `fallback.used=true`) để giám sát tách biệt với thành công hoàn toàn, đồng thời cấu hình bộ lọc dashboard và `tail_sampling` kiểm tra lỗi ở **bất kỳ span nào trong trace** thay vì chỉ nhìn trạng thái của root span. Áp dụng để không che khuất lỗi ẩn."
+        knowledge: "Dashboard chỉ thống kê dựa trên trạng thái `OK` của root span sẽ bỏ sót các lỗi nghiêm trọng ở tầng database/dependency đã bị che đi bởi logic retry hoặc fallback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng có trace từ nhiều service và các span con kết thúc sau root span do công việc nền; backend hiển thị trace kéo dài bất thường và đội vận hành cần quyết định dùng span link hay workflow trace riêng."
+        resolve: "Áp dụng quy chuẩn kiến trúc: giữ quan hệ `parent-child` chỉ cho các tác vụ hoàn tất trước khi root span đóng phản hồi, còn mọi công việc nền chạy tách rời sau khi trả response phải tách thành **workflow trace riêng** (`setNoParent()`) và nối ngược về span kích hoạt bằng **Span Link** (`addLink`). Áp dụng để giữ timeline trace chính xác."
+        knowledge: "Để các span công việc nền kết thúc muộn hơn làm con trực tiếp của root span khiến backend tính thời lượng trace kéo dài sai lệch và kéo dài thời gian giữ bộ nhớ của tail sampler."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tổ chức có trace từ mobile client và backend nhưng thiết bị có đồng hồ sai; timeline hiển thị span client xảy ra sau response server và người trực nhầm là lỗi thứ tự xử lý."
+        resolve: "Bật thuật toán hiệu chỉnh lệch đồng hồ (**clock skew adjustment**) trên backend tracing để tự động căn chỉnh vị trí span client–server hợp lý theo quan hệ cha-con, không dùng hiệu số thời gian trực tiếp giữa đồng hồ thiết bị mobile và server để đo độ trễ một chiều, và dựa vào `parent_span_id` để xác định thứ tự nhân quả. Áp dụng cho tracing từ thiết bị người dùng cuối."
+        knowledge: "Đồng hồ trên thiết bị di động thường sai lệch đáng kể so với giờ chuẩn NTP của server, dẫn đến hiện tượng span con trên timeline thô trông như xảy ra sau hoặc trước mốc logic của cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội dùng trace để đo thời gian chờ queue nhưng chỉ tạo span ở consumer khi bắt đầu xử lý; thời gian từ lúc producer publish tới khi consumer nhận không được đo, khiến backlog latency bị bỏ sót."
+        resolve: "Bổ sung đầy đủ cả `PRODUCER` span khi đẩy message vào hàng đợi lẫn `CONSUMER` span khi bắt đầu xử lý, sau đó tính toán `queue_wait_ms` từ thời điểm rời producer tới thời điểm consumer nhận (khi các node đồng bộ NTP), kết hợp metric độ trễ hàng đợi (`consumer lag`) để phát hiện backlog. Áp dụng cho kiến trúc event-driven."
+        knowledge: "Chỉ gắn span tại consumer chỉ đo được thời gian xử lý sau khi đã rút message ra khỏi broker, bỏ sót toàn bộ thời gian message nằm chờ trong hàng đợi khi backlog tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống có nhiều message retry và redelivery; mỗi attempt tạo trace mới không có liên kết với message gốc, làm số workflow trong dashboard tăng hơn số nghiệp vụ thực tế."
+        resolve: "Bảo toàn `traceparent` gốc của producer trong header message qua các lần redelivery, dùng **Span Link** nối mỗi attempt xử lý về producer gốc và gắn `messaging.message.id` nhất quán kèm `messaging.retry.attempt`, đồng thời đếm số workflow duy nhất theo `messaging.message.id` hoặc metric thay vì đếm số root trace. Áp dụng cho hệ thống messaging có redelivery."
+        knowledge: "Tạo một root trace mới độc lập không có liên kết hay `message.id` chung cho mỗi lần redelivery khiến bảng thống kê số lượng workflow bị thổi phồng gấp nhiều lần so với số giao dịch thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một công ty muốn giữ trace cho các sự kiện audit nhưng sampler chỉ giữ span có latency cao hoặc status error; thao tác phân quyền thành công và nhanh không được lưu dù có giá trị kiểm toán."
+        resolve: "Gắn thuộc tính đánh dấu rõ ràng cho các sự kiện kiểm toán ngay tại nguồn (ví dụ `audit.event=true` hoặc `sampling.priority=must_keep`) và thêm chính sách `string_attribute` trong Collector `tail_sampling` giữ 100% các trace này dù thời gian thực thi nhanh và trạng thái `OK` (đồng thời duy trì Audit Log bất biến làm nguồn pháp lý chính). Áp dụng để không bỏ sót bằng chứng bảo mật."
+        knowledge: "Các thao tác phân quyền và audit thường hoàn tất nhanh với trạng thái thành công nên bị các chính sách lấy mẫu chỉ giữ lỗi và latency cao loại bỏ hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm đưa dữ liệu tài khoản vào span attributes để điều tra lỗi thanh toán nhưng không có quy tắc redaction ở collector; dữ liệu đã xuất tới backend ngoài tổ chức trước khi phát hiện."
+        resolve: "Thiết lập ngay processor **redaction/masking** tập trung tại OpenTelemetry Collector trước mọi exporter (xóa hoặc hash số tài khoản, PII theo danh sách khóa và mẫu regex) để bảo vệ tất cả đích xuất bên ngoài, đồng thời thực hiện xóa dữ liệu đã lọt ở backend ngoài và thêm test tự động phát hiện PII trong CI. Áp dụng cho bảo vệ quyền riêng tư đầu-cuối."
+        knowledge: "Thiếu lớp lọc redaction tại Collector làm mọi sơ suất ghi nhầm thông tin tài khoản vào span attribute ở ứng dụng đi thẳng ra nhà cung cấp SaaS bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nền tảng yêu cầu trace phải được xóa sau 14 ngày nhưng log chứa trace ID được giữ 90 ngày; người dùng có thể suy ra hành trình giao dịch từ log còn lại dù trace payload đã bị xóa."
+        resolve: "Đồng bộ hóa chính sách xóa và bảo mật xuyên suốt cả log và trace: hạn chế ghi chi tiết hành trình giao dịch nhạy cảm vượt quá hạn tuân thủ vào log giữ 90 ngày, hoặc áp dụng quy trình xóa/ẩn danh đồng thời theo khóa đối tượng trên cả kho log lẫn kho tracing sau thời hạn 14 ngày quy định. Áp dụng cho tuân thủ vòng đời dữ liệu."
+        knowledge: "Giữ `trace_id` kèm ngữ cảnh hành động trong log 90 ngày trong khi chỉ xóa payload ở backend tracing sau 14 ngày vẫn cho phép suy luận lại hành trình giao dịch từ kho log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một đội vận hành thay đổi backend tracing và di chuyển dữ liệu cũ; trace ID được giữ nhưng resource attributes service.name và environment bị chuyển sai, khiến người dùng truy vấn nhầm service sau migration."
+        resolve: "Thực hiện kiểm thử ánh xạ schema trên tập mẫu trước khi migrate hàng loạt: xác minh chính xác các `Resource.attributes` (`service.name`, `deployment.environment`) được bảo toàn đúng vị trí chuẩn trên backend mới, và đối chiếu tổng số span theo từng dịch vụ giữa hệ thống cũ và mới trước khi ngừng backend cũ. Áp dụng khi di chuyển lịch sử dữ liệu tracing."
+        knowledge: "Các backend tracing lưu thuộc tính dịch vụ và môi trường ở cấu trúc khác nhau; sai sót chuyển đổi trường khi migration khiến trace cũ bị gắn sai dịch vụ hoặc không truy vấn được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một tổ chức khôi phục snapshot tracing từ trước khi có yêu cầu xóa dữ liệu; trace đã hết hạn xuất hiện trở lại sau restore và quy trình phục hồi chưa có bước áp lại danh sách xóa."
+        resolve: "Duy trì nhật ký các yêu cầu xóa dữ liệu (`deletion tombstones` theo `tenant_id`/khóa định danh) độc lập với snapshot, và bắt buộc thực thi bước hậu kiểm tái áp dụng danh sách xóa lên dữ liệu vừa phục hồi từ snapshot trong vùng cách ly trước khi đưa vào phục vụ truy vấn trở lại. Áp dụng cho quy trình Disaster Recovery."
+        knowledge: "Khôi phục từ bản snapshot cũ sẽ đưa toàn bộ các trace đã bị xóa trước đó theo yêu cầu pháp lý quay trở lại hệ thống (data resurrection) nếu không chạy bù danh sách xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một công ty muốn giảm chi phí bằng cách hạ retention traces xuống ba ngày nhưng thời gian phát hiện lỗi từ khách hàng trung bình là năm ngày; dữ liệu chẩn đoán biến mất trước khi đội hỗ trợ nhận ticket."
+        resolve: "Căn chỉnh thời gian retention tối thiểu cao hơn chu kỳ phát hiện và tiếp nhận ticket hỗ trợ (ví dụ giữ 7–14 ngày cho trace lỗi hoặc luồng giao dịch trọng yếu), và tối ưu chi phí bằng cách giảm tỷ lệ lưu hoặc hạ retention xuống 1–2 ngày chỉ cho các trace thành công thông thường. Áp dụng khi cân đối ngân sách và nhu cầu hỗ trợ khách hàng."
+        knowledge: "Cắt retention xuống 3 ngày khi chu kỳ khách hàng phát hiện và báo lỗi mất 5 ngày làm bằng chứng chẩn đoán biến mất trước khi đội hỗ trợ nhận được yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nhóm dùng backend tracing chung cho production và development; trace của môi trường phát triển chiếm phần lớn quota và làm trace thanh toán production bị từ chối trong giờ cao điểm."
+        resolve: "Tách cô lập hoàn toàn backend/tenant hoặc cụm Collector và quota giữa môi trường `production` và `development/staging`, áp đặt rate-limit nghiêm ngặt cho môi trường phát triển để bảo vệ toàn vẹn hạn mức ingest cho các dịch vụ trọng yếu như thanh toán ở production. Áp dụng cho quản trị tài nguyên đa môi trường."
+        knowledge: "Dùng chung một quota ingest giữa production và development tạo rủi ro hiệu ứng láng giềng ồn ào khiến các đợt test tải ở dev làm từ chối trace giao dịch thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một tổ chức phân bổ chi phí tracing theo service nhưng một số span không có service.name hoặc owner; báo cáo chi phí dồn vào unknown và không nhóm nào nhận trách nhiệm tối ưu lượng trace."
+        resolve: "Bắt buộc khai báo `service.name` và nhãn sở hữu (`team.owner` / `service.namespace`) trong cấu hình triển khai qua kiểm tra tự động ở CI/CD hoặc Admission Controller của Kubernetes, đồng thời gắn cảnh báo ở Collector khi phát hiện span mang `service.name` rỗng hoặc `unknown_service`. Áp dụng cho mô hình phân bổ chi phí FinOps."
+        knowledge: "Khi thiếu cấu hình `OTEL_SERVICE_NAME`, SDK tự gắn giá trị mặc định `unknown_service`, khiến chi phí lưu trữ bị dồn vào nhóm vô chủ và không có đội nào chịu trách nhiệm tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một hệ thống đặt giới hạn kích thước attribute và span event nhưng không theo dõi số span bị truncate; nhóm điều tra thấy trace có status lỗi nhưng thiếu exception detail mà không biết dữ liệu bị cắt ở SDK hay backend."
+        resolve: "Giám sát metric cắt bớt/từ chối ở cả SDK/Collector lẫn backend lưu trữ (kiểm tra kích thước payload span, metric `truncated`/`dropped_attributes` nếu plugin hỗ trợ và log cảnh báo `max_bytes` ở backend), đồng thời chuẩn hóa ghi thông tin ngoại lệ ngắn gọn có cấu trúc để không vượt ngưỡng cắt. Áp dụng để tránh mất chi tiết lỗi không rõ nguyên nhân."
+        knowledge: "Khi attribute hoặc span event bị cắt ngầm tại ranh giới kích thước của SDK hoặc backend mà thiếu cảnh báo theo dõi, người điều tra thấy span lỗi nhưng mất hết chi tiết nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một ứng dụng có trace ID được truyền đúng nhưng exporter bỏ qua một số spans vì payload vượt giới hạn; trace vẫn xuất hiện ở giao diện với root span và không báo rõ các span con đã bị từ chối."
+        resolve: "Theo dõi sát metric lỗi xuất span của SDK và Collector (`otelcol_exporter_send_failed_spans`, `dropped_spans`), giảm kích thước lô gửi tối đa (`send_batch_max_size` trên Collector / `maxExportBatchSize` ở `BatchSpanProcessor`) xuống an toàn dưới trần payload của backend và tránh đính kèm payload quá lớn vào span. Áp dụng để không bị khuyết span con trong trace."
+        knowledge: "Khi một batch bị từ chối vì vượt kích thước trong lúc root span nằm ở batch khác gửi thành công, giao diện vẫn hiển thị root trace nhưng bị thiếu các span con bị từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một nhóm xây dashboard về tracing pipeline chỉ theo dõi số span nhận được; khi sampling rate thay đổi, dashboard tưởng ingestion bị giảm và tạo incident dù đó là thay đổi chính sách có chủ đích."
+        resolve: "Theo dõi tách bạch trên dashboard: lưu lượng nhận đầu vào trước sampling (`otelcol_receiver_accepted_spans`), lưu lượng xuất ra sau sampling (`otelcol_exporter_sent_spans`), tỷ lệ giữ mẫu thực tế và các bộ đếm lỗi/drop (`send_failed_spans`, `refused_spans`); chỉ kích hoạt cảnh báo sự cố dựa trên tỷ lệ lỗi/drop thay vì số lượng span tuyệt đối sau sample. Áp dụng để tránh cảnh báo giả."
+        knowledge: "Thay đổi tỷ lệ sampling làm tổng số span xuất ra thay đổi theo chính sách có chủ đích; một dashboard chỉ nhìn số lượng span nhận được sẽ nhầm tưởng hệ thống bị sụt mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Một doanh nghiệp cần so sánh trace coverage trước và sau khi nâng cấp agent; không có canary request cố định hoặc bộ trace mẫu nên không xác định được chênh lệch do code hay cấu hình."
+        resolve: "Thiết lập bộ **Golden Canary Trace Suite** thực thi định kỳ cùng một tập giao dịch mẫu cố định qua các service trước và sau khi nâng cấp agent, tự động đối chiếu số lượng span, quan hệ cây, bộ semantic attributes và tỷ lệ hoàn chỉnh giữa hai phiên bản. Áp dụng cho quy trình kiểm thử nâng cấp agent."
+        knowledge: "Lưu lượng thực tế biến thiên liên tục về mẫu API và tỷ lệ lỗi; thiếu bộ request mẫu cố định làm không thể phân biệt chênh lệch coverage do thay đổi hành vi agent hay do biến động traffic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Một đội SRE muốn xác minh trace của một giao dịch đi qua đủ gateway, service và consumer; hiện không có test định kỳ tạo giao dịch mẫu và kiểm tra span bắt buộc trong backend."
+        resolve: "Triển khai **Synthetic End-to-End Trace Probe** chạy định kỳ (mỗi 1–5 phút) tạo giao dịch kiểm thử an toàn (gắn `synthetic.test=true` và ép sample riêng), sau đó truy vấn API của backend tracing xác nhận có đủ mọi span bắt buộc từ gateway, service trung gian tới consumer và báo động ngay khi thiếu bất kỳ chặng nào. Áp dụng để kiểm chứng liên tục toàn chuỗi tracing."
+        knowledge: "Kiểm thử đơn lẻ từng dịch vụ không phát hiện được lỗi cấu hình đứt gãy giữa các team; kiểm tra chủ động toàn trình liên tục bảo đảm chuỗi propagation và export luôn thông suốt trong môi trường thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Định danh GAV, xác minh namespace và chuẩn bị POM"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cách bộ định danh groupId, artifactId và version (GAV) quyết định vị trí lưu trữ và cách Maven hoặc Gradle tìm đúng một phiên bản thư viện JVM như thế nào?"
+        knowledge: "Cần nắm cấu trúc bố cục chuẩn của Maven repository (chuyển dấu chấm trong groupId thành đường dẫn thư mục, kết hợp artifactId và version để định vị tệp `.pom`, `.jar` cùng tệp `maven-metadata.xml` liệt kê phiên bản). Cần hiểu vai trò của GAV trong việc phân biệt phiên bản bất biến (release) với phiên bản đang phát triển (SNAPSHOT) và cơ chế phân giải cây phụ thuộc chuyển tiếp (transitive dependencies) của Maven/Gradle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi tổ chức muốn xuất bản dưới một groupId mới, bạn sẽ thực hiện và xác minh quyền sở hữu namespace trên Maven Central ra sao, nhất là khi tên mong muốn đã có người sử dụng?"
+        knowledge: "Cần hiểu quy ước đặt tên namespace đảo ngược tên miền (reverse domain name) của Maven Central Portal và cơ chế xác minh quyền sở hữu (qua bản ghi DNS TXT trên domain sở hữu hoặc liên kết tài khoản lưu trữ mã nguồn như GitHub/GitLab đối với namespace dạng io.github.*). Khi namespace đã có chủ, cần nắm nguyên tắc tránh chiếm dụng, cách tạo nhánh con hợp lệ hoặc quy trình chuyển nhượng/cấp quyền xuất bản từ chủ sở hữu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá một file POM trước khi phát hành dựa trên những thông tin nào về dự án, giấy phép, tác giả, mã nguồn và các dependency để người dùng có thể hiểu và sử dụng thư viện?"
+        knowledge: "Cần nắm bộ siêu dữ liệu bắt buộc theo yêu cầu kiểm duyệt của Maven Central trong POM: tọa độ GAV và packaging, name, description, url, licenses (tên và liên kết rõ ràng), developers (thông tin người bảo trì), scm (connection, developerConnection, url trỏ tới mã nguồn) và danh sách dependencies được khai báo chính xác phạm vi (compile, runtime, provided, test) không chứa liên kết tới repository ngoài chuẩn hay phụ thuộc SNAPSHOT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đóng gói bộ artifact và ký số phát hành"
+    questions:
+      - index: 0
+        question: "Bạn chuẩn bị và kiểm tra bộ artifact của một bản phát hành Java hoặc Kotlin như thế nào để file thư viện, mã nguồn, tài liệu và metadata đều thuộc cùng một phiên bản?"
+        knowledge: "Cần nắm quy chuẩn bộ tệp bắt buộc cho mỗi artifact xuất bản lên Maven Central: tệp nhị phân chính (`.jar`), tệp `-sources.jar` (mã nguồn giúp IDE tra cứu và gỡ lỗi), tệp `-javadoc.jar` (với Kotlin thường tạo qua Dokka tương thích Javadoc), tệp `.pom` và các chữ ký/checksum tương ứng (`.asc`, `.md5`, `.sha1`, `.sha256`, `.sha512`), tất cả được sinh trong cùng một lần đóng gói để đồng bộ phiên bản và nội dung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết lập quy trình ký số và xác minh chữ ký cho artifact xuất bản lên Maven Central ra sao, đồng thời bảo vệ và luân chuyển khóa ký như thế nào?"
+        knowledge: "Cần hiểu cơ chế ký số bằng OpenPGP/GPG tạo tệp `.asc` tách rời cho từng artifact và tệp POM, cách công bố khóa công khai lên các máy chủ khóa (keyserver) được Maven Central hỗ trợ để hệ thống tự động xác minh chữ ký khi đăng tải. Về vận hành khóa, cần nắm cách tách khóa ký phát hành khỏi máy cá nhân, bảo vệ private key và passphrase trong kho bí mật CI/CD, đặt thời hạn khóa và quy trình thu hồi/luân chuyển sang khóa mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tích hợp Maven, Gradle và pipeline CI/CD phát hành"
+    questions:
+      - index: 0
+        question: "Với dự án Maven gồm nhiều module phụ thuộc lẫn nhau, bạn sẽ cấu hình build và publication thế nào để các tọa độ GAV, phiên bản và quan hệ phụ thuộc được xuất bản nhất quán?"
+        knowledge: "Cần nắm cơ chế reactor build của Maven đa module (kế thừa từ parent POM, đồng bộ phiên bản qua dependencyManagement và pluginManagement để tránh lệch phiên bản giữa các module nội bộ). Cần hiểu cách cấu hình các plugin chuẩn (maven-source-plugin, maven-javadoc-plugin, maven-gpg-plugin và central-publishing-maven-plugin) tại parent POM cùng nguyên tắc loại trừ các module nội bộ không cần xuất bản như test hay demo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu chuyển cùng thư viện sang Gradle, bạn sẽ cấu hình publication, POM và bước ký như thế nào, rồi đối chiếu kết quả với bản phát hành từ Maven ra sao?"
+        knowledge: "Cần hiểu cách dùng plugin `maven-publish` kết hợp `signing` (dùng khóa GPG dạng ASCII-armored trong memory) và tùy chọn `withSourcesJar()`/`withJavadocJar()` (hoặc Dokka cho Kotlin) trong Gradle, cấu hình khối `pom {}` đầy đủ trường bắt buộc. Đặc biệt cần biết cách ánh xạ `api`/`implementation` của Gradle sang scope `compile`/`runtime` trong POM và kiểm tra sự khác biệt của Gradle Module Metadata (`.module`) so với bản POM do Maven sinh ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế pipeline CI/CD phát hành thư viện từ một commit đã duyệt như thế nào để kiểm soát điều kiện phát hành, quyền truy cập và bí mật dùng để xác thực với Maven Central?"
+        knowledge: "Cần nắm nguyên tắc tách biệt luồng CI thông thường với luồng CD phát hành: chỉ kích hoạt phát hành trên tag phiên bản bất biến hoặc nhánh bảo vệ có phê duyệt thủ công (environment protection rules), dùng token xác thực phạm vi hẹp (Maven Central User Token) và khóa GPG lưu ở kho bí mật có giới hạn truy cập theo môi trường, đồng thời kiểm tra sạch trạng thái git và chạy toàn bộ bộ kiểm thử trước khi đẩy lên staging/portal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm chứng bản phát hành, chẩn đoán sự cố và xử lý bảo mật"
+    questions:
+      - index: 0
+        question: "Trước khi công bố chính thức, bạn sẽ đặt những bước kiểm chứng nào cho nội dung POM, artifact, chữ ký, dependency và nguồn gốc bản build để ngăn một bản phát hành lỗi lọt tới người dùng?"
+        knowledge: "Cần hiểu cơ chế kiểm chứng tiền phát hành (pre-publish staging & local dry-run): xuất bản thử ra thư mục cục bộ hoặc trạng thái staging để kiểm tra cấu trúc tệp trong `.jar` (đúng bytecode target Java, không lọt tệp cấu hình nhạy cảm), xác thực toàn vẹn chữ ký `.asc` và checksum, kiểm tra POM không còn tham chiếu SNAPSHOT hay dependency thừa, và đối chiếu khả năng tái lập/nguồn gốc build (SCM tag/commit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một phiên bản vừa xuất bản không tải được trong dự án của người dùng, bạn sẽ chẩn đoán lần lượt vấn đề tọa độ GAV, cấu hình repository, trạng thái công bố và bộ nhớ đệm phụ thuộc như thế nào?"
+        knowledge: "Cần nắm luồng phân giải và đồng bộ của Maven Central: kiểm tra trạng thái xử lý và xác thực trên Central Portal (đã chuyển từ validated sang published và đồng bộ xong ra CDN chưa), đối chiếu chính xác tọa độ GAV trong dự án tiêu thụ, kiểm tra cấu hình `repositories`/`mirrors` hay proxy nội bộ (Nexus/Artifactory) có lọc hoặc trỏ nhầm không, và xử lý bộ nhớ đệm lỗi cục bộ (như tệp `.lastUpdated` trong `~/.m2/repository` hoặc `--refresh-dependencies` ở Gradle)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu phát hiện lỗi bảo mật sau khi một phiên bản đã phát hành lên Maven Central, bạn sẽ xử lý giới hạn thay đổi artifact đã công bố, chuẩn bị bản sửa và hướng dẫn người dùng nâng cấp ra sao?"
+        knowledge: "Cần nắm nguyên tắc bất biến tuyệt đối của Maven Central (không thể ghi đè hay xóa artifact đã công bố để bảo đảm tính tái lập và tin cậy chuỗi cung ứng phần mềm). Do đó hướng xử lý chuẩn là phát hành phiên bản vá mới tăng số hiệu theo SemVer, công bố bản tin bảo mật (security advisory/CVE), đánh dấu khuyến cáo nâng cấp trong tài liệu phát hành và cập nhật ghi chú hướng dẫn người dùng chuyển sang bản vá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm chứng một bản phát hành sau khi xuất bản bằng các dự án tiêu thụ Maven và Gradle độc lập như thế nào để xác nhận khả năng tải, phân giải phụ thuộc, xác thực nguồn gốc và sử dụng thư viện thực tế?"
+        knowledge: "Cần hiểu quy trình kiểm thử đầu-cuối ở góc nhìn người tiêu thụ: tạo dự án mẫu sạch dùng cả Maven và Gradle tách biệt hoàn toàn với cache cục bộ (`~/.m2`, `~/.gradle`) và chỉ khai báo Maven Central, kiểm tra việc tải thành công artifact chính kèm sources/javadoc, xác minh chữ ký PGP và checksum, kiểm tra không phát sinh xung đột phiên bản phụ thuộc chuyển tiếp và chạy kiểm thử tích hợp gọi các API công khai của thư viện."
+        answer: ""
+        readmeRelated:
+          anchorList: []

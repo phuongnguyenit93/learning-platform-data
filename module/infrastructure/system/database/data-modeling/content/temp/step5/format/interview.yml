@@ -1,0 +1,703 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Thu thập yêu cầu và mô hình hóa khái niệm"
+    questions:
+      - index: 0
+        question: "Bạn bắt đầu quá trình mô hình hóa dữ liệu như thế nào khi yêu cầu nghiệp vụ còn mơ hồ?"
+        knowledge: "Quy trình khám phá lặp (iterative modeling) từ phạm vi nghiệp vụ (domain boundaries), kịch bản sử dụng cốt lõi và luồng sự kiện chính trước khi chi tiết hóa thuộc tính. Cần hiểu cách dùng dữ liệu mẫu thực tế và danh sách giả định có kiểm chứng để từng bước làm rõ mô hình khái niệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phỏng vấn những vai trò nào để xác định dữ liệu cốt lõi của một hệ thống?"
+        knowledge: "Phân tách góc nhìn các bên liên quan: chuyên gia nghiệp vụ (SME/Product Owner) nắm quy tắc và vòng đời thực thể, người vận hành trực tiếp nắm ngoại lệ thực tế, nhóm báo cáo/phân tích xác định nhu cầu tổng hợp, và kỹ sư tích hợp nắm nguồn dữ liệu hiện có."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt nhu cầu lưu trữ giao dịch với nhu cầu báo cáo khi thu thập yêu cầu ra sao?"
+        knowledge: "Đặc trưng đối lập giữa tải công việc OLTP (tối ưu ghi/cập nhật bản ghi đơn lẻ, chuẩn hóa cao, toàn vẹn ACID) và OLAP/báo cáo (truy vấn quét rộng, tổng hợp theo thời gian, bảo toàn ảnh chụp lịch sử). Cần nhận diện câu hỏi phân tích sớm để tránh dồn tải báo cáo nặng lên bảng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chuyển một quy trình nghiệp vụ thành danh sách thực thể và quan hệ bằng cách nào?"
+        knowledge: "Kỹ thuật phân tích ngôn ngữ nghiệp vụ (noun-verb analysis) kết hợp mô hình hóa theo sự kiện (event storming/process mapping): danh từ ổn định gợi ý thực thể hoặc vai trò, động từ chuyển trạng thái gợi ý giao dịch hoặc mối quan hệ, còn điều kiện đi kèm xác định ràng buộc và lực lượng kết hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định ranh giới giữa một thực thể và một thuộc tính dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí phân biệt Entity và Attribute/Value Object: tính định danh độc lập (identity), vòng đời riêng, số lần xuất hiện đa trị/lặp lại, khả năng chia sẻ giữa nhiều bản ghi và việc bản thân khái niệm đó có thuộc tính phụ thuộc hoặc cần truy vấn độc lập hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận diện quy tắc nghiệp vụ ẩn trong ví dụ dữ liệu và ngoại lệ như thế nào?"
+        knowledge: "Phương pháp kiểm chứng bằng dữ liệu mẫu (example-driven modeling) và phân tích trường hợp biên: rà soát giá trị NULL bất thường, bản ghi trùng lặp, ngoại lệ quy trình (hủy, hoàn trả, sửa thủ công) để phát hiện bất biến và ràng buộc mà tài liệu mô tả bỏ sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn ghi lại giả định chưa được xác minh trong mô hình dữ liệu ra sao?"
+        knowledge: "Quản trị rủi ro thiết kế bằng Nhật ký giả định (Assumption Log) hoặc Decision Record gắn trực tiếp với thực thể/ràng buộc liên quan: nêu rõ nội dung giả định, bên cần xác nhận, tác động lên lược đồ nếu giả định sai và mức độ dễ đảo ngược trước khi khóa schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng mô hình khái niệm, logic và vật lý cho các đối tượng trao đổi khác nhau như thế nào?"
+        knowledge: "Ba tầng trừu tượng hóa mô hình dữ liệu: Conceptual (khái niệm và quan hệ cấp cao để thống nhất với nghiệp vụ), Logical (thuộc tính, khóa, chuẩn hóa độc lập DBMS cho kiến trúc sư và lập trình viên) và Physical (kiểu dữ liệu, chỉ mục, phân vùng tối ưu theo hệ quản trị cụ thể cho DBA/kỹ sư dữ liệu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quyết định mức chi tiết phù hợp của sơ đồ ER ở giai đoạn khám phá bằng cách nào?"
+        knowledge: "Nguyên tắc triển khai chi tiết từng bước (progressive elaboration) theo mục tiêu giao tiếp: giai đoạn khám phá ưu tiên thực thể cốt lõi, khóa nghiệp vụ chính và lực lượng quan hệ để xác nhận phạm vi; trì hoãn thuộc tính phụ và cột kỹ thuật (audit, surrogate key) sang giai đoạn logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm chứng tên gọi và định nghĩa của một khái niệm dữ liệu với người dùng nghiệp vụ ra sao?"
+        knowledge: "Xây dựng Từ điển dữ liệu (Data Dictionary) và Ngôn ngữ chung (Ubiquitous Language) kèm định nghĩa rõ ràng, ranh giới loại trừ, ví dụ đạt chuẩn và phản ví dụ (positive/negative examples) để đối chiếu trực tiếp bằng kịch bản thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý trường hợp hai phòng ban dùng cùng thuật ngữ nhưng khác nghĩa như thế nào?"
+        knowledge: "Khái niệm đa nghĩa theo ngữ cảnh trong Domain-Driven Design (Bounded Context và Context Map): phân tách mô hình theo ranh giới ngữ cảnh nghiệp vụ, đặt tên tường minh theo ngữ cảnh hoặc thiết lập ánh xạ dịch thuật tại lớp tích hợp/kho dữ liệu thay vì gộp chung một thực thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt dữ liệu gốc, dữ liệu dẫn xuất và dữ liệu tham chiếu trong mô hình bằng cách nào?"
+        knowledge: "Phân loại dữ liệu theo nguồn gốc và tính chất biến động: Master Data (thực thể cốt lõi), Reference Data (tập giá trị chuẩn hóa dùng để phân loại), Transactional Data (sự kiện phát sinh) và Derived Data (giá trị tính toán từ nguồn gốc, đòi hỏi chính sách đồng bộ hoặc tính động khi đọc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mô hình hóa thực thể, quan hệ và các mẫu phức tạp"
+    questions:
+      - index: 0
+        question: "Bạn nhận diện vòng đời của thực thể và những trạng thái hợp lệ ra sao?"
+        knowledge: "Mô hình hóa máy trạng thái hữu hạn (Finite State Machine): xác định tập trạng thái rời rạc, trạng thái khởi đầu/kết thúc, các bước chuyển tiếp hợp lệ kèm điều kiện tiên quyết (guard conditions) và sự kiện kích hoạt nhằm ngăn trạng thái bất hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định có cần lưu lịch sử thay đổi của thuộc tính từ yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "Tiêu chí quyết định giữa ghi đè tại chỗ (overwrite) và lưu lịch sử (temporal/event history): yêu cầu kiểm toán/pháp lý, nhu cầu truy vấn trạng thái tại thời điểm quá khứ (as-of queries), giải quyết tranh chấp và ảnh hưởng đến báo cáo lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thể hiện khả năng tùy chọn và tính bắt buộc của mối quan hệ trên mô hình ra sao?"
+        knowledge: "Ý nghĩa của lực lượng tối thiểu (minimum cardinality: 0 cho tùy chọn, 1 cho bắt buộc) trong ký hiệu Crow's Foot/UML và cách ánh xạ xuống lược đồ quan hệ thông qua ràng buộc NOT NULL trên khóa ngoại hoặc tách bảng trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn suy ra lực lượng kết hợp một-một, một-nhiều và nhiều-nhiều từ ví dụ nghiệp vụ bằng cách nào?"
+        knowledge: "Phương pháp đọc quy tắc hai chiều (bidirectional cardinality reading) qua định lượng tối thiểu/tối đa giữa hai thực thể, xét cả tại một thời điểm hiện hành lẫn trên toàn bộ trục lịch sử để phân biệt đúng 1:1, 1:N và M:N."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế thực thể liên kết cho quan hệ nhiều-nhiều có thuộc tính riêng như thế nào?"
+        knowledge: "Kỹ thuật phân rã quan hệ M:N thành hai quan hệ 1:N qua thực thể kết hợp (associative/junction table), lựa chọn khóa chính cho bảng liên kết (khóa ghép hai khóa ngoại hoặc khóa thay thế nếu cho phép lặp theo thời gian) và gắn thuộc tính riêng của mối quan hệ vào bảng này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý quan hệ đệ quy như nhân viên-quản lý trong sơ đồ và lược đồ bằng cách nào?"
+        knowledge: "Mô hình tự tham chiếu (self-referencing relationship) với khóa ngoại trỏ về cùng bảng kèm vai trò rõ ràng; các mẫu lưu cây phân cấp (Adjacency List, Path Enumeration, Nested Sets, Closure Table) và đánh đổi giữa chi phí cập nhật, truy vấn đệ quy (CTE) và ngăn chu trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn mô hình hóa vai trò khác nhau của cùng một thực thể trong một giao dịch như thế nào?"
+        knowledge: "Mẫu thiết kế Party-Role (hoặc các cột khóa ngoại gắn tên vai trò cụ thể như sender_id/receiver_id, hoặc bảng tham gia giao dịch kèm role_type), giúp tách biệt danh tính cốt lõi của thực thể khỏi vai trò ngữ cảnh thay đổi theo từng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn chọn cách mô hình hóa kế thừa và phân loại thực thể khi các loại chia sẻ thuộc tính như thế nào?"
+        knowledge: "Ba chiến lược ánh xạ siêu loại/phân loại (supertype/subtype): Single Table Inheritance (1 bảng nhiều cột NULL), Class Table Inheritance (1 bảng cha + N bảng con nối khóa 1:1) và Concrete Table Inheritance (mỗi loại con 1 bảng độc lập), cùng đánh đổi về ràng buộc NOT NULL, khóa ngoại chung và chi phí JOIN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phát hiện thực thể yếu và xác định sự phụ thuộc tồn tại của nó ra sao?"
+        knowledge: "Đặc điểm nhận diện thực thể yếu (weak entity): không có khóa tự nhiên độc lập mà phải mượn khóa của thực thể sở hữu qua quan hệ định danh (identifying relationship), phụ thuộc hoàn toàn vào vòng đời thực thể cha và thường gắn với cơ chế xóa lan truyền hoặc kiểm soát vòng đời chặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn mô hình hóa địa chỉ, số điện thoại và nhiều phương thức liên hệ của một khách hàng như thế nào?"
+        knowledge: "Chuẩn hóa dữ liệu liên hệ đa trị ra bảng con độc lập (như contact_points hoặc addresses) hỗ trợ phân loại mục đích (billing, shipping, cá nhân), cờ ưu tiên (is_primary) và trạng thái xác thực thay vì tạo các cột đánh số cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn tách địa chỉ hiện tại khỏi địa chỉ tại thời điểm đặt hàng bằng cách nào?"
+        knowledge: "Nguyên tắc bảo toàn ảnh chụp lịch sử (historical snapshot) cho dữ liệu giao dịch: sao chép giá trị địa chỉ tại thời điểm phát sinh đơn hàng hoặc gắn tham chiếu tới bản ghi địa chỉ bất biến có phiên bản, bảo đảm sửa hồ sơ hiện tại không làm sai lệch chứng từ cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn mô hình hóa các điều khoản có hiệu lực trong một khoảng thời gian như thế nào?"
+        knowledge: "Mô hình hóa dữ liệu hiệu lực theo thời gian (valid-time modeling) dùng cặp mốc nửa mở [effective_from, effective_to) hoặc kiểu khoảng (range type), quy ước biểu diễn chưa kết thúc (NULL hoặc infinity) và cách viết truy vấn lọc tại một mốc thời gian bất kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn biểu diễn mối quan hệ có hiệu lực theo thời gian và tránh chồng lấn không hợp lệ ra sao?"
+        knowledge: "Kết hợp lưu khoảng hiệu lực với ràng buộc loại trừ theo khoảng (như EXCLUDE USING gist với range type trong PostgreSQL hoặc kiểm soát tuần tự hóa giao dịch/khóa thực thể cha), bảo đảm hai khoảng thời gian hiệu lực của cùng một cặp thực thể hoặc vai trò không giao nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế quy tắc cho một thực thể được phép gắn với nhiều chủ thể thuộc các loại khác nhau như thế nào?"
+        knowledge: "So sánh các mẫu liên kết đa chủ thể: cột đa hình (entity_type, entity_id) thiếu khóa ngoại cấp DB, nhiều khóa ngoại tùy chọn kèm CHECK đúng một cột khác NULL (exclusive arc), bảng nối riêng cho từng loại, hoặc bảng siêu loại chung để giữ toàn vẹn tham chiếu chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tổ chức mô hình nhiều tenant để cách ly dữ liệu và vẫn đáp ứng báo cáo xuyên tenant ra sao?"
+        knowledge: "Ba mô hình multi-tenancy (database riêng, schema riêng, shared table với tenant_id) và kỹ thuật cô lập (Row-Level Security, khóa ghép bắt đầu bằng tenant_id ngăn tham chiếu chéo), kết hợp luồng đồng bộ sang kho dữ liệu tập trung (ETL/ELT) để tổng hợp xuyên tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xử lý dữ liệu đa ngôn ngữ của tên và mô tả thực thể như thế nào?"
+        knowledge: "Thiết kế bản địa hóa (i18n) bằng bảng dịch tách riêng với khóa ghép (entity_id, locale_code) hoặc cột JSONB ánh xạ mã ngôn ngữ, kèm cơ chế fallback về ngôn ngữ mặc định, xử lý collation sắp xếp và tìm kiếm toàn văn theo từng ngôn ngữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế khóa và ràng buộc toàn vẹn"
+    questions:
+      - index: 0
+        question: "Bạn quyết định chọn khóa tự nhiên hay khóa thay thế trên những tiêu chí nào?"
+        knowledge: "Tiêu chí đánh giá khóa chính: tính bất biến (immutability), tính duy nhất bền vững, độ gọn của chỉ mục B-tree và khóa ngoại, nguy cơ rò rỉ dữ liệu nhạy cảm (PII), và chi phí cập nhật dây chuyền; phân biệt vai trò khóa chính vật lý với ràng buộc UNIQUE cho khóa nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định khi nào nên dùng khóa ghép thay vì khóa đơn ra sao?"
+        knowledge: "Đánh đổi giữa Composite Key và Surrogate Key đơn: khóa ghép phù hợp với bảng liên kết M:N, thực thể yếu hoặc phân mảnh theo tenant_id nhờ tính tự mô tả và locality của chỉ mục; khóa đơn ưu thế khi bảng bị nhiều bảng khác tham chiếu sâu hoặc thành phần khóa có nguy cơ đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt khóa chính, khóa ứng viên, khóa ngoại và ràng buộc duy nhất trong thiết kế bằng cách nào?"
+        knowledge: "Vai trò từng khái niệm trong mô hình quan hệ: Candidate Key (tập cột tối thiểu xác định duy nhất dòng), Primary Key (khóa ứng viên được chọn làm định danh chính, không NULL), Unique Constraint (bảo vệ tính duy nhất cho khóa ứng viên khác và xử lý NULL) và Foreign Key (ràng buộc tham chiếu giữa hai bảng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý thay đổi của khóa nghiệp vụ như mã khách hàng hoặc email ra sao?"
+        knowledge: "Tách khóa thay thế bất biến (làm PK/FK) khỏi khóa nghiệp vụ có thể cập nhật (đặt ràng buộc UNIQUE kèm chuẩn hóa định dạng như lowercase), kết hợp bảng lịch sử/alias định danh nếu cần truy vết giá trị cũ và bảo vệ các phiên đăng nhập hoặc liên kết ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định miền giá trị hợp lệ và quy tắc ràng buộc của một thuộc tính như thế nào?"
+        knowledge: "Xác lập Domain Integrity cho từng thuộc tính: chọn kiểu dữ liệu chính xác, giới hạn biên (min/max, độ dài), định dạng chuẩn (pattern), tập giá trị rời rạc (enum/bảng tham chiếu) và kiểm chứng lại trên dữ liệu thực tế cùng các ngoại lệ nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn cách xử lý NULL, giá trị thiếu và giá trị chưa biết để tránh hiểu sai nghiệp vụ ra sao?"
+        knowledge: "Ngữ nghĩa logic ba giá trị (TRUE, FALSE, UNKNOWN) của NULL trong SQL và tác động đến phép so sánh, JOIN, UNIQUE và hàm tổng hợp (COUNT, AVG). Cách phân biệt giữa 'chưa biết', 'không áp dụng' và 'rỗng' bằng thiết kế bảng/trường rõ nghĩa thay vì lạm dụng giá trị giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quyết định ràng buộc nào đặt tại cơ sở dữ liệu và ràng buộc nào đặt tại ứng dụng bằng cách nào?"
+        knowledge: "Nguyên tắc phòng thủ theo lớp: bất biến dữ liệu cốt lõi và phụ thuộc cục bộ (NOT NULL, CHECK, UNIQUE, FK) cần đặt tại DB để bảo vệ dữ liệu trước mọi kênh ghi đồng thời; quy tắc quy trình phức tạp, phụ thuộc dịch vụ ngoài hoặc thay đổi linh hoạt theo cấu hình đặt tại tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn biểu diễn một quy tắc phụ thuộc nhiều cột bằng UNIQUE, CHECK hoặc cấu trúc bảng như thế nào?"
+        knowledge: "Các công cụ biểu diễn ràng buộc liên cột trong RDBMS: CHECK cho biểu thức trên cùng một hàng, UNIQUE ghép hoặc partial unique index cho tính duy nhất có điều kiện (như chỉ một bản ghi mặc định), và tách cấu trúc bảng hoặc bảng tra cứu hợp lệ cho phụ thuộc đa hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn chọn hành vi ON DELETE cho các quan hệ phụ thuộc theo yêu cầu nghiệp vụ ra sao?"
+        knowledge: "Ý nghĩa và rủi ro của các hành vi toàn vẹn tham chiếu: RESTRICT/NO ACTION ngăn xóa dữ liệu còn chứng từ liên quan, CASCADE xóa đồng bộ thực thể yếu phụ thuộc hoàn toàn vòng đời cha, SET NULL/SET DEFAULT giữ bản ghi lịch sử khi xóa tham chiếu tùy chọn, kèm đánh giá tác động khóa khi cascade lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm soát xóa mềm mà vẫn bảo vệ tính duy nhất và tham chiếu như thế nào?"
+        knowledge: "Xung đột giữa soft delete (is_deleted/deleted_at) với UNIQUE và Foreign Key: bản ghi đã xóa mềm chặn tạo mới trùng khóa nghiệp vụ và vẫn cho phép trỏ FK tới bản ghi coi như không còn. Giải pháp gồm partial unique index (WHERE deleted_at IS NULL), đưa mốc xóa vào khóa ghép hoặc chuyển sang bảng lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chuẩn hóa, phi chuẩn hóa và kiểm chứng logic"
+    questions:
+      - index: 0
+        question: "Bạn xác định phụ thuộc hàm từ mô tả nghiệp vụ và dữ liệu mẫu bằng cách nào?"
+        knowledge: "Khái niệm phụ thuộc hàm (X -> Y: mỗi giá trị của X xác định duy nhất một giá trị của Y), cách đọc quy tắc bất biến từ nghiệp vụ và dùng dữ liệu mẫu để bác bỏ các phụ thuộc giả (tìm phản ví dụ cùng X nhưng khác Y)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn nhận diện các bất thường khi thêm, sửa và xóa dữ liệu trong một bảng chưa chuẩn hóa ra sao?"
+        knowledge: "Ba loại bất thường dữ liệu (anomalies) do gộp nhiều chủ đề và lặp dữ liệu trong một bảng: Insertion Anomaly (không thể chèn dữ liệu độc lập), Update Anomaly (sửa cùng một sự thật ở nhiều dòng gây sai lệch) và Deletion Anomaly (xóa bản ghi giao dịch làm mất luôn thông tin thực thể chính)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chuyển một cấu trúc có nhóm lặp thành các bảng đáp ứng dạng chuẩn thứ nhất như thế nào?"
+        knowledge: "Tiêu chuẩn dạng chuẩn 1 (1NF): mọi thuộc tính đều mang giá trị nguyên tử theo ngữ nghĩa truy vấn và không chứa nhóm cột lặp hoặc danh sách nhồi trong một ô. Kỹ thuật tách nhóm lặp thành bảng con độc lập liên kết qua khóa ngoại và chỉ số thứ tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện phụ thuộc bộ phận vào khóa ghép để đạt dạng chuẩn thứ hai bằng cách nào?"
+        knowledge: "Nguyên lý dạng chuẩn 2 (2NF): áp dụng cho bảng có khóa chính ghép (nhiều cột) và loại bỏ phụ thuộc bộ phận (partial dependency), nơi thuộc tính không khóa chỉ phụ thuộc vào một phần của khóa ghép, bằng cách tách chúng về bảng tương ứng với phần khóa đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận ra phụ thuộc bắc cầu để tiến tới dạng chuẩn thứ ba như thế nào?"
+        knowledge: "Nguyên lý dạng chuẩn 3 (3NF): loại bỏ phụ thuộc bắc cầu (transitive dependency), nơi thuộc tính không khóa C phụ thuộc vào khóa chính A gián tiếp qua thuộc tính không khóa B (A -> B -> C), bằng cách tách (B, C) thành thực thể độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá một bảng đạt 3NF nhưng chưa đạt BCNF trong trường hợp nào?"
+        knowledge: "Khác biệt giữa 3NF và Boyce-Codd Normal Form (BCNF): BCNF yêu cầu mọi vế trái của phụ thuộc hàm không tầm thường đều là siêu khóa. Trường hợp vi phạm BCNF dù đạt 3NF xảy ra khi bảng có từ hai khóa ứng viên ghép chồng lấn nhau và một phần khóa này phụ thuộc vào thuộc tính không thuộc nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý phụ thuộc đa trị độc lập để tránh tích Descartes không cần thiết ra sao?"
+        knowledge: "Nguyên lý dạng chuẩn 4 (4NF) và phụ thuộc đa trị (Multi-valued Dependency): khi một thực thể liên kết với nhiều tập giá trị độc lập nhau, gộp chung vào một bảng tạo ra tổ hợp dư thừa kiểu tích Descartes và gây lỗi đồng bộ; giải pháp là tách thành các bảng quan hệ riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn chọn điểm dừng chuẩn hóa dựa trên tính toàn vẹn, khả năng hiểu và chi phí truy vấn như thế nào?"
+        knowledge: "Đánh đổi thực dụng trong chuẩn hóa: 3NF/BCNF là điểm chuẩn mặc định cho OLTP để bảo vệ tính nhất quán ghi; cần cân nhắc điểm dừng khi phân mảnh quá nhỏ làm tăng số lượng JOIN phức tạp, giảm khả năng đọc hiểu mô hình hoặc gây chi phí truy vấn vượt ngưỡng chấp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quyết định phi chuẩn hóa một quan hệ để tăng tốc đọc khi có bằng chứng gì?"
+        knowledge: "Nguyên tắc 'chuẩn hóa trước, phi chuẩn hóa khi có bằng chứng': chỉ lưu cột dẫn xuất hoặc sao chép dữ liệu sang bảng đọc nhiều khi có số liệu đo lường thực tế (execution plan, độ trễ vượt SLA, tỷ lệ đọc/ghi chênh lệch lớn) và đã đánh giá các phương án tối ưu ít rủi ro hơn như chỉ mục hoặc cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn duy trì nhất quán của dữ liệu lặp sau khi phi chuẩn hóa bằng cách nào?"
+        knowledge: "Chiến lược đồng bộ dữ liệu dư thừa sau phi chuẩn hóa và đánh đổi tương ứng: cập nhật đồng bộ trong cùng giao dịch ACID (ứng dụng hoặc trigger), cập nhật bất đồng bộ theo sự kiện (Outbox/CDC) chấp nhận nhất quán cuối cùng, kết hợp job đối soát định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cấp độ chi tiết thích hợp của một bảng dựa trên giao dịch và câu hỏi truy vấn như thế nào?"
+        knowledge: "Khái niệm độ hạt (granularity/grain) của bảng: xác định rõ một dòng biểu diễn đối tượng hoặc sự kiện gì ở mức chi tiết nhất để vừa ghi nhận trọn vẹn giao dịch phát sinh vừa tổng hợp được cho mọi câu hỏi truy vấn mà không mất thông tin gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn dùng các mẫu truy vấn dự kiến để kiểm tra mô hình logic trước khi triển khai ra sao?"
+        knowledge: "Kỹ thuật kiểm chứng hướng truy vấn (Query-Driven / Access-Path Validation): đối chiếu top truy vấn đọc/ghi trọng yếu kèm tần suất và độ trễ mục tiêu lên mô hình logic để phát hiện sớm thiếu liên kết, đường dẫn JOIN vòng hoặc bùng nổ số dòng trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểu dữ liệu và thiết kế cột vật lý"
+    questions:
+      - index: 0
+        question: "Bạn chọn kiểu số nguyên, số thập phân và cách lưu tiền tệ để tránh sai số như thế nào?"
+        knowledge: "Sai số biểu diễn nhị phân của kiểu dấu phẩy động (FLOAT/DOUBLE) trong tính toán tài chính; cách sử dụng DECIMAL/NUMERIC(p, s) hoặc số nguyên theo đơn vị nhỏ nhất (minor units) kèm mã tiền tệ ISO 4217 và quy tắc làm tròn nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế trường ngày giờ và múi giờ cho sự kiện có nguồn từ nhiều quốc gia ra sao?"
+        knowledge: "Phân biệt thời điểm tuyệt đối trong lịch sử (instant lưu theo UTC / TIMESTAMPTZ) với lịch hẹn cục bộ tương lai cần lưu giờ địa phương kèm định danh múi giờ IANA (tránh dùng offset cố định dễ sai khi đổi quy ước DST)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn giữa chuỗi tự do, enum và bảng tham chiếu cho trạng thái như thế nào?"
+        knowledge: "So sánh ba phương án lưu trạng thái: chuỗi tự do kèm CHECK (đơn giản nhưng dễ lệch chuẩn nếu thiếu kiểm soát), ENUM cấp DB (gọn nhẹ nhưng migration sửa/xóa giá trị nặng trên bảng lớn) và Lookup/Reference Table (dễ gắn mô tả, đa ngôn ngữ, FK chặt và quản lý vòng đời trạng thái)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức dữ liệu JSON bên trong bảng quan hệ khi cấu trúc thuộc tính thay đổi thường xuyên ra sao?"
+        knowledge: "Mô hình lai quan hệ - JSON (như JSONB): giữ khóa chính, khóa ngoại, trạng thái và các cột lọc/join cốt lõi thành cột quan hệ chuẩn; lưu phần thuộc tính động/biến đổi vào cột JSON kèm chỉ mục GIN/expression index và kiểm soát hợp lệ cấu trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định kích thước và khả năng mở rộng của cột mà không ràng buộc nghiệp vụ quá chặt như thế nào?"
+        knowledge: "Cân bằng giữa toàn vẹn dữ liệu và dư địa mở rộng: chọn kích thước số nguyên (INT vs BIGINT) theo tăng trưởng dài hạn để tránh tràn khóa/alter bảng tốn kém, hiểu cơ chế lưu trữ chuỗi biến đổi (VARCHAR/TEXT) trong từng DBMS và tránh mã hóa giới hạn nghiệp vụ biến động thành giới hạn vật lý quá hẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định dùng giá trị mặc định khi nào và kiểm tra ảnh hưởng của nó đến ý nghĩa dữ liệu ra sao?"
+        knowledge: "Vai trò của DEFAULT trong chuẩn hóa hành vi chèn và migration an toàn; nguy cơ đánh tráo ngữ nghĩa khi dùng giá trị mặc định giả (như 0 hay chuỗi rỗng) thay cho trạng thái 'chưa biết', làm sai lệch thống kê hoặc che khuất lỗi thiếu dữ liệu đầu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chỉ mục, phân vùng và tối ưu lược đồ vật lý"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế chỉ mục từ bộ lọc, điều kiện join và thứ tự sắp xếp của truy vấn như thế nào?"
+        knowledge: "Nguyên lý cấu trúc B-tree và ánh xạ từ mẫu truy vấn: chọn cột đánh chỉ mục dựa trên mệnh đề WHERE có chọn lọc cao, cột khóa ngoại tham gia JOIN và cột ORDER BY/GROUP BY để tránh quét toàn bảng và giảm chi phí sắp xếp ngoài bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn thứ tự cột trong chỉ mục ghép dựa trên truy vấn thực tế bằng cách nào?"
+        knowledge: "Quy tắc tiền tố trái nhất (Leftmost Prefix Rule) và nguyên tắc Equality-Sort-Range (ESR): ưu tiên cột lọc bằng (=) ở đầu, tiếp theo là cột sắp xếp (ORDER BY), và đặt cột lọc khoảng (>, <, BETWEEN) ở sau để tận dụng tối đa một chỉ mục ghép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá độ chọn lọc của chỉ mục và chi phí cập nhật khi thiết kế ra sao?"
+        knowledge: "Khái niệm độ chọn lọc (selectivity/cardinality) quyết định hiệu quả thu hẹp không gian tìm kiếm của B-tree và đánh đổi write amplification: mỗi chỉ mục thêm vào làm tăng I/O cho INSERT/UPDATE/DELETE, tiêu tốn RAM buffer pool và chi phí cập nhật thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng chỉ mục duy nhất hoặc chỉ mục một phần để thực thi quy tắc nghiệp vụ như thế nào?"
+        knowledge: "Ứng dụng Unique Index để ép tính duy nhất ở mức vật lý kết hợp tra cứu nhanh, và Partial/Filtered Index (kèm mệnh đề WHERE) để thực thi quy tắc duy nhất có điều kiện (như chỉ một bản ghi đang hoạt động) đồng thời thu gọn kích thước chỉ mục trên dữ liệu lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận biết khi nào một chỉ mục phủ giúp truy vấn mà chi phí lưu trữ vẫn hợp lý ra sao?"
+        knowledge: "Cơ chế Index-Only Scan của Covering Index (thêm cột cần đọc vào đuôi chỉ mục hoặc INCLUDE) giúp loại bỏ bước đọc trang dữ liệu gốc (heap lookup). Chỉ nên áp dụng cho truy vấn đọc tần suất rất cao với số cột bổ sung gọn nhẹ và ít cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn khóa phân vùng và kiểu phân vùng cho bảng tăng nhanh theo thời gian như thế nào?"
+        knowledge: "Chiến lược phân vùng vật lý (Range theo thời gian, List theo khu vực/tenant, Hash phân tán đều) và tiêu chí chọn partition key khớp với điều kiện lọc chính để đạt partition pruning cũng như hỗ trợ tách/xóa dữ liệu cũ nhanh (DROP/DETACH PARTITION)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý truy vấn và ràng buộc duy nhất trên bảng phân vùng ra sao?"
+        knowledge: "Ràng buộc vật lý của bảng phân vùng: khóa chính và UNIQUE toàn cục bắt buộc phải chứa partition key để đảm bảo kiểm tra cục bộ trên từng phân vùng; truy vấn thiếu partition key dẫn đến quét toàn bộ phân vùng (scatter-gather), đòi hỏi điều chỉnh truy vấn hoặc bảng tra cứu phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quyết định lưu dữ liệu nóng và dữ liệu lưu trữ dài hạn trong cấu trúc nào?"
+        knowledge: "Kiến trúc phân tầng vòng đời dữ liệu (Hot-Warm-Cold tiering): giữ dữ liệu nóng trên bảng OLTP/tablespace tốc độ cao; chuyển dữ liệu lịch sử ít truy cập sang bảng lưu trữ nén, phân vùng cũ hoặc kho lưu trữ đối tượng dạng cột (như Parquet) để giữ chỉ mục tập nóng nhỏ gọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cân nhắc giữa khóa tăng dần và khóa phân tán khi thiết kế hệ thống ghi lớn như thế nào?"
+        knowledge: "Đánh đổi vật lý giữa khóa tăng tuần tự (chèn gọn cuối B-tree nhưng dễ tạo điểm nóng ghi đồng thời và lộ quy mô) với khóa ngẫu nhiên phân tán như UUIDv4 (sinh độc lập nhưng gây phân mảnh trang chỉ mục/random I/O), cùng hướng trung hòa như UUIDv7/ULID/Snowflake có thứ tự theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế shard key để tránh phân bố lệch và truy vấn xuyên shard quá nhiều ra sao?"
+        knowledge: "Tiêu chí chọn shard key trong phân mảnh ngang: độ phân tán (cardinality) đủ cao và đồng đều tránh hot shard, tính bất biến tránh di chuyển dữ liệu giữa các shard, và khả năng gom cục bộ (co-location) theo ranh giới truy vấn chính để hạn chế cross-shard join và giao dịch phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định khi nào cần bảng tổng hợp hoặc materialized view thay cho truy vấn trực tiếp như thế nào?"
+        knowledge: "Kỹ thuật tính toán trước (Pre-aggregation / Summary Tables / Materialized Views) cho truy vấn tổng hợp lặp lại quét dữ liệu lớn khi độ trễ dữ liệu cập nhật chậm hơn tức thời có thể chấp nhận được. Cần đánh giá chi phí làm mới (full vs incremental refresh) và mức độ tái sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá tác động của các khóa ngoại và cascade đến hiệu năng ghi và tính đúng đắn ra sao?"
+        knowledge: "Chi phí ẩn của Foreign Key và ON DELETE/UPDATE CASCADE: phát sinh kiểm tra tham chiếu và khóa dòng liên quan khi ghi/xóa, có nguy cơ deadlock hoặc nghẽn trên cây quan hệ sâu; yêu cầu đánh chỉ mục cho cột FK để tránh khóa và quét toàn bảng con khi xóa ở bảng cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn tổ chức giao dịch và ràng buộc dữ liệu để tránh trạng thái trung gian bất hợp lệ như thế nào?"
+        knowledge: "Thiết kế ranh giới giao dịch ACID ngắn gọn kết hợp cơ chế kiểm soát đồng thời (khóa lạc quan với cột version hoặc khóa bi quan SELECT FOR UPDATE), thứ tự khóa nhất quán chống deadlock, và ràng buộc trì hoãn (DEFERRABLE) khi cần hoán đổi giá trị duy nhất hoặc cập nhật vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Lựa chọn mô hình và thiết kế dữ liệu Document"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn mô hình quan hệ, document, đồ thị hay phân tích cho một bài toán dựa trên những đặc điểm nào?"
+        knowledge: "Khung đánh giá chọn mô hình theo hình thái dữ liệu và mẫu truy cập: Quan hệ cho toàn vẹn chặt, quan hệ M:N và giao dịch đa bảng; Document cho aggregate phân cấp tự chứa, schema tiến hóa nhanh; Đồ thị cho duyệt quan hệ đa bước; Phân tích/Columnar cho tổng hợp dữ liệu lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn ranh giới aggregate khi thiết kế document theo các thao tác đọc và cập nhật như thế nào?"
+        knowledge: "Nguyên lý thiết kế hướng Aggregate (Aggregate-Oriented Design): gom dữ liệu thường đọc cùng nhau và cần cập nhật nguyên tử trong một single-document transaction, tránh mở ranh giới quá rộng gây tranh chấp ghi đồng thời hoặc truyền tải dữ liệu dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quyết định nhúng tài liệu con hay dùng tham chiếu giữa documents dựa trên tiêu chí nào?"
+        knowledge: "Đánh đổi giữa Embedding và Referencing trong Document DB: nhúng phù hợp cho quan hệ 1:1 hoặc 1:ít bị giới hạn, phụ thuộc vòng đời vào cha và ít sửa độc lập; tham chiếu phù hợp cho quan hệ 1:rất nhiều, M:N, dữ liệu dùng chung hoặc cập nhật độc lập thường xuyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý kích thước document và mảng tăng không giới hạn như thế nào?"
+        knowledge: "Giới hạn kích thước document vật lý (như 16MB trong MongoDB) và chi phí cấp phát/viết lại trang khi mảng phình to (unbounded array anti-pattern). Các mẫu xử lý gồm tách collection với tham chiếu ngược, Bucket Pattern (gom theo khung thời gian/số lượng) và Outlier Pattern."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý cập nhật đồng thời khi cùng thông tin được nhân bản trong nhiều documents ra sao?"
+        knowledge: "Quản trị nhất quán cho dữ liệu phi chuẩn hóa lặp nhiều nơi: phân tách dữ liệu chụp nhanh bất biến (snapshot) với dữ liệu sống cần đồng bộ; áp dụng lan truyền bất đồng bộ qua sự kiện/worker, gắn version/timestamp chống ghi đè ngược thứ tự hoặc dùng multi-document transaction khi bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đảm bảo khả năng truy vấn trên các trường document không đồng nhất theo thời gian bằng cách nào?"
+        knowledge: "Kỹ thuật lập chỉ mục và truy vấn trên dữ liệu bán cấu trúc biến thiên: sử dụng chỉ mục thưa (sparse/partial index) cho trường tùy chọn, Attribute Pattern (chuyển tập thuộc tính động thành mảng cặp {k, v} để đánh một chỉ mục ghép) và chuẩn hóa tên/kiểu các trường lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế kiểm tra schema và tính tương thích phiên bản cho dữ liệu document ra sao?"
+        knowledge: "Quản trị tiến hóa lược đồ ở biên đọc/ghi: gắn trường schema_version trong document, áp dụng JSON Schema Validation ở tầng cơ sở dữ liệu cho các trường bất biến, kết hợp lớp upcasting đọc tương thích ngược nhiều phiên bản hoặc lazy migration khi cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Mô hình hóa dữ liệu đồ thị"
+    questions:
+      - index: 0
+        question: "Bạn xác định nút, cạnh, nhãn và thuộc tính trong mô hình đồ thị từ quan hệ nghiệp vụ như thế nào?"
+        knowledge: "Quy tắc ánh xạ sang mô hình Property Graph: thực thể độc lập trở thành Node mang Label phân loại vai trò, liên kết ngữ nghĩa hoặc hành động trở thành Edge mang Type tường minh, còn dữ liệu mô tả đặc điểm hoặc bối cảnh liên kết đặt làm Property trên Node hoặc Edge tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn hướng cạnh và mô hình quan hệ nhiều loại trong đồ thị dựa trên truy vấn như thế nào?"
+        knowledge: "Thiết kế hướng cạnh nhất quán theo ngữ nghĩa động từ chủ động (giúp dễ đọc mô hình dù engine hỗ trợ duyệt hai chiều) và tách rõ từng loại cạnh cụ thể thay vì dùng một cạnh chung gắn thuộc tính phân loại, nhằm lọc nhánh ngay trong bước duyệt đồ thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá khi nào truy vấn nhiều bước quan hệ phù hợp với cơ sở dữ liệu đồ thị hơn SQL ra sao?"
+        knowledge: "So sánh chi phí duyệt sâu (multi-hop và variable-length path traversal): SQL phải tự nối nhiều bảng/Recursive CTE với chi phí tăng nhanh theo tổng dữ liệu và độ sâu, còn Graph DB tận dụng Index-Free Adjacency giúp chi phí tỷ lệ với vùng lân cận được duyệt thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ngăn cạnh trùng, quan hệ sai loại và nút mồ côi trong mô hình đồ thị như thế nào?"
+        knowledge: "Kiểm soát toàn vẹn dữ liệu trong Graph DB (vốn ít ràng buộc chặt mặc định): dùng thao tác hợp nhất idempotent (như MERGE) kết hợp unique constraint trên khóa nút, khai báo ràng buộc schema nếu engine hỗ trợ và kiểm soát quy tắc tạo/xóa cạnh nguyên tử ở lớp truy cập dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô hình hóa các mối quan hệ có thời gian và trọng số trong đồ thị bằng cách nào?"
+        knowledge: "Hai mẫu biểu diễn quan hệ có ngữ cảnh phong phú: gắn trực tiếp thuộc tính trọng số và khoảng thời gian (weight, valid_from, valid_to) lên Edge cho liên kết đơn giản, hoặc chuyển mối quan hệ thành nút trung gian (Intermediate Node/Hyperedge pattern) khi cần nối thêm thực thể khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Mô hình hóa dữ liệu phân tích và kho dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn xác định hạt dữ liệu của bảng fact trước khi thiết kế kho dữ liệu như thế nào?"
+        knowledge: "Nguyên lý tuyên bố độ hạt (Grain declaration) trong mô hình chiều Kimball: bước đầu tiên xác định chính xác một dòng trong bảng fact đại diện cho sự kiện nguyên tử hay ảnh chụp gì, từ đó suy ra tập dimension hợp lệ và bảo đảm mọi phép đo cùng bảng có chung độ hạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt fact cộng gộp, bán cộng gộp và không cộng gộp khi xây dựng báo cáo ra sao?"
+        knowledge: "Phân loại phép đo theo tính chất tổng hợp: Additive (cộng trên mọi chiều như doanh thu), Semi-additive (không cộng qua chiều thời gian như tồn kho/số dư — phải lấy bình quân hoặc cuối kỳ) và Non-additive (tỷ lệ, đơn giá — cần lưu thành phần gốc để tính lại khi tổng hợp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế dimension và khóa thay thế để thống nhất dữ liệu nhiều nguồn như thế nào?"
+        knowledge: "Vai trò của Surrogate Key và Conformed Dimension trong Data Warehouse: tách khóa nội bộ kho dữ liệu khỏi natural key dễ trùng hoặc đổi từ nhiều hệ nguồn (ERP, CRM), đồng thời chuẩn hóa chung định nghĩa dimension để liên kết các bảng fact xuyên quy trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn star schema hay snowflake schema dựa trên yêu cầu phân tích bằng cách nào?"
+        knowledge: "So sánh Star Schema (dimension phi chuẩn hóa thành bảng phẳng giúp giảm JOIN, tối ưu hiệu năng BI và dễ hiểu) với Snowflake Schema (chuẩn hóa phân cấp dimension để giảm lặp dữ liệu nhưng tăng độ phức tạp JOIN), cân nhắc theo công cụ BI, dung lượng và chi phí ETL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô hình hóa slowly changing dimension khi thuộc tính khách hàng hoặc sản phẩm thay đổi như thế nào?"
+        knowledge: "Các kỹ thuật Slowly Changing Dimension (SCD): Type 1 (ghi đè mất lịch sử), Type 2 (thêm dòng mới với khoảng hiệu lực, cờ is_current và surrogate key mới để giữ chính xác ngữ cảnh lịch sử cho giao dịch cũ), Type 3 (cột giá trị trước) và Mini-dimension cho thuộc tính đổi nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý bảng fact không có phép đo và sự kiện không phát sinh trong phân tích ra sao?"
+        knowledge: "Mẫu Factless Fact Table để ghi nhận sự kiện chỉ mang tính hiện diện/tham gia (như điểm danh, khuyến mãi áp dụng) hoặc lập bảng phạm vi (coverage table) kết hợp phép trừ với bảng fact giao dịch nhằm phát hiện các đối tượng không phát sinh sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tránh đếm trùng khi kết hợp nhiều bảng fact ở các mức hạt khác nhau như thế nào?"
+        knowledge: "Nhận diện lỗi Fan Trap và Chasm Trap khi JOIN trực tiếp các bảng khác độ hạt (như header và line items) gây nhân bản sai lệch phép đo. Cách khắc phục là tổng hợp từng bảng fact về cùng độ hạt chung qua Conformed Dimensions (drill-across) trước khi hợp nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn mô hình hóa dữ liệu sự kiện từ hệ thống vận hành để hỗ trợ phân tích theo thời gian ra sao?"
+        knowledge: "Ba mẫu bảng fact theo trục thời gian của Kimball: Transaction Fact (mỗi sự kiện phát sinh một dòng), Periodic Snapshot Fact (ảnh chụp định kỳ cuối ngày/tháng cho trạng thái tích lũy) và Accumulating Snapshot Fact (một dòng theo dõi vòng đời quy trình với các cột mốc thời gian cập nhật dần)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý dữ liệu đến muộn và việc hiệu chỉnh lịch sử trong kho dữ liệu như thế nào?"
+        knowledge: "Xử lý Late-Arriving Facts/Dimensions bằng kỹ thuật tạo thành viên suy diễn giữ chỗ (inferred dimension member) rồi bổ sung khi có dữ liệu thật; phân tách event_time với ingestion_time và dùng pipeline idempotent hoặc bút toán điều chỉnh bất biến thay vì sửa âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế luồng nguồn gốc dữ liệu để truy vết chỉ số báo cáo về bản ghi gốc bằng cách nào?"
+        knowledge: "Thiết kế Data Lineage và khả năng kiểm toán báo cáo: bảo toàn khóa tự nhiên nguồn (degenerate dimension), mã hệ thống nguồn, batch/job run ID và mốc trích xuất qua các tầng Raw/Staging đến Data Mart để truy ngược chính xác từng con số tổng hợp về bản ghi gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tình huống nghiệp vụ đặc thù, kiểm toán và bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn mô hình hóa tồn kho khi cần theo dõi nhập, xuất, điều chỉnh và tồn tại mỗi thời điểm như thế nào?"
+        knowledge: "Mẫu Sổ cái tồn kho bất biến (Inventory Ledger) thay cho việc chỉ cộng trừ trên một cột số lượng duy nhất: ghi lại mọi biến động nhập, xuất, giữ chỗ và kiểm kê bằng các dòng giao dịch có dấu (+/-), kết hợp ảnh chụp định kỳ hoặc bảng số dư hiện tại có kiểm soát đồng thời để đọc nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế đặt phòng hoặc đặt lịch để ngăn hai giao dịch chiếm cùng tài nguyên và khoảng thời gian ra sao?"
+        knowledge: "Kỹ thuật chống chồng lấn khoảng thời gian dưới truy cập đồng thời: biểu diễn lịch đặt bằng khoảng nửa mở [start, end), áp dụng ràng buộc loại trừ vật lý cấp DB (như EXCLUDE USING gist với range type) hoặc mô hình bảng khe thời gian (time-slot allocation) kèm cô lập giao dịch phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý đơn hàng có nhiều lần thanh toán, hoàn tiền và điều chỉnh tổng giá trị bằng cách nào?"
+        knowledge: "Tách thực thể Đơn hàng khỏi Sổ cái giao dịch tài chính (Payment/Adjustment Ledger) theo nguyên tắc append-only: không ghi đè số tiền đã thu mà ghi nhận từng lần thanh toán, hoàn tiền một phần, điều chỉnh giá trị và tính tổng thực thu/công nợ từ sổ cái để bảo toàn đối soát kế toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô hình hóa gói đăng ký có hiệu lực, gia hạn và thay đổi điều khoản theo thời gian như thế nào?"
+        knowledge: "Phân tách Định nghĩa gói theo phiên bản (Plan Versions), Thực thể đăng ký (Subscription) và Chuỗi chu kỳ/điều khoản hiệu lực (Subscription Periods) gắn khoảng [valid_from, valid_to), bảo đảm giữ nguyên điều khoản đã cam kết cho kỳ đang chạy (grandfathering) khi bảng giá thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tổ chức dữ liệu đo lường từ thiết bị với tần suất cao và cấu trúc biến động ra sao?"
+        knowledge: "Đặc thù dữ liệu chuỗi thời gian (Time-Series/IoT): ghi nối tiếp mật độ cao, truy vấn theo cửa sổ thời gian và mã thiết bị; thiết kế phân vùng theo thời gian, tách siêu dữ liệu thiết bị ít đổi khỏi luồng đo lường (cột cố định + payload động cho cảm biến biến thiên) và tổng hợp giảm độ phân giải (rollups) cho dữ liệu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định lược đồ lưu lịch sử kiểm toán tách biệt với trạng thái hiện tại như thế nào?"
+        knowledge: "Tách bảng trạng thái hiện tại (Current State) khỏi Nhật ký kiểm toán bất biến (Append-only Audit Log): ghi nhận tác nhân, hành động, thời điểm, ngữ cảnh yêu cầu và giá trị trước/sau (hoặc delta) với quyền chỉ chèn, thu thập qua tầng ứng dụng, Outbox hoặc Change Data Capture (CDC) để không làm chậm bảng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn bảo vệ dữ liệu nhạy cảm bằng thiết kế phân tách, giới hạn truy cập và tối thiểu hóa thông tin ra sao?"
+        knowledge: "Nguyên tắc Privacy by Design và Data Minimization: loại bỏ trường không thực sự cần thiết, tách dữ liệu định danh cá nhân (PII) sang bảng/vault riêng nối bằng khóa vô nghĩa, áp dụng phân quyền tối thiểu, View che dữ liệu (data masking) và Row-Level Security theo thẩm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quyết định trường nào cần mã hóa hoặc token hóa và ảnh hưởng đến tìm kiếm như thế nào?"
+        knowledge: "Phân biệt Encryption (mã hóa hai chiều), Hashing (băm một chiều) và Tokenization (thay giá trị nhạy cảm bằng token vô nghĩa lưu tại vault tách biệt). Tác động vật lý: mã hóa ngẫu nhiên phá vỡ chỉ mục tìm kiếm khoảng/tiền tố, đòi hỏi dùng blind index (HMAC) cho khớp chính xác hoặc lưu trường phân nhóm thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Tiến hóa lược đồ và chuyển đổi dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn phân tích tác động của một thay đổi nghiệp vụ đến bảng, quan hệ và truy vấn hiện có ra sao?"
+        knowledge: "Quy trình đánh giá tác động lược đồ (Schema Impact Analysis): lần vết phụ thuộc từ thay đổi nghiệp vụ qua bảng, khóa ngoại, ràng buộc, chỉ mục, view, pipeline ETL, báo cáo và hợp đồng API; phân loại thay đổi tương thích ngược (additive) hay phá vỡ (breaking) để lập lộ trình chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng lộ trình thay đổi schema khi phiên bản ứng dụng cũ và mới chạy đồng thời như thế nào?"
+        knowledge: "Mẫu Expand-and-Contract (Parallel Change) cho triển khai không gián đoạn: mở rộng cấu trúc mới ở trạng thái tùy chọn (nullable/default), triển khai ghi kép (dual-write) hoặc trigger đồng bộ, backfill dữ liệu cũ, chuyển luồng đọc sang cấu trúc mới và chỉ dọn bỏ cấu trúc cũ khi phiên bản ứng dụng cũ đã ngừng hẳn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn backfill dữ liệu cho cột mới và kiểm tra tính đúng đắn trên dữ liệu lớn ra sao?"
+        knowledge: "Kỹ thuật backfill an toàn trên bảng lớn: cập nhật theo lô nhỏ (chunked batching theo khóa chính) kèm điều tiết tốc độ (throttling) để tránh khóa bảng dài, phình WAL và trễ replica; đảm bảo tính idempotent và đối chiếu bằng tổng kiểm tra (count/checksum) trước khi bật ràng buộc NOT NULL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý việc tách hoặc gộp bảng có dữ liệu đang phục vụ sản xuất như thế nào?"
+        knowledge: "Quy trình tái cấu trúc ở cấp bảng (splitting/merging) trực tuyến: tạo bảng đích mới, thiết lập đồng bộ thời gian thực (dual-write hoặc CDC/trigger), backfill dữ liệu lịch sử, dùng View hoặc đọc song song (shadow read/reconciliation) để kiểm chứng đối khớp trước khi cắt chuyển lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng kế hoạch rollback hoặc forward fix khi migration không thể đảo ngược như thế nào?"
+        knowledge: "Quản trị rủi ro cho migration phá hủy hoặc khó hoàn tác (xóa cột, gộp dữ liệu, ép kiểu mất độ chính xác): tách bước xóa ra sau giai đoạn chạy song song giữ dự phòng (grace period), sao lưu ảnh chụp trước khi cắt, và chuẩn bị kịch bản roll-forward (vá tiến từ trạng thái mới) để không làm mất dữ liệu vừa phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Kiểm chứng chất lượng, tài liệu hóa và đánh giá mô hình"
+    questions:
+      - index: 0
+        question: "Bạn xác định bộ kiểm tra chất lượng dữ liệu cho tính đầy đủ, duy nhất, hợp lệ và liên kết ra sao?"
+        knowledge: "Bốn trụ cột chất lượng dữ liệu (Data Quality Dimensions): Completeness (tỷ lệ thiếu/NULL bất thường), Uniqueness (trùng lặp khóa hoặc bản ghi ngữ nghĩa), Validity (kiểu, miền giá trị, định dạng) và Referential Integrity/Consistency (bản ghi mồ côi, đối khớp tổng giữa các bảng), chuyển hóa thành kiểm thử tự động định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tạo dữ liệu mẫu và tình huống biên để phát hiện lỗi trong mô hình trước triển khai như thế nào?"
+        knowledge: "Kiểm chứng mô hình bằng bộ dữ liệu giả lập có chủ đích (Synthetic & Edge-case Data): thiết kế các ca biên (0, số âm, giới hạn tối đa, múi giờ chuyển ngày), quan hệ 0..N, đa vai trò, biến đổi theo thời gian và xung đột đồng thời để phát hiện thiếu ràng buộc hoặc hiểu sai nghiệp vụ trước khi lập trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá mô hình trước các thay đổi khối lượng, lưu lượng và yêu cầu truy vấn ra sao?"
+        knowledge: "Phương pháp dự báo dung lượng và kiểm thử tải (Capacity Planning & Load Testing): ước lượng tốc độ tăng trưởng bản ghi dài hạn, tỷ lệ đọc/ghi, phân tích kế hoạch thực thi (EXPLAIN ANALYZE) trên tập dữ liệu giả lập đủ lớn để phát hiện sớm nút cổ chai chỉ mục, tranh chấp khóa và phình bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tài liệu hóa quyết định mô hình và các đánh đổi để người khác có thể bảo trì như thế nào?"
+        knowledge: "Thực hành tài liệu hóa sống (Living Documentation): kết hợp sơ đồ ER sinh từ DDL, Từ điển dữ liệu giải thích ngữ nghĩa bảng/cột/ràng buộc và Architecture Decision Records (ADR) ghi rõ bối cảnh, các phương án từng xét, lý do chọn đánh đổi hiện tại và điều kiện xem xét lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tổ chức review lược đồ cùng chuyên gia nghiệp vụ, lập trình viên và người vận hành ra sao?"
+        knowledge: "Quy trình Schema Review đa vai trò với tiêu chí kiểm tra riêng: chuyên gia nghiệp vụ rà soát thuật ngữ, vòng đời và ngoại lệ; lập trình viên kiểm tra mẫu truy vấn, độ tiện dụng API và khả năng migration; DBA/vận hành đánh giá kiểu dữ liệu, khóa ngoại, chiến lược chỉ mục, tăng trưởng và sao lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện mô hình đang phụ thuộc quá nhiều vào giả định công nghệ hiện tại bằng cách nào?"
+        knowledge: "Nhận diện dấu hiệu thiết kế bị khóa chặt vào công nghệ (vendor/framework lock-in): lộ chi tiết nội bộ của ORM/framework vào mô hình logic, lạm dụng kiểu dữ liệu/cú pháp đặc thù khó di trú hoặc hy sinh tính toàn vẹn dữ liệu cốt lõi để né giới hạn nhất thời của engine hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chọn tiêu chí nào để chứng minh một phương án mô hình dữ liệu đáp ứng yêu cầu và dễ tiến hóa?"
+        knowledge: "Bộ tiêu chí đánh giá tổng thể phương án mô hình dữ liệu: độ phủ nghiệp vụ (biểu diễn trọn vẹn thực thể, quy tắc và ngoại lệ), toàn vẹn dữ liệu ở nguồn gốc, hiệu năng đáp ứng truy vấn trọng yếu trong ngân sách tài nguyên, tính rõ ràng về ngữ nghĩa và khả năng mở rộng ít gây phá vỡ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

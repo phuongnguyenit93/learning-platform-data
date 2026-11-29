@@ -1,0 +1,70 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "GitOps, Kiến trúc Argo CD, Application và ApplicationSet"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cơ chế GitOps của Argo CD trong việc so sánh trạng thái mong muốn từ Git với tài nguyên thực tế trên Kubernetes như thế nào, và những thay đổi nào phải được đưa về Git để duy trì khả năng kiểm toán?"
+        knowledge: "Nguyên lý GitOps dạng pull-based reconciliation loop trong Argo CD: xem Git là nguồn chân lý duy nhất (Single Source of Truth) cho cả định nghĩa ứng dụng và cấu hình vận hành; cơ chế đối soát liên tục giữa target state (manifest render từ Git) với live state trên Kubernetes API server để phát hiện OutOfSync; phạm vi các thay đổi khai báo (Deployment, ConfigMap, RBAC, phiên bản image) cần đưa qua Pull Request có rà soát để đảm bảo khả năng kiểm toán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Trong kiến trúc Argo CD, application controller, repo server và API server phối hợp ra sao để lấy manifest, xác định sai lệch và thực hiện một yêu cầu đồng bộ ứng dụng?"
+        knowledge: "Vai trò các thành phần lõi trong kiến trúc Argo CD: API Server (cổng gRPC/REST cho UI/CLI/webhook, xác thực/RBAC và tiếp nhận lệnh sync), Repo Server (clone/cache repository Git và render Helm/Kustomize/YAML thành Kubernetes manifest thuần), Application Controller (vòng lặp đối soát trạng thái live từ Kubernetes API, tính diff, đánh giá health và thực thi sync), cùng Redis làm lớp cache trạng thái và manifest."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi khai báo một Argo CD Application, bạn sẽ lựa chọn source, revision, destination và AppProject như thế nào để mỗi lần triển khai truy vết được đúng phiên bản cấu hình và image đang chạy?"
+        knowledge: "Cấu trúc đặc tả CRD Application: spec.source (repoURL, path hoặc chart, targetRevision), spec.destination (cluster đích và namespace) và spec.project (ràng buộc bởi AppProject); sự khác biệt về khả năng truy vết giữa bám theo nhánh động (HEAD/main) so với ghim tag, phiên bản Helm chart cụ thể hoặc commit SHA, kết hợp ghi tường minh tag hoặc digest của container image trong Git thay vì dùng tag biến động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ tổ chức Helm values hoặc Kustomize overlays cho các môi trường staging và production như thế nào để tái sử dụng cấu hình chung, kiểm soát khác biệt và kiểm chứng manifest trước khi đồng bộ?"
+        knowledge: "Mô hình tái sử dụng cấu hình trong GitOps: tách phần nền dùng chung (base trong Kustomize hoặc chart gốc trong Helm) khỏi cấu hình đặc thù từng môi trường (overlays với patch hoặc tệp values theo môi trường); kiểm soát tham số trực tiếp qua Application spec.source; quy trình kiểm chứng trước đồng bộ (render thử trong CI bằng kustomize build hoặc helm template, kiểm tra schema/policy và rà soát diff trước khi merge)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu cần quản lý hàng chục ứng dụng trên nhiều cluster, bạn sẽ thiết kế ApplicationSet cùng các generator và template như thế nào để tự động tạo Application mà không vô tình triển khai nhầm môi trường?"
+        knowledge: "Cơ chế tự động sinh Application của ApplicationSet controller từ bộ đôi generators (List, Cluster, Git, Matrix, Merge) và template tham số hóa; kiểm soát phạm vi triển khai an toàn bằng selector nhãn cluster (theo môi trường), bộ lọc đường dẫn Git và cấu hình preserveResourcesOnDeletion; kết hợp cấu hình syncPolicy thận trọng và chiến lược nâng cấp từng bước (progressive syncs) để tránh lỗi lan rộng đa cluster."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Đồng bộ, Trạng thái Sync/Health và Phát hiện Drift"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cân nhắc bật automated sync, self-heal và prune trong Argo CD như thế nào cho môi trường production, đặc biệt khi một commit xóa nhầm tài nguyên hoặc quản trị viên sửa trực tiếp cấu hình trên cluster?"
+        knowledge: "Ý nghĩa và tác động của ba tùy chọn trong syncPolicy.automated: automated (tự động đồng bộ khi Git thay đổi), selfHeal (tự động hoàn nguyên chỉnh sửa thủ công trên cluster về trạng thái Git) và prune (tự động xóa tài nguyên trên cluster không còn trong Git); đánh đổi rủi ro ở production khi commit xóa nhầm kết hợp với prune, cùng các lớp bảo vệ như syncOptions Prune=false, PruneLast hoặc kiểm soát phê duyệt PR."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi triển khai ứng dụng phụ thuộc vào CRD, controller và tài nguyên nghiệp vụ, bạn sẽ sử dụng sync phase, sync wave và hook của Argo CD như thế nào để xử lý thứ tự áp dụng và kiểm tra kết quả triển khai?"
+        knowledge: "Cơ chế điều khiển trình tự triển khai của Argo CD qua sync phases (PreSync, Sync, PostSync, SyncFail), resource hooks (kèm hook-delete-policy để dọn dẹp tài nguyên chạy một lần) và annotation argocd.argoproj.io/sync-wave (sắp xếp thứ tự tăng dần giữa các wave); cách đặt CRD ở wave trước hoặc dùng Replace/ServerSideApply để tránh lỗi chưa có schema và dùng PostSync hook kiểm tra kết quả sau triển khai."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu một Application hiển thị trạng thái Synced nhưng sức khỏe Degraded, bạn sẽ phân biệt sync status với health status và điều tra các tài nguyên Kubernetes liên quan theo cách nào?"
+        knowledge: "Phân biệt hai trục trạng thái độc lập của Argo CD: Sync Status (Synced/OutOfSync — mức độ khớp giữa manifest từ Git và cấu hình khai báo trên Kubernetes API) so với Health Status (Healthy, Progressing, Degraded, Missing — trạng thái vận hành thực tế của tài nguyên con như Pod CrashLoopBackOff, ReadinessProbe lỗi hay PVC chưa bind); quy trình khoanh vùng qua cây tài nguyên Application, conditions và log/event Kubernetes."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi Argo CD liên tục báo OutOfSync vì một admission webhook tự bổ sung trường vào tài nguyên, bạn sẽ kiểm chứng nguyên nhân và quyết định cấu hình ignoreDifferences như thế nào để không che khuất drift thực sự nguy hiểm?"
+        knowledge: "Nguyên nhân phát sinh nhiễu OutOfSync từ mutating admission webhook, cơ chế điền giá trị mặc định của API server hoặc trường do controller khác quản lý (như replicas của HPA); cách kiểm chứng bằng đối chiếu live và desired diff cùng managedFields (Server-Side Diff); cấu hình spec.ignoreDifferences (jsonPointers, jqPathExpressions, managedFieldsManagers) ở phạm vi hẹp đúng Group/Kind và đúng trường hợp lệ để không che lấp drift bảo mật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Quản lý quyền, Rollback và Sự cố vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế AppProject, RBAC và quyền truy cập repository hoặc cluster như thế nào để các nhóm phát triển tự quản lý Application trong phạm vi được cấp mà không thể thay đổi tài nguyên của nhóm khác?"
+        knowledge: "Mô hình phân quyền đa tầng của Argo CD: AppProject định nghĩa ranh giới tài nguyên (sourceRepos được phép, destinations gồm cluster/namespace, clusterResourceWhitelist và namespaceResourceBlacklist/Whitelist, cùng roles nội bộ project); cấu hình Argo CD RBAC (argocd-rbac-cm theo mô hình Casbin gán quyền tới từng project/application); giới hạn namespace được tạo Application (Application-in-any-namespace) và cô lập thông tin xác thực Git/cluster theo dự án."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu một bản nâng cấp qua Git khiến ứng dụng production lỗi và automated sync vẫn đang bật, bạn sẽ tổ chức rollback bằng việc khôi phục trạng thái mong muốn như thế nào để tránh Argo CD tiếp tục áp dụng cấu hình gây lỗi?"
+        knowledge: "Xung đột giữa lệnh argocd app rollback (hoặc sửa trực tiếp trên cluster) với cơ chế automated sync và self-heal đang bật (Argo CD sẽ đối soát và đồng bộ ngược về commit mới nhất trên Git); quy trình rollback chuẩn GitOps bằng git revert tạo commit mới đưa trạng thái mong muốn về bản ổn định (hoặc tạm tắt automated sync trong tình huống khẩn cấp có kiểm soát rồi đồng bộ commit revert về Git ngay sau đó)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Một Application không thể đồng bộ dù manifest đã hợp lệ; bạn sẽ phân biệt lỗi xác thực Git, kết nối cluster, quyền Kubernetes và lỗi áp dụng tài nguyên bằng những trạng thái, sự kiện hoặc log nào của Argo CD?"
+        knowledge: "Phương pháp cô lập lỗi đồng bộ theo từng thành phần kiến trúc Argo CD: lỗi lấy hoặc render manifest từ Git (Repo Server log, trạng thái ComparisonError, kiểm tra SSH key/token/TLS repository); lỗi kết nối tới cluster đích (Application Controller log, cluster secret/CA/endpoint); lỗi thiếu quyền RBAC Kubernetes của ServiceAccount điều khiển hoặc lỗi admission/quota/CRD khi apply (SyncOperationResult, Application conditions/events và thông báo trên từng resource)."
+        answer: ""
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Container Registry, OCI Artifact, Tag và Digest"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của container registry trong quy trình phân phối phần mềm và phân biệt registry, repository, container image với các loại artifact OCI khác như thế nào?"
+        knowledge: "Cần nắm vai trò trung tâm của container registry trong chuỗi phân phối phần mềm: lưu trữ tập trung, đánh phiên bản, kiểm soát truy cập và phân phối artifact từ khâu CI sang môi trường chạy mà không phải build lại. Phân biệt cấp độ kiến trúc: Registry là dịch vụ tuân theo chuẩn OCI Distribution, còn Repository là tập hợp logic chứa các phiên bản của một phần mềm trong registry. Phân biệt Container Image với các OCI Artifact khác: OCI Image gồm manifest, config JSON và các layer filesystem để khởi chạy container; nhờ trường artifactType/mediaType trong chuẩn OCI, cùng một registry cũng có thể lưu Helm chart, SBOM, chữ ký số hoặc module WebAssembly theo chung cơ chế lưu trữ và phân phối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Tag và digest khác nhau ra sao về khả năng thay đổi và truy xuất phiên bản, và khi nào bạn sẽ yêu cầu triển khai image bằng digest?"
+        knowledge: "Cần phân biệt hai cơ chế định danh trong OCI Registry: Tag là nhãn tham chiếu thân thiện với con người nhưng mặc định có thể bị ghi đè (mutable) để trỏ sang bản build khác nếu không bật khóa bất biến; Digest (sha256:...) là giá trị băm mật mã của nội dung manifest nên bất biến (immutable) và bảo đảm định danh duy nhất byte-for-byte (kể cả qua image index cho đa kiến trúc). Hiểu rủi ro trôi cấu hình (tag drift) khi các node pull cùng tag tại các thời điểm khác nhau, và xác định các trường hợp bắt buộc dùng digest như triển khai production, bản phát hành đã ký số/kiểm định bảo mật, quy trình GitOps và khôi phục rollback chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả luồng push và pull một image từ lúc build đến khi workload khởi chạy, bao gồm cách registry lưu manifest và layer như thế nào?"
+        knowledge: "Cần hiểu mô hình lưu trữ định địa chỉ theo nội dung (content-addressable storage) theo chuẩn OCI Distribution: registry lưu tách biệt các blob (layer filesystem nén và file config JSON) theo digest SHA-256 để loại bỏ trùng lặp, còn manifest chỉ lưu danh sách tham chiếu đến các digest đó. Nắm luồng push: xác thực lấy token, kiểm tra tồn tại từng blob (HEAD), chỉ tải lên các layer còn thiếu rồi mới đẩy manifest và gắn tag. Nắm luồng pull đến lúc chạy: runtime (như containerd) tải manifest, đối chiếu cache cục bộ, tải và giải nén song song các layer thiếu để ghép overlay filesystem, rồi đọc metadata trong config blob (entrypoint, env, user) để khởi tạo container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Xác thực, phân quyền, ký và quét bảo mật image"
+    questions:
+      - index: 0
+        question: "Khi pipeline CI nhận lỗi 401 hoặc 403 lúc push image, bạn sẽ điều tra thông tin xác thực, token và quyền truy cập theo trình tự nào?"
+        knowledge: "Cần phân biệt bản chất hai mã lỗi HTTP từ registry: 401 Unauthorized là lỗi xác thực danh tính (chưa login, sai credential, token hết hạn, sai auth endpoint hoặc lệch đồng hồ khiến JWT mất hiệu lực), còn 403 Forbidden là đã xác thực nhưng không đủ quyền thực hiện hành động (thiếu scope push trên repository đích hoặc bị chính sách tổ chức chặn). Nắm trình tự khoanh vùng từ CI đến registry: kiểm tra đường dẫn registry/namespace đích, kiểm tra secret/OIDC token và cấu hình Docker config.json trên runner, kiểm tra phạm vi token (repository scope push/pull), đối chiếu quyền RBAC của tài khoản CI trên registry và kiểm tra xem repository có bật tag immutability chặn push đè hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế quyền push, pull và xóa artifact trong registry cho lập trình viên, tài khoản CI và môi trường production theo nguyên tắc quyền tối thiểu ra sao?"
+        knowledge: "Cần áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) tách bạch danh tính con người, tài khoản CI và runtime production: lập trình viên chỉ cần quyền pull (hoặc push vào namespace phát triển/sandbox riêng), không có quyền ghi đè hoặc xóa trong repository phát hành; tài khoản CI nên dùng xác thực ngắn hạn (như OIDC/IAM role theo repo/nhánh) với quyền push giới hạn đúng repository dịch vụ mình phụ trách và không cấp quyền xóa đại trà; cụm production chỉ được cấp quyền pull (read-only) qua pull secret hoặc IAM role riêng. Quyền delete và quyền vượt khóa bất biến chỉ giới hạn cho nhóm quản trị rất hẹp hoặc chính sách dọn dẹp tự động có ghi nhật ký kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tích hợp việc ký image và kiểm tra chữ ký trước khi triển khai như thế nào để xác minh nguồn gốc và tính toàn vẹn của artifact?"
+        knowledge: "Cần nắm nguyên lý ký số trực tiếp lên manifest digest bất biến (không ký theo tag) bằng các công cụ như Cosign/Sigstore hoặc Notation, và lưu chữ ký cùng metadata chứng thực (attestation/SBOM) thành OCI artifact liên kết trong cùng registry qua OCI Referrers API hoặc tag liên kết. Hiểu mô hình quản lý khóa/xác thực khi ký ở cuối pipeline CI (dùng KMS hoặc keyless OIDC gắn với danh tính workflow và transparency log) để chứng minh nguồn gốc build. Cuối cùng, tích hợp cơ chế kiểm tra chữ ký tự động trước khi chạy workload (như Policy Controller/Kyverno/OPA Gatekeeper ở admission webhook) để phân giải tag sang digest và chặn mọi image chưa ký hoặc sai khóa tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu bước quét image phát hiện lỗ hổng nghiêm trọng ngay trước giờ phát hành, bạn đánh giá rủi ro và xác định điều kiện chặn, sửa hoặc chấp nhận ngoại lệ như thế nào?"
+        knowledge: "Cần đánh giá rủi ro vượt ngoài điểm số CVSS thuần bằng cách phân tích ngữ cảnh thực tế: lỗ hổng nằm ở gói OS nền hay thư viện ứng dụng, gói có thực sự được nạp/thực thi (reachability) hay không, đã có bản vá (fix available) chưa, mức độ khai thác ngoài thực tế (EPSS/KEV) và bề mặt phơi nhiễm của dịch vụ (public Internet, đặc quyền container). Nắm chính sách phân loại quyết định: chặn phát hành nếu lỗ hổng nghiêm trọng đã có bản vá và có khả năng khai thác, ưu tiên nâng cấp base image/thư viện hoặc chuyển sang minimal/distroless image để sửa; chỉ cấp ngoại lệ tạm thời (waiver) khi có kiểm soát bù đắp (WAF, network policy, non-root, read-only rootfs), gắn đích danh CVE + image digest, được cấp thẩm quyền phê duyệt và có ngày hết hạn rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tích hợp CI/CD và thăng hạng bản phát hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quy trình CI/CD để build image một lần, lưu vào registry và dùng cùng artifact đó xuyên suốt các môi trường kiểm thử đến production ra sao?"
+        knowledge: "Cần vận dụng nguyên lý Build Once, Deploy Anywhere: đóng gói toàn bộ mã thực thi và phụ thuộc vào một OCI image duy nhất, tách riêng cấu hình thay đổi theo môi trường (biến môi trường, ConfigMap, Secret) ra bên ngoài image. Trong pipeline CI, chỉ build và push một lần với tag gắn commit SHA/build ID bất biến, thu lấy định danh sha256 digest duy nhất, rồi chạy quét bảo mật và ký số trên chính digest đó. Sang các bước CD cho QA, staging và production, mọi cấu hình triển khai (hoặc GitOps repository) đều tham chiếu đúng digest đã kiểm định (hoặc promote nguyên trạng digest giữa các registry nếu tách mạng) thay vì build lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong quá trình thăng hạng một bản phát hành từ staging lên production, bạn làm gì để bảo đảm digest đã được kiểm thử không thay đổi và có thể truy vết việc phê duyệt?"
+        knowledge: "Cần bảo đảm tính bất biến của artifact khi thăng hạng (promotion): tuyệt đối không rebuild hay đóng gói lại; quá trình thăng hạng chỉ cập nhật tham chiếu sang đúng digest đã pass kiểm thử ở staging (hoặc sao chép server-side giữ nguyên digest sang repository production đã bật tag immutability). Thiết lập kiểm tra tự động ở cổng production để xác minh lại chữ ký số và chứng thực (attestation) kết quả kiểm thử gắn với digest đó. Để truy vết việc phê duyệt, cần gắn kết chặt chẽ lịch sử GitOps PR/commit, nhật ký chạy pipeline CI/CD, chữ ký/attestation và bản ghi phê duyệt có định danh người duyệt gắn liền với mã digest cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý vòng đời phiên bản, rollback và khôi phục registry"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng chính sách giữ phiên bản, xóa tag, dọn artifact không còn được tham chiếu và bảo vệ các digest cần rollback như thế nào?"
+        knowledge: "Cần phân tầng chính sách lưu giữ (retention policy) theo loại tag và môi trường: xóa nhanh các bản dựng nhánh feature/PR sau một số ngày hoặc số lượng nhất định, nhưng giữ dài hạn và khóa bất biến đối với các bản phát hành chính thức. Hiểu cơ chế dọn dẹp hai giai đoạn của OCI Registry: xóa tag chỉ gỡ con trỏ tham chiếu chứ chưa giải phóng dung lượng đĩa; cần chạy Garbage Collection (GC) định kỳ (lưu ý chế độ an toàn hoặc read-only window để tránh xung đột khi đang push) để thu hồi các manifest và blob mồ côi không còn tag/referrer. Bảo vệ khả năng rollback bằng cách loại trừ khỏi quy tắc xóa tất cả digest đang chạy trên cluster và N phiên bản ổn định gần nhất ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu tag đang dùng ở production đột ngột trỏ đến digest khác sau một lần push và ứng dụng lỗi, bạn sẽ truy vết sự thay đổi và khôi phục phiên bản ổn định ra sao?"
+        knowledge: "Cần nắm ưu tiên xử lý sự cố và nguyên nhân gốc: khi một mutable tag bị push đè gây lỗi, cách khôi phục an toàn và nhanh nhất là trỏ cấu hình triển khai (GitOps/Deployment manifest) về lại chính xác sha256 digest ổn định trước đó (hoặc dùng lịch sử ReplicaSet nếu digest cũ vẫn còn trên registry/node) thay vì vội push đè thêm lần nữa làm mất dấu vết. Song song đó, truy vết qua registry audit log để xác định tài khoản, thời điểm và IP đã thực hiện PUT manifest lên tag đó, đối chiếu với lịch sử chạy CI/CD và commit Git. Sau sự cố, cần bật tag immutability cho repository production, chuyển sang triển khai bằng digest và siết quyền push."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi registry gặp sự cố mất dữ liệu hoặc gián đoạn kéo dài, bạn lập kế hoạch sao lưu, nhân bản, phục hồi manifest và layer, rồi kiểm chứng khả năng pull sau khôi phục như thế nào?"
+        knowledge: "Cần hiểu kiến trúc lưu trữ hai phần của registry gồm cơ sở dữ liệu metadata (repository, tag, quyền RBAC, cấu hình) và kho lưu trữ blob/layer (object storage hoặc filesystem bền vững): hai thành phần này phải được sao lưu và phục hồi đồng bộ cùng mốc thời gian để tránh tình trạng manifest trỏ tới layer bị thiếu. Kết hợp chiến lược giảm phụ thuộc khi gián đoạn như nhân bản liên vùng (geo-replication) và pull-through cache/mirror ở cụm chạy workload. Sau khi khôi phục, phải kiểm tra tính nhất quán giữa metadata với blob store, xác minh chữ ký artifact còn nguyên vẹn và thực hiện bài test pull các image trọng yếu trên một máy khách không có cache cục bộ để bảo đảm giải nén layer và khởi chạy thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []

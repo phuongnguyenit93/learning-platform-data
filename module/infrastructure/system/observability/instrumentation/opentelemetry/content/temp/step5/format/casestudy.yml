@@ -1,0 +1,833 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tích hợp Java Agent, SDK và Resource Attributes"
+    cases:
+      - index: 0
+        situation: "Một hệ thống đặt hàng Java/Spring Boot đã có log và metric HTTP nhưng không lần theo được yêu cầu đi qua gateway, order-service và payment-service; mỗi đội quan sát một dịch vụ riêng và không biết bước nào gây chậm toàn giao dịch."
+        resolve: "Triển khai OpenTelemetry Java Agent (hoặc Spring Boot OTel starter) đồng bộ trên cả gateway, order-service và payment-service, cấu hình thống nhất W3C Trace Context propagation và xuất span qua OTLP về Collector để dựng biểu đồ thác (waterfall) xuyên 3 dịch vụ, đồng thời nhúng trace_id vào log để liên kết theo từng giao dịch."
+        knowledge: "Log và metric cục bộ ở từng dịch vụ chỉ cung cấp cái nhìn rời rạc từng mảnh; distributed tracing kết nối toàn bộ chuỗi gọi xuyên tiến trình qua một trace_id thống nhất để xác định chính xác dịch vụ nào nằm trên đường găng gây chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm gắn OpenTelemetry Java agent vào ứng dụng Spring Boot nhưng dashboard không thấy trace; tiến trình khởi động không nhận được tham số agent ở môi trường Kubernetes dù file JAR có trong image."
+        resolve: "Kiểm tra lệnh entrypoint/CMD thực tế của container trong Kubernetes (kubectl describe pod và ps/jcmd trong pod) để xác nhận cờ -javaagent:/path/to/opentelemetry-javaagent.jar đã được truyền vào JAVA_TOOL_OPTIONS hoặc command khởi chạy JVM chưa, đồng thời bật OTEL_JAVAAGENT_DEBUG=true tạm thời để xác minh agent đã attach khi JVM boot."
+        knowledge: "OpenTelemetry Java Agent phải được JVM nạp qua tham số -javaagent lúc khởi động (hoặc qua biến môi trường JAVA_TOOL_OPTIONS chuẩn của JVM); đặt sẵn file JAR trong image nhưng không nối vào chuỗi tham số khởi chạy thì JVM hoàn toàn không kích hoạt bytecode instrumentation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ Spring Boot vừa dùng OpenTelemetry Java agent vừa cài thư viện instrumentation tự động cho cùng HTTP client; một lời gọi sang upstream tạo hai client span gần giống nhau khiến thời gian trên trace khó diễn giải."
+        resolve: "Chọn một cơ chế instrumentation duy nhất cho HTTP client đó: gỡ bỏ dependency thư viện instrument thủ công/Spring starter trùng lặp nếu đã chạy Java Agent, hoặc giữ thư viện SDK và tắt module instrumentation tương ứng của Java Agent qua cờ -Dotel.instrumentation.<ten-thu-vien>.enabled=false, sau đó kiểm tra lại trace chỉ còn đúng một client span."
+        knowledge: "Chồng lấn giữa bytecode injection của Java Agent và wrapper instrumentation cấp thư viện trên cùng một HTTP client tạo ra hai span lồng nhau cho một thao tác mạng duy nhất, làm sai lệch số lượng lời gọi và cấu trúc cây trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng đang dùng Spring Boot Actuator và Micrometer để xuất metrics, sau đó bổ sung OpenTelemetry SDK riêng; dashboard xuất hiện hai chuỗi request metric khác tên và số lượng request được báo cáo không khớp."
+        resolve: "Hợp nhất đường xuất metric thông qua cầu nối Micrometer-OpenTelemetry (opentelemetry-micrometer-bridge hoặc micrometer-registry-otlp / cấu hình Java Agent tắt hoặc bắc cầu Micrometer có kiểm soát) thay vì để cả hai hệ thống tự đếm HTTP request song song, đồng thời rà soát chuẩn hóa tên metric và quy ước nhãn trên dashboard."
+        knowledge: "Spring Boot Actuator dùng Micrometer làm lớp trừu tượng metric mặc định; chạy song song thêm một MeterProvider/HTTP filter của OpenTelemetry SDK tạo ra hai bộ đếm độc lập với quy ước đặt tên, đơn vị và điểm đo khác nhau (ví dụ tính cả đường /actuator hay khác thời điểm cắt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm cấu hình OpenTelemetry SDK thủ công ở một module thư viện dùng chung; mỗi lần module được khởi tạo lại tạo thêm provider và exporter, làm số thread nền cùng kết nối tới Collector tăng."
+        resolve: "Tái cấu trúc việc khởi tạo OpenTelemetrySdk theo mẫu singleton cấp ứng dụng (khởi tạo một lần duy nhất khi Spring context/application boot qua @Bean và đăng ký shutdown hook, hoặc dùng GlobalOpenTelemetry.get() trong thư viện dùng chung thay vì tự gọi OpenTelemetrySdk.builder() nhiều lần); thu hồi các thư viện tự tạo exporter riêng."
+        knowledge: "Mỗi thực thể SdkTracerProvider/SdkMeterProvider kèm BatchSpanProcessor và OTLP exporter đều mở riêng thread nền xuất dữ liệu và connection pool gRPC/HTTP; khởi tạo lặp lại trong thư viện dùng chung gây rò rỉ thread, tốn RAM và nhân bản kết nối tới Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng Java chạy trên laptop có trace nhưng phiên bản đóng gói thành container không xuất gì; biến môi trường của OpenTelemetry được đặt ở script cục bộ mà chưa có trong manifest triển khai."
+        resolve: "Đưa toàn bộ cấu hình chuẩn hóa của OpenTelemetry (OTEL_SERVICE_NAME, OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_TRACES_EXPORTER, OTEL_RESOURCE_ATTRIBUTES...) vào Deployment manifest / ConfigMap của Kubernetes hoặc Dockerfile ở dạng tham số mặc định có thể ghi đè, và kiểm tra env thực tế bên trong pod bằng kubectl exec env."
+        knowledge: "Cấu hình OpenTelemetry tuân theo mô hình 12-factor qua biến môi trường hoặc system properties tại runtime; nếu các biến môi trường chỉ nằm trong script chạy local mà thiếu trong manifest container/Kubernetes, SDK sẽ dùng giá trị mặc định (thường là localhost:4317) và không gửi được dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội phát triển muốn đổi từ instrument tự động sang manual instrumentation cho một service; sau phát hành, trace có thêm server span lồng trong server span dù logic nghiệp vụ chỉ có một request."
+        resolve: "Kiểm tra lại cấu hình triển khai bảo đảm Java Agent (hoặc Spring auto-instrumentation filter) đã thực sự được gỡ bỏ hoàn toàn khi chuyển sang manual instrumentation, hoặc nếu vẫn giữ agent cho các thư viện khác thì chuyển loại span thủ công ở controller sang SpanKind.INTERNAL (hoặc thêm attribute vào Span.current()) thay vì tạo thêm SpanKind.SERVER thứ hai."
+        knowledge: "Một HTTP request đến một dịch vụ chỉ nên có duy nhất một span loại SpanKind.SERVER làm gốc đại diện ở tầng khung web; tạo thêm một server span thủ công trong khi auto-instrumentation vẫn bật làm sai ngữ nghĩa topology và service map."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng dùng hai bản thư viện OpenTelemetry API và SDK không tương thích trong cùng classpath; tiến trình khởi động báo lỗi phương thức không tồn tại sau lần nâng cấp dependency."
+        resolve: "Sử dụng OpenTelemetry Bill of Materials (opentelemetry-bom và opentelemetry-instrumentation-bom) trong Maven/Gradle để khóa đồng bộ toàn bộ phiên bản API, SDK, exporter và các module instrumentation, sau đó chạy gradle dependencies / mvn dependency:tree kiểm tra loại trừ các phiên bản transitive cũ còn sót."
+        knowledge: "Hệ sinh thái OpenTelemetry phát hành nhiều module rời nhau (api, sdk, semconv, exporter, instrumentation); nếu phiên bản API và SDK lệch nhau trong classpath (lỗi dependency skew), JVM sẽ ném NoSuchMethodError hoặc IncompatibleClassChangeError lúc nạp class."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một batch job Java hoàn tất công việc rồi thoát ngay lập tức; Collector chỉ nhận được một phần trace cuối vì tiến trình kết thúc trước khi exporter gửi hết các span đang đệm."
+        resolve: "Trước khi kết thúc hàm main của batch job, gọi tường minh sdkTracerProvider.forceFlush().join(...) và sdkTracerProvider.shutdown().join(...) (hoặc dùng SimpleSpanProcessor cho job cực ngắn nếu số span ít), đảm bảo tiến trình chỉ thoát sau khi toàn bộ span trong hàng đợi đã gửi xong tới Collector."
+        knowledge: "BatchSpanProcessor gom span vào bộ đệm bất đồng bộ và đẩy theo chu kỳ vài giây nhằm tối ưu thông lượng; với tiến trình ngắn hạn như batch job thoát ngay khi xong việc, JVM đóng lại trước khi luồng nền kịp xả nốt bộ đệm nếu không gọi forceFlush/shutdown."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng đổi cấu hình OTEL_SERVICE_NAME giữa dev, staging và production nhưng một số pod vẫn dùng tên mặc định; service map chia cùng một service thành nhiều thực thể không thể so sánh."
+        resolve: "Cố định OTEL_SERVICE_NAME nhất quán theo tên logic của dịch vụ (như order-service) trên mọi môi trường, dùng thuộc tính resource deployment.environment (dev/staging/production) để phân tách môi trường thay vì nhúng tên môi trường vào service.name, và rà soát toàn bộ Deployment manifest đảm bảo không còn pod nào thiếu biến OTEL_SERVICE_NAME (tránh rơi về unknown_service:java)."
+        knowledge: "Thuộc tính resource service.name là khóa định danh logic của microservice trên service map và dashboard; tách biệt môi trường bằng deployment.environment thay vì đổi tên service giúp giữ nguyên cấu trúc truy vấn và so sánh xuyên môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một dịch vụ chạy ba phiên bản ứng dụng đồng thời sau rolling deployment nhưng thiếu deployment.environment và service.version trong resource attributes; không thể xác định phiên bản nào tạo nhiều lỗi hơn."
+        resolve: "Bổ sung service.version (lấy từ phiên bản build/Git SHA/tag image) và deployment.environment vào biến môi trường OTEL_RESOURCE_ATTRIBUTES (hoặc cấu hình trong Resource builder của SDK) trên mọi pod, sau đó nhóm biểu đồ lỗi và độ trễ theo hai thuộc tính resource này để theo dõi canary/rolling rollout."
+        knowledge: "Resource attributes mô tả thực thể bất biến phát sinh telemetry trong suốt vòng đời tiến trình; thiếu service.version và deployment.environment làm mất khả năng đối chiếu chất lượng giữa các bản phát hành trong lúc triển khai song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhóm đặt service.instance.id bằng một giá trị tĩnh dùng chung cho toàn bộ replica; dashboard không thể phân biệt instance đang lỗi dù mỗi pod gửi telemetry độc lập."
+        resolve: "Gỡ bỏ giá trị tĩnh khỏi service.instance.id; gán giá trị duy nhất cho từng pod/tiến trình tại thời điểm khởi chạy (như truyền tên Pod Kubernetes qua Downward API vào OTEL_RESOURCE_ATTRIBUTES, hoặc để SDK/agent tự sinh UUID ngẫu nhiên kết hợp k8s.pod.name)."
+        knowledge: "Thuộc tính service.instance.id phải là duy nhất cho mỗi bản sao đang chạy của cùng một service.name; dùng chung một giá trị tĩnh làm các chuỗi metric (đặc biệt metric cộng dồn từ nhiều pod) va chạm chuỗi hoặc mất khả năng khoanh vùng sự cố trên một pod cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Đội nền tảng gắn cả tên pod, container và node vào mọi span dưới dạng thuộc tính riêng, nhưng thông tin resource được gửi không nhất quán giữa agent và Collector khiến việc lọc theo Kubernetes khó tin cậy."
+        resolve: "Chuẩn hóa việc gắn thông tin Kubernetes ở đúng tầng Resource: truyền các thông tin cơ bản qua Kubernetes Downward API vào OTEL_RESOURCE_ATTRIBUTES hoặc tập trung bổ sung tự động qua k8sattributes processor trên Collector theo quy ước semantic conventions (k8s.pod.name, k8s.namespace.name, k8s.node.name), đồng thời gỡ bỏ các span attribute tự gắn trùng lặp trên từng span."
+        knowledge: "Thông tin hạ tầng như pod, container, node mang tính bất biến theo tiến trình nên thuộc về tầng Resource thay vì lặp lại dưới dạng span attribute; tập trung làm giàu metadata tại Collector hoặc Downward API giúp đồng nhất tên khóa và tiết kiệm băng thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Custom Spans, Scope và Context bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "Trong ứng dụng Spring MVC, nhóm tạo custom span cho bước xác nhận thanh toán nhưng đặt tên bằng mã đơn hàng; số lượng tên operation tăng liên tục và công cụ truy vấn trace khó nhóm theo nghiệp vụ."
+        resolve: "Đổi tên custom span về một hằng số mô tả thao tác nghiệp vụ khái quát (ví dụ payment.confirm hoặc OrderService.confirmPayment) và chuyển mã đơn hàng vào thuộc tính span dưới dạng span.setAttribute(\"order.id\", orderId) để giữ khả năng tìm kiếm chi tiết mà không làm bùng nổ tên operation."
+        knowledge: "Tên span (span name) phải có số lượng giá trị hữu hạn (low cardinality) để backend tracing tổng hợp thống kê độ trễ và lưu lượng theo từng thao tác; thông tin định danh chi tiết từng giao dịch luôn phải đặt trong span attributes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint báo cáo có ba bước kiểm tra quyền, đọc database và dựng dữ liệu; trace tự động chỉ có span HTTP bên ngoài nên đội phát triển không biết bước nghiệp vụ nào chiếm phần lớn thời gian."
+        resolve: "Sử dụng OpenTelemetry Tracer API (hoặc annotation @WithSpan nếu dùng extension/agent) bọc ba bước logic nghiệp vụ trọng yếu bằng các custom internal span (authorization.check, report.fetch_data, report.build_payload) dưới span HTTP cha; tránh tạo span cho các hàm phụ trợ quá nhỏ."
+        knowledge: "Auto-instrumentation chỉ tự động tạo span tại ranh giới thư viện I/O (HTTP, JDBC, Messaging) nên không thấy được chi phí phân bổ giữa các giai đoạn logic nghiệp vụ bên trong cùng một tiến trình; custom span ở mức độ thô hợp lý giúp làm rõ đường găng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm tạo span mới cho mỗi phép gán giá trị trong vòng lặp xử lý 100 nghìn dòng; một request sinh hàng trăm nghìn span và độ trễ tăng mạnh sau khi bật tracing."
+        resolve: "Xóa ngay việc tạo span bên trong vòng lặp 100 nghìn phần tử; thay bằng một span tổng duy nhất bao bọc toàn bộ vòng lặp xử lý lô kèm các attribute tổng kết (như batch.item_count, batch.error_count) và chỉ ghi span event cho những dòng lỗi hiếm gặp."
+        knowledge: "Mỗi span đều tốn chi phí cấp phát đối tượng, đồng hồ thời gian, ghi bộ đệm và tuần tự hóa xuất qua mạng; tạo hàng trăm nghìn span cho các thao tác vi mô nano/micro giây tạo ra overhead cực lớn và làm quá tải Collector lẫn giao diện hiển thị trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bộ xử lý đơn hàng tạo span bằng API OpenTelemetry nhưng không kết thúc span khi nhánh exception xảy ra; giao diện quan sát hiển thị nhiều span kéo dài và exporter bắt đầu dùng thêm bộ nhớ."
+        resolve: "Bọc toàn bộ vòng đời span trong khối try-catch-finally và luôn gọi span.end() ở khối finally (cùng với đóng Scope bằng try-with-resources: try (Scope scope = span.makeCurrent())), bảo đảm dù ném ngoại lệ hay return sớm thì span vẫn được kết thúc và xuất ra khỏi bộ nhớ."
+        knowledge: "Một span chỉ được tính duration chính xác và đưa vào hàng đợi BatchSpanProcessor để xuất đi khi phương thức span.end() được gọi; quên gọi end() ở nhánh ngoại lệ làm span không bao giờ hoàn tất và gây rò rỉ tham chiếu bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng ghi exception trong log nhưng custom span vẫn có trạng thái OK khi request thất bại; dashboard trace tính tỷ lệ lỗi thấp hơn những lỗi nghiệp vụ mà người dùng nhìn thấy."
+        resolve: "Khi bắt ngoại lệ hoặc gặp thất bại nghiệp vụ thực sự ở custom span, gọi đồng thời span.recordException(ex) để ghi sự kiện lỗi và span.setStatus(StatusCode.ERROR, ex.getMessage()) để đánh dấu trạng thái thất bại rõ ràng cho backend tracing tổng hợp đúng tỷ lệ lỗi."
+        knowledge: "Phương thức recordException() chỉ thêm một Span Event chứa thông tin ngoại lệ chứ không tự động chuyển trạng thái span sang ERROR; dashboard tracing dựa vào trường StatusCode.ERROR để đếm và tô đỏ các giao dịch thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tác vụ bắt lỗi gọi đối tác và tự phục hồi bằng fallback, nhưng mọi span trong trace đều bị đánh dấu ERROR; nhóm vận hành không phân biệt được lỗi đã được xử lý với thất bại thực sự của yêu cầu."
+        resolve: "Chỉ đánh dấu StatusCode.ERROR ở span client gọi trực tiếp đối tác thất bại (kèm recordException), còn tại span cha đã xử lý bắt lỗi và phục hồi thành công bằng fallback thì giữ trạng thái OK/UNSET và gắn thêm attribute mô tả (ví dụ fallback.used=true, partner.degraded=true)."
+        knowledge: "Trạng thái ERROR trên span phản ánh kết quả cuối cùng của chính thao tác mà span đó đại diện; khi một tầng cấp cao đã xử lý phục hồi lỗi của tầng dưới thành công cho người dùng, không nên lan truyền trạng thái ERROR lên span gốc để tránh báo động sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội triển khai gắn toàn bộ stack trace vào span attributes thay vì ghi nhận sự kiện lỗi; kích thước span và chi phí lưu telemetry tăng sau một đợt exception hàng loạt."
+        resolve: "Ngừng tự chèn chuỗi stack trace lớn vào span attributes; thay bằng sử dụng chuẩn span.recordException(ex) (tự ghi event exception chuẩn mực với exception.type, exception.message, exception.stacktrace) kết hợp đặt giới hạn độ dài thuộc tính (AttributeLimits) hoặc chỉ ghi stack trace tại span đầu tiên phát sinh lỗi."
+        knowledge: "Span attributes dùng cho lọc và lập chỉ mục nên cần gọn nhẹ, trong khi Span Events được thiết kế dành riêng cho dữ liệu sự kiện có thời điểm và stack trace theo semantic conventions; nhồi stack trace lớn vào attribute làm phình kích thước mọi bản ghi và tốn chi phí lập chỉ mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong một custom span, code lấy Span.current trước khi mở đúng scope nên phần lớn sự kiện và thuộc tính nghiệp vụ được ghi vào span cha thay vì span đang xử lý."
+        resolve: "Lưu tham chiếu trực tiếp tới biến span vừa tạo từ spanBuilder.startSpan() để gọi span.setAttribute(...) và span.addEvent(...) trên đúng biến đó, đồng thời đặt try (Scope scope = span.makeCurrent()) ngay sau khi startSpan() nếu các lời gọi hàm bên dưới cần đọc Span.current()."
+        knowledge: "Phương thức startSpan() chỉ khởi tạo span chứ không tự gắn nó làm span hiện hành trên thread (current context); Span.current() vẫn trả về span cha cho tới khi span.makeCurrent() được gọi để đẩy span mới vào ngữ cảnh ThreadLocal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một đoạn mã Java mở scope cho span ở đầu phương thức nhưng không đóng scope khi return sớm; các request tái sử dụng thread bắt đầu có parent span không thuộc request hiện tại."
+        resolve: "Luôn sử dụng cấu trúc try-with-resources cho Scope: try (Scope scope = span.makeCurrent()) { ... } để Java đảm bảo scope.close() tự động thực thi và khôi phục ngữ cảnh trước đó cho thread trên mọi nhánh return hay ném exception; chạy kiểm thử đa luồng để rà soát không còn rò rỉ context."
+        knowledge: "Context trong OpenTelemetry Java mặc định lưu trên ThreadLocal dưới dạng ngăn xếp scope; nếu quên gọi scope.close() khi dùng chung thread pool (như Tomcat worker pool), ngữ cảnh cũ bị kẹt trên thread và làm ô nhiễm cây phả hệ parent-child của các request tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm tạo span độc lập trong callback hoàn tất thanh toán mà không liên kết context gốc; cùng một giao dịch hiển thị thành hai trace tách biệt dù chạy trên cùng JVM."
+        resolve: "Nắm giữ đối tượng Context parentContext = Context.current() trước khi đăng ký callback bất đồng bộ, và bên trong thân callback khôi phục ngữ cảnh bằng try (Scope scope = parentContext.makeCurrent()) trước khi khởi tạo span con hoặc gọi tracer.spanBuilder(...).setParent(parentContext).startSpan()."
+        knowledge: "Callback chạy trên thread khác hoặc ở thời điểm sau khi luồng gọi ban đầu đã thoát khỏi scope không tự động thừa kế ThreadLocal context; cần đóng gói (capture) đối tượng Context bất biến tại điểm tạo callback và gắn lại khi callback chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Ứng dụng dùng CompletableFuture.supplyAsync trên thread pool; trace đến bước đặt hàng rồi mất các span của công việc chạy nền vì context không đi theo luồng thực thi mới."
+        resolve: "Bọc ExecutorService truyền vào supplyAsync bằng Context.taskWrapping(executorService) của OpenTelemetry (hoặc dùng Context.current().wrap(supplier)) thay vì dùng ForkJoinPool mặc định chưa bọc context; đảm bảo bên trong tác vụ bất đồng bộ có mở span con và đóng/end đầy đủ."
+        knowledge: "Các luồng nền trong ExecutorService hoặc ForkJoinPool không tự sao chép ThreadLocal của thread gọi; API Context.taskWrapping() tự động chụp Context hiện tại lúc submit tác vụ và gắn/gỡ Scope an toàn quanh quá trình chạy trên worker thread."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một phương thức Spring Boot gắn @Async gửi email xác nhận sau khi tạo đơn; log worker có nội dung đúng nhưng trace_id khác với request sinh công việc nên người trực không liên kết được hai giai đoạn."
+        resolve: "Cấu hình TaskDecorator cho ThreadPoolTaskExecutor của Spring Boot @Async để chụp Context.current() lúc submit task và chạy runnable bên trong context.makeCurrent(), hoặc bật instrumentation executor/spring-scheduling của Java Agent; nếu hàm gửi email kéo dài độc lập nhiều phút, cân nhắc tạo trace mới có gắn Span Link tới trace gốc."
+        knowledge: "Annotation @Async của Spring đẩy lời gọi hàm sang một TaskExecutor riêng tách khỏi thread HTTP; nếu TaskExecutor chưa được gắn TaskDecorator truyền OpenTelemetry Context, cả span mới lẫn MDC log trong worker đều mất trace_id gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một ứng dụng WebFlux tạo context tracing trong luồng imperative nhưng tiếp tục bằng Reactor chain; trace trên các thread xử lý bất đồng bộ bị đứt sau khi chuyển scheduler."
+        resolve: "Kích hoạt cầu nối truyền ngữ cảnh Reactor-OpenTelemetry (Hooks.enableAutomaticContextPropagation() kết hợp thư viện micrometer-context-propagation / opentelemetry-reactor-3.1, hoặc để Java Agent tự hook Reactor) để Context tự động chảy xuyên suốt qua các toán tử publishOn/subscribeOn và chuyển đổi giữa Reactor Context với ThreadLocal."
+        knowledge: "Trong lập trình phản ứng (Project Reactor), một chuỗi xử lý nhảy qua nhiều thread khác nhau theo từng toán tử mà không gắn cố định với một ThreadLocal; do đó cần cơ chế automatic context propagation đồng bộ giữa Reactor Context và OpenTelemetry Context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm tối ưu request bằng parallelStream trên một danh sách sản phẩm; những custom span trong nhánh song song có parent không ổn định, và service map xuất hiện nhiều root span lạ."
+        resolve: "Tránh tạo span bên trong parallelStream chạy trên ForkJoinPool.commonPool() dùng chung (vốn không tự động lan truyền context đầy đủ giữa các worker thread nếu chưa bọc), thay vào đó chụp parentContext = Context.current() ở bên ngoài rồi truyền tường minh parentContext.wrap(...) vào xử lý từng phần tử, hoặc chuyển sang dùng ExecutorService riêng đã bọc Context.taskWrapping()."
+        knowledge: "Java parallelStream chia tác vụ cho cả thread gọi lẫn các thread trong ForkJoinPool.commonPool(); các nhánh chạy trên thread của commonPool thiếu ThreadLocal context gốc nên tạo ra các root span mồ côi tách khỏi trace chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một Scheduled task Spring chạy ngoài request HTTP và phát hiện đơn quá hạn; người vận hành kỳ vọng trace này có parent HTTP dù nó được kích hoạt độc lập nhiều giờ sau yêu cầu gốc."
+        resolve: "Giải thích đúng mô hình dữ liệu: một Scheduled task kích hoạt độc lập theo lịch cron phải tạo root trace mới (SpanKind.INTERNAL) thay vì ép parent HTTP cũ đã kết thúc hàng giờ trước; nếu cần liên kết truy vết về đơn hàng ban đầu, lưu trace_id hoặc SpanContext gốc vào bản ghi đơn hàng lúc tạo và gắn dưới dạng Span Link (hoặc attribute order.id) khi tác vụ lịch xử lý đơn quá hạn."
+        knowledge: "Quan hệ parent-child trong trace biểu thị lời gọi đồng bộ hoặc lồng thời gian trực tiếp; đối với quy trình tách rời nhiều giờ như cronjob quét bản ghi cũ, Span Link là cơ chế chuẩn của OpenTelemetry để nối quan hệ nhân quả mà không làm méo thời lượng cây trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Context Propagation qua HTTP, Messaging và Baggage"
+    cases:
+      - index: 0
+        situation: "Trong pipeline xử lý Kafka, producer gửi sự kiện tạo đơn kèm trace context nhưng consumer không extract headers; span xử lý thông điệp xuất hiện như root trace khác với HTTP request ban đầu."
+        resolve: "Sử dụng GlobalOpenTelemetry.getPropagators().getTextMapPropagator().extract(...) đọc header từ Kafka ConsumerRecord.headers() tại consumer (hoặc dùng thư viện opentelemetry-kafka-clients / Spring Kafka observation-enabled đã tích hợp sẵn propagator) để nối tiếp span xử lý với context từ producer (hoặc gắn Span Link nếu xử lý theo batch)."
+        knowledge: "Truyền ngữ cảnh qua Kafka đòi hỏi đủ hai chiều: producer thực hiện inject() vào RecordHeaders và consumer thực hiện extract() từ RecordHeaders trước khi bắt đầu span xử lý; thiếu bước extract ở consumer làm trace bị cắt đứt tại broker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một consumer Spring Kafka xử lý lại bản tin sau lỗi, nhưng mỗi lần retry dùng cùng trace_id và không có dấu hiệu attempt; đội vận hành không phân biệt lần xử lý đầu với lần thử lại trong trace."
+        resolve: "Giữ nguyên trace_id để nhóm chung lịch sử bản tin nhưng tạo một span mới cho mỗi lần thử lại (lần tiêu thụ) có gắn thuộc tính cụ thể như messaging.kafka.retry_attempt (hoặc delivery.attempt) và kết quả lỗi/thành công riêng của từng attempt; trường hợp retry trễ lâu (DLQ/retry topic), dùng trace mới gắn Span Link về lần thất bại trước."
+        knowledge: "Nếu không đánh dấu số lần thử và tách span riêng cho từng lượt xử lý lại, các lần retry trong cùng một trace_id sẽ chồng chéo thông tin lỗi và thời gian, khiến đội vận hành không biết lần nào thất bại và lần nào thành công cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng nhận batch Kafka gồm nhiều sự kiện từ nhiều producer; nhóm tạo một consumer span có duy nhất parent từ sự kiện đầu, làm lịch sử các sự kiện còn lại không có quan hệ quan sát rõ ràng."
+        resolve: "Đối với consumer xử lý theo lô (batch receive) gộp nhiều bản tin từ nhiều producer khác nhau, tạo một consumer span gốc mới cho tác vụ xử lý batch và lặp qua từng bản tin để trích xuất SpanContext rồi gọi spanBuilder.addLink(extractedSpanContext) gắn đủ tất cả các producer link vào span lô đó."
+        knowledge: "Mô hình cây trace chỉ cho phép mỗi span có tối đa một parent duy nhất (1-n); khi nhiều luồng sự kiện độc lập hội tụ (fan-in) vào một batch job, Span Links là cấu trúc chuẩn để biểu diễn quan hệ nhiều-một mà không thiên lệch chọn bừa bản tin đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng Spring AMQP gửi message qua RabbitMQ và worker xử lý bất đồng bộ; bên phát ghi context vào payload nghiệp vụ nhưng bên nhận chỉ đọc message headers, khiến trace bị tách sau hàng đợi."
+        resolve: "Thống nhất sử dụng AMQP MessageProperties headers làm kênh truyền tải OpenTelemetry context ở cả producer và consumer (dùng RabbitTemplate / Spring AMQP Observation hoặc gọi TextMapPropagator inject/extract trực tiếp trên MessageProperties.getHeaders()) thay vì nhúng tùy biến vào phần body JSON nghiệp vụ."
+        knowledge: "TextMapPropagator chuẩn hoạt động trên lớp vận chuyển metadata/headers của giao thức (HTTP headers, Kafka headers, AMQP message properties) để tách bạch dữ liệu quan sát khỏi lược đồ payload nghiệp vụ và tương thích với instrumentation tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển truyền traceparent sang một đối tác HTTP nhưng đối tác dùng format B3 mà không hỗ trợ W3C Trace Context; cùng request xuất hiện thành hai trace ở hai nền tảng."
+        resolve: "Cấu hình TextMapPropagator ở phía ứng dụng (hoặc tại API Gateway chuyển đổi biên) sử dụng CompositePropagator hỗ trợ đồng thời cả W3C Trace Context và B3 (ví dụ OTEL_PROPAGATORS=tracecontext,baggage,b3multi) cho các kết nối ra đối tác, rồi kiểm tra header X-B3-TraceId đã được nhận diện ở nền tảng đối tác."
+        knowledge: "Mỗi hệ thống tracing có thể hỗ trợ chuẩn định dạng header truyền ngữ cảnh khác nhau (W3C traceparent mặc định của OpenTelemetry so với B3 của Zipkin); TextMapPropagator.composite() cho phép tiêm và trích xuất song song nhiều định dạng qua ranh giới hệ thống lai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Gateway gửi traceparent đúng chuẩn W3C nhưng một service trung gian tạo request HTTP mới mà không inject context; toàn bộ span downstream bị gắn vào trace khác sau service này."
+        resolve: "Rà soát lớp HTTP client bên trong service trung gian đó để đảm bảo dùng chung client đã gắn OpenTelemetry instrumentation (hoặc gọi GlobalOpenTelemetry.getPropagators().getTextMapPropagator().inject(Context.current(), headers, setter) trước khi gửi request); kiểm tra bằng test tích hợp xác nhận header traceparent đi ra khớp trace_id đầu vào."
+        knowledge: "Context propagation đòi hỏi chuỗi liên kết không đứt gãy ở mọi hop: chỉ cần một service trung gian tự tạo kết nối HTTP mới (như dùng java.net.http.HttpClient hoặc OkHttp chưa cấu hình) mà không inject Context hiện hành thì toàn bộ nhánh downstream sau đó sẽ bị tách thành trace mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng dùng RestTemplate qua proxy mà tracing chỉ bọc WebClient; các lời gọi tới hệ thống thanh toán không xuất hiện trong trace dù proxy access log xác nhận request đã được gửi."
+        resolve: "Bổ sung instrumentation cho RestTemplate bằng cách đăng ký RestTemplateBuilder của Spring Boot Observation (tự động gắn ClientHttpRequestInterceptor của OpenTelemetry/Micrometer) hoặc cài interceptor của opentelemetry-spring-webmvc / dùng Java Agent để bao phủ cả RestTemplate lẫn WebClient; viết test kiểm tra sự xuất hiện của client span thanh toán."
+        knowledge: "Manual hoặc library-based instrumentation trong Spring Boot chỉ bọc những HTTP client bean được cấu hình interceptor/ExchangeFilterFunction cụ thể; tạo mới new RestTemplate() thủ công ngoài Spring Boot builder sẽ bỏ qua hoàn toàn cơ chế tracing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ chuyển từ RestTemplate sang WebClient; sau phát hành, trace vẫn có server span nhưng phần lớn client span biến mất vì cấu hình instrumentation không bao phủ HTTP client mới."
+        resolve: "Khởi tạo WebClient thông qua WebClient.Builder do Spring Boot auto-configuration quản lý (đã gắn sẵn observation/OTel filter) hoặc bổ sung opentelemetry-spring-webflux-5.3 WebClientTracing filter vào quá trình build WebClient, kết hợp kích hoạt context propagation cho Reactor; kiểm tra lại client span trong môi trường staging trước khi deploy."
+        knowledge: "Việc thay đổi công nghệ HTTP client (từ blocking RestTemplate sang reactive WebClient) thay đổi hoàn toàn cơ chế thực thi và điểm móc instrumentation; luôn phải đưa tiêu chí kiểm tra trace đầu-cuối vào checklist mỗi khi thay thế thư viện mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm tự thêm header traceparent bằng cách nối chuỗi từ trace_id nhưng thiếu thông tin trace flags và parent id; upstream từ chối hoặc bỏ qua context không hợp lệ."
+        resolve: "Xóa bỏ ngay đoạn code nối chuỗi thủ công header traceparent; luôn dùng API chuẩn GlobalOpenTelemetry.getPropagators().getTextMapPropagator().inject(Context.current(), carrier, setter) để SDK tự sinh đúng định dạng 4 phần version-trace_id-parent_id-trace_flags theo chuẩn W3C."
+        knowledge: "Đặc tả W3C Trace Context yêu cầu header traceparent tuân thủ nghiêm ngặt cấu trúc 00-<32-hex-trace-id>-<16-hex-span-id>-<2-hex-flags> với độ dài và ký tự hex chuẩn xác; nối chuỗi thiếu trường khiến W3CTraceContextPropagator ở phía nhận coi là sai cú pháp và tạo trace mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Trình duyệt gửi traceparent vào API cross-origin; sau khi bật propagation ở frontend, các request có header mới bị chặn bởi CORS preflight trên gateway trước khi vào Spring Boot."
+        resolve: "Cập nhật cấu hình CORS tại gateway biên (và Spring Boot CorsConfiguration nếu áp dụng) bổ sung header traceparent, tracestate (và baggage nếu dùng) vào danh sách Access-Control-Allow-Headers cho yêu cầu OPTIONS preflight, đồng thời chỉ bật tiêm trace header cho danh sách domain API nội bộ tin cậy (propagateTraceHeaderCorsUrls) ở frontend."
+        knowledge: "traceparent không thuộc danh sách header CORS đơn giản mặc định của trình duyệt; khi frontend chèn header này vào lời gọi cross-origin, trình duyệt bắt buộc gửi request OPTIONS preflight và sẽ chặn cuộc gọi thật nếu gateway không khai báo cho phép rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một hệ thống có ingress proxy tạo trace mới cho mọi request và bỏ traceparent từ client; trace backend có dữ liệu nhưng không nối được với tương tác trên ứng dụng web."
+        resolve: "Kiểm tra cấu hình tracing của ingress proxy/API gateway (như Nginx/Envoy/AWS ALB): bật chế độ tin cậy và tiếp nhận header traceparent từ ứng dụng web chính chủ (hoặc tạo mới chỉ khi thiếu), đồng thời kiểm soát tránh tin cậy mù quáng trace ID giả mạo từ client lạ bằng cách ghi nhận thêm link hoặc kiểm tra hợp lệ."
+        knowledge: "Ingress proxy nằm ở biên ngoài cùng quyết định giữ tiếp ngữ cảnh từ RUM/frontend hay khởi tạo root trace mới; nếu proxy ghi đè vô điều kiện header traceparent đến từ ứng dụng web của cùng hệ thống, chuỗi truy vết giữa trải nghiệm trình duyệt và backend bị cắt đôi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Ứng dụng nhận trace context từ hệ thống không đáng tin cậy rồi sao chép nguyên trạng vào tất cả downstream; nhóm bảo mật phát hiện trace ID do đối tác tự đặt gây khó khăn khi phân biệt các nguồn."
+        resolve: "Tại cổng biên tiếp nhận lưu lượng từ bên ngoài không tin cậy (untrusted partner/public Internet), cấu hình proxy hoặc gateway tạo một root trace_id mới hoàn toàn cho hệ thống nội bộ và lưu traceparent của đối tác thành Span Link (hoặc span attribute) thay vì kế thừa làm parent trực tiếp."
+        knowledge: "Tin cậy tuyệt đối header traceparent từ nguồn bên ngoài không kiểm soát cho phép kẻ gọi tự ấn định trace_id (gây trùng lặp, ô nhiễm tỷ lệ sampled flag hoặc làm khó truy vết nguồn nội bộ); ranh giới tin cậy (trust boundary) cần khởi tạo trace nội bộ mới và chỉ liên kết tham khảo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nhà phát triển đưa email và mã khách hàng vào OpenTelemetry baggage để chuyển qua nhiều microservice; các header mang dữ liệu cá nhân được gửi cả tới những dịch vụ không cần thông tin này."
+        resolve: "Loại bỏ ngay email và dữ liệu cá nhân (PII) khỏi OpenTelemetry Baggage; chỉ đặt những khóa phi nhạy cảm cần thiết cho định tuyến/lấy mẫu/ngữ cảnh chung (như region hoặc tenant_tier) vào baggage, lọc bỏ header baggage trước khi gửi request ra các đối tác bên ngoài, và truyền dữ liệu khách hàng qua kênh API/token bảo mật riêng."
+        knowledge: "Baggage được tuần tự hóa thành HTTP header cleartext và tự động lan truyền qua mọi hop downstream kể cả dịch vụ trung gian hay đối tác ngoài nếu không có bộ lọc biên; đưa PII vào baggage tạo ra rủi ro rò rỉ dữ liệu diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm gắn nhiều trường tìm kiếm và giỏ hàng vào baggage; mỗi lần gọi HTTP mang header lớn hơn, một số request bị gateway từ chối vì vượt giới hạn header."
+        resolve: "Xóa ngay dữ liệu nghiệp vụ kích thước lớn (truy vấn tìm kiếm, nội dung giỏ hàng) khỏi Baggage; chỉ giữ vài cặp key-value siêu nhỏ phục vụ điều phối/quan sát (vài chục byte) trong baggage, còn dữ liệu giỏ hàng hoặc bộ lọc phải truyền qua request body/API chuyên dụng hoặc lưu ở state store."
+        knowledge: "Mọi mục trong OpenTelemetry Baggage đều được nối vào HTTP header baggage trên tất cả các lời gọi mạng phát sinh sau đó; phình kích thước baggage làm tăng overhead băng thông mọi hop và dễ vượt giới hạn kích thước header tối đa (4KB–8KB) của web server/gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Service A gắn region vào baggage nhưng service B chỉ đọc span attribute và không thấy giá trị; các nhóm tưởng OpenTelemetry sẽ tự chuyển mọi attribute sang downstream."
+        resolve: "Tại Service B, đọc giá trị từ Baggage.current().getEntryValue(\"region\") (thay vì tìm trong span attributes), và nếu muốn hiển thị giá trị đó trên các span của Service B để lọc/tìm kiếm, cấu hình thêm SpanProcessor tự động copy một danh sách khóa baggage cho phép thành span attributes lúc onStart()."
+        knowledge: "OpenTelemetry phân biệt rõ hai khái niệm: Span Attributes chỉ nằm cục bộ trên một span cụ thể và không đi qua mạng, còn Baggage truyền qua mạng trong Context nhưng không tự động sao chép vào span attributes ở dịch vụ nhận nếu không có processor chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Trong một pipeline async, trace context được truyền qua task queue nhưng baggage tenant bị mất vì cơ chế lưu context chỉ sao chép traceparent; log của worker thiếu phạm vi tenant để khoanh vùng."
+        resolve: "Cập nhật bộ tiêm/trích xuất metadata của task queue để sử dụng đầy đủ TextMapPropagator (chạy cả W3CTraceContextPropagator lẫn W3CBaggagePropagator) sao chép cả header traceparent và header baggage vào message metadata, sau đó tại worker đọc baggage tenant gắn vào MDC log và span attribute."
+        knowledge: "W3C Trace Context (traceparent/tracestate) và W3C Baggage (baggage) là hai propagator độc lập nhưng cùng nằm trong lớp Context của OpenTelemetry; chỉ sao chép thủ công chuỗi header traceparent sẽ làm rơi toàn bộ dữ liệu Baggage khi đi qua hàng đợi bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Logs Correlation và bảo mật dữ liệu Telemetry"
+    cases:
+      - index: 0
+        situation: "Một service Java phát logs qua Logback với MDC thủ công; sau khi bật tracing, log HTTP có trace_id nhưng log ở CompletableFuture lại thiếu trace_id khi chạy trên thread khác."
+        resolve: "Sử dụng OpenTelemetry Logback MDC Instrumentation (hoặc kết hợp Context.taskWrapping(executor) của OpenTelemetry cùng Micrometer Context Propagation cho MDC) thay vì chỉ tự gán MDC.put() ở filter HTTP, đảm bảo khi Context OpenTelemetry chuyển sang thread của CompletableFuture thì trace_id và span_id tự động hiện diện trong log."
+        knowledge: "Cả MDC của Logback và Context mặc định của OpenTelemetry đều gắn trên ThreadLocal; nếu chỉ đồng bộ MDC ở đầu HTTP filter, các tác vụ chạy trên thread pool của CompletableFuture sẽ thiếu trace_id trừ khi OpenTelemetry Context và cầu nối MDC cùng được truyền theo tác vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phát triển thêm trace_id và span_id vào structured logs nhưng format JSON của shipper đổi tên các trường; liên kết từ log explorer sang trace viewer không hoạt động."
+        resolve: "Kiểm tra cấu hình parser/mapping của log shipper (Fluent Bit/Filebeat/OTel Collector) và cấu hình liên kết dữ liệu (derived fields / log-to-trace link) trong hệ thống quan sát để thống nhất tên trường chính xác là trace_id và span_id (hoặc traceId theo chuẩn bộ công cụ) xuyên suốt từ ứng dụng tới kho log."
+        knowledge: "Chức năng nhảy tự động từ log sang trace phụ thuộc vào việc công cụ hiển thị khớp đúng tên trường định danh và biểu thức trích xuất regex/JSON field; đổi tên trường ở bước vận chuyển trung gian làm đứt mối liên kết dù dữ liệu trace_id vẫn có mặt trong log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống ghi log với trace_id theo định dạng chữ hoa trong khi backend traces lưu dạng chữ thường; khi tìm chính xác trace ID từ log, người trực không tìm thấy span tương ứng."
+        resolve: "Chuẩn hóa toàn bộ định dạng xuất trace_id trong cấu hình logging và instrumentation về chuỗi 32 ký tự hex chữ thường (lowercase) theo đúng chuẩn W3C Trace Context và Java SDK (SpanContext.getTraceId()), hoặc cấu hình bộ chuyển đổi lowercase ở log pipeline cho dữ liệu cũ nếu cần."
+        knowledge: "Theo đặc tả W3C Trace Context và OpenTelemetry, trace_id luôn là chuỗi 32 ký tự hex viết thường; nhiều kho lưu trữ trace tìm kiếm phân biệt chữ hoa/thường theo chuỗi chính xác nên định dạng chữ hoa ở log làm truy vấn chéo thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm cài OpenTelemetry Java agent để có traces nhưng kỳ vọng log body tự động được xuất qua cùng exporter; dashboard logs trống trong khi ứng dụng vẫn ghi file Logback bình thường."
+        resolve: "Kiểm tra cấu hình log exporter của OpenTelemetry Java Agent (bảo đảm không tắt OTEL_LOGS_EXPORTER và đặt OTEL_LOGS_EXPORTER=otlp hướng đúng về Collector), hoặc bổ sung OpenTelemetry Logback Appender vào cấu hình logback-spring.xml nếu muốn đẩy trực tiếp bản ghi Logback qua OTLP song song với pipeline thu thập file."
+        knowledge: "Thu thập logs qua OTLP là luồng tín hiệu riêng so với traces; ngoài việc tự động chèn trace_id vào MDC, Java Agent/SDK chỉ đẩy nội dung log sang Collector khi appender cầu nối và OTEL_LOGS_EXPORTER được cấu hình đúng đường dẫn xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng nhiều appender Logback xuất log trực tiếp và qua OpenTelemetry; sau lần triển khai, cùng một sự kiện xuất hiện hai lần trong kho log tập trung."
+        resolve: "Chọn một kiến trúc đẩy log tập trung duy nhất cho môi trường production: hoặc chỉ ghi JSON ra stdout để DaemonSet Collector/Fluent Bit thu thập lên kho log (tắt OTLP log appender trực tiếp), hoặc dùng OTLP log appender gửi thẳng về Collector và loại bỏ thu thập trùng lặp từ stdout/file cùng luồng; kiểm tra cờ additivity=false nếu tách logger riêng."
+        knowledge: "Vừa thu thập log từ stdout/file bằng agent trên node vừa gửi thẳng bản ghi log qua OTLP appender tới cùng một kho lưu trữ tạo ra dữ liệu trùng lặp gấp đôi, gây nhiễu thống kê tần suất lỗi và lãng phí chi phí lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một transaction thanh toán có trace_id nhưng log ngoại lệ được ghi ngoài context span đang active; chỉ những dòng DEBUG trước exception có thể liên kết với trace, còn dòng ERROR quan trọng nhất không có correlation."
+        resolve: "Kiểm tra vị trí khối try-catch xử lý ngoại lệ (thường là GlobalExceptionHandler / @ControllerAdvice chạy sau khi scope của custom span hoặc filter đã đóng); mở scope hoặc đọc span/trace_id còn hiệu lực trước khi đóng hoàn toàn request span để ghi log ERROR khi context vẫn active, hoặc truyền kèm trace_id vào exception context."
+        knowledge: "OpenTelemetry MDC chỉ có giá trị trace_id khi dòng log được gọi trong lúc một span đang active trên thread (bên trong Scope); nếu bắt ngoại lệ ở tầng ngoài cùng sau khi scope đã bị đóng, dòng log ERROR quan trọng nhất sẽ mất liên kết trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội vận hành bật thu thập exception stack trace đầy đủ cho mọi span và log; khi upstream lỗi liên tục, dung lượng telemetry tăng đột biến và chi phí lưu trữ vượt ngân sách."
+        resolve: "Hạn chế chi phí ghi stack trace hàng loạt: chỉ ghi đầy đủ stack trace một lần tại tầng phát sinh lỗi đầu tiên hoặc tại ranh giới dịch vụ (không lặp lại stack trace ở mọi span cha trung gian), đặt giới hạn độ dài thuộc tính/event và bật cơ chế giới hạn tốc độ ghi log trùng lặp (deduplication/sampling) trong các đợt bão lỗi."
+        knowledge: "Stack trace Java dài hàng chục dòng tạo ra dung lượng gấp hàng chục lần bản ghi thông thường; ghi lặp lại trọn vẹn stack trace ở cả logs lẫn nhiều tầng spans khi có sự cố diện rộng làm bùng nổ chi phí băng thông và lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng gắn số thẻ thanh toán và Authorization header vào span attributes để dễ truy vết; dữ liệu nhạy cảm được gửi sang Collector dùng chung nhiều nhóm."
+        resolve: "Gỡ bỏ ngay việc gắn số thẻ thanh toán (PAN) và Authorization header trong mã nguồn ứng dụng; đồng thời cấu hình ngay bộ lọc redaction/attributes processor trên OpenTelemetry Collector (xóa hoặc băm các thuộc tính nhạy cảm, chặn header Authorization) như lớp phòng thủ bảo vệ dữ liệu trước khi xuất xuống backend lưu trữ."
+        knowledge: "Hệ thống quan sát tập trung thường có nhiều kỹ sư truy cập và lưu trữ lâu dài; đưa thông tin xác thực (JWT/API key) hoặc dữ liệu thẻ thanh toán (PCI-DSS/PII) vào span attributes vi phạm nghiêm trọng chuẩn an toàn bảo mật dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Semantic Conventions và kiểm soát Cardinality"
+    cases:
+      - index: 0
+        situation: "Một nhóm muốn tìm lỗi một người dùng cụ thể nên gắn user_id vào metric labels; khi tài khoản tăng lên hàng triệu, số time series bùng nổ dù số endpoint cố định."
+        resolve: "Loại bỏ ngay user_id khỏi tất cả metric attributes; chỉ giữ các nhãn có số lượng giá trị nhỏ và ổn định cho metrics (như endpoint route, status_code, tier), đồng thời giữ user_id trên span attributes của trace hoặc structured logs để điều tra chi tiết theo từng người dùng cụ thể."
+        knowledge: "Mỗi giá trị user_id mới tạo ra một chuỗi thời gian (time series) mới tồn tại lâu dài trong chỉ mục của TSDB; do đó thuộc tính có độ phân giải không giới hạn (unbounded cardinality) phù hợp với logs và traces nhưng tuyệt đối cấm đưa vào metric labels."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm gắn order_id vào span attributes rồi dùng cùng thuộc tính đó làm nhãn histogram metric; một thay đổi instrumentation làm cardinality metric tăng nhanh và backend lưu trữ bị nghẽn."
+        resolve: "Tách rạch ròi tập thuộc tính dùng cho spans với tập thuộc tính dùng cho metrics (hoặc cấu hình Views trong OpenTelemetry MeterProvider / filter trên Collector để chỉ cho phép giữ lại danh sách thuộc tính low-cardinality cho histogram metric); gỡ ngay order_id khỏi metric attributes."
+        knowledge: "Mặc dù cùng sử dụng giao diện Attributes trong OpenTelemetry API, ngưỡng chịu đựng cardinality giữa Trace và Metric hoàn toàn khác nhau; dùng chung một bản đồ thuộc tính chứa order_id cho cả span lẫn metric sẽ làm sụp đổ hệ thống lưu trữ metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một HTTP server span đặt tên theo URL thực tế chứa mã đơn, thay vì route template; trace backend không thể thống kê độ trễ theo nhóm endpoint vì mỗi đơn tạo một tên mới."
+        resolve: "Cấu hình bộ lọc HTTP server instrumentation (hoặc Spring WebMvc/WebFlux observation) sử dụng mẫu đường dẫn route template (http.route như /orders/{id}) làm tên span (GET /orders/{id}) theo OpenTelemetry Semantic Conventions, và lưu URL đầy đủ hoặc mã đơn vào span attribute riêng."
+        knowledge: "Theo OpenTelemetry HTTP Semantic Conventions, tên HTTP server span phải ghép từ phương thức và http.route đã tham số hóa ({method} {http.route}) nhằm gom nhóm toàn bộ các request cùng endpoint phục vụ phân tích hiệu năng tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Spring Boot phát metric độ trễ HTTP có nhãn status_code theo chuỗi '200 OK' trong khi service khác dùng '200'; dashboard tổng hợp tỷ lệ lỗi không nhất quán giữa các service."
+        resolve: "Chuẩn hóa giá trị thuộc tính mã trạng thái HTTP trên toàn bộ các service theo đúng kiểu và định dạng của OpenTelemetry Semantic Conventions (http.response.status_code dạng số nguyên 200), và cập nhật lại truy vấn dashboard/alert sử dụng chung một chuẩn tên nhãn và định dạng giá trị thống nhất."
+        knowledge: "Lợi ích cốt lõi của OpenTelemetry Semantic Conventions là đồng nhất tên gọi, kiểu dữ liệu và giá trị chuẩn trên mọi ngôn ngữ và framework; khi một service tự xuất chuỗi '200 OK' thay vì số '200', các bộ lọc và biểu thức tổng hợp chéo dịch vụ sẽ bị sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm chuyển phiên bản OpenTelemetry semantic conventions, làm tên thuộc tính HTTP của span cũ và mới khác nhau; bộ lọc dashboard chỉ hiển thị một nửa traffic trong rolling deployment."
+        resolve: "Sử dụng biến môi trường chuyển tiếp của OpenTelemetry (OTEL_SEMCONV_STABILITY_OPT_IN=http/dup) để phát hành song song cả tên thuộc tính HTTP cũ (http.method, http.status_code) lẫn mới (http.request.method, http.response.status_code) trong giai đoạn chuyển đổi, cập nhật đồng bộ toàn bộ dashboard/alert sang tên mới rồi mới tắt opt-in phát song song."
+        knowledge: "OpenTelemetry thay đổi tên nhiều thuộc tính từ phiên bản thử nghiệm sang bản ổn định (như HTTP v1.21+); nâng cấp đột ngột không có giai đoạn phát kép (dual-emit) sẽ làm gãy toàn bộ truy vấn dashboard và cảnh báo trong lúc triển khai cuốn chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Thông tin cơ sở dữ liệu trong span từ JDBC driver khác với các span SQL được tạo thủ công; hai nhóm đặt db.system và tên thao tác khác nhau nên không thể so sánh độ trễ theo database."
+        resolve: "Loại bỏ các span SQL tự tạo trùng lặp hoặc chuẩn hóa lại toàn bộ thuộc tính theo OpenTelemetry Database Semantic Conventions (db.system, db.namespace/db.name, db.operation.name, db.collection.name) giống với cấu trúc của JDBC instrumentation chuẩn, sau đó kiểm chứng tên span và attribute trên backend tracing."
+        knowledge: "Công cụ APM và dashboard tự động nhận diện tầng cơ sở dữ liệu dựa trên các khóa chuẩn như db.system và db.operation; đặt tên tùy ý ở instrumentation thủ công làm tách rời thống kê hiệu năng của cùng một hệ quản trị CSDL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ ghi nguyên câu SQL chứa giá trị tham số nhạy cảm vào trace; sau khi tăng sampling để điều tra lỗi database, nhiều thông tin khách hàng bị xuất sang hệ thống quan sát."
+        resolve: "Bật chế độ làm sạch câu lệnh SQL (query sanitization) trong JDBC instrumentation của OpenTelemetry Java Agent/SDK (mặc định Agent bật sanitization chuyển giá trị literal thành dấu ?, kiểm tra cờ otel.instrumentation.common.db-statement-sanitizer.enabled=true) và xóa bỏ mọi đoạn code tự ghi raw SQL có chứa dữ liệu người dùng vào span."
+        knowledge: "Câu truy vấn SQL thô chưa tham số hóa thường chứa email, số điện thoại, số CCCD hoặc thông tin tài chính trong mệnh đề WHERE/INSERT; cơ chế DB statement sanitizer vừa bảo vệ quyền riêng tư dữ liệu vừa giúp gom nhóm các truy vấn cùng cấu trúc về một mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội phát triển gắn exception message trực tiếp vào nhãn metric lỗi; mỗi message chứa ID khác nhau làm số chuỗi metric tăng vượt dự tính chỉ sau vài giờ."
+        resolve: "Thay thế ngay chuỗi exception.getMessage() trên nhãn metric bằng tên lớp ngoại lệ đơn giản (exception.getClass().getSimpleName()) hoặc mã lỗi nghiệp vụ hữu hạn (error_code); nếu cần xem nội dung message chi tiết kèm ID lỗi, chỉ ghi vào span event của trace và structured logs."
+        knowledge: "Thông điệp ngoại lệ (exception message) thường ghép động ID bản ghi, timestamp hoặc giá trị đầu vào của từng request; đưa trường văn bản tự do này vào metric label biến nhãn metric thành không giới hạn và làm tràn bộ nhớ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thiết kế và thu thập Metrics với OpenTelemetry"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Spring Boot xuất số request thành counter nhưng dashboard lại đọc giá trị tích lũy thay vì tốc độ trên cửa sổ thời gian; mỗi lần pod restart đường lưu lượng đột ngột giảm."
+        resolve: "Cấu hình lại truy vấn trên dashboard từ lấy giá trị thô của Counter sang sử dụng hàm tốc độ theo thời gian (rate(...[5m]) hoặc increase(...[5m]) trong PromQL) để tính số request/giây chuẩn xác và tự động bù trừ mỗi khi bộ đếm đặt lại về 0 lúc pod khởi động lại."
+        knowledge: "Counter của OpenTelemetry là bộ đếm cộng dồn đơn điệu bắt đầu từ 0 theo mỗi vòng đời tiến trình; đọc trực tiếp giá trị thô chỉ đo thời gian sống của pod chứ không đo tốc độ lưu lượng, đồng thời tạo sụt giảm giả mỗi khi restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm triển khai histogram latency với đơn vị mili giây ở một service và giây ở service khác; metric có tên tương tự khiến báo cáo p95 toàn hệ thống lệch lớn."
+        resolve: "Chuẩn hóa đơn vị đo thống nhất cho tất cả các service theo OpenTelemetry Semantic Conventions (ví dụ giây \"s\" cho http.server.request.duration kèm ranh giới bucket ExplicitBucketHistogram phù hợp) thông qua Meter.histogramBuilder(...).setUnit(\"s\") và View cấu hình bucket, sau đó cập nhật lại các biểu thức quy đổi trên dashboard."
+        knowledge: "OpenTelemetry quy định rõ trường unit trên từng Instrument (như \"s\" cho giây theo UCUM) và định nghĩa bộ bucket chuẩn theo đơn vị đó; trộn lẫn mili giây với giây trong cùng tên metric làm sai lệch hoàn toàn phép tính phân vị p95/p99 liên dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ định kỳ đọc dung lượng hàng đợi để xuất ObservableGauge, nhưng callback thỉnh thoảng gọi tới database chậm; quá trình collect metrics kéo dài và có lần bị timeout."
+        resolve: "Không thực hiện truy vấn I/O đồng bộ chậm trực tiếp bên trong callback của ObservableGauge; thay vào đó cập nhật giá trị độ sâu hàng đợi vào một biến AtomicLong hoặc bộ đệm trong bộ nhớ theo lịch bất đồng bộ tách biệt (hoặc lấy trực tiếp từ thuộc tính kích thước queue tại local), để callback của ObservableGauge chỉ đọc tức thời từ RAM."
+        knowledge: "Callback của các Asynchronous Instruments (ObservableGauge/ObservableCounter) được SDK gọi đồng bộ ngay trên luồng thu thập định kỳ (PeriodicMetricReader) hoặc lúc scrape; một callback chậm làm đình trệ toàn bộ chu kỳ xuất metric của tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong ứng dụng quản lý đơn, nhóm dùng UpDownCounter cho số đơn đang xử lý nhưng một nhánh lỗi không giảm giá trị; dashboard liên tục tăng dù queue và thread pool đã về mức bình thường."
+        resolve: "Đảm bảo lời gọi counter.add(-1) luôn nằm trong khối finally gắn chặt với vòng đời xử lý từng đơn hàng để mọi nhánh exception hay return sớm đều giảm lại bộ đếm, hoặc thay bằng ObservableUpDownCounter đọc trực tiếp kích thước thực tế từ cấu trúc dữ liệu/thread pool đang giữ các tác vụ."
+        knowledge: "UpDownCounter đồng bộ đòi hỏi sự cân xứng tuyệt đối giữa số lần cộng và số lần trừ trên mọi đường đi thực thi của code; chỉ cần thiếu một nhánh trừ khi có ngoại lệ sẽ gây trôi lệch giá trị vĩnh viễn (drift), trong khi Observable gauge đọc trạng thái thực tế không bị trôi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API phát counter request cả trong HTTP filter và interceptor do hai nhóm phát triển độc lập; tổng số request trên dashboard tăng gần gấp đôi sau khi ghép instrumentation."
+        resolve: "Rà soát các tầng web filter, Spring HandlerInterceptor và Java Agent instrumentation để chỉ giữ một điểm đo duy nhất chuẩn mực cho HTTP server request metric (ưu tiên dùng metric chuẩn http.server.request.duration của agent/Spring Observation thay vì tự đếm tay ở filter và interceptor), rồi dọn dẹp các counter trùng lặp."
+        knowledge: "Một HTTP request đi qua chuỗi nhiều tầng (Servlet Filter → Spring Interceptor → Controller); đặt bộ đếm ở hai tầng khác nhau cho cùng một ý nghĩa nghiệp vụ gây đếm trùng (double counting) và làm sai lệch toàn bộ chỉ số traffic lẫn SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm đổi từ bộ đo histogram tự viết sang SDK OpenTelemetry nhưng không xóa tên metric cũ; dashboard đang cộng cả hai nguồn dẫn đến số liệu latency không phản ánh traffic thực."
+        resolve: "Tắt việc xuất bộ metric histogram tự viết cũ trên phiên bản mới (hoặc đổi tên/tách nhãn rành mạch trong giai đoạn chuyển đổi song song), đồng thời cập nhật lại truy vấn dashboard để chỉ truy vấn duy nhất tên metric OpenTelemetry mới trong các phiên bản sau mốc phát hành."
+        knowledge: "Gộp chung dữ liệu từ hai hệ thống đo khác tên hoặc khác bộ bucket trong cùng biểu thức tổng hợp dashboard mà không có giai đoạn chuyển tiếp tách bạch làm nhân đôi mẫu số hoặc méo mó hoàn toàn đồ thị phân vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng ghi metric số đơn hàng thành công và trace cho toàn bộ request, nhưng thiếu exemplar hoặc liên kết ngữ cảnh thích hợp; người trực không thể mở một trace liên quan trực tiếp từ điểm bất thường trên biểu đồ."
+        resolve: "Kích hoạt tính năng Exemplars trong OpenTelemetry SDK (gắn mặc định TraceBasedExemplarFilter khi bản ghi metric xảy ra bên trong Context có span được lấy mẫu), bật flag hỗ trợ exemplars ở Prometheus/OTLP backend (--enable-feature=exemplar-storage) và Grafana, giúp nhấp trực tiếp vào điểm đỉnh trên biểu đồ metric để nhảy sang trace mẫu tương ứng."
+        knowledge: "Exemplar là cầu nối trực tiếp từ Metrics sang Traces bằng cách đính kèm trace_id và span_id của một request đại diện vào mẫu metric ghi nhận tại thời điểm đó; thiếu exemplar khiến kỹ sư chỉ nhìn thấy đỉnh bất thường trên metric mà phải mò tìm trace thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một Java worker chạy batch tạo metrics theo nhãn job_type nhưng nhãn được lấy từ tên tệp đầu vào thay đổi liên tục; sau vài ngày backend metrics báo vượt giới hạn series."
+        resolve: "Tách giá trị tên tệp biến động khỏi thuộc tính metric job_type; ánh xạ tên tệp về một tập cố định các loại tác vụ nghiệp vụ hữu hạn (như invoice_import, daily_reconcile) trước khi gán vào nhãn metric, còn tên tệp cụ thể chỉ ghi vào log hoặc span attribute của batch trace."
+        knowledge: "Bất kỳ nhãn metric nào lấy trực tiếp từ dữ liệu đầu vào động (tên file theo ngày giờ, UUID, ID đối tác không kiểm soát) đều phá vỡ giới hạn cardinality của TSDB và làm quá tải bộ nhớ backend metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm gắn tài khoản tenant vào mọi metric từ Java agent thông qua resource attribute; khi một tiến trình phục vụ nhiều tenant, các metric không thể phân biệt chính xác request theo tenant như nhóm kỳ vọng."
+        resolve: "Gỡ bỏ thông tin tenant khỏi Resource attribute cố định của tiến trình; đối với dịch vụ multi-tenant (số lượng tenant hữu hạn và kiểm soát được), truyền tenant_tier hoặc tenant_id dạng low-cardinality vào Attributes của từng lần ghi nhận metric (counter.add(..., Attributes.of(...))) bên trong luồng xử lý từng request."
+        knowledge: "Resource attributes đại diện cho thuộc tính tĩnh cấp tiến trình/container được khởi tạo một lần lúc boot nên không thể thay đổi theo từng request của nhiều tenant khác nhau; dữ liệu thay đổi theo từng yêu cầu phải nằm ở cấp thuộc tính của bản ghi metric hoặc span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Trên cùng ứng dụng, thư viện tự viết dùng MeterProvider riêng với exporter khác Java agent; metric JVM và metric nghiệp vụ đến hai nơi khác nhau và dashboard dịch vụ không hiển thị đầy đủ."
+        resolve: "Cấu hình thư viện tự viết lấy Meter từ GlobalOpenTelemetry.getMeter(...) (do Java Agent hoặc Spring Boot OTel starter quản lý thống nhất) thay vì tự khởi tạo MeterProvider và PeriodicMetricReader tách rời, đảm bảo cả metric hạ tầng JVM lẫn metric nghiệp vụ cùng đi qua một pipeline tới Collector."
+        knowledge: "Sử dụng GlobalOpenTelemetry là điểm truy cập API chuẩn giúp các thư viện nội bộ tự động thừa hưởng toàn bộ cấu hình Resource, Views, Exemplars và OTLP Exporter chung của ứng dụng hoặc Java Agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chiến lược Sampling (Head-based và Tail-based)"
+    cases:
+      - index: 0
+        situation: "Đội phát triển cấu hình head-based sampling 1% trên các dịch vụ giao dịch; lỗi thanh toán hiếm xuất hiện trong logs nhưng phần lớn không có trace tương ứng để phân tích."
+        resolve: "Chuyển từ thuần head-based sampling 1% sang triển khai tail-based sampling ở tầng OpenTelemetry Collector (giữ lại 100% trace có lỗi hoặc độ trễ cao bất thường và chỉ lấy mẫu 1–5% cho trace thành công nhanh), kết hợp với việc luôn bật lấy mẫu theo debug header có kiểm soát khi kiểm thử tái hiện lỗi."
+        knowledge: "Head-based sampling ra quyết định giữ hay bỏ trace ngay tại hop đầu tiên khi request mới đến, trước khi biết giao dịch có lỗi hay chậm hay không; do đó ở tỷ lệ 1%, 99% các sự cố hiếm gặp bị bỏ qua ngay từ gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Service A dùng sampler AlwaysOn còn service B dùng ParentBased với sampled flag từ upstream; số trace được giữ sau B khác giả định của đội vận hành khi A nhận request chưa được lấy mẫu."
+        resolve: "Kiểm tra lại logic ParentBased trên cả A và B: nếu A đứng đầu chuỗi nhưng nhận một header traceparent không tin cậy từ ngoài mang cờ sampled=0, thì AlwaysOn ở A vẫn giữ trace ở A nhưng nếu A dùng ParentBased thì A cũng bỏ; đồng bộ cấu hình sampler nhất quán ở biên (tại điểm vào dùng ParentBased(root=TraceIdRatioBased) và các dịch vụ nội bộ dùng ParentBased) để mọi hop tuân thủ chung một quyết định từ gốc."
+        knowledge: "Sampler ParentBased chỉ áp dụng bộ lấy mẫu root cho các request không có parent context; khi đã có parent context từ upstream (kể cả cờ sampled=0), ParentBased mặc định làm theo đúng quyết định của parent nhằm giữ tính toàn vẹn hoặc bỏ trọn vẹn cả chuỗi trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Gateway lấy mẫu trace ở mức 5% nhưng backend tạo root span mới cho mỗi request không có context; backend lưu hàng loạt trace không liên kết và chi phí tăng dù tỷ lệ sampling đầu vào thấp."
+        resolve: "Sửa lỗi đứt propagation từ Gateway tới backend (đảm bảo Gateway luôn inject header traceparent với cả cờ sampled=0 lẫn sampled=1 thay vì bỏ header khi không lấy mẫu) và cấu hình backend dùng ParentBased sampler theo đúng chuẩn, để những request đã bị loại ở Gateway (sampled=0) cũng bị bỏ qua nhất quán ở backend."
+        knowledge: "Trong W3C Trace Context, ngay cả khi một request không được lấy mẫu (sampled=0), Gateway vẫn phải truyền header traceparent xuống dưới mang cờ 00 để các service phía sau biết đây là request đã bị skip chứ không phải request thiếu context để tạo root span mới (orphan trace)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong giờ cao điểm, nhân viên phát hiện trace chậm nhất bị thiếu khỏi bộ lưu trữ do head sampling chọn ngẫu nhiên trước khi biết kết quả; dashboard latency vẫn chỉ ra p99 tăng."
+        resolve: "Đặt tỷ lệ đầu vào tại SDK cao hơn (hoặc 100% tới Collector nội bộ nếu băng thông cho phép) và dùng tail_sampling processor trên Collector với chính sách latency threshold (ví dụ giữ 100% trace có thời lượng > 1000 ms) cùng status_code ERROR, kết hợp probabilistic sampling thấp cho các trace nhanh bình thường."
+        knowledge: "Head-based sampling chọn ngẫu nhiên đồng đều theo trace_id nên bỏ sót phần lớn các ngoại lệ hiếm ở phần đuôi p99; tail-based sampling đợi toàn bộ span hoàn tất tại Collector mới áp dụng bộ lọc dựa trên kết quả thực tế (lỗi, độ trễ cao)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm bật tail sampling trong OpenTelemetry Collector để giữ trace lỗi nhưng pipeline phân tán các span của cùng trace qua nhiều collector không dùng chung trạng thái; nhiều trace chỉ có một phần span."
+        resolve: "Triển khai kiến trúc Collector hai tầng: tầng Collector nhận đầu vào (agent/ingress tier) cấu hình loadbalancing exporter định tuyến băm nhất quán theo traceID tới tầng Collector xử lý tail sampling (tail-sampling tier), bảo đảm mọi span có cùng trace_id luôn đi vào đúng một instance Collector duy nhất."
+        knowledge: "Bộ xử lý tail_sampling hoạt động có trạng thái (stateful) trong bộ nhớ từng instance Collector; nếu chạy nhiều replica Collector phía sau round-robin load balancer thông thường, các span của cùng một trace bị phân tán sang các instance khác nhau dẫn đến quyết định lấy mẫu rời rạc và gãy trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Collector sử dụng tail sampling với thời gian chờ quyết định ngắn hơn thời gian xử lý một workflow bất đồng bộ; các span đến muộn không được giữ cùng quyết định với phần đầu của trace."
+        resolve: "Tăng tham số decision_wait trên tail_sampling processor tương xứng với thời lượng hoàn tất tối đa của luồng đồng bộ cần giữ trọn (kèm cân đối RAM cho num_traces), đồng thời đối với các workflow bất đồng bộ kéo dài nhiều phút qua queue nên tách thành các trace ngắn nối với nhau qua Span Link thay vì gom vào một trace khổng lồ."
+        knowledge: "Sau khi hết thời hạn decision_wait của tail_sampling, Collector đưa ra quyết định cuối cùng và giải phóng trạng thái khỏi bộ nhớ; mọi span thuộc trace đó tới muộn hơn mốc thời gian này đều không được áp dụng quyết định cũ một cách nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm tăng tỷ lệ giữ traces trên môi trường production trong một sự cố; Collector bắt đầu dùng quá nhiều bộ nhớ và bỏ dữ liệu ngay lúc cần phân tích nhất."
+        resolve: "Thiết lập memory_limiter processor làm processor đầu tiên trong pipeline Collector với ngưỡng giới hạn an toàn (< 80% memory limit pod) để tránh OOMKill, giảm kích thước bộ đệm tail sampling hoặc dùng probabilistic sampling vừa sức chịu đựng phần cứng khi sự cố tăng đột biến, và tăng số replica Collector tầng tail-sampling cùng RAM tương xứng trước khi nâng tỷ lệ giữ."
+        knowledge: "Nâng tỷ lệ sampling đột ngột lúc lưu lượng hoặc tỷ lệ lỗi đang bùng phát làm số span đổ vào Collector tăng gấp nhiều lần; nếu thiếu memory_limiter và tính toán capacity, chính Collector sẽ cạn RAM và rớt dữ liệu đúng lúc cần chẩn đoán nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng đã có parent-based sampling nhưng một service trung gian bỏ trace flags khi truyền header; downstream quyết định lấy mẫu khác nhau, khiến những trace được giữ thiếu nhiều span."
+        resolve: "Kiểm tra và sửa bộ truyền ngữ cảnh của service trung gian để bảo toàn nguyên vẹn toàn bộ chuỗi header traceparent (cả phần version, trace_id, parent_id và 2 ký tự hex trace_flags ở cuối) bằng TextMapPropagator chuẩn thay vì tự tái tạo header chỉ giữ trace_id."
+        knowledge: "Bit cuối cùng của trường trace_flags trong header traceparent (01 hoặc 00) mang quyết định lấy mẫu từ upstream để ParentBased sampler ở downstream tuân theo; làm mất hoặc đặt lại bit này về 00/01 gây bất đồng quyết định giữ/bỏ giữa các dịch vụ trong cùng trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm cấu hình nhiều processor sampling ở Collector mà không ghi nhận tỷ lệ dữ liệu bị bỏ tại từng điểm; sau triển khai, số trace sụt mạnh nhưng không biết mất tại SDK, gateway hay backend."
+        resolve: "Bật và theo dõi hệ thống tự giám sát (internal telemetry) của cả SDK (otel.sdk.span.processed/dropped), gateway và Collector (otelcol_processor_dropped_spans, otelcol_exporter_sent_spans, otelcol_exporter_send_failed_spans), đặt tên riêng cho từng sampling processor để xác định chính xác tầng nào đang lọc bỏ trace."
+        knowledge: "Pipeline observability cũng cần được quan sát (observing the observability pipeline); nếu xếp chồng nhiều tầng lọc mẫu từ SDK tới Collector mà thiếu bộ đếm tiếp nhận và loại bỏ ở từng chặng, đội vận hành không thể phân biệt lỗi mất dữ liệu với chính sách sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống dùng logging để ghi 100% lỗi và tracing lấy mẫu 2%; khi đối chiếu báo cáo lỗi, đội trực tưởng exporter mất dữ liệu vì số exception log cao hơn số error spans."
+        resolve: "Truyền thông và chuẩn hóa dashboard phân biệt rõ đặc tính lấy mẫu của từng tín hiệu: dùng Metrics (đo 100%) và Logs để đếm số lượng lỗi chính xác, dùng Traces (có tỷ lệ lấy mẫu) để phân tích đường đi và nguyên nhân chậm; nếu muốn tỷ lệ lỗi trong trace phản ánh gần hơn thực tế điều tra, chuyển sang tail-based sampling giữ 100% trace lỗi."
+        knowledge: "Logs và Metrics thường thu thập toàn bộ (100% population) còn Traces thường áp dụng sampling để kiểm soát chi phí; so sánh số đếm tuyệt đối giữa bảng log không lấy mẫu với bảng trace lấy mẫu 2% luôn cho chênh lệch đúng bằng tỷ lệ lấy mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Xuất Telemetry qua OTLP và vận hành Collector"
+    cases:
+      - index: 0
+        situation: "Collector nhận OTLP gRPC ở cổng 4317 nhưng ứng dụng Java cấu hình endpoint theo HTTP/protobuf tới cùng cổng; exporter báo lỗi kết nối hoặc phản hồi không hợp lệ dù Collector đang chạy."
+        resolve: "Đồng bộ giao thức và cổng kết nối giữa ứng dụng Java với Collector: nếu dùng OTLP/gRPC (OTEL_EXPORTER_OTLP_PROTOCOL=grpc) thì trỏ tới cổng 4317, còn nếu dùng OTLP HTTP/protobuf (OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf) thì trỏ tới cổng 4318 của Collector (và bật receiver http tương ứng trên Collector)."
+        knowledge: "Chuẩn OTLP tách biệt hai cổng mặc định cho hai giao thức truyền tải khác nhau: 4317 cho gRPC (HTTP/2) và 4318 cho HTTP/protobuf hoặc JSON; gửi yêu cầu HTTP/1.1 thông thường vào cổng gRPC 4317 hoặc ngược lại gây lỗi giao thức ngay tại tầng vận chuyển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service gửi OTLP/HTTP tới đường dẫn không khớp endpoint traces của Collector; metrics vẫn được xuất còn traces liên tục thất bại sau lần đổi biến môi trường."
+        resolve: "Kiểm tra lại biến OTEL_EXPORTER_OTLP_ENDPOINT và OTEL_EXPORTER_OTLP_TRACES_ENDPOINT trong cấu hình service: lưu ý nguyên tắc của đặc tả OpenTelemetry là endpoint chung tự động nối thêm /v1/traces (hoặc /v1/metrics), còn endpoint riêng theo từng tín hiệu (TRACES_ENDPOINT) yêu cầu ghi đầy đủ đường dẫn kể cả /v1/traces."
+        knowledge: "OpenTelemetry SDK xử lý đường dẫn URL khác nhau giữa biến cấu hình tổng (OTEL_EXPORTER_OTLP_ENDPOINT sẽ được SDK tự ghép hậu tố /v1/traces, /v1/metrics, /v1/logs) với biến cấu hình riêng từng tín hiệu (như OTEL_EXPORTER_OTLP_TRACES_ENDPOINT dùng nguyên văn URL không tự nối hậu tố)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng Java cấu hình OTLP exporter tới localhost:4317 bên trong container riêng; Collector chạy ở pod khác nên tiến trình liên tục thử kết nối chính nó thay vì service Collector trong Kubernetes."
+        resolve: "Cập nhật OTEL_EXPORTER_OTLP_ENDPOINT trong Deployment manifest của ứng dụng trỏ tới địa chỉ Kubernetes Service của Collector (ví dụ http://otel-collector.observability.svc.cluster.local:4317 nếu dùng Collector gateway, hoặc trỏ về biến môi trường status.hostIP:4317 qua Downward API nếu Collector chạy chế độ DaemonSet trên mỗi node)."
+        knowledge: "Trong Kubernetes, mỗi Pod có network namespace riêng biệt nên localhost bên trong container ứng dụng chỉ trỏ về chính Pod đó (chỉ đúng nếu Collector chạy dạng sidecar cùng Pod); kết nối tới Collector khác Pod bắt buộc phải đi qua Kubernetes Service DNS hoặc Node IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm bật TLS trên OTLP receiver của Collector nhưng một số Java exporter vẫn kết nối plaintext; các service này không xuất được telemetry và error log hiển thị lỗi bắt tay."
+        resolve: "Cập nhật biến OTEL_EXPORTER_OTLP_ENDPOINT trên các service Java từ giao thức http:// sang https:// (và bỏ cấu hình plaintext/insecure nếu đang đặt trong code SDK) để khớp với receiver đã bật TLS trên Collector; kiểm thử kết nối TLS tới cổng 4317/4318 trước khi rollout toàn bộ."
+        knowledge: "Giao thức OTLP sử dụng scheme của URL endpoint (http:// so với https://) để quyết định mở kết nối plaintext hay TLS; gửi gói tin không mã hóa tới một cổng receiver đang bật TLS luôn thất bại ngay bước bắt tay TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Collector dùng chứng chỉ do private CA cấp, trong khi JVM chỉ tin CA công cộng; exporter OTLP liên tục báo lỗi certificate verify failed dù endpoint DNS và TCP đều truy cập được."
+        resolve: "Mount chứng chỉ Root/Intermediate của private CA vào pod ứng dụng và khai báo cho OpenTelemetry exporter qua biến OTEL_EXPORTER_OTLP_CERTIFICATE=/path/to/ca.crt (hoặc import chứng chỉ private CA vào truststore cacerts của JVM); tránh tắt kiểm tra chứng chỉ TLS trong môi trường production."
+        knowledge: "Java SDK/agent mặc định chỉ tin cậy các CA nằm trong truststore cacerts chuẩn; khi Collector dùng chứng chỉ nội bộ (private CA), client cần được cung cấp tệp chứng chỉ CA tin cậy qua OTEL_EXPORTER_OTLP_CERTIFICATE để xác thực chuỗi tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cụm Kubernetes dùng Collector gateway nhận dữ liệu từ nhiều namespace; sau khi network policy chặn kết nối egress của một namespace, chỉ telemetry của nhóm ứng dụng đó biến mất."
+        resolve: "Kiểm tra các NetworkPolicy của namespace vừa cập nhật và bổ sung quy tắc egress cho phép các Pod trong namespace đó kết nối tới namespace/pod của OpenTelemetry Collector trên cổng TCP 4317 và 4318 (cùng cho phép phân giải DNS UDP/TCP 53 tới kube-dns)."
+        knowledge: "Telemetry OTLP là lưu lượng mạng thông thường phát từ ứng dụng tới Collector; khi áp dụng NetworkPolicy egress mặc định chặn (deny-all) mà quên mở ngoại lệ cho cổng nhận dữ liệu của Collector, toàn bộ traces/metrics/logs của namespace đó bị chặn ngay ở tầng CNI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "OpenTelemetry Collector nhận traces và metrics qua receiver nhưng cấu hình pipeline chưa kết nối exporter tương ứng; endpoint receiver vẫn phản hồi trong khi dashboard đích không có dữ liệu."
+        resolve: "Kiểm tra phần service.pipelines trong tệp cấu hình YAML của Collector để bảo đảm cả pipeline traces lẫn metrics đều khai báo đầy đủ receiver, processor và exporter tương ứng; kiểm chứng cấu hình bằng lệnh kiểm tra Collector hoặc metric nội bộ otelcol_exporter_sent_spans và debug exporter tạm thời."
+        knowledge: "Trong cấu hình OpenTelemetry Collector, việc khai báo một component trong receivers hoặc exporters chỉ là định nghĩa; dữ liệu chỉ thực sự chảy khi component đó được nối vào đúng danh sách pipelines của từng loại tín hiệu (traces/metrics/logs) trong khối service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội nền tảng bật processor đổi tên service.name trên Collector để đồng nhất dashboard; một số service bị gom nhầm vào cùng tên và service map không phân biệt được luồng nghiệp vụ."
+        resolve: "Tắt ngay quy tắc ghi đè hàng loạt service.name tại Collector; chỉ dùng resource/transform processor trên Collector để bổ sung tiền tố môi trường hoặc chuẩn hóa định dạng nhỏ có điều kiện (ví dụ dựa vào k8s.deployment.name khi service.name bằng unknown_service), còn việc đặt tên service.name chuẩn phải cấu hình từ nguồn ở mỗi ứng dụng."
+        knowledge: "Collector xử lý luồng dữ liệu tổng hợp từ nhiều dịch vụ khác nhau; ghi đè service.name chung chung tại tầng Collector xóa mất danh tính riêng biệt của từng microservice trên service map và gộp lẫn mọi metric/trace về cùng một thực thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Collector thêm k8sattributes vào telemetry để truy xuất namespace và pod, nhưng thiếu quyền đọc metadata Kubernetes; biểu đồ theo namespace có nhiều chuỗi nhãn rỗng."
+        resolve: "Cấp đầy đủ ClusterRole và ClusterRoleBinding (quyền get, list, watch đối với pods, namespaces, replicasets, deployments) cho ServiceAccount gắn với Pod của OpenTelemetry Collector, đồng thời kiểm tra log khởi động của Collector xem k8sattributes processor đã kết nối thành công tới Kubernetes API server chưa."
+        knowledge: "Processor k8sattributes làm giàu dữ liệu telemetry bằng cách ánh xạ IP nguồn của kết nối hoặc pod UID với metadata lấy từ Kubernetes API; nếu thiếu quyền RBAC đọc pods/namespaces, processor không thể tra cứu metadata nên toàn bộ nhãn k8s.* bị bỏ trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một cluster dùng Collector ở chế độ DaemonSet để nhận log và gateway trung tâm để xử lý trace; khi route exporter thay đổi, một phần dữ liệu bị gửi vòng qua nhiều Collector và độ trễ ingest tăng."
+        resolve: "Vẽ lại sơ đồ luồng dữ liệu Collector và kiểm tra các otlp exporter endpoint giữa tầng DaemonSet (agent) và tầng Gateway trung tâm để bảo đảm đồ thị chuyển tiếp là có hướng không chu trình (DAG), loại bỏ ngay trỏ chéo hoặc trỏ vòng về chính Service trung gian của tầng trước."
+        knowledge: "Khi cấu hình nhiều tầng Collector nối tiếp (agent → gateway → backend), một sai sót nhỏ ở địa chỉ exporter trỏ ngược về Service đầu vào của chính nó sẽ tạo thành vòng lặp định tuyến telemetry vô tận làm nhân bản dữ liệu và tăng độ trễ ingest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm áp batch processor với kích thước lô lớn để tiết kiệm overhead mạng; những service rất ít request chỉ xuất hiện trace trên dashboard sau một khoảng trễ dài."
+        resolve: "Tinh chỉnh kết hợp cả hai tham số của batch processor là send_batch_size và timeout: giữ ngưỡng timeout ngắn (ví dụ 1–5 giây) bên cạnh send_batch_size lớn để ngay cả khi dịch vụ ít lưu lượng chưa gom đủ kích thước lô, Collector vẫn chủ động đẩy batch ra khi hết thời gian chờ."
+        knowledge: "Batch processor xả dữ liệu theo điều kiện nào đến trước giữa đạt đủ kích thước lô (send_batch_size) và hết đồng hồ chờ (timeout); nếu đặt cả hai giá trị quá lớn cho các dịch vụ lưu lượng thấp, dữ liệu bị giam lâu trong bộ đệm gây trễ hiển thị trên dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Trong đợt bão hòa bộ lưu trữ tracing, exporter Collector retry liên tục và bộ đệm đầy; một phần dữ liệu bị drop nhưng ứng dụng Java vẫn trả request thành công."
+        resolve: "Kiểm tra chỉ số otelcol_exporter_queue_size và otelcol_exporter_enqueue_failed_spans để phát hiện tắc nghẽn từ backend lưu trữ tracing, mở rộng băng thông ghi/lưu trữ cho backend hoặc bật sending_queue dung lượng phù hợp kết hợp áp dụng giảm tải tạm thời (rate/probabilistic sampling) trên Collector trong lúc backend quá tải; không ép SDK ứng dụng chờ đồng bộ gây chậm request người dùng."
+        knowledge: "Kiến trúc tách rời (decoupled) qua Collector và cơ chế queue/drop bảo vệ ứng dụng nghiệp vụ không bị treo theo hệ thống quan sát; tuy nhiên khi bộ lưu trữ đích bão hòa kéo dài, hàng đợi xuất của Collector đầy sẽ buộc phải loại bỏ dữ liệu telemetry mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một Collector dùng memory limiter nhưng không có hàng đợi và cơ chế retry phù hợp; khi backend ngừng nhận dữ liệu, metrics bị thiếu theo từng đợt trong lúc pod vẫn khỏe."
+        resolve: "Kích hoạt cấu hình sending_queue (enabled: true, queue_size đủ chứa thời gian gián đoạn ngắn) và retry_on_failure (enabled: true, initial_interval, max_elapsed_time) trên các OTLP exporter của Collector, đồng thời điều chỉnh cân đối memory_limiter sao cho đủ chứa bộ đệm hàng đợi trong lúc backend khôi phục."
+        knowledge: "Nếu exporter của Collector không bật sending_queue và retry_on_failure, mọi lỗi kết nối thoáng qua tới backend lưu trữ đều khiến lô dữ liệu tại thời điểm đó bị vứt bỏ ngay lập tức dù bản thân pod Collector không gặp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm cấu hình file storage cho sending queue của Collector nhưng volume của pod không bền vững; sau khi pod restart giữa outage, telemetry chờ gửi biến mất."
+        resolve: "Chuyển Deployment của Collector sang StatefulSet (hoặc gắn PersistentVolumeClaim riêng cho từng replica Collector) tại đường dẫn thư mục cấu hình của file_storage extension thay vì dùng emptyDir tạm thời, đảm bảo dữ liệu đang xếp hàng trên đĩa vẫn tồn tại sau khi pod khởi động lại."
+        knowledge: "Tiện ích file_storage extension giúp Collector lưu hàng đợi gửi xuống đĩa để sống sót qua lần restart tiến trình; tuy nhiên nếu chạy trong Kubernetes với thư mục emptyDir, toàn bộ tệp hàng đợi vẫn bị xóa sạch khi Pod bị tái tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một backend telemetry áp hạn mức request mỗi giây và phản hồi 429; Collector tăng retry/backoff, còn dashboard mất dữ liệu ở giờ cao điểm dù ứng dụng không có lỗi nghiệp vụ."
+        resolve: "Giảm số lần gọi mạng tới backend bằng cách gộp lô lớn hơn tại batch processor (tăng send_batch_size) và giảm số replica gửi đồng thời hoặc lọc bớt các telemetry rác/cardinality cao trước khi xuất qua exporter; đồng thời thương lượng nâng hạn mức rate limit ở backend telemetry hoặc cấu hình tail sampling chọn lọc bớt vào giờ cao điểm."
+        knowledge: "Backend telemetry từ chối bằng HTTP 429 khi vượt ngưỡng yêu cầu mỗi giây hoặc byte/giây; nếu Collector giữ kích thước batch quá nhỏ và đồng loạt retry trên nhiều replica, số lượng request tới backend càng vượt ngưỡng 429 và gây tắc hàng đợi kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Collector và SDK được đặt giữa mạng liên vùng có độ trễ cao; khi endpoint OTLP phản hồi chậm, thread exporter và bộ đệm trong JVM tăng sử dụng bộ nhớ."
+        resolve: "Triển khai tầng OpenTelemetry Collector cục bộ ngay trong cùng vùng/cụm (hoặc ngay trên node dạng DaemonSet) gần với ứng dụng Java để SDK đẩy dữ liệu qua mạng nội vùng có độ trễ cực thấp, sau đó để Collector cục bộ nén dữ liệu (compression: zstd/gzip) và chuyển tiếp qua đường liên vùng tới Collector trung tâm hoặc backend."
+        knowledge: "Gửi dữ liệu trực tiếp từ hàng trăm JVM qua kết nối WAN có độ trễ cao khiến thời gian hoàn tất một batch OTLP kéo dài, làm đầy nhanh hàng đợi bộ nhớ của BatchSpanProcessor bên trong từng JVM và tăng rủi ro OOM hoặc mất span trong ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Đội triển khai Collector dùng duy nhất một replica cho cả cụm; khi node chạy pod đó bảo trì, tất cả ứng dụng tiếp tục hoạt động nhưng traces, metrics và logs có khoảng trống."
+        resolve: "Triển khai tầng Collector gateway với tối thiểu 2–3 replica trải đều qua các zone (topologySpreadConstraints), kèm PodDisruptionBudget bảo vệ tối thiểu 1 pod sẵn sàng trong lúc bảo trì node, và bật retry ngắn/queue ở tầng agent DaemonSet hoặc SDK để không mất dữ liệu khi một replica Collector khởi động lại."
+        knowledge: "Chạy một replica Collector duy nhất tạo ra điểm lỗi đơn (SPOF) cho toàn bộ hạ tầng quan sát của cụm; dù ứng dụng nghiệp vụ không sập, việc mất dữ liệu đúng lúc bảo trì hoặc thay đổi hạ tầng làm mất khả năng theo dõi trong thời điểm rủi ro cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Nhóm nâng cấp OpenTelemetry Collector và một processor cấu hình cũ không còn hợp lệ; collector mới không khởi động được trong khi các Java agent tiếp tục gửi telemetry vào địa chỉ service."
+        resolve: "Chạy kiểm định cấu hình YAML bằng lệnh otelcol validate --config=... (hoặc kiểm thử triển khai canary Collector trên môi trường staging) trước khi cập nhật hình ảnh Collector ở production, đồng thời xem changelog loại bỏ cấu hình (deprecated processors/flags) giữa hai phiên bản và cấu hình readinessProbe/rollingUpdate MaxUnavailable=0 để Kubernetes không giết Collector cũ khi pod mới crash."
+        knowledge: "OpenTelemetry Collector thay đổi khá nhanh các khóa cấu hình processor giữa các bản phát hành; nếu không kiểm định file YAML trước khi nâng cấp và áp dụng chiến lược rollout an toàn, pod Collector mới CrashLoopBackOff làm gián đoạn toàn bộ đường nhận telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Một ứng dụng dùng Java agent cũ sau khi Collector thay chính sách giao thức OTLP; trace vẫn có trên một môi trường nhưng không xuất ở production do cấu hình exporter của các pod không đồng bộ."
+        resolve: "Kiểm tra ma trận tương thích giao thức OTLP (ví dụ phiên bản Java Agent quá cũ từng mặc định grpc hoặc http/protobuf khác bản mới, hoặc cấu hình TLS/compression khác giữa môi trường) trên các pod production; chuẩn hóa đồng bộ phiên bản Java Agent và tường minh bộ biến OTEL_EXPORTER_OTLP_PROTOCOL, ENDPOINT, HEADERS qua một Helm chart/base manifest thống nhất giữa các môi trường."
+        knowledge: "Các phiên bản OpenTelemetry Java Agent cũ và mới có giá trị mặc định khác nhau về giao thức OTLP hoặc đường dẫn xuất; dựa vào giá trị ngầm định thay vì khai báo tường minh trong template triển khai dễ gây lệch hành vi giữa staging và production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chẩn đoán xuyên dịch vụ và kiểm chứng Telemetry"
+    cases:
+      - index: 0
+        situation: "Backend lưu trace dùng tên service đặt theo resource attributes nhưng log platform dùng tên ứng dụng do Fluent Bit gắn; người trực không thể tìm log bằng thông tin service nhìn thấy ở trace."
+        resolve: "Thống nhất một từ điển định danh dịch vụ chuẩn (service.name trùng khớp với nhãn ứng dụng/container trong Fluent Bit hoặc xuất cả log qua cùng nguồn Resource metadata với trace), hoặc cấu hình bảng ánh xạ trường tại log platform và đảm bảo trường trace_id luôn có mặt trong log để người trực truy vấn trực tiếp bằng trace_id thay vì chỉ lọc theo tên service."
+        knowledge: "Liên kết xuyên tín hiệu (logs-traces-metrics correlation) đòi hỏi hệ quy chiếu chung về định danh dịch vụ (service.name) và định danh yêu cầu (trace_id); đặt tên dịch vụ khác nhau giữa pipeline log và pipeline trace tạo ra rào cản tìm kiếm khi sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm triển khai công cụ hiển thị distributed trace nhưng thời gian span giữa các service chồng chéo bất hợp lý; đồng hồ của các node Kubernetes không đồng bộ và dashboard sắp xếp timeline khó tin cậy."
+        resolve: "Kiểm tra và khắc phục đồng bộ thời gian NTP/chrony trên toàn bộ worker node của cụm Kubernetes, kiểm tra chỉ số lệch giờ node_timex_offset_seconds từ node-exporter, và dựa vào giá trị duration nội tại của từng span (tính theo monotonic clock trên cùng node) để xác định điểm chậm thay vì tin vào vị trí bắt đầu tương đối trên trục thời gian bị lệch."
+        knowledge: "Mỗi máy chủ tự ghi start_time của span theo đồng hồ tường (wall-clock) cục bộ; khi đồng hồ giữa các node Kubernetes lệch nhau vài trăm mili giây đến vài giây, biểu đồ waterfall trên UI hiển thị span con chạy trước span cha (clock skew) gây hiểu nhầm trình tự thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một endpoint HTTP báo 500 sau khi gọi database chậm, nhưng trace chỉ có span ngoài mà thiếu JDBC instrumentation; người trực chưa thể phân biệt thời gian ở truy vấn SQL với xử lý Java."
+        resolve: "Kích hoạt JDBC/DataSource instrumentation cho ứng dụng (bảo đảm module jdbc của Java Agent không bị tắt, hoặc bọc DataSource bằng opentelemetry-jdbc DatasourceProxy / Spring Boot Observation cho DataSource nếu dùng SDK thủ công), sau đó xác minh sự xuất hiện của các span con mang db.statement và db.system bên dưới span HTTP."
+        knowledge: "Thiếu instrumentation ở tầng kết nối cơ sở dữ liệu khiến toàn bộ thời gian truy vấn SQL ẩn bên trong thời gian thực thi của span HTTP cha (self-time), làm người chẩn đoán không phân tách được nút thắt do mã Java hay do câu truy vấn database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong một trace có nhiều request con chạy song song, nhóm cộng toàn bộ duration của các client span và kết luận sai rằng tổng thời gian HTTP phải lớn hơn thời gian server span cha."
+        resolve: "Hướng dẫn đội ngũ phân tích đọc đúng biểu đồ thác (waterfall timeline) theo trục thời gian song song: xác định critical path từ thời điểm bắt đầu sớm nhất đến kết thúc muộn nhất của nhóm span chạy đồng thời, đồng thời sửa các truy vấn báo cáo dùng duration của server span cha làm thời gian phản hồi thực tế thay vì tổng hợp duration các span con."
+        knowledge: "Khi một dịch vụ thực thi nhiều lời gọi bất đồng bộ song song (fan-out), tổng duration của các span con đo tổng chi phí tài nguyên xử lý ở hạ lưu chứ không phải thời gian chờ thực tế (wall-clock duration) của span cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng có nhiều bản ghi lỗi 404 do bot nhưng OpenTelemetry HTTP server spans đều được tính vào error rate như lỗi 500; dashboard phản ánh chất lượng ứng dụng khác với định nghĩa SLI của nhóm."
+        resolve: "Tuân thủ quy ước trạng thái của OpenTelemetry HTTP Semantic Conventions: giữ HTTP server span đối với các mã 4xx ở trạng thái UNSET (chỉ đánh dấu StatusCode.ERROR cho mã 5xx trên server span), đồng thời chỉnh sửa truy vấn dashboard SLI/SLO lọc theo http.response.status_code >= 500 thay vì lọc theo tổng mã lỗi 4xx+5xx."
+        knowledge: "Theo OpenTelemetry Semantic Conventions, mã 4xx trên HTTP server span không bị đánh dấu StatusCode.ERROR vì đó là lỗi từ phía client gọi sai (như bot quét 404) chứ không phải lỗi vận hành của server; chỉ mã 5xx mới đại diện cho lỗi phía server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm chỉ xem span status và không đối chiếu HTTP status code, nên một request thất bại theo nghiệp vụ nhưng trả 200 không được coi là lỗi; số error trace thấp hơn số lần thanh toán thất bại."
+        resolve: "Bổ sung thuộc tính nghiệp vụ chuẩn hóa vào span thanh toán (ví dụ payment.outcome=failed, business.error_code) và cập nhật logic nghiệp vụ đánh dấu span nghiệp vụ con bằng StatusCode.ERROR khi giao dịch thất bại thực sự, đồng thời thiết lập metric đếm kết quả nghiệp vụ song song để không bỏ sót lỗi ẩn sau HTTP 200."
+        knowledge: "Auto-instrumentation ở tầng HTTP chỉ xác định span status dựa trên mã HTTP status code (2xx không bị đánh dấu lỗi); mọi thất bại ở tầng logic nghiệp vụ được trả về qua HTTP 200 cần được ứng dụng ghi nhận tường minh bằng thuộc tính hoặc metric nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một người dùng gửi yêu cầu tạo đơn rồi ứng dụng trả 202 và xử lý qua queue trong năm phút; trace HTTP kết thúc sớm khiến người trực nhầm toàn bộ quy trình đã hoàn thành."
+        resolve: "Chèn span context vào thông điệp đẩy lên queue để các worker xử lý nền tiếp nối trace (hoặc tạo trace mới gắn Span Link về trace HTTP 202), gắn thuộc tính phân biệt pha tiếp nhận đồng bộ (order.status=accepted) với pha hoàn tất xử lý bất đồng bộ (order.status=completed) và đo độ trễ đầu-cuối qua metric riêng từ lúc nhận 202 đến lúc hoàn tất."
+        knowledge: "Trong mô hình xử lý bất đồng bộ trả mã 202 Accepted, kết thúc của HTTP server span chỉ đánh dấu việc ghi nhận yêu cầu vào hàng đợi thành công; cần truy vết tiếp phần tiêu thụ queue và tách rõ trạng thái hai pha để tránh hiểu lầm quy trình đã xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm triển khai instrumentation cho việc xử lý task bất đồng bộ có nhiều message đầu vào; chỉ dùng quan hệ parent-child làm đồ thị trace không thể hiện rõ mối liên hệ giữa các sự kiện hội tụ."
+        resolve: "Sử dụng API spanBuilder.addLink(spanContext) cho toàn bộ tập hợp message đầu vào khi khởi tạo span xử lý tác vụ tổng hợp (fan-in/aggregation), giữ nguyên được danh sách liên kết đầy đủ tới từng trace sản sinh ra các message đầu vào mà vẫn bảo toàn cấu trúc cây rõ ràng."
+        knowledge: "Quan hệ parent-child của mô hình trace chỉ biểu diễn được quan hệ một-một hoặc một-nhiều (fan-out); khi nhiều sự kiện bất đồng bộ hội tụ vào một tác vụ duy nhất (fan-in), Span Links là cơ chế được thiết kế riêng để kết nối đa nguồn gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng thử ghi các bước quan trọng vào Span.addEvent nhưng event name là chuỗi chứa order ID; khi điều tra, hệ thống không thể nhóm các loại sự kiện nghiệp vụ tương tự."
+        resolve: "Chuẩn hóa tên event trong span.addEvent(...) thành tên hằng số mô tả loại sự kiện (ví dụ order.validated, inventory.reserved) và đưa order ID vào Attributes.of(AttributeKey.stringKey(\"order.id\"), orderId) làm tham số thứ hai của addEvent; tương tự nguyên tắc giữ low-cardinality cho tên span."
+        knowledge: "Tên của Span Event dùng để phân loại và lọc chuỗi sự kiện trên giao diện phân tích trace; nhúng dữ liệu động như order ID trực tiếp vào tên event làm mất khả năng tìm kiếm và thống kê theo từng loại mốc sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội vận hành so sánh p95 từ histogram metric với p95 của những trace đã được tail-sample theo lỗi; hai giá trị chênh lệch lớn vì tập request được giữ ở tracing không đại diện toàn lưu lượng."
+        resolve: "Luôn sử dụng histogram metrics (đo 100% lưu lượng không thiên lệch) làm nguồn chân lý để tính toán các chỉ số phân vị p50/p95/p99 và báo cáo SLO; chỉ dùng tập trace từ tail-based sampling (vốn cố tình giữ thiên lệch các request lỗi và request chậm) để đào sâu tìm nguyên nhân kỹ thuật chứ không dùng để tính phân vị thống kê tổng thể."
+        knowledge: "Tail-based sampling tạo ra một tập mẫu có thiên lệch có chủ đích (biased sample) hướng về lỗi và độ trễ cao; tính giá trị trung bình hay p95 từ tập trace đã bị lọc thiên lệch dẫn tới sai số thống kê nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm chuyển SDK và semantic conventions giữa hai phiên bản Spring Boot; cùng một loại HTTP operation có tên span, thuộc tính và metric khác nhau, khiến dashboard lịch sử bị đứt đoạn."
+        resolve: "Trước khi nâng cấp phiên bản lớn của Spring Boot/OTel SDK, kiểm thử trên staging so sánh danh sách tên metric và thuộc tính semantic conventions mới với bản cũ, bật chế độ tương thích song song (như OTEL_SEMCONV_STABILITY_OPT_IN=http/dup) hoặc bổ sung rule transform/metric-relabel trên Collector để chuẩn hóa ánh xạ dữ liệu cũ-mới giúp dashboard lịch sử chạy liên tục."
+        knowledge: "Nâng cấp phiên bản framework và OpenTelemetry semantic conventions thường kéo theo thay đổi tên khóa thuộc tính hoặc tên metric; quản lý giai đoạn quá độ bằng dual-emit hoặc Collector transform processor là cần thiết để không đứt gãy dữ liệu giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một team bổ sung OpenTelemetry instrumentation vào thư viện Java dùng chung và mặc định ghi mọi lỗi dưới dạng span event; nhiều ứng dụng sử dụng thư viện này tăng lượng telemetry dù không thay đổi luồng HTTP."
+        resolve: "Sửa thư viện dùng chung để chỉ tạo span hoặc ghi event ở các thao tác có giá trị chẩn đoán cao (tắt ghi event trùng lặp cho các lỗi đã xử lý bình thường hoặc cho phép ứng dụng bật/tắt mức độ chi tiết qua cấu hình), đồng thời đo kiểm tra thể tích telemetry phát sinh trước và sau khi nâng cấp thư viện dùng chung."
+        knowledge: "Thư viện nội bộ dùng chung có sức lan tỏa rộng tới hàng loạt microservice; mặc định ghi telemetry chi tiết quá mức (chatty events/spans) bên trong thư viện hạ tầng gây nhân bản chi phí quan sát trên toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Trong một đợt áp dụng Java agent, CPU của ứng dụng tăng và thời gian khởi động lâu hơn; nhóm chưa có baseline để tách overhead instrumentation khỏi thay đổi traffic và GC."
+        resolve: "Thực hiện bài kiểm thử so sánh A/B trên cùng một phiên bản ứng dụng và cùng kịch bản tải cố định (một nhóm tắt agent / dùng noop và một nhóm bật Java Agent với tập cấu hình instrumentation chuẩn), đo chênh lệch thời gian boot, CPU, RAM và p99 latency; sau đó tắt các module instrumentation không cần thiết của agent để tối ưu overhead về mức chấp nhận được."
+        knowledge: "OpenTelemetry Java Agent thực hiện quét và biến đổi bytecode của nhiều class lúc khởi động JVM nên luôn có một phần chi phí khởi động và runtime nhất định; đo baseline so sánh trong điều kiện kiểm soát là bước bắt buộc để định lượng chính xác chi phí công cụ quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Đội phát triển chỉ kiểm thử rằng Collector nhận được một trace mẫu, nhưng chưa xác minh context qua HTTP, Kafka và CompletableFuture; sau phát hành production, trace vẫn bị đứt ở các ranh giới bất đồng bộ."
+        resolve: "Xây dựng bộ kiểm thử tích hợp đầu-cuối tự động (automated trace assertion test dùng InMemorySpanExporter hoặc Collector testcontainer) mô phỏng đầy đủ luồng request đi qua HTTP → CompletableFuture → Kafka producer → Kafka consumer, kiểm tra khẳng định mọi span thuộc luồng đó đều chia sẻ đúng một trace_id và cấu trúc parent/link hợp lệ trước khi phát hành."
+        knowledge: "Xác nhận kết nối tới Collector chỉ kiểm tra tầng xuất dữ liệu chứ không đảm bảo context propagation hoạt động xuyên suốt qua các ranh giới đa luồng và hàng đợi; cần kiểm chứng cấu trúc cây trace trên đủ loại ranh giới giao tiếp trong CI/CD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Trong một sự cố, nhóm bật log TRACE và tăng sampling lên 100% mà không giới hạn thời gian; khối lượng dữ liệu quan sát tăng mạnh khiến chính pipeline telemetry thành nút thắt cho ứng dụng cần điều tra."
+        resolve: "Thiết lập cơ chế bảo vệ tự động cho chế độ debug sự cố: mọi thay đổi bật log TRACE hoặc nâng sampling 100% phải gắn kèm bộ đếm thời gian tự động hạ mức (TTL), chỉ kích hoạt có chọn lọc theo một dịch vụ/endpoint/user cụ thể thay vì toàn cụm, và giữ nguyên memory_limiter cùng batch/drop policy trên Collector để bảo vệ ứng dụng chính."
+        knowledge: "Dữ liệu telemetry ở mức tối đa (log TRACE + 100% tracing) trong lúc tải cao tạo áp lực khổng lồ lên CPU, bộ nhớ I/O của chính ứng dụng và làm nghẽn Collector; công cụ chẩn đoán không kiểm soát có thể làm trầm trọng hơn sự cố đang điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một dịch vụ Java ghi trace_id trong log, tạo histogram latency và xuất span qua OTLP nhưng mỗi tín hiệu mang service.name và environment khác nhau; người trực không kết nối được metric bất thường, log lỗi và trace liên quan."
+        resolve: "Chuẩn hóa một nguồn cấu hình Resource duy nhất (thông qua biến môi trường OTEL_SERVICE_NAME và OTEL_RESOURCE_ATTRIBUTES chứa deployment.environment, service.version) dùng chung cho cả TracerProvider, MeterProvider và LoggerProvider/OTLP log appender, đồng thời kiểm thử xác nhận cả 3 tín hiệu trên Collector đều mang bộ thuộc tính định danh giống hệt nhau."
+        knowledge: "Giá trị cốt lõi của OpenTelemetry là mô hình dữ liệu thống nhất (unified observability) kết nối ba trụ cột Traces, Metrics và Logs bằng cùng tập Resource attributes và Trace Context; sự sai lệch service.name hoặc environment giữa các tín hiệu phá vỡ khả năng chẩn đoán tương quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []

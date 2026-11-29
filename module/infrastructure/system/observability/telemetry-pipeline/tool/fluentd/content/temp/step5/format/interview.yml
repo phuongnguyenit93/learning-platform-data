@@ -1,0 +1,1378 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Fluentd và Kiến trúc Pipeline Log"
+    questions:
+      - index: 0
+        question: "Fluentd giải quyết những nhu cầu nào khi ứng dụng và hạ tầng phát sinh log với định dạng, tốc độ và đích lưu trữ khác nhau?"
+        knowledge: "Nguyên lý lớp thu thập và hợp nhất dữ liệu (unified logging layer) tách rời nơi sinh log với nơi lưu trữ; khả năng chuẩn hóa các định dạng log thành cấu trúc sự kiện thống nhất, đệm (buffering) để hấp thụ chênh lệch tốc độ ghi, và định tuyến linh hoạt tới nhiều backend qua hệ sinh thái plugin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả luồng một sự kiện đi qua source, parser, filter, tag, buffer và output của Fluentd như thế nào?"
+        knowledge: "Vòng đời sự kiện trong Fluentd: source tiếp nhận dữ liệu thô và gắn tag ban đầu; parser chuyển văn bản thành bộ ba (tag, time, record); filter xử lý tuần tự để lọc, làm giàu hoặc chuẩn hóa; match chọn nhánh theo tag rồi đẩy vào buffer gom chunk trước khi output plugin flush ra đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt Fluentd với thư viện ghi log trong ứng dụng và hệ thống lưu trữ log tập trung theo trách nhiệm ra sao?"
+        knowledge: "Phân tách trách nhiệm theo tầng: thư viện ghi log tạo bản ghi ngay trong tiến trình ứng dụng; Fluentd đóng vai trò collector/router thu thập, chuẩn hóa, đệm và vận chuyển bền vững; hệ thống lưu trữ tập trung đảm nhiệm lập chỉ mục, truy vấn và lưu giữ dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh Fluentd với Fluent Bit khi cần lựa chọn agent thu thập và aggregator log như thế nào?"
+        knowledge: "Tiêu chí đánh đổi về kiến trúc và tài nguyên: Fluent Bit viết bằng C tiêu thụ rất ít RAM/CPU nên phù hợp làm forwarder nhẹ trên từng node hoặc thiết bị biên; Fluentd viết bằng Ruby/C có hệ sinh thái plugin đa dạng, khả năng biến đổi/định tuyến phức tạp và quản lý file buffer linh hoạt cho tầng aggregator."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định khi nào cần một Fluentd aggregator trung tâm thay vì gửi trực tiếp từ từng ứng dụng đến backend ra sao?"
+        knowledge: "Nguyên lý kiến trúc hai tầng (agent + aggregator): aggregator trung tâm giúp giảm số kết nối đồng thời tới backend, tập trung các tác vụ parsing/enrichment nặng, quản lý thông tin xác thực đích tại một điểm và cung cấp buffer dung lượng lớn chống mất dữ liệu khi backend gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt log record, event time và tag trong mô hình event của Fluentd như thế nào?"
+        knowledge: "Cấu trúc 3 thành phần của một Fluentd event: tag là chuỗi phân cấp dùng để khớp điều kiện định tuyến; event time là dấu thời gian của sự kiện phục vụ phân chia chunk thời gian và truy vấn; record là đối tượng key-value JSON chứa các trường dữ liệu của bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế pipeline log đáp ứng mục tiêu không mất dữ liệu, độ trễ chấp nhận được và chi phí vận hành ra sao?"
+        knowledge: "Cân bằng tam giác độ bền – độ trễ – chi phí: kết hợp pos_file ở source và file buffer ở output để chống mất dữ liệu khi restart, điều chỉnh flush_interval và kích thước chunk để kiểm soát độ trễ, đồng thời lọc bỏ nhiễu sớm và nén dữ liệu để tiết kiệm băng thông, lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định các nguồn log quan trọng và chủ sở hữu của chúng trước khi triển khai Fluentd như thế nào?"
+        knowledge: "Nguyên tắc kiểm kê nguồn dữ liệu quan sát: phân loại log theo mức độ quan trọng (audit, bảo mật, giao dịch, hệ thống), xác định định dạng, lưu lượng đỉnh, yêu cầu retention và đội sở hữu nghiệp vụ để thiết kế SLA giao nhận, schema chuẩn và phân quyền truy cập phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn nơi đặt Fluentd trong kiến trúc có nhiều namespace Kubernetes và backend log ở cluster khác ra sao?"
+        knowledge: "Mô hình triển khai phân tầng trong Kubernetes: dùng DaemonSet trên mỗi node để thu thập log container cục bộ (hoặc sidecar khi cần cô lập riêng), kết hợp cụm aggregator tập trung trước khi gửi liên cluster qua kết nối bảo mật nhằm kiểm soát lưu lượng mạng, cache metadata và chịu lỗi đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô tả những tình huống cần tách pipeline log vận hành khỏi pipeline log kiểm toán như thế nào?"
+        knowledge: "Nguyên tắc cô lập pipeline theo yêu cầu tuân thủ và độ tin cậy: audit log đòi hỏi bảo toàn toàn vẹn tuyệt đối, không được drop khi quá tải, lưu trữ dài hạn và phân quyền chặt; log vận hành có lưu lượng lớn hơn nhiều và có thể áp dụng lọc giảm tải hoặc giữ retention ngắn hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt nhu cầu parsing, enrichment, filtering và routing qua ví dụ một access log HTTP ra sao?"
+        knowledge: "Phân tách vai trò từng công đoạn xử lý: parsing tách chuỗi log thô thành các trường có cấu trúc (method, path, status, latency); enrichment bổ sung ngữ cảnh (service, cluster, env); filtering loại bỏ nhiễu hoặc che dữ liệu nhạy cảm; routing điều hướng sự kiện (như lỗi 5xx hay traffic thường) đến đích phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Khi log đầu vào tăng đột biến nhanh hơn khả năng tiếp nhận của backend, bạn sẽ đánh giá hành vi của Fluentd ra sao?"
+        knowledge: "Cơ chế hấp thụ đột biến lưu lượng trong Fluentd: output chuyển event vào buffer chunk (staging rồi queued) và retry theo lịch; khi tổng dung lượng đạt total_limit_size, hành vi tiếp theo phụ thuộc overflow_action như chặn đầu vào gây backpressure hoặc loại bỏ chunk cũ nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định các giới hạn của pipeline Fluentd khi cần bảo đảm thứ tự sự kiện toàn cục như thế nào?"
+        knowledge: "Giới hạn bảo toàn thứ tự trong pipeline phân tán: nhiều worker process, flush_thread_count lớn hơn 1, cơ chế retry độc lập theo chunk và độ lệch đồng hồ giữa các node khiến thứ tự đến backend không được đảm bảo tuyệt đối, đòi hỏi dùng timestamp độ phân giải cao hoặc khóa tuần tự ở downstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu trúc Cấu hình, Directives và Quản lý Worker"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cấu trúc các khối source, filter, match và label trong tệp cấu hình Fluentd như thế nào?"
+        knowledge: "Ngữ nghĩa các directive cốt lõi trong fluent.conf: <source> khai báo input tiếp nhận và gắn tag cho event; <filter> xử lý biến đổi/lọc tuần tự theo thứ tự xuất hiện; <match> định tuyến kết thúc luồng tới output hoặc plugin chuyển tiếp; <label> nhóm các pipeline con tách biệt khỏi luồng toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt tham số @type của plugin với các thuộc tính cấu hình riêng của từng plugin ra sao?"
+        knowledge: "Phân biệt tham số cấp engine và cấp plugin: các chỉ thị bắt đầu bằng @ (như @type, @id, @label, @log_level) do lõi Fluentd xử lý để nạp plugin, định danh và điều hướng; các thuộc tính còn lại và block con (<parse>, <buffer>) thuộc cấu hình đặc thù của từng plugin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức nhiều tệp cấu hình bằng cơ chế include mà vẫn kiểm soát thứ tự và phạm vi áp dụng như thế nào?"
+        knowledge: "Cơ chế chỉ thị @include (hỗ trợ tệp đơn, glob pattern và sắp xếp theo thứ tự từ điển): thứ tự nạp tệp quyết định trực tiếp thứ tự chạy của <filter> và <match>, do đó cần quy ước đặt tên theo thứ tự rõ ràng hoặc cô lập từng nhánh bằng <label> để tránh xung đột phạm vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cách kiểm tra cú pháp và khả năng nạp cấu hình trước khi khởi động Fluentd production ra sao?"
+        knowledge: "Quy trình xác thực cấu hình trước khi chạy thật: dùng tùy chọn kiểm tra cấu hình khô (fluentd --dry-run) để phát hiện lỗi cú pháp, thiếu plugin hoặc sai tham số, kết hợp kiểm thử nạp cấu hình trong môi trường tương đồng production để xác nhận tương thích phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế quy ước đặt tên source, tag và output để nhiều đội cùng vận hành pipeline như thế nào?"
+        knowledge: "Nguyên tắc quản trị cấu hình đa nhóm: quy định @id duy nhất cho mọi plugin (phục vụ cô lập buffer path và metric), thiết kế cấu trúc tag phân cấp nhất quán theo domain/service/môi trường và phân tách label hoặc tệp cấu hình theo đội để tránh trùng lặp hoặc ghi đè rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích các dấu wildcard trong tag pattern ảnh hưởng đến việc chọn khối match như thế nào?"
+        knowledge: "Quy tắc khớp pattern của Fluentd: dấu * khớp đúng một phân đoạn tag ngăn cách bởi dấu chấm, ** khớp từ không đến nhiều phân đoạn, {a,b} khớp danh sách lựa chọn; hiểu chính xác phạm vi khớp giúp tránh viết pattern quá rộng nuốt nhầm sự kiện hoặc quá hẹp gây sót log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích vì sao thứ tự các khối match có thể làm một route dự kiến không bao giờ được sử dụng ra sao?"
+        knowledge: "Cơ chế đánh giá từ trên xuống và tiêu thụ sự kiện tại <match> đầu tiên khớp tag (first-match wins): nếu một khối <match> dùng pattern tổng quát đứng trước pattern chuyên biệt hơn, sự kiện sẽ bị xử lý hết ở khối phía trên và không bao giờ đi tới route bên dưới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định khi nào nên dùng label để cô lập một nhóm rule và tránh ảnh hưởng các nguồn log khác như thế nào?"
+        knowledge: "Ứng dụng <label> và @label để phân tách luồng xử lý: khi các nguồn log có logic parse, lọc, bảo mật hoặc đích đến khác nhau, gắn @label ngay tại <source> giúp event nhảy thẳng vào pipeline con riêng biệt, tránh đi qua các filter/match chung và giảm chi phí đánh giá pattern."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ mô tả luồng sự kiện qua các label và cơ chế chuyển tiếp giữa nhánh xử lý như thế nào?"
+        knowledge: "Cơ chế định tuyến bằng label trong Fluentd: sự kiện gắn @label bỏ qua pipeline mặc định và đi thẳng vào <label @name> tương ứng; trong quá trình xử lý có thể chuyển nhánh sang label khác qua plugin relabel hoặc tự động chuyển sang các label dựng sẵn như @ERROR khi gặp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm soát cấu hình nguồn và routing trong môi trường GitOps hoặc CI/CD bằng cách nào?"
+        knowledge: "Quản trị cấu hình theo mô hình GitOps/CI-CD: quản lý tệp cấu hình trong kho Git có review code, chạy tự động bước kiểm tra cú pháp (--dry-run), kiểm tra xung đột rule và test mẫu event trên CI trước khi đồng bộ xuống cluster và theo dõi trạng thái rollout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phát hiện xung đột giữa hai khối filter hoặc match cùng áp dụng cho một loại tag như thế nào?"
+        knowledge: "Kỹ thuật phát hiện xung đột rule: kiểm tra chồng lấn tag pattern theo thứ tự khai báo từ trên xuống (filter sau có thể phụ thuộc hoặc ghi đè trường do filter trước sửa; match rộng phía trên che khuất match hẹp phía dưới), kết hợp chạy thử nghiệm event đầu vào qua cấu hình thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ quản lý cấu hình riêng theo development, staging và production mà không nhân bản quá nhiều tệp ra sao?"
+        knowledge: "Nguyên tắc tách khung cấu hình dùng chung và tham số theo môi trường: sử dụng @include cho các pipeline tái sử dụng, nhúng biến môi trường (\"#{ENV['...']}\") hoặc công cụ render template cho thông số đích, cấp độ log, kích thước buffer và secret riêng của từng môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá sự khác biệt giữa cấu hình mặc định của plugin và cấu hình được khai báo tường minh khi kiểm thử ra sao?"
+        knowledge: "Rủi ro phụ thuộc vào giá trị mặc định ngầm định: các tham số quan trọng như flush_mode, overflow_action, retry_wait, read_from_head hay keep_time_key có thể thay đổi mặc định giữa các plugin hoặc phiên bản, nên khi kiểm thử cần khai báo tường minh để đảm bảo hành vi ổn định và dễ kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ sử dụng các tham số hệ thống của Fluentd để đặt mức log, thư mục làm việc và hành vi xử lý lỗi như thế nào?"
+        knowledge: "Vai trò của khối <system> trong cấu hình Fluentd: thiết lập các tham số toàn cục như log_level cho nhật ký vận hành, root_dir làm thư mục gốc cho buffer/worker state, số lượng workers và chính sách xử lý lỗi kết hợp định tuyến về <label @ERROR>."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định lợi ích và rủi ro của việc dùng nhiều worker process cho một Fluentd instance như thế nào?"
+        knowledge: "Cơ chế multi-process workers nhằm tận dụng đa nhân CPU vượt giới hạn GIL của Ruby: giúp tăng thông lượng parse và flush song song, nhưng làm tăng mức tiêu thụ RAM theo số tiến trình, phân tách state/buffer theo từng worker và đòi hỏi toàn bộ plugin phải hỗ trợ cơ chế này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ kiểm tra plugin nào hỗ trợ multi-worker trước khi thay đổi số worker bằng cách nào?"
+        knowledge: "Cách xác minh khả năng chạy multi-worker: đối chiếu tài liệu plugin hoặc kiểm tra phương thức multi_workers_ready? của plugin, kết hợp chạy thử nghiệm với fluentd --dry-run khi cấu hình workers > 1 để phát hiện các plugin chia sẻ socket/tài nguyên không an toàn khi nhân bản tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Input Source Plugins: Tail, Forward và Thu thập Log Container"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của source plugin khi đọc file, nhận sự kiện qua mạng hoặc thu log từ dịch vụ khác ra sao?"
+        knowledge: "Vai trò tiếp nhận dữ liệu đầu vào của input plugin (in_tail, in_forward, in_http, in_syslog, in_systemd): chủ động đọc hoặc lắng nghe dữ liệu từ nguồn, phối hợp với parser để tạo bộ ba sự kiện (tag, time, record) và phát vào router hoặc label tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn input tail hay forward khi ứng dụng ghi ra file so với gửi event trực tiếp như thế nào?"
+        knowledge: "Tiêu chí chọn giữa in_tail và in_forward: dùng in_tail khi ứng dụng ghi ra file cục bộ để tách biệt vòng đời ứng dụng khỏi agent và tận dụng đĩa làm lớp đệm sơ cấp; dùng in_forward khi tiếp nhận event có cấu trúc từ forwarder nhẹ hoặc ứng dụng gửi qua giao thức Fluentd Forward."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế source tail cho nhiều file log có tên thay đổi sau log rotation ra sao?"
+        knowledge: "Cơ chế theo dõi file động của in_tail: sử dụng pattern đường dẫn (path) kết hợp refresh_interval để phát hiện file mới tạo, dùng pos_file gắn với inode để không mất dấu khi đổi tên và cấu hình rotate_wait nhằm đọc nốt dữ liệu cuối trong file cũ trước khi đóng file descriptor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vai trò của position file trong việc theo dõi offset đã đọc của tail source như thế nào?"
+        knowledge: "Cơ chế lưu vết trạng thái đọc của pos_file: ghi nhận đường dẫn, inode và vị trí byte offset cuối cùng đã đọc của từng file, giúp in_tail khôi phục đúng vị trí sau khi Fluentd khởi động lại mà không đọc trùng từ đầu hay bỏ sót dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định vị trí lưu position file để Fluentd có thể tiếp tục sau khi container khởi động lại ra sao?"
+        knowledge: "Yêu cầu lưu trữ bền vững cho pos_file trong môi trường container: phải ánh xạ vào volume gắn ngoài (như hostPath trên node với DaemonSet hoặc PersistentVolume), tránh lưu trong lớp writable tạm của container vốn bị xóa sạch khi container bị thay thế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích nguy cơ mất hoặc đọc trùng log khi position file bị mất, hỏng hoặc dùng chung giữa nhiều input như thế nào?"
+        knowledge: "Tác động khi pos_file gặp sự cố: mất hoặc hỏng file khiến Fluentd mất dấu offset, dẫn đến bỏ sót log cũ (nếu read_from_head false) hoặc đọc lặp toàn bộ file (nếu read_from_head true); dùng chung một pos_file giữa nhiều source tail gây xung đột ghi đè trạng thái lẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý trường hợp ứng dụng đổi tên file đang ghi trong lúc Fluentd tail theo dõi log như thế nào?"
+        knowledge: "Cách in_tail theo dõi theo inode khi file bị đổi tên: Fluentd tiếp tục giữ file descriptor của file đã đổi tên để đọc nốt phần còn lại trong khoảng thời gian rotate_wait, đồng thời phát hiện file mới sinh ra ở đường dẫn cũ qua refresh_interval và cập nhật trạng thái vào pos_file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt cơ chế log rotation kiểu rename với copytruncate và ảnh hưởng tới việc đọc log ra sao?"
+        knowledge: "So sánh hai phương thức xoay vòng log: kiểu rename (create) tạo inode mới và giữ nguyên file cũ nên in_tail đọc trọn vẹn qua rotate_wait; kiểu copytruncate giữ nguyên inode nhưng cắt file về kích thước 0 sau khi sao chép, tạo rủi ro mất các dòng ghi xen giữa bước copy và truncate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra tác động của read_from_head khi lần đầu triển khai tail source trên thư mục có log cũ như thế nào?"
+        knowledge: "Ảnh hưởng của tham số read_from_head khi chưa có pos_file: đặt true sẽ khiến in_tail đọc từ byte đầu tiên của mọi file hiện có, dễ gây tăng đột biến tải CPU/mạng, tràn buffer và đẩy lại dữ liệu lịch sử nếu không giới hạn phạm vi hoặc dọn dẹp log cũ trước khi bật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giới hạn những file được theo dõi bằng path pattern và loại trừ file không cần thiết ra sao?"
+        knowledge: "Kiểm soát tập tệp theo dõi trong in_tail: chỉ định path cụ thể kết hợp exclude_path để bỏ qua file nén, file tạm hoặc chính log của Fluentd nhằm tránh vòng lặp đọc lại, đồng thời chú ý giới hạn file descriptor và tham số limit_recently_modified khi số file lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ nhận diện rủi ro khi quyền đọc file và thư mục không đủ cho Fluentd trong container như thế nào?"
+        knowledge: "Yêu cầu phân quyền hệ thống tệp cho tiến trình Fluentd: cần quyền đọc trên file log và quyền duyệt/thực thi trên toàn bộ thư mục cha (bao gồm thư mục đích của symlink như /var/log/pods); thiếu quyền hoặc bị SELinux/AppArmor chặn khiến source không thể mở file mới hoặc phát sinh lỗi liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm soát việc một file bị hai Fluentd instance cùng tail và gửi bản ghi trùng ra sao?"
+        knowledge: "Nguyên tắc sở hữu độc quyền nguồn file: bảo đảm mỗi file log chỉ nằm trong phạm vi của một instance Fluentd (một Pod DaemonSet trên mỗi node, không chạy hai tiến trình cùng mount một thư mục hoặc cấu hình path chồng lấn giữa các <source>)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích cách source forward nhận dữ liệu theo giao thức Fluentd Forward từ agent khác như thế nào?"
+        knowledge: "Cơ chế vận chuyển của giao thức Fluentd Forward (in_forward): tiếp nhận các gói tin đóng gói bằng MessagePack qua TCP/TLS (gồm các mode Message, Forward, PackedForward, CompressedPackedForward) và hỗ trợ gửi phản hồi ack theo chunk để bên gửi xác nhận đã bàn giao thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định cơ chế xác thực và bảo vệ kết nối khi dùng forward input qua mạng không hoàn toàn tin cậy ra sao?"
+        knowledge: "Lớp bảo mật cho kết nối Forward: cấu hình khối <security> với shared_key và xác thực người dùng để ngăn nguồn lạ gửi dữ liệu giả mạo, kết hợp <transport tls> (TLS/mTLS với chứng chỉ hợp lệ) để mã hóa toàn bộ lưu lượng trên mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm thử trường hợp Fluentd aggregator tạm thời không nhận kết nối từ forward agent như thế nào?"
+        knowledge: "Phương pháp kiểm thử gián đoạn tầng aggregator: ngắt kết nối hoặc chặn cổng in_forward trong khi forward agent vẫn nhận log, kiểm tra sự tăng trưởng chunk trong file buffer ở phía agent, sau đó mở lại cổng và đối chiếu quá trình gửi bù cùng số lượng bản ghi ở đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ lựa chọn cách tiếp nhận log từ ứng dụng phát JSON qua stdout trong Docker hoặc Kubernetes ra sao?"
+        knowledge: "Mô hình thu thập log chuẩn của container: ứng dụng xuất log JSON một dòng ra stdout/stderr, container runtime ghi xuống tệp trên host kèm lớp metadata bọc ngoài, và Fluentd dùng in_tail đọc tệp đó kết hợp parser định dạng runtime (Docker JSON hoặc CRI) để trích xuất và parse JSON nội dung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ mô tả yêu cầu đọc file log container của runtime và phân biệt phần metadata bao ngoài với nội dung log thực tế như thế nào?"
+        knowledge: "Cấu trúc tệp log của container runtime: mỗi dòng gồm phần bao ngoài do runtime sinh ra (timestamp, tên stream stdout/stderr, cờ phân mảnh P/F trong CRI) và phần payload gốc của ứng dụng; pipeline cần tách lớp vỏ runtime trước rồi mới parse chuỗi nội dung thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ phân tích sự khác biệt giữa thu thập từ file log container và nhận trực tiếp qua network output của ứng dụng ra sao?"
+        knowledge: "Đánh đổi giữa thu thập qua file container và qua mạng: đọc từ file tận dụng đĩa cục bộ làm vùng đệm giúp không mất log khi agent khởi động lại nhưng phụ thuộc cơ chế rotation của runtime; gửi trực tiếp qua mạng giảm I/O đĩa nhưng buộc ứng dụng tự đệm hoặc đối mặt rủi ro mất/chặn log khi agent bận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ thiết kế cách thu thập log từ một ứng dụng ghi nhiều file theo ngày mà không bỏ sót log khi chuyển ngày như thế nào?"
+        knowledge: "Cơ chế thu thập tệp xoay vòng theo ngày với in_tail: sử dụng placeholder thời gian hoặc glob phù hợp trong path, duy trì refresh_interval đủ ngắn và follow_inodes để giữ theo dõi file ngày cũ sau 00:00 nhằm đọc hết các bản ghi cuối trước khi chuyển hẳn sang file mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Parser Plugins, Trích xuất Trường và Chuẩn hóa Sự kiện"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt trường hợp một dòng văn bản thô với một event đã parse thành record có cấu trúc ra sao?"
+        knowledge: "Sự khác biệt về biểu diễn dữ liệu: văn bản thô chỉ là một chuỗi đơn lẻ chưa tách ngữ nghĩa (khó lọc và thống kê), trong khi event đã parse chứa bộ trường key-value có định kiểu rõ ràng (số, chuỗi, boolean) kèm event time chuẩn hóa phục vụ truy vấn và định tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn parser JSON hay regexp cho log của ứng dụng theo khả năng duy trì schema và mức độ biến động như thế nào?"
+        knowledge: "Tiêu chí chọn parser_json so với parser_regexp: parser_json xử lý nhanh, chịu được thay đổi hoặc mở rộng trường động và giữ nguyên cấu trúc nested; parser_regexp phù hợp với log văn bản cố định không thể đổi mã nguồn nhưng tốn CPU và dễ gãy khi định dạng log biến động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích nhiệm vụ của parser plugin khi biến một dòng access log thành các trường có tên và kiểu dữ liệu ra sao?"
+        knowledge: "Chức năng của khối <parse>: áp dụng quy tắc phân tích (regexp, nginx, apache2, ltsv...) để ánh xạ từng phân đoạn chuỗi thành tên trường cụ thể, chuyển đổi kiểu dữ liệu thông qua tham số types (integer, float, bool) và tách trường thời gian để thiết lập event time."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế biểu thức regexp có nhóm tên để tách timestamp, method, path, status và latency từ một access log như thế nào?"
+        knowledge: "Nguyên tắc thiết kế expression với named capture groups (?<name>...) trong parser_regexp: bám sát dấu phân cách cố định của format log, ghép đôi time_key và time_format cho nhóm thời gian, và khai báo types để ép kiểu số nguyên cho status và số thực cho latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra biểu thức regexp có khớp nhầm khi URI hoặc user agent chứa dấu cách và ký tự đặc biệt ra sao?"
+        knowledge: "Kỹ thuật tránh khớp sai và suy giảm hiệu năng regex: thay thế wildcard tham lam (.*) bằng tập ký tự phủ định dấu phân cách (như [^\"]* hoặc \\S+), neo rõ ranh giới cặp ngoặc/khoảng trắng và kiểm thử bằng các chuỗi chứa dấu cách, ký tự thoát hoặc query string phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý log có nhiều định dạng trên cùng source mà vẫn tránh rơi vào trạng thái parse thất bại hàng loạt như thế nào?"
+        knowledge: "Chiến lược xử lý đa định dạng trên một nguồn: sử dụng multi_format parser thử tuần tự các <pattern> từ hẹp đến rộng (kèm nhánh dự phòng format none), hoặc tách phần parsing sang filter_parser sau khi phân loại dòng log để tránh một định dạng lạ làm rơi hàng loạt bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định khác biệt giữa parse tại source và dùng parser filter trên trường message đã có như thế nào?"
+        knowledge: "Phân tách vị trí thực thi parser: parse trong <source> chuyển đổi ngay dòng dữ liệu thô khi đọc từ đầu vào; filter_parser hoạt động ở bước filter sau đó để bóc tách tiếp một trường chuỗi lồng bên trong record đã tồn tại (ví dụ trường log sau lớp vỏ container hoặc syslog)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế cách giữ bản ghi gốc khi parser không nhận diện được định dạng để còn điều tra như thế nào?"
+        knowledge: "Cơ chế bảo toàn nguyên bản khi parse thất bại: sử dụng reserve_data true ở filter_parser để không mất các trường ngữ cảnh sẵn có, bật emit_invalid_record_to_error để giữ bản ghi lỗi trong luồng @ERROR, hoặc kết hợp fallback parser none để giữ lại chuỗi thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định cách định tuyến record không parse được sang nơi chẩn đoán riêng mà không làm mất log quan trọng ra sao?"
+        knowledge: "Mô hình dead-letter cho lỗi parser trong Fluentd: cấu hình emit_invalid_record_to_error true để sự kiện không parse được chuyển vào <label @ERROR> kèm thông báo lỗi, rồi ghi ra tệp hoặc index chẩn đoán riêng thay vì bỏ đi hoặc làm lỗi index chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt event time lấy từ bản ghi với thời điểm Fluentd nhận dữ liệu khi cấu hình parser như thế nào?"
+        knowledge: "Cơ chế xác định event time trong <parse>: nếu khai báo time_key và time_format hợp lệ, Fluentd lấy dấu thời gian thực tế lúc ứng dụng sinh log; nếu không có hoặc parse lỗi thời gian (với estimate_current_event true), Fluentd gán thời điểm tiến trình nhận bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế time_key và time_format để diễn giải timestamp có timezone của log ứng dụng ra sao?"
+        knowledge: "Cấu hình diễn giải timestamp kèm múi giờ: chỉ định đúng time_key, time_type (string, unixtime, float) và chuỗi time_format khớp phần offset (%z, %Z hoặc ISO8601), đồng thời cấu hình thuộc tính timezone làm giá trị mặc định nếu log nguồn không ghi kèm offset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phát hiện sự cố do dùng sai timezone hoặc độ chính xác milliseconds so với seconds khi parse event time như thế nào?"
+        knowledge: "Dấu hiệu nhận diện sai lệch cấu hình thời gian: sai timezone gây dịch chuyển cố định theo giờ khiến log rơi vào tương lai hoặc quá khứ trong backend; nhầm đơn vị giây và mili-giây gây mốc thời gian sai lệch nghiêm trọng hoặc mất phần thập phân làm xáo trộn thứ tự các log cùng giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lựa chọn giữ hay bỏ trường timestamp gốc sau parsing dựa trên nhu cầu kiểm toán như thế nào?"
+        knowledge: "Vai trò của tham số keep_time_key: mặc định parser loại trường time_key khỏi record sau khi gán event time; bật keep_time_key true khi cần giữ nguyên chuỗi thời gian gốc để phục vụ kiểm toán/đối chiếu hoặc khi output plugin không tự chèn event time vào payload JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra ảnh hưởng của trường dữ liệu sai kiểu, chẳng hạn status dạng chuỗi thay vì số, đối với backend ra sao?"
+        knowledge: "Hậu quả của xung đột kiểu dữ liệu tại backend: kiểu chuỗi thay vì số khiến backend không thể lọc theo khoảng giá trị hoặc tính tổng hợp số học, và nếu cùng một trường xuất hiện lẫn lộn hai kiểu sẽ gây lỗi xung đột schema/dynamic mapping làm từ chối bản ghi khi ingest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế cơ chế chuẩn hóa các trường chung như service, environment, severity và request_id khi nhiều nguồn log khác nhau ra sao?"
+        knowledge: "Nguyên tắc chuẩn hóa schema liên dịch vụ: quy ước bộ trường bắt buộc và tên chuẩn thống nhất, sau đó dùng cấu hình parser hoặc filter_record_transformer để đổi tên các khóa dị biệt, chuẩn hóa cấp độ severity và giữ định dạng request_id đồng bộ giữa các nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân tích vì sao không nên ghi toàn bộ log như một chuỗi message nếu backend cần tìm kiếm theo thuộc tính?"
+        knowledge: "Hạn chế của lưu trữ phi cấu trúc: dồn dữ liệu vào một chuỗi message duy nhất buộc backend phải quét toàn văn tốn kém, không lập chỉ mục hiệu quả theo từng thuộc tính và cản trở việc nhóm dữ liệu, thống kê độ trễ hay đặt cảnh báo chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định parser có vô tình loại bỏ trường quan trọng khi record JSON chứa nested object hoặc array như thế nào?"
+        knowledge: "Tác động của các tham số giữ dữ liệu trong filter_parser: kiểm tra reserve_data, replace_invalid_sequence, remove_key_name_field và hash_value_field để tránh việc kết quả parse ghi đè mất các trường bao ngoài hoặc kiểm tra giới hạn độ sâu cấu trúc JSON mà backend cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ đánh giá yêu cầu escape dấu nháy, backslash và Unicode khi log đi qua nhiều lớp encoding như thế nào?"
+        knowledge: "Rủi ro biến dạng ký tự qua nhiều lớp tuần tự hóa (ứng dụng -> container runtime -> Fluentd -> backend): ký tự nháy kép, xuống dòng, backslash hoặc chuỗi không chuẩn UTF-8 có thể gây vỡ JSON nếu bị escape hai lần hoặc cắt cụt; cần thống nhất UTF-8 và kiểm thử chuỗi đặc biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ thiết kế bước kiểm thử parser với dòng hợp lệ, dòng thiếu trường và dòng sai định dạng như thế nào?"
+        knowledge: "Bộ ca kiểm thử toàn diện cho parser: bao phủ dòng hợp lệ chuẩn kiểm tra tên trường, kiểu dữ liệu và event time; dòng thiếu trường kiểm tra xử lý giá trị rỗng; và dòng sai định dạng để xác minh cơ chế chuyển hướng lỗi hoặc fallback hoạt động mà không làm gián đoạn luồng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xử lý Log Nhiều dòng (Multiline) và Ghép Mảnh Partial"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao stack trace và các log đa dòng không thể luôn xử lý đúng bằng cách xem từng dòng là một event độc lập?"
+        knowledge: "Bản chất ngữ nghĩa của log đa dòng: một sự kiện lỗi gồm dòng mở đầu (chứa timestamp, level, request_id) và nhiều dòng thân kế tiếp; nếu coi mỗi dòng là một event độc lập sẽ làm đứt gãy ngữ cảnh stack trace, sinh lỗi parse hàng loạt và làm sai lệch số lượng sự cố khi truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn multiline parser khi log Java exception có dòng mở đầu và nhiều dòng stack trace như thế nào?"
+        knowledge: "Cơ chế hoạt động của parser_multiline trong Fluentd: dùng format_firstline để nhận diện ranh giới bắt đầu của log Java (thường dựa vào timestamp/level đầu dòng) và các biểu thức format1..formatN để khớp và gom toàn bộ dòng stack trace vào cùng một trường record."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định biểu thức nhận diện dòng đầu của một sự kiện đa dòng theo format cụ thể ra sao?"
+        knowledge: "Nguyên tắc thiết kế format_firstline: chọn mẫu neo đầu dòng (^) đặc trưng chỉ xuất hiện ở bản ghi mới (như định dạng thời gian chuẩn), loại trừ khả năng khớp nhầm vào dòng thụt lề hoặc từ khóa tiếp nối như Caused by: hay các chuỗi lồng trong thông điệp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra nguy cơ gộp nhầm hai exception khác nhau khi dòng bắt đầu event không được nhận diện chính xác như thế nào?"
+        knowledge: "Rủi ro sai ranh giới trong parser_multiline: nếu format_firstline bỏ sót một biến thể dòng đầu, sự kiện kế tiếp bị xem là phần nối tiếp của sự kiện trước đó, dẫn đến gộp nhầm nhiều lỗi thành một bản ghi lớn, sai event time và làm sai lệch thống kê cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế cơ chế hoàn tất một record multiline khi sự kiện cuối cùng không có dòng mở đầu tiếp theo ra sao?"
+        knowledge: "Cơ chế xả bản ghi cuối cùng theo thời gian chờ: vì parser multiline mặc định đợi dòng mở đầu tiếp theo để đóng sự kiện cũ, cần cấu hình timeout giải phóng bộ đệm (như multiline_flush_interval ở in_tail hoặc flush_interval ở plugin concat) để đẩy sự kiện cuối ra pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích ảnh hưởng của flush timeout đối với việc gộp multiline log và độ trễ xuất event như thế nào?"
+        knowledge: "Sự đánh đổi của ngưỡng flush timeout: đặt timeout quá ngắn dễ cắt đứt một stack trace thành nhiều mảnh khi ứng dụng ghi chậm giữa các dòng; đặt timeout quá dài làm tăng độ trễ quan sát vì bản ghi cuối cùng phải chờ hết thời gian mới được phát đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định giới hạn kích thước record multiline để tránh một exception quá dài làm tăng áp lực bộ nhớ ra sao?"
+        knowledge: "Kiểm soát dung lượng khi ghép dòng: giới hạn số dòng tối đa hoặc dung lượng bộ đệm (như max_lines trong plugin ghép hoặc giới hạn kích thước chunk) để tránh tiêu tốn bộ nhớ quá mức hoặc OOM khi gặp vòng lặp log khổng lồ không có dòng mở đầu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý trường hợp ứng dụng ghi xen kẽ log của nhiều request vào cùng một stream như thế nào?"
+        knowledge: "Giới hạn ghép multiline trên luồng bất đồng bộ ghi xen kẽ: các dòng từ nhiều thread trộn lẫn làm mất tính liên tục vật lý; hướng giải quyết hiệu quả là cấu hình ứng dụng xuất JSON một dòng (escape ký tự xuống dòng) hoặc tách luồng định danh khi ghép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt log đa dòng nguyên bản với các mảnh partial log do container runtime tạo khi một record quá dài ra sao?"
+        knowledge: "Phân biệt hai nguyên nhân chia mảnh: log đa dòng nguyên bản là do ứng dụng chủ động xuống dòng (stack trace); partial log do container runtime tự động ngắt một dòng vượt ngưỡng kích thước (ví dụ 16KB trên Docker hoặc đánh cờ P/F theo chuẩn CRI) thành các mảnh liên tiếp cần nối lại trước khi parse."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá khi nào cần plugin concat hoặc cơ chế ghép partial record thay vì multiline parser như thế nào?"
+        knowledge: "Phạm vi áp dụng của hai cơ chế: parser_multiline gắn trực tiếp ở tầng source đọc văn bản thô; khi cần ghép lại các mảnh đã qua bước bóc lớp vỏ container (như ghép theo cờ partial P/F của CRI hoặc dựa vào trường trong record sau source), cần dùng filter concat hoặc cơ chế ghép ở giai đoạn filter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giữ nguyên các thông tin nhận dạng stream hoặc container khi ghép các mảnh log như thế nào?"
+        knowledge: "Cô lập ngữ cảnh luồng khi ghép mảnh: sử dụng khóa nhận diện luồng (stream_identity_key) theo container, pod hoặc stream (stdout/stderr) trong plugin ghép để ngăn các mảnh từ hai nguồn khác nhau bị nối nhầm và bảo toàn đầy đủ metadata định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra log gồm stack trace có ký tự xuống dòng trong JSON để tránh ghép hai lần ra sao?"
+        knowledge: "Xử lý chuỗi xuống dòng đã escape trong JSON log: khi ứng dụng ghi log JSON trên một dòng vật lý với stack trace chứa \\n, mỗi dòng tệp đã là một sự kiện hoàn chỉnh; cần tránh áp dụng thêm parser_multiline để không khớp nhầm hoặc làm hỏng cú pháp JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm thử multiline parser bằng dữ liệu có exception lồng nhau và log INFO chen giữa như thế nào?"
+        knowledge: "Thiết kế bộ kiểm thử ranh giới multiline: tạo chuỗi mẫu gồm exception có nhiều đoạn Caused by:/suppressed lồng nhau nối tiếp ngay bởi một dòng INFO hợp lệ, xác minh parser gom trọn các nhánh lồng nhau thành một sự kiện và tách đúng ranh giới khi gặp dòng INFO mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích hậu quả của việc gộp sai multiline log lên thứ tự thời gian và khả năng tìm lỗi trong backend ra sao?"
+        knowledge: "Hệ quả dây chuyền khi gộp sai ranh giới: nhiều sự kiện độc lập bị gán chung vào event time của dòng đầu tiên gây sai lệch mốc thời gian thực, làm sai số liệu đếm lỗi theo mức độ log và khiến việc tìm kiếm theo từ khóa trả về bản ghi pha trộn ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế chiến lược fallback khi parser multiline không thể xác định ranh giới event một cách chắc chắn như thế nào?"
+        knowledge: "Cơ chế an toàn khi không rõ ranh giới event: giới hạn độ dài hoặc số dòng tối đa cho một lần ghép kết hợp flush theo timeout để tránh kẹt bộ đệm, đồng thời giữ nguyên nội dung thô hoặc chuyển sang tuyến chẩn đoán riêng thay vì đánh rơi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Filter Plugins: Enrichment, Chuẩn hóa và Redaction"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác biệt giữa filter plugin và match output trong quá trình biến đổi hoặc chuyển tiếp event ra sao?"
+        knowledge: "Phân biệt vai trò trong pipeline Fluentd: <filter> chạy nối tiếp theo thứ tự để chỉnh sửa, làm giàu hoặc lọc bỏ event rồi chuyển tiếp xuống bước sau; <match> là điểm kết thúc của nhánh tag hiện tại để gửi ra đích hoặc định tuyến lại qua copy/relabel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn record_transformer hay cơ chế enrichment khác để thêm metadata ứng dụng theo những tiêu chí nào?"
+        knowledge: "Tiêu chí chọn phương thức enrichment: filter_record_transformer phù hợp cho gán trường tĩnh, biến môi trường, giá trị từ tag/hostname hoặc biến đổi nhẹ (tránh lạm dụng Ruby eval nặng); dùng plugin chuyên dụng như kubernetes_metadata khi cần tra cứu động từ API bên ngoài có cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế filter thêm service name, cluster, namespace và environment mà không ghi đè dữ liệu đáng tin cậy như thế nào?"
+        knowledge: "Nguyên tắc bảo vệ dữ liệu gốc khi bổ sung metadata: tách biệt namespace khóa cho trường hạ tầng (ví dụ meta/kubernetes) với trường do ứng dụng tự ghi, kiểm soát tham số renew_record và ưu tiên thông tin xác thực từ nền tảng thay vì cho phép ghi đè tùy tiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định thuộc tính nào nên lấy từ Kubernetes metadata thay vì tin vào thông tin do ứng dụng gửi ra sao?"
+        knowledge: "Ranh giới tin cậy (trust boundary) của metadata: các thuộc tính định danh hạ tầng như namespace, pod_name, container_name, node_name và labels triển khai nên lấy từ Kubernetes API/kubelet qua plugin enrichment để bảo đảm chính xác và chống giả mạo từ payload ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra tình huống metadata enrichment thất bại vì API Kubernetes không truy cập được như thế nào?"
+        knowledge: "Kịch bản chịu lỗi khi mất kết nối API metadata: xác minh cơ chế cache cục bộ của plugin, bảo đảm sự kiện vẫn đi qua pipeline ở trạng thái thiếu metadata thay vì bị nghẽn hoặc drop toàn bộ, đồng thời theo dõi lỗi kết nối qua log và metric của plugin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá tác động của việc tra cứu metadata cho từng event đến hiệu năng của Fluentd ra sao?"
+        knowledge: "Chi phí hiệu năng của tra cứu metadata: gọi API từ xa theo từng bản ghi sẽ gây tắc nghẽn nghiêm trọng và tạo áp lực lớn lên API server; cần sử dụng bộ nhớ đệm (cache TTL/size phù hợp), đồng bộ qua watch stream và giới hạn số lượng labels/annotations được gắn vào log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt filter grep giữ hoặc loại record theo điều kiện với filter parser trích xuất trường như thế nào?"
+        knowledge: "Chức năng riêng của hai filter: filter_grep dùng quy tắc <regexp>, <exclude>, <and>, <or> để quyết định giữ hay loại bỏ toàn bộ sự kiện; filter_parser giữ nguyên sự kiện nhưng phân tích giá trị của một trường chuỗi để sinh ra các trường có cấu trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế điều kiện bỏ log health check thành công nhưng giữ lại log health check thất bại ra sao?"
+        knowledge: "Cấu hình lọc điều kiện kết hợp trong filter_grep: dùng khối <exclude> kết hợp <and> để chỉ loại trừ các bản ghi đồng thời khớp đường dẫn kiểm tra sức khỏe (như /healthz) và mã trạng thái thành công (2xx), nhằm giữ lại mọi lỗi 4xx/5xx phục vụ theo dõi sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định khi nào nên loại debug log tại ứng dụng thay vì đợi tới filter của Fluentd mới loại bỏ như thế nào?"
+        knowledge: "Nguyên tắc giảm tải sớm tại nguồn: khi log mức DEBUG chiếm lưu lượng lớn, việc hạ mức log ngay trong ứng dụng giúp cắt giảm chi phí CPU serialize, I/O đĩa và tài nguyên parse/filter của Fluentd; chỉ lọc ở Fluentd như biện pháp tạm thời khi chưa thể thay đổi cấu hình ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức nhiều filter theo trình tự parse, normalize, enrich và redact để không phát tán dữ liệu nhạy cảm ra sao?"
+        knowledge: "Trình tự sắp xếp chuẩn của chuỗi <filter>: parse chuỗi thô thành trường có cấu trúc trước, chuẩn hóa tên/kiểu trường, làm giàu metadata rồi thực hiện redact/xóa thông tin nhạy cảm trước khi đi tới routing và output, bảo đảm che đúng trường và không rò rỉ dữ liệu thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích rủi ro khi một filter xóa trường đang được route hoặc output sử dụng như thế nào?"
+        knowledge: "Phụ thuộc dữ liệu giữa các chặng pipeline: sử dụng remove_keys hoặc thay thế record ở bước filter sớm có thể xóa mất trường khóa mà rewrite_tag_filter, khóa phân chia buffer chunk hoặc bộ tạo tên index/topic ở output đang tham chiếu, dẫn đến định tuyến sai hoặc lỗi ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý sự kiện thiếu trường bắt buộc mà không tạo vòng lặp lỗi trong pipeline ra sao?"
+        knowledge: "Phòng ngừa lỗi dây chuyền với record thiếu trường: cấu hình biểu thức biến đổi an toàn trước giá trị nil/thiếu khóa, tránh đẩy lặp lại sự kiện lỗi từ <label @ERROR> quay về pipeline chính, và định tuyến rõ ràng trường hợp thiếu trường sang xử lý mặc định hoặc luồng kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế filter loại bỏ token, password, cookie hoặc thông tin cá nhân khỏi log trước khi output như thế nào?"
+        knowledge: "Chiến lược làm sạch dữ liệu nhạy cảm (PII/secrets) trước khi xuất: dùng remove_keys xóa các trường bí mật đã định danh và kết hợp filter biến đổi/regex thay thế (mask hoặc hash) các mẫu token, mật khẩu, cookie hay thông tin cá nhân trong chuỗi trước khi đẩy vào buffer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt che trường dữ liệu có cấu trúc với redaction trên message tự do và giới hạn của mỗi phương pháp ra sao?"
+        knowledge: "So sánh hai kỹ thuật che dữ liệu: che theo tên trường có cấu trúc nhanh và chính xác nhưng bỏ lọt nếu dữ liệu nhạy cảm nằm trong chuỗi tự do; dùng regex trên message bao phủ được văn bản tự do nhưng tốn CPU, dễ sót biến thể định dạng hoặc che nhầm chuỗi thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra trường hợp secret nằm trong nested JSON hoặc stack trace mà rule redact đơn giản không phát hiện ra như thế nào?"
+        knowledge: "Giới hạn của quy tắc redaction nông ở cấp khóa gốc: bí mật ẩn trong object lồng nhiều tầng, mảng hoặc chuỗi stack trace/SQL sẽ lọt qua nếu chỉ xóa khóa cấp 1; cần kiểm thử bằng dữ liệu lồng sâu và áp dụng xử lý đệ quy hoặc quét mẫu trên chuỗi đã tuần tự hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định cách giảm cardinality của trường nhãn khi routing hoặc indexing log trong backend ra sao?"
+        knowledge: "Kiểm soát cardinality nhãn/từ khóa phân nhóm: không đưa các trường biến thiên vô hạn (như request_id, user_id, UUID, URL chứa tham số động) làm tag, chunk key hay label lập chỉ mục trong backend; thay vào đó giữ ở phần nội dung bản ghi hoặc chuẩn hóa đường dẫn theo mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ chọn cơ chế giữ record gốc ở môi trường thử nghiệm để kiểm chứng transform mà không lưu dữ liệu production nhạy cảm như thế nào?"
+        knowledge: "Cách đối chiếu biến đổi an toàn môi trường: sử dụng tập dữ liệu giả lập hoặc bản ghi đã ẩn danh hóa hoàn toàn PII/secret trên môi trường thử nghiệm, kết hợp plugin copy để ghi song song đầu vào gốc và đầu ra sau filter ra stdout hoặc tệp kiểm thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ đánh giá sự khác nhau giữa loại bỏ record hoàn toàn và chuyển record sang route riêng để điều tra như thế nào?"
+        knowledge: "Tiêu chí chọn giữa loại bỏ và cách ly sự kiện: loại bỏ hoàn toàn (qua filter_grep) phù hợp với nhiễu đã biết chắc chắn để tối ưu chi phí; tách sang tuyến riêng (qua @ERROR hoặc rewrite_tag_filter) cần thiết khi bản ghi sai định dạng hoặc cần lưu vết phục vụ sửa lỗi và kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ tổ chức kiểm thử thứ tự các filter để xác minh trường dữ liệu không bị biến đổi ngoài dự kiến ra sao?"
+        knowledge: "Quy trình kiểm thử chuỗi filter: đưa tập sự kiện mẫu đại diện đi qua toàn bộ chuỗi <filter> theo đúng thứ tự cấu hình thật và kiểm chứng cấu trúc JSON đầu ra ở điểm cuối (hoặc sau từng bước bằng copy/stdout) để phát hiện ghi đè khóa, mất trường hoặc sai kiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tag, Routing, Label và Phân nhánh Fan-out"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả tag được gắn tại source và tác động của tag đến việc chọn route trong Fluentd như thế nào?"
+        knowledge: "Vai trò của tag như khóa định tuyến chính: mỗi <source> gắn chuỗi tag phân đoạn bằng dấu chấm cho mọi sự kiện phát sinh, làm căn cứ để bộ định tuyến so khớp tuần tự với các khối <filter> và chọn đích <match> tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt tag pattern với giá trị một field trong record khi thiết kế đường đi của log ra sao?"
+        knowledge: "Phân biệt định tuyến theo tag và theo trường nội dung: so khớp tag pattern tại <filter>/<match> rất nhanh ở tầng metadata định tuyến; còn điều hướng dựa trên giá trị field bên trong record đòi hỏi lọc hoặc viết lại tag (filter_grep, rewrite_tag_filter) hay tham số động ở output/buffer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế tag naming để tách ứng dụng, mức độ nhạy cảm và môi trường mà không tạo vô số pattern khó quản lý như thế nào?"
+        knowledge: "Quy ước đặt tên tag phân cấp có kiểm soát: chuẩn hóa số lượng và vị trí phân đoạn cố định (ví dụ <env>.<domain>.<app>.<tier>) với tập giá trị hữu hạn để viết wildcard ngắn gọn, tránh đưa giá trị động biến thiên cao như pod_name hay request_id vào chuỗi tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích cách <match> chọn output dựa trên tag và vì sao thứ tự khai báo cần được xem xét?"
+        knowledge: "Cơ chế đánh giá tuyến tính từ trên xuống của <match>: Fluentd đối chiếu tag theo đúng thứ tự khai báo trong cấu hình và dừng tại khối <match> đầu tiên khớp (trừ khi dùng copy hoặc relabel), nên thứ tự sắp xếp quyết định trực tiếp tuyến đích của sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn cách cấu hình một tag match rộng và những tag match đặc biệt để tránh nuốt mất sự kiện như thế nào?"
+        knowledge: "Nguyên tắc sắp xếp pattern từ đặc thù đến tổng quát: đặt các <match> chuyên biệt (như log audit hay error riêng) ở phía trên hoặc cô lập bằng @label, và luôn đặt <match **> dùng làm tuyến mặc định ở vị trí sau cùng để không nuốt nhầm sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt route tới một output với nhu cầu gửi cùng event tới nhiều output bằng plugin copy như thế nào?"
+        knowledge: "Cơ chế nhân bản sự kiện (fan-out) với out_copy: một <match> đơn chỉ dẫn sự kiện tới một output duy nhất; khi cần đẩy đồng thời cùng bản ghi sang nhiều backend (như công cụ tìm kiếm và kho lưu trữ lạnh), cần dùng @type copy chứa các nhánh <store> độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát việc một nhánh output thành công nhưng nhánh khác thất bại trong mô hình fan-out như thế nào?"
+        knowledge: "Cô lập lỗi giữa các nhánh trong out_copy: cấu hình khối <buffer> (ưu tiên file buffer) và chính sách retry/secondary tách riêng bên trong từng <store>, đồng thời lưu ý tham số copy_mode (no_copy hoặc deep) để sự cố ở một đích không làm chặn hoặc hỏng dữ liệu của đích khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định khi nào dùng rewrite_tag_filter để đổi hướng xử lý thay vì sửa một field trong record ra sao?"
+        knowledge: "Chức năng đổi hướng định tuyến của out_rewrite_tag_filter: chỉnh sửa field trong record không làm thay đổi tag hiện tại của sự kiện; khi cần rẽ nhánh luồng xử lý dựa vào giá trị trong payload (như tách sự kiện lỗi hoặc log bảo mật), cần dùng rewrite_tag_filter phát lại sự kiện với tag mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế route riêng cho security log và application log theo yêu cầu retention và quyền truy cập như thế nào?"
+        knowledge: "Kiến trúc tách tuyến theo mức độ nhạy cảm và tuân thủ: phân loại ngay bằng tag hoặc @label riêng để security log đi qua pipeline không bị drop khi quá tải, dùng đường truyền bảo mật riêng và đổ vào backend/index có kiểm soát truy cập chặt cùng thời gian lưu giữ dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ dùng label và relabel để xây dựng pipeline con có trách nhiệm rõ ràng như thế nào?"
+        knowledge: "Thiết kế pipeline mô-đun với <label> và out_relabel: tổ chức các chặng xử lý theo trách nhiệm riêng biệt (như chuẩn hóa nguồn, phân nhánh, xuất đích chung) và chuyển tiếp sự kiện giữa các label bằng relabel, giúp cấu hình mạch lạc và tái sử dụng nhánh output hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phát hiện một cấu hình route tạo vòng lặp gắn lại tag hoặc chuyển qua label lặp vô hạn bằng cách nào?"
+        knowledge: "Phòng ngừa vòng lặp vô tận trong định tuyến: kiểm tra các rule rewrite_tag_filter bảo đảm tag mới tạo ra không khớp lại chính pattern đầu vào của nó (thường đặt tiền tố riêng hoặc chuyển ngay sang @label đích), và rà soát đồ thị chuyển tiếp relabel không tạo chu trình khép kín."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn default route hoặc xử lý unmatched tag để phát hiện log bị thất lạc do cấu hình như thế nào?"
+        knowledge: "Chiến lược bắt sự kiện lọt tuyến (unmatched tags): khai báo khối <match **> ở cuối luồng để đếm số lượng, cảnh báo và lưu tạm các tag chưa được định tuyến, kết hợp theo dõi cảnh báo no patterns matched tag trong nhật ký Fluentd."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra tính đúng đắn của routing khi một service đổi tag sau nâng cấp mà destination không được cập nhật ra sao?"
+        knowledge: "Kỹ thuật phát hiện sai lệch tag sau thay đổi dịch vụ: đối chiếu tag thực tế phát sinh với các pattern <match> hiện có, theo dõi sự tăng đột biến ở nhánh default/unmatched song song với sụt giảm ở destination cũ, và kiểm thử routing trước khi triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế routing theo backend, khu vực hoặc tenant mà không để log của khách hàng này đi vào kho khách hàng khác như thế nào?"
+        knowledge: "Cô lập định tuyến đa tenant/khu vực: gắn định danh tenant từ nguồn hạ tầng đáng tin cậy (như namespace hoặc source riêng) vào tag/@label thay vì tin trường tự khai trong log, tách khối <match>/<store> riêng biệt cho từng tenant và kiểm thử không rò rỉ chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt route theo điều kiện trong record với route hoàn toàn dựa trên tag theo khả năng cấu hình ra sao?"
+        knowledge: "Đánh đổi giữa định tuyến tĩnh theo tag và định tuyến động theo record: route theo tag cho cấu hình rõ ràng, tốc độ khớp cao và dễ kiểm toán; route theo nội dung record linh hoạt khi nguồn dùng chung tag nhưng tốn chi phí đánh giá biểu thức và dễ phát sinh lỗi vòng lặp hoặc thiếu trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ kiểm chứng event được gửi đúng một hoặc nhiều đích theo chủ đích bằng phương án test nào?"
+        knowledge: "Phương án kiểm chứng định tuyến: thay thế hoặc gắn kèm đích kiểm thử (out_file, out_stdout hoặc mock endpoint) cho từng tuyến output, gửi bộ sự kiện đại diện đủ biến thể tag và field điều kiện rồi đối chiếu chính xác số lượng và nội dung nhận được tại từng đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Buffer, Chunk Lifecycle và Chống Mất Dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích buffer trong Fluentd làm gì khi output plugin gửi dữ liệu đến backend chậm hơn tốc độ nhận ra sao?"
+        knowledge: "Vai trò bộ đệm tách rời tốc độ (decoupling) của <buffer>: tạm lưu các event thành những khối chunk có cấu trúc để hấp thụ xung nhịp ghi hoặc lúc backend chậm/gián đoạn, đồng thời gom lô (batching) theo kích thước hoặc thời gian giúp tối ưu hiệu năng ghi ra đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt buffer memory và file về tốc độ, độ bền và hành vi khi tiến trình restart như thế nào?"
+        knowledge: "So sánh hai cơ chế lưu trữ buffer: memory đạt tốc độ truy xuất nhanh trong RAM nhưng mọi chunk chưa flush sẽ mất khi tiến trình dừng đột ngột; file ghi dữ liệu xuống đĩa nên bảo toàn được chunk tồn đọng qua lần khởi động lại và chịu tải backlog lớn hơn, đổi lại phụ thuộc I/O đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn file buffer cho pipeline quan trọng theo các yêu cầu dung lượng ổ đĩa và khả năng phục hồi nào?"
+        knowledge: "Tiêu chí quy hoạch file buffer cho dữ liệu trọng yếu: xác định total_limit_size dựa trên lưu lượng đỉnh nhân với thời gian gián đoạn tối đa cần chịu đựng (cộng dung lượng dự phòng của đĩa), bảo đảm IOPS đĩa đáp ứng và gán đường dẫn path riêng biệt cho mỗi output theo @id."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định buffer path phải được lưu ở đâu trong Docker hoặc Kubernetes để không mất khi container thay thế ra sao?"
+        knowledge: "Yêu cầu lưu trữ bền vững cho thư mục buffer trong container: ánh xạ path của file buffer ra volume ngoài vòng đời container (PersistentVolume với StatefulSet/Deployment aggregator hoặc hostPath chuyên biệt với DaemonSet), tránh đặt trên filesystem tạm của container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt staging chunk và queued chunk trong vòng đời ghi, flush và retry của Fluentd như thế nào?"
+        knowledge: "Hai giai đoạn trong vòng đời chunk của <buffer>: sự kiện mới được ghi nối tiếp vào staging chunk đang mở; khi chạm giới hạn chunk_limit_size hoặc hết hạn flush (flush_interval/timekey), chunk chuyển thành queued chunk bất biến nằm trong hàng đợi để flush thread gửi ra output hoặc retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích chunk key ảnh hưởng đến cách phân nhóm event theo tag, thời gian hoặc trường dữ liệu như thế nào?"
+        knowledge: "Cơ chế phân vùng của chunk key (time, tag hoặc tên trường): các sự kiện có cùng tổ hợp giá trị chunk key được gom chung vào một staging chunk, giúp output có thể dùng trực tiếp giá trị khóa đó (như tạo tên index theo ngày hoặc topic theo tag) cho cả lô khi flush."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ cân nhắc rủi ro tạo quá nhiều buffer chunk khi dùng một field có cardinality cao làm chunk key ra sao?"
+        knowledge: "Hậu quả của chunk key biến thiên vô hạn (như request_id, user_id): làm bùng nổ số lượng staging chunk mở đồng thời, dẫn đến cạn kiệt file descriptor, tăng mạnh tiêu tốn bộ nhớ metadata, phân mảnh I/O đĩa và tạo hàng loạt request flush nhỏ gây nghẽn backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn chunk_limit_size và total_limit_size dựa trên lưu lượng, backend throughput và dung lượng còn trống như thế nào?"
+        knowledge: "Nguyên tắc định cỡ tham số giới hạn buffer: chọn chunk_limit_size nhỏ hơn giới hạn payload tối đa của backend và tối ưu cho batching, đồng thời giữ tổng total_limit_size của mọi output nằm an toàn dưới dung lượng đĩa hoặc RAM thực tế dành cho Fluentd."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích hậu quả của việc buffer đầy khi output vẫn không thể gửi dữ liệu ra sao?"
+        knowledge: "Hành vi khi tổng dung lượng chunk chạm ngưỡng total_limit_size: Fluentd không thể tiếp nhận thêm chunk mới và kích hoạt overflow_action tương ứng, dẫn tới chặn luồng đầu vào gây backpressure hoặc loại bỏ dữ liệu/bắn ngoại lệ tùy chính sách đã cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn overflow_action theo mục tiêu ưu tiên bảo toàn dữ liệu hay khả dụng của pipeline bằng tiêu chí nào?"
+        knowledge: "Tiêu chí chọn overflow_action khi tràn buffer: dùng block khi ưu tiên chống mất dữ liệu (chấp nhận dồn áp lực ngược lại đầu vào); dùng drop_oldest_chunk khi ưu tiên giữ pipeline thông suốt cho log mới nhất; dùng throw_exception để giao luồng xử lý cho cơ chế bắt lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Trong điều kiện nào việc chặn đầu vào khi buffer đầy có thể gây backpressure lên ứng dụng hoặc agent upstream?"
+        knowledge: "Cơ chế lan truyền backpressure khi dùng overflow_action block: tiến trình ghi buffer bị chặn làm tắc thread tiếp nhận của input (in_forward, in_http, in_tail), khiến các forwarder phía trước đầy buffer theo dây chuyền hoặc làm chậm ứng dụng nếu gửi log đồng bộ qua mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế flush mode và flush interval để cân bằng độ trễ log với số lần ghi ra backend ra sao?"
+        knowledge: "Điều chỉnh flush_mode (default, lazy, interval, immediate) và flush_interval: khoảng flush ngắn giúp log xuất hiện gần thời gian thực nhưng tạo nhiều request nhỏ; khoảng flush dài hơn (hoặc kết hợp chunk_limit_size lớn) giúp gom lô lớn, giảm số lần ghi và áp lực index cho backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá tác động của flush_thread_count đến throughput, CPU và số kết nối với backend như thế nào?"
+        knowledge: "Ảnh hưởng của tham số flush_thread_count: tăng số luồng giúp đẩy nhiều queued chunk song song để tăng throughput giải phóng hàng đợi, nhưng đồng thời tăng tải CPU nén/tuần tự hóa, mở nhiều kết nối đồng thời dễ gây nghẽn backend và không còn giữ thứ tự giữa các chunk."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt timekey, timekey_wait và timekey_use_utc trong cấu hình chunk theo thời gian như thế nào?"
+        knowledge: "Ba tham số điều khiển chunk theo thời gian: timekey xác định độ dài cửa sổ phân tách chunk (như theo phút hoặc giờ); timekey_wait quy định khoảng chờ thêm sau khi hết cửa sổ để đón log trễ trước khi flush; timekey_use_utc chuẩn hóa mốc thời gian theo UTC thay vì giờ hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân tích hành vi log đến muộn khi buffer được chia theo cửa sổ thời gian cố định như thế nào?"
+        knowledge: "Cơ chế xử lý sự kiện đến muộn (late-arriving events) theo timekey: nếu đến trong thời hạn timekey_wait, sự kiện được ghép vào đúng chunk cửa sổ cũ; nếu đến sau khi chunk cửa sổ cũ đã flush, Fluentd mở lại một chunk mới cho cửa sổ thời gian cũ đó và flush bổ sung sau chu kỳ chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ lựa chọn giới hạn số chunk đồng thời và cấu hình flush phù hợp khi mỗi phút nhận hàng triệu event như thế nào?"
+        knowledge: "Tối ưu buffer cho lưu lượng rất lớn: đặt chunk_limit_size đủ lớn để tránh xoay vòng chunk quá dày, kiểm soát chunk_limit_records phù hợp khả năng nhận của backend, tăng flush_thread_count tương xứng năng lực đích và tránh dùng chunk key có cardinality cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ theo dõi các chỉ số queued chunks, buffer bytes và flush errors để nhận biết nghẽn trước khi mất dữ liệu như thế nào?"
+        knowledge: "Bộ chỉ số cảnh báo sớm nghẽn buffer: theo dõi tốc độ tăng của số lượng queued chunks (buffer_queue_length), tỷ lệ dung lượng buffer đang dùng so với total_limit_size, cùng số lần flush thất bại và retry để can thiệp trước khi chạm ngưỡng overflow."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ kiểm thử khả năng phục hồi của file buffer khi Fluentd bị kill trong lúc chunk đang được ghi ra sao?"
+        knowledge: "Phương pháp kiểm thử chịu lỗi của file buffer: làm chậm hoặc ngắt tạm backend đích để tích lũy cả staging và queued chunks trên đĩa, gửi tín hiệu dừng đột ngột (SIGKILL) vào tiến trình Fluentd, sau đó khởi động lại và đối chiếu việc nạp lại các chunk trên đĩa để gửi trọn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ đánh giá tác động của ổ đĩa chậm, đầy hoặc quyền truy cập sai lên file buffer như thế nào?"
+        knowledge: "Rủi ro hạ tầng đĩa đối với file buffer: I/O đĩa chậm làm nghẽn trực tiếp luồng ghi staging chunk kéo theo giảm thông lượng thu thập; đầy đĩa khiến không thể ghi chunk mới và có nguy cơ làm gián đoạn tiến trình; sai quyền ghi khiến plugin buffer không thể khởi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ thiết kế quy trình kiểm tra và xử lý file buffer tồn đọng mà không xóa dữ liệu chưa được gửi như thế nào?"
+        knowledge: "Quy trình xử lý an toàn backlog file buffer: định vị thư mục buffer theo @id, cô lập và kiểm tra nguyên nhân không flush được (đích mất kết nối hay chunk chứa bản ghi lỗi schema), khắc phục sự cố đích hoặc chuyển chunk sang phiên bản xử lý/tái phát phù hợp thay vì xóa bỏ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Retry, Secondary Failover và Bảo đảm Giao nhận"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cơ chế retry của Fluentd khi output tạm thời thất bại và sự khác biệt giữa lỗi tạm thời với lỗi không thể phục hồi như thế nào?"
+        knowledge: "Cơ chế xử lý lỗi ở output của Fluentd: lỗi tạm thời (mất mạng, timeout, 503) giữ lại chunk trong hàng đợi để thử lại theo lịch retry; ngược lại, lỗi không thể phục hồi (UnrecoverableError như payload sai vĩnh viễn) bỏ qua retry và chuyển sang <secondary> hoặc loại bỏ để không làm tắc toàn bộ queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn retry backoff và giới hạn thời gian retry để tránh dồn tải lên backend vừa phục hồi ra sao?"
+        knowledge: "Điều chỉnh nhịp thử lại qua retry_type (exponential_backoff so với periodic), retry_wait, retry_max_interval và retry_timeout/retry_max_times: giãn thời gian chờ theo cấp số nhân có trần trên để bảo vệ backend vừa hồi phục khỏi bão kết nối và tránh giữ chunk vô thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích tác động của retry jitter khi hàng trăm Fluentd agent cùng kết nối trở lại backend như thế nào?"
+        knowledge: "Hiệu ứng thundering herd khi nhiều agent đồng loạt retry tại cùng một mốc thời gian: kích hoạt retry_randomize để thêm độ lệch ngẫu nhiên (jitter) vào chu kỳ chờ giúp dàn đều lưu lượng kết nối lại, ngăn backend bị đánh sập lần hai ngay khi vừa khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định khi nào retry vô hạn có thể dẫn đến đầy đĩa và cần một chiến lược xử lý khác ra sao?"
+        knowledge: "Rủi ro của retry_forever true khi đích gián đoạn kéo dài hoặc từ chối vĩnh viễn: các chunk không flush được tích tụ liên tục làm chạm ngưỡng total_limit_size hoặc chiếm cạn dung lượng đĩa hệ thống; cần giới hạn retry_timeout kết hợp đẩy sang kho dự phòng <secondary> hoặc chính sách overflow rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá lợi ích và giới hạn của secondary output khi destination chính không thể nhận dữ liệu như thế nào?"
+        knowledge: "Vai trò và giới hạn của khối <secondary>: giúp giải phóng hàng đợi chính và lưu giữ dữ liệu sang nơi an toàn (như secondary_file hoặc object storage) khi hết hạn retry hoặc gặp UnrecoverableError, nhưng dữ liệu dự phòng không tự động phát lại về đích chính mà cần quy trình replay thủ công hoặc tự động hóa riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế đường dự phòng ghi log ra file hoặc object storage khi backend tìm kiếm bị gián đoạn ra sao?"
+        knowledge: "Thiết kế nhánh dự phòng failover khi backend chính ngừng hoạt động: khai báo <secondary> ghi dữ liệu ra đĩa cục bộ (secondary_file) hoặc object storage với tên tệp chứa thời gian/chunk id và nén gzip, đi kèm cảnh báo giám sát dung lượng dự phòng và kịch bản đọc phát lại sau khi đích phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt lỗi parse không phục hồi được với lỗi kết nối output có thể retry trong đường xử lý event như thế nào?"
+        knowledge: "Phân tầng xử lý lỗi trong Fluentd: lỗi parse hay cấu trúc bản ghi hỏng phát sinh ở source/filter được chuyển sang <label @ERROR> (vì thử lại cũng vẫn lỗi); lỗi mạng, timeout hay quá tải từ phía đích xảy ra lúc flush tại output và thuộc phạm vi cơ chế retry của <buffer>."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý các record không thể gửi do schema không tương thích mà không làm kẹt toàn bộ buffer ra sao?"
+        knowledge: "Xử lý bản ghi độc hại (poison pill) trong batch chunk: khi một record sai kiểu trường khiến backend từ chối cả chunk, cần nhận diện lỗi không thể retry để đẩy sang <secondary>/dead-letter thay vì lặp vô hạn làm kẹt các bản ghi hợp lệ xếp sau trong cùng hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Vì sao cơ chế at-least-once có thể tạo bản ghi trùng khi backend đã nhận dữ liệu nhưng Fluentd không nhận được xác nhận?"
+        knowledge: "Bản chất ngữ nghĩa at-least-once trong truyền thông phân tán: khi backend đã xử lý xong lô dữ liệu nhưng phản hồi xác nhận (ACK/HTTP 200) bị mất hoặc timeout trên mạng, Fluentd xem lần gửi thất bại và phát lại toàn bộ chunk ở lần retry sau, gây trùng lặp bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá các bảo đảm giao nhận thực tế của Fluentd và từng output plugin dựa trên những điều kiện nào?"
+        knowledge: "Các yếu tố quyết định độ tin cậy giao nhận đầu-cuối: nguồn đọc có pos_file bền vững, output dùng file buffer trên volume ổn định, chính sách overflow_action không drop âm thầm, giao thức output hỗ trợ xác nhận ack tường minh và xử lý shutdown đúng cách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế deduplication ở downstream dựa trên event ID hoặc khóa phù hợp khi retry làm gửi trùng như thế nào?"
+        knowledge: "Chiến lược chống trùng lặp (idempotency) ở backend: sinh trường định danh duy nhất cho mỗi sự kiện ngay tại ứng dụng hoặc bằng plugin tạo hash/UUID trước khi vào buffer, để backend (như dùng làm document _id trong Elasticsearch hoặc khóa loại trùng ở consumer) ghi đè an toàn khi nhận lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm thử tình huống backend trả lỗi 429 hoặc 503 để xác minh hành vi retry và backlog như thế nào?"
+        knowledge: "Kịch bản kiểm thử phản hồi quá tải từ backend: dùng mock server trả về mã HTTP 429 hoặc 503 liên tiếp trong lúc gửi log, theo dõi khoảng giãn cách backoff, jitter và tăng trưởng queued chunks trên đĩa, sau đó chuyển mock về 200 OK để kiểm tra khả năng xả bù đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân tích nguy cơ giữ file buffer quá lâu khiến dữ liệu cũ được gửi lại sau khi retention hoặc schema backend thay đổi ra sao?"
+        knowledge: "Hệ quả của backlog tồn đọng quá hạn lâu ngày: khi dữ liệu cũ được gửi bù sau thời gian dài, timestamp sự kiện có thể nằm ngoài chính sách retention (bị xóa hoặc từ chối ghi) hoặc mang schema cũ xung đột với mapping mới của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định cách phân biệt log bị mất ở source, bị bỏ bởi filter và đang chờ trong buffer khi số lượng event giảm như thế nào?"
+        knowledge: "Phương pháp khoanh vùng thất thoát dữ liệu theo từng chặng: đối chiếu số dòng đọc tại input (và pos_file), số bản ghi bị loại bởi filter hoặc chuyển vào @ERROR, dung lượng tồn trong buffer_queue_length và số lượng write_count/write_errors ở output để xác định đúng điểm mất hoặc trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ lập kịch bản mất kết nối output dài hơn dung lượng buffer dự kiến để đo giới hạn chịu lỗi như thế nào?"
+        knowledge: "Bài kiểm thử quá ngưỡng chịu tải (soak/overflow test): duy trì lưu lượng đầu vào ổn định trong khi ngắt hoàn toàn backend vượt quá thời gian lấp đầy total_limit_size, đo thời điểm chạm ngưỡng, xác minh hành vi overflow_action/secondary và tác động lên tài nguyên hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Output Plugins, Tối ưu Gửi và Đích Lưu trữ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò output plugin trong việc biến event Fluentd thành định dạng backend nhận được ra sao?"
+        knowledge: "Vai trò ở chặng xuất dữ liệu của output plugin: lấy từng chunk từ <buffer>, dùng <format> để tuần tự hóa record sang giao thức/định dạng backend yêu cầu (như NDJSON bulk, JSON, CSV, MessagePack) và thực thi gửi theo lô kèm quản lý xác thực và kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn output tới hệ thống tìm kiếm, message broker hay object storage theo nhu cầu truy vấn và độ bền như thế nào?"
+        knowledge: "Tiêu chí lựa chọn đích lưu trữ: dùng hệ thống tìm kiếm (Elasticsearch/OpenSearch/Loki) cho tra cứu và phân tích gần thời gian thực; dùng message broker (Kafka) để đệm phân tán và chia sẻ cho nhiều consumer; dùng object storage (S3/GCS) cho lưu trữ dài hạn chi phí thấp và kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế mapping tên index, topic hoặc object key từ tag và metadata mà không tạo phân mảnh lưu trữ quá mức ra sao?"
+        knowledge: "Nguyên tắc ánh xạ tên đích động bằng placeholder (${tag}, thời gian, trường metadata): chỉ dựa trên các thuộc tính có cardinality thấp và hạt thời gian hợp lý (theo ngày hoặc giờ tùy lưu lượng) để tránh tạo quá nhiều shard/index nhỏ hoặc hàng loạt object kích thước bé."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định điều kiện nào cần nén, batch hoặc giới hạn kích thước gửi trên mỗi lần flush để cải thiện throughput như thế nào?"
+        knowledge: "Kỹ thuật tối ưu truyền tải tại output: kích hoạt nén (gzip) khi băng thông mạng hạn chế hoặc ghi object storage, đồng thời điều chỉnh kích thước lô (chunk_limit_size, chunk_limit_records) nằm trong giới hạn payload tối ưu của API đích để giảm chi phí handshake và tránh lỗi quá khổ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra quyền ghi, TLS và thông tin xác thực khi output không kết nối được backend bằng những bước nào?"
+        knowledge: "Các bước chẩn đoán lỗi kết nối/ủy quyền ở output: xác minh phân giải DNS và thông tuyến TCP từ node/Pod chạy Fluentd, kiểm tra chứng chỉ CA/mTLS và tính hợp lệ tên miền, đối chiếu thông tin xác thực (token/IAM role) và quyền ghi cụ thể trên index, topic hay bucket đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý secret cho output plugin bằng cơ chế cấu hình bảo mật thay vì đưa trực tiếp vào repository ra sao?"
+        knowledge: "Bảo mật thông tin nhạy cảm trong cấu hình output: tách mật khẩu, API key và shared_key ra khỏi mã nguồn cấu hình trên Git, nạp qua biến môi trường (\"#{ENV['...']}\") lấy từ Kubernetes Secrets/Vault hoặc mount tệp chứng chỉ ở chế độ chỉ đọc với quyền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá nguy cơ để plugin debug hoặc log lỗi output in ra nội dung record nhạy cảm như thế nào?"
+        knowledge: "Rủi ro lộ lọt thông tin từ nhật ký nội bộ của Fluentd: bật log_level debug/trace, dùng out_stdout hoặc ghi chi tiết bản ghi khi output lỗi có thể in nguyên payload chứa PII/token ra stdout của collector và bị chính pipeline log thu thập lại; cần kiểm soát mức log và ẩn trường nhạy cảm sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt sai định dạng payload ở output với dữ liệu nguồn sai khi backend từ chối ingest ra sao?"
+        knowledge: "Cách cô lập nguyên nhân bị từ chối ghi (HTTP 400/reject): đối chiếu thông báo lỗi của backend với payload xuất ra từ <format> (kiểm tra lỗi cấu trúc giao thức bulk của plugin hay lỗi xung đột kiểu trường/schema từ dữ liệu nguồn) bằng việc ghi thử chunk mẫu ra tệp kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xây dựng quy trình chuyển đổi backend đích mà không bỏ sót log hoặc đẩy trùng quá nhiều event như thế nào?"
+        knowledge: "Quy trình chuyển dịch (migration) backend an toàn: dùng out_copy ghi song song cả đích cũ và đích mới trong giai đoạn kiểm chứng để đối soát đầy đủ và schema, sau khi xác nhận ổn định mới chuyển hẳn sang đích mới và xả cạn các file buffer tồn của nhánh cũ trước khi gỡ bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định cách xác minh dữ liệu đã có ở backend sau một đợt flush mà không chỉ dựa vào trạng thái process còn chạy?"
+        knowledge: "Kiểm chứng giao nhận thực tế vượt trên trạng thái tiến trình: kết hợp theo dõi metric write_count/write_errors và biến động queued chunks của Fluentd, kiểm tra lỗi từng phần trong phản hồi bulk của backend và truy vấn đối chiếu sự hiện diện của bản ghi canary ở kho đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt khả năng tra cứu log trong backend với tính đầy đủ dữ liệu đã được Fluentd chuyển đến như thế nào?"
+        knowledge: "Phân biệt quá trình vận chuyển với khả năng hiển thị truy vấn: dữ liệu đã được Fluentd gửi thành công vẫn có thể chưa xuất hiện khi tìm kiếm do độ trễ refresh/index của backend, pipeline ingest phía backend lọc bỏ, lệch múi giờ event time ngoài khoảng lọc hoặc giới hạn quyền xem index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Vận hành Fluentd trên Docker và Kubernetes"
+    questions:
+      - index: 0
+        question: "Bạn sẽ triển khai Fluentd dưới dạng DaemonSet trên Kubernetes trong những điều kiện nào?"
+        knowledge: "Điều kiện áp dụng mô hình node-level DaemonSet: cần thu thập tập trung log stdout/stderr của mọi container từ tệp runtime trên tất cả các node mà không phải sửa từng Pod ứng dụng gắn sidecar, trừ trường hợp node đặc thù cần loại trừ hoặc yêu cầu cô lập hạ tầng riêng theo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt vai trò của Fluentd DaemonSet trên node với Fluentd Deployment làm aggregator như thế nào?"
+        knowledge: "Phân công trách nhiệm kiến trúc hai tầng trong Kubernetes: DaemonSet trên từng node tập trung tail log cục bộ, gắn metadata nhẹ và forward đi; Deployment/StatefulSet làm aggregator nhận qua in_forward để xử lý parsing/enrichment nặng, đệm file buffer lớn và điều phối kết nối tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế hostPath mount cho log container và position file theo yêu cầu bảo mật, quyền truy cập và độ bền ra sao?"
+        knowledge: "Thiết kế mount hostPath cho DaemonSet: gắn thư mục log runtime (/var/log/pods, /var/log/containers và đích symlink nếu có) ở chế độ readOnly: true để tránh sửa đổi ngoài ý muốn; gắn riêng một thư mục cục bộ cho pos_file và file buffer với quyền ghi để bảo toàn trạng thái qua các lần restart Pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định các quyền RBAC cần thiết cho Kubernetes metadata enrichment mà không cấp quyền quá rộng như thế nào?"
+        knowledge: "Nguyên tắc least privilege cho RBAC của plugin kubernetes_metadata: chỉ cấp quyền get, list, watch trên tài nguyên tối thiểu là pods và namespaces (thêm nodes nếu cần nhãn node), tránh cấp quyền đọc secrets/configmaps hoặc quyền ghi trên cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý thay đổi vị trí log của container runtime hoặc cấu trúc CRI log khi nâng cấp Kubernetes ra sao?"
+        knowledge: "Quản trị tương thích khi chuyển đổi runtime (Docker sang containerd/CRI-O): cập nhật path theo cấu trúc /var/log/pods thay vì dựa vào đường dẫn riêng của Docker, chuyển parser sang định dạng CRI (timestamp, stream, cờ partial P/F, message) và cấu hình ghép mảnh partial trước khi parse payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá ảnh hưởng của việc ứng dụng ghi JSON qua stdout so với log đa dòng tới cách cấu hình parser như thế nào?"
+        knowledge: "Tác động của định dạng stdout ứng dụng tới tầng parser container: log JSON một dòng chỉ cần bóc lớp vỏ runtime rồi parse JSON trực tiếp với chi phí thấp; log văn bản đa dòng cần ghép các mảnh partial của CRI trước rồi mới áp dụng quy tắc nhận diện dòng mở đầu multiline theo từng định dạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt log của Pod đang chạy, Pod vừa bị xóa và file log cũ sau node rotation khi thu thập ra sao?"
+        knowledge: "Vòng đời tệp log trên node Kubernetes: Pod đang chạy ghi vào file active; khi Pod bị xóa, runtime/kubelet dọn dẹp symlink và file (cần rotate_wait đủ để đọc nốt phần cuối); các file đã nén hoặc xoay vòng cũ cần loại trừ bằng exclude_path để tránh đọc lại hoặc chiếm file descriptor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế resource requests và limits cho Fluentd DaemonSet để tránh ảnh hưởng workload trên node như thế nào?"
+        knowledge: "Hoạch định CPU/memory requests và limits cho node agent: đặt requests bảo đảm không bị thiếu tài nguyên khi node tải cao, thiết lập limits hợp lý dựa trên số worker, cache metadata và kích thước buffer để tránh OOMKilled hoặc giành CPU của ứng dụng, đồng thời dùng file buffer giảm tải RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích hậu quả khi Fluentd bị OOMKilled trong lúc file buffer hoặc position file chưa đồng bộ như thế nào?"
+        knowledge: "Hậu quả của OOMKilled đột ngột: kernel chấm dứt tiến trình ngay lập tức khiến các sự kiện nằm trong bộ đệm RAM chưa kịp xả xuống đĩa bị mất, đồng thời pos_file chưa kịp cập nhật offset mới nhất sẽ làm Fluentd đọc lại một đoạn log từ mốc đã lưu gần nhất khi Pod khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định vì sao một số node không thu được log sau khi DaemonSet rollout bằng các phép kiểm tra nào?"
+        knowledge: "Quy trình khoanh vùng sự cố thiếu log theo node: kiểm tra trạng thái Pod DaemonSet trên node (taints/tolerations, nodeSelector, tài nguyên node), xác minh đường dẫn hostPath và quyền đọc log runtime thực tế tại node đó, và kiểm tra log nội bộ của Pod Fluentd xem có lỗi parser hoặc chặn mạng outbound."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ tổ chức rolling update Fluentd trên cluster nhiều node để giảm khoảng trống thu thập như thế nào?"
+        knowledge: "Chiến lược rolling update an toàn cho DaemonSet: cấu hình RollingUpdate với maxUnavailable kiểm soát được, đảm bảo terminationGracePeriodSeconds đủ thời gian flush, kết hợp lưu bền vững pos_file và file buffer trên hostPath để Pod mới nối tiếp đúng offset và gửi bù chunk tồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn persistent volume hoặc cách lưu buffer khác cho Fluentd aggregator trong Kubernetes ra sao?"
+        knowledge: "Lưu trữ bền vững cho Fluentd aggregator: ưu tiên triển khai dưới dạng StatefulSet gắn PersistentVolume (SSD/IOPS đáp ứng) thay cho emptyDir trên Deployment thông thường, để bảo toàn file buffer tồn đọng khi Pod bị di chuyển sang node khác, kết hợp phân tải đa replica qua Forward."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra kết nối giữa Fluentd agent và aggregator khi NetworkPolicy hoặc service discovery thay đổi như thế nào?"
+        knowledge: "Kiểm tra liên thông mạng và cân bằng tải agent-aggregator: xác nhận phân giải DNS nội bộ (cân nhắc Headless Service hoặc kết nối tái lập định kỳ tránh lệch tải sticky TCP của ClusterIP), kiểm tra quy tắc egress/ingress của NetworkPolicy và bắt tay TLS trên cổng Forward."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ đánh giá vai trò của readiness và liveness probe đối với Fluentd khi backend output tạm thời gián đoạn ra sao?"
+        knowledge: "Thiết kế probe hợp lý tránh restart dây chuyền: livenessProbe chỉ nên kiểm tra tiến trình/endpoint monitor nội bộ còn phản hồi (không phụ thuộc trạng thái backend ngoài để tránh kubelet kill Fluentd lúc đang giữ buffer); readinessProbe ở aggregator có thể dùng để ngừng nhận thêm tải mới khi quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế graceful shutdown để flush hoặc giữ lại buffer khi Pod Fluentd bị kết thúc như thế nào?"
+        knowledge: "Cơ chế tắt tiến trình an toàn khi nhận SIGTERM: cấu hình terminationGracePeriodSeconds đủ dài, đảm bảo Fluentd nhận tín hiệu trực tiếp để ngừng nhận event mới, cập nhật pos_file và flush hoặc đóng an toàn các chunk vào file buffer bền vững trước khi hết hạn chuyển sang SIGKILL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xử lý yêu cầu cấu hình reload khi cần thay parser hoặc route mà không làm mất các event đang chờ như thế nào?"
+        knowledge: "Quy trình cập nhật cấu hình an toàn dữ liệu: kiểm tra cấu hình mới bằng --dry-run trước khi phát hành, sử dụng cơ chế reload hoặc rolling restart tuần tự trên nền tảng pos_file và file buffer bền vững để bảo toàn các chunk đang chờ xử lý qua quá trình chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ triển khai Fluentd trong Docker Compose để thực hành tail file, parsing và gửi log ra backend bằng những bước nào?"
+        knowledge: "Kiến trúc bài thực hành Docker Compose: tạo service ứng dụng ghi log ra volume dùng chung, cấu hình container Fluentd mount read-only volume log nguồn, mount volume riêng cho cấu hình fluent.conf, pos_file và file buffer, cài sẵn plugin qua image tùy chỉnh và kết nối qua network nội bộ tới backend đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ phân biệt các thư mục trong container cần lưu bền vững với dữ liệu tạm có thể bỏ khi restart ra sao?"
+        knowledge: "Phân loại vòng đời lưu trữ thư mục container Fluentd: vị trí lưu pos_file, thư mục file buffer và secondary failover bắt buộc phải gắn volume bền vững; tệp cấu hình nạp tĩnh qua ConfigMap/mount chỉ đọc; các tệp tạm hệ điều hành hoặc bộ nhớ đệm runtime không chứa trạng thái offset có thể để ephemeral."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ xác định cách cô lập Fluentd của các tenant trong Kubernetes nếu có yêu cầu lưu log riêng ra sao?"
+        knowledge: "Các cấp độ cô lập đa tenant trên Kubernetes: từ phân tách pipeline logic theo namespace qua @label và chứng thực đích riêng trên DaemonSet chung, đến triển khai DaemonSet/aggregator tách biệt theo node pool (taints/nodeSelector) với RBAC, NetworkPolicy và buffer volume độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ bảo đảm Fluentd chỉ đọc file và API cần thiết theo nguyên tắc least privilege như thế nào?"
+        knowledge: "Thực thi nguyên tắc đặc quyền tối thiểu: chỉ mount read-only đúng thư mục log cần thiết thay vì toàn bộ host, giới hạn RBAC chỉ đọc pods/namespaces, loại bỏ Linux capabilities dư thừa và chạy tiến trình với user ít quyền nhất phù hợp quyền đọc tệp runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ phân tích rủi ro khi cho Fluentd chạy quyền root hoặc mount toàn bộ filesystem của node ra sao?"
+        knowledge: "Nguy cơ bảo mật khi chạy privileged/root và mount rộng filesystem host: nếu cấu hình hoặc plugin bị khai thác, kẻ tấn công có thể đọc bí mật/token của mọi container và hệ thống trên node, ghi sửa tệp cấu hình host hoặc leo thang đặc quyền chiếm quyền kiểm soát toàn bộ node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ xây dựng kịch bản kiểm tra một Pod khởi động lại liên tục nhưng các log trước khi restart vẫn được thu thập như thế nào?"
+        knowledge: "Kịch bản kiểm thử thu thập log từ CrashLoopBackOff Pod: cho Pod mẫu in chuỗi bản ghi đánh số thứ tự rồi thoát nhanh lặp lại, kiểm tra việc runtime giữ file log container trước khi dọn, xác nhận in_tail đọc trọn các dòng cuối cùng trước lúc thoát và đối chiếu đủ số thứ tự tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Giám sát Hiệu năng, Tối ưu và Chẩn đoán Sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn các metric nội bộ và log nào của Fluentd cần giám sát liên tục trong production?"
+        knowledge: "Bộ tín hiệu giám sát cốt lõi cho Fluentd production: lưu lượng vào/ra (emit_records, write_count), độ bão hòa buffer (buffer_queue_length, buffer_total_queued_size), lỗi và retry (retry_count, write_errors, rollback_count), tài nguyên tiến trình (CPU, RAM, file descriptors) và nhật ký nội bộ (@FLUENT_LOG, @ERROR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả cách dùng monitor_agent hoặc endpoint metric để xem trạng thái buffer, input và output ra sao?"
+        knowledge: "Cơ chế thu thập chỉ số nội quan (introspection) của Fluentd: bật input in_monitor_agent để truy vấn trạng thái JSON qua HTTP hoặc tích hợp endpoint Prometheus để theo dõi chi tiết theo từng plugin @id về số chunk đang stage/queue, dung lượng bộ đệm, retry và tốc độ phát sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt lưu lượng event vào, số event được filter và lượng event xuất thành công khi đánh giá pipeline như thế nào?"
+        knowledge: "Phân tích cân bằng lưu lượng qua các chặng: emit_records ở input biểu thị tổng dữ liệu đọc vào; độ chênh qua bước filter_grep và nhánh @ERROR thể hiện lượng lọc nhiễu hợp lệ hay lỗi cấu trúc; write_count không kèm write_errors/rollback xác nhận dữ liệu đã ghi thành công ra đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế dashboard đo input rate, output rate, queued chunks, retry count và buffer usage như thế nào?"
+        knowledge: "Thiết kế dashboard giám sát pipeline theo tốc độ và độ bão hòa: đặt biểu đồ so sánh trực tiếp tốc độ vào (input rate) với tốc độ xuất (output rate), biểu đồ xu hướng buffer_queue_length và tỷ lệ phần trăm dung lượng buffer so với total_limit_size theo từng @id, kèm bảng theo dõi retry_count và write_errors."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định các dấu hiệu output đang chậm hơn input từ xu hướng kích thước queue và độ trễ ingest ra sao?"
+        knowledge: "Nhận diện sớm tình trạng nghẽn đầu ra: input rate duy trì cao hơn output flush rate, số lượng queued chunks và buffer_total_queued_size tăng liên tục không tự giảm, thời gian thực thi mỗi đợt flush tăng lên và khoảng cách giữa event time với thời điểm dữ liệu xuất hiện ở backend ngày càng lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đo end-to-end lag từ event time ở ứng dụng đến lúc log có thể truy vấn trong backend như thế nào?"
+        knowledge: "Phương pháp đo độ trễ đầu-cuối (end-to-end lag): đối chiếu event time gốc từ ứng dụng với dấu thời gian lúc backend lưu trữ/lập chỉ mục (sau khi bảo đảm đồng bộ NTP giữa các máy chủ), kết hợp phát bản ghi canary theo chu kỳ để đo thời gian thực tế tới lúc truy vấn được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt trễ do parser multiline đang đợi hoàn tất event với trễ do buffer chưa flush ra sao?"
+        knowledge: "Khoanh vùng nguồn gốc độ trễ theo tầng xử lý: trễ do ghép multiline phát sinh trước khi tạo event hoàn chỉnh (thường giới hạn ở mức multiline_flush_interval cho sự kiện cuối chưa có dòng mở đầu tiếp theo); trễ do buffer biểu hiện ở sự kiện đã vào staging/queued chunk chờ hết flush_interval, timekey_wait hoặc kẹt retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ sử dụng những số liệu nào để tìm plugin hoặc stage tiêu tốn CPU lớn nhất trong Fluentd?"
+        knowledge: "Cách xác định điểm nghẽn CPU trong tiến trình Fluentd: theo dõi tải CPU từng worker process, đối chiếu lưu lượng xử lý và số lượng filter/regex trên mỗi luồng qua monitor_agent, kết hợp chạy kiểm thử cô lập tắt từng filter nặng (như parser_regexp phức tạp hoặc Ruby eval) hoặc profiling tiến trình Ruby."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích nguyên nhân memory tăng khi số tag hoặc chunk key có nhiều giá trị không kiểm soát như thế nào?"
+        knowledge: "Cơ chế tiêu thụ bộ nhớ tăng vọt do cardinality cao: mỗi giá trị tag mới hoặc tổ hợp chunk_key riêng biệt buộc Fluentd khởi tạo và duy trì cấu trúc quản lý chunk/bộ đệm tương ứng trong bộ nhớ; khi khóa có độ biến thiên vô hạn (như UUID, request_id), bộ nhớ tiến trình phình to liên tục dẫn tới OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định một regex parser kém hiệu năng gây nghẽn thông lượng bằng thử nghiệm nào?"
+        knowledge: "Bài kiểm thử benchmark cô lập hiệu năng regex: tách mẫu parser_regexp nghi vấn chạy trên tập dữ liệu log thực tế (bao gồm các dòng dài hoặc không khớp dễ gây backtracking) với đầu ra giả lập out_null, đo thông lượng bản ghi/giây và mức CPU để so sánh với biểu thức tối ưu hơn hoặc JSON parser."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ quyết định tăng số worker hay phân tán lưu lượng qua nhiều aggregator theo các giới hạn tài nguyên nào?"
+        knowledge: "Tiêu chí chọn mở rộng dọc (workers) hay mở rộng ngang (aggregator replicas): tăng workers khi một node còn dư nhân CPU/RAM và mọi plugin đều hỗ trợ multi-worker để vượt giới hạn đơn tiến trình Ruby; phân tán sang nhiều aggregator khi chạm ngưỡng CPU, băng thông mạng hoặc IOPS đĩa của một node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá ảnh hưởng của mức log nội bộ Fluentd tới chi phí và khả năng chẩn đoán chính Fluentd như thế nào?"
+        knowledge: "Cân bằng mức độ chi tiết của log hệ thống Fluentd (log_level): mức debug/trace hỗ trợ sâu khi điều tra lỗi parser hoặc giao thức nhưng sinh lượng log khổng lồ tốn chi phí lưu trữ và dễ làm lộ nội dung bản ghi; production nên giữ mức info/warn và chỉ bật @log_level debug cục bộ cho plugin cần kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế alert khi file buffer sắp đầy hoặc retry diễn ra kéo dài nhưng log vẫn có vẻ được nhận bình thường như thế nào?"
+        knowledge: "Thiết kế cảnh báo sớm cho tình trạng suy giảm ngầm: không chờ đến lúc mất dữ liệu mới báo động mà đặt ngưỡng cảnh báo theo tỷ lệ dung lượng buffer đang dùng (so với total_limit_size), xu hướng tăng liên tục của buffer_queue_length và thời gian retry_count duy trì khác 0 kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ đặt ngưỡng cảnh báo sự chênh lệch giữa đầu vào và đầu ra dựa trên tốc độ lọc hợp lệ và yêu cầu giao nhận như thế nào?"
+        knowledge: "Thiết lập cảnh báo dựa trên cân bằng đầu-cuối: tính lưu lượng đầu ra kỳ vọng sau khi trừ đi tỷ lệ lọc hợp lệ đã đo (filter_grep/lỗi @ERROR) và tính tới độ trễ cửa sổ flush bình thường, chỉ kích hoạt cảnh báo khi độ lệch vượt biên sai số SLA trong nhiều chu kỳ liên tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt sự cố Fluentd không đọc được log với ứng dụng thật sự ngừng tạo log như thế nào?"
+        knowledge: "Cách phân biệt lỗi collector hay nguồn ứng dụng im lặng: kiểm tra trực tiếp thời gian sửa đổi (mtime) và kích thước tệp log gốc trên host, đối chiếu offset trong pos_file, kiểm tra lỗi quyền đọc/giới hạn file descriptor của Fluentd và xem các nguồn log khác trên cùng node có còn hoạt động không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ kiểm tra vị trí lỗi khi log không xuất hiện trong backend từ source path, parser, tag, route, buffer đến output như thế nào?"
+        knowledge: "Quy trình khoanh vùng sự cố dọc theo chuỗi pipeline: kiểm tra tệp nguồn khớp path và tiến độ pos_file tại source; rà lỗi parser tại @ERROR; kiểm chứng tag khớp đúng <filter>/<match>; kiểm tra chunk tồn đọng trong thư mục buffer; và xác minh mã lỗi kết nối/quyền ghi ở output."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân tích tình huống log ở một node bị mất sau log rotation nhưng các node khác vẫn thu thập bình thường ra sao?"
+        knowledge: "Điều tra sự cố xoay vòng log cục bộ trên một node: đối chiếu cấu hình logrotate trên node lỗi (có dùng copytruncate hoặc xóa file cũ nhanh hơn rotate_wait không), kiểm tra tình trạng đầy đĩa hoặc hỏng pos_file cục bộ, tham số refresh_interval và giới hạn file descriptor trên node đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xác định nguyên nhân log bị nhân đôi sau khi thay đổi pos_file, tail source hoặc số replica như thế nào?"
+        knowledge: "Các cơ chế dễ gây đọc trùng dữ liệu khi thay đổi cấu hình thu thập: đặt đường dẫn pos_file mới kết hợp read_from_head true khiến đọc lại toàn bộ tệp cũ, hai <source> hoặc hai replica Pod cùng tail một tập tệp, hay khởi động lại container mà pos_file không được lưu bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ chẩn đoán một stack trace Java bị tách thành nhiều record trong backend bằng những kiểm tra nào?"
+        knowledge: "Các điểm kiểm tra khi log đa dòng bị xé lẻ: xác minh biểu thức format_firstline có khớp đúng định dạng dòng đầu thực tế của ứng dụng Java, kiểm tra container runtime có cắt mảnh partial (cờ P/F trong CRI) chưa được ghép trước khi parse không, và đánh giá multiline_flush_interval có quá ngắn không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xử lý tình huống Fluentd báo parse error tăng đột ngột sau khi ứng dụng đổi định dạng timestamp như thế nào?"
+        knowledge: "Hướng xử lý sự cố vỡ parser do đổi timestamp: bảo đảm bản ghi lỗi được giữ lại qua @ERROR hoặc fallback để không mất log, đối chiếu chuỗi thời gian mới với time_format hiện tại, cập nhật cấu hình parser (dùng multi_format nếu cần hỗ trợ cả cũ và mới khi rollout) và kiểm thử trước khi áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ phân biệt lỗi SSL handshake đến output với lỗi xác thực hoặc quyền ghi ở backend ra sao?"
+        knowledge: "Phân tách tầng lỗi kết nối tại output: lỗi SSL/TLS handshake phát sinh ở lớp vận chuyển trước khi gửi dữ liệu ứng dụng (như sai CA, chứng chỉ hết hạn, lệch SAN/CN hoặc cipher); lỗi xác thực và quyền ghi thể hiện qua mã phản hồi từ tầng ứng dụng backend (như HTTP 401, 403 hoặc lỗi từ chối token/role)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ xác định nguyên nhân file buffer vẫn tăng dù backend có khả năng ghi và network latency thấp như thế nào?"
+        knowledge: "Nguyên nhân tắc nghẽn nội tại khiến buffer phình dù đích khỏe: flush_thread_count quá thấp không kịp xả theo tốc độ vào, flush_interval/timekey_wait cấu hình quá dài, chunk_limit_size vượt ngưỡng payload bị backend từ chối lặp lại, hoặc tiến trình Fluentd nghẽn CPU do nén và tuần tự hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ kiểm tra rủi ro của việc cấu hình filter loại bỏ nhầm security log trước khi điều tra sự cố ra sao?"
+        knowledge: "Rà soát an toàn khi áp dụng filter loại trừ (filter_grep): kiểm tra phạm vi tag pattern của filter bảo đảm không áp dụng nhầm lên nhánh security/audit log, cô lập luồng log bảo mật bằng @label riêng từ đầu vào và chạy thử quy tắc lọc trên bộ mẫu chứa cả log nhiễu lẫn sự kiện bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Kiểm thử Pipeline, Rollout An toàn và Nghiệm thu Production"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng bộ dữ liệu test cho log JSON, access log, log malformed và stack trace nhiều dòng như thế nào?"
+        knowledge: "Nguyên tắc thiết kế tập mẫu kiểm thử đại diện (golden dataset): bao gồm JSON chuẩn với nested object/Unicode/ký tự thoát, access log có URI/user-agent chứa khoảng trắng, dòng malformed thiếu trường hoặc sai định dạng, và stack trace đa dòng có dòng INFO xen kẽ ngay sau để kiểm thử đủ mọi trường hợp biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế phép thử unit hoặc integration cho parser và route bằng event đầu vào và đầu ra kỳ vọng ra sao?"
+        knowledge: "Cách tự động hóa kiểm thử cấu hình Fluentd: nạp cấu hình thực tế trong môi trường cô lập, bơm sự kiện mẫu cố định (qua in_dummy/in_tail hoặc fluent-cat) và đối chiếu snapshot JSON kết quả cùng tag đầu ra (qua out_file/out_stdout) với cấu trúc và kiểu dữ liệu kỳ vọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác minh tag routing đến đúng destination trong kịch bản nhiều service và môi trường bằng cách nào?"
+        knowledge: "Kiểm chứng ma trận định tuyến đa dịch vụ: lập bảng ánh xạ kỳ vọng từ từng (dịch vụ, môi trường, loại log) tới tag và destination, chạy bộ test bơm lần lượt từng mẫu qua cấu hình đầy đủ với output giả lập tách riêng theo đích để bảo đảm khớp đúng nhánh và không rò rỉ chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chạy thử cấu hình Fluentd với backend giả để kiểm tra buffer, retry và failover mà không đụng dữ liệu production như thế nào?"
+        knowledge: "Thiết lập môi trường sandbox kiểm thử chịu lỗi: triển khai Fluentd cùng mock HTTP/Forward server có thể giả lập chậm trễ hoặc mã lỗi 429/503/ngắt kết nối, phát tải giả bằng in_dummy để kiểm chứng cơ chế tích lũy file buffer, retry backoff và failover sang <secondary> hoàn toàn tách khỏi production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm thử khả năng phục hồi log sau khi kill Fluentd và khởi động lại với file buffer còn nguyên như thế nào?"
+        knowledge: "Kịch bản kiểm thử crash recovery với chuỗi đánh số: bơm các sự kiện đánh số thứ tự liên tục trong khi chặn output để tạo backlog trên file buffer, chấm dứt tiến trình đột ngột bằng SIGKILL, khởi động lại Fluentd giữ nguyên volume buffer/pos_file rồi mở lại đích để kiểm chứng tính liên tục dãy số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế thử nghiệm mất kết nối aggregator để đo số event bị mất, bị trùng và thời gian phục hồi ra sao?"
+        knowledge: "Bài kiểm thử gián đoạn tầng aggregator đầu-cuối: phát luồng sự kiện có ID duy nhất từ agent qua aggregator tới backend, cô lập mạng aggregator trong khoảng thời gian định trước để buffer phía agent tích lũy, khôi phục kết nối và đo tỷ lệ mất, tỷ lệ trùng lặp cùng thời gian xả hết backlog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định cách đo tác động tài nguyên của parser và filter lên Pod Fluentd khi log volume tăng gấp nhiều lần như thế nào?"
+        knowledge: "Phương pháp kiểm thử tải (load/stress test) cho collector: tăng dần tốc độ phát sự kiện giả qua cấu hình parser và filter thật (mức 2x, 5x, 10x lưu lượng bình thường), đo mức tiêu thụ CPU, RSS memory, thời gian flush và điểm nghẽn thông lượng để chốt resource limits và số worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm thử redaction bằng dữ liệu giả chứa token, email và thông tin nhạy cảm trong log nhiều dòng ra sao?"
+        knowledge: "Kiểm thử xác minh che dữ liệu nhạy cảm: chuẩn bị tập dữ liệu giả lập chứa token, mật khẩu, cookie, email phân bố ở cả trường JSON cấp gốc, nested object, chuỗi message và stack trace đa dòng; chạy qua pipeline và quét tự động kết quả xuất ra để bảo đảm không còn chuỗi bí mật nguyên vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ so sánh tổng event ở nguồn và ở backend để đánh giá tính đầy đủ mà vẫn xét đến filter, retry và log rotation như thế nào?"
+        knowledge: "Phương pháp đối soát toàn vẹn (reconciliation) đầu-cuối: đối chiếu tổng bản ghi phát sinh tại nguồn (kể cả qua các file xoay vòng) sau khi trừ chính xác số lượng đã bị filter loại hợp lệ và lỗi ghi nhận ở @ERROR, đồng thời khử trùng lặp do retry bằng event ID trước khi so với số đếm tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức quy trình review plugin và nâng cấp phiên bản Fluentd để tránh cấu hình không tương thích ra sao?"
+        knowledge: "Quản trị quy trình nâng cấp an toàn: cố định phiên bản Ruby, Fluentd và từng plugin trong Dockerfile/lockfile; rà soát changelog tìm breaking changes về tham số cấu hình hoặc định dạng buffer; chạy kiểm tra --dry-run và regression test trên staging trước khi nâng cấp từng phần lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá rủi ro bảo mật và nguồn cung plugin bên thứ ba trước khi cài thêm vào image Fluentd như thế nào?"
+        knowledge: "Đánh giá an toàn chuỗi cung ứng plugin ngoài: ưu tiên plugin chính thức hoặc được duy trì ổn định, kiểm tra mã nguồn, lịch sử phát hành, các gem phụ thuộc và lỗ hổng CVE đã biết, đồng thời build image nội bộ kiểm soát chữ ký và quét bảo mật định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế rollout canary cho cấu hình parser hoặc output mới và tiêu chí rollback khi pipeline chậm đi như thế nào?"
+        knowledge: "Chiến lược phát hành canary có ngưỡng hoàn nguyên: áp dụng cấu hình mới trước trên một nhóm nhỏ node hoặc namespace thử nghiệm, giám sát chặt parse error, buffer_queue_length, CPU/RAM và độ trễ ingest; đặt tiêu chí rollback ngay nếu backlog tăng liên tục hoặc có dấu hiệu rơi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lưu lại bằng chứng kiểm thử và thay đổi cấu hình Fluentd nhằm phục vụ điều tra lỗi vận hành như thế nào?"
+        knowledge: "Lưu vết thay đổi và kiểm chứng cấu hình: quản lý toàn bộ tệp cấu hình qua Git Pull Request kèm mô tả thay đổi, lưu trữ log kiểm tra --dry-run và kết quả integration/load test trong CI artifact, đồng thời gắn mã phiên bản cấu hình/image vào nhật ký khởi động và metric vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế runbook cho tình huống buffer đầy, retry liên tục hoặc log mất sau restart gồm những bước xác minh nào?"
+        knowledge: "Cấu trúc runbook ứng phó sự cố Fluentd: bắt đầu bằng kiểm tra metric buffer/retry và log nội bộ để khoanh vùng (lỗi kết nối đích, lỗi schema bản ghi, đầy đĩa hay mất pos_file), hướng dẫn cách giải tỏa nghẽn an toàn không xóa mù chunk buffer, và danh sách kiểm tra xác nhận phục hồi đầu-cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá các tiêu chí nghiệm thu về tính đầy đủ, độ trễ, bảo mật, khả năng phục hồi và chi phí trước khi đưa pipeline Fluentd vào production như thế nào?"
+        knowledge: "Khung tiêu chí nghiệm thu sẵn sàng production: chứng minh tính đầy đủ qua các kịch bản rotation/restart/gián đoạn đích, đạt SLA độ trễ ingest p95/p99, tuân thủ bảo mật (TLS, least privilege, redaction), kiểm chứng khả năng phục hồi (backoff, jitter, secondary) và đạt giới hạn chi phí CPU/RAM/lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

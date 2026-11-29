@@ -1,0 +1,463 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân loại, Thiết kế, Entropy và Quản lý Sở hữu Secret"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc ứng dụng, làm thế nào để phân biệt secret với cấu hình thông thường và dữ liệu nhạy cảm khác?"
+        knowledge: "Cần hiểu bản chất phân loại thông tin: cấu hình thông thường (config) điều chỉnh hành vi không đòi hỏi bảo mật truy cập cao; dữ liệu nhạy cảm (PII/PCI) cần bảo vệ quyền riêng tư khi lưu trữ/truyền tải; còn secret là vật chứng thực hoặc bí mật mật mã (API key, mật khẩu DB, signing key, client secret) cho phép giành quyền truy cập hoặc giả mạo danh tính, đòi hỏi tách khỏi mã nguồn, mã hóa chuyên biệt và xoay vòng định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những trường thông tin nào nên có trong một inventory tập trung để theo dõi secret và các hệ thống đang sử dụng chúng?"
+        knowledge: "Nắm các metadata cốt lõi của một secret registry: định danh logic/path, loại credential, chủ sở hữu kỹ thuật và nghiệp vụ, môi trường (dev/staging/prod), danh sách workload/dịch vụ tiêu thụ (consumer mapping), phạm vi quyền được cấp, ngày tạo, lịch rotation gần nhất/tiếp theo và trạng thái thu hồi mà không lưu giá trị bí mật thô trong bảng kiểm kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết lập và duy trì trách nhiệm sở hữu secret như thế nào khi ứng dụng, nhóm phụ trách hoặc mục đích sử dụng thay đổi?"
+        knowledge: "Áp dụng nguyên tắc gắn chủ sở hữu rõ ràng (ownership accountability) theo nhóm/dịch vụ thay vì cá nhân đơn lẻ: bắt buộc khai báo owner metadata ngay khi khởi tạo secret, tích hợp cập nhật chủ sở hữu vào quy trình bàn giao dịch vụ/chuyển giao nhân sự và rà soát tái chứng nhận định kỳ để xử lý các secret mồ côi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Quy trình tạo API key hoặc token cần sử dụng nguồn entropy và bộ sinh số ngẫu nhiên mật mã như thế nào để tránh giá trị dễ đoán, thiên lệch hoặc bị tái sử dụng?"
+        knowledge: "Vận dụng bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG) lấy seed từ nguồn entropy chuẩn của hệ điều hành hoặc phần cứng thay vì PRNG thông thường hay timestamp; bảo đảm độ dài bit ngẫu nhiên đủ lớn, không dùng phép chia lấy dư gây thiên lệch phân bố (modulo bias) và kiểm tra tính duy nhất trước khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi thiết kế API key, vì sao nên tách public identifier khỏi secret value và giới hạn phạm vi quyền của key?"
+        knowledge: "Hiểu lợi ích của cấu trúc hai phần (key prefix/ID công khai + secret token): public identifier giúp tra cứu nhanh, ghi log chẩn đoán, tìm kiếm rò rỉ (secret scanning qua prefix đặc trưng) và xác định owner mà không cần lộ phần bí mật; đồng thời chỉ lưu giá trị băm của phần secret phía máy chủ và giới hạn scope tối thiểu để thu hẹp bán kính ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào để xác định scope, audience và thời hạn hợp lý cho một credential dùng giữa các dịch vụ?"
+        knowledge: "Áp dụng nguyên lý Least Privilege và giảm cửa sổ phơi nhiễm cho service-to-service credentials: giới hạn scope tới đúng tài nguyên và hành động (read/write cụ thể), ràng buộc audience (aud) khớp với dịch vụ tiếp nhận để chống tái sử dụng chéo dịch vụ, và đặt TTL ngắn nhất phù hợp với vòng đời tác vụ hoặc chu kỳ làm mới tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá entropy và độ dài cần thiết của secret dựa trên mô hình đe dọa và khả năng dò đoán như thế nào?"
+        knowledge: "Phân biệt mô hình tấn công trực tuyến (online brute-force bị giới hạn bởi rate limit/lockout) với tấn công ngoại tuyến (offline cracking/guessing vào bản băm hoặc token tự chứa): API key và bearer token phải có tối thiểu 128–256 bit entropy thực tế để chống dò đoán bất kể tốc độ thử của kẻ tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những rủi ro nào xuất hiện khi secret được gửi qua email, chat hoặc ticket, và quy trình chia sẻ an toàn nên được tổ chức ra sao?"
+        knowledge: "Nhận diện nguy cơ tồn lưu lâu dài không kiểm soát của email/chat/ticket (lịch sử tìm kiếm, backup, đồng bộ đa thiết bị, người đọc ngoài phạm vi). Quy trình an toàn cần dùng kênh cấp phát qua secret manager có phân quyền, cơ chế chia sẻ một lần tự hủy (one-time secret link) kèm xác thực danh tính hoặc phân tách kênh xác nhận, và xoay vòng ngay sau khi bàn giao ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc Secret Manager, Mã hóa Lưu trữ và Backup"
+    questions:
+      - index: 0
+        question: "Secret manager tập trung giúp giảm những vấn đề nào so với việc lưu secret trong file cấu hình của từng ứng dụng?"
+        knowledge: "Hiểu các điểm yếu của tệp cấu hình phân tán (nguy cơ commit nhầm lên Git, khó đồng bộ khi xoay vòng, thiếu kiểm soát truy cập chi tiết và không có audit log truy xuất). Secret manager tập trung giải quyết bằng mã hóa tại chỗ, phân quyền theo danh tính workload, cấp phát động/rotation tự động và lưu vết toàn bộ lượt đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh dịch vụ secret manager do cloud cung cấp với giải pháp tự vận hành dựa trên tiêu chí nào?"
+        knowledge: "Đánh giá trên các tiêu chí: độ phức tạp vận hành (quản lý cụm, unseal, vá lỗi, HA/DR), mức độ kiểm soát khóa/dữ liệu và khả năng tránh phụ thuộc nhà cung cấp (multi-cloud/on-prem), hỗ trợ dynamic secrets và PKI tích hợp, chi phí theo số lượng secret/API call và yêu cầu tuân thủ pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Kiến trúc secret manager cần đáp ứng những yêu cầu nào về tính sẵn sàng, khả năng mở rộng và phục hồi khi lỗi?"
+        knowledge: "Nắm yêu cầu hạ tầng cho thành phần lõi cấp phát bí mật: triển khai đa vùng/Availability Zone (active-standby hoặc Raft quorum) để tránh điểm lỗi đơn, khả năng chịu tải đọc cao qua replication/read replicas hoặc cache an toàn phía client, cơ chế auto-unseal đáng tin cậy qua KMS/HSM và kịch bản khôi phục khi mất quorum."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào để bảo vệ secret khi lưu trữ bằng mã hóa envelope và phân tách trách nhiệm giữa các khóa?"
+        knowledge: "Nắm cơ chế Envelope Encryption trong secret manager: mỗi bản ghi secret hoặc nhóm dữ liệu được mã hóa bằng Data Encryption Key (DEK) sử dụng thuật toán AEAD, sau đó DEK được bọc (wrap) bởi Key Encryption Key (KEK) hoặc root key lưu trong KMS/HSM; việc tách lớp giúp xoay vòng KEK nhanh và bảo vệ secret ngay cả khi sao chép tệp dữ liệu lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Data Encryption Key và Key Encryption Key có vai trò khác nhau như thế nào trong kiến trúc quản lý secret?"
+        knowledge: "Phân biệt hai tầng khóa: DEK dùng trực tiếp để mã hóa và giải mã payload bí mật với hiệu năng cao; KEK (thường đặt trong KMS/HSM và không xuất bản rõ) chỉ dùng để mã hóa/giải mã DEK, kiểm soát quyền truy cập ở tầng quản trị và cho phép thu hồi/xoay vòng lớp bảo vệ mà không cần mã hóa lại ngay toàn bộ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt rotation của khóa mã hóa trong KMS với rotation của secret ứng dụng như thế nào?"
+        knowledge: "Hiểu rõ sự khác nhau: xoay vòng khóa KMS (KEK) thay đổi vật liệu mật mã dùng để bọc/bảo vệ dữ liệu lưu trữ trong secret manager nhưng giá trị mật khẩu/API key bên trong không đổi; ngược lại, xoay vòng secret ứng dụng tạo giá trị credential mới trên hệ thống đích (DB, nhà cung cấp API) và cập nhật phiên bản mới vào secret manager để giảm tác động nếu credential từng bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi nào nên sử dụng HSM hoặc khóa riêng không thể export thay vì lưu private key dưới dạng secret thông thường?"
+        knowledge: "Phân biệt bảo vệ dữ liệu tĩnh với bảo vệ khóa thực thi mật mã tối mật: với Root CA, khóa ký phát hành phần mềm/artifact hoặc khóa gốc bảo vệ tiền/thanh toán, cần dùng HSM hoặc khóa non-exportable để mọi phép ký/giải mã diễn ra bên trong ranh giới phần cứng, bảo đảm ngay cả ứng dụng hay quản trị viên được phép gọi cũng không trích xuất được bản rõ private key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế mã hóa, kiểm soát truy cập và kiểm tra tính toàn vẹn cho bản sao lưu của secret manager ra sao?"
+        knowledge: "Bảo vệ backup secret manager theo nguyên tắc ngang bằng hoặc cao hơn hệ thống chính: giữ nguyên trạng thái đã mã hóa của kho lưu trữ và bảo vệ khóa giải mã/recovery key tách biệt bằng KMS/quorum; giới hạn nghiêm ngặt quyền truy cập tệp backup (immutable/offsite storage), kiểm tra chữ ký/checksum và diễn tập khôi phục định kỳ để xác minh tính toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xác thực Workload, Phân quyền và Danh tính Dịch vụ"
+    questions:
+      - index: 0
+        question: "Làm thế nào để secret manager xác thực danh tính workload trước khi cấp phát secret?"
+        knowledge: "Nắm cơ chế xác thực dựa trên nền tảng hạ tầng (platform attestation): thay vì mật khẩu cố định, workload trình bằng chứng định danh do môi trường chạy cấp (token IAM/cloud metadata, Kubernetes ServiceAccount JWT, chứng chỉ SPIFFE mTLS hoặc TLS client cert) để secret manager xác minh với bộ cấp phát tin cậy trước khi cấp token phiên truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ áp dụng RBAC hoặc ABAC để giới hạn ai và workload nào được đọc, ghi, rotate hoặc revoke từng nhóm secret như thế nào?"
+        knowledge: "Áp dụng phân quyền chi tiết theo hành động và phạm vi đường dẫn (path/prefix): tách biệt quyền quản trị/ghi/xoay vòng khỏi quyền chỉ đọc của workload tiêu thụ (RBAC), kết hợp thuộc tính ngữ cảnh như môi trường, namespace, tag chủ sở hữu hoặc dải mạng nguồn (ABAC) để từ chối mặc định mọi truy cập ngoài phạm vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Vì sao nên phân tách namespace, path hoặc project của secret theo ứng dụng và môi trường triển khai?"
+        knowledge: "Hiểu nguyên lý cô lập ranh giới (blast-radius containment): tách cấu trúc lưu trữ theo ứng dụng/đội ngũ và môi trường (dev, staging, prod) giúp đơn giản hóa việc viết policy chính xác, ngăn dịch vụ môi trường thử nghiệm đọc nhầm secret production và tránh xung đột tên hoặc ghi đè cấu hình giữa các nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Workload identity giúp giảm rủi ro gì so với việc nhúng credential dài hạn vào cấu hình dịch vụ?"
+        knowledge: "Nhận diện lợi ích của workload identity: loại bỏ bài toán quản lý và rò rỉ static secrets trong tệp cấu hình, CI/CD hay image; tự động gắn danh tính với vòng đời thực thể chạy (pod/VM), cấp chứng thực ngắn hạn tự xoay vòng và thu hồi tức thì khi workload ngừng hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế xác thực workload bằng OIDC federation hoặc cloud identity để cấp credential ngắn hạn ra sao?"
+        knowledge: "Hiểu luồng OIDC Workload Identity Federation: workload nhận JWT ngắn hạn được ký bởi OIDC issuer của nền tảng chạy (như K8s hoặc CI runner) với các claim định danh (sub, aud, repository/namespace); workload gửi JWT này tới secret manager hoặc cloud STS để kiểm tra chữ ký/claim và đổi lấy token/credential tạm thời có TTL ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Trong một hệ thống mới khởi động, làm thế nào để bootstrap quyền truy cập secret mà không tạo vòng phụ thuộc credential?"
+        knowledge: "Giải quyết bài toán Secret Zero (chicken-and-egg problem): dựa vào nguồn tin cậy của hạ tầng nền (cloud instance identity document, TPM/hardware attestation, Kubernetes API token hoặc quá trình auto-unseal qua KMS) hoặc dùng cơ chế bàn giao tách biệt (response wrapping/one-time bootstrap token gắn với danh tính máy đích) thay vì để mật khẩu tĩnh khởi đầu trên đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những rủi ro nào phát sinh từ service account key tĩnh và cách chuyển dần sang danh tính workload ngắn hạn là gì?"
+        knowledge: "Nắm rủi ro của JSON/API key tĩnh cho service account (không tự hết hạn, dễ bị sao chép và lạm dụng ngoài hạ tầng nội bộ). Lộ trình chuyển đổi gồm kiểm kê key đang dùng qua audit log, bật xác thực workload identity/OIDC song song cho từng dịch vụ, kiểm thử không còn lưu lượng dùng key cũ rồi mới vô hiệu hóa và xóa key tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Dynamic Secrets, Caching và Bảo vệ Secret Tại Runtime"
+    questions:
+      - index: 0
+        question: "Dynamic secrets cho cơ sở dữ liệu hoạt động như thế nào và trong trường hợp nào chúng có lợi hơn credential dùng chung?"
+        knowledge: "Hiểu cơ chế sinh credential tức thời (just-in-time): khi workload yêu cầu, secret manager dùng tài khoản gốc có quyền quản trị kết nối vào DB tạo tài khoản/mật khẩu riêng duy nhất gắn với lease/TTL và trả về cho phiên làm việc đó. Giải pháp này vượt trội credential dùng chung nhờ tách biệt truy vết theo từng instance workload, tự hết hạn và thu hồi độc lập mà không ảnh hưởng instance khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quản lý lease, TTL, gia hạn và tự động thu hồi dynamic credential như thế nào?"
+        knowledge: "Nắm vòng đời lease của dynamic secret: thiết lập TTL mặc định vừa đủ cho tác vụ và giới hạn max TTL tối đa; tiến trình agent/client chủ động gọi gia hạn (renew) định kỳ trước khi hết hạn; khi vượt max TTL, lease hết hạn không gia hạn hoặc nhận lệnh revoke chủ động, secret manager tự động chạy câu lệnh xóa/thu hồi user trên hệ thống đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi ứng dụng cache secret để giảm độ trễ, làm thế nào để giới hạn thời gian lưu và xử lý khi secret bị thu hồi?"
+        knowledge: "Cân bằng giữa hiệu năng và tính mới của bí mật: chỉ cache trong bộ nhớ RAM (không ghi ra đĩa) với TTL ngắn phù hợp rủi ro; thiết kế cơ chế làm mới chủ động khi nhận lỗi xác thực (401/auth failure refresh-on-error) hoặc nhận sự kiện thu hồi/cập nhật phiên bản mới, đồng thời tách cache theo ngữ cảnh dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Secret có thể còn tồn tại ở những vị trí nào trong bộ nhớ, dump, swap hoặc crash report của tiến trình?"
+        knowledge: "Nhận diện các bề mặt rò rỉ tại runtime hệ điều hành: heap/stack của tiến trình chưa được xóa sau khi dùng, tệp core dump khi ứng dụng crash, vùng nhớ swap trên đĩa, tệp tạm trong /tmp hoặc biến môi trường đọc được qua /proc/<pid>/environ. Cần tắt core dump/swap cho vùng nhạy cảm, giới hạn quyền đọc procfs và rút ngắn vòng đời biến trong RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh việc inject secret qua environment variable, file mount và sidecar theo rủi ro vận hành nào?"
+        knowledge: "Đánh giá ba phương thức truyền bí mật vào ứng dụng: environment variable đơn giản nhưng dễ lộ qua procfs, crash log hoặc tiến trình con và không thể cập nhật nóng không restart; file mount trên tmpfs/RAM hỗ trợ cập nhật file tự động và cô lập quyền đọc theo file; sidecar/agent xử lý trực tiếp lấy-gia hạn lease và đẩy qua IPC/localhost giúp ứng dụng ít chạm vào secret tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào để ngăn secret xuất hiện trong application log, trace, metric label và thông báo lỗi?"
+        knowledge: "Áp dụng kiểm soát vệ sinh dữ liệu quan sát (observability hygiene): không truyền secret qua URL query string hay metric tag, không serialize toàn bộ đối tượng cấu hình/header khi ghi log, dùng bộ lọc che giấu (log scrubbing/redaction) theo pattern và tên trường chuẩn ở tầng logger/collector, và trả thông báo lỗi chung không kèm giá trị tham số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo vệ Secret Trong CI/CD và Infrastructure as Code"
+    questions:
+      - index: 0
+        question: "Pipeline CI/CD nên lấy secret ở thời điểm nào và giới hạn quyền của job build hoặc deploy ra sao?"
+        knowledge: "Áp dụng nguyên tắc Just-in-Time Secret Injection và tách quyền theo giai đoạn pipeline: không nạp secret triển khai vào bước compile/test thông thường; chỉ lấy secret ngắn hạn (tốt nhất qua OIDC federation) ngay tại job/environment deploy cần thiết với điều kiện ràng buộc branch/tag được bảo vệ hoặc phê duyệt thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ bảo vệ secret khi workflow chạy từ pull request không đáng tin cậy hoặc mã nguồn do bên ngoài đóng góp như thế nào?"
+        knowledge: "Hiểu mối đe dọa chạy mã không tin cậy trên CI runner (forked PRs có thể sửa script build để in hoặc gửi secret ra ngoài): chặn hoàn toàn quyền truy cập production/deploy secrets và OIDC role nhạy cảm đối với pull request từ fork; tách workflow kiểm tra mã công khai khỏi workflow chạy với ngữ cảnh bảo mật đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những bề mặt nào trong pipeline build container như build argument, biến môi trường, cache, log và artifact có thể làm lộ secret, và bạn sẽ kiểm soát chúng ra sao?"
+        knowledge: "Nhận diện điểm rò rỉ khi đóng gói container: ARG và ENV bị lưu vĩnh viễn trong metadata/history của image layer, build cache lưu lại tệp tạm chứa bí mật, stdout log ghi lại giá trị in nhầm. Cần dùng cơ chế BuildKit secret mount tạm thời chỉ tồn tại trong bước RUN, multi-stage build để loại bỏ artifact trung gian và bật log masking trên CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "State, plan và artifact của công cụ Infrastructure as Code có thể chứa secret ở đâu, và cần kiểm soát mã hóa, truy cập, lưu trữ và che giấu giá trị như thế nào?"
+        knowledge: "Hiểu rằng file IaC state và plan thường lưu bản rõ các thuộc tính nhạy cảm (như mật khẩu DB khởi tạo ban đầu) bất chấp có đánh dấu sensitive trên CLI. Cần lưu remote state ở backend được mã hóa bằng KMS với phân quyền tối thiểu, hạn chế lưu plan artifact chứa bí mật trên CI, đánh dấu sensitive cho output và ưu tiên cấp secret ngoài luồng IaC hoặc xoay vòng ngay sau provision."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào để tách secret giữa development, test, staging và production để tránh truy cập chéo môi trường?"
+        knowledge: "Thực thi cô lập cứng theo từng môi trường triển khai: tách riêng kho lưu trữ/scope secret, OIDC subject claim/environment protection rules trong CI/CD và khóa KMS riêng biệt cho từng môi trường; bảo đảm runner hoặc workload của dev/staging không bao giờ có quyền đọc secret hoặc gọi API của production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản lý Secret Trong Kubernetes và Container"
+    questions:
+      - index: 0
+        question: "Kubernetes Secret được encode Base64 có bảo đảm bí mật dữ liệu hay không, và cần bổ sung lớp bảo vệ nào?"
+        knowledge: "Làm rõ nhận thức cốt lõi: Base64 chỉ là mã hóa biểu diễn (encoding), không phải mã hóa bảo mật (encryption), nên bất kỳ ai đọc được etcd hoặc đối tượng Secret qua API đều giải mã dễ dàng. Cần bổ sung encryption at rest trong etcd (KMS provider), siết chặt RBAC, giới hạn quyền truy cập API server và cân nhắc lấy secret trực tiếp từ external vault vào pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cấu hình encryption at rest cho Kubernetes Secret trong etcd và quản lý khóa mã hóa đó như thế nào?"
+        knowledge: "Nắm cơ chế EncryptionConfiguration trên kube-apiserver: ưu tiên sử dụng KMS provider (v2) dùng envelope encryption với KEK nằm trong cloud KMS/HSM thay vì khóa AES tĩnh đặt trong file cấu hình trên control plane; bảo đảm thứ tự provider mã hóa trước và lập kế hoạch xoay vòng KEK/DEK định kỳ cho dữ liệu lưu trong etcd."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "RBAC, namespace và service account trong Kubernetes cần phối hợp ra sao để pod chỉ đọc đúng secret cần thiết?"
+        knowledge: "Áp dụng mô hình phòng quyền tối thiểu trong K8s: mỗi workload dùng một ServiceAccount riêng biệt (tắt automountServiceAccountToken nếu không cần gọi API), gom workload theo namespace, cấp Role/RoleBinding theo từng resourceNames cụ thể thay vì quyền list/watch toàn bộ Secret trong namespace (vì quyền list/watch lộ toàn bộ giá trị secret)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn giữa CSI driver, external secret controller và cơ chế mount secret khác dựa trên tiêu chí nào?"
+        knowledge: "So sánh hai mẫu tích hợp phổ biến: Secrets Store CSI Driver gắn secret trực tiếp từ external secret manager vào tmpfs của pod khi khởi tạo (tránh lưu bản sao trong etcd nhưng phụ thuộc độ sẵn sàng kho ngoài khi pod khởi động); External Secrets Operator đồng bộ secret về đối tượng K8s Secret bản địa (tương thích rộng với mọi workload K8s nhưng yêu cầu bảo vệ chặt etcd và RBAC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào để dùng projected service account token có audience và thời hạn giới hạn cho workload trong Kubernetes?"
+        knowledge: "Hiểu cơ chế Bound Service Account Token Volume (projected volume): K8s tạo token JWT tự động xoay vòng được gắn chặt với vòng đời pod, giới hạn chính xác audience (aud) khớp với dịch vụ tiếp nhận (như secret manager hoặc cloud STS) và đặt expirationSeconds ngắn thay cho token vĩnh viễn không giới hạn trước đây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Vì sao không nên bake secret vào image hoặc layer của container, và cách cung cấp credential tạm thời an toàn cho bước build là gì?"
+        knowledge: "Nhận thức tính bất biến và chia sẻ của container image layers: mọi dữ liệu từng ghi vào một layer đều có thể trích xuất từ image registry ngay cả khi lệnh RUN sau đó đã xóa tệp. Để tải dependency riêng tư khi build, cần dùng secret mount tạm thời trong lúc build (BuildKit --mount=type=secret) hoặc token ngắn hạn chỉ sống trong quá trình build."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Rotation, Chứng thư và Đánh giá Tác động Thay đổi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng lịch rotation secret dựa trên mức độ nhạy cảm, thời hạn, mức phơi nhiễm và yêu cầu vận hành như thế nào?"
+        knowledge: "Thiết kế chính sách tần suất xoay vòng theo rủi ro: phân tầng secret theo độ nhạy cảm và bề mặt tiếp xúc (credential bên ngoài/dùng rộng xoay vòng dày hơn secret nội bộ cô lập), ưu tiên cơ chế tự động hoàn toàn so với thủ công để tránh trễ hạn, kết hợp cửa sổ bảo trì và ngưỡng cảnh báo khi tác vụ rotation lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để rotate database credential mà không gây downtime cho ứng dụng đang chạy?"
+        knowledge: "Nắm chiến lược Zero-Downtime Rotation (mô hình dual-account hoặc dual-password A/B): duy trì hai tập credential luân phiên có thời gian hiệu lực chồng lấn; hệ thống xoay vòng tạo/cập nhật mật khẩu cho tài khoản dự phòng, cập nhật secret manager, đợi ứng dụng nạp lại kết nối/pool sang tài khoản mới rồi mới vô hiệu hóa credential cũ ở chu kỳ kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức vòng đời cấp mới, phân phối, chồng lấn hiệu lực và thu hồi chứng thư TLS hoặc private key ra sao?"
+        knowledge: "Quản trị vòng đời PKI/TLS tự động (như ACME hoặc internal PKI): cấp chứng thư có thời hạn ngắn, tự động gia hạn sớm trước khi hết hạn (ví dụ tại mốc 2/3 thời hạn) để có cửa sổ chồng lấn phân phối an toàn xuống các proxy/workload, nạp nóng chứng thư không ngắt kết nối và duy trì cơ chế thu hồi (CRL/OCSP/chặn tin cậy) khi khóa riêng bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong tình huống nào cần revoke secret ngay lập tức thay vì chờ đến kỳ rotation tiếp theo?"
+        knowledge: "Xác định các sự kiện kích hoạt thu hồi khẩn cấp: phát hiện rò rỉ trong mã nguồn/log công khai, nghi ngờ hệ thống hoặc endpoint chứa secret bị xâm nhập, nhân sự từng tiếp cận trực tiếp rời tổ chức, chấm dứt hợp đồng đối tác bên thứ ba hoặc ghi nhận hành vi sử dụng bất thường từ audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào để lập bản đồ dependency giữa secret, workload, dịch vụ và nhà cung cấp nhằm đánh giá tác động khi rotate hoặc revoke?"
+        knowledge: "Kết hợp dữ liệu tĩnh và động để dựng bản đồ phụ thuộc: đối chiếu metadata khai báo trong secret inventory/IaC với nhật ký truy xuất thực tế từ secret manager (workload nào gọi đọc secret nào trong N ngày qua) và log xác thực tại hệ thống đích nhằm xác định chính xác mọi consumer trước khi thực hiện rotation hay thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phát hiện Rò rỉ và Ứng phó Sự cố Lộ Credential"
+    questions:
+      - index: 0
+        question: "Bạn sẽ triển khai secret scanning ở pre-commit, pull request, CI và repository server-side như thế nào?"
+        knowledge: "Áp dụng chiến lược phát hiện rò rỉ nhiều lớp (shift-left đến server-side): pre-commit hook giúp developer chặn sớm trên máy cá nhân (dễ bị bỏ qua); kiểm tra tại PR và CI chặn merge mã chứa secret; còn server-side push protection và quét liên tục toàn bộ repository/history đóng vai trò chốt chặn bắt buộc không thể vượt qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Entropy-based detection và pattern-based detection có ưu nhược điểm gì khi tìm secret trong mã nguồn và log?"
+        knowledge: "Phân biệt hai kỹ thuật quét: pattern-based (regex khớp tiền tố/định dạng đặc trưng của từng nhà cung cấp) có độ chính xác cao nhưng bỏ sót secret tùy biến không theo mẫu; entropy-based (đo độ ngẫu nhiên chuỗi) phát hiện được khóa/mật khẩu bất kỳ định dạng nào nhưng dễ sinh nhiều dương tính giả (hash, UUID, chuỗi base64 vô hại) nên thường cần kết hợp ngữ cảnh biến và kiểm tra hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi secret scanner phát hiện một giá trị nghi là credential, quy trình xác minh và xử lý false positive nên diễn ra ra sao?"
+        knowledge: "Xây dựng quy trình phân loại có kiểm soát: xác định mức độ thực sự của phát hiện (kiểm tra phạm vi môi trường, cấu trúc secret và xem credential còn hoạt động hay không thông qua cơ chế kiểm tra an toàn), phân biệt giá trị giả lập (test dummy) với secret thật; nếu là false positive thực sự, mới cho phép bỏ qua có ghi rõ lý do và phạm vi hẹp theo dòng/hash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Vì sao xóa secret khỏi commit mới chưa đủ khi credential đã xuất hiện trong Git history hoặc artifact đã phát hành?"
+        knowledge: "Hiểu bản chất bất biến của lịch sử Git và hệ thống phân phối: mọi commit cũ vẫn nằm trong git log, reflog, nhánh/tag hoặc bản clone/fork của người khác, cũng như trong cache build/registry của artifact đã xuất bản. Vì vậy việc viết lại lịch sử (git filter-repo) chỉ là dọn dẹp phụ trợ, bắt buộc phải coi credential đó đã bị lộ hoàn toàn và revoke/rotate ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Mười phút đầu tiên khi phát hiện API key production bị công khai cần ưu tiên những hành động nào?"
+        knowledge: "Ưu tiên ngăn chặn thiệt hại tức thì (containment first): xác định ngay chủ sở hữu và hệ thống dùng key đó, thu hồi/vô hiệu hóa ngay lập tức API key bị lộ (hoặc chuyển sang key dự phòng nếu cần tránh gián đoạn diện rộng nhưng vẫn chặn ngay key cũ), bật theo dõi audit log sử dụng trái phép và cô lập nguồn gây rò rỉ trước khi làm sạch lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào để xác định phạm vi ảnh hưởng và các lần sử dụng trái phép sau khi một secret bị lộ?"
+        knowledge: "Thực hiện điều tra truy vết đa nguồn: rà soát nhật ký xác thực/API access của hệ thống đích (IP nguồn, user-agent, hành động thực thi) trong toàn bộ khoảng thời gian từ lúc secret được tạo/lộ tới khi thu hồi thành công; kiểm tra xem kẻ tấn công có dùng secret đó để tạo thêm tài khoản phụ, xuất dữ liệu hoặc sinh key mới bền vững hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phối hợp containment, revoke, rotate, điều tra và khôi phục dịch vụ khi credential bị xâm phạm như thế nào?"
+        knowledge: "Tuân thủ trình tự ứng phó sự cố chuẩn: cô lập và thu hồi ngay credential bị lộ để cắt đứt truy cập trái phép, bảo toàn bằng chứng log/artifact phục vụ điều tra nguyên nhân gốc, phát hành và phân phối credential mới sạch (kèm kiểm tra không còn giá trị cũ trong cache/CI), sau đó xác minh dịch vụ hoạt động ổn định và rà soát bài học kinh nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu tài khoản quản trị secret manager bị chiếm quyền, những lớp kiểm soát và trình tự ứng phó nào cần được kích hoạt?"
+        knowledge: "Đánh giá kịch bản thảm họa cấp toàn bộ kho bí mật: thu hồi ngay phiên và quyền tài khoản quản trị bị xâm nhập, kiểm tra audit log để xác định danh sách các secret và policy đã bị đọc hoặc chỉnh sửa trong thời gian chiếm quyền, coi toàn bộ secret mà tài khoản đó tiếp cận được là đã bị lộ để xoay vòng hàng loạt theo thứ tự ưu tiên rủi ro, đồng thời rà soát thay đổi policy ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Audit, Quản trị Truy cập, Multi-Tenant và Vòng đời Nhân sự/Hệ thống"
+    questions:
+      - index: 0
+        question: "Audit log của secret manager nên ghi những sự kiện nào để hỗ trợ điều tra mà không ghi lại giá trị secret?"
+        knowledge: "Xác định cấu trúc sự kiện kiểm toán chuẩn: ghi nhận đầy đủ cả thao tác đọc/cấp phát (secret access, dynamic lease creation) và thao tác quản trị (tạo, cập nhật version, sửa policy, xóa, thất bại xác thực/từ chối quyền) kèm danh tính caller, IP, thời gian UTC, đường dẫn secret và version, tuyệt đối che giấu (redact) giá trị bí mật và token trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để phát hiện hành vi truy cập secret bất thường theo workload, principal, thời điểm và khối lượng truy xuất?"
+        knowledge: "Thiết lập phân tích hành vi và cảnh báo trên SIEM: theo dõi đột biến số lượng secret khác nhau được một workload đọc trong thời gian ngắn (enumeration/scraping), truy cập từ IP/vùng mạng lạ hoặc tài khoản con người truy xuất trực tiếp secret vốn chỉ dành cho workload tự động, và các lần truy cập thất bại liên tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế break-glass access cho tình huống secret manager gặp sự cố mà vẫn giữ được khả năng kiểm toán ra sao?"
+        knowledge: "Thiết kế đường truy cập khẩn cấp có kiểm soát chặt: chuẩn bị tài khoản/khóa khôi phục break-glass (như root token hoặc khóa dự phòng ngoại tuyến) được bảo vệ bằng split-knowledge/quorum; mọi lượt kích hoạt phải phát cảnh báo mức cao tới bảo mật, giới hạn thời gian hiệu lực ngắn, ghi log đầy đủ thao tác và bắt buộc thu hồi/xoay vòng lại ngay sau khi sự cố kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Separation of duties nên được áp dụng thế nào giữa người tạo secret, người phê duyệt quyền và người vận hành rotation?"
+        knowledge: "Thực thi nguyên tắc phân tách nhiệm vụ (SoD) ngăn gian lận nội gián: tách người đề xuất/phê duyệt quyền truy cập khỏi người quản trị kho bí mật, tách người phát triển ứng dụng khỏi quyền đọc trực tiếp secret môi trường production và bảo đảm quản trị viên hạ tầng secret manager không tự ý chỉnh sửa/xóa audit log của chính mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quản lý policy as code cho quyền truy cập secret, review thay đổi và kiểm tra drift như thế nào?"
+        knowledge: "Vận dụng quản trị cấu hình định danh dưới dạng mã (Policy as Code): lưu toàn bộ định nghĩa path, role và access policy trong Git có quy trình peer review/CI kiểm tra tự động trước khi áp dụng; chạy tác vụ đối soát định kỳ phát hiện và xử lý configuration drift khi có thay đổi thủ công trực tiếp trên giao diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào để bảo đảm cách ly secret giữa tenant khi nhiều khách hàng dùng chung secret manager hoặc hạ tầng?"
+        knowledge: "Áp dụng mô hình cô lập đa khách hàng (multi-tenant isolation): phân tách logic hoặc vật lý theo namespace/vault riêng cho từng tenant, gắn chặt workload identity với tenant ID trong policy (ngăn path traversal hay wildcard), cân nhắc dùng KEK riêng cho từng tenant (tenant-specific KMS key) và bảo đảm audit log tách biệt rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi sử dụng SaaS hoặc nhà cung cấp bên thứ ba, bạn cần đánh giá những khía cạnh nào về quyền truy cập, lưu giữ và xóa secret?"
+        knowledge: "Đánh giá rủi ro chuỗi cung ứng bên thứ ba khi giao phó bí mật: kiểm tra cơ chế mã hóa tại chỗ (hỗ trợ BYOK/customer-managed key hay không), mô hình phân quyền nhân sự hỗ trợ của nhà cung cấp, khả năng xuất audit log về SIEM nội bộ, thời hạn lưu giữ trong backup sau khi xóa và cam kết thông báo sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Quy trình offboarding nhân viên cần cập nhật những quyền, token và secret nào để tránh credential còn hiệu lực sau khi nghỉ việc?"
+        knowledge: "Xây dựng checklist thu hồi toàn diện khi nhân sự rời đi: khóa SSO/IdP để chặn truy cập secret manager, thu hồi toàn bộ Personal Access Token, API key cá nhân và chứng chỉ SSH/client do nhân sự tạo, đồng thời kiểm kê mọi shared secret hoặc secret production mà nhân sự đó từng có quyền xem bản rõ để lên lịch xoay vòng ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một workload hoặc môi trường bị decommission, làm thế nào để xác nhận mọi secret liên quan đã được thu hồi và xóa đúng cách?"
+        knowledge: "Thực hiện quy trình dọn dẹp vòng đời cuối (decommissioning hygiene): đối chiếu secret inventory và dependency map theo ứng dụng/môi trường bị gỡ bỏ, thu hồi trước toàn bộ workload identity/role và dynamic lease đang mở, kiểm tra audit log không còn lượt truy cập nào rồi mới thực hiện xóa/hủy lịch sử secret theo chính sách lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Khả năng Phục hồi, Quản trị Rủi ro và Vận hành Liên tục"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng kế hoạch disaster recovery cho secret manager khi mất vùng triển khai hoặc mất quyền truy cập KMS như thế nào?"
+        knowledge: "Thiết kế chiến lược dự phòng cho kho bí mật và khóa gốc: nhân bản dữ liệu secret manager sang vùng địa lý dự phòng (multi-region replication) kèm bản sao khóa KMS/BYOK độc lập giữa các vùng; chuẩn bị cơ chế khôi phục thủ công có kiểm soát (recovery keys/quorum) nếu dịch vụ auto-unseal chính gặp sự cố diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những bước kiểm thử nào chứng minh bản sao lưu secret manager có thể phục hồi và các workload có thể xác thực lại sau phục hồi?"
+        knowledge: "Thực hiện diễn tập phục hồi đầu-cuối trên môi trường cô lập: khôi phục snapshot vào cụm dự phòng, thực hiện giải mã/unseal bằng khóa khôi phục, xác minh tính toàn vẹn của các phiên bản secret và policy, sau đó cho workload thử nghiệm xác thực lại bằng workload identity để bảo đảm hệ thống vận hành thông suốt sau khi khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đặt chính sách retention và deletion cho secret, version cũ, lease metadata và audit record dựa trên tiêu chí nào?"
+        knowledge: "Phân biệt vòng đời lưu giữ theo từng loại dữ liệu: secret version cũ cần giữ giới hạn số lượng/thời gian đủ để rollback khẩn cấp trước khi hủy vĩnh viễn; lease metadata giữ ngắn hạn phục vụ truy vết sự cố; còn audit record cần lưu trữ dài hạn theo yêu cầu pháp lý/tuân thủ trên kho bất biến tách rời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào để phát hiện và giảm shadow secrets do nhóm phát triển tự tạo ngoài quy trình quản trị tập trung?"
+        knowledge: "Phối hợp phát hiện kỹ thuật và cải thiện trải nghiệm lập trình viên: quét mã nguồn, hệ thống CI, cấu hình cloud/Kubernetes để tìm các biến/tệp bí mật nằm ngoài secret manager chuẩn; đồng thời giảm rào cản quy trình bằng cách cung cấp công cụ tự phục vụ (self-service CLI/IaC) để đội phát triển dễ dàng dùng kho tập trung hơn tự tạo thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quản lý việc cấp phát, phê duyệt và rà soát personal access token do nhà phát triển tự tạo như thế nào để tránh token dài hạn hoặc quyền truy cập vượt nhu cầu?"
+        knowledge: "Áp dụng quản trị tập trung cho Personal Access Token (PAT): áp đặt thời hạn hết hạn tối đa (max TTL), bắt buộc chọn phạm vi (fine-grained scope) tối thiểu theo từng repo/tài nguyên, yêu cầu phê duyệt quản trị với token truy cập tài nguyên tổ chức nhạy cảm, thay thế PAT trên CI bằng workload/app identity và rà soát thu hồi định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý signing key cho JWT hoặc dữ liệu ký số, bao gồm key identifier, rollover và thu hồi khóa bị lộ ra sao?"
+        knowledge: "Nắm quy trình quản lý khóa ký bất đối xứng (JWKS/signing keys): gắn rõ Key ID (kid) vào header token, sử dụng thuật toán bất đối xứng để dịch vụ xác minh chỉ cần khóa công khai; khi rollover cần công bố khóa công khai mới trước khi bắt đầu ký và giữ khóa cũ đủ lâu cho token còn hạn; khi lộ khóa phải xóa ngay khỏi JWKS tin cậy để từ chối token giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Với ứng dụng chạy trên trình duyệt, làm thế nào để phân biệt giá trị cấu hình công khai với secret tuyệt đối không được gửi xuống client?"
+        knowledge: "Nhận thức ranh giới tin cậy phía client: mọi dữ liệu gửi xuống trình duyệt hoặc ứng dụng di động (bundle JS, env build frontend, header) đều có thể bị người dùng đọc hoàn toàn. Các giá trị như public client ID hay publishable key là cấu hình công khai; mọi secret thực sự (API private key, DB credential, OAuth client secret) phải luôn nằm ở backend/BFF và bảo vệ bằng xác thực người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quyết định fail closed hay dùng cache có thời hạn khi secret manager tạm thời không truy cập được như thế nào?"
+        knowledge: "Cân nhắc mức độ chấp nhận rủi ro giữa tính sẵn sàng và bảo mật khi secret manager gián đoạn: đối với tác vụ khởi tạo kết nối mới đã có DEK/secret hợp lệ trong RAM có thể dùng cache ngắn hạn kèm circuit breaker để tránh sập diện rộng; đối với thao tác đòi hỏi chứng thực tức thời hoặc dữ liệu tối mật bắt buộc tuân thủ fail-closed."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Những chỉ số vận hành và bảo mật nào giúp đánh giá hiệu quả quản lý secret, rotation và phát hiện rò rỉ?"
+        knowledge: "Xây dựng bộ KPI/KRI đo lường mức độ trưởng thành của chương trình quản lý bí mật: tỷ lệ sử dụng dynamic/short-lived secrets so với static secrets, tỷ lệ tuân thủ lịch rotation thành công, thời gian trung bình để phát hiện (MTTD) và thu hồi/xoay vòng sau rò rỉ (MTTR), số lượng phát hiện rò rỉ mới trong mã nguồn và độ trễ/tỷ lệ lỗi cấp phát secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Làm thế nào để tổ chức diễn tập sự cố lộ credential và đánh giá thời gian phát hiện, thu hồi, rotation cùng khôi phục?"
+        knowledge: "Vận dụng phương pháp diễn tập thực tế (tabletop hoặc giả lập credential canary/honey token an toàn): đưa một secret theo dõi riêng vào kịch bản giả lập rò rỉ để đo đạc thực tế thời gian từ lúc phát hiện cảnh báo, xác định chủ sở hữu từ inventory, thực thi revoke/rotate không gây lỗi dây chuyền tới lúc xác minh sạch và cập nhật lại runbook."
+        answer: ""
+        readmeRelated:
+          anchorList: []

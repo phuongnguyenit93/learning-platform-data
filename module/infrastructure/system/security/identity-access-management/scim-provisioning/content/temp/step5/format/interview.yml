@@ -1,0 +1,553 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan kiến trúc và phạm vi chuẩn SCIM 2.0"
+    questions:
+      - index: 0
+        question: "Một tổ chức có nhiều ứng dụng đích và muốn tự động đồng bộ danh tính từ hệ thống quản lý nhân sự; SCIM 2.0 giải quyết phần nào của bài toán provisioning và phần nào nằm ngoài phạm vi chuẩn?"
+        knowledge: "Cần nắm mục tiêu của SCIM 2.0 (RFC 7642/7643/7644) trong việc chuẩn hóa schema tài nguyên danh tính (`User`, `Group`) và giao thức RESTful JSON qua HTTP để tự động hóa vòng đời tạo, cập nhật, truy vấn và vô hiệu hóa/xóa tài khoản giữa các miền danh tính. Đồng thời phân biệt những phần nằm ngoài phạm vi chuẩn SCIM: quy trình phê duyệt truy cập (access request workflow), chính sách nghiệp vụ HR, đồng bộ mật khẩu hoặc chứng thực phức tạp, mô hình phân quyền chi tiết nội bộ ứng dụng (RBAC/ABAC) và cơ chế hàng đợi hay điều phối sự kiện bất đồng bộ phía nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "SCIM khác với giao thức xác thực hoặc liên kết đăng nhập như SAML và OpenID Connect như thế nào trong kiến trúc quản lý danh tính?"
+        knowledge: "Cần phân biệt rõ bài toán lifecycle provisioning (cấp phát, đồng bộ trước và sau khi đăng nhập, thu hồi quyền khi nhân sự nghỉ việc) với bài toán authentication/federation (xác thực người dùng và truyền assertion/token tại thời điểm đăng nhập như SAML 2.0 và OpenID Connect). Cũng cần hiểu mối quan hệ bổ trợ: JIT (Just-in-Time) provisioning qua SAML/OIDC chỉ tạo hoặc cập nhật tài khoản khi người dùng đăng nhập, nên không xử lý được việc cấp quyền trước ngày làm việc hay thu hồi tài khoản ngay lập tức khi user không còn đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong mô hình SCIM, Identity Provider và Service Provider thường giữ vai trò client và server ra sao, và dữ liệu đi theo chiều nào?"
+        knowledge: "Cần hiểu mô hình client–server của SCIM theo RFC 7644: hệ thống nắm nguồn danh tính hoặc điều phối vòng đời (như Identity Provider hoặc bộ điều phối HR) đóng vai trò SCIM Client chủ động gửi HTTP request, còn ứng dụng đích tiếp nhận tài khoản đóng vai trò SCIM Server (Service Provider) phơi bày các endpoint `/Users`, `/Groups`, `/Bulk` và lưu trữ trạng thái thực tế. Cần nắm chiều dữ liệu chủ đạo là đẩy (push) từ nguồn có thẩm quyền sang ứng dụng đích, đồng thời nhận biết trường hợp client đọc (GET/search) để đối soát hoặc mô hình nhập danh tính ngược."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một ứng dụng đích cung cấp SCIM endpoint, những năng lực nào cần được công bố để hệ thống nguồn biết cách tương tác an toàn và tương thích?"
+        knowledge: "Cần nắm cơ chế tự khám phá (discovery) trong SCIM 2.0 giúp client thích ứng với mức hỗ trợ thực tế của từng Service Provider mà không phụ thuộc cấu hình cứng hoàn toàn. Các năng lực cốt lõi cần công bố gồm: phương thức xác thực được hỗ trợ (`authenticationSchemes`), tính năng giao thức (`patch`, `bulk` kèm giới hạn `maxOperations`/`maxPayloadSize`, `filter` kèm `maxResults`, `sort`, `changePassword`, `etag`) và danh mục loại tài nguyên cùng schema/extension được áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "RFC về SCIM 2.0 phân chia trách nhiệm giữa core schema và protocol như thế nào, và vì sao cần hiểu cả hai khi tích hợp?"
+        knowledge: "Cần hiểu sự tách bạch giữa RFC 7642 (kiến trúc, khái niệm và yêu cầu), RFC 7643 (Core Schema: mô hình dữ liệu `User`, `Group`, `EnterpriseUser`, kiểu dữ liệu, metadata thuộc tính như `mutability`/`returned`/`uniqueness` và cơ chế mở rộng schema) và RFC 7644 (Protocol: REST endpoints, CRUD, `PATCH`, `filter`, phân trang, `Bulk`, `ETag`, discovery và định dạng lỗi). Khi tích hợp phải hiểu cả hai vì dữ liệu hợp lệ theo schema vẫn có thể bị từ chối hoặc hiểu sai nếu dùng sai ngữ nghĩa giao thức (như `PUT` vs `PATCH`, phân trang hay ràng buộc `readOnly`/`immutable`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Schema, Discovery và mô hình User/Group Resource"
+    questions:
+      - index: 0
+        question: "Một hệ thống cần thêm thuộc tính nhân sự ngoài User schema chuẩn; làm thế nào thiết kế schema extension có namespace ổn định và tránh xung đột?"
+        knowledge: "Cần nắm quy tắc mở rộng schema trong RFC 7643: định nghĩa Schema Extension mới với định danh URN duy nhất theo namespace ổn định của tổ chức, khai báo đầy đủ metadata thuộc tính và đăng ký URI đó trong mảng `schemas` của resource cũng như tại endpoint `/Schemas` và `schemaExtensions` của `ResourceType`. Cần hiểu cách nhóm thuộc tính tùy biến dưới khóa URN lồng nhau trong JSON payload để không ghi đè hay xung đột tên với thuộc tính core hoặc extension của bên khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Các thuộc tính SCIM có kiểu simple, complex và multi-valued ảnh hưởng việc ánh xạ dữ liệu nguồn sang JSON resource như thế nào?"
+        knowledge: "Cần nắm các kiểu dữ liệu thuộc tính theo RFC 7643: simple (`string`, `boolean`, `decimal`, `integer`, `dateTime`, `binary`, `reference`), complex (đối tượng chứa các sub-attribute như `name.givenName`, `name.familyName`) và multi-valued (mảng phần tử kèm các sub-attribute chuẩn như `value`, `display`, `type`, `primary`, `$ref`). Khi ánh xạ từ hệ thống nguồn dạng bảng phẳng hoặc quan hệ 1–nhiều, cần biết cách chuẩn hóa kiểu dữ liệu (như ngày giờ ISO 8601/UTC, URI reference), gộp hoặc tách sub-attribute và bảo toàn cấu trúc mảng để tránh mất dữ liệu khi đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào lựa chọn thuộc tính nào là required, readOnly, readWrite, immutable hoặc returned để hai phía không diễn giải sai quyền cập nhật?"
+        knowledge: "Cần hiểu chính xác các metadata đặc tả thuộc tính trong RFC 7643: `required` (bắt buộc khi tạo/thay thế), `mutability` (`readOnly` do server sinh như `id`/`meta`, `readWrite` cho phép sửa, `immutable` chỉ gán khi tạo và không được đổi sau đó, `writeOnly` như `password`), và `returned` (`always`, `never`, `default`, `request`). Việc thống nhất các ràng buộc này giúp client không gửi các trường `readOnly` gây lỗi hoặc dư thừa, không cố cập nhật trường `immutable` qua `PATCH`/`PUT`, và hiểu rõ khi nào server ẩn trường nhạy cảm (`returned: never`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những khác biệt về caseExact, uniqueness và mutability của thuộc tính ảnh hưởng việc so khớp định danh ra sao?"
+        knowledge: "Cần nắm cách `caseExact` (`true`/`false`), `uniqueness` (`none`, `server`, `global`) và `mutability` quyết định hành vi so khớp và ràng buộc trùng lặp trên Service Provider. Nếu một thuộc tính định danh như `userName` hoặc `emails.value` có `caseExact: false` nhưng client so khớp phân biệt hoa thường (hoặc ngược lại), hệ thống dễ gặp lỗi xung đột `409` hoặc tạo nhầm bản ghi mới; đồng thời `mutability: immutable` ràng buộc không thể đổi khóa định danh sau khi tạo nếu không có cơ chế xử lý riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Một hệ thống cần kiểm tra khả năng hỗ trợ filter, sort, patch, bulk và authentication của đối tác; nên khám phá ServiceProviderConfig và các endpoint discovery nào?"
+        knowledge: "Cần nắm vai trò của endpoint `GET /ServiceProviderConfig` trong RFC 7644 như điểm tra cứu chính thức về năng lực vận hành của SCIM Server: trạng thái `supported` của `patch`, `bulk` (`maxOperations`, `maxPayloadSize`), `filter` (`supported`, `maxResults`), `changePassword`, `sort`, `etag`, `documentationUri` và mảng `authenticationSchemes`. Cần hiểu mối liên hệ giữa `/ServiceProviderConfig` (năng lực giao thức/bảo mật ở mức dịch vụ) với `/ResourceTypes` và `/Schemas` (cấu trúc tài nguyên), từ đó client tự điều chỉnh chiến lược gửi request an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Schemas và ResourceTypes endpoint hỗ trợ client khám phá schema cùng loại resource được hỗ trợ như thế nào?"
+        knowledge: "Cần nắm chức năng của `GET /ResourceTypes` (liệt kê các loại tài nguyên mà server hỗ trợ như `User`, `Group` kèm `endpoint`, `schema` chính và danh sách `schemaExtensions` với cờ `required`) và `GET /Schemas` (trả về định nghĩa chi tiết từng thuộc tính: `name`, `type`, `multiValued`, `required`, `caseExact`, `mutability`, `returned`, `uniqueness`, `subAttributes`). Kiến thức này giúp client ánh xạ động thuộc tính, kiểm tra tính hợp lệ trước khi gửi dữ liệu và xử lý đúng các extension bắt buộc hoặc tùy chọn của đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "User resource trong SCIM cần những thuộc tính nào để định danh, liên hệ và biểu diễn trạng thái tài khoản?"
+        knowledge: "Cần nắm cấu trúc cốt lõi của `User` resource trong RFC 7643: nhóm định danh (`id` do server cấp, `externalId` do client gán, `userName` bắt buộc và duy nhất, cùng `meta.resourceType`/`location`), nhóm thông tin cá nhân và liên hệ (`name`, `displayName`, `emails`, `phoneNumbers`, `addresses`, `title`, `userType`, `preferredLanguage`, `locale`, `timezone`), và nhóm biểu diễn trạng thái/quyền cơ bản (`active` kiểu boolean biểu thị trạng thái kích hoạt tài khoản, cùng `groups`, `entitlements`, `roles`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Group resource biểu diễn nhóm và membership ra sao, và làm thế nào phân biệt nhóm provisioning với nhóm dùng cho authorization trong ứng dụng đích?"
+        knowledge: "Cần hiểu mô hình `Group` resource theo RFC 7643 gồm `displayName` (bắt buộc) và mảng `members` (mỗi phần tử chứa `value` là `id` của thành viên, `$ref` trỏ URI tài nguyên, `type` là `User` hoặc `Group`, và `display`). Cần phân biệt vai trò giữa nhóm dùng làm đơn vị đồng bộ/phạm vi cấp phát từ IdP (provisioning group) với nhóm hoặc vai trò phân quyền nội bộ của ứng dụng đích (authorization role/group), tránh việc đồng bộ ghi đè quyền cục bộ hoặc gán nhầm quyền khi ánh xạ sai loại nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Một tổ chức có nhiều loại người dùng như nhân viên, nhà thầu và đối tác; làm thế nào biểu diễn khác biệt bằng schema extension hoặc thuộc tính chuẩn mà vẫn tương thích?"
+        knowledge: "Cần nắm thuộc tính chuẩn `userType` trên `User` (như Employee, Contractor, Partner) và các thuộc tính trong `EnterpriseUser` extension (`employeeNumber`, `organization`, `division`, `department`, `manager`) cho phép phân loại đối tượng mà vẫn giữ tương thích chuẩn. Khi cần thêm siêu dữ liệu đặc thù theo loại tài khoản (như ngày hết hạn hợp đồng, công ty đối tác, người bảo trợ), cần kết hợp giá trị chuẩn hóa cho `userType` với schema extension tùy biến có kiểm tra hỗ trợ từ `/Schemas` và cơ chế fallback nếu ứng dụng đích không hỗ trợ extension."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Thuộc tính userName cần đáp ứng yêu cầu uniqueness như thế nào, và điều gì xảy ra khi nguồn danh tính thay đổi username của một người?"
+        knowledge: "Cần hiểu `userName` là thuộc tính bắt buộc (`required: true`) của `User` với `uniqueness: server` (duy nhất trong phạm vi Service Provider) và thường `caseExact: false`. Khi nguồn danh tính đổi `userName`, nếu client tìm kiếm đối chiếu chỉ dựa vào `userName` mới mà không bám theo `id` hoặc `externalId`, hệ thống có thể hiểu nhầm là người dùng mới và tạo tài khoản trùng; ngược lại, cập nhật `userName` trên bản ghi hiện có đòi hỏi kiểm tra xung đột với giá trị đã tồn tại và khả năng cho phép đổi `userName` ở ứng dụng đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "SCIM id và externalId khác nhau về chủ thể cấp phát, phạm vi và mục đích đối chiếu như thế nào?"
+        knowledge: "Cần phân biệt rạch ròi `id` (thuộc tính `readOnly`, `immutable`, do Service Provider sinh và quản lý, duy nhất trên toàn endpoint của Service Provider đó, dùng trong URL `/Users/{id}` và `members.value`) với `externalId` (thuộc tính do SCIM Client cung cấp để lưu khóa định danh từ hệ thống nguồn như HR/IdP, thường dùng làm cầu nối đối chiếu xuyên ứng dụng). Cần lưu ý `externalId` không bắt buộc phải được mọi Service Provider hỗ trợ hoặc bảo đảm duy nhất ở cấp server nếu không cấu hình, nên logic mapping cần tính đến cả trường hợp server không lưu `externalId`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Làm thế nào duy trì mapping ổn định giữa identifier ở HR, IdP và nhiều ứng dụng đích khi email hoặc username có thể thay đổi?"
+        knowledge: "Cần nắm nguyên tắc dùng khóa bất biến (immutable surrogate key như mã định danh nhân sự gốc hoặc GUID từ HR/IdP) làm neo liên kết, tách biệt khỏi thuộc tính định danh có thể biến đổi như `email` hay `userName`. Trong kiến trúc đa ứng dụng, IdP hoặc bộ điều phối cần lưu bảng ánh xạ giữa `immutableSourceId`, `externalId` và `scimId` riêng của từng Service Provider, luôn ưu tiên tra cứu và cập nhật theo `id` đã lưu hoặc `externalId` bất biến khi thuộc tính hiển thị thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Khi một người có nhiều email, số điện thoại hoặc địa chỉ, làm thế nào ánh xạ primary, type và giá trị multi-valued mà không làm mất dữ liệu?"
+        knowledge: "Cần hiểu cấu trúc canonical của thuộc tính multi-valued trong RFC 7643: mỗi phần tử mang `value` (hoặc các sub-attribute địa chỉ như `streetAddress`, `locality`, `country`), `type` (như `work`, `home`, `other`) và cờ boolean `primary` (tối đa một phần tử có `primary: true`). Khi ánh xạ từ nguồn có cấu trúc khác nhau, cần xác định quy tắc chọn phần tử `primary`, chuẩn hóa `type`, và tránh ghi đè toàn bộ mảng bằng một phần tử duy nhất khi dùng `PUT` hoặc `PATCH replace` không có path filter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Enterprise User extension có thể bổ sung thông tin tổ chức nào, và làm thế nào tránh phụ thuộc quá mức vào extension riêng của một nhà cung cấp?"
+        knowledge: "Cần nắm tập thuộc tính chuẩn trong `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User` theo RFC 7643 gồm `employeeNumber`, `costCenter`, `organization`, `division`, `department`, và complex attribute `manager` (`value`, `$ref`, `displayName`). Để tránh khóa chặt vào extension riêng của một nhà cung cấp, cần ưu tiên dùng core schema và Enterprise User extension chuẩn, tách lớp chuyển đổi thuộc tính (attribute mapping layer) theo từng connector dựa trên `/Schemas` và chỉ dùng custom extension khi yêu cầu nghiệp vụ không biểu diễn được bằng chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thao tác CRUD và SCIM PATCH trên User/Group"
+    questions:
+      - index: 0
+        question: "Một client muốn tạo tài khoản mới; POST /Users cần xử lý thuộc tính bắt buộc, giá trị mặc định và phản hồi resource được tạo như thế nào?"
+        knowledge: "Cần nắm quy trình `POST /Users` theo RFC 7644: client gửi payload JSON chứa `schemas` và các thuộc tính bắt buộc (`userName` cùng các thuộc tính `required` theo schema/extension của server), server kiểm tra hợp lệ schema và tính duy nhất (`400` nếu sai schema, `409 Conflict` với `scimType: uniqueness` nếu trùng). Khi thành công, server cấp `id` cùng `meta` (`created`, `lastModified`, `location`, `version`), áp dụng giá trị mặc định (như `active: true` nếu hỗ trợ), trả về HTTP `201 Created`, header `Location` và bản thể resource hoàn chỉnh (trừ trường `returned: never`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi client gửi PUT để cập nhật User, ngữ nghĩa thay thế resource ảnh hưởng các thuộc tính không được gửi lên ra sao?"
+        knowledge: "Cần hiểu rõ ngữ nghĩa thay thế toàn phần (full replacement) của `PUT` trong RFC 7644: ngoại trừ các thuộc tính `readOnly` (server tự giữ hoặc cập nhật như `id`, `meta`) và `immutable` (không được phép sửa đổi trái quy định), mọi thuộc tính `readWrite` bị bỏ sót trong payload `PUT` sẽ bị xem như xóa hoặc đưa về trạng thái không có giá trị/mặc định. Do đó, gửi `PUT` thiếu dữ liệu có nguy cơ làm mất thuộc tính do ứng dụng đích quản lý, đòi hỏi client phải `GET` trước để hợp nhất hoặc ưu tiên dùng `PATCH`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "SCIM PATCH khác JSON Patch tổng quát như thế nào về cấu trúc request, operation và cách chỉ định path?"
+        knowledge: "Cần phân biệt SCIM `PATCH` (RFC 7644 mục 3.5.2) với JSON Patch chuẩn (RFC 6902): SCIM PATCH sử dụng wrapper object có `schemas: [\"urn:ietf:params:scim:api:messages:2.0:PatchOp\"]` và mảng `Operations`, chỉ hỗ trợ ba phép toán `add`, `replace`, `remove` (không dùng `move`, `copy`, `test`). Đặc biệt, `path` trong SCIM PATCH sử dụng cú pháp thuộc tính và filter value expression riêng của SCIM (như `emails[type eq \"work\"].value` hoặc `members[value eq \"123\"]`) thay vì JSON Pointer (`/emails/0/value`), và cho phép bỏ trống `path` với `add`/`replace`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào lựa chọn giữa PATCH với op add, replace và remove khi cập nhật một thuộc tính đơn, thuộc tính multi-valued hoặc một phần của complex attribute?"
+        knowledge: "Cần nắm hành vi chuẩn của từng operation trong SCIM PATCH theo RFC 7644: `add` thêm phần tử mới vào thuộc tính multi-valued hoặc gán giá trị mới cho thuộc tính đơn/chưa tồn tại (và gộp sub-attribute nếu target là complex); `replace` ghi đè giá trị hiện tại của thuộc tính đơn, toàn bộ mảng (nếu target là mảng không filter), hoặc phần tử khớp filter expression; `remove` xóa giá trị thuộc tính hoặc xóa đúng phần tử trong mảng khớp điều kiện lọc mà không ảnh hưởng phần tử khác. Chọn đúng `op` và `path` giúp tránh vô tình xóa sạch mảng `emails` hoặc `members`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Một client cần xóa một thành viên khỏi Group mà không thay đổi các thành viên khác; làm thế nào dùng PATCH path filter trên members?"
+        knowledge: "Cần nắm cách kết hợp `op: \"remove\"` với `path` chứa value filter trên thuộc tính `members` của `Group`, ví dụ `members[value eq \"<userId>\"]` theo cú pháp RFC 7644. Cơ chế này cho phép Service Provider định vị và gỡ đúng bản ghi thành viên theo `id` (hoặc thuộc tính lọc hợp lệ khác) trên tập hợp thành viên, tránh việc phải `GET` toàn bộ danh sách `members` rồi gửi lại `PUT`/`PATCH replace` dễ gây race condition và tốn băng thông với nhóm lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi PATCH có nhiều Operations và một operation thất bại, Service Provider cần xử lý và phản hồi lỗi theo hợp đồng nào?"
+        knowledge: "Cần nắm yêu cầu tính nguyên tử của từng yêu cầu `PATCH` trong RFC 7644: toàn bộ các operation trong mảng `Operations` của một HTTP `PATCH` request phải được xử lý như một đơn vị thực thi thống nhất (all-or-nothing), nghĩa là nếu bất kỳ operation nào vi phạm schema, `mutability`, `uniqueness` hay `noTarget`, server phải hủy toàn bộ thay đổi của request đó để tránh trạng thái nửa vời và trả về phản hồi lỗi SCIM chuẩn (`status`, `scimType`, `detail`). Client cũng cần dựa vào hợp đồng này để không giả định các operation đứng trước đã được lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào xử lý PATCH không có path, path trỏ tới thuộc tính không tồn tại hoặc giá trị không đúng kiểu schema?"
+        knowledge: "Cần nắm các quy tắc xử lý biên của SCIM `PATCH` theo RFC 7644: khi `op` là `add` hoặc `replace` và không chỉ định `path`, `value` phải là JSON object chứa cặp tên thuộc tính–giá trị ở cấp resource để hợp nhất/thay thế; còn `op: \"remove\"` bắt buộc phải có `path` (nếu thiếu trả lỗi `400`/`invalidSyntax`). Nếu `path` trỏ đến thuộc tính không tồn tại trên schema hoặc value filter không khớp khi cần thay thế/xóa, server trả `400` với `scimType: invalidPath` hoặc `noTarget`; nếu sai kiểu dữ liệu hoặc vi phạm `mutability`/`required`, server trả `400` (`invalidValue`, `mutability`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "DELETE /Users khác với cập nhật active=false như thế nào về ngữ nghĩa vòng đời, khả năng khôi phục và kỳ vọng của ứng dụng đích?"
+        knowledge: "Cần phân biệt ngữ nghĩa giữa soft-deprovisioning (`active=false` qua `PATCH`/`PUT`) và hard-deprovisioning (`DELETE /Users/{id}`): đặt `active=false` giữ nguyên tài khoản, lịch sử sở hữu dữ liệu, audit trail và cho phép khôi phục khi nhân sự quay lại hoặc khóa nhầm, đồng thời ứng dụng đích phải chặn đăng nhập và vô hiệu phiên làm việc khi `active=false`. Ngược lại, `DELETE` yêu cầu xóa hoặc ẩn vĩnh viễn tài nguyên khỏi endpoint SCIM (các lần truy vấn sau trả `404 Not Found`), khó khôi phục và có thể gây đứt gãy tham chiếu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi client gửi cùng một thay đổi nhiều lần do retry, làm thế nào thiết kế thao tác provisioning có tính idempotent ở mức nghiệp vụ?"
+        knowledge: "Cần nắm cách đạt tính idempotent dù HTTP `POST` vốn không idempotent và SCIM chuẩn không quy định idempotency header bắt buộc: client cần gửi kèm định danh ổn định (`externalId` hoặc khóa tự nhiên duy nhất), thực hiện tra cứu kiểm tra tồn tại trước khi retry `POST` khi gặp timeout, dùng `PATCH replace` (đặt trạng thái đích tuyệt đối) hoặc cập nhật có điều kiện với `ETag`/`If-Match`. Phía server cũng cần xử lý an toàn các thao tác lặp như `PATCH add` phần tử đã có trong `members` hoặc `remove` phần tử đã bị gỡ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Filter, Pagination, Bulk Operations và xử lý lỗi SCIM"
+    questions:
+      - index: 0
+        question: "SCIM filter syntax hỗ trợ những phép so sánh và biểu thức logic nào, và client cần xử lý khác biệt hỗ trợ filter giữa các Service Provider ra sao?"
+        knowledge: "Cần nắm cú pháp filter trong RFC 7644 mục 3.4.2.2: các toán tử so sánh `eq`, `ne`, `co`, `sw`, `ew`, `pr` (một ngôi), `gt`, `ge`, `lt`, `le`; toán tử logic `and`, `or`, `not` kèm dấu ngoặc nhóm `(...)` và value path grouping `attr[subAttr op value]`. Do nhiều Service Provider chỉ hỗ trợ tập con (ví dụ chỉ `eq` trên `userName`/`externalId` hoặc không hỗ trợ `or`/value path phức tạp), client phải kiểm tra `ServiceProviderConfig.filter` và thiết kế cơ chế fallback như truy vấn đơn giản hơn rồi lọc phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào xây dựng filter an toàn để tìm User theo externalId hoặc userName mà không tạo biểu thức sai cú pháp hay truy vấn quá rộng?"
+        knowledge: "Cần nắm nguyên tắc xây dựng truy vấn tìm kiếm định danh chính xác trong SCIM: ưu tiên dùng toán tử `eq` trên thuộc tính định danh chuẩn hoặc có chỉ mục (`userName eq \"...\"` hoặc `externalId eq \"...\"`), kiểm tra trước khả năng hỗ trợ lọc thuộc tính đó ở server và hạn chế toán tử rộng như `co`, `sw` hoặc phủ định `ne` dễ quét toàn bảng. Ngoài ra cần giới hạn tập thuộc tính trả về bằng `attributes` và kiểm tra số kết quả `totalResults` (phải là `0` hoặc `1`; nếu `> 1` phải coi là mơ hồ/xung đột thay vì tự ý chọn phần tử đầu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi filter chứa ký tự đặc biệt, dấu nháy hoặc Unicode, client cần escape và encode như thế nào để tránh lỗi hoặc injection?"
+        knowledge: "Cần nắm hai lớp mã hóa tách biệt khi truyền tham số `filter` qua HTTP GET (hoặc POST `/.search`): thứ nhất là escape theo ngữ pháp chuỗi JSON/SCIM bên trong dấu ngoặc kép của biểu thức filter (ví dụ escape `\\` và `\"`); thứ hai là URL percent-encoding (UTF-8) toàn bộ chuỗi biểu thức khi đưa vào query string (khoảng trắng, dấu ngoặc, `+`, `&`, Unicode). Phía server cần phân tích cú pháp (parser) chặt chẽ theo ngữ pháp ABNF của SCIM thay vì nối chuỗi trực tiếp vào truy vấn cơ sở dữ liệu hay LDAP để ngăn ngừa injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Các tham số sortBy, sortOrder, startIndex và count được sử dụng như thế nào khi liệt kê resource?"
+        knowledge: "Cần nắm ngữ nghĩa các tham số truy vấn danh sách trong RFC 7644: `startIndex` là chỉ số bắt đầu đánh số từ `1` (1-based index, giá trị `< 1` được xem là `1`), `count` là số phần tử tối đa client muốn nhận trên một trang (`0` nghĩa là chỉ lấy `totalResults` mà không trả `Resources`, server có thể giới hạn theo `filter.maxResults`), `sortBy` chỉ định đường dẫn thuộc tính sắp xếp và `sortOrder` nhận `ascending` (mặc định) hoặc `descending`. Response chuẩn trả về `ListResponse` gồm `totalResults`, `startIndex`, `itemsPerPage` và mảng `Resources`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Pagination dựa trên startIndex và count có những rủi ro gì khi tập dữ liệu thay đổi trong lúc client đang duyệt nhiều trang?"
+        knowledge: "Cần hiểu nhược điểm cố hữu của offset-based pagination (`startIndex` + `count`) theo RFC 7644 khi dữ liệu thay đổi đồng thời (thêm hoặc xóa user giữa các lần gọi trang): sự dịch chuyển vị trí bản ghi khiến trang kế tiếp có thể bỏ sót phần tử mới dịch lên trang trước hoặc trả trùng phần tử bị đẩy xuống trang sau. Cũng cần nắm cách giảm rủi ro như sắp xếp theo thuộc tính ổn định (`sortBy=id` hoặc `meta.created`), khử trùng lặp phía client, dùng cursor pagination nếu đối tác hỗ trợ phần mở rộng và kết hợp reconciliation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào phát hiện đã lấy đủ dữ liệu khi totalResults lớn hơn số resource trả về và response có count hoặc itemsPerPage khác kỳ vọng?"
+        knowledge: "Cần hiểu cách đọc các trường trong `ListResponse` theo RFC 7644: `totalResults` là tổng số bản ghi khớp điều kiện, `itemsPerPage` là số phần tử thực tế trong trang hiện tại (có thể nhỏ hơn `count` client yêu cầu do server áp trần `maxResults` hoặc đang ở trang cuối), và `startIndex` là vị trí bắt đầu thực tế. Vòng lặp phân trang đúng phải kiểm tra `Resources` rỗng hoặc `itemsPerPage == 0` để tránh lặp vô hạn, và tính `nextStartIndex = startIndex + itemsPerPage` cho tới khi `startIndex + itemsPerPage - 1 >= totalResults`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Tham số attributes và excludedAttributes giúp giới hạn dữ liệu trả về như thế nào, và cần cân nhắc gì khi chọn trường nhạy cảm?"
+        knowledge: "Cần nắm cơ chế chiếu thuộc tính (attribute projection) trong RFC 7644: `attributes` chỉ định danh sách thuộc tính cần lấy (ngoài các thuộc tính `returned: always` như `id`, `schemas`, `meta`), còn `excludedAttributes` loại bỏ các thuộc tính không cần thiết (hai tham số loại trừ lẫn nhau và trường `returned: never` không bao giờ trả về). Thu hẹp payload giúp giảm băng thông (đặc biệt khi bỏ qua `members` của Group lớn) và giảm bề mặt lộ dữ liệu cá nhân (PII) trên đường truyền, bộ nhớ đệm và log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bulk endpoint giải quyết nhu cầu nào khi cần tạo hoặc cập nhật nhiều User và Group trong một đợt provisioning?"
+        knowledge: "Cần nắm mục đích của `POST /Bulk` trong RFC 7644 (schema `urn:ietf:params:scim:api:messages:2.0:BulkRequest`): đóng gói nhiều thao tác HTTP (`POST`, `PUT`, `PATCH`, `DELETE`) trên nhiều `User` và `Group` vào một HTTP request duy nhất nhằm giảm round-trip mạng, tăng thông lượng khi đồng bộ lô lớn và cho phép tham chiếu chéo các tài nguyên mới tạo trong cùng request. Đồng thời cần kiểm tra `ServiceProviderConfig.bulk.supported` vì nhiều ứng dụng đích không hỗ trợ `/Bulk`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Một Bulk request có các operation tham chiếu resource được tạo trước đó bằng bulkId; Service Provider cần giải quyết tham chiếu tạm này như thế nào?"
+        knowledge: "Cần hiểu cơ chế `bulkId` trong RFC 7644: ở operation tạo resource (`POST`), client gán một `bulkId` duy nhất trong phạm vi request; các operation khác (như `POST`/`PATCH /Groups` để thêm thành viên vừa tạo) tham chiếu tới resource đó bằng giá trị `bulkId:<id>`. Service Provider phải theo dõi ánh xạ từ `bulkId` sang `id` thực tế vừa sinh ra, giải quyết thứ tự phụ thuộc hợp lý, thay thế `bulkId:...` bằng `id` thật trước khi thực thi operation phụ thuộc và trả lỗi thích hợp nếu `bulkId` không tồn tại hoặc có phụ thuộc vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bulk operation có bảo đảm transaction atomic cho toàn bộ request không, và client nên xử lý kết quả thành công một phần ra sao?"
+        knowledge: "Cần nắm rõ theo RFC 7644 rằng `POST /Bulk` không bảo đảm tính nguyên tử (non-atomic) cho toàn bộ batch: các operation được xử lý độc lập nên một số operation có thể thành công trong khi số khác thất bại. Vì vậy trong `BulkResponse`, client phải duyệt từng phần tử trong mảng `Operations`, kiểm tra `status` và `bulkId`/`location` của từng mục, lưu lại `id` của các resource đã tạo thành công (để không tạo lại khi retry) và chỉ lập lịch thử lại hoặc chuyển xử lý lỗi cho các operation thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Tham số failOnErrors ảnh hưởng việc dừng xử lý Bulk request như thế nào, và client nên chọn ngưỡng dựa trên tiêu chí gì?"
+        knowledge: "Cần hiểu vai trò của `failOnErrors` (kiểu số nguyên trong `BulkRequest`): quy định số lượng lỗi tối đa cho phép trước khi Service Provider ngừng xử lý các operation còn lại trong batch và trả về kết quả đến thời điểm dừng (nếu bỏ qua hoặc đặt `0`, server tiếp tục xử lý hết các operation bất chấp lỗi). Client nên chọn ngưỡng nhỏ (như `1`) khi các operation phụ thuộc chặt chẽ qua `bulkId` hoặc lỗi sớm báo hiệu sai cấu hình/hết quyền toàn cục, và chọn ngưỡng lớn hơn (hoặc không đặt) cho đồng bộ độc lập hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Làm thế nào kiểm tra giới hạn maxOperations và maxPayloadSize trước khi chia lô Bulk để tránh request bị từ chối?"
+        knowledge: "Cần nắm cách client đọc trước `bulk.maxOperations` (số operation tối đa trong một request) và `bulk.maxPayloadSize` (kích thước byte tối đa của payload) từ `/ServiceProviderConfig`. Trước khi gửi, client phải chia batch dựa trên cả hai ngưỡng (không vượt quá số operation lẫn dung lượng JSON UTF-8 sau khi tuần tự hóa, chừa khoảng an toàn cho khung bao), giữ các nhóm có tham chiếu `bulkId` trong cùng một batch, và xử lý phản hồi HTTP `413 Payload Too Large` nếu server từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Một ứng dụng đích trả lỗi SCIM với status, scimType và detail; client nên phân loại lỗi validation, uniqueness, authorization và lỗi tạm thời như thế nào?"
+        knowledge: "Cần nắm cấu trúc Error Response chuẩn theo RFC 7644 (`schemas: [\"urn:ietf:params:scim:api:messages:2.0:Error\"]`, `status`, `scimType`, `detail`) và cách phân loại theo nguyên nhân: `400` kèm `scimType` (`invalidSyntax`, `invalidFilter`, `tooMany`, `invalidPath`, `noTarget`, `invalidValue`, `mutability`, `sensitive`) là lỗi validation/cấu hình cần sửa dữ liệu hoặc mapping; `409` (`uniqueness`) là xung đột định danh cần đối soát; `401`/`403` là lỗi xác thực/phân quyền; `404` là thiếu resource; `429`/`5xx` là lỗi giới hạn tốc độ hoặc sự cố tạm thời có thể retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đồng bộ vòng đời Joiner–Mover–Leaver và quản lý Group Membership"
+    questions:
+      - index: 0
+        question: "Trong quy trình Joiner-Mover-Leaver, sự kiện nào nên kích hoạt tạo tài khoản, thay đổi quyền hoặc thu hồi quyền ở các ứng dụng đích?"
+        knowledge: "Cần nắm mô hình vòng đời danh tính Joiner–Mover–Leaver (JML) gắn với nguồn sự thật (thường là HRIS/Identity Governance): sự kiện Joiner (tuyển dụng được phê duyệt hoặc tới mốc hiệu lực onboarding) kích hoạt `POST /Users` và gán nhóm mặc định; sự kiện Mover (đổi phòng ban, chức danh, quản lý, địa điểm hoặc trạng thái làm việc) kích hoạt `PATCH` cập nhật thuộc tính và tính toán lại nhóm/quyền; sự kiện Leaver (nghỉ việc, chấm dứt hợp đồng hoặc đình chỉ khẩn cấp) kích hoạt vô hiệu hóa (`active=false`), gỡ nhóm và thu hồi quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhân viên mới được tuyển nhưng ngày bắt đầu làm việc ở tương lai, làm thế nào lập lịch provisioning để tránh cấp quyền quá sớm?"
+        knowledge: "Cần hiểu khái niệm pre-hire và ngày hiệu lực (`startDate`) trong quản trị danh tính: không nên kích hoạt quyền truy cập đầy đủ trước thời điểm bắt đầu làm việc. Cần nắm hai chiến lược: trì hoãn tạo tài khoản đến sát ngày bắt đầu bằng bộ lập lịch theo `startDate`, hoặc tạo trước tài khoản ở trạng thái chưa kích hoạt (`active=false`) để chuẩn bị tài nguyên rồi tự động chuyển `active=true` đúng ngày hiệu lực, kết hợp quy trình hủy tự động nếu ứng viên không nhận việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một nhân viên chuyển phòng ban hoặc vị trí; làm thế nào xác định thuộc tính và group membership cần thêm, giữ lại hoặc loại bỏ?"
+        knowledge: "Cần nắm nguyên tắc tính toán trạng thái đích (desired-state / attribute-based access reconciliation) cho sự kiện Mover: so sánh tập thuộc tính và nhóm phát sinh từ vị trí mới với trạng thái hiện tại, thực hiện cộng thêm quyền mới và gỡ bỏ quyền gắn với phòng ban/vai trò cũ nhằm tránh tích tụ quyền (privilege creep). Cần phân biệt nhóm tự động theo quy tắc (birthright/dynamic groups) cần đồng bộ thu hồi tự động với nhóm ngoại lệ hoặc dự án cần rà soát/xác nhận hoặc thời gian chuyển giao (grace period) trước khi gỡ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi nhân viên rời tổ chức, làm thế nào phối hợp disable tài khoản, thu hồi session/token, xóa group membership và xử lý dữ liệu còn phải lưu giữ?"
+        knowledge: "Cần hiểu rằng gửi `PATCH active=false` qua SCIM mới chỉ khóa trạng thái tài khoản ở mức thư mục ứng dụng, chưa chắc chấm dứt ngay phiên làm việc đang mở. Quy trình Leaver an toàn cần phối hợp đa lớp: đặt `active=false` qua SCIM, gỡ khỏi các `Group` cấp quyền nhạy cảm và license, đồng thời kích hoạt thu hồi phiên/refresh token tại IdP (và cơ chế logout/session revocation phía ứng dụng nếu hỗ trợ), chuyển quyền sở hữu dữ liệu và duy trì hồ sơ theo chính sách lưu giữ trước khi xóa hẳn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Vì sao việc xóa User ngay khi nhận sự kiện Leaver có thể không phù hợp, và khi nào nên dùng active=false trước khi xóa theo retention policy?"
+        knowledge: "Cần nắm các hệ quả của `DELETE /Users` ngay lập tức: có thể phá vỡ tham chiếu toàn vẹn dữ liệu nghiệp vụ (người tạo hồ sơ, chủ sở hữu tài liệu, dấu vết kiểm toán), mất dữ liệu cần bàn giao, hoặc gây khó khăn khi nhân sự quay lại hay xử lý nhầm. Thực hành chuẩn là đặt `active=false` (soft-disable) ngay khi nghỉ việc để chặn truy cập tức thì và thu hồi nhóm/license, sau đó mới thực hiện `DELETE` (hoặc ẩn danh hóa) sau khi hết thời hạn lưu giữ (retention policy) theo yêu cầu pháp lý và kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào xử lý nhân sự nghỉ rồi quay lại tổ chức mà không tạo danh tính trùng hoặc tái sử dụng nhầm account cũ?"
+        knowledge: "Cần hiểu bài toán Rehire trong quản trị danh tính: phải đối chiếu dựa trên định danh mạnh từ hồ sơ HR (mã nhân sự/định danh công dân) kết hợp chính sách bảo mật quy định việc tái kích hoạt tài khoản cũ hay cấp tài khoản mới. Nếu tái kích hoạt (`active=true`), cần bảo đảm đã dọn sạch toàn bộ group/role cũ trước đó để tránh thừa hưởng quyền quá khứ và kiểm tra tính duy nhất của `userName`; nếu cấp mới để tách biệt lịch sử bảo mật, phải tránh xung đột `userName`/`externalId` với bản ghi cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Một tài khoản cần bị khóa khẩn cấp do rủi ro bảo mật; làm thế nào ưu tiên sự kiện deprovisioning so với các job đồng bộ định kỳ đang chờ?"
+        knowledge: "Cần nắm kiến trúc phân luồng ưu tiên (priority queue / event-driven fast path) tách biệt sự kiện bảo mật khẩn cấp (nghi ngờ xâm nhập, sa thải tức thì) khỏi hàng đợi đồng bộ định kỳ hoặc bulk reconciliation. Thông điệp khóa khẩn cấp (`active=false`, thu hồi nhóm đặc quyền) phải đi qua kênh ưu tiên cao, bỏ qua hàng chờ batch lớn, có cơ chế chống race condition để job định kỳ cũ không ghi đè lại `active=true`, đồng thời chặn xác thực ngay tại IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào biểu diễn trạng thái suspended, inactive, pending và terminated khi SCIM core chỉ cung cấp tập thuộc tính chuẩn giới hạn?"
+        knowledge: "Cần hiểu giới hạn của SCIM core `User` khi chỉ có một thuộc tính boolean `active` (`true`/`false`), không phân biệt được nguyên nhân khóa như chưa đến ngày làm việc (`pending`), tạm đình chỉ (`suspended`), hay đã nghỉ việc (`terminated`). Để không mất ngữ cảnh ở ứng dụng đích, cần ánh xạ nhất quán nhiều trạng thái HR về `active` (cơ chế thực thi chặn hoặc cho phép truy cập) kết hợp biểu diễn trạng thái chi tiết qua thuộc tính bổ sung trong schema extension nếu ứng dụng đích hỗ trợ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một nguồn danh tính có nhiều trạng thái HR khác nhau, làm thế nào chuẩn hóa chúng thành lifecycle state có ý nghĩa với từng ứng dụng đích?"
+        knowledge: "Cần nắm mô hình máy trạng thái vòng đời chuẩn hóa (canonical lifecycle state machine) tại tầng điều phối/IdP: ánh xạ tập trạng thái đặc thù của HR (như Pre-hire, Active, Leave of Absence, Suspended, Terminated) thành tập trạng thái chuẩn có quy tắc chuyển tiếp rõ ràng. Từ tập trạng thái chuẩn đó, mỗi ứng dụng đích áp dụng ma trận chính sách riêng (ví dụ tạm nghỉ phép có thể giữ `active=true` ở cổng thông tin nhân sự nhưng chuyển `active=false` ở hệ thống sản xuất)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Làm thế nào ánh xạ department, manager, costCenter, title và organization unit từ nguồn nhân sự sang schema SCIM mà không làm mất ngữ nghĩa?"
+        knowledge: "Cần nắm vị trí chuẩn của từng thuộc tính tổ chức trong SCIM 2.0: `title` nằm ở core `User`, còn `department`, `costCenter`, `organization`, `division`, `employeeNumber` và `manager` nằm trong `EnterpriseUser` extension (`urn:ietf:params:scim:schemas:extension:enterprise:2.0:User`). Riêng `manager` là complex attribute yêu cầu `value` là `id` của manager tại chính Service Provider đó (kèm `$ref` và `displayName`), nên cần giải quyết thứ tự tạo manager trước nhân viên hoặc cập nhật hai pha để không gán sai định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Một người thuộc nhiều nhóm dựa trên phòng ban, dự án và vai trò; làm thế nào tính toán group membership và tránh ghi đè nhóm do người quản trị ứng dụng quản lý thủ công?"
+        knowledge: "Cần nắm nguyên tắc tách biệt phạm vi sở hữu nhóm (ownership boundary) giữa nhóm do IdP/SCIM quản trị theo quy tắc (phòng ban, vai trò) và nhóm quản trị cục bộ trong ứng dụng đích. Khi đồng bộ, SCIM client chỉ nên tác động tới tập nhóm thuộc quyền quản lý của mình (dùng `PATCH` thêm/bớt từng thành viên), tuyệt đối không dùng `PUT` ghi đè nhóm không thuộc phạm vi đồng bộ hoặc xóa nhầm thành viên được thêm thủ công ngoài luồng SCIM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Khi Group membership được cập nhật đồng thời bởi SCIM client và administrator của ứng dụng đích, làm thế nào xử lý xung đột và xác định nguồn có thẩm quyền?"
+        knowledge: "Cần nắm khái niệm Source of Authority (nguồn có thẩm quyền) cho từng nhóm và cơ chế xử lý xung đột đồng thời: với nhóm do IdP làm chủ, thay đổi thủ công ở ứng dụng đích bị xem là drift và sẽ bị reconciliation đưa về trạng thái của IdP (hoặc khóa chỉnh sửa cục bộ trên UI ứng dụng); với nhóm đồng quản trị hoặc ứng dụng làm chủ, cần kiểm soát phiên bản (`ETag`/`If-Match`), thao tác `PATCH` gia tăng thay vì `PUT` ghi đè toàn bộ danh sách, và quy trình cảnh báo đối soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Những khác biệt nào giữa group, role và entitlement cần được làm rõ trước khi đồng bộ quyền truy cập qua SCIM?"
+        knowledge: "Cần phân biệt ba khái niệm trong RFC 7643 và IAM: `Group` là tập hợp các `User` (hoặc `Group`) quản lý qua endpoint riêng `/Groups` dùng để gom nhóm tổ chức hoặc gán quyền gián tiếp; `roles` là thuộc tính multi-valued trên `User` biểu thị chức năng hoặc vai trò hệ thống; `entitlements` là thuộc tính multi-valued trên `User` biểu thị quyền lợi hoặc năng lực cụ thể được cấp trong dịch vụ (như gói license, quyền tính năng). Phân biệt rõ giúp tránh ánh xạ nhầm vào thuộc tính không được ứng dụng đích dùng để kiểm soát truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Làm thế nào kiểm soát nested group hoặc membership gián tiếp khi Service Provider không hỗ trợ đầy đủ cấu trúc nhóm từ hệ thống nguồn?"
+        knowledge: "Cần hiểu sự khác biệt về hỗ trợ nhóm lồng nhau (`Group` chứa `Group` với `members.type: \"Group\"` theo RFC 7643) giữa hệ thống nguồn và nhiều Service Provider chỉ hỗ trợ nhóm phẳng (flat groups). Khi đối tác không hỗ trợ nested group, client cần làm phẳng (flattening / transitive closure) thành danh sách thành viên `User` trực tiếp trước khi gửi SCIM, đồng thời theo dõi sự kiện thay đổi ở mọi cấp nhóm cha–con để tính lại danh sách phẳng và phòng tránh vòng lặp trong đồ thị nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Khi một entitlement đặc quyền được cấp thông qua group membership, làm thế nào bảo đảm việc gỡ thành viên được truyền tới ứng dụng đích kịp thời?"
+        knowledge: "Cần nắm nguyên tắc bảo đảm tính kịp thời khi thu hồi quyền đặc quyền (privileged entitlement): ưu tiên luồng đồng bộ hướng sự kiện (event-driven) thay vì chỉ chờ chu kỳ quét dài; gửi `PATCH remove` trên `/Groups/{id}` ngay khi mất điều kiện; xác nhận phản hồi thành công từ ứng dụng đích (kèm cơ chế retry và Dead Letter Queue nếu thất bại) và thiết lập cảnh báo SLA nếu quá thời hạn thu hồi cùng chu kỳ tái đối soát thường xuyên cho các nhóm đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đối soát định danh, Retry, Concurrency và phục hồi đồng bộ"
+    questions:
+      - index: 0
+        question: "Làm thế nào xử lý trường hợp user đã tồn tại trong ứng dụng đích nhưng chưa có externalId hoặc mapping từ nguồn danh tính?"
+        knowledge: "Cần nắm quy trình liên kết tài khoản sẵn có (account matching / brownfield adoption): trước khi `POST`, client thực hiện `GET /Users?filter=...` dựa trên khóa đối chiếu tin cậy (như `userName` hoặc `emails.value` đã xác minh thuộc miền tổ chức). Nếu tìm thấy đúng một tài khoản khớp duy nhất và thỏa chính sách bảo mật chống chiếm đoạt tài khoản, client cập nhật bổ sung `externalId` (nếu server hỗ trợ) và lưu `scimId` vào bảng mapping thay vì tạo bản ghi trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi email hoặc username bị thay đổi, làm thế nào tránh tạo user mới và liên kết nhầm tài khoản của hai cá nhân?"
+        knowledge: "Cần hiểu rủi ro khi dùng thuộc tính dễ thay đổi làm khóa liên kết chính: nếu đổi `email`/`userName` mà tìm kiếm theo giá trị mới không có kết quả, client dễ gọi `POST` tạo user trùng hoặc ghép nhầm vào tài khoản người khác (đặc biệt khi tái sử dụng email cũ). Giải pháp là luôn bám theo `id` đã ánh xạ hoặc `externalId` bất biến để gửi `PATCH` cập nhật `userName`/`emails`, chỉ dùng matching theo email khi có kiểm tra chéo nhiều thuộc tính và hàng chờ duyệt thủ công nếu nghi ngờ xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một người có nhiều bản ghi nguồn do hợp nhất HR hoặc trùng nhân sự; quy tắc matching nào giúp hợp nhất định danh mà không chiếm nhầm tài khoản?"
+        knowledge: "Cần nắm nguyên tắc thiết kế quy tắc đối chiếu định danh đa tiêu chí (deterministic identity resolution): phân định khóa khớp chắc chắn (như mã nhân sự duy nhất, `externalId` đã xác thực) với thuộc tính mềm dễ trùng (họ tên, email cá nhân). Khi phát hiện nhiều bản ghi nguồn trỏ về cùng một cá nhân hoặc khớp nhiều tài khoản đích, cần áp dụng quy tắc chọn bản ghi chủ (survivorship rule), chặn tự động liên kết nếu khớp mơ hồ (`>1` kết quả hoặc lệch thuộc tính bất biến) và đẩy vào hàng chờ xử lý ngoại lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào thiết kế reconciliation định kỳ để phát hiện tài khoản mồ côi, thiếu thuộc tính, group membership sai hoặc thay đổi ngoài luồng SCIM?"
+        knowledge: "Cần nắm kiến trúc đối soát định kỳ (periodic reconciliation) bổ sung cho đồng bộ hướng sự kiện: client định kỳ đọc toàn bộ `User` và `Group` từ Service Provider (qua phân trang `/Users`, `/Groups`), so sánh trạng thái thực tế với trạng thái mong muốn ở IdP/HR. Qua đó phát hiện tài khoản mồ côi (tồn tại ở đích nhưng không còn ở nguồn), tài khoản thiếu mapping, sai lệch thuộc tính, sai lệch `active` và các thay đổi nhóm được thực hiện trực tiếp ngoài luồng SCIM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi phát hiện drift giữa trạng thái mong muốn ở IdP và trạng thái thực tế ở Service Provider, làm thế nào quyết định sửa tự động hay đưa vào hàng chờ kiểm tra?"
+        knowledge: "Cần nắm nguyên tắc phân loại mức độ rủi ro của drift (drift classification & remediation policy): các sai lệch an toàn hoặc có rủi ro bảo mật cao nếu chậm sửa (như nhân sự đã nghỉ việc nhưng `active` vẫn là `true`, sai lệch thuộc tính danh bạ chuẩn) có thể cấu hình tự động khôi phục; ngược lại, thay đổi tác động lớn hoặc bất thường (như số lượng tài khoản bị khóa/xóa vượt ngưỡng an toàn — safety threshold, xung đột `uniqueness`, tài khoản dịch vụ/admin cục bộ) phải đưa vào hàng chờ phê duyệt thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Client cần retry khi gặp timeout hoặc lỗi 5xx; làm thế nào dùng exponential backoff, jitter và giới hạn retry để tránh tạo tải tăng đột biến?"
+        knowledge: "Cần nắm cơ chế retry an toàn trong hệ thống phân tán: chỉ retry với các lỗi tạm thời (timeout mạng, `500`, `502`, `503`, `504`, `429`), tăng dần thời gian chờ theo hàm mũ (exponential backoff) kết hợp độ trễ ngẫu nhiên (jitter) để tránh hiệu ứng bầy đàn (thundering herd) khi nhiều worker cùng thử lại. Đồng thời phải đặt giới hạn số lần hoặc tổng thời gian retry (`maxAttempts`/`maxElapsedTime`) và chuyển thông điệp thất bại kéo dài vào Dead Letter Queue (DLQ) kèm cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi request tạo User timeout nhưng server có thể đã commit resource, client làm thế nào tra cứu và đối chiếu trước khi gửi lại POST?"
+        knowledge: "Cần hiểu tính không idempotent của `POST /Users` khi gặp lỗi mạng không rõ kết quả (read/gateway timeout): gửi lại `POST` mù quáng có thể tạo bản ghi thứ hai hoặc gặp `409 Conflict`. Quy trình an toàn trước khi retry `POST` là thực hiện `GET /Users?filter=externalId eq \"...\"` (hoặc theo `userName` đã gửi) để kiểm tra xem resource đã được server commit hay chưa; nếu đã tồn tại thì lưu lại `id` và chuyển sang `PATCH`/`PUT` để hoàn tất trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "SCIM có định nghĩa idempotency key chung cho mọi request hay không, và client/server nên thiết kế cơ chế chống tạo trùng dựa trên identifier cùng trạng thái ra sao?"
+        knowledge: "Cần nắm thực tế đặc tả RFC 7644: chuẩn SCIM 2.0 không định nghĩa header `Idempotency-Key` chung cho mọi request. Để chống tạo trùng và thực thi lặp an toàn, client phải đối chiếu theo `externalId`/`userName` trước khi tạo mới, ưu tiên `PATCH` theo trạng thái đích tuyệt đối (`replace`) hoặc kiểm tra thành viên trước khi thêm/xóa; phía Service Provider cần thực thi ràng buộc `uniqueness` cho `userName`/`externalId` ở tầng lưu trữ và hỗ trợ `ETag` để kiểm soát phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "ETag và điều kiện If-Match có thể hỗ trợ phát hiện cập nhật đồng thời hoặc ghi đè phiên bản resource cũ như thế nào?"
+        knowledge: "Cần nắm cơ chế Optimistic Concurrency Control trong RFC 7644: khi Service Provider hỗ trợ ETag (`ServiceProviderConfig.etag.supported: true`), mỗi resource trả về `meta.version` (và HTTP header `ETag`). Khi client gửi `PUT`, `PATCH` hoặc `DELETE`, việc đính kèm header `If-Match: <etag>` buộc server kiểm tra phiên bản hiện tại; nếu tiến trình khác đã cập nhật resource làm ETag thay đổi, server từ chối ghi đè với HTTP `412 Precondition Failed`, giúp client đọc lại dữ liệu mới nhất để hợp nhất trước khi thử lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi client nhận 429 hoặc 503, làm thế nào sử dụng Retry-After và giới hạn concurrency để tôn trọng rate limit của Service Provider?"
+        knowledge: "Cần nắm cơ chế kiểm soát lưu lượng phía client (adaptive throttling & backpressure): khi nhận HTTP `429 Too Many Requests` hoặc `503 Service Unavailable`, client phải đọc header `Retry-After` (dạng số giây hoặc HTTP-date) để trì hoãn toàn bộ worker gửi tới tenant/đích đó tối thiểu bằng thời gian yêu cầu (có cộng jitter nhẹ). Đồng thời cần giới hạn số luồng song song (concurrency limit / token bucket) theo hạn mức đối tác và hạ tốc độ tự động khi lỗi giới hạn tăng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Một job provisioning phải phân trang hàng chục nghìn User nhưng bị gián đoạn giữa chừng; làm thế nào lưu checkpoint và tiếp tục mà không bỏ sót hoặc xử lý trùng?"
+        knowledge: "Cần hiểu yêu cầu thiết kế job đồng bộ có khả năng phục hồi (resumable sync): đọc danh sách theo thứ tự sắp xếp ổn định (như `sortBy=id` hoặc `meta.lastModified` tăng dần) và lưu bền vững checkpoint sau mỗi trang hoàn tất (`startIndex`, `sortBy`, mốc thời gian đồng bộ, hoặc `cursor` nếu có). Khi chạy lại từ checkpoint, cần bảo đảm logic xử lý từng bản ghi có tính idempotent và kết hợp cửa sổ chồng lấn nhỏ theo `lastModified` hoặc đối chiếu đầy đủ để không bỏ sót bản ghi thay đổi trong lúc gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Làm thế nào phân biệt lỗi cấu hình vĩnh viễn với lỗi mạng tạm thời để tránh retry vô hạn một request không thể thành công?"
+        knowledge: "Cần nắm nguyên tắc phân loại lỗi Retryable vs Non-Retryable dựa trên HTTP status code và `scimType`: các lỗi dữ liệu, cấu hình hoặc quyền như `400` (`invalidSyntax`, `invalidValue`, `mutability`, `invalidPath`), `401`, `403`, `404`, `409` (`uniqueness`) là lỗi vĩnh viễn không thể tự khỏi nếu gửi lại nguyên văn — cần dừng retry ngay, ghi log chẩn đoán và chuyển sang xử lý ngoại lệ/sửa mapping. Chỉ các lỗi hạ tầng/tải tạm thời (`408`, `429`, `5xx`, lỗi kết nối/timeout) mới được retry có giới hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Khi nhiều worker đồng bộ cùng một User hoặc Group, làm thế nào phân vùng công việc và khóa xử lý để tránh race condition?"
+        knowledge: "Cần nắm các mẫu điều phối đa worker tránh xung đột thứ tự cập nhật trên cùng thực thể: phân vùng hàng đợi theo khóa định danh (partition/sharding theo `userId` hoặc `groupId` trong từng tenant) để mọi sự kiện của cùng đối tượng chạy tuần tự trên một worker; kết hợp khóa phân tán theo `(tenant, targetApp, entityId)` khi cần điều phối đa nguồn, và kiểm soát thứ tự bằng số thứ tự/timestamp hoặc `If-Match` ETag phía đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo mật SCIM Endpoint và bảo vệ dữ liệu"
+    questions:
+      - index: 0
+        question: "Những cơ chế xác thực nào phù hợp để bảo vệ SCIM endpoint, và làm thế nào giới hạn credential theo đúng client, tenant và hành động provisioning?"
+        knowledge: "Cần nắm các cơ chế xác thực phù hợp theo `authenticationSchemes` của SCIM 2.0: `OAuth 2.0 Bearer Token` (cấp qua Client Credentials flow với scope riêng hoặc scoped token) và `Mutual TLS (mTLS)` cho kết nối máy-với-máy độ tin cậy cao (hạn chế HTTP Basic Auth và luôn bắt buộc qua TLS). Credential phải gắn chặt với định danh client cụ thể, cô lập cứng theo một tenant duy nhất và giới hạn scope theo đúng hành động/resource được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao SCIM traffic cần được bảo vệ bằng TLS, và trong trường hợp nào mutual TLS hoặc ràng buộc danh tính máy có thể tăng cường bảo vệ?"
+        knowledge: "Cần nắm yêu cầu bắt buộc dùng HTTPS/TLS (RFC 7644 khuyến nghị TLS 1.2 trở lên) vì lưu lượng SCIM mang trực tiếp dữ liệu định danh cá nhân (PII), cơ cấu tổ chức, thông tin quyền và bearer token có năng lực tạo/vô hiệu hóa tài khoản toàn hệ thống. Trong tích hợp B2B độ nhạy cảm cao, mutual TLS (mTLS) hoặc ràng buộc token với chứng thư client (certificate-bound tokens) giúp xác thực mạnh danh tính máy gọi, ngăn việc lạm dụng bearer token bị đánh cắp từ máy chủ trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào quản lý bearer token hoặc client credential dùng cho provisioning, bao gồm lưu trữ, rotation, expiry và thu hồi khẩn cấp?"
+        knowledge: "Cần nắm vòng đời quản lý bí mật (secret lifecycle) cho SCIM: lưu trữ token/client secret trong kho bí mật chuyên dụng (secret manager/vault) dạng mã hóa và chỉ lưu bản băm (hash) phía server đối với opaque token; đặt thời hạn hiệu lực (`expiry`) hợp lý (ưu tiên token ngắn hạn qua OAuth 2.0 thay vì token tĩnh vô thời hạn); hỗ trợ xoay vòng không gián đoạn (overlapping dual-token/key rotation) và cơ chế thu hồi tức thì khi phát hiện sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một token provisioning bị lộ; làm thế nào giới hạn blast radius và xác định những tài khoản, nhóm hoặc thuộc tính có thể đã bị thay đổi?"
+        knowledge: "Cần nắm quy trình ứng phó khi lộ credential provisioning: thu hồi ngay token/client credential bị lộ và chặn nguồn truy cập liên quan; giảm blast radius từ thiết kế ban đầu bằng cách tách token theo từng tenant/ứng dụng, giới hạn scope tối thiểu (như chặn `DELETE` hoặc chỉ định nhóm được phép sửa) và giới hạn mạng (IP allowlist/mTLS). Sau đó truy vết audit log theo `tokenId`/`clientId` trong cửa sổ thời gian nghi ngờ để liệt kê mọi thay đổi, đối chiếu lại với nguồn HR/IdP và khôi phục trạng thái chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào phân quyền tối thiểu để một client chỉ được tạo hoặc cập nhật loại resource cần thiết mà không có quyền quản trị toàn bộ ứng dụng?"
+        knowledge: "Cần nắm nguyên tắc Least Privilege ở tầng SCIM authorization: tách biệt tài khoản kỹ thuật SCIM (service principal) khỏi quyền Super Admin toàn ứng dụng; áp dụng phân quyền chi tiết theo loại resource (`/Users` vs `/Groups`), theo HTTP method (ví dụ cho phép `PATCH` `active=false` nhưng không cho `DELETE`), theo phạm vi tập nhóm/đơn vị tổ chức được quản lý, và chặn SCIM client tự gán hoặc nâng cấp trực tiếp các vai trò quản trị tối cao của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những biện pháp nào giúp bảo vệ SCIM endpoint trước enumeration, filter injection, payload quá lớn và lạm dụng Bulk API?"
+        knowledge: "Cần nắm các lớp phòng vệ đầu vào và chống lạm dụng cho SCIM server: chống user enumeration bằng xác thực bắt buộc mọi endpoint truy vấn dữ liệu, rate limiting và giới hạn `count`/`maxResults`; chống filter injection bằng bộ phân tích cú pháp (parser) chặt chẽ theo ngữ pháp SCIM kết hợp truy vấn tham số hóa và giới hạn độ sâu biểu thức; chống DoS bằng giới hạn kích thước HTTP body, thực thi nghiêm `maxOperations` và `maxPayloadSize` trên `/Bulk`, và giới hạn độ sâu/số phần tử mảng JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào giới hạn thuộc tính nhạy cảm được trả về từ User API và bảo đảm log không lưu token, dữ liệu cá nhân hoặc secret không cần thiết?"
+        knowledge: "Cần nắm nguyên tắc tối thiểu hóa dữ liệu (data minimization) trong SCIM response và logging: đánh dấu `returned: never` trong schema cho trường bí mật như `password` và không đưa secret/dữ liệu nhạy cảm thừa vào `User` resource; dùng `attributes`/`excludedAttributes` để chỉ truy xuất trường cần dùng. Tại tầng ghi log, bắt buộc che/ẩn (redaction/masking) header `Authorization`, token, mật khẩu và tránh ghi nguyên văn payload chứa PII (địa chỉ, số điện thoại, thông tin nhân sự nhạy cảm) vào log vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm toán, vận hành đa tenant, kiểm thử tương thích và Schema URN"
+    questions:
+      - index: 0
+        question: "Audit log cần ghi nhận những trường nào để truy vết ai đã tạo, sửa, vô hiệu hóa hoặc xóa User và Group qua SCIM?"
+        knowledge: "Cần nắm bộ trường chuẩn của audit log phục vụ điều tra bảo mật và tuân thủ: dấu thời gian chuẩn UTC, định danh tác nhân (`clientId`/`tokenId` và người/quy trình khởi phát nếu có), `tenantId`, hành động thực hiện (`POST`/`PUT`/`PATCH`/`DELETE` và endpoint), đối tượng mục tiêu (`resourceType`, `scimId`, `externalId`, `userName`/`displayName`), tóm tắt thay đổi (trường bị sửa, trạng thái `active`, thay đổi `members`), mã kết quả (`status`, `scimType`), IP nguồn và `correlationId`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào liên kết audit event giữa yêu cầu từ IdP, request SCIM, resource đích và sự kiện thay đổi ở hệ thống downstream?"
+        knowledge: "Cần nắm cơ chế truy vết xuyên suốt (end-to-end correlation) trong hệ thống provisioning: sinh `correlationId` (hoặc `traceId`) tại sự kiện gốc ở HR/IdP, truyền qua hàng đợi vào HTTP header khi gọi SCIM endpoint và lưu cùng `correlationId` vào audit log của SCIM Server lẫn các hành động downstream (cấp/gỡ quyền nội bộ, thu hồi phiên). Kết hợp ghi đồng bộ bộ định danh (`sourceId`, `externalId`, `scimId`) giúp nối khớp chính xác chuỗi sự kiện qua các hệ thống bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi provisioning thất bại một phần, làm thế nào hiển thị trạng thái cho vận hành và cho phép replay có kiểm soát sau khi khắc phục?"
+        knowledge: "Cần nắm mô hình theo dõi trạng thái lỗi và vận hành replay an toàn: lưu trạng thái đồng bộ chi tiết theo từng đối tượng và từng ứng dụng đích (`Pending`, `Synced`, `PartialFailure`, `Failed`), hiển thị rõ phân loại lỗi, số lần thử và diff dữ liệu. Cơ chế replay sau khi khắc phục nguyên nhân (sửa mapping, cấp lại quyền) phải hỗ trợ phát lại có chọn lọc theo item/batch, giữ đúng thứ tự sự kiện mới nhất (không để replay sự kiện cũ ghi đè trạng thái mới) và hỗ trợ dry-run."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một Service Provider ngừng hoạt động trong nhiều giờ; làm thế nào xếp hàng thay đổi, bảo đảm thứ tự lifecycle và phục hồi đồng bộ sau khi dịch vụ trở lại?"
+        knowledge: "Cần nắm mẫu hàng đợi bền vững và phục hồi khi đích ngừng hoạt động (outage buffering & ordered recovery): dùng circuit breaker phát hiện đích down để chuyển sự kiện sang hàng đợi bền vững, đồng thời gộp sự kiện dư thừa (coalescing) hoặc bảo toàn thứ tự vòng đời theo từng thực thể (`Joiner` trước `Mover`/`Group update`, và `Leaver` không bị ghi đè bởi `Update` cũ hơn). Khi đích khôi phục, xả hàng đợi có điều tiết tốc độ (rate-limited drain) để tránh quá tải lại và chạy reconciliation cuối kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào phát hiện một tài khoản đã bị xóa hoặc disable ở IdP nhưng vẫn hoạt động ở một ứng dụng đích do mất sự kiện?"
+        knowledge: "Cần nắm cơ chế phát hiện tài khoản ma (orphan active account) do mất sự kiện deprovisioning: kết hợp reconciliation định kỳ đọc toàn bộ danh sách `User` đang `active=true` từ ứng dụng đích để đối chiếu với trạng thái tại IdP/HR; theo dõi xác nhận hoàn tất sự kiện (event completion tracking kèm cảnh báo SLA nếu một ứng dụng chưa xác nhận khóa); và đối chiếu chéo nhật ký đăng nhập thực tế (last login) để phát hiện phiên truy cập phát sinh sau ngày nghỉ việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những kiểm tra định kỳ nào giúp chứng minh quyền truy cập đã được thu hồi ở tất cả ứng dụng khi nhân sự rời tổ chức?"
+        knowledge: "Cần nắm các kiểm tra và bằng chứng tuân thủ thu hồi quyền (access revocation attestation): thực hiện đối soát tự động sau thời điểm chấm dứt hợp đồng xác nhận `active=false` hoặc `404 Not Found` và rỗng `groups` trên toàn bộ ứng dụng đích; chạy chiến dịch tái xác nhận quyền định kỳ (periodic access review) cho các tài khoản còn hiệu lực; lưu trữ báo cáo đối soát bất biến có dấu thời gian và log thu hồi phiên/token làm bằng chứng kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào thử nghiệm tương thích SCIM giữa nhiều nhà cung cấp có khác biệt về schema extension, filter support, PATCH và Bulk capability?"
+        knowledge: "Cần nắm phương pháp kiểm thử tương thích đa nhà cung cấp (conformance & interoperability testing): xây dựng bộ test contract bám sát RFC 7643/7644 kết hợp đọc động `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` của đối tác để điều chỉnh kịch bản theo năng lực công bố. Cần kiểm thử trọng tâm các điểm hay sai lệch: cú pháp `PATCH` (có/không `path`, filter trên `members`, `replace` vs `add`), toán tử `filter` và `caseExact`, xử lý `PUT` thiếu trường, hỗ trợ `externalId`, phân trang và phản hồi mã lỗi SCIM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi nâng cấp schema hoặc thay đổi attribute mapping, làm thế nào triển khai tương thích ngược để tránh làm hỏng provisioning đang chạy?"
+        knowledge: "Cần nắm chiến lược tiến hóa schema và mapping an toàn (backward-compatible evolution): bổ sung thuộc tính hoặc extension mới song song thay vì xóa/đổi ngữ nghĩa trường cũ đột ngột, kiểm tra hỗ trợ từ `/Schemas` trước khi ghi trường mới, và duy trì khả năng đọc cả định dạng cũ lẫn mới trong giai đoạn chuyển tiếp. Trước khi áp dụng toàn cục, cần chạy thử trên sandbox, chế độ dry-run/shadow để đánh giá diff dự kiến và triển khai từng bước (canary rollout)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Một tổ chức có nhiều tenant và nhiều nguồn danh tính; làm thế nào cô lập mapping, credential, group và reconciliation để tránh đồng bộ chéo tenant?"
+        knowledge: "Cần nắm các nguyên tắc cô lập đa thuê bao (multi-tenant isolation) trong provisioning: tách biệt hoàn toàn cấu hình kết nối, credential/token, hàng đợi và bảng ánh xạ định danh với `tenantId` là khóa bắt buộc ở mọi truy vấn; phía SCIM Server phải suy ra ngữ cảnh `tenantId` từ credential đã xác thực thay vì tin giá trị client truyền trong payload. Đồng thời cô lập danh mục `Group`, lịch trình reconciliation và log theo từng tenant để lỗi ở một tenant không lan sang tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Những chỉ số nào giúp đánh giá độ tin cậy của provisioning, chẳng hạn độ trễ tạo tài khoản, tỷ lệ lỗi, drift và thời gian thu hồi quyền?"
+        knowledge: "Cần nắm bộ chỉ số vận hành và SLA/SLO cốt lõi của hệ thống provisioning: Provisioning Latency (độ trễ từ sự kiện nguồn đến khi tài khoản sẵn sàng), Deprovisioning Latency / Time-to-Revoke (thời gian thu hồi tài khoản/quyền khi Leaver — chỉ số bảo mật trọng yếu), Error Rate (tách lỗi 4xx cấu hình/dữ liệu với 5xx/429 hạ tầng), Queue Depth & DLQ Count (tồn đọng xử lý), và Drift Rate / Orphan Account Count (tỷ lệ sai lệch phát hiện qua reconciliation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Làm thế nào xây dựng runbook và diễn tập khôi phục để bảo đảm provisioning và deprovisioning tiếp tục đúng khi IdP, network hoặc Service Provider gặp sự cố?"
+        knowledge: "Cần nắm cấu phần của runbook và diễn tập khôi phục (DR/chaos drill) cho hạ tầng danh tính: chuẩn hóa quy trình ứng phó theo từng tình huống (mất kết nối IdP–đích, hết hạn/lộ token, lỗi schema sau nâng cấp, tắc hàng đợi, Service Provider ngừng hoạt động kéo dài), kèm quy trình khóa tài khoản thủ công dự phòng (break-glass manual deprovisioning) cho trường hợp nghỉ việc khẩn cấp khi kênh tự động gián đoạn. Định kỳ diễn tập mô phỏng lỗi, kiểm tra pause/resume, xả hàng đợi có thứ tự và chạy reconciliation đối chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Thuộc tính schemas trong mỗi SCIM resource biểu thị các schema URN áp dụng như thế nào khi resource chứa cả core schema và extension schema?"
+        knowledge: "Cần nắm quy tắc sử dụng mảng chuỗi `schemas` ở cấp gốc của mọi SCIM resource theo RFC 7643: mảng này bắt buộc phải liệt kê URN của core schema (như `\"urn:ietf:params:scim:schemas:core:2.0:User\"` hoặc `...:Group`) cùng với URN của tất cả các schema extension đang hiện diện trong payload (như `\"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User\"` hoặc custom extension URN). Các thuộc tính của extension không đặt ở cấp gốc mà được đóng gói trong một object lồng dưới khóa mang đúng tên URN của extension đó để hai phía xác thực đúng schema áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,463 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phạm vi bảo vệ, ranh giới tin cậy và Hardening máy chủ nền tảng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định phạm vi bảo vệ của một nền tảng chạy ứng dụng gồm máy chủ, mạng, lưu trữ, container và cloud như thế nào?"
+        knowledge: "Xác định phạm vi theo mô hình phòng thủ nhiều lớp (defense-in-depth) từ phần cứng/hypervisor, hệ điều hành, runtime container, tầng điều phối (orchestrator), mạng, lưu trữ đến control plane của cloud. Cần vạch rõ các mặt phẳng chức năng (management plane, control plane, data plane), nhận diện phần thuộc quyền kiểm soát của tổ chức so với nhà cung cấp hạ tầng, và bảo đảm không bỏ sót hạ tầng phụ trợ (CI/CD runner, registry, bastion, backup)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những tài sản, ranh giới tin cậy và đường tấn công nào cần được lập bản đồ trước khi thiết kế chương trình platform security?"
+        knowledge: "Quá trình threat modeling nền tảng cần lập bản đồ: (1) Tài sản cốt lõi (signing key, secret, dữ liệu khách hàng, control-plane API, image registry); (2) Ranh giới tin cậy (internet vs nội bộ, management vs workload, container vs host kernel, tenant A vs tenant B, cloud account); và (3) Đường tấn công chính như xâm nhập dịch vụ công khai rồi leo thang đặc quyền trên host, đánh cắp metadata/IAM credential để di chuyển ngang (lateral movement), hoặc đầu độc chuỗi cung ứng image/IaC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ áp dụng nguyên tắc least privilege cho tài khoản người dùng, tài khoản dịch vụ và tiến trình hệ thống như thế nào?"
+        knowledge: "Tài khoản người dùng chỉ cấp quyền tối thiểu theo vai trò công việc, không đăng nhập trực tiếp bằng `root` và dùng nâng quyền tạm thời (JIT/sudo có giới hạn lệnh); tài khoản dịch vụ và tiến trình hệ thống chạy bằng non-root user riêng biệt cho từng daemon với shell vô hiệu hóa (`/usr/sbin/nologin`), không cấp quyền đọc/ghi ngoài thư mục dữ liệu riêng và khóa chặt Linux capabilities cùng quyền mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Hardening một máy chủ mới cần bắt đầu từ baseline nào, và bạn sẽ điều chỉnh baseline theo vai trò workload ra sao?"
+        knowledge: "Bắt đầu từ các chuẩn công nghiệp được công nhận rộng rãi như CIS Benchmarks hoặc DISA STIG phù hợp với hệ điều hành (đóng gói thành golden image bất biến). Từ baseline lõi chung (tắt dịch vụ thừa, cấu hình SSH an toàn, bật firewall, cấu hình logging và sysctl kernel), tùy biến các profile bổ sung theo vai trò workload (database node, container worker node, bastion host) và kiểm tra lại mọi ngoại lệ để không phá vỡ hoạt động hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá và giảm attack surface của một máy chủ có nhiều dịch vụ, cổng mạng và gói phần mềm được cài sẵn như thế nào?"
+        knowledge: "Kiểm kê toàn bộ gói phần mềm đã cài, tiến trình đang chạy (`systemd` units/daemon) và các socket/cổng đang lắng nghe (`ss`/`netstat`). Gỡ bỏ hoàn toàn công cụ phát triển, trình biên dịch, tiện ích mạng không cần thiết trên production; vô hiệu hóa dịch vụ không dùng tới; đóng hoặc ràng buộc lắng nghe về loopback (`127.0.0.1`) đối với dịch vụ nội bộ; áp dụng base image tối giản (minimal/distroless) và kiểm thử lại chức năng sau khi thu gọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Bảo vệ chuỗi khởi động, Kernel, Capabilities và Mandatory Access Control"
+    questions:
+      - index: 0
+        question: "Secure Boot, measured boot và TPM hỗ trợ bảo vệ tính toàn vẹn của chuỗi khởi động ra sao?"
+        knowledge: "Secure Boot xác minh chữ ký số của từng thành phần từ UEFI firmware, bootloader (GRUB/shim) đến kernel và module trước khi cho phép thực thi, ngăn chặn rootkit/bootkit chưa ký. Measured boot ghi lại giá trị băm (measurements) của từng giai đoạn khởi động vào các thanh ghi PCR bên trong chip TPM (Trusted Platform Module), giúp thực hiện remote attestation hoặc chỉ mở khóa bí mật mã hóa đĩa (disk encryption key) khi trạng thái chuỗi khởi động hoàn toàn nguyên vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quản lý firmware, BIOS/UEFI và cấu hình phần cứng để giảm nguy cơ can thiệp trước khi hệ điều hành khởi chạy như thế nào?"
+        knowledge: "Đặt mật khẩu quản trị BIOS/UEFI mạnh và duy nhất, vô hiệu hóa khởi động từ thiết bị ngoại vi (USB/PXE không xác thực), khóa cấu hình boot order, bật IOMMU/VT-d để chống tấn công DMA qua cổng ngoại vi (Thunderbolt/PCIe), bảo vệ kênh quản trị ngoài băng (BMC/IPMI/iLO) trong VLAN riêng biệt, và cập nhật firmware chính hãng có kiểm tra chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những rủi ro nào phát sinh khi kernel hoặc driver chạy với đặc quyền cao, và quy trình cập nhật chúng nên được kiểm soát ra sao?"
+        knowledge: "Kernel và các kernel module/driver thực thi ở ring 0 (mức đặc quyền cao nhất) nên một lỗ hổng leo thang đặc quyền hoặc tràn bộ nhớ trong driver có thể chiếm quyền toàn bộ máy chủ, vượt qua mọi cơ chế cô lập container/user space. Cập nhật kernel cần đi qua môi trường staging kiểm thử hồi quy, dùng bản vá chính thức có chữ ký (kết hợp live-patching cho lỗ hổng khẩn cấp hoặc rolling drain/reboot node đối với hạ tầng bất biến)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định module kernel, service và daemon nào cần tắt hoặc giới hạn trên một máy chủ production như thế nào?"
+        knowledge: "Đối chiếu với vai trò máy chủ để chặn nạp (blacklist) các kernel module không dùng nhưng có lịch sử lỗ hổng cao (như hệ thống tập tin cũ `cramfs`/`udf`, giao thức mạng ít dùng `dccp`/`sctp`, module USB storage trên server), tắt nạp module động sau khi boot (`kernel.modules_disabled=1`) nếu kiến trúc cho phép, và vô hiệu hóa các daemon thừa (Bluetooth, Avahi, CUPS, NFS khi không dùng) nhằm thu hẹp bề mặt tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Linux capabilities giúp phân tách đặc quyền của tiến trình ra sao, và khi nào việc cấp CAP_SYS_ADMIN tạo ra rủi ro lớn?"
+        knowledge: "Linux capabilities chia nhỏ quyền lực toàn năng của `root` thành các quyền hạt mịn riêng lẻ (như `CAP_NET_BIND_SERVICE` để mở cổng dưới 1024 hoặc `CAP_CHOWN`), cho phép tiến trình không cần giữ toàn bộ quyền `root`. Tuy nhiên `CAP_SYS_ADMIN` gom hàng chục thao tác quản trị hệ thống (mount filesystem, nạp/thao tác namespace, `ptrace`/eBPF/device), nên cấp `CAP_SYS_ADMIN` gần tương đương trao toàn quyền root trên host và đặc biệt nguy hiểm nếu cấp cho container vì dễ thoát khỏi ranh giới cô lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "SELinux, AppArmor hoặc cơ chế mandatory access control khác bổ sung điều gì so với quyền sở hữu và permission truyền thống?"
+        knowledge: "Quyền UNIX truyền thống (DAC - Discretionary Access Control) chỉ dựa vào user/group và chủ sở hữu tệp có thể tự thay đổi quyền, đồng thời tiến trình bị xâm nhập sẽ thừa hưởng toàn bộ quyền của user đó. MAC (Mandatory Access Control) như SELinux hoặc AppArmor áp đặt chính sách tập trung ở tầng kernel dựa trên nhãn bảo mật (type enforcement) hoặc đường dẫn, giới hạn chính xác mỗi tiến trình chỉ được đọc/ghi/kết nối tới đúng tài nguyên định sẵn ngay cả khi tiến trình chạy dưới quyền cao hoặc dính lỗi RCE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng chính sách phân quyền file, thư mục, socket và thiết bị để ngăn tiến trình không liên quan truy cập chéo như thế nào?"
+        knowledge: "Tách riêng user/group hệ thống và thư mục làm việc cho từng dịch vụ, thiết lập `umask` chặt chẽ (ví dụ `027` hoặc `077`), gắn quyền tối thiểu cho tệp cấu hình chứa secret (`0600`/`0400`) và Unix domain socket (`0660` theo group riêng). Thiết lập mount options bảo vệ như `noexec`, `nosuid`, `nodev` trên các phân vùng dữ liệu/tạm (`/tmp`, `/var/tmp`, `/home`) và dùng MAC profile cô lập quyền truy cập thiết bị (`/dev`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản trị đặc quyền, cô lập tiến trình và bảo vệ bộ nhớ hệ điều hành"
+    questions:
+      - index: 0
+        question: "Quản lý sudo, administrator và tài khoản break-glass cần những kiểm soát nào để vừa hỗ trợ vận hành khẩn cấp vừa bảo đảm truy vết?"
+        knowledge: "Không cấp `NOPASSWD: ALL` rộng rãi mà giới hạn quy tắc `sudo` theo nhóm lệnh tối thiểu, ép xác thực lại (hoặc MFA/PAM) và ghi nhật ký toàn bộ phiên/lệnh (`sudo` I/O logging / `auditd`). Tài khoản break-glass dùng cho tình huống mất hệ thống IdP trung tâm phải được khóa trong két bí mật (vault/sealed envelope), yêu cầu quy trình phê duyệt khẩn cấp để lấy, kích hoạt cảnh báo tức thì khi đăng nhập, và bắt buộc xoay vòng mật khẩu/khóa ngay sau khi kết thúc sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ bảo vệ thông tin xác thực cục bộ, SSH key và cơ chế đăng nhập quản trị trên máy chủ như thế nào?"
+        knowledge: "Tắt đăng nhập SSH bằng mật khẩu và tắt `PermitRootLogin`, ưu tiên SSH certificate ngắn hạn do CA nội bộ cấp thay cho phân phối `authorized_keys` tĩnh dài hạn (hoặc dùng hardware-backed FIDO2/ed25519 key). Đồng thời thiết lập mật khẩu hash mạnh (yescrypt/Argon2) cho tài khoản cục bộ tối thiểu, khóa chặt quyền tệp `/etc/shadow`, áp dụng giới hạn timeout phiên (`ClientAliveInterval`) và sử dụng PAM/SSSD tập trung để thu hồi quyền nhanh khi nhân sự thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những biện pháp nào giúp giảm rủi ro brute force, credential theft và lateral movement qua các tài khoản quản trị hạ tầng?"
+        knowledge: "Chống brute force bằng xác thực khóa bất đối xứng/MFA, rate-limiting kết hợp chặn IP bất thường và ẩn cổng quản trị khỏi Internet công cộng. Giảm credential theft và lateral movement bằng cách cấm tái sử dụng mật khẩu/SSH key giữa các máy chủ hoặc môi trường, tránh để `ssh-agent` forwarding trên máy trung gian không tin cậy, dùng chứng chỉ SSH có thời hạn ngắn (ephemeral JIT access) và phân tách danh tính quản trị theo từng vùng/nhóm máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cô lập workload bằng process boundary, user namespace, cgroup và namespace của hệ điều hành như thế nào?"
+        knowledge: "Kết hợp hai cơ chế nhân Linux: `namespaces` (`pid`, `net`, `mnt`, `ipc`, `uts`, `user`) để tách biệt góc nhìn tài nguyên giữa các workload (trong đó `user namespace` ánh xạ UID 0 bên trong sang UID không đặc quyền bên ngoài host), và `cgroups` (v2) để giới hạn hạn mức CPU, RAM, PID và I/O nhằm chống một tiến trình bị xâm nhập hoặc lỗi gây cạn kiệt tài nguyên (noisy neighbor / DoS) ảnh hưởng toàn node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Seccomp hoặc syscall filtering có thể giảm bề mặt tấn công của tiến trình ra sao, và bạn sẽ xác định syscall cần cho workload bằng cách nào?"
+        knowledge: "Seccomp (Secure Computing Mode) lọc các lời gọi hệ thống (system calls) tại biên giới user-kernel, giúp chặn các syscall nguy hiểm ít dùng (như `kexec_load`, `ptrace`, `bpf`, `unshare`, `init_module`) để hạn chế leo thang đặc quyền qua lỗ hổng kernel hoặc thực thi shellcode. Xác định profile syscall cần thiết bằng cách bắt đầu từ profile mặc định an toàn (như default seccomp của container runtime), dùng chế độ ghi log (`SCMP_ACT_LOG` / `strace` / eBPF tracer) trên môi trường staging dưới tải thực tế rồi khóa theo danh sách trắng (allowlist)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát tiến trình chạy nền, scheduled task và startup mechanism để phát hiện persistence trái phép như thế nào?"
+        knowledge: "Kiểm kê và quản lý tập trung toàn bộ `systemd` service/timer, `cron`/`anacron`, `/etc/rc.local`, script khởi động PAM/profile và SSH `authorized_keys` bằng công cụ cấu hình khai báo (IaC/configuration management). Giới hạn quyền tạo cron/at, theo dõi bằng `auditd` và File Integrity Monitoring (FIM) đối với các thư mục định nghĩa service, đồng thời đối chiếu định kỳ danh sách tiến trình thực tế với baseline đã phê duyệt để phát hiện backdoor hoặc binary ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Memory protection như ASLR, DEP/NX và control-flow protection góp phần giảm khả năng khai thác lỗi phần mềm ra sao?"
+        knowledge: "ASLR (Address Space Layout Randomization) ngẫu nhiên hóa vị trí vùng nhớ stack, heap và thư viện khiến kẻ tấn công khó đoán địa chỉ để nhảy tới; DEP/NX đánh dấu vùng dữ liệu không thể thực thi (`W^X`) để chặn chạy shellcode trực tiếp trên stack/heap. Các cơ chế hiện đại như Stack Canaries, RELRO và Control-Flow Integrity (CFI/CET) phát hiện tràn bộ đệm và ngăn kỹ thuật ROP/JOP điều hướng luồng thực thi trái phép; cần bảo đảm biên dịch binary kèm đầy đủ cờ bảo vệ và bật ASLR mức đầy đủ (`randomize_va_space=2`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá rủi ro từ quyền truy cập trực tiếp vào thiết bị, kernel interface và các pseudo-filesystem nhạy cảm như thế nào?"
+        knowledge: "Các giao diện như `/proc`, `/sys`, `/dev/mem`, `/dev/kmem`, `/dev/sd*` hay `/sys/kernel/debug` cho phép đọc bộ nhớ kernel, ghi trực tiếp lên thiết bị khối hoặc thu thập thông tin nhạy cảm của tiến trình khác để phục vụ leo thang đặc quyền và thoát container. Cần chặn truy cập trực tiếp thiết bị vật lý đối với workload thường, mount `/proc` với tùy chọn ẩn tiến trình khác (`hidepid=2`) khi phù hợp, khóa `kptr_restrict`/`dmesg_restrict` qua sysctl và che chắn các đường dẫn nhạy cảm trong container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân đoạn mạng, tường lửa, truy cập quản trị và bảo vệ lưu lượng"
+    questions:
+      - index: 0
+        question: "Thiết kế network segmentation giữa management plane, control plane, data plane và workload network cần dựa trên tiêu chí nào?"
+        knowledge: "Phân đoạn mạng dựa trên mức độ tin cậy, chức năng mặt phẳng và phạm vi rủi ro: tách riêng management plane (SSH/console/monitoring/backup), control plane (API điều phối/KMS/PKI) và data/workload plane (traffic ứng dụng và database). Áp dụng phân tách theo vùng (DMZ, ứng dụng, dữ liệu nội bộ, quản trị), chặn giao tiếp trực tiếp từ mạng công cộng hoặc workload bình thường vào management/control plane để ngăn lateral movement nếu ứng dụng bị chiếm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ áp dụng firewall rule theo default-deny mà vẫn duy trì khả năng vận hành và quan sát lưu lượng hợp lệ như thế nào?"
+        knowledge: "Thiết lập nguyên tắc mặc định chặn toàn bộ (default-deny) cho cả ingress lẫn egress thay vì chỉ lọc chiều vào, chỉ mở tường minh từng cặp nguồn-đích, giao thức và cổng thực sự cần thiết. Để tránh làm đứt vận hành khi áp dụng lên hệ thống đang chạy, cần thu thập flow log/audit lưu lượng trong giai đoạn quan sát (dry-run/audit mode), chuẩn hóa ngoại lệ tối thiểu cho hạ tầng (DNS, NTP, KMS, telemetry), và quản lý rule qua IaC kèm kiểm thử tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Network ACL, host firewall và security group khác nhau ở phạm vi thực thi nào, và nên phối hợp chúng ra sao?"
+        knowledge: "Network ACL thực thi ở biên subnet/VLAN và thường không lưu trạng thái (stateless), phù hợp chặn dải IP rộng hoặc quy tắc thô giữa các phân vùng mạng. Security Group thực thi ở tầng giao diện mạng ảo (ENI/VM) với cơ chế stateful để kiểm soát chi tiết theo nhóm workload; còn host firewall (`nftables`/`iptables`) thực thi ngay trong nhân hệ điều hành của từng máy chủ. Phối hợp cả ba lớp theo defense-in-depth giúp bảo vệ ngay cả khi một lớp bị cấu hình sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ bảo vệ kênh quản trị từ xa như SSH, RDP hoặc console access bằng xác thực mạnh, giới hạn nguồn và giám sát như thế nào?"
+        knowledge: "Tuyệt đối không mở cổng SSH/RDP trực tiếp ra Internet công cộng; bắt buộc đi qua VPN doanh nghiệp, Zero Trust Network Access (ZTNA) hoặc Session Manager không mở cổng inbound. Áp dụng xác thực đa yếu tố (MFA) kết hợp chứng chỉ/khóa ngắn hạn (JIT access), giới hạn IP nguồn được phép, ghi âm/ghi log toàn bộ phiên thao tác (session recording) và tự động ngắt phiên không hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Jump host hoặc bastion có vai trò gì trong truy cập quản trị, và làm sao tránh biến nó thành điểm tập trung rủi ro?"
+        knowledge: "Bastion/jump host đóng vai trò cửa ngõ kiểm soát duy nhất để quản trị viên đi vào mạng quản trị nội bộ, giúp tập trung xác thực và audit. Tuy nhiên nếu cấu hình yếu, bastion sẽ trở thành điểm tấn công giá trị cao (high-value target); do đó cần harden tối đa bastion (không lưu dữ liệu nghiệp vụ hay private key dài hạn trên đó, cấm `ssh-agent` forwarding, yêu cầu MFA + short-lived cert, tách quyền quản trị bastion khỏi workload, ghi log phiên đẩy ra SIEM bên ngoài và ưu tiên thay bằng bastion ephemeral hoặc broker không cần SSH trực tiếp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "DNS, DHCP, NTP và các dịch vụ hạ tầng dùng chung có thể trở thành điểm tấn công hoặc gây sai lệch bảo mật ra sao?"
+        knowledge: "Nếu dịch vụ hạ tầng dùng chung bị thao túng: giả mạo DNS/DNS poisoning điều hướng traffic hoặc kênh tải bản vá tới máy chủ độc hại (và có thể dùng làm kênh exfiltration); giả mạo DHCP gán sai gateway/DNS gây tấn công MITM; còn sai lệch NTP làm lệch đồng hồ khiến xác thực chứng thư TLS/Kerberos/JWT hết hạn sớm hoặc vô hiệu hóa tương quan audit log. Cần bảo vệ xác thực (DNSSEC/private DNS, DHCP snooping, NTS/authenticated NTP nhiều nguồn tin cậy) và giám sát chặt truy vấn bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phát hiện và xử lý traffic east-west bất thường giữa các workload trong cùng mạng nội bộ như thế nào?"
+        knowledge: "Triển khai micro-segmentation (security group/network policy/service mesh) để thu hẹp đường đi hợp lệ giữa các dịch vụ ngay trong mạng nội bộ. Thu thập và phân tích VPC/network flow logs kết hợp eBPF/IDS để phát hiện dấu hiệu rà quét cổng nội bộ, kết nối tới cổng quản trị từ pod ứng dụng, hoặc truyền dữ liệu dung lượng lớn bất thường; khi phát hiện, tự động cô lập workload qua cập nhật policy và kích hoạt điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "TLS bảo vệ lưu lượng giữa các thành phần nền tảng ra sao, và bạn sẽ quản lý trust store cùng việc xoay vòng chứng thư như thế nào?"
+        knowledge: "TLS (ưu tiên TLS 1.3 và TLS 1.2 với cipher suite an toàn hỗ trợ PFS, ưu tiên mTLS giữa các thành phần nền tảng) bảo đảm tính bí mật, toàn vẹn và xác thực danh tính trên đường truyền. Quản lý trust store phải giữ tối thiểu các CA thực sự tin cậy (không nhồi CA lạ), kết hợp tự động hóa cấp phát và xoay vòng chứng thư ngắn hạn (như ACME nội bộ, SPIFFE/SPIRE hoặc PKI controller) kèm giám sát ngày hết hạn để không gây gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Mã hóa dữ liệu, phân quyền lưu trữ và an toàn sao lưu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt yêu cầu mã hóa in transit, at rest và in use khi thiết kế bảo vệ dữ liệu trên nền tảng như thế nào?"
+        knowledge: "Mã hóa `in transit` bảo vệ dữ liệu đang truyền qua mạng chống nghe lén và giả mạo (TLS/mTLS, IPsec). Mã hóa `at rest` bảo vệ dữ liệu lưu trên đĩa, volume, database và object storage khỏi truy cập vật lý hoặc đọc snapshot trái phép, nhưng không bảo vệ khi dữ liệu đang được giải mã xử lý trong RAM. Mã hóa `in use` (Confidential Computing / hardware TEE như SGX, SEV-SNP, TDX) bảo vệ dữ liệu ngay cả khi đang nằm trong bộ nhớ xử lý khỏi hypervisor hoặc quản trị viên host bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Quản lý khóa mã hóa cho disk, volume, object storage và backup cần những ranh giới quyền hạn nào?"
+        knowledge: "Tách biệt khóa mã hóa theo mục đích và miền lưu trữ (khóa của storage production tách khỏi khóa backup để lộ một bên không mở được bên kia), tách quyền quản trị KMS khỏi quyền truy cập tầng lưu trữ (storage admin tạo/gắn volume không mặc nhiên có quyền `Decrypt` dữ liệu bằng CMK), và áp dụng envelope encryption kèm xoay vòng khóa định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế phân quyền storage để ngăn dữ liệu của workload hoặc tenant này bị truy cập từ workload hoặc tenant khác như thế nào?"
+        knowledge: "Áp dụng cách ly đa lớp: tách riêng volume, namespace hoặc prefix/bucket theo tenant/workload; gắn IAM/storage ACL theo nguyên tắc ít quyền nhất (chỉ cho phép workload identity tương ứng đọc/ghi đúng đường dẫn của mình); chặn truy cập ẩn danh và ép kết nối TLS; kết hợp khóa mã hóa riêng hoặc `encryption context` theo tenant để bảo vệ ngay cả khi tầng kiểm soát lưu trữ gặp lỗi cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Snapshot và backup có thể mở rộng bề mặt rò rỉ dữ liệu ra sao, và cần kiểm soát mã hóa, quyền truy cập cùng thời hạn lưu giữ thế nào?"
+        knowledge: "Snapshot đĩa và backup thường chứa toàn bộ dữ liệu nhạy cảm, cấu hình và đôi khi cả tệp tạm hoặc secret nhưng hay bị bỏ quên kiểm soát so với hệ thống chính, dễ bị chia sẻ nhầm giữa môi trường (ví dụ restore bản prod xuống dev) hoặc để public. Cần bắt buộc mã hóa mọi snapshot/backup bằng khóa riêng biệt, khóa chặt quyền tạo/chia sẻ/restore, bật tính năng bất biến (immutability/WORM) chống ransomware xóa và áp dụng chính sách lưu giữ/xóa tự động đúng hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh khả năng khôi phục backup và tính toàn vẹn của dữ liệu sau restore bằng quy trình nào?"
+        knowledge: "Thực hiện kiểm thử restore định kỳ vào môi trường cô lập (sandbox) thay vì chỉ tin trạng thái báo thành công của job backup. Quy trình gồm kiểm tra tính toàn vẹn dữ liệu qua checksum/hash hoặc chữ ký trước khi mở, xác minh giải mã được bằng khóa DR/backup, khởi chạy kiểm tra tính nhất quán cơ sở dữ liệu/ứng dụng để đo RTO/RPO thực tế, và ghi nhận kết quả kiểm toán sau mỗi lần diễn tập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật Container, ảo hóa và nền tảng điều phối"
+    questions:
+      - index: 0
+        question: "Những rủi ro nào xuất hiện từ volume mount, hostPath, shared filesystem và quyền ghi của container?"
+        knowledge: "Mount `hostPath` (nhất là đường dẫn nhạy cảm như `/`, `/etc`, `/var/log` hay `/proc`) cho phép container đọc bí mật của host hoặc ghi đè cấu hình/cron/binary để thoát container chiếm quyền host. Shared filesystem giữa nhiều container tăng rủi ro đọc chéo dữ liệu hoặc symlink attack; còn root filesystem có quyền ghi (`readOnlyRootFilesystem: false`) tạo điều kiện cho kẻ tấn công sửa binary hoặc tải mã độc bền vững. Cần cấm `hostPath` mặc định, dùng `readOnlyRootFilesystem: true` kết hợp `emptyDir` giới hạn kích thước cho tệp tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Container image cần được kiểm tra nguồn gốc, chữ ký, dependency và lỗ hổng trước khi đưa vào môi trường chạy như thế nào?"
+        knowledge: "Áp dụng bảo mật chuỗi cung ứng container (supply chain security): build từ base image tối giản tin cậy (distroless/chainguard/official minimal), tạo SBOM liệt kê dependency, quét lỗ hổng CVE và phát hiện secret nhúng trong từng layer ở CI. Ký image bằng chữ ký mật mã (như Sigstore Cosign/Notary), gắn kèm provenance attestation (SLSA), và cấu hình admission controller tại cụm chỉ cho phép kéo image đã ký từ private registry đáng tin cậy qua digest (`@sha256:...`) bất biến thay vì tag thay đổi được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giảm rủi ro từ container chạy privileged, dùng host network hoặc mount Docker/container runtime socket như thế nào?"
+        knowledge: "Cả ba cấu hình này đều phá vỡ ranh giới cô lập giữa container và host: `privileged: true` mở toàn bộ Linux capabilities và quyền truy cập thiết bị `/dev`; `hostNetwork`/`hostPID`/`hostIPC` cho phép nghe trộm lưu lượng nội bộ node hoặc quan sát tiến trình/bộ nhớ tiến trình khác; còn mount runtime socket (`docker.sock` / `containerd.sock`) tương đương trao quyền root toàn bộ node vì container có thể tạo một container privileged mới gắn `/` của host. Phải chặn tuyệt đối qua Pod Security Standards (`Restricted`) / admission policy, chỉ cấp ngoại lệ cực hẹp cho DaemonSet hệ thống có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Rootless container, user namespace và non-root execution tạo thêm lớp cô lập nào, và giới hạn thực tế của chúng là gì?"
+        knowledge: "Chạy container với `runAsNonRoot` và user namespace giúp UID 0 bên trong container ánh xạ sang một UID không đặc quyền bên ngoài host, ngăn tiến trình bị xâm nhập sửa tệp hệ thống hoặc giữ quyền root nếu thoát được một phần ranh giới namespace; rootless runtime còn chạy cả daemon runtime ở không gian user thường. Tuy nhiên giới hạn là mọi container trên cùng node vẫn chia sẻ chung nhân hệ điều hành (shared kernel), nên các lỗ hổng kernel hoặc sai cấu hình volume mount nhạy cảm vẫn có thể bị khai thác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế seccomp, AppArmor/SELinux và Linux capabilities cho container theo nguyên tắc tối thiểu như thế nào?"
+        knowledge: "Áp dụng defense-in-depth ở tầng runtime: đặt `allowPrivilegeEscalation: false`, drop toàn bộ Linux capabilities (`drop: [ALL]`) và chỉ thêm lại đúng capability tối thiểu nếu thật sự cần (như `NET_BIND_SERVICE` nếu không chạy cổng cao); bật profile seccomp mặc định (`RuntimeDefault`) hoặc profile tùy chỉnh theo danh sách trắng syscall; và kích hoạt AppArmor/SELinux để ràng buộc chặt đường dẫn và quyền truy cập tài nguyên ở tầng kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Ranh giới bảo mật giữa container và host khác gì ranh giới giữa các máy ảo, và các tình huống nào cần mức cô lập mạnh hơn?"
+        knowledge: "Container tiêu chuẩn chia sẻ chung một host OS kernel thông qua namespace và cgroup, nên bề mặt tấn công kernel rất lớn; máy ảo (VM) cô lập thông qua hypervisor, mỗi VM chạy nhân OS riêng tách biệt bộ nhớ phần cứng (VT-x/AMD-V). Khi chạy mã không tin cậy (untrusted code/CI runner), multi-tenant nghiêm ngặt hoặc xử lý dữ liệu nhạy cảm cao trên hạ tầng dùng chung, cần mức cô lập mạnh hơn như microVM (Firecracker/Kata Containers), gVisor hoặc VM tách riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Hypervisor, virtual machine monitor và firmware của máy chủ ảo hóa cần được harden và giám sát theo cách nào?"
+        knowledge: "Harden lớp ảo hóa bằng cách chạy hệ điều hành host/hypervisor tối giản, vá kịp thời các lỗ hổng VM escape và tấn công kênh kề CPU (Spectre/Meltdown/MDS), tắt các thiết bị ảo hóa không dùng (USB/audio/serial passthrough), cô lập mạng quản trị hypervisor khỏi mạng VM khách, bật Secure Boot/TPM attestation cho máy chủ vật lý và giám sát toàn vẹn cấu hình cùng log truy cập API ảo hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá rủi ro khi nhiều workload không cùng mức tin cậy chia sẻ một node hoặc một cụm compute như thế nào?"
+        knowledge: "Chia sẻ node giữa workload tin cậy cao và workload kém tin cậy (hoặc tiếp xúc Internet trực tiếp) làm tăng rủi ro tấn công noisy neighbor, rò rỉ cache CPU/side-channel, leo thang từ pod bị xâm nhập sang đọc secret/token của pod khác trên cùng node hoặc lạm dụng quyền IAM gắn ở tầng node. Khi có sự chênh lệch mức tin cậy, cần tách riêng node pool (node taint/affinity), tách IAM role xuống mức pod/workload thay vì gắn vào node, hoặc cô lập thành cluster riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Trong Kubernetes hoặc nền tảng điều phối tương tự, bạn sẽ bảo vệ control plane, node, admission path và workload identity ra sao?"
+        knowledge: "Bảo vệ toàn diện bốn trụ cột điều phối: (1) Control plane: khóa API server khỏi Internet công cộng, bật mTLS/OIDC, mã hóa etcd at rest bằng KMS và bật audit logging; (2) Node: harden kubelet (tắt anonymous auth, bật Webhook authorization, NodeRestriction), tách quyền node; (3) Admission path: áp dụng Pod Security Admission (`Restricted`) và Policy-as-Code (Kyverno/OPA Gatekeeper) kiểm tra mọi manifest trước khi chạy; (4) Workload identity: tắt automount ServiceAccount token khi không cần và dùng token ngắn hạn/OIDC federation hoặc SPIFFE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "RBAC của nền tảng điều phối cần được thiết kế thế nào để hạn chế quyền cluster-admin và quyền truy cập secret?"
+        knowledge: "Loại bỏ việc cấp `cluster-admin` cho người dùng hay CI/CD hàng ngày, thay bằng role tách theo namespace và thao tác cụ thể; kiểm soát chặt quyền đọc `Secrets`, quyền `pods/exec`, `pods/portforward`, và quyền tạo `RoleBinding`/`ClusterRoleBinding` (vì đây là đường dẫn leo thang đặc quyền ngầm). Gắn quyền quản trị cao vào cơ chế break-glass hoặc phê duyệt JIT có audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Network policy giữa các workload cần thể hiện nguyên tắc least privilege và kiểm soát ingress/egress như thế nào?"
+        knowledge: "Áp dụng chính sách mặc định chặn toàn bộ (default-deny ingress và egress) trong từng namespace trước, sau đó chỉ mở tường minh luồng giao tiếp theo cặp label/namespace và cổng cần thiết (ví dụ chỉ cho frontend gọi backend ở cổng 8080, chỉ cho backend gọi database và DNS). Kiểm soát egress rất quan trọng để chặn pod bị xâm nhập kết nối tới cloud metadata endpoint (`169.254.169.254`), control plane hoặc máy chủ C2 bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ quản lý secret được workload sử dụng để tránh hard-code, lộ qua environment, image layer hoặc log như thế nào?"
+        knowledge: "Tuyệt đối không nhúng secret vào mã nguồn, Dockerfile (`ENV`/`ARG`/`COPY`) hay Git. Phân phối secret động tại runtime từ hệ thống quản lý bí mật chuyên dụng (Vault/Cloud Secrets Manager/External Secrets kết hợp CSI driver mount trực tiếp vào `tmpfs` trong RAM) thay vì biến môi trường dễ bị lộ qua `/proc/<pid>/environ`, crash dump hay lệnh `inspect`. Kết hợp cơ chế xoay vòng secret ngắn hạn (dynamic secrets) và che lọc log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo mật Cloud, quản trị IAM và cô lập tài nguyên đám mây"
+    questions:
+      - index: 0
+        question: "Cloud shared responsibility model thay đổi trách nhiệm bảo vệ giữa nhà cung cấp cloud và đội vận hành workload ra sao?"
+        knowledge: "Nhà cung cấp cloud chịu trách nhiệm 'security OF the cloud' (bảo mật vật lý datacenter, phần cứng, mạng nền, hypervisor và dịch vụ managed nền tảng); khách hàng chịu trách nhiệm 'security IN the cloud' (cấu hình IAM, phân đoạn VPC/firewall, mã hóa và phân quyền dữ liệu, vá OS/ứng dụng trên IaaS, quản lý cấu hình dịch vụ PaaS/SaaS). Phạm vi trách nhiệm dịch chuyển theo mô hình IaaS, PaaS hay SaaS nhưng khách hàng luôn chịu trách nhiệm về dữ liệu và quyền truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế cloud IAM role, policy và service identity để tránh quyền wildcard hoặc quyền quản trị dài hạn như thế nào?"
+        knowledge: "Không dùng tài khoản root hay static access key dài hạn cho workload hoặc CI/CD; thay bằng IAM role với token ngắn hạn qua OIDC federation hoặc instance/pod identity. Policy phải chỉ định tường minh action và resource ARN cụ thể thay cho `*`, áp dụng permission boundaries và Service Control Policies (SCP) làm rào chắn tối đa trên toàn tổ chức, đồng thời dùng truy cập tạm thời (JIT role assumption) cho quyền quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Metadata service của máy ảo cloud có thể bị khai thác để lấy credential ra sao, và những kiểm soát nào giúp giảm rủi ro đó?"
+        knowledge: "Dịch vụ metadata (`169.254.169.254`) cung cấp temporary IAM token cho VM; nếu ứng dụng dính lỗi SSRF hoặc một container không tin cậy trên node gọi được tới endpoint này, kẻ tấn công có thể lấy trộm credential IAM của cả máy chủ. Giảm thiểu bằng cách bắt buộc sử dụng IMDSv2 (yêu cầu session token qua HTTP `PUT` và đặt hop-limit bằng 1 để chặn container/router chuyển tiếp), tắt metadata endpoint nếu không dùng, chặn `169.254.169.254` trong egress network policy và cấp IAM role riêng ở mức pod thay cho node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ bảo vệ cloud storage bucket, snapshot, image registry và control-plane API khỏi cấu hình public hoặc quyền truy cập quá rộng như thế nào?"
+        knowledge: "Bật chặn truy cập công khai ở cấp toàn tài khoản/tổ chức (Block Public Access cho bucket, snapshot và image registry), áp dụng resource policy từ chối truy cập nếu thiếu điều kiện VPC endpoint/tài khoản nội bộ hoặc thiếu TLS (`aws:SecureTransport` / tương đương). Rà soát liên tục bằng CSPM/guardrails tự động thu hồi hoặc cảnh báo ngay khi phát hiện chính sách `*` hoặc tài nguyên mở public."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Private endpoint, routing, egress control và service endpoint giúp giảm rủi ro truy cập cloud service từ mạng không tin cậy ra sao?"
+        knowledge: "Sử dụng Private Endpoint / PrivateLink giữ lưu lượng từ workload tới cloud API (storage, KMS, secret manager, container registry) hoàn toàn trên mạng xương sống riêng của cloud mà không đi qua Internet công cộng. Kết hợp định tuyến qua egress firewall/proxy có lọc tên miền (FQDN allowlist) và gắn endpoint policy giới hạn chỉ truy cập đúng tài nguyên thuộc tổ chức để chống exfiltration dữ liệu qua tài khoản cloud bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tách tài khoản, subscription, project hoặc cloud environment để cô lập production khỏi development và sandbox như thế nào?"
+        knowledge: "Áp dụng chiến lược đa tài khoản (multi-account / project isolation) theo tổ chức phân cấp: tách hoàn toàn tài khoản/project riêng cho production, staging, dev, sandbox và tài khoản hạ tầng dùng chung (security logging, shared network, CI/CD). Cô lập ở cấp tài khoản giúp giới hạn blast radius của lỗi cấu hình hay lộ IAM, tách biệt quota/billing và áp đặt SCP/organization policy nghiêm ngặt hơn cho production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những rủi ro nào phát sinh từ cloud-init, startup script, instance template và image customization, và cách kiểm soát thay đổi là gì?"
+        knowledge: "User-data/`cloud-init` và startup script thường chứa tham số cấu hình hoặc tệp nhị phân tải về lúc khởi chạy, dễ bị lộ thông tin nhạy cảm qua metadata/log nội bộ nếu nhúng secret, hoặc bị chèn mã độc nếu tải script từ URL không xác thực toàn vẹn hay cho phép chỉnh sửa instance template trái phép. Cần đóng gói sẵn cấu hình an toàn vào golden image qua pipeline có review/chữ ký (Packer/Image Builder), không nhúng secret vào user-data và khóa quyền sửa launch template/cloud-init."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quản lý bản vá, lỗ hổng, Configuration Drift và thay đổi hạ tầng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý bản vá cho kernel, hệ điều hành, firmware, hypervisor và agent nền tảng theo mức độ nghiêm trọng và khả năng gián đoạn ra sao?"
+        knowledge: "Phân tầng SLA vá lỗi theo rủi ro (khẩn cấp trong 24–72h cho lỗ hổng đang bị khai thác hoặc RCE tiếp xúc Internet; định kỳ hàng tuần/tháng cho mức thấp hơn). Với hạ tầng bất biến (immutable infrastructure), ưu tiên build lại golden image mới có bản vá, kiểm thử trên canary/staging rồi thay thế node theo kiểu rolling drain để tránh gián đoạn dịch vụ; kết hợp live-patching cho kernel trên hệ thống stateful khó khởi động lại ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Quy trình vulnerability management cần kết hợp asset inventory, scanning, risk prioritization, remediation và exception như thế nào?"
+        knowledge: "Một chu trình quản lý lỗ hổng khép kín gồm: duy trì asset inventory chính xác (mọi host, container, cloud asset đều được định danh và gắn chủ sở hữu); quét liên tục cả tầng mạng/agent lẫn SBOM/image registry; xếp hạng ưu tiên theo rủi ro thực tế; phân công remediation theo SLA tự động; kiểm chứng lại sau khi vá và xử lý ngoại lệ có thời hạn kèm biện pháp bù đắp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá một lỗ hổng có điểm CVSS cao nhưng không thể khai thác trong kiến trúc hiện tại so với lỗ hổng điểm thấp nhưng đang bị khai thác thực tế ra sao?"
+        knowledge: "CVSS chỉ đo mức độ nghiêm trọng lý thuyết chung, không phản ánh bối cảnh kiến trúc hay tình trạng khai thác ngoài thực tế. Cần kết hợp phân tích reachability/exploitability (cổng/tính năng lỗi có bật không, có lớp firewall/WAF chặn không), threat intelligence (EPSS, danh mục CISA KEV các lỗ hổng đang bị khai thác thực tế) và giá trị tài sản (asset criticality) để ưu tiên vá ngay lỗ hổng điểm trung bình nhưng đang bị khai thác trên bề mặt tiếp xúc thay vì dồn lực cho CVSS cao nhưng không thể chạm tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Configuration drift xảy ra khi nào, và bạn sẽ phát hiện, đối chiếu baseline cùng tự động khôi phục cấu hình an toàn như thế nào?"
+        knowledge: "Configuration drift phát sinh khi có chỉnh sửa thủ công trực tiếp trên console/SSH, script vá nóng ngoài luồng hoặc hành vi tấn công làm cấu hình thực tế lệch khỏi chuẩn khai báo ban đầu. Phát hiện bằng công cụ quét tuân thủ liên tục (CSPM, OpenSCAP/CIS scanner, GitOps reconciliation/IaC drift detection), đối chiếu diff với baseline trong Git và cấu hình tự động khôi phục (auto-remediation) hoặc thay thế node bất biến cho những sai lệch nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng infrastructure as code và configuration management để bảo đảm cấu hình nền tảng có thể kiểm tra, tái lập và review ra sao?"
+        knowledge: "Quản lý toàn bộ tài nguyên mạng, IAM, cluster và OS baseline qua mã nguồn IaC (Terraform/OpenTofu, Ansible, GitOps manifests) lưu trong Git với nguyên tắc mọi thay đổi phải qua Pull Request, peer review và kiểm tra bảo mật tĩnh tự động (policy-as-code như Checkov/OPA trước khi apply). Nhờ khóa quyền sửa trực tiếp trên console production, cấu hình nền tảng luôn có lịch sử truy vết đầy đủ và tái lập đồng nhất giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những thay đổi nào trên máy chủ, firewall, IAM, storage và cluster cần approval, audit trail hoặc kiểm soát triển khai riêng?"
+        knowledge: "Các thay đổi rủi ro cao có khả năng mở rộng bề mặt tấn công hoặc phá vỡ ranh giới tin cậy—như mở rule firewall/ingress từ `0.0.0.0/0`, sửa IAM policy/trust relationship, đổi cấu hình bucket public hoặc tắt mã hóa, nâng cấp admission policy/RBAC cluster, hoặc chỉnh tham số kernel/SSH trên production—bắt buộc phải qua quy trình change management có phê duyệt của Security/Owner, kiểm tra tự động trên CI/CD, triển khai từng bước (canary) và lưu audit trail đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quản lý ngoại lệ khỏi security baseline sao cho có chủ sở hữu, lý do, thời hạn và biện pháp giảm thiểu rõ ràng như thế nào?"
+        knowledge: "Mọi ngoại lệ không được phép cấp vĩnh viễn hay lưu truyền miệng; phải ghi nhận thành bản ghi chính thức (policy-as-code exception hoặc ticket phê duyệt) nêu rõ tài sản áp dụng, lý do kỹ thuật không thể tuân thủ ngay, chủ sở hữu chịu trách nhiệm, biện pháp kiểm soát bù đắp (compensating controls) đang áp dụng và ngày hết hạn bắt buộc (ví dụ tối đa 30–90 ngày). Hệ thống tự động cảnh báo và thu hồi ngoại lệ khi quá hạn nếu không được gia hạn có thẩm định lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giám sát, phát hiện xâm nhập và ứng phó sự cố nền tảng"
+    questions:
+      - index: 0
+        question: "Logging ở lớp hệ điều hành, mạng, container, cloud control plane và storage cần được tập trung và đồng bộ thời gian ra sao?"
+        knowledge: "Tất cả nguồn log (`auditd`/auth/syslog ở OS, flow log/firewall ở mạng, runtime/Kubernetes audit log ở container, CloudTrail/Activity Log ở cloud control plane và access log ở storage) phải được chuyển tiếp thời gian thực về kho SIEM/log tập trung nằm ở tài khoản bảo mật riêng biệt có bảo vệ bất biến (append-only/WORM) để kẻ tấn công chiếm node không thể xóa dấu vết. Mọi thành phần phải đồng bộ thời gian NTP/UTC chuẩn hóa nhằm bảo đảm tương quan chuỗi sự kiện (timeline reconstruction) chính xác khi điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những tín hiệu nào giúp phát hiện privilege escalation, persistence, credential abuse, crypto-mining hoặc hành vi truy cập dữ liệu bất thường?"
+        knowledge: "Các chỉ báo tấn công (IoC/behavioral signals) gồm: gọi `sudo`/SUID bất thường hoặc chèn capability/kernel module lạ (privilege escalation); tạo cron job, systemd unit, SSH key hoặc container mới ngoài GitOps (persistence); đăng nhập từ IP/vị trí lạ hoặc chuỗi `AccessDenied` dò quét IAM/KMS (credential abuse); CPU/GPU tăng đột biến kèm kết nối tới mining pool (crypto-mining); và tải xuống khối lượng lớn object/snapshot hoặc truy vấn metadata endpoint bất thường (data exfiltration)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế giám sát tính toàn vẹn file hệ thống, cấu hình nhạy cảm và binary nền tảng để nhận diện thay đổi trái phép như thế nào?"
+        knowledge: "Triển khai File Integrity Monitoring (FIM) hoặc cơ chế đo lường nhân (như IMA/eBPF/AIDE) theo dõi hash, quyền sở hữu và nội dung của các tệp nhạy cảm (`/etc/passwd`, `/etc/sudoers`, `/etc/ssh/sshd_config`, `/usr/bin`, `/usr/sbin`, systemd units và runtime config). Kết hợp hệ thống tập tin gốc chỉ đọc (read-only rootfs/dm-verity) trên hạ tầng bất biến để mọi thay đổi ngoài bản dựng chính thức đều bị chặn hoặc phát cảnh báo tức thời về SIEM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "EDR, host intrusion detection và runtime threat detection bổ sung cho vulnerability scanning và configuration compliance ra sao?"
+        knowledge: "Vulnerability scanning và compliance kiểm tra trạng thái tĩnh trước hoặc định kỳ (lỗ hổng phần mềm và cấu hình sai), nhưng không nhìn thấy hành vi tấn công đang diễn ra trong bộ nhớ hoặc qua lỗ hổng zero-day/credential bị đánh cắp. EDR, HIDS và runtime threat detection (giám sát syscall/eBPF/container behavior như Falco) quan sát trực tiếp hành vi tiến trình, kết nối mạng và nạp thư viện lúc chạy để phát hiện và ngăn chặn xâm nhập theo thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một node nền tảng bị nghi xâm nhập, bạn sẽ cô lập node, bảo toàn bằng chứng và duy trì dịch vụ như thế nào?"
+        knowledge: "Quy trình ứng phó cân bằng giữa ngăn chặn và điều tra: (1) Cô lập mạng node nghi nhiễm ngay lập tức bằng security group/network quarantine (chặn mọi kết nối ra/vào trừ kênh điều tra từ máy forensic) và đánh dấu cordon/drain workload lành mạnh sang node sạch khác qua điều phối để duy trì dịch vụ; (2) Không tắt nguồn hoặc xóa ngay node trước khi thu thập bằng chứng: chụp snapshot đĩa, dump RAM (nếu cần), trích xuất danh sách tiến trình/kết nối và khóa chắc log từ SIEM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Quy trình ứng phó sự cố platform security cần phối hợp đội hệ điều hành, mạng, cloud, lưu trữ và ứng dụng theo trách nhiệm nào?"
+        knowledge: "Cần mô hình chỉ huy sự cố thống nhất (Incident Commander) với trách nhiệm rạch ròi theo từng lớp: đội Cloud/IAM thu hồi credential, khóa phiên/token và phân tích control-plane audit log; đội Mạng cô lập phân đoạn/ACL và chặn đường truyền C2/exfiltration; đội OS/Container thu thập ảnh pháp y, kiểm tra persistence và cấp node sạch; đội Lưu trữ kiểm tra snapshot/backup bất biến và phạm vi dữ liệu bị truy cập; còn đội Ứng dụng kiểm chứng lỗ hổng ở tầng code, xoay secret ứng dụng và xác nhận dịch vụ phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá mức độ ảnh hưởng và phạm vi lan truyền khi credential quản trị hoặc control-plane token bị lộ như thế nào?"
+        knowledge: "Phân tích tức thời bán kính ảnh hưởng dựa trên toàn bộ quyền được gắn với credential bị lộ (IAM role, RBAC cluster role, SSH key, API token) và đối chiếu audit log control plane từ thời điểm nghi lộ đến hiện tại. Kiểm tra mọi hành động nhạy cảm có thể làm bàn đạp lan truyền như: tạo user/role mới, cấp policy bổ sung, mở rule firewall, tạo snapshot/chia sẻ bucket, sinh access key phụ, hoặc khởi chạy workload/pod mới trên cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những tiêu chí nào quyết định việc rebuild máy chủ từ image sạch thay vì cố gắng làm sạch hệ thống đã bị xâm nhập?"
+        knowledge: "Trong môi trường cloud-native và hạ tầng hiện đại, mặc định nên **rebuild hoàn toàn từ golden image sạch** (wipe & pave) thay vì tự dọn dẹp tại chỗ nếu kẻ tấn công từng đạt quyền root/kernel, có dấu hiệu rootkit/persistence ẩn, không xác định được 100% đường xâm nhập ban đầu, hoặc tính toàn vẹn hệ thống tập tin/binary đã bị nghi ngờ. Chỉ giữ lại node đã thu thập đủ bằng chứng pháp y trong môi trường cách ly để phân tích nguyên nhân gốc trước khi tiêu hủy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử tuân thủ, vận hành vòng đời hạ tầng và kiến trúc Multi-Cloud"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử hiệu quả hardening bằng benchmark, attack simulation, penetration test và continuous compliance như thế nào?"
+        knowledge: "Kết hợp kiểm chứng tự động liên tục với kiểm thử đối kháng thực tế: chạy CIS/STIG compliance scanner và CSPM liên tục trên hạ tầng sống (continuous compliance) để kiểm tra cấu hình; thực hiện Breach and Attack Simulation (BAS) và kiểm thử xâm nhập (pentest) đánh giá các kịch bản thoát container, lạm dụng IMDS, leo thang RBAC/IAM và di chuyển ngang east-west; bảo đảm kết quả phản hồi ngược về sửa golden image và policy-as-code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Các chỉ số nào phản ánh chất lượng vận hành platform security, chẳng hạn độ phủ inventory, patch latency, drift, quyền đặc quyền và thời gian xử lý cảnh báo?"
+        knowledge: "Đo lường hiệu quả vận hành bằng bộ KPI/KRI định lượng: tỷ lệ tài sản nằm trong inventory và cài đặt đủ agent giám sát/EDR (Coverage %); Mean Time to Patch (MTTP) và tỷ lệ tuân thủ SLA vá lỗ hổng nghiêm trọng; tỷ lệ configuration drift trên hạ tầng bất biến; số lượng tài khoản/role có quyền đặc quyền cao hoặc key tĩnh dài hạn; và Mean Time to Detect / Mean Time to Contain (MTTD/MTTC) đối với cảnh báo xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng quy trình onboarding và decommission hạ tầng để thu hồi identity, secret, certificate, volume và quyền truy cập còn sót lại như thế nào?"
+        knowledge: "Chuẩn hóa vòng đời hạ tầng qua quy trình tự động hóa (IaC lifecycle): lúc onboarding gắn đầy đủ tag chủ sở hữu, áp baseline hardening, cấp workload identity và đăng ký vào hệ thống giám sát/inventory. Lúc decommission, chạy checklist và automation thu hồi toàn bộ IAM role/credential, xóa/thu hồi chứng chỉ và secret trong vault, xóa rule firewall trỏ tới IP cũ (tránh dangling DNS/IP takeover), xóa hoặc kiểm soát snapshot/volume mã hóa theo chính sách lưu trữ và gỡ khỏi inventory."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong môi trường hybrid và multi-cloud, bạn sẽ duy trì baseline bảo mật nhất quán mà vẫn đáp ứng khác biệt về dịch vụ và mô hình trách nhiệm ra sao?"
+        knowledge: "Xây dựng bộ chuẩn bảo mật trừu tượng ở tầng mục tiêu kiểm soát (control objectives — ví dụ mọi kết nối nội bộ phải mã hóa, không mở bucket public, không dùng static key) rồi ánh xạ sang triển khai kỹ thuật đặc thù cho từng môi trường (on-prem, AWS, Azure, GCP). Thống nhất lớp nhận diện danh tính (federated SSO/SPIFFE), chuẩn hóa pipeline IaC/policy-as-code và đưa toàn bộ telemetry/audit log về một nền tảng SIEM/CNAPP tập trung để nhìn xuyên suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cân bằng giữa hardening nghiêm ngặt, tính sẵn sàng, hiệu năng và khả năng khôi phục khi thiết kế nền tảng cho workload trọng yếu như thế nào?"
+        knowledge: "Tiếp cận theo kiến trúc rủi ro có phân tầng (risk-based engineering): áp dụng kiểm soát nghiêm ngặt mặc định ở lớp kiến trúc ít tốn chi phí vận hành (least privilege IAM, immutable image, network segmentation, non-root) và đo lường tác động hiệu năng/độ trễ trước khi bật các cơ chế nặng trên đường dẫn nóng (như seccomp phức tạp, kiểm tra gói sâu hay mã hóa bộ nhớ). Luôn thiết kế cơ chế break-glass có kiểm soát, chế độ hạ cấp an toàn và diễn tập khôi phục định kỳ để bảo mật không làm tê liệt khả năng vận hành khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []

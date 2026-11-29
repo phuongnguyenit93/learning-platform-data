@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Các mô hình NoSQL và thiết kế dữ liệu"
+    questions:
+      - index: 0
+        question: "Hệ thống chỉ lấy và ghi session theo session_id nên ưu tiên mô hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kho khóa–giá trị với phép truy xuất theo khóa"
+            explanation: "Đúng. Kho khóa–giá trị (key-value store) tối ưu cho mô hình truy cập đơn giản qua khóa định danh duy nhất (GET/PUT/DELETE theo session_id) với độ trễ cực thấp và dễ gắn TTL."
+          - id: B
+            answer: "Kho tài liệu với phép lọc theo nội dung JSON"
+            explanation: "Sai. Kho tài liệu hỗ trợ lập chỉ mục và truy vấn lồng nhau trên trường JSON nhưng dư thừa nếu hệ thống chỉ đọc/ghi toàn bộ phiên theo khóa."
+          - id: C
+            answer: "Kho đồ thị với phép duyệt quan hệ nhiều bước"
+            explanation: "Sai. Kho đồ thị thiết kế để duyệt liên kết nhiều bước giữa các đỉnh, không cần thiết cho bài toán tra cứu session theo ID."
+          - id: D
+            answer: "Kho cột rộng với phép quét theo khoảng cột"
+            explanation: "Sai. Kho cột rộng phù hợp với dữ liệu có clustering key sắp xếp theo phạm vi cột bên trong partition, phức tạp hơn mức cần thiết cho tra cứu khóa đơn."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong kho khóa–giá trị thuần không có chỉ mục phụ, thao tác nào thường tốn kém nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa một session theo khóa định danh"
+            explanation: "Sai. Xóa theo khóa định danh trực tiếp định vị bản ghi trong bảng băm hoặc cây khóa với chi phí O(1) hoặc O(log N)."
+          - id: B
+            answer: "Tìm các session theo thuộc tính thiết bị"
+            explanation: "Đúng. Khi không có chỉ mục phụ, kho khóa–giá trị thuần không thể tra cứu trực tiếp theo một thuộc tính bên trong value (như thiết bị), buộc phải quét toàn bộ keyspace (full scan)."
+          - id: C
+            answer: "Đọc một session theo khóa định danh"
+            explanation: "Sai. Đọc trực tiếp theo khóa định danh là thao tác nhanh nhất và đặc trưng nhất của kho khóa–giá trị."
+          - id: D
+            answer: "Cập nhật một session theo khóa định danh"
+            explanation: "Sai. Cập nhật theo khóa định danh chỉ cần xác định đúng một khóa và ghi lại giá trị tương ứng."
+        correctAnswerId: B
+      - index: 2
+        question: "Đặc điểm dữ liệu nào phù hợp với mô hình cơ sở dữ liệu tài liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Document có các trường và object lồng nhau"
+            explanation: "Đúng. Cơ sở dữ liệu tài liệu (document store) lưu trữ dữ liệu dạng JSON/BSON tự mô tả có các trường linh hoạt, mảng và object lồng nhau, cho phép truy xuất trọn vẹn một aggregate chỉ trong một thao tác."
+          - id: B
+            answer: "Hàng được nhóm theo khóa phân vùng"
+            explanation: "Sai. Nhóm hàng theo partition key và clustering key là đặc trưng mô hình của cơ sở dữ liệu cột rộng (wide-column)."
+          - id: C
+            answer: "Giá trị được truy xuất qua một khóa"
+            explanation: "Sai. Lưu giá trị mờ (opaque value) chỉ tra cứu theo một khóa duy nhất là đặc trưng của kho khóa–giá trị thuần."
+          - id: D
+            answer: "Đỉnh và cạnh nối thành nhiều quan hệ"
+            explanation: "Sai. Đỉnh (vertex) và cạnh (edge) nối thành mạng lưới quan hệ là mô hình của cơ sở dữ liệu đồ thị."
+        correctAnswerId: A
+      - index: 3
+        question: "Lợi ích thường gặp của schema linh hoạt trong kho document là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận document có những trường tùy chọn"
+            explanation: "Đúng. Schema linh hoạt (schema-on-read / dynamic schema) cho phép các document trong cùng collection có thể chứa các trường tùy chọn hoặc bổ sung thuộc tính mới mà không cần ALTER TABLE khóa bảng toàn cục."
+          - id: B
+            answer: "Bảo đảm mọi document cùng một cấu trúc"
+            explanation: "Sai. Ép mọi document tuân theo cùng một cấu trúc cột cứng là đặc điểm của lược đồ quan hệ truyền thống, ngược với tính linh hoạt của kho document."
+          - id: C
+            answer: "Bảo đảm mọi truy vấn đều không cần index"
+            explanation: "Sai. Kho document vẫn cần đánh chỉ mục (index) trên các trường lọc/sắp xếp để tránh quét toàn bộ collection (COLLSCAN)."
+          - id: D
+            answer: "Thực thi join liên collection như SQL"
+            explanation: "Sai. Các hệ NoSQL document thường hạn chế join liên collection quy mô lớn và khuyến khích nhúng dữ liệu hoặc xử lý tại tầng ứng dụng."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong mô hình cột rộng, partition key chủ yếu quyết định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Những bản ghi nào dùng cùng khóa mã hóa"
+            explanation: "Sai. Partition key dùng để định tuyến lưu trữ và phân vùng dữ liệu, không phải khóa mã hóa dữ liệu."
+          - id: B
+            answer: "Những hàng nào được đặt cùng một phân vùng"
+            explanation: "Đúng. Hệ quản trị băm partition key để xác định phân vùng vật lý (và các node replica sở hữu phân vùng đó), qua đó gom toàn bộ các hàng có cùng partition key về cùng một nơi."
+          - id: C
+            answer: "Những thuộc tính nào tạo thành secondary index"
+            explanation: "Sai. Secondary index được khai báo riêng trên từng cột chứ không do partition key tạo thành."
+          - id: D
+            answer: "Những phép tổng hợp nào được lưu sẵn"
+            explanation: "Sai. Partition key không tự động tính hay lưu sẵn các phép tổng hợp dữ liệu."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong kho cột rộng kiểu Cassandra, clustering key thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh chỉ mục toàn văn cho từng cột"
+            explanation: "Sai. Clustering key xác định thứ tự sắp xếp vật lý của các hàng, không phải chỉ mục tìm kiếm toàn văn."
+          - id: B
+            answer: "Sắp xếp các partition giữa nhiều node"
+            explanation: "Sai. Việc phân phối các partition giữa các node trong cụm do partition key (thông qua bộ băm consistent hashing) quyết định."
+          - id: C
+            answer: "Sắp xếp các hàng bên trong một partition"
+            explanation: "Đúng. Bên trong mỗi partition (xác định bởi partition key), clustering key quy định thứ tự sắp xếp vật lý của các hàng trên đĩa, giúp các truy vấn lọc khoảng (range query) theo thứ tự đó đọc tuần tự rất nhanh."
+          - id: D
+            answer: "Phân phối replica của toàn bộ cluster"
+            explanation: "Sai. Số lượng và vị trí replica của cluster do Replication Factor và chiến lược NetworkTopologyStrategy quy định, không phải clustering key."
+        correctAnswerId: C
+      - index: 6
+        question: "Bài toán nào phù hợp nổi bật với cơ sở dữ liệu đồ thị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm event theo một khoảng ngày đã chỉ định"
+            explanation: "Sai. Đếm sự kiện theo khoảng ngày phù hợp hơn với kho cột rộng chuỗi thời gian hoặc kho phân tích/tìm kiếm."
+          - id: B
+            answer: "Ghi log nối tiếp theo timestamp của sự kiện"
+            explanation: "Sai. Ghi log nối tiếp theo timestamp là thế mạnh của kho cột rộng hoặc hệ thống stream/append-only."
+          - id: C
+            answer: "Đọc một session từ khóa định danh đã biết"
+            explanation: "Sai. Đọc session theo khóa đã biết là thế mạnh đơn giản nhất của kho khóa–giá trị."
+          - id: D
+            answer: "Tìm đường đi nhiều bước giữa các tài khoản"
+            explanation: "Đúng. Các hệ đồ thị (với index-free adjacency) lưu trực tiếp liên kết kề từ đỉnh sang cạnh, giúp bài toán duyệt quan hệ nhiều bước (multi-hop traversal), tìm đường đi hoặc phát hiện gian lận mạng lưới nhanh ổn định."
+        correctAnswerId: D
+      - index: 7
+        question: "Trong mô hình đồ thị, một cạnh thường biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân vùng logic của các hàng thuộc một bảng"
+            explanation: "Sai. Phân vùng logic của các hàng là khái niệm của bảng quan hệ hoặc cột rộng."
+          - id: B
+            answer: "Quan hệ có hướng hoặc không hướng giữa đỉnh"
+            explanation: "Đúng. Một cạnh (edge/relationship) kết nối hai đỉnh (node/vertex) để biểu diễn mối quan hệ ngữ nghĩa (có hướng hoặc vô hướng) kèm loại nhãn và các thuộc tính riêng của quan hệ đó."
+          - id: C
+            answer: "Phiên bản dữ liệu được sao chép sang replica"
+            explanation: "Sai. Cạnh là thực thể mô hình hóa quan hệ nghiệp vụ chứ không phải cơ chế sao chép phiên bản giữa các replica."
+          - id: D
+            answer: "Giá trị khóa dùng để tra cứu một document"
+            explanation: "Sai. Khóa tra cứu document thuộc về mô hình tài liệu hoặc khóa–giá trị."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi chỉ cần cache theo mã sản phẩm, lý do nào khiến kho đồ thị ít cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không thể lưu bất kỳ thuộc tính sản phẩm nào"
+            explanation: "Sai. Kho đồ thị (như property graph) hoàn toàn có thể lưu thuộc tính sản phẩm trên node."
+          - id: B
+            answer: "Không phải duyệt quan hệ để trả về giá trị"
+            explanation: "Đúng. Bài toán cache theo mã sản phẩm chỉ thực hiện tra cứu trực tiếp 1-1 bằng khóa định danh, hoàn toàn không cần duyệt các mối quan hệ nhiều bước mà kho đồ thị được tối ưu hóa cho."
+          - id: C
+            answer: "Không hỗ trợ mở rộng thành nhiều node máy"
+            explanation: "Sai. Nhiều hệ đồ thị phân tán vẫn hỗ trợ mở rộng cụm nhiều node, dù việc phân mảnh đồ thị thường phức tạp hơn key-value."
+          - id: D
+            answer: "Không thể truy xuất dữ liệu theo định danh"
+            explanation: "Sai. Kho đồ thị vẫn tra cứu được node theo định danh hoặc chỉ mục, nhưng chi phí và độ phức tạp vận hành không cần thiết cho bài toán cache đơn giản."
+        correctAnswerId: B
+      - index: 9
+        question: "Khi nào nên nhúng danh sách địa chỉ nhỏ vào document người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi địa chỉ yêu cầu phân vùng trên hàng triệu node"
+            explanation: "Sai. Một danh sách nhỏ không cần phân vùng trên hàng triệu node, và nếu cần phân tán độc lập thì càng không nên nhúng chung."
+          - id: B
+            answer: "Khi địa chỉ rất lớn và cập nhật hoàn toàn độc lập"
+            explanation: "Sai. Khi dữ liệu con rất lớn và cập nhật độc lập hoàn toàn với cha, nên tách collection để tránh phình kích thước và tranh chấp ghi."
+          - id: C
+            answer: "Khi địa chỉ phải truy vấn qua nhiều mức đồ thị"
+            explanation: "Sai. Nếu cần duyệt quan hệ đồ thị nhiều tầng thì mô hình đồ thị hoặc tham chiếu phù hợp hơn nhúng."
+          - id: D
+            answer: "Khi địa chỉ ít và thường được đọc cùng người dùng"
+            explanation: "Đúng. Khi danh sách địa chỉ có kích thước nhỏ, giới hạn rõ ràng và thường xuyên được đọc cùng hồ sơ người dùng, việc nhúng (embedding) giúp lấy đủ dữ liệu trong một lần đọc duy nhất."
+        correctAnswerId: D
+      - index: 10
+        question: "Khi tập đơn hàng của khách tăng không giới hạn, thiết kế nào thường an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu đơn hàng riêng và tham chiếu khách hàng"
+            explanation: "Đúng. Lưu đơn hàng thành document hoặc bản ghi riêng có trường tham chiếu tới mã khách hàng giúp tránh việc document khách hàng phình to vô hạn vượt ngưỡng kích thước (ví dụ 16MB ở MongoDB) và tránh ghi đè lại toàn bộ document lớn."
+          - id: B
+            answer: "Đặt toàn bộ đơn hàng trong một giá trị cache"
+            explanation: "Sai. Nhồi tất cả đơn hàng lịch sử vô hạn vào một key cache dễ vượt giới hạn kích thước giá trị và gây lãng phí băng thông khi đọc/ghi."
+          - id: C
+            answer: "Gộp mọi đơn hàng vào một phân vùng cố định"
+            explanation: "Sai. Gộp mọi đơn hàng của mọi khách vào một phân vùng cố định sẽ tạo ra hot partition và quá tải dung lượng trên một node."
+          - id: D
+            answer: "Nhúng mọi đơn hàng vào một document khách"
+            explanation: "Sai. Nhúng mảng tăng trưởng không giới hạn vào document khách gây phân mảnh bộ nhớ, vượt giới hạn kích thước document và tranh chấp cập nhật."
+        correctAnswerId: A
+      - index: 11
+        question: "Đánh đổi chính của denormalization để phục vụ nhiều dạng truy vấn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc chậm hơn nhưng loại bỏ mọi bản sao dữ liệu"
+            explanation: "Sai. Mục tiêu của phi chuẩn hóa (denormalization) là tăng tốc độ đọc bằng cách sao chép dữ liệu sẵn theo truy vấn chứ không làm đọc chậm hơn hay loại bỏ bản sao."
+          - id: B
+            answer: "Ghi luôn có giao dịch mạnh trên mọi phân vùng"
+            explanation: "Sai. Trong NoSQL phân tán, cập nhật nhiều bản sao ở nhiều phân vùng thường không dùng giao dịch ACID khóa toàn cục mà dùng đồng bộ bất đồng bộ hoặc batch."
+          - id: C
+            answer: "Ghi đơn giản hơn vì không còn dữ liệu trùng lặp"
+            explanation: "Sai. Phi chuẩn hóa làm thao tác ghi phức tạp hơn vì phải ghi hoặc đồng bộ dữ liệu trùng lặp ở nhiều nơi."
+          - id: D
+            answer: "Đọc nhanh hơn nhưng phải đồng bộ nhiều bản sao"
+            explanation: "Đúng. Thiết kế theo mẫu truy vấn (query-driven modeling) cho phép đọc một lần lấy đủ dữ liệu nhanh chóng, nhưng đổi lại phải tốn thêm dung lượng lưu trữ và chi phí đồng bộ mỗi khi dữ liệu nguồn thay đổi."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Phân vùng, Consistent Hashing và Replication"
+    questions:
+      - index: 0
+        question: "Yếu tố nào quan trọng khi chọn partition key cho tải lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số index phụ của mỗi bản ghi dữ liệu"
+            explanation: "Sai. Secondary index phục vụ lọc theo thuộc tính ngoài khóa chính và còn làm tăng chi phí ghi; nó không thay thế việc chọn partition key tốt."
+          - id: B
+            answer: "Giữ mọi request của hệ thống trên một node"
+            explanation: "Sai. Dồn mọi request vào một node biến hệ thống phân tán thành nút thắt cổ chai đơn lẻ và mất khả năng mở rộng ngang."
+          - id: C
+            answer: "Phân bố đều dữ liệu và lưu lượng truy cập"
+            explanation: "Đúng. Một partition key tốt cần có độ phân giải giá trị (cardinality) cao và phân bổ tải đọc/ghi đồng đều qua các phân vùng, tránh tình trạng một vài phân vùng bị quá tải."
+          - id: D
+            answer: "Buộc mọi truy vấn dùng cùng một phép join"
+            explanation: "Sai. Việc buộc mọi truy vấn thực hiện join làm giảm hiệu năng phân tán và không phải tiêu chí chọn partition key."
+        correctAnswerId: C
+      - index: 1
+        question: "Một partition nhận phần lớn request trong cluster được gọi là vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Compaction giảm số tệp dữ liệu trên đĩa"
+            explanation: "Sai. Compaction là tiến trình nền hợp nhất các tệp SSTable trên đĩa trong LSM-tree."
+          - id: B
+            answer: "Hot partition gây lệch tải giữa các node"
+            explanation: "Đúng. Hot partition (hay hot spot) xảy ra khi lưu lượng đọc hoặc ghi tập trung quá mức vào một partition key cụ thể (ví dụ tài khoản nổi tiếng hoặc khóa theo ngày hiện tại), khiến node giữ phân vùng đó quá tải dù các node khác nhàn rỗi."
+          - id: C
+            answer: "Split brain làm mất quyền quản trị cluster"
+            explanation: "Sai. Split brain là sự cố mất kết nối khiến hai nhóm node cùng tưởng mình nắm quyền điều phối hoặc làm primary."
+          - id: D
+            answer: "Read repair tạo bản ghi mới trên mọi replica"
+            explanation: "Sai. Read repair là cơ chế đồng bộ ngầm khi đọc phát hiện phiên bản dữ liệu giữa các replica không khớp nhau."
+        correctAnswerId: B
+      - index: 2
+        question: "Phân vùng bằng hash thường mang lợi ích nào so với phân vùng theo khoảng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo toàn thứ tự toàn cục của mọi khóa lưu trữ"
+            explanation: "Sai. Hàm băm xáo trộn thứ tự tự nhiên của khóa nên không bảo toàn thứ tự toàn cục."
+          - id: B
+            answer: "Loại bỏ nhu cầu dùng secondary index cho lọc"
+            explanation: "Sai. Phân vùng bằng hash chỉ hỗ trợ tra cứu theo chính xác partition key, không loại bỏ nhu cầu secondary index nếu cần lọc trường khác."
+          - id: C
+            answer: "Duyệt toàn bộ khoảng khóa theo thứ tự nhanh hơn"
+            explanation: "Sai. Vì các khóa liên tiếp bị rải ngẫu nhiên sang nhiều node khác nhau, quét theo khoảng (range scan) trên phân vùng hash sẽ chậm vì phải hỏi tất cả các phân vùng (scatter-gather)."
+          - id: D
+            answer: "Phân phối khóa đều hơn khi khóa tăng dần"
+            explanation: "Đúng. Khi khóa sinh mới tăng đơn điệu (như timestamp hoặc auto-increment ID), phân vùng theo khoảng dễ dồn toàn bộ lượt ghi mới vào phân vùng cuối cùng, còn phân vùng bằng hash rải đều các khóa này ra khắp cluster."
+        correctAnswerId: D
+      - index: 3
+        question: "Phân vùng theo range đặc biệt hữu ích với dạng truy vấn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quét các khóa liên tiếp trong một khoảng"
+            explanation: "Đúng. Vì các khóa nằm liên tiếp theo thứ tự được lưu cạnh nhau trong cùng một phân vùng (và sắp xếp trên đĩa), truy vấn quét theo khoảng (như tìm sự kiện từ ngày A đến ngày B) chỉ cần chạm đúng một hoặc vài phân vùng liên quan."
+          - id: B
+            answer: "Tra cứu ngẫu nhiên những khóa có hash giống nhau"
+            explanation: "Sai. Tra cứu ngẫu nhiên từng khóa đơn lẻ không cần đến tính chất sắp xếp thứ tự của phân vùng range."
+          - id: C
+            answer: "Đọc mọi node trong một lần duyệt quan hệ đồ thị"
+            explanation: "Sai. Duyệt đồ thị phụ thuộc cấu trúc cạnh kề chứ không dựa vào phân vùng range của khóa."
+          - id: D
+            answer: "Nhóm mọi document theo cùng độ dài của giá trị"
+            explanation: "Sai. Không có nhu cầu phân vùng thực tế nào gom document theo độ dài của giá trị."
+        correctAnswerId: A
+      - index: 4
+        question: "Consistent hashing thường được dùng khi thêm node để đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số lần cần kiểm tra điều kiện truy vấn"
+            explanation: "Sai. Consistent hashing là thuật toán định tuyến phân vùng theo vòng băm, không kiểm tra điều kiện lọc của truy vấn."
+          - id: B
+            answer: "Giảm số khóa cần chuyển khi đổi số node"
+            explanation: "Đúng. So với phép chia lấy dư hash(key) % N (phải di chuyển gần hết dữ liệu khi N đổi), consistent hashing sắp xếp node và khóa trên một vòng băm logic nên khi thêm hoặc bớt node chỉ cần di chuyển trung bình khoảng 1/N lượng khóa giữa các node lân cận."
+          - id: C
+            answer: "Tăng độ chính xác của secondary index"
+            explanation: "Sai. Consistent hashing không liên quan đến độ chính xác của secondary index."
+          - id: D
+            answer: "Tăng số lần sao chép từng bản ghi đã ghi"
+            explanation: "Sai. Số lần sao chép (replication factor) là cấu hình độc lập với thuật toán consistent hashing."
+        correctAnswerId: B
+      - index: 5
+        question: "Replication khác sharding ở điểm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp các document khác nhau vào một document"
+            explanation: "Sai. Gộp các document vào nhau là kỹ thuật nhúng trong mô hình dữ liệu chứ không phải replication hay sharding."
+          - id: B
+            answer: "Chia tập khóa thành các phần không chồng lấn"
+            explanation: "Sai. Chia tập khóa thành các phần dữ liệu rời nhau đặt trên nhiều node là định nghĩa của sharding (partitioning), không phải replication."
+          - id: C
+            answer: "Tạo chỉ mục phụ cho điều kiện lọc không khóa"
+            explanation: "Sai. Tạo chỉ mục phụ là chức năng lập chỉ mục truy vấn, không phải cơ chế nhân bản dữ liệu."
+          - id: D
+            answer: "Tạo bản sao dữ liệu để tăng khả năng sẵn sàng"
+            explanation: "Đúng. Sharding chia dữ liệu thành các mảnh khác nhau để mở rộng dung lượng và tải ghi, còn replication tạo nhiều bản sao giống nhau của cùng một dữ liệu trên các node khác nhau nhằm tăng khả năng chịu lỗi, sẵn sàng cao và chia tải đọc."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Nhất quán phân tán, CAP, Quorum và Xử lý xung đột"
+    questions:
+      - index: 0
+        question: "Với replication bất đồng bộ, điều gì có thể xảy ra ngay sau khi primary ghi thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy vấn trên primary buộc phải đọc dữ liệu cũ"
+            explanation: "Sai. Bản thân nút primary vừa thực hiện ghi nên luôn chứa dữ liệu mới nhất."
+          - id: B
+            answer: "Tất cả bản sao đồng thời đổi partition key"
+            explanation: "Sai. Sao chép bất đồng bộ chỉ gửi log thay đổi dữ liệu sang replica, không làm đổi partition key."
+          - id: C
+            answer: "Mọi replica đã nhận bản ghi ngay lập tức"
+            explanation: "Sai. Trong replication bất đồng bộ, primary trả lời client trước khi chờ replica xác nhận nhận dữ liệu."
+          - id: D
+            answer: "Replica chưa nhận bản ghi nên đọc có thể cũ"
+            explanation: "Đúng. Do độ trễ mạng và xử lý nền (replication lag), các replica có thể chưa kịp áp dụng bản ghi mới ngay tại thời điểm primary phản hồi thành công, dẫn tới client đọc từ replica có thể thấy dữ liệu cũ (stale read)."
+        correctAnswerId: D
+      - index: 1
+        question: "Bảo đảm read-your-writes nghĩa là gì với một phiên người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc sau khi ghi của phiên đó thấy thay đổi mới"
+            explanation: "Đúng. Nhất quán read-your-writes (read-your-own-writes) cam kết rằng sau khi một người dùng cập nhật dữ liệu thành công, mọi lần đọc tiếp theo của chính người dùng đó chắc chắn thấy được thay đổi vừa ghi (ví dụ bằng cách định tuyến đọc về primary hoặc theo dõi token phiên bản)."
+          - id: B
+            answer: "Đọc bất kỳ replica nào đều thấy cùng timestamp"
+            explanation: "Sai. Đọc ở bất kỳ replica nào cũng thấy cùng timestamp ngay lập tức là mức nhất quán toàn cục mạnh hơn nhiều so với phạm vi một phiên người dùng."
+          - id: C
+            answer: "Ghi của mọi người dùng đều được thực hiện nối tiếp"
+            explanation: "Sai. Ghi của mọi người dùng được sắp nối tiếp toàn cục thuộc về khái niệm serializability/linearizability."
+          - id: D
+            answer: "Đọc giữa các phân vùng luôn tạo một snapshot"
+            explanation: "Sai. Read-your-writes không yêu cầu tạo snapshot toàn cục trên mọi phân vùng."
+        correctAnswerId: A
+      - index: 2
+        question: "Một lịch sử thao tác được gọi là linearizable khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi thao tác đều được phát lại từ log trước khi trả kết quả"
+            explanation: "Sai. Phát lại từ log liên quan đến cơ chế phục hồi bền vững chứ không định nghĩa tính tuyến tính hóa theo thời gian thực."
+          - id: B
+            answer: "Các thao tác có điểm hiệu lực giữa lúc gọi và trả lời"
+            explanation: "Đúng. Linearizability (nhất quán tuyến tính) là mô hình nhất quán mạnh trên từng đối tượng đơn lẻ: mọi thao tác đọc/ghi có vẻ như có hiệu lực tức thời tại một điểm duy nhất nằm trong khoảng thời gian từ lúc bắt đầu gọi đến lúc nhận phản hồi, khiến các thao tác đọc sau luôn thấy kết quả ghi mới nhất."
+          - id: C
+            answer: "Mỗi replica tự chọn trật tự ghi độc lập với các node khác"
+            explanation: "Sai. Nếu mỗi replica tự chọn trật tự ghi khác nhau mà không đồng thuận thì vi phạm hoàn toàn tính tuyến tính hóa."
+          - id: D
+            answer: "Các bản ghi được sắp xếp theo khóa chính trong bộ nhớ"
+            explanation: "Sai. Thứ tự sắp xếp khóa chính trong bộ nhớ là cấu trúc dữ liệu (như skip list/B-tree) chứ không phải tính chất nhất quán phân tán."
+        correctAnswerId: B
+      - index: 3
+        question: "Theo CAP, khi xuất hiện network partition, hệ phân tán phải cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng nén dữ liệu hay chuyển sang bộ nhớ trong cluster"
+            explanation: "Sai. Định lý CAP nói về sự đánh đổi giữa nhất quán (Consistency) và tính sẵn sàng (Availability) khi có phân vùng mạng (Partition), không nói về nén dữ liệu."
+          - id: B
+            answer: "Tối ưu chỉ mục phụ hay giảm dung lượng lưu trên đĩa"
+            explanation: "Sai. Chỉ mục phụ và dung lượng đĩa không nằm trong bộ ba thuộc tính của định lý CAP."
+          - id: C
+            answer: "Chọn kiểu dữ liệu document hay kiểu dữ liệu cột rộng"
+            explanation: "Sai. CAP áp dụng cho mọi hệ lưu trữ phân tán bất kể dùng mô hình document hay cột rộng."
+          - id: D
+            answer: "Phản hồi yêu cầu hay duy trì nhất quán mạnh"
+            explanation: "Đúng. Khi liên lạc giữa các node bị đứt gãy (Partition), hệ thống buộc phải chọn hoặc từ chối/chặn yêu cầu ở phía bị cô lập để bảo vệ nhất quán tuyến tính (CP), hoặc tiếp tục phục vụ phản hồi từ dữ liệu có thể chưa đồng bộ để giữ tính sẵn sàng (AP)."
+        correctAnswerId: D
+      - index: 4
+        question: "Tại sao cách nói 'NoSQL chỉ được chọn hai trong ba CAP' dễ gây hiểu nhầm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Availability chỉ liên quan đến tốc độ tạo secondary index"
+            explanation: "Sai. Availability trong định lý CAP có nghĩa là mọi node không bị lỗi đều phải trả về phản hồi không báo lỗi cho mọi yêu cầu, không liên quan đến tốc độ tạo index."
+          - id: B
+            answer: "Partition tolerance là một tính năng có thể bỏ qua hoàn toàn"
+            explanation: "Sai. Trong mạng thực tế, sự cố mất gói hoặc đứt mạng giữa các node (Partition) luôn có thể xảy ra nên không hệ phân tán nào có thể bỏ qua chữ P."
+          - id: C
+            answer: "Đánh đổi C và A rõ nhất khi mạng bị phân vùng"
+            explanation: "Đúng. Vì phân vùng mạng (P) là điều kiện thực tế không thể tránh khỏi trong hệ phân tán, khi mạng bình thường hệ thống vẫn đạt được cả C và A; sự đánh đổi thực sự giữa C và A chỉ buộc phải lựa chọn tại thời điểm xảy ra network partition (ngoài ra khi không phân vùng còn có đánh đổi độ trễ theo định lý PACELC)."
+          - id: D
+            answer: "Consistency luôn bị loại bỏ ngay khi số replica tăng lên"
+            explanation: "Sai. Tăng số replica giúp tăng chịu lỗi chứ không tự động loại bỏ tính nhất quán."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi dùng read quorum R và write quorum W với N replica, điều kiện R + W > N bảo đảm trực tiếp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tập replica đọc và ghi có ít nhất một nút chung"
+            explanation: "Đúng. Theo nguyên lý chuồng bồ câu (pigeonhole principle), khi R + W > N, tập W nút vừa ghi thành công và tập R nút được đọc chắc chắn giao nhau ở ít nhất một replica, giúp thao tác đọc có khả năng nhìn thấy phiên bản mới nhất trong nhóm giao nhau đó."
+          - id: B
+            answer: "Từng replica đều nhận mọi bản ghi trước khi phản hồi"
+            explanation: "Sai. Ghi quorum W chỉ yêu cầu W trong tổng số N replica xác nhận chứ không đòi hỏi toàn bộ N replica đều nhận trước khi phản hồi."
+          - id: C
+            answer: "Toàn bộ các yêu cầu ghi được xử lý theo một thứ tự"
+            explanation: "Sai. Bản thân điều kiện R + W > N chỉ đảm bảo giao điểm tập đọc-ghi chứ không tự động áp đặt thứ tự toàn cục cho mọi ghi đồng thời (cần thêm cơ chế điều phối hoặc đồng thuận để đạt linearizability)."
+          - id: D
+            answer: "Mọi phép đọc luôn tuyến tính hóa qua tất cả các node"
+            explanation: "Sai. Giao điểm giữa R và W là điều kiện cần để đọc thấy bản ghi mới nhất nhưng chưa đủ đảm bảo tuyến tính hóa nếu không xử lý đọc-sửa hoặc cạnh tranh đồng thời."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong hệ eventual consistency, điều nào được kỳ vọng khi ngừng ghi và mạng hoạt động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các replica cuối cùng hội tụ về cùng trạng thái"
+            explanation: "Đúng. Eventual consistency bảo đảm tính chất hội tụ: nếu không còn cập nhật mới đối với một mục dữ liệu và mạng thông suốt trở lại, tất cả các replica cuối cùng sẽ đồng bộ và trả về cùng một giá trị nhất quán."
+          - id: B
+            answer: "Mọi replica lập tức trả kết quả giống nhau"
+            explanation: "Sai. Ngay thời điểm vừa ghi xong hoặc khi đang lan truyền qua mạng, các replica vẫn có thể tạm thời trả kết quả khác nhau."
+          - id: C
+            answer: "Mọi phép đọc đều có snapshot toàn cục"
+            explanation: "Sai. Eventual consistency không cung cấp snapshot nhất quán toàn cục cho mọi phép đọc."
+          - id: D
+            answer: "Các xung đột đồng thời không cần xử lý"
+            explanation: "Sai. Nếu có các ghi đồng thời vào cùng một khóa trên nhiều replica, hệ thống vẫn phải có cơ chế phân giải xung đột (như LWW, vector clock hoặc CRDT) để các replica hội tụ giống nhau."
+        correctAnswerId: A
+      - index: 7
+        question: "Rủi ro của cơ chế last-write-wins khi hai node ghi đồng thời là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi replica bắt buộc giữ cả hai bản cập nhật"
+            explanation: "Sai. LWW chỉ giữ lại một bản cập nhật có dấu thời gian lớn nhất và loại bỏ bản còn lại."
+          - id: B
+            answer: "Tất cả giá trị có thể bị hợp nhất tự động"
+            explanation: "Sai. LWW ghi đè nguyên giá trị có timestamp lớn hơn chứ không tự động hợp nhất nội dung hai thay đổi."
+          - id: C
+            answer: "Một thay đổi hợp lệ có thể bị ghi đè mất"
+            explanation: "Đúng. Last-Write-Wins (LWW) dựa vào đồng hồ vật lý (vốn dễ lệch giữa các máy chủ) và âm thầm loại bỏ bản ghi có timestamp nhỏ hơn, dẫn đến mất mát dữ liệu hợp lệ (lost update) khi hai người dùng sửa đồng thời."
+          - id: D
+            answer: "Document được tự động chuyển sang phân vùng mới"
+            explanation: "Sai. LWW là quy tắc phân giải xung đột trên cùng khóa ở các replica, không làm đổi phân vùng của document."
+        correctAnswerId: C
+      - index: 8
+        question: "Vector clock được dùng trong một số hệ phân tán nhằm nhận biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Partition nào đang chiếm nhiều không gian đĩa"
+            explanation: "Sai. Vector clock theo dõi lịch sử phiên bản logic theo từng nút cập nhật chứ không đo dung lượng đĩa của partition."
+          - id: B
+            answer: "Chỉ mục nào cần được tối ưu hóa bằng compaction"
+            explanation: "Sai. Vector clock không chọn chỉ mục cho compaction."
+          - id: C
+            answer: "Hai phiên bản là quan hệ nhân quả hay đồng thời"
+            explanation: "Đúng. Vector clock gắn bộ đếm logic theo từng node/actor cho mỗi phiên bản dữ liệu, giúp xác định chính xác liệu hai phiên bản có quan hệ nhân quả trước-sau (ancestor/descendant - ghi đè an toàn) hay là hai cập nhật đồng thời xung đột (concurrent - cần hợp nhất)."
+          - id: D
+            answer: "Khóa nào nên được đặt vào node có nhiều bộ nhớ"
+            explanation: "Sai. Vector clock không quyết định phân bổ khóa theo bộ nhớ của node."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi các replica tạo hai giá trị xung đột, chiến lược nào giữ được ý nghĩa nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải quyết xung đột bằng quy tắc của ứng dụng"
+            explanation: "Đúng. Thay vì âm thầm chọn bừa theo đồng hồ vật lý, trả các phiên bản đồng thời (siblings) về ứng dụng hoặc dùng CRDT/quy tắc nghiệp vụ riêng (ví dụ hợp nhất hai giỏ hàng thay vì bỏ mất một sản phẩm) mới bảo toàn được ý nghĩa nghiệp vụ."
+          - id: B
+            answer: "Luôn chọn giá trị có kích thước chuỗi lớn nhất"
+            explanation: "Sai. Độ dài chuỗi không phản ánh giá trị nghiệp vụ nào đúng hay mới hơn."
+          - id: C
+            answer: "Luôn gộp bytes của hai bản ghi thành một giá trị"
+            explanation: "Sai. Nối ghép bytes thô của hai bản ghi sẽ làm hỏng cấu trúc định dạng dữ liệu (như hỏng JSON hoặc sai số liệu)."
+          - id: D
+            answer: "Luôn xóa cả hai giá trị trước khi đọc lại dữ liệu"
+            explanation: "Sai. Xóa cả hai giá trị làm mất toàn bộ dữ liệu hợp lệ của người dùng."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Cơ chế lưu trữ LSM, Chỉ mục, TTL và Tiến hóa schema"
+    questions:
+      - index: 0
+        question: "TTL thường được áp dụng cho dữ liệu dạng nào trong NoSQL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa phân vùng phải tồn tại vĩnh viễn trên đĩa"
+            explanation: "Sai. Dữ liệu cần lưu trữ vĩnh viễn không nên gắn TTL vì bản ghi sẽ tự bị xóa sau khi hết hạn."
+          - id: B
+            answer: "Giao dịch cần khóa toàn bộ cluster trong nhiều giờ"
+            explanation: "Sai. TTL áp dụng cho vòng đời tồn tại của bản ghi dữ liệu chứ không dùng để khóa toàn cluster cho giao dịch dài."
+          - id: C
+            answer: "Phiên hoặc cache cần tự hết hạn sau một thời gian"
+            explanation: "Đúng. TTL (Time-To-Live) tự động đánh dấu hết hạn và dọn bỏ các dữ liệu có tính chất tạm thời như session đăng nhập, token OTP, cache hoặc log/sự kiện chỉ cần giữ trong một khoảng thời gian quy định."
+          - id: D
+            answer: "Index phụ cần ghi đè mọi document sau mỗi lần đọc"
+            explanation: "Sai. TTL không kích hoạt ghi đè toàn bộ document ở mỗi lần đọc."
+        correctAnswerId: C
+      - index: 1
+        question: "Tombstone trong một số hệ NoSQL dựa trên LSM chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh dấu partition vừa đạt ngưỡng giới hạn CPU"
+            explanation: "Sai. Tombstone là bản ghi đánh dấu xóa dữ liệu chứ không phải cảnh báo ngưỡng CPU."
+          - id: B
+            answer: "Đánh dấu xóa để hợp nhất và lan truyền trạng thái"
+            explanation: "Đúng. Vì SSTable trong LSM-tree là bất biến (append-only), thao tác xóa không sửa tệp cũ mà ghi một bản ghi đánh dấu xóa gọi là tombstone; tombstone giúp che dữ liệu cũ khi đọc, lan truyền lệnh xóa tới các replica và chỉ dọn hẳn dữ liệu cũ trong quá trình compaction sau thời hạn grace period."
+          - id: C
+            answer: "Đánh dấu khóa duy nhất không được phép thay đổi"
+            explanation: "Sai. Tombstone đại diện cho trạng thái đã xóa chứ không khóa bất biến dữ liệu."
+          - id: D
+            answer: "Đánh dấu document cần được tạo quan hệ đồ thị"
+            explanation: "Sai. Tombstone không liên quan đến việc tạo quan hệ đồ thị."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi thêm secondary index, đánh đổi nào thường cần đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm dữ liệu trùng nhưng bắt buộc bỏ partition key"
+            explanation: "Sai. Secondary index không loại bỏ dữ liệu trùng và tuyệt đối không bỏ partition key."
+          - id: B
+            answer: "Giảm số replica đồng thời tăng nhất quán của cluster"
+            explanation: "Sai. Secondary index không làm giảm số replica hay tăng mức nhất quán cụm."
+          - id: C
+            answer: "Giảm chi phí lọc mà không ảnh hưởng thao tác ghi"
+            explanation: "Sai. Mọi chỉ mục phụ đều làm tăng khối lượng công việc ở đường ghi (write amplification) vì phải cập nhật chỉ mục mỗi khi thêm, sửa hoặc xóa dữ liệu."
+          - id: D
+            answer: "Lọc nhanh hơn nhưng tốn dung lượng và chi phí ghi"
+            explanation: "Đúng. Secondary index tăng tốc các truy vấn lọc theo thuộc tính không phải khóa chính, nhưng đánh đổi bằng dung lượng lưu trữ bổ sung và chi phí cập nhật chỉ mục trên mọi thao tác ghi (chưa kể trong hệ phân tán đôi khi vẫn phải scatter-gather nếu index là cục bộ trên từng node)."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong kho dùng LSM-tree, compaction thường thực hiện công việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi thao tác ghi thành giao dịch trên toàn cụm"
+            explanation: "Sai. Compaction là quá trình tối ưu hóa tệp lưu trữ cục bộ trên từng node, không tạo giao dịch phân tán toàn cụm."
+          - id: B
+            answer: "Phân tích trường văn bản thành token để tìm kiếm"
+            explanation: "Sai. Tách token văn bản là nhiệm vụ của analyzer trong công cụ tìm kiếm toàn văn."
+          - id: C
+            answer: "Hợp nhất các tệp đã sắp xếp và xử lý bản ghi cũ"
+            explanation: "Đúng. Compaction chạy ở nền để trộn (merge-sort) nhiều tệp SSTable đã sắp xếp trên đĩa thành ít tệp lớn hơn, loại bỏ các phiên bản giá trị cũ bị ghi đè và dọn các tombstone đủ điều kiện nhằm thu hồi dung lượng và giảm số tệp phải kiểm tra khi đọc."
+          - id: D
+            answer: "Tự cấp phát node mới cho các shard có nhiều request"
+            explanation: "Sai. Cấp phát thêm node cho shard là tác vụ mở rộng cluster, không phải compaction."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao compaction có thể làm tăng latency trong giờ cao điểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hoạt động hợp nhất tệp bắt buộc khóa toàn bộ mạng"
+            explanation: "Sai. Compaction chạy cục bộ ở tiến trình nền mà không khóa mạng toàn cluster."
+          - id: B
+            answer: "Hoạt động hợp nhất tệp tự tạo thêm replica"
+            explanation: "Sai. Compaction gộp và dọn tệp cục bộ trên node, không tự sinh thêm replica mới."
+          - id: C
+            answer: "Hợp nhất tệp tranh chấp I/O và CPU"
+            explanation: "Đúng. Compaction phải đọc lượng lớn dữ liệu từ các SSTable cũ, trộn sắp xếp và ghi ra tệp mới trên đĩa, gây tranh chấp băng thông I/O đĩa, CPU và có thể ảnh hưởng bộ nhớ đệm hệ điều hành với các truy vấn đọc/ghi của người dùng."
+          - id: D
+            answer: "Hoạt động hợp nhất tệp xóa mọi cache người dùng"
+            explanation: "Sai. Compaction không xóa cache người dùng trên hệ thống."
+        correctAnswerId: C
+      - index: 5
+        question: "Thiết kế wide-column với một partition quá lớn dễ dẫn tới vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc và compaction chậm do dữ liệu tập trung"
+            explanation: "Đúng. Khi một partition tích tụ hàng trăm MB hoặc hàng triệu hàng (unbounded partition), các thao tác đọc dải dữ liệu, compaction, sửa chữa dữ liệu (repair) và quản lý heap/GC trên node giữ partition đó đều trở nên chậm chạp và dễ gây mất ổn định."
+          - id: B
+            answer: "Partition key tự đổi sang một trường khác"
+            explanation: "Sai. Hệ quản trị không tự ý đổi cấu trúc partition key sang trường khác khi partition lớn."
+          - id: C
+            answer: "Read quorum luôn lớn hơn write quorum"
+            explanation: "Sai. Kích thước partition không làm thay đổi công thức read/write quorum."
+          - id: D
+            answer: "Tất cả truy vấn trở thành duyệt đồ thị"
+            explanation: "Sai. Truy vấn wide-column vẫn quét theo cấu trúc hàng trong partition chứ không biến thành duyệt đồ thị."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi một document lớn bị cập nhật một trường nhỏ rất thường xuyên, cần cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chi phí phân vùng băm mỗi khi thêm key mới"
+            explanation: "Sai. Cập nhật một trường bên trong document hiện có không thêm key phân vùng mới."
+          - id: B
+            answer: "Chi phí cập nhật hoặc ghi lại document lớn"
+            explanation: "Đúng. Tùy storage engine, cập nhật thường xuyên trên một document lớn có thể dẫn tới chi phí viết lại toàn bộ document (write amplification), tăng dung lượng WAL/oplog nhân bản và gây tranh chấp khóa ở mức document; lúc này nên cân nhắc tách trường hay thay đổi tần suất thành một document/collection riêng."
+          - id: C
+            answer: "Chi phí duyệt mọi đỉnh trước khi đọc document"
+            explanation: "Sai. Document DB không duyệt đồ thị các đỉnh khi cập nhật trường."
+          - id: D
+            answer: "Chi phí tăng replica theo chiều sâu đồ thị"
+            explanation: "Sai. Số replica là cấu hình cố định của cụm/tập bản sao, không tự tăng theo chiều sâu."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi thêm field mới vào document mà vẫn hỗ trợ client cũ, cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt client cũ luôn gửi field mới trước khi nâng cấp"
+            explanation: "Sai. Client cũ đang chạy ở production chưa được cập nhật mã nguồn nên không thể gửi trường mới."
+          - id: B
+            answer: "Tự động xóa tất cả document thiếu field mới"
+            explanation: "Sai. Xóa các document chưa có trường mới sẽ làm mất dữ liệu lịch sử đang hợp lệ."
+          - id: C
+            answer: "Coi field mới là tùy chọn và xử lý giá trị thiếu"
+            explanation: "Đúng. Thiết kế tiến hóa schema tương thích ngược (backward/forward compatible): coi trường mới là tùy chọn khi đọc (dùng giá trị mặc định nếu thiếu), ghi bổ sung dần hoặc hỗ trợ cả hai định dạng cho tới khi toàn bộ client được nâng cấp."
+          - id: D
+            answer: "Thay mọi truy vấn bằng phép join qua nhiều index"
+            explanation: "Sai. Chuyển sang join nhiều index không giải quyết vấn đề tương thích trường dữ liệu giữa phiên bản client cũ và mới."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Kiểm thử hiệu năng, Fault Injection và Đánh giá lựa chọn"
+    questions:
+      - index: 0
+        question: "Bài kiểm thử hiệu năng NoSQL cần mô phỏng điều gì để sát production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tỷ lệ đọc/ghi khi bỏ qua phân bố khóa"
+            explanation: "Sai. Bỏ qua phân bố khóa (như giả định phân bố đều uniform) sẽ che giấu hoàn toàn vấn đề hot partition vốn rất phổ biến theo quy luật Zipfian ở production."
+          - id: B
+            answer: "Tỷ lệ đọc/ghi, dung lượng và phân bố khóa nóng"
+            explanation: "Đúng. Kiểm thử sát thực tế cần mô phỏng đúng tỷ lệ đọc/ghi (read/write ratio), dung lượng tập dữ liệu thực (vượt RAM để đo cả I/O đĩa), kích thước bản ghi và độ lệch phân bố khóa nóng (hot key skew)."
+          - id: C
+            answer: "Chỉ kích thước dữ liệu khi không có ghi mới"
+            explanation: "Sai. Kiểm thử không có thao tác ghi bỏ qua hoàn toàn tác động của memtable flush, compaction và replication lag."
+          - id: D
+            answer: "Chỉ truy vấn một khóa cố định với cache nóng"
+            explanation: "Sai. Chỉ đọc lặp lại một khóa cố định nằm sẵn trong RAM chỉ đo tốc độ cache chứ không phản ánh tải production."
+        correctAnswerId: B
+      - index: 1
+        question: "Vì sao cần theo dõi độ trễ p99 ngoài thời gian đáp ứng trung bình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính số request trên giây dựa vào một percentile"
+            explanation: "Sai. Percentile (như p99) đo phân vị độ trễ phản hồi (latency), không phải công thức tính thông lượng RPS."
+          - id: B
+            answer: "Ước lượng thời gian đáp ứng trung bình của node"
+            explanation: "Sai. p99 biểu thị ngưỡng mà 99% request nhanh hơn mức đó, không dùng để ước lượng giá trị trung bình."
+          - id: C
+            answer: "Xác định mức tải ổn định từ một giá trị trung bình"
+            explanation: "Sai. Giá trị trung bình thường che khuất các đột biến chậm cục bộ nên không đủ kết luận hệ thống ổn định."
+          - id: D
+            answer: "Phát hiện request chậm ở phần đuôi phân bố"
+            explanation: "Đúng. Trung bình cộng dễ bị làm mượt bởi 95-99% các request nhanh nằm trong cache, trong khi p99 (tail latency) phơi bày trải nghiệm xấu nhất do GC pause, compaction, khóa nóng hoặc đọc đĩa ở 1% request chậm nhất."
+        correctAnswerId: D
+      - index: 2
+        question: "Kiểm thử fault injection khi mất kết nối giữa các node giúp đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian xử lý cache khi không xảy ra lỗi mạng"
+            explanation: "Sai. Kiểm thử khi không có lỗi mạng không kiểm chứng được hành vi chịu lỗi phân tán."
+          - id: B
+            answer: "Chi phí ghi khi không có node nào bị cô lập"
+            explanation: "Sai. Khi mọi node thông suốt không xảy ra tình huống cô lập để đánh giá CAP/failover."
+          - id: C
+            answer: "Hành vi đọc/ghi và phục hồi khi mạng phân vùng"
+            explanation: "Đúng. Gây lỗi mạng nhân tạo (network partition, packet loss, cô lập node) giúp kiểm chứng thực tế liệu hệ thống chọn tính sẵn sàng hay từ chối ghi (CP vs AP), timeout của client có đủ an toàn không, và cụm có tự hồi phục/hội tụ dữ liệu sạch sẽ sau khi kết nối trở lại."
+          - id: D
+            answer: "Hiệu suất đọc khi toàn bộ replica còn hoạt động"
+            explanation: "Sai. Hiệu suất khi toàn bộ replica khỏe mạnh là baseline bình thường, không phải mục tiêu của fault injection."
+        correctAnswerId: C
+      - index: 3
+        question: "Để chọn hệ NoSQL cho một sản phẩm mới, căn cứ nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh benchmark của hãng trên dữ liệu mẫu của hãng"
+            explanation: "Sai. Benchmark công bố của nhà cung cấp thường chạy trên cấu hình phần cứng tối ưu và kịch bản có lợi nhất cho sản phẩm của họ."
+          - id: B
+            answer: "So sánh số node tối đa trong tài liệu kiến trúc hệ thống"
+            explanation: "Sai. Giới hạn số node tối đa trên lý thuyết không nói lên hiệu năng hay sự phù hợp với các mẫu truy vấn nghiệp vụ cụ thể."
+          - id: C
+            answer: "So sánh chỉ tiêu throughput công bố khi tải lý tưởng"
+            explanation: "Sai. Throughput ở điều kiện tải lý tưởng bỏ qua độ trễ đuôi, xung đột ghi hoặc chi phí vận hành thực tế."
+          - id: D
+            answer: "Kiểm thử truy vấn, tải và nhất quán theo nhu cầu"
+            explanation: "Đúng. Căn cứ tin cậy nhất là thiết kế mô hình dữ liệu sơ bộ và chạy PoC/load test ngay trên các mẫu truy vấn chính, tải đọc/ghi thực tế, yêu cầu nhất quán và khả năng vận hành của đội ngũ."
+        correctAnswerId: D

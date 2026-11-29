@@ -1,0 +1,83 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Quản lý thay đổi và đo lường SLI/SLO"
+    cases:
+      - index: 0
+        situation: "Một công ty bán lẻ triển khai thay đổi hạ tầng bằng Infrastructure as Code cho hệ thống thanh toán trên đám mây vào tối thứ Sáu; bản kế hoạch thay đổi đồng thời sửa bảng định tuyến, quy tắc bảo mật và cấu hình cân bằng tải, trong khi lịch khuyến mại bắt đầu sau hai giờ. Đội vận hành phát hiện môi trường thử nghiệm chưa phản ánh đầy đủ cấu hình sản xuất và cần đánh giá mức độ rủi ro, tiêu chí chấp thuận thay đổi cùng khả năng khôi phục khi việc triển khai ảnh hưởng giao dịch."
+        resolve: "Từ chối hoặc hoãn triển khai thay đổi sang ngoài khung giờ đóng băng trước khuyến mại, vì mức rủi ro quá cao khi sửa đồng thời ba lớp mạng cốt lõi trên môi trường thử nghiệm chưa tương đương sản xuất chỉ hai giờ trước cao điểm. Tách kế hoạch thay đổi thành từng bước nhỏ độc lập, bổ sung kiểm thử kế hoạch IaC (plan/drift check), chuẩn hóa môi trường staging tương đồng và xây dựng phương án rollback đã kiểm chứng kèm kịch bản chuyển hướng lưu lượng trước khi duyệt cửa sổ bảo trì mới."
+        knowledge: "Quản lý thay đổi (Change Management) đánh giá rủi ro dựa trên phạm vi ảnh hưởng (blast radius), thời điểm kinh doanh (change freeze) và độ tin cậy của môi trường kiểm thử. Với Infrastructure as Code, các thay đổi mạng như bảng định tuyến hay cân bằng tải có tính trạng thái phức tạp, nên rollback chỉ bằng việc đảo lại mã nguồn không đảm bảo khôi phục tức thì nếu không có chiến lược tách lớp và kiểm chứng từ trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ đặt vé công bố SLO khả dụng 99,95% theo tháng, nhưng bảng điều khiển chỉ hiển thị tỷ lệ máy chủ hoạt động và không tính các yêu cầu đặt vé thất bại dù máy chủ vẫn trả lời HTTP 200. Sau hai lần lỗi thanh toán ngắn trong giờ cao điểm, nhóm sản phẩm và SRE tranh luận liệu đã tiêu hết ngân sách lỗi và có nên tiếp tục phát hành tính năng mới; họ cần xác định SLI phản ánh trải nghiệm người dùng và cách diễn giải dữ liệu theo cửa sổ thời gian."
+        resolve: "Thay thế SLI hiện tại bằng SLI phản ánh đúng hành vi nghiệp vụ từ góc nhìn người dùng (tỷ lệ giao dịch đặt vé và thanh toán thành công trên tổng yêu cầu hợp lệ, đo từ log ứng dụng hoặc bộ cân bằng tải/cổng API thay vì ping máy chủ). Tính lại mức tiêu thụ ngân sách lỗi theo cửa sổ trượt và tốc độ đốt (burn rate) trong giờ cao điểm; nếu ngân sách lỗi đã cạn hoặc vượt ngưỡng đốt nhanh, tạm dừng phát hành tính năng mới để ưu tiên khắc phục độ tin cậy, và chỉ mở lại khi có chính sách error budget được hai bên thống nhất."
+        knowledge: "SLI (Service Level Indicator) tốt phải đo trực tiếp chất lượng trải nghiệm người dùng chứ không chỉ tình trạng hạ tầng, vì lỗi logic nghiệp vụ vẫn có thể trả mã HTTP 200. SLO và Error Budget tạo ra cơ chế quyết định định lượng giữa tốc độ phát hành và độ ổn định: khi hết ngân sách lỗi trong cửa sổ đánh giá, đội ngũ phải chuyển trọng tâm từ thêm tính năng sang giảm rủi ro sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ứng phó sự cố, giám sát đa cloud và bảo mật vận hành"
+    cases:
+      - index: 0
+        situation: "Lúc 02:15, hệ thống giao hàng ghi nhận tỷ lệ HTTP 5xx tăng từ 0,2% lên 11% tại một vùng sẵn sàng, trong khi CPU các máy ứng dụng bình thường và cảnh báo độ trễ cơ sở dữ liệu xuất hiện muộn hơn tám phút. Người trực ca nhận hàng chục cảnh báo từ nhiều dịch vụ phụ thuộc, chưa rõ phạm vi khách hàng bị ảnh hưởng hay nguyên nhân đầu tiên; nhóm phải tổ chức điều tra, truyền thông sự cố và ưu tiên khôi phục trong khi dữ liệu giám sát còn mâu thuẫn."
+        resolve: "Kích hoạt quy trình chỉ huy sự cố (Incident Command), chỉ định Incident Commander điều phối và tạm giảm nhiễu bằng cách nhóm cảnh báo theo triệu chứng người dùng tại tầng vào thay vì xử lý rời rạc từng cảnh báo phụ thuộc. Ưu tiên cô lập vùng ảnh hưởng (rút lưu lượng khỏi vùng sẵn sàng đang lỗi hoặc chuyển tải sang các vùng lành mạnh) để khôi phục dịch vụ cho khách hàng trước khi truy sâu nguyên nhân gốc ở cơ sở dữ liệu. Song song phát thông báo trạng thái ban đầu theo nhịp cố định và ghi nhận dòng thời gian (timeline) phục vụ hậu kiểm không đổ lỗi."
+        knowledge: "Trong ứng phó sự cố, nguyên tắc hàng đầu là giảm thiểu tác động tới người dùng (mitigation first) rồi mới phân tích nguyên nhân gốc (RCA). Một lỗi ở tầng nền tảng như độ trễ cơ sở dữ liệu thường gây hiệu ứng thác đổ (cascading failure) làm phát sinh hàng loạt cảnh báo ở các dịch vụ phụ thuộc; phân biệt triệu chứng biên và nguồn gốc phụ thuộc giúp tránh sửa nhầm điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp chạy cổng API trên nền tảng đám mây thứ nhất và dịch vụ xử lý đơn hàng trên nền tảng đám mây thứ hai; người dùng phản ánh độ trễ tăng thất thường nhưng mỗi nhóm chỉ xem được log và metric trong tài khoản của mình. Dấu thời gian giữa hệ thống lệch nhau, yêu cầu không có mã truy vết thống nhất và phí lưu log liên tục tăng; đội vận hành cần đánh giá cách quan sát toàn tuyến, liên hệ lỗi giữa các nền tảng và mức chi phí giám sát hợp lý."
+        resolve: "Chuẩn hóa đồng bộ thời gian NTP/PTP trên toàn bộ máy chủ và chuẩn hóa việc truyền ngữ cảnh truy vết phân tán (W3C Trace Context / OpenTelemetry trace ID) xuyên suốt từ cổng API ở đám mây thứ nhất sang dịch vụ đơn hàng ở đám mây thứ hai. Đưa log, metric và trace về một nền tảng quan sát tập trung để đối chiếu toàn tuyến; đồng thời kiểm soát chi phí bằng cách áp dụng lấy mẫu theo đuôi (tail-based sampling) cho trace lỗi/chậm, lọc bỏ log nhiễu mức DEBUG và phân tầng thời gian lưu trữ log."
+        knowledge: "Khả năng quan sát đa đám mây (multi-cloud observability) dựa trên ba trụ cột logs, metrics và traces được gắn kết qua correlation ID/trace ID và dấu thời gian chuẩn hóa UTC. Thu thập toàn bộ dữ liệu thô không chọn lọc khiến chi phí lưu trữ và truyền tải liên cloud tăng vọt; chiến lược lấy mẫu thông minh giữ lại 100% giao dịch bất thường trong khi vẫn giảm mạnh dung lượng lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm bảo mật phát hiện khóa truy cập lâu dài của tài khoản dịch vụ dùng để tải tệp lên kho lưu trữ đám mây đã xuất hiện trong kho mã nguồn công khai; nhật ký kiểm toán cho thấy khóa còn được dùng từ một địa chỉ IP lạ sau thời điểm rò rỉ. Dịch vụ tải tệp đang phục vụ hàng nghìn người dùng và có quyền truy cập nhiều vùng dữ liệu hơn nhu cầu thực tế; đội trực phải đánh giá phạm vi ảnh hưởng, hoạt động bất thường và các ràng buộc duy trì dịch vụ trong quá trình xử lý sự cố bảo mật."
+        resolve: "Thu hồi hoặc xoay vòng khẩn cấp khóa truy cập bị lộ theo quy trình bảo mật, đồng thời tạo danh tính tạm thời hoặc liên kết danh tính ngắn hạn (workload identity/OIDC/IAM role) để chuyển dịch vụ tải tệp sang mà không làm gián đoạn hàng nghìn người dùng đang kết nối. Siết lại quyền theo nguyên tắc đặc quyền tối thiểu (chỉ giới hạn đúng bucket/container cần ghi), rà soát toàn bộ nhật ký kiểm toán từ thời điểm rò rỉ để khoanh vùng dữ liệu bị đọc/sửa trái phép từ IP lạ và quét loại bỏ khóa khỏi lịch sử kho mã nguồn."
+        knowledge: "Khóa truy cập tĩnh dài hạn (long-lived credentials) là rủi ro nghiêm trọng vì một khi rò rỉ sẽ trao toàn bộ quyền gắn với tài khoản đó cho bất kỳ vị trí mạng nào. Thực hành bảo mật vận hành chuẩn yêu cầu dùng token ngắn hạn qua cơ chế federated/workload identity, kết hợp nguyên tắc đặc quyền tối thiểu (least privilege) và audit log tập trung để thu hẹp bán kính thiệt hại khi xảy ra lộ lọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Sao lưu, khôi phục dữ liệu và diễn tập thảm họa"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng quản lý bệnh án quy định RPO tối đa 15 phút và RTO tối đa 60 phút; bộ phận vận hành báo cáo tác vụ sao lưu cơ sở dữ liệu mỗi giờ đều thành công, nhưng lần kiểm tra khôi phục gần nhất mất ba giờ và dữ liệu sau khôi phục thiếu các tệp đính kèm lưu ở dịch vụ đối tượng. Khi yêu cầu kiểm toán đến gần, nhóm cần đánh giá độ nhất quán giữa các thành phần, khả năng phục hồi thực tế và mức đáp ứng mục tiêu đã cam kết."
+        resolve: "Đánh giá quy trình hiện tại không đạt chuẩn kiểm toán cả về RPO (60 phút so với cam kết 15 phút), RTO (180 phút so với 60 phút) lẫn tính toàn vẹn liên thành phần. Triển khai sao lưu nhật ký giao dịch liên tục (PITR/WAL archiving) để kéo RPO xuống dưới 15 phút, kết hợp bật versioning và sao chép đồng bộ/theo mốc thời gian (cross-region replication hoặc snapshot đồng nhất điểm thời gian) cho dịch vụ lưu trữ đối tượng chứa tệp đính kèm. Tự động hóa kịch bản khôi phục định kỳ vào môi trường kiểm chứng để đo thời gian phục hồi thực tế dưới 60 phút."
+        knowledge: "Trạng thái báo thành công của tác vụ sao lưu không đồng nghĩa với khả năng phục hồi đạt RPO/RTO hay đảm bảo nhất quán dữ liệu giữa nhiều kho lưu trữ (database và object storage). Chỉ có kiểm thử khôi phục thực tế (restore drill) và đồng bộ điểm khôi phục giữa siêu dữ liệu với tệp đính kèm mới xác minh được tính toàn vẹn nghiệp vụ trước yêu cầu kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng học trực tuyến sử dụng vùng chính và vùng dự phòng trên cùng nhà cung cấp đám mây, trong đó dữ liệu được sao chép bất đồng bộ và lưu lượng chuyển vùng thông qua DNS. Trong đợt diễn tập mất vùng, ứng dụng ở vùng dự phòng khởi chạy thành công nhưng một số phiên đăng nhập mất hiệu lực, bản sao dữ liệu chậm hơn 35 phút so với vùng chính và nhiều khách hàng vẫn truy cập địa chỉ cũ; nhóm phải đánh giá kết quả diễn tập so với mục tiêu phục hồi và chi phí duy trì hạ tầng dự phòng."
+        resolve: "Đối chiếu kết quả diễn tập với mục tiêu RPO/RTO thực tế để phát hiện ba điểm nghẽn: độ trễ sao chép 35 phút khiến mất dữ liệu mới, phiên đăng nhập lưu cục bộ không chia sẻ qua vùng dự phòng và TTL bản ghi DNS quá cao khiến máy khách lưu cache địa chỉ cũ. Hạ TTL DNS kết hợp bộ định tuyến lưu lượng toàn cầu có kiểm tra sức khỏe (Global Load Balancer/Anycast), chuyển trạng thái phiên sang kho chia sẻ hoặc token phi trạng thái, và nâng cấp cơ chế sao chép hoặc điều chỉnh lại cam kết RPO phù hợp với ngân sách hạ tầng dự phòng."
+        knowledge: "Chuyển đổi dự phòng (failover) không chỉ là khởi động lại tầng ứng dụng mà phụ thuộc vào độ trễ sao chép dữ liệu (quyết định RPO thực tế), thời gian lan truyền DNS theo giá trị TTL/cache của trình duyệt và tính di động của trạng thái phiên (session state). Hạ tầng dự phòng theo mô hình Warm Standby/Active-Active giảm RTO nhưng tăng chi phí duy trì thường xuyên so với Backup & Restore."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Runbook, tối ưu chi phí mở rộng và nâng cấp đa cloud"
+    cases:
+      - index: 0
+        situation: "Sau khi chuyển cơ sở dữ liệu từ máy ảo sang dịch vụ quản lý, một nhóm trực vận hành vẫn sử dụng runbook cũ yêu cầu khởi động lại máy chủ khi độ trễ truy vấn vượt ngưỡng. Cảnh báo mới không có thông tin chủ sở hữu, các bước trong tài liệu không còn áp dụng được và kỹ sư mới mất gần 40 phút mới xác định đúng đầu mối xử lý; nhóm cần rà soát chất lượng runbook, tín hiệu cảnh báo và khả năng phối hợp giữa các ca trực."
+        resolve: "Loại bỏ hoặc cập nhật toàn bộ runbook cũ theo kiến trúc dịch vụ quản lý mới (tập trung vào kiểm tra truy vấn chậm, khóa bảng, kết nối pool và thông số IOPS/CPU thay vì khởi động lại máy chủ không tồn tại quyền truy cập). Bổ sung siêu dữ liệu bắt buộc cho mọi cảnh báo gồm mức độ ưu tiên, tên dịch vụ, chủ sở hữu (owner team/on-call rotation) và liên kết trực tiếp tới runbook tương ứng. Thiết lập quy trình rà soát runbook như một tiêu chí bắt buộc trong định nghĩa hoàn thành (Definition of Done) mỗi khi thay đổi kiến trúc hoặc sau mỗi sự cố."
+        knowledge: "Runbook chỉ phát huy tác dụng khi gắn chặt với kiến trúc hiện hành và được liên kết trực tiếp từ cảnh báo có đủ ngữ cảnh (tác động, bước kiểm tra nhanh, chủ sở hữu và kênh leo thang). Tài liệu vận hành lỗi thời cùng cảnh báo thiếu thông tin owner làm kéo dài thời gian nhận diện và khắc phục (MTTR) đặc biệt với kỹ sư trực mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ xử lý ảnh tự động mở rộng số máy ảo dựa trên độ dài hàng đợi; sau khi nhóm phát triển thay đổi cơ chế thử lại công việc thất bại, số máy tăng gấp bốn lần và chi phí tính toán trong một ngày vượt mức chi của cả tuần trước, nhưng thời gian xử lý ảnh cho khách hàng vẫn tăng. Bộ phận tài chính muốn giới hạn chi phí ngay trong khi đội sản phẩm lo ngại vi phạm SLO; nhóm vận hành cần phân tích quan hệ giữa tải thực, năng lực xử lý, cơ chế mở rộng và tác động của giới hạn tài nguyên."
+        resolve: "Tạm đặt trần giới hạn số lượng máy ảo tối đa (max capacity cap) ở mức an toàn đủ bảo vệ ngân sách mà không cắt đột ngột tải hợp lệ, đồng thời tách ngay các công việc lỗi lặp lại sang Dead-Letter Queue (DLQ) và áp dụng cơ chế giãn cách lũy thừa có jitter (exponential backoff with jitter) cho retry. Phân tích tỷ lệ thông lượng xử lý thành công trên mỗi máy ảo (goodput) để chứng minh việc mở rộng theo độ dài hàng đợi chứa công việc độc hại (poison messages) không cải thiện SLO mà chỉ đốt chi phí. Chỉ nới giới hạn sau khi xử lý xong vòng lặp thử lại và chuyển tín hiệu autoscale sang tải xử lý thực tế."
+        knowledge: "Mở rộng tự động dựa trên độ dài hàng đợi dễ gặp vòng lặp phản hồi dương (positive feedback loop) khi tác vụ lỗi bị đẩy lại vào hàng đợi liên tục (retry storm): hàng đợi không giảm khiến hệ thống mở rộng tới mức tối đa, làm cạn tài nguyên phụ thuộc và tăng độ trễ chung. Tách Dead-Letter Queue, giới hạn số lần thử lại và thiết lập trần mở rộng kết hợp cảnh báo ngân sách (FinOps guardrails) giúp cân bằng giữa SLO và chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp vận hành ứng dụng trên hai cụm Kubernetes được quản lý thuộc hai nhà cung cấp đám mây và phải cập nhật phiên bản nút trước hạn hỗ trợ. Trong lần thử nâng cấp ở cụm đầu tiên, quá trình thay nút bị kẹt vì nhiều pod chỉ có một bản sao và có quy tắc chống gián đoạn, còn cụm thứ hai đang chịu tải cao do một đối tác bảo trì; nhóm phải lập kế hoạch cửa sổ thay đổi, đánh giá mức sẵn sàng và phương thức xác minh sau nâng cấp mà không làm gián đoạn dịch vụ quan trọng."
+        resolve: "Không ép xóa hoặc vô hiệu hóa PodDisruptionBudget (PDB) trên cụm thứ nhất vì sẽ gây gián đoạn dịch vụ có một bản sao; trước hết tăng số bản sao (replicas >= 2) và gắn quy tắc phân bổ trải đều qua các nút/vùng sẵn sàng (topology spread) cho các workload quan trọng để PDB cho phép di chuyển pod an toàn trong quá trình nâng cấp cuốn chiếu (rolling upgrade). Với cụm thứ hai, dời cửa sổ nâng cấp sang thời điểm đối tác hoàn tất bảo trì hoặc giảm bớt lưu lượng sang cụm thứ nhất sau khi cụm thứ nhất đã nâng cấp và kiểm tra sức khỏe toàn diện (trạng thái nút, pod, chỉ số SLI nghiệp vụ)."
+        knowledge: "Trong Kubernetes, PodDisruptionBudget bảo vệ tính sẵn sàng tối thiểu khi thực hiện thao tác tự nguyện như node drain; nếu một deployment chỉ có 1 bản sao và PDB yêu cầu không được thiếu bản sao nào (minAvailable=1 hoặc maxUnavailable=0), quá trình nâng cấp nút sẽ bị chặn vĩnh viễn. Vận hành đa cụm an toàn đòi hỏi phối hợp cửa sổ thay đổi theo từng cụm (canary/staged rollout), đảm bảo dư thừa bản sao trước khi bảo trì và xác minh bằng chỉ số SLI thực tế sau nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []

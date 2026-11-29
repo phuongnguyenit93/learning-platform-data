@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình FaaS, Trigger và Thiết kế HTTP/Sự kiện"
+    questions:
+      - index: 0
+        question: "API nhận webhook vài chục lần mỗi ngày, mỗi lần chạy dưới một giây, nhiều giờ không có yêu cầu. Kiến trúc tính toán nào phù hợp để hạn chế tài nguyên nhàn rỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Duy trì VM thường trực dành riêng cho webhook."
+            explanation: "Sai. VM chạy liên tục 24/7 sẽ lãng phí chi phí CPU/RAM trong nhiều giờ không có webhook nào gửi đến."
+          - id: B
+            answer: "Duy trì pod cố định luôn sẵn sàng nhận webhook."
+            explanation: "Sai. Giữ pod thường trực (replicas >= 1) vẫn chiếm tài nguyên nút và tốn chi phí duy trì trong suốt thời gian nhàn rỗi."
+          - id: C
+            answer: "Dùng HTTP-triggered FaaS mở rộng theo yêu cầu."
+            explanation: "Đúng. Với tải thưa thớt và thời gian xử lý ngắn dưới một giây, FaaS kích hoạt qua HTTP có thể scale về 0 khi không có yêu cầu và chỉ tính phí theo số lần thực thi thực tế."
+          - id: D
+            answer: "Dùng batch job mỗi đêm gộp các webhook."
+            explanation: "Sai. Webhook thường yêu cầu xử lý gần thời gian thực và trả phản hồi HTTP ngay cho bên gọi; gom xử lý ban đêm làm trễ nghiệp vụ và khiến bên gửi coi là thất bại."
+        correctAnswerId: C
+      - index: 1
+        question: "Java function HTTP nhận JSON sai schema; cần báo lỗi đầu vào trước khi ghi dữ liệu. Phản hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả HTTP 400 kèm mô tả trường không hợp lệ."
+            explanation: "Đúng. HTTP 400 Bad Request biểu thị lỗi dữ liệu từ phía client (sai schema/định dạng), giúp client biết cần sửa payload chứ không retry mù quáng."
+          - id: B
+            answer: "Trả HTTP 200 kèm lỗi trong nội dung phản hồi."
+            explanation: "Sai. Trả mã 200 OK khiến API gateway, công cụ giám sát và client hiểu nhầm yêu cầu đã thành công, dễ bỏ sót lỗi xác thực dữ liệu."
+          - id: C
+            answer: "Trả HTTP 503 để client retry ngay lập tức."
+            explanation: "Sai. HTTP 503 báo dịch vụ tạm thời không khả dụng; việc gửi lại y nguyên JSON sai schema sẽ tiếp tục thất bại và gây lãng phí lượt gọi."
+          - id: D
+            answer: "Trả HTTP 302 chuyển hướng sang trang tài liệu."
+            explanation: "Sai. Mã 302 là chuyển hướng URL, không phù hợp với giao thức API JSON và khiến hệ thống gọi tự động không nhận biết được lỗi xác thực dữ liệu."
+        correctAnswerId: A
+      - index: 2
+        question: "Yêu cầu HTTP đến Java function mất tối đa năm giây, trong khi xử lý ảnh hết hai phút. Nên thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ request HTTP mở đến khi tác vụ hoàn tất."
+            explanation: "Sai. Xử lý ảnh mất hai phút vượt quá ngưỡng timeout năm giây của luồng HTTP, chắc chắn gây ngắt kết nối và lỗi timeout cho client."
+          - id: B
+            answer: "Đẩy công việc vào queue và trả 202 Accepted."
+            explanation: "Đúng. Ghi nhận yêu cầu vào hàng đợi (queue) để worker/function bất đồng bộ xử lý nền trong hai phút và trả ngay HTTP 202 Accepted (kèm mã theo dõi nếu cần) tránh timeout HTTP."
+          - id: C
+            answer: "Tăng số luồng Java để xử lý ngay trong request."
+            explanation: "Sai. Nếu tác vụ xử lý một ảnh vẫn mất hai phút trước khi trả kết quả, việc tăng số luồng không giải quyết được giới hạn timeout năm giây của request đồng bộ."
+          - id: D
+            answer: "Trả 200 trước khi lưu yêu cầu vào hệ thống."
+            explanation: "Sai. Phản hồi thành công trước khi lưu công việc vào hàng đợi bền vững dễ làm mất dữ liệu nếu function bị dừng hoặc gặp lỗi ngay sau đó."
+        correctAnswerId: B
+      - index: 3
+        question: "Function xử lý sự kiện object-created và ghi thumbnail về cùng bucket, gây vòng lặp kích hoạt. Thiết kế nào ngăn vòng lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng memory limit trước khi ghi tệp mới."
+            explanation: "Sai. Tăng bộ nhớ chỉ thay đổi cấu hình cấp phát CPU/RAM cho mỗi lần chạy, không ngăn được sự kiện object-created tiếp tục phát sinh khi ghi tệp mới."
+          - id: B
+            answer: "Chuyển sang retry với backoff lớn hơn."
+            explanation: "Sai. Retry backoff chỉ giãn thời gian thử lại khi lỗi, trong khi vòng lặp ở đây phát sinh do mỗi lần ghi thumbnail lại tạo một invocation mới thành công nối tiếp nhau."
+          - id: C
+            answer: "Giảm concurrency xuống một invocation."
+            explanation: "Sai. Giới hạn concurrency xuống 1 chỉ làm vòng lặp chạy tuần tự chậm lại chứ không chấm dứt chuỗi tự kích hoạt vô hạn."
+          - id: D
+            answer: "Lọc prefix sự kiện, tách prefix ảnh xuất."
+            explanation: "Đúng. Giới hạn trigger chỉ lắng nghe prefix ảnh gốc (ví dụ uploads/) và ghi thumbnail vào prefix khác (ví dụ thumbnails/) hoặc bucket riêng sẽ cắt đứt hoàn toàn vòng lặp kích hoạt."
+        correctAnswerId: D
+      - index: 4
+        question: "Một ETL Java chạy bốn giờ liên tục với CPU ổn định và kết nối cơ sở dữ liệu dài; nhận định nào đúng khi cân nhắc FaaS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "FaaS luôn rẻ hơn do không giữ máy chủ riêng."
+            explanation: "Sai. Với tác vụ chạy liên tục nhiều giờ với CPU ổn định, đơn giá tính theo GB-giây của FaaS thường cao hơn đáng kể so với container job hoặc VM."
+          - id: B
+            answer: "Ưu tiên batch/container job cho xử lý kéo dài."
+            explanation: "Đúng. Các nền tảng FaaS có giới hạn thời gian thực thi mỗi invocation (thường vài phút đến 15 phút) và tính phí theo thời lượng; ETL chạy liên tục bốn giờ phù hợp hơn với batch job hoặc container."
+          - id: C
+            answer: "Chỉ cần tăng memory để bỏ hết giới hạn thời gian."
+            explanation: "Sai. Tăng memory có thể làm tăng tốc xử lý phần nào nhưng không thể gỡ bỏ trần timeout tối đa của nền tảng FaaS."
+          - id: D
+            answer: "Chỉ cần ping giữ ấm để chạy không gián đoạn."
+            explanation: "Sai. Cơ chế giữ ấm (warm-up ping) chỉ giữ container không bị scale về 0 giữa các request, không kéo dài thời gian chạy tối đa của một invocation."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Trạng thái, Idempotency và Retry"
+    questions:
+      - index: 0
+        question: "Hàm Java cần giữ giỏ hàng qua nhiều request; thực thi có thể ở instance khác hoặc mới. Nơi lưu trạng thái nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu giỏ hàng vào DB dùng chung theo session ID."
+            explanation: "Đúng. Các hàm FaaS là stateless và có thể điều phối request kế tiếp sang instance khác; lưu trạng thái vào kho dữ liệu ngoài dùng chung (DB/Redis) theo session ID giúp đảm bảo nhất quán."
+          - id: B
+            answer: "Lưu giỏ hàng trong trường static của Java class."
+            explanation: "Sai. Biến static chỉ tồn tại trong bộ nhớ của một JVM instance cụ thể và sẽ biến mất khi instance bị thu hồi hoặc không thấy được từ instance song song khác."
+          - id: C
+            answer: "Lưu giỏ hàng trong thư mục tạm trên instance."
+            explanation: "Sai. Hệ thống tệp cục bộ (như /tmp) chỉ gắn với từng sandbox tạm thời và không được chia sẻ giữa các instance FaaS."
+          - id: D
+            answer: "Lưu giỏ hàng trong ThreadLocal của mỗi request."
+            explanation: "Sai. ThreadLocal chỉ giữ dữ liệu trong phạm vi một luồng thực thi và cần được dọn sạch sau request, hoàn toàn không chia sẻ được qua các request khác nhau."
+        correctAnswerId: A
+      - index: 1
+        question: "Queue có cơ chế at-least-once nên sự kiện tạo hóa đơn có thể được giao hai lần. Bảo vệ nào tránh lập hai hóa đơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng thời gian visibility timeout của message."
+            explanation: "Sai. Tăng visibility timeout giúp giảm khả năng giao trùng khi xử lý chậm, nhưng không bảo vệ được trước các lần gửi lặp do mạng hay cơ chế at-least-once của queue."
+          - id: B
+            answer: "Ghi các event đã thấy vào biến static trong JVM."
+            explanation: "Sai. Danh sách trong biến static bị mất khi instance khởi động lại và không đồng bộ giữa nhiều instance chạy song song."
+          - id: C
+            answer: "Đánh dấu message xong ngay trước khi ghi hóa đơn."
+            explanation: "Sai. Nếu ack trước khi ghi hóa đơn mà hàm bị crash hoặc lỗi ghi DB sau đó, sự kiện sẽ bị mất hoàn toàn mà không có hóa đơn nào được tạo."
+          - id: D
+            answer: "Dùng event ID làm khóa duy nhất khi tạo hóa đơn."
+            explanation: "Đúng. Áp dụng idempotency key (như ràng buộc UNIQUE trên event ID trong DB) đảm bảo dù thông điệp được giao nhiều lần thì hệ thống cũng chỉ tạo duy nhất một hóa đơn."
+        correctAnswerId: D
+      - index: 2
+        question: "Sự kiện cập nhật tồn kho phiên bản 12 đến sau phiên bản 13 do được giao lại. Cách nào tránh ghi đè trạng thái mới bằng trạng thái cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra version và chỉ áp dụng khi mới hơn."
+            explanation: "Đúng. Cập nhật có điều kiện dựa trên số phiên bản (ví dụ WHERE version < 12 hoặc optimistic locking) giúp bỏ qua an toàn các sự kiện cũ đến trễ."
+          - id: B
+            answer: "Dùng thời điểm function nhận event làm thứ tự."
+            explanation: "Sai. Thời điểm nhận bị sai lệch do độ trễ mạng và retry, nên sự kiện phiên bản 12 giao lại sẽ có thời điểm nhận mới hơn phiên bản 13."
+          - id: C
+            answer: "Luôn ghi state theo event đến sau cùng."
+            explanation: "Sai. Ghi đè vô điều kiện theo thứ tự đến sau cùng (blind overwrite) chính là nguyên nhân làm phiên bản 12 cũ đè mất dữ liệu phiên bản 13 mới."
+          - id: D
+            answer: "Giữ kết quả trong biến static của JVM."
+            explanation: "Sai. Trạng thái trong bộ nhớ JVM không chia sẻ giữa các instance và mất khi instance thay thế, không thể dùng để kiểm soát thứ tự phiên bản bền vững."
+        correctAnswerId: A
+      - index: 3
+        question: "Một message lỗi dữ liệu, mỗi lần xử lý đều ném exception; retry vô hạn làm tắc hàng đợi. Giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy lại vô hạn với thời gian chờ bằng nhau."
+            explanation: "Sai. Retry vô hạn một poison message (lỗi dữ liệu cố hữu) không bao giờ thành công được mà còn chiếm dụng worker và làm tắc các message hợp lệ phía sau."
+          - id: B
+            answer: "Giới hạn lần thử rồi đưa message vào DLQ."
+            explanation: "Đúng. Đặt ngưỡng số lần retry tối đa (maxReceiveCount) rồi chuyển thông điệp lỗi sang Dead-Letter Queue (DLQ) giúp giải phóng hàng đợi chính và giữ lại dữ liệu để điều tra."
+          - id: C
+            answer: "Nuốt exception rồi ack như đã xử lý thành công."
+            explanation: "Sai. Bỏ qua lỗi và ack thành công khiến dữ liệu bị mất âm thầm mà không có cảnh báo hay bản ghi để khắc phục."
+          - id: D
+            answer: "Tăng số instance song song để nhận thêm lỗi."
+            explanation: "Sai. Tăng song song chỉ làm poison message bị kéo ra thất bại nhanh và nhiều hơn, lãng phí lượt gọi mà không tách khỏi hàng đợi."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Hiệu năng Java FaaS, Cold start và Mở rộng"
+    questions:
+      - index: 0
+        question: "Java FaaS sau thời gian rảnh: lần gọi đầu mất hai giây, lần kế chỉ 100 ms, không đổi tải. Hiện tượng nào giải thích hợp lý nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi lần gọi đầu đều phải chờ bộ nhớ cache CDN."
+            explanation: "Sai. Cache CDN phục vụ nội dung tĩnh tại edge, không giải thích chi phí khởi tạo thực thi bên trong runtime Java FaaS khi tải không đổi."
+          - id: B
+            answer: "Bộ cân bằng tải giữ nhiều connection hơn lần đầu."
+            explanation: "Sai. Chi phí thiết lập TCP/TLS trên load balancer chỉ tính bằng vài chục mili-giây, không tạo ra độ trễ tới hai giây như quá trình khởi tạo runtime."
+          - id: C
+            answer: "Instance mới cần khởi tạo JVM và dependency."
+            explanation: "Đúng. Đây là hiện tượng cold start: sau thời gian rảnh, nền tảng phải cấp phát sandbox mới, nạp JVM, quét class/dependency và chạy mã khởi tạo trước khi xử lý lần gọi đầu; các lần sau chạy trên instance đã ấm nên chỉ mất 100 ms."
+          - id: D
+            answer: "Mọi request sau đều bỏ qua xác thực đầu vào."
+            explanation: "Sai. Logic xác thực đầu vào vẫn chạy đồng nhất trên mọi request hợp lệ chứ không bị bỏ qua ở các lần gọi tiếp theo."
+        correctAnswerId: C
+      - index: 1
+        question: "Hàm Java có thể được tái sử dụng cùng instance qua nhiều invocation. Cách tổ chức HTTP client gọi dịch vụ ngoài nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái dùng HTTP client, xử lý timeout và lỗi."
+            explanation: "Đúng. Khởi tạo HTTP client một lần ở cấp instance (ngoài hàm handler) để tái sử dụng connection pool qua các lần gọi ấm, đồng thời luôn cấu hình timeout và xử lý lỗi mạng rõ ràng."
+          - id: B
+            answer: "Khởi tạo lại HTTP client sau mỗi dòng log."
+            explanation: "Sai. Tạo mới HTTP client liên tục vừa gây tốn CPU/bộ nhớ vừa mất khả năng tái sử dụng kết nối TLS (connection reuse), dễ cạn kiệt socket."
+          - id: C
+            answer: "Lưu token người dùng cuối vào biến static."
+            explanation: "Sai. Instance FaaS được tái sử dụng cho nhiều request của các người dùng khác nhau; lưu token người dùng vào biến static sẽ gây rò rỉ dữ liệu xác thực giữa các tenant."
+          - id: D
+            answer: "Tắt connection timeout để giữ client luôn mở."
+            explanation: "Sai. Không đặt timeout khiến function có thể treo vô thời hạn khi dịch vụ ngoài chậm hoặc mất kết nối, kéo dài thời gian tính phí và tiêu tốn giới hạn timeout."
+        correctAnswerId: A
+      - index: 2
+        question: "Hàm serverless có thể scale tới 300 invocation đồng thời nhưng DB chỉ chịu 40 kết nối. Cách phòng ngừa nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng thời gian chờ DB cho mọi invocation."
+            explanation: "Sai. Tăng thời gian chờ khiến các invocation bị kẹt lâu hơn, làm số kết nối đồng thời càng dồn ứ và chi phí thực thi FaaS tăng vọt."
+          - id: B
+            answer: "Bỏ giới hạn concurrency cho hàm truy cập DB."
+            explanation: "Sai. Không giới hạn đồng thời sẽ cho phép toàn bộ 300 instance mở kết nối cùng lúc, đánh sập giới hạn 40 kết nối của cơ sở dữ liệu."
+          - id: C
+            answer: "Thêm retry tức thì khi DB từ chối kết nối."
+            explanation: "Sai. Thử lại ngay lập tức (không có backoff và giới hạn tải) sẽ tạo cơn bão kết nối khiến DB càng khó phục hồi."
+          - id: D
+            answer: "Giới hạn concurrency và dùng pool/proxy DB."
+            explanation: "Đúng. Đặt mức concurrency tối đa (reserved concurrency / max instances) kết hợp DB connection proxy/pooler giúp kiểm soát số kết nối thực tế tới DB luôn nằm trong ngưỡng 40 kết nối."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Bảo mật, Quan sát, Triển khai và Chi phí"
+    questions:
+      - index: 0
+        question: "Java function được kích hoạt khi có ảnh mới và chỉ cần đọc ảnh từ một bucket để tạo thumbnail. Nên cấp quyền lưu trữ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền quản trị mọi bucket của tài khoản."
+            explanation: "Sai. Cấp quyền quản trị toàn bộ bucket vi phạm nghiêm trọng nguyên tắc quyền tối thiểu, mở rộng bán kính thiệt hại nếu function bị khai thác."
+          - id: B
+            answer: "Quyền ghi đối tượng vào mọi bucket có sẵn."
+            explanation: "Sai. Đề bài chỉ nêu nhu cầu đọc ảnh từ một bucket nguồn cụ thể; cấp quyền ghi lên toàn bộ bucket là dư thừa và nguy hiểm."
+          - id: C
+            answer: "Quyền đọc và xóa mọi dữ liệu object storage."
+            explanation: "Sai. Cấp quyền xóa trên toàn bộ hệ thống lưu trữ khiến lỗi logic hoặc lỗ hổng bảo mật có thể xóa nhầm dữ liệu sản xuất."
+          - id: D
+            answer: "Chỉ quyền đọc đối tượng ở bucket nguồn."
+            explanation: "Đúng. Tuân thủ nguyên tắc quyền tối thiểu (least privilege) bằng cách gắn IAM role chỉ cho phép đọc object tại đúng bucket nguồn cần lấy ảnh."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong luồng HTTP đến queue rồi đến Java function, log phân tán khiến khó ghép các bước lỗi. Bổ sung cơ chế nào để truy vết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi timestamp của từng service vào log."
+            explanation: "Sai. Khi nhiều yêu cầu chạy đồng thời, chỉ dựa vào dấu thời gian không đủ để ghép chính xác log của cùng một giao dịch xuyên qua HTTP và queue."
+          - id: B
+            answer: "Đổi tên queue theo mỗi lần gửi sự kiện."
+            explanation: "Sai. Hàng đợi là hạ tầng chia sẻ cố định; tạo hoặc đổi tên queue cho từng sự kiện gây quá tải quản lý và không giải quyết được liên kết log."
+          - id: C
+            answer: "Truyền correlation ID và log có cấu trúc."
+            explanation: "Đúng. Đính kèm correlation ID (hoặc trace context) từ yêu cầu HTTP qua thông điệp queue tới Java function và ghi log dạng JSON có cấu trúc giúp lọc và ghép toàn bộ chuỗi xử lý chỉ bằng một truy vấn."
+          - id: D
+            answer: "Ghi toàn bộ payload nhạy cảm vào mọi log."
+            explanation: "Sai. Ghi dữ liệu nhạy cảm (PII, token, mật khẩu) vào log vi phạm bảo mật và tuân thủ mà không giúp liên kết các bước xử lý."
+        correctAnswerId: C
+      - index: 2
+        question: "Nhóm muốn nâng phiên bản Java function mà không chuyển toàn bộ request một lúc, cần quan sát lỗi và có thể rollback. Cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay toàn bộ code trên phiên bản đang chạy."
+            explanation: "Sai. Ghi đè trực tiếp toàn bộ lưu lượng sang mã mới không cho phép thử nghiệm từng phần và khiến việc hoàn tác chậm hơn khi gặp lỗi."
+          - id: B
+            answer: "Đổi DNS ứng dụng tới cùng một endpoint."
+            explanation: "Sai. Đổi bản ghi DNS chịu ảnh hưởng bởi thời gian lưu đệm TTL, không kiểm soát được tỷ lệ chia tải chính xác và rất chậm khi cần rollback tức thì."
+          - id: C
+            answer: "Chia traffic giữa các revision đã gắn phiên bản."
+            explanation: "Đúng. Xuất bản phiên bản mới thành một revision/version bất biến rồi chia tỷ lệ lưu lượng (canary shifting) thông qua alias/router của nền tảng cho phép theo dõi lỗi và hoàn tác về revision cũ ngay lập tức."
+          - id: D
+            answer: "Tăng concurrency để che lỗi từ bản mới."
+            explanation: "Sai. Concurrency chỉ điều chỉnh mức độ chạy song song, hoàn toàn không cô lập hay giảm thiểu lỗi logic từ phiên bản mới."
+        correctAnswerId: C
+      - index: 3
+        question: "Trước khi chuyển cron job chạy vài lần mỗi ngày sang FaaS, cần ước tính phần chi phí thực thi dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số IP tĩnh và số máy ảo đang ở trạng thái bật."
+            explanation: "Sai. Mô hình FaaS quản lý máy chủ ẩn ở tầng nền tảng, không tính phí thực thi function dựa trên số máy ảo hay IP tĩnh của VM."
+          - id: B
+            answer: "Số lượt gọi, thời lượng và bộ nhớ cấu hình."
+            explanation: "Đúng. Mô hình định giá thực thi của FaaS tính theo số lượng invocation và mức tài nguyên tiêu thụ trong thời gian chạy (thời lượng thực thi nhân với bộ nhớ cấu hình, tính bằng GB-giây)."
+          - id: C
+            answer: "Số user IAM và số rule của firewall trong VPC."
+            explanation: "Sai. User IAM và quy tắc firewall tiêu chuẩn không phải các thông số đo mức tiêu thụ tính toán của mỗi lần chạy FaaS."
+          - id: D
+            answer: "Số record DNS và số subnet trong tài khoản."
+            explanation: "Sai. Số bản ghi DNS hay subnet không quyết định chi phí thực thi (compute billing) của một hàm serverless."
+        correctAnswerId: B

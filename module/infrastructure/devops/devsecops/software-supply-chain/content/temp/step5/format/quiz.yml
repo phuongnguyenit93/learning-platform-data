@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Bảo vệ Mã nguồn, Dependency và SBOM"
+    questions:
+      - index: 0
+        question: "Người lạ gửi thay đổi sửa pipeline build ở nhánh chính. Kiểm soát nào giảm rủi ro can thiệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm thời hạn lưu artifact trên registry."
+            explanation: "Sai. Giảm thời hạn lưu artifact trên registry không ngăn được người ngoài chỉnh sửa tệp cấu hình pipeline để chèn mã độc hoặc đánh cắp secret ngay lúc build."
+          - id: "B"
+            answer: "Bảo vệ nhánh, bắt buộc review thay đổi pipeline."
+            explanation: "Đúng. Bảo vệ nhánh chính và yêu cầu người có thẩm quyền review mọi thay đổi đối với tệp pipeline giúp ngăn chặn việc chèn bước build độc hại trước khi hợp nhất."
+          - id: "C"
+            answer: "Chạy thêm SCA sau mỗi lần triển khai để kiểm pipeline."
+            explanation: "Sai. SCA kiểm tra lỗ hổng thư viện sau khi triển khai là phát hiện muộn, không ngăn được người lạ sửa pipeline build để làm rò rỉ bí mật hoặc chỉnh sửa artifact."
+          - id: "D"
+            answer: "Ký tag release khi hoàn thành build."
+            explanation: "Sai. Ký tag release khi kết thúc build không bảo vệ chống lại việc mã nguồn hoặc tệp pipeline bị thay đổi trước đó trong quá trình hợp nhất."
+        correctAnswerId: "B"
+      - index: 1
+        question: "CI resolve gói nội bộ nhưng kho công khai có gói trùng định danh được ưu tiên hơn. Rủi ro chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Resolver tải gói giả mạo công khai thay gói nội bộ."
+            explanation: "Đúng. Đây là lỗ hổng Dependency Confusion: nếu trình phân giải ưu tiên kho công khai có gói trùng định danh với gói nội bộ, CI sẽ tải và thực thi mã giả mạo từ bên ngoài."
+          - id: "B"
+            answer: "Registry nội bộ tự cấp quyền ghi cho account ngoài."
+            explanation: "Sai. Việc kho công khai có gói trùng tên không khiến registry nội bộ tự cấp quyền ghi cho tài khoản bên ngoài."
+          - id: "C"
+            answer: "Build runner tự đổi checksum của gói đã tải."
+            explanation: "Sai. Build runner không tự ý thay đổi checksum của gói mà tải về nguyên trạng gói giả mạo từ kho công khai kèm checksum của chính gói đó."
+          - id: "D"
+            answer: "SBOM tự ẩn phụ thuộc bắc cầu khi xuất bản lên registry."
+            explanation: "Sai. SBOM phản ánh các gói thực sự có mặt trong bản build chứ không tự động ẩn phụ thuộc bắc cầu khi gặp xung đột kho."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Pipeline gọi action bên thứ ba có tag phát hành có thể bị gán lại. Cách tham chiếu nào hạn chế thay mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghim action theo tag `v1` do tác giả quản lý."
+            explanation: "Sai. Tag như `v1` có thể bị tác giả hoặc tài khoản bị chiếm quyền trỏ lại sang một commit mới chứa mã độc mà pipeline không hay biết."
+          - id: "B"
+            answer: "Ghim action theo SHA commit đầy đủ đã duyệt."
+            explanation: "Đúng. Commit SHA đầy đủ trong Git là định danh bất biến gắn chặt với nội dung mã nguồn tại thời điểm đã review, ngăn chặn việc lén thay đổi mã phía sau một tag động."
+          - id: "C"
+            answer: "Ghim action theo nhánh `main` của tác giả."
+            explanation: "Sai. Nhánh `main` thay đổi liên tục theo từng commit mới đẩy lên, tiềm ẩn rủi ro cao nhất nếu kho upstream bị chèn mã độc."
+          - id: "D"
+            answer: "Ghim action theo nhãn `latest` đang phát hành."
+            explanation: "Sai. Nhãn `latest` cũng là tham chiếu động có thể trỏ sang bản phát hành bất kỳ ở phía tác giả bên thứ ba."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một JAR đã phát hành cần tra thư viện chịu ảnh hưởng bởi CVE mới. Dữ liệu nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Report SAST ghi vị trí mã và luồng dữ liệu cần rà soát."
+            explanation: "Sai. Báo cáo SAST phân tích mã nguồn tự viết của ứng dụng để tìm lỗi lập trình, không liệt kê đầy đủ danh sách thư viện bên thứ ba đóng gói kèm theo phiên bản."
+          - id: "B"
+            answer: "Build provenance ghi builder và thông số build."
+            explanation: "Sai. Build provenance ghi nhận môi trường build, builder và commit nguồn tạo ra JAR chứ không liệt kê chi tiết toàn bộ danh mục thư viện thành phần bên trong."
+          - id: "C"
+            answer: "SBOM liệt kê package và phiên bản của bản phát hành."
+            explanation: "Đúng. SBOM lập danh mục đầy đủ các gói thư viện và phiên bản chính xác trong JAR, cho phép tra cứu nhanh khi có CVE mới mà không cần build lại."
+          - id: "D"
+            answer: "Báo cáo kiểm thử ghi tổng số testcase đạt."
+            explanation: "Sai. Báo cáo kiểm thử chỉ ghi nhận kết quả chạy test case, không chứa thông tin phiên bản các thư viện phụ thuộc của artifact phát hành."
+        correctAnswerId: "C"
+      - index: 4
+        question: "SBOM chỉ liệt kê dependency khai báo trực tiếp, bỏ qua gói bắc cầu. Cách cải thiện nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh SBOM từ cây phụ thuộc đầy đủ sau bước phân giải."
+            explanation: "Đúng. Nhiều lỗ hổng chuỗi cung ứng nằm ở phụ thuộc bắc cầu; sinh SBOM từ cây phụ thuộc đầy đủ sau bước phân giải mới bao quát hết toàn bộ thành phần."
+          - id: "B"
+            answer: "Chỉ dùng khai báo trực tiếp trong tệp build."
+            explanation: "Sai. Chỉ đọc khai báo trực tiếp tiếp tục bỏ sót hàng loạt thư viện gián tiếp được kéo vào ở runtime."
+          - id: "C"
+            answer: "Bỏ dependency không có entry trong license file."
+            explanation: "Sai. Bỏ qua các dependency thiếu thông tin license khiến SBOM bị thiếu hụt nghiêm trọng dữ liệu kiểm tra CVE."
+          - id: "D"
+            answer: "Chỉ quét manifest mà không kiểm bản đã resolve."
+            explanation: "Sai. Chỉ quét tệp manifest thô mà không đối chiếu bản đã resolve không xác định được phiên bản chính xác cuối cùng được chọn."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Cô lập Build, SLSA, Provenance và Chữ ký số"
+    questions:
+      - index: 0
+        question: "Nhóm áp dụng SLSA vào quy trình phát hành. Mục tiêu trọng tâm nào đúng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo tất cả dependency hết lỗ hổng CVE."
+            explanation: "Sai. Loại bỏ CVE trong dependency là nhiệm vụ của công cụ SCA và cập nhật thư viện; SLSA tập trung vào tính toàn vẹn của quá trình tạo artifact."
+          - id: "B"
+            answer: "Tự loại mọi package có giấy phép không phù hợp khỏi JAR."
+            explanation: "Sai. Kiểm soát giấy phép phần mềm nằm ngoài mục tiêu trọng tâm của khung SLSA."
+          - id: "C"
+            answer: "Bảo đảm mã ứng dụng đã qua unit test đầy đủ."
+            explanation: "Sai. Unit test kiểm tra logic nghiệp vụ của mã nguồn; SLSA không chứng nhận độ phủ hay chất lượng kiểm thử chức năng."
+          - id: "D"
+            answer: "Tăng bảo đảm về nguồn và quá trình build artifact."
+            explanation: "Đúng. SLSA là khung tiêu chuẩn giúp tăng mức bảo đảm chống giả mạo từ mã nguồn đến quá trình build (builder cô lập, provenance được ký xác thực)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Build runner dùng chung giữ lại workspace giữa các project. Biện pháp nào giảm nguy cơ nhiễm chéo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tái dùng workspace chung giữa các job liên tục."
+            explanation: "Sai. Tái sử dụng workspace giữa các job giúp mã độc hoặc tệp dư thừa từ một project có thể đầu độc bản build của project kế tiếp."
+          - id: "B"
+            answer: "Chạy mọi build với quyền quản trị trên agent."
+            explanation: "Sai. Chạy build với quyền quản trị trên agent cho phép một job bất kỳ thay đổi cấu hình hệ thống của runner và ảnh hưởng tới tất cả project dùng chung."
+          - id: "C"
+            answer: "Dùng runner tạm thời, cô lập từng lần build."
+            explanation: "Đúng. Sử dụng runner tạm thời (ephemeral runner) được khởi tạo sạch cho từng lần build và hủy sau khi chạy xong giúp loại bỏ nguy cơ nhiễm chéo dữ liệu và trạng thái."
+          - id: "D"
+            answer: "Giữ token publish trên runner giữa các lần chạy."
+            explanation: "Sai. Lưu token publish trên runner dùng chung giữa các lần chạy khiến các job hoặc project khác có thể đọc trộm thông tin xác thực."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Job test chỉ đọc source, job phát hành cần push artifact lên registry. Cách cấp quyền nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân quyền từng job; chỉ release có quyền push."
+            explanation: "Đúng. Áp dụng nguyên tắc ít quyền nhất theo từng job: job test chỉ được đọc mã nguồn, còn quyền push artifact lên registry chỉ cấp riêng cho job phát hành."
+          - id: "B"
+            answer: "Cấp quyền push toàn workflow để test tái dùng."
+            explanation: "Sai. Cấp quyền push cho toàn workflow khiến job test (hoặc mã kiểm thử từ pull request) có thể đẩy artifact giả mạo lên registry."
+          - id: "C"
+            answer: "Gửi token push qua output của job test sang job phát hành."
+            explanation: "Sai. Truyền token push qua output từ job test chứng tỏ job test vẫn đang nắm giữ token có quyền ghi và làm tăng nguy cơ lộ trong log hoặc artifact."
+          - id: "D"
+            answer: "Dùng token quản trị chung cho build và deploy."
+            explanation: "Sai. Dùng token quản trị chung cho cả build và deploy mở rộng quá mức hậu quả nếu bước build bị xâm nhập."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Cần chứng minh một JAR do builder nào tạo từ commit nào và ràng buộc với file phát hành. Dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản SBOM ghi các thư viện có trong JAR."
+            explanation: "Sai. SBOM liệt kê danh sách thành phần phần mềm bên trong JAR, không chứng minh được máy builder nào đã chạy từ commit nào để tạo ra tệp đó."
+          - id: "B"
+            answer: "Attestation ghi builder, commit và digest JAR."
+            explanation: "Đúng. Provenance attestation ghi lại danh tính builder, nguồn commit Git và ràng buộc trực tiếp bằng chữ ký mật mã với mã băm digest của tệp JAR đầu ra."
+          - id: "C"
+            answer: "Checksum ghi SHA-256 của JAR được upload."
+            explanation: "Sai. Checksum SHA-256 chỉ kiểm tra tệp không bị lỗi truyền tải so với mã băm chứ không chứa bằng chứng xác thực về builder hay commit nguồn."
+          - id: "D"
+            answer: "Log kiểm thử ghi job đạt và thời điểm chạy."
+            explanation: "Sai. Log kiểm thử chỉ ghi nhận kết quả chạy test, không phải chứng thực mật mã ràng buộc nguồn gốc build với digest artifact."
+        correctAnswerId: "B"
+      - index: 4
+        question: "CI muốn ký artifact không lưu khóa riêng dài hạn. Cơ chế keyless signing dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng OIDC lấy chứng chỉ ký ngắn hạn theo job."
+            explanation: "Đúng. Cơ chế keyless signing dùng OIDC token ngắn hạn của job CI để chứng minh danh tính với CA, nhận chứng chỉ ký ngắn hạn theo job và ghi nhận vào nhật ký minh bạch mà không lưu khóa riêng dài hạn."
+          - id: "B"
+            answer: "Lưu khóa PGP dùng chung trong repository private."
+            explanation: "Sai. Lưu khóa PGP trong repository private vẫn là lưu khóa tĩnh dài hạn và dễ bị rò rỉ cho mọi người có quyền đọc repo."
+          - id: "C"
+            answer: "Dùng tag Git đã ký thay cho chữ ký artifact."
+            explanation: "Sai. Tag Git đã ký chỉ xác thực lịch sử commit Git, không thay thế được chữ ký số gắn với binary artifact đã build."
+          - id: "D"
+            answer: "Dựa vào chứng chỉ TLS của registry để ký JAR."
+            explanation: "Sai. Chứng chỉ TLS của registry chỉ bảo mật kênh truyền mạng HTTPS tới registry, không dùng để ký xác thực nguồn gốc tệp JAR."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Hai bên build độc lập với cùng source, dependency và toolchain. Reproducible build giúp kiểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần build tự lấy dependency mới nhất."
+            explanation: "Sai. Reproducible build đòi hỏi khóa chặt phiên bản mọi dependency và toolchain chứ không tự tải bản mới nhất, vì bản mới nhất làm thay đổi kết quả đầu ra."
+          - id: "B"
+            answer: "Hai lần build luôn dùng runner cùng hostname."
+            explanation: "Sai. Reproducible build hướng tới sự độc lập với thông tin máy cụ thể như hostname hay timestamp để hai máy khác nhau vẫn ra kết quả giống nhau."
+          - id: "C"
+            answer: "Bản build mặc định không còn lỗ hổng phụ thuộc."
+            explanation: "Sai. Tính tái lập giống nhau từng byte không tự động loại bỏ lỗ hổng có sẵn trong mã nguồn hay thư viện phụ thuộc."
+          - id: "D"
+            answer: "Đầu ra giống nhau đến từng byte để đối chiếu."
+            explanation: "Đúng. Reproducible build bảo đảm hai quy trình build độc lập từ cùng mã nguồn, dependency và toolchain sẽ tạo ra nhị phân giống nhau đến từng byte để đối chiếu phát hiện can thiệp."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Kiểm chứng trước Triển khai và Ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Attestation có chữ ký đúng nhưng danh tính người ký nằm ngoài tập tin cậy. Cổng triển khai nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận vì chữ ký đã khớp payload và dùng TLS."
+            explanation: "Sai. Chữ ký hợp lệ về mặt toán học chỉ chứng minh tệp do chủ khóa đó ký; nếu người ký không nằm trong danh sách tin cậy thì bất kỳ kẻ nào tự tạo cặp khóa cũng qua được kiểm tra."
+          - id: "B"
+            answer: "Chấp nhận nếu registry cho phép tải image."
+            explanation: "Sai. Quyền tải image từ registry chỉ xác nhận image đang tồn tại trên kho lưu trữ chứ không xác thực độ tin cậy của attestation."
+          - id: "C"
+            answer: "Chỉ kiểm SHA-256 rồi bỏ qua người ký."
+            explanation: "Sai. Chỉ kiểm tra SHA-256 bỏ qua danh tính người ký làm mất hoàn toàn giá trị xác thực nguồn gốc của attestation."
+          - id: "D"
+            answer: "Chặn triển khai vì danh tính ký chưa được ủy quyền."
+            explanation: "Đúng. Cổng kiểm soát triển khai phải xác minh cả tính hợp lệ mật mã của chữ ký lẫn danh tính người ký thuộc tập tin cậy được ủy quyền; nếu không khớp phải chặn triển khai."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một tag release có thể bị ghi đè ở registry. Tham chiếu nào giữ đúng image đã duyệt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng tag `stable` vì tag mặc định không đổi."
+            explanation: "Sai. Tag `stable` cũng chỉ là một nhãn có thể bị đẩy đè sang image khác trên registry, không đảm bảo tính bất biến."
+          - id: "B"
+            answer: "Dùng ngày push gần nhất trong registry."
+            explanation: "Sai. Thời điểm push gần nhất không xác định đúng phiên bản đã duyệt vì ai có quyền push đều có thể đẩy image mới hơn lên."
+          - id: "C"
+            answer: "Dùng tên branch release của source code."
+            explanation: "Sai. Tên nhánh release là tham chiếu mã nguồn động và không trỏ tới một container image bất biến cụ thể trên registry."
+          - id: "D"
+            answer: "Dùng digest artifact đã được xác minh trước."
+            explanation: "Đúng. Tham chiếu bằng digest bất biến đã được xác minh chữ ký và policy trước đó khóa cứng đúng nội dung image, hoàn toàn miễn nhiễm với việc ghi đè tag."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Provenance được ký cho digest A nhưng image dự định deploy có digest B. Hệ thống nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho deploy nếu cả hai có cùng tag release."
+            explanation: "Sai. Cùng gắn một tag release không có nghĩa hai image có nội dung giống nhau; đây chính là dấu hiệu tag đã bị trỏ sang một bản dựng khác không có provenance hợp lệ."
+          - id: "B"
+            answer: "Cho deploy nếu image đã scan không có CVE nghiêm trọng."
+            explanation: "Sai. Không có CVE đã biết không chứng minh được nguồn gốc build hợp lệ của image có digest B nếu provenance của nó không khớp."
+          - id: "C"
+            answer: "Chặn vì subject digest không khớp image cần chạy."
+            explanation: "Đúng. Attestation provenance ký cho digest A không có giá trị chứng thực cho image mang digest B; cổng triển khai phải chặn ngay khi subject digest không khớp artifact sắp chạy."
+          - id: "D"
+            answer: "Chỉ ghi cảnh báo nếu image nằm ở registry riêng."
+            explanation: "Sai. Registry riêng vẫn có thể bị đẩy nhầm hoặc bị xâm nhập thay đổi tag, nên chỉ cảnh báo khi digest lệch sẽ bỏ lọt rủi ro chuỗi cung ứng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Policy trước deploy yêu cầu builder đáng tin, source đúng repo và digest khớp. Nếu một mục sai, làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho deploy nếu chữ ký tồn tại, không xét người ký."
+            explanation: "Sai. Có chữ ký nhưng bỏ qua kiểm tra danh tính người ký hoặc builder sẽ cho phép kẻ tấn công tự ký artifact giả mạo lọt qua."
+          - id: "B"
+            answer: "Cho deploy khi tag trong registry có tên release."
+            explanation: "Sai. Tên tag release chỉ là quy ước đặt tên tự do, không thay thế cho chứng thực nguồn gốc mật mã."
+          - id: "C"
+            answer: "Từ chối triển khai khi chứng thực xuất xứ không đạt điều kiện."
+            explanation: "Đúng. Chính sách kiểm chứng xuất xứ trước khi triển khai hoạt động theo nguyên tắc đóng mặc định: nếu thiếu hoặc sai lệch bất kỳ điều kiện nào (builder, repo nguồn, digest) đều phải từ chối triển khai."
+          - id: "D"
+            answer: "Chỉ quét CVE và bỏ qua xuất xứ của artifact."
+            explanation: "Sai. Quét CVE chỉ kiểm tra lỗ hổng đã biết của các gói phần mềm chứ không phát hiện được artifact bị build từ mã nguồn lạ hoặc bị chèn mã độc."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Đội phát hiện credential của builder bị lộ sau nhiều bản phát hành. Bước ứng phó nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa artifact cũ khỏi dashboard để ẩn cảnh báo."
+            explanation: "Sai. Xóa artifact cũ khỏi dashboard chỉ che giấu dấu vết trên giao diện mà không loại bỏ mã độc có thể đã phát hành hoặc thu hồi credential đang bị lộ."
+          - id: "B"
+            answer: "Thu hồi quyền, khoanh vùng release và build lại an toàn."
+            explanation: "Đúng. Quy trình ứng phó chuẩn là thu hồi ngay credential bị lộ, rà soát nhật ký để khoanh vùng mọi bản phát hành bị ảnh hưởng, rồi build lại và ký mới trên môi trường sạch."
+          - id: "C"
+            answer: "Đổi tag cho các release mà không đổi chữ ký."
+            explanation: "Sai. Đổi tên tag mà giữ nguyên artifact và chữ ký cũ không khắc phục việc artifact đó có thể đã bị tạo hoặc ký bằng credential bị xâm phạm."
+          - id: "D"
+            answer: "Chạy lại unit test trên artifact đã phát hành."
+            explanation: "Sai. Unit test không được thiết kế để phát hiện cửa hậu bị cấy trong quá trình build khi credential của builder đã lộ."
+        correctAnswerId: "B"

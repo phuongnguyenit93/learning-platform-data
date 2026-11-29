@@ -1,0 +1,709 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Chiến lược Logging và lựa chọn mức độ log (Log Levels)"
+    questions:
+      - index: 0
+        question: "Logging giúp trả lời những câu hỏi nào về hành vi ứng dụng mà metrics hoặc distributed traces chưa thể giải thích đầy đủ?"
+        knowledge: "Giá trị đặc thù của Logging so với Metrics và Traces: trong khi metrics đo số lượng tổng hợp và traces vẽ luồng qua các service, logs ghi lại chi tiết ngữ cảnh nội tại tại từng thời điểm thực thi (lý do nhánh logic rẽ hướng, thông số đầu vào hợp lệ hóa, ngoại lệ cụ thể, sự kiện trạng thái nghiệp vụ và dấu vết kiểm toán) mà không bị giới hạn cardinality của metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt log sự kiện, log truy cập, log bảo mật và log kiểm toán theo mục đích sử dụng như thế nào?"
+        knowledge: "Phân loại bốn dòng log theo đối tượng và yêu cầu quản trị: Event/Application log phục vụ debug và theo dõi hành vi xử lý; Access log ghi lại mọi yêu cầu vào/ra tại proxy/server để phân tích traffic/lỗi; Security log ghi nhận nỗ lực đăng nhập, từ chối quyền và bất thường xâm nhập; Audit log ghi vết bất biến ai làm gì lúc nào với tài nguyên nào cho mục đích tuân thủ pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định sự khác biệt giữa thông điệp log phục vụ nhà phát triển và bằng chứng log cần cho người trực vận hành ra sao?"
+        knowledge: "Khác biệt nhu cầu giữa Developer và SRE/On-call: developer thường tìm chi tiết luồng hàm, giá trị biến và stack trace để sửa lỗi code; người trực vận hành cần tín hiệu tóm tắt rõ tác động, `service`, `version`, `error.code`, `trace_id`, dependency liên quan và hành động tiếp theo để khoanh vùng, cô lập và khôi phục dịch vụ nhanh nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng những tiêu chí nào để quyết định sự kiện cần ghi log trước khi triển khai một tính năng mới?"
+        knowledge: "Bộ tiêu chí thiết kế điểm ghi log (Logging Checklist): đánh giá sự kiện có phản ánh chuyển đổi trạng thái nghiệp vụ quan trọng, tương tác với hệ thống ngoài/I/O, lỗi hoặc hành vi suy giảm cần điều tra, yêu cầu audit/bảo mật hay không; đồng thời kiểm tra tần suất phát sinh, chi phí dung lượng và nguy cơ lộ dữ liệu nhạy cảm trước khi viết log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô tả vòng đời của một sự kiện log từ nơi phát sinh trong ứng dụng đến khi người vận hành tìm thấy nó như thế nào?"
+        knowledge: "Chuỗi vòng đời End-to-End của một log event: ứng dụng tạo sự kiện qua logger + context/MDC -> formatter chuẩn hóa (JSON) và lọc/masking -> xuất ra stdout/file -> log agent trên node thu thập (tail + gắn metadata hạ tầng) -> pipeline/Collector xử lý (parse, enrich, batch) -> lưu và đánh chỉ mục tại backend -> công cụ truy vấn hiển thị cho người vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá hiệu quả của một chiến lược logging dựa trên khả năng giải thích sự cố và chi phí vận hành ra sao?"
+        knowledge: "Thước đo hiệu quả chiến lược Logging (Signal-to-Noise & Cost ROI): đánh giá qua thời gian truy vết đủ bằng chứng khi có sự cố thực tế (MTTR) không phải đoán hay bật thêm log rồi deploy lại; đồng thời cân đối với tỷ lệ nhiễu (dòng log vô ích), chi phí CPU/I/O sinh log, dung lượng truyền/lưu trữ và tốc độ truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt sự kiện nghiệp vụ thành công, sự kiện bất thường và lỗi kỹ thuật khi chọn nội dung cần ghi như thế nào?"
+        knowledge: "Quy tắc ghi nội dung theo bản chất sự kiện: sự kiện nghiệp vụ thành công chỉ ghi tóm tắt nhẹ ở mức INFO (hoặc tách sang metric/audit nếu tần suất cao) với ID tham chiếu; sự kiện bất thường có thể chịu lỗi (retry, fallback, input sai từ client) ghi ngữ cảnh đủ nhận biết mẫu lặp; lỗi kỹ thuật ghi rõ tác vụ đang làm, dependency đích, mã lỗi và nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định thời điểm nào cần ghi log khi một request đi qua nhiều lớp controller, service và repository?"
+        knowledge: "Phân bố điểm log hợp lý trong kiến trúc phân tầng: tầng biên (middleware/filter/controller) ghi một access/request summary log kèm `trace_id`, `route`, `status`, `latency`; tầng service ghi các mốc chuyển trạng thái nghiệp vụ hoặc nhánh rẽ quan trọng; tầng repository chỉ ghi lỗi/cảnh báo truy vấn chậm hoặc ngoại lệ I/O cụ thể, tránh tầng nào cũng ghi trùng thông điệp vào/ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức thông tin nguyên nhân và hậu quả trong một bản ghi log để người đọc có thể hành động như thế nào?"
+        knowledge: "Cấu trúc bản ghi log định hướng hành động: nêu rõ thao tác hệ thống đang cố thực hiện (intent), điều gì đã xảy ra cụ thể (cause/error), kết quả đối với request hoặc dữ liệu hiện tại (impact—ví dụ đã retry, đã fallback hay thất bại hoàn toàn) cùng các khóa tham chiếu (`trace_id`, `dependency`, `error.code`) để điều tra ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn chọn mức TRACE, DEBUG, INFO, WARN và ERROR dựa trên ý nghĩa và hậu quả của từng sự kiện ra sao?"
+        knowledge: "Ngữ nghĩa chuẩn hóa các Log Levels: TRACE ghi chi tiết từng bước thực thi rất mịn; DEBUG phục vụ chẩn đoán kỹ thuật nội bộ; INFO ghi các cột mốc hoạt động bình thường có ý nghĩa (khởi động, cấu hình, hoàn tất tác vụ chính); WARN báo trạng thái bất thường nhưng luồng xử lý vẫn tiếp tục hoặc tự phục hồi; ERROR báo một thao tác/request bị thất bại cần chú ý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt lỗi dự kiến trong nghiệp vụ với lỗi hệ thống không mong đợi khi quyết định sử dụng WARN hay ERROR như thế nào?"
+        knowledge: "Ranh giới giữa Client/Business Exception và System Exception: các lỗi dự kiến do đầu vào người dùng sai (400/404/422 validation, hết hàng, sai mật khẩu) là vận hành bình thường của hệ thống—chỉ nên ghi INFO/DEBUG (hoặc WARN nếu bất thường), không ghi ERROR để tránh làm nhiễu tỷ lệ lỗi hệ thống; ERROR dành cho lỗi hạ tầng, bug code (5xx) hoặc thất bại giao dịch bất ngờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn khi nào bật DEBUG hoặc TRACE trên môi trường production mà không gây tăng tải và lộ thông tin như thế nào?"
+        knowledge: "Kiểm soát rủi ro khi bật DEBUG/TRACE ở production: không bật toàn cục cho cả dịch vụ; chỉ kích hoạt động theo gói/logger cụ thể hoặc theo điều kiện request (ví dụ bật theo header debug nội bộ hoặc `tenant_id` đang gặp lỗi) trong thời gian ngắn (time-bounded), có cơ chế tự tắt và bảo đảm bộ lọc che dữ liệu nhạy cảm (redaction) vẫn áp dụng cho cả mức DEBUG."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn tránh ghi cùng một exception thành nhiều dòng ERROR tại mỗi tầng gọi hàm bằng chiến lược nào?"
+        knowledge: "Chiến lược chống 'Log-and-Rethrow' trùng lặp: tuân thủ nguyên tắc 'Log once at the handling boundary'—các lớp nội bộ chỉ bọc exception với ngữ cảnh bổ sung rồi ném tiếp (hoặc ghi ở mức DEBUG nếu cần); chỉ tầng xử lý cao nhất nơi bắt và kết thúc exception (global exception handler/worker boundary) mới ghi một dòng ERROR hoàn chỉnh kèm chuỗi nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Những trạng thái xử lý nào khiến bạn ghi WARN cho một lần retry thất bại và ERROR khi đã hết khả năng phục hồi?"
+        knowledge: "Phân cấp mức log theo vòng đời phục hồi lỗi (Resilience states): khi một lần gọi dependency gặp lỗi tạm thời (timeout, 503) nhưng vẫn còn lượt retry hoặc chuyển sang fallback thành công, hệ thống chưa thất bại hoàn toàn nên ghi WARN (kèm `attempt` và `max_attempts`); chỉ khi hết toàn bộ retry/circuit breaker mở và tác vụ thất bại thực sự mới ghi ERROR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá liệu một hành vi xảy ra thường xuyên có thực sự xứng đáng tạo log INFO cho mỗi lần thực hiện hay không theo tiêu chí nào?"
+        knowledge: "Kiểm soát lưu lượng log INFO tần suất cao: đánh giá theo mật độ RPS/số lần lặp trên giây, giá trị chẩn đoán độc lập của từng lần (health check `/health`, cache hit hoặc vòng lặp poller rỗng thường không mang thông tin mới nên hạ xuống DEBUG hoặc chuyển sang Counter metric), tránh để log bình thường lấn át chi phí lưu trữ và che mất sự kiện bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Structured Log, Schema và định dạng sự kiện"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy ước đặt tên sự kiện để dễ tìm kiếm hơn so với các câu thông báo tự do như thế nào?"
+        knowledge: "Nguyên tắc đặt tên sự kiện chuẩn hóa: dùng định danh ngắn gọn, nhất quán theo phân cấp dấu chấm hoặc gạch dưới dạng `<domain>.<entity>.<action>.<result>` (ví dụ `order.payment.charge.failed`), tách biệt khỏi văn bản mô tả dài dòng, giúp viết bộ lọc truy vấn chính xác và bền vững qua nhiều phiên bản code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn nội dung thông điệp log sao cho người đọc hiểu điều gì xảy ra, ở đâu và với đối tượng nào ra sao?"
+        knowledge: "Cấu trúc thông điệp rõ ngữ cảnh (What, Where, Who/Which): câu thông điệp súc tích mô tả hành động và trạng thái trực tiếp, kết hợp với các trường ngữ cảnh cố định chỉ rõ nơi phát sinh (`service`, `component`/`logger`) và đối tượng chịu tác động (`entity_type`, `entity_id`, `route`) để người trực không phải đọc mã nguồn mới hiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt thông điệp log dạng văn bản thuần với log có cấu trúc theo khả năng phân tích tự động như thế nào?"
+        knowledge: "So sánh Unstructured Plain-text vs Structured Log (JSON/key-value): log văn bản tự do dễ đọc bằng mắt thường ở dòng đơn nhưng đòi hỏi biểu thức regex phức tạp, dễ gãy khi đổi câu chữ và rất chậm khi tổng hợp số liệu; log có cấu trúc tách sẵn từng thuộc tính theo schema chuẩn, cho phép máy lập chỉ mục, lọc chính xác và chạy aggregation O(1) theo trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế schema log JSON gồm những trường tối thiểu nào cho một ứng dụng nhiều service?"
+        knowledge: "Bộ trường lõi tối thiểu (Core Envelope) cho JSON log đa dịch vụ: `timestamp` (UTC ISO-8601), `level`, `service.name`, `service.version`, `environment`, `event.name`/`message`, `trace_id`, `span_id`, `correlation_id`, và nhóm thông tin lỗi (`error.type`, `error.message`, `error.code`) khi có thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định những trường bắt buộc và tùy chọn của log để nhiều nhóm ứng dụng giữ được định dạng nhất quán như thế nào?"
+        knowledge: "Quản trị Schema Log thống nhất liên nhóm (như ECS hoặc OpenTelemetry Log Data Model): định nghĩa hợp đồng gồm tập trường bắt buộc (do shared logging library/middleware tự tiêm ở mọi service) và tập trường tùy chọn theo ngữ cảnh (HTTP, DB, Queue, Business), kiểm chứng qua schema linter hoặc test tự động trước khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cách đặt tên trường, kiểu dữ liệu và đơn vị trong log để hỗ trợ truy vấn và tổng hợp về sau ra sao?"
+        knowledge: "Kỷ luật kiểu dữ liệu và đặt tên trường trong Structured Log: thống nhất quy ước tên (như snake_case hoặc dot-notation), giữ cố định kiểu dữ liệu trên cùng một tên trường giữa mọi service (không lúc là số nguyên lúc là chuỗi gây lỗi mapping index ở Elasticsearch/OpenSearch), và gắn hậu tố đơn vị rõ ràng (như `duration_ms`, `size_bytes`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng event name, event code hoặc error code để giữ hợp đồng log ổn định khi thay đổi nội dung thông điệp như thế nào?"
+        knowledge: "Tách lớp biểu diễn khỏi lớp định danh trong log: chuỗi `message` có thể được biên tập lại cho dễ hiểu hơn với con người, nhưng các trường `event.code` và `error.code` được xem là hợp đồng bất biến (immutable contract) để các câu truy vấn dashboard, alert và kịch bản tự động hóa không bị hỏng sau khi refactor code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tách một giá trị có thể dùng để lọc thành trường riêng thay vì nhúng trong chuỗi message theo tiêu chí nào?"
+        knowledge: "Nguyên tắc tách tham số khỏi thông điệp (Structured Parameters): bất kỳ giá trị nào có thể dùng để lọc (`where`), nhóm (`group by`), đếm hoặc tính toán (`avg`/`p99`) như `status_code`, `duration_ms`, `user_tier`, `retry_count`, `order_id` đều phải tách thành field JSON riêng, tránh nội suy vào chuỗi `message` khiến phải dùng regex hoặc full-text search kém hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lưu đối tượng dữ liệu lồng nhau trong structured log sao cho vẫn dễ tìm kiếm và tránh bùng nổ số lượng trường như thế nào?"
+        knowledge: "Kiểm soát độ sâu và khóa động trong JSON log: tránh dump trực tiếp map/dictionary có key động (như `headers['X-Custom-123']` hoặc key theo ID) vào kho log vì gây 'field mapping explosion' vượt giới hạn index; thay vào đó chuẩn hóa thành cấu trúc phẳng có giới hạn hoặc mảng cặp `{key, value}`/chuỗi tóm tắt có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn biểu diễn trạng thái thành công, thất bại, nguyên nhân lỗi và bước xử lý trong một sự kiện log như thế nào?"
+        knowledge: "Mô hình hóa kết quả thao tác trong Structured Log: sử dụng các trường tách bạch như `event.outcome` (`success`/`failure`), `event.action` hoặc `step` (bước hiện tại trong quy trình), `error.code`/`error.type` (phân loại kỹ thuật vs nghiệp vụ), `error.message` và `duration_ms` để truy vấn trực tiếp tỷ lệ thành công/thất bại theo từng bước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá khi nào cần giữ stack trace đầy đủ và khi nào chỉ nên ghi mã lỗi hoặc tóm tắt exception ra sao?"
+        knowledge: "Quyết định ghi đầy đủ Stack Trace vs Tóm tắt: giữ stack trace đầy đủ cho lỗi hệ thống bất ngờ (5xx, NullPointer, lỗi nội bộ chưa biết vị trí trong code) để xác định chính xác dòng code lỗi; chỉ ghi `error.code` và thông điệp ngắn gọn (không stack trace) cho lỗi dự kiến (validation 4xx, timeout mạng đã biết rõ điểm gọi, lỗi lặp tần suất cao) nhằm tiết kiệm dung lượng I/O và lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn ghi nhận chuỗi nguyên nhân lồng nhau của exception để không làm mất lỗi gốc như thế nào?"
+        knowledge: "Bảo toàn chuỗi Exception (Exception Chaining / Root Cause): khi bọc ngoại lệ tầng dưới bằng ngoại lệ tầng trên, phải truyền nguyên nhân gốc (`cause`/`inner exception`) vào cấu trúc exception và cấu hình serializer in toàn bộ chuỗi nguyên nhân (hoặc trường `error.root_cause` / `error.stack_trace`) thay vì chỉ gọi `e.getMessage()` làm mất lỗi gốc như ConnectionRefused hay SQLTimeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn ngăn newline hoặc ký tự điều khiển trong đầu vào người dùng phá vỡ định dạng log và tạo log giả mạo ra sao?"
+        knowledge: "Phòng chống lỗ hổng Log Injection (CRLF / Control Character Injection): dữ liệu đầu vào từ người dùng chứa `\\n`, `\\r` hoặc mã điều khiển ANSI có thể tách một bản ghi log văn bản thành nhiều dòng giả mạo hoặc phá cấu trúc log parser. Giải pháp là luôn dùng JSON serializer chuẩn (tự động escape ký tự đặc biệt) và sanitize/strip ký tự điều khiển ở trường văn bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xử lý log nhiều dòng như stack trace để pipeline không hiểu nhầm thành nhiều sự kiện độc lập như thế nào?"
+        knowledge: "Xử lý Multiline Logs trong chuỗi thu thập: giải pháp tốt nhất là đóng gói toàn bộ thông điệp và stack trace thành một bản ghi JSON trên một dòng duy nhất (single-line JSON với `\\n` được escape) ngay tại ứng dụng; nếu buộc phải dùng log văn bản nhiều dòng, phải cấu hình quy tắc multiline parser (pattern bắt đầu dòng mới theo timestamp) ở tầng log agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn bảo đảm một logger và bộ formatter có thể dùng chung mà không làm các module bị phụ thuộc lẫn nhau như thế nào?"
+        knowledge: "Thiết kế kiến trúc Logging Library dùng chung (Shared Logging Facade): đóng gói cấu hình JSON formatter, bộ lọc masking và tích hợp context thành một thư viện/module hạ tầng độc lập mức thấp dựa trên logging facade chuẩn của ngôn ngữ (SLF4J, `slog`, OpenTelemetry API), không phụ thuộc ngược vào các module nghiệp vụ để tránh phụ thuộc vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Timestamp, thứ tự sự kiện và đồng bộ thời gian"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn timestamp ở thời điểm phát sinh sự kiện hay thời điểm collector nhận log để trả lời các câu hỏi điều tra như thế nào?"
+        knowledge: "Phân biệt Event Timestamp vs Ingestion Timestamp: `event_timestamp` (ghi ngay lúc ứng dụng phát sinh log) phản ánh chính xác thời điểm thực sự xảy ra thao tác để dựng timeline sự cố; `ingest_timestamp` (ghi lúc agent/collector/backend nhận) phản ánh độ trễ đường truyền và giúp phát hiện log đến chậm hoặc bị nghẽn hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn múi giờ UTC và chuẩn biểu diễn timestamp để so sánh log giữa các vùng địa lý ra sao?"
+        knowledge: "Chuẩn hóa thời gian toàn cầu trong Logging: luôn lưu trữ timestamp ở múi giờ UTC (hậu tố `Z` hoặc `+00:00`) theo chuẩn RFC 3339 / ISO-8601 thay vì giờ địa phương (tránh sai lệch giữa các region và sự cố đổi giờ mùa hè DST), chỉ chuyển đổi sang múi giờ địa phương của kỹ sư tại lớp giao diện hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt độ chính xác theo giây, mili giây và nano giây của timestamp theo yêu cầu điều tra như thế nào?"
+        knowledge: "Lựa chọn độ phân giải (precision) của Timestamp: độ chính xác từng giây không đủ phân biệt thứ tự hàng chục sự kiện xảy ra trong cùng một request; mili giây phù hợp đa số giao dịch web/API thông thường; nano giây/micro giây (hoặc kết hợp số thứ tự sequence number) cần thiết khi điều tra race condition, xử lý song song mật độ cao hoặc hệ thống tài chính độ trễ thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện và xử lý sự lệch đồng hồ giữa các node khi thứ tự log dường như mâu thuẫn với thứ tự thao tác thực tế ra sao?"
+        knowledge: "Vấn đề Clock Skew trong hệ phân tán: đồng hồ vật lý giữa hai máy chủ có thể lệch vài chục mili-giây tới vài giây khiến log của dịch vụ B (được gọi sau) có timestamp sớm hơn dịch vụ A (gọi trước). Phát hiện bằng cách đối chiếu với độ trễ span trong trace hoặc kiểm tra đồng bộ NTP/chrony trên các node, và dùng quan hệ nhân quả (`trace_id`/`span_id`) thay vì chỉ tin tuyệt đối vào timestamp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định ảnh hưởng của buffering, batching hoặc network delay đến thứ tự log xuất hiện trong kho lưu trữ như thế nào?"
+        knowledge: "Tác động của bộ đệm và mạng lên thời gian hiển thị log: do từng instance gom batch và đẩy bất đồng bộ, log có thể đến kho lưu trữ không đúng thứ tự phát sinh hoặc xuất hiện trễ vài giây đến vài phút khi nghẽn. Do đó kho lưu trữ phải lập chỉ mục thời gian theo `event_timestamp` trong payload chứ không theo thời điểm ghi vào đĩa của server log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng timestamp sự kiện và timestamp thu thập để nhận diện dữ liệu log đến trễ hoặc bị phát lại ra sao?"
+        knowledge: "Phát hiện Late-arriving và Replayed Logs bằng độ lệch `ingest_timestamp - event_timestamp`: nếu hiệu số này tăng vọt bất thường cho thấy pipeline thu thập đang bị tắc nghẽn/backpressure hoặc agent mới phục hồi gửi bù dữ liệu tồn đọng; nếu cùng một tập log cũ xuất hiện với `ingest_timestamp` mới tinh thì đó là dấu hiệu gửi lặp/replay sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt thứ tự thời gian với quan hệ nhân quả khi nhiều service xử lý request bất đồng bộ như thế nào?"
+        knowledge: "Giới hạn của đồng hồ vật lý trong suy luận nhân quả (Happens-Before vs Timestamp): hai sự kiện có timestamp gần nhau (hoặc đảo ngược nhẹ do clock skew) không tự động chứng minh cái này gây ra cái kia; trong luồng bất đồng bộ (queue, callback), quan hệ nhân quả bắt buộc phải được chứng minh qua chuỗi truyền `correlation_id`/`trace_id`/`parent_span_id` và mốc trạng thái rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ngữ cảnh thực thi, Correlation ID và liên kết Trace"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế cách gắn service name, environment, version, instance và region vào từng bản ghi log ra sao?"
+        knowledge: "Tối ưu gắn siêu dữ liệu tĩnh (Resource Metadata): tránh lặp lại cấu hình thủ công ở từng dòng log trong code; gắn cố định một lần ở cấu hình logger gốc hoặc thông qua biến môi trường/metadata container (tại ứng dụng hoặc processor của log agent/OTel Collector) các trường `service.name`, `environment`, `service.version`, `host`/`pod`, `region`/`az`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn các thuộc tính ngữ cảnh như HTTP method, route, status code và latency cho access log như thế nào?"
+        knowledge: "Thiết kế bộ trường chuẩn cho HTTP Access Log: ghi nhận `http.method`, `http.route`, `http.status_code`, `duration_ms`, `bytes_in`/`bytes_out`, `client_ip` (đã xử lý qua `X-Forwarded-For` tin cậy) và `user_agent`, đủ để phân tích phân bố lỗi 4xx/5xx, phát hiện endpoint chậm và kiểm tra lưu lượng bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt route template với URL đầy đủ khi ghi log để giảm dữ liệu nhạy cảm và giá trị có cardinality cao ra sao?"
+        knowledge: "Tách `http.route` (route template như `/users/{id}/orders`) khỏi URL thô (`/users/98712/orders?token=abc`): dùng `http.route` giúp nhóm và thống kê độ trễ/lỗi theo endpoint chính xác mà không tạo hàng triệu giá trị khác nhau (high cardinality), đồng thời loại bỏ nguy cơ rò rỉ dữ liệu nhạy cảm hoặc PII nằm trong path parameter hay query string."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn gắn request ID hoặc correlation ID tại điểm vào hệ thống và truyền qua các lớp ứng dụng như thế nào?"
+        knowledge: "Chu trình khởi tạo và truyền `X-Request-ID`/`X-Correlation-ID`: tại biên vào (API gateway hoặc middleware đầu tiên), kiểm tra xem request đã có ID hợp lệ từ nguồn tin cậy chưa—nếu chưa thì sinh UUID mới; lưu ID vào request context/MDC và đính kèm vào mọi log, response header trả client và các outgoing HTTP/gRPC/message headers."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt request ID với trace ID và span ID về phạm vi và cách sử dụng khi điều tra như thế nào?"
+        knowledge: "Phạm vi ba loại định danh điều tra: `request_id` thường định danh một lần gọi HTTP đơn lẻ (hoặc trả về cho người dùng khi báo lỗi để hỗ trợ tra cứu); `trace_id` xuyên suốt toàn bộ hành trình một yêu cầu qua nhiều microservice và hàng đợi; `span_id` định danh từng thao tác/hop cụ thể bên trong trace đó, giúp nối khớp dòng log với đúng bước trên biểu đồ waterfall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng MDC hoặc cơ chế context tương đương để tự động bổ sung ngữ cảnh vào log theo request như thế nào?"
+        knowledge: "Cơ chế Mapped Diagnostic Context (MDC) / `context.Context` / `AsyncLocalStorage`: middleware đầu vào nạp các cặp khóa-giá trị (`trace_id`, `request_id`, `tenant_id`, `route`) vào ngữ cảnh cục bộ của luồng xử lý hiện tại; khi các hàm nghiệp vụ bên dưới gọi logger, appender/formatter tự động đọc từ context này chèn vào bản ghi log mà không phải truyền tay qua từng tham số hàm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải quyết tình huống ngữ cảnh logging bị thất lạc khi công việc chuyển sang thread, coroutine hoặc task bất đồng bộ ra sao?"
+        knowledge: "Lan truyền Context qua ranh giới bất đồng bộ (Async Context Propagation): MDC dựa trên ThreadLocal sẽ bị mất khi chuyển sang thread mới trong Executor/thread pool hoặc reactive pipeline. Giải pháp là sử dụng decorator/wrapper (như Context-aware `Runnable`/`Callable`, OpenTelemetry `Context.taskWrapping()`, `AsyncLocalStorage` hoặc truyền tường minh `context.Context`) để sao chép snapshot context sang luồng thực thi mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn bảo đảm context cũ không rò rỉ sang request khác khi thread pool tái sử dụng worker như thế nào?"
+        knowledge: "Phòng ngừa Context Leakage trên Thread Pool: nếu một request gắn `tenant_id`/`user_id` vào ThreadLocal MDC rồi gặp exception trước khi dọn dẹp, worker thread khi quay lại pool sẽ mang theo ngữ cảnh cũ sang request tiếp theo gây sai lệch dữ liệu điều tra nghiêm trọng. Luôn sử dụng khối `try { ... } finally { MDC.clear(); }` (hoặc scope-based context tự giải phóng) tại ranh giới middleware/task."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế ngữ cảnh log cho một message từ queue khi producer và consumer không chạy cùng thời điểm như thế nào?"
+        knowledge: "Ngữ cảnh bất đồng bộ qua Message Broker: Producer đóng gói `correlation_id`, `traceparent`, `tenant_id` và `produced_at` vào message headers/metadata; Consumer khi nhận message phải khôi phục các trường này vào logging context trước khi xử lý, đồng thời ghi thêm thông tin riêng của consumer (`consumer_group`, `partition`, `offset`, `attempt`, `queue_lag_ms`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn truyền correlation ID qua API gateway, message broker và các service theo quy ước nào để lần vết cùng một nghiệp vụ?"
+        knowledge: "Quy ước truyền chuẩn xuyên hệ thống: thống nhất tên header chuẩn trên toàn hệ sinh thái (ưu tiên `traceparent`/`tracestate` của W3C kết hợp `X-Correlation-ID` cho mã nghiệp vụ), bảo đảm API gateway không xóa/ghi đè ID hợp lệ nội bộ, các HTTP/gRPC client interceptor tự động chèn header vào mọi lời gọi đi và message producer/consumer đồng bộ qua message attributes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn liên kết một bản ghi log với span của distributed trace để từ lỗi cụ thể tìm được toàn bộ đường đi request như thế nào?"
+        knowledge: "Cơ chế Log-Trace Correlation (hai chiều): trong mọi bản ghi log phát sinh khi có active span, logger tự động tiêm đúng `trace_id` và `span_id` theo chuẩn định dạng hex (128-bit/64-bit) khớp với trace backend; nhờ đó có thể nhảy từ một dòng log ERROR sang đúng span trên trace waterfall, và ngược lại từ một span lỗi mở toàn bộ log của riêng bước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định khi nào nên log định danh tenant hoặc đối tượng nghiệp vụ và cách bảo vệ những định danh đó ra sao?"
+        knowledge: "Sử dụng định danh nghiệp vụ có kiểm soát: ghi `tenant_id` hoặc mã đơn hàng nội bộ (ID kỹ thuật/UUID không chứa thông tin cá nhân) ở các mốc sự kiện chính để dễ lọc lỗi theo khách hàng/đơn hàng bị ảnh hưởng; tuyệt đối không dùng dữ liệu nhạy cảm (email, CMND, số điện thoại) làm khóa tìm kiếm thô trong log—nếu cần đối chiếu hãy dùng mã băm hoặc ID ẩn danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn ghi nhận mốc bắt đầu, kết thúc và lỗi của một tác vụ nền sao cho có thể phân biệt task mất tích với task chạy lâu như thế nào?"
+        knowledge: "Theo dõi vòng đời Background Job / Cron: cấp một `job_run_id` duy nhất cho mỗi lần chạy, ghi rõ sự kiện `job.started` (kèm tham số phạm vi), định kỳ ghi heartbeat/progress cho job dài, và kết thúc bằng `job.completed` (kèm `duration_ms`, số bản ghi xử lý) hoặc `job.failed`. Nếu có `started` nhưng quá ngưỡng mà không có `completed`/`failed` (ví dụ Pod bị OOMKill), sẽ phân biệt được job mất tích với job đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn định dạng access log để phát hiện request chậm hoặc trả 5xx mà không cần ghi toàn bộ request body như thế nào?"
+        knowledge: "Thiết kế Access Log gọn nhẹ giàu tín hiệu chẩn đoán: ghi thông tin định danh và hiệu năng (`route`, `method`, `status_code`, `duration_ms`, `upstream_time_ms`, `request_size`, `response_size`, `trace_id`, `error_reason`), loại bỏ hoàn toàn request/response body mặc định để tránh tràn dung lượng và lộ PII, chỉ ghi metadata kích thước hoặc trạng thái validation khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt log của ứng dụng với log reverse proxy, runtime và hệ điều hành khi điều tra cùng một lỗi như thế nào?"
+        knowledge: "Đọc đối chiếu log đa tầng hạ tầng: Reverse proxy/Ingress log cho biết client gửi gì tới biên và lỗi kết nối/timeout tới upstream (`502/504`); Application log cho biết xử lý logic nghiệp vụ; Runtime log (JVM GC, Node heap, Python traceback) cho thấy vấn đề bộ nhớ/thread; OS/Kubernetes event (`dmesg`, `OOMKilled`, kubelet) cho thấy tiến trình bị hệ điều hành chấm dứt đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế quy tắc log cho thao tác CRUD để hỗ trợ kiểm toán mà không lặp lại mọi dữ liệu đối tượng như thế nào?"
+        knowledge: "Ghi log thay đổi dữ liệu gọn và đủ dấu vết (Delta Audit Logging): với thao tác tạo/sửa/xóa quan trọng, ghi `actor_id`, `resource_type`, `resource_id`, `action` (`create`/`update`/`delete`), danh sách tên trường bị thay đổi (`changed_fields`) và giá trị cũ/mới có chọn lọc (đã loại bỏ trường bí mật) thay vì dump toàn bộ JSON đối tượng lớn mỗi lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn ghi log một transaction hoặc luồng xử lý nhiều bước để biết bước nào thất bại và bước nào đã hoàn tất ra sao?"
+        knowledge: "Truy vết giao dịch nhiều bước (Saga / Multi-step Workflow): gắn một `workflow_id`/`transaction_id` chung kèm tên bước (`step_name`) và trạng thái chuyển đổi (`from_state -> to_state`), ghi nhận rõ kết quả từng bước và trạng thái bù trừ (compensation) nếu bước sau thất bại, giúp tái hiện chính xác tiến độ giao dịch bị dở dang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn tránh trường hợp log ghi nhận thành công trước khi transaction thực sự được commit bằng cách nào?"
+        knowledge: "Đồng bộ thời điểm ghi log với ranh giới Commit giao dịch: không đặt câu lệnh log trạng thái thành công (như 'đã thanh toán/tạo đơn xong') bên trong thân transaction khi hàm `commit()` chưa thực sự hoàn tất (vì bước commit vẫn có thể lỗi do deadlock hoặc constraint deferred); hãy đặt log xác nhận thành công sau khi transaction commit xong (ví dụ trong hook after-commit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo vệ dữ liệu nhạy cảm, phân quyền và Log kiểm toán"
+    questions:
+      - index: 0
+        question: "Bạn quyết định thông tin nào đủ để tái hiện một lỗi nhưng không phải lưu nguyên payload có dữ liệu cá nhân như thế nào?"
+        knowledge: "Nguyên tắc tái hiện lỗi tối giản không chứa PII: thay vì dump nguyên request/response body của người dùng, chỉ ghi các thuộc tính cấu trúc và trạng thái dẫn tới lỗi (tên trường bị sai validation, kiểu dữ liệu/độ dài, mã trạng thái, ID kỹ thuật của thực thể, cờ cấu hình đang bật và `trace_id`) đủ để kỹ sư dựng lại kịch bản kiểm thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng quy tắc masking hoặc redaction cho mật khẩu, token, cookie, khóa API và thông tin thanh toán như thế nào?"
+        knowledge: "Cơ chế làm sạch dữ liệu nhạy cảm hai lớp: ở mức cấu trúc (tự động thay bằng `[REDACTED]` hoặc giữ 4 ký tự cuối cho mọi khóa khớp danh sách nhạy cảm như `password`, `secret`, `token`, `authorization`, `cookie`, `cvv`, `card_number`) trong serializer/logger; kết hợp regex pattern matching tại tầng pipeline/Collector để bắt số thẻ (Luhn/PAN), JWT (`eyJ...`) hoặc API key lọt trong chuỗi tự do."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý trường hợp exception hoặc thư viện HTTP tự động ghi nguyên Authorization header vào log ra sao?"
+        knowledge: "Kiểm soát log từ thư viện bên thứ ba (Third-party HTTP/RPC Clients): các thư viện HTTP hoặc SDK khi bật wire/debug logging hoặc ném exception có thể in nguyên request headers (`Authorization: Bearer ...`, `X-API-Key`) và URL kèm token. Cần tắt chế độ log header thô của thư viện ở production, cấu hình bộ lọc header whitelist/blacklist trong HTTP client và chặn lại bằng redaction processor ở log collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn áp dụng nguyên tắc tối thiểu hóa dữ liệu khi thiết kế log sự kiện cho người dùng như thế nào?"
+        knowledge: "Áp dụng Data Minimization (GDPR/PCI-DSS) trong Logging: chỉ thu thập những trường thực sự phục vụ mục đích vận hành hoặc kiểm toán đã định nghĩa trước; không dùng log làm nơi sao lưu dữ liệu hồ sơ người dùng, ẩn danh hoặc loại bỏ định danh cá nhân ngay tại điểm phát sinh và thiết lập thời hạn tự xóa ngắn nhất có thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá rủi ro từ việc ghi query string, địa chỉ IP và user agent vào log trong các bối cảnh bảo mật khác nhau ra sao?"
+        knowledge: "Đánh giá rủi ro dữ liệu bán-nhạy-cảm trong Access Log: query string thường vô tình chứa `access_token`, `reset_code`, email hoặc từ khóa tìm kiếm cá nhân (nên lọc bỏ hoặc chỉ giữ danh sách key cho phép); địa chỉ IP được coi là dữ liệu cá nhân theo nhiều luật bảo mật (cân nhắc cắt bớt octet cuối hoặc băm nếu không phục vụ security log); User-Agent dài có thể tạo nhiễu hoặc fingerprint thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn băm, mã hóa hoặc thay thế định danh nhạy cảm để vẫn phân tích được chuỗi sự kiện mà không lộ dữ liệu như thế nào?"
+        knowledge: "So sánh kỹ thuật ẩn dữ liệu bảo toàn liên kết: Redaction/Masking (xóa/che thành `***`) bảo mật cao nhất nhưng mất khả năng đếm duy nhất hay nối chuỗi theo user; Hashing một chiều có khóa bí mật (HMAC-SHA256 hoặc keyed hash) biến email/số điện thoại thành token cố định giúp đếm hoặc gom nhóm chuỗi hành vi mà không giải ngược được (cần xoay salt cẩn thận); Pseudonymization/Tokenization cho phép ánh xạ ngược có kiểm soát khi audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi masking quá mức làm mất khả năng ghép sự kiện, bạn nhận diện và khắc phục vấn đề đó như thế nào?"
+        knowledge: "Cân bằng giữa An toàn dữ liệu và Khả năng điều tra: nhận diện khi kỹ sư không thể lọc chuỗi lỗi của một phiên/khách hàng cụ thể do mọi định danh đều bị thay thành `[REDACTED]` giống nhau. Khắc phục bằng cách giữ lại ID kỹ thuật vô danh (`user_uuid`, `session_hash`), giữ 4 ký tự nhận diện cuối hoặc áp dụng keyed hash nhất quán cho khóa tương quan thay vì xóa trắng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng kiểm thử tự động để phát hiện thông tin bí mật bị xuất hiện trong log của chức năng mới ra sao?"
+        knowledge: "Tích hợp kiểm thử bảo mật log vào CI/CD: viết unit/integration test sử dụng in-memory log appender bắt toàn bộ dòng log sinh ra trong kịch bản đăng nhập, thanh toán, lỗi xác thực và chạy bộ kiểm tra regex/entropy (phát hiện JWT, chuỗi mật khẩu test, số thẻ giả lập, `Bearer `) nhằm chặn merge code nếu có bất kỳ bí mật nào lọt ra log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết lập phân quyền truy cập log theo môi trường, đội phụ trách và mức độ nhạy cảm dữ liệu như thế nào?"
+        knowledge: "Kiểm soát truy cập log theo nguyên tắc Least Privilege (RBAC): tách biệt kho/index hoặc namespace giữa log ứng dụng thông thường (dev xem được theo team/service sở hữu), log production chứa dữ liệu nhạy cảm hơn và log bảo mật/kiểm toán (chỉ Security/Compliance hoặc cấp quản trị được phép truy cập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm soát việc xuất, chia sẻ và sao chép log trong quá trình hỗ trợ sự cố để tránh phát tán dữ liệu ra sao?"
+        knowledge: "Quản trị chia sẻ bằng chứng log khi ứng phó sự cố: hạn chế quyền export hàng loạt CSV/JSON từ kho log, ưu tiên chia sẻ permalink truy vấn nội bộ (nơi vẫn áp dụng RBAC xác thực người xem) thay vì copy dán đoạn log thô lên chat công cộng hoặc ticket bên ngoài, và rà soát che dữ liệu nhạy cảm nếu buộc phải trích dẫn vào báo cáo postmortem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt log bảo mật cần bảo vệ tính toàn vẹn với log chẩn đoán có thể loại bỏ theo thời gian như thế nào?"
+        knowledge: "Hai chế độ quản lý tách biệt cho Security/Audit Log vs Diagnostic Log: log chẩn đoán ưu tiên chi phí thấp, có thể sample hoặc đặt TTL ngắn vài ngày/tuần; log bảo mật/kiểm toán không được phép sample làm mất sự kiện, phải lưu ở kênh độc lập có bảo vệ toàn vẹn (append-only/WORM) và retention dài theo chuẩn tuân thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn bảo đảm log kiểm toán có thể truy vết người thao tác, thời điểm và hành động mà khó bị sửa xóa trái phép ra sao?"
+        knowledge: "Kiến trúc Audit Log chống giả mạo (Tamper-evident & Immutable): đẩy ngay bản ghi audit ra hệ thống lưu trữ tách biệt khỏi quyền admin của máy chủ ứng dụng (để kẻ xâm nhập máy chủ không thể xóa dấu vết cục bộ), bật lưu trữ bất biến (WORM / S3 Object Lock), ghi đủ bộ 5W (`who`, `what`, `when`, `where`, `outcome`) và có thể bổ sung hash chain hoặc chữ ký kiểm chứng toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thu thập, Pipeline xử lý và kiểm soát nhiễu (Sampling & Backpressure)"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn ghi log ra stdout hoặc stderr, file cục bộ hay hệ thống ghi log tập trung theo môi trường triển khai như thế nào?"
+        knowledge: "Quy tắc chọn đích xuất log theo nền tảng chạy: trong container/Kubernetes chuẩn 12-factor app, ứng dụng luôn ghi ra `stdout`/`stderr` để runtime và node agent thu thập đồng nhất (tránh đầy đĩa trong container); trên VM truyền thống có thể ghi ra file cục bộ có logrotate để agent đọc; tránh ứng dụng tự gửi trực tiếp qua mạng trừ trường hợp đặc thù không có agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả cách log từ một container được runtime và agent thu thập rồi chuyển tới backend phân tích như thế nào?"
+        knowledge: "Kiến trúc thu thập log trên Kubernetes/Container: ứng dụng ghi ra `stdout`/`stderr` -> container runtime (containerd/CRI-O) ghi dòng log bọc metadata thời gian/stream vào `/var/log/containers/*.log` trên host -> Log Agent chạy dạng DaemonSet (Fluent Bit/Vector/OTel Collector) đọc tail file, lưu vị trí offset (checkpoint), làm giàu nhãn Pod/Namespace qua K8s API rồi nén gửi theo lô về backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh mô hình agent trên mỗi node với mô hình ứng dụng tự đẩy log trực tiếp tới collector về độ tin cậy và mức phụ thuộc ra sao?"
+        knowledge: "Đánh đổi giữa Node Agent (Tailer) và Direct Push từ SDK/App: Direct Push giảm bước đọc ghi đĩa nhưng ràng buộc ứng dụng vào thư viện mạng/retry của collector (nguy cơ mất log khi app crash đột ngột trước lúc flush hoặc tăng dùng RAM buffer trong app); Node Agent tách biệt hoàn toàn vòng đời thu thập khỏi ứng dụng, chịu đựng app restart và buffer ra đĩa an toàn hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế pipeline parse, normalize, enrich và filter log sao cho dữ liệu quan trọng không bị thay đổi sai nghĩa như thế nào?"
+        knowledge: "Nguyên tắc thiết kế Processor Pipeline an toàn: tách bạch thứ tự xử lý (Parse định dạng JSON/multiline -> Normalize tên trường và UTC timestamp -> Enrich metadata hạ tầng -> Redact/Filter dữ liệu nhạy cảm hoặc nhiễu); luôn giữ nguyên ý nghĩa trường gốc (không ép kiểu sai làm mất độ chính xác), kiểm thử pipeline với mẫu log thực và xử lý riêng các bản ghi lỗi parse."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt việc lọc log tại nguồn với lọc sau khi thu thập về tác động đến chi phí và khả năng điều tra ra sao?"
+        knowledge: "So sánh Drop tại nguồn (ứng dụng/node agent) vs Drop tại Collector/Backend: lọc sớm tại nguồn giúp tiết kiệm triệt để CPU serialize, I/O đĩa, băng thông mạng và chi phí ingestion nhưng không thể khôi phục nếu lọc nhầm; lọc ở collector trung tâm linh hoạt hơn theo quy tắc toàn cụm mà vẫn giảm chi phí lưu trữ backend, dù vẫn tốn băng thông truyền tải từ node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết lập chính sách retry, buffer và backpressure khi hệ thống nhận log phản hồi chậm như thế nào?"
+        knowledge: "Cơ chế đệm và kiểm soát áp lực ngược (Backpressure) trong Log Pipeline: kết hợp memory buffer tốc độ cao với disk-backed queue có giới hạn dung lượng trên agent/collector, cấu hình retry với exponential backoff + jitter khi backend trả 5xx/429, và định nghĩa rõ hành vi khi buffer đầy (drop dữ liệu mức thấp trước hoặc drop-oldest) để tránh nghẽn dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn giữa chấp nhận mất một phần log và gây chậm ứng dụng khi pipeline logging bị nghẽn dựa trên mức quan trọng của dữ liệu ra sao?"
+        knowledge: "Quyết định Fail-open vs Fail-closed trong Logging: đối với log chẩn đoán/ứng dụng thông thường, luôn ưu tiên tính sẵn sàng của dịch vụ chính (non-blocking async logger, drop khi queue đầy để không làm treo request thread); ngược lại với Audit log hoặc giao dịch tài chính bắt buộc tuân thủ pháp lý, có thể yêu cầu bền vững tuyệt đối (ghi hàng đợi bền vững riêng hoặc tạm từ chối thao tác nếu không ghi nhận được dấu vết)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phát hiện log bị thất lạc, trùng lặp hoặc gửi lại sau khi collector restart bằng các bằng chứng nào?"
+        knowledge: "Kiểm chứng tính toàn vẹn truyền tải log: so sánh tổng số bản ghi phát ra ở ứng dụng/agent với số bản ghi vào backend theo từng khung thời gian; phát hiện mất log qua thông báo `buffer overflow`/`dropped records` của agent hoặc khoảng trống đột ngột; phát hiện trùng lặp do cơ chế at-least-once khi collector restart (mất checkpoint offset hoặc timeout ACK) thông qua các bản ghi giống hệt nhau có `ingest_timestamp` lệch nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn bảo đảm file log được rotate và thu thập hết nội dung khi container hoặc tiến trình khởi động lại như thế nào?"
+        knowledge: "Xử lý Log Rotation và Pod Termination không mất dòng cuối: cấu hình logrotate theo cơ chế `create`/rename file mới (tránh `copytruncate` dễ mất dòng đang ghi dở giữa lúc cắt), agent theo dõi file bằng inode/file descriptor để đọc nốt file cũ đã đổi tên trước khi đóng, và thiết lập `terminationGracePeriodSeconds` / flush hook lúc shutdown để không bị cắt mất log trước khi container tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý các trường hợp log parser không nhận diện được field mới hoặc thay đổi schema từ một bản phát hành như thế nào?"
+        knowledge: "Phòng ngừa gãy pipeline khi thay đổi Log Schema: áp dụng nguyên tắc tương thích ngược (không đổi kiểu dữ liệu của field cũ), đẩy các bản ghi lỗi parse vào một luồng/index dự phòng (dead-letter/fallback) kèm nhãn cảnh báo thay vì làm sập agent hoặc âm thầm xóa, và kiểm tra tự động tương thích schema log trong quy trình CI trước khi release."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phát hiện một service đột nhiên ngừng phát log mà không nhầm với tình huống hệ thống không có hoạt động ra sao?"
+        knowledge: "Phân biệt 'Hệ thống rảnh không có traffic' với 'Hỏng đường dẫn log': đối chiếu tốc độ phát sinh log với đường traffic/RPS từ metric ứng dụng hoặc proxy (nếu RPS bình thường nhưng lượng log giảm về 0 thì pipeline hoặc logger đã hỏng), kết hợp kiểm tra metric nội bộ của log agent (bytes read/sent) và cảnh báo vắng mặt dữ liệu (`absent`) cho các dịch vụ luôn có hoạt động nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế metric cho chính pipeline log để giám sát lượng log nhận, độ trễ, tỷ lệ lỗi parse và log bị loại như thế nào?"
+        knowledge: "Meta-monitoring cho hạ tầng Logging: thu thập các metric từ log agent và Collector gồm tốc độ nhận/xuất (`records_in`, `bytes_out`), số bản ghi bị loại bỏ do đầy buffer hoặc lỗi (`dropped_records`), tỷ lệ lỗi parse/transform, mức đầy hàng đợi buffer (%) và độ trễ từ lúc đọc file tới lúc backend xác nhận lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đo mức tiêu thụ CPU, bộ nhớ, I/O và băng thông phát sinh từ logging để xác định overhead như thế nào?"
+        knowledge: "Đo lường chi phí tài nguyên (Logging Overhead): chạy benchmark so sánh cùng tải RPS với các cấu hình log khác nhau (tắt log vs structured async vs DEBUG), đo CPU của tiến trình ứng dụng (chi phí format/serialize chuỗi), cấp phát heap/GC, băng thông ghi đĩa của container runtime và CPU/RAM/network của DaemonSet log agent trên node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sử dụng sampling hoặc rate limiting cho log lặp lại để giảm nhiễu mà vẫn giữ tín hiệu lỗi nghiêm trọng ra sao?"
+        knowledge: "Kỹ thuật kiểm soát lưu lượng log thông minh: chỉ áp dụng sampling/rate limiting cho các bản ghi tần suất cao ít biến động (như INFO access log hoặc lỗi lặp giống hệt nhau trong cùng 1 giây—ví dụ ghi 10 dòng đầu rồi giữ tỷ lệ 1% hoặc 1 dòng/phút); tuyệt đối không sample làm mất các sự kiện hiếm, ERROR mức nghiêm trọng mới xuất hiện hay Audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt log sampling ngẫu nhiên với sampling theo loại sự kiện, mức độ nghiêm trọng hoặc session như thế nào?"
+        knowledge: "So sánh các chiến lược Log Sampling: Random sampling đơn giản nhưng dễ làm đứt đoạn dấu vết của một request nhiều log; Event/Level-based sampling giữ 100% ERROR/WARN/Audit và chỉ giảm tỷ lệ INFO/healthcheck; Session/Trace-consistent sampling (băm theo `trace_id` hoặc `request_id`) bảo đảm nếu một request được chọn thì toàn bộ log từ đầu đến cuối của request đó đều được giữ trọn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn ngăn một lỗi lặp hàng triệu lần tạo log storm khiến đĩa hoặc hệ thống thu thập quá tải bằng cơ chế nào?"
+        knowledge: "Phòng chống Log Storm nhiều tầng: tại ứng dụng dùng rate-limiting/deduplication filter theo cặp `(logger, error_code)` trong cửa sổ ngắn; tại node/container đặt giới hạn kích thước tối đa mỗi file log và số file xoay vòng (`max-size`, `max-file` ở Docker/CRI) bảo vệ đĩa node; tại Collector áp dụng quota/rate-limiter theo từng service để một service lỗi không làm sập pipeline của toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đưa những điều kiện nào vào chính sách loại bỏ log DEBUG nhưng vẫn bảo toàn các sự kiện cần kiểm toán ra sao?"
+        knowledge: "Chính sách lọc có điều kiện an toàn (Conditional Filtering): thay vì lọc thô theo chuỗi văn bản dễ nhầm, dùng trường phân loại tường minh (`log_category == 'audit'` hoặc `compliance == true`) để đánh dấu miễn trừ khỏi mọi quy tắc drop/sampling; đồng thời tách riêng pipeline hoặc index cho Audit log trước khi áp dụng bộ lọc giảm chi phí cho log chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn tổ chức thông điệp tổng hợp cho một sự kiện lặp nhiều lần để giảm khối lượng log mà vẫn biết tần suất xảy ra như thế nào?"
+        knowledge: "Kỹ thuật Log Aggregation / Coalescing: thay vì ghi 10.000 dòng giống hệt nhau trong vòng lặp sự cố, sử dụng bộ đếm cục bộ trong cửa sổ thời gian (hoặc chuyển sang Counter metric) rồi phát ra một bản ghi tóm tắt định kỳ chứa sự kiện đại diện kèm trường `suppressed_count` / `occurrence_count`, `first_seen` và `last_seen`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tìm kiếm, phân tích Log và liên kết với Metrics/Alerts"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng truy vấn để lọc log theo khoảng thời gian, service, trace ID và mã lỗi như thế nào?"
+        knowledge: "Chiến lược viết câu truy vấn log hiệu quả (Query Narrowing): luôn thu hẹp không gian tìm kiếm trước từ các chiều đã được lập chỉ mục rẻ nhất—chọn khung thời gian hẹp nhất có thể -> lọc `environment` và `service.name` -> lọc chính xác theo `level`/`error.code` hoặc `trace_id` -> cuối cùng mới tìm theo từ khóa nội dung để đạt tốc độ phản hồi nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt tìm kiếm full-text với tìm kiếm theo field được lập chỉ mục trong kho log về hiệu năng và độ chính xác như thế nào?"
+        knowledge: "So sánh Full-text Search vs Indexed Field Filter: tìm kiếm full-text quét phân mảnh từ (inverted index trên chuỗi message) dễ trả về kết quả dương tính giả (khớp từ tương tự ở ngữ cảnh khác) và tốn tài nguyên khi dùng wildcard dẫn đầu (`*timeout*`); tìm kiếm chính xác theo field cấu trúc (keyword/enum như `error.code = 'DB_TIMEOUT'`) cho độ chính xác tuyệt đối và hiệu năng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chọn những field nào cần được index dựa trên các truy vấn điều tra thường gặp và chi phí lưu trữ ra sao?"
+        knowledge: "Cân bằng Index Strategy trong kho log: đánh chỉ mục (inverted index hoặc label index như ở Loki/Elasticsearch) cho các trường có tần suất lọc cao (`service`, `environment`, `level`, `event.code`, `error.code`, `status_code`, `trace_id`), tránh index full-text toàn bộ trường văn bản dài ít lọc hay các trường có cardinality quá lớn không cần thiết để kiểm soát dung lượng đĩa và RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng aggregation theo error code, endpoint hoặc phiên bản để tìm một lỗi có phạm vi lan rộng như thế nào?"
+        knowledge: "Kỹ thuật phân tích tổng hợp (Log Aggregation / Faceting): chạy thống kê đếm nhóm (`top-k` / `count by`) các dòng lỗi theo `error.code`, `http.route`, `service.version`, `tenant_id` và `pod` để nhìn ngay tỷ trọng phân bố—nhận biết lỗi tập trung vào một phiên bản vừa deploy, một endpoint cụ thể hay đang lan tỏa đều khắp hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích phân bố log theo mức nghiêm trọng và thời gian để phân biệt biến động bình thường với dấu hiệu sự cố như thế nào?"
+        knowledge: "Phân tích chuỗi thời gian trên phân bố Log (Log Histogram): đặt biểu đồ đếm log ERROR/WARN cạnh tổng lượng log INFO/Access theo thời gian và đối chiếu với baseline cùng giờ ngày hôm trước; nếu lượng ERROR tăng đồng pha với traffic tăng thì tỷ lệ lỗi không đổi, ngược lại nếu ERROR tăng dựng đứng trong khi traffic giữ nguyên hoặc giảm là dấu hiệu sự cố rõ rệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn so sánh log giữa hai phiên bản ứng dụng để tìm sự kiện mới xuất hiện sau triển khai ra sao?"
+        knowledge: "Kỹ thuật Diff Log Pattern giữa các phiên bản (Baseline vs Canary/New Release): nhóm các mẫu log (`event.code`/`error.type` hoặc log pattern clustering) theo `service.version`, đối chiếu tập lỗi và cảnh báo của phiên bản mới với phiên bản ổn định trước đó để phát hiện ngay các mẫu exception mới xuất hiện hoặc tăng đột biến tỷ trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý log thiếu trường, định dạng không hợp lệ hoặc timestamp sai trước khi rút ra kết luận từ kết quả truy vấn như thế nào?"
+        knowledge: "Kiểm tra tính sạch của dữ liệu trước khi kết luận điều tra: khi lọc theo `service` hoặc `error.code` thấy ít kết quả bất thường, phải kiểm tra thêm các dòng log gắn thẻ lỗi parse (`_parse_error`), các dòng rơi vào luồng mặc định không gắn `service.name` và đối chiếu độ trễ `ingest_timestamp` để chắc chắn không bỏ sót bằng chứng vì log bị sai schema hoặc lệch giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lập timeline nhiều service từ log và xác minh giả thuyết nguyên nhân–kết quả thay vì chỉ dựa vào sự trùng thời điểm ra sao?"
+        knowledge: "Dựng Timeline đa dịch vụ dựa trên chuỗi nhân quả: lọc toàn bộ log liên quan theo `trace_id`/`correlation_id` chung (hoặc theo cửa sổ thời gian rộng hơn có tính đến clock skew), sắp xếp theo thứ tự bước gọi thực tế (client -> gateway -> service -> DB) và đối chiếu thời điểm lỗi đầu tiên xuất hiện ở tầng sâu với lỗi timeout trả ngược về tầng trên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn liên kết một nhóm log timeout với metric độ trễ, lỗi và mức tải ở cùng khoảng thời gian như thế nào?"
+        knowledge: "Đối chiếu đa tín hiệu theo trục thời gian: từ cụm log timeout xác định chính xác khoảng thời gian (`T_start` - `T_end`), dịch vụ nguồn/đích và endpoint ảnh hưởng; sau đó đối chiếu trên dashboard Metrics cùng khung thời gian với biểu đồ p99 latency, RPS, saturation của connection pool/thread pool và tài nguyên downstream để xác định timeout do quá tải hay treo khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tìm từ một log ERROR đến trace tương ứng rồi xác định upstream hoặc downstream có liên quan ra sao?"
+        knowledge: "Luồng Pivot từ Log sang Trace: trích xuất `trace_id` (và `span_id`) trực tiếp từ dòng log ERROR -> mở toàn bộ cây Trace trên hệ thống tracing -> kiểm tra vị trí span lỗi trên đường dẫn gọi để biết lỗi xuất phát từ chính service đó, bị truyền từ downstream thất bại bên dưới, hay do upstream gửi yêu cầu/hủy kết nối sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt một lần request thất bại với một sự cố ảnh hưởng hàng loạt thông qua kết hợp log, metric và trace như thế nào?"
+        knowledge: "Đánh giá phạm vi tác động từ một dòng log lỗi: dùng Metrics kiểm tra tỷ lệ lỗi tổng thể (`error_rate` / `SLI burn rate`) xem có vượt ngưỡng bình thường không; dùng Log aggregation kiểm tra số lượng `user_id`/`tenant_id` và `route` bị ảnh hưởng; dùng Trace xác nhận xem lỗi do dữ liệu cá biệt của một request hay lỗi hệ thống (DB chết, config sai) tác động diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn nhận diện log có trạng thái thành công nhưng metric lại cho thấy nhiều lỗi do hai tầng đo khác nhau như thế nào?"
+        knowledge: "Giải thích mâu thuẫn số liệu giữa các lớp quan sát: khi ứng dụng xử lý xong request và ghi log thành công (200 OK) nhưng client/proxy phía trước đã cắt kết nối sớm do quá `timeout` (sinh lỗi 504 ở metric gateway/client), hoặc ngược lại ứng dụng trả HTTP 200 kèm mã lỗi nghiệp vụ bên trong JSON body mà metric ứng dụng đếm là lỗi nhưng access log proxy chỉ thấy status 200."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế dashboard từ log để thể hiện xu hướng lỗi mà không tạo những biểu đồ dễ gây hiểu lầm ra sao?"
+        knowledge: "Thiết kế Log-based Dashboard chính xác: ưu tiên biểu đồ tốc độ lỗi theo thời gian kèm tỷ trọng so với tổng lưu lượng (thay vì số đếm tuyệt đối dễ hiểu nhầm khi traffic ngày/đêm đổi), tách riêng nhóm lỗi 4xx vs 5xx và tách theo `service.version`, đồng thời ghi chú rõ nếu dữ liệu đầu vào có áp dụng sampling để người xem không đọc sai quy mô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Những tiêu chí nào khiến bạn tạo metric hoặc alert từ log tổng hợp thay vì cảnh báo theo từng dòng ERROR?"
+        knowledge: "Lý do chuyển sang Log-derived Metrics & Threshold Alerts: cảnh báo theo từng dòng log đơn lẻ dễ gây bão thông báo (alert storm) khi lỗi lặp lại hàng trăm lần và không tính được tỷ lệ phần trăm so với traffic; tạo metric đếm từ log tổng hợp (tại collector hoặc log query engine) cho phép đặt ngưỡng theo tốc độ/tỷ lệ lỗi trong cửa sổ thời gian và duy trì điều kiện `for` chống flapping."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế cảnh báo log khi xuất hiện sự kiện nghiêm trọng hiếm gặp mà không tạo nhiễu vì lỗi lặp lại như thế nào?"
+        knowledge: "Cảnh báo hiệu quả cho sự kiện hiếm nghiêm trọng (Critical Rare Events như data corruption, sự cố bảo mật, panic khởi động): lọc chính xác theo `event.code` đặc hiệu (không lọc rộng theo từ khóa 'error'), kết hợp gom nhóm (grouping) theo dịch vụ/sự kiện và đặt khoảng `repeat_interval`/`cooldown` phù hợp tại Alertmanager hoặc alerting engine để không gửi tin lặp liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn gắn liên kết từ một cảnh báo tới log query với phạm vi thời gian và service phù hợp ra sao?"
+        knowledge: "Cấu hình Contextual Deep-Link trong Alert Annotation: dùng các nhãn có sẵn của cảnh báo (`$labels.service`, `$labels.environment`, `$labels.cluster`) kết hợp mã hóa URL và khung thời gian tương đối quanh thời điểm firing (ví dụ `now-15m` đến `now`) để tạo URL mở thẳng giao diện khám phá log đã điền sẵn bộ lọc chuẩn xác cho người trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Lưu giữ, tối ưu chi phí, kiểm thử và nghiệm thu hệ thống Logging"
+    questions:
+      - index: 0
+        question: "Bạn xác định thời hạn lưu giữ khác nhau cho access log, debug log, security log và audit log dựa trên những nhu cầu nào?"
+        knowledge: "Phân tầng Retention Policy theo giá trị và nghĩa vụ tuân thủ: Debug/trace-level log chỉ giữ rất ngắn (vài giờ đến vài ngày); Application/Access log giữ trung bình (7-30 ngày cho điều tra sự cố và phân tích hồi quy); Security log giữ dài hơn (90 ngày - 1 năm để điều tra xâm nhập muộn); Audit log giữ nhiều năm theo quy định pháp lý/ngành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh lưu trữ nóng, ấm và lạnh cho log theo tần suất truy vấn, chi phí và thời gian phục hồi như thế nào?"
+        knowledge: "Kiến trúc Hot-Warm-Cold Storage Tiering: Hot tier (SSD/NVMe, index đầy đủ) phục vụ truy vấn tức thì trong vài ngày đầu với chi phí cao nhất; Warm tier (HDD/nén cao, ít replica) giảm chi phí cho log vài tuần trước; Cold/Archive tier (Object Storage như S3/GCS dạng Parquet/gzip) chi phí cực thấp cho tuân thủ dài hạn nhưng đòi hỏi thời gian rehydrate/scan chậm hơn khi truy vấn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn ước tính chi phí logging dựa trên số sự kiện, kích thước bản ghi, tốc độ nén, index và retention ra sao?"
+        knowledge: "Công thức hoạch định dung lượng và chi phí Logging: tính tổng dữ liệu thô phát sinh mỗi ngày (`RPS * số_log_mỗi_request * kích_thước_TB_bản_ghi`), nhân với hệ số phình của cấu trúc index (tùy thuộc số trường đánh chỉ mục toàn văn vs lưu nhãn gọn) và hệ số nén (compression ratio), rồi nhân số ngày retention trên từng tầng Hot/Warm/Cold cộng chi phí truyền mạng cross-AZ/egress."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích mức tăng chi phí khi thêm một field cardinality cao hoặc tăng thời gian giữ log như thế nào?"
+        knowledge: "Đánh giá tác động chi phí của thay đổi Schema và Retention: kéo dài retention làm tăng tuyến tính chi phí lưu trữ đĩa/object; còn thêm một field có cardinality cực cao hoặc chuỗi dài vào phần đánh chỉ mục (đặc biệt trong các hệ thống coi label/index như Loki labels hay Elasticsearch dynamic mapping) làm phình kích thước inverted index, tăng RAM/CPU truy vấn và dễ gây chậm toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng chính sách xóa log hết hạn và xác minh dữ liệu đã được xử lý đúng quy định như thế nào?"
+        knowledge: "Quản lý vòng đời tự động (ILM / Lifecycle Policy): cấu hình cơ chế tự động xóa theo partition/index theo ngày (time-based index rotation + TTL deletion thay vì chạy lệnh `DELETE` từng dòng rất nặng I/O), kiểm chứng định kỳ qua metric dung lượng lưu trữ và kiểm tra truy vấn dữ liệu quá hạn trả rỗng (kể cả trên các bản backup nếu có yêu cầu xóa theo luật bảo vệ dữ liệu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn cân nhắc yêu cầu lưu trữ pháp lý hoặc điều tra bảo mật trước khi áp dụng retention ngắn như thế nào?"
+        knowledge: "Rà soát Compliance trước khi cắt giảm Retention: phối hợp với bộ phận Pháp chế/Bảo mật (Legal/InfoSec) xác định các loại log bắt buộc giữ tối thiểu (PCI-DSS, SOC2, ISO 27001, quy định tài chính/y tế địa phương); tách riêng luồng Audit/Security log sang kho lưu trữ lạnh chi phí thấp giữ đủ hạn luật định, chỉ rút ngắn retention đối với log chẩn đoán ứng dụng thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra tác động của compression và tiered storage đến tốc độ truy vấn log lịch sử ra sao?"
+        knowledge: "Đo kiểm hiệu năng truy vấn trên dữ liệu nén và tầng lạnh: thử nghiệm thực tế thời gian trả kết quả (query latency) và chi phí CPU/scan bytes khi lọc theo thời gian + `trace_id` trên tầng Warm/Cold (hoặc rehydrate snapshot), bảo đảm các truy vấn phục vụ kiểm toán hoặc điều tra sự cố muộn vẫn hoàn thành trong SLA chấp nhận được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá hiệu quả thay đổi mức log, sampling và retention qua lượng log, chi phí và khả năng phát hiện sự cố như thế nào?"
+        knowledge: "Đo lường trước-sau khi tối ưu Logging: theo dõi đồng thời khối lượng GB/ngày phát sinh và hóa đơn lưu trữ giảm bao nhiêu %, đồng thời kiểm chứng qua diễn tập sự cố hoặc đối chiếu các sự cố gần nhất xem thông tin còn đủ để truy vết nguyên nhân gốc mà không làm tăng MTTR hay bỏ sót cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một API trả 500 nhưng không thấy log ứng dụng, bạn điều tra lớp phát sinh lỗi và pipeline thu thập theo trình tự nào?"
+        knowledge: "Trình tự cô lập sự cố '500 không có log': (1) kiểm tra access log ở API Gateway/Ingress xem request có thực sự tới được ứng dụng không hay 500/502 phát sinh tại proxy/WAF; (2) kiểm tra `kubectl logs` trực tiếp trên Pod xem ứng dụng có in log lỗi hay crashed/OOMKilled trước khi kịp flush; (3) kiểm tra exception handler có nuốt lỗi không ghi log không; (4) kiểm tra agent/collector có drop do lỗi parse JSON/multiline hoặc nghẽn buffer không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi log bị trùng sau khi triển khai nhiều collector, bạn kiểm tra đường gửi, retry và cơ chế nhận trùng như thế nào?"
+        knowledge: "Chẩn đoán trùng lặp log trên kiến trúc nhiều Collector: kiểm tra xem có nhiều DaemonSet/agent cùng đọc một nguồn file `/var/log/containers` không; kiểm tra cấu hình Load Balancer phía trước collector trả timeout sớm khiến agent retry đẩy lại cùng một batch đã được xử lý; và kiểm tra cấu hình `log_id`/deduplication key hoặc checkpoint file của agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Khi một nhóm request chậm nhưng không có ERROR, bạn dùng structured log và context để xác định bước gây chậm ra sao?"
+        knowledge: "Phân tích độ trễ từ Structured Access/Step Logs: lọc các bản ghi log có `duration_ms > ngưỡng_SLA` theo `route`, sắp xếp hoặc gom nhóm theo `service.version`, `pod` và `tenant_id`; sau đó lấy `trace_id` của một vài request chậm để đối chiếu chéo toàn bộ log các bước trung gian (DB query, cache, external HTTP call) và tìm bước có `duration_ms` chiếm tỷ trọng cao nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xây dựng kịch bản kiểm thử end-to-end chứng minh log từ ứng dụng được thu thập, tìm thấy, bảo vệ và liên kết với trace như thế nào?"
+        knowledge: "Bộ kịch bản kiểm thử E2E cho hệ thống Logging: gửi một request kiểm thử (mang dữ liệu nhạy cảm giả lập như token/email và `traceparent` xác định) vào ứng dụng ở môi trường staging -> xác minh bản ghi JSON xuất hiện ở kho log trung tâm trong thời gian SLA -> kiểm tra đủ trường chuẩn schema và `trace_id` liên kết được sang Trace -> xác nhận dữ liệu nhạy cảm đã được mask/redact và kiểm tra phân quyền truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định những tiêu chí nghiệm thu nào để chứng minh hệ thống logging vừa hỗ trợ điều tra sự cố, vừa giảm nhiễu và kiểm soát được chi phí?"
+        knowledge: "Tiêu chí nghiệm thu toàn diện cho Logging System: khả năng điều tra (100% service dùng structured schema chuẩn có `trace_id` liên kết trace/metric, vượt qua GameDay tìm nguyên nhân gốc), bảo mật & tuân thủ (zero secrets trong log qua CI scan, RBAC + Audit bất biến), độ tin cậy thu thập (có meta-monitoring pipeline, chống log storm) và kiểm soát chi phí (áp dụng sampling/filtering, ILM/tiered retention đúng ngân sách)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Định danh GAV, Namespace và Metadata POM"
+    questions:
+      - index: 0
+        question: "Bộ ba GAV nào xác định một phiên bản thư viện trong hệ sinh thái Maven?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`groupId`, `artifactId`, `classifier`."
+            explanation: "Sai. `classifier` là phần phụ phân biệt các biến thể phụ cùng bản build (như `-sources` hoặc `-javadoc`), không nằm trong bộ ba tọa độ GAV cốt lõi."
+          - id: "B"
+            answer: "`groupId`, `artifactId`, `repository`."
+            explanation: "Sai. `repository` chỉ định nơi lưu trữ hoặc tải artifact, không phải một thành phần của tọa độ định danh GAV."
+          - id: "C"
+            answer: "`groupId`, `packaging`, `version`."
+            explanation: "Sai. `packaging` xác định kiểu đóng gói (như `jar`, `pom`, `war`), còn thành phần thứ hai trong GAV phải là `artifactId`."
+          - id: "D"
+            answer: "`groupId`, `artifactId`, `version`."
+            explanation: "Đúng. Bộ ba tọa độ GAV trong Maven gồm `groupId` (không gian tên tổ chức hoặc dự án), `artifactId` (tên mô-đun hoặc thư viện) và `version` (phiên bản cụ thể)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Việc xác minh namespace trước khi xuất bản lên Maven Central chủ yếu nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ràng buộc namespace với thời hạn sử dụng token phát hành CI."
+            explanation: "Sai. Xác minh namespace không gắn với thời hạn của token CI; token được tạo và thu hồi độc lập trong tài khoản Central Portal."
+          - id: "B"
+            answer: "Kiểm tra license của tất cả dependency trong POM."
+            explanation: "Sai. Việc kiểm tra giấy phép trong POM thuộc bước validation của gói phát hành, không phải mục đích của xác minh namespace."
+          - id: "C"
+            answer: "Chứng minh quyền kiểm soát namespace được yêu cầu."
+            explanation: "Đúng. Xác minh namespace (ví dụ qua bản ghi DNS TXT hoặc quyền sở hữu repository) chứng minh người xuất bản thực sự kiểm soát tên miền hoặc tổ chức tương ứng với `groupId`, ngăn mạo danh thư viện."
+          - id: "D"
+            answer: "Đảm bảo groupId không trùng artifactId của dự án."
+            explanation: "Sai. `groupId` và `artifactId` là hai trường độc lập; xác minh namespace chỉ xác thực quyền sở hữu đối với phần `groupId`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "POM của thư viện công khai cần nhóm metadata nào để làm rõ nguồn gốc và điều khoản sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên, mô tả, URL, license, danh sách mirror và SCM."
+            explanation: "Sai. Maven Central không yêu cầu khai báo danh sách mirror trong POM thư viện để làm rõ nguồn gốc và điều khoản sử dụng."
+          - id: "B"
+            answer: "Tên, mô tả, URL, license, cấu hình proxy và SCM."
+            explanation: "Sai. Cấu hình proxy là thiết lập phía máy người dùng hoặc CI trong `settings.xml`, không phải metadata của POM thư viện."
+          - id: "C"
+            answer: "Tên, mô tả, URL, license, developers và SCM."
+            explanation: "Đúng. Theo yêu cầu metadata của Maven Central, POM cần có `name`, `description`, `url`, `licenses`, `developers` và `scm` để minh bạch nguồn gốc mã nguồn, người duy trì và điều khoản pháp lý."
+          - id: "D"
+            answer: "Tên, mô tả, URL, license, báo cáo test và SCM."
+            explanation: "Sai. Báo cáo kết quả kiểm thử là sản phẩm phụ của quá trình build/CI, không phải trường metadata chuẩn trong POM để công bố lên Central."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Thư viện khai báo dependency trong POM có thể ảnh hưởng thế nào khi consumer resolve GAV?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Maven có thể kéo dependency bắc cầu theo scope."
+            explanation: "Đúng. Khi consumer khai báo phụ thuộc tới thư viện, Maven đọc POM để tự động kéo các dependency bắc cầu (transitive dependencies) theo đúng quy tắc phạm vi (`compile`, `runtime`, bỏ qua `test` và `provided`)."
+          - id: "B"
+            answer: "Maven tự gộp dependency vào JAR nhị phân của thư viện."
+            explanation: "Sai. Đóng gói chuẩn thư viện lên Maven Central giữ JAR gọn nhẹ và khai báo phụ thuộc trong POM thay vì nhúng gộp toàn bộ dependency vào bên trong."
+          - id: "C"
+            answer: "Maven bỏ qua version khi dependency cùng groupId."
+            explanation: "Sai. Maven vẫn phân giải chính xác `version` cho từng dependency ngay cả khi chúng dùng chung `groupId` với thư viện gốc."
+          - id: "D"
+            answer: "Maven chỉ tải dependency khi artifact được ký PGP."
+            explanation: "Sai. Mặc định Maven phân giải và tải dependency từ repository dựa trên tọa độ và checksum chứ không yêu cầu xác minh chữ ký PGP mới cho tải dependency."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với Maven Central, chiến lược nào phù hợp cho phiên bản phát hành ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng version không có `-SNAPSHOT` và giữ GAV bất biến."
+            explanation: "Đúng. Maven Central chỉ chấp nhận các phiên bản phát hành ổn định không mang hậu tố `-SNAPSHOT` và áp dụng chính sách bất biến: một tọa độ GAV đã publish không thể bị thay đổi hay ghi đè."
+          - id: "B"
+            answer: "Dùng `-SNAPSHOT` rồi thay binary dưới cùng GAV mỗi lần."
+            explanation: "Sai. Phiên bản `-SNAPSHOT` chỉ dành cho snapshot repository nội bộ hoặc tạm thời; Maven Central từ chối phát hành artifact có phiên bản `-SNAPSHOT`."
+          - id: "C"
+            answer: "Dùng version cố định và ghi đè khi sửa lỗi nhỏ."
+            explanation: "Sai. Không thể ghi đè binary của một phiên bản đã phát hành lên Maven Central; sửa lỗi nhỏ vẫn phải tăng phiên bản mới."
+          - id: "D"
+            answer: "Dùng tag Git thay cho trường version trong POM."
+            explanation: "Sai. Trường `version` trong POM là phần bắt buộc của tọa độ GAV; tag Git chỉ là tham chiếu trong hệ thống quản lý mã nguồn chứ không thay thế được thẻ `version` trong POM."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Đóng gói, Ký Artifact và Tích hợp Maven/Gradle"
+    questions:
+      - index: 0
+        question: "Vì sao thư viện JVM thường phát hành thêm `-sources.jar` và `-javadoc.jar`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để đưa các dependency runtime vào cùng artifact."
+            explanation: "Sai. Các dependency runtime được khai báo trong POM để công cụ build tự tải về, không được đóng gói vào `-sources.jar` hay `-javadoc.jar`."
+          - id: "B"
+            answer: "Để người dùng xem mã nguồn và tài liệu API."
+            explanation: "Đúng. Tệp `-sources.jar` giúp IDE tải mã nguồn để người dùng đọc hoặc debug trực tiếp vào thư viện, còn `-javadoc.jar` cung cấp tài liệu API chuẩn hóa và là yêu cầu bắt buộc khi phát hành lên Maven Central."
+          - id: "C"
+            answer: "Để ghi đè file POM khi consumer resolve GAV."
+            explanation: "Sai. Đây là hai artifact phụ phân biệt bằng `classifier`, hoàn toàn không ghi đè file `.pom` của thư viện."
+          - id: "D"
+            answer: "Để thay thế file JAR nhị phân trên repository."
+            explanation: "Sai. JAR nhị phân chứa bytecode `.class` để chạy ứng dụng, còn `-sources.jar` và `-javadoc.jar` chỉ đi kèm bổ sung chứ không thay thế được JAR chính."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi phát hành artifact lên Maven Central, chữ ký OpenPGP `.asc` dùng để kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Artifact được build từ máy chủ CI mặc định."
+            explanation: "Sai. Chữ ký `.asc` chứng minh bằng mật mã khóa riêng của người ký chứ không cho biết máy chủ CI nào đã chạy lệnh build."
+          - id: "B"
+            answer: "Artifact có quyền truy cập tới registry riêng."
+            explanation: "Sai. Chữ ký OpenPGP là tệp kiểm chứng tính toàn vẹn và nguồn gốc artifact, không phải token cấp quyền truy cập registry."
+          - id: "C"
+            answer: "Artifact đã được quét hết lỗi trong mã nguồn."
+            explanation: "Sai. Ký OpenPGP xác thực tác giả và tính toàn vẹn tệp, không thực hiện phân tích tĩnh hay chứng nhận mã nguồn không có lỗi."
+          - id: "D"
+            answer: "Artifact khớp chữ ký của khóa công khai tin cậy."
+            explanation: "Đúng. Tệp chữ ký rời OpenPGP `.asc` cho phép kiểm tra artifact tải về khớp đúng với chữ ký tạo bởi khóa riêng tương ứng với khóa công khai tin cậy của nhà phát hành, chứng minh tính toàn vẹn và nguồn gốc."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Plugin Maven nào tạo chữ ký `.asc` cho artifact trong bước phát hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`maven-gpg-plugin`."
+            explanation: "Đúng. `maven-gpg-plugin` gọi GnuPG ký toàn bộ các artifact phát hành (JAR chính, POM, `-sources.jar`, `-javadoc.jar`) để sinh các tệp chữ ký `.asc`."
+          - id: "B"
+            answer: "`maven-jar-plugin`."
+            explanation: "Sai. `maven-jar-plugin` chỉ chịu trách nhiệm đóng gói bytecode và tài nguyên thành tệp JAR nhị phân, không tạo chữ ký OpenPGP."
+          - id: "C"
+            answer: "`maven-deploy-plugin`."
+            explanation: "Sai. `maven-deploy-plugin` thực hiện tải artifact lên repository đích, không tự sinh chữ ký OpenPGP `.asc`."
+          - id: "D"
+            answer: "`maven-source-plugin`."
+            explanation: "Sai. `maven-source-plugin` đóng gói mã nguồn thành tệp `-sources.jar`, không làm nhiệm vụ ký số artifact."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với Gradle `maven-publish`, cấu hình nào xác định artifact và metadata để sinh POM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `repositories` trong `publishing` cho artifact."
+            explanation: "Sai. Khối `repositories` bên trong `publishing` chỉ khai báo nơi đích để tải artifact lên, không định nghĩa nội dung artifact hay metadata POM."
+          - id: "B"
+            answer: "Đặt `MavenPublication` trong `publications` cho artifact."
+            explanation: "Đúng. Trong plugin `maven-publish` của Gradle, khối `publications` khai báo `MavenPublication` để chỉ định component cần xuất bản, tọa độ GAV và khối `pom` sinh file POM."
+          - id: "C"
+            answer: "Đặt `signing` trong `dependencies` cho artifact."
+            explanation: "Sai. Khối `signing` nằm ở cấp dự án để ký artifact xuất bản, không đặt trong `dependencies` và không định nghĩa cấu trúc POM."
+          - id: "D"
+            answer: "Đặt `resolutionStrategy` trong `configurations` cho artifact."
+            explanation: "Sai. `resolutionStrategy` trong `configurations` dùng để điều chỉnh cách Gradle phân giải các dependency đầu vào, không liên quan đến khai báo artifact xuất bản."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong Maven, `distributionManagement` khác `repositories` ở vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`distributionManagement` chọn mirror; `repositories` chọn signer."
+            explanation: "Sai. Mirror được cấu hình trong `settings.xml`, còn khóa ký do plugin ký số quản lý; cả hai không phải vai trò của `distributionManagement` và `repositories`."
+          - id: "B"
+            answer: "`distributionManagement` chọn compiler; `repositories` chọn deploy."
+            explanation: "Sai. Trình biên dịch được cấu hình qua `maven-compiler-plugin`, không phải qua `distributionManagement`."
+          - id: "C"
+            answer: "`distributionManagement` chọn đích deploy; `repositories` chọn nguồn resolve."
+            explanation: "Đúng. Trong Maven POM, `distributionManagement` khai báo repository đích để đẩy artifact khi phát hành, còn `repositories` liệt kê các kho từ xa để Maven tìm và tải dependency."
+          - id: "D"
+            answer: "`distributionManagement` chọn version; `repositories` chọn namespace."
+            explanation: "Sai. Phiên bản nằm ở thẻ `<version>` và namespace ở `<groupId>`, không phải chức năng phân biệt giữa `distributionManagement` và `repositories`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Checksum của artifact khớp nhưng chưa xác minh chữ ký với khóa tin cậy. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Artifact do đúng publisher tạo ra và không bị sửa đổi."
+            explanation: "Sai. Checksum chỉ kiểm tra tệp khớp với mã băm tải kèm; nếu không xác minh chữ ký PGP bằng khóa công khai tin cậy thì chưa chứng minh được ai là người tạo ra artifact."
+          - id: "B"
+            answer: "Artifact đã qua kiểm tra lỗ hổng bảo mật của Central."
+            explanation: "Sai. Khớp mã băm hoàn toàn không đồng nghĩa artifact đã trải qua quá trình quét lỗ hổng bảo mật."
+          - id: "C"
+            answer: "Artifact khớp đúng mã nguồn tại commit được gắn tag release."
+            explanation: "Sai. Checksum chỉ khớp với tệp nhị phân hiện tại, tự thân không đối chiếu hay bảo đảm tệp đó được build từ đúng commit gắn tag release."
+          - id: "D"
+            answer: "Toàn vẹn tệp khớp mã băm nhưng chưa chứng minh được người ký."
+            explanation: "Đúng. Khớp checksum xác nhận tính toàn vẹn của tệp so với giá trị băm đi kèm, nhưng thiếu bước xác minh chữ ký OpenPGP với khóa công khai tin cậy thì chưa chứng thực được danh tính người ký phát hành."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Phát hành qua CI/CD và Kiểm chứng bản phát hành"
+    questions:
+      - index: 0
+        question: "Pipeline CI nên quản lý token phát hành và khóa ký thư viện như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Commit chúng vào POM của nhánh release để audit."
+            explanation: "Sai. Commit token phát hành và khóa riêng vào POM hoặc Git sẽ làm lộ bí mật vĩnh viễn cho mọi người có quyền đọc mã nguồn."
+          - id: "B"
+            answer: "Cấp qua secret store, giới hạn quyền và tránh ghi log."
+            explanation: "Đúng. Token Central Portal, khóa riêng OpenPGP và passphrase phải được lưu trong secret store của CI/CD, giới hạn chỉ cấp cho job hoặc nhánh phát hành được bảo vệ và che khỏi nhật ký build."
+          - id: "C"
+            answer: "Đặt chúng vào cache build để job khác tái sử dụng."
+            explanation: "Sai. Cache build thường dùng chung giữa các lần chạy hoặc nhánh khác nhau và không được bảo vệ chặt chẽ như secret store, dễ làm rò rỉ khóa ký và token."
+          - id: "D"
+            answer: "Nhúng chúng vào artifact để kiểm tra sau khi release."
+            explanation: "Sai. Nhúng token hoặc khóa riêng vào artifact phân phối công khai sẽ phát tán thẳng bí mật ra bên ngoài."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Bundle đã upload lên Central Portal nhưng người dùng chưa tìm được bản phát hành. Nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Version trong dự án tiêu thụ đã đổi theo tag Git mới chưa."
+            explanation: "Sai. Người dùng chỉ có thể tìm và tải artifact sau khi bản phát hành thực sự được publish lên Central, không phụ thuộc việc dự án tiêu thụ đã có tag Git hay chưa."
+          - id: "B"
+            answer: "Deployment đã qua validation và được publish chưa."
+            explanation: "Đúng. Trên Central Portal, sau khi upload bundle cần kiểm tra trạng thái deployment đã vượt qua các bước validation (POM, checksum, chữ ký, sources, javadoc) và đã chuyển sang trạng thái published hay chưa."
+          - id: "C"
+            answer: "Maven Wrapper đã tải artifact vào cache hay chưa."
+            explanation: "Sai. Maven Wrapper chỉ tải phiên bản Maven về máy local để chạy build, không ảnh hưởng tới việc bản phát hành đã hiển thị trên Maven Central hay chưa."
+          - id: "D"
+            answer: "Plugin compiler đã tạo timestamp mới hay chưa."
+            explanation: "Sai. Plugin compiler biên dịch mã nguồn thành bytecode, không quyết định trạng thái kiểm duyệt và xuất bản trên Central Portal."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một phiên bản `1.4.0` đã được phát hành lên Maven Central. Khi phải sửa mã, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng phiên bản rồi phát hành artifact mới."
+            explanation: "Đúng. Vì các bản phát hành trên Maven Central là bất biến và có thể đã được nhiều consumer cùng mirror lưu cache, mọi bản sửa mã sau khi `1.4.0` đã publish bắt buộc phải tăng phiên bản (ví dụ `1.4.1`) và phát hành artifact mới."
+          - id: "B"
+            answer: "Ghi đè cùng GAV bằng artifact đã sửa trong CI."
+            explanation: "Sai. Maven Central chặn ghi đè GAV đã xuất bản; dù có cố upload lại từ CI hệ thống vẫn từ chối deployment."
+          - id: "C"
+            answer: "Đổi timestamp rồi giữ nguyên GAV cũ."
+            explanation: "Sai. Đổi timestamp không làm thay đổi GAV phát hành ổn định và vẫn vi phạm tính bất biến của tọa độ `1.4.0`."
+          - id: "D"
+            answer: "Xóa checksum rồi upload lại cùng GAV."
+            explanation: "Sai. Xóa checksum và upload lại cùng GAV không qua được kiểm tra của Central và vẫn bị từ chối vì `1.4.0` đã tồn tại."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Pipeline bị timeout sau khi gửi bản phát hành. Trước khi retry nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự tăng version và đăng bản mới ngay từ CI."
+            explanation: "Sai. Vội vàng tăng version và phát hành bản mới khi bản cũ có thể đã được Central tiếp nhận hoặc publish sẽ tạo ra phiên bản nhảy cóc gây nhầm lẫn."
+          - id: "B"
+            answer: "Xóa cache local rồi chạy lại bước upload."
+            explanation: "Sai. Xóa cache local không giải quyết trạng thái phía máy chủ Central Portal và có thể dẫn tới việc gửi trùng deployment gây lỗi."
+          - id: "C"
+            answer: "Gửi lại cùng GAV mà không kiểm tra trạng thái ở Central."
+            explanation: "Sai. Gửi lại mù quáng cùng GAV khi chưa biết yêu cầu trước đã thành công ở phía server hay chưa dễ gây lỗi trùng deployment hoặc sai trạng thái."
+          - id: "D"
+            answer: "Tra trạng thái deployment để biết đã publish chưa."
+            explanation: "Đúng. Khi pipeline bị timeout sau khi gửi bản phát hành, bước an toàn là truy vấn lại trạng thái deployment trên Central Portal để xác định bundle đã vào hàng đợi kiểm duyệt hoặc publish hay chưa trước khi thử lại."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Sau khi publish, cách nào kiểm tra thư viện thật sự dùng được từ Maven Central?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem log upload trả mã thoát thành công trên CI."
+            explanation: "Sai. Mã thoát thành công ở bước upload trên CI chỉ xác nhận bundle đã gửi lên hoặc bắt đầu xuất bản, chưa kiểm chứng artifact đã đồng bộ đầy đủ và consumer tải về dùng được."
+          - id: "B"
+            answer: "Kiểm tra file JAR đã được tạo trong workspace."
+            explanation: "Sai. Tệp JAR trong workspace là sản phẩm build cục bộ, không chứng minh artifact đã tồn tại và tải được từ Maven Central."
+          - id: "C"
+            answer: "Resolve GAV từ môi trường sạch, xem POM và chữ ký."
+            explanation: "Đúng. Cách kiểm chứng thực chất nhất là chạy một dự án hoặc môi trường sạch không dùng cache cũ để resolve trực tiếp GAV từ Maven Central, đồng thời kiểm tra file `.pom` và xác minh chữ ký `.asc` tải về."
+          - id: "D"
+            answer: "Đối chiếu tag Git với giá trị version của CI."
+            explanation: "Sai. Đối chiếu tag Git với biến version trên CI chỉ kiểm tra tính khớp tên nhãn chứ không xác nhận artifact trên Maven Central đã sẵn sàng cho người dùng."
+        correctAnswerId: "C"

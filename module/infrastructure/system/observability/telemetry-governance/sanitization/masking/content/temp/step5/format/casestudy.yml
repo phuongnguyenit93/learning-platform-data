@@ -1,0 +1,1376 @@
+caseStudy:
+- groupID: 1
+  groupName: Nhận diện, Phân loại Trường Nhạy cảm và Kiểm kê Bề mặt Rò rỉ Telemetry
+  cases:
+  - index: 0
+    situation: Một ứng dụng thanh toán ghi đầy đủ số thẻ trong log lỗi xác thực giao dịch, nhưng đội hỗ trợ chỉ cần mã giao dịch và loại lỗi để điều tra; nhóm kỹ thuật cần xác định trường phải che và thông tin tối thiểu được phép giữ.
+    resolve: "Phân loại PAN (Primary Account Number) là dữ liệu PCI/bí mật tài chính phải redaction hoặc thay bằng chuỗi che hoàn toàn tại nguồn và Collector; chỉ giữ mã giao dịch tổng quát (transaction_id không chứa thông tin thẻ), error_code và thông điệp lỗi chuẩn hóa cho đội hỗ trợ. Áp dụng khi hệ thống cần điều tra giao dịch thất bại mà không cần đối chiếu trực tiếp số thẻ."
+    knowledge: "Nguyên tắc tối thiểu hóa dữ liệu và phân tách thuộc tính vận hành khỏi định danh tài chính: giữ khóa điều tra phi nhạy cảm giúp sửa lỗi mà không mở rộng phạm vi tuân thủ PCI-DSS sang hạ tầng logging."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một dịch vụ đăng nhập gửi Authorization header vào span attribute qua instrumentation tự động, trong khi bộ lọc hiện chỉ xử lý log ứng dụng; đội bảo mật cần kiểm kê vị trí token có thể xuất hiện trên các tín hiệu.
+    resolve: "Kiểm kê toàn bộ bề mặt thu thập gồm HTTP headers, span attributes, log body và biến môi trường; tắt thu thập mặc định header nhạy cảm tại OTel SDK (cấu hình captured request headers allowlist) kết hợp redactionprocessor/transform trên pipeline traces và logs. Áp dụng trước khi mở rộng auto-instrumentation ra môi trường production."
+    knowledge: "Bề mặt rò rỉ telemetry mang tính đa tín hiệu; cấu hình auto-instrumentation mặc định thường thu quá mức ở lớp SDK trước khi dữ liệu chạm tới bộ lọc ở logs."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Nền tảng giao hàng gắn email người nhận làm metric label để tìm lỗi theo khách hàng, nhưng metric được lưu lâu và chia cho nhiều nhóm; đội SRE cần đánh giá cách loại định danh mà vẫn đo được tỷ lệ lỗi theo dịch vụ.
+    resolve: "Loại bỏ hoàn toàn email khỏi metric labels để ngăn lộ PII dài hạn và phình cardinality; thay bằng nhóm phân loại phi định danh như service_name, error_type, route_template hoặc tenant_tier, còn đối chiếu theo khách hàng chỉ thực hiện có kiểm soát trên logs/traces đã pseudonymize. Áp dụng cho mọi metric xuất vào kho TSDB lưu trữ dài ngày."
+    knowledge: "Metric labels được lập chỉ mục toàn cục, chia sẻ rộng và giữ lâu trong TSDB; đặt PII trực tiếp vào label vừa vi phạm quyền riêng tư vừa phá hủy hiệu năng chuỗi thời gian."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một bệnh viện thu traces của API đặt lịch khám, đường dẫn URL chứa mã hồ sơ bệnh nhân dù không có tên người bệnh; nhóm compliance cần phân loại rủi ro nhận diện gián tiếp trước khi quyết định masking.
+    resolve: "Phân loại patient_id trong URL là định danh gián tiếp mức nhạy cảm cao (PHI) vì có thể truy ngược danh tính qua hệ thống bệnh viện; cấu hình chuẩn hóa route template ở lớp instrumentation (ví dụ /appointments/{id}) và dùng regex/OTTL trên Collector để che phần tham số đường dẫn trong traces. Áp dụng cho mọi ứng dụng y tế hoặc ngành chịu điều chỉnh bảo vệ dữ liệu sức khỏe."
+    knowledge: "Dữ liệu không chứa tên thật vẫn là PII/PHI khi kết hợp với kho danh mục nội bộ để tái nhận diện cá nhân đơn lẻ (singling out)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Ứng dụng ngân hàng ghi request body vào log khi xác thực thất bại, một số payload chứa tài khoản và số điện thoại lồng nhiều cấp JSON; nhóm phát triển cần xác định phạm vi che dữ liệu bên trong trường cấu trúc.
+    resolve: "Không ghi nguyên văn request body khi xác thực lỗi; nếu bắt buộc giữ một phần để chẩn đoán schema, áp dụng parser cấu trúc (JSON path/OTTL parse_json kết hợp đệ quy hoặc deny/allowlist từng trường lồng nhau) tại ứng dụng hoặc Collector để redaction account và phone ở mọi độ sâu. Áp dụng cho API nhận payload JSON phân cấp."
+    knowledge: "Bộ lọc nông theo tên thuộc tính cấp một dễ bỏ sót dữ liệu nhạy cảm ẩn trong JSON lồng nhau hoặc chuỗi payload nguyên khối."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một cửa hàng trực tuyến muốn giữ bốn chữ số cuối của mã tham chiếu để hỗ trợ khách hàng, nhưng cùng mã này cũng có thể chứa thông tin bảo mật theo hợp đồng; nhóm governance cần đánh giá quy tắc che theo loại trường.
+    resolve: "Tách riêng trường hỗ trợ khách hàng với mã có giá trị bí mật; nếu mã tham chiếu đồng thời mang thông tin bảo mật theo hợp đồng, áp dụng redaction hoàn toàn thay vì giữ 4 ký tự cuối hoặc thay bằng mã phụ tách biệt sinh ra chỉ để hiển thị hỗ trợ. Áp dụng khi giá trị nguồn đa nghĩa hoặc chịu ràng buộc hợp đồng nghiêm ngặt."
+    knowledge: "Masking một phần chỉ an toàn khi phần giữ lại không thể thu hẹp không gian tìm kiếm hoặc làm lộ tiền tố/hậu tố có giá trị xác thực."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Hệ thống tuyển dụng ghi tên ứng viên trong exception message từ thư viện, trong khi mọi trường structured log khác đã được redaction; nhóm DevSecOps cần tìm các đường rò dữ liệu trong thông điệp tự do.
+    resolve: "Cấu hình sanitizer cho thông điệp tự do và exception message ngay tại logger/SDK bằng pattern nhận diện PII hoặc ép lỗi nghiệp vụ chỉ xuất mã lỗi và ngữ cảnh đã kiểm soát; bổ sung transform replace_pattern tại Collector như lớp phòng thủ thứ hai. Áp dụng cho hệ thống tích hợp thư viện bên thứ ba có thói quen nhúng dữ liệu đầu vào vào exception."
+    knowledge: "Thông điệp lỗi dạng tự do (unstructured string) là kênh rò rỉ phổ biến nhất khiến cấu trúc trường hóa ở lớp trên trở nên vô hiệu một phần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một công ty dùng OpenTelemetry Collector thu log, trace và metric, nhưng quy tắc chỉ được bật trên pipeline traces; nhóm vận hành cần xác định những tín hiệu và điểm xuất dữ liệu còn thiếu kiểm soát.
+    resolve: "Thiết lập ma trận kiểm soát theo từng loại tín hiệu (traces, logs, metrics, profiles) và cấu hình chung các processor sanitization vào mọi pipeline trong OpenTelemetry Collector, kèm bước kiểm tra cấu hình tự động trong CI để cấm pipeline xuất ra ngoài thiếu processor bắt buộc. Áp dụng khi vận hành Collector đa tín hiệu."
+    knowledge: "Bảo vệ chỉ trên một pipeline tạo ra lỗ hổng bất đối xứng: cùng một thuộc tính có thể lọt qua tín hiệu chưa được áp chính sách."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: 'Một ứng dụng có hai exporter trong Collector: một gửi về kho nội bộ và một gửi đến nhà cung cấp APM, nhưng chỉ nhánh nội bộ áp transform masking; đội bảo mật cần đối chiếu luồng dữ liệu trước từng exporter.'
+    resolve: "Đưa các processor masking/redaction vào đoạn pipeline chung trước điểm phân nhánh tới exporter, hoặc bắt buộc áp bộ processor nghiêm ngặt hơn cho nhánh gửi ra bên thứ ba (APM ngoài). Áp dụng khi hạ tầng đồng thời xuất telemetry về kho nội bộ và nhà cung cấp ngoài."
+    knowledge: "Biến đổi dữ liệu nhạy cảm phải hoàn tất trước ranh giới tin cậy (trust boundary); lọc chỉ trên một nhánh exporter làm rò nguyên bản sang đích còn lại."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Nhóm hỗ trợ muốn tìm request theo user_id, nhưng chính sách mới yêu cầu không xuất ID trực tiếp ra nền tảng observability; đội kiến trúc cần đánh giá khóa tương quan thay thế mà không lộ danh tính.
+    resolve: "Thay user_id thô bằng mã tương quan giả danh tính ổn định bằng HMAC-SHA256 dùng khóa bí mật tập trung (hoặc correlation_id ngẫu nhiên theo phiên/request không ánh xạ trực tiếp nếu không cần gom theo người dùng dài hạn), đồng thời tách quyền truy cập khóa đối chiếu. Áp dụng khi hỗ trợ cần gom các request của cùng người dùng mà không lộ ID thật."
+    knowledge: "Pseudonymization có khóa bí mật giữ được khả năng liên kết sự kiện trong điều tra nhưng ngăn người xem telemetry suy ngược danh tính gốc."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một dịch vụ thanh toán gắn customer_email vào cả resource attribute và span attribute, nhưng bộ lọc chỉ xóa trường trên span; nhóm kỹ thuật cần xác định độ bao phủ của các cấp thuộc tính telemetry.
+    resolve: "Áp dụng bộ lọc OTTL/redaction trên cả `resource.attributes` và `span.attributes`/`log.attributes`/`scope.attributes` trong Collector, đồng thời cấm đặt PII vào resource attributes ngay từ cấu hình SDK. Áp dụng cho mọi dữ liệu telemetry tuân chuẩn mô hình dữ liệu OpenTelemetry."
+    knowledge: "Mô hình OpenTelemetry tách biệt thuộc tính ở mức Resource, Scope và Signal item; bỏ sót một cấp khiến dữ liệu nhạy cảm lặp lại ở cấp khác thoát kiểm soát."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Doanh nghiệp dùng metadata Kubernetes để enrich mọi log, annotation của pod đôi khi chứa chuỗi cấu hình có mật khẩu; nhóm nền tảng cần đánh giá những trường có thể xuất hiện sau bước bổ sung ngữ cảnh.
+    resolve: "Hạn chế k8sattributes/resourcedetection processor chỉ lấy allowlist metadata cần thiết (như namespace, pod, deployment, container) thay vì nạp toàn bộ pod annotations, đồng thời đặt processor masking chạy sau bước enrichment. Áp dụng trên các cụm Kubernetes có annotation tự do từ nhiều nhóm."
+    knowledge: "Bước bổ sung ngữ cảnh hạ tầng (enrichment) có thể du nhập bí mật từ ngoài ứng dụng vào telemetry sau khi ứng dụng đã tự làm sạch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Ứng dụng IoT đặt địa chỉ MAC thiết bị trong metric label, công ty cho rằng đây là dữ liệu thiết bị không liên quan cá nhân dù mỗi thiết bị được gán cho một nhân viên; đội governance cần đánh giá khả năng liên kết.
+    resolve: "Phân loại địa chỉ MAC gắn thiết bị cá nhân của nhân viên là định danh cá nhân gián tiếp; loại bỏ MAC khỏi metric labels và nếu cần theo dõi lỗi phần cứng theo nhóm thì thay bằng model thiết bị, phiên bản firmware hoặc mã băm có kiểm soát ở log điều tra. Áp dụng cho hệ thống IoT nội bộ hoặc thiết bị cấp phát riêng."
+    knowledge: "Tính nhạy cảm phụ thuộc vào khả năng liên kết tới cá nhân trong bối cảnh thực tế chứ không chỉ dựa vào nhãn bề mặt của thuộc tính."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một dịch vụ giao dịch lưu session_id trong trace để hỗ trợ debug, nhưng session_id còn có thể được dùng để xác thực nếu lộ ra ngoài; nhóm bảo mật cần phân biệt định danh tương quan với bí mật có giá trị truy cập.
+    resolve: "Phân loại session_id là credential/token truy cập mức tối mật phải redaction hoàn toàn ở nguồn và Collector; thay thế phục vụ debug bằng một session_trace_hash hoặc request_id sinh độc lập không thể dùng để mạo danh phiên. Áp dụng cho mọi dịch vụ web/API có quản lý phiên."
+    knowledge: "Cần phân biệt rạch ròi giữa khóa tương quan chỉ dùng đọc dấu vết và bearer token có khả năng chiếm quyền truy cập nếu rò rỉ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Nền tảng SaaS ghi số tài khoản ngân hàng dạng chuỗi trong message và dạng số ở trường metadata, quy tắc che chỉ nhận một định dạng; đội kỹ thuật cần xác định kiểm thử với các biểu diễn dữ liệu khác nhau.
+    resolve: "Chuẩn hóa quy tắc phát hiện theo cả kiểu dữ liệu (string, int64) và mẫu giá trị ở OTTL (chuyển kiểu hoặc kiểm tra cả hai nhánh thuộc tính), đồng thời yêu cầu ứng dụng thống nhất biểu diễn số tài khoản dạng chuỗi trước khi áp pattern masking. Áp dụng khi trường nhạy cảm xuất hiện không đồng nhất giữa text message và metadata có kiểu."
+    knowledge: "Sanitization dễ bị vượt qua khi cùng một thực thể dữ liệu thay đổi kiểu lưu trữ hoặc định dạng tuần tự hóa giữa các tầng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một hệ thống bán vé thu logs từ ứng dụng Java và proxy Nginx, ứng dụng đã che query string nhưng access log của proxy vẫn ghi nguyên mã đặt chỗ; nhóm vận hành cần kiểm kê các nguồn logging không do ứng dụng quản lý.
+    resolve: "Kiểm kê toàn bộ hạ tầng logging ngoài ứng dụng gồm reverse proxy, API gateway, ingress controller và load balancer; chuẩn hóa log format tại Nginx để cắt hoặc mask query string/path chứa mã đặt chỗ trước khi ghi ra đĩa và đẩy vào cùng Collector sanitization pipeline. Áp dụng trong kiến trúc có nhiều lớp proxy trước dịch vụ Java."
+    knowledge: "Chính sách che ở ứng dụng không bảo vệ được bản sao thô do các thành phần biên mạng ghi lại độc lập ở lớp phía trước."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một SDK APM tự ghi statement SQL và các tham số truy vấn vào span khi xảy ra truy vấn chậm, đôi khi chứa email khách hàng; đội SRE cần đánh giá mức chi tiết truy vấn có thể giữ để chẩn đoán hiệu năng.
+    resolve: "Bật chế độ SQL statement sanitization/obfuscation mặc định trên OTel Java Agent/SDK (loại bỏ literal và bind parameters, chỉ giữ câu lệnh tham số hóa dạng `?`) kết hợp processor kiểm tra lại thuộc tính `db.statement` trên Collector trước khi lưu. Áp dụng cho mọi dịch vụ sử dụng JDBC/ORM có bật trace SQL."
+    knowledge: "Câu lệnh truy vấn có giá trị tham số trực tiếp thường phản ánh nguyên vẹn dữ liệu nghiệp vụ và PII vào span của APM."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Một ứng dụng y tế xuất file crash dump có dữ liệu bộ nhớ chứa hồ sơ bệnh nhân, nhưng chính sách che chỉ áp trên logs/traces định dạng văn bản; nhóm bảo mật cần nhận diện tài sản chẩn đoán nằm ngoài pipeline.
+    resolve: "Loại crash dump và memory snapshot khỏi luồng thu thập telemetry thông thường; cấu hình tắt core dump trên node production nếu không cần, hoặc lưu cô lập trong kho mã hóa có quyền truy cập tối thiểu, TTL ngắn và không đẩy sang nền tảng observability. Áp dụng cho hệ thống xử lý dữ liệu nhạy cảm cao như y tế, tài chính."
+    knowledge: "Tài sản chẩn đoán nhị phân như heap/core dump chứa toàn bộ trạng thái bộ nhớ không thể xử lý bằng bộ lọc văn bản thông thường."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Doanh nghiệp dùng trace baggage để truyền context giữa các dịch vụ, một nhóm thêm số điện thoại vào baggage để hỗ trợ khách hàng; đội kiến trúc cần xác định nơi thông tin đó được sao chép sang spans và logs.
+    resolve: "Ban hành chính sách cấm đưa PII vào W3C Trace Baggage ở lớp SDK/API gateway và áp filter loại bỏ hoặc xác thực allowlist baggage keys tại biên Collector/service mesh trước khi bridge baggage sang span attributes hoặc MDC logs. Áp dụng trong hệ thống microservice truyền context phân tán."
+    knowledge: "Baggage lan truyền ngầm qua ranh giới nhiều dịch vụ, khuếch đại một trường bị thêm sai thành rò rỉ đồng loạt trên toàn bộ hệ thống."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Một hệ thống đa tenant có tenant_id ổn định trong mọi metric, nhưng một số tenant là hộ kinh doanh cá nhân dễ nhận diện qua mã này; nhóm compliance cần phân loại trường theo bối cảnh sử dụng.
+    resolve: "Xác định tenant_id có kích thước 1 cá nhân/hộ kinh doanh là định danh gián tiếp theo bối cảnh; không đưa tenant_id vào metric chia sẻ công khai, giữ phân tích theo tier/region trong metrics và chỉ dùng mã giả danh theo chính sách quyền riêng tư ở traces nội bộ. Áp dụng cho SaaS có tập khách hàng cá thể hoặc quy mô nhỏ."
+    knowledge: "Cùng một tên trường có thể vô hại với khách hàng doanh nghiệp lớn nhưng trở thành định danh cá nhân khi nhóm đối tượng đủ nhỏ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Nền tảng học trực tuyến gửi tên lớp và mã học sinh vào telemetry đánh giá độ trễ, nhóm sản phẩm muốn giữ khả năng phân tích theo lớp mà không truy vết từng học sinh; đội dữ liệu cần xác định mức chi tiết cần thiết.
+    resolve: "Giữ `class_id` hoặc nhóm khóa học làm thuộc tính tổng hợp trong telemetry đánh giá độ trễ, đồng thời xóa hoặc băm tách biệt `student_id` tại nguồn để ngăn truy vết từng học sinh khi không cần điều tra sự cố cá nhân. Áp dụng cho dữ liệu phân tích hiệu năng theo nhóm."
+    knowledge: "Tổng hợp ở độ chi tiết cấp nhóm bảo toàn giá trị phân tích SLO/hiệu năng trong khi cắt đứt khả năng theo dõi hành vi từng cá nhân."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Ứng dụng chatbot ghi prompt của người dùng vào span event để điều tra lỗi mô hình, nhưng prompt có thể chứa địa chỉ, bệnh lý hoặc bí mật khách hàng; nhóm bảo mật cần đánh giá nội dung tự do khó dự đoán.
+    resolve: "Không ghi nội dung prompt thô của người dùng vào span events trong nền tảng observability; chỉ xuất metadata vận hành như prompt_length, token_count, model_version, safety_flag và request_id, hoặc áp mô hình DLP/NER chuyên dụng trước khi lưu ở kho riêng có kiểm soát chặt. Áp dụng cho ứng dụng AI/LLM xử lý văn bản tự do."
+    knowledge: "Văn bản tự nhiên do người dùng nhập có tính bất định cao khiến regex cố định luôn có tỷ lệ bỏ sót đáng kể."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: Một API đặt hàng nhận header do đối tác tự đặt, một số header mới chứa token chưa nằm trong danh sách nhạy cảm; nhóm DevSecOps cần thiết kế cách phát hiện dữ liệu mới khi hợp đồng tích hợp thay đổi.
+    resolve: "Chuyển cơ chế ghi nhận HTTP headers từ blocklist sang allowlist chặt chẽ trên API gateway và OTel SDK (chỉ ghi header kỹ thuật đã duyệt như content-type, user-agent chuẩn hóa), đồng thời giám sát schema drift để phát hiện header mới từ đối tác. Áp dụng cho API tích hợp bên ngoài thường xuyên thay đổi header."
+    knowledge: "Danh sách cấm (blocklist) luôn chậm một bước so với thay đổi hợp đồng tích hợp; allowlist giúp mặc định an toàn với thuộc tính chưa biết."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Một nền tảng thương mại sử dụng metric exemplar trỏ tới trace_id, nhưng trace liên kết vẫn giữ email ở attribute; đội SRE cần đánh giá rủi ro liên kết chéo dù bản thân metric đã bỏ nhãn nhạy cảm.
+    resolve: "Áp dụng đồng bộ chính sách sanitization cho traces trước khi chúng được lưu trữ để tránh exemplar trở thành cầu nối dẫn tới PII; nếu trace vẫn cần chứa trường nhạy cảm cho điều tra đặc biệt thì cô lập kho trace theo RBAC nghiêm ngặt và không phát trace_id làm exemplar ra dashboard phổ thông. Áp dụng khi kết hợp metrics exemplar với tracing."
+    knowledge: "Tương quan chéo giữa các tín hiệu đồng nghĩa mức độ lộ lọt tổng thể của hệ thống bị quyết định bởi tín hiệu có kiểm soát yếu nhất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 24
+    situation: Nhà cung cấp phần mềm thu telemetry từ khách thuộc nhiều quốc gia, cùng một trường location có thể là vị trí máy chủ hoặc địa chỉ nhà riêng; nhóm governance cần xác định cách phân loại theo nguồn và ý nghĩa thực.
+    resolve: "Phân tách ngữ nghĩa trường theo nguồn phát thành hai thuộc tính rõ ràng như `server.region` và `client.geo_bucket` (làm tròn thô hoặc cấp tỉnh/thành), tránh dùng chung tên trường `location` gây áp nhầm hoặc bỏ sót quy tắc masking. Áp dụng cho hệ thống đa vùng thu thập vị trí từ cả hạ tầng và người dùng cuối."
+    knowledge: "Phân loại dữ liệu phải gắn liền với nguồn gốc và ngữ cảnh sử dụng thay vì chỉ dựa trên tên thuộc tính chung chung."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 25
+    situation: Đội phát triển ghi toàn bộ cookie vào log để xác định client bị mất phiên, nhưng cookie bao gồm nhiều giá trị không cần thiết và token đăng nhập; nhóm bảo mật cần xác định mức thông tin có thể giữ để điều tra.
+    resolve: "Loại bỏ hoàn toàn giá trị header `Cookie` và `Set-Cookie` khỏi logs; nếu cần chẩn đoán mất phiên, chỉ trích xuất trạng thái có/không hiện diện cookie hoặc băm một chiều (HMAC) mã phiên không chứa token thật ngay tại ứng dụng. Áp dụng cho dịch vụ web gặp lỗi quản lý phiên."
+    knowledge: "Cookie chứa đồng thời metadata vô hại và credential phiên; ghi nguyên chuỗi cookie đồng nghĩa phát tán khóa truy cập trực tiếp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 26
+    situation: Một công ty áp masking toàn bộ địa chỉ IP nguồn trong access log, sau sự cố tấn công không thể phân biệt dải mạng gây lưu lượng bất thường; nhóm kiến trúc cần cân đối bảo vệ định danh và điều tra bảo mật.
+    resolve: "Thay vì xóa trắng toàn bộ IP trong access log, áp dụng chuẩn hóa cắt prefix subnet (ví dụ IPv4 `/24`, IPv6 `/48`) hoặc băm HMAC theo cửa sổ thời gian để vừa loại khả năng chỉ đích danh cá nhân vừa giữ tín hiệu phát hiện cụm IP bất thường cho an ninh. Áp dụng khi cân bằng quyền riêng tư và giám sát chống tấn công."
+    knowledge: "Sanitization hiệu quả là tối ưu hóa sự đánh đổi giữa rủi ro nhận diện và độ hữu dụng phân tích bằng kỹ thuật tổng quát hóa có mức độ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 27
+    situation: Ứng dụng quản lý nhân sự gắn employee_id vào tên metric để dễ tìm, bộ xử lý chỉ che label values nên tên chuỗi vẫn lộ định danh; nhóm SRE cần xem xét mọi vị trí có thể mã hóa dữ liệu trong telemetry.
+    resolve: "Chuẩn hóa tên metric theo danh mục tĩnh không chứa biến động dữ liệu nghiệp vụ (đặt phân loại vào thuộc tính hợp lệ thay vì ghép vào metric name), đồng thời bổ sung quy tắc relabel/drop tại Collector hoặc Prometheus để từ chối metric có tên chứa định danh bất thường. Áp dụng khi kiểm tra nguồn phát metric tùy biến."
+    knowledge: "Dữ liệu nhạy cảm có thể bị mã hóa vào ngay tên metric hoặc tên trường chứ không chỉ nằm ở phần giá trị."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 2
+  groupName: Kỹ thuật Masking, Redaction, Hashing, Tokenization và Nguy cơ Tái nhận diện
+  cases:
+  - index: 0
+    situation: Một hệ thống ghi thẻ tín dụng dưới dạng có khoảng trắng, dấu gạch và chuỗi chữ số liên tiếp, quy tắc mẫu chỉ nhận dạng một cách viết; nhóm QA cần xác định bộ trường hợp kiểm thử bao phủ biến thể hợp lệ.
+    resolve: "Xây dựng bộ test bao phủ mọi biến thể định dạng thẻ gồm chuỗi 13–19 chữ số liền, phân cách khoảng trắng hoặc dấu gạch ngang, kèm kiểm tra Luhn ở lớp ứng dụng/DLP (nếu bộ lọc hỗ trợ) trước khi thay thế bằng chuỗi mask cố định. Áp dụng cho dịch vụ xử lý chuỗi thanh toán có chuẩn nhập liệu đa dạng."
+    knowledge: "Quy tắc nhận diện mẫu nhạy cảm phải chuẩn hóa hoặc mô hình hóa mọi biến thể biểu diễn hợp lệ và kiểm chứng tính đúng cấu trúc để giảm cả âm tính giả lẫn dương tính giả."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một dịch vụ thanh toán dùng HMAC cho mã khách để giữ khả năng tìm theo cùng định danh, nhưng nhiều nhóm dùng khóa khác nhau khiến trace giữa các hệ thống không còn nối được; nhóm kiến trúc cần đánh giá quản lý khóa và phạm vi tương quan.
+    resolve: "Cung cấp khóa HMAC dùng chung theo ranh giới hệ thống được phép tương quan thông qua dịch vụ quản lý bí mật tập trung (Vault/KMS) và phân phối đồng bộ tới các Collector/service cần nối trace, kèm phân quyền tách biệt để chỉ dịch vụ xử lý mới đọc được khóa. Áp dụng khi nhiều microservice cần nối dấu vết bằng pseudonym nhất quán."
+    knowledge: "Khả năng tương quan xuyên dịch vụ bằng hàm băm có khóa phụ thuộc trực tiếp vào tính thống nhất của khóa trên toàn phạm vi điều tra."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một công ty chọn băm SHA trực tiếp email trước khi xuất log, nhưng địa chỉ email thường gặp có thể bị dò từ từ điển; nhóm bảo mật cần đánh giá khả năng tái nhận diện của dữ liệu sau biến đổi.
+    resolve: "Loại bỏ SHA trần (unsalted hash) với các trường có không gian giá trị hữu hạn hoặc đoán được như email, số điện thoại; chuyển sang HMAC-SHA256 dùng khóa bí mật đủ entropy lưu an toàn và thực hiện cơ chế xoay khóa định kỳ. Áp dụng cho mọi bài toán pseudonymization trên dữ liệu định danh phổ biến."
+    knowledge: "Hàm băm mật mã không có khóa bí mật luôn dễ bị tấn công từ điển và bảng cầu vồng (rainbow table) với dữ liệu đầu vào có cấu trúc chuẩn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Ứng dụng xử lý giao dịch dùng tokenization để thay số tài khoản trong log, kho ánh xạ token được mở quyền rộng cho cả đội SRE; nhóm governance cần xác định giới hạn truy cập tách biệt giữa dữ liệu quan sát và dữ liệu đối chiếu.
+    resolve: "Tách biệt rành mạch quyền hạn giữa kho observability và dịch vụ token vault: cấp quyền đọc telemetry đã tokenize cho SRE phục vụ debug, còn quyền detokenize qua vault chỉ mở cho tài khoản an ninh/tuân thủ theo quy trình phê duyệt có audit log. Áp dụng khi dùng tokenization thay thế giá trị nhạy cảm."
+    knowledge: "Tokenization chỉ mang lại giá trị bảo mật khi quyền xem dữ liệu đã thay thế được cách ly hoàn toàn khỏi quyền truy cập bảng ánh xạ giải mã."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một trung tâm hỗ trợ muốn hiển thị ba ký tự đầu của số điện thoại để phân nhóm nhà mạng, nhưng ký tự cùng vùng nhỏ và thời điểm giao dịch có thể nhận diện người dùng; nhóm privacy cần đánh giá nguy cơ tái nhận diện.
+    resolve: "Xóa toàn bộ chữ số điện thoại hoặc thay bằng phân loại cấp độ rộng hơn như mã vùng/nhà mạng đã chuẩn hóa theo tập nhóm đủ lớn thay vì hiển thị 3 ký tự đầu kèm timestamp; kiểm tra kích thước nhóm ẩn danh tối thiểu (k-anonymity) trên dữ liệu thực tế. Áp dụng khi kết hợp trường che một phần với dấu thời gian chi tiết."
+    knowledge: "Việc giữ tiền tố hoặc một phần ký tự có thể làm suy ngược cá nhân khi kết hợp với thuộc tính bối cảnh có độ phân giải cao như thời gian và khu vực."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một ứng dụng SaaS che mọi giá trị của trường email bằng cùng chuỗi cố định, dashboard không thể phân biệt các lỗi lặp của cùng khách hàng với lỗi của khách khác; nhóm sản phẩm cần làm rõ yêu cầu tương quan tối thiểu.
+    resolve: "Thay chuỗi redaction tĩnh cố định bằng pseudonym ngắn hạn theo phiên/cửa sổ sự cố (ví dụ HMAC có khóa xoay theo ngày hoặc correlation_id theo tenant/session) cho trường hỗ trợ nhóm lỗi, nếu nghiệp vụ bắt buộc phân biệt lỗi lặp theo từng khách hàng. Áp dụng khi redaction tĩnh làm mất khả năng phát hiện lỗi cục bộ theo người dùng."
+    knowledge: "Redaction tĩnh bảo mật cao nhất nhưng xóa bỏ hoàn toàn quan hệ tương đương giữa các bản ghi; cần dùng pseudonymization khi bài toán đòi hỏi liên kết."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một hệ thống ngân hàng dùng pseudonym ổn định trên nhiều năm cho mọi logs, traces và metrics, cho phép dựng lại lịch sử hoạt động của một người dù không còn tên thật; nhóm compliance cần đánh giá rủi ro liên kết dài hạn.
+    resolve: "Áp dụng chính sách xoay khóa HMAC hoặc hết hạn pseudonym theo chu kỳ ngắn (ví dụ theo tuần/tháng phù hợp SLA điều tra sự cố) và dùng khóa khác nhau giữa các hệ thống/môi trường không cần nối trực tiếp. Áp dụng cho nền tảng lưu log và trace dài hạn."
+    knowledge: "Pseudonym bất biến trong thời gian dài cho phép lập hồ sơ hành vi xuyên suốt (long-term profiling), tái tạo lại rủi ro riêng tư dù danh tính gốc đã ẩn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một tổ chức áp dụng mặt nạ theo vai trò người xem ở dashboard, nhưng backend và bản export CSV vẫn giữ số điện thoại đầy đủ; đội bảo mật cần phân biệt masking khi hiển thị với sanitization trước lưu trữ.
+    resolve: "Thực thi sanitization thực sự tại điểm thu thập hoặc OpenTelemetry Collector trước khi dữ liệu ghi vào kho lưu trữ chung và trước mọi kênh export CSV/API, thay vì chỉ che ở giao diện người dùng (UI display masking). Áp dụng cho toàn bộ nền tảng logging và giám sát."
+    knowledge: "Che dữ liệu ở lớp trình bày không bảo vệ khỏi truy vấn API trực tiếp, bản xuất tệp hoặc người dùng có quyền đọc tầng lưu trữ bên dưới."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một nhà sản xuất làm mờ địa chỉ IP tới mức subnet, nhưng nhiều thiết bị chỉ có một địa chỉ trong mỗi subnet và bị nhận diện từ thời gian hoạt động; nhóm governance cần kiểm tra hiệu lực ẩn danh theo tập dữ liệu thực.
+    resolve: "Đo lường phân bố thiết bị thực tế theo từng dải mạng; nếu một subnet quá thưa (nguy cơ tái nhận diện cao), nâng mức gộp thành tiền tố mạng rộng hơn (ví dụ `/16` hoặc ASN/region) hoặc làm tròn thời gian xuất hiện kết hợp xóa định danh thiết bị đơn lẻ. Áp dụng trong mạng IoT hoặc hạ tầng phân tán thưa thớt."
+    knowledge: "Hiệu lực ẩn danh của kỹ thuật tổng quát hóa (generalization) phụ thuộc vào mật độ thực tế của quần thể dữ liệu chứ không chỉ vào tham số kỹ thuật cố định."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một đội vận hành muốn giữ bốn số cuối của thẻ để đối soát, nhưng log cũng chứa tên khách và thời gian thanh toán chính xác; nhóm bảo mật cần đánh giá khả năng liên kết giữa các trường còn lại.
+    resolve: "Xóa cả tên khách hàng khỏi log và làm thô dấu thời gian hoặc loại 4 số cuối thẻ khỏi cùng bản ghi nếu đội vận hành chỉ cần `payment_attempt_id` đã tách danh tính để đối soát lỗi kỹ thuật. Áp dụng khi log đồng thời chứa nhiều quasi-identifiers cạnh nhau."
+    knowledge: "Tác động bảo mật được đánh giá trên tổ hợp các trường cùng xuất hiện (quasi-identifiers), nơi dữ liệu tưởng vô hại kết hợp lại thành khóa nhận diện duy nhất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một ứng dụng thương mại đổi email thành mã ngẫu nhiên cho mỗi event, nhưng nhóm trực không thể nối hai lỗi liên tiếp của một request; đội kiến trúc cần xác định phạm vi ổn định của định danh thay thế.
+    resolve: "Giữ phạm vi ổn định cho mã thay thế ở mức trace hoặc request thông qua `trace_id`/`request_id` thống nhất xuyên các dịch vụ, thay vì sinh mã ngẫu nhiên độc lập cho mỗi log event rời rạc. Áp dụng cho luồng xử lý đa bước cần nối chuỗi lỗi theo phiên yêu cầu."
+    knowledge: "Định danh thay thế phải có phạm vi bất biến khớp với đơn vị điều tra (event, request, session hoặc cửa sổ thời gian) mới duy trì được tính hữu ích."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Nền tảng dịch vụ công có mã hồ sơ chứa cấu trúc vùng và năm sinh, nhóm kỹ thuật chỉ giữ một phần mã vì nghĩ phần còn lại vô hại; đội governance cần xác định thông tin có thể suy ra từ giá trị bị giữ lại.
+    resolve: "Loại bỏ hoàn toàn mã hồ sơ cấu trúc hoặc thay bằng mã băm HMAC không phản ánh ngữ nghĩa nội tại nếu phần cắt giữ lại vẫn chứa mã vùng hay năm sinh có khả năng giải mã theo quy tắc hành chính. Áp dụng cho mã định danh công dân, hồ sơ bảo hiểm hoặc y tế mang thông tin nhân khẩu học nhúng sẵn."
+    knowledge: "Mã định danh có cấu trúc (structured identifier) vẫn rò rỉ dữ liệu nhạy cảm ngay cả khi cắt bớt một phần nếu các phân đoạn giữ lại mang thông tin nhân khẩu học."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một dịch vụ thanh toán dùng che một phần tài khoản theo độ dài cố định, nhưng các tài khoản khác nhau có độ dài và dấu phân cách tạo dấu vết nhận diện; nhóm an ninh cần kiểm tra thông tin gián tiếp bị lộ qua định dạng.
+    resolve: "Thay kiểu che giữ nguyên độ dài và dấu phân cách bằng chuỗi thay thế có độ dài cố định (ví dụ `[REDACTED_ACCOUNT]`) hoặc xóa hoàn toàn trường để không tiết lộ độ dài tài khoản hay loại ngân hàng phát hành qua mẫu định dạng. Áp dụng khi dữ liệu gốc có định dạng phân biệt theo tổ chức/loại thẻ."
+    knowledge: "Kỹ thuật format-preserving hoặc giữ nguyên chiều dài có thể rò rỉ siêu dữ liệu phụ (side-channel metadata) giúp suy đoán thuộc tính ẩn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Doanh nghiệp đổi khóa HMAC cho định danh telemetry sau một sự cố bảo mật, dashboard điều tra không thể đối chiếu dữ liệu trước và sau ngày đổi khóa; nhóm kỹ thuật cần đánh giá kế hoạch xoay khóa và giới hạn liên kết.
+    resolve: "Lập lịch xoay khóa có khoảng chuyển tiếp (grace period) hoặc lưu phiên bản khóa (`key_version`) vào metadata đối với những hệ thống được phép nối lịch sử có kiểm soát; nếu xoay khóa khẩn cấp do sự cố lộ khóa, chấp nhận ngắt liên kết và sử dụng `incident_id`/`order_id` phi nhạy cảm để nối tạm qua ranh giới ngày. Áp dụng khi thay khóa HMAC định kỳ hoặc khẩn cấp."
+    knowledge: "Xoay khóa bảo mật đồng nghĩa cố ý phá vỡ tính liên tục của pseudonym qua hai giai đoạn, đòi hỏi có kế hoạch nối điều tra thay thế trong giai đoạn giao thoa."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một nhóm bảo mật muốn bỏ toàn bộ user_id khỏi traces nhưng giữ request_id để tái dựng lỗi xuyên service, trong khi service B chỉ ghi user_id mà không ghi request_id; nhóm nền tảng cần đánh giá tác động tới khả năng điều tra.
+    resolve: "Chuẩn hóa instrumentation ở Service B để truyền và ghi `request_id`/`trace_id` (theo W3C Trace Context) đồng bộ với các service khác trước khi cắt bỏ `user_id`, đảm bảo chuỗi điều tra xuyên service không phụ thuộc vào PII. Áp dụng trước khi triển khai chính sách xóa định danh người dùng trên hệ thống phân tán."
+    knowledge: "Chỉ có thể loại bỏ an toàn định danh người dùng khỏi telemetry khi các khóa tương quan kỹ thuật thay thế đã được phủ đầy đủ trên toàn bộ đường gọi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Ứng dụng quản lý kho dùng hash thiết bị để phân tích lỗi lặp, nhưng thiết bị bị tái sử dụng cho nhân viên khác nên cùng mã theo dõi gắn hai cá nhân; đội privacy cần đánh giá vòng đời định danh và ngữ cảnh.
+    resolve: "Phân tách mã thiết bị khỏi định danh người sử dụng hoặc gắn ngữ cảnh phiên làm việc (ví dụ chỉ nối thiết bị trong phạm vi ca làm việc/ngày chứ không suy kết nối tới một cá nhân cố định), đồng thời làm sạch dữ liệu khi thiết bị đổi người bàn giao. Áp dụng cho thiết bị dùng chung trong kho bãi, bán lẻ hoặc vận tải."
+    knowledge: "Định danh vật lý có vòng đời gắn với phần cứng chứ không đồng nhất mãi mãi với một chủ thể dữ liệu; dùng sai ngữ cảnh gây gán nhầm hành vi cá nhân."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một công ty quy định redaction hoàn toàn cho token API, nhưng một nhóm muốn giữ hai ký tự cuối để phân biệt token nào hết hạn; đội an ninh cần xem xét nguy cơ và dữ liệu thay thế cho việc chẩn đoán.
+    resolve: "Giữ nguyên quy tắc redaction hoàn toàn token API; để phục vụ nhận biết token hết hạn, sinh và ghi thêm trường kỹ thuật riêng tại tầng xác thực như `token_id` (public key/ID quản trị token không có giá trị bí mật) hoặc `token_status=expired` và `token_expires_at`. Áp dụng cho mọi dịch vụ API sử dụng token xác thực."
+    knowledge: "Không nên nới lỏng masking bí mật vì nhu cầu vận hành khi có thể phát sinh một thuộc tính trạng thái phi nhạy cảm chuyên biệt cho việc chẩn đoán."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Một nền tảng truyền thông che trường email nhưng giữ miền email để phân tích sự cố theo tổ chức, có khách hàng sử dụng miền riêng gắn với một cá nhân; nhóm compliance cần đánh giá mức độ tổng hợp và rủi ro.
+    resolve: "Chỉ xuất tên miền email khi xác nhận đó là miền tổ chức nhiều người dùng (hoặc lọc bỏ miền cá nhân và miền doanh nghiệp siêu nhỏ sang nhóm `personal`/`small_domain`), tránh để lộ danh tính cá nhân thông qua tên miền riêng hiếm gặp. Áp dụng cho B2B SaaS dùng miền email để phân loại tổ chức."
+    knowledge: "Tổng quát hóa từ email sang domain vẫn có thể trở thành định danh đơn lẻ đối với cá nhân sở hữu tên miền riêng hoặc tổ chức quy mô rất nhỏ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Ứng dụng giáo dục thay tên học viên bằng nhãn anonymous, nhưng trace vẫn chứa đường dẫn lưu ảnh hồ sơ có tên người trong object key; nhóm QA cần tìm cách rò gián tiếp qua metadata.
+    resolve: "Áp dụng chuẩn hóa object key lưu trữ ảnh hồ sơ thành UUID ngẫu nhiên không mang tên học viên ngay từ lớp storage/ứng dụng; đồng thời bổ sung quy tắc che path/URL trên Collector cho các đường dẫn lịch sử cũ. Áp dụng cho hệ thống quản lý tệp người dùng có gắn URL tài nguyên vào trace."
+    knowledge: "PII thường ẩn trong định danh tài nguyên (URL, S3 object key, tên tệp) khiến việc che mỗi trường tên người dùng trở nên không đủ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 3
+  groupName: Xử lý Định dạng Phức tạp, Regex, Mã hóa và Độ chính xác Bộ lọc
+  cases:
+  - index: 0
+    situation: Một team ghi message log có trường JSON trong chuỗi text, bộ xử lý che thuộc tính root nhưng không đọc chuỗi JSON lồng bên trong; nhóm kỹ thuật cần xác định chiến lược xử lý dữ liệu cấu trúc kép.
+    resolve: "Sử dụng OTTL `parse_json` trên trường chuỗi chứa JSON lồng để tách thành map tạm, áp redaction/masking lên các khóa nhạy cảm bên trong rồi tuần tự hóa lại (hoặc ghi thành structured attributes ngay từ ứng dụng để tránh log chuỗi JSON kép). Áp dụng khi message log mang payload JSON được escape thành chuỗi text."
+    knowledge: "Dữ liệu cấu trúc kép (JSON-in-string) vô hiệu hóa bộ lọc tên trường thông thường và đòi hỏi giải mã phân cấp trước khi biến đổi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một API có stack trace chứa URL với email đã percent-encode, regex chỉ tìm dấu @ dạng thông thường nên bỏ sót địa chỉ; nhóm DevSecOps cần xây bộ kiểm thử nhiều dạng mã hóa của dữ liệu.
+    resolve: "Bổ sung quy tắc nhận diện cả dạng raw và dạng percent-encoded (ví dụ `%40` thay cho `@`) hoặc giải mã chuẩn hóa URL trên bản sao tạm trước khi kiểm tra/che, đồng thời xây test với query string và stack trace chứa ký tự mã hóa URL. Áp dụng cho HTTP access logs và stack trace có nhúng URI."
+    knowledge: "Biến đổi mã hóa truyền tải (như percent-encoding) làm thay đổi bề mặt ký tự khiến mẫu regex đơn thuần khớp văn bản thuần túy bị qua mặt."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một ứng dụng ghi mã định danh người dùng dưới dạng Unicode với dấu hoặc ký tự ngoài ASCII, quy tắc chỉ khớp chữ Latin cơ bản khiến vài dữ liệu không được che; nhóm QA cần kiểm thử ngôn ngữ và encoding.
+    resolve: "Viết regex hỗ trợ đầy đủ Unicode character classes (`\\p{L}` trong RE2/OTTL thay vì `[a-zA-Z]`) hoặc dùng cơ chế khớp theo tên trường thay vì phụ thuộc ký tự ASCII, đồng thời kiểm thử với dữ liệu tiếng Việt có dấu và ký tự quốc tế. Áp dụng cho hệ thống phục vụ người dùng đa ngôn ngữ."
+    knowledge: "Các mẫu regex viết theo giả định bảng chữ cái ASCII thường bỏ sót dữ liệu chứa ký tự Unicode đa byte hoặc dấu thanh."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một cổng thanh toán có access log chứa query string được mã hóa nhiều lớp, bộ lọc nhận ra tham số ở cấp đầu nhưng bỏ qua dữ liệu sau khi giải mã; nhóm bảo mật cần xác định mức xử lý thích hợp và giới hạn hiệu năng.
+    resolve: "Hạn chế độ sâu giải mã URL trong Collector (ví dụ chỉ giải mã có giới hạn 1–2 lớp để tránh cạn kiệt CPU) và ưu tiên che toàn bộ tham số truy vấn nhạy cảm theo tên key hoặc cắt bỏ query string nhạy cảm ở API gateway trước khi ghi access log. Áp dụng cho hệ thống đối mặt với request mã hóa nhiều lớp."
+    knowledge: "Giải mã đệ quy không giới hạn trong pipeline telemetry tạo bề mặt tấn công tiêu tốn tài nguyên (DoS); nên phòng ngừa ở biên thay vì giải mã sâu liên tiếp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một hệ thống bán vé có log nhiều dòng với JSON và exception xen kẽ, Collector áp che theo từng dòng trước khi ghép sự kiện nên token tách qua hai dòng không bị nhận diện; nhóm kỹ thuật cần xác định vị trí transform trong pipeline.
+    resolve: "Đặt bước ghép dòng (`filelog` multiline operator) trước bước chạy `transform`/`redaction` processor trong Collector pipeline để toàn bộ stack trace và JSON nhiều dòng hợp thành một log record hoàn chỉnh trước khi kiểm tra regex. Áp dụng khi thu thập log nhiều dòng từ tệp."
+    knowledge: "Thứ tự tác vụ gom bản ghi phải diễn ra trước bước phân tích ngữ nghĩa; áp bộ lọc trên từng dòng rời rạc làm đứt gãy chuỗi dữ liệu vắt qua nhiều dòng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một dịch vụ nhận payload Base64 trong HTTP body, bộ lọc regex không thấy định danh bên trong và đội phát triển muốn tự giải mã mọi nội dung; nhóm an ninh cần đánh giá loại payload và rủi ro xử lý quá mức.
+    resolve: "Không tự giải mã toàn bộ payload Base64 tùy ý trong Collector vì tốn CPU và rủi ro phân tích nhị phân; thay vào đó tắt ghi HTTP body ở cấu hình instrumentation hoặc chỉ ghi allowlist trường đã parse ở ứng dụng, đồng thời redaction hoàn toàn trường body Base64 trên Collector. Áp dụng cho dịch vụ truyền payload mã hóa Base64."
+    knowledge: "Giải mã tổng quát mọi định dạng mã hóa tại tầng Collector đánh đổi lớn hiệu năng và độ phức tạp; nguyên tắc gốc là không thu thập body thô ngay từ nguồn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Nền tảng thương mại ghi message có cặp key-value tự do, trường password có lúc viết password, pwd hoặc credential; đội vận hành cần xác định quy tắc nhận diện alias và nguy cơ trường mới.
+    resolve: "Chuẩn hóa log sang dạng key-value có cấu trúc cố định từ ứng dụng thay vì tự do; trên Collector dùng regex khớp không phân biệt hoa thường bao gồm các alias phổ biến (`password|pwd|pass|secret|credential`) kết hợp kiểm thử định kỳ để phát hiện biến thể tên mới. Áp dụng cho hệ thống ghi log tự do dạng `key=value`."
+    knowledge: "Tính không đồng nhất trong quy ước đặt tên trường tự do khiến quy tắc khớp chính xác dễ bỏ sót bí mật ẩn dưới tên viết tắt hoặc đồng nghĩa."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một hệ thống đặt hàng lưu giá trị XML trong log, dữ liệu cá nhân nằm trong attribute và text node, nhưng bộ lọc hiện chỉ xử lý JSON; nhóm QA cần xác định phạm vi định dạng cần hỗ trợ.
+    resolve: "Không dùng bộ lọc chỉ hiểu JSON để xử lý log XML; cấu hình tắt ghi nguyên văn XML body hoặc áp dụng regex/XPath-aware sanitizer tại lớp ứng dụng (hoặc regex chính xác cho thẻ/thuộc tính XML trên Collector nếu phải lọc sau). Áp dụng cho hệ thống legacy hoặc cổng thanh toán giao tiếp bằng XML/SOAP."
+    knowledge: "Bộ phân tích theo định dạng (format-specific parser) mất tác dụng hoàn toàn khi gặp tài liệu tuần tự hóa khác chuẩn như XML, nơi dữ liệu phân bố ở cả attribute và text node."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Ứng dụng tài chính có địa chỉ email chứa dấu cộng, tên miền phụ và ký tự quốc tế, regex quá đơn giản vừa bỏ sót vừa che các chuỗi không phải email; đội bảo mật cần đánh giá độ chính xác trên dữ liệu đại diện.
+    resolve: "Sử dụng mẫu regex email chuẩn thực tế (hỗ trợ dấu `+`, dấu chấm, nhiều cấp tên miền phụ và ký tự quốc tế hợp lệ theo RE2) kết hợp tập kiểm thử gồm cả các chuỗi giống email như ID giao dịch hay tên phiên bản để cân chỉnh cả độ nhạy lẫn độ đặc hiệu. Áp dụng cho hệ thống toàn cầu hóa xử lý địa chỉ email đa dạng."
+    knowledge: "Regex quá thô vừa sinh âm tính giả với trường hợp biên hợp lệ vừa sinh dương tính giả làm hỏng dữ liệu kỹ thuật."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một service ghi log mô tả lỗi bằng tiếng Việt với số chứng minh thư nằm sát dấu câu, bộ lọc yêu cầu khoảng trắng hai phía nên bỏ sót; nhóm QA cần kiểm thử các ranh giới văn bản có thể gặp thực tế.
+    resolve: "Dùng ranh giới từ ngữ cảnh phù hợp (`\\b` hoặc lookaround an toàn/ký tự phân tách dấu câu trong RE2 thay vì yêu cầu khoảng trắng hai phía) và bổ sung test tiếng Việt có dấu, dấu phẩy, ngoặc đơn, dấu chấm sát chuỗi số định danh. Áp dụng cho log văn bản tự nhiên bằng tiếng Việt."
+    knowledge: "Ranh giới văn bản thực tế bao gồm dấu câu, ngoặc và ký tự xuống dòng chứ không chỉ khoảng trắng đơn thuần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một hệ thống che mọi chuỗi 16 chữ số như số thẻ, nhưng mã định danh giao dịch có cùng độ dài bị che làm mất khả năng đối soát; nhóm phát triển cần đánh giá false positive và ngữ nghĩa trường.
+    resolve: "Thu hẹp phạm vi áp dụng mẫu 16 chữ số chỉ trên các trường hoặc ngữ cảnh có khả năng chứa số thẻ (như body/message/payment attributes) và loại trừ trường mã giao dịch đã xác minh, kết hợp kiểm tra thuật toán Luhn khi có thể để giảm dương tính giả. Áp dụng khi mã nghiệp vụ trùng độ dài với số thẻ thanh toán."
+    knowledge: "Khớp mẫu thuần theo độ dài chữ số mà thiếu ngữ cảnh trường hoặc kiểm chứng cấu trúc (như Luhn) sẽ gây tỷ lệ dương tính giả cao làm hỏng tín hiệu điều tra."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Nền tảng IoT ghi phiên bản firmware có cấu trúc giống địa chỉ IP, bộ lọc che tất cả chuỗi có dấu chấm khiến dashboard không thể nhóm lỗi theo phiên bản; đội SRE cần cân bằng quy tắc nhận diện và dữ liệu vận hành.
+    resolve: "Giới hạn điều kiện áp dụng regex nhận diện IPv4 theo ngữ cảnh trường (hoặc bắt buộc đủ 4 octet hợp lệ 0–255 và loại trừ tiền tố `v`/từ khóa `version`/`firmware`) để không che nhầm số phiên bản phần mềm có dạng `x.y.z.w`. Áp dụng cho nền tảng IoT hoặc thiết bị mạng có chuỗi phiên bản 4 phần."
+    knowledge: "Xung đột mẫu giữa dữ liệu kỹ thuật và PII phải được giải quyết bằng điều kiện ngữ cảnh thuộc tính và ràng buộc cú pháp chặt chẽ hơn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một doanh nghiệp sử dụng regex phức tạp để nhận diện nhiều loại định danh, khi xử lý log lớn CPU Collector tăng mạnh và queue xuất dữ liệu đầy; nhóm kỹ thuật cần đo chi phí biến đổi và tính ổn định.
+    resolve: "Tối ưu pipeline bằng cách tách lọc dựa trên tên khóa O(1) trước khi chạy regex trên văn bản dài, hợp nhất các pattern tương tự, giới hạn độ dài chuỗi đầu vào áp regex và theo dõi CPU/queue của Collector dưới tải cao. Áp dụng khi triển khai nhiều quy tắc regex phức tạp ở lưu lượng lớn."
+    knowledge: "Chi phí CPU của sanitization tăng tuyến tính hoặc phi tuyến theo kích thước thông điệp và số lượng biểu thức chính quy chạy tuần tự."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một dịch vụ gửi message rất dài chứa hàng nghìn ký tự lặp, một quy tắc regex có hành vi xử lý quá chậm trên mẫu này làm Collector bị nghẽn; nhóm nền tảng cần thiết kế phép thử hiệu năng với input bất thường.
+    resolve: "Đảm bảo engine regex sử dụng thuật toán tuyến tính như RE2 (tránh backtracking theo cấp số nhân gây ReDoS), đơn giản hóa các nhóm lặp lồng nhau `(a+)+` và bổ sung test tải với payload dài có ký tự lặp trước khi phát hành rule mới. Áp dụng cho mọi bộ lọc chạy regex trên dữ liệu không tin cậy."
+    knowledge: "Biểu thức chính quy gây catastrophic backtracking (ReDoS) trên engine NFA có thể làm treo hoàn toàn luồng xử lý của pipeline giám sát."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một hệ thống có ký tự xuống dòng, tab và chuỗi escape trong message, dữ liệu bí mật bị tách thành nhiều token trước khi lọc; đội an ninh cần đánh giá cách chuẩn hóa nội dung để tránh bỏ sót.
+    resolve: "Chuẩn hóa khoảng trắng và ký tự escape (`\\n`, `\\t`, `\\\"`) trước hoặc hỗ trợ lớp ký tự `[\\s\\r\\n]+` trong regex nhận diện bí mật, đồng thời kiểm thử với chuỗi JSON/stack trace chứa ký tự điều khiển. Áp dụng cho log đa dòng hoặc log đã escape."
+    knowledge: "Ký tự điều khiển và escape sequence làm phân mảnh giá trị nhạy cảm trong văn bản, phá vỡ các quy tắc khớp đơn giản theo từng từ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Nền tảng tiếp thị lưu trường phone ở dạng số, chuỗi và mảng nhiều số tùy nguồn, rule transform chỉ áp cho chuỗi; nhóm kỹ thuật cần xác định chính sách xử lý kiểu dữ liệu khác nhau.
+    resolve: "Cấu hình rule OTTL xử lý đồng nhất mọi kiểu biểu diễn của `phone` (kiểu `string`, `int` hoặc duyệt phần tử trong `slice`/mảng) hoặc ép kiểu chuẩn hóa ở nguồn thành chuỗi/mảng chuẩn trước khi áp transform. Áp dụng cho dữ liệu đầu vào thiếu đồng nhất schema giữa các dịch vụ."
+    knowledge: "Biểu thức biến đổi phụ thuộc kiểu dữ liệu sẽ âm thầm bỏ qua bản ghi khi thuộc tính chuyển sang kiểu số hoặc danh sách."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một ứng dụng thu log lỗi chứa array các đối tượng khách hàng, bộ lọc chỉ xử lý phần tử đầu tiên nên những phần tử sau còn email nguyên vẹn; nhóm DevSecOps cần kiểm tra cấu trúc lặp và dữ liệu lồng nhau.
+    resolve: "Dùng phép biến đổi duyệt toàn bộ phần tử mảng (hoặc cấu trúc lặp đệ quy trong OTTL/ứng dụng) thay vì chỉ định index `[0]`, kết hợp kiểm thử với mảng rỗng, 1 phần tử và nhiều phần tử lồng nhau. Áp dụng khi log lỗi mang danh sách đối tượng khách hàng."
+    knowledge: "Áp dụng quy tắc cố định theo vị trí chỉ số sẽ để lọt các phần tử tiếp theo trong tập dữ liệu có kích thước biến thiên."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Một hệ thống sử dụng attribute tên bất thường chứa dấu chấm và dấu gạch, quy tắc biến đổi dựa trên tên không khớp nên trường nhạy cảm lọt qua; đội QA cần xác định quy ước schema và cơ chế khớp trường.
+    resolve: "Chuẩn hóa quy ước đặt tên thuộc tính theo OpenTelemetry Semantic Conventions và sử dụng cú pháp truy cập khóa chính xác của OTTL (`attributes[\"a.b-c\"]`) cũng như kiểm thử tên khóa chứa ký tự đặc biệt như dấu chấm, gạch ngang. Áp dụng khi tích hợp với nhiều thư viện có tên attribute phi chuẩn."
+    knowledge: "Khác biệt giữa cú pháp truy cập lồng nhau và tên khóa phẳng chứa dấu chấm là nguyên nhân phổ biến khiến bộ lọc không khớp thuộc tính."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một ứng dụng SaaS lưu dữ liệu nhạy cảm trong đường dẫn tệp tạm của stack trace, cấu trúc đường dẫn khác nhau giữa Windows và Linux làm quy tắc chỉ che trên một hệ; nhóm vận hành cần kiểm thử nhiều môi trường.
+    resolve: "Hỗ trợ đa dạng mẫu đường dẫn cả dấu `/` (Linux/macOS) lẫn `\\` (Windows) trong quy tắc nhận diện tên tệp tạm và chạy kiểm thử chéo trên cả hai định dạng log hệ điều hành. Áp dụng cho ứng dụng chạy trên môi trường đa hệ điều hành hoặc desktop client."
+    knowledge: "Giả định đơn nền tảng trong quy tắc chuỗi dễ làm bộ lọc mất hiệu lực khi ứng dụng triển khai trên hệ điều hành khác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Một cổng API ghi nhiều header trùng tên với khác biệt chữ hoa và chữ thường, chính sách chỉ nhận một cách viết và bỏ lọt token; nhóm bảo mật cần đánh giá chuẩn hóa tên trước bước phân loại.
+    resolve: "Chuẩn hóa tên HTTP headers về chữ thường (lowercase) ngay tại điểm thu thập hoặc trong Collector trước khi đối chiếu danh sách redaction/allowlist, ngăn trường hợp viết hoa xen kẽ làm vượt mặt kiểm soát. Áp dụng cho mọi gateway và middleware xử lý HTTP headers."
+    knowledge: "Giao thức HTTP định nghĩa tên header không phân biệt hoa thường, nên kiểm tra khớp chuỗi phân biệt hoa thường là lỗ hổng bảo mật."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Một hệ thống ghi JSON với key bị escape hoặc đổi Unicode, danh sách tên nhạy cảm không nhận diện trường mặc dù parser vẫn đọc được; nhóm QA cần đánh giá các biến thể biểu diễn của khóa dữ liệu.
+    resolve: "Phân tích (parse) JSON thực sự bằng bộ parser chuẩn để tự động giải mã Unicode escape (`\\uXXXX`) trước khi so tên key nhạy cảm, thay vì chạy tìm kiếm chuỗi thô trên JSON chưa parse. Áp dụng khi log hoặc payload JSON đi qua nhiều lớp chuyển đổi chuỗi."
+    knowledge: "Biểu diễn ký tự bằng mã escape vẫn hợp lệ về mặt ngữ nghĩa JSON nhưng che giấu tên trường khỏi bộ đối chiếu chuỗi thuần túy."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Một ứng dụng có định danh trong URI path chứ không phải query, bộ lọc chỉ xóa giá trị sau dấu bằng nên log đường dẫn vẫn lộ dữ liệu; nhóm phát triển cần xác định quy tắc với các template route.
+    resolve: "Cấu hình chuẩn hóa URI route template (ví dụ `/users/:id/orders`) tại framework/OTel instrumentation để thay thế tham số đường dẫn trước khi xuất `url.path`/`http.route`, và bổ sung pattern khớp phân đoạn đường dẫn chứa định danh tại Collector. Áp dụng cho REST API truyền ID hoặc email trực tiếp trong path."
+    knowledge: "Xóa query string chỉ che được tham số sau dấu `?`, trong khi RESTful API thường nhúng trực tiếp định danh vào thành phần đường dẫn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: Một gateway ghi số điện thoại được phân tách thành mã quốc gia và số nội địa trong hai thuộc tính không bị xem là nhạy cảm riêng lẻ; nhóm governance cần đánh giá rủi ro khi các trường được kết hợp.
+    resolve: "Áp dụng chính sách phân loại ở mức cặp/tổ hợp trường: khi log chứa cả mã quốc gia và số thuê bao nội địa, bắt buộc che hoặc băm ít nhất phần số nội địa (hoặc cả hai) tại gateway trước khi ghi telemetry. Áp dụng cho API tách thành phần số điện thoại, họ tên hoặc địa chỉ thành nhiều trường nhỏ."
+    knowledge: "Phân tách một giá trị nhạy cảm thành nhiều thuộc tính rời không làm giảm tính nhạy cảm nếu chúng cùng xuất hiện và ghép lại được."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Một hệ thống phân tán có trace_id, span_id và transaction_id, nhóm bảo mật dự định che tất cả chuỗi dài giống mã ngẫu nhiên làm mất khả năng liên kết log với trace; nhóm SRE cần phân biệt định danh quan sát và bí mật.
+    resolve: "Loại trừ rõ ràng các khóa tương quan phi bí mật được cấp phép (`trace_id`, `span_id`, `parent_id`, `request_id`, `transaction_id` chuẩn hóa) khỏi quy tắc quét chuỗi entropy cao, và chỉ áp dụng bộ quét chuỗi ngẫu nhiên lên nội dung thông điệp hoặc trường không nằm trong allowlist. Áp dụng khi kết hợp dò secret bằng entropy với tracing."
+    knowledge: "Dò bí mật dựa thuần túy trên độ dài và tính ngẫu nhiên dễ nhận nhầm mã định danh điều tra chuẩn thành API token."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 24
+    situation: Một ứng dụng thanh toán nhận thông tin khách trong body log nhưng Collector chỉ cho phép che theo tên trường, còn body là text tự do; đội kiến trúc cần quyết định phạm vi thu thập có phù hợp trước khi dùng quy tắc mẫu.
+    resolve: "Đánh giá ngừng ghi log body tự do tại ứng dụng (chuyển sang log sự kiện có cấu trúc theo allowlist các trường không nhạy cảm); chỉ sử dụng regex làm lớp bảo vệ tạm thời trên Collector khi chưa thể sửa mã nguồn ngay. Áp dụng khi dữ liệu nhạy cảm lẫn lộn không cấu trúc trong body log."
+    knowledge: "Cấu trúc hóa telemetry từ nguồn là biện pháp kiểm soát căn cơ giúp bộ lọc thuộc tính hoạt động chính xác thay vì phụ thuộc regex phỏng đoán trên văn bản tự do."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 25
+    situation: Một team thay đổi định dạng log Java sang JSON compact, các quy tắc masking cũ được xây cho văn bản dễ đọc và không nhận diện cấu trúc mới; nhóm DevSecOps cần đánh giá hợp đồng schema qua rollout.
+    resolve: "Thiết lập hợp đồng schema log (log contract) giữa ứng dụng và nhóm nền tảng; cập nhật đồng bộ bộ parser/OTTL của Collector trước khi rollout định dạng JSON compact và gắn kiểm thử hồi quy định dạng mới vào CI. Áp dụng khi nâng cấp thư viện logging hoặc chuyển từ plain-text sang structured JSON."
+    knowledge: "Thay đổi định dạng tuần tự hóa ở nguồn có thể làm vô hiệu âm thầm toàn bộ quy tắc lọc xây dựng cho cấu trúc cũ nếu thiếu kiểm soát thay đổi phối hợp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 26
+    situation: Một dịch vụ mới bắt đầu ghi secret dưới tên trường apiCredential thay vì api_key, danh sách cấm dựa vào tên cũ nên không phát hiện; nhóm bảo mật cần thiết kế cách nhận diện thay đổi thuộc tính.
+    resolve: "Chuyển từ blocklist tĩnh sang kết hợp: (1) cấu hình allowlist thuộc tính cho các trường được phép xuất ra ngoài, (2) áp quét mẫu giá trị secret/token ở mức giá trị, và (3) triển khai kiểm tra diff thuộc tính mới trong CI/staging. Áp dụng để đối phó với tình trạng đổi tên hoặc thêm trường mới tự phát."
+    knowledge: "Chỉ dựa vào tên trường lịch sử khiến hệ thống dễ tổn thương trước hiện tượng thay đổi tên biến hoặc schema drift trong phát triển phần mềm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 27
+    situation: Một doanh nghiệp áp dụng rule xóa các trường chưa có trong danh mục cho môi trường chứa dữ liệu nhạy cảm, nhưng một phiên bản mới của ứng dụng thêm trường phục vụ điều tra hợp lệ và bị loại; nhóm governance cần quản lý schema có phê duyệt.
+    resolve: "Quản lý schema allowlist tập trung trong Git với quy trình phê duyệt nhanh (schema registry/PR review) để đội phát triển đăng ký thuộc tính điều tra mới kèm phân loại mức nhạy cảm trước khi phát hành phiên bản ứng dụng mới. Áp dụng khi vận hành chính sách allowlist nghiêm ngặt."
+    knowledge: "Allowlist bảo đảm an toàn mặc định cao nhất nhưng đòi hỏi quy trình quản trị schema linh hoạt để không cản trở khả năng quan sát các tính năng mới."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 4
+  groupName: Triển khai OpenTelemetry Collector, Thứ tự Pipeline và Ngăn Rò rỉ Đường vòng
+  cases:
+  - index: 0
+    situation: Một hệ thống xử lý log đã masking nhưng exception stack trace được một agent riêng thu thập từ stderr trước khi đi qua Collector chính; nhóm SRE cần xác định mọi kênh đi vòng qua chính sách.
+    resolve: "Kiểm kê toàn bộ daemon/agent thu thập log từ `stdout`/`stderr` (Fluent Bit, Promtail, Filebeat) và định tuyến tất cả các luồng này đi qua cùng OpenTelemetry Collector gateway (hoặc áp đồng bộ quy tắc sanitization trên agent đầu cuối) để loại bỏ đường vòng từ stderr. Áp dụng khi hệ thống có nhiều agent thu thập song song."
+    knowledge: "Một điểm thu thập phụ không đi qua pipeline chuẩn sẽ làm vô hiệu toàn bộ kiểm soát ở Collector chính."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Ứng dụng chạy trong Kubernetes có Collector agent tại node và Collector gateway tập trung, mỗi tầng áp quy tắc khác nhau nên không biết nơi nào đã che dữ liệu; nhóm nền tảng cần xác định ranh giới trách nhiệm biến đổi.
+    resolve: "Phân định rõ trách nhiệm hai tầng: tầng node agent chỉ làm nhiệm vụ thu thập nhẹ và redaction sơ cấp tại biên nếu cần giảm rủi ro trên mạng, còn chuẩn hóa chính sách tập trung nằm ở Collector gateway (hoặc quản lý nhất quán bằng cùng config template theo vai trò tầng). Áp dụng cho kiến trúc Collector hai lớp agent-gateway."
+    knowledge: "Phân tán quy tắc không đồng bộ giữa nhiều tầng xử lý gây chồng chéo, khó kiểm toán và thiếu nhất quán hành vi cuối cùng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một nền tảng logs dùng OpenTelemetry Collector để redaction trước export, nhưng agent đầu nguồn vẫn lưu payload gốc trong bộ đệm trên đĩa trước khi gửi tới Collector; đội bảo mật cần kiểm tra thứ tự xử lý và vị trí tạm lưu.
+    resolve: "Đẩy bước sanitization sớm nhất có thể về phía ứng dụng hoặc agent đầu nguồn (hoặc tắt persistent disk queue đối với dữ liệu chưa được mask tại agent) để tránh lưu payload PII thô trên ổ đĩa tạm trước khi chuyển tiếp sang Collector trung tâm. Áp dụng khi sử dụng disk buffering chống mất log."
+    knowledge: "Dữ liệu thô nằm trong bộ đệm đĩa cục bộ tạo thành bề mặt lưu trữ chưa được bảo vệ nếu việc làm sạch chỉ diễn ra ở chặng sau."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một đội phát triển bật debug logging cho chính Collector khi chẩn đoán lỗi, các bản ghi chẩn đoán có thể chứa thông tin telemetry đầu vào; nhóm vận hành cần đánh giá chính sách log của thành phần giám sát.
+    resolve: "Mặc định tắt `debug` exporter hoặc mức log payload chi tiết của Collector trên môi trường production; nếu cần chẩn đoán lỗi kết nối/pipeline, chỉ bật mức `basic` (không in attributes/body) hoặc cô lập tạm thời trong cửa sổ thời gian ngắn có xóa log ngay sau xử lý. Áp dụng khi gỡ lỗi chính thành phần Collector."
+    knowledge: "Thành phần hạ tầng giám sát có thể tự trở thành nguồn rò rỉ dữ liệu nhạy cảm thứ cấp thông qua nhật ký gỡ lỗi nội bộ của chính nó."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một công ty sử dụng một receiver OTLP cho nhiều ứng dụng, chỉ service có metadata environment đầy đủ được áp masking; ứng dụng cũ không gửi environment nên dữ liệu nhạy cảm đi qua mặc định; nhóm DevSecOps cần xác định hành vi khi thiếu nhãn phân loại.
+    resolve: "Thiết kế chính sách mặc định an toàn (fail-safe/strict-by-default): mọi telemetry thiếu nhãn `environment` hoặc metadata phân loại phải đi qua pipeline sanitization nghiêm ngặt nhất (hoặc bị gắn thẻ cách ly/drop) thay vì cho đi qua thô mặc định. Áp dụng khi dùng một OTLP receiver chung cho nhiều ứng dụng."
+    knowledge: "Định tuyến dựa trên metadata phải quy định nhánh fallback an toàn nhất khi thiếu nhãn phân loại, tránh để lỗ hổng cho dịch vụ cũ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Ứng dụng trong cluster A gửi logs qua processor attributes và transform, cluster B dùng thứ tự khác nên kết quả che không nhất quán; nhóm nền tảng cần xác định tác động của thứ tự pipeline và cách kiểm chứng cấu hình.
+    resolve: "Chuẩn hóa mẫu cấu hình Collector dùng chung qua GitOps/Helm cho mọi cluster và kiểm chứng bằng bài test cấu hình xác nhận thứ tự processor bắt buộc (ví dụ `attributes` trước/sau `transform` theo đúng thiết kế) trước khi triển khai. Áp dụng cho hạ tầng đa cluster."
+    knowledge: "Thứ tự thực thi các processor trong pipeline quyết định trạng thái đầu ra; đảo thứ tự ở một cụm tạo ra hành vi khác biệt ngoài dự kiến."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một tổ chức có rule redaction tại application và rule masking tại Collector, cả hai cùng thay request_id thành hai giá trị khác nhau làm mất khả năng tương quan; nhóm kiến trúc cần xác định trách nhiệm từng tầng.
+    resolve: "Phân công duy nhất một tầng chịu trách nhiệm tạo hoặc pseudonymize `request_id` (tốt nhất tại API gateway/ứng dụng với khóa thống nhất nếu cần che), và cấu hình tầng Collector không biến đổi đè lên khóa tương quan đã được đánh dấu chuẩn hóa. Áp dụng khi đồng thời kiểm soát ở ứng dụng và Collector."
+    knowledge: "Áp dụng biến đổi hai lần không đẳng lập (non-idempotent) lên cùng định danh giữa nhiều tầng sẽ phá vỡ liên kết sự kiện."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một dịch vụ Java dùng OpenTelemetry auto-instrumentation ghi đầy đủ HTTP request headers rồi Collector xóa chúng, nhưng dữ liệu gốc có thể được chụp ở agent trước khi xuất; nhóm bảo mật cần đánh giá điểm loại bỏ sớm nhất có thể.
+    resolve: "Cấu hình trực tiếp tại OTel Java Agent/SDK để không capture các HTTP header nhạy cảm ngay từ trong tiến trình ứng dụng, thay vì ghi đầy đủ rồi chờ Collector xóa; chỉ giữ Collector redaction làm lưới an toàn thứ hai. Áp dụng cho ứng dụng dùng auto-instrumentation."
+    knowledge: "Nguyên tắc defense-in-depth khuyến nghị loại bỏ dữ liệu nhạy cảm càng gần điểm phát sinh càng tốt để thu hẹp bán kính rủi ro trong bộ nhớ và truyền tải."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một đội vận hành thay Collector gateway khi nâng cấp, bộ cấu hình mới không còn processor che token nhưng pipeline vẫn gửi telemetry bình thường; nhóm QA cần xác định phép thử hồi quy ngăn xuất dữ liệu thô.
+    resolve: "Tích hợp kiểm thử hồi quy đầu-cuối tự động (synthetic payload test) trong quy trình nâng cấp Collector gateway, xác nhận bản ghi thử chứa token phải bị che ở đầu ra mới cho phép chuyển lưu lượng/rollout chính thức. Áp dụng trước mỗi lần nâng cấp phiên bản hoặc thay đổi cấu hình Collector."
+    knowledge: "Trạng thái pipeline chạy thông suốt về kỹ thuật không chứng minh chức năng bảo vệ dữ liệu vẫn hoạt động; cần test chức năng biến đổi thực tế."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một hệ thống chia Collector thành pipeline logs và metrics, nhãn service_name được chuẩn hóa ở một pipeline nhưng khác ở pipeline kia làm điều kiện masking theo service không khớp; nhóm nền tảng cần đối chiếu metadata đầu vào.
+    resolve: "Chuẩn hóa tên `service.name` tại một điểm thống nhất (ví dụ ngay ở SDK/resource detection hoặc processor chung đầu vào trước khi rẽ nhánh pipeline) hoặc áp quy tắc sanitization toàn cục không phụ thuộc vào biến thể đặt tên giữa logs và metrics. Áp dụng khi áp chính sách lọc theo tên dịch vụ."
+    knowledge: "Điều kiện lọc dựa trên metadata dễ thất bại khi quá trình chuẩn hóa nhãn diễn ra lệch pha giữa các pipeline tín hiệu khác nhau."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một công ty cho phép mỗi team bổ sung processor riêng trong Collector, một team thêm exporter chạy trước bước sanitization để debug tạm và quên gỡ; nhóm quản trị cần kiểm tra đồ thị pipeline thực đang triển khai.
+    resolve: "Cấm cấu hình trực tiếp tùy ý ở từng team thông qua GitOps policy check (OPA/Conftest kiểm tra YAML Collector trước merge), xác minh trong đồ thị pipeline không có exporter nào nằm trước chuỗi processor sanitization bắt buộc. Áp dụng trong tổ chức cho phép nhiều nhóm đóng góp cấu hình Collector."
+    knowledge: "Mọi nút xuất dữ liệu (exporter) trong đồ thị DAG của pipeline đều phải nằm phía sau nút làm sạch bắt buộc."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Nền tảng y tế dùng Collector transform để xóa span attribute nhạy cảm, nhưng các span event có attribute cùng tên vẫn giữ nguyên; nhóm an ninh cần đánh giá các cấp thuộc tính trong traces.
+    resolve: "Mở rộng biểu thức OTTL và redaction trong Collector bao phủ cả `span.attributes`, `span.events.attributes`, `resource.attributes` và `scope.attributes` cho tín hiệu traces, kèm test mẫu có span event chứa trường nhạy cảm. Áp dụng cho ứng dụng ghi chi tiết lỗi hoặc nghiệp vụ vào span events."
+    knowledge: "Trong mô hình trace của OpenTelemetry, span events là cấu trúc lồng riêng biệt sở hữu tập thuộc tính độc lập với thuộc tính của span cha."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một dịch vụ đặt hàng gửi thông tin người dùng trong resource attribute chung cho nhiều spans, rule chỉ xóa ở các span riêng lẻ khiến bản sao định danh vẫn tồn tại trong trace; đội bảo mật cần kiểm kê tất cả vị trí thuộc tính.
+    resolve: "Quét và áp dụng chính sách xóa/che đồng thời trên cả `resource.attributes` lẫn `span.attributes`/`log.attributes`/`datapoint.attributes` trong cấu hình Collector, và kiểm tra chặn việc gán thông tin người dùng vào resource attributes từ SDK. Áp dụng khi nhiều span dùng chung một Resource."
+    knowledge: "Resource attributes đại diện cho thực thể phát sinh và được chia sẻ xuống toàn bộ spans/logs thuộc cùng batch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Hệ thống ghi thông tin truy cập vào log body và log attributes, processor chỉ che body khiến công cụ tìm kiếm vẫn trả trường nhạy cảm trong metadata; nhóm QA cần kiểm tra dữ liệu đã biến đổi trên cả hai phần.
+    resolve: "Cấu hình processor tác động lên cả `body` (dù là chuỗi hay map) và toàn bộ `attributes` của log record, đồng thời thực thi test xác minh trên kho tìm kiếm rằng dữ liệu nhạy cảm không còn trong metadata sau index. Áp dụng cho hệ thống ghi thông tin truy cập ở cả thông điệp và thuộc tính."
+    knowledge: "Công cụ lưu trữ log thường đánh chỉ mục riêng rẽ cả phần thân và phần thuộc tính; làm sạch một nửa vẫn để lộ dữ liệu khi truy vấn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một ứng dụng ghi exception event chứa stack trace và message với token, pipeline chỉ xóa log message nên event bên trong span vẫn có token; nhóm DevSecOps cần xây trường hợp kiểm thử xuyên tín hiệu.
+    resolve: "Tái sử dụng các nhóm điều kiện/OTTL sanitization cho mọi loại tín hiệu liên quan, đặc biệt quét cả `exception.message`, `exception.stacktrace` trong span events song song với log message khi xây pipeline traces và logs. Áp dụng cho ứng dụng có bộ ghi exception vào trace spans."
+    knowledge: "Cùng một ngoại lệ ứng dụng thường được phát ra ở cả bản ghi log và sự kiện exception trong trace, đòi hỏi kiểm soát đồng bộ xuyên tín hiệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Doanh nghiệp dùng nhiều exporter OTLP cho cùng traces, một nhánh gửi qua proxy cũ không có chính sách kiểm tra payload, tạo rủi ro dữ liệu đi vòng; nhóm kiến trúc cần xác định kiểm soát trước điểm chia nhánh.
+    resolve: "Tập trung mọi bước sanitization tại Collector trước điểm rẽ nhánh sang các exporter, đồng thời thiết lập chính sách mạng (network policy/firewall) chỉ cho phép Collector xuất telemetry qua kênh đã kiểm soát và chặn lưu lượng qua proxy cũ. Áp dụng khi duy trì nhiều exporter OTLP."
+    knowledge: "Rò rỉ đường vòng phát sinh khi một nhánh xuất dữ liệu không đi qua điểm thực thi chính sách bảo vệ trung tâm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một công ty triển khai Collector với cấu hình chia theo tenant, ứng dụng không gửi tenant_id vẫn được xuất bằng pipeline mặc định ít nghiêm ngặt hơn; nhóm governance cần xác định hành vi an toàn khi thông tin phân loại thiếu.
+    resolve: "Đảo ngược cấu hình định tuyến mặc định trong Collector routing processor: mọi luồng thiếu `tenant_id` phải rơi vào pipeline mặc định có mức redaction cao nhất hoặc bị từ chối nhận kèm cảnh báo thiếu metadata phân loại. Áp dụng trong hệ thống multi-tenant."
+    knowledge: "Nguyên tắc an toàn khi thất bại (fail-safe defaults) yêu cầu dữ liệu không xác định được phân loại phải chịu mức bảo vệ nghiêm ngặt nhất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Nền tảng SaaS yêu cầu không lưu raw telemetry ngoài khu vực nội bộ, nhưng Collector gateway chạy ở cloud bên ngoài rồi mới áp masking; đội compliance cần xem xét vị trí biến đổi so với ranh giới chuyển dữ liệu.
+    resolve: "Triển khai lớp Collector (agent hoặc local gateway) thực hiện masking/redaction ngay bên trong ranh giới hạ tầng nội bộ trước khi gửi dữ liệu qua mạng tới Collector hoặc vendor ở cloud bên ngoài. Áp dụng cho tổ chức chịu ràng buộc cư trú và ranh giới chuyển dữ liệu."
+    knowledge: "Sanitization phải đặt trước ranh giới pháp lý và ranh giới tin cậy mạng nơi dữ liệu rời khỏi vùng kiểm soát nội bộ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một đội SRE cấu hình Collector redaction dựa trên tên trường nhạy cảm, nhưng semantic conventions đổi tên trường sau cập nhật SDK làm số bản ghi bị che giảm bất thường; nhóm nền tảng cần đánh giá schema drift.
+    resolve: "Theo dõi changelog nâng cấp OTel SDK/Semantic Conventions, duy trì quy tắc biến đổi bao phủ cả tên thuộc tính cũ và mới trong giai đoạn chuyển tiếp (ví dụ cả `http.client_ip` và `client.address`), đồng thời đặt cảnh báo khi tỷ lệ khớp quy tắc redaction sụt giảm bất thường. Áp dụng khi nâng cấp phiên bản SDK."
+    knowledge: "Thay đổi chuẩn đặt tên (schema drift) làm các quy tắc gắn cứng tên trường cũ âm thầm mất hiệu lực dù hệ thống không báo lỗi kỹ thuật."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Một ứng dụng dùng OTel Collector để thay IP bằng nhóm subnet, nhưng cùng trường client.address lại được gửi dưới tên custom khác bởi một backend; đội QA cần rà các biến thể đặt tên thuộc tính.
+    resolve: "Rà soát schema toàn bộ backend/dịch vụ để gom tất cả bí danh đặt tên IP (`client.address`, `net.peer.ip`, `x-forwarded-for`, tên custom) vào danh sách chuẩn hóa tại OTel Collector, kèm test kiểm chứng mọi biến thể tên đều qua bước cắt subnet. Áp dụng trong hệ thống không đồng nhất thư viện."
+    knowledge: "Cùng một khái niệm dữ liệu thường mang nhiều tên thuộc tính khác nhau qua các service và phiên bản thư viện."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Một hệ thống có processor lọc bỏ trường nhạy cảm, nhưng processor enrichment sau đó lại thêm cùng giá trị từ metadata Kubernetes hoặc HTTP header; nhóm kỹ thuật cần xác định thứ tự cuối cùng trước export.
+    resolve: "Đặt các processor enrichment (`k8sattributes`, `resourcedetection`, bổ sung header) chạy trước bước sanitization trong danh sách `processors` của pipeline, để đảm bảo bước làm sạch luôn là chặng cuối ngay trước `exporters`. Áp dụng cho mọi pipeline có kết hợp enrichment và masking."
+    knowledge: "Thứ tự chuẩn trong pipeline xử lý dữ liệu là thu thập/enrichment trước, làm sạch/sanitization ngay trước khi xuất ra ngoài."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Một nhóm bảo mật muốn chặn hoàn toàn telemetry khi rule sanitization lỗi, nhưng team vận hành muốn tiếp tục gửi để không mất dấu sự cố; nhóm kiến trúc cần xác định hành vi thất bại chấp nhận được và bằng chứng vận hành.
+    resolve: "Thiết kế hành vi lỗi phân tầng theo mức rủi ro: lỗi cú pháp/nạp cấu hình masking phải chặn khởi động Collector (fail-closed ở startup); khi vận hành, nếu rule gặp lỗi cục bộ trên một trường thì redaction an toàn toàn bộ bản ghi/trường nghi ngờ thay vì bỏ qua thô hoặc đánh sập toàn bộ pipeline, đồng thời phát cảnh báo khẩn và đếm metric lỗi. Áp dụng khi cần cân bằng giữa an toàn dữ liệu và tính liên tục quan sát."
+    knowledge: "Lựa chọn giữa fail-closed (ưu tiên không rò rỉ) và fail-open (ưu tiên không mất dữ liệu) có thể dung hòa bằng cách rơi về redaction tối đa tại bản ghi lỗi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 5
+  groupName: Kiểm soát Metric Labels, Cardinality và Tác động Tổng hợp
+  cases:
+  - index: 0
+    situation: Một hệ thống thương mại xuất metric label user_id dưới dạng số, nhưng phép transform masking chỉ xử lý thuộc tính có kiểu chuỗi và vẫn phát metric chưa biến đổi; nhóm SRE cần kiểm tra kiểu giá trị trên toàn bộ tín hiệu.
+    resolve: "Kiểm tra kiểu dữ liệu thực tế của từng metric datapoint attribute; cấu hình OTTL hoặc metric transform processor xử lý cả nhánh `int`/`double` lẫn `string` (ép kiểu hoặc xóa luôn khóa `user_id` khỏi metric labels bất kể kiểu dữ liệu), đồng thời không xuất ID người dùng ở nguồn metric. Áp dụng cho hệ thống có metric label định danh dạng số."
+    knowledge: "Hàm biến đổi chuỗi trong pipeline sẽ bỏ qua các thuộc tính kiểu số học nếu không có nhánh xử lý đa kiểu hoặc xóa trực tiếp theo khóa."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một cụm Prometheus nhận metric có nhãn customer_email từ exporter, Collector xóa nhãn khi remote-write nhưng một endpoint scrape trực tiếp vẫn trả dữ liệu thô; nhóm vận hành cần xác định mọi tuyến lấy metric thực tế.
+    resolve: "Kiểm kê toàn bộ target scrape trong cấu hình Prometheus và ServiceMonitor; xóa hoặc redaction nhãn `customer_email` ngay tại nguồn exporter, hoặc bổ sung `metric_relabel_configs` trên mọi Prometheus server scrape trực tiếp để drop nhãn nhạy cảm ngoài luồng Collector remote-write. Áp dụng khi song song dùng Prometheus pull và Collector push."
+    knowledge: "Bảo vệ chỉ trên tuyến Collector remote-write sẽ để lọt dữ liệu nếu Prometheus vẫn giữ đường scrape trực tiếp vào exporter."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Nền tảng phân tích hàng đợi dùng nhãn device_serial để tìm thiết bị lỗi, chính sách bỏ nhãn làm các thiết bị bị gộp thành một chuỗi khiến tổng số liệu thay đổi; nhóm kỹ thuật cần đánh giá ngữ nghĩa phép tổng hợp sau masking.
+    resolve: "Đánh giá lại mục đích đo: nếu chỉ cần giám sát tổng thể hệ thống, xóa `device_serial` và thực hiện tổng hợp (sum/aggregate) đúng ngữ nghĩa thay vì tạo series đè lên nhau; nếu cần tìm thiết bị lỗi, thay thế bằng nhóm phần cứng hoặc tra theo `device_hash`/log sự kiện thiết bị có kiểm soát quyền. Áp dụng khi xóa label gây thay đổi độ chi tiết thống kê."
+    knowledge: "Xóa nhãn định danh khỏi metric làm giảm chiều phân tách dữ liệu, đòi hỏi hiểu rõ sự đánh đổi giữa khả năng cô lập thực thể và mức tổng hợp hợp lệ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một dịch vụ Java xuất histogram theo mã khách hàng, khi xóa nhãn định danh ở Collector các series bucket có thể trùng bộ nhãn còn lại; đội SRE cần kiểm tra cách xử lý dữ liệu trùng và tính đúng của histogram.
+    resolve: "Thực hiện tổng hợp toán học (summing/merging các bucket `_bucket`, `_sum`, `_count` theo bộ nhãn còn lại bằng `metricstransform` / `deltatocumulative` hoặc loại bỏ `customer_id` ngay tại SDK trước khi tích lũy histogram) thay vì chỉ xóa nhãn rồi để nhiều series trùng bộ nhãn đè mất mẫu trong TSDB. Áp dụng với histogram/counter bị trùng nhãn sau khi xóa label."
+    knowledge: "Xóa label đơn thuần trên metric đã tổng hợp sẵn tạo ra các chuỗi thời gian trùng khóa nhãn dẫn đến lỗi out-of-order hoặc sai lệch giá trị tích lũy khi ghi TSDB."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một nhóm vận hành thay giá trị user_id bằng masked cho mọi metric, số series giảm đột ngột và truy vấn count distinct không còn phản ánh số người dùng; nhóm dữ liệu cần đánh giá tác động tới phân tích và mục đích thực.
+    resolve: "Xóa hẳn thuộc tính `user_id` thay vì thay bằng giá trị hằng `'masked'` để tránh giữ một label vô nghĩa nhưng gây nhầm lẫn truy vấn `count distinct`; nếu cần đếm số người dùng hoạt động duy nhất, tính ước lượng như HyperLogLog hoặc aggregate ở tầng ứng dụng/kho phân tích riêng rồi xuất metric tổng hợp. Áp dụng khi nhu cầu phân tích xung đột với xóa định danh."
+    knowledge: "Thay mọi giá trị bằng cùng một chuỗi hằng làm sụp đổ cardinality về 1, khiến các phép đếm phần tử phân biệt mất hoàn toàn ý nghĩa."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Hệ thống giao hàng gắn vị trí GPS chính xác trong label, nhóm muốn làm tròn tọa độ theo khu vực nhưng dữ liệu vẫn có timestamp và mã thiết bị; nhóm privacy cần đánh giá khả năng nhận diện từ tổ hợp thuộc tính.
+    resolve: "Tách hoặc loại bỏ định danh thiết bị đơn lẻ kết hợp với tọa độ trong metric labels; chuyển tọa độ GPS sang mã vùng địa lý đủ lớn (geohash độ chính xác thô/quận-huyện) và làm thô độ phân giải theo thời gian ở bản đồ nhiệt, chỉ giữ chuỗi theo dõi chi tiết trong kho điều tra có giới hạn quyền. Áp dụng cho hệ thống giao vận theo dõi vị trí thực tế."
+    knowledge: "Tọa độ địa lý làm tròn vẫn có thể tái nhận diện cá nhân khi đi kèm dấu thời gian dày đặc và mã thiết bị ổn định."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một metric thể hiện trạng thái theo loại thẻ khách hàng, bộ lọc regex che mọi chuỗi có 16 chữ số làm mất luôn mã sản phẩm hợp lệ; nhóm SRE cần phân tích false positive và tác động đến cảnh báo.
+    resolve: "Thu hẹp rule regex số thẻ chỉ áp dụng cho trường thông điệp/body hoặc thuộc tính thanh toán nhạy cảm thay vì quét toàn cục lên cả metric label chứa `product_id`/`sku`, đồng thời yêu cầu kiểm tra thuật toán Luhn để tránh làm mất mã sản phẩm và vô hiệu hóa alert liên quan. Áp dụng khi mã kỹ thuật có cùng độ dài chữ số với số thẻ."
+    knowledge: "Áp dụng mẫu nhận diện thô không phân biệt ngữ cảnh thuộc tính trên metric sẽ làm biến dạng giá trị nhãn và phá hỏng quy tắc cảnh báo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Ứng dụng y tế gửi exemplars gắn trace_id vào histogram, traces cũ có patient_id còn metric mới đã xóa nhãn; đội governance cần đánh giá nguy cơ điều tra từ exemplar dẫn trở lại dữ liệu nhạy cảm.
+    resolve: "Áp dụng đồng thời chính sách redaction/pseudonymization lên pipeline traces và dọn dữ liệu lịch sử còn chứa `patient_id` trước khi gắn liên kết `trace_id` làm exemplar trên metric phổ thông, hoặc giới hạn quyền xem exemplar chỉ cho nhóm được phép truy cập traces y tế. Áp dụng cho hệ thống kết hợp Prometheus Exemplars với dữ liệu nhạy cảm."
+    knowledge: "Exemplar đóng vai trò con trỏ tham chiếu ngược sang trace chi tiết, khiến dữ liệu nhạy cảm trong trace lịch sử có thể bị lộ gián tiếp qua dashboard metric."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Nền tảng SaaS dùng attribute customer_tier để phân tích latency, quy tắc masking quá rộng xóa mọi trường bắt đầu bằng customer nên mất cả phân loại không nhạy cảm; nhóm kỹ thuật cần thiết kế tiêu chí chọn thuộc tính.
+    resolve: "Không khớp tiền tố rộng kiểu `customer*` một cách mù quáng; định nghĩa danh sách chính xác tên khóa nhạy cảm cần che (`customer_email`, `customer_phone`, `customer_id`) hoặc áp dụng cơ chế allowlist thuộc tính kỹ thuật như `customer_tier` được phép đi qua. Áp dụng khi nhiều nhãn chia sẻ cùng tiền tố tên."
+    knowledge: "Khớp tiền tố quá rộng thường xóa nhầm thuộc tính phân loại nghiệp vụ không nhạy cảm (false positive), gây mù thông tin phân tích SLO."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Doanh nghiệp dùng một dashboard chia sẻ công khai có metric theo region, Collector thay toàn bộ region bằng dấu che vì nhầm region với địa chỉ cá nhân; nhóm SRE cần kiểm tra định nghĩa và tính hữu ích dữ liệu sau xử lý.
+    resolve: "Phân định rõ từ điển phân loại dữ liệu: `cloud.region`/`deployment.region` là hạ tầng công cộng không phải PII địa chỉ nhà riêng; loại trừ trường hạ tầng khỏi rule che địa chỉ và bổ sung kiểm thử kiểm tra các trường dashboard công khai vẫn giữ đúng giá trị hợp lệ sau rollout. Áp dụng khi quy tắc masking quá nhạy cảm."
+    knowledge: "Nhầm lẫn giữa metadata hạ tầng công cộng và địa chỉ cá nhân làm suy giảm nghiêm trọng giá trị quan sát mà không tăng thêm bảo mật."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một dịch vụ ghi metric endpoint có path chứa order_id, xóa nhãn order_id riêng không che được định danh trong đường dẫn; đội DevSecOps cần kiểm tra dữ liệu nằm trong giá trị thuộc tính tổng hợp.
+    resolve: "Chuẩn hóa route template tại khung web/SDK để thay tham số động thành placeholder (`/orders/{order_id}`) trước khi ghi nhãn metric endpoint, kết hợp regex làm sạch path trên Collector nhằm loại bỏ định danh lồng trong chuỗi giá trị tổng hợp. Áp dụng cho metric HTTP server gắn đường dẫn URL làm label."
+    knowledge: "Xóa một label riêng biệt không giải quyết rò rỉ và bùng nổ cardinality nếu cùng định danh đó vẫn nằm bên trong giá trị của label tổng hợp như URI path."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Hệ thống API tự tạo nhãn client_ip cho mỗi request, sau khi làm mờ IP toàn bộ lỗi từ một NAT doanh nghiệp bị gộp và khó phân biệt; nhóm kiến trúc cần xem xét mức che thích hợp cho mục đích an ninh.
+    resolve: "Bắt buộc loại `client_ip` nguyên bản khỏi metric labels (vì gây cardinality cực cao và lộ PII); nếu cần phát hiện tấn công hoặc phân biệt nguồn bất thường theo cụm mạng, chỉ ghi tiền tố subnet thô hoặc thông tin ASN/quốc gia với tập giá trị hữu hạn ở log/metric an ninh, còn chi tiết sự cố xem trên access log đã pseudonymize. Áp dụng cho API đứng sau NAT hoặc proxy doanh nghiệp."
+    knowledge: "NAT doanh nghiệp gộp nhiều người dùng sau một IP nên subnet thô giúp giảm rủi ro nhận diện cá nhân nhưng có giới hạn phân biệt nội bộ mạng NAT."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một cluster phát metrics với nhãn tenant và region, đội vận hành chỉ cần tính tỷ lệ lỗi theo region nhưng giữ tenant để thuận tiện; nhóm governance cần xác định mức tổng hợp đủ cho mục tiêu đo.
+    resolve: "Áp dụng nguyên tắc tối thiểu hóa trên metric: chỉ giữ `region` trên metric tỷ lệ lỗi công khai/vận hành chung, loại `tenant` khỏi metric không cần thiết hoặc chỉ xuất metric cấp `tenant_tier` nhằm giảm cả rủi ro rò rỉ lẫn chi phí cardinality TSDB. Áp dụng khi đánh giá các label thừa trên Prometheus."
+    knowledge: "Giữ nhãn định danh theo thói quen thuận tiện làm tăng đồng thời chi phí lưu trữ TSDB và diện tích phơi bày thông tin khách hàng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một ứng dụng thay đổi nhãn user_agent thành chuỗi đầy đủ từ trình duyệt, trong đó có phần nhận diện riêng của thiết bị; nhóm bảo mật cần đánh giá dữ liệu không hiển nhiên có thể làm lộ danh tính.
+    resolve: "Cấm đặt chuỗi `user_agent` thô vào metric labels; thay bằng parser trích xuất các chiều chuẩn hóa có tập giá trị nhỏ như `browser_family`, `os_family`, `device_type` để giữ khả năng phân tích lỗi trình duyệt mà không tạo dấu vết nhận diện thiết bị đơn lẻ. Áp dụng cho ứng dụng web/di động thu telemetry phía client."
+    knowledge: "Chuỗi User-Agent đầy đủ mang entropy cao từ phiên bản chi tiết và phần mở rộng, vừa tạo dấu vân tay thiết bị (device fingerprinting) vừa làm nổ cardinality metric."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Nhóm SRE tách metric lỗi theo code và account_id, xóa account_id làm mất khả năng nhận ra chỉ một tài khoản bị ảnh hưởng; nhóm phát triển cần xác định cơ chế điều tra có kiểm soát mà không xuất định danh trực tiếp.
+    resolve: "Không giữ `account_id` gốc trên metric chung; giữ metric sạch theo `error_code` để cảnh báo tổng thể, đồng thời phát hiện sự cố cục bộ bằng metric dẫn xuất kiểm tra tính tập trung (ví dụ đếm số tài khoản khác nhau bị ảnh hưởng trong một cửa sổ ở ứng dụng) hoặc tra theo `account_hmac` trong kho logs/traces phân quyền cho SRE. Áp dụng khi cần phân biệt lỗi diện rộng và lỗi đơn tài khoản."
+    knowledge: "Có thể đo mức độ tập trung ảnh hưởng theo tài khoản bằng chỉ số tổng hợp phi định danh hoặc qua log có kiểm soát quyền thay vì đưa ID thật vào metric."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một công ty áp dụng policy xóa một số labels trước khi Prometheus lưu, nhưng bản ghi metrics gốc vẫn được xuất sang hệ thống quản trị khác qua một exporter song song; nhóm an ninh cần xác định ranh giới bảo vệ.
+    resolve: "Rà soát và loại bỏ hoàn toàn các exporter song song chạy trực tiếp không qua pipeline sanitization chung, hoặc áp đặt chính sách xóa nhãn tương đồng ngay tại ứng dụng/SDK trước khi phát metric tới bất kỳ exporter nào. Áp dụng khi hệ thống có nhiều đích xuất metrics."
+    knowledge: "Ranh giới bảo vệ metric chỉ có hiệu lực khi được thực thi đồng nhất trên toàn bộ đường xuất chứ không chỉ trước một kho Prometheus duy nhất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một nền tảng IoT sử dụng mã thiết bị giả danh trong metrics, nhưng mã vẫn giống mã được in trên thiết bị của từng nhân viên; nhóm compliance cần đánh giá tính chất định danh dù giá trị không phải tên người.
+    resolve: "Phân loại mã thiết bị in trên phần cứng cấp riêng cho từng nhân viên là định danh cá nhân gián tiếp; không dùng mã vật lý nguyên gốc trong metrics mà thay bằng loại thiết bị/khu vực vận hành, còn theo dõi bảo trì dùng mã nội bộ đã tách khỏi bảng nhân sự ở hệ thống quản lý tài sản riêng. Áp dụng cho thiết bị công ty gắn cố định theo người."
+    knowledge: "Mã giả danh vẫn là dữ liệu cá nhân nếu tồn tại khóa đối chiếu trực tiếp ra danh tính ngoài đời thực (như nhãn in trên thiết bị của nhân viên)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Một nhà cung cấp dịch vụ thu dữ liệu theo organization_id, nhưng tổ chức khách hàng chỉ có một người dùng nên metric theo tổ chức có thể suy ra hành vi cá nhân; nhóm privacy cần xem xét quy mô tập dữ liệu.
+    resolve: "Kiểm tra phân bố kích thước người dùng theo `organization_id`; với tổ chức chỉ có một người dùng (k-anonymity = 1), không đưa `organization_id` vào metric chia sẻ hoặc gộp vào nhóm phân đoạn lớn hơn (`plan_tier`, `cohort`) theo chính sách bảo vệ nhóm nhỏ. Áp dụng cho hệ thống đa tổ chức có khách hàng cá thể."
+    knowledge: "Tập hợp dữ liệu theo tổ chức không đảm bảo ẩn danh khi quy mô thành viên trong nhóm suy biến về 1."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một nhóm thử xóa nhãn chứa secret khỏi metric nhưng đã có các series lịch sử trong kho dài hạn; đội governance cần xác định ranh giới tác động của chính sách mới với dữ liệu đã lưu.
+    resolve: "Xác định rõ ranh giới: rule Collector/Prometheus mới chỉ ngăn series chứa secret phát sinh mới từ thời điểm rollout; phải thực hiện riêng thao tác xóa series lịch sử (`TSDB delete_series` và clean tombstones hoặc lọc view trên kho dài hạn Thanos/Mimir/VictoriaMetrics) và thu hồi/xoay ngay các secret đã từng lọt vào TSDB cũ. Áp dụng khi khắc phục sự cố lộ bí mật trong kho metric dài hạn."
+    knowledge: "Chính sách pipeline chỉ tác động dữ liệu đang chảy qua (in-flight), không tự động làm sạch dữ liệu lịch sử bất biến đã lưu trong TSDB và không thay thế việc xoay secret."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 6
+  groupName: Duy trì Tương quan Điều tra, Pseudonymization và Kiểm soát Truy cập Đích
+  cases:
+  - index: 0
+    situation: Ứng dụng tính SLO dựa trên các nhãn method, route và status, bộ lọc masking vô tình xóa status vì trùng tên trường nhạy cảm ở nguồn khác; nhóm SRE cần kiểm tra toàn bộ rule phụ thuộc trước rollout.
+    resolve: "Áp dụng kiểm tra danh sách thuộc tính phụ thuộc của tất cả recording rules, alerting rules và dashboard SLO trước khi phát hành rule masking mới; cô lập điều kiện masking theo đúng ngữ cảnh trường/tín hiệu hoặc đưa `http.response.status_code` vào allowlist bất khả xâm phạm. Áp dụng cho mọi thay đổi chính sách redaction trên pipeline dùng cho SLO."
+    knowledge: "Các nhãn dùng cho SLO/alerting tạo thành giao diện hợp đồng cứng với hệ thống giám sát; lọc nhầm làm mù hoàn toàn khả năng phát hiện vi phạm độ tin cậy."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Hệ thống microservice liên kết log với trace thông qua trace_id, bộ lọc nhầm ID dài là token bí mật và che mất một phần giá trị khiến truy vấn tương quan thất bại; nhóm nền tảng cần đánh giá danh sách định danh được phép giữ.
+    resolve: "Đưa các thuộc tính tương quan kỹ thuật chuẩn (`trace_id`, `span_id`, `parent_span_id`) vào danh sách allowlist loại trừ khỏi bộ quét chuỗi ngẫu nhiên/token, kết hợp giới hạn bộ quét entropy chỉ chạy trên `message`, `headers` hoặc trường không thuộc metadata tracing chuẩn. Áp dụng khi kết hợp dò secret bằng entropy với distributed tracing."
+    knowledge: "Mã tương quan kỹ thuật có phân bố ngẫu nhiên cao giống mật mã bí mật, đòi hỏi tách bạch theo tên trường chuẩn để không bị che nhầm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một dịch vụ đặt hàng chỉ lưu masked user ID trong log, nhưng trace vẫn dùng ID gốc để nối với hệ thống chăm sóc khách hàng; nhóm bảo mật cần đánh giá sự thống nhất khóa tương quan qua các tín hiệu.
+    resolve: "Thống nhất một cơ chế pseudonymization dùng chung (HMAC-SHA256 cùng khóa bí mật theo phạm vi môi trường) cho `user_id` trên cả logs và traces thay vì chỉ che ở log mà để nguyên ở trace; đối chiếu với hệ thống CSKH thực hiện qua token dịch vụ hoặc cổng giải mã phân quyền theo ticket. Áp dụng khi logs và traces cùng tham gia điều tra một giao dịch khách hàng."
+    knowledge: "Tính toàn vẹn của quan sát đa tín hiệu đòi hỏi cùng một thực thể phải ánh xạ về cùng một mã tương quan nhất quán trên logs và traces."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một đội trực dùng request_id để truy tìm lỗi xuyên API gateway và backend, chính sách mới đổi request_id ở mỗi service làm chuỗi sự kiện bị tách; nhóm kiến trúc cần xác định phạm vi ổn định của mã tương quan.
+    resolve: "Giữ nguyên sự nhất quán của `request_id` (hoặc `trace_id`) xuyên suốt chuỗi gọi từ API gateway qua các backend service thay vì đổi giá trị ở mỗi service; nếu cần che ID mang thông tin nhạy cảm, thực hiện pseudonymize một lần tại điểm phát sinh hoặc bằng khóa chung thống nhất ở Collector. Áp dụng cho mọi luồng điều tra lỗi phân tán."
+    knowledge: "Khóa tương quan chỉ phát huy tác dụng nối chuỗi sự kiện khi giá trị của nó bất biến dọc theo toàn bộ đồ thị cuộc gọi (request scope)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một ứng dụng thanh toán dựa vào order_id để đối soát hai hệ thống, bộ lọc xóa order_id khỏi logs nhưng không có mã thay thế, khiến việc xác minh giao dịch lỗi mất nhiều giờ; nhóm sản phẩm cần xác định thông tin điều tra tối thiểu.
+    resolve: "Giữ lại mã giao dịch kỹ thuật phi nhạy cảm (`order_id` dạng UUID/mã đơn nội bộ không chứa PII khách hàng) trong allowlist trường điều tra; nếu `order_id` từng nhúng PII, thay thế bằng `order_correlation_id` tách biệt và băm HMAC ổn định để vẫn đối soát hai hệ thống chỉ trong vài giây. Áp dụng cho hệ thống đối soát thanh toán nhiều bước."
+    knowledge: "Sanitization hiệu quả không xóa mù quáng khóa nghiệp vụ phục vụ đối soát mà tách bạch định danh kỹ thuật khỏi dữ liệu cá nhân."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một dịch vụ ghi correlation_id được cấp bởi đối tác, đối tác có thể tạo chuỗi chứa email hoặc mã truy cập tùy ý; nhóm an ninh cần đánh giá độ tin cậy của định danh nhập từ bên ngoài.
+    resolve: "Không tin cậy nguyên văn `correlation_id` do đối tác ngoài gửi vào: kiểm tra định dạng chặt chẽ (ví dụ bắt buộc khớp UUID/hex độ dài cố định), nếu không hợp lệ thì loại bỏ và sinh `internal_correlation_id` mới tại API gateway, hoặc áp sanitization/redaction giá trị lạ trước khi ghi telemetry. Áp dụng tại biên nhận request từ đối tác bên ngoài."
+    knowledge: "Trường nhận từ ngoài dù mang tên kỹ thuật vẫn có thể bị lợi dụng hoặc vô tình chứa PII và các chuỗi độc hại (log injection)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một nền tảng sử dụng tokenization để thay user_id, dịch vụ A và B gọi hai kho token khác nhau nên cùng người nhận hai mã không khớp; nhóm SRE cần xác định cơ chế liên kết trong phạm vi được phép.
+    resolve: "Hợp nhất sử dụng một dịch vụ tokenization/KMS chung hoặc chuẩn hóa khóa HMAC dùng chung giữa các dịch vụ trong cùng miền tin cậy để cùng `user_id` tạo ra cùng pseudonym giữa Service A và B, giúp liên kết lỗi hợp lệ mà không lộ dữ liệu thật. Áp dụng khi nhiều service cần nối trace theo người dùng."
+    knowledge: "Cơ chế tokenization phân mảnh không đồng nhất khóa phá vỡ tính đẳng cấu của mã thay thế và triệt tiêu khả năng liên kết chéo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Doanh nghiệp xoay khóa pseudonymization hằng tháng, nhưng điều tra sự cố kéo dài qua ranh giới tháng cần nối các log trước và sau xoay khóa; nhóm governance cần cân bằng thời hạn liên kết và mức độ nhận diện.
+    resolve: "Giữ cửa sổ chồng lấp khi xoay khóa hằng tháng (ví dụ đính kèm `key_version` hoặc trong giai đoạn chuyển tiếp hỗ trợ đối chiếu có kiểm soát bởi đội an ninh cho ticket mở trước thời điểm xoay) và khuyến khích điều tra liên tục theo `trace_id`/`order_id` phi PII không phụ thuộc khóa tháng. Áp dụng cho quy trình xoay khóa định kỳ."
+    knowledge: "Xoay khóa định kỳ giới hạn thời gian liên kết (linkability window) để tăng riêng tư, nên cần dự trù cơ chế bắc cầu có kiểm soát cho sự cố vắt qua ranh giới chu kỳ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một dịch vụ thương mại lưu cả trace_id và tokenized customer_id, nhà cung cấp APM có thể liên kết lại khách thông qua một hệ thống hỗ trợ khác; nhóm privacy cần đánh giá quyền truy cập xuyên công cụ.
+    resolve: "Đánh giá toàn bộ đường liên kết dữ liệu sang bên thứ ba: nếu nhà cung cấp APM đồng thời tiếp cận được dữ liệu từ hệ thống hỗ trợ khác, sử dụng khóa băm tách biệt riêng cho nhà cung cấp APM (không tái sử dụng token xuất sang hệ thống CSKH) và áp đặt ràng buộc hợp đồng cấm đối chiếu chéo danh tính. Áp dụng khi xuất telemetry sang các công cụ SaaS ngoài."
+    knowledge: "Rủi ro tái nhận diện phụ thuộc vào toàn bộ thông tin phụ trợ mà bên nhận có quyền truy cập chứ không chỉ nằm trong luồng dữ liệu đơn lẻ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một ứng dụng đã xóa trường name nhưng giữ mã đơn và dấu thời gian chính xác, nhân viên nội bộ có thể tra CRM để xác định khách; nhóm quản trị cần xem xét nguy cơ tái nhận diện từ dữ liệu còn lại.
+    resolve: "Hạn chế quyền tra cứu ngược từ mã đơn hàng sang hồ sơ CRM chỉ cho nhóm hỗ trợ/an ninh có lý do nghiệp vụ hợp lệ kèm audit log, đồng thời đánh giá xóa hoặc làm thô timestamp và bỏ thông tin không cần thiết trên bản ghi log phổ thông để giảm bề mặt tái nhận diện nội bộ. Áp dụng cho hệ thống vận hành nội bộ có quyền truy cập chéo CRM và logs."
+    knowledge: "Dữ liệu giả danh (pseudonymous data) vẫn mang rủi ro tái nhận diện cao với bất kỳ tác nhân nào sở hữu bảng ánh xạ hoặc nguồn đối chiếu bổ trợ như CRM."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Nền tảng hỗ trợ ghi masked email vào log nhưng quy tắc giữ độ dài tên người dùng, cùng thông tin region và thời điểm có thể phân biệt một cá nhân hiếm; đội compliance cần đánh giá khả năng suy luận.
+    resolve: "Loại bỏ kỹ thuật mask bảo toàn độ dài tên email (`a****@domain`); thay bằng chuỗi che độ dài cố định (`[REDACTED_EMAIL]`) hoặc mã băm chuẩn hóa, và đánh giá loại bớt độ phân giải thời gian/khu vực khi không cần thiết để ngăn suy luận cá nhân hiếm. Áp dụng khi giữ thông tin cấu trúc có thể phân biệt người dùng thiểu số."
+    knowledge: "Rò rỉ độ dài chuỗi kết hợp với quasi-identifiers như khu vực và thời điểm có thể thu hẹp tập ứng viên xuống một cá nhân duy nhất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một đội ứng cứu muốn truy vấn toàn bộ phiên của một khách nghi bị chiếm đoạt, nhưng kho logging chỉ cho phép ID đã che và khóa đối chiếu thuộc nhóm bảo mật khác; nhóm vận hành cần xác định quy trình yêu cầu hỗ trợ có kiểm soát.
+    resolve: "Thiết lập quy trình ứng cứu break-glass có kiểm soát: đội trực gửi ticket kèm mã sự cố đã duyệt để nhóm bảo mật thực hiện truy vấn hoặc cấp mã pseudonym tạm thời của tài khoản nghi vấn từ kho đối chiếu có audit đầy đủ, thay vì mở quyền đọc khóa gốc cho toàn bộ đội vận hành. Áp dụng trong tình huống điều tra sự cố bảo mật khẩn cấp."
+    knowledge: "Phân tách nhiệm vụ (separation of duties) đảm bảo vận hành hàng ngày làm việc trên dữ liệu đã che trong khi vẫn khôi phục được manh mối có kiểm toán khi xảy ra sự cố an ninh."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một công ty áp dụng HMAC có khóa bí mật cho user_id trong traces, nhưng lưu khóa cùng tệp cấu hình Collector được cấp quyền đọc cho mọi kỹ sư; nhóm bảo mật cần đánh giá quản lý bí mật và phân quyền.
+    resolve: "Không đặt khóa bí mật HMAC trực tiếp trong file cấu hình Collector git/ConfigMap cấp quyền đọc rộng; lưu khóa trong KMS/Vault hoặc Kubernetes Secret riêng chỉ mount cho pod Collector với RBAC nghiêm ngặt không cho kỹ sư phổ thông đọc trực tiếp. Áp dụng cho mọi triển khai pseudonymization dùng khóa bí mật."
+    knowledge: "Pseudonymization bằng HMAC chỉ an toàn hơn hàm băm trần khi khóa bí mật được bảo vệ cách ly khỏi chính những người có quyền đọc telemetry đầu ra."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một hệ thống dùng các salt khác nhau trên mỗi pod để băm user_id, sau khi mở rộng cụm một khách tạo nhiều mã không liên kết được; đội kỹ thuật cần đánh giá phạm vi biến đổi và tính nhất quán qua replica.
+    resolve: "Thay salt ngẫu nhiên cục bộ trên từng pod bằng một khóa bí mật HMAC tập trung được phân phối đồng bộ tới tất cả replica trong cùng cluster/môi trường qua Secret Manager để cùng người dùng nhận mã ổn định bất kể request đi qua pod nào. Áp dụng khi scale ngang nhiều Collector hoặc nhiều instance ứng dụng."
+    knowledge: "Hàm băm không đồng nhất khóa giữa các replica làm đứt gãy hoàn toàn khả năng tương quan theo người dùng khi lưu lượng được cân bằng tải."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một nhóm muốn giữ IP ở mức /24 cho mục đích phát hiện bất thường, nhưng khách dùng IPv6 và địa chỉ thay đổi thường xuyên; nhóm SRE cần xác định cách chuẩn hóa phù hợp từng họ địa chỉ.
+    resolve: "Áp dụng chuẩn hóa phân tầng theo họ địa chỉ IP: cắt mặt nạ `/24` cho IPv4 và `/48` (hoặc `/56`) cho IPv6 trước khi lưu, kết hợp chuyển sang băm HMAC theo cửa sổ ngắn nếu địa chỉ IPv6 thay đổi liên tục qua SLAAC/privacy extensions làm giảm giá trị nhóm subnet dài hạn. Áp dụng cho hệ thống phục vụ cả IPv4 và IPv6."
+    knowledge: "IPv6 có kích thước không gian địa chỉ và cơ chế cấp phát tiền tố khác biệt hoàn toàn IPv4, đòi hỏi ngưỡng cắt prefix riêng (/48 thay vì /24) để đạt mức tổng quát hóa tương đương."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một nền tảng cung cấp xác định lỗi theo customer_id nhưng quy tắc masking xóa customer_id khỏi message và resource, trong khi link tới ticket chứa ID gốc; nhóm bảo mật cần kiểm tra rò rỉ qua URL truy vấn.
+    resolve: "Mở rộng quy tắc sanitization bao phủ toàn bộ trường URL/link (`ticket_url`, `http.url`, `url.full`, `referer`) để lọc hoặc redaction query parameter và phân đoạn đường dẫn chứa `customer_id`, đồng thời đổi thiết kế sinh link ticket sang dùng `ticket_id`/`case_uuid` thay vì `customer_id`. Áp dụng khi hệ thống nhúng định danh khách hàng trong liên kết tham chiếu."
+    knowledge: "Liên kết tham chiếu (URL) thường tái đóng gói lại chính các định danh đã bị xóa ở các thuộc tính phẳng, tạo đường rò rỉ thứ cấp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Ứng dụng chuyển masked user ID thành thuộc tính metric để giữ phân đoạn người dùng, nhưng số mã khác nhau vẫn rất lớn gây chi phí cardinality; nhóm observability cần cân nhắc khả năng tương quan và hiệu năng.
+    resolve: "Không dùng user ID dù đã masked/hashed làm metric label trong TSDB nếu số người dùng lớn vì pseudonym 1-1 vẫn giữ nguyên cardinality gốc; giữ phân tích lỗi theo từng người dùng trong logs/traces và chỉ đưa phân nhóm hữu hạn (`plan`, `region`, `cohort`) vào metric labels. Áp dụng khi thiết kế metrics cho nền tảng lớn."
+    knowledge: "Masking hoặc hashing bảo toàn tương ứng 1-1 không làm giảm số lượng giá trị phân biệt (cardinality) và vẫn gây bùng nổ chuỗi thời gian trong Prometheus."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Một nhà cung cấp SaaS tạo mã correlation ngẫu nhiên nhưng tái sử dụng mã trên nhiều khách hàng do lỗi generator, việc masking không ngăn được trộn dữ liệu điều tra; nhóm nền tảng cần kiểm tra tính duy nhất của định danh.
+    resolve: "Sửa lỗi bộ sinh correlation ID bằng chuẩn UUIDv4/ULID hoặc gắn tiền tố `tenant_scope`/trace context ngẫu nhiên đủ entropy theo quy tắc duy nhất toàn cục, đảm bảo bộ điều tra không bị trộn dữ liệu chéo giữa nhiều khách hàng bất kể có che hay không. Áp dụng trong nền tảng SaaS multi-tenant."
+    knowledge: "Sanitization không thể bù đắp cho lỗi thiết kế sinh định danh trùng lặp từ gốc; tính duy nhất toàn cục là tiền đề của mọi tương quan an toàn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một ứng dụng ngân hàng ghi tên người dùng đã che trong message nhưng giữ exception nguyên gốc có cả email trong field cause; nhóm QA cần kiểm tra cùng một sự kiện ở nhiều biểu diễn khác nhau.
+    resolve: "Đồng bộ kiểm tra và áp dụng quy tắc masking trên mọi biểu diễn của cùng sự kiện lỗi gồm `log.body`, `exception.message`, `exception.stacktrace` và trường `cause` lồng nhau; ưu tiên bọc exception ở ứng dụng để không nhúng email vào thông điệp ngoại lệ gốc. Áp dụng trong ứng dụng có chuỗi ngoại lệ lồng nhau."
+    knowledge: "Một sự kiện lỗi thường chứa nhiều lớp bản sao dữ liệu qua chuỗi cause/inner-exception; làm sạch chỉ một trường bề mặt không đảm bảo an toàn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Doanh nghiệp bật tính năng tail sampling traces sau bước export một nhánh, các trace bị loại ở đích chính vẫn còn đầy đủ ở kho mẫu không qua sanitization; nhóm kiến trúc cần đánh giá thứ tự sampling và masking.
+    resolve: "Đặt bước sanitization (masking/redaction) chạy ngay ở pipeline đầu vào trước khi phân nhánh xuất sang kho mẫu phụ hoặc trước khi thực hiện tail sampling; đảm bảo không có kho lưu trữ tạm hay nhánh phụ nào nhận trace thô chưa làm sạch. Áp dụng khi kiến trúc sử dụng tail-based sampling hoặc nhiều kho xuất."
+    knowledge: "Sanitization phải thực thi trước bước sampling hoặc phân nhánh xuất để tránh mọi nhánh phụ hoặc bộ đệm mẫu trở thành nguồn rò rỉ dữ liệu nguyên bản."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Một hệ thống nhận log có trường payload mã hóa, đội kỹ thuật định bỏ qua toàn bộ vì nhìn không đọc được, nhưng khóa giải mã có sẵn ở backend logging; nhóm compliance cần đánh giá dữ liệu có thể được khôi phục.
+    resolve: "Đánh giá dữ liệu mã hóa có khả năng giải mã ngay tại backend logging vẫn là dữ liệu nhạy cảm còn nguyên rủi ro truy cập trái phép; phải áp dụng redaction/xóa payload nhạy cảm trước khi xuất khỏi ứng dụng/Collector hoặc tách rời hoàn toàn khóa giải mã khỏi hạ tầng logging và người dùng truy vấn log. Áp dụng khi payload mã hóa đi kèm sẵn khóa ở backend."
+    knowledge: "Dữ liệu được mã hóa chỉ giảm rủi ro khi tác nhân đọc telemetry không tiếp cận được khóa giải mã; nếu khóa sẵn sàng tại cùng backend thì rủi ro tương đương dữ liệu rõ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Một dịch vụ phân tích văn bản ghi nội dung lỗi người dùng theo định dạng không xác định, nhóm bảo mật dùng allowlist trường và loại message hoàn toàn làm mất khả năng nhận biết lỗi parser; nhóm kiến trúc cần xác định tín hiệu chẩn đoán thay thế.
+    resolve: "Thay vì im lặng xóa trắng hoàn toàn `message` làm mất khả năng chẩn đoán lỗi parser, giữ lại tín hiệu kỹ thuật phi nhạy cảm như `parser_error_code`, vị trí dòng/cột lỗi, loại token cú pháp không hợp lệ và độ dài input ngay tại tầng parser ứng dụng trước khi bỏ phần văn bản người dùng. Áp dụng cho dịch vụ phân tích dữ liệu người dùng tự do."
+    knowledge: "Loại bỏ hoàn toàn văn bản tự do theo allowlist đòi hỏi bổ sung các mã lỗi cấu trúc thay thế ngay tại nguồn để bảo toàn khả năng chẩn đoán."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: 'Một nền tảng giám sát dùng hai mức lưu trữ: raw logs cho đội an ninh và masked logs cho đội phát triển, nhưng đường tìm kiếm của đội phát triển có thể chuyển sang index raw bằng query; nhóm governance cần xác định quyền truy cập tại backend.'
+    resolve: "Thiết lập kiểm soát truy cập ở chính tầng lưu trữ/backend (RBAC cứng tách biệt index/tenant cho `raw-logs` và `masked-logs`, kèm kiểm tra query validator chặn đổi index trên giao diện) thay vì chỉ tin vào đường dẫn tìm kiếm mặc định của UI; đánh giá loại bỏ luôn raw index nếu không thật sự cần. Áp dụng cho hệ thống duy trì hai mức lưu trữ."
+    knowledge: "Phân tầng quyền truy cập dữ liệu chỉ đáng tin cậy khi được thực thi tại tầng dữ liệu (backend authorization), không thể phó mặc cho tham số truy vấn phía client/UI."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Một team áp masking tại màn hình quản trị thay vì điểm thu thập, nhưng chức năng tạo alert từ trường gốc có thể gửi giá trị nhạy cảm vào thông báo email; đội SRE cần kiểm tra mọi đầu ra của dữ liệu.
+    resolve: "Thực thi sanitization ngay tại điểm thu thập/Collector trước khi ghi vào kho dữ liệu để cả dashboard, truy vấn API lẫn công cụ alerting/email notification đều chỉ tiếp cận giá trị đã làm sạch; kiểm toán mọi kênh đầu ra thứ cấp như Slack, email, webhook. Áp dụng khi nền tảng hỗ trợ tạo alert trực tiếp từ nội dung log."
+    knowledge: "Mặt nạ tại giao diện chỉ bảo vệ người xem màn hình chứ không ngăn chặn các kênh tự động trích xuất dữ liệu gốc như hệ thống cảnh báo và thông báo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 24
+    situation: Một hệ thống log có dashboard hiển thị dấu che, nhưng API truy vấn trả trường raw dưới tên khác và file export giữ nguyên; nhóm bảo mật cần thiết kế kiểm thử từ API và bản xuất thực tế.
+    resolve: "Xây dựng kiểm thử xác minh đọc trực tiếp từ API truy vấn backend, kho lưu trữ thô và tệp export thực tế (CSV/JSON) thay vì chỉ chụp màn hình dashboard UI, đồng thời loại bỏ hoàn toàn các trường raw bí mật trước khi lưu trữ. Áp dụng khi kiểm toán hệ thống logging có UI masking."
+    knowledge: "Điểm kiểm chứng hiệu lực masking phải nằm tại kho dữ liệu và mọi giao diện xuất dữ liệu (API/export), nơi phản ánh đúng dữ liệu thực sự tồn tại."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 7
+  groupName: Kiểm thử Hiệu lực Masking, Hiệu năng Pipeline và Quản trị Triển khai
+  cases:
+  - index: 0
+    situation: Một công ty muốn so sánh hiệu quả hai chính sách redaction, nhưng chỉ đếm số trường bị xóa mà không đo dữ liệu nhạy cảm còn sót và thông tin điều tra bị mất; đội QA cần xác định chỉ số đánh giá hai chiều.
+    resolve: "Thiết kế bộ chỉ số đánh giá hai chiều gồm: (1) mức độ bảo vệ (tỷ lệ phát hiện/che đúng trên tập mẫu nhạy cảm đã gắn nhãn — recall/leakage rate = 0 trên dữ liệu nhạy cảm mục tiêu) và (2) mức độ bảo toàn tín hiệu (false positive rate trên các trường điều tra được phép như error_code, trace_id, route, HTTP status). Áp dụng khi so sánh hoặc nghiệm thu chính sách redaction."
+    knowledge: "Đếm số trường bị xóa chỉ đo cường độ cắt bỏ mà bỏ qua cả hai mục tiêu cốt lõi là không còn dữ liệu nhạy cảm sót lại và không phá hủy thông tin điều tra hợp lệ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một nhóm phát triển kiểm tra masking bằng dữ liệu giả chỉ chứa email chuẩn, trong khi production có Unicode, JSON lồng và exception nhiều dòng; đội DevSecOps cần xây bộ mẫu thử đại diện mà không dùng dữ liệu thật.
+    resolve: "Xây dựng bộ dữ liệu kiểm thử tổng hợp (synthetic test corpus) mô phỏng đầy đủ độ phức tạp thực tế: chuỗi Unicode có dấu, JSON lồng nhiều tầng, XML/query string mã hóa, mảng phần tử và stack trace nhiều dòng có exception lồng nhau mà không sao chép dữ liệu khách hàng thật. Áp dụng cho bộ test CI/CD của pipeline sanitization."
+    knowledge: "Dữ liệu kiểm thử quá đơn giản tạo cảm giác an toàn giả tạo; test tổng hợp đại diện phải bao phủ cấu trúc biên của production mà vẫn giữ không dùng PII thật."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Hệ thống thanh toán tạo dữ liệu thử với token giả giống định dạng token thật, nhưng rule regex vô tình che token giả trước khi bộ kiểm tra quan sát, làm kết quả test không xác định; nhóm QA cần xác định điểm quan sát đầu ra.
+    resolve: "Thiết kế phép thử bằng cách chèn chuỗi canary có mẫu nhận diện chuẩn vào đầu vào trước Collector/pipeline và kiểm tra trực tiếp đầu ra tại mock exporter hoặc kho đích sau Collector để xác nhận token canary đã biến thành chuỗi mask mong đợi, thay vì dùng cùng regex nội bộ làm bộ kiểm tra. Áp dụng khi tự động hóa test pipeline OTel Collector."
+    knowledge: "Quan sát kiểm thử cần kiểm chứng cả trạng thái đầu vào lẫn kết quả thực tế sau biên xử lý, tránh điểm mù do quy tắc chạy trước khi assertion quan sát."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một doanh nghiệp muốn chứng minh không có số thẻ trong kho log, nhưng phép kiểm chỉ xem dashboard mà không kiểm tra API tìm kiếm hoặc bản export; đội compliance cần thiết kế xác minh end-to-end.
+    resolve: "Thiết lập quy trình xác minh end-to-end phát sự kiện thử chứa số thẻ giả hợp lệ đi qua ứng dụng và Collector tới kho lưu trữ, sau đó kiểm tra đồng thời trên giao diện dashboard, API truy vấn raw document và tệp export để xác nhận không tồn tại chuỗi thô ở bất kỳ kênh nào. Áp dụng cho kiểm toán tuân thủ PCI/PII."
+    knowledge: "Xác minh tuân thủ chỉ có giá trị khi bao phủ toàn bộ chuỗi dữ liệu từ nguồn phát đến mọi giao diện đọc và xuất ở đích."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một ứng dụng thay schema trường từ http.request.header.authorization sang request.headers.auth, test masking cũ vẫn PASS vì chỉ phát dữ liệu định dạng trước đây; nhóm nền tảng cần cập nhật mẫu thử theo schema thực.
+    resolve: "Tự động cập nhật bộ test payload tổng hợp theo đúng schema thực tế của ứng dụng đang phát hành (sinh fixture từ OpenTelemetry SDK phiên bản mới nhất hoặc contract test từ staging), không chỉ chạy mãi bộ mẫu cũ đã lỗi thời. Áp dụng trong quy trình nâng cấp schema hoặc thư viện logging."
+    knowledge: "Bộ kiểm thử giữ fixture cũ bất biến sẽ mất khả năng phát hiện lỗ hổng khi schema thực tế của telemetry thay đổi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một team dùng OpenTelemetry Collector trong staging để kiểm tra masking, nhưng production có processor bổ sung thêm metadata sau bước che; nhóm QA cần đánh giá mức tương đương của pipeline kiểm thử.
+    resolve: "Đồng bộ hóa cấu trúc pipeline staging với production (gồm cả toàn bộ enrichment processors và thứ tự chạy chính xác) thông qua dùng chung tệp template cấu hình GitOps, chỉ khác tham số đích xuất để kết quả thử ở staging phản ánh đúng hành vi production. Áp dụng khi vận hành nhiều môi trường thử nghiệm."
+    knowledge: "Môi trường kiểm thử chỉ dự báo đúng hành vi production khi cấu trúc đồ thị processor và thứ tự thực thi của pipeline là tương đương."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một công ty triển khai masking cho logs nhưng không có phép thử traces và metric labels, kết quả bảo mật được báo PASS chung cho cả telemetry; nhóm kiểm toán cần phân biệt coverage theo từng loại tín hiệu.
+    resolve: "Tách báo cáo kết quả kiểm thử thành ma trận phủ theo từng loại tín hiệu (`logs`, `traces`, `metrics`, `profiles`) với bộ fixture nhạy cảm riêng cho từng tín hiệu (attributes, span events, exemplars, metric labels) và yêu cầu đạt chuẩn trên tất cả tín hiệu đang bật trước khi kết luận PASS. Áp dụng trong đánh giá bảo mật đa tín hiệu."
+    knowledge: "Độ phủ trên một loại tín hiệu không đại diện cho an toàn toàn hệ thống; mỗi loại tín hiệu có mô hình dữ liệu và điểm rò rỉ riêng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Nền tảng SaaS áp redaction cho header nhạy cảm, sau khi nâng cấp SDK một header mới mang token được xuất qua attribute khác; nhóm DevSecOps cần xác định kiểm thử hồi quy với thay đổi instrumentation.
+    resolve: "Bổ sung bài kiểm thử hồi quy tự động sau mỗi lần nâng cấp OTel SDK/instrumentation: phát các request thử chứa header bí mật vào môi trường test có SDK mới và so sánh diff toàn bộ attribute xuất ra để phát hiện kịp thời các tên attribute mới sinh ra. Áp dụng trước khi hợp nhất nâng cấp phụ thuộc instrumentation."
+    knowledge: "Cập nhật phiên bản SDK có thể thay đổi cách ánh xạ hoặc bổ sung attribute tự động ngoài phạm vi quy tắc lọc đã xây cho phiên bản trước."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một hệ thống có pipeline masking theo danh sách tên trường, nhưng test không có trường bị thiếu hoặc null nên pipeline lỗi khi gặp dữ liệu thực thiếu nhãn; nhóm QA cần xây trường hợp thiếu thuộc tính.
+    resolve: "Bổ sung các test case biên vào bộ kiểm thử OTTL/Collector gồm trường hợp thiếu thuộc tính (missing key), giá trị `null`, chuỗi rỗng, sai kiểu dữ liệu và mảng rỗng để xác nhận biểu thức `where` và hàm transform không ném lỗi làm rớt bản ghi hoặc ngừng xử lý. Áp dụng khi viết quy tắc transform tùy chỉnh."
+    knowledge: "Dữ liệu thực tế luôn không đồng nhất và thiếu trường; biểu thức xử lý phải an toàn với giá trị null và khóa không tồn tại."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một nhóm phát triển thử regex trên chuỗi ngắn, nhưng một sự kiện có nội dung hàng MB khiến Collector tăng CPU và ngưng gửi dữ liệu; đội vận hành cần kiểm thử hiệu năng với kích thước payload biên.
+    resolve: "Đưa bài kiểm thử tải hiệu năng với payload kích thước biên (thông điệp hàng MB, chuỗi lặp dài, batch lớn) vào giai đoạn staging để đo mức tiêu thụ CPU, bộ nhớ và độ trễ xử lý của regex/OTTL trước khi rollout; đồng thời cấu hình giới hạn độ dài chuỗi body (`limit`/`truncate`) trước khi chạy regex. Áp dụng cho pipeline xử lý thông điệp lớn."
+    knowledge: "Hiệu năng của sanitization phụ thuộc mạnh vào kích thước đầu vào; kiểm thử trên payload nhỏ không phát hiện được điểm nghẽn CPU và bộ nhớ ở tải biên."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một ứng dụng thương mại cần kiểm tra masking trong tình trạng mất kết nối nhà cung cấp APM, Collector ghi bộ đệm vào đĩa và phát lại sau khi hồi phục; nhóm bảo mật cần xác minh dữ liệu được che ở cả bản đệm và đầu ra.
+    resolve: "Thực hiện kiểm thử chaos/ngắt kết nối mạng hướng xuất trên môi trường test khi Collector dùng `file_storage` persistent queue: kiểm tra trực tiếp dữ liệu nằm trong bộ đệm đĩa cục bộ lẫn dữ liệu gửi lại sau khi khôi phục kết nối đều phải ở trạng thái đã sanitized (tức bước masking chạy trước bước queue exporter). Áp dụng khi bật persistent buffering."
+    knowledge: "Dữ liệu trong hàng đợi retry/bộ đệm đĩa phải được làm sạch trước khi xếp hàng để tránh lưu trữ tạm dữ liệu thô hoặc phát lại dữ liệu chưa xử lý."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một công ty đo tỷ lệ thành công của processor qua metric nội bộ, nhưng phần lớn dữ liệu bị che sai mà processor vẫn báo không lỗi; nhóm QA cần thiết kế phép kiểm nội dung chứ không chỉ trạng thái xử lý.
+    resolve: "Không chỉ dựa vào metric trạng thái không lỗi của processor (`otelcol_processor_accepted_*`) làm bằng chứng bảo mật; xây dựng kiểm thử khẳng định nội dung thực tế tại đầu ra (content-assertion test) xác minh giá trị nhạy cảm cụ thể đã biến mất và trường hợp lệ vẫn còn nguyên vẹn. Áp dụng cho giám sát và kiểm thử chức năng biến đổi."
+    knowledge: "Processor hoạt động không báo lỗi kỹ thuật chỉ chứng minh pipeline không crash, hoàn toàn không chứng minh logic che dữ liệu khớp đúng và đủ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một hệ thống có bộ test masking dựa trên snapshot của một bản log cũ, quy tắc mới xóa thêm trường phục vụ điều tra nhưng test vẫn PASS vì không kiểm tra sự hiện diện trường được phép; nhóm SRE cần bổ sung tiêu chí bảo toàn.
+    resolve: "Mở rộng assertion trong bộ snapshot/golden test bằng hai chiều kiểm tra bắt buộc: kiểm tra phủ định (không còn chuỗi bí mật/PII) và kiểm tra khẳng định bảo toàn (các trường điều tra bắt buộc như `trace_id`, `service.name`, `error.code`, `http.status_code` vẫn hiện diện đúng giá trị). Áp dụng khi duy trì bộ test hồi quy cho pipeline."
+    knowledge: "Kiểm thử một chiều chỉ tìm sự biến mất của bí mật dễ chấp nhận nhầm các quy tắc phá hủy luôn cả dữ liệu điều tra cần thiết."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một nhà máy gửi telemetry qua mạng đứt quãng, collector phải retry nhiều lần, nhóm an ninh muốn chắc chắn mỗi lượt gửi lại đều dùng dữ liệu đã sanitized; nhóm vận hành cần xác minh vòng đời message trong queue.
+    resolve: "Xác minh kiến trúc hàng đợi retry nằm trong `sending_queue` của exporter ở phía sau toàn bộ `processors` sanitization, và kiểm thử kịch bản mạng chập chờn để khẳng định mọi lần thử gửi lại chỉ đọc từ gói bản ghi đã được che từ trước. Áp dụng khi cấu hình retry/queue chống mất telemetry qua mạng không ổn định."
+    knowledge: "Vị trí đặt hàng đợi retry sau bước sanitization bảo đảm tính bất biến an toàn trên toàn bộ các lượt truyền lại."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Nền tảng điện toán đám mây có hai phiên bản Collector đang chạy song song, một phiên bản không hỗ trợ cấu hình biến đổi mới nhưng hệ thống rollout vẫn báo khỏe; đội QA cần kiểm tra hành vi theo phiên bản thực tế.
+    resolve: "Kiểm tra phiên bản image Collector thực tế tại mỗi node/pod và bổ sung startup config validation hoặc kiểm thử chức năng theo phiên bản trong CI/CD để từ chối triển khai nếu cấu hình dùng hàm OTTL/processor chưa được phiên bản Collector mục tiêu hỗ trợ; theo dõi metric phiên bản đồng bộ trên toàn cụm. Áp dụng khi vận hành nâng cấp từng phần nhiều phiên bản Collector."
+    knowledge: "Trạng thái health check tiến trình khỏe không bảo đảm cấu hình chính sách tương thích hoàn toàn giữa các phiên bản Collector chạy song song."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một hệ thống dùng biến môi trường để truyền danh sách trường cần che vào Collector, production thiếu một biến nhưng tiến trình vẫn khởi động với cấu hình mặc định; nhóm DevSecOps cần đánh giá hành vi khi cấu hình không đầy đủ.
+    resolve: "Cấm khởi động Collector với cấu hình mặc định rỗng khi thiếu biến môi trường chứa danh sách trường nhạy cảm: sử dụng validation bắt buộc ngay khi nạp config (fail-fast nếu biến rỗng/thiếu) hoặc nhúng danh sách chính sách cốt lõi trực tiếp trong file YAML quản lý bằng Git thay vì phụ thuộc biến môi trường rời rạc. Áp dụng cho quy trình đóng gói container Collector."
+    knowledge: "Fallback về danh sách rỗng khi thiếu biến môi trường tạo ra trạng thái fail-open nguy hiểm làm vô hiệu toàn bộ bộ lọc một cách âm thầm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một doanh nghiệp quản lý quy tắc sanitization bằng Git, một kỹ sư sửa trực tiếp trên server lúc sự cố nhưng không quay lại cập nhật repository; nhóm quản trị cần phát hiện sai lệch giữa cấu hình thực và mã nguồn.
+    resolve: "Quản lý cấu hình Collector theo mô hình GitOps bất biến (chặn sửa tay ConfigMap/server qua RBAC, phát hiện và tự đồng bộ lại drift bằng ArgoCD/Flux, đồng thời lưu mọi thay đổi khẩn cấp qua quy trình PR/hotfix có kiểm duyệt và đối chiếu hash cấu hình thực tế với Git). Áp dụng để ngăn configuration drift sau xử lý sự cố."
+    knowledge: "Sửa cấu hình thủ công ngoài vòng kiểm soát mã nguồn tạo ra sai lệch (configuration drift), làm mất khả năng kiểm toán và dễ tái phát lỗ hổng ở lần triển khai sau."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Một nhóm SRE chạy kiểm thử dữ liệu nhạy cảm trước khi xuất sang vendor, nhưng chưa có cơ chế ngăn phát hành khi bộ test thất bại; nhóm DevSecOps cần xác định điều kiện chặn triển khai và quy trình ngoại lệ.
+    resolve: "Thiết lập cổng kiểm soát tự động (policy gate) trong pipeline CI/CD: chặn phát hành cấu hình Collector hoặc ứng dụng khi bộ test phát hiện rò dữ liệu nhạy cảm thất bại; mọi trường hợp ngoại lệ khẩn cấp phải có ticket phê duyệt hai cấp kèm thời hạn tự hết hiệu lực và audit log. Áp dụng trước khi đẩy cấu hình ra môi trường xuất telemetry sang vendor."
+    knowledge: "Kiểm thử không đi kèm cơ chế cưỡng chế chặn triển khai (gating) chỉ mang tính tham khảo và không ngăn được cấu hình lỗi lọt ra production."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Hệ thống e-commerce chạy masking ở nhiều region, một region bị chậm đồng bộ cấu hình và vẫn giữ quy tắc cũ sau khi loại dữ liệu nhạy cảm mới; đội nền tảng cần theo dõi phiên bản chính sách ở từng nơi.
+    resolve: "Gắn nhãn phiên bản chính sách (`policy_version`) vào metadata vận hành hoặc metric nội bộ của từng cụm Collector theo region, thiết lập dashboard/alert phát hiện độ trễ đồng bộ cấu hình vượt ngưỡng giữa các region và yêu cầu kiểm tra hội tụ phiên bản trước khi đóng đợt rollout quy tắc mới. Áp dụng cho hệ thống đa vùng địa lý."
+    knowledge: "Trong hạ tầng phân tán nhiều region, độ trễ đồng bộ cấu hình tạo cửa sổ bất đối xứng nơi vùng chậm cập nhật vẫn tiếp tục để lọt dữ liệu nhạy cảm mới."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Một công ty triển khai canary cho cấu hình transform mới, nhưng dùng luồng telemetry production chứa dữ liệu thật để thử và không giới hạn quyền truy cập của người xem; nhóm bảo mật cần đánh giá phạm vi dữ liệu trong thử nghiệm.
+    resolve: "Cô lập luồng canary: chỉ chạy thử cấu hình transform trên dữ liệu tổng hợp hoặc bản sao dữ liệu đặt trong vùng cách ly bảo mật với RBAC hạn chế cho nhóm phụ trách an ninh, xóa dữ liệu thử sau TTL rất ngắn và tuyệt đối không mở kho thử nghiệm raw cho toàn đội xem. Áp dụng khi kiểm chứng cấu hình mới bằng lưu lượng thực."
+    knowledge: "Môi trường thử nghiệm dùng lưu lượng production mang theo đầy đủ mức độ rủi ro bảo mật của production và phải chịu cùng mức kiểm soát truy cập."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 8
+  groupName: Vận hành Sự cố Rò rỉ, Đánh giá Tác động và Quản trị Sanitization Toàn diện
+  cases:
+  - index: 0
+    situation: Một ứng dụng SaaS nhận cảnh báo từ hệ thống phát hiện secret trong logs, đội vận hành chỉ che dữ liệu tương lai mà không kiểm tra dữ liệu đã gửi vào cache hoặc bản snapshot; nhóm ứng cứu cần xác định phạm vi khắc phục.
+    resolve: "Mở rộng quy trình ứng cứu sự cố rò rỉ theo vòng đời đầy đủ: ngay khi vá bộ lọc dữ liệu tương lai, lập tức xoay/thu hồi secret bị lộ, xác định cửa sổ thời gian xảy ra rò rỉ, truy vết và xóa bỏ các bản ghi chứa secret trong kho log/trace chính, bộ đệm đĩa, cache trung gian và các bản snapshot/backup theo phạm vi cho phép. Áp dụng cho mọi sự cố lộ credential trong telemetry."
+    knowledge: "Chặn đường rò rỉ mới chỉ xử lý phần ngọn; bí mật đã ghi vào kho lưu trữ, cache hay snapshot vẫn giữ nguyên nguy cơ bị khai thác nếu không thu hồi và dọn dẹp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một nhà cung cấp phát hiện trace đã chứa token OAuth và có khả năng bị xem bởi nhân viên hỗ trợ, nhưng không có nhật ký truy vấn chi tiết để biết ai đã đọc; đội an ninh cần xác định điều tra hậu quả và bằng chứng.
+    resolve: "Xoay/thu hồi ngay toàn bộ OAuth token nghi ngờ lộ lọt (coi như đã bị xâm phạm do thiếu audit truy vấn chi tiết), rà soát lịch sử truy cập hệ thống APM ở mức sẵn có, và bổ sung ngay tính năng audit log truy vấn dữ liệu nhạy cảm vào yêu cầu bắt buộc của nền tảng quan sát để tránh điểm mù ở các sự cố sau. Áp dụng khi thiếu nhật ký đọc chi tiết lúc điều tra hậu quả."
+    knowledge: "Khi không có bằng chứng chứng minh dữ liệu chưa bị đọc (absence of access audit logs), quản trị rủi ro buộc phải giả định toàn bộ token lộ trong phạm vi truy cập đều đã bị lộ và phải thu hồi ngay."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một ứng dụng khách hàng nhúng mật khẩu vào URL kết nối, token xuất hiện trong cả log của reverse proxy và span từ thư viện HTTP; nhóm DevSecOps cần kiểm tra nhiều nguồn khi xác nhận khắc phục.
+    resolve: "Xóa mật khẩu khỏi chuỗi kết nối URL bằng cơ chế truyền credential tách biệt qua header/cấu hình không ghi log, xoay mật khẩu ngay, sau đó xác minh khắc phục đồng thời trên cả access log của reverse proxy, HTTP client span attributes và log ứng dụng thay vì chỉ kiểm tra một nguồn duy nhất. Áp dụng khi URL mang thông tin xác thực đi qua nhiều tầng mạng."
+    knowledge: "Một chuỗi URL mang bí mật sẽ bị sao chép độc lập tại từng hop mạng (proxy, gateway, client library), đòi hỏi xử lý từ gốc và kiểm chứng đa nguồn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một công ty phát hiện quy tắc regex mới gây che nhầm mã lỗi nghiệp vụ, khiến dashboard đột nhiên không còn phân biệt các lỗi sau rollout; nhóm vận hành cần xác định cơ chế phát hiện mất tín hiệu quan trọng.
+    resolve: "Thiết lập theo dõi tỷ lệ hiện diện của các trường khóa điều tra (`error_code` rỗng/bị thay bằng `[REDACTED]` tăng vọt) và cảnh báo sụt giảm đột ngột số phân loại lỗi ngay sau mỗi đợt rollout quy tắc regex mới, kèm cơ chế rollback nhanh cấu hình khi mất tín hiệu quan trọng. Áp dụng khi triển khai thay đổi bộ lọc regex trên dữ liệu nghiệp vụ."
+    knowledge: "Tác dụng phụ của sanitization (che nhầm tín hiệu nghiệp vụ) cần được giám sát chủ động sau phát hành thông qua chỉ số chất lượng dữ liệu đầu ra."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một ứng dụng quản lý kho có alert theo customer_segment, chính sách masking mới che toàn bộ segment và alert không firing dù lỗi vẫn tăng; nhóm SRE cần kiểm thử dependency của PromQL và nhãn sau biến đổi.
+    resolve: "Chạy kiểm tra tự động đồ thị phụ thuộc giữa nhãn telemetry và biểu thức PromQL của alerting/recording rules trong CI trước khi triển khai chính sách masking; bổ sung cảnh báo phát hiện giá trị nhãn bất thường hoặc series ngừng cập nhật (`absent`) cho các alert nghiệp vụ trọng yếu. Áp dụng khi chính sách lọc tác động đến thuộc tính dùng trong cảnh báo."
+    knowledge: "Alerting rule phụ thuộc trực tiếp vào tập nhãn nguồn; biến đổi hoặc xóa nhãn không phối hợp sẽ làm cảnh báo im lặng dù sự cố thực tế đang tăng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một nền tảng tính latency theo route template, bộ lọc xóa mọi chuỗi giống mã khách trong path khiến nhiều route được gộp thành một tên chung; đội observability cần đánh giá ảnh hưởng tới nhóm lỗi.
+    resolve: "Loại trừ chính xác route template kỹ thuật khỏi quy tắc xóa chuỗi giống mã khách hoặc thực hiện chuẩn hóa route chuẩn xác tại tầng ứng dụng trước khi thu thập (`http.route`), tránh gộp nhầm nhiều endpoint khác nhau làm méo dữ liệu latency và nhóm lỗi. Áp dụng khi bộ lọc đường dẫn chạy regex quá rộng."
+    knowledge: "Mất phân giải đường dẫn (route collapsing) làm trộn lẫn các lỗi và phân bố độ trễ khác bản chất thành một chuỗi chung vô dụng cho việc khoanh vùng sự cố."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một team đổi email thành hashed ID rồi gửi cho bên ngoài, nhà cung cấp khác lại nhận bản mapping qua sự cố hỗ trợ và có thể nhận diện lại; nhóm compliance cần đánh giá ranh giới chia sẻ dữ liệu và vai trò bên nhận.
+    resolve: "Không chia sẻ bảng ánh xạ giữa ID đã băm và email thực ra bất kỳ bên nhận nào đang cầm telemetry đã băm; dùng khóa băm riêng biệt theo từng bên thứ ba (pair-wise pseudonymization) và đánh giá lại rủi ro hợp đồng chia sẻ dữ liệu ngay khi phát hiện bên ngoài có thể liên kết chéo danh tính. Áp dụng khi hợp tác nhiều nhà cung cấp cùng nhận sự cố hỗ trợ."
+    knowledge: "Khả năng ẩn danh của pseudonym bị phá vỡ hoàn toàn nếu bên nhận có thể kết hợp dữ liệu telemetry với bảng ánh xạ thu được từ một kênh khác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một ứng dụng phân tích lỗi theo vị trí địa lý, quy tắc masking làm tròn kinh độ và vĩ độ nhưng lộ địa chỉ chi nhánh hiếm qua tên service; đội privacy cần đánh giá dữ liệu kết hợp ở đầu ra.
+    resolve: "Đánh giá kết hợp toàn bộ thuộc tính xuất ra đầu ra: nếu `service.name` hoặc tên host vô tình mã hóa địa điểm chi nhánh đơn lẻ, chuẩn hóa lại `service.name` theo loại dịch vụ và tách mã chi nhánh có độ phân giải thô có kiểm soát để không làm vô hiệu việc làm tròn tọa độ địa lý. Áp dụng khi thông tin vị trí xuất hiện gián tiếp qua tên dịch vụ hoặc hạ tầng."
+    knowledge: "Sanitization từng trường đơn lẻ sẽ thất bại nếu ngữ nghĩa vị trí hoặc định danh vẫn bị tiết lộ qua một trường metadata tưởng chừng kỹ thuật như tên service."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một hệ thống đối soát sử dụng masked account ID trong logs, sau khi database thay khóa định danh một số request không nối được với ticket hỗ trợ; nhóm kiến trúc cần xác định thời hạn và phương pháp đối chiếu an toàn.
+    resolve: "Xây dựng cơ chế tham chiếu điều tra dựa trên `correlation_id`/`trace_id` ổn định hoặc lưu khóa đối chiếu tạm có kiểm soát quyền và hết hạn rõ ràng theo SLA hỗ trợ, tách biệt hoàn toàn khỏi khóa nội bộ có thể thay đổi của database nghiệp vụ. Áp dụng khi hệ thống đối soát chịu ảnh hưởng bởi thay đổi khóa chính hoặc xoay mã định danh."
+    knowledge: "Liên kết điều tra dài hạn cần dựa vào định danh tương quan có vòng đời quản trị rõ ràng thay vì phụ thuộc thụ động vào khóa nội tại dễ thay đổi của cơ sở dữ liệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một doanh nghiệp phát triển bộ masking riêng cho exception message, nhưng test an ninh chưa kiểm tra trường hợp dữ liệu mật nằm ở tên tệp và tên thread; nhóm DevSecOps cần xây bộ kiểm thử các nguồn log gián tiếp.
+    resolve: "Mở rộng bộ kiểm thử an ninh bao phủ cả các metadata gián tiếp trong bản ghi log như tên thread, tên tệp nguồn, URL đường dẫn tệp tạm, logger name và MDC context để đảm bảo không còn dữ liệu mật lọt qua các kênh ngoài thông điệp ngoại lệ. Áp dụng cho hệ thống đặt tên động thread hoặc tệp gắn với dữ liệu người dùng."
+    knowledge: "Dữ liệu nhạy cảm không chỉ nằm trong thân thông điệp hay payload mà có thể được lập trình viên ghép vào tên thread, tên tệp hoặc tên khóa ngữ cảnh."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Nền tảng ngân hàng có môi trường cô lập để điều tra sự cố nhạy cảm, nhưng kỹ sư chia sẻ ảnh màn hình logs chưa che vào kênh chat nhóm; đội bảo mật cần xác định phạm vi bảo vệ ngoài pipeline công nghệ.
+    resolve: "Kết hợp kiểm soát quy trình và kỹ thuật ngoài pipeline: cấm sao chép/chụp ảnh màn hình log từ môi trường cô lập nhạy cảm sang kênh chat thường thông qua chính sách an toàn thông tin, watermark/DLP trình duyệt, khóa tính năng export màn hình và thay bằng chia sẻ link ticket/trace đã qua sanitization. Áp dụng cho nhóm trực trong môi trường điều tra nhạy cảm cao."
+    knowledge: "Công nghệ lọc telemetry không thể bảo vệ dữ liệu nếu con người trích xuất thủ công dữ liệu thô ra ngoài môi trường kiểm soát qua ảnh chụp hoặc sao chép văn bản."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một công ty dùng công cụ AI để tóm tắt lỗi từ traces, prompt gửi sang dịch vụ phân tích ngoài vẫn chứa span attributes gốc dù dashboard đã redaction; nhóm governance cần kiểm soát đường dữ liệu của tính năng bổ sung.
+    resolve: "Kiểm soát toàn bộ tuyến tích hợp bổ sung như công cụ tóm tắt AI: buộc luồng dữ liệu gửi sang mô hình AI phải đi qua đúng lớp Collector/sanitization đã làm sạch (hoặc cổng DLP riêng trước LLM) thay vì đọc trực tiếp span attributes thô từ kho backend, đồng thời áp đặt thỏa thuận không giữ dữ liệu huấn luyện với nhà cung cấp AI. Áp dụng khi tích hợp AI vào điều tra observability."
+    knowledge: "Mỗi tính năng phân tích mới đọc từ nguồn dữ liệu gốc (như LLM/AI assistant) sẽ tạo ra một đường xuất dữ liệu (egress path) mới cần được áp cùng chuẩn sanitization."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Nền tảng y tế có chuỗi logs, traces và metrics liên kết bằng mã hồ sơ đã che, nhưng hệ thống hỗ trợ lưu bảng ánh xạ mã này với người thật trong thời hạn dài; nhóm privacy cần đánh giá khả năng truy cập và thời gian giữ.
+    resolve: "Áp dụng nguyên tắc tối thiểu hóa thời gian lưu giữ và phân tách quyền truy cập đối với bảng ánh xạ mã hồ sơ y tế: tự động xóa bảng ánh xạ theo đúng thời hạn pháp lý/nghiệp vụ ngắn nhất cần thiết, tách hệ thống lưu bảng ánh xạ khỏi kho observability và kiểm toán mọi lần tra cứu ngược. Áp dụng trong hệ thống y tế lưu dữ liệu liên kết dài hạn."
+    knowledge: "Thời hạn lưu giữ và quyền truy cập bảng ánh xạ quyết định trực tiếp liệu chuỗi dữ liệu đã che có còn được xem là dữ liệu cá nhân nhạy cảm (PHI) trong toàn bộ vòng đời hay không."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một dịch vụ di động thay device_id bằng nhãn cố định để giảm định danh, nhưng đội QA không phát hiện sự cố chỉ xảy ra trên một nhóm thiết bị cũ; nhóm SRE cần xác định thuộc tính kỹ thuật tối thiểu đủ phân đoạn lỗi.
+    resolve: "Loại bỏ định danh thiết bị duy nhất (`device_id`) nhưng giữ lại các thuộc tính phân nhóm kỹ thuật phi định danh có cardinality thấp như `device.model`, `os.version`, `app.version` để đội QA/SRE vẫn khoanh vùng được sự cố đặc thù theo dòng máy cũ mà không truy vết được từng thiết bị cá nhân. Áp dụng cho telemetry ứng dụng di động."
+    knowledge: "Thay thế định danh đơn lẻ bằng các thuộc tính phân loại kỹ thuật cấp nhóm giúp giữ trọn năng lực chẩn đoán theo phần cứng/phiên bản mà vẫn bảo vệ quyền riêng tư."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một hệ thống dùng chính sách redaction đồng nhất cho mọi khách hàng, nhưng một khách có hợp đồng yêu cầu không lưu ngay cả mã tài khoản đã che một phần; nhóm governance cần xác định cách phân vùng chính sách theo hợp đồng.
+    resolve: "Hỗ trợ phân vùng chính sách (multi-profile sanitization) trong Collector theo `tenant_id` thông qua routing processor: mặc định áp bộ quy tắc chuẩn, nhưng riêng tenant có hợp đồng chặt hơn sẽ định tuyến vào pipeline áp dụng xóa hoàn toàn tài khoản thay vì che một phần. Áp dụng khi điều khoản hợp đồng khách hàng có mức yêu cầu bảo vệ khác nhau."
+    knowledge: "Kiến trúc đa khách hàng đòi hỏi năng lực tùy biến mức độ sanitization theo chính sách từng hợp đồng nhưng vẫn dùng chung nền tảng vận hành."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Doanh nghiệp muốn che user_id trong metric labels nhưng vẫn dùng cùng dữ liệu để phát hiện truy cập lạm dụng, các nhóm tranh luận giữa xóa hoàn toàn và giữ pseudonym; nhóm kiến trúc cần xác định yêu cầu thực tế của từng mục đích.
+    resolve: "Tách rõ hai luồng mục đích: metric hiệu năng chung xóa hoàn toàn `user_id` để bảo đảm tối thiểu hóa và nhẹ TSDB; còn mục đích phát hiện lạm dụng truy cập thực hiện trên luồng audit/security events riêng có pseudonym ổn định theo cửa sổ phân tích với quyền truy cập giới hạn cho đội an ninh. Áp dụng khi hai nhóm tranh luận xung đột trên cùng một luồng metric."
+    knowledge: "Cùng một trường dữ liệu có mức độ cần thiết khác nhau tùy mục đích sử dụng; tách tuyến dữ liệu theo mục đích tránh việc phải hạ chuẩn bảo mật chung."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một ứng dụng ngân hàng có sự cố hiếm chỉ tái hiện theo một mã giao dịch, việc che toàn bộ transaction_id làm đội SRE không tìm được bằng chứng; nhóm vận hành cần thiết kế định danh điều tra không tiết lộ dữ liệu khách hàng.
+    resolve: "Tách `transaction_id` kỹ thuật (UUID/hash tham chiếu không chứa số tài khoản, tên hay dữ liệu khách) để cho phép giữ nguyên trong telemetry phục vụ điều tra sự cố hiếm, hoặc thay bằng `HMAC(transaction_id)` ổn định trong thời gian hỗ trợ nếu mã giao dịch gốc có thể suy ra danh tính khách hàng. Áp dụng cho hệ thống ngân hàng xử lý lỗi hiếm tái hiện theo giao dịch."
+    knowledge: "Phân tách mã giao dịch kỹ thuật vô danh khỏi thông tin chủ thể giúp đội SRE tìm đúng bằng chứng thực thi mà không phơi bày dữ liệu khách hàng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Nền tảng thương mại áp dụng masking trên OpenTelemetry Collector nhưng vẫn giữ log thô cục bộ để debug, các ổ đĩa tạm không có chính sách xóa tương đương; đội bảo mật cần kiểm kê nguồn và vòng đời bản sao.
+    resolve: "Kiểm kê tất cả tệp log thô cục bộ ghi ra ổ đĩa để debug, loại bỏ việc ghi log thô chưa che ở production (chỉ xuất qua luồng đã sanitize) hoặc áp dụng mã hóa đĩa, phân quyền chặt, rotation liên tục và TTL tự động xóa cực ngắn tương xứng chính sách kho tập trung. Áp dụng khi còn tồn tại log cục bộ song song Collector."
+    knowledge: "Chính sách vòng đời dữ liệu và bảo vệ chỉ hiệu quả khi bao phủ cả các bản sao cục bộ và bộ nhớ tạm trên máy chủ phát sinh chứ không chỉ kho tập trung."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một công ty dùng cùng một Collector cluster để xử lý telemetry của nhiều tenant, processor thay ID bằng mã giả danh nhưng có thể tạo mã trùng giữa các tenant; nhóm governance cần đánh giá phạm vi định danh và cách ngăn trộn dữ liệu.
+    resolve: "Đưa `tenant_id` vào đầu vào của hàm băm hoặc dùng khóa bí mật HMAC tách biệt theo từng tenant (`HMAC(secret_key_per_tenant, user_id)` hoặc `HMAC(master_key, tenant_id + \":\" + user_id)`) trong processor để bảo đảm tính cách ly mã giả danh giữa các tenant trên cùng cụm Collector dùng chung. Áp dụng cho Collector multi-tenant."
+    knowledge: "Phạm vi sinh mã giả danh trong hệ thống đa khách hàng phải gắn với ngữ cảnh tenant để triệt tiêu nguy cơ va chạm hoặc suy đoán chéo giữa các khách hàng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Hệ thống thương mại định áp quy tắc che trường message cho mọi lỗi, nhưng các thông báo thiếu nội dung làm người trực không phân biệt mất mạng với lỗi xác thực; nhóm kiến trúc cần định nghĩa mã lỗi và ngữ cảnh không nhạy cảm.
+    resolve: "Chuẩn hóa cấu trúc thông báo lỗi tại ứng dụng bằng cách phân tách rạch ròi `error.code`, `error.category` (như `network_timeout`, `auth_invalid_token`) và `error.safe_message` đã kiểm soát khỏi dữ liệu người dùng; khi đó Collector có thể che phần văn bản tự do nghi ngờ mà người trực vẫn phân biệt chính xác nguyên nhân kỹ thuật. Áp dụng cho mọi hệ thống định che rộng trường message."
+    knowledge: "Tách mã lỗi và phân loại kỹ thuật ra thuộc tính riêng giúp duy trì khả năng khoanh vùng sự cố nhanh ngay cả khi thông điệp tự do bị redaction."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Một sản phẩm vừa thêm tính năng ghi lại HTTP response body khi lỗi, Collector chỉ có danh sách field cấm được xây từ request, dữ liệu mới không bị kiểm thử; đội QA cần xác định cơ chế phát hiện thay đổi nguồn telemetry.
+    resolve: "Thiết lập cơ chế phát hiện thay đổi schema và bề mặt thu thập tự động (schema diffing trên môi trường staging, quét code/PR review khi bật ghi response body, và chuyển chính sách xuất sang allowlist) để mọi nguồn dữ liệu mới như HTTP response body mặc định bị chặn/che trước khi lên production. Áp dụng khi nhóm tính năng liên tục bổ sung telemetry mới."
+    knowledge: "Danh sách cấm thủ công luôn tụt hậu khi ứng dụng bổ sung nguồn ghi mới; cần kết hợp quy trình phát hiện thay đổi schema tự động và mặc định an toàn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Một nhóm compliance muốn chứng minh chính sách che dữ liệu thực thi liên tục, nhưng chỉ có ảnh chụp YAML cấu hình mà không có kết quả thử từ đầu vào đến hệ thống lưu; nhóm kiểm toán cần xác định bằng chứng hiệu lực.
+    resolve: "Cung cấp gói bằng chứng kiểm toán gồm: (1) cấu hình quản lý phiên bản trong Git, (2) báo cáo chạy test CI/CD định kỳ chứng minh mẫu dữ liệu nhạy cảm đi từ đầu vào tới kho lưu trữ đều bị che, (3) kết quả quét rà soát kho lưu trữ thực tế (periodic DLP scan) và (4) metric vận hành của processor sanitization theo thời gian. Áp dụng trong các kỳ kiểm toán tuân thủ."
+    knowledge: "Tệp YAML cấu hình tĩnh chỉ chứng minh ý định thiết kế, còn bằng chứng tuân thủ thực tế đòi hỏi kết quả xác minh vận hành liên tục từ đầu vào đến nơi lưu trữ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: Doanh nghiệp nhận khiếu nại khách hàng về dữ liệu lộ trong trace lịch sử, đội vận hành đã bật masking mới nhưng không biết bản sao còn ở công cụ export và báo cáo; nhóm governance cần xác định phạm vi xóa hoặc hạn chế truy cập.
+    resolve: "Lập bản đồ dòng chảy dữ liệu (data lineage inventory) bao gồm kho chính, công cụ export, kho báo cáo BI và cache; với khiếu nại lịch sử, thực hiện xóa/redaction có mục tiêu hoặc hạn chế quyền truy cập nghiêm ngặt trên mọi bản sao thứ cấp còn tồn tại, đồng thời chặn quy trình xuất dữ liệu chưa che trong tương lai. Áp dụng khi xử lý khiếu nại dữ liệu lịch sử."
+    knowledge: "Dữ liệu đã phát tán sang các hệ thống báo cáo và bản xuất thứ cấp không tự biến mất khi bật bộ lọc mới ở tầng thu thập."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Một ứng dụng muốn giám sát tỷ lệ sự kiện bị redaction để phát hiện dữ liệu nhạy cảm mới, nhưng số lượng bản ghi được xử lý thay đổi theo tải và nguồn; nhóm SRE cần thiết kế tín hiệu đo đủ ý nghĩa để tránh báo động giả.
+    resolve: "Chuẩn hóa tín hiệu giám sát redaction theo tỷ lệ phần trăm trên tổng bản ghi cùng nguồn/loại sự kiện, tách theo từng quy tắc cụ thể và theo dõi độ lệch chuẩn so với đường cơ sở (baseline) theo từng khung giờ tải, thay vì đặt ngưỡng cảnh báo số đếm tuyệt đối gây báo động giả khi lưu lượng thay đổi. Áp dụng khi xây dựng cảnh báo phát hiện dữ liệu nhạy cảm mới."
+    knowledge: "Số đếm tuyệt đối biến động theo tải hệ thống; tín hiệu theo dõi bất thường trong sanitization phải chuẩn hóa theo tỷ lệ và tách theo từng rule/nguồn phát."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 24
+    situation: Một nền tảng quan sát có đường xuất telemetry dự phòng bỏ qua processor biến đổi khi cấu hình masking không nạp được, khiến bản ghi chưa che có thể tới đích; đội an ninh cần đánh giá hành vi lỗi và khả năng phát hiện.
+    resolve: "Loại bỏ hoàn toàn đường xuất dự phòng bỏ qua processor sanitization: áp dụng cấu hình fail-closed khi không nạp được file chính sách làm sạch (Collector từ chối khởi động hoặc chặn xuất ra đích ngoài), đồng thời dựng cảnh báo tức thời ở mức cao nhất khi bất kỳ pipeline nào ở trạng thái suy giảm hoặc sai lệch đồ thị. Áp dụng khi thiết kế cơ chế dự phòng cho Collector."
+    knowledge: "Đường dự phòng bypass kiểm soát bảo mật biến sự cố cấu hình thành lỗ hổng rò rỉ dữ liệu toàn diện (fail-open)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 25
+    situation: Một hệ thống thay đổi chính sách masking theo vùng dữ liệu, nhưng manifest triển khai dùng nhãn region không nhất quán và vài pod nhận nhầm quy tắc; đội nền tảng cần kiểm tra phân phối cấu hình và phạm vi áp dụng.
+    resolve: "Chuẩn hóa nhãn `region` bắt buộc từ lớp nền tảng (admission controller/policy-as-code kiểm tra manifest trước khi deploy), thực hiện kiểm chứng định kỳ chính sách thực tế đang nạp trên từng pod theo vùng và đặt nhánh mặc định nghiêm ngặt nhất nếu nhãn region không khớp danh mục chuẩn. Áp dụng cho hệ thống áp chính sách sanitization theo vùng địa lý."
+    knowledge: "Phân phối chính sách theo nhãn hạ tầng rất dễ sai lệch nếu nhãn triển khai không được kiểm chứng tính hợp lệ và nhất quán tự động."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 26
+    situation: Một doanh nghiệp thiết lập quy trình review bộ lọc dữ liệu, nhưng chỉ có chuyên gia bảo mật phê duyệt mà không có nhóm ứng cứu đánh giá tác động tới khả năng tìm lỗi; đội governance cần thiết kế tiêu chí nghiệm thu cân bằng.
+    resolve: "Thiết lập quy trình phê duyệt thay đổi bộ lọc hai bên (dual sign-off) giữa nhóm bảo mật/tuân thủ và nhóm SRE/ứng cứu sự cố, kèm tiêu chí nghiệm thu định lượng cân bằng gồm 0% rò rỉ mẫu nhạy cảm mục tiêu và 100% bảo toàn các trường điều tra cốt lõi trên bộ test đại diện. Áp dụng cho quản trị thay đổi quy tắc telemetry."
+    knowledge: "Sanitization là bài toán tối ưu kép giữa an toàn thông tin và khả năng vận hành; nghiệm thu đơn phương dễ tạo giải pháp cực đoan làm mù hệ thống."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 27
+    situation: Nền tảng SaaS triển khai processor mới làm Collector tăng latency và drop telemetry vào giờ cao điểm, trong khi tỷ lệ bản ghi được che đúng vẫn cao trên dữ liệu còn lại; đội SRE cần đo cả bảo mật và độ tin cậy của pipeline.
+    resolve: "Đo lường đồng thời hai nhóm SLO của pipeline: độ an toàn dữ liệu (tỷ lệ che đúng) và độ tin cậy vận chuyển (`dropped_spans/logs`, độ trễ xử lý processor, độ đầy queue, sử dụng CPU); tối ưu regex/OTTL hoặc mở rộng tài nguyên Collector trước khi rollout rộng để không đánh đổi độ phủ quan sát lấy hiệu năng kém. Áp dụng khi đánh giá processor mới dưới tải cao điểm."
+    knowledge: "Pipeline sanitization quá nặng làm rớt telemetry vào giờ cao điểm gây mất khả năng quan sát sự cố ngay lúc hệ thống dễ tổn thương nhất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 28
+    situation: Một ứng dụng mở rộng sang quốc gia mới và các trường định danh theo địa phương chưa có trong bộ dữ liệu thử, khiến rule được xác nhận PASS ở nơi cũ nhưng bỏ lọt dữ liệu mới; nhóm compliance cần đánh giá mức bao phủ theo bối cảnh.
+    resolve: "Yêu cầu đánh giá tác động quyền riêng tư theo bối cảnh địa phương (local identifier assessment) trước mỗi đợt mở rộng sang quốc gia mới; bổ sung mẫu số định danh công dân, định dạng điện thoại, địa chỉ và ngôn ngữ bản địa vào bộ kiểm thử hồi quy trước khi cho phép phát hành tại khu vực mới. Áp dụng khi mở rộng đa quốc gia."
+    knowledge: "Bộ quy tắc lọc đạt chuẩn ở một quốc gia không tự động bao phủ các định dạng định danh pháp lý và ngôn ngữ đặc thù của thị trường mới."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 29
+    situation: Một đội DevOps áp dụng masking bằng regex cho secrets nhưng không lưu phiên bản mẫu và không ghi lịch sử thay đổi, khi sự cố xảy ra không biết thời điểm token bị lộ; nhóm kiểm toán cần thiết kế truy xuất phiên bản cấu hình.
+    resolve: "Quản lý toàn bộ mẫu regex và cấu hình sanitization như mã nguồn trong Git với đánh số phiên bản rõ ràng, ghi nhận lịch sử phát hành/rollback qua CI/CD và gắn metadata `sanitization_policy_version` vào telemetry hoặc audit log triển khai để truy xuất chính xác thời điểm hiệu lực từng rule khi điều tra sự cố. Áp dụng cho quản trị cấu hình lâu dài."
+    knowledge: "Khả năng truy vết lịch sử cấu hình (policy versioning) là điều kiện tiên quyết để khoanh vùng chính xác khoảng thời gian phơi nhiễm khi điều tra sự cố bảo mật."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 30
+    situation: Một công ty yêu cầu mọi đường export telemetry phải được masking, nhưng dự án mới dùng exporter trực tiếp từ SDK và không đi qua Collector chung; đội kiến trúc cần xác định kiểm soát chặn các tuyến bypass.
+    resolve: "Áp đặt kiến trúc cổng xuất duy nhất (egress control): dùng network policy chặn các ứng dụng kết nối trực tiếp tới hệ thống lưu trữ hoặc APM bên ngoài, bắt buộc mọi lưu lượng OTLP/log đi qua cụm Collector trung tâm có xác thực mTLS/network allowlist, kết hợp kiểm tra cấu hình SDK trong CI để chặn exporter trực tiếp trái phép. Áp dụng trong tổ chức nhiều dự án."
+    knowledge: "Chính sách tập trung tại Collector sẽ không thể thi hành triệt để nếu thiếu kiểm soát hạ tầng mạng và quy trình ngăn các dự án mở tuyến xuất trực tiếp bỏ qua cổng chung."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 31
+    situation: Một nền tảng thương mại muốn đo hiệu quả bảo vệ dữ liệu qua logs, traces và metric labels, nhưng mỗi nhóm dùng định nghĩa PASS khác nhau và không có bộ trường nhạy cảm chuẩn; nhóm governance cần xây tiêu chí nghiệm thu chung.
+    resolve: "Ban hành bộ tiêu chuẩn phân loại dữ liệu nhạy cảm dùng chung toàn tổ chức cùng định nghĩa tiêu chí nghiệm thu PASS thống nhất xuyên suốt logs, traces và metric labels (quy định rõ danh mục trường cấm, yêu cầu kiểm thử tự động đa tín hiệu, ngưỡng false positive cho phép và bằng chứng lưu kho sạch). Áp dụng khi chuẩn hóa chương trình telemetry governance toàn doanh nghiệp."
+    knowledge: "Hiệu quả quản trị telemetry quy mô doanh nghiệp đòi hỏi chuẩn hóa định nghĩa phân loại và tiêu chí kiểm chứng thống nhất thay vì để mỗi nhóm tự quy ước cục bộ."
+    answer: ''
+    readmeRelated:
+      anchorList: []

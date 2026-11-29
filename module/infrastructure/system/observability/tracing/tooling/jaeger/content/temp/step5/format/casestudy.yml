@@ -1,0 +1,939 @@
+caseStudy:
+- groupID: 1
+  groupName: Kiến trúc Jaeger v2, Pipeline OTLP và Kết nối Ingest
+  cases:
+  - index: 0
+    situation: Một nền tảng thương mại điện tử nâng Jaeger lên v2 nhưng giữ nguyên cấu hình triển khai từ phiên bản cũ; tiến trình mới khởi động mà không nạp đủ receiver, processor và exporter nên UI không có trace mới.
+    resolve: 'Chuyển đổi toàn bộ cấu hình triển khai sang định dạng YAML của Jaeger v2 dựa trên OpenTelemetry Collector (gồm receivers, processors, exporters, extensions như jaeger_storage, jaeger_query và khối service.pipelines), kiểm tra log khởi động và chạy lệnh kiểm tra cấu hình (`jaeger validate --config=...` hoặc dry-run trên staging) trước khi rollout. Áp dụng khi nâng cấp từ các cờ CLI/biến môi trường kiểu Jaeger v1 sang cấu hình hợp nhất của Jaeger v2.'
+    knowledge: 'Jaeger v2 được xây dựng trực tiếp trên nền OpenTelemetry Collector framework thay vì kiến trúc collector/query/agent tách rời bằng CLI flags của Jaeger v1. Các cờ dòng lệnh và biến môi trường kiểu v1 như SPAN_STORAGE_TYPE hoặc COLLECTOR_OTLP_ENABLED không còn tự động cấu thành pipeline xử lý hoàn chỉnh trong v2.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm chuyển Jaeger sang kiến trúc dựa trên OpenTelemetry Collector nhưng chỉ cấu hình OTLP receiver; chưa có pipeline traces nối receiver với exporter lưu trữ nên endpoint ingest vẫn mở mà dữ liệu không được ghi.
+    resolve: 'Khai báo tường minh khối `service.pipelines.traces` trong file cấu hình Jaeger v2, nối `receivers: [otlp]` qua `processors` (như `batch`) tới `exporters: [jaeger_storage_exporter]` (kèm extension `jaeger_storage` tương ứng), rồi kiểm tra metric `otelcol_receiver_accepted_spans` và `otelcol_exporter_sent_spans` sau khi reload. Biện pháp này xử lý trực tiếp tình trạng cổng mở nhưng không có luồng ghi vào storage.'
+    knowledge: 'Trong kiến trúc OpenTelemetry Collector mà Jaeger v2 sử dụng, việc khai báo `receivers` và `exporters` ở cấp gốc chỉ đăng ký định nghĩa component; dữ liệu chỉ thực sự chảy từ đầu vào sang đầu ra khi các component đó được gắn kết trong `service.pipelines.traces`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Jaeger v2 chạy với cấu hình Collector hợp lệ về cú pháp nhưng thiếu thành phần storage cần thiết; tiến trình báo lỗi khởi tạo extension và không sẵn sàng nhận trace.
+    resolve: 'Kiểm tra danh sách `extensions` trong cấu hình Jaeger v2 (như `jaeger_storage` với backend `memory`, `badger`, `elasticsearch`, `opensearch` hoặc `cassandra`) và bảo đảm `service.extensions` kích hoạt đúng tên extension mà `jaeger_storage_exporter` cùng `jaeger_query` tham chiếu qua `trace_storage`. Kiểm thử khởi động trên môi trường staging để xác nhận tất cả extension đều đạt trạng thái ready.'
+    knowledge: 'Jaeger v2 quản lý kết nối tới cơ sở dữ liệu lưu trữ trace thông qua extension `jaeger_storage` và được kích hoạt trong `service.extensions`. Một tệp YAML hợp lệ về cú pháp vẫn sẽ thất bại ở pha khởi tạo component nếu exporter hoặc query extension tham chiếu tới một backend storage chưa được khai báo hoặc thiếu tham số bắt buộc.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một cấu hình Jaeger v2 khai báo receiver và exporter nhưng quên đưa chúng vào service pipeline; các component được khởi tạo nhưng không có luồng dữ liệu thực tế.
+    resolve: 'Rà soát mục `service.pipelines.traces` để chắc chắn mọi receiver nhận dữ liệu (như `otlp`) và mọi exporter đích (`jaeger_storage_exporter`, `otlp`) đều nằm trong danh sách `receivers` và `exporters` của pipeline tương ứng, đồng thời kiểm tra log khởi động của Collector xem có cảnh báo component không được sử dụng (unused receiver/exporter) hay không.'
+    knowledge: 'OpenTelemetry Collector tách biệt phần khai báo cấu hình component với phần lắp ghép đồ thị thực thi trong `service.pipelines`. Một receiver hoặc exporter bị bỏ quên ngoài `service.pipelines` sẽ không tham gia vòng đời Start/ConsumeTraces, dẫn tới mất dữ liệu hoàn toàn ở nhánh đó.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Đội triển khai một bản Jaeger v2 mới cùng cấu hình cũ có tên component đã thay đổi; một số thành phần không còn được nhận diện và hệ thống chỉ khởi động sau khi bỏ phần cấu hình lỗi.
+    resolve: 'Đối chiếu release notes của phiên bản Jaeger v2 đích để cập nhật đúng tên component và schema cấu hình mới (ví dụ tên extension/exporter storage hoặc processor đã đổi/loại bỏ), tránh xóa bỏ tạm thời phần cấu hình lỗi khiến pipeline mất chức năng (như mất sanitization, sampling hoặc storage exporter), và chạy kiểm thử cấu hình tự động trên image phiên bản mới trong CI.'
+    knowledge: 'Các phiên bản Jaeger v2 và OpenTelemetry Collector liên tục chuẩn hóa hoặc chuyển trạng thái ổn định cho nhiều component và extension. Việc tự ý cắt bỏ block cấu hình không nhận diện được để pod lên được sẽ làm thay đổi hành vi pipeline mà không có cảnh báo rõ ràng ở runtime.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Nhóm vận hành gộp ingest, query và storage vào một pod để thử nghiệm; khi lượng trace tăng, truy vấn UI và xử lý OTLP cạnh tranh CPU, làm cả hai cùng chậm.
+    resolve: 'Tách kiến trúc all-in-one dùng thử nghiệm thành các tier độc lập trong production: chạy cụm Collector ingest (OTLP receiver + processor + storage exporter) tách riêng khỏi dịch vụ Jaeger Query/UI và chạy backend storage (Elasticsearch/OpenSearch/Cassandra) trên cụm chuyên dụng với resource requests/limits riêng. Chỉ dùng all-in-one cho môi trường dev/test cục bộ.'
+    knowledge: 'Chế độ all-in-one gộp chung Collector, Query UI và thường đi kèm lưu trữ in-memory hoặc Badger trên cùng một tiến trình và một pool CPU/RAM. Khi tải truy vấn UI nặng (tìm kiếm khoảng thời gian rộng) chạy song song với burst OTLP, tranh chấp CPU và bộ nhớ sẽ làm suy giảm đồng thời cả khả năng ingest lẫn truy vấn.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một cụm Jaeger v2 tách collector và query service thành các deployment riêng; service query trỏ tới backend storage khác với exporter đang ghi nên UI hiển thị dữ liệu cũ.
+    resolve: 'Chuẩn hóa cấu hình extension `jaeger_storage` dùng chung qua ConfigMap/Helm values cho cả Deployment Collector (ingest) lẫn Deployment Query để bảo đảm `trace_storage` trỏ cùng cluster endpoint, cùng index prefix/keyspace và cùng vùng dữ liệu. Sau khi đồng bộ, kiểm tra log kết nối storage của cả hai pod và xác minh trace mới xuất hiện trên UI.'
+    knowledge: 'Khi tách thành hai deployment riêng biệt, Jaeger Collector ghi dữ liệu thông qua `jaeger_storage_exporter` còn Jaeger Query đọc dữ liệu thông qua extension `jaeger_query`. Nếu cấu hình `jaeger_storage` giữa hai deployment lệch nhau (khác cluster, khác namespace/prefix hoặc khác môi trường), UI sẽ chỉ đọc được dữ liệu cũ hoặc trống.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Đội nâng cấp Jaeger v1 lên v2 nhưng vẫn để ứng dụng gửi qua endpoint agent cũ; traffic không đến OTLP receiver mới và số trace ingest giảm về không.
+    resolve: 'Cập nhật toàn bộ ứng dụng/SDK sang giao thức OTLP (cổng 4317 gRPC hoặc 4318 HTTP) trỏ tới OTLP receiver của Jaeger v2; trong giai đoạn chuyển tiếp cho các ứng dụng cũ chưa thể nâng cấp SDK, bật tạm receiver tương thích `jaeger` (thrift/proto trên các cổng 14250, 14268, 6831 nếu image hỗ trợ) trong cấu hình Jaeger v2 hoặc đặt một OpenTelemetry Collector làm cầu nối chuyển đổi Jaeger format sang OTLP.'
+    knowledge: 'Jaeger đã loại bỏ Jaeger Agent daemon và khuyến nghị toàn bộ instrumentation dùng chuẩn OpenTelemetry/OTLP thay cho các giao thức cũ (Jaeger Thrift UDP/HTTP hoặc gRPC 14250). Nếu bỏ receiver cũ trong Jaeger v2 mà ứng dụng vẫn phát về endpoint cũ, toàn bộ traffic trace sẽ bị mất cho tới khi cấu hình SDK được chuyển đổi.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Ứng dụng Java gửi OTLP gRPC đến cổng 4317 của Jaeger v2 nhưng Service Kubernetes chỉ expose cổng HTTP/protobuf; kết nối bị từ chối dù pod Jaeger đang Running.
+    resolve: 'Kiểm tra cả `receivers.otlp.protocols.grpc.endpoint` (0.0.0.0:4317) trong cấu hình Jaeger v2 lẫn danh sách `ports` trên Kubernetes Service để mở đúng cổng 4317 với `appProtocol: grpc` (hoặc đồng bộ biến môi trường Java SDK `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` và endpoint cổng 4318 nếu muốn dùng HTTP). Xác nhận bằng kiểm thử kết nối từ pod ứng dụng tới Service.'
+    knowledge: 'Trong Kubernetes, pod đang Running không đồng nghĩa mọi cổng container lắng nghe đều được định tuyến qua Service. Nếu Service chỉ khai báo cổng 4318 cho OTLP/HTTP mà SDK Java mặc định gửi OTLP/gRPC tới cổng 4317, kube-proxy sẽ từ chối gói SYN với lỗi connection refused.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Exporter OTLP/HTTP gửi request đến endpoint gRPC của Jaeger v2; client retry liên tục và collector không nhận được span nào.
+    resolve: 'Sửa cấu hình endpoint của ứng dụng khớp đúng giao thức: nếu dùng OTLP/HTTP thì trỏ về cổng HTTP receiver (mặc định 4318, kèm đường dẫn `/v1/traces` nếu SDK yêu cầu hoặc qua biến `OTEL_EXPORTER_OTLP_ENDPOINT=http://<host>:4318` với `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`), còn nếu giữ cổng 4317 thì chuyển SDK sang giao thức `grpc`. Kiểm tra log exporter của ứng dụng để xác nhận hết lỗi HTTP/gRPC framing.'
+    knowledge: 'OTLP/gRPC (cổng 4317) trao đổi bằng HTTP/2 binary framing theo đặc tả gRPC (`application/grpc`), trong khi OTLP/HTTP (cổng 4318) gửi HTTP POST payload protobuf/JSON tới `/v1/traces`. Gửi OTLP/HTTP vào listener gRPC khiến server từ chối ở tầng giao thức và đẩy exporter vào vòng lặp retry.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một service gửi OTLP đến địa chỉ localhost trong container ứng dụng trong khi Jaeger v2 chạy ở namespace khác; exporter không thể kết nối vì endpoint không phải Collector sidecar.
+    resolve: 'Thay đổi biến môi trường `OTEL_EXPORTER_OTLP_ENDPOINT` của service từ `localhost` sang FQDN Kubernetes Service của Jaeger v2 collector (ví dụ `http://jaeger-collector.<namespace>.svc.cluster.local:4317`), hoặc triển khai một OpenTelemetry Collector/Alloy DaemonSet hay sidecar trên cùng pod nếu kiến trúc yêu cầu tiếp nhận qua loopback localhost. Áp dụng NetworkPolicy cho phép giao tiếp liên namespace tới cổng OTLP.'
+    knowledge: 'Trong Kubernetes, mỗi Pod có network namespace riêng biệt nên `localhost` (127.0.0.1) chỉ trỏ tới các container nằm trong cùng một Pod đó. Khi Jaeger v2 chạy ở Deployment/Pod khác (cùng hoặc khác namespace), ứng dụng bắt buộc phải dùng ClusterIP Service DNS thay cho `localhost`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Nhóm đổi DNS service Jaeger nhưng một số pod ứng dụng giữ connection pool tới IP cũ; trace từ các pod đó biến mất trong khi các pod mới gửi bình thường.
+    resolve: 'Cấu hình gRPC keepalive và tuổi kết nối tối đa (`max_connection_age` trên OTLP gRPC server hoặc cấu hình reconnect/DNS refresh phía client) hoặc đặt lớp L7 load balancer/Envoy trung gian xử lý phân giải DNS động thay vì để SDK gRPC giữ một kênh HTTP/2 vĩnh viễn tới Pod/Endpoint cũ. Với sự cố tức thời, thực hiện rolling restart nhóm pod ứng dụng đang giữ IP cũ và tránh thay đổi tên/IP Service đột ngột không có giai đoạn chuyển tiếp.'
+    knowledge: 'OTLP/gRPC duy trì kết nối TCP/HTTP2 dài hạn (persistent connection) và đa số gRPC client không tự phân giải lại DNS khi kết nối hiện tại chưa đóng hoặc chưa gặp lỗi rõ ràng. Do đó các pod khởi chạy trước thời điểm đổi DNS vẫn tiếp tục gửi tới địa chỉ IP cũ cho tới khi kết nối đứt hoặc tiến trình khởi động lại.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Jaeger v2 nhận trace qua load balancer nhưng health check chỉ kiểm tra cổng TCP; backend storage chưa sẵn sàng nên request ingest được nhận rồi thất bại ở bước export.
+    resolve: 'Bật extension `health_check` trong cấu hình Jaeger v2 (cổng mặc định 13133) và trỏ readinessProbe của Kubernetes cùng target group health check của Load Balancer vào endpoint HTTP `/health` (hoặc `/`) thay vì TCP socket check đơn thuần, đồng thời cấu hình `check_collector_pipeline` (nếu có) và giám sát trạng thái kết nối storage backend trước khi đưa Collector vào vòng quay nhận traffic.'
+    knowledge: 'Health check mức TCP chỉ xác nhận port OTLP đã bind thành công trên socket chứ không phản ánh trạng thái sẵn sàng của pipeline xử lý hay kết nối tới storage backend. Khi backend storage chưa sẵn sàng, nhận traffic vào một collector không thể export sẽ gây tràn queue nội bộ và mất spans.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Gateway OTLP nhận traffic qua TLS nhưng Java exporter vẫn dùng plaintext; handshake thất bại và log ứng dụng báo lỗi gửi span theo chu kỳ.
+    resolve: 'Bật TLS trên cấu hình Java OpenTelemetry exporter (sử dụng `https://` trong `OTEL_EXPORTER_OTLP_ENDPOINT` và cung cấp chứng chỉ CA qua `OTEL_EXPORTER_OTLP_CERTIFICATE` nếu dùng CA nội bộ), hoặc nếu ứng dụng và collector nằm cùng vùng mạng nội bộ đã cô lập thì tách thêm một cổng/listener không TLS nội bộ có NetworkPolicy kiểm soát chặt thay vì trộn lẫn cấu hình giữa các service.'
+    knowledge: 'Khi `receivers.otlp.protocols.*.tls` được cấu hình trên Jaeger v2, cổng lắng nghe bắt buộc phiên kết nối thực hiện TLS handshake ngay từ đầu. Client dùng plaintext HTTP/gRPC sẽ gửi dữ liệu không mã hóa và bị ngắt kết nối ngay lập tức tại tầng TLS.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Jaeger v2 bật xác thực cho OTLP receiver nhưng một nhóm ứng dụng chưa được cấp credential mới; các trace từ nhóm này bị trả 401 dù những service khác vẫn hoạt động.
+    resolve: 'Cấp phát Secret chứa token/credential hợp lệ cho nhóm ứng dụng bị thiếu và cấu hình `OTEL_EXPORTER_OTLP_HEADERS` (ví dụ `Authorization=Bearer <token>`) trong deployment của dịch vụ đó. Khi triển khai xác thực bắt buộc trên gateway dùng chung, thực hiện quy trình kiểm kê toàn bộ client trước hoặc mở giai đoạn dual-port/audit log trước khi bật từ chối 401 đồng loạt.'
+    knowledge: 'Khi OTLP receiver gắn extension xác thực (như `bearertokenauth` hoặc `oidc`), mọi request thiếu header xác thực hợp lệ sẽ bị từ chối ở tầng tiếp nhận với mã HTTP 401 / gRPC Unauthenticated. Các service khác đã cấu hình đúng vẫn tiếp tục gửi bình thường, dễ khiến lỗi cục bộ bị bỏ qua nếu không giám sát mã lỗi theo service.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Chứng chỉ TLS của endpoint OTLP được gia hạn bằng CA nội bộ mới; một số JVM vẫn dùng truststore cũ nên chỉ các pod chưa restart bị lỗi xác minh chứng chỉ.
+    resolve: 'Cập nhật Secret chứa CA bundle mới (giữ song song cả CA cũ và CA mới trong giai đoạn chuyển tiếp trước khi thay CA trên server), mount thành file cập nhật tự động hoặc dùng `OTEL_EXPORTER_OTLP_CERTIFICATE` kết hợp cơ chế reload/rolling restart toàn bộ các pod JVM đang dùng truststore tĩnh cũ. Tránh xóa CA cũ khỏi truststore trước khi mọi client nhận được CA mới.'
+    knowledge: 'JVM mặc định nạp truststore (`cacerts` hoặc file cert cấu hình lúc khởi động) vào bộ nhớ một lần khi tiến trình chạy. Các pod khởi động trước đợt thay CA sẽ không tự nhận biết Root CA mới và ném ngoại lệ `PKIX path building failed` khi xác minh chứng chỉ mới của gateway OTLP.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một proxy phía trước Jaeger v2 kết thúc TLS nhưng không chuyển tiếp đúng HTTP/2; OTLP gRPC client kết nối được TCP song không hoàn tất trao đổi giao thức.
+    resolve: 'Cấu hình proxy/Ingress ở phía backend upstream sử dụng giao thức HTTP/2 (ví dụ annotation `nginx.ingress.kubernetes.io/backend-protocol: "GRPC"` trên NGINX Ingress hoặc bật h2c/HTTP2 trên Envoy/ALB target group) để bảo toàn khung HTTP/2 end-to-end tới cổng 4317 của Jaeger v2, hoặc chuyển ứng dụng sang dùng OTLP/HTTP/1.1 tới cổng 4318 nếu proxy không hỗ trợ gRPC.'
+    knowledge: 'Giao thức OTLP/gRPC bắt buộc phải chạy trên nền HTTP/2 từ đầu tới cuối (bao gồm cả chặng từ reverse proxy tới backend collector). Nếu proxy giải mã TLS rồi hạ cấp kết nối backend xuống HTTP/1.1, việc trao đổi gRPC frames và trailers sẽ thất bại dù kết nối TCP vẫn thiết lập thành công.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Ứng dụng gửi OTLP qua proxy doanh nghiệp có giới hạn body; batch span lớn bị trả 413 và exporter liên tục retry cùng một lô dữ liệu.
+    resolve: 'Giảm kích thước lô xuất tối đa ở SDK/Collector gửi (như giảm `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` từ 512 xuống 128–256 spans hoặc giảm `send_batch_max_size` trên `batch` processor trung gian) và bật nén `gzip` (`OTEL_EXPORTER_OTLP_COMPRESSION=gzip`), đồng thời đề nghị hạ tầng nâng ngưỡng `client_max_body_size` trên proxy doanh nghiệp cho đường dẫn OTLP.'
+    knowledge: 'Lỗi HTTP 413 (Payload Too Large) xảy ra khi kích thước một batch span nén/chưa nén vượt ngưỡng giới hạn request body của proxy trung gian. Việc SDK retry đúng lô dữ liệu quá khổ đó mà không chia nhỏ sẽ lặp lại lỗi 413 cho tới khi lô bị loại bỏ vì hết hạn hoặc tràn bộ đệm.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Jaeger v2 nhận OTLP từ nhiều cluster nhưng cấu hình gateway chỉ cho phép một số địa chỉ nguồn; các node mới sau autoscaling bị chặn bởi network policy.
+    resolve: 'Thay thế danh sách IP tĩnh của từng node trong NetworkPolicy/Firewall bằng bộ chọn theo nhãn Kubernetes (`podSelector`/`namespaceSelector`) đối với traffic nội bộ cụm, hoặc cấp dải CIDR toàn subnet/NAT gateway cố định của các cụm nguồn đối với traffic liên cluster. Tự động hóa cập nhật allowlist qua Infrastructure-as-Code mỗi khi mở rộng cụm hoặc dải IP mới.'
+    knowledge: 'Trong môi trường cloud và autoscaling, IP của từng node hoặc pod mang tính nhất thời và thay đổi liên tục khi scale out hoặc thay node. Quy tắc firewall/NetworkPolicy dựa trên IP đơn lẻ tĩnh sẽ chặn toàn bộ telemetry từ các node mới sinh ra.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Nhóm chuyển sang OTLP/HTTP để đi qua gateway nhưng endpoint path của traces bị cấu hình sai; metrics từ cùng SDK gửi được còn trace exporter trả 404.
+    resolve: 'Kiểm tra sự khác biệt giữa biến chung `OTEL_EXPORTER_OTLP_ENDPOINT` (SDK tự động nối `/v1/traces` và `/v1/metrics`) với biến riêng `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (một số SDK yêu cầu ghi đầy đủ đường dẫn `/v1/traces`, không tự nối hậu tố), đồng thời kiểm tra quy tắc path routing trên gateway/Ingress để bảo đảm đường dẫn `/v1/traces` được định tuyến chính xác tới cổng 4318 của Jaeger v2.'
+    knowledge: 'Theo đặc tả OTLP/HTTP, khi dùng endpoint chung `OTEL_EXPORTER_OTLP_ENDPOINT`, SDK tự gắn thêm `/v1/traces`, `/v1/metrics`, `/v1/logs`; nhưng khi cấu hình endpoint riêng cho từng tín hiệu (`*_TRACES_ENDPOINT`), SDK sử dụng nguyên văn URL đó. Cấu hình thiếu hoặc thừa `/v1/traces` hoặc rule rewrite sai ở gateway sẽ gây lỗi HTTP 404 cho riêng traces.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 2
+  groupName: Instrumentation, Context Propagation, Span Semantics và Xử lý Bất đồng bộ
+  cases:
+  - index: 0
+    situation: Một Java service có server span ở gateway nhưng không có span client tới payment-service; ứng dụng dùng HTTP client chưa được instrument nên trace kết thúc ngay tại service đầu.
+    resolve: 'Sử dụng OpenTelemetry Java Agent (`-javaagent:opentelemetry-javaagent.jar`) hỗ trợ tự động instrument các HTTP client phổ biến, hoặc bọc thư viện HTTP client đang dùng bằng module instrumentation chính thức (ví dụ `opentelemetry-apache-httpclient`, `opentelemetry-okhttp`, `WebClient` của Spring Boot Starter) hay thêm interceptor tự động tạo span `CLIENT` và inject header `traceparent` vào request gửi tới `payment-service`.'
+    knowledge: 'Trong OpenTelemetry, việc truyền context qua ranh giới mạng chỉ xảy ra khi thư viện client được instrument để vừa tạo child span (kind = CLIENT) vừa gọi `TextMapPropagator.inject()` gắn `traceparent` vào HTTP headers. Nếu dùng HTTP client thô chưa instrument, trace sẽ cụt tại ranh giới dịch vụ đầu tiên và dịch vụ đích sẽ tạo một trace độc lập mới.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Ứng dụng Spring Boot có auto instrumentation và custom instrumentation cùng tạo server span cho một request; Jaeger hiển thị hai span cha chồng lấn và thời gian xử lý bị tính sai.
+    resolve: 'Loại bỏ span `SERVER` tự tạo thủ công ở lớp Filter/Controller khi Java Agent hoặc Spring Boot OpenTelemetry starter đã tự động tạo server span; nếu cần bổ sung logic hoặc thuộc tính nghiệp vụ, hãy lấy `Span.current()` để thêm attributes/events hoặc tạo một child span `INTERNAL` nằm bên trong server span tự động.'
+    knowledge: 'Mỗi HTTP endpoint chỉ nên có duy nhất một span mang `SpanKind.SERVER` làm ranh giới tiếp nhận request. Khi auto instrumentation và custom code cùng khởi tạo `SERVER` span song song hoặc lồng nhau cho cùng một request, Jaeger sẽ tính trùng thời lượng trên biểu đồ waterfall và làm sai lệch thống kê độ trễ dịch vụ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Nhóm tạo custom span cho bước kiểm tra tồn kho nhưng không đặt span vào current context; các span database phát sinh sau đó trở thành sibling thay vì child.
+    resolve: 'Sau khi gọi `spanBuilder(...).startSpan()`, bắt buộc kích hoạt span vào ngữ cảnh hiện hành bằng `try (Scope scope = span.makeCurrent()) { ... } finally { span.end(); }` (hoặc dùng `@WithSpan` trong Java OpenTelemetry). Nhờ đó các truy vấn JDBC/Redis phát sinh bên trong khối `try` sẽ tự động đọc `Context.current()` và nhận span kiểm tra tồn kho làm parent.'
+    knowledge: 'Hàm `startSpan()` của OpenTelemetry chỉ khởi tạo đối tượng span nhưng không tự gắn nó vào thread-local/async context hiện hành. Các instrumentation hạ nguồn luôn lấy `Context.current()` để xác định `parent_span_id`; nếu thiếu `makeCurrent()`, chúng kế thừa span cha trước đó và hiển thị thành sibling.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một đoạn code mở scope cho span nhưng không đóng trong nhánh exception; thread pool tái sử dụng thread và request sau bị gắn nhầm parent span.
+    resolve: 'Luôn dùng cấu trúc `try (Scope scope = span.makeCurrent())` (try-with-resources trong Java, `with` trong Python hoặc `defer` trong Go) kết hợp đóng `span.end()` trong khối `finally` để bảo đảm `scope.close()` luôn được gọi khôi phục context cũ kể cả khi ném exception. Bật kiểm tra leak context ở môi trường dev/test.'
+    knowledge: 'Trong mô hình thread-per-request dùng ThreadLocal của JVM, `makeCurrent()` lưu span vào biến gắn với luồng hệ điều hành. Nếu `scope.close()` bị bỏ qua khi xảy ra ngoại lệ, span cũ bị rò rỉ (context leak) trên thread đó và làm ô nhiễm mọi request tiếp theo được thread pool phân công vào cùng thread.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Ứng dụng dùng CompletableFuture để xử lý thanh toán nền; trace context không được truyền sang executor nên worker tạo root span mới và mất quan hệ với request ban đầu.
+    resolve: 'Bọc `ExecutorService` bằng `Context.taskWrapping(executor)` của OpenTelemetry Java SDK hoặc dùng `Context.current().wrap(runnable/supplier)` trước khi submit vào `CompletableFuture.supplyAsync(..., wrappedExecutor)` (hoặc chạy với `opentelemetry-javaagent` vốn tự động instrument `Executor` chuẩn). Kiểm tra trên Jaeger rằng worker span đã mang đúng `trace_id` và `parent_span_id` của request cha.'
+    knowledge: 'Ngữ cảnh OpenTelemetry mặc định gắn với thread hiện hành (ThreadLocal) nên không tự động lan truyền qua các thread thuộc `ForkJoinPool` hay custom `ExecutorService` khi thực thi bất đồng bộ. Nếu không sao chép `Context.current()` lúc nộp tác vụ và gắn lại lúc chạy trên worker thread, các span trong worker sẽ không tìm thấy parent.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một service WebFlux chuyển scheduler giữa các operator; context tracing không được bảo toàn ở một nhánh Reactor và một phần span không nằm trong trace gốc.
+    resolve: 'Kích hoạt cơ chế truyền ngữ cảnh tự động của Project Reactor (`Hooks.enableAutomaticContextPropagation()` kết hợp `micrometer-context-propagation` và cấu hình OpenTelemetry Reactor instrumentation hoặc Java Agent mới nhất), đồng thời tránh dùng `subscribeOn`/`publishOn` ngắt chuỗi Reactor Context bằng thao tác blocking ngoài luồng mà không `Context.current().wrap(...)`.'
+    knowledge: 'Trong lập trình reactive (WebFlux/Project Reactor), một request đi qua nhiều thread khác nhau theo từng operator nên cơ chế ThreadLocal truyền thống mất tác dụng mỗi khi chuyển Scheduler. Trace context phải được lưu trong `Reactor Context` và khôi phục/dọn dẹp tự động tại biên chuyển đổi thread.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Producer Kafka gửi traceparent trong message header nhưng consumer không extract context; trace của xử lý bất đồng bộ tách khỏi request đã tạo sự kiện.
+    resolve: 'Cài đặt `opentelemetry-kafka-clients` instrumentation (hoặc kích hoạt Java Agent) ở cả producer và consumer; nếu xử lý thủ công thì gọi `GlobalOpenTelemetry.getPropagators().getTextMapPropagator().extract(...)` đọc từ `ConsumerRecord.headers()` trước khi tạo span `CONSUMER` (hoặc gắn làm parent/span link cho consumer span). Với fan-out/batch message, sử dụng `Span Link` trỏ tới nhiều `SpanContext` producer.'
+    knowledge: 'Kafka truyền tải bất đồng bộ qua broker nên context không tự chảy từ producer sang consumer. Producer cần inject `traceparent` vào Kafka Record Headers, còn Consumer phải trích xuất (extract) header đó để tái tạo `Context` cha hoặc tạo `Span Link` nối mạch truy vết xuyên hàng đợi.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Consumer Kafka xử lý lại message nhiều lần nhưng không ghi attempt hoặc retry event; Jaeger hiển thị nhiều span gần giống nhau và người trực không biết lần nào tạo kết quả cuối.
+    resolve: 'Gắn thuộc tính số lần thử lại và kết quả xử lý vào mỗi consumer span hoặc span event (ví dụ `messaging.retry.attempt`, `retry.reason`, `kafka.offset`, `final_outcome`), đồng thời đặt `SpanStatus.ERROR` kèm `recordException()` cho các lần thất bại để người trực trên Jaeger UI lọc và phân biệt ngay các lần retry hỏng với lần xử lý thành công cuối cùng.'
+    knowledge: 'Khi consumer thực hiện retry tại chỗ hoặc qua retry topic, mỗi lần chạy phát sinh một span riêng có tên operation giống hệt nhau. Thiếu các attribute phân biệt lần thử (attempt index) và trạng thái kết thúc làm biểu đồ timeline trở nên mơ hồ khi điều tra nguyên nhân lỗi thực sự.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một ứng dụng gửi message qua RabbitMQ và worker xử lý sau vài phút; trace context bị mất khi message qua dead-letter exchange nên trace lỗi chỉ còn phần worker.
+    resolve: 'Đảm bảo AMQP message `headers` chứa `traceparent` được bảo toàn nguyên vẹn khi broker chuyển message sang Dead-Letter Exchange (DLX) và trích xuất lại tại worker tiêu thụ DLQ, đồng thời sử dụng `Span Link` nối `SpanContext` ban đầu vào span xử lý DLQ (hoặc tái tạo parent context nếu workflow ngắn) để giữ liên kết với trace gốc mà không làm méo thời lượng span cha.'
+    knowledge: 'Các message đi qua Dead-Letter Exchange hoặc hàng đợi trễ (delayed queue) thường tồn tại lâu trước khi được worker xử lý lại. Nếu bỏ mất AMQP headers lúc tái phát hành hoặc không extract header từ bản tin DLQ, phần xử lý lỗi sẽ đứt lìa khỏi trace ban đầu.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Gateway nhận traceparent từ client nhưng service trung gian tạo request mới mà không inject context; trace bị đứt ở ranh giới giữa gateway và backend.
+    resolve: 'Kiểm tra lớp service trung gian để bảo đảm HTTP client/middleware gọi đi luôn đọc `Context.current()` và thực hiện `inject()` các propagation headers (`traceparent`, `tracestate`) vào mọi outgoing request, đồng thời kiểm tra reverse proxy/gateway không cấu hình rule xóa header `traceparent` trên đường truyền.'
+    knowledge: 'Context propagation là một chuỗi liên kết khép kín ở mọi hop: mỗi dịch vụ trung gian vừa phải extract header từ request đến, gắn vào context xử lý cục bộ, vừa phải inject context đó vào header của request gọi đi. Đứt một mắt xích bất kỳ đều khiến phần hạ nguồn phát sinh `trace_id` mới.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Hệ thống có service sử dụng W3C Trace Context còn một thư viện cũ chỉ hỗ trợ B3; Jaeger nhận hai trace ID khác nhau cho cùng một request xuyên dịch vụ.
+    resolve: 'Cấu hình `CompositeTextMapPropagator` trong OpenTelemetry SDK (`OTEL_PROPAGATORS=tracecontext,baggage,b3` hoặc `b3multi`) tại dịch vụ giao tiếp với thư viện cũ để đọc được cả hai định dạng và inject đồng thời W3C lẫn B3 header khi gọi đi, sau đó từng bước nâng cấp thư viện cũ lên chuẩn W3C Trace Context thống nhất.'
+    knowledge: 'W3C Trace Context dùng header `traceparent` (trace_id 128-bit) trong khi Zipkin B3 dùng `X-B3-TraceId` (64-bit hoặc 128-bit) và `b3`. Khi hai service dùng hai chuẩn propagator khác nhau mà thiếu bộ chuyển đổi đa chuẩn (composite propagator), bên nhận không hiểu header của bên gửi và khởi tạo một trace mới.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một ứng dụng tự tạo trace_id bằng chuỗi không đúng độ dài và định dạng; Jaeger UI không tìm thấy trace dù exporter báo gửi thành công.
+    resolve: 'Loại bỏ cơ chế tự sinh chuỗi `trace_id` thủ công và sử dụng hoàn toàn `IdGenerator` chuẩn của OpenTelemetry SDK (hoặc định dạng W3C hợp lệ gồm 32 ký tự hex khác 0 cho `trace_id` 16-byte và 16 ký tự hex khác 0 cho `span_id` 8-byte). Khi cần tương quan với correlation ID nghiệp vụ của hệ thống cũ, lưu ID cũ vào span attribute (ví dụ `app.correlation_id`) thay vì ép vào trường `trace_id`.'
+    knowledge: 'Đặc tả OTLP và Jaeger yêu cầu `trace_id` phải là mảng 16 byte (32 ký tự thập lục phân lowercase, không được toàn số 0). Các chuỗi UUID có dấu gạch ngang, chuỗi ngắn 64-bit không đệm, hoặc định dạng tự chế có thể bị chuẩn hóa sai, bị drop tại collector/storage hoặc không khớp với ô tìm kiếm ID của Jaeger UI.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Trace ID được tạo lại tại mỗi service vì middleware khởi tạo root span mới thay vì tiếp tục context; service graph cho thấy nhiều trace nhỏ không có liên kết.
+    resolve: 'Sửa middleware tiếp nhận request để thực hiện bước `extract()` từ incoming headers làm `parentContext` trước khi gọi `tracer.spanBuilder(...).setParent(extractedContext).startSpan()` (hoặc gỡ bỏ mã tự gọi `.setNoParent()`), đồng thời xác nhận `OTEL_PROPAGATORS` có bao gồm `tracecontext` ở cả đầu gửi lẫn đầu nhận.'
+    knowledge: 'Trong OpenTelemetry, chỉ khi không trích xuất được `SpanContext` hợp lệ từ incoming headers (hoặc khi gọi tường minh `.setNoParent()`) thì SDK mới sinh ra một `trace_id` ngẫu nhiên mới. Middleware tự tạo root span bỏ qua bước extract sẽ cắt đứt toàn bộ cây phân tán thành từng mảnh rời rạc.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Ứng dụng đưa email và mã khách hàng vào baggage để downstream dễ xử lý; baggage được truyền qua nhiều service và xuất hiện trong span attributes không cần thiết.
+    resolve: 'Ngừng đưa dữ liệu cá nhân (PII) và khóa truy vấn nghiệp vụ nhạy cảm vào OpenTelemetry Baggage; giữ dữ liệu đó trong payload API/token xác thực nội bộ đã mã hóa, tắt `BaggageSpanProcessor` tự động sao chép toàn bộ baggage vào span attributes nếu không thực sự cần, và cấu hình Collector `attributes`/`transform` processor xóa các khóa `baggage.*` không được phê duyệt trước khi lưu vào Jaeger.'
+    knowledge: 'OpenTelemetry Baggage là cặp khóa-giá trị đi theo HTTP headers qua tất cả các dịch vụ trong chuỗi gọi (thậm chí có thể lộ ra ngoài biên nếu không lọc header). Khi bật processor sao chép baggage vào span, toàn bộ dữ liệu PII bên trong sẽ bị nhân bản lên hàng loạt span lưu trữ lâu dài trong Jaeger.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Nhóm gắn toàn bộ HTTP headers vào span attributes; Cookie và Authorization bị lưu trong Jaeger dù mục tiêu chỉ cần biết content-type và method.
+    resolve: 'Thay thế cấu hình thu thập wildcard headers bằng danh sách whitelist hẹp chỉ định rõ các header an toàn (như `OTEL_INSTRUMENTATION_HTTP_SERVER_CAPTURE_REQUEST_HEADERS=content-type,x-request-id`), và bổ sung lớp bảo vệ thứ hai ở Jaeger v2 / OTel Collector dùng `attributes` hoặc `transform` processor để xóa các thuộc tính `http.request.header.cookie`, `http.request.header.authorization`.'
+    knowledge: 'Theo nguyên tắc bảo mật mặc định, OpenTelemetry không thu toàn bộ HTTP headers mà chỉ cho phép chỉ định danh sách header cần chụp. Việc mở thu thập toàn bộ hoặc viết interceptor tự chép mọi header vào span attributes sẽ lưu trực tiếp session token và credentials dưới dạng plaintext trong storage.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một custom span dùng tên chứa order_id; Jaeger tạo nhiều operation name duy nhất và việc nhóm thống kê theo operation không còn hữu ích.
+    resolve: 'Đổi tên span về mẫu operation có cardinality thấp phản ánh hành động logic (ví dụ `order.process` hoặc `POST /orders/{orderId}`), và di chuyển giá trị động `order_id` vào span attribute (`order.id = "..."`). Đối với dữ liệu cũ nếu cần tạm thời chuẩn hóa trong lúc chờ deploy ứng dụng, dùng `transform` processor tại Collector để chuẩn hóa tên span.'
+    knowledge: 'Tên span (`span.name` / Operation Name trong Jaeger) được dùng để lập chỉ mục, lọc danh sách operation và tính toán các chỉ số tổng hợp (RED metrics, dependency latency). Nhúng ID động vào tên span gây bùng nổ cardinality ở tầng lập chỉ mục và phá hủy khả năng tổng hợp hiệu năng theo thao tác.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Ứng dụng ghi URL đầy đủ vào span attribute nhưng query string chứa token; nhóm đã che log request mà quên áp dụng cùng chính sách cho tracing.
+    resolve: 'Cấu hình quy tắc che mờ query string (sanitize URL) ngay tại tầng SDK instrumentation trước khi tạo span hoặc dùng `transform` processor trong Jaeger v2 / OpenTelemetry Collector (hàm OTTL `replace_pattern` trên thuộc tính `url.full`, `http.url`, `url.query` để che giá trị của `token=`, `access_token=`, `signature=`). Đồng bộ chính sách redaction giữa pipeline logging và tracing trong CI.'
+    knowledge: 'Các thư viện HTTP instrumentation thường ghi `url.full` hoặc `http.url` kèm query string vào span attributes. Nếu query string chứa khóa API, mã xác thực một lần (OTP) hoặc thông tin cá nhân, hệ thống tracing sẽ trở thành kênh rò rỉ bí mật dù pipeline log đã được làm sạch.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Database span ghi nguyên câu SQL có literal chứa email và mã tài khoản; đội điều tra truy vấn chậm cần loại thao tác và bảng nhưng trace lưu cả dữ liệu người dùng.
+    resolve: 'Bật tính năng SQL sanitization mặc định của OpenTelemetry DB instrumentation (`OTEL_INSTRUMENTATION_COMMON_DB_STATEMENT_SANITIZER_ENABLED=true`) và sử dụng PreparedStatement với tham số bind thay vì nối chuỗi SQL trực tiếp trong ứng dụng, kết hợp cấu hình `transform` processor tại Collector để ẩn mọi chuỗi literal/email còn sót lại trong `db.statement` trước khi ghi vào Jaeger.'
+    knowledge: 'SQL Sanitizer của OpenTelemetry thay thế các giá trị hằng số (string/numeric literals) trong câu lệnh SQL bằng dấu `?` để giữ nguyên cấu trúc câu truy vấn (`SELECT * FROM users WHERE email = ?`) phục vụ phân tích hiệu năng mà không làm lộ dữ liệu nhạy cảm của người dùng.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một service đánh dấu span status OK ngay cả khi HTTP trả 500 do exception bị bắt và chuyển thành response; tỷ lệ lỗi nhìn từ trace thấp hơn trải nghiệm client.
+    resolve: 'Cập nhật error handler/exception mapper để gọi `span.setStatus(StatusCode.ERROR, description)` và `span.recordException(ex)` ngay cả khi ngoại lệ được bắt để trả về response tùy chỉnh, đồng thời bảo đảm HTTP server instrumentation đánh dấu `ERROR` cho mã phản hồi `5xx` theo Semantic Conventions bất kể có ngoại lệ thoát ra khỏi controller hay không.'
+    knowledge: 'Khi ứng dụng dùng global exception handler bắt exception và trả về HTTP 500 mà custom span lại không cập nhật status (hoặc đặt cứng `StatusCode.OK`), tầng HTTP instrumentation có thể bị ghi đè hoặc mất dấu ngoại lệ, khiến trace hiển thị thành công giả tạo.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Ứng dụng trả HTTP 200 nhưng payload có business_status=DECLINED; Jaeger không đánh dấu span lỗi vì instrumentation chỉ xét HTTP status và nhóm thanh toán bỏ sót lỗi nghiệp vụ.
+    resolve: 'Gắn tường minh thuộc tính lỗi nghiệp vụ vào span hiện tại (ví dụ `payment.outcome = "DECLINED"`, `error.type = "business_declined"`) và đánh dấu `span.setStatus(StatusCode.ERROR, "Payment declined")` cho các thất bại nghiệp vụ trọng yếu mà nhóm cần cảnh báo và lọc nhanh trên Jaeger UI (`status=error` hoặc lọc theo tag `payment.outcome`).'
+    knowledge: 'Auto instrumentation HTTP chỉ đánh giá lỗi dựa trên mã trạng thái giao thức (ví dụ HTTP 5xx ở server span) chứ không phân tích nội dung JSON response nghiệp vụ. Để lỗi nghiệp vụ hiển thị trực quan trên Jaeger UI và được tail sampling giữ lại, ứng dụng phải chủ động cập nhật thuộc tính hoặc trạng thái span.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Span client có thời gian dài hơn span server do đồng hồ hai node Kubernetes lệch nhau; người điều tra tưởng backend xử lý trước khi request được gửi.
+    resolve: 'Kiểm tra và đồng bộ hóa NTP/chrony trên toàn bộ node Kubernetes (sửa đồng hồ phần cứng/daemon thời gian trên host), sử dụng cờ bật chỉnh lệch đồng hồ (`clock skew adjustment`) trên Jaeger UI khi phân tích nếu mức lệch nhỏ ổn định, và đối chiếu thời lượng (`duration = end - start`) độc lập trên từng span thay vì chỉ nhìn vị trí tuyệt đối của thanh timeline.'
+    knowledge: 'Client span và server span được ghi nhận dựa trên đồng hồ cục bộ của hai máy chủ khác nhau; về mặt vật lý request mạng luôn khiến client span bao trùm server span (trừ khi truyền thông bất đồng bộ), nhưng khi đồng hồ hai node lệch nhau (clock skew), mốc `start_time` của server span có thể hiển thị sớm hơn client span trên biểu đồ waterfall.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Một trace chứa span con bắt đầu trước span cha do lệch clock giữa hai vùng; timeline Jaeger hiển thị thứ tự bất hợp lý và khó xác định service nào chậm.
+    resolve: 'Bảo đảm tất cả vùng triển khai đều đồng bộ thời gian chuẩn UTC qua nguồn NTP đáng tin cậy (giám sát độ lệch bằng `node_timex_offset_seconds`), tận dụng cơ chế tự động điều chỉnh clock skew theo cấu trúc quan hệ cha-con trong Jaeger UI (`Adjuster`), và tính toán thời gian tự xử lý (self-time) dựa trên `duration` tương đối ở mỗi dịch vụ khi clock giữa hai vùng vẫn có sai số mạng.'
+    knowledge: 'Jaeger có thuật toán Clock Skew Adjuster dựa trên bất biến nhân-quả (child span của lời gọi đồng bộ phải bắt đầu sau và kết thúc trước parent span) để dịch chuyển tương đối trên giao diện; tuy nhiên khi lệch clock lớn hoặc xuyên nhiều nhánh bất đồng bộ giữa các region, biểu đồ waterfall vẫn bị méo nếu hạ tầng không đồng bộ NTP.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: Nhóm tạo span cho mọi vòng lặp xử lý hàng chục nghìn bản ghi; mỗi trace có quá nhiều span khiến UI tải chậm và dung lượng lưu trữ tăng mạnh.
+    resolve: 'Loại bỏ việc tạo span riêng cho từng phần tử bên trong vòng lặp lớn; thay vào đó tạo một span tổng hợp cho cả batch xử lý kèm thuộc tính thống kê (`batch.size`, `batch.failed_count`) và chỉ ghi Span Event hoặc log có chọn lọc cho các bản ghi bị lỗi/chậm bất thường. Với tác vụ cần đo phân phối từng phần tử, chuyển sang dùng OpenTelemetry Metrics Histogram.'
+    knowledge: 'Mỗi span là một bản ghi đầy đủ được cấp phát bộ nhớ, serialize qua OTLP, lập chỉ mục trên storage và render DOM trên trình duyệt khi mở Jaeger UI. Một trace chứa hàng chục nghìn span lặp lại sẽ gây phình dung lượng storage, tốn băng thông và làm treo trình duyệt khi mở waterfall.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Một tác vụ batch có thời gian chạy vài giờ nhưng chỉ tạo một span khổng lồ; khi một bước con lỗi, đội vận hành không thể xác định giai đoạn gây chậm hoặc thất bại.
+    resolve: 'Chia tác vụ batch dài thành các span theo từng pha/giai đoạn chính (ví dụ `batch.load`, `batch.validate`, `batch.transform`, `batch.commit`) hoặc dùng Span Links nối các job con ngắn hạn lại với nhau thay vì giữ một root span mở suốt nhiều giờ (vốn chỉ xuất dữ liệu khi gọi `end()` và dễ mất nếu pod bị restart giữa chừng). Kết hợp phát log/metrics tiến độ song song trong quá trình chạy.'
+    knowledge: 'OpenTelemetry SDK chỉ đẩy một span vào exporter sau khi phương thức `span.end()` được gọi. Nếu một tác vụ chạy nhiều giờ chỉ có duy nhất một span bao trùm, mọi dữ liệu quan sát đều vô hình trên Jaeger suốt thời gian chạy và khi hoàn tất cũng không thể phân tách độ trễ từng bước bên trong.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 24
+    situation: Ứng dụng ghi lỗi bằng log nhưng không ghi exception event hoặc error attributes vào span; Jaeger chỉ hiển thị thời gian request và không giúp tìm nguyên nhân lỗi.
+    resolve: 'Bổ sung lệnh `span.recordException(exception)` và `span.setStatus(StatusCode.ERROR, message)` tại các khối catch xử lý lỗi để Jaeger hiển thị tab Logs/Events chi tiết với stack trace ngay trên span lỗi, đồng thời tích hợp cấu hình liên kết Trace-to-Logs trên Jaeger UI / Grafana bằng cách nhúng `trace_id` và `span_id` vào log MDC.'
+    knowledge: 'Span trong Jaeger lưu trữ thông tin cấu trúc riêng (status, attributes, events) độc lập với luồng stdout/file logs của ứng dụng. Nếu không gọi `recordException` hoặc không cấu hình tương quan Logs-to-Traces, giao diện Jaeger chỉ thấy thời lượng span mà không có ngữ cảnh lỗi chi tiết.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 25
+    situation: Nhóm tạo span event cho mọi lần retry nhưng không ghi retry count hoặc upstream name; trace dài và nhiều event nhưng không phân biệt được nguồn lỗi.
+    resolve: 'Chuẩn hóa cấu trúc cho Span Event khi retry bằng các thuộc tính rõ ràng như `retry.attempt`, `retry.delay_ms`, `server.address`, `http.response.status_code` và `error.message`; giới hạn số retry hoặc chỉ ghi event khi có ngoại lệ/chuyển tiếp sang đích khác để giữ kích thước span gọn nhẹ nhưng giàu ngữ cảnh chẩn đoán.'
+    knowledge: 'Span Event gắn nhãn thời gian tương đối bên trong một span nhằm ghi dấu mốc sự kiện cục bộ (như retry, cache miss). Một event chỉ có tên chuỗi chung chung mà thiếu attributes ngữ cảnh sẽ không cho biết lần retry nào nhắm tới upstream nào hay nguyên nhân thất bại cụ thể của từng lần.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 3
+  groupName: Chiến lược Sampling (Head-based, Tail-based và Kết hợp)
+  cases:
+  - index: 0
+    situation: Head-based sampling 1% được cấu hình trong Java SDK; lỗi thanh toán hiếm gặp thường bị loại ngay đầu request và Jaeger không có trace để điều tra.
+    resolve: 'Chuyển sang mô hình tail-based sampling ở tầng OpenTelemetry Collector trước khi đẩy vào Jaeger v2: đặt `OTEL_TRACES_SAMPLER=always_on` (hoặc tỷ lệ cao hơn trên các dịch vụ thanh toán trọng yếu) ở Java SDK rồi dùng `tail_sampling` processor trên Collector với chính sách ưu tiên giữ 100% trace có `status_code: [ERROR]` hoặc thuộc tính lỗi thanh toán, trong khi chỉ giữ 1%–5% trace thành công bình thường.'
+    knowledge: 'Head-based sampling ra quyết định giữ/bỏ ngay tại thời điểm khởi tạo root span trước khi request thực thi xong, nên hoàn toàn mù trước kết quả lỗi hay độ trễ phát sinh sau đó. Với tỷ lệ 1%, 99% sự cố hiếm gặp sẽ bị bỏ qua ngay từ nguồn.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nhóm lấy mẫu 100% ở service gateway nhưng các service downstream dùng ParentBased sampler với sampled flag khác; trace được lưu chỉ có một phần span.
+    resolve: 'Thống nhất sử dụng `ParentBased` sampler ở toàn bộ các service downstream (`OTEL_TRACES_SAMPLER=parentbased_traceidratio` hoặc `parentbased_always_off`), kiểm tra header `traceparent` truyền đi từ gateway để chắc chắn bit flag `sampled` (`-01`) không bị ghi đè hay reset về `00` bởi proxy/SDK cấu hình sai khi qua hop trung gian.'
+    knowledge: 'Trong W3C Trace Context, bit cờ `sampled` ở cuối header `traceparent` (`-01` = sampled, `-00` = not sampled) truyền tải quyết định head sampling của root span. Khi downstream cấu hình `ParentBased`, nó phải tuân theo đúng cờ `sampled` từ parent; nếu một dịch vụ trung gian tự đánh giá lại bằng tỷ lệ riêng hoặc làm mất cờ `01`, trace lưu trong Jaeger sẽ bị khuyết span con.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Gateway đặt sampler AlwaysOn còn backend dùng sampler ratio thấp; số trace có root span lớn nhưng nhiều trace thiếu span con do các service không thống nhất chính sách.
+    resolve: 'Chuyển cấu hình sampler của toàn bộ backend downstream sang `parentbased_traceidratio` (hoặc `parentbased_always_off` nếu mọi request đều đi qua gateway đã gắn quyết định sampling) thay vì `traceidratio` độc lập, bảo đảm quyết định `AlwaysOn` từ gateway được tôn trọng xuyên suốt toàn bộ call tree; đồng thời giảm áp lực lưu trữ bằng `tail_sampling` tại Collector.'
+    knowledge: 'Sampler không có `ParentBased` (như `traceidratio` thuần) sẽ tự bốc thăm lại quyết định lấy mẫu ở từng service bất chấp parent span đã được chọn hay chưa. Hệ quả tất yếu là xuất hiện các trace "răng cưa" (incomplete traces) chỉ có root span hoặc thiếu nhiều nhánh backend.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một lỗi chỉ xảy ra ở request có latency cao nhưng head sampling chọn ngẫu nhiên trước khi biết kết quả; phần lớn trace chậm không được lưu trong Jaeger.
+    resolve: 'Cấu hình OpenTelemetry Collector đứng trước Jaeger v2 sử dụng `tail_sampling` processor với policy kiểu `latency` (ví dụ `threshold_ms: 1000`) kết hợp policy `status_code` (`ERROR`) và một nhánh `probabilistic` nhỏ cho traffic bình thường. Đồng thời nâng `OTEL_TRACES_SAMPLER=always_on` ở lớp SDK để Collector có đủ dữ liệu thô đánh giá độ trễ thực của toàn trace.'
+    knowledge: 'Tương tự trường hợp lỗi hiếm, tổng thời lượng thực thi của một request phân tán chỉ được biết sau khi root span và các child span hoàn tất. Do đó chỉ tail-based sampling mới có thể chọn lọc lưu giữ toàn bộ các trace vượt ngưỡng latency SLO mà không cần lưu 100% traffic.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Đội triển khai tail sampling tại OpenTelemetry Collector để giữ trace lỗi và chậm; các span của cùng trace được phân phối tới nhiều collector instance nên quyết định sampling không có đủ dữ liệu.
+    resolve: 'Triển khai kiến trúc Collector 2 tầng: tầng Collector biên (agent/gateway receiver) không chạy `tail_sampling` mà dùng `loadbalancing` exporter với `routing_key: "traceID"` băm nhất quán để định tuyến toàn bộ các span có cùng `trace_id` về đúng một pod Collector ở tầng `tail_sampling` phía sau trước khi xuất sang Jaeger v2.'
+    knowledge: 'Bộ xử lý `tail_sampling` lưu trạng thái (stateful) trong bộ nhớ cục bộ của từng instance Collector để gom các span cùng `trace_id`. Nếu đặt nhiều replica Collector chạy `tail_sampling` sau một Load Balancer round-robin thông thường, các span của cùng một trace sẽ rơi vào nhiều replica khác nhau dẫn đến quyết định sampling sai lệch và trace bị phân mảnh.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Tail sampling chờ đủ thời gian để gom span nhưng timeout quyết định quá ngắn so với workflow bất đồng bộ; span đến muộn bị bỏ khỏi trace đã được giữ.
+    resolve: 'Tăng `decision_wait` trong cấu hình `tail_sampling` processor lớn hơn thời gian hoàn thành P99 của các lời gọi đồng bộ cần giữ cùng nhau (ví dụ 15s–30s) kèm tăng `num_traces` và RAM tương ứng; với các workflow bất đồng bộ kéo dài nhiều phút qua Kafka/queue, tách thành các trace riêng liên kết bằng `Span Link` thay vì cố ép Collector đợi quá lâu trong bộ nhớ.'
+    knowledge: 'Sau khoảng thời gian `decision_wait` tính từ khi span đầu tiên của `trace_id` tới Collector, `tail_sampling` chốt phán quyết và giải phóng bộ đệm trace khỏi RAM. Các span thuộc cùng `trace_id` đến sau thời điểm đó hoặc không được kết hợp vào quyết định lỗi ban đầu, hoặc bị rơi khỏi batch gửi tới Jaeger (tùy cấu hình `decision_cache`).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Collector tail sampling có giới hạn số trace đang chờ; khi traffic tăng đột biến, trace bị eviction trước khi đủ span để đánh giá lỗi.
+    resolve: 'Tính toán lại tham số `num_traces` trong `tail_sampling` bằng `(tốc độ trace mới mỗi giây khi tải đỉnh) * decision_wait * hệ số an toàn 1.5`, cấp đủ bộ nhớ RAM và `memory_limiter` cho tầng Collector tail sampling, đồng thời scale ngang các pod tầng tail sampling đứng sau `loadbalancing` exporter theo `traceID` hoặc đặt `rate_limiting`/head sampling nhẹ tại biên đối với endpoint sức khỏe/ồn ào.'
+    knowledge: 'Tham số `num_traces` quy định kích thước tối đa của bộ đệm giữ các trace đang mở trong `tail_sampling`. Khi lưu lượng trace mới/giây vượt quá `num_traces / decision_wait`, bộ đệm sẽ đẩy (evict) các trace cũ nhất ra sớm trước khi hết `decision_wait`, khiến Collector đánh giá sai trên tập span chưa đầy đủ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Nhóm cấu hình tail sampling chỉ giữ span có status ERROR; request thất bại nghiệp vụ nhưng trả HTTP 200 bị loại dù người dùng không hoàn thành giao dịch.
+    resolve: 'Bổ sung thêm chính sách lọc theo thuộc tính trong `tail_sampling` (như `string_attribute` kiểm tra `business.status` / `payment.outcome` khớp `DECLINED|FAILED`, hoặc `ottl_condition` kiểm tra lỗi nghiệp vụ) song song với policy `status_code: [ERROR]`, đồng thời cập nhật instrumentation ứng dụng đặt `StatusCode.ERROR` cho các giao dịch thất bại nghiệp vụ trọng yếu.'
+    knowledge: 'Bộ lọc `status_code` trong `tail_sampling` chỉ kiểm tra trường `Status.Code` chuẩn của OpenTelemetry Span. Khi ứng dụng trả HTTP 200 kèm kết quả thất bại ở payload mà không cập nhật span status hoặc attribute lỗi rõ ràng, bộ lọc lỗi chuẩn sẽ xem đó là giao dịch thành công và loại bỏ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Sampling policy giữ trace theo service name nhưng resource attributes giữa các ứng dụng không thống nhất; một nhóm service quan trọng bị rơi vào policy mặc định ít ưu tiên.
+    resolve: 'Chuẩn hóa thuộc tính `service.name` trên toàn bộ ứng dụng thông qua quy ước nền tảng (`OTEL_SERVICE_NAME`), kiểm tra các giá trị thực tế đang lưu trong Jaeger để rà soát lệch tên, và đặt một `transform` processor chuẩn hóa tên dịch vụ (hoặc cập nhật danh sách trong `tail_sampling` / dùng thuộc tính cấp miền `service.namespace` hay `tier = "critical"`) trước bước đánh giá sampling.'
+    knowledge: 'Trong `tail_sampling`, chính sách `string_attribute` so khớp chính xác hoặc theo regex trên giá trị `service.name` nằm trong `Resource.Attributes`. Mọi sai lệch đặt tên giữa các team (ví dụ `payment` vs `payment-svc`) sẽ khiến policy ưu tiên không khớp và trace rơi xuống tỷ lệ lấy mẫu mặc định thấp.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Ứng dụng tăng tỷ lệ sampling lên 100% trong sự cố nhưng quên hạ lại; lượng span tăng vượt năng lực Collector và storage, làm mất trace đúng lúc tải cao.
+    resolve: 'Khôi phục ngay tỷ lệ sampling về cấu hình chuẩn qua GitOps/remote sampling config và tránh bật 100% đồng loạt cho toàn hệ thống khi điều tra sự cố; thay vào đó bật điều tra có giới hạn bằng cách nhắm mục tiêu theo một service/route cụ thể, gắn giới hạn thời gian TTL cho rule override hoặc dùng `probabilistic`/`rate_limiting` policy có trần lưu lượng ở Collector để bảo vệ Jaeger storage.'
+    knowledge: 'Chuyển từ tỷ lệ sampling 1%–5% lên 100% trên toàn cụm làm lưu lượng ghi vào Collector và Jaeger storage tăng gấp 20–100 lần. Nếu thiếu cơ chế guardrail giới hạn tốc độ (rate limit) và memory limiter, đột biến này nhanh chóng làm bão hòa queue và gây mất cả những trace lỗi quan trọng nhất.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Jaeger nhận traces đã được sampling ở SDK và tiếp tục sampling lần nữa ở Collector; tỷ lệ giữ thực tế thấp hơn mục tiêu mà nhóm vận hành tính toán.
+    resolve: 'Chỉ định rõ một điểm duy nhất chịu trách nhiệm lấy mẫu xác suất (hoặc đặt `OTEL_TRACES_SAMPLER=always_on` ở SDK để tầng Collector thực hiện `tail_sampling` tập trung, hoặc thực hiện `parentbased_traceidratio` ở SDK rồi bỏ bộ lọc xác suất ở Collector), đồng thời ghi lại toàn bộ cấu trúc sampling trong kiến trúc và kiểm chứng tỷ lệ thực tế bằng cách so sánh số request HTTP với số root trace lưu được trong Jaeger.'
+    knowledge: 'Khi áp dụng nhiều tầng lấy mẫu độc lập nối tiếp nhau (ví dụ head sampling 10% ở SDK rồi `probabilistic_sampler` 10% ở Collector), xác suất cuối cùng một trace tới được Jaeger là tích của các tầng (10% x 10% = 1%). Sự chồng lớp này làm hụt dữ liệu ngoài dự kiến nếu không tính tổng hợp.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Đội muốn giữ toàn bộ trace của tenant VIP nhưng tenant_id chỉ xuất hiện ở span con; quyết định head sampling ở root span không có thông tin để áp chính sách riêng.
+    resolve: 'Hoặc đẩy việc gắn thuộc tính `tenant.id` lên tầng gateway/root service (từ JWT/API key ngay lúc nhận request) để kết hợp custom head sampler giữ 100% cho VIP ngay từ đầu, hoặc bật `always_on` tại SDK và sử dụng `tail_sampling` processor trên Collector với chính sách `string_attribute { key = "tenant.id", values = ["vip-..."] }` (vốn đánh giá được trên mọi span trong trace).'
+    knowledge: 'Head-based sampling chỉ nhìn thấy các thông tin có sẵn tại thời điểm bắt đầu root span (tên operation, headers đầu vào, resource của gateway). Ngược lại, `tail_sampling` giữ toàn bộ trace tới khi đủ span nên có thể ra quyết định dựa trên bất kỳ attribute nào xuất hiện ở các span con phía sau.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 4
+  groupName: Lưu trữ Storage, Retention, Mapping và Phục hồi Dữ liệu
+  cases:
+  - index: 0
+    situation: Backend storage của Jaeger v2 hết dung lượng trong giờ cao điểm; exporter retry liên tục, queue OTLP đầy và trace mới bị drop.
+    resolve: 'Giải phóng dung lượng storage khẩn cấp (xóa index/dữ liệu quá hạn qua ILM/ISM hoặc mở rộng volume/node lưu trữ), đồng thời kiểm tra cấu hình `sending_queue` và `memory_limiter` trên Jaeger v2 / Collector để bảo vệ tiến trình không OOM khi retry. Dài hạn, áp dụng chính sách retention tự động, giảm kích thước span và đặt cảnh báo dung lượng đĩa ở ngưỡng 75%–80%.'
+    knowledge: 'Khi storage backend (Elasticsearch/OpenSearch/Cassandra/Badger) chạm ngưỡng disk watermark hoặc hết ổ đĩa, storage chuyển sang chế độ read-only hoặc từ chối ghi (HTTP 429/507/403). Exporter của Collector retry cho tới khi hết hạn hoặc đầy `sending_queue`, gây áp lực ngược lên `memory_limiter` và làm rớt các trace mới.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Jaeger exporter ghi được một phần span vào storage nhưng phản hồi timeout; client retry batch và một số trace bị lưu trùng hoặc có dữ liệu không nhất quán.
+    resolve: 'Tối ưu cấu hình `timeout`, `bulk_size`/batch size ghi xuống storage để tránh request bulk quá lớn gây timeout từng phần, kiểm tra độ trễ I/O của storage backend, và cấu hình cơ chế xử lý idempotent/deduplication ở mức document ID (nếu backend hỗ trợ) hoặc điều chỉnh `retry_on_failure` hợp lý tránh retry vô tận những batch đã quá lớn.'
+    knowledge: 'Trong thao tác ghi theo lô (bulk write) tới hệ thống phân tán như Elasticsearch/Cassandra, phản hồi timeout ở client không bảo đảm toàn bộ lô đó đã bị hủy bỏ ở server; một phần span có thể đã được ghi thành công trước khi mạng ngắt hoặc quá hạn. Khi exporter retry lại cả batch, các span trước đó có thể bị ghi lặp lại hoặc tạo cấu trúc trace không đồng nhất.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Storage backend có latency ghi tăng sau khi shard phân bổ không đều; ingest rate giảm dù CPU Collector còn thấp.
+    resolve: 'Kiểm tra tình trạng cân bằng shard và hot node trên Elasticsearch/OpenSearch (`_cat/shards`, `_cat/allocation`) hoặc token range/partition hotspot trên Cassandra, điều chỉnh số lượng primary shard phù hợp với số data node, cấu hình rollover index theo kích thước/thời gian (ví dụ 30–50GB/shard) và kiểm tra routing/shard allocation filtering để trải đều tải ghi.'
+    knowledge: 'Khi phần lớn primary shard của index hiện tại dồn vào một vài node (hoặc xảy ra hot partition trong Cassandra), các node đó bị bão hòa disk IOPS và thread pool ghi trong khi các node khác nhàn rỗi. Độ trễ ghi tăng cao làm chậm tiến độ xả batch của `jaeger_storage_exporter` dù CPU ở tầng Jaeger Collector vẫn thấp.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Nhóm cấu hình Jaeger v2 dùng backend Elasticsearch nhưng credential đã hết hạn; tiến trình nhận OTLP song exporter trả lỗi xác thực và trace không được index.
+    resolve: 'Cập nhật ngay Secret chứa username/password hoặc API key mới cho extension `jaeger_storage` và thực hiện reload/restart đồng bộ cụm Jaeger v2 (cả Collector lẫn Query), đồng thời thiết lập cảnh báo dựa trên metric lỗi xuất của Collector (`otelcol_exporter_send_failed_spans`) và log lỗi HTTP 401/403 từ backend Elasticsearch. Tự động hóa vòng đời credential với thời gian nhắc gia hạn sớm.'
+    knowledge: 'Lỗi xác thực 401/403 từ storage là lỗi phía client (thường không tự khắc phục khi retry nếu không thay credential). Trong thời gian đó, Collector vẫn nhận OTLP từ ứng dụng nếu readiness chưa đánh dấu lỗi storage, dẫn tới mất toàn bộ trace mới khi queue đầy.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Jaeger v2 không kết nối được storage do TLS CA mới; query service vẫn khởi động nhưng không truy xuất được trace từ cluster backend.
+    resolve: 'Cập nhật chứng chỉ Root/Intermediate CA mới vào volume Secret được tham chiếu bởi `tls.ca_file` trong khối `jaeger_storage` của cả deployment Collector và Query, kiểm tra `readinessProbe` của Query service để bảo đảm kiểm tra kết nối thực tế tới storage, và thực hiện rolling restart cả hai deployment sau khi mount CA mới.'
+    knowledge: 'Nếu Query service chỉ khởi tạo HTTP server mà kiểm tra kết nối storage theo kiểu lười (lazy connection) hoặc bỏ qua lỗi khởi động nhẹ, pod vẫn báo Running nhưng mọi yêu cầu tìm kiếm trên UI đều thất bại TLS handshake với backend storage mới thay CA.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một index template cho trace data bị mapping conflict sau khi ứng dụng thêm attribute có kiểu khác; một phần document bị từ chối trong khi ingest endpoint vẫn trả request.
+    resolve: 'Kiểm tra log rejected documents từ `jaeger_storage_exporter` và mapping của index (`_mapping`) để xác định khóa attribute gây xung đột kiểu dữ liệu (ví dụ lúc gửi string, lúc gửi integer/object), chuẩn hóa kiểu dữ liệu của attribute đó trong SDK/ứng dụng hoặc dùng `transform` processor tại Collector ép kiểu về thống nhất (hoặc đổi tên khóa theo Semantic Conventions mới), rồi rollover sang index mới.'
+    knowledge: 'Elasticsearch/OpenSearch khóa chặt kiểu dữ liệu (string, long, boolean, nested) cho mỗi field ngay lần đầu tiên field đó được index trong một index. Khi một service khác gửi cùng tên attribute dưới kiểu dữ liệu không tương thích (ví dụ object thay vì text), document chứa span đó bị từ chối bằng `mapper_parsing_exception` trong khi các document hợp lệ cùng lô vẫn được ghi.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Ứng dụng đưa user_id và request_id làm span attributes có cardinality cao; index storage tăng nhanh và truy vấn theo service trở nên chậm.
+    resolve: 'Giữ các định danh cardinality cao cần thiết cho tìm kiếm ở mức hạn chế hoặc tắt lập chỉ mục toàn văn cho các trường quá lớn/không cần query trong index template storage, tránh biến mọi thuộc tính tùy ý thành nhãn metric/service graph (như loại trừ `user_id`, `request_id` khỏi dimensions của `spanmetrics` connector), và lọc bỏ các trường thừa ở tầng `attributes`/`transform` processor.'
+    knowledge: 'Dù trace backend lưu trữ theo span document chứ không chỉ inverted index kiểu Prometheus labels, việc lập chỉ mục quá nhiều khóa/giá trị độc nhất (high-cardinality tags) trong Elasticsearch/OpenSearch làm phình kích thước inverted index, tốn heap cho fielddata/doc_values và làm chậm quá trình quét truy vấn.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Nhóm lưu mọi span attribute và event payload không giới hạn; kích thước trace trung bình tăng nhiều lần và storage retention bị rút ngắn ngoài kế hoạch.
+    resolve: 'Áp đặt giới hạn số lượng và độ dài attribute/event ngay tại OpenTelemetry SDK (`OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`, `OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT`, `OTEL_SPAN_EVENT_COUNT_LIMIT`) kết hợp `transform` processor trên Collector để cắt ngắn hoặc xóa các payload JSON/body khổng lồ trước khi ghi vào `jaeger_storage_exporter`. Theo dõi kích thước trung bình mỗi span/document để dự báo dung lượng chuẩn.'
+    knowledge: 'Lưu trữ toàn bộ request/response body, danh sách dài hoặc stack trace lặp vào span attributes khiến mỗi span tăng từ vài KB lên hàng trăm KB. Với cùng dung lượng đĩa và vòng quay retention theo kích thước (size-based rollover), thời gian lưu giữ thực tế bị co ngắn lại đáng kể.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Jaeger storage giữ trace trong thời gian dài nhưng không có chính sách TTL/retention phù hợp; dữ liệu tăng liên tục và node gần hết đĩa.
+    resolve: 'Thiết lập chính sách vòng đời dữ liệu tự động trên backend storage: cấu hình ILM (Index Lifecycle Management) trên Elasticsearch hoặc ISM trên OpenSearch với quy tắc rollover hàng ngày và xóa index sau số ngày quy định (hoặc đặt `default_time_to_live` trên các bảng Cassandra, TTL trên Badger), đồng thời tách chính sách retention ngắn cho trace thông thường và dài hơn (nếu cần) cho trace lỗi/tuân thủ.'
+    knowledge: 'Jaeger Collector không tự động xóa dữ liệu cũ trên các cơ sở dữ liệu phân tán như Elasticsearch, OpenSearch hay Cassandra; việc quản lý vòng đời dữ liệu (TTL/ILM/ISM) phải được cấu hình trực tiếp hoặc kích hoạt qua công cụ quản trị index của storage backend.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Retention được giảm đột ngột để giải phóng storage; đội điều tra nhận báo cáo lỗi sau vài ngày và trace cần thiết đã bị xóa.
+    resolve: 'Trước khi rút ngắn retention trên production, thực hiện snapshot/archive các index lịch sử gần nhất sang object storage (S3/GCS) nếu chính sách điều tra sự cố yêu cầu lưu trữ tối thiểu 7–30 ngày, thay đổi chính sách rollover/retention theo từng nấc kết hợp tăng cường tail sampling để giảm dung lượng đầu vào thay vì xóa dữ liệu thô quá sớm.'
+    knowledge: 'Thay đổi TTL hoặc chính sách xóa của ILM/ISM thường tác động ngay lên các index đã vượt tuổi mới trong lần kiểm tra kế tiếp, khiến dữ liệu bị xóa vĩnh viễn không thể truy vấn lại nếu chưa có bản sao lưu snapshot ngoài cụm.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Storage backend có replica nhưng snapshot chưa được cấu hình; khi operator xóa nhầm index, các trace cũ không thể khôi phục dù cụm đã bật replication.
+    resolve: 'Cấu hình lịch trình snapshot định kỳ tự động (SLM - Snapshot Lifecycle Management trên Elasticsearch/OpenSearch hoặc backup snapshot trên Cassandra) đẩy về object storage tách biệt (S3/MinIO/GCS) kèm kiểm tra khôi phục thử định kỳ, và siết chặt quyền RBAC/API xóa index trên cụm production để ngăn thao tác xóa nhầm từ con người hoặc script.'
+    knowledge: 'Replication (primary-replica shard) chỉ bảo vệ tính sẵn sàng trước lỗi phần cứng của node; mọi lệnh xóa index hoặc hỏng dữ liệu logic đều được nhân bản ngay lập tức sang tất cả replica. Chỉ có bản sao lưu snapshot nằm ngoài hệ thống lưu trữ chính mới cho phép khôi phục sau sự cố xóa nhầm.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Đội thực hiện restore storage từ snapshot nhưng query service trỏ tới alias cũ; UI hiển thị không có dữ liệu mới dù index đã được phục hồi.
+    resolve: 'Kiểm tra tên index và alias mà extension `jaeger_storage` của Jaeger Query đang đọc (`index_prefix` và read alias `jaeger-span-read` / `jaeger-service-read` trên Elasticsearch/OpenSearch), sau đó gắn index vừa restore vào đúng read alias (hoặc cập nhật cấu hình `index_prefix`/alias trong `jaeger_storage` và reload Query service) rồi kiểm tra lại phạm vi ngày của index trên UI.'
+    knowledge: 'Jaeger Query truy vấn thông qua quy ước tên index theo ngày hoặc read alias do `jaeger_storage` quản lý. Khi khôi phục snapshot vào một tên index mới (ví dụ tiền tố `restored-`) mà không cập nhật alias đọc, truy vấn của Jaeger UI vẫn chỉ quét các index cũ và trả về kết quả rỗng.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Jaeger query service dùng endpoint storage khác vùng so với collector exporter; dữ liệu ghi ở vùng A nhưng UI truy vấn vùng B và người dùng tưởng trace bị mất.
+    resolve: 'Kiểm tra và đồng bộ cấu hình `jaeger_storage` của Jaeger Query tại từng vùng để bảo đảm trỏ đúng tới cụm storage nhận dữ liệu của vùng đó (hoặc dùng một giao diện query liên vùng/chọn đúng vùng trên UI nếu kiến trúc giữ dữ liệu độc lập theo region). Chuẩn hóa biến cấu hình theo vùng trong Helm/GitOps để tránh copy nhầm endpoint giữa các region.'
+    knowledge: 'Trong kiến trúc đa vùng không nhân bản dữ liệu hai chiều, mỗi vùng thường có Collector ghi vào cụm storage cục bộ. Nếu Jaeger Query bị cấu hình sai endpoint vùng, truy vấn luôn đi sang cụm storage khác không chứa trace vừa phát sinh.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một cụm Jaeger dùng storage dùng chung cho nhiều môi trường; trace staging và production trộn lẫn vì service name giống nhau và không có thuộc tính environment đáng tin cậy.
+    resolve: 'Tách riêng cụm storage hoặc tách `index_prefix` / keyspace / tenant theo từng môi trường (một cho staging, một cho production) trong cấu hình `jaeger_storage`, đồng thời bắt buộc mọi service và Collector gắn resource attribute `deployment.environment.name` chuẩn xác ở tầng ingress để lọc tách biệt nếu dùng chung giao diện.'
+    knowledge: 'Jaeger phân loại dịch vụ theo `service.name`; nếu hai môi trường cùng dùng một backend storage và chung index prefix mà dịch vụ cùng tên không có thuộc tính `deployment.environment` tách biệt, UI sẽ trộn lẫn các trace, làm sai lệch service dependency graph và có nguy cơ nhầm lẫn dữ liệu kiểm thử vào xử lý sự cố production.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Nhóm thay đổi schema span attributes nhưng không có kế hoạch tương thích cho truy vấn cũ; dashboard và saved search Jaeger không còn lọc đúng dữ liệu sau triển khai.
+    resolve: 'Lập kế hoạch chuyển đổi schema theo từng pha: dùng `transform` processor trên Jaeger v2 / Collector để sao chép song song thuộc tính tên cũ và tên mới trong suốt thời gian retention chuyển tiếp, cập nhật đồng bộ toàn bộ bookmark/link truy vấn, saved search và alert correlation sang tên thuộc tính mới, và chỉ gỡ bỏ thuộc tính cũ khi dữ liệu theo schema cũ đã hết vòng đời.'
+    knowledge: 'Việc thay đổi tên hoặc kiểu giá trị của span attribute (như đổi `http.method` sang `http.request.method` hay đổi khóa custom tag) làm mất khả năng khớp đối với các bộ lọc cũ trong Jaeger UI và các liên kết tự động từ hệ thống khác.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 5
+  groupName: Truy vấn Jaeger UI, Phân tích Service Graph và Tương quan Logs
+  cases:
+  - index: 0
+    situation: Query service tìm trace theo service và thời gian rất chậm khi khoảng thời gian truy vấn rộng; người trực thường mở nhiều truy vấn đồng thời và làm backend storage quá tải.
+    resolve: 'Thu hẹp khoảng thời gian tìm kiếm (Lookback) trên Jaeger UI, bổ sung bộ lọc cụ thể (Operation, Min/Max Duration, hoặc Tag có độ chọn lọc cao) trước khi nhấn Find Traces, đồng thời đặt giới hạn `max_traces` / timeout ở Jaeger Query và tối ưu index storage (chia index theo ngày, thêm shard/RAM cho cụm Elasticsearch/OpenSearch, không cho phép query quét toàn bộ nhiều ngày không điều kiện).'
+    knowledge: 'Truy vấn tìm trace theo service trên khoảng thời gian rộng buộc Jaeger Query phải quét qua nhiều index theo ngày của storage backend, gom hàng loạt `trace_id` khớp rồi đọc toàn bộ các span thuộc mỗi trace. Nhiều truy vấn nặng đồng thời làm bão hòa CPU tìm kiếm và cache đọc của storage.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Jaeger UI tìm theo trace ID trả kết quả nhưng truy vấn theo operation name không có dữ liệu; indexing field cho operation bị thiếu sau lần thay đổi mapping.
+    resolve: 'Kiểm tra index template/mapping của `jaeger-span-*` và `jaeger-service-*` trên Elasticsearch/OpenSearch để khôi phục trường `operationName` (kiểu `keyword`) cùng bảng/index ánh xạ service-operation, kiểm tra xem `jaeger_storage_exporter` có đang ghi đủ bảng chỉ mục service/operation hay không, rồi rollover index mới với mapping chuẩn.'
+    knowledge: 'Tìm kiếm trực tiếp theo `traceID` thường truy vấn bằng trường định danh trực tiếp của tài liệu, trong khi lọc theo `Service` và `Operation` trên Jaeger UI dựa vào các bảng/trường chỉ mục riêng (như `operationName.keyword` hoặc bảng `jaeger-service`). Nếu index mapping bị thay đổi thiếu `keyword` hoặc không ghi vào index service, danh sách thả xuống và bộ lọc operation sẽ trả kết quả rỗng.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Trace xuất hiện trong UI khi tìm bằng ID nhưng không hiện trong service list; service name được đặt khác nhau ở resource và span khiến thống kê dịch vụ không nhất quán.
+    resolve: 'Chuẩn hóa `service.name` ở cấp `Resource.Attributes` của OpenTelemetry SDK (`OTEL_SERVICE_NAME`) thay vì ghi đè rải rác ở span attributes hay `process.serviceName` lệch chuẩn, và kiểm tra lại cấu hình `service_name` của Collector processor/jaeger_storage để index `jaeger-service` luôn nhận đúng tên dịch vụ từ Resource.'
+    knowledge: 'Jaeger Query lấy danh sách dịch vụ hiển thị trong ô chọn `Service` từ danh mục dịch vụ được index theo `process.serviceName` (ánh xạ từ `resource.attributes["service.name"]` trong OTLP). Khi span thiếu `service.name` ở Resource hoặc đặt giá trị khác nhau giữa các thư viện, tên dịch vụ sẽ bị rơi vào `unknown_service` hoặc không xuất hiện đúng trong danh mục.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Service dependency graph không hiển thị một số quan hệ giữa microservice; các span client thiếu peer.service hoặc server span không có service.name chính xác.
+    resolve: 'Kiểm tra lại instrumentation của hai đầu lời gọi: bảo đảm client tạo span mang `SpanKind.CLIENT` và server tạo span mang `SpanKind.SERVER` nối đúng quan hệ parent-child qua `traceparent` (với dịch vụ bên ngoài không có instrumentation thì gắn thuộc tính `peer.service` cho client span), đồng thời kiểm tra job tính toán dependency (Spark/Flink hoặc OTel `servicegraph` connector) đang đọc đúng từ storage/pipeline hiện tại.'
+    knowledge: 'Jaeger xây dựng Service Dependency Graph (System Architecture / Deep Dependencies) dựa trên cặp quan hệ cha-con giữa span `CLIENT`/`PRODUCER` của service A và span `SERVER`/`CONSUMER` của service B (hoặc từ `peer.service` khi đích không được instrument). Thiếu một trong hai span chuẩn hoặc sai `SpanKind` sẽ làm cạnh nối giữa hai service biến mất trên đồ thị.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Jaeger UI hiển thị service A gọi service B nhưng không có số liệu latency theo operation; span name được đặt ngẫu nhiên theo URL chứa ID nên nhóm operation bị phân mảnh.
+    resolve: 'Chuẩn hóa tên span của HTTP server/client theo route template (ví dụ `GET /api/v1/orders/{id}` thay vì `GET /api/v1/orders/987654`) bằng instrumentation chuẩn của framework (Spring MVC/WebFlux/Express) hoặc dùng `transform` processor tại OpenTelemetry Collector để thay thế ID số/UUID trong `span.name` trước khi lưu vào Jaeger.'
+    knowledge: 'Khi mỗi request tạo ra một tên operation khác nhau do gắn kèm ID hoặc tham số động, hệ thống tổng hợp (Jaeger UI Monitor / SPM `spanmetrics` connector) phải tạo hàng triệu nhóm operation đơn lẻ, dẫn đến cạn bộ nhớ/vượt giới hạn cardinality và không thể tính được thống kê độ trễ có ý nghĩa theo từng API.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một trace có hàng nghìn span khiến trình duyệt tải UI chậm và tab bị treo; nhóm điều tra cần tìm span bất thường nhưng không có cách lọc hợp lý.
+    resolve: 'Sử dụng bộ lọc tích hợp ngay trên màn hình chi tiết trace của Jaeger UI (ô tìm kiếm `Find...` theo `error=true`, tên service, operation hoặc tag, và chế độ xem `Trace Statistics` / `Trace Flamegraph` / `Critical Path` thay vì mở bung toàn bộ cây waterfall), đồng thời tối ưu instrumentation ở nguồn để giảm các span lặp vô ích (ví dụ vòng lặp nhỏ).'
+    knowledge: 'Chế độ hiển thị mặc định Trace Timeline (waterfall) dựng hàng nghìn phần tử DOM tương tác trên trình duyệt, dễ gây nghẽn bộ nhớ tab khi số span quá lớn. Các chế độ như Trace Statistics (nhóm theo service/operation, tự tính self-time) và tìm kiếm cục bộ giúp khoanh vùng ngay nút cổ chai mà không cần cuộn toàn bộ cây.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Người dùng tìm trace trong Jaeger với khoảng thời gian UTC nhưng dashboard nghiệp vụ dùng giờ địa phương; trace được gửi đúng nhưng truy vấn nhầm cửa sổ thời gian.
+    resolve: 'Xác nhận múi giờ hiển thị của trình duyệt trên Jaeger UI (Jaeger UI tự động quy đổi mốc thời gian lưu ở UTC sang múi giờ cục bộ của trình duyệt khi hiển thị và nhập `Custom Time Range`), đối chiếu chính xác múi giờ giữa dashboard nghiệp vụ (ví dụ UTC+7) và bảng điều khiển Jaeger, hoặc tìm trực tiếp bằng `Trace ID` lấy từ log/header phản hồi.'
+    knowledge: 'Các span trong OpenTelemetry và Jaeger được lưu trữ nội bộ theo chuẩn UTC (epoch microseconds/nanoseconds). Jaeger UI tự động chuyển đổi sang múi giờ địa phương của máy người dùng ở giao diện; sự nhầm lẫn giữa mốc giờ UTC trên báo cáo/log hệ thống với giờ địa phương trên trình duyệt thường làm người trực tìm lệch khung giờ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Jaeger query service bị giới hạn CPU khi nhiều nhóm cùng tìm kiếm trace dài; ingest vẫn ổn định nhưng UI trả timeout trong giờ ứng cứu.
+    resolve: 'Tăng CPU requests/limits và scale ngang số replica cho Deployment Jaeger Query đứng sau Load Balancer, bật/tăng timeout phù hợp ở cả Ingress và Jaeger Query nếu cần xử lý trace lớn, hạn chế các truy vấn Lookback quá rộng mặc định trên UI và tách riêng tài nguyên node đọc (coordinate/query) trên cụm storage nếu tải tìm kiếm làm nghẽn hệ thống.'
+    knowledge: 'Khác với tầng ingest chỉ thực hiện serialize và ghi batch tuần tự, Jaeger Query phải giải mã, lắp ráp đồ thị cây span từ hàng nghìn document, điều chỉnh clock skew và tính thống kê trong RAM trước khi trả JSON cho UI. Khi nhiều kỹ sư cùng ứng cứu sự cố, truy vấn đồng thời dễ làm CPU của Query pod chạm ngưỡng throttle.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một truy vấn Jaeger lọc theo tag có giá trị sai kiểu so với dữ liệu lưu; người dùng tưởng trace không tồn tại dù trace ID trực tiếp vẫn mở được.
+    resolve: 'Kiểm tra lại kiểu dữ liệu thực tế của tag đang lưu trong một trace mẫu (ví dụ `http.status_code` được lưu là integer `500` chứ không phải chuỗi `"500"`, hay `error=true` dạng boolean vs string) rồi nhập đúng cú pháp tìm kiếm trong ô Tags của Jaeger UI (ví dụ `http.status_code=500` không dấu ngoặc kép cho số, hoặc dùng định dạng logfmt chuẩn theo phiên bản Jaeger Query).'
+    knowledge: 'Trong bộ máy truy vấn của Jaeger và backend storage, giá trị tag được phân loại theo kiểu (`string`, `int64`, `float64`, `bool`). So khớp sai kiểu dữ liệu hoặc thêm dấu ngoặc kép thừa khi tìm kiếm giá trị số/boolean có thể khiến truy vấn storage không trả về tài liệu khớp dù bản ghi vẫn tồn tại theo `traceID`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Nhóm muốn xem latency p95 của service từ Jaeger nhưng backend chỉ lưu trace đã sampling; phân bố trong UI thiên lệch và không đại diện toàn bộ traffic.
+    resolve: 'Sử dụng OpenTelemetry `spanmetrics` connector (hoặc Jaeger SPM - Service Performance Monitoring kết hợp Prometheus/Mimir) đặt trước bước `tail_sampling` ở OpenTelemetry Collector để tính chính xác RED metrics (Rate, Errors, Duration histograms P50/P95/P99) trên 100% spans thô trước khi loại bỏ trace khi sampling. Không dùng tập trace đã qua tail sampling để tính phân vị P95 tổng thể.'
+    knowledge: 'Nếu chạy tail sampling ưu tiên giữ trace lỗi và trace chậm (latency-based sampling), tập dữ liệu lưu trong Jaeger bị thiên lệch có chủ đích về phía các request chậm. Do đó bất kỳ thống kê P95 nào tính trực tiếp trên tập trace đã sampling đều cao hơn thực tế rất nhiều và không phản ánh đúng phân bố toàn traffic.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Service graph từ traces bị thiếu một chiều gọi do client instrumentation không có span; nhóm kết luận sai rằng request không đi qua dịch vụ trung gian.
+    resolve: 'Bổ sung instrumentation cho HTTP/RPC/messaging client tại dịch vụ trung gian (bật client span và context propagation) để nối đầy đủ cạnh gọi trên Service Graph, đồng thời kết hợp đối chiếu thêm với dữ liệu access log/service mesh metrics khi nghi ngờ có thành phần mạng (như reverse proxy, API gateway, queue) chưa được instrument làm ẩn bước trung gian.'
+    knowledge: 'Service dependency graph của Jaeger chỉ phản ánh những thành phần có phát sinh span và lan truyền context. Một dịch vụ hoặc proxy trung gian không tạo span (hoặc chỉ chuyển tiếp header mà không tự tạo server/client span) sẽ trở nên "vô hình" trên đồ thị dù vẫn nằm trên đường đi thực tế của request.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Jaeger UI hiển thị lỗi ở span con nhưng không có log liên quan; trace_id không được đưa vào MDC của ứng dụng nên nhóm phải tìm log bằng timestamp gần đúng.
+    resolve: 'Kích hoạt tích hợp OpenTelemetry Logback/Log4j2/SLF4J MDC instrumentation (tự động có khi dùng `opentelemetry-javaagent` hoặc thêm dependency `opentelemetry-logback-mdc` / `opentelemetry-log4j-context-data`) để mọi dòng log ứng dụng đều tự động in `trace_id` và `span_id`, đồng thời cấu hình `linkPatterns` trong Jaeger UI (hoặc Trace-to-Logs trong Grafana) trỏ sang Loki/Elasticsearch theo `trace_id`.'
+    knowledge: 'Tương quan giữa Traces và Logs dựa trên việc nhúng định danh `trace_id` (32 hex) và `span_id` (16 hex) vào ngữ cảnh ghi log (MDC - Mapped Diagnostic Context) tại thời điểm span đang active trên thread. Thiếu bước bơm MDC này, công cụ log và hệ thống tracing không có khóa nối chính xác.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một dashboard mở trace bằng link từ alert nhưng trace_id trong annotation bị cắt còn 16 ký tự; Jaeger không tìm được trace tương ứng.
+    resolve: 'Kiểm tra biểu thức tạo annotation/exemplar hoặc template URL trong Prometheus alert / Grafana / log parser để bảo đảm truyền toàn bộ chuỗi `trace_id` 32 ký tự hex (128-bit) chứ không truyền nhầm `span_id` (16 ký tự) hoặc cắt ngắn chuỗi khi trích xuất regex, và chuẩn hóa định dạng chữ thường (lowercase hex) khớp với URL `/trace/<traceID>` của Jaeger UI.'
+    knowledge: 'Theo chuẩn W3C Trace Context và OpenTelemetry, `trace_id` dài 16 byte tương ứng 32 ký tự hex, còn `span_id` dài 8 byte tương ứng 16 ký tự hex (một số hệ thống B3 cũ dùng 64-bit trace ID 16 ký tự nhưng Jaeger v2/OTLP chuẩn hóa 128-bit 32 ký tự). Tìm kiếm một chuỗi bị cắt hoặc nhầm sang `span_id` trên endpoint `/trace/{id}` của Jaeger sẽ trả về không tìm thấy.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 6
+  groupName: Triển khai Kubernetes, Đa vùng, RBAC và Bảo mật Truy vết
+  cases:
+  - index: 0
+    situation: Đội triển khai Jaeger v2 trên Kubernetes bằng Deployment đơn replica; khi node được drain, ingest dừng trong thời gian pod được lập lịch lại.
+    resolve: 'Nâng cấp Deployment Jaeger v2 collector (và query) lên tối thiểu 2–3 replica phân tán trên nhiều Availability Zone/node thông qua `topologySpreadConstraints` hoặc `podAntiAffinity`, cấu hình `PodDisruptionBudget` (`minAvailable` >= 1 hoặc `maxUnavailable: 1`) và `preStop` lifecycle hook để graceful shutdown xả hết batch trong queue trước khi pod ngừng hẳn trong quá trình node drain.'
+    knowledge: 'Một Deployment chỉ có 1 replica không có khả năng chịu lỗi khi nâng cấp hoặc bảo trì node (`kubectl drain`). Trong suốt thời gian pod cũ bị xóa và pod mới chờ pull image/khởi tạo, mọi kết nối OTLP tới Service sẽ bị ngắt và làm mất spans.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Jaeger collector được chạy với readiness probe chỉ kiểm tra process; storage exporter chưa kết nối được nhưng pod vẫn nhận traffic từ Service.
+    resolve: 'Kích hoạt extension `health_check` của OpenTelemetry Collector / Jaeger v2 trên cổng 13133 và cấu hình `readinessProbe` (HTTP GET) kiểm tra cả tình trạng sẵn sàng của pipeline/storage thay vì `exec` kiểm tra process hay TCP port đơn giản. Đồng thời dùng `livenessProbe` riêng với ngưỡng failureThreshold cao hơn để tránh restart loop khi storage gián đoạn ngắn.'
+    knowledge: 'Trong Kubernetes, kube-proxy chỉ đưa một pod vào tập Endpoints nếu `readinessProbe` thành công. Một probe chỉ kiểm tra tiến trình tồn tại sẽ tiếp tục chuyển OTLP traffic vào pod collector chưa sẵn sàng ghi storage, gây nghẽn queue và rớt dữ liệu.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Deployment Jaeger v2 đặt resource requests quá thấp; pod bị evict khi node thiếu tài nguyên và OTLP clients bắt đầu mất span trong lúc reschedule.
+    resolve: 'Đo tải bộ nhớ và CPU thực tế trong giờ cao điểm (bao gồm bộ nhớ cho `batch`, `tail_sampling` và `sending_queue`) để đặt `requests` sát với tải vận hành ổn định (hoặc dùng lớp Guaranteed QoS với `requests == limits` cho bộ nhớ và đặt `memory_limiter` ở mức ~80% memory limit), kết hợp gán `PriorityClass` cao phù hợp cho hạ tầng observability để giảm nguy cơ bị kubelet evict.'
+    knowledge: 'Pod có `requests` quá thấp so với mức tiêu thụ thực (QoS Burstable) nằm trong nhóm ưu tiên bị kubelet evict đầu tiên khi node gặp MemoryPressure hoặc thiếu CPU. Khi pod collector bị evict đột ngột, toàn bộ spans đang đệm trong RAM (memory queue/batch) chưa kịp flush xuống storage sẽ bị mất vĩnh viễn.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Collector autoscaling theo CPU nhưng không theo queue length hoặc ingest throughput; lúc traffic tăng đột ngột, replica mới lên chậm hơn tốc độ backlog.
+    resolve: 'Cấu hình HorizontalPodAutoscaler (HPA v2) hoặc KEDA dựa trên các custom/Prometheus metrics phản ánh tải thực của pipeline như tốc độ spans vào (`otelcol_receiver_accepted_spans`), mức độ đầy hàng đợi (`otelcol_exporter_queue_size / otelcol_exporter_queue_capacity`) và tỷ lệ sử dụng RAM, kết hợp giữ một biên headroom dư ở `minReplicas` và giảm `stabilizationWindowSeconds` khi scale-up.'
+    knowledge: 'Trong Collector nhận OTLP, khi downstream storage chậm hoặc traffic đột biến dạng burst, hàng đợi `sending_queue` và RAM thường đầy lên trước khi CPU trung bình trong cửa sổ lấy mẫu kịp vượt ngưỡng HPA, khiến replica mới khởi tạo quá muộn sau khi dữ liệu đã bị drop.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một cụm Jaeger có nhiều collector replica nhưng load balancer giữ sticky connection tới một pod; pod đó quá tải trong khi các replica khác gần như nhàn rỗi.
+    resolve: 'Triển khai một tầng cân bằng tải L7 nhận thức gRPC/HTTP2 (như Envoy/Gateway API hoặc client-side load balancing trong OpenTelemetry SDK/Collector với Kubernetes Headless Service `clusterIP: None` và `balancer_name: round_robin`), kết hợp đặt `max_connection_age` trên OTLP gRPC server của Jaeger v2 (ví dụ 2–5 phút) để định kỳ buộc client mở lại kết nối phân phối đều qua các pod mới.'
+    knowledge: 'OTLP gRPC sử dụng HTTP/2 multiplexing qua một kết nối TCP duy nhất tồn tại rất lâu. Với Kubernetes Service ClusterIP mặc định (iptables/IPVS L4 load balancing), cân bằng tải chỉ diễn ra lúc bắt tay TCP ban đầu nên toàn bộ request từ một pod ứng dụng dài hạn bị ghim chặt vào một collector replica.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Kubernetes NetworkPolicy cho phép ứng dụng tới collector nhưng chặn collector tới storage; traces vào được gateway rồi bị mất ở bước xuất.
+    resolve: 'Bổ sung quy tắc `egress` trong NetworkPolicy áp dụng cho namespace/pod Jaeger Collector cho phép kết nối tới cổng của backend storage (Elasticsearch/OpenSearch 9200, Cassandra 9042, hoặc external CIDR nếu storage nằm ngoài cụm) kèm quyền DNS (UDP/TCP 53 tới CoreDNS), và kiểm tra kết nối egress ngay bằng readiness/metric `otelcol_exporter_send_failed_spans`.'
+    knowledge: 'Trong mô hình Zero-Trust NetworkPolicy mặc định chặn egress (default-deny egress), việc chỉ mở ingress từ ứng dụng vào cổng 4317/4318 là chưa đủ; nếu quên mở chiều egress từ Collector tới storage hoặc CoreDNS, Collector vẫn nhận OTLP từ ứng dụng nhưng toàn bộ quá trình export xuống storage đều bị timeout/drop.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: DNS service storage trong Kubernetes thay đổi sau khi StatefulSet rollout; Jaeger exporter tiếp tục dùng connection cũ và không tự phục hồi trong thời gian dự kiến.
+    resolve: 'Cấu hình HTTP/storage client trong `jaeger_storage` sử dụng endpoint ổn định của Kubernetes Service (ClusterIP hoặc Headless Service với DNS resolver tự động làm mới theo TTL ngắn) cùng `idle_conn_timeout` / `max_idle_conns` hợp lý để đóng kết nối cũ trỏ tới Pod IP đã thay đổi, đồng thời bảo đảm storage client có cơ chế node sniffing/reconnect chủ động khi một endpoint trong cluster mất kết nối.'
+    knowledge: 'Khi StatefulSet của backend storage thực hiện rolling restart, IP của các pod thay đổi nhưng connection pool giữ keep-alive dài (hoặc DNS cache quá lâu) vẫn cố gửi request tới socket/IP cũ hoặc bị kẹt half-open TCP trước khi phát hiện lỗi.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Jaeger query và collector dùng chung Service port nhưng routing path không phân biệt đúng; traffic truy vấn UI bị chuyển nhầm vào receiver OTLP.
+    resolve: 'Tách thành hai Kubernetes Service và/hoặc hai cổng độc lập hoàn toàn (cổng 16686 cho Jaeger Query/UI HTTP, cổng 4317 cho OTLP gRPC và 4318 cho OTLP HTTP); nếu phải đi qua chung một Ingress/Gateway domain bên ngoài, tách bằng subdomain riêng (ví dụ `jaeger-ui.domain` vs `otlp.domain`) hoặc path routing chặt chẽ (`/v1/traces` tới 4318, còn `/` tới 16686).'
+    knowledge: 'Jaeger Query UI phục vụ HTTP web/API trên cổng 16686 (và gRPC Query API trên 16685), trong khi OTLP receiver dùng cổng 4317/4318. Cho hai dịch vụ khác nhau dùng chung một cổng Service hoặc rule Ingress chồng lấn sẽ khiến request UI nhận lỗi 404/415 từ OTLP receiver hoặc ngược lại.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Namespace Jaeger không có quyền đọc Secret chứa storage credentials sau khi RBAC được siết; pod khởi động lại và không thể mở kết nối backend.
+    resolve: 'Đảm bảo Secret chứa credential storage nằm trong cùng namespace với Deployment Jaeger v2 (Kubernetes không cho phép pod mount Secret từ namespace khác) và kiểm tra ServiceAccount của công cụ triển khai (Helm/Argo CD/External Secrets Operator) có đủ quyền tạo/cập nhật Secret trong namespace đó. Tránh cấp quyền đọc Secret chéo namespace cho pod runtime.'
+    knowledge: 'Theo mô hình bảo mật Kubernetes, việc mount Secret dưới dạng volume hoặc `envFrom` chỉ hoạt động với Secret thuộc cùng namespace với Pod; pod Jaeger runtime không cần quyền RBAC API đọc Secret trừ khi dùng cơ chế reload động qua Kubernetes API.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một sidecar proxy chặn OTLP gRPC do HTTP/2 chưa được cấu hình end-to-end; các ứng dụng báo lỗi export dù cổng service mở.
+    resolve: 'Khai báo rõ tên/giao thức cổng trong Kubernetes Service của Jaeger (`name: grpc-otlp`, `appProtocol: grpc` trên cổng 4317) để service mesh sidecar (Istio/Linkerd) nhận diện và định tuyến chuẩn HTTP/2 gRPC, đồng thời kiểm tra cấu hình TLS/DestinationRule trong mesh không hạ cấp kết nối về HTTP/1.1 hoặc tắt sniffing giao thức gây lỗi.'
+    knowledge: 'Service mesh proxy (như Envoy) dựa vào tên cổng (tiền tố `grpc-`) hoặc trường `appProtocol` của Kubernetes Service để chọn bộ lọc giao thức HTTP/2/gRPC phù hợp. Nếu đặt tên cổng chung chung như `port-4317` thiếu `appProtocol: grpc`, proxy có thể xử lý như TCP thô hoặc HTTP/1.1 làm gãy luồng gRPC.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Cluster Kubernetes có đồng hồ node lệch nhau; trace đi qua nhiều node có timestamp không nhất quán và biểu đồ waterfall cho thấy các span chồng lấn.
+    resolve: 'Kiểm tra dịch vụ đồng bộ thời gian (`chronyd`/`systemd-timesyncd`) trên tất cả các worker node Kubernetes và thiết lập cảnh báo giám sát độ lệch thời gian (`abs(node_timex_offset_seconds) > 0.01`), đồng thời bảo đảm bật tính năng clock skew adjustment mặc định của Jaeger Query để tự động hiệu chỉnh tương đối các biểu đồ waterfall trong giới hạn hợp lý.'
+    knowledge: 'Mỗi SDK tạo span sử dụng đồng hồ hệ thống (wall clock) của chính node mà pod đó đang chạy. Khi đồng hồ giữa hai node lệch vài chục đến vài trăm mili-giây, thời điểm bắt đầu/kết thúc span giữa hai microservice sẽ bị chồng chéo hoặc đảo ngược trên trục thời gian tuyệt đối.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Đội triển khai nhiều region và Jaeger collector ở từng vùng; một số request chuyển vùng qua gateway nhưng trace context bị thay mới nên trace không nối xuyên vùng.
+    resolve: 'Kiểm tra cấu hình Ingress/API Gateway liên vùng (ALB, Cloudflare, Kong, Envoy) để bảo đảm không xóa bỏ hoặc ghi đè các header W3C Trace Context (`traceparent`, `tracestate`, `baggage`) khi chuyển tiếp request giữa các region, và xác minh dịch vụ gateway liên vùng sử dụng `extract()` từ header đến thay vì khởi tạo span gốc mới không có parent.'
+    knowledge: 'Khi lưu lượng đi qua cổng biên giữa các vùng địa lý, một số gateway hoặc WAF có chính sách làm sạch header hoặc tự tạo `traceparent` mới như một root span nếu không được cấu hình tin cậy/chuyển tiếp context từ vùng nguồn. Khi đó phần trace ở vùng đích sẽ mang một `trace_id` hoàn toàn khác.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một cụm Jaeger đa vùng dùng chung storage nhưng query service ở vùng DR chưa có quyền truy cập; failover hoàn tất về hạ tầng nhưng người trực không xem được trace.
+    resolve: 'Cấp trước đầy đủ quyền truy cập mạng (VPC peering/Firewall/Security Group), thông tin xác thực storage và chứng chỉ CA/RBAC cho deployment Jaeger Query ở vùng DR trong cấu hình IaC, và đưa bài kiểm thử truy vấn Jaeger UI trên vùng DR vào diễn tập DR định kỳ (GameDay) thay vì chỉ kiểm tra trạng thái pod.'
+    knowledge: 'Trong kịch bản Disaster Recovery, hạ tầng điều phối (Kubernetes pod) ở vùng dự phòng có thể chuyển sang trạng thái Running nhanh chóng, nhưng nếu thiếu kết nối egress tới cụm storage trung tâm hoặc thiếu quyền IAM/credential tương ứng thì Jaeger Query không thể đọc bất kỳ dữ liệu truy vết nào khi sự cố xảy ra.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Ứng dụng ở cluster A gửi OTLP tới collector cluster B qua VPN; MTU và packet loss làm batch lớn bị phân mảnh và một số lần export timeout.
+    resolve: 'Đặt một OpenTelemetry Collector cục bộ ngay trong cluster A làm buffer và nén dữ liệu trước khi gửi qua VPN sang cluster B, giảm kích thước batch xuất (`send_batch_max_size`), bật nén `gzip` hoặc `zstd`, bật `sending_queue` kèm persistent storage trên Collector ở cluster A và kiểm tra cấu hình Path MTU Discovery / TCP MSS clamping trên đường hầm VPN.'
+    knowledge: 'Đẩy OTLP trực tiếp từ từng SDK qua mạng WAN/VPN có độ trễ cao và MTU nhỏ dễ gặp hiện tượng phân mảnh gói IP hoặc rớt gói khiến bộ đệm nhỏ trong bộ nhớ SDK nhanh chóng bị tràn. Đặt tầng Collector trung gian tại cluster nguồn giúp nén tối đa, đệm hàng đợi bền vững và phục hồi tốt hơn trước jitter mạng.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Nhóm dùng gateway chung cho nhiều tenant nhưng không gắn tenant identity đã xác thực vào resource; trace của các tổ chức có thể trộn trong cùng storage và kết quả tìm kiếm.
+    resolve: 'Thực thi xác thực ở tầng ingress/gateway (API key, JWT hoặc mTLS SAN) để suy xuất `tenant.id` đáng tin cậy và chèn vào `Resource.Attributes` (dùng processor hoặc header propagation Extension như `headers_setter`), sau đó định tuyến dữ liệu bằng `routing` connector tới các cụm storage/index tách biệt theo tenant trong `jaeger_storage` (hoặc cấu hình multi-tenancy ở backend hỗ trợ).'
+    knowledge: 'Jaeger v2 không mặc định cách ly dữ liệu đa thuê bao ở mức UI truy vấn nếu tất cả các tenant đều ghi vào chung một backend/index không phân vùng. Để bảo đảm cô lập dữ liệu hoàn toàn, danh tính tenant phải được xác thực ở biên và dùng để định tuyến sang phân vùng lưu trữ riêng biệt.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Jaeger UI được mở cho đội hỗ trợ với quyền truy cập rộng; span attributes chứa email và thông tin request nhạy cảm mà nhóm không cần xem.
+    resolve: 'Áp dụng lọc và che mờ (redaction) mọi thông tin PII (email, số điện thoại, số thẻ, token) ngay tại pipeline OTel Collector/Jaeger v2 bằng `redaction` processor hoặc `transform` processor trước khi ghi xuống storage, đồng thời bảo vệ Jaeger UI sau proxy xác thực SSO/OIDC (như oauth2-proxy) với phân quyền RBAC chỉ cho nhóm kỹ sư có thẩm quyền truy cập.'
+    knowledge: 'Jaeger UI mặc định không có cơ chế che dấu từng trường (field-level masking) hoặc RBAC tích hợp sẵn để ẩn bớt attribute theo vai trò người xem. Mọi dữ liệu nhạy cảm đã ghi vào storage đều hiển thị nguyên văn cho bất kỳ ai mở được URL của Jaeger UI.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Collector nhận trace qua mTLS nhưng chỉ kiểm tra CA, không ràng buộc certificate identity với service; workload khác có thể giả service.name của hệ thống thanh toán.
+    resolve: 'Sử dụng chứng chỉ mTLS riêng cho từng workload/service (như SPIFFE/SPIRE hoặc cert-manager với SAN cụ thể theo ServiceAccount/namespace) và cấu hình tầng proxy/auth của Collector kiểm tra trường SAN/CN đối chiếu với `service.name` hoặc `service.namespace` được phép ghi (hoặc ghi đè thuộc tính xác thực từ danh tính chứng chỉ).'
+    knowledge: 'Xác thực mTLS chỉ kiểm tra chứng chỉ ký bởi cùng một CA mới chứng minh client thuộc tổ chức/cụm, chưa ngăn được một pod bị xâm nhập mạo danh `service.name` của dịch vụ quan trọng khác (spoofing) để đầu độc service graph và số liệu điều tra.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Ứng dụng đưa Authorization, cookie và dữ liệu cá nhân vào span attributes; redaction chỉ được cấu hình cho logs nên dữ liệu vẫn được lưu trong Jaeger.
+    resolve: 'Thiết lập lớp làm sạch thống nhất cho dữ liệu truy vết bằng `redaction` / `transform` processor ngay đầu pipeline traces trên Jaeger v2 / Collector (xóa hoặc hash các khóa `http.request.header.authorization`, `http.request.header.cookie`, dữ liệu PII theo regex), tắt việc thu toàn bộ header ở SDK và bổ sung kiểm thử tự động payload trace trong CI tương tự pipeline logging.'
+    knowledge: 'Pipeline logs và pipeline traces đi qua các đường dẫn xử lý và lưu trữ tách biệt nhau. Áp dụng redaction chỉ trên fluent-bit/Loki hoàn toàn không bảo vệ dữ liệu khỏi bị rò rỉ thông qua OTLP spans vào storage của Jaeger.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Nhóm cấp token query cho dashboard với quyền đọc và xóa trace; một plugin bị cấu hình sai có thể xóa dữ liệu dù nhu cầu chỉ là tìm kiếm.
+    resolve: 'Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege): cấp cho dashboard/người dùng cuối chỉ quyền truy vấn read-only thông qua Jaeger Query API (và cấu hình user/role kết nối tới storage backend trong deployment `jaeger_query` chỉ có quyền `read`/`search`, tách hoàn toàn khỏi role `write`/`delete` của deployment `jaeger_collector`).'
+    knowledge: 'Việc dùng chung một tài khoản quản trị storage toàn quyền cho cả Collector (ghi), Query (đọc) lẫn các tích hợp dashboard bên ngoài làm tăng bề mặt rủi ro phá hủy dữ liệu ngoài ý muốn khi xảy ra lỗi cấu hình hoặc lộ token.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Jaeger storage giữ raw trace lâu hơn chính sách dữ liệu cá nhân; nhóm chưa có quy trình xóa trace theo tenant hoặc theo yêu cầu xóa dữ liệu.
+    resolve: 'Trước hết hạn chế tối đa việc ghi dữ liệu cá nhân vào span attributes bằng redaction/hashing ngay ở Collector để giảm phạm vi dữ liệu chịu điều chỉnh của GDPR/quyền được xóa; đồng thời gắn nhãn định danh không gian lưu trữ theo tenant/index và xây dựng runbook + API/script Delete By Query (Elasticsearch/OpenSearch) kết hợp rút ngắn TTL tổng thể phù hợp chính sách lưu giữ dữ liệu.'
+    knowledge: 'Các cơ sở dữ liệu tối ưu ghi chuỗi thời gian như Elasticsearch hay Cassandra không được thiết kế để xóa thường xuyên từng bản ghi lẻ theo yêu cầu người dùng (thao tác Delete By Query rất tốn I/O và cần thời gian merge segment để xóa vật lý). Do đó kiểm soát không lưu PII vào trace và phân vùng dữ liệu hợp lý ngay từ đầu là giải pháp bền vững nhất.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 7
+  groupName: Chuẩn hóa Schema, Kiểm thử, Migration v1–v2 và Chẩn đoán Mất Trace
+  cases:
+  - index: 0
+    situation: Một service gửi trace với resource service.name là tên pod thay vì tên logical service; Jaeger tạo hàng trăm service riêng và service dependency graph trở nên khó đọc.
+    resolve: 'Thiết lập rõ biến môi trường `OTEL_SERVICE_NAME` (hoặc `OTEL_RESOURCE_ATTRIBUTES=service.name=<logical-name>`) từ tên Deployment/Helm release thay vì để SDK fallback sang hostname/pod name, và tách định danh pod thực thi sang thuộc tính chuẩn `k8s.pod.name` / `service.instance.id`. Trong thời gian chờ ứng dụng deploy lại, dùng `transform` processor tại Collector chuẩn hóa `resource.attributes["service.name"]`.'
+    knowledge: 'Trong Jaeger, `service.name` đóng vai trò khóa nhóm logic cấp ứng dụng cho cả danh sách dịch vụ lẫn đỉnh trên Service Dependency Graph. Khi nhầm lẫn giữa tên thực thể hạ tầng (pod name thay đổi mỗi lần rollout) với tên dịch vụ logic, danh mục dịch vụ bị phân mảnh và lịch sử truy vết bị đứt gãy.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Ứng dụng phát service.name là checkout ở môi trường này và order-checkout ở môi trường khác; dashboard so sánh trace theo service không gom được dữ liệu cùng ứng dụng.
+    resolve: 'Thống nhất một tên dịch vụ chuẩn (`service.name`) dùng chung qua tất cả các môi trường (dev, staging, prod) trong chart/manifest triển khai, và dùng thuộc tính tách biệt `deployment.environment.name` để phân biệt môi trường thay vì nối thêm tiền tố/hậu tố môi trường hoặc tên đội vào `service.name`.'
+    knowledge: 'OpenTelemetry Semantic Conventions tách riêng danh tính logic dịch vụ (`service.name`) khỏi ngữ cảnh triển khai (`deployment.environment.name`, `k8s.cluster.name`). Đặt `service.name` lệch nhau giữa các môi trường làm gãy các truy vấn, alert và bộ lọc so sánh hiệu năng xuyên môi trường.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Nhóm nâng cấp OpenTelemetry SDK làm đổi semantic conventions của HTTP attributes; Jaeger UI và saved query vẫn tìm theo tên thuộc tính cũ nên bộ lọc không còn hiệu quả.
+    resolve: 'Kiểm soát chuyển tiếp qua biến `OTEL_SEMCONV_STABILITY_OPT_IN` của OpenTelemetry SDK (giá trị `http/dup` phát song song cả thuộc tính HTTP cũ lẫn mới trong giai đoạn chuyển đổi) hoặc dùng `transform` processor trên Collector/Jaeger v2 để đồng bộ hóa tên khóa (ví dụ ánh xạ giữa `http.status_code` và `http.response.status_code`), sau đó cập nhật hàng loạt saved query trên Jaeger UI trước khi chuyển hẳn sang chuẩn mới.'
+    knowledge: 'OpenTelemetry đã nâng cấp chuẩn Semantic Conventions (ví dụ chuyển từ `http.method`, `http.status_code`, `net.peer.name` sang `http.request.method`, `http.response.status_code`, `server.address`). Trong giai đoạn nâng cấp không đồng bộ giữa các team, dữ liệu lưu trong Jaeger sẽ mang song song hai bộ khóa khác nhau.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một số service gửi span.kind là INTERNAL cho cả client call; Jaeger không nhận diện đúng quan hệ dependency và sơ đồ gọi dịch vụ thiếu chiều.
+    resolve: 'Sửa custom instrumentation cho các lời gọi RPC/HTTP/DB đi ra ngoài dịch vụ để khai báo đúng `SpanKind.CLIENT` (hoặc `SpanKind.PRODUCER` với message queue) và bên nhận đặt `SpanKind.SERVER` (hoặc `SpanKind.CONSUMER`), hoặc sử dụng module auto-instrumentation chuẩn của OpenTelemetry cho HTTP/gRPC client thay vì bọc hàm bằng `@WithSpan` (vốn mặc định tạo `INTERNAL`).'
+    knowledge: 'Các thuật toán dựng Service Dependency Graph (trong Jaeger Spark/Flink dependencies job hay OpenTelemetry `servicegraph` connector) chỉ tạo cạnh kết nối giữa hai dịch vụ khi thấy cặp cha-con hợp lệ giữa `CLIENT`/`PRODUCER` ở service nguồn và `SERVER`/`CONSUMER` ở service đích. Đặt `INTERNAL` ở ranh giới mạng khiến thuật toán bỏ qua quan hệ liên dịch vụ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Span client ghi peer.service bằng hostname động theo pod; service dependency graph phân mảnh thành nhiều đích thay vì một backend logic.
+    resolve: 'Chuẩn hóa thuộc tính `peer.service` (hoặc `server.address` không gắn pod IP) trên các client span về tên dịch vụ logic cố định (ví dụ `payment-service` hoặc `postgres-orders`) thay vì pod IP hay FQDN riêng của pod, và dùng `transform` processor trên Collector để cắt hậu tố hash pod nếu một thư viện cũ tự sinh `peer.service` từ địa chỉ kết nối vật lý.'
+    knowledge: 'Khi một đích không có instrumentation (như database bên ngoài hoặc API bên thứ ba), Jaeger dựa vào thuộc tính `peer.service` trên client span để vẽ node đích trên đồ thị phụ thuộc. Nếu `peer.service` chứa IP hoặc hostname động theo pod, đồ thị sẽ vẽ hàng chục nút giả cho cùng một hệ thống đích.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Trace có server span nhưng không có parent span dù request được gọi từ gateway; middleware phía gateway không inject trace context do propagation header bị xóa.
+    resolve: 'Kiểm tra cả hai điểm: cấu hình HTTP client/proxy tại gateway bảo đảm kích hoạt instrumentation/inject header `traceparent` khi gọi backend, và rà soát danh sách filter/strip header trên API gateway, WAF hoặc reverse proxy trung gian để whitelist các header `traceparent`, `tracestate`, `baggage` không bị xóa bỏ trên đường truyền.'
+    knowledge: 'Một server span ở backend chỉ trở thành child của gateway khi nó extract được `traceparent` hợp lệ từ HTTP request đến. Khi lớp proxy/gateway tự cấu hình xóa các header không chuẩn hoặc middleware tạo request mới mà quên gọi `TextMapPropagator.inject()`, `parent_span_id` tại backend sẽ bị rỗng.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Đội quan sát thấy trace có nhiều root span trong cùng một giao dịch; một số service tạo trace mới khi nhận request vì không extract W3C context.
+    resolve: 'Kiểm tra danh sách `OTEL_PROPAGATORS` trên mọi service tham gia giao dịch (bảo đảm đều bật `tracecontext`), rà soát mã nguồn các filter/interceptor xem có nơi nào tự khởi tạo span bằng `setNoParent()` hoặc thiếu bước `extract()` từ request headers đến hay không, và xác minh đường truyền qua queue/async executor đã truyền context đúng chuẩn.'
+    knowledge: 'Về nguyên lý, một giao dịch đồng bộ xuyên suốt chỉ có một root span duy nhất (`parent_span_id` rỗng) tại điểm khởi phát; mọi span hạ nguồn đều có `parent_span_id`. Việc xuất hiện nhiều root span tách thành nhiều trace độc lập cho thấy có dịch vụ đã bỏ qua bước extract header đến và bắt đầu trace mới.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Ứng dụng xử lý request qua gRPC nhưng instrumentation chỉ tạo span ở client; server span thiếu khiến thời gian xử lý backend không thể phân tích.
+    resolve: 'Bật gRPC server interceptor của OpenTelemetry trên dịch vụ đích (tự động nếu chạy `opentelemetry-javaagent`, hoặc đăng ký `otelgrpc.NewServerHandler()` trong Go / `GrpcTelemetry` server interceptor trong Java/Python/.NET), đồng thời kiểm tra cổng dịch vụ đích đã nhận đúng `grpc-trace-bin` hoặc W3C `traceparent` trong gRPC metadata hay chưa.'
+    knowledge: 'Instrumentation phía gRPC client chỉ đo được tổng thời gian từ lúc gửi request đến lúc nhận response (bao gồm độ trễ mạng và hàng đợi). Nếu server đích chưa gắn gRPC server interceptor, hệ thống không thể tách bạch thời gian mạng với thời gian xử lý nội bộ và các lời gọi DB phía sau server đó cũng bị đứt khỏi trace.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Service dùng JDBC instrumentation nhưng không có span SQL trong trace sau khi chuyển connection pool; driver hoặc proxy database chưa được hỗ trợ bởi cấu hình instrumentation.
+    resolve: 'Kiểm tra phiên bản `opentelemetry-javaagent` hoặc thư viện `opentelemetry-jdbc` xem có hỗ trợ DataSource/connection pool/reactive driver mới (như R2DBC, HikariCP bọc proxy hoặc driver đặc thù), hoặc bọc tường minh `DataSource` bằng `JdbcTelemetry.create(openTelemetry).wrap(dataSource)` trong cấu hình Spring/Java và bật log debug agent để xác nhận module JDBC instrumentation đã kích hoạt thành công.'
+    knowledge: 'Auto-instrumentation dựa vào bytecode weaving tại các lớp chuẩn của `java.sql.Statement`/`DataSource` hoặc các thư viện reactive cụ thể. Khi đổi sang connection pool có lớp proxy không chuẩn hoặc chuyển từ JDBC đồng bộ sang R2DBC bất đồng bộ mà thiếu module instrumentation tương ứng, các câu SQL sẽ không tạo span.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Nhóm bật profiling cùng tracing để điều tra CPU cao nhưng trace chỉ ghi duration và không liên kết được với profile tương ứng; người trực không tìm ra stack nóng trong request chậm.
+    resolve: 'Triển khai cầu nối liên kết Span-to-Profile (như `pyroscope-otel` / OpenTelemetry Profiling integration gắn `pyroscope.profile.id` hoặc `span_id` vào profile labels và thuộc tính span), đồng bộ chính xác `service.name` cùng đồng hồ UTC giữa hai hệ thống, và cấu hình liên kết tương quan trên Grafana (Traces to Profiles) để nhảy thẳng từ một span chậm sang đúng flamegraph của khung thời gian/span đó.'
+    knowledge: 'Tracing đo thời gian bắt đầu/kết thúc ở mức thao tác logic (RPC/SQL), còn Continuous Profiling lấy mẫu call stack CPU/memory ở mức hàm nội bộ. Nếu không có cơ chế gắn chung ngữ cảnh định danh (span_id/profile_id hoặc service.name + time window đồng nhất), hai nguồn dữ liệu không thể đối chiếu chéo để tìm hàm gây nghẽn.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Jaeger metrics cho thấy số span received cao nhưng số span exported thấp; đội vận hành chỉ theo dõi pod health và không có alert cho export failures.
+    resolve: 'Bổ sung giám sát tự thân cho Jaeger v2 / OTel Collector thông qua cổng Prometheus metrics (8888): tạo alert ngay khi `rate(otelcol_exporter_send_failed_spans_total[5m]) > 0`, khi `otelcol_processor_refused_spans_total` tăng, hoặc khi chênh lệch `otelcol_receiver_accepted_spans` vs `otelcol_exporter_sent_spans` vượt quá tỷ lệ sampling kỳ vọng.'
+    knowledge: 'Pod Collector vẫn trả trạng thái Running/Healthy ngay cả khi exporter liên tục gặp lỗi ghi xuống storage hoặc các processor ở giữa (như `memory_limiter`, `tail_sampling`) loại bỏ dữ liệu. Theo dõi phễu metrics từ receiver -> processor -> exporter là cách duy nhất phát hiện mất span âm thầm bên trong pipeline.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Collector queue tăng dần trong khi storage response time ổn định; nhóm chưa theo dõi dropped spans và retry để xác định giới hạn pipeline nằm ở đâu.
+    resolve: 'Kiểm tra chi tiết các metric nội bộ của Collector tại từng mắt xích: `otelcol_exporter_queue_size` so với `queue_capacity`, `otelcol_exporter_send_failed_spans`, `otelcol_processor_batch_batch_send_size` và tài nguyên CPU/GC của pod Collector; từ đó xác định nghẽn do số lượng worker gửi (`num_consumers`) của exporter quá ít, CPU nén/mã hóa bị throttle hay do batch/timeout cấu hình chưa tối ưu.'
+    knowledge: 'Nếu storage phản hồi nhanh nhưng queue ở exporter vẫn phình to, nút cổ chai thường nằm ngay bên trong Collector: số worker tiêu thụ `sending_queue` mặc định không đủ theo thông lượng spans, CPU pod bị giới hạn gây nghẽn serialization, hoặc kết nối tới storage bị giới hạn concurrency.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một batch OTLP bị từ chối vì một span có attribute sai kiểu; toàn bộ batch bị ảnh hưởng và ứng dụng không có log cho biết span nào gây lỗi.
+    resolve: 'Kiểm tra log chi tiết ở tầng `jaeger_storage_exporter` / Collector (nâng tạm log level lên `debug` hoặc dùng `transform` processor chuẩn hóa/ép kiểu và xóa các attribute kiểu dữ liệu hỗn hợp trước khi xuất), đồng thời giảm kích thước batch hoặc bật cơ chế xử lý từng document/bulk error logging trên storage để khoanh vùng chính xác `service.name` và khóa attribute gây lỗi.'
+    knowledge: 'Khi một span mang attribute sai kiểu dữ liệu (hoặc chứa giá trị NaN/Infinity không hợp lệ trong JSON/storage schema), một số exporter/storage có thể trả lỗi toàn bộ request lô nếu không tách lỗi từng item (partial batch failure), làm mất lây sang các span hợp lệ đi cùng batch.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Nhóm chạy load test gửi hàng triệu trace ngắn nhưng chỉ kiểm tra HTTP success của exporter; không xác minh số trace thực sự có thể tìm thấy trong Jaeger sau ingest.
+    resolve: 'Mở rộng kịch bản load test với bước đối soát end-to-end: so sánh tổng số trace phát sinh từ công cụ test (gắn tag `loadtest.run_id`) với số trace truy vấn được qua Jaeger Query API hoặc đếm trực tiếp trong storage backend sau khi chờ `batch` timeout và index refresh interval hoàn tất, đồng thời đo tỷ lệ mất span ở cả SDK, Collector lẫn storage.'
+    knowledge: 'Mã HTTP 200/202 ở OTLP receiver chỉ xác nhận Collector đã tiếp nhận payload vào bộ nhớ pipeline chứ chưa chứng minh dữ liệu đã đi qua processor/sampling/sending_queue và được commit thành công vào index của storage backend dưới áp lực tải cao.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Đội kiểm thử end-to-end chỉ mở một trace mẫu trong UI; không kiểm tra context propagation qua Kafka, sampling, lưu trữ và truy vấn sau khi pod restart.
+    resolve: 'Xây dựng bộ kiểm thử tự động toàn diện bao phủ các luồng trọng yếu: kiểm tra nối mạch `trace_id` qua HTTP + Kafka/async worker, kiểm tra chính sách `tail_sampling` giữ lại đúng trace lỗi khi tải tăng, kiểm tra bền vững dữ liệu trên storage sau khi restart pod Jaeger Query/Collector và xác minh truy vấn theo tag/operation/service graph.'
+    knowledge: 'Một trace mẫu thành công ở đường gọi HTTP đơn giản không đại diện cho sự ổn định của toàn hệ thống truy vết. Các lỗi thực tế thường chỉ bộc lộ ở ranh giới bất đồng bộ (queue/thread pool), lúc tải cao kích hoạt eviction sampling, hoặc khi dữ liệu phụ thuộc bộ nhớ tạm bị mất sau pod restart.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Jaeger v2 config được kiểm tra bằng YAML parser nhưng không xác minh component factory có trong binary; cấu hình tham chiếu exporter không được đóng gói khiến pod crash khi khởi động.
+    resolve: 'Thay bước kiểm tra YAML cú pháp thông thường trong CI bằng lệnh validation trực tiếp từ chính container image Jaeger v2 mục tiêu (chạy dry-run hoặc `jaeger validate --config=...` trong job CI dùng đúng tag image production) để bảo đảm mọi receiver/processor/exporter/extension khai báo trong YAML đều có factory biên dịch sẵn trong binary đó.'
+    knowledge: 'Một file YAML đúng chuẩn cú pháp vẫn bị Jaeger v2 / OpenTelemetry Collector từ chối khởi động (`unknown type: ...`) nếu component đó không được đăng ký trong build manifest (OCB - OpenTelemetry Collector Builder) của bản phân phối Jaeger v2 đang chạy.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Nhóm thêm exporter storage mới vào config Jaeger v2 nhưng quên bật extension hoặc dependency tương ứng trong image; môi trường local dùng binary đầy đủ còn container production thiếu component.
+    resolve: 'Đồng bộ cùng một container image chuẩn giữa môi trường CI kiểm thử, staging và production (không test local bằng binary all-in-one khác bản build với production), kiểm tra danh sách component hỗ trợ của image đích hoặc dùng OpenTelemetry Collector Builder (OCB) đóng gói custom image có đủ exporter/extension cần thiết trước khi đẩy config.'
+    knowledge: 'Các bản build khác nhau (ví dụ bản core tối giản so với bản contrib/full hoặc custom build) đóng gói tập hợp component khác nhau. Lệch phiên bản/bản phân phối giữa môi trường kiểm thử của developer và container production là nguyên nhân phổ biến gây crash khi triển khai.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Đội nâng cấp Jaeger v2 cùng lúc đổi Collector config, storage backend và OpenTelemetry SDK; sau phát hành trace biến mất nhưng không thể khoanh vùng thay đổi nào gây lỗi.
+    resolve: 'Tách biệt lộ trình thay đổi theo từng pha độc lập có kiểm chứng ở mỗi bước: (1) nâng cấp/chuẩn hóa OpenTelemetry SDK trỏ về hệ thống hiện tại, (2) nâng cấp hoặc chạy song song Jaeger v2 giữ nguyên storage hoặc kiểm chứng ghi dữ liệu mới, (3) mới chuyển đổi storage backend. Ở mỗi bước đều đối soát metric ingest và truy vấn trên UI trước khi chuyển bước tiếp theo.'
+    knowledge: 'Thay đổi đồng thời ba lớp độc lập (SDK phát dữ liệu, pipeline Collector xử lý, và Storage lưu trữ) làm mất khả năng cô lập biến số khi sự cố xảy ra. Áp dụng nguyên tắc thay đổi từng lớp nhỏ (incremental rollout) giúp rút ngắn tối đa thời gian xác định nguyên nhân gốc.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một nhóm chuyển dữ liệu từ Jaeger v1 sang v2 nhưng không đối chiếu số trace ingest, service names và query latency; báo cáo migration thành công chỉ dựa trên trạng thái pod.
+    resolve: 'Thiết lập tiêu chí nghiệm thu (Acceptance Criteria) định lượng trước khi đóng migration: so sánh tỷ lệ spans nhận/ghi trên giây trước và sau chuyển đổi theo từng service, đối chiếu đầy đủ danh sách `Services` và `Service Dependency Graph`, kiểm tra truy vấn P95 latency của Jaeger Query và xác nhận toàn bộ link tương quan Logs-to-Traces hoạt động bình thường.'
+    knowledge: 'Trạng thái Pod Running/Ready chỉ chứng minh tiến trình khởi tạo không lỗi cú pháp, không phản ánh việc thiếu mapping service, sai lệch semantic attribute, mất một nhánh receiver cũ hay suy giảm hiệu năng truy vấn sau migration.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Jaeger v2 chạy song song với hệ thống Jaeger cũ trong thời gian migration; ứng dụng gửi một phần traffic đến mỗi backend và người trực phải tìm trace ở hai giao diện.
+    resolve: 'Dùng một OpenTelemetry Collector ở giữa làm bộ nhân bản (fan-out) tạm thời xuất toàn bộ trace đồng thời sang cả Jaeger v1 và Jaeger v2 trong giai đoạn chuyển tiếp (hoặc chuyển toàn bộ traffic ghi mới sang Jaeger v2 khi v2 đọc chung cụm storage với v1), tránh chia đôi traffic ngẫu nhiên giữa hai backend khiến một trace phân tán bị tách nửa ở v1 nửa ở v2.'
+    knowledge: 'Nếu hai service trong cùng một request gửi dữ liệu tới hai backend Jaeger khác nhau (v1 và v2) không dùng chung storage, dữ liệu của một trace bị chia làm hai mảnh không hoàn chỉnh và kỹ sư trực sự cố buộc phải ghép nối thủ công trên hai giao diện.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Đội cần rollback Jaeger v2 sau khi storage exporter lỗi nhưng schema index đã thay đổi; query service phiên bản cũ không đọc được dữ liệu mới theo cách dự kiến.
+    resolve: 'Thử nghiệm song song trên một index prefix hoặc cụm storage riêng trước khi cho Jaeger v2 ghi đè lên index sản xuất của v1; nếu buộc phải rollback khi schema đã lệch, giữ một instance Query tương thích để đọc vùng dữ liệu mới trong thời gian retention còn lại trong khi chuyển hướng ghi mới về hệ thống cũ với prefix index sạch trước đó.'
+    knowledge: 'Thay đổi cấu trúc mapping/index trong storage backend là thao tác khó đảo ngược tại chỗ (non-backward-compatible). Query service phiên bản cũ có thể lỗi giải mã document mới hoặc truy vấn thiếu dữ liệu nếu schema trường hoặc tên bảng đã bị thay đổi bởi bản mới.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Nhóm xóa cấu hình sampling cũ khi chuyển v2; SDK quay về mặc định lấy mẫu khác và số trace được lưu giảm mạnh dù traffic ứng dụng không thay đổi.
+    resolve: 'Kiểm kê lại chiến lược sampling trước migration (bao gồm remote sampling endpoint cũ của Jaeger nếu SDK từng kết nối tới cổng 5778/14250), chuyển đổi rõ ràng sang cấu hình OpenTelemetry sampler tương ứng (`OTEL_TRACES_SAMPLER` + `OTEL_TRACES_SAMPLER_ARG` hoặc bật `jaeger_remote_sampling` extension trong Jaeger v2 nếu SDK vẫn dùng remote sampling) và theo dõi biểu đồ tỷ lệ giữ trace sau deploy.'
+    knowledge: 'Trong Jaeger v1, nhiều client dựa vào remote sampling config do Jaeger Collector/Agent cấp phát hoặc cấu hình mặc định riêng; khi chuyển sang OpenTelemetry SDK/Jaeger v2 mà xóa bỏ cấu hình sampling cũ, SDK có thể rơi về tỷ lệ mặc định hoặc không còn nhận được quy tắc điều chỉnh từ server.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: Ứng dụng có sampling cấu hình tại SDK, Collector và gateway; các tỷ lệ nhân lên không được tài liệu hóa nên nhóm không biết phần trăm trace cuối cùng được lưu.
+    resolve: 'Kiểm toán toàn bộ đường đi của trace từ SDK -> Edge Collector -> Tail Sampling Gateway -> Jaeger v2 để lập sơ đồ chính sách sampling thống nhất, loại bỏ các lớp lấy mẫu xác suất trùng lặp (giữ nguyên tắc chỉ quyết định sampling một lần hoặc tách rõ head-pre-filter với tail-policy), và đo đạc tỷ lệ lưu thực tế bằng cách chia số root span lưu được trong Jaeger cho tổng request HTTP/gRPC trên metrics.'
+    knowledge: 'Tỷ lệ giữ trace hiệu dụng khi đi qua nhiều bộ lọc xác suất độc lập tuân theo phép nhân xác suất (chưa kể ảnh hưởng từ `ParentBased` và eviction của `tail_sampling`). Thiếu tài liệu hóa tập trung khiến ước lượng chi phí lưu trữ và độ phủ sự cố sai lệch lớn.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Một trace quan trọng có đủ span ở Collector debug exporter nhưng không xuất hiện trong Jaeger storage; đội trực chưa phân biệt lỗi receiver, processor, exporter và backend indexing.
+    resolve: 'Truy vết theo từng chặng từ điểm thấy dữ liệu ở debug exporter đi về phía sau: (1) kiểm tra xem `debug` exporter có đặt trong cùng pipeline với `jaeger_storage_exporter` hay trước một processor lọc (`tail_sampling`, `filter`) có thể đã drop trace sau đó không; (2) kiểm tra metric lỗi và queue của `jaeger_storage_exporter`; (3) kiểm tra log từ chối document/mapping conflict hoặc trễ refresh index trên storage backend.'
+    knowledge: 'Dữ liệu xuất hiện ở `debug` exporter chỉ chứng minh receiver và các processor đứng trước điểm gắn `debug` đã xử lý span thành công. Sự thất thoát sau bước đó nằm ở processor đứng sau, quá trình đẩy batch của exporter, hoặc bị storage backend từ chối lúc index.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 24
+    situation: Trong một sự cố mất dữ liệu truy vết, đội chỉ restart collector và query service; chưa kiểm tra OTLP exporter errors, queue saturation, storage rejects, sampling decisions và query time range nên nguyên nhân vẫn chưa rõ.
+    resolve: 'Áp dụng runbook chẩn đoán mất trace có hệ thống từ nguồn tới đích thay vì restart mù: (1) kiểm tra log/metrics exporter trên ứng dụng (lỗi TLS/DNS/401/413/timeout); (2) kiểm tra `otelcol_receiver_refused_spans`, `otelcol_processor_dropped_spans` / `tail_sampling` và `otelcol_exporter_queue_size` / `send_failed_spans` ở Collector; (3) kiểm tra dung lượng đĩa, mapping error và shard health trên storage; (4) xác minh `service.name`, `time range` UTC và bộ lọc trên Jaeger UI.'
+    knowledge: 'Restart tiến trình Collector hoặc Query không giải quyết được nguyên nhân gốc (như chứng chỉ hết hạn, tràn ổ đĩa storage, mapping conflict hoặc cấu hình sampling sai) mà còn làm xóa mất toàn bộ batch đang đệm trong RAM và reset các bộ đếm metric tự giám sát cần thiết cho việc điều tra.'
+    answer: ''
+    readmeRelated:
+      anchorList: []

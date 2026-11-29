@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan Tempo, Tiếp nhận Trace và Lưu trữ Object Storage"
+    questions:
+      - index: 0
+        question: "Vai trò chính của Grafana Tempo trong observability là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu trữ và truy vấn distributed traces từ các ứng dụng."
+            explanation: "Đúng vì Grafana Tempo là hệ thống backend chuyên lưu trữ khối lượng lớn distributed traces trên object storage và hỗ trợ truy vấn theo trace ID hoặc TraceQL."
+          - id: B
+            answer: "Thu thập metrics hệ điều hành và lưu thành time series."
+            explanation: "Sai vì thu thập và lưu trữ metrics time series là vai trò của Prometheus, Grafana Mimir hoặc các agent như Node Exporter."
+          - id: C
+            answer: "Lập chỉ mục toàn văn log rồi cung cấp LogQL."
+            explanation: "Sai vì tổng hợp log và truy vấn bằng LogQL là chức năng của Grafana Loki, không phải Tempo."
+          - id: D
+            answer: "Phân tích CPU profiles và tạo flame graph cho process."
+            explanation: "Sai vì thu thập và phân tích continuous profiling/flame graph thuộc về Grafana Pyroscope, không phải Tempo."
+        correctAnswerId: A
+      - index: 1
+        question: "Tempo có thể tiếp nhận trace qua những giao thức phổ biến nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "OTLP, Jaeger và Zipkin trace protocols."
+            explanation: "Đúng vì Tempo distributor hỗ trợ các receiver chuẩn tracing gồm OpenTelemetry (OTLP qua gRPC/HTTP), Jaeger và Zipkin (cũng như OpenCensus)."
+          - id: B
+            answer: "SQL, Jaeger và Prometheus exposition."
+            explanation: "Sai vì Tempo không nhận trace qua giao thức SQL hay định dạng Prometheus exposition dùng để scrape metrics."
+          - id: C
+            answer: "Prometheus Remote Write, OTLP và syslog."
+            explanation: "Sai vì Prometheus Remote Write dùng để đẩy metrics và syslog dùng cho log văn bản, không phải giao thức tiếp nhận trace của Tempo."
+          - id: D
+            answer: "Loki Push API, Graphite và StatsD."
+            explanation: "Sai vì Loki Push API dùng cho log, còn Graphite và StatsD dùng cho metrics; cả ba đều không phải giao thức trace của Tempo."
+        correctAnswerId: A
+      - index: 2
+        question: "Collector thường gửi trace tới Tempo bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng Loki push exporter qua HTTP hoặc syslog."
+            explanation: "Sai vì Loki push exporter dùng để gửi log tới Loki, không dùng để xuất trace spans sang Tempo."
+          - id: B
+            answer: "Dùng Zipkin query API để Tempo kéo trace về."
+            explanation: "Sai vì Tempo nhận trace theo mô hình push từ collector hoặc ứng dụng qua các receiver mở sẵn, không chủ động pull qua Zipkin query API."
+          - id: C
+            answer: "Dùng OTLP exporter qua gRPC hoặc HTTP."
+            explanation: "Đúng vì OpenTelemetry Collector hoặc Grafana Alloy thường cấu hình `otlp` (gRPC) hoặc `otlphttp` exporter để đẩy trace tới cổng receiver tương ứng của Tempo distributor."
+          - id: D
+            answer: "Dùng Prometheus remote_write exporter qua HTTP."
+            explanation: "Sai vì `prometheusremotewrite` là cơ chế xuất metrics time series sang Prometheus/Mimir; ngược lại chính metrics-generator của Tempo mới dùng remote write để gửi metric ra."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong triển khai production, vì sao Collector exporter nên có retry và queue?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ dữ liệu tạm khi Tempo hoặc mạng gián đoạn ngắn."
+            explanation: "Đúng vì cấu hình `sending_queue` và `retry_on_failure` giúp Collector đệm batch spans và thử lại có backoff khi Tempo quá tải hoặc mất kết nối thoáng qua, tránh mất trace."
+          - id: B
+            answer: "Giảm số span được instrument trong ứng dụng nguồn."
+            explanation: "Sai vì retry và queue ở exporter chỉ xử lý khả năng chịu lỗi truyền tải, không làm thay đổi số lượng span do SDK ứng dụng phát ra."
+          - id: C
+            answer: "Thay thế retention và compaction ở Tempo backend."
+            explanation: "Sai vì retention và compaction quản lý vòng đời các block trace đã lưu trên object storage của Tempo, hoàn toàn tách biệt với hàng đợi gửi ở Collector."
+          - id: D
+            answer: "Đảm bảo mọi trace luôn được lưu vô thời hạn."
+            explanation: "Sai vì queue của Collector chỉ có dung lượng giới hạn để chống gián đoạn ngắn; nếu Tempo dừng quá lâu làm đầy queue, các span mới vẫn có thể bị drop."
+        correctAnswerId: A
+      - index: 4
+        question: "Tempo dùng backend nào làm nơi lưu trace dài hạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bộ nhớ RAM của distributor và query frontend."
+            explanation: "Sai vì RAM chỉ giữ các dữ liệu tạm trong luồng ingest hoặc cache ngắn hạn, không thể dùng để lưu trữ trace dài hạn và bền vững."
+          - id: B
+            answer: "Object storage như S3, GCS hoặc Azure Blob."
+            explanation: "Đúng vì Tempo được thiết kế theo kiến trúc chi phí thấp chỉ phụ thuộc vào object storage (S3, GCS, Azure Blob Storage) để lưu các trace block dài hạn mà không cần cơ sở dữ liệu index rời."
+          - id: C
+            answer: "Prometheus TSDB trên từng node querier."
+            explanation: "Sai vì Prometheus TSDB dùng để lưu metric time series, còn querier của Tempo là thành phần đọc stateless chứ không lưu trữ trace dài hạn cục bộ."
+          - id: D
+            answer: "Loki index store dùng chung cho mọi log stream."
+            explanation: "Sai vì Loki lưu log và index stream riêng cho hệ thống log, không phải backend lưu trữ block trace của Tempo."
+        correctAnswerId: B
+      - index: 5
+        question: "Local filesystem backend của Tempo phù hợp nhất với tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia sẻ dữ liệu giữa nhiều tenant qua nhiều cluster."
+            explanation: "Sai vì local filesystem gắn chặt với một node đơn lẻ nên không thể chia sẻ dữ liệu tập trung giữa nhiều pod hay nhiều cluster."
+          - id: B
+            answer: "Thay object storage cho hệ thống có retention dài."
+            explanation: "Sai vì lưu lượng trace lớn với retention dài cần khả năng mở rộng và độ bền cao của object storage thay vì ổ đĩa cục bộ dễ đầy và khó sao lưu."
+          - id: C
+            answer: "Lưu trữ production đa vùng với khả năng mở rộng cao."
+            explanation: "Sai vì môi trường production phân tán hoặc đa vùng đòi hỏi shared object storage (S3/GCS/Azure Blob) để nhiều thành phần Tempo đọc ghi đồng nhất."
+          - id: D
+            answer: "Phát triển và kiểm thử trên môi trường đơn giản."
+            explanation: "Đúng vì backend `local` giúp chạy Tempo nhanh ở chế độ đơn tiến trình (monolithic) trên máy dev hoặc sandbox thử nghiệm mà không cần dựng S3 hay MinIO."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Kiến trúc Tempo, Write/Read Path, Compaction và Parquet"
+    questions:
+      - index: 0
+        question: "Trong Tempo 3 microservices mode, write path cơ bản đi theo luồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Distributor, querier, query frontend rồi object storage."
+            explanation: "Sai vì `query frontend` và `querier` thuộc đường đọc (read path) phục vụ truy vấn, không nằm trên đường ghi block xuống object storage."
+          - id: B
+            answer: "Query frontend, Kafka, live-store rồi distributor."
+            explanation: "Sai vì trình tự này đảo ngược kiến trúc: distributor là cổng nhận dữ liệu đầu vào trước khi ghi vào Kafka, còn query frontend nằm ở tầng truy vấn."
+          - id: C
+            answer: "Distributor, Kafka, block-builder rồi object storage."
+            explanation: "Đúng vì trong kiến trúc Tempo 3 (stateless ingester với Kafka), distributor nhận spans và đẩy vào Kafka, sau đó block-builder tiêu thụ từ Kafka để đóng gói thành block và ghi lên object storage."
+          - id: D
+            answer: "Block-builder, distributor, querier rồi live-store."
+            explanation: "Sai vì block-builder tiêu thụ dữ liệu từ Kafka sau distributor chứ không đứng trước distributor, và cũng không chuyển tiếp qua querier."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong Tempo monolithic mode, distributor chuyển trace mới tới đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đẩy tới backend worker để compaction ngay lập tức."
+            explanation: "Sai vì backend worker chỉ chạy compaction trên các block đã được tạo và ghi lên storage, không nhận trực tiếp từng trace đang ingest."
+          - id: B
+            answer: "Ghi vào Kafka rồi chờ block-builder xử lý."
+            explanation: "Sai vì luồng dùng Kafka và block-builder thuộc kiến trúc phân tán Tempo 3 microservices, không dùng trong monolithic mode mặc định."
+          - id: C
+            answer: "Đẩy trực tiếp tới live-store trong cùng tiến trình."
+            explanation: "Đúng vì khi chạy monolithic (single-binary), toàn bộ thành phần nằm chung một tiến trình nên distributor chuyển thẳng spans mới nhận vào live-store nội bộ."
+          - id: D
+            answer: "Gửi trace sang query frontend để lập chỉ mục."
+            explanation: "Sai vì query frontend chỉ xử lý điều phối truy vấn đọc từ Grafana/client, không tham gia nhận dữ liệu trên đường ghi."
+        correctAnswerId: C
+      - index: 2
+        question: "Live-store trong kiến trúc Tempo phục vụ loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trace gần đây chưa được đọc từ block lưu dài hạn."
+            explanation: "Đúng vì live-store (hoặc dữ liệu live trên bộ nhớ/WAL trước khi thành block hoàn chỉnh) phục vụ các truy vấn nhắm tới những trace mới vừa phát sinh và chưa kịp flush hoặc đọc từ object storage."
+          - id: B
+            answer: "Metric RED đã được remote-write sang Prometheus."
+            explanation: "Sai vì các metric RED sau khi remote-write được lưu trữ và truy vấn bên phía Prometheus hoặc Mimir, không nằm trong live-store của Tempo."
+          - id: C
+            answer: "Metadata tenant và cấu hình runtime overrides."
+            explanation: "Sai vì cấu hình runtime overrides được nạp từ file cấu hình hoặc ConfigMap động, không phải dữ liệu phục vụ bởi live-store."
+          - id: D
+            answer: "Trace lịch sử đã hết retention trong object storage."
+            explanation: "Sai vì trace đã quá hạn retention sẽ bị xóa hẳn khỏi hệ thống bởi tiến trình retention/compaction, không chuyển sang live-store."
+        correctAnswerId: A
+      - index: 3
+        question: "Query frontend trong Tempo có nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận span ingest, kiểm tra giới hạn và ghi vào Kafka."
+            explanation: "Sai vì tiếp nhận span ingest, kiểm tra limit theo tenant và đẩy vào đường ghi là nhiệm vụ của distributor."
+          - id: B
+            answer: "Nhận truy vấn, chia nhỏ công việc và hợp nhất kết quả."
+            explanation: "Đúng vì query frontend đóng vai trò cổng tiếp nhận truy vấn TraceQL/trace ID, phân tách truy vấn theo khoảng thời gian hoặc block thành các job cho querier thực thi song song rồi gộp kết quả trả về."
+          - id: C
+            answer: "Tạo Parquet block rồi tải dữ liệu lên object storage."
+            explanation: "Sai vì việc gom trace thành Parquet block và đẩy lên object storage do block-builder hoặc ingester đảm nhiệm."
+          - id: D
+            answer: "Xóa block hết hạn và cập nhật chính sách tenant."
+            explanation: "Sai vì xóa block hết hạn là công việc của backend scheduler/worker (compactor), không phải query frontend."
+        correctAnswerId: B
+      - index: 4
+        question: "Querier lấy dữ liệu từ đâu để trả kết quả truy vấn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ Alloy local cache và file positions trên node."
+            explanation: "Sai vì Grafana Alloy là agent thu thập telemetry chạy ở biên (và file positions dùng khi đọc log), Tempo querier không đọc cache nội bộ của Alloy."
+          - id: B
+            answer: "Chỉ từ Kafka vì object storage không thể được truy vấn."
+            explanation: "Sai vì Tempo querier đọc trực tiếp các block Parquet và bloom filter trên object storage; Kafka chỉ dùng làm buffer cho đường ghi."
+          - id: C
+            answer: "Chỉ từ Prometheus vì Tempo không giữ trace gốc."
+            explanation: "Sai vì Tempo lưu đầy đủ dữ liệu trace gốc trong các block trên object storage, còn Prometheus chỉ lưu metrics."
+          - id: D
+            answer: "Live-store cho dữ liệu mới và object storage cho dữ liệu lịch sử."
+            explanation: "Đúng vì để trả về kết quả đầy đủ theo dải thời gian truy vấn, querier phải hợp nhất trace mới nhất từ live-store và trace đã đóng block từ object storage."
+        correctAnswerId: D
+      - index: 5
+        question: "Backend scheduler và worker đảm nhiệm nhóm công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Compaction, retention và duy trì blocklist."
+            explanation: "Đúng vì trong kiến trúc backend xử lý bất đồng bộ của Tempo, scheduler và worker điều phối thực thi gộp block (compaction), xóa block hết hạn (retention) và cập nhật danh sách block (blocklist)."
+          - id: B
+            answer: "Instrument ứng dụng, tạo span và truyền context."
+            explanation: "Sai vì instrument và truyền trace context diễn ra trong code/SDK OpenTelemetry tại từng ứng dụng, không phải ở backend Tempo."
+          - id: C
+            answer: "Xử lý log multiline và tạo Loki stream labels."
+            explanation: "Sai vì ghép log multiline và gắn stream labels thuộc hệ thống thu thập log như Alloy/Promtail và Loki."
+          - id: D
+            answer: "Scrape exporter, relabel target và gửi metrics."
+            explanation: "Sai vì scrape và relabel target là cơ chế thu thập metric của Prometheus hoặc Alloy, không phải tác vụ backend của Tempo."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong Tempo hiện đại, backend scheduler có đặc điểm vận hành nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi worker phải chạy một scheduler riêng biệt."
+            explanation: "Sai vì nếu mỗi worker đều chạy scheduler độc lập không điều phối sẽ dễ sinh xung đột tranh chấp job compaction trên cùng các block."
+          - id: B
+            answer: "Chạy stateless và tự nhận job không cần điều phối."
+            explanation: "Sai vì backend worker mới là thành phần nhận job từ scheduler, còn scheduler đóng vai trò điểm điều phối tập trung tránh chạy trùng job."
+          - id: C
+            answer: "Chạy một instance điều phối các job backend."
+            explanation: "Đúng vì thiết kế Tempo hiện đại tách riêng backend scheduler chạy một instance duy nhất (singleton) để lập lịch, chia việc và tránh đụng độ giữa nhiều backend worker."
+          - id: D
+            answer: "Chỉ hoạt động khi Grafana query một trace ID."
+            explanation: "Sai vì backend scheduler chạy nền theo chu kỳ để bảo trì block trên object storage, hoàn toàn độc lập với truy vấn trace ID từ Grafana."
+        correctAnswerId: C
+      - index: 7
+        question: "Backend workers được mở rộng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số query frontend để chạy compaction."
+            explanation: "Sai vì query frontend chỉ phục vụ đường đọc (read path), không thực thi các tác vụ compaction nền."
+          - id: B
+            answer: "Tăng số scheduler để chia sẻ cùng một work cache."
+            explanation: "Sai vì backend scheduler được thiết kế chạy một instance điều phối chính; tăng thêm worker mới giúp tăng năng lực xử lý."
+          - id: C
+            answer: "Thêm worker để xử lý nhiều job backend song song."
+            explanation: "Đúng vì các backend worker có thể scale ngang (tăng số replica) để lấy nhiều job compaction/retention từ scheduler và xử lý đồng thời."
+          - id: D
+            answer: "Tạo một object storage bucket riêng cho mỗi worker."
+            explanation: "Sai vì tất cả worker cùng đọc ghi vào chung object storage bucket của cụm Tempo để xử lý các block của toàn hệ thống."
+        correctAnswerId: C
+      - index: 8
+        question: "Compaction giúp cải thiện hệ thống Tempo chủ yếu ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển trace thành metric trước khi lưu object storage."
+            explanation: "Sai vì chuyển trace thành metric là chức năng của `metrics-generator` trên luồng ingest, không phải tác dụng của compaction."
+          - id: B
+            answer: "Xóa index để giảm thời gian truy vấn theo trace ID."
+            explanation: "Sai vì compaction giữ và hợp nhất cả dữ liệu lẫn metadata/bloom filter giúp tra cứu chính xác hơn chứ không xóa index để đọc nhanh."
+          - id: C
+            answer: "Chia block lớn thành nhiều block nhỏ để tăng song song."
+            explanation: "Sai vì quá nhiều block nhỏ sẽ làm phình blocklist và tăng số lệnh GET/LIST lên object storage; compaction làm điều ngược lại."
+          - id: D
+            answer: "Gộp block nhỏ để querier phải quét ít block hơn."
+            explanation: "Đúng vì compaction hợp nhất nhiều block nhỏ thành các block lớn tối ưu hơn, nhờ đó giảm số lượng object cần quét, giảm độ trễ đọc và tiết kiệm chi phí request object storage."
+        correctAnswerId: D
+      - index: 9
+        question: "Retention trong Tempo có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ block lâu hơn khi có nhiều query cùng lúc."
+            explanation: "Sai vì thời gian lưu trữ dữ liệu được cấu hình cố định theo chính sách retention, không tự kéo dài theo lượng truy vấn đồng thời."
+          - id: B
+            answer: "Giảm sampling rate khi storage sắp đầy."
+            explanation: "Sai vì Tempo không điều khiển sampling rate ở ứng dụng hay collector dựa trên dung lượng lưu trữ."
+          - id: C
+            answer: "Xóa block đã vượt quá thời hạn lưu cấu hình."
+            explanation: "Đúng vì cơ chế retention (`block_retention` toàn cục hoặc theo từng tenant) đánh dấu và dọn sạch các block trace cũ quá hạn khỏi object storage để kiểm soát dung lượng và chi phí."
+          - id: D
+            answer: "Chuyển block cũ sang live-store để truy cập nhanh."
+            explanation: "Sai vì live-store chỉ giữ dữ liệu rất mới trước khi thành block lâu dài, không chứa các block lịch sử cũ."
+        correctAnswerId: C
+      - index: 10
+        question: "Để các span từ nhiều service Java thuộc cùng distributed trace, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi span của các service vào cùng bucket lưu trữ."
+            explanation: "Sai vì chỉ gửi vào cùng bucket nhưng thiếu chung `trace_id` và `parent_span_id` thì các span vẫn rời rạc thành từng trace độc lập."
+          - id: B
+            answer: "Truyền trace context qua từng lời gọi liên service."
+            explanation: "Đúng vì các service phải truyền (propagate) trace context (ví dụ header W3C `traceparent`) qua HTTP, gRPC hoặc message queue để mọi span con kế thừa cùng `trace_id` và liên kết đúng `parent_span_id`."
+          - id: C
+            answer: "Đặt cùng service.name cho mọi ứng dụng trong hệ thống."
+            explanation: "Sai vì đặt trùng `service.name` làm mất khả năng phân biệt từng microservice trong trace và service graph, chứ không nối được quan hệ cha-con giữa các span."
+          - id: D
+            answer: "Đồng bộ đồng hồ các host trước mỗi lần gọi HTTP."
+            explanation: "Sai vì đồng bộ NTP giúp biểu đồ timeline hiển thị thời gian chính xác hơn nhưng không liên kết các span thành cùng một trace ID."
+        correctAnswerId: B
+      - index: 11
+        question: "Trace block mặc định của Tempo sử dụng định dạng lưu trữ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Apache Parquet, định dạng dữ liệu lưu trữ theo cột."
+            explanation: "Đúng vì Tempo lưu trace block theo định dạng cột Apache Parquet (`vParquet`), giúp nén hiệu quả và chỉ cần đọc đúng các cột thuộc tính cần thiết khi thực thi truy vấn TraceQL."
+          - id: B
+            answer: "Prometheus TSDB, định dạng chunk theo thời gian."
+            explanation: "Sai vì Prometheus TSDB tối ưu cho chuỗi số liệu time series, không phải định dạng block trace mặc định của Tempo."
+          - id: C
+            answer: "Loki chunk, dữ liệu log nén theo stream labels."
+            explanation: "Sai vì Loki chunk là định dạng lưu trữ dòng log của Grafana Loki, không dùng cho trace trong Tempo."
+          - id: D
+            answer: "JSON Lines, định dạng văn bản cho từng bản ghi."
+            explanation: "Sai vì JSON Lines không có khả năng nén cột và predicate pushdown hiệu quả như Parquet cho truy vấn phân tán quy mô lớn."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Truy vấn và Phân tích Trace với TraceQL"
+    questions:
+      - index: 0
+        question: "TraceQL được thiết kế chủ yếu để truy vấn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Metric samples theo label và khoảng scrape."
+            explanation: "Sai vì truy vấn metric samples theo label là mục đích của PromQL, không phải TraceQL."
+          - id: B
+            answer: "Span và trace theo thuộc tính, thời gian và cấu trúc."
+            explanation: "Đúng vì TraceQL là ngôn ngữ truy vấn chuyên dụng của Tempo cho phép lọc và tìm kiếm spans/traces dựa trên resource/span attributes, duration, status và mối quan hệ cấu trúc giữa các span."
+          - id: C
+            answer: "Log lines theo chuỗi, regex và parser stages."
+            explanation: "Sai vì truy vấn dòng log với parser pipeline là chức năng của LogQL trong Grafana Loki."
+          - id: D
+            answer: "CPU samples theo stack frame và process name."
+            explanation: "Sai vì dữ liệu profiling theo stack frame được truy vấn trong các công cụ profiling như Pyroscope, không phải đối tượng chính của TraceQL."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong TraceQL, resource attribute khác span attribute ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resource mô tả thực thể phát sinh span; span mô tả thao tác."
+            explanation: "Đúng vì theo mô hình OpenTelemetry và TraceQL (`resource.*` vs `span.*`), resource attribute mô tả môi trường/dịch vụ sinh ra telemetry (như `service.name`, `k8s.pod.name`), còn span attribute mô tả chi tiết của từng tác vụ (như `http.status_code`, `db.statement`)."
+          - id: B
+            answer: "Resource chỉ dùng cho logs; span chỉ dùng cho metrics."
+            explanation: "Sai vì cả resource attribute và span attribute đều là thành phần chuẩn của dữ liệu trace trong OpenTelemetry và TraceQL."
+          - id: C
+            answer: "Resource chỉ chứa duration; span chỉ chứa service name."
+            explanation: "Sai vì ngược lại, `service.name` thuộc resource attribute, còn `duration` là trường nội tại (intrinsic) gắn với từng span hoặc trace."
+          - id: D
+            answer: "Resource là thuộc tính của trace storage; span của Grafana."
+            explanation: "Sai vì cả hai đều là thuộc tính dữ liệu bên trong trace được ứng dụng hoặc collector gắn vào span trước khi lưu vào Tempo."
+        correctAnswerId: A
+      - index: 2
+        question: "TraceQL có thể chọn trace dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thuộc tính span, thời lượng và quan hệ giữa các span."
+            explanation: "Đúng vì TraceQL hỗ trợ kết hợp biểu thức lọc thuộc tính (`span.*`, `resource.*`), điều kiện thời lượng (`duration > 500ms`) và toán tử cấu trúc (`>>`, `>`, `~`) để chọn đúng trace cần tìm."
+          - id: B
+            answer: "Tên tenant và kích thước của từng Parquet block."
+            explanation: "Sai vì kích thước file Parquet block là thông tin vật lý nội bộ của storage, không phải tiêu chí lọc nghiệp vụ của ngôn ngữ TraceQL."
+          - id: C
+            answer: "Trạng thái exporter và số lần retry OTLP trong collector."
+            explanation: "Sai vì thông số exporter và retry nằm trong internal metrics của Collector, không lưu trong dữ liệu span để TraceQL lọc."
+          - id: D
+            answer: "Trace ID và tên bucket lưu trữ block tương ứng."
+            explanation: "Sai vì truy vấn theo Trace ID dùng API tra cứu trực tiếp và TraceQL không chọn trace theo tên S3/GCS bucket vật lý."
+        correctAnswerId: A
+      - index: 3
+        question: "TraceQL structural query hữu ích nhất khi muốn làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tìm metric series có cùng bộ label giữa hai service."
+            explanation: "Sai vì đối chiếu nhãn giữa hai metric series là bài toán của PromQL (vector matching), không phải structural query trên trace."
+          - id: B
+            answer: "Tìm quan hệ parent-child giữa các span trong một trace."
+            explanation: "Đúng vì structural query trong TraceQL sử dụng các toán tử như cha-con trực tiếp (`>`) hoặc tổ tiên-hậu duệ (`>>`) để tìm các trace có luồng gọi cụ thể giữa các span hoặc service."
+          - id: C
+            answer: "Tìm log line có cùng timestamp trong nhiều tenant."
+            explanation: "Sai vì TraceQL truy vấn dữ liệu trace trong một phạm vi tenant nhất định, không tìm dòng log ngang qua nhiều tenant."
+          - id: D
+            answer: "Tìm block object storage có cùng thời điểm compaction."
+            explanation: "Sai vì structural query làm việc trên cây phân cấp span bên trong trace, không truy vấn metadata thời điểm compaction của block."
+        correctAnswerId: B
+      - index: 4
+        question: "Tìm trace theo Trace ID khác TraceQL search tổng quát thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tìm tenant dựa trên header của truy vấn Grafana."
+            explanation: "Sai vì xác định tenant qua header `X-Scope-OrgID` áp dụng cho mọi loại request tới Tempo khi bật multi-tenancy, không phải điểm phân biệt hai cách tìm trace."
+          - id: B
+            answer: "Tìm nhiều trace dựa trên điều kiện span và cấu trúc."
+            explanation: "Sai vì đây là mô tả của TraceQL search tổng quát (quét và lọc nhiều trace thỏa điều kiện), không phải hành vi của tra cứu theo Trace ID."
+          - id: C
+            answer: "Tra cứu trực tiếp một trace đã biết định danh."
+            explanation: "Đúng vì khi đã biết chính xác Trace ID (ví dụ lấy từ log ứng dụng qua exemplar), Tempo dùng bloom filter và chỉ mục block để lấy thẳng duy nhất trace đó nhanh hơn nhiều so với chạy TraceQL search quét rộng."
+          - id: D
+            answer: "Tổng hợp request rate từ tất cả span đã ingest."
+            explanation: "Sai vì tổng hợp request rate từ span là chức năng của TraceQL metrics hoặc metrics-generator, không phải tìm kiếm theo Trace ID."
+        correctAnswerId: C
+      - index: 5
+        question: "TraceQL metrics cho phép thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo service graph mà không cần quan hệ giữa các span."
+            explanation: "Sai vì service graph luôn cần thông tin quan hệ gọi nhau (parent-child) giữa các service trong trace."
+          - id: B
+            answer: "Thay thế object storage bằng metric backend."
+            explanation: "Sai vì TraceQL metrics vẫn đọc dữ liệu trace đang lưu trên Tempo (object storage và live-store) để tính toán tại thời điểm truy vấn."
+          - id: C
+            answer: "Ghi mọi trace thành time series lâu dài trong Prometheus."
+            explanation: "Sai vì TraceQL metrics tính toán động theo yêu cầu truy vấn từ dữ liệu trace; việc sinh trước time series và remote-write sang Prometheus là vai trò của metrics-generator."
+          - id: D
+            answer: "Tính toán metric trực tiếp từ trace data bằng truy vấn."
+            explanation: "Đúng vì TraceQL metrics hỗ trợ các hàm tổng hợp (như `rate()`, `count_over_time()`, `quantile_over_time()`) trên tập kết quả TraceQL để dựng biểu đồ RED metrics trực tiếp từ dữ liệu trace."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Metrics-Generator, Span Metrics và Service Graph"
+    questions:
+      - index: 0
+        question: "Metrics-generator của Tempo là thành phần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thành phần tùy chọn tạo metrics từ các span được ingest."
+            explanation: "Đúng vì `metrics-generator` là thành phần tùy chọn trong Tempo nhận luồng spans đang ingest để sinh ra span metrics, service graph metrics hoặc local blocks rồi đẩy sang metric backend qua Prometheus remote write."
+          - id: B
+            answer: "Thành phần bắt buộc nhận mọi trace trước distributor."
+            explanation: "Sai vì distributor luôn là điểm nhận trace đầu tiên và `metrics-generator` chỉ là thành phần tùy chọn đứng sau luồng ingest."
+          - id: C
+            answer: "Thành phần lưu Parquet block và phục vụ TraceQL query."
+            explanation: "Sai vì việc ghi Parquet block thuộc block-builder/ingester và phục vụ TraceQL query do querier/query-frontend đảm nhiệm."
+          - id: D
+            answer: "Thành phần xác thực tenant và kiểm tra quyền đọc."
+            explanation: "Sai vì Tempo không dùng `metrics-generator` để xác thực tenant; việc xác thực và kiểm tra header thường nằm ở reverse proxy/gateway phía trước."
+        correctAnswerId: A
+      - index: 1
+        question: "Span metrics processor thường tạo nhóm metric nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request count, duration và kích thước span đã ingest."
+            explanation: "Đúng vì bộ xử lý `span-metrics` trong `metrics-generator` tính toán các metric RED chuẩn gồm số lượng gọi (`calls`), histogram độ trễ (`duration`) theo từng service/operation/status và tùy chọn kích thước span."
+          - id: B
+            answer: "Trace ID count, tenant count và số block đã compaction."
+            explanation: "Sai vì các thông số về số block compaction là internal metrics vận hành của bản thân tiến trình Tempo, không phải span metrics từ dữ liệu ứng dụng."
+          - id: C
+            answer: "CPU utilization, memory usage và disk I/O của host."
+            explanation: "Sai vì tài nguyên hạ tầng host do các agent hệ thống như Node Exporter thu thập, không được tính từ nội dung span."
+          - id: D
+            answer: "Log volume, số label và thời gian ingest."
+            explanation: "Sai vì lưu lượng log và số label stream là số liệu của hệ thống log như Loki, không phải đầu ra của span metrics processor."
+        correctAnswerId: A
+      - index: 2
+        question: "Span metrics có thể tăng cardinality vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi trace ID bị tự động biến thành một label bắt buộc."
+            explanation: "Sai vì `trace_id` có độ phân giải vô hạn nên không bao giờ được gắn mặc định làm label trong span metrics (chỉ xuất hiện dưới dạng exemplar nếu bật)."
+          - id: B
+            answer: "Mỗi querier replica tạo một metric series cho mỗi query."
+            explanation: "Sai vì span metrics được tạo lúc ingest bởi `metrics-generator` chứ không phát sinh theo từng truy vấn trên querier."
+          - id: C
+            answer: "Mỗi tổ hợp dimension được bật có thể tạo series riêng."
+            explanation: "Đúng vì khi cấu hình thêm nhiều `dimensions` từ span/resource attributes (ví dụ URL path có tham số động hoặc user ID), tích Đề-các của các giá trị label sẽ làm số lượng time series bùng nổ."
+          - id: D
+            answer: "Mỗi block Parquet luôn tạo đúng một metric series."
+            explanation: "Sai vì span metrics được tổng hợp từ thuộc tính của spans thành time series liên tục, không gắn theo từng file block Parquet."
+        correctAnswerId: C
+      - index: 3
+        question: "Service graph được xây dựng từ tín hiệu nào trong trace?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên bucket và block ID trong object storage."
+            explanation: "Sai vì tên bucket và block ID là thông tin lưu trữ vật lý, không chứa thông tin phụ thuộc giữa các microservice."
+          - id: B
+            answer: "Metric labels của Prometheus và Loki stream."
+            explanation: "Sai vì bản đồ phụ thuộc service graph được suy ra từ cấu trúc trace trước rồi mới xuất thành các metric `traces_service_graph_*` vào Prometheus."
+          - id: C
+            answer: "Các lần retry của OTLP exporter trong Collector."
+            explanation: "Sai vì số lần retry chỉ phản ánh trạng thái mạng giữa Collector và Tempo, không thể hiện luồng gọi giữa các ứng dụng."
+          - id: D
+            answer: "Quan hệ parent-child giữa span của các service."
+            explanation: "Đúng vì bộ xử lý `service-graphs` ghép cặp span cha (client/producer) và span con (server/consumer) có cùng trace để xác định cạnh kết nối `client -> server` cùng tỷ lệ lỗi và độ trễ."
+        correctAnswerId: D
+      - index: 4
+        question: "Để hiển thị Service Graph trong Grafana, cần kết nối thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tempo data source với Grafana dashboard JSON archive."
+            explanation: "Sai vì dashboard JSON archive chỉ là định nghĩa giao diện bảng điều khiển, không cung cấp nguồn dữ liệu metrics cho Service Graph."
+          - id: B
+            answer: "Loki data source với object storage bucket Tempo."
+            explanation: "Sai vì Loki data source phục vụ truy vấn log và cũng không kết nối trực tiếp vào bucket của Tempo để dựng service graph."
+          - id: C
+            answer: "Pyroscope data source với Prometheus remote write."
+            explanation: "Sai vì Pyroscope là hệ thống continuous profiling, không liên quan đến dữ liệu service graph của Tempo."
+          - id: D
+            answer: "Metrics backend Prometheus với Tempo data source."
+            explanation: "Đúng vì `metrics-generator` đẩy các metric service graph sang Prometheus/Mimir, và trong cấu hình Tempo data source trên Grafana cần liên kết mục Service Graph tới Prometheus data source đó để truy vấn hiển thị."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi trace bị sample bỏ trước khi đến Tempo, metrics-generator sẽ thấy gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ các span lỗi do Tempo tự áp dụng tail sampling."
+            explanation: "Sai vì Tempo không tự thực hiện tail sampling để loại bỏ dữ liệu; quá trình sampling xảy ra ở SDK hoặc Collector trước khi gửi vào Tempo."
+          - id: B
+            answer: "Chỉ các span còn lại sau sampling ở collector."
+            explanation: "Đúng vì `metrics-generator` chỉ xử lý những spans thực sự được ingest vào Tempo; những trace đã bị drop bởi head hoặc tail sampling trước đó sẽ không được tính vào metric."
+          - id: C
+            answer: "Không span nào vì sampling chỉ áp dụng ở query time."
+            explanation: "Sai vì sampling làm giảm lưu lượng ingest nên diễn ra ở tầng SDK hoặc Collector trước khi lưu, không phải lúc truy vấn."
+          - id: D
+            answer: "Toàn bộ request gốc vì Tempo tái tạo span đã bị bỏ."
+            explanation: "Sai vì Tempo không thể khôi phục hay suy đoán lại các spans đã bị loại bỏ trước khi truyền tới hệ thống."
+        correctAnswerId: B
+      - index: 6
+        question: "Nếu cần metrics phản ánh traffic trước sampling, nên cân nhắc đặt generator ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong Tempo sau khi chỉ các trace đã sample được ingest."
+            explanation: "Sai vì lúc dữ liệu vào tới Tempo thì các trace không được chọn đã bị loại bỏ ở bước sampling trước đó, khiến metric bị thiếu hụt lưu lượng thực tế."
+          - id: B
+            answer: "Trong Grafana sau khi người dùng mở service graph."
+            explanation: "Sai vì Grafana chỉ là tầng truy vấn hiển thị dữ liệu đã có sẵn, không thể tái tạo số liệu của các request chưa từng gửi tới backend."
+          - id: C
+            answer: "Trong object storage khi compactor gộp các block."
+            explanation: "Sai vì compactor chỉ xử lý lại các trace block đã lưu sau sampling nên vẫn thiếu các request bị loại."
+          - id: D
+            answer: "Trong collector pipeline trước bước sampling loại span."
+            explanation: "Đúng vì đặt connector/processor sinh span metrics (như `spanmetrics` hoặc `servicegraph` connector) ngay trong OpenTelemetry Collector/Alloy trước tầng tail sampling cho phép đo đạc đầy đủ 100% lưu lượng traffic."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Multi-tenancy, Hiệu năng, Chi phí và Chẩn đoán Tempo"
+    questions:
+      - index: 0
+        question: "Tempo bật multi-tenancy nhận tenant ID qua cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Query parameter trace_id trên mọi request."
+            explanation: "Sai vì `trace_id` là mã định danh duy nhất của một trace cần tra cứu, không phải định danh tổ chức/tenant."
+          - id: B
+            answer: "Label service.name trong mỗi span resource."
+            explanation: "Sai vì `service.name` chỉ phân biệt tên ứng dụng/dịch vụ trong telemetry, Tempo không dùng thuộc tính này để phân tách tenant lưu trữ."
+          - id: C
+            answer: "Tên bucket S3 gắn với endpoint OTLP."
+            explanation: "Sai vì Tempo dùng chung bucket object storage rồi chia thư mục/prefix theo tenant ID chứ không phân tách qua tên bucket trên endpoint OTLP."
+          - id: D
+            answer: "Header X-Scope-OrgID trên request."
+            explanation: "Đúng vì tương tự Loki và Mimir, khi bật multi-tenancy, Tempo đọc giá trị tenant ID từ HTTP/gRPC metadata header `X-Scope-OrgID` ở cả đường ghi và đường đọc."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi bật multitenancy_enabled, yêu cầu nào được áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ Grafana cần tenant; collector không cần gửi."
+            explanation: "Sai vì nếu collector không gửi header tenant khi đẩy dữ liệu, distributor của Tempo sẽ từ chối request ingest."
+          - id: B
+            answer: "Tempo tự suy ra tenant từ service.name trong span."
+            explanation: "Sai vì Tempo yêu cầu tenant được truyền tường minh qua header xác định thay vì tự suy luận từ `service.name`."
+          - id: C
+            answer: "Các request phải cung cấp X-Scope-OrgID hợp lệ."
+            explanation: "Đúng vì khi `multitenancy_enabled: true`, mọi request ghi (từ Collector/Alloy) và đọc (từ Grafana/API) bắt buộc phải đính kèm header `X-Scope-OrgID` hợp lệ để Tempo định tuyến và cô lập dữ liệu."
+          - id: D
+            answer: "Chỉ write request cần tenant; query có thể bỏ qua."
+            explanation: "Sai vì truy vấn đọc cũng bắt buộc phải chỉ định đúng `X-Scope-OrgID` thì querier mới biết cần tìm trong không gian dữ liệu của tenant nào."
+        correctAnswerId: C
+      - index: 2
+        question: "Để tenant isolation hoạt động trên cả ingest và query, cần cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn tenant tag hiển thị trên dashboard Grafana."
+            explanation: "Sai vì tag hiển thị trên dashboard chỉ có tác dụng phân loại giao diện ở Grafana, không gửi ngữ cảnh tenant xuống API của Tempo."
+          - id: B
+            answer: "Cùng tenant context trên exporter và Tempo data source."
+            explanation: "Đúng vì Collector/Alloy exporter phải gửi header `X-Scope-OrgID` khớp với giá trị `X-Scope-OrgID` được cấu hình trong custom HTTP headers của Tempo data source trên Grafana."
+          - id: C
+            answer: "Cấu hình tenant trong object storage bucket policy."
+            explanation: "Sai vì bucket policy chỉ kiểm soát quyền truy cập IAM của dịch vụ Tempo tới object storage, không định nghĩa hay truyền tải tenant ID từ ứng dụng đến người dùng Grafana."
+          - id: D
+            answer: "Thêm tenant ID trực tiếp vào span name ở ứng dụng."
+            explanation: "Sai vì sửa tên span không kích hoạt cơ chế cách ly tenant ở distributor hay querier của Tempo."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao không nên tin tenant header do client không xác thực tự chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Header được mã hóa tự động bởi OTLP nên không thể giả."
+            explanation: "Sai vì `X-Scope-OrgID` là một header/metadata văn bản bình thường mà client có thể tự đặt bất kỳ giá trị nào nếu không có tầng proxy xác thực."
+          - id: B
+            answer: "Header chỉ quyết định compression nên không ảnh hưởng cách ly."
+            explanation: "Sai vì `X-Scope-OrgID` quyết định trực tiếp phạm vi dữ liệu tenant được ghi và đọc, không liên quan đến thuật toán nén."
+          - id: C
+            answer: "Client có thể giả tenant và ghi hoặc đọc sai phạm vi."
+            explanation: "Đúng vì bản thân Tempo không xác thực danh tính người gửi; nếu tin tưởng mù quáng header từ client chưa xác thực, kẻ dùng xấu có thể đổi `X-Scope-OrgID` để đọc trộm hoặc bơm dữ liệu vào tenant khác."
+          - id: D
+            answer: "Tempo luôn bỏ qua tenant header từ request bên ngoài."
+            explanation: "Sai vì khi bật multi-tenancy, Tempo trực tiếp sử dụng giá trị header `X-Scope-OrgID` nhận được, do đó cần gateway xác thực và ghi đè/ép đúng tenant phía trước."
+        correctAnswerId: C
+      - index: 4
+        question: "Per-tenant overrides trong Tempo thường dùng để điều chỉnh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Port listener, TLS certificate và tên process hệ điều hành."
+            explanation: "Sai vì cổng lắng nghe và chứng chỉ TLS là cấu hình cấp server/tiến trình chung của Tempo, không đặt theo từng tenant."
+          - id: B
+            answer: "Giới hạn ingest, retention và cấu hình metrics-generator."
+            explanation: "Đúng vì cấu hình `overrides` (và `per_tenant_overrides`) cho phép tùy chỉnh riêng cho từng tenant các ngưỡng như `ingestion_rate_limit_bytes`, `max_traces_per_user`, `block_retention` và danh sách processor của `metrics-generator`."
+          - id: C
+            answer: "Sampling SDK, log level và số thread của ứng dụng."
+            explanation: "Sai vì cấu hình SDK hoặc số thread thuộc về mã nguồn và môi trường chạy của từng ứng dụng nguồn, Tempo overrides không điều khiển được chúng."
+          - id: D
+            answer: "Màu dashboard, tên datasource và biến Grafana."
+            explanation: "Sai vì giao diện và biến dashboard do Grafana quản lý, không nằm trong file overrides của Tempo."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi ingest bị rate limited, nên kiểm tra thông số nào trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Query timeout, blocklist polling và số dashboard panel."
+            explanation: "Sai vì các thông số này liên quan đến đường đọc (query path) và chu kỳ đồng bộ danh sách block, không gây ra lỗi rate limit khi ingest spans."
+          - id: B
+            answer: "TraceQL syntax, Grafana folder và Prometheus scrape interval."
+            explanation: "Sai vì cú pháp TraceQL, thư mục Grafana và chu kỳ scrape của Prometheus không tác động tới hạn mức tiếp nhận trace của distributor."
+          - id: C
+            answer: "Object storage lifecycle và số lượng tenant trong header."
+            explanation: "Sai vì lifecycle của object storage xử lý vòng đời file cũ trên S3/GCS, không gây rate limit tức thời tại tầng ingest."
+          - id: D
+            answer: "Rate limit, burst allowance và kích thước trace tối đa."
+            explanation: "Đúng vì distributor áp đặt các giới hạn bảo vệ như `ingestion_rate_limit_bytes`, `ingestion_burst_size_bytes`, `max_bytes_per_trace` hoặc `max_traces_per_user`; vượt các ngưỡng này sẽ dẫn tới từ chối hoặc rate limit."
+        correctAnswerId: D
+      - index: 6
+        question: "Object storage cost của Tempo thường chịu ảnh hưởng bởi yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số service name được gắn vào resource attributes."
+            explanation: "Sai vì số lượng `service.name` chỉ là một chuỗi thuộc tính nhỏ trong Parquet, không quyết định chính dung lượng lưu trữ hay chi phí API object storage."
+          - id: B
+            answer: "Số dashboard Grafana và số lần người dùng refresh."
+            explanation: "Sai vì tần suất refresh dashboard chỉ tác động gián tiếp nếu sinh nhiều query không qua cache, không phải yếu tố cấu thành trực tiếp chi phí lưu trữ block dài hạn."
+          - id: C
+            answer: "Số trace ID đã được tìm kiếm trong query frontend."
+            explanation: "Sai vì truy vấn tìm trace ID đơn lẻ chỉ phát sinh một phần nhỏ chi phí đọc, không phản ánh chi phí lưu giữ toàn bộ tập dữ liệu và bảo trì block."
+          - id: D
+            answer: "Dung lượng giữ lại và số thao tác GET, PUT, LIST."
+            explanation: "Đúng vì hóa đơn object storage (như S3/GCS) phụ thuộc trực tiếp vào tổng dung lượng dữ liệu theo thời gian retention cùng tần suất gọi API GET/PUT/LIST từ việc tạo block, compaction và truy vấn."
+        correctAnswerId: D
+      - index: 7
+        question: "Query đọc object storage chậm có thể được cải thiện bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm blocklist polling xuống mức thấp nhất bất kể nhu cầu."
+            explanation: "Sai vì polling blocklist quá dày đặc sẽ tăng tải LIST/GET lên object storage mà không tăng tốc độ đọc nội dung Parquet block của từng query."
+          - id: B
+            answer: "Cache bloom filters, Parquet pages và metadata cần thiết."
+            explanation: "Đúng vì cấu hình bộ nhớ đệm (như Memcached/Redis hoặc in-memory cache) cho bloom filters, Parquet footer/pages và frontend results giúp querier tránh phải tải đi tải lại dữ liệu từ object storage có độ trễ cao."
+          - id: C
+            answer: "Ghi thêm span attributes vào mọi trace cũ trong bucket."
+            explanation: "Sai vì dữ liệu block trong Tempo là bất biến (immutable) và việc làm phình kích thước dữ liệu sẽ càng làm chậm tốc độ đọc."
+          - id: D
+            answer: "Tắt compaction để querier đọc nhiều block nhỏ hơn."
+            explanation: "Sai vì tắt compaction khiến số lượng block nhỏ tăng vọt, buộc querier phải mở và đọc nhiều object hơn, làm truy vấn chậm đi đáng kể."
+        correctAnswerId: B
+      - index: 8
+        question: "Service graph hiển thị rỗng dù trace đã vào Tempo. Cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TraceQL datasource đã bật log pipeline multiline."
+            explanation: "Sai vì log pipeline multiline thuộc hệ thống thu thập log như Alloy/Promtail sang Loki, không liên quan tới biểu đồ Service Graph của Tempo."
+          - id: B
+            answer: "Metrics generation và Prometheus datasource được liên kết."
+            explanation: "Đúng vì Service Graph cần `metrics-generator` được bật với processor `service-graphs`, cấu hình remote-write thành công sang Prometheus/Mimir và phần cài đặt Service Graph trong Tempo data source của Grafana phải trỏ đúng tới Prometheus data source đó."
+          - id: C
+            answer: "Object storage bucket có quyền ghi từ Grafana frontend."
+            explanation: "Sai vì Grafana frontend giao tiếp qua HTTP API của Tempo/Prometheus chứ không ghi trực tiếp xuống object storage bucket."
+          - id: D
+            answer: "Querier đã bật Prometheus scrape cho mọi ứng dụng."
+            explanation: "Sai vì Tempo querier không đi scrape metrics từ ứng dụng; service graph được tạo từ trace spans bên trong `metrics-generator`."
+        correctAnswerId: B

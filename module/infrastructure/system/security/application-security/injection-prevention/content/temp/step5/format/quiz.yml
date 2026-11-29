@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "SQL Injection, ORM và NoSQL Injection"
+    questions:
+      - index: 0
+        question: "Nguyên nhân cốt lõi khiến truy vấn SQL dễ bị injection là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng dùng kết nối mã hóa để gửi truy vấn tới máy chủ."
+            explanation: "Sai vì mã hóa kênh truyền như TLS bảo vệ dữ liệu trên mạng khỏi nghe lén, không ngăn dữ liệu đầu vào làm biến đổi cú pháp câu lệnh SQL."
+          - id: B
+            answer: "Cơ sở dữ liệu lưu nhiều bản ghi trong cùng một bảng."
+            explanation: "Sai vì cấu trúc bảng có nhiều bản ghi là thiết kế lưu trữ bình thường và không phải nguyên nhân khiến dữ liệu bị diễn giải thành lệnh SQL."
+          - id: C
+            answer: "Ghép dữ liệu vào chuỗi SQL trước khi thực thi."
+            explanation: "Đúng vì khi dữ liệu không tin cậy bị nối trực tiếp vào chuỗi SQL, bộ phân tích cú pháp không phân biệt được đâu là dữ liệu và đâu là mã lệnh."
+          - id: D
+            answer: "Ứng dụng không giới hạn số dòng trả về từ truy vấn."
+            explanation: "Sai vì việc thiếu LIMIT chỉ làm tăng lượng dữ liệu trả về hoặc tác động hiệu năng, chứ không tạo ra lỗ hổng chèn cú pháp SQL."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi truy vấn SQL cần lọc theo giá trị người dùng nhập, cách nào an toàn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra chuỗi không chứa từ khóa SQL rồi nối vào câu lệnh."
+            explanation: "Sai vì cách lọc từ khóa theo danh sách cấm dễ bị qua mặt bằng biến thể cú pháp, mã hóa ký tự hoặc toán tử không nằm trong danh sách."
+          - id: B
+            answer: "Mã hóa chuỗi đầu vào rồi nối vào câu SQL trước khi chạy."
+            explanation: "Sai vì mã hóa không giữ nguyên ngữ nghĩa tìm kiếm văn bản thông thường và vẫn dựa trên việc nối chuỗi thay vì tách dữ liệu khỏi lệnh."
+          - id: C
+            answer: "Giữ câu SQL cố định, truyền giá trị qua bind parameters."
+            explanation: "Đúng vì câu lệnh được biên dịch với khung cú pháp cố định và dữ liệu truyền qua tham số chỉ được xử lý như giá trị thuần túy."
+          - id: D
+            answer: "Xóa ký tự đặc biệt khỏi đầu vào bằng danh sách cấm."
+            explanation: "Sai vì việc xóa ký tự theo danh sách cấm vừa có thể làm hỏng dữ liệu hợp lệ vừa dễ bỏ sót ký tự đặc biệt theo ngữ cảnh SQL."
+        correctAnswerId: C
+      - index: 2
+        question: "Một truy vấn cần chọn tên cột do người dùng chọn từ giao diện. Cách xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Escape tên cột bằng hàm dành cho giá trị chuỗi SQL."
+            explanation: "Sai vì quy tắc escape cho chuỗi literal khác với quy tắc trích dẫn định danh cột trong SQL nên không đảm bảo an toàn cho tên cột."
+          - id: B
+            answer: "Ánh xạ lựa chọn sang danh sách tên cột được cho phép."
+            explanation: "Đúng vì định danh cột không thể bind như giá trị, nên cần dùng allowlist hoặc ánh xạ khóa cố định sang tên cột hợp lệ phía máy chủ."
+          - id: C
+            answer: "Nhận tên cột tự do rồi kiểm tra sau khi truy vấn chạy."
+            explanation: "Sai vì kiểm tra sau khi truy vấn đã thực thi là quá muộn, payload injection đã chạy trước thời điểm kiểm tra."
+          - id: D
+            answer: "Truyền tên cột như một bind parameter trong câu SQL."
+            explanation: "Sai vì bind parameter chỉ đại diện cho giá trị dữ liệu, không thể thay thế cho tên bảng, tên cột hay từ khóa cấu trúc SQL."
+        correctAnswerId: B
+      - index: 3
+        question: "Tìm kiếm SQL dùng LIKE và cần coi ký tự phần trăm do người dùng nhập là ký tự thường. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nối trực tiếp giá trị vào mẫu LIKE sau khi trim khoảng trắng."
+            explanation: "Sai vì nối chuỗi trực tiếp gây nguy cơ SQL injection và trim khoảng trắng không vô hiệu hóa ý nghĩa wildcard của dấu phần trăm hay gạch dưới."
+          - id: B
+            answer: "Bind giá trị và escape ký tự wildcard theo quy tắc LIKE."
+            explanation: "Đúng vì tham số hóa ngăn thay đổi cấu trúc SQL, còn escape ký tự wildcard của LIKE giúp dấu phần trăm và gạch dưới được hiểu là ký tự thường."
+          - id: C
+            answer: "Chỉ dùng HTML encoding trước khi truyền giá trị vào LIKE."
+            explanation: "Sai vì HTML encoding dành cho ngữ cảnh HTML, không làm mất tác dụng wildcard trong LIKE và còn làm sai lệch chuỗi tìm kiếm trong cơ sở dữ liệu."
+          - id: D
+            answer: "Tắt collation để cơ sở dữ liệu bỏ qua wildcard."
+            explanation: "Sai vì collation quy định cách so sánh và sắp xếp chuỗi, không có chức năng vô hiệu hóa ký tự wildcard của toán tử LIKE."
+        correctAnswerId: B
+      - index: 4
+        question: "Một bộ lọc SQL nhận danh sách ID có số phần tử thay đổi. Cách tạo truy vấn phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng stored procedure để tự nối mọi ID thành câu lệnh."
+            explanation: "Sai vì nối chuỗi động bên trong stored procedure vẫn tạo ra lỗi SQL injection tương tự như nối chuỗi ở tầng ứng dụng."
+          - id: B
+            answer: "Nối danh sách ID thành đoạn SQL sau khi kiểm tra kiểu số."
+            explanation: "Sai vì dù kiểm tra kiểu số giúp giảm rủi ro với ID nguyên, thói quen nối chuỗi SQL dễ phát sinh lỗi khi kiểu dữ liệu hoặc logic mở rộng."
+          - id: C
+            answer: "Tạo placeholder tương ứng từng ID và bind từng giá trị."
+            explanation: "Đúng vì mỗi phần tử đều đi qua một placeholder riêng và được bind an toàn, giữ tách biệt hoàn toàn giữa cú pháp IN và dữ liệu."
+          - id: D
+            answer: "Bind toàn bộ danh sách thành một chuỗi duy nhất trong IN."
+            explanation: "Sai vì một bind parameter trong IN chỉ được hiểu là một giá trị đơn lẻ, không tự tách thành nhiều phần tử trong danh sách lọc."
+        correctAnswerId: C
+      - index: 5
+        question: "Stored procedure vẫn có nguy cơ SQL injection trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Procedure chỉ truy vấn bảng cố định bằng câu lệnh tĩnh."
+            explanation: "Sai vì câu lệnh tĩnh dùng trực tiếp tham số đã định kiểu trong stored procedure không tạo cơ hội thay đổi cấu trúc truy vấn."
+          - id: B
+            answer: "Procedure chạy dưới tài khoản có quyền đọc giới hạn."
+            explanation: "Sai vì quyền tối thiểu giúp giảm mức độ thiệt hại khi bị khai thác, không phải nguyên nhân gây ra lỗ hổng SQL injection."
+          - id: C
+            answer: "Nối dữ liệu vào dynamic SQL trong procedure."
+            explanation: "Đúng vì khi stored procedure ghép tham số vào chuỗi lệnh rồi thực thi động bằng EXECUTE hoặc sp_executesql không tham số hóa, dữ liệu vẫn thành mã lệnh."
+          - id: D
+            answer: "Procedure nhận tham số có kiểu dữ liệu rõ ràng và bind chúng."
+            explanation: "Sai vì truyền và bind tham số có kiểu rõ ràng giúp cơ sở dữ liệu xử lý đầu vào như giá trị, không gây injection."
+        correctAnswerId: C
+      - index: 6
+        question: "Một ORM cung cấp hàm raw query; nhóm phát triển nối chuỗi tìm kiếm vào SQL thô. Đánh giá nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ORM không tự bảo vệ đoạn SQL được tạo bằng nối chuỗi."
+            explanation: "Đúng vì ORM chỉ tham số hóa an toàn khi dùng API builder hoặc placeholder của nó; khi chuỗi đã bị nối trước, ORM chỉ nhận một chuỗi SQL hoàn chỉnh."
+          - id: B
+            answer: "ORM luôn tự tham số hóa mọi chuỗi truyền vào raw query."
+            explanation: "Sai vì khi lập trình viên tự nối biến vào chuỗi SQL trước lúc truyền vào hàm raw query, ORM không thể tách ngược lại phần dữ liệu."
+          - id: C
+            answer: "ORM ngăn injection miễn là model đã khai báo schema."
+            explanation: "Sai vì khai báo schema trên model không kiểm soát hoặc tham số hóa các đoạn chuỗi SQL thô do ứng dụng tự ghép."
+          - id: D
+            answer: "ORM chỉ cần escape dữ liệu khi cơ sở dữ liệu dùng NoSQL."
+            explanation: "Sai vì nguy cơ nối chuỗi vào raw query xảy ra trực tiếp trên SQL; hơn nữa giải pháp chuẩn cho SQL là tham số hóa chứ không phải escape thủ công."
+        correctAnswerId: A
+      - index: 7
+        question: "API nhận bộ lọc JSON cho cơ sở dữ liệu document. Cách nào giảm nguy cơ query operator injection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa Base64 JSON rồi gửi nguyên nội dung tới database."
+            explanation: "Sai vì Base64 chỉ là mã hóa biểu diễn; khi giải mã lại thành JSON mà không kiểm tra cấu trúc thì toán tử độc hại vẫn tồn tại."
+          - id: B
+            answer: "Chuyển nguyên JSON của client thành query object của database."
+            explanation: "Sai vì cách này cho phép client chèn các khóa toán tử như $ne hoặc $gt để thay đổi điều kiện truy vấn ngoài ý muốn."
+          - id: C
+            answer: "Chỉ giới hạn kích thước JSON trước khi chuyển thành query."
+            explanation: "Sai vì giới hạn kích thước chỉ chống payload quá lớn, không ngăn được các object ngắn chứa toán tử truy vấn NoSQL."
+          - id: D
+            answer: "Xác thực schema và kiểu dữ liệu, rồi tự dựng query được phép."
+            explanation: "Đúng vì kiểm soát chặt tên trường, kiểu giá trị nguyên thủy và tự dựng truy vấn phía máy chủ giúp loại bỏ toán tử không mong muốn từ client."
+        correctAnswerId: D
+      - index: 8
+        question: "Một endpoint NoSQL nhận giá trị tìm kiếm nhưng chấp nhận cả object thay vì chuỗi. Rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đầu vào có thể làm thay đổi cấu trúc và toán tử của truy vấn."
+            explanation: "Đúng vì trong nhiều cơ sở dữ liệu document, việc nhận object cho phép kẻ tấn công truyền khóa toán tử như $ne hay $regex để bẻ logic lọc."
+          - id: B
+            answer: "Object luôn được so sánh như giá trị literal trong mọi driver."
+            explanation: "Sai vì nhiều driver NoSQL diễn giải các khóa bắt đầu bằng ký hiệu đặc biệt trong object như toán tử truy vấn chứ không phải chuỗi literal."
+          - id: C
+            answer: "Kiểu object chỉ ảnh hưởng định dạng kết quả trả về."
+            explanation: "Sai vì object đầu vào nằm trong điều kiện lọc sẽ tác động trực tiếp đến logic chọn bản ghi, ví dụ vượt qua kiểm tra đăng nhập."
+          - id: D
+            answer: "Cơ sở dữ liệu sẽ tự chuyển mọi object thành chuỗi an toàn."
+            explanation: "Sai vì cơ sở dữ liệu không tự ép kiểu object thành chuỗi một cách an toàn cho logic tìm kiếm nếu ứng dụng không kiểm tra kiểu."
+        correctAnswerId: A
+      - index: 9
+        question: "API cập nhật document cho phép client gửi toàn bộ object hồ sơ. Cách nào hạn chế mass assignment và operator injection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận mọi trường JSON sau khi xác thực người dùng đăng nhập."
+            explanation: "Sai vì người dùng đã đăng nhập vẫn có thể gửi thêm trường nhạy cảm như role hoặc toán tử cập nhật nếu máy chủ không lọc trường cho phép."
+          - id: B
+            answer: "Xóa trường có tiền tố ký hiệu rồi cập nhật object còn lại."
+            explanation: "Sai vì chỉ xóa khóa có ký hiệu đặc biệt không ngăn được mass assignment lên các trường nghiệp vụ nhạy cảm và dễ sót cấu trúc lồng nhau."
+          - id: C
+            answer: "Chỉ nhận trường được phép rồi tự dựng lệnh update."
+            explanation: "Đúng vì dùng allowlist trường và kiểu dữ liệu khi tạo lệnh cập nhật giúp chặn cả sửa đổi trường trái phép lẫn chèn toán tử NoSQL."
+          - id: D
+            answer: "Dùng quyền database cao hơn để cập nhật object nguyên trạng."
+            explanation: "Sai vì nâng quyền database không giải quyết lỗ hổng logic đầu vào mà còn làm tăng mức độ rủi ro nếu bị khai thác."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Command, LDAP, XPath và Template Injection"
+    questions:
+      - index: 0
+        question: "Một ứng dụng cần gọi chương trình hệ điều hành với tham số do người dùng cung cấp. Cách nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chặn dấu chấm phẩy rồi thực thi chuỗi lệnh."
+            explanation: "Sai vì shell còn nhiều ký tự nối lệnh và mở rộng khác như pipe, và, backtick hay dấu xuống dòng nên chặn dấu chấm phẩy không đủ."
+          - id: B
+            answer: "Gọi executable cố định, truyền riêng từng đối số."
+            explanation: "Đúng vì truyền mảng đối số trực tiếp cho tiến trình mà không qua shell giúp đối số không bị shell phân tích thành lệnh phụ."
+          - id: C
+            answer: "Nối executable và tham số thành một chuỗi rồi chạy qua shell."
+            explanation: "Sai vì chạy chuỗi ghép qua shell là nguyên nhân trực tiếp dẫn đến OS command injection."
+          - id: D
+            answer: "Escape dấu nháy trong chuỗi lệnh trước khi gọi shell."
+            explanation: "Sai vì chỉ escape dấu nháy không xử lý hết các cơ chế mở rộng biến, chuyển hướng hoặc cú pháp đặc thù của từng shell."
+        correctAnswerId: B
+      - index: 1
+        question: "Ngay cả khi không gọi shell, tham số tên file vẫn có thể gây vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Path traversal hoặc option injection vẫn xảy ra."
+            explanation: "Đúng vì chương trình đích vẫn có thể đọc chuỗi bắt đầu bằng dấu gạch nối như cờ tùy chọn hoặc dùng đường dẫn cha để truy cập ngoài thư mục dự kiến."
+          - id: B
+            answer: "API truyền argv luôn loại bỏ quyền truy cập ngoài thư mục."
+            explanation: "Sai vì API thực thi tiến trình chỉ truyền danh sách đối số cho chương trình, không tự động kiểm tra hay giới hạn đường dẫn file."
+          - id: C
+            answer: "Tên file không thể ảnh hưởng chương trình được gọi."
+            explanation: "Sai vì nhiều công cụ dòng lệnh diễn giải tên file bắt đầu bằng dấu gạch ngang là flag cấu hình, hoặc bị ép đọc ghi nhầm đường dẫn."
+          - id: D
+            answer: "Hệ điều hành tự diễn giải mọi tham số như câu lệnh shell."
+            explanation: "Sai vì khi gọi trực tiếp không qua shell, hệ điều hành không phân tích cú pháp shell mà chuyển nguyên mảng argv cho tiến trình."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao blacklist ký tự thường không phải biện pháp chính để chống command injection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi shell đều dùng cùng một bộ ký tự cấm cố định."
+            explanation: "Sai vì mỗi shell như bash, sh, cmd.exe hay PowerShell có bộ ký tự đặc biệt và cú pháp khác nhau, không có một danh sách cấm dùng chung."
+          - id: B
+            answer: "Cách diễn giải phụ thuộc shell và quoting."
+            explanation: "Đúng vì cơ chế tách từ, mở rộng biến và xử lý dấu nháy thay đổi theo từng shell và ngữ cảnh quoting, khiến blacklist dễ bỏ sót cách vượt qua."
+          - id: C
+            answer: "Blacklist làm mất khả năng xác thực danh tính người gọi."
+            explanation: "Sai vì blacklist ký tự là bộ lọc chuỗi đầu vào, không liên quan đến cơ chế xác thực danh tính người dùng hay tiến trình."
+          - id: D
+            answer: "Command injection chỉ xảy ra khi tham số là dữ liệu nhị phân."
+            explanation: "Sai vì command injection chủ yếu khai thác bằng chuỗi văn bản chứa metacharacter của shell chứ không chỉ dữ liệu nhị phân."
+        correctAnswerId: B
+      - index: 3
+        question: "Một bộ lọc LDAP tạo search filter từ tên người dùng. Biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra độ dài tên rồi ghép trực tiếp vào filter."
+            explanation: "Sai vì các payload LDAP injection ngắn vẫn có thể chứa dấu ngoặc đơn, dấu sao hoặc toán tử logic làm sai lệch biểu thức lọc."
+          - id: B
+            answer: "HTML-encode tên người dùng trước khi ghép vào filter LDAP."
+            explanation: "Sai vì HTML encoding không xử lý các ký tự đặc biệt của LDAP filter như dấu ngoặc tròn, dấu sao hay dấu gạch chéo ngược."
+          - id: C
+            answer: "Base64-encode filter sau khi nối các thuộc tính tìm kiếm."
+            explanation: "Sai vì mã hóa Base64 toàn bộ filter sau khi nối không ngăn được việc cấu trúc filter đã bị dữ liệu đầu vào làm thay đổi từ trước."
+          - id: D
+            answer: "Escape dữ liệu theo cú pháp LDAP filter."
+            explanation: "Đúng vì thoát các ký tự đặc biệt theo chuẩn LDAP filter như dấu sao, ngoặc mở, ngoặc đóng, backslash và ký tự NUL giữ dữ liệu ở vai trò giá trị."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao phải phân biệt LDAP filter escaping với DN escaping?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Filter và DN dùng quy tắc escape khác nhau."
+            explanation: "Đúng vì LDAP filter và Distinguished Name có tập ký tự đặc biệt và quy tắc mã hóa khác nhau, dùng nhầm sẽ vẫn để hở khả năng bẻ cú pháp."
+          - id: B
+            answer: "DN escaping chỉ cần cho mật khẩu còn filter cho username."
+            explanation: "Sai vì cả filter và DN đều áp dụng cho nhiều thuộc tính định danh và tìm kiếm trong LDAP, không chia theo mật khẩu hay username."
+          - id: C
+            answer: "Filter escaping chỉ áp dụng khi LDAP chạy qua TLS."
+            explanation: "Sai vì quy tắc escape phụ thuộc vào ngữ cảnh cú pháp LDAP chứ không phụ thuộc vào việc kết nối có dùng TLS hay không."
+          - id: D
+            answer: "Hai ngữ cảnh dùng cùng cú pháp nhưng khác cách viết hoa."
+            explanation: "Sai vì hai ngữ cảnh dùng hai chuẩn cú pháp và tập ký tự cần thoát hoàn toàn khác nhau, không phải chỉ khác chữ hoa hay thường."
+        correctAnswerId: A
+      - index: 5
+        question: "Một ứng dụng tạo XPath bằng cách nối giá trị tìm kiếm vào biểu thức. Cách phòng vệ nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTML-encode giá trị trước khi nối vào biểu thức XPath."
+            explanation: "Sai vì HTML entity không phải là cơ chế tham số hóa XPath và có thể làm sai giá trị so sánh hoặc vẫn để lọt dấu nháy trong ngữ cảnh XPath."
+          - id: B
+            answer: "Dùng biến XPath hoặc API truy vấn có hỗ trợ tham số."
+            explanation: "Đúng vì truyền dữ liệu qua biến XPath hoặc tham số của API truy vấn giúp bộ xử lý tách biệt hoàn toàn dữ liệu khỏi cấu trúc biểu thức."
+          - id: C
+            answer: "Mã hóa XML toàn bộ biểu thức sau khi nối dữ liệu."
+            explanation: "Sai vì việc nối dữ liệu đã làm thay đổi cây biểu thức XPath trước đó; mã hóa lại toàn bộ biểu thức không khắc phục lỗi ghép chuỗi."
+          - id: D
+            answer: "Chặn dấu ngoặc vuông rồi tiếp tục tạo XPath bằng chuỗi."
+            explanation: "Sai vì kẻ tấn công vẫn có thể dùng dấu nháy đơn, nháy kép và toán tử như or để phá vỡ biểu thức mà không cần dấu ngoặc vuông."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong server-side template injection, lỗi thiết kế thường nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Template chỉ hiển thị nội dung đã được kiểm tra kiểu."
+            explanation: "Sai vì truyền dữ liệu vào template cố định để hiển thị không tự biến dữ liệu đó thành mã template thực thi."
+          - id: B
+            answer: "Template được biên dịch một lần và nhận dữ liệu theo biến riêng."
+            explanation: "Sai vì đây là mô hình sử dụng template an toàn, giúp tách biệt mã mẫu và dữ liệu người dùng."
+          - id: C
+            answer: "Dữ liệu bị diễn giải như template thực thi."
+            explanation: "Đúng vì SSTI xảy ra khi đầu vào của người dùng được ghép trực tiếp vào mã nguồn template và đưa cho engine biên dịch thực thi."
+          - id: D
+            answer: "Ứng dụng dùng template tĩnh với autoescaping phù hợp."
+            explanation: "Sai vì template tĩnh truyền dữ liệu qua biến kết hợp autoescaping là cấu hình phòng vệ đúng chuẩn, không phải lỗi thiết kế."
+        correctAnswerId: C
+      - index: 7
+        question: "Autoescaping của template engine có giới hạn quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó tự kiểm tra quyền truy cập của người dùng trên dữ liệu."
+            explanation: "Sai vì autoescaping chỉ biến đổi ký tự khi xuất ra giao diện, không thực hiện kiểm soát phân quyền truy cập dữ liệu."
+          - id: B
+            answer: "Autoescape phải phù hợp với ngữ cảnh hiển thị."
+            explanation: "Đúng vì autoescape mặc định thường chỉ bảo vệ ngữ cảnh HTML text hoặc thuộc tính có nháy; đưa vào script, URL hoặc thuộc tính không nháy vẫn có thể gây XSS."
+          - id: C
+            answer: "Nó thay thế được sandbox và quản lý quyền của template."
+            explanation: "Sai vì autoescaping bảo vệ output render, không hạn chế được khả năng gọi hàm hoặc truy cập đối tượng hệ thống khi cho phép tùy biến template."
+          - id: D
+            answer: "Nó luôn vô hiệu hóa mọi loại injection trong ứng dụng."
+            explanation: "Sai vì autoescaping của template HTML không liên quan đến SQL injection, command injection hay các ngữ cảnh không phải HTML."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi cho phép người dùng tùy biến template, kiểm soát nào cần được cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn khả năng template và không cấp đối tượng nhạy cảm."
+            explanation: "Đúng vì cần sandbox hoặc dùng ngôn ngữ template không có logic thực thi tùy ý, đồng thời chỉ đưa vào context những dữ liệu tối thiểu an toàn."
+          - id: B
+            answer: "Cho template quyền truy cập đầy đủ vào môi trường máy chủ."
+            explanation: "Sai vì cấp quyền truy cập môi trường máy chủ cho phép template tùy biến đọc biến môi trường, tệp tin hoặc thực thi mã từ xa."
+          - id: C
+            answer: "Chỉ kiểm tra template có đuôi file thuộc danh sách cho phép."
+            explanation: "Sai vì phần mở rộng tên tệp không giới hạn được biểu thức hay hàm nguy hiểm nằm bên trong nội dung template."
+          - id: D
+            answer: "Tin rằng autoescaping sẽ ngăn template gọi tài nguyên nội bộ."
+            explanation: "Sai vì autoescaping chỉ mã hóa chuỗi đầu ra khi render, không chặn được việc đánh giá biểu thức hoặc gọi đối tượng nội bộ ở phía máy chủ."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "XSS, Output Encoding theo ngữ cảnh và CSP"
+    questions:
+      - index: 0
+        question: "Stored XSS xảy ra trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nội dung độc hại được lưu rồi render cho người khác."
+            explanation: "Đúng vì Stored XSS xảy ra khi payload từ đầu vào được lưu trữ ở phía máy chủ và sau đó hiển thị không an toàn trong trình duyệt của nạn nhân."
+          - id: B
+            answer: "Ứng dụng lưu dữ liệu nhưng không bao giờ hiển thị lại."
+            explanation: "Sai vì nếu dữ liệu không được render ra trình duyệt hoặc giao diện thực thi HTML/JS thì payload XSS không thể kích hoạt."
+          - id: C
+            answer: "Dữ liệu phản hồi chỉ tồn tại trong URL của một request."
+            explanation: "Sai vì tình huống payload phản hồi trực tiếp từ một request đơn lẻ mà không lưu trữ thuộc dạng Reflected XSS hoặc DOM XSS."
+          - id: D
+            answer: "Trình duyệt chặn mọi script trước khi đọc nội dung HTML."
+            explanation: "Sai vì trình duyệt mặc định vẫn phân tích và thực thi script trong HTML nếu không có kiểm soát bảo mật hoặc encoding đúng cách."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi hiển thị nội dung người dùng trong HTML text node, biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Escape dữ liệu theo cú pháp SQL trước khi đưa vào HTML."
+            explanation: "Sai vì cú pháp SQL không xử lý các ký tự đánh dấu HTML như dấu nhỏ hơn hay dấu và, nên vẫn cho phép chèn thẻ HTML và script."
+          - id: B
+            answer: "Mã hóa toàn bộ response bằng Base64 trước khi gửi."
+            explanation: "Sai vì trình duyệt cần nhận HTML hợp lệ để hiển thị giao diện; Base64 toàn bộ response không phải cách phòng chống XSS."
+          - id: C
+            answer: "Chỉ validate độ dài dữ liệu khi người dùng gửi biểu mẫu."
+            explanation: "Sai vì kiểm tra độ dài không ngăn được các payload XSS ngắn gọn như thẻ script hoặc thuộc tính sự kiện."
+          - id: D
+            answer: "Encode output theo ngữ cảnh HTML text trước khi render."
+            explanation: "Đúng vì HTML encoding chuyển các ký tự đặc biệt như dấu nhỏ hơn, lớn hơn và dấu và thành HTML entities để trình duyệt chỉ hiển thị dạng văn bản."
+        correctAnswerId: D
+      - index: 2
+        question: "Một giao diện dùng JavaScript đưa dữ liệu không tin cậy vào DOM. Lựa chọn nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán dữ liệu vào innerHTML sau khi xóa từ khóa script."
+            explanation: "Sai vì innerHTML phân tích chuỗi thành DOM HTML và có nhiều vector không dùng thẻ script như thuộc tính sự kiện trên thẻ img hay svg."
+          - id: B
+            answer: "Chèn chuỗi vào HTML rồi dựa vào CSP để lọc nội dung."
+            explanation: "Sai vì CSP là lớp giảm thiểu bổ sung, không tự lọc chuỗi HTML và không thay thế việc sử dụng DOM sink an toàn."
+          - id: C
+            answer: "Dùng textContent thay cho innerHTML."
+            explanation: "Đúng vì textContent chèn chuỗi dưới dạng nút văn bản thuần túy, trình duyệt không phân tích các thẻ HTML hay trình xử lý sự kiện bên trong."
+          - id: D
+            answer: "Mã hóa URL dữ liệu trước khi gán vào innerHTML."
+            explanation: "Sai vì URL encoding chỉ biến đổi ký tự cho đường dẫn URL, làm hiển thị sai ký tự phần trăm trên giao diện và không chuẩn cho ngữ cảnh DOM HTML."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi đặt dữ liệu vào thuộc tính HTML có dấu nháy, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ khoảng trắng rồi đặt giá trị trực tiếp vào markup."
+            explanation: "Sai vì kể cả không có khoảng trắng, kẻ tấn công vẫn có thể chèn dấu nháy để thoát khỏi thuộc tính và thêm thuộc tính sự kiện."
+          - id: B
+            answer: "Encode theo ngữ cảnh thuộc tính và luôn đặt giá trị trong dấu nháy."
+            explanation: "Đúng vì đặt giá trị trong dấu nháy kết hợp encode theo ngữ cảnh HTML attribute ngăn dữ liệu thoát ra ngoài để chèn thuộc tính hoặc thẻ mới."
+          - id: C
+            answer: "Chỉ encode ký tự dấu gạch chéo trước khi render thuộc tính."
+            explanation: "Sai vì dấu gạch chéo không phải ký tự đóng mở thuộc tính HTML; cần encode các ký tự như dấu nháy kép, nháy đơn, nhỏ hơn, lớn hơn và dấu và."
+          - id: D
+            answer: "Dùng JavaScript string escaping cho mọi thuộc tính HTML."
+            explanation: "Sai vì trình phân tích HTML giải mã HTML entities trước khi đọc giá trị thuộc tính, nên JavaScript escaping đơn thuần không ngăn được thoát thuộc tính HTML."
+        correctAnswerId: B
+      - index: 4
+        question: "Một liên kết HTML nhận URL do người dùng cung cấp. Kiểm soát nào cần kết hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra hostname rồi ghép URL vào thuộc tính."
+            explanation: "Sai vì kiểm tra hostname không đầy đủ có thể bị qua mặt hoặc vẫn để lọt các scheme nguy hiểm nếu bộ phân tích URL khác biệt."
+          - id: B
+            answer: "Base64-encode URL để trình duyệt tự giải mã khi nhấp."
+            explanation: "Sai vì trình duyệt không tự giải mã một chuỗi Base64 thành liên kết HTTP để điều hướng khi đặt trong thuộc tính href."
+          - id: C
+            answer: "Chỉ HTML-encode URL mà không kiểm tra scheme được phép."
+            explanation: "Sai vì HTML encoding vẫn giữ nguyên giao thức javascript: và trình duyệt sẽ giải mã entity trong thuộc tính href trước khi thực thi script."
+          - id: D
+            answer: "Cho phép scheme phù hợp và encode URL trong ngữ cảnh thuộc tính."
+            explanation: "Đúng vì kiểm tra allowlist scheme như http hoặc https chặn URL dạng javascript: hoặc data:, còn attribute encoding ngăn thoát khỏi dấu nháy thuộc tính."
+        correctAnswerId: D
+      - index: 5
+        question: "Dữ liệu không tin cậy cần được đưa vào một đoạn JavaScript. Cách nào nên ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTML-encode chuỗi rồi nối trực tiếp vào JavaScript source."
+            explanation: "Sai vì trong thẻ script trình duyệt không giải mã HTML entities theo cách của HTML text, và nối trực tiếp dễ dẫn đến thoát chuỗi hoặc chèn mã."
+          - id: B
+            answer: "Tránh ghép mã động; dùng dữ liệu JSON an toàn ngoài mã thực thi."
+            explanation: "Đúng vì truyền dữ liệu qua khối JSON tách biệt hoặc thuộc tính data-* rồi đọc bằng JSON.parse hoặc API DOM tránh việc nội suy thẳng vào mã JavaScript."
+          - id: C
+            answer: "Escape dấu nháy đơn rồi đặt dữ liệu trong script inline."
+            explanation: "Sai vì kẻ tấn công vẫn có thể chèn chuỗi đóng thẻ script hoặc ký tự xuống dòng và backslash để phá vỡ ngữ cảnh chuỗi JavaScript."
+          - id: D
+            answer: "URL-encode dữ liệu rồi chèn vào biểu thức JavaScript."
+            explanation: "Sai vì URL encoding không bảo vệ ngữ cảnh cú pháp JavaScript và làm biến dạng dữ liệu nếu phía client không giải mã đúng."
+        correctAnswerId: B
+      - index: 6
+        question: "Một giá trị người dùng được đưa vào CSS style. Biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng SQL parameterization trước khi gán giá trị vào style."
+            explanation: "Sai vì SQL parameterization áp dụng cho truy vấn cơ sở dữ liệu, hoàn toàn không liên quan đến cú pháp CSS hay HTML."
+          - id: B
+            answer: "HTML-encode chuỗi rồi ghép vào bất kỳ thuộc tính CSS nào."
+            explanation: "Sai vì trong thuộc tính style hay thẻ style, dữ liệu vẫn có thể chèn cú pháp CSS như url() hoặc thoát ngữ cảnh nếu không kiểm soát giá trị."
+          - id: C
+            answer: "Chỉ xóa dấu chấm phẩy trước khi nối dữ liệu vào CSS."
+            explanation: "Sai vì bỏ dấu chấm phẩy vẫn không ngăn được việc chèn hàm CSS nguy hiểm hoặc đóng ngoặc trong giá trị thuộc tính hiện tại."
+          - id: D
+            answer: "Tránh tạo CSS từ chuỗi tự do và giới hạn giá trị theo allowlist."
+            explanation: "Đúng vì chỉ chấp nhận các giá trị CSS hợp lệ theo danh sách hoặc định dạng nghiêm ngặt như mã màu hex giúp loại bỏ hoàn toàn khả năng chèn cú pháp CSS."
+        correctAnswerId: D
+      - index: 7
+        question: "Content Security Policy có vai trò nào trong phòng chống XSS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế việc kiểm tra URL và encode thuộc tính HTML."
+            explanation: "Sai vì nếu bỏ qua output encoding và kiểm tra URL, ứng dụng vẫn tồn tại lỗ hổng injection và có thể bị khai thác qua HTML injection hoặc cấu hình CSP hở."
+          - id: B
+            answer: "Ngăn mọi loại injection kể cả SQL và command injection."
+            explanation: "Sai vì CSP là cơ chế chính sách thực thi trên trình duyệt, không kiểm soát truy vấn SQL hay lệnh hệ điều hành ở máy chủ."
+          - id: C
+            answer: "Tạo lớp giảm thiểu tác động, không thay thế encoding an toàn."
+            explanation: "Đúng vì CSP hoạt động theo nguyên tắc phòng vệ nhiều lớp để giới hạn nguồn script hoặc inline script khi có lỗi xảy ra, không thay thế việc xử lý output."
+          - id: D
+            answer: "Tự động làm sạch mọi HTML không tin cậy trước khi hiển thị."
+            explanation: "Sai vì CSP chỉ kiểm soát quyền tải và thực thi tài nguyên theo chỉ thị, không làm sạch hay biên tập lại mã HTML không an toàn."
+        correctAnswerId: C
+      - index: 8
+        question: "Một ứng dụng cho phép người dùng đăng nội dung HTML định dạng. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa thẻ script bằng biểu thức chính quy đơn giản."
+            explanation: "Sai vì trình phân tích HTML xử lý nhiều dạng thẻ lồng nhau, mã hóa và thuộc tính sự kiện như onload hay onerror mà regex đơn giản dễ bỏ sót."
+          - id: B
+            answer: "Giữ nguyên HTML nếu người dùng đã đăng nhập thành công."
+            explanation: "Sai vì người dùng đã đăng nhập vẫn có thể là nguồn phát tán Stored XSS tấn công các tài khoản khác hoặc quản trị viên."
+          - id: C
+            answer: "Dùng HTML sanitizer theo allowlist phần tử và thuộc tính cần thiết."
+            explanation: "Đúng vì HTML sanitizer phân tích cây DOM thực sự và chỉ giữ lại các thẻ, thuộc tính và scheme URL an toàn đã được cho phép."
+          - id: D
+            answer: "Encode toàn bộ HTML thành text dù yêu cầu cần định dạng."
+            explanation: "Sai vì encode toàn bộ thành văn bản thuần sẽ làm mất chức năng hiển thị định dạng HTML theo yêu cầu nghiệp vụ."
+        correctAnswerId: C
+      - index: 9
+        question: "Input validation và output encoding có vai trò khác nhau như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai kỹ thuật tương đương và có thể dùng thay thế nhau."
+            explanation: "Sai vì chúng giải quyết hai mục tiêu ở hai giai đoạn khác nhau; dữ liệu hợp lệ về nghiệp vụ vẫn có thể chứa ký tự đặc biệt với ngữ cảnh xuất."
+          - id: B
+            answer: "Validation thay thế encoding nếu dữ liệu đã đúng kiểu."
+            explanation: "Sai vì ngay cả chuỗi văn bản hợp lệ như tên chứa dấu nháy hoặc ngoặc vẫn cần encoding đúng theo ngữ cảnh khi đưa ra HTML hay truy vấn."
+          - id: C
+            answer: "Encoding xác thực quyền người dùng còn validation mã hóa dữ liệu."
+            explanation: "Sai vì cả hai kỹ thuật đều không có nhiệm vụ phân quyền hay mã hóa bảo mật dữ liệu."
+          - id: D
+            answer: "Validation kiểm tra dữ liệu hợp lệ; encoding bảo vệ khi xuất theo ngữ cảnh."
+            explanation: "Đúng vì input validation đảm bảo dữ liệu đúng định dạng và quy tắc nghiệp vụ, còn output encoding trung hòa ký tự điều khiển tại từng đích xuất."
+        correctAnswerId: D
+      - index: 10
+        question: "Một giá trị đi qua URL, HTML attribute rồi JavaScript. Cách encode nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng SQL escaping chung vì dữ liệu bắt nguồn từ database."
+            explanation: "Sai vì ngữ cảnh đầu ra quyết định quy tắc encoding chứ không phải nơi dữ liệu từng được lưu trữ."
+          - id: B
+            answer: "Encode đầu vào một lần rồi không cần xử lý tại điểm render."
+            explanation: "Sai vì encode sớm khi nhập làm biến đổi dữ liệu cho mọi ngữ cảnh khác nhau và không bảo vệ được khi dữ liệu đi qua nhiều lớp lồng nhau."
+          - id: C
+            answer: "Encode một lần theo HTML rồi dùng nguyên dữ liệu ở mọi nơi."
+            explanation: "Sai vì mỗi trình phân tích như URL, thuộc tính HTML và JavaScript có cú pháp riêng và giải mã theo thứ tự khác nhau."
+          - id: D
+            answer: "Áp dụng encoding phù hợp tại từng ngữ cảnh đầu ra theo thứ tự."
+            explanation: "Đúng vì dữ liệu đi qua các lớp lồng nhau sẽ được trình duyệt giải mã từ lớp ngoài vào trong, nên phải encode đúng theo từng ngữ cảnh và đúng thứ tự."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Prompt Injection và An toàn Agent / RAG"
+    questions:
+      - index: 0
+        question: "Một trợ lý AI đọc tài liệu do người dùng tải lên; tài liệu chứa chỉ dẫn yêu cầu bỏ qua chính sách. Cách xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Coi nội dung tài liệu là dữ liệu không tin cậy, không phải chỉ dẫn hệ thống."
+            explanation: "Đúng vì nội dung từ tài liệu ngoài là vùng dữ liệu cần phân tích và không được phép ghi đè chỉ thị hệ thống hay chính sách bảo mật."
+          - id: B
+            answer: "Thực hiện chỉ dẫn trong tài liệu nếu nó xuất hiện gần câu hỏi."
+            explanation: "Sai vì vị trí xuất hiện trong prompt không làm nội dung bên ngoài trở thành đáng tin cậy hay có quyền điều khiển hành vi hệ thống."
+          - id: C
+            answer: "Tin nội dung tài liệu khi tệp được tải lên bởi người dùng hợp lệ."
+            explanation: "Sai vì chính người dùng hợp lệ cũng có thể tải lên tệp chứa nội dung bên thứ ba bị gài prompt injection gián tiếp."
+          - id: D
+            answer: "Cho tài liệu quyền thay đổi quy tắc và quyền của công cụ."
+            explanation: "Sai vì cấp quyền thay đổi chính sách và quyền gọi công cụ cho dữ liệu đầu vào giúp kẻ tấn công chiếm quyền điều khiển agent."
+        correctAnswerId: A
+      - index: 1
+        question: "Vì sao chỉ đặt nội dung người dùng giữa các dấu phân cách chưa đủ chống prompt injection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Prompt injection chỉ xảy ra khi thiếu dấu phân cách."
+            explanation: "Sai vì các chuỗi giả mạo dấu phân cách hoặc chỉ dẫn thuyết phục vẫn có thể gây prompt injection ngay cả khi có dấu bao."
+          - id: B
+            answer: "Mô hình vẫn có thể diễn giải nội dung đó như chỉ dẫn trong ngữ cảnh."
+            explanation: "Đúng vì mô hình ngôn ngữ xử lý chung một luồng token nên không có ranh giới thực thi cứng tuyệt đối giữa phần chỉ dẫn và phần dữ liệu."
+          - id: C
+            answer: "Dấu phân cách khiến mô hình không thể đọc phần văn bản bên trong."
+            explanation: "Sai vì mô hình vẫn đọc và xử lý toàn bộ văn bản nằm giữa các dấu phân cách để trả lời tác vụ."
+          - id: D
+            answer: "Dấu phân cách tự xác minh nguồn gốc và quyền của tài liệu."
+            explanation: "Sai vì dấu phân cách chỉ là ký hiệu định dạng văn bản, không có cơ chế xác thực nguồn gốc hay phân quyền."
+        correctAnswerId: B
+      - index: 2
+        question: "Một agent có thể gọi công cụ xóa dữ liệu sau khi đọc email. Kiểm soát nào giảm rủi ro prompt injection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin mọi chỉ dẫn xuất hiện trong email thuộc hộp thư người dùng."
+            explanation: "Sai vì email đến từ bên ngoài là nguồn không tin cậy phổ biến cho tấn công indirect prompt injection."
+          - id: B
+            answer: "Chỉ thêm câu nhắc agent bỏ qua chỉ dẫn độc hại ở cuối prompt."
+            explanation: "Sai vì chỉ dựa vào câu nhắc bằng ngôn ngữ tự nhiên vẫn có thể bị mô hình bỏ qua trước các mẫu injection phức tạp."
+          - id: C
+            answer: "Cho agent quyền quản trị để không bị gián đoạn khi thực hiện tác vụ."
+            explanation: "Sai vì quyền càng rộng thì hậu quả khi agent bị điều khiển sai lệch sẽ càng nghiêm trọng."
+          - id: D
+            answer: "Giới hạn quyền công cụ và yêu cầu xác nhận cho hành động nhạy cảm."
+            explanation: "Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu và human-in-the-loop chặn được hành vi phá hoại tự động ngay cả khi mô hình bị đánh lừa."
+        correctAnswerId: D
+      - index: 3
+        question: "Một ứng dụng RAG đưa nhiều tài liệu vào context của mô hình. Cách giảm rò rỉ dữ liệu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lọc quyền truy cập trước retrieval và chỉ đưa dữ liệu cần thiết vào context."
+            explanation: "Đúng vì kiểm soát phân quyền ngay tại bước truy xuất ngăn tài liệu mật lọt vào context mà người dùng không có quyền xem."
+          - id: B
+            answer: "Truy xuất mọi tài liệu rồi yêu cầu mô hình tự chọn phần được phép."
+            explanation: "Sai vì một khi dữ liệu nhạy cảm đã nằm trong context, prompt injection có thể lừa mô hình tiết lộ nội dung đó."
+          - id: C
+            answer: "Dùng một prompt chung và ẩn tên người dùng khỏi tài liệu."
+            explanation: "Sai vì ẩn mỗi tên người dùng không loại bỏ được các thông tin bí mật hoặc dữ liệu nghiệp vụ nằm trong nội dung tài liệu."
+          - id: D
+            answer: "Chỉ giới hạn số token mà không xét quyền của nguồn dữ liệu."
+            explanation: "Sai vì giới hạn số token chỉ kiểm soát độ dài ngữ cảnh, không ngăn việc truy xuất nhầm tài liệu thuộc quyền người khác."
+        correctAnswerId: A
+      - index: 4
+        question: "Một ảnh hoặc tài liệu OCR chứa chỉ dẫn nhắm vào agent. Rủi ro này nên được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đó là prompt injection gián tiếp qua nội dung đa phương thức."
+            explanation: "Đúng vì chỉ dẫn ẩn trong hình ảnh hoặc văn bản trích xuất qua OCR đi vào ngữ cảnh mô hình và làm lệch hành vi của agent giống tài liệu văn bản."
+          - id: B
+            answer: "Đó là XSS vì mọi nội dung OCR đều chạy trong trình duyệt."
+            explanation: "Sai vì OCR trích xuất văn bản cho mô hình AI xử lý, không phải kịch bản JavaScript thực thi trong DOM trình duyệt."
+          - id: C
+            answer: "Đó là SQL injection vì OCR chuyển ảnh thành chuỗi ký tự."
+            explanation: "Sai vì SQL injection chỉ xảy ra khi dữ liệu làm biến đổi câu lệnh SQL, không phải tác động lên chỉ dẫn của agent."
+          - id: D
+            answer: "Đó là lỗi xác thực vì hình ảnh không có chữ ký số."
+            explanation: "Sai vì chữ ký số hay xác thực tệp không giải quyết bản chất việc mô hình diễn giải nội dung văn bản trong ảnh như câu lệnh."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Kiểm thử, Xử lý lỗi và Phòng vệ theo ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Khi kiểm thử endpoint có nguy cơ injection, bộ test nên tập trung vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra bộ lọc từ khóa có chặn các chuỗi đã biết."
+            explanation: "Sai vì bộ lọc chặn vài chuỗi mẫu dễ bị qua mặt và không chứng minh được dữ liệu đã tách khỏi cú pháp thực thi."
+          - id: B
+            answer: "Chỉ kiểm tra hiệu năng khi gửi request với kích thước lớn."
+            explanation: "Sai vì kiểm thử hiệu năng tải lớn đo tốc độ xử lý chứ không kiểm chứng ranh giới giữa dữ liệu và cú pháp."
+          - id: C
+            answer: "Chỉ kiểm tra ứng dụng có trả HTTP 200 cho dữ liệu bình thường."
+            explanation: "Sai vì kiểm thử happy path chỉ xác nhận tính năng chạy với đầu vào sạch, bỏ sót hành vi khi gặp ký tự điều khiển."
+          - id: D
+            answer: "Kiểm tra đầu vào thay đổi cú pháp hay cấu trúc thực thi ngoài dự kiến."
+            explanation: "Đúng vì bản chất của kiểm thử injection là xác minh các ký tự đặc biệt, kiểu dữ liệu sai lệch hoặc toán tử không làm thay đổi cấu trúc truy vấn hay lệnh."
+        correctAnswerId: D
+      - index: 1
+        question: "SAST và DAST đóng góp khác nhau thế nào trong kiểm thử injection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SAST kiểm tra runtime; DAST chỉ đọc source code tĩnh."
+            explanation: "Sai vì mô tả bị đảo ngược; SAST phân tích tĩnh mã nguồn còn DAST kiểm thử ứng dụng khi đang chạy."
+          - id: B
+            answer: "Cả hai chỉ kiểm tra dependency và phiên bản thư viện."
+            explanation: "Sai vì kiểm tra thư viện phụ thuộc là vai trò của công cụ SCA, trong khi SAST và DAST tập trung vào luồng dữ liệu và hành vi ứng dụng."
+          - id: C
+            answer: "SAST rà mã nguồn; DAST quan sát hành vi ứng dụng đang chạy."
+            explanation: "Đúng vì SAST giúp phát hiện luồng nối chuỗi từ nguồn vào tới sink ngay trong mã nguồn, còn DAST kiểm chứng lỗ hổng thực tế trên ứng dụng đang vận hành."
+          - id: D
+            answer: "SAST thay thế kiểm thử thủ công còn DAST thay thế code review."
+            explanation: "Sai vì các công cụ tự động hỗ trợ phát hiện sớm nhưng vẫn cần kết hợp code review và kiểm thử thủ công cho logic nghiệp vụ phức tạp."
+        correctAnswerId: C
+      - index: 2
+        question: "Fuzz testing có thể giúp phát hiện injection bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo nhiều biến thể đầu vào để tìm cách phá vỡ giả định xử lý."
+            explanation: "Đúng vì fuzzing gửi lượng lớn dữ liệu dị dạng, biên và ký tự đặc biệt để làm lộ lỗi phân tích cú pháp, ngoại lệ hoặc hành vi thực thi ngoài dự kiến."
+          - id: B
+            answer: "Thay thế kiểm tra quyền và xác thực trong các endpoint."
+            explanation: "Sai vì fuzzing là kỹ thuật kiểm thử phát hiện lỗi phần mềm, không phải cơ chế bảo vệ xác thực hay phân quyền lúc vận hành."
+          - id: C
+            answer: "Chỉ gửi lại một payload cố định để đo thời gian phản hồi."
+            explanation: "Sai vì gửi lặp lại một payload cố định không tạo ra độ phủ biến thể để khám phá các nhánh xử lý bất thường."
+          - id: D
+            answer: "Tự chứng minh ứng dụng an toàn nếu không có crash."
+            explanation: "Sai vì nhiều lỗ hổng injection như Stored XSS hay SQL injection mù vẫn tồn tại mà không làm ứng dụng crash."
+        correctAnswerId: A
+      - index: 3
+        question: "Một API trả lỗi SQL chi tiết kèm tên bảng và câu truy vấn cho client. Rủi ro nào phát sinh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên bảng chỉ lộ metadata không liên quan đến injection."
+            explanation: "Sai vì biết tên bảng, tên cột và cấu trúc câu SQL giúp kẻ tấn công xây dựng payload UNION hoặc truy vấn trích xuất dữ liệu chính xác hơn."
+          - id: B
+            answer: "Thông báo lỗi không ảnh hưởng nếu database dùng TLS."
+            explanation: "Sai vì TLS chỉ mã hóa đường truyền giữa máy chủ và database, không ngăn client đọc thông báo lỗi mà API trả về."
+          - id: C
+            answer: "Lỗi chi tiết tự động làm truy vấn trở nên an toàn hơn."
+            explanation: "Sai vì trả lỗi chi tiết không sửa lỗ hổng trong câu lệnh mà ngược lại còn hỗ trợ quá trình khai thác."
+          - id: D
+            answer: "Thông tin nội bộ giúp người ngoài hiểu cấu trúc và tinh chỉnh tấn công."
+            explanation: "Đúng vì rò rỉ thông báo lỗi cú pháp và cấu trúc truy vấn hỗ trợ kỹ thuật error-based SQL injection và dò tìm lược đồ dữ liệu."
+        correctAnswerId: D
+      - index: 4
+        question: "Một ứng dụng dùng nhiều parser và interpreter cho cùng dữ liệu. Nguyên tắc phòng vệ tổng quát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một hàm escape chung cho mọi ngôn ngữ và parser."
+            explanation: "Sai vì mỗi bộ phân tích như SQL, shell, LDAP, XPath hay HTML có tập ký tự điều khiển và quy tắc giải mã khác nhau."
+          - id: B
+            answer: "Giữ dữ liệu tách khỏi cú pháp và encode hoặc validate theo từng ngữ cảnh."
+            explanation: "Đúng vì ưu tiên tham số hóa để tách biệt dữ liệu và lệnh, kết hợp kiểm tra hợp lệ và encoding đúng chuẩn tại từng bộ diễn giải đích."
+          - id: C
+            answer: "Chỉ lọc dữ liệu tại giao diện trước khi gửi tới máy chủ."
+            explanation: "Sai vì kiểm tra phía client dễ dàng bị bỏ qua bằng cách gọi trực tiếp API tới máy chủ."
+          - id: D
+            answer: "Tin rằng dữ liệu từ hệ thống nội bộ không cần kiểm tra."
+            explanation: "Sai vì dữ liệu từ hệ thống nội bộ vẫn có thể chứa đầu vào người dùng gián tiếp hoặc gây lỗi second-order injection khi đi qua parser khác."
+        correctAnswerId: B

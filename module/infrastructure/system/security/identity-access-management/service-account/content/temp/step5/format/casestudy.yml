@@ -1,0 +1,452 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Danh mục, sở hữu và cô lập tài khoản dịch vụ"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp có hàng trăm ứng dụng và tác vụ tự động nhưng không có danh mục service account tập trung; nhóm bảo mật không xác định được tài khoản nào còn hoạt động, chủ sở hữu là ai và quyền đang có ở hệ thống nào."
+        resolve: "Xây dựng danh mục Non-Human Identity (NHI inventory) tập trung bằng cách thu thập định kỳ toàn bộ service account từ cloud, Kubernetes, database, IdP và secret store; chuẩn hóa quy tắc gắn metadata bắt buộc (owner, team, môi trường, mục đích, hệ thống phụ thuộc, ngày rà soát). Tích hợp bước đăng ký danh mục vào quy trình cấp phát tự động (Infrastructure as Code/portal nội bộ) để mọi tài khoản mới đều có chủ sở hữu trước khi kích hoạt."
+        knowledge: "Quản trị danh tính phi con người đòi hỏi khả năng nhìn thấy toàn diện (visibility) xuyên suốt hạ tầng; thiếu danh mục tập trung khiến quyền truy cập bị phân tán thành shadow identities. Metadata sở hữu và bản đồ phụ thuộc là điều kiện nền để thực hiện rà soát quyền định kỳ (access certification), xoay vòng bí mật an toàn và ứng phó sự cố kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service account được tạo cho dự án thử nghiệm từ ba năm trước vẫn có quyền quản trị trên môi trường production; nhóm dự án đã giải thể và không còn người chịu trách nhiệm cho danh tính này."
+        resolve: "Cô lập ngay rủi ro bằng cách thu hồi quyền quản trị trên production và chuyển tài khoản sang trạng thái vô hiệu hóa tạm thời (disable/quarantine) để kiểm tra xem còn tiến trình hợp lệ nào sử dụng qua log truy cập trước khi xóa hẳn. Sau đó áp dụng chính sách vòng đời bắt buộc: đặt ngày hết hạn (TTL/expiration) cho mọi tài khoản thử nghiệm và thiết lập cơ chế tự động cảnh báo hoặc hạ cấp khi chủ sở hữu/nhóm dự án giải thể."
+        knowledge: "Tài khoản mồ côi (orphaned service account) tồn tại lâu hơn vòng đời dự án nhưng vẫn giữ đặc quyền cao là mục tiêu hàng đầu để kẻ tấn công duy trì truy cập âm thầm mà ít bị giám sát. Gắn thời hạn sống hữu hạn cho môi trường thử nghiệm và liên kết vòng đời service account với thay đổi nhân sự/nhóm giúp ngăn tích lũy danh tính dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức dùng cùng một tài khoản dịch vụ cho nhiều ứng dụng và nhiều môi trường để giảm công sức quản lý; khi credential bị lộ, không thể xác định phạm vi consumer bị ảnh hưởng."
+        resolve: "Áp dụng mô hình một danh tính riêng cho từng workload và từng môi trường (1-to-1 workload identity per environment), tách riêng service account cho mỗi ứng dụng trên dev, staging và production. Thực hiện di chuyển dần theo lộ trình: tạo danh tính mới cho từng consumer, cập nhật secret store/workload identity binding, theo dõi log sử dụng trên danh tính cũ cho tới khi lưu lượng về 0 rồi thu hồi tài khoản dùng chung."
+        knowledge: "Dùng chung một service account cho nhiều ứng dụng và môi trường phá vỡ nguyên tắc cô lập phạm vi ảnh hưởng (blast radius) và triệt tiêu khả năng truy vết nguồn gốc (attribution). Khi mỗi workload có danh tính độc lập, sự cố lộ bí mật chỉ buộc thu hồi đúng thành phần bị ảnh hưởng mà không làm gián đoạn hàng loạt hệ thống khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tài khoản máy có tên mô tả chung như integration-user được nhiều nhóm sử dụng; audit log chỉ ghi danh tính này nên không thể quy hành động về workload hoặc chủ sở hữu cụ thể."
+        resolve: "Cấm đặt tên chung chung không rõ ngữ cảnh; ban hành quy ước đặt tên chuẩn hóa cho service account (ví dụ gồm tiền tố môi trường, tên dịch vụ/nhóm sở hữu và vai trò chức năng) kết hợp gắn tag/label định danh workload. Tách tài khoản integration-user hiện tại thành các danh tính riêng theo từng nhóm tích hợp, đồng thời bật ghi nhận thêm các trường ngữ cảnh như IP nguồn, user-agent, claim token hoặc workload ID trong audit log."
+        knowledge: "Tính giải trình (accountability) trong bảo mật phụ thuộc vào việc mỗi bản ghi audit log phải ánh xạ duy nhất về một chủ thể chịu trách nhiệm. Danh tính dùng chung với tên mơ hồ làm mất khả năng điều tra sự cố (forensics), khiến tổ chức không phân biệt được thao tác hợp lệ của nhóm A với hành vi bất thường từ hệ thống B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm vận hành tạo service account bằng tài khoản cá nhân của quản trị viên rồi chuyển giao cho hệ thống tự động; khi nhân viên nghỉ việc, credential và quyền sở hữu của workload bị gián đoạn."
+        resolve: "Tách biệt hoàn toàn danh tính con người (human user) với danh tính máy (service account): không dùng tài khoản cá nhân để chạy dịch vụ tự động và gán quyền sở hữu service account cho một nhóm/team hoặc vai trò quản trị tập thể (group ownership) thay vì một cá nhân đơn lẻ. Chuyển các tác vụ đang chạy sang service account chuyên dụng với quy trình bàn giao tự động qua vault/IAM khi nhân sự thay đổi."
+        knowledge: "Tài khoản cá nhân gắn liền với vòng đời nhân sự (joiner-mover-leaver) nên phải bị vô hiệu hóa ngay khi nhân viên nghỉ việc, dẫn đến sập dịch vụ nếu được dùng cho tự động hóa. Ngược lại, tài khoản dịch vụ gắn với vòng đời ứng dụng và sở hữu theo nhóm giúp duy trì tính liên tục vận hành đồng thời vẫn bảo đảm trách nhiệm giải trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Nguyên tắc tối thiểu quyền và phân tách phạm vi"
+    cases:
+      - index: 0
+        situation: "Một service account có quyền đọc và ghi trên toàn bộ bucket dữ liệu vì nhóm triển khai không phân biệt được các object prefix mà ứng dụng thực sự cần."
+        resolve: "Phân tích nhật ký truy cập storage thực tế (access logs/CloudTrail/audit) để liệt kê chính xác các prefix và thao tác (GetObject, PutObject, DeleteObject) mà ứng dụng sử dụng, sau đó thu hẹp IAM policy theo từng resource ARN/prefix cụ thể thay cho wildcard toàn bucket. Đặt điều kiện (Condition) bổ sung nếu cần (như prefix đường dẫn hoặc encryption header) và kiểm thử trên staging trước khi áp dụng lên production."
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (Least Privilege) ở tầng object storage yêu cầu giới hạn cả hành động (action) lẫn phạm vi tài nguyên (resource prefix). Cấp quyền toàn bucket tạo nguy cơ rò rỉ hoặc ghi đè dữ liệu của các ứng dụng/tenant khác dùng chung bucket nếu một workload bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tác vụ backup chỉ cần đọc dữ liệu từ một database nhưng đang dùng credential có quyền tạo user, thay đổi schema và xóa database trên toàn cụm."
+        resolve: "Tạo một database role/account riêng chỉ phục vụ backup với quyền đọc tối thiểu trên đúng database/schema cần sao lưu (ví dụ SELECT, LOCK TABLES hoặc role backup chuyên biệt theo hệ quản trị CSDL, không cấp DDL, SUPERUSER hay quyền quản trị user). Giới hạn kết nối của tài khoản này chỉ từ dải IP/máy chủ backup hợp lệ và bắt buộc mã hóa kết nối TLS."
+        knowledge: "Tách bạch quyền dữ liệu (read-only data access) khỏi quyền quản trị cấu trúc và định danh (DDL/admin) là lớp phòng thủ trọng yếu bảo vệ cơ sở dữ liệu. Nếu credential của job backup bị lộ từ script hoặc máy chủ vận hành, quyền tối thiểu sẽ ngăn kẻ tấn công xóa dữ liệu, sửa schema hoặc tạo tài khoản cửa hậu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một workload được cấp quyền cloud Administrator dài hạn để tránh lỗi permission khi triển khai; sau này workload chỉ cần ghi log nhưng quyền rộng vẫn chưa được thu hồi."
+        resolve: "Áp dụng quy trình tinh giản quyền dựa trên dữ liệu sử dụng thực tế (IAM Access Analyzer / permission usage logs) để thay thế policy Administrator bằng custom policy chỉ gồm đúng các quyền ghi log cần thiết. Đối với nhu cầu triển khai ban đầu cần nhiều quyền, tách riêng role triển khai (chỉ dùng tạm thời trong pipeline CI/CD qua phiên ngắn hạn) khỏi runtime role của workload đang chạy."
+        knowledge: "Runtime role (quyền khi ứng dụng hoạt động) và deployment role (quyền khi triển khai hạ tầng) có bề mặt rủi ro hoàn toàn khác nhau. Giữ lại quyền quản trị khởi tạo trên runtime workload gây ra đặc quyền dư thừa (over-privileged identity), làm tăng mức độ thiệt hại nghiêm trọng khi ứng dụng bị khai thác lỗ hổng từ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service account dùng chung giữa development, staging và production; một pipeline thử nghiệm bị xâm nhập có thể dùng cùng danh tính để truy cập dữ liệu production."
+        resolve: "Cô lập ranh giới môi trường bằng cách đặt các tài khoản, project, subscription hoặc cluster riêng cho dev, staging và production, kèm service account và trust policy độc lập cho từng môi trường. Ngay lập tức thu hồi credential đang dùng chung, tạo service account riêng cho production với kiểm soát truy cập chặt chẽ hơn và chỉ cho phép pipeline production được cấp quyền đụng tới tài nguyên production."
+        knowledge: "Môi trường thử nghiệm thường có kiểm soát lỏng lẻo hơn, dễ chứa mã chưa kiểm duyệt hoặc người truy cập rộng hơn production. Dùng chung service account giữa các môi trường xóa bỏ hoàn toàn ranh giới phân tách tin cậy (environment isolation), biến lỗ hổng ở tầng dev/test thành điểm xâm nhập trực tiếp vào dữ liệu thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng gọi nhiều API nội bộ bằng cùng một client credential; các dịch vụ đích không thể phân biệt mục đích hoặc giới hạn quyền theo từng workload."
+        resolve: "Cấp định danh client riêng cho từng microservice/workload gọi API và phân tách scope/role theo từng chức năng nghiệp vụ cụ thể thay vì dùng một bộ credential dùng chung. Áp dụng token có phạm vi hẹp (narrowly scoped tokens) hoặc cơ chế token exchange khi cần gọi chuỗi dịch vụ, giúp mỗi API đích xác minh chính xác caller nào đang yêu cầu thao tác gì."
+        knowledge: "Trong kiến trúc phân tán, mỗi dịch vụ gọi đến cần được nhận diện và phân quyền độc lập (Zero Trust service-to-service authorization). Dùng chung một client credential cho nhiều ứng dụng làm mất khả năng phân biệt danh tính ở dịch vụ đích, khiến không thể thu hồi riêng một caller hoặc áp dụng rate limit/policy theo từng workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống tích hợp đối tác dùng OAuth client credentials nhưng access token có scope quá rộng và audience không giới hạn vào API đích dự kiến."
+        resolve: "Cấu hình lại authorization server để chỉ cấp đúng các scope tối thiểu mà đối tác được phép gọi trên client đó, đồng thời gắn claim aud (audience) khớp chính xác với định danh API đích (hoặc dùng Resource Indicators theo RFC 8707). Tại từng API, bắt buộc xác minh cả chữ ký, iss, thời hạn, aud và danh sách scope cho phép trên từng endpoint."
+        knowledge: "Trong OAuth 2.0 Client Credentials Grant, scope xác định tập quyền thao tác được phép, còn audience (aud) giới hạn tài nguyên/API nào được quyền chấp nhận token. Thiếu ràng buộc aud và thu hẹp scope tạo ra nguy cơ token phát hành cho một tích hợp đối tác bị dùng lại trên các API nội bộ khác (confused deputy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý bí mật tĩnh và Workload Identity Federation trong CI/CD"
+    cases:
+      - index: 0
+        situation: "Một client secret của ứng dụng được tạo với thời hạn không giới hạn và lưu trong file cấu hình trên máy chủ; không có inventory nơi secret được sao chép hoặc sử dụng."
+        resolve: "Đưa secret vào hệ thống quản lý bí mật tập trung (Secret Manager/Vault) để kiểm soát phiên bản, nhật ký truy cập và tiêm động (runtime injection) thay cho file cấu hình tĩnh trên disk. Thực hiện đánh giá rà soát toàn bộ nơi secret có thể đã bị sao chép (snapshot, backup, config management, log), thay thế bằng secret mới có thời hạn hữu hạn (TTL) và lịch xoay vòng định kỳ hoặc chuyển sang xác thực không mật khẩu (workload identity/mTLS)."
+        knowledge: "Bí mật tĩnh không có ngày hết hạn lưu rải rác trên máy chủ gần như chắc chắn dẫn đến secret sprawl (phát tán bí mật không kiểm soát). Khi không biết secret nằm ở đâu, tổ chức không thể thực hiện thu hồi hoặc xoay vòng triệt để khi xảy ra sự cố hay thay đổi nhân sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm phát triển đưa API key của tài khoản dịch vụ vào repository để pipeline dễ truy cập; key xuất hiện trong lịch sử commit và các fork bên ngoài."
+        resolve: "Coi API key đã bị lộ công khai: thu hồi và vô hiệu hóa ngay lập tức key cũ trên hệ thống phát hành, sau đó tạo key mới (hoặc chuyển sang Workload Identity Federation) và lưu trong secret store chuyên dụng của CI/CD. Dọn sạch secret khỏi lịch sử Git bằng công cụ rewrite history, kiểm tra audit log để phát hiện truy cập trái phép trong thời gian lộ, đồng thời bật secret scanning và pre-commit hook để chặn commit chứa bí mật về sau."
+        knowledge: "Một khi bí mật đã lọt vào lịch sử Git hoặc các bản fork bên ngoài, việc chỉ xóa file ở commit mới nhất hoàn toàn không đủ vì dữ liệu vẫn tồn tại trong commit cũ và bản sao ngoài tầm kiểm soát. Quy tắc xử lý chuẩn đối với secret bị commit là thu hồi bắt buộc (mandatory revocation) kết hợp phòng ngừa tự động trước và tại thời điểm push."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pipeline CI/CD lưu cloud access key trong biến môi trường dùng chung cho mọi repository; contributor có quyền chạy job có thể làm lộ credential qua log hoặc tiến trình con."
+        resolve: "Loại bỏ cloud access key dùng chung cấp tổ chức/toàn cục khỏi biến môi trường global của CI/CD; giới hạn secret theo từng repository, môi trường (environment protection rules) và nhánh được bảo vệ (protected branches với bước phê duyệt). Tốt nhất chuyển sang cấp token ngắn hạn theo từng job qua OIDC Workload Identity Federation để không tồn tại static key trong biến môi trường và tắt việc chạy job nhạy cảm đối với pull request từ fork."
+        knowledge: "Biến môi trường của CI/CD có thể bị đọc bởi mọi bước script, plugin bên thứ ba hoặc tiến trình con trong job, và thường chỉ được che (mask) theo chuỗi khớp chính xác nên dễ bị rò rỉ nếu mã hóa Base64 hoặc tách ký tự. Do đó phân tách phạm vi truy cập secret theo môi trường tin cậy và dùng token ngắn hạn là bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một build runner có quyền assume production role nhưng trust policy chỉ kiểm tra tên repository; workflow từ nhánh không tin cậy có thể chạy trong cùng repository và nhận quyền."
+        resolve: "Siết chặt điều kiện (Condition) trong IAM trust policy của production role để kiểm tra chính xác ngữ cảnh tin cậy như claim sub, ref (ví dụ chỉ cho phép `refs/heads/main` hoặc `environment:production`) chứ không chỉ kiểm tra tên repository. Kết hợp bật Branch Protection Rules và Environment Approval Gate trên nền tảng CI/CD để mã nguồn từ pull request hoặc nhánh thử nghiệm không thể tự động kích hoạt assume role production."
+        knowledge: "Trong OIDC federation cho CI/CD, ID token chứa nhiều claim ngữ cảnh (repository, ref, environment, actor, job_workflow_ref). Nếu trust policy quá lỏng chỉ khớp theo tổ chức hoặc tên repository, bất kỳ nhánh nào hoặc pull request có quyền chỉnh sửa workflow đều có thể yêu cầu token và leo thang lên quyền production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống dùng workload identity federation để bỏ key dài hạn nhưng điều kiện trust chỉ kiểm tra issuer, không ràng buộc repository, namespace, service account hoặc subject claim."
+        resolve: "Cập nhật ngay trust policy/role binding trên cloud hoặc IdP đích để bắt buộc so khớp chặt chẽ claim `sub` (và các claim đặc thù như `repository`, `kubernetes_namespace`, `service_account_name`, `aud`) đúng với một workload hoặc pipeline cụ thể. Rà soát toàn bộ các federated role hiện có để loại bỏ cấu hình chỉ kiểm tra `iss` (issuer) hoặc dùng wildcard quá rộng như `*`."
+        knowledge: "Kiểm tra `issuer` trong Workload Identity Federation chỉ xác nhận token do nền tảng CI/CD hoặc cluster đó phát hành, tương đương việc tin mọi người dùng và mọi dự án trên nền tảng đó. Ràng buộc `subject` (`sub`) và `audience` (`aud`) mới là cơ chế định danh chính xác workload cụ thể được phép trao đổi token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Service Account trên Kubernetes và Cloud Workload Identity"
+    cases:
+      - index: 0
+        situation: "Một service account trên Kubernetes được mount vào mọi pod trong namespace; pod xử lý nội dung không tin cậy cũng nhận token có quyền đọc secret và tạo workload khác."
+        resolve: "Tách riêng ServiceAccount cho từng ứng dụng/workload thay vì dùng chung một tài khoản có quyền cao hoặc dùng tài khoản `default` cho mọi pod. Đặt `automountServiceAccountToken: false` trên ServiceAccount `default` và các pod không cần gọi Kubernetes API; áp dụng RBAC theo nguyên tắc tối thiểu quyền để pod xử lý dữ liệu không tin cậy không có quyền đọc Secrets hay tạo Pods/Deployments."
+        knowledge: "Trong Kubernetes, mọi pod nếu không tắt cấu hình mặc định đều có thể được gắn token của ServiceAccount `default` hoặc ServiceAccount chỉ định, tạo cầu nối trực tiếp tới API Server. Khi một container bị khai thác RCE hoặc SSRF, RBAC quá rộng gắn trên ServiceAccount dùng chung sẽ cho phép kẻ tấn công đọc toàn bộ Secret và leo thang chiếm quyền toàn namespace/cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một workload Kubernetes dùng service account token không giới hạn thời gian trong image; token vẫn có thể được sử dụng sau khi pod bị xóa hoặc chuyển sang node khác."
+        resolve: "Xóa bỏ ngay các token tĩnh hoặc secret token dài hạn nhúng trong container image hay cấu hình thủ công; chuyển sang sử dụng Bound Service Account Token (`TokenRequest` API / projected volume) có thời hạn ngắn (expirationSeconds), tự động xoay vòng bởi kubelet và gắn chặt với vòng đời của chính pod đó. Rà soát và xóa các legacy service account secret token (`kubernetes.io/service-account-token`) còn tồn dư."
+        knowledge: "Service account token thế hệ cũ lưu dưới dạng Secret trong Kubernetes không có hạn sử dụng và không tự vô hiệu khi pod bị xóa, khiến lộ token đồng nghĩa mất quyền lâu dài. Bound Service Account Token khắc phục điểm yếu này bằng cách cấp JWT ngắn hạn, ràng buộc vào đối tượng Pod và Audience cụ thể, tự hết hiệu lực khi pod bị chấm dứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng chạy trong Kubernetes không cần gọi Kubernetes API nhưng vẫn tự động nhận service account token; khi container bị khai thác, token tạo đường truy cập sang control plane."
+        resolve: "Thiết lập `automountServiceAccountToken: false` ở cấp ServiceAccount (đặc biệt cho tài khoản `default` trong tất cả namespace) và ở cấp PodSpec cho mọi workload chỉ xử lý nghiệp vụ thuần túy không tương tác với Kubernetes API. Kết hợp kiểm soát bằng Policy Engine (như admission controller) để từ chối triển khai các pod không cần quyền API nhưng vẫn bật tự động gắn token."
+        knowledge: "Giảm bề mặt tấn công (attack surface reduction) trong Kubernetes bắt đầu từ việc không cấp token xác thực API Server cho những container không có nhu cầu sử dụng. Ngay cả khi ServiceAccount ít quyền, việc gắn token sẵn trong filesystem (`/var/run/secrets/kubernetes.io/serviceaccount/token`) vẫn mở ra khả năng dò tìm thông tin control plane hoặc lợi dụng quyền mặc định nếu RBAC cấu hình sơ hở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cluster có nhiều namespace nhưng service account cùng tên được cấp quyền khác nhau; nhóm vận hành nhầm lẫn identity do không đưa namespace và cluster vào quy trình kiểm kê."
+        resolve: "Cập nhật mô hình kiểm kê NHI và quy ước định danh để luôn ghi nhận đầy đủ bộ ba định danh bất biến gồm `cluster / namespace / service-account-name` (hoặc subject đầy đủ `system:serviceaccount:<namespace>:<name>` kèm tên cluster). Chuẩn hóa các role binding, policy và cấu hình federation dùng chính chuỗi định danh đầy đủ này thay vì chỉ ghi tên ngắn gọn của service account."
+        knowledge: "Trong Kubernetes, phạm vi của một ServiceAccount là theo từng namespace và từng cluster; hai ServiceAccount cùng tên ở hai namespace hoặc hai cluster khác nhau là hai danh tính hoàn toàn tách biệt. Việc bỏ qua trường `cluster` và `namespace` trong quy trình quản trị dễ dẫn đến gán nhầm quyền hoặc thu hồi nhầm đối tượng khi ứng phó sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một workload cloud trên máy ảo sử dụng access key tĩnh trong file cấu hình dù nền tảng đã hỗ trợ managed identity; key không được rotate và có quyền rộng hơn nhu cầu."
+        resolve: "Tạo một Managed Identity / IAM Instance Role riêng cho máy ảo đó với các quyền được thu hẹp đúng nhu cầu thực tế, sau đó chuyển mã ứng dụng/SDK sang lấy token động từ Instance Metadata Service (IMDSv2 trở lên để chống SSRF). Sau khi xác nhận workload hoạt động ổn định bằng managed identity, xóa file cấu hình chứa access key tĩnh trên máy ảo và thu hồi hoàn toàn key cũ trên cloud IAM."
+        knowledge: "Cloud Managed Identity / IAM Role for Compute loại bỏ nhu cầu lưu trữ bí mật tĩnh dài hạn trên ổ đĩa bằng cách cấp phát token ngắn hạn tự động xoay vòng thông qua metadata service nội bộ của hạ tầng. Kết hợp với IMDSv2 (yêu cầu session header) giúp ngăn kẻ tấn công lợi dụng lỗ hổng SSRF để đánh cắp token của máy ảo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một managed identity được gắn vào máy ảo chạy nhiều workload; mọi tiến trình trên máy đều có thể yêu cầu token của cùng danh tính và truy cập tài nguyên ngoài phạm vi."
+        resolve: "Tách các workload có mức độ tin cậy hoặc tập quyền khác nhau sang các máy ảo/container độc lập, mỗi workload sử dụng một Managed Identity / Workload Identity riêng biệt. Trong trường hợp bắt buộc chạy chung hạ tầng, chuyển sang nền tảng hỗ trợ định danh ở mức tiến trình/container (như Kubernetes Workload Identity hoặc SPIFFE/SPIRE) hoặc cô lập quyền truy cập metadata endpoint theo từng UID/network namespace."
+        knowledge: "Managed Identity cấp máy ảo hoạt động ở ranh giới tin cậy cấp host (host-level trust boundary) thông qua metadata endpoint dùng chung trên loopback/link-local. Mọi tiến trình chạy trên cùng máy ảo đều có thể truy vấn endpoint này để nhận token, dẫn tới việc nhiều ứng dụng chia sẻ chéo toàn bộ quyền của nhau nếu gom chung một máy ảo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một workload chạy trên cloud container platform dùng node role chung thay vì workload identity riêng; một container bị xâm nhập có thể nhận quyền của các workload khác trên node."
+        resolve: "Bật và chuyển sang cơ chế Workload Identity cấp Pod/Task (như IAM Roles for Service Accounts / Pod Identity / Workload Identity Federation / ECS Task Role) để gán danh tính cloud riêng biệt cho từng service account hoặc task. Đồng thời chặn các container truy cập trực tiếp vào host network và node-level Instance Metadata Service (IMDS) bằng NetworkPolicy hoặc cấu hình hop limit = 1 để ngăn pod lấy token của node role."
+        knowledge: "Dùng Node IAM Role cho container khiến toàn bộ pod chạy trên cùng worker node thừa hưởng tổng hợp quyền của mọi ứng dụng trên node đó. Cơ chế Pod/Task-level Workload Identity thu hẹp ranh giới tin cậy từ cấp máy chủ vật lý/ảo xuống cấp từng workload riêng lẻ và bảo vệ metadata của node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống dùng service principal cho nhiều automation job; credential và quyền được quản lý tập trung nhưng không có cách thu hồi một job mà không làm gián đoạn các job còn lại."
+        resolve: "Tách service principal dùng chung thành các service principal (hoặc workload identity) riêng cho từng automation job độc lập, hoặc ít nhất cấp client secret/certificate riêng kèm cơ chế phân tách danh tính cho từng job nếu chưa thể tách ngay toàn bộ. Khi một job bị nghi ngờ hoặc ngừng hoạt động, có thể thu hồi hoặc xóa riêng danh tính của job đó mà các job khác vẫn vận hành bình thường."
+        knowledge: "Khả năng thu hồi chọn lọc (granular revocation) là thước đo quan trọng của thiết kế service account. Gom nhiều tác vụ tự động vào một danh tính hoặc một credential duy nhất tạo ra điểm phụ thuộc chéo: mọi sự cố hay việc ngừng một tác vụ đều buộc phải xoay vòng và cập nhật đồng loạt toàn bộ các tác vụ còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tài khoản dịch vụ hệ điều hành, Database, SSH và mTLS"
+    cases:
+      - index: 0
+        situation: "Một tác vụ đồng bộ dữ liệu chạy bằng tài khoản dịch vụ có quyền đăng nhập tương tác; credential bị đánh cắp có thể được dùng để mở shell thay vì chỉ gọi API đồng bộ."
+        resolve: "Vô hiệu hóa quyền đăng nhập tương tác (interactive logon) của tài khoản dịch vụ ở cấp hệ điều hành và directory: đặt shell là `/usr/sbin/nologin` hoặc `/bin/false` trên Linux, từ chối quyền Log on locally / Remote Desktop / SSH trên Windows/AD, và chuyển xác thực tác vụ đồng bộ sang API token/certificate có phạm vi giới hạn chỉ cho endpoint đồng bộ."
+        knowledge: "Tài khoản dịch vụ không bao giờ phục vụ tương tác trực tiếp của con người qua shell hay giao diện đồ họa. Cấp quyền interactive login làm mở rộng đường di chuyển ngang (lateral movement) khi credential bị lộ, cho phép kẻ tấn công thực thi lệnh tùy ý trên máy chủ thay vì chỉ giới hạn trong giao tiếp ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service account Linux chạy daemon có UID 0 vì cấu hình cũ; daemon chỉ cần đọc một thư mục nhưng khi bị khai thác có thể thay đổi toàn bộ hệ thống tệp."
+        resolve: "Tạo một system user chuyên biệt không có quyền root (UID khác 0, ví dụ nhóm system account với shell `nologin`), cấp quyền sở hữu/đọc (chmod/ACL) chỉ trên đúng thư mục dữ liệu cần thiết và cấu hình unit dịch vụ chạy dưới user đó. Nếu daemon cần quyền đặc thù nhỏ (như bind port < 1024), chỉ cấp Linux capabilities tối thiểu (ví dụ `CAP_NET_BIND_SERVICE`) và bật các tùy chọn cô lập như `NoNewPrivileges=yes`, `ProtectSystem=strict`."
+        knowledge: "UID 0 (root) trên Linux bỏ qua hầu hết các kiểm tra quyền truy cập hệ thống tệp và tiến trình của nhân hệ điều hành. Chạy daemon với tài khoản phi đặc quyền kết hợp Linux capabilities tối thiểu và systemd sandboxing giúp giới hạn chặt thiệt hại ngay cả khi tiến trình bị chiếm quyền thực thi mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Windows service chạy dưới tài khoản domain có quyền Domain Admin; ứng dụng chỉ cần truy cập một share nhưng compromise dịch vụ có thể ảnh hưởng toàn domain."
+        resolve: "Gỡ bỏ ngay tài khoản khỏi nhóm Domain Admins và chuyển dịch vụ sang dùng Group Managed Service Account (gMSA) hoặc tài khoản dịch vụ domain chuyên biệt không có đặc quyền quản trị domain. Chỉ cấp quyền NTFS và Share permission tối thiểu trên đúng thư mục chia sẻ mục tiêu, kết hợp thu hồi quyền Log on locally và bật giám sát đăng nhập bất thường cho tài khoản dịch vụ."
+        knowledge: "Tài khoản chạy Windows service thường lưu thông tin phiên hoặc credential trong bộ nhớ tiến trình (LSASS) của máy chủ ứng dụng; nếu tài khoản đó mang quyền Domain Admin, kẻ tấn công chỉ cần chiếm được một máy chủ ứng dụng cấp thấp là có thể kiểm soát toàn bộ Active Directory. gMSA cung cấp mật khẩu phức tạp tự xoay vòng bởi domain mà không cần quản trị viên quản lý thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tài khoản dịch vụ database không có người dùng tương tác nhưng mật khẩu không hết hạn và được chia sẻ qua nhiều máy chủ; việc thu hồi sau sự cố rất khó xác định."
+        resolve: "Tách thành từng tài khoản database riêng theo từng máy chủ/dịch vụ ứng dụng, chuyển sang dùng dynamic database credentials (sinh tự động ngắn hạn qua Secret Manager như Vault) hoặc xác thực qua IAM/mTLS thay cho mật khẩu tĩnh vĩnh viễn. Nếu hệ thống bắt buộc dùng mật khẩu, thiết lập cơ chế hai tài khoản luân phiên (dual-account rotation) qua vault để xoay vòng tự động định kỳ và ghi log kết nối kèm client IP/application_name."
+        knowledge: "Mật khẩu database dùng chung trên nhiều máy chủ vừa tạo điểm mù trong audit log vừa khiến việc xoay vòng khẩn cấp dễ làm sập các dịch vụ không được thống kê. Dynamic credentials gắn thời hạn sống ngắn (lease) cho từng phiên kết nối giúp tự động hết hạn và cô lập chính xác theo từng workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống dùng SSH private key cho automation; cùng một key được cài vào nhiều máy đích và không có mapping giữa key, service, môi trường và người chịu trách nhiệm."
+        resolve: "Thay thế cặp SSH key tĩnh dùng chung bằng SSH Certificate Authority (short-lived SSH certificates) được cấp theo từng phiên job với danh sách principal và thời hạn ngắn, hoặc ít nhất tách thành các cặp key riêng theo từng service và môi trường có đăng ký trong inventory. Trên máy đích, ràng buộc chặt tệp `authorized_keys` bằng các tùy chọn như `from=\"<IP>\"`, `command=\"...\"`, `no-port-forwarding`, `no-pty` để giới hạn thao tác được phép."
+        knowledge: "SSH private key tĩnh tồn tại vô thời hạn nếu không có cơ chế xoay vòng chủ động, và một public key đặt trong `authorized_keys` trên nhiều máy chủ cho phép kẻ giữ private key di chuyển ngang trên toàn bộ các máy đó. SSH certificate ngắn hạn giải quyết bài toán phân phối, thu hồi và gắn danh tính rõ ràng cho từng kết nối tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một certificate client dùng cho mTLS được cấp thời hạn hai năm và private key nằm trong filesystem của container; image bị sao chép khiến key xuất hiện ở nhiều môi trường."
+        resolve: "Tuyệt đối không đóng gói private key hay certificate vào container image; xóa key khỏi image và thu hồi ngay certificate dài hạn đã bị phát tán. Triển khai cấp phát certificate tự động lúc khởi chạy (runtime injection qua secret store hoặc workload identity agent như SPIFFE/SPIRE / cert-manager) với thời hạn ngắn (vài giờ đến vài ngày) và lưu key trong vùng nhớ tạm (`tmpfs`/memory) theo từng môi trường riêng biệt."
+        knowledge: "Container image là tạo tác bất biến thường được lưu trên registry và kéo về nhiều môi trường khác nhau nên không được chứa bí mật hay khóa riêng tư. Chứng thư mTLS ngắn hạn kết hợp cấp phát động tại runtime loại bỏ nguy cơ rò rỉ khóa qua image layer và giảm thiểu nhu cầu quản lý CRL/OCSP phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một CA cấp certificate cho service identity nhưng không kiểm tra subject hoặc SAN theo workload; một workload có thể xin certificate mang danh tính của service khác."
+        resolve: "Cấu hình cơ chế xác thực danh tính nguồn (workload attestation) tại Registration Authority / CA trước khi ký CSR: chỉ cấp certificate khi workload chứng minh được danh tính nền tảng thực tế (như Kubernetes ServiceAccount token, cloud instance identity document hoặc SPIFFE node/workload attestation). Ràng buộc policy trên CA để tự động điền hoặc đối chiếu chặt chẽ trường Subject/SAN URI với danh tính đã xác thực thay vì tin cậy giá trị CSR do client tự khai báo."
+        knowledge: "Trong PKI nội bộ cho mTLS, CA là gốc tin cậy xác nhận mối liên kết giữa public key và service identity trong trường SAN (Subject Alternative Name). Nếu CA ký mù quáng CSR mà không xác minh quyền sở hữu danh tính (authorization check), bất kỳ workload nào cũng có thể giả mạo danh tính của dịch vụ đặc quyền khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống tự động gia hạn certificate nhưng chỉ cập nhật file trên disk; tiến trình đang chạy vẫn giữ certificate cũ và kết nối mTLS bắt đầu thất bại khi certificate hết hạn."
+        resolve: "Bổ sung cơ chế hot-reload chứng thư cho tiến trình ứng dụng hoặc sidecar proxy (như lắng nghe file watcher, nhận tín hiệu `SIGHUP` từ agent gia hạn, hoặc lấy chứng thư qua SDS/Workload API trực tiếp trong bộ nhớ) thay vì chỉ đọc một lần lúc khởi động. Thiết lập ngưỡng gia hạn sớm (ví dụ khi còn 1/3 thời hạn sống) kèm giám sát cảnh báo ngày hết hạn của chứng thư đang thực sự được phục vụ qua kết nối TLS."
+        knowledge: "Nhiều dịch vụ mạng nạp cặp khóa/chứng thư TLS vào bộ nhớ khi khởi tạo tiến trình; do đó thay đổi tệp trên đĩa không tự động cập nhật chứng thư đang sử dụng trong RAM. Kiến trúc xoay vòng chứng thư không gián đoạn luôn phải kết hợp hai bước: cấp mới trên hệ thống tệp/API và cơ chế nạp lại nóng (hot reload) hoặc khởi động luân phiên có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xoay vòng, thu hồi bí mật và xác thực Token M2M"
+    cases:
+      - index: 0
+        situation: "Một quy trình rotate client secret tạo secret mới nhưng không có giai đoạn overlap và cập nhật consumer đồng bộ; nhiều tác vụ production ngừng xác thực trong lúc chuyển đổi."
+        resolve: "Áp dụng chiến lược xoay vòng hai pha hỗ trợ đa khóa đồng thời (dual-credential overlap / N and N-1 active secrets): phát hành secret mới song song với secret cũ trong một cửa sổ chuyển tiếp đủ dài, cập nhật toàn bộ consumer và xác nhận qua log không còn consumer nào dùng secret cũ, sau đó mới vô hiệu hóa secret cũ. Tích hợp kiểm tra sức khỏe tự động và khả năng đọc động từ secret store để loại bỏ cập nhật thủ công."
+        knowledge: "Trong hệ thống phân tán, việc cập nhật cấu hình ở authorization server và tất cả consumer không thể diễn ra tức thời tại cùng một mili-giây. Giai đoạn overlap (cho phép cả bí mật cũ và mới cùng hợp lệ tạm thời) là nguyên tắc chuẩn để thực hiện zero-downtime secret rotation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm vận hành rotate credential trong vault nhưng không biết các job batch chạy theo lịch tuần đang dùng secret cũ; job thất bại sau khi credential cũ bị thu hồi."
+        resolve: "Gắn kết đầy đủ mọi consumer—kể cả batch job chạy thưa (hàng tuần/hàng tháng)—vào danh mục phụ thuộc của từng secret trong vault và thiết kế job đọc trực tiếp secret mới nhất từ vault tại thời điểm khởi chạy (just-in-time fetch) thay vì cache dài hạn. Đặt thời gian overlap giữa hai kỳ xoay vòng lớn hơn chu kỳ chạy tối đa của batch job (hoặc dùng token ngắn hạn cấp lúc job bắt đầu) và theo dõi lịch chạy job trước khi thu hồi bản cũ."
+        knowledge: "Batch job chạy theo chu kỳ dài dễ bị bỏ sót khi chỉ quan sát lưu lượng thời gian thực trong vài giờ hoặc vài ngày. Thiết kế consumer lấy bí mật động lúc thực thi (runtime secret retrieval) và ánh xạ đầy đủ dependency giúp tránh phụ thuộc vào trạng thái secret tĩnh giữa các lần chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API key bị phát hiện trong log nhưng tổ chức không biết key được nhúng trong những image, file cấu hình, pipeline và hệ thống bên thứ ba nào."
+        resolve: "Thực hiện ngay biện pháp khống chế rủi ro: rà soát access log của hệ thống đích để xác định các IP/user-agent đang gọi bằng API key đó (giúp truy ra vị trí thực thi), phát hành thay thế từng định danh mới theo từng consumer tìm được, sau đó vô hiệu hóa API key bị lộ. Đồng thời chạy quét bí mật (secret scanning) trên toàn bộ repository, container registry, CI/CD variables và cập nhật lại danh mục NHI để mọi key mới đều có mapping consumer rõ ràng."
+        knowledge: "Khi thiếu secret lineage (truy vết nguồn gốc và nơi tiêu thụ bí mật), sự cố lộ bí mật sẽ biến thành tình huống tiến thoái lưỡng nan giữa rủi ro bị khai thác kéo dài và nguy cơ làm gián đoạn dịch vụ không xác định. Phân tách danh tính theo từng consumer ngay từ đầu và loại bỏ việc ghi log raw credential là cách phòng ngừa căn bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service account bị nghi lộ private key; nhóm ứng cứu thu hồi key tại một hệ thống nhưng quên các bản sao public key, certificate và authorized key trên những máy đích khác."
+        resolve: "Tra cứu bản đồ hệ thống tin cậy (trust map) trong danh mục NHI để xác định toàn bộ máy chủ, IdP, KMS và kho lưu trữ đang tin cậy public key/certificate đó; sử dụng công cụ quản lý cấu hình tập trung (configuration management/automation) để xóa bỏ đồng loạt bản ghi trong `authorized_keys`, truststore và danh sách client public key trên tất cả máy đích. Nếu hạ tầng PKI hỗ trợ, phát hành cập nhật CRL/OCSP và ưu tiên chuyển sang chứng thư ngắn hạn để không phụ thuộc thu hồi phân tán."
+        knowledge: "Với xác thực bất đối xứng, private key là bí mật cần bảo vệ còn public key được phân phối tới nhiều bên xác minh (relying parties/target hosts). Thu hồi không hoàn chỉnh trên một phần hệ thống đích để lại cánh cửa mở cho kẻ giữ private key tiếp tục truy cập các máy chủ bị bỏ sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một workload dùng access token có thời hạn ngắn nhưng refresh credential tồn tại lâu dài trong persistent volume; token bị thu hồi nhưng workload vẫn có thể xin token mới."
+        resolve: "Loại bỏ hoàn toàn refresh token dài hạn đối với giao tiếp máy-với-máy (M2M): thay bằng Client Credentials Grant / Workload Identity ngắn hạn để mỗi lần hết hạn workload tự xác thực lại bằng chứng thực nền tảng đang hợp lệ. Trong quá trình chuyển đổi, nếu bắt buộc dùng refresh token, phải bật Refresh Token Rotation, mã hóa lưu trữ an toàn và tích hợp bước thu hồi toàn bộ refresh token/session khi vô hiệu hóa hoặc thu hồi quyền workload."
+        knowledge: "Refresh token được thiết kế cho phiên ủy quyền dài hạn của người dùng hơn là giao tiếp giữa các dịch vụ tự động. Việc giữ refresh credential lâu dài trên persistent volume làm mất ý nghĩa bảo vệ của access token ngắn hạn, vì kẻ chiếm được volume hoặc bản sao lưu có thể liên tục đổi lấy access token mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống cấp token machine-to-machine không kiểm tra audience; token được phát hành cho một API lại được chấp nhận bởi dịch vụ nội bộ khác."
+        resolve: "Bắt buộc authorization server phát hành token M2M có claim `aud` chỉ định chính xác API hoặc tập dịch vụ đích được phép (audience-restricted tokens). Trên mọi API nội bộ, cấu hình lớp xác thực kiểm tra nghiêm ngặt giá trị `aud` khớp với định danh của chính dịch vụ đó (bên cạnh chữ ký và thời hạn), đồng thời tách quyền truy cập theo từng cặp caller–callee."
+        knowledge: "Thiếu kiểm tra `aud` (Audience Validation) là một trong những lỗ hổng phổ biến nhất trong xác thực token M2M, cho phép tấn công chuyển tiếp token (token replay across services). Chỉ một microservice bị xâm nhập hoặc một API ít nhạy cảm nhận được token là kẻ tấn công có thể tái sử dụng token đó để gọi sang dịch vụ lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ tin vào token client credentials chỉ dựa trên chữ ký và thời hạn; nó không kiểm tra issuer, subject, scope hoặc trạng thái danh tính của workload gọi đến."
+        resolve: "Cập nhật chính sách xác thực và phân quyền tại dịch vụ đích để kiểm tra đầy đủ tất cả các claim bắt buộc: chữ ký JWKS hợp lệ, `iss` khớp danh sách trusted issuer, `aud` đúng dịch vụ, `exp`/`nbf` hợp lệ, `sub`/`client_id` nằm trong danh sách caller được phép và `scope`/role đủ quyền cho endpoint cụ thể. Đối với các thao tác đặc biệt nhạy cảm, kết hợp thêm xác minh trạng thái qua introspection hoặc token ngắn hạn vài phút để phản ánh kịp thời trạng thái vô hiệu hóa."
+        knowledge: "Xác thực chữ ký và thời hạn chỉ chứng minh token nguyên vẹn từ một khóa nào đó chứ không chứng minh danh tính caller được phép gọi API này cho tác vụ này. Kiểm tra đầy đủ issuer, subject, scope và chính sách ủy quyền mới hoàn thiện chuỗi Authentication và Authorization trong kiến trúc Zero Trust."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một API nhận request từ service account nhưng không xác minh workload identity ở từng request; gateway đã xác thực ban đầu rồi chuyển tiếp danh tính qua header có thể bị caller giả mạo."
+        resolve: "Không tin cậy các header danh tính trần (như `X-Service-Name` hoặc `X-User-Id`) nếu kết nối nội bộ chưa được bảo vệ chặt; triển khai mTLS giữa gateway và backend API để chỉ chấp nhận kết nối từ gateway hợp lệ, đồng thời strip mọi header nội bộ do client ngoài gửi tới. Tốt hơn theo mô hình Defense-in-Depth, yêu cầu từng backend API xác minh token JWT/mTLS chứng thực danh tính workload thực sự trên mỗi request thay vì phó mặc hoàn toàn cho gateway."
+        knowledge: "Mô hình bảo mật vành đai (chỉ xác thực ở gateway rồi tin tưởng header nội bộ) dễ sụp đổ khi có SSRF, cấu hình sai mạng nội bộ hoặc caller kết nối thẳng tới service backend (bypass gateway). Xác thực tại từng bước nhảy (per-hop / end-to-end workload authentication) bảo đảm không thể giả mạo danh tính dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một tác vụ tự động gọi API đối tác từ nhiều môi trường nhưng dùng chung client ID và secret; đối tác không thể thu hồi riêng staging khi credential bị lộ ở production."
+        resolve: "Yêu cầu đối tác cấp bộ client ID và secret (hoặc chứng thư mTLS) riêng biệt cho từng môi trường (sandbox/staging và production), đồng thời cấu hình kiểm soát mạng và allowlist khác nhau tương ứng. Cập nhật hệ thống nội bộ lưu tách biệt credential theo secret store của từng môi trường để có thể thu hồi hoặc xoay vòng độc lập bất kỳ môi trường nào khi xảy ra sự cố."
+        knowledge: "Ranh giới tin cậy với hệ thống đối tác bên ngoài càng đòi hỏi cô lập credential theo môi trường để giảm rủi ro dây chuyền. Dùng chung client ID/secret giữa staging và production khiến việc thu hồi khẩn cấp ở một môi trường làm gián đoạn toàn bộ tích hợp thật hoặc buộc phải giữ credential lộ tồn tại lâu hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Vòng đời danh tính, Secret Store và lạm dụng đặc quyền"
+    cases:
+      - index: 0
+        situation: "Một service account được cấp quyền theo nhóm động; khi workload chuyển sang namespace mới, membership cũ vẫn còn và quyền từ môi trường trước không được loại bỏ."
+        resolve: "Quản lý toàn bộ quyền và group membership của service account theo hướng khai báo (Infrastructure as Code / GitOps) gắn chặt với định nghĩa namespace/workload, đồng thời dùng cơ chế đồng bộ xóa các binding không còn trong trạng thái mong muốn (declarative reconciliation/pruning). Thực hiện rà soát quyền định kỳ khi di chuyển workload và tắt cơ chế chỉ cộng dồn quyền (append-only) trong quy trình triển khai."
+        knowledge: "Tích lũy đặc quyền (privilege creep) không chỉ xảy ra với con người mà còn phổ biến ở danh tính máy khi hạ tầng thay đổi nhưng quyền cũ không được dọn dẹp. Đồng bộ trạng thái khai báo (declarative state reconciliation) bảo đảm quyền hiện hành luôn phản ánh đúng cấu hình mới nhất của workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một quy trình cấp service account tự động tạo identity và policy nhưng không có bước gắn owner, mục đích, thời hạn và hệ thống phụ thuộc; tài khoản không được rà soát sau triển khai."
+        resolve: "Sửa đổi pipeline/module tự động cấp phát (IaC template hoặc provisioning API) để bắt buộc kiểm tra schema đầu vào: từ chối tạo service account nếu thiếu các trường `owner`, `purpose`, `environment`, `review_cycle`/`ttl` và `system_dependency`. Tự động lập lịch tác vụ rà soát định kỳ gửi thông báo cho `owner` xác nhận tiếp tục duy trì hoặc thu hồi khi hết hạn."
+        knowledge: "Tự động hóa cấp phát thiếu ràng buộc quản trị sẽ nhân rộng nhanh chóng các tài khoản vô chủ (unowned identities). Đưa các yêu cầu tuân thủ và vòng đời vào ngay bước khởi tạo (Policy-as-Code / guardrails) bảo đảm mọi danh tính sinh ra đều có trách nhiệm giải trình ngay từ ngày đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng tạo service account mới cho mỗi lần chạy batch nhưng không xóa identity sau khi job hoàn tất; số lượng danh tính và credential mồ côi tăng nhanh."
+        resolve: "Thay đổi kiến trúc chạy batch: hoặc tái sử dụng một danh tính chuẩn riêng cho loại batch job đó kết hợp cấp token/credential tạm thời (ephemeral dynamic credentials) theo từng lần chạy, hoặc nếu bắt buộc tạo identity riêng thì gắn bước deprovisioning trong khối cleanup/finalizer kèm cơ chế TTL tự động xóa các danh tính tạm quá hạn (garbage collector). Ngay trước mắt, thống kê và dọn dẹp hàng loạt các identity cũ không còn job gắn liền."
+        knowledge: "Tạo mới persistent service account cho từng lần chạy tác vụ ngắn hạn làm phình to bảng định danh IAM, chạm giới hạn quota của nền tảng và tạo lượng lớn credential mồ côi. Tách biệt danh tính bền vững (static/long-lived identity) khỏi chứng thực ngắn hạn (ephemeral credential) là mô hình hiệu quả hơn cho tác vụ batch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm nền tảng xóa workload nhưng quên thu hồi service principal, API key và quyền trên storage; danh tính máy không còn workload sở hữu vẫn có thể truy cập tài nguyên."
+        resolve: "Tích hợp bước hủy bỏ service account, thu hồi API key và xóa IAM role binding vào chính quy trình decommission workload (ví dụ cùng một pull request Terraform/IaC hoặc workflow hủy triển khai có trạng thái phụ thuộc lẫn nhau). Thiết lập job kiểm toán tự động đối chiếu danh sách NHI đang hoạt động với danh sách workload thực tế đang chạy để phát hiện và vô hiệu hóa kịp thời các danh tính mồ côi."
+        knowledge: "Vòng đời của tài khoản dịch vụ phải gắn kết chặt chẽ (coupled) với vòng đời của workload sở hữu nó (Provisioning – Operation – Deprovisioning). Nếu việc tạo và xóa ứng dụng tách rời khỏi quản lý danh tính, hệ thống sẽ tích tụ các cánh cửa truy cập không còn chủ thể giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống quản lý secret có audit log nhưng không ghi workload identity hoặc resource đích; khi phát hiện nhiều lần đọc secret bất thường, nhóm bảo mật không xác định được consumer."
+        resolve: "Loại bỏ việc dùng chung token quản trị/anonymous để đọc secret store; bắt buộc mỗi workload xác thực bằng danh tính riêng (Kubernetes SA, cloud IAM role, AppRole/TLS cert riêng) khi truy cập secret manager. Bật audit logging đầy đủ ghi nhận `caller_identity`, `source_ip`, `secret_path`, `operation` và `timestamp`, sau đó đẩy tập trung về SIEM để thiết lập cảnh báo truy cập bất thường theo từng đường dẫn secret."
+        knowledge: "Audit log của Secret Store chỉ có giá trị điều tra khi gắn được hành động đọc/ghi bí mật với một danh tính workload cụ thể và đường dẫn tài nguyên đích. Thiếu thông tin định danh người gọi trong nhật ký khiến đội bảo mật mù mờ trước hành vi rà quét hoặc trích xuất bí mật hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service account truy cập secret manager bằng credential bootstrap tĩnh; credential này có quyền đọc các secret khác và không có cơ chế xác minh workload đang chạy trên hạ tầng hợp lệ."
+        resolve: "Thay thế credential bootstrap tĩnh bằng cơ chế xác thực dựa trên nền tảng (platform-based auto-auth như Kubernetes auth, Cloud IAM auth hoặc SPIFFE attestation) để secret manager xác minh trực tiếp nguồn gốc hạ tầng của workload trước khi cấp token. Thu hẹp policy gắn với từng vai trò trong secret manager sao cho mỗi workload chỉ đọc được đúng đường dẫn secret của riêng mình (path-based isolation) và đặt thời hạn ngắn cho bootstrap token nếu bắt buộc phải dùng trong kịch bản legacy."
+        knowledge: "Bài toán 'Secret Zero' (làm sao cấp bí mật đầu tiên để lấy các bí mật khác) nếu giải quyết bằng một credential tĩnh có quyền rộng sẽ tạo thành điểm yếu chí tử duy nhất. Xác thực dựa trên bằng chứng nền tảng (platform attestation) chuyển gốc tin cậy sang hạ tầng điều phối thay vì chuỗi bí mật tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nền tảng dùng secret store để cấp credential cho workload nhưng cho phép mọi service account trong namespace đọc mọi secret; ranh giới tenant và workload không được thực thi."
+        resolve: "Phá bỏ policy dùng chung theo cấp namespace; áp dụng phân quyền chi tiết (fine-grained ACL / RBAC) ánh xạ 1-1 giữa từng ServiceAccount/workload cụ thể với đúng secret hoặc prefix secret của nó. Trên Kubernetes hoặc secret store, kết hợp tách riêng namespace cho từng tenant/nhóm ứng dụng nhạy cảm và chặn việc cấp quyền `list` hoặc `get` toàn bộ secrets trong một namespace."
+        knowledge: "Cho phép mọi workload trong cùng namespace đọc mọi secret tương đương hạ thấp ranh giới cô lập từ mức ứng dụng xuống mức namespace. Chỉ cần một dịch vụ ít quan trọng trong namespace bị lỗ hổng đọc tệp hoặc RCE, kẻ tấn công có thể thu thập toàn bộ bí mật của các dịch vụ trọng yếu khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống tự động rotate credential có retry không giới hạn; khi API đích lỗi, nhiều job đồng thời liên tục yêu cầu rotate và làm quá tải secret manager."
+        resolve: "Áp dụng cơ chế kiểm soát lưu lượng và chống lặp cho quy trình xoay vòng: giới hạn số lần retry tối đa, dùng exponential backoff có jitter, triển khai distributed lock hoặc single-flight để chỉ một tiến trình thực hiện rotate tại một thời điểm, và tách biệt lỗi xác thực (401/403) với lỗi hạ tầng tạm thời (5xx/timeout) trước khi quyết định kích hoạt rotate khẩn cấp. Đặt rate limit và circuit breaker bảo vệ secret manager trước bão request."
+        knowledge: "Tự động hóa không có cơ chế giảm chấn (backpressure, rate limiting, idempotency) dễ biến lỗi mạng cục bộ thành hiệu ứng tuyết lở (retry storm) đánh sập thành phần lõi như Secret Store/KMS. Cần phân biệt rõ lỗi credential hết hạn với lỗi dịch vụ đích quá tải để không kích hoạt xoay vòng sai thời điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một service account có quyền xóa bản sao lưu để thực hiện cleanup; khi pipeline bị chiếm quyền, attacker có thể xóa cả dữ liệu chính lẫn bản sao phục hồi."
+        resolve: "Áp dụng phân tách trách nhiệm (Separation of Duties) giữa danh tính vận hành chính/pipeline và danh tính quản trị sao lưu: thu hồi hoàn toàn quyền xóa backup khỏi service account của ứng dụng và CI/CD. Cấu hình cơ chế bảo vệ bất biến (immutable backups / Object Lock / WORM) hoặc chuyển dữ liệu sao lưu sang tài khoản/vault cô lập nơi việc dọn dẹp chỉ diễn ra theo chính sách lifecycle nội bộ đã khóa, không cho phép xóa thủ công qua API thông thường."
+        knowledge: "Trong các cuộc tấn công ransomware hoặc phá hoại qua pipeline bị chiếm quyền, kẻ tấn công thường nhắm vào xóa bản sao lưu trước khi phá dữ liệu chính. Cô lập quyền quản lý backup và áp dụng lưu trữ bất biến (immutability) bảo đảm tổ chức luôn có đường phục hồi ngay cả khi tài khoản dịch vụ sản xuất bị kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một workload cần ghi dữ liệu vào object storage nhưng được cấp quyền list và đọc toàn bộ bucket; dữ liệu của tenant khác có thể bị truy cập qua cùng identity."
+        resolve: "Thu hẹp policy trên object storage để chỉ cấp quyền ghi (`PutObject`) trên đúng prefix thuộc về workload hoặc tenant tương ứng, loại bỏ hoàn toàn quyền `ListBucket` và `GetObject` trên toàn bucket nếu workload không có nghiệp vụ đọc. Nếu nền tảng cần phục vụ nhiều tenant, chuyển sang cơ chế cấp phát quyền động theo từng tenant (session policy / tenant-scoped credentials) hoặc tách bucket/prefix kèm điều kiện kiểm tra prefix chặt chẽ."
+        knowledge: "Quyền `List` và `Read` trên kho lưu trữ dùng chung là con đường phổ biến dẫn tới rò rỉ dữ liệu chéo tenant (cross-tenant data exposure). Tuân thủ nguyên tắc write-only cho các workload thu thập/đẩy dữ liệu (như log shipper, ingest job) giúp triệt tiêu nguy cơ đọc trộm dữ liệu đã ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một dịch vụ xử lý thông điệp dùng chung credential cho producer và consumer; thành phần chỉ cần publish vẫn có quyền đọc và xóa message của các queue khác."
+        resolve: "Tách biệt danh tính và bộ credential giữa producer và consumer: cấp cho producer chỉ quyền publish/write vào đúng topic/exchange đích, còn consumer chỉ có quyền subscribe/read/ack trên đúng queue/subscription của nó. Không dùng wildcard cho tên queue/topic trong ACL của message broker và bật TLS kèm xác thực danh tính riêng cho từng dịch vụ kết nối."
+        knowledge: "Trong hệ thống hướng sự kiện (event-driven/messaging), producer và consumer có vai trò truy cập đối xứng khác nhau. Dùng chung một tài khoản có toàn quyền trên broker cho phép một thành phần chỉ gửi sự kiện bị chiếm quyền có thể nghe lén dữ liệu nhạy cảm trên các queue khác hoặc xóa/chèn message phá hoại luồng nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một tài khoản dịch vụ có quyền tạo user và cấp role trên hệ thống đích; ứng dụng bị xâm nhập có thể tạo identity mới để duy trì truy cập sau khi credential ban đầu bị thu hồi."
+        resolve: "Gỡ bỏ ngay các quyền quản trị IAM (`CreateUser`, `AttachRolePolicy`, `AssignRole`, `CreateAccessKey`, `PassRole` quá rộng) khỏi service account dùng để chạy ứng dụng nghiệp vụ. Nếu một tác vụ tự động thực sự cần cấp phát danh tính (như hệ thống provisioning), cô lập nó vào dịch vụ chuyên biệt có kiểm soát đầu vào chặt, áp dụng Permission Boundaries để giới hạn trần quyền tối đa nó được tạo/gán và bật cảnh báo thời gian thực cho mọi hành động tạo identity/role mới."
+        knowledge: "Quyền tạo danh tính và gán quyền là con đường trực tiếp để kẻ tấn công thiết lập cơ chế bám trụ (persistence) và leo thang đặc quyền (privilege escalation). Nếu không gỡ bỏ hoặc đặt trần quyền (permission boundary), việc thu hồi credential bị lộ ban đầu sẽ không đủ để đẩy kẻ tấn công ra khỏi hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Giám sát hành vi, phản ứng sự cố, đa cloud và đo lường quản trị"
+    cases:
+      - index: 0
+        situation: "Một service account được dùng từ nhiều địa chỉ mạng và nhiều loại workload cùng lúc; hệ thống giám sát không có baseline để phân biệt hành vi bình thường với credential bị chia sẻ."
+        resolve: "Phân tách các workload đang dùng chung về danh tính riêng biệt, sau đó xây dựng hồ sơ hành vi chuẩn (behavioral baseline) cho từng service account dựa trên dải IP/VPC nguồn, workload/pod identity, tập API thường gọi và khung giờ hoạt động. Tích hợp dữ liệu vào SIEM/UEBA để phát cảnh báo khi một service account xuất hiện từ IP ngoài baseline, user-agent bất thường hoặc được sử dụng đồng thời từ nhiều địa điểm địa lý khác nhau."
+        knowledge: "Khác với con người thường di chuyển linh hoạt, tài khoản dịch vụ có hành vi rất ổn định và có thể dự đoán về nguồn gốc mạng, tần suất và tập tài nguyên truy cập. Xây dựng baseline theo từng danh tính là phương pháp hiệu quả để phát hiện sớm hành vi đánh cắp hoặc chia sẻ lén lút credential máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một workload thường gọi API trong giờ làm việc nhưng đột ngột truy cập hàng nghìn object và nhiều region ngoài lịch; log không có correlation giữa identity, job và resource."
+        resolve: "Chuẩn hóa cấu trúc log và đẩy tập trung dữ liệu từ lớp danh tính (IdP/IAM), lớp thực thi (CI/CD job ID, Kubernetes pod/node, trace ID) và lớp tài nguyên (storage/API access log) về cùng nền tảng phân tích để tạo chuỗi tương quan (correlation). Thiết lập quy tắc phát hiện bất thường theo ngưỡng khối lượng (volume spike), truy cập ngoài khung giờ/region bất thường, kèm cơ chế tự động tạm khóa hoặc cô lập identity khi vượt ngưỡng rủi ro cao."
+        knowledge: "Phát hiện lạm dụng service account (như trích xuất dữ liệu hàng loạt hoặc chạy đào coin đa vùng) đòi hỏi kết hợp ngữ cảnh đa tầng: ai gọi, từ tiến trình/job nào và chạm tới tài nguyên nào. Thiếu correlation ID và log thống nhất khiến đội SOC mất nhiều thời gian ghép nối dữ liệu rời rạc khi sự cố đang diễn ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức muốn phát hiện service account không còn sử dụng nhưng chỉ dựa vào lần đăng nhập gần nhất; các tác vụ theo quý có thể bị thu hồi nhầm."
+        resolve: "Mở rộng ngưỡng đánh giá tài khoản không hoạt động (stale identity detection) dài hơn chu kỳ nghiệp vụ dài nhất (ví dụ 100–120 ngày hoặc qua một chu kỳ quyết toán quý/năm) và đối chiếu thêm metadata mục đích/lịch chạy trong danh mục NHI. Trước khi xóa vĩnh viễn, thực hiện quy trình hai bước: gửi thông báo xác nhận tới owner trong danh mục và chuyển tài khoản sang trạng thái vô hiệu hóa tạm thời (soft disable) trong một khoảng thời gian chờ để dễ khôi phục nếu có tác vụ chu kỳ dài bị ảnh hưởng."
+        knowledge: "Không phải mọi service account đều phát sinh lưu lượng hàng ngày; nhiều tác vụ đối soát tài chính, kiểm toán hoặc sao lưu chạy theo tháng/quý/năm. Đánh giá trạng thái sử dụng một cách máy móc chỉ theo dấu vết 30 ngày gần nhất mà thiếu ngữ cảnh chu kỳ nghiệp vụ và xác nhận từ owner dễ gây gián đoạn quy trình định kỳ quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một incident response team thu hồi service credential sau khi phát hiện xâm nhập nhưng không xác định được access token đã phát hành còn hiệu lực đến khi nào và có cần revoke session hay không."
+        resolve: "Trong runbook ứng phó sự cố NHI, kiểm tra ngay thời hạn sống (`exp` / TTL) của các access token do loại danh tính đó sử dụng và phân biệt giữa thu hồi bí mật tĩnh (chỉ chặn xin token mới) với thu hồi phiên/token đang lưu hành. Thực hiện đồng thời các bước phù hợp với nền tảng: xóa SSO/refresh sessions, đẩy `jti`/token vào danh sách thu hồi (revocation list) hoặc xoay khóa ký/chặn tại gateway nếu access token còn TTL dài, và rà soát mọi hành động phát sinh từ thời điểm nghi xâm nhập cho tới khi token hết hạn hẳn."
+        knowledge: "Access token dạng JWT có tính tự chứa (stateless) nên vẫn tiếp tục có hiệu lực cho tới mốc `exp` ngay cả khi client secret gốc đã bị xóa hoặc xoay vòng. Hiểu rõ cơ chế hiệu lực token của từng nền tảng (IAM, cloud STS, Kubernetes) giúp đội ứng phó sự cố đánh giá chính xác cửa sổ rủi ro còn lại (residual exposure window) và áp dụng biện pháp chặn bổ sung kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức cần chứng minh mỗi non-human identity có owner, mục đích, scope, credential lifecycle và lịch rà soát; dữ liệu hiện phân tán giữa cloud console, CI/CD và hệ thống secret."
+        resolve: "Thiết lập đường ống thu thập dữ liệu tự động (automated discovery & aggregation) kéo trạng thái tài khoản, quyền hạn, bí mật và lịch sử dùng từ các cloud provider, hệ thống CI/CD và vault về một kho quản trị NHI thống nhất (hoặc CMDB/IAM Governance). Chuẩn hóa báo cáo tuân thủ định kỳ hiển thị đầy đủ các trường bắt buộc và bằng chứng kiểm tra/phê duyệt gần nhất để sẵn sàng phục vụ kiểm toán nội bộ lẫn bên ngoài."
+        knowledge: "Bằng chứng kiểm toán (audit readiness) cho non-human identities không thể dựa vào bảng tính cập nhật thủ công vốn nhanh chóng lỗi thời. Tự động tổng hợp dữ liệu đa nguồn tạo ra nguồn sự thật duy nhất (single source of truth), vừa phục vụ kiểm toán tuân thủ vừa hỗ trợ trực tiếp cho vận hành và phản ứng sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nền tảng đa cloud cần thống nhất quản lý service account trên AWS, Azure, Google Cloud, Kubernetes và hệ thống on-premises nhưng mỗi nơi dùng mô hình identity, federation và audit khác nhau."
+        resolve: "Xây dựng lớp trừu tượng quản trị thống nhất thay vì cố ép đồng nhất cơ chế kỹ thuật bên dưới của từng nhà cung cấp: chuẩn hóa mô hình dữ liệu chung (owner, environment, least-privilege scope, credential type, TTL, review status), dùng chuẩn mở như OIDC Workload Identity Federation hoặc SPIFFE/SPIRE để liên kết danh tính xuyên nền tảng, đồng thời chuẩn hóa định dạng sự kiện audit từ từng môi trường đưa về một SIEM chung."
+        knowledge: "Mỗi nền tảng cloud và on-premises có khái niệm danh tính máy riêng (IAM Role, Service Principal/Managed Identity, GCP Service Account, Kubernetes SA), nhưng đều tuân theo các nguyên tắc chung về đặc quyền tối thiểu, liên kết tin cậy không bí mật tĩnh và kiểm toán tập trung. Chuẩn hóa ở tầng chính sách, định danh liên kết (federation) và dữ liệu giám sát giúp quản trị nhất quán trong kiến trúc đa cloud."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một doanh nghiệp chuyển từ credential dài hạn sang workload identity nhưng một số tác vụ chạy ngoài nền tảng được liên kết chưa có trust path; nhóm vận hành đề xuất giữ lại key chung cho mọi môi trường."
+        resolve: "Từ chối đề xuất quay lại dùng key chung cho mọi môi trường; thay vào đó giữ nguyên workload identity federation cho toàn bộ nền tảng đã hỗ trợ và cô lập riêng các tác vụ ngoài (legacy/external) bằng phương án chuyển tiếp có kiểm soát: tạo danh tính độc lập theo từng tác vụ và môi trường, cấp chứng thư mTLS hoặc secret ngắn hạn quản lý qua secret broker/agent, gắn TTL chặt chẽ và đặt lộ trình di chuyển lên hạ tầng hỗ trợ OIDC/SPIFFE."
+        knowledge: "Sự tồn tại của một số hệ thống legacy không có lý do để hạ chuẩn bảo mật của toàn bộ kiến trúc mới xuống mức thấp nhất. Áp dụng ngoại lệ có ranh giới cô lập (scoped exceptions) với thời hạn và giám sát tăng cường cho phần chưa liên kết giúp vừa duy trì tiến độ hiện đại hóa bảo mật vừa không phát sinh rủi ro diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tổ chức đánh giá hiệu quả quản trị service account chỉ bằng số secret đã đưa vào vault; quyền dư thừa, identity không có owner, token sống lâu và credential chưa thu hồi chưa được đo lường."
+        resolve: "Xây dựng bộ chỉ số KPI/KRI phản ánh rủi ro thực chất của vòng đời NHI: tỷ lệ service account không dùng bí mật tĩnh (workload identity adoption), tỷ lệ identity có owner hợp lệ và được rà soát đúng hạn, số lượng quyền dư thừa/quản trị chưa sử dụng, tuổi đời trung bình của secret/token, thời gian trung bình để thu hồi danh tính mồ côi (MTTR revocation) và số lượng tài khoản không hoạt động quá ngưỡng."
+        knowledge: "Đưa bí mật vào vault chỉ giải quyết khâu lưu trữ an toàn tại trạng thái nghỉ (secrets at rest), hoàn toàn không tự động giải quyết vấn đề quá quyền (over-privilege), thiếu sở hữu hay credential sống quá lâu. Đo lường toàn diện cả vòng đời danh tính, mức độ tối thiểu quyền và tốc độ thu hồi mới phản ánh đúng mức trưởng thành bảo mật của chương trình quản trị NHI."
+        answer: ""
+        readmeRelated:
+          anchorList: []

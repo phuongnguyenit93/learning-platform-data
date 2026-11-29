@@ -1,0 +1,661 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng vòng đời khóa, KMS/HSM và Envelope Encryption"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của quản lý vòng đời khóa mật mã là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm soát khóa suốt vòng đời, từ tạo đến hủy."
+            explanation: "Đúng. Quản lý vòng đời khóa (key lifecycle management) đảm bảo khóa được sinh an toàn, cấp phát đúng đối tượng, lưu trữ và sử dụng có kiểm soát, xoay vòng định kỳ, thu hồi khi hết hiệu lực hoặc lộ và hủy bỏ an toàn."
+          - id: B
+            answer: "Tập trung mọi khóa vào một tài khoản để dễ vận hành."
+            explanation: "Sai. Gom toàn bộ khóa vào một tài khoản phá vỡ nguyên tắc quyền tối thiểu và phân tách nhiệm vụ, tạo điểm lỗi duy nhất."
+          - id: C
+            answer: "Giữ khóa không đổi để mọi hệ thống luôn tương thích."
+            explanation: "Sai. Dùng mãi một khóa làm tăng lượng dữ liệu mã hóa dưới cùng key material (vượt ngưỡng an toàn thuật toán) và kéo dài thiệt hại nếu khóa bị rò rỉ."
+          - id: D
+            answer: "Chỉ bảo vệ khóa khi dữ liệu đang được truyền qua mạng."
+            explanation: "Sai. Khóa cần được bảo vệ xuyên suốt mọi trạng thái (khi sinh, lưu trữ, nạp vào bộ nhớ, sao lưu và hủy), không chỉ lúc truyền qua mạng."
+        correctAnswerId: A
+      - index: 1
+        question: "Nguồn nào phù hợp để tạo key material cho hệ thống mật mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bộ sinh số giả ngẫu nhiên thông thường có seed cố định."
+            explanation: "Sai. PRNG thông thường với seed cố định luôn cho ra chuỗi có thể dự đoán hoặc lặp lại, khiến kẻ tấn công dễ dàng tái tạo khóa."
+          - id: B
+            answer: "Timestamp hiện tại ghép với tên máy chủ triển khai."
+            explanation: "Sai. Thời gian và tên máy chủ có không gian tìm kiếm rất hẹp và dễ bị suy đoán, không cung cấp đủ tính ngẫu nhiên mật mã."
+          - id: C
+            answer: "Hash của username và tên ứng dụng đang sử dụng khóa."
+            explanation: "Sai. Username và tên ứng dụng là thông tin công khai hoặc dễ đoán; hàm băm của dữ liệu ít entropy không tạo ra khóa bí mật."
+          - id: D
+            answer: "CSPRNG của nền tảng mật mã với entropy phù hợp."
+            explanation: "Đúng. Bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG) được cấp entropy từ nguồn vật lý/hệ điều hành giúp khóa không thể dự đoán ngay cả khi biết các đầu ra trước đó."
+        correctAnswerId: D
+      - index: 2
+        question: "Entropy của khóa ảnh hưởng trực tiếp đến thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tốc độ truyền ciphertext qua mạng nội bộ."
+            explanation: "Sai. Tốc độ truyền dữ liệu phụ thuộc vào băng thông, độ dài ciphertext và hiệu năng thuật toán, không phụ thuộc vào mức entropy của khóa."
+          - id: B
+            answer: "Số bản sao khóa có thể lưu trong backup."
+            explanation: "Sai. Số lượng bản sao dự phòng là quyết định vận hành lưu trữ, không bị chi phối bởi entropy của key material."
+          - id: C
+            answer: "Khả năng chống dự đoán và vét cạn khóa."
+            explanation: "Đúng. Entropy cao đảm bảo khóa phân bố đều trong không gian khóa lớn, giúp chống lại tấn công đoán trước, từ điển và vét cạn (brute-force)."
+          - id: D
+            answer: "Khả năng tự gia hạn chứng thư của khóa."
+            explanation: "Sai. Việc gia hạn chứng thư X.509 do quy trình PKI/ACME quản lý, không phải tính chất sinh ra từ entropy."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi chọn kích thước khóa đối xứng, yếu tố nào cần được cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ dài ciphertext mà ứng dụng muốn lưu trữ."
+            explanation: "Sai. Trong các thuật toán đối xứng hiện đại như AES-GCM hay ChaCha20-Poly1305, kích thước khóa (128/256 bit) không quyết định kích thước bản mã."
+          - id: B
+            answer: "Mức an toàn cần đạt và hỗ trợ thuật toán."
+            explanation: "Đúng. Cần chọn độ dài khóa đáp ứng thời gian bảo mật dữ liệu mong muốn (security strength, ví dụ AES-128 hoặc AES-256) đồng thời phù hợp chuẩn thuật toán được nền tảng và đối tác hỗ trợ."
+          - id: C
+            answer: "Số người dùng có quyền đọc dữ liệu đã mã hóa."
+            explanation: "Sai. Số lượng người dùng được phân quyền thông qua kiểm soát truy cập KMS hoặc cơ chế bọc khóa (key wrapping), không phải tăng kích thước khóa đối xứng."
+          - id: D
+            answer: "Tên file cấu hình nơi lưu metadata của khóa."
+            explanation: "Sai. Tên tệp cấu hình không liên quan đến độ mạnh mật mã hay tham số kích thước khóa."
+        correctAnswerId: B
+      - index: 4
+        question: "Private key trong hệ mật mã bất đối xứng cần được bảo vệ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ bí mật, chỉ cho phép thao tác được cấp quyền."
+            explanation: "Đúng. Private key dùng để ký số hoặc giải mã; nếu bị lộ thì bất kỳ ai cũng giả mạo được chữ ký hoặc đọc dữ liệu, nên phải giữ bí mật tuyệt đối và giới hạn chặt thao tác."
+          - id: B
+            answer: "Phân phối cho mọi client cùng với public key."
+            explanation: "Sai. Chỉ public key mới được phân phối để xác minh chữ ký hoặc mã hóa; phân phối private key cho mọi client làm mất hoàn toàn tính bảo mật bất đối xứng."
+          - id: C
+            answer: "Ghi vào certificate để bên nhận có thể kiểm tra."
+            explanation: "Sai. Chứng thư số X.509 chỉ chứa public key và thông tin định danh do CA ký, tuyệt đối không chứa private key."
+          - id: D
+            answer: "Lưu công khai để mọi node tự đồng bộ khi khởi động."
+            explanation: "Sai. Lưu private key ở nơi công khai cho phép mọi thực thể đọc và mạo danh chủ thể sở hữu khóa."
+        correctAnswerId: A
+      - index: 5
+        question: "Vai trò phù hợp của KMS trong quản lý khóa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế mọi quyết định phân quyền trong ứng dụng."
+            explanation: "Sai. KMS thực thi chính sách kiểm soát truy cập đối với thao tác trên khóa, không thay thế logic phân quyền nghiệp vụ bên trong ứng dụng."
+          - id: B
+            answer: "Lưu plaintext của mọi dữ liệu mà hệ thống xử lý."
+            explanation: "Sai. KMS chỉ lưu giữ và bảo vệ khóa (hoặc thực hiện mã hóa/bọc khóa cho dữ liệu nhỏ), không đóng vai trò kho lưu trữ dữ liệu nghiệp vụ plaintext."
+          - id: C
+            answer: "Tự động xác định người dùng cuối từ access log."
+            explanation: "Sai. KMS ghi nhận danh tính principal gọi API KMS vào audit log chứ không tự suy diễn người dùng cuối từ log."
+          - id: D
+            answer: "Quản lý vòng đời và thao tác mật mã qua API."
+            explanation: "Đúng. KMS tập trung việc tạo, lưu trữ an toàn, xoay vòng, thu hồi khóa cùng các thao tác như encrypt, decrypt, wrap, unwrap, sign kèm chính sách truy cập và kiểm toán."
+        correctAnswerId: D
+      - index: 6
+        question: "HSM tăng cường bảo vệ khóa bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa mọi private key vào biến môi trường của máy chủ."
+            explanation: "Sai. Biến môi trường nằm trong bộ nhớ/cấu hình phần mềm của hệ điều hành và rất dễ bị trích xuất khi máy chủ bị xâm nhập."
+          - id: B
+            answer: "Sao chép khóa thô sang mọi node để tăng tính sẵn sàng."
+            explanation: "Sai. Sao chép key material dạng thô ra nhiều máy làm tăng diện tích tấn công; HSM đồng bộ khóa an toàn qua cơ chế bọc/mã hóa phần cứng chuyên dụng."
+          - id: C
+            answer: "Giữ thao tác khóa trong phần cứng bảo vệ."
+            explanation: "Đúng. Hardware Security Module (HSM) có vỏ chống can thiệp vật lý (tamper-resistant/tamper-evident); khóa nhạy cảm được sinh và thực thi phép toán ngay trong phần cứng mà không xuất plaintext ra ngoài."
+          - id: D
+            answer: "Thay chữ ký số bằng hash không khóa khi xác minh dữ liệu."
+            explanation: "Sai. Hash không khóa không xác thực được nguồn gốc khóa ký; HSM vẫn thực hiện ký số bất đối xứng hoặc MAC có khóa bảo vệ."
+        correctAnswerId: C
+      - index: 7
+        question: "Envelope encryption thường phân chia vai trò DEK và KEK thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DEK mã hóa dữ liệu; KEK dùng để bọc DEK."
+            explanation: "Đúng. Data Encryption Key (DEK) mã hóa trực tiếp dữ liệu lớn tại ứng dụng với tốc độ cao, còn Key Encryption Key (KEK) trong KMS/HSM dùng để mã hóa (wrap) DEK nhằm giảm gọi mạng và dễ xoay KEK."
+          - id: B
+            answer: "KEK mã hóa từng block dữ liệu; DEK ký metadata."
+            explanation: "Sai. KEK không mã hóa trực tiếp toàn bộ dữ liệu ứng dụng vì chi phí gọi KMS lớn và hạn chế kích thước payload; việc ký metadata cũng không phải vai trò chính của DEK."
+          - id: C
+            answer: "DEK xác minh danh tính; KEK cấp quyền đọc bản ghi."
+            explanation: "Sai. Cả DEK và KEK đều là khóa mã hóa dữ liệu/khóa theo phân tầng, không phải cơ chế xác thực danh tính người dùng hay phân quyền bản ghi."
+          - id: D
+            answer: "Cả DEK và KEK đều công khai để đơn giản phân phối."
+            explanation: "Sai. Cả DEK và KEK trong mô hình mã hóa đối xứng đều phải được giữ bí mật; chỉ phiên bản DEK đã được bọc mới lưu cùng bản mã."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi lưu encrypted data key cùng ciphertext, thông tin nào cần được giữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DEK plaintext để giải mã khi KMS tạm ngừng."
+            explanation: "Sai. Lưu DEK plaintext bên cạnh ciphertext vô hiệu hóa hoàn toàn lớp bảo vệ của KMS và envelope encryption."
+          - id: B
+            answer: "DEK đã bọc kèm ID/version của KEK tương ứng."
+            explanation: "Đúng. Khi giải mã, hệ thống cần gửi DEK đã bọc cùng định danh và phiên bản KEK (hoặc cấu trúc envelope tự mô tả kèm key ID/version và IV/AAD) tới KMS để unwrap đúng khóa."
+          - id: C
+            answer: "Toàn bộ danh sách private key đang có trong KMS."
+            explanation: "Sai. Không bao giờ lưu hay sao chép các private key của KMS đi kèm dữ liệu nghiệp vụ."
+          - id: D
+            answer: "Mật khẩu quản trị đã dùng lúc tạo KEK ban đầu."
+            explanation: "Sai. Thông tin xác thực quản trị không được gắn vào bản ghi ciphertext và cũng không dùng để unwrap DEK theo từng bản ghi."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Phân tách khóa, xoay vòng, thu hồi, hủy và sao lưu"
+    questions:
+      - index: 0
+        question: "Vì sao nên tách khóa theo mục đích sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp cùng một ciphertext giải mã bằng nhiều thuật toán."
+            explanation: "Sai. Một ciphertext chỉ giải mã được bằng đúng thuật toán và đúng khóa đã mã hóa nó, không liên quan đến việc tách khóa theo mục đích."
+          - id: B
+            answer: "Loại bỏ nhu cầu kiểm soát quyền sử dụng khóa."
+            explanation: "Sai. Tách khóa còn giúp áp dụng chính sách quyền chi tiết hơn cho từng khóa theo từng dịch vụ và mục đích (key usage), chứ không bỏ qua kiểm soát quyền."
+          - id: C
+            answer: "Cho phép chia sẻ một private key cho mọi dịch vụ."
+            explanation: "Sai. Tách khóa đi ngược lại với việc dùng chung một private key cho nhiều dịch vụ; mỗi ngữ cảnh hoặc mục đích nên có khóa riêng."
+          - id: D
+            answer: "Giới hạn ảnh hưởng khi một khóa bị lộ hoặc dùng sai."
+            explanation: "Đúng. Tách riêng khóa cho từng mục đích (ký, mã hóa, môi trường, tenant) giúp giảm bán kính thiệt hại nếu một khóa bị xâm phạm và ngăn lỗi dùng chéo thuật toán/ngữ cảnh."
+        correctAnswerId: D
+      - index: 1
+        question: "Nguyên tắc least privilege áp dụng cho key usage như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền decrypt và administer cho mọi workload."
+            explanation: "Sai. Workload thông thường không cần quyền quản trị (administer/delete/policy) và nhiều dịch vụ chỉ cần encrypt hoặc chỉ decrypt."
+          - id: B
+            answer: "Dùng một role quản trị chung cho cả người và dịch vụ."
+            explanation: "Sai. Gộp chung quyền quản trị cho cả người vận hành và dịch vụ tự động làm tăng nguy cơ xóa nhầm hoặc lạm dụng khóa từ một workload bị xâm nhập."
+          - id: C
+            answer: "Chỉ cấp principal thao tác cần thiết trên đúng key."
+            explanation: "Đúng. Cần tách biệt quyền sử dụng mật mã (encrypt/decrypt/sign) với quyền quản trị khóa, đồng thời chỉ định đúng principal và đúng key ARN/ID được phép gọi."
+          - id: D
+            answer: "Cho phép mọi tài khoản đọc key material để dự phòng."
+            explanation: "Sai. Không cho phép các tài khoản thông thường xuất hoặc đọc trực tiếp key material; thao tác nên thực hiện qua API KMS và backup riêng biệt."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi xoay KEK trong envelope encryption, cách nào thường tránh mã hóa lại toàn bộ dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải mã toàn bộ dữ liệu rồi lưu plaintext tạm thời."
+            explanation: "Sai. Giải mã toàn bộ dữ liệu ra plaintext vừa tốn kém hiệu năng I/O lớn vừa tạo rủi ro lộ dữ liệu rõ trên đĩa tạm."
+          - id: B
+            answer: "Unwrap DEK bằng KEK cũ rồi wrap lại bằng KEK mới."
+            explanation: "Đúng. Vì dữ liệu được mã hóa bởi DEK nên khi xoay KEK chỉ cần re-wrap phần DEK kích thước rất nhỏ sang phiên bản KEK mới mà không phải chạm vào ciphertext dữ liệu lớn."
+          - id: C
+            answer: "Giữ nguyên wrapped DEK và chỉ đổi tên key version."
+            explanation: "Sai. Wrapped DEK vẫn được mã hóa bằng key material cũ; chỉ đổi tên version mà không re-wrap sẽ khiến KEK mới không giải mã được DEK."
+          - id: D
+            answer: "Tạo ciphertext mới từ hash của encrypted data key."
+            explanation: "Sai. Hash là hàm một chiều không thể dùng để giải mã hoặc thay thế dữ liệu mã hóa ban đầu."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi xoay DEK đã dùng mã hóa dữ liệu, điều gì có thể cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi nhãn version mà không cập nhật ciphertext."
+            explanation: "Sai. Đổi nhãn không thay đổi khóa đã mã hóa dữ liệu cũ; nếu bỏ khóa cũ đi thì dữ liệu đó sẽ không đọc được nữa."
+          - id: B
+            answer: "Xóa KEK hiện tại trước khi kiểm tra dữ liệu cũ."
+            explanation: "Sai. Xóa KEK trước khi xử lý dữ liệu cũ sẽ làm mất khả năng unwrap DEK cũ để giải mã dữ liệu hiện có."
+          - id: C
+            answer: "Thay public key của mọi client dù không dùng khóa đó."
+            explanation: "Sai. Public key của các client không liên quan đến DEK đối xứng đang dùng để mã hóa dữ liệu lưu trữ."
+          - id: D
+            answer: "Giải mã dữ liệu cũ rồi mã hóa lại bằng DEK mới."
+            explanation: "Đúng. Khi cần loại bỏ hoàn toàn sự phụ thuộc vào DEK cũ (ví dụ DEK bị lộ hoặc vượt giới hạn khối lượng dữ liệu), phải re-encrypt dữ liệu bằng DEK mới."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong giai đoạn chuyển khóa, chính sách sử dụng key version nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng key cũ cho mã hóa mới và xóa key mới ngay."
+            explanation: "Sai. Nếu tiếp tục dùng key cũ để mã hóa dữ liệu mới và xóa key mới thì quá trình xoay vòng không đạt được mục tiêu chuyển sang khóa mới."
+          - id: B
+            answer: "Từ chối mọi ciphertext cũ trước khi hoàn tất migration."
+            explanation: "Sai. Chặn giải mã ciphertext cũ khi dữ liệu chưa được mã hóa lại toàn bộ sẽ gây gián đoạn đọc dữ liệu cho hệ thống."
+          - id: C
+            answer: "Mã hóa bằng key mới; giải mã dữ liệu cũ bằng key cũ."
+            explanation: "Đúng. Trong giai đoạn chuyển tiếp, các bản ghi mới dùng key version mới, đồng thời giữ quyền giải mã trên key version cũ cho tới khi dữ liệu cũ được re-encrypt xong hoặc hết thời hạn lưu trữ."
+          - id: D
+            answer: "Cho mọi phiên bản khóa quyền ký và giải mã như nhau."
+            explanation: "Sai. Không nên cho khóa cũ tiếp tục tạo chữ ký mới hoặc mã hóa mới sau khi đã xoay vòng; khóa cũ chỉ nên giới hạn cho xác minh hoặc giải mã dữ liệu tồn đọng."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi nghi ngờ một key bị compromise, hành động ưu tiên nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cô lập key, đánh giá ảnh hưởng và thay thế."
+            explanation: "Đúng. Cần chặn ngay quyền sử dụng khóa (disable/revoke) để ngăn lạm dụng tiếp diễn, kiểm tra audit log xác định phạm vi dữ liệu bị ảnh hưởng và cấp khóa thay thế kèm re-encrypt nếu cần."
+          - id: B
+            answer: "Chỉ đổi tên key để attacker không tìm thấy metadata."
+            explanation: "Sai. Đổi tên hoặc alias không vô hiệu hóa bản thân key material hay các phiên/quyền đang tồn tại nếu kẻ tấn công đã có khóa hoặc key ID."
+          - id: C
+            answer: "Giữ nguyên key để tránh làm gián đoạn ứng dụng."
+            explanation: "Sai. Tiếp tục giữ khóa đã bị nghi ngờ lộ sẽ tạo điều kiện cho kẻ tấn công tiếp tục giải mã hoặc giả mạo chữ ký."
+          - id: D
+            answer: "Xóa audit log để ngăn lộ thông tin về key usage."
+            explanation: "Sai. Xóa audit log phá hủy bằng chứng điều tra sự cố và ngăn việc xác định dữ liệu nào đã bị truy cập trái phép."
+        correctAnswerId: A
+      - index: 6
+        question: "Thu hồi một khóa khác gì với xóa vật lý key material?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Revoke chặn dùng; destroy loại bỏ khả năng khôi phục."
+            explanation: "Đúng. Thu hồi/vô hiệu hóa (revoke/disable) chấm dứt tính tin cậy và chặn sử dụng khóa nhưng vẫn có thể giữ trạng thái để đối chiếu hoặc khôi phục khẩn cấp, còn xóa vật lý (destroy) tiêu hủy hoàn toàn key material."
+          - id: B
+            answer: "Thu hồi chỉ đổi alias; xóa vật lý chỉ đổi version."
+            explanation: "Sai. Cả hai đều là trạng thái vòng đời quan trọng của khóa (ngừng tin cậy/chặn dùng và tiêu hủy vĩnh viễn), không phải thao tác đổi tên hay đánh số version."
+          - id: C
+            answer: "Hai thao tác giống nhau và luôn diễn ra đồng thời."
+            explanation: "Sai. Thực tế thường áp dụng thời gian chờ (pending deletion / grace period) sau khi vô hiệu hóa trước khi tiêu hủy vật lý để tránh mất dữ liệu không thể cứu vãn."
+          - id: D
+            answer: "Xóa vật lý giữ quyền decrypt còn thu hồi thì xóa backup."
+            explanation: "Sai. Khi đã xóa vật lý key material thì không thể giải mã bất kỳ dữ liệu nào bằng khóa đó nữa."
+        correctAnswerId: A
+      - index: 7
+        question: "Cryptographic erasure dựa trên nguyên lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đè ciphertext bằng plaintext ngẫu nhiên có cùng độ dài."
+            explanation: "Sai. Ghi đè toàn bộ vùng lưu trữ là cơ chế xóa dữ liệu vật lý truyền thống (overwriting), tốn nhiều thời gian với dữ liệu lớn hoặc SSD/cloud."
+          - id: B
+            answer: "Hủy mọi bản sao khóa cần thiết để giải mã ciphertext."
+            explanation: "Đúng. Cryptographic erasure tiêu hủy triệt để tất cả các bản sao của khóa mã hóa (và KEK bọc nó nếu có), khiến ciphertext còn lại trở nên bất khả giải mã về mặt tính toán."
+          - id: C
+            answer: "Xóa metadata hiển thị nhưng giữ nguyên key trong backup."
+            explanation: "Sai. Nếu khóa vẫn còn tồn tại trong bản sao lưu thì dữ liệu vẫn có thể bị giải mã lại, không đạt được mục tiêu xóa an toàn."
+          - id: D
+            answer: "Đổi tên thuật toán để ciphertext cũ không còn được nhận diện."
+            explanation: "Sai. Thay đổi nhãn thuật toán chỉ gây lỗi phân tích cú pháp tạm thời chứ không xóa bỏ khả năng giải mã khi vẫn còn khóa."
+        correctAnswerId: B
+      - index: 8
+        question: "Vì sao backup key material cần được bảo vệ và kiểm thử khôi phục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Backup khóa giúp giảm số lần phải xác minh quyền truy cập."
+            explanation: "Sai. Bản sao lưu khóa phải được bảo vệ chặt chẽ tương đương hoặc hơn khóa gốc, không dùng để bỏ qua kiểm soát truy cập."
+          - id: B
+            answer: "Khóa backup luôn có thể được tái tạo từ ciphertext."
+            explanation: "Sai. Không thể khôi phục khóa mật mã từ bản mã; mất toàn bộ bản sao khóa đồng nghĩa mất vĩnh viễn dữ liệu đã mã hóa."
+          - id: C
+            answer: "Chỉ cần backup public key vì private key không ảnh hưởng phục hồi."
+            explanation: "Sai. Public key không thể giải mã dữ liệu đã mã hóa bằng public key đó hay tạo lại chữ ký số; private key và khóa đối xứng mới là thành phần tối quan trọng."
+          - id: D
+            answer: "Mất khóa có thể làm backup không thể giải mã."
+            explanation: "Đúng. Nếu mất khóa gốc mà không có bản backup khóa khả dụng (hoặc bản backup khóa bị hỏng/mất quyền khôi phục), toàn bộ dữ liệu và bản sao lưu dữ liệu đã mã hóa sẽ trở thành rác không thể phục hồi."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Kiểm soát truy cập, kiểm toán, chữ ký số và quản trị khóa"
+    questions:
+      - index: 0
+        question: "Dual control trong thao tác khóa nhạy cảm có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một quản trị viên dùng hai tài khoản để tự phê duyệt."
+            explanation: "Sai. Một cá nhân tự phê duyệt bằng hai tài khoản phá vỡ nguyên tắc kiểm soát chéo của dual control."
+          - id: B
+            answer: "Yêu cầu nhiều người độc lập phê duyệt hoặc cùng kiểm soát."
+            explanation: "Đúng. Dual control (hoặc M-of-N quorum) bắt buộc ít nhất hai cá nhân độc lập tham gia phê duyệt hoặc cung cấp thành phần xác thực cho thao tác nguy hiểm như hủy khóa hay xuất bản sao lưu."
+          - id: C
+            answer: "Hai hệ thống tự chia sẻ một mật khẩu quản trị chung."
+            explanation: "Sai. Chia sẻ mật khẩu quản trị chung làm mất trách nhiệm cá nhân và không tạo ra cơ chế phê duyệt độc lập."
+          - id: D
+            answer: "Mọi người dùng đều có quyền thực hiện thao tác key admin."
+            explanation: "Sai. Thao tác quản trị khóa phải được giới hạn cho nhóm quản trị viên tối thiểu, không mở cho mọi người dùng."
+        correctAnswerId: B
+      - index: 1
+        question: "Nguyên tắc cốt lõi của split knowledge là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều người cùng đọc được plaintext mà không cần quyền."
+            explanation: "Sai. Split knowledge nhằm bảo vệ bí mật khỏi việc một người đơn lẻ tiếp cận được toàn bộ giá trị bí mật, không phải mở quyền đọc plaintext."
+          - id: B
+            answer: "Một khóa được chia thành nhiều alias trong cùng vault."
+            explanation: "Sai. Alias chỉ là tên trỏ tới khóa trong KMS, không chia tách giá trị bí mật của khóa cho các người giữ khóa khác nhau."
+          - id: C
+            answer: "Một cá nhân không nắm đủ thành phần để tái tạo bí mật."
+            explanation: "Đúng. Bí mật (như master key share theo Shamir Secret Sharing) được chia thành nhiều mảnh giao cho các custodian độc lập; không ai một mình có thể khôi phục khóa hoàn chỉnh."
+          - id: D
+            answer: "Public key bị chia nhỏ để client ghép lại trước khi dùng."
+            explanation: "Sai. Public key là thông tin công khai để xác minh hoặc mã hóa, không cần áp dụng cơ chế chia mảnh bí mật."
+        correctAnswerId: C
+      - index: 2
+        question: "Audit log về thao tác khóa nên ghi thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Principal, key ID, thao tác, thời điểm, kết quả."
+            explanation: "Đúng. Log kiểm toán cần ghi rõ ai thực hiện, trên khóa/version nào, hành động gì (tạo, giải mã, xoay vòng, xóa), khi nào, từ đâu và thành công hay bị từ chối."
+          - id: B
+            answer: "Giá trị key thô để điều tra mọi sự cố về sau."
+            explanation: "Sai. Ghi key material thô vào log sẽ làm rò rỉ trực tiếp khóa bí mật sang hệ thống lưu trữ và phân tích log."
+          - id: C
+            answer: "Plaintext và ciphertext đầy đủ của mọi lần decrypt."
+            explanation: "Sai. Ghi dữ liệu nhạy cảm dạng rõ vào audit log gây lộ lọt dữ liệu hàng loạt và vi phạm bảo mật nghiêm trọng."
+          - id: D
+            answer: "Mật khẩu quản trị cùng token truy cập của principal."
+            explanation: "Sai. Credential xác thực như mật khẩu hoặc access token phải luôn được che/loại bỏ khỏi log để tránh đánh cắp phiên."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi cấp quyền decrypt qua KMS, nên đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ hostname của máy chủ vì mạng nội bộ đã tin cậy."
+            explanation: "Sai. Trong mô hình phòng thủ theo chiều sâu và Zero Trust, tên máy chủ dễ giả mạo hoặc một máy trong mạng nội bộ có thể bị chiếm quyền để gọi giải mã trái phép."
+          - id: B
+            answer: "Tên hiển thị của người tạo ciphertext ban đầu."
+            explanation: "Sai. Tên hiển thị không phải định danh bảo mật và không phản ánh quyền hạn hợp lệ của dịch vụ đang yêu cầu giải mã."
+          - id: C
+            answer: "Số byte ciphertext mà client gửi trong request."
+            explanation: "Sai. Kích thước bản mã chỉ giúp kiểm soát giới hạn kỹ thuật API, không đánh giá được tính hợp pháp của yêu cầu giải mã."
+          - id: D
+            answer: "Danh tính gọi, key scope, context và mục đích nghiệp vụ."
+            explanation: "Đúng. Cần xác minh danh tính workload gọi API, giới hạn đúng key cụ thể, ràng buộc encryption context/AAD (như tenant_id, service) và khớp nhu cầu nghiệp vụ."
+        correctAnswerId: D
+      - index: 4
+        question: "Public key dùng để xác minh chữ ký cần được phân phối thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận từ bất kỳ request nào có chữ ký đúng định dạng."
+            explanation: "Sai. Nếu tin tưởng khóa công khai tự đính kèm trong request không qua xác thực nguồn, kẻ tấn công có thể tự ký dữ liệu bằng cặp khóa giả của chính mình."
+          - id: B
+            answer: "Đặt trong log công khai mà không cần kiểm tra fingerprint."
+            explanation: "Sai. Thiếu xác thực nguồn gốc hoặc kiểm tra fingerprint/CA khiến bên nhận không biết public key đó có thật sự thuộc về chủ thể tin cậy hay không."
+          - id: C
+            answer: "Xác thực nguồn công bố và danh tính key."
+            explanation: "Đúng. Public key phải được phân phối qua kênh xác thực đáng tin cậy như chứng thư số do CA tin cậy ký hoặc endpoint JWKS qua HTTPS kèm đối chiếu issuer và key ID."
+          - id: D
+            answer: "Tạo lại từ private key của người nhận khi cần xác minh."
+            explanation: "Sai. Chữ ký số được xác minh bằng public key của bên ký, không phải tạo từ private key của bên nhận."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao khóa ký số thường cần chính sách riêng với khóa mã hóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa ký luôn có thể được công khai sau lần sử dụng đầu."
+            explanation: "Sai. Private key dùng để ký số phải luôn được giữ bí mật; chỉ public key dùng để xác minh mới được công khai."
+          - id: B
+            answer: "Khóa mã hóa chỉ dùng cho TLS còn khóa ký chỉ dùng file."
+            explanation: "Sai. Cả khóa mã hóa và khóa ký đều được dùng đa dạng cho API, token, dữ liệu lưu trữ và giao thức mạng, không bó hẹp như vậy."
+          - id: C
+            answer: "Hai loại khóa không thể được quản lý bởi cùng một KMS."
+            explanation: "Sai. Một KMS hiện đại hoàn toàn quản lý được cả khóa mã hóa đối xứng lẫn khóa ký bất đối xứng, nhưng áp dụng key usage và chính sách khác nhau."
+          - id: D
+            answer: "Có vòng đời và rủi ro lộ khóa khác nhau."
+            explanation: "Đúng. Khóa ký số thường cần kiểm tra tính toàn vẹn/chống chối bỏ và thay mới ngay nếu lộ (và cân nhắc thời điểm ký), còn khóa mã hóa lại đòi hỏi giữ khả năng giải mã dữ liệu cũ theo thời gian lưu trữ."
+        correctAnswerId: D
+      - index: 6
+        question: "Một khóa đối xứng được chia sẻ cho nhiều dịch vụ độc lập. Rủi ro nào tăng lên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ciphertext sẽ tự thay đổi mỗi khi dịch vụ đọc dữ liệu."
+            explanation: "Sai. Thao tác giải mã không làm thay đổi bản mã đang lưu trữ."
+          - id: B
+            answer: "Khó truy vết và giới hạn thiệt hại khi lộ khóa."
+            explanation: "Đúng. Khi nhiều dịch vụ dùng chung một khóa, một dịch vụ bị xâm nhập sẽ đe dọa dữ liệu của tất cả dịch vụ khác, đồng thời log và quá trình xoay vòng khóa khẩn cấp trở nên phức tạp."
+          - id: C
+            answer: "Mọi dịch vụ sẽ có cùng thời hạn certificate TLS."
+            explanation: "Sai. Thời hạn chứng thư TLS của từng dịch vụ độc lập với khóa đối xứng dùng ở tầng dữ liệu."
+          - id: D
+            answer: "Thuật toán đối xứng không còn tạo authentication tag."
+            explanation: "Sai. Thuật toán AEAD như AES-GCM vẫn tạo authentication tag bình thường; rủi ro nằm ở mô hình chia sẻ khóa rộng giữa các ranh giới tin cậy."
+        correctAnswerId: B
+      - index: 7
+        question: "Key metadata nên lưu những thuộc tính nào để hỗ trợ quản trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Plaintext của khóa cùng mật khẩu đăng nhập quản trị."
+            explanation: "Sai. Metadata chỉ mô tả thông tin quản lý khóa, tuyệt đối không lưu key material dạng rõ hay mật khẩu quản trị."
+          - id: B
+            answer: "Toàn bộ payload đã mã hóa bằng khóa đang quản lý."
+            explanation: "Sai. Ciphertext của ứng dụng nằm ở kho dữ liệu nghiệp vụ, không lưu nhồi vào metadata của khóa trong KMS."
+          - id: C
+            answer: "Owner, mục đích, thuật toán, version, trạng thái."
+            explanation: "Đúng. Metadata đầy đủ giúp xác định đơn vị chịu trách nhiệm, mục đích sử dụng cho phép, thuật toán/độ dài khóa, lịch sử phiên bản và trạng thái vòng đời (active/retired/revoked)."
+          - id: D
+            answer: "Access token của mọi principal từng gọi KMS."
+            explanation: "Sai. Token truy cập ngắn hạn là thông tin xác thực phiên, không thuộc tập metadata tĩnh mô tả khóa."
+        correctAnswerId: C
+      - index: 8
+        question: "Một key version đã retire nhưng còn cần giải mã backup cũ. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa key ngay vì trạng thái retire đồng nghĩa destroy."
+            explanation: "Sai. Retire/deactivate nghĩa là ngừng dùng khóa cho dữ liệu mới, khác với destroy; xóa ngay sẽ khiến các bản sao lưu cũ vĩnh viễn không giải mã được."
+          - id: B
+            answer: "Giữ quyền decrypt có kiểm soát đến hết retention cần thiết."
+            explanation: "Đúng. Chặn thao tác mã hóa mới bằng key version cũ nhưng duy trì khóa ở trạng thái chỉ cho phép giải mã (với kiểm soát truy cập chặt chẽ) cho tới khi hết thời hạn lưu trữ hoặc hoàn tất re-encrypt."
+          - id: C
+            answer: "Cho phép key tiếp tục mã hóa dữ liệu mới vô thời hạn."
+            explanation: "Sai. Tiếp tục mã hóa dữ liệu mới bằng khóa đã nghỉ hưu sẽ làm kéo dài sự phụ thuộc vào khóa cũ và không thể hoàn tất chuyển đổi."
+          - id: D
+            answer: "Sao chép key ra file cấu hình để tránh phụ thuộc KMS."
+            explanation: "Sai. Xuất khóa ra file cấu hình làm suy yếu nghiêm trọng mức độ bảo vệ so với việc lưu trữ và kiểm toán tập trung trong KMS."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Dẫn xuất khóa (KDF), Nonce/IV, chính sách và vận hành KMS"
+    questions:
+      - index: 0
+        question: "KDF được dùng để tạo các khóa con từ một key gốc nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo key tách biệt theo context và mục đích sử dụng."
+            explanation: "Đúng. Key Derivation Function (như HKDF) nhận key gốc có entropy cao cùng salt/info ngữ cảnh để dẫn xuất các khóa con độc lập về mật mã cho từng mục đích (ví dụ khóa mã hóa và khóa MAC) hoặc từng phiên."
+          - id: B
+            answer: "Nén key material để giảm dung lượng lưu trữ."
+            explanation: "Sai. KDF không phải thuật toán nén dữ liệu; kích thước khóa mật mã vốn rất nhỏ và phải bảo toàn mức entropy cần thiết."
+          - id: C
+            answer: "Khôi phục plaintext khi key gốc đã bị hủy hoàn toàn."
+            explanation: "Sai. Dẫn xuất khóa là quá trình một chiều từ key gốc; nếu key gốc và khóa con đều mất thì không thể tái tạo khóa để giải mã."
+          - id: D
+            answer: "Thay thế entropy đầu vào bằng timestamp dễ dự đoán."
+            explanation: "Sai. KDF không tự tạo ra entropy từ dữ liệu dễ đoán; khóa gốc đầu vào vẫn phải có đủ entropy mật mã."
+        correctAnswerId: A
+      - index: 1
+        question: "Vì sao không nên dùng trực tiếp password người dùng làm encryption key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Password thường thiếu entropy và cần KDF chuyên dụng."
+            explanation: "Đúng. Mật khẩu do con người đặt có độ dài và độ ngẫu nhiên thấp, dễ bị đoán theo từ điển; cần qua Password-Based KDF (như Argon2id, scrypt, PBKDF2) với salt để kéo giãn thành khóa an toàn hơn."
+          - id: B
+            answer: "Password luôn dài hơn key AES nên không thể tương thích."
+            explanation: "Sai. Nhiều mật khẩu thực tế còn ngắn hoặc ít entropy hơn khóa AES; vấn đề cốt lõi là thiếu tính ngẫu nhiên phân bố đều chứ không phải quá dài."
+          - id: C
+            answer: "Password không thể được chuyển thành byte trong thuật toán."
+            explanation: "Sai. Chuỗi ký tự mật khẩu hoàn toàn chuyển thành byte UTF-8 được, nhưng trực tiếp dùng các byte đó làm khóa sẽ rất yếu trước tấn công vét cạn."
+          - id: D
+            answer: "KMS chỉ chấp nhận key được tạo bởi HSM phần cứng."
+            explanation: "Sai. Nguyên lý không dùng trực tiếp password làm khóa bắt nguồn từ bản chất entropy thấp của mật khẩu, áp dụng ở mọi thư viện mật mã chứ không riêng giới hạn HSM."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi tạo khóa từ password, lựa chọn nào giúp chống vét cạn offline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng hash nhanh không salt để giảm thời gian đăng nhập."
+            explanation: "Sai. Hàm băm nhanh (như SHA-256 đơn thuần) cho phép GPU/ASIC thử hàng tỷ mật khẩu mỗi giây, và thiếu salt khiến bảng tra cứu tính trước có thể phá hàng loạt."
+          - id: B
+            answer: "Dùng Base64 để tăng độ dài biểu diễn password."
+            explanation: "Sai. Base64 chỉ là phép mã hóa biểu diễn dữ liệu có thể đảo ngược ngay lập tức, không tăng bất kỳ độ khó mật mã nào."
+          - id: C
+            answer: "Dùng một salt cố định chung cho toàn bộ người dùng."
+            explanation: "Sai. Salt dùng chung cho mọi người dùng khiến kẻ tấn công chỉ cần tính toán thử nghiệm một lần cho nhiều mật khẩu trùng hoặc dùng lại công sức bẻ khóa hàng loạt."
+          - id: D
+            answer: "Dùng password KDF có salt và cost phù hợp."
+            explanation: "Đúng. Password KDF (như Argon2id hoặc scrypt) kết hợp salt ngẫu nhiên riêng biệt cùng tham số bộ nhớ/vòng lặp (cost factor) cao làm chậm đáng kể tốc độ dò mật khẩu offline."
+        correctAnswerId: D
+      - index: 3
+        question: "Nonce hoặc IV có cần được giữ bí mật như encryption key không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; nonce và IV phải nằm trong HSM cùng private key."
+            explanation: "Sai. Nonce/IV thường được lưu hoặc truyền công khai ngay bên cạnh ciphertext để bên nhận có đủ thông số giải mã."
+          - id: B
+            answer: "Có; nếu lộ IV thì mọi ciphertext tự giải mã được."
+            explanation: "Sai. Nếu không có khóa bí mật (encryption key), việc biết công khai IV/nonce không giúp kẻ tấn công giải mã được bản mã."
+          - id: C
+            answer: "Không bí mật; phải tuân thủ uniqueness hoặc unpredictability."
+            explanation: "Đúng. Nonce/IV có thể công khai nhưng bắt buộc phải đảm bảo không lặp lại với cùng một khóa (như AES-GCM/ChaCha20) hoặc không thể dự đoán trước (như AES-CBC) tùy yêu cầu từng mode."
+          - id: D
+            answer: "Không; vì vậy có thể tái sử dụng với mọi key."
+            explanation: "Sai. Tái sử dụng cùng nonce/IV với cùng một khóa trong các mode như GCM, CTR hay CBC có thể làm lộ hoàn toàn plaintext hoặc khóa xác thực."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi KMS hỗ trợ key grants hoặc policy, cách nào giới hạn quyền tạm thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền admin vĩnh viễn rồi dựa vào audit để phát hiện."
+            explanation: "Sai. Chỉ dựa vào kiểm toán hậu kiểm mà để quyền admin vĩnh viễn khiến rủi ro xảy ra trước khi kịp phản ứng."
+          - id: B
+            answer: "Chia sẻ master credential cho workload trong lúc triển khai."
+            explanation: "Sai. Chia sẻ credential cấp cao cho workload phá vỡ hoàn toàn ranh giới cô lập danh tính và quyền hạn."
+          - id: C
+            answer: "Grant theo principal, thao tác và thời hạn."
+            explanation: "Đúng. Cơ chế key grant hoặc chính sách có điều kiện cho phép cấp quyền chính xác cho đúng principal, chỉ một tập thao tác hẹp (kèm điều kiện context) và tự thu hồi hoặc hết hạn sau thời gian ngắn."
+          - id: D
+            answer: "Tắt kiểm tra policy khi ứng dụng chạy trong private subnet."
+            explanation: "Sai. Vị trí mạng riêng không đảm bảo ứng dụng không bị xâm nhập; kiểm soát chính sách ở lớp KMS vẫn bắt buộc phải thực thi."
+        correctAnswerId: C
+      - index: 5
+        question: "KMS nhiều vùng cần được thiết kế thế nào để tránh mất khả năng dùng khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sao chép key plaintext vào mọi vùng mà không giới hạn."
+            explanation: "Sai. Sao chép key material dạng rõ không kiểm soát làm tăng mạnh bề mặt lộ lọt giữa các vùng và vi phạm chính sách cư trú dữ liệu."
+          - id: B
+            answer: "Replication, failover và khôi phục được kiểm thử."
+            explanation: "Đúng. Cần thiết kế đồng bộ khóa đa vùng an toàn (hoặc multi-region keys), có cơ chế chuyển mạch dự phòng và diễn tập kiểm thử failover/restore định kỳ."
+          - id: C
+            answer: "Chỉ giữ một endpoint duy nhất để tránh lệch trạng thái."
+            explanation: "Sai. Phụ thuộc vào một vùng/endpoint duy nhất tạo ra single point of failure nếu vùng đó gặp sự cố mạng hoặc mất điện."
+          - id: D
+            answer: "Tạo key độc lập ở mỗi vùng mà không đồng bộ metadata."
+            explanation: "Sai. Nếu các vùng dùng khóa hoàn toàn độc lập không có bản sao/liên kết tin cậy, dữ liệu mã hóa ở vùng A sẽ không giải mã được khi chuyển tải sang vùng B."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi xóa key, điều gì cần xác minh trước khi thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Key không xuất hiện trong danh sách recent activity."
+            explanation: "Sai. Khóa có thể đang bảo vệ dữ liệu lưu trữ dài hạn hoặc bản sao lưu ít khi đọc (cold data), nên gần đây không có truy cập không đồng nghĩa có thể xóa an toàn."
+          - id: B
+            answer: "Alias của key đã được đổi sang tên mới."
+            explanation: "Sai. Đổi tên alias chỉ thay đổi nhãn tham chiếu chứ không chứng minh dữ liệu đã hết phụ thuộc vào khóa."
+          - id: C
+            answer: "Mọi principal đã đăng xuất khỏi giao diện quản trị."
+            explanation: "Sai. Trạng thái đăng nhập giao diện quản trị không liên quan đến việc còn dữ liệu hay hệ thống sản xuất đang phụ thuộc vào khóa hay không."
+          - id: D
+            answer: "Không còn dữ liệu hay backup cần khóa."
+            explanation: "Đúng. Trước khi lên lịch tiêu hủy khóa, phải kiểm tra inventory, log sử dụng, dữ liệu lưu trữ và toàn bộ bản sao lưu còn hiệu lực để chắc chắn không còn phụ thuộc giải mã nào."
+        correctAnswerId: D
+      - index: 7
+        question: "Crypto agility trong quản lý khóa giúp xử lý thay đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ một thuật toán cố định bất kể khuyến nghị thay đổi."
+            explanation: "Sai. Cố định mãi một thuật toán khiến hệ thống bị kẹt khi thuật toán đó lỗi thời hoặc bị phá vỡ (như SHA-1, RSA yếu hay chuẩn hậu lượng tử tương lai)."
+          - id: B
+            answer: "Đổi thuật toán và version theo chính sách."
+            explanation: "Đúng. Crypto agility thiết kế định dạng envelope, metadata và API trừu tượng hóa thuật toán/phiên bản khóa để hệ thống dễ dàng nâng cấp thuật toán hoặc xoay key version mà không phải viết lại toàn bộ kiến trúc."
+          - id: C
+            answer: "Dùng cùng key material cho mọi phiên bản thuật toán."
+            explanation: "Sai. Mỗi thuật toán và độ dài khóa có cấu trúc khóa khác nhau; dùng lại key material giữa các thuật toán khác nhau dễ gây yếu mật mã."
+          - id: D
+            answer: "Xóa metadata cũ để ứng dụng luôn dùng key mới nhất."
+            explanation: "Sai. Thiếu metadata ghi nhận thuật toán và key version của dữ liệu cũ sẽ làm hệ thống mất khả năng giải mã bản ghi lịch sử."
+        correctAnswerId: B
+      - index: 8
+        question: "Chỉ số nào giúp đánh giá hiệu quả vận hành key management?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rotation success, key age, denied usage và thời gian revoke."
+            explanation: "Đúng. Các chỉ số này đo trực tiếp mức độ tuân thủ vòng đời (tỷ lệ xoay vòng thành công, tuổi khóa quá hạn), phát hiện truy cập trái phép (denied usage) và tốc độ phản ứng sự cố (thời gian thu hồi)."
+          - id: B
+            answer: "Số lượng ciphertext tạo ra mà không xét trạng thái khóa."
+            explanation: "Sai. Sản lượng bản mã chỉ phản ánh lưu lượng ứng dụng chứ không đánh giá tình trạng sức khỏe, tuân thủ xoay vòng hay bảo mật khóa."
+          - id: C
+            answer: "Dung lượng log thô và số alias được tạo mỗi ngày."
+            explanation: "Sai. Dung lượng log hay số alias mới không phản ánh khóa có đang quá hạn xoay vòng hay bị lạm dụng hay không."
+          - id: D
+            answer: "Số người dùng đăng nhập thành công vào hệ thống ứng dụng."
+            explanation: "Sai. Lượt đăng nhập ứng dụng là chỉ số hoạt động người dùng, không đo lường chất lượng vận hành hệ thống quản lý khóa."
+        correctAnswerId: A

@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Đo lường SLI/SLO, Cảnh báo và Quan sát hệ thống"
+    questions:
+      - index: 0
+        question: "Một API đặt SLO theo tỷ lệ yêu cầu hợp lệ trả kết quả thành công. SLI nào đo trực tiếp mục tiêu này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số yêu cầu hợp lệ thành công chia cho tổng yêu cầu hợp lệ."
+            explanation: "Đúng. SLI dạng tỷ lệ (good events / valid events) phản ánh chính xác xác suất một yêu cầu hợp lệ nhận được phản hồi thành công, khớp trực tiếp với định nghĩa SLO đặt ra."
+          - id: B
+            answer: "Tỷ lệ máy chủ có CPU thấp hơn ngưỡng trong mỗi chu kỳ giám sát."
+            explanation: "Sai. Mức sử dụng CPU là chỉ số tài nguyên hạ tầng chứ không đo trực tiếp chất lượng phản hồi API mà người dùng cuối nhận được."
+          - id: C
+            answer: "Tổng số yêu cầu thành công tính trong mỗi ngày vận hành."
+            explanation: "Sai. Số tuyệt đối không phản ánh tỷ lệ lỗi; tổng yêu cầu thành công vẫn có thể cao trong lúc tỷ lệ lỗi tăng mạnh khi lưu lượng truy cập tăng."
+          - id: D
+            answer: "Thời gian hoạt động của VM so với thời gian trong tháng."
+            explanation: "Sai. VM vẫn có thể chạy ở mức hệ điều hành trong khi tiến trình API bị treo hoặc trả lỗi HTTP 5xx, nên uptime của VM không đo được tỷ lệ thành công của yêu cầu."
+        correctAnswerId: A
+      - index: 1
+        question: "API có SLO khả dụng 99,9% trong 30 ngày nhưng đã dùng 80% error budget ở tuần đầu. Quyết định phát hành nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nâng SLO giữa kỳ để lỗi vừa xảy ra không tính vào báo cáo."
+            explanation: "Sai. Tự ý thay đổi mục tiêu SLO giữa chu kỳ chỉ làm sai lệch thước đo độ tin cậy chứ không cải thiện trải nghiệm thực tế của người dùng."
+          - id: B
+            answer: "Tăng replica và tiếp tục triển khai mọi thay đổi đã lên lịch."
+            explanation: "Sai. Tăng replica chỉ xử lý vấn đề tải chứ không ngăn được lỗi logic hoặc lỗi cấu hình từ các đợt phát hành mới khi quỹ lỗi gần cạn."
+          - id: C
+            answer: "Hạn chế thay đổi rủi ro, ưu tiên xử lý nguyên nhân gây lỗi."
+            explanation: "Đúng. Khi 80% error budget đã bị tiêu thụ sớm, chính sách error budget yêu cầu hãm các thay đổi tính năng có rủi ro và tập trung ổn định hệ thống để không vi phạm SLO cuối kỳ."
+          - id: D
+            answer: "Đặt lại error budget theo tuần để bỏ lỗi ở tuần trước."
+            explanation: "Sai. Rút ngắn hay reset cửa sổ đo để xóa dấu vết sự cố cũ làm mất ý nghĩa cam kết độ tin cậy trong 30 ngày với người dùng."
+        correctAnswerId: C
+      - index: 2
+        question: "Ứng dụng chạy trên hai nhà cung cấp cloud; cần phát hiện suy giảm trải nghiệm API trước khi vi phạm SLO. Bộ tín hiệu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi tỷ lệ lỗi, độ trễ và số yêu cầu của cùng dịch vụ."
+            explanation: "Đúng. Bộ tín hiệu RED (Rate, Errors, Duration) phản ánh trực tiếp tình trạng phục vụ ở tầng dịch vụ trên cả hai cloud, giúp phát hiện sớm dấu hiệu suy giảm trước khi cạn error budget."
+          - id: B
+            answer: "Theo dõi CPU, kích thước VM và số phiên bản đã triển khai."
+            explanation: "Sai. Đây là các thông số cấu hình và mức dùng tài nguyên thô, không cho thấy API có đang trả lỗi hoặc phản hồi chậm cho người dùng hay không."
+          - id: C
+            answer: "Theo dõi dung lượng đĩa, số bucket và ngày tạo tài nguyên."
+            explanation: "Sai. Dung lượng lưu trữ và siêu dữ liệu tài nguyên không phản ánh trực tiếp độ trễ hay tỷ lệ thành công của các yêu cầu API theo thời gian thực."
+          - id: D
+            answer: "Theo dõi hóa đơn, số tag và số vùng triển khai của dịch vụ."
+            explanation: "Sai. Thông tin chi phí và quản trị tag phục vụ FinOps/kiểm kê tài sản, không dùng để cảnh báo sớm suy giảm trải nghiệm API."
+        correctAnswerId: A
+      - index: 3
+        question: "Nhân viên trực nhận hàng trăm cảnh báo CPU nhưng người dùng không bị ảnh hưởng. Cách điều chỉnh nào giảm nhiễu mà vẫn phát hiện sự cố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng độ nhạy của cảnh báo CPU cho tất cả máy chủ."
+            explanation: "Sai. Tăng độ nhạy ngưỡng CPU sẽ kích hoạt càng nhiều cảnh báo giả (alert fatigue) ngay cả khi dịch vụ vẫn đáp ứng bình thường."
+          - id: B
+            answer: "Tạo cảnh báo riêng cho mỗi lần container khởi động lại."
+            explanation: "Sai. Việc bắn cảnh báo cho từng lần restart đơn lẻ khi hệ thống tự phục hồi không ảnh hưởng người dùng sẽ làm tăng thêm tiếng ồn."
+          - id: C
+            answer: "Gộp toàn bộ log cảnh báo vào một email gửi cuối tuần."
+            explanation: "Sai. Dồn cảnh báo vào email cuối tuần làm mất khả năng phát hiện và ứng phó kịp thời khi sự cố thực sự xảy ra."
+          - id: D
+            answer: "Ưu tiên cảnh báo burn rate SLO và loại cảnh báo trùng."
+            explanation: "Đúng. Cảnh báo theo tốc độ tiêu thụ error budget (SLO burn rate) gắn trực tiếp với tác động người dùng, kết hợp khử trùng lặp giúp giảm nhiễu mà vẫn bắt đúng sự cố nghiêm trọng."
+        correctAnswerId: D
+      - index: 4
+        question: "Người dùng gặp lỗi checkout qua API gateway và ba microservice. Cách nào giúp theo dõi một yêu cầu xuyên hệ thống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng tên host và tổng số request theo giờ ở từng microservice."
+            explanation: "Sai. Số liệu tổng hợp theo giờ và tên host không thể nối chuỗi hành trình của một yêu cầu cụ thể qua nhiều dịch vụ."
+          - id: B
+            answer: "Dùng mức CPU của gateway và trạng thái health check VM."
+            explanation: "Sai. Tài nguyên gateway và trạng thái VM không chứa ngữ cảnh giao dịch để truy vết xem bước nào trong ba microservice gây lỗi checkout."
+          - id: C
+            answer: "Dùng hóa đơn mạng và lưu lượng truyền dữ liệu theo ngày."
+            explanation: "Sai. Dữ liệu lưu lượng và hóa đơn theo ngày không có thông tin ở mức từng request để điều tra lỗi ứng dụng."
+          - id: D
+            answer: "Gắn trace ID xuyên dịch vụ, liên kết span với log liên quan."
+            explanation: "Đúng. Distributed tracing lan truyền cùng một trace ID qua gateway và các microservice, liên kết từng span với log chi tiết để xác định chính xác dịch vụ và bước phát sinh lỗi."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Quản lý thay đổi, Triển khai an toàn và Kiểm toán"
+    questions:
+      - index: 0
+        question: "Khi phát hành bản API mới, tỷ lệ HTTP 5xx tăng ở một phần người dùng. Kiểu triển khai nào cho phép kiểm chứng trước khi mở rộng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rolling update toàn bộ instance rồi xem lỗi cuối đợt phát hành."
+            explanation: "Sai. Rolling update thay thế lần lượt toàn bộ instance nên nếu chỉ kiểm tra lỗi vào cuối đợt, toàn bộ người dùng đã có nguy cơ bị ảnh hưởng trước khi phát hiện sự cố."
+          - id: B
+            answer: "Canary với một phần lưu lượng và rollback khi lỗi vượt ngưỡng."
+            explanation: "Đúng. Triển khai canary chỉ định tuyến một tỷ lệ nhỏ lưu lượng sang bản mới để theo dõi chỉ số thực tế; nếu HTTP 5xx vượt ngưỡng, hệ thống tự động hoặc nhanh chóng rollback trước khi mở rộng."
+          - id: C
+            answer: "Blue-green chuyển ngay toàn bộ lưu lượng sang môi trường mới."
+            explanation: "Sai. Chuyển 100% lưu lượng ngay lập tức khiến toàn bộ người dùng chịu tác động cùng lúc nếu bản mới lỗi, không có bước kiểm chứng từng phần."
+          - id: D
+            answer: "Tắt kiểm tra sức khỏe để bản mới không bị gỡ khỏi cụm."
+            explanation: "Sai. Tắt health check làm cụm giữ lại các instance lỗi và tiếp tục trả HTTP 5xx cho người dùng thay vì cô lập hoặc hoàn tác."
+        correctAnswerId: B
+      - index: 1
+        question: "Đội vận hành thường sửa firewall trực tiếp trên console rồi quên cập nhật IaC. Quy trình nào giảm cấu hình trôi dạt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi thay đổi vào bảng tính cuối tháng rồi áp dụng tuần sau."
+            explanation: "Sai. Cập nhật thủ công bằng bảng tính theo chu kỳ tháng vẫn để lại khoảng thời gian dài lệch cấu hình và dễ sai sót khi nhập lại."
+          - id: B
+            answer: "Đưa thay đổi qua pull request IaC, soát drift và phê duyệt."
+            explanation: "Đúng. Mọi chỉnh sửa đi qua pull request trên mã IaC có rà soát, phê duyệt và kiểm tra sai lệch (drift detection) định kỳ giúp trạng thái thực tế luôn khớp với nguồn chân lý duy nhất."
+          - id: C
+            answer: "Nhân bản cấu hình firewall hiện tại sang các tài khoản cloud."
+            explanation: "Sai. Sao chép cấu hình đang bị trôi dạt sang các tài khoản khác chỉ làm nhân rộng sai lệch và không ngăn được việc sửa trực tiếp trên console."
+          - id: D
+            answer: "Chấp nhận sửa trên console nếu từng kỹ sư có ghi chú."
+            explanation: "Sai. Ghi chú rời rạc bên ngoài không tự động đồng bộ vào mã IaC, dẫn tới lần triển khai IaC kế tiếp có thể ghi đè mất thay đổi khẩn cấp."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi kiểm toán thay đổi cấu hình trên hai nền tảng cloud, cần biết ai thay đổi, thời điểm và tài nguyên liên quan. Nên thu thập gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số VM đang chạy theo từng vùng ở cả hai nền tảng cloud."
+            explanation: "Sai. Số lượng VM chỉ cho thấy trạng thái kiểm kê tại một thời điểm, không ghi nhận ai đã thực hiện thao tác thay đổi cấu hình nào."
+          - id: B
+            answer: "Tổng chi phí của từng tài khoản theo tháng trên hai cloud."
+            explanation: "Sai. Báo cáo chi phí theo tháng không chứa dấu vết gọi API quản trị, danh tính người thực hiện hay thời điểm sửa cấu hình."
+          - id: C
+            answer: "Audit log thay đổi có danh tính, thời gian và tài nguyên."
+            explanation: "Đúng. Audit log (nhật ký kiểm toán quản trị trên cloud) ghi lại đầy đủ lời gọi API mặt phẳng điều khiển kèm danh tính chủ thể, dấu thời gian, hành động và tài nguyên bị tác động."
+          - id: D
+            answer: "Metric CPU và mạng để suy ra thao tác của người quản trị."
+            explanation: "Sai. Biến động CPU hay lưu lượng mạng có thể do tải người dùng hoặc tác vụ nền gây ra, không xác định được danh tính hay thao tác cấu hình cụ thể."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Runbook, Ứng phó sự cố và Postmortem"
+    questions:
+      - index: 0
+        question: "Runbook xử lý sự cố tăng độ trễ gateway nên chứa nội dung nào để người trực hành động an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách tác giả tính năng và lịch sử các sprint gần đây."
+            explanation: "Sai. Thông tin lịch sử sprint hay tác giả tính năng không cung cấp các bước kỹ thuật cụ thể để chẩn đoán hoặc khôi phục gateway trong lúc khẩn cấp."
+          - id: B
+            answer: "Bảng tổng kết KPI của quý trước và kế hoạch ngân sách kỳ sau."
+            explanation: "Sai. Tài liệu KPI và ngân sách thuộc phạm vi quản lý kế hoạch, hoàn toàn không hỗ trợ người trực thao tác khắc phục độ trễ gateway."
+          - id: C
+            answer: "Danh sách máy chủ từng dùng trước khi hệ thống lên cloud."
+            explanation: "Sai. Thông tin hạ tầng cũ đã ngừng sử dụng không còn giá trị thực thi cho sự cố đang diễn ra trên môi trường cloud hiện tại."
+          - id: D
+            answer: "Điều kiện kích hoạt, bước kiểm tra, rollback và cách leo thang."
+            explanation: "Đúng. Một runbook chuẩn cần nêu rõ khi nào áp dụng, quy trình kiểm tra khoanh vùng, thao tác giảm thiểu/rollback an toàn và đầu mối leo thang (escalation) nếu không tự xử lý được."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi thanh toán bị gián đoạn kéo dài và chưa rõ nguyên nhân, người điều phối sự cố nên tổ chức trao đổi ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ xác định root cause rồi mới báo các nhóm liên quan."
+            explanation: "Sai. Chờ tìm ra nguyên nhân gốc mới thông báo làm các bên liên quan và bộ phận hỗ trợ khách hàng bị động, kéo dài thời gian phối hợp xử lý."
+          - id: B
+            answer: "Yêu cầu từng kỹ sư báo tình hình cho khách hàng theo kênh riêng."
+            explanation: "Sai. Nhiều người tự gửi thông báo rời rạc dễ gây mâu thuẫn thông tin và làm kỹ sư mất tập trung vào việc điều tra khắc phục."
+          - id: C
+            answer: "Phân vai xử lý, cập nhật định kỳ và ghi lại mốc sự cố."
+            explanation: "Đúng. Điều phối sự cố có cấu trúc giúp phân công rõ người xử lý và người truyền thông, cập nhật tiến độ theo nhịp cố định và lưu dòng thời gian sự cố phục vụ bàn giao cũng như postmortem."
+          - id: D
+            answer: "Tạm dừng giám sát để giảm cảnh báo trong quá trình sửa lỗi."
+            explanation: "Sai. Tắt giám sát làm mất tầm nhìn về các hiệu ứng phụ hoặc dấu hiệu hồi phục của dịch vụ thanh toán trong lúc xử lý."
+        correctAnswerId: C
+      - index: 2
+        question: "Bản triển khai mới làm lỗi xác thực diện rộng; chưa rõ nguyên nhân. Hành động ưu tiên nào giảm tác động lên người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rollback về bản ổn định rồi điều tra trong môi trường riêng."
+            explanation: "Đúng. Trong ứng phó sự cố, ưu tiên hàng đầu là khôi phục dịch vụ bằng cách quay về phiên bản đã kiểm chứng ổn định, sau đó mới tái hiện và gỡ lỗi nguyên nhân gốc trong môi trường tách biệt."
+          - id: B
+            answer: "Tiếp tục đẩy bản mới đến mọi vùng để tái hiện triệu chứng."
+            explanation: "Sai. Tiếp tục phát hành bản đang lỗi ra thêm các vùng khác sẽ mở rộng phạm vi gián đoạn xác thực cho toàn bộ người dùng."
+          - id: C
+            answer: "Tắt tạm kiểm soát truy cập để request vượt qua xác thực."
+            explanation: "Sai. Bỏ qua bước xác thực tạo ra lỗ hổng bảo mật nghiêm trọng, cho phép truy cập trái phép vào dữ liệu và tài nguyên người dùng."
+          - id: D
+            answer: "Tăng giới hạn retry cho mọi client trước khi phân tích lỗi."
+            explanation: "Sai. Tăng retry khi dịch vụ xác thực đang lỗi chỉ tạo thêm bão lưu lượng (retry storm), làm tình trạng quá tải và lỗi dây chuyền nặng hơn."
+        correctAnswerId: A
+      - index: 3
+        question: "Nhóm khắc phục xong sự cố mất dịch vụ do thay đổi cấu hình nhầm. Kết quả postmortem nào giúp ngăn tái diễn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nêu tên cá nhân thay đổi cấu hình và khóa tài khoản người đó."
+            explanation: "Sai. Văn hóa đổ lỗi cá nhân khiến kỹ sư che giấu sai sót và bỏ qua lỗ hổng trong quy trình kiểm duyệt hay công cụ phòng vệ vốn cho phép lỗi lọt qua."
+          - id: B
+            answer: "Xác định yếu tố hệ thống và giao hành động phòng ngừa có chủ."
+            explanation: "Đúng. Postmortem không đổ lỗi (blameless) phân tích nguyên nhân ở cấp hệ thống/quy trình (như thiếu kiểm tra tự động, thiếu bước duyệt) và tạo các hành động khắc phục có người phụ trách rõ ràng."
+          - id: C
+            answer: "Chỉ ghi thời gian gián đoạn và xác nhận hệ thống hoạt động lại."
+            explanation: "Sai. Chỉ ghi nhận mốc thời gian hồi phục mà không phân tích nguyên nhân và biện pháp cải tiến thì sự cố tương tự rất dễ lặp lại."
+          - id: D
+            answer: "Xóa cảnh báo cũ để báo cáo vận hành không có sự cố lặp."
+            explanation: "Sai. Xóa dữ liệu cảnh báo làm mất lịch sử theo dõi độ tin cậy và che giấu rủi ro đang tồn tại trong hệ thống."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Bảo mật vận hành, Sao lưu, Phục hồi và Tối ưu chi phí"
+    questions:
+      - index: 0
+        question: "Phát hiện secret của workload bị ghi vào hệ thống log tập trung. Biện pháp ứng phó nào cần ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa log có secret rồi giữ nguyên khóa để tránh gián đoạn."
+            explanation: "Sai. Secret đã từng xuất hiện trong log có thể đã bị đọc, sao lưu hoặc đồng bộ sang hệ thống khác; giữ nguyên khóa cũ khiến rủi ro lộ lọt vẫn còn nguyên."
+          - id: B
+            answer: "Thu hồi hoặc xoay secret, kiểm tra truy cập và ngăn ghi lộ."
+            explanation: "Đúng. Cần vô hiệu hóa giá trị secret bị lộ thông qua thu hồi/xoay khóa ngay, kiểm tra log xem có ai truy cập trái phép không và sửa mã/cấu hình che lọc (redaction) để không tiếp tục ghi secret."
+          - id: C
+            answer: "Chỉ tăng thời gian lưu log để tiện truy vấn hành vi bất thường."
+            explanation: "Sai. Kéo dài thời gian lưu trữ log mà không xoay secret và không chặn nguồn ghi lộ chỉ làm tăng thời gian tồn tại của thông tin nhạy cảm."
+          - id: D
+            answer: "Đổi tên workload và chuyển log sang vùng lưu trữ khác."
+            explanation: "Sai. Đổi tên workload hay di chuyển bucket log không làm mất hiệu lực của secret đã bị lộ và không ngăn được ứng dụng tiếp tục ghi khóa mới vào log."
+        correctAnswerId: B
+      - index: 1
+        question: "Ứng dụng có snapshot cơ sở dữ liệu hằng ngày nhưng chưa từng thử phục hồi. Cách nào xác nhận bản sao lưu hữu dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm số snapshot đã tạo và dung lượng ghi của mỗi ngày."
+            explanation: "Sai. Snapshot tồn tại và có dung lượng không đảm bảo dữ liệu bên trong nhất quán hoặc có thể khởi dựng thành công khi sự cố xảy ra."
+          - id: B
+            answer: "Kiểm tra tên file backup, thời điểm tạo và chữ ký số của bản lưu."
+            explanation: "Sai. Kiểm tra siêu dữ liệu và tính toàn vẹn tệp chưa chứng minh được quy trình khôi phục DB thực tế hoạt động đúng và đạt thời gian mục tiêu."
+          - id: C
+            answer: "Phục hồi vào môi trường cô lập, kiểm tra dữ liệu và thời gian."
+            explanation: "Đúng. Chỉ khi diễn tập restore bản sao lưu vào môi trường tách biệt, kiểm chứng tính toàn vẹn dữ liệu và đo thời gian hoàn tất mới xác nhận được bản backup thực sự dùng được."
+          - id: D
+            answer: "Giữ bản sao trên cùng ổ đĩa sản xuất để dễ truy cập."
+            explanation: "Sai. Lưu backup trên cùng ổ đĩa với hệ thống chạy chính sẽ mất cả dữ liệu gốc lẫn bản sao khi ổ đĩa hoặc máy chủ gặp sự cố phần cứng."
+        correctAnswerId: C
+      - index: 2
+        question: "Dịch vụ cần RPO 10 phút và RTO 1 giờ nếu mất toàn bộ một vùng cloud. Phép thử nào xác nhận đồng thời hai yêu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo thời gian tạo snapshot và số bản sao mỗi giờ trong vùng."
+            explanation: "Sai. Snapshot nằm trong cùng vùng sẽ bị mất hoặc không truy cập được khi toàn bộ vùng đó gặp sự cố, đồng thời cũng không đo được thời gian chuyển đổi dịch vụ."
+          - id: B
+            answer: "Đo thời gian chạy lại pipeline CI và khả năng tải image."
+            explanation: "Sai. Thời gian build/tải image CI chỉ là một phần nhỏ của việc dựng lại ứng dụng, không kiểm chứng được độ trễ sao chép dữ liệu (RPO) và chuyển mạch toàn hệ thống liên vùng."
+          - id: C
+            answer: "Đo thời gian nhận cảnh báo và số lỗi ghi nhận trong tuần."
+            explanation: "Sai. Độ trễ cảnh báo và thống kê lỗi tuần trước không đo được khả năng khôi phục dữ liệu và dịch vụ khi mất cả một region."
+          - id: D
+            answer: "Diễn tập failover liên vùng, đo mất dữ liệu và thời gian hồi phục."
+            explanation: "Đúng. Chuyển mạch dự phòng thực tế sang vùng khác (cross-region failover drill) cho phép đo trực tiếp khoảng dữ liệu bị thất thoát so với RPO 10 phút và tổng thời gian khôi phục so với RTO 1 giờ."
+        correctAnswerId: D
+      - index: 3
+        question: "Nhiều VM trong môi trường test chạy cả cuối tuần dù không có job. Cách tối ưu chi phí nào có kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt lịch tắt mở theo nhu cầu, đo tác động trước khi áp dụng."
+            explanation: "Đúng. Tự động tắt VM ngoài giờ làm việc và cuối tuần giúp cắt giảm đáng kể chi phí tính toán nhàn rỗi, trong khi việc đánh giá phụ thuộc trước giúp tránh gián đoạn job đột xuất."
+          - id: B
+            answer: "Đổi VM sang loại lớn hơn để hoàn thành test nhanh mỗi tuần."
+            explanation: "Sai. Nâng cấp cấu hình VM lớn hơn vẫn khiến tài nguyên nhàn rỗi tiêu tốn chi phí cao hơn suốt cuối tuần nếu không tắt máy khi hết job."
+          - id: C
+            answer: "Mua gói cam kết dài hạn cho tất cả VM của môi trường test."
+            explanation: "Sai. Cam kết trả trước cho VM chạy 24/7 ở môi trường test thường tốn kém hơn việc chỉ chạy theo giờ làm việc thực tế khi có nhu cầu."
+          - id: D
+            answer: "Chuyển VM sang vùng rẻ hơn mà không kiểm tra phụ thuộc."
+            explanation: "Sai. Di chuyển vùng thiếu kiểm tra có thể gây lỗi độ trễ, đứt kết nối dữ liệu hoặc phát sinh phí truyền dữ liệu liên vùng (cross-region egress)."
+        correctAnswerId: A

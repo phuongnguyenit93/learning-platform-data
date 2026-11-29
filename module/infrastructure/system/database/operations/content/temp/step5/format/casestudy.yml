@@ -1,0 +1,822 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu hình kết nối, Bộ nhớ, Môi trường và Tham số vận hành"
+    cases:
+      - index: 0
+        situation: "Một sàn thương mại điện tử tăng lượng kết nối đến PostgreSQL sau khi tách ứng dụng thành nhiều microservice, dù số người mua gần như không đổi; nhóm DBA cần đánh giá giới hạn kết nối, connection pool và sức chịu tải của máy chủ."
+        resolve: "Giảm kích thước connection pool trên từng microservice sao cho tổng số kết nối tối đa từ mọi dịch vụ cộng lại không vượt quá ngưỡng chịu tải của máy chủ (thường tỷ lệ với vài lần số nhân CPU, tránh đặt `max_connections` quá cao vô ích); triển khai lớp **connection pooler tập trung** như PgBouncer (chế độ `transaction pooling` nếu ứng dụng tương thích, tắt prepared statements ở session hoặc dùng bản hỗ trợ protocol-level prepared statements) giữa microservice và PostgreSQL để hàng trăm/nghìn phiên kết nối ứng dụng chia sẻ một tập nhỏ kết nối backend thật. Đồng thời đặt `idle_in_transaction_session_timeout` để giải phóng kết nối rò rỉ."
+        knowledge: "PostgreSQL tạo một tiến trình hệ điều hành (`backend process`) riêng cho mỗi kết nối client: hàng nghìn kết nối đồng thời dù nhàn rỗi vẫn tiêu tốn hàng GB RAM, làm tăng chi phí chuyển ngữ cảnh CPU (context switch) và tranh chấp khóa nội bộ (`ProcArray` / snapshot); phân tách microservice nhân số pool độc lập lên gấp nhiều lần dù lưu lượng nghiệp vụ không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ đặt vé thường chậm sau mỗi lần khởi động vì cấu hình bộ nhớ cơ sở dữ liệu không phù hợp với RAM và lưu lượng truy vấn thực tế; nhóm vận hành phải xây dựng cách đo trước và sau điều chỉnh cấu hình."
+        resolve: "Trước khi chỉnh tham số, thu thập bộ chỉ số chuẩn trong lúc tải bình thường và lúc mới khởi động (tỷ lệ trúng buffer cache, số lần đọc đĩa vật lý `blks_read` vs `blks_hit`, mức dùng RAM RSS của DB và OS page cache, độ trễ P95/P99); sau đó hiệu chỉnh thông số bộ nhớ lõi phù hợp RAM thực tế (như `shared_buffers` ~25% RAM với PostgreSQL kết hợp OS page cache, hoặc `innodb_buffer_pool_size` ~60–75% RAM với MySQL trên máy chủ chuyên dụng, kèm kích thước bộ nhớ phiên vừa phải để tránh OOM khi cao điểm), đồng thời thêm bước **làm ấm cache (cache pre-warming)** trước khi đưa node vào nhận tải đặt vé và đối chiếu lại các chỉ số sau điều chỉnh."
+        knowledge: "Cấu hình bộ nhớ mặc định của hầu hết DBMS được đặt rất bảo thủ (chỉ vài chục đến vài trăm MB) nên vừa không tận dụng được RAM sẵn có vừa khiến mọi lần khởi động lại xóa sạch trang dữ liệu nóng; thiếu quy trình đo trước–sau (before/after telemetry) dễ dẫn tới chỉnh thông số quá tay gây swap hoặc thiếu hụt bộ nhớ cho hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống kế toán chạy ổn trong môi trường thử nghiệm nhưng liên tục ghi dữ liệu tạm ra ổ đĩa ở production khi chốt sổ; đội kỹ thuật cần xem xét cấu hình bộ nhớ, giới hạn tài nguyên và đặc điểm truy vấn thực tế."
+        resolve: "Xác định đích danh các truy vấn chốt sổ gây tràn đĩa qua nhật ký tệp tạm (`log_temp_files` / `Created_tmp_disk_tables`) và kế hoạch thực thi (`EXPLAIN ANALYZE`): tối ưu lại câu SQL và chỉ mục để giảm tập dữ liệu trước khi sắp xếp/hash join, kết hợp điều chỉnh hợp lý bộ nhớ thao tác mỗi truy vấn (`work_mem` trên PostgreSQL hoặc `sort_buffer_size`/`tmp_table_size` trên MySQL) — có thể tăng tạm `work_mem` riêng ở mức phiên (`SET LOCAL work_mem`) cho đúng job chốt sổ chạy tuần tự thay vì nâng toàn hệ thống gây rủi ro tràn RAM khi nhiều người truy cập đồng thời."
+        knowledge: "Môi trường thử nghiệm có ít dữ liệu nên thao tác `Sort`/`HashAggregate`/`Hash Join` nằm gọn trong RAM; khi lên production cuối kỳ với dữ liệu lớn hơn nhiều lần, nếu kích thước bộ nhớ cấp cho mỗi node thực thi vượt ngưỡng cho phép, DBMS buộc phải tràn ra tệp tạm trên đĩa (`temp spill`), làm tăng đột biến I/O và độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhà cung cấp SaaS triển khai cùng một hệ quản trị trên máy ảo, máy vật lý và container, mỗi nơi có giới hạn CPU, RAM khác nhau; cần thiết lập cấu hình phù hợp từng môi trường và nhận diện sai lệch sau cập nhật."
+        resolve: "Chuyển từ một tệp cấu hình cứng dùng chung sang mẫu cấu hình tham số hóa theo hồ sơ phần cứng (profile/template trong IaC như Ansible/Helm/Terraform): tính toán động tham số bộ nhớ, số worker song song (`max_worker_processes`, `max_parallel_workers`), giới hạn kết nối và cấu hình OOM/cgroup dựa trên CPU/RAM cấp phát thực tế của từng môi trường (đặc biệt đọc cgroup limit trong container thay vì RAM host); chạy công cụ kiểm tra sai lệch cấu hình định kỳ sau mỗi lần nâng cấp phần mềm hoặc thay đổi kích thước máy."
+        knowledge: "Một số DBMS tự động suy luận cấu hình từ thông số phần cứng vật lý của host (ví dụ tổng RAM của node Kubernetes thay vì giới hạn `memory limit` của container), hoặc gói cập nhật có thể ghi đè tham số mặc định mới; quản trị cấu hình theo từng profile hạ tầng giúp tránh cả tình trạng lãng phí tài nguyên trên máy lớn lẫn OOM kill trên container nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ngân hàng thay đổi tham số cơ sở dữ liệu qua giao diện quản trị trong lúc xử lý sự cố, nhưng sau khi khởi động lại tham số quay về giá trị cũ; đội vận hành phải xác định cách quản lý cấu hình và truy vết thay đổi."
+        resolve: "Phân biệt rõ chỉnh tham số động tức thời trong bộ nhớ (`SET GLOBAL` / `ALTER SYSTEM` / reload) với cấu hình bền vững lưu trong tệp cấu hình chính (`my.cnf`, `postgresql.conf`, `postgresql.auto.conf`) hoặc mã nguồn IaC: ngay sau khi xử lý xong sự cố khẩn cấp, phải đồng bộ ngay thay đổi hợp lệ vào kho cấu hình GitOps/IaC (và kiểm tra xem lệnh sửa nóng có ghi vào tệp cấu hình hay bị hệ thống quản lý cấu hình ghi đè lúc khởi động lại). Bắt buộc ghi nhận nhật ký thay đổi (change ticket + audit diff cấu hình) cho mọi lần chỉnh tham số trên môi trường ngân hàng."
+        knowledge: "Nhiều tham số hệ quản trị có thể thay đổi tức thời ở runtime (`SET GLOBAL` trong MySQL hoặc thay đổi ở mức phiên) nhưng chỉ tồn tại trong RAM và biến mất sau restart, trong khi các tham số ghi vào `postgresql.auto.conf` hoặc parameter group có thể bị ghi đè ngược lại nếu công cụ quản trị hạ tầng (Ansible/Terraform/Operator) áp lại bản khai báo cũ chưa cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống quản lý bệnh viện có cơ sở dữ liệu sử dụng múi giờ khác với ứng dụng, khiến lịch hẹn gần nửa đêm bị lệch ngày khi xem báo cáo; nhóm DBA cần xác định quy tắc thời gian và cấu hình thống nhất."
+        resolve: "Chuẩn hóa toàn bộ tầng lưu trữ cơ sở dữ liệu, OS máy chủ DB và chuỗi kết nối ứng dụng chạy ở **UTC** (`timezone = 'UTC'` / `+00:00`), sử dụng kiểu dữ liệu lưu mốc thời gian có nhận thức múi giờ (`TIMESTAMPTZ` trên PostgreSQL hoặc quy ước lưu UTC trên MySQL `DATETIME`/`TIMESTAMP`) cho mọi lịch hẹn và giao dịch; chỉ thực hiện chuyển đổi sang múi giờ địa phương của bệnh viện (`Asia/Ho_Chi_Minh`) tại tầng trình bày ứng dụng hoặc bằng hàm chuyển đổi tường minh trong câu truy vấn báo cáo trước khi cắt ngày."
+        knowledge: "Khi múi giờ mặc định của phiên DB khác với múi giờ của ứng dụng, các chuỗi thời gian thiếu offset bị diễn giải sai và các hàm cắt ngày (`DATE()`, `date_trunc('day', ...)`) sẽ cắt ranh giới nửa đêm theo múi giờ máy chủ DB thay vì giờ nghiệp vụ, dẫn đến lịch hẹn từ 17:00–24:00 (hoặc 00:00–07:00) nhảy sai sang ngày liền kề."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Doanh nghiệp đa quốc gia nâng cấp cơ sở dữ liệu rồi phát hiện thứ tự sắp xếp tên khách hàng thay đổi do collation, làm một số báo cáo phân trang sai; cần đánh giá sự phụ thuộc của ứng dụng vào locale và cách kiểm chứng trước nâng cấp."
+        resolve: "Kiểm tra sự thay đổi phiên bản thư viện `glibc`/ICU của hệ điều hành và collation mặc định giữa bản DB cũ và mới trước khi nâng cấp; nếu quy trình nâng cấp thay đổi collation (như nâng cấp OS/glibc với collation phụ thuộc `libc` trên PostgreSQL hoặc chuyển từ `utf8mb4_general_ci` sang `utf8mb4_0900_ai_ci` trên MySQL), phải thực hiện `REINDEX` toàn bộ các chỉ mục chuỗi bị ảnh hưởng (vì index B-Tree có thể bị sai thứ tự vật lý dẫn tới hỏng tìm kiếm/ràng buộc `UNIQUE`), đồng thời kiểm thử hồi quy các báo cáo `ORDER BY`/phân trang và cân nhắc dùng ICU collation có version cố định hoặc sắp xếp tất định bổ sung `id`."
+        knowledge: "Collation quy định thứ tự từ điển của chuỗi ký tự và ảnh hưởng trực tiếp đến thứ tự khóa trong cây B-Tree index; khi nâng cấp OS (`glibc`) hoặc phiên bản DBMS làm thay đổi luật sắp xếp ký tự có dấu/khoảng trắng mà không `REINDEX`, cả kết quả sắp xếp phân trang lẫn tính toàn vẹn của chỉ mục chuỗi đều có thể bị sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng thanh toán đang hoạt động thì hàng loạt câu lệnh bị hủy do thay đổi giới hạn thời gian thực thi truy vấn ở mức toàn hệ thống; đội vận hành phải cân bằng giới hạn bảo vệ với các tác vụ nghiệp vụ chạy lâu hợp lệ."
+        resolve: "Không áp dụng một ngưỡng `statement_timeout` / `max_execution_time` quá ngắn ở cấp độ toàn hệ thống cho mọi vai trò; phân tầng giới hạn theo **từng role/user/application_name**: giữ ngưỡng bảo vệ ngắn (ví dụ 2–5 giây) cho tài khoản dịch vụ thanh toán trực tuyến (OLTP) để cắt sớm truy vấn treo/khóa làm sập pool, nhưng cấp ngưỡng rộng hơn hoặc đặt `SET LOCAL statement_timeout` riêng cho tài khoản báo cáo/đối soát chạy trên replica hoặc batch job hợp lệ ngoài giờ cao điểm, kèm kiểm thử mọi luồng nghiệp vụ trước khi áp dụng toàn cục."
+        knowledge: "Giới hạn thời gian thực thi (`statement_timeout`) là rào chắn hiệu quả chống truy vấn chạy vô tận chiếm hết kết nối và CPU, nhưng đặt ở mức toàn cục mà thiếu phân loại workload sẽ cắt nhầm các lệnh migration, sao lưu hoặc báo cáo đối soát hợp lệ vốn cần thời gian chạy lâu hơn ngưỡng OLTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Baseline hiệu năng, Tài nguyên I/O, Container và Configuration Drift"
+    cases:
+      - index: 0
+        situation: "Một tổ chức triển khai cơ sở dữ liệu mới từ cấu hình mặc định nhưng chưa có baseline về thời gian phản hồi, throughput và tài nguyên; nhóm vận hành cần xây dựng tiêu chí nghiệm thu trước khi cho ứng dụng sử dụng."
+        resolve: "Thiết lập quy trình nghiệm thu trước khi go-live gồm: (1) kiểm tra cấu hình chuẩn thay thế giá trị mặc định (bộ nhớ, logging, backup, kết nối, TLS); (2) chạy benchmark tổng hợp I/O đĩa (`fio`) và mô phỏng tải đại diện (như `pgbench`/`sysbench` hoặc replay tải ứng dụng) để ghi nhận bộ chỉ số **baseline** (độ trễ P50/P95/P99, TPS/QPS tối đa, CPU, IOPS, cache hit ratio, replication lag); (3) chỉ nghiệm thu đưa vào vận hành khi độ trễ và thông lượng đạt SLA kèm biên dự phòng tài nguyên (headroom) ít nhất 30–50%."
+        knowledge: "Không có baseline hiệu năng trước khi chạy thực tế khiến đội vận hành không thể định lượng được mức suy giảm khi ứng dụng tăng tải hay phân biệt đâu là hành vi bình thường của hệ thống mới; kết hợp kiểm thử tải và ghi nhận ngưỡng tài nguyên chuẩn tạo mốc tham chiếu khách quan cho cảnh báo và mở rộng sau này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống đặt hàng có lưu lượng theo mùa, nhóm hạ tầng muốn tăng cấu hình cơ sở dữ liệu trước dịp giảm giá nhưng chưa biết giới hạn thực sự nằm ở CPU, bộ nhớ hay I/O; cần lập kế hoạch đo tải và dự báo năng lực."
+        resolve: "Phân tích đường cong tải từ các đợt cao điểm trước hoặc chạy load test tăng dần (stress/step-load test) trên môi trường tương đương dữ liệu thực: đo đồng thời 4 nhóm tài nguyên theo từng mức TPS (CPU utilization & load average, RAM/Buffer Pool hit rate, Disk IOPS/throughput/await latency, và Lock wait/Connection count) để xác định điểm bão hòa đầu tiên (bottleneck đầu tiên chạm ngưỡng). Dựa trên tỷ lệ tăng trưởng dự kiến dịp giảm giá (ví dụ gấp 3 lần tải đỉnh cũ), quyết định mở rộng đúng thành phần nghẽn (thêm RAM/IOPS thay vì chỉ nâng vCPU nếu nghẽn ở I/O) hoặc tối ưu truy vấn/read replica trước ngày sự kiện."
+        knowledge: "Nâng cấp phần cứng theo cảm tính (như tăng vCPU khi hệ thống đang nghẽn khóa hàng hoặc nghẽn IOPS đĩa) không cải thiện thông lượng mà còn gây lãng phí chi phí; xác định tài nguyên bão hòa đầu tiên bằng step-load testing giúp lập kế hoạch capacity planning chính xác và tiết kiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một máy chủ cơ sở dữ liệu chạy trên ổ đĩa dùng chung với nhiều hệ thống khác, thời gian phản hồi tăng bất thường khi ứng dụng khác sao lưu dữ liệu; nhóm DBA cần xác định mối liên hệ giữa IOPS, độ trễ đĩa và truy vấn chậm."
+        resolve: "Thu thập số liệu tầng hệ điều hành (`iostat -xz`, `iotop` / chỉ số hypervisor disk await latency & queue depth) đối chiếu cùng khung giờ chạy backup của ứng dụng láng giềng với biểu đồ wait event I/O và `slow query log` của cơ sở dữ liệu để chứng minh hiện tượng tranh chấp I/O (noisy neighbor). Khắc phục bằng cách cô lập hoàn toàn lưu trữ cho cơ sở dữ liệu lên volume/LUN/NVMe chuyên biệt có cam kết IOPS tối thiểu, tách ổ đĩa backup/log khỏi ổ dữ liệu chính và áp dụng giới hạn băng thông (`ionice` / throttling) cho tác vụ sao lưu."
+        knowledge: "Cơ sở dữ liệu giao dịch cực kỳ nhạy cảm với **độ trễ ghi đồng bộ (fsync latency)** của transaction log (WAL/redo log) và đọc trang ngẫu nhiên: khi một tiến trình khác bão hòa hàng đợi I/O trên ổ đĩa dùng chung, `disk await` tăng từ dưới 1 ms lên hàng chục/trăm ms khiến mọi lệnh `COMMIT` của cơ sở dữ liệu bị chặn dây chuyền dù CPU hoàn toàn rảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ SaaS ghi nhật ký truy vấn chi tiết để điều tra lỗi, nhưng tập log tăng rất nhanh khiến phân vùng chứa dữ liệu gần đầy; nhóm vận hành phải cân nhắc mức log, thời gian lưu và khả năng truy cứu sự cố."
+        resolve: "Tắt ngay chế độ ghi mọi câu lệnh (`log_statement = 'all'` / `general_log = ON`) vốn chỉ dùng chẩn đoán ngắn hạn; thay bằng chỉ ghi truy vấn chậm vượt ngưỡng SLA (`log_min_duration_statement` / `long_query_time`) và lỗi kết nối/DDL, đồng thời chuyển sang thống kê tổng hợp nhẹ trong bộ nhớ (`pg_stat_statements` / `performance_schema`). Bắt buộc cấu hình xoay vòng log (`logrotate` hoặc tham số rotation nội bộ có giới hạn kích thước/số tệp), tách thư mục log sang phân vùng đĩa riêng biệt với phân vùng dữ liệu DB và đẩy log sang hệ thống tập trung (Loki/ELK) nếu cần lưu dài ngày để điều tra."
+        knowledge: "Ghi toàn bộ truy vấn vào tệp văn bản trên đĩa tạo ra lượng I/O tuần tự khổng lồ và có thể làm đầy sạch ổ đĩa chỉ trong vài giờ lúc cao điểm; nếu log nằm chung phân vùng với data directory/WAL, hết đĩa do log sẽ làm cơ sở dữ liệu ngừng ghi hoặc hỏng khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một cụm cơ sở dữ liệu container bị hệ điều hành kết thúc tiến trình khi RAM tăng, dù dashboard cơ sở dữ liệu báo còn bộ nhớ trống; đội hạ tầng cần đối chiếu chỉ số trong container với giới hạn tài nguyên thực tế."
+        resolve: "Kiểm tra sự kiện `OOMKilled` ở tầng container/kernel (`dmesg`, `kubectl describe pod`, `cgroup memory.events` / `memory.current` vs `memory.max`): dashboard nội bộ của DB thường đọc tổng RAM vật lý của host hoặc chỉ đo vùng shared buffer mà bỏ qua bộ nhớ riêng của từng kết nối, cache hệ điều hành/tmpfs và giới hạn cứng `memory limit` của cgroup. Khắc phục bằng cách tính tổng trần RAM tối đa của DB (`shared_buffers + max_connections * work_mem + overhead`) nằm gọn dưới ~75–80% `cgroup memory limit`, cài đặt exporter đọc đúng chỉ số cgroup của container và gán QoS Guaranteed (limits == requests) trong Kubernetes."
+        knowledge: "Khi tiến trình trong container vượt quá giới hạn `memory.max` của Linux `cgroups`, kernel OOM Killer lập tức gửi tín hiệu `SIGKILL` tiêu diệt tiến trình chính của cơ sở dữ liệu dù host vẫn còn RAM trống hoặc DBMS tưởng mình vẫn còn dư bộ nhớ theo `/proc/meminfo` của máy chủ vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội phát triển thay đổi cấu hình hàng loạt máy chủ cơ sở dữ liệu bằng thao tác thủ công, dẫn đến hai replica có tham số khác nhau; nhóm vận hành phải thiết kế quy trình phát hiện configuration drift và kiểm soát triển khai."
+        resolve: "Cấm chỉnh sửa cấu hình trực tiếp trên từng node bằng tay (trừ tình huống khẩn cấp có quy trình đồng bộ ngược ngay sau đó); đưa toàn bộ cấu hình cơ sở dữ liệu vào kho mã nguồn Git (Configuration as Code qua Ansible/Chef/Kubernetes Operator) với cơ chế rà soát định kỳ tự động đối chiếu cấu hình đang chạy (`pg_settings` / `SHOW VARIABLES`) giữa primary và mọi replica để phát hiện và cảnh báo ngay lập tức khi có **configuration drift**. Mọi thay đổi tham số phải đi qua Pull Request, kiểm thử ở staging và triển khai đồng bộ theo thứ tự."
+        knowledge: "Configuration drift giữa primary và các replica khiến cùng một truy vấn đọc hoặc giao dịch có hành vi khác nhau (ví dụ một replica bị lệch `timezone`, `max_connections` nhỏ hơn gây lỗi khi failover, hoặc `work_mem` thấp làm chậm báo cáo); chỉ có quản lý tập trung qua IaC kết hợp kiểm tra đối chiếu tự động mới loại bỏ được sai lệch thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng tài chính muốn áp dụng một cấu hình mới nhằm cải thiện ghi dữ liệu, nhưng thay đổi có thể ảnh hưởng tính bền vững của giao dịch khi mất điện; nhóm DBA phải xác định điều kiện thử nghiệm và mức mất dữ liệu được phép."
+        resolve: "Không bao giờ bật các tùy chọn nới lỏng độ bền vững giao dịch (như `fsync = off`, `synchronous_commit = off`, hoặc `innodb_flush_log_at_trx_commit = 0/2`) trên hệ thống tài chính cốt lõi nếu chưa có phê duyệt RPO chính thức từ nghiệp vụ vì mất điện hoặc crash OS sẽ làm mất các giao dịch đã báo `COMMIT` thành công hoặc thậm chí hỏng dữ liệu không phục hồi được (với `fsync = off`). Thay vào đó, trước hết tối ưu I/O thật bằng ổ NVMe có tụ chống mất điện (PLP), gom lô ghi (group commit) ở ứng dụng, và chỉ xem xét nới `synchronous_commit` trên từng phiên/loại dữ liệu không trọng yếu (như log sự kiện/telemetry) sau khi thử nghiệm rút điện đột ngột (chaos/power-loss test) chứng minh giới hạn mất dữ liệu nằm trong cam kết."
+        knowledge: "Tắt `fsync` hoặc trì hoãn flush transaction log ra đĩa giúp giảm độ trễ ghi trên benchmark nhưng đánh đổi trực tiếp tính **Durability (D trong ACID)**: dữ liệu mới chỉ nằm trong page cache của OS chứ chưa xuống bộ nhớ bất biến, nên mất điện đột ngột dẫn tới mất giao dịch đã xác nhận với khách hàng hoặc hỏng trang dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân quyền tối thiểu, Vòng đời tài khoản và Cô lập truy cập"
+    cases:
+      - index: 0
+        situation: "Một nhóm triển khai production dùng chung tài khoản quản trị cơ sở dữ liệu cho cả ứng dụng, tác vụ backup và người bảo trì; cần phân tách quyền theo nhiệm vụ và kiểm chứng mức đặc quyền tối thiểu."
+        resolve: "Tách riêng hoàn toàn tài khoản và Role theo từng chức năng: (1) tài khoản ứng dụng chỉ được cấp quyền thao tác dữ liệu (`SELECT, INSERT, UPDATE, DELETE`) trên đúng schema/database nghiệp vụ, tuyệt đối không có quyền DDL (`DROP`, `ALTER`) hay tạo user; (2) tài khoản backup chỉ có quyền đọc nhất quán và quyền đặc thù cần thiết cho công cụ sao lưu; (3) tài khoản cá nhân riêng cho từng DBA/người bảo trì dùng quyền quản trị có truy vết danh tính; sau khi cấp mới, kiểm tra lại bảng quyền hệ thống và kiểm thử đăng nhập từng tài khoản để xác nhận không thừa đặc quyền."
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (Principle of Least Privilege) nhằm thu nhỏ phạm vi thiệt hại (blast radius): nếu ứng dụng dùng tài khoản `superuser`/`admin` bị khai thác SQL Injection hoặc lỗi code, kẻ tấn công có toàn quyền xóa sạch database, đọc bảng hệ thống và sửa cấu hình bảo mật, đồng thời mất khả năng phân biệt thao tác do ứng dụng hay do con người thực hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống bệnh viện thêm tài khoản cho nhà thầu hỗ trợ sự cố trong hai tuần, nhưng sau khi hợp đồng kết thúc vẫn còn quyền truy vấn dữ liệu bệnh nhân; nhóm vận hành cần quản lý vòng đời quyền truy cập có thời hạn."
+        resolve: "Thu hồi/khóa ngay tài khoản nhà thầu đã hết hạn và rà soát audit log trong khoảng thời gian từ lúc hết hợp đồng đến lúc phát hiện; thiết lập quy trình cấp tài khoản tạm thời có **ngày hết hạn tự động (Account Expiration)** ngay tại DB (ví dụ `VALID UNTIL '...'` trên PostgreSQL hoặc `PASSWORD EXPIRE` / `ACCOUNT LOCK` tự động qua IAM/Vault dynamic secrets cấp chứng chỉ/tài khoản có TTL đúng thời gian hỗ trợ) gắn liền với mã ticket hợp đồng và lịch rà soát định kỳ hàng tuần."
+        knowledge: "Quản lý tài khoản bên ngoài bằng quy trình nhớ tay thu hồi rất dễ sót lại các tài khoản mồ côi (orphaned accounts) còn quyền truy cập dữ liệu nhạy cảm sau khi dự án kết thúc; gắn cơ chế hết hạn tự động ở tầng xác thực (DB `VALID UNTIL` hoặc dynamic credentials từ Vault/PAM) bảo đảm quyền tự động mất hiệu lực đúng thời điểm cam kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp sử dụng một tài khoản dịch vụ để truy cập nhiều cơ sở dữ liệu, khi lộ mật khẩu phải đổi trên hàng chục ứng dụng cùng lúc; cần thiết kế cơ chế quản lý định danh và quy trình xoay vòng thông tin xác thực."
+        resolve: "Chấm dứt dùng chung một tài khoản dịch vụ cho nhiều ứng dụng và nhiều cơ sở dữ liệu; cấp **mỗi ứng dụng một định danh riêng** chỉ có quyền trên đúng cơ sở dữ liệu của nó, quản lý tập trung qua Secret Manager (như HashiCorp Vault, AWS Secrets Manager) hỗ trợ **luân chuyển mật khẩu không gián đoạn (zero-downtime rotation)** bằng cơ chế tài khoản luân phiên A/B hoặc Dual Passwords (trên MySQL 8.0) / Dynamic DB Credentials theo lease. Khi xảy ra rò rỉ, chỉ cần xoay vòng hoặc thu hồi đúng tài khoản của ứng dụng bị ảnh hưởng mà không làm gián đoạn hàng chục dịch vụ khác."
+        knowledge: "Một tài khoản dịch vụ dùng chung tạo điểm lỗi đơn (single blast radius) về bảo mật và khiến việc đổi mật khẩu trở thành thao tác rủi ro cao đòi hỏi đồng bộ hàng loạt ứng dụng; cô lập định danh theo dịch vụ kết hợp quản lý bí mật động giúp tự động hóa rotation và giới hạn phạm vi ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhân viên được cấp quyền sửa bảng sản xuất để xử lý một lỗi khẩn cấp nhưng quyền không được thu hồi sau ca trực; đội DBA phải xây dựng cách phê duyệt, theo dõi và thu hồi quyền nâng cao tạm thời."
+        resolve: "Áp dụng mô hình **Just-In-Time (JIT) Privileged Access / Break-Glass**: hằng ngày tài khoản cá nhân của kỹ sư chỉ có quyền đọc (`read-only`) hoặc không có quyền ghi production; khi xử lý sự cố khẩn cấp, kỹ sư phải tạo yêu cầu có mã ticket và người thứ hai phê duyệt để được cấp tạm quyền nâng cao trong cửa sổ thời gian cố định (ví dụ 2–4 giờ qua hệ thống PAM/Vault hoặc script tự động thu hồi kèm lịch nhắc), đồng thời bật ghi audit log đầy đủ toàn bộ câu lệnh trong phiên break-glass và kiểm tra lại sau ca trực."
+        knowledge: "Tồn tại các quyền quản trị thường trực (standing privileges) trên production làm tăng mạnh nguy cơ thao tác nhầm (`DELETE`/`UPDATE` thiếu `WHERE`) ngoài giờ sự cố hoặc bị lạm dụng nếu tài khoản nhân viên bị chiếm đoạt; mô hình JIT kết hợp phê duyệt hai người (two-person rule) và tự động thu hồi loại bỏ quyền dư thừa sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng đa khách hàng lưu dữ liệu trong cùng một cơ sở dữ liệu, một lỗi điều kiện lọc khiến nhân viên công ty A nhìn thấy đơn hàng công ty B; nhóm kỹ thuật cần kiểm tra ranh giới quyền đọc theo tenant và nhật ký truy cập."
+        resolve: "Không chỉ dựa vào điều kiện `WHERE tenant_id = ?` viết tay ở code ứng dụng (vì một lần quên điều kiện sẽ gây rò rỉ chéo); thiết lập lớp bảo vệ tầng cơ sở dữ liệu bằng **Row-Level Security (RLS)** trên PostgreSQL (hoặc view bảo mật gắn ngữ cảnh phiên `session context` trên các hệ quản trị khác) sao cho mọi truy vấn từ kết nối ứng dụng tự động bị engine lọc cứng theo `tenant_id` hiện tại của phiên, bổ sung kiểm thử tự động kiểm tra cô lập tenant trong CI và bật audit log ghi nhận rõ `tenant_id`/user ứng dụng trong mỗi truy vấn để truy vết phạm vi rò rỉ khi xảy ra lỗi."
+        knowledge: "Bảo vệ đa thuê bao hoàn toàn ở tầng ứng dụng dễ gặp lỗi con người khi thêm truy vấn mới hoặc viết báo cáo join phức tạp; `Row-Level Security` ép cơ chế phòng thủ chiều sâu (defense-in-depth) ngay trong bộ thực thi của cơ sở dữ liệu để ngăn rò rỉ dữ liệu giữa các khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Doanh nghiệp áp dụng chính sách chỉ một số nhóm được xem thông tin định danh khách hàng, nhưng báo cáo BI và tài khoản hỗ trợ dùng chung bảng gốc; cần tổ chức quyền truy cập, dữ liệu đã che và bằng chứng kiểm tra quyền."
+        resolve: "Thu hồi quyền `SELECT` trực tiếp trên bảng gốc chứa PII đối với tài khoản BI và tài khoản hỗ trợ; tạo **View chuyên biệt** (hoặc áp dụng cột phân quyền `GRANT SELECT(non_pii_cols)` / Dynamic Data Masking) chỉ trả về các trường không nhạy cảm và che/băm các trường định danh (như `CONCAT('***', RIGHT(phone, 4))`, ẩn email/CCCD), đồng thời tách tài khoản riêng cho nhóm BI và nhóm hỗ trợ chỉ được đọc trên View đã che. Xuất định kỳ báo cáo ma trận phân quyền (`pg_roles`/`information_schema.role_column_grants`) và audit truy cập vào bảng PII làm bằng chứng kiểm toán."
+        knowledge: "Cấp quyền đọc toàn bộ bảng gốc cho hệ thống BI và nhân viên CSKH vi phạm nguyên tắc tối thiểu dữ liệu (data minimization) và dễ dẫn đến lộ PII qua file export báo cáo; phân tách quyền mức cột hoặc View che dữ liệu bảo đảm mỗi nhóm chỉ thấy đúng phần thông tin cần cho công việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống CRM có nhiều người dùng nghỉ việc trong thời gian ngắn, nhưng tài khoản cá nhân vẫn còn quyền đăng nhập trực tiếp vào cơ sở dữ liệu; đội vận hành phải đối soát định danh với quy trình nghỉ việc."
+        resolve: "Loại bỏ các tài khoản DB nội bộ quản lý rời rạc từng người và tích hợp xác thực cơ sở dữ liệu với **hệ thống định danh tập trung (SSO/LDAP/OIDC/IAM)** của công ty (khi nhân sự bị vô hiệu hóa ở HR/IdP lúc nghỉ việc thì mất quyền đăng nhập DB ngay lập tức); đối với các tài khoản nội bộ còn sót lại, thiết lập tác vụ đối soát tự động hằng ngày giữa danh sách nhân sự đang hoạt động từ HR/IdP với danh sách user trong DB để tự động khóa/thu hồi và gửi cảnh báo ngay lập tức."
+        knowledge: "Quản lý danh sách người dùng thủ công trực tiếp bên trong từng cơ sở dữ liệu luôn bị lệch pha với biến động nhân sự của doanh nghiệp, tạo ra lỗ hổng tài khoản cựu nhân viên vẫn đăng nhập được từ xa; liên kết xác thực tập trung (centralized IdP) và đối soát tự động đóng chặt vòng đời danh tính (IAM lifecycle)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhà cung cấp phần mềm yêu cầu quyền quản trị cơ sở dữ liệu để chẩn đoán một lỗi sản xuất từ xa, trong khi dữ liệu chứa thông tin nhạy cảm; nhóm vận hành cần thiết kế phiên hỗ trợ có giới hạn và khả năng kiểm toán."
+        resolve: "Từ chối cấp tài khoản quản trị trực tiếp hoặc mở cổng kết nối từ xa thẳng vào database sản xuất chứa dữ liệu thật; ưu tiên dựng bản sao môi trường staging đã **ẩn danh hóa dữ liệu nhạy cảm** để nhà cung cấp tái hiện lỗi, hoặc nếu bắt buộc chẩn đoán trực tiếp trên production thì chỉ cấp quyền đọc giới hạn các bảng giám sát hệ thống (`pg_stat_*`, `performance_schema`) thông qua phiên kết nối đi qua **Bastion/PAM có ghi hình và ghi nhật ký câu lệnh**, áp dụng cơ chế JIT có thời hạn ngắn và có kỹ sư nội bộ giám sát đồng hành suốt phiên."
+        knowledge: "Trao toàn quyền quản trị từ xa cho bên thứ ba làm mất kiểm soát chủ quyền dữ liệu nhạy cảm và phá vỡ tính tuân thủ bảo mật (PCI-DSS/HIPAA/GDPR); sử dụng dữ liệu ẩn danh hoặc phiên hỗ trợ có kiểm toán qua Bastion/PAM giới hạn thời gian giữ cân bằng giữa tốc độ gỡ lỗi và an toàn thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ẩn danh dữ liệu, Bảo mật mạng, TLS, Mã hóa và Audit Log"
+    cases:
+      - index: 0
+        situation: "Đội DevOps chuyển dữ liệu sản xuất sang môi trường staging để tái hiện lỗi, nhưng bảng sao chép chứa số điện thoại và địa chỉ thật; cần xác định quy tắc ẩn danh dữ liệu và quyền quản lý bản sao thử nghiệm."
+        resolve: "Xây dựng pipeline **sanitization / masking tự động** ngay trong quá trình tạo bản sao staging (hoặc khôi phục vào một vùng cách ly trung gian chạy script ẩn danh rồi mới đẩy sang staging): thay thế số điện thoại, email, địa chỉ, CCCD thật bằng dữ liệu giả hợp lệ về định dạng nhưng không thể dịch ngược (format-preserving masking/synthetic data) trong khi vẫn giữ nguyên phân bố thống kê và toàn vẹn khóa ngoại để tái hiện lỗi hiệu năng. Siết chặt quyền truy cập staging chỉ giới hạn cho đúng nhóm kỹ sư cần kiểm thử và không mở staging công khai."
+        knowledge: "Môi trường staging/test thường có hàng rào bảo mật thấp hơn production và nhiều người truy cập hơn; chép dữ liệu PII thật sang staging biến môi trường thử nghiệm thành mục tiêu rò rỉ dữ liệu nghiêm trọng và vi phạm trực tiếp các quy định bảo vệ dữ liệu cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng kết nối tới cơ sở dữ liệu qua Internet bằng cổng mở cho mọi địa chỉ, một đợt quét mạng gây tăng nhiều lần đăng nhập thất bại; đội vận hành cần đánh giá vùng mạng tin cậy, tường lửa và cơ chế giám sát truy cập."
+        resolve: "Đóng ngay cổng cơ sở dữ liệu (`5432`, `3306`...) khỏi Internet công cộng (`0.0.0.0/0`): đưa cơ sở dữ liệu vào **private subnet** không có IP công cộng và chỉ cho phép kết nối từ subnet ứng dụng/VPN nội bộ qua Security Group/Firewall cùng quy tắc `pg_hba.conf` / host whitelist chặt chẽ; rà soát mật khẩu tất cả tài khoản xem có bị lộ sau đợt quét brute-force không, bật cảnh báo theo dõi các sự kiện đăng nhập thất bại liên tục (`failed login spikes`) và áp dụng khóa tạm hoặc giới hạn tốc độ nếu cần."
+        knowledge: "Mở cổng cơ sở dữ liệu trực tiếp ra Internet công cộng phơi bày dịch vụ trước các bot quét tự động, tấn công brute-force mật khẩu, khai thác lỗ hổng giao thức và tấn công từ chối dịch vụ chiếm kết nối; nguyên tắc mạng tin cậy (network segmentation) yêu cầu DB luôn nằm ở lớp mạng riêng tư không truy cập trực tiếp từ ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty luân chuyển chứng chỉ TLS của cơ sở dữ liệu, sau đó các client Java đời cũ không thể kết nối dù ứng dụng mới hoạt động bình thường; nhóm DBA phải lập kế hoạch tương thích, triển khai và xác nhận kết nối mã hóa."
+        resolve: "Kiểm tra ngay nguyên nhân không tương thích trên client Java đời cũ: thường do phiên bản JDK cũ chưa hỗ trợ phiên bản TLS mới (`TLSv1.3`), thuật toán chữ ký/cipher suite mới, thiếu Root/Intermediate CA mới trong `truststore` của Java (`cacerts`), hoặc sai khác `SAN` (Subject Alternative Name) khớp hostname; khắc phục ngắn hạn bằng cách cập nhật truststore và cấu hình cipher/TLS tương thích tối thiểu an toàn (`TLSv1.2`), đồng thời lập kế hoạch nâng cấp JDK/driver JDBC và luôn chạy **kiểm thử kết nối từ mọi phiên bản client hiện hành trên staging trước khi xoay chứng chỉ thật**, kèm quy trình gia hạn tự động có cảnh báo trước ngày hết hạn 30 ngày."
+        knowledge: "Giao thức TLS phụ thuộc vào thỏa thuận chung về phiên bản giao thức, bộ mã hóa (cipher suite) và chuỗi chứng chỉ tin cậy (CA trust chain) ở cả server lẫn client; khi nâng cấp hoặc xoay chứng chỉ trên server mà không kiểm tra truststore và năng lực TLS của các client cũ đang vận hành, kết nối ứng dụng sẽ đứt gãy ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống bán lẻ cần mã hóa dữ liệu lưu trên ổ đĩa và backup, nhưng khóa mã hóa do cùng nhóm vận hành cơ sở dữ liệu quản lý; cần phân định trách nhiệm, vòng đời khóa và khả năng phục hồi khi khóa bị mất."
+        resolve: "Tách biệt vai trò quản trị dữ liệu và quản trị khóa (Separation of Duties): lưu khóa chính (Master Key / KMS) ở dịch vụ quản lý khóa độc lập (AWS KMS, HashiCorp Vault, HSM) do nhóm bảo mật/hạ tầng quản trị riêng thay vì đặt khóa plaintext ngay trên máy chủ DB cùng thư mục dữ liệu hoặc để một mình DBA toàn quyền giữ khóa. Thiết lập cơ chế xoay vòng khóa định kỳ (key rotation), phân quyền khôi phục đa người (quorum/multi-party recovery) cho khóa dự phòng ngoại tuyến ở két an toàn để bảo đảm không bao giờ mất khả năng giải mã bản backup khi nhân sự thay đổi hay hệ thống gặp thảm họa."
+        knowledge: "Nếu khóa giải mã nằm chung máy chủ với dữ liệu mã hóa hoặc do cùng một người kiểm soát cả backup lẫn khóa, giá trị bảo vệ của TDE (Transparent Data Encryption) và mã hóa backup bị vô hiệu hóa khi máy chủ/tài khoản DBA bị xâm nhập; ngược lại nếu mất khóa mã hóa thì bản sao lưu trở nên vô dụng vĩnh viễn không thể phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức cần chứng minh ai đã đọc bảng dữ liệu nhạy cảm trong ba tháng gần nhất, nhưng audit log hiện chỉ ghi các thao tác thay đổi schema; nhóm vận hành phải xác định mức ghi nhận truy cập và chi phí duy trì nhật ký."
+        resolve: "Triển khai cấu hình ghi audit log chọn lọc có mục tiêu (targeted auditing, ví dụ dùng `pgaudit` trên PostgreSQL hoặc MySQL Enterprise Audit / plugin tương đương): thay vì bật ghi `READ` trên toàn bộ hàng nghìn bảng gây bão log, chỉ bật ghi nhật ký `READ`/`SELECT` và `WRITE` đích danh cho **nhóm bảng/role chứa dữ liệu nhạy cảm** (PII/tài chính), bổ sung ghi thông tin định danh người dùng cuối từ ứng dụng (`application_name` / session variable) để không chỉ thấy tài khoản dịch vụ chung, và thiết lập luồng đẩy log sang kho lưu trữ tập trung giữ tối thiểu 90+ ngày theo yêu cầu kiểm toán sau khi đo thử mức tăng I/O và dung lượng."
+        knowledge: "Ghi nhật ký mặc định thường chỉ bao gồm sự kiện đăng nhập và DDL (`CREATE`/`ALTER`/`DROP`), không đủ chứng minh ai đã đọc bảng nhạy cảm; tuy nhiên bật audit `SELECT` toàn hệ thống sẽ tạo chi phí CPU và dung lượng log rất lớn, nên giải pháp thực tế là **object-level / role-level selective auditing** tập trung vào đúng tài sản dữ liệu trọng yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong một cuộc kiểm toán, doanh nghiệp phát hiện bản ghi audit có thể bị người quản trị hệ thống chỉnh sửa sau sự kiện; nhóm DBA phải lựa chọn nơi lưu và chính sách bảo vệ bằng chứng truy cập."
+        resolve: "Đẩy **audit log theo thời gian thực** (qua syslog/Fluentd/Filebeat) ra khỏi máy chủ cơ sở dữ liệu ngay khi phát sinh về một **kho lưu trữ nhật ký tập trung bất biến (WORM / Object Lock S3 hoặc SIEM độc lập)** do nhóm An ninh thông tin quản lý riêng biệt với nhóm DBA; thu hồi quyền xóa, sửa hoặc tắt nhật ký trên kho tập trung đối với tài khoản quản trị DB, đồng thời bảo đảm bản ghi có dấu thời gian đồng bộ NTP và checksum/chuỗi ký số để bảo toàn tính toàn vẹn pháp lý."
+        knowledge: "Nếu tệp audit log chỉ nằm cục bộ trên ổ đĩa của máy chủ cơ sở dữ liệu (hoặc trong một bảng nội bộ của chính DB đó), bất kỳ quản trị viên hay kẻ tấn công nào chiếm được quyền root/DBA đều có thể sửa hoặc xóa dấu vết hành vi của mình; tách quyền sở hữu và lưu trữ bất biến ngoài hệ thống nguồn (off-host immutable logging) là điều kiện tiên quyết của kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ quản trị dùng tài khoản kỹ thuật có mật khẩu trong tệp cấu hình tại nhiều máy, một bản sao cấu hình bị đưa lên kho mã nguồn; nhóm an ninh và vận hành cần đánh giá phạm vi ảnh hưởng cùng cơ chế thay thế bí mật."
+        resolve: "Xem mật khẩu đã bị lộ hoàn toàn ngay từ giây phút đẩy lên Git (dù đã xóa ở commit sau vì vẫn còn trong lịch sử Git và máy clone): (1) kích hoạt xử lý sự cố ngay bằng cách **xoay vòng (rotate) mật khẩu mới ngay lập tức** (ưu tiên dùng dual password/cơ chế chuyển tiếp nhanh hoặc cập nhật đồng loạt), rà soát audit log kết nối của tài khoản đó từ thời điểm lộ để kiểm tra truy cập bất thường, và dọn lịch sử Git (`git filter-repo`) + bật secret scanning chặn commit chứa bí mật; (2) về dài hạn, loại bỏ hoàn toàn mật khẩu tĩnh khỏi tệp cấu hình/repo, chuyển sang **Secret Manager (Vault/KMS)** hoặc xác thực không mật khẩu dựa trên danh tính hạ tầng (IAM Role / Workload Identity / mTLS)."
+        knowledge: "Mọi bí mật từng xuất hiện trong kho mã nguồn đều phải coi là đã bị xâm phạm vĩnh viễn và bắt buộc phải thu hồi/đổi mới chứ không chỉ xóa dòng trong commit mới nhất; tách cấu hình mã nguồn khỏi secrets động tại runtime loại bỏ tận gốc rủi ro rò rỉ thông tin xác thực qua VCS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Giám sát tài nguyên, Chẩn đoán độ trễ, Connection Pool và Khóa"
+    cases:
+      - index: 0
+        situation: "Nhóm trực hệ thống nhận thông báo CPU cơ sở dữ liệu vượt 80% suốt nhiều giờ nhưng giao dịch vẫn nhanh; cần xây dựng ngưỡng cảnh báo theo đặc điểm tải và tác động thực tới dịch vụ."
+        resolve: "Giảm nhiễu cảnh báo bằng cách chuyển trọng tâm từ ngưỡng CPU tĩnh đơn lẻ sang **cảnh báo theo triệu chứng ảnh hưởng người dùng (SLO/latency-based alerting)** kết hợp chỉ số bão hòa: chỉ phát cảnh báo khẩn cấp khi độ trễ truy vấn P95/P99 tăng vượt SLA hoặc xuất hiện tỷ lệ lỗi/chờ khóa/hàng đợi kết nối tăng cao, còn mức CPU > 80% giữ ở mức thông báo cảnh báo sớm (warning/capacity trend) khi kéo dài nhiều ngày để lên kế hoạch tối ưu truy vấn hoặc mở rộng mà không đánh thức người trực vô ích vào ban đêm."
+        knowledge: "Trong nhiều hệ thống chạy ổn định và được tối ưu tốt, CPU ở mức 75–85% trong giờ cao điểm có thể chỉ phản ánh phần cứng đang được khai thác hiệu quả để xử lý truy vấn trong bộ nhớ mà không tạo độ trễ hay xếp hàng chờ; cảnh báo dựa thuần túy vào CPU gây mỏi cảnh báo (alert fatigue) nếu không gắn với độ trễ và mức độ bão hòa (saturation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống bán hàng có CPU trung bình thấp nhưng độ trễ truy vấn P99 tăng đột biến mỗi lần bắt đầu đợt báo cáo; đội vận hành cần thu thập các chỉ số về chờ khóa, I/O và lịch sử truy vấn để phân tích."
+        resolve: "Thu thập đồng thời 4 nhóm bằng chứng vào đúng thời điểm chạy báo cáo: (1) **Wait events & Locks** (`pg_stat_activity` cột `wait_event_type`/`wait_event` và `pg_locks` trên PostgreSQL, hoặc `performance_schema.data_lock_waits` và `events_waits_summary` trên MySQL) xem các truy vấn bán hàng có bị chặn bởi khóa bảng/khóa dòng/MDL từ báo cáo không; (2) **Disk I/O & Cache** (`iostat` await/IOPS, tỷ lệ Buffer Pool/Cache miss do báo cáo quét lớn đẩy dữ liệu nóng ra khỏi RAM); (3) **Lịch sử truy vấn** (`pg_stat_statements` / `slow_query_log`) xác định chính xác câu lệnh báo cáo tốn nhiều khối đọc (`shared_blks_read`); từ đó điều hướng báo cáo sang read replica và tối ưu index."
+        knowledge: "CPU thấp kèm P99 vọt cao là dấu hiệu của **trạng thái chờ (wait contention)**: hoặc truy vấn giao dịch phải xếp hàng chờ khóa từ tác vụ báo cáo, hoặc báo cáo nặng gây bão hòa I/O đĩa và đẩy sạch trang dữ liệu nóng khỏi bộ nhớ đệm (cache eviction); phân tích wait events giúp xác định chính xác nguyên nhân thay vì đoán mò."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng thanh toán tăng lưu lượng gấp đôi nhưng biểu đồ số kết nối cơ sở dữ liệu hầu như không đổi, trong khi thời gian xếp hàng tại connection pool tăng mạnh; nhóm DBA phải phân biệt giới hạn phía client và máy chủ."
+        resolve: "Đối chiếu đồng thời chỉ số **client-side connection pool** (active connections, pending threads, pool acquire wait time) với chỉ số **server-side DB** (CPU, IOPS, `active` vs `idle` sessions, lock waits): nếu DB vẫn còn nhiều tài nguyên rảnh và truy vấn thực thi nhanh nhưng client pool đầy nghẽn với thời gian chờ lấy kết nối tăng vọt, nút nghẽn nằm ở kích thước pool phía ứng dụng quá nhỏ (cần tăng dần kích thước pool hoặc mở rộng replica đọc/pooler); ngược lại nếu các kết nối đang giữ trong pool đều bận chờ DB phản hồi chậm (do lock hoặc I/O bão hòa), tuyệt đối không tăng pool bừa bãi vì sẽ làm sập DB mà phải tối ưu truy vấn/khóa trên DB trước."
+        knowledge: "Số kết nối hiển thị ở DB giữ nguyên khi tải tăng gấp đôi là do trần `maxPoolSize` phía client đã bão hòa: mọi request vượt trần phải xếp hàng chờ ở ứng dụng; phân biệt được hàng đợi xảy ra do thiếu slot pool (DB rảnh) hay do kết nối bị giữ lâu vì DB xử lý chậm (DB quá tải) quyết định hướng xử lý đúng đắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cụm cơ sở dữ liệu báo dung lượng ổ đĩa còn đủ nhưng tốc độ ghi sụt giảm vào buổi tối, trùng thời gian backup và đồng bộ lưu trữ; đội vận hành cần xác định ảnh hưởng của tác vụ nền đến độ trễ I/O."
+        resolve: "Đo và đối chiếu độ trễ ghi đĩa (`write await`, `queue depth`, băng thông đĩa) cùng độ trễ `wal_sync`/`fsync` trong khung giờ chạy backup/snapshot: xác nhận tác vụ backup đang chiếm hết băng thông đọc/ghi hoặc gây bùng nổ checkpoint/flush I/O. Khắc phục bằng cách chạy backup từ **replica** thay vì chạy trực tiếp trên primary đang nhận ghi; nếu buộc phải backup trên máy chủ chính hoặc dùng chung hạ tầng lưu trữ, bật giới hạn băng thông đọc/nén (`--throttle` / `ionice` / `cgroup blkio`), điều chỉnh chu kỳ checkpoint dàn đều (`checkpoint_completion_target`) và tách ổ đĩa chứa dữ liệu chính khỏi đích lưu tệp backup."
+        knowledge: "Ngay cả khi dung lượng đĩa còn trống nhiều, hiệu năng ghi của DBMS phụ thuộc vào **IOPS và độ trễ `fsync`** của phân vùng lưu trữ; tác vụ backup đọc tuần tự hàng TB dữ liệu và ghi tệp nén đồng thời sẽ đẩy độ sâu hàng đợi đĩa (queue depth) lên cao, làm chậm cả tiến trình checkpoint lẫn ghi transaction log của các phiên giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội SRE muốn xác định tỷ lệ lỗi truy vấn theo từng ứng dụng, nhưng nhiều dịch vụ dùng một tài khoản kết nối giống nhau và không gắn định danh client; cần cải thiện khả năng quan sát nguồn tải mà không làm tăng chi phí quá mức."
+        resolve: "Không cần bật log toàn bộ truy vấn gây nặng đĩa: (1) tách tài khoản kết nối riêng cho từng dịch vụ/microservice (bước chuẩn mực vừa giúp phân quyền vừa tách số liệu theo `usename` trong `pg_stat_statements`/`performance_schema`); (2) cấu hình tham số định danh nhẹ `application_name` trong chuỗi kết nối (JDBC/ORM) và bổ sung chú thích ngắn chuẩn hóa (`SQLCommenter`: `/*service='checkout',route='/pay'*/`) trên ORM mà không đưa biến động request_id vào comment để tránh làm nổ bộ nhớ bảng thống kê truy vấn (`pg_stat_statements`)."
+        knowledge: "Khi nhiều microservice dùng chung một username và không đặt `application_name`, mọi số liệu trong `pg_stat_activity`, `pg_stat_statements` và audit log đều bị gộp chung không thể truy vết lỗi về đúng đội phát triển; tách tài khoản theo dịch vụ và gắn `application_name` hầu như không tốn chi phí hiệu năng mà mang lại khả năng quan sát (observability) rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống giao dịch có số lượng transaction dài tăng dần do kết nối không đóng sau khi người dùng rời trang, khiến dọn dẹp dữ liệu không tiến triển; nhóm DBA cần nhận diện idle transaction và nguồn gốc ứng dụng."
+        resolve: "Truy vấn bảng trạng thái phiên (`pg_stat_activity WHERE state = 'idle in transaction'` trên PostgreSQL hoặc kết hợp `information_schema.innodb_trx` với `processlist` trạng thái `Sleep` trên MySQL) để lấy `application_name`, IP client, thời gian mở giao dịch và câu lệnh gần nhất nhằm truy đúng đoạn code ứng dụng mở transaction nhưng quên `commit`/`rollback` (nhất là khi rời trang hoặc lỗi ngoại lệ); đồng thời cấu hình ngưỡng tự ngắt an toàn ở tầng DB như `idle_in_transaction_session_timeout` (PostgreSQL) và sửa code ứng dụng bảo đảm transaction luôn đóng gọn trong `try-finally` và không giữ transaction xuyên qua thao tác chờ người dùng."
+        knowledge: "Một kết nối ở trạng thái `idle in transaction` dù không chạy CPU vẫn giữ nguyên snapshot MVCC cũ và các khóa đã xin trước đó: trên PostgreSQL nó chặn `VACUUM` thu hồi dòng chết gây phình bảng (bloat) và rủi ro Transaction ID Wraparound, còn trên MySQL InnoDB nó chặn purge thread làm phình `History list length` và undo log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội vận hành nhận cảnh báo deadlock lặp lại giữa tác vụ cập nhật tồn kho và đặt hàng trong giờ cao điểm; cần thu thập chuỗi khóa, đối tượng cạnh tranh và thông tin giao dịch để tìm nguyên nhân."
+        resolve: "Thu thập bản ghi chi tiết từ nhật ký deadlock của hệ quản trị (`log_lock_waits = on` và log lỗi deadlock PostgreSQL, hoặc `innodb_print_all_deadlocks = ON` + `SHOW ENGINE INNODB STATUS` trên MySQL) để trích xuất đủ hai transaction đối nghịch: câu lệnh đang giữ khóa, câu lệnh đang chờ khóa, bảng/index và giá trị khóa bị tranh chấp; từ đó xác định nguyên nhân gốc (như hai luồng cập nhật cùng tập SKU theo thứ tự ngược nhau, hay khóa ngoại/gap lock quá rộng do thiếu index) để chuẩn hóa thứ tự khóa tăng dần theo ID, bổ sung index thu gọn phạm vi khóa và cài đặt logic retry an toàn ở ứng dụng."
+        knowledge: "Cảnh báo số lượng deadlock đơn thuần không đủ để sửa lỗi vì deadlock là kết quả của sự tương tác giữa **ít nhất hai giao dịch** theo chu trình khóa ngược chiều; nhật ký deadlock chi tiết chứa đồ thị chờ (wait-for graph) gồm cả hai phía và thứ tự câu lệnh trong transaction là bằng chứng bắt buộc để sửa triệt để."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một bản cập nhật báo cáo chạy lâu giữ khóa trên bảng giao dịch, khiến hàng trăm đơn hàng mới chờ ghi trong nhiều phút; nhóm DBA phải xác định mức độ khóa, thời gian giao dịch và cách kiểm soát tác vụ nặng."
+        resolve: "Kiểm tra ngay cây chặn khóa (`pg_blocking_pids()` trên PostgreSQL hoặc `sys.innodb_lock_waits` trên MySQL) để xác nhận chính xác PID/thread đang chặn hàng trăm đơn hàng (blocker) và xử lý khẩn cấp bằng cách hủy phiên báo cáo nếu nó đang làm sập luồng bán hàng (`pg_terminate_backend` / `KILL`); về lâu dài, tách tác vụ báo cáo nặng khỏi primary sang **read replica**, không chạy `UPDATE`/`DELETE` hàng loạt lớn trong một transaction duy nhất mà chia thành từng lô nhỏ (chunked batching) có `lock_timeout` ngắn để tự nhường đường cho giao dịch OLTP."
+        knowledge: "Một tác vụ giữ khóa bảng hoặc giữ khóa hàng phạm vi rộng trong nhiều phút tạo hiệu ứng xếp hàng dây chuyền (lock pile-up), làm hàng trăm giao dịch OLTP đứng chờ và nhanh chóng vắt kiệt toàn bộ connection pool của ứng dụng; kiểm soát bằng `lock_timeout`, chia nhỏ lô ghi và cách ly tải nặng là nguyên tắc sống còn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thống kê tối ưu hóa, Chỉ mục, Bảng tạm và Bảo trì bảng lớn"
+    cases:
+      - index: 0
+        situation: "Nhà máy có truy vấn báo cáo đột nhiên chuyển từ vài giây lên vài phút sau đợt nhập dữ liệu lớn, dù câu SQL không đổi; đội vận hành cần kiểm tra thống kê tối ưu hóa và thay đổi phân bố dữ liệu."
+        resolve: "Chạy `EXPLAIN ANALYZE` trên câu truy vấn báo cáo để so sánh `estimated rows` với `actual rows` tại từng nút kế hoạch: nếu chênh lệch lớn do vừa nạp lượng lớn dữ liệu mới khiến thống kê cũ bị lạc hậu, chạy ngay `ANALYZE` trên các bảng vừa nạp dữ liệu để cập nhật lại phân bố giá trị cho optimizer (và kiểm tra `autovacuum`/`autoanalyze` có đang chạy kịp tiến độ hay bị cấu hình ngưỡng quá cao). Nếu phân bố dữ liệu bị lệch mạnh theo một vài giá trị hoặc phụ thuộc tương quan giữa hai cột, tăng `default_statistics_target` + tạo extended statistics (`CREATE STATISTICS` trên PostgreSQL) hoặc histogram (MySQL 8.0)."
+        knowledge: "Trình tối ưu truy vấn dựa trên chi phí (CBO) ước lượng số dòng kết quả bằng bảng thống kê mẫu (histograms, most-common values) chứ không đếm thật lúc lập kế hoạch; sau đợt nạp dữ liệu lớn, thống kê cũ hoặc dữ liệu mới làm đảo lộn tính chọn lọc có thể khiến CBO đổi từ Index Scan sang Sequential Scan hoặc chọn sai thứ tự Join."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng thương mại thêm chỉ mục để tăng tốc tra cứu sản phẩm, nhưng tốc độ ghi hàng loạt giảm rõ rệt và dung lượng đĩa tăng; nhóm DBA phải đánh giá hiệu quả của chỉ mục trên cả tải đọc lẫn ghi."
+        resolve: "Rà soát toàn bộ chỉ mục hiện có qua thống kê sử dụng thực tế (`pg_stat_user_indexes` với `idx_scan` và kích thước index trên PostgreSQL, hoặc `sys.schema_unused_indexes` / `schema_redundant_indexes` trên MySQL): giữ lại các index thực sự phục vụ truy vấn đọc quan trọng, gộp các index đơn lẻ vào composite index dùng chung tiền tố trái, và xóa các index không dùng hoặc trùng lặp; khi cần nạp lô dữ liệu hàng loạt khổng lồ vào bảng mới/tạm, cân nhắc nạp dữ liệu xong rồi mới tạo index tuần tự (hoặc tạm giảm index dư thừa) để tối ưu thông lượng ghi."
+        knowledge: "Mỗi chỉ mục B-Tree bổ sung giúp tăng tốc đường đọc nhưng đều tạo ra chi phí nhân bản ở đường ghi (write amplification): mọi lệnh `INSERT`, `UPDATE` cột có index, và `DELETE` đều phải cập nhật đồng bộ tất cả các cây index liên quan, làm tăng I/O, phát sinh thêm WAL/redo log, chiếm dung lượng đĩa và RAM buffer cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ chạy truy vấn quét toàn bộ bảng lịch sử hàng tỷ bản ghi chỉ để hiển thị 20 dòng mới nhất, gây nghẽn I/O trong giờ cao điểm; cần phân tích kế hoạch thực thi và kiểu truy cập dữ liệu thực tế."
+        resolve: "Kiểm tra `EXPLAIN ANALYZE` của truy vấn: nếu thấy `Seq Scan` / `Full Table Scan` + `Sort` trên bảng hàng tỷ dòng, tạo ngay **composite index khớp với điều kiện lọc và thứ tự sắp xếp** (ví dụ `(tenant_id, created_at DESC, id DESC)` hoặc index có cột thời gian `created_at DESC`) và viết câu lệnh dùng `LIMIT 20` kèm `ORDER BY` trùng khớp chiều của index (hoặc chuyển sang keyset pagination nếu có phân trang); với bảng lịch sử nhiều tỷ dòng, phân vùng theo thời gian (`RANGE partitioning` theo tháng) kết hợp lọc khoảng ngày mặc định (như 30 ngày gần nhất) để tránh quét các phân vùng cũ."
+        knowledge: "Truy vấn `ORDER BY created_at DESC LIMIT 20` khi không có index phù hợp trên cột sắp xếp buộc cơ sở dữ liệu đọc toàn bộ hàng tỷ bản ghi để tìm ra 20 dòng lớn nhất (hoặc chạy Top-N Heap Sort tốn I/O toàn bảng); một B-Tree index khớp điều kiện lọc và thứ tự `ORDER BY` cho phép truy cập ngược/xuôi lấy đúng 20 phần tử đầu rồi dừng ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy chủ cơ sở dữ liệu thường xuyên tạo tệp tạm lớn khi sắp xếp và kết hợp dữ liệu, dẫn tới lỗi hết dung lượng phân vùng tạm; nhóm vận hành cần xác định truy vấn gây lỗi và giới hạn tài nguyên thích hợp."
+        resolve: "Bật ghi nhật ký các truy vấn sinh tệp tạm lớn (`log_temp_files` trên PostgreSQL hoặc theo dõi `performance_schema`/slow log trên MySQL) để bắt đúng các truy vấn `Sort`/`Hash`/`GROUP BY` thiếu lọc hoặc bị nhân bản dòng do sai `JOIN`; tối ưu lại các câu truy vấn thủ phạm bằng cách thêm bộ lọc sớm, thêm index tránh sort và sửa điều kiện join. Ở tầng bảo vệ hệ thống, thiết lập ngưỡng an toàn `temp_file_limit` (PostgreSQL) cho từng phiên kết nối để hủy một truy vấn lỗi trước khi nó lấp đầy phân vùng đĩa chung, và đặt thư mục tạm (`pgsql_tmp`/`tmpdir`) trên phân vùng đủ lớn tách khỏi WAL/data nếu cần."
+        knowledge: "Khi phép sắp xếp, gom nhóm hoặc hash join vượt quá bộ nhớ làm việc (`work_mem`), DBMS ghi dữ liệu trung gian ra thư mục tệp tạm trên đĩa; một truy vấn thiếu điều kiện join (Cartesian product) có thể sinh ra hàng trăm GB tệp tạm chỉ trong vài phút và làm sập toàn bộ cụm nếu không có `temp_file_limit`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống ngân hàng có bảng giao dịch liên tục cập nhật, dung lượng tăng nhanh hơn dữ liệu nghiệp vụ và thời gian truy vấn kéo dài; nhóm DBA cần đánh giá cơ chế bảo trì, dữ liệu phiên bản cũ và yêu cầu thao tác an toàn."
+        resolve: "Kiểm tra tình trạng phình bảng và index (bloat) do các phiên bản dòng chết (dead tuples) hoặc phân mảnh trang không được dọn kịp: (1) với PostgreSQL, kiểm tra tỷ lệ `n_dead_tup` và tiến trình `autovacuum` (tinh chỉnh `autovacuum_vacuum_scale_factor` nhỏ hơn cho bảng cực lớn, tăng `autovacuum_vacuum_cost_limit`, và loại bỏ các `idle in transaction` / replication slot bỏ hoang chặn việc dọn tuple), sau đó dùng công cụ trực tuyến không khóa ghi như `pg_repack` (tránh `VACUUM FULL` vì khóa độc quyền toàn bảng); (2) với MySQL InnoDB, rà soát các transaction dài chặn purge undo log và thực hiện tái cấu trúc bảng an toàn bằng online schema tool (`gh-ost`/`pt-osc`) ngoài giờ cao điểm."
+        knowledge: "Cơ chế đa phiên bản MVCC tạo ra các phiên bản dòng cũ khi `UPDATE`/`DELETE`; nếu tốc độ dọn dẹp (`autovacuum` hoặc InnoDB purge) không theo kịp nhịp cập nhật hay bị transaction dài giữ chân, bảng và index bị phình to gấp nhiều lần dữ liệu thực, làm giảm tỷ lệ trúng cache và tăng I/O quét."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ hàng hóa sử dụng phân vùng bảng theo tháng nhưng đầu năm mới ứng dụng không thể ghi vì chưa có phân vùng tương ứng; cần xây dựng quy trình chuẩn bị phân vùng và kiểm tra trước mốc chuyển kỳ."
+        resolve: "Tạo ngay phân vùng bị thiếu (kèm một **default partition** tạm thời làm lưới an toàn bắt dữ liệu nếu có lỗi chậm tạo partition ở PostgreSQL, nhưng vẫn phải định kỳ tách dữ liệu từ default ra partition chuẩn); tự động hóa việc tạo trước ít nhất 3–6 tháng phân vùng tương lai bằng công cụ chuyên dụng (như `pg_partman` trên PostgreSQL hoặc job lập lịch tự động có cơ chế retry + thông báo), và bổ sung **bài kiểm tra giám sát chủ động (alerting)** chạy hằng tuần xác nhận các partition của 2–3 tháng tới đã tồn tại sẵn trước mốc chuyển tháng/chuyển năm."
+        knowledge: "Bảng phân vùng theo `RANGE` thời gian sẽ từ chối mọi lệnh `INSERT` có khóa thời gian rơi ra ngoài dải của các partition hiện có (lỗi `no partition of relation found for row`); phụ thuộc vào thao tác tạo partition thủ công trước giao thừa luôn tiềm ẩn rủi ro gián đoạn dịch vụ vào đúng 00:00 đầu kỳ mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cache lạnh, Cô lập tải, Transaction Log, Checksum và Health Check"
+    cases:
+      - index: 0
+        situation: "Sau bảo trì, một ứng dụng đọc dữ liệu chậm do cache trang đĩa lạnh dù không có thay đổi mã nguồn; đội trực phải nhận diện hiện tượng này trong số liệu và tránh kết luận sai về lỗi cơ sở dữ liệu."
+        resolve: "Đối chiếu biểu đồ `Buffer Cache Hit Ratio` (từ `pg_stat_database` hoặc `Innodb_buffer_pool_reads`) và tỷ lệ đọc đĩa vật lý (`Disk Read IOPS / read bytes`) ngay trước và sau thời điểm bảo trì: nếu cache hit tụt mạnh từ >99% xuống thấp và đọc đĩa tăng vọt dù SQL không đổi, xác nhận đúng hiện tượng **cold cache** sau khởi động lại tiến trình DB hoặc failover sang node mới. Biện pháp chuẩn là dùng cơ chế tự động lưu/nạp lại trạng thái buffer pool khi restart (`pg_prewarm` với `autoprewarm` trên PostgreSQL, `innodb_buffer_pool_dump_at_shutdown` + `load_at_startup` trên MySQL) hoặc chạy kịch bản làm ấm các index nóng trước khi mở lại lưu lượng sản xuất."
+        knowledge: "Sau khi khởi động lại máy chủ hoặc chuyển sang node dự phòng mới bật, bộ nhớ đệm DB (`shared_buffers`/`Buffer Pool`) và OS page cache đều trống rỗng nên các truy vấn đầu tiên buộc phải đọc trang dữ liệu chậm từ đĩa cứng cho đến khi working set nóng được nạp đầy trở lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống bán vé chậm khi một khách hàng lớn mở hàng nghìn phiên đồng thời, làm cạn giới hạn kết nối và ảnh hưởng các khách khác; nhóm hạ tầng phải xác định ranh giới tải và biện pháp cô lập truy cập."
+        resolve: "Thiết lập hàng rào kiểm soát tài nguyên ở cả hai lớp: (1) ở tầng ứng dụng/API gateway và connection pooler (như PgBouncer `max_user_connections` / per-database pool), áp đặt **rate limiting và giới hạn kết nối tối đa theo từng khách hàng (per-tenant quota)** để một khách hàng không thể chiếm cạn pool chung; (2) ở tầng database, tách riêng tài khoản/role theo tenant (hoặc dùng `CONNECTION LIMIT` trên `ROLE` PostgreSQL / `MAX_USER_CONNECTIONS` trên MySQL) kết hợp giới hạn `statement_timeout`, và nếu khách hàng lớn chạy báo cáo riêng thì cô lập họ sang **read replica / instance riêng**."
+        knowledge: "Mô hình dùng chung một giới hạn `max_connections` toàn cục cho mọi khách hàng tạo ra hiệu ứng láng giềng ồn ào (noisy neighbor): một đối tác tăng đột biến phiên kết nối hoặc gửi truy vấn treo sẽ chiếm sạch khe kết nối và làm sập toàn bộ các khách hàng khác cùng chia sẻ hệ quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội DBA thấy ổ lưu transaction log tăng nhanh gấp nhiều lần sau một đợt nhập liệu, nhưng không được xóa log vì cần khả năng phục hồi; cần xác định nguyên nhân giữ log và kế hoạch kiểm soát dung lượng."
+        resolve: "Tuyệt đối **không xóa thủ công tệp WAL/redo/binlog bằng lệnh OS** (sẽ làm hỏng khả năng crash recovery và mất chuỗi PITR); thay vào đó kiểm tra ngay nguyên nhân khiến DBMS không tự tái sử dụng/dọn log: (1) một **replication slot bị treo/bỏ hoang** (PostgreSQL `pg_replication_slots` với `active = false`) hoặc một replica đang tắt/lag quá lâu làm primary buộc phải giữ lại toàn bộ WAL; (2) tiến trình archive WAL (`archive_command`) bị lỗi liên tục không đẩy được log ra kho backup; (3) `max_wal_size` hoặc thời hạn giữ `binlog_expire_logs_seconds` đặt quá dài so với dung lượng đĩa, hoặc transaction kéo dài bất thường. Khắc phục nguyên nhân kẹt (sửa archive, drop slot chết sau khi xác nhận, purge binlog hợp lệ đã replicate/backup) và đặt cảnh báo dung lượng ổ log + `max_slot_wal_keep_size` bảo vệ."
+        knowledge: "Transaction log (WAL/binlog) chỉ được DBMS tự động giải phóng hoặc ghi đè vòng tròn sau khi các điểm kiểm tra (checkpoint) hoàn tất, lệnh archive backup thành công và mọi replica/replication slot đã xác nhận nhận xong; chỉ cần một thành phần tiêu thụ log bị kẹt, ổ chứa log sẽ đầy dần đến mức làm sập database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy chủ xuất hiện lỗi kiểm tra checksum ở một phần dữ liệu sau sự cố ổ cứng, trong khi dịch vụ vẫn trả kết quả cho phần lớn truy vấn; đội vận hành cần lập trình tự xác minh ảnh hưởng và bảo toàn bằng chứng."
+        resolve: "Thực hiện trình tự ứng cứu bảo toàn dữ liệu trước khi can thiệp mạnh: (1) ngừng ghi thêm rủi ro lên ổ đĩa lỗi và sao lưu ngay ảnh chụp hiện trạng + log hệ thống (`dmesg`/SMART ổ đĩa + log lỗi DBMS ghi nhận rõ block/page hỏng thuộc bảng hay index nào) để bảo toàn bằng chứng; (2) cô lập và đánh giá phạm vi hỏng: nếu trang hỏng nằm trên **secondary index**, có thể dựng lại sạch từ bảng chính (`REINDEX` trên node khỏe hoặc sau khi di chuyển sang ổ mới), còn nếu nằm trên **trang dữ liệu bảng (heap/clustered page)** thì **failover sang replica khỏe mạnh không lỗi checksum** (sau khi kiểm chứng checksum trên replica toàn vẹn) hoặc khôi phục từ backup sạch + PITR qua thời điểm trước khi hỏng đĩa; (3) bật kiểm tra checksum định kỳ (`data_checksums` trên PostgreSQL / `innodb_checksum_algorithm` trên MySQL) và thay thế dứt điểm phần cứng lỗi."
+        knowledge: "Lỗi **data page checksum mismatch** chứng tỏ dữ liệu trên đĩa đã bị hư hại âm thầm (silent data corruption) do phần cứng ổ đĩa/controller/RAM, dù nhiều truy vấn không chạm vào đúng trang hỏng đó vẫn chạy bình thường; cố tình bỏ qua lỗi checksum để tiếp tục chạy sẽ làm lan truyền dữ liệu hỏng vào bản sao lưu tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong giờ cao điểm, hệ thống nhận nhiều truy vấn chờ cùng một tài nguyên nhưng biểu đồ CPU và bộ nhớ không cao; nhóm DBA phải phân tích wait events và tìm quan hệ giữa triệu chứng hệ thống với nghiệp vụ."
+        resolve: "Chuyển phân tích sang **Wait Event Analysis** (Active Session History / `pg_stat_activity` lấy mẫu liên tục theo `wait_event_type` & `wait_event` trên PostgreSQL, hoặc `performance_schema.events_waits_current` trên MySQL): gom nhóm các phiên đang chờ theo loại sự kiện chờ (`Lock` cho tranh chấp khóa dòng/bảng nghiệp vụ, `IO` cho nghẽn đọc ghi đĩa/WAL sync, `LWLock` cho tranh chấp bộ nhớ đệm/nội bộ, `Client` cho ứng dụng chậm đọc kết quả) và liên kết trực tiếp với câu SQL + `application_name` đang chạy vào giờ cao điểm đó (ví dụ tính năng flash sale tranh chấp 1 dòng tồn kho hoặc chốt đơn cùng lúc) để xử lý đúng tài nguyên đang tranh chấp."
+        knowledge: "CPU thấp trong khi số phiên hoạt động (`active sessions`) tăng cao chứng tỏ các luồng đang bị ngủ chờ một tài nguyên tuần tự hóa (serialization point) như khóa dữ liệu, mutex bộ nhớ trong hay I/O đĩa; biểu đồ phân bố thời gian theo `Wait Event` phản ánh chính xác bản chất nút nghẽn hơn nhiều so với chỉ nhìn phần trăm CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp chỉ đánh giá sức khỏe cơ sở dữ liệu bằng việc ping cổng TCP, khiến hệ thống giám sát báo hoạt động dù giao dịch không thể commit; cần xây dựng kiểm tra sức khỏe phản ánh khả năng phục vụ thật."
+        resolve: "Thay thế kiểm tra TCP ping đơn thuần bằng **deep / functional health check** ở tầng giám sát (nhưng thiết kế thật nhẹ để không gây tải): chạy truy vấn SQL kiểm tra thực sự khả năng phân tích, đọc và trạng thái sẵn sàng ghi của node (ví dụ kiểm tra trạng thái không `in_recovery`/`read_only` đối với primary, hoặc ghi/cập nhật nhẹ một dòng heartbeat có timestamp trên bảng kiểm tra sức khỏe riêng có timeout ngắn đối với probe định kỳ thưa hơn, đồng thời kiểm tra tỷ lệ sử dụng connection pool, lag replication và dung lượng đĩa còn lại). Kết nối health check với load balancer/orchestrator cẩn thận kèm ngưỡng chịu lỗi (threshold retries) để tránh kích hoạt failover nhầm do trễ mạng tức thời."
+        knowledge: "Kiểm tra kết nối TCP (`port open`) chỉ xác nhận tiến trình mạng đang lắng nghe chứ hoàn toàn không phát hiện được các trạng thái lỗi thực tế như: hết slot kết nối (`max_connections`), node đang treo vì hết dung lượng đĩa WAL, bị chuyển thành `read_only`, hoặc khóa toàn bộ bảng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chiến lược Backup, Tính nhất quán, PITR và Kiểm chứng Restore"
+    cases:
+      - index: 0
+        situation: "Ứng dụng quản lý kho sao lưu đầy đủ mỗi đêm, nhưng lượng dữ liệu tăng từ vài chục GB lên nhiều TB và cửa sổ sao lưu bắt đầu lấn vào giờ làm; nhóm DBA phải đánh giá lịch và phương pháp backup phù hợp."
+        resolve: "Chuyển từ sao lưu logic chậm (`pg_dump`/`mysqldump`) hoặc full backup hằng đêm sang **chiến lược sao lưu vật lý phân tầng (incremental / differential physical backup)** bằng công cụ chuyên dụng (`pgBackRest` cho PostgreSQL, `Percona XtraBackup` cho MySQL) kết hợp nén đa luồng và băng thông tối ưu: thực hiện full backup 1 lần mỗi tuần vào cuối tuần thấp tải, kết hợp incremental/differential backup mỗi đêm (chỉ chép các khối trang thay đổi) và đẩy transaction log (WAL/binlog) liên tục; đồng thời **chạy tiến trình backup từ standby/replica** thay vì từ primary để triệt tiêu ảnh hưởng I/O lên tải sản xuất giờ làm."
+        knowledge: "Khi dung lượng đạt nhiều TB, sao lưu logic hoặc full backup hằng đêm có thời gian đọc tuần tự vượt quá cửa sổ thấp tải ban đêm và tạo I/O cạnh tranh trực tiếp với giao dịch ban ngày; sao lưu vật lý tăng dần (block-level incremental) kết hợp backup từ replica rút ngắn thời gian sao lưu xuống hàng chục lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhà cung cấp dịch vụ tài chính muốn kết hợp full backup và incremental backup, nhưng chưa kiểm tra khả năng khôi phục khi một bản incremental ở giữa bị thiếu; cần thiết kế chuỗi backup và tiêu chí kiểm chứng."
+        resolve: "Hiểu và quản lý chặt chuỗi phụ thuộc (backup chain): một chuỗi incremental backup chỉ khôi phục được khi còn đủ **bản full gốc và toàn bộ các bản incremental liên tiếp** tới mốc phục hồi (nếu thiếu một bản incremental ở giữa thì mọi bản incremental sau đó trong chuỗi đều vô dụng); do đó cần sử dụng công cụ quản lý kho sao lưu có khả năng tự kiểm tra tính toàn vẹn chuỗi và từ chối xóa bản cũ nếu bản mới còn phụ thuộc (`pgBackRest` / `XtraBackup` với catalog manifest), kết hợp xen kẽ bản differential (chỉ phụ thuộc bản full gốc) hoặc rút ngắn chu kỳ tạo bản full mới, và thiết lập diễn tập kiểm thử phục hồi định kỳ bao gồm cả trường hợp khôi phục đến mắt xích cuối của chuỗi incremental."
+        knowledge: "Khác với bản **differential** (lưu mọi thay đổi tính từ bản full gần nhất), bản **incremental** chỉ lưu thay đổi tính từ bản backup liền kề trước đó nên tạo thành chuỗi phụ thuộc tuyến tính; mất hoặc hỏng bất kỳ mắt xích trung gian nào trong chuỗi đều làm đứt khả năng khôi phục các bản kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty có snapshot máy ảo chứa cơ sở dữ liệu đang ghi liên tục, nhưng chưa rõ dữ liệu sau restore có nhất quán về mặt giao dịch hay không; nhóm vận hành phải xác định yêu cầu backup nhất quán ứng dụng."
+        resolve: "Đánh giá tính nhất quán của VM snapshot theo cấu trúc lưu trữ thực tế: nếu snapshot chỉ chụp từng phân vùng đĩa riêng lẻ ở các thời điểm lệch nhau (ổ dữ liệu lệch thời điểm với ổ WAL/redo log) hoặc tắt cơ chế ghi bền vững, bản snapshot đó **không nhất quán** và có nguy cơ hỏng dữ liệu khi dựng lại. Để dùng snapshot hạ tầng an toàn (application-consistent / crash-consistent), bắt buộc: (1) đặt toàn bộ thư mục dữ liệu và transaction log trong cùng một nhóm nhất quán (atomic multi-volume snapshot); (2) tích hợp lệnh đóng băng/chuẩn bị backup trước snapshot (`FLUSH TABLES WITH READ LOCK` / `pg_backup_start` hoặc `fsfreeze` phối hợp đúng quy trình của DBMS) nếu snapshot không hỗ trợ crash-consistent nguyên tử; (3) **diễn tập dựng thử VM từ snapshot** kiểm tra DBMS tự crash-recovery sạch sẽ và đối chiếu dữ liệu."
+        knowledge: "Snapshot cấp máy ảo (crash-consistent) mô phỏng trạng thái như vừa mất điện đột ngột: DBMS chỉ có thể tự phục hồi sạch sẽ qua quá trình crash recovery nếu mọi ổ đĩa chứa data và transaction log được chụp tại **cùng một thời điểm nguyên tử** và thứ tự ghi đĩa (`write ordering` + `fsync`) được đảm bảo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống đặt hàng cần khôi phục đến vài phút trước khi nhân viên vô tình xóa hàng nghìn đơn, nhưng công ty mới có backup hằng ngày; cần đánh giá khả năng point-in-time recovery và dữ liệu log cần duy trì."
+        resolve: "Thiết lập ngay kiến trúc **Point-in-Time Recovery (PITR)** thay cho việc chỉ chụp backup mỗi ngày một lần: bật chế độ lưu trữ liên tục transaction log (`archive_mode = on` đẩy WAL ra ngoài trên PostgreSQL, hoặc giữ và sao lưu liên tục `binary log` trên MySQL) kết hợp với bản full/incremental backup định kỳ; đảm bảo thời gian lưu giữ chuỗi log tối thiểu dài hơn chu kỳ full backup gần nhất để luôn tua lại được tới bất kỳ mốc giây nào (`recovery_target_time` / `--stop-datetime`) trên một máy chủ tạm trước khi trích xuất vá lại đơn hàng bị xóa nhầm. (Với sự cố hiện tại khi chưa bật PITR, chỉ khôi phục được tối đa về bản backup cuối ngày trước đó và đối soát phần phát sinh trong ngày từ log ứng dụng/thanh toán nếu có)."
+        knowledge: "Sao lưu toàn phần hằng ngày chỉ bảo vệ trước hỏng phần cứng với RPO lên tới 24 giờ và không thể hoàn tác một lỗi thao tác con người vừa xảy ra vài phút trước mà không làm mất toàn bộ giao dịch trong ngày; PITR kết hợp base backup với dòng `WAL`/`binlog` liên tục mới đạt được độ chính xác phục hồi tới từng giây hoặc từng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm trực ban phục hồi cơ sở dữ liệu lên máy thử nghiệm nhưng phát hiện thiếu một số giao dịch cuối ngày dù báo cáo backup thành công; cần kiểm tra điểm thời gian backup, thứ tự log và tiêu chí đối soát sau restore."
+        resolve: "Kiểm tra chính xác mốc thời gian mà bản sao lưu nhất quán thực sự đạt được: trên sao lưu nóng (hot backup), bản sao hoàn tất lúc `backup_stop_time` chứ không phải lúc bắt đầu (`backup_start_time`), và nếu chỉ khôi phục tệp dữ liệu mà chưa áp dụng đầy đủ các tệp WAL/binlog phát sinh đến tận mốc cuối ngày (`end_time`) hoặc lệch múi giờ khi nhập `recovery_target_time` (UTC vs giờ địa phương) thì các giao dịch cuối ngày sẽ bị thiếu. Bổ sung vào quy trình restore bước kiểm tra tệp log cuối đã áp dụng (`pg_controldata` / trạng thái GTID) và đối chiếu số lượng bản ghi cùng mốc `MAX(created_at)` của các bảng giao dịch trọng yếu với log nguồn."
+        knowledge: "Một tác vụ backup báo `Success` chỉ khẳng định quá trình sao chép ở thời điểm kết thúc của chính bản backup đó thành công, không tự động bao gồm các giao dịch phát sinh sau mốc `stop backup` hay tự áp dụng log nếu quy trình restore cấu hình thiếu kho archive log hoặc nhầm múi giờ mục tiêu PITR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đơn vị thương mại lưu backup trên cùng ổ đĩa với cơ sở dữ liệu chính, sự cố phần cứng khiến cả dữ liệu lẫn bản sao không truy cập được; đội hạ tầng phải thiết kế vị trí lưu backup và khả năng phục hồi khi mất cả máy."
+        resolve: "Áp dụng ngay nguyên tắc sao lưu **3-2-1** (tối thiểu 3 bản sao dữ liệu, trên 2 loại phương tiện/lưu trữ độc lập, với ít nhất 1 bản nằm ngoài máy chủ và ngoài vùng lỗi vật lý của hệ thống chính): đẩy toàn bộ bản backup vật lý và chuỗi archive log (WAL/binlog) trực tiếp sang **kho lưu trữ đối tượng độc lập (S3/MinIO khác rack/AZ hoặc khác vùng)** ngay khi sao lưu xong, đồng thời tuyệt đối không giữ bản sao lưu chính duy nhất nằm cùng máy chủ hay cùng mảng đĩa SAN vật lý với database production."
+        knowledge: "Lưu bản backup trên cùng ổ đĩa, cùng controller hoặc cùng máy chủ vật lý với cơ sở dữ liệu không phải là sao lưu dự phòng thật sự, vì mọi sự cố hỏng phần cứng, cháy nổ trung tâm dữ liệu, xóa nhầm phân vùng hay mã độc chiếm quyền máy chủ sẽ phá hủy đồng thời cả dữ liệu sống lẫn bản sao phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Doanh nghiệp mã hóa mọi bản backup, nhưng khi người phụ trách nghỉ việc thì không còn ai biết cách truy xuất khóa giải mã; nhóm DBA phải đánh giá quyền quản lý khóa và kiểm tra khả năng phục hồi độc lập với một cá nhân."
+        resolve: "Loại bỏ việc lưu mật khẩu hoặc khóa giải mã backup ở tài khoản cá nhân hay sổ tay riêng của một kỹ sư; chuẩn hóa quản lý khóa giải mã tập trung trên **KMS/HSM hoặc Enterprise Vault** với phân quyền theo **nhóm vai trò (RBAC)** và quy trình khôi phục đa người (M-of-N key shares / break-glass vault access) thuộc quyền sở hữu của tổ chức, kết hợp lưu bản sao khóa gốc niêm phong ngoại tuyến và kiểm chứng bắt buộc trong các buổi diễn tập restore định kỳ bằng một kỹ sư trực khác nhau (không phụ thuộc người tạo backup)."
+        knowledge: "Bản sao lưu được mã hóa nhưng khóa giải mã bị mất hoặc gắn với một cá nhân duy nhất đồng nghĩa với mất dữ liệu hoàn toàn khi sự cố xảy ra; tính sẵn sàng phục hồi đòi hỏi khóa giải mã phải được quản trị như tài sản tổ chức có dự phòng và kiểm chứng xoay người vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tổ chức khẳng định backup được chạy hằng ngày nhưng chưa từng thử phục hồi toàn bộ dữ liệu trong ba năm; nhóm vận hành cần xây dựng kịch bản diễn tập restore và cách đo tính đầy đủ của bản sao."
+        resolve: "Thiết lập lịch **diễn tập phục hồi tự động định kỳ** (ít nhất hàng quý hoặc tự động kiểm thử hàng tuần/tháng trên sandbox cô lập): dựng lại hoàn chỉnh một instance từ bản backup + WAL/binlog về một mốc thời gian thực tế, đo chính xác tổng thời gian thực hiện từ lúc tải backup đến lúc database mở kết nối đọc/ghi (đối chiếu với RTO), rồi chạy bộ truy vấn kiểm tra tính toàn vẹn (`DBCC`/checksum, đếm dòng và tổng tiền các bảng chính, xác nhận cấu trúc user/index/view) và chạy smoke test ứng dụng kết nối đọc/ghi."
+        knowledge: "Trong vận hành cơ sở dữ liệu, **một bản backup chưa từng được restore thử nghiệm thì coi như chưa tồn tại**: rất nhiều lỗi âm thầm (thiếu file log, hỏng nén, thiếu phân quyền thư mục, lệch phiên bản công cụ, hoặc thời gian restore thực tế lâu gấp 10 lần RTO) chỉ lộ ra khi thực sự chạy lệnh phục hồi toàn phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Mục tiêu RPO/RTO, Bảo vệ Backup và Vòng đời dữ liệu sao lưu"
+    cases:
+      - index: 0
+        situation: "Một hệ thống có RPO 5 phút và RTO 30 phút, nhưng khôi phục toàn bộ từ backup đã mất hơn bốn giờ trong lần thử gần nhất; nhóm kiến trúc phải đối chiếu cam kết với năng lực thực và các lựa chọn phục hồi."
+        resolve: "Phân tích rõ hai khái niệm để không nhầm lẫn năng lực công cụ: `backup + restore` từ kho đối tượng bị giới hạn vật lý bởi băng thông mạng và tốc độ ghi đĩa (ví dụ kéo và giải nén nhiều TB mất 4 giờ) nên **không thể đạt RTO 30 phút** cho sự cố mất node chính. Để đạt đồng thời **RPO ≤ 5 phút và RTO ≤ 30 phút**, phải nâng cấp kiến trúc sang **High Availability dùng Standby/Replica nóng** (chuyển đổi vai trò failover chỉ mất vài chục giây đến vài phút cho RTO, kết hợp semi-sync hoặc PITR gửi log < 1 phút cho RPO), còn backup từ xa giữ vai trò bảo vệ tầng hai trước thảm họa vùng hoặc lỗi logic; đồng thời tối ưu hạ tầng restore (snapshot lưu trữ nhanh, song song hóa tải `pgBackRest`) hoặc thương lượng lại SLA thực tế nếu chưa đầu tư HA."
+        knowledge: "**RPO (Recovery Point Objective)** đo mức độ mất dữ liệu tối đa chấp nhận được theo thời gian (quyết định bởi tần suất gửi log/sao lưu), còn **RTO (Recovery Time Objective)** là thời gian gián đoạn tối đa cho phép cho đến khi hệ thống phục vụ lại (quyết định bởi thời gian failover hoặc tốc độ tải/phục hồi toàn bộ dung lượng); hệ thống nhiều TB cần RTO dưới 30 phút bắt buộc phải có replica sẵn sàng chuyển đổi nóng thay vì phụ thuộc vào cold restore."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Công ty vận tải vận hành nhiều cơ sở dữ liệu có giao dịch liên quan, bản backup lấy ở các thời điểm khác nhau khiến việc dựng lại đơn vận chuyển và thanh toán bị lệch; cần xác định ranh giới nhất quán giữa các hệ thống."
+        resolve: "Không kỳ vọng một bản sao lưu cục bộ đơn lẻ của từng database chụp ở các giờ khác nhau sẽ khớp tuyệt đối ở mức liên hệ thống; áp dụng hai biện pháp phối hợp: (1) bật **PITR đồng bộ NTP** cho tất cả các hệ quản trị liên quan để khi cần khôi phục toàn cảnh có thể tua cùng một mốc `recovery_target_time` chung chính xác đến từng giây; (2) ở tầng nghiệp vụ/ứng dụng, xây dựng **quy trình đối soát bất đồng bộ (reconciliation & saga/outbox)** sau khôi phục để phát hiện và xử lý các đơn hàng đã ghi ở DB vận chuyển nhưng chưa kịp ghi ở DB thanh toán tại mốc thời gian cắt."
+        knowledge: "Mỗi hệ quản trị cơ sở dữ liệu độc lập có ranh giới giao dịch ACID riêng; khi khôi phục nhiều DB liên kết logic từ backup riêng lẻ ở các thời điểm khác nhau sẽ phát sinh sai lệch liên hệ thống (distributed inconsistency), đòi hỏi vừa đồng bộ mốc PITR theo thời gian chuẩn vừa có quy trình đối soát nghiệp vụ hậu khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm bảo mật phát hiện mã độc mã hóa dữ liệu sản xuất và thử xóa cả các bản backup kết nối mạng, trong khi hệ thống cần phục hồi hoạt động sớm; đội vận hành phải xem xét tính bất biến, cô lập và nguồn gốc bản sao."
+        resolve: "Thiết lập cơ chế bảo vệ **Immutable Backup & Air-gapped Access**: (1) lưu bản backup trên kho đối tượng có bật tính năng **Object Lock / WORM (Write-Once-Read-Many) chế độ Compliance** sao cho ngay cả tài khoản quản trị hoặc máy chủ DB bị chiếm quyền cũng không thể xóa hoặc ghi đè các bản backup trước thời hạn retention; (2) tách biệt tài khoản/IAM role của kho backup (máy chủ DB chỉ có quyền đẩy ghi mới `PutObject` mà không có quyền `DeleteObject` hoặc quản lý vòng đời bucket, sử dụng tài khoản AWS/cloud riêng cho vault sao lưu); (3) khi phục hồi sau ransomware, dựng môi trường sạch hoàn toàn mới từ bản backup bất biến trước thời điểm mã độc xâm nhập (quét sạch mã độc trước khi mở lại kết nối)."
+        knowledge: "Nếu máy chủ sản xuất được gắn quyền xóa lên thư mục chia sẻ NFS/SMB hoặc bucket S3 chứa backup (cùng thông tin xác thực trên máy bị nhiễm), mã độc ransomware hiện đại sẽ quét và mã hóa hoặc xóa sạch bản backup trước khi phá dữ liệu chính; tính bất biến (immutability) và cô lập quyền ghi-một-lần là tuyến phòng thủ cuối cùng để sống sót qua tấn công mã độc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đơn vị nhà nước cần lưu một số chứng từ mười năm nhưng xóa dữ liệu cá nhân sau thời hạn khác, trong khi chính sách backup giữ mọi dữ liệu giống nhau; cần thiết kế retention và quy trình xử lý yêu cầu xóa phù hợp."
+        resolve: "Tách vòng đời dữ liệu sống và dữ liệu sao lưu theo đúng quy định pháp lý: (1) tách bảng/schema chứng từ lưu trữ dài hạn 10 năm khỏi dữ liệu cá nhân ngắn hạn hoặc dùng mã giả danh (tokenization) thay cho PII trực tiếp trong các bảng kế toán dài hạn; (2) phân tầng chính sách retention của backup thay vì giữ vô thời hạn một khối khổng lồ (ví dụ giữ bản snapshot PITR vận hành ngắn hạn 30–90 ngày cho phục hồi sự cố, còn lưu trữ kiểm toán 10 năm xuất riêng thành bản lưu trữ chứng từ đã tách/ẩn danh PII); (3) đối với bản backup bất biến chưa hết hạn khi có yêu cầu xóa dữ liệu cá nhân, áp dụng **Crypto-shredding** (xóa khóa mã hóa riêng của người dùng) hoặc duy trì danh sách `suppression list` để tự động xóa lại dữ liệu của công dân đó ngay lập tức nếu buộc phải restore từ bản backup cũ."
+        knowledge: "Bản sao lưu vật lý và lưu trữ bất biến (immutable backup) theo bản chất không cho phép chỉnh sửa xóa từng dòng đơn lẻ bên trong tệp sao lưu cũ; do đó dung hòa giữa nghĩa vụ lưu trữ chứng từ 10 năm và quyền được xóa dữ liệu cá nhân đòi hỏi thiết kế tách lớp PII (pseudonymization / crypto-shredding) và quy trình tái áp dụng lệnh xóa hậu restore."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ thanh toán sao lưu cơ sở dữ liệu sang khu vực dự phòng, nhưng lần kiểm tra cuối cho thấy bản backup mới nhất tại đó đã cũ nhiều ngày; nhóm DBA cần theo dõi tuổi bản backup và kiểm chứng khả năng truy xuất từ xa."
+        resolve: "Triển khai giám sát chủ động **Backup Freshness / Age Monitoring** trực tiếp tại kho lưu trữ ở khu vực dự phòng (DR region): cảnh báo tự động ngay nếu tuổi của bản backup hợp lệ mới nhất (`now() - latest_backup_ts`) hoặc độ trễ của bản sao chép log vượt quá ngưỡng RPO cho phép (thay vì chỉ giám sát trạng thái job trên máy chủ chính vốn có thể thành công cục bộ nhưng lỗi bước đồng bộ cross-region). Định kỳ kiểm thử phân quyền IAM/KMS và tốc độ tải/khôi phục trực tiếp ngay tại khu vực DR để chắc chắn khóa KMS đa vùng và mạng ở DR truy xuất được khi khu vực chính mất liên lạc."
+        knowledge: "Quá trình sao chép bất đồng bộ bản backup sang khu vực dự phòng (cross-region replication) có thể âm thầm bị kẹt do hết hạn mức băng thông, lỗi quyền KMS ở vùng đích hoặc lỗi cấu hình lifecycle; nếu không giám sát trực tiếp timestamp hiện diện tại vùng DR và thử nghiệm giải mã tại vùng đích, doanh nghiệp sẽ không phát hiện được lỗ hổng DR cho đến lúc thảm họa xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhà sản xuất phần mềm nhận báo cáo một backup có tệp hỏng sau khi chuyển qua mạng, nhưng giao diện giám sát vẫn hiện trạng thái thành công; cần xác định cách kiểm tra toàn vẹn dữ liệu backup trước khi cho phép xóa bản cũ."
+        resolve: "Bắt buộc bật cơ chế **kiểm tra checksum toàn vẹn đầu-cuối** sau khi tải lên kho lưu trữ (như `pgBackRest verify` / `sha256sum` manifest đối chiếu giữa nguồn và đích, hoặc xác nhận ETag/SHA-256 của S3 PutObject) và chạy lệnh kiểm tra cấu trúc bản sao (`pg_verifybackup` trên PostgreSQL 13+, `xtrabackup --prepare` thử nghiệm) trước khi đánh dấu bản backup đó là `VERIFIED`; cấu hình chính sách giữ bản sao cũ chỉ được phép xóa/hết hạn **sau khi có ít nhất N bản sao mới hơn đã vượt qua bước verify và restore test**."
+        knowledge: "Một tác vụ backup có thể trả về mã thoát thành công `0` khi đọc xong tệp nguồn hoặc đẩy xong luồng mạng dù dữ liệu đã bị cắt cụt, biến dạng bit khi truyền tải hoặc thiếu tệp manifest; tách bước `backup` khỏi bước `verify integrity` là bắt buộc để không bao giờ xóa nhầm bản sao tốt cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống lưu transaction log để khôi phục tới từng thời điểm, nhưng một thay đổi retention khiến log bị dọn trước khi có bản backup đầy đủ mới; nhóm vận hành phải kiểm tra phụ thuộc giữa lưu log, backup và mục tiêu phục hồi."
+        resolve: "Khôi phục ngay một bản full backup mới trước khi dọn log và thiết lập nguyên tắc quản lý vòng đời ràng buộc: **thời hạn lưu giữ `WAL/binlog` tối thiểu phải lớn hơn chu kỳ giữa hai bản full backup hợp lệ liên tiếp cộng thêm biên dự phòng**, và tuyệt đối không cấu hình xóa log theo giờ/ngày độc lập tách rời với danh mục bản backup (`archive_cleanup` phải do chính công cụ backup như `pgBackRest` quản lý dựa trên mốc bản full backup cũ nhất còn giữ lại, không dùng `cron find -mtime -delete` xóa mù). Gắn cảnh báo kiểm tra tính liên tục của chuỗi log từ bản full gần nhất đến `now()`."
+        knowledge: "Chuỗi transaction log (`WAL`/`binlog`) chỉ có giá trị cho PITR khi còn tồn tại bản base backup có mốc thời gian **trước hoặc bằng** điểm khởi đầu của chuỗi log đó; nếu log nối tiếp sau bản backup bị xóa mất một đoạn ở giữa hoặc log cũ bị dọn trước khi có base backup mới, toàn bộ cửa sổ PITR bị đứt gãy không thể tua tới điểm mong muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một công ty muốn khôi phục cơ sở dữ liệu cho đội kiểm thử từ bản sản xuất, nhưng bản restore chứa cả tài khoản và khóa truy cập cũ; cần quản lý cách ly môi trường phục hồi và xử lý dữ liệu nhạy cảm sau khôi phục."
+        resolve: "Không mở quyền cho đội kiểm thử kết nối trực tiếp vào cơ sở dữ liệu vừa khôi phục từ sản xuất: (1) khôi phục bản sản xuất vào một **vùng cách ly (staging sanitization sandbox)** không có đường ra Internet/kết nối về hệ thống thanh toán/email thật; (2) chạy kịch bản hậu khôi phục tự động (post-restore sanitization script) để **đổi/vô hiệu hóa toàn bộ mật khẩu tài khoản quản trị/dịch vụ, thu hồi API token/webhook/khóa bí mật tích hợp ngoài** (tránh môi trường test gửi nhầm email/thanh toán thật tới khách hàng), và ẩn danh toàn bộ dữ liệu PII khách hàng; (3) chỉ sau khi bước làm sạch hoàn tất và kiểm tra đạt mới bàn giao cho đội kiểm thử sử dụng."
+        knowledge: "Bản sao phục hồi nguyên trạng từ production mang theo toàn bộ thông tin định danh người dùng, mật khẩu băm, khóa API đối tác và cấu hình webhook sản xuất; nếu đưa thẳng cho môi trường test mà không qua bước tẩy sạch thông tin nhạy cảm và cắt cấu hình tích hợp ngoài, hệ thống test có thể làm rò rỉ dữ liệu hoặc kích hoạt giao dịch/thông báo thật ra bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Replication đồng bộ/bất đồng bộ, Replica Lag và Failover"
+    cases:
+      - index: 0
+        situation: "Sàn thương mại sử dụng replica bất đồng bộ cho truy vấn đọc, khiến khách vừa thanh toán lại nhìn thấy trạng thái đơn chưa cập nhật trong vài giây; nhóm phát triển và DBA phải xác định mức nhất quán cần thiết cho từng đường đọc."
+        resolve: "Phân loại các đường đọc theo yêu cầu nhất quán thay vì đẩy mù toàn bộ lệnh `SELECT` sang replica bất đồng bộ: (1) định tuyến về **primary** cho mọi truy vấn đọc đòi hỏi tính nhất quán tức thời (**read-your-own-writes** như màn hình chi tiết đơn hàng ngay sau thanh toán, kiểm tra tồn kho lúc đặt hàng, xác thực phiên/token mới tạo, hoặc dùng cờ phiên gắn dính primary trong 5–10 giây sau mỗi thao tác ghi của người dùng đó); (2) chỉ điều hướng sang replica cho các truy vấn đọc chấp nhận trễ nhẹ (tìm kiếm danh mục sản phẩm, báo cáo lịch sử, trang chủ). Theo dõi `replica_lag` và tự động rút replica khỏi pool đọc nếu độ trễ vượt ngưỡng SLA."
+        knowledge: "Trong replication bất đồng bộ, primary xác nhận `COMMIT` cho ứng dụng trước khi replica tải và áp dụng xong transaction log, nên luôn tồn tại cửa sổ độ trễ sao chép (replication lag); hiểu rõ sự đánh đổi giữa khả năng mở rộng đọc và tính nhất quán nhân quả (causal consistency) giúp phân tuyến chính xác từng loại truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ngân hàng dùng replication bất đồng bộ giữa hai trung tâm dữ liệu, khi primary mất đột ngột vẫn còn log chưa được chuyển sang replica; nhóm vận hành cần đánh giá nguy cơ mất giao dịch và cơ chế đối soát sau failover."
+        resolve: "Khi mất primary đột ngột dưới mô hình replication bất đồng bộ, chấp nhận thực tế có thể mất một phần giao dịch cuối (`RPO > 0`) chưa kịp truyền qua mạng trước lúc sập: (1) sau khi nâng replica lên primary mới, **cô lập hoàn toàn primary cũ** (không cho tự nối lại thành primary song song) và nếu ổ đĩa primary cũ vẫn đọc được sau này thì trích xuất phần log chênh lệch cuối để **đối soát thủ công/bán tự động** (tuyệt đối không tự động ghi đè ngược gây lệch lịch sử mới); (2) đối chiếu các giao dịch phút cuối với hàng đợi/cổng thanh toán/ứng dụng nguồn để bù lại các giao dịch hợp lệ bị thiếu; (3) đánh giá nâng cấp lên replication bán đồng bộ/đồng bộ hoặc thiết lập cơ chế ghi lại giao dịch tại tầng ứng dụng cho dữ liệu ngân hàng trọng yếu."
+        knowledge: "Replication bất đồng bộ cho phép primary commit mà không đợi xác nhận đã nhận log từ DC dự phòng; nếu primary chết cứng đột ngột, các giao dịch nằm trong khoảng trễ đường truyền sẽ vắng mặt trên replica được thăng cấp và tạo ra phân nhánh lịch sử (divergent timeline) nếu primary cũ khởi động lại mà không được tái đồng bộ/fencing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp cân nhắc replication đồng bộ cho dữ liệu đặt chỗ quan trọng, nhưng mỗi giao dịch ghi chậm hơn khi đường truyền liên vùng có độ trễ cao; nhóm kiến trúc phải cân bằng tính bền vững và thời gian phản hồi."
+        resolve: "Không chạy replication đồng bộ (`synchronous_commit = remote_apply` / synchronous replication) xuyên qua đường truyền liên vùng (WAN) có RTT hàng chục mili-giây cho mọi giao dịch ghi OLTP độ trễ thấp; thay vào đó áp dụng mô hình **đồng bộ nội vùng + bất đồng bộ liên vùng**: đặt tối thiểu 2–3 node đồng thuận/đồng bộ nằm trong **cùng một khu vực (multi-AZ trong cùng Region có RTT ~1–2 ms)** để bảo đảm RPO=0 trước sự cố hỏng máy hoặc hỏng một AZ mà vẫn giữ độ trễ `COMMIT` nhanh, còn replica tại vùng địa lý xa (DR Region) để chế độ bất đồng bộ phục vụ thảm họa cấp khu vực; đồng thời có thể tinh chỉnh đồng bộ ở mức từng giao dịch quan trọng (`synchronous_commit`) thay vì ép mọi thao tác phụ."
+        knowledge: "Trong replication đồng bộ, thời gian hoàn tất mỗi lệnh `COMMIT` cộng thêm tối thiểu một vòng khứ hồi mạng (RTT) giữa primary và replica đồng bộ; ở khoảng cách liên vùng lớn (RTT 40–100 ms), độ trễ mỗi giao dịch tăng mạnh và làm tụt thông lượng ghi đồng thời, trong khi triển khai đa vùng sẵn sàng (multi-AZ) cùng region cân bằng được cả RPO=0 lẫn tốc độ phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội giám sát thấy replica lag tăng liên tục trong giờ cao điểm dù mạng và CPU còn dư, một truy vấn dài trên replica đang giữ tài nguyên; nhóm DBA cần phân tích nguyên nhân tắc áp dụng bản ghi và tác động đến đọc."
+        resolve: "Kiểm tra nguyên nhân luồng áp dụng bản ghi (apply/SQL thread) bị kẹt trên replica: (1) trên PostgreSQL, kiểm tra xem truy vấn đọc dài trên replica có xung đột khóa dọn dẹp hoặc xung đột lock với việc phát lại WAL (`max_standby_streaming_delay`, `hot_standby_feedback`), làm tiến trình startup chờ truy vấn đọc kết thúc hoặc ngược lại làm hủy truy vấn đọc; (2) trên MySQL, kiểm tra khóa Metadata Lock (MDL) từ truy vấn `SELECT` dài chặn áp dụng DDL từ primary, hoặc áp dụng đơn luồng (`replica_parallel_workers = 0`/thiếu `WRITESET`) khiến replica không theo kịp tải ghi đa luồng của primary. Xử lý bằng cách đặt ngưỡng timeout cho truy vấn báo cáo trên replica, tách riêng replica phục vụ báo cáo nặng khỏi replica dự phòng HA, và bật parallel replication."
+        knowledge: "Trên replica, luồng áp dụng log từ primary phải cạnh tranh trực tiếp với các truy vấn đọc đang chạy về khóa metadata (MDL), khóa truy cập trang/dọn dẹp MVCC (`hot_standby_feedback` vs `recovery conflict`), và năng lực áp dụng song song; vì vậy một `SELECT` chạy hàng giờ trên replica có thể làm tắc toàn bộ tiến trình đồng bộ dù CPU còn rất nhàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống báo cáo dùng một replica đọc riêng, nhưng lượng truy vấn tổng hợp nặng làm replica tụt hàng giờ so với primary; nhóm vận hành phải xác định mức tải và giới hạn thời gian trễ chấp nhận được."
+        resolve: "Thiết lập ranh giới rõ ràng giữa **Replica dự phòng HA (standby)** và **Replica phân tích/báo cáo (analytics replica)**: không bao giờ dùng cùng một replica vừa chạy báo cáo nặng lag hàng giờ vừa làm ứng viên failover chính; đặt ngưỡng cảnh báo và cơ chế tự bảo vệ theo SLA dữ liệu của báo cáo (ví dụ nếu lag vượt quá 15 phút thì tạm chuyển hoặc ngừng tiếp nhận báo cáo mới trên node đó, đặt `statement_timeout` hợp lý cho báo cáo), tối ưu lại chỉ mục/chất lượng truy vấn báo cáo hoặc chuyển các truy vấn tổng hợp quá nặng hàng giờ sang **kho dữ liệu phân tích OLAP** (ClickHouse/BigQuery/Data Warehouse) thay vì ép cơ sở dữ liệu giao dịch gánh tải phân tích."
+        knowledge: "Replica vẫn phải liên tục đọc/ghi I/O để phát lại transaction log từ primary trong khi phục vụ truy vấn tổng hợp nặng tiêu tốn hết băng thông đĩa và Buffer Cache; khi tải phân tích vượt khả năng của kiến trúc hàng (row-store), độ trễ đồng bộ sẽ tích tụ hàng giờ và làm sai lệch dữ liệu báo cáo lẫn mất khả năng dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cụm cơ sở dữ liệu tự động chuyển primary khi kiểm tra sức khỏe thất bại, nhưng máy cũ vẫn có thể nhận ghi do kết nối mạng chia cắt; cần thiết kế tiêu chí bầu chọn và cơ chế ngăn split-brain."
+        resolve: "Bắt buộc sử dụng **cơ chế đồng thuận đa số (Quorum / Distributed Consensus Store như Patroni + etcd/Consul, hoặc Orchestrator + Raft/3-node minimum)** trên ít nhất 3 điểm bỏ phiếu độc lập để một node bị cô lập mạng không thể tự giữ danh hiệu leader; kết hợp cơ chế **Fencing (STONITH / tự hạ quyền `read_only` khi mất lease / ngắt VIP/IP ở tầng mạng)** sao cho primary cũ ngay khi mất kết nối tới hệ thống đồng thuận phải tự động đóng cổng ghi hoặc bị ngắt nguồn/mạng trước khi primary mới chính thức mở nhận ghi."
+        knowledge: "Hiện tượng **Split-Brain** xảy ra khi hai phân vùng mạng không liên lạc được với nhau dẫn đến cả primary cũ và primary mới đều nhận lệnh `INSERT`/`UPDATE` độc lập, làm phân nhánh dữ liệu không thể tự hợp nhất lại; chỉ có thuật toán bầu chọn dựa trên đa số tuyệt đối (`quorum = N/2 + 1`) đi kèm fencing cưỡng bức mới triệt tiêu được split-brain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong một lần failover, ứng dụng tiếp tục giữ connection pool tới primary cũ và trả lỗi ghi dù primary mới đã sẵn sàng; nhóm vận hành cần đánh giá cách client phát hiện vai trò và làm mới kết nối."
+        resolve: "Thiết lập cơ chế định tuyến và làm mới kết nối đa tầng khi failover: (1) ở tầng hạ tầng, đặt **proxy thông minh nhận biết vai trò** (như ProxySQL, PgBouncer + Patroni/HAProxy health-check kiểm tra vai trò đọc/ghi trực tiếp qua API Patroni hoặc truy vấn `pg_is_in_recovery()`/`@@read_only`) để tự động chuyển hướng lưu lượng ghi sang primary mới và ngắt kết nối cũ tới node bị hạ cấp; (2) ở tầng ứng dụng, cấu hình JDBC/driver hỗ trợ multi-host role discovery (`targetServerType=primary` trên PostgreSQL JDBC), tắt cache DNS quá lâu (đặt JVM DNS TTL thấp như 5–10 giây), bật validation/keepalive kết nối và chủ động đóng/xả pool kết nối khi bắt gặp lỗi `read-only` (`cannot execute INSERT in a read-only transaction` / `ERROR 1290`)."
+        knowledge: "Connection pool giữ các kết nối TCP mở lâu dài nên ngay cả khi DNS hoặc VIP đã chuyển sang primary mới, các kết nối cũ đang bám vào socket của node cũ vẫn tiếp tục gửi truy vấn vào máy vừa bị hạ xuống `read-only` cho tới khi kết nối bị đóng cưỡng bức hoặc driver chủ động phát hiện đổi vai trò."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Đồng bộ lại Replica, Định vị dữ liệu, DDL và Chuyển đổi vai trò"
+    cases:
+      - index: 0
+        situation: "Một cụm replica bị mất kết nối nhiều giờ, khi khôi phục phải đồng bộ lượng log rất lớn gây bão hòa băng thông; đội DBA cần xác định ngưỡng backlog, phương án bắt kịp dữ liệu và tác động đến dịch vụ chính."
+        resolve: "Đánh giá quy mô backlog log còn thiếu (`pg_wal_lsn_diff` hoặc lượng binlog chưa đọc trên primary) so với băng thông mạng thực tế và tốc độ ghi hiện tại của primary: nếu lượng backlog quá lớn hoặc WAL cũ đã bị xóa trên primary, **không ép đồng bộ tuần tự kéo dài hàng ngày**, mà dựng lại replica nhanh hơn bằng bản sao vật lý mới nhất từ kho backup (`pgBackRest`/`XtraBackup` restore + áp phần log ngắn cuối) rồi mới nối lại replication; nếu replica vẫn bắt kịp được qua mạng hoặc từ kho archive WAL, bật **nén luồng sao chép (`wal_compression` / `slave_compressed_protocol`)**, giới hạn băng thông đồng bộ để không bóp nghẹt lưu lượng ứng dụng chính, và tạm rút replica này khỏi danh sách nhận đọc cho tới khi lag trở về ngưỡng an toàn."
+        knowledge: "Khi replica tụt quá xa, đồng bộ lại lượng lớn transaction log tiêu tốn cả băng thông mạng lẫn disk read trên primary (hoặc đọc từ archive); biết điểm hòa vốn giữa \"cho replica bắt kịp log\" với \"dựng lại từ backup mới nhất\" và điều tiết băng thông giúp khôi phục dự phòng nhanh mà không làm suy giảm hiệu năng primary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp thêm replica ở khu vực khác để tăng khả dụng, nhưng dữ liệu lưu tại khu vực mới có thể vi phạm quy định lưu trữ của khách hàng; nhóm hạ tầng phải xem xét phạm vi sao chép và kiểm soát vị trí dữ liệu."
+        resolve: "Rà soát ngay yêu cầu tuân thủ chủ quyền dữ liệu (Data Residency, ví dụ dữ liệu công dân EU hoặc dữ liệu tài chính nội địa không được phép rời khỏi quốc gia/khu vực quy định) trước khi tạo replica vật lý (physical streaming replication sao chép toàn bộ 100% dữ liệu của instance): nếu không được phép đưa dữ liệu của một số khách hàng ra khu vực mới, phải tách cụm cơ sở dữ liệu theo từng vùng địa lý (regional shards/instances) ngay từ tầng lưu trữ, hoặc chỉ dùng **logical replication chọn lọc** đồng bộ các bảng/dòng được phép (không chứa dữ liệu bị hạn chế) thay vì nhân bản vật lý toàn cục."
+        knowledge: "Sao chép vật lý (physical replication) tạo bản sao giống hệt từng byte ở cấp độ toàn bộ cluster/instance nên không thể loại trừ một database, một bảng hay một khách hàng cụ thể khỏi replica; khi bị ràng buộc Data Residency theo vùng lãnh thổ, kiến trúc lưu trữ phải cô lập dữ liệu ngay ở cấp độ cụm theo khu vực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bảng giao dịch lớn được thay đổi schema trong lúc các replica vẫn áp dụng log từ bản cũ, dẫn tới chậm sao chép hoặc không tương thích; nhóm kỹ thuật cần kiểm tra tác động của migration lên toàn cụm."
+        resolve: "Kiểm soát tác động của DDL migration lên toàn bộ cụm replication chứ không chỉ nhìn trên primary: trước khi chạy DDL trên bảng lớn, kiểm tra `Seconds_Behind_Source` / replica lag hiện tại, tránh các lệnh viết lại toàn bộ bảng (`ALTER TABLE` đổi kiểu cột, `VACUUM FULL`) tạo ra hàng chục GB replication stream đồng loạt hoặc khóa `AccessExclusiveLock` / `Metadata Lock` truyền sang replica làm kẹt toàn bộ truy vấn đọc trên replica. Với physical replication, ưu tiên các thao tác metadata-only (`ALGORITHM=INSTANT` hoặc thêm cột `NULL`/`DEFAULT` nhanh trên PostgreSQL 11+) kết hợp `lock_timeout` ngắn; với logical replication, đồng bộ thay đổi schema lên subscriber trước khi thực hiện tương thích trên publisher (expand-contract) vì logical replication không tự nhân bản DDL."
+        knowledge: "Trong physical replication, khóa bảng mức cao (`AccessExclusiveLock`) và toàn bộ luồng dữ liệu viết lại do DDL trên primary đều được sao chép nguyên vẹn sang replica, có thể gây xung đột khóa đọc trên replica (recovery conflict) hoặc làm replica tụt hàng giờ; còn với logical replication, thiếu cột tương ứng ở phía nhận sẽ làm dừng hẳn luồng sao chép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng bệnh viện dự phòng bằng replica nhưng không có quy trình xác định replica đã bắt kịp trước khi chuyển vai trò trong đợt bảo trì định kỳ; nhóm DBA cần xây dựng tiêu chí chuyển đổi dựa trên số liệu."
+        resolve: "Xây dựng **checklist định lượng (Pre-switchover Gate)** bắt buộc trước mọi lần chuyển đổi vai trò (planned switchover) bảo trì: (1) xác nhận trạng thái replica khỏe mạnh (`streaming` / `IO & SQL running = Yes`) và độ trễ đồng bộ bằng 0 hoặc dưới ngưỡng mili-giây (`pg_wal_lsn_diff(sent_lsn, replay_lsn) == 0` / `Executed_Gtid_Set` khớp với primary sau khi tạm dừng ghi hoặc drain lưu lượng); (2) xác nhận không còn transaction ghi lớn hoặc migration đang dở dang trên primary và cache trên replica đã được làm ấm cơ bản; (3) thực hiện chuyển đổi có kiểm soát qua công cụ điều phối (Patroni switchover / Orchestrator graceful takeover) và xác minh ghi/đọc thành công trên primary mới trước khi dừng bảo trì primary cũ."
+        knowledge: "Khác với failover khẩn cấp khi primary chết bất ngờ, bảo trì định kỳ là **planned switchover** cho phép tạm ngừng ghi ngắn để bảo đảm replica bắt kịp 100% vị trí log (`LSN`/`GTID`) của primary trước khi đổi vai trò, đạt mức **zero data loss (RPO = 0)** và tránh phân nhánh timeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Công ty logistics có cơ sở dữ liệu primary và nhiều replica tại các kho, mỗi kho bị mất mạng ở thời điểm khác nhau nhưng nhân viên vẫn muốn thao tác; nhóm kiến trúc phải xác định mô hình quyền ghi và xử lý xung đột."
+        resolve: "Không bật cho phép ghi tùy tiện lên các replica địa phương theo mô hình đa chủ (multi-master) khi mạng kho hay đứt nếu thiếu thiết kế giải quyết xung đột nghiệp vụ (sẽ gây hỏng khóa chính trùng lặp, trừ âm tồn kho và gãy replication). Chọn một trong hai hướng rõ ràng: (1) giữ mô hình **single-primary tập trung** cho giao dịch lõi nhạy cảm nhất quán (tồn kho tổng, tài chính) kết hợp đường truyền dự phòng 4G/5G tại kho; (2) với các nghiệp vụ tại kho bắt buộc hoạt động khi mất mạng (offline-first như quét mã vạch nhận/xuất cục bộ), thiết kế cơ sở dữ liệu cục bộ thu thập **hàng đợi sự kiện bất biến (append-only event log kèm `warehouse_id` + UUID)** tại kho, khi có mạng thì đồng bộ sự kiện lên trung tâm qua cơ chế xử lý xung đột tường minh (ví dụ kiểm tra tồn kho bù trừ hoặc đánh dấu cần duyệt) thay vì để DBMS replica tự ghi đè."
+        knowledge: "Định lý CAP chỉ ra rằng khi xảy ra phân vùng mạng (mất kết nối kho với trung tâm), một hệ thống không thể vừa bảo đảm tính nhất quán mạnh toàn cục (Consistency) vừa cho phép ghi ở mọi nơi (Availability); sao chép vật lý chuẩn của CSDL quan hệ không tự xử lý xung đột nghiệp vụ nếu nhiều kho cùng sửa một bản ghi lúc mất mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức dùng công cụ tự động failover nhưng phát hiện các tác vụ định kỳ tiếp tục chạy trên máy vừa bị hạ vai trò, làm xuất hiện thao tác trùng; đội vận hành phải quản lý vai trò tác vụ theo trạng thái cụm."
+        resolve: "Chuyển các tác vụ định kỳ (cron job, báo cáo, batch dọn dẹp, đồng bộ ngoài) ra khỏi việc gắn cứng trên từng host cơ sở dữ liệu, hoặc buộc mọi tác vụ định kỳ phải: (1) kết nối qua **endpoint/proxy hướng về primary hiện hành** chứ không kết nối `localhost`; (2) kiểm tra điều kiện vai trò ngay đầu tác vụ (ví dụ `SELECT NOT pg_is_in_recovery()` trên PostgreSQL hoặc `SELECT @@global.read_only = 0` trên MySQL) để tự động thoát an toàn nếu node hiện tại là replica; (3) gắn cơ chế khóa phân tán (distributed lock / leader election) nếu chạy trên nhiều worker."
+        knowledge: "Sau failover tự động, máy chủ primary cũ sau khi hồi phục sẽ đóng vai trò replica (hoặc bị cô lập), nhưng hệ điều hành và `cron` cục bộ trên máy đó không biết vai trò cụm đã đổi; nếu job cục bộ vẫn chạy hoặc kết nối thẳng `localhost`, nó sẽ đọc dữ liệu cũ, báo lỗi `read-only` hoặc chạy trùng tác vụ với primary mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một cụm cơ sở dữ liệu được yêu cầu hoạt động liên tục trong khi nhà cung cấp mạng bảo trì đường truyền trung tâm dữ liệu; nhóm DBA cần kiểm chứng khả năng chuyển vùng và các phụ thuộc ngoài cơ sở dữ liệu."
+        resolve: "Trước thời điểm nhà mạng bảo trì, kiểm tra toàn bộ **chuỗi phụ thuộc đầu-cuối (end-to-end dependencies)** của việc chuyển sang trung tâm dữ liệu dự phòng chứ không chỉ nhìn riêng node database: (1) xác nhận replica ở DC dự phòng đã bắt kịp log, đủ cấu hình phần cứng (CPU/RAM/IOPS) gánh 100% tải sản xuất và có sẵn bản sao lưu độc lập tại vùng đó; (2) kiểm tra tầng ứng dụng, connection pooler, KMS/Vault giải mã, kho archive log, tường lửa và đặc biệt là **cơ chế định tuyến (DNS TTL thấp / BGP / Global Load Balancer)** xem tất cả các dịch vụ phụ thuộc có thực sự đi cùng sang DC dự phòng mà không gọi vòng lại DC đang bảo trì hay không; (3) thực hiện chuyển vùng chủ động (planned switchover) trước khi bảo trì mạng bắt đầu."
+        knowledge: "Một cụm cơ sở dữ liệu có khả năng chuyển vùng (cross-DC failover) vẫn sẽ tê liệt toàn bộ dịch vụ nếu ứng dụng, KMS cấp khóa giải mã, dịch vụ DNS nội bộ hoặc tường lửa chỉ tồn tại ở DC đang bảo trì mạng; kiểm chứng bản đồ phụ thuộc hạ tầng là bước bắt buộc của mọi kế hoạch chuyển vùng liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Vá lỗi, Nâng cấp phiên bản, Rolling Upgrade và Triển khai tương thích"
+    cases:
+      - index: 0
+        situation: "Đội kỹ thuật chuẩn bị cập nhật bản vá bảo mật cho hệ quản trị đang phục vụ giao dịch 24/7, nhưng các phiên bản driver hiện tại chưa được kiểm thử; cần lập kế hoạch tương thích, phạm vi thử nghiệm và thời điểm triển khai."
+        resolve: "Thực hiện quy trình vá lỗi có kiểm soát cho hệ thống 24/7: (1) đọc kỹ release notes của bản vá bảo mật để xác nhận thay đổi giao thức xác thực, TLS hoặc tham số mặc định có thể ảnh hưởng tới driver hiện tại; (2) dựng môi trường staging có **đúng phiên bản driver/ORM thực tế** của tất cả ứng dụng để chạy kiểm thử kết nối, TLS, transaction và bộ test hồi quy; (3) triển khai theo phương pháp **rolling update** trong cửa sổ thấp tải (vá các replica trước, kiểm chứng hoạt động và đồng bộ ổn định, sau đó mới switchover sang replica đã vá để vá primary cũ) cùng bản backup/snapshot chuẩn bị sẵn trước khi bắt đầu."
+        knowledge: "Ngay cả bản vá nhỏ (minor/security patch) đôi khi thay đổi hành vi mặc định của giao thức xác thực (như `scram-sha-256` vs `md5`, `caching_sha2_password` hoặc vô hiệu hóa TLS cũ), có thể cắt đứt các driver cũ nếu không kiểm thử trước; kết hợp kiểm thử tương thích driver với rolling switchover giảm thời gian gián đoạn xuống còn vài giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp nâng cấp phiên bản lớn của cơ sở dữ liệu để dùng tính năng mới, nhưng một số truy vấn của ứng dụng cũ phụ thuộc cú pháp đã bị loại bỏ; nhóm DBA phải xác định yêu cầu kiểm thử và phương án quay lui."
+        resolve: "Không nâng cấp tại chỗ (in-place upgrade) trực tiếp khi chưa kiểm tra tương thích SQL và phương án quay lui: (1) chạy công cụ kiểm tra trước nâng cấp (pre-upgrade checker của DBMS, rà soát toàn bộ câu lệnh trong `pg_stat_statements`/slow log và mã nguồn ứng dụng trên phiên bản mới ở môi trường staging để bắt và sửa mọi cú pháp/hàm bị loại bỏ hoặc đổi hành vi); (2) chọn phương pháp nâng cấp **Blue-Green / Logical Replication** (dựng cụm phiên bản mới song song nhận đồng bộ dữ liệu từ bản cũ): trước khi chuyển tải (cutover) có thể kiểm thử đọc, và sau cutover vẫn giữ bản cũ đóng băng (hoặc đồng bộ ngược lại tạm thời bằng logical replication nếu hỗ trợ) làm đường quay lui (rollback) trong vài phút nếu phát hiện lỗi nghiêm trọng, thay vì mắc kẹt sau khi in-place upgrade đã đổi định dạng đĩa."
+        knowledge: "Nâng cấp phiên bản lớn (major version upgrade) thường thay đổi định dạng tệp dữ liệu nội bộ, từ khóa SQL dự phòng và hành vi tối ưu hóa, khiến **không thể hạ cấp ngược (downgrade)** trực tiếp trên cùng thư mục dữ liệu; dựng cụm mới song song bằng logical replication là chiến lược an toàn nhất để vừa giảm downtime vừa bảo toàn đường quay lui nhanh chóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong kế hoạch nâng cấp rolling, primary và replica tạm thời chạy các phiên bản khác nhau, nhưng chưa rõ cặp phiên bản nào hỗ trợ replication; nhóm vận hành cần xác định thứ tự nâng cấp và giới hạn tương thích."
+        resolve: "Tra cứu chính xác ma trận tương thích replication chính thức của hệ quản trị trước khi lập kế hoạch: nguyên tắc chung cho bản vá nhỏ (minor upgrade) là tương thích hai chiều nhưng luôn ưu tiên nâng cấp **replica trước, primary sau**; còn với nâng cấp phiên bản lớn (major upgrade), **physical streaming replication của PostgreSQL không hỗ trợ** chạy khác major version (phải dùng `pg_upgrade` hoặc **logical replication** từ bản cũ sang bản mới), trong khi MySQL chỉ cho phép replication một chiều hạn chế từ **primary phiên bản cũ sang replica phiên bản mới hơn 1 bậc** (không cho chiều ngược lại). Lập thứ tự nâng cấp dứt khoát và kiểm chứng trạng thái replication ở từng bước."
+        knowledge: "Mỗi hệ quản trị có giới hạn nghiêm ngặt về tương thích định dạng transaction log (WAL/binlog) giữa các phiên bản trong cùng cụm: cố tình nâng primary lên phiên bản mới trước khi nâng replica hoặc nối ngược từ primary mới sang replica cũ có thể làm gãy hoàn toàn quá trình đồng bộ dữ liệu và mất đường dự phòng trong lúc nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty muốn nâng cấp hệ quản trị trong dịp cuối tháng, đúng thời điểm bộ phận kế toán chạy báo cáo quan trọng; nhóm vận hành cần xây dựng cửa sổ thay đổi và quy tắc dừng triển khai nếu dấu hiệu bất thường xuất hiện."
+        resolve: "Từ chối hoặc dời lịch nâng cấp ra khỏi **vùng đóng băng thay đổi (Change Freeze Window)** cuối tháng của bộ phận kế toán — trừ trường hợp vá lỗ hổng bảo mật cực kỳ khẩn cấp không thể chờ; chọn cửa sổ bảo trì vào thời điểm thấp tải nhất đã được các bên nghiệp vụ ký duyệt. Đối với mọi cửa sổ nâng cấp, quy định rõ **tiêu chí Go/No-Go** trước lúc bấm nút, mốc thời gian tối đa của từng bước, và bộ **ngưỡng kích hoạt quay lui (Rollback Triggers)** định lượng (ví dụ tỷ lệ lỗi > 0.5%, độ trễ vượt X ms, hoặc lag không giảm sau Y phút) để ra quyết định quay lui dứt khoát trước khi hết cửa sổ bảo trì."
+        knowledge: "Thực hiện thay đổi hạ tầng rủi ro cao trùng với chu kỳ nghiệp vụ nhạy cảm nhất (cuối tháng, Flash Sale, chốt sổ) làm nhân đôi thiệt hại nếu có sự cố và không còn thời gian khắc phục; quản trị thay đổi (Change Management) dựa trên Change Freeze và Rollback Criteria định lượng giúp loại bỏ quyết định cảm tính dưới áp lực sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng đặt hàng phát hành ứng dụng trước khi migration cơ sở dữ liệu hoàn tất, khiến một số instance truy vấn cột chưa tồn tại; nhóm kỹ thuật phải thiết kế thứ tự triển khai tương thích khi có hai phiên bản ứng dụng cùng chạy."
+        resolve: "Áp dụng kỷ luật triển khai tương thích ngược **Expand-and-Contract (Parallel Change)** cho mọi thay đổi schema không downtime: (1) **Giai đoạn Expand (DB trước)**: thêm cột/bảng mới dạng `NULL` hoặc có giá trị `DEFAULT`, bổ sung cơ chế đồng bộ/dual-write nếu đổi tên/tách cột — lúc này code ứng dụng cũ vẫn chạy bình thường; (2) **Phát hành ứng dụng mới** (qua rolling/canary deploy khi hai phiên bản code cũ và mới cùng chạy song song nhưng đều tương thích với schema mở rộng); (3) **Giai đoạn Contract (DB sau)**: chỉ xóa cột cũ hoặc siết ràng buộc `NOT NULL` sau khi 100% instance ứng dụng cũ đã ngừng hoạt động. Tích hợp bước kiểm tra migration hoàn tất làm cổng chặn (gate) trước khi rollout ứng dụng mới trong CI/CD."
+        knowledge: "Trong triển khai liên tục (zero-downtime rolling deployment), phiên bản ứng dụng cũ và mới luôn tồn tại song song trên một schema cơ sở dữ liệu duy nhất trong quá trình chuyển đổi; nếu phát hành code mới đọc cột chưa tồn tại trước khi DB chạy migration (hoặc xóa cột cũ quá sớm khi node cũ chưa tắt), hệ thống sẽ phát sinh lỗi `Unknown column` hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ngân hàng muốn đổi kiểu dữ liệu cho cột khóa được dùng ở nhiều bảng lớn, nhưng thao tác trực tiếp có thể giữ khóa quá lâu; đội DBA cần đánh giá cách triển khai thay đổi schema có kiểm soát."
+        resolve: "Tuyệt đối không chạy lệnh `ALTER TABLE ... MODIFY/ALTER COLUMN TYPE` trực tiếp trên bảng ngân hàng lớn (vì sẽ ép viết lại toàn bộ bảng, xây lại khóa ngoại và giữ khóa độc quyền rất lâu làm nghẽn toàn bộ hệ thống). Thực hiện chuyển đổi theo quy trình có kiểm soát bằng **Online Schema Change** (`gh-ost` / `pt-online-schema-change` trên MySQL, hoặc mô hình **Expand-Backfill-Swap** trên PostgreSQL: thêm cột `new_id` kiểu mới -> đồng bộ ghi kép qua trigger/ứng dụng + backfill theo lô nhỏ có kiểm soát tải -> tạo `UNIQUE INDEX CONCURRENTLY` và `NOT VALID` foreign keys rồi `VALIDATE` không chặn ghi -> đổi tên cột nguyên tử trong một transaction rất ngắn kèm `lock_timeout` ngắn ở giờ thấp tải)."
+        knowledge: "Thay đổi kiểu dữ liệu của cột khóa chính hoặc khóa ngoại thường bắt buộc phải viết lại toàn bộ trang dữ liệu và dựng lại mọi chỉ mục cùng kiểm tra lại ràng buộc tham chiếu trên các bảng liên quan, giữ khóa độc quyền hàng chục phút đến hàng giờ; tách thành thêm cột song song, backfill theo lô nhỏ và tráo đổi metadata ở bước cuối giữ cho bảng luôn khả dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Di chuyển dữ liệu (Cutover), Đối soát và Kiểm soát Migration"
+    cases:
+      - index: 0
+        situation: "Hệ thống quản lý khách hàng cần chuyển sang cơ sở dữ liệu mới mà chỉ cho phép ngừng ghi tối đa vài phút, dữ liệu tiếp tục thay đổi trong lúc sao chép; nhóm vận hành phải chọn mốc đồng bộ và tiêu chí cutover."
+        resolve: "Áp dụng chiến lược di chuyển trực tuyến bằng **CDC / Logical Replication**: (1) dựng bản sao ban đầu (initial snapshot) sang DB mới trong khi DB cũ vẫn chạy bình thường, sau đó bật luồng sao chép thay đổi liên tục (logical replication / Debezium CDC) đẩy mọi `INSERT`/`UPDATE`/`DELETE` phát sinh trong lúc sao chép sang DB mới; (2) khi độ trễ đồng bộ (lag) tiến sát 0 và đạt các tiêu chí đối soát trước cutover, thực hiện **cửa sổ chuyển đổi (Cutover)** trong vài phút: tạm chuyển DB cũ sang `read-only` (ngừng ghi), đợi DB mới áp dụng nốt vài giây dữ liệu cuối (`LSN`/`offset` khớp 100%), chạy kiểm tra đối soát nhanh, rồi chuyển hướng ứng dụng sang ghi trên DB mới (và giữ luồng đồng bộ ngược tạm thời nếu cần đường quay lui)."
+        knowledge: "Nếu chỉ dùng dump/restore một lần, lượng dữ liệu thay đổi trong suốt nhiều giờ sao chép sẽ bị mất hoặc buộc phải đóng băng hệ thống suốt quá trình copy; tách biệt pha **Bulk Copy + CDC catch-up** (chạy nền không downtime) khỏi pha **Cutover** (chỉ dừng ghi vài chục giây đến vài phút lúc lag bằng 0) giúp đạt downtime tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong một đợt chuyển dữ liệu sang phiên bản mới, tổng số bản ghi khớp nhưng tổng doanh thu giữa hệ thống cũ và mới khác nhau; nhóm DBA phải xác định các bước đối chiếu nghiệp vụ trước khi công bố thành công."
+        resolve: "Không bao giờ nghiệm thu cutover chỉ bằng tiêu chí `COUNT(*)` bằng nhau; thực hiện bộ **đối soát đa tầng (Multi-level Data Reconciliation)** trước khi công bố thành công: (1) đối chiếu các phép tổng hợp định lượng trọng yếu (`SUM(amount)`, `MIN`, `MAX`, tổng theo từng ngày/chi nhánh/trạng thái, `COUNT(DISTINCT customer_id)`); (2) kiểm tra tỷ lệ `NULL`, làm tròn kiểu dữ liệu số (`DECIMAL` vs `FLOAT`), ký tự tiếng Việt/encoding (`utf8mb4`) và dịch chuyển múi giờ timestamp; (3) thực hiện so sánh checksum từng khối dòng (ví dụ `pt-table-checksum` hoặc băm từng phân vùng ngày) để khoanh vùng đúng nhóm bản ghi bị lệch giá trị và sửa sạch trước khi vận hành chính thức."
+        knowledge: "Tổng số dòng khớp nhau hoàn toàn không bảo đảm dữ liệu đã đúng, vì các lỗi như cắt cụt số thập phân, tràn kiểu số nguyên, mất bản ghi cập nhật sau `INSERT` (thiếu sự kiện `UPDATE` trong CDC), lệch múi giờ ngày chốt hay lỗi bộ ký tự đều giữ nguyên số lượng dòng nhưng làm sai lệch giá trị doanh thu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng mới thêm một truy vấn được dùng thường xuyên sau khi nâng cấp, làm CPU hệ thống cơ sở dữ liệu tăng gấp đôi dù migration không lỗi; nhóm vận hành cần xây dựng baseline và theo dõi hiệu năng sau phát hành."
+        resolve: "Thiết lập quy trình **Post-Release Performance Monitoring** so sánh trực tiếp trước và sau mỗi đợt phát hành bằng `pg_stat_statements` / `performance_schema`: sắp xếp top truy vấn theo tổng thời gian CPU (`total_exec_time` = `calls × mean_exec_time`) và phát hiện ngay truy vấn mới xuất hiện hoặc truy vấn tăng vọt số lần gọi (`N+1 query` hoặc thiếu index). Phối hợp với nhóm phát triển để xử lý nhanh (bổ sung index trực tuyến `CONCURRENTLY` hoặc vá câu SQL/cache trên tầng ứng dụng, hoặc rollback phiên bản ứng dụng nếu tải vượt ngưỡng chịu đựng) và giữ dashboard so sánh baseline trong 24–72 giờ sau phát hành."
+        knowledge: "Một migration chạy sạch về cú pháp không đồng nghĩa với an toàn hiệu năng: chỉ một câu truy vấn mới thiếu index hoặc bị gọi lặp theo vòng lặp (`N+1`) trên một endpoint lưu lượng cao có thể chiếm tới 50–70% tổng CPU toàn cụm ngay sau release."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm triển khai tự động gặp lỗi giữa chừng khi tạo chỉ mục trên bảng lớn, để lại trạng thái khác nhau giữa các môi trường; cần xác định cách nhận diện migration dở dang và quản lý chạy lại an toàn."
+        resolve: "Kiểm tra ngay trạng thái thực tế trong metadata DB (như `pg_index.indisvalid = false` đối với `CREATE INDEX CONCURRENTLY` bị hủy giữa chừng trên PostgreSQL — chỉ mục `INVALID` này không được dùng cho truy vấn đọc nhưng vẫn làm chậm mọi lệnh ghi và chặn tạo lại cùng tên, nên cần `DROP INDEX CONCURRENTLY` rồi tạo lại; hoặc kiểm tra bảng lịch sử `flyway_schema_history`/`liquibase` đang ở trạng thái failed/locked). Thiết kế các script migration theo nguyên tắc **idempotent** (`IF NOT EXISTS` / `IF EXISTS`), mỗi bước DDL nặng tách thành một migration độc lập có kiểm tra điều kiện tiên quyết trước khi chạy lại, và đồng bộ lại trạng thái giữa các môi trường."
+        knowledge: "Các thao tác DDL không nằm trong một transaction đơn (như `CREATE INDEX CONCURRENTLY` của PostgreSQL hoặc DDL của MySQL vốn tự động commit ngầm) không thể tự động rollback nguyên vẹn khi lỗi giữa chừng, dễ để lại chỉ mục hỏng (`INVALID`) hoặc bảng tạm mồ côi làm kẹt toàn bộ lần chạy pipeline tự động tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống giao dịch dùng cơ chế active-passive, một cuộc diễn tập khôi phục cho thấy DNS cập nhật chậm khiến một số dịch vụ vẫn kết nối trung tâm dữ liệu cũ; nhóm hạ tầng phải kiểm tra phụ thuộc định tuyến và thời gian chuyển đổi thực."
+        resolve: "Đo kiểm chính xác thời gian chuyển đổi đầu-cuối (end-to-end RTO) từ lúc kích hoạt chuyển DC đến khi **100% các dịch vụ ứng dụng ghi thành công vào DC mới**, tìm ra điểm nghẽn DNS caching: (1) hạ `DNS TTL` của bản ghi endpoint DB xuống mức rất thấp (ví dụ 5–15 giây) và tắt/giảm cache DNS ở tầng ứng dụng (đặc biệt thiết lập `networkaddress.cache.ttl=5` trên JVM vốn mặc định cache vô hạn hoặc rất lâu tùy SecurityManager); (2) bật đóng kết nối hỏng khi đổi vai trò kết hợp kiểm tra sức khỏe và chuyển hướng ở tầng Global Load Balancer/VIP hoặc Proxy thay vì chỉ dựa vào DNS thuần; (3) cô lập (fence) DC cũ ngay khi chuyển đổi để dịch vụ chậm cập nhật DNS nhận lỗi ngay và ép kết nối lại thay vì ghi nhầm vào DC cũ."
+        knowledge: "Thời gian chuyển đổi thực tế của một kiến trúc active-passive bị chi phối bởi mắt xích chậm nhất trong đường dẫn từ client tới DB: DNS TTL cao, JVM DNS cache và connection pool giữ TCP socket cũ có thể kéo dài thời gian gián đoạn thực tế lên hàng chục phút dù cơ sở dữ liệu dự phòng đã sẵn sàng trong vài giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Chẩn đoán sự cố: Timeout, Nghẽn khóa, Hết đĩa và Runbook ứng cứu"
+    cases:
+      - index: 0
+        situation: "Ứng dụng ngân hàng bất ngờ trả lỗi timeout sau khi bản cập nhật ứng dụng phát hành, trong khi máy chủ cơ sở dữ liệu không ghi nhận truy vấn chậm; đội ứng cứu cần phân biệt lỗi mạng, connection pool và thời gian chờ truy vấn."
+        resolve: "Khoanh vùng lỗi theo 3 chặng thời gian đo ở phía ứng dụng và mạng: (1) **Connection Acquire Timeout** (chờ lấy kết nối từ pool trong ứng dụng quá lâu, chứng tỏ pool cạn do bản cập nhật rò rỉ kết nối chưa đóng hoặc tăng kích thước transaction giữ kết nối dù bản thân từng câu SQL chạy nhanh); (2) **Network/Socket Connect Timeout** (lỗi tường lửa, sai port/TLS handshake, rớt gói mạng giữa pod ứng dụng mới và DB khiến gói tin không tới được DB); (3) **Socket Read Timeout** (câu lệnh đang chạy hoặc chờ khóa trên DB nhưng bị ngắt từ phía client trước ngưỡng `slow_query_log`, hoặc bản cập nhật mở transaction rồi giữ kết nối lâu để xử lý logic/gọi API ngoài). Đối chiếu đồng thời số kết nối đang mở và trạng thái `idle in transaction` trên DB để xác định đúng điểm nghẽn."
+        knowledge: "Không thấy truy vấn chậm trong log DB khi ứng dụng báo timeout thường do 3 nguyên nhân ngoài tốc độ SQL: cạn kiệt connection pool phía client (chờ mượn kết nối), nghẽn mạng/TLS trước khi tới DB, hoặc ngưỡng timeout của client nhỏ hơn ngưỡng ghi `slow_query_log` của DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ đặt hàng bị nghẽn gần như hoàn toàn trong giờ cao điểm, dashboard chỉ hiển thị CPU cao mà không có số liệu khóa hoặc truy vấn; nhóm vận hành phải xác định bộ bằng chứng cần thu thập để phân tích nguyên nhân."
+        resolve: "Thu thập ngay bộ bằng chứng hệ thống theo thứ tự tác động nhẹ nhất trước khi khởi động lại máy: (1) chụp trạng thái các phiên đang hoạt động (`pg_stat_activity` / `SHOW FULL PROCESSLIST`) để thấy truy vấn nào đang chạy nhiều nhất, trạng thái chờ khóa (`wait_event`, `blocking_pids` / `innodb_lock_waits`); (2) lấy danh sách top truy vấn tiêu tốn CPU/thời gian tích lũy (`pg_stat_statements` / `performance_schema.events_statements_summary_by_digest`); (3) thu thập số liệu OS (`top -H`, `vmstat`, `iostat -xz`) để xác định CPU cao do user space tính toán SQL, do kernel I/O wait, hay do tranh chấp spinlock/context switch; (4) lưu lại bằng chứng này rồi mới áp dụng biện pháp giảm tải tức thời (hủy truy vấn bão hòa, chặn endpoint lỗi) và bổ sung lâu dài exporter thu thập wait events + top SQL lên dashboard."
+        knowledge: "Dashboard chỉ có mỗi biểu đồ CPU tổng khiến người trực mù thông tin trước sự cố đặt hàng giờ cao điểm; bộ ba bằng chứng **Active Sessions (ai đang chạy/chờ ai) + Top Query Digest (truy vấn nào tốn tài nguyên nhất) + OS I/O/CPU breakdown** giúp truy tìm chính xác nguyên nhân gốc trong vài phút thay vì khởi động lại mù làm mất sạch dấu vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội trực đêm phát hiện cơ sở dữ liệu ngừng ghi vì hết dung lượng ổ đĩa, nhưng một số log được giữ để phục hồi và không thể xóa tùy tiện; cần đánh giá thứ tự xử lý khẩn cấp, tính an toàn dữ liệu và khả năng mở rộng dung lượng."
+        resolve: "Thực hiện quy trình ứng cứu hết đĩa theo thứ tự an toàn tuyệt đối (nghiêm cấm `rm` xóa tay tệp dữ liệu bảng hay tệp WAL/binlog đang dùng): (1) giải phóng nhanh không gian từ các thành phần không ảnh hưởng toàn vẹn DB nằm cùng phân vùng — xóa log lỗi hệ thống/query log cũ đã xoay vòng, dọn file backup cục bộ cũ đã có bản sao an toàn ở kho ngoài, hoặc xóa file tạm mồ côi nếu DB đã dừng; (2) ưu tiên **mở rộng dung lượng phân vùng đĩa trực tuyến** (AWS EBS/LVM resize + `resize2fs`/`xfs_growfs`) để DB hoạt động lại ngay trong vài phút mà không xóa bất kỳ dữ liệu phục hồi nào; (3) sau khi DB ổn định, xử lý nguyên nhân gốc (dọn replication slot chết, cấu hình log rotation, purge binlog hợp lệ sau khi kiểm tra replica/backup, tách ổ log/backup riêng và đặt cảnh báo sớm ở mức 75%–85%)."
+        knowledge: "Xóa trực tiếp tệp WAL/redo/binlog bằng lệnh hệ điều hành lúc đầy đĩa sẽ phá vỡ tính nhất quán cấu trúc log nội bộ, khiến cơ sở dữ liệu không thể khởi động lại hoặc gãy hoàn toàn khả năng phục hồi PITR và replication; mở rộng dung lượng ổ đĩa trực tuyến hoặc dọn các tệp phụ an toàn là giải pháp bảo toàn dữ liệu cao nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống nhận nhiều lỗi kết nối sau khi nhà cung cấp cloud đổi địa chỉ mạng của primary, trong khi các dịch vụ vẫn dùng thông tin cấu hình cũ; nhóm vận hành phải đánh giá cơ chế khám phá endpoint và quy trình phục hồi kết nối."
+        resolve: "Loại bỏ hoàn toàn việc cấu hình cứng địa chỉ IP của máy chủ primary trong các ứng dụng và script: bắt buộc mọi dịch vụ kết nối qua **tên miền dịch vụ ổn định (managed cluster endpoint / CNAME DNS TTL ngắn hoặc Service Discovery/Proxy như HAProxy/ProxySQL)** tự động trỏ về primary hiện hành khi cloud thay đổi IP; trên các dịch vụ đang lỗi, làm mới DNS cache (kiểm tra JVM DNS TTL và cấu hình pool) và khởi động lại/reload pool kết nối nếu ứng dụng giữ socket cũ treo, đồng thời tích hợp cơ chế backoff retry kèm đóng kết nối hỏng khi nhận lỗi mạng."
+        knowledge: "Trên hạ tầng cloud (RDS/Cloud SQL/VM tự động thay thế), địa chỉ IP vật lý của instance có thể thay đổi bất cứ lúc nào khi bảo trì, thay thế phần cứng hoặc failover; kết nối trực tiếp bằng IP hoặc giữ cache DNS vô hạn khiến ứng dụng mất khả năng tự động tìm lại điểm ghi mới sau chuyển đổi hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong một đợt sự cố, nhân viên vận hành vô tình khởi động lại primary khi chưa xác nhận tình trạng replica, khiến thời gian gián đoạn kéo dài; cần xây dựng runbook xử lý theo bằng chứng và giới hạn hành động nguy hiểm."
+        resolve: "Xây dựng **Incident Runbook chuẩn hóa dựa trên bằng chứng** với các cổng kiểm tra bắt buộc (checklists) trước mọi hành động phá hủy trạng thái (`restart`, `failover`, `terminate`): trước khi restart primary, bắt buộc phải kiểm tra trạng thái sống/lag của replica (`replication lag`, `LSN/GTID`), số lượng transaction dài đang mở (vì restart sẽ kích hoạt **crash recovery / rollback khổng lồ** làm DB treo lâu hơn nhiều phút/giờ) và thu thập ảnh chụp `pg_stat_activity`/`INNODB STATUS`; đồng thời thiết lập phân quyền và xác nhận hai người (peer confirmation) cho các nút lệnh nguy hiểm trên production để ngăn phản xạ khởi động lại vội vàng."
+        knowledge: "Khởi động lại primary một cách vội vàng trong lúc đang có transaction cập nhật lớn hoặc lưu lượng cao không những xóa sạch bộ nhớ cache (gây cold cache sau đó) mà còn buộc DB chạy quá trình **crash recovery** phát lại WAL và hoàn tác transaction dở dang mất hàng chục phút, làm sự cố nhỏ biến thành gián đoạn kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Tương quan cảnh báo, Cô lập tải, Retry trùng lặp và Truy vết sự cố"
+    cases:
+      - index: 0
+        situation: "Đội ứng cứu nhận ba cảnh báo CPU, replica lag và lỗi truy vấn cùng lúc, nhưng nguyên nhân thực tế chỉ là một truy vấn báo cáo mới; nhóm SRE cần thiết kế liên hệ tín hiệu để ưu tiên đúng nguyên nhân."
+        resolve: "Thiết lập mô hình **phân tầng và tương quan cảnh báo (Alert Correlation & Symptom-vs-Cause Grouping)**: phân biệt rõ đâu là **nguyên nhân gốc / tín hiệu gốc** (truy vấn mới tốn tài nguyên đột biến xuất hiện trong top query digest hoặc liên kết mốc thời gian triển khai gần nhất) và đâu là **triệu chứng hệ quả** (CPU bão hòa -> replica lag tăng -> query timeout); gom các cảnh báo liên quan của cùng cụm DB vào một sự cố tổng hợp kèm đường dẫn trực tiếp tới bảng top truy vấn đang chạy (`active queries`) và sự kiện deploy gần nhất trong runbook để người trực nhìn thấy ngay thủ phạm chỉ trong 1–2 phút đầu."
+        knowledge: "Trong hệ thống cơ sở dữ liệu liên kết chặt chẽ, một nguyên nhân gốc đơn lẻ (như một truy vấn báo cáo quét toàn bảng) thường kích hoạt đồng loạt nhiều cảnh báo dây chuyền ở các tầng khác nhau; thiếu phân cấp nhân–quả khiến đội ứng cứu xử lý triệu chứng (như tăng pool hay khởi động lại replica) thay vì chặn đúng câu truy vấn gây tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cơ sở dữ liệu bị quá tải sau khi khách hàng chạy tác vụ nhập dữ liệu không thông báo, trong khi hợp đồng yêu cầu hệ thống hoạt động cho các khách hàng khác; đội DBA cần xác định khả năng giới hạn tải từng nhóm công việc."
+        resolve: "Tách biệt và giới hạn tài nguyên cho từng nhóm công việc (workload isolation): (1) chuyển các tác vụ nhập liệu hàng loạt (bulk import) đi qua một đường ống bất đồng bộ có **điều tiết tốc độ (rate throttling / chunked batches có khoảng nghỉ)** thay vì cho phép nạp trực tiếp không giới hạn vào giờ cao điểm; (2) gán tài khoản kết nối riêng cho nhóm bulk import với giới hạn số kết nối đồng thời (`CONNECTION LIMIT`), giới hạn I/O/CPU ở tầng OS/cgroups hoặc tính năng Resource Groups (MySQL 8.0), và chạy quy trình kiểm tra độ trễ/lag trước khi cho chạy lô tiếp theo để bảo đảm SLA cho các khách hàng còn lại."
+        knowledge: "Khi hệ thống đa khách hàng dùng chung một cơ sở dữ liệu mà không có hàng rào giới hạn tài nguyên (resource governance) cho tác vụ bulk import, tiến trình nhập liệu sẽ chiếm hết băng thông ghi đĩa, đẩy checkpoint liên tục và làm nghẽn toàn bộ giao dịch đọc/ghi của các khách hàng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau một sự cố failover, nhóm phát triển phát hiện vài yêu cầu thanh toán được xử lý hai lần do ứng dụng tự động retry; nhóm DBA và ứng dụng cần phân biệt tính bền vững của dữ liệu với tính duy nhất của thao tác nghiệp vụ."
+        resolve: "Phối hợp chặt chẽ hai lớp để đảm bảo giao dịch thực sự **exactly-once ở mức nghiệp vụ**: ở tầng DB và ứng dụng, mọi yêu cầu thanh toán phải mang theo một **Idempotency Key** duy nhất do phía khởi tạo sinh ra trước khi gọi, được bảo vệ bằng ràng buộc **`UNIQUE` constraint** (hoặc `INSERT ... ON CONFLICT DO NOTHING` / `ON DUPLICATE KEY`) ngay bên trong cùng ACID transaction với bước ghi nhận giao dịch/trừ tiền; hoàn trả lại số tiền bị trừ đúp từ sự cố cũ dựa trên log đối soát cổng thanh toán và tuyệt đối không cho phép retry thanh toán mà không có khóa idempotency."
+        knowledge: "Tính bền vững (Durability) của transaction trong DB chỉ bảo đảm một giao dịch đã `COMMIT` không bị mất sau failover, nhưng **không tự ngăn chặn một giao dịch thứ hai mang nội dung giống hệt được gửi lại từ ứng dụng** sau lỗi đứt kết nối lúc chuyển vai trò; chỉ có Idempotency Key gắn ràng buộc `UNIQUE` ở tầng DB mới biến mọi thao tác retry trở nên an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ngân hàng cần lập báo cáo sự cố mất dữ liệu, nhưng nhật ký hệ thống, mốc thời gian backup và log triển khai thuộc nhiều nhóm khác nhau; đội vận hành phải xác định chuỗi sự kiện và bằng chứng đủ để đối soát."
+        resolve: "Thực hiện chuẩn hóa **đồng bộ thời gian và truy vết liên hệ thống**: (1) bắt buộc mọi máy chủ DB, ứng dụng, hệ thống backup và CI/CD triển khai phải đồng bộ thời gian NTP cùng một nguồn chuẩn (lưu theo UTC) để ghép nối được dòng thời gian sự cố chính xác từng giây; (2) thu thập tập bằng chứng từ ba nguồn — log giao dịch/audit của DB & thời điểm hỏng dữ liệu, catalog mốc thời gian (`backup_start`/`stop`, chuỗi `LSN`/`GTID` của archive WAL/binlog), và lịch sử deploy/thay đổi cấu hình — đưa vào một **bảng dòng thời gian hợp nhất (unified incident timeline)** nhằm xác định chính xác khoảng thời gian mất dữ liệu (`data loss window`) phục vụ đối soát với các hệ thống đối tác."
+        knowledge: "Điều tra sự cố mất dữ liệu thất bại khi đồng hồ các hệ thống bị lệch múi giờ hoặc không có mã định danh chung (correlation ID / LSN / timestamp UTC chuẩn) để khớp nối giữa lúc một bản phát hành chạy, lúc tác vụ backup kết thúc và lúc dữ liệu biến mất khỏi cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Dự báo sức chứa, Tối ưu chi phí, Lịch bảo trì và Bàn giao ca trực"
+    cases:
+      - index: 0
+        situation: "Một cụm cơ sở dữ liệu liên tục cảnh báo dung lượng tăng nhưng không ai rõ tốc độ phát sinh dữ liệu theo tính năng; nhóm hạ tầng cần thiết kế dự báo sức chứa từ tăng trưởng dữ liệu, chỉ mục, log và mức sử dụng dự phòng."
+        resolve: "Xây dựng báo cáo theo dõi tăng trưởng dung lượng chi tiết hàng tuần phân tách theo từng thành phần: kích thước dữ liệu bảng theo từng nhóm tính năng/schema (`pg_relation_size`), kích thước tất cả các chỉ mục (`pg_indexes_size`), tỷ lệ phình bảng (bloat), lượng WAL/binlog sinh ra mỗi ngày, và dung lượng cần chừa cho backup/tệp tạm/sắp xếp (giữ tối thiểu 25–30% dung lượng trống dự phòng cho compaction, tạo index và tăng trưởng đột biến). Từ đường xu hướng 3–6 tháng kết hợp kế hoạch ra mắt tính năng mới từ nhóm sản phẩm để dự báo chính xác thời điểm cần mở rộng đĩa hoặc áp dụng chính sách lưu trữ/archiving dữ liệu cũ."
+        knowledge: "Dung lượng chiếm dụng thực tế trên đĩa của một tính năng mới không chỉ bằng kích thước dòng dữ liệu thô, mà cộng thêm kích thước nhiều chỉ mục (thường chiếm 30–100% kích thước bảng), độ phình MVCC, transaction log và bản sao trên các replica/backup; thiếu phân rã theo bảng và thành phần khiến việc dự báo đĩa luôn bị động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành thấy tổng chi phí cơ sở dữ liệu tăng dù số giao dịch không đổi, do replica mới, ổ lưu trữ và các bản backup dài hạn; cần phân tích chi phí theo tài nguyên và ràng buộc khả dụng thực tế."
+        resolve: "Thực hiện **kiểm toán tối ưu chi phí (Database FinOps)** đối chiếu từng khoản mục chi phí với nhu cầu HA/SLA thật sự: (1) rà soát các read replica thừa hoặc cấp cấu hình quá cao so với tải đọc thực tế (gộp/thu gọn hoặc dùng auto-scaling cho replica phân tích); (2) tách dữ liệu lịch sử ít truy cập khỏi ổ đĩa SSD/IOPS đắt tiền sang lưu trữ lạnh (archiving/Object Storage) để giảm kích thước DB chính lẫn kích thước mọi replica; (3) tối ưu chính sách giữ bản sao backup — giảm số bản full backup dư thừa giữ dài ngày bằng chuỗi incremental + lifecycle chuyển các bản lưu trữ tuân thủ dài hạn sang tầng lưu trữ rẻ (Glacier/Cold Storage) mà vẫn giữ đủ bản gần đây cho RTO nhanh."
+        knowledge: "Mỗi GB dữ liệu thô không được dọn dẹp trên DB chính bị nhân bản chi phí lên nhiều lần qua tất cả các replica, snapshot IOPS cao và hàng chục bản sao lưu lưu giữ dài ngày; quản trị chi phí hiệu quả dựa trên phân tầng dữ liệu nóng/lạnh và khớp đúng tài nguyên replica với SLA khả dụng thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp có lịch bảo trì tự động cập nhật hệ quản trị trùng với thời điểm chốt sổ cuối tháng, nhưng không có lịch thay đổi được chia sẻ; nhóm DBA phải thiết lập quy trình phối hợp thay đổi và quyền hoãn bảo trì."
+        resolve: "Tắt cơ chế tự động cập nhật/khởi động lại ngoài kiểm soát trên môi trường production (hoặc đặt cửa sổ bảo trì cloud vào khung giờ an toàn cố định có sự đồng thuận chung); thiết lập **lịch thay đổi dùng chung (Shared Change Calendar)** tích hợp giữa đội hạ tầng/DBA và lịch sự kiện kinh doanh (chốt sổ kế toán, chiến dịch marketing lớn) kèm quy tắc **đóng băng thay đổi tự động (automated blackout windows)** và quyền phủ quyết/hoãn bảo trì rõ ràng cho chủ sở hữu dịch vụ trước khi bất kỳ bản cập nhật nào được phép chạy."
+        knowledge: "Các cửa sổ bảo trì tự động (như auto minor-version upgrade của cloud hoặc OS unattended-upgrades) khi không được đồng bộ với lịch nghiệp vụ sẽ gây gián đoạn kết nối và reset cache vào đúng thời điểm quan trọng nhất; phối hợp lịch bảo trì minh bạch và blackout windows là yêu cầu cốt lõi của vận hành tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống vận hành nhiều cơ sở dữ liệu do các nhóm sản phẩm khác nhau sở hữu, khi cảnh báo lỗi không ai biết dịch vụ nào chịu ảnh hưởng hoặc ai có quyền xử lý; cần xây dựng danh mục tài sản và thông tin phụ thuộc có thể cập nhật."
+        resolve: "Xây dựng **Danh mục tài sản dữ liệu và Bản đồ phụ thuộc (Service & Database Catalog / CMDB)** lưu dưới dạng mã (Git-backed catalog hoặc Backstage/Service Registry) gắn liền với quy trình cấp phát IaC: mỗi cụm/schema DB bắt buộc phải có metadata rõ ràng gồm nhóm sở hữu (owner team), kênh liên lạc/lịch trực on-call, danh sách các dịch vụ đọc/ghi phụ thuộc, mức độ quan trọng (Tier-0/1/2) và đường dẫn tới Runbook riêng; gắn trực tiếp các nhãn metadata này vào hệ thống cảnh báo để mỗi tin nhắn lỗi tự động định tuyến đúng người có thẩm quyền kèm danh sách dịch vụ bị ảnh hưởng."
+        knowledge: "Khi số lượng cơ sở dữ liệu tăng lên theo mô hình nhiều nhóm sản phẩm, khoảng trống thông tin sở hữu (ownership gap) kéo dài thời gian xử lý sự cố (MTTR) vì người trực không biết tác động chéo của lệnh chặn truy vấn hay khởi động lại lên các dịch vụ khác; chỉ có catalog gắn tự động với pipeline IaC mới không bị lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội trực thay ca không bàn giao được rằng replica đang trễ hơn bình thường từ hôm trước, khiến người nhận ca cho phép failover không an toàn; nhóm vận hành cần chuẩn hóa thông tin tình trạng và các vấn đề chưa xử lý."
+        resolve: "Chuẩn hóa **mẫu bàn giao ca trực (Structured Shift Handover)** bắt buộc kết hợp kiểm tra trực tiếp trên dashboard trạng thái cụm trước khi nhận ca: bản bàn giao phải ghi rõ trạng thái sức khỏe từng cụm (đặc biệt mọi dấu hiệu suy giảm đang tồn tại như `replica lag`, `disk usage` tăng, `long transaction`, các thay đổi đang dở dang và các cảnh báo đã tạm hoãn `silenced`), kèm bước kiểm tra **Pre-failover Health Gate** buộc người nhận ca tự xác minh trực tiếp chỉ số `LSN`/`GTID` lag bằng công cụ thay vì chỉ dựa vào trí nhớ hay tin nhắn miệng."
+        knowledge: "Phần lớn các sự cố thảm họa thứ cấp xảy ra ngay ở ranh giới chuyển ca trực khi ngữ cảnh về trạng thái bất thường (degraded state) bị thất lạc; kết hợp biên bản bàn giao cấu trúc hóa với cổng kiểm tra số liệu tự động trước các thao tác rủi ro cao giúp ngăn chặn quyết định failover sai lầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Diễn tập DR, SLO/Error Budget, Hậu kiểm và Chuẩn tuân thủ"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp chạy diễn tập khôi phục thảm họa theo lịch, nhưng chỉ đo thời gian bật máy dự phòng mà chưa xác minh ứng dụng đọc ghi đúng dữ liệu; nhóm DBA cần xác định tiêu chí hoàn thành kịch bản DR."
+        resolve: "Nâng cấp tiêu chí nghiệm thu của mọi buổi diễn tập DR từ mức hạ tầng lên mức **toàn vẹn nghiệp vụ đầu-cuối (End-to-End DR Acceptance Criteria)**: kịch bản DR chỉ được tính là hoàn thành (PASS) khi hoàn tất cả 5 bước trong giới hạn RTO/RPO: (1) dựng/chuyển sang cụm dự phòng và đóng băng/fencing đúng chiều vùng cũ; (2) xác nhận cấu hình, TLS, quyền truy cập và mạng thông suốt từ tầng ứng dụng; (3) thực thi kiểm tra toàn vẹn dữ liệu (đối chiếu checksum, mốc thời gian dữ liệu mới nhất khớp RPO); (4) chạy kiểm thử chức năng **đọc và ghi thật (smoke transactions)** của các luồng nghiệp vụ trọng yếu và kiểm tra replication/backup tiếp tục hoạt động trên môi trường mới; (5) xác nhận khả năng chuyển ngược (failback) an toàn nếu diễn tập trên môi trường mô phỏng tách biệt."
+        knowledge: "Một máy chủ cơ sở dữ liệu bật lên được ở vùng dự phòng vẫn có thể hoàn toàn vô dụng đối với người dùng nếu sai chuỗi kết nối TLS, thiếu quyền KMS giải mã, thiếu đồng bộ dữ liệu cuối cùng hoặc ứng dụng không ghi được do node vẫn ở chế độ `read-only`; kiểm chứng đọc/ghi ở tầng ứng dụng mới đo đúng thời gian phục hồi dịch vụ thật (RTO)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhà cung cấp dịch vụ muốn công bố SLO cho khả năng truy vấn cơ sở dữ liệu, nhưng đo chỉ số uptime của tiến trình không phản ánh lỗi giao dịch thực tế; nhóm SRE phải chọn chỉ số và cách tính error budget."
+        resolve: "Xây dựng **SLI (Service Level Indicator)** phản ánh đúng trải nghiệm giao dịch thực tế thay vì chỉ đo process uptime: đo hai chỉ số chính từ góc nhìn tầng ứng dụng/proxy kết nối vào DB gồm **Availability SLI** (tỷ lệ số truy vấn/giao dịch hợp lệ thành công trên tổng số truy vấn hợp lệ, loại trừ lỗi cú pháp do client hoặc lỗi nghiệp vụ hợp lệ) và **Latency SLI** (tỷ lệ truy vấn đạt độ trễ dưới ngưỡng SLA, ví dụ 99.9% dưới 200 ms). Từ mục tiêu SLO (như 99.95% theo cửa sổ 30 ngày), tính ra **Error Budget** (quỹ lỗi 0.05%) để làm thước đo khách quan: khi quỹ lỗi còn dư thì cho phép chạy migration/nâng cấp tính năng, còn khi quỹ lỗi cạn thì đóng băng thay đổi để tập trung ổn định hiệu năng và sửa lỗi."
+        knowledge: "Một tiến trình cơ sở dữ liệu vẫn `UP` 100% trong hệ điều hành nhưng nếu đang kẹt khóa hàng loạt, hết slot kết nối hoặc mất 15 giây cho mỗi truy vấn thì dịch vụ đối với người dùng đã chết; đo SLI dựa trên tỷ lệ thành công và độ trễ của từng yêu cầu thực tế kết nối chặt chất lượng vận hành DB với mục tiêu kinh doanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau một sự cố mất kết nối kéo dài, nhóm vận hành sửa cấu hình ngay nhưng không ghi lại tác nhân, quyết định và bước kiểm chứng; doanh nghiệp cần xây dựng quy trình hậu kiểm đủ để ngăn lỗi lặp lại."
+        resolve: "Thiết lập quy trình **Blameless Postmortem (Hậu kiểm không đổ lỗi)** bắt buộc sau mọi sự cố vượt ngưỡng SLA: lập tài liệu tổng kết trong vòng 24–48 giờ gồm đầy đủ dòng thời gian thực tế, tác nhân kích hoạt và nguyên nhân gốc (phân tích 5-Whys), các quyết định can thiệp nóng đã thực hiện (kèm bước đồng bộ lại vào mã IaC nếu sửa tay), bước kiểm chứng hệ thống đã hồi phục hoàn toàn, và danh sách **hành động khắc phục cụ thể có người chịu trách nhiệm cùng hạn chót (Action Items)** (như thêm cảnh báo sớm, bổ sung kiểm thử tự động trong CI hoặc cập nhật Runbook) được theo dõi cho tới khi đóng hoàn toàn."
+        knowledge: "Chữa cháy nhanh tại thời điểm sự cố mà không thực hiện hậu kiểm biến sự cố cũ thành quả bom hẹn giờ lặp lại vào lần bảo trì hoặc đỉnh tải tiếp theo; văn hóa blameless postmortem tập trung vào sửa lỗ hổng quy trình, cấu hình và khả năng quan sát của hệ thống thay vì quy trách nhiệm cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà bán lẻ thử nghiệm nâng cấp trên môi trường staging có dữ liệu nhỏ và ít kết nối, sau đó production gặp deadlock hàng loạt; nhóm kỹ thuật cần thiết kế môi trường thử nghiệm và tải đại diện cho điều kiện thực."
+        resolve: "Nâng cấp môi trường thử nghiệm tiền sản xuất (pre-production/performance staging) để phản ánh đúng các điều kiện gây tranh chấp của production: sử dụng tập dữ liệu đã **ẩn danh hóa nhưng giữ nguyên quy mô, phân bố độ lệch giá trị (data skew) và cấu trúc index** tương đương thực tế, đồng thời thực hiện **kiểm thử tải đồng thời đa luồng (concurrent load / traffic replay)** mô phỏng đúng các giao dịch cạnh tranh cùng lúc (như đặt hàng + cập nhật tồn kho song song với migration/báo cáo) thay vì chỉ chạy test đơn luồng tuần tự. Chỉ duyệt nâng cấp lên production sau khi quan sát bảng wait events, lock waits và kế hoạch thực thi dưới tải đồng thời đạt yêu cầu."
+        knowledge: "Các lỗi phụ thuộc quy mô và tính đồng thời như deadlock, lock escalation, tràn tệp tạm hay thay đổi kế hoạch thực thi của optimizer hiếm khi xuất hiện trên môi trường dữ liệu nhỏ và chạy từng request tuần tự; kiểm thử hiệu năng bắt buộc phải tái hiện được **độ lệch phân bố dữ liệu** và **áp lực đồng thời (concurrency)** của thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Tổ chức y tế có nhiều cơ sở dữ liệu với tài khoản, backup và chính sách log được quản lý riêng, khiến kiểm toán không thể xác định mức tuân thủ chung; đội vận hành cần xây dựng tiêu chuẩn và chỉ số kiểm tra áp dụng thống nhất."
+        resolve: "Ban hành **Bộ chuẩn vận hành và bảo mật cơ sở dữ liệu thống nhất (Database Baseline Standard)** áp dụng cho mọi cụm (quy định rõ chuẩn mã hóa TLS/TDE, không dùng tài khoản chung, vòng đời xoay khóa/tài khoản nghỉ việc, chuẩn lưu audit log tập trung bất biến, tần suất backup/verify/diễn tập restore và ngưỡng retention theo phân loại dữ liệu); chuyển bộ chuẩn đó thành **kiểm tra tuân thủ tự động bằng mã (Policy-as-Code / Compliance Scanner)** chạy định kỳ quét toàn bộ cụm để xuất báo cáo điểm tuân thủ tập trung (compliance posture dashboard) theo từng tiêu chí phục vụ kiểm toán y tế tức thời."
+        knowledge: "Quản trị rời rạc từng cơ sở dữ liệu bằng quy trình thủ công tạo ra các 'ốc đảo cấu hình' không đồng nhất, khiến việc chứng minh tuân thủ quy định ngành y tế/tài chính tốn rất nhiều nhân lực rà soát và dễ bỏ sót lỗ hổng; chuẩn hóa thành Policy-as-Code và quét kiểm chứng tự động biến tuân thủ thành trạng thái liên tục đo lường được."
+        answer: ""
+        readmeRelated:
+          anchorList: []

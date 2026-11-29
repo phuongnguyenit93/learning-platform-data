@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Upload tệp, nhận diện định dạng và giải nén an toàn"
+    questions:
+      - index: 0
+        question: "Khi tiếp nhận tệp upload, cách xác định định dạng nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết hợp allowlist, chữ ký tệp và kết quả parse an toàn."
+            explanation: "Đúng. Kết hợp allowlist loại tệp được phép, kiểm tra magic bytes ở phần đầu tệp và xác thực bằng parser an toàn giúp tránh giả mạo tên hoặc header."
+          - id: B
+            answer: "Chọn parser theo phần mở rộng do trình duyệt gửi lên."
+            explanation: "Sai. Phần mở rộng tệp do client gửi có thể bị đổi tùy ý để vượt qua kiểm tra sơ bộ mà không phản ánh nội dung thật."
+          - id: C
+            answer: "Dựa vào Content-Type trong multipart request của client."
+            explanation: "Sai. Header Content-Type trong multipart request hoàn toàn do client kiểm soát và dễ bị giả mạo thành định dạng hợp lệ."
+          - id: D
+            answer: "Dùng tên tệp và kích thước để suy ra loại dữ liệu."
+            explanation: "Sai. Tên tệp và kích thước không mang thông tin đáng tin cậy về cấu trúc nội bộ hay định dạng thực tế của dữ liệu."
+        correctAnswerId: A
+      - index: 1
+        question: "Vì sao kiểm tra magic bytes chưa đủ để kết luận một tệp an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chữ ký tệp luôn bị mất khi truyền qua HTTP multipart."
+            explanation: "Sai. Truyền qua HTTP multipart giữ nguyên các byte nhị phân của tệp, bao gồm cả phần chữ ký đầu tệp."
+          - id: B
+            answer: "Tệp có thể giả dạng hoặc lỗi cấu trúc dù chữ ký khớp."
+            explanation: "Đúng. Kẻ tấn công có thể chèn magic bytes hợp lệ vào đầu tệp polyglot hoặc tệp lỗi cấu trúc nhằm qua mặt bộ lọc và khai thác parser."
+          - id: C
+            answer: "Magic bytes chỉ có thể được đọc sau khi parser chạy xong."
+            explanation: "Sai. Magic bytes nằm ở những byte đầu tiên của luồng dữ liệu nên luôn đọc được trước khi chạy parser đầy đủ."
+          - id: D
+            answer: "Chữ ký tệp không thể phân biệt dữ liệu nhị phân và văn bản."
+            explanation: "Sai. Nhiều định dạng nhị phân có chữ ký byte đặc trưng giúp phân biệt với văn bản thuần túy, dù không đảm bảo toàn bộ tệp hợp lệ."
+        correctAnswerId: B
+      - index: 2
+        question: "Ứng dụng cần lưu tệp upload trên filesystem; cách đặt tên nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sinh tên nội bộ ngẫu nhiên và lưu tên gốc như metadata."
+            explanation: "Đúng. Tạo tên tệp ngẫu nhiên do server kiểm soát giúp ngăn path traversal, va chạm tên và thực thi nhầm theo phần mở rộng, trong khi tên gốc chỉ lưu làm metadata."
+          - id: B
+            answer: "Giữ nguyên tên gốc sau khi thay dấu gạch chéo."
+            explanation: "Sai. Chỉ thay dấu gạch chéo chưa xử lý hết các ký tự đặc biệt, chuỗi '..' hay biến thể mã hóa đường dẫn trên các hệ điều hành khác nhau."
+          - id: C
+            answer: "Dùng đường dẫn client gửi nhưng chuẩn hóa dấu phân cách."
+            explanation: "Sai. Đường dẫn từ client vẫn tiềm ẩn rủi ro thoát khỏi thư mục đích hoặc ghi đè tệp nếu chuẩn hóa không khớp hoàn toàn với filesystem."
+          - id: D
+            answer: "Ghép username với tên tệp để tránh trùng trong thư mục."
+            explanation: "Sai. Ghép thêm username vẫn giữ nguyên phần tên tệp chưa tin cậy của client, dễ gây lỗi ký tự đặc biệt hoặc xung đột tên."
+        correctAnswerId: A
+      - index: 3
+        question: "Client gửi Content-Type là image/png nhưng nội dung thực tế là HTML; server nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra theo allowlist và parser phù hợp."
+            explanation: "Đúng. Server cần kiểm tra nội dung thực tế theo allowlist định dạng ảnh và giải mã bằng parser ảnh phù hợp để loại bỏ tệp giả mạo."
+          - id: B
+            answer: "Đổi phần mở rộng thành .png rồi lưu tệp như ảnh."
+            explanation: "Sai. Lưu nguyên nội dung HTML dưới đuôi .png vẫn giữ payload nguy hiểm trên hệ thống và có thể kích hoạt XSS nếu trình duyệt MIME-sniff."
+          - id: C
+            answer: "Tin Content-Type nếu request được gửi qua HTTPS."
+            explanation: "Sai. HTTPS chỉ bảo vệ đường truyền trước sửa đổi từ bên ngoài chứ không xác thực tính trung thực của header do chính client gửi."
+          - id: D
+            answer: "Chỉ kiểm tra kích thước vì HTML thường nhỏ hơn ảnh."
+            explanation: "Sai. Kích thước không phải đặc trưng phân biệt định dạng vì tệp HTML hoặc script có thể lớn hoặc nhỏ ngang một tệp ảnh."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi giải nén archive, biện pháp nào ngăn Zip Slip hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ mọi dấu chấm khỏi tên entry trước khi ghi."
+            explanation: "Sai. Xóa mọi dấu chấm sẽ làm hỏng tên tệp và phần mở rộng hợp lệ nhưng không ngăn được đường dẫn tuyệt đối hay symlink trỏ ra ngoài."
+          - id: B
+            answer: "Chuẩn hóa path và kiểm tra containment."
+            explanation: "Đúng. Chuẩn hóa đường dẫn đích thành dạng canonical rồi xác nhận nó nằm bên trong thư mục giải nén gốc giúp chặn đường dẫn thoát ra ngoài."
+          - id: C
+            answer: "Chỉ cho phép archive có phần mở rộng .zip hoặc .tar."
+            explanation: "Sai. Cả tệp .zip và .tar hợp lệ đều có thể chứa tên entry mang chuỗi '../' để tấn công Zip Slip."
+          - id: D
+            answer: "Ghép tên entry vào thư mục tạm bằng chuỗi tương đối."
+            explanation: "Sai. Ghép trực tiếp tên entry bằng chuỗi tương đối vẫn cho phép '..' hoặc đường dẫn tuyệt đối ghi đè tệp ngoài thư mục tạm."
+        correctAnswerId: B
+      - index: 5
+        question: "Để hạn chế zip bomb, bộ giải nén nên áp dụng kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra kích thước archive nén trước khi giải nén."
+            explanation: "Sai. Một archive nén kích thước rất nhỏ vẫn có thể bung ra hàng gigabyte dữ liệu nhờ tỷ lệ nén cực cao hoặc tệp lồng nhau."
+          - id: B
+            answer: "Tin trường uncompressed size được khai báo trong central directory."
+            explanation: "Sai. Trường uncompressed size trong central directory có thể bị chỉnh sửa giả mạo để đánh lừa bộ kiểm tra trước khi giải nén."
+          - id: C
+            answer: "Giới hạn bytes thực tế, số entry, tỷ lệ và thời gian xử lý."
+            explanation: "Đúng. Giới hạn đồng thời số byte giải nén thực tế, số lượng entry, tỷ lệ nén và thời gian xử lý giúp chặn cạn kiệt đĩa, RAM và CPU."
+          - id: D
+            answer: "Tăng dung lượng ổ đĩa tạm theo kích thước archive nhận được."
+            explanation: "Sai. Cấp thêm ổ đĩa chỉ làm tăng chi phí và không ngăn được tệp nén bùng nổ dung lượng theo cấp số nhân gây treo hệ thống."
+        correctAnswerId: C
+      - index: 6
+        question: "Vì sao cần đếm bytes thực tế trong lúc giải nén thay vì chỉ tin metadata?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Metadata archive thường được mã hóa bằng khóa riêng của parser."
+            explanation: "Sai. Metadata kích thước trong header archive thông thường ở dạng rõ để bộ giải nén đọc, không phải dữ liệu được mã hóa bằng khóa riêng của parser."
+          - id: B
+            answer: "Bộ giải nén không thể đọc kích thước của entry trước khi mở."
+            explanation: "Sai. Bộ giải nén vẫn đọc được trường kích thước khai báo trong header entry hoặc central directory trước khi bung dữ liệu."
+          - id: C
+            answer: "Kích thước khai báo có thể sai hoặc bị làm giả."
+            explanation: "Đúng. Giá trị kích thước trong header có thể bị kẻ tấn công sửa nhỏ đi hoặc làm sai lệch so với luồng dữ liệu thực tế được giải nén."
+          - id: D
+            answer: "Filesystem tự động nén lại dữ liệu sau khi ghi xong."
+            explanation: "Sai. Filesystem thông thường lưu đúng lượng byte được ghi xuống chứ không tự nén để che giấu dung lượng thật của tệp vừa giải nén."
+        correctAnswerId: C
+      - index: 7
+        question: "Archive có thể chứa archive lồng nhau nhiều tầng; giới hạn nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giới hạn tổng dung lượng file archive ngoài cùng."
+            explanation: "Sai. Archive ngoài cùng có dung lượng nhỏ nhưng mỗi tầng giải nén lại nhân rộng dữ liệu khiến tổng tài nguyên tiêu thụ vượt xa ngưỡng ban đầu."
+          - id: B
+            answer: "Giới hạn độ sâu và ngân sách giải nén chung."
+            explanation: "Đúng. Cần giới hạn độ sâu đệ quy tối đa và áp dụng một ngân sách tổng về dung lượng, số entry cho toàn bộ cây giải nén."
+          - id: C
+            answer: "Cho phép đệ quy không giới hạn nếu mỗi archive nhỏ."
+            explanation: "Sai. Không giới hạn độ sâu sẽ dẫn đến tràn stack hoặc bùng nổ số lượng archive con dù từng archive riêng lẻ có kích thước nhỏ."
+          - id: D
+            answer: "Chỉ kiểm tra số tầng sau khi giải nén toàn bộ nội dung."
+            explanation: "Sai. Kiểm tra sau khi đã giải nén xong là quá muộn vì hệ thống đã tiêu tốn hết tài nguyên hoặc ghi đầy đĩa trong quá trình bung."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi archive chứa symbolic link trỏ ra ngoài thư mục giải nén, nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo link rồi kiểm tra đích sau khi toàn bộ archive hoàn tất."
+            explanation: "Sai. Tạo symlink trước khi kiểm tra tạo ra cửa sổ race condition hoặc khiến các entry tiếp theo ghi xuyên qua symlink ra ngoài thư mục đích."
+          - id: B
+            answer: "Chuyển symbolic link thành hard link tới đường dẫn tương ứng."
+            explanation: "Sai. Chuyển thành hard link tới đích ngoài thư mục giải nén vẫn cho phép truy cập hoặc sửa đổi tệp nhạy cảm bên ngoài."
+          - id: C
+            answer: "Từ chối entry symlink trong quá trình giải nén."
+            explanation: "Đúng. Từ chối hoặc chặn ngay entry symbolic link trong khi giải nén giúp ngăn ghi đè và đọc rò rỉ tệp ngoài vùng cách ly."
+          - id: D
+            answer: "Cho phép link nếu tên entry ban đầu nằm trong thư mục gốc."
+            explanation: "Sai. Tên entry symlink có thể nằm trong thư mục gốc nhưng đích trỏ vẫn hướng ra ngoài qua đường dẫn tương đối hoặc tuyệt đối."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Quarantine, cô lập parser, quét malware và CDR"
+    questions:
+      - index: 0
+        question: "Nơi lưu tệp upload trước khi kiểm duyệt nên được cấu hình ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong web root để ứng dụng có thể phục vụ ngay bằng URL."
+            explanation: "Sai. Lưu trong web root khiến web server có thể phục vụ hoặc thực thi tệp chưa kiểm duyệt trực tiếp qua URL trước khi quét."
+          - id: B
+            answer: "Trong thư mục tạm dùng chung với quyền ghi cho mọi user."
+            explanation: "Sai. Thư mục tạm dùng chung có quyền ghi cho mọi user tạo rủi ro symlink attack, đọc trộm hoặc tráo đổi tệp bởi tiến trình khác."
+          - id: C
+            answer: "Trong thư mục static public nhưng đổi tên thành UUID."
+            explanation: "Sai. Tên UUID không ngăn được việc lộ tệp qua thư mục public nếu rò rỉ đường dẫn hoặc bị tải về trước khi kiểm duyệt xong."
+          - id: D
+            answer: "Lưu quarantine riêng với quyền tối thiểu."
+            explanation: "Đúng. Tệp chưa kiểm duyệt cần đặt trong vùng quarantine tách biệt khỏi web root, không cấp quyền thực thi và giới hạn quyền truy cập tối thiểu."
+        correctAnswerId: D
+      - index: 1
+        question: "Để giới hạn upload lớn và nhiều phần, cách triển khai nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giới hạn kích thước cuối cùng sau khi lưu vào object storage."
+            explanation: "Sai. Chỉ kiểm tra sau khi lưu xong vẫn cho phép client đẩy lượng dữ liệu khổng lồ làm cạn kiệt băng thông, bộ nhớ tạm và đĩa trước đó."
+          - id: B
+            answer: "Dùng Content-Length do client gửi để bỏ qua kiểm tra streaming."
+            explanation: "Sai. Header Content-Length có thể bị giả mạo nhỏ hơn hoặc thiếu trong chunked encoding nên vẫn phải đếm byte khi đọc luồng."
+          - id: C
+            answer: "Tăng timeout proxy để mọi request upload có thể hoàn tất."
+            explanation: "Sai. Tăng timeout proxy làm giữ kết nối mở lâu hơn, tạo điều kiện cho tấn công làm chậm kết nối hoặc giữ worker cạn kiệt."
+          - id: D
+            answer: "Áp dụng giới hạn ở proxy và ứng dụng khi đọc luồng dữ liệu."
+            explanation: "Đúng. Kết hợp giới hạn kích thước tại proxy và đếm byte trực tiếp khi streaming ở ứng dụng giúp ngắt sớm luồng upload quá ngưỡng."
+        correctAnswerId: D
+      - index: 2
+        question: "Một parser xử lý tài liệu phức tạp nên được cô lập theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy cùng process web với quyền filesystem của ứng dụng."
+            explanation: "Sai. Chạy cùng process web khiến lỗ hổng bộ nhớ hoặc thực thi mã trong parser có thể chiếm trực tiếp toàn bộ tiến trình và dữ liệu ứng dụng."
+          - id: B
+            answer: "Chạy process riêng, quyền thấp và filesystem được giới hạn."
+            explanation: "Đúng. Tách parser sang process riêng với user đặc quyền thấp và filesystem cô lập giúp khoanh vùng thiệt hại khi parser bị khai thác."
+          - id: C
+            answer: "Chạy bằng tài khoản quản trị để tránh lỗi quyền khi parse."
+            explanation: "Sai. Chạy với quyền quản trị sẽ khuếch đại hậu quả khi parser bị chiếm quyền điều khiển, cho phép thao túng toàn bộ hệ thống."
+          - id: D
+            answer: "Chạy trong thread riêng nhưng dùng chung mọi quyền của server."
+            explanation: "Sai. Các thread trong cùng một process vẫn dùng chung không gian bộ nhớ và quyền hệ thống nên không tạo được ranh giới cô lập an toàn."
+        correctAnswerId: B
+      - index: 3
+        question: "Những giới hạn nào hữu ích khi chạy parser trong sandbox?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số request đồng thời tại tầng load balancer."
+            explanation: "Sai. Giới hạn ở load balancer chỉ kiểm soát lưu lượng đầu vào chứ không ngăn một tệp độc hại đơn lẻ làm parser ngốn hết CPU hoặc RAM."
+          - id: B
+            answer: "Giới hạn heap của process web gọi tới parser."
+            explanation: "Sai. Giới hạn heap của process web không kiểm soát được tiến trình parser tách riêng hoặc bộ nhớ native mà parser cấp phát."
+          - id: C
+            answer: "Thiết lập timeout chờ phản hồi ở giao diện người dùng."
+            explanation: "Sai. Timeout ở giao diện người dùng chỉ hủy hiển thị phía client trong khi tiến trình parser ở backend vẫn tiếp tục tiêu tốn tài nguyên."
+          - id: D
+            answer: "Giới hạn CPU, RAM, thời gian và file descriptor."
+            explanation: "Đúng. Đặt ngưỡng CPU, RAM, thời gian thực thi và số file descriptor trực tiếp trên sandbox giúp ngăn tệp độc hại gây cạn kiệt tài nguyên hệ thống."
+        correctAnswerId: D
+      - index: 4
+        question: "Quy trình antivirus scan bất đồng bộ nên phục vụ tệp cho người dùng lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngay khi upload xong nếu magic bytes khớp allowlist."
+            explanation: "Sai. Magic bytes hợp lệ không chứng minh tệp sạch malware hay không chứa macro hoặc payload độc hại ẩn bên trong."
+          - id: B
+            answer: "Sau khi tệp được ghi vào thư mục public với tên ngẫu nhiên."
+            explanation: "Sai. Đưa vào thư mục public ngay khi upload khiến người dùng có thể truy cập tệp độc hại trong khoảng thời gian chờ quét xong."
+          - id: C
+            answer: "Sau khi client nhận HTTP 202 và bắt đầu tải lại tệp."
+            explanation: "Sai. HTTP 202 chỉ báo yêu cầu đã được tiếp nhận xử lý bất đồng bộ, không đồng nghĩa tệp đã an toàn để tải về."
+          - id: D
+            answer: "Chỉ mở quyền phục vụ sau verdict cho phép."
+            explanation: "Đúng. Phải giữ tệp ở trạng thái chờ trong quarantine và chỉ chuyển sang vùng phục vụ khi nhận được verdict sạch hợp lệ từ hệ thống quét."
+        correctAnswerId: D
+      - index: 5
+        question: "Content Disarm and Reconstruction (CDR) phù hợp với mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ nội dung chủ động rồi tạo bản mới."
+            explanation: "Đúng. CDR phân rã cấu trúc tài liệu, loại bỏ các thành phần chủ động như script, macro hay đối tượng nhúng rồi tái tạo lại tệp sạch an toàn hơn."
+          - id: B
+            answer: "Chứng minh tệp gốc không có lỗ hổng trong mọi parser."
+            explanation: "Sai. CDR giúp giảm bề mặt tấn công bằng cách tái tạo tài liệu nhưng không thể chứng minh rằng mọi parser đều miễn nhiễm với tệp gốc."
+          - id: C
+            answer: "Thay thế hoàn toàn việc kiểm tra malware và kiểm soát truy cập."
+            explanation: "Sai. CDR là lớp phòng vệ bổ sung, không thể thay thế kiểm soát truy cập, xác thực danh tính hay quy trình quét malware đa tầng."
+          - id: D
+            answer: "Khôi phục mọi macro và script để tài liệu giữ nguyên chức năng."
+            explanation: "Sai. Mục tiêu của CDR là loại bỏ hoặc vô hiệu hóa macro và script tiềm ẩn rủi ro chứ không giữ nguyên khả năng thực thi chủ động của chúng."
+        correctAnswerId: A
+      - index: 6
+        question: "Làm thế nào tránh scan một phiên bản tệp rồi lại phục vụ bytes khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quét tên tệp trước rồi cho phép ghi đè nội dung sau đó."
+            explanation: "Sai. Cho phép ghi đè nội dung theo tên tệp sau khi quét tạo lỗ hổng TOCTOU, khiến malware được thay thế vào mà không qua kiểm duyệt."
+          - id: B
+            answer: "Dùng đường dẫn cố định để mọi worker cùng mở một tệp."
+            explanation: "Sai. Dùng một đường dẫn cố định cho nhiều worker dễ gây race condition khi worker này đọc tệp đang bị worker khác ghi đè."
+          - id: C
+            answer: "Gắn verdict với object version hoặc content hash bất biến."
+            explanation: "Đúng. Ràng buộc kết quả quét với object version hoặc hàm băm nội dung bất biến đảm bảo byte được phục vụ trùng khớp tuyệt đối với byte đã quét."
+          - id: D
+            answer: "Chỉ lưu thời điểm scan và bỏ qua kiểm tra nội dung sau này."
+            explanation: "Sai. Thời điểm scan chỉ ghi nhận lúc quét chứ không chứng minh nội dung byte hiện tại chưa bị sửa đổi kể từ sau lần quét đó."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Phòng chống XXE, deserialization và parser dữ liệu có cấu trúc"
+    questions:
+      - index: 0
+        question: "Để giảm nguy cơ XXE khi parse XML không đáng tin cậy, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt DTD và external entity resolution trong parser."
+            explanation: "Đúng. Vô hiệu hóa hoàn toàn DTD và tắt phân giải external entity giúp ngăn kẻ tấn công đọc tệp nội bộ hoặc thực hiện SSRF qua XXE."
+          - id: B
+            answer: "Cho phép external DTD nhưng giới hạn số kết nối mạng."
+            explanation: "Sai. Cho phép external DTD dù giới hạn số kết nối vẫn có thể bị lợi dụng để thực hiện SSRF tới mạng nội bộ hoặc rò rỉ dữ liệu ra ngoài."
+          - id: C
+            answer: "Bật XInclude để parser tự chuẩn hóa tham chiếu ngoài."
+            explanation: "Sai. XInclude cho phép nhúng tệp hoặc tài nguyên bên ngoài vào tài liệu XML, làm tăng thêm bề mặt tấn công tương tự XXE nếu không chặn."
+          - id: D
+            answer: "Chỉ kiểm tra XML well-formed trước khi xử lý entity."
+            explanation: "Sai. Một tài liệu XML chứa khai báo XXE độc hại vẫn hợp chuẩn cú pháp (well-formed), nên kiểm tra cú pháp không ngăn được tấn công."
+        correctAnswerId: A
+      - index: 1
+        question: "XML có thể bị tấn công entity expansion gây tiêu thụ tài nguyên; cách phòng vệ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng heap để parser có thể xử lý document lớn hơn."
+            explanation: "Sai. Tấn công Billion Laughs mở rộng entity theo cấp số nhân từ vài trăm byte lên hàng gigabyte, nên tăng heap không ngăn được tràn bộ nhớ."
+          - id: B
+            answer: "Tắt entity expansion và giới hạn parse."
+            explanation: "Đúng. Tắt entity expansion và đặt giới hạn nghiêm ngặt về độ sâu, số lượng node và mức mở rộng trong parser XML giúp chặn DoS."
+          - id: C
+            answer: "Cho phép entity lồng nhau nhưng giảm timeout HTTP."
+            explanation: "Sai. Giảm timeout HTTP không dừng được luồng xử lý XML đang mở rộng entity ngầm trên worker và có thể làm lỗi các request hợp lệ."
+          - id: D
+            answer: "Chuyển XML sang UTF-8 trước khi phân tích nội dung."
+            explanation: "Sai. Chuẩn hóa bảng mã sang UTF-8 không làm thay đổi cấu trúc tham chiếu entity lồng nhau trong tài liệu XML."
+        correctAnswerId: B
+      - index: 2
+        question: "Schema validation hoặc XInclude có thể tạo thêm rủi ro nào khi xử lý XML?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm mất magic bytes của file trước khi parser đọc."
+            explanation: "Sai. Schema validation và XInclude hoạt động trên luồng XML đã tiếp nhận chứ không xóa hay làm mất magic bytes của tệp gốc."
+          - id: B
+            answer: "Kích hoạt truy cập tài nguyên ngoài nếu không giới hạn."
+            explanation: "Đúng. Nếu không chặn truy cập tài nguyên ngoài trên validator hoặc tắt XInclude, parser có thể tự tải schema hoặc nhúng tệp từ URL ngoài dẫn tới SSRF."
+          - id: C
+            answer: "Tự động cấp quyền ghi cho thư mục chứa schema."
+            explanation: "Sai. Quá trình parse hay kiểm tra schema không tự động thay đổi quyền truy cập tệp hoặc thư mục của hệ điều hành."
+          - id: D
+            answer: "Thay đổi checksum của tài liệu ngay khi parse thành công."
+            explanation: "Sai. Việc đọc tài liệu để xác thực schema hoặc xử lý XInclude không ghi sửa tệp nguồn nên không làm đổi checksum của tệp gốc."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi parse JSON không đáng tin cậy, giới hạn nào giúp tránh cạn tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giới hạn số ký tự trong từng tên thuộc tính."
+            explanation: "Sai. Chỉ giới hạn độ dài tên thuộc tính không ngăn được mảng hoặc object lồng hàng chục nghìn tầng gây tràn stack hay hết RAM."
+          - id: B
+            answer: "Cho phép độ sâu tùy ý nếu tổng body dưới giới hạn."
+            explanation: "Sai. Một payload JSON kích thước nhỏ vẫn có thể chứa hàng chục nghìn ngoặc lồng nhau gây tràn stack ở parser đệ quy."
+          - id: C
+            answer: "Chỉ kiểm tra Content-Type trước khi tạo object graph."
+            explanation: "Sai. Kiểm tra header Content-Type không giới hạn được cấu trúc, độ sâu hay số lượng phần tử bên trong nội dung JSON."
+          - id: D
+            answer: "Giới hạn kích thước, độ sâu và số token."
+            explanation: "Đúng. Giới hạn đồng thời kích thước payload, độ sâu lồng nhau tối đa và tổng số token khi parse giúp bảo vệ CPU, stack và bộ nhớ."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao Java native object deserialization từ dữ liệu không tin cậy nguy hiểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó chỉ hỗ trợ primitive nên không thể kiểm tra schema."
+            explanation: "Sai. Java ObjectInputStream khôi phục toàn bộ đồ thị đối tượng phức tạp chứ không chỉ các kiểu dữ liệu nguyên thủy."
+          - id: B
+            answer: "Object graph có thể kích hoạt gadget chain."
+            explanation: "Đúng. Quá trình tái tạo object graph tự động gọi các hook như readObject trên các lớp thuộc classpath, tạo chuỗi gadget chain dẫn tới RCE hoặc DoS."
+          - id: C
+            answer: "Nó luôn bỏ qua mọi kiểm tra kiểu dữ liệu của JVM."
+            explanation: "Sai. JVM vẫn thực hiện kiểm tra kiểu trong runtime, nhưng kẻ tấn công nối các lớp hợp lệ sẵn có trên classpath thành gadget chain."
+          - id: D
+            answer: "Nó tự động thực thi mọi file class nằm cạnh dữ liệu đầu vào."
+            explanation: "Sai. ObjectInputStream không tự động nạp hay chạy tệp class nằm cạnh luồng dữ liệu, mà khởi tạo các lớp có sẵn trong classpath của ứng dụng."
+        correctAnswerId: B
+      - index: 5
+        question: "Ứng dụng buộc phải nhận dữ liệu tuần tự hóa từ bên ngoài; cách giảm rủi ro nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng format data-only, schema và allowlist rõ ràng."
+            explanation: "Đúng. Chuyển sang định dạng chỉ chứa dữ liệu như JSON hoặc Protobuf, xác thực schema và dùng allowlist tường minh giúp loại bỏ gadget chain."
+          - id: B
+            answer: "Cho phép mọi class trong classpath để tránh lỗi tương thích."
+            explanation: "Sai. Cho phép mọi lớp trên classpath mở rộng tối đa bề mặt tấn công vì chỉ cần một gadget chain trong thư viện phụ thuộc là đủ để khai thác."
+          - id: C
+            answer: "Chỉ kiểm tra độ dài byte stream trước khi deserialize."
+            explanation: "Sai. Độ dài byte stream không phản ánh tính an toàn vì nhiều payload deserialization RCE có kích thước rất nhỏ."
+          - id: D
+            answer: "Chạy deserialize bằng tài khoản root trong process riêng."
+            explanation: "Sai. Dùng quyền root vi phạm nguyên tắc đặc quyền tối thiểu và khiến toàn bộ hệ thống bị chiếm quyền nếu deserialization bị khai thác."
+        correctAnswerId: A
+      - index: 6
+        question: "YAML parser được cấu hình unsafe object constructor có thể gây hậu quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động sửa đường dẫn tệp thành đường dẫn tương đối."
+            explanation: "Sai. Unsafe constructor liên quan đến việc ánh xạ tag YAML sang kiểu đối tượng chứ không tự động biến đổi đường dẫn tệp."
+          - id: B
+            answer: "Bỏ qua mọi ký tự Unicode trong nội dung tài liệu."
+            explanation: "Sai. Cấu hình constructor không làm parser bỏ qua hay cắt xén ký tự Unicode trong các chuỗi văn bản của tài liệu YAML."
+          - id: C
+            answer: "Khởi tạo các kiểu object tùy ý ngoài dự kiến."
+            explanation: "Đúng. Cho phép tag kiểu đối tượng không an toàn khiến YAML parser có thể khởi tạo các lớp bất kỳ trên runtime, dẫn tới thực thi mã từ xa."
+          - id: D
+            answer: "Giới hạn kích thước tài liệu về mức tối đa của filesystem."
+            explanation: "Sai. Constructor không đặt giới hạn dung lượng tài liệu theo filesystem mà giải mã và khởi tạo trực tiếp các đối tượng trong bộ nhớ."
+        correctAnswerId: C
+      - index: 7
+        question: "JSON polymorphic type handling an toàn nên dựa trên nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận tên class đầy đủ do client gửi để mở rộng linh hoạt."
+            explanation: "Sai. Cho phép client truyền tên lớp đầy đủ khi deserialize đa hình dễ bị lợi dụng để khởi tạo các lớp nguy hiểm có sẵn trên classpath."
+          - id: B
+            answer: "Tự động nạp class mới khi discriminator chưa được nhận diện."
+            explanation: "Sai. Tự động nạp lớp khi gặp discriminator lạ sẽ cho phép kẻ tấn công kích hoạt hoặc nạp các lớp nằm ngoài danh sách kiểm soát."
+          - id: C
+            answer: "Cho phép mọi subtype kế thừa base type đã khai báo."
+            explanation: "Sai. Nếu base type quá rộng (như Object hoặc interface phổ biến), cho phép mọi lớp kế thừa sẽ bao gồm cả các lớp gadget nguy hiểm."
+          - id: D
+            answer: "Ánh xạ discriminator vào tập subtype được phép."
+            explanation: "Đúng. Dùng giá trị discriminator logic và ánh xạ tường minh qua allowlist các subtype cụ thể được phép giúp ngăn khởi tạo lớp tùy ý."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Bảo vệ parser tài liệu, ảnh và kiểm thử fuzzing"
+    questions:
+      - index: 0
+        question: "Khi parse PDF không đáng tin cậy, kiểm soát nào cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi tên phần mở rộng để trình duyệt không nhận diện PDF."
+            explanation: "Sai. Đổi phần mở rộng chỉ là ngụy trang bề ngoài và không làm giảm rủi ro lỗ hổng khi parser PDF phía server đọc nội dung tệp."
+          - id: B
+            answer: "Cho phép JavaScript nhúng chạy để kiểm tra tài liệu đầy đủ."
+            explanation: "Sai. Cho phép thực thi JavaScript nhúng khi parse làm tăng nguy cơ khai thác RCE, truy cập tài nguyên ngoài hoặc treo parser."
+          - id: C
+            answer: "Kiểm tra active content và cô lập parser."
+            explanation: "Đúng. Cần kiểm tra và loại bỏ nội dung chủ động như JavaScript, action hay đối tượng nhúng, đồng thời cô lập parser PDF trong sandbox quyền thấp."
+          - id: D
+            answer: "Tin metadata Author và Producer để xác định nguồn tài liệu."
+            explanation: "Sai. Metadata Author hay Producer trong PDF có thể bị chỉnh sửa giả mạo tùy ý bởi người tạo tệp, không có giá trị xác thực nguồn gốc."
+        correctAnswerId: C
+      - index: 1
+        question: "Một ảnh có kích thước file nhỏ nhưng khai báo chiều rộng và chiều cao rất lớn; cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng memory limit để decoder có thể cấp phát đủ pixel."
+            explanation: "Sai. Đây là dạng pixel flood; tăng giới hạn bộ nhớ chỉ khiến tiến trình cấp phát lượng RAM khổng lồ và vẫn dễ dẫn tới cạn kiệt tài nguyên."
+          - id: B
+            answer: "Chỉ kiểm tra phần mở rộng và magic bytes trước khi decode."
+            explanation: "Sai. Một ảnh nén hợp chuẩn có magic bytes đúng hoàn toàn vẫn có thể khai báo kích thước hàng trăm nghìn pixel ở phần header."
+          - id: C
+            answer: "Từ chối mọi ảnh có kích thước pixel lớn hơn ảnh mẫu."
+            explanation: "Sai. So sánh cứng theo một ảnh mẫu không thay thế được ngưỡng kỹ thuật rõ ràng cho tổng số pixel và tỷ lệ khung hình tối đa cho phép."
+          - id: D
+            answer: "Giới hạn tổng pixel trước khi giải mã ảnh."
+            explanation: "Đúng. Cần đọc thông tin kích thước từ header và giới hạn tổng số pixel tối đa trước khi cấp phát buffer để giải mã toàn bộ ảnh."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao parser nên được cập nhật và chạy với quyền tối thiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để tránh mọi lỗi định dạng phát sinh từ file đầu vào."
+            explanation: "Sai. Cập nhật và giới hạn quyền không ngăn được người dùng gửi tệp lỗi định dạng, mà giúp xử lý an toàn và giảm hậu quả khi có lỗ hổng."
+          - id: B
+            answer: "Giảm tác động khi parser bị khai thác."
+            explanation: "Đúng. Cập nhật giúp vá các lỗ hổng đã biết, còn quyền tối thiểu thu hẹp phạm vi hệ thống mà kẻ tấn công chạm tới nếu khai thác thành công."
+          - id: C
+            answer: "Để không cần kiểm tra loại file trước khi parse nữa."
+            explanation: "Sai. Dù parser đã được vá mới nhất, ứng dụng vẫn phải kiểm tra loại tệp và allowlist ở lớp tiếp nhận theo nguyên tắc phòng vệ theo chiều sâu."
+          - id: D
+            answer: "Để parser có thể truy cập mọi file hệ thống khi cần."
+            explanation: "Sai. Trái ngược với quyền tối thiểu, parser chỉ nên được cấp quyền đọc duy nhất dữ liệu đầu vào trong vùng cô lập."
+        correctAnswerId: B
+      - index: 3
+        question: "Thông báo lỗi parse trả về cho người dùng nên được thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả stack trace và đường dẫn tệp nội bộ để dễ hỗ trợ."
+            explanation: "Sai. Trả stack trace và đường dẫn nội bộ làm lộ cấu trúc thư mục, phiên bản thư viện parser và giúp kẻ tấn công dò lỗ hổng dễ hơn."
+          - id: B
+            answer: "Trả nguyên thông điệp lỗi từ thư viện parser bên thứ ba."
+            explanation: "Sai. Thông điệp thô từ thư viện parser bên thứ ba thường chứa tên lớp, phiên bản hoặc thông tin kỹ thuật nhạy cảm không nên lộ cho client."
+          - id: C
+            answer: "Lỗi chung cho client, chi tiết ghi log nội bộ."
+            explanation: "Đúng. Trả thông báo lỗi ngắn gọn, chung chung cho client để tránh lộ chi tiết triển khai, đồng thời ghi đầy đủ thông tin vào log nội bộ để điều tra."
+          - id: D
+            answer: "Trả nội dung byte quanh vị trí lỗi để người dùng tự sửa."
+            explanation: "Sai. Trả lại byte thô trong phản hồi lỗi có thể gây rò rỉ dữ liệu hoặc dẫn tới XSS nếu dữ liệu được hiển thị không kiểm soát."
+        correctAnswerId: C
+      - index: 4
+        question: "Fuzz testing parser nên tập trung vào loại đầu vào nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ các file mẫu hợp lệ do nhà cung cấp thư viện phát hành."
+            explanation: "Sai. Chỉ dùng tệp mẫu hợp lệ chỉ kiểm tra được luồng xử lý chuẩn mà bỏ qua các nhánh xử lý lỗi hay dữ liệu biên dị dạng dễ gây crash."
+          - id: B
+            answer: "Dữ liệu ngẫu nhiên không giới hạn tài nguyên để tăng áp lực."
+            explanation: "Sai. Dữ liệu ngẫu nhiên thuần túy khó đi sâu vào cấu trúc định dạng, còn thiếu giới hạn tài nguyên dễ làm fuzzer bị treo vì DoS."
+          - id: C
+            answer: "Chỉ các file đã qua antivirus scan và xác nhận sạch."
+            explanation: "Sai. Antivirus chỉ lọc malware đã biết chứ không tạo ra các mẫu biên dị dạng cần thiết để phát hiện lỗi bộ nhớ hoặc vòng lặp vô hạn."
+          - id: D
+            answer: "Corpus hợp lệ và lỗi, mutation có kiểm soát cùng sanitizer."
+            explanation: "Đúng. Kết hợp bộ mẫu hợp lệ lẫn lỗi, đột biến dữ liệu có kiểm soát và bật sanitizer giúp phát hiện sâu lỗi bộ nhớ, tràn số và crash."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Lưu trữ, phân phối tệp và kiểm soát vận hành nâng cao"
+    questions:
+      - index: 0
+        question: "Khi giải nén archive có tên entry khác nhau chỉ bởi Unicode normalization hoặc chữ hoa thường, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuẩn hóa tên và phát hiện va chạm trước khi tạo file."
+            explanation: "Đúng. Chuẩn hóa Unicode và đối chiếu phân biệt theo quy tắc filesystem giúp phát hiện sớm xung đột tên, tránh một entry âm thầm ghi đè entry trước đó."
+          - id: B
+            answer: "Ghi mọi entry theo thứ tự trong archive để giữ nguyên tên."
+            explanation: "Sai. Ghi tuần tự trên filesystem không phân biệt hoa thường hoặc có chuẩn hóa Unicode tự động khiến entry sau âm thầm ghi đè entry trước."
+          - id: C
+            answer: "Chuyển tất cả tên sang dạng ngẫu nhiên sau khi ghi xong."
+            explanation: "Sai. Đổi tên sau khi đã ghi xong là quá muộn vì sự cố ghi đè hoặc xung đột đường dẫn đã xảy ra ngay trong bước tạo tệp."
+          - id: D
+            answer: "Cho phép ghi đè vì filesystem sẽ tự phân biệt mọi trường hợp."
+            explanation: "Sai. Nhiều filesystem phổ biến không phân biệt chữ hoa thường hoặc tự chuẩn hóa Unicode khác với biểu diễn byte thô trong archive."
+        correctAnswerId: A
+      - index: 1
+        question: "Sau khi lưu file upload đã được kiểm duyệt, cách phục vụ nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phục vụ inline với Content-Type do client gửi trong request."
+            explanation: "Sai. Phục vụ inline theo Content-Type của client có thể khiến trình duyệt thực thi HTML hoặc SVG chứa script ngay trên origin ứng dụng."
+          - id: B
+            answer: "Lưu trong web root và dựa vào tên ngẫu nhiên để bảo vệ."
+            explanation: "Sai. Lưu trực tiếp trong web root vẫn đối mặt nguy cơ lộ URL hoặc bị web server tự diễn giải và thực thi theo handler."
+          - id: C
+            answer: "Dùng MIME đã xác thực, nosniff và download policy."
+            explanation: "Đúng. Dùng MIME đã được server xác thực, đặt X-Content-Type-Options: nosniff và chính sách tải xuống an toàn giúp ngăn thực thi script trái phép."
+          - id: D
+            answer: "Cho phép trình duyệt tự suy đoán nội dung theo bytes đầu tiên."
+            explanation: "Sai. Cho phép trình duyệt tự suy đoán nội dung (MIME sniffing) dễ dẫn tới biến tệp dữ liệu thông thường thành trang HTML chạy script."
+        correctAnswerId: C
+      - index: 2
+        question: "Với object storage chứa tệp upload, cấu hình nào nên được ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bucket private, quyền truy cập tối thiểu và URL có thời hạn."
+            explanation: "Đúng. Giữ bucket ở chế độ private, cấp quyền tối thiểu cho service và phát hành presigned URL ngắn hạn sau khi kiểm tra quyền giúp bảo vệ dữ liệu."
+          - id: B
+            answer: "Bucket public và URL khó đoán để giảm yêu cầu xác thực."
+            explanation: "Sai. Bucket public chỉ dựa vào URL khó đoán dễ bị lộ qua log hoặc header Referer và không kiểm soát được quyền truy cập theo người dùng."
+          - id: C
+            answer: "Dùng tên object do client gửi để dễ đối chiếu khi hỗ trợ."
+            explanation: "Sai. Dùng trực tiếp tên object từ client dễ gây ghi đè dữ liệu của người dùng khác hoặc gặp lỗi ký tự không hợp lệ trong object key."
+          - id: D
+            answer: "Cho phép mọi service trong tài khoản cloud đọc và ghi object."
+            explanation: "Sai. Cấp quyền đọc ghi cho mọi service vi phạm đặc quyền tối thiểu và làm tăng phạm vi rò rỉ hoặc phá hoại dữ liệu khi một service bị xâm nhập."
+        correctAnswerId: A
+      - index: 3
+        question: "Một dịch vụ parse file bất đồng bộ nhận burst upload lớn; cách bảo vệ queue nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng queue không giới hạn để không từ chối upload hợp lệ."
+            explanation: "Sai. Queue không giới hạn sẽ tích tụ backlog khổng lồ khi burst kéo dài, dẫn tới cạn kiệt bộ nhớ hoặc đĩa và làm sập hệ thống."
+          - id: B
+            answer: "Tăng số parser worker theo số message chờ hiện tại."
+            explanation: "Sai. Mở rộng worker không giới hạn theo hàng đợi chờ có thể làm cạn kiệt CPU, RAM và tài nguyên hạ tầng phụ thuộc."
+          - id: C
+            answer: "Giới hạn queue và áp dụng backpressure."
+            explanation: "Đúng. Đặt ngưỡng dung lượng queue kết hợp cơ chế backpressure (như trả 429 hoặc điều tiết đầu vào) giúp hệ thống duy trì ổn định khi lưu lượng đột biến."
+          - id: D
+            answer: "Xóa message cũ khi queue đầy mà không ghi nhận kết quả."
+            explanation: "Sai. Xóa âm thầm message cũ làm mất tệp upload hợp lệ mà cả người dùng lẫn hệ thống không ghi nhận được trạng thái thất bại."
+        correctAnswerId: C
+      - index: 4
+        question: "Checksum của file upload có thể chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tệp không chứa malware hoặc nội dung thực thi nguy hiểm."
+            explanation: "Sai. Mã băm chỉ phản ánh chuỗi byte của tệp; bất kỳ tệp chứa malware nào cũng đều có một giá trị checksum hợp lệ."
+          - id: B
+            answer: "Tệp được tạo bởi người gửi có danh tính đã xác thực."
+            explanation: "Sai. Checksum thông thường không dùng khóa bí mật nên không thể xác thực danh tính người tạo như chữ ký số."
+          - id: C
+            answer: "Tệp an toàn với mọi parser và phiên bản thư viện."
+            explanation: "Sai. Kiểm tra toàn vẹn byte không chứng minh nội dung tệp vô hại hay không chứa cấu trúc khai thác lỗ hổng parser."
+          - id: D
+            answer: "Đối chiếu checksum tin cậy giúp phát hiện bytes bị đổi."
+            explanation: "Đúng. So sánh với giá trị checksum từ nguồn tin cậy giúp xác minh tính toàn vẹn và phát hiện mọi thay đổi hoặc hỏng byte trên tệp."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi hai thư viện parse cùng định dạng nhưng diễn giải file khác nhau, kiểm thử nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm thử định dạng phổ biến nhất trên máy developer."
+            explanation: "Sai. Chỉ thử mẫu thông thường trên máy cá nhân sẽ bỏ sót các sai lệch tinh vi giữa các parser khi gặp cấu trúc biên phức tạp."
+          - id: B
+            answer: "Differential test và regression trên mẫu biên."
+            explanation: "Đúng. Differential testing đối chiếu kết quả giữa các parser trên cùng tệp và regression test trên mẫu biên giúp phát hiện lệch chuẩn dễ bị lợi dụng để bypass."
+          - id: C
+            answer: "Chỉ chạy fuzzing khi có báo cáo crash từ production."
+            explanation: "Sai. Chờ đến khi sự cố xảy ra ở production mới kiểm thử là bị động và bỏ lọt các lỗi diễn giải không gây crash nhưng làm sai lệch bảo mật."
+          - id: D
+            answer: "Bỏ qua khác biệt parser nếu cùng phần mở rộng tệp."
+            explanation: "Sai. Bỏ qua khác biệt diễn giải giữa các parser là nguyên nhân trực tiếp dẫn tới lỗ hổng qua mặt bộ kiểm tra ở tầng trước."
+        correctAnswerId: B
+      - index: 6
+        question: "Một tệp được antivirus đánh dấu sạch nhưng parser chưa được vá lỗ hổng; điều gì cần làm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vẫn vá parser và cô lập quá trình xử lý định dạng."
+            explanation: "Đúng. Antivirus không thể phát hiện hết mọi payload khai thác zero-day hoặc lỗi parser đặc thù, nên vẫn bắt buộc phải vá lỗ hổng và cô lập thực thi."
+          - id: B
+            answer: "Tin verdict antivirus vì nó đã kiểm tra toàn bộ nội dung."
+            explanation: "Sai. Antivirus dựa vào chữ ký và heuristic đã biết, không thể đảm bảo tệp không chứa cấu trúc dị dạng khai thác lỗi bộ nhớ của parser."
+          - id: C
+            answer: "Cho phép parser chạy với quyền cao để hoàn tất xử lý."
+            explanation: "Sai. Chạy với quyền cao khi parser còn lỗ hổng sẽ làm tăng nghiêm trọng thiệt hại nếu tệp kích hoạt thực thi mã trái phép."
+          - id: D
+            answer: "Chỉ đổi tên file để tránh kích hoạt lỗ hổng đã biết."
+            explanation: "Sai. Đổi tên tệp không làm thay đổi cấu trúc byte độc hại bên trong, nên parser vẫn bị khai thác khi giải mã nội dung."
+        correctAnswerId: A

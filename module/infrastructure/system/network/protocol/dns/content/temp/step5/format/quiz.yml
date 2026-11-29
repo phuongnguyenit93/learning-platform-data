@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ chế phân giải, ủy quyền zone và SOA"
+    questions:
+      - index: 0
+        question: "Stub resolver trên máy người dùng thường làm gì khi cần phân giải một tên miền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trực tiếp hỏi từng root và TLD cho mọi tên truy vấn."
+            explanation: "Sai vì quá trình truy vấn lặp qua root, TLD và authoritative là công việc của recursive resolver, không phải stub resolver nhẹ trên hệ điều hành."
+          - id: B
+            answer: "Chuyển yêu cầu DNS đến recursive resolver đã cấu hình."
+            explanation: "Đúng vì stub resolver trên thiết bị người dùng chỉ đọc `/etc/hosts` hoặc cache cục bộ rồi gửi truy vấn có bật cờ `RD` tới recursive resolver (của ISP, doanh nghiệp hoặc 1.1.1.1/8.8.8.8)."
+          - id: C
+            answer: "Đọc zone file cục bộ để quyết định tên miền hợp lệ."
+            explanation: "Sai vì máy người dùng cuối không lưu các zone file của tên miền trên Internet (chỉ máy chủ authoritative mới giữ zone file)."
+          - id: D
+            answer: "Đóng vai authoritative server cho từng domain đã hỏi."
+            explanation: "Sai vì stub resolver là phía khách gửi yêu cầu phân giải, hoàn toàn không có thẩm quyền trả lời dữ liệu zone công khai."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi resolver không có cache, root server thường phản hồi gì cho tên dưới `.com`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dẫn đến nameserver TLD `.com` qua bản ghi NS."
+            explanation: "Đúng vì root nameserver không giữ bản ghi của từng domain cấp hai, nó trả về referral gồm danh sách bản ghi `NS` của TLD `.com` (kèm glue `A`/`AAAA` ở phần Additional)."
+          - id: B
+            answer: "Địa chỉ IP cuối cùng của host dù chưa hỏi `.com`."
+            explanation: "Sai vì root server không lưu trữ địa chỉ IP của từng website cụ thể dưới `.com`."
+          - id: C
+            answer: "Tên nameserver authoritative của mọi zone dưới `.com`."
+            explanation: "Sai vì thông tin ủy quyền của từng domain dưới `.com` do các TLD `.com` nameserver quản lý, không phải root server."
+          - id: D
+            answer: "Dữ liệu cache từ resolver thuộc cùng ISP với client."
+            explanation: "Sai vì root server là hệ thống authoritative cho vùng gốc (`.`), không chia sẻ cache của các recursive resolver thuộc ISP."
+        correctAnswerId: A
+      - index: 2
+        question: "Máy chủ DNS authoritative khác recursive resolver ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phục vụ dữ liệu zone mà nó có thẩm quyền quản lý."
+            explanation: "Đúng vì authoritative nameserver nắm giữ dữ liệu gốc của một hoặc nhiều zone (trả lời với cờ `AA=1`) và không đi hỏi thay mặt client cho các tên miền ngoài thẩm quyền."
+          - id: B
+            answer: "Luôn truy vấn root và TLD thay mặt mỗi người dùng."
+            explanation: "Sai vì đi duyệt cây phân cấp từ root đến TLD là nhiệm vụ của recursive resolver, không phải authoritative server."
+          - id: C
+            answer: "Chỉ trả dữ liệu từ cache lấy ở authoritative khác."
+            explanation: "Sai vì giữ dữ liệu tạm thời từ nguồn khác là vai trò của caching/recursive resolver, còn authoritative trả dữ liệu chính thức từ zone của chính nó."
+          - id: D
+            answer: "Luôn gửi các yêu cầu DNS qua kết nối HTTP/2."
+            explanation: "Sai vì phân biệt authoritative và recursive nằm ở vai trò phân giải dữ liệu chứ không phải giao thức truyền tải HTTP/2."
+        correctAnswerId: A
+      - index: 3
+        question: "Zone cha ủy quyền `dev.example.com` sang zone con bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tạo A record trên zone cha cho tên zone con."
+            explanation: "Sai vì bản ghi `A` chỉ trỏ một hostname tới một IPv4, không tạo quyền quản trị zone con cho nameserver khác."
+          - id: B
+            answer: "Đặt NS record ủy quyền ở zone cha cho zone con."
+            explanation: "Đúng vì zone cha `example.com` thêm các bản ghi `NS` cho nhãn `dev.example.com` trỏ tới danh sách authoritative nameserver chịu trách nhiệm cho zone con."
+          - id: C
+            answer: "Chỉ đặt TXT record thông báo IP của server con."
+            explanation: "Sai vì bản ghi `TXT` chỉ chứa chuỗi văn bản thông tin, không có tác dụng ủy quyền phân giải DNS trong giao thức chuẩn."
+          - id: D
+            answer: "Tự xóa SOA record của zone con sau khi khai báo."
+            explanation: "Sai vì mỗi zone độc lập sau khi được ủy quyền bắt buộc phải có bản ghi `SOA` riêng ở apex của zone con đó."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi nameserver của zone con có tên nằm ngay trong zone đó, glue record giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu bản sao toàn bộ bản ghi của zone con ở zone cha."
+            explanation: "Sai vì zone cha chỉ giữ tối thiểu bản ghi `NS` và glue `A`/`AAAA` của chính các nameserver chứ không sao lưu toàn bộ bản ghi của zone con."
+          - id: B
+            answer: "Cung cấp IP nameserver để tránh vòng lặp phân giải."
+            explanation: "Đúng vì nếu `ns1.dev.example.com` là nameserver của chính `dev.example.com`, resolver cần biết IP của `ns1` ngay từ referral ở zone cha qua glue record (`A`/`AAAA`) để không bị kẹt vòng lặp gà-trứng."
+          - id: C
+            answer: "Ký dữ liệu NS bằng khóa riêng của recursive resolver."
+            explanation: "Sai vì glue record là bản ghi địa chỉ IP thông thường ở phần Additional, không phải chữ ký số do resolver tạo ra."
+          - id: D
+            answer: "Chuyển DNS query qua TCP khi referral chứa nhiều NS."
+            explanation: "Sai vì việc chuyển sang TCP phụ thuộc vào kích thước gói tin (cờ `TC=1`), không phải chức năng của glue record."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong SOA record, trường serial chủ yếu phục vụ hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt giá trị TTL bắt buộc cho mọi bản ghi trong zone."
+            explanation: "Sai vì giá trị TTL của từng bản ghi có thể khai báo riêng, còn trường `MINIMUM` trong SOA dùng cho negative caching TTL."
+          - id: B
+            answer: "Mã hóa nội dung zone trước khi sao chép đến secondary."
+            explanation: "Sai vì `serial` chỉ là số nguyên phiên bản, không có tác dụng mã hóa dữ liệu zone."
+          - id: C
+            answer: "Xác nhận tính hợp lệ của DNSSEC key theo thời gian."
+            explanation: "Sai vì thời hạn hiệu lực chữ ký DNSSEC được kiểm soát bởi các mốc inception/expiration bên trong bản ghi `RRSIG`, không phải `SOA serial`."
+          - id: D
+            answer: "Giúp secondary so phiên bản zone để quyết định cập nhật."
+            explanation: "Đúng vì secondary nameserver kiểm tra `serial` trong SOA theo chu kỳ `REFRESH` (hoặc khi nhận `NOTIFY`); nếu `serial` trên primary lớn hơn bản cục bộ thì mới kéo zone transfer (`IXFR`/`AXFR`)."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Các loại bản ghi DNS phổ biến"
+    questions:
+      - index: 0
+        question: "Phân biệt hai record `A` và `AAAA` trong DNS như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`A` ánh xạ IPv6, còn `AAAA` ánh xạ IPv4."
+            explanation: "Sai vì mô tả này đảo ngược hoàn toàn giữa hai loại bản ghi `A` (32-bit) và `AAAA` (128-bit)."
+          - id: B
+            answer: "`A` ánh xạ IPv4, còn `AAAA` ánh xạ IPv6."
+            explanation: "Đúng vì bản ghi `A` (Address) trả về địa chỉ IPv4 32-bit, còn bản ghi `AAAA` (Quad-A) trả về địa chỉ IPv6 128-bit."
+          - id: C
+            answer: "`A` chỉ mail server, còn `AAAA` chỉ DNS server."
+            explanation: "Sai vì mail server dùng `MX` còn DNS server dùng `NS`; cả `A` và `AAAA` đều dùng để trỏ hostname tới địa chỉ IP."
+          - id: D
+            answer: "`A` ghi bí danh, còn `AAAA` ghi nameserver."
+            explanation: "Sai vì bí danh dùng `CNAME` và nameserver dùng `NS`."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi khai báo CNAME cho `www.example.com`, giá trị record biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên alias được ánh xạ trực tiếp đến địa chỉ IPv4."
+            explanation: "Sai vì giá trị của `CNAME` luôn là một tên miền khác, không được phép điền địa chỉ IP trực tiếp."
+          - id: B
+            answer: "Tên alias chứa nhiều mail server theo thứ tự ưu tiên."
+            explanation: "Sai vì danh sách máy chủ nhận thư theo mức ưu tiên sử dụng bản ghi `MX` chứ không phải `CNAME`."
+          - id: C
+            answer: "Tên alias dùng để xác thực chữ ký RRset của zone."
+            explanation: "Sai vì chữ ký RRset do bản ghi `RRSIG` đảm nhiệm."
+          - id: D
+            answer: "Tên alias tham chiếu đến tên DNS chuẩn khác."
+            explanation: "Đúng vì `CNAME` (Canonical Name) tạo tên bí danh trỏ `www.example.com` tới một tên miền đích chuẩn, để resolver tiếp tục phân giải `A`/`AAAA` hoặc bản ghi khác của tên đích đó."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao không thể thêm CNAME đúng chuẩn trực tiếp tại apex `example.com` của zone?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Apex chỉ cho phép record A nên không thể đặt AAAA."
+            explanation: "Sai vì zone apex hoàn toàn có thể đặt đồng thời nhiều bản ghi như `A`, `AAAA`, `MX`, `TXT` miễn không có `CNAME`."
+          - id: B
+            answer: "Apex cần có PTR trước khi có thể khai báo CNAME."
+            explanation: "Sai vì bản ghi `PTR` nằm trong reverse DNS zone (`in-addr.arpa`/`ip6.arpa`), không liên quan đến điều kiện ở zone apex."
+          - id: C
+            answer: "Apex có SOA/NS nên CNAME không thể cùng tồn tại."
+            explanation: "Đúng vì theo RFC 1034/1912, nếu một tên có `CNAME` thì không được phép tồn tại bất kỳ bản ghi loại nào khác cùng tên đó; trong khi zone apex bắt buộc phải có `SOA` và `NS` (các giải pháp như `ALIAS`/`ANAME` chỉ là cơ chế riêng của nhà cung cấp DNS)."
+          - id: D
+            answer: "Apex không được có bất kỳ bản ghi nào ngoài SOA."
+            explanation: "Sai vì apex của zone còn phải chứa bản ghi `NS` và thường có thêm `A`, `AAAA`, `MX`, `TXT`."
+        correctAnswerId: C
+      - index: 3
+        question: "Với nhiều record MX, giá trị preference được sử dụng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị preference lớn hơn được thử trước."
+            explanation: "Sai vì thứ tự ưu tiên trong bản ghi `MX` tính từ số nhỏ nhất đến số lớn dần."
+          - id: B
+            answer: "Giá trị preference nhỏ hơn được thử trước."
+            explanation: "Đúng vì trong `MX` record, số `preference` (priority) càng nhỏ thì độ ưu tiên càng cao; máy chủ gửi mail sẽ thử giao thư cho `MX` có giá trị nhỏ nhất trước rồi mới chuyển sang dự phòng nếu lỗi."
+          - id: C
+            answer: "Giá trị TTL thấp hơn luôn được thử trước."
+            explanation: "Sai vì TTL chỉ điều khiển thời gian lưu cache của bản ghi `MX`, không quy định thứ tự ưu tiên máy chủ mail."
+          - id: D
+            answer: "Giá trị priority phụ thuộc vào DNS resolver."
+            explanation: "Sai vì `preference` được chủ domain khai báo cố định trong dữ liệu zone của bản ghi `MX`, còn máy chủ gửi mail (MTA) dùng giá trị đó để chọn đích."
+        correctAnswerId: B
+      - index: 4
+        question: "Record TXT thường được dùng cho trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp địa chỉ IPv6 cho client web và mail."
+            explanation: "Sai vì địa chỉ IPv6 được cung cấp qua bản ghi `AAAA`, không phải `TXT`."
+          - id: B
+            answer: "Ủy quyền một zone con đến DNS nameserver khác."
+            explanation: "Sai vì ủy quyền zone con sử dụng bản ghi `NS`."
+          - id: C
+            answer: "Sắp xếp thứ tự mail exchanger theo mức ưu tiên."
+            explanation: "Sai vì cấu hình máy chủ nhận thư theo thứ tự ưu tiên dùng bản ghi `MX`."
+          - id: D
+            answer: "Xuất bản dữ liệu văn bản như chính sách SPF."
+            explanation: "Đúng vì bản ghi `TXT` lưu dữ liệu văn bản tùy ý gắn với tên miền, phổ biến cho xác thực quyền sở hữu domain, chính sách email `SPF`, khóa công khai `DKIM` và `DMARC`."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong reverse DNS, PTR record chủ yếu hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ánh xạ tên miền sang địa chỉ IPv6 của ứng dụng."
+            explanation: "Sai vì ánh xạ từ tên miền sang địa chỉ IPv6 là forward lookup dùng bản ghi `AAAA`."
+          - id: B
+            answer: "Ánh xạ alias sang một hostname canonical khác."
+            explanation: "Sai vì ánh xạ bí danh sang tên chuẩn là chức năng của `CNAME`."
+          - id: C
+            answer: "Ánh xạ địa chỉ IP về tên miền trong reverse DNS."
+            explanation: "Đúng vì bản ghi `PTR` nằm trong không gian `in-addr.arpa` (IPv4) hoặc `ip6.arpa` (IPv6) để tra cứu ngược từ địa chỉ IP ra hostname chuẩn, thường dùng trong kiểm tra uy tín mail server và logging."
+          - id: D
+            answer: "Ánh xạ domain sang danh sách NS của zone con."
+            explanation: "Sai vì liệt kê nameserver của zone dùng bản ghi `NS`."
+        correctAnswerId: C
+      - index: 6
+        question: "Nếu ứng dụng cần công bố hostname và port của một dịch vụ, record nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "A record chỉ định host và port qua dữ liệu IPv4."
+            explanation: "Sai vì bản ghi `A` chỉ lưu duy nhất địa chỉ IPv4, không hỗ trợ thông tin cổng dịch vụ (port) hay trọng số."
+          - id: B
+            answer: "MX record chỉ định host và port qua mail exchanger."
+            explanation: "Sai vì `MX` chỉ định máy chủ nhận email (mặc định qua cổng SMTP) kèm preference, không chứa trường số port tùy chọn."
+          - id: C
+            answer: "SRV chỉ định host và port cùng mức ưu tiên."
+            explanation: "Đúng vì bản ghi `SRV` (`_service._proto.name`) cung cấp đầy đủ bộ tứ `priority`, `weight`, `port` và `target` hostname để service discovery tìm đúng máy chủ và cổng."
+          - id: D
+            answer: "PTR record chỉ định host và port theo reverse lookup."
+            explanation: "Sai vì `PTR` chỉ trả về tên miền tương ứng với một địa chỉ IP, không chứa thông tin port dịch vụ."
+        correctAnswerId: C
+      - index: 7
+        question: "CAA record thường được dùng để kiểm soát chính sách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định resolver được phép cache câu trả lời DNS."
+            explanation: "Sai vì thời gian cache do trường TTL quyết định cho mọi resolver chứ `CAA` không chọn resolver nào được phép cache."
+          - id: B
+            answer: "Chỉ định CA được phép cấp chứng chỉ cho domain."
+            explanation: "Đúng vì `CAA` (Certification Authority Authorization) cho phép chủ sở hữu tên miền quy định rõ những tổ chức chứng thực (CA) nào được phép phát hành chứng chỉ TLS/SSL cho tên miền đó (qua thẻ `issue`/`issuewild`)."
+          - id: C
+            answer: "Chỉ định server được phép truy vấn mọi record TXT."
+            explanation: "Sai vì DNS công khai không dùng `CAA` để phân quyền truy vấn bản ghi `TXT`."
+          - id: D
+            answer: "Chỉ định tên máy chủ trả lời qua cổng TCP 853."
+            explanation: "Sai vì cổng TCP 853 thuộc giao thức DNS over TLS (DoT), không phải nội dung của bản ghi `CAA`."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Cache, TTL và phản hồi không tồn tại"
+    questions:
+      - index: 0
+        question: "TTL của một DNS record chủ yếu biểu thị điều gì với resolver?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời lượng record có thể nằm trong cache resolver."
+            explanation: "Đúng vì TTL (Time To Live, tính bằng giây) cho biết thời gian tối đa recursive resolver (và các bộ đệm trung gian) được phép giữ và tái sử dụng câu trả lời trước khi phải hỏi lại authoritative server."
+          - id: B
+            answer: "Thời lượng DNSSEC signature luôn còn hợp lệ."
+            explanation: "Sai vì hạn sử dụng của chữ ký số DNSSEC được khai báo riêng trong trường signature expiration của `RRSIG`, độc lập với TTL bộ nhớ đệm."
+          - id: C
+            answer: "Thời lượng zone transfer phải hoàn thành trên TCP."
+            explanation: "Sai vì TTL là thời gian sống trong cache của từng bản ghi, không phải timeout của quá trình AXFR/IXFR."
+          - id: D
+            answer: "Thời lượng client luôn phải dùng kết nối UDP."
+            explanation: "Sai vì việc chọn UDP hay TCP phụ thuộc kích thước gói tin, cờ `TC` và cấu hình truyền tải, không phụ thuộc TTL."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi chuẩn bị đổi IP website và muốn giảm thời gian cache cũ, biện pháp nào tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng TTL tại thời điểm đổi IP để mọi cache làm mới."
+            explanation: "Sai vì tăng TTL không làm hết hạn cache cũ đang lưu trên các resolver, mà ngược lại còn khiến giá trị mới (hoặc cũ nếu đổi trễ) bị giữ lâu hơn."
+          - id: B
+            answer: "Xóa NS record để buộc mọi resolver hỏi lại ngay."
+            explanation: "Sai vì xóa bản ghi `NS` sẽ làm hỏng hoàn toàn quá trình ủy quyền phân giải tên miền và khiến website mất kết nối."
+          - id: C
+            answer: "Giảm TTL trước, đợi cache cũ hết hạn rồi đổi IP."
+            explanation: "Đúng vì cần hạ TTL (ví dụ xuống 60s) trước thời điểm cắt chuyển ít nhất bằng khoảng TTL cũ, đợi toàn bộ cache TTL cũ tự hết hạn trên Internet rồi mới cập nhật bản ghi sang IP mới để thay đổi lan truyền nhanh."
+          - id: D
+            answer: "Đổi SOA serial để ép toàn Internet bỏ dữ liệu cache."
+            explanation: "Sai vì `SOA serial` chỉ giúp secondary nameserver đồng bộ zone từ primary, không ép các recursive resolver trên Internet xóa cache hiện có trước khi hết TTL."
+        correctAnswerId: C
+      - index: 2
+        question: "Sau khi đổi A record ở authoritative server, vì sao vài client vẫn đến IP cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resolver sẽ luôn hỏi lại authoritative cho mỗi truy vấn."
+            explanation: "Sai vì resolver dùng cache theo TTL để giảm tải và độ trễ, không hỏi lại authoritative ở mọi truy vấn."
+          - id: B
+            answer: "Resolver xóa cache ngay khi zone thay đổi SOA serial."
+            explanation: "Sai vì recursive resolver không chủ động theo dõi hay nhận thông báo đẩy khi authoritative server tăng `SOA serial`."
+          - id: C
+            answer: "Resolver còn giữ bản ghi cũ cho đến khi TTL hết."
+            explanation: "Đúng vì các recursive resolver (cũng như cache trên trình duyệt hoặc hệ điều hành) tiếp tục trả IP cũ đã lưu trong bộ đệm cho tới khi đếm ngược TTL của bản ghi đó về 0."
+          - id: D
+            answer: "Resolver tự đồng bộ bản ghi mới qua mọi router mạng."
+            explanation: "Sai vì router mạng chỉ định tuyến gói tin IP, không tham gia đồng bộ bản ghi DNS giữa các resolver."
+        correctAnswerId: C
+      - index: 3
+        question: "Phân biệt NXDOMAIN với phản hồi NODATA trong DNS như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "NXDOMAIN: thiếu loại; NODATA: không có tên nào như vậy."
+            explanation: "Sai vì định nghĩa này bị đảo ngược hoàn toàn giữa `NXDOMAIN` và `NODATA`."
+          - id: B
+            answer: "NXDOMAIN: lỗi server; NODATA: phiên bản DNSSEC hết hạn."
+            explanation: "Sai vì lỗi phía máy chủ hoặc xác thực DNSSEC thường trả mã `SERVFAIL`, không phải `NXDOMAIN` hay `NODATA`."
+          - id: C
+            answer: "NXDOMAIN: kết nối timeout; NODATA: bị firewall chặn."
+            explanation: "Sai vì cả `NXDOMAIN` và `NODATA` đều là các phản hồi DNS hợp lệ nhận được từ máy chủ, không phải lỗi timeout hay bị chặn gói tin."
+          - id: D
+            answer: "NXDOMAIN: không có tên; NODATA: có tên nhưng thiếu loại."
+            explanation: "Đúng vì `NXDOMAIN` (`RCODE=3`) khẳng định tên miền được hỏi hoàn toàn không tồn tại ở bất kỳ loại bản ghi nào, còn `NODATA` (`RCODE=NOERROR` nhưng phần Answer rỗng) nghĩa là tên miền có tồn tại nhưng không có loại record được hỏi (ví dụ có `A` nhưng không có `AAAA`)."
+        correctAnswerId: D
+      - index: 4
+        question: "Negative caching của recursive resolver lưu thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ kết quả tên không tồn tại theo thông tin SOA."
+            explanation: "Đúng vì theo RFC 2308, recursive resolver lưu tạm cả các phản hồi âm tính (`NXDOMAIN` và `NODATA`) bằng giá trị nhỏ hơn giữa TTL của bản ghi `SOA` và trường `MINIMUM` trong `SOA` đi kèm ở phần Authority, tránh lặp lại truy vấn vô ích tới authoritative."
+          - id: B
+            answer: "Giữ mọi TCP connection mở theo refresh interval của NS."
+            explanation: "Sai vì negative caching là lưu kết quả không tồn tại trong bộ đệm phân giải, không phải giữ kết nối TCP."
+          - id: C
+            answer: "Giữ mọi bản ghi A đến khi có một truy vấn DoH thành công."
+            explanation: "Sai vì lưu bản ghi `A` tồn tại là positive caching theo TTL của bản ghi `A`, không phụ thuộc DoH."
+          - id: D
+            answer: "Giữ các response cũ bất kể TTL được authoritative đặt."
+            explanation: "Sai vì negative caching vẫn bị giới hạn thời gian rõ ràng dựa trên thông số `SOA` do authoritative trả về."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Cấu trúc gói tin, truyền tải UDP/TCP và zone transfer"
+    questions:
+      - index: 0
+        question: "Trong DNS header, cờ RD thể hiện yêu cầu nào của client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RD xác nhận response đã được DNSSEC kiểm chứng."
+            explanation: "Sai vì cờ xác nhận dữ liệu đã qua kiểm chứng DNSSEC là `AD` (Authentic Data), không phải `RD`."
+          - id: B
+            answer: "RD báo kết quả vừa bị cắt bớt vì quá dài."
+            explanation: "Sai vì cờ báo gói tin bị cắt ngắn do vượt giới hạn kích thước là `TC` (Truncated)."
+          - id: C
+            answer: "RD cho biết máy chủ đang trả lời authoritative."
+            explanation: "Sai vì cờ chỉ ra phản hồi đến từ máy chủ có thẩm quyền là `AA` (Authoritative Answer)."
+          - id: D
+            answer: "RD yêu cầu resolver thực hiện truy vấn đệ quy."
+            explanation: "Đúng vì cờ `RD` (Recursion Desired) được client bật trong gói tin query để nhờ recursive resolver tự đi hỏi các cấp từ root/TLD/authoritative cho đến khi có câu trả lời cuối cùng."
+        correctAnswerId: D
+      - index: 1
+        question: "Cờ AA trong một DNS response cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "AA cho biết response đã qua DNSSEC validation."
+            explanation: "Sai vì trạng thái đã xác thực DNSSEC được biểu thị bằng cờ `AD` (Authentic Data) trên phản hồi từ validating resolver."
+          - id: B
+            answer: "AA cho biết client yêu cầu recursion qua resolver."
+            explanation: "Sai vì yêu cầu truy vấn đệ quy từ client nằm ở cờ `RD` (Recursion Desired)."
+          - id: C
+            answer: "AA cho biết câu trả lời từ server có thẩm quyền."
+            explanation: "Đúng vì cờ `AA` (Authoritative Answer) bằng 1 khẳng định máy chủ trả lời đang giữ trực tiếp dữ liệu zone chính thức cho tên miền đó, chứ không phải trả lời từ cache của recursive resolver."
+          - id: D
+            answer: "AA cho biết DNS packet bị cắt bớt kích thước."
+            explanation: "Sai vì cờ báo gói tin bị cắt bớt là `TC` (Truncated)."
+        correctAnswerId: C
+      - index: 2
+        question: "Với DNS truyền thống không mã hóa, mô tả nào đúng về cổng và giao thức?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DNS thường dùng TCP 443; UDP 443 cũng có thể dùng."
+            explanation: "Sai vì cổng 443 dùng cho HTTPS/DoH (và HTTP/3 qua QUIC), không phải cổng chuẩn của DNS truyền thống không mã hóa."
+          - id: B
+            answer: "DNS chỉ dùng UDP 53; TCP 53 dành riêng cho HTTP."
+            explanation: "Sai vì giao thức HTTP chuẩn chạy trên TCP 80/443, còn TCP 53 vẫn thuộc chuẩn DNS cho phản hồi lớn và zone transfer."
+          - id: C
+            answer: "DNS dùng TCP 853 mặc định; UDP 53 chỉ dành cho DNSSEC."
+            explanation: "Sai vì TCP 853 là cổng chuẩn của DNS over TLS (DoT), còn UDP 53 phục vụ mọi truy vấn DNS truyền thống chứ không riêng DNSSEC."
+          - id: D
+            answer: "DNS thường dùng UDP 53; TCP 53 cũng được hỗ trợ."
+            explanation: "Đúng vì DNS truyền thống ưu tiên UDP cổng 53 để đạt độ trễ thấp không cần bắt tay 3 bước, đồng thời bắt buộc hỗ trợ TCP cổng 53 cho gói tin lớn bị cắt bớt (`TC=1`) và truyền tải zone (`AXFR`/`IXFR`)."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi DNS response qua UDP có cờ TC báo bị cắt bớt, client có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên miền sang địa chỉ IPv6 để truy vấn tiếp."
+            explanation: "Sai vì đổi sang IPv6 vẫn gặp cùng giới hạn kích thước gói UDP nếu dữ liệu DNS trả về lớn."
+          - id: B
+            answer: "Xóa toàn bộ cache DNS của mọi thiết bị để thử lại."
+            explanation: "Sai vì gói tin bị cắt ngắn do vượt ngưỡng kích thước UDP chứ không phải do cache cục bộ."
+          - id: C
+            answer: "Tự bỏ qua phần response đã bị cắt rồi sử dụng."
+            explanation: "Sai vì gói tin có cờ `TC=1` không đầy đủ bản ghi cần thiết (đặc biệt với DNSSEC hoặc danh sách TXT/MX dài), nên không an toàn để sử dụng trực tiếp."
+          - id: D
+            answer: "Gửi lại truy vấn bằng TCP để nhận đủ response."
+            explanation: "Đúng vì theo chuẩn DNS, khi nhận gói UDP có cờ `TC=1` (Truncated), client/resolver tự động fallback mở kết nối TCP tới cổng 53 để tải trọn vẹn phản hồi nhiều gói tin."
+        correctAnswerId: D
+      - index: 4
+        question: "EDNS(0) trong DNS mang lại khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa DNS bằng certificate của web server."
+            explanation: "Sai vì EDNS(0) không mã hóa lưu lượng DNS (việc mã hóa là nhiệm vụ của DoT, DoH hoặc DoQ)."
+          - id: B
+            answer: "Mở rộng DNS như kích thước UDP và các options."
+            explanation: "Đúng vì EDNS(0) (RFC 6891) bổ sung bản ghi giả `OPT` để thông báo kích thước payload UDP lớn hơn mức 512 byte cổ điển (thường 1232 byte để tránh phân mảnh IP), mở rộng cờ như `DO` (DNSSEC OK) và truyền các tùy chọn như `ECS` (EDNS Client Subnet) hay DNS Cookies."
+          - id: C
+            answer: "Bỏ qua ủy quyền giữa root, TLD và zone con."
+            explanation: "Sai vì EDNS(0) mở rộng định dạng gói tin chứ không thay đổi mô hình phân cấp ủy quyền của DNS."
+          - id: D
+            answer: "Tạo kết nối TCP cố định giữa resolver và zone."
+            explanation: "Sai vì EDNS(0) hoạt động trên cả gói tin UDP lẫn TCP, không phải cơ chế giữ kết nối TCP cố định."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong vận hành primary/secondary DNS, AXFR được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ gửi các thay đổi kể từ serial lần trước."
+            explanation: "Sai vì cơ chế chỉ truyền phần sai khác gia tăng giữa hai mốc serial là `IXFR` (Incremental Zone Transfer), không phải `AXFR`."
+          - id: B
+            answer: "Tạo bản ghi mới dựa trên negative cache."
+            explanation: "Sai vì `AXFR` sao chép toàn bộ bản ghi chính thức từ primary sang secondary, không tạo dữ liệu từ negative cache."
+          - id: C
+            answer: "Chỉ thực hiện qua UDP để giảm độ trễ."
+            explanation: "Sai vì `AXFR` truyền tải lượng dữ liệu zone lớn và cần độ tin cậy tuần tự nên chạy trên TCP cổng 53."
+          - id: D
+            answer: "Chuyển toàn bộ zone, thông thường qua TCP."
+            explanation: "Đúng vì `AXFR` (Full Zone Transfer) cho phép máy chủ secondary tải về toàn bộ tập bản ghi của zone từ primary qua TCP (thường bảo vệ bằng ACL IP hoặc khóa TSIG)."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "DNSSEC, DNS mã hóa (DoT/DoH) và quyền riêng tư"
+    questions:
+      - index: 0
+        question: "Trong DNSSEC, bản ghi RRSIG có chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứa khóa công khai của root cho mọi zone con."
+            explanation: "Sai vì khóa công khai dùng để xác minh của từng zone được lưu trong bản ghi `DNSKEY` (và neo tin cậy ở resolver là root trust anchor)."
+          - id: B
+            answer: "Chứa bí mật để mã hóa truy vấn giữa client và DNS."
+            explanation: "Sai vì DNSSEC chỉ ký xác thực dữ liệu phản hồi, không mã hóa truy vấn bằng khóa bí mật."
+          - id: C
+            answer: "Chứa chữ ký số cho một tập bản ghi DNS (RRset)."
+            explanation: "Đúng vì bản ghi `RRSIG` lưu chữ ký mật mã học được tạo bằng khóa ký zone (ZSK) cho một RRset cụ thể (như tập các bản ghi `A` của một tên miền), giúp resolver kiểm chứng dữ liệu không bị giả mạo."
+          - id: D
+            answer: "Chứa địa chỉ IP nameserver khi delegation ở parent."
+            explanation: "Sai vì thông tin IP của nameserver khi ủy quyền là glue record (`A`/`AAAA`) đi kèm bản ghi `NS`."
+        correctAnswerId: C
+      - index: 1
+        question: "Bản ghi DNSKEY trong zone đã ký DNSSEC có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Công bố địa chỉ IPv6 dùng cho mọi endpoint của zone."
+            explanation: "Sai vì địa chỉ IPv6 được công bố qua bản ghi `AAAA`."
+          - id: B
+            answer: "Công bố khóa TLS dùng để giải mã tất cả request DNS."
+            explanation: "Sai vì chứng chỉ/khóa TLS dùng cho DoT/DoH không phải là `DNSKEY` của DNSSEC."
+          - id: C
+            answer: "Công bố checksum nhằm xác nhận zone transfer hoàn tất."
+            explanation: "Sai vì xác thực truyền tải zone giữa primary và secondary thường dùng TSIG chứ không dùng `DNSKEY`."
+          - id: D
+            answer: "Công bố khóa công khai dùng để kiểm tra chữ ký zone."
+            explanation: "Đúng vì `DNSKEY` chứa khóa công khai (thường gồm KSK – Key Signing Key và ZSK – Zone Signing Key) để validating resolver dùng xác minh các chữ ký `RRSIG` trong zone."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi DNSSEC tạo chain of trust giữa parent và child zone, DS record nằm ở đâu và giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DS trong parent liên kết tin cậy đến khóa của child."
+            explanation: "Đúng vì bản ghi `DS` (Delegation Signer) lưu mã băm (hash) của KSK `DNSKEY` thuộc zone con, được đặt và ký tại zone cha để nối liền chuỗi tin cậy từ root xuống zone con."
+          - id: B
+            answer: "DS trong child lưu khóa bí mật để parent giải mã."
+            explanation: "Sai vì khóa bí mật (private key) không bao giờ được xuất bản lên bản ghi DNS, và bản ghi `DS` phải nằm ở zone cha."
+          - id: C
+            answer: "DS trong parent ghi IPv4 cho authoritative của child."
+            explanation: "Sai vì IPv4 của nameserver con là glue `A` record, còn `DS` chứa giá trị băm khóa công khai của zone con."
+          - id: D
+            answer: "DS trong child đặt TTL cho DNSKEY của parent zone."
+            explanation: "Sai vì zone con không điều khiển TTL cho `DNSKEY` của zone cha và `DS` cũng không đặt ở zone con."
+        correctAnswerId: A
+      - index: 3
+        question: "DNSSEC dùng NSEC hoặc NSEC3 chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứng minh có xác thực rằng tên DNS không tồn tại."
+            explanation: "Đúng vì DNSSEC cần authenticated denial of existence: `NSEC` (liệt kê khoảng tên liền kề) hoặc `NSEC3` (dùng tên đã băm để chống zone walking) kèm `RRSIG` cho phép resolver xác minh câu trả lời `NXDOMAIN` hoặc `NODATA` là thật."
+          - id: B
+            answer: "Cung cấp mật khẩu để resolver kiểm tra truy vấn DNS."
+            explanation: "Sai vì các bản ghi `NSEC`/`NSEC3` không chứa mật khẩu xác thực truy vấn."
+          - id: C
+            answer: "Cung cấp địa chỉ Anycast cho mọi server trong zone."
+            explanation: "Sai vì Anycast là kỹ thuật định tuyến BGP ở tầng mạng, không liên quan đến `NSEC`/`NSEC3`."
+          - id: D
+            answer: "Cung cấp alias từ domain đến host đang được truy cập."
+            explanation: "Sai vì chức năng bí danh tên miền thuộc bản ghi `CNAME`."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi DNSSEC signature không xác minh được, validating resolver có thể trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "NXDOMAIN để báo tên DNS đã bị xóa khỏi zone."
+            explanation: "Sai vì `NXDOMAIN` chỉ dùng khi tên miền thực sự không tồn tại (và có chứng minh NSEC/NSEC3 hợp lệ nếu đã ký), không dùng cho lỗi chữ ký hỏng."
+          - id: B
+            answer: "NOERROR và bỏ qua mọi chữ ký DNSSEC lỗi."
+            explanation: "Sai vì nếu bỏ qua chữ ký hỏng và trả `NOERROR` với dữ liệu sai thì hoàn toàn mất tác dụng chống giả mạo DNS (DNS spoofing) của DNSSEC."
+          - id: C
+            answer: "SERVFAIL khi không xác thực được dữ liệu DNSSEC."
+            explanation: "Đúng vì khi `RRSIG` hết hạn, khóa sai hoặc chuỗi `DS`–`DNSKEY` bị gãy (trừ khi client gửi cờ `CD=1` để tắt kiểm tra), validating resolver sẽ từ chối dữ liệu không tin cậy và trả mã `SERVFAIL` (`RCODE=2`)."
+          - id: D
+            answer: "DNSKEY mới do resolver tự ký thay authoritative."
+            explanation: "Sai vì recursive resolver không sở hữu private key của zone nên không thể và không được phép tự tạo hay ký lại `DNSKEY`."
+        correctAnswerId: C
+      - index: 5
+        question: "Phát biểu nào đúng về ranh giới bảo mật của DNSSEC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa truy vấn DNS nhưng không xác thực bản ghi."
+            explanation: "Sai vì DNSSEC thực hiện đúng chiều ngược lại: ký xác thực nguồn gốc và tính toàn vẹn dữ liệu chứ không mã hóa."
+          - id: B
+            answer: "Buộc truy vấn dùng TLS qua cổng 853 mặc định."
+            explanation: "Sai vì dùng TLS trên TCP 853 là đặc trưng của DoT, không phải của DNSSEC."
+          - id: C
+            answer: "Xác thực dữ liệu DNS nhưng không mã hóa câu hỏi."
+            explanation: "Đúng vì DNSSEC bảo đảm tính toàn vẹn và xác thực nguồn gốc của bản ghi DNS bằng chữ ký số, nhưng gói tin truy vấn và phản hồi vẫn đi ở dạng rõ nên người nghe lén trên đường truyền vẫn thấy tên miền đang được hỏi."
+          - id: D
+            answer: "Thay DoH bằng HTTPS qua các cổng DNS truyền thống."
+            explanation: "Sai vì DNSSEC hoạt động ở tầng dữ liệu bản ghi DNS, hoàn toàn bổ trợ chứ không thay thế các giao thức vận chuyển mã hóa như DoT hay DoH."
+        correctAnswerId: C
+      - index: 6
+        question: "DNS over TLS (DoT) thường bảo vệ truy vấn DNS bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng HTTPS cho DNS, thường trên TCP cổng 443."
+            explanation: "Sai vì đóng gói DNS qua HTTPS trên cổng 443 là cơ chế của DoH (DNS over HTTPS)."
+          - id: B
+            answer: "Dùng TLS cho DNS, thường trên TCP cổng 853."
+            explanation: "Đúng vì DoT (RFC 7858) bọc trực tiếp bản tin DNS chuẩn trong kết nối TLS riêng trên cổng TCP 853, giúp mã hóa toàn bộ câu hỏi và câu trả lời giữa stub resolver và recursive resolver."
+          - id: C
+            answer: "Dùng UDP thuần cho DNS, thường trên cổng 53."
+            explanation: "Sai vì UDP thuần trên cổng 53 không có mã hóa TLS."
+          - id: D
+            answer: "Dùng DNSSEC để mã hóa DNS trên UDP cổng 53."
+            explanation: "Sai vì DNSSEC chỉ cung cấp chữ ký số xác thực tính toàn vẹn chứ không mã hóa nội dung gói tin DNS."
+        correctAnswerId: B
+      - index: 7
+        question: "DNS over HTTPS (DoH) truyền dữ liệu DNS theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa DNS qua TLS trực tiếp, thường qua TCP 853."
+            explanation: "Sai vì truyền DNS trực tiếp trên TLS qua TCP 853 là giao thức DoT (DNS over TLS), không phải DoH."
+          - id: B
+            answer: "Đóng gói DNS trong HTTPS, thường qua cổng 443."
+            explanation: "Đúng vì DoH (RFC 8484) gửi gói tin DNS định dạng wireformat qua các yêu cầu HTTP `GET`/`POST` bên trong phiên HTTPS (cổng 443), hòa lẫn với lưu lượng web thông thường."
+          - id: C
+            answer: "Dùng UDP 53 không mã hóa với mở rộng EDNS(0)."
+            explanation: "Sai vì UDP 53 với EDNS(0) là DNS truyền thống dạng văn bản rõ."
+          - id: D
+            answer: "Ký RRset bằng DNSSEC rồi gửi qua UDP thông thường."
+            explanation: "Sai vì ký RRset qua UDP là DNSSEC, không phải truyền tải mã hóa qua HTTPS."
+        correctAnswerId: B
+      - index: 8
+        question: "QNAME minimization giúp recursive resolver giảm lộ thông tin ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi toàn bộ tên truy vấn đến tất cả máy chủ cha."
+            explanation: "Sai vì gửi nguyên tên đầy đủ (ví dụ `secret.internal.example.com`) lên cả root và TLD chính là hành vi mặc định cũ làm lộ thông tin không cần thiết."
+          - id: B
+            answer: "Bắt buộc mọi DNS query luôn được mã hóa bằng TLS."
+            explanation: "Sai vì QNAME minimization là kỹ thuật thu gọn tên miền gửi đi ở từng chặng phân giải (RFC 7816/9156), hoạt động độc lập với việc có dùng TLS hay không."
+          - id: C
+            answer: "Chỉ hỏi nhãn DNS cần thiết ở từng mức phân giải."
+            explanation: "Đúng vì resolver chỉ hỏi `.com` ở root server, hỏi `example.com` ở `.com` TLD server, và chỉ gửi tên đầy đủ `secret.internal.example.com` tới đúng authoritative server của `example.com`, hạn chế lộ tên miền phụ cho các máy chủ cấp trên."
+          - id: D
+            answer: "Giảm TTL về 0 để xóa cache trong mọi resolver."
+            explanation: "Sai vì QNAME minimization không thay đổi giá trị TTL hay xóa cache."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Vận hành DNS trên cloud, Kubernetes và chẩn đoán với dig"
+    questions:
+      - index: 0
+        question: "Với private DNS zone trong cloud, split-horizon DNS thể hiện hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả bản ghi khác nhau theo view hoặc nguồn truy vấn."
+            explanation: "Đúng vì split-horizon (split-view) DNS trả IP nội bộ/private cho truy vấn xuất phát từ trong VPC/mạng nội bộ và trả IP công khai (hoặc không lộ bản ghi nội bộ) cho truy vấn từ Internet đối với cùng một tên miền."
+          - id: B
+            answer: "Trả mọi DNS query đến cùng một public nameserver."
+            explanation: "Sai vì nếu đẩy toàn bộ ra một public nameserver trả cùng một kết quả thì không còn tách biệt phạm vi nội bộ và công khai."
+          - id: C
+            answer: "Trả bản ghi được mã hóa thay cho bản ghi TXT."
+            explanation: "Sai vì split-horizon phân biệt kết quả theo ngữ cảnh mạng nguồn truy vấn chứ không biến đổi loại bản ghi thành dữ liệu mã hóa thay `TXT`."
+          - id: D
+            answer: "Trả duy nhất NXDOMAIN cho các truy vấn nội bộ."
+            explanation: "Sai vì private DNS zone được tạo ra chính là để phân giải thành công các tên dịch vụ nội bộ trong VPC."
+        correctAnswerId: A
+      - index: 1
+        question: "Anycast giúp tăng tính sẵn sàng của hạ tầng DNS theo cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều DNS server quảng bá cùng IP ở nhiều vị trí."
+            explanation: "Đúng vì với Anycast (qua BGP), nhiều cụm máy chủ DNS ở các vùng địa lý khác nhau cùng công bố một địa chỉ IP; định tuyến mạng tự đưa truy vấn tới điểm gần nhất khỏe mạnh và tự chuyển hướng sang điểm khác khi một vị trí gặp sự cố hoặc bị DDoS."
+          - id: B
+            answer: "Mỗi DNS server cần một IP riêng nhưng chung CNAME."
+            explanation: "Sai vì Anycast sử dụng chung một địa chỉ IP trên nhiều máy chủ/POP, khác với mô hình Unicast mỗi máy một IP."
+          - id: C
+            answer: "Một máy DNS tự sao chép toàn bộ bản ghi bằng AXFR."
+            explanation: "Sai vì AXFR là cơ chế đồng bộ dữ liệu zone giữa primary và secondary chứ không phải cơ chế định tuyến Anycast."
+          - id: D
+            answer: "Mỗi domain bắt buộc có recursive resolver riêng."
+            explanation: "Sai vì Anycast áp dụng rộng rãi cho cả authoritative DNS (như root servers, Cloudflare/Route53) lẫn public recursive resolvers (1.1.1.1, 8.8.8.8), không yêu cầu mỗi domain có resolver riêng."
+        correctAnswerId: A
+      - index: 2
+        question: "Muốn theo dõi chuỗi ủy quyền DNS từ root đến authoritative, nên dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`dig +short example.com` chỉ in câu trả lời cuối."
+            explanation: "Sai vì `+short` rút gọn đầu ra chỉ giữ kết quả cuối cùng từ resolver, ẩn toàn bộ quá trình ủy quyền."
+          - id: B
+            answer: "`dig +tcp example.com` dùng TCP với resolver mặc định."
+            explanation: "Sai vì `+tcp` chỉ đổi giao thức vận chuyển sang TCP khi hỏi resolver mặc định, không duyệt từng cấp từ root."
+          - id: C
+            answer: "`dig +dnssec example.com` yêu cầu bản ghi DNSSEC."
+            explanation: "Sai vì `+dnssec` bật cờ `DO` để xin thêm `RRSIG` từ resolver, không hiển thị vết các bước referral từ root."
+          - id: D
+            answer: "`dig +trace example.com` theo dõi các bước referral."
+            explanation: "Đúng vì tùy chọn `+trace` khiến `dig` tự thực hiện truy vấn lặp bắt đầu từ các root servers (`.`), đi qua TLD (`.com`) rồi tới đúng authoritative nameservers của `example.com` và in rõ từng bước."
+        correctAnswerId: D
+      - index: 3
+        question: "Để hỏi trực tiếp một authoritative server mà không yêu cầu recursion, chọn lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`dig @ns1.example.net example.com A +norecurse`."
+            explanation: "Đúng vì `@ns1.example.net` trỏ truy vấn thẳng tới authoritative server mục tiêu (bỏ qua cache resolver trung gian) và `+norecurse` đặt cờ `RD=0` đúng chuẩn khi hỏi authoritative server."
+          - id: B
+            answer: "`dig @ns1.example.net example.com A +recurse`."
+            explanation: "Sai vì `+recurse` bật cờ `RD=1` yêu cầu recursion, trong khi authoritative server thường từ chối recursion hoặc câu hỏi yêu cầu không dùng recursion."
+          - id: C
+            answer: "`dig example.com A +short +trace`."
+            explanation: "Sai vì `+trace` đi dò từ root qua toàn chuỗi ủy quyền và vẫn dùng resolver cho truy vấn đầu lấy danh sách root hints, không nhắm trực tiếp `@ns1.example.net`."
+          - id: D
+            answer: "`dig @127.0.0.1 example.com A +short`."
+            explanation: "Sai vì `127.0.0.1` là resolver/stub cục bộ trên máy và mặc định bật `RD=1`, không phải hỏi trực tiếp authoritative server từ xa."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong Kubernetes, CoreDNS thường được dùng để thực hiện nhiệm vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải tên Kubernetes Service trong nội bộ cluster."
+            explanation: "Đúng vì CoreDNS đóng vai trò cluster DNS mặc định trong Kubernetes, theo dõi API Server để phân giải tên Service/Pod (ví dụ `<service>.<namespace>.svc.cluster.local`) và chuyển tiếp các tên miền ngoài cluster."
+          - id: B
+            answer: "Tự phát hành chứng chỉ TLS cho mọi Pod đang chạy."
+            explanation: "Sai vì cấp phát chứng chỉ TLS trong Kubernetes thường do cert-manager hoặc service mesh đảm nhiệm, không phải CoreDNS."
+          - id: C
+            answer: "Tự cài mạng overlay và IP của mọi worker node."
+            explanation: "Sai vì cấu hình mạng overlay và cấp IP cho Pod/Node là nhiệm vụ của CNI plugin (như Calico, Cilium, Flannel)."
+          - id: D
+            answer: "Tự chuyển HTTP request đến container theo Ingress."
+            explanation: "Sai vì định tuyến HTTP theo luật Ingress là vai trò của Ingress Controller (như NGINX, Envoy, Traefik), còn CoreDNS chỉ phân giải tên miền DNS."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi Service Kubernetes là headless (`clusterIP: None`), DNS thường trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Duy nhất ClusterIP cho toàn bộ Pod của Service."
+            explanation: "Sai vì thiết lập `clusterIP: None` chính là tắt việc cấp phát ClusterIP ảo cho Service."
+          - id: B
+            answer: "Địa chỉ các endpoint thay vì một ClusterIP cố định."
+            explanation: "Đúng vì với headless Service, CoreDNS trả về tập các bản ghi `A`/`AAAA` (và `SRV` nếu có) trỏ trực tiếp tới IP của từng Pod sẵn sàng (hoặc endpoint), thường dùng cho StatefulSet như Kafka, database cluster để client tự kết nối từng node."
+          - id: C
+            answer: "Địa chỉ NodePort của mọi máy chủ Kubernetes."
+            explanation: "Sai vì headless Service không mở hay trả danh sách cổng NodePort của các worker node."
+          - id: D
+            answer: "Địa chỉ CoreDNS thay cho mỗi endpoint của Service."
+            explanation: "Sai vì CoreDNS chỉ là máy chủ trả lời DNS, không trả IP của chính nó làm địa chỉ đích của Service."
+        correctAnswerId: B

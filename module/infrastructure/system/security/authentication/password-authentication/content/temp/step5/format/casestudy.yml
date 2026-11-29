@@ -1,0 +1,347 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Chính sách mật khẩu, độ dài và chống mật khẩu bị lộ"
+    cases:
+      - index: 0
+        situation: "Một tổ chức yêu cầu mật khẩu phải chứa chữ hoa, chữ thường, số và ký tự đặc biệt, nhưng nhân viên thường chọn mẫu dễ đoán như Welcome2026!."
+        resolve: "Loại bỏ các quy tắc ép buộc thành phần ký tự cứng nhắc (composition rules), chuyển sang ưu tiên độ dài tối thiểu cao hơn (ví dụ từ 12 ký tự trở lên cho mật khẩu/passphrase), tích hợp kiểm tra từ điển mật khẩu phổ biến và danh sách đã rò rỉ (breached password list) cùng MFA cho tài khoản tổ chức."
+        knowledge: "Các quy tắc bắt buộc chữ hoa, số, ký tự đặc biệt thường đẩy người dùng vào những mẫu thay thế dễ đoán (như viết hoa chữ đầu, thêm năm hiện tại và dấu chấm than ở cuối), khiến entropy thực tế thấp hơn nhiều so với kỳ vọng và dễ bị bộ quy tắc dò mật khẩu bẻ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cổng dịch vụ giới hạn mật khẩu ở tám ký tự và âm thầm cắt bỏ phần dư, khiến hai mật khẩu dài khác nhau được xem là giống nhau."
+        resolve: "Nới rộng giới hạn độ dài mật khẩu tối đa lên ít nhất 64 ký tự (hoặc 128 ký tự), không bao giờ âm thầm cắt ngắn đầu vào mà phải trả lỗi kiểm tra hợp lệ rõ ràng nếu vượt ngưỡng tối đa chống DoS, và chọn thuật toán băm không cắt ngắn dữ liệu dài (như Argon2id thay vì bcrypt thuần trên dữ liệu thô)."
+        knowledge: "Việc âm thầm cắt bớt mật khẩu (silent truncation) làm giảm nghiêm trọng không gian tìm kiếm xuống còn 8 ký tự đầu tiên, tạo ảo giác an toàn giả tạo cho người dùng đặt passphrase dài và gây sai lệch kỳ vọng về độ mạnh xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người dùng muốn đặt cụm mật khẩu dài có dấu cách, nhưng biểu mẫu từ chối khoảng trắng và khuyến khích họ dùng chuỗi ngắn khó nhớ."
+        resolve: "Cập nhật bộ kiểm tra đầu vào ở cả client và server để cho phép tất cả ký tự in được bao gồm khoảng trắng (trừ các ký tự điều khiển không hợp lệ nếu có chính sách rõ ràng), chỉ cắt khoảng trắng thừa khi thực sự có lý do giao diện hoặc giữ nguyên vẹn chuỗi người dùng nhập khi đưa vào hàm băm."
+        knowledge: "Cụm mật khẩu (passphrase) gồm nhiều từ cách nhau bởi dấu cách vừa dễ ghi nhớ với con người vừa có độ dài và entropy cao; từ chối khoảng trắng vô tình triệt tiêu một trong những phương pháp tạo mật khẩu mạnh tự nhiên nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống cho phép mật khẩu phổ biến như Password123 dù danh sách mật khẩu bị lộ đã được cập nhật vào quy trình đăng ký."
+        resolve: "Thực thi bước kiểm tra chặn mật khẩu yếu/lộ lọt một cách đồng bộ và bắt buộc ở phía server tại cả luồng đăng ký, đổi mật khẩu lẫn đặt lại mật khẩu; kết hợp so khớp với danh sách mật khẩu đã rò rỉ (có thể dùng mô hình k-anonymity theo tiền tố hash hoặc bloom filter cục bộ), danh sách từ điển tổ chức và từ gần với định danh người dùng."
+        knowledge: "Dù người dùng đặt mật khẩu đáp ứng đủ độ dài hay độ phức tạp bề mặt, nếu mật khẩu đó nằm trong tập dữ liệu rò rỉ công khai thì kẻ tấn công dùng từ điển/credential stuffing sẽ thử trúng gần như ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhân viên phải đổi mật khẩu mỗi 30 ngày dù không có dấu hiệu xâm phạm, dẫn đến việc thêm số thứ tự vào mật khẩu cũ."
+        resolve: "Bỏ chính sách hết hạn mật khẩu định kỳ vô điều kiện; chỉ yêu cầu đổi mật khẩu khi có dấu hiệu lộ lọt, nghi ngờ xâm phạm, khớp danh sách credential bị rò rỉ hoặc theo sự kiện rủi ro, đồng thời bù đắp bằng MFA và giám sát bất thường."
+        knowledge: "Theo khuyến nghị xác thực hiện đại (như NIST SP 800-63B), việc bắt đổi mật khẩu theo chu kỳ ngắn tạo áp lực ghi nhớ khiến người dùng chỉ biến đổi tuần tự trên mật khẩu cũ, làm suy giảm an toàn tổng thể thay vì tăng bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng không cho phép dùng password manager hoặc dán mật khẩu vào biểu mẫu, khiến người dùng chọn mật khẩu đơn giản hơn."
+        resolve: "Gỡ bỏ các script chặn sự kiện `paste`, bật thuộc tính `autocomplete` chuẩn trên ô nhập mật khẩu (`current-password`, `new-password`) để trình duyệt và password manager tự động điền và sinh mật khẩu ngẫu nhiên dài, duy nhất cho từng dịch vụ."
+        knowledge: "Chặn thao tác dán mật khẩu không ngăn được kẻ tấn công tự động hóa ở tầng HTTP mà chỉ cản trở người dùng chân chính sử dụng password manager, gián tiếp buộc họ dùng mật khẩu ngắn, dễ nhớ và tái sử dụng giữa nhiều trang web."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chuẩn hóa Unicode, giới hạn đầu vào và phân tầng chính sách"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ chỉ chấp nhận ASCII trong mật khẩu, trong khi người dùng tạo mật khẩu dài bằng ký tự Unicode và không hiểu vì sao đăng nhập thất bại."
+        resolve: "Hỗ trợ đầy đủ UTF-8/Unicode trong toàn bộ pipeline xử lý mật khẩu từ giao diện, API truyền tải (JSON UTF-8) đến tầng băm; nếu có ký tự không được hỗ trợ theo chính sách, phải báo lỗi xác thực hợp lệ rõ ràng ngay lúc tạo/đổi mật khẩu thay vì mã hóa sai hoặc thay thế âm thầm."
+        knowledge: "Mở rộng tập ký tự sang Unicode giúp người dùng sử dụng ngôn ngữ bản địa hoặc ký tự đa dạng để tăng không gian mật khẩu; việc giới hạn ngầm ở ASCII hoặc chuyển đổi encoding không nhất quán gây lỗi khóa ngoài ý muốn khi đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống chuẩn hóa Unicode khi đăng ký nhưng không áp dụng cùng quy tắc khi đăng nhập, dẫn đến một số mật khẩu hợp lệ không thể xác minh."
+        resolve: "Tách logic chuẩn hóa Unicode (thường là NFC hoặc NFKC tùy thiết kế) thành một bước tiền xử lý dùng chung cho cả bốn luồng: đăng ký, đăng nhập, đổi mật khẩu và đặt lại mật khẩu, đảm bảo chuỗi byte UTF-8 đưa vào hàm băm luôn đồng nhất trên mọi thiết bị và hệ điều hành."
+        knowledge: "Cùng một ký tự có dấu trong Unicode có thể được biểu diễn bằng dạng dựng sẵn (precomposed - NFC) hoặc tổ hợp ký tự gốc cộng dấu tách rời (decomposed - NFD) tùy bộ gõ/hệ điều hành; hàm băm hoạt động ở mức byte nên khác biệt biểu diễn sẽ cho ra hash hoàn toàn khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người dùng có thể tạo mật khẩu dài hàng nghìn ký tự và gửi liên tục yêu cầu đăng nhập, gây tải CPU và bộ nhớ bất thường."
+        resolve: "Đặt giới hạn độ dài tối đa hợp lý ở tầng API trước khi gọi hàm KDF (thường 64-128 ký tự hoặc khoảng 256 byte UTF-8), từ chối ngay payload vượt ngưỡng với mã lỗi chuẩn, kết hợp rate limit và giới hạn kích thước body yêu cầu để ngăn cạn kiệt tài nguyên."
+        knowledge: "Thuật toán băm mật khẩu tốn chi phí CPU và RAM lớn theo thiết kế (password hashing DoS); nếu cho phép mật khẩu quá dài không kiểm soát, kẻ tấn công có thể khuếch đại chi phí xử lý phía server chỉ với vài request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng cùng chính sách mật khẩu cho tài khoản quản trị, tài khoản thông thường và tài khoản dịch vụ mà không xét mức độ rủi ro."
+        resolve: "Phân tầng chính sách xác thực theo mức độ rủi ro và vai trò: tài khoản người dùng phổ thông áp dụng mật khẩu đủ dài + kiểm tra rò rỉ + MFA tùy ngữ cảnh; tài khoản quản trị bắt buộc mật khẩu dài hơn kèm MFA chống phishing; tài khoản dịch vụ/máy-với-máy chuyển sang API key xoay vòng, chứng chỉ số (mTLS) hoặc danh tính workload ngắn hạn thay vì mật khẩu tĩnh."
+        knowledge: "Áp dụng cùng một ngưỡng bảo vệ cho mọi loại danh tính hoặc gây quá tải trải nghiệm cho người dùng thường hoặc để tài khoản đặc quyền cao thiếu lớp bảo vệ tương xứng; chính sách xác thực cần gắn với mô hình đe dọa của từng nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo vệ luồng đăng nhập, chống Brute Force và Enumeration"
+    cases:
+      - index: 0
+        situation: "Nhân viên tái sử dụng mật khẩu công ty trên một diễn đàn bên ngoài và tài khoản công ty bị truy cập sau khi diễn đàn rò rỉ dữ liệu."
+        resolve: "Bắt buộc bật MFA (ưu tiên phương thức mạnh như passkey/security key hoặc TOTP) cho toàn bộ tài khoản nhân viên, triển khai giám sát mật khẩu lộ lọt để phát hiện sớm cặp credential trùng khớp từ các vụ rò rỉ bên ngoài và yêu cầu đặt lại ngay lập tức."
+        knowledge: "Tái sử dụng mật khẩu (password reuse) làm ranh giới tin cậy của tổ chức phụ thuộc vào hệ thống bảo mật yếu nhất bên ngoài mà nhân viên từng đăng ký; mật khẩu đơn lẻ không thể chống được rủi ro từ các vụ rò rỉ dữ liệu của bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Kẻ tấn công dùng danh sách username/password bị lộ từ dịch vụ khác để thử đăng nhập hàng loạt vào cổng khách hàng."
+        resolve: "Áp dụng phòng vệ đa lớp chống credential stuffing: kiểm tra cặp credential mới/đăng nhập với cơ sở dữ liệu mật khẩu rò rỉ, áp dụng rate limit kết hợp theo tài khoản và hành vi mạng, kích hoạt step-up verification (OTP/email xác nhận thiết bị mới) khi đăng nhập từ IP/thiết bị bất thường và khuyến khích khách hàng bật MFA."
+        knowledge: "Credential stuffing không cần dò ngẫu nhiên mà thử trực tiếp các cặp định danh-mật khẩu thật bị lộ từ nơi khác; tỷ lệ thành công cao hơn brute force truyền thống và thường đi qua nhiều IP proxy để lẩn tránh ngưỡng chặn đơn giản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bot thử nhiều tài khoản bằng cùng một mật khẩu phổ biến, trong khi hệ thống chỉ giới hạn số lần thử theo từng địa chỉ IP."
+        resolve: "Bổ sung bộ đếm giới hạn tốc độ theo cả chiều ngang (số lượng tài khoản khác nhau bị thử thất bại từ một IP, một subnet, một fingerprint/TLS client) lẫn chiều dọc (số lần sai trên một tài khoản), đồng thời chặn mật khẩu phổ biến ở khâu đăng ký và yêu cầu thử thách rủi ro khi phát hiện mẫu dò quét ngang."
+        knowledge: "Tấn công password spraying thử một vài mật khẩu phổ biến lên hàng loạt tài khoản khác nhau nhằm tránh vượt ngưỡng khóa trên từng tài khoản riêng lẻ; nếu chỉ đếm sai theo tài khoản hoặc dùng ngưỡng IP lỏng lẻo, luồng dò quét này dễ lọt qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành khóa tài khoản sau ba lần đăng nhập sai, và kẻ tấn công lợi dụng cơ chế này để gây từ chối dịch vụ cho nhân viên."
+        resolve: "Thay cơ chế khóa cứng dài hạn bằng làm chậm lũy tiến (exponential backoff) theo cặp `(tài khoản, IP)` và thử thách bổ sung đối với nguồn yêu cầu lạ, hoặc nếu cần khóa tạm thời ngắn thì chỉ khóa ngữ cảnh/IP nghi ngờ trong khi vẫn cho phép chủ tài khoản xác thực qua thiết bị tin cậy hoặc luồng mở khóa tự phục vụ an toàn."
+        knowledge: "Khóa tài khoản vĩnh viễn hoặc dài hạn dựa trên số lần sai tạo ra lỗ hổng từ chối dịch vụ (account lockout DoS), vì tên đăng nhập thường công khai hoặc dễ suy đoán theo định dạng email công ty."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trang đăng nhập trả thông báo khác nhau cho username không tồn tại và mật khẩu sai, giúp kẻ tấn công thu thập danh sách tài khoản hợp lệ."
+        resolve: "Trả về một thông báo lỗi thống nhất, trung tính (ví dụ 'Tên đăng nhập hoặc mật khẩu không đúng') cùng mã trạng thái HTTP và cấu trúc payload giống hệt nhau cho cả hai trường hợp sai tài khoản và sai mật khẩu."
+        knowledge: "Account enumeration cho phép kẻ tấn công xác nhận trước danh sách tài khoản tồn tại thật trong hệ thống, từ đó tối ưu hóa tấn công dò mật khẩu, credential stuffing và lừa đảo nhắm mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Thời gian phản hồi của luồng đăng nhập khác biệt rõ rệt giữa tài khoản tồn tại và tài khoản không tồn tại dù thông báo hiển thị giống nhau."
+        resolve: "Khi tài khoản không tồn tại, vẫn thực hiện một phép băm mật khẩu giả lập (dummy verify) dùng đúng thuật toán và tham số cost của hệ thống trước khi trả lỗi, đồng thời chuẩn hóa các thao tác phụ trợ để thời gian xử lý trung bình giữa hai nhánh không chênh lệch đáng kể."
+        knowledge: "Phép tính KDF (như Argon2id/bcrypt) thường tốn hàng chục đến hàng trăm mili-giây; nếu nhánh không tìm thấy user trả về ngay lập tức trong vài mili-giây, kênh phụ thời gian (timing side-channel) sẽ làm lộ sự tồn tại của tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống chỉ áp dụng rate limit theo IP, nhưng botnet phân tán yêu cầu đăng nhập qua hàng nghìn địa chỉ khác nhau."
+        resolve: "Kết hợp rate limit theo định danh tài khoản đích (per-account throttling), theo dải mạng/ASN và danh tiếng IP (proxy/TOR/datacenter), phân tích TLS/HTTP fingerprint và áp dụng xác thực thích ứng theo rủi ro (risk-based step-up) khi một tài khoản đột ngột nhận nhiều lượt thử từ nhiều quốc gia hoặc IP lạ."
+        knowledge: "Trong môi trường botnet phân tán hoặc dịch vụ proxy dân cư, địa chỉ IP nguồn không còn đại diện cho một tác nhân duy nhất; ranh giới kiểm soát bắt buộc phải dịch chuyển sang tài khoản đích và đặc trưng hành vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Người dùng nhập sai mật khẩu nhiều lần do bàn phím đang bật sai layout, nhưng cơ chế chống brute force khóa tài khoản quá lâu và không có quy trình mở khóa an toàn."
+        resolve: "Ưu tiên độ trễ tăng dần ngắn và giới hạn khóa tạm thời có thời gian tự hết hạn hợp lý (ví dụ vài phút), hiển thị gợi ý kiểm tra Caps Lock/bộ gõ mà không làm lộ lỗi chi tiết, đồng thời cung cấp quy trình tự mở khóa an toàn qua liên kết/mã xác minh gửi tới kênh tin cậy đã xác thực (hoặc MFA) thay vì khóa cứng chờ hỗ trợ."
+        knowledge: "Kiểm soát chống lạm dụng quá khắt khe làm giảm tính sẵn sàng và đẩy người dùng sang tạo ticket hỗ trợ thủ công vốn tốn chi phí và dễ trở thành điểm yếu social engineering."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng cho phép thử mật khẩu không giới hạn trên endpoint đăng nhập dự phòng dành cho thiết bị cũ."
+        resolve: "Áp dụng đồng nhất mọi chính sách rate limit, lockout/backoff, kiểm tra mật khẩu và ghi audit log trên toàn bộ các endpoint xác thực (web, mobile API, legacy endpoint, GraphQL/gRPC), hoặc ngưng hỗ trợ các endpoint cũ thiếu cơ chế bảo vệ tương đương."
+        knowledge: "Kẻ tấn công luôn tìm điểm yếu nhất trên bề mặt tấn công; một endpoint dự phòng hoặc API phiên bản cũ không có rate limit sẽ làm vô hiệu hóa hoàn toàn lớp bảo vệ đã xây dựng ở cổng đăng nhập chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lưu trữ mật khẩu, Salt và lựa chọn thuật toán băm"
+    cases:
+      - index: 0
+        situation: "Nhân viên hỗ trợ có thể tra cứu mật khẩu hiện tại của khách hàng trong trang quản trị để giúp họ đăng nhập."
+        resolve: "Chuyển ngay sang lưu mật khẩu bằng hàm băm một chiều có salt (Argon2id/bcrypt/scrypt) để không ai có thể đọc lại mật khẩu gốc; loại bỏ tính năng xem mật khẩu ở trang quản trị và thay bằng quy trình gửi liên kết đặt lại mật khẩu an toàn hoặc hỗ trợ khôi phục có xác minh."
+        knowledge: "Mật khẩu phải không thể khôi phục ngược (irreversible), kể cả đối với quản trị viên hệ thống hay nhân viên vận hành; lưu plaintext hoặc mã hóa hai chiều tạo rủi ro rò rỉ nội bộ và lộ toàn bộ mật khẩu người dùng khi DB bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cơ sở dữ liệu người dùng lưu mật khẩu dưới dạng SHA-256 không salt và bản sao lưu bị đánh cắp."
+        resolve: "Xem toàn bộ mật khẩu trong bản sao lưu bị đánh cắp là đã bị phơi bày ở mức rủi ro cao: ép buộc đặt lại mật khẩu hoặc khóa phiên cho các tài khoản bị ảnh hưởng, đồng thời nâng cấp hệ thống lưu trữ sang KDF chuyên dụng với salt ngẫu nhiên riêng cho từng tài khoản (như Argon2id) trước khi khôi phục dịch vụ."
+        knowledge: "SHA-256 không salt vừa chạy cực nhanh trên GPU/ASIC vừa cho kết quả giống hệt nhau với cùng mật khẩu, khiến kẻ tấn công dễ dàng đối chiếu với rainbow table hoặc từ điển băm sẵn trên hàng loạt tài khoản cùng lúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Mọi tài khoản được băm bằng cùng một salt tĩnh cấu hình toàn hệ thống, khiến các mật khẩu giống nhau tạo ra cùng giá trị hash."
+        resolve: "Sinh salt ngẫu nhiên duy nhất (tối thiểu 16 byte từ CSPRNG) cho riêng từng mật khẩu mỗi khi tạo mới hoặc thay đổi mật khẩu, lưu salt gắn liền với từng bản ghi hash (thường theo định dạng chuẩn như PHC string) và migrate dần người dùng qua cơ chế rehash khi đăng nhập."
+        knowledge: "Salt tĩnh dùng chung toàn hệ thống không chống được việc nhận diện các tài khoản dùng chung mật khẩu và cho phép kẻ tấn công dựng một bảng tra cứu hoặc bẻ khóa song song cho toàn bộ cơ sở dữ liệu với cùng công sức tính toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ dùng salt ngẫu nhiên nhưng tạo salt mới mỗi lần xác minh, khiến hệ thống không thể kiểm tra mật khẩu đã lưu."
+        resolve: "Chỉ sinh salt ngẫu nhiên mới khi tạo tài khoản hoặc khi đặt/đổi mật khẩu, sau đó lưu salt cùng với kết quả hash trong bản ghi người dùng; khi xác minh đăng nhập, đọc lại chính salt đã lưu của bản ghi đó để băm lại mật khẩu người dùng vừa nhập và so sánh theo thời gian hằng số (constant-time comparison)."
+        knowledge: "Salt không phải bí mật cần giấu kín mà là tham số công khai đi kèm mỗi bản ghi mật khẩu để đảm bảo tính xác định khi verify và tính duy nhất giữa các tài khoản; nếu sinh lại salt mới lúc đăng nhập, hàm băm sẽ luôn cho ra digest khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm bảo mật chọn SHA-256 lặp nhiều vòng để lưu mật khẩu nhưng chưa đánh giá các password hashing function chuyên dụng và chi phí bộ nhớ."
+        resolve: "Chuyển sang thuật toán băm mật khẩu chuyên dụng có khả năng tiêu tốn bộ nhớ (memory-hard) như Argon2id (ưu tiên) hoặc scrypt; nếu bị giới hạn bởi yêu cầu tương thích chuẩn cũ thì mới cân nhắc PBKDF2-HMAC-SHA256/SHA512 với số vòng lặp đủ lớn theo khuyến nghị hiện hành."
+        knowledge: "Hàm băm thuần CPU lặp nhiều vòng (như SHA-256 lặp hoặc PBKDF2) vẫn dễ bị tăng tốc mạnh trên GPU và ASIC vì tốn rất ít bộ nhớ; các thuật toán memory-hard như Argon2id ép kẻ tấn công phải tốn băng thông và dung lượng RAM lớn cho mỗi luồng dò song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Máy chủ dùng Argon2id với tham số rất thấp để tiết kiệm CPU, khiến việc dò mật khẩu ngoại tuyến trở nên rẻ hơn dự kiến."
+        resolve: "Benchmark lại trên phần cứng xác thực thực tế để nâng các tham số Argon2id (memory `m`, iterations `t`, parallelism `p`) lên ngưỡng an toàn phù hợp với SLA độ trễ của hệ thống (ví dụ vài chục MiB bộ nhớ và độ trễ xác minh khoảng 100-300 ms dưới tải chuẩn), đồng thời kích hoạt nâng cấp hash tự động khi người dùng đăng nhập."
+        knowledge: "Argon2id chỉ phát huy sức mạnh chống brute-force ngoại tuyến khi tham số chi phí được cấu hình tương xứng với năng lực phần cứng hiện đại; đặt `m` hoặc `t` quá thấp khiến thuật toán chuyên dụng mất lợi thế bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Tham số Argon2id được đặt quá cao trên cụm đăng nhập có lưu lượng lớn, gây cạn bộ nhớ khi có đợt đăng nhập đồng thời."
+        resolve: "Tính toán bài toán dung lượng đồng thời (`max_concurrent_verifies * memory_per_verify`), điều chỉnh lại bộ ba `(m, t, p)` cân bằng giữa RAM và CPU (ví dụ giảm `m` về mức hợp lý và tăng `t` để giữ tổng thời gian xử lý), kết hợp hàng đợi giới hạn concurrency (semaphore/worker pool) và rate limit để bảo vệ tiến trình khỏi OOM."
+        knowledge: "Do Argon2id cấp phát một vùng nhớ lớn cho mỗi phép tính song song, lưu lượng đăng nhập tăng đột biến (hoặc bị flood) có thể gây tràn RAM toàn hệ thống nếu không giới hạn số tác vụ KDF chạy đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng dùng bcrypt nhưng không kiểm tra giới hạn độ dài đầu vào theo byte, khiến phần cuối của mật khẩu dài bị bỏ qua."
+        resolve: "Chuyển sang Argon2id (không giới hạn thực tế ở 72 byte) cho mật khẩu mới; nếu vẫn phải duy trì bcrypt vì hệ thống cũ, kiểm tra độ dài chuỗi UTF-8 không vượt quá 72 byte (báo lỗi rõ khi đăng ký nếu vượt hoặc áp dụng pre-hash chuẩn hóa có khóa/domain rõ ràng trước khi đưa vào bcrypt theo cùng quy ước nhất quán)."
+        knowledge: "Đặc tả chuẩn của bcrypt chỉ xử lý tối đa 72 byte đầu tiên của chuỗi mật khẩu (tính theo UTF-8, nhiều ký tự Unicode chiếm 2-4 byte), mọi byte sau vị trí 72 đều bị cắt bỏ âm thầm trong phép tính khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản lý Pepper, Metadata thuật toán và Rehash nâng cấp"
+    cases:
+      - index: 0
+        situation: "Một tổ chức lưu pepper cùng cơ sở dữ liệu người dùng, nên kẻ lấy được bản sao dữ liệu cũng có đủ thông tin để xác minh hash ngoại tuyến."
+        resolve: "Tách pepper ra khỏi cơ sở dữ liệu và lưu trữ ở ranh giới tin cậy riêng biệt (như KMS, HSM hoặc secret manager chỉ cấp quyền đọc cho dịch vụ xác thực); dùng khóa pepper đó để tính HMAC trước hoặc sau bước KDF nhằm bảo vệ ngay cả khi bản sao lưu DB bị đánh cắp."
+        knowledge: "Pepper là bí mật dùng chung cấp ứng dụng được thiết kế để buộc kẻ tấn công phải chiếm được cả tầng ứng dụng/quản lý khóa lẫn cơ sở dữ liệu; lưu pepper trong cùng DB xóa bỏ ranh giới tách biệt này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Khóa pepper được lưu trong cấu hình triển khai và nhiều nhóm vận hành có thể đọc, trong khi không có kế hoạch xoay vòng hoặc khôi phục."
+        resolve: "Giới hạn quyền truy cập pepper theo nguyên tắc đặc quyền tối thiểu qua secret manager/HSM (không đưa vào file cấu hình hay kho mã nguồn), gắn định danh phiên bản khóa (`pepper_key_id`) vào metadata bản ghi mật khẩu để hỗ trợ xoay vòng khóa định kỳ và lưu bản sao dự phòng mã hóa an toàn cho kịch bản khôi phục thảm họa."
+        knowledge: "Nếu quá nhiều vai trò vận hành đọc được pepper, bí mật này mất giá trị phòng vệ nội bộ; thiếu cơ chế key versioning sẽ khiến việc xoay vòng pepper làm hỏng hàng loạt phiên xác thực hiện có hoặc không thể khôi phục khi mất khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi nâng cấp password hashing parameters, hệ thống tiếp tục giữ hash cũ vô thời hạn dù người dùng đăng nhập thành công hằng ngày."
+        resolve: "Áp dụng chiến lược rehash khi đăng nhập (lazy rehashing): ngay sau khi xác minh thành công mật khẩu người dùng nhập, kiểm tra nếu hash hiện tại dùng thuật toán cũ hoặc tham số cost thấp hơn chính sách mới thì băm lại trực tiếp mật khẩu vừa nhập theo chuẩn mới và cập nhật DB."
+        knowledge: "Vì hàm băm mật khẩu là biến đổi một chiều nên server không thể tự tính lại hash với cost mới khi người dùng không nhập plaintext; thời điểm đăng nhập thành công là cơ hội an toàn và ít ảnh hưởng nhất để nâng cấp dần toàn bộ cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một số tài khoản cũ được tạo bằng thuật toán hash yếu, nhưng hệ thống chưa lưu metadata để biết thuật toán và tham số nào đã được dùng."
+        resolve: "Chuẩn hóa cột lưu trữ hash theo định dạng tự mô tả (như PHC string format gồm tên thuật toán, phiên bản, salt, cost parameters và digest) hoặc bổ sung cột metadata `hash_version`; với các hash cũ không rõ tham số, gắn nhãn di sản (legacy) để vừa xác minh tạm thời qua bộ kiểm tra tương thích vừa tự động nâng cấp lên Argon2id ở lần đăng nhập kế tiếp."
+        knowledge: "Khả năng nâng cấp linh hoạt (crypto-agility) đòi hỏi hệ thống nhận biết chính xác thuật toán và tham số đã sinh ra từng digest; nếu không lưu metadata, việc thay đổi thuật toán sẽ gây gãy xác thực cho người dùng cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đổi mật khẩu, xác thực lại và thiết kế token đặt lại"
+    cases:
+      - index: 0
+        situation: "Người dùng đổi mật khẩu nhưng các phiên đăng nhập cũ trên thiết bị thất lạc vẫn còn hiệu lực trong nhiều ngày."
+        resolve: "Khi sự kiện đổi mật khẩu hoặc đặt lại mật khẩu thành công, thu hồi toàn bộ phiên đăng nhập và refresh token hiện có trên mọi thiết bị khác (chỉ giữ lại phiên hiện tại nếu người dùng chủ động đổi trong cài đặt và xác nhận giữ phiên, hoặc buộc đăng nhập lại toàn bộ khi reset do quên/nghi ngờ lộ lọt)."
+        knowledge: "Đổi mật khẩu thường là biện pháp khẩn cấp để cắt quyền truy cập trái phép; nếu session và token phát hành trước thời điểm đổi mật khẩu vẫn tiếp tục được tin cậy, kẻ chiếm phiên hoặc thiết bị thất lạc vẫn duy trì quyền truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Luồng đổi mật khẩu chỉ yêu cầu phiên đăng nhập hiện tại và không xác minh lại mật khẩu cũ hoặc một yếu tố xác thực gần đây."
+        resolve: "Bắt buộc người dùng nhập lại mật khẩu hiện tại (và thực hiện step-up MFA nếu tài khoản đã bật MFA) ngay trước khi cho phép đặt mật khẩu mới; đồng thời gửi thông báo xác nhận tới kênh email/thiết bị đã đăng ký ngay sau khi thay đổi."
+        knowledge: "Phiên đang mở có thể bị lạm dụng từ máy tính chưa khóa màn hình hoặc qua lỗ hổng XSS/CSRF; yêu cầu xác thực lại (re-authentication) bảo vệ ranh giới thay đổi thông tin xác thực cốt lõi khỏi việc chiếm đoạt vĩnh viễn tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Email đặt lại mật khẩu chứa token có entropy thấp, thời hạn dài và có thể được sử dụng nhiều lần."
+        resolve: "Sinh token đặt lại mật khẩu từ CSPRNG với tối thiểu 128-256 bit entropy, đặt thời hạn hiệu lực ngắn (ví dụ 15-30 phút), ràng buộc chặt với một tài khoản và một mục đích cụ thể, đồng thời đánh dấu tiêu thụ một lần (single-use) ngay trong transaction khi người dùng hoàn tất đặt mật khẩu mới."
+        knowledge: "Token reset mật khẩu có quyền năng tương đương việc đăng nhập thành công; entropy thấp tạo rủi ro bị đoán thử, thời hạn dài kéo rộng cửa sổ bị đánh cắp qua hộp thư, còn dùng lại nhiều lần biến đường dẫn khôi phục thành cửa hậu tồn tại dai dẳng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Token đặt lại mật khẩu được lưu nguyên văn trong cơ sở dữ liệu, và bản sao dữ liệu bị truy cập trái phép."
+        resolve: "Không bao giờ lưu plaintext password reset token trong DB; chỉ gửi token thô qua kênh truyền an toàn tới người dùng và lưu bản băm một chiều (ví dụ SHA-256 của token ngẫu nhiên entropy cao) trong cơ sở dữ liệu để đối chiếu khi người dùng gửi lại token."
+        knowledge: "Token đặt lại mật khẩu đang chờ xử lý là một secret tương đương mật khẩu tạm thời; nếu kẻ tấn công đọc được bảng lưu token qua SQL injection hoặc lộ backup DB, chúng có thể dùng token nguyên văn để chiếm quyền ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo vệ luồng đặt lại và khôi phục mật khẩu"
+    cases:
+      - index: 0
+        situation: "Trang đặt lại mật khẩu phản hồi khác nhau khi email tồn tại và không tồn tại, giúp dò danh sách khách hàng."
+        resolve: "Trả về cùng một mã trạng thái HTTP và thông báo trung tính duy nhất (ví dụ 'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi') cho cả email hợp lệ lẫn không tồn tại, đồng thời đẩy tác vụ tạo token và gửi email sang xử lý bất đồng bộ để không rò rỉ khác biệt thời gian phản hồi."
+        knowledge: "Luồng quên mật khẩu là điểm thu thập danh sách người dùng phổ biến nhất nếu tiết lộ trạng thái tồn tại của email qua nội dung thông báo, mã HTTP hoặc thời gian xử lý khác biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Liên kết reset password dùng hostname lấy trực tiếp từ header của request, cho phép kẻ tấn công tạo URL khôi phục trỏ đến tên miền giả."
+        resolve: "Tuyệt đối không lấy giá trị `Host` hoặc `X-Forwarded-Host` từ HTTP request để dựng URL khôi phục; luôn cấu hình domain ứng dụng chuẩn tắc (canonical base URL) cố định từ cấu hình phía server đã kiểm duyệt (hoặc đối chiếu allowlist tên miền hợp lệ nghiêm ngặt)."
+        knowledge: "Lỗ hổng Host Header Injection / Password Reset Poisoning cho phép kẻ tấn công kích hoạt yêu cầu reset cho tài khoản nạn nhân kèm header `Host` trỏ về máy chủ của mình; khi nạn nhân bấm vào liên kết trong email, token bí mật sẽ bị gửi thẳng tới tên miền của attacker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Token reset password xuất hiện trong URL và bị ghi vào access log, analytics hoặc header Referer khi người dùng mở trang khôi phục."
+        resolve: "Thiết lập `Referrer-Policy: no-referrer` trên trang khôi phục và chặn nạp script bên thứ ba/analytics trên route reset mật khẩu; tốt hơn nữa là truyền token qua URL chỉ để trang trung gian tiêu thụ ngay sang cookie phiên `HttpOnly` ngắn hạn (POST/redirect sang URL sạch không còn token) hoặc dùng mã OTP nhập tay gửi qua email kết hợp xác minh bổ sung."
+        knowledge: "Query string trong URL dễ bị lộ qua lịch sử trình duyệt, nhật ký proxy/web server, công cụ theo dõi bên thứ ba và header `Referer` khi trang tải tài nguyên ngoài; rò rỉ token reset cho phép bên thứ ba dùng lại nếu token chưa kịp tiêu thụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Người dùng yêu cầu nhiều email đặt lại mật khẩu và hệ thống vẫn chấp nhận mọi token cũ sau khi token mới được phát hành."
+        resolve: "Vô hiệu hóa ngay toàn bộ các password reset token cũ còn đang chờ của tài khoản đó mỗi khi phát hành token mới (hoặc mỗi khi mật khẩu được đổi thành công), kết hợp rate limit theo tài khoản và IP để tránh lạm dụng gửi thư hàng loạt."
+        knowledge: "Chỉ duy trì tối đa một token khôi phục hiệu lực gần nhất cho một tài khoản thu hẹp đáng kể bề mặt tấn công; nếu giữ mọi token đã phát hành cùng lúc, các email cũ nằm lại trong hộp thư hoặc hệ thống trung gian sẽ trở thành rủi ro kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhân viên mất quyền truy cập email khôi phục và yêu cầu helpdesk đặt mật khẩu mới sau khi chỉ cung cấp thông tin cá nhân công khai."
+        resolve: "Cấm nhân viên helpdesk đặt lại mật khẩu hoặc thay đổi thông tin liên lạc khôi phục chỉ dựa vào thông tin cá nhân dễ tìm (ngày sinh, số điện thoại, địa chỉ); bắt buộc quy trình xác minh danh tính đa tầng mạnh (như xác nhận qua quản lý trực tiếp/tài khoản nhân sự nội bộ, đối chiếu giấy tờ bảo mật hoặc mã khôi phục ngoại tuyến), áp dụng thời gian chờ kèm cảnh báo và ghi audit log đầy đủ."
+        knowledge: "Quy trình hỗ trợ thủ công là kênh thay thế trực tiếp cho luồng xác thực tự động; nếu helpdesk có ngưỡng xác minh yếu hơn, kẻ tấn công sẽ dùng social engineering qua điện thoại hoặc ticket để vượt qua mọi lớp bảo vệ mật khẩu và MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Kẻ tấn công chiếm tài khoản email của người dùng rồi sử dụng chức năng quên mật khẩu để thay đổi thông tin đăng nhập của tài khoản chính."
+        resolve: "Không để email trở thành yếu tố khôi phục đơn lẻ có toàn quyền: yêu cầu xác minh thêm yếu tố thứ hai (MFA/recovery code) trong luồng đặt lại mật khẩu khi tài khoản đã bật MFA, gửi cảnh báo đa kênh (SMS/ứng dụng/kênh phụ) khi có thay đổi mật khẩu hoặc yếu tố khôi phục, và cân nhắc thời gian trì hoãn cho thay đổi nhạy cảm khi ngữ cảnh rủi ro cao."
+        knowledge: "Nếu quyền truy cập email đồng nghĩa với toàn quyền đặt lại mật khẩu và vượt qua tài khoản, ranh giới bảo mật của dịch vụ bị hạ xuống ngang với mức bảo mật hộp thư của người dùng vốn thường là mục tiêu phishing phổ biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Vòng đời danh tính, bảo vệ Log và ứng phó rò rỉ mật khẩu"
+    cases:
+      - index: 0
+        situation: "Một nhân viên nghỉ việc nhưng tài khoản mật khẩu vẫn hoạt động vì quy trình vô hiệu hóa danh tính không đồng bộ với hệ thống đăng nhập."
+        resolve: "Tích hợp quy trình nhân sự (Joiner-Mover-Leaver) hoặc nhà cung cấp danh tính tập trung (IdP/SSO) với hệ thống xác thực để tự động vô hiệu hóa tài khoản, thu hồi toàn bộ phiên đang mở, API token và khóa khôi phục ngay tại thời điểm chấm dứt công việc, kết hợp rà soát đối chiếu định kỳ danh sách tài khoản hoạt động."
+        knowledge: "Tài khoản mồ côi (orphaned accounts) của nhân viên đã nghỉ việc là lỗ hổng vòng đời danh tính nghiêm trọng vì không còn chủ sở hữu hợp pháp theo dõi cảnh báo nhưng vẫn giữ quyền truy cập nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tổ chức phát hiện tệp chứa username và password bị đưa lên kho mã nguồn công khai nhưng chưa xác định được tài khoản nào đã bị sử dụng."
+        resolve: "Coi toàn bộ cặp credential từng xuất hiện trên kho công khai (kể cả trong lịch sử commit) là đã bị lộ hoàn toàn: khóa hoặc buộc đặt lại mật khẩu ngay lập tức cho mọi tài khoản có trong tệp, thu hồi tất cả phiên và token liên quan, rà soát nhật ký đăng nhập bất thường/hành động sau đăng nhập và xóa bí mật khỏi lịch sử git đồng thời bật secret scanning."
+        knowledge: "Dữ liệu đưa lên kho mã nguồn công khai bị các bot tự động thu thập trong vài giây đến vài phút nên việc chỉ xóa commit mới không loại bỏ được nguy cơ; ứng phó sự cố phải ưu tiên cắt quyền trước rồi mới điều tra dấu vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Audit log ghi mật khẩu người dùng và token reset trong payload request để tiện tái hiện sự cố."
+        resolve: "Cấu hình bộ lọc làm sạch/che giấu (log redaction/masking) ở cả tầng ứng dụng, reverse proxy và hệ thống thu thập log để tuyệt đối không ghi trường `password`, `newPassword`, `token`, `secret` hay header `Authorization`/`Cookie`; chỉ ghi metadata sự kiện an toàn (user_id, kết quả, IP, mã lỗi, trace_id)."
+        knowledge: "Hệ thống log tập trung thường có ranh giới truy cập rộng hơn cơ sở dữ liệu xác thực và lưu trữ lâu dài ở dạng plaintext; ghi nhận mật khẩu hay token vào log biến kho nhật ký thành nguồn rò rỉ credential trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau một vụ rò rỉ hash mật khẩu, đội vận hành chỉ yêu cầu người dùng đổi mật khẩu mà chưa thu hồi phiên, đánh giá credential reuse hoặc giám sát đăng nhập bất thường."
+        resolve: "Thực hiện đầy đủ playbook ứng phó rò rỉ xác thực: vô hiệu hóa toàn bộ phiên, refresh token và recovery token hiện có; buộc đặt lại mật khẩu (không cho tái sử dụng mật khẩu cũ) và nâng cấp thuật toán/cost hash nếu yếu; cảnh báo người dùng đổi mật khẩu ở dịch vụ khác nếu từng dùng chung; đồng thời tăng cường giám sát đăng nhập bất thường và credential stuffing hậu sự cố."
+        knowledge: "Xử lý rò rỉ hash chỉ bằng thông báo đổi mật khẩu bỏ sót hai đường tấn công song song: kẻ tấn công tiếp tục dùng phiên đang mở trước khi hết hạn và tấn công dò mật khẩu/tái sử dụng credential vào các tài khoản chậm thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống xác thực dùng chung tài khoản mặc định cho nhiều thiết bị vận hành, khiến không thể quy trách nhiệm cho từng người và khó thu hồi riêng lẻ."
+        resolve: "Xóa bỏ hoặc vô hiệu hóa tài khoản dùng chung/mặc định trên môi trường sản xuất; cấp định danh riêng cho từng người vận hành (kèm MFA và phân quyền theo vai trò), còn đối với truy cập khẩn cấp (break-glass account) thì tách riêng, khóa mật khẩu phức tạp trong két bảo mật/PAM, chỉ mở khi có phê duyệt và phát cảnh báo tức thì khi sử dụng."
+        knowledge: "Tính không thể quy trách nhiệm (non-repudiation / accountability) bị phá vỡ khi nhiều người dùng chung một credential; khi một thành viên rời nhóm hoặc làm lộ mật khẩu, tổ chức buộc phải xoay vòng cho tất cả hoặc mất khả năng truy vết người thực hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,88 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên lý GitOps và tổ chức manifest đa môi trường"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt GitOps với một pipeline CI/CD trực tiếp đẩy thay đổi vào Kubernetes như thế nào qua vai trò của Git, trạng thái khai báo, controller đối soát và khả năng truy vết ai đã thay đổi môi trường?"
+        knowledge: "Bốn nguyên lý cốt lõi của OpenGitOps (Declarative, Versioned and Immutable, Pulled Automatically, Continuously Reconciled) so với mô hình Push-based CI/CD truyền thống. Sự khác biệt về ranh giới bảo mật (CI không giữ cluster admin credential), khả năng phát hiện và tự sửa configuration drift của vòng lặp đối soát, cùng cơ chế audit trail gắn mọi thay đổi với lịch sử commit trên Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một nền tảng có nhiều microservice dùng chung cấu hình nền nhưng cần khác biệt giữa development, staging và production; bạn sẽ tổ chức repository, manifest, Kustomize overlay hoặc Helm values như thế nào để giảm trùng lặp và tránh cấu hình của môi trường này ảnh hưởng môi trường khác?"
+        knowledge: "Nguyên tắc tách biệt Config Repo khỏi App Repo và mẫu tổ chức Base/Overlay (Kustomize) hoặc Chart với Values theo môi trường (Helm) để dùng chung cấu trúc chuẩn mà vẫn cô lập tham số riêng. Sự đánh đổi giữa mô hình thư mục theo môi trường trên một nhánh chính (directory-per-env) và nhánh theo môi trường (branch-per-env, thường dễ gây xung đột khi merge) nhằm bảo đảm cô lập blast radius."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cơ chế đối soát, phát hiện drift và dọn dẹp tài nguyên"
+    questions:
+      - index: 0
+        question: "Sau khi CI đẩy một container image mới lên registry, ứng dụng do Argo CD hoặc Flux quản lý vẫn chạy phiên bản cũ; bạn sẽ kiểm tra image tag hoặc digest, Git revision, manifest đã render, trạng thái đồng bộ và tiến trình rollout theo thứ tự nào để tìm nguyên nhân?"
+        knowledge: "Chuỗi dữ liệu của vòng lặp GitOps từ Image Registry đến Git Manifest Update (thủ công hoặc qua Image Updater), Git Source Controller (revision, polling hoặc webhook), bước render manifest (Helm/Kustomize), trạng thái Sync/Reconcile (OutOfSync, lỗi schema hoặc admission) và tiến trình Kubernetes Deployment Rollout. Tác dụng của việc cập nhật immutable image tag/digest trên Git để kích hoạt triển khai mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong lúc xử lý sự cố, kỹ sư dùng lệnh trực tiếp tăng số replica của Deployment rồi controller GitOps đưa cấu hình về giá trị cũ; bạn sẽ phân tích drift, cơ chế tự khôi phục trạng thái mong muốn và tương tác với HPA để thiết kế quy trình thay đổi khẩn cấp như thế nào?"
+        knowledge: "Cơ chế Self-heal của GitOps controller: mọi thay đổi trực tiếp ngoài luồng Git (kubectl patch/scale) đều bị xem là drift và bị ghi đè về trạng thái khai báo. Cách cấu hình ignoreDifferences (ví dụ bỏ qua spec.replicas khi dùng HPA) và thiết kế quy trình break-glass khẩn cấp (tạm dừng auto-sync kèm cảnh báo hoặc hợp thức hóa thay đổi qua hotfix PR trên Git)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một ứng dụng bị xóa khỏi repository nhưng các tài nguyên Kubernetes và PersistentVolumeClaim vẫn còn trên cluster; bạn sẽ đánh giá chính sách prune, tài nguyên mồ côi, finalizer và nhu cầu lưu giữ dữ liệu thế nào trước khi cho phép controller dọn dẹp?"
+        knowledge: "Cơ chế Pruning (tự động xóa tài nguyên trên cluster khi bị gỡ khỏi Git) và khái niệm tài nguyên mồ côi (orphaned resources) trong Argo CD hoặc Flux. Vai trò của Kubernetes Finalizer, annotation bảo vệ chống xóa nhầm (prune=false, deletion policy) và ReclaimPolicy của PersistentVolume (Retain vs Delete) để bảo vệ dữ liệu trạng thái trước khi cho phép dọn dẹp tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thăng cấp môi trường và chiến lược khôi phục thay đổi"
+    questions:
+      - index: 0
+        question: "Khi cần thăng cấp đúng một phiên bản đã kiểm thử từ staging lên production, bạn sẽ tổ chức pull request, phê duyệt, tham chiếu image bằng digest, kiểm tra chính sách và tự động hóa cập nhật manifest như thế nào để bảo đảm artifact triển khai không bị thay đổi ngoài ý muốn?"
+        knowledge: "Quy trình Environment Promotion bất biến trong GitOps: dùng Pull Request để chuyển tham chiếu image digest SHA256 đã qua kiểm thử (thay vì mutable tag) sang thư mục production. Kết hợp cơ chế bảo vệ nhánh (CODEOWNERS, peer review), policy-as-code (OPA/Kyverno kiểm tra nguồn image và chữ ký) cùng công cụ cập nhật manifest tự động tạo PR có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một lần phát hành làm lỗi giao dịch tăng cao và nhóm muốn hoàn nguyên commit Git, nhưng phiên bản mới đã chạy migration cơ sở dữ liệu không tương thích ngược; bạn sẽ lập kế hoạch rollback hoặc roll-forward, kiểm tra trạng thái dữ liệu và xác nhận khôi phục dịch vụ như thế nào?"
+        knowledge: "Giới hạn của git revert trong GitOps đối với thay đổi có trạng thái: controller chỉ đồng bộ manifest khai báo chứ không tự đảo ngược dữ liệu hay schema DB đã biến đổi. Phân biệt chiến lược Rollback ứng dụng kết hợp mẫu Expand-and-Contract với Roll-forward sửa lỗi khi migration không tương thích ngược, kèm tiêu chí kiểm chứng tính toàn vẹn dữ liệu và health check dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân quyền đa nhóm và quản lý Secret trong GitOps"
+    questions:
+      - index: 0
+        question: "Trong một cluster dùng chung cho nhiều đội sản phẩm, bạn sẽ phân quyền repository, namespace, service account, Argo CD AppProject hoặc phạm vi đối soát của Flux ra sao để controller không có đặc quyền quá rộng và một đội không thể chiếm tài nguyên của đội khác?"
+        knowledge: "Nguyên tắc Least Privilege cho mô hình Multi-tenant GitOps: tách biệt quyền điều phối theo ranh giới rõ ràng bằng Argo CD AppProject (giới hạn sourceRepos, destinations, clusterResourceWhitelist) hoặc Flux service account impersonation gắn RBAC riêng theo namespace từng đội. Kết hợp ResourceQuota và NetworkPolicy để ngăn leo thang đặc quyền hoặc chiếm dụng tài nguyên chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một ứng dụng GitOps cần nhận mật khẩu cơ sở dữ liệu và khóa API mà không đưa bản rõ vào Git; bạn sẽ đánh giá SOPS, giải mã bằng KMS hoặc công cụ đồng bộ secret bên ngoài, đồng thời thiết kế luân chuyển khóa và khôi phục quyền truy cập thế nào?"
+        knowledge: "So sánh hai hướng quản lý Secret trong GitOps: mã hóa trong Git (Sealed Secrets hoặc SOPS kết hợp KMS/Age để controller giải mã khi triển khai) và tham chiếu từ kho bí mật ngoài (External Secrets Operator đồng bộ từ Vault hoặc Cloud Secrets Manager qua workload identity). Cách thiết kế vòng đời key rotation, kiểm soát quyền KMS và phương án khôi phục khi mất khóa giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Giám sát đối soát, phục hồi thảm họa và lựa chọn Argo CD hoặc Flux"
+    questions:
+      - index: 0
+        question: "Controller GitOps mất kết nối đến Git hoặc registry trong khi ứng dụng vẫn hoạt động trên cluster; bạn sẽ thiết kế chỉ số về trạng thái sync, độ trễ reconcile, lỗi tải nguồn, cảnh báo và quy trình ứng phó như thế nào để phát hiện cấu hình không còn được cập nhật?"
+        knowledge: "Khả năng quan sát (Observability) cho chính control plane GitOps: phân biệt tình trạng workload vẫn chạy bình thường với sự cố mất khả năng đồng bộ cấu hình mới. Các chỉ số cần giám sát gồm trạng thái sync/reconcile error, thời gian từ lần đồng bộ thành công cuối (reconciliation staleness), lỗi tải nguồn Git/Helm/OCI, kèm cảnh báo phân cấp và quy trình kiểm tra kết nối hoặc failover nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi phải dựng lại cluster sau thảm họa chỉ từ repository Git và bản sao lưu cần thiết, bạn sẽ sắp xếp bước bootstrap controller, cài đặt CRD, thứ tự phụ thuộc giữa các ứng dụng và phục hồi dữ liệu trạng thái như thế nào để tránh vòng phụ thuộc hoặc triển khai thiếu tài nguyên?"
+        knowledge: "Quy trình Disaster Recovery kiểu GitOps theo mô hình phân lớp (Layered Bootstrap): khởi tạo hạ tầng cụm trước, tiếp theo là bootstrap GitOps controller (App-of-Apps/ApplicationSet hoặc Flux bootstrap), cài đặt CRD và operator nền tảng trước workload ứng dụng bằng Sync Waves hoặc dependsOn. Kết hợp phục hồi dữ liệu stateful từ backup ngoài Git trước khi mở lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một tổ chức cần vận hành hàng trăm ứng dụng trên nhiều cluster và đang cân nhắc Argo CD với Flux; bạn sẽ so sánh mô hình quản lý ứng dụng, khả năng quan sát đối soát, phương pháp tổ chức repository, quyền truy cập và chi phí vận hành để lựa chọn giải pháp phù hợp như thế nào?"
+        knowledge: "Khung đánh giá so sánh kiến trúc giữa Argo CD (tập trung vào UI trực quan, mô hình Application/ApplicationSet, quản trị tập trung đa cluster theo hub-and-spoke) và Flux (thuần Kubernetes-native controller module hóa, tách Kustomization/HelmRelease theo namespace, nhẹ tài nguyên và dễ nhúng tự động hóa). Tiêu chí chọn dựa trên quy mô đội ngũ, nhu cầu quan sát trực quan, mô hình phân quyền và chi phí bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []

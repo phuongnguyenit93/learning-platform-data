@@ -1,0 +1,685 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Vault, Seal/Unseal, TLS và HA Raft"
+    questions:
+      - index: 0
+        question: "Trong một request đọc secret, các thành phần chính của Vault phối hợp theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Storage backend nhận request, tự xác thực client và chọn policy trước khi trả secret cho ứng dụng."
+            explanation: "Sai vì storage backend chỉ lưu trữ dữ liệu đã được encryption barrier mã hóa; nó không tiếp nhận request HTTP hay xử lý xác thực và policy."
+          - id: "B"
+            answer: "Vault nhận request qua listener, xác thực token, kiểm ACL rồi gọi secrets engine theo path."
+            explanation: "Đúng vì luồng xử lý chuẩn của Vault core đi qua listener (HTTP/TLS), token store xác thực token, policy engine kiểm tra ACL capability trên path rồi định tuyến tới secrets engine đọc qua encryption barrier và storage."
+          - id: "C"
+            answer: "Barrier encryption kiểm tra danh tính người dùng rồi cấp capability cho từng path."
+            explanation: "Sai vì encryption barrier chỉ làm nhiệm vụ mã hóa/giải mã dữ liệu giữa Vault core và storage backend, không thực hiện xác thực hay phân quyền."
+          - id: "D"
+            answer: "Secrets engine xác minh TLS và token, còn listener chỉ chuyển tiếp dữ liệu tới storage."
+            explanation: "Sai vì việc kết thúc TLS thuộc về listener, xác thực token/ACL thuộc về Vault core trước khi gọi secrets engine, và mọi ghi/đọc xuống storage phải qua encryption barrier."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vault đang ở trạng thái sealed; hệ quả vận hành nào được mô tả chính xác nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vault vẫn đọc và ghi secret bình thường nhưng tạm ngừng cấp token mới cho client."
+            explanation: "Sai vì khi sealed, Vault không giữ root/encryption key trong bộ nhớ nên không thể giải mã bất kỳ dữ liệu hay secret nào."
+          - id: "B"
+            answer: "Vault chỉ từ chối request ghi dữ liệu, còn request đọc vẫn lấy dữ liệu từ storage."
+            explanation: "Sai vì dữ liệu trong storage đều được mã hóa; khi sealed, Vault cũng không thể đọc hay giải mã secret."
+          - id: "C"
+            answer: "Vault chuyển request sang standby node cho đến khi active node được unseal."
+            explanation: "Sai vì standby node cũng là một Vault instance cần được unseal và không tự xử lý giải mã/ghi thay cho cụm đang sealed hoàn toàn."
+          - id: "D"
+            answer: "Khi sealed, encryption barrier khóa nên Vault không thể xử lý truy cập secret."
+            explanation: "Đúng vì ở trạng thái sealed, Vault xóa master/root key khỏi bộ nhớ khiến encryption barrier bị khóa; mọi thao tác đọc/ghi secret hay xác thực đều bị từ chối cho tới khi unseal thành công."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với Shamir seal, threshold và key shares nên được tổ chức như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép toàn bộ key shares lên mỗi node để node nào cũng tự unseal được."
+            explanation: "Sai vì lưu đủ số key shares ngay trên máy chủ Vault làm mất tác dụng của Shamir Secret Sharing nếu máy chủ hoặc bản sao đĩa bị xâm nhập."
+          - id: "B"
+            answer: "Đặt threshold bằng một để giảm thời gian khôi phục khi người giữ khóa vắng mặt."
+            explanation: "Sai vì threshold bằng 1 khiến chỉ cần lộ một mảnh khóa duy nhất là kẻ tấn công đã có thể unseal toàn bộ Vault."
+          - id: "C"
+            answer: "Cần đủ số shares theo threshold và nên phân phối chúng cho người giữ độc lập."
+            explanation: "Đúng vì Shamir chia root/unseal key thành `N` shares với ngưỡng `T` (ví dụ 3-of-5) để cân bằng an toàn và sẵn sàng, phân tách cho nhiều người/bộ phận độc lập giữ an toàn."
+          - id: "D"
+            answer: "Lưu một share trong storage backend và gửi các share còn lại qua client."
+            explanation: "Sai vì không được lưu unseal share chung trong storage backend của Vault hay phân phát cho client ứng dụng thông thường."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong mô hình auto-unseal, recovery keys thường được dùng cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Recovery keys dùng cho thao tác đặc quyền như tạo root token hoặc rekey recovery keys."
+            explanation: "Đúng vì khi bật auto-unseal (KMS/HSM tự mở seal), Vault không còn unseal keys kiểu Shamir mà dùng recovery keys để ủy quyền các thao tác khẩn cấp như `generate-root` hoặc rekey."
+          - id: "B"
+            answer: "Recovery keys thay KMS/HSM để mở encryption barrier mỗi khi Vault khởi động lại trên mọi node."
+            explanation: "Sai vì chính KMS/HSM mới là thành phần thực hiện auto-unseal khi node khởi động lại; recovery keys không tự mở barrier khi dùng auto-unseal."
+          - id: "C"
+            answer: "Recovery keys giải mã trực tiếp mọi secret trong storage mà không cần Vault server."
+            explanation: "Sai vì recovery keys chỉ đóng vai trò xác thực ngưỡng quản trị trong Vault, không thể giải mã trực tiếp dữ liệu storage bên ngoài Vault."
+          - id: "D"
+            answer: "Recovery keys xác thực workload hằng ngày thay cho auth method và token."
+            explanation: "Sai vì workload xác thực qua auth methods (Kubernetes, AppRole, OIDC, Cloud IAM...), tuyệt đối không dùng recovery keys."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Sau khi hoàn tất bootstrap và cấu hình policy, cách xử lý initial root token nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ root token làm credential chung để nhóm vận hành xử lý mọi sự cố production."
+            explanation: "Sai vì root token có toàn quyền không giới hạn và không gắn với danh tính cá nhân, gây rủi ro lớn khi lạm dụng hoặc lộ lọt."
+          - id: "B"
+            answer: "Đặt root token trong pipeline variable để các job tự cấu hình policy khi chạy."
+            explanation: "Sai vì lộ pipeline variable đồng nghĩa với lộ toàn quyền quản trị mọi secret và cấu hình trong Vault."
+          - id: "C"
+            answer: "Gia hạn root token định kỳ rồi chia sẻ qua email mã hóa cho quản trị viên."
+            explanation: "Sai vì chia sẻ chung một root token vi phạm nguyên tắc tối thiểu đặc quyền và làm mất khả năng quy trách nhiệm từng cá nhân."
+          - id: "D"
+            answer: "Thu hồi initial root token và dùng danh tính riêng với policy hẹp cho vận hành."
+            explanation: "Đúng vì best practice của Vault là thu hồi (revoke) initial root token ngay sau bootstrap, cấp tài khoản/auth riêng cho quản trị viên với policy vừa đủ và chỉ tạo lại root token tạm thời bằng quorum khi thực sự cần."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một Vault listener phục vụ workload production cần cấu hình TLS ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt hostname verification vì listener chỉ nhận request từ subnet nội bộ."
+            explanation: "Sai vì tắt xác minh hostname cho phép chứng thư hợp lệ của một dịch vụ khác bị dùng để giả mạo Vault ngay trong mạng nội bộ."
+          - id: "B"
+            answer: "Dùng HTTP từ client đến listener rồi mã hóa riêng kết nối proxy đến storage."
+            explanation: "Sai vì Vault truyền token và secret plaintext qua API; chạy HTTP không mã hóa từ client tới listener sẽ làm lộ toàn bộ bí mật trên đường truyền."
+          - id: "C"
+            answer: "Chấp nhận mọi certificate do client cung cấp để tránh gián đoạn khi certificate đổi."
+            explanation: "Sai vì bỏ xác minh chuỗi tin cậy và danh tính chứng thư (trust-all) làm mất toàn bộ giá trị bảo mật của TLS/mTLS."
+          - id: "D"
+            answer: "Bật TLS với certificate hợp lệ, xác minh CA và hostname, gia hạn đúng hạn."
+            explanation: "Đúng vì Vault production bắt buộc bật TLS end-to-end với chứng thư có SAN khớp địa chỉ truy cập, client xác minh CA tin cậy và hostname, kèm tự động gia hạn/reload trước khi hết hạn."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Vault đặt sau reverse proxy; cách xử lý header chuyển tiếp nào giữ đúng ranh giới tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin mọi X-Forwarded-For từ client vì proxy tự loại bỏ giá trị giả mạo trước khi chuyển request."
+            explanation: "Sai vì nếu client gửi trực tiếp tới listener hoặc proxy không sanitize/overwrite header đúng cách, kẻ tấn công có thể giả mạo IP nguồn."
+          - id: "B"
+            answer: "Tin forwarded headers do proxy tin cậy ghi, không nhận giá trị client tự gửi."
+            explanation: "Đúng vì Vault cần cấu hình `x_forwarded_for_authorized_addrs` chỉ tin cậy địa chỉ của reverse proxy hợp lệ (và proxy phải ghi đè/chuẩn hóa header), tránh client giả mạo IP để vượt kiểm tra CIDR hoặc làm sai audit log."
+          - id: "C"
+            answer: "Cho phép client tự đặt scheme và host để Vault tạo redirect theo yêu cầu."
+            explanation: "Sai vì tin `Host` hoặc `X-Forwarded-Proto` từ client không tin cậy dễ gây lỗi chuyển hướng sai hoặc giả mạo địa chỉ."
+          - id: "D"
+            answer: "Tắt xác minh TLS ở listener vì proxy đã xử lý kiểm soát danh tính."
+            explanation: "Sai vì truyền plaintext giữa proxy và Vault vẫn làm lộ token và secret trong mạng nội bộ trừ khi có kênh bảo vệ riêng đáng tin cậy."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một cụm Vault HA dùng Integrated Storage Raft; mô tả nào đúng về vai trò active và standby?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi node ghi độc lập vào storage, sau đó hợp nhất dữ liệu theo lịch khi kết nối phục hồi."
+            explanation: "Sai vì Raft là giao thức đồng thuận nhất quán mạnh (single-leader), không cho phép các node ghi độc lập kiểu multi-master rồi hợp nhất sau."
+          - id: "B"
+            answer: "Standby chỉ giữ snapshot tĩnh và không tham gia quorum Raft của cụm."
+            explanation: "Sai vì các standby voter node trong Raft liên tục sao chép log và tham gia bỏ phiếu quorum bầu leader."
+          - id: "C"
+            answer: "Mỗi node active quản lý một secrets engine riêng, không có leader chung."
+            explanation: "Sai vì trong một cụm Vault HA chỉ có duy nhất một active node (Raft leader) tại một thời điểm."
+          - id: "D"
+            answer: "Active xử lý ghi; standby chuyển tiếp hoặc nhận vai trò khi failover theo cơ chế HA."
+            explanation: "Đúng vì active node điều phối toàn bộ thao tác ghi và đồng bộ qua Raft log tới standby; standby chuyển tiếp request (request forwarding) hoặc tự bầu làm active mới nếu leader gặp sự cố (hoặc đọc cục bộ với performance standby)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Cụm Raft có ba node và mất kết nối hai node; điều gì xảy ra với khả năng commit ghi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Node còn lại tự trở thành quorum vì Raft chỉ cần một node đang hoạt động."
+            explanation: "Sai vì cụm 3 voter cần tối thiểu đa số `(3/2)+1 = 2` node đồng thuận để đạt quorum."
+          - id: "B"
+            answer: "Node còn lại ghi cục bộ rồi tự đồng bộ khi hai node khác trở lại."
+            explanation: "Sai vì để tránh split-brain, Raft không cho phép node thiểu số tự commit các thay đổi ghi mới."
+          - id: "C"
+            answer: "Mất quorum nên node còn lại không thể commit các thay đổi ghi mới."
+            explanation: "Đúng vì với 3 node mà mất 2 node, cụm chỉ còn 1/3 (< 2), mất quorum Raft nên không thể bầu leader hoặc commit bất kỳ thay đổi trạng thái/ghi nào."
+          - id: "D"
+            answer: "Cụm chuyển sang Shamir seal và tiếp tục nhận ghi mà không cần quorum."
+            explanation: "Sai vì mất quorum Raft không làm Vault đổi cấu hình seal và cũng không cho phép tiếp tục ghi khi thiếu đa số."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Khi lập kế hoạch backup và phục hồi Vault Integrated Storage, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Raft snapshot nhất quán, bảo vệ bản sao và diễn tập restore với seal/KMS material."
+            explanation: "Đúng vì `vault operator raft snapshot save` tạo bản sao lưu nhất quán tại một thời điểm; bản snapshot vẫn được mã hóa nên phải mã hóa/lưu trữ an toàn cùng quyền truy cập đúng unseal/KMS key và kiểm thử restore định kỳ."
+          - id: "B"
+            answer: "Dùng performance replication như bản backup độc lập để phục hồi mọi lần xóa nhầm."
+            explanation: "Sai vì replication đồng bộ cả các thao tác xóa dữ liệu gần như tức thời sang cụm phụ, nên không thay thế cho point-in-time snapshot backup."
+          - id: "C"
+            answer: "Sao chép thư mục dữ liệu đang chạy bằng file copy, không cần snapshot nhất quán hay kiểm tra Raft."
+            explanation: "Sai vì copy file trực tiếp khi Raft/BoltDB đang ghi dễ tạo bản sao hỏng (corrupt) hoặc lệch trạng thái Raft."
+          - id: "D"
+            answer: "Chỉ backup listener config vì secret có thể được tạo lại sau khi restore."
+            explanation: "Sai vì file cấu hình HCL không chứa dữ liệu KV, token, PKI CA hay metadata lease đang lưu trong storage."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Xác thực Workload và ACL Policy"
+    questions:
+      - index: 0
+        question: "Chọn auth method cho người vận hành và workload nên dựa trên tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng AppRole cho mọi nhân viên và workload vì chỉ cần một auth method, không cần ánh xạ danh tính."
+            explanation: "Sai vì AppRole thiết kế cho máy/ứng dụng, không gắn với SSO/MFA hay quy trình quản lý vòng đời nhân sự như OIDC/LDAP."
+          - id: "B"
+            answer: "Chọn theo nguồn danh tính: OIDC/LDAP cho người, workload auth phù hợp cho máy."
+            explanation: "Đúng vì người vận hành cần xác thực qua IdP tổ chức (OIDC/SAML/LDAP hỗ trợ MFA và group mapping), còn workload nên dùng auth method gắn với danh tính nền tảng (Kubernetes, Cloud IAM, JWT/OIDC CI/CD hoặc AppRole)."
+          - id: "C"
+            answer: "Dùng root token cho pipeline và Kubernetes để tránh identity mapping."
+            explanation: "Sai vì root token có toàn quyền, không hết hạn và không thể giới hạn theo từng workload hay pipeline."
+          - id: "D"
+            answer: "Chọn auth method theo secrets engine đã mount, không xét nguồn danh tính."
+            explanation: "Sai vì auth method phụ thuộc vào chủ thể gọi Vault là ai và đang chạy trên hạ tầng nào, không phụ thuộc loại secrets engine cần đọc."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với AppRole, cách bảo vệ SecretID khi bootstrap workload nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt SecretID không hết hạn trong image để mọi instance dùng chung khi khởi động."
+            explanation: "Sai vì nhúng SecretID tĩnh trong container image khiến bất kỳ ai kéo được image đều giả mạo được workload."
+          - id: "B"
+            answer: "Lưu SecretID cùng role_id trong repository vì role_id không phải secret."
+            explanation: "Sai vì SecretID đóng vai trò mật khẩu của AppRole; đưa vào Git làm lộ credential xác thực."
+          - id: "C"
+            answer: "Giới hạn TTL, số lần dùng, CIDR khi cần và truyền qua kênh bảo vệ."
+            explanation: "Đúng vì SecretID nên có TTL ngắn, `num_uses` giới hạn (thường là 1), ràng buộc `secret_id_bound_cidrs` nếu khả thi và giao nhận an toàn (như response wrapping) khi bootstrap."
+          - id: "D"
+            answer: "Cho phép SecretID dùng lâu dài để pipeline retry khi cần."
+            explanation: "Sai vì SecretID sống lâu dài tăng rủi ro bị đánh cắp và tái sử dụng lại nhiều lần ngoài ý muốn."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một Kubernetes workload chỉ được đọc secret của namespace riêng; Vault role nên ràng buộc thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra tên pod vì pod name đã duy nhất trên toàn bộ cluster."
+            explanation: "Sai vì pod name thường tự sinh ngẫu nhiên theo Deployment/ReplicaSet và không phải định danh tin cậy ổn định để cấu hình role."
+          - id: "B"
+            answer: "Ràng buộc role với service account và namespace cụ thể, gắn policy đúng path."
+            explanation: "Đúng vì role trong Kubernetes auth (hoặc JWT auth) cần ràng buộc cả `bound_service_account_names` và `bound_service_account_namespaces`, đồng thời chỉ gán ACL policy trỏ đúng path secret của namespace/dịch vụ đó."
+          - id: "C"
+            answer: "Cho mọi service account trong cluster xác thực rồi dựa vào network policy để giới hạn path."
+            explanation: "Sai vì network policy chỉ kiểm soát kết nối mạng ở lớp L3/L4, không phân biệt được path HTTP API nào workload được phép đọc trong Vault."
+          - id: "D"
+            answer: "Gắn policy quản trị rộng và để Kubernetes RBAC giới hạn các path Vault."
+            explanation: "Sai vì Kubernetes RBAC chỉ kiểm soát quyền truy cập API của Kubernetes, không quản lý được ACL path bên trong Vault."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một workload cloud cần xác thực Vault mà không giữ access key dài hạn; cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng token quản trị cho workload khi chạy trong cùng cloud account."
+            explanation: "Sai vì cấp token quản trị tĩnh vừa tạo bí mật dài hạn vừa cấp quyền quá rộng cho workload."
+          - id: "B"
+            answer: "Dùng cloud auth xác minh workload identity để cấp Vault token ngắn hạn."
+            explanation: "Đúng vì Vault hỗ trợ các auth method cloud-native (hoặc JWT/OIDC) xác minh bằng chứng danh tính có chữ ký từ nền tảng cloud để đổi lấy Vault token ngắn hạn theo policy hẹp."
+          - id: "C"
+            answer: "Dùng token của quản trị viên đã đăng nhập để workload chia sẻ trong runtime."
+            explanation: "Sai vì dùng chung token của người vận hành phá vỡ mô hình danh tính workload, dễ quá hạn hoặc lộ quyền quản trị."
+          - id: "D"
+            answer: "Cho mọi instance trong account dùng chung một role không ràng buộc identity."
+            explanation: "Sai vì không ràng buộc role/service account cụ thể sẽ cho phép mọi VM/workload trong cùng account truy cập lẫn secret của nhau."
+        correctAnswerId: "B"
+      - index: 4
+        question: "ACL policy của Vault được dùng để kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Capability trên path như read, create, update, delete hoặc list theo nhu cầu."
+            explanation: "Đúng vì mô hình phân quyền của Vault mặc định từ chối (default deny) và cấp quyền thông qua ACL policy khai báo danh sách `capabilities` (`create`, `read`, `update`, `delete`, `list`, `sudo`, `deny`) theo từng đường dẫn API."
+          - id: "B"
+            answer: "Quyền truy cập mạng đến listener, lựa chọn TLS cipher suite và cấu hình endpoint cho client."
+            explanation: "Sai vì thông số mạng và TLS nằm trong file cấu hình server HCL (`listener`), không nằm trong ACL policy."
+          - id: "C"
+            answer: "Số lượng token được phát hành và thuật toán mã hóa storage backend."
+            explanation: "Sai vì ACL policy không cấu hình thuật toán mã hóa storage backend."
+          - id: "D"
+            answer: "Quyền hệ điều hành trên file chứa secret đã render ra máy workload."
+            explanation: "Sai vì quyền file trên hệ điều hành do cấu hình OS/Vault Agent hoặc runtime quản lý, không phải ACL policy trong Vault."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Với KV v2, policy đọc nội dung secret tại một path thường cần trỏ tới đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng path gốc của mount vì KV v2 tự ánh xạ capability sang mọi endpoint data và metadata."
+            explanation: "Sai vì API của KV v2 tách riêng tiền tố `/data/`, `/metadata/`, `/delete/`, `/undelete/`, `/destroy/`; cấp quyền trên path gốc không tự khớp đường dẫn `/data/<key>`."
+          - id: "B"
+            answer: "Dùng path config của mount vì dữ liệu secret được lưu cùng cấu hình engine."
+            explanation: "Sai vì `/config` chỉ dùng để cấu hình chung cho KV v2 engine (như `max_versions`, `cas_required`), không chứa nội dung secret."
+          - id: "C"
+            answer: "Đọc nội dung qua data path; metadata path dùng cho metadata và thao tác liên quan."
+            explanation: "Đúng vì trong KV v2 (ví dụ mount `secret/`), client đọc/ghi nội dung secret qua `secret/data/<path>` (cần `read`/`create`/`update`), còn xem danh sách hoặc lịch sử version qua `secret/metadata/<path>`."
+          - id: "D"
+            answer: "Dùng path destroy của mount vì thao tác đọc cần xác minh version đã xóa."
+            explanation: "Sai vì `destroy` là endpoint dùng để xóa vĩnh viễn phiên bản secret, không dùng cho thao tác đọc."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi policy dùng wildcard trên nhiều secret path, cách kiểm tra nào giúp tránh cấp quyền quá rộng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đọc policy text vì wildcard luôn khớp đúng phạm vi tác giả dự định."
+            explanation: "Sai vì các ký tự đại diện (`*` và `+`) dễ khớp nhầm nhiều cấp path hơn dự kiến nếu không kiểm thử thực tế."
+          - id: "B"
+            answer: "Thêm deny rule sau cùng vì policy được đánh giá theo thứ tự khai báo."
+            explanation: "Sai về cơ chế đánh giá: trong Vault, quy tắc `deny` luôn thắng (explicit deny overrides allow) bất kể thứ tự, nhưng không thể dựa vào đọc nhẩm thứ tự để đảm bảo không sót đường dẫn."
+          - id: "C"
+            answer: "Kiểm tra bằng root token vì quyền root phản ánh capability workload."
+            explanation: "Sai vì root token luôn có toàn quyền trên mọi path nên không thể dùng để kiểm chứng giới hạn của một policy hẹp."
+          - id: "D"
+            answer: "Thử bằng token đại diện và kiểm tra capability thực tế trên các path."
+            explanation: "Đúng vì có thể dùng `vault token capabilities` (hoặc `/sys/capabilities`) với token mang policy đó và chạy thử negative/positive test trên các path được phép lẫn path cấm để xác nhận chính xác quyền hiệu lực."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Vòng đời Token, Accessor và Response Wrapping"
+    questions:
+      - index: 0
+        question: "Một token có TTL và max TTL; cách renewal nào mô tả đúng giới hạn vòng đời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Renewal luôn đặt lại TTL vô hạn miễn token chưa bị revoke và policy vẫn còn gắn."
+            explanation: "Sai vì token thường không thể gia hạn vô hạn; nó bị chặn bởi `max_ttl` (trừ periodic token được cấu hình riêng)."
+          - id: "B"
+            answer: "Renewal chỉ kéo dài token trong max TTL và điều kiện policy tương ứng."
+            explanation: "Đúng vì mỗi lần `renew` gia hạn thêm một khoảng `TTL` mới nhưng tổng thời gian sống của token tính từ lúc phát hành không vượt quá `max_ttl`, đồng thời token phải có quyền renew và chưa hết hạn."
+          - id: "C"
+            answer: "Token hết TTL vẫn hợp lệ nếu client tiếp tục gửi request định kỳ."
+            explanation: "Sai vì việc đọc secret không tự động renew token; client hoặc agent phải gọi endpoint renew trước khi TTL về 0."
+          - id: "D"
+            answer: "Max TTL chỉ áp dụng batch token, không áp dụng service token."
+            explanation: "Sai vì cả service token thông thường cũng chịu giới hạn `max_ttl` từ cấu hình hệ thống/auth role."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Sự khác biệt vận hành điển hình giữa service token và batch token là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Batch token có accessor và lưu server-side, còn service token là stateless."
+            explanation: "Sai vì mô tả bị đảo ngược hoàn toàn giữa hai loại token."
+          - id: "B"
+            answer: "Hai loại token có cùng vòng đời, chỉ khác độ dài token string."
+            explanation: "Sai vì chúng khác biệt căn bản về cách lưu trữ trạng thái, khả năng renew, có accessor hay không và khả năng thu hồi riêng lẻ."
+          - id: "C"
+            answer: "Service token có accessor và renewal; batch token nhẹ và không renewable."
+            explanation: "Đúng vì service token được lưu trạng thái trong Vault (có accessor, renew được, gắn được lease/orphan linh hoạt), còn batch token được mã hóa gọn nhẹ để mở rộng quy mô lớn nhưng không có accessor và không gia hạn được."
+          - id: "D"
+            answer: "Service token không thể revoke, còn batch token được renew vô hạn."
+            explanation: "Sai vì service token thu hồi trực tiếp được bằng token hoặc accessor, trong khi batch token không thể renew."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Token accessor hỗ trợ tác vụ vận hành nào trong Vault?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng accessor thay token để đọc secret theo policy của token gốc."
+            explanation: "Sai vì accessor không thể dùng trong `X-Vault-Token` để xác thực hay đọc secret; đây là thiết kế cố ý để tăng an toàn khi vận hành."
+          - id: "B"
+            answer: "Giải mã token string để lấy identity và toàn bộ capability đã cấp."
+            explanation: "Sai vì accessor không phải khóa giải mã token string; cần gọi API lookup với accessor tại Vault."
+          - id: "C"
+            answer: "Accessor tra cứu hoặc revoke token, nhưng không dùng để xác thực."
+            explanation: "Đúng vì người vận hành (có quyền phù hợp) có thể dùng accessor để `lookup-accessor`, `renew-accessor` hoặc `revoke-accessor` và đối chiếu trong audit log mà không cần nắm giữ giá trị token thật."
+          - id: "D"
+            answer: "Tạo token con cùng quyền mà không cần auth method hoặc policy."
+            explanation: "Sai vì accessor không có năng lực phát hành token mới."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi nào token orphan có thể hữu ích và cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Orphan token sống độc lập với parent nên cần quản lý TTL và revoke riêng."
+            explanation: "Đúng vì khác với child token (tự bị thu hồi khi parent token hết hạn hoặc bị revoke), orphan token không gắn parent nên phù hợp cho dịch vụ chạy độc lập dài hơn phiên cấp phát, nhưng cần theo dõi vòng đời và thu hồi riêng."
+          - id: "B"
+            answer: "Token con bị revoke cùng parent theo TTL, dù quan hệ token đã bị xóa khỏi Vault."
+            explanation: "Sai vì khi đã là orphan token thì không còn quan hệ parent–child nữa, nên việc revoke parent cũ không làm mất orphan token."
+          - id: "C"
+            answer: "Token orphan tự bỏ qua ACL policy và truy cập mọi secrets engine."
+            explanation: "Sai vì orphan token vẫn bị kiểm soát chặt bởi danh sách ACL policy gắn trên nó giống mọi token khác."
+          - id: "D"
+            answer: "Batch token dùng accessor để renew sau khi parent đã hết hạn."
+            explanation: "Sai vì batch token vốn không có accessor và không hỗ trợ renew."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Response wrapping giúp chuyển giao secret bootstrap theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa payload bằng token gốc rồi cho nhiều client unwrap cùng lúc."
+            explanation: "Sai vì wrapping token chỉ dùng được duy nhất một lần (single-use); nếu có kẻ thứ hai unwrap thành công hoặc thất bại do đã dùng, bên nhận hợp pháp sẽ phát hiện ngay dấu hiệu bị chặn/lộ."
+          - id: "B"
+            answer: "Wrapping token có TTL ngắn và chỉ unwrap một lần để chuyển payload."
+            explanation: "Đúng vì Vault lưu phản hồi thực trong cubbyhole gắn với một wrapping token sống ngắn và chỉ unwrap được một lần qua `/sys/wrapping/unwrap`, giảm tối đa thời gian phơi lộ secret khi vận chuyển (như giao SecretID)."
+          - id: "C"
+            answer: "Tạo bản plaintext trong audit log để recipient lấy khi wrapping token hết hạn."
+            explanation: "Sai vì audit log HMAC các giá trị nhạy cảm và không bao giờ dùng làm kênh phát hành secret plaintext."
+          - id: "D"
+            answer: "Kéo dài TTL SecretID để recipient không cần xác thực khi unwrap."
+            explanation: "Sai vì response wrapping dùng để bảo vệ quá trình truyền tải bằng token ngắn hạn dùng 1 lần, không nhằm kéo dài TTL của SecretID."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "KV v2 và Dynamic/Static Database Secrets"
+    questions:
+      - index: 0
+        question: "Điểm khác biệt quan trọng của KV v2 so với KV v1 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "KV v2 có versioning, metadata, soft delete, undelete và destroy."
+            explanation: "Đúng vì KV v2 bổ sung lưu trữ nhiều phiên bản secret, tách API `data`/`metadata`, hỗ trợ xóa mềm (`delete`), khôi phục (`undelete`), xóa vĩnh viễn (`destroy`) và check-and-set (CAS)."
+          - id: "B"
+            answer: "KV v1 hỗ trợ versioning nhiều phiên bản, còn KV v2 chỉ lưu giá trị mới nhất."
+            explanation: "Sai vì thực tế ngược lại: KV v1 không lưu lịch sử phiên bản, mỗi lần ghi sẽ ghi đè trực tiếp."
+          - id: "C"
+            answer: "KV v2 tạo credential động theo lease, còn KV v1 lưu secret tĩnh."
+            explanation: "Sai vì cả KV v1 và KV v2 đều là secrets engine lưu trữ secret tĩnh; cấp credential động theo lease là tính năng của các engine như Database, Cloud, PKI."
+          - id: "D"
+            answer: "KV v1 có check-and-set, còn KV v2 bỏ kiểm soát ghi đồng thời."
+            explanation: "Sai vì check-and-set (CAS) là tính năng của KV v2 dựa trên số hiệu version, không có ở KV v1."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Hai pipeline cùng cập nhật một secret KV v2; check-and-set giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CAS yêu cầu version kỳ vọng để ngăn pipeline ghi đè version mới."
+            explanation: "Đúng vì với tham số `cas` (ví dụ `cas=3`), Vault chỉ chấp nhận ghi version 4 nếu version hiện tại đúng là 3; nếu đã có pipeline khác cập nhật trước lên version 4, request ghi đè sẽ bị từ chối (optimistic locking)."
+          - id: "B"
+            answer: "Tự hợp nhất hai payload thành một version mà không xử lý xung đột."
+            explanation: "Sai vì CAS không tự động merge JSON payload; nó phát hiện và từ chối ghi khi lệch version để client đọc lại và xử lý xung đột."
+          - id: "C"
+            answer: "Khóa toàn bộ mount trong lúc pipeline đầu tiên đang chạy."
+            explanation: "Sai vì CAS hoạt động theo cơ chế kiểm soát đồng thời lạc quan trên từng secret path chứ không khóa cả mount."
+          - id: "D"
+            answer: "Mã hóa secret bằng Transit trước khi ghi version mới vào KV."
+            explanation: "Sai vì CAS giải quyết bài toán xung đột cập nhật đồng thời, không liên quan đến Transit encryption."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Dynamic secrets từ Database secrets engine đem lại lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một mật khẩu database tĩnh cho mọi workload nhưng ghi nhận lease trong Vault."
+            explanation: "Sai vì dynamic secrets sinh ra cặp username/password riêng biệt cho mỗi lần cấp phát chứ không dùng chung một mật khẩu tĩnh."
+          - id: "B"
+            answer: "Tạo tài khoản database không thời hạn để tránh phụ thuộc Vault."
+            explanation: "Sai vì tài khoản dynamic luôn gắn với `lease` có TTL/max TTL để tự động hết hạn và thu hồi."
+          - id: "C"
+            answer: "Lưu password gốc database trong KV rồi chia sẻ cho từng consumer."
+            explanation: "Sai vì chia sẻ password gốc vừa lộ đặc quyền quá rộng vừa không thể thu hồi riêng từng consumer."
+          - id: "D"
+            answer: "Cấp credential riêng có lease cho consumer và thu hồi theo lease."
+            explanation: "Đúng vì mỗi workload/consumer nhận tài khoản DB riêng sống ngắn gắn với lease ID; khi hết hạn hoặc khi bị thu hồi khẩn cấp, Vault thực thi câu lệnh xóa/thu hồi user đó trên database, giúp truy vết và giảm bán kính thiệt hại."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Vault không thu hồi được credential động vì database tạm ngừng hoạt động; xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi lease hết hạn là credential đã bị vô hiệu trong database và không cần đối soát."
+            explanation: "Sai vì nếu Vault chưa chạy được lệnh `DROP USER`/`REVOKE` trên DB thì tài khoản đó vẫn còn tồn tại và đăng nhập được khi DB khởi động lại."
+          - id: "B"
+            answer: "Xóa lease record để giải phóng storage và bỏ qua tài khoản còn lại."
+            explanation: "Sai vì cưỡng ép xóa lease (`force-revoke`) mà không dọn trên DB sẽ để lại các tài khoản mồ côi (orphaned DB users) ngoài kiểm soát."
+          - id: "C"
+            answer: "Tạo credential mới cho mọi consumer mà không rà soát credential cũ."
+            explanation: "Sai vì không xử lý credential cũ sẽ tích tụ tài khoản thừa tồn tại trên database."
+          - id: "D"
+            answer: "Ghi nhận revoke chưa hoàn tất, khôi phục DB và reconcile credential còn sống."
+            explanation: "Đúng vì Vault sẽ retry thu hồi theo chính sách; đội vận hành cần giám sát lỗi lease revocation, khôi phục kết nối DB và đối soát/xóa các DB user mồ côi còn sót nếu cần dùng `force-revoke`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Static role rotation cho tài khoản database hiện hữu cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ đổi DB password, cập nhật Vault secret và consumer."
+            explanation: "Đúng vì static role xoay vòng mật khẩu của một tài khoản DB cố định theo chu kỳ (`rotation_period`), nên sau khi Vault đổi mật khẩu trên DB, consumer (ứng dụng/connection pool) cũng phải lấy mật khẩu mới để tránh lỗi xác thực."
+          - id: "B"
+            answer: "Đổi Vault secret trước, để database tự đồng bộ password."
+            explanation: "Sai vì database không tự đọc secret trong Vault để đổi mật khẩu của chính nó; chính Vault thực thi câu lệnh đổi mật khẩu tới DB."
+          - id: "C"
+            answer: "Tạo user database mới mỗi lần rotation rồi bỏ tài khoản cũ ngay lập tức."
+            explanation: "Sai vì đó là cách hoạt động của dynamic role chứ không phải static role (vốn giữ nguyên tên tài khoản DB cố định)."
+          - id: "D"
+            answer: "Giữ credential consumer không đổi để connection pool không bị ảnh hưởng."
+            explanation: "Sai vì sau khi Vault xoay mật khẩu trên DB, các kết nối mới dùng mật khẩu cũ sẽ bị DB từ chối ngay."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "PKI và Transit Secrets Engine"
+    questions:
+      - index: 0
+        question: "PKI secrets engine dùng certificate role để giới hạn việc cấp chứng chỉ như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PKI role giới hạn SAN/domain, TTL và thuộc tính chứng chỉ được phép."
+            explanation: "Đúng vì trong Vault PKI, mỗi role quy định chặt `allowed_domains`, `allow_subdomains`, `allow_ip_sans`, `max_ttl`, `key_type`, `key_usage` và `ext_key_usage`, ngăn client yêu cầu chứng thư cho domain ngoài phạm vi."
+          - id: "B"
+            answer: "Cho client tự chọn SAN bất kỳ rồi dựa vào CRL để giới hạn hostname."
+            explanation: "Sai vì CRL chỉ thu hồi sau sự cố chứ không dùng để kiểm soát phạm vi cấp phát ban đầu; để client chọn SAN bất kỳ rất nguy hiểm."
+          - id: "C"
+            answer: "Dùng role đặt ACL đọc KV và bỏ qua kiểm tra CA khi issue."
+            explanation: "Sai vì PKI role là cấu hình chính sách phát hành chứng thư của PKI engine, không phải ACL của KV."
+          - id: "D"
+            answer: "Chỉ giới hạn độ dài private key vì SAN và TTL do client tự quyết định."
+            explanation: "Sai vì ràng buộc domain/SAN và giới hạn TTL tối đa là hai kiểm soát quan trọng nhất của PKI role."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Certificate do Vault PKI gia hạn nhưng workload vẫn dùng certificate cũ; cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CA xóa cert cũ khỏi storage nên mọi kết nối tự chuyển sang bản mới."
+            explanation: "Sai vì tiến trình ứng dụng/web server thường nạp certificate vào bộ nhớ khi khởi động, không tự động lấy bản mới từ Vault storage."
+          - id: "B"
+            answer: "Kiểm tra file cert đã cập nhật và tiến trình đã reload certificate mới chưa."
+            explanation: "Đúng vì giữa việc Vault/Agent cấp chứng thư mới và việc tiến trình thực sự phục vụ chứng thư mới cần hai bước: ghi đủ cặp cert + key mới lên đích và kích hoạt reload/tín hiệu (như SIGHUP) hoặc cập nhật TLS listener của tiến trình."
+          - id: "C"
+            answer: "Vault phát hành cert mới nên client luôn tự tải lại mà không cần reload tiến trình hoặc thay file."
+            explanation: "Sai vì phía server ứng dụng phải nạp cert/key mới thì kết nối TLS mới trả về chứng thư đã gia hạn."
+          - id: "D"
+            answer: "Token workload đã renew chưa vì certificate TLS phụ thuộc TTL token."
+            explanation: "Sai vì hiệu lực của X.509 certificate phụ thuộc vào `NotAfter` trong chứng thư, độc lập với TTL của Vault token dùng lúc gọi `issue`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Sau khi revoke certificate trong Vault PKI, điều gì cần để relying party thực sự áp dụng việc thu hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân phối CRL hoặc trạng thái thu hồi và bảo đảm client kiểm tra chúng."
+            explanation: "Đúng vì lệnh `revoke` trên Vault chỉ cập nhật trạng thái trong CA và đưa serial vào CRL/OCSP; relying party chỉ từ chối chứng thư nếu CRL/OCSP endpoint tiếp cận được, được cập nhật mới và client bật kiểm tra thu hồi (hoặc dùng TTL thật ngắn)."
+          - id: "B"
+            answer: "Xóa file certificate khỏi Vault vì relying party tự biết cert đã bị revoke."
+            explanation: "Sai vì relying party chỉ dựa vào chữ ký CA và thông tin từ CRL/OCSP, không đọc danh sách lưu trữ nội bộ của Vault."
+          - id: "C"
+            answer: "Đổi private key CA mà không cập nhật trust store của client."
+            explanation: "Sai vì đổi khóa CA mà không cập nhật trust store sẽ làm hỏng mọi chứng thư khác cùng CA chứ không phải quy trình thu hồi từng leaf certificate."
+          - id: "D"
+            answer: "Giảm TTL token Vault vì token hết hạn sẽ vô hiệu certificate đã cấp."
+            explanation: "Sai vì sau khi chứng thư đã được ký phát hành, nó tồn tại độc lập với Vault token đã dùng để xin cấp."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Transit secrets engine khác KV ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Transit lưu plaintext trong mount, còn KV chỉ lưu ciphertext do client tạo."
+            explanation: "Sai vì ngược lại hoàn toàn: KV lưu giữ dữ liệu bí mật bên trong Vault, còn Transit không lưu dữ liệu ứng dụng."
+          - id: "B"
+            answer: "Transit chỉ quản lý certificate TLS, còn KV mã hóa dữ liệu nghiệp vụ."
+            explanation: "Sai vì quản lý certificate TLS là nhiệm vụ của PKI engine, còn Transit chuyên cung cấp Encryption-as-a-Service."
+          - id: "C"
+            answer: "Transit xử lý crypto qua API, dữ liệu ứng dụng có thể nằm ngoài Vault."
+            explanation: "Đúng vì Transit giữ khóa mật mã an toàn bên trong Vault và cung cấp API `encrypt`, `decrypt`, `sign`, `verify`, `hmac` để ứng dụng tự lưu ciphertext ở database/storage bên ngoài mà không phải tự quản lý khóa."
+          - id: "D"
+            answer: "Transit phát hành credential động cho database, còn KV quản lý lease."
+            explanation: "Sai vì Database engine mới phát hành credential động và KV không quản lý lease cho secret tĩnh."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Sau khi rotate Transit key, cách xử lý ciphertext cũ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rewrap đổi ciphertext sang key version mới mà không lộ plaintext."
+            explanation: "Đúng vì endpoint `transit/rewrap/<key>` giải mã bằng phiên bản khóa cũ và mã hóa lại ngay bằng phiên bản khóa mới nhất bên trong Vault, trả về ciphertext mới mà plaintext không bao giờ rời khỏi Vault."
+          - id: "B"
+            answer: "Xóa key version cũ để ciphertext trước đó tự chuyển sang version mới."
+            explanation: "Sai vì xóa key version cũ (hoặc nâng `min_decryption_version` quá sớm) sẽ làm không thể giải mã hoặc rewrap được các ciphertext cũ nữa."
+          - id: "C"
+            answer: "Giải mã plaintext ra log rồi mã hóa lại bằng key mới từ client."
+            explanation: "Sai vì ghi plaintext ra log gây rò rỉ dữ liệu nhạy cảm và phá vỡ mục đích bảo vệ của thao tác `rewrap`."
+          - id: "D"
+            answer: "Giữ key version cũ làm key encrypt mặc định cho mọi dữ liệu."
+            explanation: "Sai vì sau khi rotate, thao tác `encrypt` mặc định dùng key version mới nhất; chỉ giữ bản cũ tạm thời để `decrypt`/`rewrap` dữ liệu cũ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một workload chỉ cần mã hóa dữ liệu qua Transit; policy nên cấp capability nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp root capability trên mount Transit để client tự chọn mọi key version."
+            explanation: "Sai vì cấp toàn quyền trên mount Transit cho phép workload giải mã, xóa khóa hoặc thay đổi chính sách xoay khóa."
+          - id: "B"
+            answer: "Cấp update trên encrypt path của key, không cấp decrypt hoặc đọc key material."
+            explanation: "Đúng vì để tách biệt đặc quyền, workload chỉ cần ghi dữ liệu nhạy cảm chỉ được cấp `update` trên `transit/encrypt/<key-name>`, không cấp `transit/decrypt/<key-name>` và tuyệt đối không cấp `export` hay đọc khóa gốc."
+          - id: "C"
+            answer: "Cấp update trên toàn bộ path Vault vì encrypt cần quyền quản trị engine."
+            explanation: "Sai vì thao tác mã hóa chỉ gọi path `encrypt` của đúng khóa cần dùng, không cần quyền toàn hệ thống."
+          - id: "D"
+            answer: "Cấp quyền đọc key material để workload tự mã hóa ngoài Vault."
+            explanation: "Sai vì nguyên tắc của Transit là giữ private/symmetric key material ở lại trong Vault (không bật `exportable` nếu không thật sự cần)."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Audit, Replication và Tích hợp CI/CD"
+    questions:
+      - index: 0
+        question: "Vault có nhiều audit device; điều gì xảy ra nếu mọi audit device đều không thể ghi log?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vault vẫn xử lý request, chỉ ghi cảnh báo sau khi audit sink lỗi."
+            explanation: "Sai vì chính sách bảo mật mặc định của Vault là fail-closed đối với kiểm toán: không ghi được audit thì không xử lý request."
+          - id: "B"
+            answer: "Vault bỏ audit cho request đọc nhưng vẫn ghi audit cho request ghi."
+            explanation: "Sai vì cả request đọc secret lẫn request ghi đều nhạy cảm và đều phải được ghi nhận vào audit log."
+          - id: "C"
+            answer: "Vault lưu audit record vô hạn trong bộ nhớ rồi tự flush khi thiết bị hồi phục."
+            explanation: "Sai vì Vault không đệm vô hạn trong RAM để rồi trả secret khi audit device chết, tránh nguy cơ mất audit log nếu node sập."
+          - id: "D"
+            answer: "Nếu mọi audit device đều lỗi ghi, Vault từ chối xử lý request."
+            explanation: "Đúng vì Vault yêu cầu ít nhất một audit device đang bật ghi log thành công cho cả request và response; nếu tất cả audit device đều lỗi, Vault sẽ fail closed và từ chối phục vụ request (nên thường cấu hình tối thiểu 2 audit device dự phòng)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "HMAC trong audit log Vault giúp cân bằng khả năng điều tra và bảo vệ dữ liệu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HMAC cho phép khôi phục plaintext khi auditor có token accessor hợp lệ."
+            explanation: "Sai vì HMAC là hàm băm một chiều có khóa (keyed hash), không thể giải ngược để lấy lại plaintext."
+          - id: "B"
+            answer: "HMAC thay TLS listener vì audit record đã được ký trước khi gửi."
+            explanation: "Sai vì HMAC dùng để che giá trị bí mật trong nội dung log JSON chứ không mã hóa đường truyền TCP/HTTP."
+          - id: "C"
+            answer: "HMAC loại bỏ nhu cầu phân quyền truy cập vào hệ thống lưu trữ audit log."
+            explanation: "Sai vì hệ thống lưu audit log vẫn chứa metadata quan trọng về cấu trúc truy cập, thời điểm và người dùng nên vẫn phải bảo vệ chặt."
+          - id: "D"
+            answer: "HMAC cho phép đối chiếu cùng giá trị mà không lộ giá trị gốc."
+            explanation: "Đúng vì HMAC tạo mã băm nhất quán từ giá trị nhạy cảm (như token, secret) kèm salt nội bộ của Vault, giúp đội điều tra truy vấn xem hai sự kiện có cùng dùng một token hay không (hoặc dùng `/sys/audit-hash`) mà log không lộ plaintext."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Performance replication và DR replication khác nhau chủ yếu ở mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Performance replication là backup, còn DR replica phục vụ đọc thường xuyên."
+            explanation: "Sai vì vai trò đọc và dự phòng thảm họa giữa hai cơ chế bị nói ngược."
+          - id: "B"
+            answer: "DR secondary ghi song song; performance secondary chỉ chờ failover."
+            explanation: "Sai vì DR secondary ở trạng thái dự phòng nguội (không phục vụ request client thường xuyên trước khi promote), còn performance secondary trực tiếp phục vụ workload ở vùng khác."
+          - id: "C"
+            answer: "Performance replica mở rộng đọc; DR replica chờ promote khi thảm họa."
+            explanation: "Đúng vì Performance replication nhân bản cấu hình/secret (không nhân bản token/lease cục bộ) để các cụm secondary phục vụ đọc/cấp token cục bộ độ trễ thấp, còn DR replication nhân bản toàn bộ trạng thái (gồm cả token/lease) để sẵn sàng promote khi primary gặp thảm họa."
+          - id: "D"
+            answer: "Hai cơ chế chỉ khác số node, không khác cách phục vụ request hay failover."
+            explanation: "Sai vì chúng khác hẳn về dữ liệu được nhân bản, trạng thái phục vụ client và quy trình promote khi xảy ra sự cố."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Pipeline CI/CD cần lấy secret từ Vault mà không lưu token dài hạn; thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu root token trong pipeline variable để job lấy khi deploy."
+            explanation: "Sai vì lưu root token tĩnh trong biến CI/CD vừa là bí mật dài hạn vừa trao toàn quyền hệ thống nếu pipeline bị lộ."
+          - id: "B"
+            answer: "Đặt SecretID dài hạn trong artifact để job khác tái sử dụng."
+            explanation: "Sai vì lưu SecretID trong build artifact có thể bị bất kỳ người đọc artifact hoặc job khác tải về sử dụng lại."
+          - id: "C"
+            answer: "Dùng workload auth để cấp token ngắn hạn với policy hẹp cho pipeline."
+            explanation: "Đúng vì pipeline nên trình OIDC/JWT assertion của job để Vault xác minh các claim như repository, branch, environment rồi cấp Vault token sống ngắn gắn với ACL policy tối thiểu cho đúng bước deploy."
+          - id: "D"
+            answer: "Dùng một token chung cho mọi repository trong tổ chức để đơn giản hóa phân quyền."
+            explanation: "Sai vì dùng chung một token làm mọi repository đọc được secret của nhau và không thể thu hồi riêng từng dự án."
+        correctAnswerId: "C"

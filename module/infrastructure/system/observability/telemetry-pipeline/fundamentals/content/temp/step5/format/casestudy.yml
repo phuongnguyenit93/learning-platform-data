@@ -1,0 +1,1368 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiến trúc Agent/Gateway và Tiếp nhận dữ liệu (Receivers)"
+    cases:
+      - index: 0
+        situation: "Một công ty thu thập metrics, logs và traces từ hàng trăm microservice nhưng mỗi nhóm tự gửi dữ liệu trực tiếp tới ba backend quan sát khác nhau; khi một endpoint thay đổi, phải sửa cấu hình ở nhiều ứng dụng và nhóm nền tảng muốn tập trung luồng telemetry qua một pipeline dùng chung."
+        resolve: "Triển khai tầng telemetry pipeline tập trung gồm collector agent trên node và gateway dùng chung để mọi microservice chỉ cấu hình gửi OTLP tới một endpoint nội bộ cố định. Khi backend hoặc endpoint thay đổi, nhóm nền tảng chỉ cần cập nhật ở gateway thay vì sửa hàng trăm ứng dụng; áp dụng hiệu quả khi quy mô dịch vụ lớn và cần quản trị cấu hình thống nhất."
+        knowledge: "Mô hình phân tách (decoupling) giữa producer và observability backend thông qua collector trung gian giúp giảm kết nối fan-out từ ứng dụng, chuẩn hóa giao thức tiếp nhận (như OTLP) và tập trung hóa logic lọc, chuẩn hóa, định tuyến mà không phải biên dịch hay triển khai lại từng service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp triển khai OpenTelemetry Collector dạng agent trên từng node Kubernetes và gateway tập trung ở vùng mạng riêng; một số service gửi trực tiếp tới gateway, số khác đi qua agent, khiến dữ liệu cùng service bị trùng và khó xác định nguồn phát."
+        resolve: "Thống nhất một đường gửi chuẩn cho toàn bộ workload trong cụm là đi qua agent cục bộ trên node để gắn đầy đủ metadata node/pod trước khi chuyển về gateway, đồng thời chặn hoặc hạn chế gửi thẳng vào gateway trừ các nguồn không thể chạy agent. Kiểm tra lại cấu hình SDK và loại bỏ việc cấu hình song song hai exporter ở ứng dụng."
+        knowledge: "Trong kiến trúc hai tầng Agent-Gateway, agent chịu trách nhiệm thu thập ngữ cảnh hạ tầng cục bộ (host, node, pod) và đệm ngắn hạn, còn gateway xử lý tập trung như tail sampling và routing. Gửi hỗn hợp hai đường gây mất đồng nhất thuộc tính nguồn và dễ tạo bản ghi trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành chuyển từ collector sidecar sang DaemonSet agent để giảm số container trên mỗi pod; các workload dùng host network và đường log riêng không còn được thu thập như trước, buộc nhóm phải đánh giá phạm vi quan sát của mô hình agent."
+        resolve: "Kiểm kê các workload dùng hostNetwork hoặc ghi log ra đường dẫn tùy biến để mount bổ sung các thư mục log đó vào DaemonSet ở chế độ chỉ đọc và chuẩn hóa endpoint gửi push tới node agent. Với các pod cô lập volume log không chia sẻ ra host, giữ mô hình sidecar ngoại lệ thay vì ép chuyển đổi đồng loạt."
+        knowledge: "DaemonSet agent hoạt động ở ranh giới cấp node nên chỉ quan sát được các tệp log chia sẻ trên host (như /var/log/pods) và lưu lượng tới địa chỉ lắng nghe cấp node. Ngược lại, sidecar dùng chung network và volume namespace với pod nên tiếp cận được tài nguyên nội bộ mà agent node không nhìn thấy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cluster có hàng nghìn pod ngắn hạn và cần thu thập cả stdout lẫn host metrics; collector dạng sidecar bị tạo quá nhiều replica, làm chi phí CPU tăng mạnh so với mô hình agent chạy trên node."
+        resolve: "Chuyển sang triển khai collector dạng DaemonSet agent trên mỗi node để thu gom đồng thời log stdout từ /var/log/pods và host metrics thông qua hostmetrics receiver, kết hợp gateway ở phía sau để gom batch và export. Giải pháp này tối ưu khi mật độ pod trên mỗi node cao và nhiều job/pod có vòng đời ngắn."
+        knowledge: "Chi phí tài nguyên của mô hình sidecar tỷ lệ thuận với tổng số pod (O(N_pods)), tạo overhead khởi tạo và tiêu tốn CPU/RAM lớn với workload ngắn hạn. Mô hình node agent đưa chi phí collector về tỷ lệ theo số node (O(N_nodes)) và cho phép gom batch dùng chung cho toàn bộ pod trên cùng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng có nhiều cluster Kubernetes ở các vùng khác nhau và muốn dùng gateway collector tập trung; lưu lượng telemetry liên vùng làm tăng độ trễ, băng thông và phụ thuộc vào kết nối mạng giữa các vùng."
+        resolve: "Triển khai cụm gateway cục bộ ngay trong từng vùng (regional gateway) để thực hiện lọc bỏ dữ liệu thừa, lấy mẫu, nén payload và gom batch trước khi truyền qua liên kết liên vùng, hoặc định tuyến thẳng về backend cùng vùng nếu kiến trúc lưu trữ cho phép. Chỉ đẩy dữ liệu thô xuyên vùng đối với tập tín hiệu quan trọng bắt buộc phải tập trung toàn cầu."
+        knowledge: "Truyền tải telemetry thô qua mạng liên vùng (cross-region) làm đội chi phí egress, tăng độ trễ và khiến pipeline dễ nghẽn khi kết nối WAN suy giảm. Tổng hợp và rút gọn dữ liệu tại biên vùng giúp giảm mạnh băng thông truyền tải và cô lập sự cố mạng theo từng khu vực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp triển khai gateway collector theo mô hình active-active nhưng client chỉ cấu hình một endpoint cố định; khi gateway đó ngừng hoạt động, dữ liệu không tự chuyển sang gateway còn lại dù cụm dự phòng vẫn khỏe."
+        resolve: "Đặt các gateway phía sau Load Balancer L4/L7 có health check chủ động hoặc sử dụng DNS nhiều bản ghi kết hợp cơ chế giải phân giải lại DNS định kỳ và cân bằng tải ở mức request/RPC (như gRPC client-side load balancing với headless service). Kiểm thử kịch bản ngắt một instance gateway để xác nhận lưu lượng dịch chuyển tự động."
+        knowledge: "Kết nối gRPC sử dụng HTTP/2 multiplexing trên TCP dài hạn; nếu client chỉ trỏ tới một IP tĩnh hoặc giữ mãi một kết nối TCP duy nhất, lưu lượng sẽ không tự chuyển sang replica khác khi có sự cố hoặc mở rộng. Cần cơ chế discovery và phân phối kết nối động để mô hình active-active thực sự có tác dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội SRE triển khai nhiều agent collector nhưng các agent cùng gửi đến một gateway có giới hạn tài nguyên; giờ cao điểm tạo nút thắt ở gateway và toàn bộ pipeline có độ trễ cao dù các node agent vẫn hoạt động bình thường."
+        resolve: "Mở rộng gateway theo chiều ngang với autoscaling dựa trên CPU, bộ nhớ và mức sử dụng queue, bật nén OTLP (gzip/zstd) và tối ưu kích thước batch tại agent để giảm số lượng RPC đầu vào. Đồng thời cấu hình memory_limiter và sending_queue trên gateway để hấp thụ xung tải ngắn hạn thay vì sập tiến trình."
+        knowledge: "Kiến trúc nhiều agent hội tụ về ít gateway tạo mô hình fan-in (N-to-1) dễ phát sinh nút thắt cổ chai tại tầng gateway vào giờ cao điểm. Khi gateway bão hòa xử lý, backpressure lan ngược về agent khiến dữ liệu ứ đọng toàn tuyến dù tài nguyên phía agent vẫn dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tổ chức đặt gateway collector ở namespace observability nhưng NetworkPolicy chỉ cho phép một số namespace gửi dữ liệu; các service mới không được thêm vào danh sách và metrics vẫn có tại ứng dụng nhưng không tới backend."
+        resolve: "Chuyển quy tắc ingress của NetworkPolicy sang chọn lọc theo nhãn namespace chuẩn (ví dụ observability-client: enabled) hoặc địa chỉ IP nội bộ của DaemonSet agent, đồng thời đưa bước gắn nhãn và kiểm thử kết nối cổng 4317/4318 vào quy trình tạo namespace/service mới. Xác minh từ log lỗi exporter ở phía nguồn gửi."
+        knowledge: "NetworkPolicy trong Kubernetes áp dụng mô hình chặn mặc định cho các nguồn không nằm trong danh sách cho phép (allowlist). Khi gói tin bị drop ở tầng mạng, dữ liệu không bao giờ vào tới receiver của gateway nên các metric nội bộ của gateway không ghi nhận lỗi, dễ gây hiểu nhầm rằng ứng dụng không phát sinh telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống sử dụng OpenTelemetry Collector với nhiều receiver cho OTLP, Prometheus scrape và file log; một cấu hình receiver bị trùng port khiến collector không khởi động, làm gián đoạn cả ba loại telemetry."
+        resolve: "Rà soát và quy hoạch bảng cổng lắng nghe tách biệt cho từng receiver và extension (ví dụ 4317 OTLP gRPC, 4318 OTLP HTTP, 8888 metrics nội bộ), tích hợp bước kiểm tra cấu hình trong CI/CD trước khi rollout và cân nhắc tách collector theo vai trò hoặc signal để lỗi cấu hình của một receiver không làm ngưng toàn bộ pipeline."
+        knowledge: "Mọi receiver cấu hình cổng mạng trong cùng một instance collector đều dùng chung không gian địa chỉ IP/port của tiến trình. Khi có xung đột bind socket, collector thất bại ngay lúc khởi động (fail-fast), làm gián đoạn đồng thời cả những pipeline không liên quan trong cùng binary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm nền tảng thay đổi cổng OTLP từ 4317 sang 4318 nhưng chỉ cập nhật exporter HTTP ở một số service; các client gRPC tiếp tục gửi tới cổng cũ và dữ liệu traces bị mất sau triển khai."
+        resolve: "Duy trì cả listener OTLP gRPC trên cổng 4317 và OTLP HTTP trên cổng 4318 trong giai đoạn chuyển tiếp, đối chiếu cấu hình giao thức tương ứng với từng cổng trên tất cả SDK/agent và chỉ đóng cổng cũ sau khi xác nhận không còn lưu lượng kết nối tới 4317."
+        knowledge: "Chuẩn OTLP phân tách rõ cổng 4317 cho gRPC (chạy trên HTTP/2) và cổng 4318 cho HTTP (JSON hoặc Protobuf). Việc đổi cổng nhưng không đồng bộ giao thức hoặc tắt cổng cũ trước khi mọi client chuyển đổi sẽ khiến các request gRPC bị từ chối kết nối ngay ở tầng TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng Java gửi telemetry bằng OTLP gRPC tới collector, nhưng ingress chỉ cho phép HTTP/1.1 và không hỗ trợ HTTP/2 tới upstream; kết nối từ ứng dụng thất bại dù health check của collector trả thành công."
+        resolve: "Cấu hình ingress hỗ trợ đầy đủ giao thức HTTP/2 (gRPC/h2c hoặc TLS với ALPN h2) tới upstream collector trên cổng 4317, hoặc chuyển exporter phía ứng dụng sang dùng OTLP/HTTP (cổng 4318) nếu hạ tầng proxy không hỗ trợ HTTP/2. Luôn kiểm thử kết nối bằng client gửi OTLP thực tế thay vì chỉ dựa vào endpoint health."
+        knowledge: "OTLP/gRPC phụ thuộc vào các tính năng của HTTP/2 như multiplexing stream và trailers để truyền trạng thái RPC, trong khi endpoint kiểm tra sức khỏe (health check) chỉ gửi HTTP/1.1 GET thông thường. Do đó health check thành công không phản ánh khả năng thông tuyến gRPC qua reverse proxy hoặc ingress."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một công ty có ứng dụng legacy chỉ xuất Prometheus exposition và log file; nhóm observability cần dùng collector để tiếp nhận các định dạng khác nhau rồi chuẩn hóa trước khi gửi tới backend thống nhất."
+        resolve: "Cấu hình song song prometheus receiver (scrape định kỳ các endpoint /metrics) và filelog receiver (theo dõi và parse các tệp log trên đĩa) trên collector agent, sau đó dẫn qua các processor chuẩn hóa tên thuộc tính và resource attributes trước khi đẩy qua OTLP exporter về backend thống nhất."
+        knowledge: "Collector đóng vai trò lớp tiếp nhận đa giao thức (multi-protocol ingestion) hỗ trợ cả cơ chế pull (Prometheus scrape), đọc tệp (filelog) và push (OTLP). Dữ liệu sau receiver được chuyển thành mô hình biểu diễn nội bộ thống nhất (pdata), giúp áp dụng chung bước chuẩn hóa trước khi xuất ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một service dùng Prometheus scrape trực tiếp trong khi các service khác push metrics qua OTLP; khi chuyển backend, cấu hình scrape target không được cập nhật cùng exporter và số liệu của service cũ không xuất hiện ở hệ mới."
+        resolve: "Đưa toàn bộ cấu hình scrape của service legacy vào prometheus receiver trong collector để gom chung luồng xuất qua một pipeline exporter duy nhất tới backend mới, đồng thời kiểm kê đầy đủ các job scrape đang chạy ở hệ thống cũ trước khi cắt bỏ."
+        knowledge: "Khi tồn tại song song luồng pull trực tiếp từ backend cũ và luồng push qua collector pipeline, việc thay đổi đích xuất ở collector sẽ bỏ sót các nguồn ngoài pipeline. Hợp nhất điểm thu thập thông qua receiver của collector giúp quản lý thay đổi backend tại một nơi duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một đội triển khai receiver đọc file log trên node nhưng container collector không được mount đúng đường dẫn /var/log/pods; receiver vẫn chạy mà không thu được bản ghi nào từ workload Kubernetes."
+        resolve: "Bổ sung volumeMounts ở chế độ readOnly cho cả thư mục /var/log/pods và các thư mục gốc chứa log thực tế của container runtime (như /var/lib/docker/containers nếu log là symlink) vào DaemonSet collector, kèm volume lưu trữ checkpoint offset để tránh đọc lại hoặc mất dấu khi pod khởi động lại."
+        knowledge: "Trên node Kubernetes, kubelet tổ chức log container trong /var/log/pods và thường tạo symlink từ /var/log/containers trỏ sang. Nếu container collector không mount đúng đường dẫn chứa tệp thực, filelog receiver không tìm thấy tệp khớp pattern nhưng vẫn chạy ở trạng thái bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một hệ thống nhận telemetry từ máy ảo on-premises và cluster cloud qua gateway; DNS nội bộ của một site phân giải hostname gateway sang IP cũ, khiến dữ liệu từ site đó bị ngắt quãng sau lần di chuyển."
+        resolve: "Hạ thấp DNS TTL trước thời điểm di chuyển gateway, kiểm tra và đồng bộ bản ghi DNS tại các site on-premises, cấu hình client/agent làm mới kết nối định kỳ thay vì giữ IP phân giải một lần, và duy trì gateway cũ chạy song song trong giai đoạn chuyển tiếp để tránh rơi dữ liệu."
+        knowledge: "DNS caching ở tầng máy chủ nội bộ hoặc trong thư viện kết nối mạng dài hạn (như gRPC channel) có thể ghim địa chỉ IP cũ kéo dài sau cutover. Việc hạ TTL trước khi đổi hạ tầng và thiết kế chạy song song hai endpoint là nguyên tắc bắt buộc khi di dời gateway phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một collector nhận traces qua OTLP và logs qua filelog receiver nhưng pipeline chỉ khai báo exporter cho traces; logs được đọc khỏi nguồn nhưng không được chuyển tới backend, khiến nhóm cần kiểm tra đầy đủ đường đi từng signal."
+        resolve: "Khai báo tường minh pipeline logs trong mục service.pipelines với đầu vào là filelog receiver, các processor xử lý log và exporter đích tương ứng; sau khi áp dụng cấu hình mới, đối chiếu số lượng bản ghi vào/ra qua metric nội bộ của receiver và exporter cho từng signal riêng biệt."
+        knowledge: "Trong cấu hình OpenTelemetry Collector, các receiver, processor và exporter chỉ thực sự tham gia luồng dữ liệu khi được lắp ráp vào một pipeline cụ thể (traces, metrics hoặc logs) dưới service.pipelines. Việc chỉ định nghĩa receiver mà không nối vào pipeline hoàn chỉnh khiến dữ liệu bị đọc rồi bỏ qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một đội khai báo cùng một receiver component trong nhiều pipeline nhưng không kiểm tra các pipeline signal được nối với exporter nào; metrics được tiếp nhận thành công nhưng đi vào backend khác với dự định."
+        resolve: "Rà soát sơ đồ kết nối receivers-processors-exporters của từng signal pipeline, đặt tên định danh rõ mục đích cho từng exporter (ví dụ otlp/prod-metrics, otlp/dev-traces) và dùng kiểm thử cấu hình tự động hoặc debug exporter ở staging để xác nhận dữ liệu đi đúng đích trước khi lên production."
+        knowledge: "Một receiver có thể cấp dữ liệu cho nhiều pipeline khác nhau, nhưng mỗi pipeline sở hữu tập processor và exporter độc lập. Thiếu kiểm tra liên kết đầu-cuối theo từng signal dễ gây định tuyến nhầm dữ liệu sang backend sai môi trường hoặc sai chức năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Một tổ chức nâng cấp OpenTelemetry Collector và đổi tên một component trong cấu hình; binary mới không còn nhận component cũ, khiến service khởi động thất bại và pipeline mất dữ liệu trong thời gian rollout."
+        resolve: "Kiểm tra changelog các thay đổi cấu hình (breaking changes) trước khi nâng cấp, chạy lệnh kiểm tra cấu hình (validate) trực tiếp với image collector phiên bản mới trong CI/CD và triển khai rollout từng phần (canary) có giữ lại replica cũ nếu pod mới không vượt qua readiness probe."
+        knowledge: "Các thành phần trong OpenTelemetry Collector có vòng đời ổn định khác nhau; khi nâng cấp phiên bản, tên component hoặc tham số cấu hình cũ có thể bị loại bỏ. Vì collector kiểm tra toàn bộ cấu hình ngay lúc khởi động, lỗi không tương thích sẽ làm tiến trình dừng lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Một collector gateway dùng cấu hình chung cho nhiều cluster nhưng một cluster cần receiver riêng để đọc log audit; cấu hình chung không có receiver đó nên dữ liệu audit không được tiếp nhận dù agent vẫn gửi metrics."
+        resolve: "Tổ chức cấu hình theo mô hình cơ sở dùng chung kết hợp phần mở rộng riêng theo cụm (ví dụ qua Kustomize/Helm hoặc cơ chế gộp nhiều file cấu hình của collector) để bật thêm receiver và pipeline audit chỉ tại cluster có nhu cầu, giữ nguyên phần pipeline chuẩn cho các cluster còn lại."
+        knowledge: "Việc dùng duy nhất một tệp cấu hình cứng cho mọi môi trường hạn chế khả năng tiếp nhận các nguồn telemetry đặc thù. Phân tách cấu hình nền và cấu hình tùy biến theo cluster giúp mở rộng receiver có chọn lọc mà vẫn đảm bảo tính nhất quán chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Đội vận hành chạy collector dưới user không có quyền đọc socket container runtime; receiver container logs báo lỗi quyền và các log mới không được thu thập dù pod collector đang Ready."
+        resolve: "Cấp quyền đọc tối thiểu cho collector thông qua securityContext (như fsGroup hoặc supplementalGroups tương ứng với nhóm sở hữu thư mục log/socket trên node) thay vì chạy quyền root toàn phần, đồng thời tạo cảnh báo khi số dòng log đọc được giảm về 0 hoặc xuất hiện lỗi permission denied trong log nội bộ của collector."
+        knowledge: "Tình trạng Ready của pod collector chỉ xác nhận tiến trình chính đang chạy và trả lời health probe, không bảo đảm từng receiver truy cập được tài nguyên hệ điều hành. Nguyên tắc quyền tối thiểu (least privilege) cần được cấu hình đúng nhóm truy cập tệp log và thiết lập giám sát lỗi nội bộ ở mức receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chuẩn hóa, Làm giàu (Enrichment) và Chuyển đổi Dữ liệu (Transform)"
+    cases:
+      - index: 0
+        situation: "Một pipeline tiếp nhận metrics từ nhiều ứng dụng có quy ước tên khác nhau; backend nhận request_count, requests_total và http_requests cùng biểu diễn một khái niệm, khiến dashboard tổng hợp và cảnh báo bị phân mảnh."
+        resolve: "Cấu hình transform processor trong pipeline metrics để ánh xạ các tên metric biến thể về một tên thống nhất theo chuẩn OpenTelemetry Semantic Conventions, đồng thời có thể xuất song song tên cũ trong giai đoạn chuyển tiếp để không làm gãy các dashboard và alert đang vận hành trước khi hợp nhất hoàn toàn."
+        knowledge: "Chuẩn hóa tên metric ngay tại lớp pipeline giúp đồng nhất ngữ nghĩa đo lường giữa các dịch vụ đa ngôn ngữ mà không cần sửa đồng loạt mã nguồn ứng dụng. Tuân thủ Semantic Conventions giúp tái sử dụng bảng điều khiển, quy tắc cảnh báo và phép tổng hợp liên dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm phát triển chuyển các metric Java từ đơn vị mili giây sang giây nhưng pipeline không chuẩn hóa đơn vị; dashboard gộp dữ liệu hai phiên bản và thể hiện độ trễ sai lệch ba bậc độ lớn."
+        resolve: "Dùng transform processor kiểm tra trường unit hoặc phiên bản dịch vụ để nhân/chia quy đổi giá trị về cùng một đơn vị chuẩn (thống nhất giây hoặc mili giây) và cập nhật lại metadata unit tương ứng trước khi xuất. Không gộp chung các chuỗi metric khác đơn vị trên cùng biểu đồ khi chưa qua bước quy đổi."
+        knowledge: "Giá trị số của metric chỉ hợp lệ khi gắn liền với đơn vị đo (unit) nhất quán. Khi hai phiên bản ứng dụng phát sinh cùng tên metric nhưng lệch đơn vị, các phép toán tổng hợp ở backend như trung bình hay phân vị sẽ bị sai lệch nghiêm trọng theo bậc 1000."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service gửi metric latency dạng gauge trong khi backend kỳ vọng histogram để tính percentile; pipeline không thể khôi phục phân phối từ các giá trị đơn lẻ và p95 toàn dịch vụ không còn đáng tin."
+        resolve: "Cập nhật instrumentation tại ứng dụng để phát hành metric độ trễ dưới dạng Histogram, hoặc dùng spanmetrics connector trong collector để sinh histogram metrics trực tiếp từ dữ liệu trace spans thay cho gauge. Không cố suy diễn phân vị ở pipeline từ các điểm gauge rời rạc vốn đã mất thông tin phân phối."
+        knowledge: "Gauge chỉ lưu một giá trị tức thời tại thời điểm thu thập nên đánh mất hình dạng phân phối dữ liệu và không thể cộng gộp chính xác qua nhiều instance để tính percentile (p95, p99). Histogram ghi nhận số lượng theo từng khoảng bucket, bảo toàn khả năng tính phân vị phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội observability chuẩn hóa tên service trong collector nhưng một số ứng dụng dùng tên deployment, một số dùng service catalog; các trace, logs và metrics không thể liên kết bằng cùng thuộc tính resource."
+        resolve: "Áp dụng quy tắc chuẩn hóa service.name thống nhất thông qua k8sattributes và transform processor dựa trên một nhãn nguồn chuẩn (như app.kubernetes.io/name hoặc bảng ánh xạ service catalog) trên cả ba pipeline traces, metrics và logs, đồng thời đưa service.name vào bộ quy chuẩn bắt buộc khi onboarding dịch vụ mới."
+        knowledge: "Sự liên kết chéo giữa logs, metrics và traces (signal correlation) phụ thuộc vào tính đồng nhất tuyệt đối của các resource attributes định danh như service.name và service.namespace. Khác biệt tên giữa các công cụ phát sinh sẽ làm đứt gãy service map và ngữ cảnh điều tra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp bổ sung resource attributes cluster, namespace, service.name và deployment.environment ở gateway; agent cũng thêm các thuộc tính cùng tên nhưng giá trị khác, làm pipeline cần quy tắc ưu tiên rõ ràng."
+        resolve: "Thiết lập ranh giới trách nhiệm và quy tắc ghi đè rõ ràng giữa hai tầng: agent chỉ bổ sung metadata cục bộ của node/pod (như k8s.namespace.name, host.name) bằng thao tác chỉ điền khi thiếu (insert), còn gateway chỉ áp dụng các thuộc tính cấp cụm/vùng hoặc ghi đè có kiểm soát (upsert) đối với các nhãn quản trị tập trung."
+        knowledge: "Trong mô hình làm giàu phân tầng (layered enrichment), thành phần gần workload nhất nắm thông tin runtime chính xác nhất, còn gateway đảm bảo chuẩn mực toàn tổ chức. Việc dùng upsert tùy tiện ở gateway sẽ phá hỏng ngữ cảnh cục bộ mà agent đã gắn đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một collector dùng processor transform để đổi tên thuộc tính service.name; một số backend vẫn chờ tên cũ và các dashboard service map mất liên kết sau khi cấu hình được triển khai."
+        resolve: "Triển khai giai đoạn chuyển tiếp song song bằng cách giữ hoặc sao chép giá trị cũ vào thuộc tính phụ hoặc định tuyến hai bản sao tạm thời cho backend cũ trong khi cập nhật toàn bộ dashboard, truy vấn và alert rule sang tên service.name mới, rồi mới gỡ bỏ quy tắc tương thích cũ."
+        knowledge: "Thay đổi giá trị hoặc tên thuộc tính khóa định danh như service.name là thay đổi phá vỡ tương thích ngược (breaking schema change) đối với hệ thống phân tích và lịch sử dữ liệu. Quy trình chuyển đổi an toàn đòi hỏi giai đoạn dual-write hoặc ánh xạ chuyển tiếp có thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng muốn gắn cloud region và owner vào mọi telemetry; dữ liệu từ một số VM không có metadata cloud API nên processor gán giá trị unknown, làm báo cáo phân bổ chi phí sai lệch."
+        resolve: "Cấu hình chuỗi nguồn phát hiện metadata đa lớp (ưu tiên cloud metadata API, dự phòng bằng biến môi trường, tệp nhãn cục bộ trên VM hoặc bảng ánh xạ IP/hostname từ CMDB tại gateway), đồng thời thiết lập cảnh báo khi tỷ lệ telemetry mang giá trị unknown tăng vượt ngưỡng để đội hạ tầng kịp thời bổ sung tag."
+        knowledge: "resourcedetection processor phụ thuộc vào API metadata của nhà cung cấp đám mây (IMDS) hoặc nhãn hệ thống có sẵn. Với môi trường hybrid/on-premises thiếu IMDS, cần có nguồn metadata dự phòng nếu không toàn bộ chi phí của các máy chủ đó sẽ dồn vào nhóm unknown."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm dùng Kubernetes attributes processor để làm giàu dữ liệu bằng pod labels; collector không thể truy cập API server do RBAC thiếu quyền đọc metadata, khiến các log không có namespace và workload như kỳ vọng."
+        resolve: "Tạo và gắn ClusterRole với quyền tối thiểu chỉ đọc (get, list, watch) cho các tài nguyên pods, namespaces, nodes và replicasets tới ServiceAccount của collector thông qua ClusterRoleBinding, sau đó kiểm tra log khởi động của collector để xác nhận k8sattributes đồng bộ thành công watch cache."
+        knowledge: "k8sattributes processor duy trì bộ nhớ đệm cục bộ thông qua cơ chế list/watch với Kubernetes API server để tra cứu nhãn pod theo IP hoặc pod UID. Nếu thiếu quyền RBAC đọc các tài nguyên này, cache không được nạp và dữ liệu đi qua sẽ thiếu toàn bộ ngữ cảnh Kubernetes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một cluster có nhiều pod trùng tên giữa namespace; pipeline chỉ enrich theo pod name và gắn nhầm namespace, khiến sự kiện từ staging bị phân loại thành production."
+        resolve: "Cấu hình k8sattributes processor và parser đường dẫn log trích xuất khóa liên kết duy nhất gồm k8s.pod.uid hoặc bộ ghép (k8s.namespace.name, k8s.pod.name) hay IP pod tại thời điểm thu thập, loại bỏ hoàn toàn cấu hình khớp chỉ dựa vào tên pod đơn lẻ."
+        knowledge: "Tên pod trong Kubernetes chỉ có tính duy nhất trong phạm vi một namespace (đặc biệt các StatefulSet thường lặp lại tên như app-0 ở cả staging và production). Enrichment an toàn bắt buộc dùng pod UID hoặc cặp định danh namespace và tên pod để tránh trộn lẫn dữ liệu giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng đa tenant đưa tenant_id vào resource attributes do client tự gửi; gateway không xác thực giá trị đó trước khi route, khiến telemetry của khách có nguy cơ đi vào tenant backend khác."
+        resolve: "Không tin cậy trường tenant_id do client tự gửi khi định tuyến trong hạ tầng đa tenant; cấu hình gateway xác thực danh tính nguồn thông qua mTLS certificate, token hoặc API key gắn với tenant được cấp phép, sau đó đối chiếu hoặc ghi đè lại tenant_id đã xác thực trước khi đưa qua routing connector."
+        knowledge: "Mọi thuộc tính trong payload từ client đều thuộc vùng dữ liệu không tin cậy (untrusted input). Nếu pipeline định tuyến dữ liệu dựa trên thuộc tính tự khai báo mà không đối chiếu với danh tính xác thực ở tầng giao vận/auth, hệ thống sẽ đối mặt rủi ro giả mạo và rò rỉ chéo giữa các tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội nền tảng chuẩn hóa tên metric bằng transform processor nhưng không cập nhật unit và description; hệ thống nhận tên đồng nhất nhưng ý nghĩa các số đo không còn thống nhất giữa service cũ và mới."
+        resolve: "Cập nhật quy tắc transform để chỉnh sửa đồng bộ cả metric.unit và metric.description đi kèm với bước đổi tên metric theo từng điều kiện nguồn phát, bảo đảm mọi điểm dữ liệu cùng tên khi đi tới backend đều thống nhất cả định danh lẫn ngữ nghĩa đơn vị."
+        knowledge: "Trong mô hình dữ liệu OpenTelemetry, một metric được xác định bởi tổ hợp tên, kiểu dữ liệu, đơn vị (unit) và mô tả (description). Chỉ chuẩn hóa tên mà bỏ sót metadata đơn vị sẽ tạo ra xung đột ngữ nghĩa âm thầm giữa các chuỗi thời gian được gộp chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một pipeline nhận timestamp của logs theo RFC3339 nhưng một service gửi Unix milliseconds; parser diễn giải sai thành thời điểm trong tương lai và backend từ chối hoặc sắp xếp sai bản ghi."
+        resolve: "Bổ sung nhánh nhận diện định dạng thời gian đa dạng trong parser hoặc transform processor (phân biệt chuỗi RFC3339 và số nguyên Unix milliseconds) để quy đổi chính xác về kiểu timestamp nội bộ thống nhất, kèm kiểm tra lọc hoặc gắn cờ cảnh báo với các bản ghi lệch thời gian tương lai quá lớn."
+        knowledge: "Khi parser hiểu nhầm thang đo timestamp số nguyên (như đọc mili giây thành giây hoặc nano giây), thời điểm sự kiện có thể bị đẩy xa vào tương lai hoặc quá khứ. Các backend lưu trữ theo chuỗi thời gian thường từ chối dữ liệu nằm ngoài cửa sổ thời gian hợp lệ hoặc làm sai thứ tự truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một collector đọc log JSON có trường nested và chuyển một số thuộc tính thành resource attributes; dữ liệu thay đổi theo từng request bị đưa lên resource, làm cardinality tăng và log của cùng process bị chia thành nhiều nhóm."
+        resolve: "Điều chỉnh lại bước ánh xạ trong filelog hoặc transform processor để chỉ đưa các thuộc tính ổn định cấp tiến trình/hạ tầng (như service.name, host.name, k8s.pod.uid) vào resource attributes, còn các trường biến thiên theo từng yêu cầu (như request_id, user_id, path) phải giữ ở cấp log record attributes."
+        knowledge: "Resource attributes mô tả thực thể nguồn tồn tại lâu dài và thường được backend dùng làm nhãn lập chỉ mục nhóm log (log stream). Đẩy thuộc tính high-cardinality cấp request lên resource làm bùng nổ số lượng stream, tăng chi phí lưu trữ và phân mảnh luồng log của cùng một tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một nhóm chuyển các trường request_id và trace_id thành thuộc tính chung để liên kết signals; processor gán chúng vào resource thay vì record, khiến mỗi request trở thành một resource riêng và làm tăng kích thước dữ liệu."
+        resolve: "Đưa request_id về cấp record attributes (của log hoặc span) và ánh xạ trace_id/span_id vào đúng trường chuẩn của cấu trúc LogRecord theo đặc tả OpenTelemetry thay vì lưu trong khối Resource. Xác nhận lại tỷ lệ nén OTLP batch sau khi các bản ghi của cùng tiến trình được gom chung một Resource."
+        knowledge: "Cấu trúc OTLP tối ưu dung lượng truyền tải bằng cách chia sẻ một đối tượng Resource chung cho hàng trăm log record hoặc span cùng tiến trình. Việc đưa định danh thay đổi theo từng request vào Resource phá vỡ khả năng gom nhóm này và nhân bản phần header Resource lặp lại trên mọi bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một pipeline cần chuẩn hóa status code HTTP từ chuỗi thành số để tạo metric; transform rule chỉ xử lý mã ba chữ số và bỏ qua các trường hợp không có status, khiến một phần request không được tính."
+        resolve: "Cập nhật điều kiện transform bổ sung nhánh fallback cho các bản ghi không có status hoặc chuỗi không hợp lệ (ví dụ gán mã mặc định 0 hoặc tách nhãn status_class = unknown/error để ghi nhận lỗi mạng/timeout), rồi kiểm thử với bộ dữ liệu biên trước khi áp dụng tạo metric."
+        knowledge: "Các yêu cầu lỗi ở tầng kết nối (timeout, reset TCP, hủy phiên trước phản hồi) thường không sinh ra mã trạng thái HTTP 3 chữ số. Quy tắc chuyển đổi dữ liệu thiếu xử lý ngoại lệ sẽ vô tình loại bỏ chính nhóm sự kiện lỗi cần theo dõi nhất khi tổng hợp chỉ số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Lọc Dữ liệu (Filtering), Redaction và Bảo vệ Nội dung"
+    cases:
+      - index: 0
+        situation: "Một service Java ghi exception message chứa mã khách hàng và email; processor chỉ xóa trường user.email dạng JSON nhưng không làm sạch nội dung log tự do, khiến dữ liệu cá nhân vẫn đi qua pipeline."
+        resolve: "Bổ sung quy tắc transform sử dụng biểu thức chính quy (regex replace) tác động trực tiếp lên trường body của log (ngoài việc xóa khóa user.email dạng cấu trúc) để che mờ mẫu email, mã khách hàng hoặc chuỗi nhạy cảm ngay tại agent trên node, kết hợp kiểm tra lại mẫu exception thực tế trước khi xuất."
+        knowledge: "Làm sạch dữ liệu theo tên trường (key-based redaction) chỉ hiệu quả với dữ liệu có cấu trúc rõ ràng và bỏ lọt thông tin cá nhân (PII) nằm trong văn bản tự do như stack trace hay exception message. Bảo vệ nội dung an toàn đòi hỏi kết hợp xóa thuộc tính cấu trúc, quét mẫu regex trên body và chuẩn hóa logging tại nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội bảo mật yêu cầu loại Authorization header và cookie khỏi traces trước khi xuất; pipeline logs đã có processor redaction nhưng pipeline traces chưa được gắn processor tương ứng, nên dữ liệu nhạy cảm vẫn rời collector nguyên vẹn."
+        resolve: "Bổ sung redaction/transform processor với danh sách các khóa nhạy cảm (authorization, cookie, set-cookie, x-api-key) vào pipeline traces trong service.pipelines, đồng thời rà soát cấu hình cả pipeline metrics và kiểm chứng bằng dữ liệu test thực tế trước khi đưa vào vận hành."
+        knowledge: "Các pipeline cho logs, traces và metrics trong OpenTelemetry Collector hoạt động tách biệt hoàn toàn; một processor được khai báo trong pipeline logs không tự động xử lý dữ liệu traces. Chính sách bảo vệ thông tin nhạy cảm phải được gắn và kiểm thử đồng bộ trên từng loại signal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một gateway collector nhận log từ nhiều team và thực hiện redaction chung; một số log audit cần giữ actor ID đã khử định danh nhưng quy tắc hiện tại xóa cả trường này, làm giảm giá trị điều tra."
+        resolve: "Phân nhánh hoặc áp dụng điều kiện theo phân loại log để đối với luồng audit, thay thế thao tác xóa trắng bằng hàm băm có khóa bí mật hoặc salt (pseudonymization) trên trường actor_id, vừa che giấu danh tính gốc vừa bảo toàn khả năng liên kết các hành động của cùng một tác nhân khi điều tra."
+        knowledge: "Xóa bỏ hoàn toàn (redaction/deletion) phù hợp cho thông tin bí mật như mật khẩu hay token, trong khi khử định danh bảo toàn tương quan (pseudonymization/hashing) giúp giữ giá trị phân tích cho dữ liệu audit. Thiết kế pipeline cần phân biệt rõ hai cơ chế này theo từng loại dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tổ chức cần bỏ các query parameter có token khỏi URL trong spans; processor chỉ che query string ở logs mà không xử lý span attributes, khiến token vẫn xuất hiện trong hệ tracing."
+        resolve: "Cấu hình transform processor trong pipeline traces để cắt bỏ hoặc thay thế giá trị các tham số nhạy cảm (như token, code, sig, key) trong thuộc tính url.full, url.query và http.url của mọi span, đồng thời cấu hình SDK ứng dụng hạn chế ghi nguyên văn query string nhạy cảm ngay từ bước tạo span."
+        knowledge: "Instrumentation HTTP thường lưu toàn bộ URL kèm query string vào span attributes. Vì thông tin xác thực truyền qua URL có thể rò rỉ đồng thời qua log truy cập và trace span, quy tắc làm sạch URL phải được áp dụng nhất quán cho cả hai signal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng có metric label chứa email và IP người dùng; pipeline không có bước loại bỏ hoặc hash trường nhạy cảm nên thông tin định danh bị gửi sang hệ phân tích của nhà cung cấp."
+        resolve: "Chèn processor xóa hoặc băm ngay các label chứa email và địa chỉ IP trên pipeline metrics tại collector trước khi xuất ra bên thứ ba, đồng thời yêu cầu nhóm phát triển gỡ bỏ các thuộc tính định danh cá nhân khỏi định nghĩa metric trong mã nguồn để tránh vừa lộ PII vừa làm bùng nổ cardinality."
+        knowledge: "Label của metric được lập chỉ mục thành các chuỗi thời gian độc lập ở hệ thống lưu trữ. Đưa dữ liệu định danh cá nhân (PII) như email hay IP vào metric label vừa vi phạm quy định bảo mật khi gửi ra ngoài, vừa gây bùng nổ high cardinality làm tăng mạnh chi phí và tải truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm áp dụng filter processor để bỏ health check và debug logs; biểu thức lọc nhận nhầm một số endpoint kiểm tra thanh toán thực tế, khiến sự kiện quan trọng bị loại trước khi đến backend."
+        resolve: "Thu hẹp điều kiện lọc bằng cách khớp chính xác thuộc tính đường dẫn và trạng thái (ví dụ http.route == \"/healthz\" kết hợp mã trạng thái thành công và loại trừ các prefix nghiệp vụ quan trọng) thay vì tìm chuỗi con chung chung, đồng thời kiểm thử biểu thức lọc trên tập dữ liệu log production mẫu trước khi triển khai."
+        knowledge: "Filter processor loại bỏ dữ liệu vĩnh viễn trước khi xuất để tiết kiệm băng thông và chi phí lưu trữ, nên bất kỳ biểu thức khớp quá rộng (over-matching) nào cũng dẫn tới mất dữ liệu không thể phục hồi. Quy tắc lọc an toàn cần dùng điều kiện khớp chính xác và ưu tiên giữ lại các bản ghi lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một doanh nghiệp chỉ muốn bỏ metric không cần thiết từ namespace thử nghiệm; điều kiện filter dựa trên cluster name sai chính tả nên dữ liệu production bị loại thay vì staging."
+        resolve: "Rollback ngay cấu hình lọc bị sai, thay thế chuỗi tên cụm gõ tay bằng kiểm tra chính xác thuộc tính môi trường được gắn chuẩn hóa từ hạ tầng (kết hợp điều kiện namespace và deployment.environment), và áp dụng bước kiểm thử OTTL/staging preview để kiểm đếm chính xác luồng dữ liệu bị giữ và bị bỏ trước khi lên production."
+        knowledge: "Lỗi chính tả trong giá trị so sánh hoặc điều kiện logic của filter processor không gây lỗi cú pháp khởi động nhưng làm mất toàn bộ tín hiệu quan sát của môi trường trọng yếu. Mọi rule loại bỏ dữ liệu cần được review kỹ lưỡng, kiểm thử tự động và giám sát qua metric số lượng record bị drop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội observability dùng transform processor để chuyển mức log ERROR thành severity_number; một số nguồn ghi level=err hoặc fatal nhưng mapping không bao phủ nên dashboard cảnh báo không đếm đầy đủ các lỗi nghiêm trọng."
+        resolve: "Chuẩn hóa chuỗi mức log về cùng dạng chữ thường trước khi đối chiếu trong transform processor và bổ sung đầy đủ các biến thể (err, error, fatal, critical, panic) ánh xạ về ngưỡng severity_number tương ứng của OpenTelemetry, kèm cảnh báo khi xuất hiện giá trị level lạ chưa có trong bảng ánh xạ."
+        knowledge: "Các thư viện logging khác nhau phát sinh chuỗi mức độ không đồng nhất (như err, ERROR, FATAL). Chuẩn hóa sang thang SeverityNumber của OpenTelemetry đòi hỏi xử lý không phân biệt hoa thường và bảng ánh xạ từ đồng nghĩa toàn diện để không bỏ sót sự cố trên các dashboard tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một pipeline gom stack trace nhiều dòng thành một log record; quy tắc multiline dựa trên đầu dòng timestamp nhưng message của ứng dụng cũng có timestamp, khiến hai exception liền nhau bị gộp sai."
+        resolve: "Tinh chỉnh biểu thức multiline.line_start_pattern trong filelog receiver để nhận diện chặt chẽ phần đầu bản ghi (ví dụ timestamp ở vị trí đầu dòng đi kèm dấu phân cách và mức log chuẩn), đồng thời khuyến khích ứng dụng chuyển sang ghi log JSON cấu trúc một dòng để loại bỏ hoàn toàn sự phụ thuộc vào regex tách dòng."
+        knowledge: "Cơ chế gom dòng (multiline merging) dựa vào dấu hiệu nhận dạng dòng khởi đầu của bản ghi mới; nếu biểu thức khớp xuất hiện trong phần thân nội dung hoặc khớp không đủ chặt, hai sự kiện riêng biệt sẽ bị dính làm một hoặc một stack trace bị cắt vụn. Log JSON một dòng là chuẩn thực hành tối ưu để tránh lỗi này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống nhận traces từ Java và Go với tên span database khác nhau; processor chuẩn hóa operation name quá rộng khiến mọi thao tác đọc/ghi trở thành cùng một span name và mất khả năng phân tích chi tiết."
+        resolve: "Điều chỉnh quy tắc transform tên span theo hướng chỉ loại bỏ hoặc thay thế giá trị tham số động (ID, chuỗi literal) trong khi vẫn giữ lại động từ thao tác và tên bảng/collection (ví dụ SELECT orders, INSERT invoices), và lưu câu truy vấn đã tham số hóa vào thuộc tính db.statement để phục vụ phân tích chi tiết."
+        knowledge: "Chuẩn hóa tên span nhằm ngăn chặn bùng nổ cardinality do câu lệnh chứa dữ liệu biến thiên, nhưng vẫn phải tuân thủ Semantic Conventions để bảo toàn ý nghĩa hành động và đối tượng tác động. Gom quá tay mọi thao tác về một tên chung làm mất khả năng phân biệt điểm nghẽn đọc hay ghi trên APM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một đội thay đổi resource attributes ở gateway để sửa service.name nhưng không kiểm tra tính nhất quán giữa metrics, logs và traces; chỉ traces được cập nhật còn logs và metrics vẫn mang tên service cũ."
+        resolve: "Áp dụng đồng nhất cấu hình processor chuẩn hóa resource attribute trên cả ba pipeline traces, metrics và logs trong service.pipelines của gateway, kết hợp kiểm tra chéo sau triển khai bằng truy vấn cùng một service.name trên cả ba hệ lưu trữ."
+        knowledge: "Mỗi signal pipeline trong collector có chuỗi processor cấu hình độc lập; thay đổi resource ở pipeline traces không tự động ảnh hưởng tới logs và metrics. Tính nhất quán ngữ cảnh liên tín hiệu chỉ đạt được khi cấu hình biến đổi được quản lý và kiểm chứng đồng bộ cho mọi signal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một collector enrich telemetry bằng metadata từ cloud API ở mỗi record; khi số lượng log tăng cao, mỗi event tạo thêm truy vấn metadata và làm gateway quá tải dù lượng dữ liệu gốc ổn định."
+        resolve: "Loại bỏ hoàn toàn lời gọi API mạng theo từng bản ghi; chuyển sang sử dụng resourcedetection tại tầng agent trên node hoặc bộ nhớ đệm cục bộ làm mới định kỳ theo chu kỳ phút/giờ để gắn metadata một lần ở mức resource, tách biệt chi phí tra cứu khỏi lưu lượng bản ghi."
+        knowledge: "Thực hiện truy vấn mạng đồng bộ trên đường xử lý từng sự kiện (per-record hot path) tạo độ trễ cộng dồn và khuếch đại tải gấp nhiều lần lên cả collector lẫn hệ thống metadata khi lưu lượng tăng. Enrichment hiệu năng cao bắt buộc dựa vào cache cục bộ và gắn ở cấp Resource thay vì từng bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nền tảng cần gắn owner từ service catalog nhưng gateway không thể truy cập catalog trong giờ triển khai; processor chờ đồng bộ và làm chậm luồng telemetry của tất cả service."
+        resolve: "Thay thế truy vấn đồng bộ trực tiếp tới service catalog bằng cơ chế đồng bộ nền định kỳ vào bộ nhớ đệm cục bộ hoặc file ánh xạ trên gateway (kèm timeout ngắn và chế độ tiếp tục chạy với dữ liệu cũ hoặc bỏ qua làm giàu khi catalog lỗi), đảm bảo lỗi của hệ thống phụ trợ không làm nghẽn pipeline chính."
+        knowledge: "Telemetry pipeline cần tuân theo nguyên tắc cô lập lỗi và fail-open cho các bước làm giàu không thiết yếu: sự cố chậm hoặc mất kết nối của kho metadata bên ngoài không được phép tạo backpressure làm nghẽn dòng dữ liệu quan sát cốt lõi của toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Batching, Memory Limiter, Queue, Retry và Message Broker Buffering"
+    cases:
+      - index: 0
+        situation: "Một nhóm sử dụng batch processor để gom telemetry trước khi export nhưng đặt batch size quá nhỏ; số request outbound tăng cao, làm backend tốn tài nguyên xử lý dù tổng lượng dữ liệu không lớn."
+        resolve: "Tăng send_batch_size (ví dụ từ vài trăm lên vài nghìn spans/records tùy kích thước payload trung bình) kết hợp bật nén gzip/zstd trên exporter để giảm số lần gọi HTTP/gRPC outbound, đồng thời theo dõi mức độ sử dụng bộ nhớ và độ trễ gửi để cân bằng hiệu suất."
+        knowledge: "Batch processor gom nhiều đơn vị telemetry vào một RPC nhằm khấu hao chi phí thiết lập kết nối, tiêu đề giao thức (headers) và quá trình giải mã tại backend. Batch quá nhỏ làm tăng số request trên giây (RPS) và chi phí CPU ở cả exporter lẫn ingest endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một collector có batch timeout dài để tối ưu số request gửi đi; khi traffic thấp, log quan trọng phải chờ lâu mới xuất hiện trên dashboard và người trực tưởng dữ liệu đã mất."
+        resolve: "Giảm tham số timeout của batch processor (ví dụ xuống 1-5 giây) trong khi vẫn giữ send_batch_size đủ lớn để gom tốt lúc tải cao, hoặc tách luồng log cảnh báo khẩn cấp qua pipeline riêng có timeout ngắn hơn nhằm đảm bảo độ tươi dữ liệu khi lưu lượng thấp."
+        knowledge: "Batch processor xả dữ liệu theo điều kiện đến trước giữa kích thước lô (send_batch_size) và thời gian chờ tối đa (timeout). Trong giai đoạn lưu lượng thấp, chính tham số timeout quyết định cận trên độ trễ xuất hiện dữ liệu tại hệ thống quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành tăng batch size cho traces nhưng exporter backend có giới hạn kích thước request; các batch lớn bị từ chối và collector retry khiến độ trễ ingest tăng thêm."
+        resolve: "Thiết lập send_batch_max_size trên batch processor nhỏ hơn giới hạn payload tối đa của backend (sau khi tính hệ số nén), tránh gom lô vượt ngưỡng từ chối HTTP 413 hoặc gRPC ResourceExhausted, và tách nhỏ các lô bị quá khổ trước khi exporter thực hiện gửi."
+        knowledge: "Tham số send_batch_size chỉ là ngưỡng kích hoạt xả lô chứ không chặn kích thước tối đa nếu một batch đầu vào đã lớn sẵn; chỉ send_batch_max_size mới ép cắt lô theo cận trên. Gửi batch vượt trần của backend tạo lỗi vĩnh viễn hoặc vòng lặp retry làm tăng độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một gateway xử lý metrics, logs và traces chung một pipeline; batch size phù hợp cho logs lớn lại khiến metrics độ trễ thấp bị chờ, làm dashboard cập nhật chậm hơn SLO."
+        resolve: "Tách riêng cấu hình batch processor theo từng pipeline signal (ví dụ batch/metrics có timeout và batch size nhỏ để đạt độ trễ thấp theo SLO, còn batch/logs dùng kích thước lớn hơn để tối ưu nén và thông lượng), thay vì dùng chung một tham số batch cho cả ba tín hiệu."
+        knowledge: "Mỗi loại signal có kích thước bản ghi và yêu cầu độ tươi dữ liệu khác nhau: metrics thường nhẹ và cần cập nhật nhanh cho cảnh báo SLO, trong khi logs nặng hơn và ưu tiên nén theo lô lớn. Tách batch processor theo signal là nguyên tắc chuẩn khi tinh chỉnh hiệu năng pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp dùng memory_limiter processor nhưng đặt limit cao hơn giới hạn container; collector bị OOMKilled trước khi processor kịp từ chối dữ liệu và pipeline ngừng gửi telemetry."
+        resolve: "Đặt limit_mib của memory_limiter ở khoảng 75-80% mức memory limit của container (kết hợp spike_limit_mib khoảng 15-20% và check_interval ngắn như 1 giây), đồng thời đặt memory_limiter làm processor đầu tiên ngay sau receiver trong mọi pipeline để kịp từ chối tải trước khi cạn RAM."
+        knowledge: "memory_limiter bảo vệ tiến trình collector khỏi OOMKill bằng cơ chế chủ động từ chối dữ liệu đầu vào (soft/hard limit) và kích hoạt GC khi bộ nhớ tiến gần ngưỡng. Nếu ngưỡng cấu hình vượt giới hạn cgroup của container, kernel sẽ tiêu diệt pod trước khi processor phản ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm SRE đặt memory_limiter quá thấp so với tải bình thường; collector liên tục từ chối spans và logs dù node còn bộ nhớ trống, khiến tỷ lệ drop tăng không cần thiết."
+        resolve: "Nâng limit_mib của memory_limiter tương ứng với dung lượng RAM thực tế được cấp cho pod (có chừa phần dự phòng cho spike và runtime Go GC), đồng thời tăng container memory request/limit nếu tải nền vượt năng lực hiện tại thay vì bóp ngưỡng bảo vệ quá chặt."
+        knowledge: "Ngưỡng memory_limiter quá thấp sẽ kích hoạt trạng thái từ chối dữ liệu (refused) liên tục ngay trong lưu lượng vận hành bình thường, biến cơ chế phòng vệ khẩn cấp thành nguyên nhân gây mất dữ liệu thường trực dù tài nguyên phần cứng vẫn đáp ứng được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một pipeline dùng sending_queue của exporter nhưng queue không có persistent storage; khi collector restart, dữ liệu đang chờ gửi bị mất và nhóm vận hành không có bằng chứng để phân biệt lỗi nguồn với lỗi pipeline."
+        resolve: "Bật file_storage extension gắn vào sending_queue của exporter (storage: file_storage) trên PersistentVolume bền vững cho các gateway hoặc agent quan trọng, kết hợp bật telemetry nội bộ của collector để ghi nhận số bản ghi đang nằm trong queue trước và sau khi khởi động lại."
+        knowledge: "Mặc định sending_queue lưu dữ liệu hoàn toàn trên bộ nhớ RAM (in-memory) nên sẽ mất sạch khi tiến trình restart, nâng cấp hoặc crash. Persistent queue lưu trạng thái hàng đợi xuống đĩa giúp bảo toàn dữ liệu đang chờ gửi qua vòng đời khởi động lại của collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tổ chức bật file storage extension để lưu queue qua restart nhưng volume bị giới hạn dung lượng; sau sự cố backend kéo dài, queue đầy và collector không thể ghi thêm dữ liệu tạm."
+        resolve: "Tính toán và cấp phát dung lượng đĩa tương ứng với băng thông tối đa nhân với thời gian gián đoạn mục tiêu (RTO), đặt queue_size phù hợp để kiểm soát mức tiêu thụ đĩa và thiết lập cảnh báo sớm khi dung lượng queue/disk vượt 70% kèm chính sách drop có ưu tiên thay vì để cạn sạch không gian lưu trữ."
+        knowledge: "Persistent queue chỉ giúp trì hoãn giới hạn bộ đệm từ RAM sang đĩa (disk-backed buffer) chứ không vô hạn; nếu thời gian mất kết nối backend dài hơn khả năng chứa của volume, hệ thống vẫn phải áp dụng giới hạn kích thước hàng đợi và cơ chế backpressure hoặc thải bớt dữ liệu ưu tiên thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội nền tảng cấu hình exporter retry với thời gian tối đa dài nhưng không đặt giới hạn queue; khi backend đích mất kết nối, backlog tăng liên tục cho tới khi collector hết bộ nhớ."
+        resolve: "Đặt giới hạn rõ ràng cho queue_size của sending_queue kết hợp với cấu hình memory_limiter làm lớp chốt chặn cuối, đồng thời điều chỉnh max_elapsed_time của retry_on_failure hợp lý để các lô quá hạn được giải phóng khỏi hàng đợi khi vượt quá khả năng chịu đựng của hệ thống."
+        knowledge: "Cơ chế retry kéo dài sẽ giữ các batch thất bại nằm chờ trong bộ nhớ hoặc hàng đợi; nếu sending_queue không có cận trên dung lượng, tốc độ dữ liệu mới đổ vào sẽ làm backlog phình to vô hạn và dẫn đến tràn RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một collector gateway có queue retry nhưng endpoint backend trả 400 do schema không hợp lệ; exporter tiếp tục thử lại cùng batch không thể xử lý và giữ chỗ queue dành cho dữ liệu mới."
+        resolve: "Đảm bảo exporter phân loại đúng lỗi vĩnh viễn (400 Bad Request, lỗi schema) để không đưa vào vòng lặp retry (chỉ retry với lỗi tạm thời như 429, 5xx, timeout mạng), chuyển các bản ghi sai định dạng sang luồng dead-letter hoặc log cảnh báo và kiểm tra xác thực schema ở tầng processor trước khi gửi."
+        knowledge: "Lỗi 4xx (trừ 408/429) là lỗi không thể tự khỏi khi thử lại (non-retryable/permanent error). Đưa batch hỏng vào cơ chế retry vô ích sẽ gây tắc nghẽn đầu hàng đợi (head-of-line blocking), chiếm chỗ queue và lãng phí tài nguyên gửi của các dữ liệu hợp lệ phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một doanh nghiệp dùng exporter sending queue với nhiều consumer để tăng throughput; backend giới hạn request đồng thời nên số lần retry tăng và thời gian giao telemetry kéo dài hơn cấu hình ban đầu."
+        resolve: "Giảm tham số num_consumers của sending_queue xuống mức phù hợp với ngưỡng đồng thời (concurrency limit) mà backend tiếp nhận an toàn, tăng batch size thay vì tăng số luồng gửi song song và cấu hình backoff có jitter trên retry_on_failure để tránh dội request đồng loạt."
+        knowledge: "Tăng số lượng queue consumers nâng số kết nối và request đồng thời bắn vào backend. Khi vượt ngưỡng thông lượng của endpoint nhận, backend phản hồi lỗi 429/503 làm kích hoạt retry hàng loạt và khiến tổng thời gian giao dữ liệu chậm hơn cả lúc dùng ít consumer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một hệ thống có ba backend telemetry và một exporter bị lỗi; collector dùng cùng queue cho tất cả signals nên sự cố ở backend logs làm chậm cả metrics và traces không liên quan."
+        resolve: "Tách riêng pipeline và sending_queue độc lập cho từng backend hoặc từng signal (hoặc dùng các instance collector tách biệt theo đích xuất), đảm bảo lỗi chậm/nghẽn từ một hệ thống lưu trữ không chia sẻ hàng đợi hay luồng worker với các đường xuất khỏe mạnh khác."
+        knowledge: "Dùng chung hàng đợi hoặc pipeline fan-out đồng bộ khiến các đích xuất bị ràng buộc vận mệnh với nhau (fate sharing). Nguyên tắc cô lập lỗi (bulkhead pattern) yêu cầu mỗi exporter hướng tới backend độc lập phải có queue và cơ chế retry riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Đội SRE đặt retry_on_failure cho exporter nhưng không theo dõi số lần retry; dữ liệu vẫn đến cuối cùng song độ trễ ingest tăng hàng chục phút mà dashboard pipeline không báo động."
+        resolve: "Thu thập và đặt ngưỡng cảnh báo trên các metric nội bộ của collector như độ dài queue hiện tại (otelcol_exporter_queue_size), số lượng bản ghi phải retry hoặc send failed, kết hợp theo dõi độ lệch giữa timestamp sự kiện và thời điểm ghi nhận tại backend (ingest lag)."
+        knowledge: "Cơ chế retry giúp che giấu lỗi tạm thời và giữ tỷ lệ thành công cuối cùng cao, nhưng phải trả giá bằng độ trễ tích lũy (latency penalty). Nếu chỉ giám sát trạng thái gửi thành công mà bỏ qua chỉ số queue và retry, sự suy giảm hiệu năng pipeline sẽ bị che khuất hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một gateway có bộ đệm đầy khi kết nối mạng liên vùng bị ngắt; sau khi mạng phục hồi, tốc độ gửi bù thấp hơn tốc độ dữ liệu mới và backlog không bao giờ giảm về 0."
+        resolve: "Thiết kế băng thông xuất và năng lực xử lý của exporter/backend dự phòng lớn hơn tải đỉnh thông thường (ví dụ headroom tối thiểu 2x để xả bù), đồng thời tạm áp dụng chính sách giảm tải (giảm mẫu traces/debug logs hoặc tăng batch concurrency trong ngưỡng an toàn) sau sự cố để ưu tiên xả cạn backlog."
+        knowledge: "Theo lý thuyết hàng đợi, backlog chỉ có thể rút về 0 sau gián đoạn khi tốc độ phục vụ xả bù (drain rate) lớn hơn thực sự tốc độ dữ liệu mới đến (arrival rate). Nếu hệ thống bình thường đã chạy sát trần công suất, pipeline sẽ kẹt vĩnh viễn trong trạng thái chậm trễ sau mỗi lần ngắt kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một ứng dụng gửi telemetry qua UDP tới agent để giảm overhead; trong giờ cao điểm một phần datagram bị mất mà client không nhận lỗi, khiến pipeline thiếu dữ liệu nhưng không có retry ở phía nguồn."
+        resolve: "Chuyển giao thức truyền từ UDP sang kết nối tin cậy có xác nhận như OTLP trên gRPC/HTTP chạy qua loopback hoặc Unix Domain Socket tới node agent để giảm overhead mạng mà vẫn nhận được phản hồi lỗi khi agent quá tải, hoặc chỉ dùng UDP cho dữ liệu không quan trọng với kích thước buffer socket OS được nới rộng."
+        knowledge: "UDP là giao thức không kết nối (connectionless) và không bảo đảm giao nhận hay kiểm soát luồng (flow control). Khi bộ đệm socket của OS đầy trong giờ cao điểm, kernel âm thầm bỏ gói tin mà không báo lỗi ngược lại cho ứng dụng, khiến mọi cơ chế retry ở nguồn trở nên vô hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một hệ thống dùng OTLP gRPC với timeout ngắn ở client; gateway tạm thời chậm và client retry cùng batch, làm dữ liệu duplicate dù collector cuối cùng đã nhận batch đầu."
+        resolve: "Tăng giá trị timeout ở client cao hơn độ trễ xử lý p99 của gateway (tránh ngắt kết nối sớm khi gateway vẫn đang xử lý), kiểm tra chiến lược gửi lại và dùng cơ chế khử trùng lặp (deduplication) dựa trên ID sự kiện hoặc thuộc tính định danh duy nhất ở backend/pipeline nếu yêu cầu chính xác cao."
+        knowledge: "Trong hệ thống phân tán, timeout phía client không có nghĩa là server chưa nhận hay chưa xử lý request; cơ chế truyền nhận OTLP chuẩn chỉ bảo đảm ngữ nghĩa at-least-once khi bật retry, do đó đặt timeout quá gấp sẽ kích hoạt gửi lại chồng chéo và làm tăng tỷ lệ bản ghi trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một nhóm bật retry ở cả SDK ứng dụng, agent và gateway; một lần backend lỗi tạo retry lồng nhau nhiều tầng, làm tăng lưu lượng đột biến sau khi hệ thống phục hồi."
+        resolve: "Tập trung cơ chế retry dài hạn và persistent buffering tại một tầng chủ đạo (ưu tiên tầng gateway hoặc message broker), chỉ giữ retry rất ngắn hoặc fail-fast tại SDK và agent với exponential backoff kèm jitter để tránh hiệu ứng khuếch đại lưu lượng đa tầng."
+        knowledge: "Khi nhiều tầng nối tiếp nhau cùng bật retry độc lập, số lần thử lại tổng cộng tăng theo cấp số nhân (N1 x N2 x N3), gây ra bão retry (retry storm) đánh sập cả collector lẫn backend ngay thời điểm hệ thống vừa phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Một pipeline dùng message broker làm buffer giữa agent và gateway; consumer group bị dừng vài giờ nhưng broker vẫn nhận dữ liệu, đến khi hết retention của topic thì telemetry cũ bị xóa trước khi collector đọc."
+        resolve: "Đặt thời gian lưu trữ (retention.ms / retention.bytes) của topic trên broker lớn hơn thời gian khắc phục sự cố tối đa (MTTR) dự kiến nhiều lần, thiết lập cảnh báo sớm dựa trên consumer lag tính theo thời gian (time lag) so với ngưỡng retention, và tăng tốc độ consumer khi phục hồi."
+        knowledge: "Message broker như Kafka đóng vai trò bộ đệm bền vững dài hạn chỉ trong phạm vi cấu hình retention của topic. Nếu thời gian gián đoạn consumer vượt quá chu kỳ retention, broker sẽ dọn dẹp các segment cũ và tạo ra lỗ hổng dữ liệu không thể khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Một nền tảng lưu queue telemetry trên Kafka với replication factor phù hợp nhưng producer dùng acks=0 và coi thao tác gửi là thành công ngay; khi broker leader đổi, một số batch chưa được broker xác nhận bị mất sau failover."
+        resolve: "Cấu hình Kafka exporter (producer) sử dụng acks=all (hoặc tối thiểu acks=1 tùy mức chấp nhận) kết hợp với min.insync.replicas >= 2 trên topic quan trọng như log audit, đảm bảo batch chỉ được xem là gửi xong sau khi các bản sao đồng bộ đã ghi nhận an toàn."
+        knowledge: "Thiết lập acks=0 khiến producer không chờ bất kỳ xác nhận nào từ Kafka broker; dữ liệu có thể bị rơi ngay trên đường truyền hoặc mất khi leader sập trước khi sao chép (replication). Độ bền vững của tầng broker phụ thuộc đồng bộ vào cả replication factor lẫn cấu hình acks từ phía producer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Một đội vận hành dùng Kafka làm hàng đợi log và trace nhưng không đặt giới hạn kích thước message; một vài stack trace lớn vượt giới hạn của consumer và partition lag tăng liên tục."
+        resolve: "Áp dụng giới hạn hoặc cắt gọn các trường nội dung quá dài (truncate log body/stack trace) tại processor trước khi đẩy vào Kafka, đồng bộ cấu hình max.message.bytes trên broker với max.partition.fetch.bytes của consumer và cấu hình xử lý bản ghi quá khổ (dead-letter hoặc skip kèm cảnh báo) để không làm kẹt cả partition."
+        knowledge: "Một thông điệp vượt quá ngưỡng kích thước cho phép của consumer hoặc broker có thể tạo ra 'poison pill' làm consumer lỗi liên tục tại đúng offset đó và chặn toàn bộ các bản ghi phía sau trên cùng partition, khiến lag tăng không ngừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        situation: "Một hệ thống sử dụng SQS để buffer telemetry nhưng visibility timeout ngắn hơn thời gian exporter xử lý batch; cùng message được nhiều consumer lấy lại và gửi duplicate tới backend."
+        resolve: "Tăng visibility timeout trên SQS lớn hơn đáng kể so với tổng thời gian xử lý và retry tối đa của một batch trong collector (hoặc dùng cơ chế gia hạn visibility heartbeat tự động trong khi đang xử lý), đồng thời giảm số lượng bản ghi lấy về mỗi lần nếu thời gian xuất bị kéo dài."
+        knowledge: "Trong mô hình hàng đợi kéo (pull queue) như SQS, nếu consumer chưa xóa message trước khi hết visibility timeout, hệ thống coi như consumer đã chết và cấp phát lại message đó cho worker khác, dẫn đến xử lý trùng lặp song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        situation: "Một collector nhận dữ liệu từ broker và ghi checkpoint offset trước khi exporter xác nhận thành công; khi backend đích mất kết nối, consumer bỏ qua message đã đọc và làm mất dữ liệu."
+        resolve: "Vô hiệu hóa auto-commit sớm và cấu hình Kafka/broker receiver chỉ xác nhận (commit offset/ack) sau khi exporter phía sau trả về thành công đồng bộ (bật cơ chế đợi kết quả pipeline trong collector), kết hợp đặt retry hợp lý ở exporter trước khi trả lỗi ngược về receiver."
+        knowledge: "Commit offset trước khi ghi dữ liệu ra đích tạo ra ngữ nghĩa at-most-once: bất kỳ lỗi xuất hoặc crash nào sau thời điểm đọc đều gây mất dữ liệu vĩnh viễn. Đảm bảo không mất dữ liệu đòi hỏi thứ tự commit nghiêm ngặt: chỉ xác nhận offset sau khi đích đã nhận thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        situation: "Nền tảng đặt checkpoint sau khi gửi thành công nhưng worker crash trước lúc ghi offset; message được xử lý lại khi khởi động và tạo bản ghi telemetry trùng, khiến backend không đảm bảo exactly-once."
+        resolve: "Chấp nhận mô hình giao nhận chuẩn at-least-once của pipeline phân tán và xử lý khử trùng lặp tại nơi lưu trữ cuối thông qua khóa định danh idempotent (ví dụ cặp trace_id + span_id hoặc event_id duy nhất tại backend) nếu bài toán nghiệp vụ yêu cầu không được trùng số liệu."
+        knowledge: "Khoảng hở giữa hai hành động độc lập (gửi ra backend ngoài và ghi checkpoint offset vào broker) khiến exactly-once end-to-end không thể đạt được chỉ bằng commit offset. Trong thực tế vận hành telemetry, chuẩn phổ biến là at-least-once kết hợp xử lý idempotent hoặc deduplication ở tầng truy vấn/lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        situation: "Một dịch vụ xử lý batch logs có thứ tự sự kiện quan trọng; khi retry một batch thất bại, các batch mới được gửi trước và dashboard hiển thị thứ tự sự kiện sai so với trình tự nghiệp vụ."
+        resolve: "Giữ nguyên timestamp sự kiện gốc (event timestamp) kèm số thứ tự (sequence ID) từ nguồn phát để backend luôn sắp xếp lại đúng khi truy vấn bất kể thứ tự đến, hoặc cấu hình num_consumers=1 trên một phân vùng tuần tự cho các luồng log bắt buộc giữ thứ tự nghiêm ngặt (đánh đổi thông lượng)."
+        knowledge: "Việc gom batch song song và retry bất đồng bộ trong pipeline phân tán tất yếu làm xáo trộn thứ tự giao hàng (delivery order) tới backend. Cách giải quyết bền vững là tách biệt thứ tự hiển thị logic (dựa vào event timestamp và sequence number) khỏi thứ tự truyền tải vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Lấy mẫu (Sampling: Head-based & Tail-based)"
+    cases:
+      - index: 0
+        situation: "Đội phát triển dùng tail sampling ở gateway để giữ trace có lỗi hoặc latency cao; gateway phải giữ span trong bộ nhớ chờ quyết định và tăng tải mạnh khi hàng triệu trace đồng thời mở."
+        resolve: "Bật lớp loadbalancing exporter phía trước để băm trace_id phân tán đều sang cụm gateway tail-sampling mở rộng theo chiều ngang, cấu hình giới hạn num_traces và expected_new_traces_per_sec khớp với RAM thực tế, đồng thời lọc bỏ sớm các span tĩnh ít giá trị (như health check không lỗi) hoặc kết hợp head sampling cho lưu lượng thông thường."
+        knowledge: "Tail-based sampling bắt buộc đệm toàn bộ span của mỗi trace đang mở trong bộ nhớ cho tới khi hết thời gian chờ quyết định (decision_wait), nên chi phí RAM tăng tỷ lệ thuận với số trace đồng thời và thời lượng trung bình của request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pipeline đặt decision_wait của tail sampler quá ngắn; span cuối của request chưa đến thì trace được quyết định bỏ, khiến những request thực tế lỗi sau đó không còn đầy đủ dữ liệu."
+        resolve: "Đo phân vị độ trễ p95-p99 của các luồng xử lý đầu cuối trong hệ thống (bao gồm cả thời gian batch ở SDK và truyền tải từ agent) để đặt decision_wait lớn hơn thời gian hoàn tất trace thông thường, đồng thời cân nhắc kích hoạt chính sách giữ bổ sung cho các tác vụ bất đồng bộ dài ngày."
+        knowledge: "Trong tail sampling, quyết định giữ hay bỏ được chốt ngay khi đồng hồ decision_wait hết hạn; bất kỳ span nào đến muộn hơn mốc này (late-arriving spans) đều không tham gia vào điều kiện đánh giá lỗi và có thể tạo ra trace bị cắt cụt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm đặt decision_wait quá dài để chờ đủ spans; gateway giữ nhiều trace đang mở và chạm giới hạn bộ nhớ trong giờ cao điểm, buộc collector loại dữ liệu trước khi ra quyết định."
+        resolve: "Cân chỉnh lại decision_wait về ngưỡng vừa đủ bao phủ đa số request đồng bộ, tăng số lượng replica của tầng tail-sampling gateway kết hợp định tuyến theo trace_id, và đặt memory_limiter cùng num_traces phù hợp để tránh đánh rớt trace ngẫu nhiên do cạn RAM trong giờ cao điểm."
+        knowledge: "Bộ nhớ tiêu thụ của tail sampler tỷ lệ với tích của (tốc độ trace mới/giây) x (decision_wait) x (kích thước trung bình mỗi trace). Kéo dài decision_wait làm phình tập trace đang chờ trong RAM và đẩy gateway vào trạng thái memory_limiter từ chối dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống chia trace qua nhiều gateway replica nhưng các span của cùng trace đến những replica khác nhau; tail sampling quyết định trên dữ liệu không đầy đủ và giữ hoặc bỏ trace sai chính sách."
+        resolve: "Triển khai kiến trúc hai tầng gateway: tầng đầu nhận mọi span rồi dùng loadbalancing exporter (với routing_key: traceID) để đảm bảo toàn bộ span có cùng trace_id luôn hội tụ về đúng một replica ở tầng gateway tail-sampling phía sau."
+        knowledge: "Tail sampling là thao tác có trạng thái (stateful) theo khóa trace_id; nếu span của cùng một giao dịch phân tán bị gửi tới nhiều replica khác nhau qua cân bằng tải round-robin thông thường, không replica nào nhìn thấy toàn cảnh trace để đánh giá chính xác điều kiện lỗi hay tổng thời lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội SRE dùng head sampling ở SDK với tỷ lệ 1% và tail sampling ở gateway để giữ lỗi; các trace không được head sampler gửi đi không thể được tail sampler phục hồi dù sau đó request có lỗi."
+        resolve: "Nâng tỷ lệ head sampling ở SDK lên 100% (hoặc dùng AlwaysOn tại SDK và chỉ lọc bớt ở tầng gateway bằng tail sampling) nếu muốn giữ mọi giao dịch lỗi/chậm, hoặc dùng spanmetrics connector tại tầng nhận trước khi lấy mẫu để vẫn có đầy đủ thống kê tỷ lệ lỗi 100% dù chỉ lưu một phần trace."
+        knowledge: "Head-based sampling đưa ra quyết định giữ hay bỏ ngay tại root span lúc giao dịch mới bắt đầu, khi kết quả thành công hay thất bại chưa xảy ra. Một khi trace đã bị head sampler loại bỏ ở SDK, thông tin của nó không bao giờ tới được collector để tail sampler cứu lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng có luồng giao dịch quan trọng cần giữ 100% traces nhưng sampling rule dựa trên service name cũ; sau khi đổi tên service, các trace mới rơi vào sampling mặc định thấp hơn."
+        resolve: "Cập nhật chính sách tail sampling nhận diện theo cả tên mới và tên cũ hoặc dựa trên thuộc tính nghiệp vụ ổn định (như service.namespace, endpoint thanh toán hoặc nhãn tier: critical) thay vì gán cứng một chuỗi tên dịch vụ đơn lẻ, đồng thời rà soát rule sampling như một phần bắt buộc trong checklist đổi tên service."
+        knowledge: "Các chính sách lấy mẫu dựa trên tên chuỗi cố định rất dễ mất hiệu lực âm thầm khi dịch vụ đổi tên hoặc tách nhỏ microservice, khiến luồng trọng yếu rơi vào quy tắc fallback mặc định với tỷ lệ thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng muốn giảm log INFO bằng sampling theo xác suất ở agent; mỗi node dùng seed độc lập và một số nhóm sự kiện liên quan bị lấy mẫu không đồng đều, làm báo cáo tỷ lệ sự kiện khó so sánh."
+        resolve: "Thay thế lấy mẫu ngẫu nhiên cục bộ trên từng node bằng lấy mẫu nhất quán (deterministic/hash-based sampling) dựa trên trường khóa tương quan chung như trace_id hoặc request_id, để toàn bộ các log thuộc cùng một giao dịch được giữ hoặc bỏ đồng bộ trên mọi node."
+        knowledge: "Lấy mẫu xác suất độc lập ở mỗi agent khiến các mảnh log thuộc cùng một request phân tán bị giữ rời rạc không theo cặp, làm mất ngữ cảnh chuỗi sự kiện và gây lệch phân bố khi lưu lượng giữa các node không đều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một pipeline sample metrics bằng cách bỏ bớt điểm dữ liệu trước khi gửi; counter bị giảm mẫu theo cách không bảo toàn phép tính rate và dashboard hiển thị số request thấp hơn thực tế."
+        resolve: "Không áp dụng probabilistic sampling ngẫu nhiên lên chuỗi metric kiểu Counter/Histogram; thay vào đó hãy giảm tải metric bằng cách kéo dài chu kỳ scrape/thu thập, tổng hợp loại bỏ các nhãn có cardinality quá cao hoặc bỏ bớt metric debug ít dùng ở processor, giữ nguyên tính liên tục của các chuỗi metric cốt lõi."
+        knowledge: "Khác với logs hay traces là các sự kiện rời rạc có thể ngoại suy từ tỷ lệ lấy mẫu, Counter metric biểu diễn giá trị tích lũy theo thời gian hoặc delta liên tục; việc xóa ngẫu nhiên các điểm dữ liệu làm đứt mạch tích lũy và làm sai lệch trực tiếp kết quả hàm rate/increase."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội phát triển dùng probabilistic sampling cho logs nhưng không ghi tỷ lệ lấy mẫu vào metadata; người phân tích đếm số dòng và coi đó là tổng số sự kiện thực tế, dẫn đến báo cáo vận hành sai."
+        resolve: "Cấu hình processor gắn thêm thuộc tính metadata chuẩn về tỷ lệ lấy mẫu (như sample_rate hoặc trọng số weight = 1/rate) vào mỗi bản ghi được giữ lại, đồng thời tính toán số liệu tổng hợp chính xác từ metrics/counters độc lập thay vì đếm dòng log đã qua sampling."
+        knowledge: "Khi dữ liệu quan sát đã bị lấy mẫu theo xác suất, giá trị đếm thô không còn phản ánh quy mô thực tế nếu thiếu hệ số trọng số (sampling rate/weight) đi kèm. Ngoài ra, bài toán đếm số lượng chính xác nên dựa trên metric counter thay vì đếm log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một collector lọc traces theo status code nhưng lỗi nghiệp vụ trả HTTP 200; các trace quan trọng không được giữ dù backend ghi kết quả giao dịch thất bại trong log."
+        resolve: "Cập nhật ứng dụng gắn trạng thái span (SpanStatus Error) hoặc thuộc tính nghiệp vụ chuẩn (như error.type, transaction.status = failed) vào span khi xảy ra lỗi nghiệp vụ dù HTTP 200, và mở rộng policy của tail_sampling processor để giữ trace dựa trên các thuộc tính chuỗi đó ngoài điều kiện status_code."
+        knowledge: "Trong nhiều giao thức API (như GraphQL, gRPC-over-HTTP hoặc REST chuẩn nội bộ), lỗi nghiệp vụ vẫn trả về mã HTTP 200 OK. Nếu chính sách tail sampling chỉ kiểm tra mã trạng thái HTTP hoặc status ERROR mặc định, các lỗi logic quan trọng sẽ bị bỏ sót hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nền tảng đặt quy tắc giữ trace chậm trên gateway nhưng service gửi timestamp không đồng bộ; duration tính toán sai và trace nhanh bị coi là chậm, làm tỷ lệ lấy mẫu có lỗi."
+        resolve: "Đồng bộ thời gian chính xác (NTP/chrony) trên toàn bộ node và máy ảo phát sinh span, đồng thời cấu hình chính sách latency trong tail_sampling dựa trên duration của từng span đơn lẻ đo bằng đồng hồ monotonic cục bộ tại một host thay vì chỉ tính hiệu số giữa start_time và end_time của hai service chạy trên hai máy khác nhau."
+        knowledge: "Độ trễ xuyên node tính bằng chênh lệch đồng hồ giữa các máy khác nhau chịu ảnh hưởng trực tiếp bởi độ lệch đồng hồ (clock skew). Trong cùng một tiến trình, thời lượng span thường đo bằng đồng hồ đơn điệu (monotonic clock) nên ít sai số hơn phép so sánh timestamp giữa hai máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một nhóm chia trace theo tenant để giữ nhiều dữ liệu hơn cho khách VIP; tenant ID do client tự gửi và có thể bị giả mạo, khiến người dùng thường có thể làm tăng lượng trace được giữ."
+        resolve: "Xác thực và gắn nhãn hạng tenant (ví dụ tenant.tier = vip) tại tầng gateway dựa trên danh tính xác thực (JWT/mTLS/API key) hoặc tra cứu bảng cấu hình nội bộ đáng tin cậy trước khi đi vào bước tail_sampling, kết hợp áp dụng rate-limiting riêng theo từng tenant để chặn lạm dụng quota."
+        knowledge: "Chính sách sampling phân tầng chi phí (tiered sampling) chỉ an toàn khi thuộc tính phân loại được xác thực từ nguồn tin cậy phía máy chủ. Tin tưởng nhãn tenant do client tự truyền mở ra lỗ hổng nâng đặc quyền sử dụng tài nguyên pipeline và backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Định tuyến (Routing), Failover và Đa khu vực"
+    cases:
+      - index: 0
+        situation: "Một pipeline cần route metrics tới Prometheus, logs tới Loki và traces tới Tempo; cấu hình exporter theo signal bị nối nhầm, làm một phần log được gửi vào endpoint traces và bị từ chối."
+        resolve: "Kiểm tra lại phần service.pipelines để đảm bảo mỗi signal pipeline (metrics, logs, traces) chỉ nối đúng tới exporter tương thích định dạng của backend đó (Prometheus remote write cho metrics, Loki/OTLP logs cho logs, Tempo/OTLP traces cho traces), và kiểm chứng bằng chạy thử với dữ liệu kiểm tra riêng cho từng loại signal."
+        knowledge: "Mỗi hệ thống lưu trữ quan sát chuyên biệt chỉ hỗ trợ loại signal và định dạng giao thức tương ứng của nó. Nối sai exporter trong cấu hình collector không phải lúc nào cũng bị chặn khi parse YAML mà sẽ phát sinh lỗi từ chối payload ngay tại lúc gửi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức gửi cùng traces tới backend production và hệ phân tích thử nghiệm; khi backend thử nghiệm chậm, pipeline dùng exporter chung và queue khiến đường gửi production cũng bị chậm."
+        resolve: "Tách luồng fan-out thành hai exporter và hai pipeline/sending_queue độc lập (một nhánh tới production với queue ưu tiên, một nhánh tới backend thử nghiệm với giới hạn queue riêng và chính sách drop khi đầy), bảo đảm sự cố ở đích thử nghiệm không thể gây backpressure ngược lên đường production."
+        knowledge: "Khi hai đích xuất dùng chung một hàng đợi hoặc xử lý fan-out đồng bộ tuần tự, tốc độ của toàn bộ đường ống bị kéo tụt theo đích chậm nhất. Nguyên tắc cô lập lỗi (bulkhead) đòi hỏi mỗi đích lưu trữ có mức độ tin cậy khác nhau phải có hàng đợi và chính sách retry tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một gateway có nhiều exporter cho từng tenant; routing processor không có nhánh mặc định cho tenant mới, khiến telemetry của service mới bị drop mà không có cảnh báo rõ ràng."
+        resolve: "Cấu hình nhánh mặc định (default_exporters) trên routing connector để chuyển telemetry của tenant chưa khai báo vào một kho tạm thời hoặc luồng fallback có gắn nhãn cảnh báo, đồng thời thiết lập alert ngay khi có lưu lượng đi vào nhánh mặc định để kịp thời cập nhật bảng định tuyến."
+        knowledge: "Trong định tuyến động theo tenant, cấu hình không có tuyến dự phòng (default route) khiến các bản ghi không khớp bảng ánh xạ bị loại bỏ âm thầm. Tuyến mặc định kết hợp giám sát lưu lượng giúp biến lỗi thiếu cấu hình từ mất dữ liệu im lặng thành cảnh báo dễ phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp dùng routing connector dựa trên resource attribute environment; agent chưa gắn environment cho workload mới và dữ liệu rơi vào exporter mặc định có thời hạn lưu ngắn hơn."
+        resolve: "Chuẩn hóa việc gắn thuộc tính deployment.environment bắt buộc ngay tại tầng agent hoặc từ nhãn cụm Kubernetes của node, đồng thời cấu hình pipeline phát hiện sớm các bản ghi thiếu thuộc tính environment để gắn nhãn cảnh báo hoặc đẩy vào kho lưu trữ an toàn thay vì tự động rơi về retention ngắn."
+        knowledge: "Chính sách định tuyến dựa vào thuộc tính có thể gây rò rỉ dữ liệu sang tầng lưu trữ sai quy định nếu metadata đầu vào chưa đầy đủ. Hợp đồng metadata (schema contract) ở tầng thu thập cần bảo đảm các khóa dùng cho routing luôn hiện diện và hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service cần gửi audit logs tới kho bảo mật và logs ứng dụng tới kho vận hành; processor phân loại theo severity nhưng một số audit event được ghi ở INFO và đi nhầm backend."
+        resolve: "Không phân loại log audit dựa trên mức độ severity; thay vào đó yêu cầu nguồn phát hoặc tầng agent gắn thuộc tính phân loại tường minh (như log.category = audit hoặc tách tệp/luồng logger riêng từ ứng dụng) để routing connector định tuyến chính xác tới kho bảo mật bất kể severity là INFO hay WARN."
+        knowledge: "Mức độ nghiêm trọng (severity) chỉ phản ánh trạng thái vận hành kỹ thuật chứ không biểu thị ngữ nghĩa nghiệp vụ hay yêu cầu tuân thủ. Audit log thường ghi nhận các hành vi truy cập hợp lệ ở mức INFO nhưng vẫn bắt buộc phải lưu theo quy chuẩn bảo mật riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội nền tảng thay đổi endpoint exporter của traces nhưng giữ endpoint metrics cũ; sau migration, dashboard hạ tầng vẫn cập nhật trong khi APM không nhận spans và pipeline tổng thể báo Healthy."
+        resolve: "Thiết lập giám sát và cảnh báo chi tiết ở mức từng exporter và từng loại signal (như tỷ lệ gửi thành công, lỗi kết nối và lượng span được nhận tại backend APM), kết hợp chạy synthetic trace canary định kỳ xuyên suốt đến giao diện APM để phát hiện đứt gãy riêng lẻ trên từng signal."
+        knowledge: "Trạng thái khỏe của tiến trình collector hoặc sự thông suốt của một pipeline metrics không bảo đảm các pipeline signal khác đang xuất dữ liệu thành công. Pipeline đa tín hiệu đòi hỏi tính quan sát độc lập cho từng đường xuất (per-exporter observability)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức có gateway collector xuất dữ liệu tới hai nhà cung cấp khác nhau để dự phòng; khi cả hai cùng nhận dữ liệu, backend thứ hai tính phí ingest toàn bộ nhưng không có cơ chế xác nhận nhu cầu sao lưu."
+        resolve: "Chuyển từ chế độ xuất song song chủ động (active-active dual export) sang cấu hình failover chủ động-bị động (chỉ chuyển hướng sang nhà cung cấp thứ hai khi exporter chính lỗi hoặc chỉ nhân bản tập dữ liệu cốt lõi như log audit/metric SLO), đồng thời rà soát định kỳ nhu cầu sao lưu so với chi phí ingest phát sinh."
+        knowledge: "Nhân bản toàn bộ telemetry sang hai backend thương mại cùng lúc làm chi phí ingest và lưu trữ tăng gấp đôi. Kiến trúc dự phòng hiệu quả cần phân loại mức độ quan trọng của từng signal để chọn giữa sao lưu nóng (hot standby), failover có điều kiện hay lưu trữ lạnh giá rẻ (object storage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống cần định tuyến dữ liệu theo khu vực lưu trữ; gateway dựa trên region tag nhưng tag thiếu hoặc sai khiến một phần telemetry của khách châu Âu đi vào bucket ở vùng khác."
+        resolve: "Triển khai gateway định tuyến cục bộ ngay trong từng khu vực địa lý (ví dụ gateway riêng tại EU chỉ cấu hình exporter về bucket EU), hoặc dùng danh tính hạ tầng/mTLS xác thực vùng nguồn để ghi đè cloud.region và chặn xuất dữ liệu nếu thiếu hoặc không khớp vùng hợp lệ theo quy tắc data residency."
+        knowledge: "Tuân thủ cư trú dữ liệu (data residency như GDPR) không thể chỉ dựa vào tag tự khai báo từ phía ứng dụng vốn dễ bị thiếu hoặc sai lệch. Ranh giới mạng vật lý theo vùng và kiểm tra chặt chẽ ở tầng định tuyến (fail-closed) là điều kiện bắt buộc để ngăn dữ liệu rời vùng trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một pipeline chia dữ liệu theo loại signal và tenant; một nhánh logs gặp lỗi xác thực nhưng nhánh metrics và traces vẫn thành công, dashboard tổng quan chỉ báo collector healthy nên người trực không thấy dữ liệu log đang mất."
+        resolve: "Tạo bộ cảnh báo tách biệt theo chiều (exporter, signal, tenant) dựa trên metric otelcol_exporter_send_failed_log_records và số bản ghi bị từ chối ở mỗi nhánh xuất, tránh gộp chung thành một trạng thái healthy duy nhất ở cấp instance collector."
+        knowledge: "Trong kiến trúc đa nhánh (multi-pipeline/multi-exporter), lỗi cục bộ như hết hạn token trên một nhánh không làm sập tiến trình collector hay ảnh hưởng nhánh khác. Giám sát cấp tổng thể che khuất sự cố từng phần; chỉ cảnh báo chi tiết theo từng exporter mới phát hiện sớm lỗi từng nhánh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một nhóm triển khai failover exporter sang backend dự phòng khi backend chính không phản hồi; khi chính khôi phục, dữ liệu mới vẫn tiếp tục đi vào dự phòng và các dashboard truy vấn hai nơi không đồng nhất."
+        resolve: "Cấu hình cơ chế failback có kiểm soát (health check thăm dò định kỳ backend chính và tự động chuyển luồng trở lại khi chính ổn định qua ngưỡng thời gian liên tiếp), đồng thời có quy trình đồng bộ hoặc hợp nhất truy vấn đối với phần dữ liệu đã phát sinh trên hệ thống dự phòng trong khoảng thời gian sự cố."
+        knowledge: "Cơ chế failover thiếu kịch bản failback (phục hồi về nhánh chính) hoặc thiếu chính sách đồng bộ sau sự cố sẽ tạo ra trạng thái phân mảnh dữ liệu (split-brain) giữa hai backend, làm truy vấn lịch sử và tính liên tục của dashboard bị đứt đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một doanh nghiệp muốn đồng bộ telemetry từ các site bị ngắt mạng sau khi kết nối phục hồi; gateway chỉ lưu buffer trong bộ nhớ và mất toàn bộ dữ liệu tại site khi mất điện trong thời gian offline."
+        resolve: "Triển khai collector tại site biên có sử dụng file_storage extension cho sending_queue trên ổ đĩa bền vững (hoặc bộ đệm message broker cục bộ trên đĩa), đặt giới hạn dung lượng lưu trữ tương ứng thời gian mất kết nối tối đa và tự động xả bù có điều tiết tốc độ (rate-limited drain) khi mạng phục hồi."
+        knowledge: "Bộ đệm RAM (in-memory queue) không bảo toàn được dữ liệu qua sự cố mất điện hoặc khởi động lại tại các site biên hay bị gián đoạn kết nối. Mô hình Store-and-Forward trên bộ nhớ bền vững (disk-backed queue) là nền tảng để đảm bảo độ tin cậy cho mạng biên không ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng đặt địa chỉ gateway cố định trong biến môi trường; sau khi chuyển gateway sang vùng mới, một số pod chưa rollout vẫn gửi tới endpoint cũ và tạo hai luồng dữ liệu song song."
+        resolve: "Sử dụng tên miền dịch vụ trừu tượng (DNS CNAME/Service discovery) thay cho IP hoặc endpoint cố định theo vùng trong cấu hình ứng dụng, kiểm tra lưu lượng trên gateway cũ trước khi tắt hoàn toàn và thực hiện rolling restart bắt buộc đối với các pod còn giữ biến môi trường cũ."
+        knowledge: "Biến môi trường của container chỉ được nạp lúc khởi tạo pod; các pod chạy lâu dài không tự cập nhật khi ConfigMap hay cấu hình triển khai thay đổi. Tách biệt địa chỉ logic thông qua DNS hoặc agent cục bộ trên node giúp chuyển vùng gateway mà không phải rollout lại toàn bộ ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một tổ chức dùng collector làm điểm kiểm soát egress nhưng firewall cho phép ứng dụng gửi trực tiếp tới backend telemetry công cộng; các service mới bỏ qua pipeline, khiến chính sách redaction và routing không được thực thi."
+        resolve: "Siết chặt quy tắc egress firewall / NetworkPolicy chỉ cho phép các node hoặc namespace chạy collector gateway được kết nối ra các domain/IP của observability backend bên ngoài, chặn mọi kết nối trực tiếp từ pod ứng dụng thông thường và ép mọi luồng telemetry phải đi qua pipeline tập trung."
+        knowledge: "Collector chỉ đóng vai trò cổng kiểm soát chính sách (policy enforcement point) hiệu quả khi được bảo vệ bởi rào cản kiểm soát mạng ở tầng hạ tầng. Nếu tồn tại đường tắt (bypass path) ra thẳng Internet hoặc backend, mọi quy tắc làm sạch PII và quản trị định tuyến đều có thể bị vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Bảo mật Pipeline (TLS, mTLS, Auth, RBAC, Metadata Trust)"
+    cases:
+      - index: 0
+        situation: "Đội bảo mật yêu cầu mọi telemetry phải dùng TLS khi truyền; agent tới gateway đã mã hóa nhưng gateway gửi tiếp tới backend qua HTTP trong mạng nội bộ dùng chung, tạo một đoạn truyền không được bảo vệ."
+        resolve: "Bật TLS (tối ưu hơn là mTLS) trên cấu hình exporter từ gateway tới backend (sử dụng HTTPS/gRPC over TLS, tắt tùy chọn insecure: true) và cấu hình bộ CA tin cậy cho chứng chỉ của backend, đảm bảo mã hóa đầu-cuối trên toàn bộ các chặng truyền tải."
+        knowledge: "Bảo mật đường truyền trong mạng nội bộ dùng chung (zero-trust networking) yêu cầu mã hóa toàn tuyến (end-to-end encryption in transit). Chỉ bảo vệ chặng agent-gateway mà để hở chặng gateway-backend khiến dữ liệu quan sát và thông tin xác thực dễ bị nghe lén trong mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một gateway yêu cầu mTLS từ agent nhưng certificate của node mới chưa được cấp đúng trust chain; chỉ workload trên node đó mất telemetry và nhóm vận hành phải phân biệt lỗi xác thực với lỗi pipeline."
+        resolve: "Cấp phát lại chứng chỉ client cho agent trên node mới kèm đầy đủ chuỗi CA trung gian hợp lệ từ cùng PKI/cert-manager, đồng thời theo dõi metric lỗi bắt tay TLS và log từ chối kết nối tại receiver của gateway cùng log exporter trên agent để phân biệt ngay lỗi chứng chỉ với nghẽn hàng đợi."
+        knowledge: "Trong xác thực hai chiều mTLS, cả server lẫn client phải trình chứng chỉ thuộc chuỗi tin cậy (trust chain) đã cấu hình ở phía đối diện. Lỗi chứng chỉ chỉ ảnh hưởng cục bộ tới những node mang chứng chỉ sai và thất bại ngay ở tầng TLS handshake trước khi dữ liệu chạm vào pipeline xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp xoay client certificate của collector nhưng chỉ cập nhật gateway; các agent dùng chứng chỉ cũ bị từ chối đồng loạt sau thời điểm hết hạn, khiến dữ liệu quan sát bị gián đoạn."
+        resolve: "Triển khai tự động hóa xoay vòng chứng chỉ (như cert-manager hoặc SPIFFE/SPIRE) kết hợp cơ chế reload chứng chỉ nóng (hot-reload) trên cả agent lẫn gateway, đồng thời giữ giai đoạn gối đầu tin cậy cả CA cũ và CA mới (overlapping trust bundle) trong thời gian chuyển đổi kèm cảnh báo trước hạn hết hiệu lực."
+        knowledge: "Xoay vòng chứng chỉ (certificate rotation) trong hệ thống phân tán dễ gây sập diện rộng nếu thiếu giai đoạn chuyển tiếp song song. Một quy trình rotation an toàn phải nạp trước trust bundle mới ở cả hai đầu trước khi thay thế chứng chỉ lá (leaf certificate)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống dùng API key chung cho mọi collector agent; khi một node bị xâm nhập, đội bảo mật không thể thu hồi quyền của riêng node đó mà không ngắt toàn bộ pipeline."
+        resolve: "Loại bỏ khóa API dùng chung cho toàn bộ hạm đội agent; thay bằng cấp định danh và thông tin xác thực riêng cho từng node/workload (như mTLS client certificate theo node hoặc short-lived token gắn ServiceAccount), để có thể thu hồi tức thì chứng chỉ hoặc quyền của một node bị xâm nhập mà các node khác vẫn chạy bình thường."
+        knowledge: "Thông tin xác thực dùng chung (shared static credentials) phá vỡ khả năng kiểm soát truy cập chi tiết và cô lập sự cố bảo mật. Định danh độc nhất theo từng thực thể (per-node identity) là điều kiện để thực hiện thu hồi chọn lọc (selective revocation) và truy vết nguồn gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng đa tenant dùng header tenant để định tuyến logs và traces; gateway không kiểm tra header với danh tính client nên một agent có thể ghi telemetry vào tenant khác."
+        resolve: "Kích hoạt authenticator extension (như OIDC/bearer token hoặc mTLS subject) tại receiver của gateway để trích xuất danh tính client đã xác thực, sau đó đối chiếu với header tenant (từ chối 403 nếu không khớp) hoặc tự động ghi đè header tenant bằng danh tính đã xác thực trước khi định tuyến."
+        knowledge: "Header HTTP hay thuộc tính dữ liệu do client gửi là dữ liệu đầu vào không đáng tin cậy. Cơ chế phân quyền đa tenant bắt buộc phải gắn chặt giữa xác thực danh tính (Authentication) và ủy quyền ghi dữ liệu (Authorization) theo đúng phạm vi tenant được cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm áp dụng redaction cho log message nhưng quên xử lý resource attributes và span events; dữ liệu cá nhân vẫn xuất hiện ở một số loại signal dù pipeline có bước lọc chung."
+        resolve: "Mở rộng cấu hình redaction và transform processor để quét trên toàn bộ cấu trúc dữ liệu của mọi signal, bao gồm log body, log attributes, resource attributes, span attributes và cả span events/links; đưa mẫu dữ liệu chứa PII ở tất cả các vị trí này vào bộ kiểm thử tự động trước khi triển khai."
+        knowledge: "Dữ liệu nhạy cảm trong OpenTelemetry không chỉ nằm ở phần thân log mà còn có thể lưu trong resource attributes, span events hoặc exception attributes của trace. Chính sách che lọc bảo mật cần bao quát toàn diện cây thuộc tính của mọi signal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một collector có debug logging bật ở production để điều tra lỗi exporter; chính log của collector ghi lại header xác thực và payload nhạy cảm, khiến hệ thống quan sát tự tạo thêm dữ liệu cần bảo vệ."
+        resolve: "Tắt ngay chế độ debug/detailed logging ở production (chỉ giữ mức info hoặc warn cho log vận hành của collector), tách biệt kênh gỡ lỗi với payload mẫu đã che lọc trên staging, và kiểm soát luồng log nội bộ của collector như một nguồn dữ liệu nhạy cảm nếu từng bật debug."
+        knowledge: "Log chẩn đoán chi tiết (như debug exporter với verbosity detailed) in ra toàn bộ thuộc tính, body và đôi khi cả metadata xác thực của telemetry. Bật debug logging lâu dài trên production vừa làm giảm mạnh hiệu năng vừa tạo ra bản sao dữ liệu chưa qua bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội nền tảng hạn chế quyền truy cập collector config nhưng để endpoint health và pprof công khai trong mạng cluster; thông tin cấu hình và profile tài nguyên có thể bị truy cập từ workload không tin cậy."
+        resolve: "Chỉ bind các extension quản trị nhạy cảm như pprof, zpages và pages cấu hình về localhost (127.0.0.1) hoặc vô hiệu hóa hoàn toàn trên production, tách cổng health_check riêng và dùng NetworkPolicy giới hạn chỉ cho phép kubelet/monitoring scraper hợp lệ truy cập."
+        knowledge: "Các endpoint chẩn đoán nội bộ như pprof hay zpages có thể làm lộ cấu trúc bộ nhớ, tên hàm, tham số đường ống hoặc dữ liệu mẫu đang xử lý. Bảo mật bề mặt tấn công (attack surface minimization) yêu cầu tắt hoặc cô lập chặt các cổng chẩn đoán trên môi trường vận hành thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một gateway nhận OTLP từ các workload không xác thực trong mạng nội bộ; một pod bị xâm nhập gửi lượng telemetry khổng lồ và làm đầy queue, ảnh hưởng các service khác dùng chung gateway."
+        resolve: "Áp dụng xác thực bắt buộc tại receiver của gateway (mTLS hoặc token theo workload), thiết lập giới hạn kích thước request tối đa (max_recv_msg_size_mib) và rate limiting/quota theo từng nguồn gửi xác thực, đồng thời cô lập nhóm workload có độ tin cậy khác nhau sang các gateway pool riêng."
+        knowledge: "Thiếu xác thực và kiểm soát tốc độ (rate limiting) tại điểm tiếp nhận gateway biến hạ tầng quan sát dùng chung thành mục tiêu dễ bị tấn công từ chối dịch vụ nội bộ (noisy neighbor hoặc DoS), khiến một workload lỗi hoặc bị xâm nhập chiếm hết bộ đệm của toàn bộ hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một pipeline có processor xóa trường password nhưng không xóa bản sao đã được chuyển sang attribute khác ở bước enrichment; dữ liệu nhạy cảm vẫn tồn tại sau transform và được gửi ra backend."
+        resolve: "Sắp xếp lại thứ tự processor trong pipeline để bước lọc và xóa dữ liệu nhạy cảm (redaction/transform) chạy cả ngay sau receiver lẫn một bước chốt cuối ngay trước batch/exporter, đồng thời kiểm thử toàn bộ chuỗi processor nối tiếp nhau thay vì chỉ kiểm tra từng rule đơn lẻ."
+        knowledge: "Thứ tự thực thi của các processor trong một pipeline là tuần tự; các bước làm giàu hoặc sao chép thuộc tính chạy sau hoặc trước bước xóa có thể tạo ra bản sao trường nhạy cảm dưới tên khóa mới. Kiểm soát bảo mật phải được đánh giá trên đầu ra cuối cùng của toàn pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một doanh nghiệp muốn tuân thủ data residency bằng cách route telemetry theo cloud region; collector gateway nhận request từ nhiều vùng nhưng không xác thực resource region, nên client có thể khai báo sai vị trí dữ liệu."
+        resolve: "Triển khai gateway độc lập trong từng vùng pháp lý để nhận dữ liệu từ workload nội vùng qua kết nối đã xác thực và tự gắn giá trị cloud.region cố định theo cấu hình hạ tầng của gateway, đồng thời từ chối mọi yêu cầu từ vùng khác gửi chéo vào gateway không đúng thẩm quyền."
+        knowledge: "Thuộc tính vùng địa lý (region tag) do client tự truyền không đủ tin cậy cho yêu cầu tuân thủ pháp lý data residency. Việc neo ranh giới địa lý vào hạ tầng gateway theo vùng và xác thực kết nối đầu vào giúp loại bỏ khả năng khai báo sai vị trí lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một nhóm phát triển thay đổi cấu hình exporter để dùng token mới nhưng quên cập nhật secret ở một số namespace; collector báo lỗi 401 và dữ liệu từ các namespace đó bị gián đoạn trong nhiều giờ."
+        resolve: "Quản lý secret xác thực tập trung qua hệ thống đồng bộ tự động (như External Secrets Operator) kèm cơ chế hỗ trợ hai token song song (dual-valid tokens) trong thời gian xoay khóa, đồng thời cấu hình cảnh báo tức thì khi xuất hiện mã lỗi HTTP 401/403 từ bất kỳ exporter nào."
+        knowledge: "Lỗi xác thực 401/403 ở exporter là lỗi cấu hình vĩnh viễn mà cơ chế retry tự động không thể tự phục hồi. Khi xoay vòng token phân tán qua nhiều namespace, thiếu đồng bộ tập trung và thiếu cảnh báo lỗi auth sẽ tạo ra các vùng mất dữ liệu kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một tổ chức cần xác minh nguồn telemetry bằng certificate identity; gateway chỉ ghi source IP và bỏ qua danh tính mTLS, khiến đội điều tra không xác định được agent nào gửi dữ liệu bất thường."
+        resolve: "Cấu hình receiver của gateway bật chế độ include_metadata và trích xuất thông tin danh tính từ chứng chỉ mTLS (như Common Name hoặc Subject Alternative Name/SPIFFE ID) đưa vào log kiểm toán và thuộc tính truy vết nguồn, thay vì chỉ dựa vào địa chỉ IP vốn thay đổi liên tục trong môi trường container."
+        knowledge: "Trong môi trường cloud-native với NAT, proxy và pod IP động, địa chỉ IP nguồn không phản ánh danh tính thực của agent phát sinh dữ liệu. Danh tính mật mã từ chứng chỉ mTLS (SAN/CN) cung cấp bằng chứng xác thực không thể chối bỏ về nguồn gốc kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một pipeline dùng compression gzip cho OTLP để giảm băng thông; gateway proxy giải nén không đúng hoặc giới hạn body thấp, khiến các batch lớn bị trả 413 dù các batch nhỏ vẫn thành công."
+        resolve: "Đồng bộ giới hạn kích thước body tối đa trên reverse proxy/ingress (như client_max_body_size hoặc cấu hình gRPC max message size) phù hợp với kích thước nén và giải nén tối đa của batch, kiểm tra xử lý header Content-Encoding: gzip của proxy, và đặt send_batch_max_size trên collector ở mức an toàn dưới trần của proxy."
+        knowledge: "Nén gzip giảm kích thước truyền trên dây mạng, nhưng proxy trung gian hoặc receiver phía sau vẫn phải cấp bộ đệm và kiểm tra giới hạn theo kích thước đã nén hoặc kích thước sau giải nén (decompressed size) để tránh bom giải nén. Lỗi 413 xảy ra không đồng đều tùy kích thước lô dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm soát Tài nguyên, Backpressure, Persistence và Cô lập Quota"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ gửi telemetry qua HTTP proxy có idle timeout ngắn; kết nối keep-alive của exporter bị reset sau thời gian nhàn rỗi và lần gửi đầu tiên sau đó bị lỗi trước khi retry."
+        resolve: "Điều chỉnh tham số idle_conn_timeout của HTTP/gRPC exporter trên collector nhỏ hơn idle timeout của proxy trung gian (hoặc bật keepalive ping định kỳ ở tầng gRPC/TCP), đồng thời giữ batch timeout ngắn hoặc retry nhanh cho lỗi kết nối đóng sớm (EOF/connection reset) để tránh mất lô đầu sau thời gian rảnh."
+        knowledge: "Khi kết nối keep-alive nhàn rỗi bị proxy/firewall âm thầm cắt trước mà connection pool ở exporter chưa hay biết, request kế tiếp gửi trên socket đã đóng sẽ gặp lỗi EOF. Thời gian sống tối đa của kết nối nhàn rỗi phía client luôn phải ngắn hơn ngưỡng timeout của proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cluster có gateway collector nằm sau load balancer TCP; load balancer phân phối từng kết nối nhưng các span cùng trace tới nhiều replica, khiến tail sampling không đủ dữ liệu để quyết định."
+        resolve: "Tách một tầng gateway nhận OTLP không trạng thái (stateless ingress layer) phía sau TCP load balancer rồi nối qua loadbalancing exporter (băm theo traceID) tới tầng gateway tail-sampling có trạng thái, thay vì để TCP LB phân phối trực tiếp vào cụm pod chạy tail sampling."
+        knowledge: "Load balancer tầng L4 (TCP) chỉ cân bằng dựa trên kết nối hoặc gói tin chứ không đọc được trace_id bên trong payload OTLP để định tuyến dính (trace-aware routing). Tầng nhận stateless kết hợp loadbalancing exporter là mô hình chuẩn để giải bài toán hội tụ trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành đặt timeout exporter ngắn hơn độ trễ bình thường của backend; các batch bị hủy sớm rồi gửi lại, tạo duplicate và làm tăng lưu lượng khi backend đang chậm."
+        resolve: "Nâng timeout của exporter cao hơn độ trễ p99 thực tế của backend khi chịu tải (ví dụ 15-30 giây tùy backend), kết hợp sử dụng retry có exponential backoff và jitter để tránh cắt kết nối giữa chừng rồi dội lại cùng batch trong khi backend vẫn đang xử lý lô trước."
+        knowledge: "Đặt timeout gửi ngắn hơn thời gian xử lý thực của đích nhận gây ra vòng lặp hủy-gửi lại (timeout-retry amplification): phía gửi tưởng thất bại nên gửi lại, trong khi backend vẫn tiếp tục ghi nhận bản cũ, làm tăng gấp đôi tải CPU/I/O và tạo dữ liệu trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một pipeline có queue disk-backed để chịu mất kết nối backend nhưng volume chứa queue không được mã hóa; máy chủ bị thu hồi và dữ liệu telemetry nhạy cảm còn lại trên đĩa có thể bị truy cập ngoài ý muốn."
+        resolve: "Bật mã hóa dữ liệu lưu trữ (encryption at rest) cho toàn bộ PersistentVolume/ổ đĩa chứa thư mục file_storage của queue bằng khóa quản lý tập trung (KMS), kết hợp xóa sạch dữ liệu (secure wipe/volume deletion) khi thu hồi node và thực hiện redaction dữ liệu nhạy cảm ở tầng trước khi ghi vào persistent queue."
+        knowledge: "Persistent queue lưu dữ liệu thô chưa xuất xuống hệ thống tệp để chịu lỗi khởi động lại, biến ổ đĩa thành điểm lưu trữ tạm thời chứa thông tin hệ thống và người dùng. Bảo vệ dữ liệu trên đĩa (encryption at rest) và che lọc sớm trước queue là bắt buộc để không tạo lỗ hổng lộ dữ liệu sau khi thu hồi phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp đặt giới hạn dung lượng buffer theo node nhưng không có cảnh báo mức sử dụng; trong sự cố backend kéo dài, buffer gần đầy và dữ liệu bắt đầu bị drop trước khi nhóm trực nhận ra."
+        resolve: "Thiết lập cảnh báo nhiều ngưỡng theo tỷ lệ phần trăm sử dụng của hàng đợi (ví dụ cảnh báo Warning ở 60% và Critical ở 85% trên tỷ số otelcol_exporter_queue_size / otelcol_exporter_queue_capacity) cùng metric tốc độ tăng trưởng backlog, giúp đội trực có thời gian xử lý trước khi chạm trần và bắt đầu rớt dữ liệu."
+        knowledge: "Buffer chỉ giúp mua thêm thời gian xử lý sự cố (grace period) chứ không giải quyết tận gốc việc mất kết nối backend. Nếu thiếu giám sát mức lấp đầy bộ đệm và thời gian còn lại trước khi tràn (time-to-full), hệ thống sẽ rơi vào trạng thái drop dữ liệu đột ngột không báo trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một gateway dùng persistent queue trên PVC nhưng pod mới được gắn vào volume khác sau khi reschedule; collector khởi động với queue rỗng và dữ liệu đang chờ từ pod cũ không được tiếp tục gửi."
+        resolve: "Triển khai tầng gateway có sử dụng file_storage dưới dạng StatefulSet với volumeClaimTemplates ổn định theo danh tính pod (hoặc tách queue bền vững ra hệ thống broker tập trung như Kafka), đảm bảo khi một pod khởi động lại hoặc chuyển node sẽ gắn lại đúng PersistentVolume cũ để xả tiếp dữ liệu tồn."
+        knowledge: "Deployment thông thường tạo pod vô danh hoặc dùng volume mới tách rời khỏi pod cũ khi reschedule; nếu persistent queue gắn với ổ đĩa cục bộ hoặc PVC động không bám theo định danh pod ổn định, dữ liệu đệm của pod trước sẽ bị bỏ rơi (orphaned) và không được xử lý tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm cấu hình retry vô hạn để không mất telemetry; backend đích đã từ chối schema cũ vĩnh viễn, khiến queue đầy và dữ liệu mới bị chặn sau nhiều giờ."
+        resolve: "Giới hạn thời gian thử lại tối đa (max_elapsed_time) trên retry_on_failure, chỉ kích hoạt retry đối với các mã lỗi tạm thời (5xx, 429, timeout) còn lỗi schema 4xx thì loại bỏ ngay sang kênh dead-letter/log lỗi để giải phóng hàng đợi cho dữ liệu hợp lệ mới."
+        knowledge: "Cấu hình retry không giới hạn với các lỗi không thể tự phục hồi (non-transient errors) gây tắc nghẽn đầu hàng đợi (head-of-line blocking), làm kiệt quệ dung lượng buffer và biến lỗi của một tập dữ liệu cũ thành nguyên nhân làm nghẽn toàn bộ luồng telemetry mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống nhận lỗi 429 từ backend do rate limit nhưng exporter retry ngay không có backoff; số request tăng nhanh và tình trạng quá tải kéo dài sau khi giới hạn đã được nới."
+        resolve: "Cấu hình retry_on_failure với exponential backoff (tăng dần initial_interval tới max_interval), thêm hệ số ngẫu nhiên (jitter) để phân tán thời điểm thử lại giữa các replica, và tôn trọng header Retry-After từ backend khi nhận mã HTTP 429."
+        knowledge: "Retry tức thời đồng loạt tạo ra hiệu ứng đàn trâu (thundering herd), giữ lưu lượng dội vào backend luôn vượt trần rate limit ngay cả khi nguyên nhân gây quá tải ban đầu đã qua. Exponential backoff kèm jitter giúp giảm dần tần suất va chạm và cho phép đích nhận phục hồi ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một collector gateway sử dụng memory_limiter nhưng không có giới hạn số record mỗi batch; một batch log lớn chiếm bộ nhớ đột biến trước khi processor có cơ hội giảm tải."
+        resolve: "Giới hạn kích thước gói tin nhận tối đa trên receiver (max_recv_msg_size_mib đối với OTLP), cấu hình send_batch_max_size ở phía agent để không phát sinh lô khổng lồ, đồng thời thiết lập spike_limit_mib đủ rộng kết hợp chu kỳ check_interval nhanh (1s) trên memory_limiter ở gateway."
+        knowledge: "memory_limiter kiểm tra bộ nhớ định kỳ theo khoảng thời gian check_interval và từ chối lô dữ liệu tiếp theo sau khi vượt ngưỡng. Nếu một RPC đơn lẻ mang payload quá lớn được giải mã cùng lúc vào RAM, đỉnh tiêu thụ đột biến có thể vượt qua giới hạn container trước chu kỳ kiểm tra kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội SRE bật backpressure ở agent để giảm tải gateway nhưng ứng dụng gửi OTLP đồng bộ trong đường xử lý request; khi collector chậm, latency nghiệp vụ tăng và khách hàng bị ảnh hưởng."
+        resolve: "Cấu hình SDK ứng dụng luôn xuất telemetry theo chế độ bất đồng bộ với hàng đợi giới hạn kích thước (BatchSpanProcessor/async exporter với timeout ngắn và chính sách drop-on-full), tuyệt đối tách rời đường truyền quan sát khỏi luồng xử lý request nghiệp vụ để hệ thống ứng dụng fail-safe khi pipeline chậm."
+        knowledge: "Backpressure từ pipeline chỉ an toàn cho ứng dụng khi giữa luồng nghiệp vụ và đường gửi telemetry có vùng đệm bất đồng bộ bị chặn (bounded non-blocking buffer). Gửi đồng bộ (blocking) biến sự cố chậm của hệ thống observability thành độ trễ trực tiếp cho người dùng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng Java dùng exporter batch trong SDK và collector cũng có queue retry; khi backend ngừng hoạt động, cả hai tầng tích lũy dữ liệu và retry cùng lúc khiến bộ nhớ ở ứng dụng lẫn gateway tăng."
+        resolve: "Giới hạn chặt kích thước queue tối đa và thời gian chờ trong SDK Java (ví dụ giới hạn maxQueueSize vừa phải, không giữ retry kéo dài tại tầng ứng dụng), dồn trách nhiệm đệm bền vững và retry dài hạn về tầng collector/gateway hoặc broker chuyên dụng nhằm bảo vệ vùng nhớ JVM của dịch vụ nghiệp vụ."
+        knowledge: "Khi cả ứng dụng lẫn collector cùng đệm và thử lại độc lập, áp lực bộ nhớ bị nhân bản và bộ nhớ JVM của ứng dụng rất dễ tăng GC pause khi backend lỗi lâu. Nguyên tắc thiết kế là giữ SDK mỏng nhẹ và đặt bộ đệm chịu lỗi ở tầng hạ tầng chuyên trách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một nền tảng có gateway collector dùng chung cho logs, metrics và traces; khi trace sampling giữ quá nhiều span, tài nguyên bị chiếm và log audit bắt đầu bị drop dù có mức độ quan trọng cao hơn."
+        resolve: "Tách riêng các instance/pool gateway hoặc tách riêng pipeline có phân bổ memory_limiter, queue và tài nguyên CPU độc lập cho luồng ưu tiên cao (log audit, metric SLO) tách khỏi luồng traces khối lượng lớn, bảo đảm tải tăng đột biến của trace không thể cướp tài nguyên của log audit."
+        knowledge: "Chia sẻ cùng tiến trình collector và cùng ngưỡng memory_limiter khiến tất cả các signal cùng chịu chung tác động khi một signal bùng nổ lưu lượng. Cô lập tài nguyên theo mức độ quan trọng của tín hiệu (tier-based isolation) bảo vệ dữ liệu tuân thủ khỏi bị drop dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một hệ thống đặt giới hạn tốc độ ingest chung cho mọi tenant; tenant phát log bất thường chiếm toàn bộ quota và làm mất metrics của các dịch vụ thanh toán quan trọng."
+        resolve: "Áp dụng cơ chế định mức và điều tiết lưu lượng (per-tenant rate limiting / quota) tách biệt cho từng tenant ngay tại tầng tiếp nhận gateway dựa trên danh tính tenant đã xác thực, hoặc chia pool collector riêng cho nhóm dịch vụ trọng yếu như thanh toán để cô lập hoàn toàn hiện tượng noisy neighbor."
+        knowledge: "Quota dùng chung toàn cục không ngăn được một nguồn phát lỗi (log loop hoặc burst) tiêu thụ hết ngân sách của các nguồn khác. Cơ chế fair-queuing hoặc quota riêng theo tenant và theo mức ưu tiên dịch vụ là giải pháp căn bản chống ảnh hưởng chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một công ty phân bổ quota theo namespace nhưng collector gateway chỉ nhận biết cluster; một namespace thử nghiệm gửi nhiều dữ liệu và ảnh hưởng các nhóm production cùng cluster."
+        resolve: "Bảo toàn thuộc tính k8s.namespace.name (hoặc gán nhãn tenant/namespace từ tầng agent trước khi lên gateway) để gateway áp dụng rule kiểm soát lưu lượng, định tuyến và tính quota theo khóa (cluster, namespace), đồng thời tách riêng đường xuất hoặc giới hạn chặt quota cho các namespace phi sản xuất (staging/dev)."
+        knowledge: "Nếu thiếu ngữ cảnh định danh ở mức độ chi tiết (namespace/team) tại tầng áp đặt chính sách (gateway), hệ thống không thể phân biệt lưu lượng thử nghiệm với lưu lượng production dùng chung cụm, dẫn tới rủi ro một nhóm dev làm suy giảm khả năng quan sát của hệ thống vận hành chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giám sát Sức khỏe Pipeline, Synthetic Canary và Triển khai Cấu hình"
+    cases:
+      - index: 0
+        situation: "Đội vận hành thấy backend nhận ít log hơn số dòng ứng dụng phát ra; không có metric về accepted, refused, dropped và retried record tại từng hop nên không xác định được dữ liệu mất ở đâu."
+        resolve: "Kích hoạt internal telemetry (level: detailed) trên tất cả các agent và gateway để xuất các bộ đếm chuẩn gồm accepted, refused và dropped records tại từng receiver, processor (như memory_limiter, filter) và exporter, sau đó dựng bảng cân bằng đối soát (hop-by-hop funnel dashboard) để khoanh vùng chính xác chặng làm rơi dữ liệu."
+        knowledge: "Để chẩn đoán thất thoát trong pipeline đa tầng, mỗi nút xử lý phải minh bạch hóa 4 trạng thái dòng dữ liệu: tiếp nhận (accepted), từ chối đầu vào (refused), loại bỏ có chủ đích hay do tràn (dropped) và xuất thành công/thất bại (sent/send_failed). Không đo đếm từng chặng khiến bài toán tìm điểm mất dữ liệu trở nên mù mờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một collector tự xuất metric về số request exporter thành công nhưng không đo độ trễ từ event source đến backend; dữ liệu đến muộn nhiều phút mà dashboard pipeline vẫn hiển thị tỷ lệ gửi thành công 100%."
+        resolve: "Bổ sung cơ chế đo độ trễ đầu-cuối (end-to-end event age) bằng cách gắn event timestamp chuẩn tại nguồn và tính chênh lệch với thời điểm ingest tại backend (hoặc đo qua synthetic canary định kỳ có gắn timestamp tạo sự kiện), kết hợp theo dõi độ dài queue và độ trễ mỗi lần exporter gửi."
+        knowledge: "Tỷ lệ xuất thành công 100% chỉ phản ánh việc batch rời collector không gặp lỗi chứ không bảo đảm độ tươi dữ liệu (data freshness). Trong pipeline có bộ đệm và retry, độ trễ tích lũy (queuing delay) thường tăng trước khi tỷ lệ gửi thành công sụt giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm theo dõi CPU và RAM của collector nhưng không theo dõi queue length, send failures và refused spans; gateway có tài nguyên dư nhưng backend từ chối dữ liệu liên tục mà không có cảnh báo."
+        resolve: "Mở rộng bộ cảnh báo pipeline từ mức hạ tầng (CPU/RAM) sang các chỉ số chức năng cốt lõi của collector gồm otelcol_exporter_queue_size, otelcol_exporter_send_failed_spans/logs/metric_points, otelcol_processor_refused_spans và mã lỗi HTTP/gRPC trả về từ backend."
+        knowledge: "Collector gặp lỗi xác thực, lỗi schema hoặc bị backend từ chối thường tiêu thụ rất ít CPU và RAM vì dữ liệu bị loại bỏ hoặc kẹt sớm. Giám sát tài nguyên hệ thống đơn thuần không bao giờ phát hiện được các lỗi logic hay từ chối giao nhận ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng có nhiều agent và gateway nhưng chỉ kiểm tra health endpoint trả 200; receiver vẫn nhận dữ liệu trong khi exporter không thể gửi tới backend, khiến health check không phản ánh chức năng đầu cuối."
+        resolve: "Giữ health_check extension cho mục đích liveness/readiness của Kubernetes pod (tránh restart pod vô ích khi backend ngoài gặp sự cố tạm thời), đồng thời tách riêng hệ thống giám sát chức năng đầu cuối bằng metric exporter failure và synthetic canary chạy liên tục từ nguồn đến truy vấn được tại backend."
+        knowledge: "Health check cục bộ của tiến trình collector chỉ xác nhận pipeline đã khởi động và lắng nghe cổng mạng; không nên biến lỗi tạm thời của backend thành readiness fail khiến pod bị ngắt khỏi Service và mất thêm dữ liệu. Cần tách biệt liveness probe với SLO thông tuyến đầu-cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội observability xây synthetic telemetry canary đi qua agent, gateway và backend mỗi phút; sau nâng cấp, canary biến mất ở một cluster nhưng các metric tài nguyên collector vẫn bình thường, đòi hỏi xác định chặng bị lỗi."
+        resolve: "Truy vết canary ID qua từng tầng bằng cách kiểm tra bản ghi canary có xuất hiện ở metric/log nhận vào của agent, tiếp đó ở debug/metric định tuyến của gateway và cuối cùng là lỗi exporter hoặc filter drop tại cluster đó, từ đó cô lập chính xác hop nào đã chặn hoặc định tuyến nhầm bản ghi canary sau bản nâng cấp."
+        knowledge: "Synthetic canary là phương pháp kiểm chứng black-box toàn tuyến (active probing), giúp phát hiện nhanh đứt gãy chức năng sau thay đổi. Khi kết hợp canary ID với các bộ đếm nội bộ tại từng hop, đội vận hành có thể khoanh vùng lỗi cấu hình hoặc mạng chỉ trong vài phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một pipeline có số lượng telemetry accepted cao nhưng backend chỉ hiển thị một phần do tenant routing sai; nhóm trực cần đối chiếu số liệu đầu vào, đầu ra và số liệu truy vấn được theo từng tenant."
+        resolve: "Gắn thêm nhãn phân tách theo exporter/tenant trên metric pipeline hoặc bổ sung connector đếm bản ghi theo thuộc tính tenant ngay trước và sau bước routing, rồi đối chiếu định kỳ giữa tổng số nhận tại gateway, tổng số gửi ra từng exporter đích và số lượng truy vấn được trong backend của từng tenant."
+        knowledge: "Metric cấp toàn cục của receiver không phát hiện được sai lệch định tuyến giữa các nhánh nội bộ. Đối soát số lượng bảo toàn khối lượng (conservation check: Input == Routed_Output + Dropped == Backend_Queryable) theo chiều tenant giúp phát hiện ngay luồng đi nhầm kho."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội SRE muốn phát hiện telemetry stale nhưng metric freshness chỉ được tính tại gateway; dữ liệu bị chờ lâu trong backend query cache và dashboard vẫn không nhận biết khoảng cách giữa event time và ingestion time."
+        resolve: "Đo độ trễ toàn hành trình ngay tại điểm truy vấn cuối (query-time freshness) bằng cách phát synthetic event gắn event_timestamp và thực hiện truy vấn kiểm tra liên tục trên API đọc của backend để đo khoảng thời gian từ lúc sinh sự kiện đến khi dữ liệu thực sự hiển thị được trên dashboard."
+        knowledge: "Thời gian xử lý ở tầng pipeline chỉ là một phần của độ trễ quan sát; các tầng hàng đợi nội bộ của backend, quá trình đánh chỉ mục (indexing lag) và bộ nhớ đệm truy vấn (query cache) đều góp phần làm dữ liệu bị cũ (stale). Đo kiểm đầu-cuối phải kết thúc ở bước truy vấn thực tế tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tổ chức dùng log collector để tự giám sát pipeline nhưng log lỗi exporter cũng phải đi qua chính exporter đó; khi backend ngừng hoạt động, bằng chứng về lỗi gửi dữ liệu không thể tới nơi quan sát."
+        resolve: "Tách luồng tự giám sát (meta-observability) của collector ra khỏi đường ống dữ liệu nghiệp vụ: xuất metrics và log nội bộ của collector qua một kênh hoặc hệ thống giám sát độc lập ngoài luồng chính (ví dụ Prometheus scrape trực tiếp cổng 8888 của collector và log stdout thu bởi hệ quản trị cụm độc lập)."
+        knowledge: "Không được để hệ thống giám sát pipeline phụ thuộc vào chính đường dẫn mà nó đang giám sát (circular dependency). Nếu cùng chia sẻ exporter lỗi, tín hiệu báo động sự cố sẽ bị triệt tiêu đúng lúc hệ thống cần nó nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một gateway bị crash loop khi backend chậm và không có hệ giám sát ngoài cụm; nhóm vận hành chỉ phát hiện khi ứng dụng phản ánh dashboard trống, khiến telemetry pipeline trở thành điểm mù khi gặp sự cố."
+        resolve: "Thiết lập giám sát hạ tầng ngoài luồng (out-of-band monitoring) theo dõi trạng thái pod, số lần restart, OOMKilled và cảnh báo thiếu dữ liệu (dead-man's switch / missing heartbeat alert) cho chính tầng collector gateway từ hệ thống giám sát độc lập."
+        knowledge: "Khi collector sập hoặc rơi vào vòng lặp khởi động lại (CrashLoopBackOff), bản thân nó không còn phát ra metric hay log lỗi nữa. Cơ chế cảnh báo mất nhịp tim (absence alert / dead-man's switch) ở hệ thống độc lập là bắt buộc để phát hiện pipeline bị mù."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một doanh nghiệp nâng cấp collector từ phiên bản cũ và một processor bị loại bỏ; cấu hình vẫn nằm trong repository nhưng binary mới không hỗ trợ, làm pipeline không khởi động sau rollout."
+        resolve: "Đưa bước kiểm thử cấu hình tự động (otelcol validate --config=...) chạy bằng đúng image binary đích vào pipeline CI/CD cho mọi PR nâng cấp phiên bản hoặc sửa config, kết hợp triển khai canary với chiến lược giữ nguyên replica cũ (maxUnavailable: 0) nếu pod mới không Ready."
+        knowledge: "Mỗi phiên bản binary của collector hỗ trợ tập component và cú pháp cấu hình cố định; bất kỳ thành phần deprecated nào bị gỡ bỏ sẽ gây lỗi khởi động ngay lập tức. Kiểm chứng cấu hình trên đúng image mục tiêu trước deploy giúp ngăn chặn gián đoạn toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một nhóm cập nhật cấu hình collector qua GitOps nhưng không kiểm tra syntax và khả năng khởi động trước deploy; một lỗi tên exporter khiến toàn bộ gateway replicas restart cùng lúc."
+        resolve: "Tích hợp gate kiểm tra cú pháp YAML, xác thực cấu hình collector trong CI trước khi merge vào nhánh GitOps, và cấu hình PodDisruptionBudget cùng chiến lược RollingUpdate an toàn (maxUnavailable: 0 hoặc canary 1 pod trước) để lỗi cấu hình không làm ngưng toàn bộ cụm gateway đồng thời."
+        knowledge: "GitOps đẩy cấu hình trực tiếp xuống cluster rất nhanh nên cũng khuếch đại lỗi cấu hình rất nhanh nếu thiếu vòng kiểm tra tĩnh và khởi chạy thử (dry-run validation). Rolling update an toàn yêu cầu giữ replica cũ chạy tới khi replica mới vượt qua readiness check."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một cluster có 20 gateway replicas và cấu hình mới được áp tuần tự; một phần pod dùng pipeline cũ, phần còn lại dùng pipeline mới, khiến metric bị chuẩn hóa khác nhau trong cùng cửa sổ báo cáo."
+        resolve: "Thực hiện thay đổi schema chuẩn hóa theo hai pha tương thích ngược (trước hết hỗ trợ xuất/đọc cả hai định dạng hoặc hoàn tất cập nhật đồng bộ trong một cửa sổ ngắn qua chiến lược blue-green gateway pool), và gắn nhãn phiên bản cấu hình (pipeline.config_version) để phân biệt dữ liệu trong giai đoạn chuyển giao."
+        knowledge: "Trong lúc rolling update nhiều replica, tồn tại khoảng thời gian hai phiên bản cấu hình chạy song song (mixed-version window). Nếu cấu hình mới làm thay đổi tên metric hoặc đơn vị đo mà không tương thích ngược, phép tổng hợp qua nhiều replica sẽ trộn lẫn hai ngữ nghĩa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một tổ chức cần rollback collector config sau khi filter nhầm log audit; cấu hình cũ được phục hồi nhưng queue đã loại bỏ dữ liệu trước đó nên rollback không thể lấy lại những record đã drop."
+        resolve: "Áp dụng kiểm thử rule lọc trên staging/shadow pipeline trước khi bật chế độ drop thật, thiết kế quy trình ghi dự phòng thô ngắn hạn (raw cold archive tới object storage) cho log tuân thủ như audit trước bước lọc, và theo dõi metric drop tức thì sau deploy để phát hiện trong vài phút thay vì sau nhiều giờ."
+        knowledge: "Khác với mã nguồn ứng dụng có thể rollback trạng thái xử lý, thao tác drop dữ liệu trong streaming pipeline là hành động phá hủy không thể đảo ngược (irreversible mutation). Muốn có khả năng phục hồi dữ liệu khi cấu hình lọc sai, phải sao lưu bản thô trước tầng lọc hoặc kiểm chứng qua shadow mode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Đội phát triển kiểm thử pipeline bằng dữ liệu mẫu nhỏ và chỉ xác nhận exporter nhận được một batch; dưới tải production, queue, memory limiter và backpressure hoạt động khác khiến dữ liệu bị drop mà kiểm thử không phát hiện."
+        resolve: "Xây dựng bài kiểm thử tải (load & soak testing) mô phỏng lưu lượng thực tế gồm cả đột biến tải (burst), độ trễ backend cao và kích thước bản ghi lớn bằng công cụ phát tải OTLP (như telemetrygen) trên môi trường staging tương đồng tài nguyên, đo tỷ lệ drop và tiêu thụ RAM/queue trước khi đưa lên production."
+        knowledge: "Kiểm thử chức năng với vài bản ghi mẫu chỉ xác nhận kết nối cú pháp chứ không kích hoạt các cơ chế phi tuyến tính dưới tải cao như batching động, memory_limiter, phân mảnh bộ đệm và backpressure. Chỉ kiểm thử tải và diễn tập nghẽn mới bộc lộ được giới hạn vận hành thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một công ty muốn đo tỷ lệ mất telemetry end-to-end nhưng nguồn phát không có sequence hoặc canary ID; backend chỉ có tổng số record nên không thể xác định chính xác những sự kiện bị mất giữa các tầng."
+        resolve: "Triển khai nguồn phát canary định kỳ gắn mã chuỗi tăng dần (sequence_id) và timestamp nguồn xuyên qua toàn bộ đường ống từ agent đến backend, kết hợp đối soát bộ đếm accepted/dropped tại từng hop collector để phát hiện chính xác khoảng trống chuỗi sự kiện (gap detection) lẫn tỷ lệ thất thoát theo thời gian."
+        knowledge: "So sánh tổng số bản ghi thô ở hai đầu dễ bị nhiễu bởi tỷ lệ lấy mẫu, lọc hợp lệ hoặc độ trễ batch qua ranh giới phút. Chuỗi sự kiện đánh số tuần tự (monotonically increasing sequence ID) trong synthetic canary cho phép phát hiện chính xác mất gói, trùng lặp và đảo thứ tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Hợp đồng Schema, Thứ tự Sự kiện, Fan-out và Ưu tiên theo Signal"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng có clock skew giữa node và gateway; trace span được export thành công nhưng timestamp không đúng thứ tự và hệ phân tích latency cho kết quả âm hoặc bất thường."
+        resolve: "Cấu hình đồng bộ thời gian chính xác (NTP/chrony) trên toàn bộ các node worker và máy ảo chạy ứng dụng lẫn gateway, giữ nguyên timestamp gốc do SDK tại máy sinh ra span ghi nhận (không ghi đè bằng thời gian nhận ở gateway) và bổ sung cảnh báo phát hiện lệch đồng hồ hoặc độ trễ âm ở tầng phân tích."
+        knowledge: "Trong truy vết phân tán, các span cha-con chạy trên những máy khác nhau dùng đồng hồ hệ thống riêng của từng máy để gắn dấu thời gian. Khi xảy ra clock skew vượt quá thời gian thực thi RPC, span con có thể mang timestamp sớm hơn span cha và tạo ra giá trị độ trễ âm vô lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pipeline chuyển dữ liệu qua ba vùng và dùng timestamp nhận tại từng gateway để ghi lại; khi đối chiếu với event timestamp, độ trễ vận chuyển bị tính sai vì mỗi hop ghi đè thời điểm ban đầu."
+        resolve: "Bảo toàn bất biến trường timestamp sự kiện gốc (event_time) ngay từ nguồn phát, và nếu cần theo dõi thời gian đi qua từng vùng thì bổ sung thuộc tính phụ riêng biệt (ví dụ gateway.ingested_at hoặc hop_timestamps) thay vì ghi đè lên trường thời gian chính của bản ghi."
+        knowledge: "Event time (thời điểm sự kiện thực sự xảy ra) và Ingestion time (thời điểm hop trung gian tiếp nhận) mang hai ý nghĩa hoàn toàn khác nhau. Ghi đè event time tại mỗi hop làm mất khả năng tính chính xác độ trễ vận chuyển đầu-cuối và làm sai lệch thứ tự sự kiện nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm muốn giữ thứ tự logs của một giao dịch khi gateway chạy nhiều replica; các batch đến backend không theo thứ tự do retry và xử lý song song, khiến người điều tra cần một khóa correlation đáng tin cậy."
+        resolve: "Đưa khóa tương quan chuẩn (trace_id, transaction_id) kết hợp bộ đếm thứ tự cục bộ (sequence_number) và timestamp có độ phân giải cao (nanosecond) vào mỗi bản ghi log ngay tại ứng dụng trước khi đẩy vào pipeline, giúp backend luôn sắp xếp và ghép đúng trình tự giao dịch bất kể batch đi qua replica nào."
+        knowledge: "Mở rộng gateway theo chiều ngang và retry bất đồng bộ làm mất tính tuần tự vật lý (FIFO) của luồng gói tin trên mạng. Để phục dựng đúng trình tự nghiệp vụ ở backend, dữ liệu cần mang theo khóa định danh phiên giao dịch và thứ tự logic bất biến từ nơi phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một adapter tùy chỉnh gom record từ nhiều service thành một resource group và gán service.name theo record đầu tiên; backend phân loại nhầm các record còn lại dù nội dung từng record vẫn có thông tin nguồn."
+        resolve: "Sửa adapter để phân nhóm các bản ghi theo đúng thực thể nguồn (mỗi service.name / resource duy nhất nằm trong một khối Resource riêng biệt trước khi đóng gói OTLP), hoặc dùng processor tách/gán lại thuộc tính định danh ở cấp bản ghi và nhóm lại đúng Resource trước khi export."
+        knowledge: "Trong mô hình dữ liệu OpenTelemetry, mọi bản ghi nằm chung dưới một khối Resource sẽ kế thừa toàn bộ thuộc tính của Resource đó (bao gồm service.name). Gom các bản ghi khác nguồn vào chung một khối Resource làm sai lệch danh tính của mọi bản ghi đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức muốn chuẩn hóa telemetry từ nhiều đội nhưng mỗi team dùng quy ước riêng cho service.name, deployment.environment và cloud.region; pipeline thiếu schema contract nên thay đổi nhỏ làm dashboard và alert của đội khác bị hỏng."
+        resolve: "Ban hành Telemetry Schema Contract tập trung dựa trên OpenTelemetry Semantic Conventions quy định rõ danh sách thuộc tính bắt buộc, kiểu dữ liệu và giá trị hợp lệ; tích hợp bước kiểm tra contract (linting/schema test) vào CI của từng đội và chuẩn hóa ánh xạ chuyển đổi có kiểm soát tại tầng gateway."
+        knowledge: "Telemetry pipeline hoạt động như một giao diện dữ liệu dùng chung giữa các đội phát triển (producers) và hệ thống phân tích/cảnh báo (consumers). Thiếu hợp đồng schema chính thức khiến mọi thay đổi tên hoặc giá trị nhãn tự phát dễ phá vỡ các dashboard và alert phụ thuộc phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm đưa schema validation vào gateway để từ chối metric thiếu owner và service name; trong đợt migration, các ứng dụng cũ không kịp cập nhật và lượng telemetry bị reject tăng đột ngột."
+        resolve: "Triển khai xác thực schema theo lộ trình hai bước: pha đầu chạy ở chế độ giám sát/cảnh báo (audit/warn-only) bằng cách gắn nhãn non_compliant và đếm metric vi phạm theo team để hỗ trợ nâng cấp, đồng thời cung cấp giá trị fallback tạm thời ở processor cho app cũ trước khi bật chế độ từ chối cứng (strict enforcement)."
+        knowledge: "Áp đặt kiểm tra schema nghiêm ngặt (fail-closed rejection) đột ngột lên hệ thống hiện hữu sẽ gây mất khả năng quan sát diện rộng cho các dịch vụ legacy chưa kịp chuyển đổi. Quá trình siết chuẩn phải trải qua giai đoạn cảnh báo mềm (soft enforcement) và gắn kèm thời hạn di chuyển rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nền tảng sử dụng transform để đổi tên thuộc tính trong traces và logs nhưng không version hóa quy tắc; các dashboard cũ và mới cùng truy vấn một khoảng dữ liệu với hai schema khác nhau, gây sai lệch báo cáo."
+        resolve: "Quản lý quy tắc biến đổi schema theo phiên bản (gắn schema_url hoặc thuộc tính schema.version), duy trì song song thuộc tính cũ và mới (dual-emit) trong cửa sổ lưu trữ chuyển tiếp rồi cập nhật toàn bộ dashboard/query sang schema mới trước khi ngưng phát hành thuộc tính cũ."
+        knowledge: "Thay đổi cấu trúc dữ liệu quan sát làm tồn tại hai biến thể schema trên cùng một trục thời gian lưu trữ. Nếu không đánh dấu phiên bản schema hoặc duy trì cầu nối song song, các truy vấn tổng hợp qua ranh giới ngày triển khai sẽ bỏ sót một nửa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một doanh nghiệp định tuyến telemetry theo mục đích sử dụng, dữ liệu vận hành tới backend nhanh và dữ liệu phân tích tới kho dài hạn; rule chỉ xét service mà không xét loại signal khiến traces chi tiết đi nhầm kho có retention ngắn."
+        resolve: "Tách cấu hình định tuyến rõ ràng theo cả loại signal lẫn mục đích (tổ hợp signal + thuộc tính phân loại như tier/purpose trong các pipeline độc lập của service.pipelines), bảo đảm traces chi tiết hoặc dữ liệu phân tích dài hạn đi đúng nhánh kho lưu trữ có retention và cấu trúc chỉ mục phù hợp."
+        knowledge: "Yêu cầu lưu trữ và thời hạn giữ dữ liệu (retention) phụ thuộc đồng thời vào bản chất tín hiệu (metrics nhẹ lưu lâu, traces chi tiết nặng lưu ngắn hoặc chuyển kho phân tích) và mục đích nghiệp vụ. Quy tắc định tuyến bỏ qua chiều signal sẽ dẫn tới dùng sai tầng lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một pipeline có nhiều nhánh exporter và một nhánh analytics bị chậm; cấu hình fan-out chờ mọi exporter hoàn tất khiến đường gửi dữ liệu vận hành cũng bị chậm theo."
+        resolve: "Cô lập từng đích xuất bằng cách ghép nối qua các pipeline hoặc exporter queue riêng biệt (mỗi exporter có sending_queue bất đồng bộ và worker pool độc lập), đồng thời đặt giới hạn hàng đợi cùng chính sách drop ưu tiên thấp trên nhánh analytics để đường vận hành không bị kéo chậm khi analytics nghẽn."
+        knowledge: "Nếu cơ chế fan-out đẩy dữ liệu tuần tự hoặc đồng bộ chờ phản hồi từ tất cả các đích trước khi giải phóng luồng nhận, toàn bộ hệ thống sẽ bị giới hạn tốc độ bởi đích chậm nhất. Bất đồng bộ hóa từng nhánh đích qua queue riêng giúp tách rời độ trễ giữa các hệ thống lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tổ chức muốn nhân bản logs audit sang kho bảo mật và kho vận hành; exporter của kho bảo mật thất bại trong khi kho vận hành vẫn nhận log, nhưng upstream retry toàn bộ batch làm dữ liệu ở nhánh khỏe bị gửi trùng."
+        resolve: "Đặt cơ chế đệm và retry độc lập phía sau điểm chia nhánh fan-out (tức là mỗi exporter kho bảo mật và kho vận hành sở hữu sending_queue và retry_on_failure riêng thay vì trả lỗi ngược lên upstream khi chỉ một nhánh thất bại), nhờ đó chỉ nhánh lỗi thực hiện gửi lại còn nhánh khỏe không bị phát trùng."
+        knowledge: "Khi phép nhân bản (fan-out) diễn ra trước điểm retry cục bộ mà trả lỗi tổng hợp ngược lên tầng trên, việc retry lại toàn bộ batch tất yếu gây gửi lặp lại lên các đích đã nhận thành công. Hàng đợi retry phải luôn đặt sau điểm phân nhánh cho từng đích riêng lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một hệ thống gửi metrics tới Prometheus remote write và traces tới Tempo; gateway dùng cùng authentication header cho cả hai endpoint nhưng một backend yêu cầu credential khác, khiến chỉ một signal được chuyển thành công."
+        resolve: "Khai báo các authenticator/headers riêng biệt cho từng exporter (ví dụ `prometheusremotewrite` dùng bộ credential và bearer auth riêng, `otlp/tempo` dùng bộ auth header riêng lấy từ secret tương ứng), tránh tái sử dụng biến môi trường hoặc khối cấu hình auth dùng chung giữa hai hệ thống khác nhau."
+        knowledge: "Các observability backend khác nhau (Prometheus, Tempo, Loki hoặc dịch vụ SaaS) thường dùng hệ thống xác thực, scope quyền và định dạng header riêng biệt. Cấu hình thông tin xác thực phải gắn cô lập theo từng exporter thay vì chia sẻ toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một doanh nghiệp thay đổi tenant routing theo hợp đồng mới; cấu hình pipeline cập nhật nhưng các queue đang giữ batch cũ vẫn được gửi theo tenant mặc định, làm dữ liệu vượt ranh giới sau thời điểm cutover."
+        resolve: "Xả cạn hàng đợi hiện tại (graceful drain) hoặc cô lập và xử lý xong các batch cũ trước thời điểm cutover hợp đồng mới (hoặc chạy cụm gateway/queue mới song song cho chính sách mới trong khi cụm cũ chỉ xả hết tồn đọng rồi tắt), tránh làm thay đổi ranh giới tenant trên dữ liệu đang chờ gửi."
+        knowledge: "Các batch nằm trong sending_queue hoặc persistent storage đã đi qua bước processor định tuyến trước đó nên mang theo đích xuất hoặc metadata cũ. Cập nhật cấu hình pipeline tại chỗ không tự định tuyến lại dữ liệu đã nằm sẵn trong hàng đợi exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một ứng dụng gửi telemetry của khách hàng doanh nghiệp qua gateway chung; khi một tenant yêu cầu ngừng thu thập, agent vẫn tiếp tục gửi và gateway không có cơ chế chặn theo danh tính tenant đã xác thực."
+        resolve: "Bổ sung cơ chế kiểm soát chính sách thu thập động (kill-switch / tenant opt-out filter) tại gateway dựa trên danh tính tenant đã xác thực (từ mTLS/token) để từ chối hoặc drop ngay ở điểm tiếp nhận các luồng của tenant đã tắt thu thập, đồng thời đẩy cấu hình ngừng phát hành xuống tầng agent/ứng dụng."
+        knowledge: "Trong hệ thống đa tenant thương mại, quyền kiểm soát vòng đời dữ liệu (data governance & opt-out) đòi hỏi điểm thực thi tập trung tại gateway có khả năng chặn lọc tức thời theo danh tính tenant tin cậy, không phụ thuộc hoàn toàn vào tốc độ cập nhật cấu hình ở hàng loạt client phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một công ty cần lưu lại dấu vết thay đổi pipeline để phục vụ kiểm toán; cấu hình được chỉnh trực tiếp trên pod qua debug endpoint và không được commit vào Git, khiến không thể tái dựng chính sách đã áp trong sự cố."
+        resolve: "Cấm hoàn toàn thao tác chỉnh cấu hình nóng trực tiếp trên pod production (tắt tính năng ghi qua endpoint quản trị/SSH), chuẩn hóa toàn bộ thay đổi qua quy trình GitOps có phê duyệt PR, lưu lịch sử phiên bản ConfigMap bất biến và ghi audit log mọi đợt triển khai cấu hình pipeline."
+        knowledge: "Mọi sửa đổi thủ công ngoài hệ thống quản lý phiên bản (configuration drift) phá vỡ tính tái lập và khả năng kiểm toán (auditability) trong sự cố. Hạ tầng quan sát đòi hỏi quản trị cấu hình dưới dạng mã (Configuration-as-Code) làm nguồn chân lý duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một nhóm quản lý collector config bằng nhiều repository và không có chủ sở hữu rõ ràng; thay đổi processor ở một repo không được phản ánh ở gateway production, khiến dữ liệu nhạy cảm tiếp tục đi qua đường cũ."
+        resolve: "Hợp nhất cấu hình collector về một repository chuẩn duy nhất theo cơ chế CODEOWNERS rõ ràng, thiết lập pipeline CI/CD tự động đồng bộ và kiểm chứng chính sách bảo mật (như kiểm tra bắt buộc sự hiện diện của processor redaction) trước khi triển khai xuống toàn bộ gateway production."
+        knowledge: "Phân mảnh cấu hình trên nhiều kho lưu trữ không rõ quyền sở hữu tạo ra khoảng trống đồng bộ và trôi dạt chính sách (policy drift). Chỉ tập trung hóa nguồn chân lý (Single Source of Truth) và tự động hóa kiểm tra tuân thủ mới bảo đảm mọi gateway cùng thực thi đúng quy tắc bảo vệ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một pipeline được thiết kế để xử lý metrics, logs và traces cùng lúc nhưng chưa có mục tiêu độ trễ và mức mất dữ liệu riêng cho từng signal; khi tải tăng, nhóm không biết nên ưu tiên bảo vệ dữ liệu nào."
+        resolve: "Phân hạng mức độ ưu tiên và định nghĩa SLO riêng cho từng loại dữ liệu (ví dụ Tier 1: audit logs và SLO metrics yêu cầu mất dữ liệu gần 0% với persistent queue; Tier 2: traces và application logs lỗi; Tier 3: debug logs/high-volume traces có thể drop/sample sớm khi nghẽn), từ đó thiết kế tách pool xử lý và chính sách giảm tải tương ứng."
+        knowledge: "Không phải mọi dữ liệu telemetry đều có giá trị kinh doanh và chi phí mất mát như nhau. Thiết kế pipeline tin cậy dưới tải bắt buộc phải phân tầng SLO (Signal Tiering) để hệ thống biết rõ nên hy sinh tín hiệu nào trước nhằm bảo vệ tín hiệu sống còn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một hệ thống telemetry có yêu cầu logs audit không được mất nhưng metrics debug có thể lấy mẫu; queue và quota hiện chia đều cho mọi signal nên log audit bị drop cùng lúc với metric ít quan trọng."
+        resolve: "Tách riêng pipeline, sending_queue (gắn persistent storage cho audit logs), memory_limiter và quota tài nguyên cho luồng audit logs sang collector hoặc pool riêng biệt khỏi luồng metrics debug; đặt lọc/giảm mẫu sớm trên metrics debug để nhường băng thông và bộ nhớ cho dữ liệu tuân thủ."
+        knowledge: "Cấp phát tài nguyên ngang bằng (flat resource sharing) khiến dữ liệu có mức độ ưu tiên thấp cạnh tranh trực tiếp và đẩy dữ liệu trọng yếu vào tình trạng drop khi tắc nghẽn. Phân tách hàng đợi và cô lập hạn mức theo cấp ưu tiên (priority-based isolation) là nguyên tắc cốt lõi để bảo đảm độ tin cậy có chọn lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Khả năng chịu lỗi (Resilience), Diễn tập, Migration và Kiểm soát Burst/Sampling"
+    cases:
+      - index: 0
+        situation: "Một công ty cần hoạt động khi mất kết nối Internet trong một giờ; agent chỉ buffer một lượng nhỏ trên node và không có gateway tại site, khiến toàn bộ telemetry trong thời gian offline bị mất."
+        resolve: "Triển khai tầng gateway cục bộ tại site (site-local gateway) hoặc message broker có persistent disk buffer đủ sức chứa lưu lượng ít nhất 1-2 giờ gián đoạn (tính theo peak rate x 3600s cộng biên an toàn), kết hợp bật file_storage cho agent nếu site không thể đặt gateway riêng."
+        knowledge: "Bộ đệm RAM trên agent chỉ hấp thụ được xung tải ngắn vài giây đến vài phút chứ không đủ cho sự cố mất kết nối WAN kéo dài. Khả năng chịu lỗi offline (store-and-forward) đòi hỏi điểm gom đệm cục bộ có lưu trữ đĩa bền vững tại rìa mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức triển khai collector gateway tại mỗi vùng để giảm độ trễ nhưng backend tập trung ở một vùng duy nhất; sự cố kết nối vùng chính làm mọi gateway tiếp tục buffer cho tới khi hết dung lượng."
+        resolve: "Triển khai vùng dự phòng (multi-region backend hoặc kho object storage dự phòng tại từng vùng để đổ dữ liệu khẩn cấp khi vùng chính mất liên lạc), đồng thời áp dụng chính sách giảm tải có thứ tự (shedding theo cấp ưu tiên signal: cắt trace/debug log trước khi để tràn queue của log audit và metric SLO)."
+        knowledge: "Gateway theo vùng chỉ phân tán điểm tiếp nhận chứ không loại bỏ điểm lỗi đơn (SPOF) nếu toàn bộ đích xuất vẫn quy về một vùng backend duy nhất. Khi đường trục mất lâu hơn dung lượng buffer, pipeline cần cơ chế chuyển hướng lưu trữ lạnh hoặc giảm tải chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội SRE định kỳ diễn tập tắt backend telemetry để kiểm tra khả năng chịu lỗi; hệ thống vẫn giữ được dữ liệu metrics nhưng logs và traces mất do queue khác nhau, khiến kết quả diễn tập không phản ánh một chính sách tin cậy thống nhất."
+        resolve: "Chuẩn hóa cấu hình dung lượng queue, chính sách persistent storage (file_storage) và retry_on_failure thành một mẫu chuẩn (reliability baseline) đồng nhất cho mọi exporter theo cấp độ quan trọng, sau đó chạy lại bài diễn tập chaos để xác minh thời gian giữ dữ liệu mục tiêu đạt đồng đều cho cả metrics, logs và traces."
+        knowledge: "Độ tin cậy của hệ thống quan sát nhiều tín hiệu bị quyết định bởi chặng yếu nhất; nếu các pipeline được cấu hình rời rạc thì diễn tập lỗi sẽ bộc lộ sự chênh lệch khả năng chịu đựng giữa các signal và khiến đội điều tra thiếu mảnh ghép log hoặc trace đúng lúc sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp phục hồi collector gateway từ cấu hình backup nhưng không khôi phục persistent queue; pipeline hoạt động trở lại song các batch đang chờ từ trước sự cố không còn, gây khoảng trống lịch sử."
+        resolve: "Đưa volume lưu trữ dữ liệu hàng đợi (PVC/disk của file_storage extension) vào phạm vi sao lưu và phục hồi thảm họa (DR snapshot) cùng lúc với file cấu hình YAML, hoặc dùng broker tập trung có replication đa vùng để tách rời trạng thái hàng đợi khỏi vòng đời máy chủ gateway."
+        knowledge: "Trong kiến trúc có persistent queue, trạng thái dữ liệu chưa xuất (in-flight state) quan trọng ngang hàng với cấu hình vận hành (stateless config). Khôi phục cấu hình trên một volume mới rỗng đồng nghĩa với việc xóa sạch hàng đợi tồn đọng trước sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức muốn chuyển từ collector agent cũ sang OpenTelemetry Collector; hai pipeline cùng chạy trong thời gian migration và gửi trùng dữ liệu, nhưng không có nhãn source để so sánh hoặc loại trừ bản ghi duplicate."
+        resolve: "Gắn thêm một resource attribute định danh nguồn thu thập (như collector.pipeline = legacy vs otel) ở cả hai pipeline trong giai đoạn chạy song song, cho phép dashboard/truy vấn lọc tách rạch ròi hai nguồn, đối soát độ đầy đủ và tắt nguồn cũ theo từng cụm mà không làm sai lệch phép đếm."
+        knowledge: "Chiến lược di chuyển song song (dual-run migration) luôn phát sinh dữ liệu trùng lặp tạm thời ở backend. Gắn nhãn xuất xứ (provenance attribute) là điều kiện cần để vừa kiểm chứng tương đương dữ liệu giữa hai pipeline vừa cô lập kết quả tránh đếm gấp đôi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm ngừng agent cũ sau khi thấy dữ liệu từ collector mới trong dashboard; một số ứng dụng vẫn chỉ gửi theo protocol cũ và telemetry của chúng mất hoàn toàn sau khi endpoint cũ bị tắt."
+        resolve: "Kiểm kê 100% nguồn gửi đang còn kết nối tới endpoint của agent cũ thông qua metric kết nối/traffic thực tế trên listener cũ trước khi tắt, hoặc bật receiver tương thích protocol cũ ngay trên OpenTelemetry Collector mới để tiếp nhận chuyển tiếp trong khi hoàn tất nâng cấp các ứng dụng còn sót."
+        knowledge: "Thấy dữ liệu xuất hiện từ collector mới chỉ chứng tỏ các service đã chuyển đổi hoạt động, không chứng minh toàn bộ danh mục ứng dụng đã di dời xong. Ngắt endpoint cũ chỉ an toàn khi lưu lượng đầu vào trên đường cũ giảm về 0 trong một chu kỳ theo dõi đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nền tảng có pipeline riêng cho từng cloud provider; mỗi pipeline xử lý resource attributes và retry khác nhau, khiến cùng một service có hành vi dữ liệu không nhất quán khi chuyển region."
+        resolve: "Chuẩn hóa cấu hình pipeline lõi (bộ processor chuẩn hóa resource attributes, redaction, batching và thông số queue/retry) thành một template dùng chung đa đám mây, chỉ tham số hóa phần receiver phát hiện metadata đặc thù của từng cloud provider và phần endpoint xuất."
+        knowledge: "Tách rời hoàn toàn mã cấu hình pipeline theo từng nhà cung cấp đám mây dẫn đến sai lệch chuẩn dữ liệu (configuration drift) và hành vi chịu lỗi không đồng đều. Kiến trúc đa đám mây bền vững cần thống nhất lõi xử lý và chuẩn hóa đầu ra về cùng Semantic Conventions."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một công ty muốn đưa pipeline telemetry vào SLO nội bộ nhưng chỉ theo dõi uptime của collector; tỷ lệ record bị drop, độ trễ end-to-end và tính đầy đủ dữ liệu không được phản ánh trong mục tiêu dịch vụ."
+        resolve: "Xây dựng bộ SLI/SLO đa chiều cho telemetry pipeline gồm: tỷ lệ giao nhận thành công (Delivery Ratio = 1 - dropped/accepted), độ trễ đầu-cuối (p95/p99 ingest latency đo từ canary/event age) và tỷ lệ sẵn sàng dữ liệu truy vấn được tại backend (Queryability/Completeness) thay vì chỉ đo process uptime."
+        knowledge: "Uptime của tiến trình chỉ là điều kiện cần chứ không phải thước đo chất lượng dịch vụ pipeline; một collector luôn chạy 100% vẫn có thể đánh rớt 50% dữ liệu hoặc giao trễ 30 phút. SLO pipeline phải đo trực tiếp trên tính toàn vẹn, độ kịp thời và khả năng sử dụng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội vận hành đánh giá thành công pipeline bằng việc backend nhận được dữ liệu nhưng không kiểm tra khả năng truy vấn theo tenant, service và thời gian; một lỗi metadata khiến record tồn tại mà người dùng không tìm được."
+        resolve: "Mở rộng kiểm tra synthetic canary từ bước gửi thành công ở exporter sang bước gọi API truy vấn thực tế của backend theo các chiều lọc cốt lõi (tenant_id, service.name, khoảng thời gian gần nhất), bảo đảm dữ liệu không chỉ được ghi nhận mà còn được đánh chỉ mục đúng để người trực sử dụng."
+        knowledge: "Dữ liệu đã vào backend nhưng sai nhãn phân vùng, sai múi giờ hoặc thiếu khóa chỉ mục bắt buộc cũng vô giá trị tương đương mất dữ liệu đối với người xử lý sự cố. Xác minh khả năng truy vấn đầu-cuối (end-to-end query verification) đóng kín vòng kiểm soát chất lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tổ chức có nhiều loại telemetry và mỗi backend có retention, quota cùng giới hạn kích thước khác nhau; pipeline không có cơ chế cảnh báo theo từng exporter nên một signal bị từ chối kéo dài mà không ai nhận biết."
+        resolve: "Thiết lập cảnh báo tách biệt theo từng exporter và mã lỗi trả về (413 payload too large, 429 quota exceeded, 400 schema invalid, 5xx) trên metric nội bộ của collector, đồng thời đồng bộ thông số giới hạn của từng backend vào cấu hình batch/transform processor tương ứng của exporter đó."
+        knowledge: "Mỗi backend đích có trần kích thước lô, hạn mức nạp và quy tắc hợp lệ riêng. Thiếu giám sát chi tiết ở cấp từng exporter sẽ che giấu các lỗi từ chối cục bộ theo từng loại signal hoặc từng hệ thống lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một service phát telemetry với tốc độ tăng gấp mười trong một đợt sự cố; agent và gateway vẫn sống nhưng queue backlog tăng nhanh hơn khả năng drain, khiến nhóm SRE cần xác định ngưỡng backpressure và hành động giảm tải an toàn."
+        resolve: "Xây dựng playbook giảm tải tự động hoặc bán tự động khi tỷ lệ lấp đầy queue vượt ngưỡng (ví dụ >70%): kích hoạt giảm tỷ lệ lấy mẫu traces bình thường, lọc bỏ log mức DEBUG/INFO không khẩn cấp và tăng batch size/nén ở tầng biên, đồng thời bảo toàn nguyên vẹn log lỗi, log audit và metric SLO."
+        knowledge: "Trong cơn bão sự cố (incident storm), lưu lượng log lỗi và trace tăng vọt đúng lúc hệ thống cần quan sát nhất. Thiết kế ngưỡng backpressure kết hợp cơ chế giảm tải có chọn lọc (graceful degradation) giúp pipeline không tự sập và giữ lại được tín hiệu chẩn đoán quan trọng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một hệ thống nhận telemetry burst sau khi hàng nghìn pod cùng khởi động; gateway bị dồn batch trong vài phút và backend trả 429, trong khi các monitor chỉ theo dõi tải trung bình theo giờ."
+        resolve: "Thu thập metric ở độ phân giải ngắn (10-30 giây) để theo dõi đỉnh xung tải (burst RPS, queue growth rate, 429 rate), cấu hình bộ đệm sending_queue đủ hấp thụ xung khởi động kết hợp giới hạn tốc độ xả (rate limiting) và jitter ở exporter để làm phẳng lưu lượng (traffic shaping) trước khi đẩy vào backend."
+        knowledge: "Đo tải trung bình theo giờ làm mờ hoàn toàn các xung tải đột biến (micro-bursts) kéo dài vài phút nhưng đủ để vượt hạn mức ingest mỗi giây của backend. Pipeline đóng vai trò bộ giảm xóc (shock absorber) làm mượt lưu lượng đỉnh thông qua buffering và điều tiết tốc độ gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một ứng dụng dùng sampling để giảm traces nhưng không ghi tỷ lệ hoặc lý do bỏ mẫu; khi đội sản phẩm thấy số trace ít hơn số request, họ không phân biệt được sampling có chủ đích với lỗi pipeline."
+        resolve: "Cấu hình pipeline/SDK ghi nhận thuộc tính giải thích chính sách lấy mẫu (như tỷ lệ sample_rate, lý do quyết định sampling.policy hoặc tracestate chuẩn OpenTelemetry) vào dữ liệu giữ lại, đồng thời xuất metric đếm số trace được giữ theo từng policy và số request tổng (qua spanmetrics) để giải thích minh bạch sự chênh lệch."
+        knowledge: "Tính minh bạch của sampling (sampling observability) giúp phân biệt rạch ròi giữa hành vi giảm mẫu có chủ đích để tối ưu chi phí và sự cố mất dữ liệu ngoài ý muốn. Không có dữ liệu đối chiếu tổng số request và metadata tỷ lệ mẫu, mọi sụt giảm số lượng trace đều gây nghi ngờ độ tin cậy của pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một nhóm đặt filter drop spans có thuộc tính health-check trước tail sampling; một service dùng chính luồng health-check để phát hiện lỗi phụ thuộc database, nên span mang bằng chứng sự cố bị loại trước khi sampler có thể giữ trace."
+        resolve: "Không xóa bỏ các span health-check trước bước tail sampling (hoặc chỉ lọc bỏ khi bản thân span và toàn bộ trace có trạng thái thành công/không lỗi), chuyển logic loại bỏ health-check bình thường thành một điều kiện đánh giá bên trong tail_sampling processor để vẫn giữ trọn trace nếu bất kỳ span con nào báo lỗi."
+        knowledge: "Thứ tự đặt filter processor trước tail_sampling sẽ cắt bỏ vĩnh viễn các span khỏi ngữ cảnh trace trước khi bộ lấy mẫu đánh giá toàn cục. Các bước lọc dựa trên tiêu chí đơn giản luôn phải dè chừng khả năng xóa nhầm span con chứa bằng chứng lỗi của một giao dịch đang gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một pipeline có processor transform tạo bản sao của một số record để phục vụ hai hệ thống; khi retry exporter, bản sao lại được nhân đôi và backend nhận số sự kiện lớn hơn số liệu nguồn."
+        resolve: "Thay thế thao tác nhân bản bản ghi bên trong cùng một pipeline bằng cơ chế fan-out chính thức ở tầng dịch vụ pipeline (định tuyến cùng một receiver hoặc connector ra hai pipeline/exporter độc lập có hàng đợi riêng), đồng thời gắn định danh event_id gốc bất biến trước khi phân nhánh để backend loại trừ trùng lặp nếu có retry."
+        knowledge: "Nhân bản dữ liệu thủ công trong processor tạo ra nhiều bản ghi không rõ nguồn gốc ở cùng luồng trước queue retry, làm khuếch đại số lượng bản sao mỗi khi retry toàn batch. Fan-out đúng chuẩn phải nằm ở ranh giới định tuyến ra các exporter có hàng đợi riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một doanh nghiệp có yêu cầu audit về mọi lần thay đổi sampling policy; đội SRE chỉnh tỷ lệ lấy mẫu trực tiếp trên cấu hình runtime nhưng không ghi lại thời gian, người thay đổi và phạm vi ảnh hưởng."
+        resolve: "Đưa toàn bộ cấu hình sampling policy vào hệ thống GitOps có quy trình Pull Request phê duyệt và gắn metadata phiên bản (policy_version), hoặc nếu dùng remote sampling server thì buộc mọi thao tác thay đổi phải đi qua API có xác thực và ghi log kiểm toán đầy đủ ai sửa, lúc nào, tỷ lệ cũ/mới và nhóm dịch vụ chịu tác động."
+        knowledge: "Thay đổi chính sách lấy mẫu làm thay đổi trực tiếp mức độ chi tiết dữ liệu quan sát và chi phí ingest. Việc sửa trực tiếp trên runtime thiếu dấu vết kiểm toán vừa vi phạm quy trình tuân thủ vừa khiến đội sự cố không hiểu vì sao lượng dữ liệu thay đổi đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một tổ chức triển khai pipeline ở nhiều môi trường và muốn kiểm tra dữ liệu không rời khỏi production; exporter staging vô tình nhận resource environment=prod từ client và đưa telemetry nhạy cảm sang backend thử nghiệm."
+        resolve: "Cô lập hoàn toàn mạng và thông tin xác thực giữa môi trường production và staging (gateway staging không có đường mạng hay token ghi vào backend prod và ngược lại), đồng thời cấu hình filter cứng tại gateway staging từ chối mọi bản ghi mang nhãn environment=prod và kiểm tra định kỳ quy tắc phân tách môi trường."
+        knowledge: "Ranh giới bảo mật giữa môi trường production và phi sản xuất (environment isolation) không được chỉ dựa vào một điều kiện lọc mềm trên thuộc tính có thể gán nhầm từ client. Phải kết hợp phân tách hạ tầng mạng, khóa xác thực riêng và chính sách lọc bảo vệ tại biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Một nhóm muốn áp dụng quota theo team nhưng owner tag không được xác thực và có thể bị workload tự gán; tenant gửi dữ liệu lớn tự khai thuộc team khác và làm sai báo cáo phân bổ sử dụng."
+        resolve: "Áp đặt thuộc tính owner/team tại tầng collector từ nguồn tin cậy phía hạ tầng (như nhãn Namespace/ClusterRole trong Kubernetes qua k8sattributes processor hoặc ánh xạ từ danh tính mTLS/token xác thực của nguồn gửi) ở chế độ ghi đè (upsert), không cho phép giá trị từ payload ứng dụng tự khai báo quyết định hạch toán quota."
+        knowledge: "Trong bài toán phân bổ chi phí và giới hạn hạn mức (chargeback & quota enforcement), dữ liệu gắn nhãn tự khai từ workload là đầu vào không đáng tin cậy. Nhãn sở hữu phải được xác thực hoặc ghi đè bởi lớp nền tảng có thẩm quyền trước khi tính toán mức tiêu thụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Toàn vẹn Ngữ cảnh, Thử tải Quy mô lớn và Tối ưu Hóa Chi phí Ingest"
+    cases:
+      - index: 0
+        situation: "Một nền tảng cần bảo đảm trace context không bị mất khi collector batch và route spans; processor tái tạo span record nhưng không giữ parent span ID và trace state, khiến quan hệ phân tán bị đứt dù exporter gửi thành công."
+        resolve: "Loại bỏ các processor tự tạo lại đối tượng span mới làm rơi trường ngữ cảnh; luôn chỉnh sửa trực tiếp trên cấu trúc span hiện có (in-place mutation) để bảo toàn nguyên vẹn trace_id, span_id, parent_span_id, trace_flags và trace_state, đồng thời thêm bài kiểm thử xác minh cây quan hệ cha-con (trace tree integrity) sau khi đi qua toàn bộ chuỗi processor."
+        knowledge: "Tính toàn vẹn của distributed tracing phụ thuộc vào liên kết mật thiết giữa trace_id, parent_span_id và tracestate trên mọi span. Bất kỳ bước chuyển đổi nào làm rơi hoặc ghi đè các trường định danh ngữ cảnh này sẽ cắt đứt biểu đồ thác nước (waterfall) dù tất cả span vẫn được lưu thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java có baggage chứa dữ liệu nhạy cảm và pipeline chỉ redaction ở logs; instrumentation đã sao chép các giá trị đó sang span attributes và metric attributes nên traces và metrics vẫn mang dữ liệu gốc."
+        resolve: "Ngừng việc tự động sao chép toàn bộ W3C Baggage vào span/metric attributes ở tầng SDK (chỉ whitelist những khóa an toàn không chứa PII), đồng thời áp dụng quy tắc redaction/xóa thuộc tính nhạy cảm đồng bộ trên cả ba pipeline logs, traces và metrics tại collector."
+        knowledge: "Cơ chế truyền ngữ cảnh phân tán (Baggage) lan truyền cặp key-value đi khắp các microservice và thường bị thư viện instrumentation tự động trích xuất thành thuộc tính của span hoặc metric. Do đó dữ liệu nhạy cảm đưa vào baggage có khả năng rò rỉ xuyên suốt cả ba signal nếu không kiểm soát từ nguồn và làm sạch đa kênh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức dùng collector gateway để enrich Kubernetes metadata nhưng workload có thể đổi nhãn sau khi pod chạy; pipeline dùng metadata cũ từ cache và gắn owner sai vào log, làm phân quyền truy vấn không chính xác."
+        resolve: "Giảm TTL bộ nhớ đệm hoặc dùng cơ chế watch event thời gian thực của k8sattributes processor (cập nhật ngay khi nhận sự kiện Pod MODIFIED từ API server) thay vì cache tĩnh dài hạn, đồng thời đặt lịch làm mới cache định kỳ ngắn hơn và ưu tiên dùng nhãn bất biến cấp namespace/Deployment cho phân quyền truy vấn."
+        knowledge: "Kubernetes informer/watch cache có thể giữ giá trị cũ nếu chỉ đọc một lần lúc pod khởi tạo hoặc đặt thời gian giữ bản ghi quá lâu sau cập nhật. Sử dụng dữ liệu động cho mục đích kiểm soát truy cập (RBAC) đòi hỏi đồng bộ trạng thái watch event kịp thời và ưu tiên thuộc tính ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm phát hiện collector gateway bị quá tải nhưng dashboard chỉ hiển thị CPU và RAM; họ chưa có số liệu queue capacity, refused records, retry, exporter latency và batch size để phân biệt nguyên nhân gốc."
+        resolve: "Dựng dashboard chẩn đoán chuyên sâu cho collector gồm đầy đủ 5 nhóm chỉ số: tốc độ tiếp nhận (accepted/refused ở receiver & memory_limiter), trạng thái hàng đợi (queue_size / queue_capacity), hiệu suất xuất (send_failed, retry count, exporter latency), kích thước batch trung bình và mức tiêu thụ Go heap/GC."
+        knowledge: "Quá tải ở telemetry pipeline có nhiều nguyên nhân gốc khác nhau (nghẽn nhận đầu vào, tắc nghẽn xử lý processor, hay chậm ở backend đầu ra). Chỉ quan sát CPU/RAM không phân biệt được bộ nhớ tăng do dữ liệu tích tụ trong queue vì backend chậm hay do cấu hình batch/processor kém hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống tự giám sát collector qua chính pipeline mà collector đó phục vụ; khi exporter chính bị lỗi, metric nội bộ về drop và send failure cũng không thể tới backend, khiến cần một đường quan sát độc lập."
+        resolve: "Cấu hình endpoint metrics nội bộ của collector (mặc định :8888/metrics) để một hệ thống thu thập độc lập (ví dụ cụm Prometheus meta-monitoring riêng) thực hiện scrape trực tiếp thay vì đẩy ngược vào chính pipeline đang chạy, kết hợp gửi cảnh báo ngoại biên (out-of-band) khi mất kết nối hoặc tăng lỗi xuất."
+        knowledge: "Nguyên lý thiết kế hệ thống quan sát đòi hỏi đường dẫn giám sát chính công cụ quan sát (observing the observer) phải độc lập về mặt lỗi (failure domain independence). Nếu chia sẻ chung exporter, mọi bằng chứng về sự cố đường xuất đều bị chặn lại cùng lúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công ty thiết kế telemetry pipeline cho 10.000 node nhưng thử tải chỉ trên một agent và một gateway; trong production, fan-in lớn tạo áp lực connection, queue và metadata lookup vượt xa kết quả thử nghiệm ban đầu."
+        resolve: "Thực hiện thử tải quy mô fan-in lớn (giả lập hàng nghìn kết nối đồng thời từ nhiều node agent giả lập đổ về cụm gateway), đo giới hạn file descriptor, ép tải bộ nhớ đệm tra cứu metadata Kubernetes API/CMDB và cấu hình phân tầng collector (nhiều gateway replica phía sau L4/L7 LB) trước khi vận hành chính thức."
+        knowledge: "Hiệu năng của hệ thống phân tán không tăng giảm tuyến tính khi chuyển từ mô hình 1-1 sang N-to-1 ở quy mô 10.000 node; áp lực mở hàng chục nghìn socket đồng thời, tranh chấp lock trong cache metadata và bùng nổ lưu lượng batch hội tụ chỉ xuất hiện ở bài thử tải đúng hình thái fan-in thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm thay đổi topology từ gateway đơn sang nhiều gateway theo vùng nhưng không kiểm thử phân vùng mạng; khi hai vùng mất liên lạc, dữ liệu bị route vòng hoặc gửi trùng và không có quy tắc xử lý split-brain rõ ràng."
+        resolve: "Thiết kế topology định tuyến có hướng rõ ràng (DAG - đồ thị có hướng không chu trình, ví dụ gắn cờ hoặc metadata hop đã đi qua để cấm gateway vùng này đẩy ngược sang gateway vùng khác nếu không phải lộ trình chính), kết hợp diễn tập cắt kết nối liên vùng (network partition chaos test) để xác nhận mỗi vùng vận hành độc lập không tạo vòng lặp."
+        knowledge: "Kiến trúc nhiều gateway nối lưới nếu thiếu quy tắc chống lặp (loop prevention / acyclic routing) dễ rơi vào vòng lặp định tuyến (routing loop) hoặc nhân bản dữ liệu khi mạng phân vùng. Cần quy hoạch luồng đi một chiều rõ ràng và kiểm thử kịch bản split-brain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một doanh nghiệp cần xác nhận mọi log audit đã tới kho bảo mật trước khi xóa buffer agent; pipeline chỉ dựa trên HTTP response của gateway mà không có xác nhận từ backend cuối, khiến đội tuân thủ chưa chứng minh được việc giao nhận đầu cuối."
+        resolve: "Bỏ cơ chế phản hồi thành công sớm trước khi ghi nhận thực tế ở đích; thiết kế đường audit log chuyên biệt chỉ xác nhận (ack) về bộ đệm nguồn hoặc commit offset broker sau khi exporter tới kho bảo mật nhận được phản hồi thành công từ hệ lưu trữ cuối, kèm biên nhận đối soát số lượng (reconciliation log) theo lô thời gian."
+        knowledge: "Phản hồi 200 OK từ một node trung gian (như gateway hoặc message broker) chỉ bảo đảm dữ liệu đã sang tới chặng giữa, không chứng minh dữ liệu đã lưu bền vững ở kho bảo mật cuối cùng. Giao nhận đảm bảo đầu-cuối (end-to-end acknowledgment) đòi hỏi lan truyền xác nhận từ đích thực sự hoặc đối soát sổ cái độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nền tảng có collector queue lưu dữ liệu trên đĩa nhưng không kiểm tra khả năng phục hồi sau mất điện; trong diễn tập, file queue bị hỏng và dữ liệu chưa gửi không thể khôi phục dù dung lượng đĩa còn đủ."
+        resolve: "Sử dụng hệ thống tệp nhật ký bền vững (journaling filesystem như ext4/xfs) với tùy chọn đồng bộ ghi đĩa an toàn cho file_storage, bổ sung kịch bản tắt nguồn đột ngột (SIGKILL/power-off drill) vào quy trình diễn tập định kỳ để kiểm chứng khả năng phục hồi file queue, và dùng broker như Kafka cho luồng dữ liệu có yêu cầu bền vững cao nhất."
+        knowledge: "Bộ đệm trên đĩa cục bộ (embedded persistent queue) có thể gặp tình trạng ghi dở dang (torn writes) hoặc hỏng siêu dữ liệu khi mất điện đột ngột nếu thiếu cơ chế fsync/WAL chặt chẽ. Chỉ diễn tập tắt nguồn thực tế mới kiểm chứng được độ tin cậy phục hồi của tệp hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tổ chức áp dụng schema change cho telemetry mà không hỗ trợ song song phiên bản cũ và mới; các agent chưa nâng cấp gửi record bị từ chối trong khi gateway mới đã hoạt động, tạo khoảng trống dữ liệu trong thời gian rollout."
+        resolve: "Áp dụng chiến lược nâng cấp tương thích ngược theo thứ tự: nâng cấp gateway trước để tiếp nhận và chuẩn hóa chuyển đổi cả bản ghi schema cũ lẫn schema mới về định dạng mục tiêu, sau đó mới rollout nâng cấp dần toàn bộ agent và ứng dụng, chỉ loại bỏ bộ chuyển đổi tương thích sau khi xác nhận 100% nguồn đã lên phiên bản mới."
+        knowledge: "Trong hệ thống phân tán gồm hàng nghìn agent nâng cấp không đồng thời, gateway phải tuân theo nguyên tắc mở rộng tương thích đầu vào (backward-compatible receiver/processor). Ép schema mới một chiều ở gateway khi các agent chưa nâng cấp đồng loạt tất yếu gây mất dữ liệu trong thời gian rollout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một đội phát triển muốn kiểm chứng pipeline bằng dữ liệu canary có sequence ID xuyên qua agent, gateway và backend; hiện tại chỉ đo tổng record accepted nên không thể phát hiện chính xác mất, trùng hoặc đổi thứ tự từng sự kiện."
+        resolve: "Triển khai dịch vụ phát canary sinh đều đặn các log/span mẫu mang cặp khóa (canary_run_id, sequence_id tăng đơn điệu, emitted_at), sau đó chạy tác vụ đối soát tự động truy vấn lại backend theo từng cửa sổ thời gian để tính chính xác 3 chỉ số: tỷ lệ mất (missing sequences), tỷ lệ trùng (duplicate sequences) và độ lệch thứ tự/độ trễ."
+        knowledge: "Tổng số lượng bản ghi (aggregate count) có thể cân bằng giả tạo nếu số lượng bản ghi bị trùng bù trừ đúng bằng số bản ghi bị mất. Chỉ có dòng dữ liệu kiểm thử gắn định danh tuần tự duy nhất (monotonic sequence ID) mới định lượng tách bạch được mất mát, trùng lặp và đảo thứ tự đầu-cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một công ty đặt mục tiêu pipeline chuyển 99,9% telemetry trong vòng 60 giây nhưng không có metric event age tại backend; báo cáo nội bộ chỉ dùng thời gian exporter gửi thành công và bỏ qua thời gian chờ ở các queue trung gian."
+        resolve: "Ghi nhận trường event_timestamp bất biến tại nguồn phát và tính toán metric event_age = backend_ingest_time - event_timestamp (hoặc query_available_time - event_timestamp) ngay tại cửa ngõ backend hoặc qua kiểm thử canary, dùng phân vị p99.9 của chỉ số này làm thước đo chính thức cho SLO 60 giây."
+        knowledge: "Độ trễ thực tế của hệ thống quan sát (end-to-end observability latency) là tổng thời gian từ lúc sự kiện sinh ra tại ứng dụng cho tới khi truy vấn được tại backend, bao gồm cả thời gian đợi ở SDK, agent batch, các queue retry, broker và quá trình đánh chỉ mục của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một tổ chức có nhiều collector gateway và backend ở các tài khoản cloud khác nhau; sau khi xoay credential, một nhánh exporter không xác thực được nhưng cảnh báo chỉ dựa vào trạng thái process nên sự cố kéo dài mà không ai phát hiện."
+        resolve: "Thiết lập quy tắc cảnh báo trực tiếp theo từng exporter dựa trên lỗi xác thực HTTP 401/403 hoặc metric otelcol_exporter_send_failed tăng khác 0 trong 1-2 phút liên tiếp, kết hợp quy trình kiểm thử canary sau mỗi đợt xoay vòng credential đa tài khoản để xác nhận mọi nhánh exporter đều thông tuyến."
+        knowledge: "Xoay vòng thông tin xác thực trong môi trường đa tài khoản dễ bị sót cục bộ trên một nhánh xuất mà không làm ảnh hưởng tới trạng thái tiến trình collector. Giám sát lỗi theo từng exporter kết hợp xác minh tự động sau rotation là lớp bảo vệ bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một doanh nghiệp triển khai pipeline telemetry với chính sách ưu tiên logs audit, metrics SLO và traces debug; khi backend mất kết nối, mọi signal dùng chung một queue và các batch trace khối lượng lớn lấp đầy buffer trước khi log audit được gửi."
+        resolve: "Phân tách hạ tầng pipeline theo tầng ưu tiên (Priority Isolation): cấp cho logs audit và metrics SLO một pool collector/queue bền vững dung lượng ưu tiên và băng thông xuất riêng biệt, tách hoàn toàn khỏi pipeline traces debug vốn có thể áp dụng tail sampling hoặc drop sớm khi dung lượng đệm chạm ngưỡng cảnh báo."
+        knowledge: "Khi dùng chung hàng đợi FIFO không phân biệt độ ưu tiên, dữ liệu có khối lượng lớn nhưng giá trị thấp (như debug traces) sẽ tạo ra hiệu ứng chèn lấn (starvation) đẩy dữ liệu nhỏ nhưng sống còn (như audit logs) ra khỏi bộ đệm khi nghẽn mạch. Cô lập hàng đợi theo tầng ưu tiên là giải pháp triệt để."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một nhóm SRE cần giảm chi phí ingest 30% mà vẫn giữ khả năng điều tra sự cố; pipeline hiện không có phân tích byte theo service, signal, severity và sampling reason nên không biết nên lọc dữ liệu nào an toàn."
+        resolve: "Dùng count/bytes metric hoặc connector thống kê lưu lượng trên gateway phân nhóm theo (service.name, signal, log.severity, sampling_policy) để lập bảng xếp hạng các nguồn tiêu tốn byte lớn nhất (top talkers), từ đó áp dụng giảm chi phí có mục tiêu: lọc log DEBUG/health-check lặp, tổng hợp metric high-cardinality và tăng tail sampling cho trace thành công tốc độ cao trong khi giữ 100% lỗi và độ trễ cao."
+        knowledge: "Tối ưu hóa chi phí quan sát (Observability FinOps) hiệu quả không phải là cắt giảm mù quáng mà phải dựa trên đo lường chi tiết cấu trúc byte nạp vào (telemetry profiling). Phân tích theo service, signal và mức độ nghiêm trọng giúp loại bỏ dữ liệu nhiễu giá trị thấp mà vẫn bảo toàn toàn vẹn năng lực điều tra sự cố (MTTR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

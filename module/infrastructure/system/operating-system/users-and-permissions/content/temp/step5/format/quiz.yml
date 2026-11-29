@@ -1,0 +1,667 @@
+quiz:
+  - groupID: 1
+    groupName: "User, Group, quyền POSIX và ACL trên Linux"
+    questions:
+      - index: 0
+        question: "Sau khi thêm user Linux vào group `deploy`, service đang chạy vẫn bị từ chối truy cập. Cách xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy chmod để process đang chạy tự nạp lại group membership mới."
+            explanation: "Sai. Lệnh `chmod` chỉ thay đổi permission bits của tệp/thư mục trên filesystem, không cập nhật credential (danh sách group) đang lưu trong kernel của một process đang chạy."
+          - id: B
+            answer: "Đổi umask của unit để kernel cập nhật group credentials đang dùng."
+            explanation: "Sai. `umask` chỉ che bớt các bit quyền khi process tạo tệp/thư mục mới, không làm mới danh sách supplementary groups."
+          - id: C
+            answer: "Dùng setfacl vì ACL có thể thay group credentials của process cũ."
+            explanation: "Sai. `setfacl` chỉnh ACL trên tệp/thư mục chứ không nạp thêm GID mới vào bảng credentials của tiến trình đang chạy."
+          - id: D
+            answer: "Restart service để process mới nhận supplementary group vừa thêm."
+            explanation: "Đúng. Process Linux nhận UID, GID và danh sách supplementary groups tại thời điểm đăng nhập hoặc khởi tạo qua systemd/PAM (`initgroups`/`setgroups`); thay đổi trong `/etc/group` chỉ có hiệu lực khi tiến trình service được khởi động lại."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong quyền POSIX, bit nào trên thư mục cho phép process traverse thư mục khi phân giải đường dẫn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền read (`r`) cho phép traverse dù thư mục không có execute."
+            explanation: "Sai. Quyền `r` trên thư mục chỉ cho phép liệt kê tên các tệp bên trong (`ls`), nếu thiếu `x` thì không thể `cd` vào hay truy cập inode của tệp con dù biết trước tên."
+          - id: B
+            answer: "Quyền write (`w`) cho phép traverse nếu process sở hữu thư mục."
+            explanation: "Sai. Quyền `w` trên thư mục kiểm soát việc tạo, xóa hoặc đổi tên entry trong thư mục (nhưng vẫn cần đi kèm `x` để traverse), không tự cấp quyền đi qua thư mục."
+          - id: C
+            answer: "Quyền execute (`x`) cho phép traverse thư mục trong path lookup."
+            explanation: "Đúng. Bit `x` (search/traverse bit) trên thư mục cho phép nhân hệ điều hành đi xuyên qua thư mục đó khi phân giải đường dẫn (path lookup) và truy cập metadata/tệp con bên trong."
+          - id: D
+            answer: "Sticky bit cấp quyền traverse cho mọi thành viên của group thư mục."
+            explanation: "Sai. Sticky bit (`+t`) kiểm soát quyền xóa/đổi tên tệp bên trong thư mục dùng chung, không thay thế bit `x` cho phép traverse."
+        correctAnswerId: C
+      - index: 2
+        question: "File được tạo bằng mode 0666 nhưng kết quả là 0640. Cơ chế nào giải thích việc loại bỏ các bit quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Setgid trên thư mục cha tự đặt mode file thành 0640 khi tạo."
+            explanation: "Sai. Setgid trên thư mục chỉ làm tệp mới kế thừa GID (group owner) từ thư mục cha, không che bớt các bit quyền như `0666` thành `0640`."
+          - id: B
+            answer: "Umask xóa các bit khỏi mode mà ứng dụng yêu cầu khi tạo file."
+            explanation: "Đúng. Khi ứng dụng tạo file với mode `0666`, kernel áp dụng phép toán `mode & ~umask`; với `umask 0026` (hoặc `0027` cho file), các bit `w` của group và `rw` của others bị xóa đi còn `0640`."
+          - id: C
+            answer: "ACL mask luôn thay umask và đặt quyền đọc ghi cho group owner."
+            explanation: "Sai. Nếu thư mục cha có default ACL thì default ACL mới tác động tới quyền kế thừa và ACL mask; còn ở POSIX cơ bản không có default ACL, `umask` mới trực tiếp che các bit khi tạo file."
+          - id: D
+            answer: "Sticky bit loại bỏ quyền của others trên mọi file mới được tạo."
+            explanation: "Sai. Sticky bit không tự động xóa quyền của others trên các tệp mới tạo."
+        correctAnswerId: B
+      - index: 3
+        question: "Thư mục dự án cần cấp quyền mặc định cho group support trên file tạo mới. Nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt default ACL trên thư mục dự án để file mới kế thừa quyền."
+            explanation: "Đúng. Dùng `setfacl -d -m g:support:rwx /dir` thiết lập Default ACL trên thư mục giúp mọi tệp và thư mục con tạo mới bên trong tự động kế thừa entry quyền cho group `support`."
+          - id: B
+            answer: "Đặt access ACL trên thư mục để file mới tự nhận cùng ACL."
+            explanation: "Sai. Access ACL (`setfacl -m`) chỉ áp dụng lên bản thân thư mục đó chứ không tự động sao chép sang các tệp mới được tạo bên trong."
+          - id: C
+            answer: "Đặt sticky bit để file mới được sở hữu bởi group support."
+            explanation: "Sai. Sticky bit không gán quyền sở hữu group cho tệp mới (gán group sở hữu là vai trò của setgid, và cấp quyền mặc định cho group phụ cần default ACL)."
+          - id: D
+            answer: "Đặt umask của root để thay đổi quyền tạo file của mọi user."
+            explanation: "Sai. `umask` của tiến trình root chỉ ảnh hưởng các tệp do chính tiến trình đó (hoặc tiến trình kế thừa từ nó) tạo ra, và không thể chỉ định quyền riêng cho một named group như `support`."
+        correctAnswerId: A
+      - index: 4
+        question: "`getfacl` cho thấy named group có `rwx`, nhưng quyền hiệu lực chỉ là `r-x`. Thành phần nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Default ACL ghi đè quyền truy cập hiện tại của mọi file con."
+            explanation: "Sai. Default ACL chỉ có tác dụng làm mẫu khởi tạo lúc tạo tệp/thư mục mới, không giới hạn trực tiếp quyền hiệu lực của một tệp đã tồn tại."
+          - id: B
+            answer: "Sticky bit loại bỏ quyền ghi của named group trên file hiện tại."
+            explanation: "Sai. Sticky bit không thu hẹp quyền ghi của named group từ `rwx` xuống `r-x`."
+          - id: C
+            answer: "Owner UID thay đổi quyền hiệu lực của tất cả group ACL entries."
+            explanation: "Sai. Quyền của owner UID tách biệt với các entry của named user, owning group và named group trong POSIX ACL."
+          - id: D
+            answer: "ACL mask giới hạn quyền hiệu lực của named user và group entries."
+            explanation: "Đúng. Trong POSIX ACL, entry `mask::r-x` đóng vai trò bộ lọc trần (upper bound) lên tất cả named user, owning group và named group entries; dù entry ghi `rwx`, `getfacl` vẫn báo `#effective:r-x`."
+        correctAnswerId: D
+      - index: 5
+        question: "Nhiều user tạo file trong thư mục chia sẻ và cần file mới thuộc group dự án. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt setuid bit trên thư mục để owner của thư mục được kế thừa."
+            explanation: "Sai. Trên Linux, bit setuid đặt trên thư mục thông thường bị kernel bỏ qua (không tự động chuyển quyền sở hữu UID của tệp con sang owner thư mục)."
+          - id: B
+            answer: "Đặt sticky bit để file mới luôn thuộc group của người tạo file."
+            explanation: "Sai. Mặc định không cần sticky bit thì tệp mới đã thuộc primary group của người tạo; sticky bit chỉ bảo vệ việc xóa tệp của người khác."
+          - id: C
+            answer: "Đặt setgid bit trên thư mục chia sẻ để file mới kế thừa group."
+            explanation: "Đúng. Bật setgid trên thư mục (`chmod g+s /shared_dir`, mode `2775`) khiến mọi tệp mới tạo bên trong nhận group sở hữu của thư mục cha thay vì primary group của user tạo, và thư mục con cũng kế thừa bit setgid."
+          - id: D
+            answer: "Đặt noexec trên mount để file mới nhận group của thư mục cha."
+            explanation: "Sai. Tùy chọn mount `noexec` chỉ ngăn thực thi trực tiếp binary trên filesystem đó, không ảnh hưởng tới việc gán GID của tệp mới."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong thư mục có sticky bit, user A không thể xóa file do user B tạo dù có quyền ghi thư mục. Vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sticky bit chỉ cho phép owner thư mục đọc file do thành viên tạo."
+            explanation: "Sai. Sticky bit không cản trở quyền đọc tệp của người dùng khác nếu quyền trên bản thân tệp cho phép."
+          - id: B
+            answer: "Sticky bit giới hạn xóa entry cho owner file, owner thư mục hoặc root."
+            explanation: "Đúng. Trên thư mục có sticky bit (mode `1xxx`, ví dụ `/tmp` `1777`), dù user có quyền `w` trên thư mục, kernel chỉ cho phép xóa hoặc đổi tên một tệp nếu user là chủ sở hữu tệp đó, chủ sở hữu thư mục hoặc `root`."
+          - id: C
+            answer: "Sticky bit loại bỏ quyền write của group sau khi file được tạo."
+            explanation: "Sai. Sticky bit giữ nguyên các bit quyền `rwx` trên tệp và thư mục, chỉ áp đặt thêm điều kiện kiểm tra quyền sở hữu khi unlink/rename."
+          - id: D
+            answer: "Sticky bit yêu cầu mọi file con phải có cùng UID với thư mục."
+            explanation: "Sai. Người dùng bất kỳ có quyền ghi vào thư mục (như `/tmp`) vẫn tạo được tệp mang UID của chính mình."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Sudo, Linux Capabilities, Mount và MAC"
+    questions:
+      - index: 0
+        question: "Quản trị viên cần sửa `/etc/sudoers` và kiểm tra cú pháp trước khi lưu. Công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chmod 777 rồi sửa bằng editor thường và kiểm tra sau khi lưu."
+            explanation: "Sai. Mở `0777` trên `/etc/sudoers` là lỗ hổng bảo mật nghiêm trọng (và `sudo` sẽ từ chối chạy vì file cấu hình bị world-writable), còn kiểm tra sau khi lưu có thể làm hỏng `sudo` ngay lập tức."
+          - id: B
+            answer: "Dùng `visudo` để sửa sudoers và kiểm tra cú pháp trước khi lưu."
+            explanation: "Đúng. `visudo` khóa file `/etc/sudoers` tránh sửa đồng thời, mở trình soạn thảo an toàn và chạy bộ kiểm tra cú pháp trước khi ghi đè thật, ngăn tình trạng lỗi cú pháp khiến hệ thống mất quyền `sudo`."
+          - id: C
+            answer: "Dùng shell redirect để sudo tự khôi phục nếu cú pháp không hợp lệ."
+            explanation: "Sai. Ghi đè trực tiếp bằng shell redirect không kiểm tra cú pháp và `sudo` không có cơ chế tự rollback file `/etc/sudoers` đã hỏng."
+          - id: D
+            answer: "Đổi owner sang user thường để editor tự kiểm tra quyền sudoers."
+            explanation: "Sai. `/etc/sudoers` bắt buộc phải thuộc về `root` và có mode chặt (thường `0440`); đổi owner sang user thường khiến `sudo` báo lỗi và từ chối hoạt động."
+        correctAnswerId: B
+      - index: 1
+        question: "Sudoers cho phép chạy script root để restart service. Điều kiện nào giúp tránh biến script thành đường nâng quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Script và thư mục cha do root sở hữu, user thường không thể sửa."
+            explanation: "Đúng. Nếu user thường có quyền ghi lên file script hoặc thư mục cha chứa nó (hoặc thay đổi file qua symlink/PATH), họ có thể chèn lệnh tùy ý để thực thi dưới quyền root qua `sudo`; do đó cả script và chuỗi thư mục cha phải chỉ `root` ghi được, kèm đường dẫn tuyệt đối."
+          - id: B
+            answer: "Đặt script trong thư mục user ghi được để cập nhật nhanh sau deploy."
+            explanation: "Sai. Đặt script chạy bằng `sudo` trong thư mục user ghi được cho phép user tự sửa hoặc tráo file script để chạy shell với quyền `root` (privilege escalation)."
+          - id: C
+            answer: "Cho script nhận tham số shell tùy ý rồi chuyển nguyên vẹn cho root."
+            explanation: "Sai. Truyền thẳng tham số từ user vào shell/lệnh root mà không kiểm soát chặt tạo lỗ hổng command injection để leo thang đặc quyền."
+          - id: D
+            answer: "Cho phép chạy shell tương tác để script tự chọn lệnh cần thiết."
+            explanation: "Sai. Cấp quyền mở shell tương tác dưới quyền root cho phép user chạy bất kỳ lệnh quản trị nào thay vì chỉ restart một service."
+        correctAnswerId: A
+      - index: 2
+        question: "Daemon Linux chỉ cần bind cổng TCP 443. Cách cấp quyền nào hẹp hơn chạy toàn bộ daemon bằng root?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp toàn bộ Linux capabilities và giữ UID root trong suốt vòng đời."
+            explanation: "Sai. Giữ toàn bộ capabilities và UID 0 tương đương trao toàn quyền quản trị kernel cho daemon."
+          - id: B
+            answer: "Bật setuid root cho mọi binary mà daemon có thể gọi tới."
+            explanation: "Sai. Bật setuid root hàng loạt làm phình rộng bề mặt tấn công leo thang đặc quyền."
+          - id: C
+            answer: "Thêm service account vào group root để cho phép bind cổng thấp."
+            explanation: "Sai. Trên Linux, kiểm tra quyền bind cổng dưới 1024 dựa vào capability `CAP_NET_BIND_SERVICE` (hoặc `net.ipv4.ip_unprivileged_port_start`), không dựa vào thành viên group `root`."
+          - id: D
+            answer: "Cấp capability `CAP_NET_BIND_SERVICE` cho executable hoặc service."
+            explanation: "Đúng. Linux chia đặc quyền root thành các capabilities nhỏ; cấp riêng `CAP_NET_BIND_SERVICE` (qua `AmbientCapabilities=CAP_NET_BIND_SERVICE` trong systemd hoặc `setcap`) cho phép process non-root bind cổng `< 1024` như 443 mà không có đặc quyền root khác."
+        correctAnswerId: D
+      - index: 3
+        question: "Binary setuid chạy trên filesystem mount với tùy chọn `nosuid`. Hành vi nào được mong đợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kernel bỏ qua quyền execute nhưng vẫn đổi effective UID khi chạy."
+            explanation: "Sai. `nosuid` không chặn quyền thực thi (việc chặn thực thi là của `noexec`); ngược lại, binary vẫn chạy được nếu có `x` nhưng không được nâng effective UID."
+          - id: B
+            answer: "Kernel bỏ qua setuid và setgid của file trên mount đó."
+            explanation: "Đúng. Tùy chọn mount `nosuid` khiến nhân Linux phớt lờ các bit `setuid`/`setgid` (và file capabilities) khi `execve` các tệp nằm trên phân vùng đó, giữ nguyên UID/GID của tiến trình gọi."
+          - id: C
+            answer: "Kernel tự cấp capability đầy đủ cho binary để thay thế setuid."
+            explanation: "Sai. `nosuid` dùng để giảm rủi ro leo thang đặc quyền trên mount không tin cậy (như USB, `/tmp`, `/home`), không bao giờ tự cấp thêm capability."
+          - id: D
+            answer: "Kernel chuyển file sang filesystem khác trước khi thực thi binary."
+            explanation: "Sai. Kernel thực thi trực tiếp file trên mount hiện tại mà bỏ qua bit setuid/setgid chứ không di chuyển file sang phân vùng khác."
+        correctAnswerId: B
+      - index: 4
+        question: "POSIX mode bits cho phép đọc file nhưng SELinux vẫn ghi AVC denial. Hướng điều tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra SELinux context và policy của process cùng file đích."
+            explanation: "Đúng. Linux kiểm tra cả DAC (POSIX/ACL) lẫn MAC (SELinux/AppArmor). Khi gặp AVC (Access Vector Cache) denial, cần kiểm tra `ls -Z` trên file, `ps -eZ` trên process và log `/var/log/audit/audit.log` (`ausearch`/`audit2why`) để sửa file context (`restorecon`/`semanage fcontext`) hoặc policy/boolean."
+          - id: B
+            answer: "Chỉ tăng mode file lên 0777 để bỏ qua policy SELinux hiện tại."
+            explanation: "Sai. MAC (SELinux) được kiểm tra độc lập sau DAC; ngay cả mode `0777` hay quyền `root` vẫn bị SELinux từ chối nếu security context không được policy cho phép."
+          - id: C
+            answer: "Tắt auditd vì AVC denial thường do audit daemon chặn truy cập."
+            explanation: "Sai. `auditd` chỉ làm nhiệm vụ ghi nhận log sự kiện từ nhân Linux, chính nhân SELinux mới là bên chặn truy cập."
+          - id: D
+            answer: "Đổi UID service thành root vì SELinux chỉ áp dụng cho user thường."
+            explanation: "Sai. SELinux áp dụng kiểm soát bắt buộc (Mandatory Access Control) lên mọi tiến trình dựa trên domain/type context, kể cả tiến trình chạy với UID 0 (`root`)."
+        correctAnswerId: A
+      - index: 5
+        question: "Service Linux bị AppArmor chặn đọc thư mục mới dù POSIX permissions đã cho phép. Cần cập nhật gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ACL mask cần thêm execute cho mọi user trên filesystem đang dùng."
+            explanation: "Sai. Vì POSIX permissions/ACL đã cho phép mà vẫn bị chặn bởi AppArmor (MAC theo đường dẫn), chỉnh ACL mask không vượt qua được kiểm tra của AppArmor."
+          - id: B
+            answer: "Cập nhật profile AppArmor cho đường dẫn mới."
+            explanation: "Đúng. AppArmor kiểm soát truy cập dựa trên đường dẫn tệp khai báo trong profile của ứng dụng (`/etc/apparmor.d/...`); khi thêm thư mục mới cho service, phải bổ sung quy tắc cho phép đọc đường dẫn mới vào profile (hoặc tunable/override) rồi nạp lại profile."
+          - id: C
+            answer: "Sudoers cần cấp quyền đọc thư mục cho process đang chạy service."
+            explanation: "Sai. `/etc/sudoers` chỉ điều khiển việc người dùng nâng quyền chạy lệnh qua `sudo`, không quản lý quyền đọc tệp của daemon đang chạy."
+          - id: D
+            answer: "Umask cần đổi vì AppArmor kiểm tra mode khi file được tạo mới."
+            explanation: "Sai. AppArmor từ chối theo đường dẫn và thao tác (`r`/`w`/`ix`...) trong profile chứ không liên quan tới giá trị `umask`."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Tài khoản Windows, SID, NTFS ACL, SMB và UAC"
+    questions:
+      - index: 0
+        question: "Tài khoản Windows đổi display name nhưng vẫn là cùng security principal. Định danh nào giữ nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên đăng nhập mới thay SID trong mọi access token đang tồn tại."
+            explanation: "Sai. Các access token và NTFS ACL bên trong Windows tham chiếu theo SID nhị phân, không lưu trực tiếp tên đăng nhập hay display name."
+          - id: B
+            answer: "Tên thư mục profile được dùng làm định danh trong DACL của file."
+            explanation: "Sai. Thư mục profile (`C:\\Users\\...`) không phải định danh bảo mật và không được ghi vào ACE trong DACL."
+          - id: C
+            answer: "Password hash trở thành định danh duy nhất cho principal Windows."
+            explanation: "Sai. Password hash thay đổi mỗi lần đổi mật khẩu và dùng để xác thực, không phải định danh security principal."
+          - id: D
+            answer: "SID giữ định danh principal dù display name đổi."
+            explanation: "Đúng. Windows gắn cho mỗi user, group và computer một Security Identifier (SID) bất biến; khi đổi tên hiển thị hoặc sAMAccountName, SID vẫn giữ nguyên nên toàn bộ quyền trên NTFS ACL và group vẫn bảo toàn."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong security descriptor của file NTFS, DACL và SACL có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DACL kiểm soát truy cập; SACL chọn sự kiện trên object cần audit."
+            explanation: "Đúng. Discretionary Access Control List (DACL) chứa các ACE cho phép/từ chối quyền truy cập của từng SID, còn System Access Control List (SACL) định nghĩa các thao tác thành công/thất bại cần ghi nhận vào Security Event Log."
+          - id: B
+            answer: "DACL lưu sự kiện audit; SACL quyết định quyền đọc và ghi file."
+            explanation: "Sai. Bị đảo ngược vai trò: DACL mới quyết định cấp/chặn quyền đọc ghi, còn SACL cấu hình quy tắc audit."
+          - id: C
+            answer: "DACL xác định owner; SACL lưu SID của các group đăng nhập."
+            explanation: "Sai. Owner SID nằm ở trường riêng trong Security Descriptor, còn danh sách group SID khi đăng nhập nằm trong Access Token của process."
+          - id: D
+            answer: "DACL cấp quyền share SMB; SACL đồng bộ quyền với Linux ACL."
+            explanation: "Sai. Cả DACL và SACL đều là thành phần của Windows Security Descriptor trên NTFS, không phải công cụ đồng bộ sang Linux ACL."
+        correctAnswerId: A
+      - index: 2
+        question: "DACL theo thứ tự canonical có explicit Deny Write đứng trước ACE Allow áp dụng. Kết quả access check là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu ghi được phép vì Allow từ group luôn được ưu tiên hơn."
+            explanation: "Sai. Windows xử lý tuần tự các ACE từ trên xuống dưới theo thứ tự canonical (explicit Deny đặt trước explicit Allow) và dừng ngay khi có kết luận từ chối."
+          - id: B
+            answer: "Yêu cầu ghi được phép nếu user là owner của file NTFS đó."
+            explanation: "Sai. Quyền owner chỉ mặc định cho phép đọc và thay đổi quyền (`READ_CONTROL`, `WRITE_DAC`) chứ không tự vượt qua một explicit Deny Write ACE."
+          - id: C
+            answer: "Yêu cầu ghi bị từ chối vì explicit Deny ACE áp dụng trước Allow."
+            explanation: "Đúng. Theo thứ tự đánh giá canonical của Windows Security Reference Monitor, các explicit Deny ACE nằm đầu DACL; khi quyền `Write` bị chặn bởi Deny ACE khớp với SID trong token, hàm access check lập tức trả về `Access Denied`."
+          - id: D
+            answer: "Windows bỏ qua Deny ACE khi user thuộc nhiều group khác nhau."
+            explanation: "Sai. Chỉ cần một SID bất kỳ trong Access Token (user hoặc bất kỳ group nào mà user là thành viên) khớp với Deny ACE thì quyền bị từ chối."
+        correctAnswerId: C
+      - index: 3
+        question: "File con NTFS không nhận quyền mới từ thư mục cha dù group đã được thêm vào ACL cha. Điều gì có thể giải thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SID thư mục cha tự động ghi đè mọi ACE được đặt trên file con."
+            explanation: "Sai. Thư mục cha chỉ truyền các inheritable ACE xuống khi bật kế thừa, không tự động xóa hoặc ghi đè các explicit ACE nếu file con đã chặn kế thừa."
+          - id: B
+            answer: "File con đã tắt inheritance nên không nhận ACE mới từ thư mục cha."
+            explanation: "Đúng. Nếu file con có cờ `SE_DACL_PROTECTED` (Disable inheritance trên tab Advanced Security), các thay đổi ACE kế thừa trên thư mục cha sẽ không được lan truyền xuống file con trừ khi bật lại hoặc ép thay thế."
+          - id: C
+            answer: "UAC ngăn quyền kế thừa từ thư mục xuống file trong user profile."
+            explanation: "Sai. UAC tách lọc token lúc đăng nhập/chạy tiến trình chứ không chặn cơ chế kế thừa ACL của hệ thống tệp NTFS."
+          - id: D
+            answer: "Share permission thay thế inheritance NTFS trên cùng một volume."
+            explanation: "Sai. Share permission chỉ kiểm tra ở lớp mạng SMB chứ không can thiệp hay tắt cơ chế inheritance trên đĩa NTFS."
+        correctAnswerId: B
+      - index: 4
+        question: "User truy cập file qua SMB. Share permission cho phép Read nhưng NTFS ACL cho phép Modify. Quyền hiệu lực qua share là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Modify, vì NTFS ACL luôn ghi đè share permission khi truy cập mạng."
+            explanation: "Sai. Khi truy cập qua mạng SMB, cả lớp Share và lớp NTFS đều được kiểm tra độc lập; NTFS `Modify` không thể nới rộng vượt quá trần `Read` của Share."
+          - id: B
+            answer: "Full Control, vì quyền share và NTFS được cộng lại với nhau."
+            explanation: "Sai. Hai lớp quyền giao nhau theo phép giao (intersection - lấy mức chặt hơn), không cộng gộp lại."
+          - id: C
+            answer: "Access Denied, vì share và NTFS ACL phải giống hệt nhau."
+            explanation: "Sai. Hai lớp không cần giống hệt nhau; người dùng vẫn đọc được file bình thường theo phần giao chung là `Read`."
+          - id: D
+            answer: "Read có hiệu lực vì SMB áp dụng mức hạn chế hơn giữa hai lớp quyền."
+            explanation: "Đúng. Quyền hiệu lực khi truy cập qua SMB là phần giao hạn chế nhất (most restrictive) giữa Share permission (`Read`) và NTFS permission (`Modify`), do đó user chỉ có quyền `Read`."
+        correctAnswerId: D
+      - index: 5
+        question: "Administrator đăng nhập Windows nhưng ứng dụng vẫn bị từ chối ghi thư mục hệ thống. Cơ chế nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "UAC có thể giữ process bằng filtered token nếu chưa được elevate."
+            explanation: "Đúng. Khi bật User Account Control (UAC), tài khoản thuộc nhóm Administrators nhận hai token: ứng dụng chạy mặc định dưới filtered token (bỏ SID nhóm Administrators và các đặc quyền quản trị, chạy ở Medium integrity) cho tới khi người dùng chọn Run as administrator để lấy elevated token."
+          - id: B
+            answer: "SID administrator bị thay đổi mỗi lần mở một ứng dụng Windows."
+            explanation: "Sai. SID của tài khoản và nhóm Administrators là cố định; thay đổi nằm ở trạng thái bật/tắt (Use-for-deny-only) của SID trong filtered token."
+          - id: C
+            answer: "SACL tự động chặn thao tác ghi của mọi process chưa audit."
+            explanation: "Sai. SACL chỉ phục vụ ghi nhận audit event vào Security log, không có chức năng cho phép hay từ chối truy cập."
+          - id: D
+            answer: "NTFS bỏ qua DACL khi user thuộc nhóm Administrators cục bộ."
+            explanation: "Sai. NTFS vẫn kiểm tra DACL bình thường đối với mọi user kể cả Administrators (và chính vì filtered token đã vô hiệu hóa quyền Administrators nên ghi thư mục hệ thống bị chặn)."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Windows Service, Active Directory và Audit"
+    questions:
+      - index: 0
+        question: "Windows Service không khởi động dưới tài khoản domain dù tài khoản đọc được file cấu hình. Quyền nào có thể còn thiếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Log on as a service, một user right riêng cho service logon."
+            explanation: "Đúng. Để Service Control Manager (SCM) khởi chạy tiến trình dưới một tài khoản cụ thể, tài khoản đó bắt buộc phải được cấp quyền `SeServiceLogonRight` (Log on as a service) trong Local Security Policy hoặc Group Policy."
+          - id: B
+            answer: "Modify trên thư mục Windows để Service Control Manager tạo process."
+            explanation: "Sai. SCM tự tạo tiến trình bằng quyền hệ thống; tài khoản service không cần quyền `Modify` lên `C:\\Windows` để được khởi động."
+          - id: C
+            answer: "Owner trên registry hive vì mọi service cần sở hữu registry key."
+            explanation: "Sai. Service chạy bằng tài khoản riêng không cần làm chủ sở hữu registry hive (chỉ cần quyền đọc cấu hình liên quan nếu ứng dụng yêu cầu)."
+          - id: D
+            answer: "Interactive logon để service có thể tạo desktop session riêng."
+            explanation: "Sai. Windows Service chạy nền ở Session 0 không cần quyền đăng nhập tương tác (Allow log on locally) mà cần Log on as a service."
+        correctAnswerId: A
+      - index: 1
+        question: "Windows service cần truy cập tài nguyên domain và tránh quản lý mật khẩu thủ công. Danh tính nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "LocalSystem vì tài khoản này luôn có quyền của mọi domain user."
+            explanation: "Sai. `LocalSystem` là tài khoản cục bộ đặc quyền quá rộng trên máy host và khi ra mạng chỉ đại diện bằng tài khoản máy tính (`MACHINE$`), không có danh tính riêng biệt theo dịch vụ."
+          - id: B
+            answer: "Guest account vì SMB tự cấp quyền theo tên máy chạy service."
+            explanation: "Sai. Tài khoản `Guest` bị vô hiệu hóa mặc định vì lý do bảo mật và không được dùng làm danh tính xác thực dịch vụ domain."
+          - id: C
+            answer: "gMSA để domain tự quản lý mật khẩu service account."
+            explanation: "Đúng. Group Managed Service Account (`gMSA`) là tài khoản dịch vụ trong Active Directory có mật khẩu phức tạp được Domain Controller tự động luân chuyển (rotation), máy chủ ủy quyền lấy trực tiếp mà không cần quản trị viên gõ hay gia hạn thủ công."
+          - id: D
+            answer: "Local Administrator dùng chung để không phải gia hạn credential."
+            explanation: "Sai. Tài khoản cục bộ không có danh tính xác thực chuẩn trong domain AD và dùng chung Administrator vi phạm nghiêm trọng nguyên tắc tối thiểu."
+        correctAnswerId: C
+      - index: 2
+        question: "SACL đã cấu hình audit thao tác xóa file nhưng Security log không có sự kiện mong muốn. Cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra audit policy File System trong Object Access đã bật chưa."
+            explanation: "Đúng. Cấu hình SACL trên tệp mới chỉ định cần audit đối tượng nào; Windows chỉ thật sự sinh sự kiện (như Event ID 4660/4663) vào Security log khi chính sách kiểm toán hệ thống (`Audit File System` trong `Advanced Audit Policy Configuration > Object Access`) được bật."
+          - id: B
+            answer: "DACL có cấp quyền Delete cho user thực hiện thao tác hay chưa."
+            explanation: "Sai. Dù user không có quyền Delete (thao tác thất bại), nếu bật Audit Failure trong SACL và bật Audit File System thì vẫn phải ghi sự kiện thất bại."
+          - id: C
+            answer: "Owner của file có trùng tài khoản đang đăng nhập Windows không."
+            explanation: "Sai. Cơ chế audit dựa vào SACL và Audit Policy áp dụng cho các principal được chỉ định trong SACL, không yêu cầu người thao tác trùng với owner của file."
+          - id: D
+            answer: "Share permission có cho phép truy cập file từ mạng hay chưa."
+            explanation: "Sai. Audit trên đối tượng NTFS ghi nhận cả thao tác cục bộ lẫn qua mạng nếu Object Access File System audit policy được bật."
+        correctAnswerId: A
+      - index: 3
+        question: "User vừa được thêm vào group AD có quyền truy cập share nhưng phiên Windows hiện tại vẫn Access Denied. Cách xử lý nào thường cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Refresh Explorer để token Windows cập nhật theo mỗi lần mở folder."
+            explanation: "Sai. Làm mới cửa sổ File Explorer không gọi lại Domain Controller để cấp mới Kerberos TGT hay dựng lại Access Token của phiên đăng nhập."
+          - id: B
+            answer: "Xóa SMB credential cache để group SID được thêm vào token cũ."
+            explanation: "Sai. Access Token gắn với phiên logon (Logon Session) hiện tại là bất biến về danh sách group SID; phải tạo phiên logon/ticket mới."
+          - id: C
+            answer: "Đổi tên user để Windows tạo lại membership của các group."
+            explanation: "Sai. Đổi tên user không cập nhật danh sách group SID trong Access Token hiện hành (và SID người dùng vẫn giữ nguyên)."
+          - id: D
+            answer: "Đăng nhập lại để token nhận group SID mới từ Active Directory."
+            explanation: "Đúng. Danh sách group SID (và PAC trong Kerberos ticket) được nạp vào Access Token tại thời điểm xác thực đăng nhập; người dùng cần logoff/logon lại (hoặc chạy `klist purge` kết hợp phiên mới cho truy cập mạng) để nhận quyền của group AD mới."
+        correctAnswerId: D
+      - index: 4
+        question: "Windows service chạy dưới LocalSystem cần truy cập share trong domain trên máy domain-joined. Danh tính mạng nào thường được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SID của Interactive User đang mở cửa sổ Services trên máy đó."
+            explanation: "Sai. Windows Service chạy độc lập trong Session 0 và không mượn danh tính của người dùng đang mở giao diện Services."
+          - id: B
+            answer: "Guest account cục bộ được Windows bật cho mọi SMB share mặc định."
+            explanation: "Sai. Guest account bị tắt mặc định và máy domain-joined dùng xác thực Kerberos/NTLM với danh tính máy."
+          - id: C
+            answer: "LocalSystem dùng computer account của máy khi truy cập mạng domain."
+            explanation: "Đúng. Tài khoản `NT AUTHORITY\\SYSTEM` (LocalSystem) và `NetworkService` không có định danh riêng trong AD, nên khi truy cập tài nguyên mạng trên domain (như SMB share), chúng xác thực bằng tài khoản máy tính của host đó (`DOMAIN\\COMPUTERNAME$`)."
+          - id: D
+            answer: "SID ngẫu nhiên do Service Control Manager tạo cho mỗi kết nối."
+            explanation: "Sai. SCM không tự sinh SID ngẫu nhiên; mọi xác thực domain phải dùng principal tồn tại trong Active Directory như computer account `COMPUTERNAME$`."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Chẩn đoán lỗi truy cập, Audit và Systemd Service"
+    questions:
+      - index: 0
+        question: "Process Linux biết PID process khác nhưng `kill()` trả EPERM. Điều kiện nào có thể giải thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kernel kiểm tra UID phù hợp hoặc `CAP_KILL` trước khi gửi signal."
+            explanation: "Đúng. Để `kill()` thành công, real hoặc effective UID của process gửi phải khớp với real hoặc saved set-user-ID của process nhận (trừ một số ngoại lệ như `SIGCONT` cùng session), hoặc process gửi phải có capability `CAP_KILL` (`root`); nếu không kernel trả về `EPERM`."
+          - id: B
+            answer: "Process đích không có execute trên thư mục chứa binary đang chạy."
+            explanation: "Sai. Quyền trên thư mục chứa binary chỉ được kiểm tra lúc khởi chạy `execve`, không ảnh hưởng tới quyền nhận signal sau đó."
+          - id: C
+            answer: "Process gửi thiếu read trên `/proc` nên kernel cấm mọi signal."
+            explanation: "Sai. `/proc` chỉ là giao diện pseudo-filesystem quan sát thông tin tiến trình; việc kiểm tra quyền gửi signal diễn ra trực tiếp dựa trên UID/capabilities giữa hai task."
+          - id: D
+            answer: "Process đích đang sleeping nên không thể nhận signal từ kernel."
+            explanation: "Sai. Process ở trạng thái interruptible sleep (`S`) hoàn toàn nhận được signal (kernel đánh thức nó để xử lý signal), chứ không làm `kill()` trả về `EPERM`."
+        correctAnswerId: A
+      - index: 1
+        question: "Service báo Permission denied khi mở `/srv/app/config.yml`. Lệnh nào xác định thư mục cha nào chặn traverse?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `df -h` để xác định owner của từng thư mục cha trên disk."
+            explanation: "Sai. `df -h` chỉ báo cáo dung lượng đã dùng và còn trống của các phân vùng mount, không kiểm tra quyền hay owner từng thư mục trên đường dẫn."
+          - id: B
+            answer: "Dùng `ps aux` để in ACL của file và mọi thư mục cha."
+            explanation: "Sai. `ps aux` liệt kê các tiến trình đang chạy và người dùng sở hữu tiến trình, không hiển thị quyền/ACL của cây thư mục."
+          - id: C
+            answer: "Dùng `netstat` để kiểm tra quyền truy cập trên filesystem path."
+            explanation: "Sai. `netstat` dùng liệt kê kết nối mạng, cổng đang lắng nghe và bảng định tuyến, không liên quan tới filesystem."
+          - id: D
+            answer: "Dùng `namei -l` để xem quyền trên từng thành phần đường dẫn."
+            explanation: "Đúng. Lệnh `namei -l /srv/app/config.yml` phân giải từng cấp (`/`, `/srv`, `/srv/app`, `config.yml`, kể cả symlink) kèm mode bits, owner và group, giúp thấy ngay thư mục cha nào thiếu quyền `x` (traverse)."
+        correctAnswerId: D
+      - index: 2
+        question: "`strace` cho thấy `openat()` trả `EACCES` khi ứng dụng mở file. Điều này chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "File chắc chắn không tồn tại và kernel đã trả về sai loại lỗi."
+            explanation: "Sai. Nếu tệp không tồn tại (và không bị chặn ở thư mục cha), kernel trả về `ENOENT`, không phải `EACCES`."
+          - id: B
+            answer: "Kernel trả EACCES do kiểm tra quyền thất bại."
+            explanation: "Đúng. Mã lỗi `EACCES` (Permission denied) từ lời gọi hệ thống `openat()` xác nhận chính xác thao tác mở tệp bị nhân từ chối ở tầng kiểm tra quyền (POSIX mode, ACL, MAC hoặc cờ read-only), tách biệt với lỗi thiếu tệp (`ENOENT`) hay lỗi cú pháp ứng dụng."
+          - id: C
+            answer: "Filesystem đã hết dung lượng nên kernel từ chối mở file đó."
+            explanation: "Sai. Khi ổ đĩa/filesystem hết dung lượng trống, kernel trả về mã lỗi `ENOSPC` (No space left on device), không phải `EACCES`."
+          - id: D
+            answer: "Process không có socket mạng để truy cập đường dẫn file cục bộ."
+            explanation: "Sai. Mở tệp cục bộ qua `openat()` đi qua lớp VFS/filesystem chứ không sử dụng socket mạng."
+        correctAnswerId: B
+      - index: 3
+        question: "Muốn ghi nhận process nào truy cập file nhạy cảm trên Linux, công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cron chạy `ls -l` định kỳ để suy ra process đã đọc file."
+            explanation: "Sai. `ls -l` chỉ xem thời gian `atime`/`mtime` gần nhất (thậm chí không đáng tin nếu mount với `noatime`/`relatime`), hoàn toàn không biết PID hay user nào đã đọc tệp."
+          - id: B
+            answer: "Sudoers ghi mọi lần user mở file mà không cần audit rule."
+            explanation: "Sai. `/etc/sudoers` chỉ quản lý và log các lệnh được gọi qua `sudo`, không theo dõi hành vi mở tệp trực tiếp của mọi tiến trình."
+          - id: C
+            answer: "Dùng auditd rule để ghi nhận truy cập vào file hoặc syscall liên quan."
+            explanation: "Đúng. Daemon `auditd` (kèm `auditctl` hoặc `/etc/audit/rules.d/` với rule `-w /path/to/secret -p rwxa -k watch_secret`) ghi nhận chính xác PID, UID/AUID, đường dẫn binary `exe` và syscall mở/đọc/ghi tệp nhạy cảm."
+          - id: D
+            answer: "Umask lưu lịch sử process tạo hoặc đọc file nhạy cảm."
+            explanation: "Sai. `umask` chỉ là mặt nạ bit quyền của từng tiến trình khi tạo tệp mới, không phải hệ thống ghi log kiểm toán."
+        correctAnswerId: C
+      - index: 4
+        question: "Systemd service cần chạy bằng user `app`, group `logs` và thêm group `metrics`. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `User`, `Group` và `SupplementaryGroups` trong unit."
+            explanation: "Đúng. Trong section `[Service]` của systemd unit file, `User=app` đặt tài khoản chạy, `Group=logs` đặt primary group và `SupplementaryGroups=metrics` bổ sung thêm các nhóm phụ cho tiến trình."
+          - id: B
+            answer: "Dùng `User=root`, `Group=app` và `UMask=metrics` trong unit."
+            explanation: "Sai. Chạy `User=root` trái nguyên tắc quyền tối thiểu, còn `UMask=` nhận giá trị bát phân (như `0027`) chứ không nhận tên group."
+          - id: C
+            answer: "Dùng `DynamicUser=yes` cùng `PrivateUsers=logs` để thêm group."
+            explanation: "Sai. `DynamicUser=yes` cấp phát UID tạm động cho service chứ không dùng user `app` có sẵn, và `PrivateUsers=` nhận giá trị boolean (`yes`/`no`) chứ không nhận tên group."
+          - id: D
+            answer: "Dùng `CapabilityBoundingSet=app logs metrics` để gán identity."
+            explanation: "Sai. `CapabilityBoundingSet=` giới hạn tập Linux capabilities (như `CAP_NET_BIND_SERVICE`), không phải chỉ thị gán user hay group."
+        correctAnswerId: A
+      - index: 5
+        question: "Service có quyền POSIX ghi `/var/lib/app` nhưng bị chặn sau khi bật `ProtectSystem=strict`. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng mode bits thư mục lên 0777 để vượt sandbox systemd."
+            explanation: "Sai. `ProtectSystem=strict` gắn toàn bộ hệ thống tệp ở chế độ chỉ đọc (`read-only` mount namespace) cho tiến trình service; dù file là `0777` vẫn không ghi được trên mount read-only."
+          - id: B
+            answer: "Bỏ `User=` để service chạy root và tự ghi mọi đường dẫn."
+            explanation: "Sai. Ngay cả tiến trình chạy bằng `root` cũng bị kernel trả `EROFS` (Read-only file system) khi ghi vào vùng bị sandbox mount read-only."
+          - id: C
+            answer: "Thêm thư mục vào `SupplementaryGroups=` để bỏ giới hạn mount."
+            explanation: "Sai. `SupplementaryGroups=` nhận tên các group chứ không nhận đường dẫn thư mục và không mở khóa chế độ read-only mount."
+          - id: D
+            answer: "Khai báo đường dẫn cần ghi trong `ReadWritePaths=` của unit."
+            explanation: "Đúng. Khi bật `ProtectSystem=strict`, toàn bộ filesystem (trừ `/dev`, `/proc`, `/sys`) bị mount read-only; cần liệt kê `ReadWritePaths=/var/lib/app` (hoặc dùng `StateDirectory=app`) để systemd cấp ngoại lệ ghi đúng thư mục đó."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "Phân quyền Container, Kubernetes và Quyền tối thiểu"
+    questions:
+      - index: 0
+        question: "Container chạy UID 10001 nhưng bind mount trên host thuộc root:root mode 0750. Vì sao ứng dụng có thể không ghi được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền ghi trong image luôn ghi đè owner và mode của bind mount."
+            explanation: "Sai. Khi bind mount một thư mục từ host vào container, kernel sử dụng trực tiếp inode, owner (`root:root`) và mode (`0750`) của thư mục host đó chứ không lấy quyền từ lớp image."
+          - id: B
+            answer: "Container runtime tự chuyển UID 10001 thành root khi ghi volume."
+            explanation: "Sai. Trừ trường hợp cấu hình mapping đặc biệt, tiến trình UID 10001 trong container vẫn giữ nguyên UID 10001 khi kernel kiểm tra quyền truy cập tệp trên bind mount."
+          - id: C
+            answer: "Dockerfile `WORKDIR` tự cấp quyền ghi cho mọi bind mount."
+            explanation: "Sai. `WORKDIR` chỉ đặt thư mục làm việc hiện tại khi build/chạy container; nó không thay đổi quyền sở hữu hay mode của bind mount gắn từ host lúc runtime."
+          - id: D
+            answer: "Quyền host path được kiểm tra theo UID/GID của process."
+            explanation: "Đúng. Với bind mount từ host (thuộc `root:root`, mode `0750`), nhân Linux kiểm tra quyền ghi theo UID/GID thực tế của process bên trong container (`10001`); vì `10001` không phải `root` và không thuộc group `root` (mà `others` là `0`), thao tác ghi bị từ chối."
+        correctAnswerId: D
+      - index: 1
+        question: "Container rootless bật user namespace. UID 0 bên trong container thường được ánh xạ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn tương ứng UID 0 trên host vì root trong container là root thật."
+            explanation: "Sai. Đó là hành vi khi không bật user namespace; mục tiêu của rootless container với user namespace là không để UID 0 trong container có đặc quyền UID 0 trên host."
+          - id: B
+            answer: "Ánh xạ tới UID người dùng mở terminal bất kể cấu hình namespace."
+            explanation: "Sai. Cơ chế ánh xạ tuân theo bảng `uid_map` (`/proc/<pid>/uid_map` dựa trên `/etc/subuid` hoặc cấu hình runtime), không mặc nhiên gắn cứng mọi trường hợp vào terminal user nếu cấu hình ánh xạ dải subuid riêng."
+          - id: C
+            answer: "Ánh xạ tới UID không đặc quyền trên host theo user namespace map."
+            explanation: "Đúng. User namespace tách không gian UID/GID: UID 0 bên trong container (có capabilities chỉ trong phạm vi namespace đó) được ánh xạ sang một UID bình thường không có đặc quyền trên host (ví dụ UID 100000 hoặc UID user chạy rootless)."
+          - id: D
+            answer: "Không có UID trên host vì user namespace chỉ ánh xạ group ID."
+            explanation: "Sai. User namespace ánh xạ cả UID (`uid_map`) lẫn GID (`gid_map`), mọi thao tác kernel trên tài nguyên host đều mang UID/GID đã ánh xạ tương ứng."
+        correctAnswerId: C
+      - index: 2
+        question: "Pod Kubernetes đặt `runAsUser` nhưng process vẫn không ghi được volume cần group access. Thuộc tính nào có thể bổ sung group cho volume?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`runAsNonRoot` tự đổi owner volume thành UID của process đang chạy."
+            explanation: "Sai. `runAsNonRoot: true` chỉ là quy tắc kiểm tra buộc container không được khởi chạy với UID 0, không thay đổi quyền sở hữu hay GID của volume."
+          - id: B
+            answer: "`fsGroup` cấp group access cho volume nếu driver hỗ trợ."
+            explanation: "Đúng. Thiết lập `securityContext.fsGroup` ở cấp Pod khiến kubelet bổ sung GID đó vào supplementary groups của tiến trình container và (khi volume plugin/CSI driver hỗ trợ `fsGroupChangePolicy`) đổi group ownership + bit ghi cho group trên volume được mount."
+          - id: C
+            answer: "`readOnlyRootFilesystem` cấp quyền ghi cho persistent volume đã mount."
+            explanation: "Sai. `readOnlyRootFilesystem: true` khóa root filesystem của container thành chỉ đọc để tăng bảo mật, hoàn toàn không cấp quyền ghi cho persistent volume."
+          - id: D
+            answer: "`allowPrivilegeEscalation` thêm group ID vào access token của process."
+            explanation: "Sai. `allowPrivilegeEscalation` điều khiển cờ `no_new_privs` (cho phép hoặc chặn tăng đặc quyền qua setuid/capabilities khi chạy binary con), không thêm GID cho volume."
+        correctAnswerId: B
+      - index: 3
+        question: "Ứng dụng chạy non-root trong Docker image cần ghi vào thư mục dữ liệu. Cặp cấu hình nào cần phối hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `USER root` rồi đổi permission sau khi container khởi động xong."
+            explanation: "Sai. Chạy ứng dụng chính dưới `USER root` làm mất lợi ích bảo mật của container non-root; nếu cần chuẩn bị quyền trước thì tách init step hoặc cấu hình sẵn ở build/volume."
+          - id: B
+            answer: "Đặt `WORKDIR` vào volume vì Docker tự cấp quyền ghi cho thư mục."
+            explanation: "Sai. Nếu thư mục chưa tồn tại trên image trước khi `USER` non-root chạy hoặc bind mount từ host đang thuộc `root`, `WORKDIR` không tự cấp quyền ghi cho non-root user."
+          - id: C
+            answer: "Đặt `USER` và quyền owner/group phù hợp trên volume."
+            explanation: "Đúng. Cần chỉ định `USER <uid>:<gid>` trong Dockerfile (hoặc `securityContext`) đồng bộ với quyền sở hữu/quyền ghi của thư mục dữ liệu trong image và trên volume/mount gắn vào lúc chạy."
+          - id: D
+            answer: "Đặt `EXPOSE` cho cổng ứng dụng để runtime cấp quyền ghi file."
+            explanation: "Sai. Chỉ thị `EXPOSE` chỉ mang tính tài liệu khai báo cổng mạng lắng nghe của container, không liên quan đến quyền ghi tệp."
+        correctAnswerId: C
+      - index: 4
+        question: "User Windows không truy cập được file dù thuộc nhiều group. Công cụ nào đánh giá quyền thực tế trên đối tượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Task Manager để xem SID và ACE đã áp dụng cho file đó."
+            explanation: "Sai. Task Manager chỉ hiển thị tiến trình, hiệu năng CPU/RAM/Disk đang chạy, không phân tích NTFS ACL của tệp."
+          - id: B
+            answer: "Disk Management để so sánh quyền NTFS giữa các volume."
+            explanation: "Sai. Disk Management dùng quản lý phân vùng và định dạng ổ đĩa, không kiểm tra quyền truy cập tệp của user."
+          - id: C
+            answer: "Effective Access để xem quyền tổng hợp từ token và ACL."
+            explanation: "Đúng. Tab `Effective Access` (trong Properties > Security > Advanced trên Windows) mô phỏng phép tính quyền tổng hợp từ toàn bộ group SID của user, explicit Deny/Allow ACE, kế thừa và Share permission (nếu kiểm tra truy cập từ xa)."
+          - id: D
+            answer: "Services console để xem quyền hiệu lực của user trong domain."
+            explanation: "Sai. `services.msc` chỉ dùng cấu hình khởi động và tài khoản chạy của các Windows Services, không tính quyền hiệu lực trên tệp."
+        correctAnswerId: C
+      - index: 5
+        question: "Tài khoản triển khai chỉ cần restart một service và đọc log. Cách cấp quyền nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp sudo ALL hoặc local Administrators để tránh lỗi triển khai."
+            explanation: "Sai. Cấp toàn quyền `ALL` hoặc `Administrators` vi phạm nguyên tắc quyền tối thiểu; nếu pipeline CI/CD bị lộ credential, kẻ tấn công chiếm toàn quyền máy chủ."
+          - id: B
+            answer: "Chỉ cấp quyền cần cho service control và log path."
+            explanation: "Đúng. Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege): trên Linux dùng `sudoers` giới hạn đúng lệnh `systemctl restart <service>` (hoặc polkit) và cấp quyền chỉ đọc (`r`) lên thư mục/file log; trên Windows cấp Service Control ACL cho riêng service đó và quyền `Read` trên thư mục log."
+          - id: C
+            answer: "Dùng tài khoản quản trị chung cho pipeline và mọi kỹ sư."
+            explanation: "Sai. Dùng chung tài khoản quản trị vừa dư thừa quyền vừa mất khả năng truy vết (auditability) xem ai hoặc job nào đã thực hiện thao tác."
+          - id: D
+            answer: "Cấp Full Control trên toàn bộ thư mục hệ thống cho nhóm deploy."
+            explanation: "Sai. Trao `Full Control` trên thư mục hệ thống cho phép ghi đè binary hệ điều hành và chiếm quyền kiểm soát toàn bộ máy."
+        correctAnswerId: B

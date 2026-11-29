@@ -1,0 +1,913 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Service Mesh, Giá trị và Phạm vi trách nhiệm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những vấn đề nào của kiến trúc microservices khiến một hệ thống cần cân nhắc triển khai service mesh?"
+        knowledge: "Cần nắm các bài toán giao tiếp east-west khi số lượng service và ngôn ngữ lập trình tăng: thiếu chuẩn hóa retry/timeout/circuit breaker, khó triển khai mTLS và xoay vòng chứng chỉ đồng bộ, thiếu telemetry và tracing thống nhất giữa các nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích service mesh khác thư viện giao tiếp tích hợp trong ứng dụng ở phạm vi trách nhiệm và cách triển khai ra sao?"
+        knowledge: "Phân biệt mô hình out-of-process proxy (tách hạ tầng mạng khỏi mã nguồn, độc lập ngôn ngữ, nâng cấp tập trung qua control plane) với in-process library (gắn chặt runtime từng ngôn ngữ, cần build/deploy lại ứng dụng khi cập nhật chính sách)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt vai trò service mesh, API Gateway, ingress controller và reverse proxy trong một hệ thống phân tán như thế nào?"
+        knowledge: "Hiểu ranh giới lưu lượng north-south (reverse proxy, ingress controller, API Gateway xử lý biên cụm, chuyển đổi giao thức, auth người dùng cuối, business API management) với lưu lượng east-west (service mesh điều phối, bảo mật và quan sát giữa các service nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dựa trên tiêu chí nào để quyết định chỉ dùng Kubernetes Service hay bổ sung service mesh?"
+        knowledge: "Đối chiếu năng lực L4 cơ bản của Kubernetes Service/kube-proxy (DNS, ClusterIP, cân bằng tải kết nối đơn giản) với yêu cầu L7 nâng cao như định tuyến theo header/tỷ lệ, mTLS tự động, zero-trust RBAC theo identity và distributed telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá lợi ích và chi phí của việc đưa chức năng mạng dùng chung ra khỏi mã nguồn từng microservice như thế nào?"
+        knowledge: "Cân bằng giữa lợi ích tách biệt mối quan tâm (separation of concerns, chuẩn hóa bảo mật và khả năng quan sát đa ngôn ngữ) với chi phí hạ tầng (tài nguyên CPU/RAM cho proxy, thêm hop mạng gây tăng độ trễ, độ phức tạp vận hành và debug)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định những chính sách nào nên xử lý tập trung tại mesh và logic nào phải ở lại trong ứng dụng?"
+        knowledge: "Phân tách các mối quan tâm hạ tầng tầng truyền tải/L7 (mTLS, timeout, retry an toàn, rate limit kỹ thuật, telemetry) khỏi logic nghiệp vụ đặc thù (idempotency nghiệp vụ, phân quyền theo dữ liệu domain, saga/bù trừ giao dịch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phác thảo đường đi của một request giữa hai microservice trước và sau khi bật service mesh ra sao?"
+        knowledge: "Hiểu sự chuyển đổi từ kết nối trực tiếp ứng dụng-tới-ứng dụng qua kube-proxy/ClusterIP sang luồng đi qua outbound proxy của nguồn, mã hóa mTLS trên mạng, qua inbound proxy của đích rồi mới tới container ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ so sánh mô hình service mesh với giao tiếp trực tiếp giữa các service về độ phức tạp vận hành và khả năng quan sát như thế nào?"
+        knowledge: "Đánh giá đánh đổi giữa việc giảm phụ thuộc SDK trong từng repo ứng dụng nhưng tăng độ phức tạp nền tảng (quản lý control plane, đồng bộ cấu hình proxy, vòng đời chứng chỉ) đổi lấy telemetry đồng nhất ở cấp mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết lập mục tiêu về độ trễ, tính sẵn sàng và bảo mật trước khi đưa mesh vào production bằng cách nào?"
+        knowledge: "Vận dụng khái niệm baseline hiệu năng trước khi bật mesh, ngân sách độ trễ cho phép (p95/p99 overhead), SLO sẵn sàng của data/control plane, và yêu cầu bảo mật tối thiểu (mTLS strict, kiểm soát truy cập east-west)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn những nhóm ứng dụng nào nên tham gia mesh trước khi triển khai trên toàn hệ thống dựa vào yếu tố nào?"
+        knowledge: "Đánh giá theo mức độ ưu tiên rủi ro và giá trị thu được: service đa ngôn ngữ, luồng dữ liệu nhạy cảm cần mTLS/canary, mức độ phụ thuộc trạng thái (stateless trước, stateful hoặc workload nhạy cảm độ trễ cực thấp đánh giá riêng) và năng lực nhóm vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc Control Plane, Data Plane và Ranh giới lỗi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt control plane và data plane theo thành phần, dữ liệu xử lý và những bảo đảm vận hành ra sao?"
+        knowledge: "Nắm rõ phân tách trách nhiệm: control plane quản lý trạng thái cấu hình, service discovery, cấp phát chứng chỉ CA và đẩy cấu hình; data plane gồm các proxy trực tiếp xử lý từng gói tin/request của ứng dụng với yêu cầu độ trễ thấp và tính sẵn sàng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả quá trình control plane nhận cấu hình, xác thực chính sách và phân phối đến data plane như thế nào?"
+        knowledge: "Hiểu luồng đồng bộ cấu hình: theo dõi API điều phối (như Kubernetes API/CRD) và service registry, kiểm tra tính hợp lệ (validation), biên dịch thành cấu hình proxy chuẩn hóa (ví dụ mô hình xDS) và đẩy bất đồng bộ qua kết nối điều khiển đến từng proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vai trò của proxy trong data plane khi một request đi từ service A đến service B ra sao?"
+        knowledge: "Vận dụng cơ chế proxy chặn lưu lượng tại nguồn và đích: phân giải endpoint đích, áp dụng chính sách route/timeout/retry/cân bằng tải, thiết lập hoặc xác thực mTLS, thực thi authorization và phát sinh metrics/traces/logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những rủi ro nào phát sinh nếu control plane nằm trên đường đi của mọi request dữ liệu, và kiến trúc mesh tránh rủi ro đó ra sao?"
+        knowledge: "Hiểu tác động của single point of failure, nút thắt cổ chai độ trễ và sập dây chuyền nếu đường dữ liệu phụ thuộc đồng bộ vào control plane; giải pháp là tách biệt hoàn toàn data path khỏi control path bằng cấu hình cache cục bộ tại proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích các loại metadata về service, endpoint và chính sách mà control plane cần duy trì ra sao?"
+        knowledge: "Phân loại trạng thái động control plane tổng hợp: danh mục service/subset, danh sách Pod IP và trạng thái health/locality của endpoint, đối tượng route/traffic policy/authorization, cùng danh tính workload và trust bundle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định cơ chế nào giúp data plane tiếp tục phục vụ lưu lượng khi control plane tạm thời không sẵn sàng?"
+        knowledge: "Nắm cơ chế giữ trạng thái in-memory (cached configuration) và chứng chỉ còn hiệu lực tại mỗi proxy, cho phép tiếp tục định tuyến và xác thực kết nối hiện hữu theo cấu hình gần nhất cho đến khi control plane phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra tác động của cấu hình cũ trong data plane khi control plane mất kết nối một thời gian như thế nào?"
+        knowledge: "Đánh giá hệ quả của eventual consistency bị đóng băng: proxy không nhận cập nhật Pod IP mới khi scale/restart, không áp dụng policy mới và rủi ro hết hạn chứng chỉ ngắn hạn nếu gián đoạn kéo dài vượt TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế ranh giới lỗi giữa control plane và data plane để tránh một sự cố cấu hình ảnh hưởng toàn bộ cluster ra sao?"
+        knowledge: "Áp dụng nguyên tắc cô lập phạm vi ảnh hưởng (blast radius): giới hạn namespace/scope đồng bộ cấu hình, kiểm định (admission validation) trước khi đẩy xDS, phân vùng control plane và cơ chế circuit breaking/rate limit cập nhật cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt dữ liệu điều khiển và dữ liệu quan sát được gửi từ proxy lên hệ thống giám sát như thế nào?"
+        knowledge: "Phân biệt kênh điều khiển hai chiều giữa control plane và proxy (cấu hình route, endpoint, CSR/chứng chỉ) với luồng dữ liệu telemetry đẩy ra ngoài (metrics, spans, access logs) hướng tới hệ thống thu thập như Prometheus/collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn số lượng replica và phạm vi triển khai control plane để đáp ứng yêu cầu sẵn sàng cao ra sao?"
+        knowledge: "Cân nhắc thiết kế HA cho control plane: chạy nhiều replica phân tán qua các availability zone/node, leader election cho tác vụ điều phối, anti-affinity, PodDisruptionBudget và phân chia tài nguyên đủ chịu tải số lượng proxy kết nối đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Sidecar Proxy, Intercept Traffic và Mô hình Data Plane"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả sidecar proxy được gắn với workload và tham gia luồng traffic trong Kubernetes như thế nào?"
+        knowledge: "Hiểu cơ chế Mutating Admission Webhook tự động chèn container proxy và init container/CNI vào Pod dựa trên label/annotation, chia sẻ cùng network namespace (loopback, IP Pod) với container ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích cách intercept lưu lượng inbound và outbound khi Pod sử dụng sidecar proxy ra sao?"
+        knowledge: "Nắm quy trình chuyển hướng minh bạch (transparent traffic interception) trong network namespace của Pod: lưu lượng ra/vào cổng ứng dụng được điều hướng qua cổng lắng nghe của proxy dựa trên UID của user chạy proxy để tránh vòng lặp vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích vai trò của iptables, CNI hoặc cơ chế chuyển hướng phù hợp với mesh đang sử dụng như thế nào?"
+        knowledge: "So sánh cơ chế thiết lập luật chuyển hướng trong Pod: init container dùng iptables (cần quyền NET_ADMIN trên từng Pod), mesh CNI plugin cấu hình ở tầng node (giảm đặc quyền Pod) và chuyển hướng socket-level/eBPF giảm qua lại network stack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định các rủi ro khi sidecar khởi động chậm hơn ứng dụng hoặc dừng trước khi request hoàn tất ra sao?"
+        knowledge: "Hiểu race condition vòng đời container trong Kubernetes: ứng dụng gọi mạng khi sidecar chưa sẵn sàng gây lỗi kết nối lúc startup, hoặc sidecar nhận SIGTERM và đóng trước khi ứng dụng kết thúc job/request làm rớt kết nối đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đo chi phí CPU, RAM, số kết nối và thời gian khởi động do sidecar tạo ra trên mỗi Pod như thế nào?"
+        knowledge: "Nắm các chỉ số đánh giá overhead trên từng Pod: lượng bộ nhớ tăng theo số lượng endpoint/route trong cluster, CPU tiêu thụ tỷ lệ với RPS và bắt tay TLS, số file descriptor/connection giữ mở và độ trễ readiness khi Pod khởi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh mô hình sidecar với kiến trúc mesh không dùng sidecar ở khả năng cô lập, vận hành và hiệu năng ra sao?"
+        knowledge: "Phân tích đánh đổi giữa sidecar per-Pod (cô lập tài nguyên và chứng chỉ theo từng Pod, dễ tính phí nhưng tốn RAM và phức tạp nâng cấp Pod) với sidecarless/node-level proxy (chia sẻ tài nguyên theo node, giảm overhead nhưng tăng phạm vi chia sẻ lỗi và tách L4/L7)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những nhu cầu traffic policy nào khiến bạn chọn waypoint hoặc proxy ở tầng node thay vì sidecar riêng cho mỗi Pod?"
+        knowledge: "Phân biệt ranh giới xử lý L4 (mã hóa mTLS, nhận diện identity có thể đặt ở tầng node nhẹ) với nhu cầu chính sách L7 phức tạp (định tuyến HTTP, canary, retry, RBAC theo path) cần thành phần waypoint chuyên biệt theo namespace/workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt xử lý mạng tầng 4 và tầng 7 trong các chế độ data plane khác nhau của service mesh như thế nào?"
+        knowledge: "Hiểu chi phí và khả năng của từng tầng: xử lý L4 chỉ đóng gói/mã hóa TCP, kiểm soát kết nối theo identity với độ trễ thấp; xử lý L7 đòi hỏi giải mã TLS, parse HTTP/gRPC để định tuyến, kiểm tra header, retry và thu thập metric chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra ứng dụng có thực sự đi qua data plane hay đang vô tình bypass proxy bằng những cách nào?"
+        knowledge: "Vận dụng kiểm tra cấu hình Pod (có container proxy hay không), bảng luật iptables/eBPF trong namespace mạng, metric/access log tại proxy nguồn và đích, cũng như các trường hợp cấu hình loại trừ IP/port hoặc giao thức chưa được intercept."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế ngoại lệ cho traffic không cần qua mesh mà không phá vỡ chính sách bảo mật của workload khác ra sao?"
+        knowledge: "Nắm cơ chế loại trừ theo phạm vi hẹp (chỉ định chính xác CIDR/port cần bypass như metadata service hoặc database nội bộ qua annotation/cấu hình), kết hợp NetworkPolicy tầng mạng để vẫn giới hạn đích đến và tránh mở lỗ hổng cho toàn Pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Service Discovery, Ingress/Egress Gateway và Đa Namespace"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cách mesh tìm endpoint của service dựa trên thông tin từ Kubernetes hoặc nguồn khám phá dịch vụ khác như thế nào?"
+        knowledge: "Hiểu cơ chế control plane đồng bộ tài nguyên Service/Endpoints/EndpointSlice của Kubernetes (hoặc registry ngoài) để dựng bảng ánh xạ tên service tới danh sách Pod IP khỏe mạnh và đẩy xuống data plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt tên service logic với địa chỉ IP của từng Pod khi proxy quyết định đích đến ra sao?"
+        knowledge: "Phân biệt định danh logic (FQDN/Virtual Host/Cluster) dùng để khớp rule L7 với tập endpoint vật lý (Pod IP và port cụ thể) mà proxy trực tiếp chọn qua thuật toán cân bằng tải thay vì phụ thuộc round-robin tĩnh của ClusterIP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả sự thay đổi danh sách endpoint trong data plane khi Pod được scale up, scale down hoặc bị thay thế như thế nào?"
+        knowledge: "Nắm vòng đời cập nhật động: Readiness Probe chuyển trạng thái khiến EndpointSlice cập nhật, control plane phát delta cấu hình endpoint tới proxy để thêm Pod mới hoặc loại/drain Pod đang terminating khỏi pool cân bằng tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý trường hợp service không có endpoint sẵn sàng nhưng proxy vẫn nhận request từ client ra sao?"
+        knowledge: "Hiểu hành vi mặc định của proxy khi danh sách upstream rỗng (trả lỗi 503 no healthy upstream) và các phương án xử lý: fallback sang locality/cluster khác, cấu hình hàng đợi/circuit breaker hợp lý hoặc kiểm tra cấu hình health check và selector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn định tuyến trực tiếp đến endpoint hay thông qua cluster IP dựa trên khả năng của mesh như thế nào?"
+        knowledge: "So sánh định tuyến trực tiếp tới Pod IP (proxy nắm toàn quyền load balancing L7, outlier detection, locality và giữ kết nối tới từng Pod) với đi qua ClusterIP/kube-proxy (mất thông tin endpoint riêng lẻ và phụ thuộc NAT/L4 của node)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra các tình huống DNS, service discovery và cấu hình route không đồng bộ gây lỗi truy cập như thế nào?"
+        knowledge: "Phân tách các lớp gây lỗi: DNS nội bộ phân giải sai tên/TTL cache, service không có endpoint sẵn sàng, cấu hình route/host khớp sai FQDN hoặc proxy chưa đồng bộ xong danh sách cluster/route mới từ control plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tổ chức traffic giữa những service nằm ở các namespace khác nhau và kiểm tra quy tắc định danh ra sao?"
+        knowledge: "Nắm quy tắc gọi liên namespace bằng FQDN đầy đủ (service.namespace.svc.cluster.local), giới hạn phạm vi export/visibility cấu hình để giảm kích thước bảng route của proxy, và ánh xạ identity theo namespace/service account trong mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế service discovery cho workload nằm ngoài Kubernetes nhưng vẫn cần tham gia mesh như thế nào?"
+        knowledge: "Hiểu cơ chế đăng ký dịch vụ/workload ngoài cụm vào registry của mesh (ServiceEntry/WorkloadEntry hoặc agent chạy trên VM) kèm gán identity/chứng chỉ và thiết lập kết nối mạng tới control plane hoặc gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt ingress gateway của mesh với proxy sidecar đối với traffic từ Internet đi vào cụm như thế nào?"
+        knowledge: "Phân biệt điểm tiếp nhận biên cụm (ingress gateway làm proxy chuyên dụng nhận kết nối ngoài, chấm dứt TLS công khai, xác thực/route bước đầu rồi chuyển tiếp vào mạng mesh) với sidecar proxy gắn cạnh từng workload xử lý traffic east-west."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ dựa trên yêu cầu kiểm soát outbound nào để quyết định traffic cần đi qua egress gateway?"
+        knowledge: "Xác định các nhu cầu buộc dùng egress gateway: cố định IP nguồn để whitelist phía đối tác, áp dụng chính sách kiểm duyệt/audit tập trung cho dữ liệu ra ngoài, quản lý chứng chỉ TLS tới dịch vụ ngoài và giám sát băng thông outbound thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế chính sách công bố các dịch vụ bên ngoài được phép truy cập thông qua egress của mesh ra sao?"
+        knowledge: "Áp dụng mô hình registry cho dịch vụ ngoài (chỉ khai báo rõ domain/host/port được phép), chuyển hướng traffic outbound tương ứng qua egress gateway kèm quy tắc TLS/SNI và authorization policy quy định workload nào được phép gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ ngăn các workload truy cập trực tiếp ra ngoài để bỏ qua kiểm soát egress bằng biện pháp mạng nào?"
+        knowledge: "Kết hợp chính sách mesh (chế độ chặn outbound mặc định nếu không khai báo) với lớp bảo vệ hạ tầng độc lập như Kubernetes NetworkPolicy hoặc firewall tầng node để chặn kết nối trực tiếp ra Internet từ Pod ứng dụng, chỉ cho phép đi qua egress gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra đường đi qua ingress, sidecar và egress khi cùng một request trải qua nhiều lớp proxy như thế nào?"
+        knowledge: "Vận dụng tư duy theo chuỗi hop: đối chiếu header trace context (x-request-id, traceparent), access log và metric tại từng trạm (ingress gateway -> sidecar nguồn -> sidecar đích -> egress gateway) để xác định điểm nghẽn hoặc nơi làm rơi/đổi chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân định trách nhiệm giữa edge gateway và mesh khi cả hai đều hỗ trợ xác thực, định tuyến và giới hạn lưu lượng ra sao?"
+        knowledge: "Phân chia theo ranh giới tin cậy: edge/API gateway xử lý WAF, xác thực người dùng/OAuth, rate limit theo tenant/API key và chuyển đổi payload bên ngoài; mesh đảm nhận định tuyến nội bộ, mTLS workload-to-workload, retry và phân quyền dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Định tuyến lưu lượng, Canary, Mirroring và Cân bằng tải"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế định tuyến HTTP theo host, path hoặc header giữa nhiều phiên bản của cùng một service như thế nào?"
+        knowledge: "Nắm cơ chế khớp điều kiện L7 (exact, prefix, regex trên host/URI/header), thứ tự đánh giá rule từ cụ thể đến tổng quát, và cách ánh xạ mỗi nhánh khớp sang subset phiên bản tương ứng của service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn chiến lược chia lưu lượng 90/10 để canary một phiên bản backend và kiểm chứng tỷ lệ phân phối ra sao?"
+        knowledge: "Hiểu cơ chế weighted traffic splitting ở cấp request (khác với chia theo số lượng Pod replica thuần túy) và cách đối chiếu tỷ lệ thực tế qua metric request count theo destination workload/version tại proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thực hiện chuyển đổi canary theo từng bước và xác định tiêu chí rollback dựa trên metric nào?"
+        knowledge: "Vận dụng mô hình progressive delivery theo ngưỡng an toàn: tăng trọng số theo nấc, theo dõi bộ chỉ số vàng (tỷ lệ lỗi 5xx/4xx, p95/p99 latency, saturation) và thiết lập ngưỡng tự động hoặc thủ công để kéo lưu lượng về bản ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt traffic splitting theo trọng số với định tuyến nhất quán theo người dùng hoặc session như thế nào?"
+        knowledge: "Phân biệt phân phối xác suất độc lập từng request (weighted random cho canary tổng quát) với định tuyến xác định theo thuộc tính nhận diện (cookie/user header/consistent hash giúp giữ trải nghiệm đồng nhất cho một người dùng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng header-based routing để thử một phiên bản mới cho nhóm kiểm thử mà không ảnh hưởng người dùng khác ra sao?"
+        knowledge: "Nắm cách đặt rule ưu tiên khớp header định danh (ví dụ header thử nghiệm/canary flag) trước rule mặc định, kết hợp truyền tiếp header (context propagation) nếu chuỗi gọi đi qua nhiều hop downstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vai trò của các quy tắc destination và route khi cấu hình nhiều phiên bản service như thế nào?"
+        knowledge: "Phân biệt vai trò khai báo tập con endpoint theo nhãn phiên bản (destination subsets, kèm chính sách connection pool/TLS/LB) với quy tắc định tuyến điều phối lưu lượng vào các subset đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra xung đột giữa nhiều quy tắc route cùng áp dụng cho một service và xác định thứ tự ưu tiên ra sao?"
+        knowledge: "Hiểu cơ chế gộp hoặc ưu tiên rule trong control plane (first-match theo thứ tự định nghĩa, xung đột host/path khi nhiều tài nguyên cùng trỏ về một service) và cách kiểm tra bảng route thực tế sau biên dịch trên proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tổ chức mirror traffic đến một phiên bản thử nghiệm mà không cho phản hồi thử nghiệm ảnh hưởng client như thế nào?"
+        knowledge: "Nắm cơ chế traffic shadowing (fire-and-forget): proxy nhân bản bất đồng bộ request chính gửi sang bản thử nghiệm với tỷ lệ phần trăm kiểm soát được và bỏ qua hoàn toàn response từ nhánh mirror để không làm chậm hay hỏng luồng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá rủi ro của traffic mirroring đối với thao tác ghi có tác dụng phụ và dữ liệu nhạy cảm ra sao?"
+        knowledge: "Nhận diện tác dụng phụ của bản sao lưu lượng: thao tác POST/PUT/DELETE không idempotent có thể ghi trùng vào database/hàng đợi dùng chung, thanh toán kép hoặc làm rò rỉ dữ liệu PII sang môi trường thử nghiệm kém bảo mật hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ chọn chiến lược cân bằng tải round robin, least-request hoặc consistent hashing theo đặc điểm workload nào?"
+        knowledge: "So sánh hành vi từng thuật toán: round robin cho workload đồng nhất, least-request/P2C khi thời gian xử lý biến thiên hoặc khả năng node không đều, và consistent hashing (ring hash/maglev) để tăng cache hit hoặc giữ state cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích ảnh hưởng của locality-aware routing tới độ trễ và khả năng phục hồi khi một vùng lỗi mạng ra sao?"
+        knowledge: "Hiểu cơ chế ưu tiên endpoint cùng region/zone nhằm giảm độ trễ mạng và chi phí truyền liên vùng, đồng thời kết hợp kiểm tra sức khỏe để tự động tràn tải (failover) sang vùng khác khi zone hiện tại suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ cấu hình ưu tiên endpoint cùng zone và cơ chế fallback khi các endpoint nội vùng không còn khỏe như thế nào?"
+        knowledge: "Nắm mối liên kết giữa topology label của node (region/zone), cơ chế outlier detection và bảng phân bổ trọng số ưu tiên (priority levels/failover threshold) để proxy chuyển hướng sang zone lân cận khi tỷ lệ endpoint khỏe tụt dưới ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra sự khác nhau giữa trạng thái ready của Pod và trạng thái upstream khỏe mà proxy quan sát được ra sao?"
+        knowledge: "Phân biệt health check tầng điều phối (kubelet readiness probe quyết định đưa IP vào EndpointSlice) với trạng thái upstream tại proxy (active health check và passive outlier detection dựa trên kết quả lỗi thực tế từng request)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xử lý tình huống một endpoint luôn trả lỗi nhưng vẫn vượt qua health check ở nền tảng điều phối như thế nào?"
+        knowledge: "Vận dụng passive health checking (outlier detection theo lỗi 5xx/timeout liên tiếp hoặc tỷ lệ lỗi cục bộ) để proxy tạm thời cô lập Pod bệnh khỏi pool cân bằng tải trong khi vẫn giữ cơ chế phục hồi dần sau thời gian ejection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ định nghĩa connection pool và giới hạn số kết nối đồng thời đến backend để bảo vệ service yếu ra sao?"
+        knowledge: "Hiểu các tham số giới hạn tài nguyên kết nối tại proxy: số TCP connection tối đa, số request đang chờ trong hàng đợi (pending requests), số request đồng thời và giới hạn request trên mỗi kết nối để ngắt sớm khi vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt yêu cầu HTTP, gRPC và giao tiếp TCP thuần khi áp dụng chính sách định tuyến lớp 7 như thế nào?"
+        knowledge: "Nắm yêu cầu parse giao thức ở L7: HTTP/1.1, HTTP/2 và gRPC cho phép đọc host, path, method, header/status để route và retry; TCP thuần chỉ nhìn thấy luồng byte và port/SNI nên chỉ áp dụng được chính sách L4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ đánh giá tác động của HTTP/2 multiplexing và kết nối dài đến cơ chế cân bằng tải giữa các endpoint ra sao?"
+        knowledge: "Hiểu vì sao L4 load balancing bị lệch tải với gRPC/HTTP2 (nhiều request dồn trên một kết nối TCP duy nhất tới một Pod), và cách proxy L7 của mesh tách từng stream HTTP/2 để phân phối đều tới mọi upstream endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế traffic policy cho WebSocket, streaming hoặc giao tiếp lâu dài khi triển khai qua mesh như thế nào?"
+        knowledge: "Cân nhắc đặc thù kết nối dài: không đặt request timeout ngắn cắt nhầm phiên WebSocket/gRPC stream, điều chỉnh idle timeout và cơ chế upgrade giao thức, đồng thời tính trước tác động tới connection draining khi nâng cấp Pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ xác định những dấu hiệu nào cho thấy proxy phân loại nhầm giao thức và làm request thất bại?"
+        knowledge: "Nhận diện triệu chứng protocol mismatch: server-first protocol (như MySQL/SMTP) bị treo chờ client gửi byte đầu khi proxy nhận diện thành HTTP, hoặc HTTP/gRPC bị fallback xuống TCP làm mất metric/route L7 do thiếu khai báo tên port chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Timeout, Retry, Circuit Breaker và Khả năng phục hồi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết lập timeout tổng cho một request đi qua nhiều service để không vượt quá ngân sách thời gian ra sao?"
+        knowledge: "Áp dụng nguyên tắc phân bổ latency budget theo chuỗi gọi (end-to-end deadline): timeout ở tầng ngoài phải lớn hơn tổng thời gian xử lý và retry của các hop bên trong, hoặc truyền deadline còn lại qua header để tránh tiếp tục xử lý khi client đã hủy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh timeout kết nối, timeout chờ phản hồi và timeout của toàn bộ request trong traffic policy như thế nào?"
+        knowledge: "Phân biệt TCP connect timeout (thời gian bắt tay kết nối), per-try/response timeout (thời gian chờ phản hồi cho một lần thử) và overall request timeout (bao gồm cả các lần retry và thời gian xếp hàng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những điều kiện về loại lỗi và tính idempotent nào cho phép bạn bật retry cho một request tại mesh?"
+        knowledge: "Đánh giá an toàn trước khi retry: chỉ thử lại với lỗi tạm thời có thể phục hồi (503, connect-failure, reset trước khi gửi dữ liệu) và thao tác mang tính idempotent (GET, HEAD hoặc ghi có idempotency key ở ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ điều chỉnh retry count, backoff và jitter để tránh khuếch đại tải khi backend đang gặp sự cố ra sao?"
+        knowledge: "Hiểu hiệu ứng retry storm (bão thử lại) trong chuỗi nhiều tầng: giới hạn số lần retry nhỏ, áp dụng exponential backoff kèm jitter ngẫu nhiên để giãn nhịp gọi lại và tôn trọng timeout tổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định nguy cơ retry trùng giữa client SDK, service mesh và ứng dụng, rồi phân bổ trách nhiệm như thế nào?"
+        knowledge: "Nhận diện hiện tượng nhân hệ số retry (multiplicative retries: M lần ở ứng dụng x N lần ở mesh tạo ra M*N tải) và nguyên tắc tập trung retry tại một lớp thống nhất hoặc tắt retry tầng thấp khi tầng cao đã kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế chính sách tránh retry thao tác thanh toán khi backend đã xử lý thành công nhưng phản hồi bị mất như thế nào?"
+        knowledge: "Phân biệt giới hạn của proxy (không biết bên trong nghiệp vụ đã commit hay chưa nếu lỗi xảy ra sau khi gửi request body) với cơ chế bảo vệ bắt buộc ở ứng dụng/gateway là tắt retry cho POST nhạy cảm hoặc dùng idempotency key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích circuit breaking tại data plane giới hạn lỗi lan truyền giữa các service như thế nào?"
+        knowledge: "Nắm cơ chế fail-fast tại proxy: khi số kết nối hoặc request chờ chạm ngưỡng bảo vệ, proxy lập tức từ chối lưu lượng dư thừa cục bộ thay vì để luồng gọi nghẽn dồn tích và làm sập dây chuyền các service upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đặt ngưỡng kết nối, request đang chờ và số request đồng thời để mesh tự bảo vệ backend ra sao?"
+        knowledge: "Hiểu mối liên hệ giữa capacity thực tế của backend (worker thread, DB pool, concurrency tối đa) với các ngưỡng connection pool của proxy (maxConnections, maxPendingRequests, maxRequests, maxRetries) để xả tải trước khi backend quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá lợi ích và rủi ro của outlier detection khi một endpoint thường xuyên trả HTTP 5xx như thế nào?"
+        knowledge: "Cân nhắc lợi ích cô lập sớm Pod lỗi khỏi cân bằng tải giảm tỷ lệ lỗi người dùng, đối trọng với rủi ro loại nhầm khi lỗi 5xx xuất phát từ request bất thường của client hoặc cấu hình sai khiến năng lực phục vụ sụt giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý tình huống chính sách loại endpoint lỗi khiến toàn bộ backend bị loại khỏi nhóm phục vụ ra sao?"
+        knowledge: "Nắm cơ chế giới hạn tỷ lệ loại bỏ tối đa (maxEjectionPercent) để giữ lại một phần pool tránh tự gây mất dịch vụ toàn phần (cascading ejection), kết hợp phân biệt lỗi 5xx do hạ tầng với lỗi logic nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt load shedding, rate limiting và circuit breaking trong các kịch bản quá tải như thế nào?"
+        knowledge: "Phân định cơ chế bảo vệ: rate limiting giới hạn tốc độ theo quota/client trước ngưỡng cho phép; circuit breaking ngắt mạch dựa trên sức khỏe/hàng đợi upstream đang suy giảm; load shedding chủ động loại bỏ request ưu tiên thấp khi hệ thống chạm trần tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn vị trí thực thi rate limiting cục bộ hoặc phân tán khi nhiều sidecar cùng nhận lưu lượng ra sao?"
+        knowledge: "So sánh local rate limit tại từng proxy (độ trễ gần bằng 0, không phụ thuộc mạng, phù hợp bảo vệ từng instance) với global rate limit qua dịch vụ đếm tập trung (chính xác tổng quota toàn cụm nhưng thêm hop mạng và điểm phụ thuộc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định fallback nào phù hợp khi thành phần tính quota bị mất kết nối mà hệ thống vẫn cần bảo vệ backend?"
+        knowledge: "Đánh giá chiến lược fail-open (cho qua để giữ sẵn sàng, kèm local rate limit dự phòng bảo vệ backend) so với fail-closed (chặn khi không kiểm được quota đối với API có rủi ro tài chính hoặc lạm dụng cao)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế fault injection để thử nghiệm timeout và lỗi HTTP giữa các service mà không gây ảnh hưởng ngoài ý muốn ra sao?"
+        knowledge: "Áp dụng nguyên tắc khoanh vùng thử nghiệm: giới hạn inject delay/abort theo tỷ lệ phần trăm nhỏ hoặc chỉ kích hoạt qua header kiểm thử riêng cho người dùng/request test thay vì áp dụng đại trà trên toàn bộ production traffic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ sử dụng dữ liệu từ fault injection để xác nhận khả năng chịu lỗi của chuỗi request nhiều hop như thế nào?"
+        knowledge: "Kết hợp dữ liệu trace, metric và tỷ lệ thành công trong lúc tiêm lỗi nhân tạo để kiểm chứng xem timeout có khớp ngân sách, fallback có kích hoạt đúng và lỗi ở nhánh phụ không làm sập luồng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xử lý trường hợp retry làm p99 latency tăng mặc dù tỷ lệ thành công được cải thiện như thế nào?"
+        knowledge: "Phân tích đánh đổi tail latency vs availability: retry buộc một số request chờ hết per-try timeout cộng backoff rồi mới chạy lại; cần tối ưu per-try timeout ngắn hợp lý, kết hợp hedged request hoặc kiểm soát retry budget."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "mTLS, CA, SPIFFE và Vòng đời Chứng chỉ Workload"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt mTLS ở tầng truyền tải với cơ chế xác thực người dùng cuối trong ứng dụng như thế nào?"
+        knowledge: "Tách biệt hai tầng tin cậy: mTLS xác thực hai chiều danh tính máy/workload (service-to-service) và mã hóa kênh truyền tải; xác thực người dùng cuối (JWT/OAuth2/session) xác minh danh tính và quyền của end-user ở tầng request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả quá trình hai workload xác minh danh tính lẫn nhau khi thiết lập kết nối mTLS qua mesh ra sao?"
+        knowledge: "Hiểu quy trình TLS bắt tay hai chiều giữa proxy nguồn và proxy đích: cả hai đều trình chứng chỉ X.509, kiểm tra chữ ký theo root CA chung và đối chiếu định danh SAN/SPIFFE trong chứng chỉ với chính sách tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích cách định danh workload dựa trên service account hoặc identity được cấp phát trong mesh như thế nào?"
+        knowledge: "Nắm cơ chế gắn danh tính mật mã vào runtime identity: Kubernetes ServiceAccount (token chứng thực Pod) được control plane kiểm tra khi nhận CSR để ký chứng chỉ chứa danh tính namespace/serviceaccount trong trường SAN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá vai trò của CA và chuỗi tin cậy chứng chỉ trong việc cấp danh tính cho service như thế nào?"
+        knowledge: "Hiểu kiến trúc PKI trong mesh: Root CA làm neo tin cậy, Intermediate CA ký phát chứng chỉ workload ngắn hạn và Trust Bundle được phân phối đồng bộ tới mọi proxy để xác minh chuỗi chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra cơ chế phân phối, gia hạn và thay chứng chỉ ngắn hạn cho proxy mà không phải restart ứng dụng ra sao?"
+        knowledge: "Nắm cơ chế Secret Discovery Service (SDS) hoặc kênh cấp phát động giữa proxy và control plane/node agent: chứng chỉ sống trong bộ nhớ proxy, được tự động làm mới trước khi hết hạn (graceful rotation) mà không chạm tới container ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xây dựng lộ trình chuyển từ mTLS permissive sang strict để giảm rủi ro gián đoạn như thế nào?"
+        knowledge: "Vận dụng chiến lược chuyển đổi theo từng bước: bật permissive để đích chấp nhận cả plaintext và mTLS, theo dõi telemetry xác nhận mọi client đã gửi mTLS, khắc phục workload ngoài mesh rồi mới chuyển strict theo từng workload/namespace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chẩn đoán khi chuyển sang strict mTLS khiến một workload chưa tham gia mesh bị từ chối kết nối ra sao?"
+        knowledge: "Hiểu cơ chế lỗi TLS handshake/connection reset khi client gửi plaintext tới đích strict mTLS, cách kiểm tra workload nguồn có sidecar hay không, cấu hình ngoại lệ port/peer policy hoặc phương án đưa nguồn vào mesh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt mã hóa traffic trong mesh với mã hóa end-to-end đến chính ứng dụng đối với các yêu cầu tuân thủ ra sao?"
+        knowledge: "Xác định ranh giới giải mã của sidecar: mTLS bảo vệ đường truyền giữa proxy-tới-proxy trên mạng, nhưng traffic từ proxy tới container ứng dụng qua loopback thường là plaintext; nếu quy định tuân thủ cấm giải mã ở proxy thì cần mã hóa tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra thông tin định danh peer qua metadata xác thực thay vì dựa vào địa chỉ IP trong môi trường Pod thay đổi liên tục như thế nào?"
+        knowledge: "Hiểu lý do IP Pod là phù du (ephemeral) dễ tái sử dụng, trong khi chứng chỉ mTLS mang danh tính bất biến gắn với ServiceAccount/namespace; proxy trích xuất peer principal từ SAN/TLS metadata để thực thi policy và ghi log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức trust domain và quan hệ tin cậy khi hai cluster có CA hoặc chính sách danh tính khác nhau ra sao?"
+        knowledge: "Nắm khái niệm Trust Domain và Federation: dùng chung một Root CA với Intermediate CA riêng cho mỗi cluster, hoặc trao đổi trust bundle giữa các trust domain khác nhau kèm quy tắc ánh xạ/kiểm soát danh tính liên cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích SPIFFE ID hoặc chuẩn định danh tương đương giúp xác thực workload giữa nhiều nền tảng như thế nào?"
+        knowledge: "Hiểu cấu trúc URI chuẩn hóa của SPIFFE ID (spiffe://<trust-domain>/ns/<namespace>/sa/<service-account> hoặc dạng tương đương) được nhúng vào X.509 SVID để tạo định danh workload thống nhất xuyên suốt Kubernetes, VM và cloud khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế quy trình thu hồi hoặc thay khóa khi một chứng chỉ workload hoặc khóa CA bị lộ như thế nào?"
+        knowledge: "Vận dụng đặc tính chứng chỉ ngắn hạn (short-lived TTL giảm nhu cầu CRL nặng nề) cho workload bị lộ kết hợp thu hồi/chặn identity ở authorization policy; với CA bị lộ cần quy trình dual-trust (phát hành root/intermediate mới song song, xoay toàn bộ workload rồi loại bỏ CA cũ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Authentication, Authorization Policy và Zero Trust"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt authentication policy và authorization policy trên một luồng gọi service từ frontend đến backend ra sao?"
+        knowledge: "Phân tách hai bước kiểm soát: authentication (PeerAuthentication/RequestAuthentication) xác minh danh tính 'bạn là ai' qua mTLS hoặc JWT; authorization quyết định 'bạn được phép làm gì' dựa trên danh tính đã xác thực và thuộc tính request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ áp dụng nguyên tắc quyền tối thiểu để chỉ service A được phép gọi một tập endpoint của service B như thế nào?"
+        knowledge: "Vận dụng mô hình zero-trust mặc định từ chối (default-deny) tại service B, sau đó chỉ mở quy tắc ALLOW cho principal định danh của service A trên đúng HTTP method và đường dẫn endpoint cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng chính sách phân quyền dựa trên namespace, service account, HTTP method và path ra sao?"
+        knowledge: "Hiểu cấu trúc ba phần của rule phân quyền trong mesh: Source/Principal (namespace, service account), Operation (host, port, HTTP method, path) và Action (ALLOW/DENY), kết hợp điều kiện phụ trợ như JWT claims."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định những trường hợp phân quyền theo IP không còn đủ tin cậy trong môi trường mesh như thế nào?"
+        knowledge: "Nhận diện hạn chế của IP-based ACL trong môi trường động: Pod tự động scale/restart đổi IP liên tục, IP có thể bị tái cấp phát cho workload khác, hoặc lưu lượng qua NAT/gateway làm mất IP nguồn thực tế của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra chính sách mặc định deny và các ngoại lệ cần thiết trước khi áp dụng toàn namespace ra sao?"
+        knowledge: "Nắm quy trình kiểm kê phụ thuộc trước khi siết quyền: rà soát đồ thị traffic thực tế, lưu ý các luồng hệ thống như health probe của kubelet, Prometheus scrape metric, DNS hoặc ingress controller để tạo ngoại lệ hoặc đặt chế độ audit/dry-run trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý khi một service bị từ chối dù hai đầu đã bắt tay mTLS thành công bằng quy trình kiểm tra nào?"
+        knowledge: "Phân biệt lỗi xác thực (TLS handshake fail) với lỗi phân quyền (RBAC access denied / HTTP 403 từ proxy đích): kiểm tra principal thực tế trong chứng chỉ nguồn, thứ tự ưu tiên của rule DENY/ALLOW, điều kiện method/path và trạng thái đồng bộ policy tại proxy đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phối hợp Kubernetes NetworkPolicy với authorization policy của mesh mà không nhầm vai trò của hai cơ chế như thế nào?"
+        knowledge: "Áp dụng mô hình phòng thủ theo chiều sâu (defense-in-depth): NetworkPolicy kiểm soát ở tầng L3/L4 dựa trên Pod label/IP/port ngay cả khi sidecar bị lỗi hoặc bypass; mesh authorization kiểm soát ở tầng L7 dựa trên mật mã identity, HTTP method/path và JWT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ bảo vệ traffic không được proxy hỗ trợ hoặc bị bypass bằng các biện pháp an ninh bổ sung ra sao?"
+        knowledge: "Nhận diện điểm mù của proxy (UDP, ICMP hoặc cổng bị loại trừ) và bù đắp bằng NetworkPolicy chặt chẽ ở tầng CNI, Pod Security Standards giới hạn quyền NET_ADMIN/hostNetwork, cùng mã hóa ở tầng ứng dụng nếu cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn bước kiểm tra xác thực JWT ở ingress hoặc tại backend theo phạm vi tin cậy và dữ liệu cần bảo vệ như thế nào?"
+        knowledge: "Cân nhắc nơi xác thực chữ ký và trích xuất claim JWT: xác thực sớm tại ingress giúp chặn token rác ở biên, nhưng backend/sidecar đích vẫn cần kiểm tra lại hoặc tin cậy có điều kiện (chỉ khi đường truyền nội bộ đã được mTLS và policy bảo vệ) để tránh giả mạo header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý tình huống application authorization phụ thuộc dữ liệu nghiệp vụ mà proxy không có quyền truy cập như thế nào?"
+        knowledge: "Xác định ranh giới giữa coarse-grained authz tại mesh (service nào được gọi endpoint nào, kiểm tra role/claim cơ bản) với fine-grained/ABAC authz trong ứng dụng (kiểm tra quyền sở hữu bản ghi, trạng thái đơn hàng), hoặc dùng external authorization hook khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá giới hạn của policy lớp 7 đối với traffic đã mã hóa thêm ở tầng ứng dụng như thế nào?"
+        knowledge: "Hiểu rằng khi payload đã bị mã hóa end-to-end bên trong ứng dụng hoặc giao thức nhị phân không chuẩn, proxy không thể đọc header/path HTTP để thực thi định tuyến hay RBAC L7, mà chỉ áp dụng được kiểm soát kết nối ở tầng L4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt kiểm soát truy cập north-south và east-west trong một kiến trúc microservices ra sao?"
+        knowledge: "Phân biệt mô hình bảo vệ biên north-south (từ người dùng/đối tác ngoài qua WAF, API Gateway, OAuth2/OIDC vào cụm) với vi phân đoạn east-west (mTLS giữa các microservice nội bộ và zero-trust RBAC ngăn di chuyển ngang khi một service bị xâm nhập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ tổ chức phân quyền thay đổi chính sách mesh để nhóm ứng dụng không thể làm suy yếu cấu hình bảo mật chung như thế nào?"
+        knowledge: "Kết hợp Kubernetes RBAC theo namespace, chính sách Admission Controller/OPA Gatekeeper kiểm tra rule nguy hiểm (như cho phép wildcard principal hoặc hạ cấp mTLS permissive) và quy trình review GitOps phân tách quyền giữa platform team và app team."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Quan sát (Observability), Telemetry, Tracing và Cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những chỉ số request rate, error rate và duration mà proxy có thể thu thập mà không sửa ứng dụng?"
+        knowledge: "Hiểu mô hình Golden Signals / RED metrics (Rate, Errors, Duration) thu thập tự động ở L7 proxy cho mọi giao tiếp qua mesh, phân tách theo chiều inbound/outbound và mã trạng thái HTTP/gRPC mà không cần nhúng SDK metric vào ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt telemetry thu ở data plane với log nghiệp vụ cần được phát ra từ ứng dụng như thế nào?"
+        knowledge: "Phân tách ranh giới quan sát: data plane chỉ thấy metadata giao thông mạng và giao thức (latency, HTTP status, bytes, peer identity); ứng dụng chịu trách nhiệm ghi nhận ngữ cảnh nghiệp vụ, trạng thái xử lý nội bộ và lỗi domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng distributed tracing để theo dõi một request đi qua nhiều sidecar và backend như thế nào?"
+        knowledge: "Nắm vai trò của trace ID và parent/child span ID được tạo tại proxy nguồn/đích cho mỗi hop mạng, giúp ghép thành biểu đồ thác (waterfall) chỉ ra thời gian thực thi ở từng service và độ trễ truyền qua sidecar."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra sự liên tục của trace context khi request đổi từ HTTP sang gRPC hoặc đi qua gateway như thế nào?"
+        knowledge: "Hiểu yêu cầu bắt buộc về context propagation: dù proxy tự sinh span, mã nguồn ứng dụng vẫn phải chuyển tiếp các header chuẩn (như W3C traceparent hoặc B3) từ request đến sang các request gọi ra tiếp theo, kể cả khi chuyển đổi HTTP sang gRPC metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích vì sao mesh có thể thấy latency kết nối nhưng không biết nguyên nhân xử lý chậm bên trong ứng dụng ra sao?"
+        knowledge: "Nhận thức góc nhìn hộp đen (black-box) của proxy: sidecar đo được tổng thời gian từ lúc chuyển request tới container đến lúc nhận byte phản hồi, nhưng không nhìn thấy truy vấn SQL chậm, lock contention hay garbage collection bên trong tiến trình ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt độ trễ do proxy, thời gian chờ mạng và thời gian xử lý backend bằng những phép đo nào?"
+        knowledge: "Vận dụng cách so sánh các mốc thời gian trên chuỗi span và metric proxy (upstream time, request duration ở sidecar nguồn vs sidecar đích vs ứng dụng) để tách riêng overhead của sidecar, RTT mạng giữa hai node và thời gian xử lý thực của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn p50, p95 và p99 latency khi đánh giá tác động của mesh lên trải nghiệm người dùng như thế nào?"
+        knowledge: "Hiểu sự khác biệt giữa trung vị p50 (hành vi thông thường) và tail latency p95/p99 (phản ánh chi phí bắt tay TLS mới, retry, hàng đợi hoặc nhiễu CPU ở số ít request nhưng ảnh hưởng mạnh đến trải nghiệm người dùng trên chuỗi nhiều service)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xây dựng dashboard theo source workload, destination workload, namespace và response code để phát hiện bất thường ra sao?"
+        knowledge: "Vận dụng các nhãn chiều chuẩn của mesh telemetry (source_workload, destination_workload, namespace, response_code, response_flags) để khoanh vùng nhanh bất thường thuộc về phía gọi hay phía nhận và phân biệt lỗi mạng/proxy với lỗi ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm soát cardinality của metric labels để tránh hệ thống giám sát quá tải khi số service tăng mạnh như thế nào?"
+        knowledge: "Hiểu nguy cơ bùng nổ chuỗi thời gian (high cardinality explosion) khi gắn các giá trị biến thiên cao như user ID, Pod IP hay URL path chứa tham số vào label metric, và cách giới hạn/chuẩn hóa label hoặc gom nhóm endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức access log ở proxy để điều tra lỗi mà không ghi lộ token hoặc thông tin cá nhân như thế nào?"
+        knowledge: "Cân bằng giữa nhu cầu điều tra sự cố và bảo mật dữ liệu: lọc hoặc chỉ ghi access log khi có lỗi (4xx/5xx/response flags), ẩn hoặc không ghi header nhạy cảm (Authorization, Cookie, query string chứa PII) và kiểm soát dung lượng log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá sampling của tracing theo lưu lượng thực tế để cân bằng chi phí và khả năng điều tra lỗi ra sao?"
+        knowledge: "Nắm chiến lược chọn tỷ lệ lấy mẫu (head-based sampling tỷ lệ thấp ở traffic cao vs tail-based sampling giữ lại trace có lỗi/độ trễ cao) để tránh tốn băng thông collector và lưu trữ mà vẫn đủ dữ liệu điều tra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ tìm nguyên nhân số liệu success rate trong mesh khác với số liệu do backend báo cáo như thế nào?"
+        knowledge: "Phân tích các nguyên nhân lệch số liệu giữa hai lớp: request bị chặn bởi authz/rate-limit tại proxy chưa tới ứng dụng, client ngắt kết nối sớm, proxy thực hiện retry ẩn đối với lỗi tạm thời hoặc khác biệt cách định nghĩa lỗi 4xx/5xx."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế cảnh báo khi tỷ lệ 5xx, timeout hoặc kết nối bị từ chối tăng cao trong một luồng gọi service như thế nào?"
+        knowledge: "Áp dụng thiết kế alert gắn với triệu chứng và burn-rate SLO, phân tách ngưỡng cảnh báo cho lỗi upstream thực sự với lỗi do chính sách/kết nối proxy (upstream reset, circuit breaker open, mTLS reject) nhằm giảm cảnh báo giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chẩn đoán Data Plane, Kiểm thử Policy và Nâng cấp Mesh"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định sự cố nằm ở DNS, route, mTLS, authorization hay upstream bằng thứ tự kiểm tra nào?"
+        knowledge: "Vận dụng tư duy loại trừ theo lớp đường đi request: kiểm tra phân giải DNS -> kết nối và khớp rule route/listener -> bắt tay mTLS/identity -> quyết định RBAC authorization -> trạng thái khỏe của upstream backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đọc thông tin cấu hình thực tế của proxy để xác định route hoặc cluster nào đã được control plane áp dụng ra sao?"
+        knowledge: "Nắm cách truy xuất cấu hình đang chạy trong bộ nhớ proxy (listeners, routes, clusters, endpoints và secrets) để xác minh rule L7, subset và địa chỉ Pod đích thực sự có mặt trên data plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đối chiếu trạng thái desired configuration với trạng thái đã nhận tại data plane để phát hiện cấu hình chưa đồng bộ như thế nào?"
+        knowledge: "Hiểu cơ chế theo dõi trạng thái đồng bộ xDS (ACK/NACK, proxy sync status) giữa control plane và từng proxy để phát hiện cấu hình bị từ chối do sai cú pháp hoặc proxy bị tụt phiên bản cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng log của control plane, proxy và ứng dụng để truy vết một lỗi request qua các lớp ra sao?"
+        knowledge: "Kết hợp đọc mã lỗi/response flags đặc trưng trong access log của proxy (như lỗi kết nối upstream, ngắt mạch, từ chối TLS/RBAC), log đẩy cấu hình/cấp chứng chỉ ở control plane và log xử lý nội bộ của ứng dụng theo cùng request/trace ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra các thay đổi mesh policy bằng môi trường staging và traffic mô phỏng trước khi triển khai như thế nào?"
+        knowledge: "Áp dụng quy trình kiểm thử thay đổi cấu hình mạng: kiểm định schema tĩnh (lint/dry-run), thử nghiệm trên staging với traffic replay hoặc header-based routing/mirroring để xác nhận không gây rớt kết nối trước khi áp dụng rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá tương thích phiên bản control plane và data plane trước khi thực hiện nâng cấp rolling upgrade ra sao?"
+        knowledge: "Nắm nguyên tắc version skew policy giữa control plane và proxy, ưu tiên chiến lược nâng cấp canary control plane (revision-based upgrade) thay vì in-place, theo dõi API CRD deprecated và nâng cấp dần data plane bằng restart cuốn chiếu Pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế rollback cấu hình route hoặc policy khi một thay đổi làm tăng lỗi kết nối như thế nào?"
+        knowledge: "Vận dụng khả năng hoàn tác nhanh qua quản lý phiên bản GitOps/revision: tách biệt cấu hình thay đổi nhỏ, lưu snapshot cấu hình ổn định gần nhất, có ngưỡng tự động phát hiện tăng lỗi để khôi phục rule cũ và kiểm tra proxy đã nhận ACK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Vận hành Production, Chi phí, Multi-Cluster và Đánh giá áp dụng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm soát resource requests và limits cho proxy để tránh làm Pod bị thiếu CPU hoặc bộ nhớ như thế nào?"
+        knowledge: "Hiểu yếu tố làm proxy tốn tài nguyên (số endpoint toàn mesh khiến bộ nhớ tăng, lưu lượng RPS và TLS handshake làm tăng CPU) và cách định cỡ requests/limits hợp lý kết hợp giới hạn phạm vi cấu hình (sidecar scope) để tránh OOMKill hay CPU throttling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn workload cần tắt sidecar injection dựa trên các giới hạn về vòng đời và giao tiếp nào?"
+        knowledge: "Nhận diện các workload không phù hợp với sidecar: batch Job ngắn hạn cần thoát ngay khi xong (sidecar giữ tiến trình sống), ứng dụng chạy hostNetwork, workload yêu cầu độ trễ cực thấp micro-giây hoặc giao thức đặc thù không qua proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt tác động của readiness, startup và termination lifecycle của proxy đối với request đang xử lý như thế nào?"
+        knowledge: "Nắm trình tự khởi động và tắt container trong Pod: đảm bảo proxy sẵn sàng nhận traffic trước ứng dụng lúc startup, đồng thời trì hoãn việc tắt proxy khi nhận SIGTERM (preStop/hold-until-app-terminates) để không cắt đứt kết nối ứng dụng đang đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế quy trình drain kết nối trước khi Pod hoặc sidecar bị dừng để giảm số request thất bại ra sao?"
+        knowledge: "Hiểu cơ chế graceful shutdown và connection draining: gỡ Pod khỏi EndpointSlice trước, chờ độ trễ lan truyền cấu hình tới proxy client, giữ proxy tiếp tục phục vụ in-flight request trong grace period trước khi đóng listener hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lên kế hoạch triển khai mesh vào namespace đang chạy production mà vẫn giữ hoạt động của dịch vụ ngoài mesh như thế nào?"
+        knowledge: "Vận dụng lộ trình rollout không gián đoạn: gắn nhãn namespace và kiểm soát opt-in theo từng workload, giữ mTLS ở chế độ permissive trong giai đoạn chuyển tiếp để giao tiếp hai chiều với workload chưa inject vẫn thông suốt rồi mới siết chặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá tác động của network policy, CNI và Pod security khi bật tự động injection hoặc chuyển hướng traffic ra sao?"
+        knowledge: "Kiểm tra các xung đột hạ tầng Kubernetes: quyền NET_ADMIN của init container so với Pod Security Standards (Restricted), tương thích CNI chaining/eBPF, và luật NetworkPolicy chặn cổng giao tiếp tới control plane hoặc webhook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tổ chức cấu hình mesh bằng GitOps hoặc infrastructure as code để xem xét và kiểm toán thay đổi như thế nào?"
+        knowledge: "Áp dụng quản trị cấu hình khai báo (declarative config) trên Git: tách repo hoặc quyền phê duyệt giữa chính sách nền tảng (mTLS, egress, authz) và route ứng dụng, tích hợp CI validation/policy-as-code và lưu vết audit trước khi đồng bộ lên cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định SLO và ngân sách lỗi riêng cho control plane và data plane theo mức ảnh hưởng đến ứng dụng như thế nào?"
+        knowledge: "Phân tách mục tiêu tin cậy theo tác động thực tế: data plane gắn chặt với SLO availability và latency overhead của request người dùng; control plane đo bằng độ trễ phân phối cấu hình, tỷ lệ cấp phát chứng chỉ thành công và thời gian hội tụ endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế thử nghiệm tải trước và sau khi triển khai mesh để đo mức tăng CPU, RAM và latency ra sao?"
+        knowledge: "Vận dụng phương pháp benchmark có đối chứng (A/B baseline): giữ nguyên workload, kịch bản tải và kích thước payload để đo chênh lệch p50/p95/p99 latency, tổng CPU/RAM tiêu thụ của proxy và giới hạn thông lượng trước và sau khi bật mTLS/telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá tổng chi phí sở hữu của mesh dựa trên số workload, số proxy và yêu cầu vận hành như thế nào?"
+        knowledge: "Tính toán TCO toàn diện gồm chi phí hạ tầng trực tiếp (CPU/RAM cho proxy và control plane tỷ lệ thuận số Pod, chi phí lưu trữ metric/trace tăng thêm) và chi phí vận hành (đào tạo đội ngũ, nâng cấp phiên bản, xử lý sự cố phức tạp hơn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn một mô hình mesh phù hợp cho workload ngoài Kubernetes hoặc nhiều cluster dựa trên những giới hạn nào?"
+        knowledge: "Đánh giá các ràng buộc hạ tầng: mô hình mạng phẳng (flat network) hay qua gateway biên, khả năng chạy agent/proxy trên VM, độ trễ liên kết WAN giữa các cluster và yêu cầu đồng bộ registry/CA phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ mô tả cách thiết lập danh tính và định tuyến traffic giữa hai cluster trong một multi-cluster mesh như thế nào?"
+        knowledge: "Hiểu hai trụ cột liên cụm: thiết lập chuỗi tin cậy CA chung (hoặc trust federation) để proxy hai cluster xác thực mTLS lẫn nhau, và kết nối service discovery/east-west gateway để định tuyến minh bạch tới endpoint ở cluster đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định rủi ro khi các cluster mất kết nối với nhau nhưng vẫn cần giải quyết request cục bộ ra sao?"
+        knowledge: "Vận dụng nguyên tắc cô lập lỗi liên vùng (fault isolation) và locality ưu tiên cục bộ: tránh cấu hình control plane đơn lẻ điều khiển chéo khi mạng WAN chập chờn, giữ bản sao registry/CA độc lập tại mỗi cluster để traffic nội bộ không bị ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ so sánh service mesh với việc dùng thư viện resilience và telemetry trong ứng dụng để quyết định có nên áp dụng ra sao?"
+        knowledge: "Tổng hợp ma trận quyết định kiến trúc: hệ thống đồng nhất một ngôn ngữ, ít service và không cần mTLS/zero-trust động có thể ưu tiên thư viện nhẹ; hệ thống đa ngôn ngữ, quy mô lớn cần chuẩn hóa bảo mật và quan sát độc lập với code thì mesh phát huy giá trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Xử lý sự cố và Thiết kế kiến trúc thực tế"
+    questions:
+      - index: 0
+        question: "Nếu Pod đã được inject sidecar nhưng request vẫn gọi thẳng đến backend, bạn sẽ kiểm tra quá trình chuyển hướng lưu lượng như thế nào?"
+        knowledge: "Kiểm tra các nguyên nhân khiến traffic bỏ qua proxy: thiếu init container/CNI rule trong network namespace của Pod, cấu hình loại trừ IP/port/CIDR hoặc giao thức không được intercept, hoặc ứng dụng gọi trực tiếp loopback/hostNetwork."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu mTLS strict vừa bật khiến một service không giao tiếp được với service khác, bạn sẽ khoanh vùng identity, trust và policy ra sao?"
+        knowledge: "Phân tách kiểm tra theo thứ tự: cả hai phía đều có proxy và chứng chỉ hợp lệ hay không, chung trust domain/CA hay không, chế độ mTLS ở cấp mesh/namespace/workload có xung đột không, và lỗi xảy ra ở bước TLS handshake hay authorization policy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu canary nhận nhiều lưu lượng hơn tỷ lệ cấu hình, bạn sẽ kiểm tra hành vi kết nối dài, route và load balancing như thế nào?"
+        knowledge: "Nhận diện các nguyên nhân làm lệch tỷ lệ canary: kết nối dài HTTP/2 hoặc gRPC không bị chia theo từng request ở L4, thiếu định nghĩa subset hoặc rule khớp sai dẫn về service chung, hay cơ chế locality/outlier detection đẩy tải dồn sang subset khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu latency của ứng dụng tăng mạnh sau khi bật mesh, bạn sẽ xác định chi phí proxy, cấu hình retry và độ trễ mạng như thế nào?"
+        knowledge: "Khoanh vùng nguồn gốc tăng trễ bằng telemetry nhiều hop: tách thời gian xử lý proxy (CPU throttling của sidecar, TLS handshake lặp lại do không dùng keep-alive), khuếch đại độ trễ do retry/timeout ẩn, và lưu lượng vô tình đi chéo zone/cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu control plane tạm ngừng hoạt động trong giờ cao điểm, bạn sẽ xác định loại request nào vẫn phục vụ được và loại thay đổi nào bị ảnh hưởng ra sao?"
+        knowledge: "Phân biệt lưu lượng hiện hữu tiếp tục chạy bình thường nhờ cached config trên data plane với các tác vụ bị gián đoạn: không đồng bộ được endpoint của Pod mới scale/restart, không áp dụng rule route/authz mới và không cấp phát chứng chỉ mới cho Pod khởi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu backend đã xử lý thành công nhưng client nhận timeout và retry, bạn sẽ phân chia cơ chế chống lặp giữa mesh và ứng dụng như thế nào?"
+        knowledge: "Xác định ranh giới năng lực: proxy không thể tự khử trùng lặp cho thao tác có trạng thái sau khi request đã gửi tới backend; cần đồng bộ timeout giữa hai lớp, tắt retry tự động tại mesh cho API không idempotent và triển khai idempotency key ở ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu một namespace áp dụng default-deny làm gián đoạn việc gọi service, bạn sẽ xây dựng quy trình khôi phục và giảm thiểu tái diễn như thế nào?"
+        knowledge: "Kết hợp xử lý khẩn cấp (khoanh vùng rule vừa áp dụng qua audit/access log bị từ chối RBAC để rollback hoặc bổ sung ALLOW cho luồng thiếu) với biện pháp phòng ngừa dài hạn (kiểm kê dependency graph, thử nghiệm chế độ audit/dry-run và kiểm duyệt GitOps)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu hệ thống microservices có hàng trăm service, nhiều nhóm phát triển và yêu cầu mTLS, canary, tracing, bạn sẽ đề xuất kiến trúc mesh và lộ trình triển khai ra sao?"
+        knowledge: "Vận dụng kiến trúc quy mô lớn: thiết kế control plane HA, giới hạn phạm vi cấu hình (scope/export) để giảm tiêu thụ RAM proxy, chuẩn hóa GitOps phân quyền chính sách và lộ trình cuốn chiếu từng pha (observability trước -> mTLS permissive/strict -> zero-trust authz và canary)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

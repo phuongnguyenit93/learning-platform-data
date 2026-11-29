@@ -1,0 +1,730 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Alloy, Component Graph và Pipeline Metrics Prometheus"
+    questions:
+      - index: 0
+        question: "Grafana Alloy nằm ở lớp nào trong kiến trúc observability?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lớp lưu trữ dài hạn đứng giữa index và object storage."
+            explanation: "Sai, lưu trữ dài hạn giữa index và object storage là vai trò của các backend như Mimir, Loki hoặc Tempo, không phải collector."
+          - id: B
+            answer: "Lớp dashboard đứng giữa người dùng và truy vấn dữ liệu."
+            explanation: "Sai, lớp trực quan hóa và truy vấn dữ liệu thuộc về Grafana UI, còn Alloy chạy ở tầng thu thập và định tuyến telemetry."
+          - id: C
+            answer: "Lớp thu thập và xử lý giữa nguồn telemetry và backend."
+            explanation: "Đúng, Grafana Alloy đóng vai trò bộ thu thập đa tín hiệu giúp discovery, thu thập, xử lý và chuyển tiếp metrics, logs, traces cùng profiles tới các backend."
+          - id: D
+            answer: "Lớp instrument nằm trong từng thư viện ứng dụng."
+            explanation: "Sai, instrumentation là phần SDK hoặc agent gắn bên trong ứng dụng để phát sinh telemetry trước khi đẩy ra Alloy."
+        correctAnswerId: C
+      - index: 1
+        question: "Component graph trong cấu hình Alloy thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quan hệ dữ liệu từ component nguồn qua xử lý tới đích."
+            explanation: "Đúng, Alloy xây dựng đồ thị phụ thuộc có hướng từ các tham chiếu output giữa component nguồn, bộ xử lý và component ghi dữ liệu đích."
+          - id: B
+            answer: "Danh sách dashboard sử dụng cùng một data source."
+            explanation: "Sai, dashboard và data source được cấu hình trong Grafana chứ không phải cấu trúc của component graph trong Alloy."
+          - id: C
+            answer: "Thứ tự file cấu hình được đọc từ thư mục cài đặt."
+            explanation: "Sai, Alloy đánh giá cấu hình theo biểu thức phụ thuộc giữa các component chứ không phụ thuộc vào thứ tự nạp tệp thuần túy."
+          - id: D
+            answer: "Quan hệ phụ thuộc giữa các pod Kubernetes trong cluster."
+            explanation: "Sai, component graph mô tả luồng dữ liệu nội bộ bên trong Alloy thay vì quan hệ triển khai giữa các Pod trên Kubernetes."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong River, hai component cùng loại cần được phân biệt bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên file YAML cùng namespace Kubernetes hiện tại."
+            explanation: "Sai, cấu hình Alloy dùng cú pháp River chứ không phải YAML và không định danh component bằng tên file hay namespace Kubernetes."
+          - id: B
+            answer: "Tên service và version lấy từ biến môi trường."
+            explanation: "Sai, biến môi trường chỉ dùng để truyền giá trị cấu hình động, không phải định danh duy nhất của một block component trong River."
+          - id: C
+            answer: "Tên component và label định danh trong cấu hình."
+            explanation: "Đúng, mỗi component trong River được khai báo theo dạng `component_name \"label\"`, giúp phân biệt nhiều instance cùng loại và tham chiếu chính xác output của từng instance."
+          - id: D
+            answer: "Địa chỉ IP và port của backend nhận telemetry."
+            explanation: "Sai, IP và port là thuộc tính kết nối bên trong block; hai component cùng loại vẫn có thể trỏ cùng backend nhưng bắt buộc khác label định danh."
+        correctAnswerId: C
+      - index: 3
+        question: "Tham chiếu tới trường output của component thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc lại toàn bộ nội dung cấu hình của component nguồn."
+            explanation: "Sai, tham chiếu như `discovery.kubernetes.pods.targets` chỉ lấy dữ liệu đã xuất ra của component chứ không sao chép các tham số cấu hình nguồn."
+          - id: B
+            answer: "Đưa target hoặc dữ liệu đã xuất sang component kế tiếp."
+            explanation: "Đúng, việc truyền trường output (như `targets`, `receiver`, `output`) vào argument của component khác tạo nên liên kết truyền dữ liệu trong component graph."
+          - id: C
+            answer: "Tự khởi động lại component nếu receiver đích ngừng hoạt động."
+            explanation: "Sai, tham chiếu output xác lập luồng dữ liệu và thứ tự đánh giá biểu thức, không phải cơ chế giám sát để khởi động lại component."
+          - id: D
+            answer: "Tạo bản sao cấu hình cho mọi Alloy instance trong cluster."
+            explanation: "Sai, tham chiếu chỉ kết nối các component trong cùng cấu hình Alloy hiện tại, không nhân bản cấu hình sang các instance khác."
+        correctAnswerId: B
+      - index: 4
+        question: "discovery.kubernetes thường cung cấp loại dữ liệu nào cho pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trace spans đã batch và gắn resource attributes."
+            explanation: "Sai, trace spans đã batch thuộc pipeline OpenTelemetry (`otelcol.receiver.otlp`, `otelcol.processor.batch`), không phải đầu ra của `discovery.kubernetes`."
+          - id: B
+            answer: "Metric samples đã scrape và sẵn sàng remote write."
+            explanation: "Sai, `discovery.kubernetes` chỉ tìm kiếm đối tượng cần theo dõi, còn nhiệm vụ scrape để tạo metric samples thuộc về `prometheus.scrape`."
+          - id: C
+            answer: "Targets kèm metadata Kubernetes theo role được chọn."
+            explanation: "Đúng, `discovery.kubernetes` theo dõi Kubernetes API theo `role` (`pod`, `service`, `endpoints`, `node`,...) và xuất danh sách `targets` gắn sẵn nhãn `__meta_kubernetes_*`."
+          - id: D
+            answer: "Log events đã parse từ mọi container trong namespace."
+            explanation: "Sai, đọc và parse dòng log container là công việc của `loki.source.kubernetes` và `loki.process`, không phải component discovery."
+        correctAnswerId: C
+      - index: 5
+        question: "discovery.relabel thường được đặt ở đâu trong metrics pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trước Kubernetes API để thay đổi nhãn của Pod."
+            explanation: "Sai, `discovery.relabel` chỉ biến đổi danh sách target trong bộ nhớ của Alloy, không ghi sửa label lên đối tượng Pod trên Kubernetes API."
+          - id: B
+            answer: "Sau khi dashboard truy vấn xong để đổi legend."
+            explanation: "Sai, định dạng legend khi truy vấn diễn ra ở tầng Grafana/PromQL sau khi dữ liệu đã được lưu, không nằm trong quá trình discovery."
+          - id: C
+            answer: "Lọc hoặc sửa target metadata trước khi scrape metrics."
+            explanation: "Đúng, `discovery.relabel` đứng giữa `discovery.*` và `prometheus.scrape` để lọc target (`keep`/`drop`) hoặc ánh xạ các nhãn `__meta_*` thành nhãn target chuẩn trước khi scrape."
+          - id: D
+            answer: "Sau remote write để sửa mẫu đã lưu ở backend."
+            explanation: "Sai, một khi mẫu đã gửi qua `prometheus.remote_write` sang backend thì không thể relabel target nữa; bước này phải chạy trước khi scrape."
+        correctAnswerId: C
+      - index: 6
+        question: "prometheus.relabel khác discovery.relabel ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xử lý metric samples sau scrape, không sửa discovery targets."
+            explanation: "Đúng, `prometheus.relabel` nhận luồng metric samples từ `prometheus.scrape` để lọc metric, đổi tên hoặc bỏ nhãn dư thừa trước khi gửi remote write, khác với `discovery.relabel` hoạt động trên target list trước khi scrape."
+          - id: B
+            answer: "Lọc các Kubernetes namespace trước khi tìm discovery targets."
+            explanation: "Sai, lọc namespace trước khi scrape được thực hiện bằng `selectors` trong `discovery.kubernetes` hoặc `discovery.relabel`, không phải `prometheus.relabel`."
+          - id: C
+            answer: "Chuyển đổi metric samples thành log events trước khi ghi."
+            explanation: "Sai, `prometheus.relabel` chỉ biến đổi hoặc lọc Prometheus metric samples, không chuyển đổi signal sang log events."
+          - id: D
+            answer: "Định tuyến trace spans dựa trên nhóm resource attributes."
+            explanation: "Sai, xử lý và định tuyến trace spans thuộc nhóm component `otelcol.*`, không liên quan tới `prometheus.relabel`."
+        correctAnswerId: A
+      - index: 7
+        question: "Muốn chỉ scrape các target có nhãn môi trường production, action nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng keep với matcher cho nhãn môi trường tương ứng."
+            explanation: "Đúng, quy tắc `action = \"keep\"` cùng `regex` khớp giá trị production trên `source_labels` sẽ chỉ giữ lại những target thỏa điều kiện để đưa sang `prometheus.scrape`."
+          - id: B
+            answer: "Dùng hashmod để mã hóa toàn bộ target label set."
+            explanation: "Sai, `hashmod` tính giá trị băm theo modulo lên `source_labels` để chia tải target giữa nhiều collector (sharding), không dùng để lọc theo môi trường."
+          - id: C
+            answer: "Dùng drop để loại mọi target có nhãn production."
+            explanation: "Sai, `action = \"drop\"` sẽ loại bỏ các target khớp biểu thức, gây mất toàn bộ target thuộc môi trường production cần thu thập."
+          - id: D
+            answer: "Dùng replace để đổi địa chỉ scrape thành tên namespace."
+            explanation: "Sai, `replace` ghi đè `target_label` bằng giá trị mới và việc gán tên namespace vào `__address__` sẽ làm sai lệch địa chỉ endpoint scrape."
+        correctAnswerId: A
+      - index: 8
+        question: "prometheus.scrape đảm nhiệm công việc nào trong Alloy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi metric samples vào WAL rồi chuyển tới nhiều backend."
+            explanation: "Sai, ghi Write-Ahead Log (WAL) và đẩy mẫu qua HTTP Remote Write tới các backend là chức năng của `prometheus.remote_write`."
+          - id: B
+            answer: "Scrape metrics endpoint theo chu kỳ đã được cấu hình."
+            explanation: "Đúng, `prometheus.scrape` nhận danh sách `targets`, định kỳ gửi HTTP GET tới endpoint metrics (mặc định `/metrics`) theo `scrape_interval` và đẩy mẫu vào `forward_to`."
+          - id: C
+            answer: "Tạo metric từ log line bằng cách parse nội dung JSON."
+            explanation: "Sai, trích xuất metric từ dòng log là nhiệm vụ của `stage.metrics` bên trong `loki.process`, không phải `prometheus.scrape`."
+          - id: D
+            answer: "Nhận metric push từ ứng dụng qua giao thức Remote Write."
+            explanation: "Sai, tiếp nhận metric được push qua Remote Write là vai trò của `prometheus.receive_http`, còn `prometheus.scrape` hoạt động theo cơ chế pull."
+        correctAnswerId: B
+      - index: 9
+        question: "prometheus.remote_write dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Scrape endpoint HTTP của exporter theo lịch định kỳ."
+            explanation: "Sai, thu thập metrics bằng HTTP pull định kỳ từ exporter là nhiệm vụ của `prometheus.scrape`."
+          - id: B
+            answer: "Phát hiện target mới từ Kubernetes API server."
+            explanation: "Sai, phát hiện target từ Kubernetes API server do `discovery.kubernetes` đảm nhiệm."
+          - id: C
+            answer: "Đẩy metric samples tới endpoint hỗ trợ Remote Write."
+            explanation: "Đúng, `prometheus.remote_write` xuất `receiver` nhận metric samples từ `prometheus.scrape` hoặc `prometheus.relabel`, đệm qua WAL và gửi tới Prometheus, Mimir hoặc endpoint tương thích."
+          - id: D
+            answer: "Chuyển metric samples thành OpenTelemetry trace spans."
+            explanation: "Sai, `prometheus.remote_write` chỉ xuất dữ liệu theo giao thức Prometheus Remote Write, không chuyển đổi sang trace spans."
+        correctAnswerId: C
+      - index: 10
+        question: "Trong pipeline metrics cơ bản, dữ liệu đi theo luồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Scrape, exporter, discovery rồi log write."
+            explanation: "Sai, cần có targets từ discovery/exporter trước khi scrape, và dữ liệu metrics được gửi qua `prometheus.remote_write` chứ không phải log write."
+          - id: B
+            answer: "Remote write, scrape, exporter rồi discovery relabel."
+            explanation: "Sai, `remote_write` là điểm đích cuối cùng để đẩy mẫu ra backend, không thể đứng trước scrape và relabel."
+          - id: C
+            answer: "Discovery, remote write, scrape rồi exporter."
+            explanation: "Sai, không thể gửi dữ liệu tới `remote_write` trước khi `prometheus.scrape` thu thập metric samples từ targets."
+          - id: D
+            answer: "Exporter targets, scrape, relabel rồi remote write."
+            explanation: "Đúng, dữ liệu đi từ nguồn phát sinh `targets` (như exporter hoặc discovery), qua `prometheus.scrape` lấy mẫu, qua `prometheus.relabel` tinh chỉnh/lọc mẫu rồi tới `prometheus.remote_write`."
+        correctAnswerId: D
+      - index: 11
+        question: "prometheus.exporter.self được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đẩy log nội bộ của Alloy sang Loki endpoint."
+            explanation: "Sai, gửi log nội bộ của Alloy sang Loki dùng khối `logging { write_to = ... }` trỏ vào `loki.write`, không dùng `prometheus.exporter.self`."
+          - id: B
+            answer: "Tạo trace nội bộ để gửi sang Tempo backend."
+            explanation: "Sai, `prometheus.exporter.self` chỉ phục vụ metrics tự giám sát của tiến trình Alloy chứ không tạo trace spans cho Tempo."
+          - id: C
+            answer: "Thu metric hệ điều hành từ mọi node Kubernetes."
+            explanation: "Sai, thu thập metrics hệ điều hành của node là chức năng của `prometheus.exporter.unix`, không phải `self`."
+          - id: D
+            answer: "Expose metric nội bộ Alloy thành targets để scrape."
+            explanation: "Đúng, `prometheus.exporter.self` cung cấp danh sách `targets` trỏ về endpoint metrics nội bộ của chính Alloy để `prometheus.scrape` thu thập phục vụ tự giám sát."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Pipeline Logs Loki, OpenTelemetry Collector và Profiles Pyroscope"
+    questions:
+      - index: 0
+        question: "Component nào thường tail file log cục bộ trong Alloy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "loki.write đọc file và quản lý vị trí tail trên node."
+            explanation: "Sai, `loki.write` chỉ nhận log entries từ các component phía trước để gửi tới Loki backend, không trực tiếp mở hay đọc file trên đĩa."
+          - id: B
+            answer: "loki.process theo dõi filesystem rồi tự phát hiện file mới."
+            explanation: "Sai, `loki.process` xử lý các log entries đã được đọc (parse, filter, label), không đảm nhiệm việc theo dõi filesystem để phát hiện file."
+          - id: C
+            answer: "loki.source.file đọc log từ các đường dẫn cấu hình."
+            explanation: "Đúng, `loki.source.file` nhận các targets có nhãn `__path__` (thường từ `local.file_match`), tail file cục bộ và lưu offset vào file positions để tránh đọc lại hoặc mất dấu khi khởi động lại."
+          - id: D
+            answer: "discovery.relabel mở file log và tách từng dòng."
+            explanation: "Sai, `discovery.relabel` chỉ biến đổi hoặc lọc metadata của danh sách targets trước khi đưa vào source, không đọc nội dung file log."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn thu log từ các Pod Kubernetes, component nguồn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng loki.source.kubernetes với targets từ discovery."
+            explanation: "Đúng, `loki.source.kubernetes` nhận danh sách Pod targets từ `discovery.kubernetes` (hoặc `discovery.relabel`) để tail log container của các Pod trong cluster."
+          - id: B
+            answer: "otelcol.exporter.loki để đọc stdout trực tiếp từ Pod."
+            explanation: "Sai, `otelcol.exporter.loki` là exporter chuyển OTel logs sang định dạng Loki để đẩy vào pipeline `loki.*`, không phải component source đọc stdout từ Pod."
+          - id: C
+            answer: "loki.write với targets lấy từ Prometheus scrape job."
+            explanation: "Sai, `loki.write` chỉ tiếp nhận log entries từ `loki.source.*` hoặc `loki.process`, không dùng danh sách scrape targets của Prometheus để đọc log."
+          - id: D
+            answer: "prometheus.scrape với file path của từng container log."
+            explanation: "Sai, `prometheus.scrape` thực hiện HTTP GET tới metrics endpoint, không có chức năng đọc tệp log của container."
+        correctAnswerId: A
+      - index: 2
+        question: "loki.process thường làm nhiệm vụ nào trong pipeline logs?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi log events vào object storage và quản lý retention."
+            explanation: "Sai, việc lưu log chunks/index lên object storage và áp dụng chính sách retention là trách nhiệm của Loki backend."
+          - id: B
+            answer: "Nhận OTLP traces rồi chia span thành log entries."
+            explanation: "Sai, `loki.process` xử lý dữ liệu log trong hệ sinh thái Loki, không tiếp nhận OTLP traces để tách thành log entries."
+          - id: C
+            answer: "Khám phá Pod, Service rồi tạo Kubernetes targets."
+            explanation: "Sai, nhiệm vụ khám phá Pod, Service và sinh Kubernetes targets thuộc về `discovery.kubernetes`."
+          - id: D
+            answer: "Parse, lọc, xử lý multiline và chuyển đổi log entries."
+            explanation: "Đúng, `loki.process` chạy tuần tự các `stage.*` như `stage.json`, `stage.regex`, `stage.multiline`, `stage.drop` và `stage.labels` để chuẩn hóa dữ liệu trước khi gửi tới `loki.write`."
+        correctAnswerId: D
+      - index: 3
+        question: "loki.write là thành phần nào trong pipeline logs?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Source đọc file log từ host và lưu offset đã đọc."
+            explanation: "Sai, đọc file log trên host và theo dõi offset đã đọc là công việc của `loki.source.file`."
+          - id: B
+            answer: "Processor parse JSON và loại bỏ trường nhạy cảm."
+            explanation: "Sai, parse JSON và che hoặc loại bỏ trường nhạy cảm được cấu hình bằng các stage bên trong `loki.process`."
+          - id: C
+            answer: "Writer gửi log đã xử lý tới Loki endpoint."
+            explanation: "Đúng, `loki.write` cung cấp `receiver` để nhận log entries đã xử lý, đóng gói batch và gửi tới Loki Push API kèm cơ chế retry, TLS và xác thực."
+          - id: D
+            answer: "Discovery tìm Pod và gắn metadata namespace."
+            explanation: "Sai, việc tìm Pod và gắn metadata `__meta_kubernetes_namespace` do `discovery.kubernetes` thực hiện."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao cần multiline processing cho Java exception logs?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ mọi dòng sau exception message đầu tiên."
+            explanation: "Sai, nếu loại bỏ các dòng phía sau sẽ mất toàn bộ stack trace ghi rõ phương thức và dòng mã gây ra ngoại lệ."
+          - id: B
+            answer: "Tách từng frame thành một Loki stream độc lập."
+            explanation: "Sai, tách mỗi dòng stack trace thành từng stream riêng sẽ phá vỡ ngữ cảnh lỗi và gây tăng vọt chi phí lập chỉ mục."
+          - id: C
+            answer: "Đổi mỗi dòng stack trace thành một metric counter."
+            explanation: "Sai, stack trace là dữ liệu log phục vụ chẩn đoán chi tiết ngoại lệ, không chuyển từng dòng thành metric counter."
+          - id: D
+            answer: "Gom stack trace nhiều dòng thành một log event."
+            explanation: "Đúng, `stage.multiline` trong `loki.process` ghép dòng exception đầu tiên cùng các dòng `at ...` hay `Caused by: ...` kế tiếp thành một bản ghi log duy nhất để dễ tìm kiếm và đọc."
+        correctAnswerId: D
+      - index: 5
+        question: "otelcol.receiver.otlp thường nhận telemetry qua giao thức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loki Push API qua HTTP và syslog qua UDP."
+            explanation: "Sai, nhận syslog qua UDP hay Loki Push API thuộc về `loki.source.syslog` và `loki.source.api`, không phải `otelcol.receiver.otlp`."
+          - id: B
+            answer: "Pyroscope profile upload qua gRPC hoặc WebSocket."
+            explanation: "Sai, tiếp nhận profiles theo giao thức Pyroscope sử dụng `pyroscope.receive_http`, không dùng `otelcol.receiver.otlp`."
+          - id: C
+            answer: "OTLP qua gRPC hoặc HTTP theo cấu hình receiver."
+            explanation: "Đúng, `otelcol.receiver.otlp` mở khối cấu hình `grpc` (mặc định cổng 4317) và `http` (mặc định cổng 4318) để nhận traces, metrics và logs theo chuẩn OTLP."
+          - id: D
+            answer: "Prometheus Remote Write qua TCP hoặc UDP tùy backend."
+            explanation: "Sai, Prometheus Remote Write dùng `prometheus.receive_http` trên giao thức HTTP, không chạy qua UDP hay `otelcol.receiver.otlp`."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong OTel pipeline, processor batch thường có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gom telemetry thành batch để giảm request gửi đi."
+            explanation: "Đúng, `otelcol.processor.batch` nhóm spans, metrics hoặc logs theo số lượng hoặc khoảng thời gian (`timeout`, `send_batch_size`) nhằm giảm số lượng request mạng và tăng hiệu quả nén payload."
+          - id: B
+            answer: "Tách mỗi request thành một span riêng trước sampling."
+            explanation: "Sai, batch processor chỉ gom nhóm các telemetry item sẵn có lại thành lô lớn hơn, không sinh thêm hay tách span."
+          - id: C
+            answer: "Lưu telemetry vào WAL trước khi receiver nhận dữ liệu."
+            explanation: "Sai, processor nằm phía sau receiver trong pipeline và `otelcol.processor.batch` giữ lô dữ liệu trong RAM trước khi đẩy sang exporter."
+          - id: D
+            answer: "Đổi mọi resource attribute thành metric label."
+            explanation: "Sai, việc chuyển đổi resource attribute thành label thuộc về `otelcol.processor.transform` hoặc bước dịch ở `otelcol.exporter.prometheus`."
+        correctAnswerId: A
+      - index: 7
+        question: "Vì sao memory_limiter thường được đặt sớm trong OTel pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn áp lực bộ nhớ trước khi xử lý thêm dữ liệu."
+            explanation: "Đúng, đặt `otelcol.processor.memory_limiter` ngay sau receiver giúp giám sát mức RAM hiện tại và từ chối hoặc tạo backpressure sớm khi vượt ngưỡng, ngăn OOM trước khi các processor sau tiêu tốn thêm bộ nhớ."
+          - id: B
+            answer: "Tạo resource attributes từ Kubernetes metadata."
+            explanation: "Sai, làm giàu resource attributes bằng metadata Kubernetes là nhiệm vụ của `otelcol.processor.k8sattributes`, không phải `memory_limiter`."
+          - id: C
+            answer: "Gom batch trước để tăng kích thước hàng đợi trong RAM."
+            explanation: "Sai, đặt `batch` trước `memory_limiter` có thể khiến dữ liệu tích tụ trong bộ nhớ trước khi bị kiểm soát giới hạn RAM."
+          - id: D
+            answer: "Chỉ lọc span sau khi exporter đã gửi thành công."
+            explanation: "Sai, khi exporter đã gửi thành công thì dữ liệu đã rời khỏi bộ nhớ của Alloy nên không thể kiểm soát áp lực RAM ở bước đó."
+        correctAnswerId: A
+      - index: 8
+        question: "otelcol.processor.attributes có thể hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo Loki labels từ nội dung log multiline."
+            explanation: "Sai, việc trích xuất nhãn Loki từ nội dung log thuộc về các stage trong `loki.process`, không phải `otelcol.processor.attributes`."
+          - id: B
+            answer: "Khám phá process trên host để thu CPU profiles."
+            explanation: "Sai, khám phá tiến trình và thu CPU profile trên host là nhiệm vụ của `discovery.process` và `pyroscope.ebpf`."
+          - id: C
+            answer: "Scrape endpoint Prometheus rồi gửi metric qua remote write."
+            explanation: "Sai, thu và đẩy Prometheus metrics là chức năng của `prometheus.scrape` và `prometheus.remote_write`."
+          - id: D
+            answer: "Thêm, cập nhật hoặc xóa attributes theo policy."
+            explanation: "Đúng, `otelcol.processor.attributes` hỗ trợ các action (`insert`, `update`, `upsert`, `delete`, `hash`, `extract`) để chuẩn hóa hoặc loại bỏ thuộc tính nhạy cảm trên span, log và metric."
+        correctAnswerId: D
+      - index: 9
+        question: "otelcol.processor.filter thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại telemetry không khớp điều kiện đã cấu hình."
+            explanation: "Đúng, `otelcol.processor.filter` đánh giá điều kiện OTTL để loại bỏ những spans, metrics hoặc logs không mong muốn, giúp giảm nhiễu và tiết kiệm chi phí truyền tải, lưu trữ."
+          - id: B
+            answer: "Mã hóa payload OTLP trước khi gửi tới exporter."
+            explanation: "Sai, mã hóa đường truyền cho payload OTLP được cấu hình bằng TLS trên các `otelcol.exporter.*`, không phải ở filter processor."
+          - id: C
+            answer: "Gom các span cùng trace thành một batch duy nhất."
+            explanation: "Sai, gom lô dữ liệu là việc của `otelcol.processor.batch` và cũng không đảm bảo mọi span cùng trace luôn nằm trọn trong một batch."
+          - id: D
+            answer: "Phát hiện receiver không mở port trên node."
+            explanation: "Sai, `otelcol.processor.filter` chỉ xử lý dữ liệu đi qua pipeline chứ không giám sát trạng thái socket lắng nghe của receiver."
+        correctAnswerId: A
+      - index: 10
+        question: "Tail sampling khác head sampling ở quyết định nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tail sampling chọn log line sau khi chúng được index."
+            explanation: "Sai, sampling là kỹ thuật chọn lọc trace trong pipeline thu thập trước khi lưu trữ, không phải lọc log line sau khi đã index."
+          - id: B
+            answer: "Tail sampling quyết định ngay khi span đầu tiên bắt đầu."
+            explanation: "Sai, ra quyết định giữ hay bỏ ngay lúc bắt đầu root span là đặc điểm của head sampling, không phải tail sampling."
+          - id: C
+            answer: "Tail sampling chỉ chọn metric samples trước khi scrape."
+            explanation: "Sai, `otelcol.processor.tail_sampling` chỉ áp dụng cho trace spans chứ không xử lý metric samples."
+          - id: D
+            answer: "Tail sampling xét trace sau khi đã gom thêm span liên quan."
+            explanation: "Đúng, tail sampling đệm các span theo `trace_id` trong khoảng `decision_wait` để quan sát kết quả tổng thể (như mã lỗi hoặc độ trễ cao) rồi mới quyết định giữ lại trace."
+        correctAnswerId: D
+      - index: 11
+        question: "Muốn tail sampling nhất quán, cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ root span được gửi tới collector thực hiện sampling."
+            explanation: "Sai, nếu chỉ có root span mà thiếu các child span thì bộ lọc tail sampling không thấy được lỗi hoặc độ trễ ở các service phía sau."
+          - id: B
+            answer: "Các span của cùng trace tới cùng điểm ra quyết định."
+            explanation: "Đúng, mọi span có cùng `trace_id` phải được định tuyến về đúng một collector/instance (ví dụ qua `otelcol.exporter.loadbalancing` theo `traceID`) thì bộ nhớ đệm tail sampling mới đánh giá đầy đủ."
+          - id: C
+            answer: "Các span được gửi tới những exporter khác nhau theo thời gian."
+            explanation: "Sai, phân tán span sang nhiều exporter khác nhau theo thời gian khiến trace bị chia cắt, không thể gom đủ span tại một điểm quyết định."
+          - id: D
+            answer: "Mỗi service chọn sampling rate riêng và độc lập."
+            explanation: "Sai, nếu từng service tự quyết định xác suất lấy mẫu độc lập theo head sampling thì trace sẽ bị mất mảnh thay vì được tail sampling thống nhất."
+        correctAnswerId: B
+      - index: 12
+        question: "pyroscope.ebpf trong Alloy chủ yếu thu thập dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Metric counters từ kernel qua Prometheus Remote Write."
+            explanation: "Sai, `pyroscope.ebpf` là component thu continuous profiling cho Pyroscope, không xuất Prometheus metric counters qua Remote Write."
+          - id: B
+            answer: "CPU profiles từ tiến trình bằng cơ chế eBPF."
+            explanation: "Đúng, `pyroscope.ebpf` sử dụng eBPF ở tầng kernel để lấy mẫu stack trace CPU của các tiến trình mục tiêu với chi phí thấp mà không cần sửa mã nguồn ứng dụng."
+          - id: C
+            answer: "Log events từ syscall rồi chuyển sang Loki."
+            explanation: "Sai, component này không thu syscall logs cho Loki mà tạo dữ liệu profiling gửi tới `pyroscope.write`."
+          - id: D
+            answer: "Trace spans từ OTLP receiver và batch processor."
+            explanation: "Sai, thu nhận và xử lý trace spans OTLP thuộc nhóm `otelcol.*`, không phải `pyroscope.ebpf`."
+        correctAnswerId: B
+      - index: 13
+        question: "Khi dùng pyroscope.java để profile JVM cục bộ, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Alloy cần root và host PID namespace để truy cập JVM."
+            explanation: "Đúng, `pyroscope.java` sử dụng async-profiler attach trực tiếp vào tiến trình JVM cục bộ thông qua `/proc` và PID namespace, nên khi chạy trong container/Kubernetes cần chia sẻ `hostPID` và quyền phù hợp."
+          - id: B
+            answer: "Ứng dụng phải ghi heap dump vào Loki trước khi profile."
+            explanation: "Sai, `pyroscope.java` lấy mẫu CPU/allocation/lock trực tiếp từ tiến trình JVM đang chạy, không dùng Loki để lưu heap dump."
+          - id: C
+            answer: "Chỉ cần quyền đọc dashboard của Pyroscope backend."
+            explanation: "Sai, quyền truy cập dashboard Pyroscope không cấp quyền hệ điều hành trên node để Alloy attach vào tiến trình JVM."
+          - id: D
+            answer: "JVM phải gửi profile qua OTLP receiver trên HTTP."
+            explanation: "Sai, `pyroscope.java` chủ động phát hiện và attach vào process JVM cục bộ, không yêu cầu JVM tự đẩy dữ liệu qua OTLP receiver."
+        correctAnswerId: A
+      - index: 14
+        question: "pyroscope.write đảm nhiệm vai trò nào trong profile pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Parse stack trace thành OpenTelemetry span events."
+            explanation: "Sai, `pyroscope.write` giữ nguyên định dạng profile samples để gửi sang Pyroscope, không chuyển đổi sang OpenTelemetry span events."
+          - id: B
+            answer: "Gửi profiles tới Pyroscope-compatible endpoint."
+            explanation: "Đúng, `pyroscope.write` xuất `receiver` để nhận profiles từ `pyroscope.ebpf`, `pyroscope.java` hoặc `pyroscope.scrape` và đẩy về backend Pyroscope qua HTTP."
+          - id: C
+            answer: "Lập chỉ mục profile samples để Prometheus truy vấn."
+            explanation: "Sai, Prometheus lưu time-series metrics chứ không lưu trữ hay lập chỉ mục dữ liệu continuous profiling của Pyroscope."
+          - id: D
+            answer: "Thu profile trực tiếp từ mọi JVM đang chạy trong cluster."
+            explanation: "Sai, việc attach vào từng tiến trình JVM trên node là nhiệm vụ của `pyroscope.java`, còn `pyroscope.write` chỉ đẩy dữ liệu ra endpoint."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Triển khai Kubernetes, Bảo mật, Tối ưu Hiệu năng và Tự Giám sát"
+    questions:
+      - index: 0
+        question: "Triển khai Alloy dạng DaemonSet thường phù hợp khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cần một gateway tập trung nhận OTLP từ nhiều vùng."
+            explanation: "Sai, mô hình gateway nhận lưu lượng OTLP từ nhiều vùng cần triển khai dạng Deployment hoặc StatefulSet phía sau LoadBalancer để scale ngang theo tải, không gắn cố định mỗi node như DaemonSet."
+          - id: B
+            answer: "Cần một replica duy nhất quản lý dashboard Grafana."
+            explanation: "Sai, Alloy không quản lý dashboard Grafana và DaemonSet luôn chạy một Pod trên mỗi node phù hợp chứ không phải kiến trúc một replica duy nhất."
+          - id: C
+            answer: "Thu telemetry node-local từ các node trong cluster."
+            explanation: "Đúng, DaemonSet bảo đảm mỗi node Kubernetes có một Alloy Pod để đọc file log cục bộ (`/var/log/pods`), thu node metrics hoặc chạy profiler eBPF/JVM trên chính node đó."
+          - id: D
+            answer: "Cần chạy batch job định kỳ để xóa log đã hết hạn."
+            explanation: "Sai, tác vụ định kỳ dùng Kubernetes CronJob, còn việc xóa log hết hạn là nhiệm vụ retention của Loki backend chứ không phải Alloy DaemonSet."
+        correctAnswerId: C
+      - index: 1
+        question: "Triển khai Alloy dạng gateway tập trung phù hợp với mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế Kubernetes API server để phát hiện Pod."
+            explanation: "Sai, Alloy chỉ đọc danh sách tài nguyên từ Kubernetes API server qua `discovery.kubernetes`, không thể thay thế control plane của Kubernetes."
+          - id: B
+            answer: "Nhận và xử lý telemetry từ nhiều ứng dụng tập trung."
+            explanation: "Đúng, mô hình gateway (Deployment/StatefulSet sau Service) phù hợp để nhận OTLP/push telemetry từ nhiều ứng dụng, tập trung thực hiện tail sampling, batching, lọc/làm giàu dữ liệu và quản lý egress ra backend."
+          - id: C
+            answer: "Đọc file log host-local trên mọi node mà không mount volume."
+            explanation: "Sai, để đọc tệp log cục bộ trên từng node bắt buộc phải chạy collector trên node đó (DaemonSet) và mount thư mục log từ host vào container."
+          - id: D
+            answer: "Chạy profiler cho process của host mà không cần host access."
+            explanation: "Sai, thu profile cho tiến trình trên host bằng eBPF hoặc async-profiler đòi hỏi quyền truy cập cục bộ trên chính node chạy tiến trình đó."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi Alloy discovery Kubernetes không tìm thấy Pod, nên kiểm tra gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dung lượng retention của Loki object storage."
+            explanation: "Sai, thời gian retention ở Loki object storage chỉ ảnh hưởng tới lưu trữ log lịch sử, không ngăn `discovery.kubernetes` liệt kê Pod từ API server."
+          - id: B
+            answer: "Sampling fraction của OpenTelemetry tracing block."
+            explanation: "Sai, tỷ lệ sampling chỉ quyết định lượng trace được giữ lại trong pipeline OTel, không liên quan đến bước discovery Pod."
+          - id: C
+            answer: "Ngưỡng alert của Prometheus remote write endpoint."
+            explanation: "Sai, cấu hình cảnh báo hay ngưỡng tại remote write endpoint không ảnh hưởng tới việc `discovery.kubernetes` phát hiện Pod."
+          - id: D
+            answer: "Kiểm tra quyền service account với tài nguyên Kubernetes."
+            explanation: "Đúng, `discovery.kubernetes` cần RBAC (`ClusterRole`/`Role` với quyền `get`, `list`, `watch` trên `pods`, `nodes`, `services`, `endpoints`) gắn cho ServiceAccount của Alloy; thiếu quyền này discovery sẽ không trả về target nào."
+        correctAnswerId: D
+      - index: 3
+        question: "Muốn đọc container log từ node filesystem, cấu hình triển khai cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mount đúng thư mục log của host vào Alloy container."
+            explanation: "Đúng, container runtime trên node ghi log Pod tại `/var/log/pods` (và thường symlink ở `/var/log/containers`), nên cần cấu hình `hostPath` volume mount (thường `readOnly: true`) vào container Alloy để `loki.source.file` đọc được."
+          - id: B
+            answer: "Mount thư mục dashboard Grafana vào container Alloy."
+            explanation: "Sai, thư mục dashboard của Grafana chứa tệp cấu hình giao diện trực quan hóa, không chứa stdout/stderr log của các container trên node."
+          - id: C
+            answer: "Expose cổng OTLP của mọi Pod ra Internet công khai."
+            explanation: "Sai, mở cổng OTLP ra Internet không giúp đọc file log trên filesystem của node và còn tạo lỗ hổng bảo mật nghiêm trọng."
+          - id: D
+            answer: "Dùng host network để bỏ qua quyền đọc filesystem."
+            explanation: "Sai, `hostNetwork: true` chỉ dùng chung network namespace với node, hoàn toàn không gắn filesystem hay bỏ qua phân quyền đọc tệp của host."
+        correctAnswerId: A
+      - index: 4
+        question: "Receiver OTLP chỉ cần truy cập nội bộ cluster. Cách bind nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng hostPath để giới hạn kết nối tới receiver."
+            explanation: "Sai, `hostPath` dùng để mount tệp hoặc thư mục từ node vào Pod, không phải cơ chế kiểm soát truy cập mạng tới receiver."
+          - id: B
+            answer: "Bind mọi interface công khai rồi dựa vào port ngẫu nhiên."
+            explanation: "Sai, lộ cổng ra bên ngoài rồi trông cậy vào số port ngẫu nhiên không ngăn được quét cổng hoặc truy cập trái phép nếu có đường định tuyến tới node."
+          - id: C
+            answer: "Tắt xác thực vì traffic chỉ được gửi từ Pod nội bộ."
+            explanation: "Sai, bỏ qua kiểm soát mạng và xác thực giữa các Pod nội bộ làm tăng rủi ro tấn công leo thang từ workload bị xâm nhập trong cluster."
+          - id: D
+            answer: "Bind receiver nội bộ, rồi giới hạn bằng network policy."
+            explanation: "Đúng, chỉ lắng nghe trên địa chỉ nội bộ/ClusterIP Service (không mở Ingress hay LoadBalancer công khai) kết hợp `NetworkPolicy` chỉ cho phép các Pod/namespace nguồn hợp lệ gửi dữ liệu tới cổng OTLP."
+        correctAnswerId: D
+      - index: 5
+        question: "Bảo vệ credential trong cấu hình Alloy nên làm thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt mật khẩu trong label để component downstream đọc."
+            explanation: "Sai, label đi kèm dữ liệu telemetry lên hệ thống lưu trữ và truy vấn, khiến mật khẩu bị phơi bày cho mọi người dùng xem metrics/logs."
+          - id: B
+            answer: "Dùng secret manager hoặc biến môi trường để nạp credential."
+            explanation: "Đúng, nên lưu credential trong Kubernetes Secret hoặc secret manager rồi nạp vào Alloy qua biến môi trường (`sys.env(\"...\")`) hoặc tệp secret được mount bảo mật (`local.file`), tránh hardcode trong cấu hình."
+          - id: C
+            answer: "Mã hóa Base64 token rồi lưu như giá trị công khai."
+            explanation: "Sai, Base64 chỉ là phép mã hóa biểu diễn dữ liệu, bất kỳ ai đọc được tệp cấu hình đều có thể giải mã ngược lại giá trị token gốc ngay lập tức."
+          - id: D
+            answer: "Ghi token trực tiếp vào file cấu hình và commit cùng code."
+            explanation: "Sai, hardcode token vào mã nguồn và đưa lên kho lưu trữ Git khiến thông tin nhạy cảm bị rò rỉ trong lịch sử commit."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi forward telemetry qua mạng không tin cậy, nên bật gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt TLS để giảm CPU và chỉ đổi port sang số cao."
+            explanation: "Sai, tắt TLS khiến toàn bộ telemetry và thông tin xác thực đi qua mạng ở dạng văn bản rõ, vẫn dễ bị nghe lén hoặc giả mạo dù dùng port cao."
+          - id: B
+            answer: "Chỉ thêm label environment để mã hóa payload tự động."
+            explanation: "Sai, label `environment` chỉ là nhãn metadata gắn vào dữ liệu để lọc khi truy vấn, hoàn toàn không mã hóa kết nối mạng."
+          - id: C
+            answer: "TLS và cơ chế xác thực phù hợp với backend đích."
+            explanation: "Đúng, cần bật TLS (hoặc mTLS) trên `prometheus.remote_write`, `loki.write`, `otelcol.exporter.*` cùng xác thực như Bearer Token, Basic Auth hoặc client certificate để bảo vệ dữ liệu trên đường truyền."
+          - id: D
+            answer: "Chỉ dùng compression vì nó ngăn đọc trộm dữ liệu."
+            explanation: "Sai, nén dữ liệu (như gzip, snappy, zstd) chỉ giúp giảm dung lượng truyền tải chứ không có tính năng mã hóa bảo mật."
+        correctAnswerId: C
+      - index: 7
+        question: "Cardinality metric tăng mạnh sau relabeling thường nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên metric theo từng Pod để tránh trùng lặp."
+            explanation: "Sai, gắn tên Pod vào tên metric sẽ tạo thêm hàng loạt tên metric mới mỗi khi Pod thay đổi, khiến bùng nổ cardinality nghiêm trọng hơn."
+          - id: B
+            answer: "Loại dimension biến thiên cao trước khi ghi metric."
+            explanation: "Đúng, cần dùng `prometheus.relabel` (hoặc `discovery.relabel`) với action `labeldrop` hoặc `drop` để loại bỏ các nhãn có tập giá trị quá lớn (như `pod_ip`, `request_id`, `user_id`) trước khi đẩy vào backend."
+          - id: C
+            answer: "Thêm request ID vào mọi sample để dễ nhóm kết quả."
+            explanation: "Sai, `request_id` gần như duy nhất cho mỗi request nên đưa vào metric label sẽ làm số lượng time series tăng không kiểm soát (high cardinality)."
+          - id: D
+            answer: "Tăng scrape frequency để backend tổng hợp ít series hơn."
+            explanation: "Sai, tăng tần suất scrape chỉ tạo thêm nhiều mẫu dữ liệu hơn trên cùng tập nhãn chứ không làm giảm số lượng series."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi scrape target quá thường xuyên, tác động nào có thể xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động tăng độ chính xác của mọi metric histogram."
+            explanation: "Sai, độ chi tiết của histogram phụ thuộc vào cấu hình các bucket trên ứng dụng, việc scrape dày hơn chỉ tăng số lần lấy mẫu chứ không tự chia nhỏ bucket."
+          - id: B
+            answer: "Làm remote write WAL bỏ qua các mẫu mới hơn."
+            explanation: "Sai, WAL của `prometheus.remote_write` ghi nhận tuần tự các mẫu được scrape để gửi đi, không tự bỏ qua mẫu mới chỉ vì tần suất scrape cao."
+          - id: C
+            answer: "Giảm số request scrape và giảm CPU của exporter."
+            explanation: "Sai, rút ngắn `scrape_interval` đồng nghĩa gửi nhiều HTTP GET hơn trong cùng đơn vị thời gian, làm tăng chứ không giảm tải CPU cho exporter."
+          - id: D
+            answer: "Scrape quá dày làm tăng tải lên target và collector."
+            explanation: "Đúng, chu kỳ scrape quá ngắn buộc target liên tục tính toán/serialize `/metrics` và khiến Alloy tốn thêm CPU, RAM, WAL I/O cũng như băng thông remote write."
+        correctAnswerId: D
+      - index: 9
+        question: "Một OTel pipeline có queue và batch cần cân bằng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số dashboard, số người xem và kích thước panel."
+            explanation: "Sai, số lượng dashboard và panel thuộc lớp hiển thị trên Grafana UI, không phải các thông số đánh đổi của queue và batch trong pipeline collector."
+          - id: B
+            answer: "Số nhãn Kubernetes, số container và tên namespace."
+            explanation: "Sai, đây là các thông tin metadata của workload Kubernetes được gắn vào telemetry, không phải bài toán tối ưu bộ đệm queue và batch."
+          - id: C
+            answer: "Sampling trace, retention log và màu sắc dashboard."
+            explanation: "Sai, chính sách retention nằm ở backend và màu sắc ở giao diện Grafana, không phải yếu tố cân chỉnh trực tiếp của `sending_queue` và `batch`."
+          - id: D
+            answer: "Cân bằng throughput, memory, latency và độ tin cậy."
+            explanation: "Đúng, kích thước batch lớn và queue sâu giúp tăng thông lượng và chống mất dữ liệu khi backend nghẽn tạm thời, nhưng đổi lại làm tăng mức sử dụng RAM và độ trễ gửi dữ liệu."
+        correctAnswerId: D
+      - index: 10
+        question: "Cách nào phù hợp để tự giám sát Alloy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thu metrics nội bộ, kiểm tra lỗi và queue của Alloy."
+            explanation: "Đúng, kết hợp `prometheus.exporter.self` và `logging` nội bộ để theo dõi sức khỏe component, lỗi gửi backend, độ dài hàng đợi và CPU/RAM giúp phát hiện sớm tắc nghẽn pipeline."
+          - id: B
+            answer: "Tắt Alloy logs để tránh tăng chi phí telemetry."
+            explanation: "Sai, tắt log của chính Alloy sẽ làm mất thông báo lỗi cấu hình, từ chối kết nối hoặc drop dữ liệu khi cần điều tra sự cố."
+          - id: C
+            answer: "Chỉ kiểm tra dashboard backend có hiển thị dữ liệu mới."
+            explanation: "Sai, dữ liệu mới vẫn có thể hiển thị trên dashboard trong khi một phần telemetry đang bị drop hoặc queue nội bộ đang đầy dần."
+          - id: D
+            answer: "Chỉ theo dõi CPU host mà không xem pipeline component."
+            explanation: "Sai, pipeline của Alloy có thể lỗi xác thực, nghẽn queue hoặc rớt mẫu dù CPU của host vẫn ở mức thấp."
+        correctAnswerId: A
+      - index: 11
+        question: "Alloy UI component graph hữu ích nhất khi xử lý pipeline lỗi vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hiển thị mọi log đã index trong backend Loki."
+            explanation: "Sai, Alloy UI là giao diện chẩn đoán cục bộ của collector, không dùng để truy vấn log đã được index và lưu tại Loki backend."
+          - id: B
+            answer: "Hiển thị trạng thái component và các kết nối dữ liệu."
+            explanation: "Đúng, Alloy UI trực quan hóa đồ thị kết nối giữa các component kèm trạng thái health, giá trị cấu hình đã đánh giá và thông số debug để nhanh chóng khoanh vùng component gặp lỗi."
+          - id: C
+            answer: "Thay thế kiểm tra cấu hình và kiểm thử kết nối backend."
+            explanation: "Sai, giao diện UI hỗ trợ quan sát lúc vận hành nhưng không thay thế được bước validate cấu hình trước triển khai hoặc kiểm thử truyền dữ liệu tới backend."
+          - id: D
+            answer: "Tự sửa cấu hình component sai và restart toàn bộ node."
+            explanation: "Sai, Alloy UI chỉ cung cấp thông tin quan sát ở chế độ đọc để người vận hành gỡ lỗi, không tự động chỉnh sửa file cấu hình hay khởi động lại node."
+        correctAnswerId: B
+      - index: 12
+        question: "Trước khi triển khai cấu hình Alloy mới, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Restart Alloy rồi xem process có tiếp tục chạy hay không."
+            explanation: "Sai, tiến trình Alloy vẫn chạy không đảm bảo dữ liệu đang được discovery đúng, relabel hợp lệ hay đẩy thành công tới backend."
+          - id: B
+            answer: "Validate config, rồi kiểm thử telemetry end-to-end."
+            explanation: "Đúng, cần chạy kiểm tra cú pháp và đồ thị cấu hình (như `alloy validate`) trước khi phát hành, sau đó xác minh thực tế telemetry đi qua toàn pipeline tới đúng backend với nhãn chuẩn xác."
+          - id: C
+            answer: "Kiểm tra cú pháp YAML mặc định dù cấu hình dùng River."
+            explanation: "Sai, cấu hình Alloy sử dụng cú pháp River nên trình kiểm tra YAML sẽ báo sai định dạng và không phát hiện được lỗi tham chiếu giữa các component Alloy."
+          - id: D
+            answer: "Xem backend đã có sẵn dashboard mặc định hay chưa."
+            explanation: "Sai, sự hiện diện của dashboard trên Grafana không chứng minh cấu hình pipeline mới trong Alloy hợp lệ và đang thu thập đúng dữ liệu."
+        correctAnswerId: B

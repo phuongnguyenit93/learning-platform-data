@@ -1,0 +1,337 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế Role, Phân cấp và Phạm vi quyền"
+    cases:
+      - index: 0
+        situation: "Một nhân viên mới được đồng bộ từ hệ thống nhân sự và tự động nhận role theo tên phòng ban, nhưng role của phòng ban đó bao gồm quyền xuất dữ liệu nhạy cảm mà vị trí công việc mới không cần."
+        resolve: "Tách biệt role mặc định cơ bản theo phòng ban (birthright role tối thiểu) khỏi các quyền nhạy cảm như xuất dữ liệu; đưa quyền xuất dữ liệu vào một role chức năng riêng chỉ được cấp khi vị trí công việc thực sự cần và có phê duyệt hợp lệ."
+        knowledge: "Gán tự động một role quá rộng theo phòng ban (coarse-grained birthright role) vi phạm nguyên tắc đặc quyền tối thiểu (least privilege). Trong thiết kế RBAC chuẩn, role mặc định chỉ chứa tập quyền chung an toàn nhất, còn quyền nhạy cảm phải tách thành role riêng có kiểm soát cấp phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chuyên viên vận hành được gán đồng thời role hỗ trợ khách hàng và role quản trị dữ liệu, khiến tổng hợp quyền cho phép họ vừa xem thông tin định danh vừa thay đổi trạng thái hồ sơ."
+        resolve: "Thiết lập quy tắc phân tách nhiệm vụ (SoD) cấm gán đồng thời hai role tạo ra tổ hợp rủi ro cao cho cùng một tài khoản, đồng thời rà soát thu hẹp tập quyền trong từng role theo đúng tác vụ nghiệp vụ tối thiểu để loại bỏ khả năng vừa xem PII vừa tự ý thay đổi trạng thái hồ sơ."
+        knowledge: "Trong RBAC, quyền hiệu lực của một người dùng là phép hợp (union) của toàn bộ các role được gán. Nếu không kiểm soát sự kết hợp giữa các role tưởng chừng an toàn khi đứng riêng lẻ, tổ hợp đặc quyền nguy hiểm (toxic combination) sẽ xuất hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp thiết kế role trực tiếp theo từng chức danh trong sơ đồ tổ chức, nên mỗi lần đổi tên chức danh hoặc tái cơ cấu lại phải tạo hàng loạt role gần như giống nhau."
+        resolve: "Chuyển từ thiết kế role gắn cứng theo chức danh HR sang mô hình role theo chức năng nghiệp vụ (job-function roles) có tính tái sử dụng cao; sử dụng bảng ánh xạ động từ thuộc tính tổ chức/chức danh sang tập các role chức năng chuẩn để khi đổi tên chức danh chỉ cần cập nhật ánh xạ thay vì nhân bản role."
+        knowledge: "Tên chức danh hành chính thay đổi thường xuyên theo cơ cấu tổ chức trong khi các nhiệm vụ nghiệp vụ lại ổn định hơn. Tách biệt lớp chức danh tổ chức khỏi lớp role chức năng giúp ngăn ngừa phình to số lượng role (role explosion) và giảm gánh nặng bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một role `Project Viewer` được cấp quyền đọc mọi dự án trên hệ thống dù người dùng chỉ phụ trách một dự án cụ thể, dẫn đến truy cập vượt phạm vi công việc."
+        resolve: "Áp dụng mô hình gán role theo phạm vi tài nguyên (scoped role assignment): gắn role Project Viewer kèm định danh phạm vi cụ thể (project_id) thay vì gán ở cấp toàn cục, và bắt buộc tầng thực thi kiểm tra người dùng sở hữu role đúng trên dự án đang truy cập."
+        knowledge: "RBAC thuần túy định nghĩa ai được làm hành động gì nhưng không giới hạn đối tượng tài nguyên cụ thể nếu thiếu khái niệm phạm vi (resource scope). Kết hợp role với phạm vi đối tượng là cơ chế chuẩn để ngăn truy cập chéo dự án."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Role `Regional Manager` kế thừa role `Manager`, nhưng role cha vừa được bổ sung quyền xem lương toàn công ty khiến tất cả quản lý khu vực nhận quyền nhạy cảm ngoài dự kiến."
+        resolve: "Ngừng kế thừa tự động quyền nhạy cảm từ role cha xuống toàn bộ nhánh con; tách quyền xem lương toàn công ty thành một role chuyên biệt độc lập không nằm trong chuỗi kế thừa của Manager, đồng thời thực hiện phân tích tác động cây kế thừa trước khi sửa đổi bất kỳ role cha nào."
+        knowledge: "Trong Hierarchical RBAC, mọi permission bổ sung vào role cha sẽ lan truyền sang các role kế thừa liên quan. Thiếu kiểm soát tác động trên cây phân cấp khiến một thay đổi nhỏ ở role gốc gây leo thang đặc quyền diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai role trong hệ thống phân cấp kế thừa lẫn nhau qua nhiều nhánh, làm tập quyền hiệu lực khó dự đoán và công cụ quản trị không phát hiện được vòng lặp kế thừa."
+        resolve: "Áp đặt cấu trúc đồ thị có hướng không chu trình (DAG) cho cây phân cấp role: bổ sung kiểm tra phát hiện chu trình ở tầng quản trị trước khi lưu bất kỳ quan hệ kế thừa mới nào, giới hạn độ sâu kế thừa hợp lý và cung cấp công cụ tính toán trước tập quyền hiệu lực của từng role."
+        knowledge: "Chuẩn RBAC phân cấp bắt buộc quan hệ kế thừa phải tạo thành thứ tự bộ phận không có chu trình (DAG). Chu trình kế thừa làm các role trong vòng lặp đồng nhất hóa toàn bộ quyền của nhau, khiến tập quyền hiệu lực trở nên khó dự đoán và mất kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tách nhiệm vụ (SoD), Tenant và ranh giới RBAC"
+    cases:
+      - index: 0
+        situation: "Một nhân viên có thể tạo yêu cầu thanh toán và tự phê duyệt yêu cầu đó vì hai quyền nằm trong hai role riêng biệt được cấp hợp lệ cho cùng tài khoản."
+        resolve: "Thiết lập quy tắc Static Separation of Duties (SSoD) ở hệ thống quản trị IAM để cấm gán đồng thời hai role tạo yêu cầu và phê duyệt thanh toán cho cùng một người dùng; kết hợp kiểm tra ở tầng nghiệp vụ rằng người phê duyệt không phải là người khởi tạo giao dịch."
+        knowledge: "Phân tách nhiệm vụ tĩnh (Static SoD) ngăn chặn xung đột ngay tại thời điểm cấp phát role bằng cách không cho phép một chủ thể sở hữu đồng thời hai vai trò đối nghịch, qua đó triệt tiêu nguy cơ tự tạo và tự duyệt giao dịch gian lận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống cho phép người dùng kích hoạt role `Requester` và `Approver` trong cùng một session, dù chính sách Dynamic Separation of Duties yêu cầu hai vai trò này không được hoạt động đồng thời."
+        resolve: "Triển khai kiểm soát Dynamic Separation of Duties (DSoD) trong tầng quản lý phiên: khi người dùng đã kích hoạt role Requester trong phiên hiện tại, hệ thống từ chối kích hoạt thêm role Approver trong cùng phiên đó (hoặc yêu cầu hủy kích hoạt role cũ/tạo phiên tách biệt kèm kiểm soát bước giao dịch)."
+        knowledge: "Dynamic SoD (DSD) cho phép một người dùng được gán nhiều role xung đột trong hồ sơ nhưng cấm kích hoạt chúng đồng thời trong cùng một phiên làm việc. Điều này vừa hỗ trợ nhu cầu công việc linh hoạt theo thời điểm vừa bảo đảm nguyên tắc kiểm soát chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một người dùng có role `Tenant Administrator` tại công ty con A nhưng giao diện quản trị cho phép đổi tenant trên URL và xem người dùng của công ty con B."
+        resolve: "Ràng buộc role quản trị theo đúng phạm vi tenant (tenant-scoped role assignment) và bắt buộc xác minh ở phía máy chủ trên mọi API quản trị rằng người dùng sở hữu role hợp lệ tại đúng tenant đích được yêu cầu, tuyệt đối không tin tham số tenant từ URL hay client mà bỏ qua kiểm tra phạm vi."
+        knowledge: "Role quản trị tenant chỉ có giá trị trong ranh giới tenant nơi role đó được cấp. Thiếu kiểm tra ranh giới tenant ở phía server biến lỗi tin cậy tham số URL (IDOR) thành lỗ hổng leo thang đặc quyền sang tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quản trị viên chi nhánh được phép tạo role cho đơn vị mình, nhưng có thể gán role mới quyền quản trị toàn tổ chức vì phạm vi ủy quyền không được ràng buộc theo organizational unit."
+        resolve: "Áp dụng kiểm soát Administrative RBAC (ARBAC) kết hợp ranh giới quyền tối đa (permission boundary): quản trị viên chi nhánh chỉ được phép chọn tập permission nằm trong phạm vi cho phép của đơn vị (OU) mình và không thể tạo role có quyền vượt quá ranh giới OU hay quyền của chính người tạo."
+        knowledge: "Ủy quyền quản trị cục bộ mà không giới hạn trần quyền hạn (permission ceiling) và phạm vi đơn vị tổ chức sẽ tạo ra lỗ hổng tự tạo role siêu quyền (privilege escalation via role creation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Role `Document Editor` cho phép sửa mọi tài liệu, trong khi quyết định truy cập thực tế còn cần xét chủ sở hữu tài liệu và mức phân loại bảo mật của từng hồ sơ."
+        resolve: "Kết hợp mô hình lai RBAC + ABAC: dùng RBAC để kiểm soát quyền chức năng thô (vai trò có được phép thực hiện thao tác chỉnh sửa tài liệu hay không) và bổ sung kiểm tra điều kiện thuộc tính ở lớp tài nguyên (đối chiếu chủ sở hữu, mức clearance của người dùng với nhãn bảo mật của hồ sơ) thay vì tạo hàng loạt role riêng theo từng mức tài liệu."
+        knowledge: "RBAC thuần túy không thể biểu đạt hiệu quả các quy tắc phụ thuộc vào thuộc tính động của từng bản ghi như chủ sở hữu hay nhãn phân loại. Mô hình kết hợp RBAC cho vai trò chức năng và ABAC cho ngữ cảnh tài nguyên tránh được bùng nổ role mà vẫn bảo đảm phân quyền hạt mịn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đặc quyền tạm thời, Break-glass và Service Identity"
+    cases:
+      - index: 0
+        situation: "Một role đặc quyền được phê duyệt trong 24 giờ nhưng job thu hồi bị lỗi, khiến assignment tiếp tục tồn tại nhiều tuần sau khi nhu cầu xử lý sự cố kết thúc."
+        resolve: "Lưu mốc thời gian hết hạn (expires_at) trực tiếp trên bản ghi assignment và bắt buộc kiểm tra điều kiện current_time < expires_at ngay tại thời điểm đánh giá quyền (fail-closed khi hết hạn) thay vì chỉ tin vào job dọn dẹp chạy nền. Đồng thời thiết lập giám sát cảnh báo khi job thu hồi thất bại hoặc tồn tại assignment quá hạn."
+        knowledge: "Nếu quyền tạm thời chỉ dựa vào tác vụ thu hồi bất đồng bộ mà lớp kiểm tra quyền không tự kiểm chứng thời hạn hiệu lực, mọi lỗi lập lịch hoặc gián đoạn job đều biến quyền tạm thời thành quyền thường trực ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên chỉ cần quyền quản trị trong cửa sổ bảo trì nhưng role đặc quyền được gán cố định, khiến quyền có hiệu lực cả ngoài thời gian được phép."
+        resolve: "Chuyển sang mô hình cấp quyền Just-In-Time (JIT): loại bỏ việc gán role quản trị cố định, thay bằng quyền đủ điều kiện kích hoạt (eligible role) chỉ cho phép nâng quyền trong đúng cửa sổ bảo trì đã được phê duyệt và tự động vô hiệu hóa ngay khi kết thúc thời hạn."
+        knowledge: "Đặc quyền thường trực (standing privileges) mở rộng bề mặt rủi ro trong suốt thời gian nhàn rỗi ngoài nhu cầu công việc. Cơ chế JIT chỉ mở khóa đặc quyền trong đúng khung thời gian cần thiết để thu hẹp tối đa cửa sổ phơi nhiễm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Tài khoản break-glass được dùng khi hệ thống cấp quyền thông thường gặp sự cố, nhưng không có quy trình ghi lý do, thông báo người giám sát và rà soát các thao tác sau sự kiện."
+        resolve: "Thiết lập quy trình quản trị chặt chẽ cho tài khoản break-glass: yêu cầu khai báo mã sự cố và lý do khi kích hoạt, phát cảnh báo tức thời tới đội an ninh và quản lý giám sát, ghi nhật ký bất biến toàn bộ thao tác thực hiện trong phiên khẩn cấp, và bắt buộc đổi thông tin xác thực kèm kiểm toán hậu kiểm ngay sau khi sự cố kết thúc."
+        knowledge: "Tài khoản break-glass mang đặc quyền cao để cứu hộ khi hạ tầng IAM gián đoạn, nên không thể áp dụng các rào cản phê duyệt thông thường. Biện pháp kiểm soát cốt lõi cho break-glass là minh bạch tức thời, audit log chống sửa đổi và hậu kiểm bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tài khoản dịch vụ dùng chung cho nhiều tiến trình tích hợp được gán role `System Operator`, khiến audit log không thể phân biệt workload nào đã thực hiện thay đổi dữ liệu."
+        resolve: "Xóa bỏ tài khoản dịch vụ dùng chung; cấp phát danh tính dịch vụ (service identity) riêng biệt cho từng tiến trình tích hợp gắn với role có phạm vi tối thiểu tương ứng, giúp mọi bản ghi audit log đều truy vết chính xác đến đúng workload đã thực hiện thay đổi."
+        knowledge: "Chia sẻ một service identity và role cho nhiều tiến trình tự động phá vỡ khả năng truy vết kiểm toán (accountability) và làm mất tính phân tách trách nhiệm giữa các dịch vụ trong điều tra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhiều workload tự động dùng chung một service identity và role có quyền đọc secret của toàn bộ môi trường, làm một workload bị xâm nhập có thể truy cập tài nguyên không liên quan."
+        resolve: "Tách riêng service identity cho từng workload và môi trường, đồng thời phân mảnh role đọc secret theo từng phạm vi ứng dụng/namespace cụ thể thay vì dùng chung một role đọc toàn môi trường. Mỗi workload chỉ được gán role chứa quyền truy cập đúng các secret phục vụ riêng chức năng của nó."
+        knowledge: "Dùng chung một service identity mang role quá rộng làm phình to bán kính ảnh hưởng (blast radius): chỉ cần một workload kém an toàn bị khai thác, kẻ tấn công có thể đọc toàn bộ bí mật của các dịch vụ độc lập khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đồng bộ danh tính, vòng đời JML và Cache quyền"
+    cases:
+      - index: 0
+        situation: "Nhóm IAM ánh xạ trực tiếp mọi external group có tên chứa từ `admin` thành role quản trị nội bộ mà không xác minh issuer, nguồn tạo group hoặc chủ sở hữu."
+        resolve: "Loại bỏ ngay quy tắc ánh xạ dựa trên chuỗi tên nhóm; chuyển sang ánh xạ tường minh theo danh sách cho phép (allowlist) sử dụng định danh nhóm bất biến (Group ID), kết hợp xác minh chặt issuer tin cậy, nguồn phát hành nhóm và phê duyệt từ chủ sở hữu hệ thống trước khi liên kết với role quản trị nội bộ."
+        knowledge: "Tên nhóm từ hệ thống ngoài có thể trùng lặp hoặc bị người dùng có quyền tạo nhóm tự đặt tên chứa từ khóa admin. Ánh xạ role quản trị theo khớp chuỗi tên tạo ra lỗ hổng leo thang đặc quyền trực tiếp từ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Thành viên của nested group trong directory được thêm vào role nội bộ chậm hơn dự kiến, khiến nhân viên đã bị loại khỏi nhóm vẫn giữ quyền truy cập trong một khoảng thời gian."
+        resolve: "Chuyển cơ chế đồng bộ từ polling chu kỳ dài sang đồng bộ hướng sự kiện (event-driven/SCIM) khi có thay đổi thành viên ở mọi cấp nhóm, kết hợp rút ngắn TTL cache nhóm/quyền hoặc thực hiện giải phẳng nhóm lồng nhau ngay tại điểm đồng bộ để thu hồi kịp thời khi nhân viên bị loại khỏi nhóm."
+        knowledge: "Nhóm lồng nhau nhiều tầng (nested groups) kéo dài độ trễ tính toán và lan truyền thay đổi thành viên. Khoảng trễ này tạo ra cửa sổ quyền dư thừa cho phép người đã bị rút khỏi nhóm vẫn sử dụng role nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp có nhiều nguồn danh tính cùng tạo tài khoản cho một người, dẫn đến các role được gán cho một identity nhưng không tự động thu hồi trên identity trùng lặp."
+        resolve: "Chuẩn hóa mô hình liên kết danh tính (identity correlation) gắn mọi tài khoản phụ về một định danh nhân sự gốc duy nhất (canonical user ID) từ nguồn nhân sự chuẩn, để các quy trình vòng đời tự động rà soát và thu hồi đồng loạt role trên tất cả các identity liên kết khi trạng thái nhân sự thay đổi."
+        knowledge: "Nhiều hồ sơ danh tính rời rạc cho cùng một cá nhân khiến quy trình thu hồi quyền dễ bỏ sót tài khoản phụ (orphan accounts). Neo mọi tài khoản về một danh tính gốc thống nhất là điều kiện cần để quản trị RBAC đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Tài khoản nhà thầu hết hạn hợp đồng trong hệ thống nhân sự nhưng vẫn còn role assignment trong hệ thống quản lý tài liệu và cổng vận hành."
+        resolve: "Tự động hóa quy trình Leaver nối từ hệ thống quản lý nhân sự/nhà thầu tới IAM và toàn bộ hệ thống đích (qua SCIM/API cấp phát hoặc đăng nhập SSO tập trung): ngay khi hợp đồng hết hạn, tự động khóa tài khoản và thu hồi mọi role assignment ở kho tài liệu lẫn cổng vận hành, kèm tác vụ đối soát định kỳ phát hiện tài khoản quá hạn."
+        knowledge: "Quản trị vòng đời Joiner-Mover-Leaver (JML) đòi hỏi trạng thái hợp đồng ở nguồn chuẩn phải điều khiển trực tiếp trạng thái gán role trên mọi ứng dụng vệ tinh. Nếu thiếu tích hợp thu hồi tự động, tài khoản hết hạn vẫn giữ đặc quyền truy cập lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhân viên chuyển từ bộ phận thanh toán sang kiểm toán nhưng các role cũ không bị thu hồi, khiến họ tiếp tục giữ quyền tạo giao dịch cùng với quyền kiểm tra giao dịch."
+        resolve: "Tích hợp quy trình Mover tự động khi thay đổi bộ phận/chức danh: thu hồi toàn bộ role thuộc vị trí cũ trước hoặc đồng thời với việc cấp role mới, ép buộc tái xác nhận quyền ngoại lệ nếu cần giữ lại, và kích hoạt kiểm tra quy tắc Static SoD để ngăn giữ đồng thời quyền tạo và quyền kiểm toán giao dịch."
+        knowledge: "Tích tụ đặc quyền (privilege creep) phát sinh khi người dùng luân chuyển nội bộ chỉ được cộng thêm role mới mà không gỡ bỏ role cũ. Quy trình Mover phải đi kèm thu hồi quyền cũ và kiểm tra SoD tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Tài khoản bị vô hiệu hóa nhưng các phiên đăng nhập và token đã phát hành vẫn được chấp nhận trong một số hệ thống đích, tạo cửa sổ truy cập sau khi nghỉ việc."
+        resolve: "Khi vô hiệu hóa tài khoản, thực hiện đồng thời việc hủy toàn bộ phiên đăng nhập đang mở, thu hồi refresh token, sử dụng access token có thời hạn sống thật ngắn kết hợp cơ chế kiểm tra thu hồi phiên/Continuous Access Evaluation (CAE) tại các hệ thống đích để chấm dứt truy cập tức thì."
+        knowledge: "Vô hiệu hóa tài khoản trong kho danh tính không tự động làm mất hiệu lực của access token phi trạng thái hay phiên ứng dụng đã cấp trước đó. Khoảng thời gian token còn hiệu lực tạo ra khe hở truy cập trái phép sau khi nhân viên nghỉ việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Role assignment đã bị thu hồi tại hệ thống trung tâm nhưng cache quyền ở một ứng dụng vệ tinh chưa hết hạn, khiến người dùng vẫn thực hiện được thao tác bị thu hồi."
+        resolve: "Bổ sung cơ chế đẩy sự kiện vô hiệu hóa cache (event-driven cache invalidation) từ hệ thống IAM trung tâm tới các ứng dụng vệ tinh ngay khi thu hồi role, đồng thời giới hạn TTL cache quyền ở mức ngắn phù hợp với rủi ro và bỏ qua cache đối với các thao tác nhạy cảm."
+        knowledge: "Cache quyền tại ứng dụng vệ tinh giúp cải thiện hiệu năng nhưng tạo ra độ trễ lan truyền khi thu hồi (revocation lag). Hệ thống phân quyền phân tán cần cân bằng giữa cache TTL ngắn và cơ chế invalidation chủ động khi thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Người dùng nhận role qua nhiều nhóm lồng nhau và qua assignment trực tiếp, nhưng báo cáo access review chỉ hiển thị assignment trực tiếp nên bỏ sót quyền hiệu lực."
+        resolve: "Nâng cấp công cụ xuất báo cáo access review để phân giải đầy đủ toàn bộ quyền hiệu lực (effective access): mở rộng cả role gán trực tiếp, role kế thừa từ cây phân cấp và role gián tiếp qua các nhóm lồng nhau, đồng thời hiển thị rõ nguồn gốc gán quyền để người rà soát thu hồi đúng chỗ."
+        knowledge: "Báo cáo access review chỉ liệt kê assignment trực tiếp sẽ che khuất phần lớn quyền thực tế mà người dùng sở hữu qua nhóm và phân cấp. Chỉ có tính toán đồ thị quyền hiệu lực đầy đủ mới bảo đảm tính chính xác của kiểm toán định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Role Explosion, Role Mining và Access Review"
+    cases:
+      - index: 0
+        situation: "Số lượng role tăng nhanh vì mỗi dự án, địa điểm, cấp bậc và ngoại lệ đều tạo một role mới, khiến quản trị viên không còn xác định được role chuẩn nào nên được tái sử dụng."
+        resolve: "Kiểm soát role explosion bằng cách chuẩn hóa danh mục role cốt lõi dựa trên chức năng công việc (core job-function roles) và tách các biến số ngữ cảnh như dự án, địa điểm hay chi nhánh thành phạm vi gán quyền (scoped assignment) hoặc thuộc tính ABAC thay vì nhân bản role mới cho từng tổ hợp."
+        knowledge: "Role explosion xảy ra khi mọi chiều ngữ cảnh (dự án, vùng miền, ngoại lệ cá nhân) đều được mã hóa thành tên role tĩnh riêng biệt, khiến số lượng role tăng theo tích Đề-các và làm mất khả năng quản trị tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Phân tích role mining phát hiện nhiều role có tập permission gần như giống nhau nhưng tên gọi khác nhau theo từng phòng ban, trong khi chưa có chủ sở hữu chịu trách nhiệm hợp nhất."
+        resolve: "Thiết lập mô hình quản trị role rõ ràng (role governance): chỉ định chủ sở hữu (role owner) cho từng nhóm nghiệp vụ, chuẩn hóa quy ước đặt tên và hợp nhất các role có tập permission trùng lặp lớn thành một role chuẩn duy nhất dùng chung kèm phạm vi đơn vị, đồng thời chặn tạo role mới nếu role chuẩn đã đáp ứng đa số nhu cầu."
+        knowledge: "Khai phá vai trò (Role Mining) chỉ phát huy hiệu quả khi đi kèm quy trình dọn dẹp và chủ sở hữu chịu trách nhiệm phê duyệt hợp nhất. Nếu thiếu role owner, các phòng ban tiếp tục tự tạo bản sao role trùng lặp và làm suy giảm tính chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một role ít người dùng vẫn giữ quyền xóa dữ liệu production, nhưng không có thống kê usage hoặc access review để xác định role còn cần thiết hay không."
+        resolve: "Thu thập dữ liệu sử dụng quyền thực tế (entitlement usage telemetry) cho các role nhạy cảm chứa quyền xóa production, đưa vào quy trình access review định kỳ để thu hồi các assignment không phát sinh sử dụng hoặc chuyển quyền xóa thành role JIT kích hoạt theo sự cố được phê duyệt."
+        knowledge: "Các role đặc quyền cao ít người dùng nhưng giữ quyền phá hủy dữ liệu (như xóa production) tạo ra rủi ro dư thừa kéo dài nếu thiếu số liệu sử dụng thực tế. Kết hợp usage analytics với rà soát định kỳ giúp loại bỏ đặc quyền không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Role được tạo cho một chiến dịch ngắn hạn đã kết thúc từ lâu nhưng vẫn có người được gán và không có owner để xác nhận việc tiếp tục duy trì."
+        resolve: "Bắt buộc mọi role tạm thời phục vụ chiến dịch hoặc dự án ngắn hạn phải khai báo role owner, ngày hết hạn vòng đời (sunset date) và mã chiến dịch ngay tại thời điểm khởi tạo; khi quá hạn, hệ thống tự động kích hoạt quy trình đóng role và thu hồi toàn bộ assignment liên quan."
+        knowledge: "Role không có chủ sở hữu (unowned role) và thiếu thời hạn vòng đời sẽ tích tụ thành nợ bảo mật (orphan roles). Quản trị vòng đời role đòi hỏi mọi role đều phải có owner chịu trách nhiệm xác nhận duy trì hoặc hủy bỏ định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Yêu cầu cấp role `Finance Approver` chỉ ghi lý do chung chung và không nêu hệ thống, phạm vi dữ liệu, người bảo trợ hoặc thời hạn cần quyền."
+        resolve: "Chuẩn hóa quy trình yêu cầu cấp quyền (access request workflow) trong hệ thống IAM: bắt buộc chọn hệ thống đích, phạm vi dữ liệu cụ thể, người phê duyệt nghiệp vụ/chủ sở hữu role, lý do nghiệp vụ có thể kiểm chứng và thời hạn hiệu lực hoặc chu kỳ tái chứng nhận đối với các role nhạy cảm."
+        knowledge: "Phê duyệt cấp role dựa trên lý do mơ hồ dẫn đến tình trạng phê duyệt mù (rubber-stamp approval). Thông tin ngữ cảnh đầy đủ về phạm vi dữ liệu và thời hạn giúp người phê duyệt đánh giá đúng nguyên tắc đặc quyền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Quyền truy cập tạm thời được cấp qua email khẩn cấp và không có ngày hết hạn trong hệ thống IAM, khiến người phê duyệt không thể theo dõi lúc cần thu hồi."
+        resolve: "Cấm cấp quyền tạm thời ngoài hệ thống qua email; đưa toàn bộ quy trình cấp quyền khẩn cấp hoặc tạm thời vào hệ thống IAM có trường thời hạn bắt buộc (time-bound assignment) để hệ thống tự động thu hồi khi hết hạn và lưu vết đầy đủ người yêu cầu lẫn người phê duyệt."
+        knowledge: "Cấp quyền qua email nằm ngoài vòng kiểm soát tự động của IAM (shadow provisioning), làm mất khả năng theo dõi thời hạn thu hồi và tạo khoảng trống bằng chứng kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Quản lý xác nhận toàn bộ role của nhân viên trong đợt recertification mà không xem permission thực tế, mức nhạy cảm hoặc hoạt động sử dụng gần đây."
+        resolve: "Cải tiến giao diện và quy trình access recertification: hiển thị rõ tập permission trọng yếu bên trong mỗi role, mức độ rủi ro nhạy cảm, cảnh báo xung đột SoD và lịch sử sử dụng thực tế gần đây, đồng thời áp dụng cơ chế mặc định thu hồi nếu người quản lý không xác nhận đúng hạn."
+        knowledge: "Hiện tượng phê duyệt theo thói quen (rubber-stamping) trong access review xảy ra khi người rà soát chỉ thấy tên role mà thiếu ngữ cảnh permission, rủi ro và mức độ sử dụng. Cung cấp dữ liệu chi tiết giúp quyết định giữ hay thu hồi quyền có cơ sở chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Ngoại lệ SoD, ủy quyền quản trị và thay đổi Role an toàn"
+    cases:
+      - index: 0
+        situation: "Một tổ chức nhỏ không đủ nhân sự để tách người tạo nhà cung cấp và người phê duyệt thanh toán, nên ngoại lệ SoD được áp dụng lâu dài mà không có kiểm soát bù trừ."
+        resolve: "Khi tổ chức nhỏ buộc phải chấp nhận ngoại lệ SoD do hạn chế nhân sự, áp dụng quản trị ngoại lệ có thời hạn kèm các biện pháp kiểm soát bù trừ (compensating controls) chặt chẽ: đối soát nhật ký giao dịch 100% bởi bên giám sát độc lập, bật cảnh báo tự động mọi giao dịch do cùng một người tạo và duyệt, và rà soát lại ngoại lệ theo chu kỳ ngắn."
+        knowledge: "Ngoại lệ Static SoD không đồng nghĩa với miễn kiểm soát hoàn toàn; khi không thể phòng ngừa trước bằng phân tách nhân sự, bắt buộc phải thay thế bằng kiểm soát phát hiện và hậu kiểm độc lập kèm thời hạn đánh giá lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Role administrator có quyền sửa permission của role và tự gán role đó cho chính mình, tạo đường tự nâng quyền mà không cần phê duyệt độc lập."
+        resolve: "Tách biệt hai chức năng quản trị cốt lõi theo nguyên tắc phân tách nhiệm vụ: người có quyền chỉnh sửa cấu trúc permission của role không được phép tự gán role cho người dùng, và mọi thay đổi permission trên role đặc quyền hoặc thao tác gán quyền nhạy cảm phải qua bước phê duyệt độc lập của bên thứ hai."
+        knowledge: "Nếu một quản trị viên vừa có quyền sửa tập quyền của role vừa được phép tự gán role đó cho bản thân, họ có thể tự tạo ra đường dẫn leo thang đặc quyền (self-privilege escalation) mà bỏ qua hoàn toàn quy trình kiểm duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quản trị viên địa phương được ủy quyền cấp role cho nhân viên trong đơn vị, nhưng giao diện cho phép chọn user thuộc đơn vị khác do thiếu kiểm tra phạm vi ở phía máy chủ."
+        resolve: "Thực thi kiểm tra ranh giới đơn vị tổ chức (OU scope enforcement) ngay ở tầng API phía máy chủ thay vì chỉ lọc danh sách trên giao diện người dùng: xác minh quản trị viên địa phương chỉ có thẩm quyền gán role cho tài khoản thuộc đúng đơn vị được ủy quyền và từ chối mọi yêu cầu tham chiếu user ngoài phạm vi."
+        knowledge: "Giới hạn lựa chọn trên giao diện frontend không bảo đảm an toàn vì người dùng có thể gửi trực tiếp yêu cầu tới API backend. Mọi ràng buộc ủy quyền quản trị (ARBAC) phải được cưỡng chế tuyệt đối ở phía server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Người phê duyệt yêu cầu truy cập đang nghỉ phép và quyền ủy quyền phê duyệt được chuyển cho người thay thế cũng đang giữ role xung đột với người yêu cầu."
+        resolve: "Tích hợp kiểm tra xung đột SoD vào chính quy trình ủy quyền phê duyệt truy cập: hệ thống IAM phải chặn việc chuyển quyền phê duyệt cho người thay thế đang có xung đột vai trò hoặc thiếu tính độc lập với người yêu cầu, đồng thời định tuyến yêu cầu sang người phê duyệt dự phòng hợp lệ khác."
+        knowledge: "Nếu bỏ qua kiểm tra xung đột trên người được ủy quyền phê duyệt, nguyên tắc kiểm soát độc lập của quy trình cấp quyền sẽ bị vô hiệu hóa gián tiếp thông qua cơ chế thay thế khi nghỉ phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một permission được thêm vào role `Operations` để xử lý sự cố của một hệ thống, nhưng role này đang được dùng ở nhiều ứng dụng khác nên thay đổi làm mở rộng quyền trên diện rộng."
+        resolve: "Không mở rộng một role dùng chung đa ứng dụng chỉ để xử lý nhu cầu cục bộ của một hệ thống; thay vào đó tạo một role chuyên biệt cho đúng hệ thống gặp sự cố hoặc cấp quyền JIT tạm thời có phạm vi giới hạn vào riêng hệ thống đó để bảo toàn tính ổn định của role Operations dùng chung."
+        knowledge: "Thay đổi tập permission của một role chia sẻ nhiều ứng dụng tạo ra tác động dây chuyền ngoài ý muốn (blast radius propagation) lên toàn bộ các hệ thống khác đang tham chiếu cùng role đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội IAM triển khai phiên bản role mới trực tiếp lên production mà không mô phỏng user-role-permission assignments hiện tại, khiến hàng trăm người dùng nhận thêm quyền không dự kiến."
+        resolve: "Áp dụng quy trình kiểm thử tác động trước phát hành (what-if / impact simulation): chạy mô phỏng so sánh tập quyền hiệu lực của toàn bộ người dùng hiện hữu giữa phiên bản role cũ và mới trên môi trường kiểm thử, yêu cầu role owner phê duyệt danh sách thay đổi quyền trước khi triển khai lên production."
+        knowledge: "Quan hệ nhiều–nhiều giữa User–Role–Permission khiến một chỉnh sửa trên role có thể ảnh hưởng gián tiếp tới hàng trăm tài khoản. Mô phỏng tác động trước khi triển khai giúp phát hiện sớm các trường hợp tăng quyền ngoài dự kiến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đối soát quyền mồ côi, Audit, Permission Drift và kiểm thử"
+    cases:
+      - index: 0
+        situation: "Quản trị viên xóa một role đã ngừng sử dụng nhưng các ứng dụng đích vẫn giữ entitlement được provision trước đó và không có đối soát để phát hiện quyền mồ côi."
+        resolve: "Áp dụng quy trình thu hồi đồng bộ trước khi xóa role (deprovision before delete): hủy toàn bộ liên kết quyền ở ứng dụng đích trước khi đóng định nghĩa role, đồng thời chạy đối soát định kỳ giữa kho quyền tại ứng dụng đích và danh sách assignment chuẩn tại IAM để phát hiện và dọn sạch các quyền mồ côi."
+        knowledge: "Xóa bản ghi role ở hệ thống quản trị trung tâm nhưng không đồng bộ thu hồi xuống ứng dụng đích tạo ra các quyền mồ côi (orphan entitlements) tồn tại ngoài phạm vi kiểm soát của access review và kiểm toán RBAC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người có quyền quản trị RBAC cũng có thể chỉnh sửa hoặc xóa audit log ghi lại việc cấp role, khiến bằng chứng kiểm toán không còn độc lập."
+        resolve: "Cô lập hoàn toàn quyền truy cập và quản trị audit log khỏi quản trị viên RBAC: đẩy bản sao log theo thời gian thực tới kho lưu trữ chỉ ghi bổ sung (append-only / WORM) thuộc quyền quản trị độc lập của bộ phận an ninh hoặc SIEM, kèm cơ chế bảo vệ toàn vẹn và cảnh báo khi có truy cập bất thường vào nhật ký."
+        knowledge: "Tính toàn vẹn và độc lập của bằng chứng kiểm toán bị vô hiệu hóa nếu chính người thực hiện thay đổi phân quyền lại có khả năng sửa hoặc xóa nhật ký hoạt động của mình. Phân tách trách nhiệm đối với audit log là yêu cầu bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tài khoản bình thường đột nhiên kích hoạt role đặc quyền vào ban đêm và truy cập nhiều tài nguyên ngoài khu vực phụ trách nhưng hệ thống không có cảnh báo theo hành vi sử dụng role."
+        resolve: "Bổ sung lớp giám sát hành vi sử dụng role (role-usage anomaly detection) trên hệ thống giám sát an ninh: theo dõi ngữ cảnh kích hoạt và sử dụng role đặc quyền (giờ truy cập bất thường, thiết bị/vị trí lạ, truy cập ngoài khu vực phụ trách) để phát cảnh báo tức thời, yêu cầu xác thực lại hoặc tạm đình chỉ phiên đáng ngờ."
+        knowledge: "RBAC tĩnh chỉ kiểm tra tài khoản có được gán role hợp lệ hay không chứ không nhận diện được bất thường hành vi khi sử dụng role đó (như tài khoản bị đánh cắp hoạt động ngoài giờ). Kết hợp phân tích hành vi giúp phát hiện sớm hành vi lạm dụng đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Role được gán đúng theo ma trận phê duyệt nhưng một hệ thống đích diễn giải permission `manage` rộng hơn chính sách trung tâm, dẫn đến permission drift giữa các nền tảng."
+        resolve: "Chuẩn hóa danh mục permission ngữ nghĩa thống nhất (canonical permission taxonomy) giữa hệ thống IAM trung tâm và các nền tảng đích, yêu cầu mọi permission trừu tượng như manage phải được ánh xạ tường minh thành danh sách thao tác nguyên tử cụ thể, kèm kiểm toán định kỳ để phát hiện và khắc phục permission drift."
+        knowledge: "Permission drift phát sinh khi cùng một tên quyền hoặc role được các ứng dụng đích diễn giải với phạm vi tác động khác nhau so với định nghĩa ở hệ thống trung tâm, tạo ra chênh lệch giữa quyền được duyệt và quyền thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Kiểm thử RBAC chỉ xác nhận người có role hợp lệ truy cập thành công mà không kiểm tra các trường hợp thiếu role, sai tenant, role xung đột hoặc assignment đã hết hạn."
+        resolve: "Xây dựng bộ kiểm thử phủ định (negative testing matrix) tự động cho RBAC: kiểm chứng hệ thống từ chối dứt khoát mọi kịch bản thiếu role, sai phạm vi tenant hoặc dự án, role xung đột SoD, role assignment đã hết hạn, role vừa bị thu hồi trong khi phiên còn mở và gọi thao tác ghi/xóa bằng role chỉ có quyền đọc."
+        knowledge: "Kiểm thử tích cực chỉ xác nhận luồng hợp lệ hoạt động mà bỏ sót toàn bộ các lỗ hổng cấu hình dễ dãi như thiếu kiểm tra tenant, quên kiểm tra thời hạn assignment hoặc không cưỡng chế từ chối mặc định (fail-closed)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Yêu cầu truy cập đang được xử lý đồng thời lúc quản trị viên thu hồi role, khiến một request mới vẫn được chấp nhận bằng trạng thái quyền cũ."
+        resolve: "Gắn cơ chế đồng bộ phiên bản quyền/epoch (authorization version check) và vô hiệu hóa cache tức thời khi thu hồi role, đồng thời đối chiếu lại trạng thái assignment mới nhất ngay trước bước thực thi thay đổi dữ liệu nhạy cảm để giảm thiểu cửa sổ tranh chấp."
+        knowledge: "Trong hệ thống xử lý đồng thời, khoảng trễ giữa thời điểm thu hồi role và thời điểm request đang chạy hoàn tất tạo ra điều kiện tranh chấp quyền hạn (authorization race condition). Kiểm tra lại trạng thái quyền sát thời điểm ghi giúp giảm thiểu tác động của độ trễ lan truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một cuộc rà soát phát hiện user không còn nhiệm vụ nhưng vẫn có quyền thông qua role kế thừa từ group dự án, trong khi báo cáo chỉ liệt kê các role được cấp trực tiếp."
+        resolve: "Cải tiến báo cáo rà soát truy cập để mở rộng và hiển thị toàn bộ chuỗi kế thừa từ group dự án -> role kế thừa -> quyền hiệu lực, đồng thời tích hợp quy trình tự động loại bỏ thành viên khỏi group dự án khi nhân sự rời dự án hoặc dự án kết thúc."
+        knowledge: "Kế thừa gián tiếp qua nhóm dự án là nguồn gốc phổ biến của quyền dư thừa ẩn (hidden residual access). Nếu báo cáo chỉ liệt kê role gán trực tiếp, các quyền gián tiếp sẽ bị bỏ sót qua nhiều chu kỳ kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Doanh nghiệp muốn cấp role chuẩn giữa nhiều hệ thống nhưng tên role giống nhau lại đại diện cho tập quyền và phạm vi tài nguyên khác nhau ở từng nền tảng."
+        resolve: "Chuẩn hóa cấu trúc định danh role theo không gian tên từng nền tảng (ví dụ systemA:viewer so với systemB:viewer) hoặc xây dựng lớp role nghiệp vụ chuẩn cấp doanh nghiệp (business roles) ánh xạ tường minh sang tập permission cụ thể và phạm vi tài nguyên đã được kiểm chứng ở từng hệ thống đích."
+        knowledge: "Trùng lặp tên gọi bề mặt (semantic collision) giữa các hệ thống khác nhau dễ khiến người phê duyệt cấp nhầm mức quyền ngoài dự kiến. Chuẩn hóa ánh xạ từ role nghiệp vụ xuống quyền kỹ thuật từng nền tảng là điều kiện bắt buộc khi quản trị RBAC đa hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []

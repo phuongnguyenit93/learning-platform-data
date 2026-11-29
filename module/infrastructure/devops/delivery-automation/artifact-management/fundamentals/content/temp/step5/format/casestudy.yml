@@ -1,0 +1,83 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Định danh, phiên bản bất biến và quản trị kho artifact"
+    cases:
+      - index: 0
+        situation: "Trong đợt phát hành dịch vụ tính cước, hai job CI chạy lại cùng thẻ Git v2.8.0 rồi lần lượt tải `billing-2.8.0.jar` lên kho Maven; QA đã kiểm thử bản đầu nhưng production lấy bản sau có SHA-256 khác. Nhóm phải phân tích cách định danh, gắn phiên bản và kiểm soát việc ghi đè để biết chính xác bản nào được triển khai."
+        resolve: "Bật chính sách cấm ghi đè (Disable Redeploy / Immutable Release Repository) trên kho Maven release để từ chối mọi thao tác tải đè phiên bản 2.8.0 đã tồn tại. Nếu cần dựng lại từ cùng thẻ Git v2.8.0, bắt buộc cấp phiên bản mới theo SemVer (ví dụ 2.8.1) hoặc mã build đơn điệu tách biệt (còn bản thử nghiệm chưa chốt đẩy vào kho SNAPSHOT). Đồng thời, ghi nhận cả tọa độ Maven lẫn mã băm SHA-256 vào hồ sơ kiểm thử QA và đối chiếu đúng SHA-256 đó tại bước triển khai production để xác định chính xác bản dựng đang chạy. Áp dụng cho mọi quy trình xuất bản thư viện và dịch vụ qua kho artifact tập trung."
+        knowledge: "Tọa độ groupId:artifactId:version chỉ là định danh logic, không bảo đảm tính duy nhất về nội dung nếu kho lưu trữ cho phép ghi đè (redeploy). Nguyên tắc Immutability trong quản lý artifact quy định bản release sau khi công bố không bao giờ bị thay thế; mã băm mật mã SHA-256 là định danh nội dung duy nhất để phân biệt hai lần build khác nhau từ cùng mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm phát triển công bố thư viện npm nội bộ `@company/ui-kit` phiên bản 3.1.0 cho nhiều dự án; máy CI ở mạng khác đôi khi tải gói từ registry công khai, còn nhóm ứng dụng không biết nên dùng nhánh thử nghiệm hay bản ổn định. Hãy xác định các rủi ro trong lưu trữ, phân phối và ánh xạ phiên bản gói mà nhóm cần xử lý trước lần phát hành tiếp theo."
+        resolve: "Thiết lập mô hình kho npm ba tầng trên registry nội bộ: kho riêng cho bản thử nghiệm dùng phiên bản tiền phát hành SemVer (như 3.1.0-rc.1 kèm dist-tag next/beta), kho release bất biến cho bản ổn định (dist-tag latest), và một virtual registry làm điểm truy cập duy nhất cho mọi máy CI. Cấu hình quy tắc định tuyến theo scope @company/* (scoped registry trong .npmrc và routing rule trên virtual registry) chỉ trỏ vào kho nội bộ, chặn hoàn toàn việc chuyển tiếp sang registry công khai khi thiếu gói, đồng thời đăng ký giữ chỗ tên scope @company trên npm công khai để phòng chống tấn công Dependency Confusion. Yêu cầu các ứng dụng khóa phiên bản kèm integrity hash qua lockfile."
+        knowledge: "Tấn công Dependency Confusion xảy ra khi công cụ cài gói tra cứu đồng thời registry nội bộ và công khai rồi chọn gói có số phiên bản cao hơn từ bên ngoài; Virtual Registry kết hợp Routing Rule cô lập scope nội bộ là lớp phòng vệ bắt buộc. Trong hệ sinh thái npm, việc tách bản thử nghiệm và bản ổn định phải kết hợp Prerelease SemVer với dist-tags (latest, next) để tránh người dùng cài nhầm bản chưa kiểm thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ đặt hàng được đóng gói thành container image cho cả máy amd64 và arm64; môi trường kiểm thử chạy image có tag `release-47`, nhưng vài giờ sau production cũng kéo tag đó lại nhận nội dung khác do pipeline cập nhật tag. Nhóm cần làm rõ cách nhận diện image và manifest đa kiến trúc để đối chiếu chính xác thứ đã kiểm thử với thứ đã chạy."
+        resolve: "Ngừng triển khai container bằng tag có thể thay đổi (như release-47 hoặc latest), chuyển sang tham chiếu trực tiếp bằng **Image Digest (sha256:...)** của OCI Image Index (Manifest List) đa kiến trúc. Khi CI đóng gói đồng thời hai kiến trúc amd64 và arm64, bộ dựng đẩy hai image con cùng một OCI Image Index gộp và xuất ra một index digest duy nhất; môi trường kiểm thử ghi nhận index digest này và production kéo đúng image@sha256:<index-digest> để runtime trên từng loại CPU tự chọn đúng manifest con bên trong Index. Kết hợp bật tính năng Immutable Tags trên Container Registry cho các tag phát hành để ngăn pipeline ghi đè tag cũ."
+        knowledge: "Tag của container image chỉ là nhãn con trỏ có thể trỏ sang nội dung mới theo thời gian, còn Digest (sha256) là định danh bất biến gắn chặt với nội dung (content-addressable). Với image đa kiến trúc, OCI Image Index/Manifest List chứa danh mục trỏ tới từng manifest riêng cho mỗi nền tảng (linux/amd64, linux/arm64), nên tham chiếu bằng digest của Image Index giúp đối chiếu chính xác thứ đã kiểm thử và thứ đang chạy ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Promotion và kiểm chứng tính toàn vẹn artifact"
+    cases:
+      - index: 0
+        situation: "Pipeline của ứng dụng Java dựng JAR tại bước kiểm thử staging, nhưng khi được duyệt lên production thì thực hiện build lại từ cùng nhánh Git; hai lần build sinh artifact khác checksum và hồ sơ phê duyệt chỉ ghi tên nhánh. Đội vận hành phải thiết kế quy trình promotion như thế nào để chứng minh bản lên production đúng là bản đã qua kiểm thử?"
+        resolve: "Thiết kế lại pipeline theo nguyên tắc Build Once, Promote Many: chỉ biên dịch và đóng gói tệp JAR một lần duy nhất ở giai đoạn đầu, tính toán mã băm SHA-256 và xuất bản artifact vào kho ứng viên (candidate/staging repository). Sau khi kiểm thử tự động và kiểm thử trên staging thành công, phiếu phê duyệt phát hành phải ghi nhận chính xác tên, phiên bản và SHA-256 digest của artifact thay vì chỉ ghi tên nhánh Git; bước tiếp theo thực hiện Promotion (di chuyển, sao chép hoặc gắn trạng thái phê duyệt trong kho artifact từ staging sang production repository mà tuyệt đối không build lại). Hệ thống triển khai production chỉ được cấu hình lấy gói từ kho production và kiểm tra khớp SHA-256 trước khi chạy."
+        knowledge: "Việc build lại từ cùng nhánh Git (hoặc cùng commit nhưng môi trường/thời điểm build thay đổi timestamp hay phụ thuộc động) không bảo đảm sinh ra cùng một tệp nhị phân, khiến bản chạy ở production chưa từng được kiểm thử trên staging. Mô hình Build Once, Promote Many kết hợp các kho theo giai đoạn vòng đời (Candidate -> Staging -> Production) đảm bảo bằng chứng kiểm thử gắn chặt với đúng một binary bất biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Công ty đồng bộ gói ZIP phát hành từ kho artifact chính sang hai registry tại các khu vực khác nhau để triển khai nhanh; bản tải ở một khu vực trả HTTP 200 nhưng checksum không khớp với bản gốc, trong khi hệ thống giám sát vẫn báo đồng bộ thành công. Nhóm cần xác định các điểm kiểm chứng tính toàn vẹn và cách xử lý một bản sao không đáng tin cậy trước khi triển khai."
+        resolve: "Thiết lập kiểm chứng tính toàn vẹn ở ba điểm trong chuỗi phân phối thay vì tin vào mã HTTP 200 hoặc trạng thái hoàn tất của tác vụ đồng bộ: tại kho nguồn tạo ngay giá trị SHA-256 và chữ ký số (digital signature) cho gói ZIP; tại registry khu vực cấu hình kiểm tra checksum đối chiếu với bản gốc ngay sau khi nhận sao chép và đẩy cảnh báo sai lệch vào giám sát; và bắt buộc tại trình triển khai ở từng khu vực phải kiểm tra chữ ký số kèm SHA-256 so với giá trị gốc trong hồ sơ phát hành trước khi giải nén. Ngay khi phát hiện một bản sao khu vực lệch checksum, lập tức cách ly/xóa bản sao không tin cậy đó (quarantine), chặn triển khai từ mirror khu vực lỗi và kích hoạt đồng bộ lại từ kho chính hoặc tạm chuyển luồng tải về kho nguồn."
+        knowledge: "Mã phản hồi HTTP 200 hay trạng thái sync job hoàn tất chỉ chứng minh phiên truyền dữ liệu kết thúc về mặt giao thức chứ không bảo đảm tệp không bị hỏng, cắt cụt hoặc giả mạo khi lưu trữ/sao chép liên vùng. Kiểm chứng toàn vẹn đầu cuối (End-to-End Integrity Verification) đòi hỏi đối chiếu Cryptographic Hash (SHA-256) và chữ ký số tại điểm tiêu thụ cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chứng minh nguồn gốc và quản lý SBOM của artifact"
+    cases:
+      - index: 0
+        situation: "Sau khi chuyển hệ thống build sang runner dùng chung, một image vẫn mang nhãn commit và số pipeline hợp lệ nhưng nhóm bảo mật không truy được ai tạo image, môi trường build nào đã dùng và các bước tạo ra nó; một đối tác yêu cầu chứng minh nguồn gốc trước khi nhận hàng. Nhóm cần đề xuất những bằng chứng nguồn gốc nào phải đi cùng artifact và tiêu chí nào để tin cậy bằng chứng đó."
+        resolve: "Tạo và đính kèm tài liệu chứng thực nguồn gốc dựng (Build Provenance Attestation theo chuẩn SLSA / in-toto) đi kèm trực tiếp với image digest trong OCI Registry: ghi rõ danh tính nền tảng/runner dựng (builder ID), kho mã nguồn, mã commit gốc, danh sách tham số đầu vào, nguyên liệu phụ thuộc và nhật ký các bước thực thi tạo ra image. Để bằng chứng có thể tin cậy ngay cả trên runner dùng chung, sử dụng cơ chế ký số mật mã gắn với danh tính OIDC của hệ thống CI hoặc khóa lưu trên KMS/HSM độc lập (không lưu khóa ký tĩnh trên runner), đảm bảo chữ ký phủ lên cả image digest lẫn nội dung provenance để đối tác dùng khóa công khai kiểm chứng trước khi nhận."
+        knowledge: "Nhãn (label/tag) trên container image rất dễ bị chỉnh sửa thủ công và không đủ bằng chứng pháp chứng khi build trên hạ tầng dùng chung. Chuẩn chứng thực nguồn gốc phần mềm (như SLSA Provenance) yêu cầu bằng chứng phải được sinh tự động bởi hệ thống build cô lập, gắn chặt với định danh nội dung (digest) của artifact và được ký số chống giả mạo bằng hạ tầng khóa độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm phát hành container image kèm SBOM tạo từ tập tin khai báo phụ thuộc trước bước đóng gói; khi xuất hiện lỗ hổng nghiêm trọng trong thư viện hệ điều hành bên trong image, công cụ tra cứu SBOM không tìm thấy thư viện này và không xác định được phiên bản image bị ảnh hưởng. Nhóm phải đánh giá việc tạo, gắn và tra cứu SBOM theo từng artifact phát hành."
+        resolve: "Chuyển quy trình tạo SBOM sang giai đoạn sau khi đóng gói container image hoàn chỉnh, dùng công cụ quét trực tiếp toàn bộ các lớp của image (như Syft hoặc Trivy) để lập danh mục đầy đủ cả gói hệ điều hành (APT/APK/RPM, thư viện C hệ thống), runtime lẫn phụ thuộc ứng dụng thay vì chỉ đọc file lock trước đóng gói. Xuất SBOM theo chuẩn công nghiệp (SPDX hoặc CycloneDX), ký số và gắn trực tiếp SBOM vào đúng image digest thông qua OCI Referrer/Attestation, đồng thời đẩy toàn bộ SBOM vào kho quản lý tập trung (như Dependency-Track) lập chỉ mục theo phiên bản và digest. Khi xuất hiện CVE mới trên thư viện OS, đội bảo mật truy vấn tức thì trên kho SBOM để liệt kê chính xác những bản image nào bị ảnh hưởng mà không cần kéo lại toàn bộ image."
+        knowledge: "Container image chứa nhiều lớp phần mềm ngoài mã nguồn ứng dụng, bao gồm base image hệ điều hành và thư viện hệ thống; do đó SBOM chỉ sinh từ tệp khai báo phụ thuộc ứng dụng luôn thiếu thông tin tầng OS. Sinh SBOM ở cấp độ artifact đóng gói cuối theo chuẩn SPDX/CycloneDX, gắn chặt với digest và lập chỉ mục tập trung là điều kiện để truy vết lỗ hổng (CVE impact analysis) nhanh và chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chính sách lưu giữ, phát hành tổ hợp và phân phối tách biệt"
+    cases:
+      - index: 0
+        situation: "Kho lưu trữ CI gần hết dung lượng nên quản trị viên dự định xóa mọi artifact sau bảy ngày, trong khi bộ phận hỗ trợ phải có khả năng khôi phục các bản production đã phát hành trong 90 ngày và một vài bản còn phục vụ kiểm toán. Nhóm cần xây dựng quy tắc lưu giữ và dọn dẹp khác nhau ra sao cho bản thử nghiệm, bản phát hành và các bản đang được tham chiếu?"
+        resolve: "Không áp dụng quy tắc xóa đồng loạt sau 7 ngày mà tách chính sách lưu giữ (Retention Policy) theo từng kho và vòng đời artifact: với các bản dựng thử nghiệm/PR/SNAPSHOT chỉ giữ 7–14 ngày hoặc giới hạn giữ N bản mới nhất cho mỗi nhánh; với kho bản phát hành production giữ tối thiểu 90 ngày (cộng thêm N bản phát hành gần nhất phục vụ rollback khẩn cấp). Bắt buộc gắn khóa bảo vệ (Retention Hold / Immutability Lock) cho các artifact đang được môi trường thực tế tham chiếu hoặc thuộc danh sách kiểm toán dài hạn để bộ dọn dẹp tự động bỏ qua, đồng thời đảm bảo tiến trình garbage collection trên registry kiểm tra đúng đồ thị tham chiếu (bao gồm cả attestation và SBOM đi kèm image) trước khi thu hồi blob."
+        knowledge: "Chính sách lưu giữ và thu gom rác (Artifact Retention & Garbage Collection) phải phân biệt giữa bản dựng tạm thời trong CI, bản phát hành sản xuất phục vụ vận hành/rollback và bản lưu trữ tuân thủ kiểm toán. Dọn dẹp chỉ dựa trên thời gian mà thiếu cơ chế bảo vệ bản đang tham chiếu sẽ làm mất khả năng khôi phục sự cố và phá hủy bằng chứng kiểm toán bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bản phát hành gồm Helm chart 1.9.0 và container image của ba dịch vụ; chart đã được duyệt trên staging nhưng một image phụ thuộc bị thay tag trước lúc triển khai sang production, khiến tổ hợp chạy thực tế khác hồ sơ phát hành. Nhóm cần xác định cách lập danh mục, gắn quan hệ phiên bản và công bố trọn bộ artifact để các môi trường nhận cùng một tổ hợp."
+        resolve: "Khóa cố định các phụ thuộc bên trong Helm chart 1.9.0 bằng cách ghi rõ **image digest (sha256:...)** cho toàn bộ ba container image trong values.yaml/manifest thay vì để tag động có thể bị thay đổi. Đóng gói và công bố trọn bộ tổ hợp dưới dạng một **Release Bundle / Composite Release Manifest** bất biến liệt kê đầy đủ tên, phiên bản và digest của Helm chart lẫn ba container image, gắn chữ ký số rồi thực hiện promote nguyên khối từ staging sang production. Tại cụm Kubernetes production, bật chính sách kiểm soát (như Kyverno hoặc OPA Gatekeeper) yêu cầu mọi image triển khai phải dùng digest đã được ký và nằm trong danh mục phát hành đã duyệt."
+        knowledge: "Trong phát hành đa dịch vụ (Composite Release), việc chỉ chốt phiên bản ở gói điều phối (Helm chart) là chưa đủ nếu các container image tham chiếu bên trong vẫn dùng tag động. Khóa toàn bộ phụ thuộc bằng Content Digest kết hợp đóng gói thành Release Bundle/Manifest và promote nguyên khối giúp bảo đảm tính nhất quán tuyệt đối giữa môi trường staging và production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đối tác triển khai tại mạng tách biệt chỉ nhận được bộ cài ZIP qua cổng trao đổi tệp định kỳ; cùng tên `release.zip` được gửi nhiều lần, bộ phận hỗ trợ không biết đối tác đang dùng bản nào và không thể đối chiếu tính nguyên vẹn sau chuyển giao. Nhóm cần đề xuất cách đóng gói, định danh, xác thực và theo dõi việc phân phối artifact cho đối tác này."
+        resolve: "Bỏ tên tệp chung release.zip và chuẩn hóa đóng gói chuyển giao cho mạng tách biệt (air-gapped): đặt tên tệp mang phiên bản bất biến duy nhất (như app-release-3.2.0+b45.zip), bên trong là gói tự chứa gồm đủ các tệp cài đặt, container image xuất dạng OCI layout/tar, SBOM và tệp manifest.json liệt kê SHA-256 của từng thành phần. Tạo tệp checksum .sha256 kèm chữ ký số ngoại tuyến (PGP hoặc Cosign với khóa công khai đã bàn giao trước cho đối tác) để đối tác tự xác minh tính nguyên vẹn sau khi qua cổng trao đổi tệp. Thiết lập sổ theo dõi phát hành (Distribution Ledger) ghi nhận mã phiên bản, SHA-256 gói tổng, ngày gửi và yêu cầu đối tác phản hồi xác nhận đúng cặp phiên bản–digest sau khi nạp cài đặt để bộ phận hỗ trợ nắm chính xác bản đang vận hành."
+        knowledge: "Phân phối artifact sang môi trường tách biệt (Air-Gapped Environment) đòi hỏi gói chuyển giao phải tự chứa (self-contained), mang định danh phiên bản đơn điệu không ghi đè tên tệp và hỗ trợ kiểm chứng mật mã ngoại tuyến (Offline Checksum & Digital Signature Verification). Kết hợp sổ theo dõi chuyển giao theo digest giúp duy trì khả năng truy vết phiên bản dù không có kết nối mạng trực tiếp về kho trung tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []

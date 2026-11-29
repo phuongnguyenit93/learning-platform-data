@@ -1,0 +1,956 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Truy vấn SELECT, lọc dữ liệu, collation, NULL và phân trang ổn định"
+    cases:
+      - index: 0
+        situation: "Trang thương mại điện tử cần tìm các đơn đã thanh toán trong bảy ngày gần nhất theo từng cửa hàng, nhưng có đơn thiếu ngày giao và người dùng muốn sắp xếp kết quả ổn định khi nhiều đơn cùng thời điểm tạo; nhóm dữ liệu phải xác định điều kiện lọc và thứ tự trả về."
+        resolve: "Lọc điều kiện thời gian dựa trên cột thời điểm thanh toán/tạo đơn hợp lệ (không lọc theo ngày giao có thể NULL để tránh rơi đơn chưa giao) với nửa khoảng [now - 7 days, now), lọc trạng thái PAID và store_id. Trong ORDER BY, thêm khóa chính id làm tiêu chí phụ sau created_at (ví dụ ORDER BY created_at DESC, id DESC) để bảo đảm thứ tự ổn định khi nhiều đơn trùng thời điểm."
+        knowledge: "Phép lọc theo cột có thể chứa NULL hoặc lọc trên biểu thức dễ làm mất bản ghi hợp lệ khi trạng thái giao hàng chưa phát sinh. Bên cạnh đó, theo chuẩn SQL, sắp xếp trên cột không duy nhất như created_at không bảo đảm thứ tự tất định giữa các dòng trùng giá trị nếu thiếu cột tie-breaker duy nhất như khóa chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng thư viện cho phép tìm sách theo tên và tác giả có dấu tiếng Việt, nhưng kết quả khác nhau giữa môi trường phát triển và production; cần xem xét so khớp chuỗi, collation và cách tạo điều kiện tìm kiếm."
+        resolve: "Kiểm tra và đồng bộ thiết lập collation hỗ trợ tiếng Việt giữa môi trường dev và production (chẳng hạn dùng cùng collation ICU/UTF-8 phân biệt hoặc không phân biệt dấu theo đúng yêu cầu nghiệp vụ), hoặc chỉ định tường minh COLLATE trong truy vấn/định nghĩa cột. Với tìm kiếm gần đúng không phân biệt hoa thường và dấu tiếng Việt, chuẩn hóa thêm cột tìm kiếm bỏ dấu chữ thường hoặc dùng bộ phân tích tìm kiếm văn bản phù hợp."
+        knowledge: "Collation quy định quy tắc so sánh và sắp xếp chuỗi ký tự (phân biệt chữ hoa/thường và dấu phụ như a, á, à). Khi môi trường phát triển dùng collation khác production (ví dụ case-insensitive/accent-insensitive so với binary/POSIX), cùng một câu SQL LIKE hoặc so sánh bằng sẽ cho tập kết quả khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống bệnh viện lưu ngày xuất viện chưa biết bằng NULL, báo cáo lại yêu cầu lọc bệnh nhân chưa xuất viện và phân biệt rõ với bệnh nhân có ngày xuất viện trong quá khứ; người học cần xác định điều kiện SQL đúng với logic ba giá trị."
+        resolve: "Dùng điều kiện WHERE discharged_at IS NULL để lấy bệnh nhân chưa xuất viện và tách riêng nhánh WHERE discharged_at IS NOT NULL AND discharged_at < CURRENT_TIMESTAMP (hoặc CURRENT_DATE tùy đơn vị lưu) để lấy bệnh nhân đã xuất viện trong quá khứ. Tuyệt đối không viết discharged_at = NULL hay discharged_at <> '2026-01-01' để suy ra chưa xuất viện."
+        knowledge: "SQL vận hành theo logic ba giá trị (TRUE, FALSE, UNKNOWN): mọi phép so sánh số học hay quan hệ (=, <>, <, >) với NULL đều trả về UNKNOWN và bị mệnh đề WHERE loại bỏ. Do đó khi cần kiểm tra trạng thái chưa xác định bắt buộc dùng IS NULL / IS NOT NULL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ khách sạn cần tìm phòng không có lịch đặt chồng lên khoảng khách lựa chọn, trong khi một số đặt phòng đã hủy vẫn còn trong bảng; cần biểu diễn điều kiện giao khoảng thời gian và trạng thái đặt chỗ."
+        resolve: "Dùng NOT EXISTS kiểm tra các đặt phòng còn hiệu lực (status NOT IN ('CANCELLED')) có khoảng thời gian giao với khoảng khách chọn theo điều kiện chuẩn: b.check_in < $req_check_out AND b.check_out > $req_check_in (nếu tính theo đêm lưu trú nửa mở [check_in, check_out) để cho phép khách mới nhận phòng đúng ngày khách cũ trả phòng). Nếu bảng rooms chứa phòng đang bảo trì, lọc thêm điều kiện trạng thái phòng khả dụng."
+        knowledge: "Hai khoảng nửa mở [A_start, A_end) và [B_start, B_end) giao nhau khi và chỉ khi A_start < B_end AND A_end > B_start; điều kiện này gọn và bao phủ mọi trường hợp chồng lấn một phần hay lồng nhau hoàn toàn. Đặt bộ lọc trạng thái đặt phòng bên trong phần kiểm tra giao thoa đảm bảo các đơn đã hủy không chặn phòng trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "CRM phân trang hàng triệu khách hàng theo ngày cập nhật, nhưng dữ liệu liên tục có bản ghi mới khiến trang sau bị lặp hoặc bỏ sót; nhóm lập trình cần đánh giá điều kiện phân trang và thứ tự duy nhất."
+        resolve: "Chuyển từ phân trang bằng OFFSET sang Keyset Pagination (Seek Method) dựa trên cặp khóa (updated_at, id) của phần tử cuối trang trước, ví dụ WHERE (updated_at, id) < ($last_updated_at, $last_id) ORDER BY updated_at DESC, id DESC LIMIT $size, kết hợp chỉ mục phức hợp (updated_at DESC, id DESC). Cách này vừa ổn định vị trí con trỏ khi có dòng mới chèn lên đầu, vừa giữ tốc độ tra cứu không đổi ở trang sâu."
+        knowledge: "OFFSET đếm bỏ qua số dòng tính từ đầu tập kết quả tại thời điểm chạy từng truy vấn; khi có bản ghi mới chèn vào hoặc cập nhật làm thay đổi thứ tự trước đó, cửa sổ dòng bị xê dịch gây lặp hoặc sót bản ghi ở trang kế tiếp. Hơn nữa OFFSET lớn buộc DBMS duyệt và bỏ qua hàng triệu dòng vô ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phép nối bảng (JOIN), quan hệ một-nhiều / nhiều-nhiều và tra cứu bản ghi liên quan"
+    cases:
+      - index: 0
+        situation: "Đội bán lẻ kết hợp bảng đơn hàng với từng dòng sản phẩm rồi tổng hợp số đơn, nhưng báo cáo có tổng đơn gấp nhiều lần thực tế; cần phân tích tính chất quan hệ một-nhiều trước khi đếm."
+        resolve: "Nếu chỉ cần đếm số đơn hàng, truy vấn trực tiếp trên bảng orders mà không JOIN sang order_items; còn nếu bắt buộc phải JOIN (ví dụ cần lọc theo mã danh mục sản phẩm trên order_items), dùng COUNT(DISTINCT orders.id) hoặc kiểm tra sự tồn tại bằng WHERE EXISTS (...) thay vì COUNT(*)."
+        knowledge: "Trong quan hệ một-nhiều giữa orders và order_items, mỗi đơn có N dòng sản phẩm sẽ xuất hiện N lần sau phép JOIN. Hàm COUNT(*) đếm tổng số dòng sau khi JOIN (tức tổng số dòng sản phẩm) chứ không đếm số lượng đơn hàng thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp giao hàng lưu đơn, các lần giao và lịch sử trạng thái theo ba bảng riêng; báo cáo cần mỗi đơn hiện đúng một dòng với thông tin giao gần nhất dù có nhiều lần thử, nên cần thiết kế phép nối và cách chọn bản ghi."
+        resolve: "Chọn bản ghi giao hàng gần nhất cho từng đơn trước khi nối bằng LATERAL JOIN (trên PostgreSQL / MySQL 8.0.14+) hoặc CROSS/OUTER APPLY (SQL Server), hoặc dùng một CTE đánh số ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY attempt_time DESC, id DESC) = 1 rồi LEFT JOIN vào bảng orders để giữ cả đơn chưa có lần giao nào."
+        knowledge: "Nối trực tiếp bảng 1-nếu-có-nhiều khiến mỗi đơn bị nhân thành nhiều dòng theo số lần giao thử. Tách bước lọc bản ghi mới nhất cho mỗi đơn (Top-1-per-group) bằng hàm cửa sổ hoặc LATERAL subquery kèm tiêu chí sắp xếp duy nhất đảm bảo tỷ lệ 1:1 với bảng đơn hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trang quản trị nhân sự muốn hiển thị tất cả nhân viên kể cả người chưa được phân phòng ban, nhưng truy vấn sau khi thêm điều kiện lọc phòng ban lại loại bỏ những người này; cần xử lý điều kiện khi dùng phép nối ngoài."
+        resolve: "Đưa điều kiện lọc thuộc tính của bảng phòng ban (như d.is_active = TRUE hoặc d.region = 'HCM') từ mệnh đề WHERE lên mệnh đề ON của phép LEFT JOIN (FROM employees e LEFT JOIN departments d ON e.department_id = d.id AND d.is_active = TRUE), hoặc lọc bảng departments trong CTE trước khi LEFT JOIN."
+        knowledge: "Khi dùng LEFT JOIN, nhân viên chưa có phòng ban có toàn bộ cột phía departments mang giá trị NULL. Mệnh đề WHERE được thực thi sau bước JOIN nên bất kỳ phép lọc thông thường nào trên cột bên phải (d.is_active = TRUE) đều loại bỏ các dòng có giá trị NULL đó, vô hiệu hóa ý nghĩa giữ dòng bên trái của LEFT JOIN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sàn thương mại cần xác định nhà bán chưa từng nhận đơn hoàn tất trong quý nhưng vẫn có danh mục sản phẩm đang bán; đội dữ liệu phải thiết kế truy vấn loại trừ với dữ liệu có thể chứa NULL."
+        resolve: "Dùng EXISTS để kiểm tra nhà bán có ít nhất một sản phẩm đang bán trên bảng products, kết hợp NOT EXISTS kiểm tra không tồn tại đơn hàng hoàn tất trong quý của nhà bán đó (hoặc LEFT JOIN ... WHERE o.id IS NULL). Tuyệt đối tránh dùng NOT IN (SELECT seller_id FROM orders ...) nếu cột seller_id trong kết quả con có khả năng trả về NULL."
+        knowledge: "Toán tử NOT IN sẽ trả về rỗng toàn bộ tập kết quả nếu danh sách con chứa dù chỉ một giá trị NULL (vì x <> NULL cho UNKNOWN khiến điều kiện AND toàn biểu thức thành UNKNOWN). Ngược lại, NOT EXISTS chỉ kiểm tra sự tồn tại của dòng khớp tương quan nên hoàn toàn miễn nhiễm với bẫy NULL và thường được tối ưu tốt với anti-join."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng học trực tuyến cho phép học viên đăng ký nhiều khóa và mỗi khóa có nhiều giảng viên, báo cáo cần hiển thị danh sách khóa cùng số giảng viên không bị nhân bởi số học viên; cần phân tích quan hệ nhiều-nhiều."
+        resolve: "Tổng hợp số giảng viên cho từng course_id trực tiếp từ bảng liên kết course_instructors trong một CTE hoặc correlated subquery tách biệt, và nếu báo cáo cũng cần số học viên thì tổng hợp độc lập từ bảng enrollments theo course_id trong một CTE thứ hai rồi mới LEFT JOIN cả hai kết quả về bảng courses."
+        knowledge: "Nối cùng lúc hai nhánh quan hệ nhiều-nhiều độc lập (khóa học-giảng viên và khóa học-học viên) vào cùng một truy vấn tạo ra tích Descartes cục bộ giữa hai tập liên kết của mỗi khóa học. Tách tính toán tổng hợp theo từng nhánh quan hệ trước khi nối về bảng gốc loại bỏ hoàn toàn hiện tượng nhân bội."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống kế toán nối đơn hàng, hóa đơn và các giao dịch thanh toán để tính doanh thu, nhưng đơn có nhiều lần thanh toán gây nhân tiền trên dòng hóa đơn; nhóm phân tích cần xác định mức tổng hợp trước khi nối."
+        resolve: "Tổng hợp tiền hóa đơn theo order_id trên bảng invoices (hoặc invoice_lines) trong một CTE và tổng hợp số tiền đã thanh toán theo order_id (hoặc invoice_id) trên bảng payments trong một CTE riêng, sau đó mới nối hai kết quả đã chuẩn hóa về mức một dòng mỗi đơn với bảng orders để đối chiếu doanh thu ghi nhận và thực thu."
+        knowledge: "Không thể thực hiện hàm SUM trực tiếp trên bảng có độ chi tiết cao hơn (nhiều thanh toán trên một hóa đơn) sau khi nối nhiều bảng một-nhiều nối tiếp mà không cộng lặp. Nguyên tắc tổng hợp trước khi nối (aggregate before join) đảm bảo mỗi tập con được gom về đúng độ chi tiết (grain) của bảng cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Doanh nghiệp xuất khẩu lưu lịch sử tỷ giá hiệu lực theo ngày và cần đổi doanh thu quá khứ về đồng báo cáo, trong khi có những ngày không công bố tỷ giá; phải tìm tỷ giá phù hợp với thời điểm giao dịch mà không dùng nhầm tỷ giá tương lai."
+        resolve: "Dùng phép nối bất đẳng thức tìm bản ghi tỷ giá gần nhất không vượt quá thời điểm giao dịch (as-of join): thực hiện qua LATERAL (SELECT rate FROM exchange_rates r WHERE r.currency = o.currency AND r.effective_date <= o.order_date ORDER BY r.effective_date DESC LIMIT 1) hoặc dùng bảng quy đổi cộng dồn khoảng hiệu lực (valid_from <= order_date AND order_date < valid_to) được lập sẵn bằng LEAD()."
+        knowledge: "Nối bằng chính xác theo ngày (r.effective_date = o.order_date) sẽ làm mất dữ liệu các ngày nghỉ/cuối tuần không công bố tỷ giá, còn nối khoảng không chặn trên dễ lấy nhầm tỷ giá tương lai. Truy vấn As-of Join chọn mốc hiệu lực lớn nhất nhỏ hơn hoặc bằng ngày giao dịch đảm bảo quy đổi đúng chuẩn kế toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Truy vấn phân cấp, kiểm tra tồn tại và chống trùng lặp khi kết hợp bảng"
+    cases:
+      - index: 0
+        situation: "Một cửa hàng bán gói sản phẩm gồm nhiều linh kiện và gói có thể chứa gói con, bộ phận kho cần truy vết mọi thành phần dưới một mã gói; người học phải thiết kế truy vấn phân cấp với giới hạn độ sâu và vòng lặp dữ liệu."
+        resolve: "Viết WITH RECURSIVE xuất phát từ mã gói gốc với số lượng nhân dồn (qty * child_qty) và mức độ sâu depth = 1; ở bước đệ quy tăng depth + 1, đặt điều kiện chặn depth <= $max_depth và kiểm tra chống vòng lặp bằng mảng đường đi (WHERE NOT child_id = ANY(path)) hoặc mệnh đề CYCLE trên PostgreSQL 14+. Cuối cùng GROUP BY component_id lấy SUM(total_qty) cho các linh kiện lá."
+        knowledge: "Cấu trúc hóa đơn nguyên vật liệu (Bill of Materials - BOM) là đồ thị có hướng nhiều cấp độ. Recursive CTE cho phép mở rộng đệ quy và nhân dồn hệ số số lượng qua từng cấp gói con, trong khi kiểm tra mảng đường đi đã qua và cận độ sâu ngăn truy vấn rơi vào vòng lặp vô hạn nếu dữ liệu cấu hình bị tham chiếu vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sơ đồ tổ chức lưu mã quản lý trực tiếp trong bảng nhân viên, ban điều hành muốn xem toàn bộ cấp dưới của một giám đốc nhưng dữ liệu đôi khi có vòng quản lý do nhập sai; cần truy vấn cấu trúc phân cấp đồng thời phát hiện vòng."
+        resolve: "Dùng WITH RECURSIVE lưu mảng path chứa danh sách ID đã duyệt từ giám đốc gốc và cờ is_cycle (hoặc dùng cú pháp CYCLE id SET is_cycle USING path trong PostgreSQL/Oracle), dừng mở rộng tiếp khi is_cycle = TRUE nhưng giữ lại bản ghi cờ lỗi hoặc xuất riêng danh sách node gây vòng để bộ phận nhân sự xử lý sửa dữ liệu."
+        knowledge: "Cây phân cấp nhân viên lưu theo mô hình adjacency list (manager_id) không tự ngăn được vòng lặp tham chiếu (A quản lý B, B quản lý A) nếu thiếu trigger kiểm tra lúc ghi. Theo dõi tập đỉnh đã thăm trong quá trình đệ quy vừa tránh lặp vô hạn vừa giúp định vị chính xác cặp nhân viên tạo thành vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng tuyển dụng lưu nhiều vòng phỏng vấn cho một hồ sơ, báo cáo yêu cầu điểm ở vòng gần nhất và trạng thái tuyển dụng mà vẫn hiển thị ứng viên chưa phỏng vấn; nhóm lập trình cần kết hợp lựa chọn bản ghi cuối và nối ngoài."
+        resolve: "Dùng CTE lọc vòng phỏng vấn gần nhất cho từng hồ sơ bằng ROW_NUMBER() OVER (PARTITION BY application_id ORDER BY round_number DESC, interviewed_at DESC, id DESC) = 1 (hoặc LATERAL subquery với LIMIT 1), rồi thực hiện LEFT JOIN từ bảng applications sang kết quả đó để bảo toàn các ứng viên chưa trải qua vòng phỏng vấn nào."
+        knowledge: "Nếu dùng INNER JOIN hay đặt điều kiện lọc rn = 1 ở WHERE ngoài sau khi LEFT JOIN, các ứng viên chưa có bản ghi phỏng vấn (rn IS NULL) sẽ bị loại bỏ. Phải chọn bản ghi cuối ở bước con trước rồi mới nối ngoài LEFT JOIN (hoặc lọc (rn = 1 OR rn IS NULL)) để giữ đủ mọi ứng viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống chăm sóc khách hàng muốn tìm người đã đăng ký tài khoản nhưng chưa phát sinh bất kỳ phiên đăng nhập thành công nào trong 30 ngày đầu, kể cả khi log có dòng thiếu định danh; cần chọn cách kiểm tra tồn tại an toàn."
+        resolve: "Dùng NOT EXISTS với điều kiện tương quan: SELECT u.* FROM users u WHERE NOT EXISTS (SELECT 1 FROM login_logs l WHERE l.user_id = u.id AND l.status = 'SUCCESS' AND l.created_at >= u.registered_at AND l.created_at < u.registered_at + INTERVAL '30 days'). Tránh dùng NOT IN (SELECT user_id FROM login_logs ...) vì bảng log có dòng user_id IS NULL."
+        knowledge: "Nếu tập con trong NOT IN chứa bất kỳ giá trị NULL nào (log đăng nhập thất bại/khách chưa xác định thiếu user_id), biểu thức x NOT IN (..., NULL) luôn cho UNKNOWN khiến truy vấn trả về 0 dòng. NOT EXISTS kiểm tra điều kiện l.user_id = u.id nên tự động bỏ qua các dòng log thiếu user_id một cách an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng hoàn tiền lưu giao dịch gốc và nhiều khoản hoàn một phần, báo cáo cần doanh thu thuần theo từng sản phẩm mà không trừ quá số tiền và không mất các đơn chưa hoàn; cần phối hợp tổng hợp và phép nối chính xác."
+        resolve: "Tổng hợp số tiền đã hoàn theo transaction_id (hoặc order_item_id) trước trong một CTE, sau đó LEFT JOIN về bảng dòng giao dịch gốc, dùng COALESCE(refund_sum, 0) cho các dòng chưa hoàn và áp dụng LEAST(gross_amount, COALESCE(refund_sum, 0)) (hoặc GREATEST(0, gross_amount - COALESCE(refund_sum, 0))) trước khi nhóm theo product_id để tính doanh thu thuần."
+        knowledge: "Nối trực tiếp bảng giao dịch với bảng hoàn tiền nhiều dòng làm nhân bản giá trị gốc, trong khi phép trừ với NULL từ LEFT JOIN trả về NULL làm biến mất toàn bộ giao dịch chưa từng hoàn tiền nếu thiếu COALESCE. Tổng hợp tiền hoàn trước khi nối kết hợp COALESCE và chặn biên dưới bằng 0 đảm bảo số liệu chuẩn xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Kho thương mại có bảng nhập và bảng xuất, người quản lý cần tìm mặt hàng có biến động kho nhưng chưa có bản ghi danh mục tương ứng; nhóm dữ liệu phải xác định truy vấn phát hiện dữ liệu mồ côi từ nhiều nguồn."
+        resolve: "Gom mã mặt hàng phân biệt từ cả hai bảng nhập và xuất bằng UNION (ví dụ SELECT item_id, 'IMPORT' AS src FROM stock_in UNION ALL SELECT item_id, 'EXPORT' AS src FROM stock_out rồi nhóm hoặc dùng UNION lấy distinct item_id), sau đó dùng NOT EXISTS (hoặc LEFT JOIN ... WHERE p.id IS NULL) đối chiếu với bảng danh mục products để liệt kê toàn bộ mã mồ côi kèm nguồn phát sinh."
+        knowledge: "Dữ liệu mồ côi (orphan keys) phát sinh khi thiếu khóa ngoại hoặc quá trình nhập liệu tắt kiểm tra ràng buộc. Hợp nhất danh sách khóa từ các bảng sự kiện rồi kiểm tra anti-join với bảng danh mục cho phép rà soát toàn diện chỉ trong một lượt truy vấn đối soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trường đại học quản lý học phần và các môn tiên quyết theo bảng quan hệ, cố vấn cần tìm sinh viên chưa đạt đủ các môn tiên quyết trước khi đăng ký; cần thể hiện điều kiện tất cả yêu cầu đã thỏa thay vì chỉ một."
+        resolve: "Biểu diễn phép chia quan hệ (relational division) bằng hai tầng NOT EXISTS: sinh viên còn thiếu ít nhất một môn tiên quyết cho học phần C khi EXISTS (SELECT 1 FROM prerequisites p WHERE p.course_id = $target_course AND NOT EXISTS (SELECT 1 FROM completed_courses cc WHERE cc.student_id = s.id AND cc.course_id = p.prereq_id AND cc.passed = TRUE)), hoặc nhóm theo sinh viên đếm số môn tiên quyết đã đạt so với tổng số môn tiên quyết của học phần C."
+        knowledge: "SQL không có toán tử lượng từ phổ quát FOR ALL trực tiếp; điều kiện thỏa mãn tất cả yêu cầu được quy đổi tương đương thành không tồn tại yêu cầu nào chưa được thỏa (double negation với NOT EXISTS) hoặc đối chiếu số đếm bằng nhau với điều kiện đã loại trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đơn vị vận tải lưu các chặng trong hành trình và từng lần đổi phương tiện, báo cáo cần phân biệt hành trình chưa có chặng với hành trình có chặng bị hủy; nhóm lập trình phải giữ đúng ngữ nghĩa thiếu dữ liệu khi nối bảng."
+        resolve: "Sử dụng LEFT JOIN từ bảng journeys sang bảng segments và không đặt điều kiện lọc trạng thái chặng vào WHERE; trong phần SELECT dùng biểu thức CASE phân loại rõ: khi COUNT(seg.id) = 0 thì là chưa có chặng, khi COUNT(seg.id) FILTER (WHERE seg.status = 'CANCELLED') > 0 (hoặc SUM(CASE WHEN seg.status = 'CANCELLED' THEN 1 ELSE 0 END) > 0) thì ghi nhận có chặng bị hủy."
+        knowledge: "Phân biệt giữa chưa tồn tại bản ghi con (chặng IS NULL) và có bản ghi con mang trạng thái đặc biệt đòi hỏi giữ nguyên cả tập nối ngoài (LEFT JOIN) và gom nhóm phân loại bằng đếm có điều kiện. Đặt lọc trạng thái vào WHERE sẽ đánh đồng mất hai trường hợp hoặc loại nhầm các hành trình chưa có chặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng quảng cáo lưu chiến dịch, lượt xem và lượt mua, mỗi đơn có thể liên hệ nhiều điểm tiếp xúc; người học phải xác định quy tắc liên kết dữ liệu để không tự động cộng một đơn nhiều lần cho báo cáo."
+        resolve: "Xác định và chuẩn hóa mô hình phân bổ (attribution rule) trước khi viết SQL — chẳng hạn Last-Touch (chọn đúng một lượt xem hợp lệ gần thời điểm mua nhất bằng ROW_NUMBER() = 1) hoặc First-Touch, hoặc phân bổ đều (chia doanh thu đơn cho số điểm tiếp xúc hợp lệ của đơn đó) — thay vì JOIN thẳng đơn hàng với toàn bộ lượt xem trong cửa sổ attribution."
+        knowledge: "Quan hệ nhiều-một giữa điểm tiếp xúc quảng cáo và đơn hàng khiến một đơn hàng giá trị 100$ sẽ xuất hiện 5 lần nếu khách xem 5 chiến dịch trước khi mua. Nếu không chọn một điểm tiếp xúc đại diện hoặc chia tỷ lệ trọng số, tổng doanh thu báo cáo theo chiến dịch sẽ vượt xa doanh thu thực tế của doanh nghiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "CRM nhận khách hàng từ hai nguồn có mã định danh khác nhau nhưng cùng email, báo cáo cần phát hiện bản ghi trùng mà không làm mất các trường hợp email rỗng hoặc được dùng chung; cần xác định tiêu chí so khớp SQL."
+        resolve: "Chuẩn hóa email (LOWER(TRIM(email))) và lọc loại bỏ các giá trị NULL, chuỗi rỗng ('') hoặc danh sách email dùng chung/placeholder khỏi điều kiện tự động gộp trùng, sau đó GROUP BY normalized_email HAVING COUNT(*) > 1 để phát hiện trùng lặp. Các trường hợp email rỗng hoặc email dùng chung của gia đình/công ty nên đưa vào nhóm đối soát bổ sung bằng số điện thoại hoặc tên + ngày sinh."
+        knowledge: "Dùng phép nối hay gom nhóm trực tiếp trên cột email chưa làm sạch sẽ ghép nhầm mọi bản ghi có email rỗng ('') vào cùng một nhóm trùng khổng lồ hoặc làm mất các bản ghi NULL. Chuẩn hóa chuỗi kết hợp tách riêng ca thiếu dữ liệu và email dùng chung là nguyên tắc cốt lõi của data deduplication."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trang bán quần áo lưu sản phẩm, biến thể màu-cỡ và tồn kho theo cửa hàng, nhưng màn hình danh mục chỉ cần một dòng mỗi sản phẩm với cờ còn hàng; nhóm kỹ thuật phải tránh tạo bản ghi trùng từ nhiều biến thể."
+        resolve: "Không JOIN trực tiếp bảng products với bảng variants và inventory rồi SELECT *; thay vào đó sử dụng EXISTS trong SELECT (hoặc một CTE tổng hợp theo product_id tính MAX(CASE WHEN inv.qty > 0 THEN 1 ELSE 0 END) = 1) để đánh dấu cờ in_stock cho mỗi sản phẩm mà luôn giữ đúng một dòng trên mỗi product_id."
+        knowledge: "Khi màn hình chỉ cần một cờ boolean kiểm tra sự tồn tại ở cấp bảng con nhiều tầng (product -> variant -> inventory), phép EXISTS dừng ngay khi tìm thấy biến thể đầu tiên còn hàng mà không nhân bản số dòng của bảng cha và không cần tốn chi phí gom nhóm toàn bộ biến thể bằng DISTINCT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "GROUP BY, hàm tổng hợp, xử lý NULL, chia cho 0 và múi giờ báo cáo"
+    cases:
+      - index: 0
+        situation: "Công ty du lịch lưu giá dịch vụ chưa thuế và phụ phí ở nhiều bảng, báo cáo doanh thu cuối tháng phải tính chính xác tiền theo từng quốc gia và tránh làm tròn quá sớm; cần xác định biểu thức số học và kiểu dữ liệu."
+        resolve: "Lưu trữ và tính toán toàn bộ giá, thuế suất, phụ phí bằng kiểu số thập phân chính xác DECIMAL/NUMERIC (tránh FLOAT/DOUBLE); thực hiện các phép cộng tổng và nhân thuế suất ở độ chính xác cao rồi chỉ dùng ROUND(..., scale) ở bước hiển thị/kết xuất báo cáo cuối cùng theo từng quốc gia hoặc từng chứng từ theo chuẩn kế toán quy định."
+        knowledge: "Kiểu dấu phẩy động gây sai số biểu diễn nhị phân, còn làm tròn sớm ở từng dòng con rồi mới cộng dồn sẽ tích tụ sai lệch làm tròn (rounding drift). Duy trì kiểu DECIMAL/NUMERIC và giữ độ chính xác mở rộng trong các bước trung gian giúp kết quả đối soát khớp với sổ kế toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Chuỗi siêu thị muốn biết doanh số theo ngày, cửa hàng và nhóm hàng trong khi giao dịch trả lại có số tiền âm; người học phải xác định mức gom nhóm và cách diễn giải tổng, số đơn, số lượt trả."
+        resolve: "Gom nhóm theo (sale_date, store_id, category_id) và tách biệt các chỉ số rõ ràng thay vì gộp chung: dùng SUM(amount) cho doanh số thuần (net sales), SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END) cho doanh số bán gộp, SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END) cho giá trị trả hàng, cùng COUNT(DISTINCT CASE WHEN amount > 0 THEN order_id END) và COUNT(DISTINCT CASE WHEN amount < 0 THEN order_id END) cho số đơn mua và số lượt trả."
+        knowledge: "Khi bảng chứa cả giao dịch dương và âm, một hàm COUNT(*) đơn thuần sẽ đếm gộp cả lượt mua lẫn lượt trả thành tổng số đơn, còn SUM(amount) chỉ cho con số thuần che mất tỷ lệ hoàn trả. Tách biểu thức tổng hợp có điều kiện (CASE WHEN / FILTER) giúp minh bạch từng chiều số liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhà mạng đếm số phiên sử dụng và số phiên có dung lượng hợp lệ, nhưng COUNT trên một cột bỏ qua các dòng NULL khiến tổng không trùng; đội phân tích cần phân biệt số dòng và số giá trị hiện diện."
+        resolve: "Sử dụng COUNT(*) để đếm tổng số phiên (bao gồm cả phiên thiếu dữ liệu dung lượng), dùng COUNT(data_bytes) (hoặc COUNT(*) FILTER (WHERE data_bytes IS NOT NULL AND data_bytes > 0)) để đếm số phiên có dung lượng hợp lệ, và báo cáo rõ hai chỉ số riêng biệt kèm tỷ lệ thiếu dữ liệu."
+        knowledge: "Theo chuẩn SQL, COUNT(*) đếm tất cả các dòng trong nhóm bất kể cột nào mang giá trị NULL, trong khi COUNT(column_name) tự động bỏ qua mọi dòng mà column_name có giá trị NULL. Hiểu sai sự khác biệt này dẫn đến lệch tổng khi đối soát dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống khảo sát tính tỷ lệ phản hồi tích cực cho mỗi câu hỏi, trong đó nhiều câu chưa có câu trả lời; cần xử lý mẫu số bằng không để không tạo lỗi hoặc công bố tỷ lệ gây hiểu lầm."
+        resolve: "Bảo vệ phép chia bằng NULLIF: SUM(CASE WHEN is_positive THEN 1 ELSE 0 END)::NUMERIC / NULLIF(COUNT(answer_id), 0) để khi chưa có câu trả lời kết quả trả về NULL (hiển thị trên UI là chưa có dữ liệu/N/A) thay vì ném lỗi division by zero hoặc gán 0% dễ gây hiểu nhầm thành 0% hài lòng."
+        knowledge: "Chia cho 0 trong SQL làm sập toàn bộ truy vấn báo cáo với lỗi division by zero. Dùng NULLIF(denominator, 0) biến mẫu số 0 thành NULL (vì mọi phép toán với NULL trả về NULL), vừa giữ truy vấn chạy thông suốt vừa phân biệt trung thực trạng thái chưa có mẫu khảo sát với tỷ lệ 0%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Bộ phận giáo dục muốn tính điểm trung bình toàn trường từ kết quả từng lớp với sĩ số rất khác nhau, nhưng việc lấy trung bình các trung bình lớp tạo sai lệch; cần xác định trọng số và mức tổng hợp."
+        resolve: "Tính trung bình toàn trường trực tiếp từ dữ liệu gốc cấp học sinh (AVG(score) trên toàn trường hoặc SUM(total_score_of_class) / SUM(student_count_of_class) nếu xuất phát từ bảng tổng hợp cấp lớp), tuyệt đối không dùng AVG(class_avg_score)."
+        knowledge: "Trung bình của các trung bình (mean of means) coi mọi nhóm có trọng số bằng nhau bất kể sĩ số (nghịch lý Simpson / unweighted mean error), làm lớp 5 học sinh kéo lệch ngang với lớp 50 học sinh. Phải giữ nguyên tổng tử số và tổng mẫu số ở mức tổng hợp tổng thể hoặc tính trung bình có trọng số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng thương mại cần đếm khách hàng duy nhất mua hàng trong ba ngành sản phẩm, nhưng cùng người mua nhiều đơn và nhiều ngành; đội BI phải thiết kế phép đếm đúng với từng nhóm và tổng toàn hệ thống."
+        resolve: "Dùng COUNT(DISTINCT customer_id) trong câu truy vấn GROUP BY category_id để lấy số khách duy nhất cho từng ngành, và dùng một mức tổng hợp riêng (hoặc GROUPING SETS ((category_id), ())) để tính COUNT(DISTINCT customer_id) cho toàn hệ thống thay vì cộng tổng ba con số của từng ngành lại với nhau."
+        knowledge: "Phép đếm duy nhất (COUNT DISTINCT) không có tính chất cộng gộp (non-additive metric): một khách mua ở cả 3 ngành được tính là 1 ở mỗi ngành nhưng tổng toàn hệ thống vẫn chỉ là 1 chứ không phải 3. Sử dụng GROUPING SETS hoặc truy vấn tổng riêng giúp tính đúng khách hàng duy nhất ở mỗi cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dịch vụ thuê bao muốn tìm các gói có ít nhất 100 khách gia hạn thành công trong tháng, loại bỏ gói không đạt ngưỡng sau khi tổng hợp; cần phân biệt điều kiện lọc bản ghi và điều kiện lọc nhóm."
+        resolve: "Đặt điều kiện lọc từng giao dịch gia hạn (WHERE status = 'SUCCESS' AND renewed_at >= $month_start AND renewed_at < $next_month_start) trước GROUP BY plan_id, rồi đặt điều kiện ngưỡng tổng hợp trên nhóm ở mệnh đề HAVING COUNT(DISTINCT customer_id) >= 100."
+        knowledge: "Trong luồng xử lý SQL, WHERE lọc các dòng đơn lẻ trước khi gom nhóm (giúp loại bỏ giao dịch lỗi và giảm lượng dữ liệu phải nhóm), còn HAVING lọc các nhóm sau khi hàm tổng hợp như COUNT/SUM đã được tính. Đưa điều kiện tổng hợp vào WHERE sẽ bị lỗi cú pháp, còn đưa điều kiện dòng vào HAVING làm giảm hiệu năng hoặc sai kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhà bán lẻ báo cáo doanh thu theo tháng theo giờ địa phương của từng cửa hàng, nhưng giao dịch lưu UTC và một số cửa hàng nằm ở khu vực chuyển giờ mùa hè; người học cần xác định mốc thời gian áp dụng khi nhóm dữ liệu."
+        resolve: "Lưu thời điểm giao dịch bằng kiểu có múi giờ chuẩn UTC (TIMESTAMPTZ) và lưu mã múi giờ IANA cho mỗi cửa hàng (như 'America/Chicago' thay vì độ lệch cố định như '-06:00'), sau đó quy đổi trước khi cắt tháng trong báo cáo: date_trunc('month', t.created_at AT TIME ZONE s.timezone) để tự động xử lý đúng lịch chuyển giờ mùa hè (DST) theo từng cửa hàng."
+        knowledge: "Dùng offset cố định (+7, -5) sẽ sai lệch một giờ trong các tháng áp dụng Daylight Saving Time (DST) và làm lệch doanh thu các giao dịch phát sinh quanh ranh giới nửa đêm cuối tháng. Phép chuyển AT TIME ZONE theo tên múi giờ IANA tự động tra cứu quy tắc lịch DST chính xác tại từng thời điểm lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ban điều hành muốn một báo cáo gồm doanh thu theo tỉnh, theo vùng và toàn quốc trong cùng kết quả mà không truy vấn lại toàn bộ bảng nhiều lần; nhóm phân tích cần đánh giá cách tạo nhiều mức tổng hợp."
+        resolve: "Sử dụng mệnh đề GROUP BY ROLLUP(region, province) hoặc GROUP BY GROUPING SETS ((region, province), (region), ()) để sinh đồng thời cả ba cấp tổng hợp trong một lượt quét bảng duy nhất, kết hợp hàm GROUPING(region, province) để phân biệt rõ dòng tổng cộng (subtotal/grand total) với dòng dữ liệu có giá trị NULL thật."
+        knowledge: "Thay vì viết ba câu SELECT nối lại bằng UNION ALL gây quét và gom nhóm bảng lớn ba lần, các mở rộng chuẩn SQL như ROLLUP, CUBE và GROUPING SETS cho phép bộ thực thi tái sử dụng kết quả quét/sắp xếp trong một kế hoạch thực thi duy nhất để xuất đa tầng tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một công ty bảo hiểm lưu phí bảo hiểm chưa xác định ở một số hợp đồng, bộ phận phân tích cần tách hợp đồng thiếu dữ liệu khỏi hợp đồng có phí bằng không; cần xác định cách các hàm tổng hợp xử lý NULL."
+        resolve: "Giữ nguyên NULL cho phí chưa xác định (không ép về 0 lúc lưu trữ hay dùng COALESCE(premium, 0) trước khi tính AVG), báo cáo riêng số lượng hợp đồng thiếu phí bằng COUNT(*) - COUNT(premium) (hoặc COUNT(*) FILTER (WHERE premium IS NULL)), số hợp đồng phí 0 bằng COUNT(*) FILTER (WHERE premium = 0), và chú thích rõ AVG(premium) chỉ tính trên tập hợp đồng đã xác định phí."
+        knowledge: "Các hàm tổng hợp chuẩn như SUM, AVG, MIN, MAX đều tự động bỏ qua giá trị NULL; nếu ép NULL thành 0 trước khi gọi AVG, mẫu số sẽ tăng sai lệch làm kéo tụt giá trị phí trung bình thực tế và xóa nhòa ranh giới giữa thiếu dữ liệu với miễn phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Ngân hàng cần phát hiện tài khoản thực hiện ít nhất năm giao dịch chuyển tiền tới cùng người nhận trong vòng mười phút, kể cả giao dịch liên tục qua ranh giới giờ; cần phân tích truy vấn theo cửa sổ thời gian trượt."
+        resolve: "Dùng hàm cửa sổ với khung thời gian trượt (RANGE frame) sắp theo timestamp: COUNT(*) OVER (PARTITION BY sender_id, receiver_id ORDER BY created_at RANGE BETWEEN INTERVAL '10 minutes' PRECEDING AND CURRENT ROW) >= 5 (hoặc tự nối/tính trên DBMS không hỗ trợ RANGE INTERVAL bằng điều kiện t2.created_at BETWEEN t1.created_at - INTERVAL '10 minutes' AND t1.created_at), không dùng cắt nhóm cố định theo từng khung 10 phút."
+        knowledge: "Gom nhóm theo từng khung thời gian cố định (tumbling window như chia tròn 10 phút) sẽ bỏ sót 5 giao dịch diễn ra từ phút 09:56 đến 10:04 vì bị cắt đôi qua ranh giới giờ. Khung trượt (sliding window) bằng RANGE BETWEEN INTERVAL ... PRECEDING đánh giá chính xác mật độ giao dịch trong 10 phút liền trước tính tới từng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội phân tích vận tải tính chi phí trên mỗi km từ dữ liệu hành trình, nhưng vài hành trình có quãng đường bằng không hoặc chưa có số đo; phải xử lý trường hợp chia cho không và dữ liệu thiếu một cách rõ ràng."
+        resolve: "Dùng biểu thức CASE hoặc NULLIF để tách bạch từng tình huống: CASE WHEN distance_km IS NULL THEN NULL WHEN distance_km = 0 THEN NULL ELSE cost / distance_km END (hoặc cost / NULLIF(distance_km, 0) cho bước tính toán an toàn) kết hợp thêm cột nhãn phân loại chất lượng dữ liệu ('MISSING_DISTANCE', 'ZERO_DISTANCE', 'VALID') khi xuất báo cáo hoặc lọc trước khi tính trung bình chi phí/km."
+        knowledge: "Lạm dụng COALESCE(distance_km, 0) trước phép chia sẽ biến lỗi thiếu dữ liệu thành lỗi chia cho 0, trong khi ép kết quả chia cho 0 thành 0 sẽ làm sai lệch thống kê chi phí vận tải. Dùng NULLIF ngăn sập truy vấn và cột trạng thái giúp giải thích minh bạch các hành trình bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hàm cửa sổ: Cohort, phân phiên, loại trùng, xếp hạng và tổng tích lũy"
+    cases:
+      - index: 0
+        situation: "Ứng dụng học ngoại ngữ muốn theo dõi tỷ lệ học viên trở lại tuần thứ hai sau lần học đầu, trong khi học viên có thể học nhiều lần trong một ngày; cần thiết kế truy vấn cohort dựa trên lần hoạt động đầu tiên."
+        resolve: "Trước hết chuẩn hóa hoạt động của từng học viên về mức ngày/tuần duy nhất (DISTINCT user_id, activity_date), dùng hàm cửa sổ MIN(activity_date) OVER (PARTITION BY user_id) (hoặc GROUP BY user_id lấy MIN) để xác định ngày/tuần gia nhập cohort đầu tiên, sau đó tính khoảng cách tuần so với cohort và dùng COUNT(DISTINCT user_id) cho từng ô (cohort_week, week_offset)."
+        knowledge: "Vì một học viên có thể phát sinh nhiều sự kiện trong cùng một ngày hoặc tuần, nếu không quy về tập người dùng duy nhất theo từng đơn vị thời gian trước khi đếm tỷ lệ giữ chân (retention), các học viên tích cực sẽ bị đếm nhiều lần làm tỷ lệ quay lại có thể vượt quá 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng trò chơi muốn phân nhóm chuỗi hoạt động liên tiếp thành từng phiên chơi, trong đó hai sự kiện cách nhau quá 30 phút bắt đầu phiên mới; nhóm dữ liệu cần khai thác thứ tự thời gian và ranh giới phiên."
+        resolve: "Dùng LAG(event_time) OVER (PARTITION BY user_id ORDER BY event_time, event_id) để lấy mốc thời gian sự kiện liền trước, đánh dấu cờ bắt đầu phiên mới is_new_session = CASE WHEN prev_time IS NULL OR event_time - prev_time > INTERVAL '30 minutes' THEN 1 ELSE 0 END, rồi dùng tổng cộng dồn SUM(is_new_session) OVER (PARTITION BY user_id ORDER BY event_time, event_id) để gán mã phiên (session_id) tăng dần cho từng người chơi."
+        knowledge: "Bài toán phân phiên theo khoảng nghỉ (sessionization / gaps-and-islands) dựa trên hai bước hàm cửa sổ kinh điển: bước 1 dùng LAG() phát hiện các điểm đứt quãng vượt ngưỡng thời gian 30 phút để tạo cờ nhị phân 0/1, bước 2 dùng tổng tích lũy của cờ đó để gom toàn bộ các sự kiện liên tiếp giữa hai điểm ngắt vào cùng một định danh phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống marketing nhận nhiều sự kiện cùng mã từ các thiết bị do gửi lại khi mất mạng, báo cáo lượt đăng ký bị phóng đại; cần viết truy vấn loại trùng theo mã sự kiện và tiêu chí ưu tiên bản ghi."
+        resolve: "Sử dụng ROW_NUMBER() OVER (PARTITION BY event_id ORDER BY received_at ASC, ingested_id ASC) AS rn (ưu tiên bản ghi đến sớm nhất hoặc bản ghi có đầy đủ thông tin hơn tùy quy tắc nghiệp vụ) trong một CTE rồi lọc WHERE rn = 1 trước khi tính toán báo cáo đăng ký."
+        knowledge: "Khác với SELECT DISTINCT chỉ loại trùng khi toàn bộ các cột được chọn giống hệt nhau, ROW_NUMBER() phân vùng theo khóa nghiệp vụ event_id cho phép giữ lại đúng một bản ghi đại diện theo tiêu chí ưu tiên xác định ngay cả khi thời điểm nhận hoặc metadata giữa các lần gửi lại khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quản lý kho muốn thấy tình trạng mới nhất của từng kiện hàng, nhưng vài kiện có hai sự kiện trùng thời điểm ghi; người học phải chọn bản ghi cuối theo thứ tự đủ xác định và xử lý trường hợp hòa."
+        resolve: "Dùng ROW_NUMBER() OVER (PARTITION BY parcel_id ORDER BY recorded_at DESC, event_sequence DESC, id DESC) = 1 bằng cách bổ sung cột phụ duy nhất (như khóa chính id hoặc số thứ tự sự kiện) vào sau recorded_at DESC để phá vỡ thế hòa (deterministic tie-breaker), bảo đảm kết quả luôn nhất quán qua các lần chạy."
+        knowledge: "Nếu chỉ ORDER BY recorded_at DESC khi có hai sự kiện cùng thời điểm, ROW_NUMBER() vẫn trả về một dòng nhưng việc chọn dòng nào là không tất định (có thể nhảy qua lại giữa hai trạng thái mỗi lần chạy), còn dùng RANK() hoặc DENSE_RANK() sẽ trả về nhiều hơn một dòng cho cùng kiện hàng khi trùng mốc thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sàn tuyển dụng cần lấy ba ứng viên có điểm cao nhất trong mỗi vị trí tuyển dụng, nhưng mỗi vị trí có hàng nghìn hồ sơ; cần chọn cách xếp hạng theo nhóm và giữ đúng giới hạn từng vị trí."
+        resolve: "Dùng CTE tính xếp hạng theo từng vị trí tuyển dụng: DENSE_RANK() (hoặc ROW_NUMBER() nếu cần giới hạn cứng đúng 3 hồ sơ theo tiêu chí phụ như thời gian nộp sớm hơn) OVER (PARTITION BY job_id ORDER BY score DESC, submitted_at ASC) AS rnk, rồi ở truy vấn ngoài lọc WHERE rnk <= 3. Nếu bảng rất lớn và có index (job_id, score DESC), cân nhắc dùng LATERAL subquery lấy LIMIT 3 cho từng vị trí."
+        knowledge: "Mệnh đề LIMIT ở cuối câu SQL chỉ giới hạn tổng số dòng cho toàn bộ kết quả chứ không giới hạn theo từng nhóm vị trí. Hàm cửa sổ xếp hạng với PARTITION BY job_id tính thứ hạng độc lập trong từng vị trí, đồng thời cần chọn rõ giữa ROW_NUMBER (đủ N dòng) và RANK/DENSE_RANK (lấy cả các ứng viên đồng điểm ở vị trí thứ 3)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Giải thi đấu có nhiều thí sinh bằng điểm và quy định đồng hạng, trong khi màn hình vẫn phải hiển thị thứ tự xem ổn định; cần phân biệt thứ hạng nghiệp vụ và số thứ tự trình bày."
+        resolve: "Tách làm hai cột riêng biệt trong kết quả SQL: tính thứ hạng đồng hạng theo đúng luật thi đấu bằng RANK() OVER (ORDER BY score DESC) (hoặc DENSE_RANK() nếu không nhảy bậc hạng sau đồng hạng) để hiển thị Huy chương/Hạng, và sắp xếp hiển thị danh sách ổn định bằng ORDER BY score DESC, finished_at ASC, contestant_id ASC (kèm ROW_NUMBER() nếu cần số thứ tự dòng trình bày)."
+        knowledge: "RANK() tạo ra khoảng nhảy thứ hạng khi có đồng hạng (ví dụ 1, 1, 3), DENSE_RANK() giữ thứ hạng liên tục (1, 1, 2), còn ROW_NUMBER() luôn đánh số tuần tự duy nhất (1, 2, 3). Kết hợp cột hạng nghiệp vụ (RANK/DENSE_RANK) với tiêu chí phụ tất định ở ORDER BY giúp vừa đúng luật đồng hạng vừa tránh xáo trộn vị trí dòng trên màn hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ví điện tử cần hiển thị số dư sau từng giao dịch nạp, rút và phí, với nhiều giao dịch phát sinh trong cùng một mili giây; nhóm lập trình phải tính tổng cộng dồn theo thứ tự đủ ổn định."
+        resolve: "Dùng SUM(signed_amount) OVER (PARTITION BY wallet_id ORDER BY created_at ASC, id ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) với tiêu chí phụ duy nhất id và khung cửa sổ tường minh ROWS (thay vì mặc định RANGE) để mỗi giao dịch trong cùng mili giây được cộng dồn lần lượt từng dòng một và luôn giữ số dư chạy khớp với thứ tự hiển thị."
+        knowledge: "Mặc định khi dùng ORDER BY trong hàm cửa sổ mà không ghi rõ khung, SQL áp dụng RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW — coi các dòng trùng giá trị khóa sắp xếp (cùng mili giây) là ngang hàng nên cộng gộp cả nhóm cùng lúc cho tất cả các dòng trùng nhau. Chỉ định cả tie-breaker id và dùng ROWS BETWEEN ... đảm bảo tổng cộng dồn tăng từng bước chính xác trên từng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trang quản trị bán hàng muốn so sánh doanh thu từng ngày với tổng doanh thu tháng của chính cửa hàng mà vẫn giữ chi tiết ngày; cần thiết kế phép tính tổng theo cửa sổ phù hợp."
+        resolve: "Sau khi gom doanh thu theo ngày và cửa hàng (hoặc trên bảng doanh thu ngày), dùng hàm cửa sổ SUM(daily_revenue) OVER (PARTITION BY store_id, date_trunc('month', sale_date)) AS monthly_store_revenue và tính tỷ trọng ngày bằng daily_revenue / NULLIF(monthly_store_revenue, 0) mà không làm mất chi tiết từng ngày."
+        knowledge: "Khác với GROUP BY thu gọn toàn bộ các dòng chi tiết về một dòng cho mỗi tháng-cửa hàng, hàm cửa sổ với PARTITION BY (store_id, month) và không có ORDER BY (hoặc khung toàn phân vùng) tính tổng cả tháng của cửa hàng rồi gắn trực tiếp giá trị đó lên từng dòng ngày để so sánh trực tiếp tỷ lệ đóng góp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Hàm cửa sổ: So sánh liền kề, trung bình trượt, chuỗi liên tiếp và điền chuỗi ngày"
+    cases:
+      - index: 0
+        situation: "Nhà máy muốn tính chênh lệch số đo nhiệt độ giữa hai lần ghi liên tiếp của cùng cảm biến, nhưng một số cảm biến gửi dữ liệu không đều; cần truy vấn giá trị liền trước mà không trộn các thiết bị."
+        resolve: "Dùng hàm cửa sổ LAG với PARTITION BY device_id để cô lập từng cảm biến: temp - LAG(temp) OVER (PARTITION BY device_id ORDER BY recorded_at, id) AS temp_diff, đồng thời lấy kèm thời điểm lần đo trước LAG(recorded_at) OVER (...) để biết khoảng cách thời gian giữa hai lần gửi dữ liệu không đều."
+        knowledge: "Nếu thiếu PARTITION BY device_id trong hàm LAG(), bản ghi đầu tiên của cảm biến B sẽ lấy nhầm giá trị cuối của cảm biến A ngay phía trên trong bảng sắp xếp. Cô lập phân vùng theo từng device_id và sắp xếp theo thời gian đo bảo đảm chỉ so sánh hai lần đo kế tiếp trên cùng một thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội SRE cần trung bình trượt bảy lần đo cuối cho mỗi máy chủ, nhưng máy mới có ít hơn bảy lần đo và các mẫu không cách đều nhau; cần xác định ý nghĩa cửa sổ theo số dòng và theo khoảng thời gian."
+        resolve: "Sử dụng khung theo số dòng nếu yêu cầu đúng 7 mẫu gần nhất: AVG(metric_val) OVER (PARTITION BY host_id ORDER BY sampled_at ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) (hàm AVG tự chia cho số mẫu thực có khi máy mới có ít hơn 7 mẫu), hoặc nếu thực sự cần trung bình trong cửa sổ 7 phút/7 giờ bất chấp tần suất mẫu không đều thì chuyển sang dùng RANGE BETWEEN INTERVAL '7 minutes' PRECEDING AND CURRENT ROW."
+        knowledge: "Khung ROWS BETWEEN 6 PRECEDING AND CURRENT ROW đếm chính xác tối đa 7 bản ghi liên tiếp (khi mới có 3 bản ghi thì chỉ tính trung bình trên 3 bản ghi đó), bất kể chúng cách nhau 1 phút hay 1 giờ; trong khi khung RANGE BETWEEN INTERVAL ... PRECEDING xét theo giá trị thời gian thực sự giúp xử lý trung bình trượt theo thời gian khi nhịp gửi mẫu không đều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng bảo hiểm muốn phát hiện chi phí bồi thường thuộc nhóm cao nhất theo từng loại hợp đồng, trong đó có ít bản ghi và giá trị bất thường; nhóm phân tích phải đánh giá phân vị và cách diễn giải mẫu nhỏ."
+        resolve: "Dùng PERCENT_RANK() hoặc CUME_DIST() OVER (PARTITION BY policy_type ORDER BY claim_amount) (hoặc PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY claim_amount)) thay vì chia cố định thành 4 hay 10 nhóm bằng NTILE khi mẫu nhỏ và hay có điểm ngoại lai, đồng thời lọc ngưỡng số lượng mẫu tối thiểu (COUNT(*) OVER (PARTITION BY policy_type) >= $min_samples) để cảnh báo khi phân tích loại hợp đồng quá ít bản ghi."
+        knowledge: "Hàm NTILE(N) luôn ép chia đều số dòng vào N giỏ có kích thước xấp xỉ nhau nên với nhóm chỉ có 3 bản ghi hoặc nhiều giá trị trùng lặp, các giá trị bằng nhau vẫn có thể bị cắt sang hai nhóm khác nhau. PERCENT_RANK/CUME_DIST hoặc hàm phân vị liên tục phản ánh đúng vị trí tương đối nhưng vẫn cần kiểm tra cỡ mẫu tối thiểu trước khi kết luận bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội nhân sự muốn nhận diện các chuỗi ngày làm việc liên tiếp của nhân viên từ bảng chấm công, nhưng cùng một ngày có nhiều lượt vào ra; cần xử lý trùng ngày rồi xác định các khoảng liên tiếp."
+        resolve: "Bước 1: khử trùng lặp về đúng một dòng mỗi ngày công bằng SELECT DISTINCT employee_id, work_date; Bước 2: dùng hiệu giữa ngày và số thứ tự dòng (work_date - (ROW_NUMBER() OVER (PARTITION BY employee_id ORDER BY work_date) * INTERVAL '1 day')) AS grp_key để gom các ngày liên tiếp vào cùng nhóm; Bước 3: GROUP BY employee_id, grp_key lấy MIN(work_date), MAX(work_date) và COUNT(*) làm độ dài chuỗi ngày."
+        knowledge: "Khi cùng một ngày có nhiều lượt quẹt thẻ vào ra, ROW_NUMBER() tăng thêm 1 cho mỗi lượt nhưng ngày chỉ tăng 0, làm phá vỡ tính chất bất biến của phép trừ (work_date - row_number) trong bài toán Gaps and Islands. Bắt buộc phải lấy tập ngày duy nhất (DISTINCT work_date) trước khi đánh số thứ tự để nhóm các khoảng ngày liên tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống CRM lưu nhiều lần thay đổi trạng thái khách hàng và cần biết lần đầu cũng như lần gần nhất chuyển sang trạng thái tiềm năng; nhóm phân tích phải truy vấn mốc thời gian theo từng khách."
+        resolve: "Lọc các bản ghi chuyển trạng thái sang 'LEAD/POTENTIAL' (hoặc kiểm tra đúng lần chuyển vào trạng thái đó bằng cách so với trạng thái liền trước qua LAG nếu trạng thái có thể ghi lặp), sau đó dùng GROUP BY customer_id lấy MIN(changed_at) AS first_potential_at và MAX(changed_at) AS latest_potential_at (hoặc dùng FIRST_VALUE/LAST_VALUE kèm khung ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING nếu giữ chi tiết dòng)."
+        knowledge: "Lưu ý bẫy phổ biến với LAST_VALUE() trong SQL: nếu không khai báo khung cửa sổ đầy đủ ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING, khung mặc định chỉ chạy tới dòng hiện tại nên LAST_VALUE() trả về chính giá trị của dòng đang xét thay vì giá trị cuối phân vùng. Dùng MIN/MAX hoặc khai báo khung toàn phân vùng mới lấy đúng lần gần nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng khách hàng thân thiết tính mức chi tiêu tích lũy trong năm và nâng hạng tại thời điểm đạt ngưỡng, nhưng giao dịch trả hàng có thể làm mức tích lũy giảm; cần thể hiện lịch sử điểm theo trình tự phát sinh."
+        resolve: "Tính tổng chi tiêu/điểm tích lũy chạy liên tục theo đúng trình tự phát sinh và khóa phụ id: SUM(points_delta) OVER (PARTITION BY customer_id, EXTRACT(YEAR FROM occurred_at) ORDER BY occurred_at, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_points, sau đó đối chiếu ngưỡng hạng theo cột running_points tại từng thời điểm (hoặc theo quy tắc nghiệp vụ giữ hạng cao nhất đạt được bằng MAX(running_points) OVER (... ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) nếu chính sách không hạ hạng khi hoàn tiền)."
+        knowledge: "Khi có giao dịch âm (trả hàng), tổng tích lũy theo thời gian không còn đơn điệu tăng mà có thể tụt xuống dưới ngưỡng sau khi đã từng vượt qua. Biểu diễn running sum theo trình tự thời gian kèm tie-breaker duy nhất cho phép tái hiện chính xác lịch sử điểm tại mọi giao dịch và phân biệt rõ quy tắc hạng tức thời với hạng cao nhất từng đạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Doanh nghiệp cần xuất báo cáo số đơn theo ngày kể cả những ngày không có đơn, trong khi bảng đơn chỉ lưu ngày có giao dịch; nhóm BI phải xác định nguồn danh sách ngày và tính tương thích khi tạo chuỗi ngày."
+        resolve: "Sử dụng bảng lịch chuẩn (date dimension table dim_dates được tạo sẵn — giải pháp tương thích mọi DBMS) hoặc hàm sinh chuỗi ngày theo hệ quản trị (như generate_series() trong PostgreSQL hay recursive CTE sinh dải ngày chuẩn SQL) làm bảng trái trong phép LEFT JOIN tới kết quả tổng hợp đơn hàng theo ngày, dùng COALESCE(order_count, 0) cho những ngày không có giao dịch."
+        knowledge: "GROUP BY trên bảng đơn hàng chỉ tạo ra các nhóm cho những ngày thực sự có bản ghi trong bảng, không thể tự sinh dòng cho ngày vắng dữ liệu. Sử dụng bảng chiều thời gian (dim_date) làm trục chuẩn vừa tương thích đa DBMS vừa tận dụng được chỉ mục, lọc sẵn ngày lễ/cuối tuần và tránh gánh nặng sinh chuỗi đệ quy lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhà máy chia lô sản xuất thành nhiều công đoạn, mỗi công đoạn có thời điểm bắt đầu và hoàn thành, báo cáo cần xác định công đoạn chậm nhất mà không làm mất lô chưa hoàn tất; người học phải thiết kế truy vấn tổng hợp theo lô."
+        resolve: "Dùng LEFT JOIN từ bảng batches sang bảng batch_stages, tính thời lượng cho các công đoạn đã xong bằng CASE WHEN st.finished_at IS NOT NULL THEN st.finished_at - st.started_at END (hoặc tính cả thời gian đang chờ bằng COALESCE(st.finished_at, CURRENT_TIMESTAMP) - st.started_at nếu muốn phát hiện công đoạn đang kẹt hiện tại), dùng ROW_NUMBER() OVER (PARTITION BY b.id ORDER BY duration DESC NULLS LAST) để chọn công đoạn chậm nhất mà vẫn giữ nguyên các lô chưa có công đoạn hoàn tất."
+        knowledge: "Nếu lọc WHERE st.finished_at IS NOT NULL hoặc dùng INNER JOIN trước khi xếp hạng công đoạn chậm nhất, toàn bộ lô đang dở dang hoặc chưa bắt đầu công đoạn nào sẽ bị loại khỏi báo cáo. Kết hợp LEFT JOIN, tính toán an toàn với NULL và sắp xếp NULLS LAST bảo toàn đầy đủ các lô đang sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tổ chức CTE, đối soát khóa nối và kiểm tra chất lượng dữ liệu theo lô"
+    cases:
+      - index: 0
+        situation: "Ứng dụng giáo dục cần truy vấn nhiều lần số học sinh đạt điều kiện nâng lớp dựa trên điểm, hạnh kiểm và các môn bắt buộc, nhưng biểu thức tính lặp lại dễ sai; cần tổ chức các bước SQL để có thể kiểm tra kết quả trung gian."
+        resolve: "Tách logic xét điều kiện thành chuỗi CTE tuần tự rõ ràng trong một câu truy vấn (như CTE 1 kiểm tra điểm trung bình và môn bắt buộc, CTE 2 kiểm tra hạnh kiểm, CTE 3 gộp cờ đủ điều kiện is_eligible cho từng học sinh) để có thể chạy SELECT kiểm chứng từng bước trung gian; nếu quy tắc này dùng chung cho nhiều báo cáo và API khác nhau, đóng gói bước đánh giá thành một VIEW chuẩn (hoặc bảng tổng hợp định kỳ) làm nguồn chân lý duy nhất."
+        knowledge: "Sao chép lặp lại các biểu thức CASE phức tạp ở nhiều nhánh truy vấn tạo ra rủi ro lệch logic (logic drift) và khó gỡ lỗi khi sai số. Tổ chức theo CTE phân tầng (hoặc VIEW dùng chung) giúp cô lập từng quy tắc nghiệp vụ, dễ kiểm tra dữ liệu trung gian và tăng tính bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công ty bảo trì dùng bảng quan hệ cha-con cho hạng mục dự án, người quản lý cần tổng thời gian công của mọi hạng mục con nhưng dữ liệu cũ chứa vòng tham chiếu; cần xác định cách truy vấn đệ quy mà không đếm lặp vô hạn."
+        resolve: "Dùng WITH RECURSIVE lưu mảng đường đi (path) các ID hạng mục đã duyệt từ gốc và chỉ mở rộng khi NOT child.id = ANY(path) (hoặc dùng mệnh đề CYCLE), kết hợp theo dõi độ sâu tối đa; đồng thời đảm bảo nếu một hạng mục con có thể nối tới nhiều đường nhánh trong đồ thị DAG thì khử trùng theo ID hạng mục con (DISTINCT descendant_id) trước khi cộng tổng thời gian công tránh cộng lặp một hạng mục hai lần."
+        knowledge: "Trong cấu trúc cha-con có dữ liệu lỗi chứa chu trình hoặc cấu trúc DAG chia sẻ node con, truy vấn đệ quy không kiểm soát vòng sẽ chạy vô tận cho tới khi chạm giới hạn tài nguyên, hoặc cộng lặp giờ công của cùng một hạng mục qua nhiều đường đi. Kiểm tra tập đã thăm và lấy danh sách hạng mục con duy nhất trước khi SUM bảo đảm tính đúng và an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp đối soát tiền giữa bảng thanh toán và bảng ngân hàng, trong đó nhiều bản ghi có cùng số tiền và ngày giao dịch; cần xác định khóa ghép đúng để không tạo kết quả trùng do nối theo các thuộc tính không duy nhất."
+        resolve: "Ưu tiên nối theo mã tham chiếu giao dịch duy nhất từ ngân hàng/cổng thanh toán (bank_ref_no / trace_id) thay vì nối trực tiếp theo cặp (amount, tx_date). Trường hợp lịch sử thiếu mã tham chiếu duy nhất và có nhiều giao dịch cùng ngày cùng số tiền, đánh số thứ tự riêng trong từng nhóm (amount, tx_date) ở cả hai phía bằng ROW_NUMBER() OVER (PARTITION BY amount, tx_date ORDER BY created_at, id) rồi nối theo bộ ba (amount, tx_date, seq_no) bằng FULL OUTER JOIN để đối khớp 1-1 và phát hiện dòng thừa/thiếu hai chiều."
+        knowledge: "Nối hai bảng theo tập thuộc tính không duy nhất (như cùng ngày và cùng 500.000đ có 3 giao dịch bên A và 3 bên B) sẽ sinh tích Descartes 3 × 3 = 9 cặp nối sai. Đánh số thứ tự từng nhóm trùng (positional matching) hoặc bổ sung khóa định danh duy nhất là cách chuẩn để thực hiện đối soát 1-1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng thương mại muốn xác định khách có nhiều đơn nhưng chưa từng mua loại hàng bị hạn chế, các đơn bị hủy không được tính; nhóm lập trình cần kiểm tra điều kiện tồn tại và không tồn tại trên tập dữ liệu đúng."
+        resolve: "Lọc loại bỏ đơn bị hủy (o.status <> 'CANCELLED') ngay bên trong cả hai phần kiểm tra: dùng GROUP BY/HAVING hoặc một CTE đếm khách hàng có nhiều hơn 1 đơn hợp lệ, kết hợp NOT EXISTS (SELECT 1 FROM orders o2 JOIN order_items oi ON oi.order_id = o2.id JOIN products p ON p.id = oi.product_id WHERE o2.customer_id = c.id AND o2.status <> 'CANCELLED' AND p.is_restricted = TRUE) để không tính nhầm đơn đã hủy có chứa hàng hạn chế."
+        knowledge: "Quên đặt điều kiện o.status <> 'CANCELLED' vào bên trong subquery NOT EXISTS sẽ loại nhầm những khách hàng từng đặt thử hàng hạn chế rồi hủy đơn. Mọi nhánh kiểm tra tồn tại/loại trừ phải dùng cùng một định nghĩa tập đơn hàng hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống quản lý bán hàng lưu thay đổi khu vực của khách theo các khoảng hiệu lực, báo cáo cần gắn mỗi đơn vào khu vực có hiệu lực tại ngày mua; cần xác định điều kiện nối theo thời gian và xử lý khoảng chồng nhau."
+        resolve: "Nối đơn hàng với lịch sử khu vực theo khoảng thời gian nửa mở [valid_from, valid_to): o.order_date >= h.valid_from AND (h.valid_to IS NULL OR o.order_date < h.valid_to). Để phòng dữ liệu lịch sử cũ bị chồng khoảng khiến một đơn khớp hai khu vực, bọc bước chọn bản ghi ưu tiên (như ROW_NUMBER() OVER (PARTITION BY o.id ORDER BY h.valid_from DESC, h.id DESC) = 1 hoặc LATERAL LIMIT 1) kết hợp kiểm tra dữ liệu chồng khoảng bằng ràng buộc hoặc truy vấn kiểm toán riêng."
+        knowledge: "Dùng BETWEEN với khoảng ngày khép kín [valid_from, valid_to] dễ làm một đơn hàng đúng ngày chuyển khu vực khớp đồng thời cả khoảng cũ lẫn khoảng mới, gây nhân đôi doanh thu đơn hàng. Chuẩn hóa khoảng nửa mở [from, to) kết hợp cơ chế phát hiện hoặc phá hòa chồng khoảng bảo đảm mỗi đơn chỉ gắn vào đúng một khu vực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sàn quảng cáo có bảng đối tác và bảng lượt hiển thị, đội vận hành cần phát hiện bản ghi sai định dạng trước khi tính tiền nhưng hàng triệu dòng bị trộn từ nhiều nguồn; phải thiết kế truy vấn kiểm tra chất lượng theo lô."
+        resolve: "Nạp dữ liệu thô vào bảng staging trước, chạy một lượt truy vấn kiểm tra chất lượng theo lô (batch data quality check) bằng biểu thức điều kiện CASE/FILTER gắn cờ từng loại lỗi (thiếu partner_id, partner_id không tồn tại, timestamp ngoài vùng hợp lệ, định dạng sai, trùng event_id), chuyển các dòng lỗi sang bảng quarantine/error_log kèm mã lỗi và chỉ hợp nhất các dòng sạch vào bảng tính tiền chính."
+        knowledge: "Chạy kiểm tra từng điều kiện rời rạc nhiều lần trên bảng hàng triệu dòng tốn kém I/O, còn để lẫn dòng lỗi vào luồng tính tiền gây sai lệch thanh toán hoặc sập pipeline ở bước ép kiểu. Mô hình Staging + Quarantine một lượt quét vừa đánh giá toàn diện chất lượng lô vừa cô lập dữ liệu bẩn mà không làm tắc luồng hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thao tác DML (INSERT, UPDATE, DELETE, UPSERT) và chống ghi trùng"
+    cases:
+      - index: 0
+        situation: "Nền tảng ngân hàng phát hiện nhiều bản ghi cùng khóa nghiệp vụ do lỗi nhập liệu, muốn giữ bản tin cậy nhất và đánh dấu phần còn lại để xem xét; cần tính toán thứ tự ưu tiên trước khi thực hiện thao tác dữ liệu."
+        resolve: "Mở transaction và dùng CTE đánh số thứ tự ưu tiên trên mỗi khóa nghiệp vụ bằng ROW_NUMBER() OVER (PARTITION BY business_key ORDER BY trust_score DESC, verified_at DESC NULLS LAST, updated_at DESC, id DESC) AS rn; từ kết quả CTE đó thực hiện UPDATE gắn trạng thái PRIMARY_VERIFIED cho rn = 1 và DUPLICATE_REVIEW cho các dòng rn > 1 (hoặc lưu vết vào bảng kiểm toán trước khi vô hiệu hóa), kiểm tra số dòng trước khi COMMIT."
+        knowledge: "Không thể tự ý DELETE ngẫu nhiên các bản ghi trùng khóa nghiệp vụ ngân hàng trước khi xác định rõ bản ghi chuẩn và đánh dấu phần dư thừa để đối soát tránh mất chứng từ. Kết hợp hàm cửa sổ xếp hạng ưu tiên với câu lệnh UPDATE trực tiếp trên CTE/subquery giúp thao tác chính xác, có thể kiểm toán và không xóa nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng bán hàng cần đổi địa chỉ giao cho đúng một đơn chưa bàn giao, nhưng nhiều đơn của cùng khách dùng một địa chỉ cũ; đội hỗ trợ phải thiết kế điều kiện cập nhật đủ chặt và kiểm tra số dòng bị tác động."
+        resolve: "Luôn lọc theo khóa chính duy nhất của đơn hàng kết hợp điều kiện trạng thái an toàn: UPDATE orders SET shipping_address = $new_addr WHERE id = $order_id AND customer_id = $customer_id AND status IN ('CREATED', 'PACKING') AND handed_over_at IS NULL, tuyệt đối không lọc bằng shipping_address = $old_addr. Chạy SELECT kiểm tra trước hoặc bọc trong BEGIN ... UPDATE ... kiểm tra số dòng tác động (phải đúng bằng 1) rồi mới COMMIT."
+        knowledge: "Cập nhật dựa trên thuộc tính không duy nhất (như địa chỉ cũ) dễ sửa nhầm hàng loạt đơn khác của cùng khách hàng (kể cả các đơn đã giao thành công). Khóa chặt WHERE theo khóa chính kèm tiền điều kiện trạng thái (optimistic state guard) và kiểm chứng số dòng bị tác động trước khi commit ngăn chặn sửa nhầm dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống nhập dữ liệu từ nhà cung cấp nhận hàng nghìn sản phẩm, trong đó cùng mã sản phẩm lặp lại với thông tin giá khác nhau; phải xác định bước chuẩn hóa dữ liệu nguồn trước khi thực hiện lệnh chèn hàng loạt."
+        resolve: "Nạp toàn bộ tệp nguồn vào bảng tạm/staging trước, thực hiện bước khử trùng lặp và chuẩn hóa theo quy tắc nghiệp vụ rõ ràng (ví dụ chọn dòng mới nhất theo updated_at hoặc tách các mã bị lệch giá bất thường ra báo cáo cảnh báo) bằng ROW_NUMBER() = 1 để bảo đảm mỗi product_code chỉ xuất hiện tối đa một lần trong tập nguồn sạch trước khi chạy lệnh MERGE/UPSERT hàng loạt vào bảng chính."
+        knowledge: "Trong nhiều hệ quản trị (như PostgreSQL với INSERT ... ON CONFLICT và SQL Server với MERGE), nếu tập dữ liệu nguồn trong cùng một câu lệnh chứa hai dòng có cùng khóa xung đột, lệnh UPSERT sẽ ném lỗi ngay lập tức (cannot affect row a second time) và hủy toàn bộ lô. Khử trùng tập nguồn ở bước staging là yêu cầu bắt buộc trước khi thực thi batch upsert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Doanh nghiệp muốn xóa các phiên đăng nhập quá hạn nhưng vẫn giữ bảng nhật ký phục vụ điều tra, trong khi các bảng liên kết có khóa ngoại; nhóm kỹ thuật phải xác định phạm vi xóa và kiểm chứng dữ liệu còn tham chiếu."
+        resolve: "Kiểm tra toàn bộ ràng buộc khóa ngoại trỏ vào bảng sessions (nhất là bảng audit_logs): nếu audit_logs chỉ cần giữ lịch sử điều tra độc lập thì sửa thiết kế bỏ khóa ngoại cứng (hoặc chuyển sang ON DELETE SET NULL và lưu bản sao user_id/session_token trên bảng log), sau đó mới xóa theo từng lô nhỏ (batch DELETE với LIMIT/CTID hoặc khóa chính) các phiên hết hạn mà NOT EXISTS tham chiếu từ các bảng nghiệp vụ còn hiệu lực."
+        knowledge: "Nếu giữ khóa ngoại cứng từ bảng log điều tra trỏ tới bảng phiên đăng nhập với ON DELETE RESTRICT thì không thể xóa phiên cũ, còn nếu đặt ON DELETE CASCADE thì xóa phiên sẽ xóa sạch luôn dấu vết điều tra. Cần tách vòng đời dữ liệu log điều tra độc lập với vòng đời phiên hoạt động trước khi thực hiện dọn dẹp theo lô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhà máy sửa mã nhà cung cấp và cần cập nhật liên kết trong nhiều bảng đơn mua, lô hàng, công nợ; người học phải đánh giá ý nghĩa khóa và các ràng buộc trước khi thay dữ liệu liên quan."
+        resolve: "Thay vì sửa trực tiếp khóa chính dạng mã chuỗi kéo theo cập nhật dây chuyền hàng loạt bảng con (dễ gây khóa lớn và lỗi khóa ngoại nếu không bật ON UPDATE CASCADE), hãy thiết kế tách khóa chính nhân tạo bất biến (surrogate supplier_id) làm khóa ngoại cho toàn bộ bảng đơn mua, lô hàng, công nợ và chuyển mã nhà cung cấp (supplier_code) thành thuộc tính UNIQUE có thể sửa ở một nơi duy nhất. Nếu đang ở lược đồ cũ dùng mã tự nhiên làm PK, thực hiện tạo mã mới trước, chuyển toàn bộ bảng con trong một transaction hoặc migration có kiểm soát rồi mới xóa/vô hiệu hóa mã cũ."
+        knowledge: "Dùng mã nghiệp vụ có thể thay đổi (natural mutable key) làm khóa chính và khóa ngoại tham chiếu khắp cơ sở dữ liệu khiến mọi lần đổi mã trở thành đợt cập nhật lớn gây khóa nhiều bảng và rủi ro mất toàn vẹn tham chiếu. Khóa chính bất biến (surrogate key) cô lập hoàn toàn thay đổi mã hiển thị khỏi các liên kết khóa ngoại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội vận hành nhập trạng thái đơn hàng từ một nguồn bên ngoài theo định kỳ, có bản ghi mới và bản ghi thay đổi nhưng không được ghi đè phiên bản mới hơn trong hệ thống; cần thiết kế hành vi thêm hoặc cập nhật có điều kiện."
+        resolve: "Sử dụng câu lệnh UPSERT có điều kiện trên mệnh đề cập nhật: chẳng hạn trong PostgreSQL dùng INSERT INTO orders (...) VALUES (...) ON CONFLICT (order_id) DO UPDATE SET status = EXCLUDED.status, source_version = EXCLUDED.source_version WHERE EXCLUDED.source_version > orders.source_version (hoặc trên SQL Server dùng WHEN MATCHED AND source.version > target.version THEN UPDATE), giúp chèn mới khi chưa có và chỉ ghi đè khi bản ghi ngoài thực sự mới hơn."
+        knowledge: "Lệnh UPSERT không có điều kiện lọc ở nhánh UPDATE sẽ ghi đè mù quáng dữ liệu mới hơn trong DB nếu lô đồng bộ định kỳ từ nguồn ngoài bị trễ hoặc phát lại dữ liệu cũ. Điều kiện so sánh phiên bản/timestamp ngay trong nhánh DO UPDATE bảo đảm tính đơn điệu tiến của trạng thái một cách nguyên tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đơn vị thanh toán nhận lại cùng một sự kiện giao dịch nhiều lần khi đối tác thử gửi lại, nhưng bảng giao dịch chỉ được tạo một lần và phải lưu nguồn phát sinh; nhóm lập trình cần định nghĩa định danh duy nhất và xử lý cạnh tranh khi ghi."
+        resolve: "Tạo cột định danh chống lặp phức hợp (ví dụ (provider_code, external_event_id)) có ràng buộc UNIQUE trên bảng giao dịch thanh toán, và thực hiện chèn nguyên tử bằng INSERT ... ON CONFLICT (provider_code, external_event_id) DO NOTHING RETURNING * (hoặc kiểm tra số dòng chèn thành công rồi SELECT bản ghi hiện có nếu xung đột) để chống trùng lặp tuyệt đối kể cả khi hai request đến cùng một mili giây."
+        knowledge: "Kiểm tra SELECT tồn tại rồi mới INSERT trong mã nguồn ứng dụng không thể chống ghi trùng khi đối tác gửi lại song song nhiều request đồng thời (race condition). Chỉ có UNIQUE constraint kết hợp cơ chế chèn bỏ qua xung đột nguyên tử của DBMS mới đảm bảo ghi đúng một lần (idempotent) và lưu vết nguồn phát sinh chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Cửa hàng trực tuyến cập nhật giá sản phẩm đồng thời tạo bản ghi lịch sử giá, lỗi giữa chừng khiến lịch sử và giá hiện hành lệch nhau; cần xác định ranh giới giao dịch bảo đảm hai thay đổi cùng thành công hoặc cùng hủy."
+        resolve: "Đặt cả hai câu lệnh UPDATE products SET current_price = $new_price ... và INSERT INTO price_history (...) vào trong cùng một transaction ACID (BEGIN ... COMMIT), đồng thời có thể dùng một CTE ghi dữ liệu trả về giá cũ từ UPDATE ... RETURNING để chèn thẳng vào price_history trong cùng câu lệnh/giao dịch, bảo đảm hoặc cả hai cùng lưu hoặc cả hai cùng rollback khi có lỗi."
+        knowledge: "Nếu chạy dưới chế độ auto-commit mặc định, câu lệnh thứ nhất sẽ được lưu vĩnh viễn ngay cả khi câu lệnh thứ hai gặp lỗi ràng buộc hoặc mất kết nối. Thiết lập ranh giới transaction tường minh bảo đảm tính nguyên tử (Atomicity) giữ cho bảng giá hiện hành và bảng lịch sử luôn khớp tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giao dịch (Transaction), tranh chấp ghi đồng thời và cô lập lỗi theo lô"
+    cases:
+      - index: 0
+        situation: "Ứng dụng bán vé nhận hai yêu cầu mua cùng ghế ở hai máy chủ, cả hai cùng đọc trạng thái ghế còn trống trước khi ghi; nhóm dữ liệu phải đảm bảo chỉ một giao dịch có thể hoàn tất quyền sở hữu ghế."
+        resolve: "Bỏ kiểu đọc trước rồi quyết định ở tầng ứng dụng; thực hiện giành quyền sở hữu ghế nguyên tử ngay trong transaction DB bằng cách khóa hàng bi quan (SELECT ... FROM seats WHERE id = $seat_id FOR UPDATE rồi kiểm tra còn trống và UPDATE) hoặc một câu cập nhật có điều kiện duy nhất UPDATE seats SET status = 'SOLD', owner_id = $user WHERE id = $seat_id AND status = 'AVAILABLE' và chỉ xác nhận bán thành công khi số dòng cập nhật trả về bằng 1."
+        knowledge: "Khi hai máy chủ ứng dụng độc lập cùng đọc trạng thái ghế còn trống ở mức READ COMMITTED rồi mới gửi lệnh cập nhật, cả hai đều vượt qua bước kiểm tra (check-then-act race condition) và bán trùng một ghế. Chỉ có khóa hàng độc quyền (row-level exclusive lock) hoặc phép cập nhật có điều kiện nguyên tử trong DB mới phân xử duy nhất một giao dịch thắng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ví điện tử chuyển tiền giữa hai tài khoản và phải đồng thời ghi nợ, ghi có cùng bản ghi đối soát; người học cần xác định điều kiện bảo toàn số dư và phản ứng khi một bước thất bại."
+        resolve: "Thực thi toàn bộ ba thao tác (ghi nợ kèm kiểm tra balance >= $amount, ghi có, và chèn bút toán đối soát) trong cùng một transaction ACID, khóa hai tài khoản theo thứ tự ID tăng dần (ORDER BY account_id FOR UPDATE) để tránh deadlock và đặt CHECK (balance >= 0) trên bảng tài khoản. Nếu bất kỳ bước nào không đạt (ví dụ số dòng ghi nợ bằng 0 do thiếu số dư hoặc lỗi chèn bút toán), thực hiện ROLLBACK toàn bộ transaction."
+        knowledge: "Tính nguyên tử (Atomicity) và nhất quán (Consistency) của giao dịch đảm bảo tổng tiền trong hệ thống luôn bảo toàn (invariant) trước và sau khi chuyển tiền. Khóa hàng theo thứ tự cố định ngăn deadlock giữa hai giao dịch chuyển tiền ngược chiều, còn CHECK (balance >= 0) là chốt chặn cuối bảo vệ số dư không âm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống quản lý kho hủy đơn đã giữ hàng, nhưng giao dịch cũng có thể đang giao cho đơn vị vận chuyển ở dịch vụ khác; nhóm phát triển cần thiết kế thay đổi trạng thái dữ liệu và kiểm soát cạnh tranh trong cơ sở dữ liệu."
+        resolve: "Áp dụng chuyển đổi trạng thái có điều kiện nguyên tử kết hợp Optimistic Locking (cột version hoặc điều kiện trạng thái hiện tại): khi hủy đơn, chỉ cho phép chạy UPDATE orders SET status = 'CANCELLED', version = version + 1 WHERE id = $id AND status IN ('RESERVED', 'PENDING') AND version = $expected_version; nếu số dòng tác động bằng 0 (vì dịch vụ vận chuyển vừa chuyển sang 'SHIPPED'), hủy thao tác hoàn tồn kho và trả lỗi xung đột trạng thái cho người dùng/luồng xử lý."
+        knowledge: "Khi nhiều dịch vụ cùng tác động lên vòng đời một đơn hàng (vừa có luồng hủy vừa có luồng bàn giao vận chuyển), cập nhật trạng thái không kiểm tra trạng thái/phiên bản hiện hành sẽ gây ra trạng thái phi logic (đơn vừa hủy và hoàn tồn kho nhưng hàng vẫn được giao đi). State-machine guard bằng WHERE status = ... AND version = ... đảm bảo mỗi bước chuyển trạng thái chỉ hợp lệ từ tập trạng thái tiền đề cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ xử lý hàng đợi nhận lại yêu cầu đã ghi DB thành công nhưng phản hồi mạng bị mất, khiến lần thử lại có nguy cơ tạo bản ghi trùng; cần xem xét dấu vết xử lý và quy tắc ghi lặp an toàn."
+        resolve: "Yêu cầu đầu vào mang theo một request_id / idempotency_key duy nhất, lưu dấu vết xử lý vào bảng idempotency_records (hoặc trực tiếp cột UNIQUE trên bảng nghiệp vụ) trong cùng một transaction với thao tác ghi dữ liệu chính. Khi lần thử lại đến, chèn/kiểm tra khóa trùng (ON CONFLICT DO NOTHING) trong DB: nếu đã tồn tại thì đọc lại kết quả đã lưu từ dấu vết trước đó trả về cho client mà không chạy lại logic ghi."
+        knowledge: "Trong hệ thống phân tán với cơ chế truyền tải at-least-once, client không phân biệt được mất yêu cầu trước khi ghi với mất phản hồi sau khi đã commit. Lưu dấu vết idempotency key chung trong cùng giao dịch ACID với dữ liệu nghiệp vụ bảo đảm bất kỳ số lần retry nào cũng chỉ sinh đúng một hiệu ứng ghi duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội nhập dữ liệu hàng nghìn khách hàng từ tệp, có vài dòng lỗi do giá trị không hợp lệ nhưng không muốn mất toàn bộ những dòng đã kiểm tra; cần lựa chọn ranh giới transaction và cách cô lập lỗi từng lô."
+        resolve: "Không chạy cả tệp hàng nghìn dòng trong một transaction duy nhất nếu muốn giữ phần hợp lệ; thay vào đó chia nhỏ thành các lô vừa phải (hoặc dùng bảng staging không ràng buộc gắt để kiểm tra lọc lỗi trước rồi mới INSERT các dòng sạch vào bảng chính), hoặc trong khối xử lý lô nhỏ nếu gặp lỗi thì dùng SAVEPOINT để rollback riêng dòng/lô con bị lỗi (lưu ý chỉ dùng SAVEPOINT ở quy mô hạn chế vì tạo nhiều subtransaction gây áp lực hệ thống) và ghi dòng lỗi vào bảng error_log."
+        knowledge: "Trong một transaction thông thường (như ở PostgreSQL), bất kỳ lỗi SQL nào xảy ra đều đưa toàn bộ transaction vào trạng thái aborted và buộc phải ROLLBACK toàn bộ công việc trước đó. Phân tách kiểm tra dữ liệu qua bảng staging hoặc chia transaction theo từng batch nhỏ kết hợp xử lý lỗi riêng giúp cô lập thiệt hại mà vẫn giữ thông lượng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai nhân viên cùng chỉnh số lượng đặt mua của một dòng hàng từ hai màn hình khác nhau, cập nhật sau ghi đè cập nhật trước mà không báo lỗi; cần xác định cơ chế phát hiện xung đột ghi."
+        resolve: "Bổ sung cột version (số nguyên tăng dần mỗi lần sửa) vào bảng dòng đơn hàng, trả kèm giá trị version lên màn hình khi tải dữ liệu, và khi lưu bắt buộc kèm điều kiện UPDATE order_items SET qty = $new_qty, version = version + 1 WHERE id = $id AND version = $loaded_version. Nếu số dòng cập nhật trả về bằng 0, ứng dụng phát hiện xung đột ghi đồng thời và yêu cầu nhân viên tải lại số lượng mới nhất trước khi xác nhận."
+        knowledge: "Vì thao tác chỉnh sửa trên màn hình kéo dài nhiều giây/phút giữa lúc đọc và lúc bấm lưu, không thể giữ khóa bi quan (FOR UPDATE) qua nhiều request HTTP. Optimistic Concurrency Control bằng cột version (hoặc ETag) phát hiện chính xác bản ghi đã bị người khác thay đổi trong lúc chỉnh sửa mà không gây treo khóa giữa các nhân viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Mức cô lập, Deadlock, giữ khóa dài và Snapshot nhất quán"
+    cases:
+      - index: 0
+        situation: "Một bệnh viện yêu cầu luôn có ít nhất một bác sĩ trực mỗi khoa, nhưng hai giao dịch độc lập cùng kiểm tra còn hai người rồi lần lượt cho nghỉ ca; cần phân tích mức cách ly và ràng buộc nghiệp vụ dưới truy cập đồng thời."
+        resolve: "Nâng mức cô lập lên SERIALIZABLE (kèm cơ chế retry ở ứng dụng khi nhận lỗi xung đột 40001) để ngăn chặn hiện tượng Write Skew, hoặc khóa một bản ghi đại diện ở mức khoa (như SELECT id FROM departments WHERE id = $dept_id FOR UPDATE) trước khi đếm số bác sĩ đang trực và cập nhật lịch nghỉ ca để tuần tự hóa các giao dịch trên cùng khoa."
+        knowledge: "Đây là lỗi Write Skew (lệch ghi) kinh điển vẫn xảy ra ngay cả ở mức Snapshot Isolation / REPEATABLE READ: hai giao dịch đọc cùng snapshot thấy còn 2 bác sĩ, mỗi giao dịch sửa một dòng bác sĩ khác nhau nên không có xung đột ghi trực tiếp lên cùng một hàng, nhưng kết hợp lại vi phạm ràng buộc tổng thể còn ít nhất 1 người. Chỉ có SERIALIZABLE hoặc khóa tài nguyên cha chung mới chặn được Write Skew."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp lập báo cáo tồn kho bằng cách đọc số dư và sau đó đọc các phiếu xuất trong một transaction, nhưng giao dịch khác cập nhật giữa hai lần đọc; nhóm phân tích phải xác định yêu cầu nhất quán của báo cáo."
+        resolve: "Mở transaction xuất báo cáo ở mức cô lập REPEATABLE READ (READ ONLY) để mọi câu SELECT bên trong cùng đọc một ảnh chụp (snapshot) thống nhất được tạo ngay tại câu truy vấn đầu tiên, hoặc gộp hai bước đọc vào cùng một câu truy vấn SQL duy nhất sử dụng CTE để chạy trên một snapshot đơn nhất."
+        knowledge: "Ở mức mặc định READ COMMITTED, mỗi câu lệnh SQL riêng lẻ nhận một snapshot mới tại thời điểm câu lệnh đó bắt đầu, nên các thay đổi vừa commit từ giao dịch khác chen vào giữa hai câu SELECT sẽ gây hiện tượng Non-repeatable Read làm số dư và tổng phiếu xuất không khớp nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống đặt chỗ đếm số ghế trống hai lần trong cùng transaction, lần sau ít hơn vì người khác vừa đặt thêm ghế; người học cần nhận diện hiện tượng thay đổi tập bản ghi và cách ly phù hợp."
+        resolve: "Nhận diện đây là hiện tượng Phantom Read / Non-repeatable Read do đang dùng mức cô lập READ COMMITTED. Nếu nghiệp vụ yêu cầu tập bản ghi và số đếm phải bất biến xuyên suốt transaction, chuyển sang REPEATABLE READ (trên PostgreSQL đảm bảo snapshot cố định chặn cả phantom read trên đọc, còn trên một số hệ như MySQL/SQL Server cần REPEATABLE READ/SERIALIZABLE tùy cơ chế khóa phạm vi) hoặc khóa tập ghế liên quan nếu định thực hiện đặt chỗ tiếp theo."
+        knowledge: "Phantom Read xảy ra khi chạy lại cùng một truy vấn điều kiện phạm vi (WHERE status = 'AVAILABLE') trong cùng một transaction nhưng tập dòng trả về thay đổi do giao dịch khác vừa chèn/xóa/đổi trạng thái các dòng thỏa điều kiện đó và commit. Mức cô lập cao hơn (Snapshot/Repeatable Read hoặc Serializable) ngăn thay đổi nhìn thấy giữa các lần đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai tác vụ chuyển tiền cập nhật hai tài khoản theo thứ tự ngược nhau, gây deadlock trong giờ cao điểm; nhóm kỹ thuật phải thiết kế cách phát hiện lỗi và khôi phục giao dịch mà không tạo chuyển tiền lặp."
+        resolve: "Thống nhất khóa các bản ghi tài khoản theo thứ tự khóa chính tăng dần (ví dụ SELECT ... FROM accounts WHERE id IN ($from, $to) ORDER BY id FOR UPDATE) trong mọi luồng chuyển tiền để triệt tiêu vòng chờ khóa. Đồng thời cài đặt bộ bắt mã lỗi deadlock của DBMS (như 40P01 trên PostgreSQL, 1213 trên MySQL, 1205 trên SQL Server) để rollback sạch và tự động retry kèm idempotency key lưu trong DB nhằm bảo đảm không thực hiện chuyển tiền lặp."
+        knowledge: "Deadlock phát sinh khi T1 khóa tài khoản A chờ tài khoản B trong lúc T2 khóa tài khoản B chờ tài khoản A; DBMS buộc phải hủy một transaction nạn nhân để giải thoát. Sắp xếp thứ tự khóa tất định loại bỏ nguyên nhân sinh deadlock, còn retry an toàn gắn với idempotency key bảo đảm không nhân đôi giao dịch khi phục hồi lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tác vụ cập nhật hàng triệu bản ghi giữ khóa quá lâu khiến nghiệp vụ bình thường không thể sửa một số dòng; nhóm DBA cần cân nhắc chia lô, thời lượng transaction và giám sát thời gian chờ khóa."
+        resolve: "Chia nhỏ đợt cập nhật hàng triệu bản ghi thành từng lô nhỏ (ví dụ 1.000–5.000 dòng theo dải khóa chính id, commit sau mỗi lô kèm khoảng nghỉ ngắn) để giải phóng khóa hàng và cho giao dịch OLTP xen kẽ thực thi. Đồng thời đặt lock_timeout ngắn ở phiên batch để tự nhả nếu đụng độ, theo dõi wait events/blocked queries qua công cụ giám sát và tránh chạy batch lớn vào giờ cao điểm."
+        knowledge: "Tất cả các khóa hàng mà câu UPDATE khổng lồ lấy được đều bị giữ chặt cho đến khi toàn bộ transaction hoàn thành và COMMIT. Cập nhật hàng triệu dòng trong một transaction đơn lẻ vừa chặn hàng loạt giao dịch người dùng chạm vào các dòng đó, vừa tạo lượng undo/WAL lớn và có thể kích hoạt leo thang khóa (lock escalation) sang khóa toàn bảng trên một số DBMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ban kế toán chốt sổ cuối tháng trong khi người dùng vẫn tạo thanh toán mới, báo cáo cần xem một trạng thái dữ liệu thống nhất tại mốc chốt; cần xác định yêu cầu snapshot và cách tái lập kết quả."
+        resolve: "Đặt transaction xuất báo cáo chốt sổ ở mức REPEATABLE READ READ ONLY tại thời điểm chốt (hoặc mở trên một replica đồng bộ/tạm dừng đúng mốc chốt, hoặc dùng hệ thống hỗ trợ truy vấn ngược thời gian/AS OF TIMESTAMP nếu có), kết hợp lọc theo mốc thời gian nghiệp vụ chuẩn (created_at < $cutoff_time) và lưu lại kết quả chốt sổ bất biến vào bảng snapshot kế toán tháng để có thể tái lập đối chiếu chính xác về sau."
+        knowledge: "Lọc theo điều kiện created_at < $cutoff_time đơn thuần trên READ COMMITTED vẫn có thể bỏ sót các giao dịch tạo timestamp trước mốc chốt nhưng đến muộn hoặc commit sau thời điểm bắt đầu đọc, cũng như bị ảnh hưởng bởi các cập nhật trạng thái sau mốc chốt. Kết hợp Snapshot Isolation tại thời điểm đọc với bảng snapshot chốt sổ đã kiểm toán giúp số liệu nhất quán và tái lập được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm soát an toàn DML, lịch sử kiểm toán, thứ tự trạng thái và hành vi CTE"
+    cases:
+      - index: 0
+        situation: "Trang quản trị thực hiện lệnh sửa giá hàng loạt, nhưng người vận hành quên điều kiện lọc và có nguy cơ cập nhật tất cả sản phẩm; quy trình SQL phải xác định cách kiểm tra phạm vi thay đổi và đường khôi phục."
+        resolve: "Không bao giờ chạy UPDATE/DELETE thủ công trực tiếp theo auto-commit; bắt buộc bọc trong transaction (BEGIN), chạy SELECT COUNT(*) hoặc SELECT xem trước đúng với điều kiện WHERE dự kiến, đặt ngưỡng kiểm tra số dòng tác động hợp lý (nếu vượt kỳ vọng thì ROLLBACK ngay), sao lưu bảng/lưu bảng backup tạm trước khi sửa lớn, và triển khai trên trang quản trị chức năng sửa hàng loạt có bắt buộc truyền danh sách ID hoặc bộ lọc tường minh."
+        knowledge: "Một lệnh UPDATE/DELETE thiếu mệnh đề WHERE sẽ tác động lên 100% số dòng trong bảng và lưu vĩnh viễn ngay nếu auto-commit đang bật. Quy trình dry-run bằng SELECT + giao dịch thủ công có kiểm chứng số dòng + sao lưu trước khi thao tác là hàng rào bảo vệ thiết yếu chống lỗi thao tác con người."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống đào tạo ghi lịch sử sửa điểm bằng trigger, nhưng cập nhật hàng loạt gây chậm và bản ghi audit thiếu ngữ cảnh người sửa; nhóm phát triển cần đánh giá cách giữ bằng chứng thay đổi dữ liệu mà vẫn kiểm soát hiệu năng."
+        resolve: "Truyền ngữ cảnh người dùng và mã yêu cầu xuống phiên kết nối DB (như session-local variable SET LOCAL app.actor_id = '...' hoặc CONTEXT_INFO) để trigger ghi nhận được chính xác ai sửa, kết hợp tối ưu trigger chỉ kích hoạt khi cột điểm thực sự thay đổi (WHEN OLD.score IS DISTINCT FROM NEW.score) và dùng statement-level trigger với transition tables khi cập nhật lô lớn. Trường hợp nghiệp vụ phức tạp hoặc ưu tiên thông lượng batch cao, cân nhắc ghi bảng audit ngay trong cùng transaction từ tầng ứng dụng hoặc dùng CDC đọc WAL."
+        knowledge: "Row-level trigger chạy lặp lại từng dòng một trong các lệnh UPDATE hàng loạt làm tăng gấp nhiều lần số lượt ghi và độ trễ, đồng thời DBMS không tự biết định danh người dùng cuối ở tầng ứng dụng nếu mọi kết nối dùng chung một user kỹ thuật trong connection pool. Truyền ngữ cảnh qua session variable cục bộ theo transaction kết hợp tối ưu điều kiện kích hoạt giúp bảo toàn dấu vết kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ giao hàng muốn cập nhật trạng thái chỉ khi phiên bản hiện tại đúng như đã đọc, nhưng mỗi hãng vận chuyển gửi sự kiện theo thứ tự khác nhau; cần thiết kế điều kiện DML tránh làm trạng thái lùi về quá khứ."
+        resolve: "Ánh xạ các trạng thái hợp lệ thành cấp bậc thứ tự tiến hoặc ma trận chuyển trạng thái hợp lệ, sau đó gài điều kiện trực tiếp trong câu lệnh UPDATE: chẳng hạn UPDATE shipments SET status = $new_status, event_time = $ts WHERE id = $id AND status_rank < $new_rank (hoặc sử dụng WHERE status IN (...) chỉ cho phép các trạng thái tiền đề hợp lệ và event_time > current_event_time) để chặn sự kiện đến muộn làm trạng thái nhảy lùi."
+        knowledge: "Webhook từ các đối tác bên ngoài thường không đảm bảo thứ tự đến (out-of-order delivery) và có thể phát lại sự kiện cũ. Nếu chỉ kiểm tra version hay cập nhật ghi đè trạng thái mới nhất theo thời điểm nhận được tin nhắn, trạng thái đơn hàng có thể bị kéo ngược từ Đã giao về Đang giao; kiểm soát thứ bậc chuyển trạng thái ngay trong WHERE của DML triệt tiêu lỗi này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trung tâm hỗ trợ muốn vô hiệu hóa hàng nghìn tài khoản không hoạt động theo danh sách nhập từ đối tác, nhưng một số mã trùng hoặc không tồn tại; phải đối chiếu tập mục tiêu và số dòng cập nhật trước khi xác nhận."
+        resolve: "Nạp danh sách mã từ đối tác vào bảng tạm/staging, khử trùng lặp danh sách mã đầu vào (DISTINCT), chạy truy vấn đối chiếu trước để tách rõ số lượng mã hợp lệ đang hoạt động, số mã trùng và số mã không tồn tại trong bảng accounts; sau đó mở transaction chạy UPDATE accounts SET is_active = FALSE FROM staging ... WHERE accounts.id = staging.id AND accounts.is_active = TRUE (trả về ID đã cập nhật qua RETURNING/OUTPUT) và đối chiếu đúng số lượng trước khi COMMIT."
+        knowledge: "Chạy UPDATE ... WHERE id IN (...) trực tiếp không cho biết có bao nhiêu mã trong danh sách đối tác bị trùng hoặc không tồn tại trong hệ thống, dễ che giấu lỗi dữ liệu đầu vào. Nạp bảng tạm để đối chiếu trước (pre-flight reconciliation) và kiểm tra tập dòng thực tế bị tác động giúp bảo đảm tính minh bạch và chính xác khi thao tác hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng báo cáo muốn thay một truy vấn con dài bằng CTE để dùng lại kết quả lọc, nhưng chạy trên các hệ quản trị có cơ chế tối ưu CTE khác nhau; nhóm kỹ thuật cần đánh giá kế hoạch thực thi trước khi coi việc viết lại là cải thiện."
+        resolve: "Kiểm tra EXPLAIN / EXPLAIN ANALYZE trên từng DBMS mục tiêu trước và sau khi chuyển sang CTE: chú ý xem CTE có bị coi là hàng rào tối ưu hóa (optimization fence - ép materialization toàn bộ kết quả CTE trước khi đẩy điều kiện lọc WHERE ở ngoài vào) hay được gộp inline. Nếu thấy kế hoạch xấu hơn khi dùng CTE được tham chiếu nhiều lần hoặc bị materialize không cần thiết, thử dùng AS NOT MATERIALIZED (PostgreSQL 12+), viết lại thành derived table hoặc tạm lưu vào temporary table có index nếu thực sự cần tái sử dụng kết quả lớn nhiều lần."
+        knowledge: "CTE chủ yếu cải thiện khả năng đọc và tổ chức mã SQL chứ không mặc nhiên làm truy vấn chạy nhanh hơn truy vấn con. Tùy phiên bản và hệ quản trị (PostgreSQL trước 12 luôn materialize CTE, PostgreSQL 12+ inline CTE chỉ tham chiếu một lần, MySQL/SQL Server thường inline trừ trường hợp đặc biệt), CTE có thể ngăn đẩy bộ lọc xuống chỉ mục hoặc ngược lại làm tính toán lặp lại nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Ràng buộc toàn vẹn (UNIQUE, FK, CHECK, NOT NULL), kiểu dữ liệu và tiến hóa DDL"
+    cases:
+      - index: 0
+        situation: "Nền tảng dịch vụ công lưu mã hồ sơ chỉ duy nhất trong từng tỉnh, nhưng ràng buộc hiện tại chỉ kiểm tra mã toàn hệ thống khiến tỉnh khác không thể tái sử dụng; cần thiết kế khóa và tính duy nhất đúng với phạm vi nghiệp vụ."
+        resolve: "Xóa ràng buộc UNIQUE đơn cột trên record_code và thay bằng ràng buộc duy nhất phức hợp UNIQUE (province_id, record_code), trong khi sử dụng khóa chính nhân tạo surrogate id (như BIGINT/UUID) làm khóa ngoại tham chiếu nội bộ giữa các bảng để gọn nhẹ và ổn định."
+        knowledge: "Tính duy nhất theo phạm vi vùng/tổ chức (scoped uniqueness) đòi hỏi đưa cột xác định phạm vi (province_id) vào cùng khóa UNIQUE phức hợp với mã nghiệp vụ. Ràng buộc đơn cột sẽ áp đặt duy nhất toàn cục và chặn sai các tỉnh khác sử dụng lại dải mã riêng của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống SaaS lưu email đăng nhập riêng theo từng tenant, cùng email được phép ở hai tenant nhưng không được trùng trong cùng tenant; nhóm dữ liệu phải xác định ràng buộc duy nhất và ảnh hưởng của giá trị NULL."
+        resolve: "Tạo ràng buộc hoặc unique index phức hợp trên (tenant_id, lower(email)) để cho phép trùng email giữa các tenant khác nhau nhưng cấm trùng không phân biệt hoa thường trong cùng một tenant. Đồng thời xác nhận nghiệp vụ về email trống: đặt NOT NULL nếu email đăng nhập là bắt buộc, hoặc dùng partial unique index WHERE email IS NOT NULL nếu cho phép nhiều tài khoản không có email trong cùng tenant trên cả các hệ xử lý NULL khác nhau."
+        knowledge: "Khóa duy nhất phức hợp (tenant_id, email) phản ánh đúng phạm vi tenant, nhưng các DBMS xử lý UNIQUE với NULL không giống nhau (PostgreSQL chuẩn coi nhiều cặp (tenant_1, NULL) là khác nhau và cho phép lặp, trừ khi dùng NULLS NOT DISTINCT ở bản 15+; còn SQL Server mặc định chỉ cho phép tối đa một NULL trong một unique index). Cần xử lý tường minh trường hợp NULL để hành vi đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng hội viên cho phép số điện thoại trống nhưng không chấp nhận trùng số đã xác minh, hành vi UNIQUE với NULL khác nhau giữa các hệ quản trị; cần xác định quy tắc nghiệp vụ có thể triển khai nhất quán."
+        resolve: "Sử dụng partial/filtered unique index trên các hệ hỗ trợ (CREATE UNIQUE INDEX ... ON members(phone) WHERE phone IS NOT NULL trên PostgreSQL và SQL Server) để cho phép nhiều hội viên để trống số điện thoại nhưng chặn tuyệt đối trùng số không rỗng; còn trên MySQL (nơi UNIQUE chuẩn tự cho phép nhiều giá trị NULL) dùng UNIQUE index chuẩn kết hợp quy ước luôn lưu số trống là NULL chứ không lưu chuỗi rỗng ''. Đồng thời không quên chuẩn hóa định dạng số điện thoại trước khi lưu."
+        knowledge: "Theo chuẩn SQL, hai giá trị NULL không bằng nhau nên UNIQUE chuẩn (trên PostgreSQL, MySQL, Oracle) cho phép nhiều dòng NULL, nhưng SQL Server lại chặn từ dòng NULL thứ hai trở đi trừ khi dùng filtered index WHERE col IS NOT NULL. Tránh lưu giá trị thiếu bằng chuỗi rỗng '' vì mọi hệ đều coi hai chuỗi rỗng là trùng nhau và gây lỗi UNIQUE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống hóa đơn lưu mỗi dòng hàng tham chiếu hóa đơn và mã sản phẩm, quá trình nhập dữ liệu từ đối tác đôi khi nhận hóa đơn chưa tồn tại; cần xác định vòng đời khóa ngoại và cách xử lý thứ tự ghi."
+        resolve: "Giữ chặt ràng buộc FOREIGN KEY trên invoice_lines trỏ tới invoices và products để bảo đảm toàn vẹn tham chiếu, đồng thời sửa quy trình nhập dữ liệu theo đúng thứ tự phụ thuộc: nạp các bản ghi cha (invoices, products) vào bảng đích hoặc bảng staging trước, đưa các dòng hàng đối tác gửi tới sớm mà chưa có hóa đơn cha vào hàng đợi chờ/bảng tạm (pending_lines) để thử lại sau khi hóa đơn cha được nhập chứ không tắt khóa ngoại."
+        knowledge: "Tắt khóa ngoại để cho phép chèn con trước cha sẽ tích tụ dữ liệu mồ côi vĩnh viễn nếu bản ghi hóa đơn gốc không bao giờ được gửi tới hoặc bị lỗi. Khóa ngoại yêu cầu bản ghi cha tồn tại trước khi chèn con (trừ trường hợp dùng deferrable constraint trong cùng một transaction), do đó pipeline nhập liệu phải sắp xếp thứ tự nạp cha-trước-con hoặc dùng vùng đệm chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhà sách muốn xóa đầu sách khỏi danh mục nhưng vẫn giữ hóa đơn đã bán trong nhiều năm, trong khi khóa ngoại hiện tại chặn xóa; nhóm thiết kế phải đánh giá ý nghĩa lịch sử của lựa chọn xóa, vô hiệu hóa hoặc giữ dữ liệu."
+        resolve: "Không xóa vật lý bản ghi đầu sách đã từng phát sinh hóa đơn và giữ khóa ngoại dạng ON DELETE RESTRICT; thay vào đó thực hiện vô hiệu hóa mềm (soft-delete hoặc chuyển trạng thái status = 'ARCHIVED' / discontinued_at) để ẩn khỏi gian hàng bán mới nhưng vẫn bảo toàn liên kết lịch sử, kết hợp lưu snapshot tên và giá sách trực tiếp trên từng dòng hóa đơn tại thời điểm bán."
+        knowledge: "Dùng ON DELETE CASCADE trên khóa ngoại nối hóa đơn sẽ xóa sạch chứng từ kế toán lịch sử, còn ON DELETE SET NULL làm mất thông tin mặt hàng đã bán trong báo cáo doanh thu theo sản phẩm. Trong dữ liệu giao dịch tài chính, thực thể danh mục đã phát sinh giao dịch phải dùng cơ chế ngừng kinh doanh/lưu trữ thay vì xóa vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng quản lý kho vô tình lưu số lượng âm và tỷ lệ giảm giá vượt 100% dù cả hai cột được khai báo NOT NULL; cần bổ sung điều kiện hợp lệ tại cơ sở dữ liệu và cân nhắc dữ liệu cũ vi phạm."
+        resolve: "Đầu tiên bổ sung các CHECK constraint ở chế độ chưa kiểm tra dữ liệu cũ (như ADD CONSTRAINT chk_qty_nonneg CHECK (quantity >= 0) NOT VALID và CHECK (discount_pct BETWEEN 0 AND 100) NOT VALID trên PostgreSQL, hoặc WITH NOCHECK trên SQL Server) để chặn ngay dữ liệu sai mới phát sinh mà không gây lỗi tức thì. Tiếp theo truy vấn tìm và hiệu chỉnh các bản ghi lịch sử vi phạm, rồi chạy VALIDATE CONSTRAINT để hoàn tất bảo đảm toàn vẹn toàn bảng."
+        knowledge: "Ràng buộc NOT NULL chỉ đảm bảo cột không bị bỏ trống chứ hoàn toàn không kiểm soát miền giá trị hợp lệ (như số âm hay phần trăm > 100). Bổ sung CHECK constraint bảo vệ dữ liệu khỏi mọi nguồn ghi (kể cả lỗi code hay script tay), còn tách pha NOT VALID + VALIDATE giúp triển khai an toàn trên bảng đang tồn tại dữ liệu lịch sử lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Công ty vận tải thêm cột thời gian tạo có giá trị mặc định cho bảng sự kiện đang có hàng trăm triệu dòng, nhưng yêu cầu tránh khóa bảng kéo dài; cần thiết kế bước mở rộng schema và cách điền giá trị."
+        resolve: "Kiểm tra phiên bản DBMS đang chạy: trên PostgreSQL 11+, SQL Server Enterprise/2012+ hoặc MySQL 8+ (ALGORITHM=INSTANT), việc thêm cột kèm giá trị DEFAULT hằng số (nhưng lưu ý với hàm động như NOW() thì kiểm tra xem DBMS có đánh giá ngay lúc thêm hay viết lại bảng) có thể thực hiện gần như tức thì. Nếu DBMS hoặc biểu thức DEFAULT động bắt buộc viết lại bảng, tách làm nhiều bước an toàn: (1) thêm cột cho phép NULL không có default (instant DDL), (2) đặt DEFAULT cho các dòng mới phát sinh, (3) backfill từng lô nhỏ cho dữ liệu cũ bằng UPDATE theo dải ID kèm lock_timeout ngắn."
+        knowledge: "Thao tác ALTER TABLE ... ADD COLUMN với DEFAULT trên các phiên bản DBMS cũ (hoặc với giá trị mặc định không tĩnh tùy hệ) buộc DB viết lại toàn bộ hàng trăm triệu dòng trong lúc giữ khóa độc quyền bảng, làm tê liệt hệ thống ghi. Thực hiện tách pha DDL nhẹ kết hợp backfill theo lô tránh giữ khóa kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhà cung cấp thanh toán lưu số tiền dưới dạng số thực khiến khi đối soát xuất hiện sai số nhỏ ở nhiều giao dịch; nhóm dữ liệu cần xác định kiểu dữ liệu số, precision và quy tắc làm tròn."
+        resolve: "Chuyển cột lưu tiền tệ sang kiểu số thập phân chính xác DECIMAL/NUMERIC(19, 4) (hoặc precision/scale phù hợp theo quy định đồng tiền, ví dụ 2 chữ số thập phân cho USD/EUR, 0 cho VND/JPY hoặc 4 chữ số cho tính toán nội bộ/tỷ giá), quy định rõ chuẩn làm tròn thống nhất (như Half-Even / Banker's rounding hoặc Half-Up theo luật kế toán từng thị trường) tại đúng thời điểm xuất hóa đơn."
+        knowledge: "Kiểu FLOAT/REAL/DOUBLE sử dụng hệ nhị phân IEEE 754 nên không biểu diễn chính xác được nhiều số thập phân cơ số 10 (như 0.1 hay 0.05), dẫn tới sai số tích lũy khi cộng dồn hàng nghìn giao dịch. Kiểu DECIMAL/NUMERIC lưu trữ chính xác cơ số 10 với tổng số chữ số (precision) và số chữ số sau dấu phẩy (scale) cố định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng quốc tế quản lý giá theo nhiều đồng tiền và mức thuế, không thể so sánh các số tiền nếu chỉ lưu giá trị không kèm mã tiền tệ; cần thiết kế cột và ràng buộc phù hợp với phép tính nghiệp vụ."
+        resolve: "Luôn lưu tiền tệ dưới dạng cặp không tách rời gồm cột số tiền (NUMERIC) và cột mã tiền tệ chuẩn ISO 4217 3 ký tự (currency_code CHAR(3) NOT NULL kèm khóa ngoại tới bảng currencies hoặc CHECK định dạng), bổ sung CHECK kiểm tra cùng mã tiền tệ hoặc lưu thêm tỷ giá quy đổi và số tiền đã quy đổi về đồng tiền hạch toán cơ sở (base_currency_amount) tại thời điểm giao dịch. Trong các câu SQL tổng hợp/so sánh, bắt buộc GROUP BY currency_code hoặc quy đổi về một đồng tiền chung trước khi SUM/so sánh."
+        knowledge: "Một giá trị số tiền không đi kèm đơn vị tiền tệ là đại lượng vô nghĩa và dễ dẫn đến lỗi cộng gộp nhầm 100 USD với 100 VND trong báo cáo. Thiết kế cặp (amount, currency_code) cùng quy tắc chỉ cộng/so sánh trong cùng một đơn vị tiền tệ hoặc quy đổi qua tỷ giá chốt tại thời điểm phát sinh ngăn chặn sai sót tài chính đa tiền tệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Trang đăng ký tài khoản chặn email trùng nhưng so sánh chữ hoa và chữ thường khác nhau giữa các môi trường; người học phải xác định quy tắc chuẩn hóa, collation và chỉ mục phục vụ tính duy nhất."
+        resolve: "Chuẩn hóa email về chữ thường và cắt khoảng trắng đầu cuối (LOWER(TRIM(email))) ở tầng ứng dụng trước khi lưu, đồng thời thiết lập chốt chặn ở tầng DB không phụ thuộc thiết lập collation mặc định của từng môi trường: dùng unique expression index ON users (LOWER(email)) trên PostgreSQL, hoặc cột generated/computed lưu LOWER(email) có ràng buộc UNIQUE trên MySQL/SQL Server, hoặc kiểu/collation case-insensitive nhất quán trên mọi môi trường."
+        knowledge: "PostgreSQL và Oracle mặc định dùng collation phân biệt hoa thường (case-sensitive), trong khi MySQL mặc định thường dùng collation không phân biệt hoa thường (case-insensitive như utf8mb4_0900_ai_ci) và SQL Server phụ thuộc cài đặt lúc tạo DB. Thiết kế tính duy nhất qua biểu thức chuẩn hóa hoặc cột generated bảo đảm hành vi nhất quán bất kể môi trường DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng cần bắt buộc số điện thoại cho khách mới, nhưng hàng triệu khách cũ chưa có số; nhóm DBA phải lập kế hoạch bổ sung NOT NULL theo từng giai đoạn không làm gián đoạn ghi dữ liệu."
+        resolve: "Triển khai theo quy trình đa pha không khóa lâu: (1) thêm CHECK constraint không kiểm tra dữ liệu cũ (CHECK (phone IS NOT NULL) NOT VALID trên PostgreSQL hoặc áp dụng chỉ kiểm tra ở tầng ứng dụng kết hợp trigger/validation cho bản ghi mới nếu DBMS không hỗ trợ CHECK NOT VALID với dữ liệu cũ thiếu số); (2) nếu nghiệp vụ cho phép đặt giá trị giữ chỗ hoặc liên hệ thu thập dần cho khách cũ, hoàn tất làm sạch dữ liệu rồi mới VALIDATE và chuyển sang SET NOT NULL khi dữ liệu đã 100% khác NULL. Nếu hàng triệu khách cũ vĩnh viễn không thể có số điện thoại, không đặt NOT NULL toàn bảng mà chỉ bắt buộc qua CHECK (created_at < $cutoff OR phone IS NOT NULL) NOT VALID hoặc ép kiểm tra trong API tạo khách mới."
+        knowledge: "Chạy thẳng ALTER TABLE ... ALTER COLUMN phone SET NOT NULL trên bảng có dữ liệu NULL sẽ thất bại ngay, còn quét toàn bảng để xác minh NOT NULL trên hàng triệu dòng có thể giữ khóa ghi bảng kéo dài (trên PostgreSQL phải quét full table trừ phi đã có CHECK (phone IS NOT NULL) được VALIDATE sẵn từ trước). Kết hợp CHECK NOT VALID theo mốc thời gian hoặc pha backfill trước giúp không gián đoạn luồng ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Hệ thống đặt hàng muốn bổ sung trạng thái mới vào cột dùng enum riêng của một hệ quản trị, nhưng cùng mã ứng dụng phải chạy trên DBMS khác; cần đánh giá cách biểu diễn domain và quy trình thay đổi schema."
+        resolve: "Tránh phụ thuộc kiểu dữ liệu ENUM đặc thù riêng của từng DBMS (vì MySQL định nghĩa ENUM gắn vào cột bảng và sửa dễ gây rebuild bảng, còn PostgreSQL dùng TYPE riêng và khó xóa/đổi tên giá trị); thay vào đó dùng cột chuỗi VARCHAR(32) kết hợp bảng tham chiếu lookup (order_statuses với khóa ngoại) hoặc CHECK constraint (status IN (...)) kết hợp kiểm soát enum trong mã nguồn. Khi bổ sung trạng thái mới, thêm dữ liệu bảng lookup/nới CHECK constraint trước khi triển khai code sử dụng trạng thái mới."
+        knowledge: "Cơ chế ENUM native hoạt động khác nhau hoàn toàn giữa PostgreSQL, MySQL và không tồn tại dưới dạng kiểu tương tự ở nhiều DBMS khác, gây khó khăn cho portability và rollback migration. Bảng danh mục tham chiếu hoặc VARCHAR + CHECK constraint chuẩn SQL vừa dễ di chuyển giữa các DBMS vừa cho phép thêm/ngừng trạng thái linh hoạt mà không khóa sửa cấu trúc cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Hệ thống giao nhận cần bảo đảm mỗi kiện hàng chỉ có một chuyến giao đang hoạt động, dù đã lưu nhiều chuyến bị hủy; nhóm thiết kế phải tìm cách ràng buộc tính duy nhất có điều kiện trên trạng thái."
+        resolve: "Tạo partial/filtered unique index chỉ áp dụng cho trạng thái đang hoạt động: CREATE UNIQUE INDEX uq_active_delivery_per_parcel ON deliveries (parcel_id) WHERE status IN ('ASSIGNED', 'IN_TRANSIT') trên PostgreSQL hoặc SQL Server. Đối với MySQL (chưa hỗ trợ partial unique index trực tiếp), tạo một cột generated ảo/stored active_parcel_id AS (CASE WHEN status IN ('ASSIGNED', 'IN_TRANSIT') THEN parcel_id ELSE NULL END) rồi gắn UNIQUE index trên cột đó."
+        knowledge: "Ràng buộc UNIQUE thông thường trên parcel_id sẽ cấm hoàn toàn việc tạo chuyến giao thay thế sau khi chuyến trước đã hủy. Ràng buộc duy nhất có điều kiện (Conditional / Partial Unique Index) cho phép tồn tại vô hạn bản ghi lịch sử đã kết thúc hoặc hủy nhưng cưỡng chế tuyệt đối ở tầng DB rằng chỉ tối đa một bản ghi ở trạng thái đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một công ty cho vay muốn chèn hóa đơn con trước hồ sơ vay gốc trong cùng transaction nhập dữ liệu, nhưng khóa ngoại kiểm tra ngay khiến lô thất bại; cần đánh giá khả năng hoãn kiểm tra ràng buộc tùy hệ quản trị."
+        resolve: "Giải pháp chuẩn và tương thích mọi DBMS là sắp xếp lại thứ tự chèn dữ liệu trong transaction để luôn INSERT hồ sơ vay gốc (parent) trước rồi mới INSERT hóa đơn con (child). Nếu bắt buộc phải giữ thứ tự chèn ngược trong một transaction trên PostgreSQL hoặc Oracle, khai báo khóa ngoại là DEFERRABLE INITIALLY DEFERRED (hoặc dùng SET CONSTRAINTS ... DEFERRED), còn trên MySQL/SQL Server (vốn không hỗ trợ hoãn kiểm tra FK) bắt buộc phải đảo thứ tự lệnh chèn hoặc dùng bảng staging."
+        knowledge: "Mặc định hầu hết khóa ngoại kiểm tra ngay lập tức (IMMEDIATE) tại thời điểm kết thúc từng câu lệnh DML. Chỉ một số DBMS như PostgreSQL và Oracle hỗ trợ DEFERRABLE constraint để hoãn kiểm tra toàn vẹn tham chiếu đến thời điểm COMMIT transaction; do đó dựa vào thứ tự chèn cha-trước-con luôn an toàn và tương thích đa hệ hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Ứng dụng đăng ký lớp học tạo mã học viên tự tăng, dữ liệu từ nhiều vùng được nhập lại sau khi mạng phục hồi làm mã trùng; nhóm dữ liệu phải xác định chiến lược sinh khóa và phạm vi duy nhất khi gộp hệ thống."
+        resolve: "Thay thế cơ chế số nguyên tự tăng cục bộ độc lập ở mỗi vùng bằng UUID (như UUIDv7 có thứ tự thời gian tốt cho B-tree index hoặc UUIDv4), hoặc dùng khóa ghép (region_id, local_id), hoặc cấp phát dải sequence tách biệt theo vùng (stride/offset như vùng 1 sinh 1, 11, 21...; vùng 2 sinh 2, 12, 22... hoặc mỗi vùng một prefix/dải ID riêng). Khi gộp dữ liệu lịch sử đã trùng, phải cấp lại khóa chính mới cho vùng phụ và ánh xạ cập nhật đồng bộ toàn bộ khóa ngoại liên quan."
+        knowledge: "Sequence / AUTO_INCREMENT độc lập tại nhiều node hoặc vùng ngoại tuyến đều bắt đầu từ 1, 2, 3... nên chắc chắn đụng độ khóa chính khi hợp nhất dữ liệu. Sử dụng định danh duy nhất toàn cục (UUID/ULID) hoặc phân vùng không gian sinh khóa ngay từ thiết kế ban đầu giúp gộp dữ liệu đa vùng mà không xung đột khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "View, bảng tổng hợp, khóa chính và migration tương thích ngược"
+    cases:
+      - index: 0
+        situation: "Một nhóm vận hành tạo view để ẩn cột nhạy cảm khỏi bộ phận báo cáo, nhưng người dùng vẫn có quyền đọc trực tiếp bảng gốc; cần kiểm chứng quyền và giới hạn của view trong thiết kế truy cập."
+        resolve: "Thu hồi toàn bộ quyền SELECT trực tiếp trên bảng gốc khỏi role/tài khoản của bộ phận báo cáo (REVOKE SELECT ON base_table FROM report_role), chỉ giữ quyền GRANT SELECT ON safe_view TO report_role. Đồng thời kiểm tra chế độ thực thi bảo mật của view (như security_invoker mặc định hay security_definer để view có quyền đọc bảng gốc thay người dùng, kết hợp security_barrier nếu cần chống rò rỉ dữ liệu qua hàm người dùng tự định nghĩa trong WHERE)."
+        knowledge: "View chỉ đóng vai trò một lớp truy vấn ảo che giấu cột trên bề mặt chứ không tự động thu hồi quyền truy cập vào bảng vật lý bên dưới nếu người dùng vẫn được cấp quyền SELECT trên bảng đó. Bảo mật dữ liệu qua View chỉ có hiệu lực khi kết hợp với phân quyền RBAC chặn đọc trực tiếp bảng gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Bộ phận phân tích duy trì bảng tổng hợp doanh thu làm mới mỗi giờ, nhưng người quản lý nhầm số liệu với dữ liệu thời gian thực; cần xác định cách duy trì, kiểm tra và công bố độ trễ của dữ liệu đã tổng hợp."
+        resolve: "Bổ sung cột siêu dữ liệu refreshed_at / data_as_of_at vào bảng tổng hợp (hoặc bảng trạng thái ETL) và hiển thị rõ thời điểm cập nhật gần nhất cùng độ trễ làm mới dự kiến ngay trên tiêu đề dashboard báo cáo. Thiết lập job làm mới tự động không chặn đọc (như REFRESH MATERIALIZED VIEW CONCURRENTLY trên PostgreSQL hoặc đổi bảng/partition nguyên tử) kèm cảnh báo nếu job làm mới bị trễ hoặc thất bại."
+        knowledge: "Bảng tổng hợp định kỳ hoặc Materialized View phản ánh ảnh chụp dữ liệu tại thời điểm chạy job làm mới gần nhất (snapshot freshness), đánh đổi tính tức thời để lấy tốc độ đọc báo cáo nhanh và giảm tải cho hệ giao dịch. Minh bạch thời điểm dữ liệu (data freshness SLA) giúp người ra quyết định tránh hiểu nhầm sự chênh lệch tạm thời là lỗi mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sàn giao dịch muốn đổi tên cột đang được hàng chục phiên bản ứng dụng dùng đồng thời, khiến một số client cũ có thể lỗi ngay khi triển khai; nhóm DBA phải thiết kế quá trình migration tương thích nhiều phiên bản."
+        resolve: "Thực hiện quy trình Expand-Contract gồm ba pha tách biệt: (1) Expand: thêm cột mang tên mới (nullable), cài trigger đồng bộ hai chiều hoặc cập nhật ứng dụng mới ghi cả hai cột và backfill dữ liệu cũ sang cột mới; (2) Migrate: nâng cấp toàn bộ hàng chục phiên bản client chuyển sang đọc và ghi theo tên cột mới; (3) Contract: chỉ sau khi xác nhận 100% traffic không còn truy vấn tên cột cũ qua query log mới gỡ trigger và drop cột cũ."
+        knowledge: "Lệnh RENAME COLUMN trực tiếp tuy nhanh ở tầng metadata nhưng phá vỡ tức thì mọi câu SQL ở các phiên bản ứng dụng cũ vẫn tham chiếu tên cột trước đó. Mô hình Expand-Contract bảo đảm tại mọi thời điểm chuyển tiếp cả lược đồ cũ và mới cùng hợp lệ, cho phép nâng cấp không gián đoạn (zero-downtime)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống có hai bảng liên kết vòng tròn theo khóa ngoại, quy trình nhập dữ liệu hàng loạt cần tạo cả hai bản ghi mà không mở cơ chế bỏ kiểm tra toàn hệ thống; cần đánh giá thiết kế quan hệ và khả năng hỗ trợ ràng buộc."
+        resolve: "Xem xét phá vỡ vòng tham chiếu bằng cách tách một khóa ngoại thành bảng liên kết trung gian hoặc cho phép một phía nullable tạm thời rồi UPDATE sau khi cả hai bản ghi đã được INSERT trong cùng một transaction. Trường hợp sử dụng PostgreSQL/Oracle và không thể đổi thiết kế, khai báo một hoặc cả hai khóa ngoại là DEFERRABLE INITIALLY DEFERRED để hoãn kiểm tra đến lúc COMMIT transaction thay vì tắt kiểm tra khóa ngoại toàn hệ thống."
+        knowledge: "Hai bảng tham chiếu chéo bắt buộc (NOT NULL FK lẫn nhau) tạo ra bế tắc gà-và-trứng khiến không thể INSERT bảng nào trước ở chế độ kiểm tra khóa ngoại tức thời (IMMEDIATE). Tắt kiểm tra khóa ngoại toàn cục rất nguy hiểm vì làm mất bảo vệ cho mọi phiên khác; sửa thiết kế (cho phép NULL bước 1 hoặc bảng trung gian) hoặc dùng DEFERRABLE FK trong phạm vi transaction là giải pháp an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm kỹ thuật phát hiện một số bảng thiếu khóa chính, thao tác cập nhật cùng điều kiện sửa hàng chục dòng giống nhau ngoài dự kiến; cần xác định danh tính bản ghi ổn định và kế hoạch khôi phục chất lượng dữ liệu."
+        resolve: "Khôi phục tính định danh trước khi sửa dữ liệu: thêm một cột khóa chính nhân tạo bất biến (như id BIGINT IDENTITY/SERIAL hoặc UUID) vào bảng, xử lý khử các dòng trùng lặp hoàn toàn (dùng ROW_NUMBER() trên tập cột dữ liệu hoặc dựa vào định danh vật lý nội bộ như ctid trên PostgreSQL) để giữ lại một bản ghi duy nhất cho mỗi thực thể hợp lệ, rồi đặt ràng buộc PRIMARY KEY lên cột id mới."
+        knowledge: "Bảng thiếu khóa chính (heap table không định danh) phá vỡ mô hình quan hệ chuẩn vì cho phép tồn tại các dòng giống hệt nhau mà không có cách nào chỉ định UPDATE hay DELETE chính xác đúng một dòng, đồng thời gây lỗi hoặc cản trở các công cụ CDC/logical replication. Mọi bảng nghiệp vụ đều bắt buộc phải có khóa chính ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ thương mại đổi tên trạng thái đơn hàng trong nhiều bảng, nhưng bảng lịch sử đã ghi các giá trị cũ và báo cáo vẫn phụ thuộc chúng; cần cân nhắc migration dữ liệu và tính tương thích của các hợp đồng SQL."
+        resolve: "Xây dựng bảng ánh xạ trạng thái hoặc giữ lớp view tương thích chuyển đổi giữa mã trạng thái cũ và mới trong thời gian chuyển giao; nếu bắt buộc đổi giá trị trong các bảng hoạt động, dùng quy trình tương thích (hỗ trợ đọc cả hai mã ở báo cáo/ETL trong giai đoạn chuyển tiếp, hoặc backfill đồng bộ các bảng hiện hành và bảng lịch sử theo lô nhỏ kèm cập nhật đồng loạt các hợp đồng truy vấn báo cáo/BI). Không sửa trực tiếp giá trị trong bảng lịch sử bất biến nếu quy định kiểm toán yêu cầu giữ nguyên văn chứng từ cũ mà nên dùng cột/bảng ánh xạ hiển thị."
+        knowledge: "Các chuỗi mã trạng thái được lưu trong database là một phần của hợp đồng dữ liệu (data contract) giữa dịch vụ ghi, kho phân tích BI và bảng lịch sử. Đổi tên giá trị chuỗi hàng loạt mà không cập nhật đồng thời mọi truy vấn báo cáo và quy tắc kiểm toán sẽ làm sai lệch số liệu lịch sử hoặc gãy báo cáo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Chỉ mục (Index), kế hoạch thực thi, thuật toán JOIN và tối ưu truy vấn"
+    cases:
+      - index: 0
+        situation: "Hệ thống đa tenant tạo chỉ mục trên tenant_id và created_at để lọc đơn hàng, nhưng một số tenant có hàng triệu đơn còn tenant khác chỉ vài chục; nhóm vận hành cần dùng kế hoạch thực thi và thống kê để đánh giá hiệu quả."
+        resolve: "Chạy EXPLAIN ANALYZE với cả giá trị tenant nhỏ và tenant lớn để kiểm tra sự khác biệt kế hoạch thực thi và độ lệch ước lượng dòng, đảm bảo thống kê bảng được cập nhật (ANALYZE kèm tăng statistics target nếu nhiều tenant lớn tạo lệch phân bố MCV). Nếu dùng prepared statement bị kẹt generic plan kém cho tenant lớn, chuyển sang custom plan (như plan_cache_mode = force_custom_plan) hoặc tách partition theo tenant lớn."
+        knowledge: "Dù cùng sử dụng chỉ mục (tenant_id, created_at), phân bố dữ liệu lệch mạnh (data skew) giữa tenant 50 dòng và tenant 5 triệu dòng đòi hỏi thuật toán thực thi khác nhau (Index Scan vs Bitmap/Seq Scan hoặc thứ tự JOIN khác). Thống kê phân bố giá trị (histograms/MCV) chính xác và lựa chọn đúng giữa custom plan với generic plan quyết định hiệu năng truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng chăm sóc khách hàng thường lọc đơn theo trạng thái rồi sắp xếp theo ngày cập nhật, nhưng chỉ mục hiện tại không phù hợp thứ tự cột và điều kiện truy vấn; cần phân tích khả năng dùng chỉ mục kết hợp."
+        resolve: "Tạo lại chỉ mục kết hợp đặt cột lọc bằng (equality) đứng trước và cột sắp xếp (order/range) đứng sau theo đúng hướng sắp xếp của truy vấn: CREATE INDEX idx_orders_status_updated ON orders (status, updated_at DESC, id DESC) (thêm id DESC nếu phân trang ổn định). Kiểm tra EXPLAIN ANALYZE xem toán tử Sort nặng có biến mất khi lấy trang đầu (LIMIT) hay chưa."
+        knowledge: "Chỉ mục B-tree sắp xếp khóa theo thứ tự từ điển từ trái sang phải (cột 1 trước rồi mới đến cột 2). Nếu đặt cột updated_at trước status hoặc thiếu cùng chiều ASC/DESC phù hợp khi cần nhiều cột sắp xếp, DBMS không thể đọc thẳng theo thứ tự hiển thị cho một giá trị status cụ thể mà phải đọc toàn bộ các dòng khớp rồi thực hiện bước Sort tốn kém."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sàn thương mại tạo hàng chục chỉ mục phục vụ các báo cáo nhỏ, khiến tốc độ nhập hàng giảm và dung lượng lưu trữ tăng mạnh; nhóm DBA phải đo lợi ích đọc và chi phí bảo trì chỉ mục."
+        resolve: "Truy vấn thống kê sử dụng chỉ mục của hệ quản trị (như pg_stat_user_indexes trên PostgreSQL, sys.dm_db_index_usage_stats trên SQL Server, sys.schema_unused_indexes trên MySQL) trong một chu kỳ đủ dài để xác định các chỉ mục không bao giờ dùng (idx_scan = 0) hoặc bị trùng/bao phủ tiền tố bởi chỉ mục phức hợp khác, sau đó tiến hành xóa bỏ có kiểm soát. Các báo cáo nhỏ hiếm chạy nên chuyển sang chạy trên read replica hoặc chấp nhận dùng chung một số ít chỉ mục tổng hợp."
+        knowledge: "Mỗi chỉ mục thêm vào bảng làm tăng dung lượng đĩa và RAM buffer pool, đồng thời bắt buộc mọi lệnh INSERT, UPDATE, DELETE cập nhật thêm một cấu trúc cây B-tree và ghi thêm log giao dịch (write amplification). Tối ưu chỉ mục luôn là bài toán cân bằng giữa tốc độ truy vấn đọc trọng yếu và chi phí bảo trì khi ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng đặt chỗ có hàng tỷ lịch sử đã hủy, truy vấn chủ yếu tìm vé đang hoạt động; cần đánh giá chỉ mục chuyên biệt cho tập bản ghi ít được quan tâm mà vẫn tính đến tương thích hệ quản trị."
+        resolve: "Trên PostgreSQL và SQL Server, tạo partial/filtered index chỉ lập chỉ mục cho tập vé đang hoạt động (CREATE INDEX idx_active_bookings ON bookings (customer_id, travel_date) WHERE status IN ('CONFIRMED', 'PENDING')) để thu nhỏ kích thước chỉ mục hàng chục lần. Trên MySQL (không hỗ trợ partial index), cân nhắc tạo cột generated ảo chỉ có giá trị khi đang hoạt động để đánh index (hoặc chuyển sang phân vùng bảng theo trạng thái/thời gian để tách biệt phần dữ liệu nóng khỏi lịch sử đã hủy)."
+        knowledge: "Lập chỉ mục toàn bảng cho cột có 95% dữ liệu lịch sử đã hủy làm phình kích thước cây chỉ mục và chiếm lãng phí bộ nhớ đệm. Partial index loại bỏ hoàn toàn các bản ghi đã hủy khỏi cây chỉ mục nên vừa giữ chỉ mục gọn nằm trọn trong RAM, vừa không tốn chi phí cập nhật chỉ mục khi chèn/sửa các bản ghi lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm kỹ thuật viết điều kiện lọc áp hàm lên cột ngày giao dịch, khiến truy vấn không dùng được chỉ mục thời gian như mong đợi; cần xem xét dạng điều kiện có thể khai thác cấu trúc chỉ mục và ranh giới ngày."
+        resolve: "Viết lại điều kiện lọc từ dạng hàm bọc quanh cột (như WHERE YEAR(tx_date) = 2026 AND MONTH(tx_date) = 11 hoặc DATE(tx_at) = '2026-11-28') sang dạng so sánh khoảng nửa mở trực tiếp trên cột gốc (sargable): WHERE tx_at >= '2026-11-01 00:00:00' AND tx_at < '2026-12-01 00:00:00', để B-tree index tìm kiếm trực tiếp theo dải khóa và đảm bảo chính xác tại ranh giới cuối ngày kể cả khi có phần mili giây."
+        knowledge: "Các biểu thức biến đổi trực tiếp lên cột được đánh chỉ mục (non-sargable predicates như YEAR(col), col + 1 = ...) khiến trình tối ưu hóa không thể tra cứu trực tiếp trên cây B-tree chứa giá trị thô ban đầu của cột đó (trừ phi tạo riêng expression index khớp chính xác hàm đó). Chuyển sang so sánh khoảng nửa mở trên cột gốc vừa dùng được index chuẩn vừa tránh bỏ sót phần lẻ giây cuối ngày như khi dùng BETWEEN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống quản lý sản phẩm so sánh cột mã dạng số với tham số chuỗi từ API, kế hoạch thực thi thay đổi do ép kiểu ngầm; nhóm phát triển cần kiểm tra kiểu tham số và khả năng dùng chỉ mục."
+        resolve: "Sửa kiểu tham số ở tầng mã nguồn ứng dụng/API và driver DB truyền đúng kiểu số nguyên/số học tương ứng với định nghĩa cột trong bảng (hoặc ép kiểu tường minh chính xác trên vế tham số như WHERE product_code = CAST($code AS BIGINT) nếu không thể sửa ngay phía caller). Kiểm tra lại kế hoạch thực thi bằng EXPLAIN để chắc chắn không còn ép kiểu ngầm lên cột bảng."
+        knowledge: "Khi kiểu dữ liệu của cột và tham số không khớp, DBMS thực hiện ép kiểu ngầm (implicit type conversion). Nếu quy tắc ưu tiên kiểu buộc DBMS phải ép kiểu trên cột bảng (ví dụ ép cột VARCHAR sang số hoặc cột BIGINT sang DOUBLE/VARCHAR tùy hệ), biểu thức trở thành hàm bọc quanh cột và vô hiệu hóa hoàn toàn khả năng Index Seek."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dashboard tổng hợp chi tiêu trên bảng hàng trăm triệu dòng có nhiều phép nối, kế hoạch thực thi chọn quét lớn dù đã có chỉ mục; đội DBA phải đọc ước lượng số dòng, thống kê và chi phí thực tế của kế hoạch."
+        resolve: "Chạy EXPLAIN (ANALYZE, BUFFERS) (hoặc tương đương trên DBMS đang dùng) để đối chiếu cột estimated rows với actual rows tại từng nút trong cây thực thi: nếu lệch hàng bậc độ lớn, chạy ANALYZE cập nhật thống kê (và tạo extended statistics nếu các cột lọc có tương quan phụ thuộc), đồng thời kiểm tra tỷ lệ chọn lọc thực tế vì khi truy vấn tổng hợp cần đọc tới 20–50% bảng hàng trăm triệu dòng thì quét tuần tự/song song hoặc Hash Join thực tế lại nhanh hơn Index Scan ngẫu nhiên hàng chục triệu lần."
+        knowledge: "Có chỉ mục không đồng nghĩa lúc nào Index Scan cũng nhanh hơn Seq Scan/Parallel Scan: đọc ngẫu nhiên qua chỉ mục khi tỷ lệ dữ liệu cần lấy lớn sẽ tốn rất nhiều I/O nhảy trang và đọc heap lặp lại. Chỉ có đối chiếu ước lượng so với thực tế (cardinality estimation) và chi phí buffer trong EXPLAIN ANALYZE mới kết luận được planner chọn đúng hay do thống kê cũ gây kế hoạch sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng tính giá vốn dùng JOIN nhiều bảng, sau khi dữ liệu tăng hệ quản trị chọn thuật toán nối khác gây tăng độ trễ; nhóm tối ưu cần phân tích cardinality, thứ tự nối và mức bộ nhớ cho truy vấn."
+        resolve: "Kiểm tra xem ở quy mô dữ liệu mới, bộ tối ưu có chuyển nhầm sang Nested Loop cho tập lớn (do ước lượng cardinality quá thấp) hoặc bảng băm của Hash Join bị tràn xuống đĩa (spill to disk) do thiếu bộ nhớ truy vấn (như work_mem trên PostgreSQL hay join_buffer_size / memory grant trên các hệ khác) hay không. Cập nhật thống kê bằng ANALYZE, lọc giảm bớt số dòng càng sớm càng tốt trước khi JOIN (push down predicates / tổng hợp trước), bổ sung index cho khóa nối còn thiếu và cấp đủ bộ nhớ phiên làm việc hợp lý nếu Hash Join/Sort bị ghi đĩa tạm."
+        knowledge: "Ba thuật toán nối chính có đặc điểm khác nhau: Nested Loop tối ưu khi một vế rất nhỏ và vế kia có index trên khóa nối; Hash Join nhanh cho tập lớn không sắp xếp miễn là bảng băm nằm gọn trong RAM; Merge Join hiệu quả khi hai vế đã được sắp xếp sẵn. Khi kích thước dữ liệu vượt ngưỡng ước lượng hoặc vượt bộ nhớ cấp phát, thuật toán nối trở nên rất chậm do lặp I/O hoặc ghi tệp tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một API tìm kiếm sản phẩm sử dụng OFFSET rất lớn để lấy các trang cuối, thời gian phản hồi tăng theo số trang dù số dòng trả về không đổi; cần xác định thiết kế phân trang phù hợp với chỉ mục sẵn có."
+        resolve: "Chuyển API sang dùng Keyset Pagination (Seek Pagination) dựa trên cặp khóa cuối cùng của trang trước khớp với một chỉ mục sẵn có (ví dụ (sort_col, id)), hoặc nếu giao diện bắt buộc hỗ trợ nhảy số trang trong giới hạn nhỏ thì dùng kỹ thuật deferred join (tìm trước danh sách ID trên covering index rồi mới JOIN về bảng chính lấy đủ cột cho trang đó) kết hợp giới hạn trang tối đa."
+        knowledge: "OFFSET N buộc DBMS phải duyệt, lọc và đếm bỏ qua toàn bộ N bản ghi đầu tiên trong cả bảng hoặc chỉ mục trước khi trả ra 20 dòng cuối, nên chi phí I/O và CPU tỷ lệ thuận với độ sâu trang. Keyset pagination nhảy thẳng qua cây B-tree tới vị trí sau phần tử cuối trang trước trong thời gian O(log N) bất kể dữ liệu lớn đến đâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội DBA nhận thấy cùng truy vấn có tham số người bán nhỏ chạy nhanh nhưng tham số nhà bán lớn chạy rất chậm; cần so sánh phân bố dữ liệu, kế hoạch dùng lại và ảnh hưởng của giá trị tham số."
+        resolve: "Kiểm tra hiện tượng kế hoạch thực thi dùng lại không phù hợp cho dữ liệu lệch phân bố (parameter sniffing / generic plan cache): với nhà bán nhỏ vài chục đơn thì Nested Loop + Index Scan cực nhanh, nhưng với nhà bán lớn hàng triệu đơn thì kế hoạch đó cực chậm so với Hash Join/Seq Scan hoặc ngược lại. Khắc phục bằng cách ép sinh kế hoạch theo tham số thực tế (plan_cache_mode = force_custom_plan trên PostgreSQL, OPTION(RECOMPILE) trên SQL Server cho truy vấn nhạy cảm skew), tối ưu index kết hợp và giới hạn phân trang/khoảng ngày cho nhà bán lớn."
+        knowledge: "Trình biên dịch SQL thường lưu đệm một kế hoạch thực thi chung (generic plan / cached plan từ lần chạy đầu với tham số nhỏ) để tái sử dụng nhằm tiết kiệm chi phí lập kế hoạch. Khi phân bố dữ liệu giữa các giá trị tham số lệch cực lớn (data skew), một kế hoạch tối ưu cho tham số ít dữ liệu có thể gây thảm họa hiệu năng cho tham số nhiều dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Ứng dụng ORM gọi truy vấn lấy thông tin khách hàng riêng cho từng đơn trong một trang danh sách, khiến số lượt truy cập DB tăng theo số đơn; nhóm phát triển phải phân tích truy vấn phát sinh và phương án lấy dữ liệu hiệu quả."
+        resolve: "Bật log câu lệnh SQL phát sinh từ ORM để xác định điểm kích hoạt vấn đề N+1 truy vấn (thường do lazy loading khi duyệt danh sách đơn), sau đó chuyển sang nạp gộp theo lô bằng JOIN FETCH / EntityGraph / batch fetching (WHERE customer_id IN (...)) hoặc viết câu truy vấn SQL/DTO projection nối trực tiếp bảng orders và customers để lấy trọn bộ thông tin trang danh sách trong đúng một lượt truy vấn."
+        knowledge: "Lỗi N+1 Query xảy ra khi ứng dụng chạy 1 câu truy vấn lấy N bản ghi cha (đơn hàng) rồi trong vòng lặp phát sinh thêm N câu truy vấn lẻ tìm bản ghi con/liên quan (khách hàng). Dù mỗi truy vấn lẻ dùng khóa chính rất nhanh, tổng chi phí N lần khứ hồi mạng (round-trip) và phân tích câu lệnh làm độ trễ trang tăng tuyến tính theo kích thước trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một báo cáo SELECT mọi cột trên bảng hồ sơ khách hàng nhưng chỉ hiển thị tên và mã, gây tăng băng thông và đọc dữ liệu nhạy cảm không cần thiết; cần đánh giá phạm vi cột truy xuất và quyền đọc."
+        resolve: "Thay thế SELECT * bằng danh sách cột cụ thể thực sự cần thiết (SELECT customer_code, full_name FROM customers ...), kết hợp tạo covering index (ví dụ (filter_col) INCLUDE (customer_code, full_name)) để DBMS có thể phục vụ bằng Index-Only Scan không cần đọc bảng chính. Về mặt bảo mật, tách View hoặc cấp quyền cột (column-level privilege) chỉ cho tài khoản báo cáo đọc đúng hai cột công khai thay vì các cột nhạy cảm như CMND/SĐT."
+        knowledge: "SELECT * ép DBMS đọc toàn bộ cột (kể cả các cột văn bản/JSON lớn lưu ngoài trang chính - TOAST/off-page), làm mất cơ hội tối ưu Index-Only Scan, lãng phí băng thông mạng và bộ nhớ ứng dụng, đồng thời vi phạm nguyên tắc tối thiểu hóa phơi bày dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "SQL an toàn (chống injection) và tính tương thích giữa các hệ quản trị (Cross-DBMS)"
+    cases:
+      - index: 0
+        situation: "Hệ thống giao dịch dùng câu truy vấn có giá trị đầu vào ghép trực tiếp từ form tìm kiếm, người dùng nhập dấu nháy khiến điều kiện SQL thay đổi ngoài dự kiến; nhóm lập trình phải xác định cách truyền tham số và giới hạn quyền."
+        resolve: "Chuyển toàn bộ giá trị tìm kiếm sang sử dụng Prepared Statement / Parameterized Query (dùng placeholder ?, $1 hoặc :keyword tùy driver) thay cho nối chuỗi, xử lý riêng ký tự đại diện LIKE (%, _) nếu cần tìm kiếm nguyên văn. Song song đó, áp dụng nguyên tắc đặc quyền tối thiểu cho tài khoản kết nối DB (chỉ cấp quyền đọc/ghi tối thiểu cần thiết trên schema ứng dụng, không dùng tài khoản quản trị)."
+        knowledge: "Ghép chuỗi đầu vào người dùng trực tiếp vào văn bản SQL tạo ra lỗ hổng SQL Injection, cho phép ký tự nháy đơn thoát khỏi phạm vi chuỗi để thay đổi cấu trúc logic câu lệnh. Parameterized query gửi khung câu lệnh và dữ liệu tách biệt qua giao thức driver nên tham số luôn được xử lý như giá trị thuần túy, còn quyền tối thiểu giới hạn thiệt hại nếu có sơ hở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trang quản trị cho phép người dùng chọn tên cột sắp xếp, nhưng tên cột không thể được xử lý giống tham số giá trị trong mọi driver; đội phát triển cần thiết kế danh sách cột cho phép và cách xây dựng truy vấn."
+        resolve: "Không truyền tên cột hoặc chiều sắp xếp trực tiếp từ đầu vào người dùng vào chuỗi SQL; tạo một bảng ánh xạ danh sách trắng (strict allowlist map) ở tầng ứng dụng ánh xạ khóa giao diện (như 'createdAt', 'totalAmount') sang hằng số chuỗi định danh cột và hướng ASC/DESC cố định hợp lệ rồi mới lắp ghép phần ORDER BY an toàn (kèm bọc trích dẫn định danh nếu cần)."
+        knowledge: "Placeholder tham số trong Prepared Statement ($1, ?) chỉ đại diện cho giá trị biểu thức (literals), không thể dùng cho tên bảng, tên cột (identifiers) hay từ khóa SQL như ASC/DESC. Do đó phần định danh động bắt buộc phải được xác thực qua danh sách trắng cố định (allowlist) trên mã nguồn để chống injection vào mệnh đề ORDER BY."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện SQL tự dựng câu truy vấn động cho điều kiện IN với danh sách hàng nghìn mã hàng, một số DBMS giới hạn số tham số hoặc chiều dài câu lệnh; nhóm kỹ thuật phải tìm cách xử lý lô lớn an toàn."
+        resolve: "Chia nhỏ danh sách hàng nghìn mã hàng thành từng lô kích thước an toàn (ví dụ 500–1.000 phần tử mỗi lần gọi) hoặc tùy DBMS mà truyền nguyên mảng tham số (như WHERE id = ANY($1) trên PostgreSQL chỉ tốn đúng 1 tham số!), dùng hàm mở rộng JSON/XML (như OPENJSON trên SQL Server hoặc JSON_TABLE trên MySQL 8), hoặc nạp danh sách mã hàng vào bảng tạm (temporary table) rồi dùng JOIN/EXISTS thay cho mệnh đề IN khổng lồ."
+        knowledge: "Mệnh đề IN với hàng nghìn placeholder (?, ?, ...) dễ vượt giới hạn tham số tối đa của driver/DBMS (như giới hạn ~2.100 tham số của SQL Server hay 65.535 trên PostgreSQL wire protocol), làm phình plan cache với hàng trăm kích thước IN khác nhau và giảm hiệu năng phân tích cú pháp. Truyền mảng, bảng tạm hoặc chia lô nhỏ khắc phục triệt để cả giới hạn kỹ thuật lẫn plan cache bloat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Doanh nghiệp cần chạy cùng báo cáo trên PostgreSQL, SQL Server và MySQL, nhưng cú pháp LIMIT, TOP và FETCH khác nhau; cần xác định phạm vi SQL chuẩn và cách biểu diễn giới hạn dòng theo từng hệ."
+        resolve: "Ưu tiên dùng cú pháp chuẩn SQL:2008 là ORDER BY ... OFFSET n ROWS FETCH NEXT m ROWS ONLY (được hỗ trợ trên PostgreSQL, SQL Server 2012+ và Oracle 12c+); đối với MySQL (chỉ hỗ trợ LIMIT m OFFSET n thay vì FETCH FIRST/NEXT), sử dụng lớp trừu tượng dialect (như jOOQ/Hibernate/MyBatis dialect) sinh đúng cú pháp LIMIT hoặc FETCH tương ứng theo từng hệ quản trị. Luôn bắt buộc đi kèm mệnh đề ORDER BY xác định."
+        knowledge: "Cú pháp giới hạn số dòng là một trong những điểm khác biệt dialect phổ biến nhất: SQL Server dùng TOP (hoặc OFFSET...FETCH), MySQL và SQLite dùng LIMIT...OFFSET, còn PostgreSQL hỗ trợ cả LIMIT...OFFSET lẫn chuẩn SQL OFFSET...FETCH. Chuẩn hóa tại tầng query builder/dialect giữ mã nghiệp vụ sạch và nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng thương mại triển khai nghiệp vụ upsert trên nhiều DBMS, nhưng mỗi hệ có cú pháp và cách xử lý va chạm khóa khác nhau; nhóm kỹ thuật phải xác định hành vi nghiệp vụ trước khi viết phiên bản SQL tương ứng."
+        resolve: "Xác định rõ hợp đồng nghiệp vụ trước: xung đột trên khóa nào (PK hay UNIQUE cụ thể), khi trùng khóa thì bỏ qua hay cập nhật những cột nào, có cần giữ điều kiện phiên bản không ghi đè dữ liệu mới hơn không, và có cần trả về bản ghi sau ghi không. Sau đó triển khai đúng dialect theo từng hệ: INSERT ... ON CONFLICT (...) DO UPDATE/NOTHING (PostgreSQL/SQLite), INSERT ... ON DUPLICATE KEY UPDATE (MySQL - lưu ý kiểm tra va chạm trên tất cả các unique key), hoặc MERGE (SQL Server/Oracle - lưu ý cần khóa HOLDLOCK để tránh race condition trên SQL Server)."
+        knowledge: "Các hệ quản trị cài đặt cú pháp và ngữ nghĩa khóa đồng thời cho UPSERT rất khác nhau: đặc biệt MySQL ON DUPLICATE KEY UPDATE kích hoạt trên bất kỳ khóa duy nhất nào bị đụng chứ không chỉ định được một khóa cụ thể, còn lệnh MERGE của SQL Server mặc định không bảo vệ chống chèn trùng đồng thời nếu thiếu hint HOLDLOCK/SERIALIZABLE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống xuất báo cáo theo tuần dùng hàm cắt ngày riêng của một DBMS, khi chuyển sang hệ khác thì ranh giới tuần và múi giờ bị khác; cần kiểm tra hàm ngày tháng và quy tắc lịch nhất quán."
+        resolve: "Thống nhất định nghĩa tuần nghiệp vụ (ví dụ tuần ISO bắt đầu từ Thứ Hai, múi giờ UTC hoặc múi giờ địa phương cố định) và sử dụng bảng chiều lịch (dim_dates) chứa sẵn cột week_start_date / iso_year_week chuẩn hóa dùng chung cho mọi DBMS, hoặc viết hàm quy đổi ngày đầu tuần chuẩn hóa theo từng dialect kèm bộ kiểm thử tự động các mốc đầu năm/cuối năm và ngày Chủ Nhật/Thứ Hai trên cả hai DBMS."
+        knowledge: "Hàm tuần mặc định giữa các hệ khác nhau rõ rệt: DATEPART(week, ...) của SQL Server phụ thuộc tham số DATEFIRST (mặc định Chủ Nhật tại Mỹ), WEEK() của MySQL có tới 8 mode đánh số tuần (0–7), còn date_trunc('week', ...) của PostgreSQL cố định theo chuẩn ISO bắt đầu từ Thứ Hai. Phụ thuộc vào hàm cắt tuần mặc định không có chuẩn chung sẽ làm số liệu báo cáo lệch ranh giới tuần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng xác thực lưu trường trạng thái dạng boolean trong một DBMS, khi chuyển cơ sở dữ liệu khác thì kiểu dữ liệu và cách so sánh thay đổi; đội phát triển cần xác định cách biểu diễn điều kiện đúng ở từng hệ."
+        resolve: "Kiểm tra cách biểu diễn kiểu logic ở từng DBMS đích (BOOLEAN chuẩn với TRUE/FALSE trên PostgreSQL, TINYINT(1) trả về 0/1 trên MySQL, BIT với 0/1 trên SQL Server, hoặc NUMBER(1)/CHAR(1) trên Oracle cũ) và sử dụng lớp ánh xạ kiểu của ORM/JDBC driver chuẩn hóa sang boolean của ngôn ngữ lập trình. Trong câu SQL đa hệ tự viết, tránh viết so sánh không chuẩn như WHERE is_active = 1 trên PostgreSQL (lỗi kiểu boolean = integer) mà dùng cú pháp chuẩn hoặc biểu thức tương thích theo dialect."
+        knowledge: "Không phải mọi hệ quản trị đều có kiểu BOOLEAN thuần nhất: PostgreSQL tách chặt kiểu boolean khỏi số nguyên, MySQL ánh xạ BOOLEAN thành TINYINT(1) và so sánh với 1/0, còn SQL Server dùng kiểu BIT và không cho phép viết điều kiện rút gọn WHERE is_active mà bắt buộc viết WHERE is_active = 1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống sản phẩm lưu thông số tùy biến dưới dạng JSON trong bảng quan hệ, nhưng cú pháp truy cập thuộc tính và khả năng đánh chỉ mục khác nhau giữa các DBMS; cần xác định truy vấn chung và điểm phải tùy biến."
+        resolve: "Thiết kế các trường lõi cần lọc/nối thường xuyên thành cột quan hệ chuẩn dùng chung cho mọi DBMS để phần SQL cốt lõi giữ tính tương thích cao, chỉ giữ thuộc tính phụ mở rộng trong cột JSON. Với phần truy vấn và đánh chỉ mục trên JSON, tách riêng ra lớp adapter theo dialect: dùng JSONB + toán tử ->/->>/@> và GIN index trên PostgreSQL, JSON_VALUE/JSON_EXTRACT + cột generated đánh index trên MySQL, và JSON_VALUE + computed column đánh index trên SQL Server."
+        knowledge: "Mặc dù SQL chuẩn có bổ sung các hàm JSON nhưng thực tế mỗi DBMS vẫn có cú pháp trích xuất, kiểu lưu trữ (JSONB nhị phân vs JSON text/NVARCHAR) và cơ chế đánh chỉ mục hoàn toàn khác nhau. Tách phần truy vấn/index JSON vào lớp dialect adapter giúp không làm gãy tính di động của toàn bộ ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội phân tích viết truy vấn CTE đệ quy và hàm cửa sổ cho dữ liệu phân cấp, nhưng ứng dụng cũng phải hỗ trợ một phiên bản DBMS cũ thiếu một số tính năng; cần đánh giá khả năng tương thích và lựa chọn thay thế."
+        resolve: "Rà soát ma trận tính năng theo đúng phiên bản DBMS tối thiểu phải hỗ trợ (chẳng hạn MySQL 5.7 chưa có CTE hay hàm cửa sổ mà phải lên MySQL 8.0+ mới có; các tính năng mới như CYCLE hay GROUPS frame cũng giới hạn ở phiên bản mới). Đối với phiên bản cũ không hỗ trợ CTE đệ quy, thay mô hình bảng cây bằng Closure Table hoặc Nested Set / Materialized Path để truy vấn phân cấp bằng SELECT/JOIN SQL cơ bản, hoặc xử lý duyệt phân cấp ở tầng ứng dụng/dịch vụ cho tập vừa phải."
+        knowledge: "Tính năng SQL nâng cao phụ thuộc chặt vào phiên bản cụ thể của từng DBMS (không chỉ tên DBMS). Dùng cấu trúc dữ liệu thay thế như Closure Table hoặc Materialized Path giúp truy vấn toàn bộ cây con cực nhanh chỉ bằng phép JOIN và LIKE tiền tố chuẩn trên mọi phiên bản DBMS cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng xử lý tác vụ lấy các hàng chờ chưa được người khác nhận, nhưng cơ chế khóa hàng và bỏ qua hàng đã khóa khác nhau giữa hệ quản trị; nhóm phát triển cần thiết kế phép lấy việc an toàn với giới hạn dialect."
+        resolve: "Tùy biến câu lệnh nhận việc nguyên tử theo đúng khả năng khóa hàng của từng dialect: dùng SELECT ... FOR UPDATE SKIP LOCKED (PostgreSQL 9.5+, MySQL 8.0+), dùng WITH (ROWLOCK, READPAST, UPDLOCK) (SQL Server), hoặc dùng kỹ thuật cập nhật nguyên tử theo hàng đơn với Optimistic Locking / gán worker_id có điều kiện WHERE status = 'PENDING' LIMIT 1 (hoặc cập nhật lấy 1 hàng đầu tiên rồi đọc lại theo worker_id) trên các phiên bản cũ thiếu SKIP LOCKED."
+        knowledge: "Bỏ qua các hàng đang bị giao dịch khác khóa là tính năng đặc thù dialect (SKIP LOCKED trong PostgreSQL/MySQL 8/Oracle so với hint READPAST + UPDLOCK trong SQL Server). Thiếu cơ chế bỏ qua hàng đang khóa khiến các worker bị chặn nối đuôi nhau hoặc nhận trùng việc nếu không tách khóa nguyên tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Doanh nghiệp chạy migration gồm thay đổi schema và dữ liệu trong cùng transaction, nhưng một hệ quản trị tự commit một số lệnh DDL; đội DBA phải xác định điểm có thể rollback và quy trình phục hồi khi dở dang."
+        resolve: "Phân loại rõ DBMS đang chạy: PostgreSQL và SQL Server hỗ trợ DDL bên trong transaction (có thể rollback toàn phần cả DDL lẫn DML khi lỗi), trong khi MySQL và Oracle tự động thực hiện implicit commit trước và sau hầu hết các lệnh DDL. Với hệ thống chạy đa DBMS hoặc có implicit-commit DDL, tách mỗi file migration nhỏ gọn mang tính đơn trách nhiệm, tách DDL khỏi các bước biến đổi dữ liệu phức tạp, viết script rollback tường minh (down/compensating script) và sao lưu trước khi chạy migration lớn."
+        knowledge: "Không phải mọi hệ quản trị đều hỗ trợ Transactional DDL: trên MySQL/Oracle, một lệnh CREATE/ALTER TABLE ở giữa transaction sẽ ép commit toàn bộ các lệnh DML đã chạy phía trước nó và bản thân lệnh DDL đó không thể tự động rollback nếu bước sau thất bại. Thiết kế migration phải tính đến ranh giới implicit commit này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một hệ thống cần sắp xếp tên người dùng theo tiếng Việt và đưa bản ghi NULL xuống cuối danh sách, nhưng thứ tự NULL và cách so sánh chuỗi thay đổi theo DBMS; nhóm phát triển phải làm rõ thứ tự mong muốn và khả năng tái lập."
+        resolve: "Chuẩn hóa cả hai yếu tố một cách tường minh trong truy vấn SQL theo từng dialect: đối với thứ tự tiếng Việt, chỉ định rõ collation tiếng Việt phù hợp (hoặc dùng ICU collation trên PostgreSQL); đối với vị trí NULL, dùng ORDER BY full_name ASC NULLS LAST trên PostgreSQL/Oracle, hoặc dùng biểu thức chuẩn hóa tương thích mọi hệ như ORDER BY CASE WHEN full_name IS NULL THEN 1 ELSE 0 END ASC, full_name ASC (trên MySQL/SQL Server vốn chưa hỗ trợ cú pháp NULLS LAST)."
+        knowledge: "Mặc định PostgreSQL và Oracle coi NULL lớn hơn mọi giá trị (nên ASC đặt NULL ở cuối, DESC đặt NULL ở đầu), trong khi MySQL và SQL Server coi NULL nhỏ nhất (nên ASC đặt NULL ở đầu danh sách). Dùng biểu thức CASE WHEN col IS NULL THEN 1 ELSE 0 END kết hợp collation tường minh bảo đảm kết quả sắp xếp đồng nhất trên mọi hệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Ứng dụng đặt phòng được dùng ở nhiều múi giờ, điều kiện lọc khoảng ngày có thể bỏ sót booking đúng lúc chuyển giờ mùa hè; người học phải xác định cách lưu timestamp và chuyển đổi ranh giới thời gian."
+        resolve: "Lưu thời điểm chính xác bằng UTC/TIMESTAMPTZ (hoặc DATETIME chuẩn hóa UTC ở mọi DBMS) kèm cột mã múi giờ IANA của khách sạn/khu vực, khi lọc theo ngày địa phương hãy quy đổi hai đầu ranh giới ngày địa phương [00:00:00 ngày bắt đầu, 00:00:00 ngày sau ngày kết thúc) sang mốc UTC tuyệt đối (ở tầng ứng dụng dùng thư viện múi giờ IANA chuẩn hoặc hàm DB có bảng múi giờ cập nhật) rồi lọc trực tiếp bằng điều kiện nửa mở >= $utc_start AND < $utc_end."
+        knowledge: "Tự cộng trừ độ lệch múi giờ cố định (như +7 giờ hay -5 giờ) hoặc lọc chuỗi ngày cục bộ sẽ bỏ sót hoặc nhân đôi bản ghi vào ngày chuyển giờ mùa hè (DST) khi một ngày dài 23 hoặc 25 giờ. Quy đổi ranh giới ngày địa phương qua bảng quy tắc múi giờ IANA sang khoảng nửa mở UTC giúp bảo đảm đúng đủ mọi booking và giữ nguyên khả năng dùng index trên cột UTC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Doanh nghiệp muốn xuất dữ liệu theo yêu cầu kiểm toán từ cơ sở dữ liệu, nhưng truy vấn chứa điều kiện ghép chuỗi đầu vào từ người dùng và chạy bằng tài khoản quản trị; nhóm kỹ thuật cần đánh giá bảo vệ truy vấn và nguyên tắc quyền tối thiểu."
+        resolve: "Sửa ngay hai lỗ hổng nghiêm trọng đồng thời: (1) chuyển toàn bộ điều kiện lọc xuất dữ liệu sang Prepared Statement/Parameterized Query (kèm allowlist nếu cho phép chọn cột hoặc bảng xuất); (2) tách riêng một tài khoản DB chuyên dụng cho công cụ xuất kiểm toán chỉ có quyền READ-ONLY (SELECT) trên đúng tập bảng/view được phép đọc (khuyến nghị chạy trên read replica kèm statement_timeout giới hạn tài nguyên), thu hồi ngay quyền quản trị khỏi dịch vụ xuất báo cáo."
+        knowledge: "Kết hợp ghép chuỗi SQL (lỗ hổng SQL Injection) với tài khoản quyền quản trị (superuser/db_owner) tạo ra rủi ro bảo mật cực lớn: kẻ tấn công có thể đọc toàn bộ dữ liệu nhạy cảm ngoài phạm vi kiểm toán, sửa/xóa dữ liệu gốc hoặc thực thi lệnh hệ thống. Phòng vệ theo chiều sâu đòi hỏi đồng thời tham số hóa truy vấn và thực thi nguyên tắc đặc quyền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một hệ thống kiểm kê triển khai cùng logic SQL trên ba hệ quản trị, nhưng kết quả UPDATE không trả về số dòng và giá trị sau cập nhật theo cùng cú pháp; nhóm tích hợp phải xác định cơ chế kiểm tra tác động có thể tin cậy."
+        resolve: "Luôn sử dụng API chuẩn của tầng driver (như rowCount / executeUpdate() trong JDBC) để kiểm tra số dòng bị tác động cho mọi DBMS một cách nhất quán khi chỉ cần xác nhận thành công hay xung đột (ví dụ affectedRows == 1). Khi bắt buộc phải lấy lại cả giá trị cột sau khi UPDATE trong cùng bước, tách phần adapter dialect: dùng UPDATE ... RETURNING trên PostgreSQL/SQLite, OUTPUT INSERTED.* trên SQL Server, hoặc kết hợp đọc trong cùng transaction kèm khóa/SELECT sau UPDATE trên MySQL."
+        knowledge: "Mệnh đề trả về dữ liệu từ DML là điểm khác biệt lớn giữa các dialect (PostgreSQL dùng RETURNING, SQL Server dùng OUTPUT INSERTED/DELETED, còn MySQL hỗ trợ RETURNING ở bản mới MariaDB nhưng MySQL 8 vẫn chưa có UPDATE ... RETURNING chuẩn). Dựa vào API affected row count của driver kết hợp adapter khi cần trả giá trị bảo đảm tính tin cậy xuyên suốt ba hệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

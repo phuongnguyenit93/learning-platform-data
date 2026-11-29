@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổ chức không gian làm việc, phân quyền và chiến lược nhánh Azure Repos"
+    questions:
+      - index: 0
+        question: "Khi nhiều nhóm sản phẩm cùng sử dụng Azure DevOps, bạn sẽ tổ chức organization, project, team và Azure Repos repository cũng như phân quyền truy cập như thế nào để cộng tác thuận tiện mà vẫn giới hạn quyền sửa mã nguồn quan trọng?"
+        knowledge: "Phân cấp thực thể trong Azure DevOps (Organization, Project, Team, Repository) và cơ chế kế thừa hoặc ghi đè quyền qua Security Groups (Readers, Contributors, Project Administrators). Nguyên tắc bảo vệ nhánh quan trọng trong Azure Repos (chặn Force Push, chặn xóa nhánh, bắt buộc đi qua Pull Request bằng Branch Policies thay vì sửa trực tiếp) và cô lập ranh giới truy cập giữa các nhóm sản phẩm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một nhóm phát hành ứng dụng hằng tuần nhưng vẫn phải hỗ trợ bản production cũ và sửa lỗi khẩn cấp; bạn sẽ lựa chọn chiến lược nhánh dựa trên trunk hay nhánh phát hành, quy định thời điểm hợp nhất và kiểm soát xung đột trong Azure Repos ra sao?"
+        knowledge: "So sánh Trunk-based Development (kết hợp feature flags và nhánh release ngắn hạn) với mô hình Release Branch dài hạn: ưu nhược điểm về chi phí hợp nhất, khả năng phát hành liên tục và hỗ trợ hotfix cho phiên bản cũ. Nguyên tắc sửa lỗi ưu tiên trên nhánh chính rồi cherry-pick sang nhánh phát hành (hoặc hợp nhất ngược lại ngay) để tránh bỏ sót bản vá và giảm merge conflict."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chính sách bảo vệ nhánh, Code Review và Build Validation cho Pull Request"
+    questions:
+      - index: 0
+        question: "Để ngăn thay đổi chưa được kiểm chứng vào nhánh main, bạn sẽ cấu hình branch policies về số người phê duyệt, reviewer bắt buộc, liên kết work item, xử lý comment và build validation như thế nào, đồng thời kiểm soát quyền bypass chính sách ra sao?"
+        knowledge: "Cơ chế kiểm soát chất lượng đầu vào của Azure Repos Branch Policies: Minimum number of reviewers (có hoặc không cho phép tác giả tự duyệt), Check for linked work items, Check for comment resolution và Build Validation pipeline. Nguyên tắc quản trị quyền Bypass policies (giới hạn chặt chẽ cho tình huống khẩn cấp hoặc release automation, tắt bypass thường xuyên và giám sát audit log khi có ngoại lệ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong một repository chứa cả frontend, backend và cấu hình hạ tầng, bạn sẽ thiết lập người đánh giá bắt buộc theo đường dẫn tệp, phân phối trách nhiệm review và xử lý trường hợp một pull request thay đổi nhiều phạm vi sở hữu như thế nào?"
+        knowledge: "Tính năng Automatically included reviewers trong Azure Repos Branch Policies dựa trên Path Filters (như /frontend/*, /infra/*) kết hợp phân biệt Required với Optional reviewers. Nguyên tắc tránh điểm nghẽn review trong monorepo bằng cách gán nhóm (Team/Security Group) thay vì cá nhân đơn lẻ, giữ kích thước PR gọn theo phạm vi và quy định điều kiện đồng thuận đa nhóm khi chạm nhiều vùng sở hữu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một pull request đã được phê duyệt nhưng tác giả tiếp tục đẩy commit thay đổi logic bảo mật; bạn sẽ thiết kế chính sách đánh giá lại khi có commit mới, lựa chọn cách hoàn tất merge và kiểm tra lịch sử thay đổi ra sao để tránh đưa mã chưa được xem xét vào main?"
+        knowledge: "Thiết lập chính sách Reset code reviewer votes when there are new changes để vô hiệu hóa phê duyệt cũ khi phát sinh commit mới. So sánh các chiến lược hoàn tất PR trong Azure Repos (Merge no fast-forward, Squash commit, Rebase and fast-forward, Semi-linear merge) theo mức độ bảo toàn lịch sử review, khả năng revert thay đổi và tính rõ ràng của commit graph."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một pull request trên Azure Repos vượt qua kiểm thử cục bộ nhưng thường xuyên gây lỗi khi hợp nhất vào nhánh đích; bạn sẽ thiết kế Azure Pipelines build validation thông qua branch policy, kiểm tra merge result và xác định tiêu chí bắt buộc đạt trước khi hoàn tất pull request như thế nào?"
+        knowledge: "Cơ chế Pull Request Build Validation của Azure Repos: pipeline chạy trên nhánh tích hợp tạm (refs/pull/<id>/merge) kết hợp thay đổi của PR với trạng thái mới nhất của nhánh đích thay vì chỉ kiểm thử nhánh nguồn. Cách cấu hình Trigger (Automatic hoặc Manual), Build expiration (yêu cầu chạy lại khi nhánh đích cập nhật hoặc quá hạn) và bắt buộc Status Checks đạt trước khi hoàn tất PR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Truy vết Azure Boards và phối hợp giải quyết xung đột mã nguồn"
+    questions:
+      - index: 0
+        question: "Khi một yêu cầu nghiệp vụ trong Azure Boards được triển khai qua nhiều commit, pull request và pipeline, bạn sẽ liên kết work item với thay đổi mã nguồn, kiểm thử và bản phát hành như thế nào để truy vết tiến độ cũng như xác định chức năng nào nằm trong một lần phát hành?"
+        knowledge: "Khả năng truy vết đầu-cuối (End-to-End Traceability) trong Azure DevOps thông qua liên kết tự động bằng cú pháp #ID trong commit message hoặc liên kết trực tiếp trên Pull Request. Cơ chế tự động chuyển trạng thái Work Item khi hoàn tất PR, tổng hợp danh sách Work Items và Commits vào Azure Pipelines Build Summary cùng Deployment history để kiểm toán phạm vi từng bản phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Hai kỹ sư cùng sửa một mô-đun khiến pull request liên tục xung đột và phải làm lại phần code review; bạn sẽ tổ chức chia nhỏ công việc, cập nhật nhánh, giải quyết merge conflict và phối hợp review trong Azure Repos như thế nào để giảm rủi ro mất thay đổi?"
+        knowledge: "Thực hành giảm thiểu xung đột tích hợp: chia nhỏ PR ngắn ngày, tách bước tái cấu trúc khỏi thay đổi nghiệp vụ, đồng bộ nhánh đích thường xuyên (rebase hoặc merge từ main) trước khi mở review. Quy trình giải quyết merge conflict an toàn kèm bắt buộc chạy lại toàn bộ kiểm thử tự động và tái xác nhận review ở phần mã bị xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý gói Artifacts, điều phối Pipelines bảo mật và tối ưu quy trình"
+    questions:
+      - index: 0
+        question: "Một dự án xuất bản thư viện nội bộ cho nhiều ứng dụng qua Azure Artifacts; bạn sẽ tổ chức feed, quyền publish và consume, quản lý phiên bản gói, upstream sources và chính sách lưu giữ như thế nào để dependency có thể truy xuất và dùng lại đáng tin cậy?"
+        knowledge: "Mô hình tổ chức Azure Artifacts Feed (Organization-scoped vs Project-scoped), phân quyền theo vai trò (Reader, Collaborator, Contributor, Owner) và thiết lập Upstream Sources để cache gói công khai một cách an toàn. Nguyên tắc Versioning bất biến (Semantic Versioning, Feed Views như @Local, @Prerelease, @Release), chống ghi đè phiên bản đã phát hành và Retention Policies bảo vệ các bản đang dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi cùng một phiên bản ứng dụng phải đi qua môi trường test, staging và production, bạn sẽ kết hợp Azure Pipelines với artifact bất biến, kiểm thử tự động, môi trường triển khai và approval checks như thế nào để bảo đảm mỗi bước dùng đúng kết quả build đã được phê duyệt?"
+        knowledge: "Kiến trúc Multi-stage YAML Pipeline trong Azure Pipelines theo nguyên tắc Build Once, Deploy Many: giai đoạn Build tạo Pipeline Artifact bất biến kèm kiểm thử, các giai đoạn Deploy tiếp theo tải lại đúng artifact đó. Cơ chế Azure Pipelines Environments kết hợp Approvals and Checks (Manual Approval, Branch Control, Business Hours, Exclusive Lock) để kiểm soát thăng cấp an toàn và truy vết lịch sử triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một pipeline pull request chạy mã từ nhánh của người đóng góp bên ngoài nhưng cần kiểm thử tích hợp với tài nguyên nội bộ; bạn sẽ bảo vệ service connection, secret, quyền của build identity và phạm vi cấp quyền cho pipeline như thế nào để giảm nguy cơ lộ thông tin hoặc sửa tài nguyên trái phép?"
+        knowledge: "Mô hình bảo mật thực thi pipeline cho mã nguồn chưa tin cậy (Untrusted PR hoặc Fork builds) trong Azure Pipelines: giới hạn Job Authorization Scope (Current Project thay vì Project Collection) và kiểm soát quyền của Build Service identity trên repo/artifacts. Thiết lập Pipeline Permissions và Approvals trên Service Connections, Secret Variable Groups và Agent Pools để không tự động mở khóa secret cho PR từ nguồn ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Sau khi nhóm siết branch policies và yêu cầu review, thời gian hoàn tất pull request tăng mạnh dù số lỗi sau phát hành giảm; bạn sẽ sử dụng dữ liệu từ Azure Repos, Boards và Pipelines để phân tích điểm nghẽn, chất lượng thay đổi và điều chỉnh quy trình cộng tác như thế nào?"
+        knowledge: "Phương pháp đo lường cân bằng giữa tốc độ và chất lượng (DORA và Flow metrics): kết hợp phân tích PR Cycle Time (thời gian chờ review đầu tiên, thời gian chạy build validation, số vòng phản hồi) từ Azure Repos với Lead Time/Work Item Age trên Azure Boards và Change Failure Rate/Pipeline Duration trên Azure Pipelines. Cách tinh chỉnh kích thước PR, song song hóa kiểm thử và phân cấp chính sách theo độ rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []

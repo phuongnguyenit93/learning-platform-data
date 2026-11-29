@@ -1,0 +1,781 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Observability và các loại tín hiệu telemetry"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt observability với monitoring truyền thống dựa trên khả năng trả lời những câu hỏi nào về trạng thái hệ thống?"
+        knowledge: "Sự khác biệt cốt lõi giữa Monitoring và Observability: Monitoring trả lời các trạng thái đã biết trước (known unknowns) qua ngưỡng cố định và dashboard tổng hợp; Observability là thuộc tính hệ thống cho phép suy luận trạng thái bên trong từ tín hiệu đầu ra để điều tra các lỗi chưa từng lường trước (unknown unknowns) mà không cần triển khai lại mã mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá khi nào một hệ thống có nhiều dashboard nhưng vẫn khó điều tra sự cố như thế nào?"
+        knowledge: "Dấu hiệu của 'nhiều dashboard nhưng mù mờ': các biểu đồ chỉ hiển thị số liệu tổng hợp quá thô (average, tổng cluster), thiếu khả năng cắt lát theo chiều ngữ cảnh (tenant, endpoint, phiên bản), thiếu liên kết từ bất thường metric sang log/trace cụ thể, hoặc dữ liệu bị phân mảnh rời rạc khiến kỹ sư chỉ đoán nguyên nhân thay vì kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Ba loại tín hiệu metrics, logs và traces phản ánh những góc nhìn khác nhau nào của cùng một yêu cầu?"
+        knowledge: "Vai trò bổ trợ của ba trụ cột telemetry: Metrics là giá trị số tổng hợp theo thời gian (nhẹ, rẻ, phát hiện xu hướng và ngưỡng bất thường nhanh); Logs ghi nhận sự kiện rời rạc giàu ngữ cảnh tại một điểm thực thi cụ thể; Traces tái hiện cấu trúc nhân quả và thời gian phân rã xuyên suốt các dịch vụ cho một request đầu-cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Profiling bổ sung bằng chứng gì mà metrics, logs và traces thường chưa chỉ ra được?"
+        knowledge: "Giá trị của Continuous/On-demand Profiling: trong khi metrics cho biết CPU/RAM tăng và traces chỉ ra span hay hàm dịch vụ nào chậm, profiling đi sâu tới mức call stack, dòng mã nguồn và phân bổ bộ nhớ ở runtime để xác định chính xác đoạn code (hàm, vòng lặp, lock contention, GC, serialization) đang tiêu tốn tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những câu hỏi vận hành nào giúp bạn quyết định nên thu thập metrics, logs, traces hay profiling?"
+        knowledge: "Khung chọn tín hiệu theo câu hỏi điều tra: cần theo dõi xu hướng, SLA/SLO và phát cảnh báo rẻ theo thời gian dùng Metrics; cần biết chi tiết đầu vào/lỗi và ngữ cảnh sự kiện rời rạc dùng Logs; cần tìm nút thắt phân tán qua nhiều hop dùng Traces; cần tìm nguyên nhân chiếm CPU/RAM/lock ở mức hàm dùng Profiling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt dữ liệu telemetry với hiểu biết có thể hành động từ dữ liệu đó qua ví dụ thực tế như thế nào?"
+        knowledge: "Chuyển hóa từ raw telemetry sang actionable insight: dữ liệu thô chỉ mô tả hiện tượng rời rạc (ví dụ CPU node A đạt 85% hay có 200 dòng log timeout), trong khi hiểu biết có thể hành động kết hợp ngưỡng tác động SLO, ngữ cảnh phiên bản/dependency và giả thuyết kiểm chứng được (ví dụ p99 API thanh toán tăng sau bản v2.4 do N+1 query tới DB) để quyết định rollback hay scale."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng bức tranh đường đi của một request qua client, gateway, service và database dựa trên các loại tín hiệu nào?"
+        knowledge: "Kỹ thuật dựng bức tranh end-to-end bằng cách phối hợp nhiều tín hiệu: dùng Distributed Tracing làm khung xương liên kết các hop từ client -> API gateway -> microservice -> DB; kết hợp Access Log tại biên/service có chung trace_id để lấy chi tiết header/lỗi; và dùng Metrics đo sức khỏe hàng đợi, connection pool tại từng chặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn nhận diện những giới hạn của việc chỉ quan sát tài nguyên hạ tầng khi người dùng báo API chậm ra sao?"
+        knowledge: "Điểm mù của Infrastructure-only monitoring: CPU/RAM/Disk của máy chủ có thể hoàn toàn bình thường trong khi API vẫn chậm nghiêm trọng do lock contention, thread pool cạn kiệt, chờ API đối tác ngoài, N+1 query nhỏ lẻ hoặc lỗi cấu hình timeout/retry ở tầng ứng dụng; do đó bắt buộc phải quan sát thêm tín hiệu tầng ứng dụng và trải nghiệm request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn định nghĩa sự khác nhau giữa triệu chứng, tác động đến người dùng và nguyên nhân gốc của sự cố như thế nào?"
+        knowledge: "Phân tách ba lớp khái niệm trong điều tra sự cố: Tác động người dùng (user impact) là hậu quả cảm nhận ở biên ngoài (lỗi checkout, trang tải chậm); Triệu chứng (symptom) là biểu hiện quan sát được trên tín hiệu hệ thống (tỷ lệ 5xx tăng, queue đầy); Nguyên nhân gốc (root cause) là lỗi cụ thể tạo ra chuỗi triệu chứng đó (memory leak, deadlock, index DB thiếu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác lập ranh giới trách nhiệm thu thập telemetry giữa ứng dụng, thư viện, runtime và hạ tầng như thế nào?"
+        knowledge: "Phân tầng sở hữu telemetry trong hệ thống hiện đại: Hạ tầng/mesh thu thập tài nguyên OS/container, mạng và lưu lượng L4/L7 tại proxy; Runtime/framework tự động xuất GC, thread pool, HTTP server/client metrics và trace span cơ bản; còn Mã ứng dụng chịu trách nhiệm thêm ngữ cảnh nghiệp vụ (tenant, loại giao dịch, trạng thái kết quả) và log sự kiện đặc thù."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn ưu tiên mục tiêu khả dụng, hiệu năng và tính đúng đắn khi thiết kế observability cho một dịch vụ mới ra sao?"
+        knowledge: "Nguyên tắc thiết kế observability an toàn (fail-open): hệ thống quan sát không được làm sập hay chặn luồng nghiệp vụ chính khi telemetry backend lỗi (availability), không được gây suy giảm độ trễ/CPU quá mức cho phép (performance) và phải đảm bảo dữ liệu đo phản ánh trung thực ngữ nghĩa thực thi thay vì tạo số liệu sai lệch (correctness)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn cân bằng độ chi tiết của telemetry với chi phí lưu trữ, truyền tải và xử lý như thế nào?"
+        knowledge: "Chiến lược tối ưu chi phí theo giá trị thông tin: giữ Metrics độ phân giải cao ở các chiều cardinality kiểm soát được để làm nền cảnh báo lâu dài; áp dụng sampling hợp lý cho Traces và lọc/chọn lọc mức log (INFO/WARN/ERROR) thay vì bật DEBUG tràn lan; đồng thời đặt chính sách retention phân tầng (hot/warm/cold) theo nhu cầu điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc telemetry, instrumentation và chuẩn hóa dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn lập sơ đồ các thành phần phát sinh, truyền, biến đổi, lưu trữ và truy vấn telemetry trong một hệ thống như thế nào?"
+        knowledge: "Kiến trúc dòng chảy telemetry 5 giai đoạn: Generation (SDK/agent/exporter trong ứng dụng và node) -> Transport/Collection (agent cục bộ và Collector trung gian) -> Processing (lọc, làm giàu metadata, che giấu PII, batching, sampling) -> Storage (TSDB cho metrics, log store, trace backend) -> Query/Visualization & Alerting."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt instrumentation tự động và instrumentation thủ công dựa trên phạm vi thông tin cần thu thập như thế nào?"
+        knowledge: "So sánh Auto-instrumentation và Manual instrumentation: tự động hóa qua agent/bytecode/middleware giúp phủ nhanh các giao thức chuẩn (HTTP, gRPC, SQL, queue) và lan truyền trace context ít tốn công; thủ công dùng API SDK để tạo span, metric và attribute nghiệp vụ đặc thù (như kích thước giỏ hàng, bước xử lý nội bộ, kết quả rule kinh doanh) mà agent không tự hiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn các quy ước tên, đơn vị và thuộc tính telemetry để nhiều nhóm có thể hiểu cùng một ý nghĩa như thế nào?"
+        knowledge: "Vai trò của chuẩn hóa ngữ nghĩa (như OpenTelemetry Semantic Conventions): thống nhất cách đặt tên (ví dụ `http.request.method`, `db.system`), đơn vị đo chuẩn (giây hoặc mili-giây nhất quán, bytes thay vì lẫn KB/MB) và quy ước hậu tố (`_total`, `_seconds`, `_bytes`) để dashboard, cảnh báo dùng chung và truy vấn chéo giữa các team hoạt động chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế chiến lược gắn service name, environment, region và version để tìm kiếm telemetry xuyên hệ thống ra sao?"
+        knowledge: "Chuẩn hóa Resource Attributes cố định cho mọi tín hiệu: gắn nhất quán `service.name`, `service.version`, `deployment.environment`, `cloud.region`/`availability_zone` và `host.name`/`k8s.pod.name` ngay từ nguồn phát hoặc Collector processor để có thể lọc, nhóm và đối chiếu đồng bộ metrics, logs, traces cùng một phạm vi triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định khi nào một trường dữ liệu nên là metric label, log field hoặc span attribute dựa trên mục tiêu truy vấn như thế nào?"
+        knowledge: "Phân bổ thuộc tính theo đặc thù lưu trữ của từng tín hiệu: Metric label chỉ dành cho chiều tổng hợp có tập giá trị hữu hạn (cardinality thấp như route template, method, status class); Span attribute lưu thông tin ngữ cảnh request phục vụ lọc trace (bao gồm lỗi, tham số đã chuẩn hóa); Log field lưu chi tiết sự kiện giàu ngữ cảnh và dữ liệu có cardinality cao hơn (nhưng vẫn kiểm soát PII)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích sự khác nhau giữa tính mới, độ chính xác và độ đầy đủ của telemetry khi hệ thống đang quá tải như thế nào?"
+        knowledge: "Đánh đổi tam giác chất lượng telemetry dưới áp lực tải cao: tăng batching/buffering giúp bảo toàn độ đầy đủ và giảm overhead CPU/mạng nhưng làm giảm tính mới (freshness/độ trễ xuất hiện); bật sampling/drop log cấp thấp bảo vệ ứng dụng nhưng làm giảm độ đầy đủ; tổng hợp trước tại biên giúp giữ độ chính xác thống kê mà giảm băng thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cách truyền telemetry bất đồng bộ để giảm tác động của hệ thống quan sát đến luồng xử lý nghiệp vụ ra sao?"
+        knowledge: "Kỹ thuật tách rời (decoupling) đường dữ liệu nghiệp vụ và đường telemetry: ứng dụng đẩy sự kiện vào ring buffer/hàng đợi bộ nhớ có giới hạn (bounded queue), một background worker định kỳ gom lô (batch) gửi bất đồng bộ qua agent cục bộ (DaemonSet/sidecar) thay vì gọi mạng đồng bộ tới backend trung tâm ngay trong request thread."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý tình huống backend observability ngừng hoạt động mà ứng dụng vẫn phải tiếp tục phục vụ như thế nào?"
+        knowledge: "Cơ chế bảo vệ ứng dụng khi hệ thống quan sát gặp sự cố: sử dụng hàng đợi có kích thước tối đa kết hợp chính sách drop-oldest/drop-new khi đầy (tránh OOM tràn RAM ứng dụng), đặt timeout ngắn và circuit breaker cho exporter, sử dụng disk-backed buffer ở tầng agent/Collector ngoài tiến trình ứng dụng để giữ lại dữ liệu tạm thời mà không ảnh hưởng traffic người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá các rủi ro từ clock skew, dữ liệu đến trễ và thứ tự sự kiện khi ghép telemetry từ nhiều máy như thế nào?"
+        knowledge: "Vấn đề thời gian trong hệ phân tán: đồng hồ hệ thống giữa các node có thể lệch nhau (clock skew dù có NTP) khiến timestamp của child span xuất hiện trước parent span hoặc log hiển thị sai thứ tự nhân quả; ngoài ra dữ liệu đến trễ (out-of-order/late arrival) do mạng/retry có thể làm lệch cửa sổ tổng hợp metric thời gian thực hoặc bị kho lưu trữ từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định quy tắc lưu giữ và phân quyền telemetry dựa trên nhu cầu điều tra, chi phí và độ nhạy dữ liệu ra sao?"
+        knowledge: "Quản trị vòng đời và kiểm soát truy cập (Governance): thiết lập thời gian lưu trữ (retention) khác nhau cho metrics tổng hợp (lâu hơn để phân tích xu hướng/capacity), traces/logs chi tiết (ngắn hơn hoặc hạ nhiệt sang kho lưu trữ lạnh), đồng thời áp dụng RBAC tách quyền xem dữ liệu nhạy cảm/audit log theo team và tuân thủ quy định bảo vệ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Metrics: kiểu dữ liệu, nhãn và các phương pháp RED/USE"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt counter, gauge và histogram theo đại lượng đo, cách cập nhật và cách diễn giải như thế nào?"
+        knowledge: "Bản chất ba kiểu metric cơ bản: Counter là bộ đếm tăng đơn điệu (chỉ reset khi restart), diễn giải qua tốc độ biến thiên (`rate`/`increase`); Gauge đo giá trị tức thời có thể tăng hoặc giảm (RAM đang dùng, số kết nối), diễn giải qua giá trị hiện tại hoặc min/max/avg; Histogram phân loại mẫu quan sát vào các bucket định trước để tính phân vị và trung bình trên nhiều instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao bạn chọn counter để ghi nhận số request hoặc lỗi rồi tính tỷ lệ khi truy vấn thay vì lưu sẵn tỷ lệ trong ứng dụng?"
+        knowledge: "Lý do toán học và phân tán của Counter: tỷ lệ tính sẵn (rate/percentage) trong bộ nhớ từng instance phụ thuộc cứng vào cửa sổ thời gian cố định, làm mất khả năng cộng gộp đúng giữa nhiều Pod có lưu lượng khác nhau và dễ sai lệch khi miss scrape; lưu Counter tích lũy cho phép hệ thống truy vấn tính `rate()` linh hoạt trên mọi khoảng thời gian và tổng hợp chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế gauge cho số kết nối đang hoạt động hoặc độ sâu hàng đợi để tránh hiểu nhầm một giá trị tức thời như thế nào?"
+        knowledge: "Hạn chế của lấy mẫu Gauge theo chu kỳ scrape: Gauge chỉ ghi nhận trạng thái tại thời điểm lấy mẫu nên có thể bỏ sót các đỉnh tăng vọt ngắn (micro-burst) nằm giữa hai lần scrape. Để tránh ngộ nhận, cần kết hợp theo dõi thêm Counter tổng số lần từ chối/xếp hàng, max-over-interval hoặc dùng histogram phân bố kích thước hàng đợi khi cần chính xác cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng histogram để quan sát phân bố độ trễ thay vì chỉ đo thời gian trung bình như thế nào?"
+        knowledge: "Nhược điểm của giá trị trung bình (average) với phân bố lệch phải của độ trễ: 95% request nhanh có thể che khuất hoàn toàn 5% request cực chậm gây hỏng trải nghiệm người dùng. Histogram giữ cả `_bucket`, `_sum` và `_count`, cho phép tính chính xác tỷ lệ request đạt ngưỡng SLA và ước lượng các phân vị cao (p95/p99) gộp xuyên nhiều instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích sự khác nhau giữa p50, p95, p99 và giá trị trung bình trong bối cảnh API chịu tải như thế nào?"
+        knowledge: "Ý nghĩa thống kê các phân vị độ trễ: p50 (trung vị) phản ánh trải nghiệm phổ biến nhưng ít nhạy với nhóm chậm; giá trị trung bình (mean) dễ bị kéo lệch bởi vài ngoại lệ cực lớn nhưng không cho biết bao nhiêu % người dùng bị ảnh hưởng; p95 và p99 (tail latency) phản ánh độ trễ xấu nhất mà 5% hoặc 1% request gặp phải—thường là nơi lộ rõ lỗi GC, lock hoặc retry dưới tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định những label nào có ích khi chia metric theo service, route, status code và environment ra sao?"
+        knowledge: "Thiết kế bộ nhãn phân tách chiều hữu ích cho metric API: dùng `environment` cô lập prod/test, `service` xác định ứng dụng, `route` chuẩn hóa (như `/orders/{id}` thay vì `/orders/12345`) để khoanh vùng endpoint chậm, và `status_code` (hoặc `status_class` 2xx/4xx/5xx) để tính chính xác tỷ lệ lỗi máy chủ vs lỗi client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Vì sao đưa user ID, request ID hoặc giá trị không giới hạn vào metric label có thể gây vấn đề cardinality?"
+        knowledge: "Cơ chế lưu trữ TSDB và bùng nổ Cardinality: mỗi tổ hợp duy nhất của (tên metric + toàn bộ tập giá trị label) tạo ra một chuỗi thời gian (time-series) độc lập cần chỉ mục và bộ nhớ riêng. Đưa giá trị không giới hạn (user_id, UUID, URL thô, IP động) vào label khiến số time-series tăng theo cấp số nhân, làm tràn RAM TSDB, chậm truy vấn và sập hệ thống giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn bucket histogram hoặc cấu hình phân bố phù hợp với SLO độ trễ như thế nào?"
+        knowledge: "Quy tắc thiết kế biên bucket (le) cho Histogram: ranh giới bucket cần phân bố dày hơn quanh các ngưỡng SLO quan trọng của dịch vụ (ví dụ nếu SLO là 200ms và 500ms thì phải có bucket chính xác tại 0.2s, 0.5s để tính tỷ lệ đạt SLO không cần nội suy) và bao phủ đủ dải đuôi dài, hoặc sử dụng Native/Exponential Histogram để tự động chia độ phân giải mà giảm số series."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt throughput, request rate, latency và error rate khi đánh giá một dịch vụ như thế nào?"
+        knowledge: "Định nghĩa bốn thước đo hiệu năng dịch vụ: Request rate là số yêu cầu đến trên đơn vị thời gian (RPS); Throughput thường chỉ lượng công việc/dữ liệu hoàn thành thành công trên đơn vị thời gian (bytes/s hoặc TPS); Latency là thời gian xử lý một yêu cầu (từ nhận đến trả); Error rate là tỷ lệ phần trăm hoặc tốc độ yêu cầu thất bại trên tổng số yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn áp dụng phương pháp RED để chọn metric cho một API hướng request như thế nào?"
+        knowledge: "Ba nhóm chỉ số cốt lõi của phương pháp RED (dành cho lớp dịch vụ hướng request): Rate (số request mỗi giây theo endpoint/method), Errors (tỷ lệ hoặc số request lỗi mỗi giây tách biệt 4xx/5xx) và Duration (phân bố độ trễ histogram p50/p95/p99), giúp đánh giá trực tiếp tình trạng phục vụ khách hàng của từng microservice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn áp dụng phương pháp USE để tìm bottleneck ở CPU, bộ nhớ, thiết bị lưu trữ hoặc kết nối ra sao?"
+        knowledge: "Ba khía cạnh của phương pháp USE (dành cho tài nguyên hạ tầng/pool): Utilization (% thời gian tài nguyên bận hoặc % dung lượng đã dùng), Saturation (lượng công việc phải xếp hàng chờ đợi như CPU run queue, swap/OOM, disk queue, connection pool wait) và Errors (số lỗi phần cứng, drop gói mạng, I/O error), giúp chỉ chính xác tài nguyên nào đang bão hòa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn so sánh RED, USE và bốn golden signals trong việc quan sát lớp ứng dụng và lớp hạ tầng như thế nào?"
+        knowledge: "Mối quan hệ giữa ba mô hình chọn metric: RED tập trung vào góc nhìn request ở tầng dịch vụ (Rate, Errors, Duration); USE tập trung vào tài nguyên phần cứng/pool ở tầng hạ tầng (Utilization, Saturation, Errors); Four Golden Signals (Latency, Traffic, Errors, Saturation) mở rộng RED bằng cách bổ sung Saturation để kết nối tín hiệu quá tải từ tài nguyên lên tầng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "SLI/SLO và phân tích chuỗi thời gian metric"
+    questions:
+      - index: 0
+        question: "Bạn chọn SLI nào để đo chất lượng trải nghiệm người dùng thay vì chỉ phản ánh trạng thái máy chủ ra sao?"
+        knowledge: "Nguyên tắc định nghĩa SLI (Service Level Indicator): đo lường tại ranh giới gần trải nghiệm người dùng nhất (API gateway, client telemetry hoặc synthetic probe) theo tỷ lệ 'sự kiện tốt / tổng sự kiện hợp lệ' (như tỷ lệ request không lỗi 5xx, tỷ lệ phản hồi dưới 300ms, độ tươi dữ liệu) thay vì các chỉ số nội bộ như CPU hay số Pod đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết lập SLO và error budget từ các metric đáng tin cậy theo mục tiêu nghiệp vụ như thế nào?"
+        knowledge: "Khung chuyển đổi SLI sang SLO và Error Budget: chọn ngưỡng mục tiêu thực tế (ví dụ 99.9% request hợp lệ đạt SLI trong cửa sổ trượt 28/30 ngày) cân bằng giữa kỳ vọng kinh doanh và chi phí kỹ thuật; phần bù (100% - SLO = 0.1%) là Error Budget dùng để điều phối tốc độ phát hành tính năng mới so với ưu tiên gia cố độ ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích một sự cố có CPU thấp nhưng p99 latency tăng bằng cách kết hợp metric nào?"
+        knowledge: "Truy tìm nguyên nhân nghẽn phi-CPU (non-CPU bound): đối chiếu độ trễ p99 ứng dụng với các chỉ số Saturation và I/O như thời gian chờ connection pool DB, độ trễ gọi downstream/API ngoài, lock/mutex contention, tỷ lệ thread bận/xếp hàng, disk I/O wait hoặc packet retransmission mạng—những yếu tố làm request chờ lâu mà không đốt nhiều CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt lỗi do traffic spike với lỗi do năng lực phục vụ giảm từ các đường biểu diễn metric như thế nào?"
+        knowledge: "Đối chiếu đồng thời đường Traffic (RPS) với Errors/Latency/Saturation: nếu RPS tăng vọt vượt mức baseline ngay trước hoặc cùng lúc với latency/errors tăng thì nguyên nhân khởi phát là traffic spike vượt công suất; ngược lại nếu RPS giữ nguyên hoặc giảm nhưng latency/errors/saturation tăng vọt (thường sau deploy hoặc lỗi node/DB) thì năng lực xử lý hệ thống đã bị suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá ảnh hưởng của scrape interval, aggregation window và tốc độ cập nhật đến kết luận từ đồ thị ra sao?"
+        knowledge: "Hiện tượng làm mượt (smoothing) và sai số lấy mẫu trên đồ thị chuỗi thời gian: scrape interval dài (60s) dễ bỏ lỡ các đỉnh nghẽn ngắn; cửa sổ `rate([1m])` vs `rate([15m])` đánh đổi giữa độ nhạy phát hiện spike và độ nhiễu (phải bảo đảm cửa sổ tổng hợp tối thiểu gấp 2-4 lần scrape interval để tránh rỗng mẫu); bước vẽ đồ thị (`step`) quá lớn có thể che khuất sự cố ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lý giải nguyên nhân một đồ thị counter giảm đột ngột sau khi ứng dụng restart như thế nào?"
+        knowledge: "Đặc tính reset của Counter trong bộ nhớ tiến trình: khi ứng dụng restart, giá trị Counter quay về 0 khiến biểu đồ giá trị thô (raw counter) bị tụt dốc thẳng đứng. Trong hệ thống TSDB chuẩn, hàm tính tốc độ (`rate()`, `increase()`) tự động phát hiện counter reset (giá trị sau nhỏ hơn giá trị trước) và bù trừ, nhưng nếu vẽ trực tiếp giá trị thô hoặc dùng sai kiểu gauge sẽ hiểu nhầm dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra sự phù hợp giữa đơn vị metric, tỷ lệ chuyển đổi và phép tổng hợp trong dashboard như thế nào?"
+        knowledge: "Các lỗi toán học thường gặp khi vẽ dashboard metric: nhầm lẫn đơn vị (ms vs s, bytes vs bits, tỷ lệ 0..1 vs 0..100%), tính trung bình của các trung bình hoặc cộng gộp sai các phân vị (average of p99 qua các instance là sai về mặt thống kê—bắt buộc phải `sum()` các `_bucket` trước rồi mới tính `histogram_quantile()`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn nhận diện hiện tượng metric mất mẫu hoặc xuất hiện khoảng trống dữ liệu để tránh coi không có dữ liệu là không có lỗi ra sao?"
+        knowledge: "Phân biệt 'không có lỗi' với 'mất giám sát': một biểu đồ error rate bằng 0 hoặc trống hoàn toàn có thể do target chết không scrape được, mạng đứt hoặc pipeline TSDB quá tải. Cần kiểm tra đồng thời metric trạng thái thu thập (`up == 1`), số lượng mẫu thu nhận (`scrape_samples_scraped`) và dùng hàm `absent()` hoặc cấu hình xử lý `no data` rõ ràng trong cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích tác động của việc gom metric theo instance hoặc service đối với khả năng tìm một Pod lỗi như thế nào?"
+        knowledge: "Mất chi tiết khi pre-aggregation quá sớm: nếu gộp toàn bộ metric về mức service (`sum by (service)`) hoặc xóa nhãn `pod`/`instance`, một Pod đơn lẻ bị lỗi bộ nhớ/treo kết nối (1 trong 20 Pod) sẽ bị pha loãng vào mức trung bình toàn cụm, khiến khó khoanh vùng; cần giữ khả năng drill-down xuống `instance`/`pod` cho tài nguyên và trạng thái lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng metric và exemplar để liên kết một điểm độ trễ bất thường với trace cụ thể như thế nào?"
+        knowledge: "Cơ chế Exemplars (trong OpenTelemetry và Prometheus): khi ghi nhận một mẫu đo vào Histogram metric (ví dụ request mất 2.5s rơi vào bucket >2s), SDK đính kèm một exemplar chứa `trace_id`/`span_id` đại diện tại thời điểm đó; trên biểu đồ dashboard, kỹ sư có thể bấm trực tiếp vào điểm ngoại lai để nhảy sang đúng trace cần điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định nguồn tạo metric phù hợp khi cùng một request được đo tại client, gateway và backend như thế nào?"
+        knowledge: "Lý giải sự sai lệch số liệu giữa Client-side, Gateway và Server-side metrics: Client đo thấy cả lỗi kết nối mạng/DNS trước khi chạm vào gateway; Gateway thấy được thời gian xếp hàng và lỗi TLS termination nhưng chưa thấy chi tiết nội bộ app; Backend chỉ đo từ lúc request vào code ứng dụng (bỏ sót lỗi 502/503/timeout ở tầng proxy). Phải đối chiếu chọn nguồn đo sát với mục tiêu SLI hoặc câu hỏi điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Logging có cấu trúc, thu thập và bảo mật nhật ký"
+    questions:
+      - index: 0
+        question: "Bạn mô tả một log có cấu trúc cần chứa những trường nào để hỗ trợ điều tra thay vì chỉ là câu thông báo tự do?"
+        knowledge: "Cấu trúc chuẩn của Structured Log (thường định dạng JSON): tách dữ liệu thành các trường khóa-giá trị có thể lập chỉ mục và lọc nhanh gồm `timestamp` chuẩn ISO-8601 UTC, `level`, `service.name`, `service.version`, `event`/`message` ổn định, `trace_id`/`span_id`/`correlation_id`, ngữ cảnh thực thi (route, status, duration_ms) và thông tin lỗi có cấu trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn mức log DEBUG, INFO, WARN và ERROR theo ngữ nghĩa sự kiện và khả năng hành động như thế nào?"
+        knowledge: "Quy chuẩn phân cấp Log Level: DEBUG phục vụ chẩn đoán chi tiết khi phát triển hoặc bật tạm lúc sự cố (tắt mặc định ở prod); INFO ghi nhận các mốc vòng đời/nghiệp vụ bình thường; WARN cảnh báo bất thường có thể tự phục hồi hoặc suy giảm nhẹ chưa làm hỏng tác vụ hiện tại; ERROR ghi nhận lỗi làm thất bại một yêu cầu/tác vụ cần được theo dõi xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt log nghiệp vụ, log truy cập và log lỗi kỹ thuật theo mục tiêu tìm kiếm và phân tích như thế nào?"
+        knowledge: "Phân loại log theo mục đích sử dụng và lưu giữ: Access Log (ở proxy/web server) ghi thông tin mọi request (method, path, status, latency, client IP) phục vụ phân tích lưu lượng; Technical/Error Log ghi trạng thái hệ thống và ngoại lệ phần mềm để debug kỹ thuật; Business/Audit Log ghi các hành động nghiệp vụ quan trọng (tạo đơn, đổi quyền) đòi hỏi độ toàn vẹn và lưu giữ dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế quy ước event name và thông điệp log để không phụ thuộc vào câu chữ thay đổi liên tục như thế nào?"
+        knowledge: "Tách mã sự kiện cố định khỏi chuỗi mô tả cho con người: gắn trường `event.code` hoặc `event.name` (dạng hằng số chuẩn hóa như `payment.gateway.timeout`) và đưa các tham số động (order_id, amount, retry_count) thành các field JSON độc lập thay vì nội suy chuỗi (string interpolation), giúp truy vấn, thống kê và cảnh báo trên log không bị gãy khi lập trình viên sửa câu chữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bổ sung correlation ID, trace ID và service metadata vào log để theo dõi cùng một request ra sao?"
+        knowledge: "Kỹ thuật liên kết log qua ngữ cảnh thực thi (MDC / Context propagation): khi nhận request (hoặc message), middleware trích xuất/khởi tạo `trace_id`, `span_id` và `correlation_id`, gắn vào context cục bộ của tiến trình/coroutine để mọi lệnh gọi logger trong suốt vòng đời xử lý đều tự động đính kèm cùng các trường `service`, `version`, `environment`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bố trí điểm ghi log nào trong vòng đời một tác vụ bất đồng bộ để theo dõi nhận, xử lý và hoàn tất công việc?"
+        knowledge: "Các mốc kiểm soát trong Asynchronous Worker/Queue: ghi nhận (với cùng correlation/trace ID từ producer) tại 4 điểm then chốt: (1) lúc enqueue/nhận message từ queue (kèm queue lag/attempt); (2) bắt đầu xử lý; (3) khi gặp lỗi tạm thời/retry hoặc đẩy vào Dead Letter Queue (DLQ); (4) lúc hoàn tất thành công kèm tổng thời gian xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tránh ghi trùng một lỗi ở nhiều tầng mà vẫn giữ đủ ngữ cảnh điều tra bằng chiến lược nào?"
+        knowledge: "Nguyên tắc 'Log once at the boundary' (hoặc catch-and-wrap): các tầng sâu nội bộ chỉ bọc thêm ngữ cảnh nghiệp vụ vào exception và ném tiếp lên trên (hoặc chỉ gắn span event), thay vì tầng nào cũng `log.error` rồi rethrow; chỉ ghi log ERROR một lần duy nhất tại ranh giới xử lý cuối cùng (controller/worker handler) nơi đã gom đủ ngữ cảnh và quyết định phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn cân nhắc mức độ chi tiết của stack trace, exception type và nguyên nhân lồng nhau trong log như thế nào?"
+        knowledge: "Cân bằng khả năng debug và chi phí/độ đọc log với Exception: luôn ghi rõ `error.type`, `error.message` và chuỗi nguyên nhân gốc (`caused by`) dạng một dòng/JSON trường riêng để tìm kiếm; chỉ in đầy đủ stack trace cho các lỗi kỹ thuật bất ngờ (5xx/unhandled exception), tránh in stack trace cho lỗi nghiệp vụ dự kiến (validation 4xx) gây phình dung lượng log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý các trường hợp log bị ghi sai định dạng, thiếu timestamp hoặc thiếu field quan trọng ra sao?"
+        knowledge: "Phòng vệ chất lượng log trong pipeline thu thập: ở phía ứng dụng cần dùng thư viện structured logging chuẩn (tránh `print`/multiline stack trace không bọc JSON) và kiểm thử format trong CI; ở phía log collector/agent cần cấu hình multiline parser (gom stack trace), fallback timestamp lúc nhận, gán nhãn đánh dấu log lỗi parser (`parse_error`) thay vì âm thầm vứt bỏ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế vòng đời thu thập log từ container tới agent, pipeline và kho truy vấn trung tâm như thế nào?"
+        knowledge: "Chuỗi thu thập log chuẩn cloud-native: ứng dụng ghi structured log ra `stdout`/`stderr` (không tự quản lý file xoay vòng phức tạp bên trong container) -> container runtime ghi ra node file -> log agent trên node (Fluent Bit/OTel Collector/Promtail) đọc tail kèm checkpoint offset và gắn metadata Kubernetes -> đẩy qua tầng đệm/xử lý (Kafka/Collector) -> lập chỉ mục vào kho truy vấn trung tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt lỗi ứng dụng không phát log với lỗi pipeline làm thất lạc log thông qua những kiểm chứng nào?"
+        knowledge: "Quy trình cô lập điểm mất log dọc pipeline: (1) kiểm tra trực tiếp `kubectl logs` hoặc file log thô trên node xem container có thực sự sinh log không; (2) kiểm tra log nội bộ và metric của log agent (như dropped records, buffer full, parse errors, backpressure); (3) kiểm tra bộ lọc/drop rule ở tầng Collector trung gian và trạng thái ingestion/rejected writes tại kho lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá tác động của buffering, batching và backpressure lên độ trễ xuất hiện log khi hệ thống quá tải ra sao?"
+        knowledge: "Ảnh hưởng của nghẽn pipeline log khi xảy ra sự cố lớn (log spike): khi ứng dụng sinh log gấp nhiều lần bình thường, kho lưu trữ có thể từ chối/chậm gây backpressure ngược về buffer của agent; điều này làm tăng độ trễ xuất hiện log mới trên UI điều tra (từ vài giây lên nhiều phút) và có thể dẫn đến mất log mới nhất nếu buffer đầy hoặc ứng dụng bị chặn I/O nếu ghi đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn bảo vệ thông tin xác thực, dữ liệu cá nhân và payload nhạy cảm trước khi log được lưu trữ như thế nào?"
+        knowledge: "Chiến lược làm sạch log đa lớp (Sanitization): tại nguồn ứng dụng không log thô các trường bí mật (password, JWT, API key, số thẻ, PII) và cấu hình serializer che trường nhạy cảm; tại tầng Collector/agent bổ sung processor regex/redact quét và xóa mẫu dữ liệu nhạy cảm còn sót trước khi truyền và lưu vào kho log trung tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định chính sách che giấu hoặc băm dữ liệu nào vẫn giữ khả năng chẩn đoán nhưng giảm rủi ro lộ thông tin ra sao?"
+        knowledge: "Kỹ thuật bảo toàn khả năng tương quan khi ẩn dữ liệu (Masking vs Hashing): thay vì xóa trắng hoàn toàn làm mất khả năng nhóm các lỗi của cùng một người dùng/phiên, có thể giữ lại một phần không nhạy cảm (ví dụ 4 số cuối hoặc domain email), hoặc băm một chiều có salt (HMAC-SHA256) giá trị định danh để truy vết trùng khớp mà không giải ngược được dữ liệu gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xây dựng câu truy vấn log để phân biệt lỗi lặp lại tại một instance với lỗi xuất hiện trên toàn dịch vụ như thế nào?"
+        knowledge: "Phân tích phân bố lỗi theo chiều hạ tầng bằng truy vấn log: lọc theo mức ERROR hoặc mã lỗi cụ thể trong khung thời gian sự cố, sau đó thực hiện tổng hợp nhóm (`group by` / `count by`) theo `host`/`pod`/`instance` và `availability_zone`; nếu 100% lỗi tập trung ở một Pod duy nhất thì là lỗi cục bộ (host/container hỏng), ngược lại phân bố đều cho thấy lỗi code, cấu hình chung hoặc dependency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đối chiếu log theo mốc triển khai và phiên bản ứng dụng để phát hiện hồi quy sau phát hành ra sao?"
+        knowledge: "Đối chiếu lỗi theo phiên bản phát hành: gắn trường `service.version` (hoặc git commit/image tag) vào mọi dòng log, so sánh tốc độ xuất hiện các mẫu lỗi mới và tổng số log ERROR trước và sau mốc thời gian deployment (hoặc so sánh trực tiếp giữa phiên bản mới và phiên bản cũ trong giai đoạn canary) để xác nhận hồi quy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sử dụng log để giải thích một lần request thất bại nhưng không coi mọi dòng ERROR là một sự cố như thế nào?"
+        knowledge: "Phân biệt log ERROR đơn lẻ với sự cố vận hành: một dòng ERROR trong log có thể chỉ phản ánh lỗi tạm thời đã được cơ chế retry tự phục hồi thành công ở lớp trên, hoặc tác động từ một input đặc biệt của một client đơn lẻ; cần đối chiếu ngược qua `trace_id` và kiểm tra tỷ lệ lỗi tổng thể trên SLO/metrics trước khi coi là sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Những tiêu chí nào khiến bạn chuyển một mẫu log lặp lại thành metric hoặc cảnh báo tổng hợp?"
+        knowledge: "Chuyển hóa mẫu log thành Metrics (Logs-to-Metrics): khi cần theo dõi xu hướng dài hạn, tính tỷ lệ theo tổng lưu lượng, vẽ biểu đồ dashboard nhanh hoặc đặt cảnh báo dựa trên ngưỡng/tốc độ lặp lại của một sự kiện lỗi cụ thể mà việc quét trực tiếp kho log liên tục vừa tốn kém vừa chậm và dễ thiếu bối cảnh mẫu số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Distributed Tracing và chiến lược lấy mẫu (Sampling)"
+    questions:
+      - index: 0
+        question: "Bạn so sánh trace phân tán với tập hợp các log riêng lẻ khi điều tra request qua nhiều microservice như thế nào?"
+        knowledge: "Ưu thế cấu trúc của Distributed Trace so với log rời rạc: log đơn lẻ cho cái nhìn phẳng theo thời gian tại từng dịch vụ riêng biệt nên rất khó thấy thứ tự gọi tuần tự vs song song, quan hệ cha-con và độ trễ giữa hai đầu mạng; Trace dựng cây nhân quả (DAG/waterfall) trực quan qua nhiều hop giúp nhìn ngay bước nào đang giữ critical path."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trace, span, parent span và child span bằng cách mô tả một luồng gọi nhiều dịch vụ như thế nào?"
+        knowledge: "Mô hình cây dữ liệu của Distributed Tracing: Trace là toàn bộ hành trình một request xuyên hệ thống định danh bởi một `trace_id` chung; Span là một đơn vị công việc có tên, thời điểm bắt đầu và thời lượng (`span_id`); mỗi thao tác gọi dịch vụ/DB con tạo ra một Child Span tham chiếu ngược tới `parent_span_id` của thao tác gọi nó (bắt đầu từ Root Span ở điểm vào)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định ranh giới span cho HTTP request, database query, message processing và thao tác nội bộ như thế nào?"
+        knowledge: "Quy ước phân chia Span hợp lý: tạo span tại các ranh giới giao tiếp mạng/I/O quan trọng (HTTP server/client, gRPC, truy vấn SQL/Redis, publish/consume queue) và các khối xử lý nội bộ tốn tài nguyên hoặc có logic rẽ nhánh lớn; tránh tạo span cho từng hàm nhỏ vụn trong vòng lặp gây phình kích thước trace và tốn CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn diễn giải span name, timestamp, duration, attributes, events và status để hiểu một thao tác như thế nào?"
+        knowledge: "Giải phẫu các thành phần của một Span (theo chuẩn OpenTelemetry): `name` mô tả khái quát thao tác (cardinality thấp như `GET /orders/{id}`); `start/end timestamp` và `duration` cho biết thời lượng; `attributes` lưu cặp metadata có cấu trúc; `events` ghi dấu mốc thời gian cụ thể bên trong span (như retry, exception); `status` (OK/ERROR/UNSET) đánh dấu kết quả thành bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô tả việc lan truyền trace context qua HTTP hoặc gRPC giữa các service như thế nào?"
+        knowledge: "Cơ chế Context Propagation đồng bộ: bên gọi trích xuất (inject) thông tin ngữ cảnh hiện tại (`trace_id`, `parent_span_id`, `trace_flags` sampling decision) vào metadata/header của giao thức truyền tải—như chuẩn W3C Trace Context (`traceparent`, `tracestate`) trên HTTP headers hoặc gRPC metadata; bên nhận giải mã (extract) để tạo child span nối tiếp đúng nhánh cây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý việc truyền trace context qua queue khi producer và consumer hoạt động không đồng thời ra sao?"
+        knowledge: "Context Propagation qua hàng đợi bất đồng bộ (Kafka/RabbitMQ/SQS): Producer inject `traceparent` vào message headers/attributes trước khi gửi vào broker; Consumer khi đọc message phải chủ động extract context từ message headers để nối tiếp dấu vết thay vì dựa vào HTTP thread context, và cần lưu ý lựa chọn giữa quan hệ parent-child trực tiếp hay span link."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt quan hệ parent-child với span link khi một tác vụ nhận dữ liệu từ nhiều nguồn như thế nào?"
+        knowledge: "Khi nào dùng Parent-Child vs Span Link: quan hệ Parent-Child biểu diễn lời gọi trực tiếp 1-1 mà tiến trình cha thường phụ thuộc hoặc khởi phát trực tiếp con; Span Link dùng cho xử lý theo lô (batch consumer gom 100 message từ 100 trace khác nhau thành 1 tác vụ xử lý) hoặc fan-in/workflow bất đồng bộ dài ngày nơi một span cần tham chiếu chéo tới nhiều trace gốc khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định trường hợp trace bị đứt đoạn do không truyền context, sampling hoặc thư viện không được instrument như thế nào?"
+        knowledge: "Chẩn đoán mảnh ghép bị mất (missing/orphan spans) trong trace: kiểm tra xem có dịch vụ/worker trung gian nào dùng HTTP client hoặc thread pool/async callback tự chế làm mất context propagation không; kiểm tra quyết định sampling không đồng nhất giữa các service (một hop tự drop dù đầu nguồn đã chọn sample); hoặc thành phần proxy/queue chưa bật instrumentation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra nguy cơ tạo trace mới ngoài ý muốn khi request đi qua gateway, worker hoặc callback ra sao?"
+        knowledge: "Nguyên nhân phân mảnh thành nhiều trace độc lập cho một luồng nghiệp vụ: gateway hoặc proxy bên ngoài cấu hình bỏ qua/ghi đè header `traceparent` gửi tới; dịch vụ trung gian khởi tạo root span mới thay vì extract context từ header/message đến; hoặc luồng webhook/callback bất đồng bộ trả về từ đối tác ngoài không mang lại correlation/trace context gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn thông tin span attribute nào để giải thích lỗi mà không đưa dữ liệu nhạy cảm hoặc giá trị có cardinality lớn vào trace?"
+        knowledge: "Nguyên tắc gắn Span Attributes an toàn: ưu tiên thuộc tính giúp khoanh vùng lỗi nhanh (`http.response.status_code`, `db.system`, `db.operation.name`, `rpc.grpc.status_code`, `error.type`, `tenant.tier`, `retry.count`), tránh nhét toàn bộ request/response body, chuỗi SQL chứa dữ liệu khách hàng hay token vào attribute để bảo mật và tránh quá tải băng thông/kho lưu trữ trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân tích critical path của một trace để xác định bước làm tăng thời gian phản hồi tổng thể như thế nào?"
+        knowledge: "Thuật toán đọc Critical Path trên biểu đồ Waterfall: đường găng (critical path) là chuỗi các đoạn thời gian thực thi nối tiếp nhau quyết định trực tiếp tổng độ trễ của root span. Khi tối ưu, phải nhắm vào các span nằm trên critical path (không bị che khuất bởi tác vụ chạy song song dài hơn) và loại bỏ khoảng trống (gap) giữa các span con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt thời gian thực thi tại một service với thời gian chờ mạng hoặc downstream trong waterfall trace như thế nào?"
+        knowledge: "Đọc độ lệch thời gian giữa Client Span và Server Span trên cùng một lời gọi RPC/HTTP: khoảng trễ từ lúc Client Span bắt đầu đến lúc Server Span bắt đầu (và từ lúc Server Span kết thúc đến lúc Client Span kết thúc) phản ánh độ trễ mạng, TLS handshake, xếp hàng proxy hoặc serialization; còn phần thời lượng nằm bên trong Server Span trừ đi các child span của nó là thời gian xử lý thực của service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sử dụng trace để nhận diện N+1 query hoặc quá nhiều lời gọi nhỏ giữa các service như thế nào?"
+        knowledge: "Mẫu hình bất thường (anti-pattern) nhận diện trực quan trên Trace Waterfall: mô hình 'cầu thang' lặp đi lặp lại hàng chục hoặc hàng trăm child span giống hệt nhau (cùng câu truy vấn SQL `SELECT ... WHERE id=?` hoặc cùng HTTP/gRPC call) chạy tuần tự trong một request cha cho thấy lỗi N+1 query hoặc thiếu cơ chế batching/caching."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn giải thích vì sao một span chậm chưa chắc là nguyên nhân gốc khiến toàn bộ request chậm như thế nào?"
+        knowledge: "Hai tình huống span chậm nhưng không phải nguyên nhân gốc: (1) span đó chạy bất đồng bộ/song song ngoài critical path nên dù chậm cũng không làm tăng tổng thời gian phản hồi của root span; hoặc (2) bản thân span đó chỉ là nạn nhân bị chậm dây chuyền do đang chờ một dịch vụ/DB downstream sâu hơn hoặc bị nghẽn tài nguyên từ tác vụ khác trên cùng host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn chọn head-based sampling hay tail-based sampling dựa trên nhu cầu giữ lại trace lỗi hoặc trace hiếm như thế nào?"
+        knowledge: "So sánh Head-based và Tail-based Sampling: Head-based quyết định lấy mẫu ngay tại điểm vào (root span) dựa trên xác suất ngẫu nhiên—chi phí rất thấp và đơn giản nhưng dễ bỏ sót các lỗi hiếm gặp; Tail-based (thường chạy ở OpenTelemetry Collector) đợi toàn bộ span của một trace tập hợp đủ rồi mới quyết định giữ lại 100% trace lỗi/trace chậm (p99), đánh đổi bằng chi phí RAM/định tuyến theo `trace_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá đánh đổi giữa tỷ lệ sampling, tính đại diện dữ liệu và chi phí thu thập trace ra sao?"
+        knowledge: "Cân chỉnh chiến lược Sampling theo lưu lượng và mục đích: tỷ lệ sampling quá cao (100% ở hệ thống RPS lớn) gây tốn băng thông, CPU collector và chi phí lưu trữ khổng lồ; quá thấp làm mất dấu vết sự cố hiếm hoặc làm lệch mẫu thống kê theo endpoint ít traffic. Giải pháp thực tế thường kết hợp tỷ lệ nền thấp cho traffic thành công (rate-limiting/probabilistic) với giữ 100% lỗi và độ trễ cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xử lý tình huống số liệu latency trong trace sample khác metric tổng hợp do cách lấy mẫu như thế nào?"
+        knowledge: "Thiên lệch thống kê (Sampling Bias) khi đọc số liệu từ Trace: không được dùng số lượng hoặc latency trung bình từ một tập trace đã qua sampling (đặc biệt khi dùng tail-based sampling ưu tiên giữ lỗi và trace chậm) để suy ra tỷ lệ lỗi hay p95/p99 toàn hệ thống; luôn dùng Metrics (không bị sample) để đo lường chính xác định lượng và chỉ dùng Traces để chẩn đoán cấu trúc nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn thiết kế cách điều tra trace có lỗi nhưng log cùng trace không xuất hiện hoặc không đủ ngữ cảnh như thế nào?"
+        knowledge: "Xử lý khoảng trống đối chiếu khi Trace có lỗi nhưng thiếu Log tương ứng: kiểm tra mức log hiện tại có bị lọc hoặc bị drop do quá tải pipeline không; kiểm tra ứng dụng có gắn đúng `trace_id` vào ngữ cảnh luồng bất đồng bộ/thread pool không; đồng thời tận dụng span events (exception stacktrace), span attributes và metrics tài nguyên tại đúng thời điểm xảy ra span để khoanh vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Profiling và phân tích hiệu năng mã nguồn"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt CPU profiling, wall-time profiling, heap profiling và allocation profiling theo loại bottleneck có thể phát hiện như thế nào?"
+        knowledge: "Phạm vi phát hiện của 4 loại Profiler: CPU profiling chỉ lấy mẫu các thread đang thực sự chạy trên CPU (tìm vòng lặp nặng, mã hóa, parse JSON); Wall-time profiling tính cả thời gian thread ngủ/chờ (tìm I/O block, lock contention, sleep); Heap profiling chụp ảnh bộ nhớ đang được giữ sống (tìm memory leak); Allocation profiling đo tốc độ cấp phát đối tượng ngắn hạn gây áp lực Garbage Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi metric cho thấy CPU cao nhưng trace chưa giải thích được nguyên nhân, bạn quyết định profiling ở đâu và theo cách nào?"
+        knowledge: "Chiến lược kích hoạt Profiling có mục tiêu: dùng metric hạ tầng/runtime để khoanh đúng service/Pod có mức CPU cao bất thường, kiểm tra trạng thái đa luồng/GC trước, sau đó thu thập CPU profile (hoặc continuous profiling eBPF/runtime profiler) trên chính instance đang chịu tải cao trong một cửa sổ thời gian đủ dài (30s-60s) để tránh ảnh hưởng hiệu năng diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích flame graph để nhận diện hàm tiêu tốn thời gian CPU hoặc thời gian chờ theo luồng gọi như thế nào?"
+        knowledge: "Cách đọc biểu đồ Flame Graph: trục tung (Y) thể hiện độ sâu của call stack (hàm gọi ở dưới, hàm được gọi ở trên); trục hoành (X) thể hiện tỷ lệ phần trăm số mẫu xuất hiện (bề rộng càng lớn càng tốn thời gian, không phải thứ tự thời gian); tìm các 'đỉnh bằng' (plateaus) rộng ở trên cùng để nhận diện điểm nóng thực thi trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt inclusive time và self time trong kết quả profiling để tránh tối ưu sai vị trí ra sao?"
+        knowledge: "Ý nghĩa Total/Inclusive time vs Self/Flat time: Inclusive time là tổng thời gian hàm đó và toàn bộ các hàm con nó gọi tới tiêu tốn; Self time chỉ là thời gian chạy trực tiếp bên trong thân hàm đó (không tính hàm con). Nếu một hàm điều phối có inclusive time cao nhưng self time gần 0, tối ưu chính hàm đó ít hiệu quả mà phải đi sâu vào hàm con có self time lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra memory allocation rate và heap retention để phân biệt cấp phát nhiều với rò rỉ bộ nhớ như thế nào?"
+        knowledge: "Phân biệt High Allocation Churn và Memory Leak: High Allocation Rate biểu hiện qua allocation profile rất cao và áp lực GC tăng mạnh (CPU GC cao, STW pause) nhưng dung lượng live heap sau mỗi chu kỳ Full GC vẫn trở về mức ổn định; ngược lại Memory Leak thể hiện qua đồ thị heap retention tăng tịnh tiến không giảm sau GC và heap profile chỉ ra chuỗi tham chiếu giữ đối tượng không được giải phóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng profiling để xác định hoạt động serialization, compression hoặc garbage collection làm chậm dịch vụ ra sao?"
+        knowledge: "Dấu hiệu nhận biết chi phí nền ẩn qua Flame Graph và Allocation Profile: các nhánh call stack rộng liên quan tới phản chiếu/JSON/Protobuf marshal-unmarshal (serialization), thuật toán gzip/zstd (compression) hoặc các thread GC runtime chiếm tỷ lệ lớn CPU profile cùng tỷ lệ cấp phát byte/giây cao ở những hàm xử lý payload lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá độ nhiễu và overhead của sampling profiler so với instrumentation profiler như thế nào?"
+        knowledge: "So sánh cơ chế và chi phí hai loại Profiler: Sampling profiler (lấy mẫu stack định kỳ theo tần số thấp, ví dụ 100Hz hoặc dựa trên eBPF/perf) có overhead rất nhỏ (thường <1-2% CPU) phù hợp chạy liên tục trên production nhưng có thể bỏ sót hàm chạy cực ngắn; Instrumentation profiler chèn hook vào mọi lệnh gọi hàm nên cho số đếm chính xác tuyệt đối nhưng gây chậm hệ thống nghiêm trọng và sai lệch timing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế thử nghiệm profiling trên môi trường gần production mà vẫn bảo vệ dữ liệu và giới hạn tác động như thế nào?"
+        knowledge: "Quy chuẩn an toàn khi chạy Profiling: ưu tiên continuous sampling profiler nhẹ trên một tập con instance hoặc môi trường canary/load-test phản ánh dữ liệu thực; giới hạn thời lượng và tần suất lấy mẫu, khóa quyền truy cập endpoint profiling (như `pprof` tuyệt đối không mở ra mạng công cộng) và kiểm tra profile không thu thập giá trị biến cục bộ nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn liên hệ thời điểm CPU spike trong metric với một flame graph hoặc profile tại cùng giai đoạn như thế nào?"
+        knowledge: "Kỹ thuật đối chiếu tương quan thời gian giữa Metrics và Continuous Profiling: lưu trữ profile gắn nhãn thời gian và instance giống metrics, chọn chính xác khung cửa sổ xảy ra CPU spike (so sánh diff flame graph giữa lúc bình thường và lúc spike) hoặc dùng profile gắn span/endpoint (profile-guided span correlation) để thấy hàm nào bùng nổ đúng thời điểm nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích vì sao tối ưu một hàm chiếm nhiều CPU không luôn cải thiện p99 latency của người dùng ra sao?"
+        knowledge: "Lý do tối ưu CPU hotspot không cải thiện tail latency: hàm tốn nhiều CPU trung bình có thể nằm trên luồng chạy nền/batch hoặc không phải yếu tố chi phối các yêu cầu p99; nếu p99 latency bị chi phối bởi I/O wait (DB lock, timeout mạng), hàng đợi thread pool hay pause của Garbage Collector, việc rút ngắn vài mili-giây tính toán CPU sẽ không làm giảm rõ rệt p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Liên kết ngữ cảnh, OpenTelemetry và Collector pipeline"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng cơ chế truyền correlation ID hoặc trace ID giữa log, metric exemplar và trace qua các tầng ứng dụng như thế nào?"
+        knowledge: "Thiết kế trục liên kết xuyên suốt 3 tín hiệu: sử dụng `trace_id` làm mã tương quan thống nhất (tạo tại gateway/root span và lan truyền qua HTTP/gRPC/queue), cấu hình logger tự động trích xuất `trace_id`/`span_id` từ context hiện hành vào mọi bản ghi log, và kích hoạt Exemplars trên thư viện metrics để đính kèm `trace_id` vào các điểm histogram."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng resource attributes để phân biệt môi trường, phiên bản, node và instance khi ghép các nguồn telemetry như thế nào?"
+        knowledge: "Chuẩn hóa danh tính nguồn phát bằng Resource Attributes: định nghĩa tập thuộc tính bất biến cho mỗi tiến trình (`service.name`, `service.instance.id`, `service.version`, `deployment.environment`, `k8s.node.name`, `k8s.pod.name`) dùng chung trên cả logs, metrics và traces (qua OTel SDK/Collector `resourcedetection` và `k8sattributes` processor) để truy vấn chéo không bị lệch khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn OpenTelemetry hoặc chuẩn instrumentation chung để giảm khác biệt giữa các ngôn ngữ và dịch vụ như thế nào?"
+        knowledge: "Giá trị chuẩn hóa của OpenTelemetry (OTel): cung cấp đặc tả API/SDK thống nhất cho nhiều ngôn ngữ, giao thức truyền tải chuẩn OTLP, chuẩn lan truyền ngữ cảnh W3C Trace Context và bộ Semantic Conventions chung; nhờ đó tránh tình trạng khóa chặt vào nhà cung cấp (vendor lock-in) và bảo đảm các microservice đa ngôn ngữ nối liền trace/log với nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả vai trò của Collector trong nhận, xử lý, lọc, batch và xuất telemetry tới backend như thế nào?"
+        knowledge: "Kiến trúc pipeline dạng module của OpenTelemetry Collector: gồm Receivers (nhận dữ liệu OTLP, Prometheus, Fluentd...), Processors (làm giàu metadata, lọc nhiễu, che PII, tail-sampling, `memory_limiter`, `batch`) và Exporters (đẩy song song tới nhiều backend đích), giúp tách logic vận chuyển/xử lý telemetry ra khỏi mã nguồn ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế pipeline telemetry chịu lỗi khi backend nhận chậm hoặc một exporter không khả dụng ra sao?"
+        knowledge: "Cơ chế chống mất dữ liệu và chống OOM trong Collector pipeline: cấu hình processor `memory_limiter` đứng đầu pipeline để kích hoạt từ chối sớm (backpressure) trước khi tràn RAM; bật `sending_queue` (có thể kết hợp persistent storage trên đĩa) và `retry_on_failure` trên từng exporter độc lập để một backend lỗi không làm nghẽn hoặc sập các exporter khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định những trường nào cần chuẩn hóa giữa log, metric và trace để việc chuyển ngữ cảnh trên dashboard nhất quán?"
+        knowledge: "Bộ khóa tương quan chuẩn hóa giữa các bảng điều khiển: thống nhất chính xác tên trường và định dạng giá trị cho `service.name` (không để chỗ viết `order-svc`, chỗ viết `orders`), `environment`, `cluster`/`region`, `version`, `http.route` (đã tham số hóa) và `trace_id`, cho phép công cụ UI (như Grafana Data Links) chuyển mượt từ panel metric sang truy vấn log/trace cùng ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra ảnh hưởng của timestamp, timezone và lệch đồng hồ trước khi kết luận hai sự kiện có quan hệ nhân quả như thế nào?"
+        knowledge: "Kiểm chứng tính toàn vẹn thời gian trước khi suy luận nhân quả: bảo đảm mọi hệ thống chuẩn hóa timestamp theo UTC (chỉ chuyển timezone ở lớp hiển thị UI), kiểm tra độ lệch đồng hồ (NTP/chrony drift) giữa các host, phân biệt thời điểm phát sinh sự kiện (`event timestamp`) với thời điểm lưu trữ (`ingestion timestamp`) để không đảo ngược thứ tự nguyên nhân-hệ quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt correlation và causation khi hai metric cùng tăng trong thời gian xảy ra sự cố như thế nào?"
+        knowledge: "Tránh ngụy biện tương quan là nhân quả (correlation vs causation): hai tín hiệu cùng tăng có thể cùng là hệ quả của một biến thứ ba (confounding factor, như traffic tăng đột biến) hoặc trùng hợp theo chu kỳ giờ cao điểm; để chứng minh nhân quả cần đối chiếu thứ tự thời gian chính xác, cơ chế phụ thuộc kỹ thuật (call graph/trace) và kiểm chứng bằng thử nghiệm/rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý trường hợp một nguồn telemetry cho thấy thành công trong khi nguồn khác ghi nhận thất bại bằng quy trình đối chiếu nào?"
+        knowledge: "Xử lý mâu thuẫn giữa các tín hiệu (ví dụ Proxy log 200 OK nhưng Backend báo lỗi, hoặc Metric 5xx nhưng Trace mất): kiểm tra điểm đặt instrumentation và định nghĩa thành công (ví dụ ứng dụng trả HTTP 200 kèm mã lỗi trong JSON body, hoặc timeout client hủy kết nối sau khi server trả xong, hay sampling/drop làm thiếu dữ liệu) rồi dùng một request mẫu có `trace_id` đối chiếu từng hop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tìm cách liên kết một trace chậm với metric kết nối database và log timeout ở cùng thời điểm như thế nào?"
+        knowledge: "Kỹ thuật điều tra đa tín hiệu (Signal Pivoting): xuất phát từ Trace thấy span DB query chậm -> lấy `trace_id`, `db.instance` và khung thời gian chính xác -> lọc Logs theo `trace_id` và host DB tìm thông báo timeout/deadlock -> đối chiếu Metrics kết nối DB (active connections, wait queue, lock wait, IOPS) tại đúng khoảng thời gian đó để xác định nghẽn dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định khi nào cần tăng tạm thời mức log hoặc tỷ lệ sampling để thu thập đủ bằng chứng điều tra ra sao?"
+        knowledge: "Điều chỉnh động độ chi tiết quan sát (Dynamic Observability): khi gặp lỗi khó tái hiện hoặc sự cố phức tạp mà telemetry nền không đủ chi tiết, tăng tạm thời log level (DEBUG cho đúng module/service đích hoặc theo header request cụ thể) hay nâng tỷ lệ trace sampling/tail-sampling rule trong thời gian giới hạn (time-boxed), có cơ chế tự động hoàn nguyên để tránh tràn chi phí và hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Thiết kế Dashboard và Cảnh báo hướng người dùng"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng dashboard tổng quan dịch vụ từ traffic, errors, latency và saturation với cấu trúc nào để dễ phát hiện bất thường?"
+        knowledge: "Bố cục chuẩn cho Service Overview Dashboard (từ trên xuống dưới theo USE/Golden Signals): hàng trên cùng đặt chỉ số trạng thái SLO/Error Budget và 4 tín hiệu chính (Traffic, Error Rate, p50/p95/p99 Latency, Saturation); các hàng dưới tách theo endpoint/route trọng yếu và tình trạng các dependency bên ngoài để mắt người quét thấy ngay điểm gãy bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế dashboard chi tiết cho một API để truy từ mức service xuống route, instance và dependency như thế nào?"
+        knowledge: "Kiến trúc Drill-down Dashboard phân cấp: sử dụng biến lọc động (template variables cho environment, service, route, pod/instance) đi từ tổng quan toàn service -> phân rã theo từng route/method -> chi tiết từng Pod/instance (phát hiện bad node) -> chi tiết outbound calls tới DB/cache/downstream API để cô lập phạm vi ảnh hưởng chỉ bằng vài thao tác lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn khoảng thời gian, độ phân giải và đơn vị trên biểu đồ để tránh hiểu nhầm xu hướng như thế nào?"
+        knowledge: "Quy chuẩn trình bày đồ thị tránh bóp méo trực quan: chọn khung thời gian đủ rộng để thấy baseline chu kỳ (ngày/tuần) nhưng giữ độ phân giải đủ mịn lúc soi sự cố; giữ nhất quán trục Y (bắt đầu từ 0 cho thanh/diện tích, tách đơn vị rõ ràng ms vs s, req/s vs req/m) và chú thích phép toán tổng hợp (`p99` vs `avg`) ngay trên tiêu đề panel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thể hiện baseline, SLO và thời điểm deployment trên dashboard để phân biệt biến động bình thường với hồi quy ra sao?"
+        knowledge: "Kỹ thuật bổ sung ngữ cảnh so sánh trên đồ thị: vẽ đường ngưỡng SLO mục tiêu và đường baseline tuần trước/ngày hôm trước (time-shift comparison) cùng các đường đánh dấu sự kiện (annotations cho thời điểm deploy, thay đổi config/feature flag, scale) giúp nhận diện ngay sự thay đổi đột ngột có trùng khớp với phát hành mới hay chỉ là chu kỳ tải tự nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tránh dashboard có quá nhiều biểu đồ nhưng thiếu ngữ cảnh hành động bằng cách ưu tiên thông tin nào?"
+        knowledge: "Nguyên tắc thiết kế dashboard tối giản định hướng hành động: mỗi panel trên dashboard vận hành phải trả lời một câu hỏi cụ thể hoặc phục vụ một bước trong quy trình khoanh vùng sự cố; gom các chỉ số ít dùng vào dashboard chẩn đoán sâu riêng, ưu tiên các chỉ số tác động người dùng và đính kèm chú thích ngưỡng bình thường cùng liên kết runbook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng liên kết từ một panel metric đến log query hoặc trace liên quan như thế nào?"
+        knowledge: "Tích hợp chuyển ngữ cảnh liền mạch (Cross-signal Navigation): cấu hình Data Links trên panel metric truyền tự động biến môi trường, service, route và khung thời gian hiện tại (`$__from`, `$__to`) sang URL truy vấn Logs, hoặc liên kết trực tiếp từ điểm Exemplar của histogram sang màn hình chi tiết Trace để rút ngắn thời gian điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn tiêu chí cảnh báo dựa trên tác động người dùng thay vì chỉ dựa vào vượt một ngưỡng CPU như thế nào?"
+        knowledge: "Chuyển đổi từ Cause-based sang Symptom-based Alerting: CPU đạt 90% khi hệ thống vẫn xử lý nhanh và không lỗi chưa phải là sự cố cần đánh thức con người; ưu tiên cảnh báo trực tiếp vào SLI vi phạm trải nghiệm người dùng (tốc độ đốt error budget, tỷ lệ 5xx, p99 latency vượt SLA, hàng đợi tắc nghẽn) để đảm bảo mọi cảnh báo đều gắn với rủi ro thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt alert cần đánh thức on-call với alert dùng để theo dõi xu hướng hoặc tạo ticket như thế nào?"
+        knowledge: "Phân loại mức độ khẩn cấp của cảnh báo (Paging vs Ticketing): chỉ gửi page đánh thức on-call ngay lập tức cho các sự cố đang hoặc sắp gây tác động nghiêm trọng tới người dùng/SLO đòi hỏi can thiệp con người tức thời; các dấu hiệu suy giảm chậm (dung lượng đĩa tăng dần, error budget tiêu hao chậm, cảnh báo bảo trì) chuyển sang tạo ticket hoặc gửi kênh thông báo trong giờ làm việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng thời gian duy trì điều kiện và ngưỡng phù hợp để hạn chế alert flapping ra sao?"
+        knowledge: "Các kỹ thuật chống nhiễu dao động (anti-flapping) trong biểu thức cảnh báo: dùng cửa sổ trượt đủ dài (`rate`/`avg_over_time`) thay vì mẫu đơn lẻ, thiết lập khoảng thời gian duy trì `for` trước khi kích hoạt firing, áp dụng đa cửa sổ tốc độ đốt error budget (multi-window burn rate) hoặc ngưỡng hysteresis (ngưỡng tắt thấp hơn ngưỡng bật) để tránh bật-tắt liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt triệu chứng gốc và các cảnh báo thứ cấp để giảm alert storm trong sự cố dây chuyền như thế nào?"
+        knowledge: "Kiểm soát hiệu ứng domino khi một thành phần lõi (DB, network, cluster) gặp sự cố: phân cấp kiến trúc cảnh báo để nhận diện lỗi ở tầng phụ thuộc gốc, áp dụng quy tắc ức chế (inhibition) ẩn các cảnh báo hệ quả từ dịch vụ gọi lên, và gom nhóm (grouping) theo cụm/dịch vụ đích để on-call tập trung vào đúng một luồng thông báo gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đưa những ngữ cảnh nào vào thông báo cảnh báo để người xử lý nhanh chóng truy cập dashboard và runbook?"
+        knowledge: "Thành phần bắt buộc của một Alert Payload hữu ích: tóm tắt rõ dịch vụ/môi trường/mức độ và tác động dự kiến, giá trị hiện tại so với ngưỡng, nhãn khoanh vùng nhanh (cluster/route/version), liên kết sâu tới đúng dashboard sự cố (kèm khung thời gian) và liên kết runbook hướng dẫn các bước kiểm tra/khắc phục đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá chất lượng cảnh báo qua độ chính xác, thời gian phát hiện, tỷ lệ nhiễu và khả năng hành động như thế nào?"
+        knowledge: "Đo lường hiệu quả hệ thống cảnh báo (Alert Quality Metrics): theo dõi tỷ lệ cảnh báo đúng (precision—tỷ lệ alert dẫn đến hành động thật sự vs false positive), tỷ lệ bỏ sót sự cố (recall), thời gian phát hiện (MTTD), tần suất cảnh báo ngoài giờ trên mỗi kỹ sư và rà soát định kỳ các alert không có hành động khắc phục để tinh chỉnh hoặc loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Điều tra sự cố, Postmortem, tối ưu chi phí và nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng quy trình phát hiện, khoanh vùng, đặt giả thuyết và kiểm chứng nguyên nhân sự cố từ telemetry như thế nào?"
+        knowledge: "Phương pháp điều tra sự cố dựa trên bằng chứng khoa học: (1) Phát hiện và định lượng tác động ở biên (SLI/Golden Signals); (2) Khoanh vùng không gian lỗi (toàn hệ thống vs một region/tenant/endpoint/version); (3) Đối chiếu các thay đổi gần nhất và dựng giả thuyết nhân quả; (4) Kiểm chứng hoặc bác bỏ từng giả thuyết bằng trace, log, profiling trước khi can thiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ưu tiên bằng chứng nào khi người dùng báo chậm nhưng dashboard tổng quan không có cảnh báo nào?"
+        knowledge: "Xử lý hiện tượng 'xanh bên ngoài nhưng người dùng kêu chậm': kiểm tra tính đại diện của dashboard tổng quan (có bị dùng `avg` che mất `p99`, bị gộp chung nhiều route/tenant hay thiếu đo lường từ phía client/RUM không); lọc riêng theo tenant/endpoint/khu vực địa lý của người dùng phản ánh, truy vết trace các request chậm thực tế và kiểm tra độ trễ mạng/CDN/trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt hệ thống bị lỗi diện rộng với chỉ một tenant hoặc một phiên bản bị ảnh hưởng bằng cách phân tách telemetry ra sao?"
+        knowledge: "Kỹ thuật cắt lát (slicing & dicing) telemetry để cô lập phạm vi ảnh hưởng: nhóm lỗi và độ trễ theo `service.version` (kiểm tra hồi quy phát hành mới), theo `pod`/`node`/`zone` (kiểm tra lỗi hạ tầng cục bộ), theo `route` và theo `tenant`/`customer_tier` (trên logs và trace attributes) để xác định lỗi mang tính toàn cục hay tập trung cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn điều tra một lần tăng lỗi 5xx ngay sau deployment bằng log, trace và metric theo thứ tự nào?"
+        knowledge: "Luồng điều tra nhanh sự cố hậu phát hành: (1) dùng Metrics đối chiếu tỷ lệ 5xx theo `service.version` và `route` để xác nhận hồi quy thuộc phiên bản mới và đánh giá mức độ khẩn cấp (cân nhắc rollback giảm tác động trước); (2) lọc Logs theo `version` mới và `level=ERROR` để lấy thông điệp exception đầu tiên; (3) mở Trace mẫu bị lỗi để xác định bước/dependency thất bại cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra giả thuyết database là bottleneck khi trace cho thấy nhiều service cùng chờ downstream như thế nào?"
+        knowledge: "Kiểm chứng giả thuyết DB bottleneck bằng bằng chứng đa nguồn: trên Trace kiểm tra các span DB query có độ trễ tăng đồng loạt hay có hiện tượng chờ lấy kết nối trước khi gửi query không; kiểm tra Metrics connection pool của ứng dụng (active/idle/wait time); đối chiếu với Metrics nội tại của DB (CPU, disk I/O wait, lock/deadlock, slow query log) để phân biệt DB quá tải thật hay ứng dụng giữ transaction quá lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kết hợp metric saturation, log retry và trace call graph để phát hiện retry storm như thế nào?"
+        knowledge: "Nhận diện chuỗi khuếch đại tải Retry Storm: trên Trace call graph quan sát thấy một request gốc sinh ra nhiều lần gọi lặp liên tiếp xuống cùng downstream với khoảng nghỉ ngắn; trên Logs thấy mật độ thông báo retry/timeout tăng vọt; trên Metrics thấy RPS ở dịch vụ sâu tăng gấp nhiều lần lưu lượng biên kèm độ bão hòa thread/connection pool tăng dựng đứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định dấu hiệu telemetry thiếu, không tin cậy hoặc bị sampling khiến một giả thuyết không đủ bằng chứng ra sao?"
+        knowledge: "Nhận diện điểm mù bằng chứng (Evidence Gaps) trong điều tra: kiểm tra xem có khoảng trống dữ liệu (`up == 0`, collector dropped spans/logs), tỷ lệ sampling quá thấp khiến không có mẫu lỗi, clock skew làm sai thứ tự sự kiện, hoặc thiếu `trace_id`/trường ngữ cảnh khiến không thể kết nối các tầng—từ đó tránh kết luận vội vàng khi thiếu căn cứ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lưu lại timeline, tác động, bằng chứng và nguyên nhân xác nhận sau sự cố để phục vụ postmortem như thế nào?"
+        knowledge: "Chuẩn bị dữ liệu bằng chứng cho Blameless Postmortem: xuất hoặc chụp ảnh tĩnh các biểu đồ metric (kèm mốc thời gian UTC phát hiện, can thiệp và phục hồi), lưu permalink tới các trace/log điển hình (trước khi hết hạn retention), định lượng tác động người dùng/SLO đã tiêu hao và tách rõ những gì đã được chứng minh bằng dữ liệu khỏi các giả thuyết chưa xác nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đo lường hiệu quả thay đổi sau khắc phục bằng so sánh trước và sau trên cùng bộ metric và workload như thế nào?"
+        knowledge: "Kiểm chứng định lượng hậu khắc phục: chọn cùng tập chỉ số SLI/RED/USE (đặc biệt p95/p99 latency, error rate và saturation), đối chiếu trong điều kiện tải tương đương (cùng khung giờ hoặc qua kiểm thử tải lặp lại) giữa giai đoạn trước sự cố, trong sự cố và sau khi vá lỗi để xác nhận nguyên nhân gốc đã được triệt tiêu mà không tạo tác dụng phụ mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá chi phí observability theo mức thu thập, retention, cardinality và tần suất truy vấn để điều chỉnh mà không mất khả năng điều tra ra sao?"
+        knowledge: "Tối ưu chi phí Observability (FinOps cho Telemetry): kiểm toán các metric có cardinality cao nhất và các log khối lượng lớn ít giá trị (như healthcheck/DEBUG); sử dụng recording rules cho các truy vấn dashboard/cảnh báo nặng lặp lại; áp dụng tail-sampling giữ 100% lỗi nhưng giảm tải traffic bình thường; và phân tầng lưu trữ retention theo nhu cầu tuân thủ và debug."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xây dựng tiêu chí nghiệm thu hệ thống observability để chứng minh đội vận hành có thể phát hiện, giải thích và phục hồi sau một sự cố mô phỏng như thế nào?"
+        knowledge: "Nghiệm thu năng lực Observability bằng diễn tập GameDay/Chaos Engineering: tiêm các lỗi thực tế có kiểm soát (tăng trễ DB, drop gói mạng, đẩy bản lỗi giả) và đo thời gian đội vận hành phát hiện qua cảnh báo SLO (MTTD), khả năng truy vết chính xác tới đúng dịch vụ/dòng lỗi bằng dashboard + trace + log + profile mà không phải đoán mò, và kiểm chứng tác dụng sau phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,88 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng DevSecOps, Yêu cầu & Threat Modeling"
+    questions:
+      - index: 0
+        question: "Bạn giải thích DevSecOps thay đổi cách phân chia trách nhiệm bảo mật giữa nhóm phát triển, bảo mật và vận hành như thế nào, và sẽ thiết lập phản hồi liên tục giữa các nhóm ra sao?"
+        knowledge: "Triết lý Shift-Left/Shift-Everywhere và mô hình trách nhiệm chung (Shared Responsibility) trong DevSecOps: chuyển dịch đội bảo mật từ vai trò cổng chặn cuối (gatekeeper) sang xây dựng rào chắn tự động (paved roads/guardrails) và Security Champions hỗ trợ Dev và Ops tự chủ; cùng cơ chế phản hồi liên tục hai chiều từ IDE/PR, pipeline tới telemetry sự cố trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi bắt đầu xây dựng tính năng xử lý dữ liệu nhạy cảm, bạn sẽ chuyển yêu cầu bảo mật thành tiêu chí chấp nhận và các kịch bản kiểm thử cụ thể như thế nào?"
+        knowledge: "Kỹ thuật chuyển hóa yêu cầu bảo mật (Security Requirements Engineering) dựa trên khung chuẩn như OWASP ASVS và phân loại dữ liệu (data classification): biến mục tiêu bảo mật (mã hóa, phân quyền, ẩn dữ liệu nhạy cảm trong log, giới hạn truy cập) thành Security Acceptance Criteria và Abuse Cases/Evil User Stories có thể kiểm chứng bằng unit/integration security tests tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thực hiện threat modeling cho một dịch vụ web có API, cơ sở dữ liệu và tích hợp bên thứ ba ra sao để xác định tài sản, ranh giới tin cậy và các mối đe dọa đáng ưu tiên?"
+        knowledge: "Quy trình Threat Modeling bốn bước (vẽ Data Flow Diagram xác định tài sản và trust boundary, nhận diện mối đe dọa theo STRIDE, đề xuất biện pháp kiểm soát, kiểm chứng lại): tập trung phân tích bề mặt tấn công tại API, kết nối CSDL và webhook/SDK bên thứ ba, đồng thời ưu tiên mối đe dọa theo khả năng khai thác và tác động nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm thử bảo mật SAST, DAST & SCA"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt mục tiêu, khả năng phát hiện và hạn chế của SAST, DAST và SCA như thế nào, và sẽ bố trí từng loại kiểm tra ở đâu trong vòng đời phát triển?"
+        knowledge: "Phân biệt ba trụ cột kiểm thử bảo mật ứng dụng: SAST (phân tích tĩnh mã nguồn tìm lỗi logic/injection từ sớm, dễ có false positive và không thấy cấu hình runtime), DAST (kiểm thử hộp đen từ ngoài vào ứng dụng đang chạy, phát hiện lỗi triển khai/xác thực thực tế nhưng chạy chậm), và SCA (quét thư viện mã nguồn mở/lockfile đối chiếu CVE và giấy phép); cùng cách bố trí vào IDE/PR, CI build và staging theo tốc độ phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi công cụ SAST báo một lỗ hổng nghiêm trọng nhưng lập trình viên cho rằng đó là cảnh báo sai, bạn sẽ xác minh, phân công xử lý và ghi nhận quyết định dựa trên bằng chứng nào?"
+        knowledge: "Quy trình Vulnerability Triage cho kết quả SAST: truy vết luồng dữ liệu từ source tới sink (data-flow/taint analysis) và kiểm tra cơ chế làm sạch đầu vào/kiểm soát ngữ cảnh (sanitization, framework protection); yêu cầu bằng chứng tái hiện hoặc chứng minh không thể khai thác trước khi đánh dấu false positive/suppress có thời hạn và chữ ký phê duyệt, kèm tinh chỉnh rule để giảm nhiễu lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu SCA phát hiện lỗ hổng trong thư viện phụ thuộc gián tiếp mà chưa có bản vá tương thích, bạn sẽ xác định mức độ ảnh hưởng và cân nhắc các phương án giảm thiểu rủi ro ra sao?"
+        knowledge: "Phân tích rủi ro phụ thuộc gián tiếp (transitive dependency) trong SCA: kiểm tra khả năng gọi tới hàm có lỗ hổng (reachability analysis) và điều kiện môi trường thực thi; cân nhắc các biện pháp giảm thiểu nhiều tầng khi chưa thể nâng cấp trực tiếp (override phiên bản con an toàn, thay thế thư viện cha, áp dụng WAF/virtual patching, giới hạn đầu vào hoặc cô lập quyền tiến trình) gắn với thời hạn theo dõi bản vá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý Secrets & Cổng bảo mật CI/CD"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cách quản lý secrets từ máy phát triển, kho mã, pipeline CI/CD đến môi trường chạy như thế nào để giới hạn quyền truy cập, tránh rò rỉ và hỗ trợ luân chuyển khóa?"
+        knowledge: "Vòng đời quản lý bí mật (Secrets Management Lifecycle): tách biệt secret dev cục bộ với production (dùng secret giả lập/ngắn hạn ở local); ngăn rò rỉ trong Git bằng pre-commit/CI secret scanning; thay khóa tĩnh dài hạn trong CI/CD bằng liên kết OIDC và lưu tập trung tại Secrets Manager/Vault có mã hóa, cấp quyền least privilege, che giấu log (secret masking), audit truy cập và cơ chế xoay vòng khóa tự động (secret rotation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết lập cổng bảo mật trong pipeline như thế nào để chặn thay đổi vượt ngưỡng rủi ro, cho phép ngoại lệ có kiểm soát và vẫn cung cấp phản hồi đủ nhanh cho người viết mã?"
+        knowledge: "Thiết kế Security Gates phân tầng trong CI/CD: chạy kiểm tra nhanh (secret scan, SAST thay đổi trên PR, SCA nghiêm trọng) đồng bộ để phản hồi tức thì, tách quét nặng (DAST, full image scan) sang bất đồng bộ/nightly hoặc cổng pre-release; đặt ngưỡng chặn theo mức độ rủi ro thực tế thay vì chặn mọi cảnh báo; và thiết lập quy trình ngoại lệ có thời hạn (time-bound waiver) kèm audit trail."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật chuỗi cung ứng & Cấu hình hạ tầng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng SBOM, kiểm chứng nguồn gốc bản build, chữ ký artifact và quản lý dependency như thế nào để giảm nguy cơ đưa thành phần bị can thiệp vào bản phát hành?"
+        knowledge: "Nguyên lý bảo vệ chuỗi cung ứng phần mềm (Software Supply Chain Security theo SLSA): cố định phiên bản phụ thuộc bằng lockfile/hash pinning và kho proxy nội bộ kiểm duyệt; sinh SBOM (SPDX/CycloneDX) gắn với artifact digest; tạo build provenance attestation trong môi trường build cô lập và ký số artifact trước khi admission policy tại môi trường triển khai xác minh trước lúc chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi rà soát cấu hình hạ tầng dưới dạng mã và môi trường triển khai, bạn sẽ phát hiện, đánh giá và ngăn tái diễn các sai cấu hình có thể làm lộ dữ liệu hoặc mở rộng đặc quyền ra sao?"
+        knowledge: "Kiểm soát sai cấu hình hạ tầng (IaC Security & Cloud Security Posture): áp dụng quét tĩnh IaC (checkov/tfsec/Policy-as-Code bằng OPA) ngay tại PR để chặn public storage, thiếu mã hóa, IAM wildcard hoặc security group mở rộng; kết hợp kiểm tra drift và giám sát cấu hình runtime trên cloud để phát hiện thay đổi thủ công ngoài IaC và tự động cảnh báo hoặc khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ưu tiên rủi ro, Ứng phó sự cố & Cải tiến liên tục"
+    questions:
+      - index: 0
+        question: "Giả sử tồn tại hàng trăm phát hiện bảo mật ở nhiều ứng dụng, bạn sẽ ưu tiên khắc phục dựa trên mức độ phơi lộ, khả năng khai thác, tác động kinh doanh và biện pháp bảo vệ hiện có như thế nào?"
+        knowledge: "Mô hình ưu tiên lỗ hổng theo ngữ cảnh rủi ro (Risk-Based Vulnerability Management): vượt ra ngoài điểm CVSS thuần túy để kết hợp thông tin khả năng khai thác thực tế (EPSS, KEV/exploit công khai), mức độ tiếp xúc mạng (Internet-facing vs nội bộ), độ nhạy của tài sản/dữ liệu kinh doanh và các lớp kiểm soát bù trừ (compensating controls) đang bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Sau khi một lỗ hổng đã bị khai thác trên production, bạn sẽ phối hợp ứng phó sự cố và đưa bài học từ log, giám sát, phân tích nguyên nhân vào yêu cầu, kiểm thử và pipeline để phòng ngừa tái diễn ra sao?"
+        knowledge: "Vòng đời ứng phó sự cố bảo mật (Detect – Contain – Eradicate – Recover – Lessons Learned) gắn với cải tiến DevSecOps khép kín: dùng log/telemetry xác định phạm vi xâm nhập để cô lập nhanh và xoay vòng bí mật; thực hiện Blameless Postmortem tìm khoảng trống kiểm soát, rồi chuyển hóa bài học thành regression security test, rule SAST/Policy-as-Code mới và cảnh báo giám sát tự động trong SDLC."
+        answer: ""
+        readmeRelated:
+          anchorList: []

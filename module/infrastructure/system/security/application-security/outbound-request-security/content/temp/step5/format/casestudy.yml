@@ -1,0 +1,410 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểm tra IP, phân giải DNS và chặn mạng nội bộ"
+    cases:
+      - index: 0
+        situation: "Một tính năng nhập ảnh đại diện cho phép người dùng cung cấp URL; backend tải URL đó nhưng chỉ kiểm tra chuỗi bắt đầu bằng https, nên một địa chỉ nội bộ vẫn được chấp nhận sau khi parser chuẩn hóa URL."
+        resolve: "Phân tích URL bằng parser chuẩn của chính HTTP client trước khi kiểm tra, trích xuất scheme và host sau chuẩn hóa rồi đối chiếu IP đã phân giải với danh sách chặn nội bộ. Không kiểm tra bằng tiền tố chuỗi thô vì khoảng trắng, ký tự điều khiển hoặc chữ hoa/thường có thể làm validator và client diễn giải khác nhau; áp dụng cho mọi điểm nhận URL từ người dùng."
+        knowledge: "Kiểm tra dựa trên chuỗi thô dễ bị qua mặt bởi quá trình URL canonicalization khi HTTP client tự động cắt khoảng trắng, chuyển chữ thường hoặc đổi dấu gạch chéo ngược thành dấu gạch chéo xuôi. Nguyên tắc an toàn là chỉ xác thực trên cấu trúc đã chuẩn hóa bởi đúng parser sẽ thực thi kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một webhook tester chặn URL có hostname localhost nhưng bỏ qua các biểu diễn IPv4 rút gọn và địa chỉ IPv6 loopback, khiến request vẫn tới dịch vụ trên chính máy chủ."
+        resolve: "Chuyển đổi chuỗi host thành đối tượng địa chỉ IP nhị phân chuẩn trước khi áp dụng bộ lọc, từ chối toàn bộ dải loopback (127.0.0.0/8 và ::1/128) cùng 0.0.0.0/8 thay vì chỉ so khớp tên localhost. Cách này loại bỏ các biểu diễn thay thế như 127.1, dạng số nguyên, bát phân hoặc thập lục phân; bắt buộc áp dụng tại tầng kiểm tra địa chỉ đích sau phân giải."
+        knowledge: "Nhiều thư viện phân giải địa chỉ cấp hệ điều hành chấp nhận IPv4 rút gọn (127.1), dạng số thập phân (2130706433), bát phân (0177.0.0.1) hoặc thập lục phân (0x7f000001), và 0.0.0.0 thường định tuyến về chính máy chủ trên Linux. Bộ lọc chỉ dựa vào chuỗi hostname không bao phủ được các biến thể cú pháp này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ tạo preview website kiểm tra hostname bằng allowlist trước khi phân giải DNS; sau đó hostname được phân giải thành địa chỉ private do bản ghi DNS thay đổi giữa hai bước."
+        resolve: "Kết hợp kiểm tra allowlist tên miền với bước phân giải DNS và xác thực IP trả về ngay trước khi thiết lập socket, đồng thời ghim IP đã xác minh cho kết nối thực tế. Lý do là allowlist tên miền không ngăn được chủ sở hữu domain công khai trỏ bản ghi A/AAAA về IP nội bộ; áp dụng khi ứng dụng cho phép domain bên ngoài do người dùng hoặc tenant cung cấp."
+        knowledge: "Lỗ hổng Time-of-Check to Time-of-Use (TOCTOU) và DNS Rebinding xảy ra khi bước kiểm tra tên miền tách rời khỏi bước kiểm tra địa chỉ IP tại thời điểm kết nối. Kẻ tấn công có thể cấu hình DNS với TTL rất thấp để trả IP hợp lệ lúc kiểm tra và IP nội bộ ngay khi kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống chống SSRF kiểm tra DNS lần đầu nhưng HTTP client tự phân giải hostname lần nữa khi mở kết nối, cho phép câu trả lời DNS khác đưa request vào mạng nội bộ."
+        resolve: "Tùy biến DNS resolver hoặc socket factory của HTTP client để chỉ phân giải một lần, xác thực toàn bộ IP và truyền trực tiếp IP đã duyệt vào tầng kết nối trong khi giữ nguyên header Host và TLS SNI theo hostname gốc. Cách này ngăn HTTP client truy vấn DNS lần hai; cần áp dụng cho mọi client hỗ trợ custom resolver/socket factory hoặc đi qua egress proxy kiểm soát IP."
+        knowledge: "Khi tầng ứng dụng và HTTP client phân giải DNS độc lập, hai lần truy vấn liên tiếp có thể nhận hai bản ghi khác nhau từ authoritative DNS server (DNS pinning bypass). Khi kết nối trực tiếp bằng IP đã ghim, client vẫn phải gửi đúng Host header và Server Name Indication (SNI) để virtual host và xác thực TLS hoạt động chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ fetch URL chỉ kiểm tra địa chỉ A đầu tiên trong DNS response; hostname có thêm bản ghi AAAA hoặc địa chỉ thứ hai thuộc mạng private nhưng vẫn được HTTP client lựa chọn."
+        resolve: "Duyệt và xác thực toàn bộ danh sách IP (cả bản ghi A và AAAA) trả về từ quá trình phân giải; nếu bất kỳ địa chỉ nào thuộc dải cấm thì từ chối toàn bộ request hoặc lọc bỏ để chỉ dùng IP công khai đã kiểm chứng. Biện pháp này tránh tình huống HTTP client fallback hoặc ưu tiên IPv6/IP thứ hai; áp dụng ở mọi môi trường hỗ trợ dual-stack."
+        knowledge: "Hệ điều hành và HTTP client hiện đại thường áp dụng thuật toán Happy Eyeballs (RFC 8305) hoặc thử lần lượt nhiều địa chỉ từ kết quả phân giải DNS. Nếu một hostname trả về cả IP công khai lẫn IP private hoặc IPv6 nội bộ, client có thể chọn kết nối tới địa chỉ không an toàn dù IP đầu tiên hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng cho phép truy cập hostname công khai có CNAME trỏ qua nhiều lớp; một lớp trung gian bị thay đổi khiến đích cuối cùng phân giải vào dải địa chỉ nội bộ."
+        resolve: "Không chỉ kiểm tra tên miền ban đầu hoặc bản ghi trung gian mà phải đợi quá trình phân giải đệ quy hoàn tất và kiểm tra toàn bộ tập địa chỉ IP đích cuối cùng trước khi kết nối. Nếu áp dụng chính sách tên miền chặt chẽ, có thể từ chối hoặc kiểm tra bổ sung mục tiêu cuối của chuỗi CNAME; phù hợp cho dịch vụ fetch URL công khai có dùng DNS phân giải đệ quy."
+        knowledge: "Bản ghi CNAME tạo bí danh trỏ từ tên miền công khai sang tên miền khác, và kẻ tấn công có thể sửa bản ghi ở tầng trung gian hoặc đích cuối để dẫn về tên miền nội bộ hay dịch vụ metadata. Kiểm soát an toàn cuối cùng phải dựa trên IP thực tế sau khi giải quyết hết chuỗi CNAME."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một bộ lọc SSRF từ chối dải IPv4 private nhưng không xét IPv4-mapped IPv6, địa chỉ link-local và các dải đặc biệt không thể định tuyến công khai."
+        resolve: "Chuẩn hóa IPv4-mapped IPv6 (::ffff:0:0/96) về địa chỉ IPv4 tương ứng trước khi kiểm tra và chặn toàn bộ các dải không định tuyến công khai gồm loopback, RFC 1918, link-local (169.254.0.0/16, fe80::/10), CGNAT (100.64.0.0/10), multicast, 0.0.0.0/8, ::/128 và ULA (fc00::/7). Chỉ cho phép địa chỉ unicast toàn cầu hợp lệ; áp dụng cho mọi bộ lọc IP outbound."
+        knowledge: "Trên hệ thống dual-stack, ::ffff:127.0.0.1 hoặc ::ffff:169.254.169.254 là dạng IPv4-mapped IPv6 có thể qua mặt bộ lọc chỉ kiểm tra CIDR IPv4 nhưng vẫn được kernel định tuyến tới giao diện IPv4 nội bộ. Ngoài RFC 1918, dải link-local chứa cloud metadata service và các dải đặc biệt IANA đều là mục tiêu phổ biến trong SSRF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một API import dữ liệu chặn IP private theo CIDR nhưng nhận địa chỉ IPv6 với dạng rút gọn hoặc zone identifier mà thư viện kiểm tra không chuẩn hóa đúng."
+        resolve: "Dùng thư viện phân tích IP chuẩn RFC để chuyển địa chỉ sang dạng nhị phân 128-bit trước khi so khớp CIDR và từ chối mọi địa chỉ IPv6 chứa zone identifier (%). Điều này loại bỏ sai lệch do viết tắt ::, số 0 dẫn đầu hoặc ký tự phạm vi giao diện; áp dụng ngay khi tiếp nhận IP literal hoặc chuỗi host từ URL."
+        knowledge: "Địa chỉ IPv6 hỗ trợ nhiều dạng biểu diễn tương đương (rút gọn ::, chữ hoa/thường) và zone identifier theo RFC 6874 (ví dụ fe80::1%eth0) để chỉ định interface cục bộ. So sánh chuỗi hoặc dùng parser không xử lý zone ID dễ gây lỗi phân tích, lệch kết quả so khớp CIDR hoặc mở đường truy cập link-local của node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích cú pháp URL, scheme, cổng và allowlist tên miền"
+    cases:
+      - index: 0
+        situation: "Một URL có userinfo và ký tự @ khiến validator tách hostname khác với HTTP client; allowlist xác nhận nhầm phần trước dấu @ là host đích."
+        resolve: "Từ chối mọi URL chứa thành phần userinfo (username:password@) ngay ở bước kiểm tra đầu vào và chỉ dùng duy nhất một parser chuẩn cho cả validator lẫn HTTP client. Việc cấm userinfo loại bỏ hoàn toàn sự mơ hồ quanh dấu @, # hoặc dấu gạch chéo ngược; áp dụng cho mọi URL outbound do người dùng nhập."
+        knowledge: "Sự khác biệt giữa các thư viện parse URL (như RFC 3986 và WHATWG URL) khi gặp https://trusted.com@evil.com hoặc nhiều dấu @ dẫn đến parser discrepancy. Bộ lọc không chuẩn có thể lấy trusted.com làm host, trong khi HTTP client xem trusted.com là username và kết nối tới evil.com."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ lọc URL kiểm tra chuỗi trước khi percent-decode; các ký tự mã hóa trong hostname hoặc path làm parser và validator hiểu khác nhau."
+        resolve: "Chuẩn hóa và giải mã phần trăm theo đúng quy tắc của từng thành phần URL trước khi xác thực, đồng thời từ chối ký tự mã hóa bất hợp lệ, double-encoding hoặc ký tự điều khiển sau giải mã. Đảm bảo HTTP client nhận URL đã chuẩn hóa thay vì chuỗi gốc chưa xử lý; áp dụng khi validate host, path và query."
+        knowledge: "Percent-encoding (%XX) có thể được xử lý theo thứ tự khác nhau giữa tầng kiểm tra và HTTP client, hoặc bị client tự động giải mã thêm lần nữa. Kẻ tấn công lợi dụng các chuỗi như %2f, %40 hay %00 để che giấu ranh giới authority và path nhằm vượt qua bộ lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tính năng tải tài liệu chỉ cho phép cổng 443 nhưng URL được diễn giải qua dạng port mặc định hoặc dấu phân cách bất thường, khiến request tới cổng quản trị khác."
+        resolve: "Trích xuất số cổng dạng số nguyên từ đối tượng URL đã parse (gán cổng mặc định 443 cho https khi không khai báo) và chỉ cho phép danh sách cổng được phê duyệt rõ ràng, từ chối URL có cổng trống hoặc ký tự lạ sau dấu hai chấm. Kết hợp cả kiểm tra ở tầng ứng dụng lẫn tường lửa egress để chặn kết nối tới cổng quản trị nội bộ."
+        knowledge: "Một số URL parser xử lý các trường hợp biên như cổng nằm ngoài dải hợp lệ, dấu hai chấm dư thừa hoặc kết hợp userinfo theo cách không nhất quán. Nếu suy luận cổng bằng regex hoặc cho phép các cổng ngoài phạm vi chuẩn, HTTP client có thể kết nối tới các dịch vụ quản trị như SSH, Redis hoặc cổng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một backend chấp nhận scheme https và http nhưng thư viện URL cũng hỗ trợ file hoặc giao thức khác; đầu vào được chuyển sang client tổng quát và truy cập tài nguyên ngoài dự kiến."
+        resolve: "Kiểm tra scheme theo allowlist nghiêm ngặt (ưu tiên chỉ https, hoặc thêm http nếu nghiệp vụ bắt buộc) trên giá trị chữ thường sau khi parse, đồng thời vô hiệu hóa các protocol handler không cần thiết trong cấu hình HTTP client. Cách này ngăn client đọc tệp cục bộ hoặc gửi dữ liệu thô qua giao thức khác; bắt buộc cho mọi client tổng quát."
+        knowledge: "Nhiều thư viện mạng đa giao thức (như libcurl, java.net.URL, urllib) hỗ trợ sẵn nhiều scheme ngoài HTTP/HTTPS như file://, ftp://, jar:// hay gopher://. Nếu không giới hạn chặt scheme và tắt handler dư thừa, lỗ hổng SSRF có thể leo thang thành đọc tệp cục bộ hoặc tương tác trực tiếp với dịch vụ TCP nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ preview chặn hostname bằng regex nhưng không xử lý đúng dấu chấm cuối, chữ hoa, IDN và Punycode, tạo ra cách viết khác của cùng tên miền bị cấm."
+        resolve: "Chuẩn hóa hostname về chữ thường, loại bỏ dấu chấm gốc ở cuối (FQDN trailing dot) và chuyển đổi tên miền quốc tế hóa (IDN) sang dạng ASCII Punycode (xn--...) trước khi đối chiếu chính sách. Tránh dùng blacklist bằng regex và ưu tiên cơ chế allowlist trên tên miền đã chuẩn hóa; áp dụng cho mọi điểm kiểm tra domain."
+        knowledge: "Hệ thống DNS coi example.com và example.com. là cùng một tên miền nhưng phép khớp chuỗi hoặc regex không xử lý trailing dot sẽ xem chúng khác nhau; tương tự, tên miền Unicode và dạng Punycode biểu diễn cùng một bản ghi DNS. Dùng regex chặn tên miền dễ bỏ sót các biến thể chuẩn hóa này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống allowlist kiểm tra hậu tố domain bằng phép so sánh chuỗi đơn giản; hostname có thêm phần tên miền gây nhầm lẫn vẫn vượt qua điều kiện."
+        resolve: "Tách hostname thành các nhãn DNS và kiểm tra khớp chính xác tên miền gốc hoặc khớp hậu tố có dấu chấm đứng trước (như khớp chính xác trusted.com hoặc kết thúc bằng .trusted.com) sau khi đã chuẩn hóa. Điều này ngăn các domain giả mạo kiểu eviltrusted.com; áp dụng mỗi khi triển khai allowlist hỗ trợ subdomain."
+        knowledge: "Phép so sánh hậu tố chuỗi đơn thuần như endsWith(\"trusted.com\") chấp nhận cả những tên miền không liên quan như nottrusted.com vì bỏ qua ranh giới nhãn DNS (dấu chấm). Thiết kế allowlist tên miền an toàn bắt buộc phải so khớp theo cấu trúc nhãn phân cấp thay vì chuỗi con tùy ý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm soát Redirect và rò rỉ thông tin qua chuyển hướng"
+    cases:
+      - index: 0
+        situation: "Một API tạo thumbnail theo URL cho phép redirect tự động; URL công khai chuyển hướng sang địa chỉ loopback và HTTP client tiếp tục request mà không kiểm tra lại đích."
+        resolve: "Tắt tính năng tự động theo dõi redirect mặc định của HTTP client và tự xử lý phản hồi 3xx trong vòng lặp kiểm soát, chạy lại đầy đủ bước parse URL, kiểm tra scheme/cổng/allowlist và xác thực DNS/IP cho URL Location mới. Nếu nghiệp vụ không yêu cầu redirect, nên từ chối hoàn toàn phản hồi chuyển hướng; áp dụng cho mọi chức năng fetch URL người dùng."
+        knowledge: "HTTP redirect (301, 302, 307, 308) là vector vượt mặt phổ biến vì bộ lọc thường chỉ kiểm tra URL ban đầu. Khi HTTP client tự follow redirect ở tầng thư viện, nó sẽ gửi request trực tiếp tới địa chỉ loopback hoặc nội bộ trong header Location mà bỏ qua lớp xác thực ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ tải file kiểm tra redirect đầu tiên nhưng không giới hạn số lần redirect; chuỗi chuyển hướng nhiều bước kết thúc ở một địa chỉ thuộc mạng quản trị."
+        resolve: "Áp dụng kiểm tra chính sách đích đến trên từng hop trong suốt chuỗi chuyển hướng và đặt giới hạn cứng cho tổng số lần redirect tối đa (ví dụ 2–3 lần) cũng như tổng thời gian thực thi. Mọi Location ở hop thứ n đều phải đi qua cùng một pipeline xác thực như URL gốc; áp dụng khi nghiệp vụ bắt buộc hỗ trợ redirect nhiều bước."
+        knowledge: "Kẻ tấn công có thể tạo chuỗi redirect nhiều tầng qua các domain công khai hợp lệ rồi mới chuyển hướng ở bước cuối vào mạng quản trị nội bộ, hoặc tạo vòng lặp redirect gây cạn kiệt tài nguyên. Kiểm tra chỉ bước chuyển hướng đầu tiên không bảo vệ được các hop tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một HTTP client giữ nguyên Authorization header khi redirect sang origin khác, làm token của dịch vụ bị gửi tới máy chủ do người dùng kiểm soát."
+        resolve: "Tắt auto-redirect hoặc cấu hình hook của HTTP client để tước bỏ Authorization, Proxy-Authorization và mọi header xác thực khi chuyển hướng sang origin khác (khác scheme, host hoặc port). An toàn hơn là không gắn credential vào những endpoint có khả năng trả redirect hoặc từ chối luôn redirect đối với request mang token dịch vụ; áp dụng khi gọi API có xác thực."
+        knowledge: "Theo nguyên tắc bảo mật origin của HTTP client hiện đại, thông tin xác thực gắn với một origin không được phép tự động chuyển tiếp sang origin khác khi redirect (Cross-Origin Credential Leakage). Một số thư viện cũ hoặc cấu hình tùy biến giữ nguyên toàn bộ header qua redirect, làm lộ bearer token cho bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một webhook delivery service chuyển tiếp cookie và header tùy chỉnh qua redirect cross-origin, khiến credential nội bộ bị rò rỉ sang endpoint bên ngoài."
+        resolve: "Vô hiệu hóa Cookie Jar trên HTTP client dùng cho webhook và không cho phép chuyển tiếp cookie hay header nội bộ qua redirect cross-origin; tốt nhất là từ chối redirect hoặc xóa sạch header nhạy cảm trước khi đi tiếp. Vì endpoint webhook là đích tích hợp cố định đã đăng ký, cần vô hiệu hóa tự động follow redirect; áp dụng cho toàn bộ hạ tầng gửi webhook."
+        knowledge: "Cookie Jar tự động lưu trữ và gửi lại Cookie giữa các request hoặc qua chuỗi redirect gây rò rỉ dữ liệu phiên và lẫn lộn trạng thái giữa các đích. Với hệ thống gửi outbound như webhook, HTTP client phải hoàn toàn stateless (không lưu cookie) và cô lập header theo từng đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ kiểm tra URL chỉ xác minh hostname ban đầu; redirect dùng scheme khác hoặc hạ từ HTTPS xuống HTTP khiến nội dung và thông tin xác thực không còn được bảo vệ như dự kiến."
+        resolve: "Bắt buộc kiểm tra lại scheme trên mọi hop redirect và chặn tuyệt đối việc hạ cấp từ https xuống http hoặc chuyển sang scheme khác ngoài danh sách cho phép. Nếu kết nối yêu cầu mã hóa, mọi Location không dùng https phải bị hủy ngay lập tức; áp dụng cho mọi tích hợp cần bảo mật dữ liệu và token trên đường truyền."
+        knowledge: "Chuyển hướng hạ cấp giao thức (protocol downgrade) từ HTTPS xuống HTTP khiến nội dung request/response, header và token truyền dưới dạng văn bản thuần, dễ bị nghe lén hoặc chỉnh sửa bởi tấn công Man-in-the-Middle (MitM). Mức bảo vệ tầng truyền tải phải được giữ nguyên hoặc nâng cao xuyên suốt chuỗi redirect."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tính năng tải ảnh cho phép redirect tới URL có userinfo hoặc hostname mới nhưng không áp dụng lại chính sách allowlist cho từng hop."
+        resolve: "Coi giá trị Location ở mỗi bước redirect (bao gồm cả URL tương đối cần phân giải trên base URL hiện tại) như một đầu vào không tin cậy mới và đưa qua toàn bộ validator chuẩn hóa URL, cấm userinfo và đối chiếu allowlist. Điều này ngăn đường tắt qua parser discrepancy ở bước trung gian; áp dụng cho mọi vòng lặp xử lý redirect thủ công."
+        knowledge: "Header Location có thể là URL tuyệt đối chứa userinfo, ký tự mã hóa hoặc URL tương đối dạng protocol-relative (như //internal.local/admin) làm thay đổi hoàn toàn host đích. Nếu không resolve chuẩn theo RFC và kiểm tra lại chính sách trên từng hop, kẻ tấn công dễ dàng chuyển hướng ra ngoài allowlist."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật TLS, mTLS, Proxy và rò rỉ credential outbound"
+    cases:
+      - index: 0
+        situation: "Một backend fetch URL dùng TLS nhưng tắt xác minh certificate để xử lý chứng chỉ tự ký của đối tác, khiến kết nối outbound có thể bị chặn giữa đường."
+        resolve: "Giữ nguyên xác minh chứng chỉ TLS mặc định của hệ thống và nạp chứng chỉ tự ký hoặc Private CA cụ thể của đối tác vào trust store riêng chỉ dùng cho đúng tích hợp đó thay vì tắt kiểm tra toàn cục. Cách này vẫn bảo vệ tính toàn vẹn và xác thực máy chủ đích; áp dụng khi đối tác dùng PKI nội bộ hoặc chứng chỉ tự ký được phê duyệt."
+        knowledge: "Việc vô hiệu hóa kiểm tra chứng chỉ TLS (như trust-all TrustManager hoặc InsecureSkipVerify) phá vỡ cơ chế xác thực của TLS, cho phép kẻ tấn công trên đường truyền thực hiện tấn công Man-in-the-Middle (MitM) bằng bất kỳ chứng chỉ giả mạo nào mà ứng dụng không phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một HTTP client chỉ kiểm tra certificate chain mà không xác minh hostname; chứng chỉ hợp lệ của một domain khác vẫn được chấp nhận cho đích nhạy cảm."
+        resolve: "Bật xác minh hostname (Hostname Verification khớp Subject Alternative Name theo RFC 6125) song song với kiểm tra chuỗi tin cậy của chứng chỉ trên mọi kết nối TLS outbound. Đảm bảo tên miền đích được truyền đúng qua TLS SNI và khớp với SAN trên chứng chỉ; bắt buộc cho mọi client HTTPS."
+        knowledge: "Xác thực chuỗi chứng chỉ (CA trust chain) chỉ chứng minh chứng chỉ do một CA đáng tin cấp cho một chủ thể nào đó, chứ không chứng minh nó thuộc về máy chủ đang kết nối. Nếu bỏ qua Hostname Verification, kẻ tấn công có thể dùng chứng chỉ hợp lệ của chính domain mình sở hữu để giả mạo đích nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng tích hợp API đối tác chấp nhận mọi certificate trong môi trường staging và cấu hình đó vô tình được đóng gói sang production."
+        resolve: "Cấm tuyệt đối mã nguồn hoặc cờ cấu hình vô hiệu hóa TLS verification trong sản phẩm, dùng quy tắc SAST/lint trong CI/CD để chặn build nếu phát hiện cấu hình trust-all, và cấp chứng chỉ từ Private CA nội bộ cho môi trường staging để giữ đồng nhất luồng xác thực với production. Áp dụng xuyên suốt vòng đời phát triển và triển khai."
+        knowledge: "Sự lệch cấu hình bảo mật (configuration drift) giữa môi trường staging và production là nguyên nhân phổ biến gây lỗ hổng nghiêm trọng khi phát hành. Nguyên tắc fail-secure yêu cầu môi trường thử nghiệm vẫn thực thi xác minh TLS đầy đủ thông qua CA riêng thay vì tắt cơ chế bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ gọi API nội bộ dùng mTLS nhưng chia sẻ cùng client certificate cho nhiều workload; khi một workload bị xâm nhập, danh tính chung không thể được thu hồi riêng."
+        resolve: "Cấp phát chứng chỉ định danh riêng biệt (unique client identity/SAN) cho từng dịch vụ hoặc workload với thời hạn ngắn thông qua hệ thống PKI tự động (như SPIFFE/SPIRE hoặc Vault PKI). Khi một workload bị xâm nhập, có thể thu hồi hoặc ngừng gia hạn riêng chứng chỉ đó mà không làm gián đoạn hệ thống khác; áp dụng cho kiến trúc microservices dùng mTLS."
+        knowledge: "Trong xác thực hai chiều (mTLS), client certificate đóng vai trò định danh mật mã của dịch vụ gọi. Dùng chung một chứng chỉ (shared credential) vi phạm nguyên tắc đặc quyền tối thiểu và cô lập sự cố, làm mất khả năng kiểm toán theo từng dịch vụ và thu hồi cục bộ để giới hạn phạm vi ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống proxy outbound kết thúc TLS và ghi request body để debug; payload chứa access token và dữ liệu cá nhân được lưu trong log tập trung."
+        resolve: "Tắt ghi log request/response body theo mặc định trên outbound proxy, áp dụng cơ chế redaction/masking cho các header nhạy cảm (Authorization, Cookie, X-Api-Key) và chỉ cho phép bật debug log có thời hạn kèm lọc dữ liệu (PII/secret scrubbing) cho kết nối được phê duyệt. Áp dụng cho hạ tầng egress proxy và hệ thống observability."
+        knowledge: "TLS termination proxy có khả năng quan sát toàn bộ dữ liệu sau giải mã; nếu lưu thô payload và header vào log tập trung, hệ thống logging trở thành kho chứa dữ liệu nhạy cảm ngoài kiểm soát (Secret/PII Sprawl), làm tăng bề mặt rò rỉ token và rủi ro vi phạm tuân thủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng gọi API đối tác tự động gắn Authorization header mặc định cho mọi request; khi người dùng điều khiển URL, token dịch vụ được gửi tới host không tin cậy."
+        resolve: "Tách biệt hoàn toàn các HTTP client instance: client dùng gọi API đối tác có gắn credential cố định tuyệt đối không nhận URL động từ người dùng, còn client fetch tài nguyên từ URL bên ngoài luôn sạch hoàn toàn thông tin xác thực. Chỉ gắn token theo từng origin đã đăng ký cứng; áp dụng ở tầng kiến trúc HTTP client."
+        knowledge: "Dùng chung một HTTP client có interceptor tự động chèn Authorization header hoặc API key cho mọi request tạo ra lỗ hổng rò rỉ credential ngay khi bất kỳ tính năng nào cho phép người dùng tác động vào URL đích (SSRF hoặc Open Redirect)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ webhook cho phép người dùng cấu hình endpoint nhưng gửi kèm header nội bộ chứa tenant secret và định danh tài khoản trong mọi lần retry."
+        resolve: "Loại bỏ hoàn toàn thông tin nội bộ (tenant secret, internal user ID, hệ thống auth token) khỏi outbound webhook request; thay vào đó dùng bí mật ký HMAC riêng biệt cho từng webhook subscription để chứng minh tính xác thực với bên nhận. Mọi header gửi ra phải theo danh sách cho phép tường minh; áp dụng cho hệ thống tạo và retry webhook."
+        knowledge: "Nguyên tắc tối thiểu hóa dữ liệu (data minimization) yêu cầu chỉ truyền đúng payload và chữ ký cần thiết cho bên nhận bên ngoài. Secret dùng để xác thực webhook phải độc lập hoàn toàn với các credential nội bộ hoặc bí mật quản trị của tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống tải tài liệu chuyển tiếp toàn bộ header từ request inbound sang URL do người dùng cung cấp, vô tình làm lộ cookie phiên và bearer token."
+        resolve: "Không chuyển tiếp nguyên trạng header từ request đến; khởi tạo tập header tối giản mới cho request outbound (như Accept, User-Agent) hoặc lọc chặt theo allowlist các header vô hại không chứa thông tin định danh/xác thực. Áp dụng cho mọi tính năng proxy, tải tài liệu hoặc gọi dịch vụ ngoài theo yêu cầu từ client."
+        knowledge: "Request inbound thường chứa Cookie, Authorization, X-Forwarded-For hoặc các header xác thực nội bộ do API gateway bổ sung. Việc sao chép mù quáng (blind header forwarding) dẫn đến rò rỉ phiên đăng nhập của người dùng hoặc thông tin hạ tầng nội bộ ra máy chủ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một worker xử lý URL sử dụng proxy từ biến môi trường HTTP_PROXY; cấu hình môi trường bị thay đổi khiến toàn bộ request outbound đi qua proxy không được phê duyệt."
+        resolve: "Tắt cơ chế tự động đọc biến môi trường HTTP_PROXY/HTTPS_PROXY trong cấu hình HTTP client khi không dùng proxy, hoặc gán cứng địa chỉ egress proxy nội bộ đáng tin cậy qua cấu hình có xác thực và khóa quyền sửa đổi biến môi trường ở tầng runtime/container. Áp dụng cho các worker xử lý outbound quan trọng hoặc chạy trong môi trường đa cấu hình."
+        knowledge: "Hầu hết thư viện HTTP mặc định tự động nhận cấu hình proxy từ biến môi trường (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY). Nếu môi trường chạy bị thao túng hoặc tiêm cấu hình, toàn bộ lưu lượng outbound—bao gồm dữ liệu nhạy cảm và token—có thể bị định tuyến qua proxy độc hại (proxy hijacking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Giới hạn Egress, cô lập mạng và xác minh lúc thực thi"
+    cases:
+      - index: 0
+        situation: "Một container có chính sách egress giới hạn subnet nhưng vẫn truy cập được metadata endpoint thông qua route đặc biệt của nền tảng cloud."
+        resolve: "Chặn tường minh địa chỉ link-local 169.254.169.254/32 (và fd00:ec2::254 nếu dùng IPv6) ở cả quy tắc egress mạng (iptables/NetworkPolicy) lẫn lớp ứng dụng, đồng thời bật bắt buộc IMDSv2 (yêu cầu session token qua PUT và giới hạn hop TTL=1) trên cloud instance. Áp dụng cho mọi workload chạy trên máy ảo cloud hoặc container host."
+        knowledge: "Cloud Instance Metadata Service (169.254.169.254) cung cấp thông tin cấu hình và tạm thời IAM credential cho node. Trên nhiều nền tảng container, lưu lượng tới địa chỉ link-local đi qua cầu nối hoặc route cục bộ của host nên quy tắc lọc subnet thông thường có thể không ngăn được nếu không chặn tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một workload trong Kubernetes không có NetworkPolicy egress; lỗ hổng SSRF ở chức năng import ảnh cho phép truy cập Kubernetes API và các dịch vụ nội bộ."
+        resolve: "Thiết lập Kubernetes NetworkPolicy theo mô hình default-deny egress cho namespace/pod chạy tính năng fetch URL, chỉ mở kết nối DNS (UDP/TCP 53 tới CoreDNS) và kết nối ra egress proxy hoặc dải Internet công khai cần thiết (loại trừ CIDR pod, service và Kubernetes API server). Áp dụng ở tầng hạ tầng Kubernetes như lớp phòng thủ chiều sâu."
+        knowledge: "Mặc định trong Kubernetes, mọi pod đều có thể mở kết nối tới tất cả pod khác, service nội bộ và Kubernetes API server. Khi ứng dụng mắc lỗi SSRF, thiếu NetworkPolicy egress khiến kẻ tấn công dễ dàng quét mạng cluster và truy vấn các dịch vụ nội bộ không yêu cầu xác thực mạnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API gateway áp dụng allowlist outbound nhưng backend có thể kết nối trực tiếp ra Internet qua interface khác, khiến chính sách gateway bị bỏ qua."
+        resolve: "Buộc toàn bộ lưu lượng outbound của backend phải đi qua một Egress Proxy hoặc NAT Gateway tập trung bằng cách chặn kết nối ra ngoài trực tiếp ở firewall/routing table trên host và gỡ bỏ public IP/route trực tiếp khỏi subnet của backend. Áp dụng cho mọi hệ thống đặt chính sách kiểm soát outbound tại proxy trung tâm."
+        knowledge: "Chính sách bảo mật tại proxy hoặc gateway chỉ có giá trị khi kiến trúc mạng bảo đảm tính không thể đi vòng (non-bypassability). Nếu máy chủ backend sở hữu giao diện mạng hoặc đường định tuyến thẳng ra Internet, ứng dụng hoặc kẻ khai thác có thể bỏ qua hoàn toàn điểm kiểm soát tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ chỉ cho phép outbound đến domain đối tác nhưng firewall cho phép toàn bộ cổng và giao thức; máy chủ bị khai thác có thể dùng kênh khác để rò rỉ dữ liệu."
+        resolve: "Siết chặt quy tắc tường lửa egress theo đúng bộ ba: IP/dải đích, giao thức vận chuyển (TCP) và cổng đích cụ thể (như 443), kết hợp kiểm tra tầng ứng dụng L7 qua egress proxy thay vì mở toàn bộ cổng/giao thức. Chặn các giao thức ngoài ý muốn như DNS tùy ý trực tiếp ra ngoài, ICMP hoặc UDP lạ; áp dụng tại firewall và egress gateway."
+        knowledge: "Nếu chỉ giới hạn địa chỉ đích mà mở toàn bộ cổng và giao thức, kẻ tấn công sau khi khai thác dịch vụ có thể dùng kênh ngầm (DNS tunneling, ICMP exfiltration) hoặc kết nối tới các dịch vụ khác trên cùng máy chủ đích để tuồn dữ liệu ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một worker tải nội dung URL chạy cùng network namespace với database và control plane, nên một lỗi SSRF trong worker mở rộng thành khả năng dò quét toàn mạng nội bộ."
+        resolve: "Tách biệt các worker xử lý URL không tin cậy sang một network namespace, VPC/subnet hoặc vùng mạng sandbox riêng biệt không có đường định tuyến tới database và control plane; chỉ trao đổi dữ liệu kết quả qua hàng đợi tin nhắn hoặc storage trung gian có kiểm soát. Áp dụng cho crawler, thumbnail generator và dịch vụ fetch URL."
+        knowledge: "Cô lập mạng (network segmentation) giúp thu hẹp bán kính ảnh hưởng (blast radius) khi thành phần tiếp xúc đầu vào không tin cậy bị khai thác SSRF hoặc RCE. Việc đặt worker fetch URL trong cùng mạng phẳng (flat network) với dữ liệu lõi biến lỗi ứng dụng thành nguy cơ xâm nhập hệ thống nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống webhook có thể gọi địa chỉ do tenant cấu hình nhưng không phân tách tenant network; một tenant dùng endpoint nội bộ để thăm dò dịch vụ của tenant khác."
+        resolve: "Cách ly hoàn toàn mạng egress của dịch vụ gửi webhook khỏi mạng nội bộ chứa dịch vụ của các tenant khác bằng cách định tuyến webhook qua hạ tầng egress bên ngoài riêng biệt, đồng thời chặn toàn bộ IP nội bộ/RFC 1918 trước khi phát đi. Không cho phép tenant trỏ vào tên miền nội bộ dùng chung; áp dụng cho mọi nền tảng SaaS multi-tenant."
+        knowledge: "Trong kiến trúc multi-tenant, dịch vụ của nhiều khách hàng thường chia sẻ hạ tầng mạng nội bộ. Nếu thành phần gọi webhook của một tenant có thể định tuyến vào mạng nội bộ dùng chung, SSRF trở thành lỗ hổng cross-tenant lateral movement và lộ dữ liệu giữa các khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tính năng callback cho phép URL đích thay đổi sau khi đã được phê duyệt; kẻ quản trị tenant sửa DNS hoặc cấu hình endpoint trước lúc tác vụ nền thực thi."
+        resolve: "Tái xác thực đầy đủ URL, chính sách allowlist và phân giải/kiểm tra IP ngay tại thời điểm tác vụ nền thực sự mở kết nối (Just-In-Time validation), đồng thời khóa hoặc yêu cầu phê duyệt lại khi URL cấu hình bị thay đổi. Không dựa vào trạng thái đã duyệt ở thời điểm đăng ký; áp dụng cho mọi callback bất đồng bộ."
+        knowledge: "Kiểm tra tĩnh tại thời điểm đăng ký không chống lại được sự thay đổi của DNS hoặc cấu hình đích theo thời gian. Xác thực tại thời điểm thực thi (execution-time enforcement) là điều kiện bắt buộc để đóng khoảng trống TOCTOU giữa lúc phê duyệt và lúc gửi request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một job scheduler lưu URL để xử lý sau vài giờ; hostname hợp lệ lúc tạo job nhưng DNS thay đổi trước thời điểm worker thực hiện request."
+        resolve: "Luôn để worker thực hiện bước phân giải DNS, kiểm tra dải IP và ghim kết nối ngay lúc thực thi job thay vì tin tưởng kết quả kiểm tra lúc tạo job; với tên miền công khai bắt buộc xác minh lại ngay trước khi thiết lập socket. Áp dụng cho mọi hệ thống hàng đợi nền và lịch trình tác vụ (scheduler)."
+        knowledge: "Trong hệ thống xử lý bất đồng bộ, khoảng trễ từ lúc tiếp nhận yêu cầu tới lúc worker thực thi thường vượt xa TTL của hầu hết bản ghi DNS. Do đó, mọi kết quả kiểm tra địa chỉ IP thực hiện ở API đầu vào đều trở nên lỗi thời khi job được chạy sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giới hạn tài nguyên, Timeout, Retry và Connection Pool"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ fetch URL giới hạn response body theo Content-Length; máy chủ đích không gửi Content-Length hoặc stream dữ liệu vô hạn khiến worker cạn bộ nhớ và kết nối."
+        resolve: "Đọc luồng dữ liệu response theo từng chunk và đếm số byte thực tế đã nhận ở tầng stream; ngắt kết nối ngay lập tức khi vượt ngưỡng kích thước tối đa mà không phụ thuộc vào header Content-Length do máy chủ đích khai báo. Áp dụng cho mọi chức năng tải nội dung từ bên ngoài."
+        knowledge: "Header Content-Length do máy chủ từ xa cung cấp có thể bị bỏ qua (khi dùng Transfer-Encoding: chunked) hoặc khai báo gian dối. Nếu ứng dụng đọc toàn bộ body vào bộ nhớ trước khi kiểm tra dung lượng, máy chủ độc hại có thể stream vô hạn gây tràn RAM (OOM) và cạn kiệt kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API import đặt timeout cho kết nối ban đầu nhưng không giới hạn thời gian đọc body; máy chủ bên ngoài gửi từng byte rất chậm và giữ worker bận trong thời gian dài."
+        resolve: "Cấu hình đầy đủ ba mức timeout cho HTTP client: connect timeout ngắn, socket read/idle timeout giữa các gói dữ liệu và một tổng thời gian tối đa (overall request deadline) cho toàn bộ chu kỳ request–response. Đóng kết nối và giải phóng worker ngay khi hết deadline; áp dụng cho mọi outbound HTTP call."
+        knowledge: "Kỹ thuật Slow Read / Slow Drip Response giữ kết nối TCP mở bằng cách gửi từng byte chậm rãi hoặc kéo dài vô tận nếu chỉ cấu hình connect timeout. Overall call deadline bảo đảm tổng thời gian một worker bị giữ luôn có trần cứng ngay cả khi gói tin vẫn rỉ rả đều đặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một HTTP client tự động retry request POST sau timeout; endpoint đối tác đã xử lý lần đầu nhưng phản hồi bị mất, dẫn đến giao dịch hoặc hành động được thực hiện nhiều lần."
+        resolve: "Chỉ cho phép tự động retry đối với phương thức an toàn và idempotent (GET, HEAD, OPTIONS) hoặc khi đối tác hỗ trợ Idempotency-Key được tạo nhất quán cho mỗi thao tác; tuyệt đối không tự động retry POST/PATCH không idempotent sau read timeout. Áp dụng cho HTTP client gọi API thanh toán hoặc thay đổi trạng thái."
+        knowledge: "Read timeout xảy ra khi client không nhận được phản hồi đúng hạn, nhưng không phân biệt được liệu yêu cầu chưa tới máy chủ hay đã được xử lý xong trước khi gói tin phản hồi bị mất. Tự động retry một thao tác không lũy đẳng (non-idempotent) dẫn đến trùng lặp giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ gọi API bên ngoài dùng connection pool lâu dài; DNS của đối tác đã thay đổi nhưng connection cũ tiếp tục được tái sử dụng và không còn đi qua tuyến mạng mong muốn."
+        resolve: "Cấu hình giới hạn vòng đời kết nối tối đa (max connection lifetime / keep-alive TTL hợp lý, ví dụ vài phút) trong connection pool để buộc mở kết nối mới định kỳ, đồng thời kiểm soát DNS caching TTL trong runtime. Điều này giúp cập nhật tuyến mạng mới và tránh giữ socket trỏ tới IP đã thu hồi; áp dụng cho HTTP client dùng pool."
+        knowledge: "HTTP keep-alive và connection pooling tái sử dụng socket TCP đã thiết lập để giảm chi phí bắt tay TLS, nhưng các socket đang mở không tự động đóng khi bản ghi DNS thay đổi. Kết nối tồn tại quá lâu có thể tiếp tục gửi lưu lượng đến IP cũ đã bị đối tác thay thế hoặc sai tuyến bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống fetch nội dung theo URL tự động giải nén gzip mà không giới hạn kích thước sau giải nén, khiến response nhỏ tạo ra dữ liệu lớn và chiếm hết bộ nhớ."
+        resolve: "Tắt tự động giải nén ngầm của HTTP client hoặc bọc luồng giải nén bằng bộ đếm byte đầu ra trực tiếp khi đang đọc dữ liệu; hủy kết nối và dừng giải nén ngay khi số byte sau giải nén vượt ngưỡng cho phép. Đồng thời giới hạn số tầng nén nếu tự xử lý Content-Encoding; áp dụng khi tải nội dung từ URL không tin cậy."
+        knowledge: "Bom giải nén (Decompression Bomb / Gzip Bomb) lợi dụng tỷ lệ nén cao để gửi payload chỉ vài chục KB qua mạng nhưng bung ra hàng GB khi giải nén vào RAM. Giới hạn kích thước ở tầng dữ liệu nén trên đường truyền không ngăn được cuộc tấn công cạn kiệt bộ nhớ này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng đọc response JSON từ đối tác và parse toàn bộ vào RAM; đối tác hoặc endpoint bị chiếm quyền trả về cấu trúc lồng sâu và payload lớn gây CPU exhaustion."
+        resolve: "Kết hợp giới hạn kích thước response trước khi parse với cấu hình parser bảo mật: giới hạn độ sâu lồng nhau tối đa (max nesting depth), độ dài chuỗi/mảng và số phần tử, hoặc dùng streaming parser cho payload lớn. Từ chối sớm phản hồi có Content-Type sai kỳ vọng; áp dụng khi phân tích JSON/XML từ bên ngoài."
+        knowledge: "Payload có độ sâu đệ quy lớn hoặc cấu trúc phức tạp có thể gây tràn ngăn xếp, tiêu tốn CPU quá mức hoặc cạn RAM ngay cả khi dung lượng byte không quá lớn. Kiểm soát giới hạn cấu trúc trong quá trình deserialize giúp chặn hiệu quả tấn công DoS ở tầng parser."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ tạo bản xem trước trang web giữ lại response không giới hạn và ghi toàn bộ nội dung vào object storage, làm phát sinh chi phí và lưu trữ dữ liệu nhạy cảm ngoài dự kiến."
+        resolve: "Áp dụng hạn mức dung lượng tải xuống tối đa, chỉ đọc và trích xuất đúng metadata cần thiết (như thẻ OpenGraph ở phần đầu HTML hoặc ảnh thumbnail sau khi re-encode/resize), xác minh loại tệp thực tế (magic bytes) và cấu hình lifecycle tự động xóa trên object storage. Áp dụng cho mọi tính năng preview hoặc lưu bản sao từ URL."
+        knowledge: "Lưu trữ nguyên trạng nội dung tải từ bên thứ ba vừa gây phình to chi phí lưu trữ và băng thông, vừa tiềm ẩn rủi ro biến hệ thống thành kho chứa mã độc hoặc dữ liệu nhạy cảm thu thập được nếu phát sinh sự cố SSRF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng webhook không giới hạn số endpoint hoặc tần suất callback; tenant tạo hàng nghìn URL khiến worker outbound cạn connection pool và ảnh hưởng tích hợp hợp lệ."
+        resolve: "Áp dụng hạn mức (quota) số endpoint mỗi tenant, rate limit theo từng tenant và từng đích đến, cơ chế circuit breaker cho endpoint thường xuyên chậm/lỗi, đồng thời tách hàng đợi hoặc giới hạn đồng thời (per-tenant concurrency cap) để ngăn hiệu ứng noisy neighbor. Áp dụng ở tầng đăng ký webhook và điều phối worker."
+        knowledge: "Khi nhiều tenant chia sẻ chung worker và connection pool outbound, một tenant tạo lượng lớn sự kiện hoặc trỏ tới endpoint cố tình phản hồi chậm sẽ gây cạn kiệt tài nguyên chia sẻ (resource starvation), làm gián đoạn khả năng gửi webhook của các khách hàng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bề mặt tấn công outbound trong Webhook, Parser, Renderer và OAuth"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ gửi webhook không ký payload và không xác minh đích đến sau redirect; endpoint nhận có thể bị giả mạo hoặc nội dung callback bị chuyển tới hệ thống khác."
+        resolve: "Ký mọi webhook payload bằng HMAC-SHA256 (hoặc chữ ký bất đối xứng) với secret riêng của từng subscription để bên nhận xác minh nguồn gốc và tính toàn vẹn, đồng thời tắt redirect hoặc xác thực lại chính sách đích đến trước mỗi hop để callback không bị chuyển hướng ngoài ý muốn. Áp dụng cho toàn bộ luồng phát webhook."
+        knowledge: "Thiếu chữ ký mật mã khiến bên nhận không thể phân biệt webhook hợp lệ với request giả mạo, trong khi cho phép redirect không kiểm soát ở phía gửi làm lộ dữ liệu sự kiện sang hạ tầng bên ngoài hoặc mạng nội bộ thông qua SSRF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống gửi webhook ký request nhưng dùng timestamp quá rộng và không lưu nonce hoặc delivery ID, khiến request cũ có thể được phát lại để lặp hành động."
+        resolve: "Đưa vào header chữ ký một dấu thời gian ngắn (ví dụ cửa sổ hợp lệ 5 phút) kèm Delivery-ID hoặc nonce duy nhất được ký chung với payload, đồng thời quy định bên nhận lưu trữ và từ chối các ID đã xử lý trong cửa sổ thời gian đó để chống phát lại. Áp dụng cho giao thức ký webhook ở cả hai phía gửi và nhận."
+        knowledge: "Tấn công phát lại (Replay Attack) xảy ra khi kẻ tấn công chặn bắt một request đã ký hợp lệ rồi gửi lại nhiều lần. Chữ ký HMAC chỉ chứng minh tính toàn vẹn và nguồn gốc tại thời điểm tạo, không tự ngăn phát lại nếu thiếu giới hạn thời gian hẹp và kiểm tra tính duy nhất (anti-replay)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chức năng nhập feed RSS cho phép URL nguồn tùy ý; parser theo redirect và tải enclosure từ các host khác mà không kiểm tra lại chính sách đích đến."
+        resolve: "Đưa cả URL nguồn RSS, mọi bước redirect lẫn toàn bộ URL tài nguyên phụ (enclosure, image, link) trích xuất từ nội dung feed qua cùng một bộ kiểm tra outbound an toàn (scheme, host, IP sau DNS, giới hạn dung lượng). Vô hiệu hóa thực thể ngoài XML (XXE) trong bộ phân tích cú pháp RSS/Atom; áp dụng cho mọi trình đọc và nhập feed."
+        knowledge: "Tài liệu có cấu trúc như RSS/Atom thường chứa các tham chiếu thứ cấp (secondary fetch). Chỉ xác thực URL nguồn ban đầu mà bỏ qua redirect hoặc các URL nhúng bên trong khiến hệ thống đối mặt với SSRF gián tiếp, bên cạnh rủi ro XXE trên XML parser."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ chuyển đổi HTML sang PDF tải ảnh, font và stylesheet từ URL trong tài liệu; tài nguyên nhúng khiến renderer truy cập mạng nội bộ và metadata service."
+        resolve: "Chạy trình render HTML-to-PDF trong sandbox không có quyền truy cập mạng nội bộ (tách network namespace và egress proxy), vô hiệu hóa truy cập file cục bộ (file://) và chặn mọi yêu cầu mạng từ renderer đi qua interceptor/proxy kiểm tra chính sách SSRF nghiêm ngặt (hoặc tắt tải tài nguyên từ xa hoàn toàn). Áp dụng cho mọi dịch vụ xuất PDF/ảnh từ HTML người dùng."
+        knowledge: "Các engine render trình duyệt headless (Chromium, wkhtmltopdf, WeasyPrint) tự động phân giải và tải tài nguyên ngoài thông qua thẻ img, link, @import, iframe hoặc JavaScript. Nếu không chặn ở tầng mạng và cấu hình renderer, tài liệu HTML đầu vào trở thành công cụ khai thác SSRF toàn diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống gửi email cho phép URL ảnh từ xa; dịch vụ render email tải tài nguyên trước khi gửi và vô tình tiết lộ địa chỉ IP, token hoặc trạng thái truy cập nội bộ."
+        resolve: "Không tải trước (prefetch) tài nguyên từ URL bên ngoài khi render email ở phía máy chủ trừ khi URL thuộc kho tài sản tin cậy; nếu bắt buộc nhúng ảnh từ nguồn được phép, thực hiện qua dịch vụ fetch cô lập không mang thông tin xác thực và đã chặn toàn bộ mạng nội bộ. Áp dụng cho hệ thống dựng template và gửi email tự động."
+        knowledge: "Việc máy chủ render tự động truy vấn URL ảnh do người dùng chèn trong mẫu email tạo ra lỗ hổng blind SSRF, cho phép kẻ tấn công thu thập địa chỉ IP hạ tầng gửi mail, User-Agent hoặc kích hoạt tác vụ nội bộ thông qua yêu cầu GET."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng tích hợp OAuth gọi token endpoint theo issuer URL do tenant cấu hình; issuer độc hại nhận client secret vì hệ thống không ràng buộc đích đến với danh sách nhà cung cấp đã đăng ký."
+        resolve: "Ràng buộc issuer URL và các endpoint OAuth/OIDC (authorization_endpoint, token_endpoint, jwks_uri) theo allowlist nhà cung cấp đã đăng ký hoặc xác minh tên miền nghiêm ngặt; luôn đưa các request tới OIDC metadata/token endpoint qua lớp bảo vệ SSRF và chỉ gửi client_secret tới đúng token_endpoint thuộc issuer đã phê duyệt. Áp dụng cho hệ thống multi-tenant SSO/OAuth."
+        knowledge: "Nếu ứng dụng tin tưởng mù quáng OIDC Discovery hoặc issuer URL do tenant nhập, kẻ tấn công có thể trỏ token_endpoint về máy chủ do mình kiểm soát để đánh cắp client_secret và authorization code ngay trong bước trao đổi token phía backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống đồng bộ cloud storage nhận endpoint S3-compatible tùy chỉnh nhưng không kiểm tra hostname, certificate và redirect, khiến credential lưu trữ bị gửi đến máy chủ giả mạo."
+        resolve: "Áp dụng cùng bộ quy tắc bảo mật outbound cho cấu hình endpoint S3-compatible: bắt buộc https với kiểm tra chứng chỉ và hostname đầy đủ, chặn địa chỉ IP nội bộ/metadata sau phân giải DNS, tắt tự động follow redirect và cô lập access key theo từng kết nối đích đã xác minh. Áp dụng cho tính năng Bring-Your-Own-Storage."
+        knowledge: "SDK lưu trữ đám mây thường gắn chữ ký AWS SigV4 (kèm Access Key ID) hoặc token vào mọi request gửi đi. Một endpoint tùy chỉnh độc hại hoặc bị chuyển hướng sang máy chủ giả mạo sẽ làm lộ thông tin xác thực lưu trữ hoặc cho phép dò quét dịch vụ nội bộ thông qua SDK client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Logging, Giám sát và Truy nguyên sự cố SSRF"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ outbound ghi log URL đầy đủ; URL chứa signed query parameter và token truy cập bị sao chép vào log, tracing và hệ thống hỗ trợ."
+        resolve: "Chuẩn hóa và che mờ (redact) toàn bộ query string hoặc các tham số nhạy cảm (như token, sig, X-Amz-Signature, code, secret) cũng như phần userinfo trước khi ghi URL vào log ứng dụng, distributed tracing hoặc ticket hỗ trợ. Chỉ giữ lại scheme, host, port và path đã làm sạch khi cần gỡ lỗi; áp dụng tại thư viện logging và HTTP client interceptor."
+        knowledge: "URL thường mang bí mật có khả năng xác thực trực tiếp như pre-signed S3 URL, OAuth authorization code hoặc API key trên query parameter. Ghi log nguyên văn URL vi phạm nguyên tắc bảo vệ bí mật trong vận hành và tạo kênh rò rỉ dữ liệu thứ cấp qua hệ thống observability."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống giám sát chỉ đếm request outbound thành công và thất bại mà không lưu hostname đã chuẩn hóa, IP đích, redirect chain và policy decision, khiến điều tra SSRF khó xác định phạm vi."
+        resolve: "Bổ sung trường cấu trúc vào audit log của mọi request outbound gồm: hostname đã chuẩn hóa, danh sách IP phân giải và IP kết nối thực tế, cổng, chuỗi redirect (nếu có), quyết định của policy engine (allow/deny cùng lý do) và mã trạng thái phản hồi. Đẩy các sự kiện bị chặn do vi phạm IP/policy lên SIEM để cảnh báo; áp dụng tại lớp HTTP client wrapper hoặc egress proxy."
+        knowledge: "Chỉ số đếm (metrics) tổng hợp không đủ ngữ cảnh để điều tra sự cố bảo mật (Incident Response). Khi phân tích SSRF, đội ứng cứu cần biết chính xác URL đầu vào được phân giải thành IP nội bộ nào và bộ lọc đã cho qua hay chặn ở bước nào để đánh giá phạm vi ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội vận hành phát hiện worker gửi request bất thường tới nhiều IP private nhưng không có correlation ID giữa job, tenant, URL gốc và DNS resolution để truy nguyên nguồn phát sinh."
+        resolve: "Sinh và truyền xuyên suốt một correlation_id (kèm trace_id, tenant_id, job_id, tên tính năng nguồn) từ request API đầu vào vào thông điệp hàng đợi cho tới worker outbound và log phân giải DNS/proxy. Nhờ đó có thể truy ngược ngay từ cảnh báo IP private trên tường lửa/egress về đúng tenant, API và dữ liệu đầu vào gây ra; áp dụng cho mọi kiến trúc xử lý outbound bất đồng bộ."
+        knowledge: "Trong hệ thống hướng sự kiện hoặc hàng đợi nền, ngữ cảnh người dùng ban đầu bị mất nếu không truyền tải tường minh qua metadata của job. Context propagation là nền tảng của khả năng truy nguyên (traceability) giúp phân biệt lưu lượng hợp lệ với khai thác SSRF đa bước của một tenant cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,83 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Văn hóa DevOps, quy trình Git và độ tin cậy kiểm thử CI"
+    cases:
+      - index: 0
+        situation: "Một công ty bán lẻ có nhóm phát triển hoàn thành tính năng mỗi tuần nhưng nhóm vận hành chỉ cho triển khai vào tối cuối tháng; hồ sơ bàn giao gồm danh sách thay đổi dài, nhiều mục thiếu hướng dẫn giám sát và người chịu trách nhiệm. Sau đợt phát hành gần nhất, lỗi tính tiền xuất hiện vào cuối tuần nhưng lập trình viên không có quyền xem log production, còn đội trực ca không nắm luồng nghiệp vụ để phân loại ảnh hưởng. Ban quản lý muốn tăng tốc phát hành bằng cách mua thêm công cụ CI/CD mà chưa thay đổi quy trình phối hợp; nhóm cần đánh giá các điểm đứt gãy phản hồi và trách nhiệm xuyên suốt vòng đời dịch vụ."
+        resolve: "Không đầu tư mua thêm công cụ trước khi tháo gỡ điểm nghẽn tổ chức: chuyển sang mô hình đội sản phẩm liên chức năng cùng chịu trách nhiệm xuyên suốt (You build it, you run it), nơi lập trình viên tham gia trực ca cấp hai và có quyền truy cập chỉ đọc tới hệ thống log/metric tập trung của production (đã ẩn dữ liệu nhạy cảm). Thay thế biên bản bàn giao cuối tháng bằng quy trình triển khai các lô nhỏ thường xuyên hơn kèm định nghĩa sẵn sàng vận hành (runbook, dashboard, cảnh báo và chủ sở hữu rõ ràng trước khi lên production)."
+        knowledge: "DevOps đặt trọng tâm vào văn hóa trách nhiệm chung và rút ngắn vòng phản hồi (fast feedback) trước công cụ; tự động hóa chỉ khuếch đại tốc độ khi quy trình phối hợp và quyền quan sát giữa Dev và Ops được thông suốt. Gom nhiều tuần thay đổi vào một đợt triển khai lớn làm tăng rủi ro sự cố và khiến việc khoanh vùng lỗi trở nên tốn kém."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sản phẩm có sáu nhóm cùng phát triển trên Git, mỗi nhóm giữ nhánh tính năng nhiều tuần và chỉ tích hợp trước ngày phát hành; các thay đổi cấu trúc dữ liệu và hợp đồng API xung đột khiến việc merge mất ba ngày, trong khi pipeline trên từng nhánh đều xanh. Một lần sửa nóng trực tiếp trên nhánh release không được đưa trở lại nhánh chính nên lỗi tương tự tái xuất hiện ở đợt sau, còn reviewer phải đọc hàng nghìn dòng thay đổi trong một pull request. Nhóm kỹ thuật cần đánh giá tác động của kích thước lô thay đổi, cách tích hợp mã và luồng phản hồi tới khả năng phân phối ổn định."
+        resolve: "Áp dụng phát triển hướng nhánh chính (Trunk-Based Development) với các pull request nhỏ được tích hợp liên tục hằng ngày vào nhánh chính, kết hợp feature flags để ẩn các phần tính năng chưa hoàn thiện thay vì giữ nhánh kéo dài nhiều tuần. Quy định mọi bản sửa nóng (hotfix) phải được tạo từ nhánh chính hoặc bắt buộc cherry-pick/merge ngược về nhánh chính ngay trong ngày kèm kiểm thử tự động khóa lỗi tái diễn, và đặt giới hạn kích thước PR để reviewer kiểm soát được chất lượng thay đổi."
+        knowledge: "Tích hợp liên tục (Continuous Integration) đòi hỏi mọi thành viên hợp nhất mã vào nhánh chung ít nhất mỗi ngày một lần để phát hiện xung đột API/schema sớm khi kích thước lô thay đổi (batch size) còn nhỏ. Nhánh sống lâu (long-lived branches) tạo ảo giác an toàn giả tạo vì pipeline xanh cục bộ không kiểm chứng được khả năng tương thích giữa sáu nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ đặt hàng có pipeline CI chạy unit test, integration test và quét chất lượng mã, nhưng gần một phần tư các lần chạy bị đánh dấu thất bại do bài kiểm thử phụ thuộc thời gian hoặc dữ liệu còn sót từ job khác. Để kịp tiến độ, các nhóm thường bấm chạy lại đến khi xanh và bỏ qua một số bài kiểm thử chậm; trong khi đó một lỗi hợp đồng với dịch vụ thanh toán chỉ xuất hiện sau triển khai. Người phụ trách cần đánh giá độ tin cậy của tín hiệu kiểm thử, mức cô lập của môi trường CI và cách xác định điều kiện phát hành khi tốc độ phản hồi và mức bao phủ có xung đột."
+        resolve: "Chặn thói quen bấm chạy lại để lừa tín hiệu CI bằng cách cách ly ngay các bài kiểm thử chập chờn (flaky tests) sang danh sách sửa ưu tiên và chạy mỗi job trong môi trường cô lập hoàn toàn (container/database tạm sạch cho từng lượt, giả lập thời gian qua clock injection thay vì `Thread.sleep`). Phân tầng bộ kiểm thử theo tốc độ phản hồi: unit test và contract test (kiểm chứng hợp đồng API với dịch vụ thanh toán) chạy bắt buộc trên mọi PR để giữ tốc độ nhanh, còn bộ kiểm thử tích hợp/E2E nặng chạy ổn định trên nhánh chính trước bước promotion."
+        knowledge: "Pipeline CI chỉ có giá trị khi tín hiệu đỏ/xanh mang tính tất định (deterministic): flaky test làm mất niềm tin vào tự động hóa khiến kỹ sư bỏ qua lỗi thật. Kết hợp cô lập dữ liệu kiểm thử theo lượt chạy và kiểm thử hợp đồng (Consumer-Driven Contract Testing) giúp bắt sớm sai lệch giao tiếp liên dịch vụ mà không làm chậm quá trình phát triển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Nhất quán artifact phát hành và hạ tầng dạng mã (IaC)"
+    cases:
+      - index: 0
+        situation: "Đội phát hành xây dựng riêng một container image từ cùng Git tag cho staging và production; staging vượt qua kiểm thử nghiệm thu nhưng đến lúc triển khai production, image mới kéo base image khác và sinh digest không trùng với bản đã kiểm chứng. Đồng thời cấu hình feature flag trên production được chỉnh thủ công, còn một migration database được áp dụng trước khi có xác nhận khả năng chạy lại phiên bản ứng dụng cũ. Khi hệ thống tăng lỗi, nhóm chỉ biết tên phiên bản hiển thị trên dashboard mà không xác định được artifact và trạng thái dữ liệu tương ứng; đội DevOps cần đánh giá khả năng truy vết, thăng cấp và khôi phục bản phát hành."
+        resolve: "Áp dụng nguyên tắc Build Once, Deploy Many: xây dựng duy nhất một container image, ghim base image theo digest và chỉ thăng cấp (promote) chính SHA256 digest đã vượt qua staging sang production thay vì build lại theo Git tag. Đưa cấu hình feature flag vào hệ thống quản trị có lịch sử thay đổi (GitOps/Config Service) và bắt buộc mọi database migration tuân thủ mẫu tương thích hai chiều (expand-and-contract) để ứng dụng phiên bản cũ vẫn chạy an toàn nếu cần quay lui."
+        knowledge: "Sự khác biệt giữa artifact đã kiểm thử ở staging và artifact triển khai ở production cùng các thay đổi cấu hình thủ công là nguồn gốc phổ biến của sự cố không thể tái lập. Truy vết phát hành đáng tin cậy đòi hỏi liên kết chặt SHA256 digest của artifact, cấu hình môi trường dạng mã và lược đồ cơ sở dữ liệu tương thích ngược."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một doanh nghiệp khai báo hạ tầng bằng Terraform để dựng môi trường development, testing và production, nhưng sau sự cố mạng, quản trị viên mở thêm cổng trên console cloud và quên cập nhật mã cấu hình. Lần triển khai tiếp theo dự kiến hoàn nguyên thay đổi thủ công, trong khi staging sử dụng bộ biến và secret cũ nên không phát hiện được lỗi kết nối trước khi lên production. Nhóm phát triển cho rằng pipeline báo áp dụng hạ tầng thành công là đủ, còn đội vận hành yêu cầu kiểm tra trạng thái thực tế và ranh giới truy cập; nhóm cần phân tích drift, tính nhất quán môi trường và cách kiểm chứng thay đổi hạ tầng."
+        resolve: "Chạy lệnh đối chiếu trạng thái (`terraform plan` / drift detection) trên production ngay trước khi hoàn nguyên để đánh giá xem cổng mở thủ công đó có đang phục vụ lưu lượng sống hay không rồi mới đưa vào mã nguồn IaC hoặc loại bỏ có kiểm soát. Thiết lập quy trình khóa chỉnh sửa trực tiếp trên console (chỉ cho phép tài khoản break-glass khi khẩn cấp và phải đối soát lại vào Git trong 24 giờ), đồng thời đồng bộ cấu trúc biến/dịch vụ giữa staging với production để kiểm chứng plan trên môi trường giống thật trước khi áp dụng."
+        knowledge: "Configuration drift xảy ra khi trạng thái hạ tầng thực tế trên cloud lệch khỏi mã nguồn Infrastructure as Code do thao tác thủ công ngoài luồng (ClickOps). Pipeline báo `apply` thành công chỉ phản ánh việc thực thi không lỗi cú pháp chứ không chứng minh hạ tầng khớp với nhu cầu ứng dụng nếu môi trường thử nghiệm và cấu hình biến không tương đồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quan sát hệ thống, bảo mật luồng phân phối và học hỏi từ sự cố"
+    cases:
+      - index: 0
+        situation: "Hệ thống giao đồ ăn có dashboard CPU, bộ nhớ và tỷ lệ phản hồi HTTP thành công, nhưng khách hàng liên tục phản ánh đơn giao chậm vì hàng đợi xử lý sự kiện bị tích tụ và một số worker không gửi thông báo hoàn tất. Cảnh báo chỉ kích hoạt khi máy chủ ngừng hoạt động, còn trace giữa API, message broker và worker bị đứt vì thiếu thông tin tương quan; đội phát triển chỉ xem log ứng dụng trong khi vận hành theo dõi tài nguyên. Nhóm cần đánh giá tín hiệu quan sát gắn với trải nghiệm người dùng, cách xác định phạm vi lỗi và luồng phản hồi từ production về công việc phát triển."
+        resolve: "Bổ sung ngay các chỉ số hướng người dùng (SLI) vào dashboard và cảnh báo như độ trễ xử lý đơn hàng đầu cuối, độ tuổi thông điệp trong hàng đợi (queue lag/age) và tỷ lệ gửi thông báo thành công thay vì chỉ cảnh báo khi máy chủ sập. Chuẩn hóa việc chèn và truyền `correlationId` / W3C `traceparent` qua tiêu đề thông điệp (message headers) giữa API, message broker và worker, đồng thời hợp nhất log ứng dụng với metric hạ tầng trên một hệ thống quan sát chung cho cả Dev và Ops."
+        knowledge: "Tài nguyên hệ thống thấp (CPU/RAM) không đồng nghĩa dịch vụ khỏe mạnh với người dùng; khả năng quan sát (observability) hiệu quả phải đo triệu chứng trải nghiệm người dùng (độ trễ, tỷ lệ lỗi nghiệp vụ, tồn đọng hàng đợi) và nối mạch truy vết phân tán xuyên qua giao tiếp bất đồng bộ bằng correlation/trace context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pipeline triển khai dịch vụ tài chính phát hiện dependency có advisory nghiêm trọng và một token cloud bị in ra log của job kiểm thử, nhưng nhóm sản phẩm cho rằng các vấn đề bảo mật chỉ cần xử lý ở đợt kiểm toán quý. Runner CI dùng quyền ghi registry và triển khai production dù pull request đến từ nhánh thử nghiệm, còn chính sách hiện tại chặn mọi cảnh báo SCA theo điểm số mà không ghi nhận mức phơi nhiễm hoặc ngoại lệ. Nhóm DevSecOps cần đánh giá cách đưa kiểm soát an toàn vào luồng phân phối, quyền của pipeline và cơ chế phối hợp giữa bảo mật, phát triển và vận hành khi xuất hiện rủi ro mới."
+        resolve: "Thu hồi ngay token cloud bị in ra log, bật bộ lọc che giấu bí mật tự động và đưa kiểm soát bảo mật trực tiếp vào từng bước pipeline (shift-left) thay vì chờ kiểm toán quý. Giới hạn quyền ghi registry và triển khai production chỉ cho nhánh chính/môi trường được bảo vệ sau phê duyệt (tách biệt hoàn toàn khỏi nhánh thử nghiệm), đồng thời nâng cấp chính sách SCA từ chặn cứng theo điểm CVSS thuần túy sang đánh giá theo mức độ phơi nhiễm thực tế (reachability/VEX) kèm quy trình ngoại lệ có chủ sở hữu và thời hạn vá."
+        knowledge: "DevSecOps tích hợp bảo mật liên tục vào vòng đời phân phối với nguyên tắc đặc quyền tối thiểu cho runner/pipeline và phản hồi nhanh cho lập trình viên ngay tại pull request. Đánh giá rủi ro theo ngữ cảnh sử dụng thực tế kết hợp cơ chế ngoại lệ có kiểm toán giúp cân bằng giữa an toàn tài chính và tốc độ phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong đợt khuyến mại, API đặt vé gặp lỗi liên tục sau khi tăng lưu lượng; đội trực ca khởi động lại pod và chỉnh cấu hình tại production để khôi phục tạm thời, nhưng không ghi các bước xử lý vào hệ thống quản lý thay đổi. Cuộc họp hậu sự cố chỉ tập trung tìm người viết đoạn mã gây lỗi, trong khi log cho thấy cảnh báo dung lượng đã bị bỏ qua từ nhiều tuần và runbook không nêu ai có quyền quyết định rollback. Ba tháng sau lỗi tương tự xảy ra với nhóm trực ca khác; tổ chức cần đánh giá trách nhiệm chung, chất lượng học hỏi sau sự cố và cách chuyển phát hiện vận hành thành cải tiến có thể kiểm chứng."
+        resolve: "Thay đổi cuộc họp hậu sự cố sang mô hình kiểm điểm không đổ lỗi (blameless postmortem) tập trung phân tích lỗi hệ thống: tại sao cảnh báo dung lượng bị nhiễu và bỏ qua, tại sao thiếu đường dẫn thay đổi khẩn cấp ghi vết tự động, và bổ sung ngay quyền/tiêu chí kích hoạt rollback rõ ràng vào runbook trực ca. Chuyển các phát hiện từ hậu kiểm thành hạng mục hành động (action items) có người phụ trách, hạn hoàn thành và kiểm thử diễn tập để xác minh trước kỳ khuyến mại tiếp theo."
+        knowledge: "Khắc phục tạm thời không ghi nhận (undocumented hotfix) và văn hóa tìm cá nhân chịu trách nhiệm khiến tổ chức che giấu vấn đề và tái diễn cùng một sự cố ở các ca trực khác. Học hỏi sau sự cố chỉ thực sự tạo giá trị khi cải thiện hệ thống cảnh báo, làm rõ thẩm quyền rollback và biến bài học thành thay đổi kỹ thuật được kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đo lường hiệu quả phân phối (DORA) và chiến lược phát hành từng bước"
+    cases:
+      - index: 0
+        situation: "Ban lãnh đạo muốn đo hiệu quả chuyển đổi DevOps bằng bốn chỉ số DORA, nhưng dashboard hiện tính mọi lần chạy pipeline là một lần triển khai, đo lead time từ lúc tạo release thay vì từ thay đổi mã, và chỉ ghi change failure khi rollback tự động. Một nhóm tăng tần suất bằng cách chia nhỏ các lần redeploy không đổi artifact, trong khi nhóm khác ít phát hành vì phải chờ kiểm duyệt thủ công; khách hàng vẫn thấy thời gian sửa lỗi kéo dài. Nhóm cải tiến cần đánh giá nguồn dữ liệu, đơn vị đo, nguy cơ tối ưu sai chỉ số và cách liên hệ số liệu phân phối với giá trị và độ ổn định của dịch vụ."
+        resolve: "Chuẩn hóa lại định nghĩa và nguồn dữ liệu cho bốn chỉ số DORA: Deployment Frequency chỉ đếm các thay đổi mã/artifact thực sự đưa được giá trị lên production; Lead Time for Changes đo từ thời điểm commit được merge tới khi chạy thành công trên production; Change Failure Rate tính mọi sự cố gây suy giảm dịch vụ, hotfix hay rollback (cả thủ công lẫn tự động); và Time to Restore Service đo từ lúc phát hiện sự cố tới khi phục hồi SLO. Dùng bộ chỉ số DORA để nhận diện nút thắt như bước kiểm duyệt thủ công thay vì gắn KPI thưởng phạt dẫn đến chia nhỏ redeploy giả tạo."
+        knowledge: "Bốn chỉ số DORA (Deployment Frequency, Lead Time for Changes, Change Failure Rate, Mean Time to Restore) phản ánh đồng thời cả tốc độ phân phối lẫn độ ổn định vận hành (theo định luật Goodhart, tối ưu lệch một chỉ số giả tạo sẽ làm hỏng mục tiêu kinh doanh). Đo chính xác từ sự kiện Git và sự cố production thực tế giúp tìm đúng điểm nghẽn quy trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng đặt lịch khám muốn phát hành tính năng đặt hẹn mới trước chiến dịch lớn, nhưng API mới đòi hỏi client cũ tương thích và dịch vụ nhắn tin của đối tác thường chậm vào giờ cao điểm. Nhóm sản phẩm đề xuất bật tính năng cho toàn bộ người dùng ngay khi pipeline xanh, trong khi SRE muốn có bằng chứng từ lưu lượng thật, khả năng vô hiệu hóa tính năng và tiêu chí dừng triển khai nếu tỷ lệ đặt lịch thành công giảm. Các đội chưa thống nhất ai theo dõi phản hồi khách hàng hay có quyền dừng rollout; nhóm cần đánh giá quy trình phát hành từng bước, ranh giới giữa deploy và release, cùng cách ra quyết định dựa trên tín hiệu vận hành."
+        resolve: "Tách biệt bước triển khai hạ tầng (deploy) khỏi bước mở tính năng cho người dùng (release) bằng feature flag kết hợp chiến lược phát hành từng bước (canary rollout từ 5% -> 25% -> 100% lưu lượng) và bảo đảm hợp đồng API tương thích ngược cho phiên bản client cũ. Thiết lập thỏa thuận chung trước khi rollout: định nghĩa rõ ngưỡng SLI dừng khẩn cấp (ví dụ tỷ lệ đặt lịch thành công giảm hoặc độ trễ đối tác nhắn tin vượt ngưỡng), phân công người giám sát theo thời gian thực và trao quyền tắt flag hoặc rollback ngay lập tức cho kỹ sư trực/SRE khi vượt ngưỡng."
+        knowledge: "Phát hành an toàn tách rời việc đưa mã lên máy chủ (deployment) với việc phát hành tính năng tới khách hàng (release) thông qua feature flags và canary delivery. Quyết định mở rộng hay dừng rollout phải dựa trên dữ liệu SLI/SLO thực tế từ production với thẩm quyền can thiệp được thống nhất giữa Product, Dev và SRE."
+        answer: ""
+        readmeRelated:
+          anchorList: []

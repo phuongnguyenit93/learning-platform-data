@@ -1,0 +1,480 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tài sản, phân loại dữ liệu, CIA triad và quản trị rủi ro"
+    cases:
+      - index: 0
+        situation: "Một công ty lập asset inventory chỉ từ máy chủ do bộ phận hạ tầng quản lý; các SaaS do từng phòng ban tự đăng ký, kho dữ liệu thử nghiệm và thiết bị cá nhân truy cập công việc không được ghi nhận nên phạm vi bảo vệ bị thiếu."
+        resolve: "Mở rộng danh mục tài sản (Asset Inventory) bao gồm cả ứng dụng SaaS, kho dữ liệu thử nghiệm và thiết bị đầu cuối bằng cách tích hợp phát hiện tự động từ hệ thống SSO/IdP, nhật ký tường lửa/CASB, hóa đơn mua sắm phòng ban và gắn chủ sở hữu rõ ràng cho từng tài sản. Thiết lập quy trình rà soát định kỳ để kiểm soát Shadow IT."
+        knowledge: "Bạn không thể bảo vệ thứ bạn không biết mình đang sở hữu. Quản lý tài sản toàn diện là nền tảng đầu tiên của mọi khung bảo mật (như NIST CSF hoặc CIS Controls), giúp xác định ranh giới dữ liệu nhạy cảm và tránh điểm mù ở các dịch vụ SaaS hoặc môi trường thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Data classification chỉ dựa trên tên database mà không xét nội dung từng trường; bảng chứa số định danh và thông tin sức khỏe bị gắn nhãn internal thông thường, dẫn tới áp dụng sai quyền truy cập và thời hạn lưu trữ."
+        resolve: "Triển khai phân loại dữ liệu dựa trên nội dung thực tế ở cấp độ cột và trường dữ liệu (tự động quét nhận diện PII/PHI/PCI), gắn nhãn phân loại trực tiếp với chính sách kiểm soát truy cập, mã hóa và thời hạn lưu trữ tương ứng theo mức độ nhạy cảm cao nhất có mặt trong bảng hoặc bộ dữ liệu."
+        knowledge: "Tên bảng hoặc tên cơ sở dữ liệu thường không phản ánh chính xác dữ liệu nhạy cảm ẩn bên trong (như các cột ghi chú tự do hoặc bảng phụ). Nguyên tắc phân loại dữ liệu theo mức cao nhất (high-water mark) bảo đảm mọi trường nhạy cảm đều nhận đủ biện pháp bảo vệ tương xứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ đánh giá CIA triad chỉ ưu tiên confidentiality bằng cách mã hóa toàn bộ dữ liệu nhưng không có dự phòng hoặc kế hoạch khôi phục; sự cố khóa mã hóa làm hệ thống ngừng phục vụ và mục tiêu availability bị bỏ quên."
+        resolve: "Cân bằng cả ba trụ cột CIA khi thiết kế kiểm soát bảo mật: kết hợp mã hóa với cơ chế dự phòng khóa đa vùng hoặc HSM backup có phê duyệt kép, lưu trữ sao lưu dữ liệu độc lập và kiểm thử khôi phục định kỳ để bảo đảm tính sẵn sàng (Availability) mà không làm suy yếu tính bí mật (Confidentiality)."
+        knowledge: "Tam giác CIA (Confidentiality, Integrity, Availability) đòi hỏi sự đánh đổi và cân bằng có chủ đích theo yêu cầu nghiệp vụ; tối ưu cực đoan cho tính bí mật mà bỏ qua khả năng phục hồi khóa và dữ liệu biến cơ chế bảo vệ thành điểm lỗi đơn làm gián đoạn toàn bộ dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm đánh giá integrity (tính toàn vẹn) chỉ tập trung ngăn sửa dữ liệu mà không kiểm soát quyền đọc và confidentiality; một tài khoản nội bộ có thể tải hàng loạt hồ sơ hợp lệ về mặt kỹ thuật nhưng trái phép về mục đích."
+        resolve: "Áp dụng đồng thời kiểm soát đọc (Confidentiality) bên cạnh kiểm soát ghi (Integrity): thu hẹp quyền đọc theo nhu cầu công việc (Need-to-Know / Least Privilege), giới hạn truy vấn hàng loạt và xuất dữ liệu, đồng thời giám sát hành vi tải dữ liệu bất thường (UEBA/DLP)."
+        knowledge: "Integrity bảo đảm dữ liệu không bị sửa đổi trái phép, còn Confidentiality bảo đảm dữ liệu không bị tiết lộ trái phép. Một người dùng có quyền đọc hợp lệ về mặt kỹ thuật vẫn có thể gây rò rỉ dữ liệu nghiêm trọng nếu thiếu nguyên tắc Need-to-Know và giới hạn truy xuất hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Threat model của ứng dụng chỉ liệt kê hacker bên ngoài; nhân viên nội bộ, nhà cung cấp, tài khoản dịch vụ bị chiếm và lỗi cấu hình tự động hóa không được xét trong các luồng tin cậy."
+        resolve: "Thực hiện mô hình hóa mối đe dọa (Threat Modeling theo STRIDE trên Data Flow Diagram) cho mọi ranh giới tin cậy, bao gồm cả tác nhân nội bộ có đặc quyền (insider threat), tài khoản dịch vụ bị thỏa hiệp, truy cập từ bên thứ ba và sai sót từ đường ống tự động hóa; thiết kế kiểm soát tách nhiệm vụ và giới hạn bán kính ảnh hưởng cho từng luồng."
+        knowledge: "Threat modeling đầy đủ phải phân tích kẻ tấn công cả từ bên ngoài lẫn bên trong ranh giới mạng. Giả định các thành phần nội bộ, nhà cung cấp hay quy trình tự động hóa luôn vô hại tạo ra những đường tấn công không có lớp phòng vệ bù trừ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm coi vulnerability scan có điểm CVSS cao là rủi ro lớn nhất mà không xét khả năng khai thác, mức phơi nhiễm, dữ liệu bị ảnh hưởng và kiểm soát bù trừ; thứ tự khắc phục không phản ánh rủi ro thực tế."
+        resolve: "Chuyển từ ưu tiên vá lỗi thuần theo CVSS Base Score sang mô hình quản lý lỗ hổng dựa trên rủi ro (Risk-Based Vulnerability Management): kết hợp CVSS với xác suất bị khai thác thực tế (EPSS, danh mục KEV), mức độ tiếp xúc mạng (internet-facing so với cô lập nội bộ), độ quan trọng của tài sản và hiệu lực của các kiểm soát bù trừ hiện có."
+        knowledge: "Rủi ro là hàm của Khả năng xảy ra (Likelihood) nhân với Tác động (Impact), còn CVSS Base Score chủ yếu đo mức độ nghiêm trọng kỹ thuật lý thuyết của lỗ hổng trong cô lập. Xếp hạng vá lỗi theo bối cảnh thực tế giúp tập trung nguồn lực vào các lỗ hổng có nguy cơ bị khai thác cao trên tài sản trọng yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một rủi ro được chấp nhận vì hệ thống sắp thay thế nhưng dự án trì hoãn nhiều quý; quyết định risk acceptance không có chủ sở hữu, ngày hết hạn hoặc điều kiện đánh giá lại."
+        resolve: "Chuẩn hóa quy trình phê duyệt chấp nhận rủi ro (Risk Acceptance / Exception): mọi ngoại lệ phải gắn tên người chịu trách nhiệm (risk owner có thẩm quyền), lý do kinh doanh, các kiểm soát bù trừ tạm thời, ngày hết hạn bắt buộc (ví dụ 90 ngày) và tự động kích hoạt tái thẩm định hoặc thu hồi ngoại lệ nếu quá hạn."
+        knowledge: "Chấp nhận rủi ro là một quyết định quản trị có điều kiện và thời hạn, không phải sự miễn trừ vĩnh viễn. Thiếu thời hạn hết hạn và chủ sở hữu khiến ngoại lệ tạm thời biến thành nợ kỹ thuật bảo mật kéo dài nhiều năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phòng vệ nhiều lớp, Zero Trust và kiểm soát danh tính, truy cập"
+    cases:
+      - index: 0
+        situation: "Kiểm soát bảo mật được thiết kế chỉ dựa vào một firewall biên; khi tài khoản hợp lệ bị chiếm, attacker di chuyển ngang qua mạng nội bộ mà không gặp lớp kiểm soát bổ sung."
+        resolve: "Triển khai mô hình Phòng vệ nhiều lớp (Defense in Depth): bổ sung xác thực đa yếu tố chống phishing cho tài khoản, phân tách mạng nội bộ (micro-segmentation), yêu cầu xác thực và ủy quyền giữa các dịch vụ nội bộ, bật EDR trên máy trạm và máy chủ cùng giám sát hành vi di chuyển ngang."
+        knowledge: "Mô hình bảo mật kiểu vỏ cứng ruột mềm sụp đổ ngay khi kẻ tấn công vượt qua được lớp biên (qua phishing hoặc lộ tài khoản). Phòng vệ theo chiều sâu bảo đảm nếu một lớp kiểm soát thất bại, vẫn còn nhiều lớp độc lập phía sau ngăn chặn hoặc phát hiện kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Kiến trúc zero trust được quảng bá nhưng mạng nội bộ vẫn mặc định tin cậy mọi workload cùng subnet; thiết bị bị xâm nhập có thể truy cập dịch vụ không liên quan mà không xác minh danh tính và ngữ cảnh."
+        resolve: "Áp dụng triết lý Zero Trust thực chất cho lưu lượng đông-tây (east-west traffic): yêu cầu mọi workload phải có danh tính mật mã riêng (như chứng thư mTLS/SPIFFE), xác thực hai chiều và kiểm tra chính sách truy cập theo dịch vụ đích cụ thể bất kể cùng subnet, kết hợp chính sách mạng chặn mặc định."
+        knowledge: "Nguyên tắc cốt lõi của Zero Trust là không mặc định tin cậy mà luôn xác minh — vị trí mạng (cùng VLAN hay subnet) không còn là bằng chứng đáng tin cậy. Mọi yêu cầu truy cập phải được xác thực, ủy quyền và mã hóa theo danh tính workload và ngữ cảnh tại thời điểm kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Chính sách authorization và least privilege được áp dụng cho người dùng nhưng service account vẫn có quyền quản trị toàn bộ môi trường; một workload bị chiếm có thể sửa cấu hình và đọc dữ liệu của nhiều hệ thống."
+        resolve: "Áp dụng nguyên tắc quyền tối thiểu (Least Privilege) chặt chẽ cho mọi danh tính phi con người (service account / machine identity): tách riêng tài khoản cho từng workload, chỉ cấp đúng quyền thao tác trên đúng tài nguyên nghiệp vụ của nó, loại bỏ quyền quản trị hoặc wildcard và dùng thông tin xác thực ngắn hạn tự xoay vòng."
+        knowledge: "Tài khoản dịch vụ (Non-Human Identities) thường có số lượng lớn, chạy tự động và ít được giám sát hơn tài khoản người dùng; nếu cấp quyền quá rộng, bất kỳ lỗ hổng thực thi mã hay SSRF nào trên một ứng dụng phụ cũng cho phép kẻ tấn công chiếm quyền toàn bộ hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhiều quản trị viên dùng chung một tài khoản root để thao tác ngoài giờ; audit log không thể quy hành động về cá nhân và khi credential bị lộ không thể thu hồi riêng cho một người."
+        resolve: "Vô hiệu hóa việc dùng chung tài khoản root hoặc admin; cấp cho mỗi quản trị viên một tài khoản định danh cá nhân gắn MFA mạnh và cấp quyền nâng cao tạm thời theo phiên (Just-in-Time PAM có ghi log phiên làm việc). Chỉ giữ tài khoản root cho kịch bản break-glass khẩn cấp được niêm phong và giám sát nghiêm ngặt."
+        knowledge: "Tài khoản dùng chung (shared accounts) phá hủy tính quy trách nhiệm cá nhân (accountability) và không chối bỏ (non-repudiation), khiến điều tra sự cố không thể xác định ai đã thực hiện thao tác và gây gián đoạn toàn bộ nhóm khi phải đổi thông tin đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Tài khoản nhân viên chuyển bộ phận vẫn giữ nhóm quyền cũ vì quy trình mover chỉ thêm role mới mà không rà soát role đã có; quyền tích lũy vượt nhu cầu công việc."
+        resolve: "Chuẩn hóa quy trình Joiner-Mover-Leaver (JML) tự động kết nối với hệ thống nhân sự: khi nhân viên đổi bộ phận (Mover), mặc định thu hồi các nhóm quyền đặc thù của vị trí cũ trước hoặc đồng thời với cấp quyền mới, kết hợp chiến dịch tái chứng nhận quyền truy cập định kỳ (Access Review) bởi quản lý trực tiếp."
+        knowledge: "Hiện tượng tích lũy đặc quyền (Privilege Creep) xảy ra khi người dùng chỉ được cộng thêm quyền qua các lần chuyển việc mà không bao giờ bị gỡ bỏ quyền cũ, làm mở rộng dần bề mặt rủi ro nội bộ theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Tài khoản nhà thầu được tạo không có ngày hết hạn và không gắn với người bảo trợ; hợp đồng kết thúc nhưng credential vẫn hoạt động trong hệ thống."
+        resolve: "Bắt buộc gắn ngày hết hạn tự động (expiration date) khớp thời hạn hợp đồng và chỉ định một nhân viên toàn thời gian làm người bảo trợ (sponsor) cho mọi tài khoản nhà thầu hoặc đối tác; yêu cầu gia hạn chủ động có phê duyệt mới được tiếp tục duy trì tài khoản và tự động khóa khi hết hạn."
+        knowledge: "Tài khoản mồ côi (orphaned accounts) của nhân sự bên ngoài là mục tiêu ưa thích của kẻ tấn công vì ít có chủ thể thật theo dõi cảnh báo đăng nhập. Quản trị vòng đời danh tính bên ngoài đòi hỏi cơ chế tự động hết hạn và gắn trách nhiệm giải trình nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Authentication cho quản trị chỉ yêu cầu mật khẩu và OTP SMS; attacker thực hiện SIM swap hoặc phishing để vượt lớp xác minh thứ hai mà tổ chức tưởng là MFA mạnh."
+        resolve: "Nâng cấp bắt buộc phương thức MFA cho toàn bộ tài khoản quản trị viên và truy cập đặc quyền sang chuẩn chống phishing (Phishing-Resistant MFA như khóa bảo mật phần cứng FIDO2/WebAuthn hoặc chứng thư số phần cứng), đồng thời gỡ bỏ SMS OTP khỏi nhóm tài khoản đặc quyền."
+        knowledge: "Không phải mọi cơ chế MFA đều có độ mạnh như nhau: SMS dễ tổn thương trước SIM swap hoặc đánh chặn viễn thông, và cả SMS lẫn TOTP đều dễ bị vượt qua bởi trang đăng nhập giả mạo chuyển tiếp theo thời gian thực (AiTM phishing). FIDO2 ràng buộc mật mã với tên miền hợp lệ nên chống được phishing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Người dùng liên tục nhận push MFA ngoài ý muốn và cuối cùng bấm Approve; hệ thống không có number matching, giới hạn prompt hoặc cảnh báo hành vi MFA fatigue."
+        resolve: "Bật tính năng number matching (buộc nhập hoặc chọn đúng con số hiển thị trên màn hình đăng nhập) kèm hiển thị tên ứng dụng và vị trí yêu cầu trên thông báo push, áp đặt giới hạn tốc độ gửi push và tự động khóa tạm hoặc cảnh báo đội bảo mật khi có nhiều lần từ chối hay yêu cầu liên tiếp bất thường."
+        knowledge: "Tấn công MFA Fatigue (Prompt Bombing) lợi dụng việc kẻ tấn công đã có mật khẩu gửi dồn dập thông báo push để làm nạn nhân mệt mỏi hoặc bấm nhầm Approve. Number matching loại bỏ khả năng phê duyệt mù vì buộc người dùng phải nhìn thấy đúng phiên đăng nhập đang thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Phiên đăng nhập vẫn tồn tại trên thiết bị cũ sau khi người dùng đổi mật khẩu và báo mất thiết bị; hệ thống chỉ cập nhật credential mà không revoke session hoặc refresh token."
+        resolve: "Liên kết thao tác đổi mật khẩu, đặt lại mật khẩu và báo mất thiết bị với cơ chế thu hồi toàn bộ phiên đang hoạt động (session revocation) cùng refresh token trên mọi thiết bị khác; kết hợp quản lý trạng thái phiên tập trung hoặc access token ngắn hạn để thay đổi có hiệu lực gần như tức thời."
+        knowledge: "Credential (mật khẩu) và Session hoặc Refresh Token có vòng đời tách biệt; nếu chỉ đổi mật khẩu mà giữ nguyên session cookie hay refresh token đã cấp trước đó, kẻ tấn công hoặc thiết bị bị mất vẫn duy trì quyền truy cập liên tục không cần mật khẩu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "API xác minh người gọi đã đăng nhập nhưng không kiểm tra quyền trên từng object; thay ID trong URL cho phép đọc hồ sơ thuộc người dùng khác."
+        resolve: "Thực hiện kiểm tra phân quyền ở cấp độ đối tượng (Object-Level Authorization) trên mọi endpoint API đọc, sửa hoặc xóa tài nguyên: đối chiếu quyền sở hữu hoặc quan hệ truy cập giữa danh tính người gọi từ phiên đã xác thực với chính đối tượng mục tiêu trong CSDL; chỉ dùng ID ngẫu nhiên khó đoán làm lớp phụ trợ chứ không thay thế kiểm tra quyền."
+        knowledge: "Đây là lỗ hổng Broken Object Level Authorization (BOLA / IDOR) — đứng đầu danh sách rủi ro API phổ biến. Việc xác thực thành công chỉ cho biết người dùng là ai, không chứng minh họ được phép truy cập vào bản ghi ID cụ thể đang yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Secret của service account được đặt trực tiếp trong file cấu hình và chia sẻ qua email; nhiều bản sao không được kiểm soát khiến rotation và xác định phạm vi lộ lọt khó khăn."
+        resolve: "Loại bỏ bí mật tĩnh khỏi tệp cấu hình và kênh trao đổi chat hay email; chuyển sang quản lý bí mật tập trung qua Secret Manager hoặc Vault với cơ chế nạp động lúc chạy (runtime injection) hay xác thực phi bí mật qua Workload Identity (OIDC/IAM role), thu hồi ngay các secret từng gửi qua email và thiết lập chu kỳ xoay vòng tự động."
+        knowledge: "Mỗi bản sao mật khẩu hay API key lưu rải rác trong tệp cấu hình và hộp thư làm tăng cấp số nhân bề mặt lộ lọt và khiến việc xoay vòng trở nên nặng nề. Quản lý bí mật tập trung hoặc danh tính ngắn hạn loại bỏ nhu cầu chia sẻ chuỗi bí mật thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Quy trình break-glass cấp quyền khẩn cấp nhưng không có thời hạn tự hết, lý do bắt buộc hoặc hậu kiểm; tài khoản đặc quyền tạm thời trở thành đường truy cập thường trực."
+        resolve: "Thiết kế cơ chế break-glass cấp quyền tạm thời có thời hạn tự động thu hồi (time-bound JIT access), yêu cầu ghi rõ mã sự cố và lý do kích hoạt, gửi cảnh báo thời gian thực tới ban bảo mật khi sử dụng và bắt buộc thực hiện hậu kiểm (post-incident audit) cùng xoay vòng thông tin truy cập sau khi sự cố kết thúc."
+        knowledge: "Break-glass là biện pháp cân bằng tính sẵn sàng trong tình huống khẩn cấp khi hệ thống xác thực thông thường gặp sự cố. Nếu thiếu tự động hết hạn và kiểm toán sau sự cố, quyền khẩn cấp sẽ tích tụ thành cửa hậu đặc quyền vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mật mã học ứng dụng, quản lý khóa và bảo toàn dữ liệu"
+    cases:
+      - index: 0
+        situation: "Database dùng encryption at rest nhưng ứng dụng và tài khoản vận hành có quyền đọc toàn bộ bản ghi; nhóm nhầm mã hóa thiết bị lưu trữ với kiểm soát truy cập và bảo vệ dữ liệu ở cấp trường."
+        resolve: "Phân tách đúng vai trò của hai lớp kiểm soát: duy trì Encryption at Rest để bảo vệ tầng lưu trữ vật lý và backup, đồng thời áp đặt phân quyền truy cập chi tiết ở tầng database và ứng dụng (Least Privilege, tách vai trò DBA khỏi dữ liệu nghiệp vụ) và dùng mã hóa cấp trường ở ứng dụng cho dữ liệu đặc biệt nhạy cảm."
+        knowledge: "Mã hóa tầng lưu trữ (TDE hoặc disk encryption) bảo vệ trước rủi ro mất đĩa hoặc đánh cắp tệp dữ liệu vật lý, nhưng hoàn toàn trong suốt đối với bất kỳ truy vấn hợp lệ nào qua ứng dụng hoặc DBA đang có quyền đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Client kết nối TLS chỉ kiểm tra certificate chain mà bỏ qua hostname verification; chứng chỉ hợp lệ của domain khác vẫn có thể được dùng để giả mạo endpoint."
+        resolve: "Bật bắt buộc kiểm tra khớp tên miền (Hostname Verification đối chiếu Subject Alternative Name) song song với kiểm tra chuỗi chứng thư tin cậy và trạng thái thu hồi trên mọi TLS client; kiểm tra các thành phần gọi mạng không vô hiệu hóa kiểm tra chứng chỉ ở bất kỳ môi trường nào."
+        knowledge: "Chứng thư hợp lệ từ một CA tin cậy chỉ chứng minh danh tính của một tên miền nào đó trên Internet, không chứng minh đó chính là máy chủ bạn muốn kết nối. Bỏ qua hostname verification cho phép kẻ tấn công dùng chứng thư hợp lệ của bất kỳ domain nào để tấn công xen giữa (MITM)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Khóa mã hóa được lưu cùng database chứa ciphertext; bản sao lưu bị lấy cắp đồng thời cung cấp cả dữ liệu và khóa để giải mã."
+        resolve: "Tách biệt hoàn toàn nơi lưu trữ khóa mã hóa khỏi nơi lưu trữ dữ liệu được mã hóa: lưu khóa gốc (KEK) trong KMS hoặc HSM độc lập, chỉ lưu wrapped DEK cạnh ciphertext và không đưa khóa gốc vào cùng bản sao lưu database."
+        knowledge: "Nguyên tắc cơ bản của quản lý khóa là tách biệt miền lưu trữ khóa và dữ liệu (separation of key and ciphertext). Lưu khóa giải mã ngay trong cùng cơ sở dữ liệu hay cùng bản backup khiến việc mã hóa không còn tác dụng bảo vệ khi bản sao dữ liệu bị đánh cắp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Khóa mã hóa dùng chung nhiều môi trường và không có owner, purpose hoặc lịch rotation; lộ một workload staging có thể ảnh hưởng dữ liệu production."
+        resolve: "Phân tách khóa độc lập theo từng môi trường (production, staging, dev) và theo từng mục đích mật mã (mã hóa, ký, MAC); gắn metadata chủ sở hữu, mục đích sử dụng và lịch xoay vòng định kỳ trong KMS để thu hồi hoặc thay mới không làm gián đoạn hệ thống."
+        knowledge: "Dùng chung khóa giữa các môi trường xóa bỏ ranh giới cách ly bảo mật: môi trường staging vốn có mức kiểm soát lỏng hơn trở thành điểm yếu trực tiếp đe dọa tính bí mật của dữ liệu production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Backup thành công được báo cáo mỗi đêm nhưng chưa từng thử restore; khi ransomware mã hóa hệ thống chính, tổ chức phát hiện bản sao lưu thiếu khóa và không thể khôi phục."
+        resolve: "Thiết lập quy trình kiểm thử khôi phục tự động định kỳ (DR restore testing) trong môi trường cô lập, bao gồm kiểm tra tính sẵn sàng của cả bản sao lưu dữ liệu, khóa giải mã và quyền truy cập cần thiết để xác minh khả năng phục hồi thành công trong ngưỡng RTO/RPO cam kết."
+        knowledge: "Bản sao lưu chỉ được coi là thành công khi đã kiểm chứng khả năng khôi phục thực tế. Thiếu khóa giải mã, hỏng dữ liệu hoặc thiếu cấu hình phụ thuộc khiến bản sao lưu trở nên vô dụng khi xảy ra sự cố ransomware."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật mạng, endpoint và quản lý lỗ hổng"
+    cases:
+      - index: 0
+        situation: "Firewall rule cho phép toàn bộ outbound traffic để tránh gián đoạn tích hợp; máy bị xâm nhập có thể kết nối tới hạ tầng điều khiển bên ngoài và truyền dữ liệu ra ngoài."
+        resolve: "Áp dụng kiểm soát lưu lượng chiều ra (Egress Filtering) theo mô hình allowlist: chặn mặc định kết nối outbound từ các máy chủ nội bộ hoặc database ra Internet, chỉ cho phép kết nối qua egress proxy có kiểm soát tên miền đích và cổng giao thức cần thiết cho tích hợp đã phê duyệt, kết hợp cảnh báo kết nối outbound bất thường."
+        knowledge: "Kiểm soát lưu lượng ra (egress control) quan trọng ngang kiểm soát chiều vào (ingress) vì kẻ tấn công sau khi xâm nhập cần kênh ra ngoài để kết nối máy chủ điều khiển (C2), tải thêm công cụ tấn công và tuồn dữ liệu (data exfiltration)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Network segmentation không được áp dụng giữa mạng người dùng, máy chủ, quản trị và thiết bị IoT; các vùng nằm chung một mạng phẳng nên một máy in hoặc camera bị chiếm có thể trở thành bàn đạp tới máy chủ dữ liệu."
+        resolve: "Thực hiện phân đoạn mạng (Network Segmentation) tách riêng các vùng tin cậy (mạng người dùng văn phòng, mạng IoT và thiết bị ngoại vi, vùng máy chủ ứng dụng, vùng database và vùng quản trị out-of-band), chặn hoàn toàn kết nối trực tiếp từ vùng IoT hoặc người dùng vào cổng quản trị và cổng nội bộ của máy chủ dữ liệu."
+        knowledge: "Mạng phẳng (flat network) cho phép bất kỳ thiết bị yếu nhất nào bị xâm nhập (như máy in, camera) giao tiếp tự do tới tài sản trọng yếu nhất. Phân đoạn mạng giới hạn phạm vi di chuyển ngang và cô lập vùng rủi ro cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ công khai không có giới hạn kết nối hoặc bảo vệ DDoS; một lượng request lớn làm cạn tài nguyên mạng và khiến người dùng hợp lệ không thể truy cập."
+        resolve: "Triển khai bảo vệ đa tầng cho dịch vụ công khai: đặt CDN và dịch vụ chống DDoS ở biên mạng để lọc lưu lượng tầng mạng và truyền tải (L3/L4), áp dụng WAF và rate limiting theo IP, phiên hoặc API key ở tầng ứng dụng (L7), kết hợp auto-scaling có giới hạn chi phí và tách biệt luồng truy cập tốn tài nguyên."
+        knowledge: "Tấn công từ chối dịch vụ (DoS/DDoS) nhắm trực tiếp vào trụ cột Availability bằng cách làm bão hòa băng thông, bảng trạng thái kết nối hoặc tài nguyên CPU và database của máy chủ. Phòng chống hiệu quả cần hấp thụ và lọc lưu lượng độc hại càng gần nguồn hoặc ở tầng biên càng tốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "EDR bị tắt trên máy chủ quan trọng để giảm tải CPU và không có kiểm soát bù trừ; hoạt động mã độc không được phát hiện ở endpoint có dữ liệu nhạy cảm."
+        resolve: "Bật lại EDR và điều chỉnh cấu hình tối ưu hiệu năng có kiểm duyệt đúng quy trình thay vì tắt toàn bộ agent; thiết lập cảnh báo tức thời khi agent EDR ngừng hoạt động hay bị vô hiệu hóa (tamper protection) và bổ sung kiểm soát bù trừ (giám sát tính toàn vẹn tệp FIM, siết quyền thực thi) nếu hệ thống cũ không chạy được EDR."
+        knowledge: "Endpoint Detection and Response (EDR) cung cấp khả năng quan sát hành vi tiến trình, bộ nhớ và phát hiện xâm nhập theo thời gian thực. Tắt EDR trên máy chủ trọng yếu mà không có giám sát thay thế tạo ra điểm mù nghiêm trọng đúng tại nơi chứa dữ liệu giá trị nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Patch management không theo kịp vòng đời hệ điều hành; máy chủ internet-facing chạy phiên bản đã hết hỗ trợ, bản vá bảo mật không còn được phát hành và lỗ hổng đã biết tiếp tục tồn tại."
+        resolve: "Lập kế hoạch nâng cấp hoặc thay thế ngay các hệ thống đang chạy phần mềm hết vòng đời hỗ trợ (EOL/EOS), ưu tiên máy chủ tiếp xúc Internet; trong thời gian chờ nâng cấp, cô lập mạng nghiêm ngặt, đặt WAF và virtual patching phía trước, thu hẹp dịch vụ đang chạy xuống mức tối thiểu và theo dõi sát cảnh báo xâm nhập."
+        knowledge: "Hệ điều hành hay phần mềm hết hỗ trợ (End-of-Life) không còn nhận bản vá cho các lỗ hổng mới phát hiện, khiến máy chủ tiếp xúc Internet trở thành mục tiêu dễ dàng bị khai thác tự động bởi mã khai thác công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Quét lỗ hổng chỉ chạy trên dải IP do nhóm hạ tầng quản lý; tài sản cloud, IPv6, endpoint từ xa và hệ thống do nhà cung cấp vận hành bị bỏ khỏi phạm vi."
+        resolve: "Đồng bộ phạm vi quét lỗ hổng tự động từ danh mục tài sản toàn tổ chức (bao gồm cả IPv4/IPv6, tài nguyên cloud động, container registry, thiết bị làm việc từ xa qua agent-based scanning và kiểm tra bề mặt tấn công bên ngoài - EASM) để không bỏ sót tài sản nằm ngoài dải IP tĩnh truyền thống."
+        knowledge: "Quét lỗ hổng chỉ dựa trên danh sách IP tĩnh thủ công không theo kịp hạ tầng đám mây co giãn và mô hình làm việc phân tán. Phạm vi đánh giá lỗ hổng phải gắn liền với Asset Inventory động và góc nhìn bề mặt tấn công từ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm đóng ticket vulnerability vì scanner không còn phát hiện sau khi đổi banner dịch vụ; phần mềm dễ tổn thương vẫn chạy và chỉ dấu nhận diện đã bị che."
+        resolve: "Mở lại ticket và khắc phục tận gốc lỗ hổng bằng cách nâng cấp phiên bản phần mềm hoặc áp dụng bản vá chính thức; chuyển sang phương thức quét lỗ hổng có xác thực (authenticated scanning) hoặc kiểm tra trực tiếp gói cài đặt và SBOM thay vì dựa vào quét banner từ bên ngoài."
+        knowledge: "Che giấu số phiên bản trong banner (Security through Obscurity) chỉ làm đánh lừa các bộ quét thụ động dựa vào chữ ký phiên bản, hoàn toàn không loại bỏ mã nguồn lỗi bên trong. Kẻ tấn công vẫn khai thác được lỗ hổng thông qua thử trực tiếp hành vi lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Giao diện quản trị được đưa ra internet để tiện hỗ trợ nhưng chỉ bảo vệ bằng mật khẩu; không có VPN hoặc allowlist nguồn truy cập và không yêu cầu xác minh mạnh."
+        resolve: "Gỡ bỏ ngay giao diện quản trị khỏi Internet công cộng; chuyển vào mạng riêng chỉ truy cập được qua VPN hoặc Zero Trust Network Access (ZTNA) hay bastion host kèm allowlist nguồn truy cập, bắt buộc xác thực đa yếu tố chống phishing và bật ghi nhận toàn bộ phiên quản trị."
+        knowledge: "Phơi bày cổng quản trị (SSH, RDP, admin panel) trực tiếp ra Internet chỉ bảo vệ bằng mật khẩu tạo bề mặt tấn công khổng lồ cho dò mật khẩu (brute-force/credential stuffing) và các lỗ hổng zero-day trong giao diện quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật cloud, container và chuỗi cung ứng phần mềm"
+    cases:
+      - index: 0
+        situation: "Object storage chứa bản export khách hàng được cấu hình public-read do dùng template triển khai mặc định; dữ liệu bị truy cập công khai dù ứng dụng chính yêu cầu đăng nhập."
+        resolve: "Đặt trạng thái riêng tư và bật chặn truy cập công khai ở cấp toàn tài khoản (Block Public Access), sửa lại template Infrastructure-as-Code (IaC) mặc định theo hướng an toàn và tích hợp kiểm tra cấu hình bảo mật (CSPM / IaC scanning) trong CI/CD để chặn mọi thay đổi mở public storage ngoài ngoại lệ đã phê duyệt."
+        knowledge: "Lỗi cấu hình sai lưu trữ đám mây (Cloud Misconfiguration) là nguyên nhân hàng đầu gây lộ dữ liệu hàng loạt: quyền truy cập tầng object storage hoàn toàn độc lập với cơ chế đăng nhập của ứng dụng web nên dữ liệu vẫn bị tải trực tiếp nếu nơi lưu trữ để chế độ công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cloud role của workload có quyền wildcard trên nhiều dịch vụ; khi một container bị khai thác, attacker có thể truy cập secret, snapshot và storage không liên quan."
+        resolve: "Thu hẹp IAM role của từng workload theo nguyên tắc tối thiểu đặc quyền: liệt kê chính xác từng hành động và định danh tài nguyên cụ thể thay cho dấu sao wildcard, tách riêng role cho từng dịch vụ và môi trường, đồng thời dùng công cụ phân tích quyền thực tế sử dụng để cắt bỏ các quyền thừa."
+        knowledge: "Quyền wildcard trong cloud IAM cho phép một container hay hàm serverless bị khai thác leo thang đặc quyền sang đọc kho bí mật, sao chép snapshot hay chiếm quyền các dịch vụ khác trong cùng tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Endpoint metadata của cloud instance có thể bị workload truy cập qua request do người dùng kiểm soát; lỗi SSRF làm lộ temporary credentials của instance role."
+        resolve: "Nâng cấp bắt buộc Instance Metadata Service lên phiên bản yêu cầu session token qua HTTP PUT (như IMDSv2 với hop limit bằng 1 cho container) để vô hiệu hóa SSRF qua GET đơn giản, kết hợp kiểm tra và lọc URL đầu vào (chống SSRF tới dải IP link-local 169.254.169.254 và mạng nội bộ) ở tầng ứng dụng."
+        knowledge: "Server-Side Request Forgery (SSRF) cho phép kẻ tấn công ép máy chủ gọi tới dịch vụ siêu dữ liệu nội bộ của cloud để đánh cắp thông tin xác thực tạm thời gắn với VM/instance. Cơ chế yêu cầu header hoặc session token kết hợp chặn IP nội bộ ngăn chặn hiệu quả hướng khai thác này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Container image chứa package lỗi thời và chạy bằng root; một lỗ hổng trong ứng dụng có thể dẫn tới quyền cao trong container và tăng khả năng thoát sang host."
+        resolve: "Chuyển sang dùng base image tối giản cập nhật thường xuyên, quét lỗ hổng image tự động trong CI trước khi đẩy lên registry, cấu hình bắt buộc chạy tiến trình bằng người dùng không phải root (non-root user), bật hệ thống tệp gốc chỉ đọc (readOnlyRootFilesystem) và loại bỏ toàn bộ Linux capabilities không cần thiết."
+        knowledge: "Chạy tiến trình bằng root bên trong container làm tăng mức độ nguy hiểm nếu xảy ra lỗi thoát container (container escape) hoặc cấu hình mount sai, đồng thời image chứa nhiều công cụ hệ thống thừa cung cấp sẵn công cụ cho kẻ tấn công hậu khai thác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Repository công khai chứa file .env có access token còn hiệu lực; xóa file ở commit mới không loại bỏ secret khỏi lịch sử Git và các bản clone."
+        resolve: "Thu hồi và xoay vòng ngay lập tức toàn bộ access token và bí mật từng xuất hiện trong repository (coi như đã bị lộ ngay từ lúc push lên), đưa tệp chứa biến môi trường vào danh sách loại trừ (.gitignore), làm sạch lịch sử kho mã nguồn nếu cần, và bật secret scanning ở pre-commit lẫn phía nền tảng lưu trữ mã nguồn để chặn push bí mật."
+        knowledge: "Git lưu trữ toàn bộ lịch sử bất biến của các commit trước đó và có thể đã bị bot tự động quét thu thập chỉ vài giây sau khi push lên kho công khai. Xóa tệp ở commit mới không xóa được bí mật đã tồn tại trong lịch sử, nên bước bắt buộc đầu tiên luôn là thu hồi và thay mới bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Software supply chain không được kiểm soát; ứng dụng tải dependency từ registry không tin cậy và package giả mạo tên gần giống dependency thật được đưa vào build rồi thực thi trong pipeline."
+        resolve: "Khóa chặt phiên bản và checksum của mọi phụ thuộc bằng lockfile, sử dụng private artifact proxy hoặc registry nội bộ có kiểm soát rõ thứ tự ưu tiên gói nội bộ (chống dependency confusion), tắt hoặc kiểm duyệt chặt các script tự chạy khi cài gói và tích hợp kiểm tra SBOM cùng cảnh báo typosquatting trong CI."
+        knowledge: "Tấn công chuỗi cung ứng phần mềm qua Typosquatting và Dependency Confusion khai thác việc trình quản lý gói tự tải và thực thi mã nguồn cài đặt từ kho công cộng khi thiếu kiểm soát nguồn gốc và khóa băm toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "CI runner có quyền ghi artifact production và truy cập signing key; pull request không tin cậy chạy script trên runner dùng chung rồi lấy được thông tin phát hành."
+        resolve: "Tách biệt hoàn toàn hạ tầng CI cho luồng kiểm thử PR từ nguồn ngoài (ephemeral untrusted runner không có bất kỳ quyền truy cập secret, signing key hay production nào) với pipeline phát hành chính thức chỉ chạy trên nhánh được bảo vệ sau khi đã rà soát và phê duyệt, sử dụng runner cô lập dùng một lần."
+        knowledge: "Cho phép mã nguồn chưa kiểm duyệt từ pull request chạy trên cùng runner hoặc truy cập cùng ngữ cảnh bí mật với pipeline phát hành tạo ra lỗ hổng Poisoned Pipeline Execution (PPE), dẫn đến đánh cắp khóa ký và tiêm mã độc trực tiếp vào sản phẩm phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Artifact được triển khai mà không xác minh chữ ký hoặc provenance; attacker thay binary trong registry và hệ thống vẫn cài phiên bản không rõ nguồn gốc."
+        resolve: "Áp dụng quy trình ký số artifact kèm chứng thực nguồn gốc build (build provenance attestation theo khung SLSA) ở cuối pipeline phát hành tin cậy, và cấu hình bước kiểm soát triển khai bắt buộc xác minh chữ ký hợp lệ cùng digest bất biến trước khi cho phép cài đặt hoặc chạy trên môi trường thực tế."
+        knowledge: "Nếu không xác minh chữ ký số và nguồn gốc tạo lập (provenance) tại điểm triển khai, kho chứa artifact trở thành điểm lỗi đơn: bất kỳ ai sửa được tệp trong registry đều có thể đưa mã độc trực tiếp lên máy chủ production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Máy chủ mới được triển khai với tài khoản mặc định và cổng quản trị mở; cấu hình hardening chỉ được thực hiện sau khi hệ thống đã đưa vào mạng."
+        resolve: "Áp dụng mô hình bảo mật mặc định trước khi đưa vào mạng (Secure-by-Default / Golden Image Hardening): xây dựng sẵn image máy chủ đã tắt tài khoản mặc định, đóng cổng không cần thiết và bật cấu hình chuẩn CIS Benchmark ngay trong quy trình tạo image trước khi cấp phát ra mạng."
+        knowledge: "Khoảng thời gian máy chủ mới vừa nối mạng nhưng chưa được gia cố (hardening) thường bị bot quét tự động phát hiện và xâm nhập chỉ trong vài phút. Gia cố cấu hình phải diễn ra trước thời điểm tiếp xúc mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật ứng dụng và API"
+    cases:
+      - index: 0
+        situation: "Ứng dụng nhận dữ liệu đầu vào không tin cậy nhưng chỉ kiểm tra ở giao diện; request trực tiếp có thể gửi payload gây injection hoặc làm sai quy tắc nghiệp vụ."
+        resolve: "Thực hiện kiểm tra hợp lệ hóa dữ liệu (input validation theo allowlist kiểu dữ liệu, độ dài, định dạng, miền giá trị) và kiểm tra toàn bộ quy tắc nghiệp vụ bắt buộc ở phía máy chủ cho mọi API endpoint, coi kiểm tra ở giao diện client chỉ phục vụ trải nghiệm người dùng."
+        knowledge: "Mọi dữ liệu gửi từ phía client (trình duyệt, mobile app) đều có thể bị chỉnh sửa trực tiếp qua proxy hoặc gọi API thô bỏ qua giao diện. Phòng thủ đáng tin cậy bắt buộc phải đặt tại ranh giới tin cậy ở phía máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trang web chèn dữ liệu người dùng vào HTML mà không encode theo ngữ cảnh; nội dung bình luận chứa markup gây cross-site scripting (XSS) và thực thi script với người xem khác."
+        resolve: "Áp dụng mã hóa đầu ra theo đúng ngữ cảnh chèn dữ liệu (context-aware output encoding cho HTML body, attribute, URL, script) kết hợp công cụ dựng giao diện tự động escape và làm sạch HTML (HTML sanitization) bằng bộ lọc an toàn nếu cần hỗ trợ văn bản định dạng; bổ sung Content Security Policy (CSP) chặt chẽ và cờ cookie HttpOnly làm lớp phòng vệ thứ hai."
+        knowledge: "Cross-Site Scripting (XSS) xảy ra khi dữ liệu không tin cậy bị trình duyệt hiểu nhầm là mã thực thi. Giải pháp cốt lõi là tách biệt dữ liệu khỏi mã lệnh thông qua output encoding đúng ngữ cảnh hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Truy vấn database ghép chuỗi từ tham số tìm kiếm; input chứa cú pháp SQL làm thay đổi điều kiện truy vấn và có thể truy cập dữ liệu ngoài phạm vi."
+        resolve: "Thay thế toàn bộ các câu truy vấn ghép chuỗi bằng truy vấn tham số hóa (Parameterized Queries / Prepared Statements) ở tầng truy cập dữ liệu; đối với các thành phần động không thể tham số hóa như tên cột sắp xếp (ORDER BY), bắt buộc kiểm tra đối chiếu theo danh sách cho phép (strict allowlist) cố định."
+        knowledge: "SQL Injection phát sinh khi dữ liệu người dùng được nối trực tiếp vào chuỗi lệnh SQL, làm thay đổi cây cú pháp của câu truy vấn. Tham số hóa tách biệt hoàn toàn cấu trúc câu lệnh SQL với giá trị dữ liệu đầu vào ở tầng trình điều khiển CSDL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Chức năng upload chỉ kiểm tra phần mở rộng và Content-Type do client gửi; file có nội dung thực thi vẫn được lưu vào vùng web có thể truy cập trực tiếp."
+        resolve: "Xác thực tệp tải lên phía máy chủ bằng cách kiểm tra magic bytes và cấu trúc định dạng thực tế, giới hạn dung lượng, đổi tên tệp bằng mã ngẫu nhiên vô hại, lưu trữ tệp tách biệt hoàn toàn trên object storage không có quyền thực thi mã (phục vụ qua miền riêng kèm header Content-Disposition: attachment và X-Content-Type-Options: nosniff) thay vì thư mục gốc của web server."
+        knowledge: "Phần mở rộng tên tệp và header Content-Type đều do client tự khai báo nên dễ dàng bị giả mạo. Cho phép lưu và truy cập trực tiếp tệp tải lên trong thư mục thực thi của máy chủ web dễ dẫn đến thực thi mã từ xa hoặc Stored XSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API không áp dụng rate limit hoặc giới hạn kích thước request, số phần tử batch và độ sâu JSON; payload lớn làm cạn CPU và bộ nhớ trước khi xử lý nghiệp vụ."
+        resolve: "Áp đặt giới hạn tài nguyên ngay tại API gateway và lớp phân tích đầu vào: cấu hình rate limiting theo IP, người dùng hoặc API key, giới hạn kích thước body tối đa (Content-Length), giới hạn độ sâu lồng nhau và số phần tử mảng của JSON hoặc truy vấn đồ thị cùng timeout xử lý nghiêm ngặt."
+        knowledge: "Thiếu kiểm soát tiêu thụ tài nguyên không giới hạn (Unrestricted Resource Consumption) cho phép kẻ tấn công dùng các payload lồng sâu hoặc lô request khổng lồ để gây cạn kiệt CPU và RAM (Application-layer DoS) với chi phí tấn công rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giám sát, ghi log, SIEM và ứng phó sự cố"
+    cases:
+      - index: 0
+        situation: "Log ứng dụng ghi toàn bộ request header và body để hỗ trợ debug; password, session cookie, API key và dữ liệu cá nhân được lưu trong hệ thống log tập trung."
+        resolve: "Tắt chế độ log nguyên văn body và header ở môi trường vận hành; triển khai bộ lọc che mờ dữ liệu nhạy cảm (log redaction/masking) cho Authorization, cookie, password, token và PII ngay tại ứng dụng lẫn bộ thu thập log, đồng thời quét và xóa bỏ các bản ghi log cũ đã trót chứa bí mật kèm xoay vòng token bị lộ."
+        knowledge: "Hệ thống ghi log tập trung thường có thời gian lưu trữ dài và nhiều người truy cập phục vụ vận hành; ghi trực tiếp thông tin xác thực hoặc dữ liệu cá nhân biến hệ thống giám sát thành nguồn rò rỉ dữ liệu nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "SIEM chỉ thu log từ firewall mà không nhận audit từ cloud, identity provider và endpoint; sự kiện chiếm tài khoản không thể được liên kết thành chuỗi tấn công."
+        resolve: "Mở rộng nguồn thu thập log về SIEM bao phủ đầy đủ các lớp trọng yếu: Identity Provider và xác thực (đăng nhập, MFA, cấp token), Cloud Control Plane/IAM, EDR/endpoint, ứng dụng/API và mạng/firewall, sử dụng định danh tương quan thống nhất để xây dựng quy tắc phát hiện chuỗi tấn công đa tầng."
+        knowledge: "Kẻ tấn công hiện đại thường sử dụng thông tin xác thực hợp lệ qua giao thức mã hóa HTTPS mà firewall mạng không nhìn thấy bất thường. Khả năng phát hiện sự cố đòi hỏi tầm nhìn hợp nhất (correlated telemetry) từ tầng danh tính, đám mây và điểm cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Alert fatigue xuất hiện khi hệ thống phát sinh hàng nghìn sự kiện mức thấp mỗi giờ mà không có phân loại và ưu tiên; analyst bỏ lỡ một cảnh báo lateral movement quan trọng giữa noise."
+        resolve: "Tinh chỉnh các quy tắc SIEM theo rủi ro thực tế (detection engineering): lọc bỏ hoặc gom nhóm các cảnh báo nhiễu đã xác minh vô hại, xây dựng quy tắc tương quan đa tín hiệu (chỉ kích hoạt cảnh báo độ ưu tiên cao khi kết hợp nhiều chỉ dấu bất thường) và phân tuyến rõ mức độ nghiêm trọng gắn SLA xử lý riêng."
+        knowledge: "Quá tải cảnh báo (Alert Fatigue) làm suy giảm năng lực phản ứng của SOC ngang với việc không có hệ thống giám sát, vì chuyên viên phân tích mất khả năng nhận diện tín hiệu tấn công thật giữa hàng loạt dương tính giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Các hệ thống dùng đồng hồ lệch nhau nhiều phút và không đồng bộ thời gian; điều tra viên không thể sắp xếp chính xác chuỗi sự kiện giữa gateway, endpoint và identity service."
+        resolve: "Cấu hình bắt buộc đồng bộ thời gian tự động qua NTP tin cậy cho toàn bộ máy chủ, thiết bị mạng, endpoint và dịch vụ; chuẩn hóa mọi nhật ký lưu trữ theo múi giờ UTC (ISO-8601) kèm độ chính xác tới mili-giây để bảo đảm dòng thời gian điều tra nhất quán."
+        knowledge: "Dòng thời gian chính xác là xương sống của công tác điều tra pháp y số (Digital Forensics) và tương quan cảnh báo SIEM. Đồng hồ lệch nhau hoặc trộn lẫn múi giờ địa phương khiến việc xác định nguyên nhân gốc rễ và trình tự tấn công bị sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội ứng phó sự cố khởi động lại máy chủ bị nghi xâm nhập trước khi thu thập volatile evidence; dữ liệu bộ nhớ và trạng thái tiến trình cần điều tra bị mất."
+        resolve: "Cập nhật quy trình ứng phó sự cố (IR Playbook) tuân theo thứ tự biến động dữ liệu (Order of Volatility): cô lập máy chủ khỏi mạng nhưng giữ nguyên trạng thái chạy để thu thập ảnh RAM (memory dump), danh sách kết nối mạng và tiến trình đang hoạt động trước khi tắt nguồn hay khởi động lại, hoặc tạo snapshot trước khi xử lý."
+        knowledge: "Mã độc không tập tin (fileless malware), khóa giải mã trong bộ nhớ và kết nối mạng đang mở đều thuộc dữ liệu dễ bay hơi (volatile data) và sẽ biến mất vĩnh viễn khi khởi động lại máy. Cô lập mạng bảo toàn bằng chứng mà vẫn ngăn mã độc lây lan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhân viên phát hiện ransomware nhưng chỉ ngắt một máy trạm; kết nối chia sẻ và tài khoản đặc quyền vẫn hoạt động nên mã độc tiếp tục lan sang máy chủ file."
+        resolve: "Thực hiện ngăn chặn đồng thời trên cả ba trục (Containment): cô lập mạng toàn bộ các máy bị nghi ngờ qua EDR hoặc switch, vô hiệu hóa ngay tài khoản người dùng và tài khoản đặc quyền liên quan kèm thu hồi toàn bộ phiên đang hoạt động, và tạm ngắt hoặc chuyển chỉ đọc các thư mục chia sẻ mạng (SMB/NFS) trọng yếu để chặn lây lan trước khi xử lý tiếp."
+        knowledge: "Ransomware hiện đại thường chiếm quyền tài khoản đặc quyền và lây lan ngang qua giao thức chia sẻ tệp và công cụ quản trị từ xa chỉ trong vài phút. Chỉ rút dây mạng một máy trạm đơn lẻ không ngăn được tiến trình mã hóa đang chạy từ tài khoản bị chiếm trên các máy chủ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Khi phát hiện rò rỉ dữ liệu, nhóm xóa log và snapshot để giảm dung lượng trước khi xác định phạm vi; bằng chứng và khả năng truy vết bị phá hủy."
+        resolve: "Áp dụng chính sách đóng băng bằng chứng (forensic hold) ngay khi kích hoạt ứng phó sự cố: cấm xóa bất kỳ log, snapshot hay máy ảo nào liên quan, thiết lập kho lưu trữ log chống sửa đổi và chống xóa (immutable storage) và tách quyền quản trị log khỏi quyền vận hành hệ thống thông thường."
+        knowledge: "Xóa log và snapshot trong lúc xử lý sự cố làm mất khả năng xác định điểm xâm nhập ban đầu (patient zero), phạm vi dữ liệu bị đánh cắp và thời gian tồn tại của kẻ tấn công — những dữ liệu bắt buộc cho khắc phục triệt để và báo cáo pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Kế hoạch incident response chỉ liệt kê số điện thoại liên hệ mà không xác định người có quyền cô lập hệ thống, phê duyệt truyền thông hoặc quyết định khôi phục; xử lý bị đình trệ trong sự cố."
+        resolve: "Xây dựng ma trận phân quyền quyết định rõ ràng (RACI) trong Incident Response Plan: chỉ định cụ thể Incident Commander, người có thẩm quyền kỹ thuật ngắt hệ thống khẩn cấp, người phê duyệt thông báo khách hàng và cơ quan quản lý, cùng ngưỡng điều kiện kích hoạt từng cấp độ sự cố kèm phương án liên lạc dự phòng ngoài băng."
+        knowledge: "Trong khủng hoảng an ninh mạng, sự mơ hồ về thẩm quyền ra quyết định gây chậm trễ nghiêm trọng ở những phút đầu tiên — khoảng thời gian quyết định mức độ thiệt hại. Kế hoạch ứng phó hiệu quả phải trao quyền hành động rõ ràng trước khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Diễn tập tabletop chỉ dùng kịch bản đơn giản và không có bộ phận pháp chế, truyền thông, vận hành hoặc nhà cung cấp; các phụ thuộc quan trọng chỉ lộ ra khi xảy ra sự cố thật."
+        resolve: "Tổ chức diễn tập tabletop định kỳ với các kịch bản thực tế có độ phức tạp cao (như ransomware kèm tống tiền dữ liệu, sự cố nhà cung cấp cloud hoặc SaaS trọng yếu) có sự tham gia đầy đủ của kỹ thuật, vận hành, an toàn thông tin, pháp chế, truyền thông và đầu mối nhà cung cấp, sau đó theo dõi khắc phục các điểm nghẽn phát hiện được."
+        knowledge: "Sự cố bảo mật nghiêm trọng luôn vượt ra khỏi phạm vi thuần kỹ thuật, kéo theo quyết định pháp lý, thông báo báo chí và phối hợp chuỗi cung ứng. Diễn tập liên phòng ban giúp kiểm chứng quy trình phối hợp và lộ ra các giả định sai lầm khi chưa có áp lực thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Tổ chức không xác định nghĩa vụ thông báo khi dữ liệu cá nhân bị lộ; đội xử lý sự cố chậm bảo toàn thông tin và đánh giá nghĩa vụ theo hợp đồng hoặc quy định áp dụng."
+        resolve: "Lập sẵn bản đồ nghĩa vụ thông báo sự cố (theo quy định pháp luật bảo vệ dữ liệu cá nhân áp dụng và cam kết SLA hợp đồng với khách hàng hoặc đối tác), tích hợp đầu mối pháp chế và bảo vệ dữ liệu ngay vào bước phân loại sự cố để bảo toàn bằng chứng và kịp thời đánh giá ngưỡng thông báo đúng hạn."
+        knowledge: "Nhiều quy định bảo vệ dữ liệu và hợp đồng thương mại đặt ra thời hạn thông báo rất chặt chẽ (ví dụ 72 giờ kể từ khi phát hiện sự cố). Chuẩn bị sẵn quy trình pháp lý giúp đội ngũ phản ứng vừa đúng luật vừa tránh phát ngôn thiếu chính xác khi điều tra chưa hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Backup được lưu trực tuyến bằng cùng thông tin xác thực quản trị với hệ thống production; ransomware chiếm quyền admin và xóa cả bản sao lưu."
+        resolve: "Triển khai chiến lược sao lưu 3-2-1-1-0 với bản sao lưu bất biến (immutable backup / WORM object lock) và tách biệt hoàn toàn miền danh tính quản trị (không nối cùng hệ thống danh tính hay dùng chung tài khoản admin với production, bật MFA độc lập cho tài khoản quản lý backup)."
+        knowledge: "Mục tiêu đầu tiên của các chiến dịch ransomware hiện đại là tìm và xóa hoặc mã hóa bản sao lưu trực tuyến để triệt tiêu đường phục hồi. Tính bất biến (immutability) và cô lập danh tính quản trị là điều kiện sống còn của hệ thống backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Kế hoạch khôi phục đặt RTO và RPO rất thấp nhưng kiến trúc, dung lượng dự phòng và quy trình chuyển vùng chưa được kiểm chứng; mục tiêu phục hồi không khả thi."
+        resolve: "Đo lường thực tế tốc độ sao lưu, tốc độ dựng lại hạ tầng và thời gian đồng bộ dữ liệu thông qua diễn tập khôi phục toàn phần (DR failover drill) để hiệu chỉnh lại kiến trúc hoặc điều chỉnh mục tiêu RTO/RPO thực tế phản ánh đúng năng lực hệ thống và ngân sách doanh nghiệp."
+        knowledge: "RTO (Recovery Time Objective - thời gian gián đoạn tối đa chấp nhận được) và RPO (Recovery Point Objective - lượng dữ liệu mất tối đa chấp nhận được) là các cam kết kỹ thuật phải được bảo chứng bằng kiến trúc đồng bộ, hạ tầng dự phòng và kết quả kiểm thử thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quản trị bên thứ ba, vòng đời dữ liệu, con người và đo lường bảo mật"
+    cases:
+      - index: 0
+        situation: "Third-party risk không được quản lý khi nhà cung cấp xử lý dữ liệu khách hàng nhưng hợp đồng không quy định thông báo sự cố, quyền audit, vị trí lưu trữ hoặc thời hạn xóa; tổ chức không kiểm soát được rủi ro chuỗi cung ứng."
+        resolve: "Thiết lập quy trình đánh giá rủi ro nhà cung cấp (Third-Party Risk Management) trước khi ký hợp đồng: bắt buộc bổ sung phụ lục bảo mật quy định rõ yêu cầu mã hóa, vị trí lưu trữ dữ liệu, thời hạn thông báo sự cố, quyền kiểm toán hoặc báo cáo độc lập (như SOC 2, ISO 27001) và cam kết xóa hủy dữ liệu khi chấm dứt hợp đồng."
+        knowledge: "Tổ chức có thể thuê ngoài hoạt động xử lý dữ liệu nhưng không thể thuê ngoài trách nhiệm bảo mật và tuân thủ đối với khách hàng. Quản trị rủi ro bên thứ ba giúp kiểm soát chuỗi cung ứng từ khâu lựa chọn, ký kết hợp đồng đến giám sát định kỳ và chấm dứt hợp tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đối tác tích hợp được cấp tài khoản dùng chung và quyền truy cập không giới hạn thời gian; tổ chức không thể phân biệt hoạt động của từng nhân sự nhà cung cấp."
+        resolve: "Yêu cầu mỗi nhân sự đối tác có tài khoản định danh cá nhân riêng (hoặc liên kết danh tính SSO với ràng buộc hợp đồng), áp dụng MFA bắt buộc, giới hạn quyền tối thiểu chỉ trên môi trường và tài nguyên cần thiết, gắn ngày hết hạn tự động theo giai đoạn dự án và ghi log truy cập đầy đủ."
+        knowledge: "Truy cập từ đối tác bên ngoài mang rủi ro cao vì tổ chức không kiểm soát được thiết bị và quy trình nhân sự của họ. Định danh cá nhân riêng biệt kết hợp giới hạn thời gian là điều kiện tiên quyết để truy vết và thu hồi chính xác khi một nhân sự đối tác nghỉ việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng thu thập vị trí, thiết bị và thông tin định danh dù chức năng không cần; dữ liệu dư thừa làm tăng tác động nếu bị xâm phạm và khó đáp ứng yêu cầu xóa."
+        resolve: "Áp dụng nguyên tắc Tối thiểu hóa dữ liệu (Data Minimization) từ khâu thiết kế: rà soát toàn bộ trường thu thập trong API, biểu mẫu và công cụ phân tích để loại bỏ mọi dữ liệu cá nhân không phục vụ trực tiếp mục đích nghiệp vụ đã công bố, hoặc ẩn danh và tổng hợp dữ liệu ngay tại điểm thu thập."
+        knowledge: "Dữ liệu không thu thập là dữ liệu không thể bị đánh cắp hay rò rỉ. Nguyên tắc Data Minimization và Privacy by Design vừa giảm thiểu thiệt hại khi xảy ra xâm phạm vừa đơn giản hóa nghĩa vụ lưu trữ và tuân thủ xóa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dữ liệu hết thời hạn lưu trữ bị xóa khỏi bảng chính nhưng còn trong log, data lake, backup và bản sao của nhà cung cấp; chính sách retention không bao phủ toàn bộ vòng đời."
+        resolve: "Xây dựng chính sách lưu giữ và tiêu hủy dữ liệu toàn vòng đời (End-to-End Retention Policy) gắn với bản đồ dòng dữ liệu: thiết lập vòng đời tự động hết hạn cho log và data lake, không đưa dữ liệu cá nhân thô vào log, áp dụng crypto-erasure cho các bản sao khó xóa cục bộ và gửi yêu cầu xóa đồng bộ tới các nhà cung cấp thứ cấp."
+        knowledge: "Quản trị vòng đời dữ liệu phải theo dõi mọi điểm dữ liệu chảy qua (từ thu thập, xử lý, sao lưu đến lưu trữ phân tích và đối tác). Xóa cục bộ ở cơ sở dữ liệu giao dịch chỉ giải quyết phần nổi nếu bản sao vẫn tồn tại dài hạn trong log và kho phân tích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhân viên nhận email giả mạo yêu cầu đăng nhập vào cổng nội bộ; chương trình awareness chỉ tổ chức một lần mỗi năm và không có kênh báo cáo phishing dễ dùng."
+        resolve: "Chuyển đổi chương trình nhận thức bảo mật sang mô hình liên tục và thực tiễn: tổ chức diễn tập mô phỏng phishing định kỳ gắn phản hồi tức thời không trừng phạt, tích hợp nút báo cáo phishing một chạm ngay trên ứng dụng email, kết hợp các kiểm soát kỹ thuật như DMARC/DKIM/SPF, lọc email độc hại và MFA chống phishing để giảm phụ thuộc vào sự cảnh giác của con người."
+        knowledge: "Nhận thức người dùng là lớp phòng vệ quan trọng nhưng dễ suy giảm theo thời gian nếu chỉ đào tạo hình thức mỗi năm một lần. Phối hợp đào tạo liên tục, văn hóa báo cáo sự cố sớm và lớp phòng thủ kỹ thuật (như FIDO2, DMARC) tạo hiệu quả bền vững hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Camera và thiết bị IoT dùng mật khẩu mặc định, firmware không cập nhật và không thể cài EDR; thiết bị bị chiếm có thể làm điểm xâm nhập vào mạng doanh nghiệp."
+        resolve: "Đặt toàn bộ thiết bị IoT/OT vào VLAN tách biệt hoàn toàn với mạng doanh nghiệp và mạng máy chủ (không có đường định tuyến trực tiếp vào mạng nội bộ), bắt buộc đổi mật khẩu mặc định, tắt các dịch vụ quản trị không dùng, thiết lập kiểm soát truy cập mạng (NAC / 802.1X) và giám sát lưu lượng bất thường ở tầng mạng đối với các thiết bị không cài được agent."
+        knowledge: "Thiết bị nhúng và IoT thường bị giới hạn phần cứng nên không hỗ trợ EDR và ít được cập nhật bản vá, đòi hỏi mô hình kiểm soát bù trừ bằng cô lập mạng chặt chẽ và giám sát hành vi lưu lượng ở tầng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Security governance chỉ đo số lượng policy được ban hành thay vì mức độ thực thi, thời gian khắc phục và tỷ lệ kiểm soát hiệu quả; lãnh đạo không có dữ liệu để đánh giá rủi ro còn lại."
+        resolve: "Xây dựng hệ thống chỉ số bảo mật gắn với hiệu quả thực tế (KPIs/KRIs): theo dõi thời gian phát hiện và phản ứng (MTTD/MTTR), thời gian vá lỗ hổng nghiêm trọng theo SLA, tỷ lệ tài khoản đặc quyền dùng MFA chống phishing, tỷ lệ hệ thống tuân thủ cấu hình chuẩn và kết quả diễn tập khôi phục định kỳ để báo cáo rõ mức rủi ro còn lại cho lãnh đạo."
+        knowledge: "Ban hành chính sách trên giấy không tự tạo ra an toàn thực tế. Quản trị bảo mật hiệu quả đo lường bằng mức độ phủ kiểm soát thực thi và khả năng chống chịu đo được (outcome-based metrics) nhằm hỗ trợ ra quyết định đầu tư rủi ro chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []

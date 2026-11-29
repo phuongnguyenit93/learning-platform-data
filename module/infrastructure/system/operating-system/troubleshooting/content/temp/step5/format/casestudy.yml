@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Chẩn đoán CPU, lịch biểu và hiệu năng xử lý trên Linux"
+    cases:
+      - index: 0
+        situation: "Một máy Linux có load average tăng liên tục nhưng CPU usage chỉ khoảng 25%; top cho thấy nhiều tiến trình ở trạng thái D và iostat ghi nhận thời gian chờ thiết bị tăng, khiến đội trực cần phân biệt nghẽn CPU với I/O."
+        resolve: "Kiểm tra `vmstat 1` (so sánh cột `r` runnable với `b` blocked), `ps -eo pid,stat,wchan:32,comm` lọc trạng thái `D` để xem hàm kernel mà tiến trình đang chờ (`wchan`), và chạy `iostat -xz 1` + `iotop` xác nhận thiết bị lưu trữ đang có `await` và `aqu-sz` cao, từ đó xử lý nút thắt I/O hoặc storage thay vì nâng cấp CPU."
+        knowledge: "Trên Linux, Load Average tính tổng cả số tác vụ đang chạy/chờ CPU (`R`) lẫn số tác vụ ở trạng thái ngủ không thể ngắt (`D` - uninterruptible sleep, thường chờ I/O đĩa/NFS). Do đó Load Average cao kèm CPU utilization thấp và nhiều tiến trình `D` là dấu hiệu kinh điển của nghẽn I/O chứ không phải cạn CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một máy chủ nhiều lõi chỉ có một luồng ứng dụng chạy gần 100% một core trong khi tổng CPU toàn máy thấp; dashboard tổng hợp che khuất điểm nghẽn và người dùng vẫn thấy request chậm."
+        resolve: "Chạy `mpstat -P ALL 1` (hoặc nhấn phím `1` trong `top` và bật hiển thị thread `H` bằng `top -H -p <pid>`) để phát hiện một CPU core đơn lẻ bão hòa 100%, đồng thời lấy CPU profile/stack trace (`perf top`/`async-profiler`) của đúng TID nóng đó để tối ưu thuật toán đơn luồng hoặc phân mảnh tải sang nhiều luồng."
+        knowledge: "Chỉ số CPU trung bình toàn hệ thống (aggregate CPU %) chia đều tải qua tất cả các core nên che lấp tình trạng bão hòa đơn nhân (single-thread bottleneck). Một tiến trình hoặc khóa đồng bộ chỉ chạy trên một luồng không thể hưởng lợi từ các core còn rảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một container bị giới hạn CPU bằng cgroup quota và thường xuyên bị throttling dù host còn nhiều CPU rảnh; nhóm vận hành cần đối chiếu cpu.stat với số liệu CPU của node và thời điểm latency tăng."
+        resolve: "Đọc `/sys/fs/cgroup/.../cpu.stat` (kiểm tra `nr_throttled` và `throttled_usec`/`throttled_time`) và đối chiếu mốc tăng throttling với đường cong p99 latency; tăng CPU limit (`cfs_quota_us` / Kubernetes `limits.cpu`) hoặc giảm concurrency/GC threads của ứng dụng trong container (hoặc bỏ CPU limit nếu nền tảng cho phép burstable workload) để hết bị kìm hãm theo chu kỳ CFS 100ms."
+        knowledge: "Linux CFS bandwidth control chia hạn mức CPU theo chu kỳ ngắn (mặc định 100ms); nếu một ứng dụng đa luồng tiêu thụ hết quota của cả chu kỳ chỉ trong 20ms đầu, kernel sẽ đóng băng toàn bộ luồng của container trong 80ms còn lại bất kể host vẫn còn nhiều CPU trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy ảo Linux có CPU steal time cao vào giờ cao điểm nhưng tiến trình ứng dụng không tiêu thụ nhiều CPU; đội hạ tầng cần phân biệt tranh chấp tài nguyên hypervisor với lỗi trong workload."
+        resolve: "Chạy `top` / `mpstat 1` / `sar -u` quan sát cột `%st` (steal time) đối chiếu với `%usr` + `%sys`; nếu `%st` vượt ngưỡng (ví dụ > 5-10%) trùng với thời điểm chậm thì thu thập bằng chứng gửi đội hạ tầng ảo hóa/cloud để di chuyển VM sang host ít quá tải hơn hoặc chuyển sang instance dedicated vCPU."
+        knowledge: "CPU steal time (`%st`) đo phần trăm thời gian vCPU của máy ảo sẵn sàng chạy nhưng phải chờ hypervisor cấp phát CPU vật lý do các VM hàng xóm trên cùng máy chủ vật lý đang tranh chấp tài nguyên (noisy neighbor / CPU overcommitment)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một máy chủ có softirq CPU tăng cao cùng lượng packet network lớn; process nghiệp vụ không đứng đầu danh sách CPU nhưng request bị trễ, khiến nhóm SRE cần xác định phần tải nằm ở xử lý mạng trong kernel."
+        resolve: "Kiểm tra `mpstat -P ALL 1` (chú ý cột `%soft` / `%si` và phân bố trên từng core), xem `/proc/softirqs` (đặc biệt dòng `NET_RX`, `NET_TX`) và dùng `perf top` tìm hàm kernel mạng; bật RSS/RPS (Receive Side Scaling / Receive Packet Steering) để trải ngắt mạng đều ra nhiều CPU core thay vì dồn vào core 0, hoặc gom batch packet/giảm PPS."
+        knowledge: "Ngắt mềm mạng (`NET_RX` softirq) xử lý gói tin ở tầng kernel nằm ngoài bảng hạch toán CPU của từng tiến trình user-space thông thường. Nếu toàn bộ ngắt NIC dồn vào một vài core, core đó bão hòa ở `%soft` và làm chậm mọi tác vụ ứng dụng chạy cùng hoặc chờ gói tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tiến trình Java đột ngột dùng CPU cao sau bản phát hành; top chỉ cho thấy PID tổng thể, còn nhóm phát triển cần liên hệ thread nóng với stack trace và thời điểm bắt đầu regression."
+        resolve: "Dùng `top -H -p <pid>` hoặc `pidstat -t -p <pid> 1` lấy TID tiêu thụ CPU cao nhất, đổi TID sang hệ thập lục phân (`printf '%x\n' <tid>`) để tra `nid=0x...` trong thread dump (`jstack <pid>` hoặc `jcmd <pid> Thread.print`), kết hợp thu `async-profiler` CPU flamegraph đối chiếu với commit/deployment marker để xác định chính xác hàm gây regression."
+        knowledge: "Mỗi Java thread tương ứng với một lightweight process (LWP/TID) trong nhân Linux. Ánh xạ cặp `TID <-> nid (hex)` hoặc lấy flamegraph theo stack trace là phương pháp chuẩn gắn bằng chứng tài nguyên OS với dòng code cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một máy Linux phản hồi chậm dù CPU không bão hòa; vmstat cho thấy nhiều context switch và runnable tasks, trong khi pidstat cho thấy một số tiến trình liên tục được đánh thức, làm đội trực nghi ngờ tranh chấp scheduler."
+        resolve: "Kiểm tra `vmstat 1` (cột `r` runnable so với số core, `cs` context switches), `pidstat -w 1` (tách `cswch/s` voluntary với `nvcswch/s` involuntary) và `/proc/schedstat` / `perf sched latency`; giảm số worker thread vượt quá số CPU core, loại bỏ spin-loop/lock contention gây đánh thức liên tục, hoặc điều chỉnh mức ưu tiên CPU."
+        knowledge: "Số lượng runnable tasks (`r`) lớn hơn nhiều lần số CPU core cùng `nvcswch/s` cao chứng tỏ hệ thống bị bão hòa hàng đợi lịch biểu (scheduler thrashing/runqueue latency): các luồng phải xếp hàng chờ lượt chạy và bị ngắt liên tục trước khi làm xong việc hữu ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ chạy trên VM có CPU frequency giảm trong thời gian tải cao; số liệu utilization vẫn dưới ngưỡng cảnh báo nhưng thời gian xử lý tăng, khiến nhóm cần kiểm tra governor, nhiệt độ và giới hạn nền tảng."
+        resolve: "Kiểm tra xung nhịp thực tế qua `cpupower frequency-info`, `/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq` và `scaling_governor` (hoặc `/proc/cpuinfo` / `turbostat` trên host vật lý), kiểm tra `dmesg` xem có thông báo thermal throttling hay power capping, rồi chuyển governor sang `performance` hoặc xử lý tản nhiệt/tác vụ nền tảng."
+        knowledge: "CPU utilization đo phần trăm thời gian CPU không rảnh ở xung nhịp hiện tại chứ không phản ánh tốc độ tuyệt đối. Khi CPU bị hạ xung (powersave governor, thermal throttling hoặc giới hạn công suất), một công việc mất gấp đôi thời gian xử lý ngay cả khi biểu đồ %CPU trông vẫn thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chẩn đoán bộ nhớ và giới hạn tài nguyên trên Linux"
+    cases:
+      - index: 0
+        situation: "Một tiến trình Python tăng RSS đều theo thời gian nhưng heap snapshot không tăng tương ứng; nhóm vận hành cần phân biệt memory leak trong ứng dụng với native allocation, mmap hoặc page cache."
+        resolve: "Đọc `/proc/<pid>/smaps_rollup` và `pmap -x <pid>` để phân tách `Anonymous` (RSS heap/native) với `File`/`Mapped` (page cache/shared libs), kiểm tra bằng `tracemalloc` (cho Python heap) so sánh với công cụ native như `valgrind`/`jemalloc`/`gdb`/`eBPF` (`memleak`) để khoanh vùng rò rỉ trong thư viện C mở rộng hay phân mảnh allocator glibc."
+        knowledge: "Công cụ snapshot của ngôn ngữ (như `tracemalloc` trong Python hay Java Heap Dump) chỉ nhìn thấy đối tượng được runtime quản lý; bộ nhớ cấp phát qua thư viện C/C++ (NumPy, Cython, ctypes), phân mảnh `glibc malloc` arena hoặc `mmap` ẩn danh vẫn tăng RSS nhưng nằm ngoài heap snapshot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pod bị OOMKilled dù node còn nhiều bộ nhớ khả dụng; memory.current và memory.max của cgroup cho thấy container chạm giới hạn riêng, trong khi dashboard chỉ hiển thị RAM toàn node."
+        resolve: "Kiểm tra `kubectl describe pod` (xác nhận `Last State: Terminated - Reason: OOMKilled`), kiểm tra `dmesg` trên node tìm thông điệp `Memory cgroup out of memory`, đọc `memory.stat` trong cgroup để xác định thành phần `anon` hay `file` đẩy `memory.current` chạm `memory.max`, rồi tối ưu footprint hoặc nâng `limits.memory` của container."
+        knowledge: "Kubernetes thực thi giới hạn bộ nhớ thông qua Linux cgroup `memory.max`. Khi container vượt ngưỡng của chính nó, cgroup OOM killer sẽ chấm dứt tiến trình trong container ngay lập tức bất kể host node vẫn còn hàng chục GB RAM trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một máy chủ Linux bắt đầu swap-in và swap-out liên tục sau khi triển khai dịch vụ mới; free vẫn báo còn một ít available memory nhưng vmstat cho thấy hoạt động paging kéo dài và độ trễ ứng dụng tăng."
+        resolve: "Chạy `vmstat 1` quan sát cột `si` (swap-in) và `so` (swap-out) khác 0 liên tục, dùng `for file in /proc/*/status; do awk '/VmSwap|Name/{printf $2 \" \"}END{print \"\"}' $file; done` (hoặc `smem -s swap`) tìm tiến trình bị đẩy ra swap nhiều nhất, hạ `vm.swappiness` và giảm RAM tiêu thụ hoặc cấp thêm RAM vật lý cho dịch vụ mới."
+        knowledge: "Chỉ số `MemAvailable` có thể vẫn dương nhẹ trong khi kernel đang tích cực hoán trang (paging/thrashing) để duy trì vùng dự phòng tối thiểu (`watermark_low`). Hoạt động `si`/`so` liên tục buộc CPU chờ I/O đĩa mỗi lần chạm trang hoán đổi và làm độ trễ tăng vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một kernel có slab memory tăng đều sau khi bật một module filesystem; process RSS không tăng nhưng RAM khả dụng giảm dần, khiến đội SRE cần xem xét kernel memory và cache thay vì chỉ tìm leak trong ứng dụng."
+        resolve: "Kiểm tra `/proc/meminfo` (so sánh `Slab`, `SReclaimable`, `SUnreclaim`) và chạy `slabtop -s c` để định danh chính xác tên slab cache đang phình to (ví dụ `dentry`, `inode_cache` hay cache riêng của driver/module filesystem), từ đó vá hoặc cấu hình giới hạn cho module kernel đó thay vì tìm lỗi trong ứng dụng user-space."
+        knowledge: "Bộ nhớ nhân Linux (Kernel Slab) nằm ngoài không gian `RSS` của mọi tiến trình `ps`/`top`. Đặc biệt nếu phần `SUnreclaim` tăng liên tục do rò rỉ trong driver hoặc kernel module, kernel không thể tự thu hồi ngay cả khi áp lực RAM cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ không mở được file mới và trả lỗi Too many open files dù inode và dung lượng đĩa còn trống; nhóm trực cần đối chiếu giới hạn RLIMIT_NOFILE, số descriptor theo PID và cấu hình systemd."
+        resolve: "Đếm FD đang mở của tiến trình (`ls /proc/<pid>/fd | wc -l`), đối chiếu với giới hạn hiện hành (`cat /proc/<pid>/limits | grep 'Max open files'`), dùng `lsof -p <pid>` kiểm tra xem là rò rỉ socket/file (`CLOSE_WAIT`, file không đóng) hay do tải hợp lệ; sửa leak nếu FD tăng vô hạn, hoặc nâng `LimitNOFILE=` trong systemd unit file (`systemctl daemon-reload` + restart) và kiểm tra `sysctl fs.file-max`."
+        knowledge: "Cấu hình `ulimit -n` trong shell tương tác không áp dụng cho các dịch vụ khởi chạy bởi `systemd`; giới hạn thực sự của một tiến trình đang chạy luôn nằm ở `/proc/<pid>/limits` (`RLIMIT_NOFILE`) và chịu trần toàn cục bởi `fs.file-max`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chẩn đoán CPU, bộ nhớ và độ trễ trên Windows và macOS"
+    cases:
+      - index: 0
+        situation: "Trên Windows Server, CPU của tiến trình svchost.exe tăng cao nhưng máy có nhiều dịch vụ chạy chung một host process; Task Manager không đủ chi tiết để xác định service cụ thể gây tải."
+        resolve: "Dùng `tasklist /svc /fi \"PID eq <pid>\"` (hoặc mở tab Services / `Process Explorer` của Sysinternals chọn `svchost.exe` -> tab `Services` và tab `Threads`) để xem danh sách service trong PID đó và xác định đúng thread/module DLL (ví dụ dịch vụ Windows Update, DNS Client hay WMI) đang chiếm CPU, sau đó chẩn đoán riêng service đó."
+        knowledge: "`svchost.exe` là tiến trình vỏ dùng chung để chạy nhiều dịch vụ Windows dạng DLL; một tiến trình `svchost.exe` có thể chứa một hoặc nhiều service cùng chia sẻ không gian bộ nhớ và CPU, nên cần công cụ ánh xạ PID/TID sang tên dịch vụ và module DLL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một máy Windows có âm thanh và giao diện giật khi DPC latency tăng; CPU tổng thể không cao nhưng driver thiết bị mạng hoặc âm thanh chiếm thời gian xử lý ở mức kernel, khiến đội hỗ trợ cần xem bằng chứng từ công cụ phân tích."
+        resolve: "Thu thập trace bằng `Windows Performance Recorder (WPR)` / `xperf` (hoặc LatencyMon ở môi trường desktop) rồi phân tích bằng `Windows Performance Analyzer (WPA)` ở mục `DPC/ISR Duration by Module` để tìm chính xác tệp driver `.sys` (như driver Wi-Fi, NIC, GPU, lưu trữ) chiếm thời gian thực thi kéo dài, sau đó cập nhật/rollback driver hoặc tắt tính năng tiết kiệm năng lượng PCIe/NIC gây lỗi."
+        knowledge: "DPC (Deferred Procedure Call) và ISR (Interrupt Service Routine) chạy ở mức IRQL cao trong nhân Windows, có quyền ngắt ngang mọi luồng ứng dụng user-space kể cả luồng real-time audio/UI bất kể tổng %CPU thấp; một driver viết kém giữ DPC quá lâu sẽ gây khựng âm thanh và giật khung hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Windows Server báo bộ nhớ gần đầy dù tổng working set của ứng dụng không lớn; PerfMon cho thấy committed bytes tiến sát commit limit và pagefile bị cấu hình quá nhỏ."
+        resolve: "Mở Performance Monitor (`PerfMon`) hoặc `RAMMap` (Sysinternals) đối chiếu `Memory\\Committed Bytes` với `Memory\\Commit Limit`, kiểm tra cột `Commit Size` trong Task Manager/Process Explorer để tìm tiến trình giữ commit ảo lớn dù chưa chạm trang, và mở rộng kích thước `pagefile.sys` hoặc giảm lượng bộ nhớ commit thừa của ứng dụng."
+        knowledge: "Trong Windows, `Commit Limit` bằng `RAM vật lý + kích thước Pagefile` (tối đa theo giới hạn mở rộng). Khi tiến trình gọi cấp phát bộ nhớ ảo (`VirtualAlloc`), Windows trừ ngay vào `Committed Bytes` bất kể trang nhớ đó đã nạp vào Working Set vật lý hay chưa; chạm `Commit Limit` khiến hệ thống từ chối cấp phát mới dù RAM vật lý còn trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy Windows hoạt động nhiều ngày rồi không tạo được tiến trình mới; số handle trong Process Explorer tăng liên tục ở một service và nhóm vận hành nghi ngờ rò rỉ handle thay vì thiếu RAM vật lý."
+        resolve: "Dùng Process Explorer (bật cột `Handles`) hoặc PerfMon (`Process\\Handle Count`) xác định tiến trình có số handle tăng đơn điệu bất thường (hàng chục nghìn đến hàng triệu), dùng `handle.exe` (Sysinternals) hoặc Windbg `!htrace` để xem loại object/stack trace mở handle mà không gọi `CloseHandle`, sau đó vá lỗi rò rỉ trong service."
+        knowledge: "Mỗi handle đối tượng (file, registry key, event, thread, token) tiêu tốn bộ nhớ vùng nhân (Paged/Nonpaged Pool) và bảng handle giới hạn của Windows. Rò rỉ handle lâu ngày làm cạn Nonpaged/Paged Pool hoặc bảng đối tượng hệ thống, ngăn cản tạo mới tiến trình hay mở socket dù RAM ứng dụng vẫn còn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một máy MacBook nóng và chậm khi chạy tác vụ biên dịch; Activity Monitor hiển thị kernel_task sử dụng CPU cao trong lúc nhiệt độ tăng, khiến người dùng nghi ngờ kernel_task là tiến trình gây lỗi thay vì cơ chế bảo vệ nhiệt."
+        resolve: "Kiểm tra nhiệt độ cảm biến và trạng thái thermal throttling bằng `pmset -g thermlog` trong Terminal; cải thiện tản nhiệt vật lý (làm sạch khe gió, kiểm tra quạt, giảm tải nền hoặc chuyển sạc sang cổng/nhánh ít gây nóng cảm biến Thunderbolt gần CPU) thay vì cố tìm cách tắt `kernel_task`."
+        knowledge: "Trên macOS, khi nhiệt độ CPU hoặc khu vực cảm biến vượt ngưỡng an toàn, hệ điều hành chủ động cho tiến trình `kernel_task` chèn các chu kỳ nhàn rỗi giả (idle task injection) chiếm tỷ lệ CPU cao nhằm buộc các tiến trình người dùng giảm tốc độ chạy để hạ nhiệt phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một máy macOS dùng CPU cao nhiều giờ sau khi đồng bộ hàng triệu tệp; Activity Monitor cho thấy mdworker và mds hoạt động liên tục, trong khi ứng dụng chính gần như nhàn rỗi."
+        resolve: "Kiểm tra trạng thái lập chỉ mục Spotlight qua `mdutil -s /`, dùng `fs_usage -f filesys` hoặc `lsof` xem thư mục nào `mdworker` đang quét liên tục, sau đó thêm các thư mục chứa hàng triệu tệp sinh tự động/cache/build/repo vào danh sách loại trừ của Spotlight (System Settings -> Siri & Spotlight -> Spotlight Privacy hoặc tạo tệp `.metadata_never_index` nếu phù hợp)."
+        knowledge: "`mds` (Metadata Server) và các worker `mdworker` là tiến trình nền của dịch vụ tìm kiếm Spotlight trên macOS. Mỗi khi hàng loạt tệp mới được đồng bộ hoặc ghi thay đổi liên tục (như thư mục `node_modules`, build cache hoặc đồng bộ đám mây), Spotlight sẽ tiêu tốn mạnh CPU và I/O để lập lại chỉ mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một Mac có memory pressure màu vàng và swap usage tăng dù còn nhiều RAM vật lý theo số liệu tổng; nhóm hỗ trợ cần phân tích compressed memory, memory pressure và ứng dụng đang giữ footprint lớn."
+        resolve: "Mở tab Memory của Activity Monitor hoặc chạy `memory_pressure` và `vm_stat` / `top -o mem` trong Terminal để kiểm tra chỉ số `Memory Pressure`, `App Memory`, `Wired Memory`, `Compressed` và các tiến trình có `Real Mem` / `Purgeable` lớn, rồi đóng hoặc tối ưu ứng dụng có footprint cao (nhất là tiến trình rò rỉ hoặc trình duyệt/VM giữ `Wired`/anonymous lớn)."
+        knowledge: "macOS chủ động nén các trang nhớ ít dùng trong RAM (Compressed Memory) và tận dụng RAM trống làm file cache nên chỉ số RAM vật lý đã dùng luôn gần đầy; thước đo tin cậy thực sự của áp lực thiếu RAM trên macOS là biểu đồ `Memory Pressure` (xanh -> vàng -> đỏ) và tốc độ nén/swap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chẩn đoán tiến trình, trạng thái treo và dịch vụ hệ điều hành"
+    cases:
+      - index: 0
+        situation: "Một tiến trình Linux kết thúc nhưng vẫn xuất hiện trong danh sách ps với trạng thái Z; parent process không thu hồi exit status, khiến số zombie tăng dần và bảng tiến trình trở nên khó đọc."
+        resolve: "Tìm PPID của tiến trình zombie bằng `ps -eo pid,ppid,stat,comm | grep Z`, gửi tín hiệu `SIGCHLD` thử đánh thức tiến trình cha hoặc khắc phục lỗi trong tiến trình cha (bắt buộc gọi `wait()`/`waitpid()` khi tiến trình con kết thúc; nếu cha bị treo không sửa được thì restart tiến trình cha để `init`/PID 1 nhận nuôi và thu hồi zombie)."
+        knowledge: "Tiến trình Zombie (`Z`) đã giải phóng toàn bộ bộ nhớ và file descriptor, chỉ giữ lại một mục nhỏ trong bảng tiến trình để lưu `exit code` chờ tiến trình cha đọc qua `wait()`. Vì đã chết rồi nên lệnh `kill -9` lên chính PID zombie không có tác dụng; phải xử lý ở tiến trình cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng bị treo và trạng thái tiến trình ở D trong thời gian dài; kill thông thường không kết thúc được process, còn kernel log có thông báo lỗi thiết bị lưu trữ nên nhóm trực cần xác định tiến trình đang chờ tài nguyên nào."
+        resolve: "Đọc ngăn xếp kernel của tiến trình qua `cat /proc/<pid>/stack` và cột `wchan` của `ps`, kết hợp kiểm tra `dmesg -T` và trạng thái NFS/iSCSI/block device để xác định đúng thiết bị/mount điểm đang mất kết nối; khôi phục thiết bị lưu trữ hoặc sửa kết nối mạng storage (hoặc khởi động lại node nếu phần cứng/mount treo cứng không hồi phục)."
+        knowledge: "Trạng thái `D` (Uninterruptible Sleep) cho biết tiến trình đang bị kẹt trong một lời gọi hệ thống mức nhân chờ phần cứng/storage phản hồi và không thể nhận bất kỳ signal nào kể cả `SIGKILL` cho tới khi thao tác I/O đó kết thúc hoặc timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một systemd service khởi động rồi thoát và bị restart liên tục; systemctl status chỉ cho thấy trạng thái failed gần nhất, trong khi journal có nhiều lần lỗi với các nguyên nhân khác nhau sau mỗi lần cấu hình thay đổi."
+        resolve: "Truy vấn toàn bộ lịch sử nhật ký của unit theo khoảng thời gian bằng `journalctl -u <service> --since \"2 hours ago\" -xe` (kèm `systemctl show <service> -p ExecMainStatus,NRestarts` và `systemd-analyze verify <unit>`), tách các chu kỳ lỗi theo timestamp để đọc đúng thông điệp lỗi gốc ngay trước khi thoát ở lần thay đổi cấu hình mới nhất."
+        knowledge: "`systemctl status` chỉ trích vài dòng log cuối cùng tại thời điểm kiểm tra nên dễ bỏ qua lỗi khởi tạo gốc hoặc nguyên nhân ở các lần cấu hình trước. `journalctl -u` lưu giữ chuỗi sự kiện đầy đủ theo thời gian kèm mã thoát tiến trình (`ExecMainStatus`) giúp lần ngược từng đợt thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng cần mount volume dữ liệu trước khi khởi động nhưng unit file không khai báo quan hệ phụ thuộc phù hợp; sau reboot, service chạy trước mount và tạo dữ liệu trên filesystem gốc."
+        resolve: "Thêm chỉ thị `RequiresMountsFor=/path/to/data` (hoặc `After=mnt-data.mount` và `Requires=mnt-data.mount`) vào phần `[Unit]` của tệp `.service`, chạy `systemctl daemon-reload`, đồng thời kiểm tra và dọn dữ liệu từng ghi nhầm vào thư mục mount point trên rootfs trước khi mount lại volume."
+        knowledge: "Systemd khởi chạy song song các unit theo đồ thị phụ thuộc; nếu không khai báo `RequiresMountsFor=` hoặc `After=`/`Requires=` với mount unit, dịch vụ có thể chạy trước khi phân vùng dữ liệu được gắn xong và ghi nhầm xuống thư mục trống trên root filesystem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một Windows service ở trạng thái StartPending trong nhiều phút sau reboot; Event Viewer có lỗi dependency timeout và một dịch vụ khác cũng đang khởi động chậm, khiến đội vận hành cần xác định thứ tự phụ thuộc thực tế."
+        resolve: "Chạy `sc qc <ServiceName>` và `sc enumdepend <ServiceName>` (hoặc xem tab `Dependencies` trong `services.msc`) để lập cây phụ thuộc thực tế, kết hợp lọc Event Viewer `System` log theo nguồn `Service Control Manager` (Event ID 7000, 7001, 7009, 7011) theo thứ tự thời gian để xác định đúng dịch vụ gốc bị kẹt đầu tiên trong chuỗi."
+        knowledge: "Windows Service Control Manager (SCM) khởi động dịch vụ tuần tự theo khóa registry `DependOnService`. Nếu một dịch vụ nền nằm dưới đáy chuỗi phụ thuộc bị treo ở `StartPending`, toàn bộ các dịch vụ phía trên chờ nó đều kẹt theo và báo lỗi dependency timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một Windows service tự dừng sau khi chạy ổn định vài giờ; Services console chỉ hiển thị trạng thái Stopped còn System và Application event logs ghi nhận lỗi theo hai nguồn khác nhau, cần ghép timestamp và service PID để tìm nguyên nhân."
+        resolve: "Lấy `Event ID 7031` / `7034` / `7036` trong `System` log (từ Service Control Manager) để biết thời điểm chính xác và exit code dừng dịch vụ, rồi đối chiếu cùng khung giây đó trong `Application` log (nguồn `.NET Runtime`, `Application Error` Event ID 1000 hoặc `Windows Error Reporting` Event ID 1001) khớp theo tên thực thi và PID để tìm exception/faulting module."
+        knowledge: "Windows tách riêng log vòng đời quản lý dịch vụ ở kênh `System` (SCM) và log lỗi ứng dụng/runtime ở kênh `Application`. Chỉ ghép nối theo mốc thời gian và PID giữa hai kênh mới thấy được cả dấu hiệu dừng dịch vụ lẫn nguyên nhân crash nội tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng macOS chạy qua launchd agent và liên tục được khởi chạy lại sau khi thoát; log show có thông báo exit code nhưng cấu hình KeepAlive và điều kiện đăng nhập khiến hành vi khác khi chạy thủ công từ Terminal."
+        resolve: "Kiểm tra cấu hình plist bằng `launchctl print gui/$(id -u)/<label>` (hoặc `system/<label>`), xem các khóa `KeepAlive`, `RunAtLoad`, `EnvironmentVariables` và `StandardOutPath`/`StandardErrorPath` cùng `log show --predicate 'process == \"...\"' --last 30m`; điều chỉnh `KeepAlive` (ví dụ chỉ giữ sống khi thoát lỗi `SuccessfulExit: false`), bổ sung `PATH`/biến môi trường đầy đủ trong plist và `launchctl bootout`/`bootstrap` lại."
+        knowledge: "Agent/Daemon chạy dưới `launchd` có môi trường tối giản (`PATH`, working directory, GUI session context) khác với shell tương tác trên Terminal, và chính sách `KeepAlive: true` sẽ tự động hồi sinh tiến trình ngay cả khi nó thoát với mã 0 (thành công)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng macOS hiển thị beachball nhưng process vẫn sống và CPU thấp; Activity Monitor sample cho thấy main thread đang chờ lock, trong khi Console không ghi crash report nào."
+        resolve: "Chạy `sample <pid> 10` (hoặc chọn `Sample Process` / `Run Spindump` trong Activity Monitor) để lấy call stack của `Main Thread` xác định hàm đang giữ khóa hoặc thực hiện lời gọi I/O đồng bộ trên UI thread, đồng thời đối chiếu với thread giữ lock để đưa thao tác nặng/chờ mạng ra khỏi main thread."
+        knowledge: "Biểu tượng beachball (Spinning Wait Cursor) xuất hiện khi Main Thread (AppKit/UI event loop) của ứng dụng macOS không xử lý sự kiện quá 2-4 giây do bị chặn ở lock hoặc đồng bộ I/O; vì tiến trình không bị crash nên không tạo Crash Report mà phải dùng `sample`/`spindump` để điều tra trạng thái treo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chẩn đoán filesystem, dung lượng lưu trữ và quyền truy cập"
+    cases:
+      - index: 0
+        situation: "Một service Linux báo No space left on device dù df -h còn dung lượng; df -i cho thấy filesystem hết inode do hàng triệu file cache nhỏ được tạo trong một thư mục."
+        resolve: "Định vị thư mục chứa nhiều tệp nhất (bằng `find <mount> -xdev -printf '%h\n' | sort | uniq -c | sort -rn | head`), dọn dẹp các tệp cache nhỏ cũ theo lô an toàn (`find ... -delete`), sửa logic ứng dụng thiết lập TTL/gom dữ liệu thay vì tạo triệu tệp nhỏ, và thiết lập cảnh báo giám sát `%IUsed` (`df -i`) song song với `%Used`."
+        knowledge: "Mỗi tệp trên hệ thống tệp POSIX (như ext4) cần một `inode` lưu metadata; bảng inode được cố định kích thước lúc format filesystem. Hàng triệu tệp vài byte có thể làm cạn sạch bảng inode (`IUse% = 100%`) và gây `ENOSPC` trong khi dung lượng block đĩa vẫn còn nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một filesystem Linux vẫn đầy sau khi đội vận hành xóa các file log lớn; lsof +L1 cho thấy tiến trình logger còn giữ descriptor tới inode đã unlink và dung lượng chưa được giải phóng."
+        resolve: "Dùng `lsof +L1` xác định PID và FD của tệp `(deleted)` đang chiếm chỗ, gửi tín hiệu reload (`SIGHUP`/`USR1`) hoặc restart nhẹ tiến trình logger để đóng handle cũ (hoặc nếu không thể restart ngay trên môi trường khẩn cấp thì ghi rỗng nội dung qua `/proc/<pid>/fd/<fd>` với `: > /proc/<pid>/fd/<fd>`), sau đó cấu hình `logrotate` chuẩn dùng `postrotate` reload."
+        knowledge: "Lệnh `rm` chỉ giảm bộ đếm liên kết thư mục (`link count`) về 0 (`unlink`), còn nhân Linux chỉ thu hồi các block dữ liệu vật lý khi mọi tiến trình đang mở file descriptor tới inode đó đóng hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một volume Linux tự chuyển sang read-only sau các lỗi I/O; ứng dụng ghi dữ liệu thất bại và dmesg ghi nhận lỗi thiết bị, khiến nhóm trực phải phân biệt vấn đề filesystem với thiết bị block hoặc đường truyền lưu trữ."
+        resolve: "Kiểm tra `dmesg -T` xem lỗi xuất phát từ tầng SCSI/NVMe/SAN/EBS (như `I/O error`, `resetting link`) hay lỗi siêu dữ liệu ext4/xfs (`remounting filesystem read-only` do `errors=remount-ro`), kiểm tra sức khỏe đĩa (`smartctl -a`) hoặc trạng thái kết nối lưu trữ đám mây; sao lưu dữ liệu còn đọc được, unmount rồi chạy `fsck`/`xfs_repair` hoặc thay thế volume hỏng trước khi mount lại `rw`."
+        knowledge: "Linux thường mount filesystem với cờ `errors=remount-ro` để tự động chuyển sang chế độ chỉ đọc ngay khi phát hiện hỏng cấu trúc hoặc lỗi I/O ghi vật lý, nhằm ngăn ngừa làm hỏng thêm dữ liệu đang nằm trên đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một Windows Server có ổ NTFS báo lỗi truy cập ngẫu nhiên sau khi mất điện; Event Viewer ghi nhận lỗi disk và NTFS, còn chkdsk chưa được chạy vì volume vẫn đang phục vụ database."
+        resolve: "Kiểm tra Event Viewer kênh `System` (nguồn `Disk`, `Ntfs`, `storport`) và chạy `fsutil dirty query <drive>:` để xác nhận volume bị đánh dấu dirty bit; lên lịch bảo trì ngắn (hoặc chuyển failover database sang node dự phòng) để dừng dịch vụ DB và chạy `chkdsk <drive>: /f` (hoặc `/scan` trực tuyến trước để đánh giá mức độ lỗi NTFS trên Windows Server hiện đại) kèm kiểm tra phần cứng RAID/SAN."
+        knowledge: "Mất điện đột ngột không có bộ lưu điện/pin bảo vệ cache ghi đĩa có thể làm lệch nhật ký giao dịch `$LogFile` và cấu trúc MFT của NTFS. Nếu không kiểm tra sửa lỗi NTFS hoặc xử lý phần cứng đĩa lỗi, dữ liệu database có nguy cơ hỏng dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một Mac có dung lượng APFS gần đầy dù người dùng xóa nhiều tệp; danh sách local snapshots của Time Machine chiếm dung lượng có thể thu hồi và Finder không phản ánh rõ phần này."
+        resolve: "Liệt kê các bản chụp cục bộ bằng lệnh `tmutil listlocalsnapshots /` và kiểm tra dung lượng `Purgeable` trong `diskutil apfs list`; xóa bớt snapshot cũ khi cần giải phóng tức thì bằng `tmutil deletelocalsnapshots <date>` (hoặc `tmutil thinlocalsnapshots / <bytes> <urgency>`) và hoàn tất sao lưu vào ổ Time Machine ngoài để macOS tự dọn dẹp."
+        knowledge: "Hệ thống tệp APFS sử dụng cơ chế Copy-on-Write nên khi Time Machine tạo local snapshots, các khối dữ liệu của tệp đã bị người dùng xóa vẫn được giữ lại trên đĩa để phục vụ khôi phục cho tới khi snapshot hết hạn hoặc macOS tự động dọn khi thiếu dung lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng Windows trả Sharing Violation khi cập nhật file cấu hình; Process Explorer cho thấy một tiến trình antivirus hoặc service khác giữ handle với chế độ chia sẻ không tương thích."
+        resolve: "Dùng `Process Explorer` (`Ctrl+F` tìm đường dẫn tệp) hoặc `ProcMon` (Process Monitor lọc `Result == SHARING VIOLATION`) để xác định chính xác tiến trình và `ShareMode` giữ handle; thêm ngoại lệ quét thời gian thực trên antivirus cho thư mục cấu hình/dữ liệu nóng hoặc sửa ứng dụng mở file với cờ `FILE_SHARE_READ | FILE_SHARE_WRITE` và ghi qua tệp tạm rồi `MoveFileEx` atomic."
+        knowledge: "Trên Windows, cơ chế khóa tệp mặc định rất chặt: khi một tiến trình mở tệp mà không cho phép `FILE_SHARE_WRITE`/`FILE_SHARE_DELETE`, bất kỳ tiến trình nào khác (kể cả phần mềm diệt virus đang quét) muốn ghi đè hay đổi tên tệp sẽ nhận lỗi `ERROR_SHARING_VIOLATION`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng Linux nhận Permission denied khi mở file dù owner và mode có vẻ đúng; ACL, quyền execute trên thư mục cha, mount option và SELinux denial chưa được đối chiếu nên nhóm cần xác định lớp kiểm soát thực sự từ bằng chứng."
+        resolve: "Kiểm tra tuần tự mọi tầng bảo vệ từ ngoài vào trong: (1) quyền thực thi (`+x`) trên tất cả thư mục cha bằng `namei -l <full_path>`, (2) POSIX ACL bằng `getfacl <path>`, (3) tùy chọn mount (`mount | grep <dir>` xem có `ro`, `noexec`, `nosuid`, `root_squash` NFS) và immutable bit (`lsattr`), (4) bằng chứng từ chối MAC ở `ausearch -m AVC,USER_AVC` / `journalctl` cho SELinux/AppArmor; sửa đúng lớp chặn thực tế dựa trên log."
+        knowledge: "Trên Linux, kiểm tra quyền POSIX truyền thống (`ls -l` rwx) chỉ là một trong nhiều lớp kiểm soát truy cập; quyền truy cập một tệp chỉ thành công khi đi qua được đồng thời quyền đi qua toàn bộ cây thư mục cha, POSIX ACL, mount flags và chính sách MAC (SELinux/AppArmor)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chẩn đoán mạng, phân giải tên, socket và định tuyến"
+    cases:
+      - index: 0
+        situation: "Một máy chủ không truy cập được dịch vụ nội bộ theo hostname nhưng kết nối bằng IP thành công; Resolve-DnsName cho kết quả khác giữa máy gặp lỗi và máy khỏe, gợi ý vấn đề DNS hoặc search suffix."
+        resolve: "So sánh cấu hình DNS server và danh sách `Search Suffix` / `ndots` giữa hai máy (trên Windows dùng `ipconfig /all`, `Get-DnsClientServerAddress`, `Get-DnsClientGlobalSetting`; trên Linux kiểm tra `/etc/resolv.conf` và `resolvectl status`), đồng thời kiểm tra file `hosts` cục bộ và test truy vấn bằng FQDN đầy đủ chấm cuối để cô lập lỗi thiếu suffix với lỗi phân giải bản ghi."
+        knowledge: "Phân giải tên ngắn (short hostname) phụ thuộc vào danh sách Search Suffix và cấu hình `ndots` của OS resolver; khi thiếu suffix hoặc máy đang trỏ nhầm sang DNS công cộng thay vì DNS nội bộ, kết nối theo IP vẫn thông trong khi tên nội bộ trả về `NXDOMAIN` hoặc IP sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng tiếp tục kết nối tới IP cũ sau khi DNS record đã thay đổi; resolver cache của hệ điều hành và cache riêng của runtime có thời gian tồn tại khác nhau, khiến lỗi chỉ xuất hiện ở một số tiến trình lâu đời."
+        resolve: "Xóa/kiểm tra cache DNS ở tầng OS (`ipconfig /displaydns` & `/flushdns` trên Windows; `resolvectl flush-caches` hoặc `nscd` trên Linux; `dscacheutil` trên macOS), đồng thời kiểm tra cấu hình TTL cache riêng trong runtime ứng dụng (ví dụ `networkaddress.cache.ttl` của JVM hoặc HTTP connection pool giữ TCP socket cũ) và thực hiện rolling restart hoặc giảm TTL cache trong runtime."
+        knowledge: "Phân giải tên đi qua nhiều lớp cache độc lập: DNS server, OS stub resolver (`systemd-resolved`/DNS Client) và bộ đệm riêng của runtime/connection pool (JVM mặc định từng giữ cache dài nếu bật `SecurityManager` hoặc keep-alive pool giữ socket cũ). Xóa cache OS không làm mới cache nằm trong tiến trình đã chạy lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một client nhận Connection refused khi gọi cổng dịch vụ, trong khi client khác bị timeout; đội vận hành cần đối chiếu trạng thái listener, bind address, firewall và đường đi mạng thay vì xem hai triệu chứng là cùng nguyên nhân."
+        resolve: "Kiểm tra trên máy đích xem tiến trình có đang lắng nghe đúng IP và cổng không (`ss -tulpn` trên Linux, `Get-NetTCPConnection` trên Windows), rồi đối chiếu phản hồi bằng `tcpdump`/Wireshark ở cả hai đầu: nếu thấy gói `RST` trả về ngay thì đích tới được nhưng không có listener (hoặc firewall reject chủ động); nếu gói `SYN` đi mà không thấy `SYN-ACK`/`RST` thì gói bị drop bởi firewall/Security Group hoặc sai route."
+        knowledge: "`Connection refused` (`ECONNREFUSED`) chứng tỏ gói `SYN` đã tới máy đích (hoặc firewall cấu hình `REJECT`) và nhận lại phản hồi TCP `RST` tức thời, còn `Connection timed out` (`ETIMEDOUT`) xảy ra khi gói tin bị vứt bỏ im lặng (`DROP`) trên đường đi hoặc mất tuyến quay về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API nội bộ mất kết nối ngẫu nhiên khi truyền file lớn; ping không mất gói nhưng TCP retransmissions và lỗi MTU trên đường VPN tăng, khiến nhóm mạng cần kiểm tra PMTU và thiết bị trung gian."
+        resolve: "Kiểm tra MTU thực tế dọc đường truyền bằng lệnh ping không phân mảnh (`ping -M do -s 1472 <host>` trên Linux, `ping -f -l 1472 <host>` trên Windows hoặc `ping -D -s 1472` trên macOS) hạ dần kích thước tìm ngưỡng tối đa qua được VPN, sau đó điều chỉnh MTU/MSS clamping (`iptables TCPMSS` hoặc MTU interface VPN xuống ~1380-1420) và cho phép ICMP `Fragmentation Needed` đi qua firewall."
+        knowledge: "Gói ICMP ping nhỏ (64 bytes) dễ dàng lọt qua đường hầm VPN/encapsulation có MTU nhỏ hơn 1500 bytes, nhưng khi truyền tệp lớn TCP gửi các segment đầy kích thước 1500 bytes kèm cờ `DF` (Don't Fragment). Nếu thiết bị trung gian chặn gói báo lỗi ICMP Type 3 Code 4 (PMTU Black Hole), kết nối sẽ kẹt retransmission và đứt giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service lắng nghe trên 127.0.0.1 nên health check nội bộ thành công nhưng máy khác không kết nối được; ss và cấu hình bind address cho thấy phạm vi listener không trùng với địa chỉ mà client sử dụng."
+        resolve: "Chạy `ss -tlnp` (hoặc `netstat -ano` trên Windows / `lsof -iTCP -sTCP:LISTEN` trên macOS) kiểm tra cột `Local Address`: đổi cấu hình bind của service từ `127.0.0.1:<port>` sang `0.0.0.0:<port>` hoặc IP giao diện mạng cụ thể của máy chủ, rồi khởi động lại service và kiểm tra lại từ máy ngoài."
+        knowledge: "Địa chỉ loopback `127.0.0.1` (`::1` ở IPv6) chỉ nhận kết nối phát sinh từ bên trong cùng một host/network namespace; health check chạy nội bộ qua `localhost` thành công không chứng minh dịch vụ có thể tiếp nhận kết nối từ mạng ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một máy Linux có nhiều kết nối TCP ở TIME_WAIT và ứng dụng không tạo được kết nối mới trong đợt tải; nhóm trực cần phân biệt vòng đời socket bình thường với cạn cổng ephemeral hoặc giới hạn tài nguyên."
+        resolve: "Đếm socket theo trạng thái bằng `ss -s` và kiểm tra dải cổng nguồn (`cat /proc/sys/net/ipv4/ip_local_port_range`) cùng số kết nối tới cùng đích `(dest_ip, dest_port)`; xác nhận nguyên nhân có phải mở-đóng kết nối ngắn hạn liên tục thiếu HTTP keep-alive/connection pool hay không, bật connection pooling ở client, mở rộng `ip_local_port_range` (ví dụ `1024 65535`) và cân nhắc `tcp_tw_reuse=1` cho kết nối outbound nếu cần."
+        knowledge: "Trạng thái `TIME_WAIT` (kéo dài 2*MSL, thường 60s trên Linux) là cơ chế chuẩn của TCP giúp tránh gói tin trễ cũ lẫn vào kết nối mới trên phía chủ động đóng socket. Bản thân `TIME_WAIT` tốn rất ít RAM nhưng nếu mở quá nhiều kết nối ngắn hạn tới cùng một `IP:port` đích, dải cổng ephemeral nguồn (~28.000 cổng mặc định) sẽ bị cạn sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một Windows Server truy cập Internet được bằng trình duyệt nhưng ứng dụng nền không phân giải được tên; proxy WinHTTP khác cấu hình proxy của người dùng đăng nhập và dịch vụ chạy dưới tài khoản riêng."
+        resolve: "Kiểm tra cấu hình proxy cấp hệ thống bằng `netsh winhttp show proxy` so với cài đặt WinINet của user hiện tại; đồng bộ cấu hình WinHTTP bằng `netsh winhttp set proxy ...` (hoặc `import proxy source=ie`), đồng thời kiểm tra cấu hình proxy riêng trong biến môi trường hệ thống (`HTTP_PROXY`/`HTTPS_PROXY`) hoặc cấu hình tài khoản dịch vụ (`LocalSystem`/`NetworkService`)."
+        knowledge: "Windows tách biệt hai ngăn xếp cấu hình proxy: `WinINet` gắn theo phiên đăng nhập từng người dùng (dùng bởi trình duyệt và thiết lập Windows Settings), còn `WinHTTP` dùng cho các dịch vụ nền không tương tác và lệnh hệ thống; dịch vụ chạy nền không kế thừa cài đặt proxy của tài khoản quản trị đang mở trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một máy macOS kết nối Wi-Fi nhưng tự nhận địa chỉ 169.254.x.x; trạng thái giao diện vẫn báo đã kết nối SSID, trong khi DHCP lease không được cấp và các thiết bị khác trên mạng hoạt động bình thường."
+        resolve: "Kiểm tra gói DHCP trao đổi bằng `ipconfig getpacket en0` và `sudo tcpdump -i en0 port 67 or port 68` trong lúc chạy `sudo ipconfig set en0 DHCP` (hoặc Renew DHCP Lease); kiểm tra xem bộ lọc MAC/802.1X, VPN/firewall cá nhân (như Little Snitch/pf) hoặc Private Wi-Fi Address MAC randomization trên máy Mac có bị switch/AP chặn gói DHCP Offer hay không, rồi xóa lease cũ hoặc điều chỉnh cấu hình mạng."
+        knowledge: "Dải địa chỉ `169.254.0.0/16` (APIPA / Link-Local) được hệ điều hành tự gán khi liên kết lớp 2 (Wi-Fi SSID) đã kết nối thành công nhưng client không nhận được phản hồi `DHCPOFFER`/`DHCPACK` hợp lệ từ DHCP server sau các lần thử gửi `DHCPDISCOVER`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng Windows không gọi được API sau khi cài VPN client; route table và DNS suffix thay đổi, khiến traffic tới subnet nội bộ đi qua adapter sai dù kết nối VPN hiển thị Connected."
+        resolve: "Chạy `route print` (hoặc `Get-NetRoute`) và `Get-NetIPInterface` xem Interface Metric, kết hợp `Resolve-DnsName` và `Test-NetConnection -TraceRoute` để xác định gói tin tới subnet nội bộ đang đi qua adapter VPN hay card mạng vật lý sai; điều chỉnh cấu hình Split-Tunneling / bảng route đẩy về từ VPN hoặc hạ Interface Metric ưu tiên cho đúng adapter và kiểm tra thứ tự DNS binding."
+        knowledge: "VPN client thường đẩy default route (`0.0.0.0/0`), route con mới có metric thấp hơn hoặc cấu hình DNS server ưu tiên cao hơn lên adapter ảo; nếu cấu hình split-tunnel hoặc metric xung đột với mạng LAN nội bộ, lưu lượng tới API nội bộ sẽ bị hút nhầm sang cổng VPN hoặc ngược lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chẩn đoán chứng chỉ TLS, xác thực và cấu hình proxy"
+    cases:
+      - index: 0
+        situation: "Một service HTTPS hoạt động từ một máy nhưng báo lỗi certificate từ máy khác; chứng chỉ chưa hết hạn theo đồng hồ thật nhưng đồng hồ hệ điều hành lệch, khiến xác thực chuỗi thời gian thất bại."
+        resolve: "Kiểm tra thời gian hệ thống trên máy lỗi bằng `timedatectl` (Linux) hoặc `w32tm /query /status` (Windows) đối chiếu với khoảng hiệu lực `NotBefore`/`NotAfter` khi chạy `openssl s_client -connect <host>:443 | openssl x509 -noout -dates`; bật lại đồng bộ NTP (`chrony`/`systemd-timesyncd` hoặc Windows Time) để đưa đồng hồ về chuẩn UTC."
+        knowledge: "Quá trình xác minh chứng chỉ X.509 đối chiếu thời gian hệ thống cục bộ của client với cặp mốc `NotBefore` và `NotAfter` trong chứng chỉ máy chủ lẫn toàn bộ chuỗi CA trung gian. Đồng hồ máy client chạy lùi về trước `NotBefore` hoặc vượt quá `NotAfter` đều làm TLS handshake thất bại ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một máy chủ Linux kết nối được TCP tới endpoint nhưng TLS handshake thất bại sau khi cập nhật CA bundle; curl và openssl s_client cho kết quả khác nhau giữa container và host, cần xác định trust store đang được ứng dụng sử dụng."
+        resolve: "Chạy `openssl s_client -connect <host>:443 -showcerts` và `curl -v` bên trong đúng container/namespace của ứng dụng (so sánh với trên host) để xem chứng chỉ trả về và đường dẫn CAfile mà thư viện đang đọc (ví dụ `/etc/ssl/certs/ca-certificates.crt` trên Debian/Ubuntu, `/etc/pki/tls/certs/ca-bundle.crt` trên RHEL, hoặc `cacerts` riêng của JVM/Python `certifi`), rồi cập nhật đúng truststore mà runtime ứng dụng sử dụng."
+        knowledge: "Các hệ điều hành và runtime khác nhau (OpenSSL của distro, GnuTLS, Java `cacerts`, Go static binary, Python `certifi`) đọc danh sách Root CA từ những đường dẫn mặc định riêng biệt và trong container bị cô lập hoàn toàn khỏi thư mục `/etc/ssl` của host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một máy Windows không truy cập được share SMB sau khi đổi mật khẩu tài khoản dịch vụ; ping tới file server thành công nhưng phiên xác thực cũ và credential cache khiến lỗi chỉ xuất hiện ở một số phiên đăng nhập."
+        resolve: "Kiểm tra các kết nối SMB và phiên đăng nhập đang mở bằng `net use`, `cmdkey /list` và `klist` (nếu dùng Kerberos); ngắt kết nối cũ bằng `net use * /delete`, xóa cached credential cũ trong Credential Manager (`cmdkey /delete:...`), làm mới ticket Kerberos (`klist purge`) hoặc restart service chạy dưới tài khoản đã đổi mật khẩu."
+        knowledge: "Windows lưu trữ phiên SMB đang mở theo cặp `(session, user)` và cache ticket Kerberos/Credential Manager suốt vòng đời phiên đăng nhập; sau khi đổi mật khẩu tài khoản, các tiến trình hoặc phiên cũ vẫn mang token/credential lỗi thời gửi tới file server và bị từ chối xác thực hoặc khóa tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy macOS truy cập được website bằng trình duyệt nhưng lệnh curl thất bại; proxy system configuration, PAC file và biến môi trường shell không thống nhất, khiến các công cụ đi qua đường mạng khác nhau."
+        resolve: "Kiểm tra cấu hình proxy hệ thống bằng `scutil --proxy` (xem cả HTTP/HTTPS Proxy lẫn `ProxyAutoConfigURLString` của file PAC) và đối chiếu với biến môi trường shell (`env | grep -i proxy`); đặt biến `http_proxy`/`https_proxy`/`no_proxy` (hoặc trích URL proxy thực từ file PAC) cho công cụ CLI như `curl` vì `curl` không tự thực thi file JavaScript PAC."
+        knowledge: "Trình duyệt trên macOS đọc cấu hình proxy từ System Configuration (`scutil --proxy`) và hỗ trợ chạy script PAC (`FindProxyForURL`), trong khi các công cụ CLI POSIX như `curl` mặc định bỏ qua cấu hình GUI/PAC của macOS và chỉ tuân theo biến môi trường shell hoặc tham số dòng lệnh `--proxy`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thu thập nhật ký, đồng bộ thời gian và điều tra crash hệ thống"
+    cases:
+      - index: 0
+        situation: "Một máy chủ Linux ghi timestamp log lệch vài phút so với database và máy client; NTP service báo synchronized nhưng chrony tracking cho thấy clock vừa step sau khi resume VM, làm việc ghép sự kiện theo thời gian sai lệch."
+        resolve: "Kiểm tra `chronyc tracking` (xem trường `Last offset`, `System time`, `Skew`) và `journalctl -u chronyd` tìm các dòng `System clock was stepped`; cấu hình `makestep` phù hợp hoặc bật đồng bộ thời gian chuẩn cho VM (`kvm_clock`/VMware tools không xung đột với `chrony`), và khi điều tra sự cố vừa xảy ra hãy hiệu chỉnh đối chiếu lệch thời gian theo độ lệch ghi nhận trong log của `chronyd`."
+        knowledge: "Khi VM bị tạm dừng (pause/snapshot resume), đồng hồ ảo bị trễ một khoảng lớn; khi bật lại, `chrony`/`ntpd` thực hiện bước nhảy thời gian (`clock step`) đột ngột khiến dòng log trước và sau mốc step bị đứt đoạn hoặc đảo thứ tự so với các máy chủ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ bị restart nhiều lần nhưng journalctl chỉ còn một phần log; rate limiting của journald và cấu hình lưu trữ volatile khiến các thông báo lặp bị giới hạn hoặc mất sau reboot."
+        resolve: "Kiểm tra `/etc/systemd/journald.conf`: đặt `Storage=persistent` (hoặc tạo thư mục `/var/log/journal`) để không mất log khi reboot, nới hoặc tắt giới hạn tần suất theo dịch vụ (`RateLimitIntervalSec`, `RateLimitBurst` hoặc `LogRateLimitIntervalSec` trong unit file) để không bị `Suppressed X messages` trong sự cố, đồng thời cấu hình `SystemMaxUse` tránh đầy đĩa và đẩy log ra kho tập trung ngoài máy."
+        knowledge: "`systemd-journald` mặc định giới hạn tốc độ ghi log theo từng unit (`RateLimitBurst`) để chống ngập I/O và chỉ lưu trong RAM `/run/log/journal` (volatile) trên một số distro nếu chưa có thư mục `/var/log/journal`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Windows service crash theo chu kỳ nhưng đội hỗ trợ chỉ xem Application log; System log có sự kiện Service Control Manager và Windows Error Reporting chứa thông tin khác về thời điểm và faulting module."
+        resolve: "Mở Event Viewer và xuất/đối chiếu cả 2 kênh cùng lúc: kênh `System` (lọc Event ID 7031, 7034 của Service Control Manager xác định thời điểm crash và hành động recovery) và kênh `Application` (lọc Event ID 1000 Application Error, 1001 Windows Error Reporting, 1026 .NET Runtime để lấy `Faulting module name`, `Exception code`, và đường dẫn `.dmp` nếu có)."
+        knowledge: "Hệ thống ghi log sự kiện Windows phân tách trách nhiệm: `System` lưu các biến cố vòng đời service do kernel/SCM quản lý, còn `Application` lưu mã ngoại lệ và tên thư viện DLL gây lỗi từ quá trình crash của tiến trình user-space."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng macOS thoát đột ngột nhưng Console không hiển thị đầy đủ nguyên nhân; crash report trong DiagnosticReports có exception type và backtrace, trong khi unified logging đã lọc bớt thông điệp riêng tư."
+        resolve: "Mở trực tiếp các tệp `.ips` / `.crash` trong `~/Library/Logs/DiagnosticReports/` hoặc `/Library/Logs/DiagnosticReports/` để đọc `Exception Type`, `Termination Reason` và `Crashed Thread Backtrace`; khi cần xem nội dung bị ẩn `<private>` trong Unified Logging lúc điều tra tại chỗ, kiểm tra `log show` với profile cấu hình phù hợp trên môi trường dev/debug."
+        knowledge: "Unified Logging (`os_log`) trên macOS mặc định che mờ các chuỗi động bằng nhãn `<private>` để bảo vệ quyền riêng tư, còn tệp Crash Report (`.ips`) do `ReportCrash` tạo ra lưu trọn vẹn ngữ cảnh thanh ghi, loại ngoại lệ (`EXC_BAD_ACCESS`, `SIGABRT`) và stack trace của luồng sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một Linux server reboot bất ngờ và không có kernel panic log trên journal; pstore hoặc crash dump chưa được cấu hình, còn BMC ghi nhận nguồn điện chập chờn nên nhóm cần phân biệt crash kernel với mất nguồn."
+        resolve: "Đối chiếu `last -x` (xem có bản ghi `shutdown`/`reboot` sạch hay đột ngột), kiểm tra IPMI/BMC SEL log (`ipmitool sel list`) xem có lỗi PSU, quá nhiệt hay watchdog reset phần cứng không, đồng thời cấu hình sẵn `kdump` (`crashkernel=...`) và `pstore` (`efi_pstore`) để các lần sau có thể lưu lại kernel panic dmesg qua ranh giới mất điện mềm/reboot."
+        knowledge: "Khi kernel hoảng loạn (kernel panic) hoặc mất điện tức thời, `journald` và `rsyslog` đang chạy ở user-space không kịp ghi bộ đệm log xuống đĩa. Chỉ phần cứng BMC/IPMI ngoài băng tần (out-of-band) và cơ chế lưu cấp thấp như `kdump`/`pstore` mới lưu được bằng chứng sau reboot đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một Windows Server khởi động lại sau BSOD nhưng không tạo memory dump; pagefile không đủ hoặc cấu hình dump type không phù hợp, khiến đội hỗ trợ chỉ còn sự kiện Kernel-Power chung chung."
+        resolve: "Kiểm tra `System Properties -> Startup and Recovery` (hoặc registry `HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl`), chọn `Automatic memory dump` hoặc `Kernel memory dump` (hoặc `Small memory dump` tối thiểu), bảo đảm ổ hệ điều hành `C:` có pagefile kích thước lớn hơn dung lượng phần nhân/dump yêu cầu và không bị tắt pagefile, sau đó dùng WinDbg phân tích `MEMORY.DMP` ở lần tái diễn."
+        knowledge: "Windows ghi tạm nội dung bộ nhớ khi BSOD vào trực tiếp vùng đĩa của `pagefile.sys` trên boot volume rồi mới trích xuất thành `MEMORY.DMP` sau khi khởi động lại. Nếu tắt pagefile hoặc đặt kích thước nhỏ hơn yêu cầu của loại dump đã chọn, hệ thống chỉ ghi lại Event ID 41 (`Kernel-Power`) mà không có dấu vết module gây BSOD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một máy Mac kernel panic sau khi gắn thiết bị ngoại vi; panic report nhắc tới kernel extension nhưng thiết bị, phiên bản macOS và thời điểm cắm chưa được ghi nhận, khiến nhóm cần tái hiện có kiểm soát để khoanh vùng."
+        resolve: "Thu thập tệp `/Library/Logs/DiagnosticReports/Kernel-*.panic` đọc trường `Kernel Extensions in backtrace`, ghi nhận chính xác model thiết bị ngoại vi, cáp/hub Thunderbolt/USB, phiên bản kext (`kextstat`) và bản dựng macOS (`sw_vers`), rồi thực hiện bài test tái hiện từng bước trong môi trường kiểm soát (thay đổi từng biến số: tháo hub, đổi cổng, cập nhật/gỡ bỏ kext bên thứ ba sang DriverKit nếu có)."
+        knowledge: "Kernel panic từ thiết bị ngoại vi thường bắt nguồn từ lỗi tương tác trong kernel extension (kext) bên thứ ba với quản lý năng lượng/DMA của cổng USB/Thunderbolt. Phải cô lập từng phần cứng và ghi nhận đầy đủ môi trường tái hiện để xác định chính xác driver hoặc phần cứng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chẩn đoán khởi động và đăng nhập hệ điều hành chậm"
+    cases:
+      - index: 0
+        situation: "Một hệ thống khởi động chậm sau khi cài bản cập nhật; systemd-analyze blame chỉ ra một service lâu nhưng critical-chain cho thấy thời gian chờ thực tế nằm ở dependency khác, khiến việc chỉ tắt service đầu bảng có thể không giải quyết nguyên nhân."
+        resolve: "Chạy `systemd-analyze critical-chain` (và `systemd-analyze plot > boot.svg`) để lần theo đúng chuỗi phụ thuộc đồng bộ dài nhất quyết định tổng thời gian tới `multi-user.target` (thường là chờ thiết bị block, `network-online.target` hay mount NFS), rồi khắc phục unit chặn gốc trên đường găng thay vì tắt ngẫu nhiên service đứng đầu danh sách `blame`."
+        knowledge: "`systemd-analyze blame` chỉ liệt kê thời gian khởi tạo riêng lẻ của từng unit chạy song song nên dễ gây nhiễu bởi một dịch vụ chạy nền không chặn ai; ngược lại, `critical-chain` chỉ ra đường găng (critical path) các unit nối tiếp nhau quyết định tổng thời gian boot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một Windows Server mất nhiều phút ở giai đoạn boot trước khi đăng nhập; Event Viewer ghi nhận driver timeout và service delayed start, trong khi Task Manager sau đăng nhập không còn phản ánh giai đoạn khởi động."
+        resolve: "Kiểm tra Event Viewer -> `Applications and Services Logs -> Microsoft -> Windows -> Diagnostics-Performance -> Operational` (lọc Event ID 100 cho boot chậm và 101-199 cho từng driver/service chậm) hoặc thu boot trace bằng `Windows Performance Recorder` (`wpr -boottrace` / `xbootmgr`) phân tích bằng WPA để tìm chính xác driver hoặc Group Policy/service gây kẹt trước lúc logon."
+        knowledge: "Task Manager chỉ quan sát trạng thái hiện tại sau khi phiên người dùng đã mở, không lưu lịch sử pha khởi tạo kernel và dịch vụ trước logon. Kênh `Diagnostics-Performance` và Boot Trace (ETW) mới ghi lại đầy đủ timeline từng giai đoạn boot của Windows."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Mac đăng nhập chậm sau khi cài nhiều login items; Activity Monitor sau khi desktop hiện ra không chỉ rõ thành phần trì hoãn phiên đăng nhập, còn launchctl và unified log cho thấy các agent khởi động lại liên tục."
+        resolve: "Kiểm tra danh sách các LaunchAgents/LaunchDaemons (`~/Library/LaunchAgents`, `/Library/LaunchAgents`, `/Library/LaunchDaemons`, `sfltool dumpbtm`), dùng `log show --predicate 'subsystem == \"com.apple.launchd\" OR process == \"loginwindow\"' --last 15m` và `launchctl list` xem agent nào có trạng thái exit code khác 0 bị khởi động lại liên tục (throttle loop mỗi 10s), rồi vô hiệu hóa hoặc cập nhật agent lỗi."
+        knowledge: "Khi một LaunchAgent gặp lỗi cấu hình hoặc thiếu file thực thi khi vừa đăng nhập, `launchd` lặp lại chu kỳ khởi chạy và trì hoãn pha nạp giao diện `loginwindow`; tiến trình tự thoát nhanh nên không còn thấy trên Activity Monitor sau khi desktop đã lên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Phương pháp điều tra theo bằng chứng và xác minh nguyên nhân gốc"
+    cases:
+      - index: 0
+        situation: "Một lỗi hiệu năng chỉ xuất hiện sau vài giờ tải thực tế và biến mất khi kỹ sư đăng nhập kiểm tra; nhóm vận hành chưa thu thập baseline, process samples, counters và log theo cùng khoảng thời gian nên chưa thể xác định điều kiện kích hoạt."
+        resolve: "Triển khai thu thập liên tục các chỉ số nền và kích hoạt chụp chẩn đoán tự động khi vượt ngưỡng (ví dụ dùng `sar`/`sysstat`, eBPF continuous profiling, script trigger thu `top`/`vmstat`/`iostat`/thread dump ngay khi p99 latency vượt SLA, kèm đồng bộ NTP trên mọi nguồn) để nắm bắt đầy đủ bằng chứng đúng thời điểm sự cố xảy ra mà không phụ thuộc thao tác thủ công."
+        knowledge: "Sự cố hiệu năng tích lũy theo thời gian (memory/handle leak, queue buildup, GC degradation) thường tự biến mất khi tải giảm hoặc restart. Điều tra dựa trên bằng chứng đòi hỏi đồng bộ hóa timeline giữa baseline bình thường và dữ liệu chụp được ngay tại cửa sổ bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bản vá được triển khai và triệu chứng CPU cao biến mất ngay sau khi restart service; nhóm muốn kết luận đã sửa lỗi nhưng chưa kiểm tra cùng tải, thời lượng quan sát và số liệu trước-sau để loại trừ hiệu ứng tạm thời."
+        resolve: "Thực hiện xác minh sau khắc phục có kiểm soát: giữ theo dõi qua ít nhất một chu kỳ tải đỉnh tương đương (hoặc tái hiện bằng load test đúng lưu lượng và thời lượng tích lũy trước đây), đối chiếu đường baseline CPU, số thread, phân bổ heap/RSS và latency trước và sau khi vá để chứng minh triệu chứng không quay lại do hiệu ứng reset trạng thái khi restart."
+        knowledge: "Khởi động lại tiến trình khi triển khai bản vá tự nó làm sạch bộ nhớ tạm, reset connection pool và xóa hàng đợi tồn đọng. Kết luận nguyên nhân gốc đã được khắc phục mà thiếu đối chiếu trên cùng mức tải và đủ thời gian theo dõi dễ nhầm lẫn hiệu ứng restart với hiệu quả của bản vá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service bị treo mỗi đêm và nhóm trực thường reboot cả máy để khôi phục; sau mỗi lần reboot bằng chứng về process state, open files, socket và kernel logs mất đi, khiến nguyên nhân gốc chưa bao giờ được xác minh."
+        resolve: "Xây dựng runbook thu thập bằng chứng nhanh tự động (evidence capture script mất <30 giây) trước khi khôi phục: ghi lại `ps aux`, `cat /proc/<pid>/stack`, `lsof -p <pid>`, `ss -tpn`, thread dump/heap summary và `dmesg`/`journalctl` ra tệp bền vững hoặc gửi ra máy ngoài trước khi restart dịch vụ (chỉ restart service thay vì reboot cả máy nếu không bị kẹt kernel)."
+        knowledge: "Reboot máy chủ xóa sạch toàn bộ trạng thái nhất thời trong RAM (bảng tiến trình, socket, handle, dmesg ring buffer). Quy tắc vận hành chuẩn là tách biệt khâu thu thập dấu vết tối thiểu (capture-before-recover) trước khi thực hiện thao tác khôi phục dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy chủ có lỗi disk và network xuất hiện gần cùng thời điểm; đội vận hành chỉ dựa vào một cảnh báo tổng hợp mà không đối chiếu timestamp, correlation ID và các sự kiện kernel, khiến thứ tự nhân quả chưa rõ."
+        resolve: "Chuẩn hóa toàn bộ nhật ký (`dmesg -T`, `journalctl`, `iostat`, `sar -n DEV`, log ứng dụng) về cùng múi giờ UTC độ phân giải mili giây, xếp chồng các sự kiện lên một trục thời gian thống nhất và truy theo mã giao dịch/PID để xác định sự kiện kích hoạt đầu tiên (ví dụ mất kết nối mạng tới iSCSI/NFS dẫn tới lỗi I/O đĩa hay ngược lại)."
+        knowledge: "Hai triệu chứng xuất hiện đồng thời trên hệ thống thường có quan hệ nhân quả dây chuyền hoặc cùng xuất phát từ một nguyên nhân chung (ví dụ nghẽn PCIe/nguồn/mạng SAN làm cả NIC và disk ảo cùng lỗi). Sắp xếp bằng chứng chính xác theo chuỗi thời gian giúp tránh nhầm hệ quả thành nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng bị chậm sau thay đổi cấu hình nhưng không có deployment marker hoặc ghi nhận phiên bản; log, performance counters và process list được thu ở các thời điểm khác nhau nên nhóm không thể gắn regression với thay đổi cụ thể."
+        resolve: "Áp dụng cơ chế đánh dấu sự kiện thay đổi tự động (deployment/config change annotation trên dashboard Grafana/Datadog từ CI/CD hoặc audit log `systemd`/GitOps), ghi phiên bản cấu hình vào startup log của ứng dụng và thu snapshot hệ thống đồng bộ qua một bộ công cụ thống nhất trong cùng cửa sổ thời gian."
+        knowledge: "Chẩn đoán hồi quy (regression analysis) cần mốc thời gian thay đổi chính xác (change timeline) đi kèm số liệu đồng bộ của cùng hệ thống. Thiếu deployment marker và thu mẫu lệch thời điểm khiến việc quy kết nguyên nhân trở thành suy đoán cảm tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một sự cố tái diễn trên Linux, Windows và macOS với biểu hiện ứng dụng không phản hồi; nhóm hỗ trợ dùng cùng một giả thuyết cho cả ba hệ điều hành mà không phân biệt công cụ, service manager, log subsystem và cơ chế tài nguyên của từng nền tảng."
+        resolve: "Tách quy trình thu thập bằng chứng theo đặc thù từng hệ điều hành: trên Linux kiểm tra `systemd`/`journalctl`, trạng thái `D`/`Z`, `procfs` và cgroups; trên Windows kiểm tra SCM/Event Viewer, `Commit Limit`, `Handles`, `ProcMon`/`WPR`; trên macOS kiểm tra `launchd`, Unified Log, `DiagnosticReports` và `Memory Pressure`/`sample`, từ đó kiểm chứng giả thuyết riêng cho từng nền tảng."
+        knowledge: "Cùng một triệu chứng 'treo ứng dụng' ở tầng người dùng nhưng cơ chế bên dưới, nơi lưu nhật ký và giới hạn tài nguyên của Linux, Windows và macOS hoàn toàn khác nhau. Áp đặt giả định từ hệ điều hành này sang hệ điều hành khác sẽ dẫn tới dùng sai công cụ và bỏ sót nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một đội vận hành khắc phục lỗi bằng cách tăng RAM và restart tiến trình nhưng không đo lại working set, commit, swap, OOM events và thời gian phản hồi; triệu chứng tạm hết nhưng chưa có bằng chứng cho thấy nguyên nhân gốc đã được loại bỏ."
+        resolve: "Thiết lập tiêu chí kiểm chứng sau khắc phục (post-fix verification): tiếp tục theo dõi biểu đồ xu hướng dài hạn của `RSS`/`Private Bytes`, `Committed Bytes`, `swap-in/out`, `cgroup memory.events` và latency qua nhiều ngày/tuần; nếu đường bộ nhớ vẫn tăng tuyến tính dù đã tăng RAM thì chứng tỏ memory leak vẫn tồn tại và cần sửa mã nguồn thay vì chỉ nới tài nguyên."
+        knowledge: "Tăng RAM và restart chỉ là biện pháp giảm nhẹ triệu chứng (mitigation) giúp kéo dài thời gian tới lần cạn bộ nhớ kế tiếp nếu nguyên nhân gốc là memory leak. Xác minh khắc phục triệt để bắt buộc phải dựa trên xu hướng ổn định (plateau) của các chỉ số bộ nhớ theo thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []

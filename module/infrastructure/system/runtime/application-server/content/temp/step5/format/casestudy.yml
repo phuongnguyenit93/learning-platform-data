@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Triển khai ứng dụng, nạp lớp và đóng gói"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Jakarta EE được đóng gói thành WAR nhưng nhóm triển khai lên WildFly với context root trùng ứng dụng cũ; deployment báo thành công nhưng người dùng truy cập URL quen thuộc lại nhận nội dung của phiên bản trước."
+        resolve: 'Kiểm tra danh sách deployment đang active qua `jboss-cli` (`deployment-info`) để tìm ứng dụng cũ đang chiếm context root (ví dụ `jboss-web.xml` hoặc tên file WAR mặc định), thực hiện `undeploy` bản cũ hoặc khai báo context root phân biệt trong `WEB-INF/jboss-web.xml` (hoặc dùng tính năng `--replace` / undeploy-deploy trong CLI), đồng thời xóa cache trình duyệt/CDN và xác minh định tuyến trên Undertow virtual host.'
+        knowledge: 'Trên WildFly, nếu không chỉ định `<context-root>` trong `jboss-web.xml` (hoặc `application.xml` của EAR), tên archive được dùng làm context root mặc định. Khi có xung đột hoặc triển khai song song hai file WAR khác tên nhưng cùng `context-root`, web container Undertow chỉ phục vụ một ánh xạ hoặc giữ lại deployment cũ đang đăng ký trước trên cùng virtual host.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng được biên dịch bằng JDK mới hơn runtime Java của Payara; deployment thất bại với UnsupportedClassVersionError dù WAR hợp lệ và chạy được trên máy phát triển."
+        resolve: 'Kiểm tra phiên bản JDK runtime của Payara (`asadmin version` và `java -version`) rồi cấu hình lại Maven/Gradle (`maven.compiler.release` hoặc `--release`) biên dịch nhắm đúng phiên bản bytecode mà Payara đang chạy (ví dụ JDK 17 hoặc 21), hoặc nâng cấp JVM của máy chủ Payara lên phiên bản tương thích trong ma trận hỗ trợ chính thức.'
+        knowledge: 'Mỗi phiên bản Java chỉ đọc được class file có major version nhỏ hơn hoặc bằng chính nó (`class file version 65.0` cho Java 21, `61.0` cho Java 17). Khi triển khai WAR chứa bytecode biên dịch cho JDK cao hơn lên JVM runtime cũ hơn của application server, bước nạp lớp sẽ ném ngay `java.lang.UnsupportedClassVersionError`.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một WAR dùng Jakarta Servlet API nhưng vẫn đóng gói thư viện javax.servlet cũ; classloader nạp hai thế hệ API và ứng dụng gặp lỗi cast hoặc NoSuchMethodError khi khởi tạo filter."
+        resolve: 'Đổi scope của mọi dependency API chuẩn Jakarta EE/Servlet trong `pom.xml`/`build.gradle` sang `provided` (compileOnly) để không đóng gói vào `WEB-INF/lib`, xóa bỏ các thư viện `javax.servlet-api` cũ hoặc nâng cấp các dependency bên thứ ba kéo theo `javax.*` sang phiên bản tương thích Jakarta (`jakarta.servlet`), rồi kiểm tra lại nội dung `WEB-INF/lib` trong file WAR trước khi deploy.'
+        knowledge: 'Application server Jakarta EE tự cung cấp các gói API đặc tả (`jakarta.servlet.*`, `jakarta.persistence.*`) ở tầng server classloader. Đóng gói thêm JAR API (nhất là thế hệ cũ `javax.servlet` hay bản lệch version) vào `WEB-INF/lib` tạo ra tình trạng nạp trùng lớp ở hai classloader khác nhau, dẫn tới `LinkageError`, `ClassCastException` hoặc `NoSuchMethodError`.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một EAR có hai module cùng đóng gói phiên bản khác nhau của thư viện logging; classloader isolation làm log từ EJB module và web module dùng cấu hình, binding hoặc provider khác nhau."
+        resolve: 'Đưa thư viện logging chung và file cấu hình về một bản thống nhất đặt ở thư mục `lib/` cấp EAR (nếu muốn chia sẻ cấu hình xuyên module) hoặc loại trừ logging provider khỏi ứng dụng để sử dụng subsystem logging tập trung của chính WildFly/Payara (cấu hình qua `jboss-deployment-structure.xml` `<exclude-subsystems>` hoặc tắt `add-logging-api-dependencies` chỉ khi cố ý tự quản lý riêng).'
+        knowledge: 'Trong cấu trúc EAR theo chuẩn Jakarta EE và JBoss Modules của WildFly, mỗi WAR có classloader tách biệt với các module khác và thường ưu tiên nạp thư viện trong `WEB-INF/lib` của chính nó (`child-first`), trong khi các JAR đặt trong `EAR/lib` được chia sẻ chung. Hai bản logging khác nhau trên các nhánh classloader riêng sẽ khởi tạo hai logging context/appender tách biệt.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng ServiceLoader để tìm JDBC driver nhưng thread context class loader tại thời điểm gọi trỏ tới module của server; provider nằm trong WAR không được phát hiện dù JAR đã có trong deployment."
+        resolve: 'Ưu tiên dùng `DataSource` được server quản lý và tra cứu qua JNDI thay cho `DriverManager`/`ServiceLoader` thủ công trong WAR; nếu bắt buộc dùng `ServiceLoader` từ code dùng chung hoặc thư viện server, truyền tường minh `ServiceLoader.load(Driver.class, MyClass.class.getClassLoader())` hoặc tạm chuyển đổi TCCL sang classloader của deployment rồi khôi phục trong khối `finally`.'
+        knowledge: '`ServiceLoader.load(Class)` không đối số mặc định sử dụng `Thread.currentThread().getContextClassLoader()` (TCCL) để tìm tệp `META-INF/services/...`. Trong application server dùng mô hình classloader phân tầng/modular như WildFly (JBoss Modules) hay OSGi/Payara, một số callback hệ thống hoặc timer chạy với TCCL trỏ tới module server nên không nhìn thấy các tài nguyên đóng gói trong WAR.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một module WildFly khai báo dependency tới module hệ thống nhưng thiếu export hoặc services import; lớp xuất hiện khi chạy local nhưng NoClassDefFoundError chỉ xảy ra sau khi deploy."
+        resolve: 'Bổ sung khai báo tường minh phụ thuộc trong `WEB-INF/jboss-deployment-structure.xml` (hoặc `MANIFEST.MF` `Dependencies: <module> services export`) với thuộc tính `services="import"` (nếu cần nạp `META-INF/services` SPI) và `export="true"` (nếu truyền tiếp cho các module phụ thuộc), rồi kiểm tra danh sách module và visibility trên WildFly bằng `jboss-cli`.'
+        knowledge: 'WildFly sử dụng JBoss Modules thay cho mô hình classpath phẳng: mỗi module/deployment bị cô lập hoàn toàn và chỉ nhìn thấy các lớp mà dependency trực tiếp của nó công khai (`export`) và không thấy tệp dịch vụ SPI (`META-INF/services`) trừ khi chỉ định rõ `services="import"`.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng được redeploy nhiều lần và tạo thread nền cùng ThreadLocal giữ tham chiếu tới class của deployment cũ; metaspace tăng dần và log cảnh báo classloader leak xuất hiện."
+        resolve: 'Không tự tạo `Thread` thô hay `Executors` không quản lý trong ứng dụng Jakarta EE; chuyển sang dùng `ManagedExecutorService` / `ManagedScheduledExecutorService` do container quản lý, luôn gọi `ThreadLocal.remove()` trong khối `finally` của mọi filter/interceptor, hủy đăng ký JDBC driver hoặc static listener trong `ServletContextListener.contextDestroyed()` và dùng `jcmd`/`MAT` kiểm tra GC roots tới `ClassLoader` cũ.'
+        knowledge: 'Khi redeploy, server tạo một `ClassLoader` mới cho bản mới và giải phóng bản cũ; tuy nhiên một `ClassLoader` chỉ được GC thu hồi khi không còn bất kỳ object, `Thread` đang chạy hoặc `ThreadLocal` nào giữ tham chiếu tới lớp do nó nạp. Một thread nền sống sót hoặc `ThreadLocal` bị rò rỉ sẽ giữ chặt toàn bộ các class cũ trong Metaspace.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Deployment scanner nhìn thấy WAR trong lúc file vẫn đang được copy; server cố triển khai file chưa hoàn chỉnh và báo archive corrupted trước khi lần copy kết thúc."
+        resolve: 'Không copy trực tiếp file `.war`/`.ear` vào thư mục `deployments/` hoặc `autodeploy/` đang bật scanner; thay vào đó triển khai qua `jboss-cli` (`deploy --force`) / `asadmin deploy` (Payara), hoặc copy vào thư mục tạm cùng filesystem rồi `mv` nguyên tử sang `deployments/` (trên WildFly tạo file marker `.dodeploy` sau khi copy xong nếu tắt `auto-deploy-zipped`).'
+        knowledge: 'Deployment scanner quét định kỳ thư mục theo chu kỳ ngắn (vài giây). Nếu quá trình truyền file qua mạng/SCP/CP đang ghi dở mà chưa dùng thao tác rename nguyên tử hoặc marker `.dodeploy`, scanner sẽ đọc nhầm tệp ZIP/WAR chưa đóng bảng mục lục cuối tệp và thất bại khi giải nén.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nhóm triển khai ứng dụng bằng management CLI trên một node nhưng quên cập nhật node còn lại trong domain; load balancer phân phối request tới cả phiên bản mới và cũ."
+        resolve: 'Trong kiến trúc WildFly Managed Domain hoặc Payara Deployment Group/Cluster, luôn thực hiện lệnh deploy nhắm vào `server-group` hoặc `target=cluster` (ví dụ `deploy app.war --server-groups=main-server-group` trên `jboss-cli` hoặc `asadmin deploy --target <cluster>`) thay vì đẩy lên từng host/standalone instance rời rạc, và kiểm tra version ứng dụng đồng nhất qua tất cả các node trước khi mở traffic.'
+        knowledge: 'Trong chế độ Domain/Cluster, các node chỉ chia sẻ chung artifact khi triển khai qua Domain Controller hoặc DAS (Domain Administration Server) nhắm tới server-group/cluster. Thao tác cục bộ trên từng node đơn lẻ tạo ra lệch phiên bản (version skew) khiến người dùng nhận hành vi không nhất quán sau cân bằng tải.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng có deployment descriptor khai báo phiên bản Jakarta EE không được server hỗ trợ; parser từ chối cấu hình dù code chỉ dùng các API cơ bản."
+        resolve: 'Đối chiếu bảng hỗ trợ đặc tả của application server đích (ví dụ WildFly 27+/Payara 6 hỗ trợ Jakarta EE 10 `web.xml` version `6.0` và namespace `https://jakarta.ee/xml/ns/jakartaee`, còn WildFly 26/Payara 5 chỉ hỗ trợ Jakarta EE 8/9), sau đó điều chỉnh `version` và XML schema/namespace trong `web.xml`, `persistence.xml`, `beans.xml` cho khớp với phiên bản server hoặc nâng cấp server.'
+        knowledge: 'Deployment descriptor (`web.xml`, `ejb-jar.xml`, `persistence.xml`) được application server kiểm tra hợp lệ theo XSD ngay tại pha parse metadata trước khi nạp bất kỳ class Java nào. Nếu khai báo version schema hoặc namespace cao hơn mức đặc tả mà server triển khai, trình phân tích cấu hình sẽ từ chối deployment ngay lập tức.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý thành phần CDI và EJB"
+    cases:
+      - index: 0
+        situation: "CDI bean không được phát hiện vì archive thiếu bean-defining annotation và beans.xml phù hợp với chế độ discovery đang dùng; injection point báo unsatisfied dependency khi startup."
+        resolve: 'Thêm `WEB-INF/beans.xml` (hoặc `META-INF/beans.xml` cho JAR/EJB module) với `bean-discovery-mode="annotated"` (hoặc `"all"` nếu cần nạp cả POJO không có scope annotation) và gắn đúng bean-defining annotation (`@ApplicationScoped`, `@RequestScoped`, `@Dependent`, `@Stateless`) cho các bean cần inject. Kiểm tra lưu ý thay đổi mặc định trên CDI 4.0 (Jakarta EE 10) nơi `beans.xml` rỗng mặc định là `annotated`.'
+        knowledge: 'Kể từ CDI 1.1+ (và thắt chặt hơn ở CDI 4.0 trong Jakarta EE 10), chế độ mặc định `bean-discovery-mode="annotated"` chỉ đăng ký các class mang bean-defining annotation làm CDI bean nhằm giảm thời gian quét và bộ nhớ. Nếu thiếu cả annotation lẫn `beans.xml` chế độ `all`, container không tạo bean và ném `UnsatisfiedResolutionException` lúc khởi động.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một EJB singleton gọi method của request-scoped CDI bean từ scheduled task không có active request context; client proxy không tìm được context và ném ContextNotActiveException."
+        resolve: 'Không inject và gọi trực tiếp bean `@RequestScoped` từ `@Schedule` hoặc tác vụ nền bất đồng bộ; thay vào đó tách phần nghiệp vụ dùng chung sang bean `@ApplicationScoped` hoặc `@Dependent` không gắn với vòng đời HTTP request, hoặc kích hoạt/hủy RequestContext tường minh bằng `RequestContextController` của CDI (hoặc `ManagedExecutorService` phù hợp ngữ cảnh) chỉ khi thực sự cần.'
+        knowledge: 'Các CDI normal-scoped bean như `@RequestScoped` dùng client proxy trỏ động tới thể hiện gắn với vòng đời HTTP request/EJB remote call hiện tại. Các luồng timer (`@Schedule`), `@Startup` hoặc thread nền không chạy trong ngữ cảnh một HTTP request nên `@RequestScoped` không active và lời gọi proxy sẽ ném `ContextNotActiveException`.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "EJB singleton thực hiện tác vụ bảo trì lâu với container-managed concurrency mặc định; các lời gọi khác chờ lock và request pool cạn dù CPU server còn thấp."
+        resolve: 'Kiểm tra và điều chỉnh khóa đồng thời của `@Singleton` EJB: đặt `@Lock(LockType.READ)` cho các phương thức chỉ đọc, tách tác vụ bảo trì chạy dài ra khỏi singleton hoặc chuyển sang `@ConcurrencyManagement(ConcurrencyManagementType.BEAN)` tự quản lý đồng bộ mịn bằng cấu trúc thread-safe (`ConcurrentHashMap`, `AtomicReference`) kết hợp đặt `@AccessTimeout` hợp lý để tránh treo vô hạn.'
+        knowledge: 'Theo đặc tả Jakarta EJB, `@Singleton` mặc định dùng Container-Managed Concurrency với mức khóa `@Lock(LockType.WRITE)` trên mọi phương thức. Điều này biến toàn bộ lời gọi tới singleton thành tuần tự độc quyền trên một khóa duy nhất, làm tắc nghẽn mọi request đồng thời dù CPU hệ thống vẫn rảnh.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một EJB stateless bean giữ trạng thái người dùng trong field instance giữa các invocation; container tái sử dụng bean cho nhiều request và dữ liệu của người dùng bị trộn."
+        resolve: 'Xóa bỏ toàn bộ các trường lưu trạng thái riêng theo người dùng/request khỏi `@Stateless` EJB (chỉ giữ dependency inject và hằng số bất biến); truyền dữ liệu phiên qua tham số phương thức, chuyển sang `@RequestScoped` CDI bean nếu chỉ cần giữ trong một request, hoặc dùng `@Stateful` EJB / `HttpSession` / bộ nhớ đệm phân tán nếu cần duy trì trạng thái qua nhiều lời gọi.'
+        knowledge: 'Application server duy trì một pool các instance `@Stateless` Session Bean dùng chung và luân phiên gán cho các client/request khác nhau mà không reset giá trị các field instance giữa các lần gọi. Bất kỳ mutable instance state nào lưu trong `@Stateless` bean sẽ rò rỉ trực tiếp giữa các người dùng.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý tài nguyên JNDI và Datasource Pool"
+    cases:
+      - index: 0
+        situation: "Ứng dụng tra cứu datasource qua java:comp/env/jdbc/Orders nhưng resource mapping trên server chỉ bind tên jdbc/Orders; JNDI lookup thất bại dù datasource đã được tạo và test connection thành công."
+        resolve: 'Bổ sung khai báo ánh xạ `<resource-ref>` trong `WEB-INF/web.xml` (hoặc `@Resource(lookup = "java:jboss/datasources/OrdersDS")` / `mappedName`) kết hợp ánh xạ trong descriptor riêng của server (`jboss-web.xml` `<jndi-name>` hoặc `glassfish-web.xml` `<jndi-name>`) để nối tên logic `java:comp/env/jdbc/Orders` tới tên vật lý JNDI đã đăng ký trên WildFly/Payara.'
+        knowledge: 'Namespace `java:comp/env/` là không gian tên riêng cục bộ của từng component/ứng dụng (ENC - Environment Naming Context) chứ không phải global JNDI tree của server (`java:/`, `java:jboss/`, `jdbc/`). Container chỉ tạo liên kết trong `java:comp/env/` khi có `@Resource` hoặc `<resource-ref>` ánh xạ sang global JNDI name thực tế.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "WildFly có JDBC driver được cài dưới dạng module nhưng module.xml tham chiếu sai tên artifact; datasource không khởi tạo và server báo không tìm thấy driver class."
+        resolve: 'Kiểm tra tệp `$JBOSS_HOME/modules/.../main/module.xml` để xác nhận tên file JAR trong `<resource-root path="..."/>` khớp 100% với tên JAR vật lý nằm cùng thư mục, kiểm tra đủ các `<module name="javax.api"/>` / `java.sql` / `javax.transaction.api` trong `<dependencies>`, và xác minh tên `<driver>` trong `standalone.xml` khớp với `<module name="...">` cùng `driver-class-name` chuẩn.'
+        knowledge: 'Khi cài JDBC driver dưới dạng static module trên WildFly, JBoss Modules nạp classpath từ chính danh sách `<resource-root>` trong `module.xml`. Chỉ một sai lệch nhỏ về phiên bản trong tên file JAR hoặc thiếu dependency tới module `java.sql` / `jakarta.transaction.api` sẽ khiến subsystem `datasources` không nạp được class driver lúc khởi động.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Datasource pool chạm max-pool-size trong giờ cao điểm; request chờ lấy connection và cuối cùng timeout dù database còn khả năng xử lý thêm truy vấn."
+        resolve: 'Kiểm tra thống kê pool trên JMX/CLI (active count, max used, wait count, average blocking time) và khả năng chịu tải thực tế của DB (số `max_connections` và CPU/IOPS DB) rồi nâng `max-pool-size` lên mức phù hợp kết hợp `blocking-timeout-wait-millis` hợp lý; đồng thời tối ưu truy vấn chậm để rút ngắn thời gian giữ mỗi connection thay vì chỉ tăng pool vô hạn.'
+        knowledge: 'Kích thước pool connection cần cân bằng giữa số lượng request đồng thời ở app server với số worker/lock DB xử lý tối ưu. Khi `max-pool-size` quá nhỏ so với tải thực tế mà DB vẫn còn dư năng lực, các thread ứng dụng xếp hàng chờ mượn connection tới khi vượt `blocking-timeout` và ném lỗi lấy connection.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng mở JDBC connection trong nhánh exception nhưng không đóng trong finally hoặc try-with-resources; active connections tăng dần cho tới khi pool cạn."
+        resolve: 'Sửa toàn bộ mã nguồn sử dụng JDBC thủ công sang cấu trúc `try (Connection conn = ds.getConnection(); PreparedStatement ps = ...; ResultSet rs = ...)` để bảo đảm luôn trả connection về pool ở cả nhánh thành công lẫn ngoại lệ; tạm thời bật cấu hình phát hiện connection leak trên server (`cached-connection-manager` debug trên WildFly hoặc `connection-leak-timeout-in-seconds` trên Payara) để in stack trace nơi rò rỉ.'
+        knowledge: 'Trong mô hình connection pooling, gọi `connection.close()` thực chất không đóng socket TCP tới DB mà trả đối tượng wrapper về lại pool. Nếu ngoại lệ làm bỏ qua lệnh `close()`, kết nối vẫn bị đánh dấu đang bận (in-use) vĩnh viễn cho tới khi chạm `max-pool-size` và làm tê liệt toàn bộ dịch vụ.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Datasource dùng validation query không còn hợp lệ sau khi đổi database; pool loại bỏ connection khỏe mạnh và tạo mới liên tục, làm latency tăng cùng số lần đăng nhập database."
+        resolve: 'Cập nhật cơ chế kiểm tra kết nối của datasource theo đúng loại database mới: ưu tiên sử dụng `Connection.isValid()` của JDBC 4 (`use-fast-fail`, `validate-on-match` hoặc `background-validation` với `ValidConnectionChecker` chuẩn của WildFly như `PostgreSQLValidConnectionChecker` / `OracleValidConnectionChecker`, hay `ConnectionValidationMethod = auto-commit` / `custom-validation` trên Payara) thay cho câu SQL đặc thù cũ như `SELECT 1 FROM DUAL`.'
+        knowledge: 'Khi pool cấu hình `check-valid-connection-sql` dùng cú pháp chỉ hợp lệ ở DB cũ (ví dụ `FROM DUAL` chuyển sang PostgreSQL hoặc thiếu bảng giả), phép kiểm tra trước khi cấp phát liên tục báo connection hỏng. Pool sẽ đóng kết nối khỏe và mở handshake/login TCP mới cho mỗi truy vấn, gây đội latency và bão xác thực trên DB.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "DB password được rotate nhưng secret trong cấu hình application server chưa cập nhật đồng bộ; các connection mới nhận authentication failure trong khi connection cũ còn hoạt động tạm thời."
+        resolve: 'Đồng bộ hóa quy trình xoay vòng mật khẩu DB với cấu hình datasource trên WildFly/Payara: cập nhật credential trong Elytron credential-store / Payara password alias (hoặc cấu hình DB hỗ trợ dual-password trong cửa sổ chuyển tiếp), sau đó chạy lệnh làm mới pool (`flush-all-connection-in-pool` / `flush-gracefully-connection-in-pool` trên WildFly CLI hoặc `flush-connection-pool` trên `asadmin`) để thay thế sạch các connection cũ mà không cần restart toàn server.'
+        knowledge: 'Các connection đã xác thực thành công trong pool tiếp tục dùng phiên TCP hiện hữu tới khi bị đóng hoặc hết hạn idle, trong khi các connection tạo mới khi scale pool hoặc thay thế connection lỗi phải xác thực lại bằng mật khẩu hiện tại trong cấu hình datasource. Sự lệch pha này gây ra lỗi ngắt quãng ngay khi mật khẩu trên DB vừa đổi.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giao dịch JTA, XA và JPA Persistence"
+    cases:
+      - index: 0
+        situation: "JPA persistence unit được cấu hình non-JTA datasource trong khi EJB method mong container-managed transaction; thao tác cập nhật không tham gia giao dịch chung như thiết kế."
+        resolve: 'Cấu hình lại `META-INF/persistence.xml` đặt `transaction-type="JTA"` và khai báo `<jta-data-source>` trỏ tới datasource hỗ trợ JTA (`jta="true"` trên WildFly/Payara) thay vì `<non-jta-data-source>` hoặc `RESOURCE_LOCAL`, bảo đảm EJB/CDI `@Transactional` sử dụng cùng container-managed JTA transaction.'
+        knowledge: 'Khi `persistence.xml` dùng `non-jta-data-source` hoặc `RESOURCE_LOCAL`, các kết nối JDBC do JPA mở sẽ không đăng ký (enlist) vào JTA `TransactionManager` của application server. Hệ quả là các thao tác persist/update có thể tự động commit ngay lập tức và không thể rollback cùng phần EJB hoặc JMS khác trong cùng một giao dịch.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một entity có quan hệ LAZY được truy cập sau khi transaction và persistence context đã đóng; request gặp LazyInitializationException dù truy vấn ban đầu thành công."
+        resolve: 'Tải đầy đủ các quan hệ cần thiết ngay bên trong ranh giới transaction của tầng service/EJB bằng JPQL `JOIN FETCH`, JPA `EntityGraph` hoặc chuyển dữ liệu sang DTO trước khi trả về tầng web/controller, thay vì bật chống mẫu Open-Session-In-View hoặc chuyển toàn bộ sang `FetchType.EAGER` (gây vấn đề truy vấn N+1 và kéo thừa dữ liệu).'
+        knowledge: 'Với một transaction-scoped `PersistenceContext` (`EntityManager`), khi JTA transaction kết thúc, `EntityManager` đóng lại và mọi entity trả về trở thành detached. Truy cập thuộc tính `FetchType.LAZY` chưa được khởi tạo trên một detached entity sẽ không còn kết nối persistence context để truy vấn bổ sung nên ném `LazyInitializationException`.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một EJB method dùng transaction attribute REQUIRED nhưng gọi dịch vụ bên ngoài mất 40 giây; transaction giữ connection và lock lâu hơn timeout, làm các request khác bị chặn."
+        resolve: 'Đưa các lời gọi HTTP/REST/API bên ngoài không tham gia giao dịch DB ra khỏi ranh giới JTA transaction (dùng `@TransactionAttribute(TransactionAttributeType.NOT_SUPPORTED)` hoặc gọi API ngoài trước khi mở giao dịch ngắn hạn bằng `REQUIRES_NEW` / `TransactionTemplate` chỉ bao bọc thao tác DB), đồng thời thiết lập timeout ngắn hơn ở HTTP client và cấu hình `default-timeout` hợp lý cho JTA.'
+        knowledge: 'JTA transaction giữ JDBC connection mượn từ pool và giữ các row/table lock trên database suốt thời gian phương thức thực thi cho tới khi commit/rollback. Chờ I/O mạng bên ngoài trong 40 giây bên trong transaction làm cạn kiệt connection pool, gây lock contention dây chuyền và chạm transaction reaper timeout.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Runtime đánh dấu transaction rollback-only sau một system exception; ứng dụng bắt exception và trả HTTP 200 nhưng commit cuối cùng vẫn thất bại với rollback exception."
+        resolve: 'Không nuốt system exception bên trong transaction CMT bằng `try/catch` để trả về HTTP 200 mà tưởng dữ liệu đã lưu; nếu một ngoại lệ nghiệp vụ không cần hủy giao dịch chung, đánh dấu class ngoại lệ bằng `@ApplicationException(rollback = false)` hoặc chạy lời gọi con có nguy cơ lỗi trong một `REQUIRES_NEW` tách biệt để không làm hỏng transaction cha, và luôn ánh xạ thất bại commit về mã lỗi HTTP 5xx/4xx chuẩn xác.'
+        knowledge: 'Theo đặc tả Jakarta EJB/JTA, khi một `RuntimeException` (system exception) thoát ra khỏi ranh giới một EJB method (hoặc khi persistence provider/resource gặp lỗi), container tự động gọi `setRollbackOnly()` trên transaction hiện hành. Dù caller bắt lại ngoại lệ đó, transaction đã bị đánh dấu `STATUS_MARKED_ROLLBACK` và chắc chắn ném `RollbackException` khi container cố commit ở biên ngoài cùng.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng gọi REQUIRES_NEW trong vòng lặp hàng nghìn bản ghi; mỗi lần tạo transaction riêng và commit liên tục khiến database log flush cùng connection pool tăng tải."
+        resolve: 'Gom lô xử lý theo batch kích thước hợp lý (ví dụ 100–500 bản ghi mỗi lần gọi một phương thức `REQUIRES_NEW` hoặc `UserTransaction` theo từng chunk) kết hợp bật JDBC/Hibernate batching (`hibernate.jdbc.batch_size`) và `flush()`/`clear()` định kỳ thay vì mở và commit hàng nghìn giao dịch đơn lẻ từng bản ghi.'
+        knowledge: 'Mỗi lần gọi `TransactionAttributeType.REQUIRES_NEW`, container phải tạm treo (suspend) transaction cha, tạo giao dịch JTA mới, mượn/enlist connection, và khi kết thúc phải thực hiện ghi bền vững redo/WAL log xuống đĩa (disk fsync trên DB) rồi resume transaction cha. Lặp lại thao tác này hàng nghìn lần biến I/O commit DB thành nút cổ chai nghiêm trọng.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "JTA transaction bao gồm database và JMS nhưng XA recovery log được đặt trên thư mục tạm; sau restart, server không tìm được transaction log để hoàn tất hoặc rollback giao dịch dang dở."
+        resolve: 'Cấu hình đường dẫn transaction object store / TX log của Narayana (WildFly `transactions` subsystem `object-store-path`) hoặc Payara JTS sang một thư mục trên volume lưu trữ bền vững (`PersistentVolume` trong Kubernetes hoặc ổ đĩa cục bộ cố định ngoài `/tmp`), đồng thời gán `node-identifier` duy nhất ổn định cho từng instance khi chạy nhiều node để không đè log recovery của nhau.'
+        knowledge: 'Trong giao thức Two-Phase Commit (2PC) của XA, Transaction Manager phải ghi trạng thái `prepared` và quyết định `commit`/`rollback` xuống transaction log bền vững trước pha thứ hai. Nếu TX log nằm trên `/tmp` hoặc `emptyDir` bị xóa sau restart/crash, Transaction Manager mất sạch trạng thái các giao dịch 2PC đang lơ lửng và không thể tự phục hồi chúng.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một resource manager XA bị mất kết nối giữa prepare và commit; giao dịch chuyển sang trạng thái in-doubt và dữ liệu trong database không khớp message đã gửi."
+        resolve: 'Bảo đảm bật cơ chế XA Recovery tự động trên WildFly/Payara với credential đủ quyền thực hiện `xa_recover()` trên cả DB lẫn JMS broker, kiểm tra trạng thái các giao dịch in-doubt (`SELECT * FROM dba_2pc_pending` trên Oracle hoặc bảng prepared tx trên PostgreSQL/broker) và hoàn tất recovery qua JTA recovery manager hoặc xử lý bù trừ thủ công có kiểm soát nếu resource timeout lâu.'
+        knowledge: 'Giữa pha `prepare` (khi các bên đã khóa tài nguyên và hứa có thể commit) và pha `commit` của 2PC, nếu một resource manager hoặc mạng đứt kết nối, resource đó rơi vào trạng thái **in-doubt** và tiếp tục giữ các lock cho tới khi Transaction Manager liên lạc lại qua quy trình `XA recovery` để truyền phán quyết cuối cùng.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Messaging JMS, MDB và xử lý bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "EJB Message-Driven Bean nhận message và cập nhật database; transaction bị rollback sau lỗi nhưng cấu hình redelivery không giới hạn khiến poison message lặp lại liên tục."
+        resolve: 'Cấu hình chính sách redelivery giới hạn số lần thử lại (`max-delivery-attempts`, ví dụ 3–5 lần, kèm `redelivery-delay` và `redelivery-multiplier` tăng dần) cùng địa chỉ `dead-letter-address` / DLQ trên JMS broker (ActiveMQ Artemis của WildFly hoặc OpenMQ của Payara), đồng thời phân biệt lỗi dữ liệu vĩnh viễn không thể retry để đẩy thẳng sang DLQ thay vì gọi `setRollbackOnly()` lặp vô tận.'
+        knowledge: 'Khi MDB chạy trong giao dịch JTA/XA gặp lỗi và rollback, JMS broker hiểu là message chưa được xử lý thành công nên đưa message trở lại queue để phát lại (redeliver). Nếu không đặt `max-delivery-attempts` và DLQ, một bản tin hỏng (poison pill) sẽ chiếm dụng toàn bộ luồng consumer và tạo bão lỗi vĩnh viễn.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "MDB được cấu hình concurrency quá cao so với kích thước datasource pool; nhiều consumer cùng nhận message nhưng chờ connection, làm queue lag tăng và throughput giảm."
+        resolve: 'Cân đối số lượng session/instance tối đa của MDB (`maxSession` activation config property hoặc `strict-max-pool` trên WildFly) nhỏ hơn hoặc tỷ lệ hợp lý với `max-pool-size` của datasource phục vụ MDB (cộng biên dự phòng cho các luồng HTTP khác), kết hợp đo thời gian xử lý từng message để tránh hàng chục MDB tranh chấp khóa DB cùng lúc.'
+        knowledge: 'Nếu có 100 phiên MDB cùng lúc lấy message từ queue nhưng datasource pool chỉ có 20 connection, 80 consumer còn lại bị treo chờ connection, giữ message ở trạng thái chưa ACK (in-flight) và dễ chạm `blocking-timeout` hoặc transaction timeout, làm giảm thông lượng thực tế hơn so với chạy 15–20 consumer ổn định.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "JMS message bị gửi vào dead-letter queue sau nhiều lần redelivery; dashboard chỉ theo dõi queue chính nên nhóm vận hành không phát hiện message nghiệp vụ đang bị cách ly."
+        resolve: 'Bổ sung thu thập JMX metrics và thiết lập cảnh báo ngay khi số lượng bản tin trong `DLQ` và `ExpiryQueue` lớn hơn 0 (`message-count > 0`), đồng thời xây dựng công cụ/runbook kiểm tra nội dung bản tin trong DLQ, khắc phục dữ liệu hoặc lỗi downstream rồi chuyển phát lại (replay) về queue nguồn.'
+        knowledge: 'Dead-Letter Queue (DLQ) là nơi cách ly các message thất bại vượt quá ngưỡng `max-delivery-attempts` để bảo vệ queue chính khỏi bị tắc. Vì DLQ không có consumer tiêu thụ tự động, mọi đơn hàng hay sự kiện rơi vào DLQ sẽ nằm im lặng cho tới khi có hệ thống giám sát và quy trình vận hành kiểm tra riêng.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "JMS producer gửi message trước khi database transaction commit; consumer xử lý event cho một đơn hàng sau đó bị rollback và không tìm thấy bản ghi đơn hàng tương ứng."
+        resolve: 'Đảm bảo cả thao tác ghi DB và gửi JMS cùng nằm chung trong một JTA/XA transaction để message chỉ hiển thị với consumer sau khi 2PC commit thành công, hoặc áp dụng **Transactional Outbox Pattern** (ghi bản ghi event vào bảng `outbox` trong cùng giao dịch local DB rồi một relay worker đọc gửi sang JMS sau khi DB đã commit) nếu không muốn dùng XA.'
+        knowledge: 'Nếu gửi JMS non-transactional hoặc gửi bằng session riêng trước khi giao dịch DB commit, consumer tốc độ cao có thể đọc được message và truy vấn DB ngay trong vài mili-giây trước khi DB commit hoàn tất (hoặc tệ hơn là DB rollback khiến bản ghi đơn hàng không bao giờ tồn tại).'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng asynchronous method hoặc executor tự tạo bên trong transaction; transaction context không tự truyền sang thread mới và thao tác database chạy ngoài giao dịch dự kiến."
+        resolve: 'Không chia sẻ một JTA transaction đồng thời trên nhiều thread; với tác vụ bất đồng bộ qua `@Asynchronous` EJB hoặc `ManagedExecutorService` cần chạy giao dịch riêng, cấu hình phương thức con tự mở transaction mới (`REQUIRES_NEW` / `REQUIRED` ở biên EJB hoặc `UserTransaction` trong `ManagedExecutorService`), và chỉ kích hoạt tác vụ bất đồng bộ sau khi transaction cha đã commit (ví dụ CDI `@Observes(during = TransactionPhase.AFTER_SUCCESS)`).'
+        knowledge: 'Trong JTA, đối tượng transaction được gắn với thread hiện hành (thread-bound). Cả Jakarta EE `@Asynchronous` lẫn `ManagedExecutorService` đều không lan truyền JTA transaction context sang thread mới (mặc dù `ManagedExecutorService` có truyền security/JNDI/CDI context qua `ContextService`); mọi tác vụ DB trên worker thread không mở transaction mới sẽ chạy ở chế độ auto-commit hoặc ngoài giao dịch cha.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật ứng dụng, Realm và TLS"
+    cases:
+      - index: 0
+        situation: "Ứng dụng yêu cầu role OrdersAdmin nhưng mapping trong deployment descriptor không khớp group name của security realm; người dùng đã xác thực vẫn nhận 403 từ EJB hoặc servlet."
+        resolve: 'Ánh xạ rõ group từ security realm sang logical role `OrdersAdmin` trong deployment descriptor đặc thù của server (`<security-role-mapping>` trong `WEB-INF/jboss-web.xml` / `jboss-ejb3.xml` trên WildFly, hoặc `WEB-INF/glassfish-web.xml` / `glassfish-application.xml` trên Payara), hoặc bật ánh xạ nhóm tự động (`use-caller-identity` / `assign-groups`) và kiểm tra role decoder trong security domain.'
+        knowledge: 'Xác thực (Authentication) chỉ kiểm tra danh tính và thu thập danh sách group/principal từ realm, còn phân quyền (Authorization) dựa vào tên role logic khai báo trong `@RolesAllowed("OrdersAdmin")` hoặc `<auth-constraint>`. Nếu không có bước ánh xạ principal-to-role khi tên group hệ thống khác tên role ứng dụng, container trả về HTTP 403 / `EJBAccessException`.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "WildFly Elytron xác thực thành công qua LDAP nhưng role decoder không chuyển group membership thành application roles; đăng nhập được nhưng mọi chức năng quản trị bị từ chối."
+        resolve: 'Kiểm tra cấu hình `dir-context` và `ldap-realm` trong subsystem `elytron` của WildFly: bảo đảm `identity-mapping` khai báo đúng `attribute-mapping` ánh xạ thuộc tính nhóm LDAP (`memberOf` hoặc tìm kiếm ngược `filter` theo `member`) sang thuộc tính `Roles`, và `security-domain` gắn `simple-role-decoder` với `attribute="Roles"` (hoặc `role-mapper` phù hợp).'
+        knowledge: 'Trong kiến trúc WildFly Elytron, `security-realm` trả về `AuthorizationIdentity` chứa các thuộc tính (Attributes) thô đọc từ LDAP chứ không mặc định coi mọi thuộc tính là role. Cần có `role-decoder` (như `simple-role-decoder`) trích xuất chính xác tên thuộc tính chứa nhóm để chuyển thành tập `Roles` cho tầng EJB/Undertow.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Payara dùng JDBC realm và truy vấn role theo cột không còn tồn tại sau migration schema; login thất bại hàng loạt dù thông tin tài khoản vẫn đúng."
+        resolve: 'Cập nhật lại các thuộc tính `user-table`, `user-name-column`, `password-column`, `group-table`, `group-name-column` và `group-table-user-name-column` trong cấu hình `JDBCRealm` trên Payara (`asadmin set` hoặc `domain.xml`), hoặc cấu hình JDBC identity store theo chuẩn Jakarta Security (`@DatabaseIdentityStoreDefinition`) với câu SQL `callerQuery`/`groupsQuery` khớp schema mới, sau đó kiểm tra log `server.log` mức FINE của security.'
+        knowledge: 'Payara `JDBCRealm` thực hiện hai truy vấn SQL cố định dựa trên tên bảng và tên cột khai báo tĩnh trong `domain.xml` để lấy mật khẩu băm và danh sách nhóm. Khi migration schema đổi tên hoặc xóa cột mà không cập nhật cấu hình realm, truy vấn SQL ném `SQLException` làm luồng đăng nhập thất bại toàn bộ.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng bật HTTPS nhưng certificate chain trên application server thiếu intermediate CA; một số client tin root CA đầy đủ kết nối được còn client khác báo lỗi xác thực chứng chỉ."
+        resolve: 'Nạp đầy đủ chuỗi chứng chỉ theo đúng thứ tự (Leaf/Server certificate -> Intermediate CA certificate(s) -> tùy chọn Root CA) vào keystore (PKCS12/JKS) cấu hình cho Elytron `key-store`/`ssl-context` trên WildFly hoặc `keystore.jks` của HTTP listener trên Payara, sau đó kiểm chứng bằng `openssl s_client -connect <host>:8443 -showcerts` để xác nhận server gửi đủ intermediate certificates.'
+        knowledge: 'Các trình duyệt hoặc hệ điều hành đầy đủ đôi khi tự cache hoặc tải thêm Intermediate CA qua trường AIA (Authority Information Access), nhưng các client tối giản (Java JVM, curl, dịch vụ backend) chỉ tin cậy Root CA có sẵn trong truststore và bắt buộc server phải gửi kèm đầy đủ các Intermediate CA trong bước TLS handshake để dựng chuỗi tin cậy (`PKIX path building`).'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Admin console và management API của application server được bind ra interface công khai; firewall chỉ bảo vệ cổng ứng dụng và vô tình để lộ mặt phẳng quản trị."
+        resolve: 'Bind giao diện quản trị (`management` interface cổng 9990/9993 trên WildFly, `admin-listener` cổng 4848 trên Payara) chỉ về địa chỉ loopback (`127.0.0.1`) hoặc mạng quản trị nội bộ tách biệt hoàn toàn với interface `public` của traffic người dùng, đồng thời bật TLS + xác thực mạnh và chặn cổng quản trị ở lớp NetworkPolicy/Firewall.'
+        knowledge: 'Application server tách biệt luồng dữ liệu ứng dụng (`public` interface) và mặt phẳng điều khiển (`management`/`admin` interface). Khi cấu hình bind `-bmanagement 0.0.0.0` (hoặc `enable-secure-admin` mở ra ngoài không kiểm soát), bất kỳ ai trên mạng đều có thể tiếp cận trang quản trị hoặc management API có quyền triển khai mã thực thi từ xa.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng lưu session cookie nhưng thiếu Secure hoặc HttpOnly theo yêu cầu triển khai; reverse proxy kết thúc TLS và cookie có thể bị gửi qua kết nối không mã hóa hoặc đọc bởi script."
+        resolve: 'Bật cấu hình `<session-config><cookie-config><http-only>true</http-only><secure>true</secure></cookie-config></session-config>` trong `WEB-INF/web.xml` (hoặc ở cấp `servlet-container` / `glassfish-web.xml`), đồng thời cấu hình proxy headers (`proxy-address-forwarding="true"` trên WildFly Undertow hoặc `scheme="https"` / `ProxyHandler` trên Payara) để server nhận biết request gốc từ client đi qua TLS tại reverse proxy.'
+        knowledge: 'Khi reverse proxy thực hiện TLS termination và chuyển tiếp HTTP thuần về application server, `HttpServletRequest.isSecure()` trên server mặc định là `false` nên container không tự gắn cờ `Secure` cho `JSESSIONID` nếu thiếu cấu hình tường minh hoặc proxy forwarding. Cờ `HttpOnly` chặn JavaScript (`document.cookie`) đọc session ID khi xảy ra XSS, còn `Secure` ngăn cookie truyền qua HTTP không mã hóa.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Clustering, Session Replication và High Availability"
+    cases:
+      - index: 0
+        situation: "Cluster WildFly dùng JGroups discovery qua multicast nhưng network policy chặn multicast giữa các node; mỗi node khởi tạo view riêng và session replication không hoạt động."
+        resolve: 'Chuyển giao thức discovery của stack `jgroups` trên WildFly (`ha` / `full-ha` profile) từ `MPING`/`UDP` multicast sang cơ chế không dùng multicast phù hợp hạ tầng: dùng `TCP` kết hợp `TCPPING` (liệt kê tĩnh các node) hoặc `KUBE_PING` / `DNS_PING` trên Kubernetes, hoặc `JDBC_PING` qua database dùng chung, rồi kiểm tra `jgroups` view trong log bảo đảm tất cả node hội tụ thành một cluster view duy nhất.'
+        knowledge: 'Trong mạng cloud VPC và container overlay (Kubernetes CNI), lưu lượng IP multicast mặc định bị vô hiệu hóa hoặc chặn. Khi `MPING` không gửi được gói discovery, mỗi node WildFly tự bầu mình làm coordinator của một cluster 1 node (singleton view) nên Infinispan không thể nhân bản session giữa các node.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Payara cluster có node tham gia group nhưng network latency cao; replication traffic trễ và người dùng chuyển node nhận session state cũ sau khi vừa cập nhật giỏ hàng."
+        resolve: 'Kiểm tra và bật chế độ sao chép đồng bộ (synchronous replication) hoặc cấu hình Hazelcast backup sync đúng mức cho dữ liệu phiên quan trọng trên Payara (`Availability` / Hazelcast `sync-backup-count`), kết hợp bật sticky session tại Load Balancer để giảm thiểu chuyển node giữa phiên và tối ưu hạ tầng mạng giữa các node trong cùng Availability Zone.'
+        knowledge: 'Nếu cluster cấu hình replication bất đồng bộ (asynchronous backup) hoặc mạng giữa các node có độ trễ lớn, request cập nhật session trên node A có thể trả response cho client trước khi bản sao cập nhật tới được node B. Khi request kế tiếp bị định tuyến sang node B, người dùng sẽ đọc trạng thái phiên cũ.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Session replication lưu object trong session không serializable; request hoạt động khi sticky session còn hiệu lực nhưng failover sang node khác gây lỗi serialization và mất phiên."
+        resolve: 'Bảo đảm toàn bộ các lớp đối tượng lưu vào `HttpSession` (hoặc `@SessionScoped` CDI / `@Stateful` EJB) đều implement `java.io.Serializable`, khai báo `serialVersionUID` rõ ràng và đánh dấu `transient` cho các trường không thể serialize (như logger/stream/connection), đồng thời kiểm thử kịch bản failover bằng cách tắt node giữa phiên trên môi trường staging (cũng kiểm tra `<distributable/>` trong `web.xml`).'
+        knowledge: 'Để nhân bản trạng thái `HttpSession` qua mạng sang node khác trong cluster (Infinispan trên WildFly hoặc Hazelcast trên Payara), container phải serialize đồ thị đối tượng trong session thành mảng byte. Với sticky session, các request liên tiếp trên cùng node dùng bản đối tượng trong RAM nên lỗi `NotSerializableException` bị che khuất cho tới khi sao chép hoặc failover.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Rolling deployment thay đổi class của object session trong khi node cũ và mới cùng phục vụ traffic; session serialized từ phiên bản cũ không deserialize được ở node mới."
+        resolve: 'Giữ tương thích ngược cho các lớp dữ liệu phiên (duy trì `serialVersionUID` ổn định, chỉ thêm trường tùy chọn với giá trị mặc định hợp lý, tránh đổi tên/xóa trường đang tồn tại trong một lần rolling release), hoặc dùng định dạng serialize linh hoạt/lưu cấu trúc phiên đơn giản (JSON/ID nhẹ) trong kho session ngoài (Redis/DB), hoặc thực hiện blue-green deployment tách biệt session giữa hai phiên bản.'
+        knowledge: 'Java Serialization mặc định tính `serialVersionUID` dựa trên cấu trúc lớp và từ chối deserialize với `InvalidClassException` nếu định nghĩa lớp trên node mới thay đổi không tương thích với luồng byte được tạo bởi node cũ trong lúc rolling update.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Load balancer bật sticky session nhưng một node bị lỗi; người dùng bị ghim vào node đã chết và liên tục nhận 502 thay vì được chuyển sang node khỏe."
+        resolve: 'Bật active health check định kỳ trên Load Balancer và cấu hình chính sách failover tự động chuyển hướng sang node khỏe mạnh khác khi backend trả lỗi kết nối hoặc 502/503 (xóa/bỏ qua cookie sticky node chết và cấp cookie node mới), đồng thời kích hoạt `distributable` session replication hoặc kho session tập trung để người dùng không bị đăng xuất khi chuyển node.'
+        knowledge: 'Cơ chế sticky session dựa trên cookie định danh node (`ROUTEID` / `JSESSIONID` suffix) chỉ là gợi ý định tuyến để tối ưu cache cục bộ. Nếu Load Balancer cấu hình sticky cứng mà không gắn với cơ chế health probe loại bỏ node chết và failover sang server còn sống, client sẽ tiếp tục bị đẩy vào backend đã sập.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một EJB singleton hoặc scheduled timer chạy trên từng node cluster mà không có cơ chế single-owner; tác vụ gửi hóa đơn được thực thi hai lần khi cluster có ba node."
+        resolve: 'Chuyển các EJB Timer / Singleton service sang chế độ cluster-wide singleton: trên WildFly sử dụng Singleton Service / `SingletonPolicy` của subsystem `singleton` (hoặc persistent EJB timer dùng chung database trong `ejb3` subsystem để khóa một thực thi duy nhất), trên Payara bật Clustered Singleton Timer / `@Clustered` kết hợp DB-backed timer store hoặc cơ chế distributed lock (ShedLock/DB lock).'
+        knowledge: 'Theo mặc định, `@Singleton` và `@Schedule` của Jakarta EJB có phạm vi cục bộ trên từng JVM. Khi triển khai trên một cluster gồm nhiều node, mỗi node khởi tạo một instance singleton và chạy một bộ lịch độc lập nếu không dùng persistent shared timer store hoặc cơ chế bầu chọn cluster singleton.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Cluster cache dùng replication đồng bộ cho mọi thay đổi session; lượng write tăng làm request latency tăng và traffic east-west giữa các node bão hòa."
+        resolve: 'Chuyển chế độ cache phiên sang `distributed-cache` với `owners="2"` (WildFly Infinispan `dist` thay cho `repl` toàn cụm khi có nhiều node), áp dụng `granularity="ATTRIBUTE"` (chỉ sao chép thuộc tính bị thay đổi thay vì cả session lớn), loại bỏ dữ liệu nặng không cần thiết khỏi `HttpSession` và kết hợp sticky session ở Load Balancer.'
+        knowledge: 'Trong chế độ `replicated` đồng bộ, mỗi thao tác cập nhật session phải chờ tất cả các node trong cluster xác nhận ghi xong trước khi trả response, khiến độ trễ và băng thông mạng east-west tăng theo $O(N)$ số node. Chế độ `distributed` với số bản sao cố định ($k=2$) giữ chi phí ổn định ngay cả khi mở rộng cụm lớn.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Mạng giữa các node cluster bị phân vùng; hai nhóm node cùng nhận mình là thành viên hợp lệ và thực hiện tác vụ leader-only, tạo split-brain hoặc xử lý trùng."
+        resolve: 'Cấu hình chính sách quorum và xử lý phân vùng cho cluster: bật `quorum` / `min-nodes` (tối thiểu $\lfloor N/2 \rfloor + 1$ cho nhóm số lẻ node) trong Infinispan/JGroups (`MERGE3` + partition handling `DENY_READ_WRITES` hoặc `ALLOW_READS`) hoặc Hazelcast split-brain protection trên Payara, sao cho phân vùng thiểu số tự ngừng phục vụ các tác vụ ghi/leader-only cho tới khi mạng hợp nhất lại.'
+        knowledge: 'Hiện tượng **split-brain** xảy ra khi liên kết mạng giữa các node bị cắt đứt làm mỗi phân vùng đều nghĩ phân vùng kia đã chết và tự bầu lại coordinator/leader mới. Nếu không có cơ chế quorum đa số để vô hiệu hóa phân vùng thiểu số, cả hai nhóm đều chạy dịch vụ singleton và gây xung đột dữ liệu nghiêm trọng.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thread Pool, Concurrency và Tối ưu JVM"
+    cases:
+      - index: 0
+        situation: "Thread pool HTTP đạt max threads vì request đồng bộ chờ API đối tác; queue tăng, response timeout xuất hiện dù CPU utilization không cao."
+        resolve: 'Thiết lập connect timeout và read timeout chặt chẽ cho mọi HTTP client gọi đối tác kết hợp Circuit Breaker/Bulkhead để cắt nhanh khi đối tác chậm, đồng thời chuyển các endpoint chờ I/O mạng lâu sang xử lý bất đồng bộ (`AsyncContext` Servlet / JAX-RS `@Suspended AsyncResponse` / MicroProfile Rest Client reactive hoặc Virtual Threads trên JDK 21) để giải phóng HTTP worker thread trong lúc chờ I/O.'
+        knowledge: 'Các HTTP worker thread (Undertow XNIO worker trên WildFly hoặc Grizzly thread pool trên Payara) là tài nguyên hữu hạn. Khi các thread bị chặn đồng bộ chờ phản hồi I/O mạng từ bên ngoài, CPU của server vẫn nhàn rỗi nhưng toàn bộ thread pool bị chiếm giữ và các request mới phải xếp hàng chờ rồi timeout.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Datasource pool chỉ có 20 connection trong khi HTTP worker pool cho phép 200 request đồng thời; phần lớn worker chờ connection và server báo stuck threads."
+        resolve: 'Đồng bộ quy hoạch kích thước hai tầng pool dựa trên năng lực DB và độ dài hàng đợi mục tiêu: tăng `max-pool-size` của datasource nếu DB đủ tải, hoặc điều chỉnh giới hạn đồng thời ở tầng HTTP/EJB (hoặc tách endpoint cần nhiều DB sang pool/bulkhead riêng) kết hợp đặt `blocking-timeout-wait-millis` ngắn hơn `stuck-thread-timeout` để fail-fast thay vì treo cả 200 worker.'
+        knowledge: 'Khi HTTP worker pool (200) lớn gấp 10 lần datasource pool (20) và mỗi request đều cần JDBC connection ngay từ đầu, tối đa 180 worker bị kẹt tại điểm mượn connection nếu truy vấn DB chậm. Nếu thời gian chờ vượt ngưỡng phát hiện của server (như Payara stuck thread detector), server cảnh báo hàng loạt stuck threads.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thread dump cho thấy nhiều worker ở trạng thái BLOCKED trên cùng monitor trong singleton bean; số request pending tăng nhưng CPU thấp vì các thread đang chờ lock."
+        resolve: 'Phân tích thread dump (`jcmd <pid> Thread.print` hoặc `kill -3`) tìm định danh monitor và dòng code đang giữ khóa, sau đó thay khóa độc quyền (`synchronized` hoặc `@Singleton` `@Lock(WRITE)` mặc định) bằng `@Lock(LockType.READ)` cho đọc, tách nhỏ phạm vi lock (lock striping), hoặc chuyển sang cấu trúc dữ liệu non-blocking (`ConcurrentHashMap`, `LongAdder`).'
+        knowledge: 'Trạng thái `BLOCKED` trong JVM cho thấy thread đang chờ giành quyền vào một monitor lock (`synchronized` hoặc container write lock) đang bị một thread khác nắm giữ. Khác với `RUNNABLE` gây cao CPU, tranh chấp khóa (lock contention) làm tụt throughput và kéo CPU xuống thấp vì phần lớn worker đứng yên chờ đợi.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng tạo thread riêng trong mỗi request thay vì dùng managed executor; số thread vượt giới hạn OS và container mất khả năng tạo thread mới."
+        resolve: 'Thay thế toàn bộ lời gọi `new Thread(...)` hoặc `Executors.newCachedThreadPool()` tự phát bằng `@Resource ManagedExecutorService` (từ `jakarta.enterprise.concurrent`) được cấu hình pool size và queue giới hạn trong subsystem `ee` của WildFly/Payara, kết hợp kiểm tra giới hạn `ulimit -u` / `TasksMax=` và `pids.max` của container.'
+        knowledge: 'Mỗi OS thread trên JVM tiêu tốn vùng stack riêng (mặc định ~1MB RSS/virtual) và chiếm một entry trong giới hạn PID/thread của OS (`kernel.threads-max`, cgroup `pids.max`). Tạo thread không giới hạn theo từng request nhanh chóng gây `OutOfMemoryError: unable to create native thread` và làm sập khả năng điều phối của toàn container.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng ManagedExecutorService nhưng tác vụ không kết thúc và giữ context lâu; executor queue đầy, tác vụ mới bị từ chối dù request HTTP đã trả về."
+        resolve: 'Đặt timeout thực thi và ngắt (cancellation) cho các tác vụ bất đồng bộ dài hạn, kiểm tra thread dump của các thread thuộc `ManagedExecutorService` tìm nguyên nhân treo (vòng lặp vô hạn, chờ lock hoặc thiếu socket timeout), kích hoạt phát hiện hung tasks (`hung-task-threshold` trên WildFly `managed-executor-service`) và điều chỉnh `core-threads`/`max-threads`/`queue-length` kèm `reject-policy` phù hợp.'
+        knowledge: 'Dù `ManagedExecutorService` bảo vệ server khỏi việc tạo vô hạn OS thread bằng hàng đợi và kích thước pool hữu hạn, các tác vụ bị treo bên trong pool vẫn chiếm giữ vĩnh viễn worker thread lẫn CDI/security context đính kèm. Khi toàn bộ worker bận và `queue-length` đầy, container ném `RejectedExecutionException` cho mọi tác vụ mới.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Full GC xảy ra liên tục sau khi triển khai phiên bản mới; heap occupancy sau GC tăng đều và thời gian pause làm p99 latency vượt SLO."
+        resolve: 'Bật GC logging (`-Xlog:gc*:file=...`) và thu thập heap dump (`jcmd <pid> GC.heap_dump`) trong lúc sự cố để phân tích bằng Eclipse MAT (tìm Dominator Tree và đối tượng giữ tham chiếu bất thường gây memory leak ở phiên bản mới), vá lỗi rò rỉ trong code trước; đồng thời kiểm tra lại kích thước heap (`-Xms`/`-Xmx` phù hợp container memory limit) và sử dụng GC hiện đại ít pause (G1GC với `-XX:MaxGCPauseMillis` hoặc ZGC).'
+        knowledge: 'Hiện tượng mức sử dụng heap sau mỗi chu kỳ Full GC vẫn tăng dần theo hình răng cưa đi lên là dấu hiệu đặc trưng của rò rỉ bộ nhớ (memory leak) hoặc cache tăng không giới hạn trong Old Generation. Khi Old Gen chạm ngưỡng đầy, JVM chạy Full GC liên tục (GC thrashing) khiến stop-the-world pause phá vỡ SLO độ trễ.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Metaspace tăng sau mỗi lần hot redeploy vì classloader cũ còn được giữ bởi thread, JDBC driver hoặc static cache; heap dump không cho thấy object nghiệp vụ tăng tương ứng."
+        resolve: 'Thu thập heap dump và lọc các thể hiện `ClassLoader` (hoặc `jcmd <pid> VM.classloaders` / `GC.class_histogram`) để truy tìm path to GC roots giữ `WebappClassLoader`/`ModuleClassLoader` cũ, sửa code dọn sạch `ThreadLocal`, dừng timer/thread và hủy đăng ký static listener trong `@PreDestroy`/`ServletContextListener.contextDestroyed()`; trên production ưu tiên tái tạo container/khởi động lại pod sạch sẽ khi deploy thay vì hot redeploy lặp lại.'
+        knowledge: 'Metadata của các lớp Java được nạp lưu trong vùng nhớ native **Metaspace** gắn với từng `ClassLoader`. Chỉ một tham chiếu còn sót từ JVM hệ thống (như `DriverManager` giữ driver đóng gói trong WAR, `ThreadLocal` trên worker thread dùng chung, hay `Introspector` cache) sẽ ngăn GC thu hồi toàn bộ `ClassLoader` cũ sau redeploy, dẫn tới `OutOfMemoryError: Metaspace`.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Health Probes, Quan sát và Chẩn đoán sự cố"
+    cases:
+      - index: 0
+        situation: "Server khởi động chậm do hàng loạt deployment đồng thời thực hiện migration schema và warm up cache; readiness probe timeout khiến Kubernetes restart pod trước khi startup hoàn tất."
+        resolve: 'Bổ sung `startupProbe` tách biệt với `readinessProbe` và `livenessProbe` trong Kubernetes manifest (đặt `failureThreshold * periodSeconds` của `startupProbe` đủ lớn bao phủ thời gian boot + migration/warmup tối đa), tách bước migration database ra khỏi quá trình khởi động app server bằng InitContainer hoặc CI/CD migration job trước khi deploy, và điều chỉnh `deployment-timeout` của WildFly scanner nếu cần.'
+        knowledge: 'Nếu không khai báo `startupProbe`, Kubernetes bắt đầu chạy `livenessProbe` ngay sau `initialDelaySeconds`. Khi server đang chạy Flyway/Liquibase hoặc nạp cache làm chậm quá trình mở cổng, `livenessProbe` thất bại liên tiếp sẽ khiến kubelet kill và restart pod trước khi ứng dụng kịp khởi động xong (crash loop).'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Liveness probe chỉ kiểm tra process Java còn sống; datasource đã mất kết nối và JMS broker không truy cập được nhưng pod vẫn được coi là khỏe mạnh."
+        resolve: 'Tích hợp MicroProfile Health (`/health/ready` và `/health/live`, có sẵn trên WildFly và Payara) hoặc Jakarta EE health endpoint: đặt kiểm tra kết nối các dependency thiết yếu (database, JMS broker) vào **Readiness** check (trả 503 để Load Balancer ngừng gửi traffic vào pod đang mất kết nối DB mà không restart vô ích làm sập thêm DB), còn **Liveness** check chỉ kiểm tra trạng thái sống nội bộ không tự phục hồi được của JVM/server.'
+        knowledge: 'Kiểm tra tiến trình JVM tồn tại không phản ánh khả năng xử lý nghiệp vụ. Tuy nhiên cần phân biệt chặt chẽ giữa Readiness (tạm thời tách pod khỏi traffic khi DB/broker lỗi) và Liveness (chỉ dùng để restart pod khi tiến trình bị deadlock nội bộ); đưa kiểm tra DB vào Liveness sẽ làm toàn bộ cụm pod restart đồng loạt khi DB chập chờn.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng trả HTTP 200 từ health endpoint dù một số deployment chưa hoàn tất migration; traffic được gửi vào node chưa sẵn sàng và người dùng gặp lỗi schema."
+        resolve: 'Triển khai cờ trạng thái sẵn sàng toàn cục hoặc kiểm tra MicroProfile `@Readiness` HealthCheck chỉ trả `UP` (HTTP 200) sau khi toàn bộ các deployment (`ServletContextListener` / `@Startup` EJB / Flyway migration) đã hoàn tất khởi tạo thành công; trước thời điểm đó readiness endpoint phải trả `DOWN` (HTTP 503) để Kubernetes/Load Balancer giữ traffic ở ngoài.'
+        knowledge: 'HTTP listener của application server (Undertow/Grizzly) thường mở cổng sớm hoặc endpoint quản trị mặc định (`/health/started`) chỉ báo tiến trình server đã lên chứ không chờ từng ứng dụng bên trong chạy xong migration DB hoặc khởi tạo cache.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Access log của application server không có trace ID trong khi application log có MDC correlation ID; nhóm điều tra không nối được request chậm với stack trace tương ứng."
+        resolve: 'Cấu hình pattern của Access Log trên Undertow (`access-log pattern="..."` trong WildFly, ví dụ ghi thêm header `%{i,traceparent}` hoặc response header `%{o,X-Trace-ID}`) hay Payara HTTP access log format kèm một Filter/Interceptor ở ứng dụng gắn `X-Trace-ID` từ OpenTelemetry/MDC vào HTTP response header để hai luồng log dùng chung một khóa tương quan.'
+        knowledge: 'Access log được ghi ở tầng HTTP server container (Undertow/Grizzly) trước hoặc sau khi chuỗi Servlet Filter của ứng dụng chạy, nên mặc định không tự đọc được các biến `MDC` bên trong SLF4J/Logback của ứng dụng. Cần truyền khóa `trace_id` qua HTTP request/response header hoặc sử dụng cùng bộ thu thập OpenTelemetry log-trace correlation.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "JMX metrics của thread pool và datasource không được expose sau khi thay đổi security policy; dashboard mất số liệu và đội vận hành nhầm với việc pool không có hoạt động."
+        resolve: 'Kiểm tra quyền truy cập JMX MBean / HTTP management / MicroProfile Metrics (`/metrics`) sau khi đổi security policy (trên WildFly kiểm tra `jmx` subsystem và bật `statistics-enabled="true"` trên `datasources`/`undertow`/`io`, đồng thời cấp role tối thiểu `Monitor` cho tài khoản Prometheus/JMX exporter), và cấu hình cảnh báo `absent()` trên dashboard để phân biệt metric biến mất với giá trị bằng 0.'
+        knowledge: 'Các dashboard giám sát thường hiển thị đường bằng 0 hoặc trống khi exporter không thu được số liệu từ MBeanServer do lỗi xác thực/RBAC hoặc tắt `statistics-enabled`. Việc thiếu cảnh báo mất tín hiệu (`up == 0` / `absent()`) khiến đội vận hành hiểu nhầm hệ thống đang nhàn rỗi thay vì mất quyền quan sát.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Log server ghi OutOfMemoryError nhưng process bị kill trước khi heap dump hoàn tất; cấu hình heap dump path không có đủ dung lượng hoặc quyền ghi."
+        resolve: 'Bật đầy đủ cờ JVM `-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/var/dumps/` trỏ tới một PersistentVolume / thư mục có dung lượng trống lớn hơn `-Xmx` (tối thiểu gấp 1.2 lần heap) và thuộc quyền ghi của user chạy Java, đồng thời kiểm tra giới hạn `memory.limits` của Kubernetes Pod đủ dư cho quá trình ghi dump hoặc tránh bị OOM killer của OS bắn chết trước khi JVM hoàn thành dump.'
+        knowledge: 'Khi JVM ném `OutOfMemoryError` và kích hoạt `-XX:+HeapDumpOnOutOfMemoryError`, tiến trình cần ghi toàn bộ ảnh heap (có thể nhiều GB) ra file `.hprof`. Nếu đường dẫn mặc định (thư mục làm việc read-only hoặc `/tmp` dùng RAM tmpfs) hết dung lượng, không có quyền ghi, hoặc `ExitOnOutOfMemoryError`/cgroup OOM killer can thiệp sớm, file heap dump sẽ bị cắt cụt hoặc không tạo được.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Di trú nền tảng, Vận hành Domain, Recovery và Connectors"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng chạy tốt trên WildFly nhưng phụ thuộc API nội bộ của server; khi chuyển sang Payara, deployment thất bại vì module hoặc proprietary class không tồn tại."
+        resolve: 'Chạy công cụ phân tích di trú (như Windup / Migration Toolkit for Applications) để phát hiện toàn bộ tham chiếu tới các lớp đặc thù của JBoss/WildFly (`org.jboss.*`, `org.wildfly.*`, Hibernate API nội bộ), tái cấu trúc mã nguồn sang dùng hoàn toàn API chuẩn Jakarta EE / MicroProfile (hoặc đóng gói thư viện độc lập tương thích nếu bắt buộc) và loại bỏ descriptor độc quyền khỏi luồng build chung.'
+        knowledge: 'Dù cùng tuân thủ đặc tả Jakarta EE, mỗi application server dùng các thư viện cài đặt nội bộ khác nhau (WildFly dùng Undertow, Hibernate, Narayana, Artemis, Elytron; Payara dùng Grizzly, EclipseLink, JTS, OpenMQ). Phụ thuộc trực tiếp vào gói `org.jboss.*` làm mất tính khả chuyển (portability) của ứng dụng giữa các nền tảng.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng được nâng từ Java EE javax.* sang Jakarta EE jakarta.* nhưng một thư viện cũ vẫn dùng javax APIs; classloading thành công một phần nhưng injection hoặc servlet initialization thất bại."
+        resolve: 'Nâng cấp toàn bộ các thư viện bên thứ ba (logging, JSON, security, Spring/Hibernate extensions, taglibs) lên phiên bản hỗ trợ namespace `jakarta.*` (Jakarta EE 9/10+); đối với thư viện cũ không còn được bảo trì, chuyển đổi bytecode tạm thời bằng công cụ Eclipse Transformer (hoặc tính năng Jakarta Transformer trong build/server nếu được hỗ trợ) và kiểm thử toàn bộ luồng injection/filter trước khi deploy.'
+        knowledge: 'Sự chuyển đổi từ Java EE 8 (`javax.*`) sang Jakarta EE 9/10 (`jakarta.*`) là thay đổi không tương thích nhị phân (breaking namespace change). Khi server Jakarta EE 10 nạp một thư viện vẫn implement `javax.servlet.Filter` hoặc dùng `javax.inject.Inject`, container không nhận diện được các giao diện và annotation đó nên bỏ qua bước đăng ký hoặc CDI injection.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Domain configuration trên một node được sửa trực tiếp bằng file thay vì management controller; khi controller đồng bộ lại, thay đổi bị ghi đè và node quay về cấu hình cũ."
+        resolve: 'Tuyệt đối không sửa tay `domain.xml` trên các Host Controller phụ hoặc cấu hình sinh ra trong thư mục runtime của managed server; thực hiện mọi thay đổi cấu hình profile/datasource/socket-binding thông qua **Domain Controller** bằng `jboss-cli` (WildFly Managed Domain) hoặc **DAS** `asadmin` (Payara Domain) và lưu thay đổi vào mã nguồn IaC/GitOps quản lý cấu hình Domain Controller.'
+        knowledge: 'Trong kiến trúc Managed Domain của WildFly hay DAS của Payara, Domain Controller (DAS) giữ bản cấu hình chuẩn duy nhất (`domain.xml`) và tự động đồng bộ xuống các Host Controller / Node Agent. Mọi chỉnh sửa cục bộ trên node thành viên bị coi là sai lệch trạng thái và sẽ bị ghi đè khi đồng bộ hoặc khởi động lại.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Graceful shutdown được cấu hình ngắn hơn thời gian xử lý giao dịch đang chạy; node ngừng nhận request nhưng bị kill trước khi hoàn tất transaction và gửi response."
+        resolve: 'Bật lệnh suspend có kiểm soát trước khi tắt server (`jboss-cli`: `:suspend(timeout=60)` rồi `:shutdown(timeout=60)` trên WildFly, hoặc tắt nhận request trên Load Balancer/readiness probe trước khi gọi `stop-domain`/`stop-instance`), đồng thời đặt `terminationGracePeriodSeconds` trong Kubernetes Pod và `TimeoutStopSec=` trong systemd lớn hơn tổng thời gian suspend + hoàn tất giao dịch dài nhất.'
+        knowledge: 'Cơ chế graceful shutdown (suspend mode) của WildFly/Payara ngừng tiếp nhận request mới nhưng vẫn giữ cho các HTTP request, EJB invocation và JTA transaction đang chạy hoàn tất sạch sẽ. Tuy nhiên nếu trình điều phối bên ngoài (Kubernetes `terminationGracePeriodSeconds` mặc định 30s hoặc systemd `TimeoutStopSec`) gửi `SIGKILL` sớm hơn thời gian drain, tiến trình bị chấm dứt đột ngột giữa giao dịch.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Server restart trong lúc đang có JMS deliveries và JTA transactions; recovery hoàn tất không đầy đủ do object store hoặc transaction log không bền vững, dẫn tới message duplicate hoặc giao dịch in-doubt."
+        resolve: 'Đưa cả JTA transaction object store (Narayana `object-store-path` / Payara JTS logs) lẫn thư mục dữ liệu journal của JMS broker (ActiveMQ Artemis bindings/journal/paging hoặc OpenMQ `var`) lên lưu trữ bền vững (`PersistentVolume` gắn riêng theo từng node StatefulSet với `node-identifier` duy nhất), giữ cơ chế idempotent ở consumer JMS và kiểm tra định kỳ hàng đợi recovery sau khi restart.'
+        knowledge: 'Phục hồi giao dịch phân tán sau sự cố đòi hỏi đồng thời dữ liệu bền vững ở cả hai phía: Transaction Manager cần object store để nhớ quyết định 2PC của từng transaction ID, và Resource Manager (DB/JMS) cần journal để bảo toàn trạng thái các bản ghi/message ở pha `prepared`. Mất một trong hai lớp lưu trữ này sau restart sẽ dẫn tới mất đồng bộ hoặc gửi lặp.'
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một Jakarta Connectors resource adapter được triển khai nhưng activation properties của outbound connection factory thiếu thông tin endpoint; adapter không tạo được managed connection tới ERP dù ứng dụng lookup JNDI thành công."
+        resolve: 'Kiểm tra và bổ sung đầy đủ các `<config-property>` bắt buộc (host, port, client ID, system number, credentials) cho `<connection-definition>` trong cấu hình subsystem `resource-adapters` của WildFly (`standalone.xml`/`ironjacamar.xml`) hoặc `connector-connection-pool` / `create-connector-connection-pool` trên Payara, sau đó thực hiện test connection ở cấp pool và kiểm tra log khởi tạo `ManagedConnectionFactory`.'
+        knowledge: 'Trong Jakarta Connectors (JCA), việc ứng dụng tra cứu thành công `ConnectionFactory` qua JNDI chỉ chứng minh đối tượng factory đã được bind vào JNDI tree, còn kết nối vật lý tới hệ thống EIS/ERP chỉ được thiết lập lười (lazy) hoặc theo pool khi `ManagedConnectionFactory.createManagedConnection()` sử dụng các `config-property`. Thiếu thông số endpoint làm lỗi kết nối chỉ lộ ra khi ứng dụng mượn connection thực tế.'
+        answer: ""
+        readmeRelated:
+          anchorList: []

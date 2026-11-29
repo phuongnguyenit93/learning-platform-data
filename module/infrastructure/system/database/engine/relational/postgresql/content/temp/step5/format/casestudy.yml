@@ -1,0 +1,444 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế schema nghiệp vụ, ràng buộc và thay đổi cấu trúc bảng"
+    cases:
+      - index: 0
+        situation: "Một hệ thống thương mại điện tử lưu giá sản phẩm trên bảng danh mục rồi dùng giá đó để lập lại hóa đơn cũ; sau đợt thay đổi giá, tổng tiền của các đơn hàng đã thanh toán không còn khớp với chứng từ trước đây."
+        resolve: "Bổ sung cột lưu bản sao giá tại thời điểm mua (như unit_price, discount_amount, tax_amount) trực tiếp vào bảng chi tiết đơn hàng/hóa đơn (order_items / invoice_items) ngay lúc tạo giao dịch thay vì tham chiếu động về bảng giá sản phẩm hiện hành. Đối với các đơn hàng lịch sử đã bị lệch, đối soát lại từ log giao dịch thanh toán để khôi phục đơn giá gốc trên từng dòng đơn hàng."
+        knowledge: "Trong thiết kế schema giao dịch, dữ liệu chứng từ tài chính phải mang tính bất biến theo thời điểm phát sinh (snapshot at transaction time), tách biệt với dữ liệu danh mục thường xuyên cập nhật (master data). Chuẩn hóa thái quá bằng cách chỉ giữ khóa ngoại trỏ về giá hiện tại trên bảng danh mục sẽ làm toàn bộ lịch sử hóa đơn bị biến đổi theo mỗi lần đổi giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng SaaS dùng chung bảng khách hàng cho nhiều doanh nghiệp; hai tenant có cùng mã khách hàng nội bộ, nhưng ràng buộc unique hiện tại chỉ cho phép một bản ghi tồn tại."
+        resolve: "Thay thế ràng buộc UNIQUE đơn cột hiện tại trên customer_code bằng ràng buộc UNIQUE phức hợp gồm cặp (tenant_id, customer_code) (kèm khóa chính tổng hợp hoặc UUID surrogate key làm khóa ngoại chuẩn), đồng thời bổ sung điều kiện lọc tenant_id trong các truy vấn và Row-Level Security (RLS) nếu cần cô lập chặt dữ liệu giữa các tenant."
+        knowledge: "Trong kiến trúc đa thuê bao dùng chung bảng (shared-table multi-tenancy), tính duy nhất của mã nghiệp vụ chỉ mang ý nghĩa cục bộ trong phạm vi từng tenant chứ không toàn cục. Ràng buộc UNIQUE trong PostgreSQL chỉ phản ánh đúng quy tắc này khi bao gồm tenant_id làm phần tử dẫn đầu trong khóa duy nhất phức hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng đăng ký tài khoản cho phép tạo hai email chỉ khác chữ hoa và chữ thường; sau khi nhóm nghiệp vụ yêu cầu đăng nhập không phân biệt chữ hoa, việc áp dụng ràng buộc duy nhất mới gặp dữ liệu trùng."
+        resolve: "Trước tiên truy vấn tìm và hợp nhất hoặc xử lý nghiệp vụ các cặp email trùng khi đưa về dạng chữ thường (GROUP BY lower(email) HAVING count(*) > 1). Sau khi làm sạch dữ liệu trùng, tạo unique expression index UNIQUE INDEX ON users (lower(email)) (hoặc dùng cột CITEXT / generated column chuẩn hóa chữ thường kèm UNIQUE constraint) và chuẩn hóa truy vấn đăng nhập dùng cùng biểu thức lower(email)."
+        knowledge: "Kiểu TEXT/VARCHAR tiêu chuẩn trong PostgreSQL so sánh phân biệt chữ hoa chữ thường (case-sensitive), nên UNIQUE(email) coi hai chuỗi khác hoa thường là hai giá trị tách biệt. Unique expression index trên lower(email) vừa cưỡng chế tính duy nhất không phân biệt hoa thường vừa tăng tốc tra cứu khi câu truy vấn sử dụng chính xác biểu thức lower(email)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm thay đổi schema bằng cách thêm cột bắt buộc cho bảng giao dịch chứa hàng trăm triệu dòng; trong giờ cao điểm, migration kéo dài và các thao tác ghi của ứng dụng xếp hàng chờ khóa."
+        resolve: "Nếu cột mới có giá trị mặc định tĩnh (non-volatile, từ PostgreSQL 11+) thì chạy ALTER TABLE ... ADD COLUMN ... NOT NULL DEFAULT ... kèm thiết lập lock_timeout ngắn (ví dụ vài giây) và cơ chế retry để tránh nghẽn hàng đợi khóa lâu; còn nếu giá trị mặc định cần tính toán động hoặc khác nhau theo dòng, tách làm 3 bước: thêm cột cho phép NULL, backfill dữ liệu theo lô nhỏ ngoài cao điểm, rồi thêm CHECK (col IS NOT NULL) NOT VALID và VALIDATE CONSTRAINT trước khi đặt SET NOT NULL."
+        knowledge: "Lệnh ALTER TABLE đòi hỏi khóa AccessExclusiveLock trên bảng, chặn toàn bộ đọc và ghi trong thời gian giữ khóa; đặc biệt nếu migration bị kẹt chờ một giao dịch đang chạy xong, mọi truy vấn đến sau đều phải xếp hàng phía sau lệnh ALTER đó. Từ PostgreSQL 11, thêm cột có DEFAULT hằng số diễn ra gần như tức thì ở tầng metadata mà không phải viết lại cả bảng, còn tách VALIDATE CONSTRAINT giúp xác minh dữ liệu chỉ giữ ShareUpdateExclusiveLock cho phép đọc ghi bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai phiên bản ứng dụng cũ và mới cùng hoạt động trong lúc rolling deployment; phiên bản mới đổi tên cột địa chỉ giao hàng khiến các instance cũ bắt đầu lỗi khi ghi đơn hàng."
+        resolve: "Áp dụng chiến lược Expand-Contract (migration tương thích ngược đa pha): ở pha 1 chỉ thêm cột tên mới (cho phép NULL), tạo trigger đồng bộ hoặc ghi kép hai cột ở code mới và backfill dữ liệu từ cột cũ sang cột mới; ở pha 2 triển khai toàn bộ instance mới đọc cột mới; ở pha 3 khi không còn instance cũ nào chạy mới xóa trigger và drop cột cũ. Tránh dùng ALTER TABLE ... RENAME COLUMN trực tiếp khi hai phiên bản ứng dụng còn chạy song song."
+        knowledge: "Trong triển khai rolling deployment, lược đồ cơ sở dữ liệu là tài nguyên dùng chung giữa code cũ và code mới tại cùng thời điểm. Đổi tên hoặc xóa cột ngay lập tức là thao tác phá vỡ tương thích ngược (breaking schema change), khiến các phiên bản ứng dụng chưa kịp nâng cấp gặp lỗi câu lệnh SQL khi đọc ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểu dữ liệu, JSONB, mảng, phân vùng và tính toàn vẹn tham chiếu"
+    cases:
+      - index: 0
+        situation: "Dịch vụ thanh toán lưu số tiền dưới dạng số dấu phẩy động; sau nhiều phép tính chiết khấu và thuế, số dư đối soát lệch vài đơn vị nhỏ so với báo cáo kế toán."
+        resolve: "Chuyển cột lưu tiền tệ sang kiểu NUMERIC(precision, scale) (hoặc lưu đơn vị tiền tệ nhỏ nhất như đồng/xu bằng BIGINT) kèm quy tắc làm tròn tường minh ở từng bước tính toán thuế/chiết khấu, đồng thời thực hiện rà soát chuyển đổi dữ liệu bảng hiện có qua nhiều bước tương thích ngược."
+        knowledge: "Các kiểu dấu phẩy động nhị phân như REAL hoặc DOUBLE PRECISION trong PostgreSQL biểu diễn gần đúng nhiều phân số thập phân (như 0.1 hoặc 0.01), nên sai số làm tròn tích lũy qua chuỗi phép tính tài chính. Kiểu NUMERIC lưu trữ số thập phân chính xác (exact arbitrary-precision arithmetic) đảm bảo không phát sinh sai số biểu diễn nhị phân trong nghiệp vụ kế toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Chuỗi cửa hàng lưu lịch hẹn của khách ở nhiều múi giờ; vào thời điểm đổi giờ mùa hè tại một số quốc gia, báo cáo theo ngày địa phương thiếu hoặc đếm lặp lịch hẹn."
+        resolve: "Lưu thời điểm phát sinh thực tế của lịch hẹn bằng kiểu TIMESTAMPTZ (timestamp with time zone) chuẩn UTC và lưu thêm mã múi giờ IANA của cửa hàng (như 'America/New_York'), sau đó khi tổng hợp báo cáo theo ngày địa phương dùng phép chuyển AT TIME ZONE store_timezone trên giá trị TIMESTAMPTZ để gom đúng ranh giới ngày địa phương (kể cả ngày có 23 giờ hoặc 25 giờ). Đối với lịch hẹn tương lai cố định theo đồng hồ địa phương của khách, lưu TIMESTAMP kết hợp cột múi giờ IANA để quy đổi chính xác theo lịch DST cập nhật."
+        knowledge: "TIMESTAMP WITHOUT TIME ZONE không chứa thông tin độ lệch múi giờ nên không xác định được mốc thời gian vật lý tuyệt đối khi có Daylight Saving Time (DST), dẫn đến nhầm lẫn lúc đồng hồ nhảy tiến hoặc lùi một giờ. TIMESTAMPTZ luôn chuẩn hóa lưu trữ theo mốc UTC tuyệt đối và chỉ quy đổi sang giờ địa phương khi hiển thị hoặc tính toán theo múi giờ IANA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển đưa cả trạng thái, người duyệt và thời gian phê duyệt vào cột JSONB; nhiều báo cáo chỉ lọc theo người duyệt và khoảng thời gian nên truy vấn trên bảng lớn chậm dần."
+        resolve: "Thúc đẩy (promote) các trường cốt lõi hay lọc, sắp xếp và lập báo cáo như status, approver_id, approved_at ra thành các cột quan hệ thông thường có kiểu dữ liệu chuẩn (INTEGER/UUID, TIMESTAMPTZ) kèm B-tree index phù hợp, chỉ giữ lại phần thuộc tính mở rộng động ít truy vấn trong cột JSONB. Nếu chưa thể tách cột ngay, tạm thời tạo expression B-tree index trên trường trích xuất (như (payload->>'approver_id'), ((payload->>'approved_at')::timestamptz)) hoặc GIN index tùy toán tử truy vấn."
+        knowledge: "Cột JSONB linh hoạt cho dữ liệu bán cấu trúc nhưng làm mất thống kê chi tiết cấp cột cho planner, tốn chi phí giải mã cấu trúc JSON khi đọc nhiều dòng và không hỗ trợ tốt lọc khoảng thời gian hay join tối ưu như cột quan hệ truyền thống. Tách trường nóng thành cột có kiểu chuẩn giúp B-tree index và thống kê phân bố dữ liệu hoạt động hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống nội dung lưu nhiều thẻ phân loại trong một mảng trên mỗi bài viết; yêu cầu mới cần theo dõi người gắn thẻ và thời điểm gắn cho từng thẻ, khiến mô hình dữ liệu hiện tại khó mở rộng."
+        resolve: "Chuẩn hóa mô hình bằng cách tạo bảng thẻ tags và bảng liên kết trung gian article_tags (article_id, tag_id, tagged_by, tagged_at) với khóa chính trên (article_id, tag_id) và khóa ngoại tham chiếu về articles và tags. Viết migration tách mảng cũ sang bảng mới theo lô trước khi ngừng cột mảng cũ."
+        knowledge: "Kiểu mảng (ARRAY) trong PostgreSQL chỉ phù hợp với danh sách giá trị vô hướng đơn giản không có thuộc tính đi kèm và không cần ràng buộc khóa ngoại trên từng phần tử. Khi mỗi liên kết giữa bài viết và thẻ cần lưu thêm ngữ cảnh như người gắn và thời điểm, mô hình chuẩn hóa nhiều-nhiều qua bảng liên kết mới hỗ trợ đầy đủ khóa ngoại, ràng buộc toàn vẹn và chỉ mục tra cứu hai chiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Bảng sự kiện lưu vài tỷ bản ghi được phân vùng theo tháng; truy vấn chỉ yêu cầu một ngày nhưng kế hoạch thực thi vẫn truy cập nhiều partition và thời gian phản hồi tăng nhanh."
+        resolve: "Kiểm tra điều kiện WHERE xem có đang dùng biểu thức/hàm bọc quanh cột khóa phân vùng (như date(created_at) = '2026-11-01' hoặc ép kiểu khác loại) hay dùng tham số động trong truy vấn không cho phép partition pruning tĩnh, rồi viết lại thành điều kiện khoảng trực tiếp trên cột khóa (created_at >= '2026-11-01' AND created_at < '2026-11-02') đúng kiểu dữ liệu của partition key. Đồng thời xác minh enable_partition_pruning = on và kiểm tra EXPLAIN ANALYZE xem các partition không khớp đã bị loại bỏ chưa."
+        knowledge: "Cơ chế partition pruning của PostgreSQL chỉ loại bỏ được các partition không liên quan khi bộ lọc trên cột partition key có dạng so sánh trực tiếp sargable và khớp kiểu dữ liệu với định nghĩa ranh giới phân vùng. Bọc hàm chuyển đổi quanh cột partition key khiến planner không suy luận được dải giá trị nên buộc phải quét toàn bộ các partition."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một lô nhập đơn hàng từ hệ thống cũ bỏ qua kiểm tra quan hệ đến khách hàng; khi nhóm bật lại foreign key, một số bản ghi đơn hàng không có khách hàng tương ứng khiến việc triển khai thất bại."
+        resolve: "Trước tiên thêm khóa ngoại ở trạng thái chưa kiểm tra dữ liệu cũ bằng ALTER TABLE orders ADD CONSTRAINT fk_orders_customer FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID để lập tức chặn mọi dữ liệu mới sai lệch mà không bị lỗi hay giữ khóa lâu. Sau đó đối soát tìm các đơn hàng mồ côi (LEFT JOIN tìm customer không tồn tại) để bổ sung khách hàng thiếu hoặc gán tài khoản lưu trữ thích hợp, rồi chạy ALTER TABLE orders VALIDATE CONSTRAINT fk_orders_customer."
+        knowledge: "Tùy chọn NOT VALID khi thêm foreign key hoặc CHECK constraint bỏ qua bước quét kiểm tra các bản ghi đã tồn tại nhưng vẫn cưỡng chế ràng buộc với mọi INSERT và UPDATE mới phát sinh. Bước VALIDATE CONSTRAINT sau đó chỉ giữ khóa ShareUpdateExclusiveLock nên không chặn đọc/ghi bình thường khi kiểm tra dữ liệu lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng quản lý vận đơn bổ sung trạng thái mới bằng kiểu enum của PostgreSQL; bản phát hành đang chạy song song nhiều phiên bản ứng dụng và một số phiên bản chưa hiểu giá trị vừa thêm."
+        resolve: "Nếu tiếp tục dùng kiểu ENUM của PostgreSQL, thực hiện ALTER TYPE ... ADD VALUE trước khi phát hành code mới và thiết kế các phiên bản ứng dụng xử lý an toàn giá trị trạng thái chưa biết (hoặc chuyển dần sang cột VARCHAR + CHECK constraint / bảng tham chiếu lookup để dễ mở rộng và không phụ thuộc metadata type). Trong rolling deployment, luôn đảm bảo code đọc có fallback an toàn trước khi bất kỳ phiên bản mới nào ghi giá trị trạng thái mới vào DB."
+        knowledge: "ALTER TYPE ... ADD VALUE bổ sung giá trị vào định nghĩa ENUM ở cấp cơ sở dữ liệu nhưng không tự làm cho các phiên bản ứng dụng cũ đang chạy hiểu được hằng số mới trong code. Khi code mới ghi giá trị trạng thái mới vào bảng dùng chung, các instance cũ không có nhánh xử lý hoặc ánh xạ tương ứng sẽ gặp lỗi deserialization hoặc logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Truy vấn SQL, tổng hợp, phân trang, CTE và Materialized View"
+    cases:
+      - index: 0
+        situation: "Báo cáo doanh thu nối đơn hàng với dòng sản phẩm và lần hoàn tiền; một đơn hàng có nhiều dòng và nhiều lần hoàn tiền làm tổng tiền hiển thị cao hơn dữ liệu kế toán."
+        resolve: "Không nối trực tiếp đồng thời hai bảng con một-nhiều (order_items và refunds) vào cùng một cấp truy vấn rồi tính SUM; thay vào đó hãy tổng hợp độc lập từng bảng con theo order_id trong các CTE hoặc subquery riêng trước khi JOIN lại với bảng orders, hoặc dùng LATERAL subquery để tính tổng từng nhánh một cách tách biệt."
+        knowledge: "Nối hai tập dữ liệu con có quan hệ một-nhiều với cùng một bảng cha tạo ra tích Descartes cục bộ giữa số dòng sản phẩm (M) và số lần hoàn tiền (N) trên mỗi đơn hàng. Khi đó mỗi dòng sản phẩm bị nhân bản N lần và mỗi khoản hoàn tiền bị nhân bản M lần, làm các phép SUM() cộng lặp sai lệch nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Màn hình chăm sóc khách hàng cần hiển thị cả người chưa từng mua hàng; sau khi thêm điều kiện lọc trạng thái đơn vào phần WHERE của truy vấn có LEFT JOIN, những khách này biến mất."
+        resolve: "Di chuyển điều kiện lọc thuộc tính của bảng bên phải (orders.status = 'PAID') từ mệnh đề WHERE lên điều kiện ON của phép LEFT JOIN (hoặc lọc bảng orders trong một subquery/CTE trước khi LEFT JOIN), chỉ giữ điều kiện lọc của bảng khách hàng trong WHERE."
+        knowledge: "Phép LEFT JOIN sinh các dòng có giá trị NULL cho các cột của bảng bên phải khi không có bản ghi khớp, nhưng mệnh đề WHERE được thực thi sau bước JOIN. Mọi phép so sánh thông thường trên cột đang mang giá trị NULL (như o.status = 'PAID') đều cho kết quả UNKNOWN (không thỏa), âm thầm biến LEFT JOIN thành hành vi của INNER JOIN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API danh sách giao dịch phân trang bằng OFFSET lớn; khi người dùng chuyển đến trang hàng nghìn, thời gian truy vấn tăng mạnh và một số giao dịch bị lặp giữa hai trang nếu có bản ghi mới."
+        resolve: "Chuyển sang phân trang dựa trên con trỏ (keyset / seek pagination) dùng điều kiện so sánh trực tiếp khóa sắp xếp duy nhất của bản ghi cuối trang trước (ví dụ WHERE (created_at, id) < ($last_ts, $last_id) ORDER BY created_at DESC, id DESC LIMIT $page_size) kết hợp chỉ mục phức hợp (created_at DESC, id DESC). Nếu giao diện bắt buộc nhảy trang tùy ý, giới hạn số trang tối đa hoặc tách tìm kiếm theo mốc thời gian."
+        knowledge: "Với OFFSET N, PostgreSQL vẫn phải duyệt và loại bỏ toàn bộ N bản ghi đứng trước trang hiện tại nên độ phức tạp tăng tuyến tính theo số trang sâu. Ngoài ra, khi có bản ghi mới chèn vào đầu danh sách sắp xếp giữa hai lần gọi API, vị trí dòng bị dịch chuyển làm trang sau lấy trùng bản ghi đã xuất hiện ở cuối trang trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bảng xếp hạng sắp theo điểm với nhiều người cùng điểm; người dùng đổi trang và thấy thứ tự của các bản ghi bằng điểm thay đổi giữa các lần tải."
+        resolve: "Bổ sung cột phá hòa duy nhất (tie-breaker), thường là khóa chính id, vào cuối mệnh đề ORDER BY (ví dụ ORDER BY score DESC, id ASC) và đồng bộ thứ tự đó với câu lệnh tạo chỉ mục hoặc điều kiện keyset pagination để thứ tự sắp xếp hoàn toàn xác định giữa các lần truy vấn."
+        knowledge: "Theo chuẩn SQL, khi nhiều bản ghi có cùng giá trị khóa sắp xếp (score bằng nhau), hệ quản trị không cam kết thứ tự tương đối cố định giữa chúng; tùy vào vị trí trang vật lý, kế hoạch quét song song hoặc cập nhật MVCC (làm tuple chuyển vị trí trang), thứ tự trả về có thể thay đổi giữa các lần thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Phòng nhân sự truy xuất toàn bộ cấp dưới qua recursive CTE; dữ liệu lịch sử có một vòng quản lý khép kín, khiến truy vấn tiêu thụ tài nguyên tăng đột biến khi gặp chuỗi này."
+        resolve: "Bổ sung cơ chế phát hiện và dừng vòng lặp trong recursive CTE bằng mệnh đề CYCLE id SET is_cycle USING path (từ PostgreSQL 14+) hoặc tự duy trì mảng đường đi WHERE NOT e.id = ANY(path_array) kèm giới hạn độ sâu tối đa (depth < 50). Đồng thời rà soát dữ liệu để sửa vòng lặp quản lý khép kín và thêm ràng buộc/trigger kiểm tra chống tạo chu trình ở tầng ghi."
+        knowledge: "WITH RECURSIVE tiếp tục mở rộng cho tới khi bước đệ quy không còn sinh dòng mới; nếu đồ thị phân cấp chứa một chu trình khép kín (A quản lý B, B quản lý A), truy vấn sẽ lặp vô hạn làm tràn bộ nhớ tạm hoặc chạm ngưỡng tài nguyên. Mệnh đề CYCLE hoặc kiểm tra mảng đường đi đã đi qua giúp cắt vòng lặp ngay khi gặp lại node cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Báo cáo số đơn theo ngày dùng ngày trên server để nhóm các timestamp; khách ở múi giờ khác phản ánh đơn đặt sát nửa đêm xuất hiện trong ngày không đúng tại nơi họ sinh sống."
+        resolve: "Lưu thời điểm tạo đơn bằng TIMESTAMPTZ, và khi gom nhóm báo cáo theo ngày của từng khách hàng hoặc chi nhánh, quy đổi mốc thời gian về đúng múi giờ địa phương của khách/chi nhánh trước khi cắt ngày (DATE(created_at AT TIME ZONE customer_timezone)). Bảo đảm tham số múi giờ được truyền tường minh theo từng đối tượng hoặc yêu cầu API chứ không dùng múi giờ mặc định của server DB."
+        knowledge: "Hàm cắt ngày trực tiếp (DATE(ts) hoặc date_trunc('day', ts)) trên kiểu TIMESTAMPTZ phụ thuộc vào thiết lập TimeZone của phiên kết nối hiện tại (thường là UTC trên server). Điều này làm mọi đơn hàng được gom theo ranh giới nửa đêm của server thay vì nửa đêm tại múi giờ của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Dashboard phân tích dùng materialized view làm mới theo lịch mỗi giờ; sau một giao dịch lớn, số liệu trên dashboard chậm hơn hệ thống giao dịch và các bộ phận nghi ngờ mất dữ liệu."
+        resolve: "Truyền thông rõ độ trễ làm mới (SLA dữ liệu) kèm thời điểm cập nhật gần nhất (last_refreshed_at) lên giao diện dashboard để người dùng phân biệt dữ liệu trễ có chủ đích với mất dữ liệu. Nếu nghiệp vụ yêu cầu cập nhật nhanh hơn, dùng REFRESH MATERIALIZED VIEW CONCURRENTLY (có unique index trên view) theo chu kỳ ngắn hơn hoặc chuyển sang bảng tổng hợp cập nhật tăng dần (incremental rollup) / trigger nhẹ cho các chỉ số cần gần thời gian thực."
+        knowledge: "Materialized view trong PostgreSQL lưu kết quả truy vấn dưới dạng ảnh chụp vật lý tại thời điểm chạy REFRESH MATERIALIZED VIEW chứ không tự động phản ánh thay đổi mới nhất từ bảng gốc như view thông thường. Khi chỉ refresh mỗi giờ, mọi giao dịch phát sinh giữa hai chu kỳ làm mới đều tạm thời chưa xuất hiện trên dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Transaction, xử lý đồng thời và mức cô lập (Isolation Levels)"
+    cases:
+      - index: 0
+        situation: "Hai worker đồng thời nhận sự kiện tạo cùng một hồ sơ khách hàng; thao tác kiểm tra tồn tại rồi INSERT gây lỗi khóa duy nhất ngắt quãng khi hàng đợi xử lý tăng."
+        resolve: "Thay thế mẫu kiểm tra trước rồi chèn (check-then-insert) ở tầng ứng dụng bằng lệnh upsert nguyên tử INSERT INTO customers (...) VALUES (...) ON CONFLICT (customer_key) DO NOTHING (hoặc DO UPDATE SET ... nếu cần cập nhật). Nếu cần lấy lại id dù đã tồn tại hay vừa mới chèn, kết hợp RETURNING hoặc một lần SELECT sau ON CONFLICT DO NOTHING."
+        knowledge: "Trong mức cô lập mặc định READ COMMITTED, hai transaction đồng thời thực hiện SELECT kiểm tra thấy chưa có bản ghi rồi cùng gọi INSERT sẽ rơi vào race condition: giao dịch sau bị chặn chờ giao dịch trước commit và nhận lỗi unique_violation (23505). Cú pháp INSERT ... ON CONFLICT xử lý xung đột khóa duy nhất nguyên tử ngay bên trong PostgreSQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ chuyển tiền ghi lệnh ghi nợ và ghi có bằng hai giao dịch riêng; khi kết nối bị gián đoạn giữa hai bước, hệ thống xuất hiện giao dịch chỉ hoàn thành một phía."
+        resolve: "Gói cả thao tác ghi nợ tài khoản nguồn, ghi có tài khoản đích và ghi bút toán nhật ký vào bên trong một transaction duy nhất (BEGIN ... COMMIT), kết hợp khóa các tài khoản theo thứ tự ID cố định (SELECT ... FROM accounts WHERE id IN ($a, $b) ORDER BY id FOR UPDATE) để tránh deadlock và lưu khóa idempotency key để retry an toàn khi mất kết nối."
+        knowledge: "Tính nguyên tử (Atomicity) của ACID chỉ được đảm bảo trong phạm vi một transaction: hoặc tất cả lệnh đều được commit hoặc toàn bộ được rollback nếu kết nối đứt giữa chừng. Tách hai vế kế toán thành hai transaction auto-commit riêng phá vỡ tính nhất quán dữ liệu khi xảy ra lỗi giữa bước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API cập nhật tồn kho đọc số lượng hiện tại, tính giá trị mới ở ứng dụng rồi ghi trở lại; khi hai đơn hàng cùng mua sản phẩm cuối cùng, lượng tồn kho lưu lại không phản ánh đủ cả hai đơn."
+        resolve: "Thực hiện trừ tồn kho nguyên tử trực tiếp trong SQL bằng điều kiện kiểm tra: UPDATE inventory SET stock = stock - $qty WHERE product_id = $id AND stock >= $qty RETURNING stock (hoặc dùng SELECT ... FOR UPDATE trong một transaction nếu cần nhiều kiểm tra phức tạp trước khi cập nhật, hoặc dùng optimistic locking với cột version). Kiểm tra số dòng cập nhật bằng 0 để báo hết hàng."
+        knowledge: "Mẫu đọc-sửa-ghi (read-modify-write) ở ứng dụng không có khóa hàng hay kiểm tra phiên bản sẽ mắc lỗi Lost Update trong mức cô lập READ COMMITTED: hai request cùng đọc tồn kho bằng 1 và cùng ghi lại bằng 0 mà không biết người kia vừa trừ. Cập nhật tương đối kèm điều kiện WHERE stock >= $qty hoặc khóa FOR UPDATE loại bỏ hoàn toàn tình trạng mất cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một báo cáo chạy hai câu truy vấn liên tiếp trong giao dịch READ COMMITTED; tổng số đơn ở câu đầu khác tổng của các chi tiết ở câu sau khi worker nhập thêm đơn giữa hai lần đọc."
+        resolve: "Chạy toàn bộ các truy vấn cấu thành báo cáo bên trong một transaction với mức cô lập REPEATABLE READ (BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY), hoặc gộp cả phần tổng và phần chi tiết vào trong cùng một câu lệnh SQL duy nhất (dùng CTE/Window Function) để đọc trên cùng một snapshot."
+        knowledge: "Ở mức cô lập READ COMMITTED, PostgreSQL cấp một snapshot mới cho từng câu lệnh SQL riêng lẻ bên trong transaction, nên dữ liệu do giao dịch khác commit giữa câu SELECT thứ nhất và thứ hai sẽ lộ ra ở câu sau (non-repeatable / phantom read). Mức REPEATABLE READ giữ cố định một snapshot duy nhất cho toàn bộ transaction từ câu lệnh đầu tiên cho tới khi kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tác vụ cập nhật dữ liệu trong giao dịch REPEATABLE READ chạy lâu và gặp lỗi đồng thời khi một giao dịch khác đã thay đổi bản ghi mà nó định cập nhật."
+        resolve: "Bắt mã lỗi PostgreSQL 40001 (could not serialize access due to concurrent update) ở tầng ứng dụng và triển khai cơ chế retry toàn bộ transaction với backoff ngắn, đồng thời rút ngắn thời gian giữ transaction REPEATABLE READ hoặc cân nhắc chuyển sang READ COMMITTED kèm khóa SELECT ... FOR UPDATE nếu nghiệp vụ cho phép đọc dữ liệu mới nhất trước khi cập nhật."
+        knowledge: "PostgreSQL thực thi mức REPEATABLE READ bằng Snapshot Isolation với quy tắc First-Committer-Wins: một transaction đang chạy trên snapshot cũ không được phép UPDATE/DELETE dòng đã bị transaction khác sửa và commit sau thời điểm snapshot đó được tạo. Khi phát hiện xung đột ghi như vậy, PostgreSQL ném lỗi serialization failure (40001) buộc ứng dụng phải rollback và chạy lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng đặt vé chuyển sang mức cô lập SERIALIZABLE để bảo vệ điều kiện không vượt số ghế; khi mở bán, một phần giao dịch bị PostgreSQL từ chối do xung đột đồng thời và khách hàng nhận lỗi 500."
+        resolve: "Cài đặt vòng lặp retry tự động ở tầng ứng dụng (với số lần thử lại giới hạn và jittered exponential backoff) khi gặp SQLSTATE 40001 (serialization_failure) thay vì trả thẳng lỗi 500 cho người dùng. Để giảm tỷ lệ xung đột phải retry lúc cao điểm, có thể khóa bi quan trực tiếp trên hàng ghế cụ thể bằng SELECT ... FOR UPDATE hoặc khóa ở cấp bản ghi ghế thay vì quét cả tập vé trong SERIALIZABLE."
+        knowledge: "Mức SERIALIZABLE trong PostgreSQL dùng cơ chế Serializable Snapshot Isolation (SSI) để theo dõi xung đột đọc-ghi (rw-antidependency) và hủy bỏ một trong các giao dịch nếu phát hiện cấu trúc chu trình có thể phá vỡ tính tuần tự hóa (như write skew). Xung đột 40001 là hành vi bình thường theo thiết kế của SERIALIZABLE nên tầng ứng dụng bắt buộc phải có cơ chế retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "MVCC, phiên giao dịch dài và xung đột khóa (Locking)"
+    cases:
+      - index: 0
+        situation: "Một API mở transaction rồi chờ phản hồi HTTP của đối tác trước khi kết thúc; pg_stat_activity liên tục hiển thị nhiều phiên idle in transaction dù lượng SQL thực thi mỗi request không lớn."
+        resolve: "Tái cấu trúc mã nguồn ứng dụng để gọi HTTP đối tác bên ngoài phạm vi transaction database, chỉ mở transaction trong đoạn ngắn thực thi câu lệnh SQL lưu kết quả. Đồng thời đặt chốt chặn phòng vệ idle_in_transaction_session_timeout ở PostgreSQL để tự động ngắt các phiên quên đóng hoặc treo lâu bất thường."
+        knowledge: "Một phiên ở trạng thái idle in transaction vẫn giữ nguyên các khóa hàng/bảng đã lấy và giữ mốc snapshot/transaction ID mở trên máy chủ dù không gửi thêm câu SQL nào. Trạng thái này không chỉ làm cạn pool kết nối mà còn gây nghẽn khóa và cản trở VACUUM dọn dẹp dead tuples."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Job xuất báo cáo giữ một snapshot MVCC trong nhiều giờ; số lần cập nhật dữ liệu vẫn bình thường nhưng dead tuples và kích thước các bảng tăng vì VACUUM không thu hồi được nhiều phiên bản cũ."
+        resolve: "Tối ưu câu truy vấn xuất báo cáo để hoàn thành nhanh hơn, tách nhỏ thành nhiều batch phân trang ngắn theo khóa (keyset pagination) hoặc đẩy các truy vấn phân tích chạy nhiều giờ sang một streaming replica riêng (với hot_standby_feedback tắt hoặc kiểm soát được). Trên primary, cân nhắc đặt statement_timeout hợp lý để ngăn báo cáo giữ snapshot quá lâu."
+        knowledge: "Theo cơ chế MVCC của PostgreSQL, VACUUM chỉ có thể thu hồi các dead tuples có transaction ID cũ hơn mọi snapshot đang mở trên hệ thống (mốc xmin horizon). Một job báo cáo chạy nhiều giờ neo giữ xmin horizon tại thời điểm nó bắt đầu, khiến toàn bộ phiên bản dòng bị sửa/xóa sau thời điểm đó không thể được VACUUM dọn dẹp và gây phình bảng (table bloat)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai nghiệp vụ cập nhật tài khoản và đơn hàng theo thứ tự khóa ngược nhau; trong giờ cao điểm, PostgreSQL phát hiện deadlock và hủy một số transaction vốn chạy ổn khi đứng riêng."
+        resolve: "Chuẩn hóa thứ tự lấy khóa thống nhất trên tất cả các nghiệp vụ trong hệ thống (ví dụ luôn khóa bảng accounts theo id tăng dần trước rồi mới khóa bảng orders theo id tăng dần), đồng thời giữ transaction thật ngắn và bổ sung cơ chế retry khi bắt gặp lỗi deadlock_detected (40P01). Kiểm tra log deadlock của PostgreSQL để xác định chính xác hai câu lệnh đang chéo khóa nhau."
+        knowledge: "Deadlock xảy ra khi giao dịch T1 giữ khóa A chờ khóa B trong lúc giao dịch T2 giữ khóa B chờ khóa A, tạo thành vòng chờ không thể tự thoát. Bộ phát hiện deadlock của PostgreSQL (chạy sau mỗi deadlock_timeout, mặc định 1 giây) sẽ hủy một giao dịch nạn nhân để giải thoát cho giao dịch còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hàng chục worker cùng tìm tác vụ chưa xử lý để nhận việc; khi xử lý đồng thời, cùng một job đôi lúc bị thực thi hai lần dù mỗi worker chỉ định nhận một bản ghi."
+        resolve: "Thay thế thao tác SELECT rồi UPDATE rời rạc bằng câu truy vấn nhận việc nguyên tử sử dụng SELECT ... FROM jobs WHERE status = 'PENDING' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED rồi cập nhật trạng thái sang PROCESSING trong cùng transaction (hoặc bọc trong một CTE UPDATE ... WHERE id = (SELECT id ... FOR UPDATE SKIP LOCKED) RETURNING *)."
+        knowledge: "Khi không khóa hàng lúc chọn việc, nhiều worker cùng đọc thấy một bản ghi ở trạng thái PENDING và cùng nhận việc đó; ngay cả khi dùng FOR UPDATE thông thường không có SKIP LOCKED, worker sau có thể đợi xong rồi vẫn cập nhật lại dòng vừa đổi trạng thái nếu thiếu kiểm tra lại. Từ khóa SKIP LOCKED bỏ qua ngay các dòng đang bị worker khác khóa để mỗi worker nhận một job hoàn toàn tách biệt mà không phải chờ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm vận hành tạo chỉ mục B-tree thông thường trên bảng đơn hàng lớn ngay giữa giờ giao dịch; các request ghi bắt đầu chờ và hàng đợi tích lũy trong suốt thời gian dựng chỉ mục."
+        resolve: "Hủy lệnh tạo index đang chặn (nếu cần giải tỏa gấp) và luôn sử dụng CREATE INDEX CONCURRENTLY khi tạo chỉ mục trên bảng lớn ở môi trường production đang có lưu lượng ghi, kết hợp đặt statement_timeout = 0 riêng cho phiên chạy migration này nếu hệ thống có timeout ngắn. Lưu ý kiểm tra xem việc tạo index có thành công hoàn toàn không (không bị trạng thái INVALID) trước khi đưa vào sử dụng."
+        knowledge: "Lệnh CREATE INDEX thông thường đặt khóa ShareLock lên toàn bộ bảng trong suốt quá trình quét và sắp xếp dữ liệu, cho phép SELECT nhưng chặn hoàn toàn mọi INSERT, UPDATE và DELETE. CREATE INDEX CONCURRENTLY chỉ dùng ShareUpdateExclusiveLock qua nhiều pha quét, cho phép đọc ghi bình thường diễn ra song song với quá trình dựng chỉ mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đợt xóa hàng triệu khách hàng không còn hoạt động dẫn đến nhiều thao tác trên bảng con có foreign key; các transaction liên quan bị chậm và xuất hiện hàng chờ khóa khó giải thích."
+        resolve: "Tạo chỉ mục B-tree (bằng CONCURRENTLY) trên tất cả các cột khóa ngoại ở những bảng con tham chiếu về bảng customers trước khi chạy xóa, đồng thời chia đợt xóa hàng triệu dòng thành các lô nhỏ (ví dụ vài nghìn bản ghi mỗi transaction kèm khoảng nghỉ ngắn) thay vì chạy một lệnh DELETE khổng lồ. Kiểm tra cả bảng con có ON DELETE CASCADE để nắm rõ lượng dữ liệu phải quét xóa theo."
+        knowledge: "PostgreSQL tự động tạo index trên khóa chính/khóa duy nhất của bảng cha nhưng không tự động tạo index trên cột khóa ngoại của bảng con. Khi xóa hoặc sửa khóa chính ở bảng cha, PostgreSQL phải kiểm tra sự tồn tại ở bảng con (và lấy khóa hàng nếu có CASCADE/SET NULL); thiếu index trên cột khóa ngoại buộc DB phải quét tuần tự toàn bộ bảng con cho từng thao tác, làm chậm cực độ và giữ khóa rất lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thiết kế và sử dụng chỉ mục (B-tree, Partial, GIN, Index-Only Scan)"
+    cases:
+      - index: 0
+        situation: "API tìm giao dịch thường lọc theo tenant, trạng thái và khoảng ngày; PostgreSQL có các chỉ mục đơn cột nhưng truy vấn vẫn đọc rất nhiều dòng rồi sort trước khi trả trang đầu."
+        resolve: "Tạo một composite B-tree index đặt các cột lọc bằng trước và cột khoảng/sắp xếp sau theo đúng mẫu truy vấn: (tenant_id, status, created_at DESC) (kèm id nếu phân trang). Kiểm tra bằng EXPLAIN ANALYZE xem truy vấn đã dùng Index Scan trả thẳng theo thứ tự và bỏ bước Sort lớn hay chưa."
+        knowledge: "Các chỉ mục đơn cột riêng lẻ chỉ hiệu quả khi một cột đơn đủ chọn lọc hoặc phải kết hợp tốn kém qua BitmapAnd với chi phí đọc heap và Sort lại toàn bộ tập kết quả cho LIMIT. Một chỉ mục B-tree phức hợp tuân theo quy tắc equality-first, range/sort-last cho phép tìm thẳng tập lọc và đọc theo đúng thứ tự sắp xếp để dừng ngay khi đủ LIMIT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tính năng tìm sản phẩm theo chuỗi xuất hiện ở bất kỳ vị trí nào trong tên chạy nhanh trên vài nghìn dòng thử nghiệm, nhưng trên hàng chục triệu dòng PostgreSQL quét gần như toàn bộ bảng."
+        resolve: "Kích hoạt extension pg_trgm và tạo GIN index sử dụng toán tử trigram: CREATE INDEX CONCURRENTLY idx_products_name_trgm ON products USING GIN (name gin_trgm_ops) để tăng tốc các phép lọc LIKE '%keyword%' và ILIKE '%keyword%'. Nếu nhu cầu là tìm kiếm theo từ khóa ngôn ngữ tự nhiên, cân nhắc dùng Full-Text Search với tsvector và GIN index."
+        knowledge: "Chỉ mục B-tree chuẩn chỉ hỗ trợ so khớp tiền tố (LIKE 'abc%') và không thể nhảy trực tiếp theo chuỗi con nằm ở giữa hoặc cuối văn bản (LIKE '%abc%'), khiến planner buộc phải thực hiện Seq Scan toàn bảng. Chỉ mục GIN kết hợp pg_trgm tách chuỗi thành các bộ 3 ký tự (trigram), cho phép lập chỉ mục tìm kiếm chuỗi con ở mọi vị trí trên bảng hàng chục triệu dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Màn hình duyệt đơn đã có partial index dành cho đơn đang chờ; một thay đổi nhỏ trong điều kiện truy vấn khiến planner không chọn chỉ mục này như nhóm phát triển kỳ vọng."
+        resolve: "So sánh chính xác vị ngữ WHERE trong câu lệnh CREATE INDEX với điều kiện WHERE trong truy vấn mới để đảm bảo điều kiện truy vấn suy luận logic được rằng nó là tập con của điều kiện partial index (chẳng hạn nếu index định nghĩa WHERE status = 'PENDING' thì truy vấn cũng phải chứa điều kiện status = 'PENDING', tránh thay bằng status IN ('PENDING', 'REVIEW') hoặc dùng tham số biến bind khác giá trị hằng). Nếu cần phục vụ nhiều giá trị trạng thái khác nhau, cập nhật định nghĩa partial index hoặc tạo index mới phù hợp."
+        knowledge: "PostgreSQL chỉ sử dụng partial index khi bộ lập kế hoạch chứng minh được một cách tĩnh tại thời điểm lập kế hoạch rằng mọi dòng thỏa mãn WHERE của truy vấn đều chắc chắn nằm trong vị ngữ của partial index. Nếu thay đổi điều kiện lọc làm không gian kết quả vượt ra ngoài hoặc dùng tham số biến làm planner không chứng minh được điều kiện bao hàm, partial index sẽ bị bỏ qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Truy vấn tra cứu từ bảng JSONB dùng cấu trúc điều kiện khác với truy vấn từng được benchmark; chỉ mục GIN hiện có không được sử dụng và lượng dữ liệu đọc tăng đột biến."
+        resolve: "Đối chiếu loại operator class của chỉ mục GIN (jsonb_ops mặc định hay jsonb_path_ops) với toán tử JSONB trong truy vấn mới: nếu chỉ mục dùng jsonb_path_ops thì chỉ hỗ trợ toán tử chứa @> (và toán tử JSONPath @@ / @?), không hỗ trợ các toán tử kiểm tra khóa ?, ?|, ?& hay trích xuất ->> = '...'. Điều chỉnh câu truy vấn sang dùng toán tử @> (ví dụ payload @> '{\"status\":\"DONE\"}') hoặc đổi/bổ sung index đúng kiểu (GIN jsonb_ops hoặc expression B-tree index cho đường dẫn cụ thể)."
+        knowledge: "Chỉ mục GIN trên JSONB chỉ kích hoạt với các toán tử chuyên biệt được operator class hỗ trợ (@>, ?, ?|, ?&, @?, @@), hoàn toàn không dùng cho phép trích xuất chuỗi payload->>'key' = 'val'. Ngoài ra, jsonb_path_ops gọn và nhanh hơn nhưng chỉ lập chỉ mục cho đường dẫn-giá trị phục vụ toán tử @>, nên không đáp ứng các toán tử kiểm tra sự tồn tại khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Báo cáo lấy vài cột đã nằm trong index nhưng EXPLAIN ANALYZE vẫn cho thấy nhiều heap fetch; bảng nhận cập nhật liên tục và việc đọc dữ liệu không đạt tốc độ dự kiến."
+        resolve: "Kiểm tra lại xem các cột cần trả về đã được đưa vào index (dùng cột khóa hoặc mệnh đề INCLUDE (col1, col2)) hay chưa, sau đó kiểm tra trạng thái visibility map của bảng và điều chỉnh autovacuum chạy thường xuyên hơn trên bảng có tần suất cập nhật cao (giảm autovacuum_vacuum_scale_factor cho bảng đó) để các trang dữ liệu sớm được đánh dấu all-visible. Đọc lại số Heap Fetches trong EXPLAIN ANALYZE sau khi VACUUM chạy xong."
+        knowledge: "Index-Only Scan trong PostgreSQL vẫn phải truy cập bảng gốc (Heap Fetch) nếu trang dữ liệu tương ứng chưa được đánh dấu là all-visible trong Visibility Map (nhằm xác minh khả năng hiển thị MVCC của tuple). Khi bảng bị UPDATE/INSERT liên tục mà VACUUM chưa kịp cập nhật Visibility Map, số Heap Fetches tăng cao và làm mất ưu thế tốc độ của Index-Only Scan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phân tích kế hoạch thực thi (EXPLAIN ANALYZE), thống kê và chi phí chỉ mục"
+    cases:
+      - index: 0
+        situation: "Cửa hàng có hầu hết đơn hàng ở trạng thái hoàn tất, chỉ một tỷ lệ rất nhỏ đang xử lý; sau thay đổi lớn về phân bố dữ liệu, planner chọn kế hoạch kém hiệu quả cho truy vấn theo trạng thái hiếm."
+        resolve: "Chạy ANALYZE trên bảng đơn hàng ngay sau đợt biến động dữ liệu lớn (và cân nhắc tăng default_statistics_target hoặc ALTER TABLE ... ALTER COLUMN status SET STATISTICS cao hơn nếu cột có nhiều giá trị phân bố lệch), đồng thời giảm autovacuum_analyze_scale_factor riêng cho bảng lớn để thống kê cập nhật kịp thời hơn. Với trạng thái hiếm có độ chọn lọc cực cao, kết hợp thêm partial index cho riêng giá trị đó."
+        knowledge: "Planner dựa vào biểu đồ thống kê (Most Common Values - MCV và histogram) trong pg_statistic để ước lượng số dòng khớp cho từng trạng thái; nếu thống kê bị cũ sau đợt biến động phân bố dữ liệu, hệ thống sẽ ước lượng sai độ chọn lọc của trạng thái hiếm. Khi ước lượng số dòng sai lệch lớn, planner có thể chọn Seq Scan hoặc sai thứ tự JOIN gây chậm truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Truy vấn sắp xếp doanh số của nhiều triệu khách hàng chạy nhanh ở môi trường nhỏ; trên production, EXPLAIN ANALYZE cho thấy thao tác sort ghi tệp tạm xuống đĩa và độ trễ tăng mạnh."
+        resolve: "Tối ưu câu lệnh bằng cách chỉ SELECT các cột thực sự cần thiết trước khi sắp xếp (hoặc giới hạn dữ liệu qua WHERE/LIMIT), hoặc tạo chỉ mục B-tree hỗ trợ sẵn thứ tự sắp xếp nếu mẫu truy vấn cố định. Nếu việc sắp xếp tập lớn là bắt buộc (như batch báo cáo), tăng work_mem hợp lý ở mức phiên làm việc (SET LOCAL work_mem = '128MB') thay vì tăng quá cao toàn cục để tránh tràn RAM khi nhiều kết nối đồng thời."
+        knowledge: "Mỗi toán tử Sort hoặc Hash trong PostgreSQL chỉ được dùng tối đa lượng RAM bằng tham số work_mem (mặc định thường 4MB). Khi dữ liệu cần sắp xếp vượt ngưỡng work_mem, PostgreSQL chuyển từ quicksort trong RAM sang external merge sort ghi tệp tạm xuống đĩa (Sort Method: external merge Disk), làm độ trễ tăng vọt do I/O đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một truy vấn nối bảng sản phẩm, đơn hàng và dòng hàng có số hàng thực tế cao gấp nhiều lần ước lượng trong EXPLAIN ANALYZE; kế hoạch lặp truy cập index trở nên tốn kém khi dữ liệu tăng."
+        resolve: "Kiểm tra nơi ước lượng (rows) bắt đầu sai lệch lớn so với thực tế (actual rows) trong EXPLAIN ANALYZE: chạy ANALYZE cập nhật thống kê, tạo extended statistics (CREATE STATISTICS ... (dependencies, ndistinct, mcv) ON col1, col2 FROM table) nếu hai cột lọc trong WHERE có tương quan phụ thuộc nhau, và viết lại các điều kiện làm mù planner (như hàm phức tạp hoặc điều kiện xuyên CTE không tối ưu) để planner chuyển từ Nested Loop sang Hash Join hoặc Merge Join cho tập lớn."
+        knowledge: "Planner mặc định giả định các cột trong cùng bảng độc lập về mặt thống kê, nên khi lọc nhiều cột có tương quan, ước lượng số dòng kết hợp bị thấp hơn thực tế rất nhiều. Ước lượng quá thấp khiến planner ưu tiên chọn Nested Loop lặp tra cứu index từng dòng vốn chỉ nhanh cho tập nhỏ nhưng rất chậm khi số dòng thực tế lên tới hàng trăm nghìn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng sử dụng prepared statement cho truy vấn có tham số tenant; tenant lớn chậm hơn đáng kể so với tenant nhỏ dù dùng cùng câu SQL và cùng tập chỉ mục."
+        resolve: "Kiểm tra kế hoạch thực thi của prepared statement xem từ lần gọi thứ 6 trở đi PostgreSQL có chuyển sang generic plan không tối ưu cho tenant lớn bị lệch phân bố dữ liệu (data skew) hay không. Giải pháp là đặt plan_cache_mode = force_custom_plan cho truy vấn nhạy cảm độ lệch dữ liệu (hoặc tách truy vấn/không dùng chung một prepared plan cho hai thái cực kích thước tenant) để planner sinh kế hoạch riêng phù hợp với tham số từng tenant."
+        knowledge: "Với prepared statement, trong 5 lần thực thi đầu PostgreSQL tạo custom plan dựa trên giá trị tham số cụ thể, sau đó so sánh chi phí trung bình với một generic plan dùng chung cho mọi tham số. Khi dữ liệu lệch mạnh giữa tenant lớn (hàng triệu dòng cần Hash Join/Seq Scan) và tenant nhỏ (vài dòng cần Nested Loop/Index Scan), một generic plan cố định sẽ hoạt động tệ cho ít nhất một phía."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Bảng giao dịch có hàng chục index bổ sung dần qua nhiều phiên bản; truy vấn đọc vẫn đạt SLA nhưng tốc độ INSERT giảm và lượng WAL phát sinh tăng rõ rệt trong đợt nhập dữ liệu."
+        resolve: "Kiểm tra thống kê sử dụng chỉ mục trong pg_stat_user_indexes (tìm các index có idx_scan = 0 hoặc chỉ mục dư thừa bị bao phủ bởi một composite index khác có cùng tập cột dẫn đầu) để loại bỏ (DROP INDEX CONCURRENTLY) các index không còn dùng hoặc trùng lặp. Với đợt nạp dữ liệu lớn một lần trên bảng staging, cân nhắc nạp xong rồi mới dựng lại các index phụ."
+        knowledge: "Mỗi thao tác INSERT (và UPDATE không phải HOT) phải cập nhật đồng bộ toàn bộ cây B-tree/GIN của mọi index gắn trên bảng và ghi các bản ghi thay đổi tương ứng vào WAL (cộng thêm full-page writes sau checkpoint). Duy trì hàng chục index thừa thãi làm khuếch đại chi phí ghi (write amplification), tăng I/O WAL và giảm thông lượng chèn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "VACUUM, WAL, Checkpoint, Sao lưu và Khôi phục"
+    cases:
+      - index: 0
+        situation: "Một bảng nhật ký bị UPDATE và DELETE nhiều hơn dự kiến; dung lượng trên đĩa tăng liên tục, autovacuum thường hoạt động nhưng truy vấn vẫn phải đọc nhiều trang chứa phiên bản cũ."
+        resolve: "Tinh chỉnh cấu hình autovacuum riêng cho bảng có tần suất biến động cao bằng cách giảm autovacuum_vacuum_scale_factor (ví dụ 0.01–0.05 thay vì 0.2 mặc định) và tăng autovacuum_vacuum_cost_limit để dọn dead tuples kịp nhịp ghi. Nếu bảng đã bị phình nặng (table/index bloat) với nhiều trang rỗng không trả về OS, sử dụng công cụ pg_repack trực tuyến (hoặc VACUUM FULL trong cửa sổ bảo trì vì nó khóa bảng hoàn toàn) để nén lại tệp lưu trữ."
+        knowledge: "VACUUM thông thường đánh dấu không gian dead tuples trong trang là có thể tái sử dụng cho lượt ghi sau chứ hiếm khi thu nhỏ kích thước tệp vật lý trả lại cho hệ điều hành, và ngưỡng kích hoạt mặc định 20% số dòng trên bảng lớn là quá chậm. Khi tốc độ UPDATE/DELETE vượt nhịp dọn dẹp hoặc xảy ra phình bảng nặng, các truy vấn quét phải đọc qua nhiều trang thưa thớt chứa phiên bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "PostgreSQL cảnh báo tuổi transaction ID tăng cao trên một cơ sở dữ liệu ít được bảo trì; đội trực ca phát hiện một số bảng lớn lâu ngày chưa VACUUM phù hợp."
+        resolve: "Kiểm tra ngay giá trị age(relfrozenxid) trong pg_class cho từng bảng và age(datfrozenxid) trong pg_database để xác định bảng đang tiệm cận ngưỡng autovacuum_freeze_max_age, đồng thời rà xem có phiên idle in transaction lâu ngày, replication slot chết hay prepared transaction bị bỏ quên đang chặn tiến trình đóng băng không. Sau khi gỡ tác nhân chặn, chạy VACUUM FREEZE thủ công cho các bảng có tuổi XID cao nhất (có thể tăng tạm maintenance_work_mem và vacuum_cost_limit để tăng tốc)."
+        knowledge: "Transaction ID (XID) trong PostgreSQL là số nguyên 32-bit tuần hoàn (~4 tỷ giao dịch); nếu không được VACUUM thực hiện đóng băng (freeze) các tuple cũ trước ngưỡng giới hạn (~2 tỷ giao dịch), cơ sở dữ liệu sẽ rơi vào nguy cơ XID wraparound làm mất khả năng phân biệt quá khứ-tương lai của MVCC và tự động dừng nhận ghi để bảo toàn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ổ đĩa lưu WAL gần đầy sau khi một subscriber ngừng hoạt động; primary vẫn nhận giao dịch mới nhưng các tệp WAL cũ tiếp tục được giữ lại bởi replication slot."
+        resolve: "Kiểm tra trạng thái các slot trong pg_replication_slots (xem active = false và khoảng chênh lệch LSN từ restart_lsn). Nếu subscriber tạm dừng và có thể khôi phục sớm, khắc phục subscriber để kết nối lại tiêu thụ WAL; nếu subscriber đã ngừng vĩnh viễn hoặc ổ đĩa sắp chạm ngưỡng sập, thực hiện pg_drop_replication_slot(...) để giải phóng WAL tồn đọng (sau đó cần re-sync subscriber nếu phục hồi lại). Về lâu dài, cấu hình max_slot_wal_keep_size để giới hạn dung lượng WAL tối đa một slot được giữ."
+        knowledge: "Replication slot đảm bảo primary không xóa các đoạn WAL mà replica hoặc subscriber logical replication chưa xác nhận nhận được, tránh làm đứt chuỗi sao chép. Tuy nhiên nếu consumer mất kết nối dài hạn mà không có ngưỡng max_slot_wal_keep_size, WAL tích tụ vô hạn sẽ làm đầy hoàn toàn phân vùng đĩa và làm sập máy chủ primary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng nạp hàng trăm triệu sự kiện bằng các lô lớn; lưu lượng WAL và I/O tăng mạnh, replica chậm theo kịp và độ trễ của các giao dịch nhỏ cũng tăng."
+        resolve: "Chia nhỏ kích thước mỗi đợt ghi (ví dụ 1.000–5.000 dòng mỗi lô) kèm khoảng nghỉ ngắn (throttling) giữa các lô để không bão hòa băng thông đĩa và kênh truyền replication của hệ thống OLTP, hoặc dùng COPY thay cho từng lệnh INSERT rời rạc để giảm overhead ghi WAL. Nếu dữ liệu sự kiện chỉ là bảng tạm trung gian không cần bền vững qua crash, cân nhắc bảng UNLOGGED cho bước đệm trước khi tổng hợp."
+        knowledge: "Mọi thay đổi dữ liệu trên bảng thông thường đều phải ghi tuần tự vào WAL trước khi commit và truyền sang replica để áp dụng lại; một batch ghi khổng lồ tạo ra đột biến lưu lượng WAL làm bão hòa disk I/O (cạnh tranh trực tiếp với giao dịch OLTP nhỏ) và đẩy replication lag trên standby tăng cao khi không kịp replay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong khoảng cao điểm, hệ thống có các đợt tăng độ trễ ghi ngắn và đều đặn, trùng với thời điểm checkpoint ghi nhiều dirty page xuống đĩa."
+        resolve: "Giãn tần suất và làm mượt quá trình ghi checkpoint bằng cách tăng max_wal_size đủ lớn để không kích hoạt checkpoint quá dày theo dung lượng WAL, đặt checkpoint_timeout hợp lý (ví dụ 15–30 phút) và giữ checkpoint_completion_target ở mức 0.9 để trải đều lượt ghi dirty page ra gần hết chu kỳ thay vì dồn cục vào cuối chu kỳ. Kiểm tra thêm bgwriter và tốc độ IOPS của đĩa WAL/data."
+        knowledge: "Khi checkpoint xảy ra quá thường xuyên (do max_wal_size nhỏ hoặc checkpoint_completion_target thấp), PostgreSQL phải đồng bộ hàng loạt dirty buffer từ shared_buffers xuống đĩa cùng lúc và phát sinh nhiều full-page writes ngay sau mỗi checkpoint. Điều này tạo thành các đợt nghẽn I/O chu kỳ làm tăng đột ngột độ trễ ghi và commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Job sao lưu PITR báo thành công đối với base backup, nhưng thao tác khôi phục đến một thời điểm cụ thể thất bại do thiếu một đoạn WAL archive trong khoảng cần khôi phục."
+        resolve: "Kiểm tra lại kịch bản archive_command (đảm bảo trả về mã thoát khác 0 nếu ghi sang kho lưu trữ đích thất bại hoặc chưa fsync xong để PostgreSQL giữ lại và thử gửi lại tệp WAL đó) và thiết lập giám sát cảnh báo liên tục trên pg_stat_archiver (failed_count, last_archived_time). Thực hiện diễn tập khôi phục PITR định kỳ tự động để xác nhận chuỗi WAL liên tục từ base backup tới điểm mục tiêu không bị đứt đoạn, và chụp ngay một base backup mới nếu phát hiện chuỗi WAL hiện tại bị khuyết."
+        knowledge: "Khôi phục theo điểm thời gian (Point-In-Time Recovery - PITR) đòi hỏi một bản base backup vật lý kết hợp với chuỗi tệp WAL archive liên tục không đứt quãng từ lúc bắt đầu base backup đến mốc thời gian đích. Nếu mất dù chỉ một segment WAL ở giữa (ví dụ do archive_command trả về 0 khi mạng lỗi hoặc lưu trữ ngoài xóa nhầm quá sớm), quá trình replay WAL sẽ dừng lại và không thể khôi phục qua mốc đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống dữ liệu vài terabyte chỉ dùng pg_dump mỗi đêm; kiểm thử khôi phục cho thấy thời gian nạp lại dài hơn nhiều so với mục tiêu phục hồi sau sự cố của doanh nghiệp."
+        resolve: "Chuyển từ sao lưu logic (pg_dump) sang sao lưu vật lý kết hợp WAL archiving / Point-In-Time Recovery bằng các công cụ như pgBackRest hoặc Barman (hỗ trợ sao lưu gia tăng incremental/differential, nén song song và khôi phục trực tiếp các tệp dữ liệu). Duy trì pg_dump chỉ cho nhu cầu trích xuất logic từng bảng/schema nhỏ chứ không làm phương án DR chính cho cơ sở dữ liệu nhiều terabyte."
+        knowledge: "pg_dump thực hiện sao lưu logic bằng cách xuất ra các lệnh SQL tái tạo cấu trúc, dữ liệu và dựng lại toàn bộ index từ đầu khi chạy pg_restore, nên thời gian khôi phục (RTO) tăng rất mạnh với cơ sở dữ liệu vài terabyte. Sao lưu vật lý copy trực tiếp các tệp trang dữ liệu và chỉ mục đã dựng sẵn (kết hợp replay WAL), giúp rút ngắn vượt bậc thời gian phục hồi và đạt được RPO gần bằng 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Bản sao lưu khôi phục vào staging có số bảng và dòng dữ liệu hợp lý, nhưng ứng dụng không khởi động đầy đủ vì thiếu extension, role hoặc quyền truy cập từng tồn tại ở production."
+        resolve: "Nếu dùng sao lưu logic trên một database (pg_dump), phải sao lưu kèm các đối tượng toàn cụm (global objects như role, tablespace) bằng pg_dumpall --globals-only và chạy khôi phục globals trước khi khôi phục dữ liệu database, đồng thời kiểm tra các extension đã được cài sẵn ở mức OS/package trên máy chủ staging trước khi restore. Nếu dùng sao lưu vật lý (như pgBackRest/pg_basebackup), toàn bộ cluster kể cả role và định nghĩa extension trong DB được sao chép đồng bộ nhưng vẫn phải đảm bảo phiên bản thư viện extension cài ở hệ điều hành trên staging khớp với production."
+        knowledge: "Trong PostgreSQL, role người dùng và tablespace là các đối tượng cấp toàn cụm (cluster-wide) nằm ngoài phạm vi của một database riêng lẻ nên pg_dump đơn lẻ không bao gồm chúng; còn extension lại phụ thuộc cả phần đăng ký trong catalog lẫn các tệp thư viện nhị phân cài đặt trên hệ điều hành. Thiếu một trong hai thành phần này sẽ khiến tập lệnh phân quyền lỗi hoặc ứng dụng không khởi động được sau khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Replication, Failover và High Availability"
+    cases:
+      - index: 0
+        situation: "API đọc từ standby ngay sau khi ghi thành công vào primary; một số người dùng không thấy bản ghi vừa tạo vì replica đang trễ vài giây trong giờ cao điểm."
+        resolve: "Định tuyến các truy vấn đọc ngay sau khi ghi (read-your-own-writes) về trực tiếp primary (ví dụ giữ cờ thời gian vừa ghi trên session người dùng trong vài giây để đọc từ primary, hoặc chuyển các luồng nghiệp vụ đòi hỏi nhất quán tức thì sang primary), chỉ đẩy các truy vấn báo cáo/đọc chấp nhận độ trễ sang standby. Đồng thời theo dõi replay lag và tối ưu băng thông/tài nguyên I/O của replica để giảm độ trễ sao chép."
+        knowledge: "Streaming replication mặc định chạy theo chế độ bất đồng bộ (asynchronous): primary xác nhận COMMIT cho client ngay khi WAL ghi xong cục bộ mà chưa chờ standby nhận và áp dụng (replay) xong. Do đó tồn tại một khoảng trễ nhân quả (replication lag) khiến các truy vấn đọc gửi sang standby ngay lập tức có thể chưa nhìn thấy giao dịch vừa commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một truy vấn phân tích chạy lâu trên hot standby thỉnh thoảng bị hủy đúng lúc primary có nhiều UPDATE và VACUUM; dashboard báo lỗi truy vấn dù replica vẫn kết nối được."
+        resolve: "Cân chỉnh các tham số chống xung đột trên standby theo nhu cầu: bật hot_standby_feedback = on (nếu chấp nhận để primary giữ lại dead tuples phục vụ truy vấn đang chạy trên standby, nhưng cần cảnh giác nguy cơ phình bảng trên primary nếu có truy vấn chạy quá nhiều giờ) và/hoặc tăng max_standby_streaming_delay (tạo độ trễ tạm thời cho việc áp dụng WAL trên standby để truy vấn có thêm thời gian hoàn tất). Ngoài ra tối ưu truy vấn phân tích hoặc tách riêng một replica chuyên cho phân tích dài."
+        knowledge: "Khi primary chạy VACUUM dọn các tuple cũ rồi phát bản ghi WAL dọn dẹp sang standby, nếu trên standby vẫn còn một truy vấn phân tích đang cần đọc phiên bản dữ liệu đó, xung đột sao chép (replication conflict) sẽ xảy ra. Khi vượt ngưỡng max_standby_streaming_delay, PostgreSQL ưu tiên áp dụng WAL giữ đồng bộ replica và chủ động hủy truy vấn đang chạy trên standby với lỗi canceling statement due to conflict with recovery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau failover, một node standby được promote nhưng ứng dụng vẫn gửi một phần thao tác ghi đến endpoint đang ở chế độ chỉ đọc; số request lỗi tăng dù cụm đã có primary mới."
+        resolve: "Sử dụng cơ chế quản lý cụm HA có địa chỉ kết nối thông minh (như Patroni kết hợp HAProxy kiểm tra health-check vai trò primary/replica, hoặc DNS TTL thật ngắn kết hợp rút kết nối cũ), và cấu hình JDBC/driver phía ứng dụng với tham số targetServerType=primary (và danh sách host cụm) để driver tự nhận diện và chỉ mở kết nối ghi vào node có quyền read-write. Đồng thời kích hoạt evict các kết nối cũ trong connection pool khi gặp lỗi cannot execute ... in a read-only transaction."
+        knowledge: "Khi quá trình failover kết thúc, các kết nối TCP cũ trong pool ứng dụng vẫn có thể bám vào node primary cũ (đã xuống cấp thành read-only hoặc bị cô lập) hoặc DNS cache ở JVM/OS chưa kịp làm mới IP của primary mới. Nếu không có lớp proxy nhận biết vai trò hay kiểm tra targetServerType=primary ở driver, ứng dụng tiếp tục gửi lệnh ghi vào node read-only và gặp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống bật synchronous replication qua hai vùng mạng; mỗi lần đường truyền giữa các vùng tăng độ trễ, thời gian COMMIT của giao dịch tăng dù câu SQL trước đó không chậm."
+        resolve: "Đặt ít nhất một synchronous standby nằm trong cùng vùng/availability zone độ trễ thấp với primary để phục vụ synchronous commit tốc độ cao, còn replica ở vùng địa lý xa (DR) cấu hình ở chế độ asynchronous replication. Ngoài ra, tùy mức độ chấp nhận mất dữ liệu cực nhỏ cho các luồng không trọng yếu, có thể đặt synchronous_commit = local hoặc remote_write thay vì remote_apply ở cấp transaction nếu nghiệp vụ cho phép."
+        knowledge: "Với synchronous replication (synchronous_commit = on hoặc remote_apply), mỗi lệnh COMMIT trên primary phải tạm dừng chờ truyền gói WAL qua mạng tới standby và nhận phản hồi xác nhận ghi/áp dụng xong trước khi báo thành công cho client. Do vậy độ trễ mạng khứ hồi (RTT) giữa hai vùng địa lý cộng thẳng vào thời gian hoàn tất mỗi giao dịch COMMIT bất kể câu SQL thực thi nhanh đến đâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Pipeline logical replication sao chép INSERT bình thường nhưng gặp lỗi khi cần phát UPDATE hoặc DELETE từ bảng không có primary key hay replica identity phù hợp."
+        resolve: "Bổ sung PRIMARY KEY cho bảng nguồn (giải pháp ưu tiên nhất), hoặc nếu bảng bắt buộc không có khóa chính nhưng có một unique index không null thì gán ALTER TABLE ... REPLICA IDENTITY USING INDEX idx_unique; trường hợp bất khả kháng không có khóa duy nhất mới đặt REPLICA IDENTITY FULL (chấp nhận tăng kích thước WAL vì ghi toàn bộ giá trị hàng cũ) để logical replication xác định được dòng cần sửa/xóa trên subscriber."
+        knowledge: "Logical replication sao chép các thay đổi ở mức từng dòng (row-level) nên với sự kiện UPDATE hoặc DELETE, subscriber cần định danh được chính xác bản ghi đích để áp dụng thay đổi. Mặc định REPLICA IDENTITY DEFAULT dựa vào primary key để ghi khóa định danh vào WAL; khi bảng thiếu primary key, PostgreSQL từ chối phát UPDATE/DELETE qua publication trừ phi có replica identity thay thế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản lý kết nối, giám sát hệ thống, dung lượng và bảo mật TLS"
+    cases:
+      - index: 0
+        situation: "Đội vận hành tăng số replica ứng dụng nhưng mỗi pod mở nhiều kết nối PostgreSQL; pg_stat_activity xuất hiện hàng trăm session phần lớn idle, trong khi CPU và bộ nhớ máy chủ tăng."
+        resolve: "Giảm kích thước connection pool trên từng pod ứng dụng sao cho tổng kết nối toàn cụm nằm trong giới hạn tối ưu của PostgreSQL, đồng thời triển khai connection pooler trung gian như PgBouncer (ở chế độ transaction pooling) phía trước PostgreSQL để gom hàng trăm kết nối ứng dụng vào một số lượng nhỏ kết nối vật lý tới server DB."
+        knowledge: "PostgreSQL sử dụng kiến trúc đa tiến trình (process-per-connection): mỗi kết nối được cấp một backend process riêng cùng vùng bộ nhớ riêng và tham gia tính toán snapshot trên mảng tiến trình toàn cục (ProcArray). Duy trì hàng trăm kết nối idle vừa lãng phí RAM vừa làm tăng chi phí quản lý snapshot và tranh chấp tài nguyên khi các phiên đồng thời thức dậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dashboard giám sát chỉ có CPU và số kết nối, không theo dõi câu SQL nặng; khi hệ thống chậm, nhóm không xác định được loại truy vấn nào tiêu tốn thời gian và I/O nhiều nhất."
+        resolve: "Kích hoạt extension pg_stat_statements trên PostgreSQL (nạp qua shared_preload_libraries) và tích hợp thu thập số liệu tổng thời gian chạy (total_exec_time), số lần gọi (calls), thời gian trung bình và số block đọc từ đĩa/cache (shared_blks_read, shared_blks_hit) lên dashboard, kết hợp bật log_min_duration_statement ở ngưỡng hợp lý (như 500ms) để lưu vết chi tiết các truy vấn chậm kèm tham số thực tế."
+        knowledge: "Chỉ số CPU hay tổng kết nối ở mức máy chủ chỉ phản ánh hệ quả tổng thể chứ không chỉ ra câu SQL nào gây quá tải. Extension pg_stat_statements chuẩn hóa và thống kê tích lũy mọi câu lệnh SQL theo tổng thời gian, tần suất gọi và mức độ tiêu thụ I/O buffer, giúp xếp hạng chính xác những truy vấn tốn kém nhất để tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong giờ cao điểm, CPU PostgreSQL thấp nhưng API cập nhật đơn hàng chậm; pg_stat_activity hiển thị hàng loạt phiên chờ khóa phía sau một giao dịch chưa kết thúc."
+        resolve: "Truy vấn pg_stat_activity kết hợp hàm pg_blocking_pids(pid) và view pg_locks để tìm ra PID gốc đang giữ khóa chặn cả hàng đợi (thường ở trạng thái idle in transaction hoặc chạy truy vấn lâu bất thường). Giải tỏa khẩn cấp bằng pg_terminate_backend(blocking_pid) nếu xác nhận phiên gốc bị treo, sau đó sửa mã nguồn ứng dụng rút ngắn giao dịch gốc và cấu hình lock_timeout / idle_in_transaction_session_timeout."
+        knowledge: "Trong tình trạng lock contention, các phiên bị chặn nằm ở trạng thái chờ (wait_event_type = 'Lock') nên không tiêu thụ CPU của máy chủ DB, tạo cảm giác CPU thấp nhưng ứng dụng vẫn timeout hàng loạt. Phải truy theo chuỗi pg_blocking_pids để xử lý phiên giữ khóa đầu chuỗi (root blocker) chứ không phải các phiên nạn nhân đang chờ phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau một đợt tăng dữ liệu, dung lượng ổ đĩa tăng nhanh hơn số bản ghi mới; bảng, index và tệp tạm đóng góp tỷ lệ khác nhau nhưng cảnh báo hiện chỉ dựa trên dung lượng toàn ổ."
+        resolve: "Tách riêng giám sát chi tiết từng thành phần dung lượng trong PostgreSQL: dùng pg_total_relation_size, pg_relation_size và pg_indexes_size để theo dõi tỷ lệ phình bảng (table bloat) và phình index; kiểm tra pg_stat_database (temp_bytes, temp_files) để phát hiện truy vấn sinh tệp tạm lớn trên đĩa; đồng thời giám sát riêng kích thước thư mục pg_wal và replication slot. Từ đó xử lý đúng nguyên nhân (pg_repack/VACUUM cho bloat, tối ưu work_mem/SQL cho temp file, hoặc dọn slot cho WAL)."
+        knowledge: "Dung lượng đĩa của PostgreSQL phình to có thể xuất phát từ nhiều nguồn độc lập: dead tuples tích tụ trong bảng/index, tệp tạm phát sinh khi sort/hash vượt work_mem, hoặc tệp WAL bị giữ lại bởi replication slot/archive lỗi. Cảnh báo chỉ theo phần trăm ổ đĩa chung sẽ che lấp nguyên nhân gốc khiến đội vận hành không xử lý trúng đích trước khi đầy đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng PostgreSQL ngừng kết nối trên một số máy sau khi đội vận hành thay chứng chỉ TLS; các instance mới kết nối được nhưng một số instance cũ tiếp tục báo lỗi xác minh chứng chỉ máy chủ."
+        resolve: "Phân phối đầy đủ chuỗi chứng chỉ CA/root mới (truststore / sslrootcert) lên toàn bộ các máy chủ/pod ứng dụng cũ đang chạy, sau đó thực hiện khởi động lại (rolling restart) các instance cũ để trình điều khiển/JVM nạp lại truststore mới và thiết lập kết nối TLS mới tới PostgreSQL. Chuẩn hóa quy trình xoay chứng chỉ sử dụng cùng một CA gốc tin cậy lâu dài để tránh phải cập nhật truststore trên mọi client mỗi lần gia hạn leaf certificate."
+        knowledge: "Khi kết nối với chế độ sslmode=verify-ca hoặc verify-full, client chỉ tin cậy chứng chỉ máy chủ PostgreSQL nếu xác minh được chuỗi chữ ký lên tới chứng chỉ CA trong truststore cục bộ của client. Các instance cũ đang chạy thường giữ bản sao truststore cũ trong bộ nhớ hoặc chưa cập nhật tệp chứng chỉ CA mới trên đĩa nên từ chối bắt tay TLS với chứng chỉ vừa thay."
+        answer: ""
+        readmeRelated:
+          anchorList: []

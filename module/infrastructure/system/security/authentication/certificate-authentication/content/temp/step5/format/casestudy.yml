@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu hình mTLS, Trust Store, Chain và Extensions"
+    cases:
+      - index: 0
+        situation: "Một cổng API bật TLS client authentication nhưng vẫn chấp nhận kết nối khi client không gửi certificate; một số endpoint nhạy cảm vẫn được truy cập bằng phiên TLS thông thường, hãy phân tích khác biệt giữa cấu hình optional và bắt buộc client certificate."
+        resolve: "Chuyển cấu hình TLS tại cổng API hoặc phân tách listener riêng sang chế độ bắt buộc client certificate (require) cho mọi tuyến nhạy cảm, đồng thời kiểm tra sự hiện diện của chứng chỉ đã xác thực ở tầng xử lý yêu cầu theo nguyên tắc từ chối mặc định (fail-closed). Chế độ optional (want) chỉ phù hợp khi ứng dụng chấp nhận luồng xác thực thay thế tường minh hoặc có tầng phân quyền chặn tuyệt đối khi thiếu danh tính mTLS."
+        knowledge: "Trong giao thức TLS, chế độ optional (want) chỉ gửi CertificateRequest tới client nhưng vẫn hoàn tất handshake nếu client trả về danh sách chứng chỉ rỗng. Ngược lại, chế độ bắt buộc (require) buộc máy chủ ngắt kết nối ngay trong quá trình bắt tay nếu client không xuất trình và chứng minh quyền sở hữu khóa riêng của một chứng chỉ hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một thiết bị gửi client certificate trong TLS handshake nhưng server từ chối vì certificate được ký bởi CA không nằm trong trust store; đội vận hành đề nghị thêm toàn bộ CA công cộng vào trust store, hãy đánh giá phạm vi tin cậy cần thiết."
+        resolve: "Từ chối đề xuất nạp toàn bộ bộ CA công cộng; thay vào đó chỉ thêm đúng Root CA hoặc Intermediate CA được ủy quyền cấp phát chứng chỉ cho nhóm thiết bị đó vào trust store riêng dùng cho xác thực client. Áp dụng nguyên tắc tin cậy tối thiểu để tránh việc bất kỳ chứng chỉ nào do hàng trăm CA thương mại cấp cho bên ngoài cũng có thể vượt qua bước xác thực TLS."
+        knowledge: "Trust store dùng cho xác thực client định nghĩa tập hợp các thực thể phát hành được phép cấp danh tính truy cập hệ thống (trust domain), hoàn toàn khác với trust store trình duyệt dùng để kết nối máy chủ công cộng. Nạp CA công cộng vào mTLS client trust store biến mọi chứng chỉ công khai hợp lệ thành chứng chỉ đáng tin cậy ở bước xác minh chuỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng xác thực client certificate thành công ở môi trường staging nhưng thất bại production vì thiếu intermediate certificate trong chuỗi gửi lên, hãy phân tích cách xây dựng và kiểm tra certificate chain."
+        resolve: "Đảm bảo client cấu hình đầy đủ chuỗi chứng chỉ gồm leaf certificate kèm tất cả intermediate CA theo đúng thứ tự hướng về root (chỉ trừ root CA đã có trong trust store của server), đồng thời chuẩn hóa cấu hình trust store và chuỗi phát hành đồng nhất giữa staging và production. Không phụ thuộc vào cơ chế tự tải AIA trên internet trong môi trường production khép kín."
+        knowledge: "Theo chuẩn X.509 (RFC 5280), bên xác minh cần xây dựng đường dẫn tin cậy (certification path) liên tục từ chứng chỉ cuối tới một trust anchor đã tin cậy. Server thường chỉ lưu Root CA; nếu client chỉ gửi leaf certificate mà thiếu intermediate CA, thuật toán path building không thể nối chữ ký về trust anchor và quá trình bắt tay TLS sẽ thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một certificate còn hạn và có chữ ký hợp lệ nhưng được cấp với Extended Key Usage chỉ cho serverAuth; dịch vụ vẫn cố dùng nó để xác thực client, hãy đánh giá mục đích sử dụng và các extension cần kiểm tra."
+        resolve: "Bật và thực thi kiểm tra mở rộng Extended Key Usage (EKU) trong bộ xác thực chứng chỉ để chỉ chấp nhận chứng chỉ có EKU clientAuth (OID 1.3.6.1.5.5.7.3.2) khi xác thực client, từ chối mọi chứng chỉ chỉ mang serverAuth hoặc không phù hợp mục đích. Thiết lập hồ sơ cấp phát (certificate profile) riêng tại CA cho từng vai trò server và client."
+        knowledge: "Extended Key Usage (EKU) trong X.509 quy định các mục đích cụ thể mà khóa công khai trong chứng chỉ được phép sử dụng (như TLS Web Server Authentication hay TLS Web Client Authentication). Nếu bỏ qua EKU, chứng chỉ cấp cho máy chủ web có thể bị lạm dụng để mạo danh client hoặc ngược lại dù chữ ký CA và thời hạn đều hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một certificate client có Key Usage không phù hợp với thao tác chữ ký hoặc xác thực theo chính sách của tổ chức; một số thiết bị vẫn được chấp nhận do validator chỉ kiểm tra chữ ký CA, hãy phân tích các bước validation còn thiếu."
+        resolve: "Nâng cấp bộ xác thực để chạy đầy đủ quy trình kiểm tra chuẩn X.509: xác minh chữ ký và tính toàn vẹn chuỗi, kiểm tra thời hạn hiệu lực (notBefore/notAfter), kiểm tra Basic Constraints trên các CA trung gian, kiểm tra Key Usage (như digitalSignature) cùng Extended Key Usage (clientAuth) và trạng thái thu hồi. Không chỉ dừng lại ở bước kiểm tra chữ ký CA đơn thuần."
+        knowledge: "Key Usage xác định các phép toán mật mã hợp lệ của khóa công khai (ví dụ digitalSignature, keyEncipherment, keyCertSign). Trong TLS client authentication, client phải ký thông điệp CertificateVerify để chứng minh sở hữu private key; chứng chỉ thiếu quyền digitalSignature hoặc sai Key Usage theo RFC 5280 phải bị từ chối ở bước path validation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ánh xạ danh tính từ Certificate và phạm vi Tenant"
+    cases:
+      - index: 0
+        situation: "Một tổ chức chỉ kiểm tra Common Name để ánh xạ certificate thành tài khoản; CA cấp hai certificate khác nhau có cùng CN cho hai nhân viên, hãy đánh giá tính duy nhất và cách chọn Subject Alternative Name phù hợp."
+        resolve: "Ngừng dùng Common Name (CN) làm khóa ánh xạ tài khoản chính; chuyển sang sử dụng định danh duy nhất bất biến trong Subject Alternative Name (như UPN, email định danh duy nhất hoặc URI/UUID định danh nhân sự) kết hợp kiểm tra khớp tường minh với tài khoản nội bộ. Đảm bảo quy trình cấp phát tại CA kiểm soát tính duy nhất của thuộc tính định danh trước khi ký."
+        knowledge: "Common Name trong X.509 Subject DN không bắt buộc phải duy nhất toàn cục và dễ xảy ra trùng tên hiển thị giữa các cá nhân hoặc bị mơ hồ khi phân tích chuỗi DN. Theo thông lệ hiện đại, Subject Alternative Name (SAN) là nơi chuẩn hóa để chứa các định danh có cấu trúc rõ ràng theo từng loại (rfc822Name, URI, otherName)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một client certificate chứa email trong Subject nhưng nhân viên đổi địa chỉ email sau khi được cấp chứng chỉ; hệ thống tiếp tục dùng email cũ làm định danh và gán nhầm quyền, hãy phân tích vòng đời identity mapping."
+        resolve: "Ánh xạ chứng chỉ tới mã định danh bất biến của người dùng (như employee ID hoặc user UUID) thay vì thuộc tính dễ thay đổi như email hoặc tên phòng ban; đồng thời tích hợp quy trình đồng bộ thay đổi nhân sự để tự động thu hồi chứng chỉ cũ và cấp lại chứng chỉ mới khi thông tin định danh trên chứng chỉ không còn phản ánh đúng thực tế."
+        knowledge: "Chứng chỉ số là ảnh chụp bất biến của danh tính tại thời điểm phát hành và không tự cập nhật khi dữ liệu thư mục thay đổi. Dùng thuộc tính có thể tái sử dụng hoặc thay đổi (mutable identifier) như email làm khóa liên kết dễ gây lỗi ánh xạ sai hoặc chiếm dụng quyền nếu địa chỉ đó được cấp lại cho người khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API đối tác ánh xạ toàn bộ Subject DN thành tên tài khoản nhưng hai CA khác nhau cấp certificate có Subject giống nhau; hãy đánh giá nguy cơ collision và yêu cầu phân biệt issuer cùng serial hoặc fingerprint."
+        resolve: "Không ánh xạ tài khoản chỉ dựa trên Subject DN; luôn ràng buộc định danh với cặp (Issuer DN + Serial Number) hoặc dấu vân tay mật mã (SHA-256 fingerprint) của chứng chỉ đã đăng ký cho từng đối tác, hoặc tách trust store theo từng đối tác. Khi đối tác thay chứng chỉ mới, cập nhật bản ghi đăng ký theo quy trình kiểm soát thay đổi."
+        knowledge: "Hai CA độc lập hoàn toàn có thể cấp hai chứng chỉ mang Subject DN giống hệt nhau (ví dụ CN=api-client) cho hai chủ thể khác nhau, tạo ra xung đột định danh (identity collision). Trong PKI, cặp (Issuer, Serial Number) hoặc toàn bộ hàm băm mật mã của chứng chỉ mới định danh duy nhất một thực thể chứng chỉ cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một certificate có SAN chứa nhiều DNS name và URI; hệ thống chỉ kiểm tra một SAN bất kỳ khớp tenant nên certificate của tenant A được dùng truy cập tenant B, hãy phân tích cách ràng buộc định danh với phạm vi tenant."
+        resolve: "Áp dụng ràng buộc nghiêm ngặt từ định danh chính của chứng chỉ đã xác thực tới đúng một tenant sở hữu trong kho ánh xạ, không chấp nhận chứng chỉ chứa nhiều SAN thuộc các tenant khác nhau hoặc suy diễn quyền tenant chỉ từ một giá trị SAN tùy ý. Áp dụng thêm Name Constraints ở tầng CA trung gian hoặc tách CA theo tenant để ngăn CA cấp SAN vượt phạm vi."
+        knowledge: "Một chứng chỉ X.509 có thể chứa nhiều mục trong phần mở rộng SAN; nếu logic phân quyền chỉ kiểm tra điều kiện tồn tại (\"có ít nhất một SAN khớp\") mà không xác nhận toàn bộ chứng chỉ thuộc phạm vi tenant đang truy cập, chứng chỉ đa định danh có thể vượt biên sang dữ liệu của tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Trust Anchor, phân tách CA và kiểm soát Enrollment"
+    cases:
+      - index: 0
+        situation: "Một server chấp nhận certificate tự ký nếu client gửi kèm public key và chữ ký handshake hợp lệ; đội phát triển cho rằng điều đó đủ chứng minh danh tính, hãy phân tích vai trò của trust anchor và quy trình enrollment."
+        resolve: "Loại bỏ chế độ chấp nhận mọi chứng chỉ tự ký; thiết lập trust anchor tường minh qua CA được tin cậy hoặc áp dụng cơ chế đăng ký trước khóa công khai/chứng chỉ cụ thể (explicit pinning/allowlist) gắn với danh tính đã xác minh qua quy trình enrollment. Chứng chỉ tự ký chỉ an toàn nếu bản thân chứng chỉ đó được quản trị viên xác minh ngoài băng và nạp trực tiếp vào kho tin cậy."
+        knowledge: "Chữ ký TLS handshake hợp lệ chỉ chứng minh bên gửi sở hữu khóa riêng tương ứng với khóa công khai nằm trong chứng chỉ tự gửi, chứ không chứng minh chủ thể đó là ai. Trust anchor (CA hoặc bản ghi tin cậy đăng ký trước) chính là bên thứ ba đáng tin bảo chứng mối liên kết giữa khóa công khai và danh tính thực thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trust store chứa cả root CA dùng cho người dùng nội bộ, thiết bị IoT và đối tác bên ngoài; một certificate từ CA đối tác được chấp nhận tại cổng quản trị nội bộ, hãy đánh giá trust domain và phân tách CA."
+        resolve: "Phân tách trust store theo từng ranh giới bảo mật (trust domain): cổng quản trị nội bộ chỉ nạp Root/Intermediate CA dành riêng cho nhân sự nội bộ, tách biệt hoàn toàn với trust store của thiết bị IoT và đối tác B2B. Kết hợp kiểm tra chứng chỉ phát hành (issuer/policy OID) ở tầng ứng dụng để phòng vệ chiều sâu."
+        knowledge: "Mọi CA nằm trong một trust store đều có quyền lực ngang nhau trong việc phát hành danh tính được điểm cuối đó tin cậy. Việc gộp chung các CA thuộc nhiều nhóm đối tượng vào cùng một trust store làm mờ ranh giới trust domain, cho phép chứng chỉ hợp lệ từ vùng rủi ro thấp truy cập vào tài nguyên đặc quyền cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một CA nội bộ cấp nhầm certificate có SAN của tài khoản quản trị cho thiết bị của nhà thầu; certificate chain hợp lệ nên thiết bị được xác thực thành công, hãy phân tích kiểm soát enrollment và xác minh danh tính trước khi cấp."
+        resolve: "Áp dụng kiểm soát xác minh danh tính (Registration Authority / Policy Enforcement) trước khi CA ký phát hành: không tin tưởng nguyên văn các trường Subject/SAN do người yêu cầu gửi trong CSR, mà phải sinh hoặc ghi đè giá trị SAN từ nguồn danh mục đã xác thực (IdP/CMDB) kèm quy trình phê duyệt tách biệt cho tài khoản đặc quyền."
+        knowledge: "Hạ tầng xác thực bằng chứng chỉ tin tưởng tuyệt đối vào tính đúng đắn của dữ liệu do CA ký (garbage in, garbage out). Nếu quy trình enrollment (cấp phát) không kiểm soát quyền sở hữu danh tính và chính sách mẫu chứng chỉ (certificate template), kẻ tấn công hoặc lỗi vận hành có thể tạo ra chứng chỉ hợp lệ về mặt mật mã nhưng mang danh tính giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một quy trình cấp certificate chỉ kiểm tra quyền truy cập vào mailbox mà không xác minh người yêu cầu có quyền đại diện cho hostname hoặc danh tính được ghi trong certificate, hãy đánh giá nguy cơ mis-issuance."
+        resolve: "Ràng buộc chặt phương thức xác minh quyền sở hữu (Domain/Identity Validation) với đúng loại định danh được cấp trên chứng chỉ: quyền nhận email chỉ được cấp cho danh tính email tương ứng, còn hostname/service identity phải qua xác minh hạ tầng hoặc phê duyệt từ chủ sở hữu tài sản/hệ thống quản lý định danh chính thức. Khóa cứng các trường được phép xuất hiện theo từng loại template tại CA."
+        knowledge: "Mis-issuance xảy ra khi CA phát hành chứng chỉ chứa định danh mà người yêu cầu không có thẩm quyền đại diện. Việc dùng một bằng chứng xác minh yếu hoặc không tương thích (như xác minh hộp thư để cấp SAN tên miền hoặc tài khoản hệ thống) phá vỡ hoàn toàn tính đảm bảo danh tính của PKI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo vệ Private Key, TPM/HSM và xử lý mất thiết bị"
+    cases:
+      - index: 0
+        situation: "Một thiết bị dùng chung được cài cùng một client certificate và private key cho toàn bộ nhân viên; khi một người rời công ty không thể thu hồi riêng quyền truy cập của họ, hãy phân tích rủi ro chia sẻ danh tính."
+        resolve: "Loại bỏ hoàn toàn chứng chỉ dùng chung cho nhiều người; cấp phát cặp khóa và chứng chỉ riêng biệt cho từng cá nhân (lưu trên smart card, security key hoặc hồ sơ người dùng tách biệt) hoặc tách xác thực thiết bị khỏi xác thực người dùng qua danh tính cá nhân độc lập. Khi một nhân sự nghỉ việc, chỉ cần thu hồi chứng chỉ hoặc vô hiệu hóa tài khoản cá nhân mà không ảnh hưởng người khác."
+        knowledge: "Chia sẻ một cặp khóa/chứng chỉ cho nhiều cá nhân phá vỡ nguyên tắc không thể chối bỏ (non-repudiation), làm mất khả năng truy vết kiểm toán ai đã thực hiện thao tác và khiến việc thu hồi trở nên bất khả thi cục bộ vì thu hồi chứng chỉ sẽ khóa toàn bộ nhóm người dùng còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một private key của client certificate được xuất ra file PKCS#12 không có mật khẩu mạnh và được lưu trên ổ đĩa dùng chung; file bị sao chép nhưng certificate vẫn chưa hết hạn, hãy đánh giá khả năng giả mạo danh tính."
+        resolve: "Thu hồi ngay lập tức chứng chỉ bị lộ trên CRL/OCSP, xóa bỏ tệp PKCS#12 trên vùng lưu trữ dùng chung và cấp lại chứng chỉ mới bằng cặp khóa sinh trực tiếp tại thiết bị với cờ không cho phép xuất khóa (non-exportable). Nếu buộc phải di chuyển bằng PKCS#12 tạm thời, phải mã hóa bằng thuật toán mạnh, đặt mật khẩu độ entropy cao và xóa an toàn ngay sau khi nạp."
+        knowledge: "Trong xác thực bằng chứng chỉ, bất kỳ ai sở hữu bản sao private key cùng chứng chỉ công khai tương ứng đều có thể hoàn tất TLS handshake và mạo danh chủ thể đó từ bất kỳ máy nào cho tới khi chứng chỉ hết hạn hoặc bị thu hồi. Tệp PKCS#12 không được bảo vệ tốt biến danh tính mật mã thành tài sản dễ sao chép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức lưu private key của máy chủ xác thực trong thư mục cấu hình có quyền đọc rộng; backup và tài khoản vận hành có thể truy cập khóa, hãy phân tích yêu cầu bảo vệ khóa và lựa chọn HSM hoặc TPM."
+        resolve: "Chuyển private key của máy chủ xác thực vào Hardware Security Module (HSM) hoặc Trusted Platform Module (TPM) để thao tác ký diễn ra bên trong phần cứng và khóa không thể bị trích xuất; nếu tạm thời dùng lưu trữ phần mềm phải cô lập trong secret manager, giới hạn quyền đọc tối thiểu chỉ cho tiến trình dịch vụ và loại trừ khỏi bản sao lưu không mã hóa. Thực hiện xoay khóa ngay nếu nghi ngờ bản backup cũ đã lộ."
+        knowledge: "HSM và TPM bảo vệ private key bằng ranh giới phần cứng chống trích xuất (tamper-resistant / non-exportable): hệ điều hành, quản trị viên hay bản sao lưu chỉ có thể gửi dữ liệu để ký chứ không thể đọc nguyên văn khóa bí mật, ngăn chặn nguy cơ đánh cắp khóa tĩnh (key at rest) để giải mã hoặc giả mạo máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một laptop bị mất nhưng private key của certificate người dùng có thể xuất và đã được đồng bộ sang thiết bị cá nhân; đội IT chỉ thu hồi thiết bị trong MDM mà không thu hồi certificate, hãy đánh giá phạm vi xử lý sự cố."
+        resolve: "Thực hiện đồng thời việc khóa thiết bị qua MDM lẫn thu hồi ngay lập tức mọi chứng chỉ từng được cấp hoặc lưu trữ trên laptop đó tại CA (cập nhật CRL/OCSP), đồng thời vô hiệu hóa các phiên đăng nhập đang hoạt động. Bổ sung chính sách sinh khóa trong TPM của thiết bị và chặn đồng bộ đám mây đối với chứng chỉ doanh nghiệp."
+        knowledge: "Quản lý thiết bị (MDM) chỉ kiểm soát trạng thái của bản thân phần cứng vật lý; nếu private key có thể export hoặc đã đồng bộ ra ngoài, chứng chỉ đó vẫn hợp lệ về mặt PKI trên thiết bị khác. Chỉ thu hồi ở tầng PKI và đóng phiên tại hệ thống xác thực mới thực sự vô hiệu hóa danh tính bị thất thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một certificate được tạo với private key non-exportable trong TPM nhưng người dùng thay bo mạch chủ và không thể sử dụng khóa cũ; quy trình khôi phục yêu cầu cấp lại certificate, hãy phân tích xác minh thiết bị và thu hồi credential cũ."
+        resolve: "Thiết kế quy trình cấp lại (re-enrollment) yêu cầu xác minh đa yếu tố danh tính người dùng và xác thực lại phần cứng mới (kiểm tra TPM endorsement/attestation nếu có) trước khi phát hành cặp khóa và chứng chỉ mới trong TPM mới, đồng thời tự động thu hồi chứng chỉ gắn với phần cứng cũ để giữ trạng thái kho lưu trữ sạch và tránh tồn đọng credential."
+        knowledge: "Khóa non-exportable gắn chặt vào chip TPM trên bo mạch chủ cụ thể nhằm chống sao chép thiết bị; do đó khi thay phần cứng, người dùng tất yếu mất quyền truy cập khóa cũ. Quy trình khôi phục an toàn phải coi đây là cấp mới kèm thu hồi chứng chỉ cũ chứ không được đánh đổi bằng việc chuyển sang khóa cho phép sao lưu/xuất ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một người dùng có smart card nhưng chứng chỉ trên thẻ đã hết hạn trong khi thẻ vẫn đăng nhập được vào một hệ thống cũ; hãy phân tích sự khác nhau giữa trạng thái thiết bị, private key và certificate validity."
+        resolve: "Sửa lỗi cấu hình trên hệ thống cũ để bật bắt buộc kiểm tra thời hạn hiệu lực (notBefore/notAfter) và trạng thái thu hồi của chứng chỉ trong mọi lần xác thực, thay vì chỉ kiểm tra chữ ký hoặc mở khóa PIN của thẻ thông minh. Thiết lập lịch nhắc gia hạn trước khi chứng chỉ hết hạn để tránh gián đoạn vận hành hợp pháp."
+        knowledge: "Smart card và cặp khóa mật mã bên trong không tự có khái niệm hết hạn; tính hợp lệ theo thời gian nằm ở bản thân chứng chỉ X.509 do CA ký. Việc người dùng mở được khóa trên thẻ bằng mã PIN chỉ chứng minh họ sở hữu phần cứng vật lý chứ không chứng minh chứng chỉ gắn với khóa đó vẫn còn hiệu lực theo chính sách tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm tra thu hồi CRL/OCSP và gia hạn Certificate"
+    cases:
+      - index: 0
+        situation: "Một server xác minh certificate chain và thời hạn nhưng không kiểm tra Certificate Revocation List; một certificate bị đánh cắp vẫn truy cập được trước ngày hết hạn, hãy đánh giá kiểm tra thu hồi."
+        resolve: "Bật kiểm tra thu hồi chứng chỉ qua CRL hoặc OCSP tại tầng kết thúc TLS (hoặc tầng xác thực ứng dụng) đối với toàn bộ chuỗi chứng chỉ trừ trust anchor. Kết hợp sử dụng chứng chỉ có thời hạn ngắn (short-lived certificates) để giảm cửa sổ rủi ro khi khóa bị đánh cắp hoặc phát sinh độ trễ cập nhật danh sách thu hồi."
+        knowledge: "Thời hạn hiệu lực (notAfter) chỉ phản ánh tuổi thọ dự kiến ban đầu của chứng chỉ chứ không phản ánh các sự cố phát sinh giữa kỳ như lộ khóa, mất thiết bị hay nhân viên nghỉ việc. Kiểm tra CRL/OCSP là cơ chế PKI chính thức để vô hiệu hóa chứng chỉ trước thời điểm hết hạn tự nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cụm server tải CRL một lần khi khởi động và tiếp tục dùng bản cũ sau khi CA phát hành danh sách thu hồi mới; certificate đã bị thu hồi vẫn được chấp nhận, hãy phân tích freshness và lịch cập nhật CRL."
+        resolve: "Thiết lập cơ chế đồng bộ CRL tự động theo chu kỳ ngắn hơn đáng kể so với trường Next Update (và tái tải ngay khi có thông báo thu hồi khẩn cấp), đồng thời kiểm tra dấu thời gian thisUpdate/nextUpdate của bản CRL đang giữ và từ chối sử dụng CRL đã quá hạn. Với môi trường phân tán, phân phối CRL qua kho cấu hình tập trung hoặc dùng OCSP để giảm độ trễ."
+        knowledge: "CRL là danh sách tĩnh được CA ký kèm thời điểm phát hành (thisUpdate) và hạn cập nhật kế tiếp (nextUpdate). Nếu máy chủ chỉ tải lúc khởi động mà không làm mới định kỳ, trạng thái thu hồi bị đóng băng ở quá khứ, tạo ra khoảng trống bảo mật giữa lúc CA thu hồi và lúc máy chủ khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ kiểm tra OCSP nhưng khi OCSP responder timeout thì tự động cho phép certificate để tránh gián đoạn; attacker sử dụng certificate đã bị thu hồi trong thời gian responder lỗi, hãy đánh giá lựa chọn fail-open và fail-closed."
+        resolve: "Chuyển các hệ thống nhạy cảm sang chính sách fail-closed khi không kiểm tra được OCSP (từ chối truy cập nếu trạng thái thu hồi không xác định), đồng thời triển khai hạ tầng OCSP responder có tính sẵn sàng cao, dùng OCSP stapling hoặc dự phòng bằng bản CRL còn hiệu lực. Chỉ cân nhắc soft-fail có giới hạn thời gian cực ngắn tại hệ thống rủi ro thấp kèm cảnh báo tức thì."
+        knowledge: "Chính sách fail-open (soft-fail) ưu tiên tính sẵn sàng nhưng biến lỗi mạng hoặc tấn công từ chối dịch vụ (DoS) vào OCSP responder thành công cụ vượt qua kiểm tra thu hồi. Ngược lại, fail-closed bảo vệ an ninh tuyệt đối nhưng đòi hỏi kiến trúc kiểm tra thu hồi phải dự phòng tốt để tránh tự gây gián đoạn dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một OCSP response được cache quá lâu và vẫn báo certificate good sau khi CA đã thu hồi certificate; hãy phân tích nextUpdate, thisUpdate, cache policy và cách xử lý dữ liệu trạng thái cũ."
+        resolve: "Không cấu hình TTL cache cố định dài hơn trường nextUpdate trong phản hồi OCSP; luôn xác minh chữ ký, giá trị thisUpdate/nextUpdate và đặt trần cache tối đa phù hợp với mức độ chấp nhận rủi ro (ví dụ vài phút tới vài giờ cho hệ thống quan trọng). Khi phát hiện sự cố lộ khóa, chủ động xóa cache tại các điểm xác thực hoặc thu hồi ở tầng ứng dụng."
+        knowledge: "Mỗi OCSP response có chữ ký của responder cùng cặp thời gian thisUpdate (lúc trạng thái được xác nhận) và nextUpdate (thời điểm muộn nhất phải kiểm tra lại). Cache vượt quá nextUpdate hoặc đặt TTL quá lớn làm mất giá trị cập nhật gần thời gian thực của OCSP và kéo dài cửa sổ tấn công sau thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống không thể truy cập CRL hoặc OCSP do mạng nội bộ bị phân đoạn; nhóm vận hành không có quy trình xác định trạng thái không rõ của certificate, hãy đánh giá cách xử lý trạng thái revocation unknown."
+        resolve: "Xây dựng cơ chế đồng bộ CRL nội bộ từ CA ra vùng mạng phân đoạn thông qua điểm phân phối cục bộ (local CRL mirror) được ký và xác minh tính mới, hoặc triển khai OCSP responder nội bộ / OCSP stapling từ client. Quy định rõ ma trận xử lý trạng thái revocation unknown theo mức độ nhạy cảm: chặn mặc định ở cổng trọng yếu và phát cảnh báo vận hành ngay lập tức."
+        knowledge: "Trạng thái revocation unknown có nghĩa hệ thống không có đủ bằng chứng khẳng định chứng chỉ chưa bị thu hồi. Trong mạng air-gapped hoặc phân đoạn chặt, bỏ mặc liên kết CDP/AIA trỏ ra ngoài sẽ khiến mọi kiểm tra thu hồi thất bại hoặc rơi vào tình trạng vô hiệu nếu không có bản sao nội bộ đáng tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một CA phát hành lại certificate mới cho thiết bị nhưng certificate cũ không được thu hồi và private key cũ vẫn tồn tại trên thiết bị; hãy phân tích cách quản lý nhiều credential cùng định danh."
+        resolve: "Khi thay thế chứng chỉ do nghi ngờ sự cố hoặc chuyển đổi khóa, phải thu hồi ngay chứng chỉ cũ tại CA và xóa cặp khóa cũ khỏi thiết bị; trong trường hợp gia hạn bình thường có giai đoạn gối đầu (overlap window), giới hạn thời gian tồn tại song song thật ngắn và ghi nhận danh sách serial hợp lệ trong nhật ký kiểm toán để thu hồi khi hết pha chuyển tiếp."
+        knowledge: "Nếu tái cấp mà không thu hồi chứng chỉ cũ và không sinh khóa mới/xóa khóa cũ, nhiều chứng chỉ hợp lệ cho cùng một định danh sẽ tồn tại đồng thời. Điều này làm phình to bề mặt tấn công vì kẻ xấu chỉ cần đánh cắp một trong các bản cũ vẫn còn hạn để mạo danh thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một certificate sắp hết hạn được gia hạn tự động nhưng quá trình renewal không xác minh thiết bị hoặc chủ thể còn thuộc tổ chức; một thiết bị đã thanh lý vẫn nhận certificate mới, hãy đánh giá authorization cho renewal."
+        resolve: "Ràng buộc quy trình gia hạn tự động (auto-renewal) với bước kiểm tra ủy quyền thời gian thực tới hệ thống quản lý tài sản/nhân sự (IdP, MDM hoặc CMDB): chỉ cho phép cấp mới khi chủ thể hoặc thiết bị vẫn ở trạng thái active và không nằm trong danh sách thu hồi/thanh lý. Ngắt quyền truy cập điểm cuối gia hạn ngay khi thiết bị ngừng hoạt động."
+        knowledge: "Xác thực bằng chứng chỉ hiện tại trong bước gia hạn chỉ chứng minh thiết bị đang giữ khóa cũ chứ không chứng minh nó vẫn được tổ chức cho phép hoạt động. Nếu thiếu bước kiểm tra ủy quyền (authorization check) lúc gia hạn, một thiết bị đã mất hoặc thanh lý có thể tự kéo dài vòng đời danh tính mãi mãi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phiên kết nối, trạng thái tài khoản và kiến trúc Proxy"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng chỉ kiểm tra certificate lúc TLS handshake; người dùng bị vô hiệu hóa tài khoản sau đó nhưng kết nối keep-alive kéo dài vẫn thực hiện request nhạy cảm, hãy phân tích ranh giới giữa certificate validation và authorization liên tục."
+        resolve: "Tách biệt bước xác thực TLS ban đầu khỏi bước kiểm tra ủy quyền tại mỗi request: trên mọi yêu cầu đi qua kết nối keep-alive, tầng ứng dụng phải đối chiếu danh tính từ chứng chỉ với trạng thái tài khoản và quyền hạn hiện hành (qua bộ nhớ đệm ngắn hạn hoặc cơ chế đẩy sự kiện). Đồng thời giới hạn thời gian sống tối đa của kết nối dài và chủ động đóng kết nối hoặc thu hồi phiên khi tài khoản bị vô hiệu hóa."
+        knowledge: "TLS handshake chỉ xác minh tính hợp lệ của chứng chỉ tại thời điểm thiết lập kết nối, còn kết nối bền vững (keep-alive / persistent connection) có thể tồn tại rất lâu mà không bắt tay lại. Do đó, xác thực ở tầng giao vận không thay thế được cơ chế đánh giá ủy quyền liên tục (continuous authorization) theo từng request ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một người dùng có certificate hợp lệ nhưng tài khoản trong hệ thống đã bị khóa do nghỉ việc; cổng truy cập vẫn cho phép đăng nhập vì chỉ dựa vào trạng thái certificate, hãy đánh giá việc liên kết PKI identity với trạng thái tài khoản."
+        resolve: "Thực hiện kiểm tra chéo bắt buộc giữa danh tính trích xuất từ chứng chỉ với trạng thái tài khoản trong hệ thống quản lý danh tính (IdP/IAM) ngay tại bước đăng nhập và cấp phiên, từ chối mọi tài khoản ở trạng thái khóa hoặc vô hiệu hóa bất kể chứng chỉ còn hợp lệ. Đồng thời tích hợp quy trình nghỉ việc (offboarding) để tự động kích hoạt thu hồi chứng chỉ tại CA ngay khi khóa tài khoản."
+        knowledge: "Chứng chỉ PKI hợp lệ chỉ chứng minh danh tính mật mã chưa bị thu hồi ở tầng hạ tầng khóa công khai, chứ không phản ánh trạng thái nhân sự hay quyền truy cập nghiệp vụ theo thời gian thực. Độ trễ đồng bộ giữa hệ thống quản lý tài khoản và CA khiến việc kiểm tra trạng thái tài khoản trở thành điều kiện bắt buộc song song với xác minh chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một certificate được cấp cho một máy trạm nhưng sau đó máy được chuyển sang bộ phận khác có quyền thấp hơn; hệ thống tiếp tục gán quyền theo nhóm cũ được lưu trong mapping, hãy phân tích đồng bộ thay đổi tổ chức."
+        resolve: "Không gắn cứng vai trò hoặc bộ phận vào bảng ánh xạ tĩnh của chứng chỉ; thay vào đó ánh xạ chứng chỉ tới định danh thiết bị bất biến (device ID) rồi đồng bộ liên tục thuộc tính bộ phận và nhóm quyền từ hệ thống quản lý tài sản hoặc thư mục (CMDB/MDM/IdP). Khi máy trạm điều chuyển đơn vị, cập nhật ngay nhóm quyền hoặc cấp lại chứng chỉ nếu thông tin đơn vị được nhúng trực tiếp trên chứng chỉ."
+        knowledge: "Danh tính thiết bị trong chứng chỉ thường tồn tại lâu hơn vai trò tổ chức hoặc bộ phận công tác của thiết bị đó. Nếu hệ thống phân quyền giữ bảng ánh xạ tĩnh từ thời điểm cấp phát mà không đồng bộ vòng đời thay đổi tổ chức, tình trạng đặc quyền tích tụ (privilege creep) sẽ phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một gateway kết thúc mTLS từ client rồi chuyển request tới backend qua HTTP nội bộ và thêm header chứa Subject DN; client có thể tự gửi header trùng tên khi truy cập backend trực tiếp, hãy đánh giá ranh giới tin cậy và chống giả mạo identity header."
+        resolve: "Thực thi ba lớp phòng vệ: loại bỏ hoặc ghi đè hoàn toàn các header định danh đến từ phía client tại gateway trước khi chuyển tiếp; thiết lập ranh giới mạng chặn mọi kết nối từ client đi trực tiếp vào backend mà bỏ qua gateway; và nâng cấp kết nối gateway–backend lên kênh có xác thực lẫn nhau (internal mTLS hoặc token ký ngắn hạn) để backend chỉ tin tưởng header từ đúng gateway đã xác thực."
+        knowledge: "HTTP header đơn thuần không mang bằng chứng mật mã về nguồn gốc tạo ra nó; nếu backend tin tưởng mù quáng vào một header định danh mà không xác minh yêu cầu thực sự xuất phát từ proxy đáng tin cậy, mọi đường truy cập vòng hoặc lỗi lọc header đều cho phép kẻ tấn công giả mạo danh tính (header spoofing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một reverse proxy xác thực client certificate nhưng backend cũng chấp nhận kết nối trực tiếp từ mạng nội bộ mà không yêu cầu proxy identity; một máy trong mạng có thể bỏ qua mTLS gateway, hãy phân tích kiểm soát đường truy cập thay thế."
+        resolve: "Áp dụng mô hình Zero Trust cho kết nối nội bộ: cấu hình chính sách mạng chỉ cho phép định danh hoặc địa chỉ của reverse proxy được kết nối tới cổng dịch vụ backend, đồng thời bật xác thực dịch vụ-tới-dịch vụ (như mTLS riêng giữa proxy và backend) để kiểm chứng danh tính proxy thay vì tin cậy theo vị trí mạng nội bộ."
+        knowledge: "Kiểm soát bảo mật tại điểm biên (gateway) trở nên vô nghĩa nếu tầng backend vẫn mở cửa cho các đường truy cập ngang (lateral movement) từ mạng nội bộ không xác thực. Mạng nội bộ không phải là ranh giới tin cậy an toàn; mọi dịch vụ đích đều phải xác minh danh tính nguồn gọi (proxy identity) trước khi xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống chuyển tiếp fingerprint và subject certificate qua header sau TLS termination nhưng không bảo vệ tính toàn vẹn của header giữa proxy và backend, hãy đánh giá cách xác thực proxy, kênh truyền và nguồn identity."
+        resolve: "Mã hóa và xác thực kênh truyền giữa proxy và backend bằng TLS/mTLS nội bộ để chống nghe lén hoặc chèn sửa dữ liệu trên đường truyền, hoặc đóng gói thông tin danh tính chứng chỉ (fingerprint, subject, issuer) vào một token được ký số ngắn hạn bởi khóa riêng của proxy. Backend phải xác minh chữ ký của proxy trước khi trích xuất danh tính để phân quyền."
+        knowledge: "Sau khi TLS termination diễn ra ở proxy, bằng chứng mật mã trực tiếp từ client certificate không còn hiện diện ở tầng giao vận tới backend. Do đó cần thiết lập chuỗi tin cậy (chain of custody) cho dữ liệu danh tính thông qua kênh truyền được bảo vệ toàn vẹn và cơ chế xác thực nguồn phát hành thông tin định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức cân nhắc TLS passthrough thay vì TLS termination tại load balancer để backend tự xác thực certificate; việc phân phối trust store và revocation policy trở nên không đồng nhất giữa backend, hãy phân tích trade-off vận hành."
+        resolve: "Ưu tiên TLS termination tại gateway/proxy chuyên dụng kết hợp chuyển tiếp danh tính đã xác thực an toàn xuống backend nếu cần quản trị tập trung trust store, CRL/OCSP, bộ mã hóa và audit log đồng nhất. Chỉ dùng TLS passthrough khi yêu cầu bảo mật đầu-cuối tuyệt đối không cho phép trung gian giải mã, nhưng phải đi kèm cơ chế tự động hóa phân phối trust bundle và kiểm định tuân thủ đồng bộ trên mọi node backend."
+        knowledge: "TLS termination tập trung giảm gánh nặng quản trị PKI và thống nhất chính sách thu hồi tại biên nhưng đòi hỏi bảo vệ chặt chẽ proxy cùng đoạn kết nối nội bộ. Ngược lại, TLS passthrough giữ nguyên phiên mật mã tới tận backend nhưng đẩy độ phức tạp phân phối trust store, bộ nhớ đệm OCSP/CRL và nguy cơ lệch cấu hình (configuration drift) xuống từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một load balancer tái sử dụng kết nối TLS tới backend cho nhiều request từ các client đã xác thực khác nhau; backend không nhận được identity context chính xác cho từng request, hãy đánh giá connection-level authentication và request-level authorization."
+        resolve: "Khi load balancer gộp nhiều phiên client vào chung một connection pool tới backend, phải trích xuất danh tính client đã xác thực ở tầng kết nối phía trước và gắn tường minh vào từng request (qua header được bảo vệ bởi mTLS nội bộ hoặc token ký ngắn hạn) để backend phân quyền theo từng request. Nếu backend tự xác thực trực tiếp qua chứng chỉ, phải tắt ghép kênh chéo client hoặc tách connection pool theo từng danh tính chứng chỉ."
+        knowledge: "Xác thực chứng chỉ trong TLS gắn liền với vòng đời một kết nối (connection-level), còn xử lý nghiệp vụ và phân quyền diễn ra ở mức yêu cầu (request-level). Việc tái sử dụng một kết nối backend cho nhiều client khác nhau mà không truyền ngữ cảnh danh tính theo từng request sẽ gây nhầm lẫn danh tính chéo (cross-user identity confusion)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một client certificate được thay mới nhưng HTTP connection pool tiếp tục dùng TLS connection đã bắt tay bằng certificate cũ; hệ thống ghi nhận danh tính cũ sau khi rotation, hãy phân tích hành vi connection reuse và thời điểm tạo kết nối mới."
+        resolve: "Tích hợp cơ chế làm mới kết nối vào quy trình xoay vòng chứng chỉ (certificate rotation): khi client thay chứng chỉ mới, phải chủ động đóng hoặc đánh dấu hết hạn các kết nối nhàn rỗi trong HTTP connection pool để buộc thiết lập phiên TLS mới với cặp khóa mới. Phía server cũng nên đặt giới hạn thời gian sống tối đa cho kết nối (max connection age) để đảm bảo các phiên cũ sớm tái bắt tay."
+        knowledge: "Trong TLS, chứng chỉ client chỉ được trao đổi và xác minh tại thời điểm handshake ban đầu (hoặc khi có cơ chế tái xác thực sau bắt tay); mọi request kế tiếp trên kết nối được tái sử dụng vẫn mang ngữ cảnh danh tính của lần bắt tay cũ. Vì vậy việc thay tệp chứng chỉ mới sẽ không có hiệu lực cho tới khi kết nối TLS mới được tạo lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng bật TLS session resumption và tiếp tục chấp nhận phiên được thiết lập trước khi certificate bị thu hồi; hãy đánh giá cách session ticket lifetime và revocation policy ảnh hưởng đến xác thực lại."
+        resolve: "Rút ngắn thời gian sống của TLS session ticket/session ID sao cho phù hợp với độ trễ thu hồi chấp nhận được (hoặc tắt session resumption đối với các cổng đặc quyền cao yêu cầu kiểm tra thu hồi tức thời). Khi có sự kiện thu hồi chứng chỉ khẩn cấp, thực hiện xoay khóa mã hóa session ticket và xóa bộ nhớ đệm phiên trên máy chủ để buộc mọi client bắt tay lại đầy đủ."
+        knowledge: "TLS session resumption (qua Session ID hoặc Session Ticket) cho phép bỏ qua bước trao đổi chứng chỉ đầy đủ nhằm tối ưu hiệu năng bằng cách tái sử dụng bí mật phiên đã thỏa thuận trước đó. Điều này tạo ra khoảng trễ thu hồi (revocation gap) trong suốt thời hạn ticket vì máy chủ không kiểm tra lại CRL/OCSP khi nối lại phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Xoay vòng CA, xử lý lộ khóa CA và thiết bị ngoại tuyến"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ đối tác đổi CA phát hành certificate nhưng thông báo thay đổi chỉ được cập nhật trên một node; các node còn lại từ chối request hợp lệ hoặc tin cậy CA cũ, hãy phân tích quy trình CA rollover."
+        resolve: "Thực hiện CA rollover theo quy trình chuyển tiếp nhiều pha có tự động hóa phân phối cấu hình: giai đoạn song song nạp cả CA cũ và CA mới vào trust store trên toàn bộ cụm node và xác minh đồng bộ trước ngày đối tác chuyển đổi; chỉ gỡ bỏ CA cũ đồng loạt sau khi xác nhận mọi client đối tác đã chuyển sang chứng chỉ do CA mới cấp và kết thúc giai đoạn chuyển tiếp."
+        knowledge: "Xoay vòng CA (CA rollover) trong hệ thống phân tán đòi hỏi giai đoạn chồng lấn (overlap period) nơi trust store chứa đồng thời cả hai trust anchor để tránh đứt gãy dịch vụ. Cập nhật thủ công rời rạc từng node gây mất đồng nhất cụm, dẫn đến hiện tượng kết nối lúc thành công lúc thất bại tùy vào node tiếp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một root CA sắp hết hạn và tổ chức cài root mới nhưng không triển khai đầy đủ intermediate chain tới tất cả client; một nhóm thiết bị mất kết nối sau ngày chuyển đổi, hãy đánh giá chiến lược trust anchor transition."
+        resolve: "Lập kế hoạch chuyển đổi trust anchor sớm trước ngày hết hạn của root CA cũ: phân phối trước Root CA mới vào trust store của các điểm xác thực, đồng thời triển khai đầy đủ chuỗi Intermediate CA mới (hoặc chứng chỉ ký chéo từ cả root cũ và root mới) tới toàn bộ client và máy chủ trước khi cắt chuyển. Kiểm thử xác minh chuỗi trên từng phân nhóm thiết bị cũ trước khi thu hồi root hết hạn."
+        knowledge: "Quá trình xây dựng chuỗi X.509 đòi hỏi sự hiện diện đồng bộ của cả trust anchor mới tại bên xác minh lẫn intermediate chain tương ứng tại bên xuất trình chứng chỉ. Sử dụng chứng chỉ ký chéo (cross-signing) giúp duy trì tương thích ngược cho các thiết bị chậm cập nhật trust store trong thời gian chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một certificate được cấp từ intermediate CA đã bị xâm nhập; tổ chức chỉ xóa root CA khỏi một số trust store nhưng vẫn giữ intermediate trong nơi khác, hãy phân tích phạm vi containment và thu hồi."
+        resolve: "Thực hiện cô lập triệt để bằng cách thu hồi ngay chính chứng chỉ của Intermediate CA bị xâm nhập tại Root CA (cập nhật vào CRL và OCSP), đồng thời gỡ bỏ Intermediate CA đó cùng mọi chứng chỉ lá do nó phát hành chưa được tái cấp an toàn khỏi toàn bộ trust store và bộ nhớ đệm trên mọi môi trường. Tránh xóa nhầm Root CA nếu các nhánh Intermediate CA khác vẫn an toàn, nhưng đảm bảo không hệ thống nào tin cậy trực tiếp Intermediate bị lộ."
+        knowledge: "Nếu một Intermediate CA bị đưa trực tiếp vào trust store như một trust anchor độc lập hoặc được lưu đệm cục bộ, việc gỡ bỏ Root CA phía trên không ngăn được hệ thống tin cậy các chứng chỉ từ Intermediate đó. Cô lập sự cố (containment) hiệu quả phải nhắm đúng vào thực thể CA bị xâm nhập trên toàn bộ hạ tầng tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một CA nội bộ bị nghi lộ private key ký; các certificate đã phát hành vẫn còn hạn và nhiều dịch vụ tiếp tục tin cậy chain đó, hãy đánh giá ưu tiên ứng phó, thay CA và tái cấp credential."
+        resolve: "Kích hoạt quy trình ứng phó sự cố PKI mức độ khẩn cấp: trước hết dựng một CA mới hoàn toàn sạch và cô lập khỏi hạ tầng cũ, triển khai song song việc tái cấp toàn bộ chứng chỉ thiết yếu từ CA mới với cặp khóa mới, đồng thời chuyển trust store các dịch vụ sang CA mới và gỡ bỏ triệt để CA bị lộ. Thực hiện điều tra nguyên nhân rò rỉ khóa CA trước khi vận hành lâu dài."
+        knowledge: "Khi khóa riêng của CA bị xâm nhập, kẻ tấn công có thể tự ý ký vô số chứng chỉ giả mạo bất kỳ danh tính nào mà không để lại dấu vết trong nhật ký cấp phát của hệ thống CA hợp pháp. Vì vậy mọi chứng chỉ nằm dưới chuỗi CA đó đều mất hoàn toàn giá trị bảo chứng và buộc phải thay thế gốc tin cậy thay vì chỉ thu hồi lẻ tẻ vài chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống có nhiều CA cho user, workload và thiết bị nhưng chính sách đặt tên certificate không phân biệt loại chủ thể; certificate của thiết bị được chấp nhận như certificate người dùng, hãy phân tích certificate policy và EKU."
+        resolve: "Phân tách rõ cấu trúc phát hành và quy tắc nhận diện giữa các nhóm chủ thể: sử dụng Certificate Policy OID riêng, định dạng SAN khác biệt (ví dụ URI/DNS cho thiết bị hoặc workload, UPN/email cho người dùng) hoặc EKU riêng cho từng CA, và bắt buộc bộ xác thực kiểm tra đúng Policy OID, EKU và mẫu định danh mong đợi cho từng loại điểm truy cập. Không dùng chung một trust store gộp mọi CA nếu ứng dụng không kiểm tra phân loại chủ thể."
+        knowledge: "Trong PKI đa mục đích, việc phân biệt loại thực thể (người dùng, thiết bị, workload) dựa trên Certificate Policy OID, cấu trúc định danh SAN và Extended Key Usage giúp ngăn chặn tình trạng lạm dụng chéo vai trò (cross-principal confusion). Nếu thiếu ràng buộc chính sách ở bên xác minh, mọi chứng chỉ hợp lệ về mặt mật mã từ các CA được tin cậy đều trở nên tương đương nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một client certificate chỉ có thời hạn 30 ngày nhưng hệ thống tự động gia hạn khi thiết bị còn kết nối; thiết bị bị chiếm vẫn liên tục nhận certificate mới, hãy đánh giá điều kiện renewal và tín hiệu thu hồi."
+        resolve: "Không coi kết nối TLS thành công bằng chứng chỉ sắp hết hạn là đủ điều kiện gia hạn: dịch vụ cấp phát tự động phải kiểm tra trạng thái an ninh thiết bị (tín hiệu tuân thủ từ MDM/EDR, không bị đánh dấu mất cắp hay nghi nhiễm), đối chiếu danh sách thu hồi nội bộ và giới hạn số lần tự gia hạn trước khi buộc xác thực lại từ nguồn danh tính gốc. Đồng thời thu hồi ngay chứng chỉ hiện tại và đóng phiên khi phát hiện thiết bị bị chiếm quyền."
+        knowledge: "Chứng chỉ ngắn hạn (short-lived certificate) chỉ giảm thiểu rủi ro khi đi kèm cơ chế kiểm soát nghiêm ngặt lúc gia hạn (renewal gating). Nếu quy trình tự động gia hạn mù quáng cấp nối tiếp dựa trên khóa cũ mà thiếu tín hiệu sức khỏe thiết bị và trạng thái thu hồi, kẻ tấn công chiếm giữ khóa có thể duy trì quyền truy cập vĩnh viễn qua các chu kỳ gia hạn liên tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức muốn dùng certificate authentication cho thiết bị IoT không có đồng hồ chính xác; thiết bị từ chối certificate vì notBefore nằm trong tương lai hoặc chấp nhận certificate quá hạn, hãy phân tích đồng bộ thời gian và giới hạn thiết bị."
+        resolve: "Triển khai nguồn đồng bộ thời gian an toàn (như NTP có xác thực hoặc đồng bộ thời gian qua kênh khởi tạo đã xác thực từ gateway/server) cho thiết bị IoT có khả năng cập nhật, hoặc cấu hình ngưỡng sai lệch đồng hồ có kiểm soát kết hợp phần cứng RTC có pin dự phòng. Đối với thiết bị hạn chế tài nguyên không thể giữ thời gian chính xác, thực hiện kiểm tra thời hạn chứng chỉ thiết bị ở phía server bằng đồng hồ chuẩn của server và giới hạn chặt phạm vi quyền thiết bị."
+        knowledge: "Kiểm tra thời hạn hiệu lực X.509 (notBefore/notAfter) phụ thuộc trực tiếp vào đồng hồ hệ thống đáng tin cậy tại bên xác minh. Khi đồng hồ thiết bị bị trôi hoặc đặt lại về mốc mặc định sau khi mất nguồn, mọi cơ chế kiểm tra thời hạn chứng chỉ và độ tươi mới của CRL/OCSP tại thiết bị đều có nguy cơ từ chối nhầm hoặc chấp nhận chứng chỉ đã hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một thiết bị ngoại tuyến nhiều tháng quay lại mạng với certificate đã hết hạn và không thể truy cập CA để gia hạn; quy trình hỗ trợ đề nghị bỏ qua kiểm tra expiry tạm thời, hãy đánh giá phương án enrollment lại an toàn."
+        resolve: "Từ chối bỏ qua kiểm tra thời hạn chứng chỉ trên hệ thống vận hành chính; thay vào đó thiết kế một vùng mạng hoặc cổng cô lập chuyên biệt cho tái cấp phát (quarantine re-enrollment endpoint) nơi thiết bị ngoại tuyến lâu ngày phải xác minh lại danh tính qua một bằng chứng độc lập (như mã kích hoạt dùng một lần, TPM attestation hoặc phê duyệt kỹ thuật viên) để xin cấp chứng chỉ mới trước khi được phép truy cập mạng chính."
+        knowledge: "Vô hiệu hóa kiểm tra ngày hết hạn (expiry check) sẽ mở lỗ hổng cho các chứng chỉ cũ bị đánh cắp từ lâu hoạt động trở lại mà không cần lưu thông tin thu hồi vĩnh viễn trong CRL. Quy trình enrollment lại trong vùng cách ly đảm bảo mọi thiết bị mất kết nối dài hạn đều phải tái chứng minh tính hợp pháp trước khi quay lại tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân loại Principal, dịch vụ, Workload và Tenant Isolation"
+    cases:
+      - index: 0
+        situation: "Một API B2B xác thực đối tác bằng client certificate nhưng chỉ kiểm tra CA chung, không kiểm tra certificate cụ thể được đăng ký cho đối tác; một khách hàng khác cùng CA có thể gọi API, hãy phân tích allowlist certificate và mapping partner identity."
+        resolve: "Kết hợp xác thực chuỗi CA với kiểm tra danh sách cho phép (allowlist) ở tầng ứng dụng: ánh xạ tường minh dấu vân tay (SHA-256 fingerprint), cặp (Issuer + Serial) hoặc định danh SAN duy nhất đã đăng ký cho từng đối tác với tài khoản đối tác tương ứng. Từ chối mọi chứng chỉ dù hợp lệ về CA nhưng không nằm trong bảng ánh xạ đối tác được cấp phép."
+        knowledge: "Xác thực dựa trên CA chung chỉ chứng minh chứng chỉ do cùng một nhà phát hành ký, không chứng minh chứng chỉ đó thuộc về đối tác cụ thể đang gọi API. Nếu dùng CA công cộng hoặc CA dùng chung nhiều khách hàng mà thiếu identity allowlist, mọi khách hàng khác của CA đó đều vượt qua cổng xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một certificate được cấp cho một tổ chức có nhiều service nhưng không giới hạn audience hoặc service identity; certificate bị dùng để gọi endpoint quản trị ngoài mục đích ban đầu, hãy đánh giá phân tách danh tính và quyền theo dịch vụ."
+        resolve: "Cấp phát chứng chỉ và danh tính riêng biệt cho từng service/nhiệm vụ thay vì dùng chung một chứng chỉ cấp tổ chức cho mọi tích hợp, đồng thời áp dụng kiểm soát phân quyền chi tiết (RBAC/ABAC) theo từng danh tính dịch vụ và ràng buộc endpoint/audience được phép gọi tại API gateway hoặc từng service đích."
+        knowledge: "Xác thực chứng chỉ chỉ xác định danh tính client, không tự định nghĩa phạm vi dịch vụ (audience) mà client đó được phép truy cập. Dùng chung một chứng chỉ rộng cho nhiều mục đích vi phạm nguyên tắc đặc quyền tối thiểu và mở đường cho truy cập trái phép sang các endpoint quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một certificate chứa thông tin vai trò trong custom extension và ứng dụng tin trực tiếp các giá trị đó mà không kiểm tra nguồn cấp hoặc policy hiện hành; quyền của người dùng không được thu hồi sau thay đổi tổ chức, hãy phân tích việc dùng certificate attribute trong authorization."
+        resolve: "Không nhúng các vai trò hoặc quyền hạn thay đổi thường xuyên vào custom extension của chứng chỉ như nguồn chân lý duy nhất; nếu có sử dụng thuộc tính từ chứng chỉ, chỉ dùng để định danh chủ thể rồi tra cứu vai trò và quyền hạn hiện hành từ hệ thống chính sách tập trung (IAM/PDP) kèm kiểm tra nguồn CA phát hành được phép."
+        knowledge: "Thuộc tính nhúng trong chứng chỉ có tính tĩnh trong suốt vòng đời chứng chỉ và khó cập nhật tức thì khi quyền hạn thay đổi. Tin tưởng mù quáng vào custom extension không kiểm soát nguồn cấp làm mất khả năng thu hồi quyền tức thời và dễ gây sai lệch phân quyền so với trạng thái tổ chức thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một người dùng có certificate hợp lệ đăng nhập qua máy tính dùng chung rồi rời đi mà không đóng session; người tiếp theo tiếp tục sử dụng session đã xác thực, hãy đánh giá session lifecycle sau certificate authentication."
+        resolve: "Áp dụng chính sách vòng đời phiên chặt chẽ sau xác thực chứng chỉ: rút ngắn idle timeout và thời hạn phiên trên thiết bị dùng chung, yêu cầu rút smart card/token vật lý gắn với cơ chế tự động khóa màn hình và hủy phiên ứng dụng (session termination), đồng thời hỗ trợ tái xác thực trước các hành động nhạy cảm."
+        knowledge: "Xác thực chứng chỉ ban đầu tạo ra phiên làm việc (session) trên máy trạm hoặc máy chủ; nếu phiên ứng dụng tồn tại độc lập với sự hiện diện liên tục của người dùng hoặc thẻ thông minh, người sử dụng tiếp theo trên cùng thiết bị dùng chung có thể kế thừa trái phép phiên đã xác thực trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức yêu cầu certificate cho đăng nhập nhưng vẫn cho phép fallback sang mật khẩu khi client certificate lỗi; attacker cố ý gây lỗi handshake để ép người dùng vào phương thức yếu hơn, hãy phân tích downgrade path và chính sách fallback."
+        resolve: "Vô hiệu hóa hoàn toàn cơ chế tự động hạ cấp (silent fallback) sang mật khẩu đối với các tài khoản hoặc phân nhóm đã bật bắt buộc chứng chỉ; khi xác thực chứng chỉ thất bại do lỗi kỹ thuật, chỉ cấp quyền tạm thời qua quy trình khôi phục có xác minh MFA độc lập và phê duyệt quản trị viên."
+        knowledge: "Khi một hệ thống hỗ trợ song song cơ chế xác thực mạnh (chứng chỉ) và cơ chế yếu hơn (mật khẩu đơn thuần) qua fallback tự động, mức độ bảo mật thực tế bị kéo xuống bằng phương thức yếu nhất (authentication downgrade attack)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng yêu cầu certificate ở một số URL nhưng không yêu cầu ở endpoint upload và API cũ; người dùng không có certificate vẫn truy cập được dữ liệu qua đường thay thế, hãy đánh giá tính nhất quán của enforcement."
+        resolve: "Thực thi bắt buộc xác thực chứng chỉ đồng nhất ở tầng biên (gateway/listener toàn cục) theo nguyên tắc bảo vệ mặc định cho mọi tuyến, loại bỏ hoặc đóng gói lại các API cũ và endpoint upload vào cùng chính sách mTLS thay vì cấu hình rời rạc theo từng đường dẫn URL."
+        knowledge: "Cấu hình bảo mật rải rác theo từng endpoint rất dễ bỏ sót các đường dẫn phụ, phiên bản API cũ hoặc điểm cuối tải tệp (inconsistent enforcement). Kẻ tấn công luôn tìm điểm vào yếu nhất chưa bật mTLS để truy cập cùng kho dữ liệu phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một server bật mTLS nhưng không phân biệt certificate của người dùng với certificate của service account; một workload tự động được cấp quyền tương đương nhân viên quản trị, hãy phân tích phân loại principal và authorization policy."
+        resolve: "Phân loại rõ ràng loại chủ thể (principal type: human user vs workload/service account) dựa trên cấu trúc định danh, trường SAN, Certificate Policy OID hoặc CA phát hành riêng biệt, và viết chính sách phân quyền tách bạch sao cho service account chỉ sở hữu đúng phạm vi quyền tác vụ tự động cần thiết, không thể kế thừa quyền quản trị của con người."
+        knowledge: "Nếu hệ thống phân quyền chỉ kiểm tra \"đã xác thực mTLS\" mà không phân biệt loại principal, chứng chỉ máy móc và chứng chỉ nhân viên bị hòa làm một. Điều này làm mất khả năng kiểm soát phạm vi đặc quyền giữa tương tác quản trị của con người và giao tiếp dịch vụ tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một certificate client có SAN URI thể hiện workload identity nhưng service mesh chỉ kiểm tra CA và bỏ qua URI SAN; một workload giả danh service khác trong cùng trust domain, hãy đánh giá ràng buộc identity trong xác thực workload."
+        resolve: "Cấu hình chính sách xác thực và ủy quyền của service mesh/backend kiểm tra khớp chính xác giá trị URI SAN (ví dụ định danh chuẩn kiểu SPIFFE ID spiffe://trust-domain/ns/.../sa/...) đối với từng cặp nguồn–đích được phép, thay vì chỉ kiểm tra chữ ký CA của cùng trust domain."
+        knowledge: "Trong mô hình xác thực workload (như SPIFFE/service mesh), mọi workload trong cùng một trust domain đều được ký bởi cùng một CA. Nếu không xác minh trường SAN cụ thể trong chính sách ủy quyền, bất kỳ workload nào trong mesh cũng có thể gọi vào các dịch vụ khác như một thực thể tin cậy ngang hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một tổ chức triển khai certificate authentication cho nhiều tenant nhưng mỗi tenant tự quản lý CA và trust bundle; một trust bundle bị cấu hình nhầm khiến certificate tenant A được chấp nhận trong tenant B, hãy phân tích tenant isolation."
+        resolve: "Cô lập hoàn toàn trust bundle theo từng tenant (per-tenant trust store và listener/routing định danh theo tenant), thực hiện kiểm tra đối chiếu tự động trong quy trình triển khai để đảm bảo CA của tenant A không bao giờ gắn vào ngữ cảnh tenant B, và kết hợp thêm kiểm tra ràng buộc tenant ID ở tầng ứng dụng."
+        knowledge: "Trong kiến trúc đa khách hàng (multi-tenant), sự cố nhầm lẫn trust bundle giữa các tenant dẫn đến vượt biên cách ly ở tầng xác thực (cross-tenant authentication bypass). Khi tenant tự mang CA (BYO-CA), cần tách biệt rành mạch cả cấu hình kho tin cậy lẫn quy trình kiểm định cấu hình trước phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một certificate bị thu hồi sau khi phát hiện private key compromise nhưng các bản sao certificate vẫn được cache tại gateway, proxy và service mesh; một số request tiếp tục thành công, hãy phân tích propagation của trạng thái thu hồi."
+        resolve: "Đồng bộ danh sách thu hồi hoặc danh sách chặn (revocation/deny list) tới toàn bộ gateway, proxy và sidecar theo thời gian thực qua kênh đẩy sự kiện (push propagation), đặt TTL cache trạng thái xác thực thật ngắn, và chủ động ngắt các phiên/kết nối đang mở gắn với serial chứng chỉ bị xâm nhập ngay khi phát lệnh thu hồi."
+        knowledge: "Trong kiến trúc phân tán nhiều tầng (gateway, proxy, service mesh), việc thu hồi tại CA chỉ có tác dụng khi trạng thái đó được lan truyền (propagate) tới mọi điểm thực thi chính sách. Cache trạng thái xác thực hoặc CRL/OCSP cũ tại bất kỳ nút trung gian nào đều tạo ra độ trễ thực thi thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Chẩn đoán Handshake, Path Validation nâng cao, CSR và Pinning"
+    cases:
+      - index: 0
+        situation: "Một nhóm vận hành ghi toàn bộ Subject DN, SAN, serial và certificate PEM vào log để điều tra lỗi; log được chia sẻ rộng và chứa thông tin định danh nhạy cảm, hãy đánh giá tối thiểu hóa dữ liệu và cách audit phù hợp."
+        resolve: "Áp dụng nguyên tắc tối thiểu hóa dữ liệu trong ghi nhật ký (log minimization): thay vì đổ toàn bộ certificate PEM hay PII nhạy cảm vào log vận hành dùng chung, chỉ ghi các trường kỹ thuật cần thiết để truy vết như correlation ID, mã lỗi handshake, Issuer DN, Serial Number hoặc SHA-256 fingerprint của chứng chỉ. Tách riêng audit log bảo mật với kiểm soát truy cập chặt chẽ và chính sách lưu giữ rõ ràng."
+        knowledge: "Mặc dù chứng chỉ số không chứa private key, nội dung Subject DN, email hay tên nhân sự trong SAN vẫn thuộc dữ liệu định danh cá nhân (PII) và cấu trúc hạ tầng nội bộ. Việc ghi tràn lan toàn bộ PEM vào log chia sẻ rộng làm tăng nguy cơ rò rỉ dữ liệu nhạy cảm và vi phạm quy định bảo vệ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một certificate authentication thất bại chỉ trên một vùng triển khai sau khi cập nhật trust bundle; nhóm hỗ trợ chỉ nhận được thông báo handshake failure chung, hãy xây dựng cách thu thập bằng chứng mà không ghi private key hoặc dữ liệu nhạy cảm."
+        resolve: "Thiết lập nhật ký chẩn đoán tập trung ghi nhận mã lỗi TLS alert cụ thể (như unknown_ca, certificate_expired, bad_certificate), bước thất bại trong path validation, chuỗi Subject/Issuer và mã băm SHA-256 của trust bundle đang nạp trên từng vùng triển khai. Đối chiếu fingerprint của trust bundle giữa vùng lỗi và vùng chuẩn để phát hiện lệch cấu hình, đồng thời tuyệt đối không ghi private key hay dữ liệu phiên giải mã."
+        knowledge: "Thông báo lỗi handshake failure chung thường nhằm tránh lộ chi tiết cấu trúc tin cậy ra bên ngoài, nhưng phía máy chủ nội bộ cần ghi nhận mã lý do xác minh X.509 và checksum của trust bundle. So sánh bằng chứng qua fingerprint cho phép cô lập nhanh vùng lỗi mà không làm rò rỉ tài liệu mật mã nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống nhận certificate hợp lệ nhưng không kiểm tra purpose, policy OID hoặc name constraints; certificate được cấp cho một mục đích khác vẫn được chấp nhận, hãy đánh giá các ràng buộc cần áp dụng trong path validation."
+        resolve: "Bật đầy đủ các bước kiểm tra ràng buộc mở rộng trong thuật toán X.509 path validation theo RFC 5280: xác minh Extended Key Usage khớp mục đích sử dụng (như clientAuth), đối chiếu Certificate Policy OID yêu cầu nếu áp dụng phân tầng tin cậy, và thực thi kiểm tra Name Constraints (permittedSubtrees/excludedSubtrees) từ các CA trung gian để chặn mọi chứng chỉ chứa tên miền hoặc URI vượt phạm vi được ủy quyền."
+        knowledge: "Thuật toán xác minh đường dẫn chứng chỉ chuẩn không chỉ kiểm tra chữ ký toán học mà còn truyền các ràng buộc chính sách (policy OID, EKU, name constraints) từ CA xuống chứng chỉ lá. Bỏ qua các extension ràng buộc này cho phép một CA phụ được giới hạn phạm vi cấp chứng chỉ cho bất kỳ tên miền hay mục đích nào ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một quy trình enrollment yêu cầu người dùng tải CSR lên cổng tự phục vụ nhưng không xác minh quyền sở hữu private key hoặc binding giữa CSR và tài khoản đã xác thực; hãy phân tích nguy cơ cấp certificate cho public key do attacker kiểm soát."
+        resolve: "Bắt buộc kiểm tra hai lớp trong quy trình tiếp nhận CSR: thứ nhất, xác minh chữ ký tự chứng (Proof of Possession - PoP) bên trong CSR để chắc chắn bên tạo CSR thực sự giữ private key tương ứng với public key; thứ hai, ràng buộc phiên tải CSR với tài khoản đã xác thực mạnh và ghi đè các trường danh tính (Subject, SAN) theo đúng tài khoản đang đăng nhập thay vì tin cậy nguyên văn nội dung trong CSR."
+        knowledge: "Proof of Possession (PoP) trong CSR ngăn chặn việc gửi khóa công khai của người khác để xin ký, nhưng bản thân CSR vẫn có thể bị lợi dụng nếu thiếu liên kết chặt với phiên người dùng đã xác thực (session binding). Nếu cổng tự phục vụ không trói chặt phiên tài khoản với danh tính được phép cấp, kẻ tấn công có thể chèn public key của mình gắn vào danh tính nạn nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống kiểm tra chữ ký certificate nhưng bỏ qua Basic Constraints và path length của CA trung gian; một certificate end-entity được dùng để ký certificate khác, hãy đánh giá việc xác minh vai trò CA trong chain."
+        resolve: "Bắt buộc kiểm tra extension Basic Constraints (được đánh dấu critical) trên mọi chứng chỉ đóng vai trò phát hành trong chuỗi: chỉ chấp nhận ký tiếp nếu cA=true và độ sâu chuỗi chứng chỉ trung gian phía dưới không vượt quá giá trị pathLenConstraint. Từ chối lập tức mọi chuỗi có chứng chỉ end-entity (cA=false hoặc không có Basic Constraints) xuất hiện ở vị trí issuer."
+        knowledge: "Trong chuẩn X.509 v3, cờ cA trong Basic Constraints phân tách rạch ròi giữa thực thể có thẩm quyền cấp chứng chỉ (CA) và chứng chỉ đầu cuối (end-entity), còn pathLenConstraint giới hạn số cấp CA trung gian tối đa bên dưới. Nếu bộ xác thực bỏ qua kiểm tra này, bất kỳ chủ thể nào sở hữu chứng chỉ end-entity hợp lệ đều có thể tự dựng CA giả để ký tiếp các chứng chỉ khác (CA spoofing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ dùng certificate pinning theo fingerprint nhưng CA đối tác xoay certificate định kỳ; kết nối bị gián đoạn vì pin cũ chưa được cập nhật, hãy phân tích cách quản lý pin rotation và phương án dự phòng."
+        resolve: "Tránh pinning cứng vào một fingerprint chứng chỉ lá duy nhất nếu không tự chủ lịch xoay khóa: chuyển sang ghim khóa công khai (SPKI pinning) hoặc ghim ở cấp Intermediate/Root CA riêng biệt, đồng thời luôn cấu hình ít nhất một backup pin (khóa hoặc chứng chỉ dự phòng đã tạo sẵn) song song với pin hiện hành. Triển khai cơ chế cập nhật cấu hình pin động có chữ ký tin cậy và lên lịch phát hành pin mới trước khi đối tác xoay chứng chỉ."
+        knowledge: "Certificate pinning theo fingerprint của chứng chỉ lá làm mất tính linh hoạt vốn có của PKI vì mọi lần gia hạn hoặc thay khóa của đối tác đều làm thay đổi giá trị băm. Để duy trì độ tin cậy cao mà không tự gây sự cố gián đoạn (bricking), kiến trúc pinning an toàn bắt buộc phải có cặp pin chính–dự phòng (primary và backup pin) cùng quy trình chuyển đổi trước hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Audit truy vết, ứng phó sự cố, vận hành PKI và kiểm thử"
+    cases:
+      - index: 0
+        situation: "Một đội vận hành phát hiện certificate authentication thành công nhưng audit log không ghi được issuer, serial hoặc identity mapping; khi xảy ra truy cập trái phép không thể xác định credential nào đã được dùng, hãy đánh giá yêu cầu audit và khả năng truy vết."
+        resolve: "Chuẩn hóa lược đồ audit log tại mọi điểm xác thực TLS và cổng ứng dụng để ghi nhận đầy đủ các trường truy vết bất biến: dấu thời gian đồng bộ, kết quả xác thực, Issuer DN, Serial Number hoặc SHA-256 fingerprint của chứng chỉ, định danh ánh xạ nội bộ (mapped principal ID), địa chỉ nguồn và correlation ID. Đảm bảo log được đẩy về hệ thống giám sát tập trung chống sửa đổi để phục vụ điều tra sự cố."
+        knowledge: "Một chủ thể có thể sở hữu nhiều chứng chỉ kế tiếp nhau theo thời gian cùng ánh xạ về một tài khoản, nên chỉ ghi tên tài khoản là chưa đủ để điều tra truy cập trái phép. Bộ thông tin (Issuer, Serial Number hoặc Fingerprint, Mapped Identity) là khóa truy vết tối thiểu giúp khẳng định chính xác credential nào đã thực hiện hành vi tại một thời điểm cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sự cố cho thấy private key của một certificate client bị sao chép và dùng từ nhiều địa chỉ mạng cùng lúc; hệ thống chỉ ghi nhận đăng nhập thành công, hãy xây dựng cách phát hiện bất thường, thu hồi certificate và đánh giá phạm vi ảnh hưởng."
+        resolve: "Thiết lập quy tắc phát hiện bất thường trên hệ thống giám sát đối với cùng một serial/fingerprint chứng chỉ xuất hiện đồng thời từ nhiều dải mạng hoặc vị trí địa lý bất hợp lý. Khi kích hoạt cảnh báo: thu hồi ngay chứng chỉ bị sao chép trên CRL/OCSP, chấm dứt mọi phiên đang mở của chủ thể liên quan, truy vết toàn bộ hành động đã thực hiện bằng serial đó trong khung thời gian nghi ngờ và cấp lại chứng chỉ mới gắn phần cứng non-exportable."
+        knowledge: "Khóa riêng của chứng chỉ client lý tưởng nhất phải gắn với một thiết bị hoặc người dùng duy nhất tại một thời điểm; việc sử dụng song song từ nhiều nguồn mạng độc lập là chỉ dấu mạnh mẽ của hành vi đánh cắp và nhân bản khóa (key cloning). Giám sát tương quan theo định danh chứng chỉ cụ thể giúp rút ngắn thời gian phát hiện trước khi thiệt hại lan rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức muốn chuyển từ mật khẩu sang certificate authentication cho toàn bộ nhân viên nhưng chưa có quy trình cấp phát, gia hạn, mất thiết bị và khôi phục; hãy đánh giá các thành phần vận hành cần hoàn thiện trước khi chuyển đổi."
+        resolve: "Hoàn thiện đầy đủ hệ sinh thái vận hành vòng đời PKI trước khi triển khai diện rộng: chuẩn hóa quy trình cấp phát tự động gắn xác minh danh tính ban đầu (onboarding), lưu trữ khóa trong phần cứng an toàn (TPM/smart card/security key), cơ chế gia hạn tự động có kiểm tra trạng thái nhân sự, hạ tầng thu hồi CRL/OCSP sẵn sàng cao, và quy trình xử lý mất thiết bị hoặc khôi phục truy cập tạm thời (break-glass/MFA recovery) có kiểm soát."
+        knowledge: "Xác thực bằng chứng chỉ loại bỏ rủi ro mật khẩu yếu nhưng chuyển dịch thách thức sang quản trị vòng đời thiết bị và hạ tầng PKI. Nếu thiếu quy trình vận hành khép kín từ cấp phát tới khôi phục và thu hồi, tổ chức sẽ đối mặt với nguy cơ khóa cứng người dùng hàng loạt hoặc mở các đường vòng khôi phục kém an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống xác thực bằng certificate phải hoạt động trong thời gian CA hoặc OCSP responder tạm ngừng; các nhóm đề xuất bỏ kiểm tra chain hoặc revocation để duy trì availability, hãy phân tích các lựa chọn dự phòng và giới hạn chấp nhận rủi ro."
+        resolve: "Tuyệt đối không tắt kiểm tra chữ ký và chuỗi CA tin cậy trong bất kỳ tình huống nào; đối với kiểm tra thu hồi khi OCSP responder gián đoạn, thiết kế kiến trúc dự phòng đa tầng gồm cụm OCSP responder sẵn sàng cao, OCSP stapling và chuyển dự phòng sang bản CRL cục bộ còn nằm trong hạn nextUpdate. Chỉ cân nhắc chính sách soft-fail có thời hạn ngắn kèm ghi nhận rủi ro tại các dịch vụ ít nhạy cảm đã được phê duyệt, còn điểm truy cập đặc quyền cao phải giữ fail-closed."
+        knowledge: "Bỏ qua kiểm tra chain đồng nghĩa với vô hiệu hóa hoàn toàn cơ chế xác thực danh tính, mở cửa cho mọi chứng chỉ giả mạo tự ký. Sự đánh đổi giữa tính sẵn sàng (availability) và bảo mật khi dịch vụ PKI gián đoạn phải được giải quyết bằng bộ nhớ đệm có thời hạn rõ ràng (OCSP stapling hoặc CRL cache hợp lệ) thay vì tắt bỏ các bước xác minh cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một cuộc kiểm thử bảo mật chỉ xác minh certificate hợp lệ được chấp nhận mà không thử certificate hết hạn, sai EKU, sai SAN, bị thu hồi, chain không tin cậy hoặc private key không khớp; hãy xây dựng ma trận negative test đầy đủ cho certificate authentication."
+        resolve: "Xây dựng bộ kiểm thử phủ định (negative test matrix) tự động chạy trước mỗi lần phát hành để xác minh hệ thống từ chối dứt khoát mọi trường hợp lỗi: chứng chỉ hết hạn hoặc chưa tới hạn (notBefore/notAfter), sai hoặc thiếu EKU/Key Usage, thiếu intermediate hoặc chain ký bởi CA ngoài trust store, Basic Constraints không hợp lệ, chứng chỉ bị thu hồi qua CRL và OCSP (kể cả kịch bản OCSP unreachable theo chính sách), SAN/Subject không khớp tenant/principal được phép, thiếu client certificate ở tuyến bắt buộc, và chữ ký handshake không khớp private key."
+        knowledge: "Kiểm thử tích cực (positive testing) chỉ chứng minh luồng thông thường hoạt động chứ không phát hiện được các lỗ hổng cấu hình dễ dãi như bỏ qua EKU, không kiểm tra thu hồi hay chấp nhận chứng chỉ tự ký. Ma trận negative test giúp xác thực nguyên tắc từ chối mặc định (fail-closed) hoạt động đúng trên toàn bộ chuỗi xác minh X.509 và tầng ánh xạ danh tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []

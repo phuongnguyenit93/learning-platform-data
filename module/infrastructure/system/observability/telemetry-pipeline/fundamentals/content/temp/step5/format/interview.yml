@@ -1,0 +1,1753 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan kiến trúc và yêu cầu thiết kế Telemetry Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục tiêu của telemetry pipeline trong một hệ thống có nhiều ứng dụng và backend quan sát như thế nào?"
+        knowledge: "Nguyên lý tách lớp thu thập khỏi lưu trữ (decoupling), chuẩn hóa đa tín hiệu (metrics, logs, traces), lọc/giảm tải trước khi xuất và định tuyến linh hoạt tới nhiều backend mà không phải sửa mã nguồn từng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả đường đi của một sự kiện telemetry từ lúc ứng dụng tạo ra đến khi có thể truy vấn ở backend ra sao?"
+        knowledge: "Vòng đời sự kiện telemetry qua các chặng: instrumentation tạo tín hiệu, SDK gom lô và xuất qua giao thức (như OTLP), receiver tiếp nhận, processor chuẩn hóa/lọc/lấy mẫu, exporter đẩy vào hàng đợi gửi tới backend lập chỉ mục để truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt các vai trò nguồn phát, receiver, processor, exporter và storage trong pipeline như thế nào?"
+        knowledge: "Trách nhiệm từng thành phần trong mô hình pipeline: nguồn phát sinh telemetry; receiver thu nhận và chuyển đổi định dạng đầu vào; processor biến đổi, lọc, làm giàu, gom lô; exporter mã hóa, retry và gửi đi; storage lưu bền và phục vụ truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định những yêu cầu chức năng và phi chức năng cần thu thập trước khi thiết kế pipeline ra sao?"
+        knowledge: "Cách thu thập yêu cầu thiết kế: loại tín hiệu và backend đích (chức năng) cùng lưu lượng đỉnh, độ trễ chấp nhận được, ngưỡng mất dữ liệu, ngân sách lưu trữ, bảo mật dữ liệu nhạy cảm và khả năng chịu lỗi (phi chức năng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh việc ứng dụng gửi telemetry trực tiếp đến backend với gửi qua tầng thu nhận trung gian như thế nào?"
+        knowledge: "Đánh đổi giữa gửi trực tiếp (ít hop, cấu hình đơn giản ban đầu nhưng phụ thuộc vendor, khó đổi đích, tăng tải kết nối lên backend) và tầng thu nhận trung gian (tách coupling, tập trung hóa xử lý/bảo mật/routing nhưng thêm hop cần vận hành)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dựa trên những rủi ro nào để quyết định tách đường truyền telemetry khỏi đường xử lý request nghiệp vụ?"
+        knowledge: "Nguyên tắc cách ly lỗi (fault isolation): tránh I/O mạng chậm, retry, tràn bộ nhớ hoặc nghẽn backend quan sát gây backpressure làm tăng độ trễ hay gián đoạn luồng xử lý request nghiệp vụ chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt telemetry pipeline và hệ thống xử lý sự kiện nghiệp vụ dựa trên mức bảo đảm và cách dùng dữ liệu ra sao?"
+        knowledge: "Khác biệt về ngữ nghĩa giao nhận và mục đích: dữ liệu nghiệp vụ đòi hỏi bảo đảm chặt chẽ, thứ tự nghiêm ngặt và tính nhất quán giao dịch; telemetry chấp nhận đánh đổi lấy thông lượng cao, độ trễ thấp, tổng hợp/lấy mẫu và ưu tiên không ảnh hưởng tải chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định loại tín hiệu nào cần ưu tiên độ trễ thấp và loại nào có thể xử lý theo lô như thế nào?"
+        knowledge: "Phân loại theo mục đích vận hành: cảnh báo thời gian thực, audit log bảo mật hoặc metric SLO cần độ trễ thấp; log phân tích dài hạn, trace chẩn đoán hoặc dữ liệu lưu trữ lạnh có thể gom lô lớn để tối ưu thông lượng và chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn mức độ tập trung của cấu hình pipeline giữa các nhóm phát triển và vận hành ra sao?"
+        knowledge: "Mô hình phân quyền quản trị cấu hình: đội phát triển kiểm soát instrumentation và ngữ cảnh nghiệp vụ tại nguồn, còn đội nền tảng quản lý chuẩn chung, bảo mật, routing và hạn mức tập trung ở gateway để cân bằng tự chủ và tính nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn mô tả những điểm có thể làm mất hoặc biến đổi dữ liệu trong một pipeline nhiều chặng như thế nào?"
+        knowledge: "Các điểm rủi ro dọc pipeline: SDK drop khi tràn buffer, receiver từ chối do sai schema hoặc quá tải, processor lọc/redaction/lấy mẫu, memory limiter ép drop, queue tràn khi mất kết nối backend hoặc lỗi chuyển đổi kiểu ở exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá sự khác nhau giữa độ đầy đủ telemetry và khả năng truy vấn dữ liệu ở backend ra sao?"
+        knowledge: "Phân biệt việc pipeline truyền đủ bản ghi (completeness) với việc dữ liệu có cấu trúc, nhãn chuẩn hóa, liên kết ngữ cảnh và cardinality hợp lý để backend lập chỉ mục, lọc và truy vấn hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn ranh giới quản trị giữa instrumentation trong ứng dụng và xử lý tập trung ở pipeline như thế nào?"
+        knowledge: "Nguyên tắc đặt xử lý đúng tầng: ngữ cảnh đặc thù code (span, exception, business tag) thuộc instrumentation; chuẩn hóa schema liên dịch vụ, làm sạch bí mật, lọc nhiễu và định tuyến đa đích đặt tại pipeline tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định các yêu cầu về dung lượng, độ trễ, độ tin cậy và quyền riêng tư từ một hệ thống mẫu ra sao?"
+        knowledge: "Phương pháp định lượng yêu cầu: ước tính RPS và kích thước bản ghi để tính băng thông và bộ đệm, xác định độ trễ tươi mới cho cảnh báo, mức chịu mất dữ liệu theo từng loại tín hiệu và danh sách dữ liệu PII/bí mật cần che chắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế sơ đồ kiến trúc pipeline để người vận hành xác định được từng điểm chịu trách nhiệm như thế nào?"
+        knowledge: "Nguyên tắc tài liệu hóa kiến trúc vận hành: thể hiện rõ nguồn phát, giao thức, các tầng agent/gateway, vị trí buffer/queue, điểm thực thi chính sách, luồng xuất theo từng tín hiệu, ranh giới mạng và tuyến tự giám sát (self-telemetry)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn giải thích vì sao telemetry pipeline cũng cần được giám sát như một dịch vụ production như thế nào?"
+        knowledge: "Nguyên lý giám sát công cụ giám sát (meta-observability): pipeline là hạ tầng trọng yếu có thể nghẽn CPU/RAM, tràn queue hoặc rớt dữ liệu âm thầm; nếu không theo dõi sức khỏe độc lập sẽ gây mù quan sát đúng lúc hệ thống gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mô hình dữ liệu, chuẩn hóa tín hiệu và bảo toàn ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Bạn mô tả đặc điểm dữ liệu metrics, logs và traces ảnh hưởng đến cách truyền, xử lý và lưu trữ ra sao?"
+        knowledge: "Đặc trưng từng tín hiệu: metrics dạng chuỗi số có tính tổng hợp và nhạy cảm cardinality; logs là bản ghi sự kiện khối lượng lớn cần phân tích văn bản và retention; traces là đồ thị span liên kết qua trace ID đòi hỏi giữ nguyên quan hệ cha-con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt metric sample, log record và span khi thiết kế một receiver chung như thế nào?"
+        knowledge: "Cấu trúc mô hình dữ liệu thống nhất (như OTLP): metric sample mang tên đo, kiểu tổng hợp, temporality và điểm dữ liệu theo nhãn; log record mang timestamp, severity, body và ngữ cảnh trace; span mang trace/span/parent ID, khoảng thời gian, trạng thái và sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định cách giữ timestamp gốc của sự kiện dù telemetry tới Collector chậm hơn thực tế ra sao?"
+        knowledge: "Phân biệt thời điểm phát sinh sự kiện (event/observation timestamp) với thời điểm thu nhận (ingest timestamp): cần bảo toàn trường timestamp gốc từ nguồn qua mọi bước parse, buffering và retry thay vì ghi đè bằng đồng hồ của Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý dữ liệu được gửi từ những máy có đồng hồ hệ thống lệch nhau như thế nào?"
+        knowledge: "Xử lý lệch đồng hồ (clock skew): đồng bộ thời gian nền bằng NTP/chrony, ghi nhận độ lệch giữa timestamp nguồn và thời điểm nhận để phát hiện dữ liệu tương lai/quá khứ bất thường, và tránh tính độ trễ liên máy bằng hiệu hai đồng hồ chưa đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quyết định metadata nào phải gắn vào resource và metadata nào thuộc từng bản ghi telemetry như thế nào?"
+        knowledge: "Phân cấp thuộc tính theo phạm vi: resource attributes mô tả thực thể phát sinh ổn định (service, host, pod, region) dùng chung cho mọi tín hiệu; record/span attributes mô tả ngữ cảnh riêng của từng sự kiện hoặc request cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế quy ước service.name, environment và region để tương quan dữ liệu từ nhiều tín hiệu ra sao?"
+        knowledge: "Chuẩn hóa quy ước đặt tên ngữ nghĩa (semantic conventions): thống nhất khóa và tập giá trị cho service.name, deployment.environment, cloud.region trên cả logs, metrics và traces để thực hiện pivot, lọc và đối chiếu chéo không bị đứt gãy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra metric counter, gauge và histogram có được biểu diễn đúng sau khi qua pipeline như thế nào?"
+        knowledge: "Ngữ nghĩa từng loại metric: counter tăng đơn điệu (hoặc delta dương), gauge phản ánh giá trị tức thời, histogram bảo toàn ranh giới bucket, tổng và số lần đếm; cần kiểm tra không bị đổi kiểu, mất monotonicity hay sai phép gộp khi chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt cumulative và delta temporality khi một nguồn metric và backend có yêu cầu khác nhau ra sao?"
+        knowledge: "Khác biệt giữa cumulative (tích lũy từ mốc bắt đầu, chịu mất gói tốt nhưng cần nhớ trạng thái khi chuyển đổi) và delta (chênh lệch mỗi khoảng thu, nhẹ trạng thái nhưng nhạy cảm với mất dữ liệu), quyết định chuyển đổi có trạng thái hay đổi từ SDK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định nguy cơ chuyển đổi metric temporality sai khi một tiến trình khởi động lại như thế nào?"
+        knowledge: "Khi tiến trình khởi động lại, bộ đếm cumulative đặt lại về 0 (reset); nếu tầng chuyển đổi cumulative-to-delta không phát hiện start_time mới hoặc reset đột ngột sẽ tính ra delta âm hoặc tăng vọt giả tạo làm sai lệch chỉ số tốc độ (rate)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giữ trace ID, span ID và parent span ID nhất quán khi chuyển traces qua nhiều thành phần ra sao?"
+        knowledge: "Bảo toàn định danh phân tán và truyền ngữ cảnh (context propagation như W3C Trace Context): giữ nguyên định dạng byte/hex của trace_id, span_id, parent_span_id qua các lớp serialize/deserialize mà không tự sinh lại hoặc cắt ngắn làm gãy cây span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra một pipeline có làm thay đổi quan hệ giữa các span hoặc làm mất span links như thế nào?"
+        knowledge: "Kiểm thử toàn vẹn đồ thị trace: đối chiếu cấu trúc span trước và sau pipeline để bảo đảm parent_span_id, span kind, span links giữa các trace bất đồng bộ và thuộc tính quan hệ không bị processor xóa nhầm hoặc tái tạo sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định trường severity, body và attributes cần giữ khi chuẩn hóa logs ra sao?"
+        knowledge: "Mô hình hóa log có cấu trúc: chuẩn hóa mức độ nghiêm trọng (severity number/text), tách trường thông điệp chính (body) khỏi các trường metadata có thể lập chỉ mục (attributes) và giữ lại trường lỗi/ngữ cảnh cần cho điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn liên kết logs với traces bằng trace ID và span ID ở các điểm xử lý khác nhau như thế nào?"
+        knowledge: "Cơ chế log-trace correlation: nhúng trace_id và span_id vào log record ngay tại lớp logging/instrumentation trong ngữ cảnh thực thi, hoặc trích xuất từ log có cấu trúc ở tầng processor về đúng trường định danh chuẩn của mô hình log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá tác động của việc rút gọn attributes tới khả năng điều tra một request cụ thể ra sao?"
+        knowledge: "Đánh đổi giữa tiết kiệm chi phí/băng thông và năng lực gỡ lỗi: việc cắt bỏ hoặc bớt attribute có thể xóa mất mã lỗi chi tiết, endpoint hay định danh giao dịch, khiến không thể khoanh vùng nguyên nhân gốc khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định khả năng dùng exemplar để đi từ metric bất thường đến trace liên quan như thế nào?"
+        knowledge: "Cơ chế exemplar đính kèm cặp trace_id/span_id mẫu vào điểm dữ liệu metric (đặc biệt trên histogram độ trễ hoặc counter lỗi), cho phép người vận hành nhảy trực tiếp từ biểu đồ spike sang trace đại diện nếu pipeline bảo toàn và backend hỗ trợ exemplar."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn mô tả những trường dữ liệu bắt buộc và tùy chọn cần xác minh khi tiếp nhận telemetry ra sao?"
+        knowledge: "Kiểm soát hợp đồng dữ liệu (data contract) tại điểm thu nhận: xác định các trường tối thiểu để định tuyến và truy vấn (timestamp, tên tín hiệu, định danh dịch vụ/môi trường, giá trị đo hợp lệ) và phân tách với trường tùy chọn để quyết định từ chối, gán mặc định hay cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xử lý một tín hiệu có kiểu dữ liệu hoặc đơn vị không nhất quán với tài liệu nguồn như thế nào?"
+        knowledge: "Xử lý bất nhất schema và đơn vị: phát hiện sai lệch kiểu (chuỗi vs số) hoặc đơn vị (ms vs s, byte vs KB), chuẩn hóa tường minh tại processor bằng chuyển đổi có đơn vị rõ ràng hoặc gắn cờ/cách ly và phản hồi đội phát triển sửa tại nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xác định trường hợp nào cần chuyển từ dữ liệu thô sang dữ liệu tổng hợp trước khi xuất đến backend ra sao?"
+        knowledge: "Tiêu chí tiền tổng hợp (pre-aggregation): áp dụng khi volume sự kiện/log quá lớn chỉ cần đếm tỷ lệ, SLO hoặc thống kê phân bố theo nhóm cố định, trong khi vẫn giữ dữ liệu thô cho các sự kiện lỗi hiếm hoặc luồng điều tra chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn chọn cách giải thích các khoảng trống dữ liệu khi một service không phát sinh traffic và khi pipeline bị lỗi như thế nào?"
+        knowledge: "Phân biệt không có dữ liệu do nhàn rỗi với mất dữ liệu do sự cố: cần đối chiếu thêm heartbeat/scrape status của nguồn, số liệu self-telemetry của receiver/exporter (accepted/dropped/failed) và trạng thái hàng đợi thay vì chỉ nhìn khoảng trống trên biểu đồ ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn thiết kế phân loại nguồn theo host, container, service và tenant mà không tăng cardinality không cần thiết ra sao?"
+        knowledge: "Kiểm soát cardinality theo tín hiệu: giữ thông tin chi tiết vòng đời ngắn (container/pod ID) ở logs/traces và resource metadata phù hợp, còn ở metrics chỉ giữ tập nhãn có tập giá trị hữu hạn ổn định (service, environment, region, tenant) và tổng hợp bỏ nhãn biến thiên cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Topology Agent/Gateway, cân bằng tải và điều phối phân tán"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt mô hình agent chạy sát nguồn với mô hình gateway tập trung khi thu thập telemetry như thế nào?"
+        knowledge: "Vai trò hai tầng kiến trúc: agent chạy cục bộ gần workload để đọc file, thu metric host/localhost và đệm ngắn; gateway chạy như cụm dịch vụ trung gian độc lập để làm giàu, lọc tập trung, tail sampling, bảo mật và xuất tới nhiều backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn sidecar, DaemonSet hoặc agent trên host theo loại workload như thế nào?"
+        knowledge: "Tiêu chí chọn vị trí triển khai agent: DaemonSet/host agent tối ưu tài nguyên dùng chung theo node và thu log/metric mức máy; sidecar phù hợp khi cần cô lập nghiêm ngặt theo tenant, chia sẻ vòng đời pod hoặc không có quyền truy cập host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá ưu điểm của agent gần nguồn khi cần đọc file log hoặc nhận metric từ localhost ra sao?"
+        knowledge: "Lợi thế cục bộ (locality): agent truy cập trực tiếp hệ thống file log trên node, nhận push qua loopback độ trễ thấp không qua mạng ngoài, tự làm giàu metadata host/pod tại chỗ và đóng vai trò bộ đệm bảo vệ trước khi truyền lên gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định khi nào cần gateway chung để quản lý định tuyến, xác thực và xử lý dữ liệu tập trung như thế nào?"
+        knowledge: "Động lực dựng tầng gateway: khi cần gom luồng từ nhiều agent/vùng, giữ bí mật API key backend tập trung (tránh rải xuống mọi node), thực thi định tuyến/chính sách thống nhất, hoặc chạy xử lý nặng trạng thái như tail sampling và giảm tải kết nối lên backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh chi phí tài nguyên giữa một agent cho mỗi workload với một agent cho mỗi node ra sao?"
+        knowledge: "Phân tích chi phí cố định (overhead) của CPU/RAM: mô hình sidecar nhân chi phí bộ nhớ nền, hàng đợi và kết nối mạng theo số lượng pod; mô hình mỗi node chia sẻ tài nguyên thu gom cho nhiều workload nhưng cần kiểm soát cô lập để một workload không chiếm hết hạn mức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế topology agent-gateway nhiều tầng cho hệ thống trải trên nhiều vùng như thế nào?"
+        knowledge: "Thiết kế phân cấp theo vùng (multi-region): agent gửi về cụm gateway trong cùng vùng để xử lý/nén/làm sạch cục bộ trước khi truyền qua liên vùng hoặc xuất tới backend vùng/toàn cầu, kèm cơ chế dự phòng liên vùng khi vùng chính suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích rủi ro điểm lỗi đơn khi nhiều ứng dụng cùng gửi tới một gateway như thế nào?"
+        knowledge: "Phân tích miền lỗi (blast radius): một gateway đơn lẻ bị sập, quá tải hoặc bảo trì sẽ làm toàn bộ ứng dụng phụ thuộc mất khả năng xuất telemetry đồng thời, gây tràn bộ đệm cục bộ ở agent hoặc drop dữ liệu diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định yêu cầu dự phòng và cách chia tải khi triển khai nhiều gateway như thế nào?"
+        knowledge: "Yêu cầu sẵn sàng cao (HA) cho tầng gateway: triển khai tối thiểu N+1 replica trải trên nhiều availability zone, dùng health/readiness probe loại node lỗi, kết hợp cơ chế cân bằng tải và kiểm soát tỷ lệ kết nối lại để tránh dồn tải vào các node còn sống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn cân bằng tải đến gateway dựa trên kết nối, request hay trace ID theo yêu cầu xử lý như thế nào?"
+        knowledge: "Phù hợp giữa thuật toán cân bằng tải và tính chất giao thức/xử lý: gRPC dùng HTTP/2 kết nối dài dễ lệch tải nếu chỉ cân bằng tầng L4 (cần L7/client-side LB); riêng tail sampling bắt buộc định tuyến nhất quán theo trace_id để mọi span cùng trace về cùng một gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá ảnh hưởng của việc một agent tạm mất kết nối gateway tới telemetry đang nằm trong bộ nhớ ra sao?"
+        knowledge: "Tác động của ngắt kết nối hạ lưu: dữ liệu chưa gửi tích tụ trong memory queue làm tăng áp lực RAM; nếu mất kết nối kéo dài vượt ngưỡng memory limiter hoặc dung lượng bộ đệm (và không có persistent queue), agent sẽ từ chối nhận mới hoặc drop dữ liệu cũ trong RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế đường đi telemetry cho Kubernetes có pod tạo và hủy liên tục như thế nào?"
+        knowledge: "Thích ứng vòng đời động trong Kubernetes: thu nhận qua DaemonSet/Service nội bộ ổn định, làm giàu metadata pod/namespace qua Kubernetes API cache cục bộ, bảo đảm flush nhanh hoặc đọc kịp log trước khi pod/container bị dọn dẹp hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định yêu cầu service discovery khi endpoint nguồn hoặc gateway thay đổi IP như thế nào?"
+        knowledge: "Cơ chế khám phá đích động (service discovery): dùng DNS/headless service, Kubernetes endpoint discovery hoặc control plane cập nhật động danh sách IP target scrape và gateway pool, kết hợp TTL ngắn và tái kết nối chủ động khi danh sách thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra dữ liệu bị gửi trùng do hai agent cùng đọc một nguồn log bằng cách nào?"
+        knowledge: "Phát hiện thu thập trùng (duplicate ingestion): rà soát cấu hình đường dẫn include/exclude chồng chéo (như sidecar và DaemonSet cùng tail một file), kiểm tra các bản ghi giống hệt nội dung nhưng khác metadata nguồn agent hoặc đối chiếu file inode/fingerprint đang được theo dõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt việc chạy gateway theo Deployment với việc dùng DaemonSet khi cần thu nhận từ node ra sao?"
+        knowledge: "Khác biệt mục đích lập lịch Kubernetes: DaemonSet bảo đảm mỗi node có đúng một instance để đọc tài nguyên cục bộ trên node; Deployment tách rời khỏi từng node để scale ngang linh hoạt theo lưu lượng toàn cụm cho tầng gateway xử lý tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tổ chức cấu hình riêng theo vùng nhưng vẫn giữ chính sách chung cho toàn hệ thống như thế nào?"
+        knowledge: "Phân tách cấu hình nền và tham số vùng: tách phần pipeline chuẩn (redaction, chuẩn hóa schema, quy tắc bảo mật) thành module dùng chung qua Config-as-Code, và ghi đè có kiểm soát các tham số vùng (endpoint, tên region, hạn mức, retention) qua biến môi trường hoặc overlay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn quyết định khi nào đặt pipeline tại edge để giảm lưu lượng qua WAN như thế nào?"
+        knowledge: "Tiêu chí xử lý tại biên (edge filtering/aggregation): đặt pipeline tại edge khi băng thông WAN đắt hoặc không ổn định, cần lọc bỏ nhiễu/debug, tổng hợp metrics và nén mạnh trước khi truyền về trung tâm, hoặc khi quy định yêu cầu dữ liệu thô không rời vùng biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đánh giá ảnh hưởng của một tầng gateway bổ sung đến độ trễ và khả năng chịu lỗi ra sao?"
+        knowledge: "Đánh đổi của kiến trúc thêm hop: mỗi tầng gateway bổ sung độ trễ gom batch, truyền mạng và serialization, đồng thời tạo thêm điểm có thể nghẽn hoặc lỗi cần giám sát; đổi lại giúp gom bộ đệm, hấp thụ burst và cô lập sự cố backend tốt hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xác định đường truyền telemetry nên dùng mạng riêng hay Internet dựa trên yêu cầu bảo mật như thế nào?"
+        knowledge: "Đánh giá bề mặt tấn công và tuân thủ: dữ liệu nội bộ, PII tiềm ẩn hoặc thông tin hạ tầng nhạy cảm nên đi qua mạng riêng (VPC peering, PrivateLink, VPN) để tránh lộ lưu lượng và hạn chế DDoS; nếu buộc qua Internet phải áp dụng mTLS, xác thực mạnh và làm sạch dữ liệu trước khi rời biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn thiết kế cơ chế chuyển đích tạm thời khi một gateway hoặc vùng thu nhận gặp sự cố ra sao?"
+        knowledge: "Cơ chế failover đa đích: kết hợp health check chủ động ở tầng LB/client, failover exporter hoặc DNS định tuyến sang cụm gateway dự phòng, kèm kiểm soát năng lực cụm dự phòng để không bị hiệu ứng sập dây chuyền khi gánh thêm tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thu nhận dữ liệu (Receivers): OTLP, Filelog, Pull/Push và kiểm soát đầu vào"
+    questions:
+      - index: 0
+        question: "Bạn xác định vai trò của receiver trong việc chấp nhận dữ liệu từ từng giao thức và nguồn như thế nào?"
+        knowledge: "Nhiệm vụ của receiver ở đầu vào pipeline: mở cổng lắng nghe (push) hoặc chủ động truy vấn/đọc nguồn (pull/tail), giải mã giao thức nguồn (OTLP, Prometheus, syslog, file...), ánh xạ về mô hình dữ liệu nội bộ chuẩn và chuyển cho pipeline tiêu thụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn receiver OTLP khi ứng dụng đã dùng OpenTelemetry SDK theo những điều kiện nào?"
+        knowledge: "Điều kiện áp dụng OTLP receiver: ứng dụng xuất dữ liệu chuẩn OTLP, cần nhận đồng nhất cả traces/metrics/logs qua một giao thức mở, xác định rõ phiên bản giao thức tương thích, cổng gRPC/HTTP, chính sách TLS/xác thực và giới hạn kích thước thông điệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt OTLP/gRPC với OTLP/HTTP về cổng, kết nối, proxy và kiểm thử ra sao?"
+        knowledge: "Khác biệt kỹ thuật hai biến thể OTLP: gRPC mặc định cổng 4317 dùng HTTP/2 kết nối dài (nhạy cảm với L4 LB và một số proxy cũ), tối ưu hiệu năng/protobuf; HTTP mặc định cổng 4318 dùng HTTP/1.1 hoặc HTTP/2 theo endpoint riêng từng tín hiệu, dễ qua proxy/firewall và dễ kiểm thử bằng HTTP client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra sự khác nhau giữa endpoint OTLP cho traces, metrics và logs khi cấu hình ứng dụng như thế nào?"
+        knowledge: "Quy ước đường dẫn OTLP: với OTLP/gRPC các tín hiệu dùng chung địa chỉ gốc theo service method; với OTLP/HTTP mỗi tín hiệu cần đúng path riêng (/v1/traces, /v1/metrics, /v1/logs), tránh cấu hình nhầm base URL thiếu path hoặc dùng nhầm biến môi trường theo từng tín hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định các lỗi thường gặp khi một client dùng HTTP tới cổng chỉ nhận gRPC ra sao?"
+        knowledge: "Dấu hiệu sai lệch giao thức tầng ứng dụng: client nhận lỗi framing HTTP/2, reset kết nối, mã trạng thái không hợp lệ hoặc lỗi content-type/preface, do cổng gRPC yêu cầu HTTP/2 với application/grpc thay vì HTTP/1.1 POST thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế tiếp nhận logs qua file tailing khi ứng dụng không thể thay đổi mã nguồn như thế nào?"
+        knowledge: "Kiến trúc thu log không xâm lấn: đặt agent cùng host/pod gắn volume chứa thư mục log, cấu hình filelog receiver với đường dẫn khớp tệp, bộ phân tích dòng (multiline cho stacktrace, parser regex/JSON) và lưu trạng thái vị trí đọc bền vững qua restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra vị trí đọc log có duy trì offset khi file bị rotate hoặc tiến trình khởi động lại không ra sao?"
+        knowledge: "Cơ chế checkpoint và định danh file: receiver cần lưu offset bền vững trên đĩa (file storage extension) và nhận diện file bằng fingerprint nội dung đầu file hoặc inode (thay vì chỉ tên file) để đọc nốt phần cuối file cũ và bắt đầu từ đầu file mới sau rotation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định rủi ro bỏ sót hoặc đọc trùng log khi nhiều file có tên được tái sử dụng như thế nào?"
+        knowledge: "Rủi ro xoay vòng tên file (copytruncate hoặc tên cố định): nếu nhận diện theo tên file, rotation quá nhanh có thể làm mất đoạn cuối file cũ trước khi đọc hết hoặc khiến agent tưởng file mới là file cũ đã đọc tới offset lớn nên bỏ qua đầu file hoặc đọc lặp lại từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn receiver hoặc agent phù hợp để thu metrics từ endpoint Prometheus theo kiến trúc có sẵn như thế nào?"
+        knowledge: "Tích hợp hệ sinh thái Prometheus: đánh giá xem cần scrape cục bộ bằng Prometheus receiver của Collector (có target allocator khi scale) hay tái sử dụng Prometheus/agent sẵn có chuyển tiếp qua remote_write, dựa trên chi phí service discovery, phân tải shard và hỗ trợ relabeling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá sự khác nhau giữa pull metrics và push metrics trong khả năng quan sát nguồn bị mất ra sao?"
+        knowledge: "Ngữ nghĩa phát hiện nguồn chết: mô hình pull chủ động scrape định kỳ nên biết ngay target không phản hồi (chỉ số up = 0 và lỗi scrape); mô hình push chỉ thấy im lặng khi nguồn ngừng gửi, đòi hỏi phải dùng thêm cơ chế phát hiện vắng mặt (staleness/absent alert) hoặc heartbeat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế scrape interval và timeout cho hàng nghìn target mà tránh tạo tải quá lớn như thế nào?"
+        knowledge: "Cân bằng độ tươi và tài nguyên scrape: đặt scrape_timeout nhỏ hơn scrape_interval, phân tán thời điểm scrape (jitter), phân nhóm tần suất theo mức quan trọng của target, loại bỏ metric không dùng ngay từ metric_relabel_configs và chia tải scrape trên nhiều Collector bằng sharding."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định khi nào cần thu thông tin qua API cloud hoặc integration thay vì instrumentation tại ứng dụng ra sao?"
+        knowledge: "Phạm vi thu nhận ngoài ứng dụng: dùng cloud API/integration đối với dịch vụ được quản lý hoàn toàn không sửa được code (RDS, LB, SaaS, audit log hạ tầng, billing), đồng thời tính đến giới hạn rate limit, độ trễ đồng bộ của API nhà cung cấp và chi phí gọi API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra một receiver đã nhận dữ liệu nhưng không có pipeline nào dùng tín hiệu đó bằng cách nào?"
+        knowledge: "Kiểm chứng nối dây cấu hình (wiring) trong phần service.pipelines: một receiver khai báo ở khối receivers nhưng không được liệt kê trong mảng receivers của pipeline tương ứng (traces/metrics/logs) sẽ không xử lý hoặc chỉ tạo cảnh báo khi validate cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xử lý thông điệp telemetry có payload không hợp lệ hoặc vượt giới hạn kích thước như thế nào?"
+        knowledge: "Cơ chế bảo vệ biên đầu vào: đặt max_recv_msg_size và giới hạn request body hợp lý để chống OOM, trả mã lỗi client rõ ràng (4xx/InvalidArgument) để nguồn không retry vô ích, đồng thời ghi đếm chỉ số từ chối để phát hiện nguồn phát payload phình to bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá rủi ro mất dấu lỗi ingest khi pipeline chỉ log thông báo tổng quát mà không ghi số bản ghi bị từ chối ra sao?"
+        knowledge: "Điểm mù khi chẩn đoán mất dữ liệu: log chung chung không phân biệt được mất một vài bản ghi hỏng hay mất cả batch lớn từ một service cụ thể; cần gắn chỉ số đếm số item bị từ chối theo receiver và lý do lỗi để định lượng chính xác tỷ lệ thất thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân biệt lỗi xác thực nguồn gửi với lỗi parse dữ liệu tại receiver như thế nào?"
+        knowledge: "Phân loại lỗi đầu vào: lỗi xác thực (thiếu/sai token, TLS handshake/mTLS thất bại, trả về Unauthenticated/401-403) xảy ra trước khi đọc payload và liên quan đến danh tính/chứng chỉ; lỗi parse (sai protobuf/JSON, sai schema, trả về InvalidArgument/400) xảy ra khi giải mã nội dung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế giới hạn tốc độ và số kết nối tại receiver để ngăn một nguồn gây quá tải như thế nào?"
+        knowledge: "Bảo vệ tài nguyên receiver trước nguồn ồn (noisy neighbor): giới hạn số kết nối đồng thời, kích thước thông điệp tối đa, áp dụng rate limiting theo IP/tenant tại gateway hoặc LB phía trước để từ chối sớm lưu lượng vượt ngưỡng thay vì để cạn RAM của Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xác định cách phân tách lưu lượng telemetry của production và development ngay từ điểm thu nhận ra sao?"
+        knowledge: "Cách ly môi trường từ lớp ingress: dùng cổng/endpoint, chứng chỉ xác thực hoặc cụm gateway riêng cho production và non-production, tránh phụ thuộc hoàn toàn vào nhãn do client tự khai báo để không làm nhiễm hoặc tranh chấp tài nguyên của môi trường production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xây dựng quy trình thêm một nguồn telemetry mới mà không ảnh hưởng các nguồn hiện tại như thế nào?"
+        knowledge: "Quy trình onboarding an toàn: tách pipeline/receiver hoặc thử nghiệm trên môi trường staging với lưu lượng mẫu, kiểm tra schema/cardinality, đánh giá mức tiêu thụ CPU/RAM tăng thêm và áp dụng giới hạn tải trước khi mở rộng cho toàn bộ nguồn mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn kiểm tra contract về schema, nhãn và kiểu dữ liệu trước khi bật nhận một nguồn mới ra sao?"
+        knowledge: "Kiểm thử hợp đồng dữ liệu (contract testing): đối chiếu mẫu dữ liệu thực tế từ nguồn mới với chuẩn semantic conventions, xác minh sự hiện diện của trường bắt buộc (service.name, environment), kiểu giá trị số/chuỗi, đơn vị đo và tập giá trị nhãn có cardinality chấp nhận được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn xác định khả năng hỗ trợ các giao thức và component của phiên bản Collector trước khi thiết kế pipeline như thế nào?"
+        knowledge: "Kiểm tra ma trận phân phối (distribution) và vòng đời ổn định: xác minh Collector bản core hay contrib có chứa receiver/processor/exporter mong muốn, mức độ ổn định (alpha/beta/stable), tính năng mặc định bật/tắt theo phiên bản và khả năng tương thích ngược cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Processors: thứ tự xử lý, lọc dữ liệu và chuẩn hóa thuộc tính"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của processor trong lọc, chuẩn hóa và biến đổi telemetry như thế nào?"
+        knowledge: "Vai trò tầng giữa pipeline: processor nhận dữ liệu sau receiver để xác thực, che/xóa thông tin nhạy cảm, lọc bỏ nhiễu, chuẩn hóa tên/kiểu thuộc tính, làm giàu ngữ cảnh, lấy mẫu và gom lô tối ưu trước khi chuyển cho exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định thứ tự các bước validation, redaction, transform, filter, sampling và batch dựa trên yêu cầu nào?"
+        knowledge: "Nguyên lý sắp xếp chuỗi processor: bảo vệ tài nguyên đầu tiên (memory_limiter), tiếp đến xóa dữ liệu nhạy cảm (redaction) trước khi log/nhân bản, lọc bỏ nhiễu sớm (filter) để tiết kiệm CPU cho các bước transform/sampling đắt đỏ, và đặt batch ở cuối cùng trước exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích vì sao đặt processor xóa dữ liệu nhạy cảm quá muộn có thể gây rò rỉ ra sao?"
+        knowledge: "Rủi ro rò rỉ theo thứ tự thực thi: nếu redaction đứng sau bước ghi debug log, fan-out ra nhiều pipeline/exporter, tạo metric từ thuộc tính hoặc xuất ra dead-letter queue, dữ liệu nhạy cảm nguyên bản có thể đã bị sao chép hoặc lộ ra trước khi được làm sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn chính sách loại bỏ health-check traces mà không làm mất dấu vết sự cố quan trọng như thế nào?"
+        knowledge: "Lọc có điều kiện an toàn: chỉ drop các trace/span khớp endpoint health-check khi trạng thái thành công (như HTTP 200/OK) và độ trễ dưới ngưỡng bình thường; vẫn giữ lại nếu có lỗi, timeout hoặc mã trạng thái bất thường để phục vụ điều tra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế filter theo service, environment và endpoint mà tránh loại nhầm dữ liệu của dịch vụ khác ra sao?"
+        knowledge: "Viết biểu thức lọc chặt chẽ và có ngữ cảnh: kết hợp đồng thời điều kiện service.name, deployment.environment và đường dẫn/thuộc tính chính xác (tránh regex quá rộng hoặc khớp chuỗi con), xử lý an toàn trường hợp thuộc tính bị thiếu (null/missing) và kiểm thử trên tập mẫu đa dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt filtering theo thuộc tính với sampling xác suất về mục đích và tác động như thế nào?"
+        knowledge: "Khác biệt giữa cắt bỏ tất định (filtering) và lấy mẫu thống kê (sampling): filtering loại bỏ hoàn toàn bản ghi khớp điều kiện (như nhiễu biết trước), làm thay đổi ý nghĩa tổng thể cho nhóm bị lọc; sampling giữ một tỷ lệ đại diện ngẫu nhiên để suy diễn xu hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định những log debug có thể giảm volume nhưng vẫn cần giữ error logs như thế nào?"
+        knowledge: "Phân tầng lọc theo mức độ nghiêm trọng (severity): nhận diện log mức DEBUG/TRACE không cần thiết ở production bình thường để drop hoặc giảm tỷ lệ lưu giữ, trong khi bảo toàn tuyệt đối WARN/ERROR/FATAL và các luồng liên quan đến giao dịch lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế phép kiểm tra chứng minh filter không loại bỏ những bản ghi cần phục vụ điều tra bảo mật ra sao?"
+        knowledge: "Kiểm thử hồi quy cho bộ lọc (filter verification): chuẩn bị bộ dữ liệu kiểm thử gồm cả bản ghi nhiễu cần loại và bản ghi bảo mật trọng yếu (audit, đăng nhập thất bại, thay đổi quyền, 401/403), chạy qua cấu hình pipeline thực tế và khẳng định 100% sự kiện bảo mật vẫn xuất hiện ở đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn chuẩn hóa tên trường HTTP status, service và deployment environment từ nhiều framework ra sao?"
+        knowledge: "Ánh xạ về bộ chuẩn chung (OpenTelemetry Semantic Conventions): dùng transform hoặc attributes processor chuyển các tên khóa dị biệt theo framework (như statusCode, http_status, app, env) sang khóa thống nhất (http.response.status_code, service.name, deployment.environment.name) và ép về đúng kiểu dữ liệu chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn biến đổi tại nguồn hay tại gateway khi hai dịch vụ dùng tên attribute khác nhau như thế nào?"
+        knowledge: "Tiêu chí chọn điểm chuẩn hóa: ưu tiên chuẩn hóa tại nguồn/SDK cho dịch vụ mới hoặc đang phát triển để giảm nợ kỹ thuật và chi phí CPU gateway; dùng gateway để chuẩn hóa tạm thời hoặc cho ứng dụng kế thừa (legacy) không thể sửa code nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá rủi ro đổi tên hoặc đổi kiểu attribute khiến dashboard và monitor hiện có không còn dữ liệu ra sao?"
+        knowledge: "Quản lý thay đổi tương thích ngược (schema evolution): đổi tên/kiểu đột ngột làm đứt các truy vấn cảnh báo và biểu đồ đang dùng khóa cũ; cần chiến lược chuyển tiếp (giữ song song cả trường cũ và mới trong giai đoạn chuyển đổi), rà soát toàn bộ dashboard/alert trước khi ngừng trường cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế mapping nhãn nhất quán giữa logs, metrics và traces mà vẫn giữ nguồn gốc thông tin như thế nào?"
+        knowledge: "Chuẩn hóa đi kèm khả năng truy vết (lineage): ánh xạ khóa về tên chuẩn chung cho ba tín hiệu để tương quan chéo, đồng thời chỉ xóa tên cũ khi đã xác nhận không cần đối chiếu, hoặc giữ thông tin nguồn gốc gọn nhẹ khi phục vụ kiểm toán/gỡ lỗi mà không làm phình cardinality metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định những nguồn metadata đáng tin cậy trước khi ghi đè thông tin tenant hoặc environment ra sao?"
+        knowledge: "Phân cấp độ tin cậy của metadata (trust hierarchy): ưu tiên metadata được xác thực từ hạ tầng nền tảng (chứng chỉ mTLS, API token, Kubernetes namespace/labels qua k8sattributes processor) thay vì cho phép payload từ client tùy ý ghi đè tenant hoặc environment."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Processors: phân tích Log, chuyển đổi dữ liệu và kiểm soát Cardinality"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt thêm resource attributes với sửa attribute của từng span hoặc log record ra sao?"
+        knowledge: "Phạm vi tác động hai tầng thuộc tính: resource processor gắn hoặc sửa thông tin cấp thực thể nguồn áp dụng chung cho toàn bộ batch/tín hiệu của nguồn đó; attributes/transform ở cấp record/span chỉ chỉnh sửa trên từng bản ghi hoặc span cụ thể theo ngữ cảnh sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra một transform làm sai đơn vị đo hoặc làm mất nhãn bắt buộc của histogram như thế nào?"
+        knowledge: "Kiểm chứng ngữ nghĩa metric sau biến đổi: chạy dữ liệu metric mẫu qua pipeline và đối chiếu tên metric, trường unit, giá trị bucket/sum/count và tập nhãn bắt buộc để phát hiện các phép nhân chia thiếu cập nhật đơn vị hoặc lệnh xóa/gộp nhãn làm hỏng cấu trúc histogram."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào cần parse log văn bản thành structured log trước khi routing như thế nào?"
+        knowledge: "Điều kiện tiền xử lý log phi cấu trúc: cần parse thành trường có cấu trúc ngay trước bước định tuyến/lọc khi các quy tắc route, redaction PII, phân loại severity hoặc trích xuất trace_id phụ thuộc vào trường cụ thể nằm bên trong chuỗi log thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức quy tắc parse log đa định dạng mà không gây lỗi toàn bộ batch khi một bản ghi không khớp ra sao?"
+        knowledge: "Thiết kế parser chịu lỗi theo từng bản ghi: phân luồng hoặc áp điều kiện kiểm tra định dạng trước khi parse, bật chế độ xử lý an toàn khi không khớp (giữ nguyên log thô và gắn tag đánh dấu lỗi parse thay vì ném ngoại lệ làm drop cả batch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra xử lý trường timestamp trong log khi dữ liệu đến từ các múi giờ khác nhau như thế nào?"
+        knowledge: "Chuẩn hóa thời gian đa múi giờ: kiểm tra định dạng timestamp nguồn (ISO-8601 có offset hay chuỗi thiếu timezone), xác định rõ múi giờ mặc định của nguồn nếu thiếu offset và quy đổi thống nhất về UTC Epoch trước khi chuyển tiếp xuống backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá tác động của regex hoặc script transform phức tạp tới CPU và độ trễ pipeline ra sao?"
+        knowledge: "Chi phí tính toán trong processor: biểu thức regex có backtracking phức tạp hoặc script chạy trên từng dòng log khối lượng lớn sẽ tiêu tốn CPU mạnh và làm tăng độ trễ xử lý batch; cần benchmark thông lượng thực tế, ưu tiên JSON/delimiter parser thay regex khi có thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn cách giới hạn số lượng attributes hoặc kích thước bản ghi theo mục tiêu nào?"
+        knowledge: "Cơ chế cắt giảm payload có kiểm soát: đặt giới hạn số lượng attribute, độ dài tối đa giá trị hoặc kích thước log body để ngăn bản ghi dị dạng gây tràn bộ nhớ, vượt giới hạn gói mạng hay thổi phồng chi phí lưu trữ backend, trong khi bảo vệ các khóa trọng yếu khỏi bị cắt cụt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định cách giảm cardinality của metrics mà không đánh mất khả năng phân tích theo service như thế nào?"
+        knowledge: "Kiểm soát số lượng chuỗi thời gian (time series): nhận diện và loại bỏ các nhãn có tập giá trị không giới hạn (như user_id, request_id, URL thô có path param), chuẩn hóa route thành template, nhưng bảo toàn các chiều phân tích cốt lõi như service.name, environment, status_class."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt xóa tag động với tổng hợp metric theo ít chiều hơn ra sao?"
+        knowledge: "Khác biệt về độ chính xác toán học khi giảm chiều: chỉ xóa thẳng một nhãn trên điểm dữ liệu có thể tạo ra nhiều chuỗi trùng bộ nhãn tại cùng timestamp (gây ghi đè hoặc sai lệch); cần thực hiện phép tổng hợp đúng ngữ nghĩa (sum cho counter, min/max/avg cho gauge, gộp bucket cho histogram) theo tập chiều còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế phép thử chứng minh truy vấn SLO vẫn đúng sau bước tổng hợp telemetry như thế nào?"
+        knowledge: "Kiểm chứng tính toàn vẹn SLO: lấy dữ liệu thô mẫu, tính chỉ số SLI/SLO (tỷ lệ lỗi, p95/p99 latency) trên dữ liệu gốc rồi so sánh với kết quả tính từ dữ liệu đã qua bước tổng hợp/giảm chiều trong pipeline để chắc chắn không làm sai lệch ngưỡng cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra dữ liệu bị biến đổi sai ở chặng nào bằng cách so sánh output trước và sau processor ra sao?"
+        knowledge: "Cô lập lỗi biến đổi từng bước: chèn bộ xuất thử nghiệm hoặc tap dữ liệu (như debug/file exporter trong môi trường test) giữa các processor hoặc bật/tắt cô lập từng processor với cùng bộ dữ liệu đầu vào cố định để tìm đúng quy tắc gây sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định khả năng rollback một quy tắc transform khi dữ liệu đã được gửi sang backend như thế nào?"
+        knowledge: "Giới hạn tính bất biến của dữ liệu đã xuất: rollback cấu hình pipeline chỉ khôi phục luồng xử lý cho dữ liệu tương lai, còn dữ liệu đã bị sửa sai, xóa hoặc cắt bớt trường và đẩy vào backend thì không thể tự hoàn tác nếu không có bản sao gốc hoặc tái xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chiến lược lấy mẫu (Head/Tail Sampling) và kiểm soát lưu lượng"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục đích sampling trong việc kiểm soát trace volume và chi phí lưu trữ ra sao?"
+        knowledge: "Vai trò kinh tế và kỹ thuật của sampling: giảm tuyến tính lượng span cần truyền tải, xử lý và lập chỉ mục lưu trữ trong các hệ thống lưu lượng cao mà vẫn giữ đủ mẫu đại diện (hoặc toàn bộ trường hợp bất thường) phục vụ phân tích hiệu năng và gỡ lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt head sampling và tail sampling theo thời điểm đưa ra quyết định giữ trace như thế nào?"
+        knowledge: "Khác biệt về thời điểm quyết định: head sampling quyết định ngay tại span gốc đầu tiên khi bắt đầu request (nhẹ, không cần trạng thái nhưng chưa biết request có lỗi hay chậm không); tail sampling gom đủ các span của một trace rồi mới quyết định giữ/bỏ ở cuối request (chọn lọc thông minh nhưng tốn RAM và điều phối trạng thái)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế head sampling có xét upstream sampling decision để hạn chế trace bị đứt ra sao?"
+        knowledge: "Cơ chế nhất quán quyết định từ thượng nguồn (parent-based sampling): dịch vụ thượng nguồn gắn cờ sampled trong traceparent header truyền qua context propagation, để các dịch vụ hạ lưu tôn trọng quyết định đã có của parent span thay vì tự quyết định lại gây trace khuyết mảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ảnh hưởng của sampling độc lập ở mỗi dịch vụ đối với việc dựng lại distributed trace như thế nào?"
+        knowledge: "Hệ quả của lấy mẫu không đồng bộ: nếu mỗi dịch vụ tự quyết định giữ/bỏ độc lập không theo parent context hoặc dùng tỷ lệ khác nhau, trace thu được sẽ thiếu span trung gian hoặc span con (broken trace), làm sai lệch đường găng (critical path) và biểu đồ phụ thuộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn sampling theo xác suất cho traffic lớn dựa trên dữ liệu quan sát nào?"
+        knowledge: "Cơ sở định lượng tỷ lệ lấy mẫu xác suất: dựa trên tổng RPS, số span trung bình mỗi request, ngân sách lưu trữ/ingestion của backend và mức tối thiểu số mẫu cần thiết mỗi phút để giữ độ tin cậy thống kê cho từng endpoint/dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế chính sách giữ traces lỗi, traces chậm và giao dịch quan trọng khi cần ưu tiên chẩn đoán ra sao?"
+        knowledge: "Thiết kế đa chính sách trong tail sampling: kết hợp chính sách giữ 100% trace có status=ERROR, giữ trace có độ trễ vượt ngưỡng SLA/p99, giữ theo thuộc tính nghiệp vụ quan trọng (VIP/thanh toán) và chỉ lấy mẫu tỷ lệ thấp cho traffic thành công bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá chi phí bộ nhớ và độ trễ của tail sampling khi phải giữ span chờ đủ trace ra sao?"
+        knowledge: "Chi phí tài nguyên của xử lý có trạng thái: tail sampling phải lưu toàn bộ span của các trace đang mở trong RAM suốt khoảng decision_wait, làm tăng tiêu thụ bộ nhớ tỷ lệ thuận với RPS * số span/trace * decision_wait và cộng thêm độ trễ đúng bằng thời gian chờ trước khi xuất trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định yêu cầu định tuyến các span cùng trace vào đúng worker khi làm tail sampling phân tán như thế nào?"
+        knowledge: "Yêu cầu tính cục bộ theo trace (trace-affinity routing): khi scale nhiều gateway tail sampling, tầng trước bắt buộc dùng load balancing exporter băm nhất quán theo trace_id để mọi span thuộc cùng một trace hội tụ về đúng một Collector instance đánh giá trọn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt một trace thiếu span do sampling với thiếu span do pipeline drop bằng cách nào?"
+        knowledge: "Phương pháp phân biệt nguyên nhân thiếu span: kiểm tra toàn bộ trace có bị bỏ ngay từ head sampling không, xem span bị thiếu có khớp ngưỡng chính sách tail sampling hoặc đến trễ sau decision_wait không, và đối chiếu chỉ số drop do memory_limiter/exporter queue đầy hoặc lỗi context propagation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra tình huống span đến sau thời gian ra quyết định tail sampling và ảnh hưởng đến độ đầy đủ trace ra sao?"
+        knowledge: "Hiệu ứng late-arriving spans (tác vụ nền, queue bất đồng bộ, mạng chậm): khi decision_wait kết thúc và quyết định đã được chốt (đặc biệt nếu quyết định là drop), span đến muộn sẽ bị loại bỏ dẫn đến trace bị cụt; cần tinh chỉnh decision_wait hoặc tách xử lý tác vụ bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn dự toán số trace đang chờ và dung lượng bộ nhớ cần thiết từ request rate và decision wait như thế nào?"
+        knowledge: "Công thức ước lượng bộ đệm tail sampling (theo định luật Little): số trace đồng thời trong bộ nhớ xấp xỉ tốc độ trace mới/giây nhân decision_wait (giây), nhân với số span trung bình mỗi trace và kích thước span trên RAM (kèm hệ số an toàn cho burst và overhead cấu trúc dữ liệu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế sampling policy khác nhau giữa staging và production mà vẫn hỗ trợ so sánh ra sao?"
+        knowledge: "Chiến lược cấu hình theo môi trường: staging thường dùng tỷ lệ lấy mẫu cao (hoặc 100%) để bắt hết lỗi kiểm thử, còn production lấy mẫu chọn lọc hơn; để so sánh hiệu năng, cần giữ chung cấu trúc thẻ dịch vụ/endpoint và tính metric hiệu năng từ dữ liệu đầy đủ hoặc hiệu chỉnh theo trọng số tỷ lệ mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định rủi ro tính tỷ lệ lỗi từ trace đã lấy mẫu thay vì từ metric đầy đủ như thế nào?"
+        knowledge: "Sai lệch thống kê do lấy mẫu thiên lệch (sampling bias): nếu tail sampling giữ 100% trace lỗi nhưng chỉ giữ 5% trace thành công, việc đếm trực tiếp trên trace sẽ phóng đại tỷ lệ lỗi lên gấp nhiều lần; tỷ lệ lỗi và throughput chuẩn phải đo từ metrics không lấy mẫu (hoặc spanmetrics tính trước bước sampling)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn sampling logs cho traffic bình thường trong khi vẫn giữ các sự kiện lỗi hiếm gặp ra sao?"
+        knowledge: "Lấy mẫu log có chọn lọc theo mức độ và nội dung: giữ 100% log WARN/ERROR/FATAL, log audit/bảo mật và sự kiện nghiệp vụ trọng yếu, đồng thời áp dụng drop/sampling theo xác suất hoặc giới hạn lặp lại (rate limiting/dedup) cho log INFO/DEBUG tần suất cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra dữ liệu log và trace sau sampling có còn liên kết qua trace ID hay không ra sao?"
+        knowledge: "Bảo toàn tính nhất quán liên tín hiệu sau sampling: nếu trace bị sample bỏ đi trong khi log gắn trace_id của request đó vẫn được giữ lại, liên kết điều tra từ log sang trace sẽ gãy; cần cân nhắc đồng bộ quyết định sampling qua cờ trace sampled hoặc tách rõ kỳ vọng khi điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế quy tắc sampling theo tenant để tránh một tenant có traffic lớn chiếm toàn bộ ngân sách ra sao?"
+        knowledge: "Cô lập ngân sách lấy mẫu đa tenant (rate limiting / quota per tenant): cấu hình chính sách hoặc pipeline nhánh theo thuộc tính tenant_id với trần spans_per_second riêng cho từng nhóm tenant, bảo đảm tenant nhỏ không bị bóp nghẹt bởi lưu lượng đột biến của tenant lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đánh giá khả năng thay đổi sampling rate trong giờ cao điểm mà không làm méo các chỉ số quan trọng như thế nào?"
+        knowledge: "Tác động của điều chỉnh tỷ lệ động (adaptive/dynamic sampling): giảm tỷ lệ trace trong giờ cao điểm giúp bảo vệ pipeline nhưng làm thay đổi mẫu số nếu có báo cáo đếm từ trace; do đó các chỉ số SLO/SLI bắt buộc phải xuất phát từ metrics thu trước khi sampling hoặc có trọng số điều chỉnh đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn phân biệt sampling có chủ đích với mất dữ liệu do nghẽn qua các metric pipeline ra sao?"
+        knowledge: "Tách bạch chỉ số theo loại bỏ có chủ ý và sự cố kỹ thuật: theo dõi riêng metric quyết định của bộ sampling (sampled vs not_sampled) tách biệt với chỉ số lỗi/drop của memory_limiter, receiver refused, exporter send_failed hoặc tràn hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xác định trường hợp nào nên aggregation hoặc downsampling metrics thay vì bỏ mẫu ngẫu nhiên như thế nào?"
+        knowledge: "Lý do không lấy mẫu ngẫu nhiên đối với metrics: bỏ ngẫu nhiên các điểm metric làm đứt quãng bộ đếm counter và bỏ sót đỉnh đột biến; thay vào đó cần dùng tổng hợp theo không gian (bỏ nhãn chi tiết) hoặc downsampling theo thời gian (giữ min/max/sum/count cho dữ liệu cũ) để bảo toàn độ chính xác toán học."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Định tuyến (Routing) và xuất dữ liệu (Exporters)"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của exporter khi chuyển telemetry đến hệ thống quan sát đích như thế nào?"
+        knowledge: "Chức năng đầu ra của pipeline: exporter chuyển đổi dữ liệu nội bộ sang định dạng và giao thức đặc thù của backend đích (OTLP, Prometheus remote_write, Elasticsearch...), quản lý kết nối, nén, xác thực, hàng đợi gửi và chính sách retry khi xuất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế nhiều pipeline cho ba tín hiệu khi mỗi tín hiệu có backend và chính sách khác nhau ra sao?"
+        knowledge: "Kiến trúc đa pipeline độc lập trong Collector: tách riêng các pipeline cho metrics, logs và traces (hoặc nhiều nhánh theo đích), giúp mỗi tín hiệu có chuỗi processor (lọc, tổng hợp, sampling) và cấu hình exporter, queue, retry phù hợp với đặc thù backend đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn cơ chế route logs theo độ nhạy cảm và yêu cầu retention giữa nhiều backend như thế nào?"
+        knowledge: "Định tuyến dựa trên thuộc tính (routing processor/connector): phân luồng theo loại log (audit/bảo mật, log ứng dụng, log debug) hoặc mức độ nhạy cảm để gửi sang kho lưu trữ tuân thủ retention dài có kiểm soát truy cập chặt chẽ, tách biệt với kho log vận hành ngắn hạn chi phí thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cần gửi đồng thời một tín hiệu tới hai backend trong những trường hợp nào?"
+        knowledge: "Các kịch bản nhân bản luồng (fan-out/dual-write): di chuyển dần sang hệ thống quan sát mới (migration song song để đối chiếu), vừa gửi hệ thống phân tích thời gian thực vừa lưu trữ dài hạn lên object storage (S3/GCS) phục vụ kiểm toán hoặc phân tích ngoại tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá rủi ro nhân đôi volume và chi phí khi xuất dữ liệu tới nhiều đích như thế nào?"
+        knowledge: "Hệ quả tài nguyên của fan-out: gửi đồng thời tới nhiều backend làm nhân đôi băng thông mạng ra ngoài (egress cost), tăng bộ nhớ/CPU serialize ở Collector và tăng chi phí ingestion/lưu trữ ở các đích; cần lọc/tổng hợp bớt trước từng nhánh exporter nếu không cần toàn bộ dữ liệu giống nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế định tuyến theo tenant mà không tin giá trị tenant do client tùy ý cung cấp như thế nào?"
+        knowledge: "Xác thực nguồn gốc định danh tenant: gắn hoặc ghi đè tenant_id ở tầng gateway dựa trên thông tin xác thực đáng tin (CN/SAN trong mTLS, API token đã xác minh hoặc metadata hạ tầng Kubernetes) trước khi chạy routing, thay vì tin trường tự khai báo trong payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định thứ tự route và filter khi một bản ghi khớp nhiều chính sách như thế nào?"
+        knowledge: "Ngữ nghĩa đánh giá luật định tuyến (routing precedence): làm rõ cơ chế khớp đầu tiên (first-match) hay khớp tất cả (fan-out nhiều đích), đặt các luật ngoại lệ/ưu tiên cao (như audit log) lên trước hoặc chạy các nhánh tách biệt để tránh bản ghi bị lọc mất trước khi kịp rẽ nhánh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra một log bị gửi tới sai môi trường vì thiếu resource attribute bằng cách nào?"
+        knowledge: "Chẩn đoán lỗi định tuyến thiếu thuộc tính: đối chiếu log đầu ra ở cả hai đích, kiểm tra cấu hình điều kiện fallback của router khi khóa deployment.environment vắng mặt/null và kiểm tra lại bước làm giàu resource attribute ở agent hoặc ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn chính sách khi dữ liệu không có nhãn phân tuyến bắt buộc: từ chối, cách ly hay dùng đích mặc định như thế nào?"
+        knowledge: "Xử lý dữ liệu không phân loại được (unmatched/missing routing key): cân nhắc theo rủi ro bảo mật và yêu cầu không mất dấu—từ chối sớm tại receiver để ép nguồn sửa chuẩn, đẩy vào nhánh cách ly (quarantine/default-unknown) kèm cảnh báo để tránh lọt nhầm vào tenant khác hoặc làm nhiễm dữ liệu production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế đường gửi tới backend dự phòng khi backend chính không nhận telemetry như thế nào?"
+        knowledge: "Cơ chế failover và cô lập đích dự phòng: kết hợp retry có giới hạn, persistent queue đệm tạm và tuyến dự phòng (secondary exporter hoặc kho object storage/broker tạm) chỉ kích hoạt khi backend chính quá ngưỡng lỗi/timeout, tránh gửi trùng ồ ạt không kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra khả năng backend đích hỗ trợ đúng định dạng, temporality và schema dữ liệu xuất ra ra sao?"
+        knowledge: "Kiểm tra tương thích đầu cuối với backend: đối chiếu tài liệu hỗ trợ giao thức (OTLP/gRPC vs HTTP, nén gzip/zstd), chế độ metric temporality (cumulative vs delta), giới hạn độ dài nhãn/tên metric và kiểm nghiệm trực tiếp bằng dữ liệu mẫu từ receiver tới giao diện truy vấn backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá sự khác nhau giữa fan-out một batch đến nhiều exporter và chia traffic theo điều kiện như thế nào?"
+        knowledge: "Phân biệt sao chép dữ liệu (fan-out) và định tuyến điều kiện (conditional routing): fan-out gửi bản sao giống nhau (hoặc tham chiếu bất biến) đến mọi exporter cấu hình cùng pipeline khiến tổng volume xuất tăng theo số đích; chia traffic điều kiện chỉ gửi mỗi bản ghi tới đúng nhánh đích thỏa mãn tiêu chí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế route riêng cho audit logs để không bị lọc theo quy tắc của application logs ra sao?"
+        knowledge: "Cách ly luồng tuân thủ (compliance isolation): phân loại audit logs từ sớm (tại receiver riêng hoặc routing connector đầu pipeline) sang một nhánh pipeline độc lập không chứa các bộ lọc giảm tải, sampling hay cắt bớt trường của application logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định rủi ro khi một exporter chậm làm ảnh hưởng các exporter khác dùng chung tài nguyên như thế nào?"
+        knowledge: "Hiện tượng nghẽn lan truyền (head-of-line blocking) trong fan-out đồng bộ: nếu nhiều exporter dùng chung hàng đợi, bộ nhớ tiến trình hoặc luồng gọi đồng bộ từ một pipeline, một exporter bị treo/timeout có thể chặn ngược backpressure khiến toàn bộ các exporter khỏe mạnh khác bị trễ hoặc mất dữ liệu theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân tách queue hoặc pipeline để tránh backend logs nghẽn kéo theo traces như thế nào?"
+        knowledge: "Cô lập miền lỗi giữa các đích xuất: tách biệt hoàn toàn pipeline hoặc dùng sending_queue độc lập có giới hạn dung lượng và chính sách drop riêng cho từng exporter/tín hiệu, bảo đảm khi backend logs tắc nghẽn thì traces và metrics vẫn xuất thông suốt qua đường riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế cơ chế kiểm chứng dữ liệu từ source đã tới đúng backend bằng các marker kiểm thử ra sao?"
+        knowledge: "Kiểm chứng end-to-end bằng dữ liệu đánh dấu (canary/marker injection): định kỳ phát sinh metric, log và trace chứa mã nhận dạng kiểm thử rõ ràng (synthetic=true, ID duy nhất) từ lớp nguồn, theo dõi chúng đi qua các bước định tuyến/biến đổi và truy vấn xác nhận có mặt tại đúng backend đích trong ngưỡng thời gian quy định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Batching, Buffering, Backpressure và quản lý hàng đợi (Queues)"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá sự khác nhau giữa xử lý theo batch và truyền streaming ở độ trễ cũng như tài nguyên như thế nào?"
+        knowledge: "Đánh đổi giữa batching và streaming: gửi từng bản ghi (streaming) cho độ trễ tối thiểu nhưng tạo chi phí syscall, header mạng, TLS và xử lý request cực cao; gom batch giảm mạnh số request, tăng tỷ lệ nén và thông lượng nhưng cộng thêm độ trễ chờ gom lô và dùng thêm RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn batch size và timeout để cân bằng thông lượng, số request mạng và độ trễ xuất dữ liệu ra sao?"
+        knowledge: "Tinh chỉnh hai ngưỡng kích hoạt batch processor (send_batch_size, send_batch_max_size, timeout): chọn kích thước batch đủ lớn để tối ưu nén và dưới giới hạn payload của backend, kết hợp timeout đủ ngắn để lưu lượng thấp không bị giữ quá lâu trong bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định tác động của một batch chứa bản ghi rất lớn đến thời gian gửi và nguy cơ bị từ chối như thế nào?"
+        knowledge: "Rủi ro payload quá cỡ (oversized batch): một vài log body khổng lồ hoặc trace hàng nghìn span có thể đẩy tổng byte của batch vượt max_request_body/gRPC frame limit của backend khiến toàn bộ batch bị từ chối (413/ResourceExhausted), làm tăng thời gian truyền và vòng lặp retry; cần cấu hình send_batch_max_size hoặc tách/cắt bản ghi quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích ý nghĩa của buffering trong pipeline khi nguồn phát dữ liệu theo burst như thế nào?"
+        knowledge: "Vai trò bộ đệm hấp thụ xung (shock absorber): buffering giúp làm phẳng chênh lệch tức thời giữa tốc độ phát burst đột biến từ ứng dụng và tốc độ tiêu thụ ổn định của exporter/backend, tránh mất dữ liệu hoặc dội backpressure tức thì về ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chọn memory queue hay persistent queue dựa trên yêu cầu mất dữ liệu và chi phí vận hành nào?"
+        knowledge: "Tiêu chí chọn loại hàng đợi: memory queue nhanh, không tốn I/O đĩa, cấu hình đơn giản nhưng mất toàn bộ dữ liệu đang chờ khi tiến trình dừng đột ngột; persistent queue (ghi đĩa/WAL) bảo vệ dữ liệu qua restart hoặc gián đoạn backend dài hơn nhưng tốn disk IOPS, dung lượng đĩa và quản lý dọn dẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá hậu quả của việc giữ dữ liệu chỉ trong RAM khi agent hoặc gateway bị restart ra sao?"
+        knowledge: "Rủi ro bay hơi trạng thái in-memory: mọi batch đang gom, dữ liệu trong sending_queue chỉ nằm trên RAM và trạng thái tail sampling chưa chốt đều bị mất vĩnh viễn khi pod bị OOMKill, node restart hoặc tắt đột ngột không kịp flush."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế persistent queue để telemetry vẫn có cơ hội được gửi sau khi backend phục hồi như thế nào?"
+        knowledge: "Thiết kế hàng đợi bền vững (file storage extension + sending_queue): gắn volume đĩa bền vững riêng (PVC trên Kubernetes), định cỡ dung lượng theo thời gian gián đoạn tối đa, cấu hình số worker gửi lại song song hợp lý để xả dần backlog mà không đánh sập backend vừa hồi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định giới hạn dung lượng queue theo thời gian backend có thể gián đoạn như thế nào?"
+        knowledge: "Công thức định cỡ dung lượng queue: dung lượng cần bằng tốc độ ingest đỉnh (hoặc trung bình sau lọc/nén) nhân thời gian mất kết nối tối đa cần chịu đựng (outage window) nhân hệ số an toàn, đối chiếu với trần RAM hoặc dung lượng phân vùng đĩa cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn ước lượng tốc độ tăng backlog khi ingest rate vượt export rate bằng cách nào?"
+        knowledge: "Định lượng tích lũy hàng đợi: tốc độ tăng backlog ròng bằng (ingest_rate - export_rate) theo item/giây hoặc MB/giây; thời gian tới khi tràn queue bằng dung_lượng_còn_lại chia (ingest_rate - export_rate), giúp tính khoảng thời gian ứng phó trước khi bắt đầu mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn dự đoán thời gian cần để xả hết backlog sau sự cố từ thông lượng xuất và lượng dữ liệu đang chờ ra sao?"
+        knowledge: "Thời gian phục hồi xả queue (drain time): T_drain bằng backlog hiện tại chia cho hiệu số (export_rate tối đa bền vững - ingest_rate hiện hành), lưu ý rằng nếu export_rate thực tế không cao hơn đáng kể so với lưu lượng mới đổ vào thì backlog sẽ không xả hết hoặc gây nghẽn kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế hành vi khi queue đầy để bảo vệ ứng dụng và ưu tiên tín hiệu quan trọng như thế nào?"
+        knowledge: "Chính sách xử lý tràn hàng đợi (overflow policy): áp dụng ranh giới rõ ràng để không làm treo ứng dụng nguồn (từ chối/drop có kiểm soát tại Collector khi vượt ngưỡng thay vì chặn vô hạn), ưu tiên tách queue riêng cho tín hiệu trọng yếu (audit, error, metrics SLO) để tránh bị dữ liệu nhiễu đẩy văng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt backpressure tới nguồn với chủ động drop dữ liệu ở Collector như thế nào?"
+        knowledge: "Hai cơ chế xử lý quá tải ngược nhau: backpressure truyền tín hiệu chậm lại về phía nguồn (đầy buffer TCP/HTTP 429/gRPC unavailable) giúp ít mất dữ liệu nếu nguồn tự đệm được nhưng có nguy cơ làm chậm ứng dụng; chủ động drop ở Collector giải phóng nhanh áp lực bộ nhớ và bảo vệ nguồn phát bằng cách hy sinh có chọn lọc dữ liệu dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lựa chọn điều kiện từ chối telemetry mới để tránh làm chậm tiến trình ứng dụng như thế nào?"
+        knowledge: "Nguyên tắc fail-fast bảo vệ luồng nghiệp vụ: phía SDK đặt hàng đợi không chặn (non-blocking drop khi đầy) và timeout ngắn khi gửi; phía Collector kích hoạt memory_limiter trả lỗi nhanh hoặc chủ động drop dữ liệu ưu tiên thấp ngay khi chạm ngưỡng mềm thay vì giữ kết nối treo chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế memory limiter để giới hạn rủi ro hết RAM mà vẫn tránh mất dữ liệu quan trọng như thế nào?"
+        knowledge: "Cấu hình memory_limiter theo hai ngưỡng: limit_mib (ngưỡng cứng bắt buộc từ chối/GC mạnh trước giới hạn cgroup để tránh OOMKill mất sạch mọi thứ trong RAM) và spike_limit_mib (vùng đệm hấp thụ đỉnh ngắn), kết hợp giới hạn queue size và ưu tiên tách luồng quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định ảnh hưởng của thứ tự memory limiter và batch processor trong một pipeline cụ thể ra sao?"
+        knowledge: "Tác động thứ tự memory_limiter vs batch: bắt buộc đặt memory_limiter làm processor đầu tiên ngay sau receiver để kiểm tra bộ nhớ trước khi dữ liệu đi sâu vào pipeline; nếu đặt sau batch hoặc các bước biến đổi nặng, bộ nhớ có thể bị chiếm dụng tăng vọt trước khi bị chặn, dẫn tới OOMKill."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra nguy cơ disk buffer đầy làm hỏng hoạt động khác trên cùng node như thế nào?"
+        knowledge: "Rủi ro cạn kiệt dung lượng đĩa chia sẻ (shared disk exhaustion): nếu persistent queue dùng chung phân vùng / hoặc /var của node, queue đầy có thể làm ứng dụng chính không ghi được dữ liệu, kubelet trục xuất pod (DiskPressure) hoặc hệ điều hành treo; cần gắn mount/PVC tách riêng và đặt trần kích thước nghiêm ngặt dưới ngưỡng đĩa trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn tổ chức giới hạn tài nguyên riêng cho telemetry agent và dịch vụ nghiệp vụ để tránh tranh chấp ra sao?"
+        knowledge: "Cô lập tài nguyên cấp hệ điều hành/container: thiết lập CPU/memory requests và limits riêng biệt cho Collector (qua cgroups/Kubernetes QoS), cân chỉnh GOMEMLIMIT/memory_limiter dưới container limit, tách phân vùng đĩa đệm và đặt mức ưu tiên phù hợp để agent không giành tài nguyên với ứng dụng chính khi burst."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn quyết định sử dụng spill-to-disk và bảo vệ dữ liệu tạm trên đĩa dựa trên những tiêu chí nào?"
+        knowledge: "Tiêu chí bật đệm đĩa (spill-to-disk) và bảo vệ dữ liệu nghỉ: chỉ bật khi yêu cầu độ bền dữ liệu cao hơn rủi ro mất do restart/mất mạng ngắn và đĩa có IOPS đủ đáp ứng; đồng thời phải làm sạch bí mật/PII trước khi ghi xuống đĩa, mã hóa đĩa lưu trữ (encryption at rest) và đặt quyền truy cập/TTL dọn dẹp chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn thiết kế cảnh báo backlog và thời gian tuổi của bản ghi cũ nhất trong queue như thế nào?"
+        knowledge: "Giám sát hai chiều hàng đợi: theo dõi cả độ dài/dung lượng queue (% đầy tăng liên tục) lẫn độ tuổi bản ghi cũ nhất (queue latency/lag), vì queue vừa đầy hoặc có dữ liệu nằm chờ quá lâu đều chứng tỏ pipeline mất khả năng tiêu thụ kịp thời hoặc có bản ghi bị kẹt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn phân biệt queue length bằng không do dữ liệu được xuất nhanh với queue rỗng vì nguồn không gửi ra sao?"
+        knowledge: "Đối chiếu đa chỉ số tránh đánh giá sai: queue length bằng 0 chỉ có nghĩa là không tồn đọng; phải xem kèm receiver_accepted và exporter_sent để phân biệt trạng thái khỏe mạnh (accepted xấp xỉ sent > 0) với trạng thái đứt đầu vào (accepted = 0, sent = 0)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn đánh giá lợi ích và rủi ro của nén dữ liệu trước khi truyền qua WAN như thế nào?"
+        knowledge: "Đánh đổi giữa băng thông và CPU khi bật compression (gzip, zstd, snappy): nén giúp giảm mạnh dung lượng payload truyền qua WAN (tiết kiệm chi phí egress và tăng thông lượng hiệu dụng trên đường truyền hẹp), nhưng tiêu tốn thêm CPU ở cả hai đầu gửi/nhận và làm tăng nhẹ độ trễ xử lý batch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn lựa chọn cơ chế điều tiết throughput để backend yếu không bị bão hòa bởi telemetry như thế nào?"
+        knowledge: "Bảo vệ hạ lưu khỏi hiệu ứng quá tải khi xả queue (rate shaping): giới hạn số worker gửi song song (num_consumers), giới hạn kích thước batch, áp dụng token-bucket rate limiter ở exporter và cấu hình backoff tôn trọng phản hồi 429/503 từ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Retry, xử lý lỗi và ngữ nghĩa giao nhận (Delivery Guarantees)"
+    questions:
+      - index: 0
+        question: "Bạn xử lý một lô telemetry có một bản ghi không hợp lệ nhưng các bản ghi còn lại vẫn hợp lệ như thế nào?"
+        knowledge: "Tránh lỗi poison pill làm hỏng cả batch: sử dụng giao thức/backend hỗ trợ từ chối từng phần (partial success), hoặc bắt/lọc/cách ly bản ghi sai schema ngay tại processor trước khi gom batch, tránh để một bản ghi lỗi khiến exporter retry vô tận hoặc drop toàn bộ batch hợp lệ đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt lỗi có thể retry với lỗi phải sửa cấu hình hoặc loại bỏ dữ liệu ra sao?"
+        knowledge: "Phân loại lỗi tạm thời (transient) và lỗi vĩnh viễn (permanent): lỗi mạng, timeout, 429, 502/503/504 có thể khắc phục bằng retry; lỗi xác thực 401/403, sai endpoint 404, sai định dạng/schema 400 hoặc payload quá cỡ thuộc lỗi vĩnh viễn cần dừng retry ngay để tránh tắc queue và báo lỗi cấu hình/dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế retry với exponential backoff và jitter để tránh hàng loạt agent thử lại đồng thời như thế nào?"
+        knowledge: "Chống hiệu ứng thundering herd khi backend phục hồi: tăng thời gian chờ giữa các lần thử theo hàm mũ (initial_interval nhân hệ số đến max_interval) để giảm áp lực, kết hợp thêm khoảng trễ ngẫu nhiên (jitter) để phân tán thời điểm gửi lại của hàng loạt agent/gateway theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định retry budget và số lần retry tối đa để tránh backlog tăng vô hạn ra sao?"
+        knowledge: "Giới hạn vòng đời thử lại: đặt max_elapsed_time (hoặc số lần retry tối đa) kết hợp tỷ lệ phần trăm retry budget trên tổng traffic bình thường, bảo đảm các batch quá cũ hết hạn được loại bỏ hoặc chuyển dead-letter thay vì chiếm giữ queue mãi làm nghẽn dữ liệu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý phản hồi backend yêu cầu giảm tốc độ gửi hoặc báo giới hạn ingestion bằng cách nào?"
+        knowledge: "Tuân thủ tín hiệu điều tiết từ backend (429 Too Many Requests / ResourceExhausted): tôn trọng header Retry-After nếu có, kích hoạt backoff tức thì, giảm đồng thời hoặc hạ ngưỡng rate limit phía exporter, đồng thời cắt giảm/sampling lưu lượng không thiết yếu ở pipeline thượng nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá rủi ro retry một batch đã được backend nhận một phần khi giao thức không hỗ trợ xác nhận chi tiết ra sao?"
+        knowledge: "Hệ quả của batch atomic fallback: khi backend xử lý được một phần rồi trả lỗi toàn bộ batch (không có partial success response), việc exporter thử gửi lại nguyên batch sẽ gây trùng lặp các bản ghi đã ghi thành công trước đó nếu backend không có cơ chế deduplication."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt delivery at-most-once, at-least-once và exactly-once theo mức bảo đảm thực tế của pipeline như thế nào?"
+        knowledge: "Thực tế các mức bảo đảm giao nhận: at-most-once không retry (nhẹ, không trùng nhưng dễ mất khi lỗi); at-least-once kết hợp retry và persistent queue/ACK (phổ biến nhất cho telemetry nhưng có thể sinh bản ghi trùng); exactly-once đầu-cuối thực sự rất tốn kém và hiếm khả thi trọn vẹn nếu không có idempotent write ở storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định vì sao retry có thể tạo log hoặc span trùng lặp khi không có cơ chế deduplication ra sao?"
+        knowledge: "Nguyên nhân gốc của dữ liệu trùng (duplicate telemetry): khi mạng ngắt hoặc timeout xảy ra sau khi backend đã nhận/lưu dữ liệu nhưng trước khi exporter nhận được ACK, exporter buộc phải coi lần gửi là thất bại và retry, tạo ra bản sao giống hệt ở phía đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế mã định danh hoặc chiến lược nhận diện bản ghi trùng mà không làm tăng cardinality quá mức như thế nào?"
+        knowledge: "Chiến lược chống trùng lặp không làm phình chuỗi metrics: đối với logs và spans có thể gắn ID duy nhất ở cấp record/attribute (hoặc dùng span_id + trace_id sẵn có) để backend khử trùng theo cửa sổ thời gian mà không đưa vào nhãn lập chỉ mục của metrics; với metrics dùng timestamp và nhãn tự nhiên thay vì gắn UUID làm label."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá khả năng deduplication tại backend và những trường hợp phải chấp nhận telemetry bị lặp ra sao?"
+        knowledge: "Giới hạn khử trùng lặp phía lưu trữ: không phải backend nào cũng hỗ trợ deduplication theo ID (hoặc chỉ hỗ trợ trong cửa sổ ngắn, theo từng shard); do đó cần chấp nhận tỷ lệ trùng lặp nhỏ dưới ngữ nghĩa at-least-once cho log/trace, đồng thời cảnh giác tác động của trùng lặp tới các phép đếm chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt khả năng dữ liệu được gửi đi với việc dữ liệu đã được lưu bền ở backend như thế nào?"
+        knowledge: "Khoảng cách giữa sent và persisted: exporter báo gửi thành công chỉ đồng nghĩa tầng tiếp nhận (LB/ingest API) của backend đã trả HTTP 200/ACK; dữ liệu vẫn có thể mất nếu bị hàng đợi nội bộ của backend làm rơi trước khi ghi xuống đĩa/lập chỉ mục xong, trừ khi backend chỉ trả ACK sau khi lưu bền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định các ranh giới acknowledgement trong chuỗi agent, gateway và storage ra sao?"
+        knowledge: "Chuỗi tin cậy từng chặng (hop-by-hop vs end-to-end ACK): trong pipeline đa tầng, agent chỉ nhận ACK từ gateway chứ không biết kết quả từ storage (trừ khi giữ kết nối chờ chuyển tiếp đồng bộ rất rủi ro); vì vậy mỗi chặng (agent->gateway, gateway->storage) phải tự chịu trách nhiệm persistent queue và retry trong phạm vi hop của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Độ tin cậy liên chặng, Broker trung gian và Graceful Shutdown"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra giả thuyết telemetry bị mất giữa hai hop bằng cách đối chiếu số bản ghi nhận và gửi như thế nào?"
+        knowledge: "Kiểm toán cân bằng dòng chảy liên chặng (hop-by-hop accounting): so sánh số item exporter_sent ở hop trước với receiver_accepted ở hop sau trong cùng khung thời gian, cộng với chênh lệch kích thước queue đang tồn và số bản ghi bị drop/refused ở cả hai đầu để khoanh vùng đúng chặng làm mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý trường hợp mạng đứt sau khi backend đã ghi dữ liệu nhưng exporter chưa nhận ACK như thế nào?"
+        knowledge: "Xử lý trạng thái bất định (ambiguous failure): không thể biết phía đích đã ghi hay chưa nếu mất kết nối giữa chừng; nếu ưu tiên không mất dữ liệu (at-least-once) phải retry kèm rủi ro trùng lặp và dựa vào deduplication ở đích (hoặc ghi nhận trong kiểm toán); nếu tuyệt đối cấm trùng lặp mới bỏ qua retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế chính sách ưu tiên dữ liệu bảo mật hoặc lỗi nghiêm trọng khi năng lực truyền bị giới hạn ra sao?"
+        knowledge: "Phân lớp chất lượng dịch vụ (QoS/priority shedding): tách luồng dữ liệu trọng yếu (audit log, security alert, error log, SLO metrics) sang pipeline/queue và hạn mức tài nguyên riêng biệt, đồng thời cấu hình giảm/drop sớm dữ liệu ít quan trọng (debug log, trace thông thường) trước khi năng lực truyền cạn kiệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro đưa toàn bộ telemetry qua message broker trung gian về latency và độ phức tạp như thế nào?"
+        knowledge: "Đánh đổi kiến trúc dùng broker (Kafka/Pulsar): broker mang lại bộ đệm lưu trữ dài hạn, phân tách hoàn toàn tốc độ ingest/consume và khả năng replay, nhưng làm tăng độ trễ đầu-cuối, thêm thao tác serialize/deserialize, tăng chi phí hạ tầng/bảo trì cụm broker và phát sinh bài toán quản lý partition lag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn broker hoặc object buffer trung gian khi cần chịu được mất kết nối dài theo tiêu chí nào?"
+        knowledge: "Lựa chọn cơ chế đệm dài hạn (broker vs object storage): chọn message broker khi cần vừa đệm nhiều giờ/ngày vừa giữ độ trễ truyền tương đối thấp theo luồng (streaming); chọn object storage (S3/GCS) làm kho đệm lạnh khi cần chịu mất kết nối rất dài với chi phí lưu trữ rẻ và chấp nhận độ trễ xử lý lại theo lô lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt queue lưu telemetry để retry với kho lưu trữ có chức năng tìm kiếm và retention lâu dài ra sao?"
+        knowledge: "Khác biệt bản chất queue và storage: queue/broker chỉ tối ưu ghi tuần tự FIFO ngắn hạn để đệm chuyển tiếp khi nghẽn và tự động xóa theo TTL; kho lưu trữ quan sát được lập chỉ mục theo trường/nhãn để truy vấn nhanh, tổng hợp và tuân thủ chính sách retention dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát thứ tự xử lý khi dữ liệu đến chậm hoặc queue được xả sau nhiều giờ như thế nào?"
+        knowledge: "Quản lý dữ liệu đến muộn (out-of-order / late data): tách riêng thời điểm sự kiện và thời điểm ingest, kiểm tra giới hạn cửa sổ chấp nhận timestamp quá khứ của backend (như TSDB từ chối điểm quá cũ), và điều tiết tốc độ xả queue để dữ liệu cũ không làm nghẽn dữ liệu thời gian thực đang phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định ảnh hưởng của duplicate metric samples hoặc spans đến dashboard và điều tra như thế nào?"
+        knowledge: "Tác hại của trùng lặp theo từng tín hiệu: trùng span tạo các nhánh hiển thị lặp hoặc sai đếm số lời gọi trên trace UI; trùng counter delta hoặc gauge có thể làm tăng gấp đôi giá trị tổng hoặc gây xung đột điểm cùng timestamp ở TSDB, làm sai lệch nghiêm trọng dashboard và cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế shutdown và restart an toàn để pipeline có cơ hội flush các batch đang giữ như thế nào?"
+        knowledge: "Quy trình Graceful Shutdown: xử lý tín hiệu SIGTERM để ngừng nhận kết nối mới tại receiver (nhờ readiness probe fail trước khi tắt), chờ các processor/batch hoàn tất đóng gói, xả tối đa các mục đang nằm trong sending_queue ra exporter trong phạm vi terminationGracePeriodSeconds đủ dài trước khi tiến trình thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra phần telemetry chưa được gửi trước khi nâng cấp Collector đang phục vụ production ra sao?"
+        knowledge: "Kiểm tra tiền điều kiện trước khi dừng node: quan sát các metric exporter_queue_size giảm về mức ổn định gần 0, xác nhận không có làn sóng retry tồn đọng, kiểm tra kích thước dữ liệu chưa đọc trong persistent queue/filelog offset và thực hiện rút tải (drain) từng node theo trình tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xây dựng kịch bản thử mất kết nối backend giữa lúc pipeline đang nhận burst để kiểm chứng mất dữ liệu ra sao?"
+        knowledge: "Kiểm thử hỗn loạn (chaos/fault injection test): phát tải burst cố định có đánh số thứ tự bản ghi qua pipeline, chủ động ngắt hoặc chặn mạng tới backend trong một khoảng thời gian xác định rồi khôi phục, sau đó đối chiếu số bản ghi tới được backend với tổng số đã phát để đo tỷ lệ mất và thời gian xả backlog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Mở rộng quy mô (Scaling), Capacity Planning và kiểm soát quá tải"
+    questions:
+      - index: 0
+        question: "Bạn xác định các thành phần có thể scale ngang khi lượng telemetry tăng gấp nhiều lần như thế nào?"
+        knowledge: "Phân tích khả năng mở rộng ngang (stateless vs stateful): receiver OTLP, bộ lọc, transform và exporter không trạng thái scale ngang dễ dàng phía sau load balancer; ngược lại thành phần có trạng thái như tail sampling, chuyển đổi cumulative-to-delta hay filelog đọc đĩa cục bộ cần sharding theo khóa hoặc gắn chặt vào từng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế sharding hoặc phân chia tải theo tenant, service hay trace ID để giữ hiệu quả xử lý ra sao?"
+        knowledge: "Chiến lược phân mảnh tải theo bài toán: phân mảnh theo trace_id cho tail sampling để giữ đủ span một trace; phân mảnh theo service/job cho scrape target; phân mảnh theo tenant khi cần cô lập hạn mức, queue và chính sách định tuyến giữa các khách hàng khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá ảnh hưởng của hash routing đến sự phân bố load khi một service tạo phần lớn traffic như thế nào?"
+        knowledge: "Điểm nóng mất cân bằng tải (hot shard / skew): băm nhất quán theo service.name hoặc tenant_id sẽ dồn toàn bộ tải khổng lồ của một dịch vụ lớn vào đúng một worker gây nghẽn cục bộ trong khi các worker khác rảnh; cần khóa băm phân tán đều hơn (như trace_id) hoặc tách pool riêng cho dịch vụ lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ngưỡng autoscale Collector từ CPU, RAM, queue length và export latency như thế nào?"
+        knowledge: "Tiêu chí đa chiều cho HPA/autoscale: không chỉ dựa vào CPU (vì nghẽn mạng làm CPU thấp dù queue đang phình to); phải kết hợp mức sử dụng RAM (gần ngưỡng memory_limiter), tỷ lệ đầy exporter_queue_size, độ trễ xuất và tỷ lệ từ chối để kích hoạt tăng replica sớm trước khi tràn bộ đệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt tải tăng do nguồn gửi thêm với backlog tăng do backend xử lý chậm ra sao?"
+        knowledge: "Khoanh vùng nút thắt cổ chai khi backlog tăng: so sánh receiver_accepted và exporter_send_latency/failed; nếu lượng nhận vào tăng vọt nhưng độ trễ backend bình thường là quá tải đầu vào (scale Collector có thể giúp); nếu lượng nhận ổn định nhưng export_latency tăng cao hoặc 429/503 xuất hiện là nghẽn hạ lưu (scale thêm Collector có thể làm backend sập nặng hơn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế capacity planning cho pipeline từ số spans, log records và datapoints mỗi giây như thế nào?"
+        knowledge: "Mô hình hóa năng lực hệ thống: quy đổi thông lượng từng tín hiệu (spans/s, logs/s, datapoints/s) nhân với kích thước trung bình bản ghi, chi phí CPU trên mỗi nghìn item cho từng processor đang bật (regex, parse, redaction), cộng dung lượng RAM cho batch/tail-sampling/queue để ra số vCPU, RAM và replica cần thiết kèm biên dự phòng cho burst."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn ước lượng dung lượng mạng từ kích thước trung bình bản ghi và tốc độ phát telemetry ra sao?"
+        knowledge: "Tính toán băng thông mạng thực tế: băng thông bằng tốc độ phát (records/s) nhân kích thước payload trung bình nhân hệ số nén (nếu bật) nhân số bản sao xuất (fan-out), quy đổi sang Mbps/Gbps kèm phần dư cho TCP/TLS overhead và lưu lượng retry khi có sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định overhead của TLS, serialization và compression trong phép thử thông lượng như thế nào?"
+        knowledge: "Đo lường chi phí xử lý giao thức (benchmark có đối chứng): thực hiện phép thử tải lặp lại lần lượt bật/tắt TLS/mTLS, thay đổi định dạng serialization và thuật toán nén (none/gzip/zstd) ở cùng mức RPS để đo mức tăng CPU, RAM, độ trễ và mức tiết kiệm băng thông thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá ảnh hưởng của nhiều processor transform đến CPU và thời gian xử lý một batch ra sao?"
+        knowledge: "Phân tích chi phí cộng dồn của chuỗi processor: mỗi bước transform/filter/redaction duyệt qua từng item và attribute đều cộng thêm độ phức tạp O(N) vào thời gian xử lý batch; cần đo profiling CPU và processor latency trên kích thước batch thực tế để tránh chuỗi xử lý dài làm nghẽn vòng lặp xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế bài thử tải có nguồn telemetry lớn bất thường và nguồn nhỏ quan trọng cùng tồn tại ra sao?"
+        knowledge: "Kiểm thử mô phỏng nhiễu đa nguồn (noisy neighbor load test): đồng thời phát một luồng tải cực lớn chứa log phình to hoặc burst từ một nguồn kém quan trọng cùng luồng traffic đều đặn của dịch vụ cốt lõi, đo xem luồng nhỏ có bị tăng độ trễ, rớt gói hoặc nghẽn hàng đợi theo hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra tình huống một tenant làm đầy queue chung và khiến tenant khác mất dữ liệu như thế nào?"
+        knowledge: "Xác minh lỗi chia sẻ hàng đợi không cô lập: mô phỏng một tenant gửi vượt tải hoặc backend của tenant đó bị chặn trong khi dùng chung pipeline/queue, rồi quan sát liệu chỉ số drop/refused của tenant khỏe mạnh khác có tăng lên do cạn RAM hoặc tắc sending_queue chung hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn quota theo tenant để giữ công bằng khi dùng hạ tầng pipeline chung như thế nào?"
+        knowledge: "Cơ chế thực thi hạn mức (fairness & rate limiting): ấn định hạn mức theo RPS, byte/s và dung lượng queue tối đa cho từng tenant dựa trên gói sử dụng hoặc quy mô dịch vụ, áp dụng từ chối/điều tiết riêng tại lớp ingress hoặc tách pipeline/queue theo tenant để ngăn một bên chiếm hết tài nguyên chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế chiến lược giảm chất lượng có kiểm soát khi pipeline quá tải trong một sự cố lớn ra sao?"
+        knowledge: "Chiến lược hạ cấp thanh lịch (graceful degradation / load shedding): xây dựng các mức điều khiển sẵn sàng kích hoạt nhanh khi sự cố gây bão log/trace (tắt log DEBUG/INFO, hạ tỷ lệ head sampling của dịch vụ ít ưu tiên, giảm bớt attribute không thiết yếu) để cứu luồng metrics SLO, error logs và dịch vụ trọng yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định những tín hiệu nào không nên sampling thêm dù hệ thống đang chịu tải như thế nào?"
+        knowledge: "Danh sách tín hiệu bất khả xâm phạm (non-droppable tier): phân định rõ các tín hiệu không được lấy mẫu hay bỏ bớt khi quá tải gồm metrics phục vụ cảnh báo SLO/tính cước, audit logs tuân thủ/bảo mật, và trace/log chứa lỗi nghiêm trọng dùng để tìm nguyên nhân chính sự cố đang diễn ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá nguy cơ autoscale quá muộn khi log burst chỉ kéo dài vài phút ra sao?"
+        knowledge: "Độ trễ phản hồi của cơ chế autoscale (scale lag): thời gian thu thập metric, tính toán HPA, kéo image và khởi động pod mới thường mất vài phút—chậm hơn các cơn log burst ngắn; do đó cần giữ headroom tài nguyên nền (buffer capacity), kết hợp memory_limiter và queue đệm ngắn thay vì trông chờ hoàn toàn vào autoscale."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra độ trễ pipeline p95 và p99 trong khi tăng tải để xác định điểm bão hòa như thế nào?"
+        knowledge: "Tìm đường cong bão hòa (saturation point): tăng tải theo từng bậc (step-load test) và vẽ biểu đồ thông lượng đầu ra cùng độ trễ xử lý p95/p99, kích thước queue và CPU; điểm mà độ trễ đuôi tăng dựng đứng và queue bắt đầu tích lũy không giảm chính là ngưỡng công suất tối đa an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Giám sát chính Pipeline (Self-Telemetry), Canary và đo lường độ đầy đủ"
+    questions:
+      - index: 0
+        question: "Bạn xác định tầm quan trọng của giám sát chính Collector khi backend dashboard không còn dữ liệu như thế nào?"
+        knowledge: "Nguyên tắc khả năng quan sát độc lập: khi dashboard ứng dụng trống dữ liệu, đội vận hành cần biết ngay lỗi nằm ở ứng dụng nguồn, ở Collector quá tải/crash hay ở backend mất kết nối; self-telemetry của Collector là nguồn sự thật trực tiếp để khoanh vùng sự cố pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn các chỉ số receiver accepted, refused và dropped records để đo độ đầy đủ telemetry ra sao?"
+        knowledge: "Bộ chỉ số đầu vào (ingest completeness): theo dõi receiver accepted (tiếp nhận thành công vào pipeline) so với refused (bị receiver từ chối do sai định dạng, quá giới hạn, memory limiter chặn) và dropped để tính tỷ lệ thất thoát ngay tại cửa ngõ thu nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đo số item đã xử lý, đã xuất và bị loại theo từng tín hiệu bằng cách nào?"
+        knowledge: "Cân bằng luồng theo từng loại tín hiệu (spans, log_records, metric_points): gắn nhãn phân loại trên các internal telemetry metrics của receiver, processor (dropped/inserted) và exporter (sent/send_failed) để theo dõi riêng độ đầy đủ của traces, logs và metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ý nghĩa và giới hạn của các chỉ số send failures, retry count và exporter queue size như thế nào?"
+        knowledge: "Giải thích đúng ngữ nghĩa chỉ số đầu ra: exporter_queue_size phản ánh tồn đọng hiện tại nhưng không cho biết dữ liệu bị kẹt bao lâu; send_failed tăng cho thấy lỗi xuất vĩnh viễn hoặc hết retry (khác với lỗi tạm thời đang thử lại); các chỉ số này chỉ phản ánh phía Collector chứ chưa chắc dữ liệu đã được backend lập chỉ mục xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế dashboard pipeline có ingest rate, export rate, backlog, error rate và độ trễ đầu-cuối như thế nào?"
+        knowledge: "Bố cục dashboard vận hành pipeline: đặt đối xứng ingest rate vs export rate (phát hiện chênh lệch tích lũy), biểu đồ queue utilization và dropped/refused rate theo từng thành phần, trạng thái CPU/RAM/GC của Collector, và độ trễ đầu-cuối (kèm tỷ lệ thành công từ canary)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt độ trễ xử lý tại Collector với độ trễ từ thời điểm sự kiện đến khi truy vấn được ở backend ra sao?"
+        knowledge: "Phân tách các phân đoạn độ trễ (latency breakdown): độ trễ tại Collector chỉ gồm thời gian nhận, xử lý processor, chờ batch/queue và gửi mạng; độ trễ đầu-cuối (time-to-visibility) cộng thêm độ trễ buffer tại SDK nguồn và thời gian ingest/lập chỉ mục ở backend trước khi truy vấn thấy được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đo tuổi dữ liệu trong queue để phát hiện pipeline vẫn hoạt động nhưng dữ liệu không còn kịp thời ra sao?"
+        knowledge: "Đo độ tươi dữ liệu (data freshness / lag): so sánh timestamp gốc của bản ghi đang xuất ra tại exporter với thời gian thực hiện tại (hoặc dùng synthetic canary có gắn timestamp phát sinh) để phát hiện tình trạng pipeline vẫn xuất đều nhưng đang xả dữ liệu cũ bị trễ nhiều giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định dấu hiệu một processor đang drop nhiều dữ liệu hơn dự kiến sau thay đổi cấu hình như thế nào?"
+        knowledge: "Phát hiện lọc quá tay sau triển khai: đối chiếu tỷ lệ items_dropped của processor (hoặc chênh lệch giữa receiver_accepted và exporter_sent) trước và ngay sau thời điểm thay đổi cấu hình, kết hợp kiểm tra biến động đột ngột ở lượng bản ghi tới backend của từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế cảnh báo tỷ lệ drop cao nhưng tránh nhầm với lượng dữ liệu được lọc có chủ đích ra sao?"
+        knowledge: "Tách biệt chỉ số lọc chủ ý và drop sự cố: không gom chung vào một ngưỡng tổng; tách metric của filter/sampling có chủ đích (đã tính vào baseline) khỏi các metric drop do lỗi/quá tải (memory_limiter, receiver_refused, exporter_send_failed, tràn queue), hoặc đặt ngưỡng cảnh báo dựa trên tỷ lệ bất thường so với baseline theo từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra một nguồn telemetry im lặng vì service ngừng hoạt động hay vì receiver ngắt kết nối như thế nào?"
+        knowledge: "Cô lập điểm im lặng đầu vào: kiểm tra trạng thái sống của workload nguồn (pod status, health check, log cục bộ của SDK xem có lỗi kết nối exporter không), đồng thời kiểm tra cổng lắng nghe, số kết nối mở, lỗi TLS/auth và log của receiver tại Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cách thu thập self-telemetry khi pipeline chính cũng đang lỗi và không thể xuất dữ liệu ra sao?"
+        knowledge: "Nguyên tắc tách đường tự giám sát (out-of-band self-telemetry): không gửi metric sức khỏe của Collector đi qua chính pipeline dữ liệu chính đang gặp sự cố; thay vào đó mở endpoint Prometheus /metrics riêng trên Collector để cụm giám sát độc lập đến scrape, hoặc ghi log lỗi ra stdout/stderr cho hệ thống thu log nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế tuyến quan sát độc lập cho chỉ số sức khỏe của pipeline trong điều kiện nào?"
+        knowledge: "Điều kiện dựng tuyến quan sát tách biệt (control/meta-observability plane): áp dụng khi pipeline xử lý tải production lớn, dùng gateway nhiều tầng hoặc khi lỗi nghẽn backend chính có thể làm mất luôn cả cảnh báo của chính hệ thống thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra endpoint health và readiness của Collector khác gì với khả năng export thành công ra sao?"
+        knowledge: "Giới hạn của health/readiness probe: endpoint /health thường chỉ kiểm tra tiến trình sống và các extension/pipeline đã khởi động thành công, không đồng nghĩa exporter đang gửi được dữ liệu tới backend (vẫn có thể đang retry hoặc mất mạng hạ lưu); cần giám sát thêm các metric xuất thực tế và canary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn log levels và thông tin log Collector phục vụ điều tra mà không ghi payload nhạy cảm như thế nào?"
+        knowledge: "Thiết kế logging vận hành an toàn cho Collector: dùng mức INFO/WARN/ERROR ở production tập trung vào sự kiện vòng đời, lỗi kết nối, tên component và số lượng bản ghi bị ảnh hưởng; tuyệt đối không bật logging/debug exporter in chi tiết payload dữ liệu người dùng ra log hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn liên kết lỗi gửi dữ liệu với cấu hình pipeline, receiver và exporter tương ứng trong log như thế nào?"
+        knowledge: "Ngữ cảnh hóa log lỗi nội bộ: kiểm tra các trường định danh component (pipeline, receiver, processor, exporter name) được gắn sẵn trong structured log và nhãn metric của Collector để truy ngược chính xác nhánh cấu hình và đích đến đang gặp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá tác động của quá nhiều debug logs từ Collector lên chính pipeline như thế nào?"
+        knowledge: "Hiệu ứng phản hồi tự khuếch đại (feedback loop): bật log debug chi tiết khi hệ thống đang tải cao làm Collector tốn thêm CPU/I/O ghi log, và nếu log stdout của Collector lại bị chính pipeline thu log thu nhận lại sẽ tạo vòng lặp tự nhân đôi lưu lượng gây sập nhanh hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế test canary gửi một metric, một log và một trace định kỳ để xác minh đường đi end-to-end như thế nào?"
+        knowledge: "Kiến trúc giám sát chủ động bằng synthetic canary: triển khai một tác vụ nhẹ định kỳ tạo đồng bộ 1 metric, 1 log và 1 trace mang nhãn nhận diện canary đẩy vào đúng điểm đầu vào ứng dụng, rồi truy vấn kiểm tra đủ cả 3 tín hiệu xuất hiện tại backend đích trong ngưỡng SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sử dụng synthetic telemetry để đo tỷ lệ mất dữ liệu và độ trễ giữa các backend như thế nào?"
+        knowledge: "Định lượng SLA đầu-cuối bằng dữ liệu tổng hợp có kiểm soát: nhúng số thứ tự tuần tự (sequence number) và timestamp phát sinh vào gói synthetic telemetry, sau đó đối chiếu chuỗi số nhận được ở từng backend để tính chính xác tỷ lệ thất thoát (%) và phân vị độ trễ đến đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xây dựng runbook khi metric vẫn xuất hiện nhưng traces và logs đồng thời biến mất ra sao?"
+        knowledge: "Quy trình khoanh vùng lỗi theo tín hiệu: đối chiếu xem nguyên nhân ở điểm chung của logs và traces (ứng dụng/SDK hỏng, cổng OTLP/gRPC cho logs/traces bị chặn trong khi Prometheus pull vẫn chạy, sai cấu hình pipeline logs/traces, hoặc memory_limiter/gateway riêng của nhánh này quá tải)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn phân tích tín hiệu cho thấy pipeline chậm vì CPU cao thay vì backend giới hạn tốc độ nhập như thế nào?"
+        knowledge: "Phân biệt nghẽn CPU nội bộ với nghẽn backend hạ lưu: nghẽn CPU biểu hiện qua CPU gần chạm limit, throttling tăng, thời gian xử lý processor kéo dài và độ trễ nội bộ tăng dù exporter_send_latency bình thường và không có mã lỗi 429/503 từ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn xác định phương pháp so sánh số dữ liệu nhận và xuất khi một bộ lọc cố ý bỏ một phần bản ghi như thế nào?"
+        knowledge: "Phương trình cân bằng có tính đến lọc chủ ý: receiver_accepted xấp xỉ exporter_sent cộng intentional_dropped (filter/sampling) cộng delta_queue cộng error_dropped; chỉ khi tách riêng số lượng intentional_dropped mới phát hiện được phần thất thoát ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn thiết kế báo cáo hằng ngày về lưu lượng, số dữ liệu drop và chi phí pipeline theo service như thế nào?"
+        knowledge: "Quản trị chi phí quan sát (FinOps for Observability): tổng hợp sản lượng ingest/export (bytes và items), tỷ lệ drop/sampling và ước tính chi phí lưu trữ theo thuộc tính service.name/team/environment để phát hiện sớm dịch vụ phát sinh log/cardinality tăng đột biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Bảo mật đường truyền, xác thực và làm sạch dữ liệu nhạy cảm"
+    questions:
+      - index: 0
+        question: "Bạn mô tả các nguy cơ truyền dữ liệu nhạy cảm qua telemetry pipeline và ranh giới tin cậy cần bảo vệ như thế nào?"
+        knowledge: "Mô hình hóa mối đe dọa (threat modeling) cho telemetry: logs, HTTP headers, query params và stacktrace thường vô tình chứa PII, mật khẩu, token hoặc bí mật kinh doanh; cần xác định rõ các ranh giới tin cậy (app-agent, agent-gateway, gateway-backend và disk buffer) để mã hóa, xác thực và làm sạch trước khi vượt ranh giới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế TLS hoặc mTLS giữa ứng dụng, agent, gateway và backend theo yêu cầu nào?"
+        knowledge: "Thiết kế bảo mật lớp truyền tải: dùng TLS tối thiểu (1.2/1.3) để mã hóa dữ liệu trên đường truyền và xác thực máy chủ; nâng lên mTLS (mutual TLS) giữa các thành phần qua mạng không tin cậy hoặc đa tenant để xác thực hai chiều danh tính client gửi và ngăn giả mạo nguồn phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt xác thực nguồn gửi với quyền được xuất telemetry cho từng tenant như thế nào?"
+        knowledge: "Tách bạch Authentication và Authorization: xác thực (mTLS, API key/OIDC token) chỉ xác minh danh tính client hợp lệ tại receiver; phân quyền (authorization) kiểm soát việc nguồn đó chỉ được phép ghi dữ liệu gắn đúng tenant_id được cấp và chỉ được định tuyến tới backend/index thuộc tenant đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý API key và token exporter mà không ghi bí mật vào file cấu hình được commit như thế nào?"
+        knowledge: "Quản trị bí mật an toàn (Secret Management): tuyệt đối không hardcode token trong file YAML trên Git; tham chiếu qua biến môi trường hoặc file secret mount từ hệ thống quản lý bí mật (Vault, AWS Secrets Manager, Kubernetes Secrets) vào thời điểm chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định bước làm sạch hoặc redaction dữ liệu cần đặt trước khi truyền qua mạng không tin cậy ra sao?"
+        knowledge: "Nguyên tắc làm sạch sớm tại biên nguồn (sanitize before egress): đặt processor che/xóa PII và bí mật ngay tại SDK hoặc agent cục bộ bên trong vùng mạng tin cậy, trước khi dữ liệu đi qua mạng công cộng, gateway dùng chung hoặc ghi xuống persistent queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý nguy cơ logs chứa mật khẩu, access token hoặc thông tin định danh người dùng như thế nào?"
+        knowledge: "Phòng vệ nhiều lớp chống lộ bí mật trong log: ngăn ghi dữ liệu nhạy cảm từ tầng thư viện logging của ứng dụng (masking/filtering), bổ sung redaction/transform processor dùng danh sách cho phép (allowlist) và mẫu nhận diện (JWT, Bearer, API key, thẻ, email) ở pipeline trước khi xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá rủi ro đưa trace baggage hoặc HTTP headers thô vào pipeline mà không kiểm tra như thế nào?"
+        knowledge: "Bề mặt rò rỉ từ header và baggage: HTTP headers thô thường chứa Authorization, Cookie, Set-Cookie, session token, còn trace baggage có thể mang thông tin nhạy cảm lan truyền qua nhiều dịch vụ hoặc bị kẻ tấn công chèn dữ liệu giả/gây phình cardinality nếu tự động chuyển thành span attributes không lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế danh sách các attribute được phép giữ cho từng loại telemetry theo mức độ nhạy cảm ra sao?"
+        knowledge: "Áp dụng chiến lược Allowlist thay vì chỉ Denylist: định nghĩa rõ tập khóa thuộc tính được phép giữ lại theo chuẩn cho metrics, traces và logs; các khóa ngoài danh sách (đặc biệt khóa tự do từ user input) sẽ bị che, băm (hash) hoặc loại bỏ mặc định để giảm rủi ro sót trường nhạy cảm mới phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt xóa dữ liệu nhạy cảm ở instrumentation, agent và gateway về hiệu quả bảo vệ như thế nào?"
+        knowledge: "Đánh giá hiệu quả theo điểm chặn: xử lý tại instrumentation bảo vệ tốt nhất (dữ liệu nhạy cảm không bao giờ rời tiến trình ứng dụng); xử lý ở agent chặn trước khi lên mạng; xử lý ở gateway dễ quản lý tập trung và cập nhật nhanh nhưng dữ liệu thô đã đi qua mạng nội bộ và nằm tạm trên bộ nhớ agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định cách ngăn dữ liệu production vô tình được route tới backend development ra sao?"
+        knowledge: "Cách ly môi trường chống rò rỉ chéo: tách biệt hạ tầng gateway/credentials theo môi trường, chỉ cấp bí mật kết nối backend dev cho pipeline dev (ngăn vật lý ở tầng exporter/egress), và đặt bộ lọc/kiểm tra chặn xuất nếu dữ liệu mang dấu hiệu production đi nhầm luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra cách phân tách tài khoản, namespace và policy mạng cho pipeline nhiều tenant như thế nào?"
+        knowledge: "Kiểm toán cô lập đa tenant (multi-tenant isolation): xác minh NetworkPolicy chỉ cho phép kết nối đúng namespace/port quy định, tách ServiceAccount và secret đọc từng tenant, kiểm tra quy tắc routing/auth không cho tenant A đọc hoặc ghi đè nhãn tenant_id sang tenant B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Bảo mật lưu trữ đệm, cô lập Tenant và quản trị bí mật Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cơ chế mã hóa dữ liệu trong persistent queue hoặc buffer trên đĩa theo rủi ro nào?"
+        knowledge: "Đánh giá rủi ro dữ liệu nghỉ (data-at-rest): nếu persistent queue có thể chứa log/span chưa làm sạch hoàn toàn hoặc chạy trên hạ tầng chia sẻ/đĩa gắn ngoài có nguy cơ truy cập vật lý/snapshot trái phép, bắt buộc phải bật mã hóa ổ đĩa (volume encryption) hoặc mã hóa tầng ứng dụng cùng phân quyền chặt chẽ cho thư mục đệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định ai được phép sửa filter và route khi một thay đổi có thể làm lộ hoặc xóa telemetry quan trọng ra sao?"
+        knowledge: "Kiểm soát thay đổi tối thiểu (Least Privilege & RBAC): hạn chế quyền sửa cấu hình pipeline qua quy trình GitOps có phê duyệt bắt buộc (code review/CODEOWNERS từ đội bảo mật và nền tảng), tách quyền giữa người dùng xem dashboard với người sửa chính sách redaction, routing và audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế audit trail cho thay đổi cấu hình pipeline và quyền truy cập bí mật như thế nào?"
+        knowledge: "Tính truy vết thay đổi cấu hình và bí mật: lưu mọi thay đổi cấu hình trên Git với lịch sử commit/PR đã duyệt, ghi log triển khai CI/CD (ai thay đổi, lúc nào, phiên bản config nào), kết hợp audit log từ hệ thống secret manager về việc truy cập/gia hạn token và API key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá hậu quả của việc bật debug exporter in ra stdout trong môi trường có dữ liệu nhạy cảm ra sao?"
+        knowledge: "Rủi ro rò rỉ qua kênh log hạ tầng: debug/logging exporter mức chi tiết (detailed) in toàn bộ body, header và attribute ra stdout, khiến dữ liệu nhạy cảm chưa che hoặc bí mật rơi vào hệ thống thu log container/nền tảng có quyền truy cập rộng hơn và tạo vòng lặp phình log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát thời gian lưu dữ liệu trong queue hoặc dead-letter storage để không vượt chính sách retention ra sao?"
+        knowledge: "Tuân thủ vòng đời lưu trữ ở tầng trung gian: cấu hình thời gian sống tối đa (max_elapsed_time / TTL) cho dữ liệu trong persistent queue và chính sách lifecycle tự động xóa (auto-expire/purge) trên dead-letter storage, bảo đảm dữ liệu tạm không tồn tại lâu hơn chính sách retention quy định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định yêu cầu xóa hoặc xử lý dữ liệu khi một tenant ngừng sử dụng dịch vụ quan sát như thế nào?"
+        knowledge: "Quy trình thu hồi và hủy dữ liệu (offboarding/decommissioning): ngắt quyền thu nhận và thu hồi token/chứng chỉ của tenant, xóa cấu hình routing/pipeline liên quan, xả hoặc xóa sạch dữ liệu còn tồn trong persistent queue/dead-letter và kích hoạt xóa/hết hạn dữ liệu thuộc tenant tại các backend đích theo cam kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá khả năng truy xuất các thành phần pipeline từ Internet và giới hạn cổng quản trị như thế nào?"
+        knowledge: "Thu hẹp bề mặt tấn công (attack surface minimization): không phơi bày receiver nội bộ hay cổng quản trị (zpages, pprof, /metrics, health check) ra Internet; chỉ bind các cổng quản trị trên localhost hoặc mạng nội bộ có kiểm soát truy cập chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế chính sách egress để Collector chỉ gửi đến những backend quan sát đã phê duyệt ra sao?"
+        knowledge: "Kiểm soát luồng ra (egress allowlisting): cấu hình firewall/Kubernetes NetworkPolicy hoặc egress proxy chỉ cho phép pod Collector kết nối đi ra đúng địa chỉ IP/tên miền và cổng của các backend đã phê duyệt, ngăn rủi ro tuồn dữ liệu (exfiltration) nếu cấu hình bị sửa sai hoặc bị lợi dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định rủi ro khi gateway nhận thông tin resource từ client và tin tưởng hoàn toàn để thực thi quyền ra sao?"
+        knowledge: "Lỗ hổng tin cậy mù quáng dữ liệu đầu vào (spoofing): client độc hại hoặc cấu hình sai có thể tự gán tenant_id, service.name hoặc environment=production giả mạo để vượt rào phân quyền, làm ô nhiễm dữ liệu hoặc đẩy chi phí cho tenant khác; gateway phải xác thực và ép giá trị từ danh tính xác thực ở tầng kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra một rule transform có vô tình đưa thông tin nhạy cảm vào nhãn có phạm vi chia sẻ rộng như thế nào?"
+        knowledge: "Kiểm tra rò rỉ ngữ cảnh qua chuyển đổi nhãn: rà soát các quy tắc transform sao chép từ body, url hoặc headers sang các resource/metric attribute hiển thị rộng rãi (như nhãn dashboard dùng chung nhiều nhóm), kiểm thử bằng dữ liệu giả lập chứa chuỗi nhạy cảm để bảo đảm không bị sao chép lộ ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn giải pháp bảo vệ dữ liệu end-to-end khi dùng gateway chung ở nhiều vùng địa lý ra sao?"
+        knowledge: "Tuân thủ chủ quyền dữ liệu và bảo vệ liên vùng (data residency): mã hóa truyền tải liên vùng bằng mTLS, làm sạch PII trước khi rời vùng nguồn, hoặc giữ dữ liệu thô ở gateway/storage nội vùng và chỉ xuất các chỉ số tổng hợp đã ẩn danh sang hệ thống quản trị tập trung liên vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn tổ chức cập nhật chứng chỉ và secret mà không làm gián đoạn việc thu telemetry như thế nào?"
+        knowledge: "Xoay vòng bí mật không gián đoạn (zero-downtime rotation): tự động gia hạn chứng chỉ qua cert-manager/workload identity, hỗ trợ reload chứng chỉ/token động hoặc thực hiện rolling restart tuần tự từng replica sau khi drain queue dưới sự bảo vệ của lớp cân bằng tải và hàng đợi tại agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Config-as-Code, kiểm thử dữ liệu và CI/CD Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách quản lý cấu hình pipeline dưới dạng mã để giảm sai lệch giữa các môi trường như thế nào?"
+        knowledge: "Nguyên tắc Config-as-Code / GitOps: quản lý toàn bộ cấu hình pipeline trong kho lưu trữ có kiểm soát phiên bản, review qua PR, sinh cấu hình nhất quán từ mẫu dùng chung (template/Helm/Kustomize) kèm kiểm tra tự động trong CI/CD để loại bỏ tình trạng sửa tay trực tiếp trên môi trường (configuration drift)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cấu trúc tệp cấu hình có thể tách receiver, processor, exporter và pipeline theo trách nhiệm ra sao?"
+        knowledge: "Tổ chức cấu hình mô-đun hóa: tách hoặc nhóm rõ ràng phần receivers, processors, exporters, connectors, extensions và phần nối dây service.pipelines theo từng tín hiệu/miền trách nhiệm (hoặc ghép nhiều file --config), giúp dễ đọc, tái sử dụng và giảm xung đột khi nhiều người cùng chỉnh sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra cấu hình pipeline có khai báo receiver nhưng chưa kết nối vào service pipeline như thế nào?"
+        knowledge: "Kiểm tra tĩnh tính liên thông của đồ thị cấu hình: chạy lệnh validate cấu hình của Collector (hoặc linter/script kiểm tra đồ thị YAML trong CI) để phát hiện các component khai báo dư thừa không nằm trong service.pipelines hoặc pipeline rỗng không có đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định thứ tự processor trong bản cấu hình thực tế có phù hợp với ý định lọc, redaction và batch ra sao?"
+        knowledge: "Kiểm duyệt thứ tự thực thi trên cấu hình đã render cuối cùng: kiểm tra mảng processors trong cấu hình sau khi hợp nhất biến/overlay, bảo đảm quy tắc bất biến (memory_limiter đầu tiên, redaction trước bước phân nhánh/log, filter trước transform nặng, batch ở cuối trước exporter)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cách tái sử dụng cấu hình chung cho nhiều môi trường mà không trộn endpoint hoặc secret ra sao?"
+        knowledge: "Tách biệt khung logic và tham số môi trường: giữ phần định nghĩa chuỗi xử lý chuẩn ở file nền dùng chung, còn endpoint đích, mức sampling, kích thước queue và tham chiếu secret được truyền qua file values/overlay riêng từng môi trường hoặc biến môi trường, tránh dùng chung credential giữa dev và prod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định những tham số nào cần đọc từ biến môi trường để hỗ trợ deploy nhất quán như thế nào?"
+        knowledge: "Tham số hóa cấu hình khi triển khai: đưa các giá trị biến thiên theo hạ tầng và bảo mật ra biến môi trường hoặc secret mount (endpoint backend, API key/token, tên vùng/cụm, deployment.environment, ngưỡng GOMEMLIMIT/memory_limiter), giữ nguyên logic xử lý cốt lõi không đổi qua các lần deploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra tính tương thích phiên bản Collector và các component được sử dụng trước khi rollout ra sao?"
+        knowledge: "Quản lý tương thích phiên bản phân phối: ghim phiên bản image/bản build cụ thể (tránh latest), đọc release notes về breaking changes hoặc thay đổi tên trường cấu hình, và chạy validate cùng bài test tích hợp trên đúng phiên bản binary Collector sắp nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế bước validate config, kiểm thử dữ liệu và kiểm thử tải nhẹ trong CI/CD như thế nào?"
+        knowledge: "Phễu kiểm thử nhiều tầng trong CI/CD: bước 1 kiểm tra cú pháp YAML và validate schema cấu hình; bước 2 chạy Collector với dữ liệu mẫu đầu vào/đầu ra (golden test) để kiểm chứng transform/filter/routing; bước 3 chạy tải nhẹ ngắn hạn để phát hiện lỗi OOM, rò rỉ goroutine hoặc sai cấu hình queue/timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tạo bộ dữ liệu mẫu chứa attributes thiếu, log sai định dạng và metric không đúng đơn vị để thử pipeline ra sao?"
+        knowledge: "Xây dựng bộ dữ liệu biên (adversarial / edge-case test fixtures): tạo sẵn tập OTLP/log mẫu bao phủ cả trường hợp hợp lệ lẫn ngoại lệ (thiếu service.name, giá trị null, chuỗi log vỡ định dạng/đa dòng, timestamp lệch múi giờ, chuỗi PII, metric sai kiểu/đơn vị và payload quá cỡ) để kiểm chứng hành vi chống chịu của pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra output của processor trên dữ liệu mẫu để xác minh kết quả transform và filter như thế nào?"
+        knowledge: "Kiểm thử so sánh đầu ra (snapshot/assertion testing): dẫn dữ liệu mẫu qua pipeline dùng file/in-memory exporter ở đầu ra, rồi đối chiếu từng trường, attribute và số lượng bản ghi thu được với tập kết quả kỳ vọng để xác nhận lọc đúng đối tượng và biến đổi chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế integration test với receiver và exporter thử nghiệm để chứng minh dữ liệu đã đến đúng đích ra sao?"
+        knowledge: "Kiểm thử tích hợp khép kín trong môi trường giả lập: dựng Collector với cấu hình thật nối tới các mock backend/receiver thử nghiệm (như mock OTLP server ghi nhận request theo từng exporter đích), phát dữ liệu và xác nhận từng nhánh exporter nhận đúng dữ liệu, header xác thực và mã nén kỳ vọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra route theo tenant và environment bằng dữ liệu giả có nhãn hợp lệ lẫn nhãn giả mạo như thế nào?"
+        knowledge: "Kiểm thử bảo mật định tuyến: gửi đồng thời bản ghi có nhãn hợp lệ, bản ghi thiếu nhãn và bản ghi cố tình giả mạo tenant_id/environment khác với danh tính kết nối, xác nhận pipeline ghi đè/từ chối đúng chính sách và không làm lọt dữ liệu sang đích của tenant hoặc môi trường khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xây dựng test failure khi exporter trả timeout, 429 hoặc lỗi xác thực để kiểm chứng retry ra sao?"
+        knowledge: "Kiểm thử phản hồi lỗi exporter bằng mock server có thể lập trình lỗi: cấu hình đích giả lập lần lượt trả về timeout, HTTP 429 (kèm Retry-After), 503 và 401/400; xác minh pipeline thực hiện retry kèm backoff với lỗi tạm thời, không retry vô ích với lỗi 400/401 và không đánh mất dữ liệu hợp lệ còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Kiểm thử chịu lỗi, Canary Rollout, nâng cấp và nghiệm thu Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử memory limiter và queue overflow khi khối lượng telemetry vượt công suất thiết kế như thế nào?"
+        knowledge: "Kiểm thử quá tải có kiểm soát (stress/overflow testing): đặt giới hạn RAM container thấp tương ứng kịch bản thử, bơm lưu lượng vượt ngưỡng kết hợp làm chậm exporter đích; quan sát xem memory_limiter có chặn đúng ngưỡng mềm/cứng để tránh bị OOMKill, các metric drop/refused có ghi nhận chính xác và Collector có tự phục hồi khi giảm tải không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô phỏng gateway restart giữa lúc batch đang chờ gửi để xác định nguy cơ mất hoặc trùng dữ liệu ra sao?"
+        knowledge: "Kiểm thử gián đoạn giữa chừng (restart resilience test): gửi luồng bản ghi có đánh số thứ tự qua gateway trong khi làm chậm backend để tích tụ batch trong sending_queue, kích hoạt restart cả graceful (SIGTERM) lẫn đột ngột (SIGKILL), sau đó đếm bản ghi nhận được ở đích để đo số lượng mất (so sánh RAM vs persistent queue) và tỷ lệ trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra tail sampling khi spans đến muộn hoặc đi qua nhiều gateway bằng kịch bản nào?"
+        knowledge: "Kịch bản kiểm thử phân tán cho tail sampling: phát các trace mà các span thuộc cùng trace_id đi qua nhiều đường vào cụm gateway nhiều replica, đồng thời cố ý trễ một số span vượt decision_wait; xác nhận bộ định tuyến trace-ID đưa đủ span về cùng một worker và đo tỷ lệ trace nguyên vẹn theo độ trễ đến muộn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử tách đường xuất metrics và logs khi chỉ backend logs bị lỗi bằng cách nào?"
+        knowledge: "Kiểm thử cô lập lỗi đa tín hiệu (fault isolation test): phát đồng thời metrics, logs và traces qua Collector, sau đó chặn kết nối hoặc tạo độ trễ cực lớn chỉ riêng tại mock backend logs; xác nhận logs dồn vào queue/drop theo chính sách riêng trong khi metrics và traces vẫn xuất sang backend đích với độ trễ và tỷ lệ thành công bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế canary rollout cho cấu hình pipeline mới trên một nhóm nguồn có traffic đại diện như thế nào?"
+        knowledge: "Triển khai cuốn chiếu có kiểm soát (canary rollout): chọn một phần nhỏ workload hoặc một phân vùng không trọng yếu nhưng đủ đại diện về tín hiệu và lưu lượng để áp dụng cấu hình mới trước, so sánh hành vi và chất lượng dữ liệu với nhóm đối chứng (baseline) trước khi mở rộng dần sang toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định chỉ số cần quan sát sau rollout để phát hiện tăng dropped items hoặc export latency ra sao?"
+        knowledge: "Bộ chỉ số kiểm soát hậu triển khai (post-deploy golden signals): theo dõi liên tục receiver_refused, processor_dropped, exporter_send_failed, kích thước và tuổi sending_queue, độ trễ xuất p95/p99, mức dùng CPU/RAM của nhóm canary cùng sự hiện diện dữ liệu bình thường trên backend đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng phương án rollback khi cấu hình processor mới làm mất dữ liệu quan trọng như thế nào?"
+        knowledge: "Kế hoạch hoàn tác nhanh (fast rollback): giữ sẵn phiên bản cấu hình ổn định liền trước trên Git/ConfigMap, gắn cơ chế tự động hoặc thao tác một bước quay về bản cũ kèm rolling reload/restart nhanh khi cảnh báo drop vượt ngưỡng hoặc dữ liệu canary biến mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá giới hạn rollback khi telemetry đã bị lọc bỏ và không thể tái tạo từ nguồn ra sao?"
+        knowledge: "Bản chất một chiều của việc lọc bỏ dữ liệu: rollback cấu hình chỉ khôi phục luồng thu nhận cho các sự kiện phát sinh từ thời điểm hoàn tác trở đi; toàn bộ log/trace đã bị drop hoặc che xóa trong khoảng thời gian cấu hình lỗi chạy sẽ mất vĩnh viễn trừ khi còn bản lưu cục bộ ở nguồn hoặc kho đệm gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức review thay đổi sampling rate cùng đội sử dụng APM và đội quản lý chi phí như thế nào?"
+        knowledge: "Quy trình phê duyệt liên phòng ban cho sampling: đánh giá song song hai chiều—tác động chi phí lưu trữ/truyền tải (FinOps) và tác động đến độ tin cậy chẩn đoán, tỷ lệ giữ trace lỗi/chậm cũng như tính chính xác của các dashboard APM trước khi chốt thay đổi tỷ lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định sự khác nhau giữa config reload và restart của Collector đối với dữ liệu trong bộ nhớ ra sao?"
+        knowledge: "Tác động vòng đời tiến trình tới dữ liệu đang xử lý: restart khởi tạo lại toàn bộ tiến trình nên xóa sạch dữ liệu chưa kịp flush trong RAM (trừ phần đã ghi persistent queue); cơ chế config reload (nếu hỗ trợ) cũng có thể tái tạo lại pipeline nội bộ nên vẫn cần xem xét kỹ rủi ro xả batch và trạng thái tail sampling/temporality đang giữ trong bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế quy trình nâng cấp Collector nhiều node mà tránh mất toàn bộ năng lực thu nhận đồng thời như thế nào?"
+        knowledge: "Nâng cấp cuốn chiếu an toàn (rolling upgrade): dùng PodDisruptionBudget hoặc maxUnavailable thấp để nâng cấp từng nhóm nhỏ node/replica, kết hợp readiness probe tách node sắp nâng cấp khỏi load balancer trước khi dừng và chỉ tiếp tục node kế tiếp khi node mới đã sẵn sàng nhận tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra drain queue và health sau nâng cấp trước khi loại bỏ instance cũ như thế nào?"
+        knowledge: "Cổng xác minh xả tải (drain verification): trước khi chấm dứt hẳn instance cũ, kiểm tra hàng đợi xuất đã giảm về 0, không còn lỗi gửi tồn đọng và offset filelog đã được ghi xuống bền vững; đối với instance mới, kiểm tra health endpoint, logs khởi động không có cảnh báo schema và metric bắt đầu nhận/xuất đều đặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn chọn các tiêu chí nghiệm thu pipeline theo độ đầy đủ, độ trễ, khả năng chịu lỗi, bảo mật và chi phí ra sao?"
+        knowledge: "Bộ tiêu chí nghiệm thu sản xuất (Production Readiness Criteria): định lượng ngưỡng đạt cụ thể cho 5 trụ cột—độ đầy đủ (tỷ lệ mất dữ liệu dưới mức cho phép), độ trễ p95/p99 đầu-cuối, khả năng chịu lỗi (vượt qua bài test mất backend/restart giữ queue), bảo mật (mTLS, không rò rỉ PII/bí mật) và chi phí (CPU/RAM/egress nằm trong ngân sách)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Điều tra sự cố thực tế và gỡ lỗi Telemetry Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn lập runbook chẩn đoán khi một dịch vụ không có logs nhưng vẫn có metrics và traces như thế nào?"
+        knowledge: "Quy trình loại trừ theo chặng cho sự cố thiếu log: kiểm tra dịch vụ có thực sự ghi log ra đúng đường dẫn/stdout không; kiểm tra quyền đọc, filelog offset hoặc receiver log trên agent; kiểm tra pipeline logs có nối dây đúng, có bộ lọc/redaction drop nhầm không và kiểm tra tình trạng exporter/backend logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích tình huống traces có đầy đủ trong Collector nhưng thiếu một service trên backend như thế nào?"
+        knowledge: "Khoanh vùng sau bước Collector nhận đủ: kiểm tra processor có lọc hoặc tail-sampling bỏ riêng service đó không, kiểm tra exporter có gặp lỗi reject/giới hạn kích thước từ backend đối với payload của service đó không, và kiểm tra tại backend xem quy tắc định tuyến/tenant/index hoặc quy ước service.name có làm dữ liệu bị phân loại vào nơi khác không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn điều tra log có timestamp sai hoặc xuất hiện trễ hàng giờ sau một sự cố mạng ra sao?"
+        knowledge: "Điều tra độ trễ thời gian và sai lệch timestamp: đối chiếu event_timestamp với ingest_timestamp để phân biệt dữ liệu cũ được xả lại từ persistent queue/filelog backlog sau sự cố với lỗi đồng hồ nguồn (clock skew) hoặc parser gán sai múi giờ (UTC vs giờ địa phương) làm log bị lệch giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt dữ liệu bị lọc ngoài ý muốn với dữ liệu mất do exporter queue đầy bằng bằng chứng nào?"
+        knowledge: "Đối chiếu bằng chứng chỉ số self-telemetry: lọc ngoài ý muốn thể hiện qua tăng processor_dropped (hoặc số item đầu ra processor giảm đột ngột so với đầu vào) trong khi queue trống và không có lỗi xuất; mất do tràn queue thể hiện qua exporter_queue_size chạm trần, send_failed/retry tăng và receiver_refused/dropped tăng ở lớp nhận/giới hạn bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định nguyên nhân tăng nhanh số series sau khi thêm resource attribute qua pipeline như thế nào?"
+        knowledge: "Truy tìm nguồn gốc bùng nổ cardinality: xác định chính xác tên resource attribute vừa thêm có tập giá trị biến thiên cao (như pod_uid, container_id, request_id, ip), kiểm tra vì sao thuộc tính đó được đẩy thành metric label (thay vì giữ ở cấp resource/logs/traces) và đo mức tăng số lượng chuỗi thời gian theo từng metric bị ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý trường hợp các spans cùng trace bị gửi tới hai tail-sampling gateway khác nhau như thế nào?"
+        knowledge: "Khắc phục lỗi chia mảnh trace ở tail sampling: nguyên nhân thường do lớp trước cân bằng tải vòng tròn (round-robin) hoặc L4 connection-based thay vì định tuyến theo trace_id; giải pháp là đặt tầng gateway/agent phía trước dùng loadbalancing exporter băm nhất quán theo trace_id hướng về các node tail-sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra lý do exporter liên tục retry dù kết nối TCP tới backend vẫn hoạt động như thế nào?"
+        knowledge: "Điều tra lỗi tầng ứng dụng trên kết nối TCP thông suốt: TCP mở được không đồng nghĩa request hợp lệ; cần kiểm tra mã phản hồi HTTP/gRPC thực tế trong log exporter (429 quá tải, 502/503 từ reverse proxy phía sau backend, 408 timeout xử lý, lỗi TLS/mTLS sau TCP handshake hoặc payload vượt giới hạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định ảnh hưởng của proxy hoặc firewall tới OTLP/gRPC và OTLP/HTTP khi chỉ một giao thức thất bại ra sao?"
+        knowledge: "Chẩn đoán khác biệt hạ tầng mạng cho hai giao thức: kiểm tra firewall có chặn cổng riêng (4317 vs 4318) không, kiểm tra proxy/load balancer có hỗ trợ HTTP/2 đầu-cuối (h2c/ALPN cho gRPC) hay cắt kết nối gRPC chạy dài, và đối chiếu bằng công cụ kiểm thử gửi trực tiếp tới từng cổng bỏ qua proxy để cô lập thành phần trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn điều tra telemetry bị lặp lại sau khi Agent khởi động lại từ persistent queue như thế nào?"
+        knowledge: "Điều tra bản sao phát sinh khi khôi phục queue: kiểm tra log shutdown xem agent có tắt đột ngột trước khi kịp cập nhật con trỏ commit của persistent queue hay không, kiểm tra thời điểm mạng đứt khi backend đã nhận nhưng chưa trả ACK trước lúc restart, và đối chiếu timestamp/ID các bản ghi trùng tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân tích vì sao nhận đủ số bản ghi nhưng các attribute cần thiết đã biến mất tại backend như thế nào?"
+        knowledge: "Truy vết mất mát trường thuộc tính (attribute stripping): kiểm tra chuỗi attributes/transform/redaction processor trong Collector xem có quy tắc xóa nhầm hoặc đổi tên khóa không; kiểm tra xem backend có giới hạn số lượng attribute tối đa, giới hạn độ dài hoặc từ chối index các khóa không khớp schema hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế quy trình phát hiện lỗi cấu hình làm gửi log production sang khu vực lưu trữ không được phép như thế nào?"
+        knowledge: "Phát hiện và ngăn chặn vi phạm chủ quyền/môi trường dữ liệu: thiết lập kiểm tra tự động trong CI đối với quy tắc routing và endpoint theo môi trường, thực thi egress policy ở tầng mạng chặn kết nối từ cụm production tới endpoint vùng/môi trường khác, kết hợp cảnh báo khi xuất hiện dữ liệu mang dấu hiệu production tại kho không được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn quyết định có giữ bản sao telemetry gốc ngắn hạn để đối chiếu các bước transform dựa trên yêu cầu nào?"
+        knowledge: "Đánh đổi lưu trữ bản sao đối chứng (raw tap/archive): quyết định dựa trên mức độ phức tạp của logic transform/chuẩn hóa, yêu cầu tuân thủ kiểm toán dữ liệu gốc, chi phí lưu trữ ngắn hạn trên object storage và chi phí bảo vệ PII/bí mật (nếu bản sao chứa dữ liệu chưa làm sạch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định nguyên nhân pipeline tiêu thụ CPU cao sau khi thêm regex filter hoặc processor mới ra sao?"
+        knowledge: "Khoanh vùng nút thắt CPU trong Collector: dùng công cụ profiling (pprof CPU profile) hoặc cô lập bật/tắt processor mới để xác nhận điểm nóng; kiểm tra biểu thức regex có hiện tượng backtracking phức tạp trên chuỗi dài hay không, tối ưu thứ tự lọc bớt dữ liệu sớm hoặc thay bằng phép so khớp chuỗi đơn giản hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế kế hoạch ứng phó khi lượng telemetry tăng đột biến đúng lúc backend mất kết nối như thế nào?"
+        knowledge: "Kịch bản ứng phó khủng hoảng kép (storm + outage): kích hoạt cơ chế đệm (persistent queue có trần an toàn) và memory_limiter để tránh sập Collector, chủ động kích hoạt lớp cắt tải khẩn cấp (drop debug/info log, hạ tỷ lệ trace thông thường) để kéo dài thời gian chịu đựng của queue cho các tín hiệu trọng yếu, đồng thời điều tiết tốc độ xả khi backend phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân tích dữ liệu cần có để phân biệt hỏng source instrumentation với hỏng receiver hoặc exporter ra sao?"
+        knowledge: "Thu thập bằng chứng phân định ranh giới lỗi: kiểm tra log nội bộ và chỉ số xuất từ SDK ở ứng dụng nguồn (xác nhận có tạo và gửi dữ liệu đi không), đối chiếu với chỉ số receiver_accepted/refused trên Collector (xác định lỗi tại điểm thu nhận) và exporter_sent/send_failed (xác định lỗi tại bước đẩy ra backend)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn mô tả phương pháp kiểm chứng một telemetry pipeline vẫn đáng tin khi mất gateway, nghẽn backend và tăng tải đồng thời như thế nào?"
+        knowledge: "Kiểm chứng độ tin cậy dưới lỗi kép (compound chaos engineering): thiết kế bài thử tổng hợp đồng thời bơm tải tăng gấp nhiều lần (kèm canary đánh số), tắt một phần cụm gateway để kiểm tra failover/cân bằng tải, và bóp nghẽn/ngắt tạm thời backend để xác minh memory limiter, persistent queue, retry backoff, cô lập tín hiệu ưu tiên và khả năng tự phục hồi xả hết backlog không làm sập ứng dụng nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

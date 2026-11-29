@@ -1,0 +1,1098 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Chính sách lọc Logs, mức Severity và ngữ cảnh thuộc tính/Body"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ đặt hàng ghi log INFO cho mọi lần đọc cache với 30.000 request mỗi phút; sau khi tăng số replica, chi phí ingest logs tăng gấp bốn trong khi đội vận hành chỉ cần giữ những lỗi cache và sự kiện cập nhật trạng thái."
+        resolve: "Giảm mức ghi hoặc áp dụng điều kiện lọc ngay tại nguồn/collector cho luồng đọc cache thành công lặp lại (chỉ giữ log khi kết quả là miss quan trọng, lỗi cache hoặc sự kiện cập nhật/xóa cache, hoặc chuyển lượt đọc thành công sang Counter/metric thay vì log). Khi áp điều kiện OTTL trong filter processor, ghép đồng thời nhãn phân hệ cache, tên thao tác read và mức severity <= INFO để không bỏ sót WARN/ERROR."
+        knowledge: "Telemetry dạng log văn bản cho sự kiện tần suất rất cao (như cache hit 30.000 req/phút) nhân chi phí tuyến tính theo số replica; các tín hiệu đếm lặp đều đặn nên đo bằng Metrics còn Log giữ cho bất thường và chuyển trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API thanh toán ghi log DEBUG chứa toàn bộ payload request ở môi trường production; nhân viên hỗ trợ có thể nhìn thấy địa chỉ khách hàng khi tra lỗi và bộ lọc hiện chỉ loại log theo severity."
+        resolve: "Không chỉ dựa vào điều kiện lọc theo severity ở collector mà phải cấu hình tắt log payload ở chế độ sản xuất ngay trong ứng dụng, kết hợp transform/redaction processor xóa hoặc che các trường địa chỉ/PII trong DEBUG log nếu buộc phải giữ một phần log chẩn đoán tạm thời. Đối với filter theo severity, đặt ngưỡng tối thiểu lọc bỏ toàn bộ DEBUG trong pipeline production trừ khi bật phiên chẩn đoán cô lập có che lọc PII."
+        knowledge: "Lọc thuần túy theo severity bỏ lọt dữ liệu nhạy cảm nếu chính sách thay đổi mức log bật DEBUG lại được kích hoạt, đồng thời giữ lại nguyên bản PII tại các nhánh ghi nhầm vào INFO hoặc ERROR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện HTTP tạo log INFO 'connection acquired' cho từng lượt gọi; nhóm cấu hình lọc theo chuỗi connection nhưng cùng mẫu chữ xuất hiện trong log cảnh báo 'connection pool exhausted' cần giữ để điều tra."
+        resolve: "Thay quy tắc lọc chuỗi con lỏng lẻo ('connection') bằng điều kiện OTTL kết hợp chặt nhiều tiêu chí: kiểm tra chính xác thông điệp nguồn (`body == \"connection acquired\"` hoặc regex neo đầu cuối `^connection acquired$`), kết hợp `severity_number <= SEVERITY_NUMBER_INFO` và tên logger/class cụ thể. Nhờ đó log cảnh báo 'connection pool exhausted' ở mức WARN/ERROR luôn được bảo toàn."
+        knowledge: "Lọc chuỗi con (substring match) không xét ngữ cảnh dễ gây dương tính giả rộng (over-filtering), xóa nhầm cả cảnh báo cạn kiệt tài nguyên chỉ vì chia sẻ chung một từ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java gửi log health check mỗi năm giây; đội muốn giảm dữ liệu nhưng route /health cũng là mục tiêu tấn công dò quét, khiến việc bỏ mọi request theo đường dẫn làm mất một số tín hiệu bảo mật."
+        resolve: "Thay vì bỏ toàn bộ log dựa chỉ trên đường dẫn `/health`, hãy kết hợp thêm điều kiện kết quả và đặc tính request trong OTTL: chỉ loại bỏ các bản ghi `/health` khi `status_code == 200` (hoặc 2xx), phương thức đúng chuẩn GET/HEAD và xuất phát từ IP/User-Agent của probe nội bộ (như kube-probe/ALB health checker). Mọi truy cập từ IP ngoài, method lạ hoặc mã lỗi 4xx/5xx vẫn giữ lại cho phân tích bảo mật."
+        knowledge: "Các endpoint kiểm tra sức khỏe thường xuyên vừa sinh nhiễu lưu lượng lớn vừa bị kẻ tấn công dùng để dò quét dịch vụ; quy tắc lọc an toàn phải giữ lại các ngoại lệ bất thường về mã trạng thái, phương thức hoặc nguồn gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Access log gateway chứa hàng triệu HTTP 200 của endpoint /ready nhưng thỉnh thoảng có HTTP 503; quy tắc lọc dựa riêng vào đường dẫn khiến các phản hồi lỗi của endpoint này cũng không còn trong hệ giám sát."
+        resolve: "Sửa điều kiện lọc trên access log gateway bằng biểu thức ghép AND: chỉ drop khi đường dẫn là `/ready` VÀ mã trạng thái HTTP thuộc nhóm thành công bình thường (`status == 200` hoặc `< 400`). Mọi phản hồi HTTP 503 hoặc >= 400 của `/ready` phải được giữ nguyên để đội SRE phát hiện node/pod mất khả năng sẵn sàng."
+        knowledge: "Lọc log chỉ dựa vào đường dẫn URL mà bỏ qua trường trạng thái phản hồi (status code) sẽ tạo điểm mù đối với lỗi phát sinh ngay trên chính endpoint kiểm tra sẵn sàng đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm lọc mọi log có severity INFO trở xuống để tiết kiệm chi phí; log nghiệp vụ xác nhận hoàn tiền đang được ghi INFO và báo cáo điều tra tranh chấp không thể tìm lại sự kiện này."
+        resolve: "Phân tách rạch ròi log nghiệp vụ kiểm toán (audit/business events) khỏi log kỹ thuật thông thường: nâng cấp log xác nhận hoàn tiền lên luồng sự kiện có thuộc tính phân loại riêng (như `event.category == \"audit\"` hoặc `log.type == \"business\"`) và đặt điều kiện miễn trừ rõ ràng trong rule lọc severity (`severity_number < SEVERITY_NUMBER_WARN and attributes[\"event.category\"] != \"audit\"`), hoặc xuất audit qua một pipeline riêng không chạy filter INFO."
+        knowledge: "Dùng chung một thang severity (INFO) cho cả log gỡ lỗi thông thường lẫn bằng chứng nghiệp vụ/kiểm toán quan trọng khiến quy tắc tối ưu chi phí theo severity làm mất dữ liệu tranh chấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "OpenTelemetry Collector nhận log chứa tên người dùng trong trường body dạng chuỗi tự do; điều kiện lọc chỉ kiểm tra attribute user.name nên bản ghi còn body nhạy cảm vẫn được xuất tới vendor."
+        resolve: "Mở rộng phạm vi kiểm tra điều kiện bảo vệ và filter trong OpenTelemetry Collector ra cả trường `body` dạng chuỗi (`IsMatch(body, ...)` hoặc `transform` redaction trên `body` string) chứ không chỉ kiểm tra `attributes[\"user.name\"]`. Đồng thời khuyến khích chuyển log sang dạng có cấu trúc (structured JSON) để processor nhận diện và xử lý trường nhạy cảm chính xác hơn."
+        knowledge: "Trong mô hình OpenTelemetry LogRecord, dữ liệu nhạy cảm thường nằm rải rác ở cả cấu trúc `attributes` lẫn thông điệp văn bản tự do trong `body`; chỉ lọc trên map `attributes` sẽ bỏ sót toàn bộ văn bản tự do."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Dịch vụ quản lý tài khoản đưa bearer token vào exception.message khi request lỗi; pipeline loại các log mang thuộc tính http.request.header.authorization nhưng không nhận ra token trong thông điệp lỗi."
+        resolve: "Bổ sung regex nhận diện và che/lọc mẫu Bearer token (như `Bearer\\s+[A-Za-z0-9\\-._~+/]+=*`) trên cả `body` lẫn các thuộc tính thông điệp lỗi như `attributes[\"exception.message\"]` và `stacktrace`, đồng thời sửa code ứng dụng để không đưa nguyên header `Authorization` vào nội dung ngoại lệ khi gọi HTTP thất bại. Đặt thứ tự transform/redaction trước khi export ra mọi đích."
+        knowledge: "Khi thư viện client gặp lỗi và serialize nguyên chi tiết request vào thông điệp ngoại lệ, bí mật xác thực từ HTTP header sẽ tràn sang trường văn bản lỗi và thoát qua các bộ lọc chỉ dựa trên tên thuộc tính header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một bộ lọc loại log có nhãn data.classification=restricted nhưng hệ thống legacy không gắn nhãn; những log chứa thông tin hồ sơ vẫn được xuất vì thuộc tính phân loại không tồn tại."
+        resolve: "Áp dụng chiến lược mặc định an toàn (fail-closed / allowlist hoặc default-tag) cho các hệ thống legacy chưa gắn nhãn phân loại: không dựa vào điều kiện dương tính `attributes[\"data.classification\"] == \"restricted\"` để chặn, mà yêu cầu hệ thống nào đã qua kiểm duyệt không chứa PII mới được gắn nhãn cho phép hoặc phân loại tách biệt trước tại collector dựa trên nguồn nhận (`receiver`/host/source) kết hợp quét nội dung hồ sơ trực tiếp."
+        knowledge: "Quy tắc lọc phụ thuộc vào nhãn phân loại tự khai báo sẽ mất hiệu lực hoàn toàn đối với nguồn legacy hoặc dịch vụ thiếu nhãn (missing attribute evaluation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng Java ghi nhiều dòng stack trace cho một lỗi; collector nhận từng dòng thành các log record rời và chỉ dòng đầu có severity ERROR, khiến các dòng còn lại bị xử lý theo chính sách lọc khác."
+        resolve: "Cấu hình gom dòng đa dòng (multiline parsing/recombine operator) ngay tại `filelog` receiver trước khi đưa vào `filter` processor, sao cho toàn bộ stack trace thuộc cùng một ngoại lệ được gộp thành một `LogRecord` duy nhất kế thừa đúng mức `severity` ERROR của dòng đầu tiên. Điều này bảo đảm bộ lọc giữ/bỏ cả cụm ngoại lệ nhất quán."
+        knowledge: "Log nhiều dòng chưa được gom nhóm tại tầng thu thập tệp (filelog) sẽ bị cắt thành các bản ghi độc lập thiếu ngữ cảnh severity, khiến phần thân stack trace bị lọc nhầm như log INFO/UNSPECIFIED."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong một cụm Kubernetes, log ứng dụng được gắn resource attribute service.name từ SDK, còn log container nhận qua filelog receiver chỉ có k8s.container.name; điều kiện OTTL dựa vào service.name loại không đều những bản ghi dự định bỏ."
+        resolve: "Chuẩn hóa nguồn nhận diện dịch vụ trong điều kiện OTTL hoặc bổ sung `resourcedetection`/`transform` processor ánh xạ `k8s.container.name` sang `service.name` trước bước `filter` processor, hoặc viết biểu thức điều kiện kiểm tra cả hai thuộc tính (`resource.attributes[\"service.name\"] == ... or resource.attributes[\"k8s.container.name\"] == ...`) có kiểm tra null an toàn."
+        knowledge: "Log sinh ra từ SDK ứng dụng và log thu từ stdout container qua agent mang hai tập resource attributes khác nhau nếu thiếu bước hợp nhất siêu dữ liệu tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một nhóm muốn bỏ log audit của môi trường thử nghiệm khỏi kho vận hành, nhưng dấu môi trường xuất hiện trong resource attributes ở một số nguồn và trong log attributes ở nguồn khác."
+        resolve: "Chuẩn hóa vị trí thuộc tính môi trường bằng `transform` processor (copy `attributes[\"env\"]` sang `resource.attributes[\"deployment.environment.name\"]` nếu thiếu) trước khi chạy filter, hoặc viết điều kiện OTTL kiểm tra đồng bộ cả `resource.attributes[...]` lẫn `attributes[...]` (kèm danh sách tên khóa cũ nếu tồn tại song song). Tránh viết filter chỉ đọc một ngữ cảnh OTTL duy nhất khi nguồn dữ liệu chưa đồng nhất."
+        knowledge: "OTTL phân biệt rạch ròi ngữ cảnh `resource.attributes` và `attributes` của bản ghi log; đặt sai ngữ cảnh sẽ làm điều kiện đánh giá sai hoặc bỏ sót luồng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhà cung cấp xuất logs có severity_number bằng 0 nhưng severity_text='ERROR'; bộ lọc chỉ nhìn giá trị số nên một nhóm lỗi nghiêm trọng không được xử lý như quy định."
+        resolve: "Viết điều kiện OTTL kiểm tra kết hợp cả `severity_number` và `severity_text` (ví dụ bảo vệ giữ lại nếu `severity_number >= SEVERITY_NUMBER_WARN or severity_text == \"ERROR\" or severity_text == \"WARN\"`), đồng thời cấu hình `transform` processor chuẩn hóa ánh xạ `severity_text` sang `severity_number` tương ứng ngay đầu pipeline cho nhà cung cấp chưa tuân thủ OpenTelemetry severity mapping."
+        knowledge: "Nhiều nguồn log bên ngoài chỉ điền chuỗi `severity_text` mà để `severity_number == 0` (UNSPECIFIED); bộ lọc chỉ so sánh theo thang số sẽ đánh đồng bản ghi ERROR với chưa phân loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một ứng dụng đưa trạng thái thanh toán trong JSON body, trong khi collector chỉ kiểm tra status_code ở attributes; khi đối tác trả lỗi nghiệp vụ trong HTTP 200, log vẫn bị loại như một request thành công."
+        resolve: "Sử dụng OTTL để parse JSON body (như `ParseJSON(body)`) ngay tại `transform` processor phía trước (chỉ áp cho luồng định dạng JSON đã biết) để trích xuất mã lỗi nghiệp vụ vào một attribute chuẩn hóa, từ đó điều kiện `filter` có thể kiểm tra đồng thời `status_code == 200` VÀ không có mã lỗi nghiệp vụ trong payload trước khi quyết định loại log."
+        knowledge: "Các giao thức trả HTTP 200 kèm payload lỗi nghiệp vụ bên trong body đòi hỏi bộ lọc phải hiểu được cấu trúc thân thông điệp (body-aware filtering) thay vì chỉ tin mã trạng thái lớp truyền tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lọc Logs theo Regex, Prefix, Security/Audit và rủi ro lộ dữ liệu"
+    cases:
+      - index: 0
+        situation: "Đội dùng biểu thức so khớp regex để loại log lặp lại có tiền tố 'Heartbeat'; một bản cập nhật SDK thêm mã timestamp ở đầu thông điệp khiến số log thu thập tăng mạnh mà quy tắc vẫn được báo tải thành công."
+        resolve: "Sửa biểu thức regex nhận diện chuỗi 'Heartbeat' sao cho xử lý đúng phần tiền tố timestamp mới (ví dụ match timestamp ở đầu hoặc kiểm tra theo `event.name`/structured field thay vì regex neo đầu dòng `^Heartbeat`), đồng thời đặt bài kiểm thử hồi quy regex bằng mẫu log thực tế mỗi khi nâng cấp SDK và giám sát tỷ lệ drop rate của processor để phát hiện ngay khi quy tắc ngừng khớp."
+        knowledge: "Regex neo đầu chuỗi (`^...`) dựa vào định dạng văn bản tự do rất dễ gãy âm thầm khi thư viện logging thay đổi layout timestamp hay tiền tố mà vẫn tải cấu hình hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một quy tắc lọc log dựa trên service.name='checkout' nhưng service tại một vùng khai báo tên là 'checkout-api'; dashboard chỉ còn log của vùng chưa đổi tên sau canary."
+        resolve: "Kiểm tra danh sách toàn bộ tên dịch vụ và cập nhật điều kiện lọc theo danh mục chuẩn hoặc dùng thuộc tính ổn định hơn (như `service.namespace` hoặc tập danh sách rõ ràng `[\"checkout\", \"checkout-api\"]` trong giai đoạn chuyển đổi canary), kết hợp yêu cầu khai báo thay đổi `service.name` trong quy trình rollout để đồng bộ rule collector trước khi phát hành canary."
+        knowledge: "Tên định danh `service.name` bị đổi giữa bản ổn định và bản canary làm gãy các điều kiện lọc so khớp bằng (exact string match), dẫn tới mất dữ liệu giám sát cho vùng mới nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng ghi log kiểm toán bằng event.name='user.permission.changed'; biểu thức lọc bỏ các event có tiền tố user.* trong môi trường production và kho kiểm toán mất bằng chứng về những lần thay quyền."
+        resolve: "Thu hẹp phạm vi điều kiện loại tiền tố `user.*` bằng cách tách ngoại lệ tường minh cho nhóm sự kiện kiểm toán/an ninh (như `not IsMatch(attributes[\"event.name\"], \"^user\\.(permission|role|auth)\\.\")` hoặc dựa thêm vào `event.category != \"audit\"`), và tốt hơn là chuyển log kiểm toán qua pipeline riêng biệt được bảo vệ không áp dụng các rule dọn nhiễu thông thường."
+        knowledge: "Dùng wildcard/prefix rộng (`user.*`) trên tên sự kiện rất dễ nuốt nhầm các sự kiện kiểm toán bảo mật có cùng không gian tên đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhân viên trực tìm sự cố đăng nhập bằng log 401 nhưng gateway trả 429 khi rate limit; bộ lọc đã loại mọi access log không có HTTP 5xx nên nhóm không nhìn thấy đợt khóa truy cập hợp lệ."
+        resolve: "Thay đổi điều kiện giữ access log gateway từ chỉ giữ `HTTP 5xx` sang giữ toàn bộ mã lỗi bảo mật và giới hạn tải quan trọng như `401`, `403`, `429` và toàn bộ `5xx` (chỉ lọc bớt phần `2xx`/`3xx` bình thường khi cần tiết kiệm chi phí). Kiểm tra cùng đội an ninh và sản phẩm để chốt danh sách mã 4xx có giá trị điều tra sự cố."
+        knowledge: "Các mã HTTP 4xx như 401 (Unauthorized), 403 (Forbidden) và 429 (Too Many Requests) là tín hiệu trực tiếp của sự cố xác thực, phân quyền và rate-limiting; loại toàn bộ non-5xx sẽ làm mù điều tra bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Collector nhận log từ database gồm truy vấn chậm và thông báo checkpoint; nhóm lọc theo tên logger 'database' thay vì loại sự kiện có tần suất cao, khiến cả log deadlock cũng biến mất."
+        resolve: "Chuyển tiêu chí lọc từ tên logger tổng quát (`logger == \"database\"`) sang điều kiện nhắm đúng thông điệp tần suất cao vô hại (như `event.name == \"db.checkpoint\"` hoặc `severity <= INFO` kèm thông điệp checkpoint cụ thể), luôn giữ nguyên toàn bộ cảnh báo truy vấn chậm (slow query), deadlock và lỗi kết nối ở mọi mức độ."
+        knowledge: "Một logger hoặc component như database phát ra nhiều loại thông điệp từ thông tin định kỳ đến lỗi nghiêm trọng; lọc thô theo tên logger làm mất toàn bộ tín hiệu chẩn đoán cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm bảo mật yêu cầu mọi log chứa session cookie không được xuất ra SaaS, nhưng bộ lọc hiện chỉ bỏ toàn bộ log có key cookie; những dòng đã được mask an toàn cũng bị mất khi điều tra lỗi đăng nhập."
+        resolve: "Tách quy trình bảo vệ thành hai bước rõ ràng: dùng `transform` processor (hoặc redaction ở nguồn) để che sạch giá trị cookie thành dạng an toàn (`session_cookie=\"[REDACTED]\"` hoặc giữ phần prefix/hash không khôi phục được) thay vì xóa bỏ cả dòng log có key `cookie` ở `filter` processor. Chỉ giữ hành động drop khi thực sự phát hiện giá trị cookie thô chưa qua che lọc."
+        knowledge: "Lọc bỏ toàn bộ bản ghi (drop) khi chỉ cần che một trường nhạy cảm (sanitize/redact) làm mất dữ liệu chẩn đoán vô hại xung quanh như thời điểm, mã lỗi và mã phiên đã ẩn danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API hỗ trợ lưu trữ gửi log có mã hợp đồng trong URL query; sau khi loại hoàn toàn các bản ghi chứa ký tự '?', đội vận hành không còn log của những endpoint có tham số phân trang bình thường."
+        resolve: "Thay vì drop toàn bộ bản ghi log chứa ký tự `?`, hãy dùng `transform` processor áp regex tách hoặc thay thế chỉ riêng tham số nhạy cảm trong query string (như `contract_id=...` -> `contract_id=[REDACTED]`), hoặc dùng biểu thức điều kiện nhắm cụ thể vào key tham số hợp đồng (`IsMatch(url.query, \"contract_id=\")`) kết hợp xóa giá trị tham số đó mà vẫn giữ nguyên log các endpoint phân trang (`page=...&limit=...`)."
+        knowledge: "Xử lý thông tin nhạy cảm nằm trong query string nên thực hiện ở mức làm sạch tham số cụ thể (targeted redaction) thay vì loại bỏ thô bạo cả bản ghi chỉ vì xuất hiện dấu hỏi chấm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một log báo timeout Redis được gắn severity WARN và trace_id; bộ lọc bỏ phần lớn WARN để giảm chi phí nhưng điều tra latency cần liên kết WARN đó với span chậm của giao dịch."
+        resolve: "Thêm ngoại lệ giữ các bản ghi `WARN` có gắn ngữ cảnh truy vết phân tán (`trace_id != nil` và `trace_id != \"\"`) hoặc liên quan tới lỗi dependency quan trọng (`component == \"redis\"`, thông điệp chứa `timeout`), trong khi chỉ lọc bớt các log WARN lặp lại không gắn với giao dịch người dùng hoặc độ trễ cao."
+        knowledge: "Log WARN gắn `trace_id` là cầu nối ngữ cảnh giải thích nguyên nhân gốc (như Redis timeout) cho một trace bị chậm; lọc mù theo severity sẽ cắt đứt mối liên kết log-trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong luồng xử lý bất đồng bộ, message producer ghi log 'publish accepted' còn consumer ghi log 'processing failed'; quy tắc bỏ log thành công dựa vào event.name giống nhau ở cả hai phía nên mất dấu nguồn sự kiện."
+        resolve: "Phân tách điều kiện lọc dựa trên vai trò thành phần/hướng xử lý (`messaging.operation == \"publish\"` vs `\"process\"`, hoặc tên dịch vụ/logger tương ứng với producer và consumer) kết hợp trạng thái kết quả thực tế (`status == \"accepted\"` vs `\"failed\"`), bảo đảm mọi sự kiện thất bại ở consumer đều luôn được giữ nguyên bất kể tên sự kiện dùng chung."
+        knowledge: "Khi hai đầu luồng bất đồng bộ chia sẻ cùng `event.name`, bộ lọc không xét thuộc tính vai trò (producer/consumer) và kết quả sẽ đánh đồng các giai đoạn khác nhau và xóa nhầm dấu vết lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một exporter log ghi message chứa chuỗi số thẻ bị tách bởi dấu gạch ngang; chính sách nhận diện dữ liệu nhạy cảm hiện chỉ tìm dãy số liền nhau và các bản ghi đó tiếp tục sang backend."
+        resolve: "Nâng cấp regex nhận diện số thẻ thanh toán để bắt cả định dạng có dấu gạch ngang `-` hoặc khoảng trắng giữa các nhóm số (như `(?:\\d[ -]*?){13,19}` kết hợp bộ kiểm tra Luhn ở processor bảo mật nếu hỗ trợ), chạy kiểm thử với nhiều kiểu format số thẻ thật giả lập trước khi đẩy bản vá lên collector và xóa/che các bản ghi đã lọt."
+        knowledge: "Dữ liệu nhạy cảm như số thẻ tín dụng hay CCCD thường xuất hiện với dấu phân cách (`-`, khoảng trắng) hoặc định dạng không liền nhau, dễ qua mặt các regex chỉ tìm dãy số liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong sự cố, nhóm bật debug logging của OpenTelemetry Collector để xem record bị loại; debug exporter nằm trước bước bảo vệ và bắt đầu in ra giá trị header Authorization từ traffic thực."
+        resolve: "Đặt `debug` exporter (hoặc bất kỳ tap/inspection exporter nào dùng để xem record bị loại) ở vị trí sau bước redaction/masking bí mật hoặc trong một pipeline điều tra cô lập đã che sạch `Authorization` và dữ liệu nhạy cảm, tuyệt đối không gắn debug exporter thô trước tầng bảo vệ ở môi trường production."
+        knowledge: "Debug exporter nằm trước bộ lọc bảo vệ trong OpenTelemetry Collector sẽ ghi nguyên văn dữ liệu nhạy cảm thô vào stdout/log của chính collector, tạo lỗ hổng rò rỉ thứ cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhà cung cấp gửi một phần security log với severity='NOTICE' còn ứng dụng dùng 'WARN'; quy tắc lọc theo mức nghiêm trọng không thống nhất làm báo cáo số sự kiện đáng ngờ giữa hai nguồn lệch nhau."
+        resolve: "Bổ sung bước chuẩn hóa ánh xạ severity (`transform` processor chuyển `NOTICE` của nhà cung cấp sang mức chuẩn tương đương với `WARN` hoặc `event.category == \"security\"` trong mô hình chung) trước khi chạy rule lọc và phân tích, đồng thời giữ lại tất cả log an ninh có mức `NOTICE` trở lên ở cả hai nguồn để báo cáo thống nhất."
+        knowledge: "Các nhà cung cấp thiết bị/SaaS dùng hệ thống thang đo mức độ khác nhau (Syslog NOTICE vs ứng dụng WARN); lọc trực tiếp trước khi chuẩn hóa sẽ làm lệch số liệu đối chiếu an ninh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Lọc Metrics, bảo toàn mẫu số SLO và xử lý Cardinality"
+    cases:
+      - index: 0
+        situation: "Một service xuất Counter cho mọi user_id và method; bộ lọc metrics chỉ loại metric tên login_attempts nhưng các metrics khác vẫn có nhãn định danh cá nhân trong sample."
+        resolve: "Thay vì dùng `filter` processor chỉ chặn một vài tên metric cố định, hãy dùng `transform` processor để xóa trực tiếp khóa nhãn `user_id` khỏi mọi metric có chứa nhãn đó (hoặc dùng `metricstransform` / `ottl` `delete_key(attributes, \"user_id\")` sau khi gộp tổng), chỉ giữ lại các chiều ít nhạy cảm như `method` để vừa loại PII toàn diện vừa giữ số liệu vận hành."
+        knowledge: "Khi mục tiêu là loại bỏ một thuộc tính định danh cá nhân xuất hiện trên nhiều metrics, việc xóa key attribute khỏi datapoint hiệu quả hơn nhiều so với filter bỏ cả metric theo từng tên lẻ tẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Prometheus bắt đầu lưu hàng triệu series sau khi HTTP client exporter thêm label request_url chứa ID đơn; nhóm cấu hình lọc theo tên http.client.requests và mất luôn số liệu tổng cần cho SLO."
+        resolve: "Không dùng `filter` processor xóa toàn bộ metric `http.client.requests` làm mất số liệu SLO; thay vào đó xóa hoặc thay thế nhãn `request_url` có độ phân giải cao thành `url.template` ngay tại ứng dụng (hoặc xóa `request_url` bằng `transform` processor rồi dùng `metricstransform`/aggregation hoặc cumulative aggregation để cộng gộp các chuỗi trùng nhãn trước khi export sang Prometheus)."
+        knowledge: "Lọc bỏ toàn bộ metric vì một nhãn bị nổ cardinality là sai lầm gây mất tín hiệu; cách đúng là cắt bỏ hoặc chuẩn hóa riêng nhãn gây nổ cardinality rồi tổng hợp giữ lại metric lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng có histogram latency với hàng chục bucket và nhiều chiều; đội chỉ muốn giữ số liệu phục vụ SLO nhưng bộ lọc loại toàn bộ metric khiến biểu đồ p99 trong Grafana trả No data."
+        resolve: "Không xóa cả metric histogram latency; hãy giảm số lượng chiều nhãn phụ trợ không cần thiết trên histogram (hoặc cấu hình giảm số lượng bucket ở ứng dụng/aggregation view chỉ giữ các mốc bucket sát ngưỡng SLO như `0.1, 0.3, 0.5, 1.0, 2.0`), bảo đảm các bucket lõi phục vụ tính p99 SLO luôn được giữ nguyên vẹn để Grafana tiếp tục vẽ đúng biểu đồ."
+        knowledge: "Mất hoàn toàn histogram khiến mọi truy vấn phân vị `histogram_quantile()` trả về rỗng/No data; tối ưu histogram phải bằng cách tỉa nhãn hoặc tinh gọn tập bucket thông qua View/Aggregation chứ không drop cả metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một chỉ số cache hit được gửi dưới dạng metric với attributes tenant_id và cache_result; chính sách không cho lưu danh tính tenant nhưng bước filter chọn bỏ tất cả datapoint chứa tenant_id khiến tỷ lệ hit toàn hệ thống thiếu phần lớn traffic."
+        resolve: "Thay bước `filter` loại bỏ toàn bộ datapoint chứa `tenant_id` bằng bộ xử lý `transform` xóa thuộc tính `tenant_id` kết hợp tổng hợp/cộng gộp các datapoint trùng nhau theo `cache_result` (ví dụ dùng OpenTelemetry aggregation/metrics transform hoặc recording rule trước khi xuất), giúp bảo toàn 100% lưu lượng để tính tỷ lệ cache hit toàn hệ thống mà không lộ danh tính tenant."
+        knowledge: "Xóa bỏ datapoint chứa nhãn bị cấm đồng nghĩa xóa luôn đóng góp lưu lượng của chúng; khi cần bỏ chiều nhạy cảm nhưng giữ tổng số lượng, phải drop nhãn rồi aggregate thay vì drop datapoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Collector lọc datapoint của hai vùng địa lý chỉ giữ production; một số nguồn gửi region ở resource attributes và nguồn khác đặt region vào datapoint attributes, khiến kết quả tổng hợp thiếu các node hợp lệ."
+        resolve: "Chuẩn hóa thuộc tính vùng về một vị trí thống nhất ở `resource.attributes` (hoặc đồng bộ đọc ở cả hai cấp trong biểu thức OTTL: `(resource.attributes[\"region\"] == \"prod-vn\" or attributes[\"region\"] == \"prod-vn\")`) trước khi lọc chỉ giữ production, tránh loại nhầm các node đặt `region` ở cấp khác với kỳ vọng của bộ lọc."
+        knowledge: "Một số exporter đặt nhãn hạ tầng như `region` trên mỗi datapoint thay vì trên Resource; điều kiện OTTL chỉ kiểm tra một cấp sẽ đánh giá sai và làm mất dữ liệu các node hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một rule bỏ datapoint có status='success' để giảm chi phí; dashboard error rate sử dụng tổng request và số request lỗi, nên sau triển khai mẫu số nhỏ hơn thực tế và tỷ lệ lỗi bị phóng đại."
+        resolve: "Loại bỏ ngay rule drop datapoint `status='success'` đối với các metric dùng làm mẫu số tính tỷ lệ lỗi (error rate) hoặc SLI availability; nếu cần tối ưu chi phí, cân nhắc tăng scrape/collection interval nhẹ hoặc gom bớt nhãn phụ không quan trọng (như pod/host) thay vì cắt mất một giá trị trạng thái trong mẫu số."
+        knowledge: "Tỷ lệ lỗi (`errors / total`) phụ thuộc vào toàn bộ các trạng thái cấu thành mẫu số (cả thành công lẫn thất bại); loại bỏ nhánh `success` biến tỷ lệ lỗi thực tế thành phép chia sai lệch hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm xóa các metric không có dữ liệu mới bằng điều kiện theo timestamp, nhưng exporter gửi cumulative Counter với thời gian start cố định; nhiều chuỗi còn hoạt động bị đánh giá như đã cũ."
+        resolve: "Trong điều kiện lọc loại metric cũ (stale series), phải dựa trên `time_unix_nano` (thời điểm ghi nhận giá trị mới nhất của datapoint) chứ tuyệt đối không dùng `start_time_unix_nano` của cumulative Counter; đối với các Counter thực sự đang hoạt động, `start_time` cố định theo thời điểm tiến trình khởi động còn `time` tăng liên tục theo mỗi kỳ thu thập."
+        knowledge: "Cumulative Counter mang hai mốc thời gian khác nhau: `start_time` giữ nguyên từ lúc tiến trình khởi chạy để tính tốc độ liên tục, còn `time` mới phản ánh thời điểm mẫu được đo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Pod Java có một metric heap_used_bytes được dùng cho cảnh báo OOM và một metric debug về GC; rule chỉ so tên chứa java để giảm lưu lượng khiến cả cảnh báo bộ nhớ biến mất."
+        resolve: "Thay điều kiện khớp chuỗi rộng `*java*` bằng khớp chính xác tên metric hoặc danh sách tên cụ thể (`metric.name == \"jvm.gc.debug.pause\"` hoặc tiền tố hẹp `^jvm\\.debug\\.`), đồng thời thiết lập danh sách bảo vệ (allowlist bảo toàn) cho các metric quan trọng dùng trong cảnh báo OOM/SLO như `heap_used_bytes` để không bao giờ bị rule dọn dẹp cắt nhầm."
+        knowledge: "Lọc metric bằng mẫu tên quá chung chung rất dễ vô tình xóa các chỉ số sinh tồn của runtime phục vụ cảnh báo sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng xuất metric business_order_total từ resource service.name='billing', trong khi filter chỉ dành cho service.name='checkout'; sau đổi tên service, metric cần giữ bị loại mà không có thay đổi ở code đo lường."
+        resolve: "Thay vì lọc giữ cứng theo `service.name` dễ thay đổi khi tách/đổi tên dịch vụ, hãy áp điều kiện theo thuộc tính ổn định hơn (như `service.namespace` hoặc phân loại `metric.type`/`business` hoặc `IsMatch(metric.name, \"^business_.*\")`), đồng thời yêu cầu mọi thay đổi `service.name` phải đi kèm kiểm thử đối chiếu danh sách metric và cảnh báo trước khi cắt chuyển."
+        knowledge: "Các quy tắc filter dạng allowlist gắn cứng vào tên dịch vụ sẽ âm thầm vứt bỏ các metric nghiệp vụ quan trọng ngay khi đội phát triển chuẩn hóa hoặc đổi tên microservice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội thống kê doanh thu theo nhãn currency nhưng một số exporter ghi currency ở resource level và số còn lại ở datapoint; biểu thức lọc theo nhãn datapoint làm bỏ sót cả một nhóm tiền tệ."
+        resolve: "Đặt `transform` processor chuyển `resource.attributes[\"currency\"]` vào `datapoint.attributes[\"currency\"]` (nếu datapoint chưa có) trước khi chạy filter hoặc truy vấn tổng hợp, đồng thời viết điều kiện lọc kiểm tra kết hợp cả hai cấp (`attributes[\"currency\"] != nil or resource.attributes[\"currency\"] != nil`) để không một nhóm tiền tệ nào bị bỏ sót."
+        knowledge: "Sự bất nhất về cấp độ gắn nhãn (resource level vs datapoint attribute level) giữa các exporter làm bộ lọc hoặc truy vấn chỉ kiểm tra một cấp mất toàn bộ dữ liệu từ nhóm exporter còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm muốn loại metric phát sinh từ sandbox trong khi Prometheus còn cần up của các exporter sandbox để biết trạng thái kết nối; sau cấu hình lọc, target vẫn UP nhưng dashboard giám sát khả năng scrape không đầy đủ."
+        resolve: "Thêm ngoại lệ rõ ràng trong quy tắc lọc môi trường sandbox để luôn giữ lại các metric kiểm tra sức khỏe thu thập cốt lõi như `up`, `scrape_duration_seconds`, `scrape_samples_scraped` (hoặc loại bỏ ở mức Prometheus target metric nhưng không lọc bỏ `up` nếu dashboard SRE cần theo dõi khả năng kết nối của toàn bộ exporter kể cả sandbox)."
+        knowledge: "Metric tổng hợp trạng thái thu thập (`up`) do chính scraper tạo ra để giám sát đường truyền telemetry; xóa nhầm chúng khiến hệ thống mất khả năng phát hiện exporter chết hay đứt kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Service có Counter request với nhãn outcome=SUCCESS và outcome=ERROR; biểu thức lọc dùng một điều kiện phủ định quá rộng khiến sample lỗi cũng bị loại, tỷ lệ thành công hiển thị 100%."
+        resolve: "Viết lại điều kiện OTTL một cách tường minh dùng phép khẳng định tích cực (drop đúng đối tượng nhiễu cụ thể thay vì phủ định kép/phủ định rộng) và kiểm thử bộ test đơn vị cả hai trường hợp `outcome=SUCCESS` lẫn `outcome=ERROR` trên collector. Bảo đảm mọi nhánh thất bại luôn được bảo toàn cho tính toán tỷ lệ lỗi chính xác."
+        knowledge: "Biểu thức phủ định quá rộng trên nhãn phân loại kết quả dễ vô tình nuốt luôn các sample lỗi cần thiết, tạo ra chỉ số 100% thành công giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lọc Histogram, Metric Schema, Zero-value và Cardinality đa nguồn"
+    cases:
+      - index: 0
+        situation: "Một nhóm cấu hình lọc những histogram datapoint không thuộc bộ phận thanh toán; sau đợt thay đổi tên resource service.namespace, tất cả bucket latency của dịch vụ thanh toán bị bỏ, còn các Counter liên quan vẫn giữ."
+        resolve: "Kiểm tra cấu hình pipeline xử lý phân loại cho cả Histogram và Counter dùng cùng một bộ tiêu chí nhất quán, cập nhật `service.namespace` mới trong rule filter (hoặc đánh dấu giữ dựa trên `metric.name` của các dịch vụ thanh toán trọng yếu) và đồng bộ kiểm tra pipeline-as-code sao cho việc đổi metadata resource được kiểm tra hồi quy trên mọi kiểu metric kể cả Histogram."
+        knowledge: "Trong collector, một số điều kiện lọc chỉ nhắm nhầm hoặc áp dụng lệch giữa kiểu dữ liệu Histogram và Sum/Counter khiến dữ liệu latency biến mất trong khi số đếm vẫn còn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Exporter từ node Linux xuất hàng trăm metric filesystem cho mount ảo; nhóm lọc theo thiết bị /dev nhưng một số volume thật cũng có đường dẫn không khớp mẫu nên biểu đồ dung lượng đĩa bị thiếu."
+        resolve: "Thay vì lọc chỉ giữ thiết bị có đường dẫn khớp `/dev/...`, hãy lọc loại trừ theo danh sách hệ thống tệp ảo đã biết rõ (`filesystem.type` / `fstype` như `tmpfs`, `devtmpfs`, `overlay`, `squashfs`, `proc`, `sysfs`) để luôn giữ lại mọi volume thật (kể cả volume cloud EBS/NFS/LVM có tên thiết bị đặc thù không bắt đầu bằng `/dev`)."
+        knowledge: "Hệ điều hành và container runtime gắn nhiều kiểu thiết bị lưu trữ thật với định danh khác nhau; lọc giữ theo mẫu đường dẫn `/dev` dễ bỏ sót dung lượng đĩa thật, trong khi loại trừ theo `fstype` ảo an toàn hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội bỏ toàn bộ metric có label pod trống để giảm nhiễu; các metric từ node_exporter vốn không có nhãn pod bị loại khỏi kho dữ liệu mặc dù phục vụ cảnh báo hạ tầng."
+        resolve: "Bổ sung điều kiện phạm vi nguồn thu thập vào quy tắc lọc nhãn `pod` trống: chỉ loại nếu metric thuộc nguồn Kubernetes workload đáng lẽ phải có nhãn pod (như `instrumentation.scope` của ứng dụng k8s hoặc `job` của pod) mà bị thiếu, tuyệt đối miễn trừ các exporter cấp host/hạ tầng như `node_exporter`, RDS hay load balancer vốn không có khái niệm pod."
+        knowledge: "Áp đặt sự tồn tại bắt buộc của một nhãn Kubernetes (`pod`) lên toàn bộ kho metrics sẽ xóa sạch toàn bộ metric hạ tầng node, mạng và managed service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một custom metric dùng value=0 để biểu diễn số cuộc gọi thất bại của một tenant; nhóm nhầm giá trị bằng 0 với dữ liệu không cần thiết nên ngừng quan sát những tenant vừa phục hồi."
+        resolve: "Xóa ngay quy tắc drop datapoint có `value == 0`; giữ nguyên giá trị bằng 0 đối với Gauge/Counter biểu thị trạng thái phục hồi hoặc số lỗi giảm về 0 để hệ thống giám sát và cảnh báo phân biệt được rõ ràng giữa 'đã hết lỗi (0)' với 'mất dữ liệu thu thập (No data/stale)'."
+        knowledge: "Giá trị 0 là thông tin trạng thái cực kỳ quan trọng xác nhận sự phục hồi và giúp phân biệt hệ thống khỏe mạnh với tình trạng target chết hoặc đứt thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm muốn bỏ metric chỉ có trên mỗi request và giữ aggregation theo endpoint; filter processor được dùng thay cho cơ chế tổng hợp, dẫn tới mất toàn bộ những datapoint cần làm mẫu cho tổng."
+        resolve: "Không dùng `filter` processor để thay thế bước tổng hợp (aggregation): cấu hình bộ tổng hợp trước tại SDK (Metrics View) hoặc dùng processor tổng hợp tương ứng (như `metricstransform`/connector tổng hợp theo `endpoint`) để gom và tính tổng các mẫu từng request thành chuỗi theo endpoint, rồi mới giữ hoặc lọc các chuỗi thô chi tiết nếu cần."
+        knowledge: "Filter processor chỉ thực hiện giữ hoặc vứt bỏ từng mục dữ liệu đầu vào chứ không tính toán tổng hợp; bỏ dữ liệu thô trước khi tổng hợp sẽ làm mất luôn kết quả thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một exporter có metric name phát sinh theo tên phiên bản ứng dụng; quy tắc chỉ giữ whitelist tên cố định, nên khi deploy một phiên bản mới, nhóm không có metric của tính năng vừa phát hành."
+        resolve: "Tách thông tin phiên bản ứng dụng ra khỏi tên metric (`metric.name` giữ cố định theo chuẩn, đưa phiên bản vào thuộc tính `service.version`), đồng thời dùng biểu thức whitelist theo tiền tố ổn định của domain nghiệp vụ hoặc danh sách metric chuẩn thay vì khóa cứng tên metric gắn version."
+        knowledge: "Nhúng giá trị biến thiên như phiên bản phát hành vào chính `metric.name` vừa làm nổ số lượng tên metric vừa phá vỡ mọi rule whitelist tĩnh và dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống đa tenant triển khai bộ lọc metrics dựa vào tenant ID dạng số; một tenant mới dùng UUID nên biểu thức chuyển kiểu thất bại và kết quả tùy thuộc chính sách xử lý lỗi OTTL."
+        resolve: "Loại bỏ thao tác ép kiểu số không an toàn trong biểu thức OTTL (`Int(...)`) khi trường định danh tenant có thể chứa UUID chuỗi; xử lý so khớp dạng chuỗi trực tiếp (`String(...)` hoặc so sánh chuỗi danh sách cho phép) kết hợp đặt kiểm tra kiểu/giá trị null rõ ràng trước khi đánh giá để không phát sinh lỗi OTTL khi có tenant định dạng UUID mới."
+        knowledge: "Ép kiểu động trên giá trị nhãn đầu vào không kiểm soát kiểu (như số nguyên chuyển sang UUID) gây lỗi đánh giá OTTL tại runtime và làm kết quả lọc bị chi phối bởi `error_mode`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một datapoint mang label customer_email đã được mã hóa base64 bởi SDK cũ; filter chỉ tìm ký tự @ trong giá trị nhãn nên vẫn xuất định danh được mã hóa sang hệ thống ngoài."
+        resolve: "Không chỉ dựa vào tìm ký tự `@` để phát hiện `customer_email` trong nhãn metric: kết hợp lọc/xóa trực tiếp theo tên khóa nhãn đã biết (`attributes[\"customer_email\"]`), kiểm tra nhận diện mẫu mã hóa Base64 có độ dài phù hợp hoặc nâng cấp SDK cũ để bỏ ngay trường `customer_email` tại nguồn thay vì chỉ che vá bằng regex dấu `@`."
+        knowledge: "Dữ liệu nhạy cảm bị mã hóa (Base64, URL-encode, hex) vẫn giữ nguyên khả năng khôi phục danh tính bằng phép giải mã đơn giản trong khi vượt qua hoàn toàn các bộ lọc tìm ký tự thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Collector chỉ giữ histogram bucket cho các endpoint chậm nhưng loại các datapoint sum/count liên quan; dashboard không còn tính được giá trị trung bình và tổng số request như trước."
+        resolve: "Đảm bảo mọi bộ lọc thao tác trên metric kiểu Histogram luôn bảo toàn nguyên khối cấu trúc metric (giữ đồng bộ cả bucket counts, `_sum` và `_count` của cùng một datapoint Histogram), tuyệt đối không loại bỏ phần `_sum` hoặc `_count` riêng lẻ khi còn giữ bucket hoặc dùng quy tắc lọc làm méo cấu trúc tiêu chuẩn của Histogram."
+        knowledge: "Trong mô hình dữ liệu Histogram, giá trị bucket phân bố và hai thành phần `_sum`/`_count` gắn liền với nhau để tính tổng lượt gọi, độ trễ trung bình và tỷ lệ đạt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội sử dụng metric filtering để giảm cardinality từ nhãn session_id; số series không giảm đáng kể vì một exporter khác dùng token_id dưới nhãn khác cho cùng loại thông tin."
+        resolve: "Chuẩn hóa danh sách các tên nhãn đồng nghĩa mang định danh phiên hoặc mã token (`session_id`, `token_id`, `sid`, `auth_token_id`) vào một bộ quy tắc `transform` xóa key tập trung trên collector, đồng thời thực thi chuẩn schema đặt tên nhãn thống nhất và quét kiểm tra cardinality trên tất cả exporter trước khi đưa lên production."
+        knowledge: "Nếu nhiều exporter dùng các tên khóa khác nhau cho cùng một khái niệm định danh cao (session_id vs token_id), việc chỉ lọc một tên khóa sẽ không giải quyết được vấn đề cardinality tổng thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Lọc Traces/Spans, cấu trúc cây Span và khả năng điều tra nghẽn"
+    cases:
+      - index: 0
+        situation: "Một trace đặt hàng đi qua gateway, inventory, payment và delivery; filter loại toàn bộ span thành công của inventory nhưng giữ span payment lỗi, khiến đường đi hiển thị thiếu một bước quan trọng ngay trước khi lỗi."
+        resolve: "Không dùng `filter` processor xóa từng span riêng lẻ ở giữa một trace đang cần điều tra (như span thành công của `inventory`); thay vào đó sử dụng `tail_sampling` processor dựa trên chính sách cấp độ trace (`trace_id`) để quyết định giữ nguyên vẹn cả cây trace từ đầu đến cuối khi có bất kỳ span con nào lỗi (`payment` error) hoặc chậm."
+        knowledge: "Lọc ở cấp từng span (per-span filtering) cắt đứt chuỗi quan hệ cha-con trong cây trace, làm mất ngữ cảnh dẫn tới điểm lỗi ở các bước liền trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một gateway tạo span server cho HTTP request và span client cho upstream; quy tắc bỏ mọi span status=OK khiến trace chỉ còn một vài span lỗi, không thể xác định phần thời gian đã tiêu tốn trước khi lỗi xảy ra."
+        resolve: "Bỏ quy tắc xóa toàn bộ span có `status == OK` trên hệ thống tracing phân tán; sử dụng tail-based sampling ở Collector gateway để giữ lại toàn bộ trace (gồm cả các span `OK` đóng vai trò phân rã thời gian từng bước trước khi gặp lỗi) đối với mọi trace chứa ít nhất một span lỗi hoặc vượt ngưỡng độ trễ SLO."
+        knowledge: "Để điều tra nguyên nhân dẫn đến lỗi hoặc độ trễ cao, kỹ sư cần nhìn thấy tổng thời gian đã tiêu tốn ở các span thành công phía trước thời điểm sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội muốn giảm lưu lượng tracing bằng cách bỏ span của endpoint /health, nhưng lệnh health check gây nghẽn connection pool; khi xảy ra timeout, traces không còn dữ kiện của nguồn tạo tải."
+        resolve: "Không drop mù toàn bộ span của endpoint `/health`; giữ lại các span `/health` bị lỗi hoặc có thời gian xử lý bất thường (ví dụ `duration > 50ms` hoặc `status == ERROR`), đồng thời chỉ lọc hoặc hạ tỷ lệ giữ đối với các lượt `/health` thành công và phản hồi nhanh để vẫn giữ đầy đủ bằng chứng khi health check gây nghẽn connection pool."
+        knowledge: "Ngay cả những luồng nhiễu cao như health check cũng có thể là nguyên nhân gây cạn tài nguyên hoặc nạn nhân đầu tiên của nghẽn kết nối; phải kết hợp điều kiện độ trễ và lỗi khi lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một collector chỉ nhận span tại dịch vụ backend và lọc theo thuộc tính http.route; span client không có thuộc tính này nên các request định loại bị xử lý không nhất quán."
+        resolve: "Phân tách logic điều kiện lọc theo `span.kind` (`SPAN_KIND_SERVER` vs `SPAN_KIND_CLIENT`) hoặc kiểm tra đồng thời các thuộc tính tương ứng của từng loại span (`http.route` đối với server span và `url.full`/`url.path`/`peer.service` đối với client span), kèm kiểm tra null an toàn để tránh đánh giá sai trên các span không mang `http.route`."
+        knowledge: "Server span và Client span mang bộ thuộc tính chuẩn khác nhau theo OpenTelemetry Semantic Conventions; viết điều kiện OTTL giả định mọi span đều có `http.route` sẽ xử lý sai các client span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trace tìm kiếm sản phẩm có span client gửi tới Elasticsearch và span server tại API; quy tắc loại các span chứa 'search' trong tên làm mất cả span nghiệp vụ cần giữ để phân tích truy vấn chậm."
+        resolve: "Tránh dùng biểu thức so khớp chuỗi tên span quá rộng như chứa từ `'search'`; hãy kết hợp điều kiện chặt hơn gồm `service.name`, `span.kind`, thuộc tính đặc thù (`db.system == \"elasticsearch\"` vs endpoint API) hoặc ngưỡng thời gian (chỉ bỏ các span con lặp nhanh khi API gốc vẫn đạt ngưỡng nhanh) để không bao giờ xóa nhầm span nghiệp vụ tìm kiếm chậm."
+        knowledge: "Tên span thường chứa từ khóa nghiệp vụ chung giữa nhiều tầng (gateway, API server, search client); lọc theo từ khóa tên dễ xóa nhầm bước trọng yếu cần phân tích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một luồng async có span producer gửi Kafka và span consumer xử lý message; policy lọc toàn bộ span messaging thành công khiến các trace còn lại không xác định được thời gian nằm trong hàng đợi."
+        resolve: "Áp dụng giữ chọn lọc theo ngữ cảnh trace hoặc ngoại lệ queue latency: không drop toàn bộ span messaging thành công, mà giữ lại các cặp producer/consumer span thuộc các trace có tổng độ trễ cao, có lỗi hoặc thời gian nằm chờ trong hàng đợi (`receive_time - send_time`) vượt ngưỡng, hoặc tối thiểu giữ nguyên span của bước đưa/nhận message khi cần đo queue lag."
+        knowledge: "Trong kiến trúc bất đồng bộ, dấu thời gian của producer span và consumer span là dữ kiện bắt buộc để tách bạch thời gian chờ trong hàng đợi với thời gian xử lý của worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trace từ hệ thống thanh toán có attribute card.bin tại span client; filter chỉ bỏ span khi có card.number nên một số giá trị vẫn được export dù đội bảo mật cấm chia sẻ metadata giao dịch."
+        resolve: "Mở rộng danh sách thuộc tính bị cấm/cần làm sạch trên toàn bộ metadata giao dịch thẻ (bao gồm cả `card.number`, `card.bin`, `cvv`, `expiry`), ưu tiên dùng `transform` processor xóa riêng các thuộc tính nhạy cảm (`delete_key(attributes, \"card.bin\")`) ngay khi phát hiện thay vì dựa vào điều kiện drop chỉ kiểm tra sự tồn tại của `card.number`."
+        knowledge: "Bảo vệ dữ liệu nhạy cảm bằng việc xóa thuộc tính thừa (sanitization) phải bao phủ toàn bộ nhóm trường dẫn xuất hoặc metadata bị cấm (như BIN thẻ) chứ không chỉ mỗi số thẻ chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng ghi `http.request.header.authorization` trên span; đội muốn giữ duration và status để chẩn đoán nhưng cấu hình filter loại cả span, khiến API này mất hoàn toàn telemetry hiệu năng."
+        resolve: "Thay thế việc dùng `filter` processor xóa cả span khi phát hiện có `http.request.header.authorization` bằng `transform` hoặc `redaction` processor chỉ xóa hoặc che đúng khóa thuộc tính header nhạy cảm trên span đó (và tắt ghi header nhạy cảm tại nguồn SDK), bảo toàn nguyên vẹn span duration, status và route phục vụ chẩn đoán hiệu năng."
+        knowledge: "Mục đích loại bỏ một bí mật xác thực nằm trong attribute không đòi hỏi vứt bỏ cả span; xử lý ở cấp attribute (attribute scrubbing) giữ nguyên được telemetry hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trace của một giao dịch thất bại có span exception event chứa stack trace và query parameter nhạy cảm; điều kiện chỉ kiểm tra span attributes không nhận ra dữ liệu nằm trong event."
+        resolve: "Cấu hình thêm xử lý kiểm tra và che dữ liệu nhạy cảm ngay trong ngữ cảnh `span_event` (OTTL `spanevent` context duyệt `attributes` của event, ví dụ `exception.message`, `exception.stacktrace` để xóa hoặc thay thế URL query parameters nhạy cảm), thay vì chỉ kiểm tra `attributes` ở ngữ cảnh cấp `span`."
+        knowledge: "Dữ liệu chi tiết ngoại lệ như thông điệp lỗi và stack trace trong OpenTelemetry thường nằm trong danh sách `SpanEvents`, là một cấp ngữ cảnh tách biệt với `Span.Attributes`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm lọc span events có tên exception để giảm kích thước trace nhưng khi service trả HTTP 500, đội điều tra chỉ còn status mà không biết lớp nào ném exception."
+        resolve: "Không dùng `filter` xóa sạch mọi `span.event` có tên `exception`; nếu cần giảm kích thước trace, hãy dùng `transform` processor cắt bớt độ dài `exception.stacktrace` quá dài hoặc chỉ giữ các thuộc tính cốt lõi như `exception.type`, rút gọn thông điệp đã che PII, bảo đảm kỹ sư điều tra HTTP 500 vẫn thấy rõ lớp ngoại lệ nào đã được ném ra."
+        knowledge: "Thông tin `exception.type` và tóm tắt ngoại lệ trong span event là manh mối trực tiếp nhất khi chẩn đoán lỗi HTTP 500; xóa bỏ hoàn toàn event khiến trace chỉ còn mã lỗi chung chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một API gọi ba dependency song song, trong đó một span chậm có status=OK; quy tắc chỉ giữ span lỗi khiến tổng trace thời gian không phản ánh vị trí nghẽn dù người dùng đã gặp timeout."
+        resolve: "Chuyển từ lọc giữ span lỗi cục bộ sang `tail_sampling` kết hợp chính sách giữ theo độ trễ tổng thể của trace (`latency` policy > ngưỡng chậm) bên cạnh chính sách lỗi, sao cho toàn bộ các span con song song—kể cả span chậm có `status == OK`—đều được giữ nguyên vẹn khi người dùng gặp timeout hoặc chậm."
+        knowledge: "Tình trạng nghẽn hiệu năng thường xảy ra ở các dependency trả kết quả thành công nhưng rất chậm (status=OK); chỉ giữ span lỗi sẽ bỏ sót nguyên nhân chính gây timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Hệ thống sampling giữ 1% trace và thêm filter loại span database ngắn hơn 5 ms; các truy vấn N+1 gồm hàng trăm span ngắn biến mất, trong khi tổng thời gian thực tế vẫn rất lớn."
+        resolve: "Không cắt bỏ các span database ngắn dưới 5ms bằng `filter` processor trước khi tính toán đặc điểm toàn trace; thay vào đó để `tail_sampling` giữ lại toàn bộ trace chậm (bao gồm hàng trăm span < 5ms cấu thành lỗi N+1 queries) ở độ phân giải đầy đủ, hoặc tổng hợp đặc trưng N+1 ngay từ SDK/Span Metrics trước khi giảm mẫu các trace nhanh thực sự bình thường."
+        knowledge: "Mẫu lỗi N+1 query có đặc điểm từng câu truy vấn đơn lẻ đều rất ngắn (< 5ms) nhưng tổng số lần gọi lặp lại quá nhiều làm phình tổng độ trễ request; lọc theo ngưỡng thời gian từng span làm biến mất hoàn toàn dấu vết N+1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nhóm lọc các span có duration nhỏ hơn 10 ms để giảm dung lượng; span ghi nhận việc retry và dấu mốc transaction xuất hiện ngắn nhưng cần cho việc dựng lại thứ tự gọi."
+        resolve: "Thêm ngoại lệ rõ ràng trong điều kiện lọc span ngắn: luôn giữ lại các span ngắn mang dấu mốc điều phối quan trọng (như có attribute `retry.attempt`, `transaction.stage`, root span, server span, span có `status == ERROR` hoặc có `span.events`/`links`) thay vì cắt mù theo `duration < 10ms`."
+        knowledge: "Thời lượng ngắn của một span không đồng nghĩa ít giá trị; các span retry nhanh, định tuyến hay đánh dấu trạng thái giao dịch đóng vai trò then chốt khi dựng lại dòng chảy thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một trace đi qua ingress gateway và service mesh sidecar; quy tắc loại span tên proxy để giảm trùng lặp vô tình xóa thông tin thời gian queue chờ upstream khi backend quá tải."
+        resolve: "Không xóa hoàn toàn span của ingress proxy/sidecar khi backend có khả năng quá tải hàng đợi; nếu cần giảm trùng lặp trong điều kiện bình thường, chỉ bỏ cặp sidecar span nội bộ trùng khớp khi chênh lệch thời gian giữa proxy span và server span nhỏ dưới ngưỡng (ví dụ < 2ms) và cả hai đều `OK`, còn khi chênh lệch queue chờ lớn hoặc lỗi thì luôn giữ lại để phân biệt lỗi mạng/proxy hay app."
+        knowledge: "Khoảng chênh lệch thời gian giữa proxy span (phía caller/ingress) và application server span là tín hiệu duy nhất đo được độ trễ xếp hàng trước khi vào ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Lọc Trace nâng cao, Semantic Conventions, Exemplars và tính toàn vẹn Trace"
+    cases:
+      - index: 0
+        situation: "Nhóm chọn bỏ span từ một thư viện HTTP dựa trên instrumentation scope name, nhưng thư viện được nâng cấp và đổi scope; lượng trace export tăng gấp đôi dù cấu hình filter không lỗi."
+        resolve: "Tránh phụ thuộc hoàn toàn vào `instrumentation_scope.name` cứng dễ đổi theo phiên bản thư viện; kết hợp lọc dựa trên thuộc tính ngữ nghĩa ổn định (semantic conventions như endpoint/route, span kind, status, duration) và bổ sung kiểm thử hồi quy phát hiện thay đổi `scope.name` hoặc nhảy vọt số lượng span export trong pipeline CI/canary."
+        knowledge: "Tên `InstrumentationScope` có thể thay đổi khi nâng cấp major/minor của thư viện hoặc chuyển sang auto-instrumentation agent mới, khiến các rule lọc dựa trên tên scope bị mất tác dụng âm thầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trace ở staging dùng service.version='candidate' còn production dùng số build; rule lọc theo biểu thức so sánh phiên bản không phù hợp khiến một số trace production bị loại."
+        resolve: "Sử dụng tường minh thuộc tính môi trường `deployment.environment.name` (staging vs production) để khoanh vùng áp dụng policy thay vì suy đoán gián tiếp bằng phép so sánh chuỗi phiên bản `service.version`, đồng thời viết điều kiện cho `service.version` dạng khớp mẫu chính xác thay vì so sánh thứ tự chuỗi dễ gây lỗi khi định dạng version khác nhau giữa môi trường."
+        knowledge: "Chuẩn định dạng phiên bản (`candidate` vs số build) thường khác nhau giữa các môi trường; dùng điều kiện so sánh version thay cho nhãn môi trường rất dễ phân loại nhầm sang production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một filter nhắm bỏ span health check theo http.target='/health', nhưng SDK mới ghi url.path và http.route; cùng endpoint được giữ ở phiên bản mới và bị bỏ ở phiên bản cũ."
+        resolve: "Cập nhật biểu thức điều kiện OTTL trong `filter` hỗ trợ đồng thời cả thuộc tính Semantic Convention cũ và mới (`attributes[\"http.target\"] == \"/health\" or attributes[\"url.path\"] == \"/health\" or attributes[\"http.route\"] == \"/health\"`), hoặc thêm bước `transform` processor chuẩn hóa tên thuộc tính phiên bản cũ sang chuẩn mới ở đầu pipeline trước khi lọc."
+        knowledge: "Quá trình chuyển đổi OpenTelemetry HTTP Semantic Conventions (từ `http.target`/`http.status_code` sang `url.path`/`http.route`/`http.response.status_code`) tạo giai đoạn hỗn hợp giữa các phiên bản SDK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ gRPC trả lỗi nghiệp vụ bằng grpc.status_code nhưng HTTP status của span vẫn là 200; điều kiện chỉ dựa vào http.response.status_code đánh giá span là thành công và loại khỏi trace."
+        resolve: "Bổ sung điều kiện kiểm tra lỗi đặc thù theo giao thức trong OTTL: với dịch vụ gRPC, không chỉ kiểm tra `http.response.status_code == 200` mà phải kiểm tra cả `attributes[\"rpc.grpc.status_code\"]` (chỉ coi thành công khi bằng 0/OK) và `status.code` của chính OpenTelemetry Span (`STATUS_CODE_ERROR`)."
+        knowledge: "gRPC truyền tải qua HTTP/2 thường giữ HTTP status 200 ngay cả khi cuộc gọi gRPC thất bại về nghiệp vụ hoặc kỹ thuật; trạng thái lỗi thực sự nằm ở `rpc.grpc.status_code` và `span.status`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội muốn bỏ các span lặp lại của Redis GET nhưng vẫn giữ Redis timeout; rule lọc chỉ dựa vào db.operation='GET' khiến thời gian gọi lỗi cũng biến mất khỏi trace."
+        resolve: "Kết hợp điều kiện trạng thái và độ trễ vào rule lọc thao tác đọc lặp lại của Redis: chỉ drop hoặc sample nhẹ các span có `db.operation == \"GET\"` KHI VÀ CHỈ KHI `status.code != STATUS_CODE_ERROR` VÀ độ trễ dưới ngưỡng bình thường (ví dụ `< 10ms`). Mọi lệnh Redis timeout, lỗi kết nối hoặc chạy chậm đều phải được giữ nguyên."
+        knowledge: "Lọc theo tên thao tác (`db.operation='GET'`) mà thiếu điều kiện kiểm tra kết quả thành công và ngưỡng thời gian sẽ làm mất toàn bộ bằng chứng lỗi đọc cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một backend gọi kho dữ liệu với query SQL có tham số; collector lọc toàn bộ span có db.statement để tránh lộ PII, nhưng không còn dấu vết thời gian truy vấn của các endpoint quan trọng."
+        resolve: "Thay vì xóa bỏ toàn bộ span chứa `db.statement` bằng `filter` processor, hãy cấu hình driver/SDK tham số hóa truy vấn SQL (tách bind parameters khỏi câu truy vấn) và dùng `transform` processor để che các giá trị tham số literal còn sót bên trong `db.statement` hoặc xóa riêng thuộc tính `db.statement` cho bảng nhạy cảm mà giữ nguyên span phục vụ đo thời gian truy vấn DB."
+        knowledge: "Xóa hoàn toàn span DB làm mất khả năng phát hiện truy vấn chậm; chuẩn bảo mật telemetry là làm sạch tham số trong chuỗi SQL (SQL obfuscation/sanitization) để vẫn giữ khung câu truy vấn và duration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm lấy mẫu traces ở SDK và tiếp tục lọc ở Collector; tỷ lệ trace hoàn chỉnh có root span và đủ child spans giảm mạnh, dù số trace được backend lưu vẫn đạt ngân sách."
+        resolve: "Thống nhất điểm quyết định lấy mẫu trace về một nơi: bỏ việc chạy đồng thời head-based sampling ngẫu nhiên ở SDK kết hợp lọc rơi span lẻ ở Collector (hoặc đặt `filter` processor chỉ tỉa những span nhiễu được quy định rõ không ảnh hưởng cấu trúc cây trace trước `tail_sampling`, giữ nguyên 100% span ở các luồng cần trace đầy đủ để Collector quyết định giữ/bỏ trọn bộ trace theo `trace_id`)."
+        knowledge: "Kết hợp cắt giảm ở nhiều tầng độc lập (head sampling ở SDK + per-span drop ở Collector) làm gãy cây trace, sinh ra lượng lớn orphan spans dù tổng ngân sách lưu trữ vẫn dùng hết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Collector nhận một span có thuộc tính business.event='refund.completed' cùng trace của người dùng; policy loại toàn bộ span thuộc namespace billing thành công làm mất bằng chứng ghép với audit log."
+        resolve: "Thêm ngoại lệ rõ ràng trong policy lọc `billing` cho các span chứa sự kiện nghiệp vụ/kiểm toán quan trọng (`attributes[\"business.event\"] != nil`), hoặc tách riêng sự kiện kiểm toán nghiệp vụ sang một audit event stream/log có bảo toàn riêng thay vì gửi chung một luồng trace bị áp chính sách cắt giảm chi phí."
+        knowledge: "Gắn bằng chứng kiểm toán nghiệp vụ vào một span bình thường trên kênh trace sẽ chịu rủi ro bị xóa mất bởi các rule tối ưu chi phí vận hành của kênh tracing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một trace dùng parent span từ dịch vụ mobile và child spans tại microservice; filter chỉ giữ child spans có lỗi nhưng loại parent, nên giao diện tracing hiển thị nhiều root rời rạc cho cùng một phiên."
+        resolve: "Loại bỏ quy tắc drop parent span chỉ giữ child span lỗi; sử dụng `tail_sampling` tại Collector gateway giữ trọn vẹn tất cả các span cùng `trace_id` (từ root span tại mobile/gateway tới child span lỗi) khi có bất kỳ child span nào lỗi, hoặc giữ lại tối thiểu xương sống root span + parent chain để giao diện tracing dựng đúng một cây duy nhất."
+        knowledge: "Mất root span hoặc parent span trung gian làm các công cụ UI tracing phải coi mọi child span mồ côi như nhiều root độc lập, phá vỡ cấu trúc phiên gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một collector lọc resource của tenant A ở pipeline traces trong khi span của tenant B có link tới trace ID của tenant A; khi điều tra liên dịch vụ, mối liên kết còn trong dữ liệu nhưng trace đích không có quyền truy xuất."
+        resolve: "Xử lý chính sách cô lập đa tenant nhất quán cả trên `span.links`: khi collector lọc bỏ trace của tenant A ở ranh giới cô lập, dùng `transform` kiểm tra xóa hoặc làm sạch `span.links` trỏ chéo sang dữ liệu bị hạn chế của tenant khác (hoặc xem xét lại kiến trúc tách riêng hoàn toàn ranh giới xử lý để không phát sinh span link xuyên tenant khi không có thỏa thuận truy cập chung)."
+        knowledge: "Ngay cả khi target span đã bị lọc bỏ, siêu dữ liệu `Span Links` ở trace khác vẫn có thể để lại tham chiếu đứt gãy hoặc rò rỉ ID xuyên ranh giới tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "API nhận nhiều request có status 404 hợp lệ trong chức năng tra cứu; nhóm lọc mọi span HTTP 404 để giảm nhiễu, nhưng tấn công quét tài nguyên cũng sinh ra 404 và mất thông tin điều tra."
+        resolve: "Không lọc bỏ hoàn toàn toàn bộ span HTTP 404; thay bằng quy tắc có ngữ cảnh bảo vệ điều tra an ninh: giữ nguyên 100% 404 trên các route nhạy cảm/admin/auth, hoặc dùng rate-limiting/tail-sampling giữ lại các chuỗi 404 đột biến từ cùng một IP nguồn/client (dấu hiệu quét tài nguyên), chỉ giảm mẫu đối với các 404 tra cứu hợp lệ thông thường trên endpoint tra cứu cụ thể."
+        knowledge: "Mã HTTP 404 mang hai ý nghĩa vận hành khác nhau: không tìm thấy dữ liệu hợp lệ của người dùng và dấu hiệu tấn công rà quét lỗ hổng/tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Trong đợt mất một availability zone, trace lỗi 503 được giữ nhưng các span điều hướng failover thành công bị lọc; đội vận hành không biết cơ chế phục hồi đã chuyển qua vùng nào."
+        resolve: "Thêm điều kiện bảo toàn các span liên quan đến cơ chế điều hướng phục hồi và failover (như có `retry.attempt`, thuộc tính `failover.target_zone`, `circuit_breaker.state`, hoặc nằm trong cùng `trace_id` có span 503/lỗi ở bước trước đó), giúp đội vận hành thấy cả điểm gãy 503 lẫn luồng điều hướng thành công sang zone dự phòng."
+        knowledge: "Trong sự cố mất Availability Zone, trace có giá trị chẩn đoán cao nhất là trace thể hiện quá trình từ lúc gặp lỗi 503 đầu tiên cho tới khi retry/failover thành công sang vùng khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một nhà cung cấp SaaS nhận traces đã lọc nhưng bảng exemplars của Prometheus vẫn liên kết tới trace_id của các span đã bị bỏ; người dùng Grafana nhấn drill-down và nhận kết quả không tìm thấy."
+        resolve: "Đồng bộ chính sách phát sinh exemplars với chính sách giữ trace ở Collector: ưu tiên dùng `spanmetrics` connector sinh metric và exemplar ngay tại tầng Collector sau bước quyết định `tail_sampling` (hoặc cấu hình exporter giữ trace cho các request đủ điều kiện sinh exemplar chậm/lỗi) sao cho mọi `trace_id` được gắn làm exemplar đều trỏ tới trace thực sự được lưu ở backend."
+        knowledge: "Phát sinh exemplar ngẫu nhiên từ SDK trong khi Collector lọc bỏ phần lớn trace phía sau sẽ tạo ra liên kết chết (broken drill-down) trên dashboard Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Đội muốn bỏ request body nhạy cảm nằm trong span events nhưng vẫn cần sự kiện exception và timing; rule filter được áp ở cấp span thay vì cấp event khiến cả request biến mất."
+        resolve: "Chuyển điều kiện xử lý payload nhạy cảm trong `span.events` sang dùng `transform` (xóa/che thuộc tính nhạy cảm ngay bên trong event) hoặc cấu hình `filter` processor ở ngữ cảnh `spanevent` (nhắm đúng các event tên `http.request.body` hay event mang payload nhạy cảm), bảo đảm các event `exception` và toàn bộ span timing vẫn được giữ nguyên vẹn."
+        knowledge: "Filter processor trong OpenTelemetry hỗ trợ nhiều cấp ngữ cảnh (`span` và `spanevent`); chọn đúng cấp `spanevent` giúp loại bỏ một sự kiện dư thừa mà không xóa cả span chứa nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Viết điều kiện OTTL, kiểu dữ liệu, Null-safety và Error Mode"
+    cases:
+      - index: 0
+        situation: "Collector dùng một rule OTTL để đọc `attributes[\"http.route\"]` nhưng log records nhận từ filelog không có map attributes tương tự; rule được dùng chung cho nhiều signal và gây kết quả không dự đoán."
+        resolve: "Tách cấu hình rule OTTL riêng biệt theo từng loại tín hiệu (`traces`, `metrics`, `logs`) và thậm chí theo nguồn dữ liệu (`otlp` vs `filelog`), không viết một danh sách biểu thức giả định chung cấu trúc `attributes[\"http.route\"]` cho mọi tín hiệu; đối với log thô từ `filelog`, parse trường trước bằng operator hoặc kiểm tra `attributes[\"http.route\"] != nil` trước khi đọc."
+        knowledge: "OTTL thực thi theo từng ngữ cảnh tín hiệu (LogRecord, Span, DataPoint) với các trường và schema attribute khác nhau; dùng chung một giả định thuộc tính gây hành vi sai lệch giữa các luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong môi trường có cả spans và span events, đội cấu hình cùng một điều kiện tên event ở span context; sự kiện nhạy cảm không được lọc vì thuộc tính nằm ở ngữ cảnh span event."
+        resolve: "Chuyển điều kiện OTTL kiểm tra tên event từ danh sách `span` sang khối cấu hình dành riêng cho `spanevent` (trong `traces.spanevent` của `filter` hoặc `transform` processor), nơi biến `name` và `attributes` trỏ trực tiếp tới từng SpanEvent thay vì Span cha."
+        knowledge: "Trong mô hình dữ liệu OTTL, cấp `span` và cấp `spanevent` là hai ngữ cảnh tách biệt; một biểu thức đọc sai ngữ cảnh sẽ không bao giờ khớp đúng các thuộc tính nằm bên trong event."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một policy dùng biểu thức regex để so chuỗi trên thuộc tính có kiểu số nguyên; một số bản ghi gây lỗi đánh giá OTTL và số telemetry được giữ hay bỏ phụ thuộc error_mode của processor."
+        resolve: "Chuẩn hóa kiểu trước khi gọi hàm regex như `IsMatch(String(attributes[\"code\"]), \"^5\")` hoặc chỉ thực hiện `IsMatch` sau khi kiểm tra điều kiện kiểu dữ liệu/khả năng chuyển đổi hợp lệ, đồng thời cấu hình `error_mode` phù hợp (như `ignore` kèm giám sát metric lỗi đánh giá hoặc sửa dữ liệu nguồn) để tránh lỗi ép kiểu âm thầm hoặc đánh rơi sai bản ghi."
+        knowledge: "Các hàm chuỗi OTTL như `IsMatch` đòi hỏi tham số kiểu string; truyền thẳng giá trị số nguyên làm phát sinh lỗi đánh giá runtime phụ thuộc vào `error_mode` của processor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành cấu hình filter để loại tài nguyên có service.name rỗng nhưng có workload dùng service.name không được gắn; khi mất nhãn, toàn bộ dữ liệu của dịch vụ đó bị bỏ thay vì chỉ không thể phân nhóm."
+        resolve: "Không đặt quy tắc drop mặc định tất cả tài nguyên có `resource.attributes[\"service.name\"] == nil or resource.attributes[\"service.name\"] == \"\"`; thay vào đó dùng `resourcedetection` hoặc `transform` gán giá trị dự phòng rõ ràng (như `\"unknown_service\"` hoặc lấy từ nhãn container/pod/host) kèm cảnh báo khắc phục thiếu nhãn tại nguồn thay vì âm thầm vứt bỏ toàn bộ dữ liệu của dịch vụ."
+        knowledge: "Hành động drop ngay khi thiếu nhãn định danh rất nguy hiểm vì biến một lỗi cấu hình metadata nhỏ ở workload mới thành tình trạng mất sạch telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một OTTL condition kiểm tra `attributes[\"environment\"] == \"prod\"`, trong khi resource attribute thực tế là deployment.environment.name; các production span vẫn được giữ ở pipeline thử nghiệm ngoài ý muốn."
+        resolve: "Kiểm tra chính xác tên khóa và cấp ngữ cảnh trong biểu thức OTTL: sử dụng `resource.attributes[\"deployment.environment.name\"] == \"prod\"` (hoặc kiểm tra cả khóa cũ `deployment.environment` nếu có SDK cũ), thay vì kiểm tra sai tên khóa và sai ngữ cảnh `attributes[\"environment\"]`. Kiểm thử bằng sample span thực tế từ bộ SDK đang dùng."
+        knowledge: "OpenTelemetry đặt thông tin môi trường triển khai chuẩn ở `resource.attributes[\"deployment.environment.name\"]` (hoặc `deployment.environment`); nhầm lẫn với record `attributes[\"environment\"]` làm điều kiện luôn trả false."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm viết nhiều điều kiện filter cho log nhưng nhầm logic kết hợp giữa các điều kiện; một log chỉ thỏa một trong hai quy tắc bị loại dù người triển khai dự kiến phải thỏa cả hai."
+        resolve: "Hiểu rõ ngữ nghĩa danh sách `conditions` trong `filter` processor: nhiều mục liệt kê trong danh sách được kết hợp theo logic OR (thỏa bất kỳ dòng nào sẽ bị drop), nên khi muốn yêu cầu thỏa ĐỒNG THỜI cả hai quy tắc thì phải gộp vào cùng một biểu thức dùng toán tử `and` (có ngoặc đơn nhóm rõ ràng khi trộn `or`). Kiểm thử kỹ với các tổ hợp đúng một phần để xác nhận bảng chân trị."
+        knowledge: "Trong cấu hình OpenTelemetry Collector `filter` processor, các phần tử trong mảng conditions mang quan hệ OR để quyết định bỏ bản ghi; nhầm lẫn với AND gây lọc rộng quá mức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội cấu hình điều kiện OTTL có phủ định kép để chỉ giữ lỗi từ service checkout; sau chỉnh sửa, policy loại các lỗi checkout và giữ hầu hết log thông thường mà không phát hiện ở bước kiểm thử."
+        resolve: "Đơn giản hóa điều kiện lọc bằng cách tránh lồng nhiều phép phủ định kép (`not (... and not ...)` rất khó đọc theo luật De Morgan); viết lại theo hướng tường minh tích cực: hoặc dùng `include`/`keep` semantics rõ ràng nếu hỗ trợ, hoặc viết điều kiện drop là `not (resource.attributes[\"service.name\"] == \"checkout\" and severity_number >= SEVERITY_NUMBER_ERROR)` và kiểm thử bắt buộc cả nhánh `checkout ERROR` lẫn `other INFO`."
+        knowledge: "Phủ định kép kết hợp với phép `or`/`and` trong một mệnh đề drop dễ gây đảo ngược hoàn toàn tập dữ liệu được giữ khi bảo trì hoặc chỉnh sửa cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong một chuỗi OTTL conditions, biểu thức so `severity_number` với giá trị chuỗi 'ERROR' thay vì mức số; collector báo lỗi kiểu dữ liệu hoặc không khớp như đội phát triển dự kiến."
+        resolve: "Sửa phép so sánh đúng kiểu trong OTTL: so sánh `severity_number` với hằng số số nguyên chuẩn OpenTelemetry (ví dụ `severity_number >= SEVERITY_NUMBER_ERROR` hoặc `< 17`), còn khi cần so theo tên mức độ chuỗi thì dùng trường `severity_text == \"ERROR\"` (kèm chuẩn hóa hoa/thường nếu nguồn không đồng nhất)."
+        knowledge: "OTTL là ngôn ngữ có định kiểu (strongly typed) nên không tự ngầm hiểu chuỗi `'ERROR'` là số `17` khi so sánh trực tiếp với trường `severity_number`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một rule lọc theo `IsMatch` cho phép regex từ tệp cấu hình bên ngoài; khi biểu thức mới có ký tự escape không phù hợp, collector không tải được cấu hình vừa phát hành."
+        resolve: "Đưa kiểm tra cú pháp cấu hình Collector (`otelcol validate`) và kiểm thử đơn vị toàn bộ chuỗi regex OTTL vào pipeline CI trước khi phát hành file cấu hình bên ngoài, đồng thời lưu ý quy tắc escape dấu gạch chéo ngược `\\` trong chuỗi YAML/OTTL (dùng single-quote YAML hoặc escape kép hợp lệ) để chặn lỗi parse làm sập Collector khi khởi động."
+        knowledge: "Regex lỗi cú pháp hoặc sai escape trong chuỗi YAML/OTTL khiến toàn bộ processor không thể khởi tạo, làm tiến trình Collector từ chối chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm muốn lọc HTTP 2xx theo số trạng thái, nhưng một số instrumentation gửi status code dưới dạng chuỗi còn SDK khác gửi kiểu số; cùng điều kiện OTTL xử lý khác nhau trên các nguồn."
+        resolve: "Chuẩn hóa kiểu dữ liệu của `http.response.status_code` bằng `transform` processor ở đầu pipeline (chuyển các giá trị chuỗi sang số nguyên `Int(...)` nếu hợp lệ) hoặc viết điều kiện OTTL bao quát cả hai kiểu một cách an toàn kiểu (`(attributes[\"http.status_code\"] >= 200 and attributes[\"http.status_code\"] < 300) or IsMatch(String(attributes[\"http.status_code\"]), \"^2\\d\\d$\")`)."
+        knowledge: "Các nguồn instrumentation khác nhau có thể phát mã HTTP dạng số nguyên (200) hoặc chuỗi (\"200\"); nếu chỉ viết phép so sánh số học, bản ghi mang chuỗi sẽ không khớp hoặc báo lỗi kiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một điều kiện OTTL truy cập nested map mà không kiểm tra giá trị null; khi một exporter không gửi trường cha, bộ lọc tạo evaluation error cho một nhóm log thường ngày."
+        resolve: "Luôn áp dụng kiểm tra tồn tại/null trước khi truy cập nhánh con trong map lồng nhau (`attributes[\"parent\"] != nil and attributes[\"parent\"][\"child\"] == ...`) hoặc tách xử lý trích xuất từ cấu trúc lồng ghép qua bước an toàn nil của OTTL để không sinh evaluation error trên các log bình thường thiếu trường cha."
+        knowledge: "Truy cập trực tiếp trường con khi đối tượng cha vắng mặt (`nil`) làm phát sinh lỗi đánh giá biểu thức OTTL trên từng record bị thiếu metadata tùy chọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một rule dùng biểu thức thời gian để lọc metric cũ nhưng dữ liệu đầu vào có cả timestamp nanoseconds và epoch milliseconds; dữ liệu còn mới bị coi là quá hạn sau lần đổi SDK."
+        resolve: "Kiểm chứng và chuẩn hóa đơn vị thời gian trước khi so sánh với mốc hiện tại trong OTTL: nhận diện độ lớn epoch (mili giây ~13 chữ số vs nano giây ~19 chữ số) tại bước `transform` đầu pipeline (hoặc đặt receiver chuẩn hóa về `TimeUnixNano` theo đúng chuẩn OTLP), bảo đảm mọi phép so sánh tuổi datapoint dùng đúng cùng một thang `UnixNano()`."
+        knowledge: "OTLP quy chuẩn timestamp theo nanoseconds (`UnixNano`); nguồn dữ liệu đẩy sai đơn vị milliseconds khiến giá trị timestamp trông như thuộc về năm 1970 và bị xóa ngay lập tức bởi bộ lọc quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm deploy OTTL condition viết theo ví dụ của một phiên bản Collector mới; collector hiện tại không hỗ trợ function được gọi nên startup thất bại ngay sau cập nhật cấu hình."
+        resolve: "Ghim chặt tài liệu và ví dụ cú pháp OTTL theo đúng phiên bản OpenTelemetry Collector đang vận hành trong môi trường thực tế, chạy lệnh kiểm chứng cấu hình (`validate`) trên đúng container image của phiên bản Collector đích trong CI trước khi merge thay đổi, và chỉ dùng các OTTL functions mới sau khi đã nâng cấp đồng bộ fleet Collector."
+        knowledge: "Ngôn ngữ OTTL liên tục bổ sung hàm mới và thay đổi một số tên trường ngữ cảnh giữa các phiên bản Collector; copy cấu hình từ tài liệu mới cho Collector cũ gây lỗi startup ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Trong khi kiểm tra filter, đội dùng giá trị `nil` để so trường optional; bản ghi không có trường và bản ghi có trường chứa chuỗi rỗng tạo hành vi khác mà bộ test chưa bao phủ."
+        resolve: "Phân biệt rõ trong điều kiện OTTL giữa trường không tồn tại (`attributes[\"k\"] == nil`) với trường tồn tại nhưng chứa chuỗi rỗng (`attributes[\"k\"] == \"\"`), ghép cả hai khi muốn coi là thiếu giá trị (`attributes[\"k\"] == nil or attributes[\"k\"] == \"\"`) và bổ sung cả hai mẫu trường hợp này vào bộ test case của filter."
+        knowledge: "Trong OTTL, một key bị vắng mặt đánh giá là `nil`, khác hoàn toàn với một key hiện diện mang giá trị chuỗi rỗng `\"\"`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một quy tắc lọc tag http.route dựa vào đường dẫn có Unicode; traffic với dấu tiếng Việt đã percent-encode không khớp regex của đường dẫn đã giải mã nên các span cùng nghiệp vụ được xử lý khác nhau."
+        resolve: "Chuẩn hóa xử lý URL encoding trước khi khớp điều kiện lọc route: dùng hàm giải mã hoặc đưa chuẩn hóa về `http.route` dạng template không chứa giá trị động/Unicode người dùng nhập (`url.path` tách theo template `/tim-kiem/{slug}`), hoặc thực hiện chuẩn hóa/percent-decode nhất quán trước khi chạy biểu thức so khớp."
+        knowledge: "Đường dẫn URL có thể đến dưới dạng percent-encoded (`%C4%91...`) hoặc đã giải mã UTF-8 tùy thuộc vào thư viện web server/proxy; so khớp trực tiếp một dạng sẽ xử lý không đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Collector được cấu hình xử lý OTTL error bằng chế độ tiếp tục; hàng nghìn bản ghi có kiểu dữ liệu không phù hợp không bị lọc như mong đợi, trong khi biểu đồ health của collector vẫn xanh."
+        resolve: "Không để `error_mode: ignore` một cách mù quáng mà thiếu quan sát: theo dõi sát các metric nội bộ của Collector về lỗi đánh giá processor (`otelcol_processor_*` / logs lỗi chuyển sang mức có kiểm soát), đồng thời đưa kiểm tra xác nhận kiểu dữ liệu đầu vào tại CI/staging hoặc chuyển sang `silent`/`propagate` kèm kiểm thử chặt các kiểu attribute hợp lệ để không lọt bản ghi chưa lọc do lỗi kiểu."
+        knowledge: "Chế độ `ignore` giúp Collector không bị dừng khi gặp một record lỗi OTTL, nhưng đổi lại bản ghi lỗi đó bị bỏ qua việc lọc mà vẫn giữ trạng thái health của tiến trình ở mức xanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một nhóm chuyển error mode sang dừng xử lý khi biểu thức OTTL lỗi; một SDK mới gửi giá trị attribute không đúng kiểu làm cả luồng telemetry liên quan bị ảnh hưởng, không chỉ record có vấn đề."
+        resolve: "Tránh dùng `error_mode: propagate` trực tiếp trên một nhánh pipeline production nhạy cảm tính sẵn sàng nếu chưa có cơ chế cô lập đầu vào; ưu tiên viết biểu thức OTTL an toàn kiểu (`nil`-safe, ép kiểu an toàn) dùng `ignore` kết hợp giám sát tỷ lệ lỗi OTTL hoặc định tuyến tách biệt riêng dữ liệu từ SDK mới qua pipeline canary trước để lỗi schema ở một dịch vụ không làm đứng cả luồng telemetry chung."
+        knowledge: "`error_mode: propagate` ném lỗi đánh giá ngược lên receiver làm cả batch hoặc luồng dữ liệu bị từ chối/đứng trệ chỉ vì một bản ghi sai định dạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiến trúc Pipeline OpenTelemetry Collector, Multi-destination, Tài nguyên và Rollout"
+    cases:
+      - index: 0
+        situation: "Đội gắn một filter processor lên pipeline metrics và mong log chứa PII cũng được chặn; logs pipeline được định tuyến qua danh sách processors khác nên log vẫn export bình thường."
+        resolve: "Khai báo và gắn `filter` processor vào đúng danh sách `processors` của cả hai phần `service.pipelines.logs` và `service.pipelines.metrics` (hoặc tạo cấu hình filter riêng phù hợp schema từng signal rồi gắn vào pipeline `logs` tương ứng), luôn rà soát sơ đồ `service.pipelines` xem mỗi signal đang đi qua chuỗi processor nào."
+        knowledge: "Trong cấu trúc cấu hình OpenTelemetry Collector, định nghĩa một processor trong mục `processors:` không tự động có hiệu lực cho tới khi được liệt kê tường minh trong từng `service.pipelines.<signal>.processors`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cấu hình Collector có hai pipelines traces cho nội bộ và đối tác; rule lọc Restricted được đặt trên pipeline nội bộ, còn traces pipeline đi đối tác không có bước này."
+        resolve: "Áp dụng quy tắc lọc/bảo vệ dữ liệu Restricted tại một pipeline dùng chung phía trước (upstream sanitization pipeline) nối qua `routing`/`forward` connector tới cả hai nhánh pipeline xuất nội bộ và đối tác, hoặc bắt buộc đưa cùng bộ processor bảo vệ PII/Restricted lên nhánh pipeline đi đối tác và xác minh bằng test cấu hình đa đích."
+        knowledge: "Chia nhánh nhiều pipeline theo từng đích export rất dễ tạo khoảng trống bảo mật nếu một processor bảo vệ chỉ được gắn trên nhánh nội bộ mà quên nhánh gửi ra bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Collector được triển khai với cấu hình filter ở agent và gateway; một ứng dụng gửi OTLP thẳng tới gateway, bỏ qua agent, khiến chính sách lọc dự kiến chỉ áp dụng một phần traffic."
+        resolve: "Đặt tầng lọc chính thức tại điểm tập trung bắt buộc (gateway Collector) bảo đảm 100% traffic phải đi qua trước khi tới backend, đồng thời chặn truy cập mạng từ ứng dụng đi thẳng tới backend/vendor ngoài gateway (hoặc nhân bản chính sách lọc đồng nhất từ Git xuống cả agent lẫn gateway với kiểm tra xác minh qua CI)."
+        knowledge: "Khi tồn tại đường đi tắt bỏ qua agent (bypass path), mọi chính sách lọc chỉ đặt ở tầng agent sẽ không bao phủ được toàn bộ lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm muốn filter ở Collector gateway sau khi nhận dữ liệu từ các node; debug exporter được gắn trước filter và ghi lại cả những log nhạy cảm mà gateway cuối cùng không gửi đi."
+        resolve: "Di chuyển `debug` exporter xuống một nhánh hoặc pipeline nằm SAU các bước `redaction`/`transform`/`filter` bảo vệ dữ liệu nhạy cảm, hoặc cấu hình mức chi tiết của `debug` (`verbosity: basic`) chỉ ghi số lượng batch/record ở production mà không in nội dung payload thô."
+        knowledge: "Mọi exporter gắn trước bước lọc trong một pipeline đều nhận trực tiếp dữ liệu nguyên bản chưa được xử lý bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "OpenTelemetry Collector fan-out logs tới Elasticsearch và một vendor SaaS; cùng filter được bật trên pipeline Elasticsearch nhưng exporter SaaS vẫn nối tới pipeline không có processor đó."
+        resolve: "Thiết kế mô hình hai tầng bằng `forward` connector (hoặc cấu hình processor chuẩn hóa dùng chung): cho toàn bộ logs đi qua một pipeline tiền xử lý chung chứa các filter bảo mật/nhiễu bắt buộc trước khi fan-out sang pipeline của Elasticsearch và pipeline của vendor SaaS, bảo đảm không một đích đến nào nhận luồng chưa qua kiểm soát."
+        knowledge: "Fan-out trực tiếp từ receiver sang nhiều pipeline độc lập làm nhân bản nguy cơ quên gắn processor bảo mật trên một trong các nhánh exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong một cụm nhiều collector replicas, config rollout bị lệch phiên bản; log của cùng service khi qua một replica được lọc còn replica khác vẫn xuất nguyên bản tới backend."
+        resolve: "Chuẩn hóa triển khai Collector qua một công cụ quản trị GitOps/rollout thống nhất (như DaemonSet/Deployment rolling update với readiness probe và hash ConfigMap gắn vào annotation của Pod template), theo dõi đồng bộ phiên bản cấu hình đang chạy trên tất cả replicas để không tồn tại song song bản cấu hình cũ và mới gây lọc lệch nhau."
+        knowledge: "Các replica của Collector dùng cấu hình không đồng bộ sẽ khiến cùng một dịch vụ bị giữ hoặc bị loại log một cách ngẫu nhiên tùy thuộc cân bằng tải rơi vào pod nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm sửa cấu hình filter qua ConfigMap nhưng không restart hoặc reload collector đúng cơ chế; file trên disk đã đổi nhưng telemetry vẫn được xử lý theo quy tắc trước đó."
+        resolve: "Cấu hình cơ chế reload/restart tự động mỗi khi ConfigMap thay đổi: gắn checksum/hash của nội dung ConfigMap vào pod template annotation để Kubernetes tự động rolling restart các pod Collector, hoặc bật tính năng config reloader watcher/OpenTelemetry Collector reload (SIGHUP nếu dùng cơ chế hỗ trợ chuẩn) và xác minh thay đổi qua metric cấu hình đang chạy."
+        knowledge: "Thay đổi ConfigMap trên đĩa không tự động nạp lại vào bộ nhớ tiến trình Collector nếu tiến trình không hỗ trợ hot-reload hoặc không được kích hoạt rolling restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Collector gateway nhận traffic từ Kubernetes và máy ảo legacy; các log máy ảo không có k8s.namespace.name nên filter dựa vào namespace bỏ qua dữ liệu đó và chi phí lưu trữ không giảm."
+        resolve: "Mở rộng phạm vi điều kiện filter bao phủ cả nguồn VM legacy bằng cách nhận diện qua thuộc tính tài nguyên đặc thù của VM (như `host.name`, `cloud.platform`, hoặc gắn một nhãn `deployment.environment` / `source.type=legacy_vm` ngay tại receiver thu log VM), rồi viết điều kiện lọc theo môi trường/dịch vụ độc lập với sự tồn tại của `k8s.namespace.name`."
+        knowledge: "Hạ tầng hỗn hợp (Kubernetes + VM) đòi hỏi điều kiện lọc phải dựa trên các chiều chung hoặc bổ sung nhãn phân loại từ tầng receiver của mỗi nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội lọc logs level DEBUG tại gateway nhưng processor batch và memory_limiter phía trước vẫn phải giữ lượng lớn record chưa lọc; memory của collector tăng trong đợt lỗi ứng dụng."
+        resolve: "Đặt `filter` processor loại các log nhiễu như DEBUG lên ĐẦU danh sách processors—ngay sau `memory_limiter` (để bảo vệ chống OOM cục bộ) và TRƯỚC `batch` processor cũng như mọi bước transform tốn kém khác—nhờ đó bộ nhớ của hàng đợi batch chỉ phải giữ những bản ghi thực sự hợp lệ cần xuất đi."
+        knowledge: "Thứ tự sắp xếp trong `service.pipelines.<signal>.processors` quyết định chi phí RAM và CPU; đặt `filter` sau `batch` khiến Collector phải giữ rác trong bộ nhớ đệm trước khi vứt bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một collector queue của exporter tăng mạnh sau khi bên lưu trữ chậm; nhóm bổ sung filter ở sau bước xử lý tốn CPU, nhưng CPU ingress vẫn bão hòa vì dữ liệu đã được parse và transform trước khi loại."
+        resolve: "Đưa các rule drop rẻ tiền dựa trên nhãn đơn giản hoặc mức severity lên vị trí đầu tiên trong pipeline TRƯỚC các `transform` processor parse JSON hay regex nặng CPU, giúp giảm tải xử lý đầu vào ngay từ sớm khi lưu trữ phía sau bị chậm và queue bắt đầu tăng."
+        knowledge: "Loại bỏ bản ghi không mong muốn càng sớm trong pipeline (early drop) càng tiết kiệm được toàn bộ chu kỳ CPU của các bước parse, enrich và serialize phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong khi scrape Prometheus, OpenTelemetry Collector nhận cả metrics self-observability và metrics của ứng dụng; rule lọc theo tiền tố otelcol vô tình loại metric giám sát chính collector trước khi tới Grafana."
+        resolve: "Tách riêng luồng metric giám sát chính Collector (`service.telemetry.metrics` tự phát hoặc cổng metrics nội bộ của `otelcol`) ra khỏi receiver scrape ứng dụng thông thường, hoặc đặt ngoại lệ bảo toàn rõ ràng trong rule filter (`not IsMatch(metric.name, \"^otelcol_\")` / giữ `job=\"otel-collector\"`) để không tự làm mù khả năng giám sát pipeline."
+        knowledge: "Nếu pipeline Collector tự scrape luôn endpoint self-metrics của chính mình rồi áp rule lọc rộng lên cả tập đó, hệ thống sẽ mất tín hiệu theo dõi backpressure và số record bị drop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội chỉ muốn giảm traffic đến vendor thương mại nhưng cần giữ dữ liệu đầy đủ trong kho nội bộ; áp filter ở nguồn SDK khiến cả hai bên đều mất dữ liệu phân tích chi tiết."
+        resolve: "Giữ nguyên luồng telemetry đầy đủ từ SDK tới Collector gateway (hoặc một đường nội bộ), sau đó dùng `forward`/`routing` connector phân nhánh tại Collector: giữ nguyên toàn bộ dữ liệu đi kho phân tích nội bộ, và chỉ gắn `filter`/sampling cắt giảm lưu lượng trên nhánh pipeline xuất ra vendor thương mại bên ngoài."
+        knowledge: "Lọc tại nguồn (SDK) là quyết định một đi không trở lại ảnh hưởng mọi đích nhận; đặt lọc ở Collector gateway cho phép áp chính sách cắt giảm khác nhau cho từng đích đến (per-destination filtering)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm muốn lọc dữ liệu nhạy cảm tại egress gateway nhưng log file thô đã tồn tại trên node và trong queue của agent; kiểm toán chỉ xem dữ liệu sau exporter và bỏ qua những bản sao trung gian."
+        resolve: "Di chuyển các kiểm soát lọc/che dữ liệu nhạy cảm lên sát nguồn nhất có thể (ngay trong thư viện logging ứng dụng và ở lớp agent trước khi ghi buffer đĩa), đồng thời thiết lập vòng quay ngắn/mã hóa và chính sách dọn sạch bản sao thô trên node và queue agent thay vì chỉ kiểm soát sau egress gateway."
+        knowledge: "Lọc ở egress gateway chỉ bảo vệ được phần dữ liệu đi ra bên ngoài, không bảo vệ các bản sao thô đã rơi xuống đĩa máy chủ node hoặc nằm lại trong hàng đợi cục bộ của agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một collector xử lý metrics theo pipeline pull từ Prometheus receiver, trong khi application logs đẩy OTLP qua đường khác; chính sách lọc chung được đặt ở một nhánh và số liệu chi phí hai tín hiệu thay đổi không đồng đều."
+        resolve: "Thiết kế chính sách tối ưu chi phí đồng bộ cho từng tín hiệu: tách riêng pipeline và quy tắc lọc phù hợp đặc thù của Prometheus pull metrics (xóa nhãn cardinality cao, drop metric debug, giữ mẫu số SLO) với pipeline OTLP logs (lọc severity, che PII, giữ audit), và theo dõi riêng tỷ lệ giảm chi phí trên cả hai đường truyền."
+        knowledge: "Metrics và Logs có cơ chế thu thập (pull vs push) và cấu trúc chi phí hoàn toàn khác nhau, nên không thể gắn cùng một rule ở một nhánh duy nhất mà kỳ vọng giảm chi phí đều cho cả hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Nhóm vận hành có bốn nhóm ứng dụng chia sẻ collector nhưng dùng một filter theo service.name; một team đổi tên service mà không thông báo, làm rule khác lọc nhầm metrics của team đó."
+        resolve: "Cô lập quy tắc lọc của từng nhóm ứng dụng bằng phạm vi điều kiện kép chính xác (khớp chặt cả `resource.attributes[\"team\"]`/`namespace` lẫn `service.name`) hoặc tách mỗi team thành pipeline/collector cấu hình độc lập có review bắt buộc, đồng thời bắt buộc thông báo và kiểm thử schema/tên service trong quy trình thay đổi chung."
+        knowledge: "Dùng chung một collector chia sẻ với các rule khớp tên `service.name` không cô lập dễ dẫn đến xung đột chéo và xóa nhầm dữ liệu giữa các đội."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "OTTL rule được triển khai qua Helm template; ký tự ngoặc kép trong regex bị template engine thay đổi trước khi tới Collector, khiến điều kiện thực thi khác với file review ở Git."
+        resolve: "Sử dụng cấu hình sinh YAML an toàn trong Helm template (như truyền khối điều kiện qua file YAML nguyên văn `.Files.Get`, hàm `toYaml` hoặc string literal đã escape đúng chuẩn, tuyệt đối không nội suy thủ công chuỗi OTTL có dấu ngoặc kép/backslash), và đưa bước `helm template | otelcol validate` vào CI để kiểm tra file cấu hình kết xuất cuối cùng khớp 100% với ý định review."
+        knowledge: "Template engine như Helm/Go-template dễ biến đổi dấu ngoặc kép và ký tự escape trong biểu thức regex OTTL, làm cấu hình chạy thực tế sai lệch so với file gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một exporter vào kho ngoài báo request rejected do chứa dữ liệu cấm; filter trước exporter vẫn ghi nhận số record đã xử lý nhưng không có chỉ số rõ ràng về số record còn sót bị kho từ chối."
+        resolve: "Theo dõi và đối chiếu đồng bộ cả hai nhóm metric nội bộ của Collector (`otelcol_processor_dropped_*` hoặc số lượng record trước/sau filter vs `otelcol_exporter_send_failed_*` và log lỗi từ chối HTTP 4xx của exporter), thiết lập cảnh báo ngay khi có bất kỳ batch nào bị kho ngoài từ chối do chứa dữ liệu cấm để biết filter đang bị hở."
+        knowledge: "Số record được filter processor xử lý không đồng nghĩa 100% phần còn lại đều sạch; phản hồi từ chối của exporter là tín hiệu thực tế phát hiện lỗ hổng lọc dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tác động của Filter tới điều tra sự cố, bảo mật và giám sát"
+    cases:
+      - index: 0
+        situation: "Đội loại bỏ 80% logs 'không quan trọng' bằng filter, nhưng trong một incident CPU tăng, bản ghi có giá trị DEBUG về connection pool bị loại; thời gian xác định nguyên nhân gốc kéo dài so với trước."
+        resolve: "Thay vì xóa bỏ vĩnh viễn toàn bộ thông tin liên quan kết nối pool để giảm 80% log, giữ lại các chỉ số quan trọng dưới dạng Metrics của connection pool (active, pending, acquire wait duration, timeouts) và giữ log cảnh báo ngưỡng bão hòa hoặc lỗi kết nối, đồng thời hỗ trợ bật điều tra tạm thời có điều kiện khi xảy ra sự cố CPU."
+        knowledge: "Cắt giảm log thái quá mà không chuyển các tín hiệu bão hòa tài nguyên sang Metrics hay sự kiện ngưỡng sẽ kéo dài thời gian tìm nguyên nhân gốc (MTTR) khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một incident xảy ra chỉ ở khu vực miền Trung; filter telemetry chỉ giữ dữ liệu từ region trung tâm để giảm chi phí và đội trực không có dấu vết yêu cầu từ các vùng khác."
+        resolve: "Không lọc bỏ dữ liệu của các region khác chỉ vì giả định sự cố thường ở vùng trung tâm; nếu cần tối ưu chi phí, giảm tỷ lệ sampling đồng đều theo mức quan trọng ở mọi region (ví dụ giữ lại đủ mẫu đại diện cho mọi vùng và giữ 100% lỗi/chậm ở mọi region) hoặc lưu trữ cục bộ tại kho chi phí thấp từng vùng thay vì làm mù hoàn toàn các vùng còn lại."
+        knowledge: "Sự cố hạ tầng và mạng thường mang tính cục bộ theo khu vực; loại bỏ hoàn toàn telemetry ở các vùng ít traffic làm mất khả năng phát hiện và điều tra sự cố đa vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm chỉ giữ spans lỗi và bỏ spans thành công; khi một request người dùng mất 20 giây nhưng cuối cùng trả HTTP 200, toàn bộ trace chậm bị loại, khiến SLO latency khó điều tra."
+        resolve: "Cấu hình `tail_sampling` kết hợp chính sách độ trễ (`latency` policy giữ mọi trace có thời lượng vượt ngưỡng chậm, ví dụ > 2s hoặc > SLO) song song với chính sách giữ trace lỗi (`status_code == ERROR`), đảm bảo những request chậm kéo dài tới 20 giây dù cuối cùng trả HTTP 200 vẫn được lưu đầy đủ để điều tra suy giảm hiệu năng."
+        knowledge: "Trong điều tra hiệu năng và SLO latency, một giao dịch chậm 20 giây trả HTTP 200 thường có giá trị phân tích lớn hơn nhiều so với một giao dịch lỗi trả về tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Collector lọc logs HTTP 2xx ở gateway để giảm lưu trữ; khi backend trả JSON lỗi nghiệp vụ với HTTP 200, bằng chứng trong access logs bị loại dù số giao dịch thành công thực giảm."
+        resolve: "Không chỉ dựa vào HTTP status `2xx` để bỏ access log tại gateway; tách biệt việc đo tỷ lệ thành công nghiệp vụ bằng metric/log ở backend (hoặc thêm response header/trường trạng thái nghiệp vụ không nhạy cảm để gateway và collector nhận biết giao dịch thất bại nghiệp vụ bên trong HTTP 200 và giữ lại khi cần)."
+        knowledge: "Lọc bỏ 2xx tại gateway khi hệ thống tồn tại lỗi nghiệp vụ trả mã 200 sẽ xóa mất dấu vết lưu lượng đầu vào của các giao dịch thất bại thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm loại mọi datapoint có giá trị 0 để giảm dung lượng; một thiết bị vừa phục hồi và bắt đầu báo error_count=0 nhưng dashboard không nhận được dấu hiệu hồi phục."
+        resolve: "Gỡ bỏ ngay quy tắc drop datapoint bằng 0 trên các metric đếm lỗi và trạng thái thiết bị (`error_count=0`, `up=1`), vì giá trị 0 là tín hiệu khẳng định thiết bị đã hồi phục hoạt động bình thường chứ không phải rác."
+        knowledge: "Trong giám sát hệ thống, chuyển trạng thái từ >0 về 0 mang thông tin xác nhận phục hồi quan trọng ngang với chuyển từ 0 lên >0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ dùng log 'authorization denied' để phân tích gian lận nhưng log ở severity INFO; rule lọc INFO của tất cả service làm mất hồ sơ từ chối truy cập trong một đợt tấn công."
+        resolve: "Phân loại riêng các sự kiện an ninh (như `authorization denied`, đăng nhập thất bại, thay quyền) bằng nhãn `event.category=security` hoặc đẩy lên mức tối thiểu `WARN`/kênh audit riêng, và đặt điều kiện miễn trừ bảo vệ cho toàn bộ log an ninh khỏi các rule cắt giảm severity INFO thông thường."
+        knowledge: "Nhiều thư viện hoặc ứng dụng ghi sự kiện bảo mật ở mức INFO; áp dụng filter cắt INFO toàn cục không ngoại lệ sẽ xóa sạch dấu vết trong một đợt tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội lọc metrics của các pod batch sau khi job kết thúc để giảm cardinality; số liệu tổng thời gian xử lý job không được giữ đủ để so sánh các lần chạy bị chậm."
+        resolve: "Không xóa sạch dữ liệu metric của pod batch sau khi job kết thúc trước khi các giá trị tổng kết kịp được thu thập/tổng hợp; thay vào đó xuất metric tổng kết vòng đời job (duration, outcome, start/end) sang kho lưu trữ dài hạn hoặc dùng metric ít cardinality ở cấp `job_name` (không giữ `pod_uid` dài hạn) để luôn so sánh được các lần chạy chậm qua thời gian."
+        knowledge: "Giảm cardinality cho batch job phải thực hiện bằng cách bỏ nhãn `pod` phù du hoặc dùng recording rules tổng hợp theo loại job, không phải vứt bỏ luôn số liệu hiệu năng của chính job đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm giảm số sự kiện trace bằng cách lọc các span event dưới ngưỡng severity, nhưng sự kiện thay đổi trạng thái saga không có severity và mất khỏi quá trình dựng lại giao dịch."
+        resolve: "Bổ sung điều kiện bảo vệ các `span.event` mang ý nghĩa chuyển trạng thái nghiệp vụ/giao dịch phân tán (như kiểm tra danh sách tên event hoặc thuộc tính `event.domain == \"saga\"`) bên cạnh ngưỡng severity để chỉ lọc các debug event dư thừa mà không làm gãy chuỗi dựng lại giao dịch saga."
+        knowledge: "Span events dùng cho dấu mốc nghiệp vụ (milestone/saga state transitions) thường không mang trường `severity`; lọc theo ngưỡng severity thiếu kiểm tra null/loại event sẽ đánh rơi chúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong chiến dịch tải lớn, collector chỉ lọc các logs có dung lượng body hơn 64 KB; nhiều log ngắn chứa token vẫn lọt qua và chính sách bảo vệ không đạt yêu cầu kiểm toán."
+        resolve: "Thay thế bộ lọc bảo mật dựa trên kích thước body (`> 64 KB`) bằng bộ lọc nhận diện nội dung và thuộc tính (quét regex secret/token, kiểm tra tên key nhạy cảm `token`, `password`, `authorization`) cho mọi log bất kể dung lượng lớn hay nhỏ; chỉ dùng giới hạn kích thước để cắt bớt hoặc chia nhỏ log phình to bất thường chứ không xem dung lượng làm tiêu chí an toàn."
+        knowledge: "Thông tin bí mật như JWT, API key hay số thẻ thường rất ngắn (< 1 KB); lọc theo dung lượng lớn chỉ giải quyết chi phí lưu trữ chứ hoàn toàn không có tác dụng bảo vệ dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một bộ lọc dựa vào thông điệp có chữ 'test' để bỏ telemetry thử nghiệm; tên service production 'contest-api' cũng khớp chuỗi và phần lớn lỗi thật không còn được lưu."
+        resolve: "Loại bỏ ngay điều kiện lọc chuỗi con chứa chữ `'test'` trên văn bản tự do hoặc tên dịch vụ; chỉ loại bỏ telemetry thử nghiệm dựa trên thuộc tính môi trường tường minh (`resource.attributes[\"deployment.environment.name\"] in [\"test\", \"dev\", \"staging\"]`) đã được kiểm soát chặt."
+        knowledge: "Khớp chuỗi con thiếu ranh giới từ (`test` trùng với `contest`, `latest`, `attest`) trên tên service hoặc message sản xuất là lỗi kinh điển làm mất dữ liệu thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội phát triển đặt quy tắc filter theo danh sách exception thường gặp; khi ứng dụng nâng cấp thư viện và đổi tên exception class, lượng log tăng mạnh dù bản chất lỗi không đổi."
+        resolve: "Chuyển tiêu chí lọc lỗi lặp từ tên lớp exception cố định của thư viện sang phân loại theo nhóm mã lỗi chuẩn hóa hoặc `error.code`/mức độ ổn định do ứng dụng tự gán, đồng thời thiết lập cảnh báo tăng đột biến lưu lượng log theo `service.name` để phát hiện nhanh khi nâng cấp thư viện làm mất khớp filter."
+        knowledge: "Tên lớp exception nội bộ là chi tiết triển khai không ổn định qua các lần nâng cấp dependency; buộc quy tắc lọc vào danh sách tên class dễ vỡ ngay khi nâng cấp thư viện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhóm đo lượng dữ liệu giảm bằng số log records sau filter nhưng không theo dõi kích thước byte; một số log lớn còn lại khiến hóa đơn ingest vendor không giảm tương xứng."
+        resolve: "Bổ sung theo dõi đồng thời cả số lượng bản ghi (record count) lẫn kích thước dữ liệu truyền thực tế theo byte (`otelcol_exporter_sent_bytes` hoặc dung lượng batch xuất) sau bước filter, xác định và rút gọn các log có kích thước body lớn (truncate stack trace dài, bỏ payload thừa) vốn chiếm phần lớn chi phí hóa đơn ingest theo dung lượng."
+        knowledge: "Giảm 80% số lượng bản ghi nhỏ có thể chỉ giảm rất ít chi phí thanh toán theo GB nếu 20% bản ghi lớn còn lại chiếm phần lớn tổng số byte gửi đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một cảnh báo nghiêm trọng dựa trên số 5xx ở metrics biến mất sau khi bật filter; exporter ứng dụng vẫn trả metric nguyên vẹn nhưng các datapoint có label status_code từ 500 bị loại trước backend."
+        resolve: "Rà soát danh sách toàn bộ alert rules, SLO queries và dashboard trước khi bật filter metrics, thiết lập quy tắc bảo vệ cấm mọi filter xóa datapoint của các metric đang được cảnh báo hoặc dùng tính SLI/SLO (đặc biệt nhóm `status_code >= 500`), đồng thời chạy công cụ kiểm tra liên kết alert -> metric sau triển khai."
+        knowledge: "Nếu một quy tắc lọc âm thầm drop các datapoint lỗi 5xx ở Collector, hệ thống cảnh báo phía backend sẽ không bao giờ nhận được mẫu lỗi để kích hoạt firing dù dịch vụ đang sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Đội tuyên bố filter giúp giảm 90% traces nhưng dashboard tracing thiếu các span gốc; metrics về số trace hoàn chỉnh và tỉ lệ orphan spans chưa được đưa vào kiểm tra nghiệm thu."
+        resolve: "Đưa bộ chỉ số toàn vẹn trace (tỷ lệ trace đầy đủ có root span, tỷ lệ orphan spans không có parent, độ lệch phân bố duration trước/sau) vào tiêu chí nghiệm thu bắt buộc của bất kỳ rule lọc/sampling trace nào, thay vì chỉ đo tỷ lệ phần trăm số span hoặc byte giảm được."
+        knowledge: "Đo lường hiệu quả lọc trace chỉ qua phần trăm dữ liệu giảm đi rất dễ đánh đổi bằng việc phá hỏng cấu trúc cây trace khiến dữ liệu còn lại mất giá trị điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử Filter, dữ liệu đại diện, A/B và nghiệm thu Pipeline"
+    cases:
+      - index: 0
+        situation: "Nhóm chạy load test với traffic tổng hợp chỉ gồm endpoint /health và /users; filter hoạt động đúng trên tập thử nhưng production có WebSocket, gRPC và background job sử dụng các attributes khác."
+        resolve: "Mở rộng bộ dữ liệu kiểm thử của Collector từ tập traffic đơn giản (`/health`, `/users`) sang replay/giả lập đại diện đầy đủ các giao thức thực tế ở production gồm WebSocket, gRPC, HTTP và background jobs cùng bộ thuộc tính đặc thù của từng giao thức trước khi phê duyệt rule filter."
+        knowledge: "Bộ dữ liệu thử nghiệm chỉ đại diện một phần giao thức hay endpoint phổ thông sẽ không phát hiện được lỗi đánh giá OTTL hoặc hiệu ứng phụ lên các giao thức khác ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Bài test OTTL chỉ kiểm tra điều kiện với attributes luôn có; khi record thật thiếu resource attributes, processor phát lỗi đánh giá và số dữ liệu export lệch khỏi kỳ vọng."
+        resolve: "Bổ sung các kịch bản kiểm thử biên (edge cases) với record thiếu hoàn toàn `resource.attributes`, thiếu khóa optional hoặc mang giá trị `nil` vào bộ test tự động của Collector pipeline để xác nhận biểu thức OTTL không ném lỗi đánh giá và xử lý đúng theo chính sách mặc định mong muốn."
+        knowledge: "Test chỉ dùng dữ liệu hoàn hảo đầy đủ mọi attribute tạo ảo giác an toàn cho biểu thức thiếu kiểm tra null."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "QA test lọc log PII chỉ đưa vào email dạng ASCII; production nhận địa chỉ email chứa Unicode và chuỗi bị escape, nên một số bản ghi không khớp tiêu chí."
+        resolve: "Mở rộng bộ dữ liệu kiểm thử QA PII bao gồm cả địa chỉ email chứa ký tự Unicode quốc tế (IDN), chuỗi đã URL-encode (`%40`), JSON escaped (`\\u0040`) và chuỗi nhúng trong message phức tạp, đồng thời chuẩn hóa/decode chuỗi trước bước khớp regex hoặc dùng thư viện nhận diện đa định dạng."
+        knowledge: "Dữ liệu thực tế ở production thường bị encode qua nhiều tầng truyền tải hoặc chứa Unicode, khiến bộ lọc chỉ kiểm thử trên ASCII thuần bị bỏ lọt dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một test kiểm tra filter loại span theo http.route nhưng SDK ở production đã đổi semantic conventions; build test vẫn xanh trong khi span có attribute url.path mới được giữ."
+        resolve: "Cập nhật bộ dữ liệu test mẫu trong CI đồng bộ với các phiên bản Semantic Conventions đang chạy thực tế trên production (tạo các fixture mẫu chuẩn cho cả SDK cũ lẫn SDK mới dùng `url.path`/`http.route`), chạy lại toàn bộ rule kiểm thử mỗi khi có nâng cấp SDK instrumentation."
+        knowledge: "Test fixture lỗi thời không phản ánh cấu trúc thuộc tính thực tế của SDK đang chạy ở production khiến mọi bài test đều PASS trong khi filter trên production đã mất tác dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội kiểm thử rule chỉ trên logs signal mà quên xem tác động lên metrics và traces; cùng config processor được tái sử dụng và điều kiện chung làm mất bucket latency của một dịch vụ."
+        resolve: "Thực hiện kiểm thử đa tín hiệu (cross-signal validation) bất cứ khi nào sửa hoặc tái sử dụng cấu hình filter processor: chạy cùng config qua bộ test đầu vào gồm cả `logs`, `metrics` (kèm Histogram/Counter) và `traces` để bảo đảm rule nhắm vào log không vô tình xóa mất bucket hay span của signal khác."
+        knowledge: "Tái sử dụng một block processor hoặc điều kiện tổng quát qua nhiều pipeline có thể gây tác dụng phụ chéo giữa logs, metrics và traces."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm thử nghiệm filter trên một phần nhỏ traffic staging và thấy chi phí giảm, nhưng production có 100 lần số tenant và rất nhiều nhãn động nên áp lực regex trên collector vượt dự báo."
+        resolve: "Chạy benchmark hiệu năng Collector (stress test với độ đa dạng nhãn động và số lượng tenant mô phỏng tỷ lệ tương đương production) để đo lường mức tiêu thụ CPU, độ trễ xử lý và mức dùng RAM của từng biểu thức regex/OTTL mới, tối ưu hóa bằng các phép so sánh chính xác (`==`, prefix/suffix hoặc bản đồ tra cứu) thay cho regex nặng ở đường hot path."
+        knowledge: "Chi phí CPU của biểu thức regex phức tạp trên Collector tỷ lệ thuận với độ dài chuỗi và tần suất đánh giá; test quy mô nhỏ trên staging thường che khuất nút thắt cổ chai CPU ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong một thử nghiệm A/B cấu hình Collector, nhóm so lượng telemetry nhận được mà không cố định lưu lượng và tỉ lệ sampling SDK; kết quả giảm ingest bị gán nhầm hoàn toàn cho filter mới."
+        resolve: "Thiết kế thử nghiệm A/B có kiểm soát biến nhiễu khi đánh giá filter Collector: hoặc nhân bản cùng một luồng traffic thực (traffic mirroring/tee) qua hai pipeline đối chứng A và B trên cùng tỷ lệ sampling SDK, hoặc chuẩn hóa kết quả theo số request gốc và tỷ lệ sampling cố định trước khi kết luận mức giảm ingest thuộc về filter mới."
+        knowledge: "So sánh lưu lượng trước/sau hoặc giữa hai nhánh không cố định workload đầu vào và tỷ lệ sampling SDK làm sai lệch hoàn toàn phép đo hiệu quả của quy tắc lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội đánh giá chất lượng filter bằng số record bị loại mà không so các chỉ số SLO hoặc sự cố đã điều tra; giảm chi phí đạt mục tiêu nhưng các trace quan trọng mất khiến nhóm phải yêu cầu rollback."
+        resolve: "Định nghĩa bộ tiêu chí nghiệm thu hai vế cho mỗi chính sách lọc: bên cạnh mục tiêu tiết kiệm chi phí (% byte/record giảm), phải kiểm chứng bắt buộc việc bảo toàn 100% các tín hiệu phục vụ SLO/alert và chạy kịch bản giả lập điều tra các loại sự cố quá khứ trên dữ liệu sau lọc để chắc chắn không làm mù đội trực."
+        knowledge: "Thành công về mặt cắt giảm chi phí sẽ trở thành thất bại vận hành nếu không kiểm chứng khả năng duy trì SLI/SLO và chẩn đoán sự cố trên phần dữ liệu còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong một bài diễn tập bảo mật, token giả được chèn vào cả http headers, log body và exception events; pipeline chỉ ngăn xuất ở một signal, còn bảng test hiện chỉ xác minh logs."
+        resolve: "Mở rộng bài diễn tập kiểm thử rò rỉ dữ liệu (security smoke test) ra toàn bộ các tín hiệu và điểm chứa có thể: chèn token giả lập đồng thời vào HTTP headers, log body, span attributes, span events (exception), metrics labels và exemplars, rồi xác minh tại cả kho lưu trữ đích rằng không một kênh nào bị lọt ra ngoài."
+        knowledge: "Kiểm thử bảo mật chỉ xác nhận sạch ở một kênh logs tạo ra lỗ hổng giả định nếu cùng bí mật đó đã lan truyền sang trace span hoặc exception event."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một custom rule hoạt động khi collector xử lý bản ghi riêng lẻ, nhưng trong load test có batch lớn với record lỗi kiểu dữ liệu; thống kê drop count không khớp số bản ghi cần loại theo policy."
+        resolve: "Kiểm tra hành vi xử lý lỗi cấp batch trong custom rule/OTTL khi có bản ghi sai kiểu trộn lẫn trong batch lớn: bảo đảm bộ xử lý cô lập xử lý theo từng record độc lập thay vì làm văng lỗi hoặc bỏ qua đánh giá các record hợp lệ còn lại trong cùng batch, và xác minh metric đếm drop ở mức từng record khớp 100% chính sách."
+        knowledge: "Trong đường ống xử lý theo lô (batch processing), lỗi ở một bản ghi nếu không được cô lập đúng cách có thể làm sai lệch hành vi lọc hoặc thống kê của toàn bộ batch chứa nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội không có bộ dữ liệu regression để kiểm thử regex filter sau mỗi thay đổi; một sửa đổi nhỏ để nhận diện URL mới khiến log của endpoint thanh toán cũng bị lọc mà không được phát hiện."
+        resolve: "Xây dựng bộ test hồi quy cố định (golden dataset regression suite) gồm hàng trăm mẫu đại diện cho mọi luồng nghiệp vụ quan trọng (đặc biệt thanh toán, auth, audit) kèm kết quả kỳ vọng KEEP/DROP cho từng mẫu, chạy bắt buộc trong CI cho mọi Pull Request chỉnh sửa regex hoặc quy tắc OTTL nhằm chặn ngay lỗi lọc nhầm endpoint thanh toán."
+        knowledge: "Chỉnh sửa một biểu thức regex dùng chung mà thiếu tập test hồi quy bao gồm cả mẫu dương (cần bỏ) lẫn mẫu âm (cần giữ) rất dễ gây ra lỗi phá vỡ dữ liệu sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một canary Collector mới chạy song song với bản cũ nhưng hai nhóm nhận traffic từ service khác nhau; so sánh số lỗi và lượng log không đủ điều kiện để kết luận chất lượng filter cải thiện."
+        resolve: "Đảm bảo triển khai thử nghiệm canary Collector theo đúng quy tắc so sánh đồng nhất: phân bổ cùng một tập service/traffic đại diện (ví dụ các pod của cùng một deployment) đi qua bản canary và bản baseline cùng khung thời gian, rồi mới đối chiếu số lỗi đánh giá, CPU và lượng dữ liệu trước khi mở rộng rollout."
+        knowledge: "Canary nhận tập traffic từ các service khác nhau không tạo ra nhóm đối chứng hợp lệ để đánh giá tác động thực sự của cấu hình filter mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm cập nhật OTTL để bảo vệ PII nhưng exporter vẫn phát metric từ collector cho thấy queue và drop tăng; đội vận hành không biết số record mất do filter có chủ đích hay do backpressure."
+        resolve: "Phân tách rõ các chỉ số tự giám sát trên dashboard vận hành Collector: đặt cạnh nhau metric số bản ghi bị `filter` processor loại bỏ có chủ đích (`otelcol_processor_filter_*` hoặc chênh lệch accepted giữa trước/sau filter) với metric bản ghi bị rớt do nghẽn hàng đợi/lỗi gửi của exporter (`otelcol_exporter_enqueue_failed_*`, `send_failed_*`), tránh đánh đồng lọc chủ đích với mất dữ liệu sự cố."
+        knowledge: "Mất dữ liệu do filter theo chính sách và mất dữ liệu do tràn hàng đợi/backpressure là hai hiện tượng đối lập về ý nghĩa vận hành và phải được theo dõi qua các metric tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Trong một đợt khắc phục sự cố, on-call tắt filter để lấy thêm trace; cùng lúc vendor ngoài nhận bản ghi có dữ liệu nhạy cảm vì quy trình bật chế độ chẩn đoán chưa phân định đường export an toàn."
+        resolve: "Thiết kế quy trình chế độ chẩn đoán an toàn (safe diagnostic bypass): tuyệt đối không tắt hoàn toàn filter bảo vệ trên pipeline xuất ra vendor ngoài trong lúc sự cố; nếu cần xem trace thô hơn để debug, chỉ hạ ngưỡng lọc nhiễu trên một nhánh định tuyến tạm thời có bảo vệ PII nguyên vẹn và chỉ xuất về kho nội bộ được phân quyền kèm thời hạn tự tắt."
+        knowledge: "Tắt khẩn cấp toàn bộ cấu hình filter để điều tra sự cố thường vô hiệu hóa luôn các bước bảo vệ PII/secret nằm chung trong tầng lọc đó và đẩy dữ liệu nhạy cảm ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Vận hành nâng cao, Chi phí, Đa tín hiệu và Quản trị thay đổi Filter"
+    cases:
+      - index: 0
+        situation: "Một hệ thống muốn tạm tăng log DEBUG trong 30 phút, nhưng filter đang loại mọi DEBUG trên toàn pipeline; kỹ sư chỉ đổi log level tại ứng dụng và không thấy thêm dữ liệu trên backend."
+        resolve: "Liên kết quy trình bật debug chẩn đoán tạm thời với cả hai tầng (ứng dụng và Collector): thay vì lọc cứng mọi `severity == DEBUG` ở Collector không ngoại lệ, thiết lập điều kiện cho phép đi qua khi bản ghi có gắn cờ chẩn đoán hợp lệ (như `debug.session_id != nil` kèm bộ lọc che PII) hoặc tách nhánh điều tra nội bộ ngắn hạn 30 phút để thay đổi log level ở app phát huy tác dụng ngay."
+        knowledge: "Chính sách lọc ở Collector không phối hợp với cơ chế gỡ lỗi động ở ứng dụng sẽ vô hiệu hóa nỗ lực tăng log level tạm thời khi ứng dụng đang gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội dùng filter để giảm dữ liệu trước khi đưa lên SaaS, nhưng nhà cung cấp vẫn tính phí theo số byte ingress trước bước lọc của họ; chi phí không thay đổi dù dashboard chỉ hiển thị ít records hơn."
+        resolve: "Kiểm tra kỹ mô hình tính cước của nhà cung cấp SaaS (ingest bytes vs indexed/retained records) và vị trí đặt bộ lọc: đặt `filter` processor ngay tại Collector nội bộ của doanh nghiệp TRƯỚC khi exporter gửi gói tin ra Internet tới SaaS thay vì dựa vào drop rule chạy bên phía hạ tầng của SaaS sau khi họ đã tính phí tiếp nhận (ingress)."
+        knowledge: "Lọc dữ liệu phía sau điểm đo tính cước (billing meter) của nhà cung cấp không mang lại tiết kiệm chi phí dù lượng dữ liệu hiển thị trên giao diện ít đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi áp rule filter mới, thời gian CPU của collector tăng do regex phức tạp trên từng log message; số telemetry được gửi đi giảm nhưng autoscaler phải tăng số collector replicas."
+        resolve: "Tối ưu hóa hiệu năng xử lý lọc trên Collector để tránh đánh đổi chi phí lưu trữ lấy chi phí CPU tính toán: đẩy bước loại nhiễu đơn giản nhất về nguồn SDK, lọc sớm theo trường có sẵn cấu trúc (`severity_number`, `event.name`, exact string) trước khi chạy regex trên `body`, đơn giản hóa biểu thức regex tránh backtracking và bật nén/batch hợp lý sau filter."
+        knowledge: "Các biểu thức regex phức tạp chạy trên từng chuỗi log ở lưu lượng lớn tiêu tốn lượng CPU khổng lồ ở tầng Collector, có thể đẩy tổng chi phí hạ tầng vận hành tăng ngược trở lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm lọc các span có attribute session_id nhưng trình duyệt cũng gửi session_id ở baggage rồi các service ghi lại vào log; chỉ traces giảm dữ liệu nhạy cảm còn log export vẫn có identifier đó."
+        resolve: "Kiểm soát dữ liệu nhạy cảm ở tận gốc lan truyền (context propagation layer): xóa hoặc không cho `session_id` thô đi vào `baggage` lan truyền từ trình duyệt sang các microservice (chỉ dùng `trace_id` kỹ thuật hoặc token nội bộ đã ẩn danh cho chẩn đoán), và áp đồng bộ quy tắc xóa/che `session_id` trên cả ba kênh logs, traces và metrics ở Collector."
+        knowledge: "Baggage của OpenTelemetry tự động lan truyền qua ranh giới các dịch vụ và thường bị thư viện logging ghi lại vào mọi dòng log; lọc riêng span attribute không chặn được rò rỉ từ baggage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một pipeline dùng filter processor loại log và metrics theo tenant nhưng chưa phân biệt quyền truy cập từng export destination; dữ liệu tenant B được giữ trong backend nội bộ dành cho tenant A do nhãn định tuyến sai."
+        resolve: "Đảm bảo mọi nhánh export đa tenant đều xác thực và đối chiếu lại nhãn phân tách (`tenant_id`) trước khi ghi vào kho đích: cấu hình pipeline định tuyến rõ ràng bằng `routing` connector đưa dữ liệu từng tenant vào đúng backend được phép, chặn tại egress nếu thiếu `tenant_id` khớp đích thay vì để nhãn sai lọt sang kho dành cho tenant khác."
+        knowledge: "Lỗi gắn nhãn định tuyến trong pipeline đa đích làm vô hiệu hóa mọi phân vùng dữ liệu và có thể gây rò rỉ dữ liệu nghiêm trọng giữa các khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội muốn giữ error logs cho đội bảo mật nhưng không xuất PII; khi dùng filter loại cả log chứa email, điều tra account takeover không còn mốc thời gian xác thực của người bị ảnh hưởng."
+        resolve: "Không dùng `filter` vứt bỏ toàn bộ error log bảo mật chỉ vì bên trong có chứa email; thay vào đó dùng `transform`/redaction để thay địa chỉ email thô bằng một định danh giả danh nhất quán (`hmac_sha256(email, secret_key)` hoặc `account_id`) và giữ nguyên vẹn bản ghi sự kiện kèm mốc thời gian xác thực cho đội bảo mật điều tra account takeover."
+        knowledge: "Bảo mật yêu cầu tách biệt dữ liệu nhận diện trực tiếp (PII) nhưng vẫn cần giữ tính liên kết các chuỗi sự kiện theo thời gian; tokenization/HMAC có khóa giữ được khả năng điều tra mà không lộ email thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Filter đang loại các metric debugging chưa được dùng trên dashboard; sau khi service gặp memory leak, hệ thống thiếu allocation-rate metrics và đội phải khôi phục cấu hình đo trong lúc production đang lỗi."
+        resolve: "Không cắt bỏ mù toàn bộ metric runtime cốt lõi (allocation rate, GC pause, heap/RSS, connection pool, queue length) chỉ vì hiện tại chưa vẽ lên dashboard chính; thay vào đó nhóm các metric chẩn đoán sự cố này vào bậc thu thập phù hợp (scrape thưa hơn nhẹ nếu cần nhưng luôn sẵn sàng) để bảo đảm khả năng chẩn đoán memory leak hay sự cố hiếm gặp ngay tức thì."
+        knowledge: "Các metric phục vụ điều tra nguyên nhân sâu (root-cause diagnostics) hiếm khi được xem hằng ngày nhưng là dữ kiện vô giá khi sự cố bất thường như rò rỉ bộ nhớ xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một quy tắc filter loại traces có thời gian dưới 100 ms nhưng vẫn giữ traces lâu; khi thay đổi đường đi làm latency request tăng từ 60 lên 120 ms, số trace đột ngột tăng và hóa đơn lưu trữ biến động khó giải thích."
+        resolve: "Khi dùng lọc/sampling dựa trên ngưỡng độ trễ (`duration > 100ms`), áp đặt thêm giới hạn bảo vệ chi phí (rate limiting sampling như tối đa N traces/giây cho mỗi endpoint khi vượt ngưỡng) kết hợp `tail_sampling` và điều chỉnh ngưỡng động hoặc cảnh báo sớm khi tỷ lệ trace chậm tăng vọt để hóa đơn lưu trữ không bùng nổ ngoài tầm kiểm soát khi latency dịch vụ tăng qua ngưỡng cứng."
+        knowledge: "Chính sách giữ theo ngưỡng cứng (`> 100ms`) rất nhạy với dịch chuyển phân bố latency bình thường quanh mốc biên, có thể gây tăng đột biến gấp nhiều lần chi phí lưu trữ khi hiệu năng chỉ suy giảm nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một collector duy trì filter cho status=success ở log, metrics và traces nhưng mỗi signal ghi trạng thái bằng loại trường khác nhau; doanh nghiệp thấy mức giảm dữ liệu không đồng nhất giữa ba kho quan sát."
+        resolve: "Lập bảng chuẩn hóa ngữ nghĩa trạng thái thành công/thất bại tương ứng cho từng signal trong danh mục lọc (Log: `http.response.status_code < 400`; Trace: `status.code != ERROR`; Metric: `outcome == \"success\"`) trước khi thiết kế bộ quy tắc giảm dữ liệu đa tín hiệu, đồng thời lưu ý tuyệt đối không áp cùng logic bỏ `success` lên mẫu số của Metrics tính tỷ lệ lỗi."
+        knowledge: "Mỗi tín hiệu observability biểu diễn trạng thái thành công theo một chuẩn cấu trúc khác nhau và vai trò thống kê của bản ghi thành công ở mỗi kho cũng khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm kiểm toán yêu cầu báo cáo trường dữ liệu bị loại, mức phân loại và lý do giữ ngoại lệ; cấu hình filter đã thay đổi nhiều lần qua GitOps nhưng không có bảng theo dõi tác động theo phiên bản."
+        resolve: "Tạo sổ theo dõi tác động cấu hình filter gắn cùng GitOps (filter policy changelog/manifest): mỗi PR chỉnh sửa filter rule phải khai báo bắt buộc bảng mô tả trường/tín hiệu bị loại, mức phân loại dữ liệu, lý do kỹ thuật hoặc ngoại lệ được phép, người phê duyệt an ninh/governance và liên kết tới kết quả kiểm chứng trước/sau để sẵn sàng xuất báo cáo kiểm toán theo từng phiên bản."
+        knowledge: "Lịch sử Git thô của các file YAML rất khó cho kiểm toán viên hiểu lý do nghiệp vụ và tác động phân loại dữ liệu nếu thiếu tài liệu giải trình gắn theo phiên bản thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong một vụ việc, đội bảo mật cần tra lại truy cập 403 trước khi người dùng bị khóa; policy filter coi tất cả 4xx là nhiễu và log đã bị bỏ trước khi vào kho lưu giữ."
+        resolve: "Tinh chỉnh quy tắc access log không gộp toàn bộ mã 4xx vào một rổ nhiễu vô giá trị; giữ lại bắt buộc các mã 4xx liên quan bảo mật và kiểm soát truy cập (`401`, `403`, `429`), và chỉ cân nhắc giảm mẫu đối với các mã `404`/`400` đã xác nhận là lỗi nhập liệu bình thường nếu cần tiết kiệm dung lượng."
+        knowledge: "Nhóm HTTP 4xx bao hàm cả lỗi người dùng thông thường lẫn các sự kiện chặn truy cập an ninh cực kỳ quan trọng như 403 trước khi khóa tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhóm loại hoàn toàn metrics của endpoint ít được truy cập, nhưng endpoint đó là đường khôi phục tài khoản; khi bị tấn công có chủ đích, hệ thống không còn dữ liệu phát hiện tỷ lệ lỗi bất thường."
+        resolve: "Đánh giá tầm quan trọng của endpoint dựa trên mức độ rủi ro bảo mật và nghiệp vụ chứ không chỉ dựa vào lưu lượng truy cập; bảo toàn 100% metrics và log bảo mật cho các luồng nhạy cảm lưu lượng thấp (đăng nhập, khôi phục mật khẩu, đổi MFA, thanh toán) vì đây chính là mục tiêu chính của các cuộc tấn công có chủ đích."
+        knowledge: "Các endpoint ít traffic như khôi phục tài khoản sinh rất ít chi phí lưu trữ nhưng lại có rủi ro bảo mật cao nhất; tối ưu chi phí theo lưu lượng sẽ không bao giờ nhắm vào các endpoint này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Đội đặt filter loại bỏ logs của mọi service ở namespace staging; một dịch vụ sản xuất được triển khai nhầm vào staging nhưng vẫn phục vụ traffic thật và không có log phục vụ điều tra."
+        resolve: "Thêm rào chắn kiểm tra chéo trước khi áp chính sách xóa log theo namespace staging: dùng kiểm tra cấu hình/metadata bắt buộc (như `ingress` host sản xuất không trỏ vào staging, không dùng credential/DB production trong namespace staging) hoặc giữ tối thiểu log lỗi/traffic bất thường ở staging dưới ngưỡng an toàn thay vì tin tuyệt đối rằng mọi workload trong namespace staging đều là giả lập."
+        knowledge: "Lọc bỏ toàn bộ log dựa vào nhãn namespace tạo ra điểm mù nghiêm trọng nếu xảy ra lỗi triển khai nhầm dịch vụ phục vụ khách hàng thật vào namespace không phải production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Trong một đợt chuyển hệ thống quan sát, pipeline cũ và mới có quy tắc lọc khác nhau; báo cáo tổng số lỗi tuần này giảm mạnh nhưng chưa xác định có phải vì chất lượng dịch vụ tốt hơn hay vì dữ liệu bị bỏ."
+        resolve: "Chuẩn hóa điều tra so sánh trước khi kết luận từ xu hướng sau chuyển đổi pipeline: đối chiếu số lỗi hiển thị mới với dữ liệu nguồn gốc trước bước lọc (exporter application metrics/raw error count), lập bảng diff từng rule lọc giữa pipeline cũ và pipeline mới, và luôn kiểm chứng bất kỳ sự sụt giảm đột ngột nào của chỉ số lỗi ngay sau ngày đổi cấu hình telemetry."
+        knowledge: "Sự sụt giảm đột ngột của tổng số lỗi trên dashboard ngay tại thời điểm thay đổi pipeline lọc dữ liệu thường phản ánh hiệu ứng bị filter bỏ bớt dữ liệu (measurement artifact) hơn là cải thiện chất lượng dịch vụ thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []

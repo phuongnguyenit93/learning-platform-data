@@ -1,0 +1,382 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Chuẩn hóa Method, URI, Query và thông tin Proxy trong Canonical Request"
+    cases:
+      - index: 0
+        situation: "Đối tác ký request bằng HTTP method viết thường trong khi verifier chuyển method thành chữ hoa trước khi tính HMAC; hai bên cần thống nhất bước chuẩn hóa method trong canonical request."
+        resolve: "Quy định rõ trong hợp đồng ký rằng mọi HTTP method phải được chuyển sang chữ hoa (uppercase ASCII, ví dụ `GET`, `POST`) trước khi ghép vào canonical request, đồng thời kiểm tra method nằm trong whitelist hợp lệ để tránh chèn ký tự điều khiển. Chỉ cho phép bỏ qua bước ép hoa nếu hai bên thống nhất ký nguyên văn token nhận được ở mọi SDK."
+        knowledge: "Theo RFC 9110 (HTTP Semantics), HTTP method phân biệt hoa-thường (case-sensitive) và quy ước chuẩn dùng chữ hoa. Trong HMAC canonicalization, chỉ cần một ký tự khác biệt giữa client và verifier sẽ tạo MAC hoàn toàn khác do hiệu ứng thác (avalanche effect) của hàm băm mật mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Client và gateway biểu diễn cùng một URI bằng các dạng percent-encoding khác nhau; chữ ký chỉ khớp ở một số đường dẫn và nhóm cần xác định chuẩn encode/decode duy nhất."
+        resolve: "Áp dụng chuẩn hóa percent-encoding theo RFC 3986 trên từng path segment: giữ nguyên các ký tự unreserved (`A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`), giải mã các unreserved bị encode dư thừa và chuyển chữ cái hex trong `%XX` sang chữ hoa, đồng thời tránh double-decode hoặc giải mã nhầm `%2F`. Thực hiện chuẩn hóa này trước khi proxy rewrite URL hoặc ngay tại biên xác minh."
+        knowledge: "Sự không nhất quán giữa hex chữ thường/hoa (`%2f` và `%2F`), encode dư ký tự unreserved, hoặc giải mã sai thứ tự gây sai lệch chữ ký và lỗ hổng path confusion. Chuẩn hóa theo RFC 3986 (tương tự AWS SigV4) đảm bảo biểu diễn URI là duy nhất mà không phá vỡ ranh giới giữa các path segment."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Request có query `tag=a&tag=b` nhưng gateway gộp hai giá trị thành một tham số; hợp đồng ký cần quy định thứ tự và cách giữ các query parameter trùng tên."
+        resolve: "Giữ nguyên từng cặp `(key, value)` tách biệt trong canonical query string thay vì gộp thành chuỗi phân tách dấu phẩy ở tầng gateway, sau đó sắp xếp theo cặp `(encodedKey, encodedValue)` tăng dần theo thứ tự byte UTF-8. Nếu gateway bắt buộc chuyển đổi query thành mảng gộp, phải thực hiện xác minh HMAC trước bước biến đổi đó."
+        knowledge: "HTTP query string cho phép lặp tên tham số và không có chuẩn duy nhất cho việc gộp giá trị; tự ý nối `a,b` làm mất ranh giới giữa một giá trị chứa dấu phẩy và hai tham số riêng biệt. Sắp xếp theo cặp `(key, value)` đảm bảo tính tất định (deterministic) khi có nhiều tham số trùng tên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một client sắp xếp query parameter theo alphabet còn server giữ nguyên thứ tự nhận được; request hợp lệ bị từ chối dù ứng dụng coi hai URL là tương đương."
+        resolve: "Thống nhất trong đặc tả ký: luôn sắp xếp canonical query parameters theo thứ tự từ điển (lexicographical order theo mã byte ASCII/UTF-8) của tên tham số đã encode, và theo giá trị nếu tên trùng nhau, kể cả tham số có giá trị rỗng (`key=`). Nếu nghiệp vụ cần giữ thứ tự gốc, cả client và server phải tắt tái sắp xếp ở mọi lớp trung gian."
+        knowledge: "Nhiều HTTP client, proxy và thư viện URL tự động sắp xếp lại hoặc parse query thành cấu trúc map không bảo toàn thứ tự. Định nghĩa thứ tự sắp xếp tất định trong canonical query string loại bỏ sự phụ thuộc vào cách xử lý tham số của các thành phần mạng trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API coi `/orders` và `/orders/` là cùng một route nhưng canonical request ký hai path khác nhau; nhóm cần thống nhất trailing slash trước khi xác minh."
+        resolve: "Quy định giữ nguyên raw path (ngoại trừ root `/` hoặc theo quy tắc chuẩn hóa path cố định) trong canonical request và không tự động thêm/bớt trailing slash trước khi xác minh HMAC; nếu router ứng dụng coi hai dạng tương đương thì xử lý alias sau bước xác thực hoặc ép chuẩn hóa đồng nhất ở cả client SDK lẫn verifier. Kiểm tra kỹ các trường hợp biên như `/` và dot-segments (`.`, `..`)."
+        knowledge: "Việc tự động cắt hoặc thêm trailing slash không đồng bộ giữa router, reverse proxy và signer tạo ra sự sai khác byte trong canonical string. Xử lý dot-segments và quy tắc trailing slash nhất quán giúp ngăn cả lỗi xác thực giả lẫn kỹ thuật vượt rào định tuyến (path traversal bypass)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Chữ ký được tạo khi URL chứa default port nhưng reverse proxy loại bỏ port khỏi Host header; hệ thống cần xác định authority nào thuộc canonical request."
+        resolve: "Chuẩn hóa thành phần `host` trong canonical request bằng cách chuyển tên miền sang chữ thường và loại bỏ cổng mặc định (`:80` cho HTTP, `:443` cho HTTPS), chỉ giữ `:port` khi đó là cổng không mặc định. Hợp đồng ký phải nêu rõ quy tắc này để client gửi URL kèm `:443` vẫn khớp với proxy đã lược bỏ port mặc định."
+        knowledge: "Theo RFC 9110, `example.com:443` trên HTTPS và `example.com` đại diện cho cùng một authority về ngữ nghĩa, nhưng các HTTP library xử lý default port khác nhau khi tạo `Host` header. Chuẩn hóa authority loại bỏ bất đồng bộ giữa client SDK và reverse proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Client ký Host header bên ngoài nhưng proxy thay Host bằng tên service nội bộ trước khi chuyển tiếp; verifier cần nhận đúng giá trị đã ký theo hợp đồng."
+        resolve: "Đặt verifier tại biên (edge gateway) nơi vẫn giữ `Host` gốc từ client, hoặc nếu xác minh ở service phía sau, yêu cầu trusted proxy chuyển tiếp `X-Forwarded-Host` (hoặc `Forwarded`) và chỉ tin header này khi request đến từ proxy được xác thực qua mTLS/network policy. Tuyệt đối không tin `X-Forwarded-Host` do client bên ngoài tự gửi lên."
+        knowledge: "Reverse proxy thường ghi đè `Host` để định tuyến tới upstream nội bộ, làm mất giá trị đã ký ban đầu nếu verifier đặt phía sau. Các header chuyển tiếp chỉ an toàn khi có ranh giới tin cậy (trust boundary) rõ ràng nhằm ngăn chặn giả mạo host (header spoofing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống ký scheme HTTPS nhưng load balancer chuyển tiếp request nội bộ bằng HTTP; nhóm cần quyết định scheme gốc được xác thực qua trusted proxy metadata như thế nào."
+        resolve: "Ưu tiên xác minh HMAC ngay tại TLS-terminating load balancer/API gateway nơi biết chính xác scheme kết nối; nếu phải xác minh ở upstream, đọc scheme từ header `X-Forwarded-Proto` hoặc `Forwarded` do load balancer ghi đè (xóa giá trị từ client gửi lên) trong mạng nội bộ tin cậy, hoặc thống nhất không đưa scheme vào canonical string nếu biên bắt buộc HTTPS."
+        knowledge: "TLS termination tại load balancer biến kết nối HTTPS bên ngoài thành HTTP thuần ở nội bộ, khiến upstream quan sát thấy scheme khác với client. Mọi metadata proxy dùng trong canonicalization phải được làm sạch tại biên để chống attacker tự khai báo `https` trên kênh không mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chuẩn hóa Header và phạm vi Signed Headers"
+    cases:
+      - index: 0
+        situation: "Header names được viết hoa/thường khác nhau giữa client và server; canonicalization cần quy định cách chuẩn hóa tên header mà không làm thay đổi ý nghĩa."
+        resolve: "Chuyển toàn bộ tên header (header names) sang chữ thường (lowercase ASCII) và sắp xếp danh sách signed headers theo thứ tự alphabet trước khi đưa vào canonical request, đồng thời giữ quy tắc chuẩn hóa giá trị nhất quán. Liệt kê rõ danh sách tên header đã lowercase vào trường `SignedHeaders` để hai bên ký và xác minh trên cùng tập hợp."
+        knowledge: "Theo RFC 9110, tên HTTP header không phân biệt hoa-thường (và HTTP/2 bắt buộc lowercase), trong khi phần mềm trung gian có thể đổi hoa-thường tự do. Chuẩn hóa lowercase và sắp xếp cố định là chuẩn chung (như AWS SigV4) giúp canonical headers hoàn toàn tất định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một request chứa nhiều giá trị cho cùng header được client nối bằng dấu phẩy nhưng proxy giữ thành nhiều header field; hai phía cần thống nhất cách ghép và thứ tự giá trị."
+        resolve: "Quy định ghép các header cùng tên bằng dấu phẩy `,` (không thêm khoảng trắng dư hoặc theo một định dạng cố định như `v1,v2`) theo đúng thứ tự xuất hiện trong HTTP message trước khi tính HMAC. Cần lưu ý cấu hình proxy không đảo thứ tự các header lặp và xử lý riêng các ngoại lệ như `Set-Cookie` nếu có."
+        knowledge: "RFC 9110 cho phép gộp nhiều header field cùng tên thành một danh sách phân tách bằng dấu phẩy mà giữ nguyên ngữ nghĩa (trừ một số header đặc thù). Định nghĩa quy tắc ghép thống nhất giúp loại bỏ sai lệch biểu diễn giữa HTTP/1.1, HTTP/2 và các proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Client ký một tập signed headers nhưng verifier chấp nhận header bổ sung không được ký; attacker có thể thay đổi thông tin định tuyến hoặc điều khiển ngoài phạm vi chữ ký."
+        resolve: "Verifier phải bắt buộc tập `SignedHeaders` tối thiểu theo chính sách (ví dụ `host`, `x-date`, `x-content-sha256`, cùng các header định tuyến/nghiệp vụ nhạy cảm) và từ chối request nếu thiếu bất kỳ header bắt buộc nào. Với các header nhạy cảm nằm ngoài `SignedHeaders`, lớp xác minh phải loại bỏ hoặc không cho tầng ứng dụng tin dùng khi ra quyết định."
+        knowledge: "Nếu verifier chỉ kiểm tra chữ ký trên danh sách `SignedHeaders` do client tự khai báo mà không áp đặt tập bắt buộc, attacker có thể loại bỏ header quan trọng khỏi phạm vi ký rồi sửa đổi giá trị trên đường truyền. Bảo mật ký đòi hỏi cả tính toàn vẹn lẫn kiểm soát phạm vi tối thiểu được bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Proxy loại bỏ khoảng trắng đầu cuối trong header trong khi client ký nguyên văn giá trị; nhóm cần xác định quy tắc trim và chuẩn hóa whitespace."
+        resolve: "Áp dụng quy tắc trim bỏ khoảng trắng đầu và cuối giá trị header và thu gọn chuỗi khoảng trắng liên tiếp bên trong thành một dấu cách đơn trước khi đưa vào canonical string; đồng thời từ chối header chứa ký tự xuống dòng (CR/LF) hoặc ký tự điều khiển không hợp lệ. Quy tắc này cần được triển khai giống hệt trong cả client signer và server verifier."
+        knowledge: "HTTP proxy và parser thường tự động cắt khoảng trắng dư thừa quanh dấu `:` hoặc gấp dòng (obs-fold) theo đặc tả HTTP. Chuẩn hóa whitespace trước khi băm ngăn chữ ký bị gãy bởi hạ tầng mạng và chặn nguy cơ header injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Băm Body (Digest), Encoding, Framing và chống nhập nhằng Canonicalization"
+    cases:
+      - index: 0
+        situation: "Ứng dụng ký raw JSON body nhưng gateway parse rồi serialize JSON với thứ tự property khác; hai phía cần chọn ký byte gốc hay một dạng JSON canonical được định nghĩa rõ."
+        resolve: "Ưu tiên ký trực tiếp SHA-256 trên raw request body bytes và cấu hình gateway chuyển tiếp nguyên văn payload (pass-through) đến điểm xác minh; chỉ khi gateway bắt buộc phải parse/tái tạo JSON thì mới chuyển sang chuẩn hóa JSON tất định như RFC 8785 (JCS) ở cả hai phía. Tránh để gateway chỉnh sửa format JSON sau khi client đã ký raw bytes."
+        knowledge: "JSON không đảm bảo thứ tự key, khoảng trắng hay cách biểu diễn số (ví dụ `1.0` và `1`), nên serialize lại sẽ làm thay đổi byte và phá vỡ digest. Băm raw payload bytes tại điểm nhận đầu tiên đơn giản, nhanh và tránh sai lệch giữa các bộ phân tích JSON (parser differential)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Body chứa ký tự Unicode được mã hóa bằng UTF-8 ở client nhưng backend diễn giải charset khác; digest không khớp và cần thống nhất byte sequence được băm."
+        resolve: "Bắt buộc tính payload digest trực tiếp trên mảng byte thô (raw byte sequence) nhận từ tầng HTTP thay vì giải mã thành chuỗi rồi encode lại ở verifier; đồng thời quy định mọi payload text/JSON trong hợp đồng API phải dùng UTF-8 (không BOM) và khai báo `charset=utf-8` rõ ràng. Từ chối request nếu `Content-Type` chứa charset không được hỗ trợ hoặc xung đột."
+        knowledge: "Chuyển đổi bytes -> string -> bytes phụ thuộc vào locale, encoding mặc định của runtime và cách xử lý ký tự thay thế (replacement character), dễ gây sai khác byte dù nội dung hiển thị giống nhau. Digest mật mã hoạt động trên byte thuần, nên phải giữ nguyên byte sequence từ socket tới bộ băm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Request có body rỗng nhưng client bỏ trường body digest trong khi server tính hash của chuỗi rỗng; hợp đồng canonical request cần mô tả trường hợp này."
+        resolve: "Quy định nhất quán trong đặc tả ký: với request không có body (`GET`, `DELETE` hoặc body 0 byte), trường payload digest luôn mang giá trị hash của chuỗi byte rỗng (ví dụ `e3b0c44...` với SHA-256) hoặc một hằng số quy ước cố định như `UNSIGNED-PAYLOAD` nếu thiết kế cho phép — không để rỗng tùy tiện. Verifier chỉ chấp nhận đúng một quy ước đã thống nhất."
+        knowledge: "Sự mơ hồ giữa 'không có trường digest' và 'digest của 0 byte' là lỗi phổ biến khi tích hợp các HTTP client trên phương thức GET/HEAD. Một canonical format chặt chẽ luôn cố định vị trí và giá trị đại diện cho payload rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Upload dùng Transfer-Encoding chunked và proxy tái đóng gói body; nhóm cần xác định HMAC bảo vệ payload bytes sau khi ghép hay cả framing truyền tải."
+        resolve: "Thiết kế canonical request chỉ băm payload bytes sau khi đã gỡ bỏ chunked framing (de-chunked entity body), tuyệt đối không đưa metadata kích thước chunk hay `Transfer-Encoding` vào chữ ký. Nhờ vậy proxy có thể tái đóng gói thành `Content-Length` hoặc kích thước chunk khác mà vẫn bảo toàn toàn vẹn payload."
+        knowledge: "`Transfer-Encoding: chunked` thuộc cơ chế hop-by-hop ở tầng truyền tải giữa hai nút mạng kế tiếp, không phải dữ liệu end-to-end của ứng dụng. Gắn chữ ký vào framing truyền tải sẽ làm gãy xác thực qua bất kỳ proxy hay load balancer nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Gateway giải nén request trước khi gửi upstream trong khi chữ ký được tạo trên compressed bytes; cần xác định lớp nào kiểm tra digest và lớp nào được phép biến đổi body."
+        resolve: "Đặt bước xác minh HMAC và payload digest tại chính lớp tiếp nhận trực tiếp bytes do client gửi (trước khi gateway giải nén `Content-Encoding: gzip/br`), hoặc thống nhất ký trên uncompressed payload và chỉ xác minh sau bước giải nén an toàn có giới hạn dung lượng chống zip bomb. Không bao giờ ký ở một trạng thái nén và xác minh ở trạng thái còn lại."
+        knowledge: "Việc nén và giải nén thay đổi hoàn toàn chuỗi byte của body nên giá trị băm trước và sau giải nén luôn khác nhau. Ngoài ra, nếu giải nén trước khi xác thực mà không giới hạn tỷ lệ/kích thước, attacker có thể khai thác decompression bomb để gây DoS trước bước kiểm tra chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Client ký Content-Length nhưng proxy thay đổi framing hoặc kích thước sau khi nén; đội tích hợp cần đánh giá có nên ký metadata vận chuyển hay chỉ ký payload digest."
+        resolve: "Loại bỏ các transport/hop-by-hop headers (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`) khỏi danh sách bắt buộc ký và thay bằng header `X-Content-SHA256` mang digest của payload thực tế. Điều này cho phép proxy chuyển đổi framing hoặc nén nội bộ (nếu xác minh trước khi biến đổi) mà không làm vô hiệu chữ ký."
+        knowledge: "Header tầng vận chuyển phản ánh cách đóng gói trên từng chặng mạng chứ không đại diện cho tính toàn vẹn ngữ nghĩa của thông điệp. Dùng payload digest chuyên biệt tách bạch bảo mật mật mã khỏi sự biến đổi framing hợp pháp của hạ tầng proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Canonical request nối các trường bằng newline nhưng cách escape delimiter trong giá trị path hoặc header khác nhau giữa hai phía; định dạng cần ngăn nhập nhằng giữa các thành phần."
+        resolve: "Chuẩn hóa quy tắc loại bỏ hoặc escape các ký tự điều khiển (CR/LF) trong giá trị header/path, áp dụng tách trường theo cấu trúc cố định kết hợp băm riêng từng khối lớn (như tách canonical request thành khối header cố định kết hợp `SignedHeaders` và `PayloadHash`), và từ chối request chứa ký tự xuống dòng thô. Kiểm thử đối chiếu từng dòng canonical string giữa hai SDK trước khi triển khai."
+        knowledge: "Nếu hai thành phần được nối bằng ký tự phân tách newline mà không ràng buộc cấu trúc hoặc escape delimiter, một giá trị chứa newline có thể tràn sang trường kế tiếp (canonicalization ambiguity). Thiết kế định dạng không nhập nhằng giúp ánh xạ từ request sang canonical string mang tính đơn ánh (injective)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một request có path hoặc header chứa ký tự phân cách đặc biệt làm hai chuỗi canonical khác nhau trở thành cùng biểu diễn; nhóm cần định nghĩa escaping không nhập nhằng."
+        resolve: "Sử dụng cơ chế mã hóa có thể đảo ngược và đơn ánh (như percent-encoding chuẩn hóa hoặc length-prefixing / băm riêng từng trường có độ dài cố định) thay vì nối chuỗi đơn thuần bằng dấu phân cách dễ trùng lặp; đồng thời từ chối mọi ký tự điều khiển và ký tự phân cách không hợp lệ ngay ở bước parse. Bổ sung trường hợp thử nghiệm đối chiếu canonical string cho các chuỗi biên."
+        knowledge: "Khi hàm canonicalization không phải là phép ánh xạ 1-1 (non-injective), hai HTTP request khác nghĩa có thể cho ra cùng một canonical string và dùng chung một chữ ký hợp lệ (representation collision). Length-prefixing hoặc tách cấu trúc bằng fixed-length hashes loại bỏ hoàn toàn xung đột ranh giới trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Client gửi body lớn và verifier phải đọc toàn bộ body trước khi tính HMAC; tải tăng làm cạn bộ nhớ và cần thiết kế streaming digest cùng giới hạn kích thước."
+        resolve: "Áp dụng tính toán SHA-256 theo luồng (streaming digest) qua buffer kích thước cố định thay vì nạp toàn bộ body vào RAM, đồng thời áp đặt `maxBodySize` nghiêm ngặt và kiểm tra chữ ký header/timestamp trước khi đọc toàn bộ payload nếu hợp đồng tách header signature và `X-Content-SHA256`. Với upload cực lớn, cân nhắc signed URL hoặc chunk-by-chunk signing để từ chối sớm request giả mạo."
+        knowledge: "Buffer toàn bộ body trước khi xác thực tạo điểm nghẽn bộ nhớ và dễ bị tấn công làm cạn kiệt tài nguyên (memory exhaustion DoS) bằng request lớn gửi chữ ký giả. Streaming hash chỉ tốn O(1) bộ nhớ, trong khi kiểm tra metadata ký trước giúp cắt kết nối sớm trước khi xử lý dữ liệu lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thuật toán HMAC, mã hóa khóa/chữ ký và so sánh Constant-Time"
+    cases:
+      - index: 0
+        situation: "Ứng dụng tính HMAC trên chuỗi secret đã decode UTF-8 nhưng hệ thống quản lý khóa cung cấp raw bytes; hai phía tạo chữ ký khác nhau do quy ước encoding chưa thống nhất."
+        resolve: "Thống nhất định dạng lưu trữ và nạp secret trong hợp đồng kỹ thuật: dùng khóa nhị phân ngẫu nhiên (ví dụ 256-bit raw bytes) được phân phối dưới dạng Base64 hoặc Hex và bắt buộc decode về mảng byte gốc trước khi truyền vào hàm HMAC ở cả client lẫn server. Tuyệt đối không lấy UTF-8 bytes của chuỗi Base64/Hex đã mã hóa trừ khi hợp đồng quy định dùng chính chuỗi ký tự đó."
+        knowledge: "HMAC nhận khóa là một dãy byte tùy ý; dùng nhầm chuỗi biểu diễn (hex/base64 string bytes) thay vì bytes đã giải mã làm thay đổi hoàn toàn khóa mật mã và giảm entropy hiệu dụng theo tỷ lệ ký tự. Chuẩn hóa quy trình decode secret từ secret manager loại bỏ lỗi lệch khóa phổ biến khi tích hợp đa ngôn ngữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm phát hành request với HMAC-SHA-256 nhưng verifier còn cấu hình HMAC-SHA-1; hai phía cần thống nhất thuật toán được cho phép và từ chối thuật toán ngoài policy."
+        resolve: "Cố định thuật toán tối thiểu HMAC-SHA-256 (hoặc SHA-512) trên cả signer và verifier, cấu hình allowlist thuật toán nghiêm ngặt tại verifier để từ chối ngay (`401`/`400`) mọi request khai báo HMAC-SHA-1 hay MD5. Nếu cần nâng cấp thuật toán theo lộ trình, gắn định danh thuật toán theo từng key version ở phía server thay vì tin hoàn toàn tham số thuật toán do client gửi."
+        knowledge: "Dù HMAC-SHA-1 chưa bị phá vỡ hoàn toàn như SHA-1 thuần, nhiều chuẩn tuân thủ (PCI-DSS, NIST) đã loại bỏ SHA-1 để phòng ngừa rủi ro dài hạn và ép dùng họ SHA-2 trở lên. Cho phép client tự hạ cấp thuật toán về bản yếu hơn sẽ mở ra lỗ hổng algorithm downgrade."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Verifier so sánh chữ ký bằng phép so sánh chuỗi thông thường và thời gian phản hồi thay đổi theo số byte khớp; nhóm bảo mật cần thay bằng so sánh constant-time."
+        resolve: "Thay thế toán tử `==` hoặc `String.equals()` bằng hàm so sánh hằng thời gian của thư viện chuẩn (như `MessageDigest.isEqual` trong Java, `hmac.compare_digest` trong Python, `crypto.timingSafeEqual` trong Node.js) thực hiện trên mảng byte có cùng độ dài đã được giải mã. Kiểm tra độ dài chữ ký hợp lệ theo cách không rò rỉ thông tin trước khi trả về thất bại."
+        knowledge: "Phép so sánh chuỗi thông thường dừng ngay tại byte sai đầu tiên (early-exit), làm thời gian xử lý rò rỉ số byte khớp đầu tiên qua side-channel timing attack. So sánh constant-time thực hiện phép XOR trên toàn bộ các byte với thời gian không đổi, triệt tiêu khả năng đoán dần từng byte HMAC qua đo độ trễ mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Client gửi signature dạng Base64 còn server kỳ vọng hex; một số chữ ký bị từ chối và cần thống nhất alphabet, padding cùng quy tắc decode nghiêm ngặt."
+        resolve: "Quy định duy nhất một định dạng biểu diễn chữ ký trong hợp đồng (ví dụ lowercase hex không tiền tố, hoặc Base64/Base64URL kèm quy định rõ có/không padding `=`) và cấu hình decoder chế độ nghiêm ngặt (strict decoding) để từ chối ký tự ngoài bảng chữ cái hoặc padding sai thay vì tự sửa ngầm. Nếu hỗ trợ chuyển đổi, phải gắn phiên bản hợp đồng rõ ràng chứ không đoán định dạng tự động."
+        knowledge: "Sự khác biệt giữa Base64 chuẩn (`+/=`), Base64URL (`-_`), chữ hoa/thường hex và tính khoan dung của một số bộ giải mã (bỏ qua khoảng trắng hoặc padding thừa) gây lỗi tương thích lẫn rủi ro canonical ambiguity cho chữ ký. Giải mã nghiêm ngặt về raw bytes trước khi constant-time compare đảm bảo chỉ có một biểu diễn hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản lý Key Identifier, Secret Isolation và Key Rotation"
+    cases:
+      - index: 0
+        situation: "Header chứa key identifier do client gửi và verifier dùng trực tiếp giá trị đó để chọn secret; nhóm cần giới hạn key lookup vào danh mục key đã cấp cho client."
+        resolve: "Xác thực định dạng `keyId` (chỉ cho phép tập ký tự an toàn, chống path/SQL/Redis key injection), tra cứu bản ghi khóa từ kho khóa đáng tin cậy và đối chiếu ràng buộc chủ sở hữu (`key.clientId == claimedClientId` nếu có khai báo client) cùng trạng thái khóa (`ACTIVE`/`GRACE`) và phạm vi môi trường trước khi lấy secret. Không dùng `keyId` ghép trực tiếp vào đường dẫn file hoặc câu truy vấn chưa tham số hóa."
+        knowledge: "`keyId` là dữ liệu đầu vào chưa tin cậy (untrusted input) từ client; dùng trực tiếp để truy xuất tài nguyên có thể dẫn tới injection, cross-tenant key confusion hoặc tra cứu nhầm khóa nội bộ. Luôn tách biệt định danh công khai với kiểm soát quyền sở hữu và vòng đời khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một key identifier cũ bị tái sử dụng cho secret mới trong lúc rotation; log xác minh khó phân biệt phiên bản khóa và cần quy ước định danh không tái sử dụng."
+        resolve: "Áp dụng quy ước `keyId` bất biến và duy nhất toàn cục (immutable unique ID, ví dụ kết hợp tiền tố đối tác kèm UUIDv4 hoặc số phiên bản tăng đơn điệu `partnerA_v2`), cấm tuyệt đối ghi đè secret mới lên `keyId` đã tồn tại. Mọi lần rotation phải tạo bản ghi khóa mới với `keyId` mới và giữ lịch sử trạng thái để truy vết audit log chính xác."
+        knowledge: "Tái sử dụng `keyId` làm mất khả năng phân biệt khóa nào đã ký request trong nhật ký điều tra sự cố và gây xung đột cache giữa secret cũ và mới trên các node verifier. Tính bất biến của `keyId` là nền tảng để hỗ trợ đa khóa song song khi xoay vòng khóa không gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một shared secret được dùng chung cho hàng chục đối tác; khi một đối tác bị lộ khóa, tổ chức không thể thu hồi riêng danh tính đó mà không ảnh hưởng các bên còn lại."
+        resolve: "Cấp phát cặp `(keyId, secret)` độc lập cho từng đối tác/ứng dụng (per-client secret isolation) thay vì dùng khóa chung toàn hệ thống, và lập lộ trình di chuyển tách khóa bằng cách phát hành khóa riêng theo từng đối tác rồi thu hồi khóa chung sau thời gian chuyển tiếp. Đảm bảo mỗi khóa chỉ ánh xạ tới đúng một principal trong hệ thống xác thực."
+        knowledge: "Dùng chung một symmetric secret cho nhiều bên phá vỡ nguyên tắc cô lập bán kính ảnh hưởng (blast radius) và đánh mất khả năng quy trách nhiệm (attribution) xem đối tác nào đã tạo request. Khi rò rỉ xảy ra, tổ chức buộc phải xoay khóa đồng loạt gây gián đoạn toàn bộ hệ sinh thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Secret HMAC được lưu trong file cấu hình và xuất hiện trong log khi startup thất bại; nhóm cần chuyển sang secret manager và loại bỏ giá trị nhạy cảm khỏi log."
+        resolve: "Di chuyển toàn bộ HMAC secrets ra khỏi file cấu hình/mã nguồn sang Secret Manager hoặc KMS chuyên dụng (nạp qua workload identity vào bộ nhớ khi chạy), đồng thời cấu hình log scrubber/masking để không bao giờ in giá trị secret, cấu hình thô hay stack trace chứa biến môi trường nhạy cảm khi khởi động lỗi. Thực hiện xoay ngay các secret từng xuất hiện trong file cấu hình hoặc log cũ."
+        knowledge: "Lưu secret dạng plaintext trong file config hoặc log startup khiến bí mật dễ bị rò rỉ qua repo Git, hệ thống log tập trung hoặc bản sao lưu. Quản lý bí mật an toàn đòi hỏi tách secret khỏi code/config, mã hóa lúc lưu và che giấu tuyệt đối trên mọi kênh quan sát (observability)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành xoay secret ngay lập tức trên signer nhưng verifier chưa nhận khóa mới; request bị từ chối trong thời gian rollout và cần quy trình overlap hai khóa."
+        resolve: "Triển khai quy trình key rotation 3 bước với giai đoạn overlap: (1) phát hành khóa mới (`keyId_v2`) trên verifier ở trạng thái chấp nhận song song cùng `keyId_v1` và chờ đồng bộ toàn bộ replica; (2) chuyển signer sang ký bằng `keyId_v2`; (3) sau cửa sổ grace period đủ cho request cũ hoàn tất và cache hết hạn, chuyển `keyId_v1` sang trạng thái thu hồi (`REVOKED`)."
+        knowledge: "Hệ thống phân tán luôn có độ trễ lan truyền cấu hình và các in-flight request; xoay khóa kiểu cắt ngang (hard cutover) chắc chắn gây lỗi xác thực gián đoạn dịch vụ. Dual-key overlap đảm bảo xoay khóa không gián đoạn (zero-downtime rotation) trong khi vẫn phân biệt rõ phiên bản qua `keyId`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Verifier tiếp tục chấp nhận khóa cũ sau thời gian rotation đã kết thúc; nhóm cần xác định thời điểm ngừng tin khóa cũ và cách xử lý request đang trên đường truyền."
+        resolve: "Gắn mốc hết hạn cứng (`expiresAt` / `notAfter`) cho khóa cũ bằng thời điểm chuyển đổi của signer cộng với thời gian tối đa của cửa sổ timestamp/retry (in-flight window) và độ trễ đồng bộ cache; quá mốc này verifier tự động từ chối khóa cũ kể cả khi chưa chỉnh cấu hình thủ công. Thiết lập cảnh báo trước khi hết grace period nếu vẫn còn client gửi request bằng `keyId` cũ."
+        knowledge: "Khóa cũ tồn tại vô thời hạn làm tăng bề mặt tấn công theo thời gian vì secret cũ có thể đã rò rỉ từ trước mà chưa được phát hiện. Giới hạn thời gian sống rõ ràng cho grace period cân bằng giữa việc không làm rớt request đang trên đường truyền và kỷ luật thu hồi khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một secret bị nghi lộ nhưng chỉ một gateway đã thu hồi key; các replica còn lại tiếp tục xác minh request bằng khóa cũ do cấu hình chưa đồng bộ."
+        resolve: "Tách riêng kênh thu hồi khẩn cấp (emergency key revocation) không phụ thuộc vòng deploy chậm: dùng kho lưu trữ tập trung hoặc pub/sub push invalidation để đánh dấu `REVOKED` ngay trên mọi replica với TTL cache ngắn cho trạng thái khóa, kèm xác nhận đồng bộ từ tất cả các node. Nếu node mất kết nối tới nguồn trạng thái khóa quá ngưỡng an toàn, áp dụng fail-closed."
+        knowledge: "Trong sự cố lộ khóa, tốc độ thu hồi trên toàn bộ verifier quyết định mức thiệt hại thực tế; local cache TTL dài hoặc cập nhật thủ công tạo ra khoảng trống nhất quán (inconsistency window) cho kẻ tấn công tiếp tục khai thác. Cơ chế revocation phải ưu tiên đồng bộ nhanh và giám sát trạng thái từng replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chống Replay (Timestamp, Clock Skew, Nonce) và Idempotency"
+    cases:
+      - index: 0
+        situation: "Client ký timestamp hiện tại nhưng request bị trì hoãn qua hàng đợi lâu hơn cửa sổ clock skew; hệ thống cần cân bằng giữa độ trễ thực tế và thời gian chống replay."
+        resolve: "Tách biệt request đồng bộ tại API gateway (cửa sổ timestamp hẹp, ví dụ `±300s`) với luồng xử lý bất đồng bộ qua hàng đợi: xác minh HMAC và chống replay ngay tại điểm nhận đầu tiên trước khi đẩy vào queue, thay vì xác minh sau khi message nằm chờ lâu trong queue. Nếu buộc phải ký end-to-end qua queue, mở rộng cửa sổ hợp lệ kèm lưu trữ nonce bền vững hoặc cấp chữ ký/token gắn thời hạn riêng theo vòng đời message."
+        knowledge: "Cửa sổ timestamp càng lớn thì cơ hội cho tấn công replay (hoặc chi phí lưu trữ nonce) càng tăng, nhưng quá nhỏ lại gây từ chối nhầm khi mạng nghẽn hoặc có độ trễ hàng đợi. Nguyên tắc thiết kế là xác minh chữ ký đồng bộ tại biên vào, hoặc gắn TTL nonce bao phủ trọn độ trễ của kiến trúc bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đồng hồ của các gateway lệch nhau vài phút sau sự cố NTP; cùng một request được node này chấp nhận và node khác từ chối do kiểm tra timestamp."
+        resolve: "Bắt buộc đồng bộ thời gian trên mọi node verifier bằng NTP/PTP tin cậy kèm giám sát cảnh báo lệch đồng hồ (clock drift alerting) vượt ngưỡng vài giây; thiết kế cửa sổ chấp nhận `|serverTime - requestTime| <= skewWindow` có dự phòng một khoảng skew nhỏ hợp lý và tự động cô lập node khỏi load balancer nếu đồng hồ hệ thống lệch quá ngưỡng an toàn."
+        knowledge: "Xác thực dựa trên timestamp phụ thuộc trực tiếp vào giả định các node kiểm tra chia sẻ cùng một mốc thời gian UTC. Nếu một replica bị trôi đồng hồ (clock skew), nó vừa có thể từ chối request hợp lệ vừa vô tình kéo dài cửa sổ chấp nhận request hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Attacker gửi lại nguyên request hợp lệ trong cửa sổ timestamp cho phép; timestamp đơn lẻ không đủ ngăn replay và cần thêm nonce hoặc trạng thái đã dùng."
+        resolve: "Bắt buộc client tạo một giá trị `nonce` duy nhất (ví dụ UUIDv4 hoặc random 128-bit) cho mỗi request, đưa `nonce` vào phạm vi được HMAC ký và lưu vết `(clientId/keyId, nonce)` đã sử dụng tại verifier trong suốt khoảng thời gian hiệu lực của timestamp. Mọi request lặp lại cùng `nonce` trong cửa sổ thời gian sẽ bị từ chối ngay ở bước xác thực."
+        knowledge: "Timestamp chỉ giới hạn thời gian sống của chữ ký (temporal bound) chứ không đảm bảo tính duy nhất trong khoảng thời gian đó; trong cửa sổ 5 phút, attacker vẫn có thể replay vô số lần. Kết hợp timestamp (giới hạn TTL lưu trữ) và nonce (đảm bảo sử dụng một lần) tạo thành cơ chế chống replay đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai request cùng nonce đến hai replica gần như đồng thời; cả hai replica đều kiểm tra chưa tồn tại rồi chấp nhận nếu thao tác lưu nonce không nguyên tử."
+        resolve: "Thay thế mẫu kiểm tra trước rồi mới ghi (check-then-set) bằng một thao tác nguyên tử duy nhất trên kho dùng chung, chẳng hạn `SET key value NX EX ttl` trong Redis hoặc `INSERT ... ON CONFLICT DO NOTHING` với khóa duy nhất `(clientId, nonce)` trong database. Chỉ replica nào thực hiện ghi thành công lần đầu mới được phép tiếp tục xử lý request."
+        knowledge: "Kiểm tra tồn tại rồi mới chèn tạo ra lỗ hổng TOCTOU (Time-of-Check to Time-of-Use) race condition khi các request song song chạm tới nhiều replica cùng lúc. Tính nguyên tử (atomicity) ở tầng lưu trữ là điều kiện bắt buộc để đảm bảo mỗi nonce chỉ được tiêu thụ đúng một lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nonce store bị phân vùng mạng và một số gateway không truy cập được; nhóm cần quyết định từ chối an toàn hay chấp nhận rủi ro replay trong chế độ suy giảm."
+        resolve: "Áp dụng chiến lược phân tầng theo mức độ rủi ro của endpoint: mặc định fail-closed (`503 Service Unavailable`) cho mọi API ghi, thanh toán hoặc thay đổi trạng thái để tuyệt đối không lọt replay khi mất nonce store; chỉ cân nhắc fail-open có kiểm soát (hoặc thu hẹp tối đa clock skew kèm rate limit) cho endpoint đọc thuần túy nếu yêu cầu sẵn sàng cao hơn, kèm cảnh báo khẩn cấp."
+        knowledge: "Theo định lý CAP, khi xảy ra phân vùng mạng đối với nonce store dùng chung, hệ thống phải đánh đổi giữa tính nhất quán chống replay (fail-closed) và tính sẵn sàng (fail-open). Quyết định phải dựa trên tác động phụ (side effect) của từng API thay vì áp dụng đồng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nonce được giữ lâu hơn cửa sổ timestamp gây tăng dung lượng cache; chính sách TTL cần khớp với acceptance window và sai lệch đồng hồ cho phép."
+        resolve: "Đặt TTL của mỗi nonce trong cache đúng bằng toàn bộ cửa sổ chấp nhận timestamp cộng biên an toàn tối đa cho clock skew giữa các verifier (ví dụ nếu chấp nhận `now ± W`, lưu nonce tối thiểu `2*W + buffer` để bao phủ cả request có timestamp tương lai hợp lệ ở giới hạn `+W` trôi qua tới `-W`). Khi timestamp quá cửa sổ này, lớp kiểm tra thời gian sẽ từ chối trước khi cần tra nonce store."
+        knowledge: "Không có timestamp giới hạn, verifier phải lưu mọi nonce vĩnh viễn khiến bộ nhớ phình to vô hạn. Khi kết hợp cặp kiểm tra (1) timestamp còn trong cửa sổ `[-W, +W]` và (2) nonce chưa từng tồn tại với `TTL >= 2*W`, kích thước nonce store luôn bị chặn trên mà không tạo khe hở replay sau khi cache hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Client retry request sau timeout bằng cùng nonce và cùng chữ ký; hệ thống cần phân biệt retry hợp lệ với replay độc hại mà không thực hiện nghiệp vụ hai lần."
+        resolve: "Quy định rõ trong hợp đồng API: mỗi lần thử lại ở tầng transport (client retry) phải tạo `nonce` và `timestamp` mới rồi ký lại request mới, đồng thời giữ nguyên `Idempotency-Key` nghiệp vụ (cũng nằm trong phạm vi ký HMAC). Nhờ đó lớp bảo mật HMAC vẫn chặn replay thuần túy bằng nonce mới mỗi lần gửi, còn tầng ứng dụng dùng `Idempotency-Key` để trả về kết quả cũ mà không thực thi lại giao dịch."
+        knowledge: "Tái sử dụng cùng bộ `(timestamp, nonce, signature)` khi retry làm mờ ranh giới giữa lỗi mạng hợp lệ và tấn công replay của kẻ thứ ba. Tách biệt vai trò giúp `nonce` bảo vệ tính duy nhất của thông điệp truyền tải, còn `Idempotency-Key` bảo vệ tính duy nhất của giao dịch nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một API thanh toán dùng nonce để chống replay nhưng không có idempotency record cho thao tác nghiệp vụ; retry tạo giao dịch trùng dù chữ ký hợp lệ."
+        resolve: "Bổ sung cơ chế idempotency bền vững ở tầng nghiệp vụ/database: yêu cầu client gửi `Idempotency-Key` (đưa vào phạm vi ký HMAC), lưu khóa `(principal, endpoint, idempotencyKey)` cùng hash payload và trạng thái/response kết quả trong transaction nghiệp vụ. Nếu cùng `Idempotency-Key` gửi lại với payload khác thì trả lỗi xung đột (`409`/`422`), còn nếu giống nhau thì trả lại kết quả giao dịch ban đầu."
+        knowledge: "Chống replay bằng nonce chỉ ngăn một thông điệp cũ bị gửi y nguyên lần nữa, nhưng không ngăn được việc client tạo request mới (nonce mới, chữ ký mới hợp lệ) để retry thao tác từng timeout ở server hoặc mất response trên đường về. Bảo đảm exactly-once effect trong thanh toán đòi hỏi idempotency record gắn với trạng thái giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tách biệt Xác thực với Phân quyền, Trust Boundary và bảo vệ tham số"
+    cases:
+      - index: 0
+        situation: "Request được ký method, path và body digest nhưng bỏ qua query parameter chứa account identifier; attacker thay query để truy cập đối tượng khác bằng chữ ký cũ."
+        resolve: "Bắt buộc đưa toàn bộ canonical query string (đã chuẩn hóa và sắp xếp) vào canonical request để HMAC bảo vệ mọi tham số truy vấn, đồng thời ở tầng authorization kiểm tra lại xem principal đã xác thực có thực sự sở hữu hoặc được cấp quyền trên `accountId` trong query hay không (chống BOLA/IDOR)."
+        knowledge: "Mọi thành phần HTTP tham gia vào định tuyến, lọc dữ liệu hoặc xác định đối tượng tác động mà không nằm trong canonical request đều có thể bị kẻ trung gian sửa đổi tự do mà không làm hỏng chữ ký (signed-scope bypass). Toàn vẹn request phải đi kèm kiểm tra phân quyền cấp đối tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway xác minh HMAC rồi truyền header `X-Authenticated-Client` lên backend; nếu không xóa header cùng tên do client tự gửi, backend có thể tin nhầm danh tính."
+        resolve: "Tại gateway biên, luôn xóa bỏ (strip/sanitize) toàn bộ các header danh tính nội bộ như `X-Authenticated-Client`, `X-Roles` từ request bên ngoài trước khi chèn giá trị đã xác minh bởi HMAC; đồng thời cấu hình backend chỉ nhận traffic từ gateway qua mạng cô lập/mTLS (hoặc token ký nội bộ giữa gateway-backend) để ngăn gọi trực tiếp bỏ qua gateway."
+        knowledge: "Đây là lỗi phá vỡ trust boundary dạng header spoofing: nếu gateway bỏ qua hoặc giữ nguyên header do client giả mạo, backend sẽ tin nhầm danh tính giả. Bảo mật gateway-backend đòi hỏi vừa lọc sạch untrusted headers ở biên vừa khóa đường truy cập trực tiếp vào backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Request có HMAC hợp lệ từ client đã xác thực nhưng client không có quyền đọc tenant được yêu cầu; hệ thống cần tách quyết định authentication khỏi authorization."
+        resolve: "Tách quy trình xử lý thành hai pha rõ rệt: (1) Authentication xác minh chữ ký HMAC để ánh xạ `keyId` thành danh tính `principal` đáng tin cậy (thất bại trả `401 Unauthorized`); (2) Authorization đối chiếu `principal` với `tenantId` yêu cầu theo RBAC/ABAC hoặc danh sách tenant được phép (thất bại trả `403 Forbidden`). Không suy diễn rằng sở hữu secret hợp lệ đồng nghĩa có quyền trên mọi tenant."
+        knowledge: "Xác thực (Authentication - AuthN) chỉ trả lời câu hỏi 'bạn là ai' dựa trên bằng chứng sở hữu secret, còn phân quyền (Authorization - AuthZ) quyết định 'bạn được làm gì trên tài nguyên nào'. Nhầm lẫn hai khái niệm này dẫn đến lỗ hổng truy cập chéo tenant (cross-tenant access / IDOR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một client được phép gọi endpoint đọc nhưng gửi request ký hợp lệ tới endpoint xóa dữ liệu; policy cần kiểm tra permission theo principal, method và resource."
+        resolve: "Xây dựng bộ kiểm soát truy cập (policy enforcement) đánh giá đồng thời `(principal, HTTP method, resource/route)` trước khi thực thi handler; ví dụ chỉ cấp quyền `orders:read` cho `GET /orders/*` và từ chối `403 Forbidden` khi cùng `keyId` đó gọi `DELETE /orders/*`. Áp dụng nguyên tắc mặc định từ chối (default-deny) cho mọi route mới."
+        knowledge: "Chữ ký HMAC chứng minh request thực sự do client đó phát hành và không bị sửa đổi, chứ không giới hạn tập hành động mà client được phép làm. Phân quyền chi tiết theo hành động (method) và tài nguyên (resource) tuân thủ nguyên tắc đặc quyền tối thiểu (least privilege)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API dùng chung một secret cho nhiều môi trường development, staging và production; rò rỉ ở môi trường thử nghiệm có thể mở đường vào production."
+        resolve: "Cách ly hoàn toàn secret và `keyId` theo từng môi trường (`dev`, `staging`, `prod`), dùng các kho quản lý bí mật và tài khoản dịch vụ tách biệt; nếu có thể, ràng buộc thêm định danh môi trường hoặc `Host` tương ứng vào canonical request và policy xác minh của verifier. Thực hiện xoay ngay các secret đang dùng chung."
+        knowledge: "Môi trường phát triển và kiểm thử thường có mức kiểm soát bảo mật, logging và phân quyền lỏng lẻo hơn production. Chia sẻ cryptographic keys giữa các môi trường tạo cầu nối cho leo thang rủi ro từ môi trường tin cậy thấp sang dữ liệu thật (cross-environment compromise)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Proxy retry request sang upstream thứ hai sau khi upstream đầu đã xử lý nhưng phản hồi bị mất; nonce và idempotency cần phối hợp để tránh thực hiện hành động hai lần."
+        resolve: "Nếu proxy tự động retry sang upstream khác trên các yêu cầu có chữ ký HMAC: thực hiện xác minh HMAC và kiểm tra nonce một lần duy nhất ở biên proxy (không kiểm tra nonce độc lập thiếu đồng bộ ở từng upstream), và truyền `Idempotency-Key` xuống lớp xử lý nghiệp vụ dùng kho trạng thái idempotency tập trung; đồng thời chỉ bật proxy auto-retry cho các phương thức an toàn hoặc request có `Idempotency-Key` hợp lệ."
+        knowledge: "Trong kiến trúc đa upstream, việc kiểm tra nonce riêng lẻ ở mỗi backend khiến retry từ proxy có thể vượt qua nếu nonce không chia sẻ, hoặc bị từ chối sai nếu chia sẻ. Điều phối đúng là chống replay ở cổng vào và đảm bảo tính idempotent ở tầng dữ liệu dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Versioning hợp đồng ký, Kiểm thử, Fuzzing và thứ tự xử lý Middleware"
+    cases:
+      - index: 0
+        situation: "Đội tích hợp thay đổi canonicalization từ phiên bản 1 sang phiên bản 2 nhưng không gắn version vào hợp đồng chữ ký; client cũ và server mới tạo kết quả khác nhau."
+        resolve: "Đưa rõ định danh phiên bản hợp đồng ký (ví dụ `HMAC-SHA256-V2` trong header `Authorization` hoặc `X-Signature-Version`) và đưa chính trường version đó vào dữ liệu được ký để chống hạ cấp phiên bản trái phép. Duy trì hỗ trợ song song V1 và V2 trong giai đoạn chuyển tiếp với lộ trình ngừng hỗ trợ V1 rõ ràng."
+        knowledge: "Mọi thay đổi trong quy tắc chuẩn hóa canonical request (thêm trường, đổi thứ tự header, đổi escaping) đều làm thay đổi chữ ký đầu ra dù thuật toán HMAC giữ nguyên. Versioning tường minh cho hợp đồng ký giúp tiến hóa giao thức an toàn mà không làm gián đoạn client hiện hữu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Kiểm thử chỉ dùng một ví dụ request thành công nên bỏ sót query trùng, header lặp, Unicode, body rỗng và path encoding; bộ test cần có vector chuẩn và ca âm tính."
+        resolve: "Xây dựng bộ test vectors chuẩn hóa (golden test vectors) dùng chung cho cả client SDK và server verifier, bao phủ đầy đủ các trường hợp biên: query trùng tên, thứ tự query, header viết hoa/thường và lặp giá trị, ký tự Unicode trong body, body rỗng, percent-encoding, kèm các ca âm tính (sai method/header/digest, timestamp hết hạn, nonce lặp, sai thuật toán). Chạy tự động bộ vector này trong CI mỗi khi sửa code signer hoặc verifier."
+        knowledge: "Các lỗi canonicalization thường chỉ bộc lộ ở trường hợp biên chứ không xuất hiện ở happy path đơn giản. Golden test vectors đóng vai trò hợp đồng kiểm chứng chéo đa ngôn ngữ (cross-language parity) giữa các đội phát triển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm fuzz canonicalization phát hiện hai request khác nhau tạo cùng chuỗi canonical; cần đánh giá khả năng signature collision ở tầng biểu diễn dù HMAC vẫn an toàn về mật mã."
+        resolve: "Phân loại các cặp đầu vào gây trùng chuỗi canonical từ kết quả fuzzing, sửa ngay định dạng canonicalization để đảm bảo tính đơn ánh (ví dụ thoát/tách rõ delimiter, chuẩn hóa path/query trước khi nối, băm cố định độ dài từng thành phần) và biến chính các cặp đầu vào lỗi đó thành regression test tự động. Không dựa vào độ mạnh của HMAC để bỏ qua lỗi trùng lặp biểu diễn."
+        knowledge: "Độ an toàn kháng va chạm của HMAC-SHA-256 chỉ bảo vệ phần hàm băm trên đầu vào đã được chuẩn hóa; nếu hai HTTP request khác nghĩa tạo ra cùng một canonical string (representation collision), attacker có thể dùng chữ ký hợp lệ của request này để gắn vào request kia mà không cần phá mật mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Audit log lưu toàn bộ Authorization header và signature để hỗ trợ điều tra; dữ liệu này có thể hỗ trợ replay và cần được che hoặc loại bỏ khỏi log."
+        resolve: "Áp dụng log redaction tại gateway và ứng dụng để ẩn hoặc cắt bỏ hoàn toàn giá trị chữ ký trong `Authorization` / `X-Signature` (cùng các credential headers khác), chỉ ghi lại metadata an toàn phục vụ truy vết như `keyId`, `requestId`, `nonce` (hoặc prefix/hash không đảo ngược của signature), `timestamp` và kết quả xác minh (`reasonCode`). Kiểm tra cấu hình cả access log của proxy lẫn exception log."
+        knowledge: "Trong cửa sổ thời gian hợp lệ (hoặc nếu hệ thống thiếu nonce store), toàn văn `Authorization` header và `signature` trong log đủ để kẻ đọc được log thực hiện replay request ngay lập tức. Ghi log chỉ những định danh không nhạy cảm giữ được khả năng audit và debug mà không biến hệ thống log thành nguồn lộ thông tin xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API nhận request có HMAC đúng nhưng payload bị thay đổi sau bước xác minh do middleware transform body; kiến trúc cần xác định ranh giới tin cậy và thứ tự xử lý."
+        resolve: "Đặt middleware xác minh HMAC và payload digest đứng trước mọi middleware biến đổi dữ liệu (như body parser, trim, giải nén, JSON schema normalizer), hoặc xác minh trực tiếp trên raw request buffer trước khi pipeline ứng dụng chuyển đổi dữ liệu; nếu gateway bắt buộc biến đổi payload trước khi chuyển tiếp sang backend thì gateway phải chấm dứt hợp đồng ký từ client và tái xác thực nội bộ bằng cơ chế tin cậy riêng (mTLS/JWT nội bộ)."
+        knowledge: "HMAC bảo vệ tính toàn vẹn của đúng tập bytes đã được ký tại điểm xác minh; bất kỳ sự biến đổi nào diễn ra trước bước xác minh đều làm sai chữ ký, còn biến đổi sau bước xác minh nằm ngoài phạm vi đảm bảo của chữ ký ban đầu. Thứ tự pipeline middleware quyết định trực tiếp ranh giới tin cậy (trust boundary) của dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []

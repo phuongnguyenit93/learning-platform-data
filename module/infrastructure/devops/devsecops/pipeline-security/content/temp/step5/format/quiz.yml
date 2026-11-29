@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Bảo vệ Nguồn mã, Workflow và Ranh giới Tin cậy Runner"
+    questions:
+      - index: 0
+        question: "Một developer thay đổi file workflow để thêm lệnh shell chạy trước bước deploy. Kiểm soát nào giúp bảo vệ định nghĩa pipeline trước khi merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu runner phát hành chạy sau mọi job và bước kiểm thử pipeline."
+            explanation: "Sai. Chạy runner sau các bước kiểm thử không ngăn được việc merge trái phép một lệnh shell độc hại hoặc lệnh xuất secret vào định nghĩa workflow."
+          - id: B
+            answer: "Yêu cầu chủ sở hữu workflow duyệt thay đổi trước merge."
+            explanation: "Đúng. Kết hợp branch protection với quy tắc CODEOWNERS bắt buộc chủ sở hữu bảo mật/nền tảng rà soát và phê duyệt mọi thay đổi trên tệp cấu hình pipeline (như .github/workflows/* hoặc .gitlab-ci.yml) trước khi merge."
+          - id: C
+            answer: "Đặt thời hạn cache cho các job dùng file workflow."
+            explanation: "Sai. Thời hạn cache chỉ ảnh hưởng đến bộ nhớ đệm build dependency, hoàn toàn không kiểm soát quyền sửa đổi tệp cấu hình workflow."
+          - id: D
+            answer: "Khóa tag image của job deploy ở phiên bản cố định."
+            explanation: "Sai. Cố định image của job deploy không ngăn kẻ sửa file workflow chèn thêm lệnh shell chạy trước bước deploy để đọc secret."
+        correctAnswerId: B
+      - index: 1
+        question: "Workflow gọi action của bên thứ ba đang tham chiếu tag `v2`. Thay đổi nào giảm rủi ro khi nội dung tag bị thay thế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn tag version `v2` được tác giả action duy trì."
+            explanation: "Sai. Tag Git (như v2) là tham chiếu khả biến (mutable); nếu tài khoản tác giả bị chiếm quyền, tag v2 có thể bị trỏ sang mã độc mà pipeline vẫn tự động kéo về."
+          - id: B
+            answer: "Theo dõi nhánh `main` của action sau mỗi pipeline."
+            explanation: "Sai. Trỏ theo nhánh main thậm chí còn rủi ro hơn vì mọi commit mới đẩy lên nhánh đều tự động chạy trong pipeline mà không qua kiểm tra."
+          - id: C
+            answer: "Đặt giới hạn timeout cho bước chạy action từ xa."
+            explanation: "Sai. Timeout chỉ ngắt job nếu chạy quá lâu; mã độc có thể đánh cắp token hoặc thay đổi artifact chỉ trong vài trăm mili-giây."
+          - id: D
+            answer: "Pin commit SHA bất biến và kiểm tra nguồn action."
+            explanation: "Đúng. Gắn cố định full commit SHA (40 ký tự hex) đảm bảo pipeline luôn chạy đúng bản mã đã được rà soát nguồn gốc, vì commit SHA gắn liền với nội dung bất biến trên Git."
+        correctAnswerId: D
+      - index: 2
+        question: "Pipeline nhận merge request từ fork không tin cậy. Cách nào giảm nguy cơ mã của fork lấy được secret production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho fork dùng runner chung với secret đã bật masking."
+            explanation: "Sai. Masking chỉ che chuỗi gốc trên log hiển thị; mã kiểm thử từ fork vẫn có thể đọc biến môi trường rồi mã hóa base64 hoặc gửi thẳng ra máy chủ ngoài."
+          - id: B
+            answer: "Cho fork chạy deploy manual sau khi job kiểm thử đạt."
+            explanation: "Sai. Ngay trong job kiểm thử từ fork hoặc job chạy trên mã chưa rà soát đã không được phép tiếp cận ngữ cảnh có secret triển khai."
+          - id: C
+            answer: "Đặt token deploy vào variable mọi nhánh rồi giới hạn log."
+            explanation: "Sai. Cấp token deploy cho mọi nhánh làm lộ secret ngay khi fork chạy pipeline, và giới hạn log không ngăn được hành vi tuồn secret qua mạng hoặc artifact."
+          - id: D
+            answer: "Chạy job fork ít quyền, không cấp secret triển khai."
+            explanation: "Đúng. Ranh giới tin cậy yêu cầu các job chạy mã từ fork không tin cậy chỉ dùng token chỉ đọc tối thiểu, tuyệt đối không gắn secret triển khai và không chạy với ngữ cảnh nhánh bảo vệ (như tránh pull_request_target không kiểm soát)."
+        correctAnswerId: D
+      - index: 3
+        question: "Runner tự quản lý đang xử lý cả mã từ fork và job phát hành production. Kiến trúc nào bảo vệ ranh giới tin cậy tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa workspace giữa các job trên cùng runner lâu dài."
+            explanation: "Sai. Trên runner tồn tại lâu dài (persistent), mã độc từ job fork có thể cài backdoor vào hệ thống, tiến trình nền, credential cache hoặc công cụ toàn cục ngoài thư mục workspace."
+          - id: B
+            answer: "Giới hạn thời gian chạy mỗi job trên runner dùng chung."
+            explanation: "Sai. Giới hạn thời gian không ngăn được việc lưu lại mã độc hay rò rỉ dữ liệu giữa hai job chạy kế tiếp trên cùng một máy runner."
+          - id: C
+            answer: "Dùng runner tạm thời, cách ly job theo mức tin cậy."
+            explanation: "Đúng. Runner ngắn hạn (ephemeral, hủy sau mỗi job) kết hợp tách biệt nhóm runner theo vùng tin cậy (untrusted PR/fork tách khỏi release/production) đảm bảo không còn dư chấn hay leo thang chéo giữa các job."
+          - id: D
+            answer: "Bật cache dùng chung giữa job fork và job release."
+            explanation: "Sai. Chia sẻ cache giữa job fork không tin cậy và job release mở thẳng con đường tấn công đầu độc bộ nhớ đệm (cache poisoning)."
+        correctAnswerId: C
+      - index: 4
+        question: "Một nhánh không tin cậy có thể ghi cache mà job release cũng đọc từ cache đó. Cách nào giảm nguy cơ cache poisoning?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một cache key toàn project để tăng tỷ lệ cache hit."
+            explanation: "Sai. Dùng chung cache key giữa mọi nhánh chính là điều kiện khiến mã từ nhánh không tin cậy ghi đè thư viện hoặc tệp thực thi giả mạo vào bộ đệm của nhánh release."
+          - id: B
+            answer: "Cho nhánh fork ghi cache mà release vẫn luôn đọc lại."
+            explanation: "Sai. Cho phép fork ghi vào vùng cache mà nhánh release đọc sẽ tạo lỗ hổng chèn mã độc thẳng vào artifact phát hành."
+          - id: C
+            answer: "Chỉ so sánh dung lượng cache trước khi giải nén."
+            explanation: "Sai. Kẻ tấn công hoàn toàn có thể thay thế tệp nhị phân độc hại có kích thước tương đương hoặc đệm thêm byte để khớp dung lượng."
+          - id: D
+            answer: "Phân tách cache theo mức tin cậy và kiểm chứng đầu vào."
+            explanation: "Đúng. Cô lập phạm vi cache theo nhánh/ranh giới tin cậy (nhánh thường chỉ đọc cache từ nhánh bảo vệ, không ghi ngược lên cache của release) và kiểm chứng checksum dependency khi khôi phục giúp ngăn cache poisoning."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Quản lý Secrets, Dependency và Đặc quyền Tối thiểu"
+    questions:
+      - index: 0
+        question: "Pipeline cần truy cập cloud bằng quyền tạm thời, không lưu access key dài hạn. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng OIDC lấy token ngắn hạn theo trust policy."
+            explanation: "Đúng. Liên kết định danh OIDC cho phép nền tảng CI trao đổi JWT có chữ ký (gắn với repo, nhánh, môi trường cụ thể) lấy thông tin xác thực tạm thời trên cloud mà không cần lưu static access key."
+          - id: B
+            answer: "Lưu access key dài hạn trong CI variable được masked."
+            explanation: "Sai. Dù được mã hóa và masked trên UI, static access key vẫn có thời hạn dài và có thể bị tuồn ra ngoài nếu bị đánh cắp trong lúc job chạy."
+          - id: C
+            answer: "Đặt access key vào file mã hóa rồi giải mã ở runner."
+            explanation: "Sai. Cách này vẫn duy trì khóa tĩnh dài hạn và chỉ chuyển bài toán sang việc bảo vệ khóa giải mã trên runner."
+          - id: D
+            answer: "Cấp một access key dùng chung cho mọi repo deploy."
+            explanation: "Sai. Dùng chung một access key dài hạn phá vỡ nguyên tắc cô lập đặc quyền tối thiểu và mở rộng phạm vi thiệt hại khi có sự cố rò rỉ."
+        correctAnswerId: A
+      - index: 1
+        question: "Nhóm đã bật masking cho CI variable chứa token, nhưng pipeline chạy lệnh từ contributor chưa tin cậy. Kiểm soát nào hiệu quả nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật masking rồi cho mọi job đọc variable chứa token."
+            explanation: "Sai. Log masking dễ dàng bị vượt qua bằng các biến đổi đơn giản (như in từng ký tự, mã hóa base64, đảo ngược chuỗi) hoặc gửi token qua kết nối mạng ngoài."
+          - id: B
+            answer: "Chỉ cấp token cho job tin cậy, có đúng quyền cần dùng."
+            explanation: "Đúng. Biện pháp phòng vệ căn bản là không truyền secret vào môi trường thực thi mã chưa tin cậy; chỉ cấp secret cho các job/nhánh/môi trường được bảo vệ và với phạm vi quyền tối thiểu."
+          - id: C
+            answer: "Ghi token vào artifact với thời hạn sử dụng cực ngắn."
+            explanation: "Sai. Lưu token vào artifact làm lộ bí mật cho bất kỳ ai có quyền tải artifact của job và không ngăn mã độc dùng token ngay trong khi job chạy."
+          - id: D
+            answer: "Chuyển token sang cache và bật bảo vệ lịch sử job."
+            explanation: "Sai. Cache là vùng lưu trữ chia sẻ không được thiết kế để bảo vệ bí mật và các job dùng chung cache vẫn có thể đọc trộm token."
+        correctAnswerId: B
+      - index: 2
+        question: "CI tải dependency từ registry để build artifact. Cách nào tăng khả năng tái lập và giảm rủi ro nội dung gói bị thay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pin dải version trong manifest và quét dependency sau build."
+            explanation: "Sai. Khai báo dải phiên bản (version range) vẫn cho phép các lần build tải về phiên bản mới khác nhau và không phát hiện được gói bị sửa đổi ngầm cùng số phiên bản."
+          - id: B
+            answer: "Cho build tải phiên bản mới nhất ở mỗi lần chạy."
+            explanation: "Sai. Tải bản mới nhất khiến kết quả build không thể tái lập và dễ dính mã độc chuỗi cung ứng ngay khi gói upstream vừa bị chiếm quyền."
+          - id: C
+            answer: "Chỉ quét SBOM từ lần phát hành trước để kiểm tra."
+            explanation: "Sai. Dữ liệu SBOM của bản cũ không phản ánh các dependency mới tải về trong lần build hiện tại."
+          - id: D
+            answer: "Khóa phiên bản phụ thuộc và xác minh hash gói tải về."
+            explanation: "Đúng. Sử dụng lockfile cố định phiên bản chính xác (kèm checksum SHA-256/integrity) hoặc cơ chế xác minh hash giúp đảm bảo mọi lần build tải đúng gói bất biến đã kiểm duyệt."
+        correctAnswerId: D
+      - index: 3
+        question: "Quyền ghi vào kho artifact chỉ cần ở job publish sau khi test và kiểm tra chính sách đạt. Nên cấp quyền như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng token quản trị registry chung cho mọi pipeline."
+            explanation: "Sai. Dùng token quản trị toàn quyền cho mọi pipeline khiến cả job test hoặc nhánh không tin cậy cũng có quyền ghi đè hoặc xóa kho artifact."
+          - id: B
+            answer: "Cho phép job chạy từ fork xuất bản sau khi test đạt."
+            explanation: "Sai. Mã từ fork chưa được chủ sở hữu duyệt vẫn có thể vượt bài test tự tạo hoặc chèn mã độc vào artifact nếu được phép xuất bản."
+          - id: C
+            answer: "Chỉ cấp publish credential cho job release được duyệt."
+            explanation: "Đúng. Giới hạn credential ghi kho artifact chỉ khả dụng tại job publish chạy trên nhánh/môi trường bảo vệ sau khi các cổng kiểm thử và bảo mật đã vượt qua."
+          - id: D
+            answer: "Cho job build ghi đè release nếu cùng version."
+            explanation: "Sai. Cho phép ghi đè release phá vỡ tính bất biến của artifact phát hành và tạo nguy cơ thay thế mã độc dưới nhãn phiên bản cũ."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Security Gate, SBOM và Kiểm chứng Nguồn gốc Bản dựng"
+    questions:
+      - index: 0
+        question: "Security scanner phát hiện lỗi nghiêm trọng vi phạm policy trước release. Cách thiết kế gate nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dừng phát hành theo policy, cho ngoại lệ có phê duyệt."
+            explanation: "Đúng. Một security gate hiệu quả phải chặn pipeline phát hành (fail-closed) khi phát hiện vi phạm nghiêm trọng, đồng thời hỗ trợ quy trình ngoại lệ có thời hạn, lý do rõ ràng và người có thẩm quyền phê duyệt."
+          - id: B
+            answer: "Bật allow_failure cho scanner để pipeline luôn thành công."
+            explanation: "Sai. Đặt allow_failure khiến cổng bảo mật chỉ mang tính cảnh báo tham khảo, lỗi nghiêm trọng vẫn đi thẳng lên production."
+          - id: C
+            answer: "Cho scanner chạy sau deploy để giảm thời gian chờ."
+            explanation: "Sai. Quét sau khi triển khai đồng nghĩa với việc đưa lỗ hổng nghiêm trọng ra môi trường thật trước khi kịp ngăn chặn."
+          - id: D
+            answer: "Xóa finding khỏi kết quả nếu build và unit test đều đạt."
+            explanation: "Sai. Unit test đạt chỉ kiểm chứng logic chức năng, không chứng minh ứng dụng an toàn; xóa finding làm mất dấu vết rủi ro và sai lệch báo cáo kiểm toán."
+        correctAnswerId: A
+      - index: 1
+        question: "Hai finding có cùng CVSS, nhưng một lỗi khai thác được trên API công khai và ảnh hưởng dữ liệu quan trọng. Nên ưu tiên theo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xét khả năng khai thác, bề mặt phơi lộ và tác động."
+            explanation: "Đúng. Đánh giá rủi ro theo ngữ cảnh (risk-based prioritization) kết hợp khả năng khai thác thực tế (reachability/EPSS/KEV), mức độ tiếp xúc mạng công khai và giá trị tài sản dữ liệu giúp xử lý đúng lỗ hổng nguy hiểm nhất trước."
+          - id: B
+            answer: "Ưu tiên theo thứ tự finding do scanner phát hiện."
+            explanation: "Sai. Thứ tự xuất ra trong báo cáo scanner thường dựa theo thứ tự quét tệp hoặc mã CVE, không phản ánh mức độ rủi ro kinh doanh."
+          - id: C
+            answer: "Chỉ so điểm CVSS và bỏ qua ngữ cảnh triển khai."
+            explanation: "Sai. Điểm CVSS cơ bản chưa tính đến việc mã lỗi có thực sự được gọi, dịch vụ có mở ra Internet hay chứa dữ liệu nhạy cảm hay không."
+          - id: D
+            answer: "Ưu tiên lỗi trong job đầu tiên của pipeline."
+            explanation: "Sai. Vị trí của job trong thứ tự chạy pipeline không liên quan đến mức độ nghiêm trọng hay khả năng bị khai thác trên production."
+        correctAnswerId: A
+      - index: 2
+        question: "Để tra cứu CVE ảnh hưởng đến đúng artifact đã phát hành, SBOM cần được quản lý theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi SBOM khi lập kế hoạch theo tệp dependency gốc."
+            explanation: "Sai. Tệp khai báo ban đầu chưa chắc phản ánh đầy đủ dependency bắc cầu, lớp base image hoặc thư viện hệ thống thực tế được đóng gói lúc build."
+          - id: B
+            answer: "Gắn SBOM của bản build với digest artifact phát hành."
+            explanation: "Đúng. Sinh SBOM trực tiếp từ artifact/image vừa dựng và gắn chặt (attach/attest) với SHA-256 digest của artifact đó giúp tra cứu tức thì xem một CVE mới có ảnh hưởng tới bản đang chạy hay không."
+          - id: C
+            answer: "Dùng SBOM của nhánh main trong lần quét gần nhất cho release."
+            explanation: "Sai. Nhánh main liên tục thay đổi nên SBOM của lần quét khác có thể không trùng khớp với đúng bản artifact đã cắt phát hành."
+          - id: D
+            answer: "Đặt version ứng dụng giống version của dependency."
+            explanation: "Sai. Số phiên bản ứng dụng không thể thay thế bản kiểm kê hàng trăm gói phần mềm và thư viện nằm bên trong artifact."
+        correctAnswerId: B
+      - index: 3
+        question: "Bộ phận vận hành phải xác nhận artifact đúng do builder được duyệt tạo từ source commit đã chọn. Bằng chứng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh attestation ký số gắn digest, commit và builder."
+            explanation: "Đúng. Provenance attestation được ký số (theo chuẩn SLSA/in-toto) bởi nền tảng build tin cậy ràng buộc mật mã giữa digest artifact đầu ra, Git commit SHA nguồn và danh tính builder đã thực thi."
+          - id: B
+            answer: "Đối chiếu checksum do chính pipeline ghi và công bố với artifact."
+            explanation: "Sai. Checksum không có chữ ký số từ thực thể tin cậy không chứng minh được artifact xuất phát từ đúng builder hợp lệ và không bị bên thứ ba sửa cả artifact lẫn checksum."
+          - id: C
+            answer: "So tên tag release với nhánh nguồn của job build."
+            explanation: "Sai. Tên tag hay nhánh chỉ là nhãn siêu dữ liệu dễ bị gán nhầm hoặc sửa đổi, không tạo thành bằng chứng mật mã cho nguồn gốc bản dựng."
+          - id: D
+            answer: "Chỉ xem unit test và báo cáo coverage của pipeline."
+            explanation: "Sai. Báo cáo test và độ phủ mã không liên kết mật mã artifact cuối cùng với commit nguồn và hệ thống build đã tạo ra nó."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Kiểm soát Triển khai, Admission Policy và Kiểm toán"
+    questions:
+      - index: 0
+        question: "Deploy production cần người có thẩm quyền phê duyệt, kể cả khi pipeline đã vượt toàn bộ bài kiểm thử. Kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho deploy manual, ai chạy pipeline cũng được bấm."
+            explanation: "Sai. Nếu bất kỳ ai kích hoạt được pipeline đều có thể bấm nút deploy thủ công thì không đảm bảo phân tách trách nhiệm và thẩm quyền phê duyệt production."
+          - id: B
+            answer: "Dùng protected environment, phân quyền phê duyệt deploy."
+            explanation: "Đúng. Protected environment yêu cầu danh sách reviewer được chỉ định phê duyệt trước khi job nhận secret/credential triển khai và thực thi lên production."
+          - id: C
+            answer: "Dùng runner tag production để xác định người được phép deploy."
+            explanation: "Sai. Runner tag chỉ chọn máy chủ thực thi job, không kiểm soát danh tính hay quy trình phê duyệt của người kích hoạt triển khai."
+          - id: D
+            answer: "Gắn Git tag release rồi cho mọi job tự deploy."
+            explanation: "Sai. Tự động triển khai ngay khi có Git tag không có bước kiểm tra và phê duyệt độc lập của người có thẩm quyền."
+        correctAnswerId: B
+      - index: 1
+        question: "Admission policy cần bảo đảm image chạy production có nguồn gốc được chấp thuận. Điều kiện kiểm tra nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đối chiếu tên image và tag với manifest deploy."
+            explanation: "Sai. Tên image và tag có thể bị ghi đè hoặc trỏ sang bản dựng ngoài quy trình chuẩn, không chứng minh được nguồn gốc tạo lập."
+          - id: B
+            answer: "Đọc checksum từ registry mà không xác minh người tạo."
+            explanation: "Sai. Đọc digest/checksum từ registry chỉ cho thấy tệp tồn tại ở đó, không xác thực được ai đã dựng và ký duyệt image."
+          - id: C
+            answer: "Xác thực chữ ký, provenance và policy cho digest image."
+            explanation: "Đúng. Admission controller xác minh chữ ký mật mã gắn với digest image, kiểm tra provenance attestation (builder/source hợp lệ) và đối chiếu các điều kiện policy (như quét CVE đạt) trước khi cho Pod chạy."
+          - id: D
+            answer: "Chấp nhận image nếu có SBOM dù chưa xác thực."
+            explanation: "Sai. Một tệp SBOM chưa được ký số hoàn toàn có thể bị giả mạo hoặc không khớp với nội dung thực của image."
+        correctAnswerId: C
+      - index: 2
+        question: "Sau sự cố triển khai, nhóm muốn kiểm toán ai cho phép phát hành và đúng binary nào đã chạy. Log triển khai nên chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Log test, tên nhánh, thời gian build và CPU runner."
+            explanation: "Sai. Thông tin CPU runner hay log test không định danh chính xác digest của binary thực tế chạy trên production và người đã bấm phê duyệt phát hành."
+          - id: B
+            answer: "Changelog, coverage, bộ test và tên người review."
+            explanation: "Sai. Người review PR mã nguồn khác với người phê duyệt bước triển khai production, và changelog không thay thế được mã băm bất biến của artifact."
+          - id: C
+            answer: "Digest, Git SHA, người phê duyệt, môi trường và thời gian."
+            explanation: "Đúng. Nhật ký kiểm toán triển khai cần liên kết đầy đủ mã băm bất biến của artifact (digest), commit nguồn (Git SHA), danh tính người phê duyệt/thực thi, môi trường đích và dấu thời gian."
+          - id: D
+            answer: "Tên job, cache key, kích thước image và ID pipeline đang chạy."
+            explanation: "Sai. Cache key và kích thước image không truy vết được nguồn commit cụ thể, danh tính người phê duyệt hay danh tính mật mã của binary."
+        correctAnswerId: C

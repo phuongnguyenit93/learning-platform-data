@@ -1,0 +1,302 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Vòng đời kết nối JDBC, DataSource và tái sử dụng trong pool"
+    cases:
+      - index: 0
+        situation: "API đặt hàng mở kết nối JDBC mới cho mỗi request; khi tỷ lệ lỗi HTTP tăng từ 0,2% lên 3%, số phiên trên PostgreSQL tăng đều dù số request hoàn tất không tăng tương ứng, và sau khoảng một giờ ứng dụng bắt đầu báo hết kết nối."
+        resolve: "Chuyển sang dùng `DataSource` có connection pool dạng singleton theo ứng dụng và luôn đóng `Connection` bằng `try-with-resources` hoặc khối `finally` ở mọi nhánh ngoại lệ. Cách này vừa tái sử dụng kết nối sẵn có vừa bảo đảm trả kết nối ngay cả khi request lỗi, áp dụng khi mã nguồn đang mở kết nối trực tiếp theo từng request."
+        knowledge: "Mở kết nối JDBC trực tiếp không tự giải phóng nếu nhánh xử lý lỗi bỏ qua `close()`; trong khi đó PostgreSQL giới hạn tổng số phiên đồng thời (`max_connections`), nên các phiên rò rỉ tích tụ dần sẽ làm cạn ngân sách kết nối và gây lỗi từ chối kết nối mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Java cũ đóng ResultSet và Statement sau truy vấn nhưng chỉ đóng Connection ở nhánh xử lý thành công; dưới bài kiểm thử có nhiều SQLException, bộ đếm kết nối đang dùng tăng dần theo thời gian."
+        resolve: "Bọc `Connection`, `Statement` và `ResultSet` trong `try-with-resources` (hoặc tách khối `finally` đóng từng tài nguyên độc lập để lỗi khi đóng đối tượng này không ngăn đóng đối tượng kia). Cần rà soát toàn bộ nhánh catch và early-return trong các hàm truy vấn kế thừa."
+        knowledge: "Trong mô hình connection pool, gọi `Connection.close()` trên đối tượng proxy không đóng socket vật lý mà hoàn trả kết nối về trạng thái idle; nếu bỏ sót `close()` khi phát sinh `SQLException`, pool vẫn ghi nhận kết nối đang bận (`active`) cho tới khi cạn sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ báo cáo giữ một đối tượng Connection dùng chung cho 25 luồng; khi có truy vấn đọc và cập nhật đồng thời, kết quả đôi lúc sai và xuất hiện lỗi giao dịch không ổn định dù truy vấn đơn lẻ vẫn chạy đúng."
+        resolve: "Loại bỏ biến `Connection` dùng chung; mỗi luồng hoặc mỗi đơn vị công việc phải mượn một `Connection` riêng từ `DataSource` có pool, thực hiện truy vấn hoặc giao dịch xong rồi đóng ngay. Đây là yêu cầu bắt buộc trong môi trường đa luồng để cô lập trạng thái phiên."
+        knowledge: "Giao diện JDBC `Connection` không an toàn cho nhiều luồng dùng đồng thời vì mang trạng thái phiên (giao dịch hiện hành, `autoCommit`, `ResultSet`, cảnh báo SQL và luồng giao tiếp tuần tự trên socket); chia sẻ giữa 25 luồng gây xen kẽ lệnh và làm hỏng ranh giới transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phát triển khởi tạo DataSource cùng pool bên trong mỗi lần xử lý thông điệp Kafka; lượng thông điệp không cao nhưng số kết nối vật lý và số luồng quản lý pool tăng sau mỗi đợt tiêu thụ."
+        resolve: "Khởi tạo `DataSource` và connection pool một lần duy nhất theo vòng đời ứng dụng (singleton bean hoặc khởi tạo lúc bật consumer) và chỉ gọi `close()` trên pool khi dừng dịch vụ. Điều kiện áp dụng là dùng chung một pool theo cấu hình chuẩn thay vì tạo mới theo từng thông điệp."
+        knowledge: "Mỗi instance connection pool duy trì tập kết nối vật lý riêng cùng các luồng nền quản lý vòng đời (housekeeping, kiểm tra kết nối, đóng kết nối quá hạn); khởi tạo pool mới cho từng thông điệp Kafka làm nhân bản cả số phiên DB lẫn số luồng nền không được thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi chuyển từ mở kết nối JDBC trực tiếp sang DataSource có pool, ứng dụng xử lý 2.000 request bằng khoảng 20 phiên cơ sở dữ liệu; một lỗi chỉ xuất hiện ở request đến sau khi một request khác thay đổi trạng thái phiên."
+        resolve: "Hoàn nguyên toàn bộ thay đổi trạng thái phiên về mặc định trong khối `finally` trước khi đóng `Connection` (hoặc dùng cấu hình reset trạng thái của pool và tránh sửa thiết lập cấp phiên lâu dài). Cách này đặc biệt cần thiết khi mã nguồn cũ vốn mặc định mỗi request được cấp một phiên mới sạch."
+        knowledge: "Khi dùng pool, `Connection.close()` chỉ tái chế phiên cơ sở dữ liệu thay vì đóng hẳn nên các thiết lập cấp phiên (schema, múi giờ, biến phiên, `readOnly`, mức cách ly) vẫn tồn tại trên kết nối vật lý và rò rỉ sang request kế tiếp mượn lại cùng kết nối đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Giới hạn kích thước pool và timeout mượn kết nối"
+    cases:
+      - index: 0
+        situation: "Pool chỉ cho tối đa 10 kết nối trong khi 120 request mỗi giây cùng chạy truy vấn mất trung bình 400 ms; biểu đồ cho thấy nhiều luồng chờ lấy Connection và lỗi timeout xảy ra trước khi cơ sở dữ liệu đạt 100% CPU."
+        resolve: "Tối ưu truy vấn để giảm thời gian giữ kết nối xuống dưới 400 ms, đồng thời tính lại `maximumPoolSize` theo độ đồng thời thực tế và năng lực chịu tải của DB (120 req/s × 0,4 s ≈ 48 kết nối bận đồng thời, vượt xa giới hạn 10). Chỉ tăng kích thước pool khi xác nhận DB còn đủ CPU, I/O và không bị tranh chấp khóa."
+        knowledge: "Thông lượng tối đa của pool bị chặn bởi tỷ số `poolSize / thời_gian_giữ_kết_nối`: với 10 kết nối và thời gian giữ 0,4 giây, hệ thống chỉ xử lý tối đa 25 request/giây nên tải 120 request/giây sẽ nhanh chóng làm đầy hàng đợi và gây timeout mượn kết nối trước khi DB bão hòa CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống gồm tám dịch vụ đặt minimumIdle bằng 20 cho từng pool; ngay khi triển khai đồng loạt, cơ sở dữ liệu vượt giới hạn phiên dù lưu lượng người dùng lúc đó gần như bằng không."
+        resolve: "Giảm `minimumIdle` xuống mức nhỏ (hoặc để pool tự co giãn theo nhu cầu thực tế) và phân bổ lại ngân sách kết nối giữa tất cả 8 dịch vụ nhân số replica sao cho tổng `maximumPoolSize` nhỏ hơn `max_connections` của DB, đồng thời chừa phần dự phòng cho tác vụ quản trị."
+        knowledge: "`minimumIdle` buộc mỗi instance dịch vụ mở và giữ sẵn một lượng kết nối nhàn rỗi ngay cả khi không có lưu lượng; khi nhiều dịch vụ triển khai đồng loạt trên cùng một DB, tổng số kết nối tối thiểu cộng dồn rất dễ vượt giới hạn phiên tối đa ngay từ lúc khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Khi Kubernetes tự tăng từ 3 lên 12 replica, mỗi replica có pool tối đa 30 kết nối và PostgreSQL chỉ nhận 240 phiên; lỗi từ chối kết nối bắt đầu xuất hiện đúng thời điểm hệ thống mở rộng để chịu tải."
+        resolve: "Tính `maximumPoolSize` mỗi pod theo công thức `(max_connections - dự_phòng) / số_replica_tối_đa` (giảm từ 30 xuống dưới 20 với trần 12 replica), hoặc đặt proxy gom kết nối như PgBouncer ở chế độ transaction pooling phía trước PostgreSQL khi cần scale nhiều pod."
+        knowledge: "Connection pool quản lý giới hạn cục bộ trong từng pod nên tổng số kết nối tiềm năng tới DB tăng tuyến tính theo số replica (`12 × 30 = 360 > 240`); nếu không gắn giới hạn pool với số replica tối đa của bộ tự mở rộng, PostgreSQL sẽ cạn phiên đúng lúc tăng tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm tăng maximumPoolSize từ 30 lên 150 để giảm thời gian chờ; sau thay đổi, throughput gần như không tăng nhưng CPU cơ sở dữ liệu, thời gian tranh chấp khóa và độ trễ p99 đều xấu hơn."
+        resolve: "Hạ `maximumPoolSize` về mức phù hợp với số lõi CPU và thông lượng I/O của máy chủ DB (thường nhỏ hơn nhiều so với 150), chuyển áp lực chờ về hàng đợi có kiểm soát ở ứng dụng và tối ưu truy vấn/chỉ mục để rút ngắn thời gian giữ khóa. Chỉ nới pool khi DB thực sự còn dư tài nguyên."
+        knowledge: "Khi vượt qua điểm bão hòa của máy chủ DB, tăng số kết nối chạy song song làm tăng chuyển ngữ cảnh CPU, tranh chấp bộ nhớ đệm và xung đột khóa dữ liệu; hệ quả là mỗi truy vấn mất nhiều thời gian hơn, kéo độ trễ p99 tăng và thông lượng tổng bị sụt giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Pool có connectionTimeout là 700 ms; phần lớn truy vấn hoàn tất trong 80 ms nhưng vài đợt tải tăng đột ngột khiến thời gian chờ lấy kết nối vượt ngưỡng, trong khi timeout truy vấn SQL được cấu hình dài hơn nhiều."
+        resolve: "Điều chỉnh chuỗi timeout đồng bộ theo SLA nghiệp vụ: đặt `statement_timeout` / `queryTimeout` ngắn hơn để chặn truy vấn chậm chiếm giữ pool quá lâu, cân chỉnh `connectionTimeout` đủ hấp thụ burst ngắn (nếu SLA cho phép) và bổ sung kiểm soát tải hoặc retry có backoff cho thao tác idempotent."
+        knowledge: "`connectionTimeout` chỉ giới hạn thời gian luồng chờ nhận kết nối từ pool; khi các kết nối đang bận bị giữ lâu bởi truy vấn chạm ngưỡng SQL timeout dài, các request trong đợt tăng tải sẽ xếp hàng vượt quá 700 ms và lỗi dù truy vấn thông thường chỉ mất 80 ms."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tuổi thọ kết nối, kiểm tra hợp lệ và phục hồi sau sự cố"
+    cases:
+      - index: 0
+        situation: "Thiết bị mạng cắt các phiên TCP nhàn rỗi sau 10 phút còn pool giữ kết nối rỗi tới 30 phút; request đầu tiên sau giờ nghỉ trưa thường nhận lỗi kết nối đã đóng, các request kế tiếp lại thành công."
+        resolve: "Đặt `idleTimeout` và `maxLifetime` của pool nhỏ hơn ngưỡng cắt TCP 10 phút của thiết bị mạng (ví dụ 7–8 phút), hoặc bật TCP keepalive với chu kỳ nhỏ hơn 10 phút kết hợp kiểm tra tính hợp lệ của kết nối trước khi cấp cho request."
+        knowledge: "Firewall hoặc NAT thường âm thầm xóa bảng theo dõi phiên TCP nhàn rỗi mà không gửi gói FIN/RST về ứng dụng, để lại kết nối chết nửa chừng (half-open) trong pool; request đầu tiên dùng phải kết nối đó mới phát hiện lỗi và kích hoạt pool loại bỏ để mở kết nối mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một proxy cơ sở dữ liệu chủ động đóng kết nối sau 15 phút nhưng cấu hình maxLifetime của pool là 45 phút; lỗi reset xảy ra rải rác khi ứng dụng tái sử dụng các kết nối tồn tại lâu."
+        resolve: "Cấu hình `maxLifetime` của pool ngắn hơn giới hạn 15 phút của proxy ít nhất vài chục giây đến vài phút (ví dụ 12–13 phút) và bật kiểm tra liveness ở pool. Điều kiện là phải đối chiếu chính xác thời hạn đóng phiên tối đa ở cả proxy lẫn DB."
+        knowledge: "`maxLifetime` kiểm soát tuổi thọ tối đa của kết nối vật lý từ lúc tạo; khi thông số này lớn hơn thời hạn phiên của proxy, proxy sẽ chủ động ngắt kết nối trước khi pool kịp thu hồi êm đẹp, dẫn tới lỗi reset rải rác trên các kết nối sống lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ có lưu lượng theo đợt đặt idleTimeout rất ngắn; giữa hai đợt, phần lớn kết nối bị thu hồi và đợt tiếp theo phải thiết lập lại TLS cùng phiên đăng nhập, khiến độ trễ đầu đợt cao hơn bình thường."
+        resolve: "Tăng `idleTimeout` lớn hơn khoảng nghỉ giữa các đợt tải (vẫn nhỏ hơn giới hạn cắt phiên của mạng/DB) hoặc giữ `minimumIdle` đủ phục vụ lưu lượng khởi đầu của đợt. Giải pháp đánh đổi một phần nhỏ phiên nhàn rỗi trên DB để loại bỏ độ trễ khởi tạo lại kết nối."
+        knowledge: "Thiết lập kết nối DB mới tốn chi phí bắt tay TCP, đàm phán TLS và xác thực phiên đăng nhập; `idleTimeout` quá ngắn khiến pool liên tục đóng và mở lại kết nối giữa các đợt lưu lượng, làm tăng đột biến độ trễ ở những request đầu đợt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Pool kiểm tra tính hợp lệ bằng truy vấn tới cơ sở dữ liệu mỗi lần mượn Connection; khi lưu lượng tăng tới hàng nghìn thao tác nhỏ mỗi giây, số truy vấn kiểm tra tăng mạnh dù số truy vấn nghiệp vụ không đổi."
+        resolve: "Tắt cơ chế chạy truy vấn kiểm tra trên mọi lần mượn (test-on-borrow), chuyển sang dùng `Connection.isValid()` nhẹ hơn hoặc chỉ kiểm tra khi kết nối đã nằm rỗi vượt ngưỡng cấu hình (ví dụ vài giây đến vài chục giây) kết hợp `maxLifetime` hợp lý cho tải QPS cao."
+        knowledge: "Thực thi thêm một câu lệnh kiểm tra tới DB trước mỗi lần mượn `Connection` làm nhân đôi số lượt round-trip mạng và tải phân tích câu lệnh; với hàng nghìn thao tác nhỏ mỗi giây, chi phí kiểm tra đồng bộ chiếm tỷ trọng lớn và làm nghẽn băng thông lẫn CPU DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi chuyển vai trò primary sang máy dự phòng, cơ sở dữ liệu mới đã sẵn sàng nhưng các request đầu tiên từ mỗi pod gặp lỗi trên kết nối cũ trong pool; những request được thử lại vài giây sau lại thành công."
+        resolve: "Dùng driver hỗ trợ nhận diện vai trò primary/read-only khi failover, giữ TTL phân giải DNS thấp, kết hợp cơ chế loại bỏ nhanh kết nối lỗi/soft-evict pool và áp dụng retry có backoff cho thao tác đọc hoặc idempotent khi gặp lỗi mất kết nối hoặc read-only ngay sau chuyển mạch."
+        knowledge: "Sau khi chuyển primary, các socket đã mở sẵn trong pool vẫn trỏ tới node cũ (đã tắt hoặc chuyển sang read-only) cho đến khi có request sử dụng làm phát sinh lỗi và buộc pool hủy kết nối cũ để mở kết nối mới tới primary mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau sự cố mất kết nối 40 giây với cơ sở dữ liệu, hàng trăm luồng đang chờ đồng loạt yêu cầu tạo kết nối mới khi mạng hồi phục; thời gian khôi phục dịch vụ dài hơn đáng kể so với thời gian mạng gián đoạn."
+        resolve: "Rút ngắn `connectionTimeout` để fail-fast thay vì dồn hàng trăm luồng chờ mở kết nối, giới hạn tốc độ mở kết nối/dùng circuit breaker ở tầng ứng dụng và thêm jitter cho cơ chế thử lại. Cách này ngăn bão kết nối khi hạ tầng vừa phục hồi."
+        knowledge: "Hiện tượng dồn đàn (thundering herd) xảy ra khi hàng trăm luồng cùng đồng loạt yêu cầu thiết lập TCP, bắt tay TLS và xác thực vào DB vừa hồi phục, khiến CPU xác thực của DB quá tải và kéo dài thời gian khôi phục hơn nhiều so với thời gian đứt mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý transaction và rò rỉ trạng thái phiên"
+    cases:
+      - index: 0
+        situation: "Một chức năng chuyển tiền tắt autoCommit để cập nhật hai bảng; nếu thao tác thứ hai ném ngoại lệ, luồng xử lý thoát sớm và kết nối được trả về pool trong khi trạng thái giao dịch chưa được kiểm tra."
+        resolve: "Luôn gọi `rollback()` trong khối `catch` hoặc `finally` nếu giao dịch chưa `commit()`, sau đó khôi phục `setAutoCommit(true)` trước khi đóng `Connection` (hoặc chuyển sang cơ chế quản lý transaction khai báo của framework để tự động rollback và reset)."
+        knowledge: "Khi `autoCommit` tắt và ngoại lệ làm thoát sớm trước khi kết thúc giao dịch, transaction vẫn đang mở và tiếp tục giữ khóa trên DB; tùy cấu hình pool, trạng thái giao dịch dang dở không được hoàn nguyên sẽ gây kẹt khóa hoặc lẫn lộn dữ liệu cho request sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trang thương mại điện tử mở transaction, cập nhật đơn hàng rồi gọi dịch vụ vận chuyển bên ngoài mất 8 giây trước khi commit; vào giờ cao điểm, số kết nối active chạm mức tối đa dù truy vấn SQL chỉ chiếm vài chục mili giây."
+        resolve: "Đưa lời gọi HTTP tới dịch vụ vận chuyển ra khỏi ranh giới transaction DB: lưu đơn hàng ở trạng thái trung gian và commit nhanh trong vài chục mili giây, sau đó gọi dịch vụ ngoài (hoặc xử lý bất đồng bộ qua Outbox) rồi mở transaction ngắn khác để cập nhật kết quả."
+        knowledge: "Kết nối DB bị giữ độc quyền suốt thời gian transaction chưa `commit()` hoặc `rollback()`, đồng thời các khóa hàng/bảng vẫn bị giữ; thực hiện I/O mạng bên ngoài 8 giây bên trong transaction làm biến độ trễ của dịch vụ ngoài thành nghẽn toàn bộ connection pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tác vụ kiểm tra tồn kho chuyển Connection sang chế độ read-only; sau đó một luồng khác mượn lại kết nối và phát hiện lệnh cập nhật bị từ chối trên một số lần chạy, trong khi các lần chạy khác vẫn bình thường."
+        resolve: "Khôi phục `connection.setReadOnly(false)` trong khối `finally` trước khi đóng kết nối (hoặc cấu hình pool đặt mặc định `readOnly=false` và tách riêng pool đọc-only nếu cần điều hướng read-replica). Không để tác vụ đọc thay đổi thuộc tính phiên dùng chung mà không hoàn nguyên."
+        knowledge: "Thuộc tính `readOnly` gắn với phiên `Connection` (và có thể được driver hoặc DB thực thi bằng cách chặn lệnh ghi); khi pool tái sử dụng kết nối mà không reset cờ `readOnly`, chỉ những lần luồng ghi mượn trúng kết nối bị đổi cờ mới gặp lỗi từ chối cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API thay mức cách ly giao dịch sang SERIALIZABLE cho một nghiệp vụ đặc biệt; các API còn lại thỉnh thoảng gặp nhiều lỗi xung đột giao dịch hơn sau khi pool bắt đầu tái sử dụng kết nối."
+        resolve: "Lưu mức cách ly ban đầu trước khi đổi và hoàn nguyên lại trong khối `finally` khi xong giao dịch, hoặc đặt `defaultTransactionIsolation` tường minh trên pool và tách pool riêng cho nghiệp vụ yêu cầu `SERIALIZABLE`. Chỉ áp dụng `SERIALIZABLE` đúng phạm vi cần thiết."
+        knowledge: "`transactionIsolation` là trạng thái cấp phiên DB; nếu không được khôi phục về mức mặc định (như `READ_COMMITTED`) trước khi trả kết nối về pool, các API khác mượn lại kết nối đó sẽ chạy dưới mức `SERIALIZABLE` và dễ phát sinh lỗi serialization/conflict hơn bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng đa thuê bao đổi schema tìm kiếm của phiên JDBC theo tenant trước khi chạy truy vấn; khi hai tenant gửi request liên tiếp trên cùng pool, có request đọc dữ liệu ở schema không mong đợi."
+        resolve: "Khôi phục schema về mặc định trong `finally` trước khi trả kết nối về pool, hoặc bắt buộc thiết lập lại schema theo phạm vi transaction (như `SET LOCAL search_path` trong PostgreSQL) hay chỉ định tường minh tên schema trong từng câu SQL. Cần kiểm soát chặt để chặn rò rỉ dữ liệu liên tenant."
+        knowledge: "Thiết lập schema tìm kiếm cấp phiên tồn tại xuyên suốt vòng đời kết nối vật lý trong pool; nếu phiên không được làm sạch trước khi hoàn trả hoặc không ép lại ở đầu request sau, truy vấn của tenant kế tiếp sẽ chạy trên schema của tenant trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một phần hệ thống đặt múi giờ của phiên SQL theo người dùng rồi trả Connection vào pool; các báo cáo chạy sau đó có lúc lệch giờ dù đầu vào và câu truy vấn không đổi."
+        resolve: "Giữ múi giờ của tất cả phiên DB cố định ở UTC và chỉ chuyển đổi múi giờ tại tầng ứng dụng hoặc dùng hàm chuyển múi giờ tường minh trong câu truy vấn (`AT TIME ZONE`). Nếu buộc phải đổi trên DB, chỉ đặt cục bộ trong transaction và hoàn nguyên ngay trong `finally`."
+        knowledge: "Múi giờ cấp phiên chi phối kết quả các hàm thời gian và cách diễn giải giá trị `TIMESTAMP`; trạng thái múi giờ bị giữ lại trên kết nối tái sử dụng trong pool khiến kết quả báo cáo phụ thuộc ngẫu nhiên vào lịch sử mượn kết nối trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong ứng dụng dùng transaction do framework quản lý, một thư viện DAO bên dưới tự xin Connection mới từ DataSource cho mỗi thao tác; log cho thấy hai kết nối tham gia một request và dữ liệu ghi dở khi phần cuối bị rollback."
+        resolve: "Thay việc gọi trực tiếp `dataSource.getConnection()` trong DAO bằng cơ chế lấy kết nối gắn với ngữ cảnh transaction của framework (như `DataSourceUtils.getConnection` hoặc bọc `DataSource` bằng `TransactionAwareDataSourceProxy`). Bảo đảm mọi DAO trong cùng một luồng nghiệp vụ dùng chung một kết nối."
+        knowledge: "Trong JDBC, một giao dịch cục bộ gắn chặt với duy nhất một đối tượng `Connection`; khi DAO tự xin kết nối mới ngoài bộ đồng bộ transaction của framework, thao tác đó chạy trên phiên độc lập với `autoCommit` riêng nên không được rollback cùng các bước còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phát hiện rò rỉ, khóa phiên và treo truy vấn"
+    cases:
+      - index: 0
+        situation: "Một job xuất báo cáo dùng cursor để đọc 600.000 dòng rồi ghi trực tiếp ra HTTP response; khi người dùng tải tệp qua mạng chậm, Connection bị giữ suốt thời gian truyền dữ liệu và request khác phải chờ pool."
+        resolve: "Tách pha truy vấn DB khỏi pha truyền tải HTTP: đọc nhanh dữ liệu ra tệp tạm hoặc bộ nhớ đệm trên máy chủ rồi đóng `Connection` ngay, sau đó mới stream tệp cho người dùng (hoặc chuyển sang xuất báo cáo bất đồng bộ và gửi link tải)."
+        knowledge: "Stream kết quả cursor trực tiếp ra HTTP response làm thời gian giữ `Connection` bị trói vào tốc độ đọc của TCP socket phía người dùng cuối (backpressure); một kết nối mạng chậm sẽ giữ cứng tài nguyên DB hàng phút và làm nghẽn pool chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cảnh báo nghi rò rỉ kết nối xuất hiện sau 2 giây ở một endpoint báo cáo thường chạy 7 giây; tất cả Connection cuối cùng đều được trả lại, nhưng đội trực vận hành chưa phân biệt được tác vụ dài với rò rỉ thực sự."
+        resolve: "Nâng `leakDetectionThreshold` lên lớn hơn thời gian hoàn thành hợp lệ của truy vấn dài nhất trên pool đó (ví dụ trên 10–15 giây), hoặc tách endpoint báo cáo 7 giây sang pool/read-replica riêng để giữ ngưỡng cảnh báo chặt cho các API nhanh; đồng thời đối chiếu stack trace xem kết nối có đóng sau 7 giây không."
+        knowledge: "Bộ phát hiện rò rỉ của pool chỉ đo thời gian từ lúc mượn tới lúc trả kết nối mà không phân biệt được luồng đang chạy SQL hợp lệ hay đã quên `close()`; đặt ngưỡng cảnh báo ngắn hơn thời gian chạy bình thường của tác vụ sẽ tạo cảnh báo giả liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Pool liên tục báo active bằng mức tối đa và pending tăng; trên cơ sở dữ liệu, nhiều giao dịch đang chờ khóa cùng một bản ghi do một transaction cập nhật đơn hàng chưa kết thúc."
+        resolve: "Kiểm tra các phiên giữ khóa trên DB (qua `pg_stat_activity` và `pg_locks`), tìm lý do transaction cập nhật đơn hàng chưa kết thúc (treo xử lý, quên commit/rollback), cấu hình `lock_timeout` cùng `idle_in_transaction_session_timeout` trên PostgreSQL và thu gọn phạm vi giao dịch cập nhật."
+        knowledge: "Một transaction giữ khóa ghi chưa kết thúc tạo ra hiệu ứng tắc nghẽn dây chuyền: các luồng đến sau bị chặn ngay trong câu SQL trên DB nên tiếp tục giữ nguyên `Connection` ở trạng thái `active`, nhanh chóng lấp đầy pool và đẩy request mới vào hàng đợi `pending`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "HTTP gateway ngắt request sau 3 giây nhưng truy vấn JDBC phía sau vẫn tiếp tục thêm 45 giây; số lượng request phía ngoài đã giảm mà pool vẫn ghi nhận các kết nối bận."
+        resolve: "Thiết lập `statement_timeout` trên DB hoặc `Statement.setQueryTimeout()` tương ứng với ngưỡng timeout của HTTP gateway (ví dụ 2,5–3 giây cho API đồng bộ), kết hợp cơ chế hủy truy vấn (`Statement.cancel()`) khi request phía web bị ngắt để giải phóng sớm cả worker thread lẫn `Connection`."
+        knowledge: "Timeout ở HTTP gateway chỉ đóng kết nối HTTP ở tầng biên mà không tự động hủy câu lệnh SQL đang chạy trên DB hay ngắt luồng JDBC; kết nối pool chỉ được trả lại sau khi truy vấn DB chạy xong toàn bộ hoặc chạm ngưỡng timeout thực thi SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một gián đoạn mạng ngắn khiến lệnh đọc JDBC bị treo trên socket lâu hơn thời gian xử lý HTTP cho phép; log ứng dụng có timeout ở tầng web nhưng không có thông tin rõ về trạng thái kết nối đang giữ."
+        resolve: "Cấu hình rõ `connectTimeout` và `socketTimeout` trên JDBC driver để socket tự ngắt khi mất kết nối âm thầm (đặt `socketTimeout` lớn hơn `statement_timeout` một chút), đồng thời ghi log correlation ID, trạng thái mượn/trả kết nối và theo dõi stack trace khi luồng giữ kết nối quá ngưỡng."
+        knowledge: "Khi mất gói mạng âm thầm không có gói TCP RST/FIN, lệnh đọc socket của JDBC driver có thể treo rất lâu theo cơ chế truyền lại TCP của hệ điều hành, làm giữ cứng kết nối pool dù tầng web đã trả lỗi timeout và không để lại dấu vết rõ nếu thiếu telemetry ở tầng JDBC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tranh chấp tải, giám sát và chẩn đoán nghẽn kết nối"
+    cases:
+      - index: 0
+        situation: "Một công việc bất đồng bộ được chuyển sang luồng khác giữa hai bước ghi dữ liệu; ứng dụng giả định hai bước dùng cùng transaction, nhưng audit log cho thấy các lần commit và rollback không nhất quán."
+        resolve: "Giữ toàn bộ các thao tác thuộc cùng một transaction trong cùng một luồng thực thi đồng bộ trước khi chuyển phần xử lý nối tiếp sang luồng bất đồng bộ (hoặc tách thành hai transaction độc lập theo mẫu Outbox/Saga có cơ chế bù trừ). Không truyền ngữ cảnh transaction ngầm qua ranh giới thread pool."
+        knowledge: "Hầu hết bộ quản lý transaction trong Java lưu `Connection` và trạng thái giao dịch trong `ThreadLocal`; khi tác vụ nhảy sang luồng khác, luồng mới không có ngữ cảnh transaction cũ nên sẽ mở kết nối và giao dịch tách biệt, phá vỡ tính nguyên tử giữa hai bước ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Job đồng bộ dữ liệu chạy lúc nửa đêm sử dụng chung pool với API người dùng và giữ nhiều kết nối cho các batch lớn; trong thời gian chạy job, các request đọc đơn giản cũng bị timeout khi mượn kết nối."
+        resolve: "Áp dụng mẫu Bulkhead bằng cách tách riêng pool cho API người dùng và pool cho job đồng bộ nền, giới hạn `maximumPoolSize` chặt chẽ cho job batch và kiểm soát số luồng chạy song song của job sao cho tổng kết nối cả hai pool vẫn nằm trong khả năng của DB."
+        knowledge: "Dùng chung một pool cho cả tải tương tác ngắn và tải batch dài tạo ra hiệu ứng hàng xóm ồn ào ('noisy neighbor'): batch chiếm trọn các kết nối sẵn có trong thời gian dài khiến các truy vấn đọc ngắn phải xếp hàng vượt `connectionTimeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi gặp deadlock, mã xử lý tự thử lại ngay nhiều lần và mỗi lần mở thêm kết nối; khi có tranh chấp cập nhật đồng thời, số lần retry, số kết nối active và độ trễ tăng cùng lúc."
+        resolve: "Đóng và trả `Connection` cũ trước khi thực hiện vòng retry kế tiếp, giới hạn số lần thử lại tối đa, áp dụng exponential backoff kèm jitter và chuẩn hóa thứ tự khóa tài nguyên để triệt tiêu nguyên nhân deadlock. Tránh retry tức thời khi hệ thống đang tranh chấp cao."
+        knowledge: "Tự thử lại ngay lập tức và mở thêm kết nối mới khi gặp deadlock tạo ra cơn bão retry (retry storm), làm nhân bản đồng thời số phiên tranh chấp khóa trên DB và mức chiếm dụng kết nối trong pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bản phát hành làm số truy vấn SQL của mỗi request tăng từ 4 lên 65 do truy cập dữ liệu theo vòng lặp; không có thay đổi về số người dùng nhưng thời gian mượn Connection và hàng đợi pool đều tăng."
+        resolve: "Khắc phục lỗi truy vấn N+1 bằng cách gộp truy vấn với `JOIN`, `IN` theo lô hoặc `JOIN FETCH` / batch fetching trong ORM để giảm số câu SQL mỗi request về mức tối ưu, đồng thời chỉ mở kết nối trong phạm vi truy vấn cần thiết. Không chỉ tăng kích thước pool để che giấu lỗi mã nguồn."
+        knowledge: "Tăng từ 4 lên 65 truy vấn/request làm cộng dồn độ trễ round-trip mạng và thời gian giữ `Connection` lên nhiều lần trên cùng một lưu lượng người dùng; theo định luật Little, thời gian giữ tăng làm nhu cầu kết nối đồng thời tăng tương ứng và gây dồn hàng đợi pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dashboard chỉ hiển thị số Connection active và idle trung bình theo phút; người dùng vẫn báo lỗi timeout trong các đợt tăng tải kéo dài 5 giây, trong khi dữ liệu hiện có không thể hiện số luồng pending hay thời gian chờ mượn kết nối."
+        resolve: "Bổ sung các chỉ số đặc trưng cho nghẽn pool gồm số luồng `pending`, phân vị hoặc giá trị max của `acquireTime`/`waitTime`, `usageTime`, bộ đếm `connectionTimeout` và thu thập ở chu kỳ ngắn hơn (hoặc dạng histogram) kèm log cảnh báo khi xuất hiện `pending`."
+        knowledge: "Số liệu trung bình theo phút làm phẳng các đợt tăng tải ngắn 5 giây (micro-burst) nên không nhìn thấy khoảnh khắc pool bị cạn; chỉ số hàng đợi `pending`, thời gian chờ mượn kết nối cực đại/phân vị và bộ đếm timeout mới phản ánh đúng trải nghiệm lỗi của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong sự cố chậm toàn hệ thống, pool báo 38/40 kết nối active và 70 luồng pending, còn PostgreSQL báo phần lớn phiên đang đợi I/O; nhóm phải phân biệt giới hạn pool, truy vấn chậm và khả năng xử lý của cơ sở dữ liệu."
+        resolve: "Giữ nguyên hoặc không tăng `maximumPoolSize` vì DB đã quá tải I/O ở 38 phiên chạy đồng thời; tập trung phân tích và tối ưu truy vấn đọc/ghi đĩa nhiều (bổ sung chỉ mục, sửa kế hoạch thực thi, giảm quét bảng lớn), hoặc nâng cấp IOPS/cache DB trước khi xem xét điều chỉnh pool."
+        knowledge: "Chỉ số `38/40 active` và `70 pending` chỉ ra pool đang nghẽn hàng đợi, nhưng trạng thái đợi I/O trên PostgreSQL chứng minh điểm nghẽn gốc nằm ở thông lượng lưu trữ và truy vấn nặng của DB; mở thêm kết nối vào lúc này chỉ làm tăng tranh chấp I/O và kéo độ trễ tệ hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo mật kết nối, luân chuyển thông tin xác thực và mở rộng hệ thống"
+    cases:
+      - index: 0
+        situation: "Secret dùng đăng nhập cơ sở dữ liệu được luân chuyển trong giờ làm việc; các kết nối sẵn có vẫn thực hiện được truy vấn, nhưng những kết nối mới do pool tạo bắt đầu nhận lỗi xác thực."
+        resolve: "Sử dụng cơ chế cung cấp credential động trên `DataSource`/pool (đọc lại secret mới mỗi khi tạo kết nối vật lý) kết hợp chiến lược hai tài khoản/hai mật khẩu song song trong thời gian chuyển tiếp (dual-credential rotation) trước khi vô hiệu hóa secret cũ."
+        knowledge: "Quá trình xác thực người dùng DB chỉ diễn ra tại thời điểm thiết lập kết nối mới; các kết nối đã mở từ trước vẫn tiếp tục hoạt động cho tới khi bị thay thế theo `maxLifetime` hoặc bị ngắt, nên lỗi xác thực sau luân chuyển secret chỉ xuất hiện trên các kết nối mở mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi chứng chỉ TLS của máy chủ cơ sở dữ liệu được thay mới, một số kết nối hiện hữu tiếp tục chạy trong khi các kết nối mới thất bại lúc bắt tay TLS; ứng dụng thiếu log phân biệt lỗi mạng và lỗi xác thực chứng chỉ."
+        resolve: "Cập nhật CA/TrustStore trên ứng dụng trước khi thay chứng chỉ ở DB (hỗ trợ đồng thời CA cũ và mới trong giai đoạn chuyển đổi), cấu hình chế độ xác minh chứng chỉ rõ ràng (`verify-ca`/`verify-full`) và ghi log đầy đủ chuỗi ngoại lệ bắt tay TLS (`SSLHandshakeException`) để phân biệt với lỗi mạng TCP."
+        knowledge: "Bắt tay TLS và kiểm tra độ tin cậy chứng chỉ chỉ thực hiện khi thiết lập socket mới; kết nối cũ tiếp tục dùng phiên TLS đã đàm phán trước đó, còn kết nối mới sẽ thất bại nếu TrustStore thiếu CA mới hoặc cấu hình sai tên máy chủ trong chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Để chẩn đoán lỗi kết nối, chế độ log DEBUG ghi nguyên JDBC URL có tên đăng nhập và mật khẩu vào hệ thống tập trung mà nhiều nhóm cùng xem; báo cáo sự cố cần xem xét rủi ro phát sinh từ thông tin đã ghi."
+        resolve: "Tắt ngay mức log DEBUG in chuỗi JDBC URL chứa thông tin nhạy cảm, tách tên đăng nhập và mật khẩu ra khỏi URL để truyền qua thuộc tính riêng hoặc trình quản lý secret, thiết lập bộ lọc che mật khẩu trước khi đẩy log, xóa/giới hạn quyền truy cập log cũ và luân chuyển khẩn cấp mật khẩu DB đã lộ."
+        knowledge: "Ghi mật khẩu dạng văn bản rõ vào hệ thống log tập trung làm lộ thông tin xác thực cho nhiều đối tượng không có thẩm quyền truy cập DB và kéo dài rủi ro ngay cả sau khi kết thúc sự cố; thông tin xác thực không bao giờ được nhúng trong URL hoặc xuất ra log chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ sử dụng token IAM có thời hạn 15 phút để xác thực với cơ sở dữ liệu; sau vài giờ hoạt động, những lần pool mở thêm kết nối thất bại dù các kết nối cũ vẫn xử lý truy vấn bình thường."
+        resolve: "Cấu hình trình cung cấp token động (hoặc wrapper `DataSource`/driver plugin) để sinh mới token IAM trước mỗi lần pool mở kết nối vật lý thay vì truyền một chuỗi token tĩnh lúc khởi động ứng dụng, đồng thời giữ `maxLifetime` phù hợp với chu kỳ làm mới kết nối của DB."
+        knowledge: "Token IAM đóng vai trò như mật khẩu ngắn hạn (15 phút) chỉ có hiệu lực ở bước xác thực kết nối mới; nếu pool lưu cố định token tạo ra từ lúc khởi chạy dịch vụ, mọi kết nối mở bổ sung hoặc tạo thay thế sau khi token hết hạn đều bị từ chối xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng SaaS tạo một pool riêng cho mỗi tenant và đặt minimumIdle bằng 2; sau khi tăng từ 40 lên 300 tenant, số kết nối nhàn rỗi đã vượt ngân sách phiên của cơ sở dữ liệu dù tải thực tế thấp."
+        resolve: "Chuyển sang dùng một pool chung cấp ứng dụng và cô lập tenant ở mức schema/dữ liệu trong truy vấn (hoặc đặt proxy gom kết nối phía trước DB, hoặc đặt `minimumIdle` về 0 kèm cơ chế thu hồi/TTL cho các pool tenant ít hoạt động). Áp dụng khi số lượng tenant tăng lên hàng trăm hoặc hàng nghìn."
+        knowledge: "Mô hình mỗi tenant một pool với `minimumIdle = 2` làm tổng phiên nhàn rỗi tối thiểu tăng tuyến tính (`300 × 2 = 600`), nhanh chóng vượt ngân sách kết nối của DB ngay cả khi hệ thống hầu như không có tải; pool riêng chỉ phù hợp khi số tenant rất ít."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Mỗi pod thực hiện health check bằng cách tự mở kết nối JDBC mới mỗi giây thay vì dùng DataSource hiện có; khi triển khai 150 pod, biểu đồ cho thấy số lần xác thực và thiết lập kết nối tăng đột biến dù lượng truy vấn nghiệp vụ ổn định."
+        resolve: "Chuyển health check sang dùng `DataSource` có pool sẵn có (ưu tiên kiểm tra DB trong `readinessProbe` với chu kỳ thưa hơn, còn `livenessProbe` chỉ kiểm tra trạng thái tiến trình ứng dụng) và loại bỏ hoàn toàn lệnh tự mở kết nối JDBC trực tiếp mỗi giây."
+        knowledge: "Tự mở kết nối mới mỗi giây trên 150 pod tạo ra 150 chu trình bắt tay TCP/TLS, xác thực và tạo/hủy phiên DB mỗi giây liên tục; lưu lượng kiểm tra này tiêu tốn đáng kể CPU xác thực của DB mà không phản ánh tình trạng thực tế của connection pool đang phục vụ request."
+        answer: ""
+        readmeRelated:
+          anchorList: []

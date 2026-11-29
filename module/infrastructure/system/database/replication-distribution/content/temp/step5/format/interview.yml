@@ -1,0 +1,862 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Sao chép (Replication), Phân mảnh (Sharding) và Chỉ số đánh giá"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dựa vào yêu cầu nghiệp vụ nào để quyết định một hệ thống cơ sở dữ liệu cần sao chép dữ liệu?"
+        knowledge: "Cần đối chiếu ba nhóm động lực nghiệp vụ chính của `replication`: yêu cầu độ sẵn sàng cao và chuyển đổi dự phòng khi một máy chủ hoặc vùng AZ gặp sự cố (HA/failover), nhu cầu mở rộng thông lượng đọc cho hệ thống read-heavy, và nhu cầu đặt bản sao gần người dùng ở nhiều khu vực địa lý để giảm độ trễ mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt replication và sharding qua mục tiêu, cách phân bố dữ liệu và những rủi ro vận hành như thế nào?"
+        knowledge: "Cần phân biệt rạch ròi: `replication` giữ toàn bộ bản sao giống nhau trên nhiều node để tăng sẵn sàng và tải đọc (chịu rủi ro replica lag, xung đột ghi hoặc split-brain); còn `sharding` chia tập dữ liệu thành các mảnh rời nhau trên nhiều node để mở rộng dung lượng lưu trữ và tải ghi (phát sinh rủi ro hot shard, truy vấn liên shard, cross-shard JOIN và resharding phức tạp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích sự khác nhau giữa sao chép dữ liệu, sao lưu dữ liệu và khôi phục sau thảm họa như thế nào?"
+        knowledge: "Cần phân tách vai trò của ba khái niệm: `replication` đồng bộ liên tục theo thời gian thực (nên cũng nhân bản cả lỗi xóa nhầm/hỏng logic); `backup` lưu ảnh chụp độc lập theo mốc thời gian (PITR) để quay ngược trước sự cố con người hay ransomware; còn `disaster recovery` (DR) là kiến trúc và quy trình toàn diện (kết hợp replication đa vùng, backup off-site và kịch bản failover) để khôi phục dịch vụ khi sập cả trung tâm dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá ảnh hưởng của replication đến khả năng sẵn sàng, thông lượng đọc và độ bền dữ liệu ra sao?"
+        knowledge: "Cần đánh giá theo cơ chế đồng bộ và số bản sao: replication cải thiện khả năng sẵn sàng (nếu có failover an toàn) và nhân thông lượng đọc tuyến tính theo số follower (với dữ liệu chấp nhận trễ nhất định), đồng thời tăng độ bền vật lý (chống mất ổ đĩa đơn); nhưng đổi lại làm tăng độ trễ ghi nếu chờ đồng bộ và không tự bảo vệ trước lỗi logic/xóa nhầm nếu thiếu backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những giới hạn của replication khi hệ thống cần mở rộng khả năng ghi như thế nào?"
+        knowledge: "Cần nắm giới hạn cơ bản của mô hình single-leader: mọi thao tác ghi vẫn phải đi qua một node Leader duy nhất nên tổng thông lượng ghi bị chặn bởi CPU/I/O của node đó, và mọi follower vẫn phải áp dụng lại toàn bộ luồng ghi (nên nếu dùng multi-leader chỉ giảm trễ cục bộ chứ tổng công việc ghi trên mỗi node vẫn tăng theo tổng tải toàn cầu). Khi chạm trần ghi hoặc dung lượng một node, phải chuyển sang sharding."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn các chỉ số nào để đánh giá độ trễ sao chép, tính nhất quán và khả năng chịu lỗi của cụm dữ liệu?"
+        knowledge: "Cần định lượng bằng bộ chỉ số cụ thể: độ trễ sao chép đo theo khoảng cách vị trí log (`LSN`/offset lag) và thời gian trễ (`replication_lag_seconds`); tính nhất quán đo qua tỷ lệ stale read, mức độ đảm bảo session consistency (`read-your-writes`, `monotonic reads`) hay `RPO`; và khả năng chịu lỗi đo qua số node tối đa hỏng được mà vẫn giữ quorum, thời gian chuyển đổi `RTO` và tỷ lệ thành công failover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc Single-Leader Replication và Cơ chế đồng bộ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả đường đi của một lệnh ghi và một lệnh đọc trong kiến trúc single-leader như thế nào?"
+        knowledge: "Cần nắm luồng phân tách vai trò đọc-ghi của `single-leader`: mọi lệnh ghi (INSERT/UPDATE/DELETE) bắt buộc gửi tới `Leader`, được thực thi, ghi vào log sao chép và truyền tới các `Follower` để áp dụng theo đúng thứ tự; còn lệnh đọc có thể gửi tới `Leader` (khi cần dữ liệu mới nhất) hoặc phân tải sang bất kỳ `Follower` nào (khi chấp nhận khả năng trễ đồng bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn đồng bộ, bất đồng bộ hoặc bán đồng bộ giữa leader và follower dựa trên yêu cầu nào?"
+        knowledge: "Cần dựa vào sự đánh đổi giữa `RPO = 0` và độ trễ/khả năng sẵn sàng ghi: `synchronous` chờ tất cả replica xác nhận nên không mất dữ liệu nhưng đứng hình khi chỉ 1 follower chết; `asynchronous` không chờ follower nên ghi nhanh và không bị chặn nhưng có thể mất giao dịch mới commit nếu Leader chết; còn `semi-synchronous` chỉ chờ ít nhất 1 (hoặc quorum) follower xác nhận để cân bằng giữa độ bền và khả năng chịu lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích những tình huống dữ liệu đã được leader xác nhận nhưng vẫn có thể mất khi leader gặp sự cố ra sao?"
+        knowledge: "Cần xác định các khe hở gây mất dữ liệu đã ACK: với replication bất đồng bộ, giao dịch vừa commit trên Leader chưa kịp truyền sang bất kỳ Follower nào khi Leader chết đột ngột và cụm promote Follower cũ hơn; ngay cả với bán đồng bộ, có thể xảy ra nếu follower vừa nhận log mới chỉ giữ trong bộ nhớ chưa flush đĩa (nếu không cấu hình flush/apply), hoặc khi failover chọn nhầm follower có log cũ hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh đổi độ trễ ghi và mức bảo vệ dữ liệu như thế nào khi yêu cầu một hoặc nhiều replica xác nhận?"
+        knowledge: "Cần phân tích chi phí mạng và xác suất sống sót: yêu cầu `k` replica xác nhận trước khi báo commit giúp hệ thống chịu được tối đa `k` lỗi phần cứng mất dữ liệu đồng thời (chỉ tính với replica ở các fault domain/AZ tách biệt), nhưng độ trễ ghi sẽ bị kéo theo nút chậm thứ `k` nhanh nhất (RTT mạng + thời gian flush đĩa) và tăng nguy cơ nghẽn ghi nếu số replica khả dụng tụt xuống dưới `k + 1`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt physical replication và logical replication về dữ liệu truyền đi, khả năng tương thích và mục đích sử dụng ra sao?"
+        knowledge: "Cần so sánh ba khía cạnh: `physical replication` truyền từng byte thay đổi ở mức block/page vật lý (WAL/storage block), đòi hỏi cùng phiên bản major/kiến trúc nhưng nhanh và đồng bộ toàn bộ cụm cho HA; còn `logical replication` giải mã thay đổi thành bản ghi logic ở mức dòng (`INSERT`/`UPDATE`/`DELETE`), độc lập định dạng vật lý nên hỗ trợ sao chép chọn lọc từng bảng, khác phiên bản (zero-downtime upgrade) và đồng bộ sang hệ thống phân tích/CDC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vai trò của write-ahead log hoặc change log trong việc đưa thay đổi từ leader đến follower như thế nào?"
+        knowledge: "Cần nắm cơ chế dùng `WAL` / `binlog` / `oplog` làm nguồn chân lý có thứ tự toàn phần cho replication: thay vì bắt follower thực thi lại các hàm không tất định (như `NOW()`, `RAND()`) dễ gây lệch dữ liệu (như statement-based replication cũ), log ghi lại chuỗi thay đổi vật lý hoặc row-based theo vị trí tăng dần (LSN/GTID), đảm bảo mọi follower tái tạo đúng cùng một trạng thái theo đúng thứ tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế cơ chế follower bắt kịp leader sau khi mất kết nối trong một khoảng thời gian như thế nào?"
+        knowledge: "Cần hiểu quy trình catch-up dựa trên vị trí log: follower lưu cục bộ mốc LSN/offset cuối cùng đã nhận/áp dụng; khi kết nối lại, follower gửi mốc này lên leader để xin truyền bù từ điểm đứt gãy thông qua replication slot hoặc log giữ trên leader. Nếu khoảng cách quá lớn khiến WAL cần thiết đã bị dọn, hệ thống phải có cơ chế fallback sang đồng bộ lại từ snapshot mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt sao chép theo snapshot ban đầu và truyền thay đổi liên tục trong quá trình bổ sung replica như thế nào?"
+        knowledge: "Cần nắm phối hợp hai pha khi dựng replica mới mà không dừng Leader: pha 1 lấy một `consistent snapshot` tại một vị trí log xác định `L0` (không khóa ghi dài) và sao chép sang node mới; pha 2 chuyển sang streaming liên tục toàn bộ thay đổi trong log từ mốc `L0` trở đi để bù những thay đổi phát sinh trong lúc copy snapshot cho tới khi bắt kịp thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đọc từ Replica, Replica Lag và Quản lý Follower"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện nguy cơ replica đọc dữ liệu cũ khi ứng dụng vừa ghi lên leader như thế nào?"
+        knowledge: "Cần hiểu hiện tượng `replication lag` trong mô hình bất đồng bộ: ngay sau khi Leader trả về kết quả commit cho client, bản ghi log có thể đang trên đường truyền hoặc chờ áp dụng trên Follower, khiến lệnh đọc kế tiếp gửi vào Follower không thấy dữ liệu vừa tạo/sửa (gây cảm giác mất dữ liệu hoặc lỗi logic như vừa tạo đơn xong vào xem chi tiết báo 404)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế read-your-writes consistency trong ứng dụng đọc từ replica bằng những cơ chế nào?"
+        knowledge: "Cần nắm các kỹ thuật thực thi `read-your-own-writes`: định tuyến các dữ liệu chính người dùng vừa sửa (hoặc đọc trong cửa sổ vài giây sau khi ghi dựa trên timestamp lần ghi cuối) về Leader; hoặc dùng dấu mốc tiến độ sao chép (`LSN`/`watermark`/`bookmark`) gắn kèm phiên người dùng để chỉ cho phép đọc từ những follower đã áp dụng vượt qua mốc ghi đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải quyết trường hợp người dùng đọc trên nhiều replica và thấy dữ liệu quay về phiên bản cũ ra sao?"
+        knowledge: "Cần nhận diện nguyên nhân lỗi `non-monotonic read`: bộ cân bằng tải định tuyến hai request đọc liên tiếp của cùng một người dùng sang hai follower có độ trễ khác nhau (lần 1 vào follower nhanh thấy dữ liệu mới, lần 2 vào follower chậm hơn thấy dữ liệu cũ). Cách giải quyết gồm gắn phiên người dùng cố định vào một replica (`session affinity` theo `user_id` với fallback khi lỗi) hoặc kiểm tra mốc phiên bản/LSN tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích tính chất monotonic reads và cách duy trì nó khi chuyển giữa các replica như thế nào?"
+        knowledge: "Cần định nghĩa chính xác `monotonic reads`: một tiến trình/người dùng sau khi đã đọc được trạng thái dữ liệu tại thời điểm `t` sẽ không bao giờ đọc thấy trạng thái cũ hơn `t` ở các lần đọc sau (thời gian không đi lùi, dù vẫn có thể đọc trễ hơn thực tế). Khi buộc phải chuyển giữa các replica (như khi replica cũ lỗi), cần mang theo mốc phiên bản/LSN cao nhất client từng thấy và đợi replica mới bắt kịp mốc đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn định tuyến truy vấn đọc sang leader hoặc follower dựa trên yêu cầu độ mới của dữ liệu ra sao?"
+        knowledge: "Cần phân loại workload đọc theo ngưỡng chấp nhận độ trễ (staleness tolerance): các truy vấn gắn với giao dịch tiền/tồn kho, kiểm tra điều kiện trước khi ghi hoặc luồng read-your-writes phải đi qua `Leader` (hoặc quorum đọc); còn các truy vấn tìm kiếm công khai, trang tin, báo cáo/analytics nặng có thể gửi sang `Follower` kèm cơ chế fallback nếu follower lag vượt ngưỡng SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ hạn chế ảnh hưởng của replica lag đối với một dashboard vận hành thời gian gần thực như thế nào?"
+        knowledge: "Cần kết hợp giải pháp kiến trúc và trải nghiệm người dùng: tách riêng `read replica` chuyên dụng cho báo cáo/dashboard để không cạnh tranh I/O với replica phục vụ ứng dụng; theo dõi và hiển thị rõ độ trễ dữ liệu (data freshness timestamp) trên dashboard; dùng truy vấn tổng hợp định kỳ hoặc materialized view có kiểm soát thay vì quét bảng lớn trực tiếp gây nghẽn replay trên follower."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đo độ trễ sao chép bằng log position, thời điểm commit hoặc các chỉ số sẵn có trong hệ thống ra sao?"
+        knowledge: "Cần phân biệt hai cách đo bổ trợ cho nhau: đo theo **lượng dữ liệu** (`byte/offset lag` giữa vị trí log hiện tại của Leader với vị trí đã nhận/flush/replay của Follower — chính xác ngay cả khi không có lưu lượng ghi mới); và đo theo **thời gian** (dùng bảng heartbeat ghi timestamp định kỳ từ Leader rồi so sánh với thời gian đọc trên Follower, chính xác hơn mốc commit thô khi tải ghi thưa thớt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt lag do mạng, do follower xử lý chậm và do lượng ghi tăng đột biến như thế nào?"
+        knowledge: "Cần tách rời các chặng trên đường ống sao chép: nếu `sent/write lag` (khoảng cách giữa log Leader và log đã nhận ở Follower) tăng cao kèm mất gói/RTT tăng thì nghẽn nằm ở **mạng** hoặc băng thông gửi; nếu Follower đã nhận đủ log (`flush_lsn` sát Leader) nhưng `replay lag` tăng mạnh kèm CPU/disk I/O trên Follower bão hòa hoặc đụng khóa truy vấn đọc dài thì do **follower áp dụng chậm**; còn nếu mọi follower cùng tụt trong đợt batch lớn trên Leader thì do **bão ghi đột biến**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định giới hạn cần áp dụng khi một follower chậm không thể theo kịp tốc độ cập nhật từ leader ra sao?"
+        knowledge: "Cần bảo vệ cả Leader lẫn tính đúng đắn đọc của ứng dụng khi một follower tụt hậu quá xa: trên Leader, đặt giới hạn dung lượng log giữ lại (`max_slot_wal_keep_size` / retention) để một follower chết/chậm không làm đầy đĩa đánh sập Leader; ở tầng định tuyến đọc, cấu hình ngưỡng `max_lag` để tự động loại follower quá chậm ra khỏi pool đọc (circuit breaker) cho tới khi bắt kịp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức bổ sung replica mới mà không gây quá tải leader hoặc làm gián đoạn truy vấn như thế nào?"
+        knowledge: "Cần tránh lấy snapshot trực tiếp từ Leader đang cao tải: ưu tiên nhân bản snapshot từ một **follower khỏe mạnh sẵn có** (hoặc khôi phục từ bản backup vật lý gần nhất rồi chỉ stream phần WAL chênh lệch), giới hạn băng thông truyền dữ liệu (network/disk throttling), và chỉ đưa replica mới vào danh sách nhận traffic đọc sau khi đã bắt kịp lag và làm ấm cache (cache warmup)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Failover, Split-Brain và Fencing trong Single-Leader"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả những bước cần thực hiện khi leader ngừng hoạt động để chọn leader mới an toàn như thế nào?"
+        knowledge: "Cần nắm quy trình failover chuẩn gồm bốn bước: phát hiện Leader mất khả năng hoạt động qua health check với timeout hợp lý (tránh phản ứng nhầm khi GC pause hay nghẽn mạng ngắn); bầu chọn `Follower` mới có dữ liệu mới nhất (vị trí log cao nhất hoặc được consensus quorum xác nhận); nâng cấp (`promote`) và cô lập Leader cũ; rồi cập nhật cấu hình định tuyến để client gửi lệnh ghi sang Leader mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá lợi ích và rủi ro của failover tự động so với failover thủ công trong một dịch vụ quan trọng ra sao?"
+        knowledge: "Cần cân nhắc giữa tốc độ phục hồi và mức độ rủi ro dữ liệu: failover tự động rút ngắn `RTO` xuống vài giây-vài chục giây không cần con người trực, nhưng có rủi ro false-positive failover (chập chờn mạng gây đảo leader liên tục hoặc mất bản ghi chưa kịp đồng bộ ở chế độ async); trong khi failover thủ công đảm bảo con người kiểm chứng trạng thái trước khi promote (tránh mất dữ liệu ngoài ý muốn) nhưng `RTO` kéo dài nhiều phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích split-brain và các điều kiện có thể khiến hai node cùng tin mình là leader như thế nào?"
+        knowledge: "Cần hiểu bản chất `split-brain`: do phân hoạch mạng, một node Leader cũ bị cô lập khỏi phần còn lại nhưng vẫn sống và tiếp tục nhận ghi từ một nhóm client, trong khi phần đa số cụm tưởng Leader cũ đã chết nên bầu một Follower lên làm Leader mới — dẫn đến hai node cùng chấp nhận lệnh ghi độc lập, làm phân kỳ và xung đột dữ liệu không thể tự gộp lại an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế cơ chế fencing để ngăn leader cũ tiếp tục ghi sau khi cụm đã chuyển quyền như thế nào?"
+        knowledge: "Cần vận dụng hai lớp phòng vệ fencing: ở tầng hạ tầng dùng cơ chế `STONITH` (tắt nguồn/cắt mạng node cũ qua IPMI/cloud API) hoặc cơ chế lease hết hạn buộc Leader cũ tự hạ cấp sang read-only khi mất kết nối với consensus quorum; ở tầng lưu trữ/ứng dụng dùng `fencing token` tăng đơn điệu gắn vào mọi yêu cầu ghi để storage/proxy từ chối mọi gói tin mang token cũ hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quản lý term, epoch hoặc generation number để nhận biết quyền lãnh đạo đã thay đổi như thế nào?"
+        knowledge: "Cần nắm vai trò đồng hồ logic phân biệt nhiệm kỳ lãnh đạo (`term` trong Raft, `epoch`/`generation` trong các hệ consensus): mỗi lần bầu Leader mới, số `term` tăng nghiêm ngặt; mọi thông điệp heartbeat, replicate log hay fencing token đều đính kèm số term hiện tại. Nếu một node nhận được thông điệp hoặc yêu cầu mang `term` cao hơn, nó lập tức biết mình đã lỗi thời và từ bỏ vai trò Leader."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phát hiện và xử lý tình trạng leader cũ quay trở lại với dữ liệu chưa được replica mới xác nhận ra sao?"
+        knowledge: "Cần hiểu hiện tượng lịch sử log phân nhánh (diverged timeline): Leader cũ có các bản ghi chưa kịp sao chép sang Leader mới trước khi sập; khi khởi động lại, không được nối thẳng vào replication vì dữ liệu hai bên không khớp. Cách xử lý gồm kiểm tra lệch timeline/LSN, thu hồi hoặc tách riêng các giao dịch thừa của Leader cũ để đối soát thủ công nếu nghiệp vụ cần, rồi dùng `pg_rewind` hoặc dựng lại từ snapshot của Leader mới để biến nó thành Follower sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra điều kiện nào trước khi tự động chuyển hướng kết nối ứng dụng sang leader mới?"
+        knowledge: "Cần kiểm chứng đồng thời ba yếu tố trước khi mở cổng ghi cho ứng dụng: cụm consensus xác nhận Leader mới đã hoàn tất promote và nhận quyền ghi (read-write mode, không còn là replica); Leader cũ đã bị cô lập/hạ cấp thành công (fencing hoàn tất để tránh split-brain); và lớp proxy/DNS/service discovery (kèm connection pool drain kết nối cũ) đã trỏ chính xác về địa chỉ Leader mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xây dựng kịch bản thử failover để xác minh RPO, RTO và mức gián đoạn dịch vụ như thế nào?"
+        knowledge: "Cần tổ chức diễn tập game day trên môi trường staging tương đương production dưới tải nền liên tục: chạy một luồng ghi đánh số tuần tự có ghi nhận timestamp ACK ở client, chủ động ngắt đột ngột node Leader (cả kịch bản kill process lẫn cắt mạng network partition), rồi đo thời gian từ lúc ngắt tới khi request ghi mới thành công lại (`RTO`), kiểm tra số bản ghi đã ACK nhưng biến mất (`RPO`), và xác nhận không xảy ra split-brain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Multi-Leader Replication và Xử lý xung đột ghi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả đường đi của lệnh ghi trong kiến trúc multi-leader khi hai trung tâm dữ liệu nhận ghi đồng thời như thế nào?"
+        knowledge: "Cần nắm mô hình chấp nhận ghi cục bộ rồi đồng bộ bất đồng bộ liên vùng: client ở mỗi DC gửi lệnh ghi thẳng tới Leader cục bộ gần nhất và nhận phản hồi nhanh ngay sau khi Leader đó lưu xong; sau đó các Leader trao đổi luồng thay đổi (change log) bất đồng bộ cho nhau qua mạng WAN để áp dụng các ghi nhận từ DC kia, nơi xung đột có thể nảy sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn multi-leader cho những trường hợp địa lý hoặc làm việc ngoại tuyến nào?"
+        knowledge: "Cần nhận diện các bài toán thực sự cần ghi tại chỗ: ứng dụng đa khu vực địa lý muốn độ trễ ghi thấp tại nhiều châu lục và chịu được đứt cáp liên vùng (khi single-leader buộc toàn cầu phải vượt WAN về một điểm); ứng dụng chạy ngoại tuyến (offline-first trên di động/máy tính như lịch, ghi chú) nơi mỗi thiết bị đóng vai trò một local leader; và công cụ cộng tác đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dự đoán những loại xung đột nào phát sinh khi cùng một bản ghi được cập nhật trên hai leader ra sao?"
+        knowledge: "Cần phân biệt các dạng xung đột đồng thời: `write-write conflict` khi hai leader cùng cập nhật một trường hoặc hai trường khác nhau của cùng bản ghi; `insert-insert` trùng khóa chính/khóa duy nhất khi hai bên cùng tạo thực thể mới (đặc biệt dễ xảy ra nếu dùng ID tự tăng tuần tự thay vì UUID/dải ID phân tách); và `update-delete conflict` khi một bên sửa trong khi bên kia xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải quyết xung đột last-write-wins và đánh giá nguy cơ mất cập nhật hợp lệ như thế nào?"
+        knowledge: "Cần hiểu cơ chế `Last-Write-Wins (LWW)`: gắn timestamp cho mỗi thao tác ghi và chọn bản ghi có timestamp lớn nhất khi hòa giải (thực tế buộc mọi cập nhật đồng thời phải tụ về một giá trị nhưng làm rơi lặng lẽ các bản ghi hợp lệ có timestamp nhỏ hơn). Hơn nữa do lệch đồng hồ vật lý (clock skew), một bản ghi xảy ra **sau** theo thực tế vẫn có thể mang timestamp nhỏ hơn và bị ghi đè mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng version vector hoặc thông tin nguyên nhân kết quả để nhận biết các bản cập nhật đồng thời như thế nào?"
+        knowledge: "Cần nắm nguyên lý quan hệ xảy ra trước (happens-before) của `version vector` / `dotted version vector`: mỗi phiên bản dữ liệu lưu bộ đếm phiên bản theo từng replica/client. Khi so sánh hai vector V1 và V2, nếu mọi thành phần của V1 <= V2 và tồn tại ít nhất một thành phần nhỏ hơn hẳn thì V2 là bản kế tiếp ghi đè hợp lệ (quan hệ nhân quả); còn nếu V1 có thành phần lớn hơn và V2 cũng có thành phần khác lớn hơn thì hai cập nhật là **đồng thời (concurrent)** và xung đột cần được giữ lại để hòa giải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế quy tắc hòa giải xung đột cho giỏ hàng, hồ sơ người dùng và số dư tài khoản ra sao?"
+        knowledge: "Cần chọn chiến lược hòa giải phụ thuộc chặt vào ngữ nghĩa miền nghiệp vụ: với `giỏ hàng`, có thể hợp nhất tập phần tử (set union hoặc CRDT kèm tombstone cho thao tác xóa để không mất mặt hàng vừa thêm); với `hồ sơ người dùng`, gộp ở cấp từng trường (field-level merge) hoặc giữ cả hai bản ghi cho người dùng/LWW giải quyết; còn với `số dư tài khoản`, tuyệt đối không dùng multi-leader bất đồng bộ vì không thể hòa giải âm tiền an toàn mà phải định tuyến về một leader/consensus hoặc mô hình ghi sổ cộng trừ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chứng minh giới hạn của đồng hồ vật lý khi dùng timestamp để xếp thứ tự cập nhật trong môi trường phân tán như thế nào?"
+        knowledge: "Cần phân biệt đồng hồ thời gian thực (`time-of-day clock` đồng bộ qua NTP — có thể chạy nhanh/chậm lệch hàng chục mili-giây hoặc nhảy lùi khi hiệu chỉnh NTP) với đồng hồ đơn điệu (`monotonic clock` chỉ đo khoảng thời gian trên một máy chứ không so sánh được giữa các máy). Vì vậy so sánh timestamp vật lý giữa hai máy chủ khác nhau không đảm bảo đúng thứ tự nhân quả thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tận dụng Lamport clock hoặc logical clock để mô tả quan hệ xảy ra trước giữa các sự kiện như thế nào?"
+        knowledge: "Cần nắm quy tắc cập nhật bộ đếm số nguyên của `Lamport clock` (tăng trước mỗi sự kiện cục bộ và khi nhận tin nhắn thì đặt thành `max(local, msg_ts) + 1`): đảm bảo tính chất một chiều `nếu A xảy ra trước B thì L(A) < L(B)`, và kết hợp node ID để tạo thứ tự toàn phần (total ordering). Tuy nhiên cũng cần biết giới hạn của Lamport scalar clock: từ `L(A) < L(B)` không suy ngược lại được A có gây ra B hay hai sự kiện là đồng thời (vốn cần vector clock)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn cách phát hiện và loại bỏ vòng lặp sao chép trong một cấu hình multi-leader như thế nào?"
+        knowledge: "Cần nắm nguyên nhân tạo vòng lặp vô tận trong mô hình topology hình sao, vòng tròn hoặc lưới toàn phần (A gửi cho B, B lại phát tiếp sang C rồi quay lại A): giải pháp chuẩn là gắn định danh duy nhất cho nguồn phát sinh hoặc danh sách các `node ID` đã đi qua trên mỗi bản ghi thay đổi; khi một leader nhận được thay đổi đã chứa ID của chính mình trong lộ trình thì lập tức bỏ qua không áp dụng và không chuyển tiếp nữa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế khả năng ghi khi hai vùng mạng bị tách rời và sau đó đồng bộ trở lại ra sao?"
+        knowledge: "Cần thiết kế cơ chế chống mất mát và chống bão đồng bộ lúc nối mạng lại: trong khi bị chia cắt, mỗi vùng lưu cục bộ thay đổi vào queue/log có dung lượng đệm đủ lớn (kèm giới hạn dữ liệu/xung đột nghiệp vụ nhạy cảm không cho ghi offline); khi nối lại mạng, cần điều tiết tốc độ đồng bộ (backpressure/throttling) để tránh bão băng thông WAN, áp dụng cơ chế hòa giải tất định (deterministic conflict resolution) sao cho mọi leader hội tụ về cùng một trạng thái cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá chi phí đồng bộ giữa các vùng địa lý khi người dùng được phép ghi cục bộ như thế nào?"
+        knowledge: "Cần tính toán cả chi phí kỹ thuật lẫn chi phí tài chính của mô hình multi-leader đa vùng: chi phí băng thông truyền dữ liệu chéo vùng (cross-region egress traffic), tải CPU/I/O tăng ở mỗi vùng vì vừa xử lý ghi cục bộ vừa áp dụng bản sao từ tất cả các vùng khác, độ phức tạp kiểm thử/vận hành giải quyết xung đột, và xem xét thay thế bằng chiến lược gán home-region theo người dùng (sharded single-leader theo khu vực) khi người dùng hiếm khi di chuyển vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Leaderless Replication và Cơ chế Quorum (N, R, W)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách leaderless replication phân phối yêu cầu ghi đến nhiều replica như thế nào?"
+        knowledge: "Cần nắm mô hình không phân biệt Leader/Follower (Dynamo-style): không có một node trung tâm làm cổng ghi duy nhất; thay vào đó client (hoặc một coordinator node bất kỳ đóng vai trò điều phối cho request đó) gửi song song yêu cầu ghi tới tất cả `N` replica chịu trách nhiệm cho khóa dữ liệu và coi thao tác thành công ngay khi nhận đủ ít nhất `W` xác nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn replication factor theo yêu cầu chịu lỗi của hệ thống leaderless ra sao?"
+        knowledge: "Cần liên kết replication factor `N` với số node lỗi tối đa cần chịu đựng cho đọc và ghi: với quorum chặt (`R + W > N`), nếu muốn chịu được `f` node chết cùng lúc mà cả đọc lẫn ghi đều tiếp tục hoạt động thì cần ít nhất `N = 2f + 1` (ví dụ `N = 3` chịu 1 node hỏng với `R=2, W=2`; `N = 5` chịu 2 node hỏng với `R=3, W=3`), đồng thời cân đối chi phí nhân bản dung lượng đĩa `N` lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích ý nghĩa của N, R và W trong cơ chế đọc ghi quorum bằng một ví dụ cụ thể như thế nào?"
+        knowledge: "Cần định nghĩa rõ ba tham số trên tập bản sao của một khóa: `N` là tổng số replica lưu khóa đó; `W` là số replica tối thiểu phải xác nhận ghi thành công; `R` là số replica tối thiểu phải truy vấn khi đọc. Qua ví dụ `N = 3, W = 2, R = 2`, minh họa nguyên lý giao tập hợp (pigeonhole principle): tập `W` node đã ghi và tập `R` node được đọc chắc chắn giao nhau ở ít nhất 1 node giữ giá trị mới nhất để đọc nhận biết qua version/timestamp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra điều kiện R + W lớn hơn N và phân tích những giả định khiến kết quả thực tế vẫn có thể khác mong đợi ra sao?"
+        knowledge: "Cần hiểu vì sao bất đẳng thức `R + W > N` là điều kiện cần nhưng **chưa đủ** để đảm bảo linearizability: ngay cả khi `R + W > N`, kết quả đọc vẫn có thể trả dữ liệu cũ nếu xảy ra sloppy quorum, hai lệnh ghi đồng thời tạo xung đột (LWW lệch đồng hồ làm rơi ghi mới), một lệnh ghi thất bại chỉ mới ghi được lên 1 node nhưng chưa rollback và bị lệnh đọc tiếp theo nhìn thấy (chỉ đồng bộ sau đó), hoặc node hỏng mất dữ liệu chưa kịp phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn quorum đọc và ghi cho ứng dụng ưu tiên độ trễ thấp nhưng chấp nhận đọc dữ liệu cũ như thế nào?"
+        knowledge: "Cần biết điều chỉnh `R` và `W` theo mẫu tải ưu tiên tốc độ phản hồi (như `R = 1, W = 1` hoặc `W = 1, R = N` tùy đọc hay ghi nhiều hơn): đặt giá trị nhỏ (thậm chí `1`) cho phép phản hồi ngay khi node gần nhất trả lời mà không phải đợi replica chậm/xa hơn, đánh đổi lại `R + W <= N` nên hai tập đọc-ghi có thể không giao nhau và trả về dữ liệu cũ cho đến khi đồng bộ nền hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thay đổi R và W để ưu tiên xác nhận ghi bền vững hơn trong hệ thống nhiều replica ra sao?"
+        knowledge: "Cần phân tích đánh đổi khi tăng `W` (như `W = N, R = 1` hoặc `W = QUORUM` với `N` lớn): tăng `W` giúp dữ liệu được sao lưu bền vững trên nhiều node ngay tại thời điểm xác nhận ghi và cho phép đọc cực nhanh (`R = 1`), nhưng làm độ trễ ghi tăng theo replica chậm nhất và chỉ cần `N - W + 1` replica không phản hồi là toàn bộ thao tác ghi sẽ thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích sloppy quorum và hinted handoff giúp duy trì khả năng phục vụ khi replica mục tiêu không sẵn sàng như thế nào?"
+        knowledge: "Cần nắm cơ chế nâng cao tính sẵn sàng khi ghi của Dynamo: khi phân hoạch mạng khiến không đủ `W` node chủ (home replicas) trong danh sách `N` phản hồi, `sloppy quorum` cho phép ghi tạm dữ liệu sang các node khỏe mạnh khác nằm ngoài tập `N` ban đầu kèm thông tin chỉ dẫn (`hint`) ghi rõ node đích thực sự; khi mạng nối lại, `hinted handoff` chuyển trả các bản ghi tạm đó về đúng home replicas."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích giới hạn của sloppy quorum đối với bảo đảm đọc được bản ghi mới nhất ra sao?"
+        knowledge: "Cần chỉ ra điểm đánh đổi cốt lõi của `sloppy quorum`: mặc dù vẫn đếm đủ `W` xác nhận ghi, nhưng một số bản ghi đó đang nằm tạm trên các node ngoài tập `N` chứ không nằm trên home replicas. Do đó ngay cả khi cấu hình `R + W > N`, một lượt đọc truy vấn `R` home replicas vẫn hoàn toàn không thấy bản ghi mới cho tới khi quá trình `hinted handoff` hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đồng bộ lại (Repair), Tombstone và Xung đột trong Leaderless"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phát hiện và hòa giải các phiên bản xung đột khi một lượt đọc trả về nhiều giá trị từ các replica như thế nào?"
+        knowledge: "Cần hiểu quy trình xử lý ở coordinator/client khi đọc từ `R` replica và nhận về các giá trị lệch nhau: so sánh metadata phiên bản (như version vector, vector clock hoặc timestamp); nếu một bản cũ hơn theo quan hệ nhân quả thì chọn bản mới hơn; nếu các bản là đồng thời (concurrent siblings) thì hoặc giữ toàn bộ trả về cho ứng dụng tự gộp, hoặc dùng quy tắc tất định (như LWW/CRDT) rồi ghi bản hòa giải ngược lại các replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt read repair và anti-entropy repair trong việc đồng bộ dữ liệu giữa các replica ra sao?"
+        knowledge: "Cần phân biệt hai cơ chế sửa lỗi đồng bộ bổ sung cho nhau: `read repair` chạy thụ động ngay trên đường đọc — khi client đọc từ `R` replica thấy node nào giữ bản cũ hơn, coordinator ghi bản mới đè lên node cũ đó (chỉ sửa những khóa được đọc thường xuyên); còn `anti-entropy repair` là tiến trình chạy nền định kỳ chủ động quét và đối chiếu toàn bộ dữ liệu giữa các replica để sửa cả những dữ liệu lạnh hiếm khi được đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích cách Merkle tree hỗ trợ xác định những vùng dữ liệu khác nhau cần sửa chữa như thế nào?"
+        knowledge: "Cần nắm cấu trúc cây băm phân cấp `Merkle tree` trong anti-entropy repair (như ở Cassandra/Dynamo): các dải khóa (token range) được chia thành nhiều nhánh con và băm từ lá lên gốc. Hai replica trước tiên chỉ trao đổi hash gốc; nếu khớp thì toàn bộ vùng giống hệt nhau (không tốn truyền dữ liệu), còn nếu lệch thì chỉ đi xuống đúng nhánh con có hash khác để tìm chính xác các bản ghi sai lệch ở mức O(log K)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế cơ chế retry an toàn khi client không nhận được phản hồi cho một yêu cầu ghi nhưng nhiều replica đã lưu dữ liệu như thế nào?"
+        knowledge: "Cần hiểu trạng thái lơ lửng khi ghi bị timeout dù đã lưu trên một số replica: nếu client thử lại với khóa/timestamp mới hoặc thao tác cộng dồn (như tăng counter không idempotent) có thể tạo bản ghi kép hoặc sai số; giải pháp là dùng idempotent mutation (gán định danh/version hoặc client timestamp cố định cho cùng một ý định ghi) để lần retry ghi đè chính xác cùng phiên bản mà không sinh xung đột giả hay lặp tác dụng phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ nhận biết và xử lý bản ghi đã xóa xuất hiện trở lại khi một replica vắng mặt quá lâu ra sao?"
+        knowledge: "Cần nắm hiện tượng `zombie data` (dữ liệu đội mồ sống dậy): nếu replica C bị ngắt kết nối khi dữ liệu X bị xóa trên A và B, sau đó dấu xóa trên A và B bị dọn dẹp hết hạn (compaction) trước khi C online trở lại, thì trong đợt anti-entropy hoặc read repair tiếp theo, bản ghi X cũ trên C trông như bản ghi hợp lệ mới và bị sao chép ngược lại A và B. Cách xử lý là không cho replica vắng mặt vượt quá `gc_grace_seconds` quay lại cụm bình thường mà phải rebuild lại từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vai trò của tombstone và thời gian giữ tombstone trong cơ chế sao chép leaderless như thế nào?"
+        knowledge: "Cần hiểu vì sao trong hệ phân tán không được xóa vật lý ngay lập tức: lệnh `DELETE` thực chất ghi một dấu đánh dấu xóa (`tombstone`) kèm timestamp/version mới hơn giá trị cũ để đánh bại bản ghi cũ trên các replica khác khi đồng bộ. Thời gian giữ tombstone (`gc_grace_seconds`) phải đủ dài hơn chu kỳ chạy anti-entropy repair toàn cụm, nhưng giữ quá lâu hoặc xóa hàng loạt tạo nhiều tombstone sẽ làm chậm đường đọc và phình đĩa trước khi compaction dọn sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích ảnh hưởng của thiết bị hoặc node có đồng hồ lệch đến cơ chế giải quyết xung đột ghi như thế nào?"
+        knowledge: "Cần phân tích hai hướng lỗi do clock skew khi dùng LWW theo client/node timestamp: nếu một node chạy đồng hồ **nhanh** hơn thực tế (ví dụ nhanh hơn 1 giờ), mọi bản ghi từ node đó mang timestamp tương lai và mọi bản ghi hợp lệ sau này từ các node khác đều bị LWW âm thầm bỏ qua trong suốt 1 giờ; ngược lại nếu đồng hồ chạy **chậm**, dữ liệu mới của nó luôn thua các bản ghi cũ hơn. Cần đồng bộ NTP chặt, giám sát clock drift hoặc dùng logical/hybrid clock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Các mô hình Nhất quán (Consistency Models)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh consistency mạnh, eventual consistency và các bảo đảm nhất quán theo phiên làm việc như thế nào?"
+        knowledge: "Cần xếp theo phổ độ mạnh nhất quán: `strong consistency` (mọi client tại mọi nơi đều thấy trạng thái mới nhất ngay sau khi ghi hoàn tất — đánh đổi độ trễ/sẵn sàng); `session guarantees` (`read-your-writes`, `monotonic reads`, `monotonic writes` — đảm bảo nhất quán trên góc nhìn của từng phiên người dùng với chi phí nhẹ hơn nhiều); và `eventual consistency` (chỉ hứa hẹn nếu ngừng ghi thì sau một thời gian các bản sao sẽ hội tụ về cùng giá trị)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt linearizability và serializability thông qua hành vi đọc ghi mà ứng dụng có thể quan sát ra sao?"
+        knowledge: "Cần phân biệt hai khái niệm hay bị nhầm lẫn theo trục phạm vi thao tác và thời gian thực: `serializability` là tính chất **cô lập của transaction nhiều đối tượng** (đảm bảo kết quả tương đương một thứ tự tuần tự nào đó, không bắt buộc khớp thứ tự thời gian thực bên ngoài); còn `linearizability` là bảo đảm **thời gian thực trên một đối tượng đơn lẻ** (hễ một lệnh ghi hoàn tất trước khi một lệnh đọc bắt đầu theo đồng hồ thực thì lệnh đọc bắt buộc thấy giá trị mới). Kết hợp cả hai gọi là `strict serializability`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích causal consistency và các quan hệ nhân quả cần bảo toàn trong một ứng dụng cộng tác như thế nào?"
+        knowledge: "Cần nắm mô hình `causal consistency`: mọi thao tác có liên hệ nguyên nhân-kết quả (ví dụ: người A đăng câu hỏi, người B thấy câu hỏi rồi mới đăng câu trả lời) bắt buộc phải hiển thị theo đúng thứ tự đó trên mọi replica (không ai được thấy câu trả lời trước câu hỏi); trong khi các sự kiện độc lập không có quan hệ nhân quả có thể hiển thị theo thứ tự khác nhau ở các node — đây là mô hình mạnh nhất vẫn đạt được khả năng sẵn sàng cao dưới phân hoạch mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế giao diện người dùng chịu được eventual consistency mà không tạo cảm giác dữ liệu bị mất như thế nào?"
+        knowledge: "Cần kết hợp các mẫu thiết kế UX và kỹ thuật frontend/backend: cập nhật lạc quan cục bộ (optimistic UI) trên trình duyệt ngay sau khi ghi thành công; dùng trạng thái trung gian rõ ràng ('Đang xử lý / Đang đồng bộ') thay vì chuyển ngay về màn hình danh sách đọc từ replica trễ; gắn version/LSN phiên hoặc cache ngắn phía client cho dữ liệu người dùng vừa tự tạo; và polling/WebSocket thông báo khi nền tảng đồng bộ xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá mức nhất quán cần thiết cho thông tin sản phẩm, giỏ hàng và quyết toán giao dịch ra sao?"
+        knowledge: "Cần phân tầng yêu cầu nhất quán theo rủi ro tài chính và trải nghiệm: `thông tin mô tả sản phẩm` ít nhạy cảm về mili-giây có thể dùng eventual consistency + cache CDN; `giỏ hàng` cần ít nhất session consistency (`read-your-writes` và `monotonic reads`) để không biến mất món vừa thêm; còn `quyết toán giao dịch / trừ tồn kho / thanh toán` đòi hỏi strong consistency (linearizability/serializability) để không bán quá số lượng hay tính tiền sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra một hệ thống có bảo đảm read-your-writes và monotonic reads bằng thử nghiệm như thế nào?"
+        knowledge: "Cần thiết kế bài kiểm thử tự động mô phỏng replica lag thực tế (bằng tiêm độ trễ mạng trên một follower): cho một client ghi chuỗi giá trị tăng dần `v1, v2, v3...` lên hệ thống rồi đọc ngay lập tức qua nhiều replica khác nhau phía sau load balancer. Hệ thống đạt `read-your-writes` nếu lần đọc ngay sau ghi `vk` luôn thấy `>= vk`, và đạt `monotonic reads` nếu chuỗi giá trị đọc được qua các lần liên tiếp không bao giờ giảm ngược (`vi > vj` với `i < j`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn consistency model cho dữ liệu cấu hình hiếm khi thay đổi nhưng cần được đọc chính xác dựa trên tiêu chí nào?"
+        knowledge: "Cần cân nhắc độ nhạy cảm của cấu hình (feature flags an toàn, khóa phân quyền, cấu hình định tuyến shard/leader): nếu đọc nhầm cấu hình cũ có thể gây vi phạm bảo mật hoặc split-brain, phải chọn `linearizable read` (dù tốn thêm một vòng quorum/leader check hoặc dùng watch/lease có thời hạn rõ ràng); còn nếu là cấu hình giao diện không rủi ro, có thể đọc từ cache cục bộ kèm TTL ngắn và invalidation bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Định lý CAP, PACELC và Phân hoạch mạng (Network Partition)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ áp dụng định lý CAP để phân tích hành vi của một hệ thống khi có phân hoạch mạng như thế nào?"
+        knowledge: "Cần áp dụng đúng phạm vi định lý `CAP`: một hệ thống lưu trữ dữ liệu phân tán chỉ phải chọn giữa `Consistency` (chính xác là linearizability) và `Availability` (mọi request tới node không bị lỗi đều phải trả về phản hồi thành công không báo lỗi) **tại thời điểm xảy ra Network Partition (P)** — vì lỗi mạng chắc chắn xảy ra trong thực tế nên không thể chọn CA cho hệ phân tán đa node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích giới hạn của cách gọi một hệ thống là CP hoặc AP nếu không xét hoạt động cụ thể và điều kiện lỗi như thế nào?"
+        knowledge: "Cần hiểu vì sao nhãn CP/AP quá đơn giản hóa thực tế: cùng một cơ sở dữ liệu có thể cho phép cấu hình quorum linh hoạt theo từng câu truy vấn (`R, W`, `read concern`/`write concern`), hoặc phân biệt hành vi theo loại thao tác (ví dụ đọc vẫn trả kết quả từ phía thiểu số nhưng ghi bị từ chối — tức đọc AP còn ghi CP), và ở trạng thái mạng bình thường hệ thống vẫn có thể đảm bảo cả C lẫn A."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn hành vi trả lỗi, chờ hoặc tiếp tục phục vụ khi replica bị chia tách mạng dựa trên nhu cầu nghiệp vụ ra sao?"
+        knowledge: "Cần gắn quyết định thiết kế dưới partition với chi phí sai lệch dữ liệu: chọn `trả lỗi nhanh / fail-fast` (CP) khi việc ghi sai hoặc đọc dữ liệu cũ gây tổn thất tài chính, bán vượt tồn kho hay lỗi phân quyền; chọn `chờ có giới hạn timeout` nếu sự cố mạng thường tự phục hồi rất nhanh; và chọn `tiếp tục phục vụ` (AP kèm cơ chế hòa giải) khi chi phí ngừng dịch vụ cao hơn chi phí dữ liệu lệch tạm thời (như thu nhận đơn hàng ngoại tuyến hay telemetry)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng mô hình PACELC để đánh giá đánh đổi giữa độ trễ và nhất quán ngay cả khi mạng hoạt động bình thường như thế nào?"
+        knowledge: "Cần nắm phần mở rộng quan trọng của `PACELC` (`If Partition -> A or C; Else -> Latency or Consistency`): khi không có lỗi mạng (`Else`), hệ thống vẫn phải đánh đổi giữa độ trễ thấp (`L` — trả lời ngay từ node gần nhất hoặc bất đồng bộ) và tính nhất quán mạnh (`C` — bắt buộc chờ đồng bộ quorum/liên vùng trước khi trả lời). Nhờ đó giải thích được sự khác nhau giữa hệ thống như Dynamo/Cassandra (`PA/EL`), MongoDB cấu hình mặc định (`PC/EC` hoặc tùy chọn) và Spanner (`PC/EC`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt vai trò của availability trong CAP với chỉ số uptime mà nhóm vận hành thường báo cáo ra sao?"
+        knowledge: "Cần phân biệt hai định nghĩa khác nhau: `Availability` trong CAP có nghĩa rất hẹp và khắt khe là mọi yêu cầu gửi tới một node đang sống đều phải nhận phản hồi hợp lệ (không timeout/lỗi) ngay cả khi node đó bị cô lập khỏi phần còn lại; trong khi `uptime/SLA` vận hành (như 99.99%) đo tỷ lệ thời gian tổng thể hệ thống ở phía đa số phục vụ được người dùng (nên một hệ CP vẫn đạt uptime rất cao nếu failover nhanh và tránh được sự cố mạng diện rộng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định ngưỡng timeout và retry phù hợp để tránh nhầm một node chậm với node đã hỏng như thế nào?"
+        knowledge: "Cần hiểu bài toán không thể phân biệt chắc chắn trong mạng bất đồng bộ (FLP impossibility / false failure detection): đặt timeout quá ngắn khiến node chỉ bị GC pause hoặc nghẽn mạng nhẹ bị đánh dấu chết (gây failover thừa và bão retry); đặt quá dài làm tăng thời gian treo chờ `RTO`. Giải pháp là đo phân vị độ trễ thực tế p99/p99.9, dùng cơ chế phi-accrual failure detector hoặc heartbeat liên tiếp nhiều lần, và dùng exponential backoff + jitter khi retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những dấu hiệu nào giúp bạn phân biệt network partition với tình trạng một node bị tắt hoàn toàn trong hệ thống phân tán?"
+        knowledge: "Cần đối chiếu tín hiệu từ nhiều góc quan sát thay vì chỉ nhìn từ một node: nếu một node chết hẳn (process crash/power off), mọi node khác và hệ thống giám sát hạ tầng (cloud health/out-of-band BMC) đều mất kết nối tới nó và lưu lượng/process biến mất; còn khi xảy ra `network partition`, node bị cô lập vẫn tự hoạt động bình thường, vẫn ghi nhận các request cục bộ từ client cùng phân vùng nhưng chỉ mất kết nối tới nhóm node bên kia ranh giới mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế thí nghiệm phân hoạch mạng để kiểm chứng cam kết consistency và availability của sản phẩm như thế nào?"
+        knowledge: "Cần thiết kế bài kiểm thử tiêm lỗi mạng (như dùng `iptables`/`tc`/Jepsen-style testing): chạy đồng thời các client đọc/ghi từ cả hai phía dự kiến bị chia cắt, cắt hoàn toàn hoặc tạo trễ/mất gói giữa phe thiểu số và phe đa số, rồi kiểm chứng xem phe thiểu số có thực sự từ chối ghi/đọc (nếu cam kết CP) hoặc giữ tính khả dụng (nếu AP), và kiểm tra lịch sử toàn bộ kết quả trả về sau khi nối mạng lại để phát hiện sai lệch tính nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích trường hợp lỗi mạng bất đối xứng khiến các node quan sát trạng thái khác nhau ra sao?"
+        knowledge: "Cần hiểu `asymmetric network partition` (ví dụ A liên lạc được với C, B liên lạc được với C, nhưng A và B không nói chuyện trực tiếp được với nhau; hoặc chỉ một chiều gói tin bị rơi): điều này làm các node có góc nhìn trái ngược về việc ai đang sống/chết, dễ gây bầu cử kéo dài (livelock) hoặc định tuyến vòng vèo nếu client kết nối được tới node mà các node khác không tới được. Giải pháp phải dựa vào consensus majority quorum và thông tin trạng thái chung thay vì kết nối đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kết hợp cơ chế phát hiện lỗi và consensus để giảm nguy cơ bầu nhầm leader như thế nào?"
+        knowledge: "Cần kết hợp bộ phát hiện lỗi cẩn trọng (nhiều nhịp heartbeat lỡ liên tiếp, cơ chế `Pre-Vote` trong Raft để node bị cô lập một chiều không tự ý tăng term làm gián đoạn Leader khỏe mạnh) với điều kiện bắt buộc của `consensus`: ứng viên chỉ trở thành Leader khi giành được phiếu từ **đa số quorum** và chứng minh log của mình cập nhật ít nhất bằng đa số cụm, đồng thời Leader hiện tại dùng lease/heartbeat quorum để tự hạ cấp nếu mất liên lạc với đa số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Thuật toán Consensus và Quản lý Cụm phân tán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của majority quorum trong thuật toán consensus khi một số node không thể liên lạc như thế nào?"
+        knowledge: "Cần nắm tính chất giao nhau bắt buộc của `majority quorum` (`floor(N/2) + 1` trên tổng `N` node): bất kỳ hai tập đa số nào trong cùng một cụm đều phải có ít nhất một node chung. Nhờ đó, dù mạng bị chia cắt thành hai phe, tối đa chỉ một phe giữ được đa số để bầu Leader và xác nhận lệnh mới, đồng thời node giao nhau bảo đảm thông tin về quyết định trước đó được truyền lại cho nhiệm kỳ mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tính số lỗi mà các cụm consensus gồm ba, bốn và năm node có thể chịu được như thế nào?"
+        knowledge: "Cần áp dụng công thức chịu lỗi crash-fault tolerance (`N = 2f + 1` -> số lỗi tối đa chịu được `f = floor((N - 1) / 2)`): cụm `3 node` cần quorum 2 nên chịu được `1` node lỗi; cụm `5 node` cần quorum 3 nên chịu được `2` node lỗi; đáng chú ý cụm `4 node` cần quorum `floor(4/2) + 1 = 3` nên cũng chỉ chịu được `1` node lỗi (bằng cụm 3 node nhưng lại tăng chi phí và nguy cơ chia đôi 2-2 khi phân hoạch), vì vậy luôn ưu tiên số node lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đối chiếu consensus với replication dữ liệu thông thường về mục đích và bảo đảm đạt được như thế nào?"
+        knowledge: "Cần phân biệt phạm vi hai khái niệm: replication thông thường tập trung sao chép dữ liệu và mở rộng tải đọc nhưng thường dựa vào cấu hình ngoài hoặc con người để chọn Leader (dễ mất dữ liệu hoặc split-brain khi mạng lỗi); còn `consensus` giải quyết bài toán **đồng thuận phân tán không cần điểm điều phối đơn lẻ**: đảm bảo mọi node khỏe mạnh nhất trí một thứ tự lệnh duy nhất (total order broadcast), tự động bầu Leader an toàn và loại bỏ split-brain với giả định đa số node sống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả cách Raft sử dụng log replication và leader election để thống nhất thứ tự lệnh như thế nào?"
+        knowledge: "Cần nắm hai cơ chế trụ cột của `Raft`: `Leader Election` dùng randomized election timeout và số `term` tăng dần để bầu duy nhất một Leader mỗi term (kèm kiểm tra độ mới log của ứng viên qua `lastLogTerm`/`lastLogIndex`); còn `Log Replication` đưa mọi lệnh qua Leader gắn chỉ số `(index, term)` truyền qua `AppendEntries` tới các Follower, chỉ đánh dấu committed khi đa số đã lưu và áp dụng tuần tự vào state machine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá ảnh hưởng của việc thêm node hoặc đổi thành viên nhóm consensus đến tính sẵn sàng ra sao?"
+        knowledge: "Cần hiểu rủi ro khi thay đổi cấu hình thành viên (`membership change`) đột ngột từ tập cũ `C_old` sang tập mới `C_new`: nếu các node cập nhật cấu hình ở thời điểm lệch nhau, hai nhóm con có thể cùng hình thành hai đa số độc lập gây split-brain (ví dụ chuyển thẳng từ 3 lên 5 node). Do đó thuật toán chuẩn phải dùng `joint consensus` hoặc thêm/bớt **từng node một** để mọi tập quorum trước và sau luôn giao nhau, đồng thời theo dõi ảnh hưởng độ trễ nếu node mới cần đồng bộ snapshot lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt quorum trong consensus và quorum dữ liệu của mô hình leaderless như thế nào?"
+        knowledge: "Cần so sánh bản chất hai loại quorum: trong `leaderless` (`R + W > N`), quorum chỉ là quy ước đếm số node nhận/trả lời ở tầng client cho từng khóa độc lập và không thiết lập thứ tự toàn phần hay bầu Leader (vẫn có thể xảy ra xung đột đồng thời hoặc sloppy quorum); còn quorum trong `consensus` (`floor(N/2) + 1`) gắn chặt với `term`/Leader election và log có thứ tự toàn phần để đảm bảo mọi quyết định đồng thuận là duy nhất và không đảo ngược."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích thời điểm một giao dịch ghi được coi là committed trong hệ thống dựa trên consensus như thế nào?"
+        knowledge: "Cần nắm ranh giới giữa `logged/replicated` với `committed` trong consensus: một bản ghi mới chỉ được coi là committed khi nó được sao chép vào log của **đa số quorum** trong chính `term` hiện tại của Leader (lưu ý quy tắc an toàn Raft không tự commit trực tiếp mục log của term cũ chỉ bằng đếm số lượng mà phải gián tiếp thông qua một mục của term hiện tại), và khi đã commit thì được đảm bảo tồn tại trên mọi Leader tương lai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế giải pháp xử lý split-brain trong môi trường nhiều data center có giới hạn độ trễ như thế nào?"
+        knowledge: "Cần thiết kế kiến trúc phân bố quorum across-DC hợp lý: đặt các thành viên bỏ phiếu consensus ở **tối thiểu 3 fault domain/DC độc lập** (ví dụ 2-2-1 hoặc 1-1-1 với witness/arbiter node nhẹ ở vùng thứ ba, tuyệt đối không chia đều 2 node ở 2 DC vì đứt cáp liên DC sẽ làm cả 2 mất quorum hoặc bên thứ ba tự bầu), cân bằng vị trí đặt Leader gần nguồn ghi chính để giữ độ trễ commit trong ngưỡng cho phép và tách riêng non-voting read replicas cho các vùng xa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Phân mảnh dữ liệu (Sharding), Định tuyến và Resharding"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng những chỉ số và giới hạn nào để quyết định mở rộng hệ thống bằng sharding sau khi đã có replication?"
+        knowledge: "Cần nhận diện các nút thắt mà replication không thể giải quyết để kích hoạt quyết định `sharding`: thông lượng ghi (write IOPS/CPU) chạm trần của một máy chủ Leader đơn lẻ ngay cả sau khi tối ưu query/index; dung lượng dữ liệu và working set/index vượt quá RAM và đĩa hiệu quả của một node; hoặc thời gian backup/restore/maintenance một node đơn vượt quá ngưỡng RTO/SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn giữa hash sharding và range sharding theo phân bố khóa và mẫu truy vấn ra sao?"
+        knowledge: "Cần đối chiếu ưu nhược điểm của hai chiến lược phân mảnh: `hash sharding` băm khóa để phân bố dữ liệu và tải ghi đồng đều giữa các shard (tránh hotspot theo thứ tự khóa), nhưng làm mất thứ tự liên tiếp nên các truy vấn theo khoảng (`range scan`) buộc phải quét tất cả các shard; còn `range sharding` giữ các khóa gần nhau trên cùng shard giúp range query nhanh, nhưng rất dễ tạo hotspot ghi nếu khóa tăng đơn điệu và cần tách/cân bằng dải động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế shard key để phân phối tải ghi đều và hỗ trợ các truy vấn quan trọng như thế nào?"
+        knowledge: "Cần đánh giá `shard key` theo bốn tiêu chí: có độ phân giải (cardinality) cao và phân bố đều để tránh lệch tải (skew); được xuất hiện trong phần lớn các truy vấn đọc/ghi quan trọng để định tuyến đúng **một shard** (single-shard routing) thay vì scatter-gather; giữ các dữ liệu hay JOIN/giao dịch cùng nhau nằm chung một shard (co-location, như chọn `tenant_id` hoặc `customer_id`); và tránh thay đổi giá trị khóa sau khi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phát hiện shard nóng khi một nhóm khách hàng hoặc một khoảng khóa nhận quá nhiều truy cập ra sao?"
+        knowledge: "Cần giám sát phân bố tải theo **từng shard riêng lẻ** thay vì chỉ nhìn trung bình toàn cụm: phát hiện `hot shard` khi một shard có CPU, IOPS, độ trễ p95/p99, kích thước dữ liệu hoặc hàng đợi khóa cao vọt so với phần còn lại. Để xử lý hotspot cục bộ (như một khách hàng khổng lồ hoặc người nổi tiếng), có thể kết hợp thêm hậu tố ngẫu nhiên/hash vào khóa (key salting), tách riêng tenant lớn sang shard chuyên biệt hoặc đưa lớp cache phía trước cho tải đọc nóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dự đoán tác động của shard key tăng dần theo thời gian lên cân bằng tải trong range sharding như thế nào?"
+        knowledge: "Cần phân tích kịch bản bất cân bằng kinh điển của `range sharding` với khóa tăng dần (như `timestamp` hoặc `auto-increment ID`): mọi bản ghi mới tạo tại thời điểm hiện tại đều rơi vào **cùng một dải khóa cao nhất** và đổ dồn 100% tải ghi vào duy nhất shard cuối cùng trong khi các shard cũ nằm nhàn rỗi; để tránh, phải đổi sang hash sharding, ghép tiền tố phân tán (`tenant_id + timestamp`) hoặc chia nhỏ sẵn các dải tương lai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng consistent hashing để giảm lượng dữ liệu phải di chuyển khi bổ sung node như thế nào?"
+        knowledge: "Cần nắm nguyên lý vòng băm `consistent hashing`: thay vì dùng phép chia lấy dư `hash(key) % N` (khi `N` đổi làm gần như toàn bộ dữ liệu phải chuyển chỗ), consistent hashing ánh xạ cả node và khóa lên cùng một vòng tròn giá trị; khi thêm hoặc bớt một node, trung bình chỉ `1/N` lượng khóa của node liền kề cần di chuyển. Kết hợp thêm `virtual nodes (vnodes)` để phân chia vòng đều hơn giữa các máy vật lý và điều chỉnh trọng số phần cứng khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt dữ liệu của một shard và các replica của shard đó trong sơ đồ triển khai ra sao?"
+        knowledge: "Cần hiểu cách kết hợp hai trục trực giao trong cụm sản xuất: trục ngang chia toàn bộ tập dữ liệu thành các `shard` rời nhau (`S1, S2, S3...`); trục dọc/chịu lỗi nhân bản mỗi shard thành một nhóm replica riêng (`S1-Leader`, `S1-Follower1`, `S1-Follower2`) thường tổ chức dưới dạng một replica set / Raft group đặt trải qua các AZ khác nhau để một node vật lý chết không làm mất bất kỳ shard nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn số shard và replication factor theo tăng trưởng dữ liệu, dung lượng node và khả năng chịu lỗi như thế nào?"
+        knowledge: "Cần phân tách `logical shards` (số phân vùng/vnodes đủ lớn ngay từ đầu hoặc chia động qua range split) với `physical nodes`: tính tổng dung lượng thực tế (`data_size * replication_factor / target_disk_utilization`, thường giữ đĩa dưới 60-70% để chừa chỗ cho compaction/repair/resharding) và tổng IOPS cần thiết chia cho công suất một node, kết hợp `replication factor` (thường 3 across-AZ) để chịu lỗi mà vẫn dự phòng đủ dung lượng khi một node hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế quy trình resharding để di chuyển dữ liệu và lưu lượng truy vấn mà không bỏ sót cập nhật như thế nào?"
+        knowledge: "Cần nắm quy trình `online resharding` an toàn tương tự pha đồng bộ replica: (1) sao chép snapshot dữ liệu của dải khóa cần chuyển sang shard đích; (2) phát luồng thay đổi (CDC/change log) ghi nhận mọi cập nhật phát sinh trong lúc copy cho tới khi shard đích bắt kịp gần như tức thời; (3) tạm dừng hoặc chặn ghi ngắn (vài chục mili-giây) tại mốc chuyển giao cuối, cập nhật bảng định tuyến metadata và kiểm chứng; (4) chuyển traffic sang shard mới rồi mới xóa dữ liệu cũ ở shard nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra độ đúng của dữ liệu sau khi tách hoặc gộp shard bằng cơ chế đối chiếu nào?"
+        knowledge: "Cần thực hiện đối chiếu (reconciliation) trước khi gỡ bỏ dữ liệu ở shard cũ: kiểm tra tổng số bản ghi, hàm băm/checksum theo từng lô khóa giữa nguồn và đích tại trạng thái nhất quán (hoặc liên tục trên luồng CDC), xác minh định tuyến đọc/ghi mới trỏ đúng shard đích cho cả bản ghi cũ lẫn mới, và chỉ xóa dữ liệu ở shard nguồn sau một khoảng thời gian giữ an toàn (cooling-off period)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Truy vấn liên Shard (Cross-Shard), Định danh và Toàn vẹn phân tán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý một truy vấn cần tổng hợp dữ liệu trên nhiều shard để cân bằng tốc độ và tính nhất quán ra sao?"
+        knowledge: "Cần phân biệt hai hướng tiếp cận theo yêu cầu độ tươi dữ liệu: nếu cần số liệu tức thời, coordinator đẩy một phần phép lọc/tổng hợp cục bộ xuống từng shard chạy song song rồi gộp kết quả (partial aggregation); còn nếu truy vấn tổng hợp lặp lại nhiều và chấp nhận trễ nhẹ, nên phát luồng sự kiện (CDC) sang bảng tổng hợp chuyên dụng (materialized view / search index / OLAP store) đã đánh index theo chiều cần tìm thay vì quét toàn bộ shard OLTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt scatter-gather query và truy vấn định tuyến đúng một shard về chi phí tài nguyên như thế nào?"
+        knowledge: "Cần hiểu sự khác biệt lớn về khả năng mở rộng: truy vấn định tuyến đúng một shard (`single-shard query` nhờ có shard key) chỉ chạm đúng 1 shard nên tổng công suất hệ thống tăng tuyến tính khi thêm shard; ngược lại `scatter-gather` gửi truy vấn tới tất cả `K` shard rồi chờ hợp nhất nên tốn gấp `K` lần tài nguyên cụm và bị khuếch đại độ trễ đuôi (`tail latency amplification` — chỉ cần 1 trong `K` shard chậm thì cả câu truy vấn chậm theo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ triển khai định tuyến truy vấn đến đúng shard khi ứng dụng chưa biết node đang giữ khóa dữ liệu ra sao?"
+        knowledge: "Cần nắm ba kiến trúc định tuyến phổ biến: (1) ứng dụng kết nối bất kỳ node nào đóng vai trò coordinator tự chuyển tiếp nội bộ (peer-to-peer routing); (2) qua một lớp `routing proxy / query router` trung gian nắm giữ partition map; (3) `shard-aware client driver` tải sẵn và cache metadata phân mảnh để gửi thẳng request tới đúng node Leader của shard đó nhằm giảm bớt 1 network hop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cập nhật metadata phân vùng và xử lý cache định tuyến cũ trong quá trình di chuyển shard ra sao?"
+        knowledge: "Cần phối hợp nguồn metadata chuẩn (lưu trong consensus store như ZooKeeper/etcd/Raft metadata service) với cơ chế xử lý cache cũ ở client/proxy: khi shard đã chuyển sang node mới, nếu một client dùng cache cũ gửi nhầm tới node cũ, node cũ phải nhận biết dựa trên `epoch` phân vùng và trả về lỗi chuyển hướng (`MOVED` / `NotLeader` / stale routing version) buộc client làm mới bảng định tuyến và gửi lại request sang node mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những rủi ro của cross-shard JOIN và chọn cách tổ chức dữ liệu thay thế như thế nào?"
+        knowledge: "Cần nắm chi phí mạng và bộ nhớ rất cao của `cross-shard JOIN` (phải kéo lượng lớn dữ liệu qua mạng về coordinator hoặc trộn giữa các node, dễ gây nghẽn và mất cô lập snapshot). Các cách tổ chức thay thế gồm: gom các bảng hay JOIN chung về cùng shard theo khóa cha (`co-located sharding`), sao chép bảng tham chiếu nhỏ (broadcast/replicated lookup tables) lên mọi shard, phi chuẩn hóa trường hay dùng, hoặc tách sang lớp tìm kiếm/OLAP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý uniqueness của khóa định danh khi dữ liệu trải trên nhiều shard như thế nào?"
+        knowledge: "Cần hiểu vì sao một `UNIQUE` index cục bộ trên từng shard không ngăn được trùng lặp giá trị nằm ở hai shard khác nhau (ví dụ `email` khi bảng `users` lại shard theo `user_id`): giải pháp gồm chọn chính trường cần duy nhất làm shard key (để mọi bản ghi trùng rơi vào cùng một shard), hoặc duy trì một bảng chỉ mục ánh xạ toàn cục (lookup table shard theo `email` -> `user_id`) kèm xử lý đăng ký/cập nhật hai bước có idempotency/saga."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chọn chiến lược cấp phát ID phân tán đáp ứng yêu cầu duy nhất, thứ tự và thông lượng ra sao?"
+        knowledge: "Cần so sánh các cơ chế sinh ID không phụ thuộc điểm nghẽn đơn: `UUIDv4` (duy nhất phi tập trung hoàn toàn nhưng ngẫu nhiên gây phân mảnh B-tree); `Snowflake` / `UUIDv7` (kết hợp timestamp + node/worker ID + sequence cục bộ để vừa duy nhất toàn cục, vừa tăng gần theo thứ tự thời gian thân thiện B-tree và đạt thông lượng cực cao tại chỗ — lưu ý xử lý lệch/lùi đồng hồ); và `Hi-Lo` / dải ID cấp theo lô từ DB tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Giao dịch phân tán (2PC) và Mẫu Saga"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vấn đề của giao dịch cập nhật nhiều shard khi không có một cơ chế commit chung như thế nào?"
+        knowledge: "Cần chỉ ra ranh giới bị phá vỡ khi cập nhật trải trên nhiều node/shard độc lập: giao dịch ACID cục bộ của từng node không biết trạng thái của node khác; nếu node A commit xong nhưng node B thất bại (lỗi mạng, vi phạm ràng buộc, mất điện), dữ liệu rơi vào trạng thái nửa vời bất nhất (ví dụ tiền đã trừ ở shard 1 nhưng chưa cộng ở shard 2) và không thể tự rollback cục bộ trên A được nữa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả các pha và trạng thái lỗi của two-phase commit trong một giao dịch phân tán ra sao?"
+        knowledge: "Cần nắm hai pha của giao thức `2PC`: ở pha 1 (`Prepare`), Coordinator gửi yêu cầu chuẩn bị tới tất cả Participants — mỗi participant thực thi thay đổi, giữ khóa, ghi trạng thái `prepared` xuống WAL bền vững rồi trả lời `Yes/No`; ở pha 2 (`Commit`/`Abort`), chỉ khi **tất cả** đều trả lời `Yes`, Coordinator ghi quyết định `Commit` xuống log rồi mới gửi lệnh thực hiện hoàn tất (ngược lại gửi `Abort` nếu có bất kỳ bên nào `No` hoặc timeout)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý tình huống coordinator lỗi sau khi các participant đã chuẩn bị commit nhưng chưa biết quyết định cuối cùng như thế nào?"
+        knowledge: "Cần hiểu trạng thái `in-doubt` nguy hiểm của Participant: một khi Participant đã trả lời `Yes` ở pha 1, nó **mất quyền tự ý abort hay commit** và bắt buộc phải giữ chặt các khóa ghi đồng thời đợi quyết định từ Coordinator. Để khôi phục, Coordinator phải ghi log quyết định xuống đĩa bền vững trước khi phát pha 2 và chạy quy trình phục hồi khi khởi động lại (hoặc chạy Coordinator trên cụm consensus HA để không bị mất trạng thái quyết định)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá nhược điểm blocking của two-phase commit và tác động lên khả năng sẵn sàng ra sao?"
+        knowledge: "Cần nhận diện `2PC` là giao thức có tính chất **blocking**: nếu Coordinator chết đúng lúc giữa pha 1 và pha 2, mọi Participant đã `Prepared` đều bị kẹt giữ khóa vô thời hạn cho đến khi Coordinator hồi sinh, làm tắc nghẽn mọi giao dịch khác chạm vào cùng dữ liệu và nhân xác suất lỗi theo số node tham gia (chỉ cần 1 participant chậm/chết ở pha 1 là cả giao dịch thất bại). Vì vậy 2PC hiếm khi dùng qua ranh giới microservice lỏng lẻo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt vai trò của consensus với two-phase commit khi yêu cầu vừa chịu lỗi vừa giữ tính nguyên tử như thế nào?"
+        knowledge: "Cần phân biệt mục tiêu hai cơ chế bổ trợ nhau: `2PC` thực hiện **atomic commit** qua nhiều phân vùng dữ liệu khác nhau (mỗi bên làm một việc khác nhau nhưng phải cùng thành công hoặc cùng hủy, không có khả năng chịu lỗi nếu Coordinator chết); còn `consensus` (Raft/Paxos) sao chép **cùng một log** trên nhiều replica để chịu lỗi node. Trong các hệ thống NewSQL hiện đại (như Spanner/CockroachDB), mỗi shard là một nhóm Raft (không chặn khi một node chết) đóng vai trò Coordinator/Participant cho 2PC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn giữa giao dịch phân tán đồng bộ và eventual consistency cho các nghiệp vụ nhiều dịch vụ dựa trên tiêu chí nào?"
+        knowledge: "Cần đánh giá theo ranh giới sở hữu dữ liệu và yêu cầu SLA: trong cùng một hệ DB phân tán nội bộ có hạ tầng consensus tốt và yêu cầu bất biến tức thời (như chuyển khoản lõi), có thể dùng giao dịch phân tán đồng bộ; còn giữa các microservice độc lập sở hữu DB riêng, ưu tiên `eventual consistency` qua mẫu Saga/Outbox để giữ tính tự chủ, sẵn sàng cao và tránh khóa liên dịch vụ — chấp nhận thiết kế nghiệp vụ xử lý trạng thái trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế saga với các bước bù trừ cho quy trình đặt hàng, thanh toán và giữ chỗ như thế nào?"
+        knowledge: "Cần nắm cấu trúc mẫu `Saga` (choreography hoặc orchestration): chia quy trình thành chuỗi giao dịch cục bộ (`T1: tạo đơn Pending` -> `T2: giữ tồn kho` -> `T3: trừ tiền thanh toán` -> `T4: xác nhận đơn`), mỗi bước có thể hoàn tác `Ti` đi kèm một giao dịch bù trừ ngữ nghĩa `Ci` (`C2: nhả tồn kho`, `C1: hủy đơn`) chạy theo thứ tự ngược lại nếu bước sau thất bại, kết hợp khái niệm **pivot transaction** (điểm không quay đầu) và trạng thái trung gian rõ ràng để che giấu độ trễ cô lập (vì Saga không có tính chất I - Isolation của ACID)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý trường hợp thao tác bù trừ trong saga cũng thất bại và phải thử lại nhiều lần ra sao?"
+        knowledge: "Cần nắm nguyên tắc thiết kế bước bù trừ (`compensating action`): các bước bù trừ (và các bước sau pivot transaction) phải có **tính tất yếu phải thành công về mặt kỹ thuật (retriable)** — nghĩa là bắt buộc phải viết idempotent để retry vô hạn (kèm backoff và Dead Letter Queue/cảnh báo can thiệp thủ công nếu lỗi kéo dài bất thường) chứ không được bỏ cuộc giữa chừng vì không có cơ chế rollback cho chính thao tác bù trừ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Idempotency, Transactional Outbox, Sự kiện bất đồng bộ và CRDT"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế idempotency key để ngăn phát sinh giao dịch trùng khi hệ thống gửi lại yêu cầu như thế nào?"
+        knowledge: "Cần nắm cơ chế thực thi `idempotency key`: client sinh khóa duy nhất cho mỗi thao tác nghiệp vụ gửi qua header/payload; server lưu khóa này vào bảng trạng thái (kèm ràng buộc `UNIQUE`) trong **cùng một transaction DB** với thay đổi dữ liệu chính, kiểm tra khóa đã tồn tại hay chưa (trả về kết quả đã lưu nếu đã hoàn tất, báo đang xử lý nếu concurrent request trùng đến sớm) và đặt chính sách hết hạn TTL phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng transactional outbox để đồng bộ thay đổi cơ sở dữ liệu và phát hành sự kiện như thế nào?"
+        knowledge: "Cần giải quyết bài toán dual-write (ghi DB xong nhưng gửi Kafka/RabbitMQ lỗi, hoặc gửi sự kiện xong nhưng DB rollback): ghi bản ghi sự kiện vào bảng `outbox` nằm trong **chính transaction ACID cục bộ** cùng với bảng nghiệp vụ; sau đó một tiến trình relay riêng (polling hoặc CDC đọc WAL như Debezium) đọc các sự kiện đã commit từ bảng `outbox` và đẩy ra message broker theo cam kết `at-least-once`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vì sao việc nhận một sự kiện đúng một lần khó bảo đảm xuyên nhiều hệ thống và bạn sẽ thiết kế xử lý ra sao?"
+        knowledge: "Cần nắm bản chất của mạng phân tán (bài toán Hai vị tướng): dù broker hỗ trợ truyền tin nội bộ, ở ranh giới giữa broker và các dịch vụ ngoài cùng DB riêng luôn có khe hở sau khi xử lý xong nhưng chưa kịp ACK (hoặc ngược lại). Vì `exactly-once delivery` thuần túy bất khả thi qua ranh giới độc lập, kiến trúc chuẩn chuyển sang **`at-least-once delivery` + `idempotent consumer`** (lưu `event_id` đã xử lý trong cùng transaction với tác vụ đích) để đạt hiệu ứng **effectively-once processing**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quản lý thứ tự sự kiện và phiên bản thực thể khi các bản cập nhật được truyền bất đồng bộ qua nhiều dịch vụ như thế nào?"
+        knowledge: "Cần nắm hai kỹ thuật chống đảo lộn thứ tự (out-of-order events): khi phát sự kiện, đặt khóa phân vùng message (`partition key = entity_id`) để broker giữ thứ tự tương đối trên cùng thực thể; ở phía consumer, bắt buộc gắn số phiên bản đơn điệu (`version`/`sequence`/`epoch`) lên mỗi sự kiện và dùng cập nhật có điều kiện (`WHERE version < :new_version`) để bỏ qua các sự kiện cũ đến muộn thay vì ghi đè dữ liệu mới hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những loại dữ liệu nào phù hợp với CRDT và bạn sẽ giải thích cơ chế hợp nhất cập nhật đồng thời giữa các replica ra sao?"
+        knowledge: "Cần hiểu cấu trúc toán học của `CRDT` (Conflict-Free Replicated Data Types — tính chất giao hoán, kết hợp và lũy đẳng `merge(A, B) = merge(B, A)`): phù hợp cho bộ đếm phân tán (`G-Counter`, `PN-Counter`), tập hợp (`OR-Set`), thanh ghi `LWW-Register` hay chỉnh sửa văn bản cộng tác; mọi replica có thể cập nhật độc lập không cần điều phối trung tâm và khi trao đổi trạng thái/operation cho nhau sẽ tự động hội tụ về đúng một kết quả giống nhau bất kể thứ tự nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt phương án merge tự động và hòa giải thủ công theo mức độ quan trọng của dữ liệu ra sao?"
+        knowledge: "Cần đối chiếu rủi ro nghiệp vụ khi chọn cách giải quyết xung đột: `merge tự động` (LWW, CRDT, hợp nhất tập hợp) phù hợp cho dữ liệu chịu được quy tắc cố định như lượt thích, giỏ hàng, trạng thái hiện diện vì không làm gián đoạn trải nghiệm; ngược lại với dữ liệu pháp lý, tài chính, hợp đồng hay y tế nơi sai lệch nhỏ gây hậu quả nghiêm trọng, cần đánh dấu xung đột (hoặc giữ siblings) và đẩy sang hàng đợi **hòa giải thủ công** kèm đầy đủ ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Triển khai đa vùng, Tiến hóa Schema và Sao lưu phân tán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cơ chế thay đổi schema hoặc version message trong một hệ thống replication đang chạy liên tục như thế nào?"
+        knowledge: "Cần nắm yêu cầu tương thích hai chiều khi hệ thống nâng cấp cuốn chiếu (rolling upgrade) và đồng bộ bất đồng bộ: cả schema bảng/document lẫn payload change log phải tuân thủ tiến hóa tương thích ngược và xuôi (backward & forward compatibility, như dùng schema registry, mở rộng cột `NULL`/optional trước theo `expand-and-contract`), để follower phiên bản cũ vẫn đọc/áp dụng được log từ leader mới và ngược lại trong lúc chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ bảo đảm tính nhất quán của metadata cấu hình cụm khi node mới được thêm hoặc node cũ bị loại bỏ như thế nào?"
+        knowledge: "Cần tách biệt dữ liệu nghiệp vụ với **control plane metadata** (danh sách thành viên cụm, bảng định tuyến shard, số term/epoch): metadata này quy mô nhỏ nhưng tối quan trọng nên bắt buộc phải được quản lý bởi một **nhóm consensus nhất quán mạnh** (như Raft/etcd/ZooKeeper) kèm số `epoch` cấu hình tăng dần để tránh tình trạng hai node nhìn thấy cấu hình cụm khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn vị trí đặt replica giữa các availability zone và vùng địa lý dựa trên khả năng chịu lỗi và độ trễ ra sao?"
+        knowledge: "Cần phân biệt hai cấp khoảng cách hạ tầng: đặt các replica đồng bộ/consensus qua nhiều `Availability Zone (AZ)` trong cùng một Region cho phép chịu mất cả một tòa nhà/AZ với độ trễ mạng cực thấp (1-2 ms); trong khi đặt replica ở `Region` địa lý khác (cross-region) bảo vệ trước thảm họa cấp vùng và phục vụ đọc gần người dùng, nhưng có RTT hàng chục đến hàng trăm mili-giây nên thường chọn replication bất đồng bộ hoặc chia shard theo home-region."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tính toán ảnh hưởng của độ trễ liên vùng đến thời gian commit của replication đồng bộ như thế nào?"
+        knowledge: "Cần lượng hóa tác động của tốc độ ánh sáng và RTT mạng lên đường ghi quan trọng: mỗi giao dịch ghi đồng bộ hoặc consensus xuyên vùng phải chịu tối thiểu **1 RTT** giữa Leader và replica xa nhất nằm trong quorum xác nhận (và nếu dùng giao dịch 2PC + Lock liên vùng có thể đội lên nhiều RTT), khiến độ trễ commit tăng từ dưới 1-2 ms lên 50-200 ms và kéo theo giảm mạnh thông lượng tối đa trên các khóa bị tranh chấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đưa ra chính sách read routing cho người dùng ở nhiều khu vực trong khi cập nhật chỉ đến từ một leader ra sao?"
+        knowledge: "Cần phối hợp định tuyến đọc gần về vùng địa lý với xử lý bất đồng bộ: mặc định cho người dùng ở xa đọc từ read replica tại Region gần nhất để giảm độ trễ tải trang; nhưng nếu yêu cầu `read-your-writes` ngay sau khi người dùng vừa thao tác ghi về Leader trung tâm, cần chuyển tạm yêu cầu đọc của chính phiên đó về Leader (hoặc chờ replica địa phương bắt kịp LSN/bookmark ghi đó trước khi đọc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế chiến lược sao lưu và khôi phục khi các replica có thể chưa đồng bộ cùng một thời điểm như thế nào?"
+        knowledge: "Cần nhận diện bài toán nhất quán toàn cục khi backup cụm phân mảnh/nhân bản (`distributed snapshot`): trong hệ sharded, sao lưu từng shard ở các thời điểm lệch nhau tạo ra bản backup không nhất quán (ví dụ giao dịch chuyển tiền đã ghi ở shard A nhưng chưa ghi ở shard B). Giải pháp là lấy backup theo cùng một mốc thời gian logic/timestamp nhất quán (như cơ chế TrueTime/HLC hoặc coordinated checkpoint) kết hợp lưu trữ change log/WAL của từng shard để PITR về đúng cùng mốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kết hợp snapshot với change log để khôi phục hoặc tạo lại replica đến một mốc nhất quán ra sao?"
+        knowledge: "Cần nắm cơ chế đồng bộ hai tầng (tương tự checkpoint + WAL): xuất bản chụp `snapshot` nhất quán gắn kèm vị trí log chính xác (`LSN`/`offset`/`HLC timestamp`), sau đó phát lại (replay) toàn bộ các bản ghi trong `change log` bắt đầu từ mốc đó cho tới đích thời gian/vị trí mong muốn (để khôi phục PITR hoặc đưa replica mới bắt kịp luồng thời gian thực)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định mục tiêu RPO và RTO trong kiến trúc phân tán nhiều vùng bằng những giả định nào?"
+        knowledge: "Cần đặt giả định lỗi tường minh cho từng cấp thảm họa khi tính `RPO` và `RTO`: cấp lỗi 1 node hoặc 1 AZ (nếu có quorum đồng bộ đa AZ có thể đạt `RPO = 0` và `RTO` vài chục giây tự động failover); cấp lỗi mất cả một Region (nếu chỉ replicate bất đồng bộ sang DR Region thì phải chấp nhận `RPO > 0` bằng mức lag tối đa khi đứt mạng và tính thêm thời gian xác minh chống split-brain, promote thủ công/bán tự động và làm ấm lại cache trong `RTO`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Giám sát, Chaos Engineering và Nâng cấp cụm phân tán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giám sát replica lag, quorum availability, leader changes và shard imbalance bằng những chỉ số nào?"
+        knowledge: "Cần xây dựng bảng điều khiển tập trung bốn nhóm tín hiệu sống còn của cụm phân tán: `replication lag` (cả byte/LSN lag lẫn giây trễ qua heartbeat theo từng replica); `quorum availability` (số thành viên khỏe mạnh so với ngưỡng quorum tối thiểu và số replica bất đồng bộ); `leader changes` (tần suất đổi term/bầu leader, flapping); và `shard imbalance` (độ lệch dung lượng đĩa, số khóa, IOPS và độ trễ p99 giữa các shard)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng cảnh báo cho tình trạng liên tục bầu leader mới hoặc failover lặp lại như thế nào?"
+        knowledge: "Cần phát hiện sớm hiện tượng `leader flapping` (mất ổn định cụm trước khi sập hoàn toàn): theo dõi bộ đếm số lần thay đổi term/Leader trong cửa sổ trượt (ví dụ > 2 lần trong 5-10 phút), kết hợp cảnh báo tỷ lệ heartbeat timeout/missed, tăng đột biến `Pre-Vote`/election attempts, hoặc độ trễ disk fsync của Leader vượt ngưỡng election timeout — giúp đội vận hành kiểm tra nghẽn đĩa/GC/mạng kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế thử nghiệm chaos engineering nhằm đo tác động của lỗi mạng, mất node và chậm đĩa lên dữ liệu ra sao?"
+        knowledge: "Cần áp dụng quy trình kiểm thử hỗn loạn có kiểm soát (xác định trạng thái ổn định steady-state, thiết lập blast radius và nút dừng khẩn cấp): tiêm các lỗi thực tế như cắt mạng tạo partition (cả đối xứng lẫn bất đối xứng), làm chậm disk I/O (tiêm latency vào ổ ghi WAL), tạm dừng tiến trình (`SIGSTOP` mô phỏng GC pause dài) và tắt đột ngột node Leader; rồi đo khả năng duy trì SLA và chạy kiểm toán bất biến dữ liệu (consistency checker) sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ điều tra nguyên nhân số liệu trên hai replica khác nhau dù luồng replication vẫn hiển thị đang hoạt động như thế nào?"
+        knowledge: "Cần kiểm tra các nguyên nhân lệch dữ liệu âm thầm (silent data divergence): kiểm tra replica lag thời điểm đọc; rà soát xem có ứng dụng hoặc DBA ghi trực tiếp lên follower (quên bật `read-only` trên follower); kiểm tra lỗi không tất định của statement-based replication (hàm thời gian/ngẫu nhiên/thứ tự `LIMIT` thiếu `ORDER BY`); xung đột ghi trong multi-leader hoặc bộ lọc skip lỗi replication bị cấu hình bỏ qua sự kiện lỗi; và dùng công cụ checksum bảng để đối chiếu vùng lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá tác động của replication đến lưu lượng mạng, dung lượng lưu trữ và chi phí vận hành ra sao?"
+        knowledge: "Cần tính toán `TCO` thực tế của kiến trúc nhân bản: dung lượng lưu trữ nhân lên ít nhất `N` lần (cộng thêm WAL retention/replication slots và không gian chống phân mảnh/repair); băng thông mạng nội vùng và đặc biệt chi phí truyền dữ liệu cross-AZ / cross-region nhân theo tổng lưu lượng ghi (nhạy cảm với hệ thống write-heavy hoặc tạo nhiều bloat); cùng chi phí phần mềm giám sát, tự động hóa failover và nhân lực diễn tập vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lập kế hoạch nâng cấp từng node khi hệ thống cần duy trì quorum và tránh ngắt toàn bộ dịch vụ như thế nào?"
+        knowledge: "Cần nắm quy trình `rolling upgrade` giữ nguyên tính sẵn sàng: kiểm tra tương thích giao thức/schema giữa bản cũ và bản mới; sao lưu trước nâng cấp; nâng cấp **từng Follower/non-leader một**, chờ node vừa nâng cấp khởi động lại, gia nhập cụm và bắt kịp lag hoàn toàn (khôi phục đủ quorum dự phòng) rồi mới chuyển sang node tiếp theo; cuối cùng thực hiện chuyển giao Leader có kế hoạch (planned switchover) sang một node đã nâng cấp xong rồi mới nâng cấp Leader cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Tình huống thực chiến và Thiết kế kiến trúc phân tán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý tình huống leader bị cô lập khỏi phần lớn cụm nhưng ứng dụng vẫn tiếp tục gửi yêu cầu ghi đến node đó ra sao?"
+        knowledge: "Cần phân tích nguy cơ split-brain của node Leader bị cô lập (`stale leader`): trong cụm consensus/HA chuẩn, Leader bị cô lập không nhận đủ xác nhận từ đa số quorum nên không thể commit giao dịch mới và phải tự từ bỏ quyền (step down dựa trên lease timeout) để trả lỗi từ chối ghi; kết hợp lớp fencing/storage token và health check tách rời đường client để proxy/ứng dụng phát hiện Leader mất quorum và chuyển kết nối sang Leader mới do phe đa số bầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu vùng A và vùng B cùng sửa thông tin tài khoản trong thời gian mất kết nối, bạn sẽ chọn cơ chế phát hiện và giải quyết xung đột như thế nào?"
+        knowledge: "Cần thiết kế đồng bộ hai tầng: dùng `version vector` (hoặc metadata nguồn/phiên bản gốc trước khi đứt mạng) để phân biệt chắc chắn cập nhật nối tiếp với cập nhật đồng thời xung đột thay vì chỉ dựa vào đồng hồ vật lý dễ sai; sau đó chọn quy tắc giải quyết theo mức độ nhạy cảm của từng trường tài khoản (field-level merge/CRDT cho trường phụ không nhạy cảm, còn các trường quan trọng như email xác thực, mật khẩu, quyền hoặc số dư phải bảo vệ chống ghi song song khi chia cắt hoặc giữ cả hai trạng thái để xác minh/hòa giải an toàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu replica mới lên thay leader nhưng thiếu các bản ghi vừa được xác nhận, bạn sẽ phân tích nguy cơ mất dữ liệu và hướng khôi phục ra sao?"
+        knowledge: "Cần xác định đây là hệ quả của failover từ replication bất đồng bộ (hoặc bán đồng bộ bị bỏ qua khi ép promote): các bản ghi đã ACK trên Leader cũ nhưng chưa truyền kịp sang Leader mới hiện nằm trên ổ đĩa của Leader cũ (hoặc đã mất vĩnh viễn nếu Leader cũ cháy đĩa). Hướng xử lý ngay lập tức là **cô lập và không tự động xóa/rewind Leader cũ** trước khi trích xuất phần chênh lệch log/bản ghi chưa đồng bộ để đối chiếu nghiệp vụ, kiểm tra xung đột với dữ liệu mới trên cụm và phát bù hoặc xử lý ngoại lệ an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu một shard nhận phần lớn truy vấn còn các shard khác gần như nhàn rỗi, bạn sẽ tìm nguyên nhân và cân bằng lại dữ liệu như thế nào?"
+        knowledge: "Cần chẩn đoán nguyên nhân gây `hot shard` trước khi hành động: kiểm tra xem khóa phân mảnh có bị lệch phân bố dữ liệu (ví dụ một tenant lớn chiếm 80% tải, giá trị `NULL`/mặc định gom chung một shard), dùng range sharding với khóa tăng đơn điệu, hay truy vấn thiếu shard key khiến phần lớn lưu lượng chạm một dải hẹp. Tùy nguyên nhân mà chọn tách riêng tenant nóng, thêm thành phần phân tán vào khóa (composite/salted key), đổi sang hash sharding hoặc chuyển dữ liệu đọc nóng sang cache/replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu giao dịch chuyển tiền qua hai shard bị gián đoạn giữa chừng, bạn sẽ đề xuất cơ chế giữ tính đúng đắn và phục hồi ra sao?"
+        knowledge: "Cần vận dụng hai giải pháp chuẩn tùy kiến trúc: nếu hai shard thuộc cùng hệ DB hỗ trợ giao dịch phân tán (như 2PC trên các nhóm Raft), giao thức phải đảm bảo nguyên tử và tự hoàn tất/abort khi coordinator hồi phục; còn nếu là kiến trúc sharded/service tách rời không dùng 2PC blocking, chuyển sang thiết kế `Saga + Transactional Outbox + Idempotency Key` kèm sổ cái trạng thái giao dịch (Pending -> Debited -> Credited/Compensated) và tiến trình đối soát (reconciliation job) tự động phát hiện và retry/bù trừ các giao dịch kẹt ở trạng thái trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu dashboard đọc từ replica trễ 30 giây trong khi thao tác thanh toán cần đọc ngay dữ liệu mới, bạn sẽ thiết kế đường đọc cho từng chức năng như thế nào?"
+        knowledge: "Cần phân tách hai đường đọc (read routing tiering) theo SLA nhất quán và tài nguyên: luồng thanh toán và kiểm tra giao dịch phải định tuyến bắt buộc tới `Leader` (hoặc dùng quorum read / bookmark check) để bảo đảm strong consistency và không đọc nhầm số dư cũ; còn dashboard nặng nên trỏ vào một `read replica chuyên dụng` (hoặc kho phân tích/cache tổng hợp riêng) để vừa không cản trở đường giao dịch chính vừa hiển thị rõ độ tươi dữ liệu và cảnh báo khi lag vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đề xuất kiến trúc replication và sharding cho nền tảng thương mại điện tử đa khu vực với yêu cầu độ trễ thấp, khôi phục nhanh và tránh ghi trùng như thế nào?"
+        knowledge: "Cần tổng hợp các mảnh ghép kiến trúc theo từng lớp dữ liệu: phân mảnh (`sharding`) theo `region/tenant/customer_id` hoặc đặt home-region cho từng người dùng để đa số đọc/ghi xử lý cục bộ với độ trễ thấp; trong mỗi vùng/shard dùng cụm consensus (Raft đa AZ với replication đồng bộ nội vùng để đạt `RPO = 0` và failover nhanh không split-brain) kèm backup/archive đa vùng; tách read replica cho danh mục/tìm kiếm; dùng `Idempotency Key` + `Transactional Outbox` + `Saga` cho luồng đặt hàng/thanh toán xuyên dịch vụ nhằm chống ghi trùng khi retry hay sự cố mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

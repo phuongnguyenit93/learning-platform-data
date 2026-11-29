@@ -1,0 +1,372 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mô hình thuộc tính Chủ thể, Tài nguyên và Ngữ cảnh"
+    cases:
+      - index: 0
+        situation: "Một nền tảng SaaS phục vụ nhiều doanh nghiệp cho phép trưởng phòng nhân sự xem hồ sơ nhân viên; một yêu cầu truy cập mang đúng vai trò quản lý nhưng mã tenant trong hồ sơ và phiên đăng nhập không trùng nhau, trong khi dữ liệu chứa lương và thông tin định danh."
+        resolve: "Bắt buộc đưa điều kiện đối chiếu subject.tenant_id == resource.tenant_id (và khớp với tenant đang hoạt động trong phiên xác thực) vào chính sách ABAC nền tảng như một ràng buộc cô lập trước mọi quy tắc theo vai trò. Giá trị tenant của chủ thể phải lấy từ token đã xác thực hoặc nguồn PIP tin cậy phía server, không lấy từ tham số request của client."
+        knowledge: "Trong kiến trúc đa khách hàng (multi-tenant), vai trò quản lý chỉ có hiệu lực trong phạm vi ranh giới tenant sở hữu chủ thể. Mô hình ABAC khắc phục lỗ hổng truy cập chéo tenant (cross-tenant IDOR) bằng cách kết hợp đồng thời thuộc tính chủ thể, thuộc tính tài nguyên và ngữ cảnh phiên trong cùng quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên phân tích dữ liệu cần tải báo cáo doanh thu của khu vực khác để chuẩn bị cuộc họp; quyền đọc báo cáo được cấp theo đơn vị phụ trách, phạm vi địa lý, mức phân loại tài liệu và mục đích sử dụng khai báo trong yêu cầu."
+        resolve: "Thiết kế quy tắc chính sách kết hợp đa chiều bằng phép giao (AND) giữa cả bốn nhóm thuộc tính: đơn vị phụ trách khớp phạm vi tài liệu, danh sách khu vực được phép của chủ thể chứa vùng của báo cáo, mức clearance của chủ thể đạt mức phân loại tài liệu và mục đích sử dụng hợp lệ. Khi cần đọc báo cáo ngoài khu vực, yêu cầu quy trình cấp quyền tạm thời có phê duyệt và gắn thuộc tính ngoại lệ rõ ràng thay vì mở rộng quyền tĩnh."
+        knowledge: "Sức mạnh của ABAC nằm ở khả năng biểu diễn chính sách phân quyền hạt mịn dựa trên giao điểm của Chủ thể (Subject), Tài nguyên (Resource), Hành động (Action) và Ngữ cảnh (Context). Nếu thiếu bất kỳ chiều thuộc tính nào trong biểu thức điều kiện, phạm vi dữ liệu tiếp cận được sẽ rộng hơn nguyên tắc đặc quyền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một giao dịch thanh toán vượt ngưỡng giá trị yêu cầu người phê duyệt không phải là người khởi tạo; hệ thống nhận hai yêu cầu từ cùng một tài khoản có quyền tài chính nhưng thuộc hai bước khác nhau của quy trình."
+        resolve: "Áp dụng quy tắc phân tách nhiệm vụ động (Dynamic Separation of Duty) trong ABAC: lưu thuộc tính người khởi tạo (initiator_id) trên đối tượng giao dịch và thiết lập điều kiện từ chối tường minh subject.id != resource.initiator_id đối với hành động phê duyệt khi giá trị vượt ngưỡng. Thực thi kiểm tra điều kiện này tại PDP trước mỗi lần chuyển trạng thái giao dịch."
+        knowledge: "Phân tách nhiệm vụ (Separation of Duty) dựa trên lịch sử hành động gắn với từng đối tượng tài nguyên cụ thể không thể diễn đạt bằng vai trò tĩnh đơn thuần. ABAC giải quyết yêu cầu này bằng cách đối chiếu định danh chủ thể hiện tại với thuộc tính trạng thái/người khởi tạo lưu trên chính tài nguyên đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành cần quyền truy cập khẩn cấp vào hệ thống điều khiển sau sự cố ngoài giờ; yêu cầu có lý do khẩn cấp và thời hạn ngắn nhưng thuộc tính phê duyệt thứ hai chưa được cập nhật từ hệ thống trực ca."
+        resolve: "Xây dựng chính sách truy cập khẩn cấp (break-glass policy) tách biệt, chỉ cho phép ngoại lệ ngoài giờ khi hội tụ đầy đủ mã sự cố hợp lệ, cửa sổ thời gian ngắn hạn và trạng thái phê duyệt hai người từ nguồn PIP trực ca. Khi thuộc tính phê duyệt thứ hai chưa sẵn sàng, mặc định từ chối an toàn (fail-closed) hoặc chuyển sang cơ chế phê duyệt dự phòng có giám sát chặt và cảnh báo tức thì."
+        knowledge: "Truy cập khẩn cấp trong ABAC dựa trên các thuộc tính ngữ cảnh tạm thời (emergency ticket, time window, dual approval) thay vì cấp đặc quyền thường trực. Nếu một thuộc tính bắt buộc trong chuỗi điều kiện khẩn cấp chưa được PIP xác nhận, hệ thống không được suy diễn cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhà thầu được thuê cho dự án hạ tầng trong sáu tuần; tài khoản vẫn hoạt động sau ngày kết thúc hợp đồng và các tài liệu dự án đã chuyển sang mức phân loại cao hơn kể từ lần cấp quyền gần nhất."
+        resolve: "Bổ sung điều kiện kiểm tra vòng đời chủ thể (trạng thái hợp đồng đang hoạt động và thời điểm hiện tại <= ngày hết hạn hợp đồng) song song với phép so sánh động mức clearance hiện tại của nhà thầu với mức phân loại mới nhất của tài liệu tại mỗi lần đánh giá. Tích hợp đồng bộ sự kiện kết thúc hợp đồng từ hệ thống nhân sự tới PIP và thu hồi các phiên đang mở."
+        knowledge: "Quyết định truy cập trong ABAC mang tính động theo giá trị tức thời của các thuộc tính tại thời điểm yêu cầu. Khi hợp đồng nhà thầu hết hạn hoặc tài liệu được nâng mức phân loại bảo mật, kết quả đánh giá biểu thức chính sách tự động chuyển từ Permit sang Deny mà không cần tái cấu trúc vai trò."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhân viên làm việc từ xa truy cập hồ sơ khách hàng chỉ được phép xem từ quốc gia đã đăng ký; địa chỉ IP định vị tại quốc gia hợp lệ nhưng tín hiệu thiết bị cho thấy kết nối đang đi qua một điểm trung chuyển bất thường."
+        resolve: "Kết hợp đa tín hiệu ngữ cảnh thay vì chỉ tin cậy định vị IP đơn lẻ: đưa thêm thuộc tính rủi ro mạng/điểm trung chuyển bất thường (như phát hiện proxy/VPN không tin cậy, sai lệch múi giờ thiết bị hoặc tín hiệu posture từ hệ thống quản lý thiết bị) vào biểu thức chính sách ABAC để từ chối hoặc yêu cầu xác thực tăng cường khi xuất hiện dấu hiệu trung chuyển đáng ngờ."
+        knowledge: "Địa chỉ IP dễ bị che giấu hoặc chuyển hướng thông qua proxy và đường hầm mạng nên không đủ làm thuộc tính ngữ cảnh duy nhất bảo vệ dữ liệu nhạy cảm. Tương quan giữa vị trí mạng và tín hiệu thiết bị giúp chính sách ABAC phát hiện hành vi vượt biên địa lý chính xác hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Nguồn thuộc tính PIP, độ tươi dữ liệu và tin cậy đầu vào"
+    cases:
+      - index: 0
+        situation: "Một thiết bị di động được đánh dấu không tuân thủ vì thiếu bản vá bảo mật; hệ thống quản lý thiết bị đã cập nhật trạng thái tuân thủ nhưng nguồn thuộc tính mà bộ quyết định truy cập đang đọc vẫn trả về dữ liệu cũ."
+        resolve: "Thiết lập cơ chế cập nhật thuộc tính hướng sự kiện (push/event-driven invalidation) từ hệ thống quản lý thiết bị tới PIP và bộ nhớ đệm của PDP để trạng thái không tuân thủ được phản ánh gần như tức thời. Đồng thời rút ngắn TTL cache cho các thuộc tính an ninh nhạy cảm như trạng thái tuân thủ thiết bị."
+        knowledge: "PIP chịu trách nhiệm cung cấp dữ liệu thuộc tính chính xác cho PDP tại thời điểm đánh giá. Nếu PIP đọc từ bản sao đồng bộ chậm hoặc giữ cache có TTL quá dài, cửa sổ dữ liệu cũ (staleness window) sẽ cho phép thiết bị mất an toàn tiếp tục vượt qua kiểm tra chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hồ sơ nhân viên mới chưa có thuộc tính đơn vị chi phí do quy trình đồng bộ nhân sự bị trễ; yêu cầu truy cập tài liệu nội bộ đến từ một người dùng đã xác thực và có các thuộc tính chủ thể khác đầy đủ."
+        resolve: "Áp dụng nguyên tắc xử lý thuộc tính bị thiếu (missing attribute) theo hướng từ chối mặc định (fail-closed) đối với các thuộc tính bắt buộc trong quy tắc bảo vệ tài nguyên, tuyệt đối không tự gán giá trị mặc định cho phép. Đồng thời khắc phục độ trễ đường ống đồng bộ nhân sự để cấp đủ thuộc tính cốt lõi ngay khi kích hoạt tài khoản."
+        knowledge: "Trong ABAC, khi một thuộc tính bắt buộc bị thiếu hoặc rỗng, quá trình đánh giá quy tắc phải trả về Indeterminate hoặc NotApplicable và được bộ kết hợp quy về Deny. Tự động điền giá trị mặc định dễ dãi cho thuộc tính chưa đồng bộ sẽ vô tình mở quyền truy cập trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống định danh và hệ thống nhân sự cung cấp hai giá trị chức danh khác nhau cho cùng một người sau khi điều chuyển; một chính sách cho phép truy cập theo chức danh cũ trong khi chính sách khác dựa trên đơn vị mới."
+        resolve: "Xác định nguồn chân lý duy nhất (Authoritative Source) cho từng thuộc tính chủ thể trong kiến trúc PIP (chẳng hạn hệ thống nhân sự làm nguồn chuẩn cho chức danh và đơn vị) và chấm dứt việc đọc trùng lặp từ nguồn thứ cấp có độ trễ khác nhau. Chuẩn hóa quy trình đồng bộ nguyên tử để các thuộc tính liên quan được cập nhật nhất quán khi nhân sự điều chuyển."
+        knowledge: "Khi nhiều nguồn dữ liệu cùng cung cấp một thuộc tính với tốc độ cập nhật lệch nhau, sự bất đồng bộ ngữ nghĩa sẽ khiến các chính sách ABAC đánh giá mâu thuẫn trên cùng một chủ thể. Quy hoạch nguồn chuẩn duy nhất cho mỗi thuộc tính là nền tảng bảo đảm tính nhất quán của PIP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhân viên vừa bị chấm dứt hợp đồng nhưng access token phát hành trước đó vẫn còn hiệu lực; thuộc tính trạng thái lao động tại nguồn nhân sự đã đổi nhưng bản sao trong phiên chưa được làm mới."
+        resolve: "Không dựa vào các thuộc tính vòng đời nhạy cảm nhúng tĩnh trong access token dài hạn làm nguồn quyết định duy nhất; rút ngắn thời hạn sống của token kết hợp để PIP kiểm tra trực tiếp trạng thái hoạt động từ nguồn danh tính/nhân sự theo thời gian thực hoặc áp dụng cơ chế thu hồi phiên và đánh giá liên tục (CAE) khi trạng thái lao động thay đổi."
+        knowledge: "Thuộc tính đóng gói trong token tĩnh chỉ là ảnh chụp tại thời điểm phát hành token. Đối với các trạng thái thu hồi khẩn cấp như chấm dứt hợp đồng, mô hình ABAC cần tham chiếu nguồn thuộc tính động hoặc cơ chế vô hiệu hóa phiên tức thời để không kéo dài quyền truy cập của nhân sự đã nghỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API công khai nhận trường X-User-Department từ client và dùng nó làm thuộc tính chủ thể khi đánh giá quyền; người dùng có thể tự sửa giá trị trường này trước khi gửi yêu cầu."
+        resolve: "Cấm tuyệt đối dùng các HTTP header hoặc tham số do client kiểm soát (như X-User-Department) làm thuộc tính đầu vào tin cậy cho PDP; chỉ trích xuất thuộc tính chủ thể từ token đã xác thực chữ ký hoặc truy vấn PIP nội bộ phía server theo định danh đã xác thực. Cổng biên phải xóa hoặc ghi đè mọi header nội bộ trùng tên do client gửi."
+        knowledge: "Độ tin cậy của quyết định ABAC phụ thuộc hoàn toàn vào tính toàn vẹn của nguồn thuộc tính đầu vào. Sử dụng dữ liệu chưa được xác thực từ phía client làm thuộc tính chủ thể cho phép kẻ tấn công tự mạo danh đơn vị hay vai trò để vượt qua chính sách phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ cung cấp thuộc tính vị trí và trạng thái thiết bị tạm thời không khả dụng; bộ quyết định vẫn nhận được thuộc tính danh tính từ nguồn khác trong lúc một thao tác nhạy cảm đang chờ xử lý."
+        resolve: "Áp dụng chế độ fail-closed khi nguồn PIP cung cấp thuộc tính bắt buộc bị gián đoạn đối với thao tác nhạy cảm: PDP phải trả về Indeterminate và PEP thực thi từ chối truy cập thay vì bỏ qua điều kiện vị trí/thiết bị. Đồng thời nâng cao tính sẵn sàng cho dịch vụ PIP hoặc thiết kế nguồn dự phòng được kiểm soát chặt."
+        knowledge: "Trong luồng PDP/PEP, khi thiếu thuộc tính ngữ cảnh bắt buộc do PIP lỗi, trạng thái đánh giá quy tắc là Indeterminate. Cho phép bỏ qua điều kiện bị thiếu để tiến hành Permit sẽ tạo lỗ hổng vượt quyền khi hệ thống thuộc tính gặp sự cố hoặc bị tấn công làm nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhân viên có chứng nhận bảo mật đã hết hạn từ sáng nay nhưng bộ nhớ đệm thuộc tính vẫn giữ trạng thái còn hiệu lực; yêu cầu mới nhằm tải xuống tập dữ liệu nhạy cảm với số lượng lớn."
+        resolve: "Lưu kèm mốc thời gian hết hạn thực tế (expires_at) thay vì chỉ lưu cờ boolean đã tính sẵn trong cache, để PDP luôn kiểm tra điều kiện thời gian thực hiện tại < expires_at trong mỗi lần đánh giá; đồng thời đặt TTL cache nhỏ hơn chu kỳ hết hạn và bắt buộc truy vấn trực tiếp PIP (bypass cache) với hành động rủi ro cao như tải xuống hàng loạt."
+        knowledge: "Lưu đệm một cờ boolean tổng hợp (như cert_valid=true) khiến hệ thống không nhận biết được thời điểm thuộc tính tự hết hiệu lực trong khi cache chưa hết TTL. Kiểm tra điều kiện dựa trên mốc thời gian gốc và làm mới theo mức độ rủi ro giúp loại bỏ khoảng trễ hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tài liệu được nâng mức phân loại từ nội bộ lên mật nhưng các quyết định cho phép đã được lưu cache theo mã tài nguyên; người dùng tiếp tục truy cập bằng cùng một phiên sau khi nhãn phân loại thay đổi."
+        resolve: "Không lưu cache quyết định cho phép dài hạn chỉ theo mã tài nguyên mà bỏ qua trạng thái thuộc tính; đưa phiên bản hoặc nhãn phân loại tài nguyên vào khóa kiểm tra, phát sự kiện vô hiệu hóa cache tức thời ngay khi nhãn bảo mật thay đổi và buộc đánh giá lại quyết định trên các phiên đang hoạt động."
+        knowledge: "Khi thuộc tính của tài nguyên thay đổi theo hướng thắt chặt hơn (tăng độ nhạy cảm), các quyết định Permit đã lưu từ trước sẽ trở thành lỗi thời nguy hiểm. Bộ đệm quyết định phải gắn liền với vòng đời thay đổi thuộc tính của cả chủ thể lẫn tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Chính sách chỉ cho phép tải dữ liệu trong giờ làm việc địa phương của chi nhánh; yêu cầu được xử lý qua nhiều vùng thời gian và một số máy chủ sử dụng thời gian hệ thống lệch nhau vài phút."
+        resolve: "Chuẩn hóa toàn bộ đồng hồ máy chủ bằng giao thức đồng bộ thời gian đáng tin cậy (NTP) trên mọi vùng, quy đổi và đánh giá thời điểm yêu cầu theo chuẩn UTC kết hợp thuộc tính múi giờ chuẩn của chi nhánh (branch.timezone) trong PIP, đồng thời quy định biên độ dung sai (clock skew) rõ ràng cho các yêu cầu sát ranh giới giờ."
+        knowledge: "Chính sách ABAC dựa trên thuộc tính thời gian trong hệ thống phân tán đòi hỏi đồng hồ hệ thống đồng bộ và chuẩn hóa múi giờ tập trung. Nếu từng nút tự dùng giờ cục bộ bị trôi hoặc sai múi giờ, cùng một yêu cầu hợp lệ có thể bị đánh giá trái ngược nhau giữa các máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Kho lưu trữ tài liệu cho phép xem bản nháp trong thời gian dự án hoạt động; dự án đã chuyển sang trạng thái đóng nhưng thuộc tính vòng đời tài nguyên ở dịch vụ lưu trữ chưa đồng bộ."
+        resolve: "Cấu hình PIP truy vấn trực tiếp thuộc tính trạng thái dự án từ hệ thống quản lý dự án (nguồn chuẩn) hoặc triển khai hàng đợi sự kiện tin cậy để cập nhật đồng bộ ngay thuộc tính vòng đời sang kho tài liệu khi dự án đóng. Chính sách xem bản nháp phải kiểm tra đồng thời project.status == active."
+        knowledge: "Sao chép thuộc tính trạng thái nghiệp vụ sang nhiều dịch vụ lưu trữ rời rạc mà thiếu cơ chế đồng bộ đảm bảo tạo ra trạng thái phân kỳ (stale metadata). Khi một thuộc tính đóng vai trò điều kiện ràng buộc vòng đời, PDP cần đọc từ nguồn chuẩn hoặc dữ liệu đã được đồng bộ nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế chính sách, xung đột quy tắc và ranh giới PDP/PEP"
+    cases:
+      - index: 0
+        situation: "Hệ thống quản lý tài liệu có các hành động view, download, print và share; một endpoint mới gộp download và share thành thao tác export khiến chính sách hiện tại đánh giá hai hành động có rủi ro khác nhau như nhau."
+        resolve: "Chuẩn hóa mô hình phân loại hành động (action taxonomy) theo đúng mức độ rủi ro thực tế thay vì gộp chung dưới nhãn export mơ hồ; bắt buộc endpoint mới tách biệt hoặc ánh xạ rõ hành động nguyên tử gửi tới PEP (download nội bộ vs share ra ngoài) để PDP áp dụng điều kiện kiểm soát chặt chẽ hơn cho thao tác chia sẻ."
+        knowledge: "Trục Hành động (Action) trong ABAC biểu diễn ngữ nghĩa tác động lên tài nguyên; khi hai hành động có hồ sơ rủi ro khác biệt (sao chép cục bộ so với phát tán cho bên ngoài) bị gộp thành một tên chung, chính sách mất khả năng phân biệt chi tiết và dễ nới lỏng quyền ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai chính sách cùng áp dụng cho một yêu cầu: chính sách theo phân loại tài nguyên cho phép truy cập, còn chính sách theo trạng thái điều tra nội bộ từ chối; cấu hình kết hợp quyết định chưa được thống nhất giữa các nhóm quản trị."
+        resolve: "Thống nhất áp dụng thuật toán kết hợp quy tắc ưu tiên từ chối (Deny-Overrides) cho toàn bộ hệ thống PDP và đặt quyết định mặc định là Deny khi không có quy tắc phù hợp. Đảm bảo mọi chính sách hạn chế đặc biệt (như phong tỏa điều tra nội bộ) luôn ghi đè mọi quy tắc cho phép thông thường."
+        knowledge: "Khi nhiều chính sách độc lập cùng khớp một yêu cầu, thuật toán kết hợp quyết định (Policy Combining Algorithm) xác định kết quả cuối cùng. Deny-Overrides là nguyên tắc bảo mật chuẩn để các ràng buộc an ninh và tuân thủ đặc biệt không bao giờ bị qua mặt bởi chính sách nghiệp vụ chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm chính sách dùng cơ chế first-applicable và thứ tự các quy tắc vừa được thay đổi; các yêu cầu trước đây khớp quy tắc từ chối cuối danh sách nay khớp quy tắc cho phép ở đầu danh sách."
+        resolve: "Tránh sử dụng cơ chế first-applicable cho các chính sách nhạy cảm dễ bị đảo ngược ý nghĩa khi chỉnh sửa thứ tự; chuyển sang deny-overrides để kết quả đánh giá độc lập với vị trí quy tắc. Nếu hệ thống bắt buộc giữ mô hình theo thứ tự, phải áp dụng kiểm duyệt thay đổi nghiêm ngặt, gắn thẻ ưu tiên rõ ràng và chạy bộ kiểm thử hồi quy trước khi phát hành."
+        knowledge: "Thuật toán first-applicable dừng đánh giá ngay tại quy tắc khớp đầu tiên nên hành vi toàn cục phụ thuộc trực tiếp vào thứ tự sắp xếp danh sách. Chỉ một thay đổi nhỏ về vị trí quy tắc có thể vô hiệu hóa hoàn toàn các quy tắc từ chối nằm phía dưới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quyền truy cập một hồ sơ y tế phụ thuộc đồng thời vào quan hệ chăm sóc, mục đích điều trị và trạng thái đồng ý của bệnh nhân; ba chính sách riêng được đánh giá độc lập rồi kết quả bị ghép thành một quyết định cho phép."
+        resolve: "Gom cả ba điều kiện ràng buộc (quan hệ chăm sóc, mục đích điều trị, trạng thái đồng ý của bệnh nhân) vào cùng một chính sách kết hợp bằng toán tử AND, hoặc cấu hình lớp kết hợp chính sách bắt buộc mọi điều kiện nền phải thỏa mãn (như các quy tắc thiếu điều kiện phải trả về Deny thay vì cho phép cộng dồn theo kiểu Permit-Overrides)."
+        knowledge: "Khi quyền truy cập đòi hỏi hội tụ đồng thời nhiều điều kiện bảo vệ, việc đánh giá các chính sách tách rời rồi ghép kết quả theo logic chỉ cần một chính sách cho phép (hoặc Permit-Overrides) sẽ phá vỡ hoàn toàn rào cản bảo vệ quyền riêng tư đa điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng bị từ chối truy cập dữ liệu điều tra nhưng giao diện hiển thị chi tiết thuộc tính còn thiếu và tên chính sách nội bộ; thông tin giải thích giúp hỗ trợ người dùng nhưng có thể tiết lộ cấu trúc kiểm soát."
+        resolve: "Tách biệt dữ liệu chẩn đoán nội bộ khỏi thông điệp hiển thị cho người dùng cuối: chỉ trả về thông báo từ chối chung mang tính hướng dẫn tối thiểu kèm mã tham chiếu (correlation ID) trên UI, còn tên chính sách, biểu thức điều kiện và danh sách thuộc tính thiếu chỉ ghi vào audit log nội bộ cho đội ngũ hỗ trợ có thẩm quyền tra cứu."
+        knowledge: "Hiển thị trực tiếp tên quy tắc nội bộ và thuộc tính còn thiếu ra phía client tạo thành kênh rò rỉ thông tin (policy oracle), giúp kẻ tấn công suy đoán cấu trúc kiểm soát truy cập và tinh chỉnh đầu vào để thăm dò lỗ hổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cụm bộ quyết định truy cập được cập nhật chính sách theo từng nút; trong thời gian triển khai, cùng một yêu cầu được chuyển ngẫu nhiên đến các nút và nhận kết quả khác nhau."
+        resolve: "Phát hành chính sách theo gói phiên bản bất biến có kiểm tra checksum (immutable policy bundle) và áp dụng cơ chế kích hoạt đồng bộ hoặc định tuyến nhất quán theo phiên bản chính sách trên cụm PDP. Theo dõi độ trễ đồng bộ giữa các nút và chặn lưu lượng vào nút chưa cập nhật đủ phiên bản mục tiêu khi triển khai bản vá bảo mật khẩn cấp."
+        knowledge: "Cập nhật chính sách rời rạc từng nút trong cụm PDP phân tán gây ra tình trạng bất nhất quán quyết định (policy skew), khiến cùng một yêu cầu nhận kết quả Permit hoặc Deny ngẫu nhiên tùy theo nút xử lý mà bộ cân bằng tải chọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng truy cập tài liệu qua cổng API đã áp dụng kiểm tra chính sách, nhưng một dịch vụ nội bộ khác vẫn có thể gọi trực tiếp kho dữ liệu bằng địa chỉ mạng riêng mà không đi qua điểm thực thi chính sách."
+        resolve: "Đảm bảo tính không thể bỏ qua (non-bypassability) của PEP: cô lập mạng nội bộ để kho dữ liệu chỉ chấp nhận kết nối từ thành phần có thực thi PEP đã xác thực, đồng thời triển khai PEP trực tiếp tại tầng dịch vụ dữ liệu hoặc áp dụng kiến trúc sidecar/proxy nội bộ bắt buộc mọi lời gọi dịch vụ-tới-dịch vụ đều phải qua bước kiểm tra PDP."
+        knowledge: "Nếu Policy Enforcement Point (PEP) chỉ đặt ở cổng API biên mà không bảo vệ đường gọi nội bộ tới kho dữ liệu, kẻ tấn công hoặc dịch vụ bị xâm nhập bên trong mạng có thể thực hiện truy cập ngang để bỏ qua hoàn toàn mọi chính sách ABAC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Bộ quyết định truy cập gặp sự cố trong lúc hệ thống cần xác nhận quyền xem hồ sơ tài chính; nhóm vận hành đang cân nhắc duy trì hoạt động tạm thời dù chưa thể lấy đủ thuộc tính ngữ cảnh."
+        resolve: "Giữ vững nguyên tắc fail-closed (từ chối truy cập khi PDP hoặc PIP không sẵn sàng) đối với hồ sơ tài chính nhạy cảm, tuyệt đối không tạm thời cho phép truy cập không kiểm soát. Để duy trì độ sẵn sàng dịch vụ, triển khai kiến trúc PDP phân tán cục bộ có cụm dự phòng (HA) cùng gói chính sách sẵn trên nút thay vì tắt kiểm tra quyền khi gặp sự cố."
+        knowledge: "Lựa chọn fail-open khi hệ thống phân quyền gặp sự cố biến lỗi kỹ thuật hoặc tấn công từ chối dịch vụ (DoS) vào PDP/PIP thành lỗ hổng leo thang đặc quyền toàn diện. Tính sẵn sàng cao của ABAC phải đạt được bằng dự phòng hạ tầng PDP/PIP chứ không phải hạ thấp tiêu chuẩn an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cache quyết định, nhất quán phân tán và thao tác hàng loạt"
+    cases:
+      - index: 0
+        situation: "Quyết định cho phép được cache theo mã người dùng và mã tài nguyên; cùng người dùng sau đó gửi hành động xóa trong khi quyết định cũ chỉ được đánh giá cho hành động xem."
+        resolve: "Đưa đầy đủ các trục thuộc tính cấu thành quyết định (Subject, Resource, Action, tập Context liên quan và phiên bản chính sách) vào cache key của quyết định ABAC, tuyệt đối không cache chỉ theo cặp user_id và resource_id. Đối với các hành động thay đổi trạng thái hoặc xóa có rủi ro cao, bỏ qua cache quyết định và ép đánh giá trực tiếp."
+        knowledge: "Quyết định ABAC là hàm của toàn bộ bốn chiều Subject, Resource, Action và Context. Thiếu Action trong khóa cache dẫn đến lỗi tái sử dụng kết quả cho phép của hành động đọc cho hành động ghi hoặc xóa có mức rủi ro cao hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống xử lý hàng triệu yêu cầu mỗi phút gọi bộ quyết định cho từng bản ghi; thời gian phản hồi tăng mạnh khi cache hết hạn đồng loạt và dịch vụ cung cấp thuộc tính bị quá tải."
+        resolve: "Áp dụng đồng thời ba biện pháp: triển khai PDP cục bộ (sidecar hoặc engine nhúng cùng bộ nhớ) với chính sách và thuộc tính đồng bộ trước để tránh gọi mạng từng bản ghi; thêm jitter vào TTL kết hợp cơ chế gom yêu cầu trùng (request coalescing) chống cache stampede; và hỗ trợ đánh giá theo lô (batch evaluation) hoặc đẩy điều kiện lọc xuống tầng truy vấn dữ liệu."
+        knowledge: "Gọi PDP từ xa cho từng bản ghi riêng lẻ kết hợp hết hạn cache đồng loạt gây ra hiệu ứng bầy đàn (thundering herd) làm nghẽn cả PDP lẫn PIP. Kiến trúc phân tán PDP gần PEP và đánh giá theo lô giúp cân bằng giữa độ chính xác ABAC và thông lượng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thuộc tính trạng thái hợp đồng được thay đổi tại nguồn nhưng thông báo vô hiệu hóa cache bị mất trên một vùng triển khai; người dùng đã hết hợp đồng vẫn nhận quyết định cho phép tại vùng đó."
+        resolve: "Không dựa đơn độc vào thông báo invalidation dạng gửi-mà-không-xác-nhận cho các thuộc tính thu hồi quyền quan trọng; kết hợp kênh phân phối sự kiện tin cậy (có xác nhận hoặc đồng bộ đối soát định kỳ) với giới hạn TTL ngắn cho cache quyết định liên vùng và phát cảnh báo vận hành khi vùng triển khai mất nhịp đồng bộ."
+        knowledge: "Trong hệ thống đa vùng, thông điệp vô hiệu hóa cache có thể thất lạc hoặc đến trễ do lỗi mạng tạm thời. Vì vậy TTL giới hạn là chốt chặn an toàn bắt buộc bên cạnh cơ chế đẩy sự kiện vô hiệu hóa cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai trung tâm dữ liệu đồng bộ thuộc tính chủ thể theo cơ chế eventual consistency; sau khi một nhân viên bị đình chỉ quyền, yêu cầu đến vùng phụ vẫn được đánh giá dựa trên trạng thái cũ."
+        resolve: "Phân tách mức độ nhất quán theo tính chất bảo mật của thuộc tính: các sự kiện phủ định khẩn cấp như đình chỉ tài khoản hoặc thu hồi quyền phải được phát tán qua kênh nhất quán mạnh hoặc đẩy trực tiếp tới PDP ở mọi vùng với độ trễ thấp, thay vì chờ đồng bộ nền chậm. Nếu phát hiện độ trễ đồng bộ vượt ngưỡng trên vùng phụ, từ chối hoặc định tuyến thao tác nhạy cảm về vùng chính."
+        knowledge: "Eventual consistency tạo ra cửa sổ trễ sao chép (replication lag) khiến trạng thái đình chỉ ở vùng chính chưa kịp phản ánh sang vùng phụ. Các thuộc tính thu hồi quyền đòi hỏi cơ chế lan truyền ưu tiên tức thời để khép kín khoảng hở truy cập sau khi bị khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Cổng API nhận các header chứa nhóm, cấp độ tin cậy và đơn vị của người gọi từ một dịch vụ trung gian; một số request nội bộ có thể đến từ đường mạng không thuộc dịch vụ trung gian được tin cậy."
+        resolve: "Thiết lập ranh giới tin cậy nội bộ theo mô hình Zero Trust: cấu hình chính sách mạng chỉ cho phép dịch vụ trung gian được ủy quyền kết nối tới cổng API, đồng thời xác thực danh tính dịch vụ trung gian bằng mTLS nội bộ và đóng gói các thuộc tính chủ thể vào token có chữ ký mật mã ngắn hạn để backend xác minh nguồn phát hành trước khi đưa vào PDP."
+        knowledge: "HTTP header nội bộ không mang bằng chứng mật mã chứng minh nguồn gốc tạo ra nó; nếu backend tin tưởng mù quáng vào các header thuộc tính nhóm/đơn vị mà không xác thực kênh truyền và chữ ký từ dịch vụ trung gian tin cậy, bất kỳ nút mạng nội bộ nào cũng có thể giả mạo thuộc tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một thao tác cập nhật hàng loạt tác động đến hàng trăm tài nguyên thuộc nhiều chủ sở hữu; một số tài nguyên thỏa chính sách nhưng số còn lại bị từ chối và ứng dụng chưa xác định cách phản hồi kết quả từng phần."
+        resolve: "Thiết kế rõ ngữ nghĩa ủy quyền hàng loạt (bulk authorization): gọi PDP đánh giá độc lập cho từng tài nguyên trong tập yêu cầu (qua batch API), lựa chọn nhất quán giữa chế độ nguyên tử toàn phần (từ chối cả lô nếu có ít nhất một phần tử Deny) hoặc thực thi từng phần hợp lệ và trả về báo cáo trạng thái chi tiết cho từng phần tử bị từ chối mà không để lọt thao tác trái phép."
+        knowledge: "Thao tác hàng loạt trên nhiều đối tượng có chủ sở hữu khác nhau đòi hỏi thực thi chính sách ở mức từng tài nguyên (per-resource enforcement). Không được kiểm tra đại diện một phần tử hay trả mã thành công mơ hồ làm sai lệch trạng thái thực thi của từng đối tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhân viên được phép xem từng hồ sơ khách hàng theo khu vực nhưng không được phép tải danh sách tổng hợp; endpoint export truy vấn nhiều hồ sơ cùng lúc và chỉ kiểm tra quyền trên tài nguyên đầu tiên."
+        resolve: "Sửa ngay PEP tại endpoint export để tách riêng định danh hành động (export_batch thay vì view_single) nhằm kích hoạt chính sách cấm xuất danh sách tổng hợp, đồng thời luôn kiểm tra quyền ABAC trên toàn bộ tập tài nguyên được truy vấn thay vì chỉ lấy phần tử đầu tiên làm đại diện."
+        knowledge: "Kiểm tra quyền trên phần tử đầu tiên của một tập dữ liệu trả về là lỗ hổng bỏ sót kiểm soát trên phần còn lại (partial check bypass). Ngoài ra, trong ABAC, việc xem một bản ghi đơn lẻ và xuất tập hợp nhiều bản ghi có rủi ro rò rỉ dữ liệu khác nhau nên phải phân tách thành hai hành động riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trang tìm kiếm lọc kết quả theo quyền xem sau khi truy vấn cơ sở dữ liệu; số lượng kết quả tổng, gợi ý tên và bộ lọc thống kê vẫn phản ánh các tài liệu người dùng không được phép xem."
+        resolve: "Chuyển từ hậu lọc sau truy vấn sang tiền lọc theo chính sách (policy-driven query filtering / partial evaluation): chuyển đổi điều kiện thuộc tính ABAC của người dùng thành mệnh đề lọc đẩy thẳng xuống cơ sở dữ liệu hoặc công cụ tìm kiếm trước khi tính tổng số bản ghi, gợi ý tìm kiếm và số đếm thống kê."
+        knowledge: "Hậu lọc kết quả (post-filtering) sau khi truy vấn tạo ra kênh rò rỉ siêu dữ liệu (metadata leakage) thông qua tổng số lượng, bộ đếm facet và gợi ý tên tài liệu, đồng thời làm sai lệch phân trang. Đẩy ràng buộc thuộc tính xuống tầng truy vấn bảo vệ đồng bộ cả nội dung lẫn thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Chủ sở hữu một tài liệu được thay đổi sau khi tái cơ cấu tổ chức; thuộc tính owner trong kho tài liệu đã cập nhật nhưng chỉ mục tìm kiếm và nguồn thuộc tính phục vụ PDP vẫn giữ chủ sở hữu cũ."
+        resolve: "Gắn quy trình cập nhật thuộc tính chủ sở hữu vào cơ chế phát sự kiện tin cậy (như transactional outbox) để đồng bộ nhất quán sang cả chỉ mục tìm kiếm lẫn kho dữ liệu phục vụ PIP/PDP. Bổ sung tác vụ đối soát định kỳ giữa nguồn tài liệu gốc với chỉ mục và PIP để khắc phục kịp thời các bản ghi lệch trạng thái."
+        knowledge: "Khi thuộc tính tài nguyên dùng cho tìm kiếm và dùng cho đánh giá PDP nằm trên các kho dữ liệu tách biệt cập nhật không đồng bộ, hệ thống sẽ rơi vào trạng thái mâu thuẫn giữa khả năng nhìn thấy trên kết quả tìm kiếm và quyền truy cập thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ngữ cảnh phiên, ủy quyền, workload và TOCTOU"
+    cases:
+      - index: 0
+        situation: "Một tác vụ tự động cần đọc dữ liệu từ nhiều hệ thống để tạo báo cáo; danh tính workload được xác thực nhưng thuộc tính môi trường, mục đích xử lý và phạm vi dữ liệu được phép chưa được xác định thống nhất."
+        resolve: "Chuẩn hóa mô hình thuộc tính ABAC cho chủ thể phi nhân sự (workload/service): cấp cho từng workload tập thuộc tính chuẩn xác thực gồm mã dịch vụ, môi trường chạy (prod/staging), mục đích xử lý được phê duyệt và phạm vi dữ liệu cho phép, đồng thời bắt buộc PEP kiểm tra chéo các thuộc tính này với nhãn môi trường và phân loại dữ liệu của hệ thống đích."
+        knowledge: "Xác thực danh tính workload chỉ chứng minh tiến trình đó là ai chứ chưa giới hạn được nó được phép đọc dữ liệu nào và ở môi trường nào. ABAC cho workload ngăn chặn rủi ro tác vụ ở môi trường thử nghiệm hoặc báo cáo đọc nhầm sang kho dữ liệu sản xuất nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người quản lý ủy quyền cho trợ lý truy cập hồ sơ trong thời gian nghỉ phép; yêu cầu mang danh tính trợ lý nhưng cần giữ được thông tin người ủy quyền, phạm vi được ủy quyền và thời hạn hiệu lực."
+        resolve: "Mô hình hóa thông tin ủy quyền (delegation) thành tập thuộc tính cấu trúc tường minh trong ngữ cảnh yêu cầu và token (phân biệt actor_id là trợ lý, delegator_id là người quản lý, phạm vi hành động/tài nguyên được ủy quyền và thời điểm hết hạn). PDP phải kiểm tra đồng thời hiệu lực bản ghi ủy quyền, phạm vi giới hạn và quyền hợp lệ của người ủy quyền, đồng thời ghi đủ cả hai danh tính vào audit log."
+        knowledge: "Ủy quyền an toàn trong ABAC đòi hỏi tách biệt giữa người thực thi thực tế (actor) và người trao quyền (delegator) thay vì dùng chung tài khoản hay gán quyền vĩnh viễn. Ràng buộc phạm vi và thời hạn trực tiếp trong thuộc tính ủy quyền đảm bảo nguyên tắc đặc quyền tối thiểu và khả năng truy vết kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một người dùng đồng thời thuộc hai tổ chức và có hai phiên làm việc mở; thuộc tính tổ chức đang hoạt động chỉ có trong ngữ cảnh phiên nhưng bộ quyết định lấy tổ chức mặc định từ hồ sơ danh tính."
+        resolve: "Truyền thuộc tính tổ chức đang hoạt động (active_organization_id) gắn với từng phiên làm việc đã xác thực vào ngữ cảnh yêu cầu gửi tới PDP, và cập nhật chính sách ABAC để ưu tiên đối chiếu thuộc tính tổ chức của phiên thay vì đọc tổ chức mặc định từ hồ sơ tĩnh khi người dùng tham gia nhiều tổ chức."
+        knowledge: "Khi một chủ thể thuộc nhiều tổ chức hoặc vai trò song song, tổ chức đang thao tác là thuộc tính ngữ cảnh phiên (session-scoped attribute) chứ không phải thuộc tính tĩnh của hồ sơ danh tính. Lấy nhầm giá trị mặc định gây lỗi từ chối sai hoặc rò rỉ chéo giữa các tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thiết bị công nghiệp được phép thực hiện lệnh bảo trì khi dây chuyền ở trạng thái dừng; trạng thái máy thay đổi giữa lúc PDP đánh giá và lúc PEP chuyển lệnh đến bộ điều khiển."
+        resolve: "Khép kín cửa sổ TOCTOU bằng cách đặt PEP/bộ kiểm chứng điều kiện trạng thái sát thời điểm thực thi tại bộ điều khiển hoặc sử dụng cơ chế kiểm tra-và-thực-thi nguyên tử (check-and-execute kèm khóa trạng thái hoặc số phiên bản trạng thái hiện tại của dây chuyền) để lệnh bảo trì bị hủy ngay nếu máy đã chuyển sang trạng thái vận hành."
+        knowledge: "Lỗ hổng TOCTOU (Time-of-Check to Time-of-Use) phát sinh khi thuộc tính trạng thái động thay đổi trong khoảng thời gian giữa bước đánh giá PDP và bước thi hành của PEP. Đối với điều khiển vật lý hoặc giao dịch nhạy cảm, quyết định truy cập phải được kiểm chứng nguyên tử cùng trạng thái tại thời điểm thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Điểm rủi ro đăng nhập được cung cấp bởi dịch vụ bên ngoài với giá trị cao bất thường; nguồn dữ liệu không công bố thời điểm tính toán và hệ thống không xác định được liệu điểm số còn phù hợp với phiên hiện tại."
+        resolve: "Yêu cầu nguồn cung cấp điểm rủi ro đính kèm dấu thời gian tính toán (computed_at), thời hạn hiệu lực và mã tham chiếu phiên; PDP chỉ tin cậy điểm rủi ro nằm trong ngưỡng độ tươi cho phép. Nếu thiếu dấu thời gian hoặc điểm số đã quá cũ trên yêu cầu nhạy cảm, buộc tính lại điểm rủi ro tức thời hoặc kích hoạt xác thực tăng cường (step-up MFA) trước khi cấp quyền."
+        knowledge: "Các thuộc tính ngữ cảnh động mang tính ước lượng như điểm rủi ro chỉ có giá trị khi đi kèm siêu dữ liệu về độ tươi (freshness metadata). Ra quyết định ABAC dựa trên chỉ số rủi ro không rõ thời điểm tính toán dễ dẫn đến chặn nhầm người dùng hợp lệ hoặc bỏ lọt phiên đã bị chiếm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Audit truy vết, giải thích từ chối và kiểm thử chính sách"
+    cases:
+      - index: 0
+        situation: "Nhóm kiểm toán cần tái dựng lý do một yêu cầu nhạy cảm được cho phép; log hiện chỉ lưu kết quả cuối cùng mà không ghi phiên bản chính sách, nguồn thuộc tính hoặc thời điểm lấy thuộc tính."
+        resolve: "Mở rộng lược đồ audit log quyết định ABAC để ghi đầy đủ ngữ cảnh kiểm toán: correlation ID, kết quả Permit/Deny, mã và phiên bản gói chính sách đã dùng, các quy tắc khớp, định danh chủ thể/tài nguyên/hành động, giá trị hoặc mã tham chiếu của thuộc tính đầu vào cùng nguồn PIP và dấu thời gian lấy thuộc tính."
+        knowledge: "Khác với danh sách quyền tĩnh, quyết định ABAC phụ thuộc vào trạng thái tức thời của nhiều thuộc tính động và phiên bản chính sách tại thời điểm xử lý. Do đó nhật ký chỉ lưu kết quả cuối cùng sẽ không thể tái dựng được căn cứ cho phép khi điều tra sự cố hay kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên hỗ trợ cần hiểu vì sao khách hàng không truy cập được một tài nguyên; thông tin chẩn đoán phải đủ hữu ích nhưng không tiết lộ thuộc tính nhạy cảm của chủ thể khác hoặc quy tắc bảo vệ nội bộ."
+        resolve: "Phân tầng cơ chế giải thích quyết định: giao diện người dùng chỉ nhận mã lỗi trung tính và mã tham chiếu tra cứu (correlation ID), còn nhân viên hỗ trợ sử dụng công cụ chẩn đoán có phân quyền để xem nhóm điều kiện chưa đạt đã được che giấu thuộc tính nhạy cảm của chủ thể khác và không làm lộ cấu trúc quy tắc bảo vệ nội bộ."
+        knowledge: "Khả năng giải thích (explainability) giúp vận hành xử lý nhanh sự cố phân quyền ABAC nhưng cần cân bằng với nguyên tắc bảo vệ quyền riêng tư thuộc tính và che giấu kiến trúc kiểm soát. Cần lọc thông tin giải thích theo mức thẩm quyền của người xem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm bảo mật thay đổi chính sách để chặn truy cập từ thiết bị không đạt chuẩn; bộ kiểm thử chỉ có các trường hợp thành công phổ biến và chưa bao gồm thuộc tính bị thiếu, lỗi nguồn dữ liệu hoặc giá trị biên."
+        resolve: "Mở rộng bộ kiểm thử chính sách tự động để bao phủ đầy đủ kịch bản phủ định và trường hợp biên: kiểm thử thuộc tính null/missing, sai kiểu dữ liệu, PIP lỗi/timeout (Indeterminate), giá trị nằm ngay trên biên và ngoài biên một đơn vị, xung đột quy tắc Allow/Deny và xác nhận mọi lỗi thiếu dữ liệu đều kết luận Deny."
+        knowledge: "Bộ kiểm thử chỉ chạy các ca thành công (happy path) không phát hiện được lỗi chuyển đổi Indeterminate thành Permit hoặc sai lệch điều kiện biên trong biểu thức ABAC. Kiểm thử phủ định và giá trị biên là điều kiện bắt buộc trước khi phát hành thay đổi chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thay đổi chính sách kết hợp nhiều điều kiện AND/OR làm tăng số trường hợp được cho phép; nhóm triển khai không có bộ dữ liệu quyết định chuẩn để so sánh hành vi trước và sau thay đổi."
+        resolve: "Xây dựng bộ dữ liệu kiểm thử chuẩn (golden decision dataset) phản ánh các kịch bản thực tế có kết quả kỳ vọng rõ ràng, kết hợp chạy đánh giá song song hoặc so sánh khác biệt (shadow evaluation / policy diffing) giữa chính sách cũ và chính sách mới trước khi kích hoạt chính thức để rà soát mọi ca đổi từ Deny sang Permit."
+        knowledge: "Biểu thức logic kết hợp nhiều mệnh đề AND/OR lồng nhau rất dễ phát sinh hệ quả nới lỏng quyền ngoài ý muốn khi chỉnh sửa. Kiểm thử hồi quy đối chiếu (differential testing) giúp phát hiện chính xác phần sai lệch hành vi giữa hai phiên bản chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thực thi PEP-PIP, bảo vệ dữ liệu, hiệu năng và kiểm thử tổ hợp"
+    cases:
+      - index: 0
+        situation: "Một yêu cầu được PDP cho phép dựa trên trạng thái tài liệu đang công khai; trước khi PEP thực hiện tải xuống, chủ sở hữu chuyển tài liệu sang trạng thái hạn chế và bản ghi tài nguyên được cập nhật."
+        resolve: "Thu hẹp cửa sổ TOCTOU trên thuộc tính tài nguyên bằng cách không tin cậy quyết định cache cho hành động tải xuống, đánh giá lại chính sách sát thời điểm thực thi và gắn điều kiện trạng thái (như visibility == public hoặc số phiên bản bản ghi) trực tiếp vào thao tác đọc tại tầng lưu trữ theo cơ chế nguyên tử."
+        knowledge: "Khi trạng thái tài nguyên chuyển sang hạn chế giữa thời điểm kiểm tra PDP và thời điểm PEP thực thi truyền dữ liệu, kiểm tra tách rời ở đầu luồng không còn bảo đảm tính hợp lệ tại thời điểm sử dụng. Ràng buộc điều kiện trạng thái nguyên tử ở tầng dữ liệu giúp khép kín kẽ hở này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng thay đổi mã tài nguyên trong request để truy cập hồ sơ của tenant khác; PEP kiểm tra quyền trên mã tài nguyên được gửi nhưng nguồn thuộc tính tài nguyên tra cứu theo một định danh khác."
+        resolve: "Chuẩn hóa một định danh chuẩn duy nhất (canonical resource ID) làm khóa tra cứu chung cho cả PEP, PIP và tầng lưu trữ dữ liệu; thực hiện phân giải định danh một lần duy nhất trước khi gọi PDP và từ chối mọi request truyền tham số định danh phụ gây mâu thuẫn hoặc chưa được xác thực khớp."
+        knowledge: "Lệch định danh (identifier mismatch) giữa lớp kiểm tra quyền và lớp truy xuất thuộc tính/dữ liệu tạo ra lỗ hổng confused deputy, cho phép kẻ tấn công đánh lừa PEP đánh giá thuộc tính của một đối tượng hợp lệ trong khi tầng dữ liệu trả về bản ghi của tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đối tác bên ngoài được phép xem dữ liệu giao hàng trong thời gian hợp đồng; hợp đồng cho phép một số trường vận hành nhưng không cho phép thông tin khách hàng, trong khi API trả về toàn bộ bản ghi."
+        resolve: "Bổ sung cơ chế kiểm soát chi tiết ở mức trường dữ liệu thông qua nghĩa vụ thực thi (PDP obligations) hoặc bộ lọc chiếu trường (field-level projection): PDP trả về kèm danh sách trường được phép hiển thị hoặc quy tắc che mờ dữ liệu theo thuộc tính hợp đồng đối tác, và PEP bắt buộc lọc bỏ mọi thông tin khách hàng trước khi phản hồi API."
+        knowledge: "ABAC không chỉ giới hạn ở quyết định nhị phân Permit/Deny cấp bản ghi mà còn hỗ trợ cơ chế obligations để PEP thực thi lọc trường hoặc ẩn dữ liệu nhạy cảm. Trả về nguyên bản ghi khi đối tác chỉ được xem một phần trường vi phạm nghiêm trọng nguyên tắc tối thiểu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quy định lưu trú dữ liệu yêu cầu hồ sơ của một số khách hàng chỉ được truy cập và xử lý trong khu vực nhất định; request được điều phối qua gateway toàn cầu và thuộc tính vị trí xử lý không được chuyển đến PDP."
+        resolve: "Thu thập thuộc tính vùng hạ tầng thực thi (processing_region / node_region) tại gateway và PEP rồi truyền bắt buộc trong ngữ cảnh yêu cầu tới PDP; cấu hình chính sách kiểm tra ràng buộc processing_region thuộc danh sách allowed_residency_regions của tài nguyên, đồng thời định tuyến địa lý ngay ở tầng biên để giữ dữ liệu đúng khu vực."
+        knowledge: "Tuân thủ lưu trú dữ liệu (data residency) đòi hỏi đưa thuộc tính ngữ cảnh hạ tầng thực thi vào quyết định phân quyền ABAC chứ không chỉ kiểm tra vị trí người dùng. Thiếu thuộc tính vùng xử lý tại PDP khiến chính sách không thể ngăn dữ liệu di chuyển qua vùng ngoài biên giới quy định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ thuộc tính trả về danh sách nhóm rất lớn do quan hệ lồng nhau; chính sách mở rộng toàn bộ nhóm trong mỗi quyết định làm tăng độ trễ và đôi khi vượt giới hạn thời gian của PEP."
+        resolve: "Chuyển việc mở rộng cây nhóm lồng nhau ra khỏi đường dẫn đồng bộ của PDP: tiền tính toán (precompute) danh sách nhóm phẳng hoặc thuộc tính kế thừa tại tầng đồng bộ danh tính/PIP khi có thay đổi thành viên, giới hạn độ sâu lồng nhau và thiết lập ngân sách thời gian chờ (timeout) rõ ràng cùng chế độ xử lý fail-closed."
+        knowledge: "Duyệt đệ quy đồ thị quan hệ nhóm lớn ngay trong lúc đánh giá chính sách trực tuyến làm tăng đột biến độ trễ và dễ gây timeout tại PEP. Tiền xử lý và lập chỉ mục thuộc tính phẳng ở PIP giúp giữ ổn định hiệu năng của PDP ở quy mô lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Quyền truy cập tài liệu được cấp khi nhãn phân loại và mức clearance tương thích; một quy trình nhập dữ liệu gắn nhãn mặc định quá thấp cho tài liệu mới khiến các quyết định ban đầu rộng hơn dự kiến."
+        resolve: "Thiết lập nguyên tắc mặc định an toàn khi nhập liệu (secure default classification): gán nhãn phân loại bảo mật ở mức cao/hạn chế hoặc đưa tài liệu mới vào trạng thái cách ly chờ phân loại chính thức trước khi mở truy cập rộng, đồng thời kiểm định tính hợp lệ của nhãn ngay trong quy trình nhập dữ liệu."
+        knowledge: "Mô hình ABAC dựa trên so sánh mức độ nhạy cảm và clearance chỉ an toàn khi nhãn thuộc tính đầu vào của tài nguyên chính xác. Nhãn mặc định quá thấp tạo ra lỗ hổng lộ dữ liệu ngay trong giai đoạn tài liệu mới được nạp vào hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức muốn thu thập đủ thuộc tính để ra quyết định ABAC nhưng không muốn lưu vị trí chính xác, dữ liệu sức khỏe hoặc thông tin thiết bị vượt quá mục đích; các nguồn thuộc tính hiện trả về nhiều dữ liệu hơn chính sách cần."
+        resolve: "Áp dụng nguyên tắc tối thiểu hóa thuộc tính (attribute minimization) giữa PIP và PDP: cấu hình PIP chỉ trả về các thuộc tính dẫn xuất hoặc khái quát hóa vừa đủ cho biểu thức chính sách (ví dụ cờ is_allowed_country hoặc device_compliant thay vì tọa độ GPS chi tiết hay hồ sơ thiết bị đầy đủ), và kiểm soát hợp đồng dữ liệu theo từng chính sách."
+        knowledge: "Thu thập thuộc tính thô vượt quá nhu cầu đánh giá chính sách làm tăng rủi ro lộ dữ liệu nhạy cảm trong đường truyền nội bộ và audit log. Dẫn xuất thuộc tính ở mức trừu tượng cần thiết giúp đảm bảo quyết định ABAC chính xác mà vẫn bảo vệ quyền riêng tư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một cuộc diễn tập kiểm thử truy cập cần bao phủ nhiều tổ hợp chủ thể, tài nguyên, hành động và ngữ cảnh; nhóm kiểm thử phát hiện các trường hợp quyền bị từ chối nhầm chỉ xuất hiện khi hai thuộc tính thay đổi đồng thời."
+        resolve: "Áp dụng kỹ thuật kiểm thử tổ hợp (pairwise / t-wise combinatorial testing) cho các cặp và bộ ba thuộc tính thuộc bốn chiều Subject–Resource–Action–Context để phát hiện xung đột tương tác đa điều kiện mà không bị bùng nổ tổ hợp, kết hợp kiểm thử bất biến bảo mật (property-based testing) cho các ràng buộc cốt lõi như cô lập tenant."
+        knowledge: "Không gian trạng thái trong ABAC tăng theo cấp số nhân với số lượng thuộc tính nên kiểm thử từng biến riêng lẻ dễ bỏ sót lỗi tương tác đồng thời. Kiểm thử tổ hợp tập trung vào tương tác cặp/nhóm thuộc tính giúp phát hiện sớm lỗ hổng logic với chi phí kiểm thử tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []

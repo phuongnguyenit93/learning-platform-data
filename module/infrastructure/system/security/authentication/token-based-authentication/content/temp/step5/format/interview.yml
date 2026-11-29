@@ -1,0 +1,454 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Token, Định dạng JWT/JWS/JWE và Opaque Token"
+    questions:
+      - index: 0
+        question: "Trong một hệ thống token-based authentication, những thành phần nào tham gia vào quá trình phát hành, truyền nhận và xác minh token?"
+        knowledge: "Kiến trúc xác thực dựa trên token gồm các thực thể cốt lõi: chủ thể xác thực (user/workload), client giữ và gửi token, máy chủ phát hành/ủy quyền (authorization server/issuer), dịch vụ tiêu thụ và kiểm tra token (resource server/API gateway), cùng hạ tầng phân phối khóa hoặc tra cứu trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào phân biệt token dùng để chứng minh danh tính với token dùng để cấp quyền truy cập tài nguyên?"
+        knowledge: "Sự khác biệt giữa authentication token (mang khẳng định về danh tính chủ thể và ngữ cảnh xác thực cho phía client tiêu thụ, như ID token) và authorization token (cấp quyền cho phép truy cập API/tài nguyên đích theo phạm vi xác định, như access token), với đối tượng tiếp nhận và quy tắc kiểm tra khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bearer token và proof-of-possession token khác nhau như thế nào về cách ràng buộc người sử dụng token?"
+        knowledge: "Nguyên tắc sở hữu thuần túy của bearer token (bất kỳ bên nào nắm giữ chuỗi token đều dùng được) so với sender-constrained/proof-of-possession token (yêu cầu client chứng minh nắm giữ khóa bí mật hoặc chứng chỉ gắn liền với token trong từng yêu cầu gửi đi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong những tình huống nào opaque token phù hợp hơn token tự chứa thông tin như JWT?"
+        knowledge: "Đánh đổi giữa trạng thái tập trung và tự chứa: opaque token (chuỗi tham chiếu ngẫu nhiên không mang payload đọc được) phù hợp khi cần ẩn hoàn toàn cấu trúc dữ liệu nội bộ khỏi client, thu hồi tức thời tại trung tâm hoặc cập nhật quyền động mà không chờ token hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "JWT gồm những thành phần nào và mỗi thành phần đóng vai trò gì trong quá trình xác minh?"
+        knowledge: "Cấu trúc chuẩn của JSON Web Token (RFC 7519) dạng JWS gồm ba phần mã hóa Base64URL: Header (khai báo loại token và thuật toán bảo vệ), Payload (chứa các registered/custom claims về danh tính và ngữ cảnh) và Signature (chữ ký/MAC xác nhận tính toàn vẹn và nguồn phát hành)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "JWS và JWE giải quyết những nhu cầu bảo vệ token khác nhau như thế nào?"
+        knowledge: "Phân biệt hai đặc tả bảo vệ dữ liệu JOSE: JWS (JSON Web Signature) đảm bảo tính toàn vẹn và xác thực nguồn gốc nhưng payload vẫn đọc được khi giải mã Base64URL, còn JWE (JSON Web Encryption) đảm bảo tính bí mật nội dung payload chỉ bên có khóa giải mã mới đọc được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi nào nên ký token, khi nào cần mã hóa token, và vì sao hai cơ chế này không thể thay thế cho nhau?"
+        knowledge: "Tính chất mật mã tách biệt giữa xác thực/chống giả mạo (ký số hoặc MAC bằng JWS) và bảo mật nội dung nhạy cảm (mã hóa bằng JWE): mã hóa đối xứng/bất đối xứng đơn thuần không tự động chứng minh quyền phát hành hợp lệ, còn ký không che giấu dữ liệu trên đường truyền hay phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Access token, refresh token và ID token có mục đích và đối tượng sử dụng khác nhau ra sao?"
+        knowledge: "Phân vai ba loại token trong mô hình hiện đại: ID token chứng minh danh tính người dùng cho client, access token đại diện quyền gọi tới resource server trong thời gian ngắn, và refresh token chỉ gửi tới authorization server để xin cấp mới access token mà không lặp lại bước đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "API key khác access token như thế nào về danh tính, phạm vi quyền và vòng đời quản lý?"
+        knowledge: "Khác biệt về mô hình tin cậy và vòng đời: API key thường là bí mật tĩnh dài hạn gắn với dự án hoặc ứng dụng để nhận diện/giới hạn lưu lượng, thiếu ngữ cảnh phiên người dùng và phân quyền hạt mịn động; access token gắn chặt với chủ thể, phạm vi ủy quyền cụ thể và thời hạn ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Những đặc tính nào giúp một token có entropy đủ cao để chống đoán và dò tìm?"
+        knowledge: "Yêu cầu ngẫu nhiên mật mã học cho định danh/opaque token: sinh bằng bộ sinh số ngẫu nhiên an toàn (CSPRNG), độ dài bit ngẫu nhiên đủ lớn (ví dụ tối thiểu 128-256 bit entropy), phân bố đồng đều không phụ thuộc timestamp hay định danh tuần tự dễ dự đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Một tổ chức nên lựa chọn token opaque, JWT hay định dạng khác dựa trên các tiêu chí kiến trúc nào?"
+        knowledge: "Các tiêu chí lựa chọn định dạng token: yêu cầu kiểm tra không trạng thái hay thu hồi tức thời, độ nhạy cảm của claim khi lộ qua client, kích thước header truyền tải, độ trễ mạng khi gọi introspection và mức độ phân tán giữa nhiều dịch vụ độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phát hành Token, OAuth 2.0/OIDC, Claims và Ủy quyền"
+    questions:
+      - index: 0
+        question: "Quy trình phát hành token nên xác minh danh tính người dùng hoặc workload ở những bước nào?"
+        knowledge: "Điểm kiểm tra niềm tin trước khi phát hành token: xác thực mạnh chủ thể (người dùng qua mật khẩu/MFA/IdP, workload qua chứng chỉ hoặc danh tính nền tảng), xác thực client nhận token, kiểm tra sự đồng thuận/chính sách phân quyền và đối chiếu tính hợp lệ của grant trước khi ký phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Các vai trò client, authorization server, resource owner và resource server phối hợp với nhau ra sao trong OAuth 2.0?"
+        knowledge: "Mô hình bốn vai trò ủy quyền của OAuth 2.0 (RFC 6749): Resource Owner sở hữu tài nguyên và cấp phép, Client xin quyền thay mặt, Authorization Server xác thực và phát hành token sau khi đồng thuận, và Resource Server xác minh token để phục vụ API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "OpenID Connect bổ sung lớp xác thực danh tính cho OAuth 2.0 như thế nào?"
+        knowledge: "Cơ chế mở rộng OIDC trên nền OAuth 2.0: bổ sung scope chuẩn (như openid), ID token định dạng JWT chứa thông tin định danh và ngữ cảnh xác thực, cùng UserInfo endpoint chuẩn hóa để client biết người dùng là ai chứ không chỉ nhận quyền gọi API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Vì sao ID token không nên được dùng thay access token khi gọi API?"
+        knowledge: "Nguyên tắc tách biệt audience và mục đích token trong OIDC: ID token có audience là chính client và phản ánh sự kiện đăng nhập, không mang scope ủy quyền cho resource server đích; gửi ID token tới API làm phá vỡ kiểm tra audience và tăng rủi ro rò rỉ thông tin định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Một authorization server cần xác thực client như thế nào trước khi phát hành token cho ứng dụng hoặc workload?"
+        knowledge: "Phân loại confidential client và public client: confidential client/workload phải xác thực bằng bí mật hoặc phương thức mạnh hơn như private_key_jwt, mTLS; public client (SPA, mobile app) không giữ được bí mật nên phải dùng Authorization Code với PKCE và kiểm tra chặt redirect URI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào xác định audience chính xác để token chỉ có thể được dùng tại resource server dự kiến?"
+        knowledge: "Ràng buộc phạm vi tiêu thụ thông qua claim aud (audience) khớp chính xác với định danh logic hoặc URI của dịch vụ đích (resource indicator), ngăn chặn việc mang token hợp lệ từ một dịch vụ ít nhạy cảm sang phát lại ở dịch vụ nhạy cảm khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Scope, role và permission khác nhau như thế nào khi biểu diễn quyền truy cập trong token?"
+        knowledge: "Phân tầng mô hình quyền trong token: scope biểu thị phạm vi ủy quyền mà client được phép đại diện (delegated boundary), role nhóm vai trò tổ chức/nghiệp vụ, còn permission mô tả hành động cụ thể trên tài nguyên; tránh nhầm lẫn ủy quyền ứng dụng với kiểm soát truy cập chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào thiết kế claim để hỗ trợ quyết định phân quyền mà không đưa quá nhiều dữ liệu cá nhân vào token?"
+        knowledge: "Nguyên tắc tối thiểu hóa dữ liệu (data minimization) trong token tự chứa: chỉ đưa định danh giả danh/subject ổn định và các thuộc tính phân quyền thiết yếu vào claim, giữ kích thước gọn nhẹ và tránh nhồi PII nhạy cảm vì JWT thường dễ bị giải mã ở phía trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Những rủi ro nào xuất hiện khi resource server tin cậy trực tiếp các custom claim do issuer bên ngoài phát hành?"
+        knowledge: "Rủi ro tin cậy mù quáng dữ liệu từ IdP ngoài: xung đột hoặc giả mạo tên claim nội bộ (claim injection/collision), khác biệt ngữ nghĩa vai trò giữa các tổ chức và nguy cơ leo thang quyền nếu resource server không chuẩn hóa, ánh xạ hoặc giới hạn danh sách claim tin cậy theo từng issuer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi hệ thống có nhiều tenant, làm thế nào ràng buộc tenant context trong token với danh tính đã được xác thực?"
+        knowledge: "Cách ly đa thuê bao (multi-tenant isolation) trong token: đưa claim tenant_id được issuer xác minh tư cách thành viên trước khi phát hành, không cho client tự truyền tenant header ghi đè token, và bắt buộc resource server đối chiếu tenant trong token với tài nguyên đang truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Token được ủy quyền thay mặt người dùng nên thể hiện subject, client và actor như thế nào để tránh nhầm lẫn danh tính?"
+        knowledge: "Phân biệt chủ thể gốc và bên trung gian trong chuỗi ủy quyền (RFC 8693): giữ sub cho người dùng cuối, azp/client_id cho ứng dụng được cấp phép và cấu trúc act (actor claim) cho dịch vụ trung gian đang thực hiện gọi, giúp tách bạch kiểm toán và chính sách phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Token exchange có thể giải quyết những bài toán delegation giữa nhiều dịch vụ như thế nào?"
+        knowledge: "Giao thức OAuth 2.0 Token Exchange (RFC 8693) cho phép dịch vụ trung gian đổi token nhận được lấy token mới có audience và scope thu hẹp phù hợp với dịch vụ hạ nguồn, hỗ trợ cả mô hình ủy quyền (delegation) lẫn mạo danh có kiểm soát (impersonation) thay vì truyền tiếp token gốc quá rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Làm thế nào cấp token cho workload hoặc service account mà không nhúng secret dài hạn vào mã nguồn hay image triển khai?"
+        knowledge: "Cơ chế định danh khối lượng công việc (workload identity federation): tận dụng danh tính do nền tảng hạ tầng cung cấp (như chứng chỉ ngắn hạn, OIDC token của orchestrator/cloud metadata) để trao đổi lấy access token ngắn hạn động thay cho secret tĩnh nhúng trong cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xác minh Token, JWKS và Introspection"
+    questions:
+      - index: 0
+        question: "Những thông tin nào resource server phải kiểm tra trước khi chấp nhận một JWT đã nhận?"
+        knowledge: "Quy trình xác minh đầy đủ một JWT (RFC 7519/8725): kiểm tra cấu trúc hợp lệ, thuật toán nằm trong whitelist, xác minh chữ ký bằng khóa tin cậy của đúng issuer, kiểm tra claim iss, aud, exp, nbf và các thuộc tính ngữ cảnh bắt buộc trước khi thực hiện logic nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao cần giới hạn thuật toán ký được chấp nhận thay vì tin giá trị alg do token tự khai báo?"
+        knowledge: "Nguyên lý chống tấn công do header không tin cậy: header của JWT do người gửi kiểm soát trước khi xác minh chữ ký; nếu resource server dùng trực tiếp alg từ header để chọn cách kiểm tra, kẻ tấn công có thể ép hệ thống sang thuật toán yếu hoặc sai loại khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những rủi ro nào liên quan đến việc chấp nhận thuật toán none hoặc nhầm lẫn giữa thuật toán đối xứng và bất đối xứng?"
+        knowledge: "Hai lỗ hổng kinh điển của JWT: chấp nhận alg=none cho phép giả mạo token không chữ ký, và algorithm confusion (ví dụ đổi RS256 thành HS256) khiến máy chủ lấy chính public key công khai làm bí mật HMAC để xác minh chữ ký do kẻ tấn công tự ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Issuer, audience, expiration, not-before và issued-at hỗ trợ xác minh token như thế nào?"
+        knowledge: "Vai trò các registered claims trong xác minh: iss xác nhận đúng nguồn phát hành tin cậy, aud chặn dùng sai dịch vụ đích, exp giới hạn thời gian sống tối đa, nbf ngăn dùng trước thời điểm kích hoạt và iat hỗ trợ đánh giá độ tươi mới của token so với thời điểm đổi mật khẩu/thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào xử lý clock skew giữa authorization server và resource server mà không kéo dài thời gian token có hiệu lực quá mức?"
+        knowledge: "Cấu hình dung sai lệch đồng hồ (clock skew leeway) ở mức rất nhỏ (thường vài chục giây đến tối đa vài phút) kết hợp đồng bộ NTP trên toàn cụm máy chủ, tránh đặt khoảng bù quá lớn làm vô hiệu hóa mục tiêu thời hạn ngắn của access token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "JWKS và trường kid hỗ trợ chọn khóa xác minh ra sao, và cần xử lý thế nào khi khóa chưa có trong cache?"
+        knowledge: "Cơ chế phân phối khóa công khai qua JWKS endpoint và định danh key ID (kid) trong header JWT để tra cứu đúng khóa xác minh khi xoay vòng; khi gặp kid chưa có trong cache, cần làm mới JWKS có kiểm soát (rate limit/debounce chống DoS) và chỉ chấp nhận kid hợp lệ từ nguồn cấu hình sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Vì sao resource server không nên tải khóa xác minh từ URL tùy ý được khai báo bên trong token?"
+        knowledge: "Nguy cơ từ các header tham chiếu ngoài như jku, x5u hoặc nhúng khóa jwk trong token: kẻ tấn công có thể trỏ tới máy chủ của mình để cung cấp khóa giả do chúng tự ký (lừa xác minh chữ ký) và mở đường cho lỗ hổng SSRF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào ngăn việc dùng một loại JWT hợp lệ trong sai ngữ cảnh hoặc sai mục đích?"
+        knowledge: "Kỹ thuật tách biệt ngữ cảnh JWT (JWT type confusion prevention): sử dụng trường header typ tường minh (như at+jwt theo RFC 9068 cho access token), tách biệt giá trị aud/iss/scope và dùng các khóa ký riêng biệt cho từng loại token hoặc mục đích nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi sử dụng opaque token, introspection endpoint cung cấp thông tin gì cho resource server?"
+        knowledge: "Giao thức OAuth 2.0 Token Introspection (RFC 7662): cho phép resource server truy vấn authorization server để nhận trạng thái hiệu lực hiện tại (active: true/false) cùng siêu dữ liệu gắn với token như scope, client_id, sub, aud và thời điểm hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Cache kết quả introspection có thể cải thiện hiệu năng và đồng thời tạo ra rủi ro thu hồi chậm như thế nào?"
+        knowledge: "Đánh đổi giữa độ trễ/tải mạng lên authorization server và cửa sổ thu hồi hiệu lực (revocation lag): cache kết quả active giúp giảm chi phí gọi introspection mỗi request nhưng khiến token đã bị thu hồi vẫn hợp lệ cục bộ cho đến khi TTL cache hết hạn hoặc nhận tín hiệu vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Những trường hợp nào cần kiểm tra token trực tuyến với issuer thay vì chỉ xác minh chữ ký cục bộ?"
+        knowledge: "Tình huống vượt quá khả năng của xác minh stateless cục bộ: khi sử dụng opaque token, các giao dịch tài chính/đặc quyền cực nhạy cảm đòi hỏi chắc chắn chưa bị thu hồi tức thời, hoặc khi cần kiểm tra trạng thái phiên/chính sách người dùng vừa thay đổi ở trung tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Truyền nhận và Lưu trữ Token An toàn"
+    questions:
+      - index: 0
+        question: "HTTPS bảo vệ token trong quá trình truyền như thế nào và những rủi ro nào vẫn tồn tại ở endpoint?"
+        knowledge: "Vai trò của TLS/HTTPS trong bảo vệ bí mật và toàn vẹn token trên đường truyền chống nghe lén/MITM; tuy nhiên bảo vệ lớp truyền tải không ngăn được rò rỉ tại các điểm đầu cuối (TLS termination proxy, log HTTP, bộ nhớ trình duyệt bị XSS hoặc thiết bị đầu cuối bị xâm chiếm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao bearer token nên được truyền qua Authorization header thay vì query string hoặc URL?"
+        knowledge: "Bề mặt rò rỉ của URL và query string: tham số trên URL thường bị ghi nguyên văn vào access log của proxy/web server, lịch sử trình duyệt, công cụ phân tích và dễ rò rỉ sang bên thứ ba qua Referer header, trong khi Authorization header ít bị lưu vết mặc định hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu token được lưu trong cookie trình duyệt, cần cân nhắc Secure, HttpOnly, SameSite và CSRF như thế nào?"
+        knowledge: "Bộ thuộc tính phòng vệ cho cookie chứa token: Secure ép buộc chỉ gửi qua HTTPS, HttpOnly chặn JavaScript đọc cookie để giảm tác động XSS lấy cắp token, SameSite hạn chế gửi kèm yêu cầu liên trang, và vẫn phải kết hợp cơ chế chống CSRF cho các yêu cầu làm thay đổi trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những đánh đổi bảo mật và trải nghiệm nào cần xem xét khi lưu token trong cookie, bộ nhớ ứng dụng hoặc secure storage của thiết bị?"
+        knowledge: "So sánh mô hình lưu trữ token ở client: localStorage/sessionStorage dễ bị đánh cắp toàn bộ qua XSS; bộ nhớ RAM an toàn hơn trước lưu trữ tĩnh nhưng mất khi tải lại trang; HttpOnly cookie chống đọc từ script nhưng chịu ràng buộc CSRF; secure storage hệ điều hành bảo vệ cấp phần cứng nhưng phụ thuộc nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào giảm nguy cơ token xuất hiện trong access log, URL, browser history, crash report hoặc telemetry?"
+        knowledge: "Kiểm soát vệ sinh dữ liệu credential trên toàn chuỗi quan sát: chỉ truyền token trong header/body thay vì URL, cấu hình proxy/gateway không log Authorization header, lọc và redact header/cookie nhạy cảm trước khi gửi telemetry, crash dump hoặc báo cáo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Một ứng dụng web cần bảo vệ token trước XSS và CSRF như thế nào trong cùng một thiết kế?"
+        knowledge: "Phòng thủ phối hợp hai bề mặt trình duyệt: áp dụng CSP chặt chẽ, mã hóa đầu ra và tránh lưu token ở nơi JavaScript truy cập được (hoặc dùng mẫu BFF - Backend for Frontend giữ token phía máy chủ) để chống XSS, đồng thời dùng cookie HttpOnly+SameSite kết hợp anti-CSRF token/kiểm tra Origin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Ứng dụng di động nên lưu refresh token và access token ra sao để hạn chế truy cập trái phép từ thiết bị?"
+        knowledge: "Nguyên tắc lưu trữ an toàn trên thiết bị di động: giữ access token ngắn hạn trong bộ nhớ khi chạy và lưu refresh token trong kho lưu trữ được bảo vệ bởi phần cứng/hệ điều hành (Keychain/Keystore được mã hóa), kết hợp khóa truy cập thiết bị và tránh lưu ở file dùng chung hay bộ nhớ ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Vòng đời Token, Refresh Token Rotation và Thu hồi"
+    questions:
+      - index: 0
+        question: "Vì sao access token thường nên có thời hạn ngắn hơn refresh token, và thời hạn nên được lựa chọn theo yếu tố nào?"
+        knowledge: "Nguyên lý thu hẹp cửa sổ rủi ro khi lộ bearer token: access token không thể thu hồi dễ dàng ở mô hình stateless nên cần TTL ngắn (vài phút), trong khi refresh token có thời hạn dài hơn để duy trì phiên nhưng chỉ dùng tại một điểm tập trung có thể kiểm soát và thu hồi; TTL chọn theo độ nhạy tài nguyên và nhu cầu trải nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Refresh token rotation hoạt động ra sao và hệ thống có thể phát hiện việc sử dụng lại refresh token cũ như thế nào?"
+        knowledge: "Cơ chế xoay vòng refresh token: mỗi lần làm mới sẽ vô hiệu hóa refresh token cũ và cấp cặp access/refresh token mới thuộc cùng token family; nếu refresh token cũ đã sử dụng lại xuất hiện (reuse detection), hệ thống xác định có rò rỉ/đánh cắp và thu hồi toàn bộ chuỗi token của phiên đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi người dùng đăng xuất, hệ thống cần xử lý access token, refresh token và phiên đăng nhập ở các thành phần nào?"
+        knowledge: "Điều phối thu hồi đồng bộ khi đăng xuất: xóa token khỏi bộ nhớ/storage phía client, gọi endpoint thu hồi refresh token và đánh dấu hủy phiên ở authorization server, cân nhắc vô hiệu hóa access token còn hiệu lực nếu có cơ chế blacklist/back-channel logout, và xóa cookie phiên tại BFF/gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những chiến lược thu hồi token nào có thể áp dụng cho JWT tự chứa và opaque token?"
+        knowledge: "Kỹ thuật thu hồi theo kiến trúc token: với opaque token chỉ cần xóa hoặc đánh dấu hết hiệu lực tại kho trạng thái trung tâm; với JWT tự chứa phải dùng thời hạn cực ngắn kết hợp danh sách từ chối (revocation list/jti denylist), lưu dấu mốc thời gian thu hồi theo tài khoản hoặc dùng back-channel notification tới resource server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào cân bằng giữa xác minh JWT không trạng thái, khả năng thu hồi tức thời và độ sẵn sàng khi issuer gặp sự cố?"
+        knowledge: "Kiến trúc đánh đổi ba chiều (stateless performance - revocation latency - availability): giữ JWT ngắn hạn để vẫn hoạt động khi issuer gián đoạn tạm thời nhờ cache JWKS, kết hợp cơ chế push/cache danh sách thu hồi nhẹ tại gateway cho sự cố khẩn cấp và kiểm tra trực tuyến có chọn lọc đối với thao tác rủi ro cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản lý Khóa ký, Xoay vòng Khóa và Bí mật"
+    questions:
+      - index: 0
+        question: "Khi khóa ký token cần được xoay vòng, quy trình phát hành khóa mới, công bố khóa và ngừng tin khóa cũ nên diễn ra thế nào?"
+        knowledge: "Quy trình xoay vòng khóa không gián đoạn (graceful key rotation): bước 1 tạo khóa mới và công bố public key vào JWKS kèm kid mới trước khi dùng để cache kịp cập nhật; bước 2 chuyển sang ký token mới bằng khóa mới; bước 3 duy trì public key cũ trong JWKS ít nhất hết thời hạn sống tối đa của token cũ rồi mới gỡ bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu private signing key bị lộ, tổ chức cần ứng phó ra sao để giới hạn token giả mạo và khôi phục niềm tin?"
+        knowledge: "Quy trình ứng phó sự cố lộ khóa ký: lập tức ngừng ký và gỡ public key bị xâm chiếm khỏi JWKS tin cậy (bỏ qua thời gian chờ thông thường) để vô hiệu hóa toàn bộ token ký bằng khóa đó, phát hành khóa thay thế từ KMS/HSM, buộc xác thực lại các phiên bị ảnh hưởng và điều tra phạm vi truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "KMS hoặc HSM có thể hỗ trợ bảo vệ và kiểm soát việc sử dụng khóa ký token như thế nào?"
+        knowledge: "Vai trò của KMS và HSM trong quản trị khóa mật mã: đảm bảo private key được sinh và lưu trong ranh giới phần cứng/dịch vụ cô lập không bao giờ xuất ra dạng plaintext, áp dụng chính sách phân quyền chặt chẽ cho thao tác ký, ghi audit log mọi lượt dùng khóa và hỗ trợ xoay vòng định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào quản lý secret của client, chứng thư và khóa ký qua các môi trường phát triển, kiểm thử và production?"
+        knowledge: "Nguyên tắc cô lập bí mật theo môi trường: tách biệt hoàn toàn khóa ký, chứng thư và client secret giữa dev, staging và production (không dùng chung khóa để tránh token môi trường thử dùng được ở production), nạp bí mật động qua secret manager thay vì lưu trong mã nguồn hay biến môi trường plaintext."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chống Đánh cắp, Token Replay và Sender-Constrained Token"
+    questions:
+      - index: 0
+        question: "Những cách tấn công nào có thể khiến token bị đánh cắp từ trình duyệt, thiết bị, log hoặc kênh trao đổi?"
+        knowledge: "Bản đồ bề mặt đánh cắp token: khai thác XSS đọc web storage trên trình duyệt, lỗi cấu hình CORS/open redirect làm lộ token qua URL, thiết bị bị nhiễm mã độc trích xuất file/bộ nhớ, log/telemetry ghi nhầm header, và nghe lén/proxy không tin cậy nếu thiếu bảo vệ TLS hoặc certificate pinning."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Token replay xảy ra trong những điều kiện nào và có thể phát hiện hoặc giảm thiểu bằng biện pháp gì?"
+        knowledge: "Điều kiện xảy ra token replay: kẻ tấn công chặn hoặc lấy được token còn hiệu lực và gửi lại trước khi hết hạn trong mô hình không ràng buộc người gửi; giảm thiểu bằng thời hạn ngắn, sender-constrained token (DPoP/mTLS), ràng buộc một lần cho thông điệp nhạy cảm và phát hiện bất thường ngữ cảnh sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "DPoP ràng buộc access token với khóa của client như thế nào và resource server cần xác minh proof ra sao?"
+        knowledge: "Cơ chế Demonstrating Proof-of-Possession (DPoP - RFC 9449): client tạo cặp khóa cục bộ, gửi public key (dạng thumbprint jkt) trong header chứng minh DPoP khi xin token để authorization server nhúng vào claim cnf của access token; resource server xác minh chữ ký DPoP proof khớp khóa trong cnf, HTTP method, URI mục tiêu, jti và thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "mTLS-bound access token giúp hạn chế việc sử dụng token bị đánh cắp như thế nào?"
+        knowledge: "Ràng buộc token ở tầng truyền tải (RFC 8705): authorization server gắn dấu vân tay chứng chỉ client (x5t#S256 trong claim cnf) vào access token sau bắt tay mTLS; resource server từ chối token nếu chứng chỉ TLS client trình bày khi gọi API không khớp với chứng chỉ đã gắn kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong tình huống nào sender-constrained token đáng được ưu tiên hơn bearer token thông thường?"
+        knowledge: "Tiêu chí áp dụng sender-constrained token (DPoP/mTLS): ưu tiên cho hệ thống tài chính, dữ liệu nhạy cảm cao, giao tiếp service-to-service, open banking hoặc môi trường có nguy cơ cao bị rò rỉ token qua log/proxy, nơi thiệt hại do sử dụng lại bearer token vượt quá chi phí quản lý khóa phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nonce, jti, timestamp và cơ chế chống trùng lặp có thể hỗ trợ phòng chống replay ra sao?"
+        knowledge: "Cơ chế kiểm soát tính duy nhất và độ tươi mới của yêu cầu/token: jti (JWT ID) hoặc nonce cung cấp định danh duy nhất để lưu vết và từ chối dùng lại trong kho chống trùng lặp có TTL (replay cache), kết hợp timestamp/iat/exp giới hạn cửa sổ thời gian phải lưu trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào phát hiện token bị sử dụng đồng thời từ nhiều vị trí hoặc thiết bị bất thường mà vẫn hạn chế cảnh báo giả?"
+        knowledge: "Phân tích tương quan phiên và ngữ cảnh sử dụng token: theo dõi thay đổi đột ngột về dải IP/ASN, vị trí địa lý bất khả thi về thời gian, fingerprint thiết bị hoặc token family dùng song song từ hai nguồn; kết hợp tín hiệu đa chiều và ngoại lệ hợp lệ (VPN, mạng di động, chuyển vùng) trước khi khóa phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thiết kế Quyền truy cập và Giới hạn Blast Radius"
+    questions:
+      - index: 0
+        question: "Những lỗi thiết kế nào có thể khiến token hợp lệ bị nâng quyền ngoài dự kiến?"
+        knowledge: "Các lỗ hổng thiết kế gây leo thang đặc quyền từ token hợp lệ: không kiểm tra aud cho phép tái sử dụng token giữa dịch vụ, tin cậy claim quyền hạn không kiểm chứng, chỉ xác thực token mà thiếu kiểm tra quyền sở hữu tài nguyên (BOLA/IDOR), hoặc dịch vụ nội bộ tự nâng scope khi không xác minh lại người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào ngăn confused deputy khi một dịch vụ dùng token của mình để truy cập tài nguyên thay mặt người dùng?"
+        knowledge: "Phòng chống bài toán confused deputy trong kiến trúc nhiều lớp: dịch vụ trung gian không dùng quyền hạn rộng của chính mình để truy cập dữ liệu người dùng mà phải mang ngữ cảnh danh tính/ủy quyền thu hẹp của người dùng (qua token exchange hoặc delegated token), kèm kiểm tra phân quyền độc lập tại dịch vụ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Việc cấp scope quá rộng ảnh hưởng thế nào đến blast radius khi token bị lộ?"
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (least privilege) và blast radius: token mang nhiều scope hoặc quyền quản trị toàn cục biến một sự cố rò rỉ tại thành phần biên thành nguy cơ xâm chiếm toàn hệ thống; tách nhỏ scope theo hành động và giới hạn aud giúp cô lập thiệt hại trong phạm vi tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào bảo đảm resource server chỉ cho phép đúng hành động trên đúng tài nguyên, thay vì coi token hợp lệ là đủ?"
+        knowledge: "Phân tách xác thực (Authentication - token hợp lệ) và phân quyền chi tiết (Authorization): resource server sau khi xác minh token phải thực thi kiểm tra cấp hàm (function-level) và cấp đối tượng (object-level/ownership check) dựa trên subject, tenant và ngữ cảnh tài nguyên cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi token mang quyền truy cập nhiều API, làm thế nào tách audience và scope để giảm khả năng token bị dùng sai nơi?"
+        knowledge: "Chiến lược phân mảnh phạm vi truy cập: tránh phát hành một siêu token dùng chung cho mọi API; ưu tiên phát hành token riêng theo từng audience mục tiêu (downscoping), sử dụng scope có tiền tố theo miền tài nguyên và kiểm tra khớp chính xác cả aud lẫn scope tại từng API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giám sát, Threat Modeling, Kiểm thử và Tiến hóa Hệ thống Token"
+    questions:
+      - index: 0
+        question: "Những dấu hiệu nào trong audit log có thể cho thấy token bị lạm dụng, chia sẻ hoặc phát lại?"
+        knowledge: "Các chỉ báo bất thường (IoC) trong nhật ký token: sự kiện refresh token reuse detection, một access token xuất hiện từ hai ASN/vị trí xa nhau trong thời gian ngắn, tỷ lệ lỗi 401/403 tăng đột biến do thử scope/endpoint trái phép, hoặc tiếp tục gọi API bằng token sau thời điểm người dùng đăng xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào ghi nhận sự kiện phát hành, refresh, introspection, thu hồi và từ chối token mà không ghi lộ credential?"
+        knowledge: "Chuẩn hóa audit logging an toàn: chỉ ghi metadata định danh tương quan (hash/prefix hoặc jti, client_id, sub, scope, mã lý do từ chối, IP) cho mọi sự kiện vòng đời token, áp dụng masking/redaction ở cả gateway lẫn ứng dụng để tuyệt đối không lưu chuỗi JWT, opaque token hay refresh token nguyên văn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một thiết kế token-based authentication nên được threat-model theo tài sản, ranh giới tin cậy, tác nhân và luồng dữ liệu như thế nào?"
+        knowledge: "Áp dụng mô hình hóa mối đe dọa (như STRIDE) cho kiến trúc token: xác định tài sản (signing key, refresh/access token, session), vẽ ranh giới tin cậy (client công cộng, edge gateway, IdP, dịch vụ nội bộ) và phân tích mối đe dọa theo từng luồng truyền nhận, lưu trữ, làm mới và thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những ca kiểm thử nào cần có để xác minh token hết hạn, sai issuer, sai audience, sai chữ ký và chưa đến thời điểm hiệu lực đều bị từ chối?"
+        knowledge: "Bộ kiểm thử phủ tiêu cực cho bộ xác minh token: kiểm chứng từ chối dứt khoát (401/403) đối với token quá hạn exp (ngoài clock skew), sai iss, sai aud, nbf ở tương lai, chữ ký bị sửa đổi, alg=none, algorithm confusion (đổi bất đối xứng sang đối xứng) và kid không hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào kiểm thử hành vi của hệ thống khi khóa ký bị xoay vòng, cache JWKS cũ hoặc issuer tạm thời không khả dụng?"
+        knowledge: "Kiểm thử khả năng phục hồi và vận hành khóa: mô phỏng kịch bản phát hành token bằng kid mới khi resource server vẫn cache JWKS cũ (kiểm tra cơ chế tự làm mới an toàn), thu hồi khẩn cấp khóa cũ và giả lập sự cố ngắt kết nối tới issuer để đo tác động lên xác minh token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những kiểm thử nào giúp phát hiện lỗi refresh-token rotation, reuse detection và race condition giữa các yêu cầu làm mới?"
+        knowledge: "Kịch bản kiểm thử luồng làm mới token: gửi song song nhiều yêu cầu refresh dùng cùng một refresh token (race condition giữa các tab/request), gửi lại token đã xoay vòng để xác nhận kích hoạt thu hồi cả token family, và kiểm tra tính nguyên tử (atomicity) khi cập nhật trạng thái rotation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào kiểm tra rằng việc thu hồi token có hiệu lực trên tất cả gateway, resource server và vùng triển khai?"
+        knowledge: "Kiểm thử lan truyền thu hồi phân tán: đo thời gian hội tụ của trạng thái thu hồi qua các lớp cache introspection, gateway đa vùng và nhiều instance resource server; xác nhận token bị thu hồi không thể tiếp tục truy cập hoặc làm mới ở bất kỳ điểm đầu cuối nào sau ngưỡng SLA cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi thiết kế lại một hệ thống dùng token lâu năm, cần đánh giá những luồng tin cậy và phụ thuộc nào trước khi thay đổi định dạng hoặc issuer?"
+        knowledge: "Đánh giá tác động khi tiến hóa kiến trúc token: kiểm kê toàn bộ client cũ, dịch vụ hạ nguồn đang parse trực tiếp payload, hệ thống tích hợp bên thứ ba, cơ chế cache khóa/claim và lộ trình hỗ trợ song song hai định dạng hoặc chuyển tiếp dần (dual-issuer/token translation) tránh đứt gãy xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,1501 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Nginx (Master/Worker, Event-Driven) và Vai trò Reverse Proxy"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn Nginx làm web server, reverse proxy hay load balancer dựa trên yêu cầu hệ thống như thế nào?"
+        knowledge: "Cần nắm ba vai trò chính của Nginx: phục vụ tài nguyên tĩnh hiệu năng cao (web server), làm điểm trung gian xử lý TLS/header/routing trước ứng dụng (reverse proxy) và phân phối tải qua nhiều backend trong `upstream` (load balancer) dựa trên yêu cầu về độ trễ, tách biệt bảo mật và khả năng mở rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt nhiệm vụ của Nginx ở tầng HTTP với proxy hoạt động ở tầng TCP như thế nào?"
+        knowledge: "Cần phân biệt xử lý ở Layer 7 (`http` context: đọc/sửa HTTP method, URI, header, cookie, TLS termination, cache, routing theo path/host) với chuyển tiếp ở Layer 4 (`stream` context: chỉ định tuyến gói TCP/UDP theo IP/port hoặc SNI mà không can thiệp payload HTTP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả đường đi của một HTTP request từ client qua Nginx đến backend và trở về như thế nào?"
+        knowledge: "Cần nắm luồng xử lý qua các pha: chấp nhận kết nối TCP/TLS tại worker, khớp `server` block (`listen`, `server_name`), khớp `location`, áp dụng rewrite/access/limit/cache, chuyển tiếp tới `upstream` qua `proxy_pass` (kèm buffering/header), rồi nhận phản hồi từ backend trả về client và ghi access log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích sự khác biệt giữa phục vụ file tĩnh trực tiếp và chuyển tiếp yêu cầu đến ứng dụng ra sao?"
+        knowledge: "Cần hiểu cơ chế đọc trực tiếp từ hệ thống tệp (`root`/`alias`, `sendfile` zero-copy kernel space, bộ đệm OS page cache) giúp giảm context switch và không tốn worker của application server, so với chi phí mở kết nối proxy, serialize/deserialize HTTP và chờ runtime ứng dụng xử lý logic động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dựa vào những yêu cầu nào để quyết định đặt Nginx trước nhiều dịch vụ ứng dụng?"
+        knowledge: "Cần đánh giá các bài toán biên mạng (edge): tập trung TLS termination và quản lý chứng chỉ, hợp nhất nhiều microservice dưới một domain theo path/host, giảm tải static asset và nén/cache, áp dụng rate limit/access control, và che giấu cấu trúc mạng nội bộ của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích vai trò của master process và worker process đối với hoạt động của Nginx ra sao?"
+        knowledge: "Cần hiểu mô hình đa tiến trình: `master` chạy với quyền đủ để đọc cấu hình, bind privileged port, quản lý tín hiệu (`reload`, `reopen`) và điều phối worker; còn các `worker` độc lập xử lý kết nối thực tế bằng quyền thấp, không chia sẻ bộ nhớ trực tiếp trừ shared memory zone."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích mô hình event-driven giúp Nginx xử lý nhiều kết nối đồng thời như thế nào?"
+        knowledge: "Cần nắm cơ chế I/O bất đồng bộ không chặn (non-blocking I/O kết hợp event loop như `epoll`/`kqueue`) cho phép một worker duy nhất phục vụ hàng nghìn kết nối đồng thời trên một luồng, tránh chi phí tạo thread/process và context switch lớn của mô hình process-per-connection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định giới hạn thực tế của số kết nối Nginx từ worker, file descriptor và tài nguyên hệ điều hành ra sao?"
+        knowledge: "Cần tính toán theo công thức trần lý thuyết (`worker_processes * worker_connections`, lưu ý chế độ reverse proxy tốn 2 socket cho mỗi cặp kết nối client-backend), giới hạn open files của OS (`worker_rlimit_nofile`, `ulimit -n`, `fs.file-max`), ephemeral ports khi nối upstream và băng thông/RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu trúc file cấu hình, Context và Kiểm tra cú pháp"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cách tổ chức file cấu hình chính và các file include theo môi trường như thế nào?"
+        knowledge: "Cần hiểu vai trò file gốc `nginx.conf` chứa cấu hình toàn cục và lệnh `include` để tách virtual host (`conf.d/*.conf` hoặc `sites-available`/`sites-enabled`), snippet tái sử dụng và biến tham số khác biệt giữa môi trường dev/staging/prod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các context main, events, http, server và location khi đọc một cấu hình Nginx ra sao?"
+        knowledge: "Cần nắm cấu trúc phân cấp khối ngoặc nhọn `{}` trong Nginx: `main` (global process/log), `events` (cấu hình event loop và `worker_connections`), `http` (thiết lập HTTP chung và `upstream`), `server` (virtual host theo `listen`/`server_name`) và `location` (định tuyến theo URI)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt phạm vi áp dụng và kế thừa directive giữa các context Nginx như thế nào?"
+        knowledge: "Cần nắm quy tắc kế thừa một chiều từ context cha xuống con và nguyên tắc ghi đè toàn phần đối với các directive dạng mảng (như `proxy_set_header`, `add_header`): khai báo lại ở context con sẽ không tự gộp với các khai báo ở context cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra một directive có hợp lệ trong context đang khai báo bằng cách nào?"
+        knowledge: "Cần nắm nguyên tắc đối chiếu tài liệu module của directive về danh sách context cho phép (ví dụ `http`, `server`, `location`, `if in location`) và sử dụng kiểm tra cú pháp bằng `nginx -t` để phát hiện lỗi sai ngữ cảnh hoặc thiếu module biên dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận diện sự khác nhau giữa một cấu hình được include nhiều lần và các block server độc lập như thế nào?"
+        knowledge: "Cần hiểu `include` chỉ thực hiện chèn nguyên văn nội dung vào đúng context tại vị trí gọi, nên include một snippet header vào nhiều `server`/`location` khác với việc khai báo các `server` block độc lập có trạng thái cách ly hoàn toàn ở cấp virtual host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng lệnh kiểm tra cú pháp và dump cấu hình hiệu lực trước khi triển khai bằng cách nào?"
+        knowledge: "Cần nắm sự khác biệt giữa `nginx -t` (chỉ kiểm tra cú pháp và tính hợp lệ file/quyền cơ bản) và `nginx -T` (kiểm tra đồng thời xuất toàn bộ cấu hình đã giải quyết `include` giúp rà soát xung đột giữa nhiều file)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra Nginx đang nạp file cấu hình nào khi có nhiều bản cài trên cùng máy ra sao?"
+        knowledge: "Cần biết cách đối chiếu đường dẫn binary đang chạy qua process (`ps`), kiểm tra cờ `-c` trong command line hoặc systemd unit, và dùng `nginx -V` để xem tham số biên dịch `--conf-path` và `--prefix` mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng cấu trúc cấu hình có thể review, tái sử dụng và thay đổi an toàn như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc module hóa qua `include` cho các nhóm chính sách chung (TLS, proxy headers, security headers), đặt tên file/upstream rõ ràng theo dịch vụ, tránh lặp lại quy tắc rải rác và tách biệt cấu hình nhạy cảm để dễ diff và rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá ảnh hưởng của số worker và worker_connections lên tải thực tế ra sao?"
+        knowledge: "Cần liên hệ `worker_processes` (thường đặt theo số CPU core hoặc `auto` cho tải CPU-bound như TLS/gzip) và `worker_connections` với loại tải thực tế: tác vụ blocking disk I/O hay upstream chậm vẫn có thể làm nghẽn dù số kết nối lý thuyết còn dư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định thời điểm cần tinh chỉnh giới hạn file descriptor của tiến trình Nginx như thế nào?"
+        knowledge: "Cần nhận biết dấu hiệu cạn kiệt file descriptor qua lỗi `Too many open files` trong `error_log` và nguyên tắc đặt `worker_rlimit_nofile` (cùng giới hạn `LimitNOFILE` của systemd) lớn hơn hoặc bằng `worker_connections` cộng biên dự phòng cho file tĩnh, log và cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm chứng Nginx đang lắng nghe đúng địa chỉ và cổng của dịch vụ bằng cách nào?"
+        knowledge: "Cần sử dụng các công cụ kiểm tra socket ở tầng hệ điều hành (như `ss -tulnp` hoặc `netstat`) để đối chiếu IP bind (`0.0.0.0`, `[::]`, IP cụ thể), cổng và PID của tiến trình Nginx đang sở hữu socket với cấu hình `listen`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định lý do Nginx không khởi động được khi một cổng đã được tiến trình khác chiếm như thế nào?"
+        knowledge: "Cần hiểu lỗi `bind() to ... failed (98: Address already in use)` xảy ra khi cặp IP:port đã có socket lắng nghe từ dịch vụ khác hoặc instance Nginx cũ, đồng thời biết cách dùng `ss`/`lsof` xác định tiến trình đang giữ cổng và kiểm tra chồng lấn wildcard `0.0.0.0` với IP cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Virtual Host, listen, server_name và Xử lý Host header"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế nhiều virtual host dùng chung một địa chỉ IP và cổng HTTPS như thế nào?"
+        knowledge: "Cần vận dụng cơ chế Server Name Indication (SNI) trong TLS để Nginx chọn đúng chứng chỉ trước khi giải mã HTTP, kết hợp khai báo nhiều `server` block cùng `listen 443 ssl` với `server_name` và cặp `ssl_certificate`/`ssl_certificate_key` riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt cách Nginx chọn server block theo listen, server_name và default_server ra sao?"
+        knowledge: "Cần nắm thuật toán chọn `server` hai bước: đầu tiên lọc các block có `listen` khớp IP:port (ưu tiên IP cụ thể hơn wildcard `0.0.0.0`), sau đó so khớp `Host` header với `server_name`; nếu không khớp sẽ rơi về block có cờ `default_server` hoặc block đầu tiên theo thứ tự nạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn điều tra trường hợp request tới hostname hợp lệ nhưng Nginx trả nội dung của virtual host khác như thế nào?"
+        knowledge: "Cần kiểm tra thứ tự ưu tiên khớp `listen` (xung đột IP cụ thể và wildcard), lỗi chính tả hoặc thiếu domain trong `server_name`, cấu hình `default_server` ngoài ý muốn, và trường hợp dùng chung IP HTTPS nhưng thiếu SNI hoặc chứng chỉ wildcard không khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế cấu hình catch-all cho host không được phép truy cập dịch vụ như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc tạo một `server` block gắn `default_server` cho cả cổng HTTP và HTTPS (khai báo `server_name _;` hoặc danh sách rỗng) để từ chối bằng mã như `444` hoặc `403`, lưu ý HTTPS vẫn cần chứng chỉ riêng hoặc `ssl_reject_handshake on` (Nginx >= 1.19.4) để xử lý TLS handshake."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt exact name, wildcard name và tên theo biểu thức chính quy trong server_name như thế nào?"
+        knowledge: "Cần nắm chính xác thứ tự ưu tiên đánh giá `server_name`: 1) exact name (`example.com`), 2) wildcard dài nhất ở đầu (`*.example.com`), 3) wildcard dài nhất ở cuối (`mail.*`), 4) regex đầu tiên khớp theo thứ tự xuất hiện (`~^...$`), và lưu ý chi phí bộ nhớ/CPU (`server_names_hash_*`) khi danh sách lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra request có Host header không như dự kiến hoặc Host header giả mạo bằng cách nào?"
+        knowledge: "Cần phân biệt `$http_host` (giá trị thô client gửi kèm port nếu có) và `$host` (đã chuẩn hóa hoặc lấy từ `server_name`), ghi nhận cả hai vào `access_log` để kiểm tra, đồng thời áp dụng `default_server` chặt chẽ và tránh dùng `$http_host` trực tiếp trong redirect để chống Host Header Injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định ảnh hưởng của cấu hình listen IPv4 và IPv6 đến khả năng truy cập theo DNS như thế nào?"
+        knowledge: "Cần hiểu khi DNS có cả bản ghi `A` (IPv4) và `AAAA` (IPv6), nếu Nginx chỉ `listen 80;` mà thiếu `listen [::]:80;` thì client ưu tiên IPv6 sẽ gặp lỗi kết nối bị từ chối hoặc timeout; đồng thời lưu ý tham số `ipv6only` và tách bạch `default_server` cho từng họ địa chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phục vụ Tài nguyên tĩnh (root, alias, try_files, autoindex, Quyền truy cập)"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn root và alias để ánh xạ đường dẫn URL tới file trên đĩa theo những nguyên tắc nào?"
+        knowledge: "Cần nắm quy tắc ghép đường dẫn: `root` nối toàn bộ `$uri` vào sau thư mục gốc (phù hợp đặt ở `server` hoặc `location` trùng cấu trúc thư mục), còn `alias` thay thế phần prefix khớp của `location` bằng đường dẫn chỉ định (dùng khi URL public khác tên thư mục vật lý)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích sự khác biệt giữa root và alias trong location prefix bằng một ví dụ đường dẫn như thế nào?"
+        knowledge: "Cần phân tích phép biến đổi chuỗi cụ thể: với `location /static/` và request `/static/app.js`, `root /var/www;` tìm `/var/www/static/app.js`, trong khi `alias /var/www/assets/;` thay `/static/` để tìm `/var/www/assets/app.js`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý lỗi 404 do alias, dấu gạch chéo hoặc đường dẫn file được ghép sai như thế nào?"
+        knowledge: "Cần nắm quy tắc nhất quán dấu `/` cuối giữa `location` và `alias` (ví dụ `location /img/` đi với `alias /data/img/`, thiếu `/` dễ ghép dính tên thư mục/tên file) và kiểm tra đường dẫn vật lý thực tế qua `error_log` khi gặp lỗi `No such file or directory`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế location phục vụ tài nguyên tĩnh với cache header và quyền truy cập phù hợp ra sao?"
+        knowledge: "Cần kết hợp khớp `location` cho phần mở rộng hoặc thư mục tĩnh, thiết lập `expires`/`Cache-Control` theo vòng đời tài nguyên, tắt `access_log` hoặc giảm log không cần thiết, bật `sendfile`, và kiểm tra quyền đọc tối thiểu cùng giới hạn phương thức (`GET`/`HEAD`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng index và try_files để triển khai website tĩnh hoặc single-page application như thế nào?"
+        knowledge: "Cần hiểu thứ tự kiểm tra của `try_files $uri $uri/ ...` (kiểm tra file tồn tại, rồi thư mục có file `index`), trong đó website tĩnh truyền thống kết thúc bằng `=404`, còn SPA fallback về `/index.html` để client-side router xử lý URL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt fallback của try_files với việc trả trực tiếp một mã lỗi HTTP như thế nào?"
+        knowledge: "Cần phân biệt tham số cuối cùng của `try_files`: nếu là một URI (như `/index.html` hoặc `@backend`) Nginx thực hiện internal redirect và giữ luồng xử lý tiếp theo; nếu là `=code` (như `=404`) Nginx kết thúc ngay và trả mã lỗi HTTP đó (cho phép kết hợp `error_page`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định nguyên nhân cấu hình SPA làm trả HTML cho yêu cầu tài nguyên JavaScript không tồn tại ra sao?"
+        knowledge: "Cần nhận diện tác dụng phụ của `try_files $uri $uri/ /index.html;` trên mọi URL: khi file `.js`/`.css` bị thiếu hoặc sai đường dẫn, Nginx không tìm thấy file nên fallback trả về `/index.html` (mã 200, `text/html`), khiến trình duyệt báo lỗi MIME type; giải pháp là tách `location` riêng cho tài nguyên tĩnh với `try_files $uri =404;`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giới hạn quyền truy cập file ẩn và các thư mục chứa bí mật cấu hình như thế nào?"
+        knowledge: "Cần hiểu cách dùng `location ~ /\\. { deny all; }` (lưu ý ngoại lệ nếu dùng `/.well-known/` cho ACME) hoặc chặn các tệp/thư mục như `.git`, `.env`, file backup, tránh lộ mã nguồn và thông tin nhạy cảm qua web root."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá rủi ro directory listing và lựa chọn cách cấu hình autoindex phù hợp ra sao?"
+        knowledge: "Cần hiểu mặc định `autoindex off;` bảo vệ danh sách tệp khi thiếu `index`; bật `autoindex on;` chỉ nên giới hạn ở `location` phục vụ kho tải công khai và tránh đặt ở cấp `http`/`server` để ngăn lộ cấu trúc thư mục và tệp ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý quyền đọc file và quyền truy cập thư mục của worker Nginx khi gặp lỗi 403 như thế nào?"
+        knowledge: "Cần nắm hai nguyên nhân chính gây `403 Forbidden` (kèm `Permission denied` trong `error_log`): thiếu quyền execute (`+x`) trên toàn bộ chuỗi thư mục cha tới tệp đối với user chạy worker Nginx (khác user master), thiếu quyền read (`+r`) trên tệp, hoặc cơ chế MAC như SELinux/AppArmor chặn truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn cấu hình trang lỗi tùy chỉnh mà vẫn giữ mã trạng thái chính xác như thế nào?"
+        knowledge: "Cần hiểu cú pháp `error_page`: không dùng redirect ngoài (`302`) làm mất mã gốc hay `=200` che giấu lỗi, mà cấu hình `error_page 404 /404.html;` kèm `location = /404.html { internal; }` để vừa trả nội dung tùy biến vừa giữ nguyên mã lỗi HTTP gốc (hoặc dùng `proxy_intercept_errors on;` nếu muốn chặn trang lỗi từ backend)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Rewrite, Redirect HTTP và Thứ tự khớp Location"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt rewrite URL với redirect HTTP về cách client nhìn thấy địa chỉ mới ra sao?"
+        knowledge: "Cần phân biệt rewrite nội bộ (`rewrite ... last`/`break`) chỉ biến đổi URI trong nội bộ Nginx trước khi phục vụ/proxy nên thanh địa chỉ trình duyệt giữ nguyên, còn redirect HTTP (`return 301/302` hoặc `rewrite ... permanent/redirect`) trả mã 3xx kèm `Location` header buộc client gửi request mới tới URL mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn mã 301, 302, 307 hoặc 308 theo yêu cầu giữ phương thức và hành vi cache như thế nào?"
+        knowledge: "Cần nắm hai trục phân loại của mã 3xx: tính vĩnh viễn và khả năng cache mặc định (`301`/`308` permanent, trình duyệt/CDN cache lâu; `302`/`307` temporary) và tính bảo toàn HTTP method (`301`/`302` cho phép đổi `POST` thành `GET`, còn `307`/`308` bắt buộc giữ nguyên method và body)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế redirect từ HTTP sang HTTPS mà không gây vòng lặp chuyển hướng như thế nào?"
+        knowledge: "Cần tách rạch ròi `server` block `listen 80` chỉ làm nhiệm vụ `return 301 https://$host$request_uri;` với `server` block `listen 443 ssl`; trường hợp Nginx đứng sau TLS-terminating LB cần kiểm tra `X-Forwarded-Proto` đáng tin cậy thay vì kiểm tra `$scheme` cục bộ để tránh redirect vô tận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định đường dẫn cuối cùng sau một chuỗi rewrite và internal redirect bằng cách nào?"
+        knowledge: "Cần hiểu vòng đời các phase `server-rewrite` và `location-rewrite`, sự khác biệt giữa flag `last` (dừng rewrite và tìm lại `location` mới), `break` (dừng rewrite và xử lý ngay trong `location` hiện tại), giới hạn 10 lần internal redirect (lỗi 500) và cách bật `rewrite_log on;` kèm `error_log ... notice;` để truy vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích thứ tự chọn location exact, prefix và regex khi nhiều location cùng khớp như thế nào?"
+        knowledge: "Cần nắm thuật toán chọn `location` của Nginx (không phụ thuộc thứ tự khai báo trừ nhóm regex): 1) Khớp chính xác `=` (dừng ngay); 2) Tìm prefix dài nhất; nếu prefix đó có `^~` thì dừng ngay; 3) Đánh giá các location regex (`~`, `~*`) theo thứ tự xuất hiện từ trên xuống và dừng ở regex đầu tiên khớp; 4) Nếu không có regex nào khớp, dùng prefix dài nhất ở bước 2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định tác động của modifier ^~ và các location regex đối với rule prefix như thế nào?"
+        knowledge: "Cần hiểu vai trò của `^~` là ngăn bước kiểm tra các `location` regex sau khi prefix dài nhất đã khớp (thường dùng bảo vệ `/static/` hoặc `/admin/` khỏi bị rule regex tổng quát như `~* \\.(php|js)$` chiếm quyền), trong khi prefix thường không có `^~` vẫn có thể bị regex ghi đè."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra vì sao một rule location tưởng đúng nhưng không được áp dụng trên request cụ thể ra sao?"
+        knowledge: "Cần rà soát lại các nguyên nhân hay gặp: có một `location` regex khác đứng trước đang khớp cùng URI, prefix dài hơn hoặc modifier `=`/`^~` thắng thế, sự khác biệt giữa `~` (phân biệt hoa/thường) và `~*`, hoặc một directive `rewrite ... last` / `try_files` đã chuyển hướng nội bộ sang `location` khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức các route API, file tĩnh và trang fallback để tránh chồng lấn location như thế nào?"
+        knowledge: "Cần thiết kế phân tách rõ ràng: dùng `location ^~ /api/` cho proxy API để không bị regex file tĩnh can thiệp, tách `location` riêng cho tài nguyên tĩnh với `=404`, đặt fallback SPA ở `location /`, và hạn chế rải regex phức tạp giao nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quyết định khi nào dùng map thay cho nhiều điều kiện if phức tạp trong Nginx như thế nào?"
+        knowledge: "Cần hiểu đặc điểm `If is Evil` trong Nginx (`if` bên trong `location` tạo nested context ngầm và dễ gây lỗi bất ngờ với `proxy_pass`/`try_files`), trong khi `map` ở `http` context được đánh giá lười (lazy evaluation), tra cứu nhanh, an toàn và dễ bảo trì cho ánh xạ giá trị (CORS origin, redirect table, bypass flag)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra ảnh hưởng của regex và rewrite phức tạp lên khả năng bảo trì cấu hình như thế nào?"
+        knowledge: "Cần đánh giá chi phí đọc hiểu, nguy cơ xung đột thứ tự regex khi thêm route mới, lỗi backtracking/ReDoS trên biểu thức chính quy kém tối ưu và ưu tiên thay thế bằng prefix `location`, `map` hoặc `return` tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định các biến $host, $http_host, $request_uri và $uri khác nhau ra sao khi rewrite?"
+        knowledge: "Cần phân biệt: `$request_uri` giữ nguyên URI gốc kèm query string như client gửi; `$uri` là URI đã chuẩn hóa (giải mã percent-encoding, gộp slash) và có thể bị thay đổi sau `rewrite`/`try_files`, không chứa query string; `$http_host` là `Host` header nguyên bản (có thể có port hoặc rỗng), còn `$host` đã bỏ port và lấy fallback từ `server_name`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Reverse Proxy Cơ bản: proxy_pass, Header X-Forwarded-* và Real IP"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cách chuyển tiếp một prefix URL sang backend mà giữ hoặc bỏ prefix theo yêu cầu như thế nào?"
+        knowledge: "Cần nắm cách `proxy_pass` quyết định giữ hay cắt bỏ prefix của `location`: giữ nguyên toàn bộ URI khi `proxy_pass` không có phần URI phía sau (chỉ scheme và host/port), hoặc thay phần prefix khớp `location` bằng URI chỉ định sau host/port (ví dụ `/` để bỏ prefix)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích dấu gạch chéo cuối trong proxy_pass và ảnh hưởng đến URI gửi lên backend ra sao?"
+        knowledge: "Cần phân tích sự khác biệt giữa `proxy_pass http://app;` (không có trailing slash, gửi nguyên `$request_uri` như `/api/users`) và `proxy_pass http://app/;` (có URI `/`, thay prefix của `location /api/` bằng `/` để gửi `/users`, đồng thời chú ý tránh double slash khi ghép)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định cách proxy_pass sử dụng URI khi location có hoặc không có rewrite như thế nào?"
+        knowledge: "Cần hiểu ngoại lệ khi `proxy_pass` đặt trong `location` regex, kết hợp `rewrite ... break`, hoặc chứa biến (`$var`): Nginx không cho phép chỉ định URI cố định trong `proxy_pass` (hoặc sẽ truyền nguyên URI đã biến đổi bởi `rewrite` nếu `proxy_pass` không kèm phần URI) và lưu ý cách mã hóa/giải mã URI khác nhau giữa hai dạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế reverse proxy cho một backend chỉ lắng nghe trên localhost như thế nào?"
+        knowledge: "Cần hiểu mô hình cô lập backend trên loopback (`127.0.0.1:<port>` hoặc Unix domain socket) không mở cổng ra mạng ngoài, Nginx proxy vào `http://127.0.0.1:<port>` và thiết lập `proxy_http_version 1.1`, `Host`, `X-Real-IP`, `X-Forwarded-*` phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra upstream HTTP hoạt động độc lập trước khi thêm Nginx làm lớp proxy ra sao?"
+        knowledge: "Cần nắm nguyên tắc kiểm tra cô lập từng tầng: gọi trực tiếp backend từ chính host Nginx qua `curl` (kiểm tra status code, header, body, thời gian phản hồi và socket đang bind) để loại trừ lỗi từ phía ứng dụng trước khi cấu hình hoặc chẩn đoán `proxy_pass`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt proxy_set_header Host và header Host mà upstream nhận khi proxy_pass như thế nào?"
+        knowledge: "Cần nắm giá trị mặc định của Nginx: nếu không khai báo `proxy_set_header Host`, Nginx gửi `$proxy_host` (tên `upstream` hoặc `host:port` trong `proxy_pass`) làm `Host` header tới backend; khi cần backend biết domain gốc client gọi, phải đặt `proxy_set_header Host $http_host;` hoặc `$host`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định những header nào cần chuyển tiếp để backend biết giao thức, host và IP client ban đầu ra sao?"
+        knowledge: "Cần nắm bộ header chuẩn cho reverse proxy: `Host` (domain gốc), `X-Real-IP` (`$remote_addr`), `X-Forwarded-For` (`$proxy_add_x_forwarded_for`), `X-Forwarded-Proto` (`$scheme`), cùng `X-Forwarded-Host` và `X-Forwarded-Port` tùy theo yêu cầu của framework backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng chuỗi X-Forwarded-For khi request đi qua nhiều proxy đáng tin cậy như thế nào?"
+        knowledge: "Cần phân biệt `$proxy_add_x_forwarded_for` (nối thêm `$remote_addr` vào cuối chuỗi `X-Forwarded-For` có sẵn, phân tách bằng dấu phẩy theo thứ tự hop) với việc ghi đè trực tiếp bằng `$remote_addr`, và nguyên tắc backend đọc IP từ phải sang trái dựa trên danh sách proxy tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt X-Forwarded-Proto và Forwarded trong trường hợp TLS được kết thúc tại Nginx ra sao?"
+        knowledge: "Cần phân biệt `X-Forwarded-Proto` (header phổ biến chỉ mang giao thức `http`/`https`, hoặc kế thừa từ hop trước qua `map`) với header chuẩn RFC 7239 `Forwarded` (gộp `for=`, `proto=`, `host=` có cấu trúc trong một trường) và sự cần thiết phải đồng bộ thông tin giao thức với proxy đứng trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn ngăn backend tin một X-Forwarded-For do client tùy ý cung cấp như thế nào?"
+        knowledge: "Cần hiểu nguy cơ IP spoofing khi client tự chèn `X-Forwarded-For` giả ở edge: tại lớp proxy biên tiếp xúc trực tiếp internet, phải ghi đè `X-Forwarded-For` bằng `$remote_addr` (thay vì `$proxy_add_x_forwarded_for`) hoặc dùng `ngx_http_realip_module` chỉ tin tưởng dải IP `set_real_ip_from` của CDN/LB đứng trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng cấu hình real IP để phục hồi IP client thật chỉ từ các proxy tin cậy ra sao?"
+        knowledge: "Cần nắm cơ chế `ngx_http_realip_module`: khai báo `set_real_ip_from <CIDR>` cho các proxy/CDN tin cậy, `real_ip_header X-Forwarded-For;` (hoặc `proxy_protocol`/header riêng của CDN), và `real_ip_recursive on;` để bỏ qua các IP proxy tin cậy từ phải sang trái nhằm cập nhật `$remote_addr`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá hậu quả khi backend tạo redirect sai giao thức vì không nhận được thông tin HTTPS như thế nào?"
+        knowledge: "Cần hiểu chuỗi lỗi khi TLS kết thúc ở Nginx và backend nhận HTTP thuần mà thiếu `X-Forwarded-Proto: https` (hoặc thiếu cấu hình trust proxy ở app): backend sinh URL redirect `http://...` gây vòng lặp 301/302 (Nginx lại redirect về `https://`), lỗi mixed content hoặc sai `redirect_uri` trong OAuth/OIDC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế reverse proxy cho API có path parameter và query string mà không làm thay đổi ý nghĩa request như thế nào?"
+        knowledge: "Cần hiểu nguyên tắc chuẩn hóa URI của Nginx: khi `proxy_pass` có phần URI (như `/`) hoặc qua `rewrite`, Nginx giải mã rồi tái mã hóa URI (có thể giải mã `%2F` làm đổi ý nghĩa path parameter), còn `proxy_pass http://upstream;` không kèm URI sẽ chuyển nguyên `$request_uri` và query string gốc tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Buffering Request/Response và Giới hạn kích thước Body (413)"
+    questions:
+      - index: 0
+        question: "Bạn xác định cách Nginx chuyển tiếp method, body và header trong request có nội dung lớn ra sao?"
+        knowledge: "Cần nắm mặc định của Nginx: đọc toàn bộ request header vào buffer (`client_header_buffer_size`/`large_client_header_buffers`), đệm request body qua `client_body_buffer_size` (và ghi file tạm tại `client_body_temp_path` nếu vượt buffer) trước khi gửi tới upstream cùng method và `Content-Length`/`Transfer-Encoding`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra sự khác nhau giữa proxy_request_buffering và proxy_buffering theo hướng luồng dữ liệu như thế nào?"
+        knowledge: "Cần phân biệt hai chiều dữ liệu độc lập: `proxy_request_buffering` điều khiển luồng client đến upstream (gom đủ request body tại Nginx rồi mới gửi backend hay truyền thẳng), còn `proxy_buffering` điều khiển luồng upstream đến client (đệm phản hồi backend vào `proxy_buffers`/đĩa để giải phóng worker backend sớm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn bật hoặc tắt request buffering khi backend cần nhận dữ liệu upload dạng streaming như thế nào?"
+        knowledge: "Cần cân nhắc ưu nhược điểm: bật `proxy_request_buffering on;` (mặc định) bảo vệ backend khỏi slow-client upload và cho phép `proxy_next_upstream` retry, còn tắt `proxy_request_buffering off;` bắt buộc khi cần upload streaming tức thời hoặc tránh tốn đĩa đệm trên Nginx (nhưng không retry được khi body đã gửi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá ảnh hưởng của response buffering đến latency, RAM và file tạm khi backend trả nội dung lớn ra sao?"
+        knowledge: "Cần nắm cơ chế `proxy_buffering on;` với `proxy_buffer_size` (cho header đầu), `proxy_buffers` (RAM) và `proxy_max_temp_file_size` (file tạm trên đĩa): buffering giải phóng kết nối backend khỏi client mạng chậm nhưng làm tăng TTFB với phản hồi streaming và tăng tiêu thụ RAM/disk I/O khi file lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý lỗi 413 khi người dùng gửi file vượt quá giới hạn body Nginx như thế nào?"
+        knowledge: "Cần hiểu `413 Request Entity Too Large` xảy ra khi `Content-Length` hoặc kích thước body thực tế vượt quá `client_max_body_size` (mặc định `1m`), cần rà soát giá trị này theo đúng context (`http`/`server`/`location`) và kiểm tra cả các proxy/LB đứng trước hoặc giới hạn ứng dụng phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định giới hạn client_max_body_size cho từng API hoặc virtual host dựa trên tiêu chí nào?"
+        knowledge: "Cần thiết kế theo nguyên tắc quyền tối thiểu theo endpoint: đặt mức thấp mặc định ở `http`/`server` (như `1m` đến `5m`) cho API JSON thông thường để chống lạm dụng bộ nhớ/đĩa, và chỉ nâng `client_max_body_size` riêng tại `location` upload dựa trên SLA kích thước tệp, băng thông và dung lượng đĩa tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định nơi lưu file tạm của proxy và nguy cơ đầy đĩa khi lưu lượng tăng ra sao?"
+        knowledge: "Cần nắm các directive `client_body_temp_path` và `proxy_temp_path` (kèm `proxy_max_temp_file_size`), hiểu rằng nhiều upload/download lớn đồng thời sẽ tạo file tạm trong thư mục spool; cần giám sát dung lượng phân vùng chứa file tạm, tách mount disk hoặc tắt buffering cho đường tải tệp lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Timeout Proxy, Phân biệt 502/504 và Chính sách Retry"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt proxy_connect_timeout, proxy_send_timeout và proxy_read_timeout trong các giai đoạn xử lý như thế nào?"
+        knowledge: "Cần phân biệt ba mốc timeout theo giai đoạn kết nối tới backend: `proxy_connect_timeout` (chờ bắt tay TCP tới upstream), `proxy_send_timeout` (khoảng chờ tối đa giữa hai lần ghi liên tiếp từ Nginx sang upstream) và `proxy_read_timeout` (khoảng chờ tối đa giữa hai lần đọc dữ liệu liên tiếp từ upstream, không phải tổng thời gian toàn request)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn điều tra request trả 504 sau một khoảng thời gian cố định bằng cách đối chiếu timeout ở các hop như thế nào?"
+        knowledge: "Cần đối chiếu thời gian xảy ra 504 (`$request_time`, `$upstream_response_time`) với giá trị timeout của từng lớp: CDN/ALB bên ngoài -> Nginx (`proxy_read_timeout` mặc định `60s`, `proxy_send_timeout`, `proxy_connect_timeout`) -> app server hoặc DB query timeout để xác định chính xác hop nào đã ngắt kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt 502 do backend đóng kết nối sớm với 504 do quá thời gian chờ như thế nào?"
+        knowledge: "Cần phân biệt bản chất hai mã lỗi: `502 Bad Gateway` xảy ra khi Nginx không thiết lập được kết nối hoặc nhận phản hồi bất hợp lệ/bị ngắt sớm từ upstream (`connection refused`, `prematurely closed connection`, header hỏng), còn `504 Gateway Timeout` xảy ra khi kết nối mở được nhưng upstream không gửi dữ liệu kịp trước khi hết timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra ý nghĩa các lỗi upstream prematurely closed connection hoặc connection refused trong error log như thế nào?"
+        knowledge: "Cần đọc thông điệp `error_log` để khoanh vùng nguyên nhân: `Connection refused` nghĩa là cổng/socket upstream chưa có tiến trình lắng nghe hoặc bị firewall chặn; `upstream prematurely closed connection while reading response header` nghĩa là backend đã nhận request nhưng crash, OOM-kill, hoặc đóng socket keepalive trước khi trả xong header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế timeout sao cho Nginx, load balancer bên ngoài và ứng dụng không chờ nhau vô hạn ra sao?"
+        knowledge: "Cần áp dụng nguyên tắc phân tầng timeout (timeout budgets): đặt timeout ở các lớp ngoài (LB/Nginx) phù hợp SLA, thiết lập timeout thực thi ở ứng dụng/DB ngắn hơn ngưỡng proxy để app tự hủy sạch sẽ, đồng thời căn chỉnh idle keepalive timeout giữa LB, Nginx và backend nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá khi nào proxy_next_upstream có thể thử backend khác và rủi ro gửi lại thao tác ghi như thế nào?"
+        knowledge: "Cần nắm mặc định `proxy_next_upstream error timeout;` và điều kiện retry của Nginx: chỉ chuyển sang server khác trong `upstream` nếu chưa gửi dữ liệu phản hồi về client, nhưng với request không idempotent (`POST`/`PATCH`) nếu lỗi xảy ra sau khi backend đã xử lý một phần thì retry sẽ gây thực thi trùng lặp giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định chính sách retry phù hợp cho GET so với các request có tác dụng phụ ra sao?"
+        knowledge: "Cần dựa vào tính chất idempotent: các method an toàn/idempotent (`GET`, `HEAD`, `OPTIONS`) có thể retry qua `proxy_next_upstream` (có giới hạn `proxy_next_upstream_tries` và `proxy_next_upstream_timeout` để tránh retry storm), còn mặc định Nginx không retry `POST`/`LOCK`/`PATCH` trừ khi bật `non_idempotent` và backend có cơ chế idempotency key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Upstream, Thuật toán Cân bằng tải, Keepalive và Health Check"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức upstream block để gom nhiều instance cùng phục vụ một ứng dụng như thế nào?"
+        knowledge: "Cần nắm cú pháp khối `upstream <tên> { ... }` trong `http` context liệt kê danh sách `server` (IP:port, domain hoặc `unix:` socket) cùng các tham số cân bằng tải và kiểm tra lỗi, sau đó trỏ `proxy_pass http://<tên>;` tới tên upstream đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn thuật toán round-robin, least_conn hoặc ip_hash theo kiểu tải và trạng thái phiên như thế nào?"
+        knowledge: "Cần hiểu đặc tính từng thuật toán: `round-robin` (mặc định, chia vòng đều, phù hợp request đồng nhất và stateless), `least_conn` (ưu tiên node ít kết nối đang mở nhất, tốt cho tải có thời gian xử lý chênh lệch) và `ip_hash` (băm theo IPv4 `/24` hoặc IPv6 đầy đủ để giữ phiên cục bộ, nhưng dễ lệch tải khi client sau NAT)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đặt weight cho các backend có năng lực xử lý khác nhau dựa trên số liệu nào?"
+        knowledge: "Cần dựa vào năng lực phần cứng thực tế (CPU, RAM, số worker/thread ứng dụng), benchmark thông lượng (RPS) và độ trễ ở trạng thái ổn định để gán `weight=N` tỷ lệ thuận trong `upstream` (mặc định `weight=1`), kết hợp theo dõi tải thực tế để tinh chỉnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng tham số backup để dự phòng upstream khi các instance chính không khả dụng như thế nào?"
+        knowledge: "Cần nắm hành vi của cờ `backup` trên `server` trong `upstream`: node `backup` không nhận traffic bình thường và chỉ được điều phối khi toàn bộ các node chính đều bị đánh dấu unavailable (hoặc `down`), lưu ý `backup` không dùng chung được với một số thuật toán như `ip_hash` hay `hash`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt cân bằng tải ở request level với kết nối keepalive tới upstream như thế nào?"
+        knowledge: "Cần hiểu ở Nginx HTTP proxy, quyết định chọn backend theo thuật toán load balancing diễn ra ở mức từng HTTP request, còn `keepalive` là pool các kết nối TCP rỗi được mỗi worker duy trì tới các backend đã chọn, giúp tái sử dụng socket mà vẫn phân tải theo từng request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định cách cấu hình upstream keepalive giảm số lần thiết lập TCP như thế nào?"
+        knowledge: "Cần nắm đủ bộ 3 cấu hình bắt buộc để bật HTTP/1.1 keepalive tới `upstream`: khai báo `keepalive <số kết nối rỗi tối đa mỗi worker>;` trong `upstream`, đặt `proxy_http_version 1.1;` và xóa header đóng kết nối bằng `proxy_set_header Connection '';` (kèm tùy chọn `keepalive_requests`/`keepalive_timeout`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra backend nào đã nhận một request cụ thể bằng biến upstream và access log ra sao?"
+        knowledge: "Cần sử dụng các biến của Nginx trong `log_format`: `$upstream_addr` (danh sách IP:port các upstream đã thử), `$upstream_status`, `$upstream_response_time`, `$upstream_connect_time` (có thể xuất hiện nhiều giá trị phân cách bởi dấu phẩy khi `proxy_next_upstream` kích hoạt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích một backend chậm làm ảnh hưởng phân bố tải của các request như thế nào?"
+        knowledge: "Cần phân tích tương tác giữa thuật toán và node chậm: với `round-robin`, node chậm vẫn nhận tỷ lệ request ngang các node khỏe dẫn tới tích tụ kết nối chờ và kéo giảm throughput chung; chuyển sang `least_conn` giúp giảm dồn tải vào node chậm, nhưng nếu node chậm trả lỗi muộn thì vẫn cần timeout và `max_fails` hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế passive health checking qua các tham số max_fails và fail_timeout theo giới hạn nào?"
+        knowledge: "Cần nắm chính xác cơ chế của `max_fails` (mặc định 1) và `fail_timeout` (mặc định 10s): nếu trong khoảng `fail_timeout` có đủ `max_fails` lần lỗi giao tiếp (định nghĩa bởi `proxy_next_upstream`, mặc định lỗi HTTP `500` không tính là fail trừ khi thêm `http_500`), node đó bị đánh dấu unavailable trong đúng `fail_timeout` giây rồi thử lại một request thăm dò."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt health check thụ động với health check chủ động và các khả năng phụ thuộc phiên bản Nginx ra sao?"
+        knowledge: "Cần phân biệt rõ: Nginx Open Source mặc định chỉ hỗ trợ passive health check (`max_fails`/`fail_timeout`) dựa trên traffic thật của user, trong khi active health check (chủ động gửi probe định kỳ tới `/health` trước khi gửi traffic thật) chỉ có sẵn trong Nginx Plus hoặc thông qua module bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý tình huống backend còn mở cổng nhưng logic ứng dụng không thể phục vụ request như thế nào?"
+        knowledge: "Cần hiểu giới hạn khi TCP handshake vẫn thành công nhưng app trả `500`/`503` (mất kết nối DB, deadlock): mặc định `proxy_next_upstream` không coi mã `5xx` là thất bại cho passive health check; cần bổ sung `http_500 http_502 http_503` thận trọng (cho request an toàn), hoặc dùng active health check/LB ngoài kiểm tra endpoint readiness."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định cách tránh gửi request mới tới backend đang được đưa ra khỏi vòng phục vụ ra sao?"
+        knowledge: "Cần nắm quy trình graceful drain: trong Nginx OSS có thể đánh dấu `down` cho `server` tương ứng rồi `nginx -s reload` (worker mới không gửi request tới node `down`, worker cũ hoàn tất request đang dở), hoặc rút node ở lớp service discovery/LB ngoài trước khi tắt tiến trình backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Upstream DNS, Sticky Session, Unix Socket và Tối ưu kết nối Backend"
+    questions:
+      - index: 0
+        question: "Bạn quản lý DNS của upstream khi IP backend thay đổi mà Nginx không tự cập nhật như dự kiến như thế nào?"
+        knowledge: "Cần hiểu hành vi mặc định của Nginx OSS: tên miền khai báo tĩnh trong `upstream` hoặc `proxy_pass` chỉ được phân giải một lần lúc khởi động/reload và giữ nguyên IP đó; khi IP backend thay đổi (AWS ALB, Kubernetes headless service, autoscaling), cần giải pháp phân giải động hoặc reload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định khi nào cần cấu hình resolver và cơ chế resolve tên upstream theo khả năng bản Nginx đang dùng ra sao?"
+        knowledge: "Cần nắm cách kích hoạt DNS động trong Nginx OSS: khai báo `resolver <DNS_IP> valid=<TTL>;` và dùng biến trong `proxy_pass` (ví dụ `set $backend http://svc.internal; proxy_pass $backend;`) để ép phân giải lại theo TTL; còn tham số `resolve` trực tiếp trên `server` trong `upstream` thuộc Nginx Plus (hoặc mới có ở Nginx OSS từ 1.27.3)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý tình trạng một upstream ngừng hoạt động trong lúc Nginx đang duy trì kết nối keepalive như thế nào?"
+        knowledge: "Cần hiểu nguy cơ stale keepalive connection (backend đóng socket hoặc tắt máy trong khi socket vẫn nằm trong pool keepalive của worker) gây lỗi `upstream prematurely closed connection` (502); cần chỉnh `keepalive_timeout` phía Nginx nhỏ hơn backend, dùng `keepalive_requests` hợp lý và cấu hình `proxy_next_upstream` phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích giới hạn của sticky session khi backend lưu session trong bộ nhớ cục bộ ra sao?"
+        knowledge: "Cần phân tích các hạn chế của stateful sticky session (`ip_hash`, `hash $cookie_...`): mất toàn bộ phiên khi một backend restart hoặc scale-in, phân bố tải không đều khi người dùng dùng chung IP NAT hoặc một phiên tải nặng, và khó thực hiện rolling deploy; hướng bền vững là tách session ra store dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá ảnh hưởng của cân bằng tải tới WebSocket hoặc kết nối HTTP lâu dài như thế nào?"
+        knowledge: "Cần hiểu kết nối lâu dài (WebSocket, gRPC stream, long polling) giữ một kết nối cố định tới một backend suốt vòng đời phiên: nếu dùng `round-robin` có thể gây lệch số kết nối mở giữa các node theo thời gian (`least_conn` cân bằng tốt hơn), và khi reload/drain cần `worker_shutdown_timeout` hoặc cơ chế client reconnect."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định lúc nào cần tách upstream cho traffic API và traffic xử lý tác vụ dài như thế nào?"
+        knowledge: "Cần nhận biết rủi ro nghẽn tài nguyên dùng chung ở backend: khi traffic báo cáo/upload/export nặng chiếm hết worker ứng dụng hoặc làm bật `max_fails`, cần tách `upstream` (trỏ tới pool backend hoặc port riêng) với `timeout` và `rate limit` độc lập cho từng loại traffic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức reverse proxy tới ứng dụng chạy trên Unix domain socket trong trường hợp nào?"
+        knowledge: "Cần hiểu ưu nhược điểm của `unix:/path/to/app.sock` trong `upstream`/`proxy_pass`: chỉ dùng khi Nginx và backend chạy trên cùng một host (hoặc chia sẻ volume trong pod), giúp loại bỏ overhead TCP stack và không tốn ephemeral port, nhưng cần quản lý chặt quyền đọc/ghi file socket và không cân bằng tải qua nhiều máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định ảnh hưởng của worker_connections và giới hạn kết nối backend khi số client tăng mạnh ra sao?"
+        knowledge: "Cần đánh giá chuỗi nút cổ chai kết nối: mỗi client kết nối proxy cần 1 socket phía client và 1 socket tới upstream (trừ khi tái dùng keepalive), đồng thời giới hạn `max_conns` trong `upstream` và `backlog`/worker pool của backend quyết định lượng request có thể phục vụ đồng thời hay bị `502`/`503`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn các chỉ số lỗi, độ trễ và tỷ lệ kết nối để đánh giá sức khỏe upstream như thế nào?"
+        knowledge: "Cần kết hợp các nhóm chỉ số từ log và metrics: tỷ lệ lỗi 5xx (`502`/`503`/`504`) phân biệt giữa lỗi ở Nginx và lỗi do backend, phân vị độ trễ (`$upstream_connect_time`, `$upstream_header_time`, `$upstream_response_time`) và trạng thái kết nối active/writing/waiting (`stub_status`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "TLS/HTTPS Termination, SNI, Certificate Chain và HSTS"
+    questions:
+      - index: 0
+        question: "Bạn giải thích TLS termination tại Nginx khác gì với TLS passthrough về khả năng quan sát request như thế nào?"
+        knowledge: "Cần phân biệt hai mô hình: TLS termination (`http` context với `listen 443 ssl`) giải mã TLS tại Nginx nên đọc/sửa được HTTP header, đường dẫn, cookie, cache và ghi access log chi tiết; còn TLS passthrough (`stream` context với `ssl_preread`) chỉ định tuyến theo SNI ở tầng TCP nên Nginx không thấy payload HTTP và để backend tự giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế chứng chỉ HTTPS cho nhiều domain trên cùng máy bằng SNI như thế nào?"
+        knowledge: "Cần nắm cách hoạt động của Server Name Indication (SNI) trong phần mở rộng ClientHello của TLS handshake: client gửi hostname trước khi server chọn chứng chỉ, nhờ đó nhiều `server` block cùng `listen 443 ssl` có thể khai báo `server_name` và cặp `ssl_certificate`/`ssl_certificate_key` riêng biệt (hoặc dùng chứng chỉ SAN/wildcard) trên cùng một IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra certificate chain và hostname khi trình duyệt báo chứng chỉ không đáng tin cậy ra sao?"
+        knowledge: "Cần nắm hai yếu tố xác thực của client TLS: 1) đầy đủ chuỗi tin cậy (leaf cert nối với các intermediate CA cert theo đúng thứ tự trong `ssl_certificate` để tránh lỗi thiếu intermediate); 2) khớp hostname trong phần mở rộng SAN (Subject Alternative Name) và thời hạn hiệu lực, kiểm tra bằng `openssl s_client -connect ... -servername ...`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định nguyên nhân chứng chỉ được nạp vào Nginx nhưng domain vẫn trả chứng chỉ cũ như thế nào?"
+        knowledge: "Cần kiểm tra tuần tự các nguyên nhân: quên chạy `nginx -s reload` sau khi gia hạn file cert, `server` block bị rơi vào `default_server` hoặc `server_name` khác không khớp SNI, đường dẫn `ssl_certificate` trỏ tới file/symlink cũ chưa cập nhật, hoặc có CDN/load balancer đứng trước đang phục vụ chứng chỉ riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý vòng đời gia hạn và reload chứng chỉ mà không làm gián đoạn kết nối hiện có như thế nào?"
+        knowledge: "Cần hiểu quy trình tự động hóa gia hạn (như ACME/certbot kèm deploy hook) kết hợp `nginx -t` rồi `nginx -s reload` (tín hiệu `SIGHUP`): master nạp chứng chỉ mới và khởi tạo worker mới cho kết nối mới, trong khi worker cũ tiếp tục phục vụ trọn vẹn các kết nối TLS đang mở rồi mới thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn phiên bản TLS và cipher suite dựa trên yêu cầu bảo mật và khả năng tương thích ra sao?"
+        knowledge: "Cần nắm nguyên tắc cấu hình `ssl_protocols` (chỉ bật `TLSv1.2 TLSv1.3`, loại bỏ các bản cũ), chọn cipher suite mạnh hỗ trợ Forward Secrecy (ECDHE với AES-GCM/CHACHA20-POLY1305) trong `ssl_ciphers`, cân nhắc `ssl_prefer_server_ciphers`, và đối chiếu yêu cầu tương thích nếu hệ thống còn client cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra sự khác nhau giữa lỗi TCP, lỗi TLS handshake và lỗi HTTP khi chẩn đoán HTTPS như thế nào?"
+        knowledge: "Cần phân tầng kiểm tra theo thứ tự bắt tay: lỗi TCP (timeout/connection refused do firewall, routing, Nginx chưa listen port 443), lỗi TLS handshake (sai SNI, thiếu intermediate cert, hết hạn, lệch `ssl_protocols`/cipher, mTLS fail) và lỗi HTTP sau khi TLS thành công (mã 4xx/5xx do virtual host, location hay upstream), kiểm chứng bằng `curl -v` hoặc `openssl s_client`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế HTTP Strict Transport Security và xác định rủi ro khi bật includeSubDomains hoặc preload ra sao?"
+        knowledge: "Cần hiểu `Strict-Transport-Security` (`max-age=...`) ép trình duyệt tự động nâng mọi request sang HTTPS ở phía client; lưu ý `includeSubDomains` sẽ bắt buộc HTTPS cho toàn bộ subdomain (làm hỏng subdomain nội bộ/legacy chỉ chạy HTTP) và `preload` đưa domain vào danh sách cứng của trình duyệt rất khó rút lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cân nhắc khi nào redirect HTTP sang HTTPS cần đi kèm chính sách HSTS như thế nào?"
+        knowledge: "Cần hiểu HSTS chỉ được trình duyệt chấp nhận qua kết nối HTTPS hợp lệ (`always` trên `add_header`) để phòng tấn công hạ cấp SSL stripping ở các lần truy cập sau; chỉ nên bật `max-age` dài và `includeSubDomains` sau khi xác minh redirect HTTP sang HTTPS ổn định và mọi endpoint dưới domain đều có chứng chỉ hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "mTLS, Upstream HTTPS, TLS Session Reuse và HTTP/2 / HTTP/3"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình chứng chỉ client trong mTLS để xác thực dịch vụ gọi API như thế nào?"
+        knowledge: "Cần nắm các directive mTLS phía server Nginx: `ssl_client_certificate` (hoặc `ssl_trusted_certificate`) chứa CA tin cậy để xác minh cert client, `ssl_verify_client on;` (hoặc `optional` để kiểm tra chọn lọc qua `$ssl_client_verify`), kèm `ssl_verify_depth` và tùy chọn kiểm tra thu hồi `ssl_crl`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức truyền thông tin xác thực client certificate tới backend mà tránh giả mạo header ra sao?"
+        knowledge: "Cần hiểu hai nguyên tắc: 1) trích xuất các biến đã được Nginx xác thực như `$ssl_client_verify`, `$ssl_client_s_dn`, `$ssl_client_fingerprint` qua `proxy_set_header`; 2) bắt buộc ghi đè hoặc xóa mọi header định danh tương ứng từ phía client gửi vào để không lọt header giả mạo khi dùng `optional` hoặc nhánh không bật mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác minh chứng chỉ upstream khi Nginx proxy tới backend qua HTTPS như thế nào?"
+        knowledge: "Cần nắm bộ directive xác thực TLS chiều đi (`proxy_pass https://...`): `proxy_ssl_trusted_certificate` (CA root/intermediate tin cậy của backend), `proxy_ssl_verify on;`, `proxy_ssl_verify_depth`, và `proxy_ssl_protocols`/`proxy_ssl_ciphers` phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro của việc tắt xác minh TLS certificate đối với kết nối proxy tới backend ra sao?"
+        knowledge: "Cần nhận diện hậu quả của `proxy_ssl_verify off;` (mặc định của Nginx): dữ liệu vẫn được mã hóa nhưng Nginx không kiểm tra danh tính hay chữ ký chứng chỉ backend, khiến đường nối giữa proxy và upstream dễ bị tấn công Man-in-the-Middle (MITM) hoặc kết nối nhầm tới dịch vụ giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định cấu hình proxy_ssl_server_name và tên xác minh khi upstream phục vụ nhiều hostname như thế nào?"
+        knowledge: "Cần nắm hai directive phối hợp khi proxy HTTPS tới backend dùng SNI hoặc chứng chỉ khác tên `upstream`: `proxy_ssl_server_name on;` để Nginx gửi SNI trong ClientHello tới backend, và `proxy_ssl_name <hostname>;` để chỉ định hostname dùng cho cả SNI lẫn bước đối chiếu SAN/CN khi `proxy_ssl_verify on;`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt TLS session reuse với connection keepalive khi tối ưu chi phí bắt tay như thế nào?"
+        knowledge: "Cần phân biệt hai tầng tối ưu: connection keepalive tái sử dụng trực tiếp một kết nối TCP+TLS đang mở cho nhiều HTTP request liên tiếp, còn TLS session reuse (`ssl_session_cache` / `ssl_session_tickets`) cho phép các kết nối TCP mới bỏ qua bước trao đổi khóa đầy đủ để giảm RTT bắt tay TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đo độ trễ DNS, TCP, TLS và phản hồi upstream để xác định nguyên nhân HTTPS chậm ra sao?"
+        knowledge: "Cần tách nhỏ các pha độ trễ từ phía client (như `curl -w` với `time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer`) kết hợp biến phía Nginx (`$upstream_connect_time`, `$upstream_header_time`, `$upstream_response_time`, `$request_time`) để phân biệt nghẽn do DNS, TCP RTT, TLS handshake hay backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra HTTP/2 đã được thương lượng giữa client và Nginx bằng cách nào?"
+        knowledge: "Cần hiểu HTTP/2 qua TLS được thương lượng bằng phần mở rộng ALPN (`h2`) trong TLS handshake, kiểm chứng qua `curl -I --http2` (quan sát phiên bản `HTTP/2` và dòng `ALPN: h2`), `openssl s_client -alpn h2`, tab Network trình duyệt hoặc biến `$server_protocol` trong access log Nginx."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá giới hạn khả năng hỗ trợ HTTP/2 hoặc HTTP/3 theo phiên bản và bản build của Nginx ra sao?"
+        knowledge: "Cần kiểm tra đầu ra `nginx -V` và phiên bản thực tế: HTTP/2 cần module `ngx_http_v2_module` (và từ Nginx 1.25.1 dùng directive `http2 on;` thay cho tham số `http2` trên `listen`), còn HTTP/3/QUIC chỉ hỗ trợ từ dòng Nginx 1.25+ với `ngx_http_v3_module` và thư viện TLS hỗ trợ QUIC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quyết định có bật HTTP/3/QUIC khi mạng khách hàng có thể chặn UDP/443 như thế nào?"
+        knowledge: "Cần nắm cơ chế vận hành song song của HTTP/3: Nginx vẫn phục vụ TCP/443 (`HTTP/2`/`HTTP/1.1`) đồng thời `listen 443 quic;` và quảng bá qua header `Alt-Svc: h3=':443'; ma=86400;`, nhờ đó trình duyệt tự fallback về TCP nếu firewall chặn UDP/443, nhưng cần cân nhắc tải CPU UDP và thiết bị mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý trường hợp HTTPS hoạt động qua HTTP/1.1 nhưng client HTTP/2 gặp lỗi ra sao?"
+        knowledge: "Cần rà soát các nguyên nhân đặc thù của HTTP/2 trên Nginx: tính nghiêm ngặt về tên/định dạng header hợp lệ (từ chối ký tự không hợp lệ hoặc header hop-by-hop như `Connection`/`Upgrade` lọt từ backend), giới hạn `http2_max_concurrent_streams` hoặc cấu hình ALPN/cipher không tương thích yêu cầu HTTP/2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Reverse Proxy cho WebSocket"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế reverse proxy cho WebSocket với các header Upgrade và Connection phù hợp như thế nào?"
+        knowledge: "Cần nắm bộ 3 cấu hình bắt buộc để Nginx proxy WebSocket handshake: đặt `proxy_http_version 1.1;`, truyền `proxy_set_header Upgrade $http_upgrade;` và `proxy_set_header Connection $connection_upgrade;` (thường dùng `map $http_upgrade $connection_upgrade` để trả `upgrade` khi nâng cấp và `close`/rỗng cho request HTTP thường)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vì sao WebSocket cần chuyển giao thức trên HTTP/1.1 và duy trì kết nối lâu dài ra sao?"
+        knowledge: "Cần hiểu cơ chế Protocol Upgrade: mặc định Nginx dùng HTTP/1.0 cho upstream nên sẽ không chuyển tiếp các hop-by-hop header `Upgrade` và `Connection`; phải dùng HTTP/1.1 để thực hiện bắt tay nâng cấp sang giao thức song công toàn phần qua mã `101 Switching Protocols` và giữ socket mở lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện handshake WebSocket thất bại khi server trả mã HTTP khác 101 bằng cách nào?"
+        knowledge: "Cần đối chiếu mã HTTP trả về trong phản hồi bắt tay: `200`/`404` thường do sai `location`/`proxy_pass`, `400`/`426` do thiếu `proxy_http_version 1.1` hoặc mất header `Upgrade`/`Connection`, `403` do kiểm tra `Origin` hoặc xác thực ở backend thất bại, còn `502`/`504` do lỗi kết nối upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích việc proxy_read_timeout làm ngắt WebSocket không có lưu lượng trong thời gian dài ra sao?"
+        knowledge: "Cần hiểu `proxy_read_timeout` (mặc định `60s`) áp dụng cho khoảng thời gian tối đa giữa hai lần đọc dữ liệu liên tiếp trên socket đã nâng cấp WebSocket: nếu cả hai chiều im lặng không truyền frame quá ngưỡng này, Nginx tự đóng kết nối (tương tự `proxy_send_timeout` khi ghi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn ping/pong của ứng dụng và timeout proxy để phát hiện WebSocket bị đứt như thế nào?"
+        knowledge: "Cần phối hợp nhịp heartbeat (`ping`/`pong` WebSocket frame hoặc application keepalive) với `proxy_read_timeout`: đặt chu kỳ ping ngắn hơn `proxy_read_timeout` (ví dụ ping 25-30s với timeout 60-90s) để vừa giữ kết nối hợp lệ vừa phát hiện nhanh kết nối đứt ngầm thay vì đặt timeout quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý cân bằng tải WebSocket khi client cần duy trì session trên backend ra sao?"
+        knowledge: "Cần hiểu một kết nối WebSocket đã thiết lập luôn gắn cố định với một backend, nhưng nếu ứng dụng cần client kết nối lại đúng node (hoặc handshake nhiều bước như HTTP polling rồi nâng cấp WS) thì cần sticky routing (`ip_hash`/`hash`) hoặc đồng bộ trạng thái qua pub/sub dùng chung giữa các backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá khả năng mở rộng số lượng WebSocket lâu dài từ worker và file descriptor như thế nào?"
+        knowledge: "Cần tính toán năng lực kết nối đồng thời dài hạn: mỗi WebSocket giữ lâu dài 2 file descriptor (1 client + 1 upstream), nên cần định cỡ `worker_connections`, `worker_rlimit_nofile`, dải ephemeral port tới upstream (`ip_local_port_range` hoặc nhiều IP) và RAM cho buffer trên từng kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Proxy cho gRPC, Server-Sent Events (SSE) và Streaming"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình gRPC proxying bằng grpc_pass và phân biệt với proxy_pass trong tình huống nào?"
+        knowledge: "Cần hiểu Nginx hỗ trợ gRPC qua module `ngx_http_grpc_module` với directive `grpc_pass grpc://...;` (hoặc `grpcs://...` cho TLS): khác với `proxy_pass` (mặc định nói chuyện HTTP/1.x với backend), `grpc_pass` sử dụng HTTP/2 ở chiều upstream để bảo toàn frame, trailing header (`grpc-status`, `grpc-message`) và multiplexing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra các yêu cầu HTTP/2 đối với đường kết nối gRPC client đến Nginx và Nginx đến backend như thế nào?"
+        knowledge: "Cần nắm yêu cầu HTTP/2 ở cả hai đầu khi proxy gRPC: phía client-to-Nginx bắt buộc bật `http2` (`listen 443 ssl; http2 on;` hoặc `listen ... http2;` cho plaintext h2c ở mạng nội bộ), còn phía Nginx-to-backend dùng `grpc_pass` (luôn giao tiếp bằng HTTP/2 với backend gRPC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định nguyên nhân gRPC trả trạng thái lỗi dù Nginx ghi nhận HTTP status thành công như thế nào?"
+        knowledge: "Cần hiểu đặc thù gRPC trên HTTP/2: phần lớn lỗi RPC/nghiệp vụ (như `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `PERMISSION_DENIED`) vẫn trả HTTP `200 OK` ở header đầu, còn mã lỗi thực sự nằm trong HTTP/2 trailer `grpc-status` và `grpc-message` (cần log biến `$sent_http_grpc_status` hoặc `$upstream_trailer_grpc_status`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế timeout và giới hạn kích thước thông điệp cho gRPC streaming ra sao?"
+        knowledge: "Cần cấu hình bộ directive riêng của `ngx_http_grpc_module` thay vì `proxy_*`: `grpc_connect_timeout`, `grpc_read_timeout` và `grpc_send_timeout` (đặt đủ lớn hoặc kết hợp gRPC keepalive ping cho stream dài), cùng `client_max_body_size` phù hợp kích thước thông điệp protobuf."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tác động của buffering tới server-sent events hoặc phản hồi streaming như thế nào?"
+        knowledge: "Cần hiểu hành vi mặc định `proxy_buffering on;` sẽ gom dữ liệu từ backend vào `proxy_buffers` trước khi đẩy xuống client, khiến SSE (`text/event-stream`), chunked response hoặc token streaming bị trễ hoặc phát theo từng đợt thay vì tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định các header hoặc thiết lập cần kiểm tra khi SSE bị dồn lại thành từng đợt thay vì phát liên tục như thế nào?"
+        knowledge: "Cần kiểm tra đồng bộ cấu hình Nginx và header phản hồi: đặt `proxy_buffering off;`, `proxy_cache off;`, tắt gzip nếu nén làm đệm chunk, dùng `proxy_http_version 1.1;` với `Connection ''`, kiểm tra backend có trả `X-Accel-Buffering: no` và `Cache-Control: no-cache`, đồng thời kiểm tra proxy/LB đứng trước Nginx."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt WebSocket, SSE và HTTP long polling khi cấu hình proxy cho cập nhật thời gian thực ra sao?"
+        knowledge: "Cần phân biệt cơ chế truyền tải để chọn thiết lập proxy đúng: WebSocket cần `HTTP/1.1 Upgrade` (song công, giữ socket dài, chú ý `proxy_read_timeout`), SSE dùng HTTP streaming một chiều (`proxy_buffering off;`, chú ý `proxy_read_timeout` và nén), còn HTTP long polling gửi các request lặp giữ mở chờ dữ liệu (chú ý `proxy_read_timeout` và rate/connection limit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế proxy tới dịch vụ hỗ trợ HTTP keepalive và streaming để tránh ngắt kết nối ngoài ý muốn như thế nào?"
+        knowledge: "Cần kết hợp `proxy_http_version 1.1;`, xử lý header `Connection` đúng ngữ cảnh (rỗng cho HTTP keepalive pool, `$connection_upgrade` cho WebSocket), tắt `proxy_buffering` cho streaming, và căn chỉnh `proxy_read_timeout`/`send_timeout` tương thích nhịp phát dữ liệu của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra sự khác nhau giữa lỗi gRPC do chứng chỉ TLS và lỗi do route upstream sai ra sao?"
+        knowledge: "Cần đối chiếu mã trả về và `error_log`: lỗi TLS khi nối `grpcs://` backend (thiếu `grpc_ssl_trusted_certificate` khi bật `grpc_ssl_verify`, sai SNI `grpc_ssl_name`, backend chỉ mở h2c) tạo lỗi TLS handshake/`502` trong `error_log`; còn sai route upstream hoặc sai path service thường kết nối tới backend được nhưng trả `UNIMPLEMENTED` (`grpc-status: 12`) hoặc `404`/`502`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Stream Proxy cho TCP/UDP (Layer 4)"
+    questions:
+      - index: 0
+        question: "Bạn quyết định trường hợp nào nên dùng Nginx stream proxy cho TCP/UDP thay cho HTTP reverse proxy như thế nào?"
+        knowledge: "Cần hiểu phạm vi `ngx_stream_core_module` (`stream` context ngang hàng `http`): chọn `stream` proxy khi backend không dùng giao thức HTTP (database, Redis, SMTP, MQTT, SSH, DNS/UDP) hoặc khi cần TLS passthrough chuyển tiếp nguyên vẹn phiên TLS cho backend tự giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt proxy ở stream context với proxy HTTP về header và khả năng định tuyến ra sao?"
+        knowledge: "Cần phân biệt giới hạn tầng Layer 4 và Layer 7: trong `stream` context, Nginx chỉ nhìn thấy luồng TCP/UDP (hoặc ClientHello SNI khi bật `ssl_preread`) nên không đọc hay chỉnh sửa được HTTP path, HTTP method, `Host`/`X-Forwarded-*` header, cookie hay HTTP cache như trong `http` context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định cách chuyển tiếp một dịch vụ TCP hoặc UDP bằng Nginx stream mà không giả định có HTTP path như thế nào?"
+        knowledge: "Cần nắm cấu trúc khai báo trong `stream { upstream ...; server { listen <port> [udp]; proxy_pass <upstream>; } }` ở cấp `main` (ngoài `http`), phân biệt lắng nghe TCP mặc định với tham số `udp` (kèm `proxy_responses`/`proxy_timeout` cho UDP) và không có `location` theo URL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn cách thu thập địa chỉ IP client khi proxy kết nối TCP qua nhiều hop như thế nào?"
+        knowledge: "Cần hiểu vì Layer 4 không chèn được HTTP `X-Forwarded-For`, giải pháp chuẩn để truyền IP nguồn qua nhiều TCP hop là bật giao thức PROXY protocol (`proxy_protocol on;` ở đầu phát trong `stream`, và `listen ... proxy_protocol;` kết hợp `set_real_ip_from` + `real_ip_header proxy_protocol;` ở đầu nhận nếu backend/proxy sau hỗ trợ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế giới hạn cho kết nối dài trong stream module dựa trên tài nguyên thực tế ra sao?"
+        knowledge: "Cần vận dụng các tham số kiểm soát tài nguyên trong `stream`: `proxy_connect_timeout`, `proxy_timeout` (idle timeout giữa hai chiều truyền dữ liệu), `limit_conn` (giới hạn kết nối đồng thời theo IP trong `stream`), giới hạn băng thông (`proxy_upload_rate`/`proxy_download_rate`) và `worker_connections`/`worker_rlimit_nofile`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Proxy Cache Cơ bản: proxy_cache_path, Cache Key, Bypass và Stale"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt cache phía trình duyệt với proxy cache của Nginx và ảnh hưởng đến tính mới dữ liệu như thế nào?"
+        knowledge: "Cần phân biệt hai tầng lưu trữ độc lập: browser cache lưu riêng cho từng người dùng theo `Cache-Control`/`ETag`/`Last-Modified` (khó thu hồi ngay khi dữ liệu đổi nếu đặt `max-age` dài), còn proxy cache của Nginx lưu tập trung tại proxy cho nhiều client dùng chung (kiểm soát TTL qua `proxy_cache_valid`, `stale`, purge chủ động, hoặc tách `s-maxage` khỏi `max-age` trình duyệt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định endpoint nào phù hợp để cache theo tính công khai, tần suất đọc và tốc độ thay đổi như thế nào?"
+        knowledge: "Cần đánh giá theo 3 tiêu chí: phương thức an toàn/idempotent (`GET`/`HEAD`) với phản hồi công khai không phụ thuộc danh tính người dùng, tỷ lệ đọc trên ghi (read-heavy) cao để giảm tải backend rõ rệt, và mức dung sai dữ liệu cũ (staleness tolerance) chấp nhận được theo TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế proxy_cache_path và phân vùng lưu trữ cache khi dung lượng tăng lớn như thế nào?"
+        knowledge: "Cần nắm cấu trúc tham số của `proxy_cache_path` trong `http` context: đường dẫn thư mục, `levels=1:2` (băm thành cây thư mục tránh quá nhiều file trong một thư mục), `keys_zone=<tên>:<kích thước RAM>` (lưu metadata/key trong shared memory), `max_size` (trần dung lượng đĩa do cache manager dọn theo LRU), `inactive` và `use_temp_path=off`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn proxy_cache_key để phân biệt URL, query parameter, host và biến thể nội dung như thế nào?"
+        knowledge: "Cần hiểu mặc định `proxy_cache_key $scheme$proxy_host$request_uri;` gồm scheme, tên upstream và path kèm query string gốc; khi cần phân biệt theo virtual host thực tế, ngôn ngữ/thiết bị hoặc loại bỏ các query tracking vô nghĩa (như `utm_*`), phải thiết kế lại key bằng `$host`, `$http_accept_encoding` hoặc biến lọc qua `map`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra nguy cơ rò dữ liệu cá nhân nếu nhiều người dùng dùng chung cache key ra sao?"
+        knowledge: "Cần nhận diện lỗ hổng Cache Poisoning / Data Leak: nếu response chứa thông tin riêng tư/phiên người dùng nhưng `proxy_cache_key` không phân biệt danh tính và Nginx lại bỏ qua `Set-Cookie`/`Cache-Control: private` (qua `proxy_ignore_headers`) hoặc backend thiếu `Cache-Control: private, no-store`, người dùng sau sẽ nhận trúng dữ liệu của người dùng trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định khi nào header Cache-Control, Expires hoặc Set-Cookie phải ảnh hưởng đến việc cache như thế nào?"
+        knowledge: "Cần nắm hành vi mặc định an toàn của Nginx: không cache nếu phản hồi backend có `Set-Cookie`, hoặc có `Cache-Control: private` / `no-cache` / `no-store` / `max-age=0`, hoặc `Expires` đã qua (trừ khi cố tình ghi đè bằng `proxy_ignore_headers`), nhằm tôn trọng ngữ nghĩa dữ liệu động và phiên người dùng từ origin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế bypass cache cho request có thông tin xác thực hoặc nội dung riêng người dùng như thế nào?"
+        knowledge: "Cần kết hợp các điều kiện qua `map` hoặc biến chuẩn để kiểm tra sự hiện diện của `$http_authorization`, cookie phiên (`$cookie_*`), hoặc header/query đặc biệt rồi truyền vào cả `proxy_cache_bypass` và `proxy_no_cache` nhằm vừa không đọc cache cũ vừa không ghi response riêng tư vào cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt proxy_cache_bypass và proxy_no_cache ở các giai đoạn đọc và ghi cache ra sao?"
+        knowledge: "Cần phân biệt rạch ròi hai pha: `proxy_cache_bypass` quyết định không lấy dữ liệu từ cache ở pha tra cứu (vẫn đi thẳng tới upstream, nhưng phản hồi mới từ upstream vẫn có thể ghi đè vào cache nếu không chặn), còn `proxy_no_cache` quyết định không lưu phản hồi vào cache ở pha ghi (thường dùng song song cả hai cho request có auth/cookie)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn TTL riêng cho phản hồi thành công, 404 hoặc lỗi tạm thời dựa trên yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "Cần nắm cách dùng nhiều dòng `proxy_cache_valid`: đặt TTL riêng theo nhóm mã (`proxy_cache_valid 200 302 10m;`, `proxy_cache_valid 404 1m;` để giảm tải quét URL không tồn tại vào backend), và tránh cache các mã lỗi nhất thời `500`/`502`/`503`/`504` để hệ thống phục hồi ngay khi backend khỏe lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng proxy_cache_use_stale để giảm tác động khi upstream gặp sự cố trong giới hạn nào?"
+        knowledge: "Cần hiểu cơ chế phục vụ bản cũ an toàn của `proxy_cache_use_stale`: cho phép trả dữ liệu hết hạn còn trên đĩa (chưa bị `inactive` hay `max_size` dọn) khi gặp `error`, `timeout`, `updating` (kết hợp `proxy_cache_background_update on;`), hoặc `http_500`/`http_502`/`http_503`/`http_504` từ upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra tác động của stale content đến dữ liệu nhạy cảm thời gian hoặc nghiệp vụ như thế nào?"
+        knowledge: "Cần đánh giá ranh giới nghiệp vụ: với dữ liệu đọc tĩnh/tin tức/danh mục ít đổi, trả stale giúp tăng tính sẵn sàng; nhưng với dữ liệu giao dịch tài chính, tồn kho thời gian thực, giá biến động hoặc trạng thái phân quyền bảo mật, trả dữ liệu hết hạn có thể gây sai lệch nghiêm trọng nên phải loại trừ khỏi stale."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Tối ưu Proxy Cache: Cache Lock, Vary, Purge, HIT/MISS và Dung lượng"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế cơ chế tránh nhiều request đồng thời cùng làm nóng một cache key như thế nào?"
+        knowledge: "Cần nhận diện bài toán Cache Stampede (thundering herd) khi một key hot hết hạn hoặc mới tạo và hàng loạt request cùng lọt vào upstream; giải pháp ở Nginx là kết hợp `proxy_cache_lock on;` (chỉ cho một request đi nạp cache) và `proxy_cache_use_stale updating` + `proxy_cache_background_update on;` (trả bản cũ cho các request khác trong lúc cập nhật ngầm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích tác dụng của proxy_cache_lock khi một đối tượng phổ biến hết hạn như thế nào?"
+        knowledge: "Cần hiểu cơ chế khóa theo cache key của `proxy_cache_lock on;`: khi nhiều request đồng thời tới cùng một key chưa có trong cache, chỉ một request được phép gửi tới upstream để điền cache, các request còn lại đợi tối đa `proxy_cache_lock_timeout` hoặc `proxy_cache_lock_age`; còn khi object đã có nhưng hết hạn thì thường kết hợp `proxy_cache_use_stale updating` để không làm nghẽn client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra header Vary và nội dung nén khi nhiều loại client dùng chung cache như thế nào?"
+        knowledge: "Cần hiểu Nginx hỗ trợ `Vary` bằng cách tách biến thể cache theo giá trị các header liệt kê (như `Vary: Accept-Encoding` tránh trả bản nén gzip cho client không hỗ trợ gzip); tuy nhiên nếu origin trả `Vary: User-Agent` hoặc `Vary: *` sẽ làm phân mảnh cache nghiêm trọng, giảm mạnh hit ratio hoặc vô hiệu hóa cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức invalidation khi dữ liệu nguồn thay đổi mà không phụ thuộc hoàn toàn vào TTL ra sao?"
+        knowledge: "Cần nắm các chiến lược vô hiệu hóa cache chủ động: cache-busting bằng đổi URL hoặc tham số phiên bản, gọi cơ chế purge (nếu bản build hỗ trợ), gửi request kèm `proxy_cache_bypass` để ép ghi đè lại key cụ thể, hoặc đặt TTL ngắn kết hợp `proxy_cache_background_update` và `proxy_cache_revalidate on;` (`ETag`/`If-None-Match`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định tính khả dụng của purge cache theo bản build hoặc module Nginx đang chạy như thế nào?"
+        knowledge: "Cần phân biệt rõ: directive `proxy_cache_purge` là tính năng có sẵn trong Nginx Plus hoặc cần biên dịch thêm module thứ ba (như `ngx_cache_purge`) trên Nginx Open Source; phải kiểm tra đầu ra `nginx -V` và thử `nginx -t` trước khi sử dụng, hoặc dùng `proxy_cache_bypass`/`proxy_cache_revalidate` thay thế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích log cache HIT, MISS, BYPASS và EXPIRED để tìm lý do tỷ lệ hit thấp ra sao?"
+        knowledge: "Cần ghi `$upstream_cache_status` vào `access_log` (và tùy chọn header chẩn đoán `X-Cache-Status`) để phân tích từng trạng thái: `MISS` nhiều thường do `proxy_cache_key` phân mảnh quá mức (query ngẫu nhiên, `Vary` rộng) hoặc `max_size`/`inactive` quá nhỏ gây eviction sớm; `BYPASS` nhiều do `Set-Cookie`/`Authorization`/`Cache-Control`; `EXPIRED` nhiều do TTL ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá ảnh hưởng của proxy_cache_min_uses đến nội dung ít được truy cập như thế nào?"
+        knowledge: "Cần hiểu `proxy_cache_min_uses <N>;` yêu cầu một key phải được gọi đủ `N` lần trước khi phản hồi được lưu xuống cache đĩa: điều này tránh lãng phí dung lượng cache và disk I/O cho các request truy cập một lần (long-tail hoặc bot scan), nhưng cũng khiến `N-1` request đầu tiên luôn ở trạng thái `MISS`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quyết định khi nào nên cache file tĩnh từ Nginx trực tiếp và khi nào nên cache phản hồi backend ra sao?"
+        knowledge: "Cần phân biệt nguồn tài nguyên: file tĩnh (CSS/JS/ảnh) nên cho Nginx đọc trực tiếp từ đĩa qua `root`/`alias` với `sendfile` + `open_file_cache` và `Cache-Control` cho trình duyệt/CDN (không cần vòng qua `proxy_cache`); còn `proxy_cache` dùng cho phản hồi đắt đỏ từ backend (API công khai, HTML render, ảnh xử lý động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế kiểm tra sự tương thích của Range request với cache khi phục vụ nội dung lớn như thế nào?"
+        knowledge: "Cần hiểu hành vi mặc định khi client gửi `Range` cho tệp lớn chưa có trong cache: Nginx có thể bỏ qua cache hoặc tải toàn bộ tệp từ upstream về cache trước (gây trễ và tốn băng thông); giải pháp là bật `ngx_http_slice_module` (`slice <size>;` kèm `$slice_range` trong `proxy_cache_key` và `proxy_set_header Range $slice_range;`) để cache theo từng mảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn ước lượng dung lượng cache cần thiết từ lưu lượng, kích thước object và tỷ lệ hit mong muốn ra sao?"
+        knowledge: "Cần ước lượng theo hai tài nguyên tách biệt của `proxy_cache_path`: 1) RAM cho `keys_zone` dựa trên số lượng key trong tập nóng (working set, khoảng 8.000 key trên mỗi 1 MB shared memory); 2) dung lượng đĩa `max_size` dựa trên tích số lượng key hoạt động nhân kích thước trung bình object (có tính hao phí filesystem và biến thể `Vary`), rồi hiệu chỉnh qua theo dõi tỷ lệ eviction và `MISS`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Nén (Gzip/Brotli), sendfile, ETag và Cache Busting"
+    questions:
+      - index: 0
+        question: "Bạn xác định tác động của nén gzip đối với dung lượng truyền, CPU và cache như thế nào?"
+        knowledge: "Cần cân nhắc đánh đổi của `gzip on;`: giảm mạnh dung lượng truyền tải qua mạng cho nội dung text/JSON/HTML/CSS/JS, nhưng tiêu tốn thêm CPU trên worker (tỷ lệ thuận `gzip_comp_level`) và yêu cầu cấu hình `gzip_vary on;` cùng phân tách biến thể cache theo `Accept-Encoding` (hoặc dùng `gzip_static on;` với tệp nén sẵn lúc build)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra khả năng Brotli phụ thuộc module được cài đặt trước khi bật nén như thế nào?"
+        knowledge: "Cần hiểu Brotli (`brotli`, `brotli_static`) không nằm trong bộ module mặc định của Nginx gốc mà là module mở rộng (`ngx_brotli`); trước khi cấu hình cần chạy `nginx -V` kiểm tra tham số biên dịch `--add-module`/`--add-dynamic-module` hoặc `load_module` trong `nginx.conf` và xác thực bằng `nginx -t`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn mime type và mức nén để tránh nén lặp các định dạng vốn đã nén ra sao?"
+        knowledge: "Cần nắm nguyên tắc cấu hình `gzip_types` và `gzip_comp_level`: chỉ liệt kê các định dạng văn bản nén hiệu quả (`text/css`, `application/javascript`, `application/json`, `image/svg+xml`, ...; `text/html` luôn mặc định được nén), loại trừ định dạng đã nén sẵn (JPEG, PNG, WebP, MP4, ZIP, WOFF2) và chọn `gzip_comp_level` mức vừa (4-6) kèm `gzip_min_length`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá vai trò của sendfile, tcp_nopush và tcp_nodelay khi phục vụ file tĩnh như thế nào?"
+        knowledge: "Cần hiểu tương tác tối ưu kernel network stack: `sendfile on;` truyền tệp trực tiếp từ kernel page cache sang socket mà không copy qua user-space buffer; `tcp_nopush on;` (đi cùng `sendfile`) gom header và phần đầu tệp vào các gói TCP đầy kích thước trước khi phát; còn `tcp_nodelay on;` tắt thuật toán Nagle trên kết nối keepalive để gửi ngay gói cuối hoặc gói nhỏ không chờ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra lý do file tĩnh trả sai Content-Type làm trình duyệt từ chối nội dung ra sao?"
+        knowledge: "Cần rà soát cơ chế gán MIME type của Nginx: kiểm tra đã `include mime.types;` trong `http` context và có ánh xạ phần mở rộng tương ứng (như `.mjs`, `.wasm`, `.webp`) chưa, kiểm tra `default_type` (dễ bị trình duyệt chặn khi đi kèm `X-Content-Type-Options: nosniff`), và loại trừ lỗi SPA fallback trả `index.html` (`text/html`) cho tệp JS bị thiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt việc thiết lập ETag và Last-Modified cho tài nguyên tĩnh với cache proxy như thế nào?"
+        knowledge: "Cần hiểu Nginx tự động sinh `ETag` (dựa trên mtime và size) và `Last-Modified` cho file tĩnh từ đĩa giúp trình duyệt xác thực `304 Not Modified` (lưu ý bật gzip động khiến Nginx chuyển sang weak ETag `W/...`); còn trong `proxy_cache`, Nginx dùng `proxy_cache_revalidate on;` để gửi `If-Modified-Since`/`If-None-Match` lên backend xác thực lại khi cache hết hạn mà không tải lại toàn bộ body."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cơ chế đổi tên file theo hash để giữ cache lâu mà vẫn phát hành phiên bản mới ra sao?"
+        knowledge: "Cần áp dụng chiến lược cache busting kết hợp Nginx: gắn content hash vào tên tài nguyên (`app.a1b2c3.js`) để đặt `Cache-Control: public, max-age=31536000, immutable` cho tài nguyên có hash, đồng thời cấu hình tệp entrypoint (`index.html`, manifest) với `Cache-Control: no-cache` để trình duyệt luôn nhận tham chiếu hash mới khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn hạn chế đường dẫn file bị truy cập trái phép thông qua cấu hình root, alias và location như thế nào?"
+        knowledge: "Cần nắm các phòng vệ chống Path Traversal và lộ tệp: không ghép trực tiếp biến chưa kiểm soát vào `root`/`alias`, luôn giữ dấu `/` nhất quán ở `location` và `alias` (tránh lỗi dính prefix giúp đọc thư mục ngang hàng), chặn truy cập dotfile/tệp bí mật (`location ~ /\\.`) và giới hạn quyền đọc OS tối thiểu cho user chạy worker Nginx."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Kiểm soát Truy cập và Rate Limiting (limit_req / limit_conn)"
+    questions:
+      - index: 0
+        question: "Bạn áp dụng allow và deny để giới hạn truy cập endpoint quản trị theo IP như thế nào?"
+        knowledge: "Cần nắm nguyên tắc đánh giá tuần tự từ trên xuống dưới của `ngx_http_access_module`: đặt các rule `allow <IP/CIDR>;` trước rồi kết thúc bằng `deny all;` ở đúng `location` hoặc `server` quản trị; lưu ý nếu đứng sau CDN/LB bắt buộc phải cấu hình `ngx_http_realip_module` (`set_real_ip_from`, `real_ip_header`) thì `allow`/`deny` mới kiểm tra đúng IP client thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt Basic Auth, auth_request và cơ chế xác thực tại backend khi bảo vệ API ra sao?"
+        knowledge: "Cần phân biệt phạm vi và kiến trúc 3 cách: `auth_basic` dùng cặp user/pass tĩnh trong file `.htpasswd` (đơn giản cho trang nội bộ/staging nhưng khó quản lý vòng đời và phân quyền chi tiết); `auth_request` cho phép Nginx gọi subrequest nội bộ tới dịch vụ Auth (JWT/OAuth2/SSO) trước khi `proxy_pass` (linh hoạt nhưng thêm độ trễ mỗi request); còn xác thực tại backend xử lý token/RBAC gắn chặt nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế xác thực tại proxy mà vẫn bảo đảm backend kiểm tra quyền trên tài nguyên như thế nào?"
+        knowledge: "Cần phân tách rõ Authentication (xác thực danh tính tại edge/Nginx qua mTLS hoặc `auth_request` truyền `X-User-Id`/`X-Roles` bằng `auth_request_set`) và Authorization (ủy quyền mức bản ghi/nghiệp vụ như BOLA/IDOR bắt buộc do backend thực hiện), đồng thời đảm bảo backend chỉ tin header danh tính từ kênh nội bộ đã được Nginx lọc sạch header giả từ client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định rủi ro khi Nginx chuyển tiếp header chứa danh tính người dùng nhưng backend tin header từ nguồn không đáng tin ra sao?"
+        knowledge: "Cần nhận diện lỗ hổng Trust Boundary Bypass (giả mạo danh tính qua header như `X-User-Id`, `X-Forwarded-User`): nếu client gửi sẵn header đó và Nginx không xóa/ghi đè ở mọi nhánh (kể cả nhánh lỗi hoặc không qua `auth_request`), hoặc backend mở cổng cho phép truy cập trực tiếp bỏ qua Nginx, kẻ tấn công có thể mạo danh bất kỳ người dùng nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cấu hình giới hạn tần suất request bằng limit_req_zone và limit_req theo khóa nào?"
+        knowledge: "Cần hiểu cơ chế thuật toán leaky bucket của `ngx_http_limit_req_module`: định nghĩa vùng shared memory ở `http` context (`limit_req_zone <key> zone=<name>:<size> rate=<r/s|r/m>;`), chọn `<key>` theo mục tiêu bảo vệ (`$binary_remote_addr` tiết kiệm RAM hơn `$remote_addr`, hoặc kết hợp `$http_x_api_key`/biến lọc `map` để miễn trừ whitelist), rồi áp `limit_req` ở `server`/`location`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn burst và nodelay trong rate limiting dựa trên tính chất request như thế nào?"
+        knowledge: "Cần hiểu tác động của `burst` và `nodelay` (cùng `delay`): không có `burst`, request vượt `rate` bị từ chối ngay; thêm `burst=N` tạo hàng đợi cho phép chùm request đột biến (mặc định làm trễ đều theo nhịp `rate`); thêm `nodelay` cho phép xử lý tức thời toàn bộ `N` slot trong burst rồi mới chặn khi vượt quá `N` (phù hợp API tương tác/tải nhiều asset), hoặc dùng `delay=K`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định ảnh hưởng của việc đặt khóa giới hạn theo IP khi nhiều người dùng ở sau cùng một NAT như thế nào?"
+        knowledge: "Cần đánh giá rủi ro false positive (chặn nhầm người dùng hợp lệ) khi dùng `$binary_remote_addr` cho mạng doanh nghiệp, trường học, 4G/5G carrier-grade NAT hoặc khi thiếu `realip` module (mọi client mang chung IP của CDN/LB); cần tinh chỉnh ngưỡng `rate`/`burst` theo lưu lượng gộp, kết hợp khóa theo API key/token cho endpoint đã xác thực hoặc whitelist IP đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt limit_req với limit_conn khi bảo vệ ứng dụng trước tải đột biến ra sao?"
+        knowledge: "Cần phân biệt hai chiều giới hạn: `limit_req` kiểm soát tốc độ request đến theo thời gian (requests per second/minute) phù hợp chặn brute-force, scraping và spike RPS; còn `limit_conn` (kết hợp `limit_conn_zone`) kiểm soát số kết nối đang mở đồng thời theo khóa (IP/server) phù hợp bảo vệ endpoint chậm, tải file lớn hoặc streaming khỏi cạn kiệt worker/socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 20
+    groupName: "Bảo vệ Tải, Slow Client Timeout và Giới hạn Upload"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế phản hồi khi request bị rate limit để client biết khi nào cần thử lại như thế nào?"
+        knowledge: "Cần nắm mặc định của Nginx: `limit_req` và `limit_conn` trả mã `503` nếu không chỉnh; theo chuẩn HTTP API nên đặt `limit_req_status 429;` và `limit_conn_status 429;`, kèm `add_header Retry-After <giây> always;` (bắt buộc có `always` để áp dụng cho mã 429) và tùy biến `error_page 429` trả JSON thông báo rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra các mã trạng thái và metric liên quan đến giới hạn lưu lượng khi khách hàng nhận lỗi ngẫu nhiên ra sao?"
+        knowledge: "Cần đối chiếu đồng thời `access_log` (lọc mã `429` hoặc `503` và so `$status` với `$upstream_status` để phân biệt lỗi do Nginx giới hạn hay do backend trả), `error_log` (Nginx ghi rõ thông điệp `limiting requests, excess: ... by zone` hoặc `limiting connections by zone`), và theo dõi tỷ lệ request bị từ chối theo từng zone."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá khi nào Nginx rate limiting đủ đáp ứng và khi nào cần bộ giới hạn tập trung nhiều node như thế nào?"
+        knowledge: "Cần hiểu giới hạn kiến trúc của `limit_req_zone`: trạng thái shared memory chỉ nằm cục bộ trong từng node Nginx (nếu có K node sau LB, tổng ngưỡng thực tế xấp xỉ K lần `rate` và không đồng bộ khi traffic lệch node); Nginx cục bộ đủ tốt để bảo vệ thô từng node, còn kiểm soát quota chính xác toàn cụm cần store tập trung (Redis/API Gateway)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ngăn một upstream bị quá tải mà không loại bỏ nhầm toàn bộ lưu lượng hợp lệ như thế nào?"
+        knowledge: "Cần kết hợp phòng vệ nhiều lớp có chọn lọc: tách `limit_req`/`limit_conn` riêng cho các endpoint tốn tài nguyên (login, search, export) thay vì áp ngưỡng chặt lên toàn site; đặt `max_conns` trong `upstream` để giữ ổn định backend, dùng `proxy_cache` + `proxy_cache_lock` giảm tải đọc trùng lặp, và thử nghiệm bằng `limit_req_dry_run on;` trước khi bật chặn thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn giới hạn kích thước header, body và thời gian đọc request để giảm rủi ro khai thác tài nguyên như thế nào?"
+        knowledge: "Cần phối hợp các giới hạn biên ở Nginx chống tấn công cạn kiệt tài nguyên (Slowloris, payload quá cỡ): `client_header_buffer_size` và `large_client_header_buffers` cho kích thước header/URI, `client_max_body_size` cho body, cùng `client_header_timeout`, `client_body_timeout` và `send_timeout` để cắt sớm kết nối treo giữ socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra tác động của client_header_timeout và client_body_timeout với kết nối chậm ra sao?"
+        knowledge: "Cần hiểu hai timeout này đo khoảng chờ tối đa giữa hai lần đọc dữ liệu liên tiếp từ client (không phải tổng thời gian upload toàn bộ body): đặt quá cao dễ bị giữ kết nối Slowloris/Slow POST, còn đặt quá thấp có thể ngắt nhầm người dùng mạng di động chậm; kiểm chứng qua mã `408` trong `access_log` và thông điệp `client timed out` trong `error_log`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá phương án giới hạn đồng thời các request upload có dung lượng lớn như thế nào?"
+        knowledge: "Cần kết hợp nhiều biện pháp cho đường upload: áp `limit_conn` theo IP/user và theo tổng server (`limit_conn_zone $server_name`) để chặn mở quá nhiều luồng upload song song, đặt `client_max_body_size` phù hợp ở đúng `location`, cân nhắc `proxy_request_buffering off` hoặc tách `client_body_temp_path` (hoặc dùng pre-signed URL upload thẳng lên object storage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 21
+    groupName: "Security Headers, CORS, Ẩn thông tin và Chống Open Proxy"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn các security header phù hợp để tăng bảo vệ trình duyệt mà không làm hỏng ứng dụng như thế nào?"
+        knowledge: "Cần hiểu tác dụng và rủi ro tương thích của từng header (`X-Content-Type-Options: nosniff`, `X-Frame-Options` hoặc `frame-ancestors`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security`, `Content-Security-Policy`): nắm quy tắc kế thừa mảng của `add_header` (khai báo lại ở `location` sẽ xóa toàn bộ `add_header` từ `server`/`http`), dùng `always` cho phản hồi 4xx/5xx, và thử `Report-Only` trước khi khóa chặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt cách triển khai Content-Security-Policy tại Nginx và tại ứng dụng khi nội dung thay đổi ra sao?"
+        knowledge: "Cần phân biệt tính tĩnh của cấu hình Nginx với tính động per-request của ứng dụng: Nginx phù hợp gắn chính sách CSP tĩnh đồng nhất cho web tĩnh/SPA hoặc làm lớp bảo vệ mặc định, nhưng khi ứng dụng cần sinh `nonce` hoặc hash ngẫu nhiên cho từng lượt render HTML (hoặc thay đổi theo trang/tenant) thì ứng dụng phải sinh CSP header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý header CORS cho nhiều origin được phép mà không mở quyền truy cập quá rộng như thế nào?"
+        knowledge: "Cần nắm quy chuẩn CORS: không phản hồi mù quáng `$http_origin` và không dùng `*` khi đi kèm `Access-Control-Allow-Credentials: true`; giải pháp an toàn trong Nginx là dùng `map $http_origin $cors_origin` đối chiếu danh sách whitelist chính xác (kèm `Vary: Origin` để tránh cache lẫn giữa các origin) rồi gán cho `Access-Control-Allow-Origin`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định lý do browser báo lỗi CORS dù curl gọi API vẫn thành công như thế nào?"
+        knowledge: "Cần hiểu CORS là cơ chế thực thi bởi trình duyệt (Same-Origin Policy), không phải `curl` hay proxy: `curl` vẫn nhận 200 OK nếu không kiểm tra `Origin`, trong khi trình duyệt chặn phản hồi nếu thiếu `Access-Control-Allow-Origin` khớp origin, thiếu `Access-Control-Allow-Credentials: true` khi gửi cookie/auth, thiếu `Allow-Headers`/`Allow-Methods`, hoặc preflight `OPTIONS` bị trả lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra preflight OPTIONS có được Nginx xử lý hoặc chuyển đúng tới backend ra sao?"
+        knowledge: "Cần theo dõi luồng `OPTIONS` request kèm `Origin` và `Access-Control-Request-Method`: tránh để rule `auth_basic`/`auth_request`/rate-limit hoặc `limit_except` chặn nhầm `OPTIONS` (vì preflight không mang cookie/token), đồng thời thống nhất một nơi xử lý (hoặc Nginx trả `204` kèm header CORS + `Max-Age`, hoặc chuyển thẳng backend tránh gắn trùng lặp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tránh lộ thông tin phiên bản và các đường dẫn nội bộ qua response header hoặc trang lỗi như thế nào?"
+        knowledge: "Cần nắm các biện pháp giảm lộ dấu vết: đặt `server_tokens off;` để ẩn phiên bản Nginx trong `Server` header và trang lỗi mặc định, dùng `proxy_hide_header` ẩn các header tiết lộ công nghệ backend (`X-Powered-By`, `Server` nội bộ), và tùy biến `error_page` (kèm `proxy_intercept_errors on;`) để không rò stack trace hay đường dẫn nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế phân quyền file cấu hình và private key TLS cho tiến trình Nginx như thế nào?"
+        knowledge: "Cần vận dụng cơ chế đặc quyền hai bước của Nginx: `master` chạy với quyền đủ (thường `root`) để bind cổng `<1024` và đọc private key TLS lúc khởi động/reload, sau đó drop xuống user `worker` ít quyền (`nginx`/`www-data`); do đó private key TLS chỉ cần quyền `0600` (hoặc `0640` nhóm hạn chế) thuộc `root` để worker không đọc được key, còn file cấu hình/web root chỉ cấp quyền đọc tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định nguy cơ proxy mở cho bất kỳ đích nào và cách giới hạn truy cập để tránh thành open proxy ra sao?"
+        knowledge: "Cần nhận diện lỗi cấu hình biến Nginx thành Open Proxy hoặc SSRF relay: ví dụ đưa biến chưa kiểm soát từ URL/query/header thẳng vào `proxy_pass $target;` khiến client ép Nginx gọi ra host bất kỳ hoặc mạng metadata nội bộ; phòng ngừa bằng cách chỉ `proxy_pass` tới `upstream` cố định hoặc whitelist chặt chẽ qua `map`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 22
+    groupName: "Logging (access_log, error_log, Request ID, Rotation) và Giám sát Metric"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn log_format để ghi method, URI, status, bytes, request time và upstream time như thế nào?"
+        knowledge: "Cần nắm cách định nghĩa `log_format` trong `http` context với các biến cốt lõi: `$request_method`, `$request_uri`, `$status`, `$body_bytes_sent`, `$request_time` (tổng thời gian xử lý tại Nginx tính bằng giây), `$upstream_addr`, `$upstream_status`, `$upstream_connect_time`, `$upstream_header_time` và `$upstream_response_time`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt access log với error log khi bắt đầu chẩn đoán yêu cầu thất bại ra sao?"
+        knowledge: "Cần phân biệt công dụng hai loại log: `access_log` ghi thông tin tóm tắt từng HTTP transaction sau khi hoàn tất (IP, method, URI, `$status`, `$upstream_status`, độ trễ, cache status) giúp nhận diện mẫu lỗi và phân bổ thời gian; còn `error_log` ghi nguyên nhân kỹ thuật chi tiết khi có sự cố (permission denied, connect refused, TLS handshake fail, rewrite/limit, timeout)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng các biến $request_time, $upstream_response_time và $upstream_connect_time để phân tích độ trễ như thế nào?"
+        knowledge: "Cần đối chiếu chênh lệch giữa các mốc thời gian: `$upstream_connect_time` (bắt tay TCP/TLS tới backend), `$upstream_header_time` (đến khi nhận byte đầu header phản hồi), `$upstream_response_time` (nhận xong toàn bộ response từ backend), và `$request_time` (từ byte đầu request client tới byte cuối gửi xong cho client); nếu `$request_time` lớn hơn nhiều `$upstream_response_time`, nút thắt nằm ở mạng client chậm hoặc đọc body upload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra sự khác nhau giữa mã $status ở Nginx và $upstream_status khi có nhiều lần thử backend ra sao?"
+        knowledge: "Cần hiểu cách Nginx ghi nhận khi `proxy_next_upstream` kích hoạt hoặc `proxy_intercept_errors` can thiệp: `$upstream_status` có thể chứa danh sách nhiều mã phân cách bởi dấu phẩy (ví dụ `502, 200` tương ứng từng node trong `$upstream_addr`), trong khi `$status` là mã HTTP cuối cùng Nginx thực sự trả về cho client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn gắn request ID xuyên Nginx và ứng dụng để truy vết một giao dịch bằng cách nào?"
+        knowledge: "Cần nắm vai trò của biến dựng sẵn `$request_id` (chuỗi 32 hex ngẫu nhiên Nginx sinh cho mỗi request): ghi `$request_id` vào `log_format`, truyền xuống backend qua `proxy_set_header X-Request-ID $request_id;` (hoặc dùng `map` giữ lại ID từ edge tin cậy nếu đã có) và trả về client qua `add_header X-Request-ID $request_id always;` để đối chiếu xuyên suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cách ẩn token, cookie và query parameter nhạy cảm trước khi ghi log như thế nào?"
+        knowledge: "Cần tránh ghi nguyên văn `$request` hoặc `$request_uri` nếu query chứa `token`/`password`/`code`, và không log `$http_authorization` hay `$http_cookie` thô; giải pháp trong Nginx là dùng `map` với regex che (mask) tham số nhạy cảm trước khi đưa vào `log_format`, kết hợp truyền thông tin bí mật qua header/body thay vì URL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế log JSON có thể thu thập tập trung và phân tích mà không làm tăng tải quá mức ra sao?"
+        knowledge: "Cần nắm cấu hình `log_format ... escape=json '{...}';` để tự động escape ký tự đặc biệt tránh gãy JSON (chỉ giữ các trường thực sự cần cho truy vết/metric), kết hợp `buffer=` và `flush=` trên `access_log` (giảm số lần syscall ghi đĩa khi lưu lượng cao, hoặc dùng `open_log_file_cache` / xuất qua syslog)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định thời điểm nâng mức error_log để chẩn đoán nhưng vẫn kiểm soát chi phí log như thế nào?"
+        knowledge: "Cần hiểu thang mức `error_log` (`debug`, `info`, `notice`, `warn`, `error`, `crit`, `alert`, `emerg`): vận hành thường ngày giữ mức `warn` hoặc `error` để tránh tốn disk I/O; chỉ tạm nâng lên `info`/`notice` (như bật `rewrite_log on;`) hoặc `debug` (kèm `debug_connection <IP/CIDR>;` trong `events` để khoanh vùng một IP test, yêu cầu build `--with-debug`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra log rotation để tránh đầy đĩa mà tiến trình Nginx vẫn tiếp tục ghi log như thế nào?"
+        knowledge: "Cần hiểu cơ chế file descriptor của OS: khi `logrotate` đổi tên file log cũ, worker Nginx vẫn tiếp tục ghi vào inode cũ cho tới khi nhận tín hiệu `USR1` (`kill -USR1 <master_pid>` hoặc `nginx -s reopen`) để mở lại file log mới; cần kiểm tra `postrotate`, quyền thư mục log và xác nhận file mới nhận dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá chỉ số request rate, active connections, status distribution và upstream latency như thế nào?"
+        knowledge: "Cần nắm bốn trụ cột quan sát Nginx: thông lượng RPS và trạng thái socket từ `ngx_http_stub_status_module` (`Active connections`, `Reading`, `Writing`, `Waiting`, `accepts/handled/requests`), kết hợp phân bố mã trạng thái (`2xx`/`4xx`/`5xx`) và phân vị độ trễ upstream (`$upstream_response_time`, `$request_time`) trích xuất từ log hoặc exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định khác biệt giữa số lượng kết nối client và số kết nối Nginx tới backend trong một proxy nhiều worker ra sao?"
+        knowledge: "Cần hiểu quan hệ không phải 1:1 giữa client và upstream: một client có thể mở 1 kết nối HTTP/2 đa luồng nhiều stream đồng thời (hoặc giữ keepalive `Waiting`), trong khi phía sau nhiều worker Nginx tự duy trì `keepalive` pool độc lập tới từng `server` trong `upstream` (mỗi worker mở pool riêng nên tổng kết nối backend phụ thuộc cả `worker_processes` và concurrency thực tế)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn giám sát cache hit ratio, lượng dữ liệu ghi và trạng thái dung lượng ổ đĩa để điều chỉnh cache ra sao?"
+        knowledge: "Cần theo dõi tỷ lệ các giá trị `$upstream_cache_status` (`HIT`, `STALE`, `REVALIDATED` so với `MISS`, `EXPIRED`, `BYPASS`), cùng mức dùng dung lượng phân vùng chứa `proxy_cache_path`, tốc độ disk IOPS/ghi và tỷ lệ `keys_zone` đầy để cân chỉnh `max_size`, `keys_zone`, `inactive` và `proxy_cache_min_uses`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế cảnh báo khi tỷ lệ 502 hoặc 504 tăng nhưng 200 vẫn chiếm đa số như thế nào?"
+        knowledge: "Cần thiết kế cảnh báo theo tỷ lệ lỗi riêng từng nhóm mã (`rate(502+504) / rate(total)` hoặc theo từng `upstream`/endpoint quan trọng với ngưỡng phần trăm nhỏ trong cửa sổ trượt) thay vì chỉ nhìn tỷ lệ `200` tổng thể, vì lỗi cục bộ trên route quan trọng dễ bị che khuất bởi lưu lượng `200` lớn từ trang tĩnh hoặc health check."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 23
+    groupName: "Chẩn đoán Mã lỗi HTTP (502, 504, 404, 403, 413, 499)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt lỗi xảy ra trước khi request tới upstream với lỗi backend trả về từ access và error log như thế nào?"
+        knowledge: "Cần kiểm tra bộ biến upstream trong `access_log` kết hợp `error_log`: nếu `$upstream_addr` và `$upstream_status` là `-` (rỗng), lỗi do Nginx sinh trước khi gọi backend (như `404` tĩnh, `403` access rule, `413` body size, `429`/`503` rate limit); nếu `$upstream_status` có mã HTTP từ app (`500`/`404`) tức backend trả về; nếu `$upstream_status` là `502`/`504` hoặc `-` kèm lỗi kết nối trong `error_log`, đó là lỗi giao tiếp Nginx-upstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn điều tra lỗi 502 bad gateway ngay sau một đợt triển khai ứng dụng theo những bước nào?"
+        knowledge: "Cần kiểm tra theo chuỗi nhân quả sau deploy: đọc `error_log` của Nginx xem thông điệp cụ thể (`connection refused`, `upstream prematurely closed connection`, `no live upstreams`, `Permission denied` với Unix socket), kiểm tra tiến trình/container backend có chạy và bind đúng IP:port không, và kiểm tra app crash/OOM lúc khởi động hay thay đổi cấu hình cổng/TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định nguyên nhân lỗi 504 gateway timeout bằng cách đối chiếu thời gian xử lý ở các thành phần như thế nào?"
+        knowledge: "Cần đối chiếu `$request_time` và `$upstream_response_time` trong `access_log` cùng thông điệp `upstream timed out` trong `error_log` (xem đang timeout ở pha `connecting`, `sending` hay `reading response header`): so sánh với `proxy_connect_timeout`/`proxy_read_timeout`, kiểm tra firewall/mạng nếu kẹt ở connect hoặc kiểm tra truy vấn chậm/deadlock/GC pause ở backend nếu kẹt ở read."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích trường hợp 404 do Nginx tạo khác gì với 404 do backend trả về ra sao?"
+        knowledge: "Cần phân biệt qua `$upstream_addr`/`$upstream_status` và nội dung phản hồi: `404` do Nginx tự sinh có `$upstream_status` bằng `-` (kèm dòng `open() ... failed (2: No such file or directory)` trong `error_log` khi sai `root`/`alias`/`location`/`try_files`), còn `404` từ backend có `$upstream_status = 404` và mang định dạng trang lỗi của ứng dụng (hoặc do `proxy_pass` ghép sai URI prefix)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định lý do lỗi 403 chỉ xảy ra với một location hoặc thư mục tĩnh như thế nào?"
+        knowledge: "Cần kiểm tra 4 nguyên nhân chính trong `error_log` và cấu hình `location`: 1) thiếu tệp `index` trong thư mục khi `autoindex off;` (`directory index of ... is forbidden`); 2) rule `deny` từ `ngx_http_access_module` hoặc rule chặn dotfile (`location ~ /\\.`); 3) thiếu quyền `+x` trên thư mục cha hoặc `+r` trên tệp cho user worker Nginx; 4) SELinux/AppArmor từ chối truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra lỗi 413 request entity too large qua cấu hình Nginx và các proxy đứng trước ra sao?"
+        knowledge: "Cần xác định tầng phát sinh `413`: kiểm tra `Server` header/nội dung trang lỗi và `access_log` của Nginx (nếu request không tới được Nginx thì CDN/WAF/ALB đứng trước đã chặn; nếu Nginx trả `413`, đối chiếu `Content-Length` với `client_max_body_size` hiệu lực tại `location`/`server`/`http` hoặc kiểm tra mã `413` từ backend qua `$upstream_status`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn điều tra lỗi 499 khi client ngắt kết nối trước khi Nginx hoàn tất response như thế nào?"
+        knowledge: "Cần hiểu `499 Client Closed Request` là mã nội bộ riêng của Nginx ghi nhận khi client đóng kết nối trước lúc Nginx kịp gửi xong phản hồi: cần xem `$request_time` và `$upstream_response_time` để biết có phải backend/Nginx phản hồi chậm vượt quá timeout của client/LB đứng trước hay người dùng hủy request, và lưu ý rủi ro nếu tác vụ ghi phía backend vẫn chạy tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt sự cố upstream reset connection với client tự hủy request bằng bằng chứng nào?"
+        knowledge: "Cần đối chiếu đồng thời mã trong `access_log` và thông điệp `error_log`: client tự hủy sinh mã `499` (và `client prematurely closed connection` ở mức info), còn backend reset kết nối sinh mã `502` (hoặc cắt response nửa chừng nếu đã gửi header) kèm thông điệp `recv() failed (104: Connection reset by peer)` hoặc `upstream prematurely closed connection` trong `error_log`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra lỗi 502 do Nginx không có quyền mở Unix socket của backend ra sao?"
+        knowledge: "Cần kiểm tra thông điệp `connect() to unix:/.../app.sock failed (13: Permission denied)` trong `error_log`: đối chiếu user chạy worker Nginx (khai báo ở directive `user`) với quyền sở hữu/permission của tệp `.sock` và quyền thực thi (`+x`) trên các thư mục cha chứa socket, cũng như ngữ cảnh SELinux nếu đang bật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 24
+    groupName: "Chẩn đoán Lỗi Container/DNS, Upstream HTTPS, Header Buffer và Streaming/gRPC"
+    questions:
+      - index: 0
+        question: "Bạn phân tích trường hợp backend chỉ bind 127.0.0.1 trong container và proxy ngoài container không truy cập được như thế nào?"
+        knowledge: "Cần hiểu cơ chế cô lập network namespace của container: mỗi container có giao diện loopback `127.0.0.1` riêng, nên nếu backend bên trong container chỉ bind `127.0.0.1:<port>` thay vì `0.0.0.0:<port>` (trừ trường hợp dùng chung network namespace trong cùng Kubernetes Pod), kết nối từ Nginx ở host hoặc container khác tới IP container sẽ gặp `Connection refused` (502)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định nguyên nhân upstream domain phân giải sai trong một môi trường container hoặc Kubernetes như thế nào?"
+        knowledge: "Cần kiểm tra ba lớp: 1) DNS nội bộ trong `/etc/resolv.conf` của container Nginx (Docker embedded DNS `127.0.0.11`, CoreDNS `kube-dns` và `ndots`/search domain); 2) Nginx cache cứng IP DNS lúc khởi động/reload khi thiếu `resolver` kết hợp biến trong `proxy_pass`; 3) cấu hình `resolver` chỉ định sai IP DNS hoặc thiếu `ipv6=off` trong mạng chỉ dùng IPv4."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt lỗi chứng chỉ upstream với lỗi DNS hoặc kết nối TCP khi proxy tới HTTPS backend ra sao?"
+        knowledge: "Cần đọc `error_log` khi `proxy_pass https://...` trả `502`: lỗi DNS ghi `could not be resolved` hoặc `host not found in upstream`; lỗi TCP ghi `Connection refused` hoặc `Connection timed out`; còn lỗi TLS/chứng chỉ ghi `SSL_do_handshake() failed` hoặc `upstream SSL certificate verify error` (do thiếu `proxy_ssl_trusted_certificate`, sai `proxy_ssl_name`, hoặc thiếu `proxy_ssl_server_name on;`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý việc một backend trả phản hồi quá chậm nhưng các backend còn lại vẫn khỏe như thế nào?"
+        knowledge: "Cần phối hợp điều hướng tải và cách ly node lỗi: chuyển thuật toán sang `least_conn` để tránh nhồi thêm request vào node chậm, đặt `proxy_read_timeout` hợp lý (kết hợp `proxy_next_upstream` an toàn cho request idempotent và `max_fails`/`fail_timeout` để tạm tách node vượt timeout liên tiếp), đồng thời điều tra nguyên nhân gốc ở backend chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra nguyên nhân Nginx báo upstream sent too big header và đánh giá giới hạn bộ đệm ra sao?"
+        knowledge: "Cần hiểu thông báo `upstream sent too big header while reading response header from upstream` (gây 502): phần header phản hồi của backend (thường do `Set-Cookie` quá lớn, nhiều cookie session/JWT hoặc header lớn) vượt quá kích thước 1 buffer đầu tiên `proxy_buffer_size`, cần tăng `proxy_buffer_size` và `proxy_buffers` đồng thời rà soát thu gọn header từ ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt timeout do response streaming với lỗi proxy buffering khi download tệp lớn như thế nào?"
+        knowledge: "Cần phân biệt hai cơ chế lỗi khi tải tệp lớn bị đứt giữa chừng: nếu lỗi do đĩa đệm `proxy_temp_path` đầy hoặc vượt `proxy_max_temp_file_size` (`error_log` báo lỗi ghi file tạm/hết dung lượng) hoặc client chậm vượt `send_timeout`, đó là vấn đề buffering/client write; còn nếu backend ngưng gửi dữ liệu quá `proxy_read_timeout`, `error_log` báo `upstream timed out while reading upstream`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định lý do WebSocket chỉ ngắt khi im lặng một thời gian cố định ra sao?"
+        knowledge: "Cần đối chiếu đúng khoảng thời gian từ lúc kết nối mở hoặc frame cuối đến lúc ngắt với `proxy_read_timeout`/`proxy_send_timeout` trên Nginx (mặc định 60s) và idle timeout của các lớp load balancer/NAT/firewall đứng trước, từ đó kiểm tra `error_log` và thiết lập chu kỳ heartbeat `ping`/`pong` ngắn hơn ngưỡng timeout nhỏ nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra lỗi gRPC do HTTP/2 hoặc cấu hình grpc_pass sai bằng cách nào?"
+        knowledge: "Cần kiểm tra tuần tự cả hai chiều HTTP/2: 1) phía client-to-Nginx đã bật `http2` trên `server`/`listen` chưa; 2) `location` có dùng đúng `grpc_pass grpc://...` hay `grpcs://...` (nhầm sang `proxy_pass` hoặc sai scheme `grpc`/`grpcs` làm `error_log` báo lỗi HTTP/2 frame/`502`); 3) backend có thực sự lắng nghe HTTP/2 cleartext (h2c) hay TLS ALPN `h2` khớp với `grpc_pass`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 25
+    groupName: "Reload An toàn, CI/CD, Kiểm thử Cấu hình và Container"
+    questions:
+      - index: 0
+        question: "Bạn xác định vì sao một bản cấu hình qua nginx -t nhưng vẫn tạo hành vi route sai như thế nào?"
+        knowledge: "Cần hiểu giới hạn của `nginx -t`: lệnh này chỉ xác thực cú pháp, directive context và sự tồn tại của file tham chiếu, không kiểm tra logic định tuyến nghiệp vụ như thứ tự regex `location`, `proxy_pass` có/không có dấu `/`, `server_name` trùng hoặc rơi vào `default_server`, kế thừa `add_header`/`proxy_set_header`, hay sai địa chỉ `upstream`; cần dùng `nginx -T` kết hợp kiểm thử HTTP thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế kiểm thử smoke test cho HTTP, HTTPS, WebSocket và API trước khi phát hành cấu hình mới ra sao?"
+        knowledge: "Cần xây dựng bộ smoke test kiểm chứng hành vi đầu-cuối (staging hoặc canary) bao phủ: HTTP sang HTTPS redirect (`301`/`308`), bắt tay TLS/SNI và certificate chain, security/CORS headers, định tuyến `location` & `proxy_pass` URI/headers cho API (`X-Forwarded-*`), nâng cấp WebSocket `101`, cache hit/bypass và trang lỗi tùy chỉnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thay đổi cấu hình rồi reload Nginx an toàn và kiểm tra worker cũ đang xử lý kết nối như thế nào?"
+        knowledge: "Cần thực hiện quy trình chuẩn: kiểm tra `nginx -t` (và đối chiếu `nginx -T` nếu cần) -> chạy `nginx -s reload` (hoặc `systemctl reload nginx`) -> quan sát tiến trình qua `ps` (worker mới mang cấu hình mới nhận kết nối mới, worker cũ ở trạng thái `worker process is shutting down` hoàn tất request dở rồi thoát, có thể giới hạn thời gian kẹt kết nối dài bằng `worker_shutdown_timeout`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt reload cấu hình với restart tiến trình về tác động tới kết nối đang tồn tại như thế nào?"
+        knowledge: "Cần phân biệt cơ chế zero-downtime của `reload` (`SIGHUP`) với `restart` (dừng hẳn `master` và `worker` rồi khởi động lại): `reload` giữ nguyên socket lắng nghe và để worker cũ phục vụ xong các kết nối đang mở trước khi thoát (không rớt traffic), trong khi `restart` cắt đứt ngay mọi kết nối đang hoạt động và tạo khoảng gián đoạn ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế phương án hoàn nguyên cấu hình khi reload thành công nhưng lưu lượng bắt đầu lỗi ra sao?"
+        knowledge: "Cần chuẩn bị cơ chế rollback nhanh trong vài giây: quản lý cấu hình bằng Git/artifact có gắn tag/commit ổn định, giữ bản sao lưu hoặc đổi symlink nguyên tử trước khi reload, giám sát ngay tỷ lệ 4xx/5xx và `error_log` sau `reload`, và khôi phục bản cấu hình tốt gần nhất rồi chạy lại `nginx -t && nginx -s reload`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra phiên bản Nginx và các module có sẵn trước khi sử dụng một directive mới như thế nào?"
+        knowledge: "Cần dùng `nginx -v` (xem phiên bản) và `nginx -V` (xem toàn bộ tham số biên dịch `--with-*`, `--add-module`, đường dẫn `--modules-path` và phiên bản OpenSSL liên kết), kiểm tra các dynamic module được `load_module` trong `nginx.conf`, đồng thời đối chiếu tài liệu directive tương ứng với phiên bản đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý cấu hình Nginx bằng Git và CI để giảm sai lệch giữa staging và production như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc Configuration as Code: lưu toàn bộ cấu hình (trừ secret/private key) trong Git làm nguồn chân lý duy nhất, tách biến môi trường (upstream, domain, cert path) bằng template hoặc file `include` theo môi trường, hạn chế sửa tay trực tiếp trên server production, và bắt buộc qua CI kiểm tra trước khi deploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng kiểm thử tự động cho quy tắc location, redirect và proxy header trong pipeline như thế nào?"
+        knowledge: "Cần thiết kế pipeline gồm 2 tầng kiểm thử: kiểm thử tĩnh (`nginx -t` trong container đúng phiên bản image production, công cụ lint cấu hình như `gixy`/schema check) và kiểm thử động (khởi chạy Nginx kèm mock upstream/echo server trong CI để gửi request bằng `curl`/test suite khẳng định đúng status code, `Location`, `X-Forwarded-*`, cache status và rule chặn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức cấu hình Nginx trong container để phù hợp volume, image và vòng đời triển khai như thế nào?"
+        knowledge: "Cần cân nhắc hai mô hình container hóa: đóng gói cấu hình vào Docker image bất biến (dễ rollback theo tag image) hoặc mount ConfigMap/volume chỉ đọc (`:ro`), chạy Nginx ở tiền cảnh (`daemon off;`), xuất `access_log`/`error_log` ra `/dev/stdout` và `/dev/stderr`, và đảm bảo thư mục cache/temp/pid có quyền ghi phù hợp khi chạy non-root."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 26
+    groupName: "Nginx Ingress Controller, Canary, Failover Drill và Runbook Production"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt cấu hình Nginx standalone với Nginx Ingress Controller trên Kubernetes về cơ chế quản lý ra sao?"
+        knowledge: "Cần phân biệt cách vận hành: Nginx standalone quản lý tĩnh qua tệp `.conf` và lệnh `reload` thủ công/CI; còn Nginx Ingress Controller theo dõi API Kubernetes (`Ingress`, `Service`, `EndpointSlice`, `Secret`), tự động sinh lại `nginx.conf` từ template (hoặc cập nhật động upstream endpoint mà không cần reload toàn bộ cho mỗi lần scale pod)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra ingress annotation hoặc cấu hình sinh ra khi hành vi thực tế khác manifest mong đợi như thế nào?"
+        knowledge: "Cần nắm quy trình gỡ lỗi Ingress Controller: kiểm tra sự kiện và log của pod Ingress Controller để phát hiện annotation bị bỏ qua hoặc lỗi validate, đối chiếu chính xác tiền tố annotation theo đúng bản controller (`kubernetes/ingress-nginx` vs `nginxinc/kubernetes-ingress`), và trích xuất file `/etc/nginx/nginx.conf` thực tế bên trong pod để kiểm tra `server`/`location` đã được render."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế chạy Nginx với quyền tối thiểu mà vẫn có thể bind cổng và đọc chứng chỉ như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc Least Privilege: trên Linux có thể lắng nghe cổng >1024 sau LB/port-forwarding hoặc cấp capability `CAP_NET_BIND_SERVICE` để chạy hoàn toàn bằng user non-root (không cần `root` cho `master`); tách quyền chỉ đọc tối thiểu cho private key TLS/file cấu hình và chỉ cấp quyền ghi vào các thư mục tạm (`/tmp`, cache, pid) khi dùng container rootfs chỉ đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá ảnh hưởng của số node proxy và điểm kết thúc TLS đối với năng lực chịu tải và khả năng phục hồi ra sao?"
+        knowledge: "Cần phân tích kiến trúc sẵn sàng cao (HA) và hiệu năng: chạy nhiều node Nginx sau L4/DNS LB (hoặc Keepalived VIP) để tránh Single Point of Failure; đánh giá chi phí CPU của TLS handshake khi đặt TLS termination ở từng node Nginx (cân nhắc khả năng scale ngang CPU, đồng bộ `ssl_session_ticket_key` giữa các node) so với terminate sớm tại edge LB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lập kế hoạch canary cho cấu hình Nginx mới và lựa chọn chỉ số nào để quyết định mở rộng phạm vi triển khai?"
+        knowledge: "Cần thiết kế triển khai từng bước (canary): áp cấu hình mới lên một node hoặc một tỷ lệ nhỏ traffic (qua weighted LB hoặc Ingress canary) trước khi rollout toàn cụm, theo dõi sát các chỉ số gate (tỷ lệ lỗi `4xx`/`5xx`, `502`/`504`, `499`, độ trễ P95/P99 `$request_time` & `$upstream_response_time`, cache hit ratio, CPU/RAM worker và `error_log`) kèm tiêu chí rollback tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm thử khi một upstream mất kết nối đột ngột để kiểm chứng chính sách failover và retry ra sao?"
+        knowledge: "Cần thiết kế bài diễn tập failover ở môi trường staging/canary: giả lập các kịch bản lỗi thực tế (tắt tiến trình backend tạo `connection refused`, dùng `tc`/`iptables` drop gói tạo timeout, hoặc trả `503`), sau đó đo thời gian tách node qua `max_fails`/`fail_timeout`, xác minh `$upstream_addr` chuyển sang node khỏe/backup, kiểm tra độ trễ client và đảm bảo không retry trùng thao tác ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng runbook phân tích lỗi từ DNS, kết nối TCP, TLS, location, proxy tới backend bằng cách nào?"
+        knowledge: "Cần cấu trúc runbook theo đúng thứ tự đường đi gói tin từ ngoài vào trong: 1) DNS (`A`/`AAAA`) và độ thông mạng/port (`listen`/`ss`/firewall); 2) TLS handshake, SNI và certificate chain; 3) chọn `server` block (`Host`), `location`, rewrite và cache; 4) `proxy_pass`, header, buffer và rate limit trên Nginx; 5) kết nối và sức khỏe `upstream` qua `access_log` (`$status`, `$upstream_status`, `$upstream_addr`, biến time) và `error_log`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn chỉ tiêu nghiệm thu cho Nginx dựa trên độ trễ, tỷ lệ lỗi, an toàn truy cập và khả năng phục hồi như thế nào?"
+        knowledge: "Cần xây dựng bảng tiêu chí nghiệm thu định lượng: độ trễ overhead của Nginx (`$request_time - $upstream_response_time`) đạt ngưỡng P95/P99 dưới tải mục tiêu, tỷ lệ lỗi `5xx` phát sinh từ Nginx bằng 0 trong thử tải ổn định và đạt SLA failover khi một node chết, xác minh đầy đủ TLS/security headers/rate-limit/ẩn file nhạy cảm, và kiểm chứng reload zero-downtime + rollback sạch sẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

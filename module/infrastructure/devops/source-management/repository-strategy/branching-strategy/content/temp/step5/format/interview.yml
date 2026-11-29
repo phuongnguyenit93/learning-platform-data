@@ -1,0 +1,82 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Lựa chọn và vận hành Trunk-Based, GitHub Flow và GitFlow"
+    questions:
+      - index: 0
+        question: "Khi một nhóm SaaS triển khai nhiều lần mỗi ngày còn nhóm ứng dụng di động phát hành theo chu kỳ dài và phải hỗ trợ phiên bản cũ, bạn sẽ so sánh trunk-based development, GitHub Flow và GitFlow theo tuổi thọ nhánh, tần suất tích hợp và chi phí điều phối để chọn chiến lược phù hợp như thế nào?"
+        knowledge: "Cần nắm sự khác biệt cốt lõi giữa ba mô hình phân nhánh theo nhịp phát hành và mô hình phân phối: Trunk-based development (nhánh sống cực ngắn dưới 1–2 ngày, tích hợp liên tục vào trunk để tối ưu CD cho SaaS), GitHub Flow (nhánh tính năng gắn với PR và triển khai trực tiếp từ main) và GitFlow (nhánh `develop`, `release`, `hotfix` tách biệt — chi phí đồng bộ cao nhưng phù hợp chu kỳ kiểm duyệt đóng gói dài như mobile hoặc hỗ trợ đa phiên bản)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong trunk-based development, bạn sẽ chia nhỏ một tính năng chưa hoàn thiện thành các thay đổi có thể tích hợp sớm, kết hợp feature flag và kiểm thử tự động ra sao để nhánh chính luôn có khả năng phát hành?"
+        knowledge: "Cần hiểu các kỹ thuật tách rời thời điểm triển khai mã (deployment) khỏi thời điểm kích hoạt cho người dùng (release) trong trunk-based development: kỹ thuật Branch by Abstraction để thay thế dần thành phần, sử dụng Feature Flags (toggle) để ẩn luồng chưa hoàn thiện trên nhánh chính, chia nhỏ PR thành các thay đổi giữ tương thích ngược và dựa vào bộ kiểm thử tự động nhanh làm lưới an toàn giữ trunk luôn ở trạng thái deployable."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu nhóm dùng GitHub Flow nhưng phải triển khai lần lượt lên staging và production, bạn sẽ thiết kế quan hệ giữa nhánh ngắn hạn, pull request, commit đã merge, tag phiên bản và artifact phát hành như thế nào để không nhầm nhánh môi trường với phiên bản thực tế?"
+        knowledge: "Cần nắm nguyên tắc tách biệt mã nguồn trong Git với khái niệm môi trường chạy (không tạo các nhánh dài hạn kiểu `staging`/`production` gây trôi lệch và merge chéo trong GitHub Flow): nhánh ngắn hạn chỉ dùng để phát triển và review qua PR trước khi gộp vào `main`; từ commit trên `main` xây dựng artifact bất biến một lần, gắn Git tag phiên bản và thúc đẩy chính artifact đó qua staging rồi production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi áp dụng GitFlow cho sản phẩm có các nhánh develop, release và hotfix, bạn sẽ kiểm soát chiều luân chuyển thay đổi và các bước hợp nhất trở lại như thế nào để tránh bỏ sót bản sửa lỗi hoặc tạo ra các nhánh lâu ngày không đồng bộ?"
+        knowledge: "Cần nắm quy tắc luồng hợp nhất một chiều và vòng đời đóng nhánh trong GitFlow: `feature` tách từ và gộp lại `develop`; `release` đóng băng tính năng từ `develop`, nhận sửa lỗi ổn định rồi phải gộp vào cả `main` (kèm tag) lẫn ngược về `develop`; `hotfix` tách từ `main` sau đó bắt buộc gộp lại cả `main` và `develop` (hoặc `release` đang mở) trước khi xóa nhánh để tránh mất bản vá ở đợt phát hành kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tuổi thọ nhánh, pull request, bảo vệ nhánh và xử lý xung đột"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định kích thước và thời gian tồn tại hợp lý của feature branch cùng pull request như thế nào, và xử lý tình trạng review kéo dài khiến rủi ro xung đột cũng như thời gian phản hồi CI tăng lên ra sao?"
+        knowledge: "Cần hiểu mối quan hệ giữa kích thước thay đổi (batch size), tuổi thọ nhánh và chi phí tích hợp: nhánh tồn tại càng lâu và PR càng lớn thì tốc độ review càng giảm theo cấp số nhân và xác suất merge conflict càng tăng. Trọng tâm là giữ PR nhỏ gọn, đơn mục đích, áp dụng chính sách SLA review, tách nhỏ phạm vi hoặc dùng stacked PR/feature toggle để giữ chu kỳ tích hợp ngắn và phản hồi CI nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Đối với nhánh chính được bảo vệ, bạn sẽ cấu hình quy tắc phê duyệt, kiểm thử bắt buộc, giới hạn force-push và quyền merge như thế nào, đồng thời ngăn kết quả CI cũ được sử dụng sau khi nhánh đích đã thay đổi?"
+        knowledge: "Cần nắm các quy tắc bảo vệ nhánh (branch protection rules) giúp bảo toàn tính toàn vẹn và chất lượng của nhánh chính: chặn push trực tiếp, cấm `force-push` và xóa nhánh, yêu cầu số lượt phê duyệt kèm CODEOWNERS và tự động hủy phê duyệt khi có commit mới. Để ngăn trạng thái xanh giả từ kết quả CI cũ, cần bật yêu cầu nhánh nguồn phải cập nhật sát với nhánh đích mới nhất (require branches to be up to date) trước khi cho phép merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nhiều pull request đều qua kiểm thử riêng lẻ nhưng thất bại sau khi ghép với các commit vừa được merge, bạn sẽ tổ chức cập nhật nhánh, kiểm tra trạng thái hợp nhất dự kiến và thứ tự merge như thế nào để giữ nhánh chính ổn định?"
+        knowledge: "Cần nhận diện bài toán xung đột ngữ nghĩa (semantic/logical conflict) khi nhiều PR cùng chạy CI song song trên trạng thái `main` cũ. Trọng tâm là cơ chế kiểm thử trên trạng thái dự kiến sau hợp nhất — thông qua cập nhật nhánh tuần tự hoặc sử dụng Merge Queue (hàng đợi hợp nhất tự động kiểm tra tổ hợp nhiều PR theo thứ tự vào hàng đợi) — để bảo đảm mọi commit đi vào nhánh chính đều đã qua kiểm thử chung với các thay đổi liền trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu một feature branch đã được nhiều người cùng đẩy commit và xung đột lớn với nhánh chính, bạn sẽ so sánh merge, rebase và cách giải quyết xung đột dựa trên tính toàn vẹn lịch sử, khả năng truy vết và rủi ro viết lại commit đã chia sẻ như thế nào?"
+        knowledge: "Cần phân biệt cơ chế của `git merge` (tạo merge commit bảo toàn lịch sử phân nhánh nguyên vẹn, an toàn trên nhánh chia sẻ nhiều người) với `git rebase` (viết lại lịch sử thành tuyến tính sạch sẽ nhưng thay đổi commit hash, yêu cầu `force-with-lease` và gây rối loạn nếu áp dụng trên nhánh đang có nhiều người cùng đẩy commit). Trọng tâm là quy tắc bất biến đối với lịch sử công khai và kiểm thử lại sau khi giải quyết xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Hotfix, phát hành đa phiên bản, rollback và chuyển đổi chiến lược"
+    questions:
+      - index: 0
+        question: "Khi production cần hotfix khẩn cấp trong lúc nhánh phát triển chứa các tính năng chưa được phép phát hành, bạn sẽ lựa chọn điểm tạo nhánh sửa lỗi, kiểm thử, gắn tag và đưa bản vá trở lại các dòng phát triển như thế nào để không kéo theo thay đổi ngoài ý muốn?"
+        knowledge: "Cần nắm nguyên tắc cô lập phạm vi bản vá khẩn cấp (hotfix isolation): luôn tách nhánh `hotfix` từ đúng tag hoặc commit đang chạy trên production (không bao giờ tách từ `develop` hay `main` đã chứa tính năng chưa phát hành), chạy kiểm thử tối thiểu và phát hành kèm tag phiên bản vá mới, sau đó mới hợp nhất hoặc cherry-pick ngược bản vá về dòng phát triển chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một thư viện đang duy trì hai phiên bản được hỗ trợ với các API khác nhau nhận được bản vá bảo mật chung; bạn sẽ quản lý release branch, cherry-pick hoặc điều chỉnh bản vá, kiểm thử và truy vết commit giữa các phiên bản ra sao?"
+        knowledge: "Cần hiểu chiến lược bảo trì đa phiên bản (multi-version maintenance) với các `release/*` branch dài hạn theo chuẩn Semantic Versioning: áp dụng bản vá bảo mật ở nhánh chính/mới nhất trước rồi backport bằng `git cherry-pick -x` (hoặc tạo bản điều chỉnh riêng khi API khác biệt) sang từng release branch còn hỗ trợ, bảo đảm kiểm thử độc lập trên từng nhánh và lưu vết tham chiếu commit gốc để kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu muốn rollback một bản phát hành chứa cả thay đổi ứng dụng và migration cơ sở dữ liệu, bạn sẽ phân biệt revert commit, triển khai lại artifact cũ và khả năng tương thích schema như thế nào để lựa chọn phương án giảm thiểu rủi ro?"
+        knowledge: "Cần phân biệt thao tác rollback ở tầng Git (`git revert` tạo commit đảo ngược an toàn lịch sử để kích hoạt pipeline build mới) với rollback ở tầng vận hành (triển khai lại artifact đã build trước đó cho tốc độ nhanh nhưng không tự cập nhật mã nguồn nếu không đồng bộ). Quan trọng nhất là hiểu giới hạn của việc rollback mã khi đã chạy database migration, đòi hỏi thiết kế migration tương thích ngược (expand-contract) hoặc roll-forward thay vì hạ cấp schema phá hủy dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi chuyển một đội từ GitFlow sang trunk-based development, bạn sẽ đánh giá độ dài nhánh, thời gian chờ review, tỷ lệ xung đột, chất lượng CI và tần suất phát hành như thế nào để lập kế hoạch chuyển đổi và kiểm chứng hiệu quả sau thay đổi?"
+        knowledge: "Cần hiểu rằng chuyển đổi chiến lược nhánh không chỉ là đổi quy ước Git mà là thay đổi năng lực kỹ thuật và quy trình (CI tốc độ cao, tự động hóa kiểm thử, feature flags và văn hóa PR nhỏ). Trọng tâm là thiết lập đường cơ sở (baseline) bằng các chỉ số cụ thể như tuổi thọ nhánh, tỷ lệ merge conflict, thời gian chờ review và chu kỳ DORA (deployment frequency, lead time, change failure rate) để triển khai từng bước và kiểm chứng tác động thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []

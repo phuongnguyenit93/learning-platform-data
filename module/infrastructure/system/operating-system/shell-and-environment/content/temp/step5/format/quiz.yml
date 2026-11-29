@@ -1,0 +1,682 @@
+quiz:
+  - groupID: 1
+    groupName: "Shell, Đường dẫn, Glob và Quoting trong Bash"
+    questions:
+      - index: 0
+        question: "Shell đảm nhiệm vai trò nào giữa người dùng và hệ điều hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lập lịch CPU và phân chia thời gian cho tiến trình."
+            explanation: "Sai vì lập lịch CPU và phân chia time slice là trách nhiệm của kernel scheduler, không phải của chương trình shell ở user space."
+          - id: B
+            answer: "Quản lý page table và cấp phát frame bộ nhớ."
+            explanation: "Sai vì quản lý bộ nhớ ảo, page table và cấp phát frame RAM là chức năng của kernel kết hợp với phần cứng MMU."
+          - id: C
+            answer: "Phân tích cú pháp và khởi chạy lệnh."
+            explanation: "Đúng vì shell hoạt động như trình thông dịch dòng lệnh ở user space: đọc đầu vào, tách token/mở rộng biến-glob, thiết lập chuyển hướng/pipeline và gọi system call để khởi chạy chương trình."
+          - id: D
+            answer: "Điều khiển trực tiếp thiết bị mà không qua kernel."
+            explanation: "Sai vì shell chạy ở user mode nên mọi thao tác I/O hoặc tạo tiến trình đều phải thông qua system call của kernel."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao cd thường là lệnh tích hợp của shell?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó thay đổi biến PATH cho mọi tiến trình hệ thống."
+            explanation: "Sai vì `cd` chỉ thay đổi thư mục làm việc hiện tại (`PWD`), không chỉnh sửa biến `PATH` hay tác động tới các tiến trình khác."
+          - id: B
+            answer: "Nó phải đổi thư mục làm việc của chính shell."
+            explanation: "Đúng vì thư mục làm việc (CWD) là trạng thái riêng của từng tiến trình; nếu `cd` là chương trình ngoài chạy trong tiến trình con, tiến trình con đổi CWD xong rồi thoát sẽ không đổi được CWD của shell cha."
+          - id: C
+            answer: "Nó yêu cầu kernel khởi động lại terminal hiện tại."
+            explanation: "Sai vì `cd` chỉ gọi system call `chdir()` bên trong tiến trình shell hiện tại, không liên quan đến việc khởi động lại terminal."
+          - id: D
+            answer: "Nó cần chạy trong tiến trình riêng để đổi thư mục."
+            explanation: "Sai vì ngược lại hoàn toàn: chạy trong tiến trình riêng khiến tiến trình cha (shell) không bao giờ nhận được thay đổi thư mục làm việc."
+        correctAnswerId: B
+      - index: 2
+        question: "Đường dẫn tương đối được diễn giải dựa trên vị trí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thư mục gốc của hệ thống tệp đang gắn."
+            explanation: "Sai vì đường dẫn bắt đầu từ thư mục gốc `/` (hoặc gốc ổ đĩa) là đường dẫn tuyệt đối (absolute path), không phải tương đối."
+          - id: B
+            answer: "Thư mục home của tài khoản đang đăng nhập."
+            explanation: "Sai vì đường dẫn theo thư mục home thường được mở rộng bằng ký hiệu `~` hoặc `$HOME`, không phải mốc mặc định cho mọi đường dẫn tương đối."
+          - id: C
+            answer: "Thư mục chứa tệp thực thi của shell."
+            explanation: "Sai vì vị trí binary của shell (như `/bin/bash`) không phải gốc phân giải các đường dẫn tương đối mà người dùng gõ."
+          - id: D
+            answer: "Thư mục làm việc hiện tại của tiến trình."
+            explanation: "Đúng vì mọi đường dẫn tương đối (không bắt đầu bằng `/`) luôn được kernel phân giải tính từ Current Working Directory (CWD) của tiến trình thực thi lệnh."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi truyền đường dẫn có dấu cách làm một đối số, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt toàn bộ đường dẫn trong một cặp dấu nháy."
+            explanation: "Đúng vì đặt đường dẫn trong dấu nháy (`\"my folder/file.txt\"` hoặc `'my folder/file.txt'`) ngăn shell tách từ (word splitting) tại dấu cách, giữ nguyên đường dẫn thành một đối số duy nhất."
+          - id: B
+            answer: "Tách đường dẫn thành nhiều đối số theo từng từ."
+            explanation: "Sai vì tách thành nhiều đối số khiến chương trình nhận nhầm thành nhiều tên file khác nhau và báo lỗi không tìm thấy file."
+          - id: C
+            answer: "Thay mọi dấu cách bằng ký tự wildcard của shell."
+            explanation: "Sai vì thay bằng wildcard như `*` hoặc `?` có thể khớp nhầm sang nhiều file khác trên hệ thống tệp thay vì đúng đường dẫn mong muốn."
+          - id: D
+            answer: "Thêm dấu phân cách thư mục vào cuối mỗi thành phần."
+            explanation: "Sai vì thêm dấu `/` vào cuối mỗi từ chỉ làm sai cấu trúc đường dẫn thành nhiều thư mục không tồn tại chứ không xử lý được dấu cách."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong Bash, ký tự * không được đặt trong dấu nháy thường có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đại diện cho một đối số vị trí của script."
+            explanation: "Sai vì đối số vị trí của script trong Bash dùng cú pháp `$1`, `$2` hoặc `$*`/`$@`, không phải ký tự `*` đứng riêng."
+          - id: B
+            answer: "Thực hiện phép nhân số học trên giá trị kế tiếp."
+            explanation: "Sai vì phép nhân số học trong Bash chỉ được hiểu bên trong ngữ cảnh biểu thức số học như `$(( ... ))` hoặc `(( ... ))`."
+          - id: C
+            answer: "Khớp với mọi ký tự trong một biểu thức chính quy."
+            explanation: "Sai vì trong regex `*` là quantifier lặp 0 hoặc nhiều lần cho ký tự/nhóm đứng trước, còn ngoài dấu nháy trên dòng lệnh Bash nó là pathname expansion (glob)."
+          - id: D
+            answer: "Khớp với chuỗi tên tệp theo mẫu glob."
+            explanation: "Đúng vì khi không nằm trong dấu nháy, Bash thực hiện pathname expansion (globbing), thay mẫu chứa `*` bằng danh sách tên tệp/thư mục khớp (tính từ 0 ký tự trở lên)."
+        correctAnswerId: D
+      - index: 5
+        question: "Điểm khác biệt cơ bản giữa glob và regular expression là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Glob chọn tên đường dẫn; regex mô tả mẫu văn bản."
+            explanation: "Đúng vì shell glob (`*`, `?`, `[...]`) dùng để khớp tên tệp và đường dẫn trên filesystem, còn regular expression (dùng trong `grep`, `sed`, `awk` hoặc `[[ ... =~ ... ]]`) mô tả mẫu khớp chuỗi văn bản."
+          - id: B
+            answer: "Hai cú pháp tương đương và dùng thay thế trực tiếp."
+            explanation: "Sai vì ký hiệu giữa chúng khác hẳn nhau: ví dụ `*` trong glob khớp chuỗi bất kỳ, trong khi `*` ở regex nghĩa là lặp lại phần tử đứng trước 0 hoặc nhiều lần."
+          - id: C
+            answer: "Glob chỉ tìm nội dung file; regex chỉ tìm tên thư mục."
+            explanation: "Sai vì chức năng bị mô tả ngược: glob khớp tên tệp/thư mục, còn regex thường dùng để tìm kiếm và khớp mẫu trong nội dung văn bản."
+          - id: D
+            answer: "Glob luôn hỗ trợ nhóm bắt; regex không hỗ trợ nhóm."
+            explanation: "Sai vì ngược lại: chính regex hỗ trợ capture group `(...)` và backreference, còn glob chuẩn không có nhóm bắt."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong Bash, single quote và double quote khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai đều mở rộng biến và command substitution như nhau."
+            explanation: "Sai vì single quote vô hiệu hóa toàn bộ các phép mở rộng bên trong, khác hẳn với double quote."
+          - id: B
+            answer: "Single quote literal; double quote mở rộng biến."
+            explanation: "Đúng vì dấu nháy đơn `'...'` giữ nguyên giá trị văn bản thuần (literal) cho mọi ký tự bên trong, còn dấu nháy kép `\"...\"` vẫn thực hiện parameter expansion (`$VAR`), command substitution (`$(...)`) và arithmetic expansion."
+          - id: C
+            answer: "Single quote mở rộng biến; double quote giữ nguyên mọi ký tự."
+            explanation: "Sai vì chức năng của hai loại dấu nháy bị đảo ngược nhau."
+          - id: D
+            answer: "Double quote tách từ; single quote chỉ ngăn wildcard."
+            explanation: "Sai vì cả single quote lẫn double quote đều ngăn tách từ (word splitting) và ngăn mở rộng glob/wildcard trên kết quả bên trong."
+        correctAnswerId: B
+      - index: 7
+        question: "Điều gì có thể xảy ra khi mở rộng biến không được quote trong Bash?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị có thể bị tách từ và mở rộng pathname."
+            explanation: "Đúng vì sau khi thay `$VAR` không có dấu nháy kép, Bash mặc định chạy word splitting theo `IFS` (tách chuỗi có khoảng trắng thành nhiều đối số) rồi chạy pathname expansion nếu giá trị chứa `*`, `?`."
+          - id: B
+            answer: "Shell tự động mã hóa giá trị trước khi truyền đi."
+            explanation: "Sai vì Bash không tự escape hay mã hóa giá trị biến chưa quote; ngược lại nó tiếp tục diễn giải khoảng trắng và ký tự glob."
+          - id: C
+            answer: "Biến bị xóa sau khi lệnh bên ngoài kết thúc."
+            explanation: "Sai vì việc thiếu dấu nháy khi đọc biến không làm xóa biến khỏi môi trường shell."
+          - id: D
+            answer: "Giá trị luôn được giữ thành một đối số duy nhất."
+            explanation: "Sai vì muốn giữ thành một đối số duy nhất (kể cả khi rỗng hoặc chứa khoảng trắng) thì bắt buộc phải đặt trong dấu nháy kép `\"$VAR\"`."
+        correctAnswerId: A
+      - index: 8
+        question: "Trong Bash, cách nào truyền từng đối số vị trí mà vẫn giữ nguyên ranh giới của chúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng $# để shell khôi phục nội dung từng đối số."
+            explanation: "Sai vì `$#` chỉ trả về tổng số lượng đối số vị trí (một số nguyên), không chứa giá trị các đối số."
+          - id: B
+            answer: "Dùng \"$@\" trong ngữ cảnh tạo danh sách đối số."
+            explanation: "Đúng vì `\"$@\"` mở rộng thành từng đối số riêng lẻ `\"$1\" \"$2\" ...`, giữ nguyên hoàn toàn khoảng trắng hoặc ký tự đặc biệt bên trong mỗi đối số."
+          - id: C
+            answer: "Dùng \"$*\" để luôn tạo một đối số cho mỗi phần tử."
+            explanation: "Sai vì `\"$*\"` gộp toàn bộ đối số vị trí thành một chuỗi đơn duy nhất ngăn cách bởi ký tự đầu tiên của `IFS`."
+          - id: D
+            answer: "Dùng $@ không quote để shell tự bảo toàn ranh giới."
+            explanation: "Sai vì `$@` không có dấu nháy kép vẫn bị word splitting và pathname expansion làm vỡ đối số chứa khoảng trắng hoặc wildcard."
+        correctAnswerId: B
+      - index: 9
+        question: "Command substitution trong Bash thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy exit code của lệnh con làm nội dung văn bản."
+            explanation: "Sai vì exit code của lệnh vừa chạy được lưu trong `$?`, còn command substitution lấy luồng dữ liệu in ra stdout."
+          - id: B
+            answer: "Chuyển stderr của shell thành biến môi trường."
+            explanation: "Sai vì command substitution chỉ thu nhận stdout của lệnh bên trong (trừ khi bạn chuyển hướng `2>&1` thủ công) và không tự xuất thành biến môi trường."
+          - id: C
+            answer: "Chạy lệnh trong tiến trình cha mà không tạo subshell."
+            explanation: "Sai vì cú pháp `$(command)` thực thi lệnh trong một subshell riêng biệt."
+          - id: D
+            answer: "Lấy stdout của lệnh con làm một phần giá trị."
+            explanation: "Đúng vì `$(command)` (hoặc backticks cũ) chạy lệnh con, cắt bỏ các ký tự xuống dòng ở cuối stdout và thay thế trực tiếp kết quả đó vào dòng lệnh hoặc giá trị biến."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Biến Môi trường và Cấu hình PATH"
+    questions:
+      - index: 0
+        question: "Trong Bash, export VAR=value có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truyền biến vào môi trường tiến trình con."
+            explanation: "Đúng vì `export` đánh dấu thuộc tính xuất (export attribute) cho biến shell để kernel sao chép `VAR=value` vào khối environment của mọi tiến trình con được tạo sau đó."
+          - id: B
+            answer: "Chỉ đặt biến cục bộ trong hàm hiện tại."
+            explanation: "Sai vì biến cục bộ trong hàm Bash được khai báo bằng từ khóa `local`, còn `export` mở rộng phạm vi ra môi trường tiến trình con."
+          - id: C
+            answer: "Đưa biến vào PATH để shell tìm lệnh theo tên."
+            explanation: "Sai vì `export VAR=value` không tự chèn biến vào danh sách thư mục tìm lệnh `PATH` (trừ khi chính `VAR` là `PATH`)."
+          - id: D
+            answer: "Lưu biến vào profile để mọi lần đăng nhập đều dùng."
+            explanation: "Sai vì `export` chỉ có hiệu lực trong phiên shell hiện tại và các tiến trình con của nó; muốn lưu vĩnh viễn phải ghi vào file khởi động như `~/.bashrc` hoặc `~/.profile`."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong PowerShell, cú pháp nào truy cập biến môi trường của tiến trình hiện tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng $global:NAME để truy cập trực tiếp environment."
+            explanation: "Sai vì `$global:NAME` truy cập biến PowerShell thông thường ở phạm vi global chứ không đọc từ Environment provider."
+          - id: B
+            answer: "Dùng $NAME vì mọi biến PowerShell đều là environment."
+            explanation: "Sai vì PowerShell tách biệt biến phiên làm việc (`$NAME` thuộc `Variable:` provider) với biến môi trường của tiến trình (`Env:` provider)."
+          - id: C
+            answer: "Dùng $env:NAME để đọc hoặc gán biến môi trường."
+            explanation: "Đúng vì PowerShell cung cấp `Env:` drive và tiền tố namespace `$env:NAME` để đọc hoặc cập nhật trực tiếp biến môi trường của tiến trình hiện tại."
+          - id: D
+            answer: "Dùng %NAME% trong mọi biểu thức PowerShell."
+            explanation: "Sai vì `%NAME%` là cú pháp mở rộng biến môi trường của Command Prompt (`cmd.exe`), không hoạt động trong PowerShell."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi tiến trình con thay đổi biến môi trường của nó, điều gì xảy ra với tiến trình cha?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi đó không tự truyền ngược về tiến trình cha."
+            explanation: "Đúng vì khi tạo tiến trình con, hệ điều hành sao chép bảng biến môi trường sang không gian riêng của tiến trình con; mọi sửa đổi của con chỉ tồn tại ở con (và cháu của nó), không ảnh hưởng tới cha."
+          - id: B
+            answer: "Tiến trình cha nhận thay đổi ngay khi tiến trình con thoát."
+            explanation: "Sai vì tiến trình cha chỉ nhận lại exit status (và dữ liệu qua pipe/file nếu có giao tiếp), không nhận lại bảng biến môi trường của con."
+          - id: C
+            answer: "Hệ điều hành đồng bộ biến môi trường giữa mọi tiến trình."
+            explanation: "Sai vì biến môi trường là không gian cô lập trên từng tiến trình chứ không phải vùng nhớ chia sẻ toàn cục."
+          - id: D
+            answer: "Chỉ biến PATH được truyền ngược về tiến trình cha."
+            explanation: "Sai vì `PATH` cũng chỉ là một biến môi trường bình thường nên không ngoại lệ trước quy tắc kế thừa một chiều từ cha xuống con."
+        correctAnswerId: A
+      - index: 3
+        question: "Sau khi không khớp alias, function hoặc builtin, shell tìm executable bên ngoài theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tìm trong mọi thư mục gắn trên hệ thống tệp."
+            explanation: "Sai vì quét toàn bộ hệ thống tệp cho mỗi lệnh gõ vào sẽ cực kỳ chậm và không kiểm soát được thứ tự ưu tiên."
+          - id: B
+            answer: "Duyệt các thư mục trong PATH theo thứ tự."
+            explanation: "Đúng vì khi tên lệnh không chứa dấu `/`, shell lần lượt kiểm tra từng thư mục được liệt kê từ trái sang phải trong biến `PATH` (ngăn cách bởi `:` trên Unix hoặc `;` trên Windows) và chọn tệp thực thi khớp đầu tiên."
+          - id: C
+            answer: "Tra cơ sở dữ liệu tiến trình đang chạy theo tên."
+            explanation: "Sai vì shell khởi chạy một tệp thực thi mới từ đĩa chứ không tìm trong các tiến trình đang chạy."
+          - id: D
+            answer: "Tìm trong thư mục hiện tại trước rồi mới tra PATH."
+            explanation: "Sai vì trong Bash/POSIX shell chuẩn, thư mục hiện tại `.` không được tìm mặc định trước `PATH` (tránh rủi ro chạy nhầm mã độc tại thư mục hiện hành); riêng PowerShell cũng không ưu tiên chạy tệp thực thi trong thư mục hiện tại nếu không gõ `./`."
+        correctAnswerId: B
+      - index: 4
+        question: "Sau khi dùng setx trên Windows, vì sao giá trị mới có thể chưa xuất hiện trong PowerShell hiện tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "setx chỉ cập nhật biến trong Command Prompt hiện tại."
+            explanation: "Sai vì `setx` không sửa khối biến môi trường của cả tiến trình Command Prompt hiện tại lẫn PowerShell hiện tại."
+          - id: B
+            answer: "setx chỉ thay đổi PATH khi PowerShell được chạy với quyền admin."
+            explanation: "Sai vì quyền admin chỉ cần cho phạm vi `Machine` (`/M`), còn nguyên nhân không thấy ngay ở shell đang mở là do cơ chế ghi vào Registry."
+          - id: C
+            answer: "setx ghi giá trị cho tiến trình mới, không sửa shell hiện tại."
+            explanation: "Đúng vì `setx` lưu biến vào Windows Registry (cho các phiên/tiến trình mở mới sau này nhận kế thừa) mà không cập nhật bảng biến môi trường trong RAM của phiên PowerShell đang chạy."
+          - id: D
+            answer: "setx ghi biến vào profile shell nhưng chỉ áp dụng sau reboot."
+            explanation: "Sai vì `setx` ghi vào Registry chứ không chỉnh sửa file PowerShell profile, và chỉ cần mở một cửa sổ terminal mới (hoặc nạp lại từ Registry) là thấy giá trị mới mà không cần reboot."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Luồng Vào Ra, Chuyển hướng, Pipeline và Exit Status"
+    questions:
+      - index: 0
+        question: "Ba file descriptor chuẩn của một tiến trình Unix thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "1 cho stdin, 2 cho stdout và 3 cho stderr."
+            explanation: "Sai vì đánh số file descriptor chuẩn trên Unix bắt đầu từ 0, không phải từ 1."
+          - id: B
+            answer: "0 cho stdout, 1 cho stderr và 2 cho stdin."
+            explanation: "Sai vì thứ tự ánh xạ giữa số hiệu FD và ba luồng chuẩn bị xáo trộn."
+          - id: C
+            answer: "0 cho stdin, 2 cho stdout và 1 cho stderr."
+            explanation: "Sai vì FD 1 là đầu ra chuẩn (`stdout`) và FD 2 mới là đầu ra lỗi (`stderr`), không phải ngược lại."
+          - id: D
+            answer: "stdin là 0, stdout là 1 và stderr là 2."
+            explanation: "Đúng vì theo chuẩn POSIX, mọi tiến trình khởi tạo đều có 3 descriptor mặc định: `0` (`STDIN_FILENO`), `1` (`STDOUT_FILENO`) và `2` (`STDERR_FILENO`)."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong Bash, khác biệt giữa > và >> khi chuyển hướng stdout là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một lệnh tạo tệp tạm; lệnh kia xóa tệp cũ."
+            explanation: "Sai vì cả `>` và `>>` đều hướng luồng xuất vào tệp đích được chỉ định (tạo mới nếu chưa có), không tạo tệp tạm."
+          - id: B
+            answer: "Một lệnh ghi vào pipe; lệnh kia ghi vào terminal."
+            explanation: "Sai vì cả hai toán tử đều thực hiện chuyển hướng ra tệp chứ không phải toán tử tạo pipe (`|`)."
+          - id: C
+            answer: "Một lệnh ghi đè; lệnh kia nối thêm vào tệp."
+            explanation: "Đúng vì `>` cắt rỗng (truncate) tệp cũ nếu đã tồn tại rồi ghi đè từ đầu, trong khi `>>` mở tệp ở chế độ nối thêm (`O_APPEND`) để ghi tiếp vào cuối tệp."
+          - id: D
+            answer: "Một lệnh chuyển stderr; lệnh kia chuyển stdin."
+            explanation: "Sai vì mặc định cả `>` và `>>` (viết tắt của `1>` và `1>>`) đều áp dụng cho file descriptor 1 (`stdout`), không phải `stderr` hay `stdin`."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong Bash, `command >out 2>&1` có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển stdout vào stderr rồi bỏ toàn bộ output."
+            explanation: "Sai vì biểu thức hướng FD 1 vào tệp `out` rồi sao chép FD 1 sang FD 2 (`2>&1`), không có thao tác loại bỏ output như `/dev/null`."
+          - id: B
+            answer: "Ghi stdout vào out; stderr dùng cùng đích."
+            explanation: "Đúng vì Bash xử lý chuyển hướng từ trái sang phải: trước hết `>out` trỏ FD 1 (`stdout`) tới tệp `out`, sau đó `2>&1` trỏ FD 2 (`stderr`) tới chính đích mà FD 1 đang trỏ (tệp `out`)."
+          - id: C
+            answer: "Ghi stderr vào out và giữ stdout trên terminal."
+            explanation: "Sai vì `>out` đã đổi đích của stdout sang tệp `out` trước khi `2>&1` được áp dụng."
+          - id: D
+            answer: "Ghi stdout và stderr vào hai tệp riêng biệt."
+            explanation: "Sai vì cả hai luồng cùng đi vào một tệp duy nhất là `out`."
+        correctAnswerId: B
+      - index: 3
+        question: "Một pipeline Unix thông thường truyền dữ liệu nào từ lệnh trước sang lệnh sau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "stdout của lệnh trước trở thành stdin của lệnh sau."
+            explanation: "Đúng vì toán tử pipe `|` nối FD 1 (`stdout`) của tiến trình bên trái vào đầu ghi của pipe và FD 0 (`stdin`) của tiến trình bên phải vào đầu đọc của pipe đó."
+          - id: B
+            answer: "stderr của lệnh trước trở thành stdin của lệnh sau."
+            explanation: "Sai vì mặc định thông báo lỗi trên FD 2 (`stderr`) vẫn đi thẳng ra terminal chứ không đi qua pipe (trừ khi dùng `|&` hoặc `2>&1`)."
+          - id: C
+            answer: "Cả stdout và stderr luôn được gộp tự động vào stdin."
+            explanation: "Sai vì `|` chuẩn chỉ chuyển `stdout`; việc gộp cả `stderr` không diễn ra tự động nếu không khai báo thêm chuyển hướng."
+          - id: D
+            answer: "Exit code của lệnh trước trở thành đối số lệnh sau."
+            explanation: "Sai vì pipe truyền luồng byte dữ liệu qua `stdin`, không truyền exit code hay biến đổi thành đối số dòng lệnh."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong Bash, set -o pipefail thay đổi cách xác định exit status của pipeline ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pipeline bỏ qua lỗi và luôn trả về mã thành công."
+            explanation: "Sai vì `pipefail` làm việc ngược lại: phát hiện lỗi ở các lệnh giữa pipeline thay vì chỉ nhìn kết quả lệnh cuối."
+          - id: B
+            answer: "Pipeline dừng mọi lệnh ngay khi có lệnh trả mã khác 0."
+            explanation: "Sai vì các lệnh trong pipeline chạy đồng thời với nhau; `pipefail` chỉ thay đổi cách tính exit code tổng của pipeline sau khi chúng kết thúc (không phải cơ chế dừng kịch bản `set -e`)."
+          - id: C
+            answer: "Trả status của lệnh lỗi bên phải nhất, nếu có."
+            explanation: "Đúng vì mặc định Bash lấy exit status của lệnh cuối cùng trong pipeline; khi bật `set -o pipefail`, Bash trả về exit status của lệnh ngoài cùng bên phải có mã thoát khác 0, hoặc 0 nếu tất cả đều thành công."
+          - id: D
+            answer: "Pipeline luôn trả về exit status của lệnh đầu tiên."
+            explanation: "Sai vì nếu lệnh đầu thành công (0) nhưng lệnh thứ hai thất bại (khác 0), `pipefail` vẫn trả về mã lỗi của lệnh thất bại bên phải."
+        correctAnswerId: C
+      - index: 5
+        question: "Quy ước exit status 0 của một lệnh thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lệnh đã khởi chạy tiến trình nền thành công."
+            explanation: "Sai vì exit status 0 áp dụng cho mọi lệnh hoàn thành bình thường (chủ yếu đồng bộ ở foreground), không riêng gì việc khởi chạy tiến trình nền."
+          - id: B
+            answer: "Lệnh hoàn tất thành công theo quy ước của nó."
+            explanation: "Đúng vì trong quy ước Unix/POSIX và Windows, exit status `0` biểu thị thực thi thành công không lỗi, còn các giá trị khác `0` (1..255 trên Unix) biểu thị lỗi hoặc trạng thái đặc thù của lệnh."
+          - id: C
+            answer: "Lệnh đã chạy với quyền root hoặc administrator."
+            explanation: "Sai vì mã thoát 0 phản ánh trạng thái kết thúc thành công chứ không cho biết quyền người dùng đã chạy lệnh."
+          - id: D
+            answer: "Lệnh không tạo bất kỳ output nào trên stdout."
+            explanation: "Sai vì một lệnh thành công với exit status 0 vẫn có thể xuất dữ liệu bình thường ra `stdout`."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong Bash, biểu thức `A && B` thực thi B khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi A trả về exit status bằng 0."
+            explanation: "Đúng vì toán tử AND có điều kiện `&&` kiểm tra kết quả thực thi của `A`: chỉ chạy `B` nếu `A` kết thúc thành công (exit status bằng `0`)."
+          - id: B
+            answer: "Khi A trả về exit status khác 0."
+            explanation: "Sai vì hành vi chạy `B` khi `A` thất bại (exit status khác 0) là của toán tử `||`, không phải `&&`."
+          - id: C
+            answer: "Bất kể A thành công hay thất bại."
+            explanation: "Sai vì chạy tuần tự không phụ thuộc exit status của `A` là tác dụng của dấu chấm phẩy `;`."
+          - id: D
+            answer: "Chỉ khi A và B cùng là shell builtin."
+            explanation: "Sai vì `&&` hoạt động thống nhất cho mọi lệnh hợp lệ trong Bash dù là builtin, function, alias hay binary ngoài."
+        correctAnswerId: A
+      - index: 7
+        question: "Here-document với delimiter được quote trong Bash có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nội dung được diễn giải như một biểu thức regular expression."
+            explanation: "Sai vì here-document là cơ chế chuyển hướng khối văn bản nhiều dòng vào `stdin` của lệnh, không phải bộ phân tích regex."
+          - id: B
+            answer: "Nội dung không thực hiện parameter hoặc command expansion."
+            explanation: "Đúng vì khi đặt dấu nháy quanh delimiter (ví dụ `<<'EOF'` hoặc `<<\"EOF\"`), Bash giữ nguyên toàn bộ nội dung thân here-document mà không mở rộng `$VAR` hay `$(cmd)`."
+          - id: C
+            answer: "Nội dung tự động được ghi vào một tệp tạm trên đĩa."
+            explanation: "Sai vì quote delimiter chỉ kiểm soát việc có mở rộng biến/lệnh bên trong thân here-doc hay không, chứ không quyết định việc tạo tệp tạm trên đĩa (dữ liệu đi vào `stdin` qua pipe hoặc file tạm nội bộ tùy kích thước)."
+          - id: D
+            answer: "Nội dung được mở rộng biến trước khi truyền cho lệnh."
+            explanation: "Sai vì hành vi mở rộng biến và command substitution chỉ xảy ra khi delimiter KHÔNG được đặt trong dấu nháy (như `<<EOF`)."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "PowerShell với Bash, Script, Shebang và Execution Policy"
+    questions:
+      - index: 0
+        question: "Trong PowerShell, single-quoted string và double-quoted string khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Double quote chạy lệnh; single quote chỉ chứa đường dẫn."
+            explanation: "Sai vì cả hai đều là cú pháp định nghĩa chuỗi (string literal/expandable string), không giới hạn single quote cho đường dẫn hay ép double quote tự chạy chuỗi như lệnh."
+          - id: B
+            answer: "Cả hai đều mở rộng biến và subexpression giống nhau."
+            explanation: "Sai vì chuỗi trong dấu nháy đơn không mở rộng biến hay biểu thức con."
+          - id: C
+            answer: "Single quote literal; double quote mở rộng biến."
+            explanation: "Đúng vì trong PowerShell, `'...'` giữ nguyên từng ký tự (verbatim/literal), còn `\"...\"` mở rộng biến (`$var`) và biểu thức con (`$(...)`)."
+          - id: D
+            answer: "Single quote mở rộng biến; double quote giữ nguyên nội dung."
+            explanation: "Sai vì chức năng giữa hai loại dấu nháy bị đảo ngược."
+        correctAnswerId: C
+      - index: 1
+        question: "Pipeline của PowerShell khác pipeline Bash ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "PowerShell truyền object; Bash chủ yếu truyền luồng byte."
+            explanation: "Đúng vì các cmdlet PowerShell truyền trực tiếp các .NET object có thuộc tính và kiểu dữ liệu qua pipeline, trong khi pipeline Unix/Bash truyền luồng byte văn bản không cấu trúc giữa các tiến trình."
+          - id: B
+            answer: "PowerShell chỉ truyền byte; Bash truyền object có kiểu."
+            explanation: "Sai vì đặc điểm cốt lõi của PowerShell và Bash bị mô tả ngược nhau."
+          - id: C
+            answer: "Cả hai đều truyền chuỗi văn bản và không giữ kiểu dữ liệu."
+            explanation: "Sai vì PowerShell giữ nguyên kiểu dữ liệu và thuộc tính của object cho phép dùng `Where-Object`, `Select-Object` trực tiếp mà không cần parse chuỗi bằng `awk`/`cut`."
+          - id: D
+            answer: "Bash truyền object; PowerShell chỉ truyền exit status."
+            explanation: "Sai vì Bash không truyền .NET/typed object qua Unix pipe và PowerShell pipeline truyền toàn bộ object dữ liệu chứ không chỉ exit status."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong PowerShell, `$?` và `$LASTEXITCODE` thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "$? giữ mã native process; LASTEXITCODE báo mọi lỗi cmdlet."
+            explanation: "Sai vì hai biến bị tráo đổi vai trò: `$?` là giá trị boolean cho lệnh gần nhất, còn `$LASTEXITCODE` giữ mã thoát số nguyên của chương trình native."
+          - id: B
+            answer: "$? là mã của pipeline; LASTEXITCODE là mã của shell cha."
+            explanation: "Sai vì `$LASTEXITCODE` không lấy từ shell cha mà phản ánh exit code của tiến trình thực thi ngoài (native executable) chạy gần nhất."
+          - id: C
+            answer: "$? báo thành công; LASTEXITCODE giữ mã native."
+            explanation: "Đúng vì `$?` chứa giá trị boolean (`$true`/`$false`) cho biết lệnh gần nhất (cmdlet hoặc native command) có thành công không, còn `$LASTEXITCODE` lưu mã thoát số nguyên (`0`, `1`...) của ứng dụng native ngoài PowerShell."
+          - id: D
+            answer: "Cả hai đều giữ nguyên exit code của tiến trình native gần nhất."
+            explanation: "Sai vì `$?` chỉ là boolean (`True`/`False`) và được cập nhật bởi cả cmdlet PowerShell, không lưu mã số nguyên như `$LASTEXITCODE`."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong PowerShell, call operator & thường được dùng khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển một chuỗi thành biến môi trường của tiến trình."
+            explanation: "Sai vì gán biến môi trường trong PowerShell dùng `$env:NAME = ...`, không dùng toán tử `&`."
+          - id: B
+            answer: "Nối hai pipeline thành một luồng object duy nhất."
+            explanation: "Sai vì nối các bước trong pipeline PowerShell dùng dấu `|`, không dùng `&`."
+          - id: C
+            answer: "Chạy lệnh trong một tiến trình nền không chờ kết quả."
+            explanation: "Sai vì khác với Bash dùng `&` ở cuối lệnh để chạy nền, trong PowerShell `&` đặt ở đầu để gọi thực thi (chạy nền ở PowerShell dùng `Start-Job` hoặc `&` ở cuối từ PowerShell 7 nhưng với vai trò call operator ở đầu là thực thi lệnh/biểu thức)."
+          - id: D
+            answer: "Gọi lệnh hoặc script từ đường dẫn đã cho."
+            explanation: "Đúng vì trong PowerShell, đặt đường dẫn hoặc tên lệnh trong dấu nháy (như `\"C:\\app\\tool.exe\"`) chỉ tạo ra chuỗi chứ không chạy; thêm call operator `&` phía trước (`& \"C:\\app\\tool.exe\"`) sẽ thực thi chuỗi đường dẫn, script block hoặc biến chứa lệnh đó."
+        correctAnswerId: D
+      - index: 4
+        question: "Shebang ở đầu script trên Unix thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo thư mục làm việc hiện tại của script."
+            explanation: "Sai vì shebang (`#!`) không chỉ định thư mục làm việc hiện tại của tiến trình."
+          - id: B
+            answer: "Chỉ định interpreter dùng để thực thi script."
+            explanation: "Đúng vì dòng đầu tiên bắt đầu bằng `#!` (như `#!/usr/bin/env bash` hoặc `#!/usr/bin/python3`) báo cho trình nạp của kernel biết phải dùng chương trình thông dịch nào để chạy tệp script khi thực thi trực tiếp."
+          - id: C
+            answer: "Đặt biến môi trường PATH cho tiến trình cha."
+            explanation: "Sai vì shebang chỉ chọn trình thông dịch chạy script con chứ không chỉnh sửa biến `PATH` của shell cha."
+          - id: D
+            answer: "Bật quyền thực thi cho tệp script trên filesystem."
+            explanation: "Sai vì quyền thực thi (`+x`) là thuộc tính metadata trên inode của filesystem (chỉnh bằng `chmod`), bản thân nội dung `#!` không tự cấp quyền chạy."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao script Unix có thể chạy bằng `bash script.sh` dù chưa có execute bit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kernel bỏ qua mọi quyền filesystem khi gặp đuôi .sh."
+            explanation: "Sai vì Unix không dựa vào đuôi `.sh` để bỏ qua quyền; nếu chạy trực tiếp `./script.sh` khi thiếu execute bit, kernel vẫn từ chối với lỗi `Permission denied`."
+          - id: B
+            answer: "Lệnh bash luôn chạy script bằng quyền root."
+            explanation: "Sai vì `bash` chạy với đúng quyền hạn (UID/GID) của người dùng gọi lệnh chứ không tự nâng lên quyền root."
+          - id: C
+            answer: "Bash tự động cấp execute bit trước khi đọc tệp."
+            explanation: "Sai vì trình thông dịch `bash` không sửa đổi permission mode của tệp trên đĩa trước khi chạy."
+          - id: D
+            answer: "Shell đọc và diễn giải tệp script được chỉ định."
+            explanation: "Đúng vì khi chạy `bash script.sh`, kernel thực thi nhị phân `/bin/bash` (đã có execute bit) và truyền `script.sh` như đối số tên tệp; `bash` chỉ cần quyền đọc (`read`) trên `script.sh` để nạp và thông dịch từng dòng lệnh."
+        correctAnswerId: D
+      - index: 6
+        question: "PowerShell execution policy nên được hiểu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cơ chế phân quyền filesystem cho từng câu lệnh."
+            explanation: "Sai vì kiểm soát truy cập tệp và thư mục thuộc về NTFS ACL trên filesystem chứ không phải execution policy."
+          - id: B
+            answer: "Cơ chế sandbox cô lập script khỏi hệ thống tệp và mạng."
+            explanation: "Sai vì khi script được phép chạy, nó có toàn bộ quyền hạn của người dùng hiện tại mà không bị cô lập trong sandbox."
+          - id: C
+            answer: "Chính sách kiểm soát việc nạp script, không phải sandbox."
+            explanation: "Đúng vì Execution Policy (như `Restricted`, `RemoteSigned`, `AllSigned`) đóng vai trò rào chắn an toàn chống người dùng chạy nhầm script chưa ký hoặc tải từ mạng về, không phải ranh giới bảo mật chống người dùng cố tình vượt qua (ví dụ qua `-ExecutionPolicy Bypass`)."
+          - id: D
+            answer: "Cơ chế mã hóa nội dung script trước khi chạy."
+            explanation: "Sai vì execution policy kiểm tra nguồn gốc/chữ ký số của file `.ps1` dựa trên cấu hình chứ không mã hóa nội dung mã nguồn script."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Khởi động Shell, Tiến trình, Job Control và Script An toàn"
+    questions:
+      - index: 0
+        question: "Vì sao PATH có thể khác giữa shell đăng nhập và shell không đăng nhập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi shell tự tạo một PATH ngẫu nhiên khi khởi động."
+            explanation: "Sai vì `PATH` được thiết lập tường minh từ cấu hình hệ thống và tệp khởi động của người dùng, không sinh ngẫu nhiên."
+          - id: B
+            answer: "PATH chỉ được kế thừa từ tiến trình kernel."
+            explanation: "Sai vì kernel không tự gán `PATH` cố định duy nhất cho mọi phiên; các shell script khởi động bổ sung và sửa đổi `PATH` rất nhiều."
+          - id: C
+            answer: "Shell không đăng nhập luôn xóa mọi thư mục PATH."
+            explanation: "Sai vì shell không đăng nhập vẫn kế thừa `PATH` từ tiến trình cha (và có thể đọc `~/.bashrc`), không xóa sạch mọi đường dẫn."
+          - id: D
+            answer: "Chúng có thể nạp các tệp khởi động khác nhau."
+            explanation: "Đúng vì trong Bash, login shell nạp `/etc/profile` và `~/.bash_profile` (hoặc `~/.profile`), còn interactive non-login shell nạp `~/.bashrc`, và non-interactive shell thường không nạp file nào trong số đó nên giá trị `PATH` dễ khác nhau."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong Bash, cách chạy lệnh ở nền và xem các job của shell là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng nohup để khởi chạy và dùng fg để liệt kê mọi job."
+            explanation: "Sai vì `fg` đưa một job từ nền lên chạy lại ở foreground chứ không dùng để liệt kê danh sách job."
+          - id: B
+            answer: "Dùng disown để khởi chạy và dùng wait để xem job."
+            explanation: "Sai vì `disown` tách job khỏi bảng job của shell đang mở, còn `wait` dùng để chặn chờ job kết thúc chứ không liệt kê."
+          - id: C
+            answer: "Thêm & khi khởi chạy và dùng jobs để liệt kê job."
+            explanation: "Đúng vì đặt toán tử `&` ở cuối dòng lệnh bảo Bash khởi chạy lệnh thành background job và trả lại prompt ngay, sau đó lệnh tích hợp `jobs` hiển thị danh sách cùng trạng thái các job thuộc phiên shell đó."
+          - id: D
+            answer: "Dùng ; khi khởi chạy và dùng ps để liệt kê job shell."
+            explanation: "Sai vì `;` chỉ ngăn cách hai lệnh chạy tuần tự ở foreground và `ps` liệt kê tiến trình hệ thống nói chung chứ không quản lý job ID (`%1`, `%2`) của riêng shell."
+        correctAnswerId: C
+      - index: 2
+        question: "SIGTERM và SIGKILL khác nhau chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SIGTERM dừng máy; SIGKILL chỉ dừng terminal hiện tại."
+            explanation: "Sai vì cả hai đều là signal POSIX gửi tới tiến trình để yêu cầu kết thúc tiến trình, không phải lệnh tắt máy."
+          - id: B
+            answer: "SIGTERM luôn kết thúc tức thì; SIGKILL cho phép cleanup."
+            explanation: "Sai vì vai trò của hai signal bị đảo ngược nhau."
+          - id: C
+            answer: "SIGTERM chỉ gửi cho thread; SIGKILL chỉ gửi cho process."
+            explanation: "Sai vì mặc định cả `SIGTERM` và `SIGKILL` đều tác động ở cấp toàn bộ tiến trình đích."
+          - id: D
+            answer: "SIGTERM có thể xử lý; SIGKILL thì không thể bắt."
+            explanation: "Đúng vì tiến trình có thể đăng ký hàm xử lý (`trap` hoặc signal handler) khi nhận `SIGTERM` để dọn dẹp tài nguyên trước khi thoát, còn `SIGKILL` do kernel trực tiếp ép hủy tiến trình ngay lập tức mà không thể bắt hay bỏ qua."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong Bash, thay đổi thư mục bên trong `( ... )` thường có ảnh hưởng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Subshell đổi thư mục riêng, không đổi shell cha."
+            explanation: "Đúng vì cặp ngoặc đơn `( ... )` khởi tạo một subshell riêng biệt; các thay đổi trạng thái nội bộ như `cd` hay gán biến bên trong subshell biến mất khi subshell thoát, giữ nguyên thư mục làm việc của shell cha."
+          - id: B
+            answer: "Thư mục làm việc của shell cha cũng đổi theo."
+            explanation: "Sai vì chỉ lệnh chạy trong cùng tiến trình shell cha (ví dụ nhóm lệnh `{ ...; }`) mới làm đổi thư mục làm việc của shell cha."
+          - id: C
+            answer: "Thư mục chỉ đổi với các lệnh external tiếp theo."
+            explanation: "Sai vì sau khi `( ... )` kết thúc, cả lệnh builtin lẫn external chạy tiếp ở shell cha đều vẫn giữ CWD cũ."
+          - id: D
+            answer: "Thư mục được ghi vào PATH và tồn tại sau khi thoát."
+            explanation: "Sai vì `cd` trong subshell không chỉnh sửa `PATH` và mọi thay đổi môi trường trong subshell đều không truyền ngược về shell cha."
+        correctAnswerId: A
+      - index: 4
+        question: "trap trong shell script thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển hướng stdout và stderr của toàn hệ thống."
+            explanation: "Sai vì chuyển hướng luồng vào/ra trong script sử dụng `exec >...` hoặc toán tử `>`, `2>`, không phải nhiệm vụ của `trap`."
+          - id: B
+            answer: "Đặt giới hạn CPU và RAM cho mọi tiến trình con."
+            explanation: "Sai vì giới hạn tài nguyên cho tiến trình thuộc về `ulimit` hoặc `cgroups`, không phải `trap`."
+          - id: C
+            answer: "Định nghĩa alias tồn tại trong mọi shell đăng nhập."
+            explanation: "Sai vì `alias` được khai báo trong các tệp khởi động shell, còn `trap` dùng cho xử lý sự kiện tín hiệu/thoát trong phiên hoặc script."
+          - id: D
+            answer: "Đăng ký xử lý signal hoặc sự kiện thoát."
+            explanation: "Đúng vì lệnh `trap '...' EXIT INT TERM` cho phép script bắt các tín hiệu (`SIGINT`, `SIGTERM`) hoặc sự kiện thoát `EXIT` để chạy đoạn mã dọn dẹp (xóa file tạm, trả lock) một cách an toàn."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong Bash, vì sao vòng lặp đọc từng dòng thường dùng `IFS= read -r`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua dòng trống và dừng khi gặp ký tự backslash."
+            explanation: "Sai vì `IFS= read -r` vẫn đọc cả dòng trống bình thường và cờ `-r` ngăn không cho backslash nối dòng hay escape ký tự."
+          - id: B
+            answer: "Giữ khoảng trắng và coi backslash là ký tự thường."
+            explanation: "Đúng vì đặt `IFS=` tạm thời cho `read` ngăn việc cắt bỏ khoảng trắng/tab ở đầu và cuối dòng, còn tùy chọn `-r` (raw) ngăn `read` diễn giải `\\` làm ký tự thoát."
+          - id: C
+            answer: "Tự động tách mỗi dòng thành các trường theo dấu phẩy."
+            explanation: "Sai vì đặt `IFS=` (rỗng) nghĩa là KHÔNG tách trường theo bất kỳ ký tự phân cách nào, không phải tách theo dấu phẩy."
+          - id: D
+            answer: "Mở rộng biến trong dòng trước khi gán vào biến đích."
+            explanation: "Sai vì `read` lưu nguyên văn nội dung dòng đọc được vào biến đích mà không thực hiện mở rộng biến."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi truyền tên tệp có thể bắt đầu bằng dấu gạch ngang cho tiện ích hỗ trợ `--`, cách nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ quote để shell tự phân biệt tên tệp với option."
+            explanation: "Sai vì bỏ quote chỉ làm tăng nguy cơ lỗi word splitting/globbing chứ không giải quyết việc lệnh hiểu nhầm tên tệp `-file` là cờ tùy chọn."
+          - id: B
+            answer: "Thêm dấu gạch chéo vào đầu mọi tên tệp tương đối."
+            explanation: "Sai vì thêm `/` vào đầu sẽ biến đường dẫn tương đối thành đường dẫn tuyệt đối tính từ thư mục gốc (sai tệp đích); cách dùng tiền tố đường dẫn phải là `./`."
+          - id: C
+            answer: "Chuyển tên tệp thành biến môi trường trước khi gọi lệnh."
+            explanation: "Sai vì dù đọc từ biến môi trường, khi mở rộng ra làm đối số bắt đầu bằng `-`, lệnh nhận vào vẫn coi đó là option nếu thiếu `--` hoặc `./`."
+          - id: D
+            answer: "Quote tên tệp và dùng -- để kết thúc phần tùy chọn."
+            explanation: "Đúng vì dấu `--` báo cho trình phân tích đối số (getopt) ngừng xử lý option từ điểm đó trở đi, nên tên tệp như `-rf` sau `--` kết hợp với quote (`\"$file\"`) sẽ được hiểu an toàn là tên tệp dữ liệu."
+        correctAnswerId: D

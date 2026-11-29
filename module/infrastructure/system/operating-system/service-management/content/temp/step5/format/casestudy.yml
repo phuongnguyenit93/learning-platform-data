@@ -1,0 +1,447 @@
+caseStudy:
+- groupID: 1
+  groupName: 'Quản lý Dịch vụ Linux với systemd: Vòng đời, Phụ thuộc, Sandboxing và Tài nguyên'
+  cases:
+  - index: 0
+    situation: Một máy chủ Linux khởi động lại sau bảo trì nhưng ứng dụng API không tự chạy dù unit đã được tạo; nhóm vận hành cần phân biệt trạng thái enable với start trong systemd.
+    resolve: 'Kiểm tra trạng thái tự khởi động bằng `systemctl is-enabled <unit>` và cấu hình phần `[Install]` (ví dụ `WantedBy=multi-user.target`), sau đó kích hoạt cả hai hành động bằng `systemctl enable --now <unit>` (hoặc chạy riêng `systemctl enable` và `systemctl start`). Kiểm tra `systemctl list-dependencies multi-user.target` để xác nhận symlink đã được tạo đúng trong `/etc/systemd/system/multi-user.target.wants/`.'
+    knowledge: 'Trong systemd, `start` chỉ kích hoạt unit trong phiên chạy hiện tại (runtime) và không tồn tại qua lần reboot; còn `enable` tạo symlink từ unit file vào thư mục `.wants/` hoặc `.requires/` của target khởi động (dựa theo mục `[Install]`) để systemd tự kích hoạt dịch vụ ở các lần boot sau mà không tự chạy ngay lập tức trừ khi kèm `--now`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một unit khai báo After=database.service nhưng ứng dụng vẫn khởi động trước khi database sẵn sàng nhận truy vấn; nhóm SRE cần phân biệt thứ tự khởi động với quan hệ kéo theo và readiness.
+    resolve: 'Sử dụng cơ chế thông báo sẵn sàng thực sự ở unit database (`Type=notify` với `sd_notify("READY=1")`) hoặc bổ sung `ExecStartPost=` kiểm tra health/cổng DB sẵn sàng trên unit database (hoặc retry kết nối với backoff ở chính ứng dụng API), đồng thời khai báo đầy đủ cả `Requires=database.service` (hoặc `Wants=`) đi kèm `After=database.service`.'
+    knowledge: 'Chỉ thị `After=` chỉ quy định thứ tự khởi động (ordering), không tự kéo theo kích hoạt unit kia; hơn nữa nếu `database.service` dùng `Type=simple` mặc định, systemd coi database đã "started" ngay khi `fork`/`exec` thành công tiến trình mà chưa đợi database mở cổng lắng nghe hay phục hồi xong dữ liệu.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Dịch vụ xử lý đơn hàng cần database bắt buộc, nhưng unit chỉ dùng Wants nên vẫn khởi động khi database thất bại; nhóm vận hành cần đánh giá Requires và điều kiện phụ thuộc.
+    resolve: 'Thay `Wants=database.service` bằng `Requires=database.service` (hoặc `BindsTo=database.service` nếu muốn dịch vụ đơn hàng cũng tự động dừng ngay khi database bị crash/dừng giữa chừng) kết hợp `After=database.service`, đồng thời kiểm tra lại `Type` và readiness của database để `Requires` đánh giá chính xác trạng thái khởi tạo thành công.'
+    knowledge: 'Trong systemd, `Wants=` là phụ thuộc yếu (weak dependency): systemd sẽ thử khởi động unit phụ thuộc nhưng vẫn tiếp tục chạy unit chính ngay cả khi unit phụ thuộc thất bại. Ngược lại, `Requires=` tạo phụ thuộc cứng khiến unit chính không được khởi động (hoặc bị dừng theo nếu kích hoạt thất bại) khi unit bắt buộc lỗi.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một ứng dụng cần dừng khi mount dữ liệu bị tháo, nhưng unit chỉ khai báo After mount và vẫn tiếp tục chạy sau khi mount biến mất; đội Linux cần đánh giá BindsTo và vòng đời phụ thuộc.
+    resolve: 'Khai báo `BindsTo=srv-data.mount` kết hợp `After=srv-data.mount` (hoặc dùng `RequiresMountsFor=/srv/data` nếu muốn khởi động theo nhưng lưu ý `BindsTo=` mới buộc unit tự động `stop` ngay khi mount unit biến mất kể cả do tháo đĩa hay mất kết nối), rồi chạy `systemctl daemon-reload` và kiểm thử bằng cách `umount /srv/data`.'
+    knowledge: '`After=` chỉ tác động lúc bắt đầu khởi động và thứ tự tắt (ngược lại), còn `Requires=` chỉ dừng unit phụ thuộc khi quá trình `systemctl stop` đi qua unit đó. Riêng `BindsTo=` gắn chặt vòng đời: ngay cả khi một thiết bị hoặc mount point biến mất bất ngờ bên ngoài systemd (ví dụ rút USB, mất NFS/iSCSI), systemd vẫn lập tức kích hoạt dừng dịch vụ liên kết.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một unit thay đổi file cấu hình nhưng systemd vẫn dùng định nghĩa cũ sau khi restart; nhóm vận hành cần xác định khi nào cần daemon-reload và khi nào chỉ cần restart service.
+    resolve: 'Mỗi khi chỉnh sửa tệp `.service`, `.socket`, `.mount` hoặc drop-in override (`/etc/systemd/system/<unit>.d/*.conf`), chạy `systemctl daemon-reload` trước rồi mới chạy `systemctl restart <unit>` (có thể dùng `systemctl edit <unit>` để systemd tự gọi `daemon-reload` sau khi lưu); chỉ bỏ qua `daemon-reload` khi chỉ thay đổi file config nội bộ của ứng dụng (như `/etc/nginx/nginx.conf`).'
+    knowledge: 'Systemd nạp toàn bộ định nghĩa unit file vào cấu trúc bộ nhớ của PID 1 lúc boot hoặc lúc nhận lệnh `daemon-reload`, và cảnh báo `Warning: The unit file... changed on disk` khi phát hiện lệch thời gian sửa đổi. Lệnh `systemctl restart` chỉ dùng định nghĩa unit đang lưu trong RAM nếu chưa `daemon-reload`, trong khi reload file cấu hình riêng của ứng dụng không liên quan tới bộ nhớ PID 1.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một dịch vụ chạy Type=simple nhưng ứng dụng fork tiến trình nền rồi thoát tiến trình cha, systemd đánh dấu service stopped và khởi động lại liên tục; nhóm phát triển cần chọn Type phù hợp.
+    resolve: 'Ưu tiên chạy ứng dụng ở chế độ foreground (không daemonize/fork, thêm cờ kiểu `--foreground` hoặc `--no-daemon`) để giữ `Type=simple` (hoặc `Type=exec` / `Type=notify`) vốn đơn giản và dễ thu stdout/stderr vào journald; nếu binary bắt buộc tự fork chạy nền không tắt được, chuyển unit sang `Type=forking` và khai báo `PIDFile=` trùng khớp với file PID do tiến trình con tạo ra.'
+    knowledge: 'Với `Type=simple`, systemd coi chính tiến trình được gọi trực tiếp bởi `ExecStart=` là tiến trình chính của dịch vụ; ngay khi tiến trình cha gọi `fork()` rồi `exit(0)`, systemd nhận tín hiệu thoát của tiến trình chính, đóng toàn bộ cgroup (giết cả tiến trình con mặc định với `KillMode=control-group`) và kích hoạt chính sách `Restart=`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một ứng dụng hỗ trợ systemd notification nhưng unit dùng Type=simple, hệ thống báo service started trước khi ứng dụng hoàn tất khởi tạo; đội vận hành cần đánh giá Type=notify và readiness.
+    resolve: 'Đổi cấu hình unit sang `Type=notify` (hoặc `Type=notify-reload` trên systemd mới nếu hỗ trợ `RELOADING=1`), bảo đảm ứng dụng gọi `sd_notify(0, "READY=1")` sau khi nạp xong cấu hình, kết nối DB và mở socket lắng nghe, đồng thời đặt `TimeoutStartSec=` đủ lớn cho pha khởi động và cấu hình `NotifyAccess=main` (hoặc `all` nếu tiến trình con gửi notify).'
+    knowledge: 'Trong `Type=simple`, `systemctl start` trả về thành công ngay sau khi `execve()` thực thi tiến trình mới mà không chờ ứng dụng sẵn sàng phục vụ, làm các dịch vụ phụ thuộc `After=` chạy quá sớm. Với `Type=notify`, systemd giữ unit ở trạng thái `activating` cho tới khi nhận thông điệp `READY=1` qua socket `$NOTIFY_SOCKET`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một service bị crash liên tục và Restart=always tạo vòng lặp khởi động làm log tăng nhanh; đội vận hành cần đánh giá Restart policy, RestartSec và giới hạn start rate.
+    resolve: 'Chuyển sang dùng `Restart=on-failure` (thay vì `always` nếu không muốn khởi động lại khi thoát bình thường), đặt `RestartSec=5s` (hoặc có backoff trên systemd mới) để tránh vòng lặp siết CPU/log, và cấu hình trong `[Unit]` cặp `StartLimitIntervalSec=60s` cùng `StartLimitBurst=5` để dừng hẳn ở trạng thái `failed` và phát cảnh báo cho đội trực thay vì crash loop vô hạn.'
+    knowledge: 'Tham số `RestartSec=` mặc định rất ngắn (100ms), nên khi một dịch vụ lỗi cấu hình thoát ngay lập tức, systemd có thể khởi động lại hàng chục lần trước khi chạm ngưỡng start limit hoặc thậm chí vượt `StartLimitBurst` rồi im lặng nếu không giám sát trạng thái `failed`. Tinh chỉnh đồng bộ `RestartSec`, `StartLimitIntervalSec` và `StartLimitBurst` kiểm soát cả tốc độ lẫn giới hạn thử lại.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một service cần network nhưng unit chỉ khai báo After=network.target, ứng dụng khởi động khi địa chỉ IP chưa được cấu hình; đội hạ tầng cần đánh giá network-online.target và readiness của network manager.
+    resolve: 'Thay `network.target` bằng `Wants=network-online.target` và `After=network-online.target`, đồng thời bật dịch vụ chờ mạng tương ứng với network stack trên host (`systemd-networkd-wait-online.service` hoặc `NetworkManager-wait-online.service`), hoặc cấu hình ứng dụng bind vào `0.0.0.0` / dùng `IP_FREEBIND` để không phụ thuộc lúc gán IP tĩnh/DHCP.'
+    knowledge: 'Trong systemd, `network.target` chỉ đánh dấu phần mềm quản lý mạng đã được khởi chạy chứ hoàn toàn không bảo đảm giao diện mạng đã nhận IP hay định tuyến sẵn sàng. Target `network-online.target` mới đóng vai trò điểm đồng bộ chủ động chờ cho tới khi công cụ wait-online xác nhận kết nối mạng đã lên.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một dịch vụ được kích hoạt bằng socket systemd nhưng socket unit không được enable, request đầu tiên sau reboot bị từ chối; nhóm vận hành cần xác định vòng đời socket và service activation.
+    resolve: 'Enable và khởi chạy `<name>.socket` unit (`systemctl enable --now <name>.socket`) thay vì chỉ bật hoặc disable `<name>.service`, kiểm tra `ListenStream=`/`ListenDatagram=` trong file `.socket` khớp với cổng ứng dụng mong đợi và file `.service` nhận file descriptor qua `sd_listen_fds` (hoặc `StandardInput=socket` cho inetd-style).'
+    knowledge: 'Với cơ chế socket activation, systemd mở và lắng nghe cổng mạng thông qua `<name>.socket` ngay từ lúc boot và chỉ khởi động `<name>.service` khi có kết nối đầu tiên chạm vào socket đó. Nếu `<name>.socket` chưa được `enable`, không có tiến trình nào giữ cổng lắng nghe sau reboot nên kết nối đầu tiên bị từ chối ngay lập tức.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một unit sử dụng User=app nhưng thư mục log và dữ liệu thuộc sở hữu root, tiến trình khởi động được rồi thoát khi ghi file; nhóm bảo mật cần kiểm tra quyền thư mục và nguyên tắc least privilege.
+    resolve: 'Chuyển quyền sở hữu riêng các thư mục làm việc cần ghi cho `app:app` bằng `chown`, hoặc tốt hơn là khai báo `StateDirectory=app` (`/var/lib/app`), `LogsDirectory=app` (`/var/log/app`), `RuntimeDirectory=app` (`/run/app`) ngay trong `[Service]` của systemd để systemd tự động tạo thư mục và gán đúng `User=`/`Group=` trước khi chạy `ExecStart=` (hoặc dùng `tmpfiles.d`).'
+    knowledge: 'Khi đặt `User=app`, tiến trình chạy `ExecStart=` không còn đặc quyền root (`UID != 0`), nên mọi thao tác tạo tệp trong các thư mục hệ thống mặc định thuộc `root` với mode `755` sẽ trả lỗi `EACCES`. Các chỉ thị `*Directory=` của systemd tự động cấp quyền sở hữu chuẩn cho user dịch vụ mà không cần cấp quyền root cho ứng dụng.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một daemon cần bind cổng thấp nhưng được chạy bằng root để đơn giản hóa, đội bảo mật muốn bỏ quyền root mà vẫn giữ khả năng lắng nghe; nhóm Linux cần đánh giá capability phù hợp và quyền thực thi.
+    resolve: 'Đổi unit sang chạy với tài khoản không đặc quyền (`User=app`, `Group=app`) và cấp duy nhất capability `CAP_NET_BIND_SERVICE` trong khối `[Service]` qua `AmbientCapabilities=CAP_NET_BIND_SERVICE` và `CapabilityBoundingSet=CAP_NET_BIND_SERVICE` (trên Linux hiện đại hoặc dùng socket activation của systemd để systemd bind cổng giúp rồi truyền fd xuống cho tiến trình không cần bất kỳ capability nào).'
+    knowledge: 'Theo mô hình Linux Capabilities, quyền lắng nghe cổng TCP/UDP dưới 1024 được tách riêng thành `CAP_NET_BIND_SERVICE` thay vì đòi hỏi toàn bộ đặc quyền `UID 0 (root)`. Chỉ thị `AmbientCapabilities=` cho phép tiến trình không phải root thừa kế trực tiếp capability này qua `execve()` để giữ nguyên tắc đặc quyền tối thiểu.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một service có thể ghi vào mọi thư mục hệ thống dù chỉ cần đọc cấu hình và ghi dữ liệu riêng; nhóm nền tảng cần đánh giá systemd sandboxing như ProtectSystem, ReadWritePaths và PrivateTmp.
+    resolve: 'Áp dụng cấu hình hardening trong `[Service]`: bật `ProtectSystem=strict` (gắn toàn bộ cây filesystem thành read-only trừ `/dev`, `/proc`, `/sys`), mở ngoại lệ ghi đúng thư mục dữ liệu qua `ReadWritePaths=/var/lib/app` (hoặc `StateDirectory=app`), bật `ProtectHome=true`, `PrivateTmp=true`, `NoNewPrivileges=true`, và chạy `systemd-analyze security <unit>` để chấm điểm mức độ cô lập trước khi phát hành.'
+    knowledge: 'Systemd sử dụng Linux mount namespaces và seccomp để dựng sandbox cho từng unit mà không cần container hóa riêng: `ProtectSystem=strict` bảo vệ `/usr`, `/etc`, `/boot` khỏi bị sửa đổi ngay cả khi ứng dụng bị RCE, `ReadWritePaths=` mở đúng điểm ghi tối thiểu và `PrivateTmp=` tạo `/tmp` tách biệt tránh tấn công symlink/race condition.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một dịch vụ Java cần secret lúc khởi động, nhóm triển khai đặt mật khẩu trực tiếp trong Environment của unit và người có quyền đọc cấu hình có thể xem; nhóm bảo mật cần đánh giá cơ chế systemd credentials và quản lý secret.
+    resolve: 'Loại bỏ secret khỏi `Environment=` trong unit file; chuyển sang dùng systemd Credentials (`LoadCredential=db_pass:/etc/credstore/db.pass` hoặc `LoadCredentialEncrypted=` đã mã hóa theo TPM2/host key) để systemd truyền bí mật qua tệp chỉ đọc riêng trong `$CREDENTIALS_DIRECTORY` với quyền `0400` cho đúng tiến trình dịch vụ, hoặc đọc từ tệp cấu hình riêng thuộc root được đọc trước khi hạ quyền.'
+    knowledge: 'Biến khai báo trong `Environment=` của unit file bị lộ qua lệnh `systemctl show <unit>`, tệp unit đọc công khai, và đôi khi qua `/proc/<pid>/environ` hoặc dump chẩn đoán. Cơ chế `LoadCredential=` của systemd gắn kết tệp secret vào một mount tmpfs riêng tư chỉ tiến trình trong service đó truy cập được lúc runtime.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một ứng dụng ghi log vào file riêng và journal đồng thời, logrotate xóa file đang mở khiến tiến trình tiếp tục ghi vào inode không còn đường dẫn; nhóm SRE cần xác định cơ chế rotation và reopen log.
+    resolve: 'Nếu giữ log file riêng, cấu hình khối `postrotate` trong `logrotate` gửi tín hiệu thích hợp (`systemctl kill -s USR1 <unit>` hoặc `systemctl reload <unit>`) để ứng dụng đóng descriptor cũ và mở lại đường dẫn mới; tối ưu hơn trên hệ thống dùng systemd là để ứng dụng chỉ ghi ra `stdout`/`stderr` vào `systemd-journald` (tự động xoay vòng và giới hạn dung lượng qua `SystemMaxUse=` trong `journald.conf`) và thu thập từ journald.'
+    knowledge: 'Lệnh xoay vòng di chuyển/xóa tên file chỉ thực hiện `unlink()`/`rename()` trên directory entry, còn tiến trình đang chạy vẫn ghi vào `inode` cũ qua file descriptor đã mở. Gửi tín hiệu reopen (`SIGUSR1`/`SIGHUP`) buộc ứng dụng mở lại đường dẫn mới để giải phóng `inode` cũ về `open_count == 0`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một service systemd thất bại sau deploy nhưng nhóm trực chỉ xem application log, không xem journal có thông tin lỗi sandbox và exit status; đội vận hành cần xác định nguồn log và metadata cần đối chiếu.
+    resolve: 'Kiểm tra kết hợp trạng thái chi tiết của unit bằng `systemctl status <unit>` và truy vấn log gắn với unit đó qua `journalctl -u <unit> -xe --no-pager` (kèm `journalctl -u <unit> -o verbose` khi cần xem metadata `_PID`, `SYSLOG_IDENTIFIER`, `EXIT_CODE`, `EXIT_STATUS` hoặc lỗi namespace/seccomp/capability từ chính PID 1 trước khi binary ứng dụng kịp chạy).'
+    knowledge: 'Các lỗi khởi tạo ở tầng systemd (như thiếu file thực thi `203/EXEC`, lỗi gán `User=` `217/USER`, lỗi thiết lập sandbox `226/NAMESPACE`, vi phạm `ProtectSystem` hay `OOM` cgroup) xảy ra trước hoặc ngoài phạm vi logger của ứng dụng nên chỉ được ghi vào `systemd-journald` bởi PID 1 và kernel.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một service bị OOMKilled trong cgroup nhưng dashboard chỉ theo dõi CPU của host, không thấy giới hạn memory riêng của unit; nhóm SRE cần theo dõi resource control theo service.
+    resolve: 'Kiểm tra nguyên nhân thoát qua `systemctl status <unit>` (`Result: oom-kill`), `journalctl -k -g "Out of memory"` và thống kê cgroup của service (`systemd-cgtop`, `/sys/fs/cgroup/system.slice/<unit>/memory.events` mục `oom_kill`), sau đó cấu hình giám sát `systemd` / cgroup metrics theo từng unit trên Prometheus (ví dụ `node_systemd_unit_state` và cAdvisor/process exporter theo slice) và điều chỉnh `MemoryMax=`/`MemoryHigh=` phù hợp.'
+    knowledge: 'Systemd đặt mỗi service vào một control group (cgroup v2) riêng dưới `system.slice`. Khi tiến trình vượt ngưỡng `MemoryMax=` của chính unit đó, kernel cgroup OOM killer chấm dứt tiến trình (`oom_kill` trong `memory.events`) ngay cả khi RAM tổng thể của toàn máy chủ vẫn còn dư nhiều.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Một dịch vụ nền chiếm CPU và ảnh hưởng workload quan trọng, nhóm vận hành muốn giới hạn tài nguyên mà không thay đổi code; đội Linux cần đánh giá CPUQuota, MemoryMax và IOWeight.
+    resolve: 'Áp dụng drop-in override bằng `systemctl edit <unit>` (hoặc `systemctl set-property <unit> ...`) cấu hình `CPUQuota=150%` (tối đa 1.5 lõi CPU), `MemoryHigh=` / `MemoryMax=` để kìm bộ nhớ và `IOWeight=50` (hoặc `IOReadBandwidthMax=`/`IOWriteBandwidthMax=` trên cgroup v2) để nhường băng thông CPU/I/O cho dịch vụ ưu tiên cao hơn (đặt `CPUWeight=`/`IOWeight=` cao hơn cho workload chính).'
+    knowledge: 'Systemd tận dụng trực tiếp các bộ điều khiển tài nguyên của Linux cgroups v2 (`cpu`, `memory`, `io`) cho mỗi unit: `CPUQuota=` giới hạn cứng thời gian CPU theo chu kỳ CFS, `MemoryHigh=` kìm hãm nhẹ (throttling/reclaim) trước ngưỡng cứng `MemoryMax=`, còn `IOWeight=` phân chia tỷ lệ băng thông đĩa khi có tranh chấp I/O.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một unit cho phép người dùng không đặc quyền gọi systemctl restart thông qua sudoers với wildcard quá rộng, họ có thể sửa tham số hoặc chạy lệnh ngoài dự kiến; nhóm an ninh cần đánh giá quyền điều khiển service.
+    resolve: 'Xóa bỏ các quy tắc `sudoers` chứa wildcard `*` (như `NOPASSWD: /bin/systemctl restart app*` hoặc cho phép truyền thêm cờ bất kỳ như `--root` hay gọi pager `less` thoát shell); thay vào đó viết chính xác tên unit đầy đủ không nhận đối số dư thừa (hoặc dùng Polkit rule `.rules` giới hạn chính xác `org.freedesktop.systemd1.manage-units` cho đúng `unit == "app.service"` và `verb == "restart"`), đồng thời đảm bảo file unit chỉ root có quyền sửa.'
+    knowledge: 'Cho phép chạy `systemctl` qua `sudo` với wildcard dễ bị khai thác theo nhiều đường: truyền thêm tham số nguy hiểm (`--property`, `--force`), khớp nhiều unit ngoài dự kiến, hoặc lợi dụng pager mặc định (`less`) trong `systemctl status` khi chạy dưới quyền root để leo thang shell (GTFOBins).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Một service cần giới hạn thứ tự dừng để hoàn tất giao dịch, nhưng unit không có TimeoutStopSec và KillSignal phù hợp nên systemd buộc kill tiến trình; đội SRE cần đánh giá graceful shutdown.
+    resolve: 'Cấu hình tường minh `KillSignal=SIGTERM` (hoặc `SIGINT`/`SIGQUIT` theo giao thức dừng êm của ứng dụng, ví dụ Nginx dùng `SIGQUIT` để hoàn tất request đang mở), đặt `TimeoutStopSec=60s` (lớn hơn thời gian thoát P99 của một giao dịch), bảo đảm `KillMode=control-group` (hoặc `mixed` nếu chỉ muốn gửi `SIGTERM` cho tiến trình chính và đợi nó dọn worker con) và kiểm thử thời gian dừng thực tế.'
+    knowledge: 'Khi chạy `systemctl stop`, systemd gửi `KillSignal=` (mặc định `SIGTERM`) và chờ tối đa `TimeoutStopSec=` (mặc định thường 90s hoặc tùy distro). Nếu tiến trình bỏ qua `SIGTERM`, xử lý dọn dẹp lâu hơn `TimeoutStopSec=`, hoặc mong đợi một tín hiệu khác để graceful drain, systemd sẽ gửi `SIGKILL` (`FinalKillSignal=`) cắt ngang mọi giao dịch đang chạy.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Một ứng dụng phụ thuộc vào mount mạng, khi mạng mất service tiếp tục chạy và ghi dữ liệu vào thư mục mount rỗng trên filesystem gốc; nhóm Linux cần đánh giá mount dependency và bảo vệ đường dẫn.
+    resolve: 'Gắn kết chặt vòng đời dịch vụ với mount point qua `RequiresMountsFor=/mnt/nas` kết hợp `BindsTo=mnt-nas.mount` và `After=mnt-nas.mount` trong unit `[Unit]`, đồng thời khóa quyền thư mục mount point rỗng ở trạng thái chưa mount (`umount /mnt/nas && chmod 000 /mnt/nas && chattr +i /mnt/nas`) để bất kỳ tiến trình non-root (hoặc cả root khi đặt `+i`) nào cố ghi khi mount rỗng đều bị từ chối ngay thay vì ghi xuống root `/`.'
+    knowledge: 'Thư mục làm điểm mount trên root filesystem vẫn là một thư mục bình thường trên đĩa cục bộ khi thiết bị/mạng chưa được gắn vào. Nếu thiếu `BindsTo=` tới mount unit và thiếu cơ chế khóa bất biến trên thư mục gốc khi trống, ứng dụng sẽ âm thầm ghi dữ liệu vào `/` làm đầy ổ đĩa hệ thống và bị che khuất khi mount gắn lại.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 2
+  groupName: 'Quản lý Dịch vụ Windows Services: SCM, Tài khoản, Bảo mật và Khôi phục'
+  cases:
+  - index: 0
+    situation: Một máy chủ Windows khởi động nhưng dịch vụ ứng dụng ở trạng thái Stopped do startup type đặt Manual; nhóm vận hành cần phân biệt Automatic, Manual và Disabled trong Service Control Manager.
+    resolve: 'Cấu hình Startup Type của dịch vụ sang `Automatic` (hoặc `Automatic (Delayed Start)` nếu phụ thuộc tài nguyên khởi động chậm) bằng `Set-Service -Name <Svc> -StartupType Automatic` hoặc `sc.exe config <Svc> start= auto`, rồi khởi động ngay dịch vụ bằng `Start-Service`. Kiểm tra lại sau reboot qua `Get-Service` và đưa cấu hình Startup Type vào script/DSC/GPO để giữ trạng thái chuẩn.'
+    knowledge: 'Trong Windows Service Control Manager (SCM), `Automatic` tự động chạy dịch vụ khi máy tính boot, `Manual` (`DemandStart`) chỉ khởi chạy khi người dùng hoặc một dịch vụ phụ thuộc gọi start (hoặc Trigger Start), còn `Disabled` ngăn chặn hoàn toàn mọi thao tác khởi động dịch vụ kể cả thủ công.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một Windows Service được đặt Automatic nhưng ứng dụng cần database khởi động trước, SCM báo dependency failure khi boot; đội hạ tầng cần kiểm tra service dependencies và delayed automatic start.
+    resolve: 'Khai báo chính xác danh sách phụ thuộc bằng `sc.exe config <AppSvc> depend= <DbSvc>` (hoặc `DependOnService` trong Registry) để SCM buộc `DbSvc` chạy trước, đồng thời chuyển `AppSvc` sang `Automatic (Delayed Start)` (`start= delayed-auto`) nếu database cần thời gian mở cổng hoặc phục hồi dữ liệu, kết hợp cơ chế retry kết nối DB trong mã nguồn dịch vụ.'
+    knowledge: 'SCM sử dụng thuộc tính `DependOnService` và `LoadOrderGroup` để sắp xếp thứ tự khởi động; nếu một dịch vụ phụ thuộc chưa bắt đầu hoặc trả lỗi trong thời gian boot timeout, SCM ghi nhận Event ID 7001/7000 và từ chối khởi động dịch vụ con. Tuy nhiên `Automatic (Delayed Start)` chỉ hoãn khởi động khoảng 120 giây sau khi các dịch vụ Automatic chính xong, không thay thế kiểm tra readiness kết nối.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một service Windows không khởi động sau khi mật khẩu tài khoản chạy dịch vụ thay đổi, SCM báo logon failure; nhóm quản trị cần xác định quy trình cập nhật credential và kiểm tra quyền Log on as a service.
+    resolve: 'Cập nhật mật khẩu mới trực tiếp vào cấu hình SCM của dịch vụ trên mọi máy chủ liên quan (`sc.exe config <Svc> obj= "<Domain\User>" password= "<NewPass>"` hoặc qua `services.msc`/công cụ quản trị bảo mật) và kiểm tra quyền `SeServiceLogonRight` ("Log on as a service") trong Local Security Policy / GPO chưa bị ghi đè. Về dài hạn, chuyển các service domain sang gMSA để loại bỏ hoàn toàn thao tác đổi mật khẩu thủ công.'
+    knowledge: 'SCM lưu trữ riêng một bản sao bí mật (LSA Secret) của mật khẩu tài khoản người dùng chạy dịch vụ khi cấu hình service account truyền thống. Khi mật khẩu trên Active Directory hoặc local account thay đổi mà không đồng bộ vào SCM, Windows trả lỗi `1069 (ERROR_SERVICE_LOGON_FAILED)` (Event ID 7000/7038); ngoài ra tài khoản phải có quyền `Log on as a service` mới được SCM cấp token đăng nhập.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một tổ chức dùng Group Managed Service Account cho Windows Service, sau thay đổi domain policy dịch vụ không đăng nhập được; nhóm hạ tầng cần kiểm tra quyền máy tính, SPN và khả năng lấy mật khẩu do domain quản lý.
+    resolve: 'Chạy `Test-ADServiceAccount -Identity <gMSA_Name>` từ máy chủ chạy service để kiểm tra khả năng truy xuất mật khẩu từ KDC/Domain Controller, xác minh tài khoản máy tính (hoặc nhóm bảo mật chứa máy chủ đó) vẫn nằm trong thuộc tính `PrincipalsAllowedToRetrieveManagedPassword` của gMSA (`Get-ADServiceAccount`), kiểm tra đồng bộ thời gian Kerberos/AD và chạy `klist purge -li 0x3e7` nếu cần làm mới ticket hệ thống trước khi start lại service.'
+    knowledge: 'Group Managed Service Account (gMSA) ủy quyền việc sinh và xoay vòng mật khẩu 120 byte tự động cho Active Directory (KDS Root Key). Máy chủ chỉ lấy được mật khẩu gMSA để khởi động service khi computer account được cấp quyền trong `PrincipalsAllowedToRetrieveManagedPassword`, có kết nối tới Domain Controller (qua RPC/Kerberos) và không bị GPO thu hồi quyền `Log on as a service`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một Windows Service chạy bằng LocalSystem có quyền quá rộng, ứng dụng chỉ cần truy cập một thư mục và một dịch vụ mạng; nhóm bảo mật cần đánh giá virtual service account hoặc tài khoản riêng với quyền tối thiểu.
+    resolve: 'Thay thế tài khoản `LocalSystem` bằng Virtual Service Account (`NT SERVICE\<ServiceName>`) cho các dịch vụ độc lập hoặc `NT AUTHORITY\NetworkService` / gMSA riêng cho các dịch vụ cần xác thực mạng Active Directory, sau đó cấp ACL NTFS chỉ đọc/ghi tối thiểu cho đúng thư mục ứng dụng cần dùng (thường dùng `icacls`) và thu hẹp Service SID privileges bằng `sc.exe privs` hoặc `sc.exe sidtype <Svc> unrestricted`.'
+    knowledge: '`LocalSystem` (`NT AUTHORITY\SYSTEM`) có gần như toàn bộ đặc quyền trên máy cục bộ và xác thực trên mạng dưới danh nghĩa tài khoản máy tính (`DOMAIN\HOST$`), tạo rủi ro leo thang đặc quyền toàn hệ thống nếu ứng dụng bị lỗ hổng. Virtual Service Account (`NT SERVICE\<Name>`) tự động quản lý mật khẩu không cần đổi, có danh tính tách biệt theo từng service để gán ACL riêng và quyền tối thiểu.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một dịch vụ Windows được cấu hình Recovery restart service ngay cả khi lỗi do file cấu hình sai, hệ thống lặp khởi động và ghi event log liên tục; nhóm vận hành cần đánh giá failure actions và reset failure count.
+    resolve: 'Điều chỉnh Failure Actions của service qua `sc.exe failure <Svc> reset= 86400 actions= restart/5000/restart/30000//` (chỉ định restart lần 1 sau 5s, lần 2 sau 30s, lần 3 chuyển sang `Take No Action` hoặc chạy script cảnh báo khẩn cấp với `reset` sau 24 giờ thay vì lặp vô tận), bật `sc.exe failureflag <Svc> 1` để áp dụng recovery cả khi exit code khác 0 mà không dừng sạch, và kiểm tra Event ID 7031/7034 để kích hoạt cảnh báo.'
+    knowledge: 'Trong SCM, chính sách Recovery gồm 3 hành động cho lần lỗi thứ nhất, thứ hai và các lần tiếp theo, kèm bộ đếm `Reset fail count after (days/seconds)`. Nếu đặt tất cả các nấc hành động là `Restart the Service` với thời gian trễ ngắn và reset count quá nhanh, một lỗi cấu hình cố hữu sẽ biến thành crash loop tiêu tốn CPU và làm ngập Windows System Event Log.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một Windows Service khởi động thất bại nhưng nhóm hỗ trợ chỉ xem application log, không kiểm tra System event log và Service Control Manager events; đội SRE cần đối chiếu mã lỗi và thời điểm.
+    resolve: 'Xây dựng quy trình kiểm tra đồng thời System Event Log lọc theo Provider `Service Control Manager` (tập trung các Event ID 7000, 7001, 7009, 7011, 7022, 7023, 7024, 7031, 7034) và Security/Application Event Log (xem lỗi .NET Runtime hoặc logon failure 4625) bằng `Get-WinEvent -FilterHashtable @{LogName="System"; ProviderName="Service Control Manager"}` để xác định mã lỗi Win32/Service-specific chính xác tại mốc thời gian start thất bại.'
+    knowledge: 'Các lỗi trước khi hàm `Main()` của service thực thi hoặc lỗi giao tiếp với SCM (như sai mật khẩu 1069, không tìm thấy file 2, timeout 1053, thiếu dependency) được chính `services.exe` ghi vào **System** Event Log chứ không bao giờ xuất hiện trong log file riêng của ứng dụng hoặc Application log.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một Windows Service chạy được khi khởi động thủ công từ console nhưng thất bại khi SCM start vì working directory và PATH khác; nhóm phát triển cần kiểm tra môi trường và đường dẫn của service process.
+    resolve: 'Sửa mã nguồn dịch vụ không giả định Current Working Directory là thư mục chứa binary (chủ động đặt `Directory.SetCurrentDirectory(AppContext.BaseDirectory)` trong .NET hoặc dùng đường dẫn tuyệt đối lấy từ vị trí executable), khai báo cấu hình môi trường cần thiết ở cấp System Environment Variables (hoặc key `Environment` riêng dưới `HKLM\SYSTEM\CurrentControlSet\Services\<Svc>`) và bảo đảm không phụ thuộc ổ đĩa ánh xạ theo user session (như ổ mạng `Z:`).'
+    knowledge: 'Khi chạy tương tác từ terminal, tiến trình kế thừa CWD, user profile, user `PATH` và các ổ đĩa mạng ánh xạ của phiên người dùng. Ngược lại, dịch vụ khởi chạy bởi SCM (`services.exe`) luôn có thư mục làm việc mặc định là `C:\Windows\System32` và chỉ kế thừa biến môi trường hệ thống (`HKLM`) cùng ngữ cảnh Session 0.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một service Windows dùng executable path có khoảng trắng nhưng ImagePath thiếu dấu ngoặc kép, hệ thống có thể phân giải nhầm chương trình khi khởi động; nhóm bảo mật cần đánh giá quoting và quyền ghi thư mục.
+    resolve: 'Bọc dấu ngoặc kép chính xác quanh đường dẫn file thực thi trong giá trị Registry `ImagePath` của dịch vụ (ví dụ `"C:\Program Files\My App\service.exe" --arg1`), thực hiện rà soát tự động toàn bộ dịch vụ trên hệ thống bằng PowerShell tìm unquoted service paths có khoảng trắng và khắc phục hàng loạt đồng thời siết quyền ghi trên các thư mục gốc (`C:\`, `C:\Program Files`) chỉ cho Administrators/SYSTEM.'
+    knowledge: 'Đây là lỗ hổng kinh điển **Unquoted Service Path**: khi `ImagePath` chứa khoảng trắng không được đặt trong ngoặc kép (như `C:\Program Files\My App\svc.exe`), hàm `CreateProcess` của Windows lần lượt thử tìm `C:\Program.exe`, `C:\Program Files\My.exe` trước khi tới đích thật. Nếu kẻ tấn công có quyền ghi vào thư mục cha, chúng có thể đặt binary độc hại để thực thi với quyền của service.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một dịch vụ Windows được cài bằng tài khoản quản trị nhưng ACL của binary cho phép Users sửa file, người dùng thường có thể thay chương trình sẽ chạy với quyền service; đội an ninh cần rà soát quyền trên executable và thư mục cha.
+    resolve: 'Rà soát và chuẩn hóa NTFS ACL trên cả file thực thi `.exe`, các file `.dll`/config liên quan và toàn bộ cây thư mục cha bằng `icacls` (hoặc PowerShell `Get-Acl`): thu hồi quyền `Write`/`Modify`/`FullControl` của nhóm `Users`, `Authenticated Users`, `Everyone` (chỉ giữ `ReadAndExecute` cho user thường hoặc gỡ bỏ hẳn nếu không cần chạy tương tác), chỉ cấp quyền ghi cho `SYSTEM`, `Administrators` và `TrustedInstaller`.'
+    knowledge: 'Dịch vụ chạy dưới tài khoản đặc quyền (`LocalSystem`, service account) sẽ thực thi bất kỳ mã lệnh nào nằm tại đường dẫn `ImagePath` khi SCM khởi động nó. Nếu ACL cho phép người dùng không đặc quyền thay thế hoặc sửa đổi binary/DLL phụ thuộc (hoặc ghi vào thư mục chứa file để DLL hijacking), người dùng đó có thể leo thang đặc quyền trực tiếp lên tài khoản chạy dịch vụ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một nhóm hỗ trợ cấp quyền Start/Stop cho service nhưng đồng thời cấp quyền sửa cấu hình service và binary, tạo khả năng leo thang đặc quyền; nhóm bảo mật cần phân biệt quyền điều khiển với quyền thay đổi nội dung.
+    resolve: 'Tách biệt hoàn toàn quyền điều khiển vận hành khỏi quyền thay đổi cấu hình: sử dụng `sc.exe sdset` (hoặc SubInACL/PowerShell SecurityDescriptor) để chỉ cấp đúng các quyền SDDL tối thiểu trên đối tượng service cho nhóm hỗ trợ là `RP` (Start), `WP` (Stop), `LC` (Query Status) và `LO` (Interrogate), tuyệt đối không cấp `DC` (`SERVICE_CHANGE_CONFIG`), `WD` (`WRITE_DAC`), `WO` (`WRITE_OWNER`) hay quyền ghi vào Registry/binary.'
+    knowledge: 'Trong mô hình bảo mật Windows Service (SDDL), quyền `SERVICE_START`/`SERVICE_STOP` chỉ cho phép vận hành bật/tắt dịch vụ hiện hữu, trong khi quyền `SERVICE_CHANGE_CONFIG` cho phép thay đổi `ImagePath` sang một binary tùy ý (như `cmd.exe`) rồi khởi động lại để chiếm quyền tài khoản dịch vụ. Phải kiểm soát chặt cả Service SDDL lẫn NTFS ACL và Registry ACL.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một Windows Service bị treo nhưng trạng thái SCM vẫn Running vì tiến trình không phản hồi lệnh điều khiển; nhóm vận hành cần đánh giá service control handler, health check và timeout.
+    resolve: 'Kiểm tra thiết kế Service Control Handler trong mã nguồn bảo đảm luồng điều khiển SCM không bị chặn bởi tác vụ đồng bộ dài (mọi công việc chính chạy trên worker thread riêng để handler luôn phản hồi `SERVICE_STOP_PENDING` và cập nhật checkpoint kịp thời), kết hợp triển khai endpoint/probe kiểm tra sức khỏe nghiệp vụ chủ động (HTTP health check hoặc heartbeat) thay vì chỉ tin trạng thái `Running` từ `Get-Service`.'
+    knowledge: 'SCM chỉ biết tiến trình service còn sống và trước đó đã báo trạng thái `SERVICE_RUNNING`; SCM không chủ động thăm dò logic xử lý bên trong tiến trình đang chạy. Khi worker thread bị deadlock hoặc kẹt I/O mà chưa có lệnh `Stop` gửi tới, SCM vẫn hiển thị `Running`, và nếu gửi `Stop` mà control handler bị treo thì lệnh dừng sẽ thất bại sau timeout với lỗi 1053/1061.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một máy Windows được vá và reboot, service khởi động chậm hơn timeout SCM nên bị đánh dấu failed dù cuối cùng tiến trình có thể phục vụ; nhóm nền tảng cần đánh giá startup timeout và readiness.
+    resolve: 'Sửa mã nguồn dịch vụ để hàm `OnStart` hoàn tất nhanh chóng: khởi tạo khung điều khiển, báo `SERVICE_START_PENDING` kèm `SetServiceStatus` cập nhật `dwCheckPoint`/`dwWaitHint` định kỳ trong lúc khởi tạo nặng (hoặc chuyển việc nạp cache/kết nối sang background task sau khi báo `SERVICE_RUNNING` với cổng mở khi sẵn sàng); trường hợp ứng dụng bên thứ ba không sửa được code, tăng `ServicesPipeTimeout` trong Registry `HKLM\SYSTEM\CurrentControlSet\Control` (lưu ý ảnh hưởng toàn hệ thống và cần reboot) hoặc dùng `Automatic (Delayed Start)`.'
+    knowledge: 'SCM mặc định chỉ đợi khoảng 30 giây (`ServicesPipeTimeout`) để một dịch vụ mới khởi chạy hoàn tất chuyển sang `SERVICE_RUNNING` hoặc gửi cập nhật `SERVICE_START_PENDING` với `dwWaitHint`. Sau khi reboot vá lỗi (khi đĩa bận I/O hoặc CLR/.NET JIT khởi tạo lại), service khởi động quá 30 giây không báo checkpoint sẽ bị SCM chấm dứt và ghi nhận lỗi `1053 (The service did not respond to the start or control request in a timely fashion)`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 3
+  groupName: 'Quản lý Dịch vụ macOS với launchd: Plist, Domain, Môi trường và Vòng đời'
+  cases:
+  - index: 0
+    situation: Một máy macOS chạy tác vụ nền cần hoạt động ngay cả khi chưa có người dùng đăng nhập, nhưng nhóm triển khai tạo LaunchAgent trong thư mục người dùng; đội vận hành cần phân biệt LaunchAgent và LaunchDaemon.
+    resolve: 'Di chuyển định nghĩa plist sang `/Library/LaunchDaemons/` (kèm gán `UserName` không phải root nếu tác vụ không cần đặc quyền root, giữ quyền sở hữu file plist thuộc `root:wheel` mode `644`) và nạp bằng `sudo launchctl bootstrap system /Library/LaunchDaemons/<label>.plist` để dịch vụ khởi chạy ngay khi hệ thống boot độc lập với phiên đăng nhập.'
+    knowledge: 'Trong kiến trúc `launchd` của macOS, **LaunchAgent** (`~/Library/LaunchAgents` hoặc `/Library/LaunchAgents`) chạy trong ngữ cảnh phiên đăng nhập GUI/user session của người dùng hiện tại, còn **LaunchDaemon** (`/Library/LaunchDaemons`) chạy trong `system` domain ngay từ lúc khởi động máy trước khi có bất kỳ ai đăng nhập và không phụ thuộc vào UI.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một LaunchDaemon được đặt trong thư mục sai hoặc plist không có quyền sở hữu và permission theo yêu cầu, launchd từ chối nạp job; nhóm macOS cần kiểm tra vị trí, owner và mode của plist.
+    resolve: 'Đặt tệp `.plist` đúng thư mục `/Library/LaunchDaemons/` (hoặc `/Library/LaunchAgents/` cho agent cấp hệ thống), thiết lập quyền sở hữu `sudo chown root:wheel <plist>` và quyền truy cập `sudo chmod 644 <plist>` (không để group-writable hay world-writable), kiểm tra cú pháp XML bằng `plutil -lint <plist>` rồi mới thực hiện `launchctl bootstrap system <plist>`.'
+    knowledge: '`launchd` từ chối nạp bất kỳ tệp plist hệ thống nào có chủ sở hữu không phải `root:wheel` hoặc cho phép `group`/`other` ghi (`chmod g+w`/`o+w`) nhằm ngăn chặn leo thang đặc quyền. Mọi tệp plist sai quyền hoặc lỗi cú pháp XML đều bị `launchctl bootstrap` từ chối (thường kèm mã lỗi mơ hồ như `Bootstrap failed: 5: Input/output error` hoặc `125: Domain does not support specified action`).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một LaunchAgent được cài cho người dùng nhưng nhóm vận hành dùng sai launchctl domain, job không xuất hiện trong phiên GUI đang đăng nhập; đội hỗ trợ cần xác định bootstrap domain phù hợp.
+    resolve: 'Kiểm tra UID của người dùng đang đăng nhập (`id -u <username>`) và dùng đúng domain `gui/<uid>` khi nạp LaunchAgent (`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist`), đồng thời kiểm tra job đang chạy bằng `launchctl print gui/$(id -u)/<label>` thay vì chạy `sudo launchctl bootstrap system ...` (vốn đưa vào system domain) hoặc chạy nhầm dưới ngữ cảnh root không thuộc phiên GUI.'
+    knowledge: 'Modern `launchctl` phân tách rõ các domain đích: `system` (cho LaunchDaemon toàn máy), `gui/<uid>` (cho LaunchAgent gắn với phiên đồ họa Aqua của người dùng), và `user/<uid>` (chạy theo user nhưng ngoài phiên GUI). Nạp LaunchAgent vào sai domain khiến job không thấy phiên giao diện hoặc bị `launchd` từ chối kích hoạt.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một job launchd có RunAtLoad nhưng không có KeepAlive, tiến trình kết thúc sau khi chạy một lần và không được khởi động lại; nhóm phát triển cần xác định semantics của các khóa lifecycle.
+    resolve: 'Nếu dịch vụ cần chạy liên tục như daemon, bổ sung khóa `<key>KeepAlive</key><true/>` (hoặc cấu trúc dictionary `<dict><key>SuccessfulExit</key><false/></dict>` nếu chỉ khởi động lại khi crash) vào tệp plist, sau đó `bootout` và `bootstrap` lại job; giữ `RunAtLoad` không kèm `KeepAlive` chỉ dành cho tác vụ khởi tạo chạy một lần (one-shot) lúc nạp.'
+    knowledge: 'Trong `launchd` plist, `RunAtLoad = true` chỉ yêu cầu `launchd` chạy job đúng một lần ngay tại thời điểm plist được load/bootstrap. Khi tiến trình đó thoát (dù thành công hay thất bại), `launchd` không tự khởi động lại nó trừ khi khóa `KeepAlive` (hoặc `StartInterval`/`WatchPaths`) được cấu hình thỏa mãn.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một daemon macOS có KeepAlive bật vô điều kiện, ứng dụng lỗi cấu hình thoát ngay và launchd khởi động lặp liên tục; nhóm SRE cần đánh giá điều kiện KeepAlive và giới hạn retry.
+    resolve: 'Chuyển `KeepAlive` từ boolean `true` sang dạng điều kiện (ví dụ `SuccessfulExit: false` hoặc `NetworkState: true` / `PathState`), đặt `<key>ThrottleInterval</key><integer>15</integer>` (tối thiểu 10 giây mặc định hoặc cao hơn) để kìm tốc độ respawn, và sửa ứng dụng để thoát với mã lỗi phù hợp hoặc kích hoạt cảnh báo nếu số lần khởi động lại liên tiếp vượt ngưỡng thay vì lặp vô tận.'
+    knowledge: '`KeepAlive = true` ép `launchd` luôn giữ tiến trình sống bất kể mã thoát (`exit 0` hay crash). Để tránh bão respawn tiêu tốn CPU và ổ đĩa log khi lỗi cấu hình, `launchd` cung cấp `ThrottleInterval` (khoảng chờ tối thiểu giữa hai lần khởi chạy, mặc định 10 giây) cùng các điều kiện ràng buộc bên trong dictionary `KeepAlive`.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một LaunchAgent cần truy cập giao diện người dùng nhưng được cài thành LaunchDaemon ở system domain, job chạy ngoài phiên GUI và không thể mở cửa sổ; nhóm phát triển cần xác định phạm vi phiên người dùng.
+    resolve: 'Chuyển cấu hình từ `/Library/LaunchDaemons` sang `/Library/LaunchAgents` (áp dụng cho mọi user đăng nhập) hoặc `~/Library/LaunchAgents` (cho một user cụ thể), loại bỏ `UserName` khỏi plist (vì LaunchAgent tự chạy dưới user của phiên đăng nhập) và đặt `LimitLoadToSessionType` là `Aqua` rồi nạp vào domain `gui/<uid>`. Nếu có phần việc cần đặc quyền root và phần việc cần UI, tách làm LaunchDaemon nền giao tiếp XPC với LaunchAgent hiển thị UI.'
+    knowledge: 'LaunchDaemon chạy trong `system` domain (phiên nền không giao diện - background session) nên hoàn toàn tách biệt khỏi WindowServer và bootstrap namespace đồ họa của người dùng. Apple nghiêm cấm LaunchDaemon tương tác trực tiếp với GUI của bất kỳ người dùng nào; mọi thành phần hiển thị cửa sổ/menu bar bắt buộc phải chạy dưới dạng LaunchAgent trong phiên `Aqua` (`gui/<uid>`).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một ứng dụng macOS phụ thuộc biến môi trường có trong Terminal nhưng launchd không kế thừa shell profile, job thất bại khi khởi động tự động; đội vận hành cần khai báo môi trường rõ ràng trong plist.
+    resolve: 'Khai báo tường minh tất cả các biến môi trường cần thiết (như `PATH` bao gồm `/opt/homebrew/bin` hoặc `/usr/local/bin`, `LANG`, `JAVA_HOME`, `HOME`) bên trong khóa `<key>EnvironmentVariables</key><dict>...</dict>` của tệp plist (hoặc nạp qua wrapper script đọc cấu hình rõ ràng), không phụ thuộc vào `~/.zshrc` hay `~/.bash_profile`, rồi `bootout` và `bootstrap` lại.'
+    knowledge: '`launchd` khởi chạy các tiến trình dịch vụ trực tiếp bằng `posix_spawn`/`exec` mà không đi qua interactive login shell, nên các tệp khởi tạo shell như `~/.zshrc`, `~/.bash_profile` hoàn toàn không được thực thi. Mặc định biến `PATH` của `launchd` rất tối giản (`/usr/bin:/bin:/usr/sbin:/sbin`), thiếu các đường dẫn cài đặt bổ sung.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một job launchd ghi StandardOutPath và StandardErrorPath vào thư mục chưa tồn tại, tiến trình không khởi chạy như mong đợi; nhóm hỗ trợ cần kiểm tra đường dẫn log và quyền ghi.
+    resolve: 'Tạo sẵn thư mục chứa log trước khi nạp job và cấp đúng quyền ghi cho tài khoản chạy job (`UserName` của LaunchDaemon hoặc user sở hữu LaunchAgent), kiểm tra cả `WorkingDirectory` trong plist đều tồn tại và có quyền truy cập, hoặc chuyển sang ghi log qua hệ thống Unified Logging (`os_log`) / thư mục chuẩn `/var/log/<app>/` đã được installer tạo sẵn.'
+    knowledge: 'Trước khi gọi `exec` tiến trình con, `launchd` mở trực tiếp các đường dẫn khai báo trong `StandardOutPath` và `StandardErrorPath` để chuyển hướng file descriptor `1` và `2`. Khác với một số cấu hình `LogsDirectory=` của systemd, `launchd` không tự động `mkdir -p` các thư mục cha bị thiếu, dẫn tới lỗi mở tệp hoặc im lặng không sinh log khiến quá trình gỡ lỗi thất bại.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một daemon macOS được nạp bằng launchctl bootstrap nhưng nhóm quản trị sửa plist và chỉ gọi kickstart, cấu hình mới chưa được nạp lại; đội nền tảng cần phân biệt reload, bootout và bootstrap.
+    resolve: 'Thực hiện tháo job cũ khỏi domain rồi nạp lại từ tệp plist trên đĩa bằng cặp lệnh `sudo launchctl bootout system/<label>` (hoặc `bootout system /Library/LaunchDaemons/<label>.plist`) theo sau bởi `sudo launchctl bootstrap system /Library/LaunchDaemons/<label>.plist`, rồi kiểm tra tham số đang chạy thực tế qua `launchctl print system/<label>`. Không dùng `kickstart -k` khi mục tiêu là áp dụng sửa đổi trên tệp `.plist`.'
+    knowledge: '`launchctl kickstart` chỉ ra lệnh cho `launchd` khởi chạy (hoặc giết và khởi chạy lại với `-k`) định nghĩa job đã được lưu sẵn trong bộ nhớ của `launchd` từ lần `bootstrap` trước đó; nó không đọc lại tệp `.plist` từ đĩa. Chỉ chu trình `bootout` -> `bootstrap` mới nạp lại cấu hình plist mới.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một job launchd cần giữ tiến trình khi người dùng logout, nhưng được cấu hình trong user GUI domain nên bị dừng theo phiên; nhóm phát triển cần đánh giá vòng đời job và loại domain.
+    resolve: 'Chuyển tác vụ sang **LaunchDaemon** đặt tại `/Library/LaunchDaemons/` thuộc `system` domain (với `UserName` chỉ định tài khoản dịch vụ riêng nếu không cần chạy bằng root) để vòng đời tiến trình gắn với máy chủ thay vì phiên đăng nhập người dùng, và chạy `launchctl bootstrap system` để bảo đảm dịch vụ tiếp tục phục vụ liên tục ngay cả khi mọi user đều logout.'
+    knowledge: 'Mỗi phiên đăng nhập của người dùng trên macOS tạo ra một `gui/<uid>` (và `user/<uid>`) domain gắn chặt với vòng đời đăng nhập đó. Khi người dùng đăng xuất (logout), `launchd` tự động dọn dẹp và gửi `SIGTERM`/`SIGKILL` kết thúc toàn bộ job đang chạy trong domain của người dùng ấy.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một nhóm dùng launchctl list để kiểm tra job, thấy mã exit khác không nhưng vẫn kết luận daemon hoạt động vì label còn trong danh sách; nhóm SRE cần phân biệt job được đăng ký với tiến trình đang phục vụ.
+    resolve: 'Đọc đầy đủ cả 3 cột của `launchctl list` (`PID | LastExitStatus | Label`): khi cột đầu tiên là dấu `-` nghĩa là hiện không có tiến trình nào đang chạy dù label vẫn đang được đăng ký, và dùng `launchctl print <domain>/<label>` để kiểm tra `state = running`, PID hiện tại, `last exit code` và `runs` kết hợp kiểm tra health check thực tế của dịch vụ (ví dụ cổng lắng nghe hoặc `log show`).'
+    knowledge: 'Lệnh `launchctl list` liệt kê mọi job đã được nạp (loaded/registered) vào `launchd` chứ không chỉ những tiến trình đang chạy. Cột `PID` là `-` kèm cột `Status` khác `0` cho biết lần chạy gần nhất đã thoát lỗi và hiện tại không có process nào phục vụ; hơn nữa trên macOS lỗi exit status âm có thể biểu thị tiến trình bị chấm dứt bởi signal (ví dụ `-9` tương ứng `SIGKILL`).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 4
+  groupName: Vận hành Đa nền tảng, Giám sát, Bảo mật và Chẩn đoán Sự cố Dịch vụ
+  cases:
+  - index: 0
+    situation: Một service trên Linux, Windows và macOS đều được báo Running nhưng endpoint ứng dụng không phản hồi sau khi dependency database lỗi; nhóm vận hành cần xác định khác biệt giữa trạng thái process và sức khỏe dịch vụ.
+    resolve: 'Bổ sung kiểm tra sức khỏe ứng dụng chủ động (active health check / readiness endpoint như HTTP `/readyz` hoặc kiểm tra kết nối DB/gRPC) song song với giám sát trạng thái tiến trình ở tầng OS (`systemd`, SCM, `launchd`), và tích hợp watchdog/readiness probe ở load balancer để tách rời khái niệm tiến trình còn sống (process liveness) khỏi khả năng phục vụ nghiệp vụ (service readiness).'
+    knowledge: 'Trình quản lý dịch vụ của hệ điều hành (`systemd` active/running, Windows SCM `Running`, macOS `launchd` PID đang chạy) chỉ xác nhận tiến trình hệ điều hành chưa bị thoát, hoàn toàn không đánh giá được deadlock nội bộ, cạn connection pool hay mất kết nối tới database hạ nguồn.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một ứng dụng có cấu hình tự khởi động trên cả ba hệ điều hành, sau nâng cấp hệ thống service được tạo trùng ở hai cơ chế khiến tiến trình chạy hai bản; đội nền tảng cần kiểm kê mọi cơ chế autostart.
+    resolve: 'Chuẩn hóa duy nhất một cơ chế quản lý dịch vụ trên mỗi hệ điều hành (chỉ `systemd` trên Linux hiện đại, xóa bỏ init.d/cron `@reboot`/rc.local cũ; chỉ Windows SCM, xóa Scheduled Task/Startup folder trùng; chỉ `launchd` system domain trên macOS, gỡ LaunchAgent/Login Item dư), đồng thời viết kịch bản kiểm kê tự động trong quy trình cài đặt/nâng cấp để phát hiện và dọn dẹp cấu hình autostart legacy trước khi kích hoạt bản mới.'
+    knowledge: 'Mỗi hệ điều hành tồn tại nhiều cơ chế tự khởi động song song qua các thời kỳ (như `sysvinit`/`cron` vs `systemd` trên Linux; SCM vs Task Scheduler vs Run Registry trên Windows; `LaunchDaemons` vs `LaunchAgents` vs Login Items trên macOS). Khi nâng cấp không dọn cấu hình cũ, hai trình quản lý cùng khởi chạy một binary gây tranh chấp cổng và file khóa.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một nhóm triển khai cùng service account name trên Linux, Windows và macOS nhưng quyền mặc định khác nhau, ứng dụng hoạt động ở một nền tảng và thất bại ở nền tảng khác; nhóm bảo mật cần lập ma trận quyền theo hệ điều hành.
+    resolve: 'Xây dựng ma trận quyền triển khai đặc thù theo từng OS thay vì giả định tương đồng chỉ qua tên tài khoản: định nghĩa rõ tài khoản đích (`User=` + `StateDirectory=`/`AmbientCapabilities=` trên Linux; Virtual Service Account/gMSA + `SeServiceLogonRight` + NTFS ACL trên Windows; tài khoản chuẩn `_appuser` tạo qua `dscl` + phân quyền thư mục `/Library/Application Support` trên macOS) và kiểm thử cài đặt trên cả 3 hệ điều hành.'
+    knowledge: 'Mô hình danh tính và quyền mặc định giữa các hệ điều hành khác nhau căn bản: Linux dùng UID/GID, file mode POSIX và Capabilities; Windows dùng SID, LSA rights (`Log on as a service`) và NTFS ACL kế thừa; macOS dùng Open Directory (`dscl`), TCC/Sandbox và quyền riêng trên thư mục hệ thống. Tên tài khoản giống nhau không mang lại quyền tương đương giữa các OS.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một ứng dụng được nâng cấp nhưng service definition vẫn trỏ binary phiên bản cũ, dashboard chỉ theo dõi service name nên không phát hiện phiên bản đang chạy; nhóm SRE cần theo dõi executable path và version.
+    resolve: 'Cập nhật ngay đường dẫn `ExecStart=` / `ImagePath` / `ProgramArguments` trong service definition và reload/restart lại dịch vụ; đồng thời bổ sung giám sát đối chiếu chéo: thu thập endpoint/metric `build_info` (chứa version/git SHA) của ứng dụng kết hợp kiểm tra đường dẫn binary thực tế đang chạy của PID (`/proc/<pid>/exe` trên Linux, `Win32_Service.PathName` trên Windows, `launchctl print` trên macOS) trong công cụ configuration management.'
+    knowledge: 'Trạng thái dịch vụ `active`/`running` chỉ định danh theo tên service (`unit name` hoặc `ServiceName`) chứ không tự xác minh phiên bản mã nguồn đang chạy trên RAM. Khi gói cài đặt mới đặt binary ở đường dẫn mới hoặc quên reload/restart sau khi ghi đè, tiến trình cũ vẫn chạy tiếp phiên bản cũ trong bộ nhớ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một nhóm thay đổi service account để giảm quyền, nhưng quên cập nhật ACL của thư mục log và socket, dịch vụ khởi động thất bại trên một số máy; đội triển khai cần kiểm tra quyền sau migration identity.
+    resolve: 'Lập checklist di trú danh tính dịch vụ (identity migration): trước khi chuyển service account, dừng dịch vụ, cập nhật đệ quy chủ sở hữu/ACL trên mọi thư mục trạng thái, log, cache, chứng chỉ TLS và đường dẫn socket/pipe (`chown` trên Linux/macOS, `icacls` trên Windows), kiểm tra các key Registry/credentials gắn theo user cũ rồi khởi động lại và xác nhận không có lỗi `EACCES`/`Access Denied`.'
+    knowledge: 'Quyền truy cập trên tệp dữ liệu, thư mục log, file PID/socket và khóa bí mật được gắn trực tiếp với UID/SID của tài khoản cũ lúc khởi tạo. Khi đổi tài khoản chạy dịch vụ sang user ít đặc quyền mới, tiến trình mới sẽ bị từ chối quyền ghi/mở các tài nguyên hiện có trên đĩa nếu không di trú ACL đồng bộ.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một dịch vụ nền tự khởi động sau reboot nhưng không có health check chủ động, lỗi kết nối dependency chỉ xuất hiện khi người dùng gửi request; nhóm SRE cần thiết kế kiểm tra readiness và dependency.
+    resolve: 'Triển khai hai tầng kiểm tra trên dịch vụ: endpoint/cơ chế kiểm tra khởi động và phụ thuộc chủ động (liveness vs readiness kiểm tra kết nối DB/queue/cache kèm backoff retry), cấu hình tổng hợp kết quả đó thành tín hiệu sẵn sàng cho trình quản lý dịch vụ (`sd_notify("READY=1")` trên Linux, báo `SERVICE_RUNNING` sau kiểm tra kết nối hoặc health probe sau start trên Windows/macOS) và đặt synthetic check chạy ngay sau mỗi lần reboot.'
+    knowledge: 'Việc ứng dụng tự khởi động thành công sau reboot không bảo đảm toàn bộ kết nối hạ nguồn (database, message broker, KMS, DNS) đã sẵn sàng hoặc còn hợp lệ về chứng chỉ/mạng. Thiếu health check chủ động sau boot biến chính người dùng đầu tiên thành phép thử phát hiện sự cố.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một service có restart policy tự động nhưng lỗi do schema database không tương thích, khởi động lại không giải quyết được nguyên nhân và gây bão log; nhóm vận hành cần xác định ngưỡng dừng và escalation.
+    resolve: 'Giới hạn số lần khởi động lại trong một cửa sổ thời gian trên trình quản lý dịch vụ (`StartLimitIntervalSec`/`StartLimitBurst` + `RestartSec` trên systemd; 3-step `FailureActions` có điểm dừng cuối `Take No Action` trên Windows SCM; `ThrottleInterval` + `KeepAlive` có điều kiện trên launchd), và cấu hình ứng dụng phân biệt lỗi cấu hình/schema nghiêm trọng (thoát với exit code riêng để tắt tự restart qua `RestartPreventExitStatus=`) rồi gửi alert escalate ngay tới đội trực.'
+    knowledge: 'Cơ chế tự phục hồi bằng restart chỉ hiệu quả cho các lỗi nhất thời (transient failures như OOM bất thường, mất kết nối ngắn). Với lỗi tất định (deterministic errors như sai schema DB, thiếu biến cấu hình, sai license), việc restart lặp vô hạn không khắc phục được sự cố mà chỉ gây quá tải CPU, bão log và làm chậm phát hiện nguyên nhân gốc.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một nhóm hỗ trợ restart service để xử lý sự cố nhưng không kiểm tra request đang xử lý, giao dịch bị gián đoạn và dữ liệu chưa flush; đội phát triển cần xác định graceful shutdown và tiêu chí an toàn.
+    resolve: 'Triển khai quy trình graceful shutdown chuẩn: trước khi dừng, đưa instance ra khỏi Load Balancer/health check (drain traffic), phát tín hiệu dừng nhẹ nhàng (`SIGTERM` với `TimeoutStopSec` đủ dài trên systemd; xử lý `OnStop` báo `SERVICE_STOP_PENDING` trên Windows; `SIGTERM` kèm `ExitTimeOut` trên launchd) để ứng dụng đóng nhận request mới, hoàn tất giao dịch dở dang, flush log/buffer và `fsync` dữ liệu trước khi thoát.'
+    knowledge: 'Lệnh restart thiếu phối hợp drain và timeout phù hợp khiến trình quản lý dịch vụ chuyển từ yêu cầu dừng sang ép buộc chấm dứt tiến trình (`SIGKILL`/`TerminateProcess`) trước khi các giao dịch đang mở hoặc bộ đệm I/O kịp hoàn tất, dẫn tới ngắt kết nối khách hàng và hỏng tính nhất quán dữ liệu.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một máy chủ có nhiều dịch vụ phụ thuộc nhau, lịch patch yêu cầu reboot nhưng chưa xác định thứ tự dừng và khởi động lại; nhóm hạ tầng cần xây dựng dependency-aware maintenance plan.
+    resolve: 'Lập bản đồ đồ thị phụ thuộc giữa các dịch vụ trên máy chủ (database, cache, message broker, API app, worker), cấu hình phụ thuộc tường minh ngay trong unit/SCM (`Requires=`/`After=` trên systemd, `DependOnService` trên Windows), và trong runbook bảo trì thực hiện dừng theo thứ tự ngược từ tầng ngoài vào lõi (reverse topological order: Gateway -> API/Worker -> DB/Storage) trước khi reboot, sau đó kiểm tra khởi động lại đúng chiều từ lõi ra ngoài kèm health check từng tầng.'
+    knowledge: 'Khi dừng hoặc khởi động lại một cụm dịch vụ phụ thuộc lẫn nhau theo thứ tự ngẫu nhiên, các ứng dụng tầng trên có thể gửi lỗi hàng loạt hoặc làm hỏng hàng đợi khi backend bị cắt đột ngột trước, hoặc thất bại lúc boot nếu dịch vụ lõi chưa lên kịp. Kế hoạch bảo trì theo đồ thị phụ thuộc bảo đảm an toàn dữ liệu và rút ngắn thời gian khôi phục.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một doanh nghiệp muốn phát hiện service bị disable ngoài kế hoạch, hệ thống monitoring chỉ cảnh báo khi process down nên không phát hiện cấu hình autostart bị thay đổi; nhóm SRE cần giám sát desired state và runtime state.
+    resolve: 'Bổ sung thu thập và đối soát cấu hình khởi động mong muốn (desired autostart state) trong monitoring và công cụ compliance (kiểm tra `systemctl is-enabled` / `node_systemd_unit_state`, `Get-Service | Select Name,StartType,Status` trên Windows, `launchctl print-disabled` và hash plist trên macOS), đồng thời triển khai configuration management (Ansible/Chef/Puppet/DSC/MDM) ở chế độ kiểm tra drift và bật cảnh báo khi trạng thái `enabled`/`Automatic` bị thay đổi ngoài cửa sổ thay đổi.'
+    knowledge: 'Thay đổi cấu hình autostart (như `systemctl disable`, chuyển Windows Startup Type sang `Manual`/`Disabled`, hay `launchctl disable`) không làm dừng tiến trình đang chạy ở thời điểm hiện tại. Do đó nếu chỉ giám sát process runtime state, sự cố sẽ ẩn mình cho tới lần reboot máy chủ tiếp theo (thường là vào ban đêm hoặc lúc vá khẩn cấp).'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một đội vận hành thay đổi startup type hoặc enablement của service qua công cụ quản trị, nhưng không lưu người thực hiện và lý do; nhóm kiểm toán cần xác định audit trail cho thay đổi vòng đời dịch vụ.
+    resolve: 'Bật ghi nhật ký kiểm toán hệ thống cho mọi thao tác quản trị dịch vụ và tập trung hóa về SIEM: bật `auditd` theo dõi các tệp unit/override và lệnh `systemctl`/Polkit logs trên Linux; bật Windows Audit Policy (`Audit Security System Extension` / Event ID 7040 "service start type changed", 4697 "service installed", 7036/7045) trên Windows; thu thập Unified Logging/audit cho `launchctl` và thay đổi `/Library/LaunchDaemons` trên macOS; đồng thời ưu tiên mọi thay đổi đi qua pipeline GitOps/automation có ticket phê duyệt.'
+    knowledge: 'Không có audit trail gắn danh tính người thao tác (actor), thời gian và cấu hình trước/sau cho thay đổi vòng đời dịch vụ sẽ khiến tổ chức không thể truy vết nguyên nhân thay đổi cấu hình trái phép, không đáp ứng yêu cầu tuân thủ bảo mật và khó phân biệt lỗi vận hành với hành vi duy trì quyền truy cập (persistence) của kẻ tấn công.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một dịch vụ quan trọng có nhiều bản sao trên các máy chủ, rollout cấu hình đồng thời làm tất cả instance restart cùng lúc; nhóm SRE cần đánh giá rolling restart, availability và giới hạn gián đoạn.
+    resolve: 'Áp dụng chiến lược triển khai cuộn theo từng lô nhỏ (rolling restart với `serial: 1` hoặc max-unavailable <= 20% trong Ansible/automation), kết hợp drain từng instance khỏi Load Balancer, chờ health check đạt trạng thái xanh và kiểm tra tỷ lệ lỗi trước khi chuyển sang node tiếp theo. Luôn duy trì tối thiểu $N-1$ hoặc số lượng instance đủ chịu tải đỉnh trong suốt quá trình rollout.'
+    knowledge: 'Khởi động lại đồng loạt tất cả các máy chủ chứa cùng một dịch vụ tạo ra thời gian ngừng phục vụ toàn phần (total outage) bằng với thời gian restart + warmup của ứng dụng, đồng thời khiến cấu hình lỗi mới (nếu có) phá hỏng toàn bộ hệ thống ngay lập tức thay vì chỉ giới hạn ở một canary node.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một service được khôi phục tự động sau lỗi nhưng không có cảnh báo số lần restart, sự cố chập chờn kéo dài nhiều ngày mà không được phát hiện; nhóm vận hành cần theo dõi restart rate và thời gian uptime.
+    resolve: 'Thiết lập các metric và alert chuyên biệt theo dõi số lần khởi động lại và tuổi thọ tiến trình: theo dõi `NRestarts` (`systemctl show -p NRestarts`) hoặc biến động `process_start_time_seconds` trên Linux, Event ID 7031/7034 ("service terminated unexpectedly") trên Windows, và số lần `runs` tăng bất thường trong `launchctl print` trên macOS. Đặt cảnh báo khi restart count >= 2 trong cửa sổ 15–30 phút dù dịch vụ hiện tại đã tự lên lại.'
+    knowledge: 'Cơ chế auto-restart giúp duy trì tính sẵn sàng tạm thời nhưng dễ che giấu các lỗi rò rỉ bộ nhớ, deadlock định kỳ hoặc crash do dữ liệu đầu vào đặc biệt (flapping service). Nếu chỉ kiểm tra trạng thái hiện tại là `Running`, các lần gián đoạn ngắn lặp đi lặp lại trong nhiều ngày sẽ bị bỏ qua hoàn toàn.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một máy chủ Windows hoặc Linux hết dung lượng log, dịch vụ không thể ghi trạng thái và tự thoát; đội hạ tầng cần xác định cảnh báo dung lượng, log rotation và hành vi khi filesystem đầy.
+    resolve: 'Tách phân vùng/volume log khỏi phân vùng hệ điều hành và dữ liệu trạng thái dịch vụ, cấu hình chính sách xoay vòng và giới hạn dung lượng cứng cho mọi nguồn log (`logrotate` + `SystemMaxUse=`/`KeepFree=` trong `journald.conf` trên Linux; cấu hình kích thước tối đa + Overwrite as needed cho Windows Event Log và giới hạn retention cho app logger; xoay vòng log cho launchd/OSLog trên macOS), đồng thời đặt cảnh báo sớm ở ngưỡng 75%–85% dung lượng đĩa và inode.'
+    knowledge: 'Khi phân vùng lưu trữ đạt 100% dung lượng, các dịch vụ cần ghi tệp PID, lock file, dữ liệu trạng thái, WAL hoặc bắt buộc ghi log đồng bộ sẽ nhận lỗi `ENOSPC` / `ERROR_DISK_FULL` và tự thoát để tránh hỏng dữ liệu hoặc không thể khởi động lại ở lần restart kế tiếp.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một daemon Linux bị OOM killer chấm dứt nhưng systemd tự khởi động lại, người trực chỉ thấy uptime ngắn và không tìm được nguyên nhân; nhóm SRE cần đối chiếu journal, kernel log và cgroup events.
+    resolve: 'Kiểm tra đồng thời kết hợp 3 nguồn: `journalctl -u <unit>` (tìm dòng `Main process exited, code=killed, status=9/KILL` và `Result: oom-kill`), `journalctl -k` hoặc `dmesg -T` (tìm thông điệp `Memory cgroup out of memory: Killed process <pid>` hoặc global OOM killer cùng RSS tại thời điểm bị giết), và bộ đếm `/sys/fs/cgroup/system.slice/<unit>/memory.events` (`oom_kill`), sau đó phân tích heap dump/memory leak hoặc điều chỉnh `MemoryMax=` phù hợp.'
+    knowledge: 'Khi Linux OOM killer chọn và gửi `SIGKILL` (signal 9) chấm dứt một tiến trình, bản thân tiến trình không kịp bắt tín hiệu để ghi lỗi vào application log, và systemd với `Restart=` sẽ lập tức khởi tạo PID mới làm che khuất dấu vết nếu không đối chiếu kernel ring buffer và trạng thái thoát của cgroup/systemd.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một service Windows chạy ổn định nhiều tháng nhưng bị dừng sau khi tài khoản dịch vụ hết hạn hoặc quyền đăng nhập bị thu hồi; nhóm quản trị cần theo dõi tình trạng credential và lịch rà soát quyền.
+    resolve: 'Chuyển các tài khoản dịch vụ domain sang **gMSA** (tự động xoay vòng mật khẩu không hết hạn thủ công) hoặc đặt cờ không hết hạn kèm quy trình xoay vòng mật khẩu có automation cho tài khoản dịch vụ chuyên biệt được cô lập quyền tối thiểu, đồng thời giám sát Security Event Log (Event ID 4625/4771/4768 mã lỗi tài khoản hết hạn/bị khóa), kiểm tra ngày hết hạn mật khẩu trong AD định kỳ và khóa quyền chỉnh sửa GPO `SeServiceLogonRight` qua quy trình phê duyệt.'
+    knowledge: 'Tài khoản service vẫn giữ phiên chạy hiện tại cho tới khi dịch vụ bị restart hoặc reboot máy chủ (hoặc khi dịch vụ cần làm mới Kerberos TGT/mở kết nối mạng mới); do đó một thay đổi thu hồi quyền `Log on as a service` hoặc hết hạn mật khẩu trên Active Directory có thể ẩn náu nhiều tháng trước khi làm sập dịch vụ đúng lúc bảo trì.'
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một ứng dụng cần đảm bảo dịch vụ nền hoạt động sau khi cập nhật hệ điều hành, nhưng nhóm triển khai chỉ kiểm tra cài đặt binary mà không kiểm thử start, stop, restart và recovery; đội QA cần xây dựng kiểm thử vòng đời end-to-end.
+    resolve: 'Xây dựng bộ kiểm thử vòng đời dịch vụ tự động (lifecycle integration tests) trên VM staging mô phỏng môi trường thật: kiểm tra cài đặt gói -> xác minh tài khoản/quyền/sandbox -> test `start`/`stop`/`restart` -> kiểm tra readiness endpoint và log -> mô phỏng crash tiến trình (`kill -9` / `Stop-Process -Force`) để xác nhận chính sách recovery tự động hoạt động đúng giới hạn -> thực hiện reboot OS thật để xác nhận autostart và thứ tự phụ thuộc.'
+    knowledge: 'Kiểm tra binary tồn tại trên đĩa hoặc chạy thử một lần từ shell người dùng không phát hiện được các lỗi đặc thù của service manager như sai `Type=`, thiếu `daemon-reload`, sandbox chặn quyền ghi, sai `WorkingDirectory` của SCM hay quên `RunAtLoad`/`KeepAlive` sau khi reboot OS.'
+    answer: ''
+    readmeRelated:
+      anchorList: []

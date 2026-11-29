@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Yêu cầu độ tin cậy và thiết kế mạng VPC"
+    questions:
+      - index: 0
+        question: "Hệ thống đặt vé yêu cầu RTO tối đa 30 phút và RPO tối đa 5 phút. Phương án dự phòng nào đáp ứng đồng thời cả hai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao lưu dữ liệu mỗi giờ, phục hồi hoàn toàn dịch vụ trong 20 phút."
+            explanation: "Sai: thời gian phục hồi 20 phút đạt RTO, nhưng sao lưu mỗi giờ có thể mất tới 60 phút dữ liệu nên vi phạm RPO tối đa 5 phút."
+          - id: "B"
+            answer: "Sao chép dữ liệu trễ tối đa 5 phút, phục hồi trong 30 phút."
+            explanation: "Đúng: độ trễ sao chép tối đa 5 phút đảm bảo RPO không vượt quá 5 phút và thời gian phục hồi 30 phút đáp ứng đúng ngưỡng RTO."
+          - id: "C"
+            answer: "Sao chép dữ liệu trễ tối đa 5 phút, phục hồi trong 2 giờ."
+            explanation: "Sai: mức trễ sao chép đáp ứng RPO 5 phút, nhưng thời gian phục hồi 2 giờ vượt xa giới hạn RTO tối đa 30 phút."
+          - id: "D"
+            answer: "Sao lưu dữ liệu mỗi ngày, phục hồi dịch vụ trong 5 phút."
+            explanation: "Sai: phục hồi 5 phút đạt RTO, nhưng sao lưu theo ngày có thể làm mất dữ liệu tới 24 giờ, vi phạm nghiêm trọng RPO 5 phút."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Ứng dụng có ba tầng: cân bằng tải nhận Internet, xử lý nghiệp vụ và cơ sở dữ liệu chỉ được truy cập nội bộ. Bố trí subnet nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt cân bằng tải và máy chủ CSDL ở subnet công khai; xử lý ở subnet riêng."
+            explanation: "Sai: đặt cơ sở dữ liệu ở subnet công khai khiến tầng dữ liệu đối mặt trực tiếp với lưu lượng từ Internet, vi phạm yêu cầu chỉ truy cập nội bộ."
+          - id: "B"
+            answer: "Đặt cân bằng tải ở subnet riêng; xử lý và CSDL ở subnet công khai."
+            explanation: "Sai: bộ cân bằng tải cần nhận kết nối từ Internet nên không thể đặt ở subnet riêng, trong khi tầng xử lý và CSDL lại bị phơi ra mạng công khai."
+          - id: "C"
+            answer: "Đặt cân bằng tải và xử lý ở subnet công khai; CSDL ở subnet riêng."
+            explanation: "Sai: tầng xử lý nghiệp vụ chỉ nhận lưu lượng chuyển tiếp từ bộ cân bằng tải, đặt ở subnet công khai làm tăng bề mặt tấn công không cần thiết."
+          - id: "D"
+            answer: "Đặt cân bằng tải ở subnet công khai; xử lý và CSDL ở subnet riêng."
+            explanation: "Đúng: chỉ bộ cân bằng tải ở subnet công khai nhận truy cập Internet, còn tầng xử lý và CSDL nằm trong subnet riêng để cô lập nội bộ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Doanh nghiệp cần kết nối nhanh mạng tại văn phòng với VPC trên cloud qua Internet, có mã hóa đường truyền và không thuê kênh riêng. Nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết lập VPC peering giữa văn phòng và VPC trên cloud."
+            explanation: "Sai: VPC peering chỉ dùng để nối mạng giữa các VPC trên cloud với nhau, không kết nối trực tiếp hạ tầng mạng tại văn phòng qua Internet."
+          - id: "B"
+            answer: "Thiết lập VPN site-to-site để nối mạng văn phòng với VPC."
+            explanation: "Đúng: VPN site-to-site thiết lập đường hầm mã hóa qua Internet giữa mạng văn phòng và VPC, triển khai nhanh mà không cần thuê kênh riêng."
+          - id: "C"
+            answer: "Thiết lập NAT gateway giữa văn phòng và VPC trên cloud."
+            explanation: "Sai: NAT gateway chỉ cho phép tài nguyên trong subnet riêng đi ra Internet, không tạo kênh kết nối mạng hai chiều có mã hóa từ văn phòng vào VPC."
+          - id: "D"
+            answer: "Thiết lập private endpoint giữa văn phòng và VPC trên cloud."
+            explanation: "Sai: private endpoint dùng để truy cập dịch vụ cloud qua mạng nội bộ của VPC không đi qua Internet, không dùng để nối mạng văn phòng qua Internet."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Compute, xử lý bất đồng bộ và thiết kế dữ liệu"
+    questions:
+      - index: 0
+        question: "API web không lưu trạng thái phiên trên máy, lưu lượng tăng gấp mười trong 15 phút mỗi tối. Cách thiết kế compute nào phù hợp về mở rộng và chi phí?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duy trì số máy chủ cố định theo lưu lượng cao nhất cả ngày."
+            explanation: "Sai: giữ cấu hình cho mức đỉnh suốt cả ngày gây lãng phí chi phí compute rất lớn trong phần lớn thời gian lưu lượng thấp."
+          - id: "B"
+            answer: "Dùng một máy chủ cấu hình lớn rồi nâng cấp khi tải tăng."
+            explanation: "Sai: một máy chủ duy nhất tạo điểm lỗi đơn và mở rộng theo chiều dọc khó đáp ứng kịp đợt tăng tải gấp mười trong 15 phút mà không gián đoạn."
+          - id: "C"
+            answer: "Đặt nhiều bản sao sau cân bằng tải và tự động tăng giảm số bản sao."
+            explanation: "Đúng: dịch vụ không lưu trạng thái cho phép mở rộng ngang linh hoạt sau cân bằng tải khi tải tăng đột biến và thu gọn khi hết cao điểm để tiết kiệm chi phí."
+          - id: "D"
+            answer: "Tăng cấu hình cơ sở dữ liệu vào buổi tối để giảm tải API."
+            explanation: "Sai: tăng tài nguyên cơ sở dữ liệu không giải quyết tình trạng quá tải CPU, bộ nhớ hoặc kết nối ở tầng compute xử lý API."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Đặt hàng phải trả phản hồi nhanh dù dịch vụ gửi email có lúc chậm hoặc ngắt kết nối. Thiết kế nào giảm phụ thuộc mà vẫn giữ tác vụ gửi email?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa email vào hàng đợi bền vững; worker thử lại và chống gửi trùng."
+            explanation: "Đúng: tách tác vụ gửi email qua hàng đợi bền vững giúp luồng đặt hàng phản hồi ngay, đồng thời cơ chế thử lại và chống trùng đảm bảo gửi tin cậy."
+          - id: "B"
+            answer: "Gọi email đồng bộ trong luồng đặt hàng, tăng timeout khi gửi chậm."
+            explanation: "Sai: gọi đồng bộ khiến thời gian phản hồi đặt hàng phụ thuộc trực tiếp vào dịch vụ email, tăng timeout càng làm giữ kết nối lâu và dễ nghẽn."
+          - id: "C"
+            answer: "Đưa email vào bộ nhớ tiến trình; worker gửi dần khi có tài nguyên rảnh."
+            explanation: "Sai: lưu hàng đợi trong bộ nhớ tiến trình sẽ làm mất toàn bộ yêu cầu gửi email đang chờ nếu tiến trình gặp lỗi hoặc máy chủ khởi động lại."
+          - id: "D"
+            answer: "Đưa email vào hàng đợi; worker xác nhận xong ngay khi vừa nhận."
+            explanation: "Sai: xác nhận hoàn tất trước khi gửi thành công khiến hàng đợi xóa thông điệp, dẫn tới mất email nếu worker gặp lỗi trong lúc xử lý."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi chuyển tiền giữa hai tài khoản, hệ thống không được trừ tiền ở tài khoản nguồn nếu cộng tiền ở tài khoản đích thất bại. Cách lưu dữ liệu nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi từng số dư vào cache rồi đồng bộ xuống CSDL theo lô."
+            explanation: "Sai: ghi trên cache rồi đồng bộ theo lô có nguy cơ mất dữ liệu khi cache gặp sự cố và không đảm bảo tính nguyên tử giữa hai thao tác."
+          - id: "B"
+            answer: "Ghi hai số dư bằng hai transaction độc lập nối tiếp nhau."
+            explanation: "Sai: nếu giao dịch trừ tiền ở tài khoản nguồn đã commit nhưng giao dịch cộng tiền sau đó thất bại, số dư giữa hai tài khoản sẽ bị lệch."
+          - id: "C"
+            answer: "Ghi hai số dư trong cùng một giao dịch ACID và rollback khi lỗi."
+            explanation: "Đúng: gom cả hai cập nhật vào một giao dịch ACID đảm bảo tính nguyên tử, hoặc cả hai cùng thành công hoặc tự động rollback toàn bộ khi có lỗi."
+          - id: "D"
+            answer: "Ghi hai số dư vào hai kho dữ liệu rồi đồng bộ qua queue."
+            explanation: "Sai: đồng bộ bất đồng bộ giữa hai kho dữ liệu chỉ đạt nhất quán cuối cùng, không ngăn được trạng thái đã trừ tiền nguồn khi bước cộng tiền đích thất bại."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Dịch vụ giao dịch phải tiếp tục hoạt động nếu một Availability Zone (AZ) ngừng hoàn toàn. Phương án triển khai nào đáp ứng yêu cầu này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt nhiều máy web và CSDL trong một AZ, bổ sung bản sao ổ đĩa."
+            explanation: "Sai: toàn bộ thành phần nằm trong cùng một AZ nên khi AZ đó ngừng hoạt động, cả tầng web, CSDL và bản sao ổ đĩa đều bị ảnh hưởng."
+          - id: "B"
+            answer: "Đặt web trên hai AZ, nhưng CSDL chính và bản sao cùng nằm trong một AZ."
+            explanation: "Sai: dù tầng web chạy đa AZ, việc đặt cả CSDL chính và bản sao trong một AZ vẫn khiến dịch vụ giao dịch ngừng hoạt động nếu AZ chứa CSDL gặp sự cố."
+          - id: "C"
+            answer: "Đặt web trong một AZ, còn CSDL chính và phụ ở hai AZ."
+            explanation: "Sai: tầng web chỉ nằm ở một AZ tạo thành điểm lỗi đơn; khi AZ này ngừng hoạt động, người dùng không thể truy cập dịch vụ."
+          - id: "D"
+            answer: "Đặt web trên hai AZ, CSDL có chuyển đổi dự phòng tự động liên AZ."
+            explanation: "Đúng: cả tầng web lẫn CSDL đều phân tán qua nhiều AZ và CSDL tự động chuyển đổi dự phòng, giúp dịch vụ duy trì hoạt động khi một AZ sập hoàn toàn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trang sản phẩm dùng cache để giảm độ trễ, nhưng giá bán cần cập nhật ngay sau khi quản trị viên lưu thay đổi. Cách quản lý cache phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vô hiệu hóa cache giá ngay sau khi lưu thay đổi thành công vào CSDL."
+            explanation: "Đúng: xóa mục cache giá ngay sau khi ghi CSDL thành công buộc lần đọc kế tiếp lấy giá mới nhất từ CSDL và vẫn giữ CSDL làm nguồn dữ liệu chuẩn."
+          - id: "B"
+            answer: "Tăng TTL cache giá lên một ngày sau khi lưu thay đổi vào CSDL."
+            explanation: "Sai: tăng thời gian sống của cache làm bản ghi giá cũ tồn tại lâu hơn, khiến người dùng tiếp tục thấy sai giá trong thời gian dài."
+          - id: "C"
+            answer: "Chỉ làm mới cache giá khi có lần khởi động lại ứng dụng."
+            explanation: "Sai: phụ thuộc vào việc khởi động lại ứng dụng khiến giá bán mới không thể hiển thị ngay sau khi quản trị viên lưu thay đổi."
+          - id: "D"
+            answer: "Cập nhật cache giá trước, ghi CSDL theo lô sau nhiều giờ."
+            explanation: "Sai: ghi cache trước và trì hoãn ghi CSDL dễ gây mất dữ liệu cập nhật nếu cache bị thu hồi hoặc khởi động lại trước khi kịp đồng bộ."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Bảo mật, quan sát hệ thống và triển khai an toàn"
+    questions:
+      - index: 0
+        question: "Dịch vụ xử lý ảnh cần đọc ảnh từ bucket nguồn và ghi ảnh thu nhỏ sang bucket đích. Cấp quyền nào tuân thủ nguyên tắc đặc quyền tối thiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép đọc và ghi trên cả bucket nguồn lẫn bucket đích."
+            explanation: "Sai: cấp thừa quyền ghi trên bucket nguồn và quyền đọc trên bucket đích, làm tăng rủi ro sửa xóa dữ liệu ngoài ý muốn nếu dịch vụ bị xâm nhập."
+          - id: "B"
+            answer: "Cho phép đọc mọi bucket và ghi vào riêng bucket đích."
+            explanation: "Sai: cho phép đọc mọi bucket vượt quá phạm vi tài nguyên cần thiết, khiến dịch vụ có thể truy cập dữ liệu nhạy cảm ở các bucket khác."
+          - id: "C"
+            answer: "Cho phép đọc riêng bucket nguồn và ghi vào mọi bucket."
+            explanation: "Sai: quyền ghi trên mọi bucket vượt quá phạm vi cần thiết và có thể làm ghi đè hoặc phá hỏng dữ liệu ở những bucket không liên quan."
+          - id: "D"
+            answer: "Cho phép đọc riêng bucket nguồn và ghi riêng bucket đích."
+            explanation: "Đúng: chính sách giới hạn chính xác cả hành động lẫn phạm vi tài nguyên đúng với nhu cầu nghiệp vụ của dịch vụ xử lý ảnh."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Ứng dụng container phải xoay vòng mật khẩu CSDL định kỳ mà không build lại image; đội bảo mật muốn giới hạn quyền đọc và kiểm toán truy cập. Phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu secret trong file mã hóa kèm image, thay khi phát hành image."
+            explanation: "Sai: đóng gói secret trong image khiến mỗi lần xoay vòng mật khẩu đều phải build lại image và không có kiểm toán truy cập tập trung khi runtime."
+          - id: "B"
+            answer: "Lưu secret trong kho riêng có IAM, ứng dụng nạp lại khi đổi."
+            explanation: "Đúng: kho quản lý secret hỗ trợ phân quyền theo IAM, ghi nhật ký kiểm toán truy cập và cho phép ứng dụng nạp mật khẩu mới mà không cần build lại image."
+          - id: "C"
+            answer: "Lưu secret trong biến build của image, thay khi build phiên bản."
+            explanation: "Sai: biến build gắn chặt vào quá trình tạo image nên không hỗ trợ đổi mật khẩu độc lập và dễ lộ thông tin nhạy cảm trong lịch sử layer của image."
+          - id: "D"
+            answer: "Lưu secret trong mã nguồn private, thay khi phát hành image."
+            explanation: "Sai: đưa secret vào mã nguồn làm lộ thông tin xác thực trong kho mã, thiếu kiểm soát truy cập runtime và buộc phải build lại image khi xoay vòng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Hệ thống microservice vi phạm SLO độ trễ p95 nhưng metric tổng CPU vẫn bình thường. Bộ tín hiệu nào giúp xác định dịch vụ gây chậm qua một request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết hợp metric độ trễ, log theo request ID và trace xuyên dịch vụ."
+            explanation: "Đúng: metric độ trễ giúp phát hiện mức vi phạm SLO, trace xuyên dịch vụ chỉ ra chặng xử lý chậm và log theo request ID cung cấp ngữ cảnh chi tiết của request đó."
+          - id: "B"
+            answer: "Kết hợp metric CPU, log theo tên máy và thống kê lỗi theo ngày."
+            explanation: "Sai: metric CPU không phản ánh nghẽn chờ mạng hay CSDL, log theo tên máy khó xâu chuỗi một request qua nhiều dịch vụ và thống kê lỗi ngày không chỉ ra độ trễ."
+          - id: "C"
+            answer: "Kết hợp metric lưu trữ, log ở gateway và kiểm tra DNS định kỳ."
+            explanation: "Sai: dữ liệu ở gateway và dung lượng lưu trữ không cho biết thời gian xử lý bên trong từng microservice hạ nguồn mà request đi qua."
+          - id: "D"
+            answer: "Kết hợp metric traffic, log triển khai và biểu đồ chi phí theo giờ."
+            explanation: "Sai: lưu lượng, lịch sử triển khai hay chi phí không đo trực tiếp thời gian phản hồi từng chặng của một request để khoanh vùng dịch vụ gây chậm."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi triển khai phiên bản mới của cổng thanh toán, nhóm muốn kiểm chứng trên một phần lưu lượng và tự quay lui nếu tỷ lệ lỗi tăng. Cách phát hành nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đẩy bản mới tới toàn bộ máy, kiểm tra lỗi khi quá trình kết thúc."
+            explanation: "Sai: cập nhật đồng loạt lên toàn bộ hệ thống khiến mọi giao dịch thanh toán đều chịu rủi ro ngay lập tức và không có bước kiểm chứng từng phần."
+          - id: "B"
+            answer: "Triển khai vào giờ ít tải, chỉ quay lui sau khi có báo cáo thủ công."
+            explanation: "Sai: chờ báo cáo và xử lý thủ công làm kéo dài thời gian lỗi, đồng thời không giới hạn lưu lượng thử nghiệm trên một phần nhỏ người dùng."
+          - id: "C"
+            answer: "Chuyển một ít lưu lượng sang bản mới, đo lỗi và rollback tự động."
+            explanation: "Đúng: phát hành kiểu canary giúp giới hạn phạm vi ảnh hưởng trên tỷ lệ lưu lượng nhỏ, theo dõi chỉ số lỗi và tự động hoàn tác khi vượt ngưỡng."
+          - id: "D"
+            answer: "Dừng hoàn toàn bản cũ, rồi chuyển tất cả lưu lượng sang bản mới."
+            explanation: "Sai: tắt toàn bộ bản cũ trước khi chuyển lưu lượng vừa gây gián đoạn dịch vụ vừa đẩy toàn bộ người dùng sang bản chưa được kiểm chứng."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Tự động hóa vận hành, tối ưu chi phí và Well-Architected"
+    questions:
+      - index: 0
+        question: "Các môi trường dev, staging và production thường lệch cấu hình mạng sau thao tác thủ công. Cách quản lý nào giúp giảm cấu hình trôi dạt lâu dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý hạ tầng bằng IaC có review thay đổi và áp dụng tự động."
+            explanation: "Đúng: định nghĩa hạ tầng bằng mã nguồn kết hợp kiểm duyệt thay đổi và triển khai tự động giúp các môi trường đồng nhất và dễ phát hiện cấu hình trôi dạt."
+          - id: "B"
+            answer: "Ghi nhật ký các thao tác trên console và lặp lại thủ công theo checklist."
+            explanation: "Sai: thao tác tay qua console theo checklist vẫn dễ sai sót, bỏ bước và không ngăn được việc chỉnh sửa trực tiếp gây lệch cấu hình theo thời gian."
+          - id: "C"
+            answer: "Sao chép image máy production để tạo máy ở môi trường còn lại."
+            explanation: "Sai: image máy ảo không quản lý cấu hình mạng cấp VPC, subnet hay rule định tuyến và còn mang theo thông số riêng của production sang dev hoặc staging."
+          - id: "D"
+            answer: "Lưu tài liệu cấu hình và sửa thủ công mỗi khi có khác biệt."
+            explanation: "Sai: tài liệu tĩnh nhanh chóng lỗi thời và việc đối chiếu, chỉnh sửa thủ công chỉ xử lý bị động sau khi cấu hình đã bị lệch."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Tác vụ tổng hợp báo cáo chỉ chạy hai giờ mỗi đêm; ban ngày gần như không dùng compute. Thiết kế nào tối ưu chi phí mà vẫn đáp ứng lịch chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ cụm compute chạy 24/7 và mua cam kết dài hạn để giảm giá."
+            explanation: "Sai: dù có giảm giá cam kết, việc chạy cụm liên tục 24/7 cho tác vụ chỉ dùng 2 giờ mỗi ngày vẫn gây lãng phí 22 giờ tài nguyên nhàn rỗi."
+          - id: "B"
+            answer: "Giữ máy chạy 24/7 và điều chỉnh kích thước mỗi tháng một lần."
+            explanation: "Sai: điều chỉnh kích thước theo tháng không giải quyết việc máy vẫn bật và tính phí suốt 22 giờ không xử lý công việc mỗi ngày."
+          - id: "C"
+            answer: "Giữ máy lớn chạy 24/7 để sẵn tài nguyên khi job bắt đầu."
+            explanation: "Sai: duy trì máy cấu hình lớn chạy cả ngày khi ban ngày không có tải làm tăng chi phí vận hành lên mức cao nhất mà không mang lại giá trị."
+          - id: "D"
+            answer: "Lập lịch chạy job trên compute theo nhu cầu rồi dừng khi hoàn tất."
+            explanation: "Đúng: cấp phát compute theo lịch chỉ trong hai giờ chạy job rồi dừng hoặc giải phóng giúp chỉ trả tiền cho thời gian sử dụng thực tế."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong buổi đánh giá Well-Architected, nhóm thấy tăng replica cải thiện độ trễ nhưng chi phí tăng. Quyết định nào cân bằng tốt hiệu năng và chi phí?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn số replica theo tải cực đại, chấp nhận chi phí duy trì tăng dài hạn."
+            explanation: "Sai: giữ số replica ở mức tải cực đại suốt thời gian dài gây dư thừa tài nguyên và đội chi phí vận hành khi lưu lượng hạ xuống."
+          - id: "B"
+            answer: "Chọn số replica theo ngân sách, chấp nhận vi phạm SLO giờ cao điểm."
+            explanation: "Sai: cắt giảm replica bất chấp SLO khiến hệ thống giảm chất lượng phục vụ và vi phạm cam kết độ trễ với người dùng trong giờ cao điểm."
+          - id: "C"
+            answer: "Chọn ngưỡng autoscaling từ thử tải và SLO, theo dõi chi phí thực tế."
+            explanation: "Đúng: kết hợp dữ liệu thử tải, mục tiêu SLO và giám sát chi phí giúp hệ thống tự mở rộng vừa đủ khi tải tăng và thu gọn để tránh lãng phí."
+          - id: "D"
+            answer: "Chọn số replica theo tải trung bình, giữ cấu hình cố định cả tháng."
+            explanation: "Sai: cấu hình cố định theo tải trung bình vừa thiếu năng lực xử lý vào giờ cao điểm vừa lãng phí tài nguyên vào những khung giờ tải thấp."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hóa đơn dạng ảnh được truy cập nhiều trong tháng đầu, sau đó rất ít nhưng phải lưu bảy năm và có thể khôi phục trong một ngày. Kiến trúc lưu trữ nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ toàn bộ ảnh ở đĩa block tốc độ cao trong suốt bảy năm."
+            explanation: "Sai: đĩa block tốc độ cao có chi phí mỗi GB cao và phù hợp cho hệ điều hành hoặc CSDL đang chạy, không tối ưu để lưu trữ dài hạn dữ liệu ít truy cập."
+          - id: "B"
+            answer: "Giữ ảnh trên object storage, dùng lifecycle sang lớp khôi phục trong ngày."
+            explanation: "Đúng: object storage đáp ứng truy cập nhanh ở tháng đầu và chính sách lifecycle tự động chuyển sang lớp lưu trữ lạnh giá rẻ giúp tối ưu chi phí suốt 7 năm mà vẫn khôi phục trong một ngày."
+          - id: "C"
+            answer: "Giữ toàn bộ ảnh ở cache của máy ứng dụng trong suốt bảy năm."
+            explanation: "Sai: cache trên máy ứng dụng có dung lượng hạn chế, không bền vững và không phù hợp cho yêu cầu lưu trữ tuân thủ dài hạn 7 năm."
+          - id: "D"
+            answer: "Giữ toàn bộ ảnh ở CSDL giao dịch lớp nóng trong suốt bảy năm."
+            explanation: "Sai: lưu trữ tệp ảnh lớn lâu dài trong CSDL giao dịch lớp nóng làm tăng mạnh chi phí lưu trữ và ảnh hưởng đến hiệu năng sao lưu, truy vấn."
+        correctAnswerId: "B"

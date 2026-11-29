@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổ chức Project, IAM và Mạng VPC trên Google Cloud"
+    questions:
+      - index: 0
+        question: "Khi một doanh nghiệp có nhiều nhóm sản phẩm và môi trường dev, staging, production trên Google Cloud, bạn sẽ tổ chức organization, folder, project, billing account và chính sách quản trị ra sao để phân quyền và kiểm soát chi phí rõ ràng?"
+        knowledge: "Phân cấp tài nguyên Google Cloud (Organization -> Folder -> Project -> Resource) và cơ chế kế thừa chính sách IAM cùng Organization Policy theo phân cấp; nguyên tắc tách project theo môi trường và nhóm sản phẩm để cô lập quyền, hạn mức (quota) và phạm vi mạng; cách liên kết Cloud Billing account, phân quyền quản trị tài chính tách biệt quản trị kỹ thuật và áp dụng nhãn (labels) phân bổ chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế IAM role và service account cho ứng dụng cùng quy trình CI/CD như thế nào để tuân thủ quyền tối thiểu, hạn chế khóa bí mật dài hạn và kiểm tra quyền truy cập thực tế?"
+        knowledge: "Phân biệt basic, predefined và custom IAM role cùng điều kiện IAM (IAM Conditions) để áp dụng quyền tối thiểu (least privilege); nguyên tắc dùng Service Account riêng cho từng workload kết hợp Workload Identity Federation hoặc Service Account Impersonation thay vì tải về khóa JSON dài hạn; cách kiểm toán và tinh gọn quyền thực tế bằng Policy Analyzer, IAM Recommender và Cloud Audit Logs."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Với ứng dụng ba tầng có cơ sở dữ liệu không được lộ ra Internet, bạn sẽ thiết kế VPC, subnet theo region, firewall rule, định tuyến, Cloud NAT và kết nối riêng tới dịch vụ cần thiết như thế nào?"
+        knowledge: "Đặc trưng mạng VPC toàn cục (global VPC) với subnet gắn theo region trên Google Cloud; cơ chế VPC Firewall Rules (hỗ trợ gắn theo Service Account hoặc network tag thay vì chỉ dải IP), định tuyến nội bộ và Cloud NAT cho kết nối ra ngoài không cần IP công cộng; các cơ chế truy cập nội bộ tới dịch vụ Google/quản lý như Private Google Access và Private Service Connect/Private Services Access."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Compute Engine, GKE, Cloud Run và Tự động hóa phát hành"
+    questions:
+      - index: 0
+        question: "Khi chuyển một API có lưu lượng biến động và một tác vụ nền cần kiểm soát hệ điều hành lên Google Cloud, bạn sẽ lựa chọn giữa Compute Engine, GKE và Cloud Run dựa trên những yêu cầu kỹ thuật và chi phí nào?"
+        knowledge: "Phổ trừu tượng hóa hạ tầng trên GCP từ IaaS (Compute Engine VM kiểm soát toàn bộ OS/kernel, Managed Instance Groups) đến CaaS (GKE điều phối container đa dịch vụ, trạng thái phức tạp) và serverless container (Cloud Run tự động scale về 0 hoặc theo concurrency); tiêu chí lựa chọn theo đặc thù tải biến động, thời gian chạy tối đa, nhu cầu tùy biến hệ điều hành, công sức vận hành và mô hình tính phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Đối với ứng dụng chạy trên GKE, bạn sẽ cân nhắc Autopilot hay Standard và thiết kế yêu cầu tài nguyên, tự động mở rộng, cập nhật phiên bản, khả năng chịu lỗi như thế nào?"
+        knowledge: "So sánh GKE Autopilot (Google quản lý node, tối ưu bảo mật và tính phí theo Pod requests) với GKE Standard (toàn quyền cấu hình node pool, kernel, GPU/DaemonSet); cơ chế cấu hình CPU/memory requests và limits kết hợp HPA/VPA/Cluster Autoscaler; chiến lược nâng cấp qua Release Channels và Maintenance Windows cùng thiết kế đa zone (regional cluster) và PodDisruptionBudget."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi phát hành phiên bản mới của dịch vụ Cloud Run, bạn sẽ kết hợp Cloud Build, Artifact Registry, quản lý quyền triển khai và phân chia lưu lượng giữa các revision ra sao để kiểm chứng thay đổi và quay lui an toàn?"
+        knowledge: "Chuỗi phát hành bất biến trên GCP: build và quét lỗ hổng image qua Cloud Build, lưu trữ có phiên bản tại Artifact Registry và triển khai bằng Service Account có quyền giới hạn (như roles/run.developer và iam.serviceAccountUser); mô hình revision bất biến của Cloud Run cho phép gắn tag kiểm thử, chia phần trăm lưu lượng (traffic splitting) kiểu canary và chuyển hướng lưu lượng quay lui tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Lưu trữ Cloud Storage, Cơ sở dữ liệu và Pub/Sub"
+    questions:
+      - index: 0
+        question: "Một hệ thống lưu tệp người dùng trên Cloud Storage với tần suất truy cập giảm theo thời gian; bạn sẽ thiết kế kiểm soát truy cập, mã hóa, versioning, lifecycle và storage class như thế nào để cân bằng an toàn với chi phí?"
+        knowledge: "Mô hình phân quyền Uniform bucket-level access kết hợp IAM và Signed URLs cho truy cập tạm thời; tùy chọn mã hóa mặc định (Google-managed) so với CMEK qua Cloud KMS; bảo vệ dữ liệu trước xóa/ghi đè nhầm bằng Object Versioning và Bucket Lock; đánh đổi giữa các storage class (Standard, Nearline, Coldline, Archive) về phí lưu trữ, phí truy xuất và thời gian lưu tối thiểu khi thiết lập Object Lifecycle Management."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi chọn giữa Cloud SQL, Firestore và Spanner cho các tính năng có mô hình truy vấn và yêu cầu giao dịch khác nhau, bạn sẽ đánh giá khả năng nhất quán, mở rộng, độ sẵn sàng và công sức vận hành ra sao?"
+        knowledge: "Đặc trưng mô hình dữ liệu và giao dịch của từng dịch vụ: Cloud SQL (CSDL quan hệ SQL có giới hạn scale dọc/read replica), Firestore (NoSQL tài liệu, truy vấn theo chỉ mục, đồng bộ thời gian thực, tự động mở rộng) và Cloud Spanner (quan hệ phân tán toàn cầu, giao dịch ACID nhất quán mạnh/external consistency, mở rộng ngang không giới hạn); đánh đổi chi phí cố định, độ trễ ghi và công sức quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong kiến trúc xử lý sự kiện bất đồng bộ có nhiều dịch vụ tiêu thụ thông điệp qua Pub/Sub, bạn sẽ thiết kế subscription, retry, xử lý thông điệp trùng lặp và dead-letter topic như thế nào để tránh mất hoặc xử lý sai dữ liệu?"
+        knowledge: "Ngữ nghĩa phân phối at-least-once của Cloud Pub/Sub và cách dùng nhiều subscription độc lập trên cùng một topic (fan-out) với pull/push; cơ chế ack deadline, chính sách retry với exponential backoff và chuyển thông điệp lỗi lặp lại sang Dead-Letter Topic (DLT); yêu cầu thiết kế consumer lũy đẳng (idempotent) kết hợp ordering key hoặc exactly-once delivery để chống trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giám sát độ tin cậy, Khả năng phục hồi và Tối ưu chi phí"
+    questions:
+      - index: 0
+        question: "Khi tỷ lệ lỗi và độ trễ của API tăng sau một đợt phát hành, bạn sẽ kết hợp Cloud Monitoring, Cloud Logging, Cloud Trace và các SLI/SLO như thế nào để khoanh vùng sự cố và thiết lập cảnh báo có ý nghĩa?"
+        knowledge: "Liên kết tín hiệu quan sát trong Cloud Observability: Cloud Monitoring theo dõi SLI/SLO và tỷ lệ tiêu hao error budget, Cloud Logging lọc log có cấu trúc theo mức độ và trường ngữ cảnh phát hành/revision, Cloud Trace phân tích độ trễ từng span qua các dịch vụ; nguyên tắc thiết kế alerting policy dựa trên burn-rate của SLO để phát hiện sớm tác động người dùng và giảm nhiễu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một zone hoặc region gặp sự cố, bạn sẽ xác định RPO/RTO và thiết kế sao lưu, phục hồi dữ liệu, phân bố dịch vụ cùng chuyển hướng lưu lượng trên Google Cloud như thế nào để kiểm chứng khả năng phục hồi?"
+        knowledge: "Phạm vi tài nguyên theo zone, region và multi-region trên GCP gắn với mục tiêu RPO/RTO; kiến trúc chống lỗi cấp zone (regional MIG, regional GKE, Cloud SQL HA) và cấp region (sao lưu/replica liên vùng, Cloud Storage dual/multi-region); cơ chế chuyển hướng lưu lượng qua Cloud Load Balancing toàn cầu và quy trình diễn tập phục hồi định kỳ (disaster recovery testing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi hóa đơn Google Cloud tăng nhanh dù số người dùng không thay đổi nhiều, bạn sẽ dùng Cloud Billing, budget alert, nhãn phân bổ chi phí và dữ liệu xuất sang BigQuery ra sao để tìm nguyên nhân và đánh giá rightsizing hoặc cam kết sử dụng?"
+        knowledge: "Cơ chế kiểm soát và phân tích chi phí trên GCP: Budget Alerts kết hợp thông báo Pub/Sub, gắn labels nhất quán trên tài nguyên và xuất chi tiết hóa đơn (Cloud Billing export) sang BigQuery để truy vấn theo SKU, project, label và xu hướng egress/storage/compute; phương pháp đánh giá đề xuất rightsizing từ Recommender trước khi khóa cam kết sử dụng (Committed Use Discounts)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

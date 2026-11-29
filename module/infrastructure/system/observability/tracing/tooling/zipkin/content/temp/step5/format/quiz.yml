@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm Distributed Tracing, Trace, Span và Quan hệ Cha-Con"
+    questions:
+      - index: 0
+        question: "Distributed tracing giúp người vận hành hiểu điều gì trong kiến trúc nhiều dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số request mà từng máy chủ nhận trong một khoảng thời gian."
+            explanation: "Sai vì đếm tổng số request theo thời gian là nhiệm vụ điển hình của metrics (counter/rate), không cho biết mối liên kết nhân quả của từng request qua các service."
+          - id: "B"
+            answer: "Đường đi và thời gian xử lý của một request qua nhiều dịch vụ."
+            explanation: "Đúng vì distributed tracing liên kết các span từ đầu đến cuối một yêu cầu, giúp thấy rõ request đi qua những service nào, mất bao nhiêu thời gian ở từng chặng và lỗi phát sinh ở đâu."
+          - id: "C"
+            answer: "Trạng thái cấu hình và phiên bản triển khai của từng service."
+            explanation: "Sai vì thông tin cấu hình và phiên bản triển khai thuộc hệ thống quản lý cấu hình hoặc metadata triển khai, không phải mục tiêu cốt lõi của distributed tracing."
+          - id: "D"
+            answer: "Mức sử dụng CPU và bộ nhớ của mọi container trong cụm."
+            explanation: "Sai vì theo dõi CPU và RAM là chỉ số hạ tầng (infrastructure metrics), không mô tả luồng thực thi của một request phân tán."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một trace trong Zipkin thường gồm những thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhiều metric series có chung tên service và instance."
+            explanation: "Sai vì Zipkin lưu trữ dữ liệu trace gồm các span có thời điểm bắt đầu và thời lượng, không phải tập hợp time series metrics."
+          - id: "B"
+            answer: "Một log record duy nhất chứa toàn bộ request payload."
+            explanation: "Sai vì một trace phân tán trải qua nhiều tiến trình và thao tác khác nhau nên không thể biểu diễn cấu trúc lồng nhau chỉ bằng một dòng log đơn lẻ."
+          - id: "C"
+            answer: "Nhiều span liên quan cùng mô tả một luồng công việc."
+            explanation: "Đúng vì một trace là cây (DAG) các span chia sẻ chung `traceId`, trong đó mỗi span ghi nhận một bước hoặc lời gọi RPC/HTTP/DB của cùng một luồng xử lý."
+          - id: "D"
+            answer: "Các dependency được suy ra từ tên host và port."
+            explanation: "Sai vì đồ thị dependency trong Zipkin được tổng hợp từ các span đã ghi nhận (`localEndpoint` và `remoteEndpoint`), chứ bản thân một trace không cấu thành từ danh sách host/port."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một span trong distributed tracing đại diện cho điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một operation có thời điểm bắt đầu và thời lượng."
+            explanation: "Đúng vì span là đơn vị công việc cơ bản nhất trong tracing, ghi lại một thao tác cụ thể (như xử lý HTTP request, gọi RPC, truy vấn DB) kèm `timestamp`, `duration` và ngữ cảnh liên kết."
+          - id: "B"
+            answer: "Một nhóm metric được tổng hợp theo service và endpoint."
+            explanation: "Sai vì span đại diện cho một lần thực thi đơn lẻ của operation chứ không phải số liệu tổng hợp nhiều request."
+          - id: "C"
+            answer: "Một bản ghi log bất kỳ được gửi từ ứng dụng nguồn."
+            explanation: "Sai vì log record phản ánh một sự kiện rời rạc tại một thời điểm, còn span có khoảng thời gian thực thi và cấu trúc cha-con trong trace."
+          - id: "D"
+            answer: "Một kết nối TCP tồn tại trong toàn bộ vòng đời ứng dụng."
+            explanation: "Sai vì span gắn với vòng đời một thao tác hoặc yêu cầu cụ thể, không phải kết nối TCP kéo dài suốt thời gian chạy tiến trình."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trường `traceId` trong các span liên quan có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định duy nhất service tạo ra span đầu tiên."
+            explanation: "Sai vì `traceId` được giữ nguyên và truyền qua toàn bộ các service tham gia xử lý yêu cầu chứ không dùng để định danh tên service đầu tiên."
+          - id: "B"
+            answer: "Liên kết các span thuộc cùng một trace."
+            explanation: "Đúng vì tất cả span sinh ra trong cùng một yêu cầu xuyên dịch vụ đều chia sẻ chung `traceId` (64-bit hoặc 128-bit hex), cho phép Zipkin gom chúng lại thành một trace hoàn chỉnh."
+          - id: "C"
+            answer: "Biểu diễn quan hệ trực tiếp giữa span cha và span con."
+            explanation: "Sai vì quan hệ trực tiếp giữa cha và con được xác định bằng cặp `id` của span cha và `parentId` trên span con, không chỉ dựa vào `traceId`."
+          - id: "D"
+            answer: "Lưu thời gian bắt đầu của request xuyên dịch vụ."
+            explanation: "Sai vì `traceId` là mã định danh duy nhất của trace, còn thời điểm bắt đầu được lưu ở trường `timestamp` của từng span."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trường `parentId` của span thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ID của service nhận request tiếp theo trong chuỗi."
+            explanation: "Sai vì tên service được lưu trong `localEndpoint.serviceName` hoặc `remoteEndpoint.serviceName`, không nằm ở `parentId`."
+          - id: "B"
+            answer: "ID của trace gốc được tạo ở gateway."
+            explanation: "Sai vì định danh của cả trace được lưu trong trường `traceId`, còn `parentId` là ID của một span cụ thể."
+          - id: "C"
+            answer: "ID của span cha trực tiếp trong cùng trace."
+            explanation: "Đúng vì `parentId` tham chiếu tới `id` của span đã gọi hoặc kích hoạt span hiện tại, giúp dựng lại cấu trúc cây cha-con trên biểu đồ waterfall."
+          - id: "D"
+            answer: "ID của exporter gửi span tới Zipkin collector."
+            explanation: "Sai vì `parentId` là quan hệ logic giữa các span trong ứng dụng, không liên quan đến thành phần exporter vận chuyển span."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một root span trong trace thường có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không có `parentId` vì nó khởi đầu trace."
+            explanation: "Đúng vì root span là span gốc mở đầu cho toàn bộ trace nên không có span cha nào đứng trước; trong JSON Zipkin v2 trường `parentId` sẽ được bỏ qua."
+          - id: "B"
+            answer: "Có `parentId` trỏ tới chính `traceId` của nó."
+            explanation: "Sai vì `parentId` phải trỏ tới span ID của span cha hoặc vắng mặt đối với root span; đặt bằng `traceId` sẽ gây hiểu nhầm cấu trúc cây."
+          - id: "C"
+            answer: "Luôn có kind là `SERVER` bất kể vị trí xử lý."
+            explanation: "Sai vì root span có thể mang kind `SERVER` (khi nhận request từ client bên ngoài), `CLIENT`, `PRODUCER`, `CONSUMER` hoặc không có kind (span nội bộ từ job/CLI)."
+          - id: "D"
+            answer: "Không có timestamp hoặc duration trong dữ liệu."
+            explanation: "Sai vì root span vẫn ghi nhận thời điểm bắt đầu (`timestamp`) và tổng thời gian thực thi (`duration`) của thao tác gốc."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Quan hệ cha-con giữa các span giúp ích gì khi xem trace?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thể hiện thứ tự gọi lồng nhau giữa các operation."
+            explanation: "Đúng vì cây cha-con cho phép Zipkin UI hiển thị dạng waterfall phân cấp, giúp nhìn rõ thao tác nào gọi thao tác nào và phần thời gian nào thuộc về con hoặc chi phí chờ mạng."
+          - id: "B"
+            answer: "Tự động chứng minh mọi span con chạy tuần tự."
+            explanation: "Sai vì một span cha có thể khởi tạo nhiều span con chạy song song (concurrent/async), điều này chỉ biết được khi so sánh `timestamp` và `duration` của chúng."
+          - id: "C"
+            answer: "Thay thế việc truyền trace context giữa các dịch vụ."
+            explanation: "Sai vì muốn thiết lập được đúng `traceId` và `parentId` giữa hai dịch vụ thì bắt buộc phải có context propagation qua header/metadata."
+          - id: "D"
+            answer: "Gộp thời gian các span thành một metric duy nhất."
+            explanation: "Sai vì quan hệ cha-con giữ nguyên cấu trúc từng span riêng lẻ để phân tích chi tiết độ trễ chứ không gộp thành một metric."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Mô hình Dữ liệu Span Zipkin v2"
+    questions:
+      - index: 0
+        question: "Trường `kind` trong mô hình span Zipkin thường mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mức độ nghiêm trọng của lỗi trong service tạo span."
+            explanation: "Sai vì lỗi trên span thường được đánh dấu qua `tags.error` chứ không dùng trường `kind`."
+          - id: "B"
+            answer: "Định dạng lưu trữ được dùng cho span trong backend."
+            explanation: "Sai vì `kind` thuộc ngữ nghĩa giao tiếp của từng span trong mô hình Zipkin v2, không liên quan đến định dạng lưu trữ của Elasticsearch hay MySQL."
+          - id: "C"
+            answer: "Chính sách retention áp dụng cho trace hiện tại."
+            explanation: "Sai vì chính sách lưu giữ dữ liệu (retention) được cấu hình ở phía storage backend, không nằm trên từng span."
+          - id: "D"
+            answer: "Vai trò span như CLIENT, SERVER, PRODUCER hoặc CONSUMER."
+            explanation: "Đúng vì trong Zipkin v2, `kind` xác định vai trò giao tiếp của span (gửi yêu cầu đồng bộ CLIENT/SERVER hoặc truyền thông điệp bất đồng bộ PRODUCER/CONSUMER) để UI và dependency graph hiểu đúng chiều gọi."
+        correctAnswerId: "D"
+      - index: 1
+        question: "`localEndpoint` của span Zipkin thường chứa thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Địa chỉ backend lưu trữ span và cổng truy vấn."
+            explanation: "Sai vì `localEndpoint` mô tả service ứng dụng tạo ra span chứ không phải địa chỉ của Zipkin server hay database lưu trữ."
+          - id: "B"
+            answer: "Tên operation cùng thời lượng đã được chuẩn hóa."
+            explanation: "Sai vì tên thao tác nằm ở trường `name` và thời lượng nằm ở `duration`, không thuộc đối tượng `localEndpoint`."
+          - id: "C"
+            answer: "Danh sách service con được gọi trong trace."
+            explanation: "Sai vì mỗi span chỉ đại diện cho một thao tác và `localEndpoint` chỉ ghi nhận nút cục bộ tạo ra span đó."
+          - id: "D"
+            answer: "Thông tin service, IP và cổng của nút sinh ra span."
+            explanation: "Đúng vì đối tượng `localEndpoint` trong Zipkin v2 chứa `serviceName`, `ipv4`/`ipv6` và `port` của tiến trình đã ghi nhận span, đóng vai trò khóa chính khi tìm kiếm theo service trên Zipkin UI."
+        correctAnswerId: "D"
+      - index: 2
+        question: "`remoteEndpoint` thường giúp xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Peer hoặc endpoint ở phía bên kia của lời gọi."
+            explanation: "Đúng vì `remoteEndpoint` ghi nhận thông tin định danh (`serviceName`, IP, port) của dịch vụ hoặc tài nguyên ở đầu kia kết nối (như database, message broker hoặc service đích chưa instrumented), giúp vẽ đồ thị dependency chính xác."
+          - id: "B"
+            answer: "Process ID và phiên bản JVM của service hiện tại."
+            explanation: "Sai vì thông tin về tiến trình cục bộ thuộc về `tags` hoặc `localEndpoint`, không phải `remoteEndpoint`."
+          - id: "C"
+            answer: "Trace ID và parent ID của span đang hiển thị."
+            explanation: "Sai vì `traceId` và `parentId` là các trường cấp cao nhất của span JSON để liên kết cây trace."
+          - id: "D"
+            answer: "Địa chỉ nơi Zipkin UI được triển khai."
+            explanation: "Sai vì `remoteEndpoint` mô tả đối tác giao tiếp mạng của thao tác được trace trong ứng dụng, không liên quan tới nơi triển khai Zipkin UI."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong mô hình Zipkin v2, `timestamp` và `duration` thường dùng đơn vị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Millisecond cho thời điểm và nanosecond cho duration."
+            explanation: "Sai vì Zipkin v2 thống nhất sử dụng microsecond cho cả hai trường thời gian, không trộn lẫn millisecond và nanosecond."
+          - id: "B"
+            answer: "Microsecond cho thời điểm và thời lượng span."
+            explanation: "Đúng vì theo đặc tả Zipkin v2 API, `timestamp` (tính từ epoch) và `duration` đều dùng đơn vị microsecond (phần triệu giây) ở kiểu số nguyên."
+          - id: "C"
+            answer: "Second cho thời điểm và millisecond cho duration."
+            explanation: "Sai vì đơn vị giây quá thô cho độ trễ RPC/HTTP và không đúng với chuẩn Zipkin v2."
+          - id: "D"
+            answer: "Nanosecond cho cả timestamp và duration."
+            explanation: "Sai vì nanosecond thường dùng trong định dạng nội bộ của OpenTelemetry protobuf (OTLP), còn khi xuất sang Zipkin v2 exporter phải quy đổi về microsecond."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong span Zipkin v2, `annotations` thường biểu diễn dữ liệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các cặp key-value mô tả thuộc tính ổn định của service."
+            explanation: "Sai vì cặp key-value gắn với span nằm ở trường `tags`, còn `annotations` dùng để ghi mốc sự kiện theo thời gian."
+          - id: "B"
+            answer: "Các sự kiện gắn với timestamp và giá trị mô tả."
+            explanation: "Đúng vì mỗi phần tử trong `annotations` của Zipkin v2 gồm `timestamp` (microsecond) và chuỗi `value`, dùng để đánh dấu thời điểm xảy ra các sự kiện bên trong span (tương đương Span Events trong OpenTelemetry)."
+          - id: "C"
+            answer: "Các metric histogram được thu thập trong span."
+            explanation: "Sai vì Zipkin span model không lưu metric histogram trong trường `annotations`."
+          - id: "D"
+            answer: "Các quy tắc sampling đã áp dụng cho trace."
+            explanation: "Sai vì trạng thái sampling được truyền qua context hoặc ghi ở tag/debug flag, không lưu dưới dạng danh sách `annotations`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trường `tags` trong span Zipkin thường dùng để lưu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách span con và thứ tự thực hiện của chúng."
+            explanation: "Sai vì cấu trúc cây span con được dựng từ `id` và `parentId` của từng span riêng biệt gửi lên Zipkin."
+          - id: "B"
+            answer: "Timestamp bắt đầu và duration của span."
+            explanation: "Sai vì hai giá trị này nằm ở các trường số cấp cao nhất là `timestamp` và `duration` của đối tượng span."
+          - id: "C"
+            answer: "Địa chỉ IP cùng port của storage backend."
+            explanation: "Sai vì thông tin kết nối tới Zipkin storage thuộc cấu hình server Zipkin, không gắn vào `tags` của span."
+          - id: "D"
+            answer: "Metadata dạng key-value gắn với span."
+            explanation: "Đúng vì `tags` là map key-value dạng chuỗi (như `http.method`, `http.status_code`, `db.system`, `error`) giúp bổ sung ngữ cảnh chi tiết và hỗ trợ lọc/tìm kiếm trace trên Zipkin UI."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Một cách phổ biến để ghi nhận thông tin lỗi trên span Zipkin là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `traceId` thành chuỗi `error` để đánh dấu trace."
+            explanation: "Sai vì `traceId` bắt buộc phải là chuỗi hex 16 hoặc 32 ký tự hợp lệ để liên kết span, đặt thành `error` sẽ làm hỏng trace."
+          - id: "B"
+            answer: "Gắn tag `error` cùng thông tin lỗi phù hợp."
+            explanation: "Đúng vì Zipkin UI nhận diện span lỗi thông qua sự hiện diện của tag `error` (thường mang thông điệp lỗi hoặc mã trạng thái), từ đó tô đỏ span và hỗ trợ lọc trace lỗi."
+          - id: "C"
+            answer: "Đổi `parentId` thành ID của service gây lỗi."
+            explanation: "Sai vì `parentId` dùng để chỉ span cha; thay đổi nó làm gãy cấu trúc cây trace."
+          - id: "D"
+            answer: "Xóa duration để UI nhận diện span thất bại."
+            explanation: "Sai vì xóa `duration` không biểu thị lỗi mà chỉ làm mất thông tin thời gian xử lý của span."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Truyền Ngữ cảnh (B3, W3C traceparent), Async và Bảo mật Baggage"
+    questions:
+      - index: 0
+        question: "B3 multi-header propagation thường dùng nhóm header nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`traceparent`, `tracestate` và `baggage` theo W3C."
+            explanation: "Sai vì đây là bộ header thuộc chuẩn W3C Trace Context và W3C Baggage, không phải định dạng B3 của Zipkin."
+          - id: "B"
+            answer: "`X-B3-TraceId`, `X-B3-SpanId`, `X-B3-ParentSpanId` và `X-B3-Sampled`."
+            explanation: "Đúng vì đặc tả B3 multi-header tách từng trường ngữ cảnh thành các HTTP header riêng bắt đầu bằng tiền tố `X-B3-` (gồm TraceId, SpanId, tùy chọn ParentSpanId, Sampled và Flags)."
+          - id: "C"
+            answer: "`X-Request-Id`, `X-Session-Id` và `X-User-Id`."
+            explanation: "Sai vì đây là các header tương quan hoặc định danh ứng dụng tùy chỉnh, không chứa cấu trúc trace/span ID và cờ sampling của B3."
+          - id: "D"
+            answer: "`Zipkin-Trace`, `Zipkin-Span` và `Zipkin-Parent`."
+            explanation: "Sai vì Zipkin chuẩn hóa việc truyền ngữ cảnh bằng bộ header B3 (`X-B3-*` hoặc `b3`), không dùng tiền tố `Zipkin-*`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "B3 single-header format truyền context bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa toàn bộ span JSON vào header `b3` của request."
+            explanation: "Sai vì truyền cả JSON span vào mọi HTTP request gây phình kích thước header và lộ chi tiết nội bộ; B3 single-header chỉ chứa chuỗi định danh gọn nhẹ."
+          - id: "B"
+            answer: "Chỉ truyền trace ID, còn span ID luôn được tạo ở server."
+            explanation: "Sai vì bắt buộc phải truyền cả span ID hiện tại thì service nhận mới biết gán `parentId` cho span của mình để nối đúng cây gọi."
+          - id: "C"
+            answer: "Mã hóa service name và duration trong một header duy nhất."
+            explanation: "Sai vì duration chưa tồn tại tại thời điểm đang gọi đi và tên service không nằm trong header `b3`."
+          - id: "D"
+            answer: "Gói trace ID, span ID và sampling state trong header `b3`."
+            explanation: "Đúng vì định dạng B3 single-header gộp thành một chuỗi phân cách bằng dấu gạch ngang trong header `b3` (dạng `{TraceId}-{SpanId}-{SamplingState}-{ParentSpanId}`), giúp giảm số header khi truyền qua mạng hoặc message queue."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Header W3C `traceparent` chứa thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace ID, service name, span name và duration."
+            explanation: "Sai vì `traceparent` là header lan truyền ngữ cảnh nhẹ nên không mang `serviceName`, `spanName` hay `duration`."
+          - id: "B"
+            answer: "Sampling probability, baggage và địa chỉ collector."
+            explanation: "Sai vì baggage đi qua header `baggage` riêng, còn `traceparent` không chứa tỷ lệ sampling hay địa chỉ collector."
+          - id: "C"
+            answer: "Phiên bản, định danh trace/span cha và flags."
+            explanation: "Đúng vì cấu trúc chuẩn của W3C `traceparent` gồm 4 phần `{version}-{trace-id}-{parent-id}-{trace-flags}`, trong đó `trace-flags` biểu thị trạng thái sampled (`01` hoặc `00`)."
+          - id: "D"
+            answer: "Parent ID, endpoint IP, port và timestamp của span."
+            explanation: "Sai vì IP, port và timestamp thuộc dữ liệu của span gửi về collector chứ không truyền trong `traceparent`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Propagator trong tracing SDK có nhiệm vụ chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu span vào backend và truy vấn trace theo ID."
+            explanation: "Sai vì lưu trữ và truy vấn span là vai trò của Zipkin collector, storage và query service."
+          - id: "B"
+            answer: "Inject context vào carrier và extract từ carrier."
+            explanation: "Đúng vì TextMapPropagator chịu trách nhiệm tuần tự hóa (inject) trace context đang chạy vào carrier (như HTTP headers, Kafka headers) ở phía gửi và giải mã (extract) ở phía nhận để nối tiếp trace."
+          - id: "C"
+            answer: "Tính latency giữa các service từ timestamp của log."
+            explanation: "Sai vì propagator chỉ truyền ngữ cảnh định danh trace/span qua ranh giới tiến trình, không phân tích log để tính độ trễ."
+          - id: "D"
+            answer: "Chọn index hoặc table để lưu span trong Zipkin."
+            explanation: "Sai vì việc đánh chỉ mục và lưu span vào table/index thuộc về tầng storage của Zipkin server."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi request chuyển qua HTTP client sang service khác, context propagation giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Service nhận luôn tạo trace ID mới và tách khỏi request gốc."
+            explanation: "Sai vì nếu tạo `traceId` mới thì hai phần xử lý sẽ tách thành hai trace rời rạc, mất khả năng theo dõi xuyên dịch vụ."
+          - id: "B"
+            answer: "Service nhận tiếp tục trace hiện tại với quan hệ span phù hợp."
+            explanation: "Đúng vì khi HTTP client inject `traceId` và `spanId` hiện tại vào header, service đích extract ra và tạo span con giữ nguyên `traceId` cùng `parentId` trỏ về span phía client."
+          - id: "C"
+            answer: "Client truyền toàn bộ log history để server dựng lại trace."
+            explanation: "Sai vì chỉ cần truyền vài chục byte định danh context qua header; mỗi service sẽ tự đẩy span của mình về Zipkin để ghép lại theo `traceId`."
+          - id: "D"
+            answer: "Collector tự suy ra parent span từ địa chỉ IP của client."
+            explanation: "Sai vì nhiều request đồng thời cùng xuất phát từ một IP client nên không thể suy ra chính xác quan hệ cha-con của từng request nếu thiếu trace context header."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi công việc được chuyển sang thread hoặc executor bất đồng bộ, cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một Zipkin server riêng cho từng thread trong ứng dụng."
+            explanation: "Sai vì mọi thread trong ứng dụng đều gửi span về chung một Zipkin collector, vấn đề là ngữ cảnh tracing thường gắn với ThreadLocal của luồng gốc."
+          - id: "B"
+            answer: "Dùng chung một span object mutable cho mọi request đồng thời."
+            explanation: "Sai vì dùng chung một span mutable cho các request khác nhau sẽ làm lẫn lộn `traceId`, tags và thời lượng giữa nhiều luồng."
+          - id: "C"
+            answer: "Truyền hoặc khôi phục tracing context trên luồng thực thi mới."
+            explanation: "Đúng vì ngữ cảnh span hiện hành thường lưu trong ThreadLocal hoặc Reactor Context; khi chuyển sang executor/thread pool mới cần wrap tác vụ (như `Context.taskWrapping` hoặc Micrometer Context Propagation) để không làm đứt trace."
+          - id: "D"
+            answer: "Tắt propagation vì thread mới không thể thuộc trace cũ."
+            explanation: "Sai vì các tác vụ bất đồng bộ sinh ra từ một request vẫn là một phần của cùng luồng nghiệp vụ và cần được ghi nhận trong cùng trace."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Baggage trong tracing thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế trace ID và span ID trong mọi protocol."
+            explanation: "Sai vì baggage chỉ mang cặp key-value nghiệp vụ bổ sung; việc liên kết cây span vẫn phụ thuộc hoàn toàn vào `traceId` và `spanId`."
+          - id: "B"
+            answer: "Lưu toàn bộ span đã hoàn tất trước khi export."
+            explanation: "Sai vì bộ đệm span trước khi export nằm ở SpanProcessor/BatchSpanProcessor trong SDK chứ không nằm trong baggage."
+          - id: "C"
+            answer: "Mô tả cấu trúc index của storage backend."
+            explanation: "Sai vì baggage là cơ chế truyền metadata theo luồng request giữa các dịch vụ, không liên quan đến schema của storage backend."
+          - id: "D"
+            answer: "Truyền metadata theo context qua các dịch vụ."
+            explanation: "Đúng vì baggage cho phép gắn các cặp key-value (như `tenant_id`, `feature_flag`, `canary_group`) đi kèm ngữ cảnh trace qua các hop để dịch vụ downstream có thể đọc hoặc gắn vào tag/log mà không cần sửa chữ ký API."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Vì sao không nên đưa token hoặc dữ liệu cá nhân nhạy cảm vào baggage?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Baggage chỉ được lưu cục bộ nên không thể bảo vệ bằng TLS."
+            explanation: "Sai vì baggage được truyền qua header mạng giữa các dịch vụ nên vẫn đi trên kênh TLS nếu kết nối dùng HTTPS, rủi ro nằm ở phạm vi lan truyền và lưu vết."
+          - id: "B"
+            answer: "Zipkin tự động mã hóa mọi baggage trước khi hiển thị."
+            explanation: "Sai vì Zipkin không tự động mã hóa nội dung baggage; hơn nữa dữ liệu baggage thường được truyền ở dạng plaintext trong HTTP headers."
+          - id: "C"
+            answer: "Baggage chỉ chứa số liệu nên không thể mang dữ liệu nhạy cảm."
+            explanation: "Sai vì baggage lưu chuỗi key-value tùy ý nên hoàn toàn có thể vô tình mang token, email hoặc số định danh cá nhân nếu lập trình viên đưa vào."
+          - id: "D"
+            answer: "Baggage có thể lan truyền rộng và bị ghi nhận ở nhiều hệ thống."
+            explanation: "Đúng vì baggage tự động truyền qua mọi lời gọi downstream (kể cả bên thứ ba), dễ bị ghi lại vào access log của proxy, log ứng dụng hoặc tags của span, gây rò rỉ dữ liệu nhạy cảm."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Chiến lược Sampling (Head-based và Tail-based)"
+    questions:
+      - index: 0
+        question: "Sampling trong distributed tracing nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm số trace để cân bằng chi phí và quan sát."
+            explanation: "Đúng vì ở hệ thống lưu lượng cao, lưu 100% span gây tốn lớn CPU, băng thông mạng và dung lượng storage; sampling giúp giữ lại một tỷ lệ đại diện hoặc các trace quan trọng (lỗi/chậm) trong ngân sách cho phép."
+          - id: "B"
+            answer: "Giảm số span trong một trace nhưng luôn giữ mọi trace ID."
+            explanation: "Sai vì loại bỏ ngẫu nhiên span bên trong một trace sẽ tạo ra trace cụt thiếu mắt xích; sampling chuẩn luôn quyết định giữ hoặc bỏ nguyên vẹn cả trace."
+          - id: "C"
+            answer: "Nén payload span trước khi truyền tới collector."
+            explanation: "Sai vì nén dữ liệu là kỹ thuật vận chuyển (như gzip) ở reporter/exporter, không phải mục tiêu của sampling."
+          - id: "D"
+            answer: "Chọn service nào được phép gửi request qua gateway."
+            explanation: "Sai vì kiểm soát quyền truy cập dịch vụ là nhiệm vụ của API gateway hoặc chính sách xác thực/phân quyền, không phải sampling."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Head-based sampling thường đưa ra quyết định khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sớm khi trace bắt đầu hoặc span đầu tiên được tạo."
+            explanation: "Đúng vì head-based sampling quyết định ngay tại điểm khởi tạo root span (dựa trên xác suất hoặc quy tắc đầu vào), rồi truyền cờ quyết định đó qua context tới mọi service phía sau."
+          - id: "B"
+            answer: "Sau khi toàn bộ trace hoàn tất và mọi span đã đến storage."
+            explanation: "Sai vì việc chờ thu thập đủ toàn bộ span rồi mới quyết định giữ hay bỏ là cơ chế của tail-based sampling."
+          - id: "C"
+            answer: "Sau khi Zipkin UI tính được latency của từng service."
+            explanation: "Sai vì Zipkin UI chỉ hiển thị dữ liệu đã được collector ghi vào storage sau khi sampling xong."
+          - id: "D"
+            answer: "Chỉ khi Elasticsearch từ chối lưu một số span."
+            explanation: "Sai vì lỗi ghi ở storage backend là sự cố vận hành chứ không phải thời điểm kích hoạt head-based sampling."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tail-based sampling khác head-based sampling ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn quyết định trước khi span đầu tiên được tạo."
+            explanation: "Sai vì quyết định trước khi có dữ liệu kết quả là đặc trưng của head-based sampling, khiến không thể biết trước trace có lỗi hay chậm hay không."
+          - id: "B"
+            answer: "Chỉ chọn span theo tên service mà không xét trace."
+            explanation: "Sai vì tail-based sampling đánh giá chính sách dựa trên toàn bộ tập span thuộc cùng một trace (như có span lỗi, độ trễ tổng vượt ngưỡng)."
+          - id: "C"
+            answer: "Được thực hiện duy nhất trong trình duyệt Zipkin UI."
+            explanation: "Sai vì tail sampling là thành phần xử lý ở tầng collector pipeline trước khi ghi vào storage, không chạy trên trình duyệt."
+          - id: "D"
+            answer: "Quyết định sau khi có dữ liệu của toàn trace."
+            explanation: "Đúng vì tail-based sampling đệm tạm tất cả span của cùng trace trong một khoảng chờ trước khi quyết định giữ hay bỏ, nhờ đó giữ được 100% trace lỗi hoặc latency cao dù lưu lượng tổng rất lớn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Tail sampling trong hệ sinh thái OpenTelemetry thường được triển khai ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong thành phần processor lấy mẫu cuối luồng của OTel Collector."
+            explanation: "Đúng vì tail sampling cần gom span từ nhiều service khác nhau qua một tầng tập trung có bộ nhớ đệm trạng thái, nên thường đặt `tail_sampling` processor tại OpenTelemetry Collector gateway (kèm định tuyến theo `traceId`) trước khi export sang Zipkin."
+          - id: "B"
+            answer: "Trong Zipkin UI bằng cách ẩn span sau khi truy vấn."
+            explanation: "Sai vì ẩn hiển thị trên UI không giảm được chi phí truyền tải, xử lý và lưu trữ dữ liệu ở backend."
+          - id: "C"
+            answer: "Trong Elasticsearch mapping khi document được index."
+            explanation: "Sai vì Elasticsearch mapping chỉ định nghĩa kiểu dữ liệu và cách đánh chỉ mục document, không thực hiện gom nhóm theo trace để lấy mẫu."
+          - id: "D"
+            answer: "Trong HTTP client trước khi inject trace context."
+            explanation: "Sai vì tại thời điểm HTTP client gửi request đi thì các span downstream chưa được thực thi nên không thể thực hiện tail sampling ở đây."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi một trace không được sampled, điều gì vẫn có thể được thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn export toàn bộ span nhưng bỏ qua trace ID."
+            explanation: "Sai vì mục tiêu của not-sampled là không export span để tiết kiệm chi phí; hơn nữa span không có `traceId` là không hợp lệ."
+          - id: "B"
+            answer: "Xóa mọi trace header khỏi request tiếp theo."
+            explanation: "Sai vì xóa header làm mất khả năng đồng nhất quyết định không-lấy-mẫu ở service kế tiếp (khiến service sau có thể tưởng là request mới và tự lấy mẫu lại) và làm mất `traceId` dùng để đối chiếu log."
+          - id: "C"
+            answer: "Tự đổi sampling decision thành sampled ở mỗi service."
+            explanation: "Sai vì thay đổi tùy tiện quyết định ở service sau sẽ tạo ra trace bị khuyết phần đầu và phá vỡ nhất quán của head sampling."
+          - id: "D"
+            answer: "Vẫn propagate context dù không export span."
+            explanation: "Đúng vì ngay cả khi cờ sampled là `0` (not sampled), các service vẫn truyền tiếp `traceId`, `spanId` và cờ `Sampled=0` để các bước sau tuân thủ quyết định không export và vẫn giữ được `traceId` cho correlation trong logs."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Kiến trúc Zipkin Collector, Storage, Query API v2 và Retention"
+    questions:
+      - index: 0
+        question: "Zipkin collector chịu trách nhiệm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo metric hệ thống cho từng JVM đang chạy."
+            explanation: "Sai vì thu thập metric JVM là vai trò của Micrometer/JMX exporter bên trong ứng dụng, không phải của Zipkin collector."
+          - id: "B"
+            answer: "Phát trace context vào mọi request outbound của ứng dụng."
+            explanation: "Sai vì inject trace context vào request outbound diễn ra ngay trong ứng dụng thông qua tracing SDK/library."
+          - id: "C"
+            answer: "Nhận span đã instrument rồi chuyển tiếp tới storage."
+            explanation: "Đúng vì Zipkin collector là tầng tiếp nhận span qua HTTP (`POST /api/v2/spans`) hoặc message broker (Kafka, RabbitMQ), xác thực/giải mã định dạng rồi ghi vào thành phần storage."
+          - id: "D"
+            answer: "Hiển thị biểu đồ waterfall và form tìm kiếm cho người dùng."
+            explanation: "Sai vì hiển thị giao diện tìm kiếm và biểu đồ waterfall là nhiệm vụ của Zipkin query service và UI."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Thành phần storage trong kiến trúc Zipkin có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu span để có thể truy vấn sau khi collector nhận dữ liệu."
+            explanation: "Đúng vì storage (như In-Memory, MySQL, Cassandra hoặc Elasticsearch/OpenSearch) lưu trữ và đánh chỉ mục các span mà collector tiếp nhận để query API có thể tìm kiếm và dựng lại trace khi cần."
+          - id: "B"
+            answer: "Tạo span trong ứng dụng trước khi HTTP request bắt đầu."
+            explanation: "Sai vì việc tạo span là trách nhiệm của thư viện instrumentation trong ứng dụng nguồn."
+          - id: "C"
+            answer: "Inject B3 header vào request giữa các service."
+            explanation: "Sai vì inject B3 header là chức năng của propagator trong tracing SDK tại ứng dụng."
+          - id: "D"
+            answer: "Tự quyết định lỗi nào được gắn vào span."
+            explanation: "Sai vì trạng thái lỗi được ứng dụng hoặc middleware ghi vào span tại thời điểm thực thi trước khi gửi tới Zipkin."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Zipkin query service và UI chủ yếu phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu nhận span trực tiếp từ mọi ứng dụng instrumented."
+            explanation: "Sai vì việc tiếp nhận span đầu vào từ các ứng dụng là trách nhiệm của Zipkin collector."
+          - id: "B"
+            answer: "Thay thế SDK để tự tạo span trong JVM."
+            explanation: "Sai vì Zipkin UI và query service chạy tách biệt như máy chủ quan sát, không thể thay thế instrumentation bên trong tiến trình JVM."
+          - id: "C"
+            answer: "Cấu hình firewall và TLS cho các service trong hệ thống."
+            explanation: "Sai vì cấu hình mạng, firewall và chứng chỉ TLS thuộc tầng hạ tầng/proxy chứ không nằm trong Zipkin UI."
+          - id: "D"
+            answer: "Tìm trace, xem span và phân tích quan hệ cùng thời lượng."
+            explanation: "Đúng vì Zipkin query service cung cấp các endpoint `/api/v2/*` và giao diện web UI giúp lọc trace theo service, span, tags, thời lượng, xem waterfall và đồ thị phụ thuộc giữa các dịch vụ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "HTTP endpoint `POST /api/v2/spans` của Zipkin thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả danh sách service đã được ghi nhận."
+            explanation: "Sai vì truy vấn danh sách tên service sử dụng phương thức `GET /api/v2/services`."
+          - id: "B"
+            answer: "Truy vấn trace theo service và khoảng thời gian."
+            explanation: "Sai vì tìm kiếm trace theo tham số lọc sử dụng `GET /api/v2/traces`."
+          - id: "C"
+            answer: "Nhận dữ liệu span gửi tới collector."
+            explanation: "Đúng vì `POST /api/v2/spans` là API ingest chuẩn của Zipkin v2 dùng để reporter hoặc OpenTelemetry Collector Zipkin exporter đẩy mảng span (JSON hoặc Protobuf) vào Zipkin collector."
+          - id: "D"
+            answer: "Tạo dependency graph từ các span đã lưu."
+            explanation: "Sai vì lấy dữ liệu đồ thị phụ thuộc giữa các dịch vụ sử dụng endpoint `GET /api/v2/dependencies`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "API `GET /api/v2/traces` thường phục vụ thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy vấn các trace phù hợp với tham số tìm kiếm."
+            explanation: "Đúng vì `GET /api/v2/traces` hỗ trợ truy vấn danh sách trace từ storage theo các bộ lọc như `serviceName`, `spanName`, `annotationQuery`, `minDuration`, `endTs`, `lookback` và `limit`."
+          - id: "B"
+            answer: "Gửi batch span mới từ ứng dụng vào collector."
+            explanation: "Sai vì gửi batch span mới vào collector phải dùng phương thức `POST /api/v2/spans`."
+          - id: "C"
+            answer: "Cập nhật sampling probability của mọi service."
+            explanation: "Sai vì Zipkin query API v2 không đóng vai trò máy chủ điều khiển cấu hình sampling từ xa cho các ứng dụng."
+          - id: "D"
+            answer: "Xóa các span đã quá thời hạn retention."
+            explanation: "Sai vì quá trình dọn dẹp dữ liệu hết hạn được thực hiện bằng cơ chế TTL/ILM của backend lưu trữ, không qua `GET /api/v2/traces`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Zipkin API `GET /api/v2/services` thường trả về dữ liệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách trace ID còn đang nằm trong collector queue."
+            explanation: "Sai vì endpoint này truy vấn từ dữ liệu đã lưu trong storage để phục vụ dropdown chọn service trên UI, không đọc hàng đợi nội bộ của collector."
+          - id: "B"
+            answer: "Danh sách exporter và receiver trong OpenTelemetry Collector."
+            explanation: "Sai vì cấu hình component của OpenTelemetry Collector là nội bộ của tiến trình Collector, Zipkin API không biết tới danh sách này."
+          - id: "C"
+            answer: "Danh sách service name được biết tới trong storage."
+            explanation: "Đúng vì `GET /api/v2/services` trả về mảng tên các service (`localEndpoint.serviceName`) đã được ghi nhận trong storage để người dùng hoặc công cụ bên ngoài lọc tìm trace."
+          - id: "D"
+            answer: "Danh sách index cùng shard của Elasticsearch."
+            explanation: "Sai vì thông tin index và shard là chi tiết quản trị nội bộ của cụm Elasticsearch chứ không phải dữ liệu trả về từ Zipkin API v2."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Endpoint dependencies của Zipkin thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy vấn quan hệ service theo thời gian."
+            explanation: "Đúng vì `GET /api/v2/dependencies` trả về các cạnh liên kết cha-con giữa `parent` và `child` service cùng số lượng lời gọi/lỗi trong khoảng thời gian truy vấn để vẽ bản đồ phụ thuộc kiến trúc."
+          - id: "B"
+            answer: "Liệt kê các span con của một trace cụ thể."
+            explanation: "Sai vì muốn xem toàn bộ các span thuộc một trace cụ thể theo ID cần gọi `GET /api/v2/trace/{traceId}`."
+          - id: "C"
+            answer: "Đọc baggage đã được inject vào request."
+            explanation: "Sai vì endpoint dependencies tổng hợp số lượng lời gọi giữa các service từ các span đã lưu, không đọc trực tiếp baggage của request."
+          - id: "D"
+            answer: "Tính sampling rate cho từng endpoint HTTP."
+            explanation: "Sai vì Zipkin không tính toán và trả về cấu hình sampling rate cho các ứng dụng qua endpoint dependencies."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Vì sao storage in-memory phù hợp hơn cho demo hoặc thử nghiệm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự mở rộng qua nhiều node mà không cần cấu hình."
+            explanation: "Sai vì in-memory storage chỉ nằm cục bộ trong RAM của một tiến trình Zipkin duy nhất, không chia sẻ trạng thái hay scale ngang qua nhiều node."
+          - id: "B"
+            answer: "Gọn nhẹ, không cần DB ngoài và chấp nhận mất dữ liệu khi dừng."
+            explanation: "Đúng vì chế độ `STORAGE_TYPE=mem` khởi chạy cực nhanh chỉ với một container/JAR mà không cần cài Elasticsearch hay MySQL, nhưng toàn bộ span nằm trên heap (giới hạn số lượng) và sẽ mất khi restart."
+          - id: "C"
+            answer: "Bảo đảm retention dài hạn và backup tự động."
+            explanation: "Sai vì lưu trong RAM hoàn toàn không bền vững và sẽ mất sạch dữ liệu khi tiến trình tắt hoặc tràn bộ nhớ đệm vòng."
+          - id: "D"
+            answer: "Tối ưu cho truy vấn lịch sử lớn trên production."
+            explanation: "Sai vì production cần backend bền vững và có khả năng đánh chỉ mục lớn như Elasticsearch/OpenSearch hoặc Cassandra."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi triển khai Zipkin production, retention thường được kiểm soát ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong trường `parentId` của từng span."
+            explanation: "Sai vì `parentId` chỉ lưu ID của span cha để dựng cây trace, không chứa thông số thời gian lưu trữ."
+          - id: "B"
+            answer: "Trong B3 header được gửi từ ứng dụng."
+            explanation: "Sai vì B3 header chỉ truyền trace context và trạng thái sampling giữa các dịch vụ trong lúc chạy request."
+          - id: "C"
+            answer: "Trong cấu hình của backend lưu trữ được chọn."
+            explanation: "Đúng vì mỗi storage backend có cơ chế quản lý vòng đời dữ liệu riêng, như ILM/ISM hoặc xóa index theo ngày trên Elasticsearch/OpenSearch, hay TTL trên bảng Cassandra."
+          - id: "D"
+            answer: "Trong refresh interval của Zipkin UI."
+            explanation: "Sai vì refresh interval trên giao diện web chỉ kiểm soát tần suất cập nhật hiển thị của trình duyệt, không quyết định thời hạn xóa dữ liệu trong DB."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Tích hợp Java/Spring/Micrometer/OTel và Điều tra Sự cố Trace"
+    questions:
+      - index: 0
+        question: "Một trace thiếu span giữa hai service thường nên được điều tra từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng độ rộng waterfall trong UI để hiện span bị ẩn."
+            explanation: "Sai vì span không xuất hiện là do chưa được tạo, chưa nối ngữ cảnh hoặc bị rơi trên đường gửi, không phải do độ rộng hiển thị của giao diện."
+          - id: "B"
+            answer: "Kiểm tra context, quyết định sample và luồng gửi."
+            explanation: "Đúng vì thiếu span thường do 3 nguyên nhân chính: HTTP/messaging client hoặc async thread không propagate context, cấu hình sampling không đồng nhất giữa các service, hoặc reporter/exporter gặp lỗi mạng/queue đầy khi đẩy về Zipkin."
+          - id: "C"
+            answer: "Đổi trace ID của service downstream cho trùng upstream."
+            explanation: "Sai vì không thể tự ý gán thủ công `traceId` ở downstream; phải sửa cấu hình propagator/instrumentation để context được tự động inject và extract đúng cách."
+          - id: "D"
+            answer: "Xóa storage index rồi khởi động lại toàn bộ ứng dụng."
+            explanation: "Sai vì xóa index làm mất cả dữ liệu trace lịch sử mà không giải quyết được nguyên nhân đứt gãy context propagation hoặc lỗi exporter."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Clock skew giữa các máy có thể gây ảnh hưởng gì khi xem trace?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace ID bị thay đổi mỗi khi request đi qua máy khác."
+            explanation: "Sai vì `traceId` là chuỗi định danh ngẫu nhiên được truyền qua header, hoàn toàn không phụ thuộc vào đồng hồ hệ thống của từng máy."
+          - id: "B"
+            answer: "Sampling decision tự đổi từ sampled sang not sampled."
+            explanation: "Sai vì quyết định sampling dựa vào cờ trong context hoặc quy tắc lấy mẫu chứ không phụ thuộc vào độ lệch đồng hồ giữa hai host."
+          - id: "C"
+            answer: "Zipkin tự loại mọi span có timestamp ở máy khác."
+            explanation: "Sai vì Zipkin vẫn lưu và hiển thị các span từ nhiều máy khác nhau, thậm chí có thuật toán hiệu chỉnh (clock skew correction) để hỗ trợ sắp xếp."
+          - id: "D"
+            answer: "Timeline có thể lệch do timestamp giữa các host."
+            explanation: "Đúng vì nếu đồng hồ NTP giữa client và server bị lệch, span con ở server có thể hiển thị bắt đầu trước cả span cha ở client hoặc kết thúc sau khi cha đã xong trên biểu đồ waterfall."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Micrometer Tracing trong Spring Boot đóng vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế Zipkin storage bằng registry metrics trong JVM."
+            explanation: "Sai vì Micrometer Tracing là facade cho distributed tracing (không phải storage backend thay thế Zipkin), tách biệt với MeterRegistry của metrics."
+          - id: "B"
+            answer: "Chỉ thu thập log và chuyển chúng thành trace khi lỗi."
+            explanation: "Sai vì Micrometer Tracing tạo và quản lý vòng đời span cùng context propagation cho mọi request được sample, không chỉ chuyển đổi log khi có lỗi."
+          - id: "C"
+            answer: "API tracing và bridge tới tracer triển khai."
+            explanation: "Đúng vì Micrometer Tracing cung cấp lớp trừu tượng (Observation/Tracer API) thống nhất cho ứng dụng Spring Boot và dùng bridge (như `micrometer-tracing-bridge-brave` hoặc `micrometer-tracing-bridge-otel`) để ủy quyền cho Brave hoặc OpenTelemetry tạo và xuất span sang Zipkin."
+          - id: "D"
+            answer: "Tạo dashboard Zipkin mà không cần instrument ứng dụng."
+            explanation: "Sai vì vẫn cần thư viện instrumentation (Spring Boot Actuator/Observation + bridge + Zipkin reporter/exporter) để sinh và gửi dữ liệu trace."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi dùng OpenTelemetry Java với Zipkin exporter, exporter có nhiệm vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo HTTP server span cho mọi request mà không cần instrumentation."
+            explanation: "Sai vì tạo HTTP span là nhiệm vụ của phần instrumentation (Java agent hoặc thư viện Spring/Servlet instrumentation), không phải của exporter."
+          - id: "B"
+            answer: "Chuyển span đến Jaeger collector theo giao thức OTLP."
+            explanation: "Sai vì để gửi dữ liệu chuẩn OTLP tới OpenTelemetry Collector hoặc Jaeger OTLP endpoint cần dùng `OtlpGrpcSpanExporter` hoặc `OtlpHttpSpanExporter`, không phải Zipkin exporter."
+          - id: "C"
+            answer: "Chuyển các span đã kết thúc tới Zipkin collector theo định dạng hỗ trợ."
+            explanation: "Đúng vì `ZipkinSpanExporter` chuyển đổi các `SpanData` đã hoàn tất của OpenTelemetry sang mô hình span Zipkin v2 và gửi qua HTTP tới endpoint `/api/v2/spans` của Zipkin collector."
+          - id: "D"
+            answer: "Chuyển span thành metric rồi gửi tới Prometheus backend."
+            explanation: "Sai vì chuyển span thành RED metrics là vai trò của spanmetrics connector trong OTel Collector, còn Zipkin exporter chỉ gửi dữ liệu span tới Zipkin."
+        correctAnswerId: "C"

@@ -1,0 +1,418 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm runtime, vòng đời và cơ chế thực thi"
+    questions:
+      - index: 0
+        question: "Theo bạn, runtime của một chương trình bao gồm những gì, và ranh giới của nó với mã nguồn, bản dựng và hệ điều hành nằm ở đâu?"
+        knowledge: "Khái niệm toàn diện về Runtime System (môi trường thực thi): bao gồm toàn bộ hạ tầng hoạt động lúc chương trình chạy — từ trình nạp, bộ quản lý bộ nhớ/GC, bộ lập lịch tác vụ nhẹ, thư viện nền chuẩn, máy ảo/trình thông dịch (nếu có) đến trạng thái tiến trình và cấu hình động. Mã nguồn là đặc tả tĩnh, bản dựng (build artifact) là mã đã biên dịch/đóng gói, còn hệ điều hành cung cấp tài nguyên phần cứng và giao diện syscall bên dưới lớp runtime của chương trình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ mô tả vòng đời của một chương trình từ thao tác khởi chạy đến khi kết thúc như thế nào?"
+        knowledge: "Chu trình sống của thực thể đang chạy (Program Execution Lifecycle): hệ điều hành tạo tiến trình và cấp không gian địa chỉ -> loader nạp tệp thực thi/bytecode và liên kết thư viện -> khởi tạo môi trường runtime và biến tĩnh -> thực thi hàm khởi đầu (entry point), xử lý tác vụ, cấp phát tài nguyên và I/O -> nhận tín hiệu dừng hoặc hoàn tất công việc -> chạy dọn dẹp tài nguyên (graceful teardown) và trả mã thoát (exit status) về tiến trình cha."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Hệ điều hành, bộ xử lý và các thư viện hệ thống phối hợp ra sao để một chương trình thực thi?"
+        knowledge: "Kiến trúc phối hợp ba tầng khi thực thi: CPU trực tiếp giải mã và chạy tập lệnh trong thanh ghi/cache ở chế độ user mode; thư viện hệ thống cung cấp các hàm chuẩn hóa (quản lý heap user-space, bọc giao diện hệ điều hành); khi cần tài nguyên đặc quyền (mở tệp, mạng, tạo luồng, cấp thêm trang nhớ), lời gọi chuyển qua ranh giới system call để kernel của hệ điều hành kiểm tra quyền, điều phối phần cứng và trả kết quả về."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Vì sao cùng một bản chương trình có thể chạy ổn định trên môi trường này nhưng gặp lỗi trên môi trường khác?"
+        knowledge: "Các nguồn sai lệch môi trường thực thi ngoài mã chương trình: khác biệt kiến trúc CPU hoặc phiên bản hệ điều hành/ABI, thiếu hoặc lệch phiên bản thư viện liên kết động, biến môi trường/locale/múi giờ không đồng nhất, giới hạn tài nguyên khác nhau (RAM, số file descriptor, CPU quota), quyền truy cập filesystem/mạng khác biệt hoặc dữ liệu/tải thực tế kích hoạt nhánh xử lý chưa từng gặp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt thời điểm xây dựng, thời điểm nạp chương trình và thời điểm thực thi như thế nào?"
+        knowledge: "Ba pha tách biệt trong vòng đời phần mềm: Build-time (biên dịch, tối ưu tĩnh, đóng gói phụ thuộc, nhúng hằng số cố định); Load-time (hệ điều hành hoặc runtime ánh xạ mã vào bộ nhớ, phân giải địa chỉ và nạp thư viện chia sẻ, kiểm tra tương thích ABI/bytecode); Run-time (chương trình nhận đầu vào thật, nạp cấu hình động, cấp phát bộ nhớ trên heap, JIT compile nếu có và phản hồi sự kiện hệ thống)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Các mô hình thực thi trực tiếp mã máy, qua máy ảo phần mềm và qua bộ thông dịch khác nhau ra sao về yêu cầu runtime?"
+        knowledge: "Ba mô hình thực thi tổng quát: Native machine code biên dịch trước (AOT) có runtime rất gọn (chủ yếu khởi tạo stack/heap, tương tác libc/OS) cho thời gian khởi động tức thì nhưng phụ thuộc chặt ISA/OS; Máy ảo phần mềm (VM/bytecode) đòi hỏi runtime nặng hơn để xác minh bytecode, quản lý bộ nhớ tự động và biên dịch JIT nhằm đổi lấy tính di động và tối ưu thích ứng; Bộ thông dịch (Interpreter) đọc và thực thi trực tiếp AST/mã nguồn từng bước, linh hoạt cao nhưng tốn chi phí giải mã lặp lại lúc chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Trong những trường hợp nào việc biên dịch tại thời điểm chạy đem lại lợi ích hoặc phát sinh chi phí?"
+        knowledge: "Đánh đổi của Just-In-Time (JIT) Compilation ở runtime tổng quát: mang lại lợi ích khi các đoạn mã nóng (hot path) chạy lặp lại nhiều lần và có thể tối ưu hóa dựa trên dữ liệu thực tế lúc chạy (profile-guided inlining, devirtualization, tối ưu đúng kiến trúc CPU máy đích); ngược lại phát sinh chi phí tăng độ trễ khởi động/warm-up, tiêu tốn thêm RAM cho code cache và bộ biên dịch nền, cùng biến động CPU trong giai đoạn biên dịch."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bộ phận nạp chương trình cần thực hiện những việc gì trước khi ứng dụng bắt đầu xử lý công việc?"
+        knowledge: "Các bước chuẩn bị của Program Loader trước điểm vào `main`: đọc header định dạng thực thi (như ELF/PE/Mach-O), thiết lập vùng không gian địa chỉ ảo (ánh xạ code, data, BSS khởi tạo 0), nạp các thư viện dùng chung phụ thuộc và thực hiện relocation sửa địa chỉ biểu tượng, khởi tạo ngăn xếp chính cùng các đối số dòng lệnh (`argv`) và biến môi trường (`envp`), rồi chuyển điều khiển vào mã khởi động của runtime."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Thư viện dùng chung và liên kết động ảnh hưởng thế nào đến quá trình khởi động và vận hành chương trình?"
+        knowledge: "Tác động của Dynamic Linking lên runtime: ưu điểm là tiết kiệm dung lượng đĩa và RAM vật lý (nhiều tiến trình cùng chia sẻ một bản nạp thư viện chỉ đọc trong bộ nhớ) và có thể vá lỗi bảo mật thư viện hệ thống mà không cần biên dịch lại ứng dụng; nhược điểm là tăng thời gian khởi động để phân giải biểu tượng (symbol resolution), phụ thuộc vào phiên bản ABI tại máy đích (dependency hell) và rủi ro nạp nhầm thư viện độc hại qua đường dẫn tìm kiếm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ điều tra thế nào nếu chương trình chỉ báo thiếu thư viện sau khi chuyển sang môi trường triển khai?"
+        knowledge: "Quy trình chẩn đoán lỗi liên kết động trên máy đích: kiểm tra chính xác tên thư viện và phiên bản SONAME/DLL mà bản dựng yêu cầu (bằng công cụ đọc metadata phụ thuộc như `ldd`/`readelf` trên POSIX hoặc kiểm tra dependency manifest trên Windows), xác minh thư viện đó có tồn tại đúng kiến trúc (32/64-bit) trong các đường dẫn tìm kiếm chuẩn của loader hay không, kiểm tra biến đường dẫn thư viện/cache loader và đối chiếu sự sai khác phiên bản giữa môi trường build và môi trường chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Tiến trình, luồng, lập lịch và mô hình đồng thời"
+    questions:
+      - index: 0
+        question: "Một tiến trình sở hữu những loại tài nguyên nào, và nó khác một luồng thực thi ở những điểm gì?"
+        knowledge: "Phân tách ranh giới sở hữu tài nguyên và đơn vị lập lịch: Tiến trình (Process) là đơn vị cô lập sở hữu không gian địa chỉ ảo riêng, bảng file/socket/handle mở, định danh bảo mật, biến môi trường và mã thực thi; Luồng (Thread) là đơn vị thực thi được CPU lập lịch bên trong một tiến trình, dùng chung không gian địa chỉ và tài nguyên mở của tiến trình đó nhưng có ngăn xếp (stack), con trỏ lệnh và tập thanh ghi CPU riêng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi nào nên tách các thành phần phần mềm thành nhiều tiến trình, và cách tổ chức đó tạo ra những chi phí nào?"
+        knowledge: "Tiêu chí tách đa tiến trình (Multi-process Isolation): nên tách khi cần cô lập lỗi (một thành phần crash hoặc rò rỉ bộ nhớ không kéo sập toàn hệ thống), cô lập bảo mật (sandbox thành phần xử lý dữ liệu không tin cậy với quyền tối thiểu), hoặc chạy song song độc lập tránh khóa toàn cục; chi phí phát sinh gồm tiêu tốn nhiều RAM hơn cho không gian địa chỉ/runtime riêng, khởi tạo chậm hơn và tốn chi phí tuần tự hóa/chuyển ngữ cảnh khi giao tiếp liên tiến trình (IPC)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bộ lập lịch CPU của hệ điều hành ảnh hưởng thế nào đến thời gian phản hồi của một chương trình?"
+        knowledge: "Ảnh hưởng của lịch trình thực thi lên độ trễ: ngay cả khi tác vụ đã sẵn sàng chạy (runnable), thời gian phản hồi phụ thuộc vào thời điểm scheduler cấp lõi CPU, độ dài lượng tử thời gian (time slice), mức độ ưu tiên của tiến trình, tình trạng hàng đợi chạy (runqueue contention) khi nhiều tác vụ CPU-bound tranh giành ít lõi, và khả năng giành quyền ưu tiên (preemption) cho các tác vụ tương tác vừa thức dậy sau I/O."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Chuyển ngữ cảnh xảy ra trong những tình huống nào và tác động gì đến hiệu năng?"
+        knowledge: "Nguyên nhân và chi phí Context Switch: xảy ra khi tác vụ tự nguyện nhường CPU (chờ I/O, chờ khóa đồng bộ, ngủ theo timer) hoặc bị cưỡng bức thu hồi (hết time slice, ngắt phần cứng, luồng ưu tiên cao hơn sẵn sàng). Chi phí gồm phần trực tiếp (lưu/khôi phục thanh ghi và chuyển sang kernel) và phần gián tiếp lớn hơn nhiều là làm nguội CPU L1/L2 cache, mất dự đoán nhánh (branch predictor) và tốn lượt tra cứu TLB nếu đổi tiến trình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt xử lý đồng thời và xử lý song song như thế nào qua một ví dụ phần mềm thực tế?"
+        knowledge: "Phân biệt bản chất kiến trúc và thực thi: Xử lý đồng thời (Concurrency) là cấu trúc cho phép chương trình quản lý và tiến triển nhiều tác vụ đan xen nhau trong cùng khoảng thời gian (ví dụ một máy chủ web đơn luồng dùng event loop tiếp nhận và xử lý xen kẽ hàng nghìn kết nối mạng khi chờ I/O); Xử lý song song (Parallelism) là nhiều tác vụ thực sự tính toán cùng lúc về mặt vật lý trên nhiều lõi CPU (ví dụ chia mảng dữ liệu lớn cho nhiều worker cùng tính đồng thời)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Những yếu tố nào giúp bạn lựa chọn giữa đa luồng, đa tiến trình và vòng lặp sự kiện cho một khối lượng công việc?"
+        knowledge: "Khung lựa chọn mô hình đồng thời theo đặc tính workload: Vòng lặp sự kiện (Event Loop / Non-blocking Async I/O) tối ưu cho I/O-bound có độ đồng thời rất lớn (hàng vạn kết nối) với bộ nhớ thấp nhưng không được chạy tác vụ CPU nặng làm nghẽn loop; Đa luồng (Multi-threading) phù hợp khi cần vừa tận dụng đa lõi CPU vừa chia sẻ bộ nhớ trực tiếp với chi phí giao tiếp thấp; Đa tiến trình (Multi-processing) phù hợp khi cần cô lập lỗi/bảo mật hoặc tận dụng đa lõi mà không chia sẻ trạng thái phức tạp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Vì sao một chương trình có thể phải chờ I/O kéo dài trong khi CPU vẫn còn nhiều thời gian rảnh?"
+        knowledge: "Sự tách rời giữa thời gian chờ thiết bị và chu kỳ tính toán: các thao tác đĩa, mạng hoặc chờ khóa đồng bộ đặt luồng vào trạng thái ngủ (blocked/waiting) và rời khỏi hàng đợi CPU; trong lúc chờ thiết bị ngoại vi hoặc dịch vụ từ xa phản hồi (tính bằng mili-giây đến giây), CPU vẫn hoàn toàn nhàn rỗi nếu chương trình không có luồng hay tác vụ độc lập nào khác sẵn sàng thực thi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Khi một luồng bị chặn, hệ quả đối với các công việc khác phụ thuộc thế nào vào mô hình thực thi?"
+        knowledge: "Bán kính ảnh hưởng của thao tác chặn (Blocking Call) theo mô hình runtime: trong mô hình đơn luồng/event loop (hoặc hệ thống dùng M:N user-space task mà gọi nhầm blocking syscall trực tiếp), một thao tác chặn làm đóng băng toàn bộ hàng đợi sự kiện và các công việc khác trên luồng đó; trong mô hình 1:1 OS thread pool, chỉ luồng đó ngủ còn OS lập lịch luồng khác chạy — nhưng nếu toàn bộ pool bị chặn hết thì hệ thống vẫn bị cạn worker và ngừng phản hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Đồng bộ hóa, tranh chấp tài nguyên và kiểm soát tải"
+    questions:
+      - index: 0
+        question: "Tranh chấp dữ liệu có thể xảy ra như thế nào khi nhiều tác vụ cùng thay đổi trạng thái dùng chung?"
+        knowledge: "Cơ chế phát sinh Data Race và Race Condition: các thao tác logic như đọc-kiểm tra-cập nhật không mang tính nguyên tử ở cấp lệnh máy; khi hai luồng thực thi đan xen nhau hoặc chạy song song trên nhiều lõi mà thiếu đồng bộ, dữ liệu ghi sau có thể đè mất cập nhật của luồng trước, hoặc luồng đọc nhìn thấy trạng thái dở dang/cũ trong cache từng lõi CPU (thiếu memory visibility)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ đánh giá và lựa chọn cơ chế đồng bộ nào khi nhiều tác vụ cùng truy cập một tài nguyên?"
+        knowledge: "Lựa chọn cơ chế đồng bộ hóa tương xứng mức tranh chấp và mẫu truy cập: tránh chia sẻ trạng thái (dùng bất biến hoặc message passing/actor) nếu có thể; với cập nhật biến đếm/cờ đơn giản dùng phép toán atomic/lock-free; với vùng đọc nhiều ghi ít dùng Read-Write Lock; với vùng găng ngắn dùng Mutex; với giới hạn N slot đồng thời dùng Semaphore; và luôn giữ thời gian giữ khóa ngắn nhất, tránh thực hiện I/O bên trong khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Những điều kiện nào có thể dẫn đến deadlock, và bạn sẽ nhận diện nó trong chương trình đang chạy ra sao?"
+        knowledge: "Bốn điều kiện đồng thời gây Deadlock (Mutual Exclusion, Hold and Wait, No Preemption, Circular Wait) và cách chẩn đoán lúc chạy: tiến trình giữ CPU gần 0% và ngừng xử lý yêu cầu mới dù không chờ I/O mạng; khi lấy thread dump/stack trace tất cả các luồng, thấy một nhóm luồng đang dừng ở hàm chờ khóa tạo thành vòng tròn phụ thuộc nhau (luồng A giữ khóa 1 chờ khóa 2, luồng B giữ khóa 2 chờ khóa 1)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Livelock và starvation biểu hiện như thế nào, và chúng khác deadlock ở điểm nào?"
+        knowledge: "Phân biệt ba lỗi không tiến triển: Deadlock khiến các luồng đứng yên hoàn toàn ở trạng thái bị chặn chờ khóa; Livelock vẫn cho thấy hoạt động CPU/thay đổi trạng thái liên tục (hai tác vụ liên tục nhường hoặc thử lại đúng nhịp va chạm nhau) nhưng không tác vụ nào hoàn tất công việc; Starvation xảy ra khi một tác vụ hợp lệ bị các tác vụ khác ưu tiên cao hơn hoặc chiếm khóa không công bằng liên tục chen ngang khiến nó bị bỏ đói vô thời hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi hàng đợi công việc liên tục tăng, bạn sẽ tìm nguyên nhân và quyết định cách xử lý như thế nào?"
+        knowledge: "Phân tích mất cân bằng tốc độ (Little's Law — tốc độ đến > tốc độ xử lý): đo lưu lượng đầu vào vs thông lượng hoàn thành và độ trễ từng bước xử lý để xác định nguyên nhân (tăng đột biến traffic, suy giảm tốc độ worker do I/O/DB chậm, hoặc kẹt lock/GC); sau đó chọn giải pháp tương ứng như mở rộng worker (nếu còn tài nguyên), tối ưu điểm nghẽn, áp dụng backpressure lên nguồn phát hoặc từ chối tải dư (load shedding) để bảo vệ độ trễ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn kiểm soát áp lực ngược ra sao khi tốc độ tạo công việc vượt quá khả năng xử lý của chương trình?"
+        knowledge: "Cơ chế Backpressure chống tràn bộ nhớ và sập dây chuyền: thay thế mọi hàng đợi vô hạn (unbounded queue) bằng hàng đợi có giới hạn dung lượng (bounded queue/channel); khi hàng đợi đầy, ép tác vụ tạo việc chậm lại (chặn/trì hoãn đọc từ socket/nguồn đầu vào), trả tín hiệu từ chối sớm có kiểm soát (HTTP 429/503 hoặc drop theo chính sách ưu tiên), và giám sát độ đầy hàng đợi cùng thời gian chờ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Quản lý bộ nhớ và thu gom rác"
+    questions:
+      - index: 0
+        question: "Không gian địa chỉ của một tiến trình thường gồm những vùng nào và mỗi vùng phục vụ mục đích gì?"
+        knowledge: "Bố cục vùng nhớ chuẩn của tiến trình: Code/Text (chứa mã lệnh thực thi chỉ đọc), Data/BSS (lưu dữ liệu tĩnh và biến toàn cục), Heap (cấp phát động các đối tượng có kích thước và vòng đời biến đổi lúc chạy), Stack (mỗi luồng có một ngăn xếp riêng lưu khung gọi hàm, biến cục bộ và địa chỉ trả về), và vùng ánh xạ thư viện chia sẻ / tệp (`mmap`), cùng phần không gian nhân được bảo vệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bộ nhớ stack và heap khác nhau thế nào về vòng đời dữ liệu, cách sử dụng và những lỗi có thể xảy ra?"
+        knowledge: "So sánh hai cơ chế cấp phát nền tảng: Stack cấp phát/thu hồi tự động theo thứ tự LIFO khi vào/ra hàm chỉ bằng dịch chuyển con trỏ nên cực nhanh, vòng đời gắn chặt khung hàm, kích thước giới hạn cố định (nguy cơ Stack Overflow khi đệ quy sâu hoặc biến cục bộ quá lớn); Heap cho phép kích thước động và vòng đời vượt khỏi hàm tạo ra nó, tốn chi phí quản lý cấp phát/thu hồi và dễ phát sinh memory leak, phân mảnh hoặc lỗi con trỏ treo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bộ nhớ ảo giúp tiến trình hoạt động như thế nào, và một page fault có thể ảnh hưởng gì đến thời gian thực thi?"
+        knowledge: "Cơ chế Virtual Memory qua bảng trang (Page Table) và MMU: tạo không gian địa chỉ riêng liên tục và cô lập cho từng tiến trình trên RAM vật lý rời rạc, hỗ trợ nạp trang theo nhu cầu (demand paging). Khi truy cập trang chưa có trong RAM vật lý, CPU phát sinh Page Fault nhảy vào kernel — minor fault (chỉ gắn trang sẵn trong RAM) tốn micro-giây, còn major fault (phải đọc từ đĩa/swap) gây chậm hàng mili-giây."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Vì sao lượng bộ nhớ mà tiến trình sử dụng tăng dần chưa đủ để kết luận có rò rỉ bộ nhớ?"
+        knowledge: "Những nguyên nhân hợp lệ khiến RSS/heap tăng theo thời gian: cơ chế cấp phát lười (demand paging chỉ tính vào RAM thật khi các vùng nhớ được chạm dần tới), khởi tạo bộ nhớ đệm (cache) đang làm đầy tới giới hạn thiết kế, pool cấp phát/runtime giữ lại vùng nhớ đã giải phóng để tái sử dụng thay vì trả ngay về OS, hoặc khoảng thời gian giữa các chu kỳ thu hồi rác tự động chưa đạt ngưỡng kích hoạt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt rò rỉ bộ nhớ, bộ nhớ dành cho cache và phân mảnh bộ nhớ bằng những dấu hiệu nào?"
+        knowledge: "Đọc hình dạng đồ thị và dữ liệu heap profile theo thời gian: Memory leak khiến dung lượng đối tượng sống tăng đơn điệu không giới hạn ngay cả khi tải ổn định và sau khi thu gom/giải phóng; Cache hợp lệ tăng rồi đi ngang (plateau) khi chạm ngưỡng sức chứa/TTL đã cấu hình; Phân mảnh bộ nhớ biểu hiện qua việc tổng kích thước dữ liệu sống thực tế (live objects) nhỏ và ổn định nhưng dung lượng cấp phát từ hệ điều hành (RSS) vẫn phình to vì các khoảng trống rời rạc không ghép lại được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Quản lý bộ nhớ thủ công, quản lý theo vùng và thu hồi tự động có những đánh đổi nào trong quá trình thực thi?"
+        knowledge: "Đánh đổi ba trường phái quản lý bộ nhớ: Thủ công (manual free/ownership tĩnh) cho dấu chân RAM tối thiểu và độ trễ dự đoán được nhưng rủi ro cao lỗi an toàn bộ nhớ (use-after-free, double-free, leak) nếu không kiểm soát chặt ở compile-time; Quản lý theo vùng/arena giải phóng cả khối cực nhanh theo vòng đời tác vụ/request nhưng dễ giữ thừa bộ nhớ nếu vòng đời đối tượng lẫn lộn; Thu hồi tự động (GC/ref-counting) tăng an toàn và năng suất phát triển nhưng tiêu tốn thêm RAM dư và phát sinh chi phí CPU/tạm dừng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Trong chương trình sử dụng bộ thu gom rác, các đợt thu gom có thể ảnh hưởng đến độ trễ như thế nào?"
+        knowledge: "Tác động của Garbage Collection lên phân vị độ trễ (tail latency): các đợt quét/dọn dẹp toàn phần hoặc nén bộ nhớ (compaction) có thể gây khoảng dừng Stop-The-World (STW) khiến mọi luồng ứng dụng bị đóng băng tạm thời; ngay cả các GC đồng thời (concurrent GC) vẫn tiêu tốn chu kỳ CPU song song với ứng dụng, dùng write/read barriers và có thể gặp sự cố dừng dài đột ngột nếu tốc độ cấp phát vượt quá tốc độ thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ chẩn đoán sự cố thiếu bộ nhớ ra sao khi chỉ có biểu đồ RAM và nhật ký hệ thống?"
+        knowledge: "Phân tích điều tra với dữ liệu hạn chế: đối chiếu hình dạng đường cong RAM trước khi chết (tăng vọt đột ngột theo spike tải hay tăng dốc đều theo thời gian gợi ý rò rỉ); kiểm tra nhật ký hệ thống/kernel xem tiến trình tự thoát với lỗi hết bộ nhớ trong runtime hay bị OOM killer của OS/container gửi tín hiệu `SIGKILL` (mã thoát 137) kèm đối chiếu giới hạn cgroup/VM và hoạt động swap trước thời điểm sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Tài nguyên hệ thống, lời gọi hệ thống và thao tác I/O"
+    questions:
+      - index: 0
+        question: "Một chương trình có thể cạn kiệt những tài nguyên nào ngoài CPU và RAM, và dấu hiệu nhận biết là gì?"
+        knowledge: "Các tài nguyên hữu hạn thường bị bỏ sót: File descriptors/handles (lỗi `Too many open files` khi mở tệp/socket); cổng ephemeral TCP hoặc bảng conntrack (lỗi gán kết nối `EADDRNOTAVAIL`/`TIME_WAIT` dày đặc); số lượng luồng/PID tối đa (`EAGAIN` khi tạo luồng); dung lượng đĩa và số inode (`ENOSPC`); và vùng nhớ nhân cho socket buffer — đều có thể kiểm chứng qua lỗi syscall và bộ đếm hệ thống."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Vòng đời của tệp, socket và các handle cần được quản lý thế nào để tránh cạn tài nguyên?"
+        knowledge: "Nguyên tắc sở hữu xác định (Deterministic Resource Disposal): mọi tài nguyên mở (file, socket, pipe, database connection) phải được đóng ngay khi hết phạm vi sử dụng qua cấu trúc bảo đảm giải phóng ở cả nhánh thành công lẫn ngoại lệ (`defer`/`using`/`try-with-resources`/RAII), đặt giới hạn kích thước cho connection pool, thiết lập idle timeout để thu hồi kết nối treo và theo dõi số handle đang mở qua metrics."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Lời gọi hệ thống hoạt động như thế nào qua ranh giới giữa mã ứng dụng và nhân hệ điều hành?"
+        knowledge: "Cơ chế vượt ranh giới đặc quyền (User Mode <-> Kernel Mode): ứng dụng chuẩn bị tham số và gọi hàm bọc ở thư viện hệ thống để phát lệnh bẫy phần cứng (syscall trap); CPU chuyển sang kernel mode và stack nhân, kiểm tra tính hợp lệ quyền và vùng nhớ con trỏ người dùng, thực thi dịch vụ nhân (I/O, cấp trang, tạo tiến trình) rồi đặt mã kết quả/lỗi và quay lại user mode — do đó mỗi syscall đều mang chi phí chuyển ngữ cảnh đáng kể nếu gọi quá dày."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bộ đệm trong thao tác đọc ghi ảnh hưởng ra sao đến thông lượng, độ trễ và độ bền dữ liệu?"
+        knowledge: "Đánh đổi ba chiều của Buffering (cả ở user-space lẫn kernel page cache): gom nhiều thao tác nhỏ thành khối lớn trước khi gọi syscall/xuống thiết bị giúp tăng mạnh thông lượng và giảm chi phí chuyển chế độ; nhưng giữ dữ liệu trong đệm làm tăng độ trễ trước khi bên nhận thấy được (nếu quên flush) và tạo rủi ro mất dữ liệu trong RAM khi mất điện hoặc crash trước lúc đồng bộ bền vững xuống đĩa (`fsync`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Thao tác đọc hoặc ghi chỉ hoàn thành một phần có thể xảy ra khi nào, và chương trình cần ứng xử ra sao?"
+        knowledge: "Bản chất của Short Read / Short Write trên luồng byte (TCP socket, pipe, non-blocking I/O, hoặc syscall bị ngắt bởi signal): hệ điều hành chỉ bảo đảm xử lý số byte hiện sẵn sàng trong buffer chứ không chắc đủ toàn bộ `N` byte yêu cầu trong một lần gọi. Chương trình bắt buộc phải kiểm tra giá trị byte thực tế trả về và thực hiện vòng lặp đọc/ghi tiếp phần còn lại với offset cập nhật cho tới khi đủ dữ liệu hoặc gặp EOF/lỗi thực sự."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Khi kết nối mạng gián đoạn giữa một thao tác, runtime và phần mềm cần phối hợp xử lý những tình huống nào?"
+        knowledge: "Xử lý đứt kết nối giữa chừng ở tầng giao vận và ứng dụng: phân biệt lỗi trước khi gửi xong (chưa tác động bên nhận), lỗi sau khi gửi xong nhưng mất gói phản hồi (không biết bên nhận đã xử lý hay chưa — cần tính idempotency khi retry), và kết nối đóng nửa chừng (half-open connection do mất mạng không có FIN/RST chỉ phát hiện qua read/write timeout hoặc TCP keepalive); đồng thời đóng socket cũ sạch sẽ tránh rò rỉ handle."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế timeout và retry thế nào để không làm tình trạng quá tải nghiêm trọng hơn khi có lỗi?"
+        knowledge: "Các mẫu phòng vệ chống sập dây chuyền (Cascading Failure): luôn đặt cả connect timeout và read/operation timeout (hoặc tổng deadline theo chuỗi gọi) để không giữ luồng/kết nối treo vô hạn; khi retry phải dùng Exponential Backoff kèm Jitter ngẫu nhiên để tránh hàng loạt client thử lại đồng bộ (thundering herd), chỉ retry cho lỗi tạm thời trên thao tác an toàn/idempotent, và kết hợp Circuit Breaker + giới hạn retry budget."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Khởi động, kết thúc an toàn và xử lý lỗi tiến trình"
+    questions:
+      - index: 0
+        question: "Thứ tự khởi tạo tài nguyên và các thành phần phụ thuộc có thể ảnh hưởng ra sao đến khả năng khởi động thành công?"
+        knowledge: "Rủi ro phụ thuộc khởi động (Startup Dependency Graph): nếu mở cổng nhận traffic từ người dùng trước khi nạp xong cấu hình, kết nối pool cơ sở dữ liệu hay warm-up cache, các request đầu tiên sẽ thất bại hàng loạt; ngược lại nếu phụ thuộc cứng đồng bộ vào dịch vụ khác cùng khởi động song song mà không có cơ chế chờ/retry có giới hạn, các dịch vụ có thể kẹt vòng lặp khởi động chéo (boot deadlock)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn dựa vào những dấu hiệu nào để xác định một tiến trình đã chạy nhưng dịch vụ vẫn chưa sẵn sàng phục vụ?"
+        knowledge: "Phân biệt trạng thái Process Alive (Liveness) với Service Ready (Readiness): một tiến trình đã có PID trong OS nhưng có thể vẫn đang nạp dữ liệu/chạy migration DB, chưa mở listen socket trên đúng cổng mạng, hoặc đã hết pool kết nối/hàng đợi đầy khiến kiểm tra sức khỏe sâu thất bại. Cần kiểm chứng bằng readiness probe thực tế kiểm tra cổng lắng nghe và khả năng xử lý các phụ thuộc cốt lõi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi chương trình nhận yêu cầu dừng, một quy trình kết thúc an toàn cần bảo đảm những điều gì?"
+        knowledge: "Các bước chuẩn của Graceful Shutdown khi nhận tín hiệu dừng (`SIGTERM`/`SIGINT`): (1) Ngừng nhận kết nối/công việc mới và chuyển trạng thái readiness sang không sẵn sàng để load balancer rút tải; (2) Cho phép các yêu cầu đang chạy dở hoàn tất trong một khoảng thời gian ân hạn (drain timeout); (3) Flush toàn bộ bộ đệm log/metrics/I/O, commit/rollback giao dịch đang mở, nhả lock và đóng sạch kết nối trước khi thoát trước ngưỡng bị `SIGKILL`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Những hậu quả nào có thể xảy ra khi tiến trình bị kết thúc đột ngột trong lúc đang ghi dữ liệu?"
+        knowledge: "Hệ quả của mất an toàn khi chấm dứt cưỡng bức (`SIGKILL`/mất điện): tệp đích bị cắt cụt (partial/torn write) hoặc sai cấu trúc định dạng vì mới ghi nửa chừng; mất toàn bộ dữ liệu còn nằm trong bộ đệm user-space và page cache chưa kịp `fsync`; giao dịch cập nhật nhiều tệp/bản ghi rơi vào trạng thái bất nhất; và các khóa tệp/lock phân tán hoặc tệp tạm không kịp dọn làm kẹt lần khởi động tiếp theo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Lỗi ứng dụng, tín hiệu từ hệ điều hành và lỗi phần cứng khác nhau thế nào về cách phát hiện và xử lý khi đang chạy?"
+        knowledge: "Phân tầng nguồn lỗi và khả năng phục hồi trong runtime: Lỗi logic/dữ liệu ứng dụng (validation, exception có thể dự liệu) được bắt và xử lý ngay trong mã ứng dụng; Tín hiệu từ OS (`SIGTERM`, `SIGSEGV`, `SIGKILL` từ OOM) phản ánh sự kiện quản trị hoặc vi phạm bộ nhớ/tài nguyên — chỉ một số signal bắt được qua handler còn `SIGKILL` không thể chặn; Lỗi phần cứng (ECC memory error, I/O bad sector) phát hiện qua kernel/driver và thường dẫn tới lỗi I/O không thể phục hồi hoặc kernel panic."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ điều tra một chương trình tự thoát chỉ vài giây sau khi khởi động bằng cách nào?"
+        knowledge: "Quy trình điều tra lỗi thoát sớm (Crash-on-Startup): thu thập exit code chính xác để phân biệt lỗi logic (mã 1/2), lỗi thiếu lệnh/thư viện (126/127) hay bị signal OS (128+N như 137 OOM, 139 Segfault); kiểm tra `stdout`/`stderr` và log hệ thống ngay trước thời điểm tắt (vì ứng dụng có thể chết trước khi kịp khởi tạo file logger); chạy thử thủ công trực tiếp với cùng biến môi trường/user để quan sát thông báo lỗi thiếu config, sai quyền hay đụng cổng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Trong những trường hợp nào nên tự động khởi động lại tiến trình và khi nào cần giữ nguyên trạng thái để phân tích?"
+        knowledge: "Đánh đổi giữa khôi phục dịch vụ (Auto-restart) và bảo toàn hiện trường (Post-mortem Debugging): bật tự động khởi động lại (với restart backoff) cho các tiến trình stateless phục vụ production khi gặp lỗi thoáng qua để bảo đảm tính sẵn sàng; ngược lại cần giữ nguyên trạng thái (tạm dừng restart hoặc chụp core dump/heap dump/trạng thái đĩa trước khi restart) khi tiến trình rơi vào crash loop liên tục, nghi ngờ hỏng dữ liệu, hoặc sự cố bảo mật/deadlock hiếm gặp cần phân tích bộ nhớ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Cấu hình lúc chạy, bảo mật, cách ly và môi trường"
+    questions:
+      - index: 0
+        question: "Cấu hình được cung cấp lúc chạy khác thông tin đã đóng gói trong bản dựng ở những điểm nào?"
+        knowledge: "Nguyên tắc tách Config khỏi Build Artifact (Twelve-Factor): thông tin đóng gói trong bản dựng (mã thực thi, hằng số phiên bản, tài nguyên tĩnh bất biến) phải giống hệt nhau qua mọi môi trường dev/staging/prod để bảo đảm tính nhất quán kiểm thử; cấu hình cung cấp lúc chạy (chuỗi kết nối DB, endpoint dịch vụ, feature flags, ngưỡng tài nguyên, secrets) thay đổi theo từng môi trường triển khai mà không phải build lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định giá trị cấu hình thực tế thế nào khi nhiều nguồn cấu hình cùng tác động lên một tiến trình?"
+        knowledge: "Giải quyết xung đột cấu hình đa nguồn (Configuration Precedence): nắm rõ thứ tự ghi đè chuẩn của ứng dụng (thường từ thấp tới cao: giá trị mặc định trong code -> file cấu hình chung -> file cấu hình theo môi trường -> biến môi trường OS -> tham số dòng lệnh CLI -> cấu hình động từ remote store); kiểm tra giá trị hiệu dụng thực tế bằng cơ chế in cấu hình đã phân giải lúc khởi động (che secret) hoặc đọc bảng môi trường thực tế của tiến trình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Việc thay đổi biến môi trường, quyền truy cập, múi giờ hoặc locale có thể làm hành vi phần mềm thay đổi ra sao?"
+        knowledge: "Tác động ngầm của ngữ cảnh hệ điều hành lên logic ứng dụng: thay đổi `TZ` (múi giờ) làm lệch phép tính ngày giờ, lịch cron hoặc so sánh chuỗi thời gian nếu không chuẩn hóa UTC; thay đổi `LC_ALL`/`LANG` (locale) làm đổi dấu thập phân (`.` vs `,`), quy tắc sắp xếp chuỗi và mã hóa ký tự gây hỏng parser; đổi biến proxy (`HTTP_PROXY`) chuyển hướng lưu lượng mạng; thay đổi quyền file/user làm các nhánh đọc/ghi ngầm thất bại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Những rủi ro nào xuất hiện khi thông tin bí mật được đưa qua cấu hình hoặc ghi vào nhật ký trong lúc chạy?"
+        knowledge: "Bề mặt lộ lọt secret trong runtime: truyền bí mật qua tham số dòng lệnh làm lộ công khai qua bảng tiến trình (`ps`/`/proc/<pid>/cmdline`); đặt trong biến môi trường có thể bị rò rỉ nếu dump toàn bộ `env`, truyền xuống tiến trình con không tin cậy hoặc lưu trong crash report; ghi nhầm cấu hình chưa che vào stdout/log tập trung biến kho log truy cập rộng thành nơi lưu mật khẩu/token."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Quyền hệ điều hành và nguyên tắc đặc quyền tối thiểu giúp giảm tác động của lỗi runtime như thế nào?"
+        knowledge: "Khoanh vùng thiệt hại (Containment) bằng Least Privilege: khi chương trình chạy dưới tài khoản riêng ít quyền (non-root, không có shell, giới hạn capability và syscall qua seccomp/MAC) và chỉ có quyền đọc/ghi trên đúng tập thư mục dữ liệu của mình, nếu xảy ra lỗi phần mềm nghiêm trọng hoặc bị khai thác thực thi mã, kẻ tấn công hoặc tiến trình lỗi cũng bị chặn không thể sửa tệp hệ thống, đọc bí mật dịch vụ khác hay kiểm soát toàn máy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Tiến trình riêng, container và máy ảo hệ thống cung cấp những mức cách ly tài nguyên và sự cố khác nhau ra sao?"
+        knowledge: "Ba cấp độ cô lập môi trường thực thi: Tiến trình riêng cô lập không gian địa chỉ ảo và quyền UID cơ bản nhưng vẫn nhìn thấy chung hệ thống tệp/mạng/bảng tiến trình và tranh chấp tài nguyên tự do nếu thiếu cgroup; Container bổ sung cô lập tầm nhìn qua namespaces (PID, mạng, mount) và giới hạn tài nguyên qua cgroups nhưng vẫn dùng chung một nhân hệ điều hành; Máy ảo (VM) ảo hóa phần cứng chạy nhân OS hoàn toàn độc lập, cách ly sự cố kernel và bảo mật mạnh nhất nhưng nặng tài nguyên hơn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Trong môi trường container, những phần nào của runtime vẫn phụ thuộc vào nhân hệ điều hành của máy chủ?"
+        knowledge: "Các thành phần dùng chung từ Host Kernel trong Container: toàn bộ system call của ứng dụng thực thi trực tiếp trên nhân máy chủ; cơ chế lập lịch CPU, quản lý trang bộ nhớ ảo/OOM killer, ngăn xếp mạng TCP/IP và bảng conntrack, filesystem driver, đồng hồ hệ thống (trừ time namespace) và giới hạn kernel toàn cục (`sysctl`, số lượng file/PID toàn host) đều do host kernel cung cấp — dẫn đến sự cố kernel hoặc giới hạn phần cứng ở host có thể ảnh hưởng thẳng vào container."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ kiểm tra khả năng tương thích khi thay đổi kiến trúc CPU, hệ điều hành hoặc phiên bản thư viện hệ thống như thế nào?"
+        knowledge: "Kiểm chứng tương thích đa tầng khi đổi nền tảng: đối chiếu kiến trúc tập lệnh (x86_64 vs ARM64 — lưu ý kích thước page nhớ 4KB vs 16KB/64KB, thứ tự byte/memory ordering yếu hơn trên ARM dễ phơi bày race condition ẩn); kiểm tra tương thích ABI của libc/thư viện hệ thống (phiên bản glibc/musl); và chạy đầy đủ bộ kiểm thử chức năng, kiểm thử đồng thời lẫn benchmark trên đúng môi trường mục tiêu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Vì sao hai môi trường có cùng mã chương trình và cấu hình vẫn có thể tạo ra hành vi khác nhau khi chạy?"
+        knowledge: "Các biến ẩn ngoài cặp (Code, Config): khác biệt dữ liệu trạng thái thực tế (kích thước bảng, phân phối dữ liệu gây kế hoạch truy vấn hoặc nhánh mã khác); khác biệt phần cứng (số lõi CPU thật làm thay đổi lịch xen kẽ luồng, độ trễ đĩa/mạng); khác biệt phiên bản nhân OS/thư viện nền/trình điều khiển; sai khác về đồng hồ thời gian thực, entropy ngẫu nhiên, hoặc tài nguyên còn trống do tiến trình hàng xóm (noisy neighbor) gây ra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Hiệu năng, quan sát hệ thống và chẩn đoán sự cố"
+    questions:
+      - index: 0
+        question: "Những nguyên nhân nào khiến một lỗi chỉ xuất hiện khi tải cao hoặc sau nhiều ngày chương trình hoạt động?"
+        knowledge: "Bản chất lỗi phụ thuộc thời gian và cường độ tải (Time/Load-dependent Bugs): rò rỉ chậm bộ nhớ, file descriptor hoặc kết nối tích tụ qua hàng triệu request mới chạm ngưỡng cạn tài nguyên; race condition xác suất thấp chỉ kích hoạt khi nhiều luồng chạy đồng thời dày đặc; tràn bộ đếm/timestamp, hết không gian đĩa log, cạn bảng conntrack/ephemeral ports, hoặc thoái hóa cấu trúc dữ liệu/phân mảnh heap kéo dài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi mức sử dụng CPU luôn cao, bạn cần thu thập những bằng chứng gì trước khi quyết định tối ưu?"
+        knowledge: "Thu thập bằng chứng định lượng trước khi sửa mã: tách biệt thời gian CPU tiêu thụ ở user space vs kernel space (`%user` vs `%sys` — phân biệt tính toán ứng dụng với chi phí syscall/context switch/lock); lấy CPU profile (flame graph / sampling profiler) để xác định chính xác hàm hoặc đường dẫn nóng nào chiếm nhiều chu kỳ nhất; kiểm tra hoạt động thu gom rác/JIT (nếu là managed runtime) và đối chiếu tỷ lệ CPU trên mỗi đơn vị công việc (throughput) xem có bị vòng lặp bận (busy spin) hay không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt chương trình chậm do CPU, I/O, chờ khóa đồng bộ hay áp lực bộ nhớ bằng cách nào?"
+        knowledge: "Phương pháp phân loại nút thắt (Bottleneck Triage): nếu CPU bão hòa và runqueue dài kèm flame graph tập trung vào hàm tính toán -> nghẽn CPU; nếu CPU thấp, luồng nằm ở trạng thái ngủ chờ thiết bị (`%iowait`/off-CPU stack ở syscall đọc/ghi/mạng) -> nghẽn I/O; nếu CPU thấp, các luồng tập trung ngủ trên mutex/condition variable trong thread dump -> tranh chấp khóa đồng bộ; nếu CPU/đĩa tăng đột biến kèm major page faults, swap hoặc thời gian GC chiếm phần lớn chu kỳ -> áp lực bộ nhớ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Profiling theo mẫu và ghi vết chi tiết có lợi ích và chi phí gì khi áp dụng cho một tiến trình đang phục vụ người dùng?"
+        knowledge: "Đánh đổi giữa Sampling Profiling và Instrumentation/Full Tracing trên production: Sampling profiler lấy mẫu stack định kỳ ở tần số cố định (ví dụ 99 Hz) có overhead rất thấp (thường <1–2% CPU), an toàn chạy liên tục trên production để phát hiện điểm nóng, nhưng có thể bỏ sót sự kiện cực ngắn hoặc thiếu ngữ cảnh từng request; Tracing/Instrumentation chi tiết ghi nhận chính xác từng lượt gọi và độ trễ từng request cụ thể nhưng chi phí CPU/bộ nhớ/lưu trữ cao nếu bật toàn bộ không có sampling."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Độ trễ trung bình, các phân vị độ trễ cao và thông lượng phản ánh những khía cạnh nào khác nhau của runtime?"
+        knowledge: "Ba góc nhìn thống kê bổ sung nhau của hiệu năng: Thông lượng (Throughput — req/s) đo tổng công suất xử lý của hệ thống trên đơn vị thời gian; Độ trễ trung bình (Mean) dễ bị làm mờ bởi phần lớn request nhanh và che giấu sự cố cục bộ; Phân vị độ trễ cao (Tail Latency — p95, p99, p99.9) phơi bày trải nghiệm xấu nhất do hiện tượng nghẽn hàng đợi, đợt thu gom rác, page fault, lock contention hay retry mạng gây ra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Vì sao hiệu năng ở lần chạy đầu tiên và sau một thời gian hoạt động có thể khác nhau đáng kể?"
+        knowledge: "Hiệu ứng Cold Start vs Warm State trong cả OS lẫn Runtime: ở lần chạy đầu, CPU cache/TLB, page cache của OS (dữ liệu từ đĩa), connection pool mạng, DNS cache và JIT code cache (nếu dùng VM) đều đang trống nên độ trễ cao; sau một thời gian chạy ấm lên hiệu năng cải thiện rõ rệt — nhưng nếu chạy quá lâu lại có thể suy giảm ngược lại do phân mảnh bộ nhớ, bảng cache phình quá lớn, rác tích tụ hoặc đầy đĩa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ dùng những dữ liệu quan sát nào để tìm điểm nghẽn trong một chương trình gồm nhiều bước xử lý?"
+        knowledge: "Đo lường phân rã theo từng chặng (Stage Breakdown): gắn đồng hồ đo thời gian riêng cho từng bước trong pipeline xử lý (từ lúc xếp hàng chờ, giải mã đầu vào, thực thi logic, gọi phụ thuộc I/O tới tuần tự hóa đầu ra) dưới dạng histogram metric và span trong distributed trace; kết hợp theo dõi độ dài hàng đợi giữa các bước và chỉ số tài nguyên hệ thống để thấy chính xác bước nào chiếm phần lớn độ trễ hoặc bão hòa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Log, metric và trace bổ sung cho nhau như thế nào khi điều tra lỗi phát sinh trong lúc chương trình chạy?"
+        knowledge: "Tương tác ba trụ cột quan sát khi điều tra sự cố: Metrics (chuỗi thời gian tổng hợp chi phí thấp) giúp phát hiện nhanh triệu chứng bất thường toàn cục (tăng tỷ lệ lỗi, tụt thông lượng, tăng p99) và kích hoạt cảnh báo; Distributed Traces lần theo một yêu cầu cụ thể qua nhiều bước/dịch vụ để chỉ ra chặng nào bị chậm hoặc lỗi; Structured Logs cung cấp ngữ cảnh chi tiết, mã lỗi và trạng thái biến tại điểm xảy ra sự cố (liên kết bằng trace/correlation ID)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ liên kết dấu vết của nhiều tác vụ chạy đồng thời bằng cách nào mà vẫn bảo vệ dữ liệu nhạy cảm?"
+        knowledge: "Truyền ngữ cảnh tương quan an toàn (Context Propagation & Redaction): tạo một Correlation/Trace ID ngẫu nhiên không mang thông tin nghiệp vụ (opaque UUID/128-bit ID) truyền xuyên suốt qua ranh giới async task, thread pool, hàng đợi và lời gọi mạng để gắn kết log và trace; tuyệt đối không dùng dữ liệu cá nhân (email, CMND, số thẻ) làm ID liên kết và thực hiện lọc/che giấu PII/secret trước khi xuất ra nhật ký hay hệ thống trace."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ tiếp cận một lỗi runtime chỉ xuất hiện trong môi trường sản xuất và chưa thể tái hiện ở nơi khác ra sao?"
+        knowledge: "Chiến lược điều tra lỗi không tái hiện được tại local: không vội restart xóa mất dấu vết nếu còn giữ được một instance lỗi cho kiểm tra; thu thập nhanh snapshot hiện trường không xâm lấn (thread dump, heap summary, metrics tài nguyên, trạng thái kết nối mạng, cấu hình hiệu dụng và log quanh mốc thời gian lỗi); đối chiếu những khác biệt độc nhất của production (quy mô dữ liệu, phân phối tải, concurrency, cấu hình mạng) để thiết lập kịch bản tái hiện có kiểm soát trên staging."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Core dump, stack trace và thông tin trạng thái các luồng giúp bạn hiểu nguyên nhân sự cố như thế nào?"
+        knowledge: "Giá trị pháp y của ba ảnh chụp trạng thái runtime: Stack trace chỉ ra chính xác chuỗi gọi hàm dẫn tới điểm lỗi tại thời điểm xảy ra sự cố; Thread state dump phơi bày đồng thời toàn bộ các luồng đang làm gì (chạy, ngủ chờ I/O, hay chờ khóa lẫn nhau gây deadlock); Core dump lưu lại toàn bộ không gian bộ nhớ tiến trình và thanh ghi lúc crash giúp kiểm tra giá trị thực của biến, cấu trúc heap và nguyên nhân hỏng bộ nhớ sau khi tiến trình đã tắt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ đo lường tác động của việc bật giám sát hoặc debug lên hiệu năng của chương trình đang chạy ra sao?"
+        knowledge: "Đánh giá hiệu ứng người quan sát (Observer Effect): thực hiện bài kiểm thử A/B tải chuẩn (benchmark có tải đại diện) so sánh lúc tắt và lúc bật các mức độ giám sát khác nhau (debug logging, tracing sampling rate, profiler); đo lường mức tăng CPU, RAM cấp phát thêm, áp lực đĩa I/O ghi log và đặc biệt là sự dịch chuyển các phân vị độ trễ p95/p99, từ đó xác định ngưỡng sampling và mức log an toàn cho production."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Độ chính xác đồng hồ và chênh lệch thời gian giữa các máy có thể làm sai lệch timeout hoặc lịch tác vụ như thế nào?"
+        knowledge: "Phân biệt Wall-clock Time và Monotonic Clock trong runtime: đồng hồ tường (UTC/NTP) có thể nhảy lùi hoặc nhảy tới đột ngột khi đồng bộ NTP hoặc chỉnh giờ (gây sai lệch nghiêm trọng nếu dùng hiệu hai mốc wall-clock để tính timeout/TTL hoặc sinh lỗi âm thời gian); mọi phép đo khoảng thời gian, timeout và lịch timer nội bộ phải dùng Monotonic Clock (chỉ tăng đều), còn đồng bộ NTP/PTP giữa các máy cần kiểm soát chặt để không sai thứ tự log/lease phân tán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Độ tin cậy, kiểm thử runtime và nâng cấp vận hành"
+    questions:
+      - index: 0
+        question: "Khi một dịch vụ phụ thuộc không sẵn sàng, chương trình nên ứng xử thế nào ở thời điểm khởi động và trong lúc vận hành?"
+        knowledge: "Chiến lược phục hồi theo hai pha: Lúc khởi động, tránh treo vô thời hạn không báo lỗi hoặc crash tức thì chỉ vì một phụ thuộc thoáng qua — áp dụng kết nối lại có backoff trong ngưỡng startup timeout (hoặc tách trạng thái readiness chưa sẵn sàng cho phụ thuộc không thiết yếu); Trong lúc vận hành, dùng timeout chặt, retry có jitter, circuit breaker và cơ chế suy giảm duyên dáng (graceful degradation / fallback) để không làm sập toàn bộ dịch vụ chính."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Các giới hạn CPU, bộ nhớ và số lượng handle do môi trường chạy áp đặt có thể làm phần mềm thất bại theo những cách nào?"
+        knowledge: "Triệu chứng khi chạm trần Resource Limits (cgroups/ulimit): chạm giới hạn CPU (CPU throttling) không giết tiến trình nhưng gây tăng vọt độ trễ đuôi và timeout hàng loạt dù tổng CPU node còn rảnh; chạm giới hạn RAM (`memory.max`) kích hoạt cgroup OOM killer chấm dứt đột ngột tiến trình (`SIGKILL`/137); chạm giới hạn số handle/FD (`RLIMIT_NOFILE`) làm mọi thao tác mở tệp hoặc nhận kết nối mạng mới đều thất bại tức thì."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế thử nghiệm gì để phát hiện tranh chấp tài nguyên mà các kiểm thử tuần tự khó nhận ra?"
+        knowledge: "Kiểm thử đồng thời và sức bền (Concurrency & Stress Testing): chạy song song nhiều luồng/request đồng thời nhắm vào cùng dữ liệu hoặc tài nguyên chia sẻ với cường độ cao (soak test dài giờ và spike test đột biến), kết hợp công cụ phân tích động phát hiện data race/lock inversion (sanitizers) và chạy thử dưới áp lực giới hạn tài nguyên sát thực tế để bộc lộ deadlock, rò rỉ handle hay cạn pool."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Với phần mềm có yêu cầu thời gian thực, bạn cần đánh giá thêm những gì ngoài thời gian thực thi trung bình?"
+        knowledge: "Đo lường tính tất định và cận trên độ trễ (Worst-Case Latency & Jitter): giá trị trung bình vô nghĩa nếu một sự kiện hiếm gặp trễ vượt hạn chót (deadline miss); cần đo phân vị cực đoan (p99.9, p99.99, max latency) và độ dao động (jitter), đánh giá các nguồn gây dừng đột ngột như Stop-The-World GC, page fault, preemption của scheduler, khóa mutex từ tiến trình ưu tiên thấp (priority inversion) và I/O đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ kiểm tra khả năng phục hồi của chương trình sau mất điện hoặc bị buộc kết thúc giữa một thao tác như thế nào?"
+        knowledge: "Diễn tập Crash Consistency (Fault Injection): trong khi chương trình đang thực hiện thao tác ghi/cập nhật trạng thái có dữ liệu kiểm chứng, chủ động gửi tín hiệu kết thúc cưỡng bức (`SIGKILL`) hoặc ngắt nguồn máy ảo/container ở các thời điểm ngẫu nhiên; sau đó khởi động lại chương trình để xác minh tệp dữ liệu không bị hỏng cấu trúc, không mất bản ghi đã xác nhận thành công, khóa cũ tự giải phóng và thao tác dở dang được hoàn tác hoặc chạy lại an toàn (idempotent)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Những thông tin nào cần ghi lại để tái hiện điều kiện runtime gây lỗi trên một máy khác?"
+        knowledge: "Gói thông tin tái hiện môi trường (Reproducible Environment Snapshot): phiên bản chính xác của bản dựng/checksum, hệ điều hành và phiên bản kernel/thư viện nền, kiến trúc CPU, cấu hình runtime (cờ khởi chạy, giới hạn RAM/CPU/FD), tập biến môi trường (đã ẩn secret), dữ liệu đầu vào/trình tự request mẫu gây lỗi, seed ngẫu nhiên (nếu có) và bối cảnh tải lúc xảy ra sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ quyết định thay đổi cấu hình lúc chạy hay triển khai lại chương trình dựa trên những tiêu chí và rủi ro nào?"
+        knowledge: "Phân định Dynamic Reload vs Redeploy: chỉ nên đổi cấu hình động lúc chạy cho các tham số được thiết kế an toàn cho hot-reload (feature flag, log level, ngưỡng rate limit) nhằm phản ứng nhanh không gián đoạn kết nối; ngược lại các thay đổi ảnh hưởng sâu tới kiến trúc cấp phát (kích thước pool khởi tạo, cấu trúc bộ nhớ, chứng chỉ gốc, thay đổi mã/thư viện) cần redeploy theo rolling/immutable deployment để đảm bảo trạng thái sạch, đồng nhất giữa mọi replica và lưu vết rõ ràng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Khi nâng cấp hệ điều hành, thư viện nền hoặc môi trường thực thi, bạn sẽ xác minh những hành vi nào để tránh sự cố?"
+        knowledge: "Checklist kiểm chứng nâng cấp nền tảng: kiểm tra breaking changes về ABI/chứng chỉ TLS/giao thức mặc định; chạy kiểm thử hồi quy chức năng, khởi động/dừng an toàn (graceful shutdown), kiểm tra xử lý ký tự/locale/múi giờ, và thực hiện benchmark tải so sánh throughput, p99 latency, dấu chân RAM/GC và mức độ sử dụng CPU trước khi triển khai dần theo mô hình canary."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Nếu cùng đầu vào nhưng hai lần chạy cho kết quả khác nhau, bạn sẽ điều tra những nguồn bất định nào trong runtime?"
+        knowledge: "Truy tìm nguồn phi tất định (Sources of Non-determinism): thứ tự lập lịch đồng thời giữa nhiều luồng (race condition), thứ tự duyệt bảng băm (hash randomization giữa các lần chạy), phụ thuộc đồng hồ thời gian thực hoặc seed ngẫu nhiên không cố định, giá trị bộ nhớ chưa khởi tạo, dữ liệu đọc từ mạng/đĩa có thứ tự không sắp xếp trước, và sai khác dấu phẩy động/tối ưu hóa song song."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ tổ chức việc dọn dẹp tài nguyên như thế nào khi một bước xử lý thất bại giữa chừng?"
+        knowledge: "Cơ chế giải phóng tài nguyên an toàn trước lỗi từng phần: gắn quyền sở hữu tài nguyên với phạm vi thực thi để mọi nhánh thoát đều tự động dọn dẹp theo thứ tự ngược lại với lúc cấp phát (RAII/`defer`/`try-finally`), áp dụng mẫu giao dịch hoặc bù trừ (rollback/undo bước đã làm khi bước sau thất bại, dùng tệp tạm + rename nguyên tử cho filesystem), và bảo đảm hàm dọn dẹp không tự ném lỗi che lấp nguyên nhân thất bại ban đầu."
+        answer: ""
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,82 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Định nghĩa và đo lường bốn chỉ số DORA"
+    questions:
+      - index: 0
+        question: "Bạn giải thích bốn chỉ số DORA về tần suất triển khai, thời gian đưa thay đổi, tỷ lệ thay đổi gây lỗi và thời gian phục hồi phản ánh những khía cạnh nào của hiệu quả phân phối phần mềm?"
+        knowledge: "Cần nắm cách bốn chỉ số DORA đo lường đồng thời hai trục bổ trợ nhau: trục Thông lượng (Throughput) gồm Deployment Frequency (phản ánh nhịp độ phát hành và khả năng chia nhỏ lô thay đổi) và Lead Time for Changes (đo thời gian từ mã nguồn đến production, phản ánh độ trơn tru của pipeline và quy trình duyệt); trục Độ ổn định (Stability) gồm Change Failure Rate (tỉ lệ phát hành gây suy giảm dịch vụ cần sửa gấp/rollback, phản ánh chất lượng kiểm soát trước và trong khi phát hành) và Failed Deployment Recovery Time / MTTR (tốc độ khôi phục dịch vụ khi phát hành lỗi, phản ánh năng lực quan sát và ứng phó sự cố). Cốt lõi là tốc độ và độ ổn định củng cố lẫn nhau chứ không đối nghịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một sản phẩm triển khai nhiều dịch vụ và nhiều vùng trong cùng ngày, bạn sẽ định nghĩa và đếm một lần triển khai như thế nào để số liệu tần suất không bị thổi phồng?"
+        knowledge: "Cần chuẩn hóa đơn vị đếm Deployment Frequency theo từng dịch vụ độc lập và theo đợt đưa thay đổi thực sự lên production phục vụ người dùng: không đếm mỗi pod/replica được nhân bản, mỗi lần auto-scaling, thao tác restart hay các lần chạy lại pipeline bị lỗi thành nhiều lượt triển khai. Khi một bản phát hành được rollout qua nhiều vùng địa lý (multi-region) cho cùng một phiên bản/thay đổi, cần quy ước rõ cách gom theo đợt phát hành logic (hoặc báo cáo riêng theo từng dịch vụ) kết hợp cách nhìn theo ngày có phát hành thành công để tránh thổi phồng giả tạo chỉ số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định mốc bắt đầu và kết thúc để đo thời gian đưa thay đổi từ mã nguồn đến production ra sao khi một commit đi qua nhiều pipeline, bước phê duyệt hoặc feature flag?"
+        knowledge: "Cần nắm định nghĩa chuẩn của Lead Time for Changes: mốc bắt đầu là khi thay đổi mã hoàn tất bước phát triển (thường là thời điểm commit hoặc merge vào nhánh chính — phải thống nhất xuyên suốt để không bỏ sót thời gian chờ duyệt) và mốc kết thúc là khi chính commit đó chạy thành công trên production. Khi đi qua nhiều pipeline hoặc bước phê duyệt thủ công, cần ánh xạ từng commit tới artifact và bản deployment tương ứng để tính tổng thời gian qua mọi hàng đợi bằng phân vị (p50/p90). Với feature flag, cần phân biệt thời điểm mã lên production (năng lực kỹ thuật của pipeline) với thời điểm bật tính năng cho người dùng nếu cần theo dõi riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt lỗi phát sinh do thay đổi vừa triển khai với sự cố không liên quan đến phát hành như thế nào để tính tỷ lệ thay đổi gây lỗi một cách nhất quán?"
+        knowledge: "Cần thiết lập tiêu chí thống nhất thế nào là một lần thay đổi gây lỗi (Change Failure): chỉ tính những đợt triển khai vào production gây suy giảm dịch vụ hoặc vi phạm SLO dẫn tới phải rollback, hotfix, vá khẩn hoặc tắt feature flag; loại trừ các lỗi bị chặn ở CI/staging trước khi phát hành. Để tách khỏi sự cố hạ tầng bên ngoài hoặc lỗi không do phát hành (như hỏng nhà cung cấp cloud hay hết hạn chứng chỉ cũ không đổi trong đợt deploy), cần đối chiếu mốc thời gian xuất hiện triệu chứng với lịch sử deployment, gắn nhãn nguyên nhân gốc (root cause/deployment_id) trong quy trình postmortem theo quy ước nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một lần triển khai gây suy giảm dịch vụ và nhóm phải rollback, bạn sẽ xác định thời điểm bắt đầu, thời điểm khôi phục và xử lý trường hợp chỉ phục hồi được một phần như thế nào?"
+        knowledge: "Cần xác định chính xác hai đầu khoảng thời gian cho Failed Deployment Recovery Time (MTTR): điểm bắt đầu là lúc sự cố suy giảm bắt đầu tác động đến người dùng hoặc lần deploy lỗi bắt đầu phá vỡ SLO (tránh tính từ lúc con người mới phát hiện để không che giấu độ trễ cảnh báo); điểm kết thúc là khi dịch vụ thực sự trở lại hoạt động ổn định trong ngưỡng SLO sau khi rollback/hotfix hoàn tất kiểm chứng, không phải lúc đóng ticket hành chính. Khi chỉ phục hồi được một phần (degraded state), cần đối chiếu theo định nghĩa SLO/mức ảnh hưởng người dùng: nếu luồng chính vẫn suy giảm trên bất kỳ vùng nào, đồng hồ phục hồi vẫn tiếp tục tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thu thập dữ liệu đo lường, chuẩn hóa và trực quan hóa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kết nối dữ liệu từ Git, CI/CD, hệ thống triển khai, giám sát và quản lý sự cố ra sao để truy vết một thay đổi từ commit đến tác động thực tế trong production?"
+        knowledge: "Cần thiết kế mô hình dữ liệu truy vết đầu-cuối dựa trên các khóa liên kết xuyên suốt: gắn kết commit_sha (Git) -> pipeline_run_id và artifact_digest (CI/Registry) -> deployment_id và môi trường/mốc thời gian (CD/GitOps) -> alert/incident_id (giám sát và quản lý sự cố). Thu thập tự động thông qua sự kiện webhook (như chuẩn CDEvents hoặc luồng ingestion bất đồng bộ) đổ về kho dữ liệu phân tích trung tâm, bảo đảm mọi bản triển khai mang theo metadata phiên bản/commit và mọi sự cố liên quan đến phát hành đều liên kết ngược về đúng deployment_id."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu dữ liệu triển khai bị thiếu, đồng hồ giữa các hệ thống lệch nhau hoặc incident không gắn với bản phát hành, bạn sẽ phát hiện và xử lý những sai lệch đó như thế nào trước khi công bố chỉ số?"
+        knowledge: "Cần xây dựng các bước kiểm tra chất lượng dữ liệu (data quality validation) trước khi tổng hợp DORA: chuẩn hóa toàn bộ dấu thời gian về UTC và phát hiện lỗi lệch đồng hồ (như thời gian deploy nhỏ hơn thời gian commit); đối chiếu nhật ký deploy từ nền tảng chạy thực tế (Kubernetes/cloud) với dữ liệu webhook CI/CD để phát hiện bản ghi bị rớt hoặc treo trạng thái; kiểm tra tỉ lệ incident thiếu liên kết deployment và tự động gợi ý các bản phát hành gần nhất trước thời điểm sự cố để đội ngũ xác nhận khi làm postmortem. Minh bạch công bố độ phủ dữ liệu thay vì trình bày số liệu sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi so sánh hiệu quả phân phối giữa hai nhóm có quy mô dịch vụ và mức độ rủi ro khác nhau, bạn sẽ phân đoạn, trình bày và diễn giải các chỉ số DORA thế nào để tránh kết luận thiếu công bằng?"
+        knowledge: "Cần nắm nguyên tắc cốt lõi: chỉ số DORA dùng để đo lường tiến bộ nội tại theo thời gian và phát hiện điểm nghẽn hệ thống, không dùng làm bảng xếp hạng đánh giá cá nhân hay so sánh cơ học giữa các nhóm có bối cảnh khác nhau (như dịch vụ tài chính tuân thủ chặt so với ứng dụng web nội bộ). Khi trình bày, cần phân đoạn theo loại dịch vụ, mức độ rủi ro/trọng yếu và quy mô thay đổi; luôn hiển thị đồng thời cả bốn chỉ số để tránh đánh giá phiến diện, ưu tiên so sánh xu hướng cải thiện của từng nhóm so với đường cơ sở của chính họ kèm bối cảnh kiến trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế dashboard theo dõi xu hướng DORA như thế nào để người xem nhận biết biến động thực sự, số lượng mẫu nhỏ và các trường hợp bất thường thay vì chỉ nhìn một giá trị trung bình?"
+        knowledge: "Cần tránh phụ thuộc vào giá trị trung bình (mean) vốn dễ bị kéo lệch bởi vài sự cố hay PR kẹt lâu; thay vào đó sử dụng trung vị (p50) kết hợp phân vị cao (p90/p95) và biểu đồ phân phối để nhận diện phần đuôi bất thường (outliers). Trên dashboard chuỗi thời gian theo cửa sổ trượt (7/30/90 ngày), luôn hiển thị kèm cỡ mẫu (số lượng deploy, số lượng incident) để người xem nhận biết khi mẫu quá nhỏ làm tỉ lệ % dao động mạnh; bổ sung chú thích các mốc thay đổi quy trình và khả năng drill-down về từng commit/deploy/incident cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân tích luồng giá trị và cải tiến quy trình phát hành"
+    questions:
+      - index: 0
+        question: "Nếu thời gian đưa thay đổi tăng mạnh trong khi thời gian build và test gần như không đổi, bạn sẽ phân tích luồng giá trị để tìm điểm chờ và nút thắt ở những bước nào?"
+        knowledge: "Cần vận dụng Value Stream Mapping (phân tích luồng giá trị) để tách Lead Time thành thời gian xử lý thực tế và thời gian chờ đợi giữa các khâu. Khi build/test không tăng, nút thắt thường nằm ở các hàng đợi phi kỹ thuật hoặc phối hợp: PR quá lớn làm kéo dài thời gian chờ code review, xung đột merge, chờ runner CI, chờ phê duyệt thủ công (CAB), cửa sổ phát hành cố định theo tuần/tháng hoặc nghẽn hàng đợi môi trường staging dùng chung. Bằng cách bóc tách timestamp qua từng trạng thái từ commit -> review -> merge -> staging -> duyệt -> production, nhóm xác định được khâu chiếm tỉ trọng chờ lớn nhất và kiểm tra kích thước lô thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi tần suất triển khai tăng nhưng tỷ lệ thay đổi gây lỗi cũng tăng, bạn sẽ điều tra nguyên nhân và chọn thử nghiệm cải tiến nào để cân bằng tốc độ với độ ổn định?"
+        knowledge: "Cần điều tra xem nguyên nhân tăng lỗi có đến từ việc tăng nhịp phát hành nhưng vẫn giữ lô thay đổi lớn, cắt giảm bước review/kiểm thử để chạy theo sản lượng, lệch cấu hình giữa staging và production, hay thiếu kiểm chứng khi đưa ra người dùng thật. Để cải thiện song song tốc độ và độ ổn định, có thể chọn các thử nghiệm như: thu nhỏ kích thước thay đổi qua trunk-based development, nâng độ tin cậy kiểm thử tự động trước merge (shift-left, contract test), tách bước deploy khỏi release bằng feature flag và triển khai tiến tiến (canary/blue-green kết hợp rollback tự động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đặt đường cơ sở, mục tiêu, chỉ số bảo vệ và cách đánh giá một sáng kiến cải tiến quy trình phát hành như thế nào để chứng minh hiệu quả sau nhiều chu kỳ triển khai?"
+        knowledge: "Cần thiết lập đường cơ sở (baseline) ổn định qua nhiều chu kỳ trước khi thay đổi (ví dụ 4-8 tuần) để tránh nhiễu ngắn hạn, phát biểu giả thuyết cải tiến rõ ràng và đặt mục tiêu cụ thể trên chỉ số DORA mục tiêu. Song song đó, xác định chỉ số bảo vệ (guardrail metrics) để ngăn tối ưu lệch hướng (ví dụ khi giảm Lead Time không được làm tăng Change Failure Rate, MTTR hay tần suất cảnh báo ngoài giờ). Đánh giá hiệu quả qua nhiều chu kỳ sau triển khai bằng so sánh trước-sau (hoặc nhóm thí điểm với nhóm đối chứng) dựa trên phân vị và kiểm tra độ đầy đủ dữ liệu trước khi nhân rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

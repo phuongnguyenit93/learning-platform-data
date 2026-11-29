@@ -1,0 +1,426 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Joiner: xác minh danh tính, tạo tài khoản và cấp quyền ban đầu"
+    cases:
+      - index: 0
+        situation: "Một nhân viên được tạo hồ sơ trong HR nhưng identity proofing chưa hoàn tất; quy trình tự động cấp tài khoản email và quyền truy cập dữ liệu nội bộ ngay khi bản ghi nhân sự xuất hiện."
+        resolve: "Đặt trạng thái cổng (gating state) trong workflow Joiner: bản ghi HR ở trạng thái tiền tuyển dụng hoặc chưa hoàn tất identity proofing chỉ tạo được hồ sơ chờ (`PENDING_PROOFING`) ở trạng thái vô hiệu hóa (`active=false`), chỉ kích hoạt tài khoản IdP và cấp quyền truy cập sau khi có xác nhận `identityProofingStatus == VERIFIED` từ bộ phận phụ trách."
+        knowledge: "Tạo tài khoản và cấp quyền trước khi hoàn tất xác minh danh tính (identity proofing) phá vỡ gốc tin cậy của danh tính số (identity assurance level), cho phép kẻ mạo danh hoặc hồ sơ chưa thẩm định tiếp cận tài nguyên nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Hai hồ sơ nhân sự có cùng họ tên và ngày sinh được đồng bộ thành một identity vì hệ thống dùng thuộc tính dễ trùng để matching; quyền của hai người bị gộp vào cùng tài khoản."
+        resolve: "Không bao giờ dùng các thuộc tính dễ trùng như họ tên và ngày sinh làm khóa liên kết danh tính; sử dụng định danh duy nhất bất biến từ hệ thống nguồn (`employeeImmutableId` / `workerId`) kết hợp xác minh đa thuộc tính, và đưa các trường hợp nghi ngờ trùng lặp vào hàng đợi xử lý thủ công thay vì tự động gộp."
+        knowledge: "Identity correlation dựa trên thuộc tính nhân khẩu học yếu dễ gây gộp nhầm hai con người khác nhau (false merge), dẫn đến rò rỉ dữ liệu chéo, trộn lẫn quyền truy cập và sai lệch dấu vết kiểm toán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Nhân viên mới được provision tài khoản và nhóm quyền production nhiều ngày trước ngày bắt đầu làm việc; tài khoản có thể đăng nhập trước khi hợp đồng và trách nhiệm có hiệu lực."
+        resolve: "Áp dụng kích hoạt theo ngày hiệu lực (`effectiveStartDate`): có thể tạo trước bản ghi ở trạng thái bị khóa (`disabled`) để chuẩn bị hạ tầng chờ, nhưng chỉ bật đăng nhập và gán quyền (đặc biệt quyền production) vào đúng mốc ngày bắt đầu làm việc (hoặc khi quản lý xác nhận nhận việc thực tế); tự động thu hồi nếu ứng viên không nhận việc."
+        knowledge: "Cấp quyền hoạt động trước ngày hợp đồng có hiệu lực tạo ra khoảng trống rủi ro với các ứng viên hủy nhận việc vào phút chót (pre-hire / no-show risk) hoặc rò rỉ thông tin kích hoạt trước khi nhân viên chịu sự ràng buộc nội quy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Hồ sơ Joiner lấy manager và department từ dữ liệu HR cũ; người mới nhận quyền theo đơn vị không còn tồn tại và có thể xem dữ liệu ngoài phạm vi công việc."
+        resolve: "Chuẩn hóa HR làm nguồn chân lý (Source of Truth) có kiểm tra tính toàn vẹn tham chiếu tổ chức: buộc đồng bộ cây đơn vị và quản lý mới nhất trước khi chạy rule Joiner, từ chối tự động gán quyền nếu `departmentId` hoặc `managerId` không còn trạng thái `ACTIVE`, và chuyển yêu cầu cho quản trị viên HR/IAM xử lý."
+        knowledge: "Provisioning dựa trên thuộc tính (Attribute-Based Provisioning) chỉ an toàn khi dữ liệu danh mục nguồn sạch và cập nhật; dữ liệu HR lỗi thời sẽ kích hoạt sai quy tắc birthright access và gán nhầm quyền theo cấu trúc cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Quản lý tạo tài khoản trực tiếp trong một ứng dụng SaaS để nhân viên làm việc ngay, bỏ qua IdP và quy trình IAM; identity không xuất hiện trong inventory và không được đưa vào access review."
+        resolve: "Thiết lập chính sách SSO bắt buộc (tắt đăng nhập mật khẩu cục bộ trên các SaaS hỗ trợ SAML/OIDC), khóa tính năng tự tạo tài khoản rời rạc của quản lý dự án, định kỳ chạy công cụ SaaS discovery/reconciliation để phát hiện shadow accounts và ép đưa vào quản trị tập trung qua IdP/SCIM."
+        knowledge: "Shadow IT accounts nằm ngoài tầm kiểm soát của IdP khiến quy trình Mover/Leaver tự động và chiến dịch access review không nhìn thấy, tạo ra tài khoản mồ côi tồn tại lâu dài sau khi nhân viên nghỉ việc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Birthright access tự động cấp mọi nhân viên quyền đọc toàn bộ shared drive; quyền mặc định rộng hơn nhu cầu của nhiều nhóm và không có bước phê duyệt theo vai trò."
+        resolve: "Thu hẹp quyền mặc định (birthright access) xuống mức tối thiểu chung thực sự cho mọi nhân viên (email, cổng nhân sự tự phục vụ, tài liệu chính sách chung), tách các thư mục và dữ liệu chuyên môn ra khỏi quyền mặc định để chỉ cấp theo nhóm vai trò (`department`/`project`) có phê duyệt từ data owner."
+        knowledge: "Cấp quyền mặc định quá rộng vi phạm nguyên tắc đặc quyền tối thiểu (least privilege) và nguyên tắc cần-biết (need-to-know), biến mọi tài khoản nhân viên mới (hoặc bị phishing) thành điểm đọc toàn bộ kho tài liệu chung."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Role được ánh xạ từ job title dạng văn bản tự do; các biến thể như Senior Analyst và Analyst II bị gom vào role quản trị do quy tắc so khớp chuỗi quá rộng."
+        resolve: "Loại bỏ hoàn toàn quy tắc ánh xạ role bằng so khớp chuỗi con trên văn bản tự do (`jobTitle`); chuẩn hóa danh mục mã chức danh có cấu trúc (`jobCode`, `departmentCode`, `level`) trong HR và chỉ dùng khớp chính xác (exact match) trên bộ mã chuẩn đã kiểm duyệt để ánh xạ role."
+        knowledge: "Văn bản tự do không chuẩn hóa rất dễ gây khớp nhầm chuỗi (substring collision), làm phân bổ đặc quyền ngoài ý muốn trên quy mô lớn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 2
+    groupName: "Mover và Leaver: cập nhật thay đổi vai trò, thu hồi quyền và phiên"
+    cases:
+      - index: 0
+        situation: "Nhân viên chuyển từ phòng tài chính sang vận hành nhưng workflow chỉ thêm role mới; quyền đọc dữ liệu lương và tài khoản thanh toán cũ vẫn còn hiệu lực."
+        resolve: "Thiết kế quy trình Mover theo mô hình tính toán lại trạng thái đích (reconcile-to-desired-state) thay vì chỉ cộng dồn quyền (additive): khi `department`/`jobCode` thay đổi, tự động thu hồi toàn bộ birthright role của vai trò cũ đồng thời với việc cấp role của vai trò mới, và kích hoạt micro-certification tức thời cho các quyền ngoại lệ từng được cấp thủ công."
+        knowledge: "Hiện tượng tích tụ quyền theo thời gian (privilege creep) xảy ra khi workflow Mover chỉ biết thêm mà không biết gỡ. Người dùng chuyển nhiều phòng ban sẽ sở hữu tổng hợp quyền của cả quá khứ lẫn hiện tại, phá vỡ cô lập dữ liệu giữa các bộ phận."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Mover event đổi department đã cập nhật IdP nhưng không đồng bộ tới các ứng dụng dùng local account; người dùng giữ quyền cũ ở những hệ thống không hỗ trợ SSO."
+        resolve: "Xây dựng connector tích hợp (SCIM/API hoặc workflow ticket tự động có SLA bắt buộc) nối công cụ IAM với mọi ứng dụng không hỗ trợ SSO; đồng thời đưa các ứng dụng local-account vào phạm vi rà soát bắt buộc mỗi khi phát sinh sự kiện Mover/Leaver và ưu tiên lộ trình nâng cấp lên SSO/SCIM."
+        knowledge: "SSO chỉ đồng bộ xác thực tập trung chứ không tự động cập nhật quyền lưu cục bộ trong các ứng dụng cô lập dùng tài khoản riêng. Nếu thiếu cơ chế đẩy thay đổi xuống từng ứng dụng, thay đổi trên IdP sẽ không có hiệu lực ở các hệ thống vệ tinh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Nhân viên được thăng chức và nhận quyền phê duyệt cao hơn nhưng quyền requester cũ vẫn được giữ; người đó có thể vừa tạo vừa phê duyệt cùng một giao dịch."
+        resolve: "Tích hợp kiểm tra quy tắc tách nhiệm vụ (Separation of Duties - SoD) tự động ngay vào bước tiền kiểm tra của workflow Mover/cấp quyền: khi cấp vai trò `approver`, hệ thống bắt buộc thu hồi vai trò `requester` xung đột (hoặc chặn cấp mới nếu không được phép gỡ vai trò cũ) kèm ghi nhận audit."
+        knowledge: "Không có kiểm soát SoD trong luồng thay đổi vai trò sẽ cho phép một cá nhân tự tạo yêu cầu chi tiêu/giao dịch và tự phê duyệt cho chính mình, tạo lỗ hổng gian lận nội bộ nghiêm trọng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Quản lý đổi nhóm phụ trách nhưng quan hệ manager-subordinate trong directory không cập nhật; quyền xem hồ sơ cấp dưới của quản lý cũ tiếp tục tồn tại."
+        resolve: "Đồng bộ tự động quan hệ báo cáo (`managerId`) từ HR sang directory theo thời gian thực hoặc theo sự kiện Mover, thiết lập quy tắc tự động cập nhật lại quyền truy cập hồ sơ nhân sự và phê duyệt dựa trên quan hệ quản lý hiện hành thay vì gán quyền tĩnh cho cá nhân quản lý cũ."
+        knowledge: "Nhiều hệ thống nhân sự và phê duyệt phân quyền động dựa trên thuộc tính `manager` trong directory; nếu thuộc tính này bị trễ cập nhật khi điều chuyển cán bộ, quản lý cũ vẫn giữ quyền truy cập dữ liệu nhạy cảm của cấp dưới cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Nhân viên nghỉ việc có effective date hôm nay nhưng batch leaver chỉ chạy cuối tuần; tài khoản vẫn đăng nhập được trong khoảng thời gian sau khi quan hệ lao động kết thúc."
+        resolve: "Chuyển quy trình Leaver sang kiến trúc hướng sự kiện gần thời gian thực (event-driven near-real-time deprovisioning, SLA trong vài phút sau mốc `terminationEffectiveTime` hoặc lệnh chấm dứt khẩn cấp từ HR), giữ batch job cuối tuần chỉ làm vai trò đối soát dự phòng chứ không làm kênh thu hồi chính."
+        knowledge: "Khoảng trễ giữa thời điểm chấm dứt quan hệ lao động thực tế và thời điểm batch job chạy (revocation window) là giai đoạn rủi ro nội gián cao nhất, khi người sắp rời công ty vẫn còn đăng nhập và trích xuất dữ liệu được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "HR gửi sự kiện termination nhưng connector bị lỗi và không có dead-letter alert; leaver không được disable ở IdP dù hệ thống nguồn đã ghi nhận nghỉ việc."
+        resolve: "Trang bị cho pipeline Leaver cơ chế retry có backoff, Dead-Letter Queue (DLQ) kèm cảnh báo mức độ khẩn cấp tới đội IAM và bảo mật ngay khi có lỗi thu hồi, đồng thời chạy đối soát hàng giờ giữa danh sách nhân sự `TERMINATED` ở HR với các tài khoản còn `ACTIVE` trên IdP."
+        knowledge: "Lỗi im lặng (silent failure) trong tự động hóa Leaver nguy hiểm hơn lỗi rõ ràng vì tổ chức tin rằng tài khoản đã bị khóa trong khi tài khoản vẫn hoạt động bình thường trên IdP."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "IdP disable tài khoản nhân viên nhưng ứng dụng cũ có tài khoản local và mật khẩu riêng; người dùng vẫn đăng nhập trực tiếp mà không đi qua SSO."
+        resolve: "Tắt cơ chế đăng nhập mật khẩu cục bộ trên ứng dụng cũ khi đã có SSO, hoặc tích hợp trực tiếp API/script của ứng dụng cũ vào bước Leaver để khóa đồng bộ tài khoản local (`active=false` và vô hiệu hóa mật khẩu local) ngay khi nhận sự kiện nghỉ việc."
+        knowledge: "Vô hiệu hóa danh tính ở IdP chỉ chặn được luồng đăng nhập qua SSO; mọi cửa hậu xác thực cục bộ (local fallback login) còn bật trên ứng dụng đích sẽ biến quy trình khóa ở IdP thành vô hiệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Refresh token và session cookie của nhân viên bị chấm dứt hợp đồng vẫn còn hiệu lực; disable identity không thu hồi các phiên đã phát hành ở những dịch vụ downstream."
+        resolve: "Kết hợp bước disable tài khoản với giao thức thu hồi phiên tập trung toàn cầu: gọi API thu hồi toàn bộ refresh token, hủy phiên đang hoạt động tại IdP (back-channel logout / continuous access evaluation), rút ngắn thời hạn access token và đẩy tín hiệu thu hồi tới các dịch vụ downstream để ngắt ngay mọi phiên đã mở."
+        knowledge: "Trạng thái `disabled` trong directory chỉ ngăn đăng nhập mới (authentication) chứ không tự động cắt đứt các session cookie hay token dài hạn đã phát hành trước đó trừ khi hệ thống thực hiện thu hồi phiên chủ động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 3
+    groupName: "Đồng bộ danh tính qua SCIM: trạng thái, xóa, thứ tự và bảo mật connector"
+    cases:
+      - index: 0
+        situation: "SCIM client gửi PATCH active=false nhưng ứng dụng đích chỉ cập nhật displayName và bỏ qua trạng thái active; tài khoản leaver tiếp tục hoạt động."
+        resolve: "Kiểm thử tích hợp bắt buộc cho từng connector SCIM (xác minh hành vi `PATCH active=false` thực sự khóa đăng nhập và trả về `active: false` khi đọc lại `GET /Users/{id}`), cấu hình connector gọi `PUT` hoặc endpoint vô hiệu hóa riêng của ứng dụng nếu ứng dụng đích không hỗ trợ `PATCH active`, và chạy đối soát kiểm tra trạng thái sau sync."
+        knowledge: "Nhiều ứng dụng cài đặt chuẩn SCIM 2.0 không đầy đủ, âm thầm bỏ qua các thuộc tính không hỗ trợ trong `PATCH` mà vẫn trả mã `200 OK`, tạo cảm giác đã deprovision thành công trong khi tài khoản đích vẫn hoạt động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Ứng dụng hiểu SCIM DELETE là xóa vật lý nhưng hệ thống IAM kỳ vọng deprovision giữ audit record; thao tác xóa làm mất lịch sử và quan hệ cần cho điều tra."
+        resolve: "Thống nhất ngữ nghĩa vòng đời SCIM cho từng ứng dụng: ưu tiên dùng `PATCH active=false` (soft deprovision) để vô hiệu hóa truy cập mà vẫn bảo toàn bản ghi tham chiếu và lịch sử kiểm toán, chỉ gửi `DELETE` vật lý ở giai đoạn hết hạn retention sau khi dữ liệu audit đã được lưu trữ an toàn."
+        knowledge: "SCIM `DELETE` có thể được ứng dụng hiểu là xóa cứng bản ghi (hard delete), làm mất toàn bộ khóa ngoại, tên người phê duyệt cũ và bằng chứng điều tra sự cố. Phân tách rõ giai đoạn vô hiệu hóa (disable) và giai đoạn hủy bỏ theo retention là nguyên tắc cốt lõi của IAM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "SCIM connector gửi group membership mới nhưng không xóa membership cũ khi user chuyển phòng ban; entitlement cũ tồn tại dù group nguồn đã thay đổi."
+        resolve: "Cấu hình SCIM sync sử dụng đồng bộ trạng thái đầy đủ cho thuộc tính nhóm (full replacement hoặc tính tập sai khác `toAdd` và `toRemove` rồi gửi tường minh thao tác `remove` trên `PATCH /Groups/{id}`) khi thuộc tính phòng ban hoặc vai trò của user thay đổi, kết hợp reconciliation định kỳ để dọn sạch membership dư."
+        knowledge: "Đồng bộ gia tăng chỉ gửi lệnh thêm (`add`) mà không gửi lệnh xóa (`remove`) tạo ra hiện tượng quyền tích tụ ngay tại tầng đồng bộ SCIM dù chính sách trên IdP đã tính toán đúng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "SCIM event cập nhật profile đến sau event termination do hàng đợi xử lý không bảo toàn thứ tự; bản cập nhật cũ vô tình kích hoạt lại tài khoản đã bị disable."
+        resolve: "Áp đặt cơ chế bảo đảm thứ tự theo từng user (`partitionKey = userId`) trong hàng đợi đồng bộ, gắn `sequenceNumber`/`eventTimestamp` và quy tắc bất biến tại connector/ứng dụng đích: không bao giờ gửi hoặc chấp nhận `active=true` từ sự kiện profile cũ hơn sự kiện `TERMINATED` hiện hành."
+        knowledge: "Xử lý song song thiếu bảo toàn thứ tự (out-of-order execution) trong hệ thống phân tán khiến sự kiện cập nhật cũ có thể ghi đè trạng thái khóa mới nhất, làm hồi sinh tài khoản leaver."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Incremental SCIM sync dùng watermark sai và bỏ qua các thay đổi trong khoảng mất kết nối; một số account và group membership không được cập nhật tới ứng dụng."
+        resolve: "Dùng con trỏ giao dịch tăng đơn điệu tin cậy từ nguồn (kèm cửa sổ gối đầu an toàn `overlap window` và xử lý idempotent) thay cho đồng hồ cục bộ để tránh bỏ sót thay đổi trong lúc mất kết nối, đồng thời chạy lịch trình Full Reconciliation định kỳ (hàng ngày/hàng tuần) để tự động vá mọi sai lệch đồng bộ."
+        knowledge: "Incremental sync dựa trên watermark thời gian đơn giản dễ bỏ lọt giao dịch đang mở hoặc sự kiện xảy ra trong khoảng gián đoạn mạng; do đó mô hình chuẩn luôn kết hợp incremental sync với full reconciliation định kỳ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "SCIM provisioning retry sau timeout tạo hai account vì ứng dụng đích không hỗ trợ idempotency theo externalId; người dùng có hai danh tính với quyền khác nhau."
+        resolve: "Bắt buộc gửi trường `externalId` (chứa định danh bất biến từ IdP/HR) trong mọi yêu cầu `POST /Users` của SCIM, cấu hình ứng dụng đích lập chỉ mục duy nhất (unique constraint) theo `externalId` để tránh tạo trùng khi retry, và yêu cầu connector thực hiện bước tra cứu (`GET /Users?filter=externalId eq ...`) trước khi thử tạo lại sau timeout."
+        knowledge: "Lỗi timeout mạng không cho biết server đích đã tạo tài khoản hay chưa; nếu thiếu khóa idempotency (`externalId`), cơ chế retry tự động sẽ tạo tài khoản trùng lặp gây phân mảnh quyền và bỏ sót khi thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "SCIM connector dùng một bearer token có quyền quản trị toàn bộ directory cho mọi ứng dụng; lộ credential của một connector có thể cho phép sửa danh tính trên nhiều hệ thống."
+        resolve: "Cấp phát credential SCIM độc lập cho từng kết nối ứng dụng với phạm vi quyền tối thiểu (chỉ giới hạn đúng tập user/group thuộc ứng dụng đó và quyền cần thiết), ưu tiên dùng OAuth 2.0 client credentials ngắn hạn hoặc mTLS thay cho bearer token tĩnh toàn quyền, và xoay vòng định kỳ từng credential."
+        knowledge: "Dùng chung một super-admin token cho mọi connector tạo điểm lỗi đơn (single point of catastrophic compromise): lộ secret ở một tích hợp phụ đủ để kẻ tấn công chiếm quyền tạo/sửa mọi danh tính trên toàn hệ thống."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Ứng dụng nhận SCIM userName từ IdP nhưng dùng email làm khóa liên kết; khi email đổi, hệ thống tạo user mới thay vì cập nhật identity hiện có."
+        resolve: "Sử dụng định danh bất biến (`externalId` hoặc SCIM `id` cố định độc lập với email/tên) làm khóa chính liên kết tài khoản giữa IdP và ứng dụng đích, coi `userName` và `emails` là thuộc tính có thể cập nhật tại chỗ qua `PATCH`/`PUT` thay vì khóa định danh."
+        knowledge: "Email là thuộc tính nghiệp vụ có thể thay đổi (đổi tên, đổi domain công ty); dùng thuộc tính biến đổi làm khóa liên kết (correlation key) gây ra tài khoản mồ côi chứa quyền cũ và tách rời lịch sử người dùng mỗi khi đổi email."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 4
+    groupName: "SSO, liên kết danh tính (SAML/OIDC), tài khoản khách và tái tuyển dụng"
+    cases:
+      - index: 0
+        situation: "JIT provisioning qua SSO tạo account khi user đăng nhập lần đầu nhưng không kiểm tra employment status từ nguồn đáng tin; tài khoản đã nghỉ việc vẫn được tạo lại."
+        resolve: "Chặn cấp phát tài khoản ở IdP trước khi JIT chạy bằng cách đồng bộ trạng thái nghỉ việc ngay tại nguồn gốc HR -> IdP (không phát hành SAML assertion hoặc OIDC token cho người đã nghỉ), đồng thời truyền claim `employmentStatus` trong assertion/token hoặc tra cứu nguồn HR để ứng dụng đích chỉ thực hiện JIT khi `status == ACTIVE`."
+        knowledge: "Just-In-Time (JIT) provisioning chỉ an toàn khi Identity Provider thực sự chặn được đăng nhập từ danh tính không còn hiệu lực; nếu IdP vẫn cho xác thực hoặc token cũ chưa thu hồi, JIT có thể vô tình tái tạo tài khoản ở ứng dụng vệ tinh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "SSO assertion chứa group attribute do IdP gửi nhưng ứng dụng tin mọi giá trị mà không kiểm tra mapping allowlist; người dùng có thể nhận role đặc quyền qua claim sai cấu hình."
+        resolve: "Thiết lập bảng ánh xạ chính sách tường minh (claim-to-role allowlist) ở phía ứng dụng và kiểm soát chặt danh sách group được phép xuất từ IdP (chỉ gửi các group dành riêng cho ứng dụng đó); mọi group claim không nằm trong allowlist hoặc mang tên role đặc quyền nội bộ không được ánh xạ phải bị bỏ qua và ghi cảnh báo."
+        knowledge: "Tin cậy mù quáng mọi thuộc tính group từ IdP dẫn tới leo thang đặc quyền khi một quản trị viên group tạo nhầm tên trùng hoặc cấu hình sai bộ lọc claim trên IdP đẩy sang ứng dụng nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "NameID trong liên kết SAML thay đổi sau khi người dùng đổi email; service provider tạo account mới và để lại account cũ cùng dữ liệu và quyền tồn dư."
+        resolve: "Cấu hình SAML IdP phát hành `NameID` dạng định danh bền vững bất biến (như persistent `NameID` hoặc UUID người dùng không đổi theo email), và ánh xạ tài khoản ở Service Provider theo cặp `(idpEntityId, immutableUserId)` thay vì địa chỉ email."
+        knowledge: "Dùng thuộc tính có thể thay đổi như email làm SAML `NameID` khiến hệ thống Service Provider mất liên kết với hồ sơ cũ khi người dùng đổi email, vừa gây gián đoạn truy cập vừa để lại tài khoản cũ mang quyền tồn dư."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "OIDC subject được ghép với tài khoản dựa trên email thay vì cặp issuer-subject ổn định; hai identity provider có thể cấp cùng email và bị liên kết nhầm."
+        resolve: "Liên kết tài khoản OIDC bắt buộc dựa trên bộ khóa duy nhất `(iss, sub)` (issuer kết hợp với subject bất biến của provider đó) kèm kiểm tra `email_verified == true` nếu đối chiếu ban đầu có xác nhận sở hữu, tuyệt đối không tự động hợp nhất hoặc đăng nhập chéo chỉ vì trùng chuỗi `email` giữa hai IdP khác nhau."
+        knowledge: "Theo đặc tả OpenID Connect Core, `sub` chỉ là duy nhất trong phạm vi một `iss`, còn `email` không được đảm bảo duy nhất hay bất biến giữa các nhà cung cấp danh tính; ghép tài khoản theo `email` mở ra lỗ hổng account takeover liên nhà cung cấp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Người dùng được mời làm guest nhưng không có sponsor, mục đích và ngày hết hạn; tài khoản bên ngoài tồn tại lâu sau khi dự án kết thúc."
+        resolve: "Bắt buộc khai báo `sponsor` (nhân viên nội bộ chịu trách nhiệm), `purpose/projectId` và `expirationDate` tối đa (ví dụ mặc định 30–90 ngày) trong quy trình mời guest/B2B; tự động vô hiệu hóa tài khoản guest khi chạm ngày hết hạn nếu không được sponsor gia hạn có phê duyệt."
+        knowledge: "Tài khoản khách (guest identity) không có điểm neo HR để kích hoạt quy trình Leaver tự động. Nếu thiếu sponsor và thời hạn hết hạn mặc định, tài khoản bên ngoài sẽ tồn tại vĩnh viễn sau khi hợp tác kết thúc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Nhà thầu kết thúc hợp đồng nhưng sponsor không nhận được nhắc nhở access review; guest identity và quyền chia sẻ tài liệu vẫn hoạt động nhiều tháng."
+        resolve: "Gắn ngày kết thúc hợp đồng vào tài khoản nhà thầu/guest để tự động tắt quyền vào ngày hết hạn, thiết lập chu kỳ tái xác nhận ngắn hạn (hàng tháng/quý) gửi tự động tới `sponsor` yêu cầu xác nhận tiếp tục hợp tác (mặc định thu hồi nếu không phản hồi), và tự động chuyển hoặc khóa tài khoản guest nếu chính `sponsor` nghỉ việc."
+        knowledge: "Cơ chế kiểm soát danh tính bên ngoài phụ thuộc vào tính liên tục của người bảo trợ (sponsor); khi thiếu nhắc nhở tự động và xử lý trường hợp sponsor rời công ty, quyền của nhà thầu dễ bị bỏ quên hàng tháng trời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Nhân viên nghỉ việc rồi được tuyển lại với cùng email; quy trình khôi phục account cũ tự động khôi phục cả group và entitlement từ công việc trước."
+        resolve: "Khi phát hiện nhân viên tái tuyển dụng (rehire), có thể khôi phục định danh gốc cho mục đích lịch sử nhân sự nếu phù hợp, nhưng bắt buộc xóa sạch toàn bộ nhóm quyền, role đặc quyền và entitlement từ nhiệm kỳ trước để chạy lại quy trình cấp quyền Joiner sạch hoàn toàn dựa trên vai trò và đơn vị mới."
+        knowledge: "Nhân viên quay lại làm việc thường đảm nhận vị trí hoặc phòng ban khác hẳn trước đây; tự động phục hồi nguyên trạng quyền cũ là một dạng privilege creep tức thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Identity matching khi rehire dựa trên email đã tái sử dụng; hồ sơ người mới bị gắn vào account của nhân viên cũ và có nguy cơ truy cập dữ liệu lịch sử."
+        resolve: "Cấm tái sử dụng địa chỉ email của nhân viên đã nghỉ việc cho người mới (và tuyệt đối không dùng email làm khóa matching danh tính); đối chiếu rehire bằng định danh nhân sự bất biến (`nationalIdHash`/`employeeId` lịch sử) để bảo đảm người mới hoàn toàn được cấp một danh tính và hòm thư sạch tách biệt khỏi dữ liệu của người cũ."
+        knowledge: "Tái sử dụng email kết hợp với identity matching theo email tạo ra lỗ hổng nghiêm trọng: người mới nhận được hòm thư, token khôi phục, quyền chia sẻ tài liệu và lịch sử nhạy cảm thuộc về nhân viên cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 5
+    groupName: "Kiểm soát quyền đặc quyền và rà soát quyền định kỳ (Access Review)"
+    cases:
+      - index: 0
+        situation: "Tài khoản quản trị được dùng chung với tài khoản làm việc hàng ngày; phishing một session thông thường có thể đồng thời chiếm quyền đặc quyền."
+        resolve: "Tách biệt hoàn toàn tài khoản làm việc hàng ngày (đọc email, lướt web, tài liệu văn phòng) với tài khoản quản trị riêng biệt (dedicated privileged account) không cấp quyền email/duyệt web thông thường, bắt buộc xác thực bằng MFA kháng phishing (FIDO2/passkey) và chỉ truy cập công cụ quản trị qua trạm/PAM được kiểm soát."
+        knowledge: "Gắn quyền quản trị trực tiếp lên tài khoản sử dụng hàng ngày làm mở rộng bề mặt tấn công từ phishing, mã độc trình duyệt và tiện ích mở rộng sang toàn bộ hạ tầng cốt lõi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Quyền admin được cấp cố định cho nhóm vận hành thay vì cấp theo thời gian qua privileged access management; quyền không tự hết sau khi hoàn tất nhiệm vụ."
+        resolve: "Loại bỏ quyền quản trị thường trực (zero standing privileges) cho nhóm vận hành; triển khai hệ thống Privileged Access Management (PAM) cấp quyền nâng cao theo yêu cầu (Just-In-Time - JIT) gắn mã ticket/sự cố, yêu cầu phê duyệt và ghi nhật ký phiên làm việc."
+        knowledge: "Quyền đặc quyền tồn tại 24/7 (standing privilege) tạo cơ hội cho kẻ tấn công khai thác bất kỳ lúc nào tài khoản bị xâm nhập, dù quản trị viên không thực hiện bảo trì. Mô hình JIT thu hẹp cửa sổ rủi ro xuống đúng thời gian tác nghiệp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Yêu cầu nâng quyền tạm thời được phê duyệt nhưng không có expiration timestamp; role đặc quyền vẫn còn sau cửa sổ bảo trì."
+        resolve: "Bắt buộc mọi yêu cầu nâng quyền tạm thời phải có `duration` / `expiresAt` giới hạn cứng (ví dụ tối đa 1–4 giờ cho tác vụ khẩn cấp) được thực thi tự động bởi bộ lập lịch thu hồi của IAM/PAM, không phụ thuộc vào việc người dùng nhớ thao tác trả quyền."
+        knowledge: "Nâng quyền tạm thời không có cơ chế tự động thu hồi (time-bound auto-revocation) thực chất biến thành cấp quyền vĩnh viễn do con người thường xuyên quên thao tác gỡ quyền sau khi xử lý xong sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Quy trình access certification gửi danh sách hàng nghìn quyền cho manager và mặc định giữ quyền nếu không phản hồi; reviewer approve hàng loạt mà không xem xét từng entitlement."
+        resolve: "Chia nhỏ chiến dịch access review theo mức độ rủi ro (tập trung trước vào quyền đặc quyền, dữ liệu nhạy cảm và ngoại lệ ngoài birthright role), áp dụng chính sách mặc định thu hồi (revoke on non-response / fail-safe default) sau thời hạn nhắc nhở, và áp đặt ngưỡng kiểm tra hoặc yêu cầu giải trình đối với hành vi phê duyệt hàng loạt một lần (rubber-stamping)."
+        knowledge: "Hiện tượng mệt mỏi khi rà soát hàng nghìn mục thiếu chọn lọc (reviewer fatigue) kết hợp cơ chế mặc định giữ quyền biến access certification thành thủ tục hình thức không loại bỏ được quyền tồn dư."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Người rà soát quyền không nhìn thấy last-used, resource sensitivity hoặc lý do cấp quyền; quyết định giữ hoặc thu hồi thiếu ngữ cảnh và thường dựa trên phỏng đoán."
+        resolve: "Làm giàu giao diện access review bằng ngữ cảnh ra quyết định đầy đủ cho từng entitlement: hiển thị thời điểm sử dụng gần nhất (`lastUsedAt`), mức độ nhạy cảm dữ liệu/hệ thống, lý do và mã ticket lúc cấp ban đầu, người phê duyệt trước đó, và gắn cờ tự động các quyền chưa sử dụng quá 90 ngày hoặc xung đột SoD."
+        knowledge: "Người quản lý không thể đưa ra quyết định giữ hay thu hồi chính xác nếu chỉ thấy tên kỹ thuật khó hiểu của một group/role; thiếu dữ liệu sử dụng thực tế buộc reviewer chọn giữ lại cho an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Entitlement trong ứng dụng không có business owner; khi chiến dịch access review diễn ra, không ai chịu trách nhiệm xác nhận quyền còn cần thiết."
+        resolve: "Yêu cầu mọi entitlement/role khi đăng ký vào danh mục IAM (entitlement catalog) phải khai báo bắt buộc `businessOwner` và `technicalOwner` (gắn với nhóm quản lý dự phòng để tránh trống khi nhân sự thay đổi); quyền nào chưa có owner hợp lệ sẽ bị tạm đóng băng cấp mới và chuyển về người quản trị ứng dụng cấp cao xác minh trong chiến dịch review."
+        knowledge: "Trách nhiệm giải trình trong rà soát quyền đòi hỏi chủ sở hữu nghiệp vụ thực sự hiểu ý nghĩa và phạm vi rủi ro của từng entitlement; quyền vô chủ (ownerless entitlements) luôn tích tụ qua các kỳ kiểm toán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 6
+    groupName: "Mô hình RBAC/ABAC, tách nhiệm vụ (SoD) và thu hồi credential tồn dư"
+    cases:
+      - index: 0
+        situation: "RBAC role được cập nhật nhưng quyền kế thừa qua nested group không được tính trong báo cáo; người dùng có quyền gián tiếp mà reviewer không nhìn thấy."
+        resolve: "Triển khai bộ phân giải đồ thị quyền hiệu lực (effective access resolution) duyệt toàn bộ cây nhóm lồng nhau (nested groups) để hiển thị rõ cả quyền trực tiếp lẫn quyền kế thừa gián tiếp trong báo cáo và chiến dịch access review, kèm hạn chế độ sâu lồng nhóm không cần thiết."
+        knowledge: "Người dùng thường nhận đặc quyền thông qua chuỗi kế thừa nhiều lớp (user -> team group -> department group -> admin role); nếu báo cáo chỉ đọc gán trực tiếp sẽ tạo ra điểm mù nghiêm trọng che giấu quyền thực tế."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "ABAC policy dựa vào department và employmentType từ IdP nhưng thuộc tính không đồng bộ sau khi mover; quyết định cấp quyền vẫn dựa trên thông tin cũ."
+        resolve: "Thiết lập đường ống đồng bộ thuộc tính danh tính theo sự kiện từ HR sang IdP và các kho chính sách ABAC (PIP), giữ TTL cache thuộc tính ở mức ngắn và phát tín hiệu làm mới/thu hồi token ngay khi `department` hoặc `employmentType` thay đổi."
+        knowledge: "Chính sách ABAC đánh giá quyền dựa trên giá trị thuộc tính tại thời điểm ra quyết định: thuộc tính đầu vào bị lỗi thời (stale attributes) làm cho bộ máy ABAC cấp quyền sai dù công thức chính sách được viết hoàn hảo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Separation of duties chỉ kiểm tra role trực tiếp; một user nhận quyền approver qua nested group và quyền requester qua role riêng, tạo xung đột không được phát hiện."
+        resolve: "Thực hiện kiểm tra SoD trên tập quyền hiệu lực (effective permissions / flattened entitlements) sau khi đã mở phẳng toàn bộ các nhóm lồng nhau và các role trên nhiều ứng dụng liên thông, chạy kiểm tra SoD cả trước khi phê duyệt cấp quyền (preventive SoD) lẫn trong rà soát định kỳ (detective SoD)."
+        knowledge: "Xung đột tách nhiệm vụ thường hình thành gián tiếp qua nhiều đường cấp quyền khác nhau (role trực tiếp cộng với nhóm lồng nhau); chỉ kiểm tra tên role cấp cao nhất sẽ bỏ sót các tổ hợp xung đột ẩn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Quyền truy cập ứng dụng được cấp thủ công ngoài IAM rồi không được đưa vào entitlement catalog; access review không thể nhìn thấy hoặc thu hồi quyền đó."
+        resolve: "Khóa thao tác gán quyền trực tiếp bên trong giao diện quản trị nội bộ của ứng dụng (hoặc phát hiện ngay qua audit log và connector reconciliation hàng ngày), nhập toàn bộ quyền hiện hữu vào entitlement catalog tập trung của IAM và coi mọi quyền không có nguồn gốc từ workflow IAM là quyền ngoại lệ cần thu hồi hoặc hợp thức hóa."
+        knowledge: "Nếu tồn tại kênh cấp quyền đi đường tắt ngoài hệ thống IAM (out-of-band entitlement grant), entitlement catalog sẽ mất tính đầy đủ và access review sẽ bỏ sót đúng những quyền nhạy cảm nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Nhân viên được chuyển sang vai trò ít nhạy cảm hơn nhưng quyền truy cập vào secret vault và production console không bị rà soát; mover chỉ cập nhật nhóm nghiệp vụ."
+        resolve: "Đưa toàn bộ tài nguyên hạ tầng nhạy cảm (secret vault, cloud prod console, database admin, CI/CD prod) vào phạm vi tự động thu hồi hoặc bắt buộc tái phê duyệt ngay khi có sự kiện Mover (event-triggered micro-certification), không để các quyền hạ tầng nằm tách rời khỏi danh mục quyền nghiệp vụ."
+        knowledge: "Quyền hạ tầng và kho bí mật thường được cấp thủ công theo dự án kỹ thuật nên dễ bị tách khỏi vòng đời Mover nghiệp vụ, khiến nhân viên chuyển sang vị trí ít nhạy cảm vẫn giữ chìa khóa hệ thống sản xuất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Leaver workflow disable tài khoản ở IdP nhưng không thực hiện credential revocation đối với SSH key, cloud access key và certificate cá nhân; credential phi tương tác vẫn cho phép truy cập."
+        resolve: "Mở rộng quy trình Leaver để thực thi thu hồi toàn diện mọi credential phi tương tác gắn với danh tính: vô hiệu hóa/xóa cloud IAM access keys, loại bỏ public SSH keys khỏi bastion/máy chủ (hoặc chuyển hẳn sang SSH certificate ngắn hạn cấp qua IdP), thu hồi client certificate qua CRL/OCSP và hủy Personal Access Tokens (PAT) trên Git/CI."
+        knowledge: "Vô hiệu hóa mật khẩu và SSO ở IdP không chặn được các phương thức xác thực phi tương tác (SSH key, API access key, PAT, client certificate) đã cấu hình trực tiếp ở tầng hạ tầng; đây là đường quay lại phổ biến nhất của nhân sự cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 7
+    groupName: "Vòng đời tài khoản dịch vụ và danh tính phi con người"
+    cases:
+      - index: 0
+        situation: "Service account được tạo cho batch job nhưng không có owner cá nhân hoặc nhóm chịu trách nhiệm; khi job không còn dùng, không ai nhận diện để thu hồi."
+        resolve: "Áp dụng chính sách bắt buộc khai báo nhóm sở hữu (`ownerGroup`), mục đích, môi trường và ngày rà soát cho mọi tài khoản dịch vụ ngay lúc khởi tạo qua mẫu IaC/IAM tự phục vụ; chạy quét định kỳ phát hiện service account không hoạt động (dormant) hoặc không có owner để cảnh báo và khóa theo lộ trình."
+        knowledge: "Tài khoản dịch vụ (Non-Human Identity - NHI) thường nhiều gấp bội tài khoản con người và ít khi có sự kiện HR thúc đẩy xóa; thiếu owner khiến chúng trở thành tài khoản mồ côi tồn tại mãi sau khi batch job đã ngừng chạy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Service account dùng mật khẩu tĩnh được chia sẻ giữa nhiều ứng dụng; rotation làm gián đoạn nhiều hệ thống và nhóm trì hoãn thay khóa vì không biết dependency."
+        resolve: "Cấm dùng chung một service account cho nhiều ứng dụng: tách mỗi ứng dụng/workload thành một service identity độc lập theo nguyên tắc 1-workload-1-identity, chuyển từ mật khẩu tĩnh sang secret động/ngắn hạn do Secret Manager quản lý hoặc workload identity federation không dùng secret tĩnh."
+        knowledge: "Chia sẻ tài khoản dịch vụ giữa nhiều hệ thống tạo ra phụ thuộc ẩn và làm tê liệt quá trình xoay vòng mật khẩu (rotation paralysis) vì đội vận hành sợ làm sập dịch vụ khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Access key của service account được lưu trong CI variable không có expiry; nhân viên rời công ty nhưng key vẫn cho phép pipeline truy cập cloud."
+        resolve: "Thay thế static long-lived access keys trong biến môi trường CI/CD bằng liên kết danh tính OIDC ngắn hạn (Workload Identity Federation giữa CI runner và cloud provider) để cấp token tạm thời chỉ sống trong thời gian chạy job; nếu bắt buộc dùng key, đặt TTL ngắn, tự động rotation và không gắn vào tài khoản cá nhân của nhân viên."
+        knowledge: "Access key tĩnh không có hạn sử dụng lưu trong CI/CD là bí mật dễ bị sao chép và không bị ảnh hưởng khi nhân viên từng thiết lập pipeline rời công ty."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Workload identity federation được cấu hình trust toàn bộ repository hoặc namespace; workload không liên quan có thể lấy token và mạo danh service principal."
+        resolve: "Thu hẹp điều kiện tin cậy (trust policy / subject claim condition) trong Workload Identity Federation xuống mức chi tiết nhất: ràng buộc đồng thời `repository`, `branch`/`environment` (ví dụ chỉ nhánh chính hoặc môi trường production), `workflow_ref`, hoặc `serviceAccount` cụ thể trong từng namespace thay vì dùng wildcard toàn tổ chức/namespace."
+        knowledge: "Cấu hình trust policy quá rộng (overly permissive OIDC trust) cho phép bất kỳ nhánh thử nghiệm, pull request hoặc workload phụ nào trong cùng namespace/org đều có thể xin được token giả mạo service principal nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Service principal được tạo tự động cho tích hợp SaaS nhưng ứng dụng bị ngừng sử dụng; identity vẫn có quyền OAuth consent và refresh token đang hoạt động."
+        resolve: "Quản lý toàn bộ ứng dụng tích hợp và OAuth app/service principal trong danh mục IAM tập trung có ngày kiểm tra lại định kỳ; khi ngừng sử dụng một SaaS, thực thi checklist thu hồi tường minh cả service principal, OAuth grant/consent lẫn toàn bộ refresh token đang hoạt động."
+        knowledge: "Tích hợp OAuth để lại quyền truy cập dữ liệu dai dẳng qua refresh token ngay cả khi người cài đặt không còn sử dụng giao diện ứng dụng hoặc đã rời tổ chức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Certificate của non-human identity sắp hết hạn nhưng không có inventory hoặc cảnh báo owner; workload bị gián đoạn khi certificate hết hạn bất ngờ."
+        resolve: "Đưa toàn bộ chứng chỉ của tài khoản dịch vụ vào hệ thống quản lý vòng đời chứng chỉ (CLM) gắn `ownerGroup`, thiết lập cảnh báo phân tầng sớm (30, 14, 7 ngày trước hết hạn) và ưu tiên tự động hóa cấp phát/gia hạn chứng chỉ ngắn hạn qua giao thức chuẩn (như ACME/SPIFFE)."
+        knowledge: "Chứng chỉ cho danh tính phi con người nếu quản lý thủ công thiếu kiểm kê và cảnh báo sẽ gây sự cố ngừng dịch vụ (outage) đột ngột trên diện rộng khi hết hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Tài khoản dịch vụ cho phép đăng nhập tương tác như người dùng; credential bị lộ có thể được dùng qua giao diện đăng nhập thay vì chỉ trong workload dự kiến."
+        resolve: "Chặn hoàn toàn đăng nhập tương tác (interactive console/UI/SSH password login) đối với mọi tài khoản dịch vụ qua chính sách xác thực điều kiện (Conditional Access / IAM policy), chỉ cho phép cấp token từ dải IP/workload được phép hoặc cơ chế machine-to-machine chuyên biệt."
+        knowledge: "Tài khoản dịch vụ không có con người giám sát hay MFA tương tác theo thiết kế; cho phép đăng nhập tương tác biến credential máy bị lộ thành cửa ngõ đăng nhập trực tiếp như người dùng thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Nhân viên sở hữu service account rời tổ chức nhưng tài khoản không được chuyển owner; secret, quyền và trách nhiệm vận hành bị bỏ ngỏ."
+        resolve: "Gắn quyền sở hữu tài khoản dịch vụ cho một nhóm kỹ thuật (`ownerGroup` có tối thiểu hai thành viên chịu trách nhiệm) thay vì một cá nhân đơn lẻ; bổ sung quy trình Leaver tự động kiểm tra nếu người nghỉ việc là người liên hệ chính của service account thì bắt buộc chuyển giao quyền sở hữu sang người quản lý/nhóm trước khi đóng hồ sơ."
+        knowledge: "Gắn sở hữu đơn lẻ cho một cá nhân tạo rủi ro 'bus factor = 1': khi nhân sự đó nghỉ việc, tài khoản dịch vụ trở thành vô chủ, không ai dám xoay secret hay xử lý sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 8
+    groupName: "Tài khoản đối tác, dormant, dùng chung, khôi phục và trùng lặp danh tính"
+    cases:
+      - index: 0
+        situation: "API key của đối tác không gắn với một client identity duy nhất; khi hợp đồng chấm dứt, tổ chức không biết key nào thuộc đối tác để thu hồi chính xác."
+        resolve: "Mỗi đối tác (và từng ứng dụng tích hợp của đối tác) phải được cấp `clientIdentity` và tập API key/credential riêng biệt, lưu kèm metadata `partnerId`, `contractId`, `owner` và `expiresAt` trong danh mục IAM; khi hợp đồng chấm dứt, khóa ngay theo `partnerId` mà không ảnh hưởng các đối tác khác."
+        knowledge: "Tách biệt danh tính đối tác (per-partner credential isolation) là điều kiện bắt buộc để thu hồi chính xác và quy trách nhiệm rõ ràng trong nhật ký gọi API."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Quy trình chuyển giao vendor thay đổi nhân sự nhưng chỉ cập nhật danh sách liên hệ; account của nhân viên vendor cũ vẫn là thành viên group và có quyền tải dữ liệu."
+        resolve: "Yêu cầu hợp đồng nhà cung cấp quy định nghĩa vụ thông báo biến động nhân sự theo SLA (ví dụ trong 24 giờ khi nhân sự vendor rời dự án), liên kết tài khoản nhân viên vendor với định danh hợp đồng và thời hạn ngắn buộc tái xác nhận định kỳ, và kiểm tra đồng bộ danh sách nhân sự được phép mỗi khi chuyển giao/gia hạn vendor."
+        knowledge: "Cập nhật danh sách liên hệ hành chính không tự động thu hồi tài khoản kỹ thuật; sự chậm trễ cập nhật nhân sự bên thứ ba là nguồn phổ biến của truy cập trái phép từ cựu nhân viên nhà cung cấp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Identity lifecycle không có quy trình xử lý tài khoản dormant; các account không hoạt động nhiều tháng vẫn giữ quyền VPN và truy cập dữ liệu nhạy cảm."
+        resolve: "Thiết lập chính sách xử lý tài khoản không hoạt động tự động (dormant account policy): theo dõi `lastSignInAt` / `lastTokenActivity`, tự động cảnh báo chủ tài khoản và quản lý ở mốc 30–60 ngày không hoạt động (nhất là VPN/quyền nhạy cảm), tạm khóa (suspend) sau 60–90 ngày và thu hồi quyền/hủy tài khoản nếu không có yêu cầu kích hoạt hợp lệ."
+        knowledge: "Tài khoản ngủ quên (dormant accounts) ít được chủ sở hữu theo dõi nên nếu bị lộ mật khẩu hoặc chiếm đoạt sẽ khó bị phát hiện nhanh, là mục tiêu ưa thích của kẻ tấn công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Tài khoản dùng chung cho quầy hỗ trợ không có checkout hoặc attribution theo cá nhân; hành động của nhân viên không thể quy về người thực hiện."
+        resolve: "Loại bỏ việc dùng tài khoản dùng chung trực tiếp cho nhân viên hỗ trợ; chuyển sang tài khoản cá nhân riêng gắn với vai trò hỗ trợ để mọi hành động đều truy vết đúng cá nhân, hoặc trong trường hợp kỹ thuật bất khả kháng phải dùng chung một tài khoản đặc thù thì bắt buộc đi qua cơ chế checkout/PAM ghi nhận danh tính người mượn, lý do, thời gian và tự động xoay mật khẩu ngay sau khi trả."
+        knowledge: "Tài khoản dùng chung phá vỡ nguyên tắc bất khả chối bỏ (non-repudiation) và trách nhiệm cá nhân (individual accountability), khiến việc điều tra sự cố hoặc phát hiện lạm dụng nội bộ trở nên bất khả thi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Khôi phục tài khoản sau khi mất yếu tố MFA chỉ dựa vào email phụ chưa xác minh; attacker chiếm email phụ có thể yêu cầu reset danh tính và lấy lại quyền."
+        resolve: "Không cho phép khôi phục MFA chỉ bằng email phụ (đặc biệt email chưa xác minh mạnh): yêu cầu xác minh danh tính đa kênh có độ tin cậy cao tương đương (mã khôi phục một lần lưu an toàn, thiết bị MFA dự phòng đã đăng ký, hoặc xác minh trực tiếp qua bộ phận IT/HR theo quy trình nội bộ kèm phê duyệt của quản lý) và gửi cảnh báo tới mọi kênh liên hệ chính khi reset MFA."
+        knowledge: "Độ an toàn của cơ chế xác thực bị giới hạn bởi quy trình khôi phục yếu nhất (weakest link in account recovery): nếu kênh khôi phục không cần MFA hoặc dùng email phụ thiếu bảo vệ, MFA chính sẽ bị vô hiệu hóa hoàn toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Thay đổi số điện thoại hoặc email recovery không yêu cầu xác minh bổ sung hay thời gian chờ; attacker đang giữ session có thể thay kênh khôi phục trước khi chủ tài khoản phát hiện."
+        resolve: "Bắt buộc step-up authentication (nhập lại mật khẩu và xác nhận bằng MFA hiện tại) trước khi thay đổi email/số điện thoại khôi phục, gửi thông báo cảnh báo tức thì tới kênh khôi phục cũ kèm liên kết hủy/khóa tài khoản khẩn cấp, và áp dụng thời gian chờ (cooling-off period, ví dụ 24–72 giờ) trước khi kênh mới có quyền thực hiện reset danh tính."
+        knowledge: "Kẻ tấn công chiếm được một session đang đăng nhập sẽ ưu tiên đổi ngay thông tin khôi phục để khóa chủ tài khoản ra ngoài (account lock-out takeover). Step-up auth và độ trễ kích hoạt kênh khôi phục mới tạo cửa sổ vàng cho chủ tài khoản phát hiện và ngăn chặn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Quy trình tạo identity không kiểm tra người yêu cầu đã được xác minh danh tính và có hợp đồng hợp lệ; account được cấp dựa trên ticket giả mạo."
+        resolve: "Cấm tạo danh tính mới chỉ từ ticket email/chat tự do không xác thực: mọi yêu cầu Joiner phải xuất phát từ hệ thống HR/quản lý nhà cung cấp đã phê duyệt có ràng buộc hợp đồng hợp lệ (hoặc quy trình phê duyệt đa bước xác thực danh tính người yêu cầu qua IdP nội bộ và chữ ký quản lý cấp trên)."
+        knowledge: "Kỹ thuật xã hội (social engineering) nhắm vào bộ phận IT Helpdesk qua ticket giả mạo là con đường phổ biến để tạo tài khoản hợp pháp cho kẻ tấn công ngay từ bước onboarding."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Directory có hai bản ghi cho cùng một người do khác employee ID; downstream app tạo hai account và một trong hai không bị disable khi người đó nghỉ việc."
+        resolve: "Thiết lập ràng buộc định danh duy nhất toàn cục trên directory (unique constraint theo định danh nhân sự/hợp đồng), chạy quy trình phát hiện và hợp nhất danh tính trùng lặp định kỳ, và trong bước Leaver phải truy vấn khóa đồng loạt mọi tài khoản liên kết cùng một cá nhân chứ không dừng lại ở bản ghi khớp đầu tiên."
+        knowledge: "Một con người sở hữu nhiều bản ghi danh tính độc lập trong directory làm gãy quy trình Leaver vì tín hiệu chấm dứt hợp đồng thường chỉ gắn với một bản ghi chính, bỏ sót tài khoản phụ tiếp tục hoạt động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 9
+    groupName: "Đối soát, kiểm toán, lưu giữ hồ sơ và đo lường vòng đời IAM"
+    cases:
+      - index: 0
+        situation: "Reconciliation định kỳ chỉ so sánh số lượng account giữa IdP và ứng dụng; không đối chiếu trạng thái, owner, group, role và credential nên quyền tồn dư không bị phát hiện."
+        resolve: "Nâng cấp quy trình reconciliation từ đếm số lượng sang đối chiếu chi tiết trạng thái và quyền (attribute-and-entitlement reconciliation): so sánh đối chiếu từng tài khoản giữa nguồn HR/IdP và ứng dụng đích về trạng thái `active`, `owner`, `roles/groups`, `API keys/tokens`, phát hiện tài khoản mồ côi hoặc sai lệch quyền để tự động tạo ticket xử lý hoặc tự động khắc phục theo chính sách."
+        knowledge: "Số lượng tài khoản bằng nhau vẫn có thể che giấu tình trạng một tài khoản bị xóa nhầm và một tài khoản leaver vẫn còn sống hoặc bị lệch nhóm quyền. Reconciliation chỉ có giá trị khi đối chiếu ở mức bản ghi và thuộc tính quyền cụ thể."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Audit log ghi account được tạo nhưng không lưu nguồn HR event, approver, policy version và correlation ID; điều tra không thể xác định ai đã yêu cầu hoặc vì sao quyền được cấp."
+        resolve: "Chuẩn hóa lược đồ audit log IAM đầy đủ ngữ cảnh truy vết: mỗi sự kiện cấp/sửa/thu hồi tài khoản và quyền phải lưu `correlationId`, `sourceEventId` (mã sự kiện HR/ticket), `requesterId`, `approverId`, `policyVersion` hoặc rule kích hoạt, danh sách thay đổi trước/sau (`oldValue`/`newValue`) và kết quả thực thi tại đích."
+        knowledge: "Nhật ký chỉ ghi 'ai vừa được tạo lúc mấy giờ' không giúp điều tra viên trả lời câu hỏi 'vì sao quyền đó được cấp và ai chịu trách nhiệm phê duyệt'. Correlation ID liên kết trọn chuỗi sự kiện từ HR tới từng ứng dụng đích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Thay đổi group membership được thực hiện trực tiếp trong directory bởi admin nhưng không tạo ticket hoặc audit event có lý do; quyền có thể được nâng ngoài workflow."
+        resolve: "Hạn chế tối đa quyền ghi trực tiếp trên directory (quản lý nhóm nhạy cảm qua cơ chế IAM-as-Code / workflow phê duyệt tự động thay vì chỉnh tay trên console), cấu hình cảnh báo thời gian thực (drift detection alert) cho mọi thay đổi group membership ngoài luồng workflow chuẩn (không có `ticketId`/`changeReason`), và yêu cầu bổ sung giải trình hoặc tự động hoàn tác các thay đổi trái phép trên nhóm đặc quyền."
+        knowledge: "Thay đổi thủ công trực tiếp trên directory (out-of-band privilege modification) là đường vượt qua kiểm soát phê duyệt, SoD và làm sai lệch dữ liệu nguồn của hệ thống IAM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Leaver process xóa identity record ngay lập tức cùng với manager, owner và lịch sử phê duyệt; tổ chức mất bằng chứng cần cho audit và điều tra sau nghỉ việc."
+        resolve: "Áp dụng mô hình soft-deprovision trong vòng đời Leaver: vô hiệu hóa hoàn toàn quyền đăng nhập và thu hồi mọi credential/session ngay lập tức, nhưng giữ lại hồ sơ định danh ở trạng thái `ARCHIVED/TERMINATED` cùng các trường tham chiếu (`managerId`, lịch sử phê duyệt, audit log) theo đúng lịch retention kiểm toán rồi mới ẩn danh/xóa ở cuối vòng đời."
+        knowledge: "Xóa vật lý ngay lập tức hồ sơ danh tính khi nhân viên vừa nghỉ việc phá hủy toàn bộ vết kiểm toán và khả năng điều tra sự cố hậu nghỉ việc (post-departure forensics), dù về mặt bảo mật truy cập chỉ cần vô hiệu hóa hoàn toàn xác thực và credential."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Chính sách retention xóa hồ sơ identity quá sớm nhưng giữ bản sao dữ liệu cá nhân trong log provisioning và hệ thống báo cáo; dữ liệu không được quản lý nhất quán sau khi offboard."
+        resolve: "Đồng bộ hóa chính sách retention xuyên suốt cả bảng hồ sơ danh tính lẫn các kho phụ trợ (provisioning logs, sync audit, báo cáo đối soát): loại bỏ PII dư thừa khỏi log kỹ thuật ngay từ lúc ghi (chỉ giữ `identityHash`/`correlationId`), và áp dụng quy trình xóa/ẩn danh đồng bộ khi hồ sơ danh tính hết hạn lưu trữ."
+        knowledge: "Xóa hồ sơ gốc mà bỏ quên bản sao PII trong log provisioning tạo ra sự bất nhất trong quản trị vòng đời dữ liệu và làm rò rỉ thông tin cá nhân quá hạn qua kênh vận hành."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Metrics IAM chỉ đo thời gian tạo account Joiner mà không đo thời gian revoke Leaver, số orphaned account và tỷ lệ entitlement được review; hiệu quả vòng đời bị đánh giá thiếu."
+        resolve: "Xây dựng bộ KPI/KRI cân bằng phản ánh rủi ro thực chất của vòng đời IAM: đo thời gian thu hồi trung bình và tối đa (Mean/Max Time to Revoke cho Leaver so với SLA), số lượng và tỷ lệ orphaned/dormant accounts phát hiện qua reconciliation, tỷ lệ quyền được review đúng hạn có hành động thu hồi thực tế, và số ngoại lệ SoD đang tồn tại."
+        knowledge: "Chỉ đo tốc độ onboarding (Joiner) khuyến khích tối ưu sự tiện lợi bằng cách bỏ qua kiểm soát bảo mật; hệ thống IAM trưởng thành phải đo lường đồng thời tốc độ thu hồi Leaver và tỷ lệ giảm quyền truy cập tồn dư (standing & residual access)."
+        answer: ""
+        readmeRelated: {anchorList: []}

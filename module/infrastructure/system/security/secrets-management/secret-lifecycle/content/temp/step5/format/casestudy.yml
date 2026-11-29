@@ -1,0 +1,434 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểm kê sở hữu và danh tính sử dụng secret"
+    cases:
+      - index: 0
+        situation: "Một tổ chức có hàng trăm API key và mật khẩu dịch vụ nhưng inventory không ghi owner, hệ thống phụ thuộc hoặc ngày hết hạn; khi phát hiện một secret lộ, nhóm vận hành không xác định được phạm vi thu hồi."
+        resolve: "Xây dựng danh mục secret tập trung (Secret Inventory) gắn chặt với Secret Manager bằng cách thu thập tự động metadata từ các nguồn lưu trữ hiện có và bắt buộc gắn các trường `owner` (team sở hữu), `service_dependency`, `environment`, `scope` và `expiration_date` ngay khi tạo secret mới. Thiết lập quy trình rà soát định kỳ để xác minh các secret không có owner rõ ràng, cô lập/vô hiệu hóa tạm thời trước khi thu hồi hoàn toàn nhằm tránh gián đoạn ngoài dự kiến."
+        knowledge: "Quản trị vòng đời secret đòi hỏi khả năng truy vết đầy đủ từ bí mật tới hệ thống tiêu thụ và chủ sở hữu (secret lineage & ownership). Thiếu danh mục phụ thuộc khiến mọi thao tác xoay vòng hay thu hồi khẩn cấp đều có nguy cơ đánh sập dịch vụ âm thầm hoặc bỏ sót hệ thống còn dùng secret bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhiều nhóm dùng chung một tài khoản quản trị cơ sở dữ liệu cho ứng dụng và tác vụ vận hành; log chỉ ghi một danh tính nên không thể quy trách nhiệm khi credential bị lạm dụng."
+        resolve: "Tách hoàn toàn tài khoản dùng chung thành các danh tính riêng biệt theo từng ứng dụng (service account có quyền tối thiểu chỉ thao tác dữ liệu) và tài khoản cá nhân của quản trị viên thông qua hệ thống PAM/Just-In-Time access có MFA và ghi phiên. Cấp dynamic credentials hoặc credential độc lập cho từng nhóm vận hành để mọi truy vấn và thay đổi trên database đều gắn duy nhất với một chủ thể cụ thể trong audit log."
+        knowledge: "Tài khoản đặc quyền dùng chung (shared privileged account) xóa bỏ tính giải trình cá nhân (non-repudiation/accountability) và mở rộng bán kính ảnh hưởng khi một nhóm làm lộ mật khẩu. Phân tách danh tính theo từng workload và từng cá nhân là điều kiện nền để kiểm toán và điều tra sự cố chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Rò rỉ secret trong Git và CI/CD pipeline"
+    cases:
+      - index: 0
+        situation: "Một developer xóa API key khỏi commit mới nhất sau khi scanner cảnh báo nhưng secret vẫn tồn tại trong lịch sử Git và các bản clone đã tải về."
+        resolve: "Coi API key đã bị lộ vĩnh viễn: thu hồi ngay lập tức key cũ trên hệ thống phát hành và tạo key mới lưu trong secret store chuyên dụng, tuyệt đối không xem việc tạo commit xóa file là đã xử lý xong. Sau khi thu hồi, dùng công cụ viết lại lịch sử Git (như `git-filter-repo`) và force-push nếu cần làm sạch kho lưu trữ, thông báo các bên xóa bản clone cũ và bật pre-commit hook cùng push protection để chặn secret từ trước khi vào commit."
+        knowledge: "Git lưu trữ toàn bộ lịch sử thay đổi theo từng commit bất biến; xóa một chuỗi bí mật ở commit sau chỉ tạo thêm một diff mới chứ không xóa dữ liệu khỏi các commit cũ hay các bản clone/cache CI trước đó. Nguyên tắc ứng phó chuẩn với secret lộ trong VCS là thu hồi bắt buộc (revoke first), không chỉ dựa vào dọn lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một repository công khai được mirror sang nhiều nền tảng; secret bị commit trong nhánh thử nghiệm và tiếp tục xuất hiện trong fork dù nhánh chính đã được sửa."
+        resolve: "Thu hồi và vô hiệu hóa ngay mọi secret từng xuất hiện trên nhánh thử nghiệm hoặc fork vì bản sao trên các mirror và fork công khai nằm ngoài quyền kiểm soát xóa của chủ sở hữu repository gốc. Kiểm tra nhật ký sử dụng secret từ thời điểm push đầu tiên để đánh giá thiệt hại, thiết lập secret scanning bao phủ tất cả các nhánh (kể cả nhánh thử nghiệm, tag và pull request) và áp dụng quy tắc không bao giờ dùng credential thật trong mã nguồn nhánh phát triển."
+        knowledge: "Trong hệ sinh thái phân tán với mirror và fork công khai, một khi bí mật được push lên mạng công cộng, bot quét tự động thu thập trong vài giây và các bản sao ngoài tổ chức không thể bị thu hồi bằng thao tác xóa cục bộ. Biện pháp hiệu quả duy nhất là xoay/thu hồi secret ngay lập tức và chặn rò rỉ tại điểm push."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Pipeline CI in toàn bộ biến môi trường khi job thất bại; mật khẩu dịch vụ xuất hiện trong log build mà nhiều thành viên dự án có thể đọc."
+        resolve: "Xóa ngay bản log bị lộ và xoay vòng toàn bộ mật khẩu/credential đã xuất hiện trong log build. Tắt các lệnh debug in biến môi trường (như `env`, `printenv`, `set -x`) trong script CI, sử dụng tính năng secret masking của nền tảng CI (lưu ý masking có thể bị vượt qua nếu biến bị encode/tách chuỗi nên vẫn phải hạn chế in biến), thu hẹp quyền xem log build theo môi trường và ưu tiên dùng OIDC workload identity token ngắn hạn thay cho mật khẩu tĩnh."
+        knowledge: "Log của CI/CD thường được lưu giữ lâu dài và chia sẻ rộng cho lập trình viên, hệ thống thông báo hoặc bên thứ ba, biến mọi câu lệnh debug dump biến môi trường thành kênh rò rỉ bí mật trực tiếp. Cơ chế che chuỗi (log masking) chỉ là lớp phòng vệ phụ chứ không thay thế được kỷ luật không ghi bí mật ra stdout/stderr."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Workflow dùng trigger pull_request_target có quyền đọc repository secrets rồi checkout và chạy mã từ fork không tin cậy; mã đóng góp có thể gửi credential ra ngoài."
+        resolve: "Loại bỏ ngay mô hình kết hợp `pull_request_target` với việc checkout và thực thi mã nguồn hoặc build script từ pull request của fork bên ngoài. Chuyển các bước build/test mã từ fork sang trigger `pull_request` thông thường (chỉ chạy với token chỉ đọc và không có quyền truy cập repository secrets), hoặc tách thành hai workflow độc lập: workflow thứ nhất chạy mã không tin cậy ở môi trường cô lập để tạo artifact, workflow thứ hai đã kiểm soát chặt mới xử lý artifact đó với quyền tối thiểu."
+        knowledge: "Trigger `pull_request_target` thực thi trong ngữ cảnh của nhánh gốc (base repository) nên được cấp quyền ghi và đọc secrets của repository. Khi kết hợp với việc checkout và chạy mã nguồn từ fork chưa kiểm duyệt (pwn request), kẻ tấn công có thể sửa script test/build trong PR để trích xuất trực tiếp toàn bộ secrets ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phơi bày secret trong build, runtime, quan sát và phía client"
+    cases:
+      - index: 0
+        situation: "Secret được truyền qua build argument và lưu trong layer của container image; xóa file ở layer cuối không loại bỏ dữ liệu khỏi các layer trước."
+        resolve: "Ngừng truyền secret qua `ARG`, `ENV` hoặc `COPY` vào Dockerfile; sử dụng cơ chế secret mount tạm thời lúc build (như Docker BuildKit `--mount=type=secret`) đối với các bí mật chỉ cần khi tải dependency lúc build để secret không bao giờ ghi vào bất kỳ image layer hay build cache nào. Đối với runtime secret, chỉ tiêm động lúc container khởi chạy từ Secret Manager/volume bộ nhớ tạm, đồng thời dựng lại image sạch và thu hồi secret đã từng nằm trong layer cũ."
+        knowledge: "Container image sử dụng hệ thống tệp phân lớp cộng dồn (overlay/union filesystem); lệnh xóa file ở layer sau chỉ tạo đánh dấu che (whiteout) chứ không xóa byte dữ liệu khỏi layer trước hoặc metadata lịch sử build (`docker history`). Vì vậy mọi dữ liệu từng đưa vào lúc build đều có thể trích xuất được từ image registry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng đọc secret từ environment variable; giá trị có thể xuất hiện trong process inspection, crash dump hoặc thông tin chẩn đoán của môi trường chạy."
+        resolve: "Đối với các bí mật có độ nhạy cảm cao hoặc môi trường nhiều người thuê/nhiều tiến trình truy cập được thông tin tiến trình, chuyển từ environment variable sang nạp secret từ file mount trên bộ nhớ tạm (`tmpfs` như `/run/secrets`) với quyền truy cập tệp `0400`/`0600` chỉ dành cho user chạy ứng dụng hoặc gọi trực tiếp API của secret agent cục bộ qua socket. Đồng thời xóa bí mật khỏi biến môi trường hoặc bộ nhớ sau khi khởi tạo kết nối nếu kiến trúc ứng dụng hỗ trợ và chặn endpoint debug/actuator lộ env."
+        knowledge: "Biến môi trường thường được truyền xuống các tiến trình con (child processes), hiển thị trong `/proc/<pid>/environ`, dễ bị dump bởi trang chẩn đoán lỗi hoặc thu thập vào crash report. Nạp secret qua file quyền hạn hẹp trên `tmpfs` hoặc API cục bộ giúp cô lập phạm vi đọc theo user tiến trình và hỗ trợ xoay vòng mà không cần khởi động lại container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một script triển khai truyền mật khẩu qua command-line argument; công cụ giám sát tiến trình ghi lại toàn bộ command line trong log hệ thống."
+        resolve: "Sửa lại script và công cụ CLI để nhận mật khẩu qua stdin pipe, file descriptor tạm thời, tệp cấu hình quyền truy cập hẹp (`0600`) trên `tmpfs` hoặc tham chiếu gián tiếp tới secret agent/vault thay vì truyền làm đối số dòng lệnh (`--password=...`). Kiểm tra và xóa lịch sử shell, auditd/EDR command-line logs đã ghi nhận mật khẩu cũ rồi thực hiện xoay vòng mật khẩu bị lộ."
+        knowledge: "Danh sách đối số dòng lệnh (`argv` trong `/proc/<pid>/cmdline` và công cụ `ps`) mặc định có thể đọc bởi các người dùng cục bộ khác trên cùng hệ điều hành và thường xuyên được auditd, syslog hoặc agent giám sát ghi nguyên văn. Truyền bí mật qua CLI argument gần như chắc chắn gây lộ bí mật vào nhật ký hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Crash dump của dịch vụ chứa token truy cập và credential đã giải mã trong bộ nhớ; dump được tự động tải lên kho phân tích mà chưa có bộ lọc dữ liệu."
+        resolve: "Tắt cơ chế tự động thu thập và tải lên core dump/memory dump trên môi trường production (đặt `ulimit -c 0` hoặc giới hạn lưu trữ cục bộ mã hóa), nếu bắt buộc thu thập dump để phân tích lỗi nặng thì chỉ kích hoạt có kiểm soát theo ticket, chạy quy trình lọc/làm sạch dữ liệu nhạy cảm trước khi xuất và hạn chế quyền truy cập kho phân tích theo chuẩn bảo mật cao. Đồng thời thu hồi toàn bộ credential/token đã lọt vào bản dump vừa tải lên và rút ngắn TTL của token runtime."
+        knowledge: "Memory dump và core dump ghi lại toàn bộ không gian nhớ của tiến trình tại thời điểm sự cố, bao gồm khóa phiên TLS, access token, mật khẩu đang mở khóa và chuỗi cấu hình đã giải mã. Đẩy tự động dump ra hệ thống phân tích bên ngoài biến sự cố ổn định phần mềm thành sự cố rò rỉ bí mật diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Agent quan sát thu thập request header và span attributes; access token trong header Authorization bị gửi vào hệ thống trace."
+        resolve: "Cấu hình bộ lọc che giấu/loại bỏ (scrubbing/redaction rules) ngay tại SDK ứng dụng, OpenTelemetry Collector và proxy trước khi dữ liệu telemetry rời khỏi node: xóa hoặc băm các header nhạy cảm (`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`) và tham số URL chứa token. Thu hồi các token còn hiệu lực từng lọt vào hệ thống trace, xóa dữ liệu trace bị nhiễm và bổ sung kiểm thử tự động xác nhận telemetry không chứa mẫu credential."
+        knowledge: "Các công cụ quan sát (tracing, APM, logging) thường mặc định thu thập toàn bộ HTTP headers hoặc query string để dễ gỡ lỗi, nhưng kho dữ liệu trace thường có phạm vi phân quyền rộng hơn nhiều so với hệ thống xác thực. Redaction phải được thực thi ở điểm đầu nguồn (client/collector edge) trước khi dữ liệu được lưu trữ tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Frontend build nhúng API key dài hạn vào JavaScript bundle; người dùng có thể tải bundle và trích xuất secret từ trình duyệt."
+        resolve: "Thu hồi ngay API key đã nhúng vào frontend bundle và chuyển toàn bộ lời gọi tới dịch vụ bên thứ ba cần secret qua lớp Backend-for-Frontend (BFF) hoặc API Proxy phía máy chủ, nơi secret được lưu an toàn và không bao giờ gửi xuống trình duyệt. Đối với các khóa công khai bắt buộc dùng phía client (như khóa public map/analytics), khóa chặt phạm vi bằng HTTP Referrer/Origin restriction, giới hạn quota và tắt mọi quyền truy cập dữ liệu nhạy cảm."
+        knowledge: "Mọi mã nguồn và cấu hình chạy trên trình duyệt (SPA/JavaScript bundle) đều được tải xuống thiết bị của người dùng cuối nên không tồn tại khái niệm bí mật ẩn (no client-side secrets). Chỉ lớp backend chạy trong hạ tầng do tổ chức kiểm soát mới đủ điều kiện nắm giữ và sử dụng secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng mobile lưu credential dùng chung trong gói cài đặt; việc obfuscate mã không ngăn được người dùng có thiết bị kiểm soát trích xuất giá trị."
+        resolve: "Loại bỏ hoàn toàn credential dùng chung hoặc secret tĩnh ra khỏi mã nguồn và tài nguyên của gói cài đặt mobile app (APK/IPA), thực hiện thu hồi credential cũ phía server. Áp dụng xác thực theo từng phiên người dùng thực (như OAuth 2.0 Authorization Code + PKCE cho public client để cấp token ngắn hạn cho từng thiết bị/người dùng) kết hợp cơ chế chứng thực ứng dụng/thiết bị (App Attest / Play Integrity) phía backend và đặt proxy trung gian kiểm soát quota nếu cần gọi API đối tác."
+        knowledge: "Làm rối mã nguồn (obfuscation) chỉ làm chậm quá trình dịch ngược chứ không tạo ra ranh giới bảo mật thực sự vì ứng dụng thực thi trên thiết bị do người dùng kiểm soát toàn quyền (có thể debug, hook bộ nhớ hoặc chặn proxy). Do đó ứng dụng mobile phải được thiết kế như một public client không giữ bí mật tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Tệp .env chứa credential production được thêm nhầm vào gói phát hành; quy trình đóng gói không có allowlist file và không kiểm tra secret."
+        resolve: "Gỡ bỏ ngay gói phát hành bị lỗi khỏi artifact registry/CDN, thu hồi và xoay vòng toàn bộ credential production có trong tệp `.env` đó. Cập nhật quy trình đóng gói (build pipeline) theo hướng dùng allowlist tường minh các tệp được phép đưa vào gói phát hành (loại trừ `.env*`, `*.pem`, `*.key` trong `.gitignore`/`.dockerignore`/package manifest) và thêm bước quét secret tự động trên artifact đầu ra trước khi ký và phát hành."
+        knowledge: "Quản lý danh sách tệp đóng gói theo kiểu mặc định gom cả thư mục (denylist thiếu sót) rất dễ đưa nhầm tệp cấu hình cục bộ vào bản phát hành. Kết hợp cơ chế allowlist tệp phát hành với bước kiểm tra rò rỉ bí mật trên artifact cuối cùng (post-build secret scanning) giúp chặn rò rỉ trước khi phân phối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lưu trữ secret, phân quyền tối thiểu và Workload Identity"
+    cases:
+      - index: 0
+        situation: "Một nhóm lưu password trong ConfigMap vì nghĩ dữ liệu cấu hình nội bộ không nhạy cảm; nhiều workload có quyền đọc toàn bộ ConfigMap của namespace."
+        resolve: "Di chuyển toàn bộ mật khẩu và dữ liệu nhạy cảm ra khỏi ConfigMap sang Secret Manager chuyên dụng (hoặc tối thiểu là Kubernetes Secret được bảo vệ đúng chuẩn với External Secrets Operator đồng bộ từ vault) rồi xoay vòng các mật khẩu đã từng lưu trong ConfigMap. Rà soát lại RBAC để thu hồi quyền đọc/list ConfigMap diện rộng không cần thiết và thiết lập Admission Policy chặn tạo ConfigMap chứa mẫu mật khẩu/key."
+        knowledge: "ConfigMap được thiết kế cho cấu hình không nhạy cảm nên thường được cấp quyền đọc rộng hơn, hiển thị nguyên văn trên giao diện quản trị/GitOps và không được áp dụng chính sách bảo vệ như dữ liệu bí mật. Phân tách rõ non-sensitive config với secrets là quy tắc thiết kế cơ bản trên nền tảng điều phối container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Kubernetes Secret được xem là an toàn chỉ vì giá trị được Base64 encode; quyền đọc API và encryption at rest của cluster chưa được giới hạn."
+        resolve: "Bật tính năng mã hóa dữ liệu lúc lưu trữ (Encryption at Rest) cho `secrets` trong etcd bằng KMS provider của cloud/HSM thay cho lưu dạng rõ trong etcd. Thu hẹp RBAC sao cho mỗi workload chỉ có quyền `get` đúng `resourceNames` Secret của riêng mình (loại bỏ quyền `list`/`watch` tất cả secrets trong namespace), bật Audit Policy theo dõi truy cập Secret và cân nhắc tích hợp Secret Manager ngoài (qua CSI driver hoặc agent) để giảm thời gian tồn tại secret trong etcd."
+        knowledge: "Base64 chỉ là phép mã hóa biểu diễn dữ liệu (encoding) có thể giải mã tức thì mà không cần khóa, hoàn toàn không phải mã hóa mật mã học (encryption). Nếu thiếu Encryption at Rest trong etcd và thiếu RBAC hẹp theo từng đối tượng Secret, bất kỳ ai đọc được snapshot etcd hoặc có quyền đọc trong namespace đều lấy được toàn bộ bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Secret được mount vào volume dùng chung giữa nhiều container trong pod; container phụ không cần credential vẫn có thể đọc file do quyền filesystem quá rộng."
+        resolve: "Chỉ mount Secret volume vào đúng container thực sự cần dùng trong `PodSpec.containers[].volumeMounts`, không mount vào các sidecar hoặc container phụ trợ không liên quan. Đặt quyền tệp tối thiểu (`defaultMode: 0400` hoặc `0440`) kết hợp `fsGroup` / `runAsUser` tách biệt cho từng container để ngăn các tiến trình dưới UID khác trong pod đọc được tệp secret, đồng thời tắt chia sẻ PID/filesystem không cần thiết."
+        knowledge: "Trong một Kubernetes Pod, nhiều container có thể chia sẻ chung không gian lưu trữ hoặc volume nếu cấu hình mặc định lỏng lẻo. Áp dụng nguyên tắc đặc quyền tối thiểu tới cấp từng container (per-container volume mount và filesystem permission) giúp cô lập rủi ro nếu một sidecar hoặc container phụ bị khai thác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Workload lấy secret từ secret manager bằng một machine identity dùng chung cho toàn cluster; một pod bị xâm nhập có thể truy cập secret của workload khác."
+        resolve: "Loại bỏ machine identity dùng chung cho toàn cluster; cấu hình xác thực dựa trên danh tính riêng của từng workload (như Kubernetes Auth method gắn chặt với cặp `(namespace, service_account_name)` hoặc SPIFFE ID) để mỗi ứng dụng đăng nhập vào Secret Manager bằng một vai trò độc lập. Gắn policy trên Secret Manager sao cho mỗi vai trò workload chỉ được phép đọc đúng đường dẫn secret của chính nó."
+        knowledge: "Dùng chung một machine identity ở cấp node hoặc cấp cluster làm sụp đổ mô hình Zero Trust giữa các ứng dụng chạy cùng hạ tầng. Định danh workload chi tiết (per-workload identity) biến từng ServiceAccount hoặc tiến trình thành một ranh giới truy cập độc lập, giới hạn phạm vi thiệt hại khi một pod bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một pipeline CI có quyền đọc mọi secret của production dù job chỉ cần credential triển khai một dịch vụ; phạm vi quyền không được giới hạn theo environment và project."
+        resolve: "Phân tách quyền truy cập Secret Manager của CI/CD theo từng project, từng môi trường (dev/staging/prod) và từng nhánh/environment protection rule: chỉ cấp cho job triển khai quyền đọc đúng các secret của chính dịch vụ đó trên đúng môi trường đang chạy, kèm điều kiện phê duyệt thủ công (approval gate) trước khi job được chạm vào secret production. Áp dụng OIDC federation với claim điều kiện chặt (`repository`, `environment`, `ref`) thay cho token tĩnh quyền rộng."
+        knowledge: "Đường ống CI/CD là mục tiêu giá trị cao vì thường kết nối trực tiếp tới môi trường production. Giới hạn phạm vi đọc bí mật của pipeline theo ranh giới dịch vụ và môi trường (scoped CI secrets) ngăn một dự án hoặc nhánh ít quan trọng đọc trộm credential của toàn bộ hệ thống production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm vận hành dùng access key dài hạn để workload gọi cloud API; nền tảng đã hỗ trợ workload identity nhưng credential tĩnh vẫn được lưu trong cấu hình."
+        resolve: "Chuyển đổi dần các workload sang sử dụng Workload Identity / IAM Role gắn trực tiếp vào máy ảo, container hoặc function để nền tảng tự động cấp phát token ngắn hạn qua metadata/OIDC federation thay cho access key tĩnh. Sau khi xác nhận telemetry cho thấy workload mới đã hoạt động hoàn toàn qua token động và không còn lượt gọi từ key cũ, vô hiệu hóa rồi xóa bỏ hoàn toàn access key dài hạn khỏi cấu hình và IAM."
+        knowledge: "Access key tĩnh dài hạn luôn mang rủi ro bị sao chép, quên xoay vòng và lưu trữ rải rác. Workload Identity loại bỏ hoàn toàn 'secret at rest' ở phía ứng dụng bằng cách thay thế bằng chứng thực ngắn hạn tự xoay vòng gắn với hạ tầng thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trust policy cho workload federation chỉ kiểm tra issuer mà không ràng buộc subject, audience hoặc repository; workload ngoài dự kiến có thể đổi danh tính lấy quyền đọc secret."
+        resolve: "Siết chặt trust policy trên IAM/Secret Manager ngay lập tức bằng cách bổ sung điều kiện bắt buộc khớp chính xác claim `aud` (audience của hệ thống đích) và `sub` (subject đầy đủ chỉ rõ repository/branch/environment hoặc namespace/service-account). Thực hiện kiểm toán tất cả các federated role hiện có để loại bỏ mọi trust policy chỉ kiểm tra `iss` hoặc dùng wildcard rộng, đồng thời kiểm tra log xem có workload lạ nào đã đổi token trước đó."
+        knowledge: "Issuer (`iss`) chỉ xác định hệ thống phát hành token (như cả một nền tảng CI công cộng hoặc toàn bộ cụm Kubernetes), không định danh một workload cụ thể. Nếu thiếu ràng buộc `subject` (`sub`) và `audience` (`aud`), bất kỳ dự án hoặc pod nào trên cùng nền tảng phát hành đều có thể mạo danh để nhận quyền đọc secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Secret manager phân quyền theo project lớn thay vì từng secret; một service account chỉ cần đọc một credential nhưng có thể liệt kê và lấy toàn bộ secret trong project."
+        resolve: "Tái cấu trúc phân cấp đường dẫn secret và chính sách ACL từ cấp project rộng sang cấp từng secret hoặc từng tiền tố riêng biệt của dịch vụ (ví dụ `/prod/<service-name>/*`). Gỡ bỏ quyền `list` và wildcard `*` trên cấp project khỏi mọi service account ứng dụng, chỉ cấp quyền `read` trên đúng đường dẫn hoặc tài nguyên secret cụ thể mà ứng dụng thực sự sử dụng."
+        knowledge: "Phân quyền thô theo nhóm/project lớn tạo ra vùng chia sẻ bí mật ngoài ý muốn giữa nhiều ứng dụng không liên quan (excessive blast radius). Nguyên tắc tối thiểu quyền trong Secret Manager yêu cầu kiểm soát truy cập ở mức chi tiết (secret-level / path-level least privilege) và tắt quyền liệt kê (`list`) đối với workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Secret manager tạm ngừng hoạt động trong một vùng; ứng dụng không có chiến lược cache có giới hạn hoặc xử lý lỗi nên toàn bộ request cần credential đều thất bại."
+        resolve: "Triển khai kiến trúc sẵn sàng cao cho Secret Manager (multi-AZ / multi-region replication hoặc vault replica đọc cục bộ tại vùng chạy workload), kết hợp cơ chế cache secret có kiểm soát ở phía agent/sidecar với TTL ngắn hợp lý và chế độ giữ tạm (graceful stale-while-revalidate chỉ khi secret manager lỗi, trong giới hạn thời gian an toàn tối đa). Áp dụng retry với exponential backoff + jitter và circuit breaker để tránh bão request khi Secret Manager phục hồi."
+        knowledge: "Secret Manager là thành phần phụ thuộc quan trọng của mọi dịch vụ lúc khởi động và xoay vòng; gọi đồng bộ trực tiếp trên từng request người dùng tạo độ trễ cao và điểm lỗi đơn. Kết hợp local caching có giới hạn thời gian (bounded TTL) với kiến trúc HA đa vùng giúp cân bằng giữa tính sẵn sàng và tốc độ thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng cần một secret để xác thực lần đầu với secret manager nhưng bootstrap credential được lưu trong image; kẻ lấy image có thể tiếp tục truy cập kho secret."
+        resolve: "Xóa bỏ ngay bootstrap credential khỏi container image và thu hồi credential cũ trong Secret Manager. Thay giải pháp xác thực tĩnh bằng cơ chế auto-auth dựa trên bằng chứng nền tảng (platform attestation như Kubernetes ServiceAccount token, Cloud Instance Identity Document, hoặc SPIFFE/SPIRE) hoặc cơ chế 'wrapped secret zero' cấp lúc triển khai (chỉ dùng một lần với TTL vài chục giây, gắn IP/CIDR và audit việc mở wrap) để không lưu bất kỳ bí mật dài hạn nào trong image."
+        knowledge: "Bài toán 'Secret Zero' (làm sao ứng dụng có bí mật đầu tiên để mở khóa kho bí mật) nếu giải quyết bằng cách nhúng token tĩnh vào image sẽ đẩy toàn bộ rủi ro bảo mật xuống registry và các bản sao image. Chuyển gốc tin cậy sang hạ tầng runtime (platform-native identity) là cách giải quyết căn bản nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phân phối động, Lease, Connection Pool và xoay vòng secret"
+    cases:
+      - index: 0
+        situation: "Secret được copy từ vault vào file cấu hình lâu dài trên máy chủ; việc thu hồi trong vault không xóa các bản sao đã phân phối trước đó."
+        resolve: "Ngừng việc copy thủ công secret từ vault ra các tệp cấu hình bền vững trên đĩa; chuyển sang sử dụng Secret Agent/CSI driver hoặc tích hợp trực tiếp với vault để nạp bí mật động lúc runtime vào bộ nhớ hoặc `tmpfs` với thời hạn lease ngắn. Đối với các tệp cấu hình đã phân phối trước đây, kiểm kê toàn bộ máy chủ chứa bản sao, thực hiện xoay/thu hồi giá trị gốc tại hệ thống đích (như đổi mật khẩu DB/API key) và xóa các tệp cũ."
+        knowledge: "Secret Manager chỉ kiểm soát được giá trị lưu bên trong nó và danh sách truy cập mới; một khi secret tĩnh đã bị sao chép ra file cấu hình cục bộ, bản sao đó trở thành 'unmanaged secret' tồn tại độc lập với trạng thái trong vault. Thu hồi thực sự chỉ đạt được khi đổi bí mật tại hệ thống đích hoặc chuyển sang dynamic secrets có lease."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống hỗ trợ dynamic credentials có lease nhưng ứng dụng không theo dõi thời hạn; request tiếp tục dùng credential sau khi lease hết hiệu lực."
+        resolve: "Tích hợp vòng đời quản lý lease vào agent hoặc lớp kết nối của ứng dụng: tự động gia hạn (renew) trước khi lease hết hạn (ví dụ tại mốc 2/3 TTL) và yêu cầu lấy credential mới khi sắp đạt `max_ttl`, đồng thời chủ động làm mới kết nối/client trước khi credential cũ hết hạn. Khi gặp lỗi xác thực `401`/auth failure do lease hết hạn đột ngột, tự động fetch credential mới từ vault (có giới hạn số lần thử lại để tránh lặp vô hạn) và thiết lập cảnh báo khi tỷ lệ lỗi hết hạn lease tăng."
+        knowledge: "Dynamic credentials có cơ chế lease tự động thu hồi credential trên hệ thống đích sau khi hết TTL nhằm giới hạn cửa sổ rủi ro. Để hệ thống vận hành không gián đoạn, phía consumer bắt buộc phải nhận thức được vòng đời lease (renew/re-fetch và re-authenticate) chứ không thể giả định credential tồn tại mãi mãi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Database cấp username và password tạm thời cho từng workload nhưng connection pool giữ kết nối cũ sau khi credential bị thu hồi; quyền truy cập vẫn tồn tại qua phiên đã mở."
+        resolve: "Cấu hình cơ chế thu hồi tại tầng database không chỉ xóa user/credential mới mà phải chủ động ngắt các kết nối đang mở thuộc username đó (ví dụ lệnh `pg_terminate_backend` trên PostgreSQL hoặc `KILL` session trên MySQL trong revocation statement của Vault/DB script). Phía ứng dụng đặt `maxLifetime` cho connection pool ngắn hơn thời hạn lease tối đa của dynamic credential để pool tự động đóng kết nối cũ và mở kết nối mới bằng credential mới."
+        knowledge: "Xác thực cơ sở dữ liệu thông thường chỉ kiểm tra username/password tại thời điểm thiết lập kết nối TCP/session ban đầu; sau khi phiên đã mở, thu hồi user hoặc đổi mật khẩu thường không tự ngắt các kết nối đang giữ trong connection pool. Cần kết hợp giới hạn tuổi đời connection pool và lệnh chấm dứt session khi thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Secret rotation tạo password mới nhưng hệ thống không có giai đoạn overlap; một số instance chưa tải cấu hình mới khiến request thất bại trong lúc triển khai."
+        resolve: "Triển khai mô hình luân chuyển hai pha có giai đoạn gối đầu (Dual-Credential / N and N-1 Overlap): hệ thống đích hỗ trợ đồng thời hai credential hợp lệ (hoặc hai tài khoản dịch vụ luân phiên A/B), bước 1 tạo password/tài khoản mới và cập nhật lên Secret Manager, bước 2 chờ tất cả instance tải hoặc khởi động lại hoàn tất bằng credential mới (xác nhận qua metric/log không còn lượt dùng bản cũ), bước 3 mới vô hiệu hóa password/tài khoản cũ."
+        knowledge: "Trong hệ thống phân tán gồm nhiều replica, không thể cập nhật đồng thời trạng thái cấu hình của tất cả instance tại cùng một thời điểm. Cơ chế overlap song song (dual-active credentials) là điều kiện bắt buộc để thực hiện zero-downtime secret rotation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Credential được xoay vòng ở secret manager nhưng job triển khai chỉ cập nhật một phần replica; các instance dùng secret cũ và mới đồng thời gây lỗi xác thực ngẫu nhiên."
+        resolve: "Thay cơ chế đẩy cấu hình một lần rời rạc bằng mô hình đồng bộ tập trung: sử dụng secret agent/sidecar theo dõi thay đổi từ Secret Manager và tự động reload ứng dụng hoặc gọi hot-refresh khi có phiên bản secret mới, kết hợp chiến lược rolling update chuẩn kiểm tra readiness của toàn bộ replica. Trong thời gian triển khai, luôn giữ giai đoạn overlap cho phép cả secret cũ lẫn mới hợp lệ và theo dõi phiên bản secret đang dùng của từng pod/instance qua metric để phát hiện instance bị kẹt ở bản cũ."
+        knowledge: "Trạng thái không đồng nhất giữa các replica sau rotation tạo ra lỗi không liên tục (intermittent auth errors) rất khó gỡ lỗi vì request có thể thành công hoặc thất bại tùy vào load balancer điều hướng vào instance nào. Quan sát được phiên bản secret hiện hành trên từng node và bảo đảm tính nhất quán khi rollout là yếu tố then chốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm vận hành thay password database trước khi cập nhật các consumer và scheduled job; các tác vụ chạy theo lịch thất bại nhiều giờ sau đợt rotation."
+        resolve: "Đưa toàn bộ consumer—bao gồm cả các scheduled job và batch job chạy thưa—lên kiến trúc đọc secret động trực tiếp từ Secret Manager tại thời điểm job khởi chạy (just-in-time retrieval) thay vì lưu bản sao tĩnh trong cấu hình job. Lập danh mục đầy đủ các tác vụ định kỳ phụ thuộc vào database đó, áp dụng cơ chế dual-user rotation giữ password cũ đủ lâu qua chu kỳ chạy hoặc chạy kiểm thử kết nối job ngay sau bước cập nhật Secret Manager trước khi hủy password cũ."
+        knowledge: "Scheduled job chạy theo chu kỳ giờ/ngày/tuần thường không xuất hiện trong lưu lượng giám sát ngắn hạn lúc thực hiện rotation, nên rất dễ bị bỏ sót nếu đổi mật khẩu đích trước khi cập nhật consumer. Thiết kế tách rời bước cập nhật bí mật với kiến trúc lấy bí mật lúc chạy (runtime fetch) khắc phục triệt để lỗi này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một secret được xoay vòng theo lịch cố định nhưng không có cơ chế phát hiện việc sử dụng bất thường; credential đã bị lộ vẫn hoạt động cho đến kỳ thay tiếp theo."
+        resolve: "Bổ sung lớp giám sát hành vi sử dụng secret liên tục: thu thập log truy cập Secret Manager và log xác thực tại dịch vụ đích về SIEM để phát hiện các bất thường như dùng secret từ IP/region lạ, sai lệch user-agent, tăng đột biến tần suất truy cập hoặc gọi ngoài giờ hoạt động thường lệ của batch job. Thiết lập quy trình tự động hoặc bán tự động kích hoạt xoay vòng/thu hồi khẩn cấp ngay khi phát hiện dấu hiệu lạm dụng, kết hợp rút ngắn TTL bằng dynamic secrets."
+        knowledge: "Xoay vòng theo lịch cố định (time-based rotation) chỉ giới hạn thời gian tồn tại tối đa của một bí mật bị lộ thầm lặng, hoàn toàn không thay thế được khả năng phát hiện xâm nhập thời gian thực (detection) và thu hồi theo sự kiện (event-driven revocation). Phòng vệ hiệu quả phải kết hợp giữa phòng ngừa (TTL ngắn) và phát hiện bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Không có dependency map cho API key webhook và credential dịch vụ; khi rotation, nhóm không biết đối tác, batch job và hệ thống dự phòng nào cần cập nhật."
+        resolve: "Xây dựng bản đồ phụ thuộc (Secret Dependency Map) bằng cách trích xuất dữ liệu truy cập thực tế từ audit log của Secret Manager, API gateway và webhook logs (ghi nhận IP nguồn, caller ID, môi trường, cả hệ thống DR/dự phòng) và gắn làm metadata bắt buộc trên mỗi secret. Chuẩn hóa quy trình trước rotation: thông báo trước cho tất cả chủ sở hữu trong dependency map, phát hành khóa mới dạng dual-active và chỉ gỡ khóa cũ sau khi log xác nhận không còn caller hợp lệ nào dùng khóa cũ."
+        knowledge: "Tài sản bí mật thường có các người dùng ẩn như hệ thống DR, tác vụ dự phòng, webhook đối tác bên ngoài hoặc script vận hành ít chạy. Thiếu bản đồ phụ thuộc biến mỗi đợt xoay vòng thành thao tác mù rủi ro cao và cản trở cả việc ứng phó sự cố nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Rotation diễn ra khi giao dịch dài đang chạy; hệ thống đóng credential cũ quá sớm và làm gián đoạn các thao tác cần hoàn tất trước khi chuyển phiên."
+        resolve: "Thiết kế thời gian cửa sổ chuyển tiếp (grace period / drain window) của rotation lớn hơn thời gian chạy tối đa của giao dịch dài nhất (longest-running transaction/job), đồng thời phân biệt việc không cho phép mở phiên/kết nối mới bằng credential cũ với việc cho phép các phiên đang chạy hoàn tất nốt tác vụ (graceful draining). Đối với các tác vụ nền kéo dài nhiều giờ, sử dụng dynamic credential có cơ chế renew lease chủ động hoặc tách bước lấy token theo từng chặng nhỏ (checkpointing)."
+        knowledge: "Thu hồi tức thì một credential đang phục vụ tác vụ dài mà không có graceful draining sẽ gây lỗi nửa chừng (partial failure) hoặc sai lệch trạng thái dữ liệu. Quản trị rotation an toàn cần tính tới vòng đời phiên làm việc thực tế của workload để cân bằng giữa tốc độ chuyển đổi và tính toàn vẹn giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thu hồi liên đới, phát hiện rò rỉ, kiểm toán và Break-Glass"
+    cases:
+      - index: 0
+        situation: "Secret bị thu hồi trong vault nhưng cache tại gateway và sidecar chưa hết hạn; request tiếp tục được xác thực bằng bản sao credential cũ."
+        resolve: "Rút ngắn TTL của cache tại API gateway và sidecar xuống mức đáp ứng mục tiêu thời gian thu hồi (revocation SLA) của tổ chức, đồng thời bổ sung cơ chế vô hiệu hóa cache chủ động (event-driven cache invalidation) qua webhook/pub-sub từ Secret Manager khi có thao tác `revoke` hoặc `rotate` khẩn cấp. Trong tình huống khẩn cấp xác định lộ bí mật, thực hiện đồng thời thao tác thu hồi tại hệ thống đích (ví dụ vô hiệu hóa API key/user phía backend) chứ không chỉ xóa bản ghi trong vault."
+        knowledge: "Cache ở tầng biên hoặc sidecar cải thiện hiệu năng nhưng tạo ra độ trễ thu hồi (revocation propagation delay). Để đạt khả năng cắt quyền gần như tức thời khi sự cố xảy ra, cần kết hợp TTL cache ngắn, thông báo đẩy xóa cache và thu hồi trực tiếp tại nguồn xác thực đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "OAuth client secret bị lộ và đã được thay thế nhưng access token hoặc refresh token đã phát hành vẫn còn hiệu lực do chưa có quy trình thu hồi liên đới."
+        resolve: "Xây dựng quy trình thu hồi liên đới (cascading revocation) trong runbook sự cố OAuth: ngay sau khi xoay/thu hồi client secret bị lộ, đồng thời thu hồi toàn bộ refresh token, active client/user sessions gắn với `client_id` đó trên authorization server. Với access token đang lưu hành, giữ Access Token Lifespan ngắn (1–5 phút) và bật kiểm tra thu hồi qua Token Introspection/denylist tại API gateway (hoặc xoay khóa ký token nếu mức độ xâm nhập nghiêm trọng) để chấm dứt ngay hiệu lực token đã phát hành trước đó."
+        knowledge: "Thay đổi OAuth client secret chỉ ngăn kẻ tấn công xin cấp cặp token mới từ endpoint `/token` bằng secret cũ, không tự động vô hiệu hóa các refresh token hay JWT access token (stateless) đã phát hành trước thời điểm đổi secret. Phải thực hiện thu hồi theo dây chuyền từ secret gốc tới toàn bộ token/session phái sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Scanner chỉ tìm một số định dạng API key phổ biến; secret tùy biến trong file YAML và script triển khai không bị phát hiện trước khi merge."
+        resolve: "Mở rộng bộ quy tắc của secret scanner bằng các custom regex/pattern riêng cho định dạng khóa nội bộ của tổ chức (khuyến khích gắn tiền tố nhận diện chuẩn cho secret tự sinh như `org_live_...`), kết hợp quét ngữ cảnh từ khóa biến nhạy cảm (như `password`, `token`, `secret`, `private_key` trong YAML/JSON/shell script) và phân tích entropy có ngữ cảnh. Chạy kiểm tra ở cả pre-commit lẫn CI gate trên toàn bộ tệp cấu hình và script triển khai trước khi cho phép merge."
+        knowledge: "Các công cụ quét bí mật mặc định chủ yếu nhận diện mẫu (signature) của các nhà cung cấp lớn (AWS, GitHub, Stripe) nên dễ bỏ sót mật khẩu nội bộ, chuỗi kết nối tùy biến hoặc khóa riêng trong tệp cấu hình IaC/YAML. Kết hợp đặt tiền tố định danh chuẩn cho secret nội bộ với custom rules theo ngữ cảnh làm tăng mạnh tỷ lệ phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Secret scanner chặn mọi chuỗi có entropy cao; nhiều giá trị không nhạy cảm tạo false positive khiến nhóm phát triển dần bỏ qua cảnh báo."
+        resolve: "Tinh chỉnh cấu hình scanner để giảm dương tính giả (alert fatigue): kết hợp kiểm tra entropy với ngữ cảnh tên biến/tệp tin, loại trừ các đường dẫn không chứa bí mật thật (như `lockfiles`, SHA checksum, dữ liệu test giả định dạng chuẩn, asset build), sử dụng công cụ xác minh tính hợp lệ động (secret validity verification) hoặc allowlist chính xác theo mã băm (hash) của chuỗi cụ thể đã thẩm định (không allowlist rộng theo cả thư mục). Theo dõi tỷ lệ false positive và tách cảnh báo mức chặn cứng (high-confidence patterns) khỏi mức cảnh báo cần rà soát."
+        knowledge: "Thuật toán phát hiện thuần túy dựa trên độ ngẫu nhiên (Shannon entropy) không phân biệt được API key thật với UUID, commit hash, SRI integrity hash hay dữ liệu mã hóa Base64 vô hại. Tỷ lệ dương tính giả cao dẫn đến hiện tượng 'cảnh báo nhờn' (warning fatigue), khiến lập trình viên tìm cách tắt kiểm tra hoặc bỏ qua cảnh báo thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một exception handler đưa toàn bộ request headers vào log khi xác thực thất bại; secret bị ghi lại ngay cả khi request bị từ chối."
+        resolve: "Cập nhật exception handler và lớp logging middleware để áp dụng chính sách log an toàn theo allowlist (chỉ ghi danh sách các trường được phép như `request_id`, `path`, `status_code`, `error_code`, `client_ip`), tuyệt đối không dump toàn bộ object request/headers/body khi bắt lỗi. Thiết lập bộ lọc che giấu (log redaction) cho các từ khóa nhạy cảm (`Authorization`, `X-Api-Key`, `Cookie`, `password`, `client_secret`) ở cả tầng ứng dụng lẫn log collector, xóa log cũ bị lộ và xoay vòng các credential từng xuất hiện trong log lỗi."
+        knowledge: "Lỗi xác thực (401/403) xảy ra thường xuyên và thường kích hoạt nhánh ghi log chi tiết để gỡ lỗi, vô tình ghi lại nguyên văn bí mật của chính request hợp lệ gặp lỗi tạm thời hoặc bí mật bị gửi nhầm. Nguyên tắc 'Log allowlisting + Redaction' bảo đảm bí mật không bao giờ đi vào nhật ký dù ở nhánh thành công hay ngoại lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Audit log chỉ ghi thao tác tạo và xóa secret mà không ghi danh tính, mục đích, nguồn truy cập hoặc kết quả đọc; điều tra việc truy xuất trái phép không đủ bằng chứng."
+        resolve: "Bật đầy đủ audit logging ở Secret Manager cho mọi thao tác vòng đời bao gồm cả thao tác đọc (`Read`/`AccessSecretVersion`/`Unwrap`), ghi nhận đầy đủ trường thông tin: `caller_identity` (workload/user), `source_ip`, `timestamp` (UTC đồng bộ NTP), `secret_path/version`, `operation`, `status` (allow/deny) và `ticket/reason` đối với truy cập con người. Đẩy toàn bộ audit log sang kho lưu trữ bất biến (write-once/SIEM) tách biệt quyền quản trị với người vận hành Secret Manager để chống sửa xóa dấu vết."
+        knowledge: "Trong sự cố rò rỉ dữ liệu, thao tác đọc bí mật (`Read`/`Access`) là dấu hiệu quan trọng nhất để biết ai đã lấy giá trị secret và vào lúc nào; chỉ ghi nhận `Create`/`Delete` sẽ tạo ra điểm mù hoàn toàn trong giai đoạn sử dụng. Kho log kiểm toán phải bất biến và độc lập với quyền quản trị vault."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Quy trình break-glass cho phép quản trị viên đọc mọi secret khi có sự cố nhưng không yêu cầu lý do, thời hạn hoặc hậu kiểm độc lập."
+        resolve: "Tái thiết kế cơ chế Break-Glass theo nguyên tắc kiểm soát chặt chẽ: tách tài khoản break-glass khỏi công việc thường ngày, chỉ cấp quyền đọc có phạm vi cần thiết thông qua quy trình JIT yêu cầu nhập mã incident và lý do bắt buộc, có bước phê duyệt (dual control) và tự động hết hạn sau thời gian ngắn (ví dụ 1–2 giờ). Khi break-glass được kích hoạt, gửi cảnh báo thời gian thực cho đội Security/SOC và quản lý trực tiếp, bắt buộc thực hiện hậu kiểm (post-incident review) và xoay vòng ngay mọi secret tĩnh đã bị đọc trong phiên khẩn cấp."
+        knowledge: "Break-glass là cửa dự phòng thiết yếu cho tính sẵn sàng khi sự cố nghiêm trọng xảy ra, nhưng nếu không có giới hạn thời gian, yêu cầu chứng từ lý do và hậu kiểm độc lập, nó trở thành lỗ hổng lạm dụng đặc quyền hợp pháp (privileged abuse bypass). Mọi bí mật tĩnh từng bị con người đọc qua break-glass đều nên được xem xét xoay vòng sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phân tách nhiệm vụ, rà soát quyền, sao lưu và hủy hoàn toàn secret"
+    cases:
+      - index: 0
+        situation: "Một người vừa tạo secret vừa tự phê duyệt quyền truy cập và thay đổi policy; không có phân tách nhiệm vụ cho các thao tác nhạy cảm."
+        resolve: "Áp dụng Separation of Duties (SoD) và Dual Control trong quy trình quản trị Secret Manager: tách biệt vai trò người đề xuất/tạo secret hoặc cấu hình ứng dụng với vai trò Security/Policy Approver phê duyệt policy truy cập, quản lý thay đổi policy qua GitOps yêu cầu tối thiểu hai reviewer độc lập (không cho phép người tạo PR tự approve). Đồng thời tách vai trò quản trị hệ thống vault khỏi quyền đọc giá trị secret dữ liệu nghiệp vụ và tách quyền quản trị log kiểm toán."
+        knowledge: "Không có phân tách nhiệm vụ (SoD), một cá nhân nội bộ có ý đồ xấu hoặc tài khoản bị chiếm đoạt có thể tự cấp quyền đọc mọi bí mật cho chính mình và sửa policy để che giấu hành vi. Kiểm soát đa bên (dual control / peer review) ngăn chặn điểm lỗi đơn về mặt con người trong quản trị bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên chuyển nhóm nhưng quyền truy cập secret của dự án cũ vẫn còn; quy trình mover không rà soát và thu hồi quyền theo vai trò mới."
+        resolve: "Gắn quyền truy cập secret của con người (trên vault/PAM/CI) vào nhóm vai trò (RBAC groups) đồng bộ tự động từ hệ thống HR/IdP thay vì gán trực tiếp theo tên cá nhân. Tích hợp sự kiện thay đổi phòng ban/vai trò (Mover trigger) vào quy trình IAM để tự động gỡ bỏ khỏi các nhóm quyền dự án cũ và yêu cầu tái phê duyệt quyền mới; đồng thời thực hiện rà soát quyền định kỳ (quarterly access recertification) và xoay vòng những secret tĩnh mà nhân sự cũ từng có quyền đọc trực tiếp nếu cần thiết."
+        knowledge: "Rủi ro tích lũy đặc quyền (privilege creep) trong quá trình luân chuyển nhân sự (Joiner-Mover-Leaver) thường bị bỏ quên ở bước Mover vì nhân viên vẫn thuộc công ty. Với secret tĩnh, cần lưu ý rằng thu hồi quyền trên vault chỉ chặn lần đọc tiếp theo; nếu nhân sự cũ từng xem plaintext, biện pháp triệt để là xoay vòng giá trị secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Service account của một tác vụ ngừng hoạt động nhưng secret không có owner hiện tại và không được đưa vào quy trình rà soát tài khoản tồn dư."
+        resolve: "Cập nhật quy trình ngừng vận hành hệ thống (decommissioning checklist) bắt buộc phải thu hồi service account và xóa các secret liên quan ngay khi tác vụ dừng hoạt động. Đối với các secret tồn dư không còn owner, thiết lập job tự động kiểm tra secret không có lượt truy cập trong ngưỡng dài (ví dụ 90–120 ngày, có tính đến batch job theo quý), gửi cảnh báo tới cấp quản lý đơn vị sở hữu tài nguyên/project, đưa vào trạng thái vô hiệu hóa tạm thời để kiểm thử tác động trước khi tiêu hủy hoàn toàn."
+        knowledge: "Secret mồ côi (orphaned secrets) tích tụ theo thời gian làm phình to bề mặt tấn công mà không ai chịu trách nhiệm giám sát hay xoay vòng. Kết hợp gắn metadata sở hữu với rà soát định kỳ theo chu kỳ sử dụng giúp loại bỏ kịp thời các bí mật không còn giá trị nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Secret manager có backup nhưng khóa bảo vệ backup nằm cùng môi trường và cùng nhóm quyền; kẻ chiếm quyền quản trị có thể lấy cả backup lẫn phương tiện giải mã."
+        resolve: "Tách biệt hoàn toàn miền tin cậy của bản sao lưu và khóa giải mã backup: lưu bản backup ở tài khoản/hạ tầng cô lập riêng (dedicated backup/security account) ở chế độ bất biến (immutable storage), còn khóa mã hóa backup (KEK/master unseal key) đặt ở KMS/HSM độc lập với nhóm quyền quản trị riêng theo cơ chế quorum (M-of-N). Bảo đảm quản trị viên ứng dụng hoặc quản trị viên vault chính không thể đơn phương đọc cả file backup lẫn khóa giải mã."
+        knowledge: "Bản sao lưu của Secret Manager chứa toàn bộ kho bí mật của tổ chức nên có giá trị nhạy cảm ngang bằng hoặc cao hơn chính hệ thống chính. Đặt khóa bảo vệ backup chung vùng tin cậy và chung nhóm quyền với dữ liệu backup làm mất tác dụng mã hóa backup khi xảy ra xâm nhập tài khoản quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp cần phục hồi secret sau thảm họa nhưng bản backup không có kiểm thử restore và không ghi rõ phiên bản secret tương ứng với từng hệ thống."
+        resolve: "Xây dựng quy trình diễn tập khôi phục thảm họa (DR restore drill) định kỳ lên môi trường cô lập để xác minh khả năng giải mã, tính toàn vẹn và danh sách secret khôi phục được. Bổ sung metadata đánh số phiên bản rõ ràng vào kho lưu trữ và tài liệu phục hồi (ánh xạ `secret_id`, `version`, `system_consumer`, `last_rotated_at`) để biết chính xác phiên bản nào đang đồng bộ với từng hệ thống, tránh khôi phục nhầm giá trị secret cũ đã hết hiệu lực trên hệ thống đích."
+        knowledge: "Một bản backup Secret Manager chưa từng kiểm thử restore không thể bảo đảm khôi phục thành công khi có sự cố thật. Hơn nữa, vì nhiều secret gắn với trạng thái bên ngoài (như mật khẩu DB hoặc API key đối tác đã xoay vòng sau thời điểm backup), việc đối chiếu phiên bản là tối quan trọng để không làm gãy xác thực sau khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một secret được đánh dấu deleted trong giao diện nhưng vẫn còn trong soft-delete window và bản backup; nhóm vận hành nhầm trạng thái hiển thị với việc tiêu hủy hoàn tất."
+        resolve: "Phân biệt rõ trong quy trình vận hành và runbook giữa trạng thái `soft-delete` (thời gian chờ có thể khôi phục để chống xóa nhầm) với trạng thái tiêu hủy hoàn tất (hard purge + thu hồi tại hệ thống đích). Nếu xóa do hết vòng đời thông thường, giữ thời gian chờ hợp lý rồi ép hủy vĩnh viễn theo lịch; nếu xóa do nghi lộ bí mật, tuyệt đối không chỉ bấm delete trong vault mà phải thu hồi/đổi giá trị trực tiếp ở hệ thống đích (IdP/DB/API provider), thực hiện purge ngay (force delete nếu cần) và kiểm soát vòng đời bản backup chứa giá trị cũ."
+        knowledge: "Cơ chế soft-delete giúp phòng ngừa mất dữ liệu do lỗi con người, nhưng trong thời gian chờ này giá trị secret vẫn tồn tại và có thể bị khôi phục nếu kẻ tấn công có quyền. Chỉ tiêu hủy vĩnh viễn tại vault kết hợp vô hiệu hóa tại hệ thống đích mới chấm dứt hoàn toàn hiệu lực của secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Credential bị xóa khỏi vault nhưng vẫn còn trong snapshot máy ảo, artifact build và bản sao cấu hình ở vùng DR; tổ chức chưa có quy trình xử lý các bản sao này."
+        resolve: "Khi hủy hoặc thu hồi một credential nhạy cảm (đặc biệt khi nghi lộ), thực hiện theo danh sách kiểm tra xử lý đa tầng: (1) vô hiệu hóa và đổi credential trực tiếp tại hệ thống đích (biến các bản sao cũ trong snapshot/artifact/DR thành giá trị vô hiệu), (2) rà soát và xóa hoặc mã hóa/hủy khóa của các artifact build, VM snapshot và kho cấu hình DR còn lưu bản sao plaintext, và (3) thiết kế lại kiến trúc DR và VM image sao cho không lưu sẵn credential tĩnh bên trong mà đồng bộ động từ Secret Manager tại vùng DR."
+        knowledge: "Hủy bí mật ở kho trung tâm không làm sạch được các bản sao tĩnh đã rải ra VM snapshot, artifact registry hoặc hạ tầng DR (secret remnants). Nguyên tắc an toàn là không lưu secret tĩnh vào image/snapshot ngay từ đầu, và luôn thu hồi trực tiếp tại dịch vụ đích để vô hiệu hóa giá trị ở mọi bản sao còn sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chia sẻ bên thứ ba, lưu trữ ngoài kiểm soát và tách môi trường"
+    cases:
+      - index: 0
+        situation: "Đối tác bên thứ ba yêu cầu một API key có quyền quản trị để tích hợp; tổ chức không giới hạn scope, quota, thời hạn hoặc kênh trao đổi credential."
+        resolve: "Từ chối cấp API key quyền quản trị cho tích hợp bên thứ ba; áp dụng thiết kế phân quyền tối thiểu theo từng đối tác: tạo danh tính/key riêng chỉ cấp đúng các scope/endpoint cần thiết cho tích hợp, áp dụng rate limit/quota, giới hạn IP allowlist (hoặc mTLS) nếu đối tác có IP cố định và đặt ngày hết hạn bắt buộc. Phân phối credential qua kênh bảo mật có xác thực (như liên kết xem một lần tự hủy có mật khẩu ngoài băng tần hoặc trao đổi khóa bất đối xứng/portal xác thực MFA), không gửi nguyên văn qua email thường."
+        knowledge: "Tích hợp bên thứ ba mở rộng ranh giới tin cậy ra ngoài sự kiểm soát trực tiếp của tổ chức (third-party risk). Giới hạn scope, quota, nguồn mạng, thời hạn sống và bảo mật kênh bàn giao giúp khống chế thiệt hại nếu phía đối tác bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Webhook signing secret được chia sẻ giữa nhiều đối tác; khi một bên bị lộ secret, tổ chức buộc phải thay khóa đồng loạt và không thể xác định nguồn chữ ký."
+        resolve: "Tách webhook signing secret riêng biệt cho từng đối tác/từng endpoint đăng ký (1-to-1 per tenant/partner) hoặc chuyển sang cơ chế ký bất đối xứng (như Ed25519/RSA kèm `key_id`, trong đó tổ chức giữ private key và phân phối public key qua JWKS/endpoint xác thực). Khi một đối tác bị lộ secret đối xứng riêng, chỉ cần xoay vòng khóa của đúng đối tác đó theo cơ chế dual-secret overlap mà không ảnh hưởng tới các đối tác khác, đồng thời xác định chính xác nguồn gốc mọi giao dịch."
+        knowledge: "Chia sẻ một HMAC signing secret chung cho nhiều đối tác tạo ra hai rủi ro: một bên bị lộ kéo theo toàn bộ hệ sinh thái phải đổi khóa đồng loạt, và bất kỳ đối tác nào nắm secret đều có thể tạo chữ ký giả mạo giống hệt hệ thống phát hành (thiếu non-repudiation giữa các bên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chứng thư client hết hạn nhưng private key vẫn được dùng ở nhiều workload; nhóm vận hành thay chứng thư mà không kiểm kê nơi lưu và nơi phân phối private key."
+        resolve: "Tạo cặp khóa (private key + CSR) mới hoàn toàn thay vì tái sử dụng private key cũ khi gia hạn chứng thư nếu khóa đã dùng lâu hoặc từng phân tán ở nhiều workload, đồng thời tách riêng chứng thư và cặp khóa cho từng workload thay cho dùng chung một client certificate. Kiểm kê đầy đủ toàn bộ vị trí đang lưu giữ private key cũ, thu hồi chứng thư cũ, tự động hóa phân phối cặp khóa/chứng thư mới qua Secret Manager/ACME/cert-manager với giám sát hết hạn chủ động."
+        knowledge: "Tái sử dụng cùng một private key qua nhiều chu kỳ chứng thư và chia sẻ trên nhiều workload làm tích lũy rủi ro lộ khóa theo thời gian và xóa bỏ ranh giới thu hồi riêng lẻ. Mỗi workload nên có cặp khóa riêng, thời hạn chứng thư ngắn và sinh khóa mới khi xoay vòng định kỳ hoặc nghi ngờ phơi nhiễm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Secret được gửi qua ticket hỗ trợ và email nhóm để xử lý nhanh; bản sao vẫn tồn tại trong mailbox, notification và hệ thống lưu trữ đính kèm."
+        resolve: "Coi mọi secret từng gửi qua email, chat hoặc ticket hỗ trợ đã bị lộ khỏi vùng tin cậy và thực hiện xoay vòng/thu hồi ngay lập tức. Ban hành quy tắc cấm chia sẻ secret dạng rõ qua công cụ giao tiếp và hệ thống ticket; thay thế bằng việc cấp quyền đọc trực tiếp từ Secret Manager theo danh tính cá nhân/nhóm hoặc dùng cơ chế chia sẻ bí mật tạm thời xem một lần (one-time secret link có TTL ngắn và xác thực người nhận), đồng thời xóa bản ghi/đính kèm cũ khỏi mailbox và hệ thống ticket."
+        knowledge: "Email, tin nhắn nhóm và hệ thống ticket sao lưu dữ liệu trên nhiều máy chủ, nhật ký thông báo và thiết bị cá nhân của nhiều người dùng mà không có chính sách xóa đồng bộ hay kiểm soát thời hạn như Secret Manager. Vì vậy kênh liên lạc thông thường không bao giờ phù hợp để truyền tải bí mật dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng lưu refresh token trong local storage của trình duyệt; một lỗ hổng script injection có thể đọc credential và dùng lại ngoài phiên ban đầu."
+        resolve: "Chuyển kiến trúc xác thực của ứng dụng web khỏi việc lưu refresh token trong `localStorage` hoặc `sessionStorage`: áp dụng mô hình Backend-for-Frontend (BFF) giữ refresh token và access token hoàn toàn ở phía máy chủ và chỉ giao tiếp với trình duyệt qua cookie phiên `HttpOnly`, `Secure`, `SameSite=Lax/Strict`. Kết hợp áp dụng Content Security Policy (CSP) chặt chẽ để giảm thiểu XSS, bật Refresh Token Rotation với phát hiện tái sử dụng (reuse detection) và giới hạn thời hạn phiên tuyệt đối."
+        knowledge: "Bất kỳ dữ liệu nào lưu trong Web Storage (`localStorage`/`sessionStorage`) đều có thể bị mã JavaScript trên trang đọc trực tiếp nếu xảy ra lỗ hổng XSS hoặc xâm nhập thư viện bên thứ ba. Cookie `HttpOnly` kết hợp BFF cô lập token nhạy cảm khỏi ngữ cảnh thực thi JavaScript của trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm dùng cùng secret production cho môi trường test để giảm công sức cấu hình; bản sao dữ liệu và quyền truy cập yếu ở môi trường test làm tăng phạm vi lộ."
+        resolve: "Tách biệt hoàn toàn kho lưu trữ secret, tài khoản cloud, dịch vụ đích và bộ credential giữa dev, staging/test và production, áp dụng Policy-as-Code chặn môi trường non-prod kết nối tới Secret Manager hoặc endpoint của production. Ngay lập tức xoay vòng toàn bộ các secret production từng dùng chung cho môi trường test, rà soát xem dữ liệu thật có bị kéo về môi trường test hay không và tự động hóa cấp phát credential riêng cho từng môi trường qua pipeline."
+        knowledge: "Môi trường test/dev thường có vòng kiểm soát lỏng lẻo hơn, cho phép nhiều kỹ sư truy cập, bật log debug và thử nghiệm mã chưa ổn định. Dùng chung secret production ở môi trường test tạo thành đường vòng trực tiếp đánh sập ranh giới cô lập của production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Developer lưu credential cá nhân trong file cấu hình cục bộ được đồng bộ qua dịch vụ backup máy trạm; secret đi tới thiết bị và tài khoản cá nhân ngoài kiểm soát."
+        resolve: "Cấm lưu credential thật của hệ thống công ty vào thư mục được đồng bộ đám mây cá nhân hoặc sao lưu ra ngoài thiết bị quản lý (như iCloud/OneDrive cá nhân/Google Drive); cấu hình MDM/DLP chặn đồng bộ các tệp cấu hình nhạy cảm và xóa bản sao khỏi tài khoản ngoài kiểm soát rồi xoay vòng credential. Đối với môi trường phát triển cục bộ, chuyển sang dùng dữ liệu/mock local hoặc xác thực phiên ngắn hạn qua SSO/CLI đăng nhập theo từng phiên (short-lived developer session token) thay vì lưu file tĩnh dài hạn trên máy trạm."
+        knowledge: "Dịch vụ đồng bộ đám mây và sao lưu máy trạm tự động đưa các tệp ẩn hoặc tệp cấu hình cục bộ lên thiết bị cá nhân không thuộc quyền quản lý của doanh nghiệp (BYOD/shadow IT). Loại bỏ credential tĩnh trên máy lập trình viên bằng xác thực SSO ngắn hạn giúp vừa tiện lợi vừa ngăn rò rỉ ra ngoài vành đai quản lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Ứng phó lộ secret, offboarding, chính sách vòng đời và rollback"
+    cases:
+      - index: 0
+        situation: "Khi secret bị lộ, nhóm chỉ đổi giá trị trong vault mà không rà soát log truy cập, hành động đã thực hiện hoặc credential liên quan có thể bị lộ cùng lúc."
+        resolve: "Thực thi đầy đủ runbook ứng phó lộ secret (Secret Compromise Playbook): (1) Thu hồi và xoay vòng ngay không chỉ secret bị phát hiện mà cả các credential đi kèm trong cùng tệp/môi trường/phiên có nguy cơ lộ chéo; (2) Điều tra audit log của Secret Manager và hệ thống đích trong suốt khoảng thời gian phơi nhiễm (từ khi tạo hoặc lần push/ghi log đầu tiên) để xác định IP lạ, hành động đọc/sửa dữ liệu hoặc tài khoản cửa hậu đã bị tạo thêm; (3) Cô lập workload/kho lưu trữ gốc gây rò rỉ và đánh giá nghĩa vụ thông báo sự cố."
+        knowledge: "Đổi giá trị secret chỉ cắt đường truy cập tiếp theo bằng bí mật cũ (containment), hoàn toàn không xử lý được thiệt hại đã xảy ra trước đó (post-compromise impact) như dữ liệu đã bị trích xuất hoặc danh tính cửa hậu kẻ tấn công đã kịp tạo ra. Điều tra hành vi và kiểm tra các bí mật đồng vị trí là bước bắt buộc trong ứng phó sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một secret có owner là nhà thầu đã kết thúc hợp đồng; không có trigger offboarding để vô hiệu hóa credential và thu hồi quyền trên secret manager."
+        resolve: "Tích hợp danh mục quản lý bí mật với hệ thống quản lý nhân sự/danh tính (HR/IdP) để tạo trigger tự động khi nhân viên hoặc nhà thầu kết thúc hợp đồng (Leaver workflow): tự động thu hồi quyền truy cập vào Secret Manager của người đó, chuyển quyền sở hữu các secret dịch vụ sang trưởng nhóm/team ownership trước ngày nghỉ, và đưa toàn bộ các secret tĩnh mà nhà thầu từng có quyền đọc plaintext vào danh sách bắt buộc xoay vòng khẩn cấp."
+        knowledge: "Đối với secret tĩnh, thu hồi quyền truy cập trong hệ thống IAM chỉ ngăn nhà thầu đọc giá trị mới sau khi nghỉ việc chứ không xóa tri thức về giá trị bí mật họ từng xem trước đó. Do đó offboarding cho nhân sự/nhà thầu tiếp cận bí mật phải kết hợp cả thu hồi quyền IAM, bàn giao ownership và xoay vòng các bí mật đã từng tiếp xúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Chính sách secret đặt thời hạn tối đa giống nhau cho mọi loại credential; nhóm vận hành phải xoay những secret ít rủi ro quá thường xuyên nhưng bỏ sót secret có quyền cao."
+        resolve: "Thiết kế chính sách vòng đời secret phân tầng theo mức độ rủi ro (Risk-based Tiered Secret Policy): phân loại bí mật theo độ nhạy cảm, phạm vi quyền (blast radius), khả năng hỗ trợ dynamic/federated và mức độ tiếp xúc mạng. Áp dụng TTL rất ngắn hoặc không lưu tĩnh (ephemeral token/dynamic DB secret/workload identity) cho các quyền cao và production; đặt chu kỳ xoay vòng hợp lý (ví dụ 30–90 ngày) cho secret đối tác tĩnh quan trọng, và chu kỳ dài hơn hoặc ưu tiên tự động hóa cho secret ít rủi ro để tập trung nguồn lực giám sát và bảo vệ nhóm đặc quyền cao."
+        knowledge: "Áp dụng một ngưỡng thời hạn đồng nhất (one-size-fits-all policy) gây lãng phí công sức vận hành ở nhóm rủi ro thấp trong khi không đủ nhanh để bảo vệ nhóm đặc quyền cao. Phân tầng chính sách theo rủi ro tối ưu hóa cả mức độ an toàn lẫn chi phí vận hành thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống dùng secret cũ để rollback phiên bản ứng dụng; sau khi secret đã bị thu hồi vì nghi lộ, quy trình rollback vô tình kích hoạt lại credential không còn tin cậy."
+        resolve: "Tách biệt hoàn toàn tạo tác mã nguồn/cấu hình triển khai (application release artifact) khỏi giá trị secret tại runtime: không đóng gói hoặc gắn cứng phiên bản secret cũ vào bản phát hành để khi rollback mã nguồn ứng dụng vẫn luôn lấy phiên bản secret mới nhất đang hợp lệ từ Secret Manager. Trong trường hợp hệ thống lưu phiên bản secret theo cấu hình bất biến, cập nhật quy trình thu hồi khẩn cấp để đánh dấu các bản release chứa secret bị thu hồi là không được phép rollback (block/quarantine release) hoặc tiêm lại bản secret mới vào luồng rollback."
+        knowledge: "Khôi phục phiên bản ứng dụng (rollback) nếu kéo theo cả trạng thái secret cũ có thể tái kích hoạt lỗ hổng đã đóng (secret resurrection) hoặc gây lỗi sập toàn bộ dịch vụ vì secret cũ đã bị thu hồi ở hệ thống đích. Tách vòng đời phát hành phần mềm (deployment lifecycle) khỏi vòng đời bí mật (secret lifecycle) là nguyên tắc thiết kế then chốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []

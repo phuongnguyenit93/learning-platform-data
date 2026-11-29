@@ -1,0 +1,1150 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Vận hành, SLO và Kiểm kê hệ thống"
+    questions:
+      - index: 0
+        question: "Bạn xác định các mục tiêu vận hành cốt lõi của một hệ quản trị cơ sở dữ liệu từ yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "Ánh xạ yêu cầu kinh doanh (tính liên tục, mức độ nhạy cảm dữ liệu, ngưỡng chấp nhận mất dữ liệu và thời gian gián đoạn) sang các mục tiêu kỹ thuật đo được: độ sẵn sàng (availability), hiệu năng (p95/p99 latency, thông lượng), khả năng phục hồi (RPO/RTO), tính toàn vẹn và tuân thủ bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trách nhiệm của đội ứng dụng, DBA và đội hạ tầng trong vận hành cơ sở dữ liệu ra sao?"
+        knowledge: "Mô hình phân chia trách nhiệm (RACI): đội hạ tầng phụ trách máy chủ/mạng/lưu trữ/OS; đội DBA/Platform đảm bảo độ ổn định engine, cấu hình, backup/restore, replication, bảo mật truy cập và tư vấn tối ưu; đội ứng dụng chịu trách nhiệm thiết kế schema nghiệp vụ, chất lượng câu truy vấn, quản lý connection pool và logic giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng danh mục các instance, cluster và database đang phục vụ sản xuất bằng cách nào?"
+        knowledge: "Nguyên lý quản lý tài sản (CMDB / database inventory): tự động thu thập tập trung từ hạ tầng/IaC/cloud API thay vì cập nhật thủ công, ghi rõ engine, phiên bản, topology (primary/replica), phân loại môi trường, chủ sở hữu nghiệp vụ (owner) và mức độ quan trọng (tier) của từng database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá mức độ quan trọng của từng cơ sở dữ liệu để ưu tiên bảo vệ và khôi phục như thế nào?"
+        knowledge: "Phân hạng hệ thống theo mức độ ảnh hưởng kinh doanh (Tiering / BIA - Business Impact Analysis): đánh giá thiệt hại tài chính, pháp lý và gián đoạn người dùng mỗi phút mất dịch vụ hoặc mất dữ liệu để phân cấp Tier 0/1/2, từ đó quyết định mức đầu tư HA đa vùng, tần suất backup và thứ tự ưu tiên khôi phục khi sự cố diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn định nghĩa chỉ số độ sẵn sàng và thời gian phản hồi mà người dùng thực sự quan tâm ra sao?"
+        knowledge: "Khái niệm SLI (Service Level Indicator) hướng người dùng: đo tỷ lệ truy vấn/giao dịch thành công thay vì chỉ đo tiến trình database còn sống (uptime), và đo độ trễ theo phân vị cao (p95/p99) từ góc nhìn đường đi tới ứng dụng thay vì chỉ lấy giá trị trung bình bên trong engine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chuyển yêu cầu về tính liên tục của dịch vụ thành SLO và quy trình trực vận hành như thế nào?"
+        knowledge: "Chuỗi chuyển hóa SLA -> SLO -> Error Budget -> Cảnh báo trực ca: đặt ngưỡng SLO thực tế và ngân sách lỗi cho phép, gắn mức độ nghiêm trọng cảnh báo (burn rate / page vs ticket) với chính sách phản hồi trực ca (on-call) và thang leo thang xử lý khi ngân sách lỗi sắp cạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lập bản đồ các ứng dụng, tài khoản, kết nối và luồng dữ liệu phụ thuộc vào cơ sở dữ liệu ra sao?"
+        knowledge: "Lập sơ đồ phụ thuộc (dependency mapping) dựa trên nguồn sự thật thực tế (thống kê kết nối đang mở theo user/client IP, cấu hình connection pool, pipeline ETL/CDC và job định kỳ) để nhận diện đầy đủ ai đang đọc/ghi trước khi thực hiện bảo trì, nâng cấp, failover hay xoay vòng mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn ghi nhận và kiểm soát cấu hình của nhiều môi trường để tránh sai lệch ngoài ý muốn như thế nào?"
+        knowledge: "Quản lý cấu hình theo nguyên tắc Configuration as Code (Git + Terraform/Ansible/Helm) và tách biệt rõ phần tham số chuẩn hóa chung với phần đặc thù quy mô phần cứng từng môi trường, kết hợp công cụ phát hiện lệch cấu hình (configuration drift detection) định kỳ giữa staging và production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn chọn mô hình cơ sở dữ liệu tự quản lý hay dịch vụ được quản lý dựa trên những điều kiện vận hành nào?"
+        knowledge: "Đánh đổi giữa quyền kiểm soát sâu/chi phí hạ tầng thuần (self-managed: tùy biến OS, plugin, extension, cấu trúc lưu trữ đặc thù) và giảm gánh nặng vận hành thường nhật (managed DBaaS: tự động vá lỗi, backup, failover) dựa trên năng lực đội ngũ, yêu cầu tuân thủ dữ liệu và SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá trách nhiệm còn lại của đội vận hành khi sử dụng dịch vụ cơ sở dữ liệu được quản lý ra sao?"
+        knowledge: "Mô hình trách nhiệm chia sẻ (Shared Responsibility Model): nhà cung cấp lo phần cứng, hệ điều hành và cơ chế HA/backup nền tảng, nhưng đội ngũ sử dụng vẫn hoàn toàn chịu trách nhiệm về thiết kế schema, index, tối ưu truy vấn, phân quyền truy cập, kiểm soát kết nối, kiểm thử diễn tập khôi phục và giám sát tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xây dựng quy chuẩn đặt tên database, schema, role và tài nguyên hạ tầng để dễ truy vết như thế nào?"
+        knowledge: "Quy tắc đặt tên nhất quán, có tính tự mô tả và tương thích mọi công cụ (chữ thường, dấu gạch dưới/gạch nối, tránh từ khóa dành riêng), mã hóa rõ ngữ cảnh môi trường, dịch vụ, vai trò chức năng (ví dụ app_read, backup_svc) để dễ lọc log, phân bổ chi phí và cấp quyền tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định các thông tin cần có trong runbook cho một hệ cơ sở dữ liệu mới đưa vào vận hành ra sao?"
+        knowledge: "Cấu trúc một runbook vận hành thực chiến: thông tin định danh và sơ đồ topology/phụ thuộc, vị trí dashboard và ngưỡng cảnh báo trọng yếu, hướng dẫn từng bước chẩn đoán và giảm tải cho các lỗi phổ biến, quy trình backup/restore/failover có kiểm chứng, và đầu mối liên hệ leo thang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế lịch bảo trì và cơ chế thông báo ảnh hưởng tới các ứng dụng liên quan như thế nào?"
+        knowledge: "Quy trình quản lý bảo trì có kế hoạch: chọn cửa sổ lưu lượng thấp nhất theo dữ liệu lịch sử, xác định trước phạm vi ảnh hưởng (mất kết nối ngắn, chỉ đọc tạm thời hay suy giảm thông lượng), thông báo trước đủ sớm cho các chủ sở hữu ứng dụng qua bản đồ phụ thuộc, và chuẩn bị sẵn điều kiện dừng/hoàn nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lập danh sách các giả định vận hành cần được kiểm chứng trước khi nhận bàn giao hệ thống ra sao?"
+        knowledge: "Danh sách kiểm tra sẵn sàng vận hành (Operational Readiness Review): kiểm chứng dự báo tăng trưởng dữ liệu/QPS, xác nhận backup chạy và restore thử thành công, kiểm tra giới hạn kết nối/timeout của ứng dụng, xác minh đầy đủ cảnh báo và quyền truy cập tối thiểu trước khi vận hành chính thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu hình tham số, Kết nối và Timeout"
+    questions:
+      - index: 0
+        question: "Bạn chọn cấu hình bộ nhớ, CPU và lưu trữ ban đầu cho một cơ sở dữ liệu mới bằng cách nào?"
+        knowledge: "Phương pháp định cỡ ban đầu (initial sizing): dựa vào kích thước tập dữ liệu nóng (working set) để định cỡ RAM cho buffer/cache, dựa vào mức độ đồng thời truy vấn và tác vụ nén/sắp xếp để chọn vCPU, và dựa vào yêu cầu IOPS/throughput ghi log + mức tăng trưởng dữ liệu để chọn loại đĩa và dung lượng dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định tham số cấu hình nào ảnh hưởng lớn nhất đến hiệu năng và độ ổn định trong workload cụ thể ra sao?"
+        knowledge: "Nhận diện nhóm tham số cốt lõi theo đặc thù workload: kích thước bộ nhớ đệm dữ liệu (buffer pool/shared buffers), bộ nhớ tạm cho sắp xếp/băm (work_mem/sort_buffer), cấu hình độ bền ghi log (fsync/flush on commit), giới hạn kết nối/luồng xử lý và cường độ các tiến trình nền (checkpoint, vacuum/compaction)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt các tham số có thể thay đổi động với những tham số cần khởi động lại như thế nào?"
+        knowledge: "Phân loại phạm vi áp dụng tham số trong DBMS: tham số động cấp phiên (session) hoặc toàn cục (global reload) có hiệu lực ngay mà không ngắt dịch vụ, trong khi tham số cấp phát cấu trúc bộ nhớ dùng chung, cổng mạng hoặc kích thước tệp WAL/log thường đòi hỏi khởi động lại tiến trình (restart) và phải lên lịch bảo trì hoặc rolling restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý thay đổi cấu hình có version, phê duyệt và khả năng hoàn nguyên ra sao?"
+        knowledge: "Quy trình quản lý thay đổi (Change Management): mọi chỉnh sửa tham số phải lưu dưới dạng mã nguồn có lịch sử commit (Git), nêu rõ giả thuyết và tác động dự kiến để peer review/phê duyệt, lưu giữ bản chụp giá trị trước khi đổi (rollback snapshot) và chỉ thay đổi từng nhóm nhỏ liên quan để dễ cô lập nguyên nhân nếu hiệu năng xấu đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm chứng rằng thay đổi cấu hình đã được áp dụng nhất quán trên các node như thế nào?"
+        knowledge: "Kiểm chứng hai tầng sau khi chỉnh sửa: kiểm tra cấu hình đang có hiệu lực trực tiếp trong bộ nhớ của từng node (qua bảng hệ thống/lệnh SHOW) chứ không chỉ đọc file cấu hình trên đĩa (tránh trường hợp quên reload hoặc bị ghi đè khi restart), và đối chiếu đồng bộ giữa primary với toàn bộ replica để tránh lệch hành vi khi failover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định giới hạn số kết nối và kích thước connection pool từ dữ liệu tải thực tế ra sao?"
+        knowledge: "Nguyên lý tối ưu connection pool: database xử lý hiệu quả nhất khi số luồng thực sự chạy song song (active connections) xấp xỉ số lõi CPU và băng thông I/O thay vì hàng nghìn kết nối mở đồng thời gây tranh chấp khóa/RAM/context switch. Tính tổng kích thước pool qua mọi instance ứng dụng + kết nối dự phòng quản trị để không vượt ngưỡng an toàn của máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý tình trạng ứng dụng mở quá nhiều kết nối khiến database cạn tài nguyên như thế nào?"
+        knowledge: "Chiến lược kiểm soát bão kết nối (connection storm): đưa lớp connection pooler trung gian (như PgBouncer/ProxySQL) hoặc giới hạn pool size trên từng pod ứng dụng, tách giới hạn kết nối theo user/role để giữ riêng suất cho tài khoản quản trị cấp cứu, thu ngắn thời gian chờ kết nối nhàn rỗi (idle timeout) và xử lý rò rỉ kết nối phía mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định các timeout thích hợp cho kết nối, truy vấn và giao dịch dựa trên yêu cầu ứng dụng ra sao?"
+        knowledge: "Phân tầng timeout đồng bộ từ biên vào lõi: thiết lập connect timeout ngắn để fail-fast khi mạng/node lỗi, statement/query timeout theo SLA từng loại luồng (ngắn vài giây cho API online, dài hơn cho báo cáo tách biệt), và idle-in-transaction timeout để tự động giải phóng phiên treo giữ khóa. Timeout ở DB nên ngắn hơn hoặc khớp với timeout của client để tránh truy vấn mồ côi chạy ngầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của việc tăng timeout lên độ trễ, khóa và mức sử dụng tài nguyên như thế nào?"
+        knowledge: "Hệ quả dây chuyền khi tăng timeout bừa bãi: che giấu điểm nghẽn hiệu năng gốc, làm các phiên lỗi giữ kết nối trong pool và giữ khóa dữ liệu lâu hơn, khiến hàng đợi chờ của các giao dịch khỏe mạnh phía sau ùn tắc và dễ dẫn đến cạn kiệt toàn bộ pool hoặc đổ sập dây chuyền (cascading failure) khi có đột biến tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn cấu hình giới hạn tài nguyên cho các workload nặng để bảo vệ truy vấn quan trọng ra sao?"
+        knowledge: "Cơ chế cô lập tài nguyên (workload isolation): phân tách user/role hoặc resource group riêng cho tác vụ báo cáo/ETL/ad-hoc với mức trần về bộ nhớ mỗi truy vấn, số luồng song song, thời gian chạy tối đa (statement timeout) và giới hạn số truy vấn đồng thời (concurrency/rate limit), hoặc định tuyến sang Read Replica chuyên biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn quyết định khi nào cần tách workload giao dịch và báo cáo sang hạ tầng khác như thế nào?"
+        knowledge: "Các ngưỡng dấu hiệu cần tách OLTP và OLAP/Reporting: khi truy vấn phân tích quét bảng lớn đẩy dữ liệu nóng ra khỏi buffer cache (cache thrashing), tranh chấp I/O và CPU làm tăng độ trễ p99 của giao dịch, giữ giao dịch đọc dài cản trở dọn rác MVCC/vacuum, hoặc yêu cầu mô hình dữ liệu/tổng hợp vượt khả năng mở rộng của Read Replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Lưu trữ, Hệ điều hành và Kiểm toán cấu hình"
+    questions:
+      - index: 0
+        question: "Bạn ước lượng dung lượng dữ liệu, index, log và khoảng trống dự phòng cho một năm tới ra sao?"
+        knowledge: "Mô hình dự báo dung lượng lưu trữ: xuất phát từ tốc độ sinh dữ liệu ròng hàng ngày/tháng (kể cả phần phình do index phụ, WAL/transaction log và dữ liệu phân mảnh chưa thu hồi), nhân với hệ số tăng trưởng nghiệp vụ theo quý, cộng thêm phần không gian trống bắt buộc cho bảo trì (rebuild bảng/index, compaction, temporary sort) và ngưỡng an toàn (thường giữ trống tối thiểu 20–30%)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá tác động của kiểu lưu trữ, IOPS và throughput tới hoạt động của database như thế nào?"
+        knowledge: "Phân tích tương quan giữa đặc tính đĩa (NVMe/SSD cục bộ, SAN/EBS mạng, HDD) và workload DB: tải OLTP nhiều ghi nhỏ và fsync log nhạy cảm cực mạnh với độ trễ ghi tuần tự đơn lẻ và giới hạn IOPS ngẫu nhiên; trong khi backup, quét bảng lớn và rebuild index phụ thuộc vào thông lượng (throughput MB/s) và giới hạn burst credit của cloud disk."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn cách phát hiện sớm nguy cơ đầy đĩa trước khi ghi dữ liệu bị gián đoạn ra sao?"
+        knowledge: "Cảnh báo đa ngưỡng kết hợp dự báo xu hướng: đặt nhiều mốc cảnh báo (cảnh báo sớm 70–75%, khẩn cấp 85–90%) trên tất cả các phân vùng đĩa (data, WAL/log, tmpdir, backup staging), kết hợp cảnh báo theo tốc độ lấp đầy (time-to-full dự báo đạt 100% trong X giờ tới) để bắt kịp các sự cố log tăng vọt đột ngột thay vì chỉ nhìn phần trăm tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý việc phân tách dữ liệu, transaction log và backup trên tài nguyên lưu trữ như thế nào?"
+        knowledge: "Nguyên tắc cô lập I/O và vùng lỗi (failure domain): đặt thư mục dữ liệu (datafiles), transaction log (WAL/redo log — ưu tiên đĩa độ trễ thấp ổn định), tệp tạm (tmpdir) và vùng lưu bản backup trên các phân vùng/volume vật lý tách biệt để bão I/O của backup hoặc truy vấn tạo bảng tạm không làm nghẽn tiến trình ghi log giao dịch hay làm treo toàn bộ engine khi đầy đĩa tạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định giới hạn phát triển của một bảng hoặc index và kế hoạch xử lý trước khi nó quá lớn ra sao?"
+        knowledge: "Theo dõi kích thước và độ phình (bloat) của từng bảng/index theo thời gian cùng ngưỡng kỹ thuật (như tràn kiểu khóa chính INT 32-bit, thời gian backup/rebuild/vacuum vượt quá cửa sổ bảo trì). Kế hoạch xử lý chủ động gồm phân vùng bảng (partitioning), chính sách lưu giữ/xóa/lưu trữ dữ liệu lạnh (archiving) hoặc sharding trước khi chạm ngưỡng vận hành nguy hiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết lập cấu hình hệ điều hành và hệ thống tệp hỗ trợ database ổn định theo tiêu chí nào?"
+        knowledge: "Các tinh chỉnh OS cốt lõi cho độ ổn định DBMS: chọn hệ thống tệp tin cậy và hỗ trợ tốt cho I/O lớn (như ext4/xfs với tùy chọn mount noatime), tắt hoặc hạn chế tối đa swap (vm.swappiness thấp) và tắt Transparent Huge Pages (THP) nếu gây giật độ trễ phân bổ bộ nhớ, cấu hình bộ nhớ ảo (dirty_ratio/overcommit), giới hạn file descriptor (ulimit -n) và I/O scheduler phù hợp với SSD/NVMe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá những rủi ro do lệch thời gian giữa các node và cách phát hiện chúng ra sao?"
+        knowledge: "Hệ quả của clock skew trên cụm phân tán: sai lệch thứ tự sự kiện trong log đối chiếu sự cố, sai lệch tính toán TTL/replication lag, hỏng xác thực chứng chỉ TLS/token có hạn ngắn và rủi ro sai lệch thứ tự giao dịch ở các hệ dùng timestamp phân tán. Phát hiện bằng giám sát độ lệch đồng bộ NTP/chrony giữa các node so với nguồn chuẩn và cảnh báo ngay khi vượt ngưỡng mili-giây cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra hệ thống có đang sử dụng phiên bản database và driver còn được hỗ trợ như thế nào?"
+        knowledge: "Quản trị vòng đời phần mềm (EOL/LTS tracking): đối chiếu phiên bản minor/major của database engine và thư viện client/driver trong CMDB với lịch hỗ trợ chính thức (End-of-Life/Security Patch) của nhà cung cấp, theo dõi định kỳ các bản tin CVE bảo mật để lập kế hoạch vá lỗi trước khi mất hỗ trợ kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế cơ chế thu thập inventory và trạng thái cấu hình phục vụ kiểm toán định kỳ ra sao?"
+        knowledge: "Tự động hóa thu thập bằng chứng kiểm toán (compliance evidence): chạy định kỳ các script/agent chỉ đọc thu thập ảnh chụp (snapshot) bất biến về phiên bản engine, tham số cấu hình bảo mật, danh sách user/role/quyền hạn, trạng thái TLS/encryption và lịch sử backup thành công, lưu trữ tập trung có dấu thời gian và chữ ký/hash phục vụ đối chiếu thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân quyền, Xác thực và Mã hóa dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn áp dụng nguyên tắc quyền tối thiểu khi cấp quyền cho ứng dụng và nhân viên vận hành như thế nào?"
+        knowledge: "Nguyên tắc least privilege: cấp chính xác tập quyền nhỏ nhất theo từng schema/bảng/lệnh (ứng dụng runtime chỉ được SELECT/INSERT/UPDATE/DELETE, không cấp DDL hay SUPER/ADMIN), giới hạn phạm vi mạng nguồn và tách biệt tài khoản con người với tài khoản dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế tách biệt tài khoản ứng dụng, tài khoản giám sát, tài khoản sao lưu và tài khoản quản trị ra sao?"
+        knowledge: "Phân tách trách nhiệm (Separation of Duties) theo chức năng: tài khoản ứng dụng chỉ thao tác dữ liệu nghiệp vụ; tài khoản giám sát chỉ đọc các bảng hệ thống/metrics; tài khoản sao lưu chỉ có quyền đọc/lock nhất quán hoặc chạy backup API; tài khoản quản trị cấp cao dùng riêng cho bảo trì/DDL và hạn chế sử dụng thường nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn định nghĩa quy trình cấp mới, thay đổi và thu hồi quyền truy cập database như thế nào?"
+        knowledge: "Vòng đời quản lý truy cập (Joiner-Mover-Leaver): mọi yêu cầu cấp/đổi quyền phải đi qua ticket có phê duyệt của data owner, gắn thời hạn hiệu lực (TTL) nếu là quyền tạm thời, tự động thực thi qua IaC/script có log kiểm toán và tích hợp với hệ thống nhân sự/IAM để thu hồi tức thì khi nhân sự chuyển bộ phận hoặc nghỉ việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá khi nào cần sử dụng role thay vì cấp quyền trực tiếp cho từng tài khoản ra sao?"
+        knowledge: "Quản lý truy cập dựa trên vai trò (RBAC): sử dụng Role để gom nhóm các quyền theo chức năng/nhóm dịch vụ khi hệ thống có nhiều người dùng hoặc nhiều bảng, giúp chuẩn hóa quyền hạn, tránh cấp sai/sót khi nhân sự thay đổi và đơn giản hóa kiểm toán thay vì gắn quyền trực tiếp rời rạc lên từng user."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn rà soát các tài khoản không sử dụng, tài khoản dùng chung và quyền dư thừa bằng cách nào?"
+        knowledge: "Quy trình access review định kỳ: trích xuất toàn bộ user/role và ma trận quyền thực tế từ bảng hệ thống, đối chiếu với nhật ký đăng nhập gần nhất để phát hiện tài khoản ngủ đông (dormant), loại bỏ tài khoản chia sẻ chung nhiều người bằng tài khoản định danh cá nhân hoặc IAM SSO, và thu hồi quyền admin dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý nhu cầu truy cập khẩn cấp vào dữ liệu sản xuất nhưng vẫn bảo đảm khả năng kiểm toán ra sao?"
+        knowledge: "Cơ chế Break-Glass / Just-In-Time (JIT) Access: không cấp sẵn quyền đọc/sửa production thường trực; khi có sự cố cần kiểm tra, tài khoản tạm thời được cấp có thời hạn ngắn sau khi nhập mã sự cố/phê duyệt, đi qua bastion/PAM ghi lại toàn bộ phiên và câu lệnh thực thi rồi tự động thu hồi khi hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chọn cơ chế xác thực phù hợp cho ứng dụng, dịch vụ và người quản trị như thế nào?"
+        knowledge: "Phân loại cơ chế xác thực theo đối tượng: con người ưu tiên xác thực tập trung (SSO/OIDC/LDAP + MFA) gắn danh tính cá nhân; dịch vụ/ứng dụng chạy trên cloud ưu tiên xác thực ngắn hạn không dùng mật khẩu tĩnh (IAM role, mTLS certificate, workload identity) hoặc thuật toán băm mạnh (SCRAM-SHA-256 / caching_sha2_password) lưu trong secret manager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn triển khai luân phiên secret mà ứng dụng không bị gián đoạn kết nối ra sao?"
+        knowledge: "Kỹ thuật zero-downtime secret rotation (Dual-Credential / Overlapping Windows): tạo tài khoản phụ hoặc mật khẩu thứ hai song song trên DB trước, cập nhật secret manager để ứng dụng nạp thông tin mới (thông qua tái kết nối pool hoặc reload cấu hình), kiểm chứng không còn kết nối nào dùng thông tin cũ qua bảng phiên hệ thống rồi mới vô hiệu hóa/xóa secret cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quản lý chứng chỉ TLS và kiểm tra cấu hình mã hóa đường truyền như thế nào?"
+        knowledge: "Quản trị mã hóa đường truyền (encryption in transit): dùng PKI tự động gia hạn chứng chỉ trước hạn (cảnh báo sớm 30 ngày), cấu hình bắt buộc TLS phiên bản an toàn (TLS 1.2/1.3) kèm kiểm chứng danh tính máy chủ (verify-full/mTLS) trên cả kết nối client–DB lẫn replication nội bộ, và kiểm tra định kỳ qua các cột trạng thái SSL của kết nối đang mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định dữ liệu nào cần mã hóa ở trạng thái lưu trữ và cách bảo vệ khóa mã hóa ra sao?"
+        knowledge: "Phân lớp mã hóa dữ liệu tĩnh (encryption at rest): áp dụng mã hóa toàn bộ volume/tablespace (TDE/LUKS/KMS volume) cho mọi ổ đĩa chứa DB và backup để bảo vệ trước mất mát vật lý, kết hợp mã hóa cấp cột/ứng dụng cho dữ liệu cực kỳ nhạy cảm (PII, thẻ thanh toán). Khóa mã hóa dữ liệu (DEK) phải được bọc bởi khóa chủ (KEK) trong KMS/HSM tách biệt hoàn toàn khỏi đĩa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật mạng, Audit Log và Chính sách dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn hạn chế phạm vi mạng có thể truy cập database bằng cấu hình hạ tầng như thế nào?"
+        knowledge: "Kiến trúc cô lập mạng nhiều lớp: đặt database trong private subnet không có IP công cộng, giới hạn chặt chẽ Security Group/Firewall chỉ mở đúng cổng DB cho dải IP/subnet của ứng dụng và bastion/monitoring, đồng thời áp dụng quy tắc cho phép theo host (pg_hba.conf / user@host) ngay tại lớp xác thực của engine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra quy tắc tường lửa hoặc network policy trước và sau thay đổi ra sao?"
+        knowledge: "Quy trình xác minh thay đổi mạng: trước khi sửa, rà soát quy tắc hiện hành và bản đồ phụ thuộc để tránh khóa nhầm kết nối sản xuất hoặc mở rộng 0.0.0.0/0; sau khi áp dụng, kiểm thử từ cả nguồn hợp lệ (xác nhận thông suốt) và nguồn không được phép (xác nhận bị chặn), đồng thời đối chiếu diff quy tắc trong IaC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giám sát các lần đăng nhập thất bại và hành vi truy cập bất thường như thế nào?"
+        knowledge: "Phát hiện xâm nhập sớm ở tầng DB: thu thập log xác thực về hệ thống SIEM/tập trung để cảnh báo khi số lần sai mật khẩu tăng đột biến (brute-force), đăng nhập từ IP/subnet lạ, truy cập ngoài giờ bởi tài khoản quản trị hoặc khối lượng xuất dữ liệu (rows read/network bytes) tăng bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn loại sự kiện cần ghi audit log mà không gây quá tải hệ thống ra sao?"
+        knowledge: "Cân bằng giữa yêu cầu truy vết bảo mật và chi phí I/O ghi log: luôn ghi nhận các sự kiện xác thực (login thành công/thất bại), thay đổi cấu trúc/quyền hạn (DDL, GRANT/REVOKE, ALTER SYSTEM) và truy cập từ tài khoản đặc quyền; tránh bật ghi toàn bộ DML (SELECT/INSERT) của lưu lượng ứng dụng OLTP cao trừ khi có lọc theo bảng nhạy cảm cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bảo vệ audit log khỏi bị sửa hoặc xóa bởi người có quyền truy cập database như thế nào?"
+        knowledge: "Nguyên tắc bất biến của audit log: không lưu audit log chỉ trong một bảng nội bộ nơi DBA/admin có thể TRUNCATE/DELETE; thay vào đó đẩy log thời gian thực ra hệ thống lưu trữ ngoài cô lập (SIEM / WORM object storage chỉ thêm mới - append-only) mà tài khoản quản trị DB không có quyền ghi đè hay xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý yêu cầu phân quyền theo tenant, phòng ban hoặc cấp độ nhạy cảm dữ liệu ra sao?"
+        knowledge: "Cơ chế kiểm soát truy cập mịn (fine-grained access control): dùng View/Column-level permissions để ẩn cột nhạy cảm (lương, CCCD) với nhóm người dùng thông thường, và áp dụng Row-Level Security (RLS) gắn điều kiện theo tenant_id/department_id của phiên làm việc để cô lập dữ liệu nhiều khách hàng ngay ở tầng CSDL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định cách che dữ liệu nhạy cảm khi tạo bản sao phục vụ kiểm thử như thế nào?"
+        knowledge: "Quy trình làm sạch dữ liệu phi sản xuất (data masking / anonymization): phân loại trước các cột PII/tài chính, tự động hóa bước xáo trộn, giả lập hoặc băm một chiều có salt (deterministic masking để giữ nguyên tính toàn vẹn khóa ngoại và độ lệch phân bố dữ liệu khi test hiệu năng) ngay trong pipeline trung gian trước khi đưa bản sao sang môi trường dev/staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế chính sách giữ lại và xóa dữ liệu phù hợp với yêu cầu nghiệp vụ và pháp lý ra sao?"
+        knowledge: "Quản trị vòng đời dữ liệu (Data Retention & Disposal): đối chiếu thời hạn lưu giữ bắt buộc theo luật định (kế toán, giao dịch) với quyền xóa dữ liệu cá nhân (GDPR/nghị định bảo vệ dữ liệu cá nhân); thiết kế phân vùng theo thời gian hoặc cờ xóa mềm kèm lịch dọn dẹp theo lô (batch purge/drop partition) để xóa sạch dữ liệu quá hạn mà không làm nghẽn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra cơ chế xóa dữ liệu có ảnh hưởng như thế nào đến replica, backup và bản sao lưu dài hạn?"
+        knowledge: "Nhận diện tác động lan truyền của thao tác xóa lớn: lệnh DELETE hàng triệu dòng tạo áp lực ghi WAL/binlog gây replication lag nặng và giữ bloat cho đến khi vacuum/compaction chạy; trong khi các bản backup cũ trước thời điểm xóa vẫn còn chứa dữ liệu cần xóa, đòi hỏi cơ chế mã hóa hủy khóa (crypto-shredding) hoặc ghi nhận ngoại lệ/tái xử lý khi restore dữ liệu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định các cảnh báo cần kích hoạt khi cấu hình bảo mật bị thay đổi trái phép ra sao?"
+        knowledge: "Giám sát thay đổi bảo mật (Security Configuration Drift): thiết lập cảnh báo ưu tiên cao ngay khi phát hiện tạo mới tài khoản superuser, cấp quyền rộng (GRANT ALL / PUBLIC), tắt yêu cầu TLS, sửa đổi quy tắc truy cập mạng, tắt audit logging hoặc thay đổi tham số bảo mật ngoài cửa sổ thay đổi đã phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá nguy cơ của việc chạy công cụ quản trị hoặc truy vấn thủ công trực tiếp trên production như thế nào?"
+        knowledge: "Rủi ro vận hành khi thao tác tay trên production: dễ xảy ra lỗi con người (chạy UPDATE/DELETE thiếu WHERE, khóa bảng lớn bằng SELECT nặng hoặc DDL không online), thiếu kiểm soát code review và không tái lập được. Giải pháp giảm rủi ro gồm dùng tài khoản mặc định read-only, bắt buộc chạy mọi thay đổi qua script/migration đã duyệt trên staging, giới hạn timeout và chạy trong transaction có kiểm tra trước khi commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giám sát sức khỏe, Cảnh báo và Chẩn đoán tài nguyên"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế bộ chỉ số theo dõi sức khỏe database để phát hiện bất thường trước khi người dùng phàn nàn ra sao?"
+        knowledge: "Kết hợp hai khung đo lường kinh điển: RED (Rate - lưu lượng truy vấn, Errors - tỷ lệ lỗi SQL/kết nối, Duration - phân vị độ trễ) phản ánh trải nghiệm từ phía ứng dụng, và USE (Utilization, Saturation, Errors) cho tài nguyên máy chủ (CPU, RAM, I/O, mạng) cùng các chỉ số đặc thù engine (lock waits, replication lag, connection pool)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn những chỉ số CPU, RAM, cache và I/O cần theo dõi theo đặc điểm workload như thế nào?"
+        knowledge: "Ánh xạ chỉ số theo tính chất tải: hệ thống OLTP đọc nhiều cần chú trọng buffer pool hit ratio, số trang đọc từ đĩa, I/O read latency; hệ thống ghi nhiều chú trọng tốc độ sinh transaction log/WAL, checkpoint/dirty page flush, write IOPS và queue depth; còn workload phân tích/tổng hợp cần theo dõi RAM tạm (temp files/spill to disk) và CPU user/system."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt mức tải bình thường theo giờ cao điểm với dấu hiệu suy giảm hiệu năng bằng cách nào?"
+        knowledge: "Nguyên lý so sánh đường cơ sở (baseline & correlation): đối chiếu các chỉ số hiện tại với cùng khung giờ/ngày trong tuần trước; nếu QPS tăng tỷ lệ thuận với CPU nhưng độ trễ p95 giữ ổn định và không có wait queue thì là tăng trưởng tải bình thường, ngược lại nếu độ trễ và hàng đợi chờ (saturation/lock wait) tăng phi tuyến dù QPS không đổi thì là dấu hiệu suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kết hợp số liệu từ database, hệ điều hành và ứng dụng để tìm nguyên nhân độ trễ như thế nào?"
+        knowledge: "Phương pháp đối chiếu đa tầng (full-stack latency breakdown): so sánh thời gian phản hồi đo tại ứng dụng (APM/trace) với thời gian thực thi bên trong database (query execution time). Nếu ứng dụng chậm nhưng DB báo truy vấn nhanh, điểm nghẽn nằm ở chờ connection pool, mạng hoặc GC ứng dụng; nếu DB báo chậm, đối chiếu trạng thái chờ trong DB với CPU/iowait của OS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định ngưỡng cảnh báo có tính đến xu hướng và thời điểm trong ngày ra sao?"
+        knowledge: "Thiết kế cảnh báo thông minh theo ngữ cảnh thời gian: thay vì dùng một ngưỡng cứng chung cho cả ngày lẫn đêm, áp dụng ngưỡng động theo đường cơ sở (seasonal baseline), cảnh báo theo tốc độ thay đổi (rate of change) hoặc đánh giá theo ngân sách lỗi (burn rate) để vừa bắt kịp sụt giảm lưu lượng ban ngày vừa tránh báo giả lúc chạy batch ban đêm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giảm cảnh báo nhiễu trong khi vẫn phát hiện sự cố thực sự bằng cách nào?"
+        knowledge: "Kỹ thuật chống alert fatigue: cảnh báo dựa trên triệu chứng ảnh hưởng người dùng (SLO/latency/error rate) thay vì mọi biến động tài nguyên nhỏ; thêm thời gian duy trì điều kiện (for duration) và vùng trễ (hysteresis) để bỏ qua gai nhiễu tức thời; nhóm/ức chế các cảnh báo thứ cấp khi nguyên nhân gốc đã phát cảnh báo, và định kỳ rà soát tắt hoặc chỉnh ngưỡng các cảnh báo giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế dashboard vận hành để người trực ca nhanh chóng nhận diện vấn đề như thế nào?"
+        knowledge: "Cấu trúc dashboard phân tầng theo luồng điều tra (drill-down): hàng trên cùng hiển thị các chỉ số tổng quan tức thì (QPS, p95/p99 latency, error rate, active/blocked sessions, replication lag); các tầng dưới phân chia theo tài nguyên (CPU/RAM/Disk I/O) và chi tiết theo node/database, đồng thời gắn mốc sự kiện triển khai (deployment/migration markers) lên biểu đồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn các chỉ số truy vấn chậm, số kết nối chờ và thời gian chờ khóa để phản ánh tình trạng tải ra sao?"
+        knowledge: "Ba chỉ số dẫn báo sớm tắc nghẽn trước khi DB sập: tỷ lệ và thời gian tích lũy của slow queries (cho biết hiệu quả truy vấn/index suy giảm); số lượng kết nối ở trạng thái active/waiting so với idle (nhiều active waiting báo hiệu nghẽn tài nguyên hoặc khóa); và tổng thời gian chờ khóa (lock wait time) phản ánh mức độ tranh chấp ghi đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn nhận biết sự khác biệt giữa CPU cao do truy vấn và CPU cao do hoạt động bảo trì nội bộ bằng cách nào?"
+        knowledge: "Phân tách tiêu thụ CPU theo loại tiến trình/phiên: đối chiếu thống kê CPU của hệ điều hành (top/pidstat) với bảng phiên hoạt động trong engine (SHOW PROCESSLIST / pg_stat_activity / Performance Schema) để phân biệt luồng client chạy SQL (tổng hợp, sort, full scan) với tiến trình nền hệ thống (autovacuum, compaction, backup compression, replication worker)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định nguyên nhân database dùng nhiều bộ nhớ mà không coi mọi mức sử dụng cache cao là lỗi ra sao?"
+        knowledge: "Hiểu cơ chế quản lý RAM của DBMS và OS: database thường chủ động chiếm 60–80% RAM cho buffer pool và OS tận dụng RAM rỗi làm page cache nên tổng RAM sử dụng cao là bình thường. Dấu hiệu bất thường thực sự là tăng liên tục bộ nhớ riêng từng kết nối (sort/hash buffers, connection leak), tỷ lệ swap-in/out tăng hoặc nguy cơ OOM Killer kích hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn giải thích ý nghĩa của tỷ lệ cache hit trong tương quan với thời gian phản hồi và I/O như thế nào?"
+        knowledge: "Cache hit ratio đo tỷ lệ trang dữ liệu đọc được ngay từ RAM thay vì phải đọc từ đĩa. Khi tỷ lệ này giảm đột ngột (ví dụ do tập dữ liệu nóng vượt quá kích thước buffer pool hoặc có truy vấn quét toàn bảng đẩy dữ liệu nóng ra ngoài), I/O đọc đĩa tăng vọt và kéo theo p95/p99 latency tăng mạnh; tuy nhiên cũng không tuyệt đối hóa con số 99% vì các truy vấn quét tuần tự nhiều lần trong RAM vẫn có hit ratio cao nhưng vẫn ngốn CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phát hiện tình trạng nghẽn đọc ghi đĩa từ latency, queue depth và throughput ra sao?"
+        knowledge: "Phân tích ba chỉ số lưu trữ (iostat/metrics đĩa): I/O latency (await) tăng vượt ngưỡng phần cứng cho thấy đĩa đang chậm hoặc quá tải; queue depth (avgqu-sz) tăng cao đồng thời với %util chạm 100% xác nhận hàng đợi yêu cầu I/O bị bão hòa; còn throughput/IOPS chạm trần cấu hình (như giới hạn IOPS của EBS/cloud disk) cho biết đang bị throttling từ hạ tầng lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đo mức tăng dữ liệu và dự báo thời điểm không còn đủ dung lượng bằng cách nào?"
+        knowledge: "Theo dõi chuỗi thời gian dung lượng đã dùng trên từng bảng, index và phân vùng đĩa qua nhiều tuần/tháng để tách phần tăng trưởng tuyến tính/theo mùa khỏi phần phình dữ liệu tạm (bloat, log tích tụ). Áp dụng hồi quy xu hướng trên số liệu ròng để dự báo ngày chạm ngưỡng cảnh báo (80%) và ngưỡng cạn đĩa (100%) nhằm chủ động mở rộng hoặc dọn dẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Theo dõi Giao dịch, Execution Plan và Capacity Planning"
+    questions:
+      - index: 0
+        question: "Bạn xác định dấu hiệu transaction tồn tại quá lâu và ảnh hưởng của nó tới các workload khác ra sao?"
+        knowledge: "Phát hiện long-running transaction thông qua bảng phiên hoạt động (xact_start / trx_started, trạng thái active hoặc idle in transaction). Giao dịch mở lâu cản trở dọn rác đa phiên bản (giữ lại undo log hoặc dead tuples gây phình bảng/bloat), giữ khóa lâu làm nghẽn truy vấn khác và có thể làm kẹt quá trình lấy metadata lock cho DDL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn nhận diện tình trạng khóa cạnh tranh hoặc deadlock bằng những bằng chứng nào?"
+        knowledge: "Bằng chứng nhận diện lock contention và deadlock: cây chặn khóa (blocking tree / wait graph từ bảng hệ thống về lock waits), loại khóa đang giữ/chờ (hàng, khoảng gap, hay metadata lock), thời gian chờ khóa tích lũy và nhật ký deadlock chi tiết trong error log ghi rõ hai giao dịch tham gia, thứ tự khóa và câu lệnh bị rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thu thập truy vấn chậm và execution plan phục vụ phân tích hiệu năng như thế nào?"
+        knowledge: "Kết hợp thu thập hai nguồn: thống kê tổng hợp theo mẫu truy vấn (query digest như pg_stat_statements / Performance Schema statements_summary) để tìm câu chiếm tổng thời gian CPU/I/O cao nhất, và slow query log / auto_explain để bắt trọn câu truy vấn cụ thể kèm execution plan thực tế tại thời điểm chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn thời điểm lấy mẫu hiệu năng và mức chi tiết log để giảm ảnh hưởng tới hệ thống ra sao?"
+        knowledge: "Kiểm soát chi phí quan sát (observability overhead): không bật log toàn bộ truy vấn (general log / log_statement = all) trên production tải cao vì gây bão I/O đĩa; thay vào đó đặt ngưỡng slow query threshold hợp lý (hoặc lấy mẫu theo tỷ lệ sample rate), giới hạn số lượng digest lưu trong RAM và chỉ bật debug/trace chi tiết trong khung thời gian điều tra ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phát hiện thay đổi plan sau khi dữ liệu hoặc thống kê bảng biến động bằng cách nào?"
+        knowledge: "Hiện tượng plan regression (plan flip): cùng một câu truy vấn đột ngột tăng mạnh số trang đọc/buffer gets và thời gian thực thi sau khi dữ liệu tăng hoặc thống kê bảng thay đổi (do auto-analyze chạy trễ, dữ liệu lệch skew hoặc sai lệch cardinality ước lượng). Phát hiện qua giám sát biến động latency/rows_examined theo từng query digest và đối chiếu plan hiện tại với plan chuẩn trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn theo dõi ảnh hưởng của vacuum, compaction hoặc công việc dọn dẹp dữ liệu tới hiệu năng ra sao?"
+        knowledge: "Các tác vụ bảo trì nền (autovacuum trong PostgreSQL, purge/compaction trong LSM/InnoDB) vừa cần thiết để giải phóng không gian và tránh tràn transaction ID, nhưng nếu chạy dồn dập vào giờ cao điểm lại tiêu thụ mạnh CPU và I/O đĩa. Cần theo dõi tiến trình đang chạy, tốc độ tiêu thụ I/O và độ phình bảng/tệp chưa gộp để tinh chỉnh giới hạn chi phí (cost limit/throttling) hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá rủi ro khi chỉ theo dõi trung bình latency thay vì các phân vị cao như thế nào?"
+        knowledge: "Trung bình cộng che giấu phân phối đuôi dài (long-tail latency): 95% truy vấn nhanh (2ms) kéo trung bình xuống rất thấp trong khi 1–5% truy vấn (p95/p99) bị chờ khóa, checkpoint stall hoặc cache miss lên tới vài giây gây timeout dây chuyền cho người dùng. Phải giám sát đồng thời p50, p95, p99 và max latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cảnh báo về tốc độ ghi transaction log và nguy cơ log tích tụ ra sao?"
+        knowledge: "Nguyên nhân khiến WAL/binlog/redo log tích tụ vượt kiểm soát: replica chậm hoặc mất kết nối (giữ replication slot/binlog chưa xóa), job archive log hoặc backup lỗi, hoặc một luồng batch DELETE/UPDATE lớn đột biến. Cần theo dõi tốc độ sinh log (bytes/s), số tệp log tồn đọng và kích thước replication slot để cảnh báo trước khi đầy đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn theo dõi số phiên hoạt động và các trạng thái chờ để phân biệt quá tải với nghẽn tài nguyên như thế nào?"
+        knowledge: "Phân tích Wait Events / Session States (như pg_stat_activity wait_event_type hay Performance Schema wait events): số phiên trạng thái running cao + CPU 100% báo hiệu quá tải tính toán/quét dữ liệu; số phiên chờ Lock cao báo hiệu tranh chấp ghi; chờ I/O cao báo hiệu nghẽn đĩa hoặc checkpoint; còn nhiều phiên idle in transaction báo hiệu lỗi vòng đời giao dịch từ ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân tích độ trễ truy vấn khi ứng dụng chạy ở khu vực mạng khác với database ra sao?"
+        knowledge: "Tách biệt độ trễ thực thi bên trong DB và độ trễ truyền tải mạng (RTT - Round-Trip Time): với một ứng dụng chạy khác AZ/region có RTT cao, mỗi truy vấn N+1 hoặc giao dịch gồm hàng chục câu lệnh tuần tự sẽ nhân bội thời gian chờ mạng dù mỗi câu SQL chỉ mất 0.2ms trong DB. Cần đo network RTT, phát hiện mẫu N+1 và gom lô truy vấn hoặc đặt ứng dụng gần primary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định mức tải nền để thiết lập kế hoạch capacity planning trước mỗi đợt tăng trưởng như thế nào?"
+        knowledge: "Quy trình capacity planning: đo đạc mức sử dụng tài nguyên thực tế ở giờ cao điểm hiện tại (CPU, RAM working set, IOPS, kết nối, dung lượng), xác định tỷ lệ tiêu thụ trên mỗi đơn vị nghiệp vụ (ví dụ tài nguyên cho mỗi 1.000 đơn hàng/phút), rồi nhân với hệ số tăng trưởng dự kiến (marketing, mùa vụ) kèm biên độ dự phòng (headroom 30–40%) để tìm điểm bão hòa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn thời điểm scale tài nguyên dựa trên dữ liệu lịch sử và dự báo tải ra sao?"
+        knowledge: "Xác định điểm kích hoạt mở rộng (scaling trigger) có tính đến thời gian chuẩn bị (lead time): nâng cấp đĩa/RAM/instance hay dựng thêm Read Replica cần thời gian đồng bộ dữ liệu ban đầu, nên phải kích hoạt trước khi đạt ngưỡng bão hòa (ví dụ khi giờ cao điểm chạm 65–70% CPU/IOPS hoặc khi thời gian dự báo hết dung lượng còn dưới 30 ngày)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá chi phí vận hành tăng thêm so với lợi ích hiệu năng trước khi nâng cấp hạ tầng như thế nào?"
+        knowledge: "Nguyên tắc tối ưu theo thứ tự chi phí–hiệu quả (cost-effectiveness): luôn đánh giá khả năng tối ưu phần mềm trước (thêm/sửa index, sửa truy vấn N+1, điều chỉnh connection pool, caching ở ứng dụng) vì thường mang lại cải thiện gấp nhiều lần với chi phí gần như bằng 0, thay vì vội vàng tăng cấp phần cứng đắt đỏ vốn chỉ che giấu nút thắt tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế kiểm thử tải để tái hiện mô hình truy cập và tỷ lệ đọc ghi thực tế ra sao?"
+        knowledge: "Nguyên tắc load testing thực tế cho DB: sử dụng kích thước dữ liệu và phân bố cardinality tương đương production (không test trên bảng rỗng vài nghìn dòng luôn nằm gọn trong cache), giữ đúng tỷ lệ đọc/ghi/giao dịch phức tạp và độ lệch dữ liệu nóng (hot keys), chạy đủ lâu để kích hoạt checkpoint/compaction/autovacuum và đo p95/p99 cùng độ ổn định tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn định nghĩa dữ liệu tối thiểu cần lưu từ mỗi sự cố để phục vụ phân tích xu hướng như thế nào?"
+        knowledge: "Bộ dữ liệu lưu trữ sau sự cố (incident telemetry snapshot): thời gian bắt đầu/kết thúc và tác động SLO, đồ thị các chỉ số cốt lõi (QPS, latency, CPU, I/O, lock waits), danh sách top truy vấn chậm/blocking tree tại thời điểm xảy ra, nhật ký lỗi engine, và các thay đổi gần nhất (deployment, schema migration, config) để đối chiếu mẫu sự cố lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chiến lược Sao lưu (Backup), Bảo vệ và Xác minh"
+    questions:
+      - index: 0
+        question: "Bạn xác định RPO và RTO cho từng hệ thống dữ liệu dựa trên ảnh hưởng kinh doanh ra sao?"
+        knowledge: "Định nghĩa hai thông số cốt lõi: RPO (Recovery Point Objective — lượng dữ liệu tối đa chấp nhận mất tính theo thời gian, quyết định tần suất backup/lưu trữ transaction log) và RTO (Recovery Time Objective — thời gian tối đa từ lúc sự cố đến khi dịch vụ phục hồi hoàn toàn, quyết định phương án backup vật lý vs logic, tốc độ mạng/đĩa và mức độ tự động hóa restore)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt backup với replication trong việc bảo vệ dữ liệu trước các loại sự cố như thế nào?"
+        knowledge: "Nguyên lý cốt lõi 'Replication is not Backup': replication đồng bộ nhanh lỗi hạ tầng (mất một node) để giữ tính sẵn sàng cao (HA), nhưng lại sao chép ngay lập tức cả các lỗi logic/con người (như DROP TABLE, DELETE nhầm, dữ liệu bị ghi hỏng hoặc ransomware) sang mọi replica. Chỉ backup bất biến có lịch sử phiên bản và PITR mới phục hồi được dữ liệu về trạng thái sạch trước thời điểm lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế chính sách backup toàn phần, vi sai hoặc tăng dần theo kích thước dữ liệu như thế nào?"
+        knowledge: "Kết hợp chuỗi sao lưu hợp lý theo quy mô dữ liệu: Full backup định kỳ (hàng tuần hoặc hàng ngày với DB nhỏ) làm mốc gốc; kết hợp Differential (lưu thay đổi so với bản Full gần nhất — phục hồi nhanh hơn nhưng dung lượng tăng dần) hoặc Incremental (lưu thay đổi so với lần backup liền trước — tiết kiệm băng thông/đĩa khi ghi, phù hợp DB lớn nhưng chuỗi phụ thuộc dài hơn) kèm lưu trữ liên tục transaction log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn backup logic hay backup vật lý cho từng mục đích phục hồi bằng tiêu chí nào?"
+        knowledge: "So sánh theo tình huống phục hồi: Logical backup (SQL dump) dung lượng nhỏ, dễ trích xuất một bảng/schema đơn lẻ và hỗ trợ nâng cấp qua các phiên bản engine lớn, nhưng tốc độ sao lưu và đặc biệt là phục hồi rất chậm vì phải chạy lại SQL và dựng lại index; Physical backup sao chép tệp dữ liệu nhị phân cực nhanh (hỗ trợ PITR mượt mà cho DB lớn hàng trăm GB–TB) nhưng gắn chặt với phiên bản/kiến trúc engine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định thời điểm backup ảnh hưởng ít nhất đến workload sản xuất ra sao?"
+        knowledge: "Lập lịch backup dựa trên biểu đồ tải lịch sử (chọn vùng trũng lưu lượng ngoài giờ cao điểm và tránh trùng giờ chạy batch ETL nặng) và ưu tiên thực hiện backup trên Read Replica thay vì Primary để không tranh chấp I/O đĩa, CPU nén và memory cache với giao dịch người dùng (đồng thời điều chỉnh throttle băng thông đọc/mạng nếu cần)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá tính nhất quán của bản backup khi ứng dụng vẫn đang ghi dữ liệu như thế nào?"
+        knowledge: "Cơ chế đảm bảo transactionally consistent snapshot khi sao lưu trực tuyến (hot backup): backup logic sử dụng giao dịch MVCC đọc tại một điểm chụp duy nhất (--single-transaction / REPEATABLE READ); backup vật lý ghi nhận mốc LSN/checkpoint đầu và cuối kết hợp gom đầy đủ transaction log phát sinh trong suốt quá trình sao chép tệp để phát lại (redo/crash recovery) khi restore."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết lập quy trình backup đồng bộ với transaction log để hỗ trợ khôi phục tới thời điểm cụ thể ra sao?"
+        knowledge: "Nguyên lý phối hợp Base Backup + Continuous Log Archiving (WAL archiving / binlog backup): bản base backup cung cấp trạng thái nền tại thời điểm T0, còn cơ chế archive log liên tục đẩy từng đoạn transaction log đã hoàn tất ra kho lưu trữ bền vững mỗi vài phút hoặc khi đầy segment, cho phép phát lại giao dịch đến bất kỳ giây nào sau T0 đáp ứng RPO rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm soát việc lưu giữ và xoay vòng transaction log nhằm tránh đầy đĩa như thế nào?"
+        knowledge: "Cân bằng giữa giữ log cho replication/PITR và bảo vệ ổ đĩa: gắn chính sách tự động dọn/xoay vòng log chỉ sau khi đã được archive thành công ra kho ngoài và đã được các replica đọc xong (tránh dùng xóa cưỡng bức làm đứt chuỗi PITR), đặt ngưỡng cảnh báo dung lượng phân vùng log riêng và thiết lập hạn mức kích thước an toàn cho WAL/replication slot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định tần suất sao lưu phù hợp khi tốc độ thay đổi dữ liệu tăng mạnh ra sao?"
+        knowledge: "Khi tốc độ ghi (churn rate) tăng vọt, lượng transaction log phát sinh giữa hai bản base backup tăng theo, làm kéo dài thời gian phát lại log khi restore (vượt RTO) và tăng rủi ro đứt chuỗi. Do đó cần tăng tần suất chạy incremental/differential hoặc base backup, đồng thời đo lại thời gian thực tế của một chu trình restore hoàn chỉnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn áp dụng nguyên tắc nhiều bản sao và bản sao cách ly để giảm rủi ro mất toàn bộ backup như thế nào?"
+        knowledge: "Quy tắc sao lưu 3-2-1-1-0: duy trì ít nhất 3 bản dữ liệu (1 bản chính + 2 bản sao lưu), trên 2 loại phương tiện/kho lưu trữ khác nhau, có ít nhất 1 bản ở vị trí địa lý/tài khoản khác (off-site/cross-region), 1 bản bất biến hoặc cách ly mạng (immutable/Object Lock/air-gapped) chống xóa nhầm và ransomware, và 0 lỗi sau khi kiểm chứng restore."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định vị trí lưu backup để không cùng chịu sự cố hạ tầng với database chính ra sao?"
+        knowledge: "Tách biệt vùng lỗi (fault domain isolation): không lưu bản backup duy nhất trên cùng ổ đĩa, cùng máy chủ hoặc cùng availability zone với database chính; đẩy bản sao sang object storage có độ bền cao ở vùng khác (cross-region replication) và sử dụng tài khoản/project lưu trữ tách biệt để tránh bị xóa cùng lúc khi tài khoản hạ tầng chính bị xâm nhập hoặc gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn bảo vệ backup trước truy cập trái phép, sửa đổi và mã độc tống tiền bằng cách nào?"
+        knowledge: "Phòng thủ chống phá hoại backup: áp dụng lưu trữ bất biến (WORM / S3 Object Lock chế độ Compliance/Governance không cho phép xóa/ghi đè trước thời hạn), tách biệt hoàn toàn thông tin xác thực quản trị DB với tài khoản quản lý kho backup (tài khoản đẩy backup chỉ có quyền write/append, không có quyền delete), bật MFA Delete và kiểm toán mọi truy cập kho backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn mã hóa bản backup và quản lý khóa giải mã trong kịch bản khôi phục khẩn cấp như thế nào?"
+        knowledge: "Bảo vệ tính bí mật và khả năng khôi phục: mã hóa bản backup ngay trước khi truyền hoặc bằng KMS ở phía kho lưu trữ; lưu trữ bản sao khóa chủ/khóa giải mã an toàn trong KMS đa vùng hoặc két mật khẩu khẩn cấp tách rời khỏi máy chủ DB (để khi mất toàn bộ cụm DB vẫn có khóa giải mã bản backup, đồng thời không để lộ khóa bên cạnh file backup)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác minh bản backup hoàn tất và có thể đọc được bằng những kiểm tra nào?"
+        knowledge: "Kiểm tra nhiều tầng từ nhẹ đến chắc chắn: xác nhận job kết thúc không có cảnh báo partial failure, đối chiếu kích thước và mã băm checksum/integrity của tệp backup và chuỗi transaction log liên tục (không bị hổng đoạn log nào), và quan trọng nhất là tự động khôi phục thử định kỳ lên sandbox kèm chạy kiểm tra tính toàn vẹn bảng/CSDL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Khôi phục (Restore), PITR và Diễn tập thảm họa"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng lịch diễn tập restore với các tình huống mất dữ liệu khác nhau như thế nào?"
+        knowledge: "Kế hoạch diễn tập định kỳ đa kịch bản (GameDay / DR Drills): kiểm thử từ phục hồi bản full + incremental định kỳ (có thể tự động hóa hàng tuần trên sandbox), đến diễn tập phục hồi từng bảng bị xóa nhầm (PITR), phục hồi khi mất khóa/mất vùng hạ tầng và tình huống nhân sự thay thế thực hiện theo đúng runbook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh thời gian phục hồi thực tế trong diễn tập với RTO đã cam kết ra sao?"
+        knowledge: "Đo tổng thời gian phục hồi end-to-end trong diễn tập: tính từ lúc phát hiện/khởi tạo quy trình, thời gian tải dữ liệu từ kho lưu trữ, giải nén, phát lại transaction log PITR, kiểm tra toàn vẹn, cập nhật kết nối ứng dụng cho đến khi ứng dụng phục vụ ổn định; đối chiếu trực tiếp với RTO mục tiêu để phát hiện nút thắt (băng thông mạng, luồng giải nén đơn tuyến, phát lại log quá dài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm chứng tính nhất quán dữ liệu và ứng dụng sau khi restore bằng cách nào?"
+        knowledge: "Kiểm chứng sau restore theo ba lớp: tầng engine chạy kiểm tra cấu trúc tệp/index/ràng buộc toàn vẹn (CHECK TABLE / amcheck / validate constraints); tầng dữ liệu đối chiếu tổng kiểm soát số dòng, mốc giao dịch cuối cùng; tầng ứng dụng chạy smoke test các luồng đọc/ghi và xác nhận tính đồng bộ với các dịch vụ liên quan (queue/cache)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế khôi phục một bảng bị xóa nhầm khi không muốn khôi phục toàn bộ cluster như thế nào?"
+        knowledge: "Chiến lược phục hồi cục bộ (table-level recovery) an toàn: tuyệt đối không ghi đè thẳng lên cụm production đang chạy; dựng bản backup + PITR tới thời điểm ngay trước khi xóa nhầm lên một instance cô lập (tạm thời), xuất riêng bảng bị ảnh hưởng (dump/transportable tablespace/FDW) rồi nạp lại vào production sau khi kiểm tra xung đột khóa ngoại và dữ liệu mới phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn triển khai point-in-time recovery khi biết được thời điểm giao dịch gây hỏng dữ liệu ra sao?"
+        knowledge: "Quy trình PITR chính xác: xác định mốc thời gian hoặc LSN/GTID ngay trước giao dịch gây hỏng (bằng audit log hoặc phân tích nội dung transaction log), dựng bản base backup gần nhất trước mốc đó trên máy chủ phục hồi, cấu hình tham số dừng phục hồi (recovery_target_time / --stop-datetime / --stop-position) và xác minh dữ liệu ở chế độ đọc trước khi mở ghi hoặc thay thế primary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý tình huống bản backup gần nhất thành công nhưng transaction log cần thiết bị thiếu như thế nào?"
+        knowledge: "Xử lý đứt gãy chuỗi PITR (missing WAL/binlog): khôi phục bản base backup gần nhất và phát lại log tới điểm liên tục cuối cùng trước đoạn bị mất (đánh giá mức mất dữ liệu thực tế), kiểm tra xem trên các replica cũ chưa đồng bộ hoặc máy chủ cũ còn sót đoạn log thiếu đó hay không, và thông báo minh bạch phạm vi dữ liệu bị mất cho đội ứng dụng đối soát bù từ nguồn khác (event log/CDC/hệ thống ngoài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn thứ tự khôi phục database, quyền truy cập, job và các tích hợp liên quan ra sao?"
+        knowledge: "Trình tự phục hồi có kiểm soát tránh ghi bẩn trước khi sẵn sàng: dựng instance và khôi phục dữ liệu lõi trước ở trạng thái cô lập mạng/chỉ đọc, khôi phục quyền truy cập/role và tham số cấu hình, đối chiếu và mở lại các dịch vụ tích hợp (CDC, replication, cron job), cuối cùng mới mở kết nối cho ứng dụng theo thứ tự ưu tiên nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định rủi ro phục hồi dữ liệu sang phiên bản engine khác với phiên bản nguồn bằng cách nào?"
+        knowledge: "Ràng buộc tương thích phiên bản khi restore: backup vật lý (sao chép tệp nhị phân) hầu như bắt buộc phải khôi phục trên cùng major version và kiến trúc hệ điều hành/CPU tương thích (vì định dạng trang, system catalog và WAL khác nhau); khi cần khôi phục sang phiên bản khác lớn hơn, phải dùng backup logic hoặc restore vào đúng phiên bản gốc rồi mới thực hiện quy trình nâng cấp chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế restore vào môi trường cách ly để xác minh trước khi chuyển sang phục vụ người dùng như thế nào?"
+        knowledge: "Nguyên tắc tách biệt môi trường kiểm chứng (isolated staging verification): cấu hình tường lửa chặn toàn bộ luồng ra/vào với ứng dụng thật, vô hiệu hóa các cron job/trigger gửi thông báo ra ngoài, hoàn tất nạp backup/PITR, kiểm chứng tính đúng đắn dữ liệu ở mốc thời gian mục tiêu rồi mới thực hiện cắt chuyển DNS/endpoint hoặc hoán đổi cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá khả năng phục hồi một hệ thống nhiều database có giao dịch nghiệp vụ liên quan ra sao?"
+        knowledge: "Bài toán nhất quán liên cơ sở dữ liệu (cross-database consistency): nếu DB đơn hàng và DB thanh toán sao lưu lệch thời điểm nhau, sau khi restore có thể xảy ra trạng thái đơn hàng đã tạo nhưng chưa có bản ghi thanh toán. Cần đồng bộ hóa mốc thời gian PITR về cùng một điểm nhất quán toàn hệ thống (consistent timestamp) và thiết kế quy trình đối soát/bù trừ ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra nguy cơ thông tin nhạy cảm bị đưa ra môi trường kiểm thử trong quá trình restore như thế nào?"
+        knowledge: "Kiểm soát bảo mật dữ liệu phi sản xuất: tuyệt đối không cho phép restore trực tiếp bản backup production chứa PII/bí mật vào môi trường dev/staging chung cho lập trình viên truy cập; bắt buộc chạy bước trung gian trên vùng cô lập cao (secure staging) để chạy script che/băm dữ liệu nhạy cảm, xóa token/khóa tích hợp thật trước khi bàn giao môi trường test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác minh backup vẫn hợp lệ sau khi thay đổi engine, phiên bản hoặc cấu hình mã hóa ra sao?"
+        knowledge: "Quy tắc kiểm chứng sau thay đổi hạ tầng: mỗi lần nâng cấp major/minor engine, đổi thuật toán nén/mã hóa, đổi KMS key hoặc đổi công cụ backup, phải chạy ngay một chu trình backup mới kèm kiểm thử restore hoàn chỉnh (end-to-end) để đảm bảo không tồn tại lỗi không tương thích định dạng hoặc thiếu quyền truy cập khóa giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn điều chỉnh kế hoạch backup khi cơ sở dữ liệu tăng dung lượng khiến cửa sổ sao lưu không còn đủ như thế nào?"
+        knowledge: "Các biện pháp mở rộng năng lực sao lưu khi DB phình to: chuyển từ backup logic sang backup vật lý song song đa luồng (parallelism), chuyển từ full hàng ngày sang chiến lược full hàng tuần + incremental hàng ngày, chuyển tải backup sang Read Replica riêng hoặc dùng volume snapshot cấp lưu trữ (storage-level snapshot) kết hợp archive log liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xây dựng quy trình xử lý khi job backup thất bại nhiều lần liên tiếp ra sao?"
+        knowledge: "Quy trình phản ứng khi mất khả năng bảo vệ RPO: thiết lập cảnh báo tức thì ngay sau lần lỗi đầu tiên và leo thang khẩn cấp khi thất bại liên tiếp (hoặc tuổi bản backup hợp lệ cuối cùng vượt ngưỡng RPO); kiểm tra nguyên nhân (hết dung lượng kho đích, hết hạn credential, nghẽn khóa/snapshot hay mất mạng), không được tắt cảnh báo và phải giữ lại bản backup cũ nhất hợp lệ cho tới khi có bản mới thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt yêu cầu lưu trữ backup ngắn hạn với lưu trữ dài hạn cho kiểm toán như thế nào?"
+        knowledge: "Tách biệt chính sách vòng đời backup (GFS - Grandfather-Father-Son): backup ngắn hạn (vài ngày đến vài tuần kèm transaction log chi tiết) phục vụ khôi phục sự cố vận hành nhanh (RPO/RTO thấp) nên đặt ở kho truy xuất tức thì; backup dài hạn (tháng/năm) phục vụ kiểm toán/pháp lý cần đưa sang tầng lưu trữ lạnh chi phí thấp (Glacier/Archive) có khóa bất biến và lưu kèm phiên bản engine/công cụ tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn tổ chức tài liệu khôi phục để người trực vận hành có thể thực hiện khi người thiết kế không có mặt ra sao?"
+        knowledge: "Thiết kế tài liệu DR tự đủ (self-contained recovery playbook): viết rõ điều kiện tiên quyết, vị trí lưu backup và cách lấy khóa giải mã khẩn cấp, câu lệnh từng bước có thể sao chép/tham số hóa rõ ràng, kết quả kỳ vọng tại mỗi bước và tiêu chí xác nhận thành công, đồng thời kiểm thử định kỳ bằng cách để thành viên mới không viết tài liệu tự thực hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đánh giá tính đầy đủ của kế hoạch disaster recovery bằng một kịch bản mất cả vùng hạ tầng như thế nào?"
+        knowledge: "Kiểm thử giả định mất toàn vùng (Region-level DR tabletop & drill): giả lập mất hoàn toàn cả region chính (bao gồm DB primary, các replica cùng region, KMS/secret manager tại chỗ và hệ thống CI/CD triển khai). Đánh giá xem bản backup/replica ở region dự phòng có đủ độc lập để dựng lại hạ tầng, giải mã dữ liệu, đổi DNS/kết nối ứng dụng và đáp ứng RTO cam kết hay vẫn tồn tại phụ thuộc ẩn về vùng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Replication, Lag và Cơ chế Failover"
+    questions:
+      - index: 0
+        question: "Bạn mô tả mục tiêu khác nhau của replication, high availability và disaster recovery ra sao?"
+        knowledge: "Phân biệt ba khái niệm hay bị đánh đồng: Replication là cơ chế kỹ thuật sao chép dữ liệu liên tục giữa các node; High Availability (HA) là kiến trúc cụm dự phòng (thường trong cùng vùng, có tự động failover) giúp duy trì dịch vụ liên tục với thời gian gián đoạn tối thiểu khi hỏng một máy chủ; Disaster Recovery (DR) là kế hoạch và hạ tầng dự phòng khác vị trí địa lý (kèm backup PITR) để phục hồi sau thảm họa lớn hoặc lỗi hỏng dữ liệu diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn replication đồng bộ hay bất đồng bộ dựa trên độ trễ và mức mất dữ liệu có thể chấp nhận như thế nào?"
+        knowledge: "Đánh đổi giữa tính bền vững RPO=0 và độ trễ ghi (write latency): Synchronous replication đảm bảo ít nhất một replica đã ghi nhận giao dịch trước khi xác nhận commit cho client (không mất dữ liệu khi hỏng primary), nhưng làm tăng độ trễ mỗi giao dịch bằng ít nhất 1 lần RTT mạng và giảm khả năng sẵn sàng ghi nếu replica gặp sự cố; Asynchronous replication giữ tốc độ ghi nhanh nhất nhưng chấp nhận RPO > 0 khi primary chết đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đo replication lag và đánh giá ảnh hưởng của nó đến các yêu cầu đọc như thế nào?"
+        knowledge: "Đo lường replication lag theo hai góc nhìn: độ trễ thời gian (seconds behind primary — lưu ý dễ bị sai lệch khi primary rỗi không có giao dịch) và độ lệch dữ liệu thực tế (byte lag trên WAL/LSN hoặc khoảng cách GTID chưa áp dụng). Khi lag tăng, ứng dụng đọc từ replica sẽ gặp hiện tượng dữ liệu cũ (stale read), gây lỗi logic như người dùng vừa tạo đơn hàng nhưng tải lại trang không thấy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quyết định truy vấn nào có thể đọc từ replica và truy vấn nào cần đọc dữ liệu mới nhất ra sao?"
+        knowledge: "Phân loại tải đọc theo yêu cầu nhất quán (consistency model): các luồng đòi hỏi đọc nhất quán mạnh hoặc read-your-own-writes (thanh toán, kiểm tra số dư, bước tiếp theo ngay sau khi ghi) bắt buộc đi vào Primary; còn truy vấn báo cáo, phân tích, tìm kiếm hoặc trang danh mục ít nhạy cảm độ trễ vài giây có thể định tuyến sang Read Replica (kèm fallback về Primary nếu lag vượt ngưỡng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá việc tăng read replica có giải quyết được nghẽn ghi hay không bằng cách nào?"
+        knowledge: "Hiểu giới hạn kiến trúc Single-Primary Replication: mọi lệnh ghi vẫn phải đi qua duy nhất một Primary và mọi Read Replica đều phải áp dụng lại toàn bộ luồng thay đổi ghi đó (dù tốn ít CPU hơn bước parse SQL tùy định dạng log). Do đó tăng Read Replica chỉ giúp chia tải đọc và có thể còn tăng tải nhẹ cho Primary (gửi log tới nhiều replica hơn), hoàn toàn không giải quyết được nghẽn thông lượng ghi; muốn mở rộng ghi phải tối ưu truy vấn ghi hoặc sharding."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý replica bị chậm do truy vấn nặng, mạng hoặc tài nguyên đĩa hạn chế như thế nào?"
+        knowledge: "Khoanh vùng nguyên nhân lag phía replica: nếu đĩa/CPU replica yếu hơn primary sẽ không theo kịp tốc độ áp dụng log (cần nâng cấp phần cứng tương đương primary và bật áp dụng song song multi-threaded/parallel workers); nếu truy vấn báo cáo dài trên replica làm kẹt áp dụng log (hot standby conflict / lock contention), cần tách replica riêng cho báo cáo hoặc chỉnh ngưỡng max_standby_streaming_delay / statement timeout; nếu nghẽn mạng cần nén luồng truyền hoặc kiểm tra băng thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra tính nhất quán giữa primary và replica sau một giai đoạn mạng không ổn định ra sao?"
+        knowledge: "Xác minh đồng bộ dữ liệu sau sự cố mạng: kiểm tra trạng thái luồng nhận và áp dụng log (IO/Receiver và SQL/Replay thread không báo lỗi xung đột khóa hay hỏng tệp), đối chiếu mốc LSN/GTID giữa hai phía, kiểm tra các bảng cảnh báo sai lệch hoặc dùng công cụ đối soát checksum bảng (như pt-table-checksum trên MySQL khi nghi ngờ lệch dữ liệu lịch sử) trước khi cho phép replica phục vụ đọc hoặc tham gia failover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định nguyên nhân replication bị gián đoạn từ log và trạng thái các tiến trình như thế nào?"
+        knowledge: "Quy trình chẩn đoán đứt gãy replication: kiểm tra trạng thái tiến trình replication trên cả primary và replica cùng error log để phân biệt nguyên nhân: mất kết nối/sai chứng chỉ/hết quyền user replication, đoạn transaction log cần thiết đã bị primary xóa trước khi replica đọc kịp (cần dùng replication slot hoặc khôi phục lại replica từ backup), hay xung đột dữ liệu trên replica (ví dụ ai đó ghi nhầm trực tiếp lên replica gây trùng khóa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế cơ chế failover để giới hạn thời gian gián đoạn dịch vụ ra sao?"
+        knowledge: "Tối ưu tổng thời gian failover (MTTR): rút ngắn thời gian phát hiện lỗi (health check đa điểm tránh báo giả mất mạng cục bộ), giữ sẵn replica đủ mới (lag nhỏ) và có cấu hình phần cứng tương xứng primary, tự động hóa bước thăng cấp replica (promote) + cô lập primary cũ + chuyển hướng định tuyến (VIP/DNS TTL thấp/Proxy/Service Discovery) để tổng thời gian chuyển mạch nằm gọn trong giới hạn RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn so sánh failover tự động và failover thủ công cho từng cấp độ quan trọng của hệ thống như thế nào?"
+        knowledge: "Đánh đổi giữa tốc độ phục hồi và kiểm soát rủi ro: failover tự động (cần hệ thống điều phối có quorum tin cậy như Patroni/Orchestrator) phù hợp cho hệ thống Tier 0/1 yêu cầu uptime cao 24/7 không thể chờ con người phản ứng; failover thủ công (hoặc bán tự động có nút bấm phê duyệt) phù hợp khi hệ thống chấp nhận gián đoạn vài phút hoặc khi cụm bất đồng bộ nhỏ dễ rủi ro mất dữ liệu/split-brain nếu chuyển mạch nhầm lúc nghẽn mạng ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý nguy cơ hai node cùng tự nhận là primary trong một phân vùng mạng ra sao?"
+        knowledge: "Phòng chống hiện tượng Split-Brain (hai nguồn cùng nhận ghi gây phân kỳ dữ liệu không thể tự gộp): sử dụng cơ chế đồng thuận đa số (quorum dựa trên số lẻ node hoặc witness node độc lập — node bị cô lập thiểu số không thể tự giữ vai trò primary), kết hợp cơ chế Fencing / STONITH (ngắt nguồn/cô lập mạng hoặc đặt read-only cưỡng bức node primary cũ) trước khi cho phép primary mới mở nhận ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Quorum, Chuyển đổi Primary và Vận hành Replica"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra và bảo vệ quorum hoặc cơ chế bầu chọn primary bằng cách nào?"
+        knowledge: "Kiến trúc Distributed Consensus Store (etcd/Consul/ZooKeeper/Raft): luôn triển khai số node điều phối lẻ (3 hoặc 5) rải qua nhiều vùng lỗi độc lập (AZ) để chịu được mất 1 hoặc 2 node mà vẫn giữ đa số phiếu; giám sát sức khỏe, độ trễ đĩa fsync và chứng chỉ của cụm consensus vì mất quorum hoặc đĩa chậm ở lớp điều phối có thể làm primary tự hạ cấp gây mất dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cách ứng dụng phát hiện primary mới và kết nối lại sau failover như thế nào?"
+        knowledge: "Cơ chế tái kết nối phía client/routing sau failover: tránh phụ thuộc vào DNS có TTL dài bị cache cứng ở JVM/OS; thay vào đó dùng proxy thông minh/VIP chuyển mạch nhanh (ProxySQL, HAProxy, RDS Proxy) hoặc driver hỗ trợ topology discovery (multi-host connection string kiểm tra target_session_attrs=read-write), đồng thời buộc ứng dụng đóng các kết nối cũ trỏ về primary cũ (tránh bám kết nối zombie ở trạng thái read-only)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn hạn chế thao tác ghi trùng hoặc mất kết quả giao dịch khi kết nối bị ngắt ngay lúc failover ra sao?"
+        knowledge: "Giải quyết trạng thái bất định (uncertain outcome) khi rớt mạng ngay lúc commit: ứng dụng không biết giao dịch đã kịp commit trên primary cũ trước khi chết hay chưa, nên nếu tự động retry mù quáng có thể gây ghi trùng (trừ tiền/tạo đơn hai lần). Giải pháp là thiết kế giao dịch idempotent gắn idempotency_key có ràng buộc UNIQUE ở DB, chỉ retry an toàn cho thao tác đọc hoặc thao tác đã kiểm tra trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định thứ tự khôi phục replica và đưa node cũ trở lại cụm sau sự cố như thế nào?"
+        knowledge: "Quy trình tái gia nhập an toàn (rejoin/remediation): tuyệt đối không bật lại primary cũ cho nối thẳng vào cụm nếu nó có khả năng đã nhận thêm vài giao dịch phân kỳ trước khi ngắt mạng; phải kiểm tra dòng thời gian/GTID (timeline divergence), dùng công cụ đồng bộ lại phần chênh lệch (như pg_rewind) hoặc dựng lại node đó từ bản backup/streaming mới nhất rồi mới gắn vào cụm như một Read Replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn diễn tập mất primary và đo ảnh hưởng đến tỉ lệ lỗi, latency và dữ liệu như thế nào?"
+        knowledge: "Kịch bản Chaos / Failover Drill có kiểm soát: chạy tải đọc/ghi mô phỏng liên tục (có đính kèm bộ đếm/id để kiểm tra mất hay trùng bản ghi), chủ động ngắt primary hoặc cắt mạng ở môi trường staging/pre-prod, đo thời gian mất kết nối hoàn toàn (blackout window), tỷ lệ lỗi 5xx ở ứng dụng, sự thay đổi p99 latency khi chuyển qua replica lạnh cache và đối chiếu lại toàn bộ dữ liệu sau khi cụm ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ưu nhược điểm của đặt replica cùng vùng so với khác vùng địa lý ra sao?"
+        knowledge: "Phân bổ replica theo mục tiêu HA vs DR: đặt replica khác Availability Zone trong cùng Region có độ trễ mạng thấp (vài ms), phù hợp cho HA/synchronous replication và chia tải đọc cục bộ nhưng vẫn cùng chịu rủi ro sự cố cấp Region; đặt replica khác Region địa lý (Cross-Region) chịu độ trễ cao hơn nhiều (chỉ nên chạy bất đồng bộ) và tốn phí truyền tải liên vùng nhưng bảo vệ hệ thống trước thảm họa cấp khu vực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cân nhắc chi phí mạng và độ trễ khi cần đồng bộ dữ liệu xuyên vùng như thế nào?"
+        knowledge: "Tối ưu chi phí và hiệu năng cross-region replication: tính toán chi phí egress/inter-region data transfer dựa trên lưu lượng sinh transaction log (WAL/binlog — có thể tăng đột biến khi chạy batch UPDATE/DELETE hoặc rebuild index); bật nén luồng replication (wal_compression / binlog_transaction_compression) và dùng cascading replication (chỉ truyền một luồng sang vùng DR rồi mới nhân bản cho các replica khác tại vùng đó)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý việc backup hoặc bảo trì trên replica mà không làm giảm khả năng failover như thế nào?"
+        knowledge: "Cô lập replica dự phòng failover khỏi tải nặng: nếu cụm chỉ có một replica, việc chạy backup/báo cáo nặng trên chính replica đó sẽ làm trễ lag hoặc làm nguội cache khiến hiệu năng sụt giảm nghiêm trọng nếu phải failover ngay lúc đó. Giải pháp là duy trì ít nhất 2 replica (1 replica nóng chuyên sẵn sàng failover/HA, 1 replica riêng cho backup/báo cáo) hoặc giới hạn tài nguyên I/O của tác vụ backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế chính sách bảo vệ replica khỏi các thao tác sửa dữ liệu ngoài ý muốn ra sao?"
+        knowledge: "Ngăn chặn hiện tượng accidental write trên replica (làm hỏng tính nhất quán và đứt replication): cấu hình chế độ chỉ đọc cứng ở cấp engine (super_read_only = ON / default_transaction_read_only), kiểm tra lại cấu hình để chế độ read-only được bật ngay khi khởi động lại, và chỉ cấp quyền tài khoản quản trị/replication tối thiểu để không ai vô tình ghi cục bộ trên replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá cách replication phản ứng trước một lệnh xóa nhầm dữ liệu trên primary như thế nào?"
+        knowledge: "Hành vi lan truyền tức thì: mọi thay đổi hợp lệ trên primary (DROP TABLE, TRUNCATE, DELETE không WHERE) được ghi vào transaction log và sao chép gần như ngay lập tức sang mọi replica đang kết nối, làm mất dữ liệu đồng loạt trên toàn cụm. Để có thêm lớp đệm thời gian cho lỗi con người, có thể duy trì thêm một Delayed Replica (cố tình trễ vài giờ) song song với backup PITR bất biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn chọn tiêu chí để tuyên bố dịch vụ phục hồi hoàn toàn sau một lần failover ra sao?"
+        knowledge: "Tiêu chí đóng sự cố sau failover (Full Recovery Checklist): primary mới ổn định nhận đọc/ghi với tỷ lệ lỗi và độ trễ p95 trở về ngưỡng SLO bình thường (sau khi cache đã ấm lại); số lượng replica khỏe mạnh và đồng bộ lại đạt cấu hình dự phòng tối thiểu (không chạy đơn độc mất HA); backup/log archiving hoạt động bình thường trên primary mới; và dữ liệu không bị lệch/mất theo đối soát ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Nâng cấp, Vá lỗi và Bảo trì định kỳ"
+    questions:
+      - index: 0
+        question: "Bạn lập kế hoạch nâng cấp engine database mà vẫn đáp ứng thời gian gián đoạn cho phép như thế nào?"
+        knowledge: "Thiết kế chiến lược nâng cấp theo mức downtime cho phép: đánh giá phương án in-place upgrade (downtime ngắn-vừa), rolling upgrade theo replica rồi switchover (downtime vài giây) hay logical replication blue-green (gần như zero-downtime cho major upgrade), kèm lịch bảo trì, danh sách kiểm tra trước/sau và điều kiện quay lui."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra tương thích phiên bản, extension, driver và cú pháp truy vấn trước khi nâng cấp ra sao?"
+        knowledge: "Checklist tiền kiểm tra tương thích (Pre-upgrade Compatibility Audit): đọc kỹ release notes về các tính năng bị loại bỏ/thay đổi hành vi (deprecated/removed features, reserved keywords mới), chạy công cụ kiểm tra chính thức của engine, rà soát toàn bộ extension/plugin bên thứ ba và xác minh ma trận tương thích với phiên bản client driver của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định các thay đổi hành vi của query planner hoặc tham số mặc định có thể ảnh hưởng ứng dụng như thế nào?"
+        knowledge: "Kiểm soát rủi ro thay đổi kế hoạch thực thi khi nâng cấp: đối chiếu các tham số mặc định đổi giá trị giữa hai phiên bản (ví dụ thuật toán xác thực, collation, optimizer switches) và phát lại bộ truy vấn sản xuất (query replay / shadow traffic) trên môi trường staging chứa dữ liệu thật để phát hiện sớm câu SQL bị chậm hoặc đổi execution plan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng môi trường diễn tập nâng cấp với dữ liệu và khối lượng truy vấn đại diện ra sao?"
+        knowledge: "Xây dựng Upgrade Dress Rehearsal: nhân bản bản backup production gần nhất lên cụm staging có topology và phiên bản giống production, chạy tải mô phỏng tương ứng với các truy vấn đọc/ghi trọng yếu, đo chính xác thời gian hoàn tất từng bước nâng cấp và thử nghiệm cả kịch bản lỗi giữa chừng để đo thời gian rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn nâng cấp tại chỗ, rolling upgrade hoặc thay thế cụm dựa trên rủi ro nào?"
+        knowledge: "So sánh rủi ro ba phương án: In-place upgrade đơn giản cho minor version nhưng có rủi ro downtime kéo dài nếu lỗi giữa chừng và khó hạ cấp; Rolling upgrade (nâng replica trước rồi switchover) giữ uptime cao cho minor patch nhưng yêu cầu tương thích replication hai chiều/một chiều; Blue-Green (dựng cụm mới đồng bộ logical replication) an toàn nhất cho major upgrade và dễ quay lui nhưng tốn gấp đôi hạ tầng tạm thời và phức tạp đồng bộ sequence/DDL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế kế hoạch rollback khi thay đổi định dạng dữ liệu khiến không thể hạ phiên bản trực tiếp ra sao?"
+        knowledge: "Chiến lược quay lui khi on-disk format không tương thích ngược (irreversible binary upgrade): tuyệt đối chụp bản snapshot/backup sạch trước thời điểm cắt chuyển làm mốc hoàn nguyên; với trường hợp cần quay lui sau khi đã nhận ghi mới trên bản nâng cấp, dùng logical replication đảo chiều (từ cụm mới về cụm cũ ở trạng thái chờ) hoặc xuất bù thay đổi sau giờ cắt chuyển thay vì hạ cấp nhị phân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định bước xác nhận đủ điều kiện thực hiện nâng cấp trong khung bảo trì như thế nào?"
+        knowledge: "Cổng kiểm tra Go/No-Go trước khi bấm nút nâng cấp: xác nhận bản backup tiền nâng cấp đã hoàn tất và đọc được, toàn bộ replica khỏe mạnh và lag gần bằng 0, không có long-running transaction hay migration schema đang chạy dở, dung lượng đĩa đủ cho tệp nhị phân/log phát sinh, và mọi đội liên quan đều trực sẵn sàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phối hợp thời gian cập nhật ứng dụng và database khi hai phía có yêu cầu phiên bản khác nhau ra sao?"
+        knowledge: "Quản lý tính tương thích lệch pha (n/n-1 compatibility): luôn nâng cấp driver ứng dụng lên phiên bản hỗ trợ cả DB cũ lẫn DB mới trước khi nâng cấp DB; nếu ứng dụng cần dùng cú pháp/tính năng mới của DB, tách thành hai bước phát hành (nâng DB trước, kiểm tra ổn định rồi mới triển khai bản ứng dụng dùng tính năng mới) để giữ khả năng rollback độc lập từng phía."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra sao lưu và khả năng phục hồi ngay trước khi nâng cấp như thế nào?"
+        knowledge: "Nguyên tắc 'Fresh Verified Backup Before Upgrade': thực hiện một bản full/incremental backup (hoặc storage snapshot nhất quán) ngay sát thời điểm bắt đầu cửa sổ bảo trì sau khi đã đóng băng các thay đổi schema, xác nhận kiểm tra checksum/metadata hợp lệ và ghi rõ tọa độ/thời điểm phục hồi trong nhật ký bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm chứng sau nâng cấp bằng các truy vấn nghiệp vụ, chỉ số hiệu năng và trạng thái replica ra sao?"
+        knowledge: "Quy trình Post-Upgrade Verification: chạy kiểm tra hệ thống bảng và cập nhật lại thống kê bảng (ANALYZE) vì nâng cấp major thường không mang theo thống kê tối ưu cũ; kiểm tra toàn bộ replica đã kết nối và đồng bộ mượt; chạy smoke test các luồng nghiệp vụ chính và theo dõi chặt tỷ lệ lỗi, p95/p99 latency cùng error log trong vài giờ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn quy trình vá lỗi bảo mật khi cần xử lý nhanh nhưng không thể dừng toàn bộ cụm như thế nào?"
+        knowledge: "Quy trình Rolling Security Patching: đánh giá mức độ khẩn cấp CVE (cùng khả năng giảm thiểu tạm thời qua tường lửa/WAF nếu chưa vá được ngay), sau đó vá tuần tự từng Read Replica trước (cô lập khỏi pool đọc, vá, khởi động lại, kiểm tra đồng bộ), thực hiện switchover có kiểm soát sang replica đã vá, rồi vá nốt primary cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm soát những công việc bảo trì định kỳ như cập nhật thống kê, dọn dữ liệu và tái tổ chức index ra sao?"
+        knowledge: "Quản trị bảo trì định kỳ có kiểm soát tải: tự động hóa cập nhật table statistics (ANALYZE) và dọn rác (autovacuum/purge) bằng chính sách theo ngưỡng biến động thay vì chờ cố định; khi cần tái tổ chức bảng/index phình nặng (REINDEX/OPTIMIZE), dùng phương án online (CONCURRENTLY / pg_repack / pt-online-schema-change) kèm giới hạn I/O vào khung giờ thấp điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn quyết định khi nào nên chạy một thao tác bảo trì trực tuyến hoặc có cửa sổ dừng dịch vụ như thế nào?"
+        knowledge: "Tiêu chí quyết định Online vs Maintenance Window: ưu tiên thao tác trực tuyến khi engine hỗ trợ không khóa ghi kéo dài và hệ thống yêu cầu uptime cao; ngược lại bắt buộc dùng cửa sổ bảo trì khi thao tác đòi hỏi khóa độc quyền toàn bảng (AccessExclusive/copy DDL), tiêu thụ I/O vượt khả năng gánh của tải giờ thường, hoặc cần dừng ứng dụng để đảm bảo nhất quán tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn hạn chế rủi ro của thay đổi schema trên bảng lớn đang có nhiều kết nối như thế nào?"
+        knowledge: "Kỹ thuật chống kẹt khóa Metadata Lock (MDL/Lock Queue) khi DDL bảng lớn: đặt lock_timeout ngắn (vài giây) cho lệnh DDL để tránh một câu DDL đứng chờ giao dịch đọc dài rồi vô tình chặn toàn bộ các truy vấn mới phía sau; chia nhỏ migration (tạo index CONCURRENTLY/INPLACE, thêm cột không viết lại bảng, backfill dữ liệu theo batch nhỏ có nghỉ giữa chừng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đo mức tiến triển và nhận diện dấu hiệu cần dừng một tác vụ migration kéo dài ra sao?"
+        knowledge: "Giám sát tiến độ và ngưỡng dừng khẩn cấp (abort criteria) cho migration: theo dõi bảng tiến trình hệ thống (như pg_stat_progress_* hoặc % hoàn thành của gh-ost/pt-osc), theo dõi replication lag, số phiên chờ khóa và CPU/IOPS. Nếu lag vượt ngưỡng an toàn, hàng đợi khóa tăng vọt hoặc thời gian rollback bắt đầu đe dọa cửa sổ bảo trì, phải chủ động tạm dừng/hủy migration ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn cập nhật runbook và sơ đồ phụ thuộc sau khi topology hoặc cấu hình thay đổi như thế nào?"
+        knowledge: "Quy tắc hoàn tất vòng đời thay đổi (Definition of Done): một tác vụ nâng cấp, thay đổi topology hay chỉnh tham số chỉ được coi là đóng sau khi đã cập nhật lại CMDB/inventory, sơ đồ kết nối phụ thuộc, hướng dẫn failover/restore trong runbook và ngưỡng cảnh báo tương ứng ngay trong cùng PR hoặc ticket thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Phân loại sự cố và Chẩn đoán lỗi Database"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng quy trình phân loại mức độ nghiêm trọng của sự cố database theo ảnh hưởng đến người dùng ra sao?"
+        knowledge: "Ma trận phân loại sự cố (SEV1–SEV4): dựa vào phạm vi người dùng bị ảnh hưởng, tính chất gián đoạn (mất hoàn toàn khả năng ghi/đọc, suy giảm latency nghiêm trọng hay chỉ lỗi tính năng phụ/replica), nguy cơ mất/hỏng dữ liệu và thời gian phục hồi dự kiến để quyết định tốc độ phản ứng, quy mô điều phối và tần suất cập nhật trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các thông tin đầu tiên cần thu thập khi ứng dụng đồng loạt báo lỗi truy cập database như thế nào?"
+        knowledge: "Bộ thu thập tín hiệu nhanh 60 giây đầu (First-Response Triage): kiểm tra tình trạng sống/khởi động lại của tiến trình DB, tỷ lệ và mã lỗi cụ thể từ ứng dụng (connection refused, timeout, auth failed, too many connections, disk full), các thay đổi vừa triển khai gần nhất (deploy, migration, firewall), cùng trạng thái kết nối và tài nguyên tức thời (CPU, RAM, Disk, active/blocked sessions)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt lỗi kết nối do mạng, xác thực, giới hạn pool hay database không đáp ứng bằng cách nào?"
+        knowledge: "Khoanh vùng lỗi kết nối theo thông báo lỗi và điểm đo: connection refused / no route chỉ ra dịch vụ DB chưa chạy hoặc bị chặn firewall; lỗi SSL/auth chỉ ra sai credential hoặc hết hạn chứng chỉ; pool exhausted/acquire timeout ở ứng dụng khi DB vẫn rỗi chỉ ra rò rỉ kết nối hoặc truy vấn treo giữ pool; còn socket timeout diện rộng kết hợp DB CPU/lock đầy chỉ ra DB đang quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý tình huống database còn hoạt động nhưng mọi truy vấn đều trở nên chậm như thế nào?"
+        knowledge: "Phương pháp khoanh vùng chậm toàn cục (systemic slowdown): kiểm tra ngay số lượng active sessions và wait events xem các phiên đang kẹt tập trung vào đâu — nghẽn khóa (metadata lock/row lock từ một giao dịch treo), nghẽn I/O đĩa (checkpoint storm/disk throttling/hết burst credits), tràn bộ nhớ gây swap, hay một vài truy vấn mới quét toàn bảng chiếm sạch CPU/cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn điều tra hiện tượng CPU tăng đột ngột từ một truy vấn vừa được triển khai ra sao?"
+        knowledge: "Quy trình truy tìm thủ phạm gây đột biến CPU: truy vấn thống kê phiên đang chạy và query digest (tính theo tổng thời gian CPU/exec_time * số lần gọi) để tìm đúng mẫu SQL mới xuất hiện hoặc tăng đột biến tần suất, chạy EXPLAIN trên dữ liệu thật để kiểm tra lỗi thiếu index/full table scan/N+1 loop rồi phối hợp đội ứng dụng tạo index online, rollback bản phát hành hoặc tạm chặn truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định giao dịch nào đang giữ khóa và làm nhiều phiên khác chờ đợi như thế nào?"
+        knowledge: "Truy vết chuỗi chặn khóa (Blocking Chain Analysis): dùng bảng khóa hệ thống (pg_blocking_pids/pg_locks hoặc performance_schema.data_lock_waits/INNODB_TRX) để dựng cây phụ thuộc, tìm nút gốc (head blocker — phiên đang giữ khóa nhưng không chờ ai), kiểm tra câu SQL gần nhất, thời gian bắt đầu giao dịch và trạng thái của phiên gốc đó (đang chạy chậm hay idle in transaction)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cân nhắc tác động trước khi hủy một truy vấn hoặc kết thúc session đang gây nghẽn bằng cách nào?"
+        knowledge: "Đánh giá rủi ro trước khi kill session/query: phân biệt giữa hủy câu lệnh đang chạy (cancel query) và ngắt toàn bộ kết nối (terminate session); đặc biệt nếu một giao dịch ghi lớn đã chạy rất lâu và sửa nhiều triệu dòng, việc kill sẽ kích hoạt ROLLBACK toàn bộ phần đã sửa — có thể tốn thêm thời gian và gây bão I/O undo log lâu hơn cả chờ nó chạy xong. Cần kiểm tra công việc đã làm của giao dịch và phối hợp ứng dụng trước khi xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý sự cố đầy đĩa do transaction log tăng nhanh mà vẫn bảo vệ khả năng khôi phục ra sao?"
+        knowledge: "Nguyên tắc vàng khi đầy đĩa transaction log (WAL/binlog): tuyệt đối không dùng rm xóa thủ công các tệp WAL/binlog đang hoạt động (sẽ làm hỏng khả năng crash recovery và phá vỡ toàn vẹn database). Cách xử lý đúng là tìm nguyên nhân giữ log (replica chết giữ replication slot, job archive bị kẹt, giao dịch quá dài), giải phóng an toàn qua lệnh của engine (drop slot chết/purge log đã archive) hoặc mở rộng nhanh dung lượng volume lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn chẩn đoán database không khởi động được sau khi thay đổi cấu hình bằng những nguồn bằng chứng nào?"
+        knowledge: "Phân tích lỗi khởi động (startup failure): đọc ngay nhật ký lỗi khởi động của engine (error log / journalctl / systemd output) để xác định lỗi cú pháp tham số, sai đường dẫn tệp dữ liệu/PID, vượt quá giới hạn RAM/ulimit hệ điều hành hoặc lỗi quyền sở hữu thư mục (chmod/chown), đồng thời đối chiếu git diff của tệp cấu hình vừa sửa để hoàn nguyên chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định lỗi do thiếu tài nguyên hệ điều hành so với lỗi logic trong engine như thế nào?"
+        knowledge: "Đối chiếu bằng chứng OS và Engine: kiểm tra log hệ điều hành (dmesg / syslog xem có OOM Killer giết tiến trình DB, lỗi I/O phần cứng, hết file descriptors hay hết inode không) song song với error log và assertion/bug trace của DB engine, tách biệt giữa trường hợp hệ thống bị đẩy vượt trần phần cứng và trường hợp lỗi nội tại của phần mềm/truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý bất thường về số lượng kết nối tăng vọt sau khi một dịch vụ được triển khai như thế nào?"
+        knowledge: "Ứng cứu connection spike sau deploy: thống kê kết nối theo client IP/user/application_name để xác định đúng dịch vụ vừa tăng bất thường (do tăng số replica pod, chỉnh sai max pool size, mất tái sử dụng connection hoặc câu query chậm làm kẹt pool và kích hoạt retry); tạm thời điều chỉnh rate-limit/pooler hoặc rollback bản deploy của dịch vụ đó, giữ kết nối dự phòng cho tài khoản admin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn điều tra hiện tượng deadlock lặp lại bằng log, transaction và thứ tự khóa như thế nào?"
+        knowledge: "Phân tích đồ thị vòng lặp deadlock: đọc báo cáo deadlock chi tiết trong error log để xác định hai (hoặc nhiều) câu SQL đối nghịch, tài nguyên đang khóa (hàng nào, chỉ mục nào) và thứ tự cập nhật bảng/dòng. Nguyên nhân cốt lõi thường do hai luồng cập nhật tập hợp bản ghi theo thứ tự ngược nhau hoặc do thiếu index khiến phạm vi khóa mở rộng (gap/next-key lock). Khắc phục tận gốc bằng chuẩn hóa thứ tự khóa nhất quán, thu gọn transaction và bổ sung index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt dữ liệu không xuất hiện do replication lag với dữ liệu bị mất thực sự ra sao?"
+        knowledge: "Kiểm chứng nguồn sự thật trên Primary: truy vấn kiểm tra bản ghi trực tiếp trên Primary ngay lập tức và đối chiếu với mốc LSN/GTID hiện tại của Replica đang phục vụ đọc. Nếu bản ghi tồn tại trên Primary nhưng chưa có trên Replica kèm lag > 0 thì đó là stale read do replication lag; nếu không có cả trên Primary thì cần kiểm tra transaction có thực sự commit, có bị rollback hay bị xóa/ghi đè sau đó không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Điều phối sự cố, Failover khẩn cấp và Postmortem"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức luồng thông báo và phân công trách nhiệm khi sự cố ảnh hưởng nhiều đội như thế nào?"
+        knowledge: "Mô hình điều phối sự cố (Incident Command System): chỉ định rõ Incident Commander (điều phối tổng thể, ra quyết định, không trực tiếp gõ lệnh sửa lỗi), Tech Lead/DBA điều tra kỹ thuật, và Communication Lead cập nhật định kỳ theo nhịp cố định cho các đội liên quan và kênh trạng thái chung, tránh tình trạng nhiều người cùng hỏi hoặc thao tác chồng chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ghi lại timeline sự cố và các thay đổi vừa diễn ra để phục vụ điều tra nguyên nhân gốc ra sao?"
+        knowledge: "Kỷ luật ghi nhật ký sự cố thời gian thực: lưu tập trung tại một kênh sự cố với dấu thời gian UTC chính xác gồm thời điểm xuất hiện triệu chứng đầu tiên, các giả thuyết đã kiểm tra, các thay đổi vừa diễn ra trước đó (deploy, config, traffic shift), các lệnh can thiệp đã chạy và thời điểm khôi phục từng phần — tạo dữ liệu sạch cho phân tích nguyên nhân gốc (RCA)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định điều kiện cần có trước khi thực hiện thao tác failover khẩn cấp như thế nào?"
+        knowledge: "Tiêu chí quyết định failover có tính kỷ luật: chỉ failover khi đã xác nhận Primary thật sự mất khả năng phục vụ hoặc không thể sửa nhanh trong giới hạn RTO (không failover vội vàng khi lỗi do bão truy vấn từ ứng dụng vì primary mới cũng sẽ sập tương tự); kiểm tra độ tươi (lag) của replica ứng viên để ước lượng mất dữ liệu chấp nhận được và đảm bảo primary cũ đã được cô lập (fencing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý quyền quyết định và ghi nhận thao tác khôi phục trong một sự cố nghiêm trọng ra sao?"
+        knowledge: "Quản trị rủi ro khi can thiệp khẩn cấp: các hành động có tính phá hủy hoặc khó đảo ngược (failover cưỡng bức, restore ghi đè, kill hàng loạt session, drop/truncate dữ liệu) phải được Incident Commander/Tech Lead phê duyệt rõ ràng (nguyên tắc four-eyes check), chạy qua phiên có ghi audit/terminal log và dán đầy đủ câu lệnh + kết quả vào timeline sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá rủi ro của việc thử nhiều biện pháp sửa lỗi đồng thời khi chưa có đủ số liệu như thế nào?"
+        knowledge: "Kỷ luật khoa học trong xử lý sự cố (Change One Thing at a Time): áp dụng đồng thời nhiều thay đổi (vừa chỉnh buffer, vừa tăng connection, vừa failover, vừa restart ứng dụng) làm nhiễu hoàn toàn quan sát, không biết biện pháp nào thực sự có tác dụng và thậm chí tạo ra lỗi phụ chồng chéo khó gỡ. Cần ưu tiên ổn định nhanh bằng một biện pháp giảm tải có kiểm chứng trước khi điều tra sâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn biện pháp giảm tải tạm thời khi chưa thể khắc phục nguyên nhân gốc ra sao?"
+        knowledge: "Hộp công cụ giảm tải nhanh (Traffic & Load Shedding) để cầm máu: bật cache tạm hoặc tăng TTL cache ở ứng dụng, tạm tắt hoặc hạ tần suất các tính năng không thiết yếu/báo cáo nặng (feature flag/graceful degradation), áp đặt rate-limit hoặc chặn tạm một truy vấn/tác vụ nền gây nghẽn, và điều hướng bớt tải đọc sang Read Replica trong lúc chờ sửa lỗi gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác minh dịch vụ đã phục hồi theo trải nghiệm người dùng và tính toàn vẹn dữ liệu như thế nào?"
+        knowledge: "Xác nhận phục hồi toàn diện chứ không chỉ nhìn biểu đồ DB hạ nhiệt: kiểm tra tỷ lệ lỗi HTTP 5xx và độ trễ đầu-cuối ở phía người dùng đã về mức SLO; kiểm tra hàng đợi/job bù bị tồn đọng trong sự cố đã xử lý xong; và chạy đối soát tính toàn vẹn dữ liệu (không mất giao dịch, không trùng bản ghi, replication đồng bộ lại ổn định) trước khi tuyên bố đóng sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức postmortem để tạo ra thay đổi phòng ngừa có thể kiểm chứng như thế nào?"
+        knowledge: "Văn hóa Blameless Postmortem tập trung vào hệ thống: phân tích chuỗi nguyên nhân bằng phương pháp 5 Whys (tách biệt nguyên nhân gốc kỹ thuật, khoảng trống phát hiện/cảnh báo và rào cản quy trình), biến bài học thành các hành động khắc phục cụ thể (action items) có chủ sở hữu, thời hạn hoàn thành và tiêu chí kiểm chứng đo được (ví dụ thêm alert, thêm lock_timeout, tự động hóa bước kiểm tra) thay vì chỉ hứa 'sẽ cẩn thận hơn'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá hiệu quả của một thay đổi sau sự cố bằng số liệu trước và sau ra sao?"
+        knowledge: "Đóng vòng lặp cải tiến bằng bằng chứng định lượng: thiết lập nhóm chỉ số mục tiêu gắn với hành động khắc phục (ví dụ giảm p99 latency, giảm thời gian phát hiện MTTD, rút ngắn thời gian khôi phục MTTR hoặc loại bỏ hoàn toàn số lần xảy ra deadlock/connection storm), đo liên tục qua ít nhất vài chu kỳ cao điểm sau khi áp dụng để xác nhận hiệu quả thực sự và không phát sinh tác dụng phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Tự động hóa, Bàn giao vận hành và Cải tiến liên tục"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy trình bàn giao ca trực để không bỏ sót cảnh báo và thao tác đang thực hiện như thế nào?"
+        knowledge: "Chuẩn hóa Shift Handover: dùng mẫu nhật ký bàn giao thống nhất ghi rõ các sự cố đang mở hoặc vừa đóng, các cảnh báo bất thường đang theo dõi (kèm lý do nếu đã silence tạm thời), các lịch bảo trì/backup/migration đang chạy dở trong ca và các rủi ro cần lưu ý cho ca tiếp theo, kết hợp buổi đồng bộ ngắn giữa hai ca trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra khả năng thực thi của runbook bằng diễn tập của người không viết tài liệu như thế nào?"
+        knowledge: "Kiểm thử tính dùng được của Runbook (Blind Runbook Testing): người viết tài liệu thường ngầm mặc định nhiều bước quen tay; cần để một kỹ sư khác chưa từng trực tiếp vận hành cụm đó làm theo từng chữ trong runbook trên môi trường staging để phát hiện các câu lệnh lỗi thời, thiếu biến môi trường, thiếu quyền truy cập hoặc hướng dẫn mơ hồ và sửa lại ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn các bước tự động hóa an toàn cho kiểm tra sức khỏe, backup và bảo trì định kỳ ra sao?"
+        knowledge: "Nguyên tắc tự động hóa an toàn (Safe Automation): ưu tiên tự động hóa các tác vụ lặp lại, rủi ro cao nếu quên hoặc làm sai bằng tay (kiểm tra sức khỏe định kỳ, chạy backup + tự động restore thử, cập nhật thống kê, dọn log); mọi kịch bản tự động phải có tính idempotent, kiểm tra điều kiện an toàn trước khi chạy (pre-checks), giới hạn tốc độ (throttling) và phát cảnh báo ngay khi thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá khi nào tự động khởi động lại hoặc failover có thể khiến sự cố nghiêm trọng hơn như thế nào?"
+        knowledge: "Nhận diện kịch bản 'Automation Amplifies Failure': tự động khởi động lại (auto-restart) khi DB đang quá tải hoặc hỏng dữ liệu sẽ làm mất sạch buffer cache ấm và kích hoạt crash recovery tốn nhiều phút khiến dịch vụ sập sâu hơn; tự động failover lặp đi lặp lại (flapping) khi mạng chập chờn gây gián đoạn kết nối liên tục hoặc tăng nguy cơ mất giao dịch bất đồng bộ. Cần trang bị cơ chế circuit breaker, cooldown period và giới hạn số lần thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định các điểm kiểm soát và ghi log cần có trong công cụ tự động thay đổi database ra sao?"
+        knowledge: "Kiến trúc rào chắn cho DB Automation (CI/CD & ChatOps): yêu cầu bước dry-run / xuất kế hoạch thay đổi trước khi áp dụng, chặn các thao tác nguy hiểm diện rộng (blast-radius guardrails như không chạy đồng loạt trên mọi shard/node), bắt buộc lock_timeout/statement_timeout, ghi đầy đủ log ai kích hoạt–thời gian–tham số–kết quả, và có nút dừng khẩn cấp (kill switch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng bộ tiêu chí chấp nhận vận hành cho một database trước khi chuyển sang production như thế nào?"
+        knowledge: "Bộ tiêu chí Operational Readiness Review (ORR) bắt buộc trước Go-Live: hoàn tất kiểm kê CMDB và bản đồ phụ thuộc; xác minh cấu hình bảo mật (least privilege, TLS, encryption, network policy, audit); kiểm thử tải đạt SLO và tinh chỉnh connection pool/timeout; thiết lập đủ dashboard và cảnh báo đã kiểm chứng; chạy thành công chu trình backup + restore thử + failover drill và hoàn thiện runbook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra khả năng chịu tải và phục hồi khi cả lưu lượng đọc, ghi và tác vụ backup cùng tăng ra sao?"
+        knowledge: "Kiểm thử tải hỗn hợp kết hợp tác vụ vận hành (Combined Stress & Chaos Testing): không benchmark trong điều kiện phòng thí nghiệm tĩnh lặng; phải chạy đồng thời kịch bản giờ cao điểm (đọc + ghi + giao dịch khóa) trong lúc kích hoạt các tác vụ nặng thực tế (backup, compaction/autovacuum, replica rebuild) để đo độ trễ p99, băng thông I/O dự phòng và kiểm chứng hệ thống không sụp đổ khi tác vụ nền chạy trùng đỉnh tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế kế hoạch kiểm tra định kỳ cấu hình, phân quyền, backup và phiên bản engine như thế nào?"
+        knowledge: "Lịch trình vận hành phòng ngừa (Operational Hygiene Cadence): kiểm tra tự động hàng ngày trạng thái backup và dung lượng đĩa; diễn tập restore sandbox hàng tuần/tháng; rà soát truy vấn chậm, bloat/index thừa và kiểm tra lệch cấu hình hàng tháng; rà soát quyền truy cập (access review), luân phiên secret/chứng chỉ, kiểm tra vòng đời EOL/CVE và diễn tập DR/failover định kỳ hàng quý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cân bằng độ sẵn sàng, mức bảo vệ dữ liệu, hiệu năng và chi phí khi đề xuất cải tiến vận hành ra sao?"
+        knowledge: "Khung ra quyết định kiến trúc dựa trên giá trị kinh doanh: định lượng rõ chi phí gia tăng (hạ tầng đa vùng, bản quyền, độ phức tạp vận hành, đánh đổi độ trễ ghi đồng bộ) so với mức giảm rủi ro thực tế (giảm thiệt hại downtime/mất dữ liệu, đáp ứng SLO và quy mô tăng trưởng). Tránh thiết kế quá mức (over-engineering) cho hệ thống Tier thấp trong khi tập trung đầu tư chuẩn mực cho hệ thống cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng những chỉ số và bằng chứng nào để chứng minh quy trình vận hành database thực sự đã cải thiện?"
+        knowledge: "Đo lường trưởng thành vận hành (Operational Excellence Metrics): chứng minh bằng xu hướng dài hạn của các chỉ số khách quan gồm tỷ lệ tuân thủ SLO / giảm tiêu hao Error Budget, rút ngắn MTTD (thời gian phát hiện) và MTTR (thời gian khôi phục), giảm số lượng sự cố lặp lại (recurrence rate) và số cảnh báo nhiễu ngoài giờ, tỷ lệ thành công 100% của diễn tập backup/restore đạt RTO/RPO, và giảm thời gian thao tác thủ công (toil)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

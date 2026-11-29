@@ -1,0 +1,661 @@
+quiz:
+  - groupID: 1
+    groupName: "Mục đích, Giảm thiểu, Privacy by Design và DPIA"
+    questions:
+      - index: 0
+        question: "Khi thiết kế một tính năng thu thập dữ liệu cá nhân mới, bước nào nên thực hiện trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nêu mục đích cụ thể trước khi thu thập dữ liệu."
+            explanation: "Nguyên tắc giới hạn mục đích (purpose limitation) đòi hỏi xác định rõ mục đích hợp pháp và cụ thể trước khi thu thập để làm căn cứ quyết định trường dữ liệu tối thiểu, thời hạn lưu giữ và cơ sở xử lý."
+          - id: B
+            answer: "Thu thập mọi trường có thể hữu ích rồi quyết định mục đích sau."
+            explanation: "Thu thập dữ liệu không có mục đích xác định sẵn vi phạm nguyên tắc giới hạn mục đích và tích trữ dữ liệu dư thừa gây tăng rủi ro rò rỉ."
+          - id: C
+            answer: "Dùng dữ liệu cho mọi nhóm sản phẩm nếu cùng thuộc một tổ chức."
+            explanation: "Dữ liệu thu thập cho một mục đích không được tự động dùng cho các mục đích khác không tương thích chỉ vì chung tổ chức."
+          - id: D
+            answer: "Lưu dữ liệu vô thời hạn để tránh phải thu thập lại sau này."
+            explanation: "Lưu giữ vô thời hạn vi phạm nguyên tắc giới hạn lưu giữ (storage limitation) và làm tăng thiệt hại nếu xảy ra sự cố."
+        correctAnswerId: A
+      - index: 1
+        question: "Nguyên tắc data minimization yêu cầu đội sản phẩm làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa mọi dữ liệu ngay sau khi người dùng đăng xuất khỏi ứng dụng."
+            explanation: "Dữ liệu phục vụ tài khoản hoặc hợp đồng vẫn cần lưu theo mục đích và thời hạn hợp lệ, không phải xóa sạch mỗi khi đăng xuất."
+          - id: B
+            answer: "Thay mọi trường dữ liệu bằng mã băm trước khi thu thập."
+            explanation: "Băm dữ liệu không thay thế việc loại bỏ các trường không cần thiết, hơn nữa nhiều dữ liệu vẫn có thể bị liên kết lại từ bản băm."
+          - id: C
+            answer: "Giữ nguyên mọi trường nhưng giới hạn người có quyền xem."
+            explanation: "Phân quyền chỉ giảm bớt người xem nội bộ, nhưng bản thân việc thu thập và lưu giữ trường dư thừa vẫn vi phạm data minimization."
+          - id: D
+            answer: "Chỉ thu thập dữ liệu cần thiết cho mục đích đã xác định."
+            explanation: "Data minimization yêu cầu dữ liệu cá nhân thu thập và xử lý phải phù hợp, liên quan và giới hạn ở mức tối thiểu cần thiết để đạt mục đích đã công bố."
+        correctAnswerId: D
+      - index: 2
+        question: "Privacy by Design nên được áp dụng vào thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau khi hệ thống đã chạy và có khiếu nại về quyền riêng tư."
+            explanation: "Xử lý khi đã có khiếu nại mang tính khắc phục bị động, thường tốn kém tái cấu trúc và đã kịp gây tác động đến người dùng."
+          - id: B
+            answer: "Chỉ khi bộ phận pháp chế yêu cầu đánh giá một tính năng."
+            explanation: "Chỉ chờ pháp chế kiểm tra dễ bỏ sót rủi ro kỹ thuật ngay từ khâu kiến trúc và thiết kế dữ liệu."
+          - id: C
+            answer: "Trong giai đoạn kiểm thử bảo mật trước khi phát hành."
+            explanation: "Ở giai đoạn kiểm thử trước phát hành, cấu trúc lưu trữ, luồng chia sẻ và mô hình dữ liệu đã cố định nên rất khó sửa triệt để."
+          - id: D
+            answer: "Từ lúc xác định yêu cầu và xuyên suốt vòng đời hệ thống."
+            explanation: "Privacy by Design yêu cầu tích hợp bảo vệ quyền riêng tư một cách chủ động ngay từ khâu thiết kế kiến trúc, mô hình dữ liệu cho tới vận hành, lưu giữ và hủy bỏ."
+        correctAnswerId: D
+      - index: 3
+        question: "Thiết lập mặc định bảo vệ quyền riêng tư nên có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia sẻ hồ sơ công khai để người dùng tự điều chỉnh sau."
+            explanation: "Mặc định công khai hồ sơ làm lộ thông tin của những người dùng không chú ý đổi cài đặt, trái với Privacy by Default."
+          - id: B
+            answer: "Bật theo dõi rộng để đo lường rồi mới xin lựa chọn."
+            explanation: "Theo dõi rộng mặc định trước khi người dùng đồng ý vi phạm nguyên tắc bảo vệ quyền riêng tư mặc định."
+          - id: C
+            answer: "Chỉ xử lý và hiển thị dữ liệu cần thiết cho tính năng."
+            explanation: "Privacy by Default đảm bảo cấu hình xuất xưởng tự động bảo vệ quyền riêng tư ở mức chặt nhất mà không đòi hỏi người dùng phải tự cấu hình thêm: giới hạn thu thập, xử lý, lưu trữ và mức độ hiển thị ở phạm vi tối thiểu cần thiết."
+          - id: D
+            answer: "Cho phép mọi nhóm nội bộ truy cập để phối hợp dễ hơn."
+            explanation: "Mở quyền truy cập nội bộ cho mọi nhóm trái với nguyên tắc đặc quyền tối thiểu và cô lập phạm vi xử lý."
+        correctAnswerId: C
+      - index: 4
+        question: "Một ứng dụng thay đổi cách sử dụng dữ liệu vị trí; thông báo quyền riêng tư nên được cập nhật thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nêu mục đích, loại dữ liệu và cách dùng rõ ràng."
+            explanation: "Thông báo minh bạch cần giải thích bằng ngôn ngữ dễ hiểu về loại dữ liệu vị trí được thu thập, mục đích cụ thể, cách xử lý/chia sẻ và lựa chọn của người dùng trước khi áp dụng thay đổi."
+          - id: B
+            answer: "Chỉ cập nhật chính sách dài ở chân trang mà không báo thay đổi."
+            explanation: "Sửa âm thầm trong văn bản dài ở chân trang khiến người dùng không nhận thức được thay đổi đáng kể đối với dữ liệu nhạy cảm như vị trí."
+          - id: C
+            answer: "Ẩn chi tiết xử lý trong điều khoản kỹ thuật dành cho nhà phát triển."
+            explanation: "Tài liệu kỹ thuật không thay thế thông báo quyền riêng tư rõ ràng hướng tới người dùng cuối."
+          - id: D
+            answer: "Chỉ thông báo sau khi dữ liệu vị trí mới đã được thu thập."
+            explanation: "Thông báo phải cung cấp trước hoặc tại thời điểm thu thập theo mục đích mới để người dùng có quyền quyết định."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi chọn consent làm cơ sở cho một hoạt động xử lý, điều gì cần được bảo đảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lựa chọn tự nguyện, cụ thể, được thông tin và có thể rút lại."
+            explanation: "Consent hợp lệ phải thể hiện sự đồng ý tự do (không ép buộc), tách biệt cho từng mục đích cụ thể, có đầy đủ thông tin rõ ràng và cho phép người dùng rút lại dễ dàng như lúc đồng ý."
+          - id: B
+            answer: "Người dùng phải đồng ý mọi mục đích để tiếp tục dùng dịch vụ."
+            explanation: "Gắn điều kiện bắt buộc đồng ý các mục đích không cần thiết (như quảng cáo) để sử dụng dịch vụ cốt lõi làm mất tính tự nguyện của consent."
+          - id: C
+            answer: "Sự im lặng hoặc ô chọn sẵn được xem là chấp thuận."
+            explanation: "Ô chọn sẵn (pre-ticked) hoặc im lặng không được xem là hành động khẳng định rõ ràng của sự đồng ý."
+          - id: D
+            answer: "Đồng ý được gộp vào điều khoản chung và không cần tách mục đích."
+            explanation: "Gộp chung vào điều khoản dịch vụ tổng quát khiến người dùng không phân biệt và lựa chọn riêng từng mục đích xử lý."
+        correctAnswerId: A
+      - index: 6
+        question: "Một nhóm muốn dùng dữ liệu thu cho hỗ trợ khách hàng để huấn luyện mô hình mới; nên làm gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng ngay vì dữ liệu đã được tổ chức thu thập hợp lệ."
+            explanation: "Thu thập hợp lệ cho mục đích hỗ trợ khách hàng không mặc nhiên cho phép tái sử dụng cho mục đích hoàn toàn khác."
+          - id: B
+            answer: "Đánh giá tương thích mục đích và cơ sở xử lý."
+            explanation: "Khi tái sử dụng dữ liệu cho mục đích thứ cấp (secondary use), phải đánh giá mức độ tương thích với mục đích ban đầu, xác định cơ sở xử lý hợp lệ, cập nhật thông báo/consent và áp dụng giảm thiểu/ẩn danh hóa phù hợp."
+          - id: C
+            answer: "Chỉ loại bỏ tên người dùng rồi coi dữ liệu là ẩn danh."
+            explanation: "Chỉ xóa cột tên người dùng không biến dữ liệu thành ẩn danh vì nội dung ticket hỗ trợ vẫn có thể chứa email, số điện thoại hoặc chi tiết nhận diện cá nhân."
+          - id: D
+            answer: "Chuyển dữ liệu sang nhóm nghiên cứu mà không cần rà soát."
+            explanation: "Chuyển dữ liệu nội bộ không rà soát vi phạm kiểm soát mục đích và ranh giới truy cập dữ liệu khách hàng."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi nào tổ chức nên thực hiện Data Protection Impact Assessment (DPIA)?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ sau khi xảy ra sự cố rò rỉ dữ liệu cá nhân."
+            explanation: "DPIA là công cụ đánh giá rủi ro phòng ngừa trước khi triển khai chứ không phải báo cáo hậu kiểm sau sự cố."
+          - id: B
+            answer: "Với mọi thay đổi giao diện dù không xử lý dữ liệu cá nhân."
+            explanation: "Thay đổi thuần giao diện không liên quan xử lý dữ liệu cá nhân không làm phát sinh rủi ro quyền riêng tư cần thực hiện DPIA đầy đủ."
+          - id: C
+            answer: "Trước hoạt động có khả năng gây rủi ro cao cho cá nhân."
+            explanation: "DPIA cần được thực hiện trước khi triển khai các hoạt động xử lý có nguy cơ cao như xử lý dữ liệu nhạy cảm quy mô lớn, theo dõi có hệ thống, kết hợp dữ liệu đa nguồn hoặc ra quyết định tự động tác động lớn."
+          - id: D
+            answer: "Chỉ khi nhà cung cấp phần mềm yêu cầu bằng văn bản."
+            explanation: "Trách nhiệm đánh giá rủi ro quyền riêng tư thuộc về tổ chức kiểm soát xử lý dữ liệu, không phụ thuộc yêu cầu từ bên bán phần mềm."
+        correctAnswerId: C
+      - index: 8
+        question: "Để hiểu dữ liệu cá nhân đi qua các hệ thống nào, nhóm privacy nên xây dựng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách máy chủ có dung lượng lưu trữ lớn nhất."
+            explanation: "Dung lượng ổ đĩa không cho biết dữ liệu cá nhân nào đang được thu thập, lưu ở đâu và chuyển tới bên nào."
+          - id: B
+            answer: "Sơ đồ tổ chức và danh sách nhân viên vận hành hệ thống."
+            explanation: "Sơ đồ nhân sự không mô tả luồng kỹ thuật hay danh mục trường dữ liệu cá nhân trong hệ thống."
+          - id: C
+            answer: "Báo cáo số lượng request theo từng API endpoint."
+            explanation: "Lưu lượng request chỉ phản ánh hiệu năng, không cho biết loại dữ liệu cá nhân, mục đích hay bên nhận."
+          - id: D
+            answer: "Data inventory và bản đồ luồng dữ liệu theo mục đích."
+            explanation: "Data inventory và data flow mapping ghi nhận đầy đủ loại dữ liệu cá nhân, hệ thống lưu trữ, luồng truyền nhận, bên thứ ba, mục đích và thời hạn lưu giữ, làm nền tảng cho DPIA, xóa dữ liệu và xử lý quyền chủ thể."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Vai trò xử lý, Minh bạch và Quyền chủ thể dữ liệu"
+    questions:
+      - index: 0
+        question: "Một nhà cung cấp xử lý dữ liệu theo chỉ dẫn của khách hàng; trách nhiệm nào cần được làm rõ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhà cung cấp tự chọn mục đích mới nếu có lợi cho sản phẩm."
+            explanation: "Bên xử lý (processor) chỉ được xử lý theo chỉ dẫn hợp lệ của khách hàng (controller), không được tự ý dùng dữ liệu cho mục đích riêng."
+          - id: B
+            answer: "Chỉ dẫn, bảo mật, quyền chủ thể và xóa dữ liệu."
+            explanation: "Thỏa thuận xử lý dữ liệu (DPA) giữa bên kiểm soát và bên xử lý cần quy định rõ phạm vi xử lý theo chỉ dẫn, biện pháp bảo mật, thông báo sự cố, hỗ trợ thực hiện quyền chủ thể, kiểm soát subprocessor và trả/xóa dữ liệu khi kết thúc."
+          - id: C
+            answer: "Khách hàng không cần giám sát vì đã ký hợp đồng dịch vụ."
+            explanation: "Bên kiểm soát vẫn chịu trách nhiệm đánh giá và giám sát mức độ tuân thủ bảo vệ dữ liệu của nhà cung cấp."
+          - id: D
+            answer: "Nhà cung cấp được giữ bản sao để dùng cho mọi khách hàng khác."
+            explanation: "Giữ bản sao để dùng chung cho khách hàng khác vi phạm ranh giới cô lập tenant, bảo mật và giới hạn mục đích."
+        correctAnswerId: B
+      - index: 1
+        question: "Hai tổ chức cùng quyết định mục đích và phương tiện xử lý dữ liệu; cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để mỗi bên tự công bố một thông báo không liên quan nhau."
+            explanation: "Thông báo rời rạc không làm rõ bên nào chịu trách nhiệm cho phần xử lý nào và gây khó khăn cho cá nhân khi thực hiện quyền."
+          - id: B
+            answer: "Phân định trách nhiệm và hỗ trợ quyền chủ thể."
+            explanation: "Khi đóng vai trò đồng kiểm soát (joint controllers), hai tổ chức cần thiết lập thỏa thuận minh bạch phân định rõ trách nhiệm tuân thủ, điểm liên hệ và cách phối hợp đáp ứng quyền của chủ thể dữ liệu."
+          - id: C
+            answer: "Chuyển toàn bộ trách nhiệm cho bên lưu trữ dữ liệu."
+            explanation: "Đơn vị lưu trữ hạ tầng chỉ đóng vai trò processor; không thể chuyển trách nhiệm quyết định mục đích của hai bên kiểm soát sang bên lưu trữ."
+          - id: D
+            answer: "Không cần xác định vai trò nếu hai bên dùng chung nền tảng."
+            explanation: "Dùng chung nền tảng kỹ thuật càng đòi hỏi phân định rõ vai trò pháp lý và trách nhiệm bảo vệ dữ liệu giữa các bên."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi mục đích hoặc nhóm dữ liệu được xử lý thay đổi, thông báo nên được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cập nhật trước thay đổi và nêu rõ tác động."
+            explanation: "Cập nhật thông báo quyền riêng tư trước khi thay đổi có hiệu lực và truyền đạt rõ mục đích mới, loại dữ liệu mới và quyền lựa chọn giúp bảo đảm tính minh bạch liên tục."
+          - id: B
+            answer: "Chờ đến kỳ rà soát chính sách hàng năm mới cập nhật."
+            explanation: "Trì hoãn đến kỳ hàng năm khiến việc xử lý dữ liệu diễn ra trong thời gian dài mà không có thông báo chính xác."
+          - id: C
+            answer: "Chỉ gửi thông báo nếu người dùng chủ động hỏi bộ phận hỗ trợ."
+            explanation: "Minh bạch yêu cầu chủ động thông báo cho chủ thể dữ liệu chứ không chờ họ tự đi hỏi."
+          - id: D
+            answer: "Giữ nguyên nội dung cũ nếu tên tính năng không thay đổi."
+            explanation: "Dù tên tính năng giữ nguyên, thay đổi về mục đích hoặc loại dữ liệu thu thập đều làm thay đổi rủi ro và cần cập nhật thông báo."
+        correctAnswerId: A
+      - index: 3
+        question: "Một người yêu cầu truy cập dữ liệu cá nhân nhưng tài khoản có dấu hiệu bị chiếm; tổ chức nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối mọi yêu cầu truy cập để tránh lộ dữ liệu."
+            explanation: "Từ chối vĩnh viễn làm cản trở quyền truy cập hợp pháp của chủ sở hữu thực sự nếu họ có thể xác minh qua quy trình phù hợp."
+          - id: B
+            answer: "Xác minh danh tính phù hợp với rủi ro."
+            explanation: "Khi có dấu hiệu tài khoản bị xâm nhập, cần áp dụng xác minh bổ sung tương xứng mức rủi ro (step-up verification qua kênh tin cậy) để chắc chắn không trao bản sao dữ liệu cá nhân cho kẻ chiếm tài khoản."
+          - id: C
+            answer: "Gửi dữ liệu tới email mới mà người yêu cầu vừa cung cấp."
+            explanation: "Gửi dữ liệu cá nhân sang địa chỉ email lạ chưa xác minh cho phép kẻ tấn công đánh cắp toàn bộ hồ sơ."
+          - id: D
+            answer: "Yêu cầu bản sao giấy tờ tùy thân trong mọi trường hợp."
+            explanation: "Thu thập giấy tờ tùy thân tràn lan ngay cả với trường hợp rủi ro thấp hoặc khi đã có kênh xác minh khác sẽ tạo thêm dữ liệu nhạy cảm trái với data minimization."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi phát hiện hồ sơ cá nhân chứa địa chỉ sai, quyền nào liên quan trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền phản đối mọi hoạt động xử lý của tổ chức."
+            explanation: "Quyền phản đối dùng để yêu cầu ngừng xử lý trong một số căn cứ nhất định chứ không trực tiếp nhằm sửa dữ liệu sai."
+          - id: B
+            answer: "Quyền yêu cầu cung cấp dữ liệu ở định dạng di động."
+            explanation: "Quyền di chuyển dữ liệu (portability) phục vụ xuất/chuyển dữ liệu sang dịch vụ khác, không phải sửa lỗi sai trong hồ sơ."
+          - id: C
+            answer: "Quyền yêu cầu hạn chế xử lý trong mọi hoàn cảnh."
+            explanation: "Hạn chế xử lý có thể áp dụng tạm thời trong lúc chờ kiểm chứng tính chính xác, nhưng quyền cốt lõi để sửa địa chỉ sai là quyền chỉnh sửa."
+          - id: D
+            answer: "Quyền yêu cầu chỉnh sửa dữ liệu không chính xác."
+            explanation: "Quyền đính chính/chỉnh sửa (right to rectification) cho phép cá nhân yêu cầu cập nhật dữ liệu cá nhân không chính xác hoặc bổ sung dữ liệu còn thiếu."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi nào tổ chức cần hỗ trợ quyền portability đối với dữ liệu cá nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Với các dữ liệu suy luận hoặc đánh giá nội bộ do tổ chức tạo ra."
+            explanation: "Dữ liệu suy luận, điểm tín dụng hay đánh giá phân tích nội bộ do tổ chức tự tạo thường không thuộc phạm vi dữ liệu do người dùng cung cấp trong quyền portability."
+          - id: B
+            answer: "Khi dữ liệu chỉ được lưu trên hồ sơ giấy thủ công ngoại tuyến."
+            explanation: "Quyền data portability áp dụng cho dữ liệu được xử lý bằng phương tiện tự động, không áp dụng cho hồ sơ giấy thủ công thuần túy."
+          - id: C
+            answer: "Khi tổ chức nhận được yêu cầu thanh tra từ cơ quan quản lý."
+            explanation: "Thanh tra từ cơ quan quản lý là quy trình giám sát tuân thủ, không phải quyền di chuyển dữ liệu của cá nhân người dùng."
+          - id: D
+            answer: "Khi dữ liệu do người dùng cung cấp được xử lý tự động theo đồng ý hoặc hợp đồng."
+            explanation: "Quyền di chuyển dữ liệu (data portability) áp dụng khi dữ liệu do cá nhân cung cấp được xử lý tự động trên cơ sở đồng ý hoặc hợp đồng, cho phép xuất ra ở định dạng có cấu trúc, phổ biến và máy đọc được."
+        correctAnswerId: D
+      - index: 6
+        question: "Một yêu cầu xóa liên quan đến hồ sơ đang chịu nghĩa vụ lưu giữ; tổ chức nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa ngay mọi bản sao kể cả dữ liệu phải bảo toàn hợp lệ."
+            explanation: "Xóa dữ liệu đang bắt buộc phải lưu giữ theo quy định kế toán, thuế hoặc giải quyết tranh chấp có thể khiến tổ chức vi phạm nghĩa vụ pháp lý."
+          - id: B
+            answer: "Xem ngoại lệ, giới hạn dùng và giải thích."
+            explanation: "Cần đối chiếu ngoại lệ hợp lệ cho phần dữ liệu bắt buộc lưu giữ, xóa các phần không thuộc ngoại lệ, khóa/hạn chế dùng phần giữ lại chỉ cho đúng mục đích lưu giữ đó và giải thích rõ cho chủ thể."
+          - id: C
+            answer: "Bỏ qua yêu cầu mà không cần ghi nhận lý do."
+            explanation: "Mọi yêu cầu quyền chủ thể đều cần được ghi nhận, phản hồi kịp thời và nêu rõ căn cứ nếu có phần từ chối."
+          - id: D
+            answer: "Giữ toàn bộ hồ sơ cho mọi mục đích nội bộ vô thời hạn."
+            explanation: "Nghĩa vụ lưu giữ một phần dữ liệu không cho phép tiếp tục sử dụng dữ liệu đó cho marketing hay các mục đích khác vô thời hạn."
+        correctAnswerId: B
+      - index: 7
+        question: "Quyền hạn chế xử lý thường có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạm giới hạn xử lý khi điều kiện được xem xét."
+            explanation: "Quyền hạn chế xử lý (restriction of processing) cho phép cá nhân yêu cầu chỉ lưu giữ mà tạm ngừng các xử lý khác (như trong lúc đang xác minh dữ liệu sai hay xem xét khiếu nại/phản đối)."
+          - id: B
+            answer: "Xóa vĩnh viễn dữ liệu khỏi mọi hệ thống và bản sao lưu."
+            explanation: "Xóa vĩnh viễn là quyền xóa (erasure), khác với quyền hạn chế xử lý vốn vẫn giữ lại dữ liệu ở trạng thái bị khóa tạm."
+          - id: C
+            answer: "Cho phép tổ chức tiếp tục mọi mục đích xử lý như trước."
+            explanation: "Khi đã áp dụng hạn chế xử lý, tổ chức không được tiếp tục các hoạt động xử lý thông thường trừ lưu trữ hoặc ngoại lệ hợp lệ."
+          - id: D
+            answer: "Chuyển quyền kiểm soát dữ liệu sang nhà cung cấp dịch vụ."
+            explanation: "Hạn chế xử lý là quyền kiểm soát của cá nhân đối với cách dữ liệu được xử lý, không phải chuyển giao quyền sang bên khác."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi cá nhân phản đối một hoạt động xử lý, tổ chức nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi nhận ý kiến phản đối và đánh giá căn cứ."
+            explanation: "Tổ chức cần ghi nhận yêu cầu phản đối, ngừng ngay đối với trường hợp phản đối tiếp thị trực tiếp, hoặc đánh giá căn cứ hợp lệ vượt trội so với quyền lợi của cá nhân đối với các mục đích khác rồi phản hồi."
+          - id: B
+            answer: "Tự động xóa mọi dữ liệu liên quan mà không xem xét phạm vi."
+            explanation: "Phản đối một mục đích xử lý cụ thể không đồng nghĩa tự động xóa toàn bộ dữ liệu vẫn cần cho hợp đồng hoặc nghĩa vụ lưu giữ."
+          - id: C
+            answer: "Tiếp tục xử lý vì dữ liệu đã được thu thập từ trước."
+            explanation: "Việc đã thu thập trước đây không tước bỏ quyền phản đối của cá nhân đối với hoạt động xử lý hiện tại."
+          - id: D
+            answer: "Yêu cầu người đó đóng tài khoản trước khi xem xét."
+            explanation: "Không được cản trở quyền phản đối bằng cách buộc đóng toàn bộ tài khoản khi yêu cầu chỉ liên quan một hoạt động xử lý."
+        correctAnswerId: A
+      - index: 9
+        question: "Người dùng rút lại consent cho một mục đích tùy chọn; tổ chức nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên xử lý vì consent ban đầu không thể rút lại."
+            explanation: "Consent hợp lệ luôn gắn liền với quyền rút lại bất cứ lúc nào."
+          - id: B
+            answer: "Xóa cả dữ liệu cần giữ theo một cơ sở độc lập khác."
+            explanation: "Rút lại consent cho một mục đích tùy chọn chỉ chấm dứt hoạt động dựa trên consent đó, không làm xóa dữ liệu cần thiết cho hợp đồng hoặc nghĩa vụ độc lập khác."
+          - id: C
+            answer: "Chỉ ngừng gửi email nhưng tiếp tục mục đích đã đồng ý."
+            explanation: "Nếu consent là cho phân tích hành vi hoặc cá nhân hóa tùy chọn thì phải dừng toàn bộ xử lý thuộc mục đích đó chứ không chỉ ngừng gửi email."
+          - id: D
+            answer: "Rút lại dễ như đồng ý; dừng xử lý theo consent."
+            explanation: "Giao diện rút lại consent phải thuận tiện ngang với lúc cấp consent, và khi người dùng rút lại, hệ thống phải dừng xử lý dữ liệu cho mục đích tùy chọn đó."
+        correctAnswerId: D
+      - index: 10
+        question: "Khi một dịch vụ có thể được trẻ em sử dụng, thiết kế privacy nên cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng cùng một giao diện và mức thu thập như người trưởng thành."
+            explanation: "Trẻ em cần mức bảo vệ cao hơn vì ít khả năng nhận biết rủi ro và hệ quả dài hạn của việc chia sẻ dữ liệu."
+          - id: B
+            answer: "Dùng thông tin dễ hiểu, bảo vệ phù hợp độ tuổi."
+            explanation: "Cần viết thông báo bằng ngôn ngữ đơn giản phù hợp độ tuổi, hạn chế tối đa thu thập/theo dõi mặc định, áp dụng thiết lập riêng tư chặt chẽ và kiểm tra điều kiện đồng ý của phụ huynh khi cần."
+          - id: C
+            answer: "Công khai hồ sơ để phụ huynh dễ tìm tài khoản."
+            explanation: "Công khai mặc định hồ sơ trẻ em làm gia tăng nghiêm trọng nguy cơ lộ thông tin và quấy rối."
+          - id: D
+            answer: "Thu thập thêm dữ liệu vị trí để xác định độ tuổi chính xác."
+            explanation: "Dữ liệu vị trí không xác định được độ tuổi và việc thu thập thêm vị trí nhạy cảm càng làm tăng rủi ro cho trẻ em."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Ẩn danh hóa, Chia sẻ, Lưu giữ, Xóa và Sự cố"
+    questions:
+      - index: 0
+        question: "Pseudonymization giúp giảm rủi ro quyền riêng tư bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến dữ liệu thành thông tin không thể liên kết lại trong mọi tình huống."
+            explanation: "Pseudonymization vẫn giữ khả năng liên kết lại thông qua thông tin bổ sung (bảng ánh xạ/khóa bí mật), khác với anonymization không thể đảo ngược."
+          - id: B
+            answer: "Loại bỏ hoàn toàn nhu cầu kiểm soát truy cập và retention."
+            explanation: "Dữ liệu giả danh vẫn là dữ liệu cá nhân nên vẫn phải tuân thủ kiểm soát truy cập, mã hóa và chính sách lưu giữ."
+          - id: C
+            answer: "Tách định danh trực tiếp khỏi dữ liệu và bảo vệ thông tin liên kết."
+            explanation: "Pseudonymization thay thế định danh trực tiếp bằng bí danh/mã giả và tách riêng khóa hoặc bảng ánh xạ dưới biện pháp bảo vệ kỹ thuật-tổ chức chặt chẽ để giảm rủi ro lộ danh tính khi phân tích."
+          - id: D
+            answer: "Cho phép chia sẻ dữ liệu rộng vì tên đã được thay thế."
+            explanation: "Chỉ thay tên bằng mã giả vẫn cho phép suy ra cá nhân qua tổ hợp thuộc tính hoặc khi lộ bảng ánh xạ, nên không được chia sẻ tùy tiện."
+        correctAnswerId: C
+      - index: 1
+        question: "Phân biệt nào giữa anonymization và pseudonymization là chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai kỹ thuật luôn tạo ra cùng một mức không thể nhận diện."
+            explanation: "Anonymization loại bỏ khả năng nhận diện một cách thực chất và không đảo ngược, trong khi pseudonymization chỉ tách biệt định danh trực tiếp để có thể liên kết lại."
+          - id: B
+            answer: "Pseudonymized data không còn được xem là dữ liệu cá nhân."
+            explanation: "Vì vẫn có thể liên kết lại cá nhân bằng thông tin bổ sung hoặc kết hợp dữ liệu, pseudonymized data vẫn được xem là dữ liệu cá nhân."
+          - id: C
+            answer: "Pseudonymized data vẫn có thể liên kết lại và cần được bảo vệ."
+            explanation: "Khác biệt cốt lõi là dữ liệu sau pseudonymization vẫn có khả năng tái định danh (qua bảng ánh xạ hoặc dữ liệu phụ trợ) nên tiếp tục chịu sự bảo vệ như dữ liệu cá nhân."
+          - id: D
+            answer: "Anonymization chỉ thay tên, còn pseudonymization xóa mọi thuộc tính."
+            explanation: "Mô tả này bị ngược: chỉ thay tên là pseudonymization yếu, còn anonymization thực sự đòi hỏi xử lý cả định danh trực tiếp lẫn gián tiếp để ngăn tái nhận diện."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi chia sẻ dữ liệu cá nhân với đối tác phân tích, kiểm soát nào nên được thiết lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi toàn bộ bảng dữ liệu để đối tác tự chọn trường cần thiết."
+            explanation: "Gửi cả bảng dữ liệu dư thừa vi phạm data minimization và tăng rủi ro rò rỉ thông tin nhạy cảm."
+          - id: B
+            answer: "Chỉ dựa vào cam kết miệng rằng đối tác sẽ bảo mật."
+            explanation: "Thiếu ràng buộc hợp đồng và kiểm soát kỹ thuật khiến tổ chức không có căn cứ bảo đảm hay kiểm toán việc xử lý của đối tác."
+          - id: C
+            answer: "Cho phép đối tác tái sử dụng dữ liệu cho mục đích riêng mặc định."
+            explanation: "Cho phép tái sử dụng tùy ý vi phạm giới hạn mục đích và minh bạch với người dùng."
+          - id: D
+            answer: "Ràng buộc mục đích, phạm vi, vai trò và biện pháp bảo vệ."
+            explanation: "Cần tối thiểu hóa trường dữ liệu trước khi gửi (ưu tiên tổng hợp/ẩn danh nếu đủ), ký thỏa thuận rõ vai trò, giới hạn mục đích, thời hạn xóa và áp dụng bảo mật khi truyền/lưu."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi dữ liệu được chuyển tới quốc gia khác, tổ chức nên đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ so sánh giá dịch vụ lưu trữ giữa các khu vực."
+            explanation: "Chi phí lưu trữ không phản ánh mức độ bảo vệ quyền riêng tư hay yêu cầu pháp lý khi chuyển dữ liệu xuyên biên giới."
+          - id: B
+            answer: "Cơ chế chuyển giao và biện pháp bảo vệ áp dụng."
+            explanation: "Khi truyền hoặc lưu dữ liệu xuyên biên giới, cần đánh giá cơ chế chuyển giao hợp lệ, khung bảo vệ tại nơi nhận và bổ sung biện pháp bảo vệ kỹ thuật (như mã hóa, kiểm soát khóa) cùng cam kết hợp đồng."
+          - id: C
+            answer: "Chỉ kiểm tra quốc gia đích có hỗ trợ mã hóa ổ đĩa hay không."
+            explanation: "Mã hóa ổ đĩa mặc định chỉ là một biện pháp hạ tầng, chưa đánh giá quyền truy cập khóa, rủi ro truy cập hợp pháp/trái phép và cơ chế chuyển giao."
+          - id: D
+            answer: "Mặc định mọi vùng cloud đều có mức bảo vệ tương đương."
+            explanation: "Các vùng địa lý và nhà cung cấp khác nhau chịu các quy định và mức rủi ro quản trị dữ liệu khác nhau."
+        correctAnswerId: B
+      - index: 4
+        question: "Retention schedule tốt cần xác định những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một thời hạn duy nhất cho tất cả dữ liệu trong tổ chức."
+            explanation: "Các loại dữ liệu khác nhau (log truy cập, hóa đơn, hồ sơ ứng tuyển) có mục đích và nghĩa vụ lưu giữ hoàn toàn khác nhau nên không thể áp một thời hạn duy nhất."
+          - id: B
+            answer: "Thời hạn theo dung lượng ổ đĩa còn trống mỗi tháng."
+            explanation: "Xóa hoặc giữ theo dung lượng đĩa không dựa trên mục đích xử lý hay nghĩa vụ bảo vệ quyền riêng tư."
+          - id: C
+            answer: "Mục đích, trigger, thời hạn và xử lý sau đó."
+            explanation: "Lịch lưu giữ chuẩn xác định rõ từng nhóm dữ liệu gắn với mục đích nào, sự kiện kích hoạt đếm thời gian (trigger như đóng tài khoản), thời hạn tối đa và hành động cuối kỳ (xóa an toàn hoặc ẩn danh hóa)."
+          - id: D
+            answer: "Chỉ ngày tạo bảng trong database mà không xét mục đích."
+            explanation: "Ngày tạo bảng kỹ thuật không liên quan đến vòng đời sử dụng dữ liệu của từng cá nhân."
+        correctAnswerId: C
+      - index: 5
+        question: "Sau khi xóa một hồ sơ ở hệ thống chính, bản backup cũ vẫn có thể chứa hồ sơ đó; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua vì backup không được dùng trong vận hành thường ngày."
+            explanation: "Nếu xảy ra khôi phục từ backup cũ mà bỏ qua, dữ liệu đã xóa sẽ vô tình sống lại trên hệ thống chính."
+          - id: B
+            answer: "Khôi phục backup mà không cần áp dụng lại yêu cầu xóa."
+            explanation: "Khôi phục nguyên trạng mà không chạy lại danh sách xóa khiến yêu cầu xóa của người dùng bị vô hiệu hóa."
+          - id: C
+            answer: "Áp dụng yêu cầu xóa khi khôi phục backup."
+            explanation: "Vì sửa trực tiếp backup bất biến là không thực tế, cách chuẩn là cô lập bảo mật và giới hạn vòng đời backup, đồng thời ghi nhật ký xóa tối thiểu để tự động áp dụng lại các yêu cầu xóa nếu phải restore từ bản cũ."
+          - id: D
+            answer: "Xóa toàn bộ backup ngay cả khi ảnh hưởng khả năng khôi phục."
+            explanation: "Phá hủy toàn bộ backup làm mất khả năng phục hồi thảm họa (availability/integrity) của cả hệ thống."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi phát hiện dữ liệu cá nhân bị truy cập trái phép, bước đầu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa log để tránh tiếp tục lưu dữ liệu nhạy cảm."
+            explanation: "Xóa log trong lúc sự cố phá hủy chứng cứ điều tra pháp chứng, khiến không xác định được phạm vi rò rỉ."
+          - id: B
+            answer: "Đánh giá phạm vi, loại dữ liệu, ảnh hưởng và nghĩa vụ phản ứng."
+            explanation: "Song song với ngăn chặn truy cập trái phép, tổ chức cần khoanh vùng và đánh giá ngay loại dữ liệu, số lượng cá nhân bị ảnh hưởng, mức độ rủi ro thực tế và các mốc thời gian thông báo theo quy định/hợp đồng."
+          - id: C
+            answer: "Thông báo mọi khách hàng rằng dữ liệu chắc chắn đã bị công khai."
+            explanation: "Thông báo vội vàng sai sự thật trước khi đánh giá sơ bộ phạm vi gây hoang mang không cần thiết và làm nhiễu xử lý sự cố."
+          - id: D
+            answer: "Chờ có bằng chứng dữ liệu được đăng lên Internet mới điều tra."
+            explanation: "Chờ tới khi dữ liệu bị rao bán công khai mới điều tra làm lỡ toàn bộ thời gian vàng ngăn chặn thiệt hại và thực hiện nghĩa vụ thông báo."
+        correctAnswerId: B
+      - index: 7
+        question: "Một nhân viên tải dữ liệu khách hàng về thiết bị cá nhân trái phép; tổ chức nên ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ nhắc nhở nhân viên vì dữ liệu vẫn thuộc tổ chức."
+            explanation: "Nhắc nhở miệng không khắc phục được việc bản sao dữ liệu đang nằm trên thiết bị cá nhân ngoài vùng kiểm soát."
+          - id: B
+            answer: "Xóa tài khoản nhân viên mà không rà soát bản sao dữ liệu."
+            explanation: "Xóa tài khoản không thu hồi được tệp đã tải về máy cá nhân và có thể làm mất dấu vết nếu không giữ log."
+          - id: C
+            answer: "Khoanh vùng, chặn truy cập và giữ bằng chứng."
+            explanation: "Ưu tiên chặn ngay đường tải/truy cập tiếp theo, bảo toàn audit log và bằng chứng điều tra, xác định chính xác tập dữ liệu đã tải và phối hợp thu hồi/xóa an toàn bản sao trái phép cùng đánh giá rủi ro rò rỉ."
+          - id: D
+            answer: "Chuyển dữ liệu sang thư mục dùng chung để dễ kiểm kê."
+            explanation: "Đưa dữ liệu nhạy cảm ra thư mục dùng chung làm mở rộng thêm đối tượng tiếp cận trái phép."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Theo dõi, Tự động hóa, Vận hành và Giám sát"
+    questions:
+      - index: 0
+        question: "Khi triển khai cookie hoặc công nghệ theo dõi tùy chọn, tổ chức nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp lựa chọn và chỉ kích hoạt khi được phép."
+            explanation: "Cần phân tách cookie thiết yếu cho vận hành kỹ thuật với tracker phân tích/quảng cáo tùy chọn, cung cấp lựa chọn từ chối hay chấp nhận rõ ràng và chỉ nạp/kích hoạt tracker tùy chọn sau khi có sự cho phép hợp lệ."
+          - id: B
+            answer: "Bật mọi tracker mặc định vì người dùng truy cập website."
+            explanation: "Bật sẵn mọi tracker tùy chọn mà chưa hỏi ý kiến vi phạm nguyên tắc Privacy by Default và yêu cầu consent."
+          - id: C
+            answer: "Chỉ ẩn tracker trong chính sách quyền riêng tư."
+            explanation: "Mô tả thụ động trong chính sách mà không cung cấp cơ chế lựa chọn thực chất vẫn không đảm bảo quyền kiểm soát của người dùng."
+          - id: D
+            answer: "Dùng một nút đồng ý chung cho mọi mục đích không phân biệt."
+            explanation: "Không tách mục đích và không có tùy chọn từ chối rõ ràng tương đương khiến lựa chọn không cụ thể và thiếu tự nguyện."
+        correctAnswerId: A
+      - index: 1
+        question: "Nhóm phân tích muốn giảm nguy cơ nhận diện cá nhân trong báo cáo hành vi; lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng hợp nhóm và bỏ chi tiết dễ nhận diện."
+            explanation: "Tổng hợp số liệu theo nhóm đủ lớn (kết hợp loại bỏ trường nhận diện và tránh nhóm quá nhỏ chỉ có 1-2 cá nhân gây suy ngược) giúp phục vụ phân tích xu hướng mà không lộ từng cá nhân."
+          - id: B
+            answer: "Hiển thị từng bản ghi kèm email đã mã hóa bằng Base64."
+            explanation: "Base64 chỉ là mã hóa biểu diễn có thể giải mã ngược ngay lập tức bởi bất kỳ ai, không có giá trị ẩn danh hóa."
+          - id: C
+            answer: "Chia sẻ dữ liệu thô nhưng bỏ cột tên hiển thị."
+            explanation: "Dữ liệu hành vi chi tiết ở mức từng bản ghi rất dễ tái định danh cá nhân thông qua thời gian, địa điểm hoặc chuỗi thao tác đặc trưng."
+          - id: D
+            answer: "Thay email bằng ID ổn định rồi công khai báo cáo."
+            explanation: "Công khai dữ liệu từng cá nhân gắn với ID ổn định vẫn cho phép nối ghép dữ liệu từ nguồn khác để nhận diện lại danh tính."
+        correctAnswerId: A
+      - index: 2
+        question: "Một hệ thống xếp hạng tự động ảnh hưởng cơ hội của người dùng; tổ chức nên xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng độ chính xác thống kê mà không giải thích cách dùng."
+            explanation: "Độ chính xác trung bình không giải quyết vấn đề thiên lệch (bias), thiếu minh bạch và quyền được xem xét lại của cá nhân bị ảnh hưởng."
+          - id: B
+            answer: "Giữ bí mật mọi thông tin vì mô hình là tài sản thương mại."
+            explanation: "Vẫn có thể bảo vệ mã nguồn/trọng số độc quyền mà vẫn cung cấp giải thích hợp lý về yếu tố chính, logic tổng quát và tác động đối với người dùng."
+          - id: C
+            answer: "Dùng càng nhiều thuộc tính cá nhân càng tốt để tăng dự đoán."
+            explanation: "Nhồi nhét quá nhiều thuộc tính cá nhân trái với data minimization và làm tăng nguy cơ phân biệt đối xử gián tiếp."
+          - id: D
+            answer: "Giải thích logic, tác động và cơ chế xem xét."
+            explanation: "Với quyết định/xếp hạng tự động có ảnh hưởng đáng kể, cần minh bạch về logic cốt lõi và hậu quả dự kiến, kiểm soát thiên lệch và cung cấp kênh cho phép con người can thiệp xem xét lại hoặc phản hồi."
+        correctAnswerId: D
+      - index: 3
+        question: "Ai nên tham gia DPIA đối với một tính năng xử lý dữ liệu nhạy cảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhóm phát triển và bộ phận thiết kế giao diện sau khi tính năng ra mắt."
+            explanation: "Thực hiện sau khi ra mắt là quá muộn và thiếu góc nhìn chuyên môn về quyền riêng tư, bảo mật và nghiệp vụ."
+          - id: B
+            answer: "Nhà cung cấp hạ tầng cloud nơi đặt máy chủ lưu trữ dữ liệu."
+            explanation: "Nhà cung cấp cloud chỉ chịu trách nhiệm hạ tầng chứ không hiểu ngữ cảnh nghiệp vụ, mục đích thu thập và tác động lên người dùng của tính năng."
+          - id: C
+            answer: "Đội hỗ trợ khách hàng và nhóm truyền thông sau khi triển khai."
+            explanation: "Hỗ trợ và truyền thông không thể thay thế đánh giá kiến trúc dữ liệu, bảo mật và tuân thủ trước khi triển khai."
+          - id: D
+            answer: "Mời nghiệp vụ, privacy, security và kỹ thuật."
+            explanation: "DPIA cần phối hợp đa chức năng trước khi phát triển/phát hành: nghiệp vụ làm rõ mục đích và lợi ích, kỹ thuật mô tả luồng dữ liệu, security đánh giá mối đe dọa/biện pháp kỹ thuật và privacy đánh giá rủi ro lên cá nhân."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi nhà cung cấp phụ (subprocessor) tham gia xử lý dữ liệu, tổ chức nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép tự chọn mục đích xử lý mới nếu giảm chi phí."
+            explanation: "Subprocessor tuyệt đối không được phép tự mở rộng mục đích xử lý dữ liệu khách hàng."
+          - id: B
+            answer: "Đánh giá và ràng buộc nghĩa vụ bảo vệ của bên phụ."
+            explanation: "Cần thẩm định mức độ an toàn của subprocessor, quy định cơ chế phê duyệt/thông báo thay đổi và áp đặt nghĩa vụ bảo vệ dữ liệu tương đương xuống chuỗi xử lý phụ."
+          - id: C
+            answer: "Xem subprocessor không liên quan vì không ký hợp đồng trực tiếp."
+            explanation: "Rủi ro rò rỉ tại subprocessor vẫn ảnh hưởng trực tiếp tới chủ thể dữ liệu và trách nhiệm của tổ chức kiểm soát dữ liệu."
+          - id: D
+            answer: "Chỉ cập nhật tên nhà cung cấp trong danh sách mua sắm."
+            explanation: "Ghi nhận hành chính không thay thế đánh giá rủi ro quyền riêng tư và ràng buộc nghĩa vụ bảo mật."
+        correctAnswerId: B
+      - index: 5
+        question: "Một yêu cầu quyền chủ thể cần tìm dữ liệu trong CRM, analytics và hệ thống hỗ trợ; cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu từng nhóm tự xử lý mà không có mã theo dõi chung."
+            explanation: "Không có điều phối và mã theo dõi chung rất dễ bỏ sót hệ thống, phản hồi không đồng bộ hoặc quá hạn SLA."
+          - id: B
+            answer: "Chỉ tìm trong database giao dịch chính."
+            explanation: "Chỉ tìm ở database chính sẽ bỏ sót dữ liệu cá nhân đang nằm trong CRM, analytics và hệ thống ticket hỗ trợ."
+          - id: C
+            answer: "Điều phối tập trung qua inventory và định danh."
+            explanation: "Dựa vào data inventory để xác định đủ các hệ thống chứa dữ liệu, đối chiếu đúng định danh chủ thể giữa các hệ thống và điều phối quy trình phản hồi tập trung có theo dõi tiến độ."
+          - id: D
+            answer: "Xóa tài khoản trước rồi mới xác định dữ liệu liên quan."
+            explanation: "Xóa tài khoản trước sẽ làm mất định danh liên kết để tìm và xuất/xử lý dữ liệu ở các hệ thống vệ tinh."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi thiết kế log cho hệ thống xử lý dữ liệu cá nhân, nguyên tắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi sự kiện cần thiết, tránh dữ liệu nhạy cảm."
+            explanation: "Log vận hành/bảo mật chỉ nên ghi sự kiện, mã tham chiếu (pseudonymous/correlation ID) và trạng thái cần thiết; che/lọc bỏ PII nhạy cảm và áp dụng retention riêng cho log."
+          - id: B
+            answer: "Ghi toàn bộ request để điều tra mọi sự cố trong tương lai."
+            explanation: "Ghi toàn bộ request body/header thường kéo theo mật khẩu, token và PII nhạy cảm vào kho log diện rộng."
+          - id: C
+            answer: "Sao chép dữ liệu cá nhân vào mọi log để thuận tiện tìm kiếm."
+            explanation: "Sao chép PII vào log tạo ra thêm các bản sao khó kiểm soát khi thực hiện quyền xóa và giảm thiểu dữ liệu."
+          - id: D
+            answer: "Tắt toàn bộ logging để không còn rủi ro quyền riêng tư."
+            explanation: "Tắt hết log khiến hệ thống mù hoàn toàn trước sự cố bảo mật và không chứng minh được truy vết kiểm toán."
+        correctAnswerId: A
+      - index: 7
+        question: "Chỉ số nào giúp đánh giá hiệu quả chương trình quản trị quyền riêng tư?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng bảng database và số dòng dữ liệu được lưu."
+            explanation: "Số bảng hay số dòng dữ liệu chỉ đo quy mô lưu trữ kỹ thuật, không phản ánh mức độ tuân thủ hay hiệu quả xử lý quyền riêng tư."
+          - id: B
+            answer: "Tổng số nhân viên có quyền truy cập hệ thống."
+            explanation: "Số nhân viên có quyền truy cập thô không cho biết quy trình DPIA, xóa dữ liệu hay trả lời yêu cầu chủ thể có đạt chuẩn hay không."
+          - id: C
+            answer: "Theo dõi hạn xử lý, DPIA và phát hiện quá hạn."
+            explanation: "Các chỉ số vận hành như tỷ lệ hoàn thành yêu cầu quyền chủ thể (DSAR) đúng hạn, tỷ lệ tính năng rủi ro cao hoàn tất DPIA trước phát hành và số bản ghi quá hạn retention giúp đo lường thực chất hiệu quả quản trị quyền riêng tư."
+          - id: D
+            answer: "Số lần người dùng mở trang chính sách quyền riêng tư."
+            explanation: "Lượt xem trang chính sách không đánh giá được việc hệ thống có tuân thủ giảm thiểu dữ liệu, bảo mật và thực thi quyền chủ thể hay không."
+        correctAnswerId: C

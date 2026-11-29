@@ -1,0 +1,438 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Hàm băm Mật mã, Kháng va chạm và Canonicalization"
+    cases:
+      - index: 0
+        situation: "Một cổng tải xuống công khai cung cấp SHA-256 cạnh file để người dùng kiểm tra lỗi truyền tải, nhưng nhóm vận hành quảng bá digest này như bằng chứng file chắc chắn do nhà phát hành tạo ra dù attacker có thể thay cả file lẫn digest."
+        resolve: "Ký số tệp manifest chứa SHA-256 digest bằng khóa riêng của nhà phát hành (hoặc cung cấp chữ ký số rời đi kèm chuỗi chứng thư tin cậy), đồng thời hướng dẫn người dùng xác minh chữ ký của tệp digest trước khi đối chiếu SHA-256 với tệp cài đặt. Chỉ dùng SHA-256 đơn thuần cho mục đích kiểm tra lỗi truyền tải khi kênh lấy digest đã được bảo đảm độc lập."
+        knowledge: "Hàm băm mật mã thuần túy không có khóa bí mật không cung cấp tính xác thực nguồn gốc (origin authentication): bất kỳ kẻ tấn công nào sửa được tệp và trang web phân phối đều có thể tính lại SHA-256 mới tương ứng. Chỉ chữ ký số (hoặc MAC giữa hai bên tin cậy) mới chứng minh được nhà phát hành hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống lưu trữ artifact vẫn chấp nhận MD5 để xác định hai gói có giống nhau; một đối thủ tạo được hai file khác nội dung nhưng cùng digest và lợi dụng việc hệ thống coi chúng là cùng artifact."
+        resolve: "Ngừng sử dụng MD5 cho định danh nội dung, kiểm tra toàn vẹn hoặc chống trùng lặp ở môi trường có rủi ro đối thủ; nâng cấp định danh artifact sang SHA-256 (hoặc SHA-512/BLAKE3) kết hợp chữ ký nguồn phát hành và chạy tái lập chỉ mục (re-hash) toàn bộ artifact hiện có."
+        knowledge: "MD5 đã bị phá vỡ hoàn toàn về tính kháng va chạm (collision resistance), cho phép tạo hai dữ liệu có ý nghĩa khác nhau nhưng cùng giá trị băm rất nhanh (kể cả chosen-prefix collision). Dùng MD5 làm khóa định danh nội dung dễ dẫn đến thay thế gói độc hại dưới cùng mã băm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ dùng SHA-1 để ký manifest phát hành mới, dù môi trường đã có thể hỗ trợ thuật toán chữ ký hiện đại hơn và yêu cầu kháng va chạm."
+        resolve: "Chuyển đổi thuật toán băm trong quy trình ký manifest sang SHA-256 hoặc SHA-384/SHA-512 (kèm thuật toán chữ ký hiện đại như RSA-PSS, ECDSA P-256/P-384 hoặc Ed25519), đồng thời thiết lập lộ trình ngừng chấp nhận SHA-1 trên các verifier theo chính sách chuyển đổi rõ ràng."
+        knowledge: "SHA-1 không còn đạt yêu cầu kháng va chạm thực tế (tấn công SHAttered và chosen-prefix collision trên SHA-1 đã được chứng minh khả thi). Trong chữ ký số, kẻ tấn công có thể lợi dụng va chạm của hàm băm để lấy chữ ký hợp lệ trên tài liệu vô hại rồi chuyển sang tài liệu độc hại có cùng digest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm phát triển đánh giá độ an toàn của digest 256 bit bằng cách cho rằng cần thử đủ 2^256 khả năng mới tìm được bất kỳ va chạm nào, bỏ qua birthday bound."
+        resolve: "Cập nhật tiêu chuẩn đánh giá mật mã nội bộ phân biệt rõ mức độ an toàn cho từng bài toán: dùng ngưỡng n/2 bit (128 bit cho SHA-256) khi đánh giá kháng va chạm, và chọn độ dài digest tối thiểu 256 bit cho mục đích tổng quát (hoặc 384/512 bit khi yêu cầu mức an toàn va chạm cao hơn)."
+        knowledge: "Theo nghịch lý ngày sinh (Birthday Bound), độ khó để tìm một cặp va chạm bất kỳ cho hàm băm n bit chỉ vào khoảng 2^(n/2) phép thử chứ không phải 2^n (chỉ áp dụng cho bài toán preimage hoặc second-preimage). Do đó SHA-256 cung cấp 128 bit an toàn kháng va chạm và 256 bit kháng tiền ảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống kiểm tra tính toàn vẹn dùng CRC32 cho file cấu hình được tải từ nguồn không tin cậy; attacker sửa nội dung và tính lại checksum để qua bước kiểm tra."
+        resolve: "Thay thế CRC32 bằng hàm băm mật mã chuẩn (như SHA-256) kết hợp với cơ chế xác thực nguồn gốc (MAC hoặc chữ ký số) cho mọi tệp cấu hình tải từ mạng hoặc nguồn không tin cậy. Chỉ giữ CRC32 để phát hiện lỗi truyền dẫn vật lý ngẫu nhiên ở tầng lưu trữ hay mạng tin cậy."
+        knowledge: "CRC32 là mã kiểm tra dư vòng tuyến tính thiết kế để phát hiện lỗi bit ngẫu nhiên, hoàn toàn không có tính chất mật mã: kẻ tấn công dễ dàng sửa nội dung và tính lại đúng giá trị CRC32 hoặc bù bit để giữ nguyên checksum. Toàn vẹn trước đối thủ bắt buộc dùng hàm băm mật mã kèm khóa bí mật hoặc chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng băm file nhiều gigabyte bằng cách đọc toàn bộ file vào RAM, khiến worker hết bộ nhớ khi nhiều tác vụ kiểm tra artifact chạy đồng thời."
+        resolve: "Áp dụng mô hình băm luồng (streaming hash API theo chu trình khởi tạo, cập nhật từng khối đệm cố định ví dụ 64KB đến 1MB, và kết xuất cuối) để tính digest với mức tiêu thụ RAM hằng số O(1) bất kể kích thước tệp, kết hợp giới hạn đồng thời tác vụ I/O trên worker."
+        knowledge: "Các hàm băm mật mã chuẩn (SHA-2, SHA-3, BLAKE2/BLAKE3) xử lý dữ liệu theo từng khối nối tiếp (iterative hoặc Merkle tree), cho phép cập nhật trạng thái nội bộ theo luồng mà không cần nạp toàn bộ thông điệp vào bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hai hệ thống tính SHA-256 trên cùng một JSON nhưng kết quả khác nhau vì thiếu canonicalization thống nhất cho thứ tự key, khoảng trắng và cách biểu diễn số."
+        resolve: "Áp dụng chuẩn JSON Canonicalization Scheme (RFC 8785 - JCS) ở cả bên tạo và bên kiểm tra trước khi băm, hoặc chuyển sang ký và băm trực tiếp trên chuỗi byte gốc trước khi phân tích (như đóng gói payload nguyên bản) để tránh serialize lại dữ liệu có cấu trúc."
+        knowledge: "Hàm băm hoạt động ở cấp độ chuỗi byte chính xác từng bit, trong khi JSON là định dạng ngữ nghĩa cho phép nhiều cách biểu diễn byte khác nhau (thứ tự khóa, khoảng trắng, escape ký tự Unicode, 1.0 so với 1). Canonicalization biến đổi cấu trúc về một dạng byte duy nhất tất định trước khi băm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống ký XML canonicalize tài liệu trước khi ký nhưng verifier canonicalize theo quy tắc namespace khác, dẫn đến chữ ký không xác minh được dù dữ liệu nghiệp vụ nhìn giống nhau."
+        resolve: "Chuẩn hóa chính xác thuật toán canonicalization (như Exclusive XML Canonicalization c14n11 hoặc XML-C14N kèm danh sách InclusiveNamespaces) thống nhất trong đặc tả giao thức giữa signer và verifier; kiểm thử liên thông bằng bộ test vector chung giữa hai hệ thống."
+        knowledge: "Chuẩn hóa XML (XML C14N) rất nhạy cảm với cách xử lý namespace kế thừa, thuộc tính mặc định và khoảng trắng; chỉ một khác biệt nhỏ trong thuật toán C14N hoặc xử lý DOM sẽ tạo ra chuỗi byte khác nhau, làm chữ ký hợp lệ bị từ chối hoặc mở ra lỗ hổng XML Signature Wrapping nếu chọn sai phạm vi tham chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Giới hạn Hash Công khai, Thuật toán Hash, Salt và Mật khẩu"
+    cases:
+      - index: 0
+        situation: "API dùng `SHA256(secret || message)` làm cơ chế xác thực request; attacker khai thác length extension trên cấu trúc hash phù hợp để tạo message mở rộng với digest hợp lệ."
+        resolve: "Thay thế ngay cấu trúc tự nối SHA256(secret || message) bằng thuật toán MAC chuẩn được chứng minh an toàn như HMAC-SHA-256 (hoặc KMAC hay BLAKE2/BLAKE3 keyed mode), đồng thời phối hợp xoay khóa bí mật cũ vì các chuỗi nối mở rộng có thể đã được tạo trước đó."
+        knowledge: "Các hàm băm dựa trên cấu trúc Merkle-Damgard (MD5, SHA-1, SHA-256, SHA-512) dễ bị tấn công Length Extension Attack: biết H(secret || m) và độ dài secret, kẻ tấn công có thể tính hợp lệ H(secret || m || padding || m') mà không cần biết secret. HMAC bọc hai lớp khóa nên miễn nhiễm hoàn toàn với length extension."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm thay hash thường bằng keyed hash nhưng dùng cùng một secret key cho định danh nội dung công khai và xác thực nội bộ, khiến hai ngữ cảnh bảo mật bị trộn lẫn."
+        resolve: "Tách biệt hoàn toàn các khóa theo mục đích và ngữ cảnh sử dụng (key separation): dẫn xuất hai khóa con độc lập từ khóa gốc thông qua KDF (như HKDF với tham số info phân biệt rõ mục đích công khai và xác thực nội bộ) hoặc cấp hai khóa hoàn toàn riêng biệt."
+        knowledge: "Dùng chung một khóa mật mã cho hai ngữ cảnh bảo mật khác nhau (key reuse / domain confusion) có thể cho phép kẻ tấn công lấy đầu ra hợp lệ từ chức năng định danh công khai để giả mạo thẻ xác thực nội bộ (cross-protocol attack)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ dùng hash công khai để xác minh webhook và cho rằng attacker không thể giả mạo digest, dù bất kỳ ai cũng có thể tính lại hash sau khi sửa payload."
+        resolve: "Chuyển cơ chế xác minh webhook sang HMAC-SHA-256 sử dụng khóa bí mật chia sẻ riêng cho từng điểm nhận (hoặc chữ ký số bất đối xứng như Ed25519 do bên gửi ký), kết hợp kiểm tra chữ ký theo thời gian hằng số và chống phát lại bằng timestamp."
+        knowledge: "Hàm băm không khóa (unkeyed hash) không chứa bí mật nên bất kỳ ai biết công thức đều tính được digest mới cho payload bị sửa. Xác thực nguồn gốc webhook bắt buộc phải dựa trên bí mật chia sẻ (MAC) hoặc khóa riêng (chữ ký số)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Kho artifact dùng digest làm content address nhưng không xác minh nguồn gốc nhà phát hành; gói độc hại được tải lên cùng digest được tham chiếu bởi một manifest không được xác thực."
+        resolve: "Bổ sung xác thực nguồn gốc ở tầng manifest và phân phối: ký số manifest chứa danh sách (artifact_name, sha256_digest) bằng khóa tin cậy của nhà phát hành, và chặn mọi tham chiếu tới manifest hoặc upload chưa qua xác thực người phát hành."
+        knowledge: "Content-addressable storage bằng SHA-256 chỉ bảo đảm dữ liệu khớp với digest được yêu cầu, không bảo đảm ai là tác giả của manifest trỏ tới digest đó. Nếu manifest có thể bị giả mạo hoặc thay thế, kẻ tấn công chỉ cần trỏ manifest tới digest của gói độc hại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm chọn SHA-3 (SHA3-256) nhưng thư viện đối tác chỉ hỗ trợ SHA-256, và hai bên không thống nhất thuật toán trong metadata nên không thể xác minh digest liên nền tảng."
+        resolve: "Thống nhất hợp đồng giao diện rõ ràng giữa hai bên: bổ sung trường định danh thuật toán tường minh vào metadata hoặc header (như sha-256 hoặc sha3-256), đàm phán chọn thuật toán giao nhau được cả hai hỗ trợ (ưu tiên SHA-256 nếu cần tương thích rộng) và kiểm thử liên thông."
+        knowledge: "SHA-256 (thuộc họ SHA-2) và SHA3-256 (thuộc họ Keccak/SHA-3) là hai thuật toán khác nhau hoàn toàn về cấu trúc và kết quả dù cùng độ dài 256 bit. Đặc tả giao thức tích hợp luôn cần tường minh hóa định danh thuật toán (algorithm agility) thay vì ngầm định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống cần tạo output có độ dài linh hoạt nhưng dùng SHA-256 rồi cắt hoặc nối nhiều digest theo cách tự thiết kế thay vì dùng XOF như SHAKE với quy tắc rõ ràng."
+        resolve: "Thay thế cơ chế nối hay băm tự chế bằng Extendable-Output Function (XOF) chuẩn như SHAKE128/SHAKE256 (FIPS 202) hoặc dùng HKDF-Expand khi cần mở rộng vật liệu khóa độ dài tùy ý, đồng thời ghi rõ độ dài output và chuỗi phân tách miền (domain separation) trong đặc tả."
+        knowledge: "Tự nối nhiều đầu ra hash hoặc cắt bớt thiếu phân tích an toàn dễ gây thiên lệch, va chạm prefix hoặc mất tính độc lập giữa các khối dữ liệu. XOF chuẩn như SHAKE được thiết kế để sinh chuỗi giả ngẫu nhiên an toàn với độ dài đầu ra tùy chọn mà mỗi độ dài vẫn giữ tính chất bảo mật xác định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Pipeline xử lý song song bằng BLAKE3 nhưng các node khác nhau dùng mode hash, keyed hoặc derive-key và context không thống nhất, khiến digest artifact khác nhau."
+        resolve: "Chuẩn hóa cấu hình chế độ hoạt động của BLAKE3 trên toàn bộ pipeline: dùng hash cho định danh công khai thuần túy, keyed_hash khi cần MAC với khóa 256 bit, và derive_key kèm chuỗi context cố định cho dẫn xuất khóa; đóng gói cấu hình mode và phiên bản thuật toán vào metadata của tác vụ."
+        knowledge: "BLAKE3 phân tách các chế độ (standard hash, keyed hash, key derivation) bằng các cờ miền (domain separation flags) ngay trong hàm nén để đảm bảo các chế độ không bao giờ xung đột đầu ra. Sai khác mode hoặc chuỗi context tất yếu tạo ra digest khác nhau dù cùng dữ liệu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng dùng salt cố định giống nhau cho mọi đối tượng và nhầm salt là secret key, nên các giá trị giống nhau vẫn dễ bị liên kết và cơ chế xác thực nguồn gốc không được cung cấp."
+        resolve: "Phân tách đúng mục đích thiết kế: nếu cần chống liên kết và bảng cầu vồng cho dữ liệu lưu trữ, tạo salt ngẫu nhiên duy nhất cho từng bản ghi; nếu cần xác thực nguồn gốc hoặc chống truy vấn từ kẻ ngoài khi đầu vào hữu hạn, sử dụng secret key bí mật với HMAC thay cho salt công khai."
+        knowledge: "Salt là giá trị ngẫu nhiên không bí mật dùng để cá thể hóa phép băm và ngăn tấn công tiền tính toán (rainbow table), không phải khóa bí mật dùng để xác thực. Dùng salt tĩnh dùng chung làm mọi đầu vào giống nhau vẫn cho ra cùng một hash (rò rỉ tính trùng lặp) và không ngăn được kẻ ngoài tính lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm dùng hash mật mã thông thường cho mật khẩu người dùng vì SHA-256 nhanh, làm việc thử đoán mật khẩu ngoại tuyến trở nên rẻ khi cơ sở dữ liệu bị lộ."
+        resolve: "Di trú cơ chế lưu mật khẩu sang thuật toán băm mật khẩu tốn tài nguyên chuyên dụng (Password Hashing / KDF) như Argon2id (ưu tiên), scrypt hoặc bcrypt với salt ngẫu nhiên 128 bit riêng cho mỗi tài khoản và tham số bộ nhớ và thời gian đủ lớn; chuyển đổi dần khi người dùng đăng nhập."
+        knowledge: "Hàm băm tổng quát như SHA-256 hay BLAKE3 được tối ưu để chạy cực nhanh trên GPU/ASIC (hàng tỷ phép thử mỗi giây), biến việc bẻ khóa mật khẩu con người trở nên dễ dàng. Băm mật khẩu đòi hỏi memory-hard function (như Argon2id) để làm chậm tối đa tấn công brute-force ngoại tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế MAC, So sánh Constant-Time và Dẫn xuất/Xoay vòng Khóa"
+    cases:
+      - index: 0
+        situation: "Một giao thức tạo MAC bằng cách nối secret key vào cuối message rồi băm với SHA-256, nhưng thiết kế không có phân tích an toàn cho cấu trúc keyed hash tự chế."
+        resolve: "Loại bỏ cấu trúc tự chế H(message || key) và thay bằng thuật toán MAC chuẩn hóa đã qua thẩm định như HMAC-SHA-256 (RFC 2104) hoặc KMAC256; lập kế hoạch chuyển đổi có hỗ trợ song song phiên bản envelope để không làm gián đoạn client đang chạy."
+        knowledge: "Dù H(message || key) tránh được length extension attack, nó vẫn phụ thuộc vào tính kháng va chạm của hàm băm nền (nếu tìm được va chạm trên message hoặc tiền ảnh nội bộ ở các hàm yếu thì tag vẫn bị tấn công). HMAC có chứng minh an toàn dựa trên tính PRF của hàm nén ngay cả khi hàm băm nền suy yếu khả năng kháng va chạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Webhook receiver xác minh HMAC nhưng không dùng constant-time comparison và dừng tại byte khác đầu tiên, tạo khác biệt thời gian có thể quan sát qua nhiều lần gửi."
+        resolve: "Thay phép so sánh chuỗi hay mảng thông thường bằng hàm so sánh hằng số thời gian (constant-time equality comparison) trên hai mảng byte đã giải mã cùng độ dài ở phía receiver trước khi quyết định chấp nhận hoặc từ chối webhook."
+        knowledge: "So sánh từng byte và thoát sớm (early exit) tạo ra kênh kề thời gian (timing side-channel): kẻ tấn công có thể đo thời gian phản hồi trung bình để dò từng byte một của giá trị MAC hợp lệ mà chỉ tốn O(k * 256) phép thử thay vì 2^(8k)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API gateway dùng HMAC-SHA-256 nhưng các dịch vụ phía sau dùng HMAC-SHA-512 với cùng key identifier; request hợp lệ bị từ chối vì hai bên không thống nhất thuật toán và encoding tag."
+        resolve: "Gắn chặt thuật toán (HMAC-SHA-256), định dạng chuẩn hóa thông điệp và encoding của tag (hex chữ thường hoặc Base64URL không padding) vào cùng metadata của key_id và tài liệu hợp đồng API; cấu hình thống nhất giữa gateway và tất cả dịch vụ phía sau, kèm test vector liên dịch vụ trong CI."
+        knowledge: "MAC chỉ xác minh thành công khi cả bên tạo và bên kiểm tra khớp nhau tuyệt đối ở cả bốn yếu tố: khóa bí mật, thuật toán MAC, chuỗi byte đầu vào và cách mã hóa biểu diễn tag. Gắn key_id với thông tin thuật toán tường minh tránh lỗi cấu hình lệch giữa các tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống dùng HMAC tag bị cắt còn 32 bit để giảm kích thước header, nhưng lưu lượng xác minh rất lớn khiến xác suất giả mạo tích lũy không còn phù hợp với mức rủi ro."
+        resolve: "Mở rộng độ dài tag HMAC tối thiểu lên 128 bit (hoặc giữ nguyên 256 bit của HMAC-SHA-256 nếu kích thước header cho phép), kết hợp giới hạn số lần thử sai (rate limiting) theo nguồn và khóa để xác suất đoán mò thành công là không đáng kể trong toàn bộ vòng đời khóa."
+        knowledge: "Cắt ngắn tag MAC xuống t bit làm giảm xác suất chống giả mạo trực tiếp còn 2^(-t) cho mỗi lần thử. Với tag 32 bit, xác suất đoán trúng một lần là 1 trên 4 tỷ — đủ nhỏ cho vài lần thử nhưng hoàn toàn không an toàn trên API lưu lượng lớn thiếu giới hạn thử sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhiều tenant dùng chung một HMAC key cho webhook; khi một tenant làm lộ key, attacker có thể tạo request giả được chấp nhận cho các tenant còn lại."
+        resolve: "Cấp phát khóa bí mật HMAC riêng biệt cho từng tenant hoặc tích hợp webhook (hoặc dẫn xuất khóa riêng cho từng tenant_id từ khóa gốc qua HKDF nhưng vẫn ưu tiên khóa độc lập để thu hồi riêng lẻ), và xác minh tag theo đúng khóa gắn với tenant_id của endpoint nhận."
+        knowledge: "Dùng chung một khóa đối xứng cho nhiều khách hàng vi phạm nguyên tắc cô lập miền tin cậy (tenant isolation): bất kỳ tenant nào giữ khóa đều có quyền lực mật mã ngang nhau để giả mạo dữ liệu của tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội vận hành thực hiện key rotation cho HMAC ở sender nhưng receiver xóa key cũ ngay lập tức, khiến webhook đang trên đường truyền hoặc retry hợp lệ không thể được xác minh."
+        resolve: "Triển khai quy trình xoay vòng khóa HMAC có cửa sổ chồng lấp (grace period / dual-key verification) kèm key_id: (1) phân phối khóa mới tới receiver trước ở trạng thái sẵn sàng xác minh; (2) chuyển sender sang ký bằng khóa mới với key_id mới; (3) giữ khóa cũ ở trạng thái chỉ xác minh trên receiver trong suốt khoảng thời gian retry tối đa cộng TTL cửa sổ timestamp trước khi thu hồi hẳn."
+        knowledge: "Hệ thống bất đồng bộ như webhook luôn có độ trễ truyền tải và cơ chế gửi lại (retry queue). Xóa khóa cũ tức thì ngay khi sender đổi khóa làm đứt gãy xác minh cho các thông điệp hợp lệ đang nằm trong hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng dùng cùng một khóa gốc cho HMAC request, HMAC session token và MAC backup mà không dẫn xuất khóa riêng theo mục đích, tạo nguy cơ key reuse giữa các giao thức."
+        resolve: "Áp dụng KDF (như HKDF) để dẫn xuất các khóa con độc lập từ khóa gốc, trong đó tham số info mang chuỗi phân tách miền duy nhất cho từng mục đích (như api-request-hmac-v1, session-token-hmac-v1, backup-mac-v1). Nếu một khóa mục đích bị lộ hoặc cần xoay vòng, chỉ ảnh hưởng riêng miền đó."
+        knowledge: "Nguyên tắc phân tách khóa theo mục đích (Key Separation Principle) yêu cầu mỗi chức năng mật mã dùng một khóa độc lập về mặt tính toán. Tái sử dụng cùng một khóa cho nhiều giao thức dễ dẫn đến tấn công chuyển đổi giao thức chéo (cross-protocol confusion)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm tự dùng SHA-256 với tiền tố chuỗi để dẫn xuất nhiều khóa từ master secret nhưng không xác định salt, context và độ dài output theo một KDF chuẩn như HKDF."
+        resolve: "Thay thế hàm dẫn xuất tự viết bằng HKDF (RFC 5869: HKDF-Extract kết hợp salt nếu có với IKM, sau đó HKDF-Expand với chuỗi info mô tả đầy đủ ngữ cảnh gồm mục đích, phiên bản, tenant, thuật toán và độ dài khóa đầu ra L mong muốn)."
+        knowledge: "HKDF chuẩn hóa hai pha Extract-then-Expand dựa trên HMAC, giúp tập trung entropy từ nguồn bí mật đầu vào rồi mở rộng thành nhiều khóa độc lập có độ dài tùy ý gắn chặt với ngữ cảnh info. Tự nối tiền tố chuỗi dễ gặp lỗi ranh giới nối chuỗi (ambiguous concatenation) hoặc thiếu tính chứng minh bảo mật PRF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chuẩn hóa Payload, Phạm vi Ký Request và Chống Phát lại"
+    cases:
+      - index: 0
+        situation: "Hai hệ thống triển khai HMAC trên cùng message nhưng một bên chuẩn hóa newline và encoding UTF-8, bên kia giữ nguyên byte nhận được, khiến MAC mismatch khó chẩn đoán."
+        resolve: "Quy định rõ ràng trong đặc tả giao thức rằng MAC hoặc chữ ký luôn tính trực tiếp trên chuỗi byte nguyên thủy (raw wire bytes) đã mã hóa UTF-8 trước khi truyền và sau khi nhận, không tự động biến đổi CRLF/LF hay định dạng lại chuỗi trước bước xác minh; bổ sung test vector chứa ký tự Unicode và xuống dòng."
+        knowledge: "MAC xác thực chuỗi byte chính xác chứ không xác thực văn bản trừu tượng ở mức hiển thị. Bất kỳ chuyển đổi ngầm nào về bộ mã hóa (encoding) hoặc ký tự xuống dòng (CRLF so với LF) giữa lớp mạng và lớp ứng dụng đều làm thay đổi byte đầu vào và khiến MAC thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Webhook signer ký JSON sau khi parse và serialize lại, trong khi receiver xác minh raw request body; khác biệt thứ tự field hoặc số thập phân làm chữ ký thất bại."
+        resolve: "Bắt buộc cả bên gửi (signer) lẫn bên nhận (verifier) tính HMAC trên chính xác mảng byte thô (raw HTTP body) được gửi và nhận trên đường truyền, thực hiện bước xác minh chữ ký trước khi parse JSON thành đối tượng; chỉ sử dụng JCS canonicalization nếu giao thức bắt buộc đi qua tầng trung gian biến đổi JSON."
+        knowledge: "Các thư viện serialize JSON không bảo toàn thứ tự khóa, khoảng trắng, cách viết số thực (10.0 so với 10) hay escape chuỗi. Ký trên raw request body loại bỏ hoàn toàn sai lệch giữa serializer của các hệ thống khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API ký request chỉ gồm body nhưng bỏ qua HTTP method, path và query string, cho phép attacker chuyển một request hợp lệ sang endpoint khác trong cùng hệ thống."
+        resolve: "Mở rộng phạm vi dữ liệu đầu vào của chữ ký (signing string) theo chuẩn như HTTP Message Signatures (RFC 9421): bao gồm đầy đủ HTTP method, target URI (path và query string đã chuẩn hóa), các header thiết yếu (Host, Date/Timestamp, Content-Digest) và digest của body, phân tách các thành phần bằng dấu phân cách rõ ràng."
+        knowledge: "Nếu chỉ ký phần body mà bỏ qua ngữ cảnh định tuyến (method, path, query), chữ ký đó trở thành di động giữa các endpoint: kẻ tấn công có thể lấy một body đã ký từ API vô hại phát lại vào API hành động nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Webhook có HMAC hợp lệ bị replay attack nhiều lần vì receiver không ràng buộc timestamp hoặc nonce; thao tác thanh toán lặp lại dù payload chưa bị sửa."
+        resolve: "Đưa cặp trường timestamp (thời điểm gửi) và event_id hoặc nonce vào phần dữ liệu được ký HMAC; phía receiver phải xác minh chữ ký hợp lệ, kiểm tra timestamp nằm trong cửa sổ dung sai ngắn (ví dụ cộng trừ 5 phút) và kiểm tra event_id chưa từng được xử lý trước khi thực thi nghiệp vụ."
+        knowledge: "HMAC hay chữ ký số chỉ chứng minh tính toàn vẹn và nguồn gốc thông điệp tại thời điểm tạo, hoàn toàn không có khả năng tự chống phát lại (replay protection). Chống replay đòi hỏi kết hợp bằng chứng toàn vẹn với yếu tố tươi mới (freshness) gồm dấu thời gian và mã định danh duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Receiver kiểm tra timestamp của request ký nhưng không lưu nonce đã dùng, nên attacker phát lại cùng request nhiều lần trong cửa sổ thời gian được chấp nhận."
+        resolve: "Triển khai bộ lưu trữ nonce hoặc request-id đã tiêu thụ (replay cache, ví dụ trên kho key-value tốc độ cao) với TTL bằng chính độ rộng cửa sổ timestamp cho phép; sử dụng thao tác kiểm tra-và-ghi nguyên tử (SET IF NOT EXISTS) để từ chối ngay bất kỳ request nào lặp lại cùng nonce trong khoảng thời gian hợp lệ."
+        knowledge: "Cửa sổ timestamp chỉ giới hạn khoảng thời gian tấn công có thể diễn ra (giảm từ vĩnh viễn xuống vài phút), không chặn được phát lại ngay lập tức bên trong cửa sổ đó. Lưu vết nonce với TTL bằng đúng cửa sổ dung sai kết hợp lại thành cơ chế chống replay đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "CMAC, Poly1305, BLAKE2 và Phân biệt MAC với Chữ ký số"
+    cases:
+      - index: 0
+        situation: "Một hệ thống chọn CMAC-AES cho thiết bị hạn chế nhưng triển khai không thống nhất cách mã hóa block cuối và padding, khiến tag giữa firmware và server khác nhau."
+        resolve: "Thay thế đoạn tự cài đặt CMAC trên firmware và server bằng thư viện đã kiểm chứng theo đúng chuẩn NIST SP 800-38B (RFC 4493), kiểm tra đặc biệt logic tạo hai subkey K1/K2 và quy tắc phân biệt khối cuối đầy đủ (dùng K1, không pad) so với khối cuối chưa đầy đủ (pad 10*0 rồi XOR K2), và đối chiếu chéo bằng đầy đủ các test vector chính thức của RFC."
+        knowledge: "CMAC-AES (Cipher-based MAC) khắc phục lỗi nối khối của CBC-MAC bằng hai khóa con K1, K2 xử lý riêng cho thông điệp bội số 16 byte và thông điệp cần đệm. Sai sót ở thao tác dịch bit sinh K1/K2 hoặc xử lý thông điệp rỗng là nguyên nhân phổ biến khiến triển khai CMAC lệch nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Thiết bị IoT dùng Poly1305 với one-time key tái sử dụng cho nhiều message sau reconnect, làm mất giả định an toàn cốt lõi của MAC này."
+        resolve: "Cấm tuyệt đối việc dùng lại một khóa Poly1305 cho nhiều thông điệp: tích hợp Poly1305 theo đúng chuẩn AEAD ChaCha20-Poly1305 (RFC 8439) nơi mỗi thông điệp sử dụng một nonce duy nhất để sinh khóa Poly1305 một lần từ stream cipher, hoặc chuyển sang HMAC-SHA-256 hay BLAKE2s keyed mode nếu cần MAC tái sử dụng cùng một khóa tĩnh dài hạn qua các lần reconnect."
+        knowledge: "Poly1305 là bộ xác thực một lần (one-time Carter-Wegman MAC): nếu dùng cùng một khóa (r, s) cho hai thông điệp khác nhau, kẻ tấn công có thể thiết lập phương trình đa thức từ hai tag và khôi phục hoàn toàn khóa r, từ đó giả mạo tag cho bất kỳ thông điệp nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm dùng keyed mode của BLAKE2 cho một giao thức mới nhưng không ghi thuật toán, key version và context vào envelope, khiến các consumer khó xác minh và chuyển đổi phiên bản."
+        resolve: "Thiết kế envelope chuẩn cho thông điệp (ví dụ chứa alg, kid/key_version, ctx/domain, ts, nonce, payload, tag) và đưa phần header metadata quan trọng (alg, kid, ctx, ts, nonce) vào phạm vi dữ liệu được xác thực bởi BLAKE2 keyed MAC để chống sửa đổi metadata."
+        knowledge: "Tính linh hoạt thuật toán (crypto agility) đòi hỏi mọi thông điệp xác thực tự mô tả được phiên bản thuật toán và định danh khóa đang dùng, đồng thời phải bảo vệ toàn vẹn chính metadata đó (tương tự AAD trong AEAD) để tránh tấn công hạ cấp hoặc nhầm lẫn khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống chỉ cần xác thực nguồn gửi nhưng chọn cơ chế hash công khai thay vì MAC; bất kỳ bên nào có payload đều có thể tạo digest mà receiver chấp nhận."
+        resolve: "Nâng cấp từ hàm băm công khai sang MAC (như HMAC-SHA-256 với khóa bí mật chia sẻ giữa bên gửi và bên nhận) nếu chỉ cần xác thực song phương, hoặc chữ ký số (Ed25519/ECDSA) nếu có nhiều bên kiểm tra không cùng giữ bí mật."
+        knowledge: "Hàm băm công khai là phép biến đổi xác định không dùng khóa nên chỉ kiểm tra được tính toàn vẹn ngẫu nhiên (chống lỗi bit), không thể chứng minh nguồn gốc trước đối thủ chủ động. Xác thực nguồn gốc đòi hỏi ít nhất một bí mật mà kẻ tấn công không biết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội tích hợp nhầm MAC với chữ ký số và yêu cầu đối tác xác minh bằng public key dù HMAC cần cùng secret key ở cả bên tạo và bên kiểm tra."
+        resolve: "Làm rõ yêu cầu kiến trúc với đối tác: nếu mô hình yêu cầu bên thứ ba hoặc đối tác chỉ được xác minh mà không được phép tự ký giả (bất đối xứng), chuyển sang dùng chữ ký số (như Ed25519 hoặc RSA-PSS/ECDSA) kèm phát hành public key hoặc certificate; chỉ dùng HMAC khi hai bên hoàn toàn tin cậy lẫn nhau và chấp nhận chia sẻ chung secret key."
+        knowledge: "MAC dựa trên mật mã đối xứng (shared secret): bất kỳ ai có khóa để xác minh đều có thể tạo tag mới. Chữ ký số dựa trên mật mã bất đối xứng (cặp khóa private và public): chỉ chủ sở hữu private key ký được, còn mọi bên giữ public key đều xác minh được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức tuyên bố chữ ký HMAC cung cấp non-repudiation, dù mọi bên giữ shared secret đều có khả năng tạo tag hợp lệ."
+        resolve: "Sửa lại thiết kế và tuyên bố tuân thủ: thay HMAC bằng chữ ký số bất đối xứng (kết hợp khóa riêng giữ trong HSM của bên ký và chứng thư số X.509/chuỗi tin cậy cùng dấu thời gian tin cậy nếu cần giá trị pháp lý lâu dài) cho bất kỳ quy trình nào yêu cầu tính không chối bỏ (non-repudiation)."
+        knowledge: "Tính không chối bỏ (Non-repudiation) đòi hỏi bên gửi không thể chối bỏ đã tạo thông điệp và bên nhận không thể tự làm giả thông điệp đó để vu khống bên gửi. Với HMAC, vì cả hai bên (hoặc nhiều bên) đều giữ cùng một secret key nên bên nào cũng tự tạo được tag hợp lệ, không thể chứng minh trước bên thứ ba ai là người ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thuật toán Chữ ký số (RSA, ECDSA, Ed25519) và Sai sót Triển khai"
+    cases:
+      - index: 0
+        situation: "Dịch vụ ký RSA dùng cùng một API cho RSA encryption và RSA signature, dẫn đến nhóm phát triển áp dụng nhầm padding mã hóa vào quy trình xác minh chữ ký."
+        resolve: "Tách biệt hoàn toàn giao diện API, khóa và cấu hình padding cho hai chức năng: chỉ dùng RSA-PSS (hoặc PKCS#1 v1.5 signature khi bắt buộc tương thích) cho ký và xác minh chữ ký và OAEP cho mã hóa; thiết lập key usage tách biệt không dùng cùng một cặp khóa RSA cho cả mã hóa lẫn ký số."
+        knowledge: "Mã hóa RSA và chữ ký RSA sử dụng cùng phép toán lũy thừa modulo nhưng khác hoàn toàn về ngữ nghĩa mật mã và lược đồ đệm (OAEP cho mã hóa, PSS cho chữ ký). Dùng nhầm hàm hoặc dùng chung khóa giữa mã hóa và ký số có thể dẫn đến lỗ hổng giải mã hoặc giả mạo chữ ký chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhà phát hành dùng RSA PKCS#1 v1.5 signature cho hệ thống mới dù chính sách yêu cầu ưu tiên RSA-PSS và các thư viện triển khai đã hỗ trợ PSS."
+        resolve: "Cấu hình hệ thống phát hành mới sử dụng RSA-PSS (với hàm băm SHA-256 trở lên và độ dài salt bằng độ dài hash) hoặc Ed25519/ECDSA theo chuẩn hiện đại; thiết lập kiểm tra cấu hình tự động từ chối RSA PKCS#1 v1.5 cho các dịch vụ triển khai mới."
+        knowledge: "RSA-PSS (Probabilistic Signature Scheme, RFC 8017) có chứng minh an toàn chặt chẽ hơn và bổ sung yếu tố ngẫu nhiên (salt), tránh được các lỗi phân tích ASN.1 padding mong manh của PKCS#1 v1.5 (như lỗ hổng chữ ký giả mạo Bleichenbacher khi verifier kiểm tra padding không chặt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thiết bị ký ECDSA dùng bộ sinh nonce yếu; nhiều chữ ký cho thấy nonce có quan hệ dự đoán được và attacker có thể khôi phục private key."
+        resolve: "Chuyển quy trình ký ECDSA sang sử dụng deterministic nonce theo chuẩn RFC 6979 (sinh k tất định từ khóa riêng và hash thông điệp qua HMAC-DRBG) hoặc nâng cấp sang Ed25519 vốn loại bỏ hoàn toàn rủi ro RNG ở bước ký; đồng thời thu hồi ngay khóa riêng đã dùng trên thiết bị có RNG yếu."
+        knowledge: "Trong ECDSA, phương trình s = k^-1 (z + r*d) mod n làm lộ mối quan hệ tuyến tính với khóa riêng d nếu biết hoặc suy đoán được dù chỉ vài bit của nonce k (tấn công lattice / Hidden Number Problem). Dùng RFC 6979 loại bỏ sự phụ thuộc vào bộ sinh số ngẫu nhiên khi ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thư viện ECDSA vô tình tái sử dụng nonce khi ký hai message khác nhau, khiến hai chữ ký làm lộ thông tin đủ để tính private key."
+        resolve: "Thu hồi ngay lập tức cặp khóa ECDSA đã bị tái sử dụng nonce và các chứng thư hoặc artifact liên quan vì khóa riêng coi như đã bị lộ hoàn toàn; thay thế thư viện ký bằng phiên bản triển khai RFC 6979 deterministic ECDSA hoặc Ed25519 và bổ sung kiểm thử tự động kiểm tra tính khác biệt của r trên các thông điệp khác nhau."
+        knowledge: "Nếu hai chữ ký ECDSA (r, s1) và (r, s2) trên hai thông điệp khác nhau z1, z2 dùng chung một nonce k (nhận diện qua giá trị r trùng nhau), bất kỳ ai cũng tính được k = (z1 - z2) / (s1 - s2) mod n và từ đó giải trực tiếp ra khóa riêng d chỉ bằng vài phép toán sơ cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm triển khai ECDSA bằng nonce ngẫu nhiên nhưng không kiểm tra nguồn entropy lúc khởi động; thiết bị vừa boot tạo nhiều chữ ký với trạng thái random generator yếu."
+        resolve: "Sử dụng deterministic ECDSA (RFC 6979) hoặc Ed25519 để việc ký không phụ thuộc entropy lúc khởi động; nếu vẫn dùng RNG phần cứng cho việc sinh khóa hay ký ngẫu nhiên, bắt buộc chặn thao tác mật mã cho tới khi CSPRNG của hệ điều hành hoặc phần tử bảo mật báo đã nạp đủ entropy."
+        knowledge: "Thiết bị nhúng hoặc máy ảo mới khởi động thường rơi vào trạng thái cạn kiệt entropy (low-entropy boot state), khiến CSPRNG chưa được seed đủ sinh ra chuỗi nonce trùng lặp hoặc dự đoán được giữa các thiết bị hay các lần khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Verifier ECDSA chỉ chấp nhận một encoding fixed-width nhưng signer gửi chữ ký ASN.1 DER, khiến hai hệ thống bất đồng về cách biểu diễn chữ ký dù giá trị toán học hợp lệ."
+        resolve: "Chuẩn hóa rõ định dạng biểu diễn chữ ký trong đặc tả tích hợp giữa signer và verifier: sử dụng định dạng fixed-width raw (r || s) theo IEEE P1363 (phổ biến trong JWS/JWT) hoặc chuẩn ASN.1 DER (phổ biến trong X.509/OpenSSL), tránh đoán định dạng ngầm và thêm test vector định dạng giữa hai bên."
+        knowledge: "Chữ ký ECDSA về mặt toán học là cặp số nguyên (r, s), nhưng có hai chuẩn mã hóa byte phổ biến: ASN.1 DER (độ dài biến thiên có header TLV) và IEEE P1363 (nối cố định độ dài hai số r || s). Bất đồng chuẩn đóng gói làm xác minh thất bại dù khóa và thuật toán giống nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Parser chữ ký ECDSA chấp nhận cả biểu diễn high-S và low-S, tạo nhiều biểu diễn cho cùng thông điệp và gây vấn đề khi chữ ký được dùng làm định danh trong cache."
+        resolve: "Không dùng chuỗi byte chữ ký ECDSA thô làm khóa cache hoặc khóa chống trùng lặp (thay bằng hash của thông điệp hoặc ID nghiệp vụ); đồng thời chuẩn hóa bộ ký và xác minh luôn dùng dạng canonical low-S (S <= n/2) và từ chối chữ ký high-S để triệt tiêu tính dẻo chữ ký (signature malleability)."
+        knowledge: "Do tính đối xứng của đường cong elliptic, nếu (r, s) là chữ ký ECDSA hợp lệ thì (r, n - s) cũng hợp lệ về mặt toán học (signature malleability). Nếu hệ thống coi byte chữ ký là duy nhất (làm ID giao dịch hoặc khóa cache), kẻ tấn công có thể đổi sang dạng đối xứng để tạo định danh thứ hai hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng mới chọn Ed25519 nhưng hệ thống thiết bị cũ chỉ hỗ trợ thuật toán khác; quá trình rollout thiếu metadata thuật toán và kế hoạch tương thích verifier."
+        resolve: "Đặt trường định danh thuật toán (alg / kid) vào định dạng chữ ký hoặc manifest ngay từ đầu, duy trì chiến lược chuyển tiếp đa thuật toán có kiểm soát (ký song song hoặc chọn thuật toán theo năng lực thiết bị đã xác thực trong giai đoạn chuyển đổi, không cho phép hạ cấp xuống thuật toán bị cấm) và lập lịch ngừng hỗ trợ thiết bị hoặc thuật toán cũ."
+        knowledge: "Chuyển đổi thuật toán chữ ký (Cryptographic Agility) trong hệ sinh thái có thiết bị cũ đòi hỏi cơ chế định danh thuật toán tường minh và khả năng ký và xác minh chuyển tiếp mà vẫn chặn được tấn công hạ cấp xuống các thuật toán yếu đã lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng dùng Ed25519 nhưng verifier và signer không thống nhất giữa chế độ thuần, pre-hash hoặc context variant của EdDSA, dẫn đến xác minh thất bại."
+        resolve: "Đặc tả chính xác biến thể EdDSA được sử dụng theo RFC 8032 — mặc định ưu tiên PureEdDSA (Ed25519) thay vì Ed25519ph (pre-hash) hay Ed25519ctx trừ khi có yêu cầu dữ liệu cực lớn hoặc context riêng, và ghi rõ biến thể cùng tham số context trong hợp đồng tích hợp và test vector kiểm chứng."
+        knowledge: "RFC 8032 định nghĩa ba biến thể khác nhau cho Ed25519 (PureEdDSA, Ed25519ctx có chuỗi context và Ed25519ph băm SHA-512 trước thông điệp) với các chuỗi phân tách miền (dom2) khác nhau. Vì thế chữ ký sinh bởi Ed25519 thuần không bao giờ xác minh được bằng Ed25519ph."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Xác minh Chuỗi Tin cậy, Toàn vẹn Gói và Chống Hạ cấp / TOCTOU"
+    cases:
+      - index: 0
+        situation: "Verifier cho phép message tự khai báo thuật toán `none` hoặc thuật toán yếu và tự chọn cách xác minh theo metadata không đáng tin cậy, tạo đường algorithm downgrade."
+        resolve: "Cố định cấu hình thuật toán được phép (strict allowlist) ở phía verifier theo key_id hoặc chính sách cục bộ thay vì tin vào trường alg trong header chưa được xác thực; từ chối ngay mọi thông điệp khai báo alg none hoặc thuật toán ngoài danh sách cho phép trước khi xử lý payload."
+        knowledge: "Metadata thuật toán nằm trong header thông điệp là dữ liệu chưa được xác thực cho đến khi chữ ký kiểm chứng thành công. Nếu verifier dùng chính trường alg chưa tin cậy để điều phối thuật toán xác minh, kẻ tấn công có thể hạ cấp về none hoặc thuật toán yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Manifest phần mềm được ký hợp lệ nhưng không ràng buộc version và release channel; attacker phát lại bản cũ có chữ ký hợp lệ để hạ cấp thiết bị."
+        resolve: "Bổ sung các trường chống hạ cấp vào nội dung được ký của manifest gồm số phiên bản tăng đơn điệu (version / security_version), release_channel (prod/beta) và thời điểm hết hạn (expires); phía thiết bị lưu bộ đếm phiên bản bảo mật tối thiểu trong vùng lưu trữ chống sửa đổi (anti-rollback counter) và từ chối mọi gói có phiên bản thấp hơn hoặc sai channel."
+        knowledge: "Tấn công hạ cấp (Rollback / Downgrade Attack) sử dụng chính bản phần mềm cũ có chữ ký hợp lệ của nhà sản xuất để đưa thiết bị quay về phiên bản chứa lỗ hổng đã biết. Chữ ký số thuần túy không tự ngăn được phát lại bản cũ nếu thiếu kiểm tra tính đơn điệu phiên bản và thời hạn manifest (như mô hình TUF)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quy trình ký firmware xác minh signature trên file tạm, sau đó cài file được tải lại từ đường dẫn có thể bị thay đổi, tạo khoảng trống time-of-check/time-of-use."
+        resolve: "Xác minh chữ ký trực tiếp trên tệp nằm trong thư mục cô lập chỉ mình tiến trình cập nhật có quyền ghi (hoặc xác minh trong bộ nhớ hay file descriptor đã khóa quyền đọc-ghi), sau đó cài đặt trực tiếp từ chính file descriptor hoặc tệp đã xác minh đó mà không tải lại hay mở lại theo đường dẫn công cộng."
+        knowledge: "Khoảng hở giữa bước kiểm tra (Time-of-Check) và bước sử dụng (Time-of-Use - TOCTOU) cho phép tiến trình khác hoặc kẻ tấn công tráo đổi tệp (qua symlink hoặc ghi đè tệp tạm) sau khi chữ ký đã đạt nhưng trước khi firmware được nạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Chữ ký trên manifest hợp lệ nhưng manifest không ràng buộc digest của mọi thành phần tải xuống, nên một thư viện bên trong gói có thể bị thay thế mà verifier không phát hiện."
+        resolve: "Đưa hàm băm mật mã (SHA-256/SHA-512) và kích thước chính xác của mọi thành phần con (binary, thư viện, file cấu hình, script) vào trong cấu trúc manifest được ký số; trước khi cài đặt hoặc nạp bất kỳ tệp nào, phải kiểm tra khớp digest của tệp đó với danh sách trong manifest đã xác minh chữ ký."
+        knowledge: "Chữ ký số chỉ bảo vệ đúng phạm vi dữ liệu nằm trong phần đã ký. Nếu manifest được ký nhưng các tệp thực thi phụ thuộc không được băm và ràng buộc vào manifest đó, tính toàn vẹn chuỗi cung ứng gói bị đứt gãy (partial signing vulnerability)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Verifier kiểm tra chữ ký bằng public key lấy trực tiếp từ cùng gói tải xuống, nhưng không có certificate chain, pinning hoặc trust store độc lập để xác thực signer."
+        resolve: "Lưu giữ khóa công khai gốc (root public key) hoặc chứng thư CA tin cậy sẵn trong vùng lưu trữ chỉ đọc độc lập (trust store / pinned key) trên thiết bị verifier, và chỉ chấp nhận khóa ký của gói nếu khóa đó khớp trực tiếp trust store hoặc có chuỗi chứng thư X.509 hợp lệ dẫn về root tin cậy (kèm kiểm tra mục đích Extended Key Usage phù hợp)."
+        knowledge: "Đính kèm public key ngay trong gói chưa tin cậy mà không neo vào gốc tin cậy độc lập (trust anchor) đồng nghĩa với việc ai cũng tự tạo được cặp khóa mới, ký gói độc hại và đính kèm khóa công khai của chính mình để vượt qua xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Certificate chứa public signing key còn hạn nhưng đã bị thu hồi sau khi private key bị lộ; hệ thống xác minh chỉ kiểm tra chữ ký toán học mà không kiểm tra trạng thái tin cậy của certificate."
+        resolve: "Bổ sung bước kiểm tra trạng thái thu hồi chứng thư (CRL, OCSP hoặc danh sách thu hồi khóa phân phối định kỳ với thiết bị hạn chế mạng) vào quy trình xác minh chữ ký chứng thư, kết hợp dùng chứng thư ngắn hạn (short-lived certificates) hoặc cơ chế timestamping đáng tin cậy để phân biệt chữ ký tạo trước và sau thời điểm thu hồi."
+        knowledge: "Chữ ký toán học trên một chứng thư hết hiệu lực do bị thu hồi vẫn đúng về mặt số học cho đến ngày hết hạn gốc. Một bộ xác minh PKI đầy đủ phải kiểm tra cả toán học chữ ký, chuỗi tin cậy, thời hạn hiệu lực, mục đích khóa (KeyUsage) và trạng thái thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quản lý Khóa Ký (KMS/HSM), Xoay vòng Tin cậy, Audit và Kiểm thử"
+    cases:
+      - index: 0
+        situation: "Signing service giữ private key xuất được trong file cấu hình trên máy chủ ứng dụng thay vì quản lý qua KMS hoặc HSM, khiến người có quyền đọc filesystem có thể sao chép khóa và ký artifact giả."
+        resolve: "Di chuyển toàn bộ private signing key vào HSM hoặc dịch vụ KMS chuyên dụng với thuộc tính không cho phép xuất khóa (non-exportable key); ứng dụng ký chỉ gọi API ký của KMS/HSM qua xác thực mạnh (mTLS hoặc Workload Identity) để vật liệu khóa không bao giờ xuất hiện trong RAM hay filesystem máy chủ ứng dụng."
+        knowledge: "Nếu khóa riêng lưu dưới dạng tệp có thể đọc hoặc xuất trên máy chủ ứng dụng, bất kỳ lỗ hổng đọc tệp, sao lưu nhầm hoặc xâm nhập máy chủ nào cũng dẫn đến đánh cắp khóa bí mật vĩnh viễn mà không để lại dấu vết. HSM/KMS bảo đảm khóa riêng chỉ thực thi phép toán ký bên trong ranh giới phần cứng hoặc dịch vụ cô lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "HSM chỉ cho phép ký qua signing service nhưng policy cho phép mọi workload yêu cầu ký mọi payload, không ràng buộc loại artifact, tenant hoặc mục đích ký."
+        resolve: "Áp đặt kiểm soát truy cập chi tiết tại lớp signing service và chính sách KMS/HSM: tách riêng từng khóa cho từng loại artifact, môi trường hoặc tenant, yêu cầu xác thực danh tính workload gọi ký (pipeline phát hành cụ thể), chỉ ký cấu trúc manifest hoặc digest hợp lệ đã qua kiểm duyệt (không ký mù dữ liệu thô tùy ý) và áp dụng phê duyệt đa bên cho bản phát hành trọng yếu."
+        knowledge: "Một signing service mở cho mọi workload hoạt động như công cụ ký vạn năng (signing oracle): kẻ tấn công xâm nhập một workload cấp thấp có thể nhờ signing service ký hợp lệ cho mã độc hoặc dữ liệu của tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Private signing key bị compromise nhưng tổ chức chỉ đổi key cho bản phát hành mới, không thực hiện revocation cho key hoặc certificate cũ và không đánh giá lại artifact đã ký trong khoảng thời gian bị ảnh hưởng."
+        resolve: "Kích hoạt playbook ứng phó sự cố lộ khóa ký: lập tức thu hồi chứng thư hoặc khóa cũ (cập nhật CRL/OCSP và đẩy danh sách chặn key ID tới các verifier), sinh cặp khóa mới trong HSM, kiểm toán toàn bộ nhật ký ký từ thời điểm nghi ngờ bị xâm nhập để xác định các artifact không rõ nguồn gốc, ký lại toàn bộ artifact sạch bằng khóa mới và thông báo cho người dùng kiểm tra cập nhật."
+        knowledge: "Khác với xoay vòng khóa định kỳ, khóa bị thỏa hiệp vẫn tiếp tục được các verifier tin tưởng cho đến khi hết hạn nếu không được thu hồi tường minh. Mọi sản phẩm được ký trong khoảng thời gian khóa có nguy cơ bị lộ đều mất độ tin cậy và cần được rà soát lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Verifier nhận key identifier từ message và tra cứu đúng key nhưng không kiểm tra key thuộc tenant, issuer hoặc mục đích ký tương ứng, tạo nguy cơ key confusion."
+        resolve: "Xây dựng kho khóa có cấu trúc phân tầng gắn chặt key_id với đầy đủ thuộc tính ràng buộc (tenant_id, issuer, key_purpose, allowed_algorithm); khi xác minh, verifier phải truy vấn khóa theo bộ khóa ghép hoặc kiểm tra các thuộc tính ràng buộc của khóa khớp chính xác với ngữ cảnh thông điệp."
+        knowledge: "Chỉ dùng key_id toàn cục làm khóa tra cứu phẳng mở ra rủi ro Cross-Tenant hoặc Cross-Purpose Key Confusion: kẻ tấn công lấy key_id của một ngữ cảnh hợp lệ khác (hoặc môi trường thử nghiệm) để vượt qua xác minh ở ngữ cảnh mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một khóa MAC được xoay vòng nhưng hệ thống không giữ key version trong envelope; receiver thử mọi key cũ mới theo thứ tự và tạo đường xác minh không rõ ràng."
+        resolve: "Bắt buộc đưa trường kid hoặc key_version vào header của envelope được MAC bảo vệ và thực hiện tra cứu trực tiếp khóa tương ứng theo key_version (có kiểm tra khóa đó còn nằm trong danh sách active hoặc grace-period); loại bỏ vòng lặp thử lần lượt nhiều khóa."
+        knowledge: "Thử tuần tự nhiều khóa (trial verification) làm tăng tải CPU, dễ mở kẽ hở tấn công từ chối dịch vụ và gây ra rò rỉ thời gian (timing side-channel) giúp phân biệt thông điệp dùng khóa nào, đồng thời làm mờ dấu vết kiểm toán khi xoay vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Audit log của signing service chỉ ghi kết quả thành công mà không lưu signer identity, key version, artifact digest và lý do yêu cầu, khiến điều tra ký sai không thể truy vết."
+        resolve: "Ghi nhật ký kiểm toán bất biến cho mọi yêu cầu ký (cả thành công lẫn bị từ chối) với đầy đủ: thời gian, danh tính workload hoặc người yêu cầu (actor), mã quy trình build, key_id/key_version, hàm băm của payload hoặc artifact được ký, địa chỉ nguồn và trạng thái phê duyệt; đẩy log sang hệ thống lưu trữ chống sửa đổi (append-only SIEM)."
+        knowledge: "Khi phát hiện một artifact độc hại mang chữ ký hợp lệ của tổ chức, điều tra viên cần biết chính xác ai đã yêu cầu ký digest đó, vào lúc nào và bằng phiên bản khóa nào. Thiếu ngữ cảnh đầu vào trong signing audit log làm đứt gãy khả năng truy vết chuỗi cung ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm kiểm thử hash và chữ ký chỉ chạy happy path với một file mẫu, không có known-answer test, test vector liên thư viện hoặc trường hợp message bị thay đổi một byte."
+        resolve: "Bổ sung bộ kiểm thử mật mã toàn diện vào CI: (1) Known-Answer Tests (KAT) từ chuẩn NIST/RFC cho từng thuật toán; (2) test vector tương thích liên thư viện (như bộ Wycheproof vectors); (3) negative tests gồm sửa 1 bit payload, sửa 1 bit tag hoặc chữ ký, đổi thứ tự byte, dùng sai khóa, sai thuật toán và sai độ dài tag."
+        knowledge: "Lỗi triển khai mật mã (như sai padding, cắt bit, sai endianness hoặc bỏ qua kiểm tra điểm vô cực) hiếm khi lộ diện qua happy path tự sinh tự kiểm bằng cùng một thư viện. Chỉ đối chiếu với test vector chuẩn độc lập và thử nghiệm đột biến bit mới phát hiện được sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Verifier trả lỗi khác nhau cho key không tồn tại, MAC sai và chữ ký sai, làm lộ thông tin nội bộ có thể được attacker dùng để dò key hoặc tạo verification oracle."
+        resolve: "Chuẩn hóa thông điệp phản hồi ra bên ngoài về một mã lỗi xác thực chung duy nhất (ví dụ 401/403 Invalid signature or authentication tag) cho mọi nguyên nhân thất bại (kid không tồn tại, hết hạn, sai MAC, sai chữ ký), đồng thời đảm bảo thời gian xử lý cân bằng (tránh thoát sớm khi không tìm thấy kid nếu có nguy cơ lộ kid) và chỉ ghi chi tiết lý do thật vào log nội bộ an toàn."
+        knowledge: "Phản hồi lỗi chi tiết biến verifier thành oracle dò thông tin nội bộ (key enumeration oracle / padding oracle): kẻ tấn công phân biệt được khi nào đoán đúng key_id hoặc khi nào bước giải mã cấu trúc ASN.1 thành công nhưng sai giá trị chữ ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []

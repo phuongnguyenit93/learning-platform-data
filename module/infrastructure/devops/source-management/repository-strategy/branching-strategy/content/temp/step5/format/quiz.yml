@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "So sánh Trunk-Based Development, GitHub Flow và GitFlow"
+    questions:
+      - index: 0
+        question: "Một nhóm triển khai nhiều lần mỗi ngày nhưng thường mất hai tuần để gộp các feature branch. Thực hành nào gần với trunk-based development nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia thay đổi nhỏ, tích hợp thường xuyên vào trunk qua nhánh ngắn."
+            explanation: "Đúng vì Trunk-Based Development (TBD) yêu cầu các thành viên tích hợp liên tục các thay đổi nhỏ vào nhánh chính (trunk) ít nhất mỗi ngày một lần hoặc qua nhánh ngắn hạn (short-lived branch) đã chạy CI."
+          - id: "B"
+            answer: "Giữ feature branch riêng đến khi hoàn tất toàn bộ epic rồi mới merge."
+            explanation: "Sai vì giữ nhánh tính năng dài ngày tới khi hoàn tất cả epic làm tăng sai lệch mã nguồn, gây xung đột lớn lúc gộp và cản trở triển khai liên tục."
+          - id: "C"
+            answer: "Thêm nhánh develop dài hạn làm điểm tích hợp duy nhất theo tháng."
+            explanation: "Sai vì thêm nhánh `develop` tích hợp theo chu kỳ hàng tháng là mô hình nhánh dài hạn kiểu GitFlow, làm chậm tốc độ tích hợp nhiều lần mỗi ngày."
+          - id: "D"
+            answer: "Tạo nhánh release cho từng developer để tránh va chạm trong ngày."
+            explanation: "Sai vì tạo nhánh phát hành riêng cho từng lập trình viên làm phân mảnh mã nguồn, trì hoãn phát hiện lỗi tích hợp giữa các thành viên."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một repository áp dụng GitHub Flow và muốn nhánh chính luôn có thể phát hành. Quy trình thay đổi tính năng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo feature từ develop, chờ kỳ release để merge sang main."
+            explanation: "Sai vì GitHub Flow không có nhánh `develop` hay chu kỳ gom release; mọi nhánh công việc đều tách trực tiếp từ `main` và hợp nhất lại `main`."
+          - id: "B"
+            answer: "Gộp thẳng vào main rồi gửi pull request để kiểm tra lại."
+            explanation: "Sai vì gộp thẳng vào `main` trước khi kiểm tra phá vỡ quy tắc giữ nhánh `main` luôn ổn định và sẵn sàng triển khai."
+          - id: "C"
+            answer: "Tạo nhánh từ main, mở PR, chạy CI/review rồi merge vào main."
+            explanation: "Đúng vì trong GitHub Flow, mỗi thay đổi được tách nhánh ngắn hạn từ `main`, mở pull request để chạy kiểm thử CI và code review, sau đó merge lại `main` và triển khai."
+          - id: "D"
+            answer: "Tạo release branch trước mỗi PR rồi chỉ merge khi đủ kế hoạch sprint."
+            explanation: "Sai vì tạo release branch cho từng PR hoặc gom theo sprint đi ngược lại sự tinh gọn và triển khai liên tục của GitHub Flow."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Theo GitFlow, cặp vai trò nào mô tả đúng hai nhánh lâu dài `main` và `develop`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`main` chứa thử nghiệm hằng ngày; `develop` giữ bản production ổn định."
+            explanation: "Sai vì vai trò bị đảo ngược: trong GitFlow, `main` mới là nhánh lưu lịch sử các bản phát hành production ổn định, còn `develop` là nhánh tích hợp hằng ngày."
+          - id: "B"
+            answer: "`main` theo dõi release đã phát hành; `develop` tích hợp tính năng."
+            explanation: "Đúng vì theo GitFlow chuẩn, hai nhánh lâu dài gồm `main` (chỉ chứa mã nguồn đã phát hành chính thức kèm tag phiên bản) và `develop` (nơi tích hợp các nhánh tính năng hoàn thành)."
+          - id: "C"
+            answer: "`main` lưu hotfix chưa kiểm thử; `develop` chỉ lưu Git tag."
+            explanation: "Sai vì hotfix sau khi kiểm thử mới được merge vào `main` kèm tag, và `develop` lưu đầy đủ lịch sử tích hợp mã nguồn chứ không chỉ lưu Git tag."
+          - id: "D"
+            answer: "`main` dùng cho PR tạm thời; `develop` dùng để lưu artifact."
+            explanation: "Sai vì GitFlow không dùng `main` cho PR tạm thời hay dùng nhánh Git `develop` làm kho lưu trữ build artifact."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Production gặp lỗi nghiêm trọng khi `develop` đã chứa tính năng chưa phát hành. Với GitFlow, nên tạo và tích hợp hotfix thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách hotfix từ develop, merge về develop và chờ đợt release mới."
+            explanation: "Sai vì tách hotfix từ `develop` sẽ vô tình kéo theo cả các tính năng chưa sẵn sàng phát hành lên production cùng bản vá khẩn cấp."
+          - id: "B"
+            answer: "Chỉnh trực tiếp trên main, không đồng bộ bản sửa với develop."
+            explanation: "Sai vì sửa trực tiếp trên `main` mà không đưa bản vá về `develop` khiến lỗi cũ tái xuất hiện ở lần phát hành tiếp theo từ `develop`."
+          - id: "C"
+            answer: "Tách hotfix từ main, phát hành từ main và đưa sửa đổi vào develop."
+            explanation: "Đúng vì trong GitFlow, nhánh `hotfix` phải tách từ `main` (đang chạy trên production) để sửa độc lập với `develop`, sau đó merge vào `main` để phát hành ngay và merge ngược lại `develop` (hoặc nhánh `release` đang mở) để không bị mất bản vá."
+          - id: "D"
+            answer: "Đưa sửa lỗi vào feature branch dài hạn và đóng PR release hiện tại."
+            explanation: "Sai vì đưa bản sửa khẩn cấp vào nhánh tính năng dài hạn không giải quyết được sự cố đang diễn ra trên production."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Feature flags, bảo vệ nhánh, merge queue và giảm xung đột"
+    questions:
+      - index: 0
+        question: "Nhóm dùng trunk-based nhưng tính năng thanh toán mới chưa đủ điều kiện bật cho khách hàng. Cách nào vẫn giữ trunk ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa thay đổi nhỏ lên trunk sau CI, ẩn luồng mới sau feature flag."
+            explanation: "Đúng vì trong Trunk-Based Development, feature flag cho phép tách rời thời điểm tích hợp mã (deployment) với thời điểm kích hoạt cho người dùng (release), giữ nhánh trunk luôn chạy ổn định và vượt qua CI."
+          - id: "B"
+            answer: "Để nhánh tính năng tồn tại đến ngày toàn bộ thay đổi được bật."
+            explanation: "Sai vì giữ nhánh tính năng tồn tại dài ngày làm mất bản chất tích hợp liên tục của TBD và tích tụ rủi ro xung đột khi merge."
+          - id: "C"
+            answer: "Bỏ kiểm thử trên trunk cho đến khi luồng mới đủ chức năng."
+            explanation: "Sai vì bỏ kiểm thử trên trunk làm mất mạng lưới an toàn CI và có thể đẩy lỗi sang các luồng chức năng khác đang chạy."
+          - id: "D"
+            answer: "Merge tính năng vào trunk rồi yêu cầu vận hành tắt mọi triển khai."
+            explanation: "Sai vì đóng băng toàn bộ hoạt động triển khai chỉ để chờ một tính năng chưa hoàn thiện làm tê liệt nhịp phát hành của cả nhóm."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Repository bảo vệ `main` để tránh thay đổi thiếu kiểm chứng. Bộ điều kiện nào giúp kiểm soát chất lượng trước merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu PR được review và required CI checks đạt trước merge."
+            explanation: "Đúng vì quy tắc bảo vệ nhánh (branch protection) yêu cầu pull request được review tối thiểu theo quy định và các bài kiểm thử CI bắt buộc (required status checks) đều đạt giúp ngăn mã lỗi lọt vào `main`."
+          - id: "B"
+            answer: "Cho phép push thẳng vào main nếu tác giả tự kiểm thử local."
+            explanation: "Sai vì cho phép push thẳng vào `main` chỉ dựa trên kiểm thử local không bảo đảm đồng nhất môi trường và dễ bỏ sót kiểm tra tích hợp chung."
+          - id: "C"
+            answer: "Chỉ yêu cầu Git tag được ký sau khi code đã lên main."
+            explanation: "Sai vì ký Git tag sau khi code đã lên `main` chỉ xác thực nguồn gốc phát hành về sau, không ngăn được thay đổi lỗi đi vào `main` trước đó."
+          - id: "D"
+            answer: "Chỉ yêu cầu pipeline chạy, không phụ thuộc kết quả kiểm thử."
+            explanation: "Sai vì nếu chỉ yêu cầu pipeline chạy mà không bắt buộc kết quả kiểm thử phải thành công (pass) thì mã lỗi vẫn có thể được merge."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Hai PR riêng lẻ đều vượt CI nhưng kết hợp vào main lại gây lỗi tích hợp. Cơ chế nào giảm rủi ro này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ kiểm thử CI nếu hai PR đã có approval từ reviewer."
+            explanation: "Sai vì bỏ qua kiểm thử CI làm tăng thêm khả năng đưa xung đột logic hoặc lỗi tích hợp vào `main` dù reviewer đã duyệt từng phần."
+          - id: "B"
+            answer: "Giữ hai PR trên nhánh dài hạn và merge cùng một lúc thủ công."
+            explanation: "Sai vì giữ PR trên nhánh dài ngày và merge thủ công cùng lúc càng làm diff lớn và không tự động chạy kiểm thử trên trạng thái hợp nhất chung."
+          - id: "C"
+            answer: "Dùng merge queue kiểm tra trạng thái tích hợp dự kiến trước merge."
+            explanation: "Đúng vì Merge Queue tự động gom PR vào hàng đợi, tạo nhánh tạm chứa trạng thái kết hợp dự kiến với `main` hiện tại (và các PR đứng trước) để chạy CI trước khi hoàn tất merge, loại bỏ lỗi xung đột ngữ nghĩa giữa hai PR xanh độc lập."
+          - id: "D"
+            answer: "Cho phép merge trước rồi chạy test ở đợt release tiếp theo."
+            explanation: "Sai vì để lỗi tích hợp lọt vào `main` rồi mới kiểm tra ở kỳ release làm hỏng sự ổn định của nhánh chính và chặn các lập trình viên khác."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hai nhóm sửa cùng lớp trong các nhánh kéo dài hơn một tháng và liên tục xung đột. Cách nào giảm chi phí hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng băng trunk đến khi các feature branch đều hoàn thiện."
+            explanation: "Sai vì đóng băng trunk khiến mọi công việc khác phải dừng lại và không xử lý được phần mã đã phân kỳ suốt một tháng trên các nhánh dài hạn."
+          - id: "B"
+            answer: "Giữ mỗi nhóm một nhánh chính để tránh cùng sửa một repository."
+            explanation: "Sai vì tách thành nhiều nhánh chính độc lập cho từng nhóm chỉ trì hoãn việc tích hợp, cuối cùng vẫn phải đối mặt với xung đột lớn khi ghép lại."
+          - id: "C"
+            answer: "Tự động ưu tiên thay đổi ở nhánh merge trước và bỏ nhánh còn lại."
+            explanation: "Sai vì tự động giữ thay đổi của nhánh merge trước và vứt bỏ thay đổi của nhánh sau sẽ làm mất chức năng hoặc phá hỏng logic nghiệp vụ của nhóm còn lại."
+          - id: "D"
+            answer: "Chia PR nhỏ, cập nhật trunk sớm, giải xung đột rồi chạy CI."
+            explanation: "Đúng vì chia nhỏ pull request giúp giảm phạm vi thay đổi, còn đồng bộ (merge/rebase) với trunk thường xuyên giúp phát hiện sớm, giải quyết từng xung đột nhỏ và chạy CI kiểm chứng ngay."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Hoàn tác an toàn, release branch, squash merge và backport"
+    questions:
+      - index: 0
+        question: "Một commit đã merge vào `main` dùng chung gây lỗi sản xuất, nhưng lịch sử đã được đồng nghiệp kéo về. Cách hoàn tác an toàn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Force-push main lùi về commit cũ để xóa lịch sử lỗi."
+            explanation: "Sai vì `git push --force` viết lại lịch sử nhánh `main` dùng chung, gây lệch lịch sử và xung đột phức tạp cho tất cả đồng nghiệp đã kéo commit cũ về máy."
+          - id: "B"
+            answer: "Amend commit gốc rồi yêu cầu mọi người reset nhánh local theo SHA mới."
+            explanation: "Sai vì dùng `git commit --amend` cũng làm thay đổi SHA lịch sử trên nhánh chung, buộc mọi thành viên phải can thiệp reset nhánh local rất dễ mất công việc."
+          - id: "C"
+            answer: "Tạo commit revert thông qua quy trình review để giữ lịch sử."
+            explanation: "Đúng vì `git revert` tạo một commit mới đảo ngược chính xác thay đổi của commit lỗi mà vẫn giữ nguyên lịch sử cũ; đi qua PR review và CI bảo đảm bản hoàn tác không gây lỗi phụ."
+          - id: "D"
+            answer: "Xóa nhánh main trên remote rồi tạo lại từ tag ổn định."
+            explanation: "Sai vì xóa nhánh `main` trên remote rồi dựng lại từ tag cũ sẽ làm mất toàn bộ các commit hợp lệ khác đã được merge sau tag đó và làm gián đoạn đồng bộ của cả nhóm."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với GitFlow, đội muốn đóng băng phạm vi một bản phát hành trong khi `develop` tiếp tục nhận tính năng mới. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo release branch từ develop để ổn định bản phát hành trước merge."
+            explanation: "Đúng vì trong GitFlow, khi `develop` đã đủ tính năng cho đợt phát hành, nhóm tách nhánh `release` để kiểm thử, sửa lỗi nhỏ và cập nhật metadata phát hành mà vẫn cho phép `develop` tiếp nhận tính năng cho chu kỳ tiếp theo."
+          - id: "B"
+            answer: "Tạo hotfix branch từ main để gom mọi tính năng cho release mới."
+            explanation: "Sai vì `hotfix` tách từ `main` chỉ dùng để vá khẩn cấp lỗi trên production, không phải nơi gom tính năng mới từ `develop`."
+          - id: "C"
+            answer: "Đổi tên develop thành main để tạm ngừng việc hợp nhất tính năng."
+            explanation: "Sai vì đổi tên `develop` thành `main` phá vỡ cấu trúc quy ước nhánh của GitFlow, mất lịch sử phát hành trước đó và không đóng băng phạm vi riêng lẻ."
+          - id: "D"
+            answer: "Giữ toàn bộ tính năng trên main và ổn định bằng Git tag tạm thời."
+            explanation: "Sai vì đưa tính năng đang phát triển lên `main` rồi dùng tag tạm thời vi phạm nguyên tắc giữ `main` luôn ổn định của GitFlow."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Đội bật squash merge cho PR lên `main`. Tác động nào đúng với lịch sử commit trên nhánh đích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi commit ở nhánh nguồn luôn được bảo toàn nguyên SHA trên nhánh main."
+            explanation: "Sai vì giữ nguyên từng commit và SHA gốc là hành vi của merge commit thông thường hoặc rebase/fast-forward, không phải squash merge."
+          - id: "B"
+            answer: "Git sẽ tạo một merge commit chứa đủ tất cả commit gốc trên main."
+            explanation: "Sai vì squash merge gộp các thay đổi lại thành một commit đơn trên `main` chứ không giữ toàn bộ chuỗi commit gốc kèm merge commit hai cha."
+          - id: "C"
+            answer: "Git tự động rebase mọi commit rồi bắt buộc tạo release tag."
+            explanation: "Sai vì squash merge không bắt buộc tạo release tag và cũng không giữ lại danh sách các commit rời rạc như rebase."
+          - id: "D"
+            answer: "Nội dung PR thường thành một commit mới trên main thay vì chuỗi gốc."
+            explanation: "Đúng vì squash merge gộp toàn bộ diff của các commit trên nhánh PR thành một commit mới duy nhất trên `main`, giúp lịch sử nhánh chính gọn gàng theo từng PR."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Sửa lỗi bảo mật cần áp dụng cho nhánh release đang hỗ trợ và trunk, nhưng hai nhánh khác nhau nhiều tính năng. Cách nào kiểm soát tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Merge toàn bộ trunk vào release để kéo theo mọi tính năng chưa ra mắt."
+            explanation: "Sai vì merge toàn bộ trunk vào nhánh release đang hỗ trợ sẽ kéo theo các tính năng mới chưa kiểm thử hoặc không thuộc phiên bản bảo trì đó."
+          - id: "B"
+            answer: "Chỉ sửa trunk vì nhánh release đã tồn tại trước khi có lỗi."
+            explanation: "Sai vì nếu chỉ vá trên trunk mà không đưa bản sửa về nhánh release đang hỗ trợ, khách hàng dùng phiên bản cũ vẫn bị ảnh hưởng lỗ hổng bảo mật."
+          - id: "C"
+            answer: "Chỉnh trực tiếp nhánh release bằng force-push và không cần test."
+            explanation: "Sai vì `force-push` trực tiếp vào nhánh release dùng chung làm hỏng lịch sử cộng tác, và bỏ qua kiểm thử dễ gây lỗi hồi quy trên bản đang hỗ trợ."
+          - id: "D"
+            answer: "Chọn lọc commit sửa lỗi cho từng nhánh, review và chạy CI riêng."
+            explanation: "Đúng vì backport có chọn lọc (ví dụ `git cherry-pick` commit sửa lỗi hoặc mở PR riêng cho nhánh release), chạy review và CI độc lập trên từng nhánh giúp vá đúng lỗ hổng mà không lẫn tính năng ngoài phạm vi."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Kiểm thử lại trên base mới, rebase an toàn, tag bất biến và hotfix"
+    questions:
+      - index: 0
+        question: "PR có CI xanh trên commit cũ, nhưng `main` đã thêm commit mới có thể xung đột ngữ nghĩa. Chính sách nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ kết quả kiểm thử cũ vì PR chưa đổi nội dung."
+            explanation: "Sai vì dù mã trong PR không đổi, các commit mới vừa lên `main` có thể đổi chữ ký hàm, schema hoặc hành vi phụ thuộc khiến mã PR bị lỗi khi gộp."
+          - id: "B"
+            answer: "Yêu cầu kiểm tra lại trên trạng thái base mới trước merge."
+            explanation: "Đúng vì chính sách yêu cầu nhánh PR phải cập nhật lên base mới nhất (`Require branches to be up to date before merging`) hoặc dùng merge queue buộc CI chạy lại trên trạng thái hợp nhất thực tế trước khi merge."
+          - id: "C"
+            answer: "Cho merge khi hai nhánh có cùng số lượng commit."
+            explanation: "Sai vì số lượng commit bằng nhau không liên quan gì đến việc mã nguồn có xung đột logic hay còn tương thích với trạng thái mới của `main` hay không."
+          - id: "D"
+            answer: "Bỏ required checks nếu reviewer xác nhận không có xung đột."
+            explanation: "Sai vì reviewer đọc mắt thường khó phát hiện các xung đột ngữ nghĩa tinh vi giữa commit mới ở `main` và PR; không nên bỏ qua required CI checks."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Developer muốn rebase để cập nhật nhánh tính năng. Trường hợp nào ít gây rủi ro cho người cùng làm việc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rebase nhánh main đã được mọi thành viên clone rồi force-push."
+            explanation: "Sai vì rebase một nhánh dùng chung như `main` rồi `force-push` viết lại lịch sử công khai, làm hỏng trạng thái đồng bộ của toàn bộ thành viên khác."
+          - id: "B"
+            answer: "Rebase nhánh local chưa chia sẻ, kiểm thử trước khi tạo PR."
+            explanation: "Đúng vì rebase viết lại SHA của các commit; thực hiện trên nhánh tính năng cục bộ chưa chia sẻ (hoặc nhánh cá nhân) rồi chạy kiểm thử trước khi mở PR vừa làm sạch lịch sử vừa không ảnh hưởng đồng nghiệp."
+          - id: "C"
+            answer: "Rebase tag đã phát hành để cập nhật lịch sử cho đúng."
+            explanation: "Sai vì tag phát hành là mốc tham chiếu bất biến tới bản dựng đã phát hành; rebase và di chuyển tag làm mất khả năng truy vết lịch sử."
+          - id: "D"
+            answer: "Rebase nhánh release đang dùng chung mà không thông báo."
+            explanation: "Sai vì rebase nhánh release đang có nhiều người cùng theo dõi hoặc đóng góp sẽ tạo ra lịch sử phân nhánh và xung đột khi các thành viên pull/push."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Pipeline phát hành từ tag `v2.3.1`, sau đó phát hiện bản build cần chỉnh sửa. Cách nào bảo toàn truy vết phiên bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đẩy tag `v2.3.1` sang commit mới rồi build lại artifact từ source."
+            explanation: "Sai vì di chuyển hoặc ghi đè tag `v2.3.1` khiến cùng một tên phiên bản nhưng nội dung mã và artifact khác nhau tại các thời điểm, làm mất tính tái lập và gây nhầm lẫn nghiêm trọng."
+          - id: "B"
+            answer: "Giữ tag cũ nhưng thay nội dung artifact cùng version."
+            explanation: "Sai vì giữ tag cũ nhưng tráo đổi artifact bên dưới làm mã nguồn tại tag không còn khớp với bản dựng đang chạy, phá vỡ khả năng kiểm toán và debug."
+          - id: "C"
+            answer: "Tạo branch trùng tên tag và xóa Git history trước đó."
+            explanation: "Sai vì tạo branch trùng tên tag gây nhập nhằng tham chiếu Git (ambiguous refname) và xóa Git history làm mất dấu vết toàn bộ thay đổi."
+          - id: "D"
+            answer: "Giữ tag phát hành bất biến, sửa lỗi rồi tạo version/tag mới."
+            explanation: "Đúng vì giữ nguyên tag `v2.3.1` bất biến cho bản build đã tạo, áp dụng sửa lỗi vào mã nguồn rồi phát hành tag mới (như `v2.3.2`) bảo đảm mỗi phiên bản gắn duy nhất một mã nguồn và artifact minh bạch."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nhóm dùng GitHub Flow phát hiện lỗi production trong khi `main` vẫn là nhánh phát hành. Cách xử lý nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đợi nhánh develop hoàn thành các tính năng mới rồi hotfix."
+            explanation: "Sai vì GitHub Flow không dùng nhánh `develop`, và việc chờ các tính năng mới hoàn thành sẽ kéo dài thời gian sự cố nghiêm trọng trên production."
+          - id: "B"
+            answer: "Tách nhánh sửa từ main, mở PR, chạy CI, merge và triển khai."
+            explanation: "Đúng vì trong GitHub Flow, `main` luôn đại diện cho trạng thái phát hành; khi có lỗi production, nhóm tách nhanh nhánh hotfix từ `main`, mở PR chạy CI/review để bảo đảm chất lượng, merge vào `main` rồi triển khai ngay."
+          - id: "C"
+            answer: "Tạo release branch lâu dài rồi gộp toàn bộ feature đang mở."
+            explanation: "Sai vì gộp toàn bộ các feature đang dở dang vào một release branch lâu dài đi ngược lại mô hình GitHub Flow và đưa thêm rủi ro chưa sẵn sàng vào bản vá."
+          - id: "D"
+            answer: "Chỉnh file trực tiếp trên production mà không cập nhật Git."
+            explanation: "Sai vì sửa trực tiếp trên máy chủ production gây lệch cấu hình/mã nguồn (drift) so với Git và bản vá sẽ bị ghi đè mất ở lần triển khai kế tiếp."
+        correctAnswerId: "B"

@@ -1,0 +1,1468 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Vai trò Grafana và Nguyên tắc Thiết kế Dashboard"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vai trò của Grafana trong hệ thống quan sát metrics, logs và traces như thế nào?"
+        knowledge: "Vai trò lớp trực quan hóa và điều tra hợp nhất của Grafana: kết nối đa nguồn dữ liệu (Prometheus, Loki, Tempo...) trên một giao diện duy nhất, cho phép xây dựng dashboard theo dõi trạng thái, truy vấn ad-hoc qua Explore, tương quan chéo giữa ba tín hiệu và cấu hình cảnh báo thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt Grafana với các backend lưu trữ và xử lý telemetry như Prometheus, Loki và Tempo ra sao?"
+        knowledge: "Phân tách tầng lưu trữ và tầng hiển thị: Prometheus, Loki và Tempo chịu trách nhiệm thu nhận, lập chỉ mục, lưu trữ và thực thi truy vấn trên dữ liệu telemetry; Grafana không trực tiếp lưu trữ dữ liệu chuỗi thời gian/log/trace gốc mà đóng vai trò gửi truy vấn qua datasource plugin và hiển thị kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định mục tiêu vận hành nào cần giải quyết trước khi thiết kế dashboard cho một dịch vụ như thế nào?"
+        knowledge: "Nguyên tắc thiết kế hướng mục tiêu (purpose-driven): làm rõ trước các kịch bản sử dụng chính (phát hiện sự cố trực ca, theo dõi SLO, phân tích hiệu năng hay đối chiếu triển khai), đối tượng người xem và các quyết định vận hành cần rút ra thay vì gom mọi metric có sẵn lên màn hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn các tín hiệu phù hợp để dashboard phản ánh availability, latency, traffic và saturation ra sao?"
+        knowledge: "Áp dụng mô hình Golden Signals (RED cho dịch vụ và USE cho tài nguyên): đo traffic qua tốc độ yêu cầu (RPS), latency qua phân vị P50/P95/P99 từ histogram, availability/errors qua tỷ lệ thành công/lỗi 5xx và saturation qua mức bão hòa CPU, bộ nhớ, thread pool hoặc hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt dashboard phục vụ trực ca với dashboard phân tích xu hướng và capacity planning như thế nào?"
+        knowledge: "Khác biệt thiết kế theo ngữ cảnh sử dụng: dashboard trực ca ưu tiên khung thời gian ngắn, nổi bật trạng thái bất thường/SLO/error budget và liên kết drill-down nhanh; dashboard capacity planning dùng khung thời gian dài (tuần/tháng), chỉ số bão hòa tài nguyên và đường xu hướng tăng trưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cấu trúc dashboard từ chỉ số tổng thể đến chi tiết instance hoặc endpoint theo nguyên tắc nào?"
+        knowledge: "Phân tầng thông tin theo nguyên tắc từ tổng quan đến chi tiết (top-down / drill-down): hàng đầu hiển thị sức khỏe tổng thể ở cấp dịch vụ (SLI/RED), hàng giữa tách theo route hoặc dependency, và các hàng dưới hoặc dashboard con đi sâu vào từng instance/pod với hỗ trợ variable lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định người xem, câu hỏi cần trả lời và hành động tiếp theo trước khi thêm panel như thế nào?"
+        knowledge: "Khung đánh giá giá trị từng panel: mỗi panel phải gắn với một vai trò người xem cụ thể (on-call, developer, SRE), trả lời một câu hỏi rõ ràng về trạng thái hoặc nguyên nhân và dẫn tới hành động tiếp theo khả thi (kiểm tra log, mở trace hay điều chỉnh tài nguyên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá một dashboard có thể hành động được bằng những tiêu chí nào?"
+        knowledge: "Tiêu chí đánh giá tính khả dụng hành động (actionability): ngưỡng cảnh báo/SLO rõ ràng trên biểu đồ, không gây nhiễu thị giác, cho phép khoanh vùng phạm vi ảnh hưởng nhanh trong vài giây, kèm mô tả ngữ cảnh và data link dẫn thẳng tới Explore, runbook hoặc dashboard chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức dashboard theo service, team, environment và nghiệp vụ để người dùng tìm nhanh ra sao?"
+        knowledge: "Kỹ thuật tổ chức cây điều hướng trong Grafana: dùng Folder phân chia theo team hoặc domain nghiệp vụ, đặt hệ thống tags nhất quán (như tên dịch vụ, loại tầng hạ tầng, luồng nghiệp vụ) và dùng chung biến environment/cluster trên một dashboard thay vì tách bản sao rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn cách tái sử dụng dashboard mẫu mà vẫn giữ được khác biệt giữa các dịch vụ như thế nào?"
+        knowledge: "Cân bằng chuẩn hóa và tùy biến: xây dựng phần khung chuẩn hóa (Golden Signals chung) dưới dạng template sử dụng variables/GitOps provisioning cho mọi dịch vụ, kết hợp thư mục hoặc hàng panel mở rộng riêng cho các chỉ số nghiệp vụ và dependency đặc thù của từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt dashboard tổng quan với dashboard chuyên biệt cho một sự cố hoặc một dependency ra sao?"
+        knowledge: "Phân tách tầng sử dụng giữa hai loại dashboard: dashboard tổng quan tập trung vào chỉ số sức khỏe cốt lõi để phát hiện nhanh vấn đề; dashboard chuyên biệt đi sâu vào cơ chế nội tại của một thành phần (như connection pool DB, Kafka consumer lag hay JVM GC) và được liên kết mở ra khi cần điều tra sâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định những chỉ số không nên đặt chung một biểu đồ vì khác đơn vị hoặc ngữ nghĩa như thế nào?"
+        knowledge: "Nguyên tắc trực quan hóa chính xác: không ghép các chuỗi có đơn vị hoặc thang đo chênh lệch quá lớn (như latency mili-giây với tổng request hàng nghìn/giây) hay ngữ nghĩa đối nghịch lên cùng một trục Y duy nhất vì làm bẹp đường biểu diễn nhỏ và gây hiểu nhầm mối quan hệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sắp xếp thứ tự panel để người trực nhận ra phạm vi ảnh hưởng trước khi đi vào chi tiết như thế nào?"
+        knowledge: "Bố cục thị giác theo dòng chảy đọc của người trực (top-to-bottom, left-to-right): đặt hàng tổng hợp tỷ lệ lỗi, latency và lưu lượng toàn dịch vụ lên trên cùng trong các Row có thể thu gọn, tiếp theo mới đến bảng phân rã theo route, lỗi từng dependency và tài nguyên từng pod/host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá dashboard quá nhiều panel ảnh hưởng tới thời gian tải và khả năng tập trung ra sao?"
+        knowledge: "Tác động kép của dashboard quá tải (panel sprawl): trình duyệt phải phát hàng chục truy vấn đồng thời làm chậm tải trang và gây áp lực lên backend datasource, đồng thời quá tải nhận thức khiến người trực mất nhiều thời gian hơn để tìm tín hiệu quan trọng; nên gom nhóm vào Row đóng mặc định hoặc tách dashboard con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định cách đo hiệu quả dashboard thông qua thời gian phát hiện và khoanh vùng sự cố như thế nào?"
+        knowledge: "Đo lường hiệu quả thực tế của dashboard: đánh giá qua chỉ số MTTD/MTTI trong các buổi diễn tập sự cố và postmortem xem người trực có xác định đúng dịch vụ/dependency lỗi trong vài phút đầu không, cũng như tần suất sử dụng và số lần phải nhảy sang truy vấn thủ công vì thiếu thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xây dựng quy ước tên dashboard và folder để tránh trùng lặp trong một tổ chức lớn ra sao?"
+        knowledge: "Quy ước đặt danh mục thống nhất (naming & taxonomy): quy định cấu trúc tên rõ ràng theo định dạng chuẩn (ví dụ [<Domain/Team>] <Service> - <Purpose>), gắn UID cố định theo quy ước, phân folder theo quyền sở hữu nhóm và sử dụng provisioning qua Git để rà soát tránh trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu hình Datasource: Prometheus, Loki, Tempo và Proxy"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt datasource UID, tên hiển thị và loại datasource trong cấu hình Grafana như thế nào?"
+        knowledge: "Ba định danh của một datasource: loại (type) xác định plugin giao thức kết nối (prometheus, loki, tempo); tên hiển thị (name) dùng cho con người đọc trên giao diện; UID là mã định danh bất biến dùng trong JSON dashboard, data link và alert rule để tham chiếu ổn định kể cả khi đổi tên hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cấu hình Prometheus datasource để Grafana truy vấn đúng endpoint và môi trường ra sao?"
+        knowledge: "Các thông số cốt lõi khi cấu hình Prometheus datasource: khai báo chính xác URL endpoint (đúng cluster/môi trường), chọn chế độ HTTP method (POST/GET), thiết lập scrape interval mặc định khớp với cấu hình Prometheus để tính đúng $__rate_interval, và cấu hình xác thực/TLS phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào Grafana cần truy cập Prometheus trực tiếp và khi nào nên dùng proxy datasource như thế nào?"
+        knowledge: "Phân biệt Server proxy mode và Browser direct mode: mặc định nên dùng Server proxy để backend Grafana đứng ra gọi Prometheus trong mạng nội bộ (bảo mật thông tin xác thực và không lộ backend ra ngoài); chỉ dùng truy cập trực tiếp hoặc tầng query proxy riêng khi cần định tuyến đặc biệt hay federation nhiều cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra TLS, authentication và network access khi Grafana không kết nối được Prometheus ra sao?"
+        knowledge: "Quy trình chẩn đoán kết nối từ server Grafana tới Prometheus: kiểm tra DNS và thông tuyến TCP/NetworkPolicy từ container Grafana, xác minh chuỗi chứng chỉ CA/mTLS hoặc tùy chọn TLS tương ứng, đối chiếu thông tin xác thực (Basic Auth/Bearer Token/header) và đọc thông báo lỗi chi tiết trong log Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt lỗi datasource unavailable với lỗi truy vấn PromQL không hợp lệ như thế nào?"
+        knowledge: "Tách biệt lỗi hạ tầng kết nối và lỗi cú pháp truy vấn: datasource unavailable thường trả mã 502/504/timeout hoặc lỗi mạng ở bước Test & Save (mọi panel đều lỗi); lỗi PromQL không hợp lệ trả về HTTP 400/422 kèm thông báo parse error từ engine Prometheus chỉ trên panel có truy vấn sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế datasource Loki và xác minh Grafana truy vấn được logs theo tenant hoặc namespace ra sao?"
+        knowledge: "Cấu hình Loki datasource đặc biệt trong môi trường đa tenant: khai báo endpoint Loki (gateway/querier), thiết lập header X-Scope-OrgID khi bật multi-tenancy, cấu hình derived fields để bắt trace ID và kiểm chứng bằng truy vấn LogQL lọc theo namespace/service trong Explore."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cấu hình datasource Tempo để truy vấn trace và liên kết với các nguồn telemetry khác như thế nào?"
+        knowledge: "Thiết lập Tempo datasource cho tương quan đa tín hiệu: trỏ đúng URL query frontend của Tempo, cấu hình mục Trace to logs (chỉ định Loki datasource đích và ánh xạ tag service/pod), Trace to metrics (Prometheus datasource) và Node Graph/Service Map để điều hướng mượt mà từ một trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định những thông tin cần khai báo để Grafana truy cập backend qua reverse proxy ra sao?"
+        knowledge: "Thông số cần thiết khi đi qua reverse proxy tới datasource: URL của proxy kèm đường dẫn sub-path chính xác, cấu hình TLS/CA và SNI server name, custom HTTP headers bắt buộc (như Host, routing header hoặc tenant ID), phương thức xác thực và thời gian timeout khớp giữa Grafana và proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra timeout và giới hạn response khi datasource trả về lượng dữ liệu lớn như thế nào?"
+        knowledge: "Kiểm soát ngưỡng thời gian và dung lượng phản hồi: cấu hình query timeout ở mức datasource và dataproxy tương thích với backend, dùng Query Inspector xem thời gian xử lý thực tế và kích thước payload, đồng thời kết hợp giới hạn max data points hoặc dòng log tối đa (maxLines) để tránh treo trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn chế độ truy cập browser hay server proxy dựa trên kiến trúc mạng và bảo mật ra sao?"
+        knowledge: "Đánh đổi bảo mật giữa Server access (proxy) và Browser access (direct): Server access giữ backend hoàn toàn trong mạng riêng tư, không lộ credentials/token ra trình duyệt và hỗ trợ Alerting phía server; Browser access buộc backend mở kết nối tới máy người dùng và không hỗ trợ Alerting hay provisioning bí mật an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn quản lý datasource credentials bằng secure settings thay vì lưu bí mật trong dashboard như thế nào?"
+        knowledge: "Cơ chế bảo mật thông tin xác thực trong Grafana: đặt mật khẩu, token và client key vào trường secureJsonData trong cấu hình datasource (được mã hóa tại Grafana và nạp qua biến môi trường khi provisioning), thay vì nhúng trực tiếp thông tin nhạy cảm vào dashboard JSON hay data link công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt datasource mặc định với datasource được chọn riêng trong từng panel như thế nào?"
+        knowledge: "Cơ chế tham chiếu datasource trong panel: datasource mặc định (isDefault) áp dụng khi panel/Explore không chỉ định rõ hoặc dùng từ khóa mặc định; ngoài ra từng panel (hoặc từng query trong Mixed datasource) có thể gắn cố định UID một datasource cụ thể hoặc dùng biến datasource động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế datasource variables để chuyển môi trường hoặc cluster mà không nhân bản dashboard ra sao?"
+        knowledge: "Sử dụng biến kiểu Datasource trong Grafana: khai báo variable lọc theo loại datasource (như prometheus hoặc loki) kèm regex lọc tên nguồn theo môi trường, sau đó tham chiếu biến này trong mục datasource của mọi panel để người dùng chuyển cụm/môi trường trên cùng một dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xử lý datasource UID thay đổi giữa staging và production khi provisioning dashboard như thế nào?"
+        knowledge: "Giải pháp đồng bộ tham chiếu UID qua nhiều môi trường: ưu tiên gán cứng giá trị uid giống nhau trong file provisioning datasource ở mọi môi trường (hoặc dùng datasource variable thay cho UID cứng trong JSON dashboard) để tránh lỗi Datasource not found khi đồng bộ qua GitOps."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra vì sao datasource test thành công nhưng panel vẫn trả lỗi truy vấn ra sao?"
+        knowledge: "Phân biệt kiểm tra kết nối cơ bản và truy vấn thực tế: nút Test thường chỉ kiểm tra endpoint sức khỏe hoặc truy vấn nhẹ, nên lỗi vẫn xảy ra ở panel khi biểu thức PromQL/LogQL sai cú pháp, thiếu quyền truy cập API đọc dữ liệu chi tiết, sai đường dẫn sub-path hoặc chạm timeout/giới hạn mẫu của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn tổ chức nhiều Prometheus datasource theo region hoặc cluster mà vẫn dễ so sánh dữ liệu như thế nào?"
+        knowledge: "Kỹ thuật so sánh đa cụm/region trong Grafana: đặt quy ước tên và nhãn cluster/region nhất quán cho từng datasource, dùng Mixed datasource trong cùng một panel (hoặc panel repeat theo danh sách datasource) để đặt các đường biểu diễn từ nhiều cụm lên cùng trục thời gian đối chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đánh giá lợi ích và rủi ro khi dùng datasource federation hoặc một Prometheus tổng hợp trong Grafana ra sao?"
+        knowledge: "Đánh đổi của tầng truy vấn tổng hợp (Thanos/Mimir/Prometheus Federation): lợi ích là truy vấn toàn cục đa cụm từ một datasource duy nhất và lưu giữ dài hạn; rủi ro là tăng độ phức tạp hạ tầng, điểm nghẽn truy vấn tập trung nếu thiếu phân vùng và nguy cơ chậm khi quét nhãn xuyên nhiều cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xác định datasource nào cần quyền chỉ đọc và giới hạn truy vấn phù hợp như thế nào?"
+        knowledge: "Nguyên tắc least privilege cho kết nối datasource: mọi tài khoản kết nối tới Prometheus, Loki, Tempo hoặc SQL database phục vụ Grafana đều chỉ được cấp quyền đọc (read-only), kết hợp giới hạn thời gian timeout, số dòng/chuỗi tối đa và giới hạn phạm vi tenant/database được phép đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn cấu hình datasource proxy để tránh trình duyệt người dùng truy cập trực tiếp backend nội bộ ra sao?"
+        knowledge: "Cấu hình chế độ Server access (trước đây gọi là proxy) trên datasource: toàn bộ yêu cầu truy vấn từ trình duyệt đi qua API /api/ds/query của server Grafana trước khi chuyển tiếp vào mạng nội bộ, kết hợp chặn kết nối ngoài tới backend bằng firewall/NetworkPolicy để bảo vệ hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn kiểm tra sự tương thích phiên bản datasource plugin sau khi nâng cấp Grafana như thế nào?"
+        knowledge: "Quy trình kiểm tra plugin sau nâng cấp Grafana: đối chiếu ma trận tương thích phiên bản Grafana với plugin (built-in và external), kiểm tra chữ ký và trạng thái nạp plugin trong log khởi động Grafana, đồng thời chạy kiểm thử truy vấn mẫu trên môi trường staging trước khi nâng cấp production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn phân biệt truy vấn trực tiếp tới backend với truy vấn qua datasource plugin về khả năng hỗ trợ tính năng ra sao?"
+        knowledge: "Vai trò của datasource plugin trong Grafana: plugin không chỉ chuyển tiếp HTTP mà còn cung cấp trình soạn thảo truy vấn có gợi ý nhãn, xử lý cấu trúc dữ liệu chuẩn Data Frame, hỗ trợ Exemplars, biến template, alerting phía backend và liên kết tương quan giữa metrics-logs-traces."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn xác định cách tổ chức datasource provisioning để các môi trường có cấu hình nhất quán như thế nào?"
+        knowledge: "Chuẩn hóa datasource qua cấu hình khai báo (YAML provisioning): lưu trữ định nghĩa datasource trong thư mục provisioning/datasources trên Git, cố định uid và thông số mặc định giống nhau giữa dev/staging/prod, đồng thời tiêm endpoint và secret khác biệt theo từng môi trường qua biến môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sử dụng Query Inspector để kiểm tra request, response và thời gian truy vấn ra sao?"
+        knowledge: "Công cụ chẩn đoán tích hợp Query Inspector trên từng panel: cho phép xem chính xác chuỗi truy vấn đã thay thế biến gửi xuống datasource, nội dung HTTP request/response thô, thời gian phản hồi từ backend, cấu trúc Data Frame trả về và dữ liệu sau từng bước transformation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn xác định nguyên nhân một datasource trả dữ liệu nhưng Grafana không thể diễn giải thành time series như thế nào?"
+        knowledge: "Yêu cầu cấu trúc Data Frame cho biểu đồ time series: Grafana cần có ít nhất một trường kiểu thời gian (time/timestamp hợp lệ và tăng dần) kết hợp với các trường giá trị số (numeric); nếu backend trả về kiểu chuỗi, thiếu cột thời gian hoặc truy vấn đang ở chế độ instant/table không đúng định dạng, biểu đồ chuỗi thời gian sẽ báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Truy vấn Metrics (PromQL) và Tối ưu Hiển thị"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt query range với instant query khi xây dựng panel Prometheus như thế nào?"
+        knowledge: "Hai chế độ truy vấn Prometheus trong Grafana: range query (query_range) đánh giá biểu thức tại nhiều mốc bước thời gian trên khoảng [from, to] để vẽ biểu đồ Time Series; instant query đánh giá tại một thời điểm đơn lẻ (thường là end time) để hiển thị trong Stat, Gauge hoặc Table tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn viết PromQL để thể hiện request rate theo service và route trong một dashboard như thế nào?"
+        knowledge: "Cấu trúc biểu thức tính tốc độ yêu cầu theo chiều phân loại: sử dụng rate(http_requests_total[...]) cho từng chuỗi counter (dùng biến $__rate_interval của Grafana), sau đó dùng hàm tổng hợp sum by (service, route) để cộng dồn tốc độ qua các pod/instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn rate, increase hoặc irate cho biểu đồ tốc độ request theo khoảng thời gian nào?"
+        knowledge: "Phân biệt ba hàm xử lý counter trong PromQL: rate() tính tốc độ tăng trung bình mỗi giây trên toàn cửa sổ nên ổn định cho đồ thị dài và alerting; irate() chỉ dựa trên hai mẫu cuối nên phản ứng nhanh với gai nhọn ở khung thời gian ngắn; increase() trả về tổng số lượng tăng tuyệt đối trong cửa sổ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vì sao cần áp dụng rate cho từng counter trước khi tổng hợp nhiều instance như thế nào?"
+        knowledge: "Nguyên tắc thứ tự hàm với counter trong PromQL (rate trước, sum sau): hàm rate() tự động phát hiện và xử lý counter reset khi một pod khởi động lại; nếu tổng hợp sum() trước rồi mới gọi rate(), việc một pod reset sẽ làm giảm tổng giá trị và bị hiểu nhầm là counter reset chung của toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng truy vấn error ratio có điều kiện traffic tối thiểu để tránh tỷ lệ lỗi nhiễu ra sao?"
+        knowledge: "Kỹ thuật ổn định tỷ lệ lỗi ở lưu lượng thấp: tính tỷ số giữa tốc độ lỗi và tổng tốc độ yêu cầu, kết hợp bộ lọc ngưỡng lưu lượng tối thiểu (ví dụ và phép lọc > 0 hoặc clamp_min/and tổng RPS > ngưỡng) để tránh cảnh báo giả khi chỉ có 1–2 request thất bại lúc đêm khuya."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn histogram_quantile để hiển thị p95 latency từ histogram Prometheus như thế nào?"
+        knowledge: "Cấu trúc tính phân vị từ Prometheus histogram: áp dụng rate() trên metric *_bucket trong cửa sổ thời gian phù hợp, tổng hợp bằng sum by (le, ...) để giữ nguyên nhãn biên bucket le, rồi bọc ngoài bằng histogram_quantile(0.95, ...) để nội suy tuyến tính giá trị P95."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định nhãn le cần được giữ khi tổng hợp histogram bucket trước khi tính percentile ra sao?"
+        knowledge: "Vai trò bắt buộc của nhãn le (less than or equal) trong hàm histogram_quantile: hàm này cần tập đầy đủ các bucket lũy tích phân biệt theo le để tìm phân vị; nếu quên giữ le trong mệnh đề sum by (...), mọi bucket bị gộp mất ranh giới và histogram_quantile sẽ trả lỗi hoặc NaN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt percentile tính từ histogram tổng hợp với trung bình latency của các instance như thế nào?"
+        knowledge: "Sai số toán học khi lấy trung bình của các phân vị (average of percentiles): không thể cộng trung bình P95 của từng pod vì phân vị không có tính cộng tuyến tính; cách chính xác duy nhất là cộng dồn bộ đếm các bucket le trên toàn cụm trước rồi mới gọi histogram_quantile."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn chọn khoảng rate window phù hợp với scrape interval và độ phân giải dashboard như thế nào?"
+        knowledge: "Quy tắc chọn cửa sổ thời gian cho rate(): phải lớn hơn ít nhất 2 đến 4 lần scrape interval để luôn chứa tối thiểu 2 mẫu dữ liệu (chống gãy đường khi hụt một lần scrape), đồng thời tận dụng biến tích hợp $__rate_interval của Grafana để tự động co dãn theo cả scrape interval và step hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra một biểu đồ bị rỗng do range selector quá ngắn so với số mẫu scrape như thế nào?"
+        knowledge: "Nguyên nhân thiếu dữ liệu của hàm rate()/irate(): các hàm tốc độ cần ít nhất 2 điểm mẫu nằm trong range vector; nếu scrape interval là 30s hoặc 60s nhưng truy vấn cố định [1m] hay [$__interval] nhỏ hơn 2x scrape interval, cửa sổ chỉ chứa 0 hoặc 1 mẫu khiến biểu đồ trả rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng aggregation theo service, instance, namespace hoặc region để trả lời câu hỏi vận hành nào?"
+        knowledge: "Ánh xạ chiều tổng hợp PromQL với câu hỏi vận hành: nhóm theo region/namespace giúp xác định phạm vi địa lý hoặc cụm ảnh hưởng; nhóm theo service/route chỉ ra chức năng lỗi; nhóm theo instance/pod giúp phát hiện nút bị quá tải cục bộ hoặc hỏng phần cứng đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định label nào cần giữ lại để dashboard có thể drill down tới instance gặp vấn đề như thế nào?"
+        knowledge: "Cân bằng giữa chi tiết điều tra và độ gọn biểu đồ: bảng tổng hợp ở tầng trên giữ các khóa điều hướng như namespace, service và pod/instance để truyền vào data link hoặc variable lọc khi người trực nhấp xuống dashboard chi tiết, nhưng tránh kéo các nhãn biến thiên quá cao như request_id."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra vector matching hoặc phép join trong PromQL khi panel không trả kết quả như mong đợi ra sao?"
+        knowledge: "Quy tắc khớp nhãn của phép toán nhị phân trong PromQL: hai vế phải có tập nhãn trùng khớp chính xác (1-1), nếu khác nhau về nhãn (như phép chia lỗi cho tổng không có nhãn status hay nối với metric info) phải dùng on(...)/ignoring(...) kết hợp group_left/group_right và chú ý tránh trùng nhãn gây lỗi many-to-many."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt giá trị zero với vector rỗng khi thiết kế biểu đồ và stat panel như thế nào?"
+        knowledge: "Khác biệt giữa 0 thực tế và empty vector (no data) trong PromQL: khi không có mẫu lỗi nào được sinh ra (hoặc nhãn chưa từng xuất hiện), truy vấn error rate có thể trả về vector rỗng thay vì 0; cần hiểu rõ ngữ nghĩa trước khi dùng or vector(0) để không che mất lỗi scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xử lý metric không tồn tại trong một số môi trường mà không làm panel hiển thị sai ý nghĩa như thế nào?"
+        knowledge: "Xử lý khác biệt dữ liệu giữa các môi trường: phân biệt rõ trường hợp dịch vụ chưa có traffic lỗi (có thể bổ sung mặc định 0 bằng or ... on() vector(0) nếu metric tổng vẫn có) với trường hợp mục tiêu down/chưa instrument (nên hiển thị No Data rõ ràng qua cấu hình No value của panel thay vì giả định bằng 0)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn lựa chọn legend format để biểu đồ có thể phân biệt nhiều series mà không hiển thị quá nhiều nhãn ra sao?"
+        knowledge: "Tối ưu chú thích bằng cấu hình Legend của Prometheus datasource: sử dụng Custom legend với cú pháp mẫu {{label_name}} (hoặc {{pod}} - {{status}}) chỉ trích ra 1–2 nhãn phân biệt thay vì chế độ Auto in toàn bộ tập nhãn dài gây che khuất biểu đồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định nguyên nhân một truy vấn PromQL chạy tốt trong Prometheus UI nhưng chậm trong Grafana như thế nào?"
+        knowledge: "Các khác biệt giữa Prometheus UI và Grafana panel gây chậm: Grafana có thể phát nhiều panel truy vấn song song, dùng khoảng time range dài hơn với step quá nhỏ (Max data points lớn), chạy ở chế độ range thay vì instant cho bảng/stat, hoặc đi qua lớp proxy mạng có giới hạn băng thông/timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sử dụng min step, max data points và query resolution để kiểm soát số điểm dữ liệu trả về ra sao?"
+        knowledge: "Bộ tham số điều tiết độ phân giải truy vấn trong Query options: Max data points giới hạn số điểm tối đa khớp bề rộng pixel panel để tính step tự động; Min interval (min step) ngăn step nhỏ hơn scrape interval gây lặp mẫu vô ích; Relative time/Resolution điều chỉnh thêm tỷ lệ lấy điểm cho backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn đánh giá tác động của dashboard time range dài tới chi phí và thời gian truy vấn Prometheus như thế nào?"
+        knowledge: "Ảnh hưởng của cửa sổ thời gian dài (7d–30d) trên TSDB: làm tăng số lượng block/chunk phải quét trên đĩa, tăng vọt mức RAM đánh giá truy vấn và độ trễ phản hồi (hoặc timeout); cần cấu hình min step lớn hơn cho khung dài, dùng recording rules hoặc hạ tầng lưu trữ dài hạn như Thanos/Mimir."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sử dụng recording rules khi panel có phép tổng hợp nặng được nhiều dashboard dùng chung như thế nào?"
+        knowledge: "Tối ưu truy vấn nặng bằng Prometheus Recording Rules: tính toán trước định kỳ các biểu thức tốn kém (như rate theo histogram bucket nhiều nhãn hoặc tổng hợp toàn cụm) thành chuỗi metric mới ở backend, giúp nhiều dashboard và alert dùng chung tải nhanh tức thì và giảm tải CPU Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn xác định sự khác nhau giữa dashboard query và alert query để tránh dùng sai độ phân giải dữ liệu ra sao?"
+        knowledge: "Khác biệt ngữ cảnh đánh giá: dashboard panel chạy range query sử dụng các biến động của Grafana ($__rate_interval, $__interval) phụ thuộc độ rộng màn hình; alert rule đánh giá định kỳ theo evaluation interval cố định nên cần cửa sổ thời gian tĩnh ổn định (như [5m]) và không dùng biến UI động dễ biến thiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn xây dựng biểu đồ so sánh traffic hiện tại với cùng khung thời gian ngày trước bằng PromQL như thế nào?"
+        knowledge: "Sử dụng toán tử offset trong PromQL: viết hai truy vấn song song trong cùng panel — truy vấn hiện tại và truy vấn gắn offset 1d (hoặc offset 7d so tuần trước), kết hợp tùy chọn Legend rõ ràng hoặc time shift của Grafana để trực quan hóa độ lệch theo chu kỳ ngày/tuần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn kiểm tra timezone và timestamp khi so sánh dữ liệu giữa các region như thế nào?"
+        knowledge: "Chuẩn hóa thời gian đa vùng địa lý: Prometheus luôn lưu timestamp theo UTC, còn Grafana chuyển đổi hiển thị theo cài đặt timezone của người dùng hoặc dashboard; khi so sánh đối chiếu giữa các region hoặc với log bên ngoài cần cố định UTC trên dashboard hoặc nhận biết rõ offset giờ địa phương."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn lựa chọn unit, decimals và threshold để panel hiển thị số liệu Prometheus đúng ngữ nghĩa ra sao?"
+        knowledge: "Chuẩn hóa hiển thị số liệu trên panel: chọn đúng Unit tương ứng đơn vị gốc của metric (seconds cho histogram latency, bytes/sec cho băng thông, percent 0.0-1.0 cho tỷ lệ), đặt Decimals vừa đủ tránh nhiễu thị giác và định nghĩa Threshold bám sát ngưỡng SLO thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Transformations và Field Overrides trong Grafana"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng transformations để đổi tên, sắp xếp hoặc lọc các field của kết quả truy vấn như thế nào?"
+        knowledge: "Cơ chế xử lý hậu kỳ trên Data Frame của Grafana Transformations: dùng Organize fields (đổi tên cột thân thiện, ẩn cột nhãn thừa như __name__, sắp xếp lại thứ tự), Sort by (xếp hạng giá trị) và Filter data by values/name trước khi đưa vào Table hoặc biểu đồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt phép biến đổi dữ liệu ở Grafana với phép tổng hợp trực tiếp trong PromQL ra sao?"
+        knowledge: "Phân tách nơi thực thi tính toán: tổng hợp trong PromQL chạy ở backend trên dữ liệu thô trước khi truyền qua mạng nên nhẹ và chính xác cho hàng triệu mẫu; Transformations chạy trên bộ nhớ trình duyệt (hoặc backend alert) trên tập kết quả đã rút gọn để định dạng lại, ghép bảng nhiều nguồn hoặc tính toán nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào nên dùng transformation join và khi nào nên viết truy vấn kết hợp ở datasource như thế nào?"
+        knowledge: "Tiêu chí chọn nơi ghép dữ liệu: nếu hai chuỗi đến từ cùng một Prometheus datasource, ưu tiên dùng phép join trong PromQL (vector matching) để tận dụng tối ưu backend và áp dụng được trong alert; chỉ dùng Join by field của Grafana khi cần ghép kết quả từ nhiều datasource khác loại (ví dụ Prometheus + SQL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra join transformation có làm nhân bản hàng do khóa ghép không duy nhất ra sao?"
+        knowledge: "Rủi ro bùng nổ tích Đề-các (Cartesian product) khi Join by field: nếu cột khóa ghép có giá trị trùng lặp ở một hoặc cả hai query (như thiếu lọc nhãn dẫn đến nhiều pod trùng tên service), phép join sẽ nhân bản số hàng và làm sai tổng hợp; cần kiểm tra Data tab trong Query Inspector và đảm bảo khóa ghép duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn merge, join by field hoặc concatenate theo cấu trúc dữ liệu cần trình bày như thế nào?"
+        knowledge: "Phân biệt ba transformation gộp khung dữ liệu: Merge hợp nhất nhiều query có cùng tập cột/nhãn theo hàng tương ứng; Join by field ghép ngang các bảng dựa trên một trường khóa chung (kiểu SQL JOIN); Concatenate nối dọc hoặc nối trực tiếp các trường từ nhiều bảng mà không cần khóa chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định thứ tự transformations ảnh hưởng đến kết quả panel như thế nào?"
+        knowledge: "Tính tuần tự (pipeline) của Transformations trong Grafana: kết quả đầu ra của bước trước là đầu vào trực tiếp của bước sau; ví dụ lọc dữ liệu hoặc chuyển đổi nhãn sang cột (Labels to fields) phải đặt trước bước tính toán (Add field from calculation) hay sắp xếp/ẩn cột để không làm mất trường cần dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý field type không nhất quán sau transformation để tránh hiển thị sai như thế nào?"
+        knowledge: "Sửa lỗi kiểu dữ liệu sau biến đổi: đôi khi nhãn trích xuất từ log hoặc SQL trả về số ở dạng chuỗi khiến đồ thị không vẽ được hoặc sắp xếp theo từ điển thay vì giá trị số; dùng transformation Convert field type để ép kiểu tường minh sang Number, Time hoặc Boolean."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá tác động của transformation phía Grafana lên bộ nhớ trình duyệt khi kết quả có hàng trăm nghìn bản ghi ra sao?"
+        knowledge: "Giới hạn tài nguyên phía client khi lạm dụng Transformations: toàn bộ Data Frame chưa rút gọn phải được tải qua mạng và xử lý bằng JavaScript trên trình duyệt người xem, dễ gây đơ tab hoặc tràn bộ nhớ khi dữ liệu lớn; cần đẩy bước lọc, tổng hợp và top-N xuống query của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quyết định khi nào nên lọc dữ liệu tại datasource thay vì tải toàn bộ về Grafana rồi mới transform như thế nào?"
+        knowledge: "Nguyên tắc đẩy tính toán xuống nguồn (push-down filtering): luôn thực hiện lọc nhãn, lọc ngưỡng giá trị, tính rate và topk ngay trong PromQL/LogQL/SQL để giảm băng thông truyền tải và tăng tốc tải dashboard; chỉ lọc bằng transformation khi nguồn dữ liệu không hỗ trợ hoặc dữ liệu kết quả vốn đã rất nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng field overrides để áp dụng unit, màu và threshold riêng cho từng series như thế nào?"
+        knowledge: "Cơ chế ghi đè thuộc tính hiển thị theo quy tắc (Field Overrides): dùng matcher theo tên trường, regex hoặc kiểu dữ liệu để gán Unit, Axis placement, màu sắc cố định (như xanh cho 2xx, đỏ cho 5xx), hoặc threshold riêng biệt cho từng cột trong một panel chứa nhiều chỉ số khác đơn vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Visualizations, Expressions và Annotations"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn visualization phù hợp giữa time series, stat, gauge, bar gauge, table, heatmap và histogram theo câu hỏi nào?"
+        knowledge: "Ánh xạ loại visualization theo câu hỏi cần trả lời: Time Series theo dõi biến động theo thời gian; Stat/Gauge hiển thị giá trị tức thời hoặc tỷ lệ bão hòa; Bar Gauge so sánh thứ hạng nhanh; Table trình bày đa cột để sắp xếp/drill-down; Heatmap/Histogram biểu diễn phân bố mật độ dữ liệu như latency buckets."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định khi nào gauge có thể gây hiểu nhầm do không thể hiện xu hướng theo thời gian như thế nào?"
+        knowledge: "Giới hạn ngữ cảnh của biểu đồ Gauge: chỉ hiển thị một giá trị rút gọn đơn lẻ (như giá trị cuối hoặc trung bình) tại một điểm nên không cho thấy tốc độ tăng/giảm, chu kỳ dao động hay các gai nhọn vừa qua; không nên dùng đơn độc cho các chỉ số động biến thiên nhanh như latency hay error rate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế stat panel hiển thị giá trị hiện tại và mức thay đổi so với kỳ trước ra sao?"
+        knowledge: "Khai thác cấu hình Stat panel cho bối cảnh đối chiếu: dùng chế độ Graph mode (Sparkline) để thấy hình dáng xu hướng ngắn hạn bên dưới con số lớn, hoặc kết hợp hai query (hiện tại và offset kỳ trước) qua Expression tính phần trăm thay đổi kèm Text mode hiển thị giá trị và nhãn phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cấu hình threshold theo mức warning và critical mà vẫn bảo đảm người xem hiểu ý nghĩa màu sắc như thế nào?"
+        knowledge: "Nguyên tắc thiết lập Threshold trực quan và nhất quán: quy ước màu sắc theo chuẩn ngữ nghĩa (xanh an toàn, vàng/cam cảnh báo, đỏ nghiêm trọng) kết hợp Thresholds mode (Absolute hoặc Percentage), hiển thị đường ngưỡng trực tiếp trên Time Series và chú thích đơn vị/mốc SLO rõ ràng trong tiêu đề hoặc mô tả panel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định cách biểu diễn giá trị null hoặc no data để phân biệt thiếu dữ liệu với trạng thái bình thường ra sao?"
+        knowledge: "Cấu hình hiển thị dữ liệu khuyết thiếu trên panel: dùng tùy chọn Connect null values (Never/Threshold) để giữ lộ khoảng đứt gãy khi mất scrape trên biểu đồ đường, và thiết lập No value text (ví dụ \"No data\") tách biệt với giá trị 0 thực tế để tránh hiểu nhầm mất tín hiệu là hệ thống ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cách hiển thị đơn vị thời gian, byte, phần trăm và tốc độ để tránh đọc sai số liệu như thế nào?"
+        knowledge: "Quy chuẩn cấu hình Standard options > Unit trong Grafana: khớp chính xác hệ số gốc của dữ liệu trả về (ví dụ seconds so với milliseconds, bytes hệ nhị phân IEC KiB/MiB so với hệ thập phân KB/MB, Percent 0-100 so với 0.0-1.0, và đơn vị tốc độ req/s hay B/s) để tránh phóng đại hoặc thu nhỏ sai 100–1000 lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng table panel để hiển thị top endpoint có error rate cao và cho phép sắp xếp ra sao?"
+        knowledge: "Cấu hình Table panel cho phân tích xếp hạng đa cột: dùng Instant query cho các cột cùng bộ nhãn (request rate, error rate, p95 latency), gộp bằng Merge hoặc Join by field, ẩn cột thừa qua Organize fields, bật tính năng Sortable cho tiêu đề cột và gắn Data link từ tên endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế heatmap latency từ histogram bucket để quan sát phân bố thay vì chỉ xem percentile như thế nào?"
+        knowledge: "Cấu hình Heatmap panel từ Prometheus histogram: truy vấn hàm tăng trưởng theo từng bucket increase(..._bucket[$__rate_interval]) với định dạng dữ liệu Heatmap (cumulative converted to delta), giúp nhìn thấy phân bố đa đỉnh (bimodal), dải outlier và mật độ yêu cầu theo thời gian mà con số P95 đơn lẻ che lấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra panel có đang hiển thị dữ liệu đã được reduce hoặc aggregate ngoài dự kiến bằng cách nào?"
+        knowledge: "Kiểm tra cơ chế rút gọn dữ liệu ngầm định của panel: đối với Stat, Gauge, Bar Gauge, Table hoặc Legend summary, cần kiểm tra mục Value options > Calculation (Last*, Mean, Max, Sum) và trường hợp dùng range query thay vì instant query khiến Grafana tự reduce chuỗi thời gian theo phép tính mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá khi nào nên dùng panel repeat theo service và khi nào nên dùng một bảng tổng hợp như thế nào?"
+        knowledge: "Đánh đổi giữa Panel/Row repeat và Table tổng hợp: Panel repeat hữu ích khi danh sách giá trị nhỏ (vài service/cluster) cần xem biểu đồ xu hướng chi tiết song song; khi số lượng đối tượng lớn (hàng chục pod/endpoint), Table panel gọn nhẹ hơn nhiều về trình duyệt, truy vấn và khả năng so sánh xếp hạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế panel có nhiều query A, B và C để so sánh nguồn dữ liệu hoặc nhóm đối tượng ra sao?"
+        knowledge: "Thiết kế đa truy vấn trong một panel: dùng một datasource hoặc Mixed datasource cho các refId A, B, C đại diện cho từng nhóm (như traffic hiện tại vs hôm qua, hoặc thành công vs lỗi), đồng nhất đơn vị trục Y (hoặc gán trục phụ bằng Field Override) và đặt Legend phân biệt rõ từng nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sử dụng expressions để kết hợp kết quả query trong Grafana theo trường hợp nào?"
+        knowledge: "Vai trò của Server-side Expressions (Math, Reduce, Resample, Classic Condition): dùng khi cần tính toán số học giữa hai datasource khác loại (ví dụ Prometheus và SQL/CloudWatch), thực hiện rút gọn chuỗi trước khi đánh giá điều kiện trong Grafana Alerting hoặc tính tỷ lệ đơn giản sau truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định giới hạn của Grafana expressions so với phép tính tại Prometheus hoặc backend khác như thế nào?"
+        knowledge: "Giới hạn của Grafana Expressions so với ngôn ngữ truy vấn gốc: Expressions chỉ xử lý tập dữ liệu đã kéo về Grafana nên kém hiệu quả nếu chuỗi đầu vào có quá nhiều series/điểm mẫu, thiếu các hàm chuyên sâu như rate() xử lý counter reset hay histogram_quantile(), và không tái sử dụng được như recording rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra query refId và dependency giữa các query khi panel có nhiều nguồn dữ liệu ra sao?"
+        knowledge: "Quản lý tham chiếu refId (A, B, C...) trong panel nhiều query/expression: kiểm tra biến tham chiếu ($A, $B) trong biểu thức Math/Reduce có trỏ đúng refId tồn tại không, bảo đảm tên nhãn khớp nhau khi tính toán giữa hai query, và tắt hiển thị (Hide toggle) đối với query trung gian chỉ làm đầu vào cho expression."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tổ chức legend và tooltip để người xem so sánh series mà không làm biểu đồ quá rối như thế nào?"
+        knowledge: "Tối ưu khả năng đọc qua Legend và Tooltip: chọn chế độ Legend dạng Table đặt ở Bottom hoặc Right kèm các cột thống kê (Last, Max, Mean) khi có nhiều chuỗi; cấu hình Tooltip mode ở trạng thái All (kèm Sort order giảm dần) để di chuột một điểm là thấy ngay giá trị xếp hạng của mọi series."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế dashboard có annotation cho deploy event và incident để liên hệ thay đổi với metric ra sao?"
+        knowledge: "Tích hợp Annotations đánh dấu sự kiện thay đổi trên trục thời gian: cấu hình truy vấn Annotation lấy mốc deploy từ Prometheus/Loki/Git webhook hoặc Grafana built-in annotations (gắn tag như deploy, incident), giúp hiển thị vạch dọc ngữ cảnh trực tiếp trên biểu đồ metric để nhận biết tương quan nguyên nhân - kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Liên kết Tín hiệu (Data Links, Derived Fields) và Explore"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn dashboard links và data links để điều hướng từ tổng quan đến chi tiết như thế nào?"
+        knowledge: "Phân biệt hai loại liên kết điều hướng: Dashboard links nằm ở thanh đầu trang giúp chuyển qua lại giữa các dashboard ngang cấp hoặc tài liệu liên quan ở cấp toàn cục; Data links gắn vào từng điểm dữ liệu/hàng bảng/chuỗi của panel giúp truyền ngữ cảnh cụ thể của dòng/nhãn vừa nhấp vào đích điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tạo liên kết từ một service panel sang dashboard khác bằng các biến service và environment ra sao?"
+        knowledge: "Kỹ thuật xây dựng URL động trong Data link: trỏ tới đường dẫn /d/<dashboard_uid> của dashboard đích và truyền giá trị biến thông qua tham số truy vấn URL dạng var-service=${__field.labels.service}&var-env=$env để dashboard đích tự động mở đúng ngữ cảnh đang chọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn truyền thời gian đang chọn và biến lọc qua dashboard link như thế nào?"
+        knowledge: "Bảo toàn ngữ cảnh lọc khi chuyển trang: bật tùy chọn Include current time range và Include current template variable values trong cấu hình Dashboard link, hoặc sử dụng các biến tích hợp ${__from}/${__to} và ${__url_time_range} trong URL của Data link để giữ nguyên khung thời gian sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định rủi ro tạo URL link chứa thông tin nhạy cảm hoặc token trong data link ra sao?"
+        knowledge: "Nguy cơ rò rỉ thông tin qua URL tham số: URL của Data link xuất hiện trong thanh địa chỉ trình duyệt, lịch sử duyệt web, log reverse proxy và HTTP Referer khi chuyển sang hệ thống ngoài; tuyệt đối không gắn token xác thực, khóa bí mật hay dữ liệu PII vào chuỗi URL của data link."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế liên kết từ metric đến log query Loki theo service, pod và time range như thế nào?"
+        knowledge: "Thiết kế Data link nhảy từ biểu đồ Prometheus sang Explore Loki: dùng đường dẫn nội bộ /explore kèm tham số JSON left (hoặc cấu hình internal link) chỉ định UID của Loki datasource, biểu thức LogQL nhúng nhãn từ điểm dữ liệu ({service=\"${__field.labels.service}\", pod=\"${__field.labels.pod}\"}) và khung giờ ${__from}/${__to}."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn cấu hình liên kết từ log record sang trace bằng trace ID và datasource Tempo ra sao?"
+        knowledge: "Thiết lập tương quan Log-to-Trace bằng Derived Fields trong Loki datasource: định nghĩa biểu thức regex (hoặc JSON key) trích xuất giá trị trace_id từ dòng log, chọn loại liên kết Internal link trỏ tới Tempo datasource để Grafana hiển thị nút mở thẳng waterfall trace ngay cạnh từng dòng log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt derived fields của Loki với data links của panel trong việc mở trace liên quan như thế nào?"
+        knowledge: "Phân biệt phạm vi cấu hình: Derived fields được khai báo ở cấp Loki datasource nên tự động áp dụng nhất quán cho mọi truy vấn LogQL trong Explore và mọi Logs panel; Data links được cấu hình riêng trên từng panel cụ thể (như Table hay Time Series) và linh hoạt theo cấu trúc Data Frame của panel đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định điều kiện cần có trong log labels hoặc structured metadata để tạo liên kết trace chính xác ra sao?"
+        knowledge: "Điều kiện kỹ thuật để liên kết Log-to-Trace ổn định: bản ghi log phải ghi nhận trace_id chuẩn định dạng (32 ký tự hex theo W3C, không đặt làm Loki stream label tránh bùng nổ cardinality mà để trong nội dung JSON/logfmt hoặc structured metadata) và khớp chính xác mẫu regex trích xuất của Derived fields."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế liên kết từ trace span sang log query để điều tra cùng một request như thế nào?"
+        knowledge: "Cấu hình Trace to logs trong Tempo datasource: chỉ định Loki datasource đích, thiết lập ánh xạ các tag từ span/resource (như service.name, k8s.pod.name) thành label tương ứng của Loki, kích hoạt lọc theo trace ID hoặc thời gian mở rộng quanh span (time shift) để thu hẹp đúng log của request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra một trace-to-logs link trả về quá nhiều log do thiếu bộ lọc service hoặc time range ra sao?"
+        knowledge: "Tinh chỉnh độ chính xác của liên kết Trace-to-logs: rà soát mục cấu hình Tags mapping trong Tempo datasource đảm bảo map đúng tên nhãn Loki thực tế (ví dụ service.name -> app hoặc service), bật tùy chọn Filter by trace ID và thu hẹp khoảng Span start/end time shift xuống vài giây thay vì mặc định quá rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng Explore để chuyển từ metric bất thường sang logs và traces liên quan như thế nào?"
+        knowledge: "Quy trình điều tra tương tác trong Grafana Explore: mở panel bất thường ở chế độ Explore, dùng truy vấn PromQL tách biệt nhánh lỗi hoặc exemplars để lấy trace ID/pod bị ảnh hưởng, chuyển tiếp sang split pane truy vấn Loki logs và Tempo trace trong cùng khung thời gian đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt Explore với dashboard trong quá trình điều tra sự cố ra sao?"
+        knowledge: "Hai công cụ bổ trợ trong quy trình xử lý sự cố: Dashboard phục vụ theo dõi định kỳ, phát hiện sớm và cung cấp góc nhìn chuẩn hóa lặp lại; Explore tối ưu cho truy vấn tự do (ad-hoc), thử nghiệm nhanh bộ lọc LogQL/PromQL/TraceQL, kiểm tra dữ liệu thô và tương quan đa nguồn không cần lưu cấu hình cố định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sử dụng split view trong Explore để so sánh hai query hoặc hai nguồn dữ liệu như thế nào?"
+        knowledge: "Kỹ thuật dùng Split trong Explore: mở hai khung song song (có thể đồng bộ thanh thời gian hoặc khóa lệch thời gian), dùng một bên hiển thị metric Prometheus hoặc log trước triển khai và bên còn lại hiển thị logs Loki, Tempo trace hoặc truy vấn cùng dịch vụ ở thời điểm sự cố để đối chiếu trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn time range và time shift khi đối chiếu log hoặc metric trước và sau một deployment ra sao?"
+        knowledge: "Thiết lập khung thời gian đối chứng triển khai: cố định cửa sổ thời gian đủ đại diện trước và ngay sau mốc annotation deploy (cân bằng cùng tải traffic tương đương), sử dụng split view không đồng bộ thời gian hoặc toán tử offset trong PromQL để đặt hai khoảng thời gian cạnh nhau tránh sai lệch do thay đổi lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Truy vấn và Phân tích Logs với Loki và LogQL"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng truy vấn LogQL để lọc logs theo service, namespace và severity như thế nào?"
+        knowledge: "Cú pháp lọc cơ bản trong LogQL: sử dụng bộ chọn luồng (stream selector) với cặp nhãn trong ngoặc nhọn (như {namespace=\"prod\", service=\"orders\"}) để khoanh vùng stream đã lập chỉ mục, rồi nối tiếp bộ lọc dòng (|=, !=, |~) hoặc bộ lọc trường sau parser (| level=\"error\") cho mức độ severity."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt stream selector với pipeline stages trong LogQL khi lọc nội dung log ra sao?"
+        knowledge: "Phân tách hai giai đoạn xử lý của LogQL: stream selector ({...}) chạy trước để tìm đúng các log chunks được đánh chỉ mục theo nhãn từ kho lưu trữ; pipeline stages (line filter, parser json/logfmt/regexp, label filter, line_format) chạy tuần tự trên các dòng đọc ra từ những stream đã chọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn label index và structured metadata để cân bằng khả năng tìm kiếm với cardinality của Loki như thế nào?"
+        knowledge: "Nguyên tắc thiết kế nhãn trong Loki: chỉ đưa các thuộc tính ít biến thiên (low cardinality như cluster, namespace, service, env) làm stream labels để lập chỉ mục; các khóa biến thiên cao phục vụ truy vết (trace_id, request_id, pod, user_id) đưa vào structured metadata hoặc nội dung JSON để tránh phình index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng parser stages để trích xuất status code hoặc duration từ structured logs như thế nào?"
+        knowledge: "Kỹ thuật trích xuất trường động bằng LogQL parser stages: nối | json hoặc | logfmt (hay | pattern / | regexp cho văn bản tự do) ngay sau line filter để biến các thuộc tính trong dòng log thành nhãn tạm thời, sau đó dùng bộ lọc số học (| status >= 500 or duration > 1s) hoặc hàm thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định cách tạo metric từ log query bằng LogQL để theo dõi số lỗi theo thời gian ra sao?"
+        knowledge: "Chuyển đổi log thành chuỗi thời gian bằng Metric Queries trong LogQL: dùng count_over_time(...) hoặc rate(...) bọc quanh biểu thức log selector đã lọc lỗi (và sum by (service) ở ngoài), hoặc dùng unwrap trên trường số học (như duration) kết hợp quantile_over_time để vẽ biểu đồ trên dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế biểu đồ tỷ lệ log ERROR có xét tổng số request để tránh diễn giải sai như thế nào?"
+        knowledge: "Tránh ngộ nhận từ số đếm lỗi tuyệt đối: số dòng log ERROR tăng có thể chỉ do lưu lượng request tăng tương ứng; cần tính tỷ lệ bằng cách chia tốc độ log lỗi rate(... | level=\"error\" [$__interval]) cho tổng tốc độ request (từ metric Prometheus hoặc tổng access log hợp lệ) để thấy tỷ lệ lỗi thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt logs được lọc ở stream selector với logs được lọc sau khi parse nội dung ra sao?"
+        knowledge: "Tối ưu chi phí thực thi LogQL theo thứ tự lọc: lọc ở stream selector chỉ đọc đúng các chunk chứa nhãn cần thiết; line filter (|=) quét chuỗi thô cực nhanh trước khi tốn CPU parse JSON/regex; bộ lọc sau parser (| field=\"...\") chỉ nên đặt sau cùng sau khi đã thu hẹp tối đa số dòng cần phân tích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra truy vấn LogQL chậm do selector quá rộng hoặc pipeline parse tốn tài nguyên như thế nào?"
+        knowledge: "Chẩn đoán truy vấn LogQL chậm qua Query Inspector và thống kê truy vấn Loki: kiểm tra xem stream selector có quá chung chung (quét quá nhiều byte trên khoảng thời gian dài), thiếu line filter lọc chuỗi thô trước khi chạy | json/| regexp nặng, hoặc đang gom kết quả quá giới hạn dòng tối đa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định ảnh hưởng của log labels có cardinality cao tới hiệu năng Loki và Explore như thế nào?"
+        knowledge: "Hệ quả của high-cardinality stream labels trong Loki (như gắn request_id hay IP vào nhãn stream): tạo ra hàng triệu stream nhỏ phân mảnh các chunk trên object storage, làm bùng nổ dung lượng index, khiến Ingester/Querier tiêu tốn RAM lớn và thao tác gợi ý nhãn trong Explore trở nên cực chậm hoặc lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn dùng log context hoặc surrounding lines để hiểu chuỗi sự kiện quanh một lỗi như thế nào?"
+        knowledge: "Khai thác tính năng Show context trong Grafana Explore/Logs panel: khi tìm thấy dòng log lỗi bằng bộ lọc chặt (như level=\"error\"), mở context (các dòng trước và sau cùng log stream trong một cửa sổ ngắn) để xem đầy đủ các dòng INFO/WARN dẫn đến lỗi và thông tin dọn dẹp sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn cách hiển thị log dạng table hoặc logs view theo loại điều tra như thế nào?"
+        knowledge: "Chọn chế độ hiển thị theo mục đích phân tích: Logs panel/Logs view phù hợp đọc luồng sự kiện theo trình tự thời gian, xem stack trace đa dòng, highlight từ khóa và mở derived fields; Table panel phù hợp khi đã trích xuất nhiều trường có cấu trúc hoặc chạy truy vấn tổng hợp top endpoint/mã lỗi để sắp xếp theo cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra vì sao log có trong backend nhưng Explore không tìm thấy do time range hoặc timezone như thế nào?"
+        knowledge: "Nguyên nhân lệch khung thời gian khi tra cứu log trong Explore: đồng hồ nguồn phát log lệch với UTC, parser collector trích xuất sai event timestamp hoặc sai múi giờ khiến log bị lưu ở tương lai/quá khứ so với khung giờ mặc định trên thanh chọn thời gian của Grafana, hoặc đang lọc nhầm tên nhãn/tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế dashboard log volume theo service và severity mà không cần index mọi nội dung log ra sao?"
+        knowledge: "Tối ưu dashboard thống kê lưu lượng log: nếu cấp độ severity đã chuẩn hóa ở mức độ thấp cardinality (hoặc tách stream/structured metadata hợp lý), dùng metric query sum by (service, level) (rate({...}[$__interval])) hoặc recording rules của Loki ruler để tính sẵn mà không phải quét toàn văn mọi nội dung log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định cách chuyển từ log query sang metric panel để so sánh số lỗi với throughput như thế nào?"
+        knowledge: "Quy trình chuyển đổi log sang chỉ số trên dashboard: trích xuất log query đã kiểm chứng bằng hàm rate() trong LogQL vào một panel Time Series, sau đó kết hợp với truy vấn Prometheus throughput trong cùng panel (dùng Mixed datasource và Field Override hai trục Y) hoặc chia tỷ lệ qua Grafana Expression."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Truy vấn Traces (Tempo, TraceQL), Exemplars và Luồng RED/USE"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng truy vấn TraceQL để tìm trace theo service, span name hoặc status như thế nào?"
+        knowledge: "Cú pháp lọc cơ bản trong TraceQL (Tempo): dùng cặp dấu ngoặc nhọn mô tả điều kiện thuộc tính ở cấp span hoặc resource, kết hợp phạm vi resource.service.name=\"...\", name=\"...\" và status=error (cùng toán tử cấu trúc cha-con > hoặc hậu duệ >> giữa các nhóm span) để khoanh vùng chính xác trace cần tìm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt TraceQL với truy vấn theo trace ID chính xác trong Explore như thế nào?"
+        knowledge: "So sánh hai chế độ tìm kiếm trong Tempo datasource: truy vấn trực tiếp bằng Trace ID là phép tra cứu điểm (point lookup) cực nhanh trả về nguyên vẹn một cây trace đã biết ID (từ log hoặc exemplar); TraceQL Search quét tập block trace theo điều kiện thuộc tính/cấu trúc trên khoảng thời gian để khám phá các trace chưa biết ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn điều kiện tìm trace có span lỗi và latency vượt ngưỡng ra sao?"
+        knowledge: "Kết hợp tiêu chí lọc trong TraceQL: dùng kết hợp điều kiện thuộc tính lỗi (status=error hoặc span.http.status_code>=500) với điều kiện thời lượng trên span cụ thể hoặc toàn trace (duration > 500ms hay traceDuration > 2s) để lọc đúng những giao dịch vừa chậm vừa gặp sự cố trong khung thời gian điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế truy vấn tìm trace có dependency chậm dựa trên thời lượng span như thế nào?"
+        knowledge: "Truy vấn định vị nút thắt phụ thuộc bằng TraceQL: kết hợp điều kiện cấp độ span (như kind=client hoặc thuộc tính peer.service / db.system cụ thể) với ngưỡng thời lượng duration > ..., hoặc dùng quan hệ cha-con ({resource.service.name=\"api\"} >> {db.system=\"postgresql\" && duration > 300ms}) để bắt chính xác nhánh gọi chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định giới hạn truy vấn trace khi backend Tempo chỉ có một phần dữ liệu do sampling như thế nào?"
+        knowledge: "Ảnh hưởng của sampling tới kết quả tìm kiếm trên Tempo: nếu hệ thống áp dụng head sampling tỷ lệ thấp, các lỗi hiếm hoặc yêu cầu chậm bất thường có thể không tồn tại trong kho trace; cần biết rõ chính sách sampling đang chạy để không kết luận sai rằng không có lỗi chỉ vì TraceQL trả về ít kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng trace search để xác định service hoặc operation đóng góp nhiều nhất vào latency ra sao?"
+        knowledge: "Khai thác Trace Search và TraceQL metrics/summaries: lọc các trace chậm vượt ngưỡng P95/P99 trong khung giờ sự cố, kiểm tra cột danh sách span/dịch vụ tham gia và thời lượng trong kết quả tìm kiếm, hoặc mở Service Graph/TraceQL rate/quantile để nhận diện operation thường xuyên nằm trên đường găng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn cách hiển thị trace waterfall để giải thích quan hệ parent-child và thời gian chờ như thế nào?"
+        knowledge: "Đọc và giải thích biểu đồ Trace View (Waterfall) trong Grafana: tận dụng cấu trúc thụt lề thể hiện cây parent-child, thanh ngang theo trục thời gian để phân biệt gọi tuần tự với gọi song song, và các khoảng trống không có thanh con (self time) để chỉ ra thời gian chờ xử lý cục bộ, lock hoặc hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định nguyên nhân trace không hiển thị đủ span khi dữ liệu được ingest không đầy đủ ra sao?"
+        knowledge: "Dấu hiệu và nguyên nhân cây trace khuyết mảnh (missing spans): trên waterfall xuất hiện span mồ côi gắn nhãn cảnh báo missing parent hoặc thiếu chặng gọi trung gian; nguyên nhân thường do dịch vụ trung gian không instrument, rớt header traceparent, sampling không đồng bộ hoặc queue SDK/Collector bị drop khi quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế liên kết từ dashboard service overview tới trace search có sẵn bộ lọc service và thời gian như thế nào?"
+        knowledge: "Thiết lập Data link chuyển tiếp sang Tempo TraceQL Search: cấu hình liên kết nội bộ tới Explore với datasource Tempo và queryType traceqlSearch, nhúng động resource.service.name=\"$service\" (hoặc tên route từ biến/nhãn) cùng ${__from}/${__to} để người trực chỉ cần một cú nhấp để xem ngay các trace lỗi/chậm của dịch vụ đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra trace datasource có trả đúng resource attributes để Grafana hiển thị service name như thế nào?"
+        knowledge: "Kiểm tra ánh xạ siêu dữ liệu trong Tempo/OTLP trace: mở một trace trong Explore và kiểm tra mục Process/Resource attributes xem có tồn tại thuộc tính chuẩn service.name (không bị trống hay gắn tên mặc định unknown_service) nhằm bảo đảm Grafana hiển thị đúng màu, nhãn dịch vụ trên waterfall và Service Graph."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt trace search với trace metrics khi muốn xem xu hướng latency trên thời gian dài ra sao?"
+        knowledge: "Phân biệt tìm kiếm trace rời rạc và chỉ số tổng hợp từ trace (Span Metrics / TraceQL metrics): Trace search chỉ phù hợp xem một số mẫu trace cụ thể trong cửa sổ ngắn; để quan sát xu hướng P95/P99 latency hoặc tỷ lệ lỗi nhiều ngày/tuần chính xác, phải dùng metrics sinh từ toàn bộ luồng trace (như Tempo metrics-generator hoặc OTel spanmetrics)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kết hợp metrics từ Prometheus và traces từ Tempo để xác định ảnh hưởng của một dependency như thế nào?"
+        knowledge: "Phối hợp Prometheus và Tempo đánh giá tác động dependency: dùng Prometheus (histogram latency và error rate của client calls) hoặc Service Graph từ Tempo để định lượng mức độ ảnh hưởng trên toàn bộ traffic, sau đó mở các mẫu trace cụ thể ở Tempo để kiểm tra hành vi retry, timeout hay chuỗi truy vấn SQL bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định khi nào cần dùng exemplars để liên kết metric sample với trace tương ứng như thế nào?"
+        knowledge: "Giá trị của Prometheus Exemplars trong điều tra sự cố: khi biểu đồ histogram P95/P99 hoặc error rate bỗng tăng vọt, Exemplars đính kèm sẵn một trace_id đại diện ngay tại các bucket cao hoặc thời điểm gai nhọn, cho phép nhảy thẳng từ điểm dị thường trên biểu đồ metric sang đúng trace chậm/lỗi mà không cần dò tìm thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn cấu hình exemplar support và datasource mapping để mở trace từ điểm dữ liệu metric ra sao?"
+        knowledge: "Điều kiện cấu hình đầu-cuối cho Exemplars trong Grafana: Prometheus phải bật tính năng exemplar-storage và ứng dụng xuất OpenMetrics kèm trace_id trên histogram/counter; trong cấu hình Prometheus datasource của Grafana, khai báo mục Exemplars chỉ định tên nhãn (mặc định traceID) và chọn Internal link trỏ tới Tempo datasource, đồng thời bật Exemplars trên panel query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xử lý trường hợp exemplar có trace ID nhưng trace đã hết retention hoặc bị sampling loại bỏ như thế nào?"
+        knowledge: "Xử lý hiện tượng \"broken exemplar link\": vì Exemplar chỉ ghi nhận trace_id tại thời điểm phát sinh metric trước khi trace kết thúc hoặc có vòng đời retention riêng, nếu hệ thống dùng tail sampling loại bỏ trace đó hoặc retention của Tempo ngắn hơn Prometheus, trace ID sẽ không tồn tại; cần đồng bộ nguyên tắc gắn exemplar cho trace đã sampled và giữ retention cân xứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế một luồng điều tra RED từ request rate sang error logs và trace lỗi ra sao?"
+        knowledge: "Quy trình điều tra chuẩn hóa theo luồng RED trên Grafana: phát hiện bất thường trên các panel Rate, Errors, Duration -> nhấp Exemplar hoặc Data link trên điểm tăng lỗi/latency để mở danh sách trace Tempo hoặc nhảy sang Explore Loki lọc tự động theo service/route và khung giờ -> từ dòng log lỗi mở tiếp trace ID để chốt nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế dashboard USE cho host hoặc container và liên kết tới logs của workload tương ứng như thế nào?"
+        knowledge: "Thiết kế dashboard hạ tầng theo phương pháp USE (Utilization, Saturation, Errors): hiển thị mức sử dụng và bão hòa CPU, RAM/OOM, I/O đĩa, mạng theo node/namespace/pod, kèm Data link truyền các nhãn k8s (namespace, pod, container) và khoảng thời gian sang Loki Explore để kiểm tra ngay log sự cố hệ thống hoặc crash container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn phân biệt dashboard theo tín hiệu với dashboard theo service khi tổ chức điều tra xuyên hệ thống ra sao?"
+        knowledge: "So sánh cách tổ chức dashboard theo chiều dọc (từng tín hiệu) và chiều ngang (từng dịch vụ): dashboard theo tín hiệu (chỉ toàn metric hạ tầng hoặc chỉ toàn log volume) hỗ trợ kỹ sư nền tảng nhìn tổng thể cụm; dashboard theo service hội tụ metrics RED + logs lỗi + liên kết traces của một dịch vụ giúp đội sản phẩm khoanh vùng sự cố nhanh hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Dashboard Variables, Chaining và Tái sử dụng Đa môi trường"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng dashboard variables để lọc theo cluster, namespace, service và instance như thế nào?"
+        knowledge: "Cơ chế tham số hóa bộ lọc bằng Template Variables: định nghĩa các biến (như $cluster, $namespace, $service, $instance) ở cấp dashboard, rồi nhúng vào bộ chọn nhãn PromQL/LogQL ({cluster=~\"$cluster\", service=~\"$service\"}) để người dùng thay đổi phạm vi quan sát trên toàn bộ panel cùng lúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn query variable, custom variable và constant variable theo mục tiêu tái sử dụng nào?"
+        knowledge: "Phân loại các kiểu biến chính trong Grafana: Query variable truy vấn động giá trị nhãn thực tế từ datasource (phù hợp danh sách service/pod thay đổi); Custom variable chứa danh sách tĩnh biết trước (như các mức quantile 0.5, 0.95, 0.99); Constant variable lưu giá trị cố định ẩn trên UI để cấu hình nhanh ngưỡng hoặc tiền tố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế biến phụ thuộc để danh sách service thay đổi theo cluster đang chọn như thế nào?"
+        knowledge: "Kỹ thuật liên kết biến phân cấp (chained variables): trong truy vấn lấy danh sách giá trị cho biến con $service (ví dụ label_values(http_requests_total{cluster=\"$cluster\", namespace=\"$namespace\"}, service)), tham chiếu trực tiếp tới biến cha để Grafana tự động nạp lại tập giá trị hợp lệ mỗi khi biến cha thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cách dùng multi-value variable và include all option trong truy vấn Prometheus ra sao?"
+        knowledge: "Xử lý nhiều giá trị đồng thời trong PromQL: khi bật Multi-value hoặc Include All option, Grafana nối các giá trị bằng dấu ống đứng (a|b|c) hoặc mẫu regex tùy chỉnh, nên biểu thức PromQL bắt buộc dùng toán tử khớp regex (=~ hoặc !~) thay vì toán tử bằng chính xác (=)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra regex hoặc multi-value formatting khiến PromQL hoặc LogQL lọc sai như thế nào?"
+        knowledge: "Kiểm tra kết xuất chuỗi biến thực tế qua Query Inspector: phát hiện lỗi quên dùng =~ khi biến ở chế độ multi-value, lỗi chọn Custom all value không phù hợp (như .* khớp cả chuỗi rỗng hoặc gây quét nhãn chậm), hoặc lỗi chưa escape ký tự đặc biệt (dấu chấm, ngoặc) bằng cú pháp định dạng ${var:regex}."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn refresh mode cho variable để danh sách cập nhật mà không tạo nhiều truy vấn không cần thiết ra sao?"
+        knowledge: "Cân bằng độ mới danh sách biến và tải lên backend qua cấu hình Refresh: dùng On dashboard load cho các biến ít thay đổi trong phiên xem (như cluster, environment); chỉ dùng On time range change cho biến phụ thuộc chặt vào khung giờ như danh sách pod ngắn hạn để tránh bắn lặp hàng loạt label_values query mỗi lần đổi giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt variable refresh khi dashboard load với khi time range thay đổi như thế nào?"
+        knowledge: "So sánh hai thời điểm đánh giá biến: On dashboard load chỉ chạy truy vấn lấy danh sách giá trị một lần khi mở trang (nhẹ cho backend nhưng có thể bỏ sót pod mới vừa tạo khi người dùng kéo time range); On time range change chạy lại chuỗi biến mỗi lần đổi [from, to] để phản ánh đúng các thực thể tồn tại trong khung giờ đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế biến datasource để cùng một dashboard chạy được trên nhiều môi trường như thế nào?"
+        knowledge: "Tái sử dụng đa môi trường bằng Datasource variable: tạo biến kiểu Datasource lọc theo loại nguồn (Prometheus/Loki/Tempo) và regex quy ước tên nguồn theo môi trường, gán biến này làm datasource của mọi panel và kết hợp các query variable phụ thuộc truy vấn trực tiếp vào datasource vừa chọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định rủi ro variable cho phép người xem chọn datasource ngoài phạm vi được cấp quyền ra sao?"
+        knowledge: "Rủi ro lộ hoặc vượt quyền từ Datasource variable: nếu biến liệt kê tất cả datasource cùng loại mà người dùng không có quyền RBAC trên datasource đó (hoặc dùng nguồn production chung khi đang xem dashboard staging), truy vấn sẽ lỗi hoặc hiển thị dữ liệu ngoài phạm vi dự kiến; cần lọc regex chặt và phân quyền datasource ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức biến environment và cluster để dashboard không trộn dữ liệu production với staging như thế nào?"
+        knowledge: "Ngăn ngừa trộn lẫn chuỗi dữ liệu đa môi trường: đặt biến environment (và/hoặc datasource riêng theo môi trường) ở chế độ chọn đơn (tắt Multi-value và tắt Include All), đặt giá trị mặc định rõ ràng và luôn đưa bộ lọc {env=\"$env\", cluster=\"$cluster\"} vào mọi panel và biến con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng ad hoc filters để lọc dữ liệu linh hoạt trong Explore hoặc dashboard ra sao?"
+        knowledge: "Cơ chế lọc nhanh không cần sửa query bằng Ad hoc filters variable: gắn một biến kiểu Ad hoc filters vào datasource tương thích (Prometheus, Loki), cho phép người dùng tự chọn thêm bất kỳ cặp nhãn key=value nào trên giao diện và Grafana tự động tiêm bộ lọc đó vào mọi truy vấn dùng datasource tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra panel repeat khi variable có nhiều giá trị và số lượng panel tăng quá lớn như thế nào?"
+        knowledge: "Kiểm soát rủi ro bùng nổ truy vấn với Panel/Row repeat: khi một biến được bật All hoặc Multi-value chứa hàng trăm giá trị (như danh sách pod), chế độ repeat nhân bản số lượng panel và số truy vấn tương ứng làm treo trình duyệt và quá tải backend; cần giới hạn max value, tắt All trên biến dùng cho repeat hoặc chuyển sang Table/multi-series."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá ảnh hưởng của nhiều query variable lồng nhau lên thời gian tải dashboard ra sao?"
+        knowledge: "Độ trễ dây chuyền (waterfall delay) của chained variables: biến cấp dưới phải chờ biến cấp trên trả về kết quả xong mới có thể phát truy vấn của mình trước khi các panel chính bắt đầu chạy; quá nhiều tầng biến lồng nhau hoặc dùng metric nặng trong label_values() làm kéo dài đáng kể thời gian tải dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế default variable values để dashboard mở ra luôn hiển thị phạm vi có ý nghĩa như thế nào?"
+        knowledge: "Thiết kế trạng thái khởi đầu hữu ích khi mở dashboard: tránh lưu dashboard với giá trị biến trỏ vào một pod cũ đã bị xóa hoặc chọn All gây quá tải; đặt mặc định vào môi trường/nhóm dịch vụ trọng yếu hoặc giá trị hợp lý đầu tiên, và kiểm tra lại lựa chọn hiện hành trước khi Save dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xử lý trường hợp variable không có giá trị tương ứng trong một môi trường mới như thế nào?"
+        knowledge: "Xử lý khi truy vấn biến trả về rỗng ở môi trường mới (chưa có traffic hoặc khác tên nhãn): kiểm tra lại biểu thức metric trong label_values() xem có dùng metric phổ quát (như up hoặc metric chuẩn của service), chuẩn hóa bộ nhãn giữa các môi trường và tránh để truy vấn biến phụ thuộc vào một nhãn tùy chọn hiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân biệt dashboard variable với template variable của provisioning như thế nào?"
+        knowledge: "Phân biệt biến runtime và biến sinh cấu hình: Dashboard template variable ($env, $service) được người dùng tương tác thay đổi trực tiếp trên UI khi xem dữ liệu; biến cấu hình trong hệ thống provisioning/IaC (như Helm/Terraform/envsubst) chỉ được thay thế tĩnh một lần khi render file JSON/YAML trước lúc nạp vào Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định cách giữ biến và lựa chọn của người dùng khi chia sẻ một dashboard link ra sao?"
+        knowledge: "Chia sẻ chính xác trạng thái đang điều tra: sử dụng chức năng Share dashboard với khung thời gian cố định (Lock time range chuyển từ relative now-1h sang mốc epoch tuyệt đối) kèm tham số URL chứa toàn bộ các biến var-* hiện tại để người nhận mở ra thấy đúng biểu đồ thời điểm sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn kiểm tra dashboard có hoạt động đúng khi người xem không có quyền truy cập một datasource variable cụ thể như thế nào?"
+        knowledge: "Kiểm thử hành vi phân quyền trên biến datasource: đăng nhập bằng tài khoản kiểm thử có quyền hạn chế (Viewer chỉ đọc một cụm/tenant), mở dashboard dùng datasource variable để xác minh biến không làm rò danh sách nguồn bị cấm, không rơi vào nguồn lỗi làm treo trang và hiển thị thông báo quyền truy cập rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Grafana Alerting, Notification Policy và Theo dõi Trạng thái"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế Grafana alert rule dựa trên metric query và điều kiện đánh giá như thế nào?"
+        knowledge: "Cấu trúc chuẩn của một Grafana Alert Rule gồm 3 bước: Query (truy vấn dữ liệu từ datasource như PromQL hoặc LogQL), Expression (dùng Reduce/Resample/Math hoặc Threshold để biến chuỗi thời gian thành giá trị đánh giá dạng boolean/số tại thời điểm kiểm tra), và thiết lập trạng thái kích hoạt cùng nhãn/chú thích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt Grafana-managed alert rule với data source-managed alert rule theo nơi thực thi và quản lý ra sao?"
+        knowledge: "So sánh hai loại rule trong Grafana Alerting: Grafana-managed rule được đánh giá ngay tại máy chủ Grafana, hỗ trợ kết hợp nhiều datasource qua Expressions và lưu trữ tập trung trong Grafana; Data source-managed rule (như Prometheus/Loki ruler) thực thi trực tiếp tại backend gần dữ liệu gốc và chỉ quản lý thông qua API của nguồn đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào nên dùng alert rule tại Prometheus và khi nào dùng unified alerting của Grafana như thế nào?"
+        knowledge: "Tiêu chí chọn nơi đặt Alert Rule: ưu tiên Prometheus/Mimir Alerting cho các cảnh báo SLO/hạ tầng cốt lõi vì gần dữ liệu, ít phụ thuộc mạng trung gian và vẫn chạy ngay cả khi Grafana bảo trì; dùng Grafana-managed alerting khi cần kết hợp nhiều datasource khác loại (Prometheus + SQL/Loki) hoặc đồng nhất quy trình qua UI/provisioning Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế pending period và evaluation interval để giảm cảnh báo nhiễu nhưng vẫn phát hiện sự cố kịp thời ra sao?"
+        knowledge: "Cân chỉnh thời gian phản ứng và chống nhấp nháy (flapping): Evaluation interval quyết định tần suất chạy query (ví dụ 1m); Pending period (for) yêu cầu điều kiện vi phạm phải giữ liên tục qua nhiều chu kỳ liên tiếp (ví dụ 5m) mới chuyển sang Firing, giúp lọc bỏ gai nhiễu nhất thời mà vẫn bảo đảm SLA phát hiện sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt trạng thái No Data, Error, Normal, Pending và Alerting trong Grafana alerting như thế nào?"
+        knowledge: "Vòng đời 5 trạng thái của Alert instance: Normal khi điều kiện an toàn; Pending khi điều kiện vượt ngưỡng nhưng chưa đủ thời gian chờ (for); Alerting (Firing) khi đã vượt qua pending period và gửi thông báo; No Data khi query trả về rỗng; Error khi kết nối datasource hỏng, timeout hoặc biểu thức lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định hành vi cần có khi query không trả dữ liệu hoặc datasource lỗi trong một alert rule như thế nào?"
+        knowledge: "Cấu hình chính sách an toàn cho No Data và Execution Error: không để mặc định chuyển thành OK nếu việc mất metric đồng nghĩa với hệ thống thu thập/dịch vụ đã chết; tùy bản chất cảnh báo có thể cấu hình giữ trạng thái cuối (Keep Last State) để chống nhiễu ngắn hạn hoặc chuyển thành Alerting/Error gửi cảnh báo riêng cho đội hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức labels và annotations để alert có service, team, severity và runbook link như thế nào?"
+        knowledge: "Chuẩn hóa metadata cho Alert Rule: dùng Labels (cặp key-value cố định có tính phân loại như team, service, env, severity) để bộ định tuyến Notification Policy lọc đúng kênh nhận; dùng Annotations (kèm Go template trích giá trị {{ $values }} và nhãn) để đính kèm summary, mô tả chi tiết, link dashboard và link runbook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn notification policy để định tuyến alert theo team, environment và mức độ nghiêm trọng ra sao?"
+        knowledge: "Cơ chế cây định tuyến của Notification Policies: tổ chức các nhánh con khớp theo Label matchers (ví dụ env=prod & severity=critical đi tới PagerDuty/On-call, còn env=staging hay severity=warning đi tới Slack nhóm), tận dụng tham số Continue matching khi cần gửi đồng thời nhiều kênh và mặc định fallback về kênh chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế contact point và notification template để thông báo có đủ bối cảnh xử lý như thế nào?"
+        knowledge: "Cấu hình đầu ra thông báo hành động được: khai báo Contact Point (Slack, PagerDuty, Email, Webhook) với xác thực an toàn, kết hợp Notification Template dùng Go template để trình bày gọn gàng danh sách alert đang firing/resolved, giá trị vi phạm thực tế, nhãn định danh dịch vụ và các liên kết trực tiếp tới dashboard/Silence."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt grouping, mute timing và silencing trong Grafana Alerting ra sao?"
+        knowledge: "Ba cơ chế kiểm soát lưu lượng thông báo: Grouping gom nhiều alert chung nhãn (như cùng service/cluster) vào một thông báo duy nhất tránh bão tin nhắn; Mute timings tắt gửi thông báo lặp lại theo lịch cố định (như giờ bảo trì định kỳ hàng tuần); Silences tạm ngừng thông báo tức thời cho một tập nhãn khớp trong khoảng thời gian sự cố/bảo trì đột xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra một alert firing nhưng không gửi thông báo do notification policy hoặc contact point như thế nào?"
+        knowledge: "Quy trình gỡ lỗi đường đi thông báo alert: kiểm tra trạng thái thực tế của rule có đang ở Firing (hay mới Pending), dùng công cụ kiểm thử định tuyến nhãn trong Notification Policies xem khớp đúng nhánh và contact point nào không, kiểm tra có đang bị Silence/Mute timing chặn không, rồi dùng nút Test Contact Point và đọc log lỗi gửi của Alertmanager tích hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định cách tránh alert trùng lặp khi cùng sự cố được phát hiện bởi Grafana và Prometheus như thế nào?"
+        knowledge: "Nguyên tắc sở hữu duy nhất (single source of truth) cho mỗi cảnh báo: không khai báo cùng một điều kiện lỗi ở cả Prometheus Alerting và Grafana-managed Alerting cùng gửi về một kênh trực; quy định rõ ranh giới nơi đánh giá rule và đảm bảo hai hệ thống không dùng chung Alertmanager mà không khử trùng lặp nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế alert dựa trên SLO burn rate và liên kết tới dashboard error budget ra sao?"
+        knowledge: "Áp dụng Multi-window Multi-burn-rate Alerting trong Grafana: viết các query PromQL đo tốc độ tiêu hao error budget trên hai cửa sổ thời gian (như ngắn 5m và dài 1h kết hợp via Expression/AND) để vừa bắt nhanh sự cố lớn vừa tránh báo giả khi có gai ngắn, và gắn annotation dẫn thẳng về dashboard Error Budget của dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra alert rule có dùng đúng datasource và đúng query refId sau khi provisioning như thế nào?"
+        knowledge: "Xác thực tính toàn vẹn của Alert Rule sau GitOps provisioning: đối chiếu datasourceUid trong file YAML provisioning phải khớp chính xác UID thực tế của datasource tại môi trường đích, kiểm tra chuỗi tham chiếu refId giữa query (A), biểu thức rút gọn (B) và điều kiện ngưỡng (C), và xác nhận không bị trạng thái Error sau chu kỳ đánh giá đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm thử alert bằng dữ liệu giả lập và xác nhận toàn bộ đường đi đến contact point ra sao?"
+        knowledge: "Kịch bản kiểm thử đầu-cuối đường dẫn cảnh báo: dùng nút Preview trên Alert Rule hoặc đẩy metric/log giả lập vượt ngưỡng vào môi trường test (hoặc tạm hạ ngưỡng test trên bản sao staging), kiểm tra quá trình chuyển trạng thái Pending -> Firing, đối chiếu định tuyến Notification Policy và xác nhận thông báo hiển thị đúng định dạng tại kênh Contact Point thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định những cảnh báo chỉ nên hiển thị trên dashboard và những cảnh báo cần gửi tới người trực như thế nào?"
+        knowledge: "Phân loại mức độ khẩn cấp tránh mỏi cảnh báo (alert fatigue): chỉ đánh thức người trực (PagerDuty/gọi điện) khi sự cố ảnh hưởng trực tiếp tới người dùng hoặc đe dọa SLO và đòi hỏi can thiệp ngay; các cảnh báo sớm, xu hướng tăng tài nguyên hoặc trạng thái phụ trợ chỉ hiển thị trực quan trên dashboard hoặc gửi kênh thông báo thụ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế dashboard hiển thị trạng thái alert theo service mà không biến dashboard thành danh sách cảnh báo quá tải ra sao?"
+        knowledge: "Trình bày trạng thái alert gọn gàng trên dashboard: sử dụng Alert list panel lọc theo nhãn/folder của riêng dịch vụ đang xem và chỉ hiện trạng thái Firing/Pending, kết hợp gắn trực tiếp biểu tượng trạng thái alert lên các panel chỉ số chính (Alert threshold/state markers) thay vì liệt kê hàng loạt rule toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn phân biệt annotation do người dùng tạo với annotation tự động từ alert hoặc event source như thế nào?"
+        knowledge: "Hai nguồn Annotations trên biểu đồ Grafana: annotation thủ công do kỹ sư đánh dấu trực tiếp trên đồ thị trong lúc điều tra/postmortem (hoặc qua HTTP API khi deploy); annotation tự động được Grafana sinh ra từ sự kiện chuyển trạng thái của Alert rule gắn với panel đó hoặc truy vấn động từ datasource sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn lựa chọn chính sách mute hoặc silence trong cửa sổ bảo trì để tránh che mất sự cố ngoài phạm vi ra sao?"
+        knowledge: "Thu hẹp phạm vi im lặng có chủ đích (scoped silencing): khi tạo Silence hoặc Mute timing cho bảo trì, luôn gắn nhãn matchers cụ thể tới đúng cụm, môi trường, dịch vụ hoặc node đang bảo trì kèm thời gian kết thúc tự động rõ ràng, tuyệt đối không silence rộng toàn bộ môi trường production hay bỏ qua lỗi nghiêm trọng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn xác định cách kiểm tra alert recovery và thông báo resolved có được gửi đúng như mong đợi ra sao?"
+        knowledge: "Kiểm chứng luồng khôi phục cảnh báo: sau khi khắc phục lỗi hoặc kết thúc bài test giả lập, kiểm tra xem contact point có tắt tùy chọn Disable resolved message không, theo dõi thông số resolve_timeout / thời gian đánh giá phục hồi để xác nhận rule chuyển về Normal và gửi bản tin Resolved khớp đúng bộ nhãn với thông báo Firing trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Phân quyền (RBAC), Bảo mật và Vận hành Sau Proxy"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức quyền truy cập Grafana theo tổ chức, folder, dashboard và datasource như thế nào?"
+        knowledge: "Phân tầng mô hình phân quyền Grafana: Organization (cô lập không gian làm việc hoàn toàn với tập datasource và người dùng riêng), Folder (gom nhóm và cấp quyền thừa kế xuống toàn bộ dashboard bên trong), Dashboard (tùy chỉnh quyền ngoại lệ cho từng bảng) và Datasource permissions (kiểm soát ai được phép truy vấn nguồn dữ liệu nào)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt quyền Viewer, Editor, Admin và quyền theo folder trong mô hình phân quyền Grafana ra sao?"
+        knowledge: "Phân biệt vai trò cơ bản (Basic roles) và quyền chi tiết theo Folder/Team: Viewer chỉ được xem dashboard được cấp quyền; Editor tạo và sửa dashboard/alert nhưng không quản lý người dùng/datasource toàn cục; Admin toàn quyền trong Organization; kết hợp quyền View/Edit/Admin gán trên từng Folder để giới hạn phạm vi sửa đổi theo team."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế RBAC để một nhóm chỉ sửa dashboard của mình nhưng vẫn xem dashboard dùng chung như thế nào?"
+        knowledge: "Thiết kế ma trận quyền dựa trên Team và Folder: đặt vai trò cơ bản của người dùng là Viewer (không cho phép sửa mặc định toàn cục), tạo Folder riêng cho từng nhóm với quyền Edit/Admin gắn cho Team tương ứng, và đặt các dashboard chuẩn hóa dùng chung trong Folder riêng chỉ cấp quyền View cho tất cả các nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định rủi ro cấp quyền Editor trên datasource khi người dùng có thể truy vấn dữ liệu ngoài phạm vi như thế nào?"
+        knowledge: "Rủi ro truy vấn vượt phạm vi (data exfiltration / noisy queries): bất kỳ ai có quyền truy vấn trên một datasource (nhất là thông qua Explore hoặc tạo dashboard mới với Editor role) đều có thể chạy truy vấn đọc mọi nhãn, mọi log dòng hoặc các metric nhạy cảm khác trên datasource đó nếu không có cơ chế phân tách tenant hoặc datasource permissions ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn folder permissions và datasource permissions để phân tách môi trường production với staging ra sao?"
+        knowledge: "Nguyên tắc cô lập môi trường: tách riêng datasource staging và production (hoặc tách Organization), giới hạn quyền truy vấn datasource production qua RBAC chỉ cho nhóm vận hành/được ủy quyền, và đặt dashboard production vào Folder khóa sửa đổi thủ công trên UI để mọi thay đổi phải qua phê duyệt GitOps."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra một dashboard bị chia sẻ công khai hoặc qua snapshot có thể lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Rủi ro rò rỉ dữ liệu qua Public dashboards và Snapshots: tính năng chia sẻ công khai hoặc xuất Snapshot đóng gói dữ liệu thực tế cho phép truy cập không cần đăng nhập (thậm chí qua liên kết bên ngoài); cần kiểm soát tắt hoặc giới hạn quyền tạo public dashboard/snapshot trong cấu hình grafana.ini và rà soát định kỳ các liên kết đang mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức SSO và role mapping để cấp quyền Grafana theo nhóm người dùng như thế nào?"
+        knowledge: "Tích hợp xác thực tập trung (OAuth2/OIDC/SAML/LDAP): ánh xạ nhóm (groups/claims) từ nhà cung cấp danh tính (IdP) vào vai trò Grafana (role_attribute_path) và tự động đồng bộ vào Teams (Team Sync), bảo đảm nguyên tắc mặc định ít quyền nhất khi chưa khớp nhóm và thu hồi quyền tức thì khi nhân sự nghỉ việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá việc bật anonymous access trong một môi trường nội bộ có những rủi ro nào?"
+        knowledge: "Nguy cơ của auth.anonymous.enabled trong mạng nội bộ: mọi người hoặc mã độc/dịch vụ nằm trong mạng nội bộ đều đọc được dữ liệu quan sát nhạy cảm (như logs, trace, kiến trúc dịch vụ), mất khả năng truy vết kiểm toán ai đã truy cập hay chạy truy vấn nặng làm quá tải backend; nếu buộc phải bật cho màn hình TV cần cô lập tài khoản/org riêng chỉ đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quản lý API token và service account token cho automation mà không dùng tài khoản cá nhân như thế nào?"
+        knowledge: "Quản trị danh tính tự động hóa bằng Service Accounts: tạo Service Account riêng biệt cho từng hệ thống CI/CD hay Terraform thay vì gắn token vào tài khoản người dùng thật (vốn bị hỏng khi nhân sự đổi vai trò), áp dụng thời hạn hết hạn token (expiration), lưu trong Secret Manager và xoay vòng định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định cách giới hạn quyền của service account chỉ đủ provisioning dashboard hoặc datasource ra sao?"
+        knowledge: "Nguyên tắc đặc quyền tối thiểu cho Service Account: chỉ cấp vai trò tối thiểu tương ứng tác vụ (ví dụ quyền tạo/cập nhật dashboard trên một Folder cụ thể cho CI deploy dashboard, không cấp Admin toàn Organization nếu không quản lý người dùng/datasource), và tách riêng token quản lý datasource khỏi token đẩy dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra audit log hoặc lịch sử thay đổi để xác định ai đã sửa một dashboard như thế nào?"
+        knowledge: "Hai lớp truy vết thay đổi trong Grafana: sử dụng tab Versions (Dashboard Version History) ngay trên UI/API để xem người sửa, thời điểm, ghi chú và so sánh JSON diff giữa các phiên bản; đồng thời kiểm tra audit/access logs ở tầng HTTP API (hoặc Grafana Enterprise Audit) và lịch sử commit Git nếu dùng provisioning."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế chính sách bảo vệ datasource credentials và secret trong dashboard JSON ra sao?"
+        knowledge: "Ngăn rò rỉ thông tin mật khi xuất hoặc lưu dashboard: tuyệt đối không chứa password, API key hoặc chuỗi kết nối có bí mật trong định nghĩa panel, query hay data link của dashboard JSON (vì bất kỳ ai xem được JSON đều đọc được); mọi bí mật phải nằm trong secureJsonData của datasource hoặc secret vault."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt dashboard variables với quyền lọc dữ liệu thực sự ở backend như thế nào?"
+        knowledge: "Ranh giới bảo mật giữa lọc hiển thị và kiểm soát truy cập: Dashboard variables chỉ là tiện ích thay thế chuỗi phía giao diện để tiện tra cứu; người dùng có thể tự sửa tham số var-* trên URL hoặc gọi thẳng API /api/ds/query của datasource; muốn cô lập dữ liệu thật sự giữa các tenant phải thực thi ở backend (như Loki X-Scope-OrgID hoặc auth proxy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định vì sao ẩn một panel hoặc variable không phải là biện pháp kiểm soát truy cập dữ liệu ra sao?"
+        knowledge: "Lỗ hổng của \"security by obscurity\" trên giao diện: đặt biến chế độ Hide hoặc đặt panel trong Row ẩn không ngăn được trình duyệt tải dữ liệu hay ngăn người dùng mở Query Inspector/Network tab/API trực tiếp để gửi truy vấn đọc toàn bộ dữ liệu từ datasource mà họ có quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn bảo vệ các plugin datasource và panel trước nguy cơ cài extension không được phê duyệt như thế nào?"
+        knowledge: "Kiểm soát danh mục plugin an toàn: chỉ cho phép cài đặt plugin đã ký số hợp lệ (unsigned plugins bị chặn mặc định), đóng gói danh sách plugin đã kiểm duyệt cố định trong image/manifest triển khai, tắt quyền cài đặt plugin động trên runtime production và định kỳ rà soát CVE của plugin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá rủi ro plugin bên thứ ba có quyền truy cập dữ liệu hoặc trình duyệt như thế nào?"
+        knowledge: "Bề mặt tấn công của plugin bên thứ ba: frontend panel plugin chạy mã JavaScript trực tiếp trong ngữ cảnh phiên đăng nhập của người dùng (nguy cơ XSS đánh cắp session/dữ liệu nếu plugin lỗi hoặc độc hại), còn backend datasource plugin thực thi tiến trình nhị phân trên server Grafana có thể đọc biến môi trường/mạng nội bộ; cần đánh giá nguồn gốc và sandbox."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn lựa chọn cách giới hạn quyền truy cập Explore khi người dùng chỉ được xem một số dashboard đã duyệt ra sao?"
+        knowledge: "Kiểm soát tính năng truy vấn tự do Explore: vì Explore cho phép viết bất kỳ biểu thức PromQL/LogQL nào tới datasource, người dùng chỉ nên xem báo cáo cố định cần bị tắt quyền truy cập Explore (qua cấu hình RBAC/viewers_can_edit = false và ẩn Explore theo role) nhằm ngăn truy vấn ad-hoc nặng hoặc lộ nhãn ngoài dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn tổ chức phân quyền giữa người tạo dashboard, người phê duyệt và người trực vận hành như thế nào?"
+        knowledge: "Mô hình tách bạch trách nhiệm (separation of duties): người tạo dashboard thiết kế và thử nghiệm trên môi trường dev/staging hoặc folder nháp; người phê duyệt rà soát PR trên Git (về hiệu năng query, bảo mật, quy ước); người trực vận hành chỉ cần quyền Viewer trên production kèm quyền Silence/Acknowledge alert phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn kiểm tra cấu hình reverse proxy, HTTPS và cookie khi Grafana chạy sau ingress như thế nào?"
+        knowledge: "Yêu cầu cấu hình Grafana phía sau Reverse Proxy/Ingress: thiết lập chính xác domain, protocol/HTTPS termination, bật cookie_secure và cookie_samesite phù hợp, chuyển tiếp đúng header Host / X-Forwarded-Proto / X-Forwarded-Host (cùng cấu hình WebSocket cho Live/streaming nếu dùng) để tránh lỗi CSRF, mất phiên đăng nhập hay redirect loop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn xác định ảnh hưởng của root_url và serve_from_sub_path khi Grafana được phục vụ dưới một đường dẫn con ra sao?"
+        knowledge: "Cấu hình sub-path hosting (ví dụ https://example.com/grafana): phải khai báo đầy đủ root_url chứa đường dẫn con đó và bật serve_from_sub_path = true (nếu reverse proxy không strip tiền tố /grafana trước khi chuyển vào Grafana) để tệp tĩnh JS/CSS, API đường dẫn tương đối và OAuth callback URL không bị lỗi 404."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn phân biệt lỗi đăng nhập SSO với lỗi datasource authentication khi người dùng mở dashboard như thế nào?"
+        knowledge: "Tách biệt hai tầng xác thực khi gặp sự cố: lỗi SSO xảy ra ngay ở bước truy cập vào giao diện Grafana (chuyển hướng IdP thất bại, lỗi claim/role mapping trả về trang đăng nhập hoặc 401/403 từ Grafana); lỗi datasource authentication xảy ra sau khi đã vào được dashboard và chỉ khiến các panel thuộc datasource đó báo lỗi 401/403 từ backend telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Provisioning, GitOps (IaC) và Quản lý Vòng đời Dashboard"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế provisioning datasource bằng file cấu hình để môi trường mới được khởi tạo nhất quán ra sao?"
+        knowledge: "Khai báo Datasource dưới dạng mã (YAML provisioning trong /etc/grafana/provisioning/datasources): định nghĩa đầy đủ name, type, uid, access, url, jsonData và secureJsonData (tham chiếu biến môi trường $__env{...}), bảo đảm mỗi khi dựng môi trường mới hoặc recreate container, mọi kết nối nguồn dữ liệu được thiết lập tự động và đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức provisioning dashboard từ file JSON và folder mapping như thế nào?"
+        knowledge: "Cấu trúc provisioning Dashboard qua provider YAML: khai báo các provider ánh xạ từng thư mục tệp JSON trên đĩa (hoặc ConfigMap/volume đồng bộ từ Git) tới Folder đích trong Grafana (options.path, folder, folderUid, foldersFromFilesStructure), giúp giữ cấu trúc thư mục rõ ràng và tự động nạp dashboard khi khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt provisioning dashboard với tạo hoặc sửa dashboard trực tiếp qua giao diện như thế nào?"
+        knowledge: "So sánh mô hình quản lý khai báo (declarative provisioning) và chỉnh sửa thủ công (ClickOps): Provisioning dùng Git làm nguồn chân lý duy nhất, hỗ trợ code review, tái tạo đồng bộ mọi cụm và rollback nhanh; chỉnh sửa trực tiếp qua UI tiện cho thử nghiệm nhanh nhưng dễ tạo sai lệch cấu hình giữa các môi trường và mất dấu kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cách Grafana xử lý dashboard được provisioning khi người dùng chỉnh sửa trên UI ra sao?"
+        knowledge: "Cơ chế bảo vệ dashboard provisioned của Grafana: mặc định khi allowUiUpdates: false, Grafana khóa nút Save trên UI (chỉ cho phép Save as bản sao hoặc xuất JSON) để ngăn ghi đè thay đổi thủ công lên trạng thái đồng bộ từ file; nếu đặt allowUiUpdates: true, người dùng lưu được vào DB nhưng sẽ bị file provisioning ghi đè lại ở lần quét/restart kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm soát allowUiUpdates hoặc cơ chế tương đương để tránh drift giữa file cấu hình và trạng thái runtime như thế nào?"
+        knowledge: "Chống trôi cấu hình (configuration drift) trong GitOps: luôn đặt allowUiUpdates: false trên production, hướng dẫn quy trình sửa trên môi trường nháp/dev -> Export for sharing externally -> tạo PR cập nhật JSON vào Git -> CI/CD đồng bộ lại tệp provisioning (kèm updateIntervalSeconds hoặc reload API)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cấu trúc repository cho dashboard JSON, datasource provisioning và alert rules ra sao?"
+        knowledge: "Tổ chức mã nguồn quan sát rõ ràng theo module: tách biệt các thư mục datasources/, dashboards/ (chia theo folder/service), alerting/ (rules, policies, contact points), kết hợp lớp tham số hóa theo môi trường (Kustomize/Helm/Terraform/Jsonnet) và bộ script kiểm thử CI trước khi hợp nhất nhánh chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý UID dashboard ổn định để link và alert không bị hỏng khi chuyển môi trường như thế nào?"
+        knowledge: "Nguyên tắc bất biến cho Dashboard UID: luôn khai báo rõ giá trị trường uid tường minh, duy nhất và ổn định trong mỗi file dashboard JSON (thay vì để null khiến Grafana sinh ngẫu nhiên khi import), giúp mọi Data link (/d/<uid>), tài liệu runbook và liên kết từ Alert rule hoạt động chính xác qua mọi môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý xung đột UID khi import dashboard từ nhiều nhóm hoặc nhiều nguồn khác nhau ra sao?"
+        knowledge: "Phòng tránh và xử lý đụng độ UID/title trong tổ chức lớn: thiết lập quy ước đặt tiền tố UID theo team hoặc domain (ví dụ pay-orders-overview), không để hai file JSON dùng chung uid hoặc cùng title trong một folder, và tích hợp bước kiểm tra tính duy nhất của toàn bộ UID/title trên pipeline CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra dashboard JSON có chứa datasource UID hoặc ID không hợp lệ trong môi trường đích bằng cách nào?"
+        knowledge: "Rà soát tham chiếu datasource trước khi triển khai: quét JSON của mọi panel, annotation và template variable để kiểm tra trường datasource.uid không bị dính UID ngẫu nhiên sinh ra từ môi trường local/cá nhân (hoặc loại bỏ tham số cứng khi dùng biến $datasource), đối chiếu khớp với danh sách UID trong file datasource provisioning."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng Grafana API hoặc Terraform provider để quản lý dashboard và datasource theo quy trình nào?"
+        knowledge: "Quy trình quản lý bằng IaC/API (Terraform grafana provider hoặc HTTP API với Service Account token): định nghĩa tài nguyên datasource, folder, dashboard, alert rule và permission dưới dạng code, chạy bước plan để xem trước diff thay đổi khi review PR, rồi apply tự động qua CI/CD mà không cần restart hay gắn file cục bộ lên pod Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn provisioning file, API hoặc Infrastructure as Code theo khả năng review và rollback như thế nào?"
+        knowledge: "So sánh ba phương thức tự động hóa Grafana: File provisioning đơn giản cho cụm cố định qua ConfigMap nhưng khó xóa sạch tài nguyên cũ và quản lý quyền phức tạp; HTTP API linh hoạt nhưng thiếu quản lý trạng thái (state); Terraform/IaC hỗ trợ kiểm tra diff (plan), quản lý vòng đời xóa/sửa đồng bộ cả RBAC và rollback rõ ràng theo commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế CI để kiểm tra JSON dashboard, datasource reference và rule trước khi deploy ra sao?"
+        knowledge: "Pipeline kiểm chứng chất lượng cấu hình Grafana trên CI: kiểm tra cú pháp JSON/YAML hợp lệ, xác minh không chứa UID trùng lặp hay datasource UID lạ/hard-coded sai môi trường, kiểm tra tuân thủ quy ước đặt tên/folder, lint cú pháp PromQL/LogQL/Alert rule và kiểm tra không lộ bí mật trong tệp JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm thử dashboard sau provisioning bằng smoke query tới Prometheus, Loki và Tempo như thế nào?"
+        knowledge: "Kiểm thử xác nhận sau triển khai (post-deploy smoke test): gọi API Grafana kiểm tra dashboard và datasource đã tồn tại đúng UID, sau đó thực thi các truy vấn mẫu (qua API /api/ds/query hoặc mở trình duyệt kiểm tra trên staging) tới Prometheus, Loki, Tempo để xác nhận không có panel báo lỗi cú pháp hay mất kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn tổ chức canary rollout dashboard mới cho một folder hoặc nhóm người dùng trước khi áp dụng rộng ra sao?"
+        knowledge: "Triển khai thử nghiệm an toàn cho thay đổi dashboard lớn: phát hành phiên bản mới vào folder Staging hoặc dưới UID/tiền tố thử nghiệm cho một nhóm kỹ sư dùng thử song song với bản cũ (hoặc áp dụng trước lên môi trường dev/staging), xác nhận thời gian tải và tính đúng đắn số liệu trước khi thay thế bản production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định cách rollback dashboard và alert rule khi thay đổi làm hỏng trải nghiệm trực ca như thế nào?"
+        knowledge: "Kịch bản khôi phục nhanh khi cấu hình lỗi lên production: với mô hình GitOps/IaC, thực hiện git revert commit gây lỗi để CI tự động đồng bộ lại bản JSON/rule ổn định trước đó; với trường hợp khẩn cấp đã bật lịch sử phiên bản trên UI (không provisioned), có thể khôi phục tức thời bằng tính năng Restore version."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn quản lý thay đổi dashboard có phụ thuộc vào metric hoặc log schema vừa được đổi tên ra sao?"
+        knowledge: "Đồng bộ hóa nâng cấp schema telemetry và dashboard: trong giai đoạn chuyển tiếp, duy trì song song metric/nhãn cũ và mới (qua recording rule hoặc biểu thức PromQL dự phòng như metric_new or metric_old), cập nhật dashboard và alert rule sang schema mới trước hoặc đồng thời với rollout ứng dụng để không bị đứt biểu đồ lúc trực ca."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn phân biệt dashboard version history với version control trong Git về khả năng kiểm toán như thế nào?"
+        knowledge: "So sánh hai cơ chế lưu lịch sử: Dashboard version history nội bộ lưu các bản chụp trong database Grafana (dễ bị mất nếu DB chưa backup hoặc bị xóa dashboard, thiếu quy trình review trước khi lưu); Git version control cung cấp lịch sử bất biến phân tán, luồng Pull Request phê duyệt, liên kết ticket sự cố và đồng bộ đa cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn kiểm tra cấu hình provisioning có idempotent khi triển khai lại nhiều lần hay không ra sao?"
+        knowledge: "Yêu cầu tính lũy đẳng (idempotency) của provisioning: chạy lặp lại quá trình nạp file cấu hình hoặc terraform apply nhiều lần phải cho ra kết quả giống hệt nhau mà không báo lỗi xung đột UID, không nhân đôi dashboard/contact point, không đặt lại quyền thủ công ngoài phạm vi và không gây gián đoạn trạng thái alert đang đánh giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xác định cách xóa dashboard cũ đã provisioning mà không vô tình xóa dashboard do nhóm khác quản lý như thế nào?"
+        knowledge: "Quản lý dọn dẹp an toàn khi dùng file provisioning hoặc IaC: mỗi nhóm/provider chỉ được phép quản lý một đường dẫn thư mục hoặc một Folder tách biệt riêng; kiểm tra cờ disableDeletion: false cẩn trọng (vì xóa file sẽ xóa dashboard tương ứng trong provider đó) và dùng Terraform state tách biệt theo từng team để không đụng tài nguyên nhóm khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn tổ chức review thay đổi dashboard để phát hiện query tốn tài nguyên hoặc panel gây hiểu nhầm ra sao?"
+        knowledge: "Checklist review PR thay đổi dashboard: kiểm tra cú pháp PromQL/LogQL tránh quét nhãn rộng không lọc hoặc bỏ sót rate() trước sum(), kiểm tra khoảng $__rate_interval và Max data points hợp lý, kiểm tra Unit/Threshold đúng ngữ nghĩa, xác nhận không chứa secret/PII và giới hạn số panel/repeat gây nặng trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn đánh giá tác động của nâng cấp Grafana tới dashboard JSON schema và plugin compatibility như thế nào?"
+        knowledge: "Đánh giá tương thích khi nâng cấp phiên bản Grafana: đọc kỹ release notes về thay đổi schema panel (ví dụ chuyển đổi từ Graph cũ sang Time Series, thay đổi cấu trúc Alerting hoặc API), kiểm tra tương thích các plugin cộng đồng đang cài và chạy thử toàn bộ dashboard trọng yếu trên môi trường staging dùng bản Grafana mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn lập kế hoạch nâng cấp Grafana mà bảo đảm dashboard và datasource vẫn hoạt động như thế nào?"
+        knowledge: "Quy trình nâng cấp Grafana an toàn ít gián đoạn: sao lưu cơ sở dữ liệu metadata Grafana (SQLite/PostgreSQL/MySQL) và toàn bộ cấu hình provisioning trước khi nâng cấp, kiểm thử migration schema và plugin trên bản sao staging, nâng cấp từng bước theo phiên bản hỗ trợ và chạy smoke test kiểm tra đăng nhập, datasource, dashboard và alerting ngay sau khi lên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Tối ưu Hiệu năng, Chẩn đoán Sự cố và Nghiệm thu Production"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt lỗi query chậm ở Grafana với lỗi backend Prometheus, Loki hoặc Tempo như thế nào?"
+        knowledge: "Khoanh vùng nút thắt hiệu năng giữa Grafana và backend: dùng Query Inspector kiểm tra các mốc thời gian (request duration từ backend so với thời gian render/transformation phía trình duyệt), đối chiếu trực tiếp truy vấn đó trên UI/API của Prometheus/Loki/Tempo và kiểm tra tài nguyên CPU/RAM của server Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng Query Inspector để đo thời gian request, kích thước response và lỗi datasource ra sao?"
+        knowledge: "Khai thác các tab trong Query Inspector của panel: tab Stats hiển thị tổng thời gian truy vấn, số lượt gọi và số lượng dòng/chuỗi; tab JSON/Query hiển thị request gửi đi (đã thay thế biến) và response thô từ backend kèm thông báo lỗi chi tiết; tab Data cho phép kiểm tra dữ liệu trước và sau transformations."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định nguyên nhân dashboard tải chậm do quá nhiều panel chạy đồng thời như thế nào?"
+        knowledge: "Tối ưu số lượng truy vấn đồng thời trên một màn hình: mỗi panel mở đều gửi ít nhất một request HTTP khi tải trang, dễ chạm giới hạn kết nối song song của trình duyệt và gây nghẽn hàng đợi truy vấn tại backend; giải pháp là gom panel chi tiết vào các Row thu gọn mặc định (chỉ query khi người dùng mở Row) hoặc tách dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá ảnh hưởng của refresh interval quá ngắn lên tải backend và trình duyệt ra sao?"
+        knowledge: "Chi phí của Auto-refresh tần suất cao (như 5s/10s): nhân lên gấp bội lưu lượng truy vấn liên tục từ mọi tab trình duyệt đang mở tới Prometheus/Loki/Tempo dù dữ liệu scrape chỉ cập nhật mỗi 15s–30s, làm lãng phí CPU backend và ngốn bộ nhớ trình duyệt; cần đặt refresh tối thiểu >= scrape interval và hạn chế trong cấu hình dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn dashboard time range mặc định để cân bằng thông tin hữu ích với chi phí truy vấn như thế nào?"
+        knowledge: "Chọn khung thời gian khởi tạo hợp lý cho dashboard: dashboard trực ca nên mặc định ngắn (1h–3h hoặc 6h) để tải nhanh tức thì và nhìn rõ biến động gần nhất; tránh đặt mặc định 7d–30d trên dashboard nhiều chi tiết vì ép backend quét lượng block lớn mỗi lần mở trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra query có bị chạy nhiều lần do panel repeat hoặc variable refresh như thế nào?"
+        knowledge: "Phát hiện truy vấn dư thừa qua Network tab trình duyệt và thống kê Query Inspector: kiểm tra biến cấu hình Refresh On time range change hoặc chuỗi biến phụ thuộc nhiều tầng bắn hàng loạt truy vấn label_values() mỗi lần kéo giờ, và kiểm tra panel/row repeat nhân bản cùng một biểu thức trên hàng chục giá trị biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định khi nào cần cache datasource query và khi nào dữ liệu cần tính mới gần thời gian thực ra sao?"
+        knowledge: "Cân bằng giữa Query Caching và độ mới dữ liệu: bật cache (ở Grafana Enterprise/datasource proxy hoặc tầng query-frontend như Cortex/Mimir/Loki) cho các dashboard tổng quan/báo cáo nhiều người xem cùng khung giờ dài ít biến đổi; tắt hoặc đặt TTL ngắn cho panel phục vụ trực ca và điều tra sự cố thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt query timeout, max data points và giới hạn response size khi panel không hiển thị đầy đủ dữ liệu như thế nào?"
+        knowledge: "Ba ngưỡng giới hạn gây cắt hoặc lỗi dữ liệu panel: Query timeout ngắt yêu cầu quá chậm và báo lỗi HTTP 504/deadline exceeded; Max data points tự động tăng step để giảm số điểm trả về (có thể làm mượt mất gai nhọn); giới hạn response size / maxLines (như ở Loki) cắt bớt phần kết quả vượt ngưỡng kèm cảnh báo giới hạn trên UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tối ưu PromQL hoặc LogQL khi panel chỉ cần top vài đối tượng nhưng truy vấn đang lấy toàn bộ dữ liệu ra sao?"
+        knowledge: "Đẩy bước rút gọn và xếp hạng xuống backend: thay vì kéo hàng nghìn chuỗi/nhãn về Grafana rồi mới sắp xếp bằng Transformation, hãy dùng hàm topk(10, ...) trong PromQL/LogQL (hoặc sum by ở mức tổng hợp trước) và chuyển sang Instant query cho Table panel để giảm kích thước Data Frame truyền qua mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra transformations đang chạy trên hàng triệu dòng thay vì đẩy lọc xuống backend như thế nào?"
+        knowledge: "Chẩn đoán nút thắt phía trình duyệt do Transformations: mở Query Inspector xem kích thước response thô trước transformation (số dòng và dung lượng JSON), đối chiếu với thời gian render ở Performance tab trình duyệt; nếu query gốc chưa lọc nhãn hay giới hạn thời gian/số dòng mà đang lọc sau bằng Grafana Filter transformation, phải chuyển điều kiện lọc xuống truy vấn nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá ảnh hưởng của nhiều datasource và nhiều plugin tới bộ nhớ trình duyệt ra sao?"
+        knowledge: "Tải tài nguyên phía client khi mở dashboard nặng: mỗi panel giữ chuỗi Data Frame lớn trong bộ nhớ JavaScript, kết hợp nhiều loại panel plugin bên thứ ba nặng về vẽ Canvas/SVG và auto-refresh liên tục dễ gây phình RAM hoặc rò rỉ bộ nhớ trên tab trình duyệt mở dài giờ (như màn hình NOC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định một panel rỗng do không có dữ liệu, lỗi query hay lỗi mapping field bằng cách nào?"
+        knowledge: "Quy trình 3 bước chẩn đoán panel hiển thị trống: (1) Kiểm tra biểu tượng dấu chấm than góc panel và tab JSON/Error trong Query Inspector để loại trừ lỗi cú pháp/datasource; (2) Xem bảng dữ liệu thô ở tab Data của Inspector — nếu trống là do không có dữ liệu khớp bộ lọc/khung giờ/rate window; (3) Nếu có dữ liệu ở Data tab nhưng không vẽ được là do sai Transformation, Field Override hoặc chọn sai cột thời gian/giá trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xử lý timezone, daylight saving và khoảng thời gian không có mẫu khi dashboard so sánh nhiều region như thế nào?"
+        knowledge: "Chuẩn hóa thời gian đa khu vực: quy ước dùng UTC ở tầng lưu trữ và cố định timezone UTC trên dashboard dùng chung liên vùng để tránh lệch mốc giờ và nhảy 1 giờ khi đổi giờ mùa hè (DST); với khoảng mất mẫu, dùng Connect null values hợp lý để không che giấu sự cố mất tín hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt lỗi frontend JavaScript với lỗi API backend khi một dashboard chỉ hiển thị trang trắng ra sao?"
+        knowledge: "Cô lập lỗi hiển thị trang trắng bằng DevTools trình duyệt: mở Console tìm lỗi JavaScript/plugin crash khi render và mở Network tab kiểm tra mã phản hồi HTTP của các API cốt lõi (/api/dashboards/uid/..., /public/build/...); đồng thời kiểm tra log server Grafana và reverse proxy (lỗi sub-path hoặc tải tài nguyên tĩnh thất bại)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra log Grafana và trạng thái plugin khi datasource plugin không khởi tạo được như thế nào?"
+        knowledge: "Chẩn đoán sự cố nạp plugin trên server Grafana: kiểm tra log khởi động Grafana tìm cảnh báo chữ ký plugin (unsigned plugin), lỗi thiếu quyền thực thi tiến trình nhị phân backend của plugin hoặc xung đột phiên bản Grafana; đối chiếu danh sách plugin đã nhận diện trong mục Administration > Plugins."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn điều tra vì sao một dashboard hiển thị dữ liệu khác nhau giữa người dùng có role khác nhau như thế nào?"
+        knowledge: "Các nguyên nhân lệch dữ liệu theo tài khoản người xem: kiểm tra quyền truy cập từng datasource trong kịch bản Mixed/datasource variable, chính sách lọc dữ liệu theo tenant/team ở proxy hoặc backend (như Loki/Enterprise RBAC), cài đặt múi giờ cá nhân (User Preferences timezone) và trạng thái giá trị biến mặc định trên URL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định nguồn gây ra panel bị nhân đôi hoặc legend bị sai sau khi đổi query như thế nào?"
+        knowledge: "Xử lý hiện tượng trùng chuỗi hoặc sai nhãn Legend sau khi sửa truy vấn: kiểm tra xem có vô tình bật Panel repeat theo biến nhiều giá trị không, kiểm tra truy vấn PromQL có thêm nhãn phụ khiến tách thành nhiều series hơn dự kiến (hoặc thiếu tổng hợp sum by), và kiểm tra cú pháp Custom legend {{label}} có còn tồn tại trong kết quả mới không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xử lý sự cố dashboard mất datasource sau khi restore hoặc migrate Grafana database như thế nào?"
+        knowledge: "Khôi phục tham chiếu bị gãy sau migrate/restore DB Grafana: kiểm tra bảng/danh sách datasource hiện tại để xác định xem datasource UID có bị thay đổi so với giá trị lưu trong dashboard JSON không; xử lý bằng cách gán lại đúng UID cũ qua file provisioning hoặc cập nhật đồng bộ UID trong repository dashboard JSON và chạy lại provisioning."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn kiểm tra việc import dashboard từ phiên bản mới hơn gây lỗi field hoặc visualization ra sao?"
+        knowledge: "Rủi ro tương thích ngược của schemaVersion trong dashboard JSON: dashboard xuất từ bản Grafana mới có thể dùng loại panel mới, tùy chọn Transformation hoặc cấu trúc FieldConfig mà bản cũ chưa hỗ trợ; cần kiểm tra schemaVersion và thông báo lỗi render panel khi import, sau đó nâng cấp Grafana hoặc điều chỉnh cấu trúc panel tương thích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn xây dựng runbook từ một panel bất thường tới query, datasource và backend để xác định nguyên nhân gốc như thế nào?"
+        knowledge: "Quy trình điều tra dọc (vertical troubleshooting runbook) từ panel xuống backend: xác định panel báo bất thường là do dữ liệu thật hay lỗi hiển thị -> dùng Query Inspector lấy query thực tế và response thô -> chạy kiểm chứng trực tiếp tại Explore/backend datasource -> xác nhận dữ liệu gốc tại collector/ứng dụng để kết luận sự cố hệ thống hay lỗi dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn xác định các tiêu chí nghiệm thu dashboard Grafana dựa trên độ chính xác, khả năng drill down, hiệu năng, bảo mật và khả năng bảo trì như thế nào?"
+        knowledge: "Bộ tiêu chí Production Readiness cho dashboard Grafana: Độ chính xác (đúng công thức PromQL/LogQL, đúng đơn vị, phân biệt rõ 0 và No Data); Drill-down (có biến lọc hợp lệ và Data link thông suốt sang Logs/Traces); Hiệu năng (tải nhanh, không query dư thừa); Bảo mật (RBAC, không lộ bí mật/PII); Bảo trì (quản lý qua GitOps với UID ổn định)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,459 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Bản chất định dạng JWT, lỗ hổng thuật toán ký và allowlist"
+    cases:
+      - index: 0
+        situation: "Một API nhận JWT từ ứng dụng di động và giải mã Base64 phần payload để đọc claims; nhóm phát triển cho rằng dữ liệu đã được mã hóa nên đưa số định danh cá nhân vào token mà không dùng JWE."
+        resolve: "Loại bỏ ngay dữ liệu định danh cá nhân (PII) và thông tin nhạy cảm khỏi JWT payload dạng JWS thông thường (chỉ giữ định danh ẩn danh như sub dạng opaque hoặc UUID); nếu bắt buộc truyền claims nhạy cảm qua kênh không tin cậy, chuyển sang bọc bằng JWE (JSON Web Encryption) hoặc chỉ gửi mã tham chiếu để backend tra cứu nội bộ qua kênh bảo mật. Thu hồi hoặc xoay vòng các token đang lưu trữ có chứa PII thô."
+        knowledge: "Chuẩn JWT thông thường sử dụng JWS (JSON Web Signature) chỉ mã hóa ký tự bằng Base64URL encoding chứ không mã hóa bí mật (encryption): bất kỳ ai nắm được chuỗi token đều có thể giải mã đọc toàn bộ header và payload ở dạng rõ. Chỉ JWE (RFC 7516) mới cung cấp tính bí mật cho payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội sản phẩm gọi JWT là cơ chế đăng nhập hoàn chỉnh và bỏ qua việc xác định ai phát hành token, client nào yêu cầu token và API nào được phép chấp nhận token."
+        resolve: "Định nghĩa rõ hợp đồng xác thực và ủy quyền hoàn chỉnh xung quanh JWT: chọn giao thức đăng nhập chuẩn (như OIDC/OAuth 2.0 Authorization Code + PKCE) quy định rõ Identity Provider (iss), ứng dụng nhận (client_id/azp), resource server đích (aud), vòng đời phiên, cách lưu trữ an toàn (BFF hoặc HttpOnly cookie) và cơ chế thu hồi. Không dùng JWT đơn lẻ tự chế thay thế cho giao thức xác thực hoàn chỉnh."
+        knowledge: "JWT chỉ là một định dạng biểu diễn claims (token format) theo RFC 7519, không phải một giao thức đăng nhập hay quản lý phiên. Nếu bỏ qua ngữ cảnh giao thức (ai cấp, cấp cho ai, dùng ở đâu, thu hồi thế nào), hệ thống dễ mắc lỗi token substitution, CSRF và rò rỉ phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ xác minh chữ ký JWT nhưng chấp nhận header alg=none; kẻ gửi có thể thay đổi claims mà không cần khóa ký hợp lệ."
+        resolve: "Cấu hình bộ xác minh JWT ghim cứng danh sách thuật toán cho phép (allowlist như RS256, ES256, EdDSA), từ chối vô điều kiện mọi token có alg=none (kể cả biến thể chữ hoa/thường như None, NONE) và bỏ qua hoàn toàn đường dẫn xử lý token không ký tại production endpoint. Viết test negative tự động gửi JWT có alg=none và chữ ký rỗng để bảo đảm API luôn trả 401 Unauthorized."
+        knowledge: "Đặc tả JWS (RFC 7515) định nghĩa alg=none cho các unsecured JWT trong ngữ cảnh đặc biệt đã bảo vệ ở tầng khác; nếu verifier tin mù quáng vào alg từ header do client gửi, kẻ tấn công chỉ cần đổi alg thành none, xóa phần chữ ký và tự do sửa đổi claims mà vẫn vượt qua bước xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Thư viện xác minh token hỗ trợ cả RS256 và HS256; cấu hình lấy public key RSA làm HMAC secret khi header yêu cầu HS256 nên token giả mạo được chấp nhận."
+        resolve: "Áp dụng algorithm pinning và tách biệt khóa theo loại thuật toán trên verifier: không bao giờ cấu hình chung một verifier nhận đồng thời thuật toán bất đối xứng (RS256/ES256) và đối xứng (HS256), chỉ định cứng đúng thuật toán kỳ vọng từ cấu hình phía server độc lập với header alg và kiểm tra khớp kty (RSA/EC so với oct) của khóa trước khi xác minh."
+        knowledge: "Lỗ hổng Algorithm Confusion (Key Confusion) xảy ra khi kẻ tấn công lấy khóa công khai RSA vốn công bố rộng rãi (JWKS) rồi ký một JWT giả bằng thuật toán đối xứng HS256; nếu thư viện verifier dùng nhầm chính byte khóa công khai đó làm HMAC shared secret, chữ ký giả sẽ khớp hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm tích hợp chọn HMAC secret ngắn và dễ nhớ để nhiều dịch vụ cùng ký JWT; một bản token mẫu bị lộ khiến kẻ tấn công có thể thử đoán khóa ngoại tuyến."
+        resolve: "Thay thế HMAC secret yếu bằng khóa đối xứng ngẫu nhiên được sinh bởi CSPRNG có độ dài tối thiểu bằng kích thước hàm băm (ít nhất 256 bit / 32 byte cho HS256), hoặc tốt hơn là chuyển sang chữ ký bất đối xứng (RS256/ES256/EdDSA) với JWKS để các dịch vụ xác minh không cần giữ bí mật ký. Xoay vòng ngay khóa yếu hiện tại và vô hiệu hóa mọi token đã phát hành trước đó."
+        knowledge: "Chữ ký HMAC (HS256) cho phép kẻ tấn công đã có một mẫu JWT hợp lệ thực hiện tấn công từ điển/brute-force ngoại tuyến (offline cracking) với tốc độ cực cao mà không chạm tới server; mật khẩu ngắn hoặc dễ nhớ bị bẻ khóa nhanh chóng và lộ toàn bộ quyền giả mạo mọi claims."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API lấy thuật toán xác minh trực tiếp từ trường alg trong header mà không áp dụng allowlist theo hợp đồng token; một thay đổi header làm đường xác minh chuyển sang thuật toán không được dự kiến."
+        resolve: "Bắt buộc cấu hình rõ một policy allowlist thuật toán xác minh cho từng loại token hoặc issuer trong cấu hình tin cậy của dịch vụ (ví dụ chỉ chấp nhận ES256 hoặc RS256), từ chối tức thì nếu alg trong JWT header không nằm trong tập cho phép trước khi nạp khóa hay tính toán chữ ký. Kết hợp kiểm tra trường alg khai báo trên JWK tương ứng phải khớp với cấu hình dịch vụ."
+        knowledge: "Theo RFC 8725 (JWT Best Current Practices), verifier tuyệt đối không được để header của token chưa xác thực quyết định thuật toán mật mã sẽ dùng; chỉ cấu hình tin cậy phía verifier mới được quyền định nghĩa thuật toán hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống dùng khóa RSA cho chữ ký bất đối xứng nhưng thư viện cho phép diễn giải cùng vật liệu khóa theo nhiều loại thuật toán; nhóm chưa ràng buộc thuật toán với loại khóa."
+        resolve: "Ràng buộc chặt chẽ từng khóa với đúng một thuật toán và một mục đích (use: sig, alg tường minh) trong JWK metadata lẫn cấu hình verifier: từ chối sử dụng khóa RSA cho họ thuật toán ngoài RSA (như HMAC), và tách riêng khóa cho RS256 với PS256 (RSA-PSS) thay vì tái sử dụng cùng một cặp khóa cho nhiều thuật toán ký hoặc cả ký lẫn mã hóa (use: enc)."
+        knowledge: "Tái sử dụng cùng một vật liệu khóa cho nhiều thuật toán mật mã hoặc vừa ký vừa mã hóa có thể mở ra các tấn công chéo giao thức (cross-algorithm oracle) và vi phạm nguyên tắc key separation trong RFC 7517 và RFC 8725."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lỗ hổng tham số khóa header (kid, jku, x5u) và xoay khóa JWKS"
+    cases:
+      - index: 0
+        situation: "JWT header chứa kid do client kiểm soát; dịch vụ nối giá trị này vào đường dẫn tệp khóa và một giá trị đặc biệt làm bộ nạp khóa đọc tệp ngoài thư mục dự kiến."
+        resolve: "Tuyệt đối không dùng giá trị kid để nối chuỗi tạo đường dẫn hệ thống tệp; nạp trước danh sách khóa tin cậy vào bảng ánh xạ trong bộ nhớ (map kid tới PublicKey) từ nguồn cấu hình hoặc JWKS an toàn rồi chỉ tra cứu theo khóa chính xác trong map đó. Đồng thời kiểm tra định dạng kid chỉ gồm ký tự an toàn và từ chối mọi ký tự / hoặc ..."
+        knowledge: "Header JWT là dữ liệu đầu vào hoàn toàn do người gửi kiểm soát trước khi chữ ký được xác minh. Nội suy kid trực tiếp vào đường dẫn file tạo ra lỗ hổng Path Traversal (ví dụ trỏ tới /dev/null hoặc một tệp tĩnh đã biết nội dung để ép verifier xác minh bằng khóa do kẻ tấn công đoán trước)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ tra cứu khóa theo kid bằng cách ghép trực tiếp chuỗi vào truy vấn cơ sở dữ liệu; header được tạo thủ công có thể làm thay đổi điều kiện tìm khóa."
+        resolve: "Sử dụng truy vấn tham số hóa (parameterized query) nếu buộc phải tra cứu khóa từ cơ sở dữ liệu, hoặc tốt nhất chỉ tra cứu kid trong bộ nhớ đệm khóa đã nạp sẵn từ kho khóa/JWKS tin cậy kèm validate định dạng kid chặt chẽ. Không trả thông báo lỗi chi tiết cấu trúc cơ sở dữ liệu ra HTTP response khi tra cứu khóa thất bại."
+        knowledge: "Nếu kid chưa được xác thực được ghép thẳng vào câu lệnh truy vấn DB, kẻ tấn công có thể thực hiện SQL/NoSQL Injection thông qua JWT header để ép truy vấn trả về một khóa giả định sẵn rồi tự ký JWT hợp lệ theo khóa đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "JWT header có trường jku trỏ đến URL do người gửi cung cấp; máy chủ xác minh tự tải JWKS từ URL đó và có thể bị hướng đến địa chỉ mạng nội bộ."
+        resolve: "Bỏ qua và không hỗ trợ tải JWKS từ URL nhúng trong header jku (hoặc khóa nhúng trực tiếp qua jwk) trên token nhận từ client; cấu hình verifier chỉ sử dụng duy nhất URL JWKS cố định đã cấu hình sẵn gắn với từng issuer tin cậy. Nếu bắt buộc dùng jku trong ngữ cảnh đặc thù, phải kiểm tra jku khớp chính xác danh sách HTTPS URL trong allowlist tĩnh trước khi thực hiện bất kỳ kết nối mạng nào."
+        knowledge: "Trường jku (JWK Set URL) trong JWS header nếu không bị vô hiệu hóa hoặc giới hạn allowlist sẽ cho phép kẻ tấn công trỏ verifier tới máy chủ do kẻ tấn công kiểm soát (tự ký JWT bằng khóa giả trên server đó) hoặc thực hiện SSRF thăm dò mạng nội bộ và dịch vụ metadata cloud."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Header x5u trong token được dùng để tải certificate chain từ máy chủ tùy ý; việc tải tài nguyên không giới hạn khiến endpoint xác minh có nguy cơ SSRF và cạn tài nguyên."
+        resolve: "Vô hiệu hóa hoàn toàn việc fetch chứng chỉ động qua x5u từ input token của người gửi; giữ chứng chỉ hoặc khóa công khai tin cậy qua kênh phân phối nội bộ hoặc JWKS allowlist cố định gắn với issuer. Trường hợp kiến trúc đặc thù có dùng x5u/x5c, bắt buộc đối chiếu URL với allowlist HTTPS tin cậy, giới hạn kích thước phản hồi, đặt timeout ngắn, chặn redirect và xác minh toàn bộ chuỗi chứng chỉ về tới Root CA tin cậy đã ghim sẵn."
+        knowledge: "Giống jku, trường x5u (X.509 URL) mở ra đồng thời hai rủi ro: tấn công SSRF/DoS bằng phản hồi khổng lồ hoặc chậm chạp, và tấn công giả mạo khóa ký bằng chứng chỉ tự ký nếu verifier tin URL bên ngoài mà không kiểm chứng chuỗi neo về Root CA tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhà phát hành xoay signing key và công bố hai khóa trong JWKS; API chỉ chọn khóa đầu tiên thay vì tìm đúng kid nên một số token hợp lệ bị từ chối."
+        resolve: "Sửa bộ chọn khóa trên verifier luôn tra cứu khóa trong JWKS khớp đồng thời kid (từ JWT header) và thuộc tính use=sig (cũng như alg tương thích nếu có trong JWK); nếu không tìm thấy kid trong cache hiện tại, kích hoạt làm mới JWKS một lần (có rate-limit/cooldown tránh spam AS) rồi thử khớp lại trước khi từ chối token."
+        knowledge: "Trong giai đoạn chuyển tiếp xoay khóa (key rotation overlap), tập hợp JWKS luôn chứa đồng thời ít nhất hai khóa (khóa cũ còn dùng để xác minh token chưa hết hạn và khóa mới đang ký token mới). Chỉ lấy phần tử đầu tiên trong mảng keys phá vỡ cơ chế đa khóa của RFC 7517."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhà phát hành đã bỏ khóa cũ khỏi JWKS nhưng các verifier cache JWKS quá lâu; token ký bằng khóa cũ tiếp tục được chấp nhận sau thời điểm tổ chức muốn ngừng tin cậy."
+        resolve: "Đặt TTL cache JWKS ở mức ngắn hợp lý (ví dụ 5–15 phút, tôn trọng Cache-Control từ issuer nhưng có trần tối đa) thay vì cache dài hạn nhiều giờ hoặc nhiều ngày; đồng thời thiết lập kênh thông báo/webhook hoặc lệnh quản trị xóa cache khẩn cấp (cache purge) tới các verifier để cắt tức thì niềm tin vào khóa cũ khi xảy ra sự cố lộ khóa."
+        knowledge: "Khoảng thời gian cache JWKS quá dài tạo ra độ trễ thu hồi khóa (key revocation latency) ngoài ý muốn: dù nhà phát hành đã gỡ khóa bị lộ khỏi endpoint JWKS, các resource server vẫn tiếp tục tin cậy khóa cũ cho tới khi cache cục bộ hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong đợt xoay khóa, issuer chuyển sang khóa mới trước khi mọi verifier nhận JWKS cập nhật; một phần request hợp lệ bị lỗi xác minh do triển khai không có giai đoạn overlap."
+        resolve: "Áp dụng quy trình xoay khóa hai pha có giai đoạn overlap: (1) Xuất bản khóa công khai mới vào JWKS trước một khoảng thời gian đủ dài hơn TTL cache tối đa của tất cả verifier (publish-before-use), (2) Bắt đầu ký token mới bằng khóa mới khi bảo đảm mọi verifier đã có thể nạp khóa mới, và (3) Chỉ gỡ khóa cũ khỏi JWKS sau khi mọi token từng ký bởi khóa cũ đã vượt quá exp."
+        knowledge: "Xoay khóa bất đối xứng không đồng bộ nếu thiếu cửa sổ overlap sẽ khiến các verifier giữ cache JWKS cũ từ chối token mới ký (gây lỗi 401 diện rộng), đặc biệt khi verifier không tự refresh cache khi gặp kid lạ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Private signing key bị nghi lộ; nhóm chỉ xóa khóa khỏi JWKS công khai nhưng không thu hồi hoặc thay khóa tại nơi ký, khiến token mới vẫn được ký bằng khóa bị xâm phạm."
+        resolve: "Thực hiện ứng phó sự cố lộ khóa ký từ gốc: (1) Lập tức vô hiệu hóa và thu hồi khóa riêng tư bị xâm phạm ngay tại nơi ký (KMS/HSM/Auth Server), (2) Sinh cặp khóa mới hoàn toàn và xuất bản lên JWKS, (3) Xóa khóa cũ khỏi JWKS kèm ép purge cache trên toàn bộ verifier, và (4) Đánh giá thu hồi phiên hoặc refresh token liên quan và điều tra lịch sử ký trong cửa sổ nghi lộ."
+        knowledge: "JWKS chỉ là danh sách khóa công khai để các bên xác minh; nếu khóa bí mật tại thành phần phát hành vẫn còn hoạt động (hoặc kẻ tấn công vẫn giữ bản sao khóa bí mật đó), xóa khóa khỏi JWKS mà không thay khóa tại nguồn ký không ngăn được việc tạo thêm token giả và chỉ làm hỗn loạn quá trình xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xác minh claims chuẩn (iss, aud, azp, exp, nbf, iat) và nhất quán parser"
+    cases:
+      - index: 0
+        situation: "Một API xác minh chữ ký và thời hạn JWT nhưng không kiểm tra iss; token từ một issuer khác có khóa hợp lệ được chấp nhận trong cùng hệ thống."
+        resolve: "Bắt buộc cấu hình verifier kiểm tra claim iss khớp chính xác từng ký tự (exact string match, phân biệt hoa thường và scheme/path) với danh sách issuer tin cậy được cấu hình cho dịch vụ hoặc tenant đó. Không dùng một trust store chung mà thiếu ràng buộc iss tương ứng với tập khóa JWKS của đúng issuer ấy."
+        knowledge: "Khi hệ thống hỗ trợ nhiều Identity Provider, nhiều môi trường hoặc nhà cung cấp đa tenant dùng chung hạ tầng khóa, chữ ký hợp lệ chỉ chứng minh token do một bên sở hữu khóa ký tạo ra chứ không chứng minh nó đến từ đúng nhà phát hành được phép cho tài nguyên này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Token có chữ ký hợp lệ và issuer đúng nhưng aud trỏ đến API khác; dịch vụ đích vẫn chấp nhận token vì chỉ kiểm tra chữ ký và exp."
+        resolve: "Cấu hình kiểm tra bắt buộc claim aud trên mọi resource server: chỉ chấp nhận token nếu aud (dạng chuỗi hoặc phần tử trong mảng) khớp chính xác với định danh URI/ID riêng của API hiện tại; từ chối token nếu thiếu aud hoặc aud chỉ trỏ tới dịch vụ khác. Bổ sung test negative cross-service token replay vào CI/CD."
+        knowledge: "Kiểm tra aud (Audience Restriction theo RFC 7519 và RFC 8725) ngăn chặn tấn công Confused Deputy / Cross-Resource Token Substitution, trong đó kẻ tấn công lấy một JWT hợp lệ phát hành cho dịch vụ rủi ro thấp rồi dùng lại để gọi sang dịch vụ đặc quyền cao hơn dùng chung Authorization Server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một access token được cấp cho nhiều audience để thuận tiện tích hợp; dịch vụ nội bộ nhận token dành cho hệ thống bên ngoài và cho phép sử dụng ngoài mục đích dự kiến."
+        resolve: "Chia nhỏ và tách riêng token theo từng dịch vụ đích bằng cơ chế Resource Indicators (RFC 8707): phát hành token có aud đơn nhất và scope tối thiểu cho từng resource server (nhất là tách biệt giữa hệ thống nội bộ và hệ thống bên ngoài), không gộp chung nhiều audience khác ranh giới tin cậy vào một bearer token."
+        knowledge: "Một JWT mang danh sách aud rộng biến bất kỳ bên nhận nào trong danh sách (kể cả đối tác bên ngoài kém tin cậy hơn) thành tác nhân có thể tái sử dụng nguyên token đó để gọi thẳng vào các API nội bộ khác trong danh sách aud."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "OIDC client nhận ID token có nhiều audience nhưng không kiểm tra azp có khớp client_id của mình hay không; token có thể được chấp nhận sai client."
+        resolve: "Triển khai đúng quy tắc xác minh OIDC Core cho ID token: kiểm tra client_id nằm trong aud; nếu aud là mảng có từ 2 phần tử trở lên thì bắt buộc claim azp (Authorized Party) phải có mặt và khớp chính xác với client_id của client hiện tại; nếu azp có mặt kể cả khi aud chỉ có một giá trị, vẫn phải kiểm tra khớp client_id."
+        knowledge: "Trong OpenID Connect, khi ID token liệt kê nhiều bên nhận trong aud, claim azp định danh chính xác client_id của bên thực sự được phép sử dụng ID token đó để thiết lập phiên đăng nhập; bỏ qua azp tạo nguy cơ nhầm lẫn bên nhận hợp lệ giữa các ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Verifier không kiểm tra exp vì cho rằng token đã được API gateway xác minh; một token cũ bị sao chép tiếp tục được sử dụng sau khi phiên đáng lẽ hết hạn."
+        resolve: "Thực thi nguyên tắc Defense in Depth: mọi resource server phải tự kiểm tra đầy đủ exp (cùng chữ ký, iss, aud) độc lập với API gateway thay vì tin tưởng mù quáng vào lớp biên, đặc biệt trong kiến trúc microservice hoặc khi backend có thể nhận lưu lượng từ nhiều đường khác nhau."
+        knowledge: "Giả định gateway đã kiểm tra rồi dễ sụp đổ khi có thay đổi cấu hình định tuyến, kết nối nội bộ đi thẳng tới service, hoặc độ trễ/sai lệch giữa thời điểm gateway kiểm tra và thời điểm backend xử lý. Kiểm chứng exp tại điểm sử dụng cuối là quy tắc bắt buộc của RFC 8725."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Verifier kiểm tra exp nhưng không áp dụng chính sách cho nbf và iat; token có nbf trong tương lai hoặc iat quá cũ vẫn được chấp nhận ngoài cửa sổ cho phép."
+        resolve: "Bật kiểm tra nbf (Not Before—từ chối token nếu thời điểm hiện tại cộng clock skew nhỏ hơn nbf) và đặt chính sách giới hạn tuổi token theo iat (từ chối token phát hành quá lâu so với ngưỡng chính sách của ứng dụng hoặc trước mốc đổi mật khẩu/thu hồi hàng loạt), đồng thời yêu cầu mọi token phải có exp hợp lệ (không chấp nhận token thiếu exp)."
+        knowledge: "Thiếu kiểm tra nbf cho phép sử dụng sớm token được cấp lịch cho tương lai trước thời điểm hiệu lực dự kiến, còn thiếu kiểm tra iat khiến các token có exp dài bất thường (hoặc lỗi cấu hình) tồn tại vượt quá chính sách tuổi phiên tối đa của hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Các node xác minh JWT lệch đồng hồ nhiều phút; token mới phát hành bị từ chối ở một số node trong khi token hết hạn vẫn được chấp nhận ở node khác."
+        resolve: "Đồng bộ hóa đồng hồ hệ thống qua NTP/chrony trên toàn bộ máy chủ phát hành (issuer) và máy chủ xác minh (verifier) để giữ độ lệch thực tế dưới vài giây, chỉ cấu hình tham số dung sai clock_skew ở mức nhỏ hợp lý (30–60 giây, không đặt vài phút), và thiết lập giám sát cảnh báo nếu độ lệch đồng hồ vượt ngưỡng trên bất kỳ node nào."
+        knowledge: "Xác minh các claim thời gian (exp, nbf, iat) dựa vào đồng hồ cục bộ của từng verifier. Lệch đồng hồ lớn vừa gây lỗi giả (từ chối token vừa ký), vừa buộc đội ngũ phải nới lỏng clock_skew quá rộng làm kéo dài thời gian hiệu lực của token đã hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Parser JSON của hai dịch vụ xử lý header có tên trường trùng lặp theo quy tắc khác nhau; cùng một JWT được diễn giải với thuật toán hoặc key ID khác nhau."
+        resolve: "Cấu hình bộ parser JSON trong thư viện JWT ở chế độ nghiêm ngặt từ chối các key trùng lặp (duplicate keys) trong cả JSON header và payload theo khuyến nghị RFC 8725 (thay vì âm thầm lấy giá trị đầu tiên hoặc cuối cùng), đồng thời thống nhất chuẩn hóa parser giữa gateway và các microservice phía sau để tránh sự khác biệt diễn giải."
+        knowledge: "Chuẩn RFC 7515/7519 không khuyến khích tên trường trùng lặp nhưng cú pháp JSON thô cho phép điều đó; khi lớp biên (lấy key đầu tiên) và backend (lấy key cuối cùng) xử lý khác nhau, kẻ tấn công có thể tạo header/payload trùng key để qua mặt kiểm tra ở lớp ngoài nhưng thực thi giá trị khác ở lớp trong (Parser Differential)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một claim roles được gửi dưới dạng chuỗi ở token cũ và mảng ở token mới; verifier ép kiểu không nhất quán khiến một số quyền bị cấp hoặc bị mất ngoài dự kiến."
+        resolve: "Định nghĩa schema chặt chẽ cho từng claim trong hợp đồng token (ví dụ roles luôn là mảng chuỗi, exp luôn là số nguyên), áp đặt kiểm tra kiểu dữ liệu nghiêm ngặt tại verifier để từ chối token sai kiểu thay vì tự động ép kiểu ngầm (như duyệt chuỗi như mảng hoặc kiểm tra chuỗi con), và hỗ trợ phiên bản chuyển đổi rõ ràng khi nâng cấp cấu trúc token."
+        knowledge: "Lỗi ép kiểu không nhất quán (như lặp qua từng ký tự của chuỗi admin khi code kỳ vọng mảng, hoặc kiểm tra substring) dẫn tới leo thang đặc quyền hoặc từ chối quyền sai lệch. Strict typing ở tầng parse claims loại bỏ triệt để nhóm lỗi này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân tách loại token, ngữ cảnh OAuth/OIDC và kiểm soát phân quyền"
+    cases:
+      - index: 0
+        situation: "API chỉ kiểm tra chữ ký mà không kiểm tra typ; JWT dùng cho mục đích khác được chấp nhận như access token vì cả hai cùng dùng chung khóa ký."
+        resolve: "Cấu hình issuer gắn rõ header typ tường minh cho từng loại token (ví dụ typ: at+jwt theo RFC 9068 cho JWT access token, typ: logout+jwt cho logout token, hoặc profile riêng cho ID token) và tách riêng cặp khóa ký nếu có thể. Trên mỗi verifier, bắt buộc kiểm tra typ (và tập claim đặc thù tương ứng) khớp đúng loại token mà endpoint kỳ vọng."
+        knowledge: "Cross-JWT Confusion xảy ra khi cùng một hệ thống phát hành nhiều loại token (access token, ID token, refresh token, password reset token) dùng chung một khóa ký. Nếu không kiểm tra typ và aud, token từ luồng có rủi ro thấp có thể bị đánh tráo vào luồng đặc quyền cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một backend chấp nhận OIDC ID token làm bearer token truy cập API; token được tạo để xác nhận đăng nhập của client nhưng không có audience phù hợp cho resource server."
+        resolve: "Sửa resource server backend từ chối mọi ID token (bắt buộc aud phải là URI của API và typ: at+jwt cùng scope hợp lệ); phía client chỉ sử dụng ID token để xác lập phiên đăng nhập nội bộ tại client và chỉ gửi access token trong header Authorization khi gọi API tài nguyên."
+        knowledge: "ID token chứng minh người dùng đã đăng nhập với client này (aud = client_id), còn access token chứng minh client được ủy quyền gọi API này với scope nhất định (aud = resource_server). Dùng ID token gọi API vi phạm ranh giới OIDC/OAuth và làm rò rỉ thông tin định danh sang dịch vụ không được cấp quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Client kiểm tra chữ ký ID token nhưng không so sánh nonce với giá trị đã gửi trong authentication request; token cũ có thể bị phát lại trong một phiên đăng nhập mới."
+        resolve: "Sinh nonce ngẫu nhiên có entropy cao cho mỗi authentication request, lưu gắn với phiên giao dịch trình duyệt (ví dụ cookie HttpOnly hoặc sessionStorage theo state), và sau khi xác minh chữ ký/claim chuẩn của ID token phải đối chiếu khớp chính xác nonce rồi xóa ngay để bảo đảm dùng một lần."
+        knowledge: "Trong OIDC, nonce tạo ràng buộc mật mã chống replay giữa authentication request và ID token trả về; thiếu bước kiểm tra nonce khiến một ID token từng bị chặn ở phiên cũ có thể được phát lại trong phiên đăng nhập mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng dùng JWT trong OAuth authorization flow nhưng không kiểm tra state hoặc PKCE; việc có chữ ký token không ngăn được CSRF hay authorization code interception."
+        resolve: "Bổ sung đầy đủ bảo vệ ở lớp giao thức OAuth bên cạnh việc xác minh JWT: bắt buộc sử dụng state ngẫu nhiên gắn chặt với phiên người dùng để chống Login CSRF và bắt buộc PKCE (S256) cho mọi client (đặc biệt public client) để chống authorization code interception trước bước đổi lấy JWT."
+        knowledge: "Chữ ký của JWT chỉ bảo vệ tính toàn vẹn của token sau khi đã được phát hành, hoàn toàn không bảo vệ các bước trao đổi front-channel (redirect callback, authorization code) trong giao thức OAuth/OIDC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Access token chứa role quản trị được giữ hiệu lực lâu sau khi người dùng bị hạ quyền; API dựa hoàn toàn vào claim cũ mà không có cơ chế cập nhật hoặc giới hạn thời gian."
+        resolve: "Giữ TTL của access token JWT rất ngắn (ví dụ 5–15 phút) để giới hạn thời gian tồn tại của quyền cũ, kết hợp tách phần kiểm tra quyền nhạy cảm hoặc dễ thay đổi (vai trò quản trị, trạng thái khóa tài khoản) ra tra cứu tại policy store/cache đồng bộ sự kiện hoặc ép kiểm tra introspection/token version (sid/ver) tại các endpoint đặc quyền cao."
+        knowledge: "JWT là ảnh chụp tĩnh (stateless snapshot) của claims tại thời điểm phát hành; khi quyền người dùng thay đổi ở server, token đã phát hành vẫn giữ nguyên giá trị roles cũ cho đến khi exp kết thúc trừ khi hệ thống kết hợp short TTL và kiểm tra trạng thái thu hồi/phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một token chứa scope write:all được cấp cho ứng dụng chỉ cần đọc hồ sơ; API không đối chiếu scope với từng thao tác nên quyền vượt quá nhu cầu."
+        resolve: "Thực thi cả hai đầu: phía cấp phát áp dụng nguyên tắc đặc quyền tối thiểu chỉ cấp đúng scope cần thiết (như read:profile), và phía API bắt buộc kiểm tra đối chiếu tập scope trong JWT trên từng endpoint và HTTP method cụ thể (từ chối 403 Forbidden nếu thiếu scope tương ứng, không chỉ kiểm tra token hợp lệ)."
+        knowledge: "Kiểm tra JWT hợp lệ tại API mà bỏ qua đối chiếu scope với hành động cụ thể khiến mọi token thuộc cùng Authorization Server có quyền ngang nhau bất chấp phạm vi ủy quyền mà người dùng đã đồng ý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API xác minh chữ ký JWT và tenant claim nhưng không kiểm tra quyền trên object; người dùng cùng tenant có thể thay ID trong URL để truy cập bản ghi không thuộc phạm vi của họ."
+        resolve: "Kết hợp kiểm tra chữ ký và tenant_id với bước Object-Level Authorization (kiểm tra sở hữu/BOLA) tại tầng nghiệp vụ: truy vấn đối tượng luôn đối chiếu cả tenant_id lẫn quyền sở hữu hoặc vai trò của sub đối với bản ghi có ID trong path/body, trả về 403 hoặc 404 nếu người gọi không được phép truy cập bản ghi đó."
+        knowledge: "Claims trong JWT (như tenant_id hay role) chỉ xác định ngữ cảnh và năng lực tổng quát của người gọi, không tự động bảo đảm người gọi sở hữu từng bản ghi cụ thể nằm trong cùng tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hai tổ chức dùng chung hệ thống xác minh với nhiều issuer; cấu hình ánh xạ issuer sang tenant sai khiến token hợp lệ của tenant này được xử lý trong ngữ cảnh tenant khác."
+        resolve: "Áp đặt ánh xạ tĩnh chặt chẽ 1-1 (hoặc N-1 tường minh trong allowlist cấu hình) giữa (iss, JWKS_uri) và tenant_id được phép, từ chối hoàn toàn token nếu iss của token không khớp với tenant đích của request (host/path/header tenant) hoặc nếu tenant claim bên trong token không nằm trong tập tenant mà issuer đó được thẩm quyền đại diện."
+        knowledge: "Trong hệ thống đa tenant liên kết nhiều IdP, phải xác lập ranh giới ủy thác rõ ràng: một issuer chỉ được phép khẳng định danh tính cho đúng tập tenant thuộc phạm vi quản lý của mình, tránh cross-tenant identity spoofing khi cấu hình nhầm mapping."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Lưu trữ, truyền tải phía client, CSRF và token ràng buộc người giữ"
+    cases:
+      - index: 0
+        situation: "JWT access token được lưu trong localStorage của trình duyệt; một lỗ hổng XSS cho phép script độc hại đọc và gửi token đến máy chủ bên ngoài."
+        resolve: "Chuyển sang kiến trúc Backend-for-Frontend (BFF) giữ JWT ở server-side và cấp cho trình duyệt cookie phiên HttpOnly; Secure; SameSite=Lax; nếu buộc dùng SPA thuần không qua BFF, tuyệt đối không lưu token vào localStorage/sessionStorage, chỉ giữ access token rất ngắn hạn trong bộ nhớ JS hoặc Web Worker cô lập kết hợp CSP nghiêm ngặt và kiểm soát thư viện bên thứ ba để giảm thiểu rủi ro XSS."
+        knowledge: "localStorage truy cập trực tiếp được qua JavaScript của bất kỳ script nào chạy trên cùng origin; chỉ một lỗ hổng XSS hoặc gói dependency độc hại là đủ để đánh cắp toàn bộ JWT lưu tại đó ra máy chủ ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng truyền JWT qua query string để tiện liên kết; token xuất hiện trong browser history, access log, analytics và Referer khi trang tải tài nguyên bên thứ ba."
+        resolve: "Ngừng truyền JWT trong URL và query string; chỉ truyền JWT qua HTTP header Authorization Bearer (hoặc cookie bảo mật nếu dùng mô hình phiên BFF). Nếu cần cơ chế link một lần (như tải tệp hoặc xác nhận email), dùng mã tham chiếu ngắn hạn một lần đổi lấy phiên hoặc URL ký ngắn vài giây gắn đúng tài nguyên thay vì đưa access token đầy đủ lên URL. Đặt Referrer-Policy: no-referrer và redaction log tại proxy."
+        knowledge: "URL (bao gồm query string) mặc định được lưu trong lịch sử trình duyệt, nhật ký access log của reverse proxy/CDN, công cụ phân tích web và gửi sang tên miền ngoài qua header Referer, khiến bearer JWT bị rò rỉ trên nhiều tầng không kiểm soát được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "JWT được đặt trong cookie tự động gửi kèm request; endpoint thay đổi trạng thái không có CSRF protection và cookie SameSite được cấu hình quá rộng."
+        resolve: "Đặt thuộc tính cookie chuẩn bảo mật (HttpOnly; Secure; SameSite=Lax hoặc Strict), kết hợp bắt buộc cơ chế chống CSRF cho mọi request thay đổi trạng thái (như Anti-CSRF Synchronizer Token / Double-Submit gắn phiên hoặc kiểm tra custom header và Origin/Referer chặt chẽ kèm CORS không dùng wildcard cho credentials)."
+        knowledge: "Cookie được trình duyệt tự động đính kèm theo mọi request tới domain (ambient authority); nếu SameSite=None (hoặc cấu hình lỏng) và thiếu token chống CSRF, website độc hại bên ngoài có thể kích hoạt trình duyệt gửi request chứa JWT cookie hợp lệ thực hiện hành động trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng đặt access token vào cookie HttpOnly để giảm nguy cơ đọc qua JavaScript nhưng nhóm cho rằng HttpOnly tự động ngăn CSRF nên không kiểm tra nguồn request."
+        resolve: "Bổ sung ngay cơ chế phòng vệ CSRF song hành với HttpOnly (SameSite=Lax/Strict, Anti-CSRF token hoặc custom header kiểm chứng Origin), kiểm tra lại toàn bộ cấu hình CORS để bảo đảm Access-Control-Allow-Credentials chỉ cấp cho origin tin cậy cụ thể."
+        knowledge: "Thuộc tính HttpOnly chỉ chặn mã JavaScript trên trình duyệt đọc giá trị cookie (document.cookie) nhằm giảm tác động của XSS; nó hoàn toàn không ngăn trình duyệt tự động đính kèm cookie vào các cross-site request, nên không có tác dụng chống CSRF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Bearer JWT bị sao chép từ log và dùng lại từ thiết bị khác; hệ thống không ràng buộc token với client hoặc có cơ chế phát hiện replay."
+        resolve: "Bật log redaction cho toàn bộ header Authorization để chặn rò rỉ từ gốc, rút ngắn tối đa exp của bearer token, và đối với API hoặc workload cần mức bảo đảm cao thì chuyển sang cơ chế sender-constrained JWT như DPoP (RFC 9449) hoặc mTLS certificate-bound token (RFC 8705) (gắn khóa công khai vào claim cnf) để token bị sao chép trở nên vô dụng trên thiết bị khác."
+        knowledge: "Bearer JWT tiêu chuẩn hoạt động theo nguyên tắc ai cầm được token đều là chủ hợp lệ; bất kỳ rò rỉ nào trên đường truyền, log hoặc thiết bị trung gian đều cho phép phát lại nguyên vẹn từ máy khác nếu không có cơ chế Proof-of-Possession ràng buộc với khóa bí mật của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng triển khai DPoP nhưng không kiểm tra jti đã dùng, htm và htu của proof; cùng một proof có thể được phát lại cho request khác."
+        resolve: "Hoàn thiện bộ xác minh DPoP proof theo đúng RFC 9449: kiểm tra chữ ký bằng khóa JWK trong header khớp với cnf.jkt của access token, đối chiếu htm khớp HTTP method, htu khớp chính xác URL đích (không query/fragment), ath khớp hash của access token, iat còn tươi, và lưu cache jti trong khoảng thời gian cửa sổ tươi để từ chối mọi proof phát lại."
+        knowledge: "DPoP proof nếu chỉ kiểm tra chữ ký mà bỏ qua ràng buộc HTTP context (htm, htu), token hash (ath) và định danh duy nhất (jti) sẽ trở thành một chữ ký tổng quát có thể tái sử dụng cho các endpoint, method hoặc request khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Resource server nhận certificate-bound access token qua reverse proxy; proxy không xác thực client certificate đúng cách và header định danh certificate có thể bị client giả mạo."
+        resolve: "Cách ly mạng giữa reverse proxy và resource server sao cho resource server chỉ nhận lưu lượng từ proxy tin cậy (chặn truy cập trực tiếp bỏ qua proxy); tại reverse proxy bật xác thực mTLS client certificate đầy đủ rồi xóa/ghi đè mọi header chứa thông tin chứng chỉ từ request ngoài trước khi chuyển tiếp fingerprint x5t#S256 đã xác thực vào backend để đối chiếu với cnf.x5t#S256 trong JWT."
+        knowledge: "Khi chấm dứt TLS tại edge proxy, header chuyển tiếp danh tính chứng chỉ trở thành dữ liệu tin cậy nội bộ; nếu backend không chặn kết nối trực tiếp hoặc proxy không xóa sạch header giả do client tự gửi, kẻ tấn công có thể giả mạo thumbprint chứng chỉ khớp với cnf trong token đánh cắp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "JWS so với JWE, bảo mật payload và xử lý JWT lồng nhau"
+    cases:
+      - index: 0
+        situation: "JWT chứa email, địa chỉ và thông tin định danh; nhóm ký JWS rồi cho rằng chữ ký bảo vệ tính bí mật nên không giới hạn người có thể đọc payload."
+        resolve: "Loại bỏ thông tin cá nhân nhạy cảm khỏi JWT dạng JWS; chỉ lưu khóa định danh tối giản (sub opaque) trong payload để resource server tra cứu khi cần, hoặc chuyển sang bọc JWE nếu bắt buộc phải truyền dữ liệu bí mật qua bên không tin cậy. Đánh giá lại các nơi đã lưu hoặc ghi log token cũ có chứa PII."
+        knowledge: "JWS (JSON Web Signature) chỉ bảo đảm tính toàn vẹn (integrity) và xác thực nguồn gốc (authenticity), hoàn toàn không cung cấp tính bí mật (confidentiality); phần payload của JWS chỉ được mã hóa Base64URL để thuận tiện truyền tải trên HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một luồng cần bảo mật nội dung token giữa các bên trung gian nhưng chỉ dùng JWS; mọi thành phần nhìn thấy token đều đọc được claims dù không thể sửa chữ ký."
+        resolve: "Sử dụng JWE (RFC 7516) (hoặc Nested JWT: JWS lồng trong JWE) được mã hóa bằng public key của bên nhận cuối cùng để các proxy, trình duyệt hoặc thành phần trung gian không thể đọc được nội dung claims; kết hợp kiểm tra thuật toán alg và enc thuộc danh sách an toàn (như RSA-OAEP-256/ECDH-ES với A256GCM)."
+        knowledge: "Khi token đi qua các thực thể trung gian không thuộc phạm vi được phép xem claims (trình duyệt front-channel, API gateway bên thứ ba), chỉ dùng JWS làm lộ hoàn toàn nội dung claims; JWE giải quyết bài toán bảo mật đầu-cuối (end-to-end confidentiality) cho cấu trúc JWT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Verifier JWE chỉ kiểm tra khả năng giải mã mà không kiểm tra chính sách alg và enc được phép; token dùng thuật toán yếu hoặc cấu hình mã hóa ngoài chuẩn nội bộ vẫn được xử lý."
+        resolve: "Cấu hình chính sách allowlist rõ ràng cho cả thuật toán trao đổi khóa alg (ví dụ RSA-OAEP-256, ECDH-ES+A256KW) và thuật toán mã hóa nội dung enc (như A256GCM, A128CBC-HS256 tùy chuẩn) trên JWE decryptor, từ chối mọi thuật toán yếu hoặc lỗi thời (như RSA1_5) trước khi thực hiện giải mã."
+        knowledge: "Một số thuật toán bọc khóa cũ trong JWA (RFC 7518) như RSA1_5 dễ tổn thương trước tấn công oracle (Bleichenbacher padding oracle) hoặc thiếu xác thực toàn vẹn (AEAD). Verifier JWE phải ghim allowlist cả alg lẫn enc tương tự JWS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống tạo nhiều JWE bằng cùng key và IV trong một chế độ mã hóa yêu cầu nonce duy nhất; nhóm không có cơ chế bảo đảm IV không lặp."
+        resolve: "Không tự quản lý hoặc tái sử dụng IV/nonce tĩnh trong JWE; sử dụng bộ sinh nonce chuẩn theo thư viện mật mã uy tín kết hợp CSPRNG đúng kích thước (hoặc dùng JWE với Content Encryption Key ngẫu nhiên mới sinh riêng cho từng token được bọc bởi KEK, và xoay vòng khóa định kỳ trước ngưỡng giới hạn mật mã)."
+        knowledge: "Trong các chế độ mã hóa xác thực như AES-GCM (A256GCM), lặp lại cùng cặp (Key, IV) dù chỉ một lần sẽ phá vỡ hoàn toàn tính bí mật (lộ XOR của hai bản rõ) và tính toàn vẹn (lộ khóa xác thực GHASH). Sinh CEK mới cho mỗi JWE và IV ngẫu nhiên chuẩn loại bỏ nguy cơ va chạm nonce."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "JWT lồng nhau dùng JWE bên ngoài và JWS bên trong; verifier giải mã payload nhưng bỏ qua bước xác minh chữ ký lớp trong trước khi tin claims."
+        resolve: "Thực thi đúng quy trình xác minh Nested JWT (RFC 7519 Mục 5.2): (1) giải mã lớp JWE ngoài bằng khóa bí mật của bên nhận, (2) kiểm tra header của JWE có cty=JWT, (3) chuyển chuỗi kết quả qua đầy đủ pipeline xác minh JWS lớp trong (allowlist alg, chữ ký, iss, aud, exp, nbf, typ) rồi mới tin cậy claims bên trong."
+        knowledge: "Trong cấu trúc Sign-then-Encrypt (JWE bọc JWS), bất kỳ ai có khóa công khai của bên nhận đều có thể tự tạo một JWE hợp lệ gửi tới; lớp JWE chỉ bảo vệ bí mật đường truyền chứ không xác thực người gửi—chỉ chữ ký JWS lớp trong mới chứng minh nguồn phát hành token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Extension crit, chuẩn hóa Base64URL/JSON, chống DoS và an toàn khóa ký"
+    cases:
+      - index: 0
+        situation: "Header JWT có trường crit chỉ đến extension mà verifier không hỗ trợ; thư viện bỏ qua trường này và tiếp tục xử lý token như thể đã hiểu toàn bộ ngữ nghĩa."
+        resolve: "Cập nhật hoặc thay thế thư viện xác minh JWT để tuân thủ bắt buộc đặc tả crit (Critical Header Parameter trong RFC 7515 Mục 4.1.11): nếu header chứa mảng crit, verifier bắt buộc từ chối token ngay lập tức trừ khi verifier hiểu và xử lý đầy đủ mọi extension liệt kê trong crit, đồng thời từ chối nếu crit là mảng rỗng hoặc liệt kê tên header chuẩn."
+        knowledge: "Header crit báo hiệu cho bên nhận biết token chứa các phần mở rộng quan trọng không được phép bỏ qua. Verifier làm ngơ trước crit lạ sẽ phá vỡ ngữ nghĩa bảo mật mà người ký đã đánh dấu bắt buộc (fail-open semantics)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống dùng detached payload hoặc b64=false trong JWS nhưng verifier không kiểm tra quy tắc critical header; các thành phần ký và xác minh tạo ra cách diễn giải khác nhau."
+        resolve: "Nếu áp dụng JWS Unencoded Payload Option (b64=false theo RFC 7797), bắt buộc cả signer và verifier đều phải khai báo và hiểu crit chứa b64, tuân thủ cùng quy tắc tính chữ ký trên payload thô/detached; nếu không thực sự cần tính năng đặc thù này, tắt hoàn toàn hỗ trợ b64=false và detached payload trên verifier chuẩn để tránh sai lệch diễn giải."
+        knowledge: "Theo RFC 7797, b64=false thay đổi hoàn toàn cách ghép chuỗi đầu vào tạo chữ ký (không mã hóa Base64URL phần payload). Nếu verifier bỏ qua crit chứa b64, hai bên sẽ kiểm chứng trên hai chuỗi byte khác nhau hoặc tạo lỗ hổng chèn dấu chấm giả mạo ranh giới JWS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng giải mã rồi serialize lại JSON header và payload trước khi kiểm tra chữ ký; thứ tự trường hoặc cách biểu diễn byte thay đổi làm đầu vào ký không còn đúng với token ban đầu."
+        resolve: "Sửa trình xác minh chữ ký luôn tính toán và đối chiếu chữ ký JWS trực tiếp trên chuỗi ASCII nguyên bản (base64url(header).base64url(payload)) trước khi thực hiện giải mã Base64URL hay parse JSON. Chỉ parse JSON để đọc claims sau khi bước xác minh chữ ký trên raw signing input đã thành công."
+        knowledge: "JSON không có thứ tự khóa hay khoảng trắng chuẩn duy nhất (canonical byte representation); việc decode rồi encode lại JSON làm thay đổi thứ tự key hoặc định dạng dấu cách, khiến kết quả băm không còn khớp với chữ ký gốc của issuer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Parser chấp nhận nhiều biến thể Base64URL, padding và ký tự không chuẩn; các thành phần gateway và backend chuẩn hóa khác nhau nên cùng một token có thể qua kiểm tra khác nhau."
+        resolve: "Cấu hình bộ giải mã Base64URL ở chế độ nghiêm ngặt (strict RFC 4648 Section 5, không padding dấu =): từ chối ngay token có số phần tử khác 3 (với JWS) hoặc khác 5 (với JWE), chứa ký tự ngoài bảng Base64URL, chứa dấu padding hoặc ký tự trắng dư thừa, bảo đảm đồng nhất hoàn toàn cách parse giữa mọi tầng gateway và backend."
+        knowledge: "Sự khác biệt trong cách nới lỏng parse Base64URL (một số thư viện bỏ qua bit thừa cuối byte, chấp nhận + hay / hoặc dấu =) tạo ra trạng thái phân tích bất nhất (smuggling / canonicalization mismatch) giữa gateway kiểm tra trước và dịch vụ xử lý sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API nhận JWT có header và payload kích thước rất lớn; quá trình parse, tra cứu khóa và xác minh chữ ký có thể bị lạm dụng để tiêu tốn CPU và bộ nhớ."
+        resolve: "Áp đặt giới hạn kích thước tối đa cho toàn bộ JWT và từng phần header/payload ngay tại API gateway/HTTP filter trước khi parse JSON hoặc tính toán mật mã (ví dụ tổng độ dài token tối đa 8–16 KB tùy hợp đồng), giới hạn độ sâu lồng JSON và kích thước chuỗi x5c/header, đồng thời áp đặt rate limiting với các request liên tục gửi token lỗi."
+        knowledge: "Xác minh mật mã bất đối xứng và parse JSON khổng lồ tốn chi phí CPU và RAM đáng kể. Không giới hạn kích thước đầu vào cho phép kẻ tấn công gửi token hàng megabyte hoặc JSON lồng sâu để gây DoS mà không cần qua xác thực hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "JWKS endpoint vô tình công bố cả private key parameter do quy trình export nhầm key set; các verifier bên ngoài có thể lấy vật liệu dùng để ký token."
+        resolve: "Lập tức thu hồi và xoay vòng toàn bộ cặp khóa ký bị lộ khỏi hệ thống phát hành và JWKS; sửa quy trình xuất JWKS sử dụng hàm hoặc công cụ chỉ xuất tường minh public JWK parameters (kty, kid, use, alg, n, e hoặc crv, x, y), tuyệt đối loại bỏ các tham số private (d, p, q, dp, dq, qi, k), và thêm bước kiểm tra tự động trong CI/CD lẫn monitoring chặn xuất JWKS nếu phát hiện bất kỳ khóa bí mật nào."
+        knowledge: "Chuẩn JWK (RFC 7517) cho phép biểu diễn cả khóa công khai lẫn khóa bí mật trong cùng một cấu trúc JSON; nếu endpoint công khai JWKS serialize nguyên đối tượng JWK chứa cả tham số bí mật, toàn bộ bí mật ký token bị công khai hóa hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhiều dịch vụ dùng chung một HMAC secret để xác minh token; bất kỳ dịch vụ nào bị xâm nhập cũng có thể tự tạo JWT được các dịch vụ còn lại tin cậy."
+        resolve: "Chuyển sang mô hình ký bất đối xứng (RS256/ES256/EdDSA) trong đó chỉ duy nhất Authorization Server / Token Issuer nắm giữ private signing key (bảo vệ trong KMS/HSM) và các resource server chỉ tải public key qua JWKS để xác minh. Nếu bắt buộc dùng HMAC cho một cặp dịch vụ, dùng khóa đối xứng riêng biệt cho từng cặp (issuer, audience) chứ không dùng chung một HMAC secret toàn hệ thống."
+        knowledge: "Thuật toán đối xứng HMAC không phân biệt vai trò người ký và người xác minh vì cả hai đều giữ chung một secret. Chia sẻ HMAC secret trên nhiều dịch vụ làm mở rộng bề mặt tạo token giả tương ứng với dịch vụ yếu nhất trong cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Signing key được lưu trong file cấu hình của container image; image được chia sẻ rộng và lịch sử registry vẫn chứa khóa sau khi bản mới đã xóa file."
+        resolve: "Xoay vòng ngay signing key đã từng nằm trong container image, gỡ bỏ toàn bộ bản image và layer cũ khỏi registry lẫn kho lưu trữ nội bộ; chuyển khóa ký sang quản lý bằng KMS/HSM hoặc nạp lúc runtime thông qua secret manager có xác thực danh tính workload (không bao giờ đóng gói khóa vào image build). Tích hợp công cụ quét secret trong CI/CD và container image scanner."
+        knowledge: "Container image hoạt động theo cơ chế tầng (overlay layers) bất biến: xóa một tệp ở layer sau không xóa byte dữ liệu của layer trước trong lịch sử image, nên bất kỳ ai kéo được image đều trích xuất lại được private key từ layer cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm ký JWT bằng ECDSA nhưng thư viện tự sinh nonce không an toàn; các chữ ký có nonce yếu hoặc lặp có thể làm lộ private signing key."
+        resolve: "Nâng cấp lên thư viện mật mã chuẩn hóa sử dụng Deterministic ECDSA (RFC 6979) hoặc ký trực tiếp bên trong HSM/KMS đã kiểm chứng chuẩn FIPS (hoặc cân nhắc dùng EdDSA/Ed25519 vốn có cơ chế tạo nonce tất định an toàn theo thiết kế). Ngay lập tức xoay vòng cặp khóa ECDSA nếu có nghi ngờ đã ký bằng bộ sinh nonce lỗi entropy trên môi trường thực tế."
+        knowledge: "Trong thuật toán chữ ký ECDSA (ES256/ES384/ES512), giá trị ngẫu nhiên k (nonce) cho mỗi chữ ký phải hoàn toàn không thể dự đoán và không bao giờ được lặp lại; chỉ cần hai chữ ký ECDSA dùng cùng k (hoặc k có độ lệch dự đoán được), kẻ tấn công có thể giải phương trình đại số để khôi phục trực tiếp private signing key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thu hồi tức thời, vòng đời refresh token, hợp đồng token và ranh giới bảo vệ"
+    cases:
+      - index: 0
+        situation: "JWT không có cơ chế thu hồi tức thời; khi người dùng bị khóa tài khoản, token tự chứa vẫn được chấp nhận cho đến exp vì resource server không kiểm tra trạng thái bổ sung."
+        resolve: "Kết hợp giữa giảm TTL của access token xuống mức ngắn (ví dụ 5–15 phút) và bổ sung cơ chế cắt quyền nhanh cho các trường hợp khóa tài khoản hoặc nghi xâm phạm: phát sự kiện thu hồi theo jti hoặc sid (qua pub-sub/denylist cache nhẹ trên resource server với TTL bằng phần exp còn lại của token), hoặc yêu cầu kiểm tra Token Introspection / trạng thái phiên cho các thao tác nhạy cảm cao."
+        knowledge: "Bản chất tự chứa (stateless) của JWT tối ưu khả năng mở rộng nhờ không phải tra cứu DB mỗi request, nhưng đánh đổi bằng khoảng trễ thu hồi (revocation gap) đúng bằng exp còn lại. Thiết kế thực tế cần cân bằng giữa TTL ngắn và cơ chế invalidation theo sid/jti khi có sự cố an ninh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng đăng xuất trên một thiết bị nhưng JWT đã phát hành vẫn dùng được trên thiết bị khác; hệ thống chỉ xóa token khỏi client mà không xử lý phiên phía server."
+        resolve: "Triển khai quản lý phiên phía server gắn với sid (Session ID) hoặc token_family: khi người dùng đăng xuất (cục bộ hoặc đăng xuất mọi thiết bị), gọi revocation thu hồi refresh token liên quan và đưa sid vào danh sách thu hồi (hoặc tăng session_version của user) để chặn cấp mới và cắt quyền tức thì trên các thiết bị khác nếu cần, kết hợp hỗ trợ OIDC Back-Channel Logout cho hệ thống SSO."
+        knowledge: "Xóa JWT khỏi bộ nhớ trình duyệt hoặc ứng dụng chỉ ảnh hưởng tới chính client đó (client-side logout), không làm mất hiệu lực các bản sao token hoặc refresh token đang tồn tại trên thiết bị khác hay đã bị đánh cắp trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Refresh token dạng JWT được dùng lại sau khi rotation đã cấp token mới; hệ thống không phát hiện reuse nên không thu hồi token family bị sao chép."
+        resolve: "Lưu trạng thái các refresh token theo token_family_id và jti (hoặc trạng thái đã sử dụng/thu hồi) trong kho dữ liệu phía Authorization Server: ngay khi phát hiện một refresh token đã từng xoay vòng bị gửi lại, lập tức thu hồi toàn bộ token_family_id đó (bao gồm cả token mới nhất đang lưu hành), ghi log cảnh báo bảo mật và yêu cầu người dùng đăng nhập lại."
+        knowledge: "Refresh token dù ở định dạng JWT hay chuỗi opaque vẫn là credential dài hạn cần quản lý trạng thái (stateful) ở phía server. Nếu không theo dõi lịch sử sử dụng để phát hiện reuse và thu hồi cả token family, kẻ đánh cắp hoặc nạn nhân vẫn giữ bản sao hợp lệ mà server không cắt đứt được phiên bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai request đồng thời dùng cùng refresh token; rotation xử lý request đầu thành công nhưng request thứ hai bị xem như replay và làm thu hồi nhầm phiên hợp lệ."
+        resolve: "Phía client triển khai cơ chế single-flight / lock tuần tự hóa bảo đảm tại một thời điểm chỉ có duy nhất một request gọi token endpoint để làm mới và các caller khác cùng dùng kết quả trả về; phía server có thể hỗ trợ một cửa sổ ân hạn cực ngắn (vài giây, trả kết quả idempotent hoặc cho phép độ trễ mạng ngắn có giới hạn) trước khi kích hoạt thu hồi cả token family."
+        knowledge: "Refresh token rotation theo nguyên tắc one-time use dễ gặp race condition khi nhiều tab trình duyệt hoặc nhiều lời gọi API song song trên mobile cùng phát hiện access token vừa hết hạn và đồng thời gửi một refresh token cũ. Phối hợp serialization phía client giúp tránh thu hồi nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Mật khẩu người dùng bị reset sau sự cố; access token JWT hiện tại không chứa session version hoặc cơ chế kiểm tra trạng thái nên tiếp tục hoạt động đến khi hết hạn."
+        resolve: "Đặt thời hạn access token ngắn, gắn claim iat và sid/session_version vào JWT, đồng thời khi người dùng đổi hoặc reset mật khẩu thì thu hồi toàn bộ refresh token và cập nhật mốc credentials_changed_at (hoặc tăng session_version) vào cache phân tán nhẹ mà gateway/resource server kiểm tra cho các thao tác quan trọng (từ chối mọi token có iat nhỏ hơn credentials_changed_at)."
+        knowledge: "Đặt lại mật khẩu là hành động khôi phục kiểm soát tài khoản; nếu các JWT access token hoặc refresh token phát hành trước thời điểm đổi mật khẩu vẫn tiếp tục hoạt động, kẻ tấn công từng chiếm phiên trước đó vẫn duy trì được quyền truy cập dù mật khẩu đã thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "JWT chứa dữ liệu cá nhân và được lưu trong hệ thống log để điều tra; quyền truy cập log rộng hơn quyền xem hồ sơ gốc và thời hạn lưu giữ không phù hợp."
+        resolve: "Không đưa PII vào JWT payload ngay từ khâu thiết kế hợp đồng token và bật redaction toàn bộ chuỗi JWT thô ở tầng proxy và logger trước khi ghi log (nếu cần truy vết tương quan, chỉ ghi jti hoặc giá trị hash của token cùng sub ẩn danh). Rà soát lại quyền truy cập kho log theo nguyên tắc tối thiểu và đặt lịch xóa hoặc làm sạch log cũ phù hợp quy định dữ liệu cá nhân."
+        knowledge: "Khi JWT mang theo dữ liệu cá nhân được ghi nguyên văn vào log, toàn bộ chuỗi JWT biến thành bản sao dữ liệu cá nhân (lẫn credential nếu token còn hạn) nằm ngoài các kiểm soát truy cập và chu kỳ xóa của hệ thống quản lý hồ sơ gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ nhận JWT từ nhiều nguồn nhưng không có hợp đồng thống nhất về claim bắt buộc, kiểu dữ liệu, audience và thời hạn; mỗi verifier tự diễn giải theo cách riêng."
+        resolve: "Ban hành Token Contract Specification chuẩn hóa nội bộ (tham chiếu RFC 9068): quy định thống nhất tên claim bắt buộc (iss, sub, aud, exp, iat, jti, scope/roles), kiểu dữ liệu chính xác, trần TTL tối đa, header typ và bộ cấu hình xác minh chuẩn dùng chung (shared validation profile/policy) cho tất cả các dịch vụ trong hệ thống."
+        knowledge: "Sự thiếu nhất quán trong diễn giải hợp đồng JWT giữa các nhóm phát triển tạo ra lỗ hổng ranh giới (chấp nhận sai kiểu claim, bỏ sót kiểm tra aud hoặc đặt TTL quá dài). Hợp đồng token thống nhất giúp đồng bộ hóa bảo mật ở cả nơi phát hành và nơi tiêu thụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng cần trao đổi quyền giữa hai dịch vụ bằng token exchange; token mới giữ nguyên audience và scope của token gốc thay vì giới hạn theo dịch vụ đích."
+        resolve: "Áp dụng OAuth 2.0 Token Exchange (RFC 8693) với chính sách thu hẹp quyền bắt buộc (downscoping và audience restriction): Authorization Server phải giới hạn aud của token mới chỉ trỏ tới đúng dịch vụ đích tiếp theo (requested_audience), giao cắt scope xuống tập tối thiểu cần cho tác vụ đó và ghi nhận chuỗi ủy quyền qua claim act (actor) để kiểm soát và audit danh tính dịch vụ trung gian."
+        knowledge: "Nếu Token Exchange giữ nguyên aud và scope rộng của token gốc, dịch vụ trung gian có thể lạm dụng token mới để gọi ngang sang bất kỳ dịch vụ nào khác ngoài nhiệm vụ được giao (vi phạm nguyên tắc least privilege và làm suy yếu bảo vệ chống confused deputy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "API dùng JWT để xác thực request nhưng dựa vào CORS như biện pháp bảo vệ token; một client ngoài browser có thể gọi endpoint trực tiếp bằng token đã lấy được."
+        resolve: "Không bao giờ coi CORS là cơ chế xác thực hay bảo vệ API; luôn thực thi đầy đủ bước xác minh chữ ký JWT, claims (iss, aud, exp, scope) và kiểm soát phân quyền cấp đối tượng ở phía server cho mọi request, đồng thời bảo vệ JWT trên đường truyền và nơi lưu trữ bằng TLS, BFF/cookie bảo mật hoặc sender-constrained token (DPoP/mTLS) để tránh lộ token ra ngoài ngay từ đầu."
+        knowledge: "CORS (Cross-Origin Resource Sharing) là cơ chế kiểm soát truy cập do trình duyệt thực thi nhằm bảo vệ người dùng trước mã JavaScript từ origin khác; các công cụ dòng lệnh, script hoặc ứng dụng độc lập ngoài trình duyệt hoàn toàn bỏ qua CORS, nên bất kỳ endpoint nào chỉ dựa vào CORS đều không có giá trị bảo vệ trước token bị đánh cắp."
+        answer: ""
+        readmeRelated:
+          anchorList: []

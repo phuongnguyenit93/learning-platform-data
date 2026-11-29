@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan Filter Processor, OTTL và các Context đánh giá"
+    questions:
+      - index: 0
+        question: "OpenTelemetry Collector filter processor chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc logs, metrics hoặc spans theo điều kiện OTTL."
+            explanation: "Đúng. Filter processor đánh giá các điều kiện viết bằng OTTL trên từng loại tín hiệu (logs, metrics, traces) để loại bỏ (drop) những telemetry khớp điều kiện khỏi pipeline."
+          - id: "B"
+            answer: "Mã hóa toàn bộ telemetry trước khi gửi exporter."
+            explanation: "Sai. Mã hóa đường truyền thực hiện qua cấu hình TLS của exporter/receiver, không phải chức năng của filter processor."
+          - id: "C"
+            answer: "Gộp các trace khác nhau thành một trace duy nhất."
+            explanation: "Sai. Các trace có trace_id riêng biệt; filter processor không gộp các trace khác nhau lại mà chỉ loại bỏ các span/resource khớp điều kiện."
+          - id: "D"
+            answer: "Tạo dashboard từ telemetry đã lưu trong backend."
+            explanation: "Sai. Collector chỉ thu thập, xử lý và xuất telemetry; việc vẽ dashboard do hệ thống trực quan hóa như Grafana hoặc backend UI đảm nhiệm."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Filter processor thường được đặt ở đâu trong Collector pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sau exporter và trước receiver trong pipeline tín hiệu."
+            explanation: "Sai. Luồng dữ liệu trong OpenTelemetry Collector luôn đi theo thứ tự receivers -> processors -> exporters, không thể đặt processor sau exporter."
+          - id: "B"
+            answer: "Sau receiver và trước exporter trong pipeline tín hiệu."
+            explanation: "Đúng. Filter processor nhận dữ liệu từ receivers (hoặc từ các processor đứng trước như memory_limiter) để loại bỏ tín hiệu thừa trước khi đi qua batch và exporters."
+          - id: "C"
+            answer: "Ngoài pipeline, chạy độc lập với service configuration."
+            explanation: "Sai. Mọi processor dù khai báo ở mục `processors` đều chỉ chạy khi được liệt kê trong `service.pipelines.<tín_hiệu>.processors`."
+          - id: "D"
+            answer: "Bên trong ứng dụng nguồn trước khi SDK tạo telemetry."
+            explanation: "Sai. Filter processor là một component chạy bên trong OpenTelemetry Collector chứ không chạy bên trong mã nguồn SDK của ứng dụng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "OTTL là tên viết tắt của thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "OpenTelemetry Transport Layer dùng cho truyền dữ liệu."
+            explanation: "Sai. Giao thức truyền tải chuẩn của OpenTelemetry là OTLP (OpenTelemetry Protocol), không phải OTTL."
+          - id: "B"
+            answer: "OpenTelemetry Trace Linker dùng cho liên kết trace."
+            explanation: "Sai. Không có thành phần nào tên OpenTelemetry Trace Linker; OTTL là ngôn ngữ biểu thức dùng trong các processor của Collector."
+          - id: "C"
+            answer: "Ngôn ngữ biến đổi telemetry của OpenTelemetry."
+            explanation: "Đúng. OTTL là viết tắt của OpenTelemetry Transformation Language, cung cấp cú pháp chuẩn để đọc, kiểm tra điều kiện và biến đổi dữ liệu logs, metrics, traces trong Collector."
+          - id: "D"
+            answer: "OpenTelemetry Telemetry Loader dùng cho nạp cấu hình."
+            explanation: "Sai. Việc nạp và giải quyết biến cấu hình Collector do config provider (`confmap`) thực hiện, không phải OTTL."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong cấu hình filter kiểu context, `traces.span` áp dụng điều kiện lên đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Resource cùng các span gắn với nó."
+            explanation: "Sai. Đánh giá ở cấp resource và toàn bộ span bên dưới là đặc điểm của context `traces.resource` (hoặc điều kiện trên resource), không phải `traces.span`."
+          - id: "B"
+            answer: "Mỗi event được gắn trong span."
+            explanation: "Sai. Đánh giá riêng từng span event nằm ở context `traces.spanevent`, còn `traces.span` xét ở cấp từng span."
+          - id: "C"
+            answer: "Đánh giá riêng từng span trong trace."
+            explanation: "Đúng. Khối điều kiện `traces.span` kiểm tra từng đối tượng span độc lập; span nào khớp điều kiện sẽ bị loại khỏi lô dữ liệu."
+          - id: "D"
+            answer: "Cả trace được xem như một đơn vị duy nhất."
+            explanation: "Sai. Filter processor xử lý theo từng span/resource đến trong batch chứ không gom toàn bộ trace làm một đơn vị như tail_sampling processor."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi điều kiện tham chiếu `resource.attributes`, dữ liệu nào được kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thuộc tính riêng của từng span đang xét."
+            explanation: "Sai. Thuộc tính riêng của span được truy cập qua `attributes[...]` (hoặc `span.attributes[...]`), không phải `resource.attributes`."
+          - id: "B"
+            answer: "Thuộc tính chung của resource phát tín hiệu."
+            explanation: "Đúng. `resource.attributes` chứa các thuộc tính mô tả thực thể nguồn phát sinh telemetry (như `service.name`, `deployment.environment`, `k8s.pod.name`)."
+          - id: "C"
+            answer: "Nội dung body của từng log record."
+            explanation: "Sai. Nội dung bản ghi log nằm trong trường `body` của log record, tách biệt với `resource.attributes`."
+          - id: "D"
+            answer: "Giá trị của từng metric datapoint."
+            explanation: "Sai. Giá trị số của datapoint nằm ở `value_int` hoặc `value_double` trên datapoint, không nằm trong `resource.attributes`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Điều kiện dùng `attributes[\"http.route\"]` trong context span thường đọc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thuộc tính resource chung của process phát span."
+            explanation: "Sai. Thuộc tính của resource phải truy cập tường minh qua tiền tố `resource.attributes[...]`."
+          - id: "B"
+            answer: "Trường body của log record liên quan request."
+            explanation: "Sai. Trong context `traces.span`, OTTL chỉ làm việc trên dữ liệu span và các đối tượng cha (scope, resource), không đọc sang log record."
+          - id: "C"
+            answer: "Tên metric của pipeline đang nhận trace."
+            explanation: "Sai. Đây là thuộc tính định tuyến HTTP trên span, hoàn toàn không liên quan đến tên metric."
+          - id: "D"
+            answer: "Thuộc tính của span đang được đánh giá."
+            explanation: "Đúng. Trong context `span`, `attributes[...]` tham chiếu trực tiếp đến tập thuộc tính (span attributes) của chính span đang được kiểm tra."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Context `traces.spanevent` phù hợp để lọc thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ span cha cùng tất cả span con."
+            explanation: "Sai. Context `traces.spanevent` chỉ tác động ở mức các event gắn bên trong span chứ không xóa cả cây span cha-con."
+          - id: "B"
+            answer: "Resource attribute của service phát trace."
+            explanation: "Sai. Context `spanevent` dùng để lọc từng đối tượng SpanEvent chứ không dùng để xóa hay lọc ở cấp resource."
+          - id: "C"
+            answer: "Metric datapoint được tạo từ span event."
+            explanation: "Sai. `traces.spanevent` nằm trong pipeline `traces`, không thao tác trên `metrics` datapoints."
+          - id: "D"
+            answer: "Event riêng được gắn vào span."
+            explanation: "Đúng. Một span có thể chứa nhiều SpanEvent (như exception event hoặc log sự kiện nội bộ); context `traces.spanevent` cho phép lọc bỏ riêng các event không mong muốn đó."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Trong filter processor, `logs.log_record` cho phép đánh giá điều kiện trên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từng log record trong luồng logs."
+            explanation: "Đúng. Khối `logs.log_record` đánh giá từng bản ghi log (như `body`, `severity_number`, `attributes`, kèm `resource.attributes`) để quyết định loại bỏ bản ghi khớp điều kiện."
+          - id: "B"
+            answer: "Toàn bộ log resource và mọi record bên dưới."
+            explanation: "Sai. Việc lọc cả cụm resource là ngữ cảnh của `logs.resource`, còn `logs.log_record` chỉ loại từng bản ghi thỏa điều kiện."
+          - id: "C"
+            answer: "Tên exporter đang gửi log tới backend."
+            explanation: "Sai. Điều kiện OTTL đánh giá trên dữ liệu telemetry đầu vào của processor, không đọc tên của exporter cấu hình phía sau."
+          - id: "D"
+            answer: "File cấu hình logging của ứng dụng nguồn."
+            explanation: "Sai. Collector chỉ nhận bản ghi log đã được phát qua giao thức/agent, không truy cập file cấu hình logging cục bộ của ứng dụng."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Context `metrics.metric` đánh giá đối tượng ở mức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từng datapoint riêng lẻ trong một metric."
+            explanation: "Sai. Đánh giá từng điểm dữ liệu riêng lẻ là vai trò của context `metrics.datapoint`."
+          - id: "B"
+            answer: "Resource phát metric và tất cả tín hiệu của resource."
+            explanation: "Sai. Đánh giá ở cấp resource phát metric thuộc về `metrics.resource` (hoặc điều kiện resource), không phải `metrics.metric`."
+          - id: "C"
+            answer: "Metric object, gồm tên và metadata của metric."
+            explanation: "Đúng. Context `metrics.metric` kiểm tra thông tin cấp metric như `name`, `description`, `unit`, `type` để loại bỏ toàn bộ một metric (cùng tất cả datapoint của nó)."
+          - id: "D"
+            answer: "Toàn bộ metrics pipeline của Collector."
+            explanation: "Sai. Điều kiện đánh giá từng metric object đi qua chứ không bật/tắt cả pipeline."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Context `metrics.datapoint` phù hợp khi muốn lọc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các datapoint riêng trong metric."
+            explanation: "Đúng. Context `metrics.datapoint` cho phép kiểm tra thuộc tính (`attributes[...]`) hoặc giá trị của từng datapoint cụ thể để chỉ drop điểm dữ liệu khớp mà vẫn giữ lại các datapoint khác của cùng metric."
+          - id: "B"
+            answer: "Toàn bộ metric object theo tên metric."
+            explanation: "Sai. Nếu muốn xóa trọn vẹn cả metric theo tên thì nên lọc ngay ở `metrics.metric` thay vì từng datapoint."
+          - id: "C"
+            answer: "Resource attribute chung của host phát metric."
+            explanation: "Sai. Lọc bỏ cả tập dữ liệu theo thuộc tính host/resource dùng `metrics.resource` sẽ gọn hơn thay vì xét từng datapoint."
+          - id: "D"
+            answer: "Exporter nhận dữ liệu metric sau khi batch."
+            explanation: "Sai. Context `metrics.datapoint` lọc dữ liệu metric bên trong processor, không chọn hay lọc exporter đích."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Điều kiện OTTL, Regex, Nil và Error Mode"
+    questions:
+      - index: 0
+        question: "Nếu cấu hình nhiều điều kiện lọc trong cùng context, khi nào telemetry bị loại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ khi tất cả điều kiện cùng khớp."
+            explanation: "Sai. Danh sách biểu thức trong một mục của filter processor được nối với nhau bằng logic OR chứ không phải AND (muốn AND phải viết trong cùng một biểu thức với từ khóa `and`)."
+          - id: "B"
+            answer: "Chỉ khi điều kiện cuối cùng trả về true."
+            explanation: "Sai. Filter đánh giá lần lượt các điều kiện trong danh sách; hễ gặp một điều kiện trả về true là bản ghi bị drop."
+          - id: "C"
+            answer: "Một điều kiện bất kỳ khớp là đủ."
+            explanation: "Đúng. Trong filter processor, các điều kiện liệt kê thành mảng trong cùng context hoạt động theo phép OR: chỉ cần bất kỳ điều kiện nào trả về `true` thì đối tượng telemetry sẽ bị loại bỏ."
+          - id: "D"
+            answer: "Khi hai điều kiện đầu và cuối cùng khớp."
+            explanation: "Sai. Không có quy tắc nào chỉ xét riêng điều kiện đầu và cuối."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Hàm OTTL `IsMatch(value, pattern)` thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So khớp giá trị chuỗi với biểu thức chính quy."
+            explanation: "Đúng. `IsMatch(target, pattern)` là hàm converter tích hợp trong OTTL trả về `true` nếu chuỗi `target` khớp với biểu thức chính quy (regex) `pattern`."
+          - id: "B"
+            answer: "So sánh hai timestamp theo thứ tự thời gian."
+            explanation: "Sai. Để so sánh thời gian trong OTTL cần dùng các hàm thời gian như `Time()` hoặc toán tử so sánh trực tiếp, không dùng `IsMatch`."
+          - id: "C"
+            answer: "Chuyển giá trị chuỗi thành một metric histogram."
+            explanation: "Sai. `IsMatch` chỉ thực hiện kiểm tra regex trả về boolean, không chuyển đổi tín hiệu thành histogram."
+          - id: "D"
+            answer: "Kiểm tra xem attribute có tồn tại trong resource."
+            explanation: "Sai. Kiểm tra tồn tại attribute thực hiện qua phép so sánh với `nil` (`!= nil`), không dùng `IsMatch`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Muốn loại span có tên bắt đầu bằng `/health`, điều kiện nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `IsMatch(resource, \"^/health\")` trong context span."
+            explanation: "Sai. `resource` là một đối tượng/struct chứ không phải chuỗi tên span."
+          - id: "B"
+            answer: "`IsMatch(name, \"^/health\")` trong span context."
+            explanation: "Đúng. Trong context `traces.span`, trường `name` chứa tên của span và regex `^/health` khớp các chuỗi bắt đầu bằng `/health`."
+          - id: "C"
+            answer: "Dùng `name == \"health\"` cho mọi log record."
+            explanation: "Sai. Log record không có trường `name` đại diện tên span và lọc trên log record không loại bỏ span ở pipeline traces."
+          - id: "D"
+            answer: "Dùng `metric.name == \"/health\"` cho trace span."
+            explanation: "Sai. Trong context `traces.span`, không tồn tại trường `metric.name`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi một span không có attribute `user.id`, cách kiểm tra sự vắng mặt nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh `attributes[\"user.id\"]` với chuỗi rỗng."
+            explanation: "Sai. Attribute không tồn tại trong map trả về `nil`, khác với chuỗi rỗng `\"\"` vốn biểu thị attribute có tồn tại nhưng giá trị rỗng."
+          - id: "B"
+            answer: "So sánh `resource.attributes` với số 0."
+            explanation: "Sai. `resource.attributes` là một map thuộc tính của resource, không thể so sánh với số 0 để kiểm tra `attributes[\"user.id\"]` trên span."
+          - id: "C"
+            answer: "So sánh `attributes[\"user.id\"]` với `nil`."
+            explanation: "Đúng. Trong OTTL, truy cập một khóa không tồn tại trong map `attributes` trả về `nil`; kiểm tra `attributes[\"user.id\"] == nil` là cách chuẩn để xác định attribute vắng mặt."
+          - id: "D"
+            answer: "So sánh `span.name` với `nil` trong mọi context."
+            explanation: "Sai. `span.name` là tên span, không liên quan đến việc kiểm tra sự tồn tại của attribute `user.id`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong filter processor, `error_mode: ignore` thường nhằm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi mọi lỗi OTTL là điều kiện khớp và drop telemetry."
+            explanation: "Sai. Khi gặp lỗi đánh giá với `error_mode: ignore`, điều kiện đó không làm drop nhầm telemetry mà processor bỏ qua lỗi và tiếp tục xử lý."
+          - id: "B"
+            answer: "Bỏ qua lỗi đánh giá OTTL để pipeline tiếp tục xử lý."
+            explanation: "Đúng. `error_mode: ignore` khiến Collector ghi nhận/bỏ qua lỗi phát sinh lúc chạy biểu thức OTTL (ví dụ lỗi kiểu dữ liệu bất ngờ) thay vì làm hỏng cả batch hoặc ngừng pipeline."
+          - id: "C"
+            answer: "Dừng toàn bộ Collector ngay khi một biểu thức lỗi."
+            explanation: "Sai. Đó là hành vi ngược lại hoàn toàn; `ignore` giữ cho pipeline tiếp tục chạy bình thường."
+          - id: "D"
+            answer: "Tự sửa cú pháp OTTL sai rồi chạy lại biểu thức."
+            explanation: "Sai. Lỗi cú pháp OTTL bị phát hiện ngay lúc nạp/validate cấu hình; `error_mode: ignore` chỉ xử lý lỗi runtime khi đánh giá dữ liệu."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Nếu chọn `error_mode: propagate`, hệ quả nào cần được dự liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lỗi đánh giá được truyền lên pipeline gọi processor."
+            explanation: "Đúng. Với `error_mode: propagate`, khi một câu lệnh/điều kiện OTTL gặp lỗi runtime, processor sẽ trả lỗi ngược về cho thành phần gọi phía trước trong pipeline (có thể làm cả batch dữ liệu bị từ chối/fail)."
+          - id: "B"
+            answer: "Lỗi được bỏ qua và telemetry luôn đi tiếp bình thường."
+            explanation: "Sai. Đây là hành vi của `error_mode: ignore` (hoặc `silent`), không phải `propagate`."
+          - id: "C"
+            answer: "Mọi record lỗi tự chuyển thành log severity ERROR."
+            explanation: "Sai. `error_mode: propagate` báo lỗi cho luồng thực thi pipeline chứ không chuyển đổi dữ liệu span/metric thành log record."
+          - id: "D"
+            answer: "Collector tự thay biểu thức lỗi bằng điều kiện true."
+            explanation: "Sai. Collector không tự biến đổi biểu thức bị lỗi thành `true`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một điều kiện filter span khớp sẽ tác động ra sao trong context `traces.span`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại span khớp điều kiện khỏi luồng xử lý."
+            explanation: "Đúng. Nếu điều kiện trong `traces.span` trả về `true`, chính span đó bị xóa khỏi lô trace data đang đi qua pipeline."
+          - id: "B"
+            answer: "Chỉ xóa một attribute khỏi span và giữ span lại."
+            explanation: "Sai. Xóa từng attribute mà giữ lại span là việc của `transform` hoặc `attributes` processor, không phải `filter` processor."
+          - id: "C"
+            answer: "Xóa mọi span của tất cả resource trong Collector."
+            explanation: "Sai. Điều kiện ở `traces.span` chỉ loại những span khớp điều kiện, không xóa các span khác không khớp."
+          - id: "D"
+            answer: "Chỉ đánh dấu span là lỗi mà không loại span."
+            explanation: "Sai. Đổi trạng thái span là biến đổi (transform), còn filter processor chỉ làm nhiệm vụ drop dữ liệu khớp."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi filter ở context `traces.spanevent`, điều gì xảy ra với span cha?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Span cha luôn bị loại cùng event tương ứng."
+            explanation: "Sai. `traces.spanevent` chỉ loại bỏ phần tử event nằm bên trong mảng events của span, không tự động drop span chứa nó."
+          - id: "B"
+            answer: "Span cha được chuyển thành root span mới."
+            explanation: "Sai. Filter ở `spanevent` không thay đổi `parent_span_id` hay `span_id` của span cha."
+          - id: "C"
+            answer: "Span cha tự động đổi status thành ERROR."
+            explanation: "Sai. Filter không chỉnh sửa trường `status` của span."
+          - id: "D"
+            answer: "Span cha vẫn có thể được giữ lại sau khi event bị loại."
+            explanation: "Đúng. Chỉ các SpanEvent khớp điều kiện trong `traces.spanevent` bị xóa khỏi span, bản thân span cha cùng các thuộc tính và event khác vẫn được giữ lại đi tiếp."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Phạm vi tác động, Transform và Redaction"
+    questions:
+      - index: 0
+        question: "Nếu lọc một số span con bằng filter processor, rủi ro điều tra nào có thể xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace ID của các span còn lại tự động được tạo lại."
+            explanation: "Sai. Các span còn lại vẫn giữ nguyên trace_id ban đầu; chỉ có những span bị drop là biến mất khỏi trace."
+          - id: "B"
+            answer: "Trace có thể thiếu span và mất ngữ cảnh."
+            explanation: "Đúng. Nếu drop nhầm span trung gian hoặc span con quan trọng (như lời gọi DB/RPC lỗi), sơ đồ waterfall của trace sẽ bị khuyết đoạn (orphan spans/missing gaps), gây khó khăn khi tìm nguyên nhân lỗi."
+          - id: "C"
+            answer: "Mọi log record cùng request tự động bị xóa theo."
+            explanation: "Sai. Pipeline traces và logs vận hành độc lập; drop span ở pipeline traces không tự xóa log record."
+          - id: "D"
+            answer: "Span cha luôn được chuyển thành metric datapoint."
+            explanation: "Sai. Filter processor chỉ loại bỏ dữ liệu khớp chứ không chuyển span thành metric."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Muốn loại datapoint có attribute cụ thể nhưng giữ phần còn lại của metric, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều kiện trong context `metrics.metric` cho cả metric."
+            explanation: "Sai. Dùng `metrics.metric` sẽ loại bỏ toàn bộ đối tượng metric cùng tất cả các datapoint của nó."
+          - id: "B"
+            answer: "Điều kiện trong context `traces.resource` cho cả host."
+            explanation: "Sai. `traces.resource` thuộc tín hiệu traces chứ không lọc được datapoint trong pipeline metrics."
+          - id: "C"
+            answer: "Điều kiện trong context `logs.scope` cho mọi log."
+            explanation: "Sai. `logs.scope` áp dụng cho tín hiệu logs, không liên quan đến metrics datapoint."
+          - id: "D"
+            answer: "Điều kiện trong context `metrics.datapoint`."
+            explanation: "Đúng. Context `metrics.datapoint` đánh giá trên từng điểm dữ liệu; chỉ datapoint khớp attribute mới bị drop trong khi các datapoint khác của metric vẫn giữ nguyên."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu muốn loại log record có severity thấp hơn WARN, cần xét trường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`span.status.code` của span cha."
+            explanation: "Sai. `span.status.code` là trạng thái của span trong trace, không có trong cấu trúc log record."
+          - id: "B"
+            answer: "`severity_number` của log record."
+            explanation: "Đúng. Theo OpenTelemetry Log Data Model, `severity_number` là số nguyên có thứ tự tăng dần theo mức độ (TRACE=1..4, DEBUG=5..8, INFO=9..12, WARN=13..16), nên có thể so sánh số học như `severity_number < 13` (hoặc `SEVERITY_NUMBER_WARN`)."
+          - id: "C"
+            answer: "`metric.type` của metric cùng resource."
+            explanation: "Sai. `metric.type` mô tả kiểu dữ liệu của metric (Gauge, Sum, Histogram...), không phải mức độ log."
+          - id: "D"
+            answer: "`resource.schema_url` của log scope."
+            explanation: "Sai. `schema_url` chỉ định phiên bản tài liệu semantic conventions chứ không phản ánh mức severity của từng dòng log."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Điều kiện resource trong filter có thể ảnh hưởng đến dữ liệu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thay một thuộc tính của từng span trong resource."
+            explanation: "Sai. Filter processor không sửa đổi từng thuộc tính; tác động ở mức context nào là drop toàn bộ đối tượng ở mức đó."
+          - id: "B"
+            answer: "Chỉ loại log record mới nhất của resource."
+            explanation: "Sai. Khi đánh giá trên `resource`, mọi bản ghi con thuộc resource khớp đó đều bị ảnh hưởng chứ không chỉ bản ghi mới nhất."
+          - id: "C"
+            answer: "Chỉ thay tên exporter cho resource đó."
+            explanation: "Sai. Định tuyến sang các exporter khác nhau là việc của `routing` connector, không phải của filter processor."
+          - id: "D"
+            answer: "Drop subtree telemetry của resource khớp."
+            explanation: "Đúng. Vì dữ liệu OTLP phân cấp theo `Resource -> Scope -> Spans/Metrics/Logs`, một điều kiện ở context resource (như `traces.resource` hoặc `logs.resource`) khớp sẽ loại toàn bộ cụm dữ liệu con thuộc resource đó."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Filter processor khác transform processor ở điểm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Filter sửa thuộc tính; transform chỉ loại toàn bộ record."
+            explanation: "Sai. Ngược lại hoàn toàn: filter chỉ làm nhiệm vụ drop record/entity, còn transform sửa đổi trường và thuộc tính."
+          - id: "B"
+            answer: "Filter loại telemetry khớp; transform sửa dữ liệu được giữ lại."
+            explanation: "Đúng. Filter processor dùng OTTL điều kiện boolean để quyết định có drop log/metric/span hay không; transform processor dùng OTTL statements (`set`, `delete_key`, `replace_pattern`...) để chỉnh sửa, chuẩn hóa hoặc redact dữ liệu giữ lại."
+          - id: "C"
+            answer: "Cả hai chỉ thay đổi resource attributes, không đụng span."
+            explanation: "Sai. Cả filter và transform đều hỗ trợ đầy đủ các context con như span, spanevent, log_record, metric và datapoint."
+          - id: "D"
+            answer: "Transform chỉ chạy trên metrics, filter chỉ chạy trên logs."
+            explanation: "Sai. Cả hai processor đều hỗ trợ cả ba loại tín hiệu traces, metrics và logs."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi cần xóa một attribute nhạy cảm nhưng giữ span, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng filter processor để drop cả span chứa attribute."
+            explanation: "Sai. Drop cả span sẽ làm mất dữ liệu trace cần thiết cho việc quan sát và điều tra."
+          - id: "B"
+            answer: "Dùng batch processor để gộp span trước khi xóa."
+            explanation: "Sai. Batch processor chỉ gom gói telemetry để tối ưu truyền tải mạng, không có chức năng xóa attribute."
+          - id: "C"
+            answer: "Dùng exporter để đổi tên attribute sau khi lưu backend."
+            explanation: "Sai. Dữ liệu nhạy cảm cần được xóa/che tại processor trước khi gửi ra exporter, không thể đợi sau khi đã lưu vào backend."
+          - id: "D"
+            answer: "Dùng attributes hoặc transform để xóa attribute."
+            explanation: "Đúng. Sử dụng `transform` processor (ví dụ `delete_key(attributes, \"http.request.header.authorization\")`) hoặc `attributes`/`redaction` processor giúp gỡ bỏ đúng khóa nhạy cảm mà vẫn bảo toàn toàn bộ span."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trong OTTL transform statement, thao tác `set` thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại toàn bộ telemetry thỏa điều kiện khỏi pipeline."
+            explanation: "Sai. Loại toàn bộ telemetry khỏi pipeline là vai trò của filter processor (hoặc điều kiện drop)."
+          - id: "B"
+            answer: "Chọn target mới cho service discovery của Collector."
+            explanation: "Sai. Service discovery dùng trong receiver (như prometheus receiver) chứ không dùng OTTL `set`."
+          - id: "C"
+            answer: "Đặt lịch scrape cho Prometheus exporter."
+            explanation: "Sai. Lịch scrape thuộc cấu hình của Prometheus receiver hoặc Prometheus server, không phải lệnh `set` của OTTL."
+          - id: "D"
+            answer: "Gán hoặc cập nhật giá trị cho trường telemetry."
+            explanation: "Đúng. Hàm `set(target, value)` trong OTTL transform statement gán giá trị mới (hoặc giá trị đã mask/chuẩn hóa) cho một trường hay thuộc tính như `set(attributes[\"user.email\"], \"REDACTED\")`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Vì sao filter không thay thế được redaction khi cần giữ record?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Filter drop record khớp thay vì che giá trị nhạy cảm."
+            explanation: "Đúng. Filter processor chỉ hoạt động theo kiểu giữ nguyên hoặc bỏ toàn bộ bản ghi (all-or-nothing theo mức context); muốn giữ lại span/log mà chỉ che hoặc xóa giá trị bí mật bên trong phải dùng redaction/transform/attributes processor."
+          - id: "B"
+            answer: "Filter luôn hash mọi thuộc tính trước khi gửi."
+            explanation: "Sai. Filter processor không thực hiện băm (hash) dữ liệu; thao tác hash thuộc về transform/attributes/redaction processor."
+          - id: "C"
+            answer: "Filter chỉ xóa giá trị secret và giữ nguyên record."
+            explanation: "Sai. Điều này mô tả nhầm chức năng của redaction/transform; filter sẽ drop luôn record khớp."
+          - id: "D"
+            answer: "Filter tự động mask trường theo semantic convention."
+            explanation: "Sai. Filter không tự động che bất kỳ trường nào theo semantic convention."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Thứ tự Pipeline, Chi phí, Cardinality và Tail Sampling"
+    questions:
+      - index: 0
+        question: "Thứ tự processor trong pipeline Collector có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Processor luôn chạy song song theo tên alphabet."
+            explanation: "Sai. Các processor trong một pipeline chạy tuần tự theo chuỗi, không chạy song song theo thứ tự chữ cái."
+          - id: "B"
+            answer: "Exporter quyết định thứ tự processor khi nhận dữ liệu."
+            explanation: "Sai. Exporter là bước cuối cùng sau khi toàn bộ các processor trong mảng `processors` đã chạy xong."
+          - id: "C"
+            answer: "Thứ tự chỉ ảnh hưởng logs, không ảnh hưởng traces hay metrics."
+            explanation: "Sai. Thứ tự khai báo processor áp dụng cho cả ba loại pipeline traces, metrics và logs."
+          - id: "D"
+            answer: "Processor chạy theo thứ tự được khai báo trong pipeline."
+            explanation: "Đúng. Collector chuyển dữ liệu qua từng processor đúng theo thứ tự từ trên xuống dưới trong danh sách `service.pipelines.<type>.processors`, vì vậy thay đổi thứ tự có thể thay đổi kết quả lọc và hiệu năng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao memory_limiter thường được đặt sớm trong pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm tải sớm khi Collector tiến gần giới hạn bộ nhớ."
+            explanation: "Đúng. Đặt `memory_limiter` ở vị trí đầu tiên ngay sau receiver giúp từ chối/điều tiết sớm dữ liệu trước khi các processor phía sau (như batch, transform, tail_sampling) tiêu tốn thêm RAM và gây OOM."
+          - id: "B"
+            answer: "Để gom batch trước mọi bước lọc và transform."
+            explanation: "Sai. Việc gom batch thực hiện bởi `batch` processor và thường nằm ở gần cuối pipeline trước exporter."
+          - id: "C"
+            answer: "Để gửi telemetry trước khi receiver nhận dữ liệu."
+            explanation: "Sai. Không thể xử lý hay gửi telemetry trước khi receiver tiếp nhận dữ liệu vào."
+          - id: "D"
+            answer: "Để chuyển OTTL thành cấu hình exporter tự động."
+            explanation: "Sai. `memory_limiter` chỉ giám sát mức tiêu thụ RAM của tiến trình Collector, không biên dịch OTTL."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao filtering thường được đặt trước batch processor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo batch processor có thể khôi phục dữ liệu đã drop."
+            explanation: "Sai. Dữ liệu đã bị filter drop sẽ bị loại khỏi bộ nhớ và không thể khôi phục ở bước sau."
+          - id: "B"
+            answer: "Để batch tự tạo điều kiện OTTL cho filter processor."
+            explanation: "Sai. Batch processor chỉ gộp kích thước gói dữ liệu theo số lượng hoặc thời gian, không sinh điều kiện OTTL."
+          - id: "C"
+            answer: "Để mọi exporter nhận cùng số record trước khi lọc."
+            explanation: "Sai. Lọc trước batch là để loại bỏ dữ liệu thừa sớm, không phải để gửi nguyên số record trước khi lọc."
+          - id: "D"
+            answer: "Tránh gom batch cho dữ liệu sẽ bị loại bỏ sau đó."
+            explanation: "Đúng. Đặt `filter` (và `transform`) trước `batch` giúp loại bỏ dữ liệu rác sớm, tránh tốn CPU/RAM gom vào batch rồi mới lọc lại và giúp `batch` tạo ra các gói gửi đi đúng kích thước tối ưu."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khai báo processor trong phần `processors` đã đủ để kích hoạt nó chưa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đủ; Collector tự chạy mọi processor đã được khai báo."
+            explanation: "Sai. Nếu chỉ định nghĩa trong mục `processors:` ở cấp root mà không tham chiếu trong `service.pipelines`, Collector sẽ bỏ qua processor đó (và cảnh báo cấu hình chưa sử dụng)."
+          - id: "B"
+            answer: "Chỉ cần đặt tên processor giống receiver là tự kích hoạt."
+            explanation: "Sai. Tên thành phần không tự gắn kết processor vào pipeline; mọi kết nối phải khai báo rõ trong mục `service`."
+          - id: "C"
+            answer: "Phải gắn processor vào pipeline trong `service`."
+            explanation: "Đúng. Ngoài phần định nghĩa cấu hình dưới `processors:`, bắt buộc phải đưa tên processor vào danh sách `processors:` của pipeline tương ứng trong `service.pipelines`."
+          - id: "D"
+            answer: "Chỉ cần restart exporter để processor bắt đầu chạy."
+            explanation: "Sai. Collector là một tiến trình thống nhất đọc cấu hình YAML; restart khi chưa gắn processor vào `service.pipelines` vẫn không kích hoạt nó."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nếu cùng một Collector có nhiều pipeline, policy filter cần được quản lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo processor được gắn đúng vào từng pipeline cần lọc."
+            explanation: "Đúng. Mỗi pipeline (như `traces`, `logs/audit`, `logs/app`, `metrics`) có danh sách `processors` riêng; cần kiểm tra gắn đúng instance processor (ví dụ `filter/health`, `filter/debug`) vào đúng pipeline mong muốn để tránh lọc nhầm luồng audit."
+          - id: "B"
+            answer: "Khai báo một lần là mọi pipeline tự động dùng chung processor."
+            explanation: "Sai. Collector không tự động áp dụng processor cho tất cả các pipeline nếu không khai báo tường minh trong từng pipeline."
+          - id: "C"
+            answer: "Chỉ gắn vào pipeline traces vì logs và metrics kế thừa."
+            explanation: "Sai. Các pipeline traces, metrics và logs hoàn toàn tách biệt và không kế thừa processor của nhau."
+          - id: "D"
+            answer: "Để exporter quyết định pipeline nào được áp dụng filter."
+            explanation: "Sai. Exporter chỉ nhận đầu ra sau cùng của pipeline, không điều khiển cấu hình processor phía trước."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Giữ hoặc gắn nhãn `user.id` duy nhất cho từng người dùng trên metric có thể gây hậu quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cardinality giảm vì mỗi user chỉ tạo một sample duy nhất."
+            explanation: "Sai. Ngược lại hoàn toàn: mỗi giá trị `user.id` mới sẽ tạo ra một time series mới độc lập làm cardinality tăng vọt."
+          - id: "B"
+            answer: "Prometheus tự chuyển label thành resource attribute."
+            explanation: "Sai. Khi scrape hoặc nhận OTLP metric, label trên datapoint vẫn tồn tại làm định danh chuỗi trong TSDB."
+          - id: "C"
+            answer: "Cardinality tăng cao và chi phí TSDB hoặc truy vấn tăng."
+            explanation: "Đúng. Thuộc tính không giới hạn (unbounded) như `user.id` tạo ra hàng trăm nghìn hoặc hàng triệu time series, làm tăng đột biến bộ nhớ, dung lượng lưu trữ TSDB và làm chậm truy vấn (nên xóa/lọc sớm ở Collector)."
+          - id: "D"
+            answer: "Collector tự gộp mọi user ID thành một series."
+            explanation: "Sai. Collector không tự động xóa hoặc gộp `user.id` nếu không cấu hình `transform`/`metricstransform`/`attributes` processor."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Loại bỏ health-check telemetry có thể mang lại lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm lưu lượng và chi phí nếu tín hiệu đó ít giá trị điều tra."
+            explanation: "Đúng. Các probe `/health`, `/readyz` từ load balancer và kubelet thường phát sinh tần suất rất lớn và chiếm phần đáng kể dung lượng trace/log; lọc bớt giúp giảm tải mạng, chi phí lưu trữ và nhiễu khi tìm kiếm."
+          - id: "B"
+            answer: "Bảo đảm trace của mọi request nghiệp vụ đầy đủ hơn."
+            explanation: "Sai. Lọc health-check chỉ loại bỏ dữ liệu probe không liên quan, không tự bổ sung span thiếu vào các request nghiệp vụ khác."
+          - id: "C"
+            answer: "Tăng độ chính xác của mọi metric latency tự động."
+            explanation: "Sai. Lọc ở span/log không tự động cải thiện độ chính xác nội suy bucket của các metric latency đã sinh ra từ ứng dụng."
+          - id: "D"
+            answer: "Loại bỏ nhu cầu theo dõi availability của dịch vụ."
+            explanation: "Sai. Dù lọc bớt log/trace của health-check, đội vận hành vẫn cần theo dõi tình trạng sẵn sàng qua metric probe (`up`/synthetic check) hoặc SLI."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Vì sao không nên drop toàn bộ log ERROR theo mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Log ERROR luôn chứa dữ liệu sai định dạng nên phải drop."
+            explanation: "Sai. Bản ghi ERROR hoàn toàn có thể ở dạng structured JSON chuẩn mực và mang thông tin lỗi hợp lệ."
+          - id: "B"
+            answer: "Có thể mất bằng chứng quan trọng để phát hiện và điều tra sự cố."
+            explanation: "Đúng. Log ERROR phản ánh lỗi vận hành trực tiếp; drop mặc định sẽ làm mất dữ liệu chẩn đoán sự cố và lỗi bảo mật (chỉ nên lọc hoặc giảm mẫu các lỗi đã biết rõ do nhiễu cụ thể, kèm điều kiện chặt chẽ)."
+          - id: "C"
+            answer: "Backend thường không thể lưu log có severity cao."
+            explanation: "Sai. Mọi hệ thống log backend đều ưu tiên lưu và đánh chỉ mục tốt các log có mức độ ERROR/FATAL."
+          - id: "D"
+            answer: "Collector tự chuyển log ERROR thành span khi bị loại."
+            explanation: "Sai. Dữ liệu bị filter drop sẽ biến mất hoàn toàn chứ không được chuyển đổi thành span."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Nếu tail sampling cần giữ trace có lỗi, filter đặt trước tail sampling có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tail sampler sẽ khôi phục mọi span đã bị filter loại."
+            explanation: "Sai. Tail sampling processor chỉ đánh giá những span thực sự tới được nó; span đã bị drop trước đó không thể khôi phục."
+          - id: "B"
+            answer: "Filter tự nâng sampling probability của trace lỗi lên 100%."
+            explanation: "Sai. Filter processor không hiểu khái niệm sampling probability của tail sampler."
+          - id: "C"
+            answer: "Span lỗi có thể bị drop trước khi tail sampler đánh giá trace."
+            explanation: "Đúng. Nếu filter đặt trước `tail_sampling` vô tình drop một số span (hoặc chính span mang status ERROR), `tail_sampling` sẽ không thấy dấu hiệu lỗi hoặc chỉ nhận được một trace không đầy đủ."
+          - id: "D"
+            answer: "Không có ảnh hưởng vì tail sampling chỉ đọc metrics."
+            explanation: "Sai. Tail sampling hoạt động trong pipeline `traces`, đánh giá toàn bộ các span của từng trace được buffer lại."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Kiểm thử, Xác thực và Đánh giá tác động Policy"
+    questions:
+      - index: 0
+        question: "Làm thế nào kiểm thử chính sách filter trước khi áp dụng production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra file YAML bằng mắt rồi triển khai thẳng."
+            explanation: "Sai. Đọc bằng mắt dễ bỏ sót lỗi cú pháp OTTL, sai đường dẫn attribute hoặc điều kiện quá rộng làm drop nhầm dữ liệu thật."
+          - id: "B"
+            answer: "Phát telemetry mẫu ở staging và so sánh dữ liệu trước/sau."
+            explanation: "Đúng. Dùng dữ liệu mẫu đa dạng (gồm cả tín hiệu cần giữ, tín hiệu cần drop và trường hợp thiếu attribute) chạy qua Collector ở staging/test (như xuất `debug` exporter) để đối chiếu chính xác dữ liệu đầu vào và đầu ra."
+          - id: "C"
+            answer: "Chỉ đo CPU Collector khi không gửi telemetry thử nghiệm."
+            explanation: "Sai. Không có dữ liệu đi qua thì processor chưa thực sự đánh giá điều kiện OTTL và không kiểm chứng được logic lọc."
+          - id: "D"
+            answer: "Tắt exporter để chắc chắn filter không gửi dữ liệu."
+            explanation: "Sai. Tắt exporter ngăn kiểm tra kết quả đầu ra thực tế của pipeline sau khi lọc."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Lệnh xác thực cấu hình Collector trước khi triển khai thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`otelcol scrape --config=collector.yaml`."
+            explanation: "Sai. `otelcol` không có subcommand `scrape` để kiểm tra hợp lệ tệp cấu hình."
+          - id: "B"
+            answer: "`otelcol export --config=collector.yaml`."
+            explanation: "Sai. Không có subcommand `export` trong CLI chuẩn của OpenTelemetry Collector."
+          - id: "C"
+            answer: "`otelcol validate --config=collector.yaml`."
+            explanation: "Đúng. Lệnh `otelcol validate --config=...` (hoặc `otelcol-contrib validate`) phân tích YAML, kiểm tra tên component, cú pháp OTTL và liên kết pipeline mà không cần khởi chạy nhận lưu lượng."
+          - id: "D"
+            answer: "`otelcol filter --config=collector.yaml`."
+            explanation: "Sai. Không tồn tại subcommand `filter` để kiểm tra cấu hình Collector."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi một biểu thức OTTL có thể gặp attribute thiếu hoặc sai kiểu, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giả định mọi telemetry luôn có đủ attribute cùng kiểu."
+            explanation: "Sai. Dữ liệu thực tế từ nhiều service/ngôn ngữ khác nhau thường xuyên thiếu thuộc tính tùy chọn hoặc có kiểu dữ liệu khác nhau."
+          - id: "B"
+            answer: "Đổi mọi attribute thành chuỗi trước khi filter bất kể ngữ nghĩa."
+            explanation: "Sai. Ép kiểu bừa bãi sang chuỗi có thể làm hỏng phép so sánh số (như `severity_number` hoặc HTTP status code)."
+          - id: "C"
+            answer: "Kiểm thử trường hợp nil, kiểu dữ liệu và error_mode."
+            explanation: "Đúng. Cần kiểm tra điều kiện vắng mặt (`!= nil`), kiểm thử biểu thức với input thiếu trường hoặc sai kiểu và chọn `error_mode` (`ignore`/`silent`/`propagate`) phù hợp với mức độ an toàn của pipeline."
+          - id: "D"
+            answer: "Tắt kiểm tra lỗi để mọi biểu thức đều được coi là hợp lệ."
+            explanation: "Sai. Bỏ qua kiểm tra khi phát triển dễ khiến điều kiện lọc âm thầm sai logic hoặc không bao giờ khớp trên production."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Sau khi áp dụng filter, nhóm chỉ số nào nên so sánh để đánh giá tác động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số dashboard mở mỗi ngày của nhóm vận hành."
+            explanation: "Sai. Lượt mở dashboard không phản ánh lượng telemetry đã lọc, chi phí lưu trữ hay tính đầy đủ phục vụ debug."
+          - id: "B"
+            answer: "So dropped data, tải, chi phí và độ phủ debug."
+            explanation: "Đúng. Cần đo lường internal metrics của Collector (số span/log/metric point bị lọc so với đã gửi), mức sử dụng CPU/RAM, chi phí ingest/TSDB và rà soát độ phủ trace/log cho các ca lỗi quan trọng."
+          - id: "C"
+            answer: "Chỉ số lượng processor được khai báo trong YAML."
+            explanation: "Sai. Đếm số lượng processor trong file YAML không đo được hiệu quả lọc thực tế hay tác động chi phí."
+          - id: "D"
+            answer: "Chỉ số lượng exporter dù không có dữ liệu đi qua."
+            explanation: "Sai. Số exporter cấu hình không cho thấy lưu lượng thực tế đã giảm bao nhiêu hoặc có bị drop nhầm dữ liệu quan trọng hay không."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi filter mới làm trace mất các span cần thiết để chẩn đoán, hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng batch size để tự khôi phục các span đã bị loại."
+            explanation: "Sai. `batch` processor không có khả năng khôi phục dữ liệu đã bị `filter` processor xóa ở bước trước."
+          - id: "B"
+            answer: "Tăng retention backend để lấy lại dữ liệu chưa từng export."
+            explanation: "Sai. Span đã bị Collector drop chưa bao giờ được gửi tới backend nên tăng retention cũng không lấy lại được."
+          - id: "C"
+            answer: "Tắt mọi cảnh báo để giảm tác động của trace thiếu span."
+            explanation: "Sai. Tắt cảnh báo chỉ che giấu vấn đề trong khi khả năng điều tra lỗi vẫn bị suy giảm."
+          - id: "D"
+            answer: "Điều chỉnh hoặc rollback rule rồi kiểm thử lại bằng trace mẫu."
+            explanation: "Đúng. Cần rollback hoặc thu hẹp điều kiện lọc (như bổ sung ngoại lệ giữ lại span lỗi/status >= 500), kiểm chứng bằng `validate` và chạy lại với tập trace mẫu trước khi triển khai lại."
+        correctAnswerId: "D"

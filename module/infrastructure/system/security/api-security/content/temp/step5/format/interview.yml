@@ -1,0 +1,484 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Threat Modeling, Kiểm kê Bề mặt Tấn công và Nguyên tắc Thiết kế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng threat model cho một API bằng cách xác định tài sản, tác nhân, trust boundary và luồng dữ liệu như thế nào?"
+        knowledge: "Quy trình mô hình hóa mối đe dọa (Threat Modeling - STRIDE/DFD) cho API: xác định tài sản giá trị (PII, giao dịch tài chính, token, khóa bí mật), phân loại tác nhân (người dùng hợp lệ, khách vãng lai, quản trị, kẻ tấn công), vẽ Data Flow Diagram đánh dấu rõ ranh giới tin cậy (client -> gateway -> service -> DB/third-party) và phân tích mối đe dọa tại từng chuyển giao qua biên tin cậy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ kiểm kê endpoint và phương thức HTTP để tìm các bề mặt tấn công bị bỏ sót trong một hệ thống microservices ra sao?"
+        knowledge: "Kiểm kê API (API Inventory & Shadow/Zombie API discovery): đối chiếu đặc tả OpenAPI/Protobuf và cấu hình route trên API Gateway với mã nguồn controller thực tế, kiểm tra các HTTP method ngoài ý muốn (PUT, DELETE, PATCH, OPTIONS, HEAD), endpoint debug/actuator/metrics và các phiên bản API cũ (v1/beta) chưa tắt để loại bỏ bề mặt bị bỏ quên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt xác thực danh tính, phân quyền hành động và kiểm soát quyền truy cập dữ liệu trong thiết kế API như thế nào?"
+        knowledge: "Ba lớp kiểm soát độc lập trên mỗi yêu cầu API: Authentication (AuthN) xác minh danh tính người gọi qua token/chứng chỉ; Function-level Authorization kiểm tra vai trò/scope có được phép gọi endpoint/hành động đó không; Object/Data-level Authorization kiểm tra quyền sở hữu hoặc quan hệ truy cập trên chính bản ghi/trường dữ liệu cụ thể đang yêu cầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao HTTPS và đăng nhập thành công chưa đủ để bảo đảm API an toàn như thế nào?"
+        knowledge: "Giới hạn của bảo mật đường truyền và xác thực đơn thuần: TLS chỉ bảo vệ dữ liệu khỏi nghe lén trên mạng và đăng nhập thành công chỉ chứng minh người dùng là ai (401); cả hai không ngăn được người dùng đã đăng nhập hợp lệ thay đổi ID để đọc dữ liệu người khác (BOLA), gọi hàm quản trị (BFLA), chèn payload injection/SSRF hay lạm dụng tài nguyên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế chính sách bảo mật riêng theo endpoint, loại tài nguyên và hành động nghiệp vụ dựa trên rủi ro nào?"
+        knowledge: "Phân loại kiểm soát theo mức độ rủi ro của từng API: đánh giá độ nhạy cảm dữ liệu (công khai, nội bộ, PII/tài chính), tác động thay đổi trạng thái (read-only vs ghi/xóa/chuyển tiền) và mức độ phơi bày ra Internet để áp dụng lớp phòng vệ tương xứng (mức xác thực/MFA, kiểm tra sở hữu từng đối tượng, giới hạn rate limit riêng và mức độ audit log)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định cách áp dụng nguyên tắc deny by default khi một endpoint mới được thêm vào như thế nào?"
+        knowledge: "Nguyên tắc đóng mặc định (Fail-Closed / Deny-by-Default): cấu hình bộ lọc bảo mật trung tâm của framework/gateway từ chối toàn bộ mọi route chưa khai báo chính sách rõ ràng; mọi endpoint mới bắt buộc phải khai báo tường minh cơ chế xác thực, quyền/scope yêu cầu và kiểm tra sở hữu (chỉ ngoại lệ công khai qua allowlist được review bảo mật)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "OAuth 2.0, OpenID Connect và Quản lý API Key"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn OAuth 2.0 hoặc OpenID Connect theo nhu cầu ủy quyền API và xác thực người dùng ra sao?"
+        knowledge: "Phân tách mục đích hai chuẩn giao thức: OAuth 2.0 là khung ủy quyền (authorization) cấp access token để ứng dụng đại diện truy cập tài nguyên API theo scope giới hạn; OpenID Connect (OIDC) mở rộng phía trên OAuth 2.0 để thực hiện xác thực người dùng (authentication), cung cấp ID Token chuẩn hóa danh tính và điểm UserInfo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt access token, ID token và refresh token về mục đích, nơi sử dụng và vòng đời như thế nào?"
+        knowledge: "Ba loại token trong OAuth 2.0 / OIDC: ID Token (luôn là JWT) chứa thông tin danh tính người dùng dành riêng cho Client kiểm tra lúc đăng nhập (không gửi tới Resource Server API); Access Token dùng gửi kèm request tới Resource API với vòng đời ngắn (vài phút); Refresh Token chỉ gửi tới Authorization Server để xin cấp lại Access Token mới với vòng đời dài và bảo vệ chặt hơn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế Authorization Code Flow với PKCE cho ứng dụng public client để hạn chế nguy cơ đánh cắp authorization code ra sao?"
+        knowledge: "Cơ chế bảo vệ Public Client (SPA, Mobile app không giữ được client_secret bí mật) bằng PKCE: client sinh ngẫu nhiên code_verifier bí mật và gửi bản băm code_challenge (SHA-256) khi chuyển hướng xin authorization code; lúc đổi token, client gửi code_verifier gốc để Authorization Server đối chiếu khớp, ngăn kẻ tấn công chặn được code đổi lấy access token."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn Client Credentials Flow cho giao tiếp service-to-service và quản lý danh tính workload như thế nào?"
+        knowledge: "Ủy quyền máy-tới-máy (M2M) không có ngữ cảnh người dùng cuối bằng Client Credentials Flow: mỗi service sở hữu định danh workload riêng (client_id + client_secret, chứng chỉ client mTLS/private_key_jwt hoặc federated workload identity như SPIFFE/OIDC token) để lấy access token mang đúng scope cần thiết thay vì dùng chung một token quản trị rộng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định khi nào API key phù hợp và vì sao không nên dùng API key như cơ chế xác thực người dùng đầy đủ ra sao?"
+        knowledge: "Phạm vi sử dụng hợp lý của API Key: chỉ phù hợp để định danh dự án/ứng dụng gọi API, đo lường lưu lượng (quota/billing) hoặc truy cập API công khai ít nhạy cảm; không thay thế được OAuth/OIDC cho xác thực người dùng vì API key thường dài hạn không tự hết hạn, khó gắn phân quyền chi tiết theo từng người dùng cuối và dễ bị rò rỉ nếu đặt ở frontend/mobile."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lưu trữ, hash, giới hạn scope và xoay vòng API key để giảm thiệt hại khi credential bị lộ như thế nào?"
+        knowledge: "Vòng đời quản trị API Key an toàn: chỉ hiển thị key nguyên bản một lần lúc tạo và chỉ lưu giá trị băm một chiều (SHA-256/HMAC) kèm prefix định danh vào DB (không lưu plaintext); giới hạn chặt scope/quyền, IP allowlist và thời hạn; hỗ trợ nhiều key song song (grace period) để xoay vòng không gián đoạn và thu hồi tức thì khi nghi lộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Xác minh JWT, Token Lifecycle, mTLS và Trust Boundary"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác minh JWT bằng cách kiểm tra chữ ký, thuật toán, issuer, audience và thời hạn ra sao?"
+        knowledge: "Checklist xác minh JWT đầy đủ tại Resource Server: kiểm tra chữ ký mật mã bằng public key tin cậy, đối chiếu thuật toán ký (alg) nằm trong danh sách cho phép, xác thực claims iss (đúng Authorization Server), aud (đúng API/dịch vụ đích này — chống token substitution), cùng exp/nbf (kèm clock skew hợp lý) và các scope/quyền yêu cầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ ngăn thuật toán JWT bị hạ cấp hoặc bị chọn sai thông qua header token bằng chính sách nào?"
+        knowledge: "Phòng chống tấn công thao túng JWT Header (alg: none hoặc nhầm lẫn RS256 -> HS256 dùng public key làm HMAC secret): tuyệt đối không tin vào trường alg trong header của token để quyết định hàm xác minh; phải cấu hình cứng thuật toán kỳ vọng (explicit allowlist như RS256/ES256) và kiểm tra chặt cấu trúc header (không tự động tải URL từ jku/x5u không tin cậy)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xử lý JWKS key rotation và cache public key để vừa xác minh token liên tục vừa thu hồi khóa bị lộ như thế nào?"
+        knowledge: "Quản trị khóa xác minh qua JWKS endpoint: phát hành token kèm kid trong header để phân biệt khóa cũ và khóa mới trong thời gian chuyển giao; Resource Server cache JWKS kèm TTL hợp lý và cơ chế làm mới có giới hạn tần suất (rate-limited refresh) khi gặp kid lạ; trong trường hợp lộ khóa, xóa khóa bị lộ khỏi JWKS và thu ngắn cache/token TTL để vô hiệu hóa nhanh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt token hết hạn, token bị thu hồi và token có chữ ký hợp lệ nhưng không được phép truy cập ra sao?"
+        knowledge: "Phân loại ngữ nghĩa lỗi token và mã HTTP tương ứng: token hết hạn (exp) hoặc bị thu hồi (revoked/invalid signature) thuộc lỗi xác thực danh tính trả về 401 Unauthorized (đòi hỏi làm mới/đăng nhập lại); token hoàn toàn hợp lệ về mặt xác thực nhưng thiếu scope/role hoặc không sở hữu tài nguyên thuộc lỗi phân quyền trả về 403 Forbidden."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn opaque token với introspection thay cho JWT tự xác minh khi cần kiểm soát thu hồi tập trung như thế nào?"
+        knowledge: "Đánh đổi giữa Stateless JWT và Stateful Opaque Token (RFC 7662 Introspection): JWT tự xác minh nhanh không cần gọi mạng mỗi request nhưng khó thu hồi tức thì trước khi hết hạn exp (trừ khi giữ danh sách thu hồi/TTL cực ngắn); Opaque token không lộ claims ra ngoài và hỗ trợ thu hồi tập trung tức thì tại Authorization Server (kết hợp cache ngắn hạn hoặc mô hình Phantom Token tại gateway)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ bảo vệ refresh token bằng rotation, phát hiện reuse và ràng buộc với client ra sao?"
+        knowledge: "Ba lớp bảo vệ Refresh Token dài hạn: thực hiện Refresh Token Rotation (mỗi lần dùng cấp một refresh token mới và vô hiệu hóa cái cũ); kích hoạt Reuse Detection (nếu một refresh token cũ đã dùng bị gửi lại, lập tức thu hồi toàn bộ chuỗi/family token của phiên đó); ràng buộc với client đã xác thực (confidential client secret hoặc sender-constrained DPoP/mTLS)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định cách truyền access token để tránh token xuất hiện trong URL, log hoặc browser history như thế nào?"
+        knowledge: "Quy tắc vận chuyển Access Token an toàn: luôn truyền qua HTTP header Authorization: Bearer <token> (hoặc cookie HttpOnly; Secure; SameSite cho BFF web); tuyệt đối không truyền token trong query string của URL vì URL bị ghi tự động vào access log của proxy/server, lịch sử trình duyệt và header Referer."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế mTLS cho API nội bộ để xác thực workload và quản lý vòng đời certificate ra sao?"
+        knowledge: "Xác thực lẫn nhau hai chiều (Mutual TLS) cho dịch vụ nội bộ: cả server và client đều xuất trình chứng chỉ X.509 do CA nội bộ tin cậy cấp (chứa định danh workload trong SAN/SPIFFE ID) để kiểm chứng danh tính ở tầng TLS; tự động hóa cấp phát, xoay vòng ngắn hạn (qua cert-manager, SPIRE hoặc service mesh) và kiểm tra thu hồi thay vì quản lý chứng chỉ dài hạn thủ công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt xác thực ở API gateway với xác thực lại tại service xử lý tài nguyên theo ranh giới tin cậy như thế nào?"
+        knowledge: "Kiến trúc Trust Boundary trong hệ thống microservices: API Gateway xác thực token từ client ngoài, làm lớp chặn đầu tiên và có thể chuyển đổi token; tuy nhiên nếu mạng nội bộ không hoàn toàn tin cậy (Zero Trust), từng service backend vẫn phải xác minh danh tính người gọi (qua token chuyển tiếp, token nội bộ có chữ ký hoặc mTLS) và tự thực hiện kiểm tra phân quyền mức đối tượng/hàm thay vì tin mù quáng vào header X-User-Id có thể bị giả mạo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Phân quyền Đối tượng (BOLA), Chức năng (BFLA), Thuộc tính (BOPLA) và Đa Tenant"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích lỗi Broken Object Level Authorization khi người dùng thay ID trong request và cách phòng tránh như thế nào?"
+        knowledge: "Bản chất lỗ hổng BOLA (OWASP API1 - IDOR): xảy ra khi API nhận định danh đối tượng (orderId, userId, fileId) từ path/query/body của client nhưng chỉ kiểm tra người dùng đã đăng nhập mà không kiểm tra người dùng đó có quyền truy cập đối tượng cụ thể đó không; phòng tránh bằng kiểm tra sở hữu/quyền ở tầng service/data trên mọi thao tác đọc/sửa/xóa và ưu tiên định danh khó đoán (UUID) như lớp phụ trợ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ kiểm tra quyền sở hữu hoặc quan hệ truy cập trên từng object trước khi đọc, sửa hay xóa dữ liệu như thế nào?"
+        knowledge: "Thực thi kiểm tra quyền ở cấp đối tượng (Object-level enforcement): luôn lấy danh tính userId/tenantId từ ngữ cảnh token đã xác thực (không lấy từ tham số client gửi), gắn điều kiện sở hữu hoặc quan hệ trực tiếp vào câu truy vấn (WHERE id = ? AND owner_id = ?) hoặc gọi bộ đánh giá chính sách (RBAC/ABAC/ReBAC) trước khi trả dữ liệu hay thực thi ghi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt quyền theo role, scope, attribute và relationship khi thiết kế authorization cho API ra sao?"
+        knowledge: "Bốn mô hình ủy quyền phổ biến và phạm vi áp dụng: Scope (OAuth) giới hạn quyền của ứng dụng/token được phép gọi nhóm API nào; RBAC gán quyền hành động theo vai trò tĩnh (Admin, Editor); ABAC xét thêm thuộc tính động của người dùng, tài nguyên và ngữ cảnh (phòng ban, trạng thái đơn, giờ/IP); ReBAC (như Zanzibar) mô hình hóa đồ thị quan hệ phức tạp (user là thành viên của folder chứa document)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế kiểm soát truy cập đa tenant để người dùng không thể đọc hoặc sửa tài nguyên của tenant khác như thế nào?"
+        knowledge: "Cô lập dữ liệu đa khách hàng (Multi-tenant isolation): trích xuất tenant_id duy nhất từ token đã xác thực (hoặc tên miền/mTLS xác định), truyền nhất quán vào ngữ cảnh xử lý để tự động áp bộ lọc tenant_id ở tầng truy cập dữ liệu (ORM filter/PostgreSQL Row-Level Security hoặc schema/DB riêng), bảo đảm khóa ngoại tham chiếu (foreign key) cũng thuộc cùng tenant đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ ngăn Broken Function Level Authorization khi endpoint ẩn hoặc HTTP method ít dùng vẫn có thể được gọi trực tiếp ra sao?"
+        knowledge: "Phòng chống BFLA (OWASP API5): không giấu tính năng quản trị chỉ bằng cách ẩn nút trên giao diện UI; áp dụng chính sách deny-by-default và kiểm tra vai trò/quyền rõ ràng cho từng cặp (endpoint, HTTP method) trên server (bao gồm DELETE, PATCH, PUT, endpoint nội bộ /admin/*), đồng thời tách biệt router hoặc gateway policy cho nhóm chức năng quản trị."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý Broken Object Property Level Authorization khi API trả về trường nhạy cảm mà người gọi không được phép xem như thế nào?"
+        knowledge: "Phòng chống BOPLA (OWASP API3 - gộp Excessive Data Exposure và Mass Assignment): không bao giờ trả về trực tiếp entity database ra JSON response (tránh lộ passwordHash, internalNotes, giá gốc); phải ánh xạ qua các lớp DTO đầu ra tách biệt theo từng vai trò/ngữ cảnh hoặc lọc trường động trước khi tuần tự hóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xây dựng allowlist các trường được đọc và ghi để ngăn mass assignment hoặc excessive data exposure ra sao?"
+        knowledge: "Kỹ thuật Allowlist DTO hai chiều cho BOPLA: ở chiều ghi, chỉ bind dữ liệu request vào các Request DTO chỉ chứa đúng tập trường người dùng ở vai trò đó được phép sửa (cấm bind trực tiếp vào entity chứa role, isAdmin, balance, tenantId) và cấu hình mapper từ chối trường lạ; ở chiều đọc, dùng Response DTO riêng cho từng mức quyền để chỉ xuất các trường được phép."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ bảo đảm quyền được kiểm tra lại khi một tác vụ bất đồng bộ thực thi sau thời điểm request ban đầu được chấp nhận ra sao?"
+        knowledge: "Kiểm tra quyền trễ (Deferred/Async Authorization): khi tác vụ được đẩy vào queue hay chạy nền sau nhiều phút/giờ, người dùng có thể đã bị thu hồi quyền, rời tenant hoặc mất quyền sở hữu đối tượng; do đó job bất đồng bộ phải đính kèm danh tính người khởi tạo (hoặc snapshot phạm vi ủy quyền) và kiểm tra lại quyền thực thi hiện hành ngay trước khi thực hiện tác động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân tích race condition hoặc TOCTOU khi quyền sở hữu tài nguyên thay đổi giữa bước kiểm tra và bước cập nhật như thế nào?"
+        knowledge: "Xử lý lỗi Time-of-Check to Time-of-Use (TOCTOU) trong kiểm tra quyền: nếu kiểm tra quyền ở một truy vấn SELECT riêng rồi mới chạy UPDATE ở truy vấn sau, quyền sở hữu hoặc vai trò có thể bị thu hồi ngay ở giữa hai bước; khắc phục bằng cách gộp điều kiện quyền vào chính câu lệnh cập nhật nguyên tử (UPDATE ... WHERE id = ? AND owner_id = ?) hoặc khóa bi quan/giao dịch cô lập phù hợp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ lựa chọn xử lý quyền tại gateway, service hay tầng truy cập dữ liệu theo từng loại kiểm soát như thế nào?"
+        knowledge: "Phân tầng thực thi Authorization theo loại thông tin sẵn có: API Gateway phù hợp kiểm tra thô ở biên (token hợp lệ, scope chung, IP/mTLS, rate limit); Application Service thực thi phân quyền chức năng BFLA, quy tắc nghiệp vụ và đối chiếu sở hữu đối tượng BOLA/BOPLA; tầng Data Access (như RLS/tenant filter) đóng vai trò chốt chặn cuối cùng chống rò rỉ chéo giữa các tenant."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Input Validation, Canonicalization, Chống Injection và File Upload"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế validation phía server cho body, query, path parameter và header theo schema như thế nào?"
+        knowledge: "Nguyên tắc Schema-first Validation ở phía server: mọi phần của HTTP request (path, query, headers, JSON body) phải được xác thực bằng schema nghiêm ngặt (kiểu dữ liệu, định dạng regex, miền giá trị min/max, enum, trường bắt buộc và từ chối trường thừa) ngay tại lớp biên API thay vì tin tưởng validation ở frontend."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt validation cú pháp, validation ngữ nghĩa và kiểm tra quy tắc nghiệp vụ khi tiếp nhận request ra sao?"
+        knowledge: "Ba tầng kiểm chứng đầu vào: Validation cú pháp kiểm tra đúng định dạng, kiểu dữ liệu, độ dài (như UUID, email, ISO date); Validation ngữ nghĩa kiểm tra tính hợp lý liên trường (ngày kết thúc > ngày bắt đầu, tiền tệ khớp quốc gia); Kiểm tra quy tắc nghiệp vụ đối chiếu với trạng thái hệ thống trong DB (số dư đủ, đơn hàng đang ở trạng thái cho phép hủy)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ chuẩn hóa encoding và canonicalization trước khi kiểm tra đầu vào để tránh một giá trị vượt qua bộ lọc nhưng được diễn giải khác ở tầng sau như thế nào?"
+        knowledge: "Nguyên tắc Decode-Canonicalize-Validate trước khi sử dụng: kẻ tấn công có thể dùng double URL encoding (%252e%252e), chuỗi Unicode biến thể (homoglyph/full-width), hoặc nhiều dấu gạch chéo để lách bộ lọc chữ ký; cần giải mã đúng một lần theo quy ước, chuẩn hóa về dạng chính tắc (Unicode NFC, đường dẫn tuyệt đối chuẩn hóa) rồi mới kiểm tra allowlist."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giới hạn content type, kích thước body, độ sâu JSON và số phần tử mảng để giảm nguy cơ parser abuse ra sao?"
+        knowledge: "Phòng chống lạm dụng trình phân tích cú pháp (Parser DoS): từ chối ngay yêu cầu sai Content-Type mong đợi (trả 415 Unsupported Media Type), giới hạn max payload size tại gateway/server, cấu hình giới hạn độ sâu lồng JSON (max nesting depth), chiều dài chuỗi và kích thước mảng tối đa để tránh cạn stack, CPU (ReDoS/hash collision) hoặc heap khi deserialize."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ ngăn SQL injection, NoSQL injection và command injection bằng cách kết hợp parameterized query, allowlist và phân quyền như thế nào?"
+        knowledge: "Phòng vệ Injection đa lớp: dùng Prepared Statement / Parameterized Query cho mọi dữ liệu người dùng truyền vào SQL; ép kiểu rõ ràng và từ chối toán tử object lạ ($gt, $where) chống NoSQL injection; tránh gọi shell OS (hoặc dùng API truyền mảng đối số trực tiếp + allowlist cho tên cột ORDER BY/bảng); đồng thời áp dụng tài khoản DB quyền tối thiểu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt input validation với output encoding và xác định khi nào cần từng biện pháp trong API trả HTML hoặc nội dung động ra sao?"
+        knowledge: "Phân tách phòng vệ đầu vào và đầu ra: Input Validation từ chối sớm dữ liệu sai cấu trúc hoặc không hợp lệ theo nghiệp vụ, nhưng không thay thế được Output Encoding vì dữ liệu hợp lệ vẫn có thể chứa ký tự đặc biệt; khi API trả về hoặc render dữ liệu vào ngữ cảnh cụ thể (JSON với Content-Type: application/json + X-Content-Type-Options: nosniff, hay HTML/CSV), phải mã hóa đúng ngữ cảnh xuất để chống XSS và injection."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý file upload để kiểm tra kích thước, MIME type, magic bytes, tên file và vị trí lưu trữ an toàn như thế nào?"
+        knowledge: "Chuỗi kiểm soát an toàn cho File Upload: giới hạn kích thước tệp ở cả proxy và app, không tin đuôi tệp hay Content-Type header từ client mà kiểm tra chữ ký Magic Bytes thực tế kết hợp allowlist định dạng (và tái mã hóa ảnh nếu cần), sinh tên tệp mới ngẫu nhiên (UUID) tránh đè tệp cũ, lưu ngoài webroot trên object storage riêng không cấp quyền thực thi và quét mã độc bất đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ ngăn path traversal khi API nhận tên file hoặc đường dẫn do client cung cấp ra sao?"
+        knowledge: "Phòng chống Path Traversal (../, %2e%2e%2f, symlink): lý tưởng nhất là chỉ nhận ID tham chiếu ánh xạ gián tiếp sang đường dẫn an toàn ở server thay vì nhận tên tệp từ client; nếu bắt buộc nhận tên tệp, chỉ cho phép tập ký tự an toàn (loại bỏ ký tự phân cách thư mục / và \\), chuẩn hóa đường dẫn thực tế (Path.normalize/realpath) và khẳng định nó nằm gọn trong tiền tố thư mục gốc cho phép."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Phòng vệ SSRF (Server-Side Request Forgery)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế SSRF protection khi API tải URL do người dùng gửi bằng allowlist scheme, host và port như thế nào?"
+        knowledge: "Phòng vệ SSRF theo mô hình Allowlist chặt chẽ: phân tích cú pháp URL bằng parser chuẩn thống nhất, chỉ cho phép scheme https (cấm file://, gopher://, ftp://, http nếu không cần), chỉ cho phép các cổng chuẩn (443/80), và đối chiếu chính xác tên miền/IP đích thuộc danh sách cho phép thay vì cố dùng denylist dễ bị lách."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ ngăn SSRF truy cập loopback, private network, link-local và cloud metadata endpoint bằng cách nào?"
+        knowledge: "Chặn dải IP nội bộ và hạ tầng cloud trên cả IPv4 lẫn IPv6: sau khi phân giải tên miền sang địa chỉ IP, phải kiểm tra và từ chối toàn bộ dải loopback (127.0.0.0/8, ::1), private RFC1918 (10/8, 172.16/12, 192.168/16, fc00::/7), link-local và Cloud Metadata (169.254.0.0/16, fe80::/10, fd00:ec2::254), địa chỉ không chỉ định (0.0.0.0) và các dạng IPv4-mapped IPv6/octal/hex."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xử lý DNS rebinding và thay đổi IP sau khi resolve hostname để tránh SSRF vượt qua kiểm tra ban đầu như thế nào?"
+        knowledge: "Chống TOCTOU DNS Rebinding trong SSRF: nếu bước kiểm tra URL tự resolve DNS rồi sau đó HTTP client lại tự resolve DNS lần thứ hai với TTL=0s, kẻ tấn công có thể tráo sang IP nội bộ ở lần resolve thứ hai; giải pháp là tự thực hiện DNS lookup một lần, xác thực IP an toàn, rồi ghim kết nối TCP trực tiếp tới chính IP đã kiểm tra (custom DNS resolver / socket factory) kèm giữ nguyên header Host/TLS SNI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ kiểm soát redirect trong tính năng fetch URL để không cho phép chuyển hướng từ host được phép sang địa chỉ nội bộ ra sao?"
+        knowledge: "Phòng chống SSRF qua HTTP Redirect (301/302/307): kẻ tấn công có thể trỏ tới một URL hợp lệ bên ngoài rồi trả về phản hồi 302 chuyển hướng sang http://169.254.169.254/...; phải tắt tính năng tự động theo dõi chuyển hướng (followRedirects = false) của HTTP client hoặc chặn từng hop chuyển hướng để chạy lại đầy đủ quy trình kiểm tra scheme, host, port và IP cho đích mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn egress firewall, isolated network và proxy kiểm soát outbound để bổ sung lớp phòng vệ SSRF như thế nào?"
+        knowledge: "Phòng vệ SSRF chiều sâu ở tầng mạng (Defense-in-Depth): không chỉ dựa vào kiểm tra trong mã ứng dụng; tách các tính năng gọi URL ngoài (webhook/import/preview) sang dịch vụ/pod cô lập trong subnet riêng không có tuyến đường nội bộ, chặn toàn bộ egress tới RFC1918/metadata bằng NetworkPolicy/Firewall, buộc lưu lượng outbound đi qua HTTP proxy chuyên dụng (như Smokescreen) và bật IMDSv2 trên cloud."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giới hạn timeout, số redirect, kích thước phản hồi và loại nội dung khi API gọi URL bên ngoài như thế nào?"
+        knowledge: "Bảo vệ tài nguyên khi fetch URL ngoài: thiết lập chặt chẽ connect/read/total timeout để tránh làm treo worker (Slowloris outbound), giới hạn số lần chuyển hướng tối đa (0 hoặc 1–2 hop sau khi đã kiểm tra lại IP), đọc luồng dữ liệu có giới hạn max response bytes (tránh OOM khi đích trả tệp nhiều GB), và xác thực Content-Type/magic bytes trước khi xử lý."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Rate Limiting, Quota và Chống Lạm dụng Tài nguyên"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế rate limiting theo IP, user, API key, tenant và endpoint để giảm abuse mà không khóa nhầm người dùng hợp lệ ra sao?"
+        knowledge: "Phân tầng khóa giới hạn lưu lượng (Rate Limit Keys): tránh chỉ giới hạn theo IP đơn thuần vì nhiều người dùng hợp lệ dùng chung NAT/mạng văn phòng (gây khóa nhầm) còn bot phân tán đổi nhiều IP; cần kết hợp khóa theo danh tính đã xác thực (userId, apiKey, tenantId) cho traffic sau đăng nhập, giới hạn theo IP/fingerprint ở biên công khai (login/OTP) và gắn ngưỡng riêng theo độ tốn kém từng endpoint."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt fixed window, sliding window, leaky bucket và token bucket khi lựa chọn thuật toán giới hạn lưu lượng như thế nào?"
+        knowledge: "Đánh đổi bốn thuật toán Rate Limiting: Fixed Window đơn giản tốn ít bộ nhớ nhưng cho phép lượng gấp đôi ở ranh giới chuyển phút; Sliding Window (log/counter) làm mượt ranh giới chính xác hơn; Token Bucket cho phép burst ngắn có kiểm soát trong phạm vi dung lượng bucket rất hợp với API tương tác; Leaky Bucket ép tốc độ đầu ra đều đặn bảo vệ downstream nhạy cảm với xung nhịp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xử lý rate limit phân tán khi nhiều API instance cùng phục vụ một user mà vẫn cần giới hạn nhất quán ra sao?"
+        knowledge: "Kiến trúc Distributed Rate Limiting: bộ đếm trong RAM từng pod sẽ bị nhân lên theo số replica và mất đồng bộ; cần dùng kho trạng thái chung tốc độ cao như Redis thực thi kiểm tra-và-cập nhật nguyên tử qua Lua script (tránh race condition giữa GET và INCR), kết hợp tính toán ngưỡng dung sai cục bộ hoặc fallback fail-open/fail-closed có kiểm soát nếu Redis tạm gián đoạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn trả HTTP 429, Retry-After và quota metadata để client có thể phục hồi đúng cách như thế nào?"
+        knowledge: "Giao tiếp giới hạn lưu lượng chuẩn mực với client: khi vượt ngưỡng trả về mã trạng thái HTTP 429 Too Many Requests kèm header Retry-After (số giây cần chờ) và các header thông tin quota chuẩn hóa (RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset) để SDK phía client chủ động backoff thay vì retry dồn dập làm nặng thêm hệ thống."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ kiểm soát concurrent requests, queue length và thời gian xử lý để ngăn một client chiếm hết tài nguyên API ra sao?"
+        knowledge: "Giới hạn đồng thời (Concurrency Limiting) bổ sung cho Rate Limit: ngoài số request/giây, cần áp đặt trần số request đang thực thi đồng thời cho từng tenant/API key (tránh một khách hàng gửi hàng loạt truy vấn cực chậm làm cạn sạch worker pool chung), giới hạn độ dài queue ngắn (fail-fast) và áp đặt request timeout nghiêm ngặt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định endpoint nào có nguy cơ tiêu tốn CPU, memory hoặc chi phí bên thứ ba cao để áp dụng quota riêng như thế nào?"
+        knowledge: "Cơ chế Cost-based Rate Limiting (Weighted Quota) cho tài nguyên đắt đỏ: nhận diện các endpoint có hệ số khuếch đại chi phí cao (xuất báo cáo lớn, tìm kiếm toàn văn, tạo PDF/ảnh, gửi SMS/OTP, gọi AI/LLM hoặc đối tác tính phí) và gán trọng số token cao hơn hoặc thiết lập hạn mức quota riêng theo giờ/ngày tách biệt với API đọc nhẹ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giới hạn pagination, filter, sort và batch size để truy vấn lớn không làm cạn tài nguyên backend ra sao?"
+        knowledge: "Kiểm soát khuếch đại truy vấn dữ liệu (Unrestricted Resource Consumption - OWASP API4): ép buộc giới hạn trần max page_size (như tối đa 100 bản ghi), giới hạn số lượng phần tử trong batch request/IN clause, chỉ cho phép filter và sort trên các cột có index trong allowlist, và ưu tiên cursor/keyset pagination thay cho OFFSET quá sâu gây quét bảng lớn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ bảo vệ API tìm kiếm hoặc GraphQL trước truy vấn quá sâu, quá rộng hay có độ phức tạp tính toán cao như thế nào?"
+        knowledge: "Phòng vệ cho truy vấn linh hoạt (GraphQL / Search DSL): giới hạn độ sâu lồng truy vấn tối đa (Query Depth Limit), tính điểm chi phí phức tạp (Query Complexity Analysis trước khi thực thi dựa trên số trường và hệ số nhân danh sách), tắt introspection ở production nếu không công khai, giới hạn số alias/batching và dùng persisted queries cho client nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế giới hạn upload, decompression và xử lý archive để phòng tránh payload nén gây tiêu thụ tài nguyên bất thường ra sao?"
+        knowledge: "Phòng chống Zip Bomb / Decompression Bomb (gzip HTTP body hoặc tệp .zip/.tar): giới hạn cả kích thước nén đầu vào lẫn tổng số byte sau giải nén (đọc bằng stream đếm byte và ngắt ngay khi vượt trần, không giải nén toàn bộ vào RAM hoặc đĩa trước), giới hạn tỷ lệ nén tối đa, số lượng tệp con trong archive và từ chối symlink hay đường dẫn ../ bên trong archive (Zip Slip)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Bảo vệ Luồng Nghiệp vụ, Idempotency và CORS/CSRF/Cookie"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ngăn replay request có tác động tài chính hoặc nghiệp vụ bằng idempotency key, nonce hay timestamp như thế nào?"
+        knowledge: "Chống lặp lại giao dịch (Replay & Duplicate Execution): với các thao tác thay đổi trạng thái trọng yếu (thanh toán, tạo đơn, chuyển tiền), yêu cầu client gửi Idempotency-Key duy nhất được lưu nguyên tử kèm kết quả (và kiểm tra khớp hash payload để chống tái sử dụng key cho nội dung khác); với giao thức nhạy cảm cao kết hợp thêm timestamp trong cửa sổ ngắn và nonce dùng một lần."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xử lý race condition khi hai request đồng thời đổi trạng thái cùng một đơn hàng hoặc số dư tài khoản ra sao?"
+        knowledge: "Bảo toàn tính nhất quán trạng thái khi xung đột đồng thời (TOCTOU / Double Spending): không đọc trạng thái về RAM rồi mới kiểm tra và ghi lại; thay vào đó sử dụng cập nhật có điều kiện nguyên tử ở DB (UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?), Optimistic Locking (cột version), Pessimistic Locking (SELECT ... FOR UPDATE) hoặc khóa phân tán gắn giao dịch DB."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định cách bảo vệ quy trình nhiều bước như đặt hàng, hoàn tiền hoặc đổi quyền khỏi việc gọi sai thứ tự endpoint như thế nào?"
+        knowledge: "Thực thi máy trạng thái hữu hạn (State Machine Enforcement) phía server cho quy trình nhiều bước (OWASP API6 - Business Flows): lưu trạng thái tiến trình và các bước đã hoàn tất trong DB/session phía server (không tin biến step hay trạng thái từ client), xác minh điều kiện chuyển trạng thái hợp lệ tại mọi endpoint (ví dụ chỉ cho hoàn tiền khi đơn ở trạng thái PAID và chưa quá hạn)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phát hiện và ngăn automation abuse như tạo tài khoản hàng loạt, vét mã khuyến mại hoặc dò thông tin đăng nhập ra sao?"
+        knowledge: "Phòng vệ lạm dụng luồng nghiệp vụ tự động (OWASP API6): kết hợp rate limiting đa chiều, kiểm tra thiết bị/behavioral signals hoặc thử thách CAPTCHA/MFA ở các bước nhạy cảm (đăng ký, đăng nhập sai nhiều lần, áp mã giảm giá, đặt hàng flash sale), áp dụng khóa/cooldown theo tài khoản và phát hiện bất thường tốc độ tạo tài khoản/nhập sai."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế kiểm soát CORS theo origin, method và header cụ thể mà không coi CORS là cơ chế xác thực như thế nào?"
+        knowledge: "Thiết kế cấu hình CORS chính xác và đúng vai trò: CORS chỉ là cơ chế trình duyệt giới hạn đọc phản hồi cross-origin chứ không chặn được curl/server-side script gọi API; khai báo danh sách Access-Control-Allow-Origin tường minh (cấm phản chiếu mù quáng Origin header hay kết hợp wildcard * với Allow-Credentials: true), giới hạn đúng methods và headers cần thiết."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích CSRF có thể xảy ra với API dùng cookie tự động gửi và cách kết hợp SameSite, token hoặc kiểm tra origin ra sao?"
+        knowledge: "Cơ chế tấn công và phòng vệ CSRF trên Cookie-based API: vì trình duyệt tự động đính kèm cookie khi trang web độc hại gửi form/fetch sang API, cần kết hợp cookie SameSite=Lax/Strict, kiểm tra cặp header Origin/Referer khớp whitelist, dùng CSRF Token đồng bộ (hoặc double-submit/custom header bắt buộc trigger CORS preflight) và dùng đúng HTTP method an toàn (GET không làm thay đổi dữ liệu)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ cấu hình cookie session với Secure, HttpOnly và SameSite theo ngữ cảnh ứng dụng như thế nào?"
+        knowledge: "Ba thuộc tính bảo mật bắt buộc cho Cookie phiên/xác thực: Secure đảm bảo cookie chỉ truyền qua HTTPS; HttpOnly chặn mã JavaScript truy cập document.cookie (giảm tác động đánh cắp token khi có XSS); SameSite=Strict hoặc Lax chặn gửi tự động trong hầu hết ngữ cảnh cross-site (chỉ dùng SameSite=None; Secure khi thực sự cần nhúng cross-site như OIDC iframe/SSO đặc thù)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định khi nào cần cache-control no-store cho phản hồi chứa dữ liệu nhạy cảm và cách tránh shared cache lưu nhầm ra sao?"
+        knowledge: "Kiểm soát bộ nhớ đệm HTTP cho dữ liệu riêng tư/nhạy cảm: với mọi phản hồi API chứa thông tin cá nhân, tài chính hoặc xác thực, đặt Cache-Control: no-store, private (và Pragma: no-cache nếu cần tương thích cũ) để ngăn CDN, proxy trung gian hay trình duyệt lưu lại trên đĩa; nếu dùng cache có điều kiện cho dữ liệu theo người dùng, phải cấu hình đúng Vary và tách khóa cache cẩn thận."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Bảo vệ Dữ liệu, Quản lý Secret, Audit Log, Webhook và Versioning"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế bảo vệ dữ liệu nhạy cảm bằng data minimization, encryption in transit và encryption at rest như thế nào?"
+        knowledge: "Ba trụ cột bảo vệ vòng đời dữ liệu API: Data Minimization (chỉ thu thập, lưu giữ và trả về qua DTO đúng các trường tối thiểu cần thiết cho nghiệp vụ); Encryption in Transit (TLS 1.2+/1.3 bắt buộc cho cả biên ngoài lẫn kết nối nội bộ mTLS); Encryption at Rest (mã hóa DB/disk/backup kết hợp mã hóa mức trường hoặc tokenization cho dữ liệu cực nhạy cảm như thẻ thanh toán/CCCD)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt dữ liệu cần che trong response với dữ liệu cần giữ nội bộ để phục vụ audit và điều tra như thế nào?"
+        knowledge: "Phân tách dữ liệu hiển thị cho client và dữ liệu lưu vết nội bộ: trên API response, chỉ trả các thông tin được phép hoặc đã che một phần (masked email/số thẻ ****1234, loại bỏ toàn bộ secret/hash/ghi chú nội bộ); trong hệ thống lưu trữ và audit nội bộ, giữ mã tham chiếu giao dịch, IP nguồn, định danh người dùng và dấu thời gian có phân quyền truy cập chặt chẽ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ quản lý secrets, signing keys và database credentials cho API bằng secret manager và quy trình rotation ra sao?"
+        knowledge: "Quản trị Secret tập trung không lưu mã nguồn: lưu trữ khóa ký JWT, mật khẩu DB và webhook secret trong Secret Manager/Vault thay vì Git hoặc biến môi trường tĩnh thiếu mã hóa; cấu hình cơ chế xoay vòng định kỳ và xoay khẩn cấp (hỗ trợ dual-key/grace window với kid cho JWT hoặc dynamic DB credentials ngắn hạn) nhằm giảm tối đa thiệt hại nếu rò rỉ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ ngăn token, mật khẩu, PII và payload nhạy cảm xuất hiện trong application log, trace hoặc error message như thế nào?"
+        knowledge: "Phòng ngừa rò rỉ dữ liệu qua hệ thống quan sát (Observability Scrubbing): tắt ghi full request/response body ở môi trường production, cấu hình bộ lọc che/xóa các header nhạy cảm (Authorization, Cookie, X-API-Key) và trường JSON nhạy cảm (password, secret, ssn, token) ngay tại logger/HTTP interceptor/OpenTelemetry Collector, và viết test kiểm chứng không lộ secret trong log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế error response không tiết lộ stack trace, SQL, đường dẫn nội bộ hoặc trạng thái tài khoản nhạy cảm ra sao?"
+        knowledge: "Thiết kế thông báo lỗi an toàn (Fail-Secure Error Handling): trả về cấu trúc lỗi thống nhất (như RFC 7807 Problem Details) với thông điệp chung thân thiện và một correlationId/traceId để tra cứu nội bộ; tuyệt đối không in stack trace, câu SQL, tên thư viện, đường dẫn hệ thống hay phân biệt quá chi tiết ở bước đăng nhập/quên mật khẩu tránh account enumeration."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định những sự kiện bảo mật nào cần audit như đăng nhập thất bại, truy cập bị từ chối và thay đổi quyền như thế nào?"
+        knowledge: "Danh mục sự kiện trọng yếu cho Security Audit Log: ghi nhận đầy đủ các sự kiện xác thực (đăng nhập thành công/thất bại, khóa tài khoản, cấp/thu hồi token, tạo/xóa API key), từ chối truy cập (401/403 bất thường), thay đổi phân quyền/vai trò/thành viên tenant, thao tác dữ liệu nhạy cảm và thay đổi cấu hình bảo mật kèm actor, IP, user-agent, target object và outcome."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ bảo đảm audit log có thể truy nguyên nhưng không thể bị người dùng API sửa hoặc xóa tùy ý ra sao?"
+        knowledge: "Tính toàn vẹn và chống chối cãi của Audit Log: gắn correlation/request ID xuyên suốt để truy nguyên nguyên nhân gốc; tách rời luồng ghi audit log sang kho lưu trữ chỉ-thêm (append-only / WORM storage hoặc SIEM ngoài tách biệt DB nghiệp vụ), không cung cấp API cho người dùng xóa/sửa bản ghi audit và bảo vệ tính toàn vẹn bằng quyền hạn ghi tối thiểu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế webhook authentication bằng chữ ký HMAC hoặc chữ ký bất đối xứng và xác minh payload theo cách nào?"
+        knowledge: "Cơ chế xác thực Webhook bảo đảm tính toàn vẹn và nguồn gốc: bên gửi tính chữ ký mật mã (thường là HMAC-SHA256 dùng shared secret hoặc chữ ký bất đối xứng Ed25519/RSA) trên chuỗi kết hợp timestamp + raw request body rồi đính kèm vào header; bên nhận phải đọc đúng raw bytes trước khi parse JSON và so sánh chữ ký bằng hàm constant-time comparison chống timing attack."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ ngăn replay và giả mạo webhook bằng timestamp, nonce, secret rotation và idempotent processing như thế nào?"
+        knowledge: "Bảo vệ toàn diện luồng nhận Webhook: kiểm tra timestamp nằm trong ngưỡng dung sai ngắn (ví dụ 5 phút) để chặn gói tin phát lại cũ; lưu trữ webhook event ID / nonce với ràng buộc duy nhất để xử lý idempotent (chống xử lý trùng hoặc replay trong cửa sổ 5 phút); hỗ trợ đồng thời hai secret khi xoay vòng (current + previous) để chuyển đổi không gián đoạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ kiểm soát API versioning và deprecation để endpoint cũ không tiếp tục giữ quyền yếu hơn sau khi thay đổi chính sách ra sao?"
+        knowledge: "Quản trị rủi ro API phiên bản cũ (OWASP API9 - Improper Inventory Management): khi vá lỗ hổng phân quyền, validation hoặc thay đổi chính sách bảo mật ở phiên bản mới (v2), phải đồng thời áp dụng lại kiểm soát bảo mật đó cho mọi phiên bản cũ còn chạy (v1), đặt lịch deprecation kèm header Sunset/Deprecation rõ ràng và vô hiệu hóa hoàn toàn tuyến đường cũ đúng hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Kiểm thử Bảo mật API, Giám sát Phát hiện Tấn công và Ứng phó Sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng bộ kiểm thử âm tính cho BOLA, BFLA và BOPLA bằng cách thay đổi object ID, role và field trong request như thế nào?"
+        knowledge: "Thiết kế Negative Security Tests cho bộ ba lỗi phân quyền API: chuẩn bị hai tài khoản A và B thuộc cùng và khác tenant/role; kiểm thử BOLA bằng cách lấy token của A gọi tới object ID của B (kỳ vọng 403/404); kiểm thử BFLA bằng token user thường gọi endpoint/method quản trị; kiểm thử BOPLA bằng cách gửi kèm role/isAdmin/balance trong payload ghi và kiểm tra response không lộ trường nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ kết hợp unit test authorization, integration test và contract test để chứng minh mỗi endpoint áp dụng đúng policy ra sao?"
+        knowledge: "Chiến lược kiểm thử phân quyền nhiều tầng: Unit test xác minh logic đánh giá policy/ABAC/ReBAC cô lập; Integration test chạy qua bộ lọc bảo mật HTTP thật trên từng endpoint (kiểm tra đủ trường hợp chưa đăng nhập 401, sai quyền 403, đúng quyền 200); Contract/Metadata test tự động rà soát mọi route đăng ký trong ứng dụng đều có gắn annotation/policy bảo mật (bắt lỗi quên bảo vệ endpoint mới)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ sử dụng fuzzing và property-based testing để tìm lỗi validation, parser và xử lý dữ liệu bất thường trong API như thế nào?"
+        knowledge: "Khai thác Fuzzing và Property-based testing (như RESTler, Schemathesis từ OpenAPI spec hoặc JQF/jqwik): tự động sinh hàng loạt đầu vào dị biệt (chuỗi siêu dài, null bytes, JSON lồng sâu, số âm/tràn số, sai kiểu dữ liệu, ký tự Unicode đặc biệt) gửi vào các endpoint để phát hiện lỗi 500 unhandled exception, rò stack trace, crash parser hoặc bỏ sót điều kiện biên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt SAST, DAST, dependency scanning và penetration testing trong quy trình kiểm tra bảo mật API ra sao?"
+        knowledge: "Bốn lớp kiểm tra bảo mật bổ trợ nhau trong SDLC: SAST phân tích tĩnh mã nguồn tìm mẫu lỗi injection/hardcoded secret; SCA (Dependency scanning) kiểm tra CVE trong thư viện bên thứ ba; DAST tự động quét API đang chạy tìm lỗi cấu hình, header, TLS, injection; Penetration Testing (thủ công) do chuyên gia thực hiện để phát hiện lỗi logic nghiệp vụ phức tạp, BOLA/BFLA và chuỗi khai thác kết hợp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế test SSRF bao gồm private IP, IPv6, redirect, DNS rebinding và các dạng địa chỉ biểu diễn khác nhau như thế nào?"
+        knowledge: "Bộ ca kiểm thử SSRF toàn diện: thử nghiệm URL trỏ tới loopback (127.0.0.1, ::1), biến thể biểu diễn IP (thập phân 2130706433, bát phân 0177.0.0.1, IPv4-mapped ::ffff:127.0.0.1), cloud metadata (169.254.169.254), URL chứa userinfo (@), dịch vụ HTTP trả 302 redirect tới IP nội bộ, và tên miền giả lập DNS rebinding đổi IP sang 10.0.0.1 sau lần phân giải đầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm thử rate limit và quota trong môi trường nhiều instance để phát hiện race condition hoặc bypass ra sao?"
+        knowledge: "Kiểm thử Rate Limit trên cụm phân tán đa replica: bắn đồng thời hàng loạt request song song qua Load Balancer chia tới nhiều instance API bằng cùng một user/key để phát hiện lỗi đếm lệch (local memory) hoặc race condition (TOCTOU giữa đọc và tăng bộ đếm); đồng thời kiểm tra các kỹ thuật bypass phổ biến như giả mạo X-Forwarded-For, đổi chữ hoa/thường đường dẫn hoặc thêm dấu / thừa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giám sát tỷ lệ 401, 403, 429, lỗi validation và hành vi truy cập bất thường để phát hiện tấn công như thế nào?"
+        knowledge: "Hệ thống tín hiệu phát hiện xâm nhập API (API Telemetry Detection): theo dõi đường cơ sở và đột biến của các mã phản hồi 401 (dò token/mật khẩu), 403 (dò quyền chức năng/đối tượng), 429 (kích hoạt giới hạn tốc độ), 400/422 (thử payload injection/fuzzing), cùng độ trễ/kích thước phản hồi bất thường phân tách theo endpoint, IP, user và tenant."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế cảnh báo cho dấu hiệu enumeration object ID, credential stuffing hoặc tăng đột biến request nhạy cảm ra sao?"
+        knowledge: "Thiết kế quy tắc tương quan cảnh báo (Correlation Alerts): cảnh báo Enumeration khi một user/IP sinh nhiều mã 403/404 liên tiếp trên các object ID khác nhau trong thời gian ngắn; cảnh báo Credential Stuffing khi tỷ lệ đăng nhập sai tăng vọt trên nhiều tài khoản từ nhiều IP/user-agent lặp lại; cảnh báo Abuse khi số lượt gọi endpoint nhạy cảm (export, OTP, reset password) vượt ngưỡng bất thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt lưu lượng tăng hợp lệ với abuse bằng cách kết hợp danh tính, hành vi, endpoint và lịch sử sử dụng như thế nào?"
+        knowledge: "Phân tích đa chiều tránh chặn nhầm flash crowd/marketing spike hợp lệ: đối chiếu sự tăng tải với danh tính khách hàng đã xác thực (lịch sử trả phí/hành vi bình thường trước đó), phân bố endpoint (traffic thật đi qua luồng duyệt sản phẩm bình thường trong khi bot tập trung dày đặc vào 1–2 endpoint đăng nhập/checkout/scraping), tỷ lệ lỗi 4xx và dấu hiệu tự động hóa (User-Agent/TLS fingerprint)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ thiết kế quy trình ứng phó khi API key hoặc access token bị lộ gồm thu hồi, xoay khóa, điều tra và thông báo ra sao?"
+        knowledge: "Playbook ứng phó sự cố lộ Credential (Credential Compromise Incident Response): thu hồi tức thì API key/refresh token bị lộ (và ép hết hạn hoặc chặn danh sách token ngắn hạn qua blocklist/đổi signing key nếu cần), phát hành khóa mới an toàn; truy xuất audit log xác định phạm vi dữ liệu đã bị truy cập trong cửa sổ thời gian rò rỉ; khắc phục lỗ hổng gốc làm lộ khóa và thông báo theo nghĩa vụ tuân thủ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 11
+    groupName: "Tình huống Khắc phục Lỗi Bảo mật và Thiết kế Đầu cuối"
+    questions:
+      - index: 0
+        question: "Nếu người dùng đã đăng nhập nhưng có thể đọc đơn hàng của người khác bằng cách đổi ID, bạn sẽ xác định và sửa lỗi authorization ở đâu?"
+        knowledge: "Khắc phục lỗi BOLA/IDOR ở tầng Service và Data Access: nguyên nhân do API chỉ kiểm tra xác thực (AuthN) mà tin tưởng orderId từ path/query; cần trích xuất userId/tenantId từ token đã xác thực, truyền vào lớp nghiệp vụ/repository để ràng buộc truy vấn theo chủ sở hữu (WHERE id = :orderId AND user_id = :currentUserId) hoặc kiểm tra quan hệ sở hữu qua policy engine, đồng thời bổ sung test âm tính cho BOLA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu API gateway xác minh JWT thành công nhưng service nội bộ vẫn nhận request không có quyền, bạn sẽ thiết kế lại ranh giới phân quyền ra sao?"
+        knowledge: "Tái thiết kế ranh giới ủy quyền khi Gateway chỉ xác thực thô: Gateway xác minh chữ ký JWT và danh tính cơ bản, nhưng không có đủ ngữ cảnh dữ liệu đối tượng để chặn BOLA hoặc BFLA chi tiết; cần chuyển tiếp ngữ cảnh danh tính có xác thực (JWT gốc hoặc internal signed token + mTLS) xuống service xử lý tài nguyên và bắt buộc áp đặt kiểm tra deny-by-default theo từng endpoint/method và quyền sở hữu tại chính service đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu một endpoint tải ảnh từ URL cho phép truy cập địa chỉ metadata của cloud, bạn sẽ khoanh vùng bypass và triển khai phòng vệ SSRF nhiều lớp như thế nào?"
+        knowledge: "Khắc phục triệt để SSRF nhắm vào Cloud Metadata: kiểm tra các kẽ hở thường gặp (chưa chặn dải 169.254.0.0/16 hoặc IPv6 metadata, cho phép redirect 302, DNS rebinding hoặc dùng chuỗi IP biến thể); triển khai đồng thời allowlist domain/scheme HTTPS trong code (kèm ghim IP sau phân giải DNS và tắt auto-redirect), chặn egress tới metadata/private IP bằng NetworkPolicy/proxy outbound và bật IMDSv2 yêu cầu session token trên hạ tầng cloud."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Nếu người dùng có thể sửa trường role hoặc tenantId khi cập nhật profile, bạn sẽ ngăn mass assignment và kiểm tra quyền thuộc tính như thế nào?"
+        knowledge: "Khắc phục lỗ hổng Mass Assignment (BOPLA): nguyên nhân do bind trực tiếp payload JSON vào entity/model DB cho phép ghi đè mọi thuộc tính; cần tách riêng Request DTO chỉ chứa đúng các trường hồ sơ thông thường được phép sửa (tên, số điện thoại), cấu hình deserializer từ chối trường lạ (fail on unknown properties), lấy tenantId cố định từ token và tách riêng quy trình đổi role cho endpoint quản trị có kiểm tra quyền chặt chẽ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu nhiều request đồng thời dùng cùng idempotency key nhưng tạo ra hai giao dịch, bạn sẽ sửa thiết kế lưu khóa và tính nguyên tử ra sao?"
+        knowledge: "Sửa lỗi Race Condition trong cơ chế Idempotency: nguyên nhân do dùng mẫu đọc-kiểm-tra-trước rồi mới ghi (check-then-insert không nguyên tử); cần đặt ràng buộc UNIQUE constraint trên cặp (user_id/tenant_id, idempotency_key) trong DB (hoặc SET NX nguyên tử trong Redis) để chèn bản ghi khóa trạng thái IN_PROGRESS trước khi tạo giao dịch, kết hợp kiểm tra khớp payload hash và xử lý trả kết quả cũ cho các request đến sau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Nếu CORS chỉ cho phép một origin nhưng API vẫn bị gọi bằng credential của nạn nhân, bạn sẽ kiểm tra CSRF và cơ chế xác thực như thế nào?"
+        knowledge: "Giải mã hiểu lầm giữa CORS và CSRF: CORS không ngăn trình duyệt gửi \"simple requests\" (như HTML form POST hoặc GET) kèm cookie phiên tự động của nạn nhân tới server, mà chỉ chặn script đọc response; để khắc phục phải kiểm tra nếu API đang xác thực bằng cookie thì bổ sung SameSite=Lax/Strict, CSRF token (hoặc custom header không nằm trong simple request) và xác thực Origin/Referer ở phía server, hoặc chuyển sang Authorization Bearer header."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Nếu log bảo mật cho thấy tăng mạnh 403 và 404 trên nhiều object ID liên tiếp, bạn sẽ điều tra enumeration và bảo toàn bằng chứng ra sao?"
+        knowledge: "Quy trình điều tra và ứng phó dấu hiệu Object Enumeration: giữ nguyên bản sao bất biến của access log và audit log (kèm correlation ID, IP, userId/token ID, user-agent, chuỗi object ID đã thử và timestamp); xác minh xem có yêu cầu nào trả về 200 (đã bị đọc thành công ngoài phạm vi) để đánh giá mức độ rò rỉ; tạm thời áp rate limit/thu hồi token đáng ngờ và rà soát lại kiểm tra BOLA cùng chiến lược dùng ID khó đoán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế chương trình bảo mật API đầu cuối cho một hệ thống đa tenant gồm xác thực, phân quyền object và function, validation, SSRF, chống abuse, bảo vệ dữ liệu, kiểm thử và giám sát như thế nào?"
+        knowledge: "Kiến trúc bảo mật API đa tenant toàn diện (Defense-in-Depth): xác thực chuẩn bằng OAuth 2.0/OIDC (JWT xác minh chặt hoặc mTLS nội bộ); thực thi deny-by-default cho BFLA ở gateway/service và cô lập bắt buộc theo tenantId + sở hữu (BOLA/BOPLA DTO allowlist) ở tầng service/DB; chuẩn hóa & validate schema đầu vào, bảo vệ SSRF đa lớp (allowlist + IP pinning + egress firewall); giới hạn tài nguyên & rate limit phân tán + idempotency; quản lý secret/scrubber log/audit bất biến; tích hợp kiểm thử tự động âm tính/fuzzing trên CI và giám sát cảnh báo bất thường."
+        answer: ""
+        readmeRelated: {anchorList: []}

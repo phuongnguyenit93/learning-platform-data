@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Pod, Scheduling, Probe và Service Networking"
+    questions:
+      - index: 0
+        question: "Một Deployment đặt replicas bằng 4; quản trị viên xóa thủ công một Pod đang hoạt động, còn cluster đủ tài nguyên. Thành phần nào sẽ đưa số replica trở lại trạng thái mong muốn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kubelet khởi động lại chính Pod đã bị xóa để giữ nguyên định danh cũ."
+            explanation: "Sai vì Pod là đối tượng tạm thời (ephemeral); khi Pod bị xóa khỏi API server, kubelet chỉ dừng/dọn Pod đó trên node chứ không tái tạo lại Pod mang định danh cũ."
+          - id: "B"
+            answer: "Service tạo thêm một Pod mới khi số endpoint sẵn sàng bị giảm."
+            explanation: "Sai vì Service chỉ theo dõi danh sách Pod khớp label selector để định tuyến lưu lượng qua Endpoints/EndpointSlice, không có nhiệm vụ tạo mới Pod."
+          - id: "C"
+            answer: "ReplicaSet tạo Pod thay thế để đưa số replica về trạng thái yêu cầu."
+            explanation: "Đúng vì Deployment quản lý một ReplicaSet tương ứng; vòng lặp đối soát của ReplicaSet controller phát hiện số Pod thực tế giảm xuống 3 so với 4 và lập tức tạo một Pod mới thay thế."
+          - id: "D"
+            answer: "Scheduler tự tăng số replica của Deployment sau khi phát hiện thiếu."
+            explanation: "Sai vì kube-scheduler chỉ gán node cho các Pod đang ở trạng thái Pending, không theo dõi hay tự thay đổi số lượng replica của Deployment."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một Pod vẫn Pending với sự kiện Insufficient cpu mặc dù CPU thực tế trên nhiều node đang nhàn rỗi. Scheduler chủ yếu dựa vào thông tin nào để đánh giá khả năng bố trí Pod?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CPU requests so với tài nguyên còn cấp phát được trên từng node."
+            explanation: "Đúng vì kube-scheduler lập lịch dựa trên tổng tài nguyên đã đặt chỗ (requests) của các Pod đang chạy cộng với requests của Pod mới so với phần allocatable của từng node, không dựa vào mức dùng CPU tức thời."
+          - id: "B"
+            answer: "CPU đang dùng thực tế so với mức CPU trung bình của cả cluster."
+            explanation: "Sai vì mức tiêu thụ CPU thực tế tại một thời điểm có thể dao động thấp nhưng tài nguyên allocatable đã bị giữ chỗ bởi requests của các Pod khác trên node."
+          - id: "C"
+            answer: "Tổng CPU limits của mọi container đang chạy trong cùng namespace."
+            explanation: "Sai vì giới hạn limits đặt trần tiêu thụ khi chạy (throttling), còn bài toán đặt lịch tìm chỗ trên node được tính theo requests trên toàn node chứ không cộng limits theo namespace."
+          - id: "D"
+            answer: "Tổng số core vật lý chưa sử dụng tại thời điểm bắt đầu rollout."
+            explanation: "Sai vì scheduler không dùng tổng số core vật lý chưa sử dụng mà trừ cả phần hệ thống/kubelet (system-reserved, kube-reserved) để lấy allocatable và đối chiếu với requests."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một Pod API hiển thị Running nhưng readiness probe liên tục thất bại trong lúc nạp dữ liệu. Với Service thông thường chọn Pod này bằng nhãn, điều gì xảy ra khi chưa đạt readiness?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pod không được chọn làm endpoint sẵn sàng của Service tới khi probe đạt."
+            explanation: "Đúng vì readinessProbe quyết định trạng thái Ready của Pod; khi probe thất bại, EndpointSlice/Endpoints controller loại IP của Pod khỏi danh sách endpoint sẵn sàng của Service để tránh gửi traffic vào Pod chưa nạp xong dữ liệu."
+          - id: "B"
+            answer: "Container bị kubelet khởi động lại ngay khi readiness probe thất bại."
+            explanation: "Sai vì readinessProbe thất bại không kích hoạt khởi động lại container; hành động restart container do livenessProbe (hoặc startupProbe) thất bại đảm nhiệm."
+          - id: "C"
+            answer: "Deployment xóa Pod tức thời và giảm số replica mong muốn xuống."
+            explanation: "Sai vì Deployment không xóa Pod hay tự giảm spec.replicas chỉ vì một Pod chưa vượt qua readiness probe."
+          - id: "D"
+            answer: "Service vẫn chuyển yêu cầu đến Pod vì trạng thái Pod đang là Running."
+            explanation: "Sai vì pha Running chỉ nghĩa là Pod đã được gán node và container đã khởi chạy, Service mặc định vẫn không chuyển lưu lượng tới Pod chưa Ready (trừ trường hợp cấu hình publishNotReadyAddresses: true)."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một Pod ở namespace default cần gọi Service tên orders tại cổng 8080 trong namespace billing; cluster dùng miền DNS mặc định cluster.local. Tên DNS nào xác định đúng Service đích mà không phụ thuộc địa chỉ IP của Pod?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "orders.default.svc.cluster.local vì client đang ở namespace default."
+            explanation: "Sai vì orders.default.svc.cluster.local trỏ tới namespace default, nơi không chứa Service orders đang nằm ở namespace billing."
+          - id: "B"
+            answer: "orders vì DNS sẽ tìm Service có tên trùng trên mọi namespace."
+            explanation: "Sai vì tên ngắn orders chỉ phân giải trong chính namespace của Pod gọi (default) nhờ search domain nội bộ, không tự tìm kiếm sang các namespace khác."
+          - id: "C"
+            answer: "localhost vì các Pod trong cluster cùng chia sẻ địa chỉ loopback."
+            explanation: "Sai vì mỗi Pod có network namespace và địa chỉ loopback localhost riêng biệt, chỉ truy cập được các container nằm trong cùng một Pod."
+          - id: "D"
+            answer: "orders.billing.svc.cluster.local vì Service thuộc namespace billing."
+            explanation: "Đúng vì chuẩn DNS đầy đủ (FQDN) cho Service trong Kubernetes có dạng <service-name>.<namespace>.svc.cluster.local, nên gọi orders.billing.svc.cluster.local từ default sẽ định tuyến chính xác tới Service orders ở namespace billing."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "StatefulSet, Lưu trữ, RollingUpdate và Autoscaling"
+    questions:
+      - index: 0
+        question: "Nhóm dữ liệu cần chạy ba replica của một hệ thống có trạng thái; mỗi replica cần danh tính mạng ổn định và một PVC riêng vẫn tồn tại khi Pod được thay thế. Loại workload nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Deployment kết hợp emptyDir để giữ dữ liệu riêng khi Pod đổi node."
+            explanation: "Sai vì các Pod của Deployment dùng tên ngẫu nhiên, chia sẻ chung mẫu volume và emptyDir sẽ mất toàn bộ dữ liệu khi Pod bị xóa hoặc chuyển sang node khác."
+          - id: "B"
+            answer: "DaemonSet kết hợp hostPath để mỗi bản sao có tên mạng cố định."
+            explanation: "Sai vì DaemonSet chạy một bản sao trên mỗi node chứ không quản lý bộ ba định danh tuần tự ổn định (-0, -1, -2), còn hostPath gắn chặt dữ liệu vào ổ đĩa cục bộ của từng node."
+          - id: "C"
+            answer: "StatefulSet dùng volumeClaimTemplates để mỗi bản sao có PVC riêng."
+            explanation: "Đúng vì StatefulSet cấp định danh và DNS ổn định theo chỉ số (<pod>-0, <pod>-1...) đồng thời volumeClaimTemplates tự động tạo PVC riêng cho từng thứ tự Pod và giữ lại PVC khi Pod bị thay thế."
+          - id: "D"
+            answer: "Job dùng PersistentVolume chung để duy trì thứ tự bản sao khởi động."
+            explanation: "Sai vì Job dành cho tác vụ chạy hữu hạn đến khi hoàn tất (batch), không dùng để duy trì các dịch vụ có trạng thái chạy liên tục với PVC riêng theo từng replica."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một Pod cần gắn PVC đã Bound với PV nằm trên ổ đĩa chỉ hỗ trợ vùng A, nhưng Pod dự kiến chạy tại vùng B và không thể gắn volume. Cần kiểm tra yếu tố nào trước tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quyền RBAC đọc PVC của ServiceAccount khi container vừa khởi động."
+            explanation: "Sai vì thao tác gắn block/network volume của PV lên node do kubelet và CSI driver thực hiện ở tầng hạ tầng node, không phải do quyền RBAC đọc PVC của ServiceAccount bên trong container."
+          - id: "B"
+            answer: "Tùy chọn mở rộng dung lượng của StorageClass đang dùng cho volume."
+            explanation: "Sai vì tùy chọn mở rộng dung lượng (allowVolumeExpansion) chỉ quyết định có tăng kích thước PVC được hay không, không giải quyết xung đột vùng khả dụng giữa PV và node."
+          - id: "C"
+            answer: "Ràng buộc topology của PV với vùng mà volume có thể được gắn."
+            explanation: "Đúng vì ổ đĩa theo vùng có ràng buộc nodeAffinity (topology) gắn với vùng A; Pod chạy ở vùng B không thể mount volume đó nên cần kiểm tra ràng buộc topology của PV/StorageClass (như WaitForFirstConsumer) và lịch đặt Pod."
+          - id: "D"
+            answer: "Nhãn của Service selector đối với những Pod đang sử dụng PVC."
+            explanation: "Sai vì nhãn selector của Service chỉ phục vụ định tuyến lưu lượng mạng tới Pod, không liên quan đến quá trình scheduler chọn node hay gắn PersistentVolume."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Deployment có tám replica và RollingUpdate cấu hình maxUnavailable bằng 2, maxSurge bằng 1. Phát biểu nào mô tả đúng các giới hạn này trong quá trình cập nhật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tối đa một replica tạm không sẵn sàng, và tạo thêm hai Pod trên mức tám."
+            explanation: "Sai vì đề bài cấu hình maxUnavailable là 2 và maxSurge là 1, lựa chọn này đảo ngược giá trị của hai tham số."
+          - id: "B"
+            answer: "Tối đa hai replica tạm không sẵn sàng, và thêm một Pod trên mức tám."
+            explanation: "Đúng vì với replicas = 8, maxUnavailable: 2 bảo đảm luôn có ít nhất 6 Pod sẵn sàng (tối đa 2 Pod không khả dụng) và maxSurge: 1 cho phép tổng số Pod tối đa trong lúc rollout lên tới 9 (thêm 1 Pod vượt mức 8)."
+          - id: "C"
+            answer: "Chỉ hai replica được chạy cùng lúc, và một Pod dự phòng được giữ lại."
+            explanation: "Sai vì cả hai tham số chỉ giới hạn độ lệch so với replicas = 8 (tối thiểu 6 sẵn sàng, tối đa 9 tổng Pod), không giới hạn cụm chỉ được chạy 2 replica."
+          - id: "D"
+            answer: "Mỗi đợt bắt buộc xóa hai Pod cũ rồi mới tạo một Pod thay thế."
+            explanation: "Sai vì Kubernetes điều chỉnh song song các ReplicaSet cũ và mới miễn sao thỏa mãn đồng thời cả hai biên maxUnavailable và maxSurge, không bắt buộc xóa cố định 2 rồi tạo 1 theo từng bước cứng nhắc."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một dịch vụ worker tiêu thụ hàng đợi; hàng đợi tăng rất nhanh nhưng mức CPU Pod thấp do phải chờ I/O. HPA hiện chỉ theo CPU không tăng replica. Hướng đánh giá nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng CPU limit của Pod để HPA tự đo được số thông điệp đang chờ."
+            explanation: "Sai vì limits CPU chỉ là ngưỡng trần tài nguyên của container, không cung cấp thông tin độ dài hàng đợi cho HPA đọc."
+          - id: "B"
+            answer: "Giảm CPU request xuống rất thấp để HPA bắt buộc tạo Pod mới."
+            explanation: "Sai vì ép giảm requests CPU xuống quá thấp có thể khiến Pod bị đặt lịch chồng chất lên node quá tải và vẫn không phản ánh chính xác áp lực tồn đọng của hàng đợi khi tải I/O biến động."
+          - id: "C"
+            answer: "Tăng số readiness probe để HPA tính lượng tác vụ theo tốc độ HTTP."
+            explanation: "Sai vì readiness probe là kiểm tra nhị phân (sẵn sàng/chưa sẵn sàng) do kubelet gọi, không xuất ra metric thông lượng công việc để HPA tính toán số replica."
+          - id: "D"
+            answer: "Dùng metric phản ánh hàng đợi và kiểm tra khả năng cấp thêm node."
+            explanation: "Đúng vì workload nghẽn I/O cần HPA mở rộng theo custom/external metric phản ánh trực tiếp độ sâu hoặc độ trễ hàng đợi, đồng thời phải kiểm tra xem cluster có đủ năng lực node (hoặc Cluster Autoscaler) cho các Pod mới hay không."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "RBAC, NetworkPolicy và Khắc phục sự cố Pod"
+    questions:
+      - index: 0
+        question: "Một ServiceAccount của pipeline chỉ cần sửa Deployment ở namespace dev mà không được thay tài nguyên ở namespace prod. Cách cấp quyền nào phù hợp nguyên tắc tối thiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ClusterRoleBinding gắn cluster-admin để ServiceAccount sửa Deployment."
+            explanation: "Sai vì ClusterRoleBinding gắn cluster-admin cấp toàn quyền trên toàn bộ cluster bao gồm cả namespace prod, vi phạm nghiêm trọng nguyên tắc đặc quyền tối thiểu."
+          - id: "B"
+            answer: "NetworkPolicy cho phép ServiceAccount kết nối tới Kubernetes API."
+            explanation: "Sai vì NetworkPolicy chỉ kiểm soát luồng gói tin mạng L3/L4, không cấp quyền thao tác API RBAC trên tài nguyên Kubernetes như Deployment."
+          - id: "C"
+            answer: "RoleBinding trỏ tới cluster-admin để có mọi quyền trong namespace dev."
+            explanation: "Sai vì gắn cluster-admin qua RoleBinding trong dev tuy giới hạn ở dev nhưng lại cho phép pipeline xóa namespace, đọc toàn bộ Secret và tạo mọi tài nguyên thay vì chỉ sửa Deployment."
+          - id: "D"
+            answer: "Role cấp patch/update Deployment tại dev, gắn bằng RoleBinding."
+            explanation: "Đúng vì tạo Role trong namespace dev chỉ cấp động từ get/patch/update (hoặc list) trên tài nguyên deployments và gắn qua RoleBinding giới hạn chặt quyền theo đúng đối tượng và namespace cần thiết."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Nhóm bảo mật muốn chỉ cho các Pod frontend kết nối đến cổng API của Pod backend trong cùng cluster. Điều kiện nào phù hợp để Kubernetes thực thi kiểm soát mạng này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CNI hỗ trợ NetworkPolicy và ingress chỉ cho frontend vào backend."
+            explanation: "Đúng vì bản thân tài nguyên NetworkPolicy chỉ là khai báo; để thực thi chặn lưu lượng thật sự thì cluster phải sử dụng CNI plugin hỗ trợ NetworkPolicy, kèm rule ingress trên Pod backend chỉ cho phép podSelector của frontend tới đúng cổng API."
+          - id: "B"
+            answer: "Service kiểu ClusterIP tự chặn các Pod không mang nhãn frontend."
+            explanation: "Sai vì ClusterIP Service chỉ thực hiện phân giải DNS và cân bằng tải mạng (kube-proxy/eBPF), mặc định không chặn kết nối từ bất kỳ Pod nào trong cluster."
+          - id: "C"
+            answer: "Role chỉ cấp quyền get Pod frontend để kiểm soát kết nối mạng."
+            explanation: "Sai vì RBAC Role chỉ phân quyền gọi Kubernetes API Server, không kiểm soát lưu lượng TCP/UDP trực tiếp giữa các Pod."
+          - id: "D"
+            answer: "Secret trong namespace backend giúp chặn đường truyền từ Pod khác."
+            explanation: "Sai vì Secret dùng để lưu dữ liệu nhạy cảm như mật khẩu hoặc chứng chỉ, không có cơ chế lọc gói tin mạng ở tầng CNI."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một Pod liên tục hiển thị CrashLoopBackOff sau khi cập nhật image; container khởi động rồi thoát với mã khác không. Thao tác chẩn đoán nào giúp xác định nguyên nhân sát nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem log scheduler vì scheduler trực tiếp khởi động tiến trình trong Pod."
+            explanation: "Sai vì kube-scheduler chỉ chọn node cho Pod chứ không chạy container; thành phần khởi chạy container là kubelet thông qua container runtime và lỗi ứng dụng nằm trong log container."
+          - id: "B"
+            answer: "Xem sự kiện Pod và log container của lần chạy trước để tìm lỗi."
+            explanation: "Đúng vì kiểm tra sự kiện Pod (kubectl describe pod) cho thấy mã thoát (exit code), lý do dừng và probe thất bại, còn log lần chạy trước (kubectl logs --previous) cho thấy lỗi trực tiếp mà tiến trình vừa in ra trước khi thoát."
+          - id: "C"
+            answer: "Xem endpoint của Service vì Service ghi nhận mã thoát của container."
+            explanation: "Sai vì Service Endpoints chỉ liệt kê IP và cổng của các Pod sẵn sàng, không lưu trữ mã thoát hay stack trace của container bị sập."
+          - id: "D"
+            answer: "Xem trạng thái HPA vì HPA ghi nguyên nhân mọi lần thoát của Pod."
+            explanation: "Sai vì HPA chỉ lưu lịch sử tính toán metric và quyết định thay đổi số replica, không ghi nhận lý do container bị crash."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một container có giới hạn bộ nhớ 512 MiB, tiến trình tăng tiêu thụ vượt giới hạn và trạng thái lần kết thúc gần nhất ghi OOMKilled. Diễn giải nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Container bị chấm dứt do vượt giới hạn bộ nhớ mà cgroup áp dụng."
+            explanation: "Đúng vì khi limits.memory đặt là 512 MiB, kernel Linux áp đặt giới hạn đó qua cgroup; nếu tiến trình dùng vượt 512 MiB, OOM killer của kernel sẽ chấm dứt tiến trình và kubelet ghi nhận lý do OOMKilled (exit code 137)."
+          - id: "B"
+            answer: "Pod bị scheduler từ chối vì requests vượt tài nguyên còn trống."
+            explanation: "Sai vì khi Pod có requests vượt tài nguyên còn trống trên các node, Pod sẽ bị giữ ở trạng thái Pending chứ không chạy rồi kết thúc với OOMKilled."
+          - id: "C"
+            answer: "Readiness probe đánh dấu Pod chưa sẵn sàng nên kubelet xóa Pod."
+            explanation: "Sai vì readinessProbe thất bại chỉ gỡ Pod khỏi Service endpoints, hoàn toàn không chấm dứt tiến trình hay gây ra OOMKilled."
+          - id: "D"
+            answer: "Service từ chối kết nối do không còn endpoint hợp lệ cho Pod."
+            explanation: "Sai vì Service là lớp định tuyến mạng, không thể ép kết thúc tiến trình bên trong container với mã OOMKilled."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Startup Probe, CronJob, PDB và Ingress"
+    questions:
+      - index: 0
+        question: "Một ứng dụng cần 140 giây khởi tạo dữ liệu nhưng liveness probe bắt đầu sau 15 giây và liên tục khiến container khởi động lại. Cách dùng probe nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng maxSurge của Deployment để container có thêm thời gian khởi tạo."
+            explanation: "Sai vì maxSurge chỉ kiểm soát số Pod được tạo vượt mức trong lúc RollingUpdate, không kéo dài thời gian chờ khởi động cho livenessProbe của từng container."
+          - id: "B"
+            answer: "Chỉ thêm readiness probe, giữ nguyên liveness probe đang thất bại."
+            explanation: "Sai vì readinessProbe chỉ chặn traffic của Service; nếu livenessProbe vẫn chạy từ giây 15 và thất bại, kubelet vẫn sẽ tiếp tục kill và khởi động lại container trước khi ứng dụng khởi tạo xong."
+          - id: "C"
+            answer: "Thêm startup probe để trì hoãn liveness tới khi ứng dụng khởi tạo."
+            explanation: "Đúng vì startupProbe bảo vệ giai đoạn khởi động chậm (ví dụ cấu hình ngưỡng đủ cho >140 giây); trong lúc startupProbe chưa thành công, livenessProbe và readinessProbe sẽ bị vô hiệu hóa để không giết nhầm container."
+          - id: "D"
+            answer: "Thêm PodDisruptionBudget để cấm kubelet khởi động lại container."
+            explanation: "Sai vì PodDisruptionBudget chỉ bảo vệ số lượng Pod tối thiểu trước các gián đoạn tự nguyện ở mức Pod (như kubectl drain), không ngăn kubelet khởi động lại một container bị lỗi liveness probe."
+        correctAnswerId: "C"
+      - index: 1
+        question: "CronJob chạy mỗi 5 phút nhưng mỗi Job thường cần 12 phút; yêu cầu là không cho hai Job của cùng CronJob chạy đồng thời. concurrencyPolicy: Forbid có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các lịch bị bỏ qua được xếp hàng để luôn chạy bù khi Job hoàn tất."
+            explanation: "Sai vì Forbid bỏ qua hẳn lần chạy bị trùng lịch chứ không xếp hàng chờ để chạy bù tất cả các lượt đã lỡ sau khi Job cũ xong."
+          - id: "B"
+            answer: "Lượt mới bị bỏ qua khi Job cũ còn chạy, không dừng Job hiện tại."
+            explanation: "Đúng vì với concurrencyPolicy: Forbid, khi tới lịch mới mà Job trước vẫn đang chạy (chưa hoàn tất), CronJob sẽ bỏ qua không tạo Job mới và giữ nguyên Job hiện tại chạy tiếp."
+          - id: "C"
+            answer: "Mọi lịch vẫn tạo Job song song để tránh bỏ sót lần kích hoạt."
+            explanation: "Sai vì cho phép tạo nhiều Job chạy song song là hành vi của concurrencyPolicy: Allow (mặc định), trái với yêu cầu không chạy đồng thời."
+          - id: "D"
+            answer: "Job đang chạy bị thay thế bằng Job mới ở mỗi mốc lịch tiếp theo."
+            explanation: "Sai vì hủy Job đang chạy để thay bằng Job mới ở mốc lịch tiếp theo là hành vi của concurrencyPolicy: Replace, không phải Forbid."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Deployment có năm Pod khỏe mạnh, PodDisruptionBudget yêu cầu minAvailable bằng 4. Khi quản trị viên drain một node đang chứa Pod, phát biểu nào mô tả đúng tác dụng của PDB?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PDB tự tạo thêm Pod trước khi bất kỳ node nào được phép drain."
+            explanation: "Sai vì PDB không chủ động tạo thêm Pod mới trước khi drain; nó chỉ hoạt động như rào cản ở Eviction API khi có yêu cầu trục xuất tự nguyện."
+          - id: "B"
+            answer: "Eviction có thể bị chặn nếu làm số Pod khả dụng xuống dưới bốn."
+            explanation: "Đúng vì kubectl drain sử dụng Eviction API (gián đoạn tự nguyện); với 5 Pod khỏe và minAvailable: 4, nếu việc evict một Pod khiến số Pod khả dụng tụt xuống dưới 4 (chỉ còn 3), PDB sẽ từ chối lệnh eviction cho tới khi có đủ Pod thay thế khỏe mạnh."
+          - id: "C"
+            answer: "Node mất nguồn cũng không thể làm mất Pod khi PDB có hiệu lực."
+            explanation: "Sai vì PDB chỉ bảo vệ trước các gián đoạn tự nguyện (voluntary disruptions như drain hoặc nâng cấp node), không thể ngăn gián đoạn ngoài ý muốn (involuntary) như mất điện hay lỗi phần cứng node."
+          - id: "D"
+            answer: "PDB tự tăng replicas từ năm lên sáu nhằm bù trừ bảo trì node."
+            explanation: "Sai vì PDB chỉ kiểm soát ngưỡng tối thiểu cho phép bị gián đoạn, hoàn toàn không tự thay đổi spec.replicas của Deployment."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Nhóm đã tạo đối tượng Ingress có luật định tuyến host và TLS đến Service kiểu ClusterIP, nhưng cluster chưa cài thành phần xử lý Ingress. Điều gì còn thiếu để luật này được áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Service phải đổi thành ExternalName thì Ingress mới đọc được backend."
+            explanation: "Sai vì Ingress định tuyến chuẩn tới ClusterIP Service nội bộ của các ứng dụng trong cluster; ExternalName dùng để ánh xạ tên DNS ra ngoài cluster chứ không phải điều kiện để Ingress hoạt động."
+          - id: "B"
+            answer: "Deployment phải dùng hostNetwork để endpoint công khai được định tuyến."
+            explanation: "Sai vì các Pod backend hoàn toàn không cần hostNetwork: true để nhận lưu lượng từ Ingress; chính Ingress controller sẽ chuyển tiếp lưu lượng trong mạng cluster tới Service/Endpoints."
+          - id: "C"
+            answer: "Ingress cần một Pod cùng tên để Kubernetes tự cấu hình cân bằng tải."
+            explanation: "Sai vì Kubernetes không tự biến tài nguyên Ingress thành bộ cân bằng tải chỉ dựa vào tên Pod nếu thiếu controller theo dõi và hiện thực hóa các quy tắc đó."
+          - id: "D"
+            answer: "Cần Ingress controller để thực thi các quy tắc định tuyến và TLS."
+            explanation: "Đúng vì Ingress chỉ là tài nguyên API khai báo luật định tuyến HTTP/HTTPS và TLS; cluster bắt buộc phải có một Ingress controller (như NGINX, Traefik, Envoy...) đang chạy để đọc các đối tượng Ingress và cấu hình proxy/load balancer tương ứng."
+        correctAnswerId: "D"

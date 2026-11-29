@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "State Machine, Phê duyệt và Quyền theo đối tượng"
+    questions:
+      - index: 0
+        question: "API nhận request đổi trạng thái đơn hàng sang `Approved`. Backend nên xác định transition hợp lệ bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra trạng thái cũ trong giao diện rồi tin giá trị hidden field gửi lên."
+            explanation: "Sai vì người dùng có thể sửa hidden field hoặc gọi thẳng API với trạng thái cũ giả mạo, làm bỏ qua các bước kiểm tra trạng thái thật."
+          - id: "B"
+            answer: "Tải trạng thái từ server và kiểm tra transition theo state machine."
+            explanation: "Đúng vì backend là nguồn chân lý (source of truth): phải đọc trạng thái hiện tại từ cơ sở dữ liệu trong transaction và chỉ cho phép chuyển sang `Approved` nếu cặp `(current_state -> Approved)` hợp lệ trong state machine."
+          - id: "C"
+            answer: "Cho phép mọi transition nếu request có chữ ký hợp lệ của người dùng đăng nhập."
+            explanation: "Sai vì xác thực danh tính hoặc chữ ký request chỉ chứng minh ai gửi yêu cầu, không thay thế việc kiểm tra tính hợp lệ của bước chuyển trạng thái nghiệp vụ."
+          - id: "D"
+            answer: "Chấp nhận trạng thái client gửi nếu user có quyền gọi endpoint cập nhật đơn."
+            explanation: "Sai vì có quyền gọi endpoint không đồng nghĩa với việc được nhảy cóc qua các trạng thái (ví dụ từ `Draft` hoặc `Cancelled` thẳng sang `Approved`)."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Yêu cầu mua hàng đã được duyệt nhưng người tạo sửa số tiền trước khi thực thi. Cách bảo vệ quyết định phê duyệt phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ trạng thái Approved và chỉ ghi nhận số tiền mới trong audit log."
+            explanation: "Sai vì vẫn giữ trạng thái `Approved` cho phép thực thi số tiền chưa từng được người phê duyệt đồng ý, chỉ ghi log không ngăn được gian lận."
+          - id: "B"
+            answer: "Cho phép sửa số tiền nếu người tạo vẫn giữ role Requester trên hệ thống."
+            explanation: "Sai vì role `Requester` chỉ cho phép khởi tạo hoặc sửa bản nháp trước khi duyệt; sửa sau khi đã duyệt làm sai lệch phạm vi phê duyệt."
+          - id: "C"
+            answer: "Chỉ khóa nút sửa trên giao diện cho tới khi bộ phận tài chính thực thi."
+            explanation: "Sai vì ẩn hoặc vô hiệu hóa nút ở frontend không chặn được việc kẻ tấn công gọi thẳng API cập nhật trên backend."
+          - id: "D"
+            answer: "Gắn phê duyệt với phiên bản dữ liệu; thay đổi thì duyệt lại."
+            explanation: "Đúng vì ràng buộc bản ghi phê duyệt với snapshot/version hoặc hash của các trường trọng yếu (số tiền, người nhận); mọi chỉnh sửa sau duyệt phải làm mất hiệu lực phê duyệt cũ và chuyển về quy trình duyệt lại (hoặc từ chối sửa ở backend)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "API hủy đơn nhận `orderId` từ client. Kiểm tra nào ngăn IDOR hiệu quả nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ẩn orderId trên giao diện và dùng UUID khó đoán cho các đơn hàng."
+            explanation: "Sai vì UUID chỉ làm giảm khả năng dò mù (security by obscurity) chứ không chặn được IDOR nếu `orderId` bị rò rỉ qua log, URL hoặc thông báo."
+          - id: "B"
+            answer: "Xác minh user có role Customer trước khi xử lý mọi orderId được gửi."
+            explanation: "Sai vì kiểm tra role ở mức endpoint (function-level) không ngăn một `Customer` truyền `orderId` của `Customer` khác."
+          - id: "C"
+            answer: "Kiểm tra order tồn tại và trạng thái Pending trước khi hủy."
+            explanation: "Sai vì kiểm tra sự tồn tại và trạng thái đơn chưa xác minh người gọi hiện tại có quyền sở hữu/tác động lên đơn hàng đó hay không."
+          - id: "D"
+            answer: "Tải đơn trong tenant hợp lệ và kiểm tra quyền hủy trên chính đơn."
+            explanation: "Đúng vì chống IDOR/BOLA đòi hỏi object-level authorization: truy vấn bản ghi gắn chặt với `tenantId` của ngữ cảnh hiện tại và kiểm tra chủ sở hữu/quyền hủy của actor trên chính bản ghi đơn hàng đó."
+        correctAnswerId: "D"
+      - index: 3
+        question: "API cập nhật hồ sơ cho phép client gửi thêm `creditLimit` và `riskStatus`. Cách sửa nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép mọi field nhưng chỉ ghi nhận thay đổi nhạy cảm trong audit log."
+            explanation: "Sai vì việc chấp nhận thay đổi tự ý hai trường đặc quyền là lỗ hổng mass assignment nghiêm trọng, ghi audit log sau khi đã lưu sai không ngăn được thiệt hại."
+          - id: "B"
+            answer: "Ẩn hai field khỏi response để client không biết chúng tồn tại trong model."
+            explanation: "Sai vì ẩn khỏi response không ngăn kẻ tấn công đoán tên trường phổ biến (hoặc đọc từ API docs/mã nguồn cũ) và gửi lên trong request body."
+          - id: "C"
+            answer: "Dùng allowlist field và lệnh riêng cho thuộc tính đặc quyền ở backend."
+            explanation: "Đúng vì cần dùng DTO đầu vào riêng chỉ chứa các trường được phép chỉnh sửa (allowlist) ở backend, đồng thời tách việc đổi `creditLimit`/`riskStatus` thành command/endpoint riêng có kiểm tra quyền quản trị và quy trình phê duyệt."
+          - id: "D"
+            answer: "Bind toàn bộ JSON vào entity rồi loại các field lạ ở tầng giao diện."
+            explanation: "Sai vì kẻ tấn công có thể gọi trực tiếp API bỏ qua giao diện và việc bind thẳng JSON vào domain entity dễ dính mass assignment."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nhân viên có thể tạo và tự duyệt yêu cầu hoàn ứng vì có cả hai role. Kiểm soát nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu hai request dùng hai session khác nhau dù cùng một tài khoản."
+            explanation: "Sai vì cùng một nhân viên chỉ cần đăng nhập trên hai trình duyệt để có hai session khác nhau và vẫn tự duyệt được yêu cầu của chính mình."
+          - id: "B"
+            answer: "So sánh người tạo và người duyệt theo cùng principal."
+            explanation: "Đúng vì nguyên tắc phân tách nhiệm vụ (Segregation of Duties - SoD) bắt buộc backend kiểm tra `approverPrincipalId != requesterPrincipalId` ở bước phê duyệt chứ không chỉ kiểm tra xem người gọi có role Approver hay không."
+          - id: "C"
+            answer: "Chỉ kiểm tra role Approver ở endpoint duyệt và tin assignment hiện có."
+            explanation: "Sai vì khi một người nắm giữ đồng thời cả role Requester và Approver, việc chỉ kiểm tra role Approver vẫn cho phép họ tự duyệt yêu cầu do chính mình tạo."
+          - id: "D"
+            answer: "Ghi cảnh báo sau khi duyệt để quản lý rà soát các trường hợp trùng người."
+            explanation: "Sai vì cảnh báo hậu kiểm không ngăn chặn được khoản hoàn ứng tự duyệt được giải ngân ngay lập tức."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một quy trình cần hai người phê duyệt độc lập nhưng một nhân viên dùng hai tài khoản để chiếm cả hai bước. Cần ràng buộc theo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai vai trò phân quyền khác nhau giữa hai tài khoản duyệt."
+            explanation: "Sai vì nếu hai tài khoản vẫn thuộc về cùng một cá nhân ngoài đời thực thì việc gán hai role khác nhau vẫn không tạo ra sự phê duyệt độc lập."
+          - id: "B"
+            answer: "Danh tính nhân sự duy nhất thay vì từng tài khoản đăng nhập."
+            explanation: "Đúng vì ràng buộc kiểm soát phân tách (four-eyes / dual control) phải gắn với định danh con người duy nhất (như `employeeId` hoặc định danh từ SSO/HR directory) để ngăn một người dùng nhiều tài khoản phụ vượt qua kiểm soát."
+          - id: "C"
+            answer: "Tên đăng nhập khác nhau và hai phiên đăng nhập không dùng chung cookie."
+            explanation: "Sai vì tên đăng nhập và cookie riêng chỉ phân biệt tài khoản/phiên kỹ thuật, một nhân viên có hai tài khoản hoàn toàn vượt qua được kiểm tra này."
+          - id: "D"
+            answer: "Địa chỉ IP khác nhau để xác định hai người phê duyệt riêng biệt."
+            explanation: "Sai vì một người có thể đổi mạng/VPN để có hai IP khác nhau, trong khi hai người khác nhau ngồi cùng văn phòng lại có thể dùng chung một IP NAT."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Business Invariants về Giá, Quota, Tồn kho và Tiền tệ"
+    questions:
+      - index: 0
+        question: "Client gửi `unitPrice` thấp hơn giá đã báo khi xác nhận thanh toán. Nguồn giá nào nên được backend sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá cache tại gateway vì gateway nhận request trước các service khác."
+            explanation: "Sai vì cache tại gateway có thể bị trễ cập nhật so với giá gốc hoặc không gắn với báo giá hợp lệ dành cho đơn hàng đang xử lý."
+          - id: "B"
+            answer: "Giá lịch sử của sản phẩm tại thời điểm user mở trang chi tiết lần đầu."
+            explanation: "Sai vì giá xem lúc mở trang ban đầu có thể đã hết hạn khuyến mãi hoặc khác với giá tại thời điểm chốt đơn nếu chưa tạo quote có hiệu lực."
+          - id: "C"
+            answer: "Dùng quote hoặc catalog server còn hiệu lực cho order."
+            explanation: "Đúng vì backend phải bỏ qua đơn giá do client gửi lên và tự tính tổng tiền dựa trên bảng giá catalog hiện hành hoặc bản ghi quote đã ký/còn hạn lưu phía server."
+          - id: "D"
+            answer: "Giá client gửi nếu tổng tiền khớp với phép nhân số lượng và đơn giá."
+            explanation: "Sai vì kẻ tấn công chỉ cần tự tính `total = qty * fakeUnitPrice` cho khớp nhau là vẫn mua được hàng với giá rẻ tùy ý."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Coupon chỉ còn một lượt nhưng hai request đồng thời cùng vượt qua bước đọc quota. Cách enforce nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trừ quota nguyên tử trong transaction khi còn lượt."
+            explanation: "Đúng vì cập nhật điều kiện nguyên tử (`UPDATE ... SET remaining = remaining - 1 WHERE coupon_id = ? AND remaining > 0`) hoặc khóa bi quan trong database transaction bảo đảm tối đa chỉ một request trừ được lượt cuối."
+          - id: "B"
+            answer: "Đọc quota trong service rồi ghi giảm sau khi cả hai request hoàn tất."
+            explanation: "Sai vì tách bước đọc và bước ghi theo mô hình check-then-act gây ra lỗ hổng race condition (TOCTOU), khiến cả hai request cùng dùng vượt quota."
+          - id: "C"
+            answer: "Tăng cache TTL để các request đồng thời dùng chung một giá trị quota."
+            explanation: "Sai vì giữ giá trị quota cũ trong cache càng lâu thì nhiều request đồng thời càng cùng đọc thấy vẫn còn lượt và cùng vượt qua bước kiểm tra."
+          - id: "D"
+            answer: "Giới hạn tốc độ tại API gateway nhưng vẫn kiểm tra quota ở bước đọc riêng."
+            explanation: "Sai vì rate limit theo lưu lượng chung không chặn được hai request hợp lệ rơi sát nhau hoặc chạy qua nhiều node đồng thời cùng vượt qua bước đọc quota không khóa."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Kho còn một sản phẩm nhưng hai đơn đồng thời cùng được xác nhận. Cách bảo vệ invariant tồn kho nào tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy job đối soát cuối ngày để hủy các đơn vượt quá số lượng tồn kho."
+            explanation: "Sai vì đối soát cuối ngày chỉ phát hiện muộn sau khi đã bán âm và có thể đã thu tiền khách hàng."
+          - id: "B"
+            answer: "Đọc tồn kho trước, rồi trừ ở transaction sau khi tạo đơn."
+            explanation: "Sai vì khi tách bước kiểm tra và bước trừ thành hai transaction rời rạc, hai đơn song song vẫn cùng thấy còn 1 sản phẩm và tạo ra tồn kho âm."
+          - id: "C"
+            answer: "Dùng atomic update hoặc lock để trừ kho có điều kiện đủ số lượng."
+            explanation: "Đúng vì cập nhật nguyên tử với điều kiện `stock >= qty` (hoặc khóa dòng `SELECT ... FOR UPDATE` trong cùng transaction) đảm bảo invariant `stock >= 0` luôn được duy trì dưới tải đồng thời."
+          - id: "D"
+            answer: "Kiểm tra tồn kho ở giao diện và từ chối đơn khi trình duyệt hiển thị zero."
+            explanation: "Sai vì kiểm tra ở trình duyệt dễ dàng bị bỏ qua bằng cách gọi thẳng API hoặc gửi request song song."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nhiều yêu cầu hoàn tiền cùng tham chiếu một payment. Invariant nào cần được enforce nguyên tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi nhân viên chỉ được tạo một refund trong một phiên đăng nhập."
+            explanation: "Sai vì nhiều nhân viên hoặc nhiều tab/request vẫn có thể tạo nhiều khoản hoàn tiền cộng dồn vượt quá số tiền đã thu."
+          - id: "B"
+            answer: "Tổng refund không vượt số tiền đã capture, kể cả phần đang giữ chỗ."
+            explanation: "Đúng vì phải khóa theo payment gốc trong transaction để kiểm tra `sum(completed_refunds + pending_refunds) + new_refund <= captured_amount`, ngăn việc hoàn tiền vượt quá số tiền đã thu."
+          - id: "C"
+            answer: "Mỗi refund phải nhỏ hơn payment gốc khi xét riêng từng request."
+            explanation: "Sai vì hai lần refund đều nhỏ hơn số tiền gốc (ví dụ mỗi lần hoàn 60% của 100$) nhưng tổng cộng lại đạt 120%, vượt quá giá trị đã thu."
+          - id: "D"
+            answer: "Mỗi request refund có ID khác nhau và amount không âm trước khi lưu."
+            explanation: "Sai vì điều kiện `amount >= 0` và ID khác nhau là hợp lệ tối thiểu cho một bản ghi nhưng không ngăn được tổng nhiều lần hoàn tiền vượt quá `captured_amount`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Hai request chuyển tiền cùng đọc một số dư rồi cùng debit, dẫn đến số dư âm. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc số dư trước transaction và tăng isolation chỉ ở truy vấn báo cáo."
+            explanation: "Sai vì đọc số dư ngoài transaction và chỉ đổi isolation của truy vấn báo cáo không bảo vệ thao tác trừ tiền đồng thời trên bảng số dư."
+          - id: "B"
+            answer: "Debit có điều kiện số dư đủ trong transaction hoặc khóa bản ghi."
+            explanation: "Đúng vì thực hiện `UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?` (hoặc khóa bi quan bản ghi tài khoản trong transaction) tuần tự hóa các thao tác trên cùng tài khoản và giữ bất biến không âm."
+          - id: "C"
+            answer: "Kiểm tra số dư trong cache rồi ghi hai debit bằng request riêng biệt."
+            explanation: "Sai vì cache không đồng bộ tức thời với transaction database, khiến các request song song vẫn vượt qua bước kiểm tra và làm âm số dư."
+          - id: "D"
+            answer: "Retry mọi lỗi ghi dữ liệu mà không đọc lại số dư hiện tại."
+            explanation: "Sai vì retry mà không đánh giá lại số dư hiện tại vẫn có thể trừ tiền lặp lại hoặc làm âm tài khoản."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Client đổi `currencyCode` từ USD sang VND nhưng giữ nguyên con số amount. Backend nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác thực currency và amount như một cặp, dùng quote tỷ giá có thẩm quyền."
+            explanation: "Đúng vì giá trị tiền tệ chỉ có ý nghĩa khi gắn liền cặp `(amount, currency)` do server/quote quy định; không được phép cho client giữ nguyên con số của đồng tiền này rồi tráo sang đồng tiền giá trị nhỏ hơn."
+          - id: "B"
+            answer: "Chuyển currency sau khi thanh toán và điều chỉnh chênh lệch ở báo cáo."
+            explanation: "Sai vì lúc đã thanh toán xong với đơn vị tiền sai lệch (như 100 VND thay vì 100 USD) thì thiệt hại tài chính đã xảy ra."
+          - id: "C"
+            answer: "Chấp nhận currency mới vì amount là số nguyên và không có phần thập phân."
+            explanation: "Sai vì việc `amount` là số nguyên không chứng minh nó tương ứng đúng với đơn vị tiền tệ bị đổi sang."
+          - id: "D"
+            answer: "Tự suy ra currency theo locale trình duyệt rồi giữ nguyên amount client gửi."
+            explanation: "Sai vì người dùng có thể đổi header `Accept-Language`/locale trình duyệt để trả 100 đơn vị tiền có mệnh giá thấp cho mặt hàng trị giá 100 USD."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Các service tính phí bằng số thực và làm tròn khác nhau. Cách nào giảm sai lệch có thể bị khai thác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu tổng tiền dạng chuỗi để tránh database tự chuyển đổi kiểu số."
+            explanation: "Sai vì lưu dạng chuỗi chỉ giải quyết lưu trữ chứ các service vẫn phải chuyển sang kiểu số để cộng trừ và vẫn sai lệch nếu dùng float/double."
+          - id: "B"
+            answer: "Làm tròn từng thành phần theo locale của client trước khi gửi backend."
+            explanation: "Sai vì quy tắc làm tròn tài chính phải thống nhất ở backend chứ không phụ thuộc vào locale hay tính toán phía client."
+          - id: "C"
+            answer: "Dùng floating point ở mọi service và làm tròn riêng theo giao diện hiển thị."
+            explanation: "Sai vì biểu diễn nhị phân `float`/`double` không chính xác với số thập phân (như 0.1 + 0.2), dễ gây chênh lệch làm tròn giữa các service."
+          - id: "D"
+            answer: "Dùng decimal hoặc minor units cùng một quy tắc làm tròn được định nghĩa rõ."
+            explanation: "Đúng vì lưu và tính toán bằng số nguyên đơn vị nhỏ nhất (minor units như xu/cent) hoặc kiểu thập phân chính xác (`BigDecimal`/`DECIMAL`) kèm quy ước làm tròn thống nhất (ví dụ `HALF_EVEN`/`HALF_UP` theo quy tắc nghiệp vụ) loại bỏ sai số dấu phẩy động."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Idempotency, Webhook, Outbox/Inbox và Saga"
+    questions:
+      - index: 0
+        question: "Client timeout sau khi payment thành công rồi retry cùng idempotency key. Backend nên phản hồi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo payment mới vì request retry có một HTTP request ID khác."
+            explanation: "Sai vì mỗi lần retry sẽ tạo thêm một giao dịch trừ tiền mới nếu dựa vào HTTP request ID thay vì idempotency key."
+          - id: "B"
+            answer: "Từ chối mọi retry sau timeout để tránh phải kiểm tra trạng thái giao dịch."
+            explanation: "Sai vì client bị timeout không biết lần đầu đã thành công hay chưa; mục tiêu của idempotency là trả về đúng kết quả đã xử lý để client phục hồi an toàn."
+          - id: "C"
+            answer: "Gọi lại cổng thanh toán rồi so sánh hai kết quả sau khi hoàn tất."
+            explanation: "Sai vì gọi lại cổng thanh toán mà không dùng key nhất quán có thể làm thu tiền hai lần."
+          - id: "D"
+            answer: "Trả lại kết quả đã lưu cho key đó mà không thực hiện side effect lần nữa."
+            explanation: "Đúng vì khi nhận retry mang cùng `idempotency key` và cùng payload đã hoàn tất, backend tra bản ghi idempotency và trả lại response đã lưu mà không lặp lại tác động trừ tiền."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Cùng idempotency key được gửi lại với payload amount khác lần đầu. Cách xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo key mới tự động từ amount để request tiếp tục được thực hiện."
+            explanation: "Sai vì tự sinh key mới làm mất cơ chế chống lặp từ phía client và cho phép thực hiện giao dịch khác ý định của key gốc."
+          - id: "B"
+            answer: "Từ chối xung đột vì key đã gắn với fingerprint payload ban đầu."
+            explanation: "Đúng vì mỗi idempotency key phải gắn chặt với hash/fingerprint của tham số yêu cầu ban đầu; nếu client tái sử dụng key đó cho payload khác (như `amount` khác), backend phải trả lỗi xung đột (ví dụ HTTP 409/422)."
+          - id: "C"
+            answer: "Trả kết quả cũ nhưng ghi đè payload mới vào bản ghi idempotency hiện tại."
+            explanation: "Sai vì ghi đè payload mới vào bản ghi lịch sử làm sai lệch dấu vết kiểm toán giữa giao dịch đã thực thi và dữ liệu lưu trữ."
+          - id: "D"
+            answer: "Coi đây là request mới nếu timestamp hoặc địa chỉ IP đã thay đổi."
+            explanation: "Sai vì client retry qua mạng di động hoặc qua gateway khác hoàn toàn có thể đổi IP và có timestamp mới nhưng vẫn là dùng nhầm hoặc lạm dụng cùng một idempotency key."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Hai request đồng thời dùng cùng idempotency key và cùng payload. Cơ chế nào ngăn cả hai cùng thực thi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Claim key nguyên tử bằng unique constraint hoặc lock trong transaction."
+            explanation: "Đúng vì chèn bản ghi idempotency với `UNIQUE` constraint (theo tenant/actor + key) trước khi thực thi giúp chỉ một request thắng quyền xử lý (status `IN_PROGRESS`), request đến song song sẽ gặp conflict/chờ kết quả."
+          - id: "B"
+            answer: "Dùng UUID cho payment record nhưng không ràng buộc idempotency key."
+            explanation: "Sai vì mỗi request sẽ tự sinh một UUID payment mới nên cả hai request đồng thời vẫn tạo ra hai bản ghi thanh toán khác nhau."
+          - id: "C"
+            answer: "Chỉ khóa theo user ID ở gateway trong thời gian nhận request."
+            explanation: "Sai vì khóa ở tầng gateway cục bộ khó đồng bộ giữa nhiều instance gateway và có thể mở khóa sớm trước khi transaction database hoàn tất."
+          - id: "D"
+            answer: "Kiểm tra key trong cache rồi để từng request tự ghi kết quả sau xử lý."
+            explanation: "Sai vì cả hai request song song đều có thể cùng kiểm tra thấy cache chưa có key rồi cùng thực thi trước khi bên nào kịp ghi vào cache."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Gọi cổng thanh toán bị timeout và không rõ provider đã thu tiền hay chưa. Retry an toàn nên dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo payment intent mới để tránh chờ kết quả của lần gọi bị timeout."
+            explanation: "Sai vì tạo payment intent mới trong khi intent cũ có thể đã được provider thu tiền thành công sẽ khiến khách hàng bị trừ tiền hai lần."
+          - id: "B"
+            answer: "Retry liên tục với request ID mới cho tới khi nhận HTTP response thành công."
+            explanation: "Sai vì gửi request mới liên tục khi không kiểm tra giao dịch cũ dễ nhân bản giao dịch và gây retry storm."
+          - id: "C"
+            answer: "Dùng provider idempotency key và đối soát trạng thái trước retry."
+            explanation: "Đúng vì truyền `idempotency key` ổn định gắn với chính giao dịch đó cho cổng thanh toán (nếu provider hỗ trợ) và chủ động truy vấn trạng thái giao dịch hiện tại trước khi quyết định thử lại hay hoàn tất."
+          - id: "D"
+            answer: "Đánh dấu payment thất bại ngay khi client timeout rồi cho phép thanh toán lại."
+            explanation: "Sai vì kết luận thất bại ngay lúc timeout trong khi provider có thể đã thu tiền xong sẽ dẫn tới việc khách hàng bấm thanh toán lại và bị thu tiền đúp."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Webhook `PaymentCaptured` có thể được gửi nhiều lần. Cách xử lý nào tránh tạo nhiều tác động nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra chữ ký webhook vì chữ ký hợp lệ chứng minh event chưa xử lý."
+            explanation: "Sai vì xác minh chữ ký HMAC/chứng thư chỉ chứng minh webhook đến từ đúng provider và không bị sửa đổi, còn chính provider vẫn có thể gửi lại cùng một event hợp lệ nhiều lần."
+          - id: "B"
+            answer: "Dựa vào timestamp để bỏ mọi webhook đến sau event đầu tiên của payment."
+            explanation: "Sai vì cùng một payment có thể phát sinh nhiều loại event hợp lệ nối tiếp (như captured rồi refunded) và các webhook có thể đến lệch thứ tự thời gian."
+          - id: "C"
+            answer: "Từ chối webhook trùng theo IP nguồn mà không lưu event identifier."
+            explanation: "Sai vì webhook hợp lệ gửi lại từ cùng dải IP của provider vẫn cần được nhận diện trùng dựa trên `event_id` duy nhất."
+          - id: "D"
+            answer: "Ghi event ID duy nhất cùng side effect trong transaction."
+            explanation: "Đúng vì lưu `event_id` với ràng buộc `UNIQUE` (kết hợp kiểm tra chuyển trạng thái hợp lệ) trong cùng database transaction với cập nhật nghiệp vụ bảo đảm event lặp chỉ được xử lý đúng một lần."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Database đã cập nhật Order nhưng publish event thất bại. Mẫu thiết kế nào giúp đồng bộ trạng thái và sự kiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cron quét bảng Order và suy ra mọi event cần gửi từ trạng thái hiện tại."
+            explanation: "Sai vì quét trạng thái cuối có thể bỏ sót các bước chuyển trung gian hoặc gửi trùng nếu không có bảng outbox theo dõi từng sự kiện cần phát."
+          - id: "B"
+            answer: "Ghi thay đổi nghiệp vụ và outbox record trong cùng database transaction."
+            explanation: "Đúng vì Transactional Outbox Pattern bảo đảm tính nguyên tử: nếu database commit thành công thì bản ghi event trong bảng outbox chắc chắn tồn tại để worker/CDC đọc và publish ra message broker."
+          - id: "C"
+            answer: "Đặt hai thao tác trong cùng một HTTP request để chúng thành transaction phân tán."
+            explanation: "Sai vì nằm trong cùng một HTTP request không tạo ra giao dịch ACID nguyên tử giữa cơ sở dữ liệu quan hệ và message broker bên ngoài."
+          - id: "D"
+            answer: "Publish event trước rồi cập nhật Order nếu broker xác nhận nhận message."
+            explanation: "Sai vì nếu publish event thành công nhưng bước cập nhật database sau đó thất bại thì hệ thống vẫn bị lệch dữ liệu theo chiều ngược lại (phantom event)."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Consumer xử lý message thành công nhưng ACK bị mất, broker gửi lại message. Cách nào tránh side effect lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng inbox hoặc deduplication record nguyên tử với thay đổi nghiệp vụ."
+            explanation: "Đúng vì dưới cơ chế giao hàng at-least-once của broker, consumer phải ghi `message_id`/`event_id` vào bảng Inbox/deduplication (có unique constraint) trong cùng transaction với cập nhật dữ liệu để bỏ qua an toàn các bản gửi lại."
+          - id: "B"
+            answer: "Tắt redelivery của broker và bỏ message khi consumer không ACK đúng hạn."
+            explanation: "Sai vì tắt redelivery sẽ làm mất vĩnh viễn message mỗi khi consumer gặp lỗi tạm thời hoặc restart giữa chừng."
+          - id: "C"
+            answer: "Dùng timestamp message để loại mọi message đến sau một khoảng thời gian ngắn."
+            explanation: "Sai vì lọc theo thời gian không phân biệt được message gửi lại do mất ACK với message mới hợp lệ, đồng thời dễ làm rơi các message bị trễ hợp pháp."
+          - id: "D"
+            answer: "ACK trước khi xử lý để broker không gửi lại trong mọi trường hợp."
+            explanation: "Sai vì ACK trước khi xử lý sẽ làm mất dữ liệu nếu consumer bị sập hoặc lỗi database ngay sau khi gửi ACK."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Consumer nhận `OrderCancelled` version 8 rồi nhận event `OrderApproved` version 7 muộn. Nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa order về trạng thái Approved rồi chạy job sửa lại khi có event mới."
+            explanation: "Sai vì để đơn hàng quay ngược về `Approved` sau khi đã hủy (`Cancelled`) có thể kích hoạt giao hàng/thanh toán sai trên đơn đã hủy."
+          - id: "B"
+            answer: "Luôn áp dụng event đến sau cùng vì thứ tự nhận là thứ tự nghiệp vụ."
+            explanation: "Sai vì trong hệ thống phân tán, mạng hoặc phân vùng hàng đợi có thể làm message đến lệch thứ tự phát sinh thực tế."
+          - id: "C"
+            answer: "Dùng timestamp máy gửi để ghi đè trạng thái bất kể version của order."
+            explanation: "Sai vì đồng hồ giữa các máy gửi có thể lệch (clock skew) và timestamp không phản ánh chặt chẽ thứ tự nhân quả như số version đơn điệu của thực thể."
+          - id: "D"
+            answer: "So sánh version và bỏ event cũ hơn trạng thái hiện tại."
+            explanation: "Đúng vì lưu phiên bản/sequence tăng dần của thực thể (`version = 8`) và kiểm tra điều kiện `event.version > current.version` (hoặc quy tắc state machine) giúp bỏ qua an toàn các event cũ đến muộn."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Saga đã trừ tiền nhưng bước cấp kho thất bại và thao tác hoàn tiền cũng timeout. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu saga hoàn tất vì bước cấp kho đã báo lỗi vĩnh viễn."
+            explanation: "Sai vì nếu đóng saga mà chưa hoàn tiền xong thì tiền của khách hàng vẫn bị giữ oan dù đơn hàng thất bại."
+          - id: "B"
+            answer: "Lưu compensation pending để retry và đối soát tới khi hoàn tất."
+            explanation: "Đúng vì giao dịch bù trừ (compensation) trong Saga phải được lưu trạng thái bền vững (`COMPENSATION_PENDING`) để thử lại theo backoff với idempotency key ổn định và đẩy cảnh báo/đối soát nếu vượt ngưỡng retry cho đến khi hoàn tiền xong."
+          - id: "C"
+            answer: "Gửi lệnh hoàn tiền mới với ID khác mỗi lần timeout để tăng cơ hội thành công."
+            explanation: "Sai vì đổi ID mới cho mỗi lần retry lệnh hoàn tiền có thể khiến khách hàng nhận hoàn tiền nhiều lần."
+          - id: "D"
+            answer: "Rollback database của service thanh toán để xóa dấu vết lần trừ tiền."
+            explanation: "Sai vì giao dịch thanh toán đã commit trước đó (và có thể đã gọi cổng thanh toán ngoài) không thể rollback kiểu database cục bộ và tuyệt đối không được xóa dấu vết tài chính."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Kiểm soát quyền lúc thực thi, Hạn mức và Tính nhất quán"
+    questions:
+      - index: 0
+        question: "Người dùng bị thu hồi quyền sau khi yêu cầu được duyệt nhưng trước lúc Execute chạy. Backend nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin quyết định phê duyệt cũ vì quyền đã được xác nhận khi tạo request."
+            explanation: "Sai vì trạng thái phân quyền có thể thay đổi giữa lúc duyệt và lúc thực thi (TOCTOU authorization); tin quyền cũ sẽ cho phép người đã bị thu hồi quyền vẫn thực hiện được hành động."
+          - id: "B"
+            answer: "Đánh giá lại quyền và điều kiện nghiệp vụ tại thời điểm thực thi."
+            explanation: "Đúng vì quyền hạn, tư cách thành viên tenant và các điều kiện tiên quyết có thể bị thay đổi sau bước duyệt, nên backend bắt buộc phải re-check authorization và invariants ngay tại thời điểm Execute."
+          - id: "C"
+            answer: "Chỉ kiểm tra session còn hiệu lực và user đã xác thực."
+            explanation: "Sai vì user vẫn có thể có session hợp lệ để vào hệ thống nhưng đã bị tước quyền thực hiện nghiệp vụ hoặc quyền trên đối tượng cụ thể này."
+          - id: "D"
+            answer: "Dựa vào role trong cache của bước duyệt để giữ hành vi nhất quán."
+            explanation: "Sai vì dùng role lưu cũ trong cache của bước duyệt sẽ bỏ qua quyết định thu hồi quyền mới nhất trên hệ thống."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Job nền dùng service account rộng để xử lý hành động thay mặt user đã mất quyền truy cập. Rủi ro nào cần khắc phục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra user còn active trong directory khi job chạy."
+            explanation: "Sai vì user vẫn có thể đang active trong công ty nhưng đã bị gỡ khỏi tenant, dự án hoặc đối tượng cụ thể."
+          - id: "B"
+            answer: "Tăng quyền service account để job không bị lỗi khi user rời hệ thống."
+            explanation: "Sai vì mở rộng quyền service account còn làm nặng thêm vấn đề leo thang đặc quyền (confused deputy) khi thực thi thay mặt user không còn quyền."
+          - id: "C"
+            answer: "Bỏ actor khỏi audit log vì job kỹ thuật là chủ thể thực hiện trực tiếp."
+            explanation: "Sai vì giấu danh tính người khởi phát làm mất khả năng truy vết kiểm toán khi có lạm dụng xảy ra."
+          - id: "D"
+            answer: "Giữ actor context và kiểm tra lại quyền trên object lúc chạy."
+            explanation: "Đúng vì để tránh lỗi confused deputy khi chạy bất đồng bộ, job phải mang theo danh tính thực sự (`actor/tenant context`) và xác minh lại quyền của actor đó trên từng object đích tại thời điểm chạy."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Bulk import gồm 500 dòng, trong đó có tài nguyên thuộc tenant khác. Authorization nên được thực hiện thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra quyền trên dòng đầu tiên vì các dòng thuộc cùng một batch."
+            explanation: "Sai vì kẻ tấn công có thể đặt dòng đầu tiên thuộc tenant của mình rồi chèn các dòng chứa ID của tenant khác vào phần còn lại của batch."
+          - id: "B"
+            answer: "Chấp nhận toàn bộ rồi lọc các dòng sai tenant trong báo cáo sau import."
+            explanation: "Sai vì nếu dữ liệu sai tenant đã được ghi vào hệ thống trước lúc tạo báo cáo thì tác động trái phép đã xảy ra."
+          - id: "C"
+            answer: "Kiểm tra tenant và quyền cho từng đối tượng trong batch."
+            explanation: "Đúng vì thao tác hàng loạt (bulk/batch) không được phép bỏ qua kiểm tra quyền ở cấp phần tử: từng dòng/đối tượng phải được kiểm tra phạm vi `tenantId` và quyền truy cập (hoặc từ chối toàn batch/từng dòng lỗi trước khi ghi)."
+          - id: "D"
+            answer: "Chỉ xác minh tenant của file upload rồi tin tất cả ID trong nội dung."
+            explanation: "Sai vì tài liệu upload do user tạo nên có thể chứa tham chiếu chéo tới ID tài nguyên của tenant khác."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Người dùng chia một giao dịch lớn thành nhiều giao dịch nhỏ để né ngưỡng phê duyệt. Kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gom giao dịch theo chủ thể, đối tượng và cửa sổ thời gian."
+            explanation: "Đúng vì kỹ thuật chống chia nhỏ lách ngưỡng (structuring/smurfing) tính tổng lũy kế theo `(actor, target/account, sliding/calendar window)` trong transaction để áp dụng ngưỡng phê duyệt và hạn mức trên tổng tích lũy."
+          - id: "B"
+            answer: "Chỉ tăng hạn mức của mỗi request để người dùng ít phải gửi nhiều lần."
+            explanation: "Sai vì nâng hạn mức mỗi lần còn nới lỏng thêm kiểm soát rủi ro và không ngăn được việc cộng dồn nhiều lần vượt tổng ngưỡng cho phép."
+          - id: "C"
+            answer: "Chỉ kiểm tra amount từng giao dịch vì mỗi giao dịch đều dưới ngưỡng."
+            explanation: "Sai vì đây chính là lỗ hổng cho phép người dùng chia nhỏ 10 giao dịch 9 triệu để né ngưỡng duyệt 10 triệu."
+          - id: "D"
+            answer: "Chặn mọi giao dịch liên tiếp của cùng user bất kể đối tượng và mục đích."
+            explanation: "Sai vì chặn cứng mọi giao dịch liên tiếp sẽ làm gián đoạn các thao tác hợp lệ của người dùng trong phạm vi hạn mức cho phép."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Quota rút tiền theo ngày bị vượt khi client thay timezone trong request. Nguồn thời gian nào nên được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng ngày UTC cho mọi sản phẩm dù hợp đồng quy định ngày địa phương."
+            explanation: "Sai vì áp cứng UTC khi quy định nghiệp vụ/hợp đồng dùng múi giờ nghiệp vụ khác (như `Asia/Ho_Chi_Minh`) sẽ gây lệch ngày chốt sổ; điều cốt lõi là lịch/timezone chuẩn phải do phía server quy định chứ không lấy từ client."
+          - id: "B"
+            answer: "Dùng timezone client vì người dùng cần tự chọn ngày bắt đầu hạn mức."
+            explanation: "Sai vì cho phép client truyền timezone tùy ý giúp kẻ tấn công đổi qua lại giữa các múi giờ (ví dụ UTC-12 sang UTC+14) để kéo sang ngày khác và vượt quota ngày."
+          - id: "C"
+            answer: "Dùng thời gian nhận request tại từng service mà không đồng bộ quy tắc."
+            explanation: "Sai vì nếu mỗi service dùng giờ hoặc quy tắc cắt ngày khác nhau thì hạn mức giữa các kênh sẽ mâu thuẫn."
+          - id: "D"
+            answer: "Dùng timezone và lịch nghiệp vụ do server quy định."
+            explanation: "Đúng vì mọi tính toán cửa sổ quota ngày/tháng phải dựa vào đồng hồ tin cậy và múi giờ/lịch nghiệp vụ được cấu hình phía server (hoặc gắn cố định trên hồ sơ sản phẩm/tài khoản tại server), tuyệt đối không tin timezone client gửi."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Feature flag trong production có thể tắt kiểm tra hạn mức nhưng không có audit. Kiểm soát nào cần bổ sung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép mọi operator đổi flag nhưng gửi email tổng hợp vào cuối tháng."
+            explanation: "Sai vì ai cũng có thể tắt kiểm tra hạn mức và phải đến cuối tháng mới biết qua email thì đã quá muộn để ngăn thiệt hại."
+          - id: "B"
+            answer: "Cache flag lâu hơn để thay đổi cấu hình ít ảnh hưởng các request đang chạy."
+            explanation: "Sai vì cache lâu không ngăn chặn được việc thay đổi trái phép hay thiếu dấu vết kiểm toán."
+          - id: "C"
+            answer: "Giới hạn người sửa, yêu cầu phê duyệt độc lập và audit mọi lần đổi flag."
+            explanation: "Đúng vì các cấu hình hoặc feature flag liên quan đến kiểm soát bảo mật/hạn mức cần phân quyền chặt chẽ, bắt buộc quy trình duyệt 2 người (dual control), thời hạn tự hết hiệu lực và ghi audit log bất biến ai đã đổi gì vào lúc nào."
+          - id: "D"
+            answer: "Ẩn flag khỏi dashboard và chỉ cho phép thay đổi bằng request nội bộ."
+            explanation: "Sai vì che giấu khỏi dashboard không tạo ra kiểm soát phê duyệt độc lập hay audit trail khi một tài khoản nội bộ sửa đổi."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Endpoint REST kiểm tra invariant nhưng cùng nghiệp vụ còn được gọi qua GraphQL, batch và message consumer. Cách nào bảo đảm nhất quán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt invariant tại lớp nghiệp vụ dùng chung và kiểm thử mọi entry point."
+            explanation: "Đúng vì đóng gói toàn bộ quy tắc trạng thái, phân quyền đối tượng và invariants vào domain/application service dùng chung (kèm ràng buộc ở database) bảo đảm dù request đi qua REST, GraphQL, batch hay consumer đều phải đi qua cùng một hàng rào bảo vệ."
+          - id: "B"
+            answer: "Sao chép cùng một đoạn kiểm tra vào từng controller và consumer handler."
+            explanation: "Sai vì nhân bản logic kiểm tra ở nhiều nơi rất dễ bị lệch phiên bản khi sửa nghiệp vụ và tạo kẽ hở ở entry point bị quên cập nhật."
+          - id: "C"
+            answer: "Chỉ bảo vệ REST vì các entry point nội bộ được xem là đáng tin cậy."
+            explanation: "Sai vì dữ liệu từ message queue, batch import hay GraphQL vẫn có thể bắt nguồn từ đầu vào người dùng hoặc kịch bản lỗi không lường trước."
+          - id: "D"
+            answer: "Chặn batch và consumer truy cập database trực tiếp nhưng bỏ kiểm tra service."
+            explanation: "Sai vì nếu bỏ kiểm tra ở lớp service mà batch/consumer gọi tới thì các luồng này vẫn có thể vi phạm business invariants."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Hai request cùng cập nhật một đơn dựa trên version 12. Cách nào phát hiện một request đã dùng dữ liệu cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng update theo version và xử lý conflict khi không khớp."
+            explanation: "Đúng vì cơ chế Optimistic Locking (`UPDATE orders SET ..., version = version + 1 WHERE id = ? AND version = 12`) chỉ cho phép một request cập nhật thành công (`rows_affected = 1`), request còn lại thấy `0` dòng cập nhật sẽ nhận lỗi conflict (409) thay vì âm thầm ghi đè."
+          - id: "B"
+            answer: "Cho phép ghi đè rồi đối soát sau khi cập nhật xong."
+            explanation: "Sai vì cho phép ghi đè (lost update) khiến các quyết định dựa trên dữ liệu cũ (như số dư hoặc trạng thái cũ) làm sai lệch nghiệp vụ ngay lập tức."
+          - id: "C"
+            answer: "Ghi cả hai bản cập nhật rồi dùng timestamp mới hơn để chọn kết quả."
+            explanation: "Sai vì cơ chế Last-Write-Wins dựa trên timestamp không phát hiện được dữ liệu cũ và vẫn làm mất tác động hoặc kiểm tra của bản cập nhật kia."
+          - id: "D"
+            answer: "Dùng cache để khóa đơn trong một instance ứng dụng duy nhất."
+            explanation: "Sai vì khóa trong bộ nhớ cục bộ của một instance không ngăn được hai request chạy trên hai instance khác nhau cùng cập nhật dữ liệu cũ từ database."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Bảo vệ quy trình nâng cao và Kiểm thử Logic"
+    questions:
+      - index: 0
+        question: "Coupon chỉ được dùng một lần cho mỗi user. Kiểm soát nào bảo vệ invariant khi nhiều request đến đồng thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ẩn coupon sau lần đầu người dùng bấm Apply trên giao diện mua hàng."
+            explanation: "Sai vì ẩn nút trên giao diện không ngăn người dùng gửi lại HTTP request trực tiếp qua script hoặc từ nhiều tab đồng thời."
+          - id: "B"
+            answer: "Đặt rate limit theo IP để ngăn user gửi nhiều request song song."
+            explanation: "Sai vì attacker có thể đổi IP hoặc chỉ gửi 2 request cách nhau vài mili-giây vẫn vượt qua rate limit IP nhưng lại cùng qua bước kiểm tra đọc không khóa."
+          - id: "C"
+            answer: "Kiểm tra lịch sử sử dụng ở ứng dụng rồi ghi redemption trong transaction khác."
+            explanation: "Sai vì khoảng hở giữa bước kiểm tra và bước ghi tạo ra race condition cho phép nhiều request cùng lúc vượt qua bước kiểm tra."
+          - id: "D"
+            answer: "Unique constraint theo user và coupon, kết hợp transaction redemption."
+            explanation: "Đúng vì ràng buộc `UNIQUE(user_id, coupon_id)` ở cơ sở dữ liệu kết hợp transaction thực hiện redemption bảo đảm bất kể bao nhiêu request đến đồng thời, tối đa chỉ một bản ghi sử dụng được chèn thành công."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Nhân viên sửa tài khoản ngân hàng của nhà cung cấp sau khi hóa đơn đã duyệt. Điều gì cần ràng buộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra user sửa có role Vendor Editor trước khi lưu tài khoản mới."
+            explanation: "Sai vì dù có role `Vendor Editor`, nếu thay đổi tài khoản nhận tiền mà hóa đơn đã duyệt trước đó vẫn tự động chi tiền vào tài khoản mới thì quy trình phê duyệt chi đã bị qua mặt."
+          - id: "B"
+            answer: "Giữ hóa đơn Approved và ghi tài khoản ngân hàng mới vào audit log."
+            explanation: "Sai vì giữ nguyên `Approved` cho phép tiền chuyển sang tài khoản mới chưa được người duyệt hóa đơn kiểm tra."
+          - id: "C"
+            answer: "Gắn approval với phiên bản thông tin thanh toán và yêu cầu duyệt lại khi đổi."
+            explanation: "Đúng vì quyết định phê duyệt chi phải gắn chặt với snapshot/version của số tài khoản ngân hàng đích; nếu thông tin thanh toán bị sửa sau duyệt, hệ thống phải hủy hiệu lực phê duyệt cũ hoặc giữ snapshot cũ tách biệt và bắt buộc duyệt lại."
+          - id: "D"
+            answer: "Khóa toàn bộ hồ sơ nhà cung cấp ngay khi một hóa đơn được duyệt."
+            explanation: "Sai vì khóa cứng toàn bộ hồ sơ nhà cung cấp (kể cả địa chỉ, liên hệ không liên quan) gây cản trở vận hành bình thường khi nhà cung cấp đang có nhiều hóa đơn khác nhau."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một workflow có nhiều bước và side effect không được lặp khi endpoint hoàn tất bị gọi lại. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một bản ghi workflow mới cho mỗi request hoàn tất để tách side effect."
+            explanation: "Sai vì tạo bản ghi workflow mới cho mỗi lần gọi hoàn tất thực chất sẽ nhân bản side effect lên nhiều lần."
+          - id: "B"
+            answer: "Trả HTTP 200 cho mọi request lặp mà không kiểm tra trạng thái hiện tại."
+            explanation: "Sai vì nếu chỉ trả 200 mà không kiểm tra chuyển trạng thái nguyên tử ở backend thì request thứ hai vẫn có thể kích hoạt lại side effect."
+          - id: "C"
+            answer: "Dùng transition nguyên tử và side effect idempotent cho mỗi transition."
+            explanation: "Đúng vì cập nhật trạng thái có điều kiện nguyên tử (`WHERE id = ? AND state = 'IN_PROGRESS'` chuyển sang `'COMPLETED'`) đảm bảo chỉ một request thực hiện transition, kết hợp thiết kế side effect idempotent (theo key transition) để gọi lại không gây tác động đúp."
+          - id: "D"
+            answer: "Dựa vào frontend disable nút Complete sau lần click đầu tiên."
+            explanation: "Sai vì disable nút ở trình duyệt không ngăn được request mạng bị gửi lại (retry của trình duyệt/proxy) hoặc bị gọi trực tiếp qua API."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một service tính điểm loyalty dựa trên tổng trước giảm giá dù chính sách yêu cầu số tiền thực thu. Cần sửa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính điểm từ amount thực thu theo quy tắc công bố của chương trình."
+            explanation: "Đúng vì lấy đúng giá trị thực thu đã trừ khuyến mãi/coupon từ nguồn server đáng tin cậy ngăn người dùng lạm dụng mã giảm giá 100% để cày điểm thưởng không mất tiền."
+          - id: "B"
+            answer: "Tính điểm ở từng service theo dữ liệu sẵn có rồi cộng kết quả cuối."
+            explanation: "Sai vì các service có thể nhìn thấy các phần giảm giá hoặc tổng tiền khác nhau, gây sai lệch và khó bảo đảm nhất quán với số tiền thực thu."
+          - id: "C"
+            answer: "Chỉ cập nhật công thức trên báo cáo vì điểm đã ghi không ảnh hưởng quyền lợi."
+            explanation: "Sai vì điểm loyalty thường quy đổi thành tiền/ưu đãi thật; sai công thức khi tích điểm tạo lỗ hổng thất thoát tài chính trực tiếp."
+          - id: "D"
+            answer: "Dùng subtotal do client gửi để khớp số tiền người dùng nhìn thấy."
+            explanation: "Sai vì client có thể chỉnh sửa `subtotal` gửi lên để nhận số điểm thưởng lớn tùy ý."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn kiểm thử lạm dụng state machine qua chuỗi tạo, sửa, duyệt, hủy và thực thi, phương pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ test từng endpoint độc lập với một trạng thái hợp lệ được chuẩn bị sẵn."
+            explanation: "Sai vì test đơn lẻ từng trạng thái hợp lệ bỏ sót các lỗi chuyển trạng thái trái phép hoặc chuỗi thao tác đan xen (ví dụ duyệt -> sửa -> thực thi hoặc hủy -> duyệt)."
+          - id: "B"
+            answer: "Chạy happy path trên giao diện và xác nhận các nút hiển thị đúng thứ tự."
+            explanation: "Sai vì kiểm tra happy path trên UI chỉ xác nhận luồng bình thường, không phát hiện được attacker gọi trực tiếp API ngoài thứ tự."
+          - id: "C"
+            answer: "Model-based test sinh chuỗi transition và kiểm tra invariant."
+            explanation: "Đúng vì model-based / stateful property testing sinh ra các chuỗi thao tác ngẫu nhiên hoặc đối kháng (tạo, sửa, duyệt, hủy, thực thi lặp) và kiểm tra mọi invariant nghiệp vụ đều được giữ vững sau từng bước."
+          - id: "D"
+            answer: "Kiểm tra response code của từng API mà không đọc trạng thái lưu trữ cuối."
+            explanation: "Sai vì có những lỗi logic trả về HTTP 200 hoặc 409 nhưng bên dưới database lại ghi sai trạng thái hoặc sai số dư."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Test concurrency cần tái hiện hai request cùng tranh chấp lượt cuối của quota. Cách nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng barrier đồng bộ request rồi xác minh chỉ một claim thành công."
+            explanation: "Đúng vì dùng `CountDownLatch` / `CyclicBarrier` để giữ các thread test sẵn sàng và thả cùng một thời điểm trên cơ sở dữ liệu thật giúp kích hoạt tối đa tranh chấp đồng thời và xác minh đúng 1 claim thành công, `remaining == 0`."
+          - id: "B"
+            answer: "Mock database response giống nhau cho hai request mà không chạy transaction thật."
+            explanation: "Sai vì mock phản hồi bỏ qua hoàn toàn cơ chế khóa dòng, unique constraint và isolation của database thật nên không thể kiểm chứng hành vi đồng thời thực tế."
+          - id: "C"
+            answer: "Gửi hai request tuần tự nhanh nhất có thể từ cùng một test client."
+            explanation: "Sai vì gửi tuần tự nghĩa là request thứ hai chỉ bắt đầu sau khi request thứ nhất đã hoàn tất, không tạo ra overlap đồng thời."
+          - id: "D"
+            answer: "Chạy test nhiều lần và giả định xác suất gặp race condition sẽ đủ cao."
+            explanation: "Sai vì chạy lặp không đồng bộ rất dễ bị flaky (khi pass khi fail) và không đảm bảo tái hiện chính xác điểm tranh chấp giữa bước đọc và bước ghi."
+        correctAnswerId: "A"

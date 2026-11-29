@@ -1,0 +1,1114 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Grafana Tempo và mô hình lưu trữ Trace"
+    questions:
+      - index: 0
+        question: "Grafana Tempo giải quyết những nhu cầu nào trong kiến trúc lưu trữ và truy vấn distributed traces?"
+        knowledge: "Grafana Tempo được thiết kế làm distributed tracing backend chi phí thấp, mở rộng cao bằng cách lưu trực tiếp các khối trace (block) lên object storage thay vì phụ thuộc cụm cơ sở dữ liệu đánh chỉ mục toàn văn tốn kém (như Elasticsearch hoặc Cassandra). Cần nắm khả năng tiếp nhận OTLP chuẩn, tìm kiếm theo Trace ID tốc độ cao, truy vấn thuộc tính qua TraceQL, tạo metrics/service graph và hỗ trợ multi-tenancy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt Tempo với OpenTelemetry Collector hoặc Alloy về vai trò trong pipeline tracing như thế nào?"
+        knowledge: "Phân định ranh giới giữa tầng thu thập/xử lý biên và tầng lưu trữ/truy vấn: OpenTelemetry Collector và Grafana Alloy là các telemetry pipeline agent/gateway làm nhiệm vụ nhận span, biến đổi/lọc PII, tail-sampling và export qua OTLP; còn Tempo là backend lưu trữ dài hạn, hợp nhất block lên object storage, phục vụ truy vấn TraceQL/Trace ID và tổng hợp metric từ trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả luồng trace từ ứng dụng instrument bằng OpenTelemetry đến lúc được lưu và truy vấn trong Tempo ra sao?"
+        knowledge: "Chu trình end-to-end của một trace: ứng dụng dùng OTel SDK tạo span và truyền context giữa các dịch vụ, gửi qua OTLP tới Collector/Alloy rồi tới Distributor của Tempo; Distributor băm theo trace ID để định tuyến tới Ingester ghi vào bộ nhớ và WAL; định kỳ Ingester flush thành block lên object storage để Compactor tối ưu, còn Query-frontend/Querier đọc kết hợp cả Ingester (dữ liệu mới) lẫn object storage (dữ liệu đã flush)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định các thành phần cần có trong một triển khai Tempo tối thiểu và trách nhiệm của từng thành phần như thế nào?"
+        knowledge: "Cấu trúc tối thiểu để vận hành Tempo (thường chạy ở monolithic mode -target=all): một receiver tiếp nhận trace (OTLP/Jaeger/Zipkin), bộ đệm ghi WAL và gom block trong bộ nhớ (ingester), kho lưu trữ block (local filesystem cho thử nghiệm hoặc object storage cho production), tiến trình hợp nhất/dọn block (compactor) và lớp phục vụ truy vấn (querier/query-frontend)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh chế độ monolithic với kiến trúc microservices của Tempo theo quy mô và yêu cầu vận hành ra sao?"
+        knowledge: "Đánh đổi giữa hai chế độ triển khai: monolithic mode chạy tất cả thành phần trong một binary/StatefulSet đơn giản về cấu hình và networking, phù hợp tải nhỏ hoặc môi trường dev/staging; microservices (distributed) mode tách distributor, ingester, querier, query-frontend, compactor và metrics-generator thành các service độc lập để scale riêng biệt theo tải đọc/ghi và cô lập sự cố ở quy mô lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn mô hình triển khai Tempo cho môi trường development, staging và production dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí chọn kiến trúc theo môi trường: dev ưu tiên đơn giản, tiết kiệm tài nguyên (monolithic với local storage hoặc bucket nhỏ); staging cần phản ánh cấu trúc tương đồng production (ít nhất bật object storage và luồng Collector giống thật để kiểm tra config/permissions); production căn cứ vào ingestion throughput, SLA độ sẵn sàng, nhu cầu tách tải query/ingest và multi-tenancy để chọn scalable binary hoặc distributed microservices."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Object storage đáp ứng những yêu cầu nào về khả năng mở rộng, độ bền và chi phí trong kiến trúc lưu trữ trace của Tempo?"
+        knowledge: "Lý do Tempo đặt object storage làm nguồn chân lý duy nhất (single source of truth): object storage (S3, GCS, Azure Blob) cung cấp độ bền dữ liệu cao (multi-AZ replication sẵn có), khả năng mở rộng dung lượng gần như vô hạn mà không cần quản lý sharding hay disk rebalance trên node lưu trữ, và chi phí mỗi GB thấp hơn nhiều so với SSD gắn trực tiếp hay cụm NoSQL đánh chỉ mục toàn bộ thuộc tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt nơi tiếp nhận trace, nơi lưu dữ liệu bền vững và nơi thực hiện truy vấn trong kiến trúc Tempo ra sao?"
+        knowledge: "Tách biệt ba mặt phẳng chức năng trong Tempo: tầng tiếp nhận (Distributor) là stateless, nhận OTLP và phân phối theo hash ring; tầng đệm và lưu trữ (Ingester với WAL tạm thời làm bộ đệm ngắn hạn trước khi flush thành block bất biến lên Object Storage — nơi giữ dữ liệu bền vững dài hạn, do Compactor bảo trì); tầng truy vấn (Query-frontend và Querier) là stateless đọc dữ liệu để trả kết quả TraceQL/Trace ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá những yêu cầu về độ bền, khả năng mở rộng và chi phí khi chọn Tempo làm trace backend như thế nào?"
+        knowledge: "Khung đánh giá phù hợp công nghệ: Tempo tối ưu cho khối lượng span lớn với chi phí lưu trữ thấp nhờ không đánh chỉ mục ngược toàn phần (full inverted index), đảm bảo độ bền qua WAL kết hợp replication factor ở ingester và object storage; tuy nhiên cần đánh đổi tốc độ tìm kiếm ad-hoc trên khoảng thời gian dài (phải quét block/parquet) và phụ thuộc vào thiết kế cache, query-frontend cũng như sampling hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định các phụ thuộc hạ tầng cần chuẩn bị trước khi triển khai Tempo production ra sao?"
+        knowledge: "Checklist hạ tầng bắt buộc cho Tempo production: hệ thống object storage tương thích S3/GCS/Azure kèm credential/IAM role bảo mật; đĩa nhanh (SSD/NVMe PersistentVolume) cho WAL của Ingester và thư mục làm việc của Compactor; dịch vụ memberlist gossip nội bộ giữa các pod; bộ nhớ đệm phân tán (Memcached/Redis) nếu cần tăng tốc query; cùng Prometheus/Mimir nếu bật metrics-generator và Grafana làm giao diện truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn giữa lưu trữ local phục vụ thử nghiệm và object storage phục vụ production theo những yêu cầu nào?"
+        knowledge: "Giới hạn của local backend so với object storage: local storage chỉ lưu block trên đĩa cục bộ của một node nên không thể chia sẻ giữa nhiều replica querier/compactor, dễ mất dữ liệu khi hỏng đĩa/pod và không scale ngang được — chỉ phù hợp chạy thử nghiệm đơn lẻ; production bắt buộc dùng object storage tập trung để hỗ trợ nhiều replica stateless cùng đọc/ghi và bảo đảm độ bền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ mô tả các loại dữ liệu và metadata được lưu trong block của Tempo như thế nào?"
+        knowledge: "Cấu trúc một block bất biến trong Tempo (đặc biệt định dạng vParquet): chứa tệp dữ liệu span lưu theo cột nén (data.parquet) giúp đọc chọn lọc theo thuộc tính, tệp metadata (meta.json) mô tả phạm vi thời gian (min/max time), định dạng block, tổng số trace/object và tenant ID, cùng dữ liệu chỉ mục/bloom filter phục vụ định vị nhanh trace ID hoặc thu hẹp vùng quét."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích vai trò của block format và index trong việc truy vấn trace từ object storage ra sao?"
+        knowledge: "Cơ chế đọc tối ưu trên object storage không có database engine thường trực: khi truy vấn, Querier dùng blocklist (danh sách block và khoảng thời gian từ meta.json do Compactor duy trì) để loại bỏ các block ngoài dải thời gian; sau đó sử dụng cấu trúc cột Parquet (columnar projection & predicate pushdown) và bloom filter/index để chỉ tải về đúng phần byte hoặc trang dữ liệu cần thiết thay vì đọc toàn bộ block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt trace ID lookup với tìm kiếm trace theo thuộc tính bằng TraceQL như thế nào?"
+        knowledge: "Khác biệt về đường đi và chi phí của hai kiểu truy vấn: Trace ID lookup tìm trực tiếp một trace duy nhất dựa trên bloom filter/index sắp xếp theo trace ID trong từng block nên rất nhanh và tốn ít I/O; ngược lại tìm kiếm bằng TraceQL lọc theo thuộc tính span/resource và điều kiện thời lượng trên nhiều block nên đòi hỏi quét cột dữ liệu Parquet trên dải thời gian chọn lọc và tốn tài nguyên CPU/I/O hơn nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Những giới hạn nào cần lưu ý nếu cố dùng Tempo để thay thế hệ thống lưu trữ log hoặc metrics?"
+        knowledge: "Ranh giới tín hiệu quan trắc: Tempo tối ưu cho cấu trúc cây span gắn với trace ID và truy vấn mẫu đại diện/gần đây, không thiết kế cho đánh chỉ mục toàn văn tốc độ cao trên hàng tỷ dòng log tự do (như Loki/Elasticsearch) hay tính toán chuỗi thời gian độ phân giải cao, tổng hợp dài hạn và alerting liên tục như Prometheus/Mimir; ép nhét log khối lượng lớn vào span event sẽ làm phình kích thước block và chậm truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế ranh giới giữa Tempo, metrics backend và log backend để mỗi loại tín hiệu có vai trò rõ ràng ra sao?"
+        knowledge: "Mô hình kết hợp ba trụ cột observability: Metrics backend (Prometheus/Mimir) đảm nhiệm theo dõi xu hướng tổng thể, SLI/SLO và alerting chi phí thấp; Log backend (Loki/Elasticsearch) lưu sự kiện chi tiết, thông điệp tự do và audit; Tempo lưu dấu vết phân tán để phân tích độ trễ từng hop và luồng gọi; các tín hiệu liên kết với nhau qua trace_id trong log và exemplars trên metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc Distributed Tempo, WAL, Compactor và Sizing"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các thành phần chính của Tempo distributed mode và luồng dữ liệu giữa chúng như thế nào?"
+        knowledge: "Luồng dữ liệu giữa các microservices của Tempo: ở nhánh ghi, Distributor nhận span qua OTLP/Jaeger/Zipkin, phân mảnh theo trace ID qua hash ring gửi tới Ingester (và tùy chọn tới metrics-generator); Ingester giữ span mới trong bộ nhớ + WAL rồi flush thành block lên Object Storage; Compactor đọc/hợp nhất/xóa block trên Object Storage; ở nhánh đọc, Query-frontend tiếp nhận truy vấn, chia nhỏ chuyển tới Querier để đọc từ cả Ingester lẫn Object Storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của distributor trong việc tiếp nhận và phân phối trace tới các thành phần lưu trữ ra sao?"
+        knowledge: "Chức năng của Distributor: là điểm vào stateless của nhánh ingestion, thực hiện xác thực/trích xuất tenant, kiểm tra giới hạn tốc độ/kích thước theo từng tenant (rate limiting), băm nhất quán (consistent hashing trên memberlist ring) theo Trace ID để gom tất cả span thuộc cùng một trace vào đúng tập Ingester replica (theo replication factor) và gửi bản sao sang metrics-generator nếu được bật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả trách nhiệm của ingester trong việc nhận span và chuẩn bị dữ liệu để ghi thành block như thế nào?"
+        knowledge: "Vai trò stateful của Ingester: tiếp nhận batch span từ Distributor, ghi ngay xuống Write-Ahead Log (WAL) trên đĩa cục bộ để bảo đảm độ bền, đồng thời tập hợp các span có cùng Trace ID thành cấu trúc trace hoàn chỉnh trong RAM; phục vụ truy vấn thời gian thực cho các trace nóng chưa flush, và chuyển đổi trace đã hoàn tất thành block chuẩn (vParquet) để đẩy lên Object Storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt dữ liệu đang được giữ trong bộ nhớ hoặc WAL với dữ liệu đã được flush thành block ra sao?"
+        knowledge: "Hai trạng thái tồn tại của trace trong Tempo: dữ liệu nóng (live/unflushed) nằm trong RAM của Ingester (được sao lưu tuần tự vào WAL cục bộ để chống mất khi crash), có thể thay đổi/nhận thêm span muộn và được Querier hỏi trực tiếp qua gRPC tới Ingester; dữ liệu lạnh đã flush thành block bất biến trên Object Storage đã qua sắp xếp/nén và được quản lý theo vòng đời của Compactor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vai trò của WAL trong khả năng phục hồi khi ingester hoặc tiến trình Tempo gặp sự cố như thế nào?"
+        knowledge: "Cơ chế bảo vệ dữ liệu trước khi flush của Write-Ahead Log: mọi span đến Ingester đều được append vào tệp WAL trên persistent disk trước khi trả phản hồi thành công; nếu pod/tiến trình Ingester bị OOM hoặc restart đột ngột trước khi kịp flush lên object storage, khi khởi động lại Ingester sẽ đọc lại (replay) WAL để khôi phục trạng thái trace trong bộ nhớ và tiếp tục quy trình flush mà không làm mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định các yếu tố ảnh hưởng đến thời điểm dữ liệu được flush từ ingester sang object storage ra sao?"
+        knowledge: "Các ngưỡng điều khiển chu kỳ flush của Ingester: thời gian một trace nằm im không nhận thêm span mới (trace_idle_period) để đánh dấu trace hoàn tất; thời lượng tối đa của một block (max_block_duration); kích thước tối đa trước khi cắt block (max_block_bytes); và giới hạn áp lực bộ nhớ/số lượng trace đang giữ (flush_check_period, complete_block_timeout) hoặc lệnh flush toàn bộ khi shutdown sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả vai trò của compactor trong việc hợp nhất và quản lý các block của Tempo như thế nào?"
+        knowledge: "Nhiệm vụ của Compactor trên Object Storage: liên tục quét các block nhỏ mới flush từ Ingester, hợp nhất (merge) nhiều block cùng tenant và dải thời gian thành các block lớn hơn (tối đa theo compacted_block_retention / max_block_bytes), sắp xếp lại/loại trùng span thuộc cùng trace ID bị tách qua nhiều block, duy trì tệp danh sách block tập trung (compactor blocklist) để Querier tra cứu nhanh và thực thi xóa block hết hạn retention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích tác động của compaction đến dung lượng object storage và hiệu năng truy vấn ra sao?"
+        knowledge: "Lợi ích kép của compaction: hợp nhất nhiều block nhỏ thành ít block lớn hơn giúp giảm mạnh số lượng tệp metadata và API LIST/GET calls tới Object Storage, cải thiện tỷ lệ nén cột Parquet (giảm dung lượng lưu trữ) và tăng tốc đáng kể truy vấn TraceQL vì Querier không phải mở hàng nghìn block rời rạc; tuy nhiên compaction tốn CPU, RAM và băng thông tải/tải lên tạm thời trên đĩa của Compactor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích trách nhiệm của querier khi thực hiện truy vấn trace từ dữ liệu đã lưu như thế nào?"
+        knowledge: "Cơ chế thực thi truy vấn tại Querier: là thành phần stateless nhận sub-query từ Query-frontend (hoặc trực tiếp), đồng thời truy vấn song song hai nguồn — gọi gRPC tới các Ingester để lấy span mới chưa flush và đọc các block phù hợp từ Object Storage (lọc qua blocklist và thời gian), hợp nhất kết quả theo Trace ID hoặc đánh giá biểu thức TraceQL rồi trả kết quả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt query-frontend với querier về phân chia truy vấn, điều phối và khả năng mở rộng ra sao?"
+        knowledge: "Phân công giữa lớp điều phối và lớp thực thi đọc: Query-frontend đứng trước làm hàng đợi (queue), kiểm tra cache kết quả, chia nhỏ (split) truy vấn dải thời gian lớn hoặc tập block lớn thành các sub-query theo shard/block và phân phối công bằng cho các Querier kéo việc (pull-based worker); còn Querier thực sự tải dữ liệu từ Ingester/Object Storage và tính toán lọc, có thể scale ngang độc lập theo độ phức tạp truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá lợi ích của query splitting hoặc caching đối với truy vấn trên khoảng thời gian lớn như thế nào?"
+        knowledge: "Tối ưu độ trễ và tránh OOM khi truy vấn dài ngày: query splitting tách một yêu cầu quét dài thành nhiều tác vụ nhỏ theo block hoặc khoảng thời gian (search.concurrent_jobs) để nhiều Querier xử lý song song và ngăn một truy vấn lớn làm nghẽn toàn bộ worker; kết hợp caching (Memcached/Redis cho block metadata, parquet pages/bloom filters và kết quả truy vấn) giúp giảm lặp lại các lần đọc Object Storage tốn độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ mô tả vai trò của metrics-generator trong kiến trúc Tempo khi cần tạo metrics từ traces như thế nào?"
+        knowledge: "Cơ chế sinh metrics từ luồng span (span-to-metrics) của metrics-generator: nhận luồng span trực tiếp từ Distributor (theo hash ring riêng), chạy qua các processor như service-graphs (xây dựng đồ thị gọi giữa dịch vụ), span-metrics (tính RED metrics — Rate, Errors, Duration theo service/operation) và local-blocks (hỗ trợ truy vấn TraceQL metrics trên dữ liệu gần đây), rồi đẩy chuỗi thời gian qua Prometheus remote_write."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định những thành phần nào cần mở rộng độc lập khi ingestion tăng nhưng truy vấn vẫn ổn định ra sao?"
+        knowledge: "Chiến lược scale bất đối xứng trong kiến trúc microservices: khi lưu lượng ghi (spans/s) tăng cao trong khi tải đọc không đổi, chỉ cần tăng replica cho Distributor (xử lý nhận OTLP và băm định tuyến) và Ingester (gánh RAM giữ trace nóng, WAL I/O và chu kỳ flush block), kèm kiểm tra băng thông Compactor nếu số lượng block mới tăng nhanh, mà không cần lãng phí tài nguyên mở rộng Querier hay Query-frontend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích ảnh hưởng khi distributor, ingester, querier hoặc compactor gặp sự cố trong triển khai phân tán như thế nào?"
+        knowledge: "Phân tích bán kính ảnh hưởng theo từng thành phần: lỗi Distributor làm rớt tiếp nhận mới từ Collector (Collector phải retry); lỗi một Ingester ảnh hưởng tới tập trace đang giữ ở đó nhưng được bù đắp bởi replication factor (>1) và WAL khi khởi động lại; lỗi Querier/Query-frontend làm gián đoạn tìm kiếm nhưng không mất dữ liệu đang ingest; lỗi Compactor kéo dài khiến block nhỏ tích tụ làm chậm dần truy vấn và trì hoãn xóa retention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ lựa chọn cấu hình replication và mức độ sẵn sàng phù hợp với yêu cầu mất dữ liệu chấp nhận được ra sao?"
+        knowledge: "Vai trò của replication_factor trên Ingester hash ring: mặc định replication_factor = 3 cho phép chịu được 1 (hoặc 2 tùy quorum đọc/ghi) Ingester lỗi mà không mất trace đang nằm trong bộ nhớ/WAL trước khi flush. Nếu hệ thống cho phép mất một phần nhỏ dữ liệu nóng khi sự cố để tối ưu chi phí RAM/mạng thì có thể giảm xuống 1–2; ngược lại với môi trường production cần HA phải giữ >= 3 kết hợp zone awareness."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế topology Tempo nhiều zone để giảm rủi ro mất toàn bộ khả năng tiếp nhận trace như thế nào?"
+        knowledge: "Thiết kế Multi-AZ (zone-aware replication) cho Tempo: bật zone_awareness_enabled trên Ingester ring và gắn nhãn availability zone cho từng nhóm pod để Distributor đảm bảo các bản sao của cùng một Trace ID được ghi vào các Ingester nằm ở những zone khác nhau; đồng thời trải đều Distributor, Querier qua nhiều zone sau Load Balancer và dùng object storage hỗ trợ multi-AZ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ đánh giá các điểm nghẽn có thể xuất hiện giữa distributor, ingester và object storage khi tải tăng ra sao?"
+        knowledge: "Chuỗi nút thắt theo đường dẫn ghi: tại Distributor có thể nghẽn CPU khi giải mã OTLP/băm hoặc hết connection pool gRPC tới Ingester; tại Ingester có thể tràn RAM heap (quá nhiều live traces), bão hòa disk IOPS của WAL, hoặc chạm giới hạn rate limit; tại nhánh flush sang Object Storage có thể nghẽn băng thông mạng, TLS handshake hoặc bị S3/GCS throttle (HTTP 429/503) khiến block ứ đọng trên Ingester."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ phân biệt lỗi ingestion với lỗi truy vấn khi người dùng thấy trace mới chưa xuất hiện trong giao diện như thế nào?"
+        knowledge: "Khoanh vùng sự cố theo hai nửa pipeline: kiểm tra metrics nhận span ở Distributor và ghi block/WAL ở Ingester (cùng log/metric export từ Collector) để xác định trace có thực sự vào được Tempo hay bị drop/rate-limit; nếu ingestion bình thường, kiểm tra trạng thái kết nối gRPC của Querier tới Ingester (để đọc trace chưa flush), thời gian trễ đồng bộ blocklist và kiểm tra xem truy vấn có giới hạn sai tenant hoặc sai dải thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ lựa chọn tài nguyên CPU, memory và disk cho từng thành phần Tempo dựa trên đặc tính tải nào?"
+        knowledge: "Đặc tính tiêu thụ tài nguyên từng role: Distributor thiên về CPU và băng thông mạng (decode/hash OTLP); Ingester tiêu tốn nhiều RAM (giữ live traces trước flush) và cần disk SSD có IOPS ổn định cho WAL; Querier cần CPU và RAM cao để giải nén Parquet và xử lý TraceQL song song; Compactor cần disk tạm đủ lớn (ít nhất vài lần kích thước block compact tối đa), RAM và băng thông mạng ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Dung lượng trace ingest mỗi giây và số span trung bình trong một trace tác động khác nhau đến sizing Tempo ra sao?"
+        knowledge: "Tác động của hai tham số lưu lượng lên tài nguyên: tổng MB/s quyết định băng thông mạng, kích thước WAL, dung lượng object storage và số lượng block flush; trong khi số lượng span và độ lớn từng trace (số span/trace, kích thước attributes/events) ảnh hưởng trực tiếp tới CPU xử lý tại Distributor/Ingester, áp lực GC bộ nhớ của Ingester khi giữ trace chưa hoàn tất, và thời gian cắt/hợp nhất block khi xuất hiện các mega-trace quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ xác định những cấu hình cần quản lý thống nhất giữa các replica của Tempo để tránh hành vi không nhất quán ra sao?"
+        knowledge: "Các tham số dùng chung toàn cụm phải đồng nhất qua ConfigMap/file cấu hình trung tâm: cấu hình backend object storage (bucket, prefix, endpoint), định dạng block/version, cấu hình memberlist ring (replication_factor, zone awareness, heartbeat), thời hạn retention, chuẩn định danh tenant (multitenancy_enabled) và các overrides giới hạn theo tenant nhằm tránh tình trạng một replica ghi khác chuẩn hoặc Querier không đọc được block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Triển khai Tempo trên Kubernetes, Probes và Nâng cấp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách triển khai Tempo bằng Helm trên Kubernetes và những tài nguyên cần cấu hình như thế nào?"
+        knowledge: "Mô hình đóng gói Helm (tempo hoặc tempo-distributed chart): chart tạo các Deployment (distributor, querier, query-frontend), StatefulSet (ingester, compactor, metrics-generator nếu cần lưu state), Service headless cho memberlist ring và Service ClusterIP cho OTLP/HTTP query, ConfigMap chứa cấu hình Tempo YAML và override limits, cùng PVC cho WAL/compactor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt cấu hình chart, cấu hình Tempo runtime và cấu hình object storage secret trong quá trình cài đặt ra sao?"
+        knowledge: "Tách lớp cấu hình khi triển khai Helm: cấu hình chart (Helm values như số replica, resource limits, ingress, affinity, persistence size) quản lý đối tượng Kubernetes; cấu hình Tempo runtime (trong ConfigMap tempo.yaml gồm distributor, ingester, compactor, overrides) điều khiển hành vi nội bộ Tempo; còn thông tin nhạy cảm (S3 access key/secret hoặc IAM annotation) phải tách vào Kubernetes Secret hoặc Workload Identity, không hardcode vào values chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn namespace, service account và RBAC cho Tempo theo nguyên tắc ít quyền nhất như thế nào?"
+        knowledge: "Áp dụng least privilege trên Kubernetes: cô lập Tempo vào namespace riêng (hoặc observability namespace với NetworkPolicy giới hạn luồng OTLP/query); cấp ServiceAccount riêng gắn quyền IAM tối thiểu truy cập đúng bucket/prefix (qua IRSA/Workload Identity); Tempo bản thân không cần quyền đọc cluster-wide Kubernetes API (tránh cấp ClusterRole không cần thiết), chỉ giữ quyền cục bộ tối thiểu nếu dùng cơ chế khám phá service trong cùng namespace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế persistent volume cho WAL hoặc dữ liệu tạm của Tempo khi chạy trên Kubernetes ra sao?"
+        knowledge: "Yêu cầu lưu trữ cho StatefulSet trên Kubernetes: Ingester cần PVC gắn vào thư mục WAL với StorageClass hỗ trợ SSD/IOPS tốt và chính sách giữ volume (Retain hoặc ổn định theo pod ordinal) để khi pod restart có thể replay WAL; Compactor cần volume tạm đủ lớn để tải nhiều block về hợp nhất trước khi upload lại; cần dự phòng headroom đĩa đủ để chứa dữ liệu khi object storage tạm gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những cổng và endpoint cần mở giữa các thành phần Tempo trong kiến trúc distributed như thế nào?"
+        knowledge: "Ma trận giao tiếp mạng nội bộ và biên của Tempo: cổng nhận OTLP (4317 gRPC, 4318 HTTP) hoặc Jaeger/Zipkin vào Distributor; cổng HTTP (3200 mặc định) và gRPC (9095) cho Query-frontend/Querier, Ingester và Compactor trao đổi nội bộ; cổng gossip memberlist (7946 TCP/UDP) để các thành phần đồng bộ hash ring; và chiều ra HTTPS (443) tới Object Storage cùng endpoint remote_write tới Prometheus/Mimir."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cấu hình readiness, liveness và startup probe cho các thành phần Tempo dựa trên trạng thái nào?"
+        knowledge: "Thiết kế health checks phù hợp vòng đời từng thành phần (thường qua endpoint /ready trên cổng HTTP 3200): startupProbe đặc biệt quan trọng cho Ingester vì khi khởi động lại phải mất thời gian replay WAL trước khi sẵn sàng (tránh bị livenessProbe giết nhầm giữa lúc replay); readinessProbe đảm bảo pod chỉ nhận traffic sau khi đã tham gia memberlist ring ở trạng thái ACTIVE; livenessProbe dùng ngưỡng rộng hơn để tránh restart dây chuyền khi tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá tác động của rolling update lên ingestion và truy vấn trace đang diễn ra như thế nào?"
+        knowledge: "Ảnh hưởng của rolling update trên Distributed Tempo: khi Ingester tắt có kiểm soát (graceful shutdown), nó sẽ flush WAL/trace hoặc rời ring sạch để không mất span (và replication_factor >= 3 duy trì khả năng ghi/đọc trên các bản sao còn lại), nhưng nếu restart quá nhanh đồng loạt sẽ gây biến động ring (ring churn) hoặc lỗi thiếu bản sao tạm thời; với thành phần stateless (Distributor/Querier), cần terminationGracePeriodSeconds và preStop hook để drain kết nối đang mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lập kế hoạch nâng cấp Tempo để tương thích schema dữ liệu, cấu hình và object storage ra sao?"
+        knowledge: "Quy trình nâng cấp an toàn qua các phiên bản Tempo: đọc kỹ release notes về breaking changes trong file cấu hình YAML, thay đổi định dạng block mặc định (ví dụ chuyển đổi giữa các phiên bản vParquet) và lộ trình nâng cấp từng bước (không nhảy cóc nhiều minor version nếu định dạng WAL/block thay đổi); kiểm thử khả năng Querier phiên bản mới đọc được block cũ trên staging, sao lưu cấu hình và nâng cấp theo thứ tự thành phần phù hợp (thường đọc/querier trước hoặc theo khuyến nghị chart)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý khi một replica Tempo khởi động lại và cần phục hồi dữ liệu từ WAL như thế nào?"
+        knowledge: "Cơ chế tự phục hồi WAL của Ingester: khi pod Ingester khởi động lại với PVC WAL còn nguyên vẹn, Tempo tự động đọc lại các tệp WAL thành dữ liệu trong RAM trước khi mở trạng thái READY; cần đảm bảo startupProbe đủ dài, cấp đủ RAM request/limit (tránh vòng lặp CrashLoopBackOff OOM khi replay WAL lớn) và kiểm tra log/metric lỗi hỏng tệp WAL (WAL corruption) nếu đĩa từng đầy hoặc mất điện đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định cách quản lý cấu hình khác nhau giữa monolithic và distributed mode mà vẫn dễ kiểm soát ra sao?"
+        knowledge: "Chuẩn hóa cấu hình đa môi trường: chia sẻ cùng phần cấu trúc lõi của Tempo config (storage, limits, overrides, compactor, metrics_generator) dưới dạng template chung hoặc Helm base values, chỉ tách phần kiến trúc triển khai (như ring kvstore, memberlist join address, số lượng replica và target mode) qua các file values overlay theo từng môi trường (values-dev.yaml, values-prod.yaml) trong Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra tính hợp lệ của cấu hình Tempo trước khi rollout vào cluster bằng những bước nào?"
+        knowledge: "Chuỗi xác thực trước khi triển khai (pre-flight validation): render manifest Kubernetes bằng helm template hoặc kustomize để kiểm tra lỗi cú pháp YAML; chạy binary Tempo cục bộ/trong CI với cờ kiểm tra cấu hình hoặc dry-run (-config.file=... kết hợp kiểm thử khởi động trong môi trường ephemeral); xác nhận tham chiếu secret, tên bucket, endpoint memberlist và ngưỡng limits/overrides khớp với schema của đúng phiên bản Tempo sắp deploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế quy trình rollback khi bản nâng cấp làm tăng lỗi ingestion hoặc query latency như thế nào?"
+        knowledge: "Kế hoạch rollback có kiểm soát cho backend lưu trữ trace: giữ lại bản snapshot cấu hình Helm revision cũ và ghi nhận thời điểm nâng cấp; lưu ý tương thích ngược của định dạng block mới đã ghi lên object storage hoặc cấu trúc WAL mới trên đĩa của Ingester trước khi hạ phiên bản (có thể cần để Ingester bản mới flush sạch WAL trước khi đổi image hoặc giữ bộ đọc hỗ trợ định dạng mới); xác nhận lại trạng thái ring, WAL và tỷ lệ lỗi qua metrics sau khi rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tích hợp Object Storage, Bảo mật Bucket và WAL Recovery"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn S3-compatible storage, Google Cloud Storage hoặc Azure Blob Storage cho Tempo dựa trên những yêu cầu nào?"
+        knowledge: "Tiêu chí chọn backend object storage: ưu tiên dịch vụ native cùng cloud provider/region với cụm Kubernetes để tối thiểu chi phí egress mạng và độ trễ (AWS S3, GCS, Azure Blob); khi chạy on-premise hoặc multi-cloud thì chọn S3-compatible (như MinIO, Ceph RGW) hỗ trợ ổn định các API PutObject, GetObject, ListObjectsV2, DeleteObject, kiểm tra tính năng path-style vs virtual-hosted-style URL và cam kết consistency mạnh (read-after-write)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cấu hình bucket, endpoint, region và credential cho object storage mà không đưa secret vào repository ra sao?"
+        knowledge: "Bảo mật cấu hình kết nối object storage: chỉ lưu các thông số không nhạy cảm (tên bucket, endpoint, region, insecure/tls settings) trong ConfigMap/Git; các credential (access key/secret key) được nạp từ Kubernetes Secret qua biến môi trường (kết hợp tham số mở rộng biến môi trường -config.expand-env=true trong Tempo) hoặc qua cơ chế quản lý secret ngoài (External Secrets Operator, Vault), hoặc dùng IAM Role/Workload Identity không cần key tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt quyền đọc, ghi, liệt kê và xóa object cần thiết cho các thành phần Tempo như thế nào?"
+        knowledge: "Phân tách quyền IAM tối thiểu theo vai trò từng thành phần trong distributed mode: Ingester cần quyền ghi/đọc (PutObject, GetObject, ListBucket) để flush block và kiểm tra tồn tại nhưng không cần xóa; Querier chỉ cần quyền đọc và liệt kê (GetObject, ListBucket) — tuyệt đối không cần ghi/xóa; riêng Compactor cần đầy đủ quyền đọc, ghi, liệt kê và xóa (DeleteObject) để hợp nhất block cũ và dọn block hết hạn retention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế bucket hoặc prefix riêng cho từng môi trường để giảm nguy cơ ghi nhầm dữ liệu trace ra sao?"
+        knowledge: "Cô lập môi trường ở tầng lưu trữ: mỗi môi trường (dev, staging, prod) nên dùng bucket riêng biệt (ưu tiên hơn dùng chung bucket khác prefix) kèm IAM policy chỉ cho phép ServiceAccount của môi trường đó truy cập đúng bucket của mình; nhờ vậy loại trừ rủi ro một cấu hình nhầm ở staging/dev chạy Compactor xóa nhầm hoặc trộn lẫn blocklist vào dữ liệu production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích cách Tempo ghi và đọc block trên object storage trong quá trình ingestion và truy vấn như thế nào?"
+        knowledge: "Tương tác Object API trong hai chu trình: khi ingestion flush, Ingester tạo hoàn chỉnh các tệp của một block mới (meta.json, data.parquet, index/bloom) và upload lên đường dẫn theo tenant/blockID trên bucket; khi truy vấn, Querier dựa vào tệp blocklist do Compactor cập nhật định kỳ trên bucket để biết danh sách block hợp lệ, sau đó dùng HTTP Range Request (GetObject với byte range) đọc các metadata footer và cột Parquet cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định tác động của network latency giữa Tempo và object storage lên thời gian flush và query ra sao?"
+        knowledge: "Độ nhạy của Tempo với độ trễ mạng tới bucket: khi flush block, độ trễ cao hoặc băng thông hẹp làm kéo dài thời gian upload trên Ingester, khiến dữ liệu tồn trong WAL lâu hơn và tăng nguy cơ nghẽn bộ nhớ; khi truy vấn TraceQL, Querier thực hiện nhiều lượt Range GET tới các block trên object storage nên RTT cao giữa cụm compute và bucket sẽ nhân bội độ trễ tổng của truy vấn (cần đặt cùng region/AZ và dùng cache)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý trường hợp object storage tạm thời không khả dụng nhưng ingester vẫn đang nhận trace như thế nào?"
+        knowledge: "Cơ chế chịu lỗi tạm thời của Ingester khi bucket gián đoạn: các block đã hoàn thành không thể upload sẽ được giữ lại trong hàng đợi flush/đĩa cục bộ của Ingester kèm cơ chế retry backoff, trong khi span mới vẫn được ghi vào WAL và bộ nhớ. Cần theo dõi dung lượng đĩa WAL và bộ nhớ Ingester, đồng thời tạm giảm tốc độ nhận ở Collector (backpressure/queueing) nếu gián đoạn kéo dài gần chạm trần tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá giới hạn dung lượng disk WAL khi backend object storage bị gián đoạn kéo dài ra sao?"
+        knowledge: "Tính toán sức chịu đựng (runway) của đĩa WAL: tốc độ phình đĩa mỗi giờ phụ thuộc trực tiếp vào ingestion throughput (MB/s đã tính cả replication_factor chia đều cho số Ingester replica) cộng thêm dung lượng block hoàn chỉnh chờ upload; khi PVC của Ingester đầy 100%, Ingester sẽ không thể ghi WAL mới và trả lỗi từ chối span (dropped spans), do đó cần định cỡ PVC đủ cho thời gian khôi phục sự cố (RTO) kỳ vọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế cảnh báo khi số lượng block chờ upload hoặc dung lượng WAL tăng bất thường như thế nào?"
+        knowledge: "Hệ thống cảnh báo sớm nghẽn flush trước khi tràn đĩa: thiết lập alert dựa trên tỷ lệ sử dụng PersistentVolume của Ingester (ví dụ >70% cảnh báo, >85% khẩn cấp), tốc độ tăng số lượng block chưa flush/chờ upload, sự gia tăng liên tục của lỗi upload backend và độ trễ trung bình mỗi lần đẩy block lên object storage nhằm can thiệp kịp thời trước khi WAL chạm trần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá và kiểm chứng nguy cơ bucket policy cho phép truy cập trace từ bên ngoài tổ chức bằng cách nào?"
+        knowledge: "Kiểm soát chống rò rỉ dữ liệu trace (chứa URL, header, SQL/user metadata): chặn hoàn toàn Public Access trên bucket (Block Public Access), áp dụng bucket policy chỉ cho phép truy cập từ VPC Endpoint/mạng nội bộ và các IAM principal cụ thể của Tempo; kiểm chứng định kỳ qua công cụ IAM Access Analyzer/audit cloud config và thử truy cập ẩn danh/ngoài VPC để xác nhận nhận lỗi Access Denied."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm soát mã hóa dữ liệu khi lưu trace trên object storage theo yêu cầu bảo mật nào?"
+        knowledge: "Bảo vệ dữ liệu trace cả khi truyền (in-transit) lẫn khi lưu (at-rest): bắt buộc dùng HTTPS/TLS khi Tempo giao tiếp với S3/GCS/Azure endpoint (tránh bật insecure: true ở production); bật Server-Side Encryption trên bucket bằng khóa quản lý của cloud hoặc khóa KMS tự quản lý (SSE-KMS/CMEK) đáp ứng yêu cầu tuân thủ dữ liệu nhạy cảm, kết hợp quy trình lọc PII ngay tại OTel Collector trước khi lưu vào Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn cơ chế xoay vòng credential hoặc workload identity để Tempo truy cập bucket như thế nào?"
+        knowledge: "Ưu tiên xác thực không khóa tĩnh (keyless authentication): sử dụng AWS IAM Roles for Service Accounts (IRSA), GCP Workload Identity hoặc Azure Workload Identity để cấp token ngắn hạn tự động xoay vòng cho từng ServiceAccount của Tempo; nếu bắt buộc dùng S3-compatible dùng static access key, phải kết hợp secret manager (Vault/External Secrets) có chu kỳ xoay vòng định kỳ và cập nhật pod an toàn không gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định khi nào cần tách bucket, prefix hoặc credential giữa tenant và giữa môi trường ra sao?"
+        knowledge: "Phân cấp cô lập lưu trữ theo mức độ rủi ro: giữa các môi trường (dev/staging/prod) luôn tách riêng bucket và credential; giữa các tenant trong cùng một cụm Tempo mặc định Tempo tự tách dữ liệu theo prefix `<tenant_id>/` trong cùng bucket, nhưng nếu có yêu cầu tuân thủ pháp lý nghiêm ngặt (BYOK KMS key riêng, residency theo vùng địa lý, hoặc phòng rủi ro đọc chéo ở tầng storage) thì phải triển khai cụm Tempo/bucket riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra tính nhất quán giữa dữ liệu block, metadata và trạng thái compaction sau một sự cố như thế nào?"
+        knowledge: "Kiểm tra toàn vẹn lưu trữ sau sự cố bucket/compactor: đối chiếu danh sách block thực tế trên object storage với tệp index/blocklist do Compactor xuất ra; theo dõi log và metrics của Compactor để phát hiện block thiếu meta.json, block hỏng không đọc được hoặc có dấu hiệu bị đánh dấu xóa dở dang; thử chạy truy vấn trên dải thời gian bị ảnh hưởng và kiểm tra các tệp compacted marker trước khi xóa thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Retention, Compaction Lifecycle và Dự báo chi phí lưu trữ"
+    questions:
+      - index: 0
+        question: "Compactor tham gia vào quy trình áp dụng retention cho dữ liệu trace với trách nhiệm gì?"
+        knowledge: "Cơ chế thực thi retention của Compactor: đọc cấu hình `block_retention` (toàn cục hoặc ghi đè theo từng tenant), kiểm tra mốc thời gian tối đa (`max_time`) trong `meta.json` của từng block đã compact, đánh dấu các block quá hạn để loại khỏi blocklist (tạo marker/tạm giữ theo `compacted_block_retention` hoặc cửa sổ an toàn) rồi thực hiện xóa thực tế các object của block đó trên bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn thời hạn retention dựa trên nhu cầu điều tra, quy định dữ liệu và chi phí lưu trữ ra sao?"
+        knowledge: "Cân bằng ba yếu tố quyết định thời gian lưu trace: nhu cầu vận hành và điều tra sự cố (phần lớn sự cố được điều tra trong 3–14 ngày gần nhất, nên chỉ cần giữ trace chi tiết trong khoảng ngắn), yêu cầu tuân thủ/audit nếu có (tránh giữ dài hơn mức cần thiết làm tăng rủi ro rò rỉ PII), và tổng chi phí lưu trữ + quét dữ liệu tỷ lệ thuận với số ngày retention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt retention của Tempo với lifecycle policy do object storage thực thi như thế nào?"
+        knowledge: "Khác biệt về nhận thức cấu trúc block: retention của Tempo (do Compactor thực hiện) hiểu được đơn vị logic của block, mối quan hệ compaction, blocklist và cấu hình riêng theo từng tenant; trong khi lifecycle policy của S3/GCS chỉ hoạt động mù dựa trên tuổi tạo file (object age) hoặc prefix, không hiểu block nào đang được tham chiếu trong blocklist hay vừa được compact lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá rủi ro khi lifecycle policy xóa object trước khi Tempo hoàn tất quy trình quản lý block ra sao?"
+        knowledge: "Nguy cơ hỏng dữ liệu và lỗi truy vấn khi cấu hình sai lifecycle bucket: nếu object storage xóa mất tệp dữ liệu hoặc meta.json của một block vẫn còn nằm trong blocklist hoặc đang được Compactor đọc để hợp nhất, Querier sẽ trả lỗi 404/NoSuchKey làm thất bại cả truy vấn TraceQL trên khoảng thời gian đó và làm kẹt chu trình compaction của Compactor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định cách phối hợp compactor retention và object storage lifecycle để tránh xóa dữ liệu ngoài dự kiến như thế nào?"
+        knowledge: "Nguyên tắc phối hợp an toàn hai lớp xóa: để Compactor chịu trách nhiệm chính trong việc quản lý và xóa block theo `block_retention`; nếu vẫn bật lifecycle rule trên bucket làm lưới an toàn cuối cùng (dọn rác mồ côi hoặc các phần multipart upload chưa hoàn tất), thời gian expire của bucket lifecycle phải đặt lớn hơn đáng kể so với `block_retention + compacted_block_retention` và không làm gián đoạn các block mới được compact lại (vì object mới có ngày tạo mới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý yêu cầu xóa trace theo tenant hoặc theo phạm vi dữ liệu khi backend dùng chung bucket ra sao?"
+        knowledge: "Thực thi xóa dữ liệu có chọn lọc trong kiến trúc bất biến: đối với xóa toàn bộ một tenant hoặc giảm retention cho riêng tenant đó, cấu hình `block_retention` trong `overrides` cho tenant tương ứng để Compactor dọn dẹp theo prefix `<tenant_id>/` hoặc thu hồi quyền/xóa trực tiếp prefix tenant khi offboard; còn nếu cần xóa một trace/người dùng đơn lẻ giữa một block (GDPR/PII), phải lưu ý block Parquet là bất biến nên cần lọc PII ngay từ đầu hoặc cân nhắc khả năng tái viết block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dự báo chi phí lưu trữ dựa trên ingest rate, kích thước trace, retention và mức độ nén như thế nào?"
+        knowledge: "Mô hình tính toán chi phí lưu trữ Tempo trên object storage: ước tính dung lượng thô mỗi ngày từ `ingest_rate (MB/s) × 86400`, chia cho hệ số nén thực tế của Parquet/Zstd (thường đạt khoảng 3x–10x tùy mức độ lặp lại của attributes), nhân với số ngày retention; ngoài tiền dung lượng GB/tháng phải cộng thêm chi phí API requests (PUT khi flush/compact, LIST của compactor, GET/Range GET khi query) và băng thông egress nếu khác region."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích vì sao chi phí object storage có thể tăng dù số request ứng dụng không thay đổi ra sao?"
+        knowledge: "Các nguyên nhân làm phình dữ liệu trace khi traffic ứng dụng giữ nguyên: thay đổi cấu hình sampling ở Collector (tăng tỷ lệ mẫu giữ lại), bổ sung instrumentation mới tạo thêm nhiều span con (DB/Redis/HTTP client calls) trong mỗi trace, ứng dụng gắn thêm span attributes/events/stacktrace kích thước lớn (high cardinality làm giảm hiệu quả nén Parquet), hoặc sự cố Compactor dừng hoạt động tạo hàng loạt block nhỏ làm tăng số API requests và giữ dữ liệu quá hạn retention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn cách theo dõi số object, kích thước block và tốc độ tăng dữ liệu theo ngày như thế nào?"
+        knowledge: "Quan sát động học lưu trữ từ hai phía: phía Tempo theo dõi metrics của Compactor và Ingester về tổng số block hiện có theo tenant, kích thước block trung bình trước/sau compaction và tổng byte đã flush mỗi ngày; phía hạ tầng cloud dùng S3 Storage Lens / GCS Monitoring / billing metrics theo dõi số lượng object, phân bố kích thước object và chi phí API requests (GET/PUT/LIST) theo ngày để phát hiện bất thường sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá ảnh hưởng của trace sampling trước Tempo đến chi phí ingest và khả năng điều tra như thế nào?"
+        knowledge: "Đánh đổi giữa head-sampling, tail-sampling và giữ toàn bộ (100%): gửi 100% trace giúp không bỏ sót sự cố nhưng đội chi phí Collector/Tempo/S3 lên rất cao; head-sampling ở SDK/Collector rẻ nhưng có thể làm mất các trace lỗi hiếm gặp; tail-sampling tại tầng gateway Collector/Alloy giữ được 100% trace lỗi/latency cao trong khi cắt mạnh trace bình thường giúp giảm tới 80–95% chi phí lưu trữ mà vẫn đảm bảo khả năng điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định dữ liệu trace nào cần giữ lâu hơn dựa trên trạng thái lỗi hoặc mức độ quan trọng ra sao?"
+        knowledge: "Chiến lược phân tầng giá trị lưu trữ: vì Tempo áp dụng `block_retention` ở mức block/tenant chứ không tách riêng từng trace trong cùng một tenant sau khi đã ingest, để giữ trace lỗi/giao dịch quan trọng lâu hơn cần phân loại ngay ở tầng OTel Collector/Alloy (routing trace lỗi hoặc luồng thanh toán sang một tenant riêng có `block_retention` dài hơn trong Tempo, còn luồng thông thường vào tenant retention ngắn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế cơ chế archive hoặc chuyển dữ liệu cũ sang lớp lưu trữ rẻ hơn mà vẫn tuân thủ khả năng truy vấn như thế nào?"
+        knowledge: "Lưu ý khi dùng storage tiering (như S3 Intelligent-Tiering hoặc chuyển sang Infrequent Access / Glacier): cần tránh chuyển dữ liệu sang lớp lưu trữ lạnh cần restore bất đồng bộ (Glacier/Deep Archive) nếu Querier và Compactor vẫn đang trỏ tới block đó, vì thao tác đọc hoặc compact sẽ lỗi; nếu cần truy vấn thỉnh thoảng dữ liệu cũ hãy dùng lớp truy cập tức thì (Standard-IA/Intelligent-Tiering) hoặc tách bucket archive độc lập chỉ mở lại khi điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Khi Tempo không ghi được block, bạn sẽ phân biệt lỗi quyền object storage với lỗi endpoint, DNS hoặc TLS bằng những bước nào?"
+        knowledge: "Quy trình cô lập nguyên nhân lỗi upload trên Ingester/Compactor: đọc log chi tiết và mã lỗi HTTP trả về từ SDK storage — lỗi HTTP 403 AccessDenied/SignatureDoesNotMatch chỉ ra sai IAM policy/credential/clock skew; lỗi timeout hoặc `no such host` chỉ ra sai DNS, VPC routing hoặc endpoint/path-style; lỗi `x509: certificate signed by unknown authority` chỉ ra thiếu CA/sai TLS; có thể kiểm chứng nhanh từ trong pod bằng cấu hình test kết nối tới đúng endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tiếp nhận OTLP từ OpenTelemetry Collector và Grafana Alloy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách ứng dụng gửi trace bằng OTLP tới Tempo thông qua OpenTelemetry Collector như thế nào?"
+        knowledge: "Chuỗi truyền OTLP chuẩn: ứng dụng tích hợp OpenTelemetry SDK (hoặc auto-instrumentation) xuất span qua giao thức OTLP tới OTel Collector ở cổng 4317 (gRPC) hoặc 4318 (HTTP); Collector chạy các processor (như memory_limiter, batch, attributes/tail_sampling) rồi chuyển tiếp qua `otlp` (hoặc `otlphttp`) exporter tới OTLP receiver trên Distributor của Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt Collector agent gần ứng dụng với gateway Collector tập trung khi gửi dữ liệu tới Tempo ra sao?"
+        knowledge: "Kiến trúc hai tầng (Agent + Gateway) trong triển khai lớn: Collector agent chạy dạng sidecar/DaemonSet nhận trace cục bộ từ pod với độ trễ thấp, gắn metadata hạ tầng (k8sattributes) và đẩy tiếp; Gateway Collector chạy tập trung có đủ góc nhìn toàn bộ trace để thực hiện tail-based sampling (cần gom mọi span cùng trace ID qua loadbalancing exporter), quản lý credential/TLS tập trung và điều tiết retry tới Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn OTLP gRPC hoặc OTLP HTTP theo khả năng tương thích và yêu cầu mạng như thế nào?"
+        knowledge: "So sánh OTLP/gRPC (cổng 4317) và OTLP/HTTP (cổng 4318): OTLP/gRPC dùng HTTP/2 multiplexing và protobuf nhị phân giúp đạt thông lượng cao và kết nối bền vững, nhưng yêu cầu Load Balancer/Ingress phải hỗ trợ L7 gRPC cân bằng tải từng request (tránh ghim hết vào một pod Distributor); OTLP/HTTP tương thích rộng hơn với các proxy/firewall truyền thống và dễ debug/truyền header qua HTTP/1.1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định receiver và exporter cần cấu hình trong OpenTelemetry Collector để chuyển trace tới Tempo ra sao?"
+        knowledge: "Cấu hình pipeline traces trong OTel Collector: khai báo `otlp` receiver (bật protocols grpc/http) để nhận từ ứng dụng, đưa qua chuỗi processors phù hợp, rồi cấu hình `otlp` (hoặc `otlphttp`) exporter trỏ tới endpoint Distributor của Tempo (cổng 4317/4318), thiết lập TLS/CA, nén (`gzip` hoặc `zstd`) và thêm `headers` (như `X-Scope-OrgID`) nếu Tempo bật multi-tenancy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế pipeline Collector có batch, memory limiter và retry trước khi export đến Tempo như thế nào?"
+        knowledge: "Thứ tự và vai trò processor/exporter bảo vệ tính ổn định: đặt `memory_limiter` ở vị trí đầu tiên trong pipeline để chặn spike tránh Collector OOM; đặt `batch` ở cuối pipeline để gom nhiều span thành gói lớn giảm số RPC tới Tempo; bật `sending_queue` và `retry_on_failure` trên `otlp` exporter để chịu đựng sự cố mạng ngắn hạn hoặc Tempo restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá ảnh hưởng của batch size và timeout đến throughput ingestion cũng như độ trễ xuất trace ra sao?"
+        knowledge: "Đánh đổi tham số `batch` processor (`send_batch_size`, `send_batch_max_size`, `timeout`): batch lớn giảm overhead mạng/TLS và tăng throughput cho Distributor, nhưng làm tăng mức RAM giữ tại Collector, tăng độ trễ trước khi trace xuất hiện trên Tempo (theo `timeout`) và cần chú ý không vượt quá giới hạn kích thước message gRPC mặc định (như `max_recv_msg_size_mib`) ở đầu nhận của Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý Collector exporter queue đầy khi Tempo hoặc object storage không thể tiếp nhận dữ liệu như thế nào?"
+        knowledge: "Phản ứng dây chuyền khi exporter queue bị tắc: khi Tempo trả lỗi hoặc chậm, `sending_queue` của Collector đầy lên và bắt đầu từ chối/drop batch mới hoặc đẩy backpressure ngược về `memory_limiter` rồi ứng dụng. Cần cân chỉnh `queue_size`, `num_consumers`, kích hoạt `persistent_storage` (file_storage extension) cho queue của Collector khi cần giữ dữ liệu qua restart, và đặt alert trên metric `otelcol_exporter_queue_size` và `otelcol_exporter_enqueue_failed_spans`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định metric nào từ Collector cần theo dõi để phân biệt trace bị drop ở nguồn với lỗi phía Tempo ra sao?"
+        knowledge: "Theo dõi các bộ đếm nội bộ của OTel Collector: so sánh `otelcol_receiver_accepted_spans` với `otelcol_receiver_refused_spans` (lỗi nhận từ ứng dụng/memory_limiter); kiểm tra `otelcol_processor_dropped_spans` (lọc/sampling có chủ đích hay quá tải); và đối chiếu `otelcol_exporter_sent_spans` với `otelcol_exporter_send_failed_spans` (và `enqueue_failed_spans`) để biết chính xác gói span đã rời Collector hay bị Tempo từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ cấu hình Grafana Alloy gửi OTLP traces tới Tempo và xác minh đường truyền bằng những bước nào?"
+        knowledge: "Luồng cấu hình Grafana Alloy theo cú pháp River (component-based): kết nối chuỗi `otelcol.receiver.otlp` -> `otelcol.processor.memory_limiter` -> `otelcol.processor.batch` -> `otelcol.exporter.otlp` (hoặc `otlphttp`) trỏ vào endpoint OTLP của Tempo (kèm TLS/header tenant nếu có). Xác minh qua Alloy UI/metrics (`/metrics` kiểm tra span nhận/gửi), log lỗi kết nối exporter và tra cứu trace thử nghiệm trên Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ so sánh vai trò của Alloy và OpenTelemetry Collector trong việc thu thập, xử lý và export trace như thế nào?"
+        knowledge: "Điểm tương đồng và khác biệt vận hành: Grafana Alloy nhúng trực tiếp các thành phần của OpenTelemetry Collector (`otelcol.*`) nên tương thích hoàn toàn hệ sinh thái OTel cho trace, nhưng đồng thời tích hợp khả năng thu thập Prometheus metrics, Loki logs và eBPF profiling trong cùng một agent/cú pháp cấu hình hợp nhất, phù hợp chuẩn hóa stack Grafana (LGTM); trong khi OTel Collector thuần nhẹ và trung lập nhà cung cấp hơn khi chỉ làm pipeline OTel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ bảo vệ OTLP receiver của Tempo bằng TLS, xác thực và giới hạn mạng ra sao?"
+        knowledge: "Bảo mật điểm đầu nhận OTLP của Distributor: không mở cổng 4317/4318 trực tiếp ra Internet; đặt Tempo sau reverse proxy/gateway hoặc kích hoạt TLS/mTLS trực tiếp trên cấu hình `otlp` receiver của Tempo để xác thực chỉ Collector/Alloy hợp lệ mới được đẩy dữ liệu, kết hợp Kubernetes NetworkPolicy chỉ cho phép kết nối từ namespace chứa Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra các header hoặc metadata cần thiết khi trace được gửi tới Tempo trong môi trường multi-tenant như thế nào?"
+        knowledge: "Kiểm soát định tuyến tenant qua header `X-Scope-OrgID`: trong OTel Collector/Alloy, header được gắn tại `otlp` / `otlphttp` exporter (`headers: { X-Scope-OrgID: ... }`) hoặc truyền động qua `headers_setter` / `routing` processor; kiểm tra trên wire/debug log exporter và metric theo tenant trên Distributor để bảo đảm header không bị proxy trung gian xóa bỏ hoặc gán nhầm sang tenant mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xử lý trường hợp Collector báo export thành công nhưng trace ID chưa tìm thấy trong Tempo bằng những giả thuyết nào?"
+        knowledge: "Các giả thuyết kỹ thuật cần kiểm tra theo thứ tự: (1) Độ trễ hiển thị/flush hoặc đồng hồ lệch (clock skew khiến timestamp của span nằm ngoài cửa sổ thời gian đang tìm trên Grafana); (2) Sai tenant ID (Collector gửi vào tenant A trong khi Grafana query tenant B); (3) Distributor/Ingester gặp lỗi nội bộ hoặc Ingester chưa kịp đồng bộ; (4) Định dạng Trace ID (hex 32 ký tự vs rút gọn) hoặc sampling đã loại bỏ span gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích tác động của retry từ Collector đến khả năng xuất hiện trace trùng hoặc ingestion tăng đột biến ra sao?"
+        knowledge: "Hiệu ứng khuếch đại tải từ cơ chế retry (retry storm): khi Tempo chậm phản hồi vượt `timeout` của Collector nhưng thực chất vẫn đang xử lý gói đó, Collector sẽ retry gửi lại cùng batch span dẫn tới tăng gấp bội lưu lượng nhập, trùng lặp span trong bộ nhớ Ingester (làm tăng CPU loại trùng khi compact) và đẩy Ingester lún sâu vào quá tải. Cần cấu hình exponential backoff có jitter và cân chỉnh timeout khớp với SLA xử lý của Distributor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế canary gửi trace giả lập để xác minh pipeline OTLP từ ứng dụng đến Tempo hoạt động liên tục như thế nào?"
+        knowledge: "Giám sát tổng hợp (synthetic canary) end-to-end cho đường ống tracing: triển khai một tác vụ định kỳ tạo trace chuẩn hóa với Trace ID/thuộc tính nhận diện cố định (như `service.name=tempo-canary`), gửi đi qua đúng đường Collector/Gateway tới Tempo, rồi định kỳ gọi API truy vấn của Tempo để xác nhận trace đó được tìm thấy trong giới hạn SLA độ trễ ingest-to-query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định cách đồng bộ resource attributes giữa các ứng dụng để service graph và truy vấn TraceQL có dữ liệu nhất quán ra sao?"
+        knowledge: "Chuẩn hóa OpenTelemetry Semantic Conventions ở tầng SDK và Collector: bắt buộc mọi dịch vụ khai báo nhất quán `service.name`, `service.namespace`, `deployment.environment` (hoặc `deployment.environment.name`) cùng các thuộc tính giao tiếp (`peer.service`, `server.address`, `http.response.status_code`), kết hợp Collector `resource` / `transform` processor để bổ sung hoặc sửa chuẩn tên thuộc tính cũ trước khi vào Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Truy vấn TraceQL và liên kết xuyên tín hiệu trong Grafana"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích TraceQL hỗ trợ tìm kiếm trace dựa trên span, thuộc tính và quan hệ trong trace như thế nào?"
+        knowledge: "Ngôn ngữ truy vấn TraceQL hướng span và cấu trúc trace: cho phép viết biểu thức lọc thuộc tính trên từng span (`{ span.http.status_code >= 500 }`), lọc thuộc tính tài nguyên (`{ resource.service.name = \"checkout\" }`), kết hợp toán tử cấu trúc giữa các span trong cùng một trace (quan hệ cha-con `>`, hậu duệ `>>`, anh em `~`, hoặc số lượng span) và hỗ trợ hàm tổng hợp/metrics ngay trên trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt truy vấn theo trace ID với truy vấn TraceQL theo thuộc tính và điều kiện span ra sao?"
+        knowledge: "Khác biệt về mục tiêu sử dụng và cơ chế thực thi: tra cứu theo Trace ID là phép tìm chính xác (point lookup) khi đã biết sẵn mã trace từ log hoặc exemplar, sử dụng index/bloom filter nên rất nhanh và nhẹ; truy vấn TraceQL theo thuộc tính là phép tìm kiếm khám phá (search) dùng để phát hiện các trace bất thường (lỗi, chậm, có mẫu gọi cụ thể), buộc Querier quét lọc cột dữ liệu trên các block trong khoảng thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng truy vấn TraceQL để tìm trace có span lỗi trong một service cụ thể như thế nào?"
+        knowledge: "Cú pháp chuẩn trong TraceQL cho trường hợp lỗi trên một dịch vụ: sử dụng scope `resource.service.name` để khoanh vùng dịch vụ và trường nội tại `status = error` (hoặc kiểm tra mã lỗi HTTP/gRPC cụ thể như `span.http.response.status_code >= 500`), ví dụ `{ resource.service.name = \"payment\" && status = error }`, giúp lọc ngay trên span bị đánh dấu lỗi theo chuẩn OpenTelemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế điều kiện tìm trace có latency vượt ngưỡng mà không giới hạn kết quả vào một route cụ thể ra sao?"
+        knowledge: "Sử dụng trường nội tại `duration` và `traceDuration` trong TraceQL: `duration > 2s` lọc bất kỳ span đơn lẻ nào mất hơn 2 giây, còn `traceDuration > 2s` lọc tổng thời gian của cả trace vượt 2 giây mà không cần ràng buộc `name` hay `http.route`; có thể kết hợp `rootServiceName` hoặc lọc theo phạm vi `resource.deployment.environment` để tránh nhiễu từ môi trường khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những thuộc tính nào cần được instrument để hỗ trợ truy vấn TraceQL theo service, operation và status như thế nào?"
+        knowledge: "Bộ thuộc tính tối thiểu cần bảo đảm ở tầng instrumentation: resource attribute `service.name` (và `service.version`/`deployment.environment`), tên thao tác rõ ràng ở `span.name` (tránh gắn ID động vào tên span gây bùng nổ cardinality), trạng thái chuẩn OpenTelemetry (`status.code = ERROR` kèm `status.message` hoặc exception event), cùng các thuộc tính ngữ nghĩa như `http.route`, `http.response.status_code`, `db.system`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt resource attributes và span attributes khi viết truy vấn TraceQL ra sao?"
+        knowledge: "Cú pháp phân cấp scope trong TraceQL: dùng tiền tố `resource.` cho các thuộc tính gắn ở mức tiến trình/dịch vụ dùng chung cho cả batch span (như `resource.service.name`, `resource.k8s.pod.name`), dùng tiền tố `span.` cho thuộc tính riêng của từng thao tác (như `span.db.statement`, `span.http.method`), và phạm vi không tiền tố (intrinsic) cho các trường đặc biệt như `duration`, `status`, `name`, `rootName` — dùng đúng scope giúp tận dụng cấu trúc cột chuyên biệt trong Parquet và tránh kết quả rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích ảnh hưởng của schema attributes không đồng nhất giữa các phiên bản ứng dụng đến kết quả TraceQL như thế nào?"
+        knowledge: "Rủi ro sai lệch kết quả tìm kiếm khi đổi tên/kiểu thuộc tính (ví dụ chuyển từ `http.status_code` sang `http.response.status_code` trong OTel SemConv mới hoặc đổi kiểu chuỗi sang số): truy vấn TraceQL viết theo tên/kiểu mới sẽ bỏ sót toàn bộ trace từ dịch vụ chạy phiên bản SDK cũ. Cần dùng điều kiện `||` bao quát cả hai tên trong giai đoạn chuyển tiếp hoặc chuẩn hóa tên thuộc tính bằng Collector `transform` processor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn khoảng thời gian, điều kiện và giới hạn kết quả để truy vấn TraceQL không tạo tải quá lớn ra sao?"
+        knowledge: "Nguyên tắc tối ưu truy vấn TraceQL: luôn thu hẹp tối đa dải thời gian tìm kiếm (`start`/`end` ngắn nhất có thể để giảm số block phải quét), thêm điều kiện chọn lọc cao ngay trong biểu thức đầu (như `resource.service.name`, `status = error`) để loại bỏ span sớm, và đặt tham số `limit` (mặc định thường 20) cùng `spss` (spans per span set) ở mức vừa đủ xem thay vì kéo hàng nghìn trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá vì sao truy vấn TraceQL có thể chậm khi tìm kiếm trên khoảng thời gian rộng hoặc thuộc tính ít chọn lọc như thế nào?"
+        knowledge: "Cơ chế quét dữ liệu của Tempo giải thích cho độ trễ truy vấn rộng: vì Tempo không duy trì inverted index toàn văn cho mọi giá trị thuộc tính, truy vấn trên khoảng thời gian dài buộc Querier phải đọc qua rất nhiều block trên Object Storage; nếu điều kiện quá rộng (ít chọn lọc, hoặc lọc chuỗi bằng regex `=~`) thì tỷ lệ loại bỏ ở tầng cột/bloom thấp và hàng triệu span phải được giải nén để kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân tích cách query-frontend và querier xử lý một truy vấn TraceQL trên nhiều block ra sao?"
+        knowledge: "Quy trình điều phối thực thi song song: Query-frontend nhận yêu cầu TraceQL, chia khoảng thời gian/tập block thành các job nhỏ hơn (dựa trên `search.concurrent_jobs` và cấu hình sharding) đẩy vào hàng đợi nội bộ; nhiều Querier kéo các job này song song, mỗi Querier quét tập block được giao trên Object Storage (cộng dữ liệu live từ Ingester ở job thời gian mới nhất) rồi gửi kết quả trung gian về Query-frontend để gộp và cắt theo `limit`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định điều kiện nào khiến trace mới ingest chưa thể được tìm thấy ngay qua truy vấn TraceQL như thế nào?"
+        knowledge: "Các yếu tố gây trễ từ lúc gửi tới lúc tìm được: span đang nằm trong `batch` processor của Collector chưa hết timeout; Querier không kết nối được tới Ingester hoặc có `query_ingesters_until` chưa phù hợp; trace chưa đủ span hoàn chỉnh hoặc khoảng thời gian truy vấn ở Grafana bị lệch do clock skew giữa máy phát sinh span và máy chủ Tempo; hoặc dữ liệu vừa qua ngưỡng flush nhưng blocklist chưa kịp làm mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt dữ liệu chưa được flush thành block với dữ liệu đã lưu nhưng index hoặc truy vấn chưa nhìn thấy ra sao?"
+        knowledge: "Chẩn đoán sự khác biệt giữa hai giai đoạn: dữ liệu chưa flush vẫn nằm trong RAM/WAL của Ingester và được Querier truy xuất trực tiếp qua gRPC (có thể kiểm tra xem Querier có query đủ các Ingester trong ring hay không); dữ liệu đã flush lên Object Storage nhưng chưa tìm thấy thường do chu kỳ cập nhật blocklist (`blocklist_poll`) của Querier/Compactor chưa tới lượt, phạm vi `query_ingesters_until` ngắn hơn thời gian flush hoàn tất, hoặc lỗi đọc blocklist trên bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế quyền truy cập để người dùng chỉ truy vấn trace của tenant được phép như thế nào?"
+        knowledge: "Kiểm soát phân quyền đa lớp theo tenant: tách các Grafana Data Source Tempo riêng cho từng nhóm/tenant, cấu hình header `X-Scope-OrgID` cố định ở tầng server-side của Grafana Data Source (hoặc truyền token người dùng tới gateway proxy xác thực OIDC/JWT để gateway tự ánh xạ và ghi đè `X-Scope-OrgID` trước khi gọi Query-frontend), đồng thời hạn chế quyền Explore/sửa Data Source của người dùng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra cú pháp và kết quả truy vấn TraceQL bằng trace mẫu trước khi đưa vào dashboard dùng chung ra sao?"
+        knowledge: "Quy trình kiểm thử truy vấn TraceQL: sử dụng Grafana Explore hoặc công cụ CLI (`tempo-cli` / API `/api/search`) chạy thử trên một khoảng thời gian ngắn với dữ liệu mẫu đã biết trước Trace ID để xác nhận đúng cú pháp scope (`resource.` vs `span.`), đúng kiểu dữ liệu (số vs chuỗi), kiểm tra thời gian phản hồi và lượng byte quét (metrics trên query-frontend) trước khi lưu vào panel dashboard tự động refresh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ sử dụng TraceQL để tìm các trace chứa một chuỗi service call cụ thể trong kiến trúc microservice như thế nào?"
+        knowledge: "Vận dụng toán tử cấu trúc cây (structural operators) của TraceQL: dùng `>` cho quan hệ cha-con trực tiếp và `>>` cho quan hệ tổ tiên-hậu duệ gián tiếp giữa các spanset, ví dụ `{ resource.service.name = \"api-gateway\" } >> { resource.service.name = \"orders\" } > { resource.service.name = \"postgres\" }`, giúp truy vết chính xác luồng gọi qua các tầng dịch vụ thay vì chỉ kiểm tra sự tồn tại rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định cách truy vấn trace theo status code, error attributes hoặc exception event trong thực tế ra sao?"
+        knowledge: "Kết hợp nhiều dấu hiệu lỗi trong TraceQL vì không phải thư viện nào cũng ghi lỗi giống nhau: ngoài `status = error`, cần kiểm tra thêm thuộc tính mã phản hồi (`span.http.response.status_code >= 500`, `span.rpc.grpc.status_code != 0`), thuộc tính lỗi tùy chỉnh (`span.error = true`) và sự kiện exception trong span (`event:name = \"exception\"` hoặc `event.exception.type`), đặc biệt với lỗi nghiệp vụ không tự đánh dấu span status."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ so sánh TraceQL search với các chức năng tìm kiếm trace của backend khác theo khả năng và giới hạn như thế nào?"
+        knowledge: "So sánh với backend dùng search index (như Jaeger trên Elasticsearch/OpenSearch): TraceQL vượt trội ở khả năng biểu diễn quan hệ cấu trúc giữa các span (`>`, `>>`, `~`), tính toán metrics trực tiếp trên truy vấn và chi phí lưu trữ rẻ hơn nhiều; nhưng giới hạn ở tốc độ quét ad-hoc trên khoảng thời gian rất dài hoặc tìm kiếm tự do chuỗi con (wildcard/regex) trên hàng tỷ span do không có full-text inverted index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế dashboard Grafana liên kết metrics, logs và Tempo traces để điều tra sự cố xuyên tín hiệu ra sao?"
+        knowledge: "Thiết kế luồng điều tra 3 bước trên Grafana: từ bảng biểu đồ Metrics (RED metrics từ Prometheus/Mimir hoặc từ Tempo metrics-generator) bật Exemplars hoặc Data Links trỏ sang Tempo theo Trace ID; trong cấu hình Tempo Data Source thiết lập liên kết Trace-to-Logs (truyền `traceId` hoặc các tag như `service.name`, `k8s.pod.name` sang Loki/Elasticsearch) và Trace-to-Metrics để chuyển ngữ cảnh liền mạch chỉ bằng một cú nhấp chuột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ mô tả cách mở một trace từ exemplar hoặc liên kết trong log để đi tới Tempo như thế nào?"
+        knowledge: "Cơ chế liên kết chéo dựa trên Trace ID: với Metrics, ứng dụng gắn `trace_id` vào OpenMetrics Exemplars trên các histogram độ trễ để Prometheus/Mimir lưu lại và Grafana hiển thị thành các điểm kim cương mở thẳng Tempo Data Source; với Logs, ứng dụng in `trace_id` trong mỗi dòng log JSON/structured, rồi cấu hình Derived Fields trên Loki Data Source dùng regex trích xuất `trace_id` thành link truy vấn thẳng tới Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định các nhãn và resource attributes cần thống nhất để tạo liên kết giữa metrics và traces ra sao?"
+        knowledge: "Ánh xạ nhãn tương đồng giữa ba tín hiệu (Correlation Keys): thống nhất tên định danh dịch vụ và hạ tầng giữa Prometheus labels (`service`, `namespace`, `pod`, `cluster` hoặc `exported_job`) với OTel resource attributes (`service.name`, `service.namespace`, `k8s.pod.name`, `deployment.environment`); sau đó khai báo bảng mapping thẻ (`mapTagNamesEnabled` / `tags`) trong cấu hình Trace-to-Metrics và Trace-to-Logs của Grafana Data Source."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Service Graph và Metrics-Generator từ Trace Data"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích service graph được tạo từ trace data nhằm thể hiện quan hệ gọi giữa các dịch vụ như thế nào?"
+        knowledge: "Nguyên lý dựng bản đồ phụ thuộc động từ traces: Tempo kết nối các cặp span có quan hệ cha-con (parent span phía client gọi tới child span phía server thuộc hai `service.name` khác nhau, hoặc từ client span có thuộc tính peer trỏ tới hệ thống ngoài chưa instrument) thành các cạnh có hướng (`client` -> `server`) kèm số liệu request, lỗi và phân phối độ trễ cho mỗi cạnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả vai trò của metrics-generator trong việc tạo service graph metrics từ các span đã nhận như thế nào?"
+        knowledge: "Cơ chế ghép cặp bất đồng bộ trong `metrics-generator` (`service-graphs` processor): nhận luồng span từ Distributor (được phân phối theo Trace ID qua hash ring riêng của metrics-generator để đảm bảo các span cùng trace rơi về cùng một instance), lưu tạm cặp client/server span trong bộ nhớ đến khi tìm thấy cặp cha-con (trong thời hạn `wait`) rồi phát sinh các bộ đếm `traces_service_graph_request_total`, `failed_total` và histogram độ trễ đẩy ra backend Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt service graph với sơ đồ kiến trúc được khai báo thủ công về dữ liệu và độ cập nhật ra sao?"
+        knowledge: "Giá trị vận hành của dữ liệu quan sát thực tế (observed topology) so với tài liệu tĩnh: sơ đồ vẽ tay dễ lỗi thời ngay khi triển khai microservice mới hoặc thêm lời gọi ngầm và không thể hiện lưu lượng thực; Service Graph từ Tempo tự động cập nhật theo luồng traffic thực tế, đo lường được tỷ lệ lỗi và độ trễ trên từng đường nối, dù bị giới hạn chỉ nhìn thấy những luồng đang có traffic và đã được instrument."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định các thuộc tính service.name, peer hoặc thông tin client/server cần có để xây dựng service graph như thế nào?"
+        knowledge: "Điều kiện dữ liệu đầu vào của `service-graphs` processor: mỗi dịch vụ phải có `resource.service.name` rõ ràng; các span gọi đi nên mang `span.kind = CLIENT` (hoặc `PRODUCER`) và đầu nhận mang `span.kind = SERVER` (hoặc `CONSUMER`) cùng đúng `parent_span_id`; đối với các thành phần không instrument được (database, third-party API), cần các thuộc tính ảo (virtual node) như `peer.service`, `db.system` hoặc `net.peer.name` để Tempo suy ra cạnh đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích nguyên nhân service graph thiếu một cạnh dù trace thực tế vẫn đi qua hai dịch vụ ra sao?"
+        knowledge: "Chẩn đoán mất cạnh (missing edge) trên service graph: kiểm tra `span.kind` bị gắn sai (ví dụ cả hai phía đều là `INTERNAL` thay vì `CLIENT` -> `SERVER`); kiểm tra context propagation bị đứt hoặc dùng sai `parent_span_id`; kiểm tra xem hai span có độ lệch thời gian lớn vượt thời gian chờ ghép cặp (`wait`) của `service-graphs` processor hoặc bị trễ ở Collector; kiểm tra lỗi `remote_write` từ metrics-generator sang Prometheus/Mimir."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra sự không nhất quán của service identity giữa các ứng dụng khiến service graph xuất hiện nhiều node trùng như thế nào?"
+        knowledge: "Xử lý phân mảnh danh tính dịch vụ (duplicate/noisy nodes): kiểm tra xem các môi trường hay phiên bản có ghép thêm tên pod/host/version vào `service.name` (thay vì tách ra `service.version` hoặc `k8s.pod.name`), hoặc một dịch vụ khai báo tên khác nhau giữa các thư viện/ngôn ngữ; sử dụng nhãn `dimensions` phụ hợp lý trong metrics-generator và chuẩn hóa `service.name` tại SDK hoặc OTel Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ cấu hình metrics-generator xuất service graph metrics tới Prometheus-compatible backend theo kiến trúc nào?"
+        knowledge: "Kiến trúc ghi metrics từ Tempo ra ngoài: cấu hình khối `metrics_generator.storage.remote_write` trong Tempo trỏ tới endpoint remote write của Prometheus (có bật `--web.enable-remote-write-receiver`), Grafana Mimir hoặc VictoriaMetrics, kèm xác thực TLS/BasicAuth và header tenant `X-Scope-OrgID`; bật các processor cần thiết (`service-graphs`, `span-metrics`) trong `overrides` theo từng tenant hoặc mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn metric span-derived nào cần tạo để đo request rate, error rate và latency giữa các service như thế nào?"
+        knowledge: "Hai bộ metric chuẩn do `metrics-generator` sinh ra: `span-metrics` tạo các chỉ số RED cho từng dịch vụ/thao tác (`traces_spanmetrics_calls_total`, `traces_spanmetrics_latency_bucket` với nhãn `service_name`, `span_name`, `status_code`); còn `service-graphs` tạo chỉ số cho từng cạnh gọi giữa hai dịch vụ (`traces_service_graph_request_total`, `traces_service_graph_request_failed_total`, `traces_service_graph_request_server_seconds_bucket` / `client_seconds`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá chi phí và cardinality phát sinh khi bật nhiều processor trong metrics-generator ra sao?"
+        knowledge: "Kiểm soát bùng nổ series (high cardinality) trên Prometheus/Mimir: mỗi tổ hợp giá trị của `dimensions` được thêm vào `span-metrics` hoặc `service-graphs` (như `http.target` có chứa user ID, `span.name` không chuẩn hóa hoặc `histogram_buckets` quá dày) sẽ nhân cấp số nhân số lượng active time series, làm tăng mạnh RAM và chi phí lưu trữ của metrics backend. Cần giữ `dimensions` tối giản và dùng `native_histograms` hoặc ít bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt span metrics và service graph metrics về câu hỏi vận hành mà mỗi loại trả lời như thế nào?"
+        knowledge: "Góc nhìn bổ trợ của hai nhóm metric: `span-metrics` trả lời câu hỏi về hiệu năng nội tại của từng dịch vụ và endpoint cụ thể (Endpoint X của Service A đang nhận bao nhiêu RPS, tỷ lệ lỗi và p99 là bao nhiêu); `service-graphs` trả lời câu hỏi về mối tương tác giữa các dịch vụ (Service A gọi sang Service B hay Database C đang gặp lỗi hoặc chậm ở chiều gọi đi), giúp định vị sự cố lan truyền qua biên giới mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xử lý khi metrics-generator bị chậm hoặc dừng nhưng ingestion trace vào Tempo vẫn tiếp tục ra sao?"
+        knowledge: "Cô lập lỗi giữa lưu trữ trace và sinh metrics: Distributor gửi span tới metrics-generator bất đồng bộ/tách luồng với đường ghi tới Ingester (hoặc đặt timeout ngắn), nên sự cố trên metrics-generator hay Prometheus remote_write không được làm tắc nghẽn đường lưu trace chính. Khi metrics-generator nghẽn, cần kiểm tra hàng đợi remote_write tới Prometheus, giới hạn memory/CPU của pod và áp lực độ dài hàng đợi ghép cặp trong processor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định cách kiểm tra metrics-generator có nhận đủ span và export metric thành công như thế nào?"
+        knowledge: "Đối chiếu dữ liệu qua các điểm đo nội bộ của metrics-generator: kiểm tra bộ đếm span nhận vào của metrics-generator so với lượng span Distributor gửi đi, theo dõi trạng thái hàng đợi và số cặp cạnh đã tạo trong processor `service-graphs`, kiểm tra metric `remote_write` (số sample gửi đi vs failed/dropped, HTTP 4xx/5xx từ Prometheus/Mimir) và truy vấn trực tiếp metric `traces_service_graph_*` trên Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá ảnh hưởng của sampling trước Tempo tới độ chính xác của service graph và span metrics ra sao?"
+        knowledge: "Sai số thống kê do sampling đầu nguồn: nếu thực hiện head-sampling hoặc tail-sampling trước khi dữ liệu vào Tempo, các bộ đếm `calls_total` và `service_graph_request_total` do `metrics-generator` tính ra chỉ phản ánh phần mẫu được giữ lại chứ không phải lưu lượng thực tế (đặc biệt tail-sampling ưu tiên giữ lỗi sẽ làm méo tỷ lệ lỗi trên metrics). Giải pháp là sinh span-metrics/service-graph ở tầng Collector trước bước sampling hoặc chỉ dùng Tempo cho độ trễ/cấu trúc tương đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế dashboard thể hiện tỷ lệ lỗi và latency giữa các service từ metrics được tạo bởi Tempo như thế nào?"
+        knowledge: "Xây dựng panel PromQL và Node Graph trên Grafana: dùng panel Node Graph trỏ tới Prometheus Data Source sử dụng các truy vấn trên `traces_service_graph_request_total`, `failed_total` và `histogram_quantile(0.95, ...)` để trực quan hóa đồ thị phụ thuộc kèm màu cảnh báo lỗi; kết hợp bảng top đường nối chậm nhất/lỗi nhiều nhất từ `span-metrics` và gắn Data Link mở TraceQL trực tiếp cho cặp `client`/`server` tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ sử dụng service graph để xác định dependency có lỗi hoặc độ trễ tăng sau một lần triển khai ra sao?"
+        knowledge: "Kỹ thuật khoanh vùng nguyên nhân gốc (root cause isolation) trên đồ thị: khi ứng dụng tuyến đầu báo chậm hoặc lỗi, lần theo các cạnh nối có tỷ lệ lỗi cao hoặc độ trễ p95/p99 tăng vọt sau mốc thời gian triển khai; so sánh `client_seconds` (thời gian đo từ phía caller) với `server_seconds` (thời gian xử lý thực tế bên callee) trên cùng một cạnh để phân biệt lỗi do dịch vụ đích chậm hay do nghẽn mạng/hàng đợi giữa hai bên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt một node không xuất hiện do thiếu instrumentation với một service không có traffic như thế nào?"
+        knowledge: "Xác minh sự hiện diện của dịch vụ trên service graph: một dịch vụ có traffic nhưng thiếu instrumentation (hoặc bị đứt truyền trace context) vẫn thường xuất hiện dưới dạng node ẩn/virtual node nếu caller có gắn `peer.service`/`server.address` hoặc có metrics hạ tầng (HTTP ingress/Kubernetes pod metrics) báo nhận request trong khi Tempo không có span từ dịch vụ đó; ngược lại dịch vụ không có traffic thì cả metrics hạ tầng lẫn traces đều bằng 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Multi-tenancy, Cô lập dữ liệu và Quota theo Tenant"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích multi-tenancy trong Tempo hỗ trợ cô lập dữ liệu trace giữa các nhóm hoặc khách hàng như thế nào?"
+        knowledge: "Cơ chế phân tách dữ liệu logic trong Tempo (`multitenancy_enabled: true`): mọi thao tác ghi và đọc đều gắn liền với một Tenant ID định danh; Tempo tách riêng cấu trúc dữ liệu theo từng tenant trong bộ nhớ Ingester, tệp WAL, đường dẫn thư mục `<tenant_id>/` trên Object Storage và danh sách block của Compactor, đồng thời hỗ trợ đặt hạn mức tài nguyên và retention riêng biệt cho mỗi tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả cách tenant ID được truyền qua gateway hoặc header khi ingest và query trace ra sao?"
+        knowledge: "Giao thức truyền ngữ cảnh tenant qua HTTP/gRPC metadata: Tempo sử dụng header chuẩn `X-Scope-OrgID` trên cả luồng ghi (OTLP gRPC metadata hoặc OTLP HTTP header gửi tới Distributor) và luồng đọc (HTTP header từ Grafana hoặc API client gửi tới Query-frontend); bên trong cụm Tempo, tenant ID tiếp tục được truyền qua gRPC context giữa các thành phần nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định ranh giới tin cậy khi client được phép tự gửi tenant header trong hệ thống Tempo như thế nào?"
+        knowledge: "Rủi ro giả mạo định danh (header spoofing) nếu để client/ứng dụng tự do thiết lập `X-Scope-OrgID` và nối thẳng vào Tempo: bất kỳ người dùng nào biết tên tenant khác đều có thể ghi rác hoặc đọc trộm trace của tenant đó vì Tempo bản thân chỉ tin tưởng và phân tách theo giá trị header nhận được mà không tự xác thực danh tính người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế gateway xác thực danh tính người gửi rồi gắn tenant ID đáng tin cậy trước khi chuyển đến Tempo ra sao?"
+        knowledge: "Mô hình Authentication & Tenant Enforcement Gateway (như Envoy, NGINX, OAuth2 Proxy hoặc Grafana Enterprise/OSS reverse proxy): chấm dứt kết nối TLS/mTLS hoặc xác thực JWT/OIDC/API key tại lớp biên, tra cứu ánh xạ danh tính sang tenant được phép, xóa bỏ mọi header `X-Scope-OrgID` do client tự truyền vào rồi chèn giá trị `X-Scope-OrgID` đã xác thực trước khi forward vào Distributor hoặc Query-frontend (chỉ nhận traffic từ gateway)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát để người dùng tenant này không thể truy vấn hoặc suy luận dữ liệu của tenant khác bằng cách nào?"
+        knowledge: "Phòng vệ chống truy vấn chéo (cross-tenant access): bắt buộc mọi truy vấn từ Grafana/API đều phải đi qua gateway xác thực hoặc dùng các Grafana Organization/Data Source tách biệt nơi quyền sửa Data Source bị khóa chặt với user; ở tầng mạng Kubernetes dùng NetworkPolicy ngăn pod ứng dụng gọi trực tiếp tới cổng Query-frontend (3200) bỏ qua gateway; xác nhận phản hồi lỗi truy vấn không làm lộ thông tin tồn tại của Trace ID thuộc tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt tenant isolation ở tầng ứng dụng, gateway và object storage theo các mức bảo vệ như thế nào?"
+        knowledge: "Phân cấp cô lập theo độ sâu bảo mật: tầng ứng dụng/Collector chỉ đánh dấu thuộc tính hoặc gửi theo tenant; tầng gateway chịu trách nhiệm xác thực và ép buộc đúng `X-Scope-OrgID` khi vào Tempo; tầng Tempo/object storage cô lập dữ liệu theo prefix `<tenant_id>/` trong bucket dùng chung (soft multi-tenancy) hoặc triển khai cụm Tempo + bucket + KMS key hoàn toàn tách biệt cho từng khách hàng (hard multi-tenancy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn cách tách bucket, prefix hoặc chỉ dùng tenant metadata cho yêu cầu cô lập dữ liệu ra sao?"
+        knowledge: "Đánh đổi giữa chi phí vận hành và mức độ cô lập: dùng chung bucket với prefix `<tenant_id>/` (cơ chế native của Tempo) tối ưu chi phí và quản trị đơn giản cho nhiều nhóm nội bộ cùng tổ chức; chỉ cần tách cụm Tempo và bucket/credential riêng khi có yêu cầu pháp lý khắt khe về dữ liệu khách hàng bên ngoài, mã hóa khóa riêng (BYOK) hoặc cô lập hoàn toàn hiệu năng (noisy neighbor)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định những thành phần Tempo cần bật hoặc cấu hình đúng để multi-tenancy hoạt động như mong đợi như thế nào?"
+        knowledge: "Đồng bộ cấu hình multi-tenancy trên toàn cụm: bắt buộc thiết lập `multitenancy_enabled: true` nhất quán trên tất cả các thành phần (Distributor, Ingester, Querier, Query-frontend, Compactor, Metrics-generator); cấu hình khối `overrides` (qua runtime config reload được) cho hạn mức và retention theo tenant; kiểm tra `metrics-generator` cũng hỗ trợ truyền `X-Scope-OrgID` khi `remote_write` sang Mimir/Prometheus đa tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý request thiếu tenant header hoặc chứa tenant ID không hợp lệ theo chính sách nào?"
+        knowledge: "Chính sách từ chối mặc định (fail-closed) khi bật multi-tenancy: nếu một yêu cầu ingest hoặc query thiếu `X-Scope-OrgID`, Tempo sẽ từ chối với mã lỗi HTTP 401/400 (không rơi ngầm vào tenant `single-tenant`); tại gateway cần kiểm tra định dạng hợp lệ của tenant ID (ký tự an toàn tránh path traversal) và đối chiếu với danh sách tenant đang hoạt động (allowlist) trước khi chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá rủi ro khi một proxy xóa hoặc ghi đè tenant header trong quá trình định tuyến như thế nào?"
+        knowledge: "Sự cố mất hoặc trộn lẫn dữ liệu do proxy trung gian: nếu Ingress/CDN/Service Mesh vô tình tước bỏ `X-Scope-OrgID`, toàn bộ request gửi vào sẽ bị từ chối gây mất trace; nghiêm trọng hơn nếu một proxy cấu hình nhầm gán cứng một `X-Scope-OrgID` tĩnh cho mọi luồng, dữ liệu của các tenant khác nhau sẽ bị trộn chung vào một kho và có thể bị đọc chéo. Cần kiểm thử tích hợp qua toàn bộ chuỗi proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế quota hoặc giới hạn ingest theo tenant để một khách hàng không làm cạn tài nguyên chung ra sao?"
+        knowledge: "Sử dụng bộ giới hạn theo tenant trong khối `overrides` (`per_tenant_override_config`) của Tempo: cấu hình `ingestion_rate_limit_bytes` và `ingestion_burst_size_bytes` tại Distributor để chặn spike quá mức; giới hạn `max_traces_per_user` (số trace đồng thời trong Ingester), `max_bytes_per_trace` (tránh mega-trace làm OOM Ingester) và `max_spans_per_trace`; kết hợp rate-limiting tại Collector/gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân tích ảnh hưởng của tenant có lượng trace lớn đến latency truy vấn và dung lượng của tenant khác như thế nào?"
+        knowledge: "Hiện tượng noisy neighbor trong cụm dùng chung: dù dữ liệu tách theo prefix, các tenant vẫn chia sẻ pool CPU/RAM của Distributor, Ingester, Query-frontend, Querier và Compactor. Một tenant xả tải khổng lồ làm đầy WAL/RAM Ingester, làm chậm chu kỳ Compactor chung (gây tồn đọng compaction cho cả tenant nhỏ) hoặc chiếm hết worker của Querier khi chạy truy vấn TraceQL nặng; cần đặt quota ingest, query timeout/rate limit và cân nhắc tách cụm cho tenant ngoại cỡ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết lập quyền truy cập object storage và credential để hạn chế khả năng đọc chéo dữ liệu tenant ra sao?"
+        knowledge: "Ranh giới quyền ở tầng Object Storage: trong một cụm Tempo single-bucket multi-tenant, các pod Tempo bắt buộc phải có quyền truy cập bucket chung nên việc đọc chéo giữa các tenant được ngăn chặn bởi logic phân prefix của Tempo và lớp gateway xác thực; tuyệt đối không cấp quyền đọc trực tiếp bucket cho người dùng cuối của các tenant, và chỉ khi tách riêng deployment Tempo mới có thể giới hạn IAM policy tới từng prefix/bucket riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xây dựng quy trình tạo, thu hồi và kiểm toán quyền truy vấn trace theo tenant như thế nào?"
+        knowledge: "Quản trị vòng đời tenant (Tenant Lifecycle Management): quản lý danh sách tenant, hạn mức overrides và cấu hình phân quyền qua GitOps (tự động reload `runtimeconfig` của Tempo mà không cần restart); khi thu hồi quyền hoặc offboard tenant, vô hiệu hóa định danh tại gateway/Grafana trước, thu hồi token/credential của Collector tương ứng rồi hạ `block_retention` hoặc xóa prefix trên bucket sau giai đoạn giữ lưu an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm thử cô lập tenant bằng các trường hợp ingest, lookup theo trace ID và truy vấn TraceQL ra sao?"
+        knowledge: "Bộ kịch bản kiểm thử kiểm soát truy cập đa tenant: đẩy một trace mang Trace ID cụ thể cùng thuộc tính nhận diện riêng vào Tenant A; dùng thông tin xác thực của Tenant B (và trường hợp không gửi header/giả mạo header `X-Scope-OrgID` qua gateway) thực hiện cả lookup theo Trace ID lẫn truy vấn TraceQL để xác nhận phải nhận kết quả rỗng hoặc lỗi từ chối 401/403, đồng thời kiểm tra trên bucket thấy block nằm đúng prefix Tenant A."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định cách đáp ứng yêu cầu retention khác nhau giữa các tenant trong cùng hệ thống Tempo như thế nào?"
+        knowledge: "Cấu hình retention linh hoạt theo từng tenant thông qua tệp `overrides` (runtime config): khai báo thuộc tính `block_retention` riêng dưới key định danh của từng tenant trong `overrides` (ví dụ tenant thường 72h, tenant compliance 720h); Compactor sẽ đọc bảng overrides này khi duyệt từng prefix `<tenant_id>/` trên Object Storage để giữ hoặc xóa block đúng hạn của từng tenant mà không ảnh hưởng lẫn nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế audit log cho hoạt động truy vấn hoặc thay đổi cấu hình tenant mà không ghi lộ nội dung trace ra sao?"
+        knowledge: "Ghi nhật ký kiểm toán an toàn quyền riêng tư: ghi audit log tại lớp API gateway và hệ thống GitOps/Grafana, chỉ lưu các siêu dữ liệu kiểm toán như thời gian, danh tính người dùng/service account, tenant ID được truy cập, loại hành động (query search/lookup/config update), mã phản hồi HTTP và độ trễ; tránh ghi toàn bộ payload span, response body trace hay giá trị tham số nhạy cảm bên trong biểu thức lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Giám sát nội bộ Tempo, Hiệu năng Truy vấn và Capacity Planning"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các endpoint và metric nội bộ cần giám sát để biết Tempo đang ingest, flush và query ổn định như thế nào?"
+        knowledge: "Các điểm quan sát sức khỏe nội bộ của Tempo: kiểm tra endpoint trạng thái `/ready`, `/metrics` (Prometheus exposition trên cổng HTTP 3200) và trang trạng thái hash ring (`/ingester/ring`, `/compactor/ring`); theo dõi các nhóm metric RED cho luồng ingest (Distributor/Ingester), số block flush và trạng thái WAL, hiệu quả nén/dọn dẹp của Compactor, và độ trễ/tỷ lệ lỗi truy vấn trên Query-frontend/Querier."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn những chỉ số theo dõi distributor, ingester, querier, compactor và metrics-generator ra sao?"
+        knowledge: "Bộ chỉ số trọng yếu theo từng thành phần: Distributor theo dõi tốc độ span nhận/từ chối và độ trễ gửi tới Ingester; Ingester theo dõi số trace đang giữ trong RAM, kích thước WAL, số block flush và lỗi upload; Querier/Query-frontend theo dõi QPS, p95/p99 latency, độ dài hàng đợi và lỗi backend; Compactor theo dõi chu kỳ compaction thành công/thất bại và số block chưa compact; Metrics-generator theo dõi tỷ lệ span xử lý và lỗi remote_write."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt ingestion rate, span rate, block flush rate và query throughput khi đọc dashboard Tempo như thế nào?"
+        knowledge: "Ý nghĩa vận hành của các tốc độ khác nhau: `span rate` (spans/s) và `ingestion byte rate` (MB/s) phản ánh tải đầu vào thực tế từ Collector vào Distributor/Ingester; `block flush rate` phản ánh tần suất Ingester cắt block đẩy lên Object Storage (quá cao sinh nhiều block nhỏ, quá thấp gây phình RAM/WAL); `query throughput` (QPS) đo tải người dùng/dashboard đang tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định dấu hiệu ingester bị nghẽn từ memory, WAL, queue và tốc độ flush ra sao?"
+        knowledge: "Nhận diện sớm bão hòa trên Ingester: bộ nhớ RSS/Go heap tiến sát giới hạn pod hoặc tăng số lần bị từ chối do vượt `max_traces_per_user`; dung lượng PVC WAL và số tệp segment WAL tăng liên tục không giảm; thời gian hoàn thành mỗi lượt flush kéo dài bất thường hoặc số lượng block đang xếp hàng chờ đẩy lên object storage tăng vọt kèm lỗi backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích nguyên nhân query latency tăng dù object storage vẫn phản hồi bình thường như thế nào?"
+        knowledge: "Các nút thắt nội tại trong cụm truy vấn Tempo khi S3/GCS vẫn khỏe: số lượng block nhỏ chưa kịp compact quá lớn (Compactor bị chậm) khiến Querier phải mở quá nhiều file; truy vấn TraceQL quét dải thời gian quá rộng hoặc thiếu điều kiện chọn lọc cao; Querier thiếu CPU/RAM để giải nén Parquet hoặc `search.concurrent_jobs` cấu hình quá thấp; cache (Memcached/Redis) mất kết nối hoặc hit rate thấp; hoặc Query-frontend bị nghẽn hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra khi Tempo trả lỗi ingestion bằng cách lần theo distributor, ingester và backend storage ra sao?"
+        knowledge: "Truy vết chuỗi lỗi ghi ngược từ đầu vào tới lưu trữ: kiểm tra mã lỗi trả về cho Collector (429/400 do vượt tenant rate limit hay mega-trace tại Distributor, hay 500/503 do không tìm thấy đủ Ingester khỏe trong memberlist ring); kiểm tra sức khỏe ring và log Ingester xem có bị tràn bộ nhớ, đầy đĩa WAL hay kẹt flush lên Object Storage khiến Ingester không nhận thêm dữ liệu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt lỗi truy vấn do TraceQL, query timeout, thiếu block và quyền truy cập tenant như thế nào?"
+        knowledge: "Phân loại nhanh theo mã lỗi HTTP và thông điệp từ Query-frontend/Querier: lỗi HTTP 400 kèm lỗi parse biểu thức là sai cú pháp TraceQL; HTTP 401/403 là thiếu hoặc sai xác thực `X-Scope-OrgID` tại gateway/Tempo; HTTP 504/499 hoặc context deadline exceeded là query timeout (truy vấn quá rộng hoặc thiếu Querier); còn lỗi 404/NoSuchKey từ object storage trong log Querier phản ánh block bị thiếu/xóa sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định vì sao trace ID lookup thành công nhưng TraceQL search không tìm thấy trace như thế nào?"
+        knowledge: "Chẩn đoán sự bất đối xứng giữa point lookup và search: kiểm tra xem truy vấn TraceQL có dùng sai scope thuộc tính (`span.` vs `resource.`), sai tên/kiểu dữ liệu thuộc tính, hoặc khoảng thời gian tìm kiếm (`start`/`end`) trên Grafana không bao trùm đúng timestamp của các span trong trace (trong khi lookup theo Trace ID chỉ cần định vị block chứa ID); đồng thời kiểm tra giới hạn `limit`/tìm kiếm trên Ingester."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giám sát thời gian từ lúc Collector gửi trace đến khi trace có thể truy vấn trong Tempo bằng cách nào?"
+        knowledge: "Đo lường chỉ số Ingest-to-Query Latency: triển khai probe chủ động (như `tempo-canary` hoặc synthetic job) phát hành trace gắn timestamp thời điểm gửi và liên tục poll endpoint truy vấn của Tempo theo Trace ID lẫn TraceQL search cho đến khi nhận được kết quả hợp lệ, từ đó xuất metric phân vị p95/p99 làm chỉ báo SLA độ tươi dữ liệu end-to-end."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế cảnh báo cho dropped spans, ingestion failures, WAL pressure và compaction backlog ra sao?"
+        knowledge: "Bộ quy tắc alerting thiết yếu cho vận hành Tempo: cảnh báo ngay khi xuất hiện tỷ lệ `discarded_spans` tăng cao bất thường (phân biệt lý do rate_limited vs lỗi hệ thống); cảnh báo tỷ lệ lỗi 5xx ở Distributor; cảnh báo mức sử dụng đĩa WAL vượt ngưỡng 75–85%; và cảnh báo khi Compactor không hoàn tất chu kỳ chạy trong nhiều giờ hoặc số lượng block chưa compact vượt ngưỡng gây suy giảm hiệu năng đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định ngưỡng cảnh báo object storage error hoặc tăng latency dựa trên ảnh hưởng thực tế đến tracing như thế nào?"
+        knowledge: "Gắn ngưỡng cảnh báo hạ tầng với tác động nghiệp vụ (symptom-based alerting): không đặt alert nhạy quá mức cho một vài lỗi mạng thoáng qua mà S3 SDK tự retry thành công; thay vào đó cảnh báo theo tỷ lệ lỗi kéo dài trong cửa sổ 5–10 phút hoặc khi độ trễ upload/read kéo dài làm thời gian tồn tại block chờ flush tăng lên và tiến gần ngưỡng chịu tải của đĩa WAL hoặc làm vi phạm SLO độ trễ truy vấn trên Query-frontend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra các metric tự giám sát của Tempo khi chính Grafana dashboard không hiển thị dữ liệu trace ra sao?"
+        knowledge: "Nguyên tắc tách biệt hạ tầng quan sát (meta-monitoring): Prometheus/Mimir thu thập `/metrics` của Tempo phải chạy độc lập với luồng trace của Tempo (không phụ thuộc Tempo để hiển thị); khi Tempo lỗi không lên trace trên Grafana, kiểm tra trực tiếp metric nội bộ trên Prometheus UI, trạng thái pod/log qua `kubectl`, và gọi thử endpoint `/ready` hay API tìm kiếm trực tiếp của Query-frontend để loại trừ lỗi từ Grafana Data Source."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân tích dấu hiệu query frontend quá tải so với querier thiếu tài nguyên như thế nào?"
+        knowledge: "Phân định điểm nghẽn giữa điều phối và thực thi đọc: nếu Query-frontend quá tải, độ dài hàng đợi chờ xử lý (`queue_length`) tăng cao và request bị từ chối với lỗi queue full dù CPU các pod Querier vẫn thấp (hoặc ngược lại thiếu worker Querier kéo việc); nếu Querier thiếu tài nguyên, CPU/RAM các pod Querier bão hòa 100%, thời gian xử lý mỗi sub-query tăng mạnh và nhiều job bị timeout trong quá trình quét block."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ lựa chọn số replica cho các thành phần Tempo theo throughput và yêu cầu khả dụng ra sao?"
+        knowledge: "Nguyên tắc định cỡ số lượng pod theo từng vai trò: Distributor và Querier cần ít nhất 2–3 replica trải nhiều AZ cho HA và tăng tuyến tính theo spans/s hoặc QPS; Ingester phải có số replica tối thiểu bằng `replication_factor` (thường >= 3) và tăng thêm dựa trên tổng dung lượng live traces/WAL chia cho sức chứa mỗi pod; Query-frontend thường 2–3 pod; Compactor thường chạy 1 (hoặc vài replica với block sharding/ring nếu khối lượng rất lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá tác động của concurrency truy vấn lớn lên ingestion và cách cô lập tài nguyên như thế nào?"
+        knowledge: "Ngăn tải truy vấn làm sập đường ghi trace: trong monolithic mode, truy vấn TraceQL nặng tranh chấp CPU/RAM trực tiếp với Ingester dẫn tới OOM và mất dữ liệu ingest; ở microservices mode, tách biệt Querier và Ingester thành các pod riêng với Kubernetes Resource Requests/Limits (và thậm chí Node Pool riêng nếu cần), đồng thời cấu hình Query-frontend giới hạn số truy vấn đồng thời mỗi tenant và chia đều qua `max_outstanding_per_tenant`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế giới hạn query time range hoặc số kết quả để ngăn một truy vấn TraceQL tiêu thụ quá nhiều tài nguyên ra sao?"
+        knowledge: "Thiết lập hàng rào bảo vệ (guardrails) trong `overrides` và `query_frontend`: giới hạn khoảng thời gian tối đa của một lần tìm kiếm (`max_search_duration`), giới hạn số lượng span/trace trả về tối đa (`max_search_bytes_per_trace` hoặc giới hạn `limit`), cấu hình `query_timeout` hợp lý và giới hạn số job chạy đồng thời per-tenant để một truy vấn quét cả tháng không thể làm kiệt sức toàn bộ cụm Querier."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định cách cache truy vấn hoặc kết quả phù hợp với tính chất dữ liệu trace thay đổi liên tục như thế nào?"
+        knowledge: "Chiến lược caching hiệu quả cho dữ liệu bất biến vs dữ liệu nóng: không nên cache lâu kết quả của truy vấn quét vùng thời gian hiện tại (vì span mới vẫn liên tục đổ vào Ingester); thay vào đó tập trung dùng Memcached/Redis làm cache cho phần dữ liệu bất biến trên Object Storage (Parquet footers, bloom filters, blocklist và các trang cột dữ liệu của block đã đóng) hoặc các sub-query trên những khoảng thời gian quá khứ đã ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ đo chi phí trên mỗi triệu span hoặc mỗi GB trace được ingest và lưu trữ như thế nào?"
+        knowledge: "Phương pháp hạch toán chi phí đơn vị (unit economics) cho hệ thống tracing: cộng tổng chi phí compute (node CPU/RAM của Collector + toàn bộ pod Tempo + Memcached), lưu trữ đĩa (PVC WAL/Compactor), Object Storage (GB lưu trữ + phí API requests + egress) trong một tháng, rồi chia cho tổng số triệu span hoặc tổng TB dữ liệu thô nhận tại Distributor theo từng tenant để định giá nội bộ và đo hiệu quả các đợt tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ phân tích ảnh hưởng của sampling, compression, block size và retention lên tổng chi phí Tempo ra sao?"
+        knowledge: "Bốn đòn bẩy tối ưu chi phí tổng thể: sampling quyết định trực tiếp khối lượng đầu vào (tác động cả compute ingest lẫn storage); thuật toán nén (Zstd/Snappy trong Parquet) giảm 3–10x dung lượng lưu trữ với chi phí CPU nhỏ; block size lớn (qua compaction) giảm mạnh chi phí PUT/LIST/GET API requests trên Object Storage và tăng tỷ lệ nén; retention quyết định bội số nhân dung lượng lưu trữ tích lũy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định những dấu hiệu object storage request hoặc số lượng object tăng nhanh bất thường như thế nào?"
+        knowledge: "Phát hiện sớm lỗi cấu hình gây đội chi phí API cloud (request explosion): theo dõi số lượng `PutObject` / `ListObjects` / `GetObject` trên cloud monitoring và đếm số lượng block được Ingester flush mỗi giờ; nếu `max_block_duration` đặt quá ngắn, `trace_idle_period` quá thấp hoặc Compactor bị dừng không thể hợp nhất block nhỏ, số object sẽ tăng vọt theo cấp số nhân khiến hóa đơn API requests vượt cả tiền dung lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ cân bằng số liệu trace cần giữ với chi phí truy vấn và lưu trữ khi tải tăng gấp nhiều lần ra sao?"
+        knowledge: "Chiến lược kiểm soát chi phí khi traffic tăng đột biến nhiều lần: không cắt giảm mù quáng bằng cách tắt tracing, mà áp dụng tail-based sampling ở tầng Collector/Alloy (giữ 100% trace lỗi và chậm, hạ tỷ lệ lấy mẫu với trace thành công nhanh xuống 1–5%), chuyển phần thống kê lưu lượng chính xác sang metrics tạo từ trước khi sample, rút ngắn `block_retention` mặc định và cắt bớt span attributes thừa có kích thước lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ xây dựng capacity plan dựa trên trace volume, average span size, query concurrency và retention như thế nào?"
+        knowledge: "Quy trình lập kế hoạch năng lực (capacity planning): bắt đầu từ dữ liệu đầu vào đỉnh (`spans/s × avg_span_bytes` nhân hệ số tăng trưởng), tính tài nguyên ghi (số Distributor/Ingester, RAM giữ live traces theo `max_block_duration`, IOPS và dung lượng PVC WAL cho cửa sổ outage tối đa); tính dung lượng Object Storage sau nén theo số ngày retention; cuối cùng định cỡ Querier/Query-frontend và cache theo số người dùng/dashboard truy vấn đồng thời và mục tiêu p95 latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Phục hồi sự cố, Runbook Chẩn đoán và Tiêu chí Nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm tra khả năng phục hồi của Tempo khi object storage mất kết nối trong một khoảng thời gian ra sao?"
+        knowledge: "Kịch bản diễn tập gián đoạn lưu trữ (chaos/failure testing): tạm thời chặn kết nối tới endpoint Object Storage từ cụm Tempo (bằng NetworkPolicy hoặc thu hồi quyền tạm trên môi trường staging) trong khi vẫn bơm tải trace liên tục; quan sát quá trình block tích tụ trên đĩa Ingester/WAL mà không làm drop span mới, xác nhận cảnh báo kích hoạt đúng, sau đó mở lại kết nối để đo tốc độ Ingester xả toàn bộ block tồn đọng và Compactor bắt kịp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế diễn tập restart ingester để xác minh WAL và replication bảo vệ dữ liệu như thế nào?"
+        knowledge: "Kiểm thử độ bền (durability drill) trên tầng Ingester: gửi luồng trace có Trace ID định danh đã biết vào hệ thống với `replication_factor = 3`, thực hiện kill đột ngột (`SIGKILL` / delete pod) một Ingester khi các trace vẫn còn nằm trong RAM/WAL chưa flush lên bucket; kiểm tra xem truy vấn theo Trace ID vẫn thành công nhờ hai bản sao còn lại hay không, và khi pod bị kill khởi động lại có replay WAL sạch sẽ mà không báo lỗi corruption hay mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý khi compactor dừng lâu ngày và số lượng block chưa được compact tăng lên ra sao?"
+        knowledge: "Khắc phục tồn đọng compaction (compaction backlog): kiểm tra log tìm nguyên nhân khiến Compactor dừng (thường do OOM khi gặp block/trace quá lớn, đầy đĩa tạm PVC, hoặc lỗi xóa/đọc trên bucket); mở rộng RAM và dung lượng đĩa làm việc tạm cho Compactor, tạm điều chỉnh `compaction_window` hoặc kích hoạt sharding nếu dữ liệu quá lớn, theo dõi tiến độ hợp nhất block giảm dần và kiểm tra độ trễ truy vấn hồi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cách khôi phục khi block metadata hoặc object trong bucket bị thiếu hoặc hỏng như thế nào?"
+        knowledge: "Xử lý hỏng/thiếu dữ liệu cục bộ trên bucket: phân tích log Querier và Compactor để tìm đúng `blockID` và tenant bị lỗi (`NoSuchKey` hoặc checksum/parquet corrupt); kiểm tra xem bucket có bật Object Versioning để khôi phục phiên bản trước nếu mới bị xóa nhầm hay không; nếu block thực sự không thể cứu vãn, cần cô lập/di chuyển hoặc xóa sạch toàn bộ thư mục block hỏng đó và để Compactor tái tạo lại tệp blocklist sạch nhằm ngăn lỗi lan sang các truy vấn khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra ảnh hưởng của thay đổi bucket lifecycle policy đến dữ liệu trace đang được Tempo quản lý ra sao?"
+        knowledge: "Rà soát trước và sau khi chỉnh sửa S3/GCS lifecycle rules: kiểm tra xem quy tắc xóa/chuyển lớp có khớp thời gian lớn hơn `block_retention + compacted_block_retention` của Tempo hay không, đặc biệt lưu ý điều kiện lọc prefix (không xóa nhầm tệp blocklist/index ở gốc hay tệp marker của Compactor); sau thay đổi cần theo dõi metric lỗi đọc 404 của Querier và nhật ký Compactor trong vài chu kỳ giữ lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt dữ liệu chưa được ingest, dữ liệu chưa được flush và dữ liệu đã bị xóa do retention khi điều tra trace mất như thế nào?"
+        knowledge: "Sơ đồ loại trừ khi điều tra trace bị mất: (1) Kiểm tra metric gửi từ ứng dụng/Collector (`sent_spans` vs `dropped`/`refused`) và metric nhận của Distributor để biết dữ liệu đã vào Tempo hay bị drop/sampling trước đó; (2) Nếu trace mới phát sinh trong vài phút gần nhất, kiểm tra Ingester và kết nối Querier->Ingester (trạng thái chưa flush); (3) Nếu trace cũ hơn mốc `block_retention` cấu hình (theo từng tenant) và đã biến mất khỏi blocklist trên bucket thì đó là do hết hạn retention bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng runbook khi trace không xuất hiện trong Grafana dù ứng dụng và Collector báo gửi thành công ra sao?"
+        knowledge: "Chuỗi bước chuẩn hóa trong Runbook xử lý mất hiển thị trace: xác minh đúng môi trường/tenant (`X-Scope-OrgID`) trên cấu hình Collector exporter và Grafana Data Source; kiểm tra đồng hồ và dải thời gian tìm kiếm trên Grafana; kiểm tra metric/log Distributor và Ingester xem có bị rate-limit/OOM hay lỗi WAL; kiểm tra `/ready` và kết nối giữa Query-frontend -> Querier -> Ingester/Object Storage; cuối cùng thử phát canary trace để đo trực tiếp điểm rơi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chẩn đoán trường hợp Tempo query chậm sau khi mở rộng retention từ vài ngày lên nhiều tuần như thế nào?"
+        knowledge: "Phân tích nguyên nhân suy giảm hiệu năng đọc khi tăng retention: tổng số lượng block trên Object Storage tăng tỷ lệ thuận với số ngày retention, nếu người dùng chạy TraceQL trên dải thời gian dài mới mở rộng sẽ buộc Querier mở lượng block lớn gấp nhiều lần; cần kiểm tra số block mỗi tenant trên bucket, kích thước block sau compaction, tỷ lệ hit của cache metadata/Parquet (Memcached/Redis), số pod Querier và cân nhắc giới hạn `max_search_duration`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ điều tra service graph không hiển thị một dependency dù trace đầy đủ trong Tempo bằng những bước nào?"
+        knowledge: "Checklist kiểm tra chuỗi sinh Service Graph: (1) Mở trace mẫu kiểm tra `service.name`, `span.kind` (CLIENT/SERVER hoặc PRODUCER/CONSUMER) và quan hệ `parent_span_id` giữa hai dịch vụ có hợp lệ không; (2) Kiểm tra cấu hình Distributor đã định tuyến span sang `metrics-generator` và processor `service-graphs` đã được bật trong `overrides` cho đúng tenant chưa; (3) Kiểm tra metric của `metrics-generator` xem có bị quá thời gian chờ ghép cặp (`wait`), tràn giới hạn cạnh hoặc lỗi `remote_write` sang Prometheus/Mimir không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý lỗi xác thực hoặc phân quyền khi một tenant không thể ingest hoặc query trace như thế nào?"
+        knowledge: "Xử lý sự cố phân quyền multi-tenancy theo luồng đi của request: kiểm tra mã lỗi HTTP (401 Unauthorized hay 403 Forbidden hay 400 Missing tenant); xác minh cấu hình OTLP exporter trên Collector hoặc Data Source trên Grafana có đính kèm đúng `X-Scope-OrgID` hoặc credential/token hợp lệ; kiểm tra log tại lớp auth gateway xem header có bị xóa, sửa hoặc ánh xạ sai role hay không; cuối cùng đối chiếu `multitenancy_enabled` và `overrides` trên Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích nguyên nhân dung lượng object storage tăng mạnh sau khi nâng cấp instrumentation hoặc tăng sampling ra sao?"
+        knowledge: "Điều tra tăng đột biến dung lượng lưu trữ: đối chiếu thời điểm dung lượng tăng với lịch sử thay đổi SDK/Collector; lấy mẫu một vài trace mới trên Tempo để so sánh số lượng span trung bình mỗi trace và kích thước payload attributes/events (ví dụ thư viện mới bật ghi SQL statement đầy đủ, HTTP headers, hoặc exception stacktrace lớn); kiểm tra metric span rate đầu vào theo từng `service.name`/tenant và tỷ lệ nén block trên Compactor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra thay đổi cấu hình Tempo bằng test và canary trước khi áp dụng cho toàn bộ cluster như thế nào?"
+        knowledge: "Quy trình triển khai thay đổi cấu hình an toàn: kiểm tra hợp lệ cú pháp YAML và schema trên môi trường staging mô phỏng tải thật; áp dụng thay đổi trước cho một tenant thử nghiệm (qua `overrides`) hoặc một canary deployment riêng biệt tiếp nhận bản sao/một phần nhỏ traffic; giám sát các chỉ số trọng yếu (dropped spans, WAL size, flush errors, query latency) trong cửa sổ quan sát ổn định trước khi rollout toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định các tiêu chí nghiệm thu về ingestion, truy vấn TraceQL, object storage, multi-tenancy, service graph, khả năng phục hồi và chi phí trước khi đưa Tempo vào production như thế nào?"
+        knowledge: "Bảng tiêu chí nghiệm thu sẵn sàng production (Production Readiness Review): (1) Ingestion ổn định dưới tải đỉnh với tỷ lệ dropped spans = 0 và độ trễ ingest-to-query đạt SLA; (2) Trace ID lookup và TraceQL đáp ứng ngưỡng p95 latency; (3) Object storage dùng IAM keyless, mã hóa at-rest/in-transit và lifecycle khớp với retention của Compactor; (4) Multi-tenancy vượt qua kiểm thử cô lập đọc/ghi chéo và có quota per-tenant; (5) Service graph hiển thị đúng dependency trên Prometheus/Grafana; (6) Vượt qua diễn tập kill Ingester (WAL replay) và gián đoạn bucket tạm thời; (7) Chi phí lưu trữ/compute dự báo nằm trong ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []

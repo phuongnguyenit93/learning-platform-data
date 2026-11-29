@@ -1,0 +1,670 @@
+quiz:
+  - groupID: 1
+    groupName: "Mục tiêu Assurance, Phạm vi, Đánh giá Rủi ro và Truy vết"
+    questions:
+      - index: 0
+        question: "Một chương trình security assurance cần chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứng minh mọi phát hiện kỹ thuật đã được chuyển thành ticket xử lý."
+            explanation: "Sai: Tạo ticket mới chỉ phản ánh quy trình ghi nhận công việc, chưa chứng minh được các biện pháp kiểm soát đã thực sự làm giảm rủi ro hoặc đạt mục tiêu bảo mật."
+          - id: "B"
+            answer: "Chứng minh toàn bộ chính sách đã được gửi đến mọi nhân viên."
+            explanation: "Sai: Phổ biến chính sách trên giấy tờ không chứng minh được hệ thống kỹ thuật và quy trình vận hành thực tế đang tuân thủ chính sách đó."
+          - id: "C"
+            answer: "Đối chiếu mục tiêu bảo mật với bằng chứng có thể kiểm tra được."
+            explanation: "Đúng: Bản chất của security assurance là xây dựng lập luận dựa trên bằng chứng xác thực (design, implementation và operating effectiveness) để chứng minh hệ thống đáp ứng mục tiêu bảo mật đề ra."
+          - id: "D"
+            answer: "Chứng minh mọi hệ thống đã mua đủ công cụ bảo mật theo danh mục."
+            explanation: "Sai: Sở hữu công cụ không đồng nghĩa công cụ được cấu hình đúng, bao phủ đủ phạm vi hay phát huy hiệu lực bảo vệ thực tế."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Phạm vi assurance cho một dịch vụ mới nên được xác định dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ danh sách máy chủ do nhóm hạ tầng trực tiếp quản lý."
+            explanation: "Sai: Bỏ sót các dịch vụ quản lý (managed services), API bên thứ ba, CI/CD và luồng dữ liệu sẽ khiến phạm vi đánh giá thiếu toàn diện."
+          - id: "B"
+            answer: "Chỉ thành phần có giao diện người dùng và truy cập Internet."
+            explanation: "Sai: Các dịch vụ nội bộ, batch job, cơ sở dữ liệu và kết nối back-channel vẫn mang rủi ro xâm nhập ngang và rò rỉ dữ liệu nghiêm trọng."
+          - id: "C"
+            answer: "Tài sản, dữ liệu, luồng xử lý và ranh giới tin cậy chính."
+            explanation: "Đúng: Xác định phạm vi theo danh mục tài sản, phân loại độ nhạy dữ liệu, data flow và trust boundaries bảo đảm đánh giá đúng bề mặt rủi ro và điểm kiểm soát trọng yếu của dịch vụ."
+          - id: "D"
+            answer: "Các hệ thống đã có báo cáo audit từ kỳ đánh giá trước."
+            explanation: "Sai: Dịch vụ mới hoặc thành phần mới phát sinh chưa từng có báo cáo trước đó mới là đối tượng cần đưa vào phạm vi kiểm chứng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một risk register hữu ích cần liên kết mỗi rủi ro với thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tài sản, kịch bản, tác động, owner và hướng xử lý cụ thể."
+            explanation: "Đúng: Risk register có giá trị quản trị khi gắn rõ tài sản chịu rủi ro, kịch bản đe dọa, xác suất/tác động, risk owner có thẩm quyền và quyết định xử lý (mitigate/transfer/avoid/accept) kèm hạn hoàn thành."
+          - id: "B"
+            answer: "Số lượng máy chủ, phiên bản phần mềm và ngân sách dự án."
+            explanation: "Sai: Các thông số hạ tầng hay tài chính thuần túy không mô tả kịch bản rủi ro, mức độ ảnh hưởng bảo mật hay người chịu trách nhiệm xử lý."
+          - id: "C"
+            answer: "Tên công cụ phát hiện, ngày tạo ticket và người chạy scanner."
+            explanation: "Sai: Đây chỉ là metadata vận hành của finding/scanner, chưa chuyển hóa thành đánh giá rủi ro kinh doanh và phương án quản trị."
+          - id: "D"
+            answer: "Tên framework, số điều khoản và trạng thái tài liệu chính sách."
+            explanation: "Sai: Chỉ đối chiếu điều khoản tuân thủ không phản ánh được ngữ cảnh tài sản cụ thể, chủ sở hữu rủi ro hay tác động thực tế."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một rủi ro hiếm gặp có thể làm ngừng dịch vụ thiết yếu nhiều ngày. Cách đánh giá nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua vì sự cố chưa từng xuất hiện trong dữ liệu lịch sử."
+            explanation: "Sai: Sự cố tác động thảm họa thường ít xảy ra trong lịch sử ngắn hạn (black swan/tail risk); bỏ qua sẽ khiến hệ thống không có phương án dự phòng và phục hồi."
+          - id: "B"
+            answer: "Xếp theo điểm CVSS của thành phần có liên quan gần nhất."
+            explanation: "Sai: CVSS chỉ đo mức độ nghiêm trọng kỹ thuật của một lỗ hổng phần mềm đơn lẻ, không đo được tác động gián đoạn kinh doanh nhiều ngày ở cấp hệ thống."
+          - id: "C"
+            answer: "Xếp thấp vì xác suất được ước lượng là hiếm."
+            explanation: "Sai: Chỉ nhìn vào xác suất thấp mà bỏ qua mức thiệt hại nghiêm trọng (high-impact/low-likelihood) sẽ đánh giá sai mức rủi ro tổng thể."
+          - id: "D"
+            answer: "Đánh giá đồng thời khả năng xảy ra và tác động kinh doanh."
+            explanation: "Đúng: Phân tích rủi ro chuẩn kết hợp cả likelihood và business impact (tài chính, pháp lý, uy tín, SLA), nhờ đó rủi ro ít gặp nhưng hậu quả nặng vẫn nhận được mức ưu tiên và kiểm soát bù trừ phù hợp."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Ai nên chấp nhận rủi ro còn lại sau khi control chưa thể đáp ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kỹ sư triển khai thay đổi vì họ hiểu cấu hình nhất."
+            explanation: "Sai: Kỹ sư kỹ thuật không phải người chịu trách nhiệm kinh doanh hoặc pháp lý đối với thiệt hại nếu rủi ro xảy ra."
+          - id: "B"
+            answer: "Auditor độc lập vì họ là người phát hiện khoảng trống."
+            explanation: "Sai: Auditor giữ vai trò đánh giá và báo cáo khách quan; nếu auditor tự chấp nhận rủi ro thì sẽ mất tính độc lập kiểm toán."
+          - id: "C"
+            answer: "Bất kỳ control operator nào có thể tạo ticket ngoại lệ."
+            explanation: "Sai: Người tạo yêu cầu ngoại lệ không thể tự phê duyệt chấp nhận rủi ro cho chính hệ thống mình vận hành."
+          - id: "D"
+            answer: "Người có thẩm quyền tương ứng với mức rủi ro được giao."
+            explanation: "Đúng: Risk acceptance là quyết định quản trị phải do risk owner/lãnh đạo được ủy quyền theo ma trận thẩm quyền (tương ứng mức độ rủi ro thấp/trung bình/cao) phê duyệt và ghi nhận chính thức."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Cách nào tạo khả năng truy vết tốt từ rủi ro đến kết luận assurance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng trạng thái ticket làm đại diện cho toàn bộ chuỗi."
+            explanation: "Sai: Trạng thái ticket đóng hay mở không cho biết nó gắn với yêu cầu bảo mật nào, kiểm soát gì hay bằng chứng kiểm chứng ra sao."
+          - id: "B"
+            answer: "Nối rủi ro, yêu cầu, control, test và evidence liên quan."
+            explanation: "Đúng: Ma trận truy vết (traceability matrix) liên kết xuyên suốt từ Risk -> Security Requirement -> Control -> Verification/Test -> Evidence giúp giải trình minh bạch từng kết luận đạt hay không đạt."
+          - id: "C"
+            answer: "Lưu báo cáo theo nhóm công cụ rồi tìm thủ công khi audit."
+            explanation: "Sai: Phân tán báo cáo theo từng công cụ tách rời khiến khó đối chiếu xem một rủi ro cụ thể đã được kiểm chứng đủ lớp kiểm soát hay chưa."
+          - id: "D"
+            answer: "Gộp mọi yêu cầu vào checklist chung cho từng phòng ban."
+            explanation: "Sai: Checklist chung theo phòng ban thiếu ánh xạ chi tiết tới từng rủi ro kỹ thuật, kiểm thử và bằng chứng cụ thể của hệ thống."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Thiết kế Yêu cầu Bảo mật và Security Controls"
+    questions:
+      - index: 0
+        question: "Một control được mô tả trong chính sách nhưng chưa được kiểm tra ở production. Kết luận nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chưa chứng minh được triển khai và hiệu lực vận hành."
+            explanation: "Đúng: Tài liệu chính sách chỉ thể hiện ý định thiết kế; muốn kết luận đạt assurance cần bằng chứng cho thấy control đã được triển khai đúng (implementation) và vận hành ổn định trên production (operating effectiveness)."
+          - id: "B"
+            answer: "Control không tồn tại vì chưa có báo cáo penetration test."
+            explanation: "Sai: Control có thể đã được cấu hình trong thực tế và có nhiều cách kiểm chứng (kiểm tra cấu hình, log, test tự động), không phải cứ thiếu pentest là kết luận không tồn tại."
+          - id: "C"
+            answer: "Control đạt nếu nhóm owner xác nhận qua email."
+            explanation: "Sai: Lời tự khẳng định (attestation) qua email không thay thế được bằng chứng kỹ thuật có thể kiểm tra độc lập."
+          - id: "D"
+            answer: "Control đã hiệu quả vì chính sách được phê duyệt đúng thẩm quyền."
+            explanation: "Sai: Phê duyệt chính sách trên văn bản không bảo đảm cấu hình production thực sự tuân theo chính sách đó."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Control owner tự cấu hình và tự xác nhận control hoạt động. Rủi ro assurance nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có xung đột lợi ích và thiếu review độc lập thực chất."
+            explanation: "Đúng: Tự làm tự chấm (lack of independence / self-review threat) dễ bỏ qua lỗi cấu hình hoặc thiên vị kết quả nhằm đạt tiến độ, làm giảm độ tin cậy của kết luận assurance."
+          - id: "B"
+            answer: "Bằng chứng cần do auditor ngoài tổ chức thu thập."
+            explanation: "Sai: Đánh giá độc lập có thể thực hiện bởi nhóm an ninh/kiểm toán nội bộ độc lập hoặc công cụ kiểm chứng tự động bất biến, không bắt buộc mọi lần phải thuê bên ngoài."
+          - id: "C"
+            answer: "Control chỉ được đánh giá độc lập khi thuê bên ngoài."
+            explanation: "Sai: Tính độc lập đòi hỏi người đánh giá không đồng thời là người triển khai/vận hành control đó, có thể đạt được bằng tách vai trò nội bộ."
+          - id: "D"
+            answer: "Một control chỉ có thể có một người phụ trách duy nhất."
+            explanation: "Sai: Vấn đề cốt lõi là tách người cấu hình khỏi người kiểm chứng độc lập, chứ không phải giới hạn số lượng người phụ trách."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một yêu cầu bảo mật ghi 'phải bảo vệ dữ liệu nhạy cảm'. Cần cải thiện điều gì để kiểm chứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ bổ sung tên người chịu trách nhiệm và ngày phê duyệt."
+            explanation: "Sai: Dù có chủ sở hữu và ngày duyệt, một câu mô tả mơ hồ vẫn không thể viết test case hay tiêu chí đánh giá đạt/không đạt."
+          - id: "B"
+            answer: "Định nghĩa phạm vi, tiêu chí và kết quả đo được rõ ràng."
+            explanation: "Đúng: Yêu cầu bảo mật phải cụ thể và kiểm chứng được (testable): nêu rõ loại dữ liệu nào, trạng thái nào (at-rest/in-transit), chuẩn mã hóa/phân quyền yêu cầu và bằng chứng xác minh đạt chuẩn."
+          - id: "C"
+            answer: "Chuyển nguyên văn yêu cầu vào checklist và yêu cầu owner xác nhận."
+            explanation: "Sai: Đưa câu chữ mơ hồ vào checklist khiến mỗi người hiểu một kiểu và dẫn tới đánh giá cảm tính."
+          - id: "D"
+            answer: "Gắn yêu cầu với framework phổ biến để suy ra tiêu chí."
+            explanation: "Sai: Tham chiếu framework chỉ cung cấp khung khái quát; tổ chức vẫn phải cụ thể hóa thành tiêu chí kỹ thuật áp dụng cho hệ thống của mình."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Chọn preventive, detective và corrective control cho một rủi ro nên dựa trên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa trên kịch bản rủi ro và vai trò giảm tác động rõ."
+            explanation: "Đúng: Phòng vệ theo chiều sâu kết hợp preventive (chặn trước khi xảy ra), detective (phát hiện kịp thời khi phòng ngừa bị vượt qua) và corrective (cô lập/khôi phục giảm thiệt hại) phù hợp với từng kịch bản đe dọa."
+          - id: "B"
+            answer: "Khả năng công cụ xuất báo cáo tự động cho auditor."
+            explanation: "Sai: Khả năng xuất báo cáo chỉ hỗ trợ thu thập bằng chứng, không quyết định hiệu quả giảm thiểu rủi ro của control."
+          - id: "C"
+            answer: "Thứ tự control được liệt kê trong chính sách bảo mật."
+            explanation: "Sai: Thứ tự trình bày trong văn bản không phản ánh mức độ phù hợp kỹ thuật với kịch bản tấn công thực tế."
+          - id: "D"
+            answer: "Số lượng control hiện có để ba loại có tỷ lệ bằng nhau."
+            explanation: "Sai: Thiết kế kiểm soát dựa trên cân bằng chi phí–rủi ro và hiệu quả bảo vệ, không phải chia đều số lượng máy móc."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Thu thập Bằng chứng, Lấy mẫu Audit và Kiểm thử Xâm nhập"
+    questions:
+      - index: 0
+        question: "Bằng chứng cấu hình được dùng trong kết luận audit cần metadata nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên file, kích thước và thư mục nơi ảnh chụp được lưu."
+            explanation: "Sai: Thông tin tệp cục bộ không chứng minh được cấu hình đó chụp từ hệ thống nào, thuộc môi trường nào hay vào thời điểm nào."
+          - id: "B"
+            answer: "Nguồn, thời điểm, môi trường, tài sản và người thu thập."
+            explanation: "Đúng: Metadata đầy đủ (hệ thống nguồn, timestamp chính xác, môi trường production/staging, ID tài sản/tài khoản, người hoặc job thu thập và hàm băm toàn vẹn) giúp chứng minh tính xác thực và kịp thời của bằng chứng."
+          - id: "C"
+            answer: "Tên auditor, số trang báo cáo và ngày gửi email."
+            explanation: "Sai: Các thông tin hành chính của báo cáo không mô tả nguồn gốc kỹ thuật của cấu hình hệ thống được kiểm tra."
+          - id: "D"
+            answer: "Tên công cụ và màu trạng thái hiển thị trên dashboard."
+            explanation: "Sai: Trạng thái tóm tắt trên dashboard không đủ để truy xuất tài sản gốc và thời điểm thu thập cấu hình."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Evidence automation lấy cấu hình qua API. Kiểm soát nào tăng độ tin cậy của pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu kết quả cuối cùng và bỏ log lần chạy thất bại."
+            explanation: "Sai: Bỏ qua log lỗi khiến không phát hiện được các lần thu thập bị thiếu dữ liệu hoặc mất quyền đọc dẫn tới kết luận sai lệch."
+          - id: "B"
+            answer: "Cho phép pipeline sửa cấu hình để xác nhận có thể truy cập hệ thống."
+            explanation: "Sai: Pipeline thu thập bằng chứng phải tuân thủ nguyên tắc chỉ đọc (read-only) để không làm thay đổi trạng thái hệ thống đang kiểm toán."
+          - id: "C"
+            answer: "Dùng credential quản trị chung để tránh lỗi phân quyền."
+            explanation: "Sai: Dùng quyền quản trị rộng vi phạm least privilege và làm tăng rủi ro nếu pipeline thu thập bằng chứng bị xâm nhập."
+          - id: "D"
+            answer: "Xác minh nguồn, quyền đọc, thời điểm và tính toàn vẹn dữ liệu."
+            explanation: "Đúng: Pipeline evidence đáng tin cậy dùng credential read-only tối thiểu, ghi nhận timestamp chính xác, xác thực endpoint nguồn, lưu trạng thái lỗi và bảo toàn tính toàn vẹn (hash/immutable storage) cho dữ liệu thu về."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Ảnh chụp control được lấy từ staging nhưng dùng để kết luận về production. Vấn đề chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Staging luôn an toàn hơn nên kết quả có thể suy rộng."
+            explanation: "Sai: Staging và production thường khác nhau về cấu hình mạng, dữ liệu, phân quyền IAM, secrets và tần suất thay đổi; kết quả staging không thể suy rộng cho production."
+          - id: "B"
+            answer: "Evidence chỉ hợp lệ khi auditor trực tiếp đăng nhập production."
+            explanation: "Sai: Có thể thu thập bằng chứng production qua API tự động read-only hoặc xuất log có kiểm chứng toàn vẹn mà không cần auditor đăng nhập trực tiếp."
+          - id: "C"
+            answer: "Ảnh chụp không thể là evidence nếu không có chữ ký số."
+            explanation: "Sai: Vấn đề cốt lõi ở đây là sai môi trường đối tượng đánh giá (scope mismatch), chứ không phải thiếu chữ ký số trên ảnh chụp."
+          - id: "D"
+            answer: "Bằng chứng không đại diện cho môi trường production được đánh giá."
+            explanation: "Đúng: Bằng chứng assurance phải tương ứng chính xác với môi trường trong phạm vi kết luận; dùng dữ liệu staging để chứng nhận cho production tạo ra kết luận vô giá trị và che giấu lỗ hổng thực tế."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Mẫu audit chỉ gồm giao dịch thành công. Cần cải thiện cách lấy mẫu ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số giao dịch thành công để tăng độ tin cậy thống kê."
+            explanation: "Sai: Dù tăng cỡ mẫu, nếu quần thể lấy mẫu bị thiên lệch chỉ gồm các trường hợp thành công thì vẫn bỏ sót lỗi kiểm soát ở các ngoại lệ và thất bại."
+          - id: "B"
+            answer: "Lấy cả giao dịch lỗi, ngoại lệ và thao tác đặc quyền mẫu."
+            explanation: "Đúng: Phân tầng mẫu (stratified/risk-based sampling) bao gồm cả trường hợp từ chối/lỗi, quy trình ngoại lệ và thao tác đặc quyền mới kiểm chứng được control có chặn đúng hành vi bất thường và ghi nhận đầy đủ hay không."
+          - id: "C"
+            answer: "Chọn giao dịch gần nhất vì dữ liệu mới luôn đại diện hơn."
+            explanation: "Sai: Chỉ lấy mẫu ở thời điểm gần nhất không kiểm chứng được tính nhất quán vận hành của control trong suốt kỳ đánh giá."
+          - id: "D"
+            answer: "Chỉ lấy giao dịch do control owner thực hiện để dễ đối chiếu."
+            explanation: "Sai: Lấy mẫu giới hạn vào thao tác của owner gây thiên lệch lớn và bỏ qua hành vi của người dùng thông thường, ứng dụng và bên thứ ba."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trước penetration test trên production, tổ chức cần chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thông báo sau kiểm thử để kết quả không bị ảnh hưởng."
+            explanation: "Sai: Kiểm thử trái phép không báo trước trên production dễ gây nhầm lẫn với tấn công thật, làm quá tải SOC hoặc gây sự cố pháp lý và gián đoạn dịch vụ."
+          - id: "B"
+            answer: "Tắt giám sát để tránh cảnh báo làm gián đoạn bài kiểm thử."
+            explanation: "Sai: Tắt giám sát vừa làm mất cơ hội kiểm tra khả năng phát hiện của SOC, vừa khiến hệ thống không được bảo vệ trước kẻ tấn công thật trong lúc diễn tập."
+          - id: "C"
+            answer: "Có ủy quyền, phạm vi, quy tắc và cơ chế dừng khẩn cấp."
+            explanation: "Đúng: Rules of Engagement (RoE) rõ ràng gồm văn bản ủy quyền lãnh đạo, phạm vi IP/tài sản được phép và vùng cấm, khung giờ thử nghiệm, kênh liên lạc sự cố và quy trình dừng khẩn cấp (kill switch) bảo đảm an toàn cho production."
+          - id: "D"
+            answer: "Dùng tài khoản production rộng nhất để kiểm tra đủ mọi chức năng."
+            explanation: "Sai: Thử nghiệm phải mô phỏng theo các mức quyền thực tế (unauthenticated, user thường, admin giới hạn) thay vì chỉ dùng tài khoản tối cao nhất."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Ưu tiên Lỗ hổng, Khắc phục Phát hiện và Ngoại lệ"
+    questions:
+      - index: 0
+        question: "Lỗ hổng có CVSS cao nằm trong mạng nội bộ. Cách ưu tiên nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xét exploitability, đường truy cập và tác động của tài sản."
+            explanation: "Đúng: Risk-based prioritization đánh giá thêm khả năng khai thác thực tế (có PoC/EPSS/KEV không), mức độ phơi nhiễm hoặc đường di chuyển ngang tới tài sản đó và tầm quan trọng của tài sản đối với nghiệp vụ."
+          - id: "B"
+            answer: "Xếp theo điểm CVSS mà không cần xem bối cảnh triển khai."
+            explanation: "Sai: Điểm CVSS cơ sở (Base Score) không tính đến kiểm soát bù trừ, mức độ cô lập mạng hay giá trị tài sản cụ thể trong hệ thống."
+          - id: "C"
+            answer: "Đóng finding nếu chưa có bằng chứng bị khai thác thực tế."
+            explanation: "Sai: Không phát hiện khai thác hiện tại không có nghĩa lỗ hổng an toàn để đóng vĩnh viễn khi đường tấn công vẫn tồn tại."
+          - id: "D"
+            answer: "Tự động xếp thấp vì không có endpoint Internet trực tiếp."
+            explanation: "Sai: Kẻ tấn công sau khi chiếm được một máy trạm hoặc dịch vụ biên vẫn có thể tấn công vào các hệ thống lõi trong mạng nội bộ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Scanner báo một finding có thể là false positive. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng tất cả finding tương tự để giảm số lượng cảnh báo."
+            explanation: "Sai: Đóng hàng loạt sẽ làm lọt các lỗ hổng thật (false negative) ở những vị trí có ngữ cảnh khác."
+          - id: "B"
+            answer: "Hạ severity để nhóm kỹ thuật có thêm thời gian điều tra."
+            explanation: "Sai: Tự ý hạ mức độ nghiêm trọng làm sai lệch dữ liệu rủi ro và trì hoãn xử lý nếu đó là lỗ hổng thật."
+          - id: "C"
+            answer: "Bỏ qua finding nếu công cụ khác không phát hiện cùng vấn đề."
+            explanation: "Sai: Mỗi scanner có cơ chế và bộ rule khác nhau; công cụ B không thấy không chứng minh công cụ A báo sai."
+          - id: "D"
+            answer: "Xác minh điều kiện, lưu lý do và bằng chứng kèm theo."
+            explanation: "Đúng: Cần tái kiểm tra thực tế điều kiện kích hoạt, chứng minh biện pháp kiểm soát/cấu hình khiến lỗ hổng không tồn tại hoặc không thể khai thác, rồi mới đánh dấu false positive kèm bằng chứng và phê duyệt xem xét lại khi thay đổi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một package đã vá trên máy mẫu nhưng các replica vẫn dùng bản cũ. Khi nào finding được đóng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi scanner chạy lại trên một replica và không còn cảnh báo."
+            explanation: "Sai: Kiểm tra một replica duy nhất không bảo đảm các replica hay node còn lại đã được cập nhật đồng bộ."
+          - id: "B"
+            answer: "Ngay khi package manager báo cài đặt thành công trên máy mẫu."
+            explanation: "Sai: Sửa trên máy mẫu chưa tác động đến các instance đang phục vụ lưu lượng thực tế trong cụm."
+          - id: "C"
+            answer: "Sau khi xác minh bản vá trên mọi tài sản trong phạm vi."
+            explanation: "Đúng: Finding chỉ được phép đóng sau khi bản vá được triển khai đồng bộ và kiểm chứng lại (rescan/retest) đạt trên toàn bộ các tài sản, replica và image thuộc phạm vi ảnh hưởng."
+          - id: "D"
+            answer: "Khi nhóm owner gửi kế hoạch rollout và thời hạn hoàn thành."
+            explanation: "Sai: Kế hoạch rollout chỉ chuyển trạng thái sang đang khắc phục, không phải bằng chứng hoàn tất để đóng finding."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hệ thống cũ chưa hỗ trợ MFA và cần ngoại lệ tạm thời. Bằng chứng nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ảnh chụp cấu hình hiện tại và tên phiên bản hệ thống cũ."
+            explanation: "Sai: Thông tin kỹ thuật về giới hạn của hệ thống cũ chỉ giải thích lý do kỹ thuật, chưa thể hiện quản trị rủi ro và kiểm soát thay thế."
+          - id: "B"
+            answer: "Ghi rủi ro, bù trừ, owner cùng ngày hết hạn đã duyệt."
+            explanation: "Đúng: Hồ sơ ngoại lệ chuẩn phải ghi nhận rõ rủi ro phát sinh, compensating controls (như giới hạn VPN/bastion có MFA, IP allowlist, giám sát phiên chặt), risk owner, người phê duyệt và ngày hết hạn cụ thể để rà soát lại."
+          - id: "C"
+            answer: "Ticket ngoại lệ được tạo cùng trạng thái đang xử lý."
+            explanation: "Sai: Một ticket chưa được phê duyệt và thiếu kiểm soát bù trừ không phải ngoại lệ hợp lệ."
+          - id: "D"
+            answer: "Email đồng ý của nhóm vận hành và kế hoạch nâng cấp dự kiến."
+            explanation: "Sai: Thiếu xác định compensating control, ngày hết hạn bắt buộc và phê duyệt từ cấp có thẩm quyền chấp nhận rủi ro."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Assurance trong CI/CD, IaC và Vận hành Hệ thống"
+    questions:
+      - index: 0
+        question: "Một pipeline có security scan nhưng repository có thể bỏ qua gate qua workflow khác. Cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm mọi đường deploy đều chịu gate bắt buộc và được kiểm tra."
+            explanation: "Đúng: Phải kiểm chứng tính toàn vẹn của đường đi ra production (deployment path integrity): khóa branch protection, yêu cầu status check bắt buộc, kiểm soát quyền sửa workflow/pipeline và chặn deploy trực tiếp bằng tay bỏ qua CI/CD."
+          - id: "B"
+            answer: "Scanner có thể chạy thành công ít nhất một lần trong mỗi sprint."
+            explanation: "Sai: Chạy định kỳ một lần mỗi sprint không ngăn được mã nguồn lỗi hoặc không quét đi thẳng ra production qua workflow rẽ nhánh."
+          - id: "C"
+            answer: "Owner repository đã bật branch protection trên nhánh mặc định."
+            explanation: "Sai: Chỉ bật branch protection trên nhánh mặc định vẫn có thể bị qua mặt nếu có nhánh release khác hoặc workflow deploy không yêu cầu check bắt buộc."
+          - id: "D"
+            answer: "Báo cáo scan được lưu trong artifact của pipeline chính."
+            explanation: "Sai: Lưu báo cáo ở pipeline chính không có ý nghĩa nếu kẻ triển khai có thể đi bằng một workflow khác không qua bước gate."
+        correctAnswerId: "A"
+      - index: 1
+        question: "SAST có nhiều cảnh báo nhiễu khiến nhóm tắt rule quan trọng. Chỉ số nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh số dòng mã với số cảnh báo ở mỗi repository."
+            explanation: "Sai: Mật độ cảnh báo trên số dòng mã không chỉ ra được nhóm phát triển có đang tắt bỏ các rule bảo mật trọng yếu hay không."
+          - id: "B"
+            answer: "Đếm tổng số finding đã đóng trong mỗi lần chạy."
+            explanation: "Sai: Số lượng đóng cao có thể do tắt rule hoặc bỏ qua hàng loạt chứ không chứng minh chất lượng quét được cải thiện."
+          - id: "C"
+            answer: "Đo thời gian scanner hoàn tất trên runner nhanh nhất."
+            explanation: "Sai: Tốc độ chạy trên runner không phản ánh chất lượng phát hiện hay tình trạng vô hiệu hóa rule bảo mật."
+          - id: "D"
+            answer: "Theo dõi false positive, rule tắt và cấu hình scan."
+            explanation: "Đúng: Giám sát tỷ lệ false positive để tinh chỉnh độ chính xác, đồng thời kiểm toán danh sách rule bị tắt/suppress và thay đổi file cấu hình SAST giúp bảo đảm không bị làm suy yếu kiểm soát một cách âm thầm."
+        correctAnswerId: "D"
+      - index: 2
+        question: "SCA không phát hiện thư viện được tải trực tiếp trong build script. Khoảng trống nào tồn tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Artifact đã ký nên dependency chưa kiểm kê không tạo rủi ro."
+            explanation: "Sai: Chữ ký artifact chỉ chứng minh nguồn đóng gói sau build, không loại bỏ lỗ hổng hay mã độc ẩn trong thư viện tải ngoài luồng lúc build."
+          - id: "B"
+            answer: "Chỉ thiếu bước kiểm tra license, không ảnh hưởng assurance."
+            explanation: "Sai: Thư viện tải trực tiếp ngoài manifest có thể chứa lỗ hổng CVE nghiêm trọng hoặc mã độc chuỗi cung ứng mà không ai hay biết."
+          - id: "C"
+            answer: "Scanner đang dùng sai severity mapping của framework tuân thủ."
+            explanation: "Sai: Đây là vấn đề mù điểm quét (blind spot) do tải ngoài package manager/lockfile, không phải lỗi ánh xạ mức độ nghiêm trọng."
+          - id: "D"
+            answer: "Inventory dependency phải khớp thành phần có trong artifact."
+            explanation: "Đúng: Software Composition Analysis (SCA) và SBOM phải phản ánh đầy đủ mọi thành phần thực sự đóng gói trong artifact cuối (quét cả binary/container image và khóa nguồn tải trong build), không chỉ đọc mỗi tệp manifest."
+        correctAnswerId: "D"
+      - index: 3
+        question: "IaC scan đạt nhưng người vận hành sửa cloud resource thủ công sau deploy. Control nào phát hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi cấu hình thực tế và so sánh với baseline đã duyệt."
+            explanation: "Đúng: Cần kích hoạt phát hiện sai lệch cấu hình (configuration drift detection / CSPM) quét trạng thái runtime thực tế trên cloud, đối chiếu với baseline IaC và cảnh báo hoặc ngăn chặn thay đổi thủ công ngoài pipeline."
+          - id: "B"
+            answer: "Chạy lại IaC scan trên pull request đã được merge trước đó."
+            explanation: "Sai: Quét lại mã IaC trong Git không thấy được những thay đổi thực hiện trực tiếp qua console hoặc CLI trên hạ tầng đang chạy."
+          - id: "C"
+            answer: "Yêu cầu owner xác nhận không có thay đổi thủ công mỗi quý."
+            explanation: "Sai: Xác nhận thủ công theo quý vừa chậm trễ vừa thiếu bằng chứng đối chiếu cấu hình thực tế."
+          - id: "D"
+            answer: "Chỉ kiểm tra template trong repository và giữ nguyên kết quả cũ."
+            explanation: "Sai: Giữ kết quả từ template bỏ qua hoàn toàn sai lệch giữa trạng thái khai báo và trạng thái thực tế trên cloud."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Control logging được đánh giá dựa trên việc log đã gửi về SIEM. Cần kiểm tra thêm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên nhóm vận hành có quyền truy cập vào giao diện tìm kiếm."
+            explanation: "Sai: Kiểm tra quyền xem giao diện chỉ là một phần phân quyền nhỏ, chưa chứng minh log đủ nội dung và phát hiện được sự cố."
+          - id: "B"
+            answer: "Kiểm tra độ đầy đủ, thời gian, truy vấn và xử lý cảnh báo."
+            explanation: "Đúng: Để control logging & monitoring thực sự có hiệu lực phải kiểm chứng nguồn log đủ các sự kiện bảo mật trọng yếu, đồng bộ thời gian (NTP), parse/truy vấn chính xác, rule cảnh báo hoạt động và quy trình phản ứng của SOC."
+          - id: "C"
+            answer: "Dung lượng index và số lượng dashboard được tạo trong SIEM."
+            explanation: "Sai: Dung lượng lớn hay nhiều dashboard không bảo đảm các sự kiện tấn công quan trọng được ghi nhận đúng trường và có rule phát hiện."
+          - id: "D"
+            answer: "Số agent cài đặt trên máy chủ và trạng thái kết nối mạng."
+            explanation: "Sai: Agent kết nối thành công mới bảo đảm kênh truyền, chưa chứng minh nhật ký không bị thiếu trường, bị lọc bỏ hay trễ quá hạn."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Diễn tập incident response chỉ gửi thông báo mà không cô lập hay phục hồi. Cần cải thiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Diễn tập containment, bảo toàn evidence và phục hồi dịch vụ."
+            explanation: "Đúng: Bài kiểm chứng năng lực ứng phó sự cố phải thực hành đầy đủ chuỗi kỹ thuật từ phát hiện, cô lập hệ thống bị xâm phạm (containment), thu thập bảo toàn bằng chứng pháp y đến khôi phục vận hành an toàn."
+          - id: "B"
+            answer: "Đo thời gian gửi thông báo và dùng nó làm chỉ số hoàn thành."
+            explanation: "Sai: Gửi cảnh báo nhanh nhưng không thể ngắt kết nối hay thu hồi phiên xâm nhập thì thiệt hại vẫn tiếp tục lan rộng."
+          - id: "C"
+            answer: "Chỉ diễn tập tabletop để không cần kiểm tra quy trình kỹ thuật."
+            explanation: "Sai: Thảo luận lý thuyết (tabletop) hữu ích cho phối hợp nhưng không kiểm chứng được quyền truy cập công cụ, playbook kỹ thuật và khả năng phục hồi thực tế."
+          - id: "D"
+            answer: "Tăng số người nhận email để xác nhận kênh liên lạc hoạt động."
+            explanation: "Sai: Tăng người nhận thông báo không giải quyết được khoảng trống về kỹ năng và thao tác cô lập, điều tra và khôi phục."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Báo cáo backup compliance cho thấy có lịch sao lưu nhưng chưa từng restore. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Backup có lịch chạy, nhưng restore chưa được kiểm chứng thực tế."
+            explanation: "Đúng: Lịch chạy backup thành công chỉ chứng minh dữ liệu được ghi đi, chưa chứng minh bản sao lưu nguyên vẹn, có đủ khóa giải mã và đáp ứng được mục tiêu RPO/RTO khi phục hồi thực tế."
+          - id: "B"
+            answer: "Backup đạt vì lịch chạy đúng là control vận hành hiệu quả."
+            explanation: "Sai: Trong thực tế nhiều bản sao lưu bị hỏng, thiếu dependency hoặc sai cấu hình khóa KMS chỉ được phát hiện khi chạy thử restore."
+          - id: "C"
+            answer: "Backup không cần restore nếu kho lưu trữ có replication."
+            explanation: "Sai: Replication sao chép cả dữ liệu lỗi hoặc mã hóa nhầm (như ransomware); nó không thay thế kiểm thử khôi phục từ bản backup tách biệt."
+          - id: "D"
+            answer: "Chỉ cần kiểm tra checksum của file backup để chứng minh phục hồi."
+            explanation: "Sai: Checksum khớp chỉ chứng minh tệp không bị lỗi bit trên đĩa, không chứng minh quy trình, quyền và khóa giải mã dựng lại được dịch vụ hoạt động."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Bên thứ ba, Shared Responsibility và Continuous Assurance"
+    questions:
+      - index: 0
+        question: "Nhà cung cấp SaaS đưa chứng nhận audit đã hết kỳ đánh giá. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế mọi đánh giá nhà cung cấp bằng kết quả chứng nhận đó."
+            explanation: "Sai: Không thể dựa hoàn toàn vào một chứng nhận đã hết hiệu lực và chưa đối chiếu phạm vi áp dụng với dịch vụ tổ chức đang dùng."
+          - id: "B"
+            answer: "Chấp nhận chứng nhận vì auditor độc lập đã từng đánh giá nhà cung cấp."
+            explanation: "Sai: Báo cáo cũ không phản ánh trạng thái bảo mật hiện tại sau các thay đổi sản phẩm hoặc nhân sự vận hành."
+          - id: "C"
+            answer: "Đánh giá kỳ báo cáo, phạm vi, ngoại lệ và thay đổi dịch vụ gần đây."
+            explanation: "Đúng: Khi thẩm định báo cáo bên thứ ba (như SOC 2/ISO 27001), phải kiểm tra kỳ hiệu lực, yêu cầu bridge letter hoặc báo cáo mới nhất, rà soát phạm vi hệ thống bao phủ, các ngoại lệ (exceptions) và CUECs (Complementary User Entity Controls)."
+          - id: "D"
+            answer: "Yêu cầu nhà cung cấp gửi lại cùng chứng nhận dưới định dạng mới."
+            explanation: "Sai: Đổi định dạng tệp không thay đổi nội dung hay cập nhật kỳ đánh giá đã hết hạn."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Cloud provider có chứng nhận bảo mật nhưng tenant vẫn cấu hình IAM và network. Điều gì cần đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ uptime của dịch vụ vì IAM và network được provider quản lý."
+            explanation: "Sai: Trên mô hình IaaS/PaaS, việc phân quyền IAM, nhóm bảo mật mạng, mã hóa và vá hệ điều hành khách thuộc trách nhiệm của khách hàng (tenant)."
+          - id: "B"
+            answer: "Các control vật lý của trung tâm dữ liệu thay cho tenant settings."
+            explanation: "Sai: An ninh vật lý trung tâm dữ liệu là phần việc của cloud provider, không thay thế việc kiểm tra cấu hình bảo mật ở tầng tenant."
+          - id: "C"
+            answer: "Chỉ chứng nhận của provider vì hạ tầng cloud do họ vận hành."
+            explanation: "Sai: Chứng nhận của provider chỉ bảo đảm nền tảng đám mây bên dưới, không bảo đảm khách hàng không mở công khai bucket hay cấp quyền IAM quá rộng."
+          - id: "D"
+            answer: "Đánh giá trách nhiệm của provider và tenant trong mô hình này."
+            explanation: "Đúng: Phải lập bản đồ trách nhiệm chia sẻ (Shared Responsibility Matrix) rõ ràng: dựa vào báo cáo độc lập cho phần của provider và trực tiếp thu thập bằng chứng, kiểm thử cho toàn bộ cấu hình thuộc phần tenant."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Sau khi kiến trúc chuyển sang microservices, có nên tái sử dụng kết luận assurance cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ kết luận cũ đến kỳ audit thường niên để bảo đảm nhất quán."
+            explanation: "Sai: Việc trì hoãn đánh giá đến kỳ hằng năm khiến các ranh giới tin cậy và giao tiếp liên dịch vụ mới không được kiểm soát rủi ro kịp thời."
+          - id: "B"
+            answer: "Đánh giá lại phần chịu ảnh hưởng bởi thay đổi kiến trúc."
+            explanation: "Đúng: Thay đổi kiến trúc lớn (như tách monolith thành microservices) làm phát sinh service-to-service auth, network boundary, secrets mới và luồng dữ liệu mới, nên bắt buộc đánh giá lại (delta/re-assessment) mọi phần bị ảnh hưởng."
+          - id: "C"
+            answer: "Chỉ cập nhật sơ đồ kiến trúc mà không cần kiểm tra control."
+            explanation: "Sai: Cập nhật bản vẽ không kiểm chứng được các cơ chế xác thực, phân quyền và mã hóa giữa các microservice mới có hoạt động đúng hay không."
+          - id: "D"
+            answer: "Tái sử dụng evidence staging nếu các service giữ cùng tên."
+            explanation: "Sai: Tên dịch vụ giống nhau không bảo đảm cấu trúc triển khai, dữ liệu và kiểm soát bảo mật trên production giống như trước khi tách kiến trúc."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Continuous control monitoring mất kết nối API nhưng dashboard vẫn hiển thị xanh. Cần bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ gửi cảnh báo khi API lỗi liên tục qua nhiều kỳ đánh giá."
+            explanation: "Sai: Chờ nhiều kỳ đánh giá mới cảnh báo khiến dashboard hiển thị trạng thái xanh giả tạo suốt thời gian dài trong khi control thực tế có thể đã hỏng."
+          - id: "B"
+            answer: "Giữ trạng thái gần nhất để tránh dashboard thay đổi khi mất kết nối."
+            explanation: "Sai: Giữ trạng thái xanh cũ khi không có dữ liệu mới (stale data) gây hiểu nhầm nghiêm trọng rằng hệ thống vẫn đang tuân thủ."
+          - id: "C"
+            answer: "Theo dõi freshness và đánh dấu evidence đã cũ trong dashboard."
+            explanation: "Đúng: Hệ thống giám sát liên tục phải kiểm tra độ tươi mới của dữ liệu (freshness/heartbeat), cảnh báo khi pipeline thu thập lỗi và chuyển trạng thái trên dashboard sang stale/unknown thay vì giữ màu xanh."
+          - id: "D"
+            answer: "Chuyển control sang đạt nếu lần đồng bộ trước không có finding."
+            explanation: "Sai: Không thu thập được bằng chứng mới đồng nghĩa không biết trạng thái hiện tại, tuyệt đối không được mặc định coi là đạt."
+        correctAnswerId: "C"
+  - groupID: 7
+    groupName: "Bảo vệ Evidence, Quản trị Ngoại lệ, Chỉ số và Kết luận Assurance"
+    questions:
+      - index: 0
+        question: "Evidence gửi cho auditor chứa token và dữ liệu khách hàng. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu thêm bản sao đầy đủ để nhóm nội bộ có thể đối chiếu sau này."
+            explanation: "Sai: Lưu thêm bản sao chứa token sống và dữ liệu khách hàng làm nhân rộng bề mặt rò rỉ thông tin nhạy cảm."
+          - id: "B"
+            answer: "Đính kèm token đã hết hạn để auditor kiểm tra cấu hình thực tế."
+            explanation: "Sai: Auditor không cần giá trị bí mật hay dữ liệu cá nhân thô để xác minh chính sách phân quyền hoặc cơ chế bảo mật."
+          - id: "C"
+            answer: "Gửi nguyên bản qua thư mục chung nếu auditor đã ký NDA."
+            explanation: "Sai: NDA là cam kết pháp lý, không thay thế kiểm soát kỹ thuật giảm thiểu dữ liệu và phòng rò rỉ khỏi thư mục chia sẻ."
+          - id: "D"
+            answer: "Redact dữ liệu nhạy cảm và giới hạn người xem được cấp quyền."
+            explanation: "Đúng: Áp dụng nguyên tắc data minimization bằng cách che/ẩn (redact/mask) mọi secret, token và PII không cần thiết cho mục đích kiểm chứng, đồng thời chia sẻ qua kho có kiểm soát truy cập chặt và audit."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một ngoại lệ control đã quá ngày hết hạn nhưng vẫn được áp dụng. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gia hạn tự động nếu ticket remediation vẫn còn mở."
+            explanation: "Sai: Tự động gia hạn biến ngoại lệ tạm thời thành miễn trừ vĩnh viễn không qua đánh giá lại rủi ro."
+          - id: "B"
+            answer: "Giữ nguyên ngoại lệ cho đến kỳ audit tiếp theo để tránh gián đoạn."
+            explanation: "Sai: Tiếp tục duy trì ngoại lệ quá hạn làm tổ chức gánh rủi ro ngoài phạm vi đã được phê duyệt."
+          - id: "C"
+            answer: "Rà soát ngoại lệ và yêu cầu gia hạn có thẩm quyền phê duyệt."
+            explanation: "Đúng: Ngoại lệ quá hạn phải kích hoạt cảnh báo và rà soát bắt buộc: hoặc hoàn tất khắc phục để đóng ngoại lệ, hoặc trình risk owner có thẩm quyền đánh giá lại rủi ro và phê duyệt gia hạn với thời hạn mới rõ ràng."
+          - id: "D"
+            answer: "Đóng ngoại lệ trên dashboard nhưng không thay đổi cấu hình hệ thống."
+            explanation: "Sai: Đóng trên giấy tờ trong khi hệ thống vẫn giữ cấu hình miễn trừ là gian lận trạng thái tuân thủ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Dashboard assurance chỉ đếm số control đạt. Bộ chỉ số nào phản ánh tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tỷ lệ control đạt trong số control được owner tự xác nhận."
+            explanation: "Sai: Chỉ số tự xác nhận thiếu tính khách quan và không cho thấy độ bao phủ tài sản hay tốc độ khắc phục lỗ hổng."
+          - id: "B"
+            answer: "Theo dõi coverage, freshness, backlog và tái diễn theo thời gian."
+            explanation: "Đúng: Kết hợp độ phủ đánh giá (coverage trên toàn bộ tài sản/dịch vụ), độ tươi mới bằng chứng (freshness), tồn đọng ngoại lệ/remediation quá hạn (backlog/SLA) và tỷ lệ tái diễn phát hiện (recurrence) phản ánh sức khỏe assurance thực chất."
+          - id: "C"
+            answer: "Tổng control trong catalog, số framework và số tài liệu được tải lên."
+            explanation: "Sai: Đây là các con số thống kê thủ tục hành chính, không đo được hiệu quả giảm rủi ro vận hành."
+          - id: "D"
+            answer: "Số lần scanner chạy, số tài khoản auditor và số dashboard hoạt động."
+            explanation: "Sai: Đo tần suất vận hành công cụ không cho biết phạm vi có đầy đủ hay lỗ hổng có được xử lý dứt điểm hay không."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Thời gian remediation được báo cáo từ lúc ticket đóng, dù bản vá rollout sau đó nhiều ngày. Cần đo từ mốc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngày owner xác nhận đã bắt đầu triển khai bản vá."
+            explanation: "Sai: Bắt đầu triển khai mới là lúc khởi động khắc phục, hệ thống production vẫn còn lỗ hổng trong suốt quá trình rollout."
+          - id: "B"
+            answer: "Tính từ lúc biện pháp có hiệu lực trên toàn bộ phạm vi."
+            explanation: "Đúng: Mốc hoàn tất thực sự của remediation là thời điểm bản vá/cấu hình sửa lỗi đã được triển khai xong và kiểm chứng đạt hiệu lực trên toàn bộ tài sản trong phạm vi, không phải lúc đóng ticket hành chính."
+          - id: "C"
+            answer: "Ngày auditor đóng finding sau khi nhận kế hoạch khắc phục."
+            explanation: "Sai: Kế hoạch khắc phục chưa làm giảm rủi ro thực tế trên hệ thống đang chạy."
+          - id: "D"
+            answer: "Ngày ticket được tạo vì đó là lúc tổ chức nhận biết vấn đề."
+            explanation: "Sai: Ngày tạo ticket là mốc bắt đầu (start time) để tính thời lượng MTTR, không phải mốc kết thúc hoàn tất khắc phục."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Ban lãnh đạo cần quyết định có phát hành khi một control quan trọng chưa hiệu quả. Hồ sơ nào hỗ trợ quyết định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng finding đã đóng và tỷ lệ pass của scanner gần nhất."
+            explanation: "Sai: Tổng số finding đã đóng không thể che lấp việc một control trọng yếu đang mất hiệu lực ngay trước thời điểm phát hành."
+          - id: "B"
+            answer: "Email từ nhóm phát triển xác nhận release không thể trì hoãn."
+            explanation: "Sai: Áp lực tiến độ từ nhóm phát triển không phải hồ sơ đánh giá rủi ro hay thẩm quyền phê duyệt ngoại lệ bảo mật."
+          - id: "C"
+            answer: "Hồ sơ rủi ro còn lại và phê duyệt chấp nhận theo policy."
+            explanation: "Đúng: Cần trình bày đánh giá residual risk cụ thể, các control bù trừ tạm thời (nếu có), lộ trình khắc phục kèm thời hạn và văn bản phê duyệt chấp nhận rủi ro/go-live từ cấp có thẩm quyền theo chính sách."
+          - id: "D"
+            answer: "Báo cáo tuân thủ cũ của hệ thống trước khi có thay đổi."
+            explanation: "Sai: Báo cáo cũ không phản ánh rủi ro phát sinh từ thay đổi chuẩn bị phát hành và control đang chưa hiệu quả hiện tại."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Kết luận assurance cho một hệ thống cần nêu rõ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách chính sách liên quan mà không cần nói môi trường đánh giá."
+            explanation: "Sai: Thiếu thông tin môi trường và phạm vi tài sản làm người đọc hiểu nhầm kết luận áp dụng cho cả hệ thống ngoài phạm vi kiểm tra."
+          - id: "B"
+            answer: "Chỉ trạng thái đạt hoặc không đạt và chữ ký của control owner."
+            explanation: "Sai: Một kết luận đạt/không đạt đơn thuần thiếu ngữ cảnh phương pháp, giới hạn bằng chứng và không thể do control owner tự ký xác nhận."
+          - id: "C"
+            answer: "Nêu phạm vi, phương pháp, giả định và giới hạn bằng chứng."
+            explanation: "Đúng: Báo cáo kết luận assurance minh bạch phải ghi rõ phạm vi hệ thống/môi trường đánh giá, phương pháp kiểm chứng (design vs operating effectiveness), các giả định (như phần phụ thuộc bên thứ ba), ngoại lệ mở và giới hạn của bằng chứng thu thập."
+          - id: "D"
+            answer: "Tên công cụ, số lượng test đã chạy và tổng finding đã tạo."
+            explanation: "Sai: Số liệu công cụ thuần túy không giải thích được mức độ đạt mục tiêu bảo mật hay những phần chưa được kiểm chứng."
+        correctAnswerId: "C"

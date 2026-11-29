@@ -1,0 +1,682 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên tắc Thiết kế Chính sách Retention, Phân tầng và Legal Hold"
+    questions:
+      - index: 0
+        question: "Chính sách retention cho telemetry nên dựa trên nhóm tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mục đích, độ nhạy, nghĩa vụ và chi phí."
+            explanation: "Đúng vì thời hạn lưu giữ telemetry phải cân bằng giữa nhu cầu vận hành/điều tra, mức nhạy cảm dữ liệu (PII/secret), yêu cầu tuân thủ pháp lý và ngân sách lưu trữ."
+          - id: "B"
+            answer: "Dung lượng và công cụ lưu trữ hiện có."
+            explanation: "Sai vì chỉ nhìn vào dung lượng đĩa hay công cụ đang có mà bỏ qua nghĩa vụ pháp lý, độ nhạy và mục đích sử dụng sẽ dẫn tới giữ thiếu hoặc giữ quá hạn rủi ro."
+          - id: "C"
+            answer: "Số dashboard và người dùng truy cập."
+            explanation: "Sai vì số lượng dashboard hay người truy cập không phản ánh yêu cầu pháp lý, mức nhạy cảm dữ liệu hay mục tiêu điều tra sự cố."
+          - id: "D"
+            answer: "Giữ lâu nhất để tránh mất dữ liệu."
+            explanation: "Sai vì lưu giữ vô thời hạn làm phình to chi phí lưu trữ và tăng rủi ro rò rỉ dữ liệu cá nhân (vi phạm nguyên tắc tối thiểu hóa dữ liệu)."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Retention khác backup ở điểm cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Backup chỉ áp dụng cho metrics; retention chỉ áp dụng cho logs."
+            explanation: "Sai vì cả chính sách retention lẫn chiến lược backup đều có thể áp dụng cho nhiều loại tín hiệu (metrics, logs, traces) tùy kiến trúc hệ thống."
+          - id: "B"
+            answer: "Hai thuật ngữ cùng mô tả việc sao lưu để phục hồi sự cố."
+            explanation: "Sai vì retention quy định vòng đời tồn tại và xóa bỏ dữ liệu khi hết hạn, khác với mục tiêu tạo bản sao phục hồi của backup."
+          - id: "C"
+            answer: "Retention giới hạn thời gian giữ dữ liệu; backup phục vụ khôi phục."
+            explanation: "Đúng vì retention kiểm soát thời hạn lưu trữ tối đa và tự động dọn dữ liệu hết hạn, còn backup tạo bản sao dự phòng để khôi phục khi hỏng phần cứng hoặc xóa nhầm."
+          - id: "D"
+            answer: "Backup xóa dữ liệu cũ tự động; retention sao chép dữ liệu sang kho dự phòng."
+            explanation: "Sai vì mô tả này đảo ngược hoàn toàn vai trò của hai khái niệm retention và backup."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một loại log chứa dữ liệu cá nhân chỉ cần phục vụ điều tra trong 30 ngày. Lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ 12 tháng để thuận tiện điều tra."
+            explanation: "Sai vì giữ dữ liệu cá nhân vượt quá thời hạn 30 ngày cần thiết làm tăng bề mặt rủi ro rò rỉ PII và vi phạm nguyên tắc giới hạn lưu trữ."
+          - id: "B"
+            answer: "Giữ vô thời hạn cho sự cố hiếm gặp."
+            explanation: "Sai vì lưu trữ vĩnh viễn log chứa PII là không cần thiết, tốn chi phí và trái quy định bảo vệ dữ liệu cá nhân."
+          - id: "C"
+            answer: "Xóa khi kho đạt ngưỡng dung lượng."
+            explanation: "Sai vì xóa thụ động theo dung lượng khiến thời gian giữ dữ liệu không ổn định, có thể giữ quá lâu khi ít traffic hoặc mất dữ liệu sớm trước 30 ngày khi traffic tăng."
+          - id: "D"
+            answer: "Đặt giới hạn 30 ngày theo nhu cầu và nghĩa vụ."
+            explanation: "Đúng vì cấu hình TTL đúng 30 ngày đáp ứng trọn vẹn nhu cầu điều tra đồng thời đảm bảo xóa bỏ PII kịp thời theo nghĩa vụ tuân thủ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Để ước tính chi phí lưu trữ telemetry, yếu tố nào cần tính đến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ingest rate, thời hạn, nén, bản sao và truy vấn."
+            explanation: "Đúng vì tổng chi phí lưu trữ telemetry phụ thuộc vào lưu lượng nạp vào mỗi ngày, số ngày giữ (retention), tỷ lệ nén/lập chỉ mục, hệ số nhân bản (replication/backup) và chi phí quét khi truy vấn."
+          - id: "B"
+            answer: "Số dashboard cùng số người đăng nhập mỗi ngày."
+            explanation: "Sai vì số dashboard và lượt đăng nhập không quyết định dung lượng khối dữ liệu thô cần lưu hay chi phí ingest."
+          - id: "C"
+            answer: "Kích thước một file mẫu tại thời điểm triển khai."
+            explanation: "Sai vì kích thước một file mẫu tĩnh không phản ánh tốc độ sinh dữ liệu liên tục, hệ số nhân bản và tổng thời gian lưu giữ."
+          - id: "D"
+            answer: "Số alert firing và thời gian on-call phản hồi."
+            explanation: "Sai vì số lần cảnh báo và thời gian phản hồi on-call là chỉ số vận hành sự cố, không dùng để tính toán chi phí hạ tầng lưu trữ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Phân tầng hot, warm và cold storage thường nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cân bằng tốc độ truy vấn, chi phí và mức truy cập."
+            explanation: "Đúng vì dữ liệu mới (hot) cần đọc ghi nhanh trên NVMe/SSD dù đắt, dữ liệu ít truy cập hơn chuyển sang warm, và dữ liệu cũ chỉ giữ để kiểm toán đẩy xuống cold/object storage giá rẻ."
+          - id: "B"
+            answer: "Tách metrics, logs và traces thành ba giao thức riêng."
+            explanation: "Sai vì phân tầng hot/warm/cold là chiến lược lưu trữ theo tuổi và tần suất truy cập dữ liệu, không phải phân tách giao thức truyền tải."
+          - id: "C"
+            answer: "Tăng độ chính xác timestamp bằng cách đổi vùng lưu trữ."
+            explanation: "Sai vì thay đổi tầng lưu trữ không làm thay đổi độ chính xác dấu thời gian đã ghi nhận trong bản ghi."
+          - id: "D"
+            answer: "Áp dụng cùng tốc độ truy vấn cho mọi dữ liệu."
+            explanation: "Sai vì tầng cold storage chấp nhận độ trễ truy vấn chậm hơn (hoặc cần restore/rehydrate) để đổi lấy chi phí lưu trữ thấp hơn nhiều."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một hệ thống cần dữ liệu chi tiết 7 ngày và xu hướng dài hạn 13 tháng. Cách thiết kế nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ raw 13 tháng để không cần tổng hợp."
+            explanation: "Sai vì giữ toàn bộ dữ liệu độ phân giải cao/chi tiết thô suốt 13 tháng rất tốn kém khi nhu cầu dài hạn chỉ cần xem xu hướng."
+          - id: "B"
+            answer: "Giữ raw ngắn hạn, dữ liệu tổng hợp dài hạn."
+            explanation: "Đúng vì giữ dữ liệu thô chi tiết trong 7 ngày để điều tra sâu sự cố gần đây và dùng downsampling/recording rules lưu dữ liệu tổng hợp nhẹ suốt 13 tháng cho báo cáo xu hướng dài hạn."
+          - id: "C"
+            answer: "Chỉ giữ dữ liệu thô 7 ngày rồi xóa mọi xu hướng."
+            explanation: "Sai vì xóa sạch mọi dữ liệu sau 7 ngày sẽ không đáp ứng được yêu cầu theo dõi xu hướng 13 tháng."
+          - id: "D"
+            answer: "Tăng scrape interval sau khi dữ liệu đã được lưu."
+            explanation: "Sai vì thay đổi `scrape_interval` chỉ áp dụng cho dữ liệu mới thu thập về sau chứ không nén hay tổng hợp dữ liệu đã lưu."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi có legal hold hợp lệ cho một tập log cụ thể, hệ thống nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa theo lịch đã cấu hình trước."
+            explanation: "Sai nghiêm trọng về pháp lý vì xóa dữ liệu đang chịu lệnh bảo toàn chứng cứ (`legal hold`) là hành vi tiêu hủy bằng chứng trái quy định."
+          - id: "B"
+            answer: "Dừng xóa toàn bộ tenant dù hold chỉ cục bộ."
+            explanation: "Sai vì dừng cơ chế xóa trên toàn bộ các tenant khác gây lãng phí chi phí và làm giữ quá hạn dữ liệu nhạy cảm không liên quan."
+          - id: "C"
+            answer: "Tạm dừng xóa trong phạm vi hold đã duyệt."
+            explanation: "Đúng vì cần cô lập hoặc gắn ngoại lệ tạm ngừng chính sách xóa tự động chỉ trên đúng phạm vi dữ liệu (tenant/khoảng thời gian/index) thuộc quyết định `legal hold` đã phê duyệt."
+          - id: "D"
+            answer: "Chuyển cold tier rồi coi dữ liệu đã xóa."
+            explanation: "Sai vì dữ liệu chuyển sang cold tier vẫn tồn tại và đọc được, không phải là xóa cũng không thay thế cho việc theo dõi phạm vi bảo toàn chứng cứ."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Làm thế nào kiểm chứng một chính sách xóa telemetry thực sự hoạt động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử dữ liệu hết hạn, truy vấn và dấu vết xóa."
+            explanation: "Đúng vì kiểm chứng thực tế phải nạp dữ liệu thử nghiệm vượt hạn TTL, chạy truy vấn xác nhận không còn đọc được dữ liệu hết hạn, đồng thời kiểm tra metric/log của compactor/ILM và kiểm tra storage vật lý."
+          - id: "B"
+            answer: "Chỉ xem cấu hình retention có chứa số ngày mong muốn."
+            explanation: "Sai vì khai báo cấu hình chưa đảm bảo tiến trình thực thi xóa (như Loki compactor hay ES ILM) thực sự được bật, không bị lỗi quyền hay kẹt vòng đời."
+          - id: "C"
+            answer: "Kiểm tra dashboard không còn hiển thị panel cũ."
+            explanation: "Sai vì dashboard thường giới hạn khoảng thời gian hiển thị mặc định (như 24h gần nhất) nên không phản ánh dữ liệu cũ đã bị xóa ở backend hay chưa."
+          - id: "D"
+            answer: "Xác nhận collector đã ngừng gửi dữ liệu mới."
+            explanation: "Sai vì collector ngừng gửi dữ liệu mới không liên quan đến việc dữ liệu cũ đã hết hạn có được backend xóa sạch hay không."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Một dataset có thời hạn lưu giữ theo quy định ngắn hơn mặc định nền tảng. Nên áp dụng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ mặc định nền tảng vì một cấu hình chung dễ vận hành."
+            explanation: "Sai vì giữ theo mặc định nền tảng dài hơn quy định sẽ khiến dataset đó vi phạm thời hạn lưu trữ tối đa cho phép."
+          - id: "B"
+            answer: "Gia hạn dataset đến khi hết thời gian backup."
+            explanation: "Sai vì kéo dài thời hạn lưu dataset thêm theo backup làm dữ liệu tồn tại lâu hơn mức quy định cho phép."
+          - id: "C"
+            answer: "Áp quy tắc cụ thể trong giới hạn quản trị chung."
+            explanation: "Đúng vì cần cấu hình chính sách ghi đè ngắn hơn (stream/tenant/index override) cho riêng dataset đó nhưng vẫn nằm trong khung kiểm soát và chuẩn đặt tên quản trị chung của nền tảng."
+          - id: "D"
+            answer: "Xóa dataset ngay khi có bất kỳ thay đổi chính sách nào."
+            explanation: "Sai vì xóa ngay lập tức làm mất dữ liệu vẫn đang còn trong thời hạn hợp lệ cần sử dụng."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Quản lý Retention trên Prometheus (TSDB, WAL, Remote Write)"
+    questions:
+      - index: 0
+        question: "Prometheus local TSDB thường giới hạn retention theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt TTL riêng trên từng label của mỗi time series."
+            explanation: "Sai vì Prometheus TSDB không hỗ trợ đặt TTL riêng cho từng nhãn hay từng chuỗi thời gian độc lập; việc xóa diễn ra ở cấp TSDB block."
+          - id: "B"
+            answer: "Dùng scrape interval làm thời hạn xóa block cũ."
+            explanation: "Sai vì `scrape_interval` chỉ quy định tần suất thu thập mẫu từ target, không quyết định thời hạn xóa dữ liệu cũ."
+          - id: "C"
+            answer: "Cấu hình thời gian giữ riêng cho từng sample."
+            explanation: "Sai vì Prometheus quản lý lưu trữ và xóa theo từng block (mặc định mỗi block chứa 2 giờ hoặc đã gộp) chứ không gán TTL riêng cho từng sample."
+          - id: "D"
+            answer: "Giới hạn theo thời gian hoặc dung lượng lưu trữ."
+            explanation: "Đúng vì Prometheus local TSDB điều khiển vòng đời block thông qua hai cờ khởi chạy chuẩn là `--storage.tsdb.retention.time` (mặc định 15d) và `--storage.tsdb.retention.size`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Nếu Prometheus cấu hình cả retention time và retention size, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retention size chỉ hoạt động khi time hết hạn."
+            explanation: "Sai vì hai điều kiện này hoạt động độc lập song song, không đợi điều kiện thời gian hết hạn mới xét dung lượng."
+          - id: "B"
+            answer: "Chỉ retention time chạy sau khi size vượt ngưỡng."
+            explanation: "Sai vì ngay khi dung lượng vượt ngưỡng `retention.size`, Prometheus sẽ xóa các block cũ bất kể đã hết `retention.time` hay chưa."
+          - id: "C"
+            answer: "Xóa block cũ khi một trong hai giới hạn chạm ngưỡng."
+            explanation: "Đúng vì Prometheus áp dụng điều kiện kích hoạt trước (whichever comes first): block cũ nhất sẽ bị xóa ngay khi vượt quá ngưỡng thời gian hoặc khi tổng kích thước TSDB/WAL vượt ngưỡng dung lượng."
+          - id: "D"
+            answer: "Hai giới hạn được cộng lại thành thời hạn dài hơn."
+            explanation: "Sai vì thời gian và dung lượng là hai ngưỡng ràng buộc tách biệt chứ không cộng dồn lại."
+        correctAnswerId: "C"
+      - index: 2
+        question: "WAL của Prometheus chủ yếu phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu trữ dài hạn thay thế hoàn toàn các TSDB block."
+            explanation: "Sai vì Write-Ahead Log (WAL) chỉ lưu dữ liệu mới trong bộ đệm trước khi nén (compact) xuống các TSDB block bền vững, không thay thế lưu trữ dài hạn."
+          - id: "B"
+            answer: "Làm bản backup độc lập có thể khôi phục mọi block đã xóa."
+            explanation: "Sai vì các segment WAL cũ sẽ được cắt tỉa (checkpoint/truncate) sau khi dữ liệu đã ghi an toàn vào block, không chứa lịch sử các block đã bị xóa."
+          - id: "C"
+            answer: "Áp thời hạn retention riêng cho từng metric name."
+            explanation: "Sai vì WAL là nhật ký ghi tuần tự phục vụ độ bền dữ liệu, không áp đặt chính sách retention theo tên metric."
+          - id: "D"
+            answer: "Ghi mẫu mới vào nhật ký tạm và phục hồi khi tiến trình khởi động lại."
+            explanation: "Đúng vì mẫu mới được ghi vào head chunk trong RAM đồng thời ghi nối tiếp vào tệp WAL trên đĩa để khôi phục lại dữ liệu chưa kịp tạo block nếu tiến trình bị crash hoặc restart."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi Prometheus gửi samples qua remote_write, retention tại remote backend được quản lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động kế thừa retention của local Prometheus TSDB."
+            explanation: "Sai vì giao thức `remote_write` chỉ đẩy các mẫu thời gian thực sang hệ thống đích; remote backend không đọc hay kế thừa cờ `retention.time` từ Prometheus cục bộ."
+          - id: "B"
+            answer: "Remote backend cần retention riêng, độc lập với local TSDB."
+            explanation: "Đúng vì thông thường local Prometheus giữ ngắn hạn (ví dụ vài ngày) làm bộ đệm và gửi qua `remote_write` tới kho dài hạn (Thanos, Cortex, Mimir, VictoriaMetrics) nơi cấu hình chính sách retention/compaction riêng."
+          - id: "C"
+            answer: "Dựa vào thời hạn giữ WAL trên máy gửi dữ liệu."
+            explanation: "Sai vì WAL trên máy gửi chỉ giữ mẫu tạm để đảm bảo truyền tới remote endpoint thành công, không quy định thời hạn lưu giữ dài hạn tại kho đích."
+          - id: "D"
+            answer: "Không cần retention vì remote_write chỉ gửi dữ liệu mới."
+            explanation: "Sai vì mọi kho lưu trữ nhận dữ liệu liên tục đều cần chính sách retention để tránh đầy đĩa hoặc bùng nổ chi phí theo thời gian."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Cardinality của metrics tăng mạnh thường tác động thế nào tới lưu trữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm kích thước block vì mỗi label tạo thêm khả năng nén."
+            explanation: "Sai vì mỗi tổ hợp giá trị nhãn mới sinh ra một time series riêng biệt kèm mục chỉ mục mới, làm phình to kích thước block thay vì nén nhỏ lại."
+          - id: "B"
+            answer: "Tăng số series, index, memory và disk."
+            explanation: "Đúng vì high cardinality làm bùng nổ số lượng active series trong Head block (ngốn RAM), phình to bảng inverted index, tăng dung lượng block/WAL và dễ khiến TSDB chạm ngưỡng `retention.size` sớm hơn dự kiến."
+          - id: "C"
+            answer: "Chỉ ảnh hưởng dashboard, không làm đổi dung lượng TSDB."
+            explanation: "Sai vì cardinality cao tác động trực tiếp tới bộ nhớ RAM, CPU compaction và dung lượng đĩa của TSDB ngay cả khi không ai mở dashboard."
+          - id: "D"
+            answer: "Tự rút ngắn retention time để giữ nguyên chi phí."
+            explanation: "Sai vì Prometheus không tự động thay đổi giá trị tham số `retention.time` (chỉ có thể bị xóa block sớm hơn nếu người dùng cấu hình kèm `retention.size`)."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Quản lý Retention trên Loki và Tempo"
+    questions:
+      - index: 0
+        question: "Trong Loki, thành phần nào thực thi quá trình retention cho log đã lưu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Compactor thực thi retention trên backend log."
+            explanation: "Đúng vì trong kiến trúc Loki, `compactor` định kỳ nén các tệp chỉ mục (TSDB/BoltDB Shipper) và áp dụng quy tắc retention (`retention_enabled: true`) để đánh dấu rồi xóa các chunk log đã quá hạn trên object storage."
+          - id: "B"
+            answer: "Distributor tự xóa từng dòng ngay khi nhận log mới."
+            explanation: "Sai vì `distributor` chỉ kiểm tra, giới hạn tốc độ và đẩy luồng log mới tới `ingester`, không dọn dữ liệu lịch sử đã lưu."
+          - id: "C"
+            answer: "Query frontend xóa chunk sau khi người dùng xem xong."
+            explanation: "Sai vì `query-frontend` chỉ nhận, xếp hàng và chia nhỏ truy vấn đọc log chứ không có trách nhiệm xóa dữ liệu."
+          - id: "D"
+            answer: "Promtail agent xóa dữ liệu cũ trong object storage."
+            explanation: "Sai vì Promtail/Alloy là agent đẩy log từ node về Loki; agent không có quyền và không thực thi retention trên object storage tập trung."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Muốn đặt thời hạn khác nhau cho một nhóm log trong Loki, cách tiếp cận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một tenant mới cho từng giá trị log level."
+            explanation: "Sai vì tách tenant theo từng log level sẽ phá vỡ tính nhất quán truy vấn một dịch vụ và gây phức tạp không cần thiết cho quản trị phân quyền."
+          - id: "B"
+            answer: "Dùng selector cho stream và default toàn cục."
+            explanation: "Đúng vì Loki hỗ trợ `limits_config.retention_period` làm mặc định và danh sách `retention_stream` dùng stream selector (ví dụ `{namespace=\"payments\", level=\"error\"}` với `priority` cao hơn) để áp TTL riêng."
+          - id: "C"
+            answer: "Đặt thời gian lưu trong nội dung message của mỗi dòng."
+            explanation: "Sai vì Loki compactor áp dụng retention dựa trên stream labels hoặc cấu hình tenant chứ không đọc nội dung chuỗi message của từng dòng log."
+          - id: "D"
+            answer: "Dùng query range để thay đổi thời hạn dữ liệu đã lưu."
+            explanation: "Sai vì `query_range` chỉ là API truy vấn lọc dữ liệu theo khoảng thời gian, không thiết lập chính sách xóa dữ liệu."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Loki có retention period nhưng compactor retention chưa được bật hoặc cấu hình đầy đủ. Rủi ro nào xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Log có thể không được xóa theo thời hạn mong muốn."
+            explanation: "Đúng vì nếu chỉ đặt `retention_period` mà quên bật `compactor.retention_enabled: true` (hoặc cấu hình sai `delete_request_store`), Loki sẽ không thực thi dọn dẹp chunk trên object storage."
+          - id: "B"
+            answer: "Mọi log mới sẽ bị từ chối ngay tại distributor."
+            explanation: "Sai vì luồng nhận log (`distributor`/`ingester`) vẫn tiếp tục nhận và ghi dữ liệu bình thường ngay cả khi compactor retention chưa bật."
+          - id: "C"
+            answer: "Label của stream tự chuyển thành dữ liệu đã mã hóa."
+            explanation: "Sai vì trạng thái bật hay tắt compactor retention không liên quan đến mã hóa nhãn stream."
+          - id: "D"
+            answer: "Query API sẽ tự xóa dữ liệu khi trả kết quả."
+            explanation: "Sai vì thành phần truy vấn không bao giờ tự động xóa chunk trên kho lưu trữ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một yêu cầu xóa log theo tenant đang chờ xử lý trong Loki. Cách kiểm soát nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xóa dashboard có query trỏ tới tenant đó."
+            explanation: "Sai vì xóa dashboard không xóa dữ liệu log đang nằm trong object storage và không theo dõi tiến độ lệnh xóa."
+          - id: "B"
+            answer: "Xóa credential ingest để buộc backend xóa các chunk cũ."
+            explanation: "Sai vì thu hồi credential chỉ chặn gửi log mới, không làm Loki xóa các chunk đã lưu trước đó."
+          - id: "C"
+            answer: "Theo dõi delete request và trạng thái compactor."
+            explanation: "Đúng vì lệnh xóa trong Loki (qua `/loki/api/v1/delete`) được xử lý bất đồng bộ: lúc đầu đánh dấu che khi đọc và chỉ xóa vật lý sau khoảng trễ `retention_delete_delay`, nên cần giám sát API danh sách delete requests và metrics/log của `compactor`."
+          - id: "D"
+            answer: "Đổi tên tenant để mọi truy vấn cũ không còn khớp."
+            explanation: "Sai vì đổi tên tenant chỉ che giấu đường dẫn truy vấn chứ dữ liệu gốc vẫn còn nguyên trên kho lưu trữ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Tempo lưu trace blocks trong object storage. Thiết lập retention ở đâu là phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt TTL trong traceparent header do client gửi tới gateway."
+            explanation: "Sai vì header W3C `traceparent` chỉ truyền `trace-id`, `parent-id` và `trace-flags`, không chứa cấu hình TTL lưu trữ của backend."
+          - id: "B"
+            answer: "Dùng thời gian span duration làm thời hạn lưu trace block."
+            explanation: "Sai vì thời lượng thực thi của một span (vài mili-giây đến vài giây) không phải tham số cấu hình thời hạn lưu trữ nhiều ngày của backend."
+          - id: "C"
+            answer: "Cấu hình ở compactor, đồng bộ object lifecycle."
+            explanation: "Đúng vì Tempo sử dụng `compactor.compaction.block_retention` để xóa các trace block hết hạn và cần đồng bộ với quy tắc lifecycle của object storage (như S3/GCS) để không xóa lệch nhau."
+          - id: "D"
+            answer: "Đặt retention tại Grafana dashboard đang hiển thị trace."
+            explanation: "Sai vì Grafana chỉ là giao diện truy vấn và hiển thị trace từ Tempo chứ không quản lý vòng đời xóa block trong kho lưu trữ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi cấu hình Tempo compactor retention, đối tượng dữ liệu nào được quản lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace blocks trong backend theo chính sách compaction."
+            explanation: "Đúng vì Tempo gom các trace vào các block bất biến trên object storage, và `compactor` gộp các block nhỏ đồng thời xóa toàn bộ block khi vượt quá `block_retention`."
+          - id: "B"
+            answer: "Mỗi span riêng lẻ trong bộ nhớ của ứng dụng gửi trace."
+            explanation: "Sai vì Tempo compactor chỉ quản lý các trace block đã lưu ở backend, không can thiệp bộ nhớ đệm của ứng dụng hoặc OTel SDK."
+          - id: "C"
+            answer: "Các log dòng được Loki lưu trong cùng bucket."
+            explanation: "Sai vì Tempo compactor chỉ quản lý dữ liệu trace của Tempo (theo cấu trúc tenant/block của Tempo), không quản lý chunk log của Loki."
+          - id: "D"
+            answer: "Metrics sample được Prometheus remote_write gửi tới Tempo."
+            explanation: "Sai vì Tempo là hệ thống lưu trữ distributed traces (và có thể xuất metrics từ traces qua metrics-generator sang Prometheus/Mimir), không phải kho nhận `remote_write` của Prometheus."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Object storage có lifecycle rule xóa object sớm hơn Tempo retention. Hậu quả nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tempo tự tái tạo mọi block từ traceparent của request."
+            explanation: "Sai vì `traceparent` chỉ là mã định danh, không chứa dữ liệu span để tái tạo lại block đã bị xóa."
+          - id: "B"
+            answer: "Object có thể mất trước hạn retention do Tempo đặt."
+            explanation: "Đúng vì bucket lifecycle rule ở tầng cloud storage (ví dụ xóa sau 7 ngày trong khi Tempo đặt `block_retention: 30d`) sẽ xóa vật lý các tệp block hoặc tệp meta sớm hơn, gây lỗi truy vấn trace hoặc thiếu dữ liệu trước hạn."
+          - id: "C"
+            answer: "Compactor tự gia hạn object khi nhận truy vấn mới."
+            explanation: "Sai vì truy vấn đọc trace không cập nhật thời gian sửa đổi object để vô hiệu hóa rule xóa của bucket lifecycle."
+          - id: "D"
+            answer: "Chỉ ảnh hưởng tên bucket, không ảnh hưởng truy vấn trace."
+            explanation: "Sai vì mất các object chứa dữ liệu block sẽ khiến Tempo trả lỗi thiếu block hoặc không tìm thấy trace trong cửa sổ retention công bố."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Vòng đời Index (ILM) và Snapshot trên Elasticsearch"
+    questions:
+      - index: 0
+        question: "Elasticsearch ILM thường dùng để tự động hóa công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo span cha/con và inject trace context vào HTTP."
+            explanation: "Sai vì tạo span và truyền trace context là nhiệm vụ của OpenTelemetry SDK hoặc instrumentation trong ứng dụng, không phải Index Lifecycle Management."
+          - id: "B"
+            answer: "Tổng hợp metric thành recording rule theo lịch."
+            explanation: "Sai vì recording rule là tính năng tính trước chuỗi thời gian của Prometheus, không phải chức năng của Elasticsearch ILM."
+          - id: "C"
+            answer: "Chuẩn hóa JSON log trước khi ingest vào cluster."
+            explanation: "Sai vì việc biến đổi và chuẩn hóa trường JSON trước khi ghi vào index thuộc về Collector hoặc Elasticsearch Ingest Pipeline."
+          - id: "D"
+            answer: "Rollover, chuyển tier và xóa index theo policy."
+            explanation: "Đúng vì Index Lifecycle Management (ILM) tự động điều chuyển index qua các giai đoạn từ tạo mới (rollover), thu gọn/nén (shrink/forcemerge), chuyển qua các tầng nóng-ấm-lạnh và tự động xóa khi hết hạn."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong Elasticsearch ILM, hot, warm, cold và delete biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các giai đoạn vòng đời index với hành động lưu trữ."
+            explanation: "Đúng vì đây là bốn pha tiêu chuẩn (cùng `frozen` tùy chọn) trong một ILM policy, mỗi pha kích hoạt tại một ngưỡng `min_age` và thực hiện tập các action tối ưu hiệu năng/chi phí tương ứng."
+          - id: "B"
+            answer: "Các log level tăng dần từ INFO đến FATAL."
+            explanation: "Sai vì hot/warm/cold/delete mô tả tuổi và tầng lưu trữ của index chứ không phải mức độ nghiêm trọng của bản ghi log."
+          - id: "C"
+            answer: "Bốn tenant mặc định được tạo cho mỗi data stream."
+            explanation: "Sai vì ILM quản lý vòng đời các backing index theo thời gian, không đại diện cho bốn tenant."
+          - id: "D"
+            answer: "Các bản sao snapshot cần được phục hồi theo thứ tự."
+            explanation: "Sai vì vòng đời snapshot được quản lý riêng bằng Snapshot Lifecycle Management (SLM), không phải bốn pha này của ILM."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một index lớn cần rollover trước khi chuyển sang warm tier. Điều kiện nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số dashboard đang truy vấn và số người dùng trực tuyến."
+            explanation: "Sai vì điều kiện rollover dựa trên kích thước và tuổi của index để giữ shard ở kích thước khỏe mạnh, không dựa vào số người mở dashboard."
+          - id: "B"
+            answer: "Mức severity trung bình của các log trong index."
+            explanation: "Sai vì ngưỡng rollover của Elasticsearch không xét giá trị trường dữ liệu log như severity."
+          - id: "C"
+            answer: "Số lần snapshot đã được tải về trong ngày."
+            explanation: "Sai vì hoạt động tải snapshot không kích hoạt điều kiện rollover của hot index."
+          - id: "D"
+            answer: "Tuổi, dung lượng hoặc số document của index."
+            explanation: "Đúng vì action `rollover` trong ILM sử dụng bộ ba tiêu chí chuẩn là `max_age` (ví dụ `1d`), `max_primary_shard_size` (ví dụ `50gb`) hoặc `max_docs` để tách sang backing index mới."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một ILM policy đặt min_age cho delete phase sau khi index rollover. Mốc tuổi thường được tính từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ thời điểm document đầu tiên được truy vấn."
+            explanation: "Sai vì hành động đọc truy vấn không làm thay đổi mốc thời gian bắt đầu đếm `min_age` trong ILM."
+          - id: "B"
+            answer: "Từ lần gần nhất một người dùng mở dashboard."
+            explanation: "Sai vì tương tác trên giao diện Kibana/Grafana không làm reset hay bắt đầu đồng hồ `min_age` của index."
+          - id: "C"
+            answer: "Từ thời điểm rollover khi index đã rollover."
+            explanation: "Đúng vì theo cơ chế ILM của Elasticsearch, nếu policy có action `rollover`, tuổi `min_age` của các pha sau (warm, cold, delete) được tính kể từ thời điểm index đó rollover xong (thay vì lúc mới tạo)."
+          - id: "D"
+            answer: "Từ lúc snapshot gần nhất hoàn tất thành công."
+            explanation: "Sai vì thời điểm hoàn tất snapshot chỉ dùng cho kiểm tra điều kiện `wait_for_snapshot`, không phải gốc tính `min_age`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Elasticsearch data stream dùng ILM. Policy thường gắn với thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi document riêng lẻ bằng trường message."
+            explanation: "Sai vì ILM hoạt động ở cấp index chứ không gắn TTL cho từng document riêng lẻ."
+          - id: "B"
+            answer: "Client query để quyết định document nào được giữ."
+            explanation: "Sai vì ILM policy là cấu hình quản trị trên cluster áp tự động cho các index của data stream, không truyền qua query của client."
+          - id: "C"
+            answer: "Snapshot repository thay cho lifecycle policy."
+            explanation: "Sai vì snapshot repository là nơi lưu bản sao dự phòng, không phải nơi gắn ILM policy cho data stream."
+          - id: "D"
+            answer: "Index template để policy áp dụng cho backing indices."
+            explanation: "Đúng vì khi định nghĩa `index_template` cho data stream với `index.lifecycle.name`, mỗi backing index mới sinh ra (kể cả sau mỗi lần rollover) đều tự động thừa hưởng ILM policy đó."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Snapshot Elasticsearch có nghĩa là index nguồn đã hết retention và có thể xóa mọi bản sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; snapshot có vòng đời riêng với index nguồn."
+            explanation: "Đúng vì snapshot lưu trong repository (managed qua SLM) tồn tại độc lập với các pha ILM của index gốc; việc xóa index nguồn không xóa snapshot và ngược lại, cả hai phải được quản lý tuân thủ cùng nhau."
+          - id: "B"
+            answer: "Có; rollover sẽ xóa snapshot liên quan."
+            explanation: "Sai vì rollover chỉ tạo index ghi mới và chuyển index cũ sang pha tiếp theo, không tự động xóa snapshot trong repository."
+          - id: "C"
+            answer: "Có; snapshot chỉ lưu metadata của index."
+            explanation: "Sai vì snapshot sao lưu đầy đủ dữ liệu segment thực tế của các shard (theo cơ chế incremental), không chỉ lưu metadata."
+          - id: "D"
+            answer: "Không; snapshot tự hết hạn theo ILM."
+            explanation: "Sai vì vòng đời hết hạn của snapshot do SLM (Snapshot Lifecycle Management) kiểm soát chứ không phải ILM."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một tổ chức muốn chuyển log ít truy cập sang tier rẻ hơn trước khi xóa. Cách làm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm log level của các document cũ trước khi lưu."
+            explanation: "Sai vì hạ log level không chuyển được index sang tầng lưu trữ rẻ hơn và làm sai lệch thông tin mức độ sự kiện."
+          - id: "B"
+            answer: "Chuyển index qua warm/cold trước delete."
+            explanation: "Đúng vì cấu hình pha `warm` (dùng ổ cứng dung lượng lớn hơn, giảm replica, `forcemerge`) hoặc `cold` (searchable snapshots trên object storage) trước pha `delete` giúp giảm mạnh chi phí hạ tầng mà vẫn tra cứu được khi cần."
+          - id: "C"
+            answer: "Đổi tên index để backend tự chuyển sang tier chi phí thấp."
+            explanation: "Sai vì việc phân bổ shard sang các node thuộc tầng `data_warm`/`data_cold` được điều khiển tự động bởi ILM `migrate` action chứ không phải chỉ đổi tên index."
+          - id: "D"
+            answer: "Tạo snapshot mới mỗi ngày và không bao giờ xóa index."
+            explanation: "Sai vì giữ nguyên mọi index trên cluster mà không xóa sẽ không tiết kiệm chi phí lưu trữ đang chạy."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Kiểm chứng Xóa Toàn diện, Ngoại lệ và Vận hành Chính sách"
+    questions:
+      - index: 0
+        question: "Retention được cấu hình trên primary storage nhưng replica và cache vẫn giữ bản sao. Cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần xóa primary vì mọi replica lập tức mất dữ liệu."
+            explanation: "Sai vì tùy hệ thống và trạng thái đồng bộ, read-replica trễ, kho bản sao dự phòng hoặc tầng query cache vẫn có thể trả dữ liệu cũ nếu không đồng bộ xóa."
+          - id: "B"
+            answer: "Kiểm tra xóa trên replica và cache liên quan."
+            explanation: "Đúng vì để bảo đảm dữ liệu hết hạn hoặc yêu cầu xóa (như GDPR) được thực thi triệt để, phải xác minh cả replica, object storage versioning và vô hiệu hóa/hết hạn lớp query results cache."
+          - id: "C"
+            answer: "Cache không thể chứa log hoặc trace đã bị xóa ở nguồn."
+            explanation: "Sai vì cache lưu bản sao kết quả truy vấn trước đó theo TTL riêng, hoàn toàn có thể tiếp tục phục vụ dữ liệu đã xóa ở backend cho đến khi hết TTL hoặc bị purge."
+          - id: "D"
+            answer: "Replica tự có retention ngắn hơn primary theo mặc định."
+            explanation: "Sai vì replica sao chép nguyên trạng từ primary chứ không tự đặt retention ngắn hơn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một yêu cầu xóa dữ liệu cá nhân phải bao phủ các bản xuất và bản backup. Chính sách nên quy định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dashboard ẩn bản ghi nhưng không xóa dữ liệu nguồn."
+            explanation: "Sai vì chỉ ẩn trên giao diện không đáp ứng yêu cầu xóa dữ liệu cá nhân theo luật bảo vệ dữ liệu."
+          - id: "B"
+            answer: "Giữ bản backup vô thời hạn vì không truy cập trực tiếp."
+            explanation: "Sai vì giữ backup vô thời hạn có nghĩa là bản sao dữ liệu cá nhân vẫn tồn tại mãi mãi và có nguy cơ bị lộ hoặc khôi phục lại."
+          - id: "C"
+            answer: "Collector xóa dữ liệu mà không cần xét backend."
+            explanation: "Sai vì collector chỉ chuyển tiếp luồng dữ liệu mới, không có khả năng xóa dữ liệu đã ghi vào kho lưu trữ hay backup."
+          - id: "D"
+            answer: "Quy định bản sao, hạn backup và quy trình xóa."
+            explanation: "Đúng vì chính sách xóa toàn diện phải định nghĩa rõ phạm vi các bản xuất/snapshot/backup, thời hạn tự hết hạn của backup và quy trình ghi đè hoặc loại bỏ lại nếu buộc phải restore từ backup cũ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi rút ngắn retention để giảm chi phí, chỉ số nào cần theo dõi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng dashboard được tạo trong mỗi tuần."
+            explanation: "Sai vì số lượng dashboard mới tạo không đo được tác động của việc cắt giảm thời hạn lưu giữ dữ liệu."
+          - id: "B"
+            answer: "Số màu được dùng trên biểu đồ log volume."
+            explanation: "Sai vì yếu tố thẩm mỹ hiển thị biểu đồ hoàn toàn không liên quan đến vận hành retention."
+          - id: "C"
+            answer: "Số lần collector được restart trong tháng."
+            explanation: "Sai vì tần suất khởi động lại collector phản ánh tính ổn định agent thu thập chứ không đánh giá hiệu quả cắt giảm retention."
+          - id: "D"
+            answer: "Điều tra, tuân thủ, chi phí và khả năng truy vấn."
+            explanation: "Đúng vì cần đánh giá cân bằng trên bốn mặt: mức giảm chi phí đĩa/object storage, khả năng đáp ứng điều tra sự cố gần đây/theo mùa, tuân thủ quy định lưu giữ tối thiểu và hiệu năng truy vấn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Thời điểm retention nên dựa trên event time hay ingest time?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa ingest time vì event time không đáng tin cậy."
+            explanation: "Sai vì nếu chỉ dựa vào ingest time một cách cứng nhắc khi dữ liệu bị đẩy bù trễ (backfill/retry), dữ liệu rất cũ vẫn có thể bị giữ quá hạn quy định."
+          - id: "B"
+            answer: "Chọn mốc rõ ràng, xử lý event đến trễ và lệch clock."
+            explanation: "Đúng vì phải quy định rõ mốc chuẩn (thường dựa `event_time` cho tuân thủ hoặc `ingest_time` cho gom block/index vật lý), đồng thời xử lý các bản ghi đến muộn (late arrivals) và sai lệch đồng hồ để không xóa nhầm hoặc giữ lố."
+          - id: "C"
+            answer: "Event time đủ dùng, không cần timestamp collector."
+            explanation: "Sai vì vẫn cần `ingest_time` để phát hiện độ trễ pipeline và phòng trường hợp đồng hồ nguồn phát bị sai lệch nghiêm trọng."
+          - id: "D"
+            answer: "Dùng thời gian truy vấn lần cuối để mọi dữ liệu được gia hạn."
+            explanation: "Sai vì gia hạn dữ liệu mỗi lần có người truy vấn sẽ khiến dữ liệu nhạy cảm không bao giờ hết hạn đúng quy định."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một tenant có yêu cầu lưu traces ngắn hơn các tenant khác. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách tenant sang dashboard khác nhưng dùng cùng retention."
+            explanation: "Sai vì thay đổi dashboard không làm thay đổi thời hạn lưu trữ traces của tenant đó ở backend."
+          - id: "B"
+            answer: "Yêu cầu tenant tự xóa trace bằng query API sau mỗi lần xem."
+            explanation: "Sai vì người dùng không thể và không nên tự dọn dẹp dữ liệu thủ công qua API đọc."
+          - id: "C"
+            answer: "Tăng retention toàn hệ thống để giữ chính sách thống nhất."
+            explanation: "Sai vì tăng retention chung càng đi ngược lại yêu cầu lưu ngắn hơn của tenant đó."
+          - id: "D"
+            answer: "Dùng tenant override có kiểm soát khi backend hỗ trợ."
+            explanation: "Đúng vì các hệ thống đa tenant (như Tempo/Loki `overrides` theo `tenant_id`) cho phép đặt `block_retention` hoặc `retention_period` riêng cho từng tenant trong phạm vi chính sách kiểm soát chung."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Ngoại lệ retention do điều tra sự cố được phê duyệt nên được quản lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt thời hạn vô hạn để không phải gia hạn khi điều tra kéo dài."
+            explanation: "Sai vì ngoại lệ không có ngày hết hạn sẽ dễ bị bỏ quên, tạo ra dữ liệu tồn đọng mãi mãi gây rủi ro chi phí và tuân thủ."
+          - id: "B"
+            answer: "Ghi phạm vi, lý do, người duyệt và thời hạn."
+            explanation: "Đúng vì mọi ngoại lệ (exception) đều phải có giới hạn thời gian rõ ràng (sunset date), phạm vi dataset cụ thể, lý do sự cố, người chịu trách nhiệm phê duyệt và cảnh báo nhắc rà soát khi hết hạn."
+          - id: "C"
+            answer: "Tắt audit log của dữ liệu đang thuộc ngoại lệ."
+            explanation: "Sai vì dữ liệu thuộc diện điều tra ngoại lệ càng cần phải được ghi nhận kiểm toán truy cập chặt chẽ."
+          - id: "D"
+            answer: "Áp dụng ngoại lệ cho toàn bộ tenant để tránh cấu hình phức tạp."
+            explanation: "Sai vì mở rộng ngoại lệ ra các dữ liệu không liên quan làm tăng chi phí và giữ thừa dữ liệu nhạy cảm."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Sau khi thay đổi retention, cách rollout an toàn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm thử cấu hình, dữ liệu mẫu và kết quả xóa thực tế."
+            explanation: "Đúng vì trước và trong khi triển khai thay đổi retention, cần chạy thử trên môi trường staging/canary với dữ liệu mẫu quá hạn, xác minh đúng phạm vi xóa trước khi bật toàn bộ trên production."
+          - id: "B"
+            answer: "Triển khai đồng thời mọi nơi rồi đợi người dùng báo mất dữ liệu."
+            explanation: "Sai vì một lỗi cấu hình đơn vị thời gian (ví dụ `24h` thành `24m` hay sai selector) có thể xóa sạch dữ liệu production không thể phục hồi."
+          - id: "C"
+            answer: "Xóa ngay toàn bộ block cũ trước khi kiểm tra chính sách."
+            explanation: "Sai vì xóa thủ công trước khi kiểm chứng chính sách rất dễ phá hủy dữ liệu vẫn còn trong thời hạn hợp lệ."
+          - id: "D"
+            answer: "Chỉ xác nhận dịch vụ khởi động thành công, bỏ kiểm tra dữ liệu."
+            explanation: "Sai vì tiến trình compactor/ILM vẫn có thể khởi động bình thường nhưng cấu hình sai ngưỡng xóa hoặc sai selector."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Prometheus đạt retention size trước retention time. Dữ liệu nào thường bị loại bỏ để giảm dung lượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các series mới nhất có giá trị sample lớn nhất."
+            explanation: "Sai vì Prometheus ưu tiên giữ dữ liệu mới nhất để phục vụ giám sát và cảnh báo hiện tại, không xóa theo giá trị sample."
+          - id: "B"
+            answer: "Mọi series có cardinality thấp trong lần compaction kế tiếp."
+            explanation: "Sai vì xóa theo dung lượng diễn ra theo tuổi của TSDB block chứ không nhắm riêng vào các series có cardinality thấp."
+          - id: "C"
+            answer: "Các TSDB block cũ nhất theo thứ tự thời gian trong kho lưu trữ."
+            explanation: "Đúng vì khi tổng dung lượng TSDB vượt `--storage.tsdb.retention.size`, Prometheus luôn xóa các persisted block cũ nhất trước theo thứ tự thời gian để đưa dung lượng về dưới ngưỡng."
+          - id: "D"
+            answer: "Các mẫu đang nằm trong WAL mà không xét block cũ."
+            explanation: "Sai vì WAL chứa dữ liệu mới nhất chưa được compact, nên xóa dữ liệu mới thay vì block cũ sẽ làm mất dữ liệu hiện tại."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Khi legal hold được gỡ bỏ, xử lý nào phù hợp với dữ liệu liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ toàn bộ dữ liệu vĩnh viễn vì từng có legal hold."
+            explanation: "Sai vì sau khi nghĩa vụ pháp lý kết thúc, tiếp tục giữ dữ liệu hết hạn (đặc biệt là PII) làm tăng rủi ro bảo mật và chi phí không cần thiết."
+          - id: "B"
+            answer: "Xóa ngay mọi bản ghi mà không xét retention thông thường."
+            explanation: "Sai vì một phần dữ liệu mới trong phạm vi hold có thể vẫn chưa hết thời hạn retention thông thường của nó."
+          - id: "C"
+            answer: "Đánh giá lại thời hạn còn lại và tiếp tục xóa theo policy."
+            explanation: "Đúng vì khi lệnh `legal hold` chấm dứt, hệ thống gỡ bỏ cờ ngoại lệ để dữ liệu nào đã vượt quá TTL chuẩn được xóa theo quy trình, còn dữ liệu vẫn trong hạn chuẩn tiếp tục sống tới hết kỳ hạn."
+          - id: "D"
+            answer: "Tắt chính sách retention để tránh xóa nhầm lần nữa."
+            explanation: "Sai vì tắt hẳn retention sẽ làm toàn bộ kho dữ liệu phình to mất kiểm soát."
+        correctAnswerId: "C"

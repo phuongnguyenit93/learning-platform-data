@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Replication, Single-Leader và Failover"
+    questions:
+      - index: 0
+        question: "Replication khác sharding ở mục tiêu phân bố dữ liệu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Replication chia theo khóa; sharding sao chép toàn bảng."
+            explanation: "Sai. Hai khái niệm bị đảo ngược: sharding mới chia dữ liệu theo khóa (shard key), còn replication mới sao chép dữ liệu sang nhiều bản sao."
+          - id: B
+            answer: "Replication tạo bản sao; sharding chia các phần dữ liệu."
+            explanation: "Đúng. Replication giữ nhiều bản sao của cùng một tập dữ liệu trên các node để tăng độ sẵn sàng và chịu lỗi hoặc tải đọc, còn sharding chia nhỏ dữ liệu thành các mảnh rời nhau để mở rộng dung lượng và tải ghi."
+          - id: C
+            answer: "Replication chỉ lưu log; sharding sao chép toàn bộ bảng."
+            explanation: "Sai. Replication sao chép toàn bộ trạng thái dữ liệu chứ không chỉ lưu log, và sharding chia bảng thành nhiều phần chứ không nhân bản toàn bộ bảng lên mọi node."
+          - id: D
+            answer: "Replication phân chia bảng; sharding nhân các bản sao."
+            explanation: "Sai. Phân chia bảng là nhiệm vụ của sharding hoặc partitioning, còn nhân các bản sao là nhiệm vụ của replication."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong single-leader replication, đường ghi phổ biến diễn ra như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đến follower rồi được chuyển lại về leader."
+            explanation: "Sai. Follower chỉ phục vụ đọc hoặc nhận luồng thay đổi từ leader; follower không tiếp nhận lệnh ghi trực tiếp để đẩy ngược về leader."
+          - id: B
+            answer: "Ghi đồng thời mọi replica rồi chọn giá trị mới nhất."
+            explanation: "Sai. Ghi đồng thời vào mọi replica không qua leader là mô hình leaderless, không phải single-leader."
+          - id: C
+            answer: "Ghi đến replica gần nhất và không qua leader."
+            explanation: "Sai. Trong single-leader replication, mọi thao tác ghi bắt buộc phải đi qua node leader duy nhất để đảm bảo thứ tự ghi nhất quán."
+          - id: D
+            answer: "Ghi đến leader rồi được truyền đến các follower."
+            explanation: "Đúng. Trong kiến trúc single-leader, client gửi mọi yêu cầu ghi tới leader; leader ghi cục bộ rồi phát luồng thay đổi (replication log/WAL) sang các follower để áp dụng theo."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi sử dụng replication bất đồng bộ, leader có thể xác nhận ghi lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trước khi các follower nhận được cập nhật vừa ghi."
+            explanation: "Đúng. Ở chế độ bất đồng bộ (asynchronous), leader chỉ cần ghi bền cục bộ rồi trả xác nhận (ack) ngay cho client mà không cần chờ các follower nhận hoặc áp dụng xong bản ghi đó."
+          - id: B
+            answer: "Chỉ sau khi mọi follower đã xác nhận cập nhật."
+            explanation: "Sai. Đợi mọi follower xác nhận trước khi ack là replication đồng bộ hoàn toàn, rất nhạy với độ trễ và sự cố một node."
+          - id: C
+            answer: "Sau khi mỗi follower đồng ý bỏ các bản ghi cũ."
+            explanation: "Sai. Follower không bỏ các bản ghi cũ để xác nhận ghi mới; chúng áp dụng tuần tự các thay đổi từ leader."
+          - id: D
+            answer: "Chỉ sau khi các follower được bầu làm leader."
+            explanation: "Sai. Follower chỉ được bầu làm leader khi xảy ra failover do leader hiện tại gặp sự cố, không liên quan tới mỗi lệnh ghi bình thường."
+        correctAnswerId: A
+      - index: 3
+        question: "Đánh đổi chính khi yêu cầu follower xác nhận đồng bộ trước khi ack là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ replica xác nhận có thể tăng độ trễ ghi."
+            explanation: "Đúng. Chờ follower nhận hoặc ghi xong mới trả ack đảm bảo dữ liệu bền vững hơn nếu leader sập, nhưng đánh đổi bằng tăng độ trễ ghi và có thể chặn ghi nếu follower đồng bộ bị sự cố."
+          - id: B
+            answer: "Độ trễ ghi giảm vì không chờ follower xác nhận."
+            explanation: "Sai. Vì phải chờ thêm ít nhất một follower xác nhận qua mạng nên độ trễ ghi tăng lên chứ không giảm."
+          - id: C
+            answer: "Số shard tự giảm để tập trung các bản ghi mới."
+            explanation: "Sai. Chế độ xác nhận đồng bộ giữa leader và follower không làm thay đổi số lượng shard của hệ thống."
+          - id: D
+            answer: "Mọi đọc được xử lý từ cache và bỏ qua follower."
+            explanation: "Sai. Replication đồng bộ điều phối việc sao chép bản ghi xuống follower, không chuyển mọi thao tác đọc sang cache."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong mô hình sao chép theo log, replica thường sử dụng log ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái sắp xếp log theo thời điểm nhận của từng client."
+            explanation: "Sai. Tái sắp xếp log theo thời điểm nhận của client làm phá vỡ thứ tự thực thi trên leader và gây lệch dữ liệu giữa các bản sao."
+          - id: B
+            answer: "Bỏ mọi giao dịch ghi đã commit trên nguồn dữ liệu."
+            explanation: "Sai. Mục tiêu của sao chép theo log là áp dụng lại chính xác các giao dịch ghi đã commit trên leader chứ không bỏ qua chúng."
+          - id: C
+            answer: "Chỉ sao chép các truy vấn SELECT đã trả về kết quả."
+            explanation: "Sai. Truy vấn `SELECT` chỉ đọc không làm thay đổi trạng thái dữ liệu nên không được ghi vào replication log để sao chép."
+          - id: D
+            answer: "Áp dụng thay đổi theo thứ tự mà log đã ghi nhận."
+            explanation: "Đúng. Trong log-based replication (như WAL/binlog shipping), follower đọc luồng log từ leader và áp dụng từng thay đổi theo đúng thứ tự đã được ghi nhận để giữ trạng thái nhất quán."
+        correctAnswerId: D
+      - index: 5
+        question: "Nếu leader đã ack ghi bất đồng bộ rồi hỏng trước khi replica nhận ghi, rủi ro nào có thể xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đã ack có rủi ro mất nếu chưa được sao chép."
+            explanation: "Đúng. Khi leader cũ chưa kịp gửi bản ghi đó sang follower mà follower khác lại được thăng cấp lên làm leader mới, dữ liệu đã ack cho client có thể bị mất hoặc bị bỏ qua."
+          - id: B
+            answer: "Ghi đã ack luôn có trên mọi replica dù chưa truyền."
+            explanation: "Sai. Vì replication là bất đồng bộ nên tại thời điểm leader hỏng, follower hoàn toàn có thể chưa nhận được các bản ghi mới nhất."
+          - id: C
+            answer: "Ghi đó tự trở thành giao dịch của leader đã hỏng."
+            explanation: "Sai. Leader đã hỏng không thể tiếp tục phục vụ giao dịch đó nếu dữ liệu chưa kịp sao chép sang leader mới."
+          - id: D
+            answer: "Ghi bị khóa cho đến khi leader cũ trở lại hoạt động."
+            explanation: "Sai. Hệ thống failover thăng cấp một follower lên leader mới để tiếp tục chạy chứ không khóa vĩnh viễn bản ghi chờ leader cũ."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong cơ chế bầu leader có số nhiệm kỳ tăng dần, fencing token dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn yêu cầu ghi từ leader cũ có nhiệm kỳ thấp."
+            explanation: "Đúng. Fencing token là một số tăng đơn điệu gắn với nhiệm kỳ của leader; tầng lưu trữ từ chối mọi yêu cầu mang token nhỏ hơn token lớn nhất đã thấy, chặn leader cũ ghi đè dữ liệu."
+          - id: B
+            answer: "Cho phép leader cũ và mới ghi luân phiên cùng khóa."
+            explanation: "Sai. Mục tiêu của fencing token là ngăn tuyệt đối leader cũ ghi tiếp sau khi đã có leader mới, không cho phép hai leader ghi luân phiên."
+          - id: C
+            answer: "Khóa toàn bộ dữ liệu trước khi một follower được bầu."
+            explanation: "Sai. Fencing token bảo vệ phía storage khi ghi bằng cách kiểm tra thứ tự nhiệm kỳ, không phải khóa cứng toàn bộ dữ liệu trước khi bầu."
+          - id: D
+            answer: "Giữ follower cũ làm nguồn chân lý ở mọi datacenter."
+            explanation: "Sai. Leader mới mới là nguồn ghi chính thức; node cũ có nhiệm kỳ thấp hơn phải bị chặn khi cố ghi."
+        correctAnswerId: A
+      - index: 7
+        question: "Tình trạng split-brain trong single-leader có thể dẫn tới hệ quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Replica chỉ còn được đọc sau khi leader khởi động."
+            explanation: "Sai. Trong split-brain, vấn đề nghiêm trọng là có nhiều node cùng nhận quyền ghi chứ không phải replica chỉ còn được đọc."
+          - id: B
+            answer: "Mọi transaction tự chuyển sang chế độ hai pha."
+            explanation: "Sai. Split-brain là lỗi phân mảnh quyền điều phối leader, không tự động chuyển transaction sang two-phase commit."
+          - id: C
+            answer: "Hai node cùng làm leader có thể tạo ghi xung đột."
+            explanation: "Đúng. Khi hai node cùng tin mình là leader (do phân vùng mạng hoặc tạm dừng GC), cả hai đều nhận lệnh ghi từ client, dẫn đến xung đột dữ liệu, sai lệch trạng thái hoặc mất dữ liệu."
+          - id: D
+            answer: "Các bản sao tự hợp nhất theo một thứ tự toàn cục."
+            explanation: "Sai. Trong thiết kế single-leader vốn không có cơ chế giải quyết xung đột đa leader, dữ liệu từ hai leader không thể tự hợp nhất theo thứ tự toàn cục an toàn."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Multi-Leader, Leaderless và Quorum"
+    questions:
+      - index: 0
+        question: "Vì sao multi-leader replication có thể gặp xung đột ghi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều leader có thể cập nhật cùng một khóa đồng thời."
+            explanation: "Đúng. Trong multi-leader, các leader ở nhiều vùng khác nhau đều nhận lệnh ghi cục bộ rồi mới sao chép bất đồng bộ cho nhau, nên hai client có thể sửa đồng thời cùng một bản ghi trước khi thay đổi được đồng bộ."
+          - id: B
+            answer: "Mỗi leader luôn chờ majority của các leader khác."
+            explanation: "Sai. Nếu mỗi leader chờ majority các leader khác cho từng lệnh ghi đồng bộ thì hệ thống mất lợi thế độ trễ thấp của multi-leader và tránh được ghi đồng thời xung đột."
+          - id: C
+            answer: "Mỗi leader chỉ cho phép một client đọc dữ liệu."
+            explanation: "Sai. Các leader phục vụ đồng thời nhiều client đọc và ghi chứ không giới hạn một client đọc."
+          - id: D
+            answer: "Mỗi leader luôn giữ bản sao giống hệt tại mọi thời điểm."
+            explanation: "Sai. Vì sao chép giữa các leader thường là bất đồng bộ nên trạng thái giữa các leader có độ trễ khác nhau tại cùng một thời điểm."
+        correctAnswerId: A
+      - index: 1
+        question: "Lợi ích của CRDT phù hợp với bài toán hợp nhất bản sao là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phép gộp luôn giữ được mọi cập nhật như các log riêng."
+            explanation: "Sai. CRDT không đơn thuần giữ tách biệt các log riêng mà cung cấp cấu trúc dữ liệu với phép gộp có tính giao hoán, kết hợp và lũy đẳng để tạo ra trạng thái chung thống nhất."
+          - id: B
+            answer: "Phép gộp yêu cầu một leader phê duyệt mọi thao tác."
+            explanation: "Sai. Điểm mạnh của CRDT là cho phép cập nhật độc lập trên nhiều bản sao mà không cần một leader tập trung phê duyệt."
+          - id: C
+            answer: "Phép gộp loại bỏ nhu cầu lưu dữ liệu trên các replica."
+            explanation: "Sai. Các replica vẫn lưu trạng thái cấu trúc dữ liệu của mình rồi trao đổi trạng thái hoặc thao tác để hợp nhất."
+          - id: D
+            answer: "Phép gộp được thiết kế để các bản sao hội tụ."
+            explanation: "Đúng. CRDT (Conflict-free Replicated Data Types) định nghĩa phép hợp nhất toán học đảm bảo mọi replica nhận đủ các cập nhật theo bất kỳ thứ tự nào cũng tự động hội tụ về cùng một trạng thái hợp lệ."
+        correctAnswerId: D
+      - index: 2
+        question: "Rủi ro của chính sách last-write-wins khi có ghi đồng thời là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ lại mọi cập nhật thành nhiều phiên bản hiển thị."
+            explanation: "Sai. Giữ nhiều phiên bản song song (siblings) là cách tiếp cận thay thế LWW để ứng dụng tự giải quyết xung đột, không phải hành vi của LWW."
+          - id: B
+            answer: "Hòa giải các cập nhật theo quan hệ nhân quả đầy đủ."
+            explanation: "Sai. LWW chỉ so sánh timestamp (thường dựa trên đồng hồ vật lý) nên không bảo toàn quan hệ nhân quả và sẵn sàng vứt bỏ bản ghi có timestamp nhỏ hơn."
+          - id: C
+            answer: "Xác nhận mọi cập nhật qua giao thức hai-phase commit."
+            explanation: "Sai. LWW là chiến lược giải quyết xung đột phía replica hoặc leaderless, không dùng two-phase commit."
+          - id: D
+            answer: "Một cập nhật có thể bị ghi đè do thứ tự timestamp."
+            explanation: "Đúng. Last-Write-Wins chọn giá trị có timestamp lớn nhất và âm thầm loại bỏ các bản ghi còn lại; với hai ghi đồng thời hoặc khi đồng hồ các node bị lệch, cập nhật hợp lệ có thể bị ghi đè mất âm thầm."
+        correctAnswerId: D
+      - index: 3
+        question: "Vector clock hữu ích cho việc phân tích phiên bản bản sao thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc đồng hồ vật lý của mọi node chạy đồng bộ tuyệt đối."
+            explanation: "Sai. Vector clock là đồng hồ logic đếm số sự kiện theo từng node hoặc client, hoàn toàn không ép đồng hồ vật lý các node phải đồng bộ."
+          - id: B
+            answer: "Phân biệt quan hệ nhân quả với các cập nhật đồng thời."
+            explanation: "Đúng. So sánh hai vector clock cho biết chính xác phiên bản nào xảy ra trước (quan hệ nhân quả, có thể ghi đè an toàn) và hai phiên bản nào xảy ra đồng thời (cần đánh dấu xung đột)."
+          - id: C
+            answer: "Tạo một thứ tự thời gian thực cho mọi client toàn cầu."
+            explanation: "Sai. Vector clock chỉ xác định thứ tự một phần theo quan hệ nhân quả, không tạo thứ tự thời gian thực toàn cục cho các sự kiện độc lập."
+          - id: D
+            answer: "Tự chọn phiên bản thắng khi các cập nhật bị xung đột."
+            explanation: "Sai. Vector clock giúp phát hiện xung đột (các nhánh đồng thời) chứ không tự chọn một bản thắng; việc hợp nhất vẫn cần logic ứng dụng hoặc LWW."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong leaderless replication, thành phần nhận request thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi ghi đến leader cố định duy nhất của hệ."
+            explanation: "Sai. Hệ thống leaderless (kiểu Dynamo) không có leader cố định; mọi replica đều có thể nhận ghi."
+          - id: B
+            answer: "Phối hợp đọc ghi với nhiều replica theo consistency."
+            explanation: "Đúng. Khi client hoặc coordinator node nhận yêu cầu đọc hoặc ghi, nó gửi song song tới nhiều replica và đợi đủ số phản hồi theo ngưỡng quorum (`W` cho ghi, `R` cho đọc) tương ứng mức nhất quán mong muốn."
+          - id: C
+            answer: "Yêu cầu follower sao chép dữ liệu trước khi nhận ghi."
+            explanation: "Sai. Các replica không đồng bộ trước khi nhận ghi; coordinator phát bản ghi song song tới các replica."
+          - id: D
+            answer: "Chỉ gửi request đến node sở hữu token nhỏ nhất."
+            explanation: "Sai. Coordinator định tuyến tới tập replica phụ trách key đó (ví dụ theo consistent hashing) chứ không gửi mọi request vào một node có token nhỏ nhất."
+        correctAnswerId: B
+      - index: 5
+        question: "Với N replica, điều kiện R + W > N có ý nghĩa cơ bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi bản ghi được lưu tại tất cả replica cùng lúc."
+            explanation: "Sai. Với `W < N`, một lệnh ghi chỉ cần tối thiểu `W` replica xác nhận thành công, không nhất thiết lưu ngay ở tất cả `N` replica cùng lúc."
+          - id: B
+            answer: "Mọi yêu cầu đọc phải chờ đủ N replica mới trả lời."
+            explanation: "Sai. Yêu cầu đọc chỉ cần nhận phản hồi từ `R` replica (có thể nhỏ hơn `N`), miễn tổng `R + W > N`."
+          - id: C
+            answer: "Tập replica phản hồi đọc và ghi phải có giao nhau."
+            explanation: "Đúng. Theo nguyên lý chuồng chim bồ câu, khi `R + W > N`, tập `R` replica tham gia đọc và tập `W` replica xác nhận ghi chắc chắn có ít nhất một replica giao nhau chứa phiên bản mới đã ghi."
+          - id: D
+            answer: "Không thể gặp sự cố khi coordinator mất kết nối."
+            explanation: "Sai. Nếu số node liên lạc được ít hơn `R` hoặc `W` khi mạng phân vùng hoặc coordinator mất kết nối, yêu cầu vẫn có thể lỗi hoặc giảm cấp xuống sloppy quorum."
+        correctAnswerId: C
+      - index: 6
+        question: "Nếu N = 5, R = 3 và W = 3 trên cùng nhóm replica cố định, giao nhau tối thiểu bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ít nhất hai replica thuộc cả tập đọc và tập ghi."
+            explanation: "Sai. Số phần tử giao nhau tối thiểu là `R + W - N = 3 + 3 - 5 = 1` replica, không phải 2."
+          - id: B
+            answer: "Cả năm replica phải thuộc cả tập đọc và tập ghi."
+            explanation: "Sai. Chỉ cần 3 trong 5 replica cho mỗi quorum đọc hoặc ghi nên hoàn toàn không bắt buộc cả 5 replica nằm trong cả hai tập."
+          - id: C
+            answer: "Không replica nào bắt buộc nằm trong cả hai tập."
+            explanation: "Sai. Vì `3 + 3 = 6 > 5`, hai tập con kích thước 3 trong tập 5 phần tử không thể rời nhau hoàn toàn."
+          - id: D
+            answer: "Hai quorum có ít nhất một replica trùng nhau."
+            explanation: "Đúng. Với `N = 5`, `R = 3` và `W = 3`, theo công thức `R + W - N = 1`, tập đọc và tập ghi luôn giao nhau tối thiểu tại 1 replica."
+        correctAnswerId: D
+      - index: 7
+        question: "Vì sao chỉ có R + W > N chưa đủ để khẳng định mọi đọc đều linearizable?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giao giữa quorum đọc và ghi sẽ luôn rỗng về mặt dữ liệu."
+            explanation: "Sai. Về tập node thì giao nhau khác rỗng (`>= 1` node), nhưng thời điểm và thứ tự ghi đồng thời có thể làm kết quả đọc không tuyến tính hóa được."
+          - id: B
+            answer: "Vì R + W > N bắt buộc mọi replica phải phản hồi."
+            explanation: "Sai. `R + W > N` chỉ yêu cầu `R` hoặc `W` replica phản hồi chứ không bắt buộc tất cả `N` replica phản hồi."
+          - id: C
+            answer: "Vẫn cần quy tắc phiên bản và điều phối ghi đồng thời."
+            explanation: "Đúng. Ngay cả khi `R + W > N`, các tình huống như sloppy quorum, ghi đồng thời áp dụng LWW với đồng hồ lệch hoặc lệnh ghi dở dang chưa đủ `W` và thiếu read-repair/điều phối đúng đều có thể phá vỡ linearizability."
+          - id: D
+            answer: "Vì mọi quorum đều chỉ đảm bảo eventual consistency."
+            explanation: "Sai. Nếu kết hợp đúng thuật toán đồng thuận/phiên bản và read-repair đồng bộ, quorum vẫn có thể đạt tính nhất quán mạnh hơn eventual consistency."
+        correctAnswerId: C
+      - index: 8
+        question: "Trong sloppy quorum, node ngoài tập replica ưu tiên có thể được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trở thành leader vĩnh viễn và đổi luôn shard key."
+            explanation: "Sai. Node ngoài tập ưu tiên chỉ giữ dữ liệu hộ tạm thời (hinted handoff), không trở thành leader vĩnh viễn hay đổi shard key."
+          - id: B
+            answer: "Nhận bản ghi tạm khi replica ưu tiên không thể liên lạc."
+            explanation: "Đúng. Khi phân vùng mạng khiến số node khả dụng trong tập `N` replica ưu tiên ít hơn `W`, sloppy quorum cho phép ghi tạm vào các node khỏe khác bên ngoài tập đó kèm hint để trả lại sau khi mạng hồi phục."
+          - id: C
+            answer: "Xóa tất cả dữ liệu trên replica ưu tiên đang offline."
+            explanation: "Sai. Không có chuyện xóa dữ liệu của replica ưu tiên đang offline; sau khi node ưu tiên quay lại, dữ liệu tạm sẽ được chuyển giao về nó."
+          - id: D
+            answer: "Chặn mọi yêu cầu ghi cho đến khi mạng được khôi phục."
+            explanation: "Sai. Mục đích của sloppy quorum chính là tăng tính sẵn sàng để tiếp tục nhận ghi thay vì chặn toàn bộ yêu cầu ghi."
+        correctAnswerId: B
+      - index: 9
+        question: "Anti-entropy repair giữa các replica chủ yếu có nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm replication factor mỗi khi một replica bị lỗi."
+            explanation: "Sai. Anti-entropy repair dùng để khôi phục sự đồng nhất dữ liệu giữa các bản sao, không phải giảm replication factor."
+          - id: B
+            answer: "Đối chiếu và đồng bộ các bản sao còn sai khác."
+            explanation: "Đúng. Anti-entropy là tiến trình nền (thường dùng Merkle tree để so sánh nhanh phần lệch) nhằm phát hiện các khóa bị thiếu hoặc cũ giữa các replica và đồng bộ chúng lại cho khớp."
+          - id: C
+            answer: "Chuyển mọi câu SELECT sang một leader tập trung."
+            explanation: "Sai. Leaderless replication không chuyển câu `SELECT` sang một leader tập trung thông qua anti-entropy."
+          - id: D
+            answer: "Tạo lại shard key từ log client sau mỗi lần đọc."
+            explanation: "Sai. Anti-entropy đối chiếu trực tiếp dữ liệu giữa các replica chứ không tạo lại shard key từ log client."
+        correctAnswerId: B
+      - index: 10
+        question: "Trong hệ có read repair, khi đọc thấy các replica trả dữ liệu lệch nhau thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản sao mới nhất phải bị xóa trước khi trả kết quả."
+            explanation: "Sai. Bản sao mới nhất phải được giữ lại để trả cho client và dùng để ghi đè cập nhật lên các replica cũ hơn."
+          - id: B
+            answer: "Yêu cầu đọc luôn bị từ chối dù quorum đã thỏa mãn."
+            explanation: "Sai. Khi đã đọc đủ quorum `R` và phân giải được phiên bản mới nhất, hệ thống trả về giá trị mới nhất cho client thay vì từ chối đọc."
+          - id: C
+            answer: "Replication factor lập tức tăng trên toàn bộ cluster."
+            explanation: "Sai. Read repair chỉ đồng bộ giá trị của khóa vừa đọc trên tập replica hiện có, không tăng replication factor của cluster."
+          - id: D
+            answer: "Sửa replica cũ nếu đọc phát hiện các bản sao lệch."
+            explanation: "Đúng. Khi client đọc từ nhiều replica và phát hiện có node trả phiên bản cũ hơn (dựa trên version hoặc timestamp), read repair sẽ gửi giá trị mới nhất để cập nhật lại cho các replica bị tụt hậu đó."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "CAP/PACELC và các mô hình nhất quán"
+    questions:
+      - index: 0
+        question: "Khi xảy ra network partition, ưu tiên linearizability có thể buộc hệ thống làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận mọi ghi ở cả hai phía mà không cần giải quyết."
+            explanation: "Sai. Nếu hai phía phân vùng đều nhận ghi độc lập cho cùng khóa thì trạng thái sẽ rẽ nhánh, vi phạm linearizability."
+          - id: B
+            answer: "Chỉ tăng số kết nối client để xử lý phân vùng mạng."
+            explanation: "Sai. Tăng số kết nối client không sửa được liên lạc bị đứt giữa các node trong phân vùng mạng."
+          - id: C
+            answer: "Chuyển mọi transaction tự động sang eventual consistency."
+            explanation: "Sai. Nếu ưu tiên linearizability (CP trong CAP), hệ thống giữ vững bảo đảm nhất quán mạnh thay vì hạ xuống eventual consistency."
+          - id: D
+            answer: "Từ chối một số yêu cầu khi không thể xác nhận an toàn."
+            explanation: "Đúng. Theo định lý CAP, khi có network partition (`P`), một hệ thống chọn consistency tuyến tính (`C`/linearizability) phải hy sinh availability (`A`) bằng cách từ chối phục vụ trên phía không đủ quorum hoặc không thể xác nhận an toàn."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong định lý CAP, chữ C thường nói đến thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Linearizability: mỗi thao tác có vẻ diễn ra tức thời."
+            explanation: "Đúng. Trong chứng minh chuẩn của định lý CAP (Gilbert & Lynch), chữ C (Consistency) chính là tính chất atomic consistency hay linearizability: mọi thao tác đọc đều thấy giá trị mới nhất đã ghi xong theo thời gian thực."
+          - id: B
+            answer: "Eventual consistency: các replica hội tụ sau một lúc."
+            explanation: "Sai. Eventual consistency thuộc nhóm tính chất yếu hơn (thường đi cùng hệ AP khi có partition), không phải chữ C trong CAP."
+          - id: C
+            answer: "Causal consistency: các tác vụ quan hệ giữ đúng thứ tự."
+            explanation: "Sai. Causal consistency là mô hình nhất quán theo quan hệ nhân quả, yếu hơn linearizability của CAP."
+          - id: D
+            answer: "Session consistency: đọc thấy ghi của riêng mình."
+            explanation: "Sai. Session consistency (như read-your-writes) chỉ đảm bảo trong phạm vi một phiên client, không phải chữ C toàn cục của CAP."
+        correctAnswerId: A
+      - index: 2
+        question: "Mô hình PACELC bổ sung điều gì vào góc nhìn của CAP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi không partition, mọi hệ đều có consistency mạnh miễn phí."
+            explanation: "Sai. Ngay cả khi mạng bình thường không có partition, để đảm bảo consistency mạnh giữa nhiều bản sao phân tán, hệ thống vẫn phải trả giá bằng độ trễ đồng bộ."
+          - id: B
+            answer: "Khi gặp partition, hệ luôn phải chọn giảm latency thay vì bỏ đọc."
+            explanation: "Sai. Trong nhánh `P` (Partition), hệ thống vẫn phải đánh đổi giữa Availability (`A`) và Consistency (`C`), không phải luôn chọn giảm latency."
+          - id: C
+            answer: "Ngay cả khi không partition, còn đánh đổi latency và consistency."
+            explanation: "Đúng. PACELC mở rộng CAP: nếu có Partition (`P`), chọn giữa Availability (`A`) và Consistency (`C`); ngược lại (`Else` — khi mạng bình thường), vẫn phải đánh đổi giữa Latency (`L`) và Consistency (`C`)."
+          - id: D
+            answer: "Khi gặp partition, chỉ cần tăng replication factor để không bị lỗi."
+            explanation: "Sai. Tăng replication factor khi gặp partition không tự loại bỏ đánh đổi giữa đồng bộ an toàn và tính sẵn sàng."
+        correctAnswerId: C
+      - index: 3
+        question: "Eventual consistency có lời hứa cơ bản nào khi không có ghi mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi thao tác đọc luôn nhìn thấy bản ghi mới nhất ngay."
+            explanation: "Sai. Eventual consistency không bảo đảm đọc lập tức thấy bản ghi mới nhất ngay sau khi ghi; độ trễ lan truyền có thể khiến các đọc đầu vẫn thấy bản cũ."
+          - id: B
+            answer: "Mọi replica phải cập nhật đồng thời trước khi trả lời client."
+            explanation: "Sai. Cập nhật đồng thời mọi replica trước khi trả lời client là cơ chế đồng bộ mạnh, không phải điều kiện của eventual consistency."
+          - id: C
+            answer: "Replica hội tụ khi không có ghi mới và có đồng bộ."
+            explanation: "Đúng. Eventual consistency chỉ cam kết rằng nếu ngừng phát sinh ghi mới lên một đối tượng và quá trình lan truyền/đồng bộ diễn ra đủ lâu, mọi replica cuối cùng sẽ hội tụ về cùng một giá trị."
+          - id: D
+            answer: "Mọi giao dịch nhiều shard luôn commit nguyên tử."
+            explanation: "Sai. Giao dịch đa shard commit nguyên tử liên quan đến giao thức giao dịch phân tán (như 2PC), không phải lời hứa của eventual consistency."
+        correctAnswerId: C
+      - index: 4
+        question: "Read-your-writes consistency bảo đảm điều gì cho một client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc tiếp theo thấy các ghi trước của chính client đó."
+            explanation: "Đúng. Read-your-writes đảm bảo rằng sau khi một client thực hiện ghi thành công, mọi lần đọc tiếp theo của chính client đó sẽ thấy ít nhất phiên bản mình vừa ghi chứ không bị đọc phải dữ liệu cũ hơn."
+          - id: B
+            answer: "Mọi client khác luôn thấy bản ghi mới nhất tức thì."
+            explanation: "Sai. Read-your-writes chỉ cam kết cho chính client vừa ghi (thường qua định tuyến về leader hoặc kiểm tra version/bookmark), không bắt buộc mọi client khác thấy tức thì như linearizability."
+          - id: C
+            answer: "Mọi replica được đồng bộ trước khi client đầu tiên đọc."
+            explanation: "Sai. Không đòi hỏi tất cả replica đồng bộ toàn bộ trước khi client đầu tiên đọc."
+          - id: D
+            answer: "Mọi transaction trong hệ có cùng một thứ tự toàn cục."
+            explanation: "Sai. Read-your-writes là bảo đảm theo từng phiên hoặc client, không thiết lập một thứ tự toàn cục cho mọi transaction trong hệ."
+        correctAnswerId: A
+      - index: 5
+        question: "Monotonic reads bảo đảm điều gì cho chuỗi đọc của một client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi lần đọc sẽ thấy tất cả ghi của client khác ngay."
+            explanation: "Sai. Monotonic reads không buộc phải thấy ngay mọi ghi mới nhất của client khác."
+          - id: B
+            answer: "Mỗi lần đọc đều phải thực hiện trên cùng một node vật lý."
+            explanation: "Sai. Client có thể đọc từ các replica khác nhau miễn là hệ thống đảm bảo replica sau có phiên bản mới bằng hoặc hơn lần đọc trước."
+          - id: C
+            answer: "Sau khi thấy phiên bản mới, không đọc lùi về bản cũ."
+            explanation: "Đúng. Monotonic reads đảm bảo thời gian không đi ngược trong góc nhìn của một client: một khi đã đọc được giá trị ở phiên bản `t`, các lần đọc sau đó của client sẽ không bao giờ nhận lại phiên bản cũ hơn `t`."
+          - id: D
+            answer: "Mọi đọc đều khóa dữ liệu cho đến khi client ngắt kết nối."
+            explanation: "Sai. Monotonic reads không khóa dữ liệu suốt thời gian kết nối client."
+        correctAnswerId: C
+      - index: 6
+        question: "Causal consistency bảo đảm điều gì với hai sự kiện B phụ thuộc A?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "B luôn được xác nhận trước A trên tất cả replica."
+            explanation: "Sai. Vì B phụ thuộc nhân quả vào A (ví dụ A là câu hỏi, B là câu trả lời), A phải đứng trước B chứ không thể B được xác nhận trước A."
+          - id: B
+            answer: "Hai sự kiện đồng thời phải được xếp theo đồng hồ hệ."
+            explanation: "Sai. Hai sự kiện đồng thời (không có quan hệ nhân quả) được phép quan sát theo thứ tự khác nhau ở các node khác nhau trong causal consistency."
+          - id: C
+            answer: "Nơi quan sát B phải có khả năng quan sát A trước."
+            explanation: "Đúng. Trong causal consistency, mọi node quan sát thấy sự kiện hệ quả B đều phải có thể quan sát được sự kiện nguyên nhân A trước B (bảo toàn quan hệ nhân quả)."
+          - id: D
+            answer: "Mỗi sự kiện chỉ được lưu trên một leader toàn cầu."
+            explanation: "Sai. Causal consistency có thể triển khai trên kiến trúc multi-leader hoặc leaderless bằng version vector mà không cần một leader toàn cầu."
+        correctAnswerId: C
+      - index: 7
+        question: "Linearizability yêu cầu quan sát mỗi thao tác theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thao tác có một điểm hiệu lực giữa gọi và trả."
+            explanation: "Đúng. Linearizability yêu cầu mỗi thao tác đọc hoặc ghi như thể thực thi nguyên tử tại đúng một thời điểm (linearization point) nằm giữa lúc gọi và lúc trả kết quả, và mọi thao tác sau thời điểm trả về phải thấy hiệu lực đó."
+          - id: B
+            answer: "Như xảy ra ở cùng thời điểm cho mọi replica vật lý."
+            explanation: "Sai. Yêu cầu mọi replica vật lý đổi bit ở cùng một thời điểm tuyệt đối là không khả thi trong hệ phân tán qua mạng; linearizability là quy ước nhất quán quan sát từ bên ngoài."
+          - id: C
+            answer: "Như giao dịch luôn chạy trên một node duy nhất."
+            explanation: "Sai. Hệ thống vẫn có nhiều replica hoặc node bên dưới (ví dụ dùng Raft/Paxos), chỉ là hành vi bên ngoài tương đương một bản sao logic duy nhất."
+          - id: D
+            answer: "Như mọi thao tác luôn có độ trễ giống nhau."
+            explanation: "Sai. Các thao tác vẫn có độ trễ mạng khác nhau tùy khoảng cách và tải, miễn là chúng sắp xếp hợp lệ theo thời gian thực giữa khoảng gọi và trả."
+        correctAnswerId: A
+      - index: 8
+        question: "Sequential consistency khác linearizability ở điểm quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự chung giữ trình tự client, không buộc real-time."
+            explanation: "Đúng. Cả hai đều đòi hỏi mọi node thấy chung một thứ tự toàn cục tôn trọng thứ tự chương trình của từng client, nhưng sequential consistency không bắt buộc phải khớp với thứ tự thời gian thực giữa các client khác nhau như linearizability."
+          - id: B
+            answer: "Giữ mọi thứ tự thời gian thực như linearizability."
+            explanation: "Sai. Giữ thứ tự thời gian thực chính là điểm tăng cường của linearizability so với sequential consistency."
+          - id: C
+            answer: "Cho phép đảo thứ tự thao tác của một client bất kỳ."
+            explanation: "Sai. Sequential consistency vẫn bắt buộc giữ nguyên thứ tự các thao tác do cùng một client phát ra."
+          - id: D
+            answer: "Chỉ đảm bảo bản sao hội tụ nếu không còn ghi mới."
+            explanation: "Sai. Đảm bảo hội tụ khi ngừng ghi mới là eventual consistency, yếu hơn nhiều so với sequential consistency."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Sharding và tái phân bổ dữ liệu"
+    questions:
+      - index: 0
+        question: "Sharding dựa trên hash của shard key thường có lợi ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ các khóa liền nhau trên cùng shard để quét khoảng."
+            explanation: "Sai. Hàm băm phân tán ngẫu nhiên các khóa liền kề sang các shard khác nhau, nên làm mất khả năng quét theo khoảng trên một shard."
+          - id: B
+            answer: "Phân phối khóa lên shard để cân bằng tải tương đối."
+            explanation: "Đúng. Băm shard key (như consistent hashing hoặc hash range) trải đều các khóa lên không gian shard, giúp cân bằng tương đối dung lượng và lưu lượng đọc/ghi giữa các shard."
+          - id: C
+            answer: "Đảm bảo mọi yêu cầu ghi đều chạy một transaction chung."
+            explanation: "Sai. Hash sharding chỉ định vị shard cho khóa chứ không gom mọi yêu cầu ghi vào một transaction đơn."
+          - id: D
+            answer: "Ngăn tuyệt đối các shard có khối lượng truy cập lệch."
+            explanation: "Sai. Nếu một vài khóa đơn lẻ bị truy cập cực nhiều (hot key), mọi yêu cầu cho khóa đó vẫn dồn vào đúng một shard chứa giá trị hash của nó, nên không ngăn tuyệt đối lệch tải."
+        correctAnswerId: B
+      - index: 1
+        question: "Một shard liên tục quá tải vì vài khóa được truy cập rất nhiều là vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Replication lag khiến mọi shard luôn có lượng đọc bằng nhau."
+            explanation: "Sai. Replication lag là độ trễ giữa leader và follower trong một shard, không làm cho lượng đọc của mọi shard bằng nhau."
+          - id: B
+            answer: "Read repair buộc dữ liệu tự chuyển qua leader khác."
+            explanation: "Sai. Read repair đồng bộ dữ liệu lệch giữa các replica của cùng khóa, không tự chuyển dữ liệu sang leader của shard khác."
+          - id: C
+            answer: "Hot key khiến tải lệch giữa các shard hoặc partition."
+            explanation: "Đúng. Hiện tượng hot key xảy ra khi một số khóa nổi tiếng nhận lượng request quá lớn, làm một shard bị nghẽn CPU/I/O trong khi các shard khác vẫn rảnh."
+          - id: D
+            answer: "Quorum intersection tạo index tự động trên mọi shard."
+            explanation: "Sai. Quorum intersection chỉ liên quan đến đọc/ghi trên tập replica của một partition, không tạo index tự động giữa các shard."
+        correctAnswerId: C
+      - index: 2
+        question: "Range sharding với khóa tăng dần có đánh đổi nào phổ biến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quét theo khoảng chậm vì mọi khóa bị hash ngẫu nhiên."
+            explanation: "Sai. Range sharding chia theo khoảng liên tiếp nên quét khoảng rất nhanh; ngược lại mới là nhược điểm của hash sharding."
+          - id: B
+            answer: "Hỗ trợ quét khoảng nhưng ghi tăng dần dễ dồn tải."
+            explanation: "Đúng. Chia theo khoảng khóa giữ các bản ghi liền kề cùng một shard giúp range scan rất hiệu quả, nhưng khi khóa ghi mới luôn tăng dần (như timestamp hoặc ID tự tăng), toàn bộ ghi mới sẽ dồn vào đúng shard cuối cùng."
+          - id: C
+            answer: "Ghi được phân đều tuyệt đối dù khóa luôn tăng."
+            explanation: "Sai. Khóa tăng đơn điệu luôn rơi vào dải giá trị cao nhất nên tải ghi tập trung vào một shard thay vì phân đều."
+          - id: D
+            answer: "Không thể mở rộng shard nếu dữ liệu đã được lưu."
+            explanation: "Sai. Range sharding hoàn toàn có thể mở rộng bằng cách tách (split) shard đang lớn thành hai dải con và chuyển một nửa sang node mới."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi bổ sung shard mới, hoạt động rebalance thường cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thay replication factor và không chuyển dữ liệu nào."
+            explanation: "Sai. Nếu không di chuyển một phần dữ liệu hoặc partition sang shard mới thì shard mới sẽ rỗng và không chia sẻ được tải."
+          - id: B
+            answer: "Thay tất cả transaction đang chạy thành giao dịch 2PC."
+            explanation: "Sai. Rebalance là quá trình di chuyển dữ liệu và cập nhật bảng định tuyến, không biến mọi transaction thành 2PC."
+          - id: C
+            answer: "Chỉ thay tên shard để tăng tốc độ ghi dữ liệu."
+            explanation: "Sai. Đổi tên shard không phân bố lại dữ liệu hay tăng năng lực xử lý."
+          - id: D
+            answer: "Chuyển dữ liệu một phần và cập nhật tuyến định vị khóa."
+            explanation: "Đúng. Khi thêm shard mới, hệ thống cần di chuyển một phần partition hoặc dải khóa từ các shard cũ sang shard mới và cập nhật metadata định tuyến."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Giao dịch phân tán, độ tin cậy và vận hành DR"
+    questions:
+      - index: 0
+        question: "Đặc điểm nào khiến transaction trải qua nhiều shard phức tạp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cần commit trên một shard bất kỳ rồi coi tất cả thành công."
+            explanation: "Sai. Nếu một shard commit còn shard khác thất bại hoặc rollback sẽ phá vỡ tính nguyên tử (Atomicity) của transaction."
+          - id: B
+            answer: "Không shard nào cần kiểm tra xung đột khi chạy transaction."
+            explanation: "Sai. Mỗi shard vẫn phải kiểm tra khóa và xung đột cô lập cho các dòng dữ liệu thuộc về nó."
+          - id: C
+            answer: "Cần phối hợp quyết định commit giữa các shard tham gia."
+            explanation: "Đúng. Khi nhiều shard độc lập cùng tham gia một transaction, cần có giao thức phối hợp (như Two-Phase Commit hoặc cơ chế đồng thuận kết hợp) để bảo đảm tất cả các shard cùng commit hoặc cùng abort đồng nhất."
+          - id: D
+            answer: "Mọi ghi phân tán luôn được rollback tự động bằng replication."
+            explanation: "Sai. Replication chỉ sao chép trạng thái trong nội bộ một shard, không tự động rollback giao dịch phân tán giữa các shard khác nhau."
+        correctAnswerId: C
+      - index: 1
+        question: "Với two-phase commit, coordinator hỏng khi participant đã prepare có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Participant tự commit ngay dù chưa có quyết định cuối."
+            explanation: "Sai. Participant đã trả lời `YES` ở pha prepare không được phép tự ý commit hay abort đơn phương vì có thể mâu thuẫn với các participant khác."
+          - id: B
+            answer: "Participant có thể phải chờ để biết quyết định commit."
+            explanation: "Đúng. Two-phase commit là giao thức có tính chặn: một khi participant đã vote `YES` ở pha prepare mà coordinator bị sập trước khi gửi quyết định cuối (`COMMIT`/`ABORT`), participant phải giữ khóa và chờ đợi đến khi coordinator hồi phục."
+          - id: C
+            answer: "Participant tự xóa log prepare rồi bắt đầu giao dịch mới."
+            explanation: "Sai. Xóa log prepare và chạy tiếp sẽ làm mất bảo đảm nguyên tử của giao dịch đang treo."
+          - id: D
+            answer: "Participant chuyển transaction thành saga mà không cần app."
+            explanation: "Sai. 2PC không thể tự động chuyển đổi sang mô hình Saga ở tầng ứng dụng khi coordinator gặp sự cố."
+        correctAnswerId: B
+      - index: 2
+        question: "Saga trong giao dịch phân tán thường xử lý một bước đã commit rồi phát sinh lỗi như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rollback tự động mọi database về cùng một snapshot tức thời."
+            explanation: "Sai. Trong Saga, các giao dịch cục bộ trước đó đã commit thật vào database riêng của từng dịch vụ nên không thể rollback vật lý đồng loạt về một snapshot tức thời."
+          - id: B
+            answer: "Thực hiện bước bù theo nghiệp vụ cho công đoạn đã hoàn tất."
+            explanation: "Đúng. Saga tách giao dịch lớn thành chuỗi các local transaction; nếu một bước phía sau thất bại, hệ thống thực thi tuần tự các giao dịch bù (compensating transactions, như hoàn tiền hoặc nhả tồn kho) theo chiều ngược lại cho các bước đã commit trước đó."
+          - id: C
+            answer: "Khóa tất cả shard đến khi toàn bộ giao dịch Saga hoàn tất."
+            explanation: "Sai. Điểm khác biệt của Saga so với 2PC là tránh giữ khóa phân tán trên tất cả shard suốt thời gian dài."
+          - id: D
+            answer: "Bỏ qua lỗi và xác nhận thành công mọi công đoạn còn lại."
+            explanation: "Sai. Bỏ qua lỗi khi một bước thất bại sẽ để lại dữ liệu nửa vời và sai lệch nghiệp vụ nghiêm trọng."
+        correctAnswerId: B
+      - index: 3
+        question: "Transactional outbox giúp giảm nguy cơ mất sự kiện khi ghi dữ liệu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Commit database và publish event ở hai thao tác độc lập."
+            explanation: "Sai. Commit DB và publish thẳng lên broker là hai thao tác tách rời (dual-write); nếu app sập hoặc mạng lỗi ngay sau khi commit DB thì event sẽ bị mất."
+          - id: B
+            answer: "Chỉ ghi message broker rồi bỏ qua ghi cơ sở dữ liệu."
+            explanation: "Sai. Chỉ ghi broker mà bỏ qua database sẽ làm mất trạng thái dữ liệu chính của dịch vụ."
+          - id: C
+            answer: "Ghi bản ghi outbox cùng dữ liệu trong một transaction."
+            explanation: "Đúng. Ứng dụng ghi dữ liệu nghiệp vụ và bản ghi sự kiện vào bảng `outbox` trong cùng một local database transaction, sau đó tiến trình relay hoặc CDC sẽ đọc bảng outbox và phát lên broker."
+          - id: D
+            answer: "Đợi tất cả consumer xác nhận trước khi thực hiện INSERT."
+            explanation: "Sai. Đợi toàn bộ consumer xử lý xong trước khi `INSERT` gây ghép nối chặt, chậm và dễ lỗi khi consumer tạm thời offline."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong hệ phân tán có retry sau timeout, idempotency key giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo toàn bộ message đi qua mạng đúng một lần duy nhất."
+            explanation: "Sai. Mạng phân tán không thể bảo đảm chính xác một lần truyền gói tin; idempotency key xử lý ở tầng ứng dụng để an toàn với gửi lặp (at-least-once)."
+          - id: B
+            answer: "Thay thế mọi transaction cần thiết trên các database."
+            explanation: "Sai. Idempotency key kiểm soát chống trùng lặp cho một yêu cầu cụ thể, không thay thế được toàn bộ transaction ACID cục bộ trong database."
+          - id: C
+            answer: "Chặn mọi request đến khi network partition được xử lý."
+            explanation: "Sai. Idempotency key không chặn mọi request khi gặp network partition."
+          - id: D
+            answer: "Dùng khóa để nhận ra retry và tránh tác dụng phụ lặp."
+            explanation: "Đúng. Client gửi kèm một mã duy nhất (`idempotency key`) cho mỗi thao tác logic; server lưu kết quả gắn với khóa đó để nếu nhận lại request retry sau timeout sẽ trả lại kết quả cũ mà không thực hiện lại tác dụng phụ."
+        correctAnswerId: D
+      - index: 5
+        question: "Change Data Capture (CDC) thường lấy dữ liệu sự kiện từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy mọi câu SELECT của người dùng rồi phát thành sự kiện."
+            explanation: "Sai. `SELECT` chỉ là thao tác đọc dữ liệu, không tạo ra sự kiện thay đổi trạng thái dữ liệu."
+          - id: B
+            answer: "Đọc thay đổi đã commit từ log hay cơ chế CDC của DB."
+            explanation: "Đúng. CDC đọc trực tiếp từ transaction log nội bộ của database (như WAL của PostgreSQL, binlog của MySQL) để thu nhận chính xác mọi thay đổi đã commit theo đúng thứ tự mà ít ảnh hưởng hiệu năng truy vấn."
+          - id: C
+            answer: "Đọc trạng thái RAM từ mọi ứng dụng mà không truy cập DB."
+            explanation: "Sai. Trạng thái RAM của ứng dụng không chứa đầy đủ lịch sử thay đổi đã commit bền vững trong cơ sở dữ liệu."
+          - id: D
+            answer: "Thay toàn bộ dữ liệu database bằng message broker."
+            explanation: "Sai. CDC đồng bộ luồng thay đổi từ database sang các hệ thống hạ nguồn (như message broker, search engine, kho phân tích) chứ không xóa bỏ database."
+        correctAnswerId: B
+      - index: 6
+        question: "Để phát hiện replica tụt hậu ảnh hưởng đến đọc, nên theo dõi nhóm tín hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng bảng hiện có và cấu trúc schema của database."
+            explanation: "Sai. Số lượng bảng hay cấu trúc schema không phản ánh replica có đang bị chậm sau leader hay không."
+          - id: B
+            answer: "Dung lượng index của từng bảng và kích thước tệp cấu hình."
+            explanation: "Sai. Dung lượng index và kích thước tệp cấu hình là thông số tĩnh, không đo được tiến độ đồng bộ thời gian thực."
+          - id: C
+            answer: "Tốc độ client gửi request đọc đến leader hiện tại."
+            explanation: "Sai. Tốc độ client gửi request đọc chỉ cho biết tải đầu vào chứ không cho biết replica chậm bao nhiêu giây hoặc byte so với leader."
+          - id: D
+            answer: "Độ trễ replication, lỗi đồng bộ và độ tuổi bản sao."
+            explanation: "Đúng. Theo dõi replication lag (theo thời gian hoặc byte/LSN chênh lệch), các lỗi kết nối hoặc replay trong tiến trình đồng bộ và độ tuổi dữ liệu giúp phát hiện kịp thời khi replica tụt hậu gây đọc dữ liệu quá cũ."
+        correctAnswerId: D
+      - index: 7
+        question: "Trong kế hoạch disaster recovery, RPO và RTO khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RPO giới hạn mất dữ liệu; RTO giới hạn thời gian khôi phục."
+            explanation: "Đúng. RPO (Recovery Point Objective) xác định lượng dữ liệu tối đa chấp nhận bị mất tính theo thời gian từ bản sao gần nhất tới lúc sự cố, còn RTO (Recovery Time Objective) là thời gian tối đa cho phép để khôi phục hệ thống hoạt động trở lại."
+          - id: B
+            answer: "RPO chỉ độ trễ đọc; RTO chỉ số replica cần để ghi."
+            explanation: "Sai. RPO và RTO là hai mục tiêu khôi phục thảm họa theo mất mát dữ liệu và thời gian gián đoạn, không phải độ trễ đọc hay số replica ghi."
+          - id: C
+            answer: "RPO là số shard; RTO là số partition trong một shard."
+            explanation: "Sai. Số shard hay số partition là thông số kiến trúc phân mảnh, không phải RPO hay RTO."
+          - id: D
+            answer: "RPO là số leader; RTO là số lần bầu lại leader."
+            explanation: "Sai. RPO và RTO không đo số lượng leader hay số lần bầu lại leader."
+        correctAnswerId: A

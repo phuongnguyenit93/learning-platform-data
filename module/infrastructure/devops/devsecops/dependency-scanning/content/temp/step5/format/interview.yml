@@ -1,0 +1,82 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan SCA, cây phụ thuộc Maven/Gradle, Advisory và SBOM"
+    questions:
+      - index: 0
+        question: "Phân tích thành phần phần mềm (SCA) giúp phát hiện những rủi ro nào trong thư viện bên thứ ba, và phạm vi của nó khác gì so với kiểm tra mã nguồn tự viết hoặc kiểm thử bảo mật khi ứng dụng đang chạy?"
+        knowledge: "Cần nắm phạm vi của SCA (Software Composition Analysis): tập trung vào các thành phần bên thứ ba và mã nguồn mở (cả trực tiếp lẫn gián tiếp) để phát hiện lỗ hổng đã biết (CVE/advisory), xung đột giấy phép mã nguồn mở (như GPL/AGPL) và gói lỗi thời hoặc độc hại trong chuỗi cung ứng. Phân biệt rõ với SAST và DAST: SAST phân tích tĩnh mã nguồn tự viết để tìm lỗi lập trình nội bộ nhưng không đi sâu vào thư viện biên dịch bên ngoài; DAST kiểm thử hộp đen ứng dụng đang chạy từ bên ngoài để tìm lỗ hổng ở bề mặt giao tiếp nhưng khó lập danh mục đầy đủ các thư viện nằm ẩn phía sau. Ba kỹ thuật này bổ trợ nhau trong quy trình DevSecOps."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong một dự án Java nhiều module, bạn sẽ xác định thư viện trực tiếp và thư viện gián tiếp bằng Maven hoặc Gradle như thế nào để truy ra chuỗi phụ thuộc đã đưa một phiên bản có lỗ hổng vào bản build?"
+        knowledge: "Cần phân biệt dependency trực tiếp (khai báo trong pom.xml/build.gradle của module) với dependency gián tiếp/bắc cầu (transitive dependency kéo theo qua thư viện khác hoặc qua module nội bộ). Nắm công cụ truy vết cây phụ thuộc chuẩn của từng build tool: với Maven dùng mvn dependency:tree (kết hợp -Dincludes và -Dverbose để thấy cả nhánh xung đột bị loại bỏ); với Gradle dùng ./gradlew :<module>:dependencies theo đúng configuration (như runtimeClasspath) hoặc ./gradlew dependencyInsight --dependency <tên> để lần ra chuỗi đường dẫn đầy đủ từ gốc module tới phiên bản được chọn. Hiểu thêm vai trò của BOM/dependencyManagement hoặc Gradle platform trong việc đồng bộ phiên bản đa module."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi kết quả quét Maven và Gradle khác nhau dù dùng cùng một thư viện, bạn sẽ kiểm tra dependency scope, configuration, cơ chế giải quyết xung đột phiên bản và classpath thực tế theo cách nào?"
+        knowledge: "Cần nắm khác biệt cơ chế giải quyết xung đột phiên bản giữa hai công cụ: Maven mặc định chọn theo đường dẫn ngắn nhất (nearest-wins, bằng nhau thì lấy khai báo trước), còn Gradle mặc định chọn phiên bản cao nhất (highest-wins). Kiểm tra đối chiếu Maven scope (compile, runtime, provided, test) và Gradle configuration (implementation, api, compileOnly, runtimeOnly, testImplementation) vì bộ quét tĩnh và bộ phân giải build-time có thể xử lý khác nhau. Cuối cùng, đối chiếu trực tiếp classpath đóng gói thực tế trong artifact xuất xưởng (như BOOT-INF/lib, fat JAR hoặc container image) để khẳng định thư viện nào thực sự tồn tại lúc chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đối chiếu một cảnh báo lỗ hổng với package và phiên bản cụ thể bằng CVE, advisory, package URL và dải phiên bản bị ảnh hưởng như thế nào để phát hiện trường hợp khớp nhầm hoặc cảnh báo sai?"
+        knowledge: "Cần hiểu sự khác nhau giữa mã CVE/CPE (thường rộng hoặc dễ khớp nhầm tên sản phẩm/vendor) với hệ thống Security Advisory chuẩn theo hệ sinh thái ngôn ngữ (như OSV, GitHub Advisory) sử dụng Package URL (pkg:maven/groupId/artifactId@version) và dải phiên bản bị ảnh hưởng tường minh (>=, <, phiên bản đã vá). Khi rà soát cảnh báo sai (false positive) trong Java, cần kiểm tra việc trùng artifactId khác groupId, thư viện bị shade/relocate trong fat JAR, hoặc trường hợp nhà cung cấp đã backport bản vá mà không đổi số phiên bản gốc; luôn đối chiếu chính xác tọa độ groupId:artifactId:version với khoảng phiên bản của advisory nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tạo và gắn SBOM vào một artifact Java như thế nào để chứng minh danh sách thành phần phản ánh đúng các dependency thực sự có trong bản phát hành, kể cả phụ thuộc gián tiếp?"
+        knowledge: "Cần nắm chuẩn SBOM (CycloneDX, SPDX) và nguyên lý sinh SBOM từ đồ thị phụ thuộc đã được Maven/Gradle phân giải tại thời điểm build thay vì chỉ đọc file khai báo gốc: dùng plugin tương ứng để thu thập cả phụ thuộc trực tiếp, gián tiếp và module nội bộ trên đúng scope đóng gói runtime (loại bỏ nhánh chỉ dùng cho test nếu không xuất xưởng), bảo đảm có đủ purl và checksum. Với artifact đã đóng gói như fat JAR hoặc container image, có thể đối chiếu thêm bằng công cụ quét artifact để phát hiện thành phần nhúng/shaded hoặc gói tầng OS. Gắn chặt SBOM với artifact qua cùng sha256 digest hoặc attestation trong registry để bảo đảm tính xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đánh giá khả năng khai thác, ưu tiên và xử lý bản vá"
+    questions:
+      - index: 0
+        question: "Trước một lỗ hổng có điểm CVSS cao, bạn sẽ kết hợp mức độ phơi lộ, đường đi có thể khai thác, chức năng thư viện được sử dụng và bằng chứng khai thác thực tế như thế nào để quyết định mức ưu tiên xử lý?"
+        knowledge: "Cần phân biệt mức độ nghiêm trọng lý thuyết (CVSS base score) với rủi ro khai thác thực tế: đánh giá bề mặt phơi lộ của dịch vụ (mở ra Internet hay nội bộ sau lớp xác thực), phân tích reachability/call-graph xem mã ứng dụng có thực sự gọi đến lớp hoặc hàm chứa lỗ hổng và bật cấu hình nguy hiểm hay không, đồng thời kiểm tra điều kiện tiên quyết để tấn công có tồn tại ở runtime không. Kết hợp tín hiệu threat intelligence như EPSS (xác suất bị khai thác), danh mục CISA KEV (đang bị khai thác thực tế) và PoC công khai để xếp ưu tiên vá khẩn các lỗ hổng vừa phơi lộ vừa chạm được vào hàm lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu công cụ SCA cảnh báo một lỗ hổng nghiêm trọng chỉ nằm trong dependency dùng cho kiểm thử, bạn sẽ xác minh khả năng nó xuất hiện trong runtime hoặc artifact triển khai và quyết định cách xử lý ra sao?"
+        knowledge: "Cần kiểm tra ba lớp trước khi kết luận an toàn: xác nhận khai báo nằm trong scope/configuration kiểm thử (Maven test hoặc Gradle testImplementation/testRuntimeOnly), kiểm tra cây phụ thuộc xem có nhánh compile/runtime nào vô tình kéo cùng thư viện đó vào bản build chính không, và kiểm tra trực tiếp artifact triển khai cuối cùng (JAR/WAR/container image) để bảo đảm JAR lỗi không có mặt trên runtime classpath. Nếu chắc chắn không đi vào sản phẩm chạy thật, không cần chặn phát hành khẩn như lỗ hổng production, nhưng vẫn nên lên kế hoạch cập nhật thư viện test (tránh rủi ro trên CI runner) và cấu hình loại trừ scope test hoặc xuất VEX not_affected minh bạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi phiên bản thư viện gián tiếp chứa lỗ hổng nhưng phiên bản sửa lỗi gây xung đột với các dependency khác, bạn sẽ lựa chọn phương án nâng cấp, ràng buộc hoặc loại trừ dependency và kiểm tra hồi quy như thế nào?"
+        knowledge: "Cần nắm thứ tự ưu tiên xử lý xung đột an toàn trong Maven/Gradle: ưu tiên trước hết việc nâng cấp thư viện cha trực tiếp lên phiên bản mới đã tương thích sẵn với bản vá của thư viện con; nếu chưa có bản cha mới, cân nhắc ép/ràng buộc phiên bản an toàn (Maven dependencyManagement hoặc Gradle dependency constraints) kèm kiểm tra tương thích API/nhị phân; chỉ dùng exclusion khi chắc chắn phần bị loại bỏ không được gọi hoặc đã chuyển sang tọa độ artifact mới. Sau khi chỉnh cây phụ thuộc, cần xác nhận lại kết quả phân giải trên mọi module, chạy full build cùng unit/integration test để bắt sớm lỗi runtime như NoSuchMethodError hay ClassNotFoundException."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tích hợp pipeline CI/CD, quản lý ngoại lệ và ứng phó lỗ hổng sau phát hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tích hợp quét SCA vào pull request và pipeline phát hành như thế nào để phân biệt lỗ hổng mới với rủi ro tồn đọng, đặt điều kiện chặn build hợp lý và cung cấp bằng chứng cho người sửa?"
+        knowledge: "Cần thiết kế cơ chế quét theo ngữ cảnh PR và release: ở bước PR, áp dụng quét sai khác (differential scan so sánh với nhánh chính/baseline) để chỉ chặn build khi PR tự đưa thêm lỗ hổng mới vượt ngưỡng, tránh gây tắc nghẽn vì các lỗi tồn đọng cũ không liên quan; ở pipeline phát hành/định kỳ, quét toàn bộ artifact, xuất SBOM và chặn theo chính sách mức độ nghiêm trọng chưa có ngoại lệ hợp lệ. Báo cáo cho lập trình viên cần đủ thông tin hành động gồm tọa độ thư viện, chuỗi đường dẫn từ dependency trực tiếp nào kéo vào, phiên bản tối thiểu đã vá và tệp báo cáo chuẩn (như SARIF) lưu lại làm bằng chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong trường hợp advisory đã xác nhận nhưng nhà cung cấp chưa phát hành bản vá, bạn sẽ đánh giá các biện pháp giảm thiểu tạm thời và tiêu chí chấp nhận rủi ro như thế nào trước khi cho phép tiếp tục triển khai?"
+        knowledge: "Cần đánh giá các biện pháp giảm thiểu bù đắp (compensating controls) khi chưa có bản vá từ vendor: xem khuyến cáo cấu hình tạm thời trong advisory (tắt tính năng, parser hoặc giao thức dễ bị tổn thương), chặn mẫu payload tấn công ở WAF/API gateway và xác thực đầu vào, thu hẹp quyền truy cập mạng/container (non-root, network policy) hoặc cân nhắc thay thế bằng thư viện tương đương. Việc cho phép triển khai tiếp phải dựa trên tiêu chí chấp nhận rủi ro rõ ràng: mức độ rủi ro tồn dư sau khi áp dụng kiểm soát bù đắp so với tác động ngừng phát hành, có phê duyệt đồng thuận của Security cùng chủ sở hữu dịch vụ và cam kết vá ngay khi có bản sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế quy trình phê duyệt ngoại lệ cho một cảnh báo SCA như thế nào để ghi nhận lý do kỹ thuật, phạm vi ảnh hưởng, người chịu trách nhiệm, thời hạn hết hiệu lực và điều kiện rà soát lại?"
+        knowledge: "Cần xây dựng quy trình quản trị ngoại lệ (waiver/VEX) minh bạch, lưu trữ có kiểm soát phiên bản (như tệp policy trong Git qua PR review hoặc công cụ quản trị tập trung) thay vì bỏ qua cục bộ không dấu vết. Mỗi ngoại lệ bắt buộc gắn với mã CVE/advisory cụ thể, tọa độ thư viện (purl/phiên bản) và phạm vi dịch vụ/môi trường giới hạn; ghi rõ căn cứ kỹ thuật (false positive có chứng cứ, unreachable, hay kiểm soát bù đắp), người chịu trách nhiệm phê duyệt (Security và Tech/Product Owner), thời hạn hết hiệu lực tự động (TTL) để cổng CI tự chặn lại khi quá hạn và điều kiện kích hoạt rà soát sớm khi có bản vá hoặc thay đổi mức độ khai thác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu một CVE mới được công bố sau khi ứng dụng đã lên production, bạn sẽ sử dụng SBOM, lịch sử artifact và dữ liệu triển khai như thế nào để xác định phiên bản bị ảnh hưởng, ưu tiên khắc phục và xác nhận bản vá đã đến đúng môi trường?"
+        knowledge: "Cần vận dụng kho lưu trữ SBOM trung tâm gắn theo từng bản build/digest để truy vấn tức thì khi CVE mới công bố: lọc theo Package URL và dải phiên bản bị ảnh hưởng để xác định chính xác dịch vụ, phiên bản và artifact digest nào chứa thư viện lỗi mà không phải quét lại từng mã nguồn. Đối chiếu danh sách digest bị ảnh hưởng với dữ liệu triển khai thực tế trên các môi trường (production, mức độ phơi lộ Internet, độ trọng yếu nghiệp vụ) để xếp thứ tự vá khẩn. Sau khi nâng cấp và tạo artifact kèm SBOM mới chứng minh đã hết lỗ hổng, theo dõi luồng phát hành để xác nhận digest sạch đã thay thế hoàn toàn bản cũ trên đúng các môi trường production."
+        answer: ""
+        readmeRelated:
+          anchorList: []

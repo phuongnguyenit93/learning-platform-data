@@ -1,0 +1,436 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Object-Level Authorization, BOLA/IDOR và Threat Modeling"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt xác thực danh tính với phân quyền trên từng đối tượng dữ liệu trong một API như thế nào?"
+        knowledge: "Xác thực danh tính (Authentication) xác minh người gọi là ai (ví dụ qua session, JWT hoặc API key), còn phân quyền cấp đối tượng (Object-Level Authorization) quyết định xem danh tính đã xác thực đó có được phép thực hiện hành động cụ thể trên đúng bản ghi/tài nguyên mục tiêu hay không. Xác thực thành công chỉ cấp tư cách danh tính hợp lệ chứ tuyệt đối không mặc nhiên cho phép truy cập mọi đối tượng thuộc cùng loại endpoint."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn giải thích object-level authorization là gì và quyết định quyền truy cập cần xét những thành phần nào của chủ thể, tài nguyên, hành động và ngữ cảnh như thế nào?"
+        knowledge: "Object-level authorization là cơ chế kiểm soát truy cập đánh giá ở mức từng thực thể dữ liệu cụ thể (instance-level) thay vì chỉ kiểm tra ở mức loại endpoint hay vai trò chung. Một quyết định phân quyền chuẩn dựa trên bộ tứ `(Subject, Resource, Action, Context)`: danh tính/vai trò/tenant của chủ thể gọi, chủ sở hữu/tenant/trạng thái/mức nhạy cảm của đối tượng đích, thao tác yêu cầu (đọc/sửa/xóa/chia sẻ) và ngữ cảnh môi trường (thời điểm, mức MFA, kênh truy cập)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt Broken Object Level Authorization (BOLA) với lỗi xác thực, lỗi phân quyền chức năng và lỗi phân quyền thuộc tính như thế nào?"
+        knowledge: "Theo phân loại OWASP API Security: Broken Authentication là lỗi cho phép giả mạo danh tính hoặc vượt qua bước đăng nhập; Broken Function Level Authorization (BFLA) cho phép người dùng thường gọi các endpoint/chức năng quản trị không thuộc vai trò của mình; Broken Object Property Level Authorization (BOPLA) cho phép đọc hoặc ghi các trường nhạy cảm bên trong đối tượng; còn BOLA xảy ra khi người dùng gọi đúng endpoint hợp lệ nhưng lại truy cập hoặc sửa đổi được một bản ghi/đối tượng cụ thể không thuộc quyền sở hữu hay chia sẻ của họ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn mô tả IDOR phát sinh khi ứng dụng tin vào object identifier do client cung cấp mà không kiểm tra quyền trên đối tượng đích như thế nào?"
+        knowledge: "Insecure Direct Object Reference (IDOR) phát sinh khi API tiếp nhận trực tiếp mã định danh đối tượng (trong URL path, query parameter, header hoặc request body) từ phía client rồi dùng thẳng ID đó để truy vấn cơ sở dữ liệu mà bỏ qua bước đối chiếu quyền giữa `subject` hiện tại với bản ghi trả về. Kẻ tấn công chỉ cần thay đổi giá trị ID (từ `orderId=101` sang `orderId=102`) là có thể đọc, sửa hoặc xóa dữ liệu của người khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn giải thích vì sao UUID khó đoán hoặc ID dạng opaque không thể thay thế kiểm tra quyền truy cập trên từng đối tượng như thế nào?"
+        knowledge: "Dùng UUIDv4 ngẫu nhiên hoặc ID không tuần tự chỉ giúp chống đoán mò ID tuần tự (enumeration) chứ không phải cơ chế phân quyền (security through obscurity). Object ID có thể bị lộ qua lịch sử trình duyệt, HTTP `Referer`, log hệ thống, phản hồi danh sách, URL chia sẻ hoặc email thông báo; một khi ID bị lộ, nếu thiếu bước kiểm tra quyền ở server thì bất kỳ người dùng nào cũng truy cập trái phép được đối tượng đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xây dựng threat model cho API quản lý tài liệu để xác định các thao tác đọc, sửa, xóa, chia sẻ và tải xuống có thể bị lạm dụng như thế nào?"
+        knowledge: "Threat modeling cho API tài liệu cần rà soát từng bề mặt thao tác gắn với từng loại tài sản và vai trò: ai được liệt kê danh mục, đọc metadata, tải nội dung file gốc/bản xem trước, chỉnh sửa nội dung, đổi quyền chia sẻ hay xóa vĩnh viễn. Cần nhận diện các đường lách phổ biến như đổi `documentId` trong URL/body, gắn nhầm tài liệu vào thư mục khác, tải qua URL ký sẵn còn hạn sau khi bị thu hồi quyền, hoặc truy cập qua tính năng export/tìm kiếm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định subject, resource, action và environment context trong một quyết định phân quyền đối với một bản ghi cụ thể như thế nào?"
+        knowledge: "Mỗi yêu cầu truy cập đối tượng cần trích xuất rõ bốn phần độc lập: `Subject` (danh tính user/service đã xác thực, `tenantId`, danh sách vai trò và nhóm từ nguồn tin cậy); `Resource` (loại tài nguyên, `resourceId`, `ownerId`, `tenantId`, trạng thái vòng đời, mức phân loại dữ liệu); `Action` (read, update, delete, share, export); và `Environment Context` (mức bảo đảm xác thực MFA/step-up, IP/mạng nội bộ, thời gian hiệu lực) trước khi đưa vào Policy Decision Point (PDP) đánh giá."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt quyền truy cập ở cấp chức năng với quyền truy cập một instance cụ thể của tài nguyên như thế nào?"
+        knowledge: "Quyền cấp chức năng (Function-level / Coarse-grained) kiểm tra xem vai trò của người gọi có được phép dùng thao tác hay endpoint đó nói chung hay không (ví dụ user có quyền `invoices:read` trên `GET /invoices/{id}`). Quyền cấp đối tượng (Object-level / Fine-grained) kiểm tra tiếp xem hóa đơn `{id}` cụ thể đó có thuộc về đúng khách hàng/tenant của người gọi hay được chia sẻ cho họ không; cả hai kiểm tra này bổ sung cho nhau và không thể thay thế nhau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn thiết kế default-deny policy để mọi thao tác trên đối tượng đều bị từ chối cho tới khi có quy tắc cho phép rõ ràng như thế nào?"
+        knowledge: "Nguyên tắc fail-closed / default-deny quy định quyết định mặc định của bộ đánh giá chính sách (PDP) luôn là `DENY`: một yêu cầu chỉ được `ALLOW` khi tồn tại ít nhất một quy tắc khớp chính xác `(subject, resource, action, context)` và không vi phạm quy tắc cấm nào. Nhờ đó, khi thêm endpoint mới, vai trò mới hoặc thiếu cấu hình chính sách cho một loại đối tượng, hệ thống tự động từ chối an toàn thay vì vô tình mở quyền mặc định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xử lý xung đột giữa quy tắc allow và deny khi một chủ thể đồng thời có nhiều vai trò hoặc quan hệ với cùng một đối tượng như thế nào?"
+        knowledge: "Khi một chủ thể vừa có quyền cho phép (từ một nhóm hoặc vai trò) vừa chịu một quy tắc từ chối (explicit deny hoặc hạn chế theo trạng thái/tenant), bộ đánh giá phải có thuật toán kết hợp quy tắc tất định — phổ biến nhất là `explicit deny-overrides` (mọi điều kiện `DENY` luôn thắng `ALLOW`). Cần quy định rõ thứ tự ưu tiên giữa chặn cấp tổ chức/tenant, khóa theo trạng thái tài nguyên và quyền chia sẻ trực tiếp để kết quả không phụ thuộc thứ tự nạp rule."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Mô hình Chính sách RBAC, ABAC, ReBAC và Nguồn Tin cậy Identity"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt RBAC, ABAC và ReBAC trong việc biểu diễn quyền sở hữu, thuộc tính tài nguyên và quan hệ giữa các chủ thể như thế nào?"
+        knowledge: "RBAC (Role-Based Access Control) gán quyền qua vai trò tĩnh (`admin`, `member`), dễ quản trị nhưng khó diễn đạt quyền theo từng bản ghi; ABAC (Attribute-Based) đánh giá dựa trên biểu thức thuộc tính của chủ thể, tài nguyên và ngữ cảnh (`resource.ownerId == subject.id && resource.status != 'LOCKED'`); ReBAC (Relationship-Based) mô hình hóa đồ thị quan hệ giữa người dùng, nhóm, thư mục và tài liệu (`viewer`, `editor`, `parent_folder`), rất mạnh cho hệ thống chia sẻ phân cấp và cộng tác nhiều tầng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định khi nào role-based permission là chưa đủ và cần thêm điều kiện dựa trên owner, tenant, trạng thái hoặc quan hệ chia sẻ như thế nào?"
+        knowledge: "RBAC thuần túy không đủ ngay khi nhiều người dùng có cùng vai trò (ví dụ cùng là `customer` hoặc `staff`) nhưng không được phép nhìn thấy dữ liệu của nhau. Khi quyết định truy cập phụ thuộc vào đối tượng thuộc về ai (`ownerId`), thuộc tổ chức nào (`tenantId`), trạng thái vòng đời (`draft` chỉ chủ sở hữu xem, `published` cho người khác xem) hoặc danh sách cộng tác viên được mời, hệ thống bắt buộc phải kết hợp RBAC với ABAC hoặc ReBAC ở cấp đối tượng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế chính sách dựa trên thuộc tính để quyết định quyền theo chủ thể, loại tài nguyên, hành động, mức phân loại và ngữ cảnh như thế nào?"
+        knowledge: "Trong chính sách ABAC, các quy tắc được tách khỏi code nghiệp vụ dưới dạng policy engine (PDP) nhận tập thuộc tính chuẩn hóa: thuộc tính chủ thể (`userId`, `tenantId`, `clearanceLevel`, `department`), thuộc tính tài nguyên (`type`, `ownerId`, `classification`, `locked`), hành động và ngữ cảnh (`authStrength`, `time`). Chính sách đối chiếu ràng buộc tổng hợp (ví dụ chỉ cho đọc tài liệu `CONFIDENTIAL` khi cùng `department`, mức `clearanceLevel` đạt chuẩn và phiên đã xác thực MFA)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn mô hình hóa quan hệ owner, editor, viewer và delegate để nhiều người cùng truy cập một đối tượng theo quyền khác nhau như thế nào?"
+        knowledge: "Sử dụng mô hình đồ thị quan hệ (ACL / ReBAC tuples dạng `(object, relation, subject)`): ánh xạ từng quan hệ tới tập hành động được phép theo phân cấp rõ ràng (`owner` có toàn quyền gồm xóa và phân quyền; `editor` được đọc và sửa nội dung nhưng không được xóa/chuyển sở hữu; `viewer` chỉ đọc; `delegate` được ủy quyền thực hiện một tập thao tác giới hạn kèm thời hạn `expiresAt`). Tách bạch bảng/kho quan hệ khỏi đối tượng giúp truy vấn và thu hồi linh hoạt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt quyền sở hữu trực tiếp với quyền được chia sẻ hoặc được ủy quyền trên một đối tượng như thế nào?"
+        knowledge: "Quyền sở hữu trực tiếp (direct ownership) gắn với người tạo hoặc chủ thể chịu trách nhiệm cao nhất trên tài nguyên (`ownerId`), thường bao gồm quyền quản trị vòng đời (xóa, lưu trữ, chuyển giao, quản lý chia sẻ). Quyền được chia sẻ (shared) hoặc ủy quyền (delegated) là quyền được cấp thứ cấp bởi chủ sở hữu hoặc quản trị viên, có phạm vi hành động hẹp hơn, có thể gắn thời hạn hết hiệu lực và không tự động kế thừa quyền cấp phát lại (re-share/delete) trừ khi chính sách cho phép tường minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định nguồn tin cậy của owner ID, tenant ID và subject identity thay vì lấy các giá trị này trực tiếp từ request body như thế nào?"
+        knowledge: "`subjectId` và `tenantId` của người gọi phải luôn được trích xuất từ ngữ cảnh xác thực đã kiểm chứng ở server (session store, chữ ký token/HMAC đã verify hoặc mTLS/internal token tin cậy), tuyệt đối không lấy từ tham số `userId`/`tenantId` trong JSON body, query string hay header tự khai báo của client. Tương tự, `ownerId` và `tenantId` của tài nguyên phải đọc trực tiếp từ bản ghi đã lưu trong cơ sở dữ liệu chứ không tin bản sao client gửi lên khi cập nhật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xử lý trường hợp người dùng gửi object ID thuộc tài khoản khác trong path, query, header hoặc payload để ngăn truy cập trái phép như thế nào?"
+        knowledge: "Mọi điểm nhận tham chiếu đối tượng — không chỉ `:id` trên URL path mà cả khóa ngoại liên kết trong request body (như `accountId`, `projectId`, `attachmentIds`), query filter hoặc header — đều phải được đối chiếu quyền sở hữu/truy cập đối với chủ thể hiện tại trước khi đọc hay liên kết. Nếu đối tượng đích không thuộc phạm vi quyền, từ chối ngay yêu cầu với mã lỗi nhất quán (`403` hoặc `404`) và không trả về bất kỳ dữ liệu nào của đối tượng đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn giải thích vì sao ẩn nút hoặc không trả object ID trong giao diện không đủ để bảo vệ API khỏi BOLA như thế nào?"
+        knowledge: "Giao diện frontend chạy trên thiết bị của người dùng là môi trường hoàn toàn không đáng tin cậy; kẻ tấn công không cần dùng UI mà có thể gọi trực tiếp API qua HTTP client, proxy chặn sửa request hoặc script tự động hóa. Việc ẩn nút bấm, làm mờ menu hay giấu ID trên UI chỉ là cải thiện UX chứ không ngăn được việc tái tạo request gọi thẳng endpoint kèm ID đoán được hoặc ID thu thập từ nơi khác; mọi kiểm soát BOLA bắt buộc phải thực thi ở tầng backend."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Thực thi Quyền trên CRUD, Truy vấn Danh sách và Field-Level Projection"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế endpoint lấy chi tiết đối tượng để luôn ràng buộc truy vấn với danh tính và phạm vi quyền của người gọi như thế nào?"
+        knowledge: "Endpoint chi tiết (`GET /resources/{id}`) phải kết hợp nhận diện danh tính từ ngữ cảnh xác thực phía server và áp dụng kiểm tra quyền bắt buộc trước khi trả dữ liệu: hoặc truy vấn dữ liệu kèm điều kiện lọc phạm vi (`WHERE id = :id AND tenant_id = :tenantId AND (owner_id = :userId OR ...)`), hoặc tải bản ghi theo `(id, tenantId)` rồi gọi bộ đánh giá chính sách PDP kiểm tra `(subject, resource, 'read')`. Thiếu bước ràng buộc này cho bất kỳ nhánh đọc nào đều tạo lỗ hổng BOLA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn so sánh cách tải đối tượng trước rồi kiểm tra quyền với cách lọc quyền ngay trong truy vấn dữ liệu về độ an toàn và hiệu năng như thế nào?"
+        knowledge: "Tải bản ghi trước rồi kiểm tra quyền ở tầng ứng dụng (load-then-authorize) giúp biểu diễn policy phức tạp (ABAC/ReBAC đa chiều) và phân biệt rõ `404` (không tồn tại) với `403` (có tồn tại nhưng cấm truy cập), nhưng dễ tốn băng thông/RAM nếu lọc danh sách lớn và tiềm ẩn rủi ro lộ dữ liệu nếu lập trình viên quên gọi hàm kiểm tra. Lọc quyền ngay trong truy vấn (query push-down/RLS) tối ưu hiệu năng cho phân trang, tìm kiếm và khóa chặt ranh giới ngay ở tầng DB để giảm rủi ro sót kiểm tra, nhưng khó diễn đạt các quy tắc động ngoài dữ liệu bảng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xây dựng truy vấn danh sách chỉ trả về những đối tượng mà chủ thể hiện tại được phép xem thay vì tải toàn bộ rồi lọc ở tầng giao diện như thế nào?"
+        knowledge: "Truy vấn danh sách (`GET /resources`) bắt buộc phải đẩy điều kiện phân quyền (scope theo `tenantId`, `ownerId`, membership hoặc ACL join) trực tiếp xuống câu truy vấn dữ liệu trước khi thực hiện `LIMIT/OFFSET` hoặc cursor pagination. Tuyệt đối không tải toàn bộ tập kết quả về backend rồi lọc bằng vòng lặp sau phân trang (gây sai tổng số trang và cạn kiệt tài nguyên), càng không gửi danh sách dư thừa xuống frontend để giao diện tự lọc (lộ hoàn toàn dữ liệu qua network response)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý endpoint tìm kiếm, autocomplete và bộ lọc để kết quả không tiết lộ tên, số lượng hoặc metadata của đối tượng ngoài phạm vi quyền như thế nào?"
+        knowledge: "Mọi endpoint tìm kiếm, gợi ý nhanh (autocomplete), facet count và thống kê tổng hợp đều phải áp dụng cùng bộ lọc phân quyền (`tenantId` + object access predicate) trước khi tính toán kết quả, đếm `total` hay gợi ý từ khóa. Ngoài ra cần chặn việc truyền các tham số filter nội bộ (như lọc theo `ownerId` của người khác hoặc các trường nhạy cảm bị ẩn) khiến kẻ tấn công dùng tìm kiếm như một side-channel để suy đoán sự tồn tại hoặc giá trị của bản ghi không có quyền xem."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn bảo đảm kiểm tra quyền nhất quán cho GET, POST, PUT, PATCH và DELETE trên cùng một đối tượng như thế nào?"
+        knowledge: "Tập trung hóa logic thực thi quyền (Policy Enforcement Point - PEP) dùng chung cho toàn bộ các thao tác CRUD thay vì viết rải rác các câu kiểm tra `if/else` thủ công ở từng handler. Mỗi HTTP method ánh xạ tới hành động chuẩn hóa (`read`, `create`, `update`, `delete`) trong cùng một policy engine, yêu cầu mọi handler đều đi qua bước xác minh đối tượng và đối chiếu hành động tương ứng (tránh tình trạng kiểm tra chặt ở `GET`/`DELETE` nhưng bỏ quên ở `PATCH` hoặc một endpoint phụ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân tích rủi ro khi endpoint cập nhật kiểm tra quyền trên object ID trong URL nhưng lại cho phép client thay đổi owner ID hoặc tenant ID trong body như thế nào?"
+        knowledge: "Dù endpoint `PUT/PATCH /resources/{id}` đã kiểm tra quyền sở hữu đối với `{id}` ban đầu, nếu cho phép payload cập nhật tự do trường `ownerId` hoặc `tenantId`, người dùng có thể tự đẩy tài nguyên sang tenant khác (cross-tenant injection) hoặc chiếm/đùn đẩy quyền sở hữu cho tài khoản khác. Các trường định danh sở hữu và tenant phải là bất biến trên endpoint cập nhật thông thường và chỉ được thay đổi qua quy trình chuyển giao quyền sở hữu riêng có kiểm soát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn ngăn mass assignment hoặc property injection làm thay đổi trường ownership, tenant, classification hay access policy ngoài quyền của người gọi như thế nào?"
+        knowledge: "Không bao giờ bind trực tiếp request payload từ client vào entity/bản ghi cơ sở dữ liệu. Cần áp dụng whitelist schema/input model tách biệt chỉ chứa đúng các trường được phép chỉnh sửa tương ứng với vai trò của người gọi (allow-listing), từ chối hoặc bỏ qua mọi trường hệ thống (`id`, `ownerId`, `tenantId`, `classification`, `accessPolicy`, `role`, `status`) và tách riêng các thao tác đổi chính sách truy cập sang endpoint/quyền đặc thù."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt object-level authorization với field-level authorization khi một người được xem bản ghi nhưng chỉ được đọc một số thuộc tính của bản ghi đó như thế nào?"
+        knowledge: "Object-level authorization trả lời câu hỏi chủ thể có được phép truy cập bản ghi X hay không, còn field-level (property-level) authorization quyết định những thuộc tính nào bên trong bản ghi X được phép đọc hoặc ghi theo vai trò/quan hệ (ví dụ nhân viên hỗ trợ xem được đơn hàng nhưng bị ẩn số thẻ, ghi chú nội bộ hay biên lợi nhuận). Hai cơ chế phối hợp tuần tự: vượt qua kiểm tra cấp đối tượng trước, sau đó lọc trường đọc/ghi ở tầng thuộc tính."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn thiết kế response projection để loại bỏ trường nhạy cảm theo quyền mà không dựa vào việc frontend tự ẩn các trường như thế nào?"
+        knowledge: "Thực hiện response projection/filtering ngay tại server trước khi serialize JSON trả về client: định nghĩa các lớp biểu diễn đầu ra (output views/projections) gắn với từng mức quyền (`public`, `viewer`, `editor`, `admin`) và chỉ ánh xạ các trường được phép của mức quyền đó (whitelist projection). Tuyệt đối không trả nguyên bản ghi đầy đủ về trình duyệt rồi dựa vào code UI để ẩn cột, vì mọi dữ liệu gửi qua mạng đều hiển thị rõ trong DevTools và API response."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Nested Resources, Bulk Operations, GraphQL Resolver và Batch Loader"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra quyền trên cả đối tượng cha và đối tượng con khi API truy cập tài nguyên qua nested route như thế nào?"
+        knowledge: "Với đường dẫn lồng nhau (ví dụ `/projects/{projectId}/tasks/{taskId}`), tuyệt đối không chỉ kiểm tra quyền trên `projectId` rồi tin tưởng lấy `taskId` theo ID đơn lẻ, cũng không chỉ kiểm tra `taskId` mà bỏ qua ranh giới `projectId`. Hệ thống phải xác minh: (1) Chủ thể có quyền trên đối tượng cha `projectId`; (2) Đối tượng con `taskId` thực sự thuộc về `projectId` đó (parent-child integrity trong truy vấn); (3) Chủ thể có quyền thực hiện hành động trên chính đối tượng con `taskId`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xử lý trường hợp người dùng có quyền xem project nhưng không có quyền xem một secret hoặc attachment nằm bên trong project như thế nào?"
+        knowledge: "Không mặc nhiên cho rằng quyền trên tài nguyên cha đồng nghĩa với toàn quyền trên mọi tài nguyên con. Các đối tượng con nhạy cảm (như secret, credential, tệp đính kèm hạn chế) cần hỗ trợ chính sách/ACL riêng hoặc ngưỡng phân loại cao hơn (ví dụ yêu cầu quyền `project:secrets:read` hoặc kiểm tra danh sách được chia sẻ riêng của attachment), đồng thời khi trả danh sách project cũng phải ẩn/lọc các phần tử con mà chủ thể không có quyền xem."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế quyền trên quan hệ giữa hai đối tượng để người dùng không thể tự gắn một tài liệu vào project mà họ không có quyền sửa như thế nào?"
+        knowledge: "Thao tác liên kết hai tài nguyên (ví dụ gắn `documentId` vào `projectId` qua `POST /projects/{id}/documents` hoặc cập nhật khóa ngoại `projectId` trên tài liệu) đòi hỏi kiểm tra quyền kép ở cả hai đầu quan hệ: chủ thể phải có quyền chia sẻ/gắn trên tài liệu nguồn (`documentId`) VÀ phải có quyền ghi/chỉnh sửa cấu trúc trên đối tượng đích (`projectId`), đồng thời hai đối tượng phải tuân thủ ranh giới tenant hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn bảo vệ bulk read, bulk update và bulk delete khi một request chứa nhiều object ID thuộc nhiều chủ sở hữu hoặc tenant khác nhau như thế nào?"
+        knowledge: "Tuyệt đối không chỉ kiểm tra phần tử đầu tiên rồi cho chạy cả mảng `ids[]`. Mọi ID trong bulk payload phải được loại trùng và đánh giá quyền từng đối tượng một (hoặc lọc tập hợp ID hợp lệ qua câu truy vấn ràng buộc điều kiện `tenantId` + ownership/ACL trong cùng transaction), bảo đảm không một ID thuộc chủ sở hữu hoặc tenant khác nào bị đọc trộm, sửa đổi hay xóa nhầm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn lựa chọn từ chối toàn bộ hay xử lý từng phần đối với bulk operation có một số đối tượng không được phép truy cập dựa trên yêu cầu nghiệp vụ và nguy cơ rò rỉ như thế nào?"
+        knowledge: "Với thao tác thay đổi dữ liệu nhạy cảm đòi hỏi tính toàn vẹn nguyên khối (atomic batch update/delete), nên chọn `fail-all` (từ chối toàn bộ transaction ngay khi có bất kỳ ID nào không hợp lệ hoặc thiếu quyền) với thông báo lỗi chuẩn hóa không làm lộ ID nào tồn tại ở tenant khác. Ngược lại, với `bulk read` lấy danh sách theo mảng ID từ client cache, có thể chọn `partial` (chỉ trả về các mục được phép kèm trạng thái chuẩn cho mục không truy cập được) nếu không tạo oracle rò rỉ sự tồn tại nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn kiểm soát GraphQL resolver hoặc API tương tự để quyền được kiểm tra ở từng node và field lồng nhau thay vì chỉ kiểm tra ở endpoint gốc như thế nào?"
+        knowledge: "GraphQL chỉ có một endpoint HTTP duy nhất và cho phép client truy vấn sâu qua các cạnh quan hệ (`user -> organization -> invoices -> secrets`), nên kiểm tra ở tầng HTTP route hoàn toàn vô nghĩa. Logic object-level và field-level authorization phải được nhúng vào tầng dữ liệu/service hoặc tại từng resolver của node và field nhạy cảm, sử dụng ngữ cảnh `subject` truyền xuyên suốt execution context để mọi đường đi trong đồ thị truy vấn đều được kiểm tra độc lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn ngăn batch loader, data loader hoặc cơ chế gom truy vấn dùng chung cache trả dữ liệu của một chủ thể cho chủ thể khác như thế nào?"
+        knowledge: "DataLoader/batch loader thường lưu cache theo `objectId` trong phạm vi request hoặc dài hơn; nếu dùng chung instance DataLoader qua nhiều request hoặc gom nhóm các truy vấn từ nhiều ngữ cảnh người dùng khác nhau, dữ liệu được tải cho user A có thể bị trả lại cho user B mà bỏ qua bước kiểm tra quyền. Bắt buộc phải khởi tạo DataLoader theo từng request/user context (per-request scoping), hoặc nhúng `(subjectId, tenantId, policyVersion)` vào cache key và luôn chạy bước kiểm tra quyền riêng cho chủ thể hiện tại sau khi batch load."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Export, Signed URL, Background Job, Webhook và Giao tiếp Liên dịch vụ"
+    questions:
+      - index: 0
+        question: "Bạn bảo đảm export, report, print view và file download chỉ bao gồm các đối tượng mà người yêu cầu có quyền truy cập như thế nào?"
+        knowledge: "Các luồng xuất báo cáo (CSV/PDF/Excel), trang in (print view) và API tải tệp thường hay bị tách riêng khỏi luồng API chính và vô tình bỏ quên kiểm tra quyền. Toàn bộ truy vấn trích xuất dữ liệu cho report/export phải tái sử dụng cùng lớp dịch vụ phân quyền và bộ lọc tenant/object-level + field-level projection của API chính, đồng thời kiểm tra quyền cả khi tạo yêu cầu export lẫn tại thời điểm người dùng tải tệp kết quả về."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn kiểm tra quyền khi truy cập file qua object storage hoặc signed URL sau khi quyền chia sẻ của người dùng đã bị thu hồi như thế nào?"
+        knowledge: "Pre-signed URL của object storage là một bearer token tự chứa chữ ký thời hạn: một khi đã phát hành, bất kỳ ai giữ URL đó đều tải được trực tiếp từ storage cho tới khi URL hết hạn ngay cả khi quyền chia sẻ trong ứng dụng đã bị thu hồi. Để thu hồi tức thì khi cần, có thể định tuyến tải file qua lớp proxy/ứng dụng kiểm tra quyền thời gian thực (streaming qua backend/edge worker verify session và ACL) hoặc phát hành signed URL với thời hạn cực ngắn ngay tại lúc bấm tải."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế thời hạn và phạm vi của signed URL để liên kết tải xuống không trở thành quyền truy cập lâu dài ngoài chính sách như thế nào?"
+        knowledge: "Signed URL chỉ nên được tạo ngay tại thời điểm người dùng đã vượt qua kiểm tra quyền để bắt đầu tải (just-in-time issuance) với thời hạn sống (TTL) rất ngắn (vài chục giây đến vài phút), không lưu cache hay trả sẵn signed URL dài hạn trong payload danh sách. Đồng thời phải khóa chặt phạm vi chữ ký gồm đúng `objectKey` duy nhất, HTTP method cho phép (`GET` chỉ đọc), header kiểm soát (`Content-Disposition: attachment`) và dùng đường dẫn storage cô lập theo tenant."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý quyền truy cập vào thumbnail, preview, attachment và bản sao dẫn xuất để chúng không vô tình rộng hơn quyền của tài liệu gốc như thế nào?"
+        knowledge: "Mọi tài nguyên dẫn xuất (thumbnail, PDF preview, bản index tìm kiếm, attachment tách rời, bản sao lưu tạm) phải kế thừa nguyên vẹn ranh giới phân quyền của tài liệu gốc (parent document ACL & tenant). Không đặt bản thumbnail hay preview lên bucket công khai hoặc URL tĩnh dễ đoán mà bỏ qua xác thực; mọi yêu cầu truy cập bản dẫn xuất đều phải đối chiếu quyền đọc đối với đối tượng gốc tương ứng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn áp dụng object-level authorization cho background job được tạo bởi người dùng để tác vụ vẫn kiểm tra đúng chủ thể và quyền tại thời điểm thực thi như thế nào?"
+        knowledge: "Khi người dùng kích hoạt tác vụ nền (xuất dữ liệu lớn, xử lý hàng loạt, gửi báo cáo), thông điệp đưa vào job queue phải lưu kèm ngữ cảnh danh tính gốc (`initiatorUserId`, `tenantId`, `delegatedScopes`) chứ không chỉ lưu mỗi `objectId`. Tại worker thực thi, hệ thống phải chạy lại bước kiểm tra object-level authorization dưới danh nghĩa `initiatorUserId` trên từng đối tượng trước khi đọc hoặc ghi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn ngăn một job queue hoặc scheduler dùng service identity có quyền quá rộng để thực hiện thao tác thay mặt người dùng mà bỏ qua quyền gốc như thế nào?"
+        knowledge: "Lỗi phổ biến (confused deputy) xảy ra khi worker chạy bằng tài khoản hệ thống `superuser/admin` và bỏ qua kiểm tra quyền của người đã xếp hàng tác vụ. Cần tách bạch rõ: sử dụng `service identity` chỉ để xác thực worker với hạ tầng, còn mọi thao tác nghiệp vụ thay mặt người dùng phải truyền `actingSubject` (user identity) vào bộ thực thi chính sách PEP để ràng buộc phạm vi đúng bằng quyền của người dùng đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định quyền cần kiểm tra lại khi tác vụ bất đồng bộ chạy sau thời điểm người dùng tạo yêu cầu và quyền của họ có thể đã thay đổi như thế nào?"
+        knowledge: "Giữa lúc xếp hàng và lúc worker thực thi (có thể trễ vài phút đến nhiều giờ), người dùng có thể đã bị thu hồi quyền trên đối tượng, bị đổi vai trò hoặc bị khóa tài khoản khỏi tenant. Do đó worker bắt buộc phải thực hiện tái kiểm tra quyền thời gian thực (just-in-time re-authorization) từ nguồn dữ liệu/policy hiện hành tại thời điểm thực thi, thay vì chỉ kiểm tra một lần lúc nhận request API ban đầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn bảo vệ webhook, callback và endpoint nội bộ có tham chiếu object ID để chúng không trở thành đường truy cập thay thế bỏ qua chính sách chính như thế nào?"
+        knowledge: "Webhook nhận sự kiện từ bên ngoài, callback và API nội bộ không được tin tưởng mù quáng `objectId` hay `tenantId` trong payload: webhook phải xác minh chữ ký/bí mật nguồn gửi (HMAC/mTLS), đối chiếu `objectId` nằm đúng trong tenant/tích hợp đã đăng ký với cấu hình webhook đó, còn endpoint nội bộ phải được bảo vệ bằng xác thực dịch vụ-tới-dịch vụ và vẫn thực thi kiểm tra ranh giới đối tượng/tenant tương đương endpoint công khai."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn phân biệt quyền của người dùng cuối với quyền của service account khi một dịch vụ gọi dịch vụ khác để truy cập tài nguyên thay mặt người dùng như thế nào?"
+        knowledge: "Trong giao tiếp liên dịch vụ (service-to-service), cần tách biệt `actor/caller` (dịch vụ trung gian có được phép gọi dịch vụ đích hay không) với `end-user subject` (người dùng cuối thực sự sở hữu hoặc được phép chạm vào tài nguyên). Dịch vụ đích phải kiểm tra cả hai: dịch vụ gọi có quyền gọi API nội bộ VÀ người dùng cuối đang được đại diện có quyền cấp đối tượng đối với bản ghi mục tiêu (intersection of permissions, không tự ý nâng quyền lên bằng quyền rộng của service account)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn truyền danh tính và ngữ cảnh ủy quyền qua nhiều dịch vụ mà không tin cậy các header hoặc metadata do client tự gửi như thế nào?"
+        knowledge: "Tại biên hệ thống (API gateway), mọi header nội bộ do client bên ngoài tự chèn (như `X-User-Id`, `X-Tenant-Id`, `X-Roles`) phải bị xóa sạch (strip). Khi chuyển tiếp vào mạng nội bộ, ngữ cảnh định danh đã xác thực phải được đóng gói trong cơ chế có thể kiểm chứng mật mã (như internal short-lived JWT được gateway/auth service ký số hoặc token exchange) kết hợp mTLS giữa các dịch vụ để dịch vụ đích không bao giờ tin header thô không có chứng thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xác định dịch vụ nào chịu trách nhiệm thực thi authorization khi một request đi qua API gateway, backend và data service như thế nào?"
+        knowledge: "Phân bổ trách nhiệm theo ranh giới dữ liệu: API gateway phù hợp thực thi xác thực (AuthN), rate limit và phân quyền thô ở cấp route/scope; còn object-level authorization đòi hỏi biết `ownerId`, `tenantId`, trạng thái và quan hệ chia sẻ của từng bản ghi nên bắt buộc phải được thực thi tại domain/backend service hoặc data service nơi nắm giữ trực tiếp ngữ cảnh đối tượng (hoặc truy vấn PDP có dữ liệu quan hệ đồng bộ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Cách ly Đa Tenant (Tenant Isolation) và Row-Level Security"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế tenant isolation để mọi truy vấn đọc, ghi, tìm kiếm và xóa đều bị giới hạn trong tenant đã được xác minh như thế nào?"
+        knowledge: "Tenant isolation đòi hỏi mọi lớp truy cập dữ liệu (ORM/query builder, raw SQL, search index, cache, file storage) đều bắt buộc nhận `tenantId` từ ngữ cảnh xác thực tin cậy và đưa điều kiện lọc `tenant_id = :verifiedTenantId` vào tất cả truy vấn đọc, cập nhật, xóa và thống kê. Cần xây dựng lớp data-access trừu tượng tự động chèn ràng buộc tenant (scoped repository/tenant context) kết hợp cơ chế phòng thủ ở tầng DB để ngăn sai sót quên điều kiện lọc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định tenant context từ identity đã được xác thực và kiểm tra nó với resource ownership thay vì tin tenant ID trong URL như thế nào?"
+        knowledge: "Nếu API nhận `/tenants/{tenantId}/orders/{orderId}`, hệ thống không được mặc nhiên dùng `{tenantId}` trong URL làm ngữ cảnh tin cậy mà phải đối chiếu `{tenantId}` đó với danh sách tenant mà `subject` đã xác thực thực sự thuộc về. Lý tưởng hơn là suy ra `tenantId` hoạt động trực tiếp từ token/session phía server (hoặc kiểm tra chéo khớp chặt giữa `verifiedTenantId`, `urlTenantId` và `resource.tenantId` trong DB) để triệt tiêu thao tác đổi tenant trên đường dẫn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xử lý tình huống một người dùng thuộc nhiều tenant và chuyển tenant trong cùng một phiên để không trộn lẫn quyền hoặc dữ liệu như thế nào?"
+        knowledge: "Một người dùng có thể là admin ở tenant A nhưng chỉ là viewer ở tenant B, nên quyền hạn và vai trò không được lưu phẳng toàn cục mà phải gắn theo cặp `(userId, tenantId)`. Khi chuyển đổi workspace/tenant (switch tenant), hệ thống phải xác minh lại tư cách thành viên tại tenant mới, cập nhật rõ `activeTenantId` trong ngữ cảnh phiên/token mới (kèm rotate session hoặc phát hành token riêng cho tenant đích), và xóa sạch cache client/server gắn với tenant cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt cách ly tenant ở tầng ứng dụng, schema, database và row-level security theo mức bảo đảm cùng chi phí vận hành như thế nào?"
+        knowledge: "Có ba mô hình chính: (1) Pool model (shared DB/schema, cách ly bằng cột `tenant_id` ở tầng ứng dụng hoặc DB Row-Level Security): chi phí hạ tầng thấp và dễ vận hành cho hàng nghìn tenant nhưng cần kiểm soát chặt để chống rò rỉ chéo; (2) Bridge model (shared DB, separate schema per tenant): cách ly mức cấu trúc tốt hơn nhưng tăng độ phức tạp migration schema; (3) Silo model (separate DB per tenant): cách ly vật lý cao nhất, đáp ứng yêu cầu tuân thủ khắt khe nhưng tốn kém chi phí hạ tầng và vận hành pool kết nối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sử dụng row-level security hoặc cơ chế lọc dữ liệu tương đương để phòng truy vấn quên điều kiện tenant như thế nào?"
+        knowledge: "Row-Level Security (RLS) của hệ quản trị cơ sở dữ liệu (như PostgreSQL RLS) đóng vai trò lưới an toàn (defense-in-depth) ngay tại tầng dữ liệu: chính sách trên bảng tự động áp đặt điều kiện `tenant_id = current_setting('app.current_tenant_id')` cho mọi câu lệnh `SELECT/INSERT/UPDATE/DELETE`. Nhờ vậy ngay cả khi một truy vấn ở tầng ứng dụng vô tình thiếu mệnh đề `WHERE tenant_id = ...`, DB vẫn tự động lọc bỏ dữ liệu của tenant khác (lưu ý tài khoản kết nối ứng dụng không được mang quyền `BYPASSRLS`/superuser)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn kiểm soát connection pool hoặc transaction context để tenant identity không bị rò rỉ giữa các request sử dụng lại cùng kết nối như thế nào?"
+        knowledge: "Khi dùng biến phiên kết nối DB để thực thi RLS trên connection pool tái sử dụng kết nối qua nhiều request, nếu đặt biến bằng lệnh phạm vi session mà quên xóa khi trả kết nối về pool, request sau có thể kế thừa nhầm `tenantId` của request trước. Quy tắc an toàn bắt buộc là thiết lập biến ngữ cảnh ở phạm vi cục bộ của một transaction (`SET LOCAL ...` tự động hủy khi `COMMIT/ROLLBACK`), luôn reset trạng thái kết nối khi trả về pool và từ chối truy vấn (fail-closed) nếu biến `current_tenant_id` rỗng hoặc chưa được thiết lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn thiết kế kiểm thử cross-tenant để phát hiện trường hợp người dùng tenant A đọc, sửa hoặc xóa đối tượng thuộc tenant B như thế nào?"
+        knowledge: "Tạo bộ dữ liệu kiểm thử tối thiểu gồm hai tenant cô lập (`Tenant A` và `Tenant B`) có các tài nguyên tương ứng. Với mỗi endpoint CRUD, tìm kiếm, bulk, export và webhook, dùng credential hợp lệ của người dùng thuộc `Tenant A` (bao gồm cả role cao nhất của `Tenant A`) thử truyền `objectId`, khóa ngoại tham chiếu hoặc `tenantId` của `Tenant B`, xác nhận mọi yêu cầu đều bị từ chối và trạng thái dữ liệu của `Tenant B` không thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xử lý tài nguyên dùng chung giữa nhiều tenant như catalog, template hoặc public object để phân biệt quyền truy cập toàn cục với quyền truy cập tenant như thế nào?"
+        knowledge: "Tài nguyên dùng chung toàn cục (system templates, public catalog) phải được phân biệt rạch ròi với tài nguyên riêng của tenant bằng cờ/scope tường minh (ví dụ `visibility = 'SYSTEM_PUBLIC'` và `tenant_id IS NULL` hoặc tách bảng riêng) và chỉ cho phép đọc (read-only) đối với người dùng tenant. Tuyệt đối không cho phép người dùng một tenant sửa/xóa bản ghi toàn cục hay dùng lỗ hổng phân loại `tenant_id IS NULL` để xem nhầm dữ liệu của tenant khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Chuyển giao Ownership, Thu hồi Chia sẻ Nhóm và Trạng thái Tài nguyên"
+    questions:
+      - index: 0
+        question: "Bạn xác định quyền sở hữu khi đối tượng được chuyển từ user này sang user khác hoặc từ tenant này sang tenant khác như thế nào?"
+        knowledge: "Việc chuyển giao quyền sở hữu (transfer ownership) thay đổi hoàn toàn chủ thể nắm quyền tối cao trên tài nguyên: khi chuyển giữa hai user trong cùng tenant, `ownerId` đổi sang người nhận và chủ cũ không còn đặc quyền owner (có thể bị hạ xuống viewer/editor hoặc mất hẳn quyền tùy chính sách); còn việc chuyển đối tượng giữa hai tenant khác nhau là thao tác cực kỳ rủi ro (nguy cơ rò rỉ dữ liệu liên tổ chức) nên thông thường phải cấm mặc định hoặc chỉ cho phép quy trình export/import có phê duyệt đa bên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế quy trình transfer ownership có kiểm tra quyền của bên chuyển, bên nhận và các quan hệ chia sẻ đang tồn tại như thế nào?"
+        knowledge: "Quy trình chuyển giao quyền sở hữu phải xác minh đồng thời: (1) Người thực hiện lệnh thực sự là `owner` hiện tại hoặc admin hợp lệ của tenant; (2) Người nhận đích đang là thành viên hợp lệ (active) trong cùng tenant và đủ quyền tiếp nhận loại tài nguyên đó; (3) Thực hiện cập nhật nguyên tử `ownerId`, xử lý rõ số phận các liên kết chia sẻ/ACL cũ (thu hồi các share riêng tư của chủ cũ nếu cần), vô hiệu hóa cache phân quyền cũ và ghi audit log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thu hồi quyền chia sẻ khi thành viên rời nhóm hoặc bị loại khỏi tổ chức và bảo đảm quyền kế thừa cũng được cập nhật như thế nào?"
+        knowledge: "Khi một thành viên bị xóa khỏi nhóm hoặc bị vô hiệu hóa khỏi tổ chức (offboarding), hệ thống phải cắt đứt cả hai nguồn quyền: tư cách thành viên nhóm/tổ chức (chặn mọi quyền kế thừa qua group/org) và mọi quyền chia sẻ trực tiếp gán đích danh cho `userId` đó trên các tài nguyên nội bộ của tenant. Cần rà soát cả các quyền ủy quyền, API token cá nhân gắn với tenant đó và các liên kết chia sẻ đang tồn tại để không còn đường quay lại dữ liệu cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý quan hệ chia sẻ theo nhóm lồng nhau để thay đổi membership không tạo ra quyền thừa hoặc quyền truy cập tồn tại ngoài dự kiến như thế nào?"
+        knowledge: "Với cấu trúc nhóm lồng nhau (nested groups / hierarchical folders), thay vì sao chép phẳng (denormalize) quyền tĩnh dễ bị bỏ sót khi cập nhật, nên đánh giá đồ thị quan hệ động (ReBAC graph traversal) hoặc duy trì bảng closure/index đồng bộ theo sự kiện thay đổi membership một cách nhất quán. Cần chống chu trình lặp (cycle detection) trong đồ thị nhóm, kiểm tra ranh giới không cho thêm nhóm ngoài tenant vào nhóm nội bộ, và đảm bảo gỡ một cạnh quan hệ sẽ làm mất hiệu lực mọi đường dẫn kế thừa qua cạnh đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định precedence giữa quyền trực tiếp, quyền kế thừa từ group, quyền qua organization và quyền chia sẻ công khai như thế nào?"
+        knowledge: "Cần quy định rõ thứ tự ưu tiên (precedence) trong policy engine: các ràng buộc cấm/cách ly ở tầng tổ chức (`tenant isolation`, trạng thái khóa user, `explicit deny`) luôn có độ ưu tiên cao nhất; với các quy tắc cho phép, thông thường hợp nhất theo mức quyền cao nhất trong phạm vi hợp lệ (ví dụ vừa có `viewer` qua group vừa có `editor` trực tiếp thì được `editor`), hoặc quy định quyền gắn trực tiếp trên đối tượng ghi đè quyền kế thừa từ thư mục cha (kèm cờ chặn kế thừa khi cần bảo mật chặt)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn đánh giá nguy cơ một object được chuyển sang trạng thái archived, deleted hoặc restricted nhưng vẫn có thể truy cập qua endpoint cũ như thế nào?"
+        knowledge: "Khi tài nguyên chuyển trạng thái sang `archived`, `soft-deleted` hoặc `restricted`, quyền truy cập phải thay đổi tương ứng (ví dụ `archived` chỉ cho đọc chứ cấm sửa; `soft-deleted` chặn toàn bộ truy cập trừ quy trình khôi phục của admin). Lỗ hổng thường gặp là một số endpoint phụ (tải file đính kèm, bình luận, API v1 cũ, search cache) chỉ kiểm tra `ownerId`/`tenantId` mà quên kiểm tra `status` của đối tượng, khiến dữ liệu đã xóa/hạn chế vẫn bị lộ hoặc bị sửa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "TOCTOU, Atomic Update, Authorization Cache và Search Index/Replica"
+    questions:
+      - index: 0
+        question: "Bạn bảo đảm quyền được kiểm tra tại thời điểm ghi dữ liệu để tránh TOCTOU khi ownership hoặc policy thay đổi giữa bước kiểm tra và cập nhật như thế nào?"
+        knowledge: "Lỗ hổng TOCTOU (Time-of-Check to Time-of-Use) xảy ra khi ứng dụng kiểm tra quyền ở thời điểm T1, sau đó quyền bị thu hồi hoặc `ownerId` đổi ở thời điểm T2, nhưng lệnh ghi vẫn thực thi ở T3 mà không kiểm tra lại. Để ngăn chặn, phải thực thi kiểm tra và cập nhật trong cùng một phạm vi giao dịch nhất quán (database transaction với mức cô lập phù hợp hoặc khóa bi quan `SELECT ... FOR UPDATE`), hoặc gộp điều kiện phân quyền trực tiếp vào câu lệnh ghi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế cập nhật nguyên tử có điều kiện theo owner, tenant hoặc policy version để tránh race condition làm phát sinh ghi trái phép như thế nào?"
+        knowledge: "Sử dụng mẫu Conditional Atomic Update (optimistic concurrency / predicate push-down) ngay tại lệnh ghi của cơ sở dữ liệu: `UPDATE resources SET ... WHERE id = :id AND tenant_id = :tenantId AND owner_id = :userId AND version = :expectedVersion AND status = 'ACTIVE'`. Nếu quyền sở hữu, tenant hoặc phiên bản chính sách đã thay đổi trước đó một phần nghìn giây, câu lệnh trả về `0 rows affected` và giao dịch bị từ chối an toàn, loại bỏ hoàn toàn cửa sổ race condition."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định khi nào cần thực hiện authorization lại trong transaction dài hoặc workflow nhiều bước để quyền đã bị thu hồi không tiếp tục được sử dụng như thế nào?"
+        knowledge: "Trong quy trình nhiều bước hoặc tác vụ chạy dài (ví dụ bước 1 xem trước, bước 2 phê duyệt, bước 3 giải ngân hoặc thanh toán sau khi người dùng xác nhận), tuyệt đối không dựa vào kết quả kiểm tra quyền lưu tạm từ bước 1. Tại mỗi bước chuyển trạng thái quan trọng — đặc biệt trước bước commit side effect cuối cùng — hệ thống bắt buộc phải tái đánh giá object-level authorization theo trạng thái chủ thể, ownership và policy mới nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kiểm soát cache của kết quả authorization để một quyết định allow cũ không tiếp tục có hiệu lực sau khi quyền bị thu hồi như thế nào?"
+        knowledge: "Cache quyết định `ALLOW` giúp giảm tải đánh giá ReBAC/ABAC phức tạp nhưng tạo ra rủi ro stale permission sau khi thu hồi quyền. Phải kết hợp: đặt TTL cache ngắn phù hợp mức rủi ro (hoặc không cache `ALLOW` cho thao tác cực nhạy cảm như xóa/chuyển tiền), triển khai invalidation chủ động theo sự kiện (xóa cache hoặc tăng `policyVersion` khi thay đổi role, membership, ACL, owner), và giữ nguyên tắc ưu tiên tính đúng đắn hơn tốc độ cho thao tác ghi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế cache key có xét subject, tenant, resource, action và policy version để tránh dùng chung kết quả phân quyền giữa các ngữ cảnh như thế nào?"
+        knowledge: "Cache key cho quyết định phân quyền tuyệt đối không được chỉ chứa `resourceId` hay `(userId, resourceId)` vì sẽ trộn lẫn kết quả giữa các hành động (`read` vs `delete`), giữa các tenant hoặc giữa các chính sách cũ và mới. Cấu trúc key chuẩn phải bao gồm đầy đủ `(tenantId, subjectId, resourceType, resourceId, action, policyVersion/resourceAclVersion)` và sử dụng dấu phân tách an toàn để không bao giờ xảy ra xung đột key."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xử lý cache dữ liệu object đã được lọc theo quyền khi cùng một tài nguyên được truy cập bởi nhiều vai trò khác nhau như thế nào?"
+        knowledge: "Nếu cache nguyên JSON response đã qua field-level projection của một admin rồi dùng lại cho viewer, viewer sẽ đọc được trường bí mật của admin. Có hai hướng xử lý an toàn: (1) Cache dữ liệu thô chuẩn hóa (không gắn ngữ cảnh user) ở backend nội bộ và luôn chạy bộ lọc object/field-level authorization theo từng chủ thể trước khi trả ra ngoài; hoặc (2) Đưa `role/permissionProfile/tenantId` vào cache key của response projection và không cho phép CDN/HTTP shared cache lưu giữ dữ liệu cá nhân hóa (`Cache-Control: private, no-store`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn bảo đảm search index, data warehouse, replica và read model áp dụng cùng ranh giới object-level authorization với nguồn dữ liệu chính như thế nào?"
+        knowledge: "Các hệ thống đọc thứ cấp (Elasticsearch/OpenSearch, CQRS read model, read replica, data warehouse) thường là lỗ hổng BOLA ngầm nếu chỉ đồng bộ nội dung văn bản mà thiếu metadata phân quyền. Cần đồng bộ đầy đủ `tenantId`, `ownerId`, `acl/visibility` và `status` sang read model/search index (thông qua CDC/event nhất quán), ép bộ lọc phân quyền bắt buộc trong mọi câu truy vấn tìm kiếm và cập nhật ngay index khi quyền hoặc trạng thái tài nguyên thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xác định rủi ro dữ liệu đã bị xóa hoặc thu hồi quyền nhưng vẫn xuất hiện trong cache, search result hoặc bản export cũ như thế nào?"
+        knowledge: "Độ trễ đồng bộ bất đồng bộ (eventual consistency) khiến người dùng vừa bị thu hồi quyền vẫn có thể thấy trích đoạn nội dung (snippet), tiêu đề hoặc tải bản export được tạo trước đó từ cache/search index. Cần theo dõi replication/indexing lag, xóa/cập nhật search document và CDN/application cache theo sự kiện thu hồi/xóa đối tượng, đặt thời hạn lưu trữ ngắn và kiểm tra quyền thời gian thực với DB chính trước khi tải chi tiết hoặc tệp export."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Audit Log, Giám sát Enumeration và Che giấu 403/404"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế audit log cho quyết định truy cập đối tượng để có thể truy vết chủ thể, hành động, tài nguyên, kết quả và policy đã áp dụng như thế nào?"
+        knowledge: "Mỗi quyết định truy cập đối tượng (đặc biệt mọi trường hợp `DENY` và các thao tác `ALLOW` nhạy cảm như đọc dữ liệu bí mật, sửa/xóa, chia sẻ, xuất dữ liệu) cần sinh sự kiện audit có cấu trúc gồm: timestamp UTC, `requestId`/`traceId`, `subjectId`, `tenantId`, `resourceType`, `resourceId`, `action`, `decision` (`ALLOW`/`DENY`), `policyRuleId`/lý do từ chối và IP/client context, lưu vào kho audit bất biến (append-only) phục vụ điều tra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn cân bằng mức chi tiết của audit log với yêu cầu bảo vệ dữ liệu cá nhân và tránh ghi nội dung tài nguyên nhạy cảm như thế nào?"
+        knowledge: "Audit log cần đủ ngữ cảnh để chứng minh ai đã truy cập đối tượng nào nhưng tuyệt đối không được ghi toàn bộ payload request, nội dung tài liệu bí mật, số thẻ/mật khẩu hay PII nhạy cảm vào log. Chỉ ghi mã định danh (`resourceId`, `subjectId`, tên trường bị thay đổi ở mức metadata), áp dụng masking/redaction cho trường nhạy cảm và thiết lập chính sách retention/phân quyền đọc audit log nghiêm ngặt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xây dựng metric để phát hiện tỷ lệ authorization denied tăng bất thường, truy vấn ID tuần tự hoặc hành vi dò object ID như thế nào?"
+        knowledge: "Thu thập metrics đếm số lần `403`/`404` trên các endpoint đối tượng phân tách theo `subjectId`, `tenantId`, `endpoint` và `sourceIp`, kết hợp theo dõi số lượng `distinct resourceId` bị từ chối trên mỗi chủ thể trong cửa sổ thời gian ngắn. Thiết lập cảnh báo khi một tài khoản/IP có tỷ lệ từ chối cao đột biến hoặc quét hàng loạt ID tăng dần/khác nhau liên tiếp — dấu hiệu đặc trưng của công cụ khai thác BOLA/IDOR tự động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt truy cập bị từ chối hợp lệ với dấu hiệu enumeration hoặc BOLA probing dựa trên chuỗi request và phạm vi object ID như thế nào?"
+        knowledge: "Người dùng hợp lệ bị từ chối thường chỉ phát sinh lỗi đơn lẻ (ví dụ bấm nhầm link tài liệu vừa bị thu hồi quyền chia sẻ hoặc hết hạn phiên), lặp lại trên 1–2 `resourceId` cụ thể. Ngược lại, hành vi enumeration/BOLA probing thể hiện qua chuỗi request tốc độ cao nhắm vào nhiều `resourceId` phân tán hoặc tuần tự liên tiếp, chạm tới nhiều đối tượng thuộc các `ownerId`/`tenantId` khác nhau không có quan hệ với chủ thể, hoặc thử thay đổi ID ở nhiều tham số đầu vào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế response cho đối tượng không tồn tại và đối tượng tồn tại nhưng người gọi không có quyền để hạn chế việc suy đoán sự tồn tại của tài nguyên như thế nào?"
+        knowledge: "Nếu API trả về `403 Forbidden` khi ID tồn tại ở tenant khác và `404 Not Found` khi ID không tồn tại, kẻ tấn công có thể dùng sự khác biệt mã trạng thái (existence oracle) để dò ra những ID đang có thật trên hệ thống. Biện pháp chuẩn để chống rò rỉ sự tồn tại đối tượng giữa các tenant hoặc với tài nguyên riêng tư là trả về thống nhất cùng một mã `404 Not Found` (với thông điệp và cấu trúc body giống hệt nhau) bất kể đối tượng không tồn tại hay người gọi không có quyền nhìn thấy nó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn đánh giá trade-off giữa trả 403 và 404 khi từ chối truy cập đối tượng để vừa đáp ứng API contract vừa hạn chế rò rỉ thông tin như thế nào?"
+        knowledge: "Trả `403 Forbidden` giúp người dùng hợp lệ và bộ phận hỗ trợ biết rõ đối tượng có tồn tại nhưng tài khoản đang thiếu quyền (phù hợp trong cùng một workspace/tenant nội bộ khi người dùng biết ID và cần xin cấp quyền), nhưng lại làm lộ sự tồn tại của tài nguyên cho bên ngoài. Ngược lại, trả `404 Not Found` (nhất là cho cross-tenant hoặc tài nguyên bí mật) bảo vệ tối đa khỏi resource enumeration; cần quy định rõ quy tắc dùng `404` cho mọi vi phạm ranh giới tenant/quyền đọc ẩn và chỉ trả `403` khi ngữ cảnh cho phép xác nhận sự tồn tại (hoặc thiếu quyền chức năng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Kiểm thử Bảo mật BOLA/IDOR, Ứng phó Sự cố và Nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng ma trận kiểm thử theo subject, role, tenant, ownership, action và trạng thái resource để bao phủ các quyết định allow và deny như thế nào?"
+        knowledge: "Ma trận kiểm thử phân quyền (Authorization Test Matrix) lập bảng tổ hợp tất cả các chiều: `Subject/Role` (anonymous, viewer, editor, owner, admin tenant A, admin tenant B, service account), `Resource ownership & status` (của mình, được chia sẻ, khác tenant, archived, soft-deleted), và `Action` (list, get, search, create, update, delete, share, export). Mỗi ô trong ma trận phải chỉ rõ kỳ vọng `ALLOW` hoặc `DENY` (kèm mã HTTP và trạng thái DB bất biến) để chạy tự động trong CI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế negative test cho việc thay object ID trong path, query, body, nested reference và batch payload để phát hiện IDOR như thế nào?"
+        knowledge: "Negative testing kiểm tra mọi vị trí đầu vào có chứa định danh đối tượng: lấy các request hợp lệ của User A rồi hoán đổi ID thuộc về User B hoặc Tenant B vào path (`/items/{id}`), query (`?accountId=...`), request body (`parentId`, `attachmentIds[]`), nested object, và mảng bulk operation (trộn 1 ID hợp lệ của A với 1 ID của B). Xác nhận mọi trường hợp đều bị chặn, không lộ field nhạy cảm và không làm thay đổi dữ liệu của B."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sử dụng property-based testing hoặc fuzzing để kiểm tra bất biến rằng chủ thể không thể đọc hoặc thay đổi tài nguyên ngoài phạm vi được cấp như thế nào?"
+        knowledge: "Property-based testing và API fuzzing sinh tự động hàng nghìn chuỗi request với các tổ hợp chủ thể, hành động, ID hợp lệ/ngoài phạm vi, biến thể tham số lặp hay nested JSON để kiểm chứng bất biến an toàn cốt lõi (security invariant): với mọi chủ thể `S` và mọi tài nguyên `R` không thỏa mãn hàm chính sách `canAccess(S, R, action)`, đầu ra của API không bao giờ chứa dữ liệu của `R` và trạng thái lưu trữ của `R` trước và sau lời gọi phải giống hệt nhau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kiểm thử các đường truy cập thay thế như export, download, search, GraphQL, background job và API phiên bản cũ để phát hiện policy bị bỏ sót như thế nào?"
+        knowledge: "Kẻ tấn công thường tìm điểm yếu ở các kênh phụ không đi qua controller CRUD chuẩn. Bộ kiểm thử bảo mật bắt buộc phải chạy cùng ma trận kiểm tra BOLA/cross-tenant trên tất cả đường truy cập thay thế: endpoint tìm kiếm/autocomplete, export CSV/PDF, link tải signed URL/thumbnail, GraphQL nested queries/mutations, background job bất đồng bộ, webhook và các phiên bản API cũ (`v1`/`legacy`) còn đang hoạt động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn kiểm tra race condition giữa thu hồi quyền và thao tác cập nhật đồng thời bằng cách nào để xác minh không có ghi trái phép sau khi quyền hết hiệu lực?"
+        knowledge: "Viết bài kiểm thử đồng thời (concurrency/stress test) khởi chạy song song nhiều luồng: một luồng thực hiện thu hồi quyền chia sẻ, chuyển `ownerId` hoặc xóa user khỏi nhóm, trong khi các luồng khác liên tục gửi yêu cầu đọc/cập nhật đối tượng đó tại đúng thời điểm chuyển giao. Xác minh các thao tác thực thi sau khi lệnh thu hồi đã commit đều bị từ chối (nhờ atomic conditional update/transaction và cache invalidation), không có bản ghi nào bị sửa trái phép sau thời điểm thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xây dựng bộ test hồi quy cho policy khi thêm vai trò, loại tài nguyên hoặc quan hệ chia sẻ mới mà không làm mở rộng quyền ngoài ý muốn như thế nào?"
+        knowledge: "Lưu trữ các golden test suites cho cả policy unit test (trên PDP) lẫn API integration test dưới dạng kiểm thử hồi quy bắt buộc trong CI/CD. Khi thêm vai trò, loại đối tượng hoặc quy tắc chia sẻ mới, ngoài test dương tính cho tính năng mới, toàn bộ các negative test case cũ (`DENY` đối với cross-tenant, non-owner, archived resource, field projection) phải tiếp tục pass 100%, kết hợp kiểm tra diff chính sách để bảo đảm default-deny không bị nới lỏng ngoài ý muốn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xử lý sự cố phát hiện người dùng đọc được hồ sơ thuộc tenant khác bằng cách xác định phạm vi ảnh hưởng, thu hồi quyền và kiểm tra dữ liệu đã bị truy cập như thế nào?"
+        knowledge: "Quy trình ứng phó sự cố rò rỉ cross-tenant gồm: (1) Ngăn chặn khẩn cấp (vá lỗ hổng/bật policy chặn tại gateway hoặc tắt endpoint bị ảnh hưởng, thu hồi phiên/token của chủ thể liên quan); (2) Truy xuất audit log và access log tìm toàn bộ request đã truy cập sai `tenantId` để xác định chính xác tập hồ sơ, tenant và trường dữ liệu bị lộ; (3) Kiểm tra rà soát thêm search index/cache/export liên quan; (4) Thông báo cho các tenant bị ảnh hưởng theo cam kết SLA/pháp lý và bổ sung test hồi quy vào CI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xác lập tiêu chí nghiệm thu end-to-end để chứng minh mọi thao tác trên đối tượng đều kiểm tra quyền đúng chủ thể, đúng tenant và đúng hành động như thế nào?"
+        knowledge: "Tiêu chí nghiệm thu end-to-end phải có bằng chứng kiểm chứng đầy đủ trước khi phát hành: (1) 100% endpoint CRUD, nested, bulk, search, export, GraphQL và job đều đi qua cơ chế PEP thống nhất và áp dụng default-deny; (2) Toàn bộ ma trận kiểm thử BOLA/IDOR, field-level projection, cross-tenant (kể cả RLS/connection pool) và race condition TOCTOU đạt pass; (3) Audit log ghi đầy đủ quyết định truy cập không lộ bí mật, cảnh báo enumeration hoạt động và phản hồi `403/404` tuân thủ hợp đồng chống rò rỉ thông tin."
+        answer: ""
+        readmeRelated: {anchorList: []}

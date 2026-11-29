@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng PKI, CA và Ràng buộc Chứng thư"
+    questions:
+      - index: 0
+        question: "PKI giải quyết nhu cầu nào trong hệ thống số?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa toàn bộ dữ liệu mà không cần quản lý danh tính."
+            explanation: "Sai vì mã hóa mà không gắn danh tính sẽ không ngăn được tấn công giả mạo hoặc MITM khi trao đổi public key."
+          - id: "B"
+            answer: "Đồng bộ mật khẩu người dùng giữa các ứng dụng."
+            explanation: "Sai vì PKI dựa trên cặp khóa bất đối xứng và chứng thư X.509, không phải cơ chế đồng bộ mật khẩu."
+          - id: "C"
+            answer: "Thay thế kiểm soát truy cập bằng một kho khóa tập trung."
+            explanation: "Sai vì PKI cung cấp nền tảng xác thực danh tính và phân phối tin cậy public key, không thay thế logic phân quyền (authorization)."
+          - id: "D"
+            answer: "Thiết lập niềm tin giữa danh tính và public key qua chứng thư."
+            explanation: "Đúng vì PKI sử dụng CA ký chứng thư X.509 để ràng buộc có kiểm chứng giữa danh tính (tên miền, dịch vụ, thiết bị) với public key tương ứng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao Root CA thường được giữ offline và dùng Intermediate CA để cấp phát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm phơi lộ trust anchor và giới hạn phạm vi khóa phát hành."
+            explanation: "Đúng vì giữ Root CA offline bảo vệ trust anchor khỏi bị tấn công qua mạng, còn dùng Intermediate CA cho phép cô lập và thu hồi/xoay vòng cấp phát mà không phải thay Root trên mọi client."
+          - id: "B"
+            answer: "Giúp mọi leaf certificate tự động được client tin cậy."
+            explanation: "Sai vì client chỉ tin cậy leaf certificate khi chuỗi dẫn về một Root CA đã nằm sẵn trong trust store của client."
+          - id: "C"
+            answer: "Loại bỏ nhu cầu xác minh danh tính trước khi cấp chứng thư."
+            explanation: "Sai vì Intermediate CA vẫn phải thực hiện đầy đủ quy trình xác minh danh tính theo chính sách (CPS) trước khi ký cấp chứng thư."
+          - id: "D"
+            answer: "Cho phép bỏ qua kiểm tra chain khi xác minh TLS."
+            explanation: "Sai vì dùng Intermediate CA thực chất làm chuỗi chứng thư có thêm cấp trung gian và client vẫn phải xác minh đầy đủ toàn bộ chain."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Điều gì khiến một Root CA trở thành trust anchor của relying party?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứng thư hoặc public key được tin cậy sẵn trong trust store."
+            explanation: "Đúng vì niềm tin của Root CA không đến từ chữ ký bên ngoài mà từ việc chứng thư/public key gốc đó được cấu hình tường minh trong trust store của hệ điều hành, trình duyệt hoặc ứng dụng."
+          - id: "B"
+            answer: "Chứng thư tự ký có chữ ký hợp lệ về toán học."
+            explanation: "Sai vì bất kỳ ai cũng có thể tự tạo chứng thư tự ký hợp lệ về mặt toán học; điều đó không tạo ra sự tin cậy mặc định ở relying party."
+          - id: "C"
+            answer: "Root CA có Subject trùng với hostname của máy chủ."
+            explanation: "Sai vì Root CA đại diện cho tổ chức cấp phát chứng thư, không cần và không nên đặt Subject trùng hostname của máy chủ dịch vụ."
+          - id: "D"
+            answer: "Root certificate có thời hạn dài hơn leaf certificate."
+            explanation: "Sai vì thời hạn dài chỉ phản ánh chu kỳ vận hành của Root CA chứ không biến chứng thư thành trust anchor nếu chưa được đưa vào trust store."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi xác minh certification path, relying party cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra chữ ký số của issuer trên leaf certificate là đủ."
+            explanation: "Sai vì chỉ kiểm tra chữ ký trên leaf bỏ qua tính hợp lệ của intermediate CA, thời hạn, constraints và việc chain có dẫn về trust anchor hay không."
+          - id: "B"
+            answer: "Chữ ký, validity, constraints, policy và trust anchor."
+            explanation: "Đúng vì theo RFC 5280, path validation phải kiểm tra liên hoàn chữ ký từng mắt xích, khoảng hiệu lực (`NotBefore`/`NotAfter`), `Basic Constraints`, `Key Usage`/`EKU`, policy/name constraints và kết thúc ở trust anchor hợp lệ (cùng trạng thái thu hồi)."
+          - id: "C"
+            answer: "So khớp Subject của intermediate và Root CA trong chuỗi."
+            explanation: "Sai vì chỉ so khớp tên `Subject`/`Issuer` dạng text không chứng minh được chữ ký mật mã hay quyền ký CA."
+          - id: "D"
+            answer: "Xác nhận server đã gửi đủ certificate trong handshake."
+            explanation: "Sai vì nhận đủ file trong handshake chỉ là điều kiện đầu vào; client vẫn phải thực thi đầy đủ thuật toán xác minh mật mã và ràng buộc."
+        correctAnswerId: "B"
+      - index: 4
+        question: "CA certificate có Basic Constraints CA:TRUE và pathLenConstraint bằng 0 có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ được ký một leaf certificate duy nhất."
+            explanation: "Sai vì `pathLenConstraint` giới hạn độ sâu của các CA trung gian cấp dưới, không giới hạn tổng số leaf certificate được phát hành."
+          - id: "B"
+            answer: "Không được phép ký bất kỳ chứng thư nào khác."
+            explanation: "Sai vì với `CA:TRUE` và `pathLenConstraint=0`, CA này vẫn được phép ký các end-entity (leaf) certificate."
+          - id: "C"
+            answer: "Được ký leaf, không được ký thêm CA trung gian bên dưới."
+            explanation: "Đúng vì theo RFC 5280, `pathLenConstraint=0` quy định không thể có thêm bất kỳ CA certificate nào khác xuất hiện sau CA này trong đường dẫn chứng thực."
+          - id: "D"
+            answer: "Có thể tạo CA con không giới hạn nếu Key Usage cho phép."
+            explanation: "Sai vì trong path validation, cả `Basic Constraints` (`pathLenConstraint`) lẫn `Key Usage` đều phải được thỏa mãn đồng thời."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Cách áp dụng Key Usage và Extended Key Usage nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cùng mọi extension cho CA, TLS server và client."
+            explanation: "Sai vì dùng chung khiến chứng thư leaf có thể bị lạm dụng như CA hoặc chứng thư client dùng nhầm làm server."
+          - id: "B"
+            answer: "Chỉ kiểm tra EKU, bỏ qua Key Usage khi xác minh."
+            explanation: "Sai vì cả `Key Usage` (chức năng khóa mật mã như `digitalSignature`, `keyCertSign`) và `EKU` (mục đích ứng dụng) đều phải được kiểm tra."
+          - id: "C"
+            answer: "Coi EKU là thông tin mô tả, không ảnh hưởng mục đích sử dụng."
+            explanation: "Sai vì verifier chuẩn phải từ chối chứng thư nếu `EKU` không cho phép mục đích đang dùng (ví dụ `serverAuth` hay `clientAuth`)."
+          - id: "D"
+            answer: "Giới hạn keyCertSign cho CA; EKU theo vai trò server hoặc client."
+            explanation: "Đúng vì chỉ CA mới được mang `keyCertSign` (và `cRLSign` nếu ký CRL), còn leaf certificate chỉ gắn `Key Usage` cần thiết và `EKU` đúng vai trò (`id-kp-serverAuth`, `id-kp-clientAuth`, `codeSigning`...)."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "CSR, Certificate Profile và Xác minh TLS/mTLS"
+    questions:
+      - index: 0
+        question: "TLS client nên xác minh hostname của server dựa trên trường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Common Name trong Subject của leaf certificate."
+            explanation: "Sai vì việc đối chiếu hostname qua Subject Common Name (CN) đã lỗi thời và bị chuẩn hiện đại (RFC 6125 / CA/B Forum) loại bỏ để chuyển sang SAN."
+          - id: "B"
+            answer: "Tên Subject của Root CA trong trust chain."
+            explanation: "Sai vì Subject của Root CA xác định tổ chức cấp phát chứng thư, không phải tên miền hay IP của máy chủ đích."
+          - id: "C"
+            answer: "Trường DNS hoặc IP SAN trong leaf certificate."
+            explanation: "Đúng vì `Subject Alternative Name` (`dNSName` hoặc `iPAddress`) là trường chuẩn hóa để xác minh danh tính máy chủ TLS một cách rõ ràng, hỗ trợ nhiều tên miền và tránh mơ hồ cú pháp CN."
+          - id: "D"
+            answer: "Tên hiển thị của chứng thư trong giao diện quản trị CA."
+            explanation: "Sai vì tên hiển thị thân thiện trong giao diện quản trị chỉ là metadata cục bộ, không nằm trong cơ chế xác minh X.509."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Chữ ký trên CSR chủ yếu chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CA đã xác minh tổ chức sở hữu mọi SAN được yêu cầu."
+            explanation: "Sai vì CSR do bên yêu cầu (requester) tạo trước khi gửi tới CA; việc xác minh quyền sở hữu domain/SAN là bước riêng do CA/RA thực hiện."
+          - id: "B"
+            answer: "Requester được phép yêu cầu mọi thuộc tính trong Subject."
+            explanation: "Sai vì chữ ký trên CSR không tự động cấp quyền; CA phải kiểm tra và chuẩn hóa các trường được phép dựa trên certificate profile."
+          - id: "C"
+            answer: "Requester nắm private key khớp với public key trong CSR."
+            explanation: "Đúng vì CSR (PKCS#10) được ký bằng private key tương ứng để cung cấp bằng chứng sở hữu khóa (Proof of Possession - PoP) trước khi CA cấp chứng thư."
+          - id: "D"
+            answer: "Chứng thư được cấp sẽ được mọi trust store chấp nhận."
+            explanation: "Sai vì việc được tin cậy phụ thuộc vào việc CA ký cấp có nằm trong trust store của relying party hay không, không phụ thuộc chữ ký trên CSR."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Yêu cầu nào áp dụng cho serial number của certificate do một CA phát hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Serial duy nhất theo issuer để tra cứu và thu hồi chính xác."
+            explanation: "Đúng vì theo RFC 5280, cặp `(Issuer, Serial Number)` phải duy nhất tuyệt đối để CRL, OCSP, log kiểm toán và hệ thống quản lý phân biệt chính xác từng chứng thư (cũng cần entropy đủ lớn để chống tấn công đoán trước)."
+          - id: "B"
+            answer: "Giống nhau cho mọi certificate cùng một certificate profile."
+            explanation: "Sai vì nếu các chứng thư cùng profile dùng chung serial number thì không thể thu hồi riêng lẻ từng chứng thư qua CRL/OCSP."
+          - id: "C"
+            answer: "Trùng với serial number của public key trong CSR."
+            explanation: "Sai vì public key trong CSR không có serial number riêng; serial number là định danh do CA sinh và gán khi phát hành chứng thư."
+          - id: "D"
+            answer: "Dùng lại khi chứng thư cũ đã hết hạn hoặc bị thu hồi."
+            explanation: "Sai vì tái sử dụng serial sẽ làm xung đột mục trong CRL/OCSP lịch sử và phá vỡ khả năng truy vết kiểm toán."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Certificate profile cho TLS server nên xác định những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SAN, validity, algorithm và KU/EKU theo vai trò server."
+            explanation: "Đúng vì profile chuẩn hóa giúp kiểm soát chặt các trường được phép cấp: quy tắc SAN, thời hạn hợp lý, thuật toán/kích thước khóa được duyệt, `Basic Constraints: CA:FALSE`, `Key Usage` và `EKU: serverAuth`."
+          - id: "B"
+            answer: "Chỉ Subject CN và một thời hạn cố định cho mọi hệ thống."
+            explanation: "Sai vì thiếu SAN, thuật toán và ràng buộc KU/EKU sẽ khiến chứng thư không tương thích TLS hiện đại hoặc dễ bị lạm dụng sai mục đích."
+          - id: "C"
+            answer: "Mọi EKU cùng một SAN wildcard để dễ tái sử dụng."
+            explanation: "Sai vì gộp mọi EKU và dùng wildcard tràn lan mở rộng bán kính thiệt hại nếu private key của một máy chủ bị lộ."
+          - id: "D"
+            answer: "Private key của server và trust store của toàn tổ chức."
+            explanation: "Sai vì certificate profile là khuôn mẫu chính sách cấp phát của CA, không chứa private key của server hay toàn bộ trust store."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Relying party đánh giá NotBefore và NotAfter như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra NotAfter vì NotBefore không ảnh hưởng xác minh."
+            explanation: "Sai vì chứng thư có `NotBefore` ở tương lai chưa bắt đầu có hiệu lực (hoặc đồng hồ hệ thống lệch nặng) cũng phải bị xem là không hợp lệ."
+          - id: "B"
+            answer: "Dùng ngày phát hành trong audit log thay cho validity fields."
+            explanation: "Sai vì relying party khi bắt tay TLS chỉ đánh giá các trường `NotBefore` và `NotAfter` được ký bên trong chứng thư."
+          - id: "C"
+            answer: "So thời gian hiện tại với khoảng hiệu lực và clock skew."
+            explanation: "Đúng vì verifier kiểm tra thời gian hiện tại nằm trong đoạn `[NotBefore, NotAfter]` trên mọi chứng thư trong chain, có xét dung sai lệch đồng hồ (clock skew) theo chính sách và đảm bảo đồng hồ máy chủ được đồng bộ NTP."
+          - id: "D"
+            answer: "Chấp nhận chứng thư nếu CA vẫn đang hoạt động."
+            explanation: "Sai vì chứng thư hết hạn phải bị từ chối bất kể CA phát hành còn hoạt động hay không."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một TLS client xác minh server certificate đúng cách cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh chain, hostname, validity và EKU."
+            explanation: "Đúng vì client phải xác thực đủ cả chuỗi tin cậy dẫn về trust anchor, đối chiếu hostname/IP đích với SAN, kiểm tra thời hạn hiệu lực, `EKU: serverAuth` và trạng thái thu hồi theo chính sách."
+          - id: "B"
+            answer: "Chỉ kiểm tra chữ ký của CA trên leaf certificate."
+            explanation: "Sai vì nếu bỏ qua kiểm tra hostname, một chứng thư hợp lệ của trang web khác cùng CA cũng sẽ vượt qua kiểm tra (MITM)."
+          - id: "C"
+            answer: "Chỉ so sánh Common Name với tên máy chủ."
+            explanation: "Sai vì không xác minh chữ ký và chain thì kẻ tấn công chỉ cần tự tạo chứng thư có CN trùng tên máy chủ là đánh lừa được client."
+          - id: "D"
+            answer: "Chấp nhận mọi certificate nếu kết nối đã dùng TLS."
+            explanation: "Sai vì mã hóa TLS mà không xác thực danh tính server (trust-all) vẫn cho phép kẻ tấn công chặn giữa đường (MITM) giải mã toàn bộ lưu lượng."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Server thường cần gửi những certificate nào trong TLS handshake?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi leaf và intermediate cần thiết; trust anchor thường có ở client."
+            explanation: "Đúng vì gửi đầy đủ leaf cùng các intermediate CA theo đúng thứ tự giúp client dựng được path về Root CA nằm sẵn trong trust store mà không phải gửi thừa Root CA."
+          - id: "B"
+            answer: "Chỉ Root CA vì client có thể suy ra leaf từ public key."
+            explanation: "Sai vì server bắt buộc phải gửi leaf certificate chứa public key và SAN của chính mình."
+          - id: "C"
+            answer: "Toàn bộ certificate trong trust store của server."
+            explanation: "Sai vì gửi cả trust store làm phình to TLS handshake một cách vô ích và không liên quan đến chain chứng thực danh tính server."
+          - id: "D"
+            answer: "Chỉ leaf certificate và luôn dựa vào AIA để tải intermediate."
+            explanation: "Sai vì nhiều TLS client (đặc biệt ứng dụng/CLI/service-to-service) không tự fetch AIA qua mạng hoặc bị chặn outbound, dễ gây lỗi thiếu chain."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Trong mTLS, chain hợp lệ của client certificate chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client tự động có quyền admin trên mọi API của server."
+            explanation: "Sai vì chứng thư chỉ giúp xác thực danh tính (Authentication), không đồng nghĩa với việc cấp toàn quyền quản trị."
+          - id: "B"
+            answer: "Client được miễn mọi bước authorization ở tầng ứng dụng."
+            explanation: "Sai vì phân quyền (Authorization) luôn phải thực hiện riêng dựa trên danh tính đã xác thực và chính sách truy cập."
+          - id: "C"
+            answer: "Client có thể truy cập mọi tenant do cùng CA phát hành."
+            explanation: "Sai vì cùng một CA thường cấp chứng thư cho nhiều dịch vụ/tenant khác nhau; thiếu kiểm tra danh tính cụ thể sẽ gây truy cập chéo tenant."
+          - id: "D"
+            answer: "Chain xác minh danh tính; authorization vẫn được kiểm tra riêng."
+            explanation: "Đúng vì mTLS chứng minh client sở hữu private key của một chứng thư hợp lệ do CA tin cậy cấp, sau đó server phải trích danh tính (ví dụ SAN URI/DNS) và đối chiếu quyền hạn (RBAC/ACL) riêng."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Thu hồi chứng thư, Định dạng và Tự động hóa Gia hạn"
+    questions:
+      - index: 0
+        question: "CRL được dùng để kiểm tra trạng thái certificate như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tra theo hostname trong danh sách các chứng thư đã hết hạn."
+            explanation: "Sai vì CRL liệt kê các chứng thư bị thu hồi trước hạn (revoked), không liệt kê các chứng thư hết hạn tự nhiên và tra bằng serial chứ không phải hostname."
+          - id: "B"
+            answer: "Tra issuer và serial trong danh sách chứng thư bị thu hồi."
+            explanation: "Đúng vì client tải CRL từ điểm phân phối (CDP) của CA, xác minh chữ ký và thời hạn (`nextUpdate`) của CRL rồi tra cứu `serialNumber` thuộc issuer tương ứng."
+          - id: "C"
+            answer: "Kiểm tra chữ ký CSR để xác định requester còn làm việc hay không."
+            explanation: "Sai vì CSR chỉ dùng lúc xin cấp chứng thư ban đầu, không phản ánh trạng thái thu hồi sau khi cấp."
+          - id: "D"
+            answer: "So public key với trust anchor để phát hiện khóa yếu."
+            explanation: "Sai vì CRL là danh sách thu hồi do CA ký công bố, không phải thuật toán kiểm tra độ dài khóa."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi xác minh OCSP response, client cần kiểm tra những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh chữ ký, responder, trạng thái và freshness của response."
+            explanation: "Đúng vì theo RFC 6960, client phải kiểm tra chữ ký của OCSP response, quyền ký của responder (CA hoặc delegated responder có `id-kp-OCSPSigning`), khớp chứng thư cần hỏi (`CertID`), trạng thái (`good`/`revoked`/`unknown`) và thời gian hiệu lực (`thisUpdate`/`nextUpdate`)."
+          - id: "B"
+            answer: "Nhận mã HTTP 200 từ responder là đủ tin cậy phản hồi."
+            explanation: "Sai vì OCSP thường truyền qua HTTP không mã hóa; kẻ tấn công có thể giả mạo HTTP 200 nếu client không kiểm tra chữ ký mật mã của response."
+          - id: "C"
+            answer: "Kiểm tra trường thisUpdate và bỏ qua chữ ký cùng nextUpdate."
+            explanation: "Sai vì bỏ qua chữ ký cho phép giả mạo phản hồi, còn bỏ qua `nextUpdate` cho phép phát lại (replay) một OCSP response `good` đã cũ sau khi chứng thư bị thu hồi."
+          - id: "D"
+            answer: "Đối chiếu serial number và bỏ qua xác minh issuer."
+            explanation: "Sai vì `serialNumber` chỉ duy nhất trong phạm vi một issuer, nên phải đối chiếu cả định danh issuer và khóa của issuer."
+        correctAnswerId: "A"
+      - index: 2
+        question: "OCSP stapling cải thiện việc kiểm tra thu hồi TLS ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Server tự ký leaf certificate thay cho CA."
+            explanation: "Sai vì server không tự ký chứng thư của mình mà chỉ chuyển tiếp OCSP response do CA/OCSP responder ký."
+          - id: "B"
+            answer: "Client không cần xác minh chain khi nhận stapled response."
+            explanation: "Sai vì OCSP stapling chỉ thay thế bước gọi mạng tới OCSP responder; client vẫn phải xác minh đầy đủ chữ ký của OCSP response lẫn toàn bộ certificate chain."
+          - id: "C"
+            answer: "Server đính kèm OCSP response đã ký trong TLS handshake."
+            explanation: "Đúng vì server chủ động lấy định kỳ và đính kèm OCSP response có chữ ký của CA ngay trong TLS handshake, giúp giảm độ trễ cho client, bảo vệ quyền riêng tư (CA không thấy client truy cập đâu) và giảm tải cho OCSP responder."
+          - id: "D"
+            answer: "OCSP responder được thay thế bằng một CRL cục bộ không hạn."
+            explanation: "Sai vì stapled OCSP response vẫn có thời hạn hiệu lực ngắn (`nextUpdate`) và do OCSP responder ký định kỳ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi CRL hoặc OCSP không truy cập được, nên chọn soft-fail hay hard-fail thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn soft-fail để không ảnh hưởng khả dụng dịch vụ."
+            explanation: "Sai vì luôn soft-fail với các hệ thống nhạy cảm cao cho phép kẻ tấn công chặn kết nối OCSP/CRL (DoS) để ép client chấp nhận chứng thư đã bị thu hồi."
+          - id: "B"
+            answer: "Luôn hard-fail cho mọi hệ thống kể cả môi trường thử nghiệm."
+            explanation: "Sai vì hard-fail cứng nhắc ở mọi nơi có thể gây mất khả dụng diện rộng khi hạ tầng OCSP/CRL bên ngoài gián đoạn ngắn hoặc trong mạng cô lập."
+          - id: "C"
+            answer: "Chọn theo rủi ro dịch vụ và chính sách tin cậy."
+            explanation: "Đúng vì quyết định hard-fail (ưu tiên an toàn cho mTLS/giao dịch nhạy cảm) hay soft-fail (kèm chứng thư sống ngắn, OCSP stapling và giám sát chặt) phải cân nhắc theo mô hình đe dọa, yêu cầu sẵn sàng và mức độ rủi ro."
+          - id: "D"
+            answer: "Bỏ kiểm tra thu hồi nếu certificate còn trong thời hạn."
+            explanation: "Sai vì chứng thư bị lộ private key vẫn còn trong thời hạn `NotAfter` nhưng cần bị từ chối ngay sau khi bị thu hồi."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn cấp wildcard certificate qua ACME, challenge nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP-01 với file challenge đặt ở mọi subdomain."
+            explanation: "Sai vì giao thức ACME (RFC 8555) không hỗ trợ dùng `HTTP-01` để cấp chứng thư wildcard (`*.domain`)."
+          - id: "B"
+            answer: "TLS-ALPN-01 với wildcard SAN trong mọi triển khai."
+            explanation: "Sai vì `TLS-ALPN-01` cũng chỉ xác thực từng tên miền đơn lẻ cụ thể, không dùng cho wildcard domain."
+          - id: "C"
+            answer: "Email challenge gửi tới địa chỉ quản trị domain."
+            explanation: "Sai vì ACME tự động hóa cấp chứng thư bằng các challenge máy–máy như `DNS-01`, `HTTP-01`, `TLS-ALPN-01`, không dùng xác thực qua email."
+          - id: "D"
+            answer: "DNS-01 để chứng minh quyền kiểm soát DNS zone."
+            explanation: "Đúng vì ACME yêu cầu bản ghi TXT `_acme-challenge.<domain>` qua `DNS-01` để chứng minh quyền quản trị toàn bộ DNS zone tương ứng cho wildcard certificate."
+        correctAnswerId: "D"
+      - index: 5
+        question: "PEM, DER và PKCS#12 khác nhau như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PEM là định dạng khóa đối xứng; DER là giao thức enrollment."
+            explanation: "Sai vì cả PEM và DER đều là cách mã hóa cấu trúc ASN.1 cho chứng thư/khóa (không phải khóa đối xứng hay giao thức enrollment)."
+          - id: "B"
+            answer: "PEM là Base64 text; DER là binary; PKCS#12 đóng gói credential."
+            explanation: "Đúng vì PEM mã hóa Base64 bọc header/footer (`-----BEGIN ...-----`), DER là biểu diễn nhị phân ASN.1 trực tiếp, còn PKCS#12 (`.p12`/`.pfx`) là container có thể mã hóa bằng mật khẩu để đóng gói private key kèm certificate và chain."
+          - id: "C"
+            answer: "DER chỉ chứa private key; PKCS#12 chỉ chứa certificate công khai."
+            explanation: "Sai vì DER có thể mã hóa cả chứng thư công khai lẫn khóa, còn PKCS#12 thường dùng chính để đóng gói cả private key cùng chứng thư."
+          - id: "D"
+            answer: "PEM và DER là giao thức cấp phát; PKCS#12 là trust store online."
+            explanation: "Sai vì cả ba đều là định dạng tệp/mã hóa dữ liệu PKI, không phải giao thức cấp phát (như ACME/SCEP/EST)."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Tự động hóa gia hạn certificate cho nhiều endpoint cần thiết kế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gia hạn tất cả cùng thời điểm để dễ theo dõi trạng thái."
+            explanation: "Sai vì gia hạn đồng loạt dễ tạo tải đột biến (thundering herd) lên CA/ACME rate limit và làm tăng rủi ro gián đoạn đồng loạt nếu cấu hình lỗi."
+          - id: "B"
+            answer: "Chỉ retry liên tục khi CA trả lỗi để không bỏ lỡ thời hạn."
+            explanation: "Sai vì retry liên tục không có backoff dễ chạm giới hạn rate limit của CA và khiến tài khoản ACME bị tạm khóa."
+          - id: "C"
+            answer: "Lập lịch sớm, retry có jitter và kiểm tra sau triển khai."
+            explanation: "Đúng vì gia hạn sớm trước ngưỡng hết hạn (ví dụ khi còn 1/3 TTL) kèm phân tán thời điểm/backoff có jitter, triển khai an toàn và xác minh handshake thực tế giúp hệ thống ổn định."
+          - id: "D"
+            answer: "Coi phản hồi cấp certificate thành công là đủ, không cần kiểm tra server."
+            explanation: "Sai vì CA cấp xong chứng thư mới nhưng server chưa reload hoặc deploy lỗi thì người dùng vẫn gặp chứng thư cũ sắp hết hạn."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Bảo vệ Khóa, Root CA Lifecycle và Mở rộng Tin cậy"
+    questions:
+      - index: 0
+        question: "HSM hỗ trợ bảo vệ private key CA hoặc TLS như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu private key dạng rõ để ứng dụng có thể sao chép nhanh."
+            explanation: "Sai vì mục tiêu cốt lõi của HSM là không cho phép xuất private key dạng rõ ra ngoài phần cứng."
+          - id: "B"
+            answer: "Giữ private key trong module phần cứng và ký theo policy."
+            explanation: "Đúng vì HSM sinh, lưu trữ private key trong phần cứng chống giả mạo (tamper-resistant) và thực hiện thao tác ký/giải mã bên trong thiết bị theo kiểm soát truy cập chặt chẽ."
+          - id: "C"
+            answer: "Tự động xác minh mọi hostname mà không cần relying party."
+            explanation: "Sai vì HSM bảo vệ private key ở phía CA hoặc server, không thay thế logic xác minh hostname phía client."
+          - id: "D"
+            answer: "Thay thế quy trình phân quyền và kiểm toán thao tác khóa."
+            explanation: "Sai vì HSM là công cụ thực thi kỹ thuật hỗ trợ chứ không thay thế quy trình quản trị quyền truy cập và audit log."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Root CA ceremony nên có kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một quản trị viên giữ toàn bộ key và tự phê duyệt mọi thao tác."
+            explanation: "Sai vì tập trung toàn quyền vào một cá nhân tạo điểm lỗi đơn (single point of failure) và rủi ro lạm dụng nội bộ."
+          - id: "B"
+            answer: "Tạo key trên máy kết nối Internet để đồng bộ dễ dàng."
+            explanation: "Sai vì Root CA ceremony phải diễn ra trong môi trường air-gapped/offline cô lập vật lý và mạng để tránh rò rỉ khóa gốc."
+          - id: "C"
+            answer: "Lưu seed và private key trong cùng thư mục chia sẻ nội bộ."
+            explanation: "Sai vì đặt khóa và bản sao lưu trên thư mục chia sẻ mạng làm mất toàn bộ ý nghĩa bảo vệ ngoại tuyến của Root CA."
+          - id: "D"
+            answer: "Phân tách nhiệm vụ, dual control/quorum và biên bản kiểm toán."
+            explanation: "Đúng vì Root CA là gốc tin cậy tối cao nên cần cơ chế nhiều người cùng giám sát/phê duyệt (M-of-N quorum), môi trường offline sạch, ghi nhận kịch bản thực hiện và lưu biên bản kiểm toán đầy đủ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi rollover Root CA, cách chuyển đổi nào giảm gián đoạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa trust anchor cũ trước khi phân phối root mới."
+            explanation: "Sai vì xóa Root cũ sớm sẽ làm toàn bộ chứng thư hiện có chưa đổi chain bị client từ chối ngay lập tức."
+          - id: "B"
+            answer: "Phân phối root mới, kiểm thử path và duy trì overlap."
+            explanation: "Đúng vì cần đưa Root CA mới vào trust store trước, kiểm chứng đường dẫn xác thực (có thể dùng cross-signing trong giai đoạn chuyển tiếp) và giữ song song cả hai Root trong khoảng overlap cho đến khi chứng thư cũ hết vòng đời."
+          - id: "C"
+            answer: "Chỉ thay root certificate trên CA, không cập nhật relying party."
+            explanation: "Sai vì nếu trust store ở relying party chưa có Root mới thì mọi chứng thư cấp từ Root mới đều không được tin cậy."
+          - id: "D"
+            answer: "Dùng private key mới để ký lại mọi certificate cũ mà không thông báo."
+            explanation: "Sai vì không thể tự ký lại chứng thư mà không cấp bản chứng thư mới cho các endpoint và client vẫn cần Root mới trong trust store."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Name Constraints trong CA certificate có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn namespace mà CA cấp dưới được phép cấp chứng thư."
+            explanation: "Đúng vì extension `Name Constraints` (`permittedSubtrees` / `excludedSubtrees`) giới hạn tập tên miền DNS, IP hoặc URI mà Intermediate CA được phép ký cấp, giảm rủi ro cấp chứng thư ngoài phạm vi cho phép."
+          - id: "B"
+            answer: "Bắt buộc mọi leaf certificate dùng cùng một public key."
+            explanation: "Sai vì mỗi endpoint/leaf certificate phải có cặp khóa riêng; `Name Constraints` kiểm soát không gian tên danh tính chứ không ép dùng chung khóa."
+          - id: "C"
+            answer: "Thay thế SAN bằng Common Name trong mọi TLS client."
+            explanation: "Sai vì `Name Constraints` áp dụng kiểm tra trên tên nằm trong SAN (và Subject nếu phù hợp), không ép quay lại dùng CN."
+          - id: "D"
+            answer: "Xác định số ngày tối đa một certificate được phép tồn tại."
+            explanation: "Sai vì thời hạn hiệu lực do `NotBefore`/`NotAfter` và chính sách cấp phát của CA quy định, không phải `Name Constraints`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Certificate Transparency log giúp tổ chức làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi nhật ký công khai để phát hiện certificate lạ cho domain."
+            explanation: "Đúng vì CT log công khai mọi chứng thư TLS công cộng được cấp phát, giúp chủ sở hữu domain giám sát và phát hiện sớm chứng thư bị cấp nhầm hoặc cấp trái phép."
+          - id: "B"
+            answer: "Thu hồi tự động mọi certificate không được tạo bởi private CA."
+            explanation: "Sai vì CT log là hệ thống ghi nhận công khai chỉ-thêm (append-only), không trực tiếp thực hiện lệnh thu hồi chứng thư."
+          - id: "C"
+            answer: "Thay thế trust store của trình duyệt bằng danh sách domain."
+            explanation: "Sai vì trình duyệt vẫn dùng trust store gồm các Root CA đáng tin cậy; CT (qua SCT) là lớp minh bạch bổ sung chứ không thay thế trust store."
+          - id: "D"
+            answer: "Mã hóa certificate trước khi CA gửi cho relying party."
+            explanation: "Sai vì chứng thư chứa thông tin công khai và CT log được thiết kế để công bố minh bạch chứ không phải mã hóa."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Rủi ro vận hành chính của certificate pinning là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pinning tự động làm lộ private key khi CA đổi thuật toán."
+            explanation: "Sai vì pinning chỉ lưu hash của public key hoặc certificate phía client, không làm lộ private key."
+          - id: "B"
+            answer: "Pinning khiến certificate không còn cần kiểm tra thời hạn."
+            explanation: "Sai vì ngay cả khi pin public key/certificate, client vẫn phải thực hiện xác minh chain và thời hạn hợp lệ."
+          - id: "C"
+            answer: "Đổi key hoặc CA có thể khiến client cũ từ chối kết nối."
+            explanation: "Đúng vì nếu xoay khóa khẩn cấp, đổi nhà cung cấp CA hoặc gia hạn thay key mà client cũ vẫn giữ pin cứng (chưa có backup pin hợp lệ), toàn bộ kết nối từ client đó sẽ bị ngắt (lockout)."
+          - id: "D"
+            answer: "Pinning buộc mọi dịch vụ dùng chung một leaf certificate."
+            explanation: "Sai vì pinning được cấu hình theo từng endpoint/ứng dụng và không ép các dịch vụ khác nhau dùng chung leaf certificate."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Cross-signed intermediate có thể gây khác biệt nào giữa các TLS client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn làm mọi certificate leaf mất hiệu lực ngay khi phát hành."
+            explanation: "Sai vì cross-signing giúp tạo nhiều đường dẫn hợp lệ tới Root cũ lẫn Root mới nhằm tăng khả năng tương thích, không làm mất hiệu lực leaf."
+          - id: "B"
+            answer: "Client có thể chọn path khác nhau tới trust anchor khác nhau."
+            explanation: "Đúng vì các thư viện TLS/hệ điều hành khác nhau có trust store và thuật toán path building khác nhau, dẫn tới việc một client tin qua Root cũ còn client khác tin qua Root mới (và ảnh hưởng khi một trong hai Root hết hạn hoặc bị gỡ)."
+          - id: "C"
+            answer: "Khiến public key trong leaf certificate tự động thay đổi."
+            explanation: "Sai vì cross-signing tạo thêm chứng thư trung gian cho cùng public key của Intermediate CA, không làm thay đổi public key của leaf."
+          - id: "D"
+            answer: "Loại bỏ yêu cầu kiểm tra validity của CA certificate."
+            explanation: "Sai vì mọi mắt xích trong path được chọn vẫn phải còn trong khoảng thời hạn `NotBefore`/`NotAfter`."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Vận hành PKI, Ứng phó sự cố và Giám sát"
+    questions:
+      - index: 0
+        question: "Vì sao nên có certificate profile riêng cho server, client và code signing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi loại certificate cần một Root CA công khai riêng."
+            explanation: "Sai vì một hạ tầng PKI có thể dùng chung Root CA và phân nhánh theo Intermediate CA hoặc các certificate profile riêng biệt."
+          - id: "B"
+            answer: "KU, EKU, SAN, validity và policy cần khớp mục đích sử dụng."
+            explanation: "Đúng vì tách profile đảm bảo chứng thư server không dùng để ký mã hay giả danh client, kiểm soát đúng SAN (DNS/IP so với URI/service identity), thuật toán và TTL tối ưu cho từng mục đích."
+          - id: "C"
+            answer: "Mọi loại certificate nên dùng cùng SAN wildcard để đơn giản hóa."
+            explanation: "Sai vì chứng thư client hay code signing không dùng SAN DNS wildcard như server và việc gộp chung phá vỡ nguyên tắc tối thiểu đặc quyền."
+          - id: "D"
+            answer: "Profile riêng giúp bỏ qua việc kiểm tra chain của certificate."
+            explanation: "Sai vì dù dùng profile nào thì relying party vẫn phải thực hiện xác minh chain đầy đủ."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một client không xây dựng được chain vì server thiếu intermediate. Cách khắc phục ưu tiên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt xác minh certificate trên client trong thời gian chờ."
+            explanation: "Sai vì tắt xác minh TLS trên client sẽ mở lỗ hổng MITM nghiêm trọng cho mọi kết nối."
+          - id: "B"
+            answer: "Thay leaf certificate bằng self-signed certificate."
+            explanation: "Sai vì self-signed certificate không nằm trong trust store của client nên vẫn thất bại hoặc buộc phải phát tán thủ công thiếu an toàn."
+          - id: "C"
+            answer: "Cấu hình server gửi intermediate còn thiếu trong chain."
+            explanation: "Đúng vì theo chuẩn TLS, server có trách nhiệm cấu hình fullchain (leaf + các intermediate CA theo đúng thứ tự) để mọi client có sẵn Root CA đều xác minh được."
+          - id: "D"
+            answer: "Gia hạn leaf certificate mà không thay đổi chain."
+            explanation: "Sai vì cấp lại leaf từ cùng intermediate nhưng vẫn cấu hình thiếu file chain trên server thì lỗi vẫn lặp lại."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Intermediate CA bị nghi compromise private key. Hành động nào cần ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ gia hạn các leaf certificate do CA đó phát hành."
+            explanation: "Sai vì nếu kẻ tấn công đang giữ private key của Intermediate CA thì chúng có thể tự ký bất kỳ chứng thư giả nào mới."
+          - id: "B"
+            answer: "Tiếp tục phát hành trong khi chờ điều tra hoàn tất."
+            explanation: "Sai vì tiếp tục tin và vận hành CA đã bị nghi lộ khóa sẽ mở rộng phạm vi thiệt hại không kiểm soát."
+          - id: "C"
+            answer: "Xóa log issuance để ngăn attacker truy cập lịch sử."
+            explanation: "Sai vì xóa log làm mất bằng chứng điều tra pháp chứng số (forensics) và không ngăn được việc giả mạo chứng thư."
+          - id: "D"
+            answer: "Dừng cấp phát, cô lập CA và revoke chứng thư CA."
+            explanation: "Đúng vì phải ngắt ngay khả năng phát hành của CA bị xâm nhập, cô lập hệ thống, thu hồi chứng thư Intermediate CA từ Root CA (công bố CRL/OCSP), sau đó cấp lại Intermediate mới và thay thế các leaf bị ảnh hưởng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Triển khai certificate và private key mới lên nhiều server nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đè từng file riêng lẻ trước khi kiểm tra key pair."
+            explanation: "Sai vì ghi đè rời rạc có thể khiến server đọc nhầm cặp `cert mới + key cũ` không khớp modulus/public key, làm sập TLS handshake."
+          - id: "B"
+            answer: "Cập nhật certificate trước, để key cũ cho tới khi có lỗi."
+            explanation: "Sai vì chứng thư mới (được tạo từ key mới) sẽ không khớp với private key cũ, gây lỗi ngay khi server reload."
+          - id: "C"
+            answer: "Reload từng node bất kỳ và bỏ qua kiểm tra handshake."
+            explanation: "Sai vì không kiểm tra handshake sau reload sẽ không phát hiện kịp thời lỗi thiếu intermediate chain hay sai quyền đọc file key."
+          - id: "D"
+            answer: "Kiểm tra key/chain, swap nguyên tử rồi xác minh reload."
+            explanation: "Đúng vì cần kiểm tra trước tính khớp nhau giữa private key và public key trên leaf, tính hợp lệ của chain, thay thế đồng bộ/nguyên tử (atomic swap) theo từng đợt (rolling), rồi kiểm thử handshake thực tế trên từng node."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi chọn thuật toán và kích thước khóa cho PKI mới, nên dựa vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn thuật toán cũ nhất để mọi thiết bị đều tương thích."
+            explanation: "Sai vì các thuật toán hoặc độ dài khóa lỗi thời (như SHA-1, RSA 1024-bit) đã mất an toàn mật mã và bị từ chối bởi client hiện đại."
+          - id: "B"
+            answer: "Theo chuẩn hiện hành, policy và khả năng tương thích client."
+            explanation: "Đúng vì cần lựa chọn các bộ thuật toán mật mã được khuyến nghị hiện nay (như ECDSA P-256/P-384 hoặc RSA >= 2048/3072-bit với SHA-256+), tuân thủ chính sách bảo mật tổ chức và kiểm chứng khả năng hỗ trợ trên tập client thực tế."
+          - id: "C"
+            answer: "Dùng một thuật toán duy nhất mà không cần xét mục đích certificate."
+            explanation: "Sai vì thời hạn, yêu cầu phần cứng (HSM/IoT) và hiệu năng giữa Root CA, Intermediate CA và leaf certificate có thể đòi hỏi tham số khóa khác nhau."
+          - id: "D"
+            answer: "Chọn theo tốc độ ký nhanh nhất bất kể mức an toàn."
+            explanation: "Sai vì ưu tiên tốc độ mà bỏ qua độ bền mật mã có thể dẫn tới dùng khóa quá ngắn dễ bị phá vỡ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Server xác minh client certificate trong mTLS nên ánh xạ danh tính thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi mọi certificate cùng CA là cùng một principal."
+            explanation: "Sai vì như vậy bất kỳ dịch vụ nào được cùng CA cấp chứng thư đều giả danh được dịch vụ đặc quyền khác."
+          - id: "B"
+            answer: "Dùng Subject CN làm role quản trị mà không cần kiểm tra khác."
+            explanation: "Sai vì đặt niềm tin trực tiếp vào chuỗi CN mà không qua ánh xạ allowlist và kiểm tra phân quyền chuẩn dễ dẫn tới leo thang đặc quyền."
+          - id: "C"
+            answer: "Chỉ dựa vào địa chỉ IP vì TLS đã xác minh certificate."
+            explanation: "Sai vì IP có thể thay đổi linh hoạt trong container/cloud và không thay thế định danh mật mã nằm trong chứng thư mTLS."
+          - id: "D"
+            answer: "Map SAN/URI sang workload identity; authorize riêng."
+            explanation: "Đúng vì sau khi xác minh chain thành công, server nên trích định danh chuẩn hóa (như `SAN URI` theo SPIFFE ID hoặc `SAN DNS`) để ánh xạ sang principal nội bộ và áp dụng chính sách phân quyền riêng."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Certificate inventory và monitoring nên theo dõi những thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm tổng số certificate đã phát hành theo từng tháng."
+            explanation: "Sai vì số liệu đếm tổng không giúp biết chứng thư nào sắp hết hạn, thuộc hệ thống nào hay gia hạn tự động có thành công không."
+          - id: "B"
+            answer: "Owner, issuer, SAN, expiry, renewal và validation."
+            explanation: "Đúng vì quản lý vòng đời hiệu quả đòi hỏi biết rõ chủ sở hữu/dịch vụ sử dụng, CA phát hành, danh sách SAN, ngày hết hạn, trạng thái job gia hạn tự động và kết quả kiểm tra handshake/chain thực tế từ ngoài."
+          - id: "C"
+            answer: "Theo dõi riêng các certificate còn hạn dưới bảy ngày."
+            explanation: "Sai vì ngưỡng 7 ngày quá sát cho các quy trình xử lý thủ công hoặc sự cố cuối tuần; cần theo dõi liên tục với nhiều mức cảnh báo sớm."
+          - id: "D"
+            answer: "Gửi cảnh báo khi toàn bộ hệ thống CA ngừng phản hồi."
+            explanation: "Sai vì chứng thư có thể hết hạn hoặc deploy sai trên từng máy chủ ngay cả khi CA vẫn đang hoạt động bình thường."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Audit trail PKI cần lưu những thông tin nào để truy vết issuance và revocation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên CA phát hành và tổng số certificate trong kỳ."
+            explanation: "Sai vì thiếu serial, chủ thể yêu cầu và người phê duyệt thì không thể điều tra chứng thư cụ thể nào bị cấp nhầm hay bị thu hồi."
+          - id: "B"
+            answer: "Thời hạn hiệu lực và địa chỉ máy chủ đang triển khai."
+            explanation: "Sai vì chỉ biết nơi triển khai và thời hạn không trả lời được ai đã yêu cầu, ai phê duyệt và lý do thu hồi là gì."
+          - id: "C"
+            answer: "Nội dung CSR để phục vụ tái tạo private key khi cần."
+            explanation: "Sai về mặt kỹ thuật vì CSR chỉ chứa public key chứ không bao giờ chứa private key để tái tạo lại khóa bí mật."
+          - id: "D"
+            answer: "Requester, approver, issuer, serial, profile, time và revoke reason."
+            explanation: "Đúng vì nhật ký kiểm toán đầy đủ cho phép quy trách nhiệm từ lúc yêu cầu, phê duyệt, cấp phát theo profile nào, dấu thời gian, đến khi thu hồi và mã lý do (`CRLReason`) tương ứng."
+        correctAnswerId: "D"

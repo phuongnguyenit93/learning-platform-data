@@ -1,0 +1,667 @@
+quiz:
+  - groupID: 1
+    groupName: "Chuyển hóa mục tiêu, threat model và nguyên tắc viết yêu cầu"
+    questions:
+      - index: 0
+        question: "Một yêu cầu bảo mật “hệ thống phải an toàn” cần được cải thiện theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nêu mục tiêu chung rồi để nhóm tự chọn cách đánh giá."
+            explanation: "Sai. Mục tiêu chung không kèm tiêu chí đánh giá cụ thể khiến mỗi nhóm hiểu một kiểu và không thể kiểm thử khách quan khi nghiệm thu."
+          - id: B
+            answer: "Liệt kê sản phẩm bảo mật và cấu hình dự kiến triển khai."
+            explanation: "Sai. Liệt kê tên sản phẩm cụ thể ngay trong yêu cầu làm khóa chặt thiết kế (over-specification) mà chưa chắc bảo đảm hành vi bảo vệ thực sự cần đạt."
+          - id: C
+            answer: "Mô tả nguyên tắc chung nhưng không định nghĩa kết quả."
+            explanation: "Sai. Nếu không định nghĩa kết quả mong đợi và phạm vi áp dụng, đội kiểm thử không biết điều kiện đạt/không đạt."
+          - id: D
+            answer: "Mô tả hành vi bảo vệ, phạm vi và tiêu chí đo lường."
+            explanation: "Đúng. Một security requirement đạt chuẩn phải cụ thể hóa hành vi bảo vệ mong muốn, phạm vi áp dụng (tài sản, luồng, vai trò) và tiêu chí đo lường/kiểm chứng được."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi chuyển một threat scenario thành security requirement, thông tin nào cần được giữ lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nêu actor, tài sản, đường tấn công, tác động và kiểm soát."
+            explanation: "Đúng. Để bảo đảm ngữ cảnh rủi ro khi chuyển từ threat scenario sang requirement, cần giữ đủ: tác nhân đe dọa (actor), tài sản cần bảo vệ, đường tấn công, tác động nghiệp vụ và biện pháp kiểm soát mong muốn."
+          - id: B
+            answer: "Chỉ ghi kỹ thuật tấn công, nguồn cảnh báo và công cụ phát hiện."
+            explanation: "Sai. Chỉ ghi kỹ thuật tấn công và công cụ phát hiện sẽ bỏ sót tài sản mục tiêu, tác động và cơ chế phòng ngừa cần thiết kế."
+          - id: C
+            answer: "Ghi công cụ quét, lịch chạy và người vận hành công cụ."
+            explanation: "Sai. Thông tin lịch chạy công cụ quét thuộc vận hành kiểm thử chứ không phản ánh ngữ cảnh rủi ro của mối đe dọa."
+          - id: D
+            answer: "Tập trung sơ đồ tổ chức, ngân sách và mốc dự án."
+            explanation: "Sai. Sơ đồ tổ chức và ngân sách là ngữ cảnh quản lý dự án, không giúp kỹ sư thiết kế đúng kiểm soát cho mối đe dọa."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao nên viết mỗi security requirement theo một nghĩa vụ nguyên tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để gom nhiều kiểm soát vào một yêu cầu có phạm vi rộng."
+            explanation: "Sai. Gom nhiều kiểm soát khác nhau vào một câu yêu cầu rộng làm khó phân công trách nhiệm và dễ sót một phần khi kiểm thử."
+          - id: B
+            answer: "Để giảm số lượng đầu việc và tiêu chí nghiệm thu cần theo dõi."
+            explanation: "Sai. Mục đích viết yêu cầu nguyên tử không phải để giảm số lượng đầu việc một cách hình thức mà để làm rõ ràng từng nghĩa vụ."
+          - id: C
+            answer: "Để giao việc, kiểm thử và truy vết từng nghĩa vụ riêng."
+            explanation: "Đúng. Mỗi requirement nguyên tử mô tả một nghĩa vụ đơn nhất, giúp giao đúng chủ sở hữu (owner), viết test case xác nhận độc lập và duy trì truy vết (traceability) rõ ràng."
+          - id: D
+            answer: "Để tránh phải chỉ định owner cho từng yêu cầu thành phần."
+            explanation: "Sai. Ngược lại, tách nguyên tử giúp gán owner cụ thể cho từng yêu cầu thay vì né tránh trách nhiệm."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi phải ưu tiên xử lý nhiều rủi ro bảo mật, cách nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ưu tiên rủi ro có điểm CVSS cao nhất trong mọi trường hợp."
+            explanation: "Sai. Điểm CVSS chỉ phản ánh mức độ nghiêm trọng chung, chưa xét bối cảnh kiến trúc, lớp phòng vệ hiện có hay mức độ phơi nhiễm của tài sản."
+          - id: B
+            answer: "Chọn biện pháp ít tốn công triển khai trước các biện pháp khác."
+            explanation: "Sai. Chọn làm việc dễ trước có thể bỏ mặc các rủi ro nghiêm trọng gây thiệt hại lớn trong thời gian dài."
+          - id: C
+            answer: "Xử lý theo thứ tự các nhóm gửi yêu cầu tới bộ phận bảo mật."
+            explanation: "Sai. Xử lý theo thứ tự gửi trước làm các nhóm ít rủi ro chiếm nguồn lực của những mối đe dọa khẩn cấp hơn."
+          - id: D
+            answer: "Xét xác suất, tác động và mức phơi nhiễm của tài sản."
+            explanation: "Đúng. Ưu tiên rủi ro phải dựa trên đánh giá toàn diện gồm xác suất xảy ra/khai thác, mức độ tác động nghiệp vụ và mức phơi nhiễm thực tế của tài sản."
+        correctAnswerId: D
+      - index: 4
+        question: "Traceability giữa threat, requirement và test case mang lại lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liên kết rủi ro với yêu cầu và bằng chứng kiểm thử."
+            explanation: "Đúng. Traceability thiết lập chuỗi liên kết hai chiều từ mối đe dọa/rủi ro -> yêu cầu bảo mật -> kiến trúc/kiểm soát -> test case và bằng chứng kiểm thử, giúp chứng minh mọi rủi ro đều có biện pháp xử lý và được kiểm chứng."
+          - id: B
+            answer: "Cho phép đóng threat model sau khi requirement được duyệt."
+            explanation: "Sai. Threat model cần được cập nhật liên tục suốt vòng đời khi hệ thống thay đổi, không đóng vĩnh viễn ngay khi duyệt yêu cầu."
+          - id: C
+            answer: "Giúp đổi tiêu chí nghiệm thu mà không cần rà soát tác động."
+            explanation: "Sai. Traceability giúp nhìn rõ tác động dây chuyền khi thay đổi tiêu chí, chứ không cho phép tự ý đổi tiêu chí nghiệm thu mà bỏ qua rà soát."
+          - id: D
+            answer: "Thay thế việc lưu quyết định kiến trúc và giả định thiết kế."
+            explanation: "Sai. Quyết định kiến trúc (ADR) và giả định thiết kế vẫn cần lưu riêng để giải thích lý do kỹ thuật; traceability chỉ liên kết chúng lại."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Đặc tả xác thực, phân quyền và quản lý truy cập"
+    questions:
+      - index: 0
+        question: "Một yêu cầu ghi “chỉ người dùng hợp lệ được truy cập”; tiêu chí nào cụ thể hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu tài khoản có tên riêng và email đã xác minh."
+            explanation: "Sai. Có tên riêng và email đã xác minh mới chỉ nói về định danh tài khoản cơ bản, chưa xác định người dùng đó được phép truy cập tài nguyên nào và trong điều kiện nào."
+          - id: B
+            answer: "Nêu nhóm người dùng, tài nguyên và điều kiện truy cập."
+            explanation: "Đúng. Để yêu cầu truy cập kiểm chứng được, cần nêu rõ chủ thể/nhóm người dùng hợp lệ, tài nguyên/thao tác cụ thể và các điều kiện ràng buộc (như trạng thái xác thực, vai trò, phạm vi dữ liệu)."
+          - id: C
+            answer: "Mô tả màn hình đăng nhập và đường dẫn điều hướng mặc định."
+            explanation: "Sai. Bố cục màn hình đăng nhập là đặc tả UI, không định nghĩa chính sách kiểm soát truy cập ở tầng hệ thống."
+          - id: D
+            answer: "Nêu nhóm hỗ trợ và quy trình xác nhận qua email."
+            explanation: "Sai. Nhóm hỗ trợ và quy trình email là thủ tục vận hành hỗ trợ, không mô tả tiêu chí truy cập đo lường được cho hệ thống."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi đặc tả MFA cho thao tác quản trị nhạy cảm, yếu tố nào cần nêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nêu thao tác, người dùng và mức assurance cần có."
+            explanation: "Đúng. Đặc tả MFA cho thao tác nhạy cảm cần xác định rõ thao tác nào cần bảo vệ, đối tượng người dùng áp dụng và mức đảm bảo xác thực (assurance level, ví dụ MFA chống phishing) thay vì ép cứng công nghệ cụ thể quá sớm."
+          - id: B
+            answer: "Chỉ định ứng dụng xác thực và thuật toán tạo mã dùng."
+            explanation: "Sai. Chỉ định cứng tên một ứng dụng xác thực hay thuật toán cụ thể làm giảm tính linh hoạt kiến trúc và khó nâng cấp lên phương thức mạnh hơn như FIDO2/WebAuthn."
+          - id: C
+            answer: "Mô tả màu sắc và bố cục màn hình nhập mã xác thực."
+            explanation: "Sai. Màu sắc và bố cục UI không mang giá trị kiểm soát bảo mật."
+          - id: D
+            answer: "Quy định số bước đăng nhập áp dụng cho mọi tài khoản."
+            explanation: "Sai. Áp đặt cứng số bước đăng nhập giống nhau cho mọi tài khoản bất kể mức rủi ro không phản ánh đúng yêu cầu assurance theo ngữ cảnh nhạy cảm."
+        correctAnswerId: A
+      - index: 2
+        question: "Yêu cầu authorization theo least privilege nên mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liệt kê endpoint hiện có và nhóm phát triển sở hữu chúng."
+            explanation: "Sai. Liệt kê endpoint và nhóm phát triển chỉ là danh mục API, chưa mô tả ai được phép gọi cái gì."
+          - id: B
+            answer: "Nêu vai trò, hành động và tài nguyên được phép."
+            explanation: "Đúng. Yêu cầu phân quyền theo nguyên tắc đặc quyền tối thiểu (least privilege) phải chỉ rõ ma trận vai trò/chủ thể, hành động được phép (đọc, ghi, xóa...) và tài nguyên/phạm vi mục tiêu (kèm mặc định từ chối phần còn lại)."
+          - id: C
+            answer: "Quy định số lượng nhóm người dùng được tạo trong hệ thống."
+            explanation: "Sai. Số lượng nhóm người dùng là con số tổ chức, không thể hiện quyền hạn tối thiểu trên từng tài nguyên."
+          - id: D
+            answer: "Nêu cơ chế đăng nhập mà các dịch vụ phải tích hợp."
+            explanation: "Sai. Cơ chế đăng nhập thuộc về xác thực (authentication), khác với đặc tả phân quyền (authorization) theo least privilege."
+        correctAnswerId: B
+      - index: 3
+        question: "Một hệ thống cần thu hồi phiên sau khi tài khoản bị khóa; yêu cầu nào kiểm chứng được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn đăng nhập mới nhưng giữ phiên cũ đến khi hết hạn."
+            explanation: "Sai. Giữ phiên cũ đang mở cho đến khi hết hạn tự nhiên để mặc tài khoản đã bị khóa tiếp tục truy cập hệ thống cho tới lúc token/session hết TTL."
+          - id: B
+            answer: "Hiển thị thông báo khóa tài khoản trên trang đăng nhập."
+            explanation: "Sai. Thông báo trên trang đăng nhập chỉ tác động tới lần đăng nhập mới, không chấm dứt phiên đang hoạt động."
+          - id: C
+            answer: "Thu hồi phiên đang mở trong 60 giây sau khi khóa."
+            explanation: "Đúng. Yêu cầu đặt ngưỡng thời gian cụ thể và đo được (thu hồi toàn bộ phiên/token đang mở trong vòng 60 giây kể từ sự kiện khóa tài khoản) giúp viết test kiểm chứng chính xác."
+          - id: D
+            answer: "Yêu cầu đổi mật khẩu ở lần đăng nhập kế tiếp."
+            explanation: "Sai. Đợi đến lần đăng nhập kế tiếp không xử lý phiên hiện tại đang bị lạm dụng."
+        correctAnswerId: C
+      - index: 4
+        question: "Đặc tả quản lý truy cập đặc quyền nên yêu cầu kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một tài khoản admin chung cho nhóm trực vận hành."
+            explanation: "Sai. Dùng chung tài khoản admin làm mất khả năng quy kết trách nhiệm cá nhân (non-repudiation) và khó thu hồi quyền từng người."
+          - id: B
+            answer: "Cấp quyền có hạn, phê duyệt và audit phiên thao tác."
+            explanation: "Đúng. Đặc tả truy cập đặc quyền (PAM) phải yêu cầu cấp quyền có thời hạn (JIT/time-bound), quy trình phê duyệt rõ ràng (kèm MFA) và ghi audit chi tiết toàn bộ phiên thao tác đặc quyền."
+          - id: C
+            answer: "Cấp quyền quản trị rộng cho mọi người đã qua VPN."
+            explanation: "Sai. Qua VPN chỉ xác thực ở tầng mạng biên, không thể thay thế kiểm soát đặc quyền tối thiểu và phê duyệt quản trị."
+          - id: D
+            answer: "Chỉ ghi lại thời điểm đăng nhập máy chủ production."
+            explanation: "Sai. Chỉ ghi thời điểm đăng nhập mà không ghi các lệnh/thao tác thực hiện bên trong phiên sẽ không đủ dữ liệu điều tra khi có sự cố."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Yêu cầu bảo vệ dữ liệu, secret, logging và quyền riêng tư"
+    questions:
+      - index: 0
+        question: "Khi định nghĩa yêu cầu bảo vệ dữ liệu, bước nào cần thực hiện trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn thuật toán và kích thước khóa trước khi phân loại."
+            explanation: "Sai. Chọn thuật toán và kích thước khóa khi chưa biết dữ liệu nhạy cảm cỡ nào dễ dẫn tới bảo vệ quá mức không cần thiết hoặc thiếu kiểm soát ở dữ liệu tối mật."
+          - id: B
+            answer: "Đưa dữ liệu vào một kho tập trung rồi phân quyền sau."
+            explanation: "Sai. Gom mọi dữ liệu vào một kho trước khi phân loại khiến dữ liệu nhạy cảm lẫn với dữ liệu công khai và khó áp dụng kiểm soát cô lập phù hợp."
+          - id: C
+            answer: "Phân loại theo độ nhạy, mục đích và nghĩa vụ xử lý."
+            explanation: "Đúng. Phân loại dữ liệu (data classification) theo mức độ nhạy cảm, mục đích sử dụng và nghĩa vụ pháp lý/tuân thủ là bước đầu tiên để quyết định đúng mức độ mã hóa, kiểm soát truy cập và thời hạn lưu giữ."
+          - id: D
+            answer: "Áp dụng một thời hạn lưu giữ chung cho toàn hệ thống."
+            explanation: "Sai. Mỗi loại dữ liệu có yêu cầu nghiệp vụ và pháp lý khác nhau nên không thể áp một thời hạn lưu giữ giống hệt nhau."
+        correctAnswerId: C
+      - index: 1
+        question: "Yêu cầu mã hóa dữ liệu khi truyền nên xác định yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi cổng mạng và bộ cipher mà ứng dụng ưu tiên."
+            explanation: "Sai. Chỉ nêu cổng mạng và bộ cipher ưu tiên mà thiếu phiên bản giao thức tối thiểu và kiểm tra danh tính peer vẫn dễ bị tấn công hạ cấp hoặc MiTM."
+          - id: B
+            answer: "Chọn thư viện TLS mà nhóm phát triển đang sử dụng."
+            explanation: "Sai. Yêu cầu bảo mật nên quy định tiêu chuẩn giao thức/mức bảo vệ chứ không buộc cứng tên một thư viện cụ thể của đội phát triển."
+          - id: C
+            answer: "Xác định vị trí load balancer và số kết nối đồng thời."
+            explanation: "Sai. Vị trí load balancer và số kết nối đồng thời thuộc kiến trúc hiệu năng/triển khai, không bảo đảm kênh truyền được xác thực và mã hóa đúng."
+          - id: D
+            answer: "Nêu TLS tối thiểu và cách xác minh chứng thư peer."
+            explanation: "Đúng. Yêu cầu bảo vệ dữ liệu truyền tải (encryption in transit) cần xác định rõ phiên bản giao thức tối thiểu (như TLS 1.2/1.3 với cipher mạnh) và cơ chế xác minh chứng thư/danh tính peer (chống kết nối tới endpoint giả mạo)."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi viết yêu cầu mã hóa dữ liệu lưu trữ, nội dung nào không nên bỏ qua?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nêu thuật toán và chế độ mã hóa cho từng loại ổ đĩa."
+            explanation: "Sai. Nếu chỉ nêu thuật toán trên từng loại ổ đĩa mà bỏ qua cách quản lý khóa và quyền giải mã thì người hoặc tiến trình có quyền mount ổ đĩa vẫn đọc được dữ liệu."
+          - id: B
+            answer: "Nêu phạm vi dữ liệu, quản lý khóa và quyền sử dụng."
+            explanation: "Đúng. Yêu cầu mã hóa at-rest phải làm rõ phạm vi dữ liệu nào cần mã hóa (tầng đĩa, cơ sở dữ liệu hay trường dữ liệu), vòng đời quản lý khóa (KMS/HSM, xoay vòng) và đối tượng nào được quyền sử dụng khóa giải mã."
+          - id: C
+            answer: "Mô tả nhãn hiển thị cho trường dữ liệu đã mã hóa."
+            explanation: "Sai. Nhãn hiển thị UI không đóng góp vào bảo mật lưu trữ dữ liệu."
+          - id: D
+            answer: "Ghi tên nhà cung cấp đang lưu bản sao dữ liệu."
+            explanation: "Sai. Tên nhà cung cấp lưu trữ là thông tin hợp đồng/hạ tầng, không thay thế đặc tả phạm vi mã hóa, quản lý khóa và phân quyền giải mã."
+        correctAnswerId: B
+      - index: 3
+        question: "Yêu cầu quản lý secret nên tập trung vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuẩn hóa tên biến môi trường trong mọi ứng dụng."
+            explanation: "Sai. Chuẩn hóa tên biến môi trường giúp tiện cấu hình nhưng đặt secret lâu dài trong biến môi trường dễ bị lộ qua dump hoặc log."
+          - id: B
+            answer: "Giới hạn số secret được khai báo trong file cấu hình."
+            explanation: "Sai. Giới hạn số lượng secret trong file cấu hình không giải quyết bản chất rủi ro lưu secret dạng rõ trong file."
+          - id: C
+            answer: "Dùng chung một secret dài hạn để giảm chi phí vận hành."
+            explanation: "Sai. Dùng chung một secret dài hạn qua nhiều dịch vụ/môi trường làm tăng bán kính thiệt hại khi rò rỉ và khó xoay vòng."
+          - id: D
+            answer: "Quy định kho lưu, quyền truy cập, rotation và thu hồi."
+            explanation: "Đúng. Yêu cầu quản lý secret hoàn chỉnh phải quy định nơi lưu trữ an toàn (secret manager/KMS), kiểm soát quyền truy cập tối thiểu theo workload, cơ chế xoay vòng định kỳ (rotation) và quy trình thu hồi khẩn cấp khi nghi lộ."
+        correctAnswerId: D
+      - index: 4
+        question: "Một yêu cầu logging bảo mật hữu ích cần xác định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn sự kiện, trường log, quyền xem và mục đích."
+            explanation: "Đúng. Yêu cầu logging bảo mật phải định nghĩa rõ các sự kiện cần ghi (đăng nhập, đổi quyền, thao tác nhạy cảm...), trường dữ liệu chuẩn (actor, timestamp, kết quả, correlation ID), quyền chỉ được xem của người ủy quyền (kèm loại trừ dữ liệu nhạy cảm) và mục đích sử dụng log."
+          - id: B
+            answer: "Ghi toàn bộ payload request để phục vụ điều tra."
+            explanation: "Sai. Ghi toàn bộ payload request thường làm lọt mật khẩu, token, số thẻ hoặc dữ liệu cá nhân nhạy cảm vào kho log."
+          - id: C
+            answer: "Lưu log cục bộ để giảm phụ thuộc vào mạng tập trung."
+            explanation: "Sai. Chỉ lưu cục bộ trên máy nguồn khiến kẻ tấn công chiếm được máy có thể xóa sạch dấu vết và khó tương quan sự cố toàn hệ thống."
+          - id: D
+            answer: "Cho quản trị viên ứng dụng sửa log khi cần xử lý lỗi."
+            explanation: "Sai. Quản trị viên ứng dụng không được phép sửa đổi audit log để bảo đảm tính toàn vẹn bằng chứng."
+        correctAnswerId: A
+      - index: 5
+        question: "Yêu cầu bảo đảm tính toàn vẹn của audit log nên kiểm chứng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm số dòng log được ghi trong mỗi ngày làm việc."
+            explanation: "Sai. Đếm số dòng log mỗi ngày không phát hiện được việc kẻ tấn công âm thầm sửa nội dung dòng log hoặc thay thế giá trị bên trong."
+          - id: B
+            answer: "Phát hiện sửa đổi và ngăn xóa log trái phép."
+            explanation: "Đúng. Để kiểm chứng tính toàn vẹn audit log, hệ thống phải có cơ chế ngăn sửa/xóa trái phép (như append-only/WORM và tách quyền admin ứng dụng) kèm cơ chế phát hiện sửa đổi (hash chain/chữ ký/cảnh báo khi gián đoạn log)."
+          - id: C
+            answer: "Kiểm tra phần mở rộng file log theo quy ước lưu trữ."
+            explanation: "Sai. Phần mở rộng tên file chỉ là quy ước đặt tên, không bảo vệ nội dung log khỏi bị chỉnh sửa."
+          - id: D
+            answer: "Xác nhận log mở được bằng công cụ đọc văn bản."
+            explanation: "Sai. Mở được bằng công cụ đọc văn bản chỉ kiểm tra định dạng đọc, không chứng minh log chưa bị giả mạo."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi đặt retention cho log chứa dữ liệu cá nhân, yêu cầu nào cân bằng tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nêu mục đích, hạn lưu, quyền truy cập và cách xóa."
+            explanation: "Đúng. Retention cho log chứa dữ liệu cá nhân cần cân bằng giữa nhu cầu điều tra/tuân thủ và nguyên tắc tối thiểu hóa dữ liệu: nêu rõ mục đích lưu, thời hạn lưu tối đa cụ thể, kiểm soát quyền truy cập nghiêm ngặt và phương thức xóa/ẩn danh hóa khi hết hạn."
+          - id: B
+            answer: "Giữ log vô thời hạn để hỗ trợ cả điều tra chưa dự kiến."
+            explanation: "Sai. Giữ log chứa dữ liệu cá nhân vô thời hạn làm tăng rủi ro rò rỉ dữ liệu tích tụ và thường vi phạm quy định bảo vệ dữ liệu cá nhân."
+          - id: C
+            answer: "Xóa log ngay sau khi ghi để giảm chi phí lưu trữ."
+            explanation: "Sai. Xóa log ngay lập tức khiến đội vận hành và bảo mật mất hoàn toàn dấu vết phục vụ điều tra sự cố hoặc kiểm toán."
+          - id: D
+            answer: "Dùng cùng thời hạn cho mọi loại log và dữ liệu."
+            explanation: "Sai. Log bảo mật, log giao dịch và log gỡ lỗi có yêu cầu lưu giữ khác nhau; áp cùng một thời hạn duy nhất sẽ vừa thừa rủi ro vừa thiếu dữ liệu cần thiết."
+        correctAnswerId: A
+      - index: 7
+        question: "Yêu cầu privacy by design nên được đưa vào vòng đời nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra quyền riêng tư trước ngày phát hành."
+            explanation: "Sai. Chỉ kiểm tra trước ngày phát hành thường quá muộn để sửa lại mô hình lưu trữ dữ liệu hay kiến trúc thu thập đã xây dựng xong."
+          - id: B
+            answer: "Đưa privacy vào yêu cầu, thiết kế và vận hành."
+            explanation: "Đúng. Privacy by design đòi hỏi nhúng yêu cầu bảo vệ quyền riêng tư (tối thiểu hóa dữ liệu, mục đích rõ ràng, kiểm soát truy cập, ẩn danh/xóa dữ liệu) xuyên suốt từ khâu đặc tả yêu cầu, thiết kế kiến trúc cho tới vận hành."
+          - id: C
+            answer: "Chỉ xem xét khi có khiếu nại về dữ liệu cá nhân."
+            explanation: "Sai. Chờ có khiếu nại mới xem xét là phản ứng bị động sau khi sự cố hoặc vi phạm đã xảy ra."
+          - id: D
+            answer: "Rà soát sau khi hoàn tất migration dữ liệu."
+            explanation: "Sai. Rà soát sau khi migration xong dễ bỏ sót dữ liệu dư thừa hoặc không tuân thủ đã được sao chép sang hệ thống mới."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Tính sẵn sàng, ranh giới tin cậy, fail secure và phục hồi"
+    questions:
+      - index: 0
+        question: "Một dịch vụ quan trọng cần yêu cầu availability; cách đặc tả nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu hệ thống luôn hoạt động trong mọi tình huống."
+            explanation: "Sai. Yêu cầu 'luôn hoạt động trong mọi tình huống' (100% không bao giờ lỗi) là bất khả thi về mặt kỹ thuật và không thể kiểm chứng thực tế."
+          - id: B
+            answer: "Yêu cầu đội vận hành xử lý lỗi càng nhanh càng tốt."
+            explanation: "Sai. Cụm từ 'càng nhanh càng tốt' mang tính định tính mơ hồ, không đo được và không tạo cam kết SLA rõ ràng."
+          - id: C
+            answer: "Nêu uptime mục tiêu, cửa sổ đo và phạm vi dịch vụ."
+            explanation: "Đúng. Yêu cầu availability đo được phải nêu rõ ngưỡng uptime/SLO mục tiêu (ví dụ 99.9%), cửa sổ thời gian đo (theo tháng/quý) và phạm vi dịch vụ/chức năng áp dụng."
+          - id: D
+            answer: "Chỉ định tối thiểu hai máy chủ cho từng dịch vụ."
+            explanation: "Sai. Chỉ định số máy chủ (tối thiểu hai máy) là giải pháp triển khai vật lý chứ chưa định nghĩa mức sẵn sàng đo được (ví dụ hai máy đặt cùng một rack/zone vẫn cùng sập khi mất điện)."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi đặc tả khả năng phục hồi sau thảm họa, hai chỉ số nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt RTO và RPO mục tiêu cho từng dịch vụ."
+            explanation: "Đúng. RTO (Recovery Time Objective - thời gian tối đa chấp nhận được để khôi phục dịch vụ) và RPO (Recovery Point Objective - mức mất dữ liệu tối đa chấp nhận được tính theo thời gian) là hai chỉ số cốt lõi để thiết kế và kiểm thử phục hồi sau thảm họa."
+          - id: B
+            answer: "Dùng CPU utilization và request rate để đo khôi phục."
+            explanation: "Sai. CPU utilization và request rate là chỉ số hiệu năng tải hệ thống khi đang chạy, không đo khả năng khôi phục dữ liệu và dịch vụ sau thảm họa."
+          - id: C
+            answer: "Dùng MTU và TTL làm ngưỡng khôi phục sau sự cố."
+            explanation: "Sai. MTU và TTL là tham số gói tin mạng, không liên quan đến chỉ tiêu phục hồi sau sự cố."
+          - id: D
+            answer: "Đếm số bản vá và lần triển khai trong mỗi tháng."
+            explanation: "Sai. Số bản vá và lần triển khai đo nhịp độ bảo trì/phát hành, không xác định mục tiêu thời gian khôi phục hay ngưỡng mất dữ liệu."
+        correctAnswerId: A
+      - index: 2
+        question: "Một API công khai có nguy cơ bị lạm dụng; yêu cầu nào có thể kiểm chứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu API phản hồi nhanh khi có nhiều request."
+            explanation: "Sai. 'Phản hồi nhanh' là yêu cầu hiệu năng mơ hồ, không ngăn chặn được hành vi client lạm dụng gọi API với tần suất cực lớn."
+          - id: B
+            answer: "Theo dõi thủ công từng client bởi đội hỗ trợ."
+            explanation: "Sai. Theo dõi thủ công từng client không theo kịp tốc độ tấn công tự động và không kiểm chứng được cơ chế phòng vệ tự động của hệ thống."
+          - id: C
+            answer: "Đặt quota theo client và cửa sổ thời gian."
+            explanation: "Đúng. Đặt ngưỡng rate limit/quota cụ thể theo từng client (hoặc IP/token) và cửa sổ thời gian (ví dụ X request/phút, trả mã 429 khi vượt) tạo thành yêu cầu chống lạm dụng đo lường và viết test tự động được."
+          - id: D
+            answer: "Giới hạn endpoint chỉ được gọi từ trình duyệt."
+            explanation: "Sai. Chặn theo header trình duyệt dễ bị giả mạo và không ngăn được kẻ tấn công gọi quá tải từ script giả lập hoặc chính trình duyệt."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi đặc tả yêu cầu cho ranh giới tin cậy giữa các dịch vụ, cần nêu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liệt kê host phát triển và địa chỉ subnet hiện tại."
+            explanation: "Sai. Host phát triển và IP subnet hiện tại thay đổi theo môi trường triển khai, không phải đặc tả ranh giới tin cậy bền vững."
+          - id: B
+            answer: "Ghi số subnet và sơ đồ định tuyến của trung tâm dữ liệu."
+            explanation: "Sai. Sơ đồ định tuyến trung tâm dữ liệu là chi tiết hạ tầng mạng, chưa mô tả yêu cầu xác thực và ủy quyền giữa các dịch vụ."
+          - id: C
+            answer: "Nêu peer identity, luồng cho phép và xác thực."
+            explanation: "Đúng. Tại mỗi ranh giới tin cậy (trust boundary) giữa các dịch vụ, yêu cầu phải nêu rõ cơ chế xác thực danh tính peer (mTLS/token), luồng giao tiếp/giao thức được phép đi qua và kiểm tra ủy quyền/dữ liệu đầu vào tại biên."
+          - id: D
+            answer: "Chỉ định framework giao tiếp giữa các dịch vụ."
+            explanation: "Sai. Chọn framework giao tiếp là lựa chọn công nghệ triển khai, không bảo đảm thiết lập kiểm soát tin cậy tại ranh giới."
+        correctAnswerId: C
+      - index: 4
+        question: "Nguyên tắc fail secure nên được thể hiện trong yêu cầu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép truy cập tạm thời khi dịch vụ policy lỗi."
+            explanation: "Sai. Cho phép truy cập tạm thời khi dịch vụ kiểm tra policy gặp lỗi (fail open) tạo kẽ hở để kẻ tấn công cố tình làm quá tải hoặc đánh sập dịch vụ policy nhằm vượt qua kiểm soát."
+          - id: B
+            answer: "Bỏ xác thực nếu hệ thống không ghi được audit log."
+            explanation: "Sai. Bỏ qua xác thực khi không ghi được audit log vừa phá vỡ kiểm soát truy cập vừa tạo cách lách xác thực bằng cách làm đầy log."
+          - id: C
+            answer: "Dùng quyền rộng nhất để duy trì hoạt động dự phòng."
+            explanation: "Sai. Dùng quyền rộng nhất khi chạy dự phòng vi phạm nghiêm trọng nguyên tắc đặc quyền tối thiểu."
+          - id: D
+            answer: "Từ chối thao tác khi policy không xác minh."
+            explanation: "Đúng. Nguyên tắc fail secure (fail closed) yêu cầu hệ thống phải từ chối thao tác hoặc chuyển về trạng thái an toàn mặc định mỗi khi không thể xác minh chính sách truy cập hoặc trạng thái xác thực."
+        correctAnswerId: D
+      - index: 5
+        question: "Yêu cầu xử lý lỗi bảo mật nên tránh hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi mã lỗi vào log được bảo vệ để tra cứu."
+            explanation: "Sai. Ghi mã lỗi vào log bảo mật nội bộ là thực hành tốt giúp đội vận hành tra cứu sự cố mà không lộ chi tiết cho người dùng bên ngoài."
+          - id: B
+            answer: "Trả thông báo chung, giữ chi tiết trong audit log."
+            explanation: "Sai. Trả thông báo chung chung ra bên ngoài kèm mã tham chiếu và giữ chi tiết kỹ thuật trong audit log bảo vệ là cách thiết kế chuẩn cần áp dụng."
+          - id: C
+            answer: "Hiển thị stack trace hoặc bí mật hệ thống ra phản hồi."
+            explanation: "Đúng. Yêu cầu xử lý lỗi an toàn phải nghiêm cấm trả stack trace, cấu trúc truy vấn, phiên bản nội bộ hoặc bí mật hệ thống trong phản hồi gửi ra cho client vì sẽ cung cấp thông tin cho kẻ tấn công dò tìm lỗ hổng."
+          - id: D
+            answer: "Dùng cùng định dạng lỗi cho giám sát tập trung."
+            explanation: "Sai. Chuẩn hóa định dạng log lỗi giúp hệ thống giám sát tập trung phân tích và cảnh báo hiệu quả hơn, đây là điểm nên làm chứ không phải điều cần tránh."
+        correctAnswerId: C
+      - index: 6
+        question: "Yêu cầu backup có thể kiểm chứng cần bao gồm nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đặt dung lượng tối đa và lịch chạy backup."
+            explanation: "Sai. Chỉ đặt dung lượng và lịch chạy không bảo đảm bản sao lưu được mã hóa bảo vệ khỏi ransomware hay có thể phục hồi thành công thực sự."
+          - id: B
+            answer: "Nêu dữ liệu, lịch, bảo vệ và thử khôi phục."
+            explanation: "Đúng. Một yêu cầu backup kiểm chứng được cần xác định đủ: phạm vi dữ liệu cần sao lưu, tần suất/lịch chạy (khớp RPO), cơ chế bảo vệ bản sao (mã hóa, tách quyền, bất biến) và tiêu chí diễn tập khôi phục định kỳ (khớp RTO)."
+          - id: C
+            answer: "Ghi đường dẫn thư mục và máy chủ lưu bản sao."
+            explanation: "Sai. Đường dẫn thư mục lưu là chi tiết cấu hình triển khai, không thay thế các tiêu chí bảo vệ và kiểm thử phục hồi."
+          - id: D
+            answer: "Giới hạn người xem dashboard và lịch gửi báo cáo."
+            explanation: "Sai. Quyền xem dashboard và lịch gửi báo cáo chỉ là phần theo dõi hành chính, không kiểm chứng được tính toàn vẹn và khả năng phục hồi của bản backup."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Chuỗi cung ứng, hạ tầng, tuân thủ và đồng bộ kiến trúc"
+    questions:
+      - index: 0
+        question: "Yêu cầu bảo mật chuỗi cung ứng phần mềm nên kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm số thư viện trực tiếp và gián tiếp trong bản build."
+            explanation: "Sai. Chỉ đếm số lượng thư viện không ngăn được việc đưa vào mã nguồn các gói độc hại, gói giả mạo hoặc thư viện chứa lỗ hổng nghiêm trọng."
+          - id: B
+            answer: "Chuẩn hóa tên nhánh Git và lịch merge của repository."
+            explanation: "Sai. Quy ước tên nhánh Git và lịch merge thuộc quy trình phát triển mã nguồn, không kiểm chứng được nguồn gốc và tính toàn vẹn của dependency và artifact."
+          - id: C
+            answer: "Theo dõi tốc độ tải package và độ sẵn sàng registry."
+            explanation: "Sai. Tốc độ tải và độ sẵn sàng registry là yếu tố vận hành/hiệu năng, không kiểm soát rủi ro chuỗi cung ứng."
+          - id: D
+            answer: "Xác minh nguồn dependency, artifact và phê duyệt."
+            explanation: "Đúng. Yêu cầu bảo mật chuỗi cung ứng phần mềm phải kiểm soát chặt nguồn tải dependency tin cậy (kèm khóa phiên bản/hash, SBOM, quét CVE), tính toàn vẹn/chữ ký của artifact build và cổng phê duyệt trước khi phát hành."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi đặc tả hardening cho hạ tầng, cách nào tạo kết quả có thể đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu admin chọn cấu hình tốt nhất theo kinh nghiệm."
+            explanation: "Sai. Dựa vào kinh nghiệm cá nhân của từng admin dẫn tới cấu hình không đồng nhất, dễ bỏ sót và không có tiêu chuẩn khách quan để kiểm tra."
+          - id: B
+            answer: "Dùng một hệ điều hành phổ biến cho mọi máy chủ."
+            explanation: "Sai. Dùng cùng một hệ điều hành phổ biến không bảo đảm hệ điều hành đó đã được cấu hình an toàn nếu giữ nguyên mặc định."
+          - id: C
+            answer: "Đặt baseline, duyệt ngoại lệ và phát hiện drift."
+            explanation: "Đúng. Đặc tả hardening hạ tầng có thể đánh giá được dựa trên việc ban hành baseline cấu hình chuẩn (dạng mã/benchmark), quy trình phê duyệt ngoại lệ có thời hạn và cơ chế tự động quét phát hiện configuration drift."
+          - id: D
+            answer: "Chỉ yêu cầu máy chủ cài bản vá trước khi bàn giao."
+            explanation: "Sai. Chỉ cài bản vá một lần lúc bàn giao không giải quyết các tham số cấu hình yếu và không duy trì an toàn sau khi vận hành."
+        correctAnswerId: C
+      - index: 2
+        question: "Yêu cầu bảo mật với nhà cung cấp bên thứ ba nên gắn với điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh giá danh tiếng, kinh nghiệm và lịch sử vận hành gần đây."
+            explanation: "Sai. Danh tiếng và kinh nghiệm mang tính tham khảo chung, không tạo ra nghĩa vụ bảo mật cụ thể và bằng chứng kiểm chứng được."
+          - id: B
+            answer: "Đếm nhân viên hỗ trợ có thể liên hệ qua điện thoại."
+            explanation: "Sai. Số nhân viên hỗ trợ qua điện thoại không phản ánh năng lực bảo vệ dữ liệu và kiểm soát rủi ro của nhà cung cấp."
+          - id: C
+            answer: "Ràng buộc dữ liệu, trách nhiệm, kiểm soát, bằng chứng."
+            explanation: "Đúng. Yêu cầu bảo mật với bên thứ ba phải gắn chặt với loại dữ liệu được chia sẻ/xử lý, phân định rõ trách nhiệm hai bên (shared responsibility), bộ kiểm soát tối thiểu bắt buộc và bằng chứng kiểm toán/thông báo sự cố định kỳ."
+          - id: D
+            answer: "Xem vị trí trụ sở và quy mô văn phòng nhà cung cấp."
+            explanation: "Sai. Quy mô văn phòng và vị trí trụ sở không bảo đảm nhà cung cấp áp dụng đúng kiểm soát kỹ thuật."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi chuyển nghĩa vụ tuân thủ thành security requirement, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn nghĩa vụ với kiểm soát, owner và bằng chứng."
+            explanation: "Đúng. Để chuyển điều khoản tuân thủ (compliance) thành security requirement thực thi được, cần ánh xạ từng nghĩa vụ sang kiểm soát kỹ thuật/quy trình cụ thể, gán owner chịu trách nhiệm và xác định bằng chứng kiểm chứng tương ứng."
+          - id: B
+            answer: "Sao chép nguyên văn điều khoản vào backlog phát triển."
+            explanation: "Sai. Sao chép nguyên văn điều khoản pháp lý/tiêu chuẩn vào backlog khiến lập trình viên không biết phải xây dựng hành vi kỹ thuật cụ thể nào."
+          - id: C
+            answer: "Chỉ ghi tên tiêu chuẩn tổ chức muốn tuyên bố tuân thủ."
+            explanation: "Sai. Chỉ ghi tên tiêu chuẩn (ví dụ ISO 27001 hay PCI DSS) là mục tiêu tổng quát, không phải yêu cầu thiết kế hay kiểm thử cụ thể."
+          - id: D
+            answer: "Dựa vào chứng chỉ nhà cung cấp cho toàn bộ hệ thống."
+            explanation: "Sai. Chứng chỉ của nhà cung cấp hạ tầng chỉ bảo đảm phần trách nhiệm của nhà cung cấp, không tự động làm phần ứng dụng và dữ liệu do tổ chức vận hành đạt tuân thủ."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi kiến trúc hoặc luồng dữ liệu thay đổi đáng kể, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rà threat model và cập nhật yêu cầu bị ảnh hưởng."
+            explanation: "Đúng. Thay đổi lớn về kiến trúc hoặc luồng dữ liệu làm thay đổi bề mặt tấn công và ranh giới tin cậy; nhóm cần rà soát lại threat model để cập nhật các yêu cầu bảo mật bị ảnh hưởng hoặc bổ sung kiểm soát mới."
+          - id: B
+            answer: "Giữ yêu cầu đã duyệt để tránh thay đổi phạm vi."
+            explanation: "Sai. Giữ nguyên yêu cầu cũ bất chấp thay đổi luồng dữ liệu tạo ra khoảng trống bảo mật giữa thiết kế thực tế và kiểm soát đang áp dụng."
+          - id: C
+            answer: "Chỉ cập nhật kiến trúc sau khi release hoàn tất."
+            explanation: "Sai. Cập nhật sau khi release đồng nghĩa đưa hệ thống có lỗ hổng thiết kế ra môi trường thật rồi mới vá lại tốn kém."
+          - id: D
+            answer: "Chờ đánh giá bảo mật định kỳ hằng năm mới xem xét."
+            explanation: "Sai. Đợi đánh giá hằng năm khiến rủi ro từ kiến trúc mới tồn tại trong sản xuất suốt nhiều tháng không được kiểm soát."
+        correctAnswerId: A
+  - groupID: 6
+    groupName: "Kiểm chứng, nghiệm thu, ngoại lệ rủi ro và ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Một requirement có thể kiểm chứng nên được liên kết với loại bằng chứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng nhận xét miệng của người viết sau cuộc họp."
+            explanation: "Sai. Nhận xét miệng không tạo ra bằng chứng khách quan, có thể lặp lại để phục vụ kiểm toán hoặc nghiệm thu."
+          - id: B
+            answer: "Ghi tên công cụ đã mua nhưng chưa triển khai."
+            explanation: "Sai. Mua công cụ nhưng chưa cấu hình và vận hành thực tế không chứng minh yêu cầu bảo mật đã được đáp ứng."
+          - id: C
+            answer: "Dùng ảnh sơ đồ kiến trúc không có tiêu chí đánh giá."
+            explanation: "Sai. Ảnh sơ đồ kiến trúc thiếu tiêu chí đánh giá không xác minh được hệ thống chạy thật có tuân thủ thiết kế hay không."
+          - id: D
+            answer: "Liên kết test, kết quả và hồ sơ cấu hình phù hợp."
+            explanation: "Đúng. Mỗi yêu cầu kiểm chứng được phải gắn với bằng chứng thực tế tương ứng với bản chất kiểm soát: test case tự động/thủ công, kết quả thực thi test đạt yêu cầu và hồ sơ cấu hình/log xác minh thực tế."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi kiểm thử authorization requirement, loại test nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thử admin truy cập chức năng chính của hệ thống."
+            explanation: "Sai. Chỉ thử tài khoản admin không kiểm tra được liệu người dùng thường có bị chặn khỏi các chức năng đặc quyền hay không."
+          - id: B
+            answer: "Chỉ kiểm tra giao diện đăng nhập và nội dung hiển thị."
+            explanation: "Sai. Kiểm tra ẩn nút trên giao diện không ngăn được kẻ tấn công gọi thẳng API backend trái phép."
+          - id: C
+            answer: "Chỉ đo thời gian phản hồi của request thành công."
+            explanation: "Sai. Thời gian phản hồi đo hiệu năng, không xác minh logic kiểm tra quyền."
+          - id: D
+            answer: "Thử quyền hợp lệ và truy cập trái phép theo vai trò."
+            explanation: "Đúng. Kiểm thử authorization bắt buộc phải bao gồm cả kiểm thử dương tính (vai trò hợp lệ truy cập được tài nguyên của mình) lẫn kiểm thử âm tính (truy cập trái phép theo chiều dọc giữa các vai trò và theo chiều ngang IDOR/BOLA giữa các đối tượng đều bị từ chối)."
+        correctAnswerId: D
+      - index: 2
+        question: "Một yêu cầu ghi “hệ thống phải chống tấn công”; cách kiểm thử nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy công cụ quét bất kỳ rồi xem tổng điểm."
+            explanation: "Sai. Chạy một công cụ quét chung và nhìn tổng điểm có thể bỏ sót các mối đe dọa logic nghiệp vụ hoặc lỗ hổng đặc thù của hệ thống."
+          - id: B
+            answer: "Tạo test cho threat cụ thể và kiểm soát tương ứng."
+            explanation: "Đúng. Để kiểm thử một yêu cầu chống tấn công còn mơ hồ, cần cụ thể hóa thành các mối đe dọa thực tế (ví dụ SQLi, SSRF, bypass phân quyền) cùng kiểm soát tương ứng và thiết kế test case xác minh kiểm soát đó chặn được kịch bản tấn công."
+          - id: C
+            answer: "Kiểm tra giao diện không có lỗi hiển thị."
+            explanation: "Sai. Giao diện không lỗi hiển thị không chứng minh hệ thống an toàn trước các cuộc tấn công ở tầng API, dữ liệu hay xác thực."
+          - id: D
+            answer: "Khảo sát người dùng về mức dễ sử dụng của hệ thống."
+            explanation: "Sai. Khảo sát mức độ dễ sử dụng đo trải nghiệm người dùng (usability), không đánh giá khả năng chống tấn công."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi requirement chưa thể đáp ứng đầy đủ trước ngày phát hành, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa yêu cầu khỏi backlog để giữ tiến độ phát hành."
+            explanation: "Sai. Xóa yêu cầu khỏi backlog làm che giấu khoảng trống bảo mật chưa xử lý và phá vỡ tính minh bạch quản trị rủi ro."
+          - id: B
+            answer: "Đánh dấu hoàn thành khi chủ dự án đồng ý miệng."
+            explanation: "Sai. Đồng ý miệng đánh dấu hoàn thành làm sai lệch trạng thái thực tế và không ghi nhận trách nhiệm chấp nhận rủi ro."
+          - id: C
+            answer: "Giữ yêu cầu nhưng không báo người phê duyệt."
+            explanation: "Sai. Không báo cáo cho người có thẩm quyền phê duyệt là hành vi vượt thẩm quyền quản trị rủi ro."
+          - id: D
+            answer: "Ghi rủi ro còn lại, kiểm soát bù và hạn xem xét."
+            explanation: "Đúng. Khi chưa kịp đáp ứng đầy đủ trước ngày phát hành, cần quản lý theo quy trình ngoại lệ rủi ro (risk exception): ghi nhận rõ phần rủi ro tồn dư, áp dụng kiểm soát bù (compensating controls) để giảm thiểu tạm thời, xin phê duyệt chính thức và đặt hạn xem xét khắc phục."
+        correctAnswerId: D
+      - index: 4
+        question: "Hai yêu cầu bảo mật xung đột về usability và assurance; cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn yêu cầu dễ làm hơn mà không cần phân tích."
+            explanation: "Sai. Chọn phương án dễ làm bất chấp hậu quả bảo mật có thể để lại lỗ hổng nghiêm trọng cho hệ thống."
+          - id: B
+            answer: "Đánh giá rủi ro, trade-off và ghi quyết định."
+            explanation: "Đúng. Khi usability và assurance xung đột, nhóm cần đánh giá định lượng/định tính mức rủi ro và tác động trải nghiệm, phân tích các phương án đánh đổi (ví dụ MFA thích ứng theo rủi ro), thống nhất với các bên liên quan và ghi lại quyết định (ADR/risk sign-off)."
+          - id: C
+            answer: "Bỏ cả hai yêu cầu để tránh kéo dài dự án."
+            explanation: "Sai. Bỏ cả hai yêu cầu khiến hệ thống vừa mất an toàn vừa kém khả dụng."
+          - id: D
+            answer: "Để nhóm phát triển tự quyết định khi viết mã."
+            explanation: "Sai. Để từng lập trình viên tự quyết lúc viết mã gây thiếu nhất quán và bỏ qua quy trình phê duyệt rủi ro ở cấp sản phẩm/bảo mật."
+        correctAnswerId: B
+      - index: 5
+        question: "Yêu cầu incident response cho một hệ thống quan trọng nên xác định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nêu tín hiệu, owner, SLA phản ứng và phục hồi."
+            explanation: "Đúng. Yêu cầu incident response cho hệ thống trọng yếu cần xác định rõ các tín hiệu/cảnh báo kích hoạt, người chịu trách nhiệm điều phối (owner), ngưỡng thời gian phản ứng (SLA phân loại/cô lập) và mục tiêu khôi phục vận hành an toàn."
+          - id: B
+            answer: "Chỉ đếm người được thêm vào nhóm chat khẩn cấp."
+            explanation: "Sai. Đếm số người trong nhóm chat khẩn cấp không quy định được trách nhiệm hành động, tín hiệu phát hiện hay thời gian ứng cứu."
+          - id: C
+            answer: "Ghi tên công cụ gửi thông báo đội vận hành dùng."
+            explanation: "Sai. Tên công cụ nhắn tin chỉ là kênh liên lạc phụ trợ, chưa định nghĩa quy trình và cam kết thời gian phản ứng sự cố."
+          - id: D
+            answer: "Chuẩn bị email chung để gửi sau khi sự cố kết thúc."
+            explanation: "Sai. Chuẩn bị mẫu email gửi sau sự cố là phần truyền thông hậu kỳ, không đáp ứng yêu cầu phát hiện, cô lập và khôi phục kịp thời trong lúc sự cố diễn ra."
+        correctAnswerId: A

@@ -1,0 +1,1744 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan nền tảng Datadog và chiến lược triển khai"
+    questions:
+      - index: 0
+        question: "Bạn mô tả Datadog giúp quan sát toàn bộ hạ tầng và ứng dụng qua những loại telemetry nào?"
+        knowledge: "Nắm hệ sinh thái tín hiệu hợp nhất của Datadog: Infrastructure Metrics, Logs, APM Traces, Continuous Profiling, Real User Monitoring (RUM), Synthetics và Network/Database Monitoring gắn kết qua hệ thống tags thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt mục đích sử dụng metrics, logs và APM traces khi điều tra một sự cố như thế nào?"
+        knowledge: "Phân định rõ vai trò bổ trợ: Metrics đo xu hướng tổng hợp và kích hoạt cảnh báo sớm với chi phí thấp; APM Traces chỉ ra dịch vụ/span gây chậm hoặc lỗi trong luồng phân tán; Logs lưu ngữ cảnh chi tiết và stack trace tại thời điểm xảy ra sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định nhu cầu quan sát quan trọng nhất của một dịch vụ trước khi kết nối Datadog bằng cách nào?"
+        knowledge: "Xuất phát từ rủi ro nghiệp vụ và kiến trúc phụ thuộc: xác định các luồng giao dịch chính, mức SLO kỳ vọng, các điểm phụ thuộc ngoài (DB, queue, API thứ ba) và những kịch bản sự cố thường gặp để ưu tiên thu thập đúng tín hiệu cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn tín hiệu nào để giám sát độ sẵn sàng, độ trễ, tỷ lệ lỗi và tình trạng bão hòa của ứng dụng ra sao?"
+        knowledge: "Vận dụng bốn Golden Signals / RED + USE trong Datadog: độ sẵn sàng và tỷ lệ lỗi từ APM/synthetics HTTP 5xx, độ trễ từ distribution/APM percentile p95/p99, và độ bão hòa từ CPU throttling, thread/connection pool và độ sâu hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá lợi ích và giới hạn của việc dùng một nền tảng quan sát tập trung cho nhiều đội như thế nào?"
+        knowledge: "Cân nhắc lợi thế chuẩn hóa giao diện, tương quan đa tín hiệu nhanh giữa các nhóm và giảm gánh nặng vận hành hệ thống lưu trữ telemetry tự dựng, đổi lại chi phí SaaS tăng theo lưu lượng/cardinality nếu thiếu quản trị và sự phụ thuộc vào nhà cung cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn mô tả luồng dữ liệu từ ứng dụng và máy chủ qua Datadog Agent đến các màn hình quan sát như thế nào?"
+        knowledge: "Hiểu đường đi tiêu chuẩn: Datadog Agent chạy trên host/node thu thập metric hệ thống, đọc container logs và mở cổng cục bộ (như DogStatsD 8125 UDP, APM trace 8126 HTTP) nhận telemetry từ ứng dụng rồi nén, gắn tag và đẩy qua HTTPS về Datadog intake."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt trách nhiệm của Agent, thư viện tracing và những integration do Datadog cung cấp ra sao?"
+        knowledge: "Phân tách ba thành phần thu thập: `Datadog Agent` làm collector trung tâm trên node; `Tracing library` (`dd-trace-java`) chạy trong tiến trình ứng dụng để instrument request, sinh span và log correlation; `Integrations` là các check/plugin kết nối trực tiếp tới DB, broker, cloud API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định loại dữ liệu nào cần gửi liên tục và loại nào chỉ cần thu thập khi chẩn đoán sâu như thế nào?"
+        knowledge: "Cân bằng độ phủ và ngân sách: gửi liên tục các chỉ số SLI/Golden Signals, log lỗi/sự kiện chính và trace theo sampling; chỉ bật log DEBUG, profiling sâu hoặc trace 100% ở phạm vi hẹp/tạm thời khi chẩn đoán sự cố khó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế mô hình tổ chức dữ liệu Datadog cho nhiều môi trường và nhóm phát triển như thế nào?"
+        knowledge: "Áp dụng phân tách logic theo tags (`env`, `team`, `service`) trên cùng một Datadog Org (giúp tái sử dụng chung template/tương quan) hoặc tách riêng Datadog Sub-Org/Org khi cần cô lập cứng dữ liệu, billing và phân quyền giữa các đơn vị độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định những yêu cầu về bảo mật, quyền riêng tư và chi phí trước khi bật thu thập telemetry ra sao?"
+        knowledge: "Rà soát trước khi rollout: danh mục PII/secret cần che giấu tại nguồn/Agent, chính sách retention và vị trí lưu trữ dữ liệu (Datadog site), quyền truy cập RBAC theo dữ liệu nhạy cảm và dự toán chi phí theo số host, custom metrics, log GB và APM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá mức độ phụ thuộc vào một nhà cung cấp quan sát khi ứng dụng được instrument trực tiếp như thế nào?"
+        knowledge: "So sánh tác động vendor lock-in: dùng API/SDK độc quyền của một hãng khiến việc chuyển đổi nền tảng tốn công sửa mã nguồn và mất cấu hình query/dashboard; giảm phụ thuộc bằng ưu tiên auto-instrumentation hoặc chuẩn mở OpenTelemetry ở lớp ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn cách tích hợp OpenTelemetry với Datadog theo khả năng tương thích và vận hành ra sao?"
+        knowledge: "Nắm các phương án kết nối OTel với Datadog: ứng dụng dùng OpenTelemetry SDK đẩy OTLP tới Datadog Agent (bật OTLP ingest) hoặc qua OTel Collector dùng `datadog` exporter, cân nhắc sự tương thích semantic conventions và tính năng đặc thù của Datadog APM/Profiler."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn giải thích vì sao dashboard đẹp chưa đủ để chứng minh ứng dụng có khả năng quan sát tốt như thế nào?"
+        knowledge: "Phân biệt hiển thị thụ động với khả năng điều tra thực chiến: dashboard chỉ trả lời các câu hỏi đã biết trước; observability tốt đòi hỏi truy vết được lỗi chưa từng gặp thông qua tương quan logs-traces-metrics, tag đồng nhất, SLO chính xác và cảnh báo hành động được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định các chỉ tiêu đo thành công của việc triển khai Datadog trong một nhóm vận hành ra sao?"
+        knowledge: "Đánh giá bằng các chỉ số hiệu quả vận hành thực tế: độ phủ Unified Service Tagging trên dịch vụ trọng yếu, tỷ lệ giảm MTTD/MTTR khi có sự cố, giảm cảnh báo nhiễu (false positive), mức tuân thủ error budget SLO và chi phí telemetry trên mỗi dịch vụ nằm trong ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn lên kế hoạch đưa Datadog vào hệ thống hiện có theo từng dịch vụ mà tránh mất tín hiệu quan trọng như thế nào?"
+        knowledge: "Thực hiện rollout theo từng pha: cài đặt Agent thu thập hạ tầng và tích hợp nền tảng trước -> chuẩn hóa logging JSON và tag `env`/`service`/`version` -> bật APM/profiling trên luồng trọng yếu -> dựng dashboard/SLO/monitor và chạy song song với công cụ cũ trước khi cắt bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Datadog Agent, Integrations và thu thập hạ tầng/Kubernetes"
+    questions:
+      - index: 0
+        question: "Bạn xác định site và vùng nhận dữ liệu Datadog phù hợp với tổ chức trước khi cấu hình Agent như thế nào?"
+        knowledge: "Hiểu khái niệm Datadog Site (`datadoghq.com`, `datadoghq.eu`, `ap1.datadoghq.com`...): mỗi site có điểm thu nhận dữ liệu (`DD_SITE`) và vùng lưu trữ địa lý độc lập; phải chọn đúng theo yêu cầu cư trú dữ liệu/độ trễ và cấu hình đồng bộ cho cả Agent lẫn API/CLI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt API key dùng để nạp dữ liệu với application key dùng cho các thao tác API được cấp quyền ra sao?"
+        knowledge: "Phân định hai loại khóa xác thực: `API Key` gắn với tổ chức dùng để Agent/collector đẩy dữ liệu (metrics, logs, traces) lên Datadog; `Application Key` gắn với quyền của một tài khoản người dùng/service account dùng để đọc/ghi cấu hình dashboard, monitor qua REST API/Terraform."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo vệ các khóa tích hợp Datadog trong secret manager và pipeline triển khai như thế nào?"
+        knowledge: "Áp dụng quản trị bí mật an toàn: lưu API/App keys trong Kubernetes Secrets hoặc cloud Secret Manager/Vault thay vì hardcode trong `datadog.yaml` hay Git, cấp quyền tối thiểu (scoped Application Key) và tự động hóa việc xoay vòng định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra một Agent đã khởi động, được xác thực và gửi telemetry thành công bằng cách nào?"
+        knowledge: "Sử dụng công cụ chẩn đoán tích hợp (`datadog-agent status` và `datadog-agent health`), kiểm tra log Agent không báo lỗi 403/timeout khi đẩy lên intake, và đối chiếu trạng thái host/container hiển thị trong Infrastructure List trên giao diện Datadog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cách cài Datadog Agent trên máy ảo Linux, Windows hoặc máy chủ bare metal như thế nào?"
+        knowledge: "Đánh giá phương thức cài đặt và cấu hình chuẩn hóa: dùng package manager/script cài đặt chính thức hoặc công cụ Configuration Management (Ansible/Terraform/AMI golden image) để triển khai đồng bộ `datadog.yaml` và các file check trong `conf.d`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích tác dụng của cấu hình host identity khi nhiều máy cùng gửi dữ liệu về Datadog ra sao?"
+        knowledge: "Hiểu cách Datadog định danh thực thể host (`hostname`): dùng làm khóa chính gắn kết toàn bộ host metrics, container, logs và APM traces từ máy đó, đồng thời quyết định cách tính số lượng billable host trong tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định nguyên nhân hai host khác nhau bị hiển thị như một host do trùng hostname bằng cách nào?"
+        knowledge: "Nhận diện lỗi trùng `hostname` (thường do clone VM không đổi hostname, cấu hình tĩnh `DD_HOSTNAME` giống nhau trong template, hoặc container chạy thiếu quyền đọc host metadata): dữ liệu hai máy bị trộn lẫn trên một biểu đồ; kiểm tra ở tab Host Aliases và `datadog-agent status`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá ảnh hưởng của phiên bản Agent và phiên bản hệ điều hành tới khả năng thu thập như thế nào?"
+        knowledge: "Kiểm tra ma trận tương thích Agent với kernel/OS và container runtime (containerd/CRI-O, cgroup v1 vs cgroup v2): Agent quá cũ có thể đọc sai metric cgroup v2 hoặc thiếu tính năng OTel/autodiscovery mới; cần bám sát release notes khi nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức cấu hình Agent theo môi trường mà tránh nhúng khóa bí mật vào repository ra sao?"
+        knowledge: "Tách cấu hình mẫu khai báo (YAML/Helm values) khỏi giá trị nhạy cảm: dùng biến môi trường (`DD_API_KEY` từ Secret), secret backend script (`secret_backend_command` của Agent) hoặc tham chiếu secret động trong pipeline CI/CD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra trạng thái và lỗi cấu hình của Agent qua lệnh chẩn đoán hoặc log bằng cách nào?"
+        knowledge: "Khai thác `datadog-agent status` (kiểm tra từng mục Collector, Forwarder, Logs Agent, APM Agent, DogStatsD), `datadog-agent configcheck` (xem cấu hình sau phân giải) và đọc `agent.log` để phát hiện lỗi cú pháp YAML hay check thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt lỗi Agent không thu được dữ liệu với lỗi Agent có dữ liệu nhưng không gửi được về Datadog ra sao?"
+        knowledge: "Kiểm tra ranh giới hai phần trong `datadog-agent status`: mục `Running Checks`/`Logs Agent` cho biết dữ liệu có đang được thu thập tại nguồn hay không, còn mục `Forwarder` (`Transactions`, HTTP retry queue, errors) cho biết Agent có đẩy được dữ liệu ra mạng về intake không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định kết nối outbound, DNS, proxy và TLS nào cần kiểm tra khi Agent không gửi được telemetry như thế nào?"
+        knowledge: "Xác minh kết nối từ host/node tới các domain intake theo `DD_SITE` (cổng TCP 443/HTTPS cho metrics/traces và cổng logs riêng tùy cấu hình): kiểm tra phân giải DNS, quy tắc firewall/egress, cấu hình `DD_PROXY_*` và chứng chỉ CA tin cậy trong môi trường có TLS proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế chính sách cập nhật Agent có thể rollback khi phiên bản mới gây thiếu metric như thế nào?"
+        knowledge: "Áp dụng nâng cấp cuốn chiếu có kiểm soát: ghim phiên bản image/package cụ thể (không dùng tag `latest`), kiểm thử trên cụm staging, triển khai canary trên một nhóm node/host kiểm chứng đủ metric qua `datadog-agent status` rồi mới mở rộng, sẵn sàng hạ tag image/package nếu hụt dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm soát tài nguyên CPU, RAM và mạng tiêu thụ bởi Agent trên máy chủ nhỏ ra sao?"
+        knowledge: "Định cỡ và giới hạn các module thu thập theo nhu cầu thực: tắt các collector không dùng (như process/network/NPM nếu chưa cần), giới hạn tần suất check, đặt `resources.requests`/`limits` phù hợp cho pod Agent và kiểm soát kích thước buffer forwarder."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt các chỉ số hệ thống do Agent thu với custom metrics do ứng dụng tự gửi như thế nào?"
+        knowledge: "Phân tách hai nguồn metric: `System/Integration metrics` (CPU, RAM, disk, network, DB/Redis từ check của Agent — tính theo gói host/integration) khác với `Custom metrics` (gửi qua DogStatsD hoặc API từ mã nguồn ứng dụng — tính phí riêng theo số lượng chuỗi unique time series)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định integration có sẵn nào phù hợp cho database, message broker hoặc web server trước khi viết collector riêng ra sao?"
+        knowledge: "Rà soát danh mục Datadog Integrations chính thức và cấu hình `conf.d` (PostgreSQL, MySQL, Kafka, Redis, Nginx...): ưu tiên dùng sẵn integration chuẩn để nhận dashboard mặc định, tên metric chuẩn hóa và tiết kiệm công bảo trì thay vì tự viết script custom metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn triển khai và kiểm chứng một integration check thu được các chỉ số quan trọng như thế nào?"
+        knowledge: "Cấu hình template `conf.yaml` (hoặc Kubernetes Pod annotations Autodiscovery), chạy thử trực tiếp bằng `datadog-agent check <integration_name>` để xác nhận kết nối và danh sách metric trả về ngay tại CLI trước khi kiểm tra trên Metrics Explorer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn kiểm tra vì sao integration đã bật nhưng không hiện metric theo tên mong đợi bằng cách nào?"
+        knowledge: "Kiểm tra tuần tự: file cấu hình có sai tên/vị trí hoặc lỗi YAML không (`configcheck`), kết quả chạy `datadog-agent check` có lỗi auth/network tới dịch vụ đích không, Autodiscovery container identifier có khớp không, và kiểm tra namespace tên metric thực tế trên Metrics Explorer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn đánh giá quyền truy cập tối thiểu mà Agent cần để đọc chỉ số của database hoặc service ra sao?"
+        knowledge: "Áp dụng nguyên tắc quyền tối thiểu (least privilege): tạo user/role giám sát riêng chỉ có quyền đọc các bảng hệ thống/thống kê (ví dụ `pg_monitor`, `SHOW STATUS`, endpoint `/metrics` nội bộ), tuyệt đối không cấp quyền đọc dữ liệu nghiệp vụ hoặc ghi vào database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn tổ chức kiểm thử thay đổi cấu hình integration trên staging trước khi áp dụng cho production như thế nào?"
+        knowledge: "Quản lý cấu hình `conf.d`/Helm values qua Git, áp dụng trên môi trường staging có dịch vụ tương đương, chạy `datadog-agent check` và kiểm tra tác động lên tải kết nối/CPU của DB đích cũng như số lượng custom/integration metrics phát sinh trước khi merge vào production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn thu thập log và metric từ container có vòng đời ngắn mà vẫn gắn đúng thông tin service như thế nào?"
+        knowledge: "Hiểu cơ chế Docker/Containerd Autodiscovery và cấu hình Unified Service Tagging (`tags.datadoghq.com/service`, `env`, `version` trên Pod labels/annotations): Agent đọc metadata từ container runtime socket ngay khi container khởi tạo để gắn tag trước khi dữ liệu bị trôi mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn lựa chọn cách triển khai Datadog Agent dạng DaemonSet trên Kubernetes dựa trên đặc điểm cluster ra sao?"
+        knowledge: "Sử dụng Datadog Operator hoặc Helm chart triển khai `DaemonSet` (1 Agent Pod mỗi node) để thu cgroup metrics, đọc file log container cục bộ và mở cổng localhost/hostPort cho APM/DogStatsD, kết hợp cấu hình `tolerations` và resource limits phù hợp loại node trong cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn phân biệt vai trò Agent trên node với những thành phần thu thập metadata cấp cluster của Datadog như thế nào?"
+        knowledge: "Phân tách kiến trúc 2 thành phần trên K8s: `Node Agent` (DaemonSet) thu metric hệ thống, container log và trace tại từng node; `Cluster Agent` (Deployment) làm cầu nối tập trung tới Kubernetes API Server để lấy metadata (labels, HPA, K8s events, Cluster Checks), giảm tải cho API server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn kiểm tra quyền RBAC và khả năng phát hiện workload khi dữ liệu Kubernetes thiếu nhãn hoặc metric như thế nào?"
+        knowledge: "Kiểm tra `ClusterRole`/`ClusterRoleBinding` của Node Agent và Cluster Agent (quyền list/watch pods, nodes, deployments, endpoints), xem log lỗi kết nối tới kubelet/CRI socket hoặc Cluster Agent và dùng lệnh `datadog-agent tagger-list` / `workload-list` để xác minh metadata đã thu được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn xác định ảnh hưởng của node autoscaling và pod rescheduling đến việc nhận diện thực thể trên Datadog ra sao?"
+        knowledge: "Hiểu tính phù du của thực thể K8s: khi Pod chuyển node hoặc node scale up/down, `pod_name` và `host` thay đổi liên tục; cần truy vấn và nhóm dữ liệu theo nhãn logic bền vững (`kube_deployment`, `service`, `env`) thay vì gắn cứng tên Pod hoặc tên node cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn lựa chọn cách gắn tag Kubernetes cluster, namespace, workload và pod sao cho phục vụ lọc dữ liệu như thế nào?"
+        knowledge: "Khai thác tự động gắn tag K8s chuẩn của Datadog (`kube_cluster_name`, `kube_namespace`, `kube_deployment`, `pod_name`) kết hợp `DD_KUBERNETES_POD_LABELS_AS_TAGS` có chọn lọc (chỉ ánh xạ những nhãn low-cardinality cần thiết như `team`, `app` để tránh phình tag)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn kiểm tra trường hợp một pod đã bị xóa nhưng vẫn xuất hiện trong dữ liệu lịch sử như thế nào?"
+        knowledge: "Phân biệt dữ liệu thời gian thực (Live Containers chỉ giữ pod đang chạy hoặc vừa tắt ngắn hạn) với chuỗi thời gian lịch sử trên dashboard/Metrics Explorer (vẫn giữ data point trong suốt thời gian tồn tại trước đó theo retention và TTL của tag cache)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn thiết kế thu thập telemetry từ ứng dụng chạy trên serverless hoặc dịch vụ managed theo giới hạn từng môi trường ra sao?"
+        knowledge: "Hiểu mô hình không có quyền truy cập OS/DaemonSet trên Serverless (AWS Lambda Extension/Forwarder) và Managed PaaS/DB (Cloud Integrations qua API/CloudWatch): tận dụng cloud integration + extension nhẹ trong runtime để đẩy log/trace/metric mà không cần cài Agent truyền thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 28
+        question: "Bạn xác định khác biệt giữa theo dõi máy chủ và theo dõi container khi triển khai microservices như thế nào?"
+        knowledge: "Phân biệt đối tượng giám sát: trên VM truyền thống đơn vị là host (CPU/RAM toàn máy), còn trên container/K8s một node chạy nhiều dịch vụ khác nhau nên phải đọc từ cgroup của từng container (`container.cpu.usage`, `container.memory.working_set`, throttling) gắn theo Pod/workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 29
+        question: "Bạn đánh giá khi nào cần bật thêm runtime metrics cho JVM để hiểu nguyên nhân hiệu năng ứng dụng ra sao?"
+        knowledge: "Nhận diện giá trị bổ sung của `DD_RUNTIME_METRICS_ENABLED=true` trên Java tracer: khi APM báo độ trễ tăng hoặc Pod restart mà CPU container chưa rõ nguyên nhân, JVM runtime metrics (heap used/committed, GC pause time/count, live threads, Metaspace) giúp khoanh vùng ngay lỗi bộ nhớ hoặc GC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 30
+        question: "Bạn tổ chức health check cho chính pipeline thu thập để không nhầm thiếu dữ liệu với dịch vụ khỏe mạnh như thế nào?"
+        knowledge: "Thiết lập tự giám sát pipeline thu thập: dùng Host/Agent Status Monitor (`datadog.agent.up` / `system.cpu.user` no-data alert), theo dõi các metric nội bộ của Agent (`datadog.agent.running`) và cấu hình alert cho tình trạng mất dữ liệu ở những dịch vụ cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 31
+        question: "Bạn xác định dấu hiệu một Agent bị quá tải bởi lượng log tăng đột biến bằng cách nào?"
+        knowledge: "Kiểm tra tài nguyên của container/process Agent (CPU chạm limit, RAM tăng cao do buffer hàng đợi), xem metric/log cảnh báo drop dòng log, độ trễ đọc file tăng ở `datadog-agent status` (mục `Logs Agent` queue/bytes dropped) và khoảng trống log xuất hiện trên Datadog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 32
+        question: "Bạn lựa chọn các mức giảm dữ liệu tại Agent trước khi truyền lên Datadog để bảo vệ băng thông ra sao?"
+        knowledge: "Sử dụng bộ lọc ngay tại nguồn trên Agent: `log_processing_rules` (`exclude_at_match` cho log healthcheck/DEBUG, `mask_sequences` che dữ liệu nhạy cảm), loại trừ container không cần thu (`DD_CONTAINER_EXCLUDE`) và điều chỉnh `metric_filters` trước khi dữ liệu rời node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 33
+        question: "Bạn thiết kế quy trình bàn giao cấu hình Agent và integration khi ứng dụng chuyển sang đội vận hành khác như thế nào?"
+        knowledge: "Chuẩn hóa tài liệu và mã hóa cấu hình (IaC/Helm values, runbook xử lý Agent, danh sách API/App key cần quản lý, các integration check và tag chuẩn đang dùng), đồng thời chuyển giao quyền sở hữu monitor/dashboard và kênh nhận cảnh báo sang nhóm mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Metrics, Aggregation, Cardinality và phân tích hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn giải thích sự khác nhau giữa gauge, count, rate và distribution khi gửi metric lên Datadog như thế nào?"
+        knowledge: "Nắm 4 kiểu metric cốt lõi của Datadog/DogStatsD: `gauge` lưu giá trị cuối cùng tại mỗi interval; `count` cộng dồn tổng sự kiện trong interval; `rate` chia giá trị theo giây; `distribution` gửi phân bố mẫu thô lên server để tính phân vị (p50/p95/p99) chính xác xuyên mọi tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn loại metric phù hợp để đo số request, số job đang chạy và thời lượng xử lý ra sao?"
+        knowledge: "Ánh xạ đúng ngữ nghĩa: dùng `count`/`rate` cho số lượng request phát sinh, `gauge` cho số job/kết nối đang hoạt động tại thời điểm đo, và `distribution` (thay cho histogram cục bộ từng host) để tính chính xác phân vị độ trễ tổng thể toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt metric hệ thống với business metric khi thiết kế bộ chỉ số theo dõi nghiệp vụ như thế nào?"
+        knowledge: "Tách biệt hai tầng đo lường: metric hạ tầng/runtime phản ánh sức khỏe kỹ thuật (CPU, RAM, GC, thread pool); business metric (như số đơn hàng thanh toán thành công, giá trị giỏ hàng, tỷ lệ duyệt giao dịch) gửi qua DogStatsD/OTel giúp phát hiện sự cố logic dù hệ thống không báo lỗi 5xx."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ý nghĩa của các phép aggregate theo thời gian và theo nhóm tag trong một truy vấn metric ra sao?"
+        knowledge: "Hiểu hai trục tổng hợp trong Datadog Metric Query (`<agg>:<metric>{<scope>} by {<tags>}.rollup(<method>, <interval>)`): Space Aggregation (`by {service}` dùng `sum`/`avg`/`max` gộp giữa nhiều host/pod) và Time Aggregation (`rollup` gộp các điểm theo khung thời gian hiển thị)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chọn sum, avg, min, max hoặc percentiles theo câu hỏi vận hành nào?"
+        knowledge: "Chọn toán tử space aggregation khớp mục tiêu: `sum` cho tổng lưu lượng/lỗi (count/rate), `avg` cho mức sử dụng trung bình giữa các replica, `max` để bắt điểm nóng đơn lẻ (như CPU 1 Pod bị nghẽn), và `p95`/`p99` trên `distribution` cho SLA độ trễ người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng truy vấn so sánh CPU, bộ nhớ và I/O giữa nhiều host thuộc cùng dịch vụ như thế nào?"
+        knowledge: "Dùng mệnh đề `by {host}` hoặc `by {pod_name}` trong phạm vi `{service:<name>, env:<env>}` (ưu tiên không gian `max` hoặc `avg` tùy chiều đo) để vẽ nhiều đường tách biệt theo từng thực thể nhằm phát hiện instance chạy lệch chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn nhận diện lý do trung bình CPU của cụm che giấu một instance đang quá tải ra sao?"
+        knowledge: "Nhận thức nhược điểm của `avg:system.cpu.user{service:api}`: nếu 1 trên 20 instance chạm 100% CPU (do lệch tải LB hoặc deadlock) còn 19 máy chạy 10%, trung bình chỉ hiện ~14.5%; cần dùng `max:` hoặc `by {host}`/toplist để lộ phần tử quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tính tỷ lệ lỗi từ counter thành công và thất bại mà tránh nhầm giữa số tích lũy với tốc độ như thế nào?"
+        knowledge: "Hiểu cách dùng phép toán trên `count`/`rate` trong Datadog (`(sum:app.requests.errors{...}.as_rate() / sum:app.requests.total{...}.as_rate()) * 100` hoặc `.as_count()` đồng bộ hai vế): bảo đảm tử số và mẫu số dùng chung khoảng rollup và không chia tỷ lệ trên mẫu số quá nhỏ bằng `clamp_min` hoặc ngưỡng tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra dữ liệu metric có khoảng trống do mất kết nối Agent hay do không phát sinh sự kiện ra sao?"
+        knowledge: "Đối chiếu đồng thời với heartbeat của Agent (`datadog.agent.up` hoặc `system.uptime` tại host đó): nếu cả metric hệ thống nền cũng đứt quãng thì do Agent mất kết nối/tắt; nếu metric nền vẫn đều đặn thì chỉ là lưu lượng ứng dụng/sự kiện nghiệp vụ bằng 0 (không phát sinh `count`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định khi nào cần dùng metric có interval thích hợp để tránh nhiễu trong biểu đồ ra sao?"
+        knowledge: "Hiểu tương tác giữa tần suất đẩy (DogStatsD flush 10s, Agent check 15s) với cửa sổ `.rollup()` và `moving_rollup`: khoảng rollup quá ngắn gần bằng flush interval dễ tạo răng cưa hoặc khe hở giả, còn rollup vừa phải giúp làm mượt xu hướng mà không mất spike."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt tốc độ thay đổi metric với giá trị hiện tại khi chọn truy vấn để tạo cảnh báo như thế nào?"
+        knowledge: "Phân biệt `Change/Rate of change` (đột biến tức thời tăng vọt lỗi hoặc tụt dung lượng đĩa nhanh bất thường qua `diff`/`rate`) với `Threshold` trên giá trị tuyệt đối hiện tại (lỗi vượt SLA hoặc đĩa còn dưới 10%)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá tác động của rollup và độ phân giải dữ liệu lịch sử tới việc xem lại một đợt lỗi ngắn ra sao?"
+        knowledge: "Nhận thức cơ chế giảm độ phân giải theo thời gian (rollup tự động của TSDB khi xem cửa sổ tuần/tháng): phép `avg` rollup qua 1 giờ sẽ làm phẳng hoàn toàn một spike 30 giây; khi điều tra sự cố cũ cần phóng to đúng khung 15–60 phút hoặc xem `.rollup(max, ...)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sử dụng Metrics Explorer để xác định metric có tồn tại và những tag nào đang gắn với nó như thế nào?"
+        knowledge: "Khai thác Metrics Explorer và Metrics Summary trong Datadog: tìm chính xác tên metric, xem đơn vị/type, danh sách toàn bộ tag keys/values đang nhận, số lượng `distinct metrics`/active time series và thử nghiệm nhanh các phép aggregate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra tên metric và đơn vị đo khi dữ liệu do nhiều nhóm gửi lên không nhất quán ra sao?"
+        knowledge: "Rà soát trong Metrics Summary: phát hiện tình trạng hai dịch vụ gửi cùng khái niệm dưới hai tên khác nhau hoặc lệch đơn vị (ms vs s, bytes vs MB); chỉnh sửa metadata đơn vị trong Metrics Summary làm giải pháp tạm và chuẩn hóa lại ở tầng code/DogStatsD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế custom metric cho một chỉ số nghiệp vụ mà không tạo một chuỗi riêng cho mỗi giao dịch như thế nào?"
+        knowledge: "Áp dụng kỷ luật low-cardinality cho tags của custom metric: giữ các chiều phân loại hữu hạn (`status`, `payment_gateway`, `plan_tier`, `region`), tuyệt đối không đưa `transaction_id`, `order_id` hay `user_id` vào tag của metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân tích tác động của số tổ hợp tag đến cardinality và chi phí custom metrics như thế nào?"
+        knowledge: "Hiểu cơ chế tính phí Custom Metrics của Datadog: mỗi tổ hợp duy nhất của `metric_name + tập tag values` được tính là một custom metric riêng; thêm một tag có 100 giá trị vào metric hiện có sẽ nhân chi phí và bộ nhớ lên 100 lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn lựa chọn các chiều tag cần giữ để có thể phân tích theo service, region hoặc tenant ra sao?"
+        knowledge: "Sử dụng tính năng `Metrics without Limits` (Tags Configuration trên Datadog) hoặc lọc tại nguồn để chỉ giữ lại các chiều tag thực sự có mặt trong dashboard/monitor (`env`, `service`, `region`, `tier`), loại bỏ `pod_name`/`host` ở những metric không cần soi chi tiết cấp instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn kiểm tra vì sao một metric xuất hiện trên host nhưng không xuất hiện khi lọc theo service như thế nào?"
+        knowledge: "Xác minh chuỗi gắn tag tự động (Origin Detection & Unified Service Tagging): kiểm tra xem ứng dụng có gắn `DD_SERVICE`/`tags.datadoghq.com/service` hay truyền qua DogStatsD global tags, và kiểm tra Agent có nhận diện đúng PID/container ID gửi UDP packet lên cổng 8125 không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sử dụng tag filtering và group-by để tìm một khu vực gây lỗi mà không phải xem từng host ra sao?"
+        knowledge: "Vận dụng phân nhóm đa chiều theo cấp hạ tầng (`by {availability-zone}`, `by {region}`, `by {kube_cluster_name}`, `by {version}`) trên truy vấn lỗi/độ trễ để khoanh vùng nhanh sự cố thuộc về một AZ, một vùng hay một bản phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn phân biệt metric chưa được instrument với metric bị bỏ do cấu hình thu thập bằng cách nào?"
+        knowledge: "Kiểm tra từ nguồn ra ngoài: xác nhận trong code/endpoint ứng dụng có phát sinh metric hoặc DogStatsD counter có tăng không, đối chiếu `datadog-agent status` (mục DogStatsD packets/checks received vs dropped) và kiểm tra rule `metric_filters` hay giới hạn cấu hình trên Agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn xác định khi nào nên tổng hợp metric trước khi gửi nhằm giảm chi phí nhưng vẫn giữ khả năng điều tra ra sao?"
+        knowledge: "Hiểu cơ chế `dogstatsd_mapper_profiles` / flush aggregation của Agent và `Metrics without Limits` (chỉ ingest các tag tổ hợp cần query): loại bỏ các tag biến thiên theo instance (`host`, `pod`) khi chỉ cần theo dõi tổng thể cấp `service` và `env`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn lựa chọn metric distribution cho bài toán phân vị latency qua nhiều instance dựa trên yêu cầu nào?"
+        knowledge: "Hiểu lý do toán học của `Datadog Distribution`: histogram phía client không thể cộng hợp chính xác p95/p99 qua nhiều container/host; `distribution` gửi t-digest sketch lên backend giúp tính chính xác phân vị toàn cục trên mọi lát cắt tag (`by {region, endpoint}`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn phân biệt độ trễ p95 của từng host với p95 tổng thể của service khi đánh giá trải nghiệm người dùng như thế nào?"
+        knowledge: "Nhận thức sai số khi lấy trung bình hoặc max của các p95 cục bộ từng host (đặc biệt khi lưu lượng không đều giữa các host); phải dùng metric kiểu `distribution` hoặc APM trace metrics để tính p95 gộp trên toàn tập request thực tế của service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn xác định tác động của sampling hoặc giới hạn thu thập đến sự tin cậy của metric nghiệp vụ ra sao?"
+        knowledge: "Đánh giá sai lệch thống kê: các metric nghiệp vụ cốt lõi (doanh thu, số giao dịch, lỗi thanh toán) không được áp dụng sample rate quá thấp (hoặc phải truyền đúng `sample_rate` trong DogStatsD để Agent nhân bù), và phải tách biệt với APM trace sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn kết hợp metric với sự kiện triển khai để xác định thời điểm chất lượng dịch vụ bắt đầu thay đổi như thế nào?"
+        knowledge: "Sử dụng Event Overlay (deploy events từ CI/CD hoặc thay đổi `version` tag) trực tiếp trên biểu đồ Time Series để đối chiếu ngay mốc thời gian phát hành với thời điểm lỗi/latency/CPU bắt đầu chệch khỏi baseline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn kiểm tra sai lệch đồng hồ hoặc tần suất gửi khi biểu đồ metric có điểm dữ liệu bất thường ra sao?"
+        knowledge: "Kiểm tra trạng thái đồng bộ NTP trên host gửi metric, xác minh flush interval của DogStatsD/check có bị kẹt hoặc gửi dồn (burst), và đối chiếu xem gai bất thường xuất hiện ở một host duy nhất hay đồng loạt toàn bộ cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn thiết kế dashboard theo dõi xu hướng dung lượng hoặc hàng đợi từ metric phù hợp như thế nào?"
+        knowledge: "Chọn metric `gauge` phản ánh tồn đọng hiện tại (disk free %, Kafka consumer lag, DB active connections, queue depth) kết hợp `forecast` hoặc `rate` tăng trưởng theo tuần/tháng để nhìn rõ xu hướng tiệm cận trần tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn xác định những chỉ số saturation cần ưu tiên khi ứng dụng chậm nhưng CPU vẫn thấp ra sao?"
+        knowledge: "Kiểm tra ngay các nút nghẽn phi-CPU theo mô hình USE: container CPU throttling (cgroup), thread pool queue/active ratio, DB connection pool pending acquisitions, disk I/O wait/queue depth, GC pause time và TCP socket/conntrack saturation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chiến lược Tagging và Unified Service Tagging"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn nhãn env, service và version theo quy ước unified service tagging của Datadog như thế nào?"
+        knowledge: "Nắm chuẩn Unified Service Tagging gồm 3 khóa bắt buộc: `env` (môi trường như `prod`, `staging`), `service` (tên logic thống nhất của ứng dụng), và `version` (mã bản build/Git SHA), được cấu hình đồng bộ qua biến môi trường `DD_ENV`, `DD_SERVICE`, `DD_VERSION` và K8s labels `tags.datadoghq.com/*`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra cùng một service bị tách thành nhiều tên trên Datadog do tag không nhất quán ra sao?"
+        knowledge: "Rà soát sự sai lệch giữa các nguồn (ví dụ container K8s gắn `service:order-api`, JVM tracer đặt `DD_SERVICE=order-service`, log pipeline trích xuất `service:OrderAPI`): đối chiếu trên Service Catalog, Metrics Explorer và Logs facets để hợp nhất về đúng một giá trị chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế chiến lược tag chung cho host, container, logs và traces để có thể tương quan dữ liệu như thế nào?"
+        knowledge: "Áp dụng kế thừa metadata từ trên xuống: tầng hạ tầng cung cấp `env`, `region`, `cluster`, `team`; tầng Pod/Container khai báo `tags.datadoghq.com/{env,service,version}` để Agent tự động tiêm đồng bộ vào cả container metrics, stdout logs và APM traces."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt tag gắn tại Agent với attribute do ứng dụng gửi theo từng telemetry event ra sao?"
+        knowledge: "Phân biệt phạm vi áp dụng: `Agent-level tags` (host tags, K8s pod labels) mô tả môi trường/thực thể chạy cố định cho mọi dữ liệu đi qua Agent; `Event-level attributes/tags` do SDK gắn theo từng request/log (`http.status_code`, `tenant_id`, `error.type`) mang ngữ cảnh động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định những tag nào có thể thay đổi thường xuyên và có nguy cơ làm tăng cardinality ra sao?"
+        knowledge: "Nhận diện các thuộc tính churn cao: `pod_name` (đổi mỗi lần deploy/scale), `request_id`, `trace_id`, `user_id`, `ip`, `url` đầy đủ; cần giữ chúng ở Logs/Traces facets hoặc span tags thay vì đưa thành tag mặc định trên mọi custom metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá rủi ro gắn user ID, session ID hoặc URL đầy đủ vào mọi metric như thế nào?"
+        knowledge: "Phân tích hậu quả kép: gây bùng nổ số lượng custom metrics khiến hóa đơn Datadog tăng vọt, làm chậm truy vấn/render biểu đồ và có nguy cơ rò rỉ thông tin nhận dạng cá nhân (PII) hoặc token nằm trên URL vào hệ thống metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát quy ước tag theo team, cost center và environment để hỗ trợ phân bổ trách nhiệm ra sao?"
+        knowledge: "Gắn các tag quản trị bắt buộc (`team`, `owner`, `cost_center`, `env`) ở cấp Kubernetes Namespace/Deployment và cloud resource để tự động hóa phân tuyến cảnh báo (monitor routing), lọc dashboard theo team và tách báo cáo chi phí chargeback/showback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức kiểm tra chất lượng tag trong CI/CD hoặc khi nhận bàn giao dịch vụ như thế nào?"
+        knowledge: "Tích hợp chính sách kiểm định tự động (Policy-as-Code bằng OPA/Conftest trên Helm/K8s manifests) bắt buộc có đủ `tags.datadoghq.com/{env,service,version}` và `team`, kèm smoke test trên staging xác nhận tín hiệu metric/log/trace xuất hiện đúng tag trước khi lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý việc đổi tên service khi các dashboard và monitor cũ vẫn tham chiếu tên trước đó như thế nào?"
+        knowledge: "Thực hiện kế hoạch chuyển đổi an toàn: tìm toàn bộ monitor/dashboard/SLO đang tham chiếu `service:<old_name>` qua Datadog API/Terraform, cập nhật truy vấn hỗ trợ cả hai tên (`service IN (old, new)`) trong giai đoạn chuyển tiếp rồi mới dọn tên cũ sau khi bản mới ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định mức độ chi tiết tag tối thiểu để phục vụ điều tra đa vùng nhưng không tạo chi phí quá lớn như thế nào?"
+        knowledge: "Chọn tập tag cân bằng tối thiểu: `env`, `service`, `version`, `region`/`availability-zone`, `team` ở cấp metric/monitor (đủ khoanh vùng theo vùng và bản phát hành), còn chi tiết từng khách hàng (`tenant_id`, `user_id`) đẩy vào APM span tags và Logs facets."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Log Management: Thu thập, Pipeline, Parsing và Indexing"
+    questions:
+      - index: 0
+        question: "Bạn mô tả luồng thu thập log từ ứng dụng qua Agent hoặc pipeline đến hệ thống tìm kiếm Datadog như thế nào?"
+        knowledge: "Nắm đường đi của log trên Datadog: ứng dụng ghi stdout/file -> Datadog Agent thu thập, áp quy tắc lọc/mask tại node -> đẩy tới Datadog Log Intake -> đi qua Log Pipelines (Grok parser, Remapper, Processor) -> tạo metric/lưu trữ hoặc đánh index tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn phương án thu log từ file, stdout container hoặc tích hợp cloud theo điều kiện vận hành ra sao?"
+        knowledge: "Chọn đúng nguồn thu theo hạ tầng: container/K8s ưu tiên đọc `stdout/stderr` qua CRI/Docker socket của Agent; VM chạy dịch vụ truyền thống đọc từ file log qua `conf.d` (kèm multi-line rules); dịch vụ managed cloud (ALB, CloudTrail, RDS) thu qua Cloud Integration hoặc Lambda Forwarder."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế structured logging để các trường thời gian, severity, service và request ID có thể tìm kiếm như thế nào?"
+        knowledge: "Sử dụng JSON logging chuẩn với các khóa chuẩn hóa (`timestamp`, `status`/`level`, `service`, `dd.trace_id`, `request_id`, `message`): Datadog tự động parse JSON thành thuộc tính (attributes) mà không cần viết Grok parser phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định các bước parsing log văn bản để trích xuất status code, endpoint và thời lượng ra sao?"
+        knowledge: "Vận dụng `Grok Parser` trong Datadog Log Pipeline: viết rule khớp mẫu dòng text thô (ví dụ access log Nginx/legacy Java), chuyển kết quả trích xuất thành kiểu số/thời lượng chuẩn rồi dùng `Status Remapper`, `URL Parser` và `Measure` để thống kê được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra một log pipeline có parse timestamp chính xác trong các múi giờ khác nhau bằng cách nào?"
+        knowledge: "Sử dụng `Date Remapper` chỉ định đúng trường nguồn và định dạng thời gian (kèm timezone/offset nếu log không dùng UTC), rồi kiểm tra trên Log Explorer bằng cách đối chiếu giá trị timestamp gốc bên trong payload với dấu thời gian hiển thị của sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt log ingestion với log indexing và ảnh hưởng của từng bước lên khả năng tìm kiếm ra sao?"
+        knowledge: "Hiểu mô hình `Logging without Limits` của Datadog: `Ingestion` thu nhận 100% log qua pipeline (đủ để xem Live Tail, tạo log-based metrics và đẩy vào Archive giá rẻ); `Indexing` quyết định tập log nào được đưa vào chỉ mục tìm kiếm nhanh theo ngày giữ dữ liệu (retention) và tính phí theo số lượng sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn log nào cần được index để phục vụ điều tra thường xuyên và log nào chỉ cần lưu trữ dài hạn như thế nào?"
+        knowledge: "Thiết kế chiến lược Index Filters phân tầng: giữ index cho mọi log `WARN`/`ERROR`, log bảo mật/audit và giao dịch trọng yếu; dùng Exclusion Filter loại khỏi index các log `INFO`/`DEBUG` nhiễu hoặc health-check trong khi vẫn đẩy toàn bộ xuống S3/GCS Archive và bật Rehydration khi cần điều tra lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế exclusion filter dựa trên giá trị điều tra mà tránh loại mất những log lỗi hiếm gặp ra sao?"
+        knowledge: "Áp dụng điều kiện phủ định an toàn trong Exclusion Filter: chỉ loại bỏ theo tỷ lệ phần trăm đối với các bản ghi xác định rõ là thành công và tần suất cao (ví dụ `status:info` từ `/health` hoặc `http.status_code:200`), luôn đảm bảo `status:(error OR warn)` được giữ 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá rủi ro sampling log truy cập khiến không thể tái hiện một giao dịch cụ thể như thế nào?"
+        knowledge: "Nhận thức hạn chế của sampling ngẫu nhiên trên access log: có thể xóa mất đúng dòng log biên của một giao dịch khiếu nại từ khách hàng; giải pháp là đẩy 100% raw logs vào Log Archive trước khi exclusion khỏi Index, hoặc giữ log cho các endpoint tài chính/xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra vì sao Agent thu được log nhưng log không xuất hiện trong kết quả tìm kiếm đã lọc ra sao?"
+        knowledge: "Kiểm tra theo 4 điểm: log có xuất hiện trên `Live Tail` không (nếu có mà không có trong Search thì do Index Exclusion Filter chặn), trường `service`/`env` sau Remapper có bị ghi sai khiến truy vấn lọc trượt không, timestamp có bị parse lệch giờ tương lai/quá khứ không, và hạn mức quota ngày của Index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng Live Tail và tìm kiếm log lịch sử cho những mục tiêu điều tra khác nhau như thế nào?"
+        knowledge: "Phân biệt hai công cụ trên Log Explorer: `Live Tail` xem dòng log truyền trực tiếp gần thời gian thực trước khi vào Index (hữu ích khi kiểm thử pipeline mới, debug triển khai tức thì); `Indexed Log Search` hỗ trợ tổng hợp, đếm facet, vẽ biểu đồ và truy xuất sự cố trong quá khứ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn các facet và measure từ log attribute để hỗ trợ phân tích nhanh như thế nào?"
+        knowledge: "Phân biệt `Facet` (các thuộc tính phân loại rời rạc như `http.status_code`, `error.kind`, `tenant_id` dùng để lọc và nhóm top values) với `Measure` (giá trị số định lượng như `duration`, `db.rows` dùng cho phép tính tổng, trung bình, p99 trên Log Analytics)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xây dựng truy vấn tìm tất cả log ERROR của một service trong khoảng thời gian triển khai ra sao?"
+        knowledge: "Kết hợp thanh bộ lọc Log Explorer với cú pháp chuẩn (`env:prod service:order-api status:error @version:1.2.3`) và khóa chính xác cửa sổ thời gian xung quanh marker deploy để lọc gọn các ngoại lệ phát sinh trên phiên bản mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lọc log theo trace ID, host, pod và version để khoanh vùng sự cố như thế nào?"
+        knowledge: "Tận dụng bộ tag chuẩn và facet tự động: tra cứu theo `@dd.trace_id:<id>` để gom mọi dòng log của một request đa dịch vụ, hoặc thu hẹp theo `host:<name>`, `pod_name:<pod>`, `version:<ver>` để xác định lỗi cô lập trên một thực thể hay toàn bộ bản phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra nguyên nhân trường severity không được chuẩn hóa nên log lỗi không nằm trong bộ lọc mong đợi ra sao?"
+        knowledge: "Kiểm tra `Status Remapper` trong Log Pipeline: nếu ứng dụng ghi mức độ ở trường tên riêng (như `log_level: 'ERR'` hay `severity: 'FATAL'`) mà pipeline chưa map trường đó vào chuẩn `status` của Datadog, toàn bộ bản ghi sẽ rơi vào mặc định `INFO` và trượt bộ lọc `status:error`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế log pipeline để biến đổi trường nhạy cảm trước khi dữ liệu được lưu hoặc index như thế nào?"
+        knowledge: "Áp dụng chuỗi bảo vệ nhiều lớp: ưu tiên che/xóa ngay tại Datadog Agent (`log_processing_rules` type `mask_sequences`) trước khi dữ liệu rời mạng nội bộ, và bổ sung `String Builder`/`Category`/`Sensitive Data Scanner` trên Datadog Pipeline để phát hiện và che giấu sót lọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xác định dữ liệu nào phải redaction như token, mật khẩu, email hoặc số định danh trước khi đưa lên Datadog ra sao?"
+        knowledge: "Lập danh mục phân loại dữ liệu nhạy cảm theo chính sách bảo mật và tuân thủ (PCI-DSS, GDPR): khóa xác thực (`Bearer`, API key, `Set-Cookie`), mật khẩu/bí mật, số thẻ tín dụng, CCCD, email/SĐT người dùng; đảm bảo quét và thay thế bằng chuỗi hash hoặc `[REDACTED]`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn tổ chức retention theo mức độ quan trọng của log và yêu cầu tuân thủ như thế nào?"
+        knowledge: "Thiết lập nhiều Log Index với thời gian retention khác nhau: ví dụ `security-audit` index giữ 30–90 ngày (hoặc đẩy Archive giữ 1–7 năm), `prod-errors` giữ 15–30 ngày, `prod-access-sampled` và `staging` giữ 3–7 ngày để cân đối tuân thủ và chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn đánh giá khả năng lưu trữ, khôi phục hoặc truy vấn lại log cũ theo gói tính năng đang sử dụng ra sao?"
+        knowledge: "Hiểu cơ chế `Log Archives` + `Log Rehydration` (và `Flex Logs` tùy gói): log sau thời gian retention của Index vẫn nằm trên object storage của khách hàng; khi cần điều tra sự cố cũ vượt hạn Index, tạo job Rehydrate đúng khung thời gian và truy vấn lọc hẹp để tránh tốn chi phí đọc lại thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn phát hiện log tăng đột biến do vòng lặp retry hoặc thay đổi mức log bằng những chỉ số nào?"
+        knowledge: "Giám sát metric sử dụng log của chính Datadog (`datadog.estimated_usage.logs.ingested_bytes`, `ingested_events` nhóm theo `service` và `status`) hoặc tạo log-based metric/anomaly monitor phát hiện tăng đột biến lưu lượng log theo từng microservice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn thiết kế cảnh báo dựa trên số lượng log lỗi mà tránh bị nhiễu khi lưu lượng tổng tăng mạnh ra sao?"
+        knowledge: "Tránh đặt ngưỡng tĩnh tuyệt đối chỉ đếm số dòng ERROR; thay vào đó dùng Log Monitor kết hợp với tỷ lệ (tạo log-based metric cho tổng log/lỗi hoặc chia cho tổng request từ APM/metrics) hoặc dùng Anomaly detection với điều kiện cửa sổ đánh giá đủ dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn phân biệt log không xuất hiện do ứng dụng không ghi với log bị chặn trong pipeline bằng cách nào?"
+        knowledge: "Kiểm tra lần lượt từ nguồn đến đích: xem trực tiếp `stdout`/file trên máy chủ (xác nhận app có ghi), xem `datadog-agent status` (`BytesSent` vs `exclude_at_match`), rồi xem Datadog `Live Tail` (nếu có ở Live Tail nhưng mất ở Index thì do Exclusion Filter hoặc lỗi Remapper)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn kiểm tra log duplication khi cùng một container được thu bởi nhiều agent hoặc nhiều nguồn như thế nào?"
+        knowledge: "Rà soát cấu hình thu thập trùng lặp: kiểm tra xem có vừa gắn annotation thu log container `stdout` vừa cấu hình đọc file log mount ra volume hay chạy cả FluentBit/Vector lẫn Datadog Agent cùng đẩy vào Log Intake hay không; đối chiếu `host`/`source`/`dd_source` trên các bản ghi trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sử dụng pattern hoặc grouping của log để tìm lỗi mới xuất hiện sau một release ra sao?"
+        knowledge: "Khai thác chế độ xem `Patterns` và `Group by` (theo `@error.kind` hoặc `@logger.name`) trên Datadog Log Explorer: tự động gom hàng triệu dòng log thành các mẫu câu đại diện kèm so sánh tần suất với phiên bản trước để phát hiện mẫu lỗi hoàn toàn mới sau deploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn xây dựng quy trình điều tra một lỗi 500 từ log proxy đến log ứng dụng và database như thế nào?"
+        knowledge: "Theo dấu request qua các tầng log trong Datadog: lọc lỗi 500 tại edge/ingress log -> lấy `trace_id` hoặc `request_id` -> mở rộng bộ lọc bỏ `service:ingress` giữ nguyên `trace_id` để xem stack trace ứng dụng Java và truy vấn DB/upstream timeout liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn đánh giá vì sao một thông báo lỗi trong log chưa đủ để kết luận nguyên nhân gốc ra sao?"
+        knowledge: "Nhận thức góc nhìn cục bộ của một dòng log lỗi (ví dụ `Read timed out` ở service A chỉ là triệu chứng hậu quả của service B bị GC pause hoặc DB lock): luôn cần đối chiếu thêm APM trace waterfall, CPU/memory/pool metrics và log của dịch vụ đích trước khi kết luận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn kết hợp log với chỉ số CPU, memory hoặc queue depth để bác bỏ giả thuyết quá tải như thế nào?"
+        knowledge: "Dùng tính năng tương quan trong ngữ cảnh sự cố (View in Context / Correlation tab bên cạnh log entry): xem biểu đồ CPU, RAM và độ sâu queue của đúng `host`/`pod` tại thời điểm log lỗi xuất hiện; nếu tài nguyên còn rất rảnh thì bác bỏ giả thuyết quá tải phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn xác định các trường correlation cần có để liên kết logs với APM traces ra sao?"
+        knowledge: "Đảm bảo chuẩn tên trường Datadog Log-Trace Correlation: `dd.trace_id`, `dd.span_id`, `dd.service`, `dd.env`, `dd.version` (được `dd-trace-java` tự động tiêm vào MDC khi bật `DD_LOGS_INJECTION=true` hoặc qua OTel bridge) kèm `Trace ID Remapper` trong Log Pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 28
+        question: "Bạn thiết kế log pipeline hỗ trợ nhiều ngôn ngữ ứng dụng mà vẫn thống nhất các trường chính như thế nào?"
+        knowledge: "Áp dụng chuẩn trường chung ở tầng Log Pipeline: tách các nhánh pipeline theo `source` (`java`, `nodejs`, `go`, `nginx`) để parse đặc thù từng ngôn ngữ, rồi dùng `Attribute Remapper`, `Status Remapper`, `Service Remapper` và `Trace Remapper` chuẩn hóa về cùng bộ facet Datadog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 29
+        question: "Bạn phân tích trường hợp log có timestamp đúng nhưng xuất hiện trễ nhiều phút so với thời điểm sự kiện như thế nào?"
+        knowledge: "Phân biệt `timestamp` sự kiện (từ `Date Remapper`) với thời gian ingest thực tế: độ trễ xuất hiện thường do Agent bị backlog đọc file khi burst log lớn, lỗi retry mạng tới Datadog intake, hoặc độ trễ từ AWS CloudWatch/Lambda integration trước khi vào pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 30
+        question: "Bạn chọn ngưỡng và mức lấy mẫu log để vừa giữ khả năng xử lý sự cố vừa kiểm soát chi phí như thế nào?"
+        knowledge: "Áp dụng chiến lược giữ chọn lọc theo rủi ro: giữ 100% log `ERROR`/`WARN` và log luồng thanh toán/bảo mật; áp dụng Exclusion/Sampling (ví dụ chỉ index 5–10%) cho log `INFO` truy cập lặp lại cao và xuất thẳng raw volume vào Archive để giữ nguyên khả năng khôi phục khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Datadog APM, Distributed Tracing và Profiling"
+    questions:
+      - index: 0
+        question: "Bạn giải thích APM của Datadog mô hình hóa service, trace và span để theo dõi một request như thế nào?"
+        knowledge: "Nắm mô hình phân cấp APM: `Trace` biểu diễn toàn bộ một giao dịch phân tán; `Span` là một đơn vị công việc có `service`, `name` (operation), `resource` (endpoint/SQL) và thời lượng; mỗi ranh giới service tạo ra Service Entry Span để tính RED metrics và dựng Service Map."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các service cần đưa vào APM trước tiên từ kiến trúc phụ thuộc ứng dụng ra sao?"
+        knowledge: "Ưu tiên theo đường đi quan trọng (critical path): bật APM cho API Gateway/Edge và các service lõi xử lý luồng doanh thu hoặc điểm nghẽn cao trước, bảo đảm context propagation xuyên qua chúng rồi mở rộng dần xuống các downstream service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn thư viện tracing hoặc auto-instrumentation thích hợp cho Java/Spring Boot theo khả năng phiên bản như thế nào?"
+        knowledge: "Nắm cơ chế gắn `-javaagent:dd-java-agent.jar` (hỗ trợ rộng rãi Spring Boot, Servlet, WebFlux, JDBC, Kafka, Redis, RestTemplate/WebClient) đối chiếu với bảng tương thích JDK/framework và cấu hình thông qua `DD_*` environment variables."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cấu hình tên service, environment và version trong tracer để liên kết deployment với trace ra sao?"
+        knowledge: "Thiết lập Unified Service Tagging cho `dd-trace-java` qua `DD_SERVICE`, `DD_ENV`, `DD_VERSION` (truyền từ K8s Downward API/Pod labels) để Datadog Deployment Tracking tự động tách phiên bản, tính hồi quy error/latency sau mỗi lần phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra một ứng dụng đã bật APM nhưng không xuất hiện trên trang service của Datadog bằng cách nào?"
+        knowledge: "Kiểm tra tuần tự chuỗi truyền APM: xác nhận `dd-java-agent` đã nạp lúc startup JVM -> kiểm tra ứng dụng đã nhận traffic thực tế chưa -> kiểm tra kết nối tới Trace Agent (`DD_AGENT_HOST`:8126 hoặc UDS) -> kiểm tra `datadog-agent status` mục APM Agent xem có nhận và gửi được spans không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt lỗi tracer không khởi tạo với lỗi Agent không nhận hoặc không gửi trace như thế nào?"
+        knowledge: "Đối chiếu hai đầu log và status: xem log khởi động ứng dụng hoặc bật `DD_TRACE_DEBUG=true` xem tracer có khởi tạo và báo lỗi connect tới 8126 không; rồi kiểm tra `datadog-agent status` (mục `APM Agent`) xem `Traces received` và `Traces sent` hay lỗi gửi lên Datadog intake."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn mô tả cách trace context được truyền khi một request HTTP đi qua nhiều dịch vụ ra sao?"
+        knowledge: "Hiểu cơ chế inject/extract headers của tracer: HTTP client ở service nguồn tự động tiêm headers mang `trace_id`, `parent_id` và `sampling_priority` (chuẩn Datadog `x-datadog-*` hoặc W3C `traceparent`) vào request; server đích đọc để nối tiếp trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra một downstream service tạo trace mới thay vì nối vào trace upstream bằng những dấu hiệu nào?"
+        knowledge: "Nhận diện dấu hiệu đứt gãy trên Trace View: trace upstream dừng ở client span mà không thấy server span của downstream bên dưới, trong khi downstream tự sinh trace riêng với `root span` mới; kiểm tra HTTP headers qua proxy/gateway có bị tước bỏ hoặc lệch định dạng propagation không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn định dạng propagation tương thích khi hệ thống kết hợp Datadog tracer với OpenTelemetry như thế nào?"
+        knowledge: "Sử dụng cấu hình đa chuẩn `DD_TRACE_PROPAGATION_STYLE` (hỗ trợ `tracecontext` chuẩn W3C song song với `datadog` hoặc `b3multi`): bảo đảm service dùng `dd-java-agent` và service dùng OpenTelemetry SDK/Envoy đều hiểu và truyền tiếp cùng một trace context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra trace bị đứt khi đi qua message broker hoặc tác vụ bất đồng bộ như thế nào?"
+        knowledge: "Xác nhận việc truyền context qua `Kafka`/`RabbitMQ` message headers và ranh giới thread trong Java (`CompletableFuture`, `@Async`, Reactor): kiểm tra tracer hỗ trợ tự động loại thư viện/executor đó hay cần kích hoạt scope/context continuation hoặc dùng `dd-trace-api` bọc thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn giải thích sự khác nhau giữa root span, child span và service entry span qua một request ra sao?"
+        knowledge: "Phân biệt 3 vai trò trong Datadog APM: `Root span` là span đầu tiên của toàn bộ trace không có parent; `Child span` là các thao tác con bên trong; `Service entry span` là span đầu tiên khi request bước vào mỗi microservice riêng biệt (nơi Datadog tính RED metrics và Deployment Tracking cho service đó)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định span nào đang đóng góp nhiều nhất vào latency end-to-end bằng cách đọc waterfall view như thế nào?"
+        knowledge: "Đọc biểu đồ Flame Graph / Waterfall View kết hợp bảng `Execution Time Breakdown`: tìm các span nằm trên đường găng (critical path) có tổng thời gian tự thân hoặc thời gian chờ kéo dài chiếm phần lớn tổng duration của root span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt thời gian thực thi bên trong service với thời gian chờ một dịch vụ downstream như thế nào?"
+        knowledge: "Dựa vào chỉ số `Self time` (thời gian bản thân span đó chạy không tính các child span bên dưới) và phân tách theo dịch vụ trong Trace Summary: `Self time` cao chỉ ra CPU/lock/logic nội bộ hoặc khoảng trống chưa instrument; thời gian nằm ở child span `CLIENT`/DB chỉ ra nghẽn downstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định nguyên nhân thời lượng trace tăng do nhiều lời gọi nối tiếp hoặc retry qua các span ra sao?"
+        knowledge: "Nhận diện mẫu hình trên Waterfall View: hàng loạt span ngắn lặp lại nối đuôi nhau theo bậc thang (N+1 query tới DB hoặc vòng lặp gọi API) hoặc các cặp span lỗi nối tiếp nhau theo nhịp backoff (retry storm), làm tổng latency gấp nhiều lần dù mỗi span đơn lẻ nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân tích trường hợp trace có những khoảng trống không được instrument trong luồng xử lý như thế nào?"
+        knowledge: "Đọc các vùng `uninstrumented time` (khoảng trống trắng giữa hai child span hoặc trước child span đầu tiên trên thanh thời gian): chỉ ra tác vụ Java nội bộ chưa có custom span, chờ đợi trong queue/thread pool, GC pause hoặc độ trễ mạng giữa client span và server span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn tạo custom span cho một bước nghiệp vụ quan trọng mà tránh trùng lặp với auto-instrumentation ra sao?"
+        knowledge: "Sử dụng `dd-trace-api` (`@Trace` annotation hoặc `GlobalTracer.get().buildSpan(...).start()`) hoặc OpenTelemetry API bridge chỉ tại các hàm logic nghiệp vụ thuần chưa được agent tự động gắn, tránh đặt trên controller hoặc repository JDBC vốn đã có span tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn lựa chọn span tag mô tả truy vấn hoặc endpoint nhưng không chứa dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Tận dụng cơ chế obfuscation mặc định của Datadog tracer (tự động thay literal SQL thành `?`, ẩn query params nhạy cảm), dùng `http.route` thay vì URL thô chứa token, và cấu hình `DD_TRACE_OBFUSCATION_QUERY_STRING_REGEXP` cùng quy tắc không gắn PII vào custom span tags."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn đánh giá nguy cơ gắn tham số URL động hoặc order ID vào resource name của span như thế nào?"
+        knowledge: "Hiểu cơ chế tổng hợp APM theo `resource_name`: Datadog tạo bộ Trace Metrics riêng theo từng cặp `service + resource_name`; nhúng ID động vào resource name (như `GET /orders/91823` thay vì `GET /orders/{id}`) sẽ làm bùng nổ số lượng resource trên màn hình APM và tăng chi phí/loãng thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn phân biệt trace sampling, ingestion và retention khi giải thích vì sao một trace không còn tìm thấy ra sao?"
+        knowledge: "Hiểu mô hình 3 lớp của Datadog APM: `Head/Agent Sampling` quyết định % trace gửi từ ứng dụng tới Agent/Datadog (Ingested Spans); `Retention Filters` trên server quyết định tập trace nào được đánh index lưu tìm kiếm trong 15 ngày (Indexed Spans); mất trace có thể do bị drop ở bước ingest hoặc hết hạn retention filter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn xác định chính sách giữ trace lỗi hoặc trace chậm phù hợp trong giới hạn lưu trữ và chi phí như thế nào?"
+        knowledge: "Phối hợp Ingestion Control (giữ sample rate mặc định hợp lý tại Agent, kết hợp Error/Rare Sampler tự động) với `Retention Filters` trên Datadog giữ 100% trace có `status:error` hoặc `duration > ngưỡng`, trong khi chỉ giữ 1–5% trace thành công bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn kiểm tra vì sao trace lỗi hiếm gặp không được tìm thấy dù service còn phát metric lỗi như thế nào?"
+        knowledge: "Phân biệt hai luồng tính toán trên Datadog: APM Trace Metrics (Requests/Errors/Latency) được Agent tính trên 100% spans trước khi drop sampling; còn bản ghi trace chi tiết có thể đã bị loại tại bước head sampling hoặc không khớp Retention Filter nên không tìm thấy trong Trace Explorer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn giải thích tại sao APM trace metrics vẫn có thể phản ánh lưu lượng khác với số trace được giữ để tìm kiếm ra sao?"
+        knowledge: "Hiểu cơ chế `All-spans metrics calculation` tại Datadog Agent: Agent nhận toàn bộ spans (hoặc tính toán trước khi drop) để tạo Trace Metrics (`trace.*.hits`, `trace.*.errors`, `trace.*.duration`) phản ánh 100% lưu lượng thực tế, trong khi Trace Search chỉ hiển thị phần Indexed Spans đã qua sampling và retention filters."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn lựa chọn chỉ số request rate, error rate và latency trên màn hình APM Service theo mục tiêu nào?"
+        knowledge: "Chọn đúng phân vị và chiều đo theo mục tiêu: dùng `Hits/s` phát hiện sụt/tăng tải bất thường; `Errors/s` và `% Error Rate` đo độ tin cậy; `p50` đo hành vi phổ thông và `p95`/`p99`/`max` để bắt các request chậm đuôi dài làm hỏng trải nghiệm người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn phân tích tài nguyên service nào có p99 latency xấu nhưng p50 vẫn bình thường như thế nào?"
+        knowledge: "Dùng biểu đồ Latency Distribution (heatmap) và Trace Search lọc `duration > p99`: nhóm các trace chậm theo `resource_name`, `version`, `availability-zone`, `db.instance` hoặc kiểm tra tương quan với JVM GC pause và connection pool contention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn xác định cách xem phụ thuộc giữa service và database qua service map hoặc trace graph ra sao?"
+        knowledge: "Khai thác `Service Map` và tab `Dependencies` trên trang APM Service: trực quan hóa hướng gọi upstream/downstream, tỷ lệ lỗi và độ trễ trung bình từng cạnh, giúp phát hiện lời gọi chéo môi trường hoặc database/API ngoài gây ảnh hưởng gián tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn kiểm tra vì sao một service được hiển thị thành nhiều node do cấu hình tên không nhất quán như thế nào?"
+        knowledge: "Rà soát biến `DD_SERVICE`, cờ split-by-domain/service (`DD_TRACE_DB_CLIENT_SPLIT_BY_INSTANCE`), hoặc sự khác biệt giữa tên logical service với tên host/DB instance trong cấu hình tracer của các dịch vụ cùng trỏ về một thành phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn truy vấn các trace thuộc một phiên bản triển khai cụ thể để kiểm tra hồi quy hiệu năng như thế nào?"
+        knowledge: "Sử dụng thẻ `version:<tag>` (từ Unified Service Tagging) trên tab `Deployments` của trang APM Service hoặc lọc `@version:<tag>` trong Trace Explorer để so sánh phân bố latency, tỷ lệ lỗi và xuất hiện loại exception mới so với phiên bản trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn sử dụng trace search hoặc trace analytics để tìm request có thời gian xử lý bất thường ra sao?"
+        knowledge: "Kết hợp truy vấn lọc (`env:prod service:checkout @duration:>2s`) với chế độ `Analytics` (nhóm theo `@http.route`, `@tenant_id`, `@host` và vẽ phân vị p99/count) để xác định phân khúc request nào đóng góp nhiều nhất vào bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 28
+        question: "Bạn so sánh trace của request thành công và thất bại để xác định bước xử lý khác biệt như thế nào?"
+        knowledge: "Mở song song waterfall của một trace thành công bình thường và một trace lỗi/chậm trên cùng `resource_name`: đối chiếu cấu trúc cây span, số lượng lời gọi downstream, nhánh rẽ khác biệt, tags đầu vào và thông điệp exception trên span hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 29
+        question: "Bạn phân tích lỗi database trong APM khi thời gian query tăng nhưng network latency ổn định ra sao?"
+        knowledge: "Kiểm tra các span SQL trong trace chậm: phân biệt một câu query đơn kéo dài (thiếu index, lock wait, bảng phình to) với hàng trăm query ngắn nối tiếp (N+1) và kiểm tra thời điểm spike có trùng với tác vụ batch/backup hoặc CPU/IOPS tăng trên host DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 30
+        question: "Bạn phân biệt thời gian chờ connection pool với thời gian thực thi truy vấn database bằng những tín hiệu nào?"
+        knowledge: "So sánh khoảng trống trước khi span SQL (`jdbc`/`postgresql` span) bắt đầu với chính độ dài của span SQL đó, kết hợp JVM/HikariCP runtime metrics (`hikaricp.connections.pending`, `connections.acquire` duration) để thấy request bị treo khi xin kết nối chứ không phải khi chạy SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 31
+        question: "Bạn xác định khi nào cần kết hợp APM với database monitoring thay vì suy đoán nguyên nhân từ span SQL ra sao?"
+        knowledge: "Hiểu giới hạn của APM (chỉ nhìn thấy thời lượng từ phía client gọi vào DB): khi span SQL chậm mà không rõ lý do, cần `Datadog Database Monitoring (DBM)` để xem execution plan (`EXPLAIN`), lock/wait events bên trong engine DB và câu query khác đang chiếm khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 32
+        question: "Bạn kiểm tra APM instrumentation có tăng độ trễ hoặc CPU ứng dụng bằng cách đo trước và sau như thế nào?"
+        knowledge: "Thực hiện load test đối chứng A/B trên staging (hoặc so sánh một canary pod bật tracer với nhóm pod chưa bật) dưới cùng RPS: đo chênh lệch p50/p99 latency, CPU utilization, GC overhead và thời gian khởi động JVM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 33
+        question: "Bạn thiết kế phương án tắt tạm một loại instrumentation gây overhead mà vẫn giữ trace cốt lõi ra sao?"
+        knowledge: "Sử dụng cấu hình module chọn lọc của `dd-java-agent` (`DD_TRACE_<INTEGRATION>_ENABLED=false`, ví dụ tắt instrument một thư viện nội bộ ồn ào hoặc giảm profiling/DBM propagation) thông qua biến môi trường để khôi phục nhanh mà vẫn giữ tracing ở HTTP/DB chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 34
+        question: "Bạn kiểm tra trace liên tục thiếu một service khi chỉ một nhóm instance sử dụng phiên bản Agent cũ như thế nào?"
+        knowledge: "Kiểm tra thuộc tính `datadog_agent_version` / `dd_tracer_version` trên các host/pod thuộc service đó: Agent hoặc tracer cũ có thể chưa hỗ trợ định dạng propagation mới (như W3C `traceparent`) hoặc bị lỗi tương thích runtime JDK mới khiến nhánh qua nhóm instance này bị đứt trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 35
+        question: "Bạn xác định cách phân biệt sự cố thực tế với lỗi lệch đồng hồ giữa host khi waterfall hiển thị thứ tự bất thường ra sao?"
+        knowledge: "Kiểm tra dấu hiệu `child span` bắt đầu trước `parent client span` trên Waterfall View: đối chiếu trạng thái đồng bộ NTP (`system.ntp.offset`) giữa hai host; nếu `span.duration` cục bộ bình thường nhưng mốc bắt đầu lệch chéo vài mili-giây/giây giữa hai máy thì do clock skew."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 36
+        question: "Bạn đánh giá khả năng dùng Error Tracking hoặc nhóm lỗi APM để ưu tiên vấn đề mới phát sinh như thế nào?"
+        knowledge: "Khai thác `Datadog Error Tracking`: tự động gom nhóm các exception cùng loại và stack trace thành các Issue duy nhất kèm dấu hiệu `First Seen` (gắn với `version` mới deploy), số lượng người dùng/request ảnh hưởng để ưu tiên xử lý lỗi hồi quy mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 37
+        question: "Bạn thiết kế quy trình chuyển từ cảnh báo latency tới một trace cụ thể và log liên quan như thế nào?"
+        knowledge: "Thực hành chuỗi điều tra tích hợp trên Datadog: mở APM Service từ link trên Monitor -> lọc khung thời gian gai latency -> chọn `Traces` sắp xếp theo duration cao nhất hoặc phân vị p99 -> mở tab `Logs` ngay bên dưới trace waterfall để xem chi tiết nghiệp vụ cùng `dd.trace_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 38
+        question: "Bạn xác định khi nào cần thêm Continuous Profiler hoặc công cụ profiler tương đương để tìm điểm nóng CPU ra sao?"
+        knowledge: "Nhận diện tình huống span APM nội bộ (`Self time`) kéo dài hoặc CPU container tăng vọt mà không do lời gọi DB/HTTP ngoài: bật `Datadog Continuous Profiler` (`DD_PROFILING_ENABLED=true`) để xem flame graph cấp method/line (CPU, Wall-clock, Allocation, Lock contention) gắn trực tiếp với từng span (Code Hotspots)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 39
+        question: "Bạn phân biệt một span dài do logic nghiệp vụ với span dài do chờ lock hoặc downstream như thế nào?"
+        knowledge: "Kết hợp Waterfall View và Continuous Profiler (Code Hotspots / Timeline): nếu span dài có child span DB/HTTP chiếm hết thời lượng là chờ downstream; nếu `Self time` cao và profiler chỉ ra trạng thái `Lock`/`Thread Park`/`Socket Read` là chờ lock/I/O ngoài span; nếu profiler chỉ ra hàm tính toán `RUNNABLE` on-CPU là do logic nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 40
+        question: "Bạn kiểm tra việc ghi nhận exception trong APM có đủ message và stack trace mà không lộ dữ liệu riêng tư như thế nào?"
+        knowledge: "Kiểm tra tab `Errors` trên span lỗi xem `error.type`, `error.message`, `error.stack` có đầy đủ để debug không, đồng thời rà soát nguyên tắc không nhét mật khẩu/token/PII vào exception message của code và cấu hình Sensitive Data Scanner trên APM spans nếu cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 41
+        question: "Bạn lựa chọn cách xác minh một bản sửa lỗi bằng so sánh APM trước và sau triển khai như thế nào?"
+        knowledge: "Dùng công cụ `Deployment Comparison` trên trang APM Service theo tag `version`: đối chiếu trực tiếp p50/p95/p99 latency, error rate, số lượng queries/request và hồ sơ CPU/allocation của bản `version` mới với bản cũ dưới cùng mức tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tương quan tín hiệu, RUM/Synthetics và luồng điều tra"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế trang tổng quan liên kết số liệu host, container, APM và log của cùng một service ra sao?"
+        knowledge: "Khai thác Service Page mặc định và Custom Service Dashboard trên Datadog: gắn kết chung biến lọc `$service` và `$env` theo Unified Service Tagging để xếp liền kề APM RED metrics, JVM/container resources, DB latency và error logs stream trong cùng một khung thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cách unified service tagging hỗ trợ chuyển giữa metrics, logs và traces trong cùng một luồng điều tra như thế nào?"
+        knowledge: "Hiểu cơ chế khóa nối `env` + `service` + `version` (cùng `dd.trace_id`/`dd.span_id`): cho phép bấm trực tiếp từ đỉnh gai APM latency sang đúng Logs, Infrastructure Host/Pod hoặc Profiling flame graph của cùng phiên bản mà không phải nhập lại truy vấn thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra vì sao log của một request có trace ID nhưng Datadog không mở được trace tương ứng ra sao?"
+        knowledge: "Phân tích 4 nguyên nhân đứt liên kết log-to-trace: trace bị loại ở bước head sampling/retention filter nên không còn indexed trace, định dạng số 64-bit vs 128-bit `trace_id` không khớp `Trace ID Remapper`, log không chạy qua pipeline remapper chuẩn, hoặc trace hết hạn retention sớm hơn log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định các điều kiện instrumentation để log correlation tự động hoạt động trong ứng dụng Java như thế nào?"
+        knowledge: "Đảm bảo 3 điều kiện khi dùng `dd-java-agent` với SLF4J/Logback/Log4j2: bật `DD_LOGS_INJECTION=true`, pattern/JSON layout log xuất các khóa MDC (`dd.trace_id`, `dd.span_id`, `dd.service`, `dd.env`, `dd.version`), và context được truyền đúng qua các tác vụ bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quy ước correlation ID khi một nghiệp vụ kéo dài vượt quá vòng đời một trace riêng lẻ như thế nào?"
+        knowledge: "Phân tách hai lớp định danh: dùng `dd.trace_id` cho từng chặng giao tiếp kỹ thuật ngắn hạn, và gắn mã nghiệp vụ ổn định (`@order.id`, `@workflow.id`, `@correlation_id`) làm span tag và log facet xuyên suốt nhiều giai đoạn async/batch kéo dài nhiều giờ hoặc nhiều ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt mã request của ứng dụng với trace ID để tránh dùng một định danh cho sai mục đích ra sao?"
+        knowledge: "Hiểu phạm vi từng định danh: `trace_id` thuộc hạ tầng APM để nối cây span đa dịch vụ (có thể bị sample hoặc tái tạo mới nếu đứt propagation), còn `request_id`/`correlation_id` của ứng dụng dùng để đối chiếu giao dịch phía người dùng/nghiệp vụ ngay cả khi APM tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn so sánh tín hiệu từ RUM hoặc synthetic test với APM để xác định độ trễ nằm phía client hay server như thế nào?"
+        knowledge: "Kết hợp end-to-end waterfall: khi `RUM` (Real User Monitoring) hoặc `Synthetics` tích hợp APM header cho phép nối thẳng phiên trình duyệt/API test vào backend trace; phần thời gian DNS/TCP/TLS/tải JS nằm ở client, còn thời gian `TTFB` từ backend trace thuộc server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn khi nào cần một synthetic check để bổ sung cho metric chỉ được tạo khi có người dùng thực ra sao?"
+        knowledge: "Nhận diện điểm mù của traffic thụ động (khi hệ thống vắng khách ban đêm hoặc lỗi DNS/firewall chặn toàn bộ người dùng trước khi request kịp chạm vào backend APM): dùng Synthetic API/Browser Tests chạy chủ động định kỳ từ nhiều vùng địa lý để phát hiện mất dịch vụ ở biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định lý do synthetic probe thất bại ở một khu vực dù APM của backend vẫn bình thường như thế nào?"
+        knowledge: "Đọc kết quả chẩn đoán theo từng bước của Synthetic Test (DNS resolution, TCP connect, TLS handshake, HTTP response) theo từng vị trí probe: nếu APM backend sạch thì lỗi nằm ở định tuyến ISP, GeoDNS, CDN edge, WAF chặn IP probe hoặc chứng chỉ ở một vùng cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá những phần của luồng người dùng chưa được quan sát nếu chỉ triển khai Agent tại backend ra sao?"
+        knowledge: "Nhận thức khoảng mù phía trước biên server: chỉ gắn Agent backend sẽ không thấy lỗi JavaScript trình duyệt, chậm render UI, lỗi mạng di động của người dùng, request bị CDN/WAF từ chối ở biên hoặc lỗi timeout khi gọi API từ ứng dụng client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế truy vấn liên kết lỗi 5xx ở gateway với trace và log của backend để chứng minh nguyên nhân như thế nào?"
+        knowledge: "Bắt đầu từ log/metric 5xx ở gateway/ingress lấy `trace_id` (hoặc `x-request-id` truyền xuống), mở APM Trace Explorer tìm `trace_id` đó để xác định backend span gây lỗi (500 exception vs 504 timeout upstream) và đối chiếu log chi tiết của đúng instance backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xây dựng phương pháp so sánh tỷ lệ lỗi trước và sau một deployment dùng event marker và service version ra sao?"
+        knowledge: "Kết hợp Deployment Events overlay trên biểu đồ Time Series với truy vấn nhóm theo `version` tag (và bảng Deployment Tracking của APM): đối chiếu đồng thời `error_rate`, `p95 latency` và mẫu lỗi mới xuất hiện đúng sau mốc phát hành trên cùng lưu lượng tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định khi nào tag sai làm các tín hiệu của cùng một service bị phân tán thành nhiều nhóm như thế nào?"
+        knowledge: "Kiểm tra khả năng nhảy chéo giữa tab Infrastructure, Logs và Traces trên Service Page: nếu mở một service ở APM nhưng tab Logs hoặc Containers trống (trong khi dữ liệu vẫn tồn tại dưới tên `service` hoặc `env` khác), chứng tỏ tag Unified Service Tagging giữa tracer, Agent và log pipeline chưa đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn tổ chức một phiên điều tra sự cố bắt đầu từ monitor rồi đi đến dashboard, trace và log bằng cách nào?"
+        knowledge: "Thực hành luồng điều tra chuẩn trên Datadog: mở Monitor nhận cảnh báo để xem metric kích hoạt và phạm vi tag bị ảnh hưởng -> bấm sang Dashboard liên kết kiểm tra Golden Signals và deploy markers -> mở APM Traces ở khung giờ spike tìm bottleneck -> lọc Logs theo `trace_id` xem lỗi chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Thiết kế Dashboard, Widget và Notebook điều tra"
+    questions:
+      - index: 0
+        question: "Bạn chọn widget time series, toplist, query value hoặc heatmap cho những câu hỏi quan sát khác nhau như thế nào?"
+        knowledge: "Ánh xạ widget với mục đích trực quan hóa: `Time Series` cho xu hướng theo thời gian; `Query Value` cho chỉ số SLO/tổng quan tức thời; `Toplist` để xếp hạng top N host/endpoint/error nhiều nhất; `Heatmap` để nhìn phân bố đa đỉnh của độ trễ (phát hiện hai cụm nhanh/chậm bị trung bình che mất)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế dashboard cho một service theo RED metrics và các dependency chính ra sao?"
+        knowledge: "Bố cục từ trên xuống dưới theo mô hình RED: hàng đầu đặt Request Rate, Error Rate (%) và Latency (p50/p95/p99) của entry service; tiếp theo là bảng breakdown theo endpoint/resource; phía dưới là tình trạng từng dependency (DB query time/errors, HTTP client, Kafka lag)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng dashboard hạ tầng theo USE metrics để phát hiện giới hạn tài nguyên như thế nào?"
+        knowledge: "Tổ chức nhóm widget theo từng thành phần CPU, Memory, Disk, Network với bộ 3 USE: `Utilization` (% sử dụng CPU/RAM/đĩa), `Saturation` (CPU throttling, load average, swap, disk queue, conntrack), và `Errors` (OOMKills, packet drops, disk I/O errors)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn thứ tự hiển thị các widget để người trực nhanh chóng nhận diện ảnh hưởng người dùng ra sao?"
+        knowledge: "Áp dụng nguyên tắc ưu tiên từ triệu chứng tới nguyên nhân: đặt SLI/SLO, lưu lượng, lỗi và p99 latency người dùng ở phần đầu màn hình (above the fold), kế đến là biểu đồ các service phụ thuộc và đặt tài nguyên hệ thống/JVM chi tiết ở các group thu gọn phía dưới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng template variables để chuyển dashboard giữa environment, region hoặc service như thế nào?"
+        knowledge: "Khai báo `Template Variables` (`$env`, `$service`, `$region`, `$kube_cluster`) liên kết trực tiếp vào `{scope}` của từng widget (`$env.value`, `$service.value`) và thiết lập liên kết giá trị mặc định an toàn để tái sử dụng một mẫu dashboard cho toàn bộ môi trường và nhiều service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra một widget không có dữ liệu khi đổi template variable do tag mismatch bằng cách nào?"
+        knowledge: "Kiểm tra biểu thức truy vấn của widget xem biến `$var` có ánh xạ đúng tên tag key của nguồn metric/log/APM đó không (ví dụ tag `region` vs `aws_region`, hoặc `kube_namespace` vs `namespace`), và đối chiếu danh sách tag thực tế của metric trên Metrics Explorer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt dashboard phục vụ trực ca với dashboard phục vụ capacity planning theo nội dung và thời gian hiển thị ra sao?"
+        knowledge: "Phân tách hai nhu cầu: `On-call dashboard` ưu tiên cửa sổ ngắn (15m–4h), hiển thị triệu chứng SLO, cảnh báo đang cháy, deploy markers và link tới logs/traces; `Capacity planning dashboard` dùng cửa sổ dài (1–3 tháng), theo dõi xu hướng tăng trưởng tải, đỉnh cao điểm và dự báo ngưỡng tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng một dashboard nhiều tầng từ chỉ tiêu tổng thể xuống host hoặc endpoint gây lỗi như thế nào?"
+        knowledge: "Sử dụng phân cấp nhóm widget (`Group` widget) kết hợp `Toplist`/`Table` nhóm theo `service`, `resource_name` hoặc `host`, và cấu hình tính năng lọc nhanh hoặc `Data Links` truyền thẳng biến bối cảnh sang màn hình APM Service, Log Explorer hay Host Map."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn thang đo, đơn vị và rollup cho biểu đồ để tránh diễn giải sai xu hướng như thế nào?"
+        knowledge: "Cấu hình đơn vị đo tường minh (ms, %, req/s, bytes), tránh để trục Y cắt gốc gây hiểu nhầm biên độ nhỏ thành biến động lớn, chọn `.rollup(sum/avg/max)` đồng nhất với kiểu metric (sum cho count, max/p99 cho đỉnh tải) và dùng log scale khi biên độ chênh lệch quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định vì sao hai widget dùng cùng metric nhưng trả kết quả khác nhau do phép tổng hợp ra sao?"
+        knowledge: "Kiểm tra 4 tham số gây lệch số liệu giữa hai widget: space aggregator khác nhau (`avg:` vs `sum:` vs `max:`), time rollup khác nhau (`rollup(avg)` vs `rollup(max)` hay khoảng rollup khác nhau), phạm vi tag lọc (`{*}` vs `{env:prod}`), và xử lý giá trị thiếu (`fill(zero)` vs `default`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thêm deploy event hoặc annotation vào dashboard để liên kết chỉ số suy giảm với thay đổi hệ thống như thế nào?"
+        knowledge: "Bật tính năng `Event Overlays` trên widget (lọc sự kiện deploy từ CI/CD, GitHub/ArgoCD hoặc Datadog Events `tags:deploy $env $service`) để hiển thị vạch dọc mốc thay đổi đè trực tiếp lên các đường metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn tổ chức quyền chỉnh sửa dashboard để tránh một thay đổi vô tình ảnh hưởng cả đội vận hành ra sao?"
+        knowledge: "Bật chế độ `Read-Only` / giới hạn quyền edit theo Role hoặc Team trên các dashboard sản xuất dùng chung, khuyến khích người dùng clone ra bản nháp cá nhân hoặc Notebook khi muốn thử nghiệm query, và áp đặt thay đổi dashboard chính qua Git/Terraform review."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn quản lý dashboard dưới dạng cấu hình có version và review trước khi áp dụng bằng cách nào?"
+        knowledge: "Xuất định nghĩa JSON của dashboard vào Git và quản lý qua Terraform (`datadog_dashboard`) hoặc Datadog API trong CI/CD: mọi thay đổi widget/query đều qua Pull Request review, lưu lịch sử phiên bản và dễ dàng rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế dashboard theo team ownership mà vẫn cho phép nhóm khác dễ dàng tái sử dụng như thế nào?"
+        knowledge: "Gắn tag sở hữu team và chuẩn hóa cấu trúc template dashboard dùng `Template Variables` (không hardcode tên service/cluster riêng lẻ), sử dụng `Powerpacks` cho các cụm widget chuẩn (RED, JVM, DB) để nhiều nhóm nhúng lại đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn quyết định khi nào nên dùng notebook điều tra sự cố thay vì chỉnh sửa dashboard cố định ra sao?"
+        knowledge: "Phân biệt tính chất lưu trữ: dùng `Dashboard` cho các chỉ số theo dõi lặp lại dài hạn; dùng `Datadog Notebook` cho quá trình điều tra sự cố tức thời (ad-hoc exploration), thử nghiệm giả thuyết, chèn nhận xét và đóng băng các snapshot biểu đồ/log/trace làm bằng chứng postmortem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xây dựng một câu chuyện điều tra từ log, trace và biểu đồ trong một tài liệu sự cố như thế nào?"
+        knowledge: "Tổ chức Datadog Notebook theo trình tự thời gian và lập luận: nêu triệu chứng mở đầu -> chèn snapshot biểu đồ đột biến kèm deploy event -> chèn bảng trace waterfall minh họa hop nghẽn -> chèn log lỗi tương quan và kết luận bằng chứng xác nhận sau khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn đo mức hữu ích của dashboard bằng thời gian phát hiện và xác nhận nguyên nhân sự cố như thế nào?"
+        knowledge: "Đánh giá thực tế sau mỗi sự cố/gameday: xem xét trong lúc trực ca kỹ sư có tìm ra ngay service/dependency lỗi trên dashboard trong vài phút đầu hay phải bỏ dashboard chuyển sang gõ query thủ công, từ đó tinh gọn widget thừa và bổ sung góc nhìn còn thiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn xác định dashboard không cần cảnh báo riêng khi nào và tín hiệu nào phải chuyển thành monitor ra sao?"
+        knowledge: "Phân biệt dữ liệu chẩn đoán (diagnostic metrics như breakdown từng endpoint, phân bố RAM nội bộ chỉ cần đặt trên dashboard để soi khi có sự cố) với tín hiệu ảnh hưởng SLO người dùng hoặc rủi ro cạn tài nguyên nghiêm trọng cần tự động đánh thức qua Monitor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Cảnh báo Monitor, Anomaly/Forecast và On-call Routing"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế monitor dựa trên metric threshold để phát hiện tình trạng ảnh hưởng người dùng như thế nào?"
+        knowledge: "Xây dựng Metric Monitor bám sát triệu chứng SLO (tỷ lệ lỗi 5xx %, p99 latency, availability): chọn đúng hàm tổng hợp (`avg`/`sum`/`pct_99`), đặt cả ngưỡng `Alert` và `Warning`, và giới hạn phạm vi `env:prod` để tránh báo giả từ môi trường thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt monitor metric, log, APM hoặc composite theo loại tín hiệu và mục tiêu xử lý ra sao?"
+        knowledge: "Chọn đúng loại monitor theo bản chất sự cố: `Metric/APM Monitor` cho ngưỡng định lượng liên tục (latency, CPU, error rate); `Log Monitor` cho mẫu log lỗi đặc thù hoặc sự kiện bảo mật; `Composite Monitor` kết hợp điều kiện AND/OR nhiều monitor con để giảm nhiễu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn ngưỡng cảnh báo từ baseline thực tế thay vì một con số tùy ý như thế nào?"
+        knowledge: "Phân tích phân bố dữ liệu lịch sử 2–4 tuần (bao gồm giờ cao điểm và thấp điểm) để nắm dải dao động bình thường và mức chịu đựng thực tế của hệ thống trước khi đặt ngưỡng Warning/Critical có căn cứ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định thời gian evaluation window phù hợp khi traffic biến động mạnh theo giờ ra sao?"
+        knowledge: "Cân bằng tốc độ phát hiện với độ ổn định: cửa sổ đánh giá (`last 5m`, `15m`, `1h`) phải đủ dài để làm mượt nhiễu tức thời và tránh lỗi chia mẫu số quá nhỏ vào ban đêm, đồng thời kết hợp điều kiện lưu lượng tối thiểu hoặc Anomaly detection theo chu kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt alert khi vượt ngưỡng tức thời với alert yêu cầu sự cố kéo dài trong một khoảng thời gian như thế nào?"
+        knowledge: "Hiểu khác biệt trong đánh giá Datadog Monitor (`on average`, `at least once`, `in total`, `all the time`): `at least once` báo ngay khi có 1 điểm vượt ngưỡng (nhạy, dễ nhiễu), còn `on average` hoặc `all the time` trong `last 5m/10m` chỉ báo khi sự cố duy trì kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra ảnh hưởng của các tùy chọn yêu cầu đủ dữ liệu trong cửa sổ đánh giá đến cảnh báo ra sao?"
+        knowledge: "Hiểu cấu hình `Require a full window of data for evaluation` vs `Do not require`: nếu bật yêu cầu đủ cửa sổ, khi host/service mới khởi tạo hoặc có vài điểm gián đoạn ngắn monitor sẽ bỏ qua đánh giá (dễ trì hoãn hoặc bỏ sót cảnh báo nếu metric thưa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế no-data alert cho một host hoặc service mà không nhầm với workload không có traffic như thế nào?"
+        knowledge: "Tách biệt hai tình huống: đặt `Notify on No Data` trên heartbeat metric luôn phát định kỳ (như `datadog.agent.up`, `jvm.uptime` hoặc Synthetic check), còn với request metric (có thể bằng 0 khi không có người dùng ban đêm) dùng `.fill(zero)` hoặc tắt No Data alert để tránh báo giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt trạng thái No Data với trạng thái OK khi một metric không còn được gửi lên ra sao?"
+        knowledge: "Hiểu hành vi mặc định khi mất nguồn dữ liệu: nếu chọn `Do not notify` hoặc tự động resolve về `OK` khi mất dữ liệu, sự cố chết Agent/cúp mạng sẽ ẩn dưới màu xanh `OK`; với thành phần quan trọng cần cấu hình `Notify on No Data` để lộ rõ điểm mù giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế monitor cho các host mới vừa khởi tạo để tránh alert giả trong giai đoạn warm-up như thế nào?"
+        knowledge: "Sử dụng tính năng `New group delay` trên Datadog Multi-Alert Monitor (trì hoãn đánh giá nhóm tag mới trong vài phút đầu lúc autoscaling khởi tạo Pod/VM, JIT warm-up hoặc Agent đang kết nối) và cấu hình `Auto-resolve` cho các thực thể ephemeral bị xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích tác động của evaluation delay khi telemetry gửi trễ từ cloud integration như thế nào?"
+        knowledge: "Hiểu lý do cần cấu hình `Evaluation delay` (ví dụ 60–900 giây đối với AWS CloudWatch/Azure Monitor metrics): dữ liệu từ cloud API thu thập theo chu kỳ trễ vài phút; nếu đánh giá ngay sát thời điểm hiện tại, monitor sẽ thấy khoảng trống cuối biểu đồ và báo No Data giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định khi nào cần cảnh báo dựa trên anomaly hoặc outlier thay cho static threshold như thế nào?"
+        knowledge: "Chọn đúng thuật toán cho bài toán động: dùng `Anomaly Monitor` cho metric có tính chu kỳ ngày/tuần (như lưu lượng request tăng ban ngày, giảm ban đêm) mà ngưỡng tĩnh không phù hợp; dùng `Outlier Monitor` khi muốn phát hiện một host/pod chạy lệch hẳn so với các bản sao còn lại trong cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra một thuật toán phát hiện bất thường có phù hợp với traffic có tính mùa vụ bằng cách nào?"
+        knowledge: "Dùng trình xem trước lịch sử của Monitor (`Agile`/`Robust`/`Basic` algorithm + `seasonality=hourly/daily/weekly`) trên dữ liệu ít nhất 2–4 tuần trong quá khứ để kiểm tra dải xám dự báo có ôm sát nhịp tăng giảm giờ cao điểm/cuối tuần mà không tạo báo động giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lựa chọn forecast monitor khi muốn dự báo hết dung lượng trong một khoảng thời gian vận hành ra sao?"
+        knowledge: "Sử dụng `Forecast Monitor` cho các tài nguyên tăng đơn điệu theo thời gian (dung lượng ổ đĩa, bộ nhớ leak chậm, số lượng IPs còn trống): cấu hình ngưỡng tới hạn (như 90% disk) và cửa sổ dự báo tương lai (1–7 ngày tới) để xử lý chủ động trước khi hệ thống sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt monitor theo từng nhóm tag với monitor tổng hợp toàn service khi cần xác định phạm vi ảnh hưởng như thế nào?"
+        knowledge: "Phân biệt `Simple Alert` (gộp toàn bộ tạo 1 cảnh báo chung) với `Multi Alert` (`by {service, region}` hoặc `by {host}` tách riêng trạng thái Alert/Recovery cho từng nhóm): Multi Alert giúp biết chính xác khu vực hay instance nào lỗi nhưng cần kiểm soát số lượng nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá nguy cơ tạo quá nhiều alert instance khi group by một tag có cardinality cao ra sao?"
+        knowledge: "Nhận diện bão thông báo và giới hạn monitor khi group by `pod_name` hoặc `tenant_id` biến thiên lớn: một đợt lỗi hạ tầng chung có thể bắn hàng trăm thông báo riêng lẻ cùng lúc làm nghẽn kênh on-call; ưu tiên group by ở cấp `cluster`/`namespace`/`service`/`az`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn thiết kế message của monitor có triệu chứng, phạm vi, dashboard và runbook liên quan như thế nào?"
+        knowledge: "Tận dụng template variables trong phần nội dung thông báo Datadog (`{{service.name}}`, `{{env.name}}`, `{{value}}`, `{{threshold}}`, khối `{{#is_alert}}...{{/is_alert}}`): đính kèm trực tiếp link tới Dashboard điều tra, APM/Log Explorer đã lọc sẵn tag và link Runbook xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn gán severity, team ownership và môi trường vào monitor để phân tuyến người nhận như thế nào?"
+        knowledge: "Gắn tag chuẩn cho monitor (`team:<t>`, `env:<e>`, `severity:p1|p2|p3`, `service:<s>`) kết hợp cú pháp điều kiện `@pagerduty`, `@slack-<channel>` trong message (hoặc Datadog Notification Rules) để tự động chuyển đúng cấp độ khẩn cấp tới đúng đội chịu trách nhiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn tổ chức thông báo qua email, chat hoặc hệ thống on-call để không gửi trùng nhiều kênh ngoài ý muốn ra sao?"
+        knowledge: "Thiết kế ma trận phân kênh theo mức độ khẩn cấp: P1/ảnh hưởng SLO nghiêm trọng gọi qua PagerDuty/Opsgenie (và 1 kênh Slack incident); Warning/P3 chỉ đẩy vào Slack team hoặc tạo ticket Jira; tránh gắn đồng thời nhiều webhook/nhóm người nhận trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn lựa chọn thời điểm gửi nhắc lại khi monitor chưa được xử lý nhưng tránh tạo alert fatigue như thế nào?"
+        knowledge: "Cấu hình `Renotify` có chọn lọc theo mức độ: chỉ bật renotify (ví dụ mỗi 30–60 phút) với cảnh báo khẩn cấp P1 chưa được acknowledge để tránh bị trôi, tắt renotify đối với các cảnh báo P3/ticket để giảm mệt mỏi cảnh báo (alert fatigue)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn phân biệt downtime hoặc mute có kế hoạch với việc xóa bỏ hẳn một monitor không còn cần thiết như thế nào?"
+        knowledge: "Chọn đúng thao tác vòng đời monitor: dùng `Downtime` (có scope hẹp theo `host`/`env`/`service` và thời hạn kết thúc tự động) cho bảo trì hoặc deploy dự kiến; dùng `Delete` (qua Terraform/Git) dọn sạch các monitor cho dịch vụ đã ngừng hoạt động để tránh rác cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn xây dựng quy trình đặt downtime trong lúc triển khai nhưng không che các sự cố ngoài phạm vi như thế nào?"
+        knowledge: "Áp dụng nguyên tắc giới hạn phạm vi (least-scope downtime): không bao giờ mute toàn bộ monitor hoặc cả `env:prod`, mà chỉ đặt downtime cho đúng tag `host:<maint_host>` hoặc `service:<target>` trong đúng khung thời gian bảo trì kèm lý do và người tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn thiết kế composite monitor để kết hợp tín hiệu phụ trợ và giảm cảnh báo không thể hành động ra sao?"
+        knowledge: "Kết hợp hai hay nhiều monitor con thành một `Composite Monitor` (ví dụ `A && B`: tỷ lệ lỗi cao VÀ số request tổng vượt ngưỡng tối thiểu, hoặc CPU cao VÀ p99 latency vượt SLO) để chỉ đánh thức người trực khi thực sự có tác động cần hành động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn đánh giá vì sao một composite monitor có thể bỏ sót sự cố nếu điều kiện phụ trợ không còn dữ liệu như thế nào?"
+        knowledge: "Hiểu logic 3 trạng thái (`Alert`, `OK`, `No Data`) trong biểu thức boolean của Composite Monitor: nếu monitor con B rơi vào trạng thái `No Data`, phép `A && B` có thể không kích hoạt Alert dù A đang cháy; cần kiểm tra xử lý `No Data` trên từng monitor con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn kiểm tra một monitor chuyển trạng thái bất thường do thay đổi tag hoặc mất nguồn metric như thế nào?"
+        knowledge: "Xem biểu đồ lịch sử đánh giá (Monitor Status History & Audit Trail) kết hợp mở query gốc trong Metrics Explorer ở đúng khung thời gian chuyển trạng thái để kiểm tra xem chuỗi metric có bị đổi tên tag, mất dữ liệu (`No Data`) hay người dùng vừa sửa ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn phân tích lý do monitor firing liên tục gần ngưỡng và quyết định điều chỉnh hysteresis hoặc thời gian đánh giá ra sao?"
+        knowledge: "Nhận diện hiện tượng flapping quanh ngưỡng: thiết lập ngưỡng `Recovery Threshold` thấp hơn hẳn ngưỡng `Alert Threshold` (hysteresis) hoặc kéo dài cửa sổ đánh giá (`last 10m`/`15m`) để trạng thái không bật/tắt liên tục khi chỉ số dao động nhẹ sát biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn thiết kế monitor về tỷ lệ lỗi có điều kiện lưu lượng tối thiểu để tránh nhiễu ở endpoint ít truy cập như thế nào?"
+        knowledge: "Khắc phục bài toán mẫu số nhỏ (ví dụ 1/1 request lỗi ban đêm thành 100% error rate): dùng `Composite Monitor` kết hợp `error_rate > 5% && request_rate > N req/m` hoặc thêm điều kiện `clamp_min` ở mẫu số trong query công thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn xác định khi nào một alert cần đánh thức người trực và khi nào chỉ nên tạo ticket để xử lý sau ra sao?"
+        knowledge: "Phân loại theo tính cấp bách và tác động người dùng: chỉ `page` (đánh thức on-call) khi SLO đang bị xâm phạm hoặc sắp cạn tài nguyên tức thời cần can thiệp ngay; các vấn đề chậm tiến triển (cảnh báo dung lượng tuần tới, tỷ lệ lỗi nhẹ trong error budget) đẩy vào ticket/Slack xử lý giờ hành chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn đánh giá chất lượng bộ monitor qua false positive, false negative và số lần có hành động xử lý như thế nào?"
+        knowledge: "Đo lường hiệu quả hệ thống cảnh báo định kỳ (Alert Review): thống kê tỷ lệ alert không cần hành động (noise/false positive), sự cố khách hàng báo trước khi có alert (false negative) và độ trễ từ lúc firing tới lúc nhận biết để tinh chỉnh lại ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 28
+        question: "Bạn tổ chức kiểm thử monitor trên dữ liệu lịch sử hoặc môi trường thử nghiệm trước khi bật cảnh báo production như thế nào?"
+        knowledge: "Dùng biểu đồ đánh giá lịch sử ngay trong giao diện tạo Monitor (xem trước các điểm sẽ kích hoạt trong tuần qua), chạy thử qua staging với kênh thông báo test (`@slack-test-alerts`) một vài ngày trước khi trỏ vào kênh on-call thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 29
+        question: "Bạn xác định ảnh hưởng của lỗi kết nối nguồn telemetry lên trạng thái monitor và cách phát hiện điểm mù ra sao?"
+        knowledge: "Phân biệt monitor im lặng do hệ thống khỏe với im lặng do đứt đường truyền từ Agent/cloud integration: luôn ghép monitor nghiệp vụ song song với monitor giám sát sức khỏe Agent (`datadog.agent.up`) và cấu hình `No Data` phù hợp cho các luồng cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 30
+        question: "Bạn lập runbook cho tình huống monitor báo độ trễ cao nhưng các metrics hạ tầng vẫn trong ngưỡng như thế nào?"
+        knowledge: "Thiết kế luồng kiểm tra off-CPU / phụ thuộc trong runbook: chuyển từ monitor sang APM Service tìm span chậm nhất -> kiểm tra thời gian chờ DB/DBM hoặc API ngoài -> kiểm tra connection/thread pool saturation, GC pause JVM và packet loss/retransmission mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "SLI, SLO và quản trị Error Budget"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế SLI availability hoặc latency từ dữ liệu request phù hợp với phạm vi trách nhiệm của dịch vụ như thế nào?"
+        knowledge: "Xây dựng SLI bám sát trải nghiệm người dùng và ranh giới sở hữu của service: tỷ lệ Good Events / Valid Events (ví dụ loại trừ lỗi client 4xx không phải lỗi hệ thống hay health check nội bộ khỏi mẫu số và tính request đạt ngưỡng latency mục tiêu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chuyển cam kết SLO thành một monitor dựa trên tốc độ tiêu thụ error budget như thế nào?"
+        knowledge: "Sử dụng `SLO Burn Rate Alert` trong Datadog: thiết lập ngưỡng cảnh báo dựa trên tốc độ đốt Error Budget theo cặp cửa sổ ngắn/dài (ví dụ burn rate > 14.4x trong 5m và 1h cảnh báo mất 2% budget tháng) thay vì đặt ngưỡng cố định rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt giám sát giá trị SLI hiện tại với giám sát error budget burn rate theo mức độ khẩn cấp ra sao?"
+        knowledge: "Hiểu ưu điểm của Burn Rate: SLI hiện tại chỉ cho biết trạng thái tức thời (dễ báo giả với gai ngắn nếu ngân sách lỗi còn dồi dào); Burn Rate đo tốc độ tiêu hao ngân sách còn lại giúp phân tách cảnh báo khẩn (cần page ngay) với suy giảm nhẹ (tạo ticket)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn cửa sổ ngắn và dài để phát hiện cả sự cố nghiêm trọng lẫn suy giảm kéo dài như thế nào?"
+        knowledge: "Áp dụng mô hình multi-window burn-rate (theo Google SRE / Datadog SLO Alerting): cửa sổ ngắn (5m/1h với burn rate cao) bắt sự cố bùng phát tức thì và tự tắt nhanh khi đã sửa; cửa sổ dài (6h/3d với burn rate vừa) phát hiện lỗi rỉ rả kéo dài ăn mòn error budget."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra tính đúng đắn của tử số và mẫu số trong SLI khi một số request bị loại khỏi phạm vi như thế nào?"
+        knowledge: "Xác minh toán học cho Metric-based SLO (`good / total`): đảm bảo tập hợp tử số là tập con thực sự của mẫu số (cùng `{scope}` tag, cùng xử lý `.as_count()`, không tính thừa health check hoặc bỏ sót timeout 504 tại gateway trước khi vào app)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá hạn chế của SLO dựa trên dữ liệu có sampling hoặc thiếu metric như thế nào?"
+        knowledge: "Nhận thức sai số nếu tính SLO từ dữ liệu bị sample không đồng đều (như Indexed Logs hoặc Indexed Traces): luôn ưu tiên nguồn không sampling cho SLO (APM All-spans Trace Metrics, Edge/LB metrics, Synthetics hoặc Logs Metrics trước exclusion)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức dashboard SLO theo service và environment để không trộn production với staging ra sao?"
+        knowledge: "Áp dụng bộ lọc cứng `env:prod` trong định nghĩa SLO và SLO Widget, phân nhóm SLO trên Datadog Service Catalog theo `team` và `service`, bảo đảm error budget của production không bị ảnh hưởng bởi các lần thử nghiệm lỗi ở staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định khi nào giảm tốc độ release dựa trên error budget mà vẫn xét các yếu tố nghiệp vụ ra sao?"
+        knowledge: "Vận dụng chính sách Error Budget Policy cân bằng: khi error budget tháng gần cạn, ưu tiên chuyển nguồn lực sang ổn định hóa, kiểm thử và khắc phục nợ kỹ thuật (tạm hoãn tính năng rủi ro cao), trừ các bản vá bảo mật khẩn cấp hoặc cam kết pháp lý/nghiệp vụ bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt SLO theo metric và SLO theo monitor để chọn mô hình phù hợp như thế nào?"
+        knowledge: "So sánh hai loại SLO trong Datadog: `Metric-based SLO` tính tỷ lệ chính xác `good events / total events` độc lập với phân bố tải (chuẩn xác nhất cho request-driven SLI); `Monitor-based SLO` tính tỷ lệ thời gian uptime (% phút OK vs Alert, phù hợp cho synthetic check hoặc tài nguyên không có đếm request)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế cảnh báo theo nhóm người dùng hoặc region khi SLO tổng thể có thể che mất sự cố cục bộ ra sao?"
+        knowledge: "Khai thác Grouped SLO (chia SLO theo `region` hoặc `tenant_tier` quan trọng) kết hợp các monitor theo chiều vùng địa lý, ngăn chặn tình trạng một vùng nhỏ sập hoàn toàn nhưng lưu lượng vùng lớn kéo SLO tổng thể vẫn xanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra tính nhất quán giữa SLO hiển thị và cảnh báo đang gửi tới người trực bằng cách nào?"
+        knowledge: "Đối chiếu công thức truy vấn của `SLO widget` với `Burn Rate Monitor` đi kèm (xác nhận chung metric nguồn, chung tag filter `env:prod`, chung quy ước lỗi 5xx/latency target) và kiểm thử đối chứng sau mỗi sự cố xem lúc SLO tụt thì alert có bắn đúng lúc không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá việc thay đổi định nghĩa SLO giữa kỳ ảnh hưởng tới khả năng so sánh lịch sử như thế nào?"
+        knowledge: "Hiểu tác động làm đứt gãy đường chuẩn lịch sử (khi sửa mục tiêu % hoặc đổi công thức Good/Total giữa chu kỳ 30/90 ngày): nên ghi chú mốc thay đổi (annotation), tạo SLO mới chạy song song nếu đổi hẳn công thức đo và tránh đánh giá thưởng/phạt trên kỳ chuyển tiếp bị lệch chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Quản trị chi phí, Billing và tối ưu Telemetry Volume"
+    questions:
+      - index: 0
+        question: "Bạn xác định các yếu tố chi phối chi phí Datadog theo host, custom metrics, log ingestion và index, APM hoặc sản phẩm khác ra sao?"
+        knowledge: "Nắm cấu trúc định giá đa trụ cột của Datadog: Infrastructure hosts/containers (tính theo số host/container vượt định mức), Custom Metrics (số chuỗi time series độc nhất), Logs (tính riêng Ingested GB và Indexed Events theo ngày retention), APM (hosts + Ingested/Indexed Spans) và phụ phí RUM/Synthetics/DBM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt chi phí thu thập log với chi phí index và lưu giữ log khi tối ưu ngân sách như thế nào?"
+        knowledge: "Tối ưu theo hai đòn bẩy riêng biệt: giảm `Ingested GB` bằng lọc bỏ nhiễu (healthcheck, DEBUG) ngay tại Datadog Agent; giảm `Indexed Events` (chi phí thường lớn hơn nhiều theo retention) bằng Exclusion Filters trong Log Indexes kết hợp giữ log gốc dài hạn trong S3/GCS Archive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra usage hoặc billing dashboard để phát hiện nguồn phát sinh chi phí tăng đột biến bằng cách nào?"
+        knowledge: "Khai thác trang `Plan & Usage` (`Estimated Usage`) và metric `datadog.estimated_usage.*`: nhóm theo `service`, `team`, `metric_name` hoặc `index` để tìm chính xác dịch vụ hay commit mới nào vừa làm vọt lượng custom metrics, log bytes hoặc indexed spans."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định nhóm tag nào làm tăng mạnh cardinality của custom metrics trước khi bật thêm instrumentation ra sao?"
+        knowledge: "Kiểm tra số giá trị độc nhất của từng tag tiềm năng (đặc biệt `pod_name`, `container_id`, `host`, `tenant_id`, `uri`) và ước lượng phép nhân tổ hợp trước khi triển khai, đồng thời theo dõi `Metrics Summary` mục `Cardinality` sau khi bật trên staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn giữ, giảm hoặc loại bỏ các dimensions của metric dựa trên giá trị điều tra như thế nào?"
+        knowledge: "Sử dụng `Metrics without Limits` (Tags Configuration) đối chiếu với danh sách tag đang được dùng trong Dashboard, Monitor và SLO: chỉ giữ lại các chiều cần lọc/nhóm thực tế (`env`, `service`, `status`, `region`), loại bỏ các chiều ít giá trị như `pod_name`/`host` khỏi metric tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá các cơ chế kiểm soát cardinality hoặc volume của metrics theo gói dịch vụ đang dùng ra sao?"
+        knowledge: "Nắm hạn mức custom metrics đi kèm theo số host trong hợp đồng (`allotment`) và chi phí vượt mức (`on-demand`): kết hợp cấu hình `Metrics without Limits`, giới hạn số tag tại DogStatsD/OTel SDK và bật Usage Monitors cảnh báo sớm khi custom metrics vượt ngưỡng ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quyết định mức retention và exclusion filter của logs dựa trên yêu cầu điều tra và tuân thủ như thế nào?"
+        knowledge: "Phân loại luồng log theo ma trận giá trị vs tuân thủ: log giao dịch/bảo mật giữ Index vừa đủ (15–30 ngày) và đẩy Archive dài hạn theo luật; log truy cập INFO/DEBUG chỉ giữ 3–7 ngày hoặc loại khỏi Index bằng Exclusion Filter trong khi vẫn duy trì log-based metrics nếu cần đếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định dịch vụ nào đang phát log quá chi tiết trong giờ cao điểm và cách giảm tải ra sao?"
+        knowledge: "Dùng biểu đồ `datadog.estimated_usage.logs.ingested_bytes` hoặc `Log Analytics` nhóm theo `service` và `status` vào khung giờ cao điểm: nhận diện service để quên log `DEBUG` hoặc in toàn bộ payload JSON, sau đó hạ log level tại ứng dụng hoặc thêm `exclude_at_match` trên Agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cân bằng trace sampling với nhu cầu tìm request lỗi hiếm gặp và chi phí APM như thế nào?"
+        knowledge: "Phối hợp cơ chế `Ingestion Controls` (giữ `Error` sampler và `Rare` sampler bật tự động, điều chỉnh % head sampling cho traffic bình thường) với `Retention Filters` (chỉ index 100% span lỗi/chậm và mẫu nhỏ thành công) vì Trace Metrics vẫn được Agent tính đủ trên 100% traffic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra sự khác nhau giữa số trace ingest và số trace có thể tìm kiếm lại khi xem usage ra sao?"
+        knowledge: "Phân biệt hai chỉ số billing của APM: `Ingested Spans` (tổng GB spans được Agent đẩy lên Datadog intake, chịu ảnh hưởng bởi head sampling rate ở tracer/Agent) và `Indexed Spans` (số spans được giữ lại 15 ngày trong Trace Search do khớp với các `Retention Filters`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định các monitor, dashboard hoặc integration không còn sử dụng để giảm công sức bảo trì như thế nào?"
+        knowledge: "Thực hiện dọn dẹp định kỳ qua Datadog API / Usage metrics: rà soát các Monitor ở trạng thái `No Data` lâu ngày hoặc chưa từng trigger/cập nhật, các Dashboard có lượt truy cập bằng 0 trong 90 ngày và các Integration của dịch vụ đã giải thể để xóa bỏ gọn gàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế ngân sách quan sát theo team hoặc service để người sở hữu hiểu chi phí telemetry ra sao?"
+        knowledge: "Áp dụng `Usage Attribution` theo tag bắt buộc (`team`, `service`, `env`) để chia tách hóa đơn host, custom metrics, logs và APM về đúng từng đội phát triển, kết hợp Usage Monitors báo trực tiếp vào kênh Slack của team đó khi vượt ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá tác động của bật thêm RUM, Synthetics hoặc Profiling đến tổng chi phí bằng cách nào?"
+        knowledge: "Dự toán theo đơn vị tính phí riêng từng sản phẩm trước khi bật rộng: `RUM` tính theo số session/replay người dùng (cần chọn sample rate hợp lý); `Synthetics` tính theo số lượt chạy test API/Browser x số vùng địa lý x tần suất; `Profiling` tính theo số host/container APM bật tính năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn tổ chức thí nghiệm giảm telemetry volume để đo phần chi phí tiết kiệm và phần khả năng chẩn đoán mất đi ra sao?"
+        knowledge: "Thực hiện thử nghiệm có kiểm soát trên một nhóm dịch vụ hoặc một Index: đo baseline chi phí và năng lực điều tra trước khi cắt, áp dụng Exclusion Filter/giảm tag cardinality hoặc hạ sampling, rồi kiểm tra lại trong các buổi điều tra giả lập (gameday) xem có mất dữ liệu thiết yếu không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế quy trình theo dõi chi phí sau mỗi release lớn để phát hiện logging hoặc tagging bất thường như thế nào?"
+        knowledge: "Thiết lập Usage Anomaly Monitors trên `datadog.estimated_usage.*` (custom metrics, ingested log bytes, ingested APM spans) nhóm theo `service`, đối chiếu ngay với Deployment Events trong 24 giờ sau khi phát hành bản lớn để chặn sớm code mới gây bùng nổ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Bảo mật, Phân quyền, Audit và Observability as Code"
+    questions:
+      - index: 0
+        question: "Bạn xác định dữ liệu cần được che giấu trước khi gửi vào Datadog theo yêu cầu bảo vệ thông tin như thế nào?"
+        knowledge: "Phân loại các nhóm dữ liệu cấm rời khỏi hạ tầng ở dạng thô: thông tin xác thực (passwords, JWT, API keys, cookies), dữ liệu thẻ thanh toán (PAN/CVV), PII (CCCD, email, SĐT, địa chỉ) và payload nghiệp vụ nhạy cảm; thiết lập quy tắc làm sạch tại app, Agent và Sensitive Data Scanner."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quản lý quyền xem log và trace chứa nội dung nhạy cảm theo vai trò người dùng như thế nào?"
+        knowledge: "Sử dụng `Datadog RBAC` kết hợp `Data Access Controls` (Restriction Queries cho Logs theo tag/index như `env:prod`, `team:payments`): chỉ cấp quyền đọc log nhạy cảm hoặc log sản xuất cho các vai trò được ủy quyền, tách biệt với quyền xem của developer thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt API key, application key và quyền người dùng khi cấp quyền tích hợp automation ra sao?"
+        knowledge: "Áp dụng nguyên tắc phân tách khóa và quyền tối thiểu: `API Key` chỉ cấp cho luồng đẩy dữ liệu từ Agent/CI event; automation đọc/tạo monitor qua Terraform dùng `Service Account` gắn `Scoped Application Key` chỉ có đúng các quyền cần thiết (`monitors_write`, `dashboards_write`) thay vì gắn khóa cá nhân của admin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức vòng đời tạo, xoay vòng và thu hồi khóa Datadog mà không làm gián đoạn thu thập như thế nào?"
+        knowledge: "Thực hành xoay vòng khóa không gián đoạn (zero-downtime key rotation): tạo API Key mới song song (không xóa ngay key cũ), cập nhật Secret Manager/Helm/Agent để chuyển sang key mới, xác nhận trên Usage/Agent không còn traffic qua key cũ rồi mới thu hồi key cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định nguy cơ rò dữ liệu qua tag, URL, SQL statement hoặc span metadata bằng những kiểm tra nào?"
+        knowledge: "Kích hoạt `Datadog Sensitive Data Scanner` trên cả Logs, APM Spans và RUM để tự động quét phát hiện/cảnh báo mẫu bí mật hay PII; kết hợp kiểm tra định kỳ các giá trị URL query string, `http.url`, `db.statement` và custom tags trên Trace/Log Explorer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế chính sách phân quyền dashboard, monitor và công cụ quản trị cho các đội khác nhau ra sao?"
+        knowledge: "Thiết kế mô hình RBAC theo Team/Role: các đội phát triển có quyền tạo/sửa dashboard và monitor thuộc phạm vi sở hữu của team mình, nhưng khóa quyền chỉnh sửa các chính sách toàn tổ chức (Billing, Log Indexes/Pipelines, Org Settings, SSO, API/App Keys) chỉ dành cho Platform/Security Admin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra các thay đổi cấu hình quan trọng trong audit trail hoặc cơ chế ghi nhận tương đương như thế nào?"
+        knowledge: "Khai thác `Datadog Audit Trail` (`audit` logs): truy vấn theo sự kiện hệ thống (`Monitor modified`, `Log Pipeline updated`, `API Key created`, `Role changed`) kèm định danh người thực hiện, timestamp và diff thay đổi để điều tra nguyên nhân cấu hình sai hoặc phục vụ kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá yêu cầu lưu trữ và vị trí xử lý dữ liệu trước khi chọn Datadog site cho tổ chức ra sao?"
+        knowledge: "Đối chiếu quy định pháp lý về cư trú dữ liệu (GDPR tại EU chọn `datadoghq.eu`, yêu cầu dữ liệu khu vực APAC chọn `ap1.datadoghq.com`, hoặc US chọn `datadoghq.com`), chứng nhận tuân thủ của từng site (SOC2, ISO27001, HIPAA) và độ trễ mạng từ cụm máy chủ tới site đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế kiểm soát truy cập tổ chức qua SSO và các vai trò phù hợp với nhu cầu vận hành như thế nào?"
+        knowledge: "Tích hợp xác thực tập trung qua `SAML 2.0 / OIDC SSO` (Okta, Azure AD/Entra ID) kèm SAML Group Mapping tự động gán Datadog Roles và Teams theo nhóm nhân sự, bật bắt buộc SSO (tắt đăng nhập mật khẩu rời) để tự động thu hồi quyền ngay khi nhân sự nghỉ việc hoặc chuyển bộ phận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lập chính sách chỉ sử dụng dữ liệu giả lập khi thử nghiệm pipeline log chứa thông tin khách hàng như thế nào?"
+        knowledge: "Áp dụng quy trình kiểm thử an toàn dữ liệu: cấm sao chép raw production log chứa thông tin khách hàng thật lên môi trường dev/staging hoặc công cụ test bên ngoài; tạo bộ dữ liệu log tổng hợp (synthetic anonymized logs) mô phỏng đúng cấu trúc và mẫu regex để test Grok parser và Sensitive Data Scanner."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn quản lý dashboard và monitor qua API hoặc Infrastructure as Code để bảo đảm thay đổi có thể review như thế nào?"
+        knowledge: "Sử dụng `Datadog Terraform Provider` (quản lý `datadog_monitor`, `datadog_dashboard`, `datadog_service_level_objective`, `datadog_logs_index`) lưu trong Git repository: mọi chỉnh sửa ngưỡng cảnh báo hay dashboard đều phải đi qua Pull Request, kiểm duyệt ngang hàng và apply tự động qua CI/CD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra một cấu hình Datadog được tạo tự động có idempotent khi triển khai lại hay không ra sao?"
+        knowledge: "Kiểm chứng tính lũy đẳng (idempotency) qua chu kỳ Terraform/Pulumi (`terraform plan` chạy lại ngay sau `terraform apply` phải báo `No changes`), tránh để các trường mặc định tự sinh trên UI Datadog hoặc thứ tự mảng tag/pipeline gây sai lệch state (drift) giữa các lần chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế pipeline CI/CD kiểm tra cú pháp, quyền và phạm vi ảnh hưởng trước khi thay đổi monitor như thế nào?"
+        knowledge: "Xây dựng bước kiểm định tự động trong PR: chạy `terraform validate` và `terraform plan` hiển thị diff chi tiết ngưỡng/query/kênh thông báo, tích hợp lint rule kiểm tra monitor prod bắt buộc có tag `team`, `env:prod`, runbook link và không chỉnh sửa ngoài scope được cấp phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định cách đồng bộ dashboard và monitor giữa staging và production mà không nhầm thẻ môi trường như thế nào?"
+        knowledge: "Tham số hóa biến môi trường trong module Terraform/IaC (`var.env`, `var.alert_channel`, `var.threshold_multiplier`): dùng chung một mã nguồn mẫu cho cả staging và production nhưng render riêng biệt tag `env:staging` vs `env:prod` và định tuyến kênh test vs on-call thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tổ chức kiểm thử một monitor mới qua nhóm nhỏ trước khi mở thông báo cho đội trực ra sao?"
+        knowledge: "Triển khai monitor mới theo chế độ im lặng hoặc trỏ kênh thông báo thử nghiệm (`@slack-monitor-staging` hoặc chỉ tag `env:staging`/một service thí điểm) trong 1–2 tuần để theo dõi tỷ lệ báo giả và độ ổn định trước khi nối vào `@pagerduty` của đội trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xây dựng phương án rollback khi thay đổi monitor gây ra hàng loạt cảnh báo giả như thế nào?"
+        knowledge: "Kết hợp xử lý tức thì (tạm đặt mute/downtime ngắn hạn cho monitor lỗi hoặc điều chỉnh khẩn trên UI nếu cần chặn bão alert) với hoàn tác chuẩn hóa bằng `git revert` PR thay đổi trên repo IaC và chạy lại pipeline `terraform apply` để khôi phục đồng bộ cấu hình cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn quản lý lịch sử và người phê duyệt thay đổi retention, sampling hoặc tag pipeline như thế nào?"
+        knowledge: "Đưa toàn bộ cấu hình ảnh hưởng trực tiếp tới chi phí và tính toàn vẹn dữ liệu (`Log Indexes`, `Exclusion Filters`, `Pipelines`, `APM Retention Filters`, `Metrics without Limits`) vào quản trị GitOps/IaC với CODEOWNERS từ Platform/FinOps và đối chiếu thêm với Datadog Audit Trail."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn thiết kế quy trình kiểm tra sau triển khai để xác minh telemetry của phiên bản ứng dụng mới vẫn đầy đủ ra sao?"
+        knowledge: "Tích hợp bước Post-Deploy Telemetry Verification tự động (hoặc checklist canary): kiểm tra tag `version` mới đã xuất hiện đủ trên Metrics, Logs và APM Service Page, log correlation mở được trace, và không có đột biến `Usage` hay lỗi parse pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Tình huống chẩn đoán thực chiến, Postmortem và Nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn xác định tín hiệu nào chứng minh một integration bị mất dữ liệu sau khi cập nhật Agent như thế nào?"
+        knowledge: "Đối chiếu đồng thời: kiểm tra `datadog-agent status` và `datadog-agent check <name>` xem check có báo lỗi cấu hình/phụ thuộc Python hay không, kiểm tra đồ thị metric của integration có bị đứt nét thành khoảng trống đúng mốc thời gian nâng cấp Agent, và xem log lỗi `agent.log`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế ứng phó khi Datadog không nhận telemetry tạm thời mà các dịch vụ production vẫn hoạt động như thế nào?"
+        knowledge: "Đảm bảo nguyên tắc cô lập lỗi quan sát (fail-open): ứng dụng tiếp tục phục vụ bình thường nhờ giao tiếp bất đồng bộ qua Agent; chuyển sang kênh kiểm tra cục bộ (`kubectl`, logs tại node, Prometheus dự phòng hoặc health endpoints) và theo dõi Datadog Status Page + hàng đợi forwarder Agent tự phục hồi khi nối lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt sự cố của nền tảng quan sát với sự cố thực sự của ứng dụng bằng những nguồn độc lập nào?"
+        knowledge: "Kiểm chứng chéo từ các nguồn ngoài Datadog: gọi trực tiếp Synthetic/curl endpoint, kiểm tra load balancer/cloud metrics gốc (ALB target health, CloudWatch), đọc `kubectl get pods`/`kubectl logs` trực tiếp và kiểm tra trang trạng thái công khai của Datadog để tách lỗi hệ thống mình khỏi lỗi nền tảng thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn điều tra tình huống dashboard không còn metric sau deploy nhưng người dùng vẫn truy cập thành công như thế nào?"
+        knowledge: "Khoanh vùng các nguyên nhân mất hiển thị metric sau phát hành: kiểm tra xem tag `service`/`env`/`version` trên container mới có bị đổi tên làm trượt bộ lọc dashboard hay không, kiểm tra `datadog-agent status` xem check/DogStatsD có gửi thành công và xem metric có xuất hiện dưới tên tag khác trên Metrics Explorer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định nguyên nhân log xuất hiện trong Live Tail nhưng không có trong kết quả tìm kiếm lịch sử ra sao?"
+        knowledge: "Hiểu ranh giới giữa pipeline ingest (`Live Tail`) và `Log Indexing`: nếu log có mặt trên Live Tail tức là Agent và Datadog Intake hoạt động bình thường; nguyên nhân mất khi search gần như chắc chắn do `Index Exclusion Filter` đang loại bỏ log đó, Index chạm daily quota, hoặc `Date Remapper` parse sai timestamp đẩy log sang ngày khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích trường hợp APM báo tỷ lệ lỗi tăng nhưng log ERROR không tăng tương ứng bằng cách nào?"
+        knowledge: "Kiểm tra sự chênh lệch định nghĩa lỗi giữa hai tầng: APM đánh dấu `status:error` cho ngoại lệ chưa bắt, HTTP 5xx hoặc HTTP client 4xx/timeout (có thể được handler bắt lại chỉ ghi log `WARN`/`INFO` hoặc không ghi log), hoặc log ERROR đang bị `exclude_at_match`/Exclusion Filter chặn mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý một đợt tăng p99 latency bằng cách tìm endpoint, version và dependency có ảnh hưởng lớn nhất như thế nào?"
+        knowledge: "Dùng APM Service Page và Trace Analytics cắt lát tuần tự: kiểm tra tab `Deployments` xem p99 có tăng gắn với `version` mới -> nhóm các trace `duration > ngưỡng` theo `resource_name` (endpoint) -> đọc Waterfall/Service Breakdown xác định tỷ trọng thời gian thuộc về `self-time` hay `DB`/`external API`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn so sánh một trace nhanh và một trace chậm cùng endpoint để xác định điểm nghẽn như thế nào?"
+        knowledge: "Mở cạnh nhau Waterfall View của hai trace cùng `resource_name`: đối chiếu số lượng child span (phát hiện N+1 hay retry), thời lượng từng span phụ thuộc, khoảng trống giữa các span (connection pool/GC/lock) và tag đầu vào (`tenant_id`, payload size, DB host/replica) để tìm biến khác biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định request bị mất trace context khi đi qua hàng đợi hoặc callback bất đồng bộ như thế nào?"
+        knowledge: "Nhận diện trace bị tách đôi trên Waterfall View (producer span kết thúc mà không thấy consumer span con bên dưới, trong khi consumer lại có một trace mới bắt đầu bằng root span riêng): kiểm tra `DD_TRACE_PROPAGATION_STYLE`, headers bản tin queue và cơ chế truyền context qua thread pool/async executor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra nguyên nhân một monitor báo No Data do Agent mất kết nối thay vì dịch vụ dừng như thế nào?"
+        knowledge: "Kiểm chứng song song với trạng thái host/service: xem metric `datadog.agent.up` trên cùng `host` (nếu cũng mất cùng lúc thì là Agent ngừng/đứt mạng outbound), đối chiếu với trạng thái Pod/VM trên Kubernetes/Cloud và traffic thực tế trên Load Balancer để không đánh đồng mất Agent với sập dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xây dựng timeline từ deploy event, metric, log và APM trace cho một sự cố production ra sao?"
+        knowledge: "Tạo Datadog Notebook tổng hợp theo trục thời gian UTC chuẩn hóa: neo mốc `Deployment Event`/`Audit Trail` làm thay đổi khởi phát -> gắn biểu đồ đột biến APM error/p99 và tài nguyên -> đính kèm ảnh chụp Trace Waterfall lỗi đầu tiên và chuỗi Log tương quan tới lúc rollback/khôi phục về baseline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế quy trình điều tra khi chỉ một region có lỗi 5xx mà dashboard tổng thể vẫn khỏe như thế nào?"
+        knowledge: "Áp dụng phân rã theo chiều không gian (`by {region}`, `by {availability-zone}`): đối chiếu biểu đồ APM/Synthetic tách theo vùng để xác nhận phạm vi cô lập -> kiểm tra dependency cục bộ của riêng region đó (DB replica, cache, gateway, DNS/ISP) và log/trace được lọc đúng `region:<affected>`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định lúc nào nên kiểm tra synthetic probe hoặc trải nghiệm phía người dùng thay vì chỉ dựa trên backend APM ra sao?"
+        knowledge: "Nhận diện tình huống backend hoàn toàn bình thường nhưng người dùng vẫn khiếu nại không truy cập được hoặc rất chậm: lỗi DNS, chứng chỉ TLS hết hạn ở CDN/LB, WAF chặn sai, đứt mạng vùng ISP hoặc lỗi JavaScript/tải tài nguyên trình duyệt chỉ lộ qua `Synthetics` và `RUM`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá rủi ro chỉnh sửa monitor trong lúc sự cố đang diễn ra và cách ghi nhận thay đổi như thế nào?"
+        knowledge: "Cân nhắc rủi ro che mất tín hiệu thật hoặc tạo drift cấu hình: tránh tắt hẳn hoặc nới ngưỡng monitor bừa bãi chỉ để hết chuông khi chưa xác minh hệ thống khỏe; nếu buộc phải mute/điều chỉnh khẩn cấp để chống bão alert thì dùng Downtime có thời hạn, ghi lại trong Incident Timeline/Audit Trail và đồng bộ lại qua Terraform sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tổ chức postmortem dựa trên dữ liệu Datadog để chuyển kết quả điều tra thành hành động phòng ngừa ra sao?"
+        knowledge: "Xuất toàn bộ bằng chứng từ Datadog Notebook (timeline metric, trace, log, khoảng trễ phát hiện MTTD và khôi phục MTTR) vào tài liệu blameless postmortem: phân tích khoảng trống giám sát (thiếu monitor SLO, tag sai, log thiếu correlation) để tạo action items cải thiện monitor, dashboard và runbook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định bộ tiêu chí nghiệm thu Datadog dựa trên độ bao phủ telemetry, khả năng tương quan, thời gian phát hiện, chi phí và bảo mật như thế nào?"
+        knowledge: "Thiết lập bảng tiêu chí nghiệm thu toàn diện: 100% dịch vụ trọng yếu chuẩn Unified Service Tagging (`env`, `service`, `version`); nhảy chéo mượt mà giữa Metrics-APM-Logs-Profiling; Monitor/SLO Burn Rate phát hiện lỗi trong ngưỡng MTTD mục tiêu không nhiễu; Sensitive Data được che giấu; toàn bộ monitor/dashboard quản trị qua IaC và chi phí custom metrics/logs/APM nằm trong ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Inventory và Kết nối"
+    questions:
+      - index: 0
+        question: "Playbook có hosts: all, inventory chia nhóm web và db. Muốn chỉ chạy trên nhóm web mà không sửa playbook, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng --tags web để chỉ chọn các máy web trong inventory."
+            explanation: "Sai. Cờ `--tags` chỉ lọc các task hoặc role được gắn nhãn tag tương ứng chứ không lọc danh sách host hay nhóm máy trong inventory."
+          - id: "B"
+            answer: "Dùng --limit web để giới hạn tập máy đích của lượt chạy."
+            explanation: "Đúng. Tham số `--limit` (hoặc `-l`) thu hẹp tập host mục tiêu xuống nhóm `web` tại thời điểm thực thi mà không cần sửa `hosts: all` trong playbook."
+          - id: "C"
+            answer: "Dùng --skip-tags db để bỏ nhóm máy db khỏi tập đích."
+            explanation: "Sai. Cờ `--skip-tags` chỉ bỏ qua các task có gắn tag `db`, không có tác dụng loại bỏ nhóm host `db` khỏi phạm vi chạy."
+          - id: "D"
+            answer: "Dùng --start-at-task web để bắt đầu với nhóm máy web."
+            explanation: "Sai. Cờ `--start-at-task` chỉ định tên task để bắt đầu chạy từ giữa playbook, không dùng để chọn nhóm host trong inventory."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nhóm quản trị máy Windows đã bật WinRM nhưng không cài OpenSSH. Biến kết nối nào cần đặt trong inventory?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt ansible_connection: ssh để dùng SSH trên máy Windows."
+            explanation: "Sai. Kết nối `ssh` yêu cầu dịch vụ SSH trên máy đích; vì các máy Windows này không cài OpenSSH nên kết nối sẽ thất bại."
+          - id: "B"
+            answer: "Đặt ansible_connection: local để chạy từ control node."
+            explanation: "Sai. Giá trị `local` thực thi tác vụ trực tiếp trên control node thay vì kết nối tới các máy Windows từ xa."
+          - id: "C"
+            answer: "Đặt ansible_connection: network_cli để điều khiển Windows."
+            explanation: "Sai. Plugin `network_cli` dùng để điều khiển thiết bị mạng qua giao diện dòng lệnh SSH, không dành cho quản trị máy chủ Windows qua WinRM."
+          - id: "D"
+            answer: "Đặt ansible_connection: winrm để kết nối qua WinRM."
+            explanation: "Đúng. Plugin kết nối `winrm` cho phép Ansible giao tiếp và thực thi tác vụ trên máy Windows thông qua dịch vụ Windows Remote Management."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Máy Linux yêu cầu SSH bằng user deploy và file khóa riêng tại control node. Hai biến inventory nào cần dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng ansible_become_user và ansible_become_password."
+            explanation: "Sai. Hai biến `ansible_become_*` dùng để cấu hình leo thang đặc quyền (như `sudo`) sau khi đã đăng nhập, không xác định user hay khóa SSH để kết nối ban đầu."
+          - id: "B"
+            answer: "Dùng ansible_user và ansible_ssh_private_key_file."
+            explanation: "Đúng. Biến `ansible_user` chỉ định tài khoản đăng nhập SSH (`deploy`), còn `ansible_ssh_private_key_file` trỏ tới đường dẫn khóa riêng trên control node."
+          - id: "C"
+            answer: "Dùng ansible_connection và ansible_python_interpreter."
+            explanation: "Sai. Hai biến này cấu hình phương thức kết nối và đường dẫn trình thông dịch Python trên managed node, không chỉ định tên người dùng hay khóa riêng SSH."
+          - id: "D"
+            answer: "Dùng ansible_host và ansible_port để chỉ định thông tin."
+            explanation: "Sai. Biến `ansible_host` và `ansible_port` xác định địa chỉ kết nối và cổng SSH, không cung cấp danh tính user hay tệp khóa xác thực."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Playbook, Module và Biến Jinja2"
+    questions:
+      - index: 0
+        question: "Chạy playbook lần hai trên Debian đã cài nginx phải giữ trạng thái unchanged nếu không có gì cần sửa. Task nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng ansible.builtin.apt với name=nginx và state=present."
+            explanation: "Đúng. Module `ansible.builtin.apt` có tính lũy đẳng (idempotent): khi gói `nginx` đã ở trạng thái `present`, lần chạy sau giữ nguyên trạng thái `ok` (`unchanged`)."
+          - id: "B"
+            answer: "Dùng ansible.builtin.command để gọi apt install nginx."
+            explanation: "Sai. Module `command` luôn chạy lệnh trực tiếp và mặc định báo trạng thái `changed` ở mọi lần chạy nếu không tự cấu hình thêm `creates` hoặc `changed_when`."
+          - id: "C"
+            answer: "Dùng ansible.builtin.shell để gọi apt-get install nginx."
+            explanation: "Sai. Module `shell` thực thi lệnh qua shell và mặc định luôn đánh dấu `changed` khi chạy lại, không kiểm tra trạng thái gói theo kiểu khai báo như `apt`."
+          - id: "D"
+            answer: "Dùng ansible.builtin.raw để gọi apt install nginx."
+            explanation: "Sai. Module `raw` gửi lệnh thẳng qua SSH không dùng Python hay cơ chế kiểm tra trạng thái gói, nên luôn thực thi lại và báo `changed` mỗi lần chạy."
+        correctAnswerId: "A"
+      - index: 1
+        question: "File cấu hình Nginx cần thay listen_port theo host_vars từ một tệp .j2. Module Ansible nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng ansible.builtin.copy để chuyển tệp cấu hình nguyên bản."
+            explanation: "Sai. Module `copy` sao chép nguyên văn nội dung tệp tĩnh từ control node sang máy đích mà không xử lý biểu thức hay biến Jinja2 trong tệp `.j2`."
+          - id: "B"
+            answer: "Dùng ansible.builtin.lineinfile để sửa một dòng bất kỳ."
+            explanation: "Sai. Module `lineinfile` chỉ phù hợp để chèn hoặc sửa từng dòng đơn lẻ theo biểu thức chính quy, không dùng để render toàn bộ tệp mẫu `.j2`."
+          - id: "C"
+            answer: "Dùng ansible.builtin.template để render nội dung Jinja2."
+            explanation: "Đúng. Module `ansible.builtin.template` xử lý tệp mẫu `.j2` bằng engine Jinja2, thay thế biến `listen_port` theo từng `host_vars` rồi ghi tệp kết quả xuống máy đích."
+          - id: "D"
+            answer: "Dùng ansible.builtin.fetch để lấy tệp cấu hình từ host."
+            explanation: "Sai. Module `fetch` hoạt động theo chiều ngược lại là tải tệp từ managed node về control node, không dùng để render hay đẩy cấu hình xuống host."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Thay đổi cấu hình ứng dụng xong, dịch vụ chỉ được restart nếu tệp thực sự đổi. Playbook nên tổ chức ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Task chỉnh tệp notify handler restart khi task báo changed."
+            explanation: "Đúng. Cơ chế `notify` chỉ kích hoạt handler restart ở cuối play khi task chỉnh sửa cấu hình trả về trạng thái `changed`, tránh restart thừa khi tệp không đổi."
+          - id: "B"
+            answer: "Gọi restart cuối play bất kể nội dung tệp đã được thay đổi hay chưa."
+            explanation: "Sai. Restart vô điều kiện sẽ làm gián đoạn dịch vụ mỗi lần chạy playbook ngay cả khi tệp cấu hình không có bất kỳ thay đổi nào."
+          - id: "C"
+            answer: "Đặt restart trước task chỉnh tệp rồi chạy phần còn lại."
+            explanation: "Sai. Nếu restart trước khi chỉnh tệp, dịch vụ sẽ không nạp cấu hình mới vừa được cập nhật ở task phía sau."
+          - id: "D"
+            answer: "Đặt restart trong always để dịch vụ được khởi động lại."
+            explanation: "Sai. Khối `always` luôn thực thi bất kể task trước có thay đổi hay không, nên không đáp ứng điều kiện chỉ restart khi tệp thực sự đổi."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Biến app_port khai báo trong group_vars/web.yml và host_vars/web01.yml, không có nguồn ghi đè nào khác. web01 nhận giá trị từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ group_vars/web.yml vì giá trị của nhóm luôn ưu tiên trên host."
+            explanation: "Sai. Theo thứ tự ưu tiên biến (variable precedence) của Ansible, biến gắn với host cụ thể luôn có độ ưu tiên cao hơn biến chung của nhóm."
+          - id: "B"
+            answer: "Từ role defaults vì giá trị mặc định luôn thắng các biến."
+            explanation: "Sai. Biến trong `role/defaults/main.yml` có độ ưu tiên thấp nhất trong Ansible và bị ghi đè bởi cả `group_vars` lẫn `host_vars`."
+          - id: "C"
+            answer: "Từ host_vars/web01.yml vì host vars ưu tiên hơn group vars."
+            explanation: "Đúng. Trong thứ tự ưu tiên biến của Ansible, `host_vars/web01.yml` cụ thể hơn `group_vars/web.yml` nên giá trị của `web01` sẽ được ưu tiên áp dụng."
+          - id: "D"
+            answer: "Từ tên nhóm web vì biến app_port cùng tên sẽ bị bỏ qua."
+            explanation: "Sai. Ansible không bỏ qua biến trùng tên mà giải quyết xung đột theo bảng thứ tự ưu tiên biến, và tên nhóm không tự tạo ra giá trị cho `app_port`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Task kiểm tra binary đã ghi kết quả vào register: check_result. Task sau chỉ chạy khi mã thoát bằng 0. Dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng changed_when: check_result.rc == 0 ở task sau."
+            explanation: "Sai. Từ khóa `changed_when` chỉ điều chỉnh việc task có báo trạng thái `changed` hay không, không quyết định task có được thực thi hay bỏ qua."
+          - id: "B"
+            answer: "Dùng failed_when: check_result.rc == 0 ở task sau."
+            explanation: "Sai. Từ khóa `failed_when` định nghĩa điều kiện khiến task bị coi là thất bại (`failed`), không phải điều kiện để cho phép task chạy."
+          - id: "C"
+            answer: "Dùng notify: check_result.rc == 0 ở task sau."
+            explanation: "Sai. Từ khóa `notify` nhận tên handler cần kích hoạt khi task có thay đổi, không nhận biểu thức điều kiện để điều khiển luồng chạy task."
+          - id: "D"
+            answer: "Dùng when: check_result.rc == 0 ở task sau."
+            explanation: "Đúng. Từ khóa `when` đánh giá biểu thức điều kiện trên biến đã đăng ký (`check_result.rc == 0`) và chỉ thực thi task khi điều kiện đúng."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Bảo mật Vault và Kiểm tra thay đổi"
+    questions:
+      - index: 0
+        question: "Repository Git chứa group_vars có mật khẩu CSDL. Muốn bảo vệ giá trị khi lưu trữ và giải mã lúc chạy, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa group_vars bằng Ansible Vault, quản lý khóa giải mã riêng."
+            explanation: "Đúng. Ansible Vault mã hóa dữ liệu nhạy cảm ngay khi lưu trong Git và tự động giải mã trong bộ nhớ lúc chạy playbook khi có khóa giải mã hợp lệ."
+          - id: "B"
+            answer: "Để group_vars dạng rõ và dùng no_log ở tất cả task liên quan."
+            explanation: "Sai. Tham số `no_log` chỉ ẩn dữ liệu khỏi log thực thi chứ không mã hóa tệp lưu trong Git, nên mật khẩu vẫn bị lộ ở dạng văn bản thuần trong repository."
+          - id: "C"
+            answer: "Đưa group_vars vào .gitignore dù secret đã commit lên Git."
+            explanation: "Sai. Thêm vào `.gitignore` không xóa hay mã hóa mật khẩu đã tồn tại trong lịch sử commit của Git, đồng thời làm mất tệp cấu hình chia sẻ cho nhóm."
+          - id: "D"
+            answer: "Mã hóa kết nối SSH nhưng giữ mật khẩu dạng rõ trong Git."
+            explanation: "Sai. Kết nối SSH chỉ bảo vệ dữ liệu trên đường truyền tới managed node, không bảo vệ tệp `group_vars` chứa mật khẩu đang lưu dạng rõ trong kho mã nguồn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Task gửi secret tới API nội bộ; không muốn secret xuất hiện trong log CI từ tham số hoặc kết quả task. Thiết lập nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng diff: true để giới hạn giá trị nhạy cảm trong log."
+            explanation: "Sai. Thiết lập `diff: true` yêu cầu Ansible hiển thị chi tiết nội dung trước và sau khi thay đổi tệp, không có tác dụng che giấu tham số hay kết quả chứa secret."
+          - id: "B"
+            answer: "Dùng verbosity: 0 để ẩn hoàn toàn secret trong output."
+            explanation: "Sai. Mức `verbosity` kiểm soát điều kiện hiển thị của một số module như `debug` hoặc mức chi tiết đầu ra, không ngăn tham số hay dữ liệu trả về của task bị ghi vào log."
+          - id: "C"
+            answer: "Dùng no_log: true trên task có dữ liệu nhạy cảm."
+            explanation: "Đúng. Đặt `no_log: true` ở cấp task ngăn Ansible ghi các tham số đầu vào, kết quả trả về và thông báo lỗi chi tiết chứa dữ liệu nhạy cảm ra stdout và log CI."
+          - id: "D"
+            answer: "Dùng ignore_errors: true để che thông tin khi lỗi."
+            explanation: "Sai. Tùy chọn `ignore_errors: true` chỉ cho phép playbook tiếp tục khi task lỗi, nhưng vẫn in đầy đủ thông tin lỗi và tham số task ra log."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trước khi cập nhật template trên nhiều máy, cần dự đoán thay đổi và xem chi tiết khác biệt khi module hỗ trợ. Tổ hợp cờ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng --list-hosts và --start-at-task để so sánh tệp."
+            explanation: "Sai. Cờ `--list-hosts` chỉ liệt kê danh sách máy mục tiêu và `--start-at-task` chỉ định điểm bắt đầu chạy, không thực hiện chạy thử hay so sánh nội dung."
+          - id: "B"
+            answer: "Dùng --syntax-check và --list-tasks để so sánh nội dung."
+            explanation: "Sai. Hai cờ này chỉ kiểm tra cú pháp YAML/playbook và liệt kê danh sách task mà không kết nối máy đích để dự đoán thay đổi tệp."
+          - id: "C"
+            answer: "Dùng --flush-cache và --verbose để chạy thử thay đổi."
+            explanation: "Sai. Cờ `--flush-cache` xóa cache fact còn `--verbose` tăng độ chi tiết log khi chạy thật, không phải chế độ chạy thử dự đoán thay đổi."
+          - id: "D"
+            answer: "Dùng --check và --diff để kiểm tra trước và xem khác biệt."
+            explanation: "Đúng. Cờ `--check` (dry-run) dự đoán tác động mà không ghi thay đổi lên hệ thống đích, kết hợp `--diff` sẽ hiển thị cụ thể từng dòng khác biệt với các module hỗ trợ như `template`."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Roles, Collections và Vận hành hệ thống"
+    questions:
+      - index: 0
+        question: "Nhóm đưa cấu hình máy chủ web vào role tên webserver. Theo quy ước, Ansible tìm các task chính của role ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "roles/webserver/handlers/main.yml là tệp task chính."
+            explanation: "Sai. Thư mục `handlers/` chỉ chứa các handler được gọi thông qua `notify`, không phải nơi khai báo danh sách task chính của role."
+          - id: "B"
+            answer: "roles/webserver/defaults/main.yml là tệp task chính."
+            explanation: "Sai. Tệp `defaults/main.yml` dùng để khai báo các biến mặc định có độ ưu tiên thấp nhất cho role, không chứa các task thực thi."
+          - id: "C"
+            answer: "roles/webserver/templates/main.yml là tệp task chính."
+            explanation: "Sai. Thư mục `templates/` dùng để lưu trữ các tệp mẫu Jinja2 (thường có đuôi `.j2`), không phải nơi Ansible tìm danh sách task."
+          - id: "D"
+            answer: "roles/webserver/tasks/main.yml là tệp task chính."
+            explanation: "Đúng. Theo cấu trúc chuẩn của Ansible role, điểm vào (entry point) mặc định chứa các task thực thi chính nằm tại `roles/<tên_role>/tasks/main.yml`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để tránh nhầm module trùng tên từ các collection, nhóm muốn gọi module apt bằng tên đầy đủ. Cú pháp nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng ansible.apt.builtin để gọi module quản lý apt trên Debian."
+            explanation: "Sai. Thứ tự thành phần bị đảo ngược; theo chuẩn FQCN (Fully Qualified Collection Name), tên collection là `ansible.builtin` còn tên module đứng cuối."
+          - id: "B"
+            answer: "Dùng ansible.builtin.apt để gọi module quản lý apt."
+            explanation: "Đúng. Cú pháp FQCN có dạng `<namespace>.<collection>.<module>`, nên module `apt` thuộc collection tích hợp sẵn có tên đầy đủ là `ansible.builtin.apt`."
+          - id: "C"
+            answer: "Dùng builtin.ansible.apt để gọi module quản lý apt."
+            explanation: "Sai. Namespace chính thức của Ansible là `ansible` đứng trước tên collection `builtin`, viết `builtin.ansible.apt` là sai thứ tự."
+          - id: "D"
+            answer: "Dùng apt.ansible.builtin để gọi module quản lý apt."
+            explanation: "Sai. Tên module `apt` không thể đứng ở vị trí namespace; vị trí chuẩn của tên module phải nằm ở phần cuối cùng sau `<namespace>.<collection>`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Playbook cập nhật 20 máy web nhưng mỗi đợt chỉ nên tác động tối đa hai máy để giảm rủi ro. Khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt serial: 2 trong play để chạy theo từng lô hai host."
+            explanation: "Đúng. Tham số `serial: 2` ở cấp play chia 20 máy thành từng lô 2 máy; toàn bộ task trong play hoàn tất trên một lô rồi mới chuyển sang lô tiếp theo."
+          - id: "B"
+            answer: "Đặt forks: 2 trong play để chia inventory thành các lô cập nhật."
+            explanation: "Sai. Tham số `forks` chỉ giới hạn số tiến trình song song tại một thời điểm trên từng task, không chia play thành các đợt triển khai hoàn chỉnh theo từng nhóm máy."
+          - id: "C"
+            answer: "Đặt throttle: 2 ở task để chia play thành từng lô host."
+            explanation: "Sai. Từ khóa `throttle` giới hạn số lượng máy chạy đồng thời cho một task cụ thể, không áp dụng cơ chế rolling batch cho cả play."
+          - id: "D"
+            answer: "Đặt strategy: free để tất cả task chạy hai máy một đợt."
+            explanation: "Sai. Chiến lược `free` cho phép mỗi host chạy hết các task theo tốc độ riêng mà không chờ host khác, không tạo giới hạn mỗi đợt tối đa hai máy."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi task nâng cấp package thất bại, cần thu thập log; dù thành công hay thất bại vẫn phải xóa file tạm. Dùng cấu trúc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng notify khi lỗi và changed_when để dọn file tạm."
+            explanation: "Sai. Khi task thất bại, play mặc định dừng trên host đó và không kích hoạt handler `notify`; còn `changed_when` chỉ đổi trạng thái báo cáo chứ không tạo bước dọn dẹp."
+          - id: "B"
+            answer: "Dùng ignore_errors cho mọi task rồi chạy lại toàn play."
+            explanation: "Sai. Dùng `ignore_errors` sẽ bỏ qua thất bại mà không tách riêng luồng xử lý sự cố để thu thập log, và chạy lại toàn play không bảo đảm bước dọn file tạm."
+          - id: "C"
+            answer: "Dùng block cho tác vụ chính, rescue khi lỗi và always dọn."
+            explanation: "Đúng. Cấu trúc `block` nhóm các task nâng cấp chính, `rescue` chỉ chạy khi có lỗi trong `block` để thu thập log, và `always` luôn chạy bất kể kết quả để xóa file tạm."
+          - id: "D"
+            answer: "Dùng serial để chạy lần lượt, bỏ qua xử lý lỗi riêng."
+            explanation: "Sai. Khai báo `serial` chỉ điều phối số lượng host mỗi đợt chạy, không cung cấp cơ chế bắt lỗi hay khối dọn dẹp bắt buộc sau khi chạy."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn bảo đảm nginx được bật khi boot và đang chạy trên Linux dùng systemd. Trạng thái nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng systemd_service với enabled=false và state=started."
+            explanation: "Sai. Dù `state=started` khởi động nginx ngay lúc chạy playbook, `enabled=false` lại tắt khả năng tự khởi động của dịch vụ khi máy reboot."
+          - id: "B"
+            answer: "Dùng systemd_service với enabled=true và state=started."
+            explanation: "Đúng. Tham số `enabled=true` cấu hình systemd tự động khởi chạy `nginx` khi hệ thống boot, còn `state=started` bảo đảm dịch vụ đang chạy hiện tại một cách lũy đẳng."
+          - id: "C"
+            answer: "Dùng systemd_service với enabled=true và state=stopped."
+            explanation: "Sai. Tham số `state=stopped` sẽ dừng tiến trình `nginx` hiện tại, trái với yêu cầu dịch vụ phải đang chạy."
+          - id: "D"
+            answer: "Dùng systemd_service với enabled=false và state=restarted."
+            explanation: "Sai. Thiết lập `enabled=false` không bật dịch vụ khi boot, còn `state=restarted` buộc khởi động lại dịch vụ mỗi lần chạy playbook thay vì bảo đảm trạng thái đang chạy."
+        correctAnswerId: "B"

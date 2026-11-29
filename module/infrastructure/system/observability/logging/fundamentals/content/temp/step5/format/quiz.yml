@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Mức độ Log và Thiết kế Structured Logging"
+    questions:
+      - index: 0
+        question: "Khi nào mức INFO phù hợp hơn DEBUG trong log ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi toàn bộ biến cục bộ mỗi lần xử lý request thành công."
+            explanation: "Sai vì ghi trạng thái biến cục bộ chi tiết trên từng request sẽ tạo lưu lượng log khổng lồ và làm nhiễu vận hành; nội dung đó thuộc mức `DEBUG` (hoặc `TRACE`)."
+          - id: "B"
+            answer: "Ghi sự kiện khởi động và thay đổi trạng thái dịch vụ."
+            explanation: "Đúng vì mức `INFO` dùng để ghi nhận các cột mốc vòng đời và sự kiện nghiệp vụ quan trọng bình thường (như service khởi động, lắng nghe cổng, hoàn tất job, đổi cấu hình) với tần suất hợp lý trên production."
+          - id: "C"
+            answer: "Ghi từng vòng lặp nội bộ khi tìm nguyên nhân lỗi hiếm."
+            explanation: "Sai vì theo dõi chi tiết từng bước lặp nội bộ để truy vết lỗi hiếm là mục đích điển hình của `DEBUG` hoặc `TRACE`, không nên bật mặc định ở `INFO`."
+          - id: "D"
+            answer: "Ghi payload thô của mọi request để theo dõi chi tiết."
+            explanation: "Sai vì ghi toàn bộ payload thô vừa gây phình chi phí I/O và lưu trữ ở production vừa dễ làm rò rỉ dữ liệu nhạy cảm."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Dịch vụ gọi API phụ bị timeout nhưng có thể retry thành công. Mức log nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "INFO cho mọi timeout vì đã có cơ chế retry ở phía client."
+            explanation: "Sai vì timeout khi gọi dịch vụ phụ là dấu hiệu bất thường cần lưu ý theo dõi tỷ lệ suy giảm hiệu năng; dùng `INFO` sẽ dễ bị bỏ qua khi rà soát sự cố."
+          - id: "B"
+            answer: "ERROR cho mọi lần retry dù yêu cầu cuối vẫn thành công."
+            explanation: "Sai vì nếu tác vụ cuối cùng đã tự phục hồi thành công nhờ retry thì chưa gây lỗi tới kết quả chung; gắn `ERROR` dễ gây báo động giả cho on-call."
+          - id: "C"
+            answer: "DEBUG cho tất cả lỗi mà không cần biết tác động người dùng."
+            explanation: "Sai vì `DEBUG` thường bị tắt trên production, nên nếu ghi lỗi timeout ở mức `DEBUG` sẽ mất dấu vết khi cần chẩn đoán dịch vụ phụ bị chập chờn."
+          - id: "D"
+            answer: "WARN cho sự cố tạm thời đã có phương án hồi phục."
+            explanation: "Đúng vì mức `WARN` phản ánh các tình huống bất thường hoặc suy giảm tạm thời nhưng hệ thống vẫn tiếp tục xử lý được (như retry thành công hoặc dùng fallback)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong một hệ thống có TRACE, mức TRACE thường dành cho nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các sự kiện nghiệp vụ quan trọng bắt buộc lưu trữ dài hạn."
+            explanation: "Sai vì các sự kiện nghiệp vụ quan trọng và nhật ký kiểm toán cần được ghi ở mức `INFO` (hoặc kênh audit riêng) để không bị tắt mất trên production."
+          - id: "B"
+            answer: "Các mốc triển khai phiên bản mới để phục vụ đo uptime."
+            explanation: "Sai vì mốc vòng đời dịch vụ và triển khai nên ghi ở mức `INFO`."
+          - id: "C"
+            answer: "Chi tiết từng bước khi điều tra lỗi khó xác định."
+            explanation: "Đúng vì `TRACE` là mức chi tiết nhất (mịn hơn cả `DEBUG`), ghi lại luồng vào/ra hàm, gói tin hoặc trạng thái từng bước để phân tích sâu các lỗi khó tái hiện."
+          - id: "D"
+            answer: "Thông báo lỗi ngừng phục vụ nghiêm trọng cần báo trực ngay."
+            explanation: "Sai vì lỗi nghiêm trọng làm ngừng hoặc gián đoạn dịch vụ thuộc về mức `ERROR` hoặc `FATAL`/`CRITICAL`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Structured logging dạng JSON hữu ích nhất vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp mọi log tự động được mã hóa trên đường truyền."
+            explanation: "Sai vì JSON chỉ là định dạng tuần tự hóa văn bản, việc mã hóa đường truyền phải dựa vào TLS giữa collector và backend."
+          - id: "B"
+            answer: "Giúp ngăn hoàn toàn việc ghi dữ liệu nhạy cảm vào log."
+            explanation: "Sai vì ứng dụng vẫn có thể vô tình đưa token hoặc PII vào trường JSON nếu không chủ động lọc/masking."
+          - id: "C"
+            answer: "Giúp backend khỏi cần gắn timestamp cho sự kiện."
+            explanation: "Sai vì mọi bản ghi log JSON vẫn bắt buộc phải có trường thời gian (như `timestamp`) để sắp xếp và truy vấn theo khoảng thời gian."
+          - id: "D"
+            answer: "Giúp lọc và đếm theo field thay vì tách chuỗi message."
+            explanation: "Đúng vì lưu dữ liệu dưới dạng cặp khóa-giá trị giúp công cụ thu thập và tìm kiếm truy vấn trực tiếp theo thuộc tính (như `status >= 500`, `service=\"auth\"`) mà không cần viết biểu thức regex dễ vỡ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao nên có trường event_name ổn định cho các log cùng loại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp thay thời gian hệ thống bằng chuỗi tên sự kiện."
+            explanation: "Sai vì `event_name` chỉ phân loại ý nghĩa sự kiện, không thay thế được dấu thời gian phát sinh bản ghi."
+          - id: "B"
+            answer: "Giúp thay thế hoàn toàn trace_id trong luồng phân tán."
+            explanation: "Sai vì `event_name` dùng chung cho nhiều request cùng loại sự kiện, còn `trace_id` dùng để liên kết một request cụ thể xuyên suốt nhiều service."
+          - id: "C"
+            answer: "Giúp tìm đúng loại sự kiện dù câu thông báo thay đổi."
+            explanation: "Đúng vì khi giữ nguyên định danh `event_name` (như `payment.authorized`), các truy vấn dashboard, parser và alert rule vẫn hoạt động ổn định ngay cả khi lập trình viên chỉnh sửa câu chữ trong `message`."
+          - id: "D"
+            answer: "Giúp mọi log khác severity đều có cùng mức ưu tiên."
+            explanation: "Sai vì `event_name` không thay đổi vai trò phân cấp mức độ nghiêm trọng (`level`/`severity`) của sự kiện."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi đặt tên field trong log JSON, nguyên tắc nào cải thiện truy vấn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ tên và kiểu dữ liệu nhất quán giữa các phiên bản."
+            explanation: "Đúng vì nhất quán tên trường (ví dụ `http_status` luôn là số nguyên, không lúc là `statusCode` chuỗi lúc là `code` số) giúp tránh xung đột schema index trong Elasticsearch/OpenSearch và không làm gãy query hay dashboard."
+          - id: "B"
+            answer: "Đưa mọi thuộc tính vào một chuỗi message duy nhất."
+            explanation: "Sai vì nhồi nhét mọi thuộc tính vào một chuỗi `message` làm mất lợi ích của structured logging và buộc phải parse chuỗi lại khi tìm kiếm."
+          - id: "C"
+            answer: "Đặt tất cả giá trị dưới dạng số dù vốn là chuỗi."
+            explanation: "Sai vì ép các trường định danh hoặc tên dịch vụ thành số là bất khả thi và sai ngữ nghĩa kiểu dữ liệu."
+          - id: "D"
+            answer: "Đổi tên field theo từng request để tránh đụng khóa JSON."
+            explanation: "Sai vì sinh tên khóa động theo từng request sẽ gây bùng nổ mapping field (mapping explosion) trong công cụ lưu trữ log."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Timestamp, Ngữ cảnh Thực thi và Tương quan"
+    questions:
+      - index: 0
+        question: "Cách ghi timestamp nào thuận tiện để tương quan log nhiều vùng thời gian?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng định dạng có timezone rõ ràng, thường chuẩn UTC."
+            explanation: "Đúng vì chuẩn ISO 8601/RFC 3339 ở múi giờ UTC (ví dụ `2026-11-28T08:15:30.123Z`) hoặc có offset tường minh giúp hợp nhất và sắp xếp chính xác log từ các máy chủ đặt ở nhiều region khác nhau mà không bị lệch giờ mùa hè/múi giờ."
+          - id: "B"
+            answer: "Ghi giờ phút giây theo múi giờ local của từng máy chủ."
+            explanation: "Sai vì thiếu ngày hoặc thông tin múi giờ sẽ khiến việc đối chiếu log giữa các server ở múi giờ khác nhau bị sai lệch hoàn toàn."
+          - id: "C"
+            answer: "Ghi số giây đã chạy tính từ thời điểm process khởi động."
+            explanation: "Sai vì thời gian uptime tương đối của mỗi process không thể dùng để đối chiếu chéo thời điểm thực tế giữa nhiều dịch vụ."
+          - id: "D"
+            answer: "Dùng thời gian cục bộ trên trình duyệt khi request kết thúc."
+            explanation: "Sai vì đồng hồ trên trình duyệt người dùng không đáng tin cậy, dễ sai múi giờ và không phản ánh thời điểm từng sự kiện xảy ra ở backend."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu đồng hồ giữa các node lệch nhau, điều gì dễ xảy ra khi tra log?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sắp theo tên pod bảo đảm thứ tự gọi giữa nhiều service."
+            explanation: "Sai vì tên Pod chỉ là định danh ngẫu nhiên của workload, hoàn toàn không biểu diễn thứ tự thời gian gọi giữa các dịch vụ."
+          - id: "B"
+            answer: "Chỉ cần ingestion timestamp là đủ khôi phục thứ tự sự kiện."
+            explanation: "Sai vì trễ hàng đợi (queue/batch) của các collector trên từng node khác nhau nên thời điểm backend nhận log không trùng với thứ tự sự kiện phát sinh thực tế."
+          - id: "C"
+            answer: "Thứ tự sự kiện có thể sai khi ghép log giữa các node."
+            explanation: "Đúng vì hiện tượng clock skew khiến log phản hồi ở node B có thể mang timestamp sớm hơn cả log gửi yêu cầu ở node A, làm đảo lộn trình tự điều tra nếu không có NTP/chrony chuẩn hóa và liên kết ngữ cảnh."
+          - id: "D"
+            answer: "Dùng severity để sắp xếp log sẽ khôi phục thứ tự thực tế."
+            explanation: "Sai vì mức `severity` (INFO/WARN/ERROR) chỉ phản ánh độ nghiêm trọng chứ không mang thông tin trình tự thời gian."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong pipeline log, event timestamp khác ingestion timestamp thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event ghi lúc xóa log; ingestion ghi lúc dashboard mở."
+            explanation: "Sai vì cả hai mốc thời gian đều gắn với vòng đời tạo và thu nhận bản ghi log chứ không phải lúc xóa hay lúc mở dashboard."
+          - id: "B"
+            answer: "Event ghi lúc lưu backup; ingestion ghi lúc cấp quyền."
+            explanation: "Sai vì không có khái niệm timestamp nào trong cặp này gắn với việc sao lưu hay cấp quyền."
+          - id: "C"
+            answer: "Event ghi lúc tìm kiếm; ingestion ghi lúc ứng dụng bắt đầu."
+            explanation: "Sai vì hai định nghĩa này bị gán nhầm hoàn toàn với mục đích đo thời điểm phát sinh và thời điểm nhập kho."
+          - id: "D"
+            answer: "Event ghi lúc phát sinh; ingestion ghi lúc hệ thống nhận."
+            explanation: "Đúng vì event timestamp do ứng dụng gắn ngay lúc sự kiện xảy ra, còn ingestion timestamp do agent/storage gắn khi bản ghi đi vào hệ thống thu thập—độ chênh lệch giữa hai mốc này giúp đo độ trễ pipeline (ingest lag)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Để liên kết log gateway và backend của cùng request, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng cùng hostname cho tất cả pod backend."
+            explanation: "Sai vì đặt trùng hostname giữa các Pod gây khó phân biệt nguồn phát sinh log chứ không liên kết được các dòng log thuộc cùng một request."
+          - id: "B"
+            answer: "Chỉ ghi một dòng log tổng hợp cho cả cụm gateway."
+            explanation: "Sai vì một dòng log tổng hợp không cung cấp chi tiết xử lý bên trong các dịch vụ backend phía sau."
+          - id: "C"
+            answer: "Đặt severity của mọi request về cùng một giá trị."
+            explanation: "Sai vì severity giống nhau không phân biệt được hai request riêng lẻ."
+          - id: "D"
+            answer: "Truyền cùng một request ID qua các hop dịch vụ."
+            explanation: "Đúng vì khi gateway tạo (hoặc chuẩn hóa) `X-Request-Id` và chuyển tiếp qua HTTP/gRPC header để mỗi dịch vụ backend ghi vào trường tương ứng trong log, ta có thể lọc lại toàn bộ luồng xử lý của request đó."
+        correctAnswerId: "D"
+      - index: 4
+        question: "trace_id và span_id trong structured log hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay toàn bộ metric độ trễ của từng dịch vụ."
+            explanation: "Sai vì phân phối độ trễ toàn hệ thống vẫn cần đo bằng metrics histogram, còn `trace_id`/`span_id` trong log dùng để tương quan ngữ cảnh."
+          - id: "B"
+            answer: "Thay chứng chỉ TLS khi xác thực từng kết nối nội bộ."
+            explanation: "Sai vì `trace_id` và `span_id` là mã định danh ngữ cảnh quan sát, không phải cơ chế mật mã xác thực mTLS."
+          - id: "C"
+            answer: "Liên hệ log với trace, span của một yêu cầu."
+            explanation: "Đúng vì gắn `trace_id` và `span_id` vào bản ghi log (trace-log correlation) cho phép nhảy từ một span chậm/lỗi trên biểu đồ trace sang đúng các dòng log chi tiết phát sinh trong bước thực thi đó."
+          - id: "D"
+            answer: "Thay mã lỗi HTTP do backend trả cho client cuối."
+            explanation: "Sai vì hai trường này bổ sung ngữ cảnh liên kết hệ thống telemetry, không thay thế mã trạng thái HTTP."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi nhận request_id từ client ngoài Internet, ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra ID đầu vào trước khi dùng làm ngữ cảnh log."
+            explanation: "Đúng vì dữ liệu từ Internet không đáng tin cậy: nếu không kiểm tra định dạng, độ dài và ký tự điều khiển (như `\n`, `\r`), kẻ xấu có thể thực hiện log injection, phá cấu trúc parser hoặc nhồi rác làm tràn log."
+          - id: "B"
+            answer: "Ghi nguyên mọi giá trị không giới hạn vào tên file log."
+            explanation: "Sai vì dùng chuỗi do client gửi trực tiếp vào tên file mở ra lỗ hổng path traversal và có thể làm tràn hệ thống file."
+          - id: "C"
+            answer: "Xem request_id như token xác thực người dùng hiện tại."
+            explanation: "Sai vì `request_id` chỉ là mã theo dõi kỹ thuật, hoàn toàn không có giá trị xác thực danh tính hay phân quyền."
+          - id: "D"
+            answer: "Tin mọi chuỗi client gửi để cấp quyền đọc log production."
+            explanation: "Sai nghiêm trọng về bảo mật vì cho phép người dùng ngoài kiểm soát quyền truy cập kho log nội bộ."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong tác vụ async, vì sao MDC hoặc logging context có thể bị thiếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Logger tự xóa các field khi response có HTTP status 200."
+            explanation: "Sai vì logger không phân biệt mã HTTP 200 để xóa MDC."
+          - id: "B"
+            answer: "JSON encoder luôn loại bỏ request_id ở thread khác."
+            explanation: "Sai vì JSON encoder chỉ đọc các field hiện có trong context của thread hiện tại; nếu context có mặt thì nó vẫn tuần tự hóa bình thường."
+          - id: "C"
+            answer: "Context không tự lan qua mọi thread nếu không được truyền."
+            explanation: "Đúng vì MDC/ThreadLocal gắn chặt với thread ban đầu xử lý request; khi đẩy tác vụ sang thread pool, coroutine hoặc message queue, cần sao chép/khôi phục context tường minh (và dọn dẹp sau khi xong) nếu không log sẽ mất `trace_id`/`request_id`."
+          - id: "D"
+            answer: "Collector tự bỏ mọi log sinh ra sau khi request trả về."
+            explanation: "Sai vì collector thu thập toàn bộ log xuất ra từ tiến trình bất kể request HTTP đã trả về hay chưa."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Hiệu năng Ghi Log và Kiểm soát Nhiễu"
+    questions:
+      - index: 0
+        question: "Trong log thao tác đặt hàng, tập field nào giúp chẩn đoán mà vẫn an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Email, số điện thoại và địa chỉ đầy đủ của mọi người mua."
+            explanation: "Sai vì đây đều là dữ liệu định danh cá nhân (PII) nhạy cảm, không nên ghi thô vào log thông thường."
+          - id: "B"
+            answer: "event_name, order_id nội bộ, status và correlation_id."
+            explanation: "Đúng vì nhóm trường này cung cấp đủ ngữ cảnh kỹ thuật và định danh giao dịch để truy vết luồng đặt hàng, trong khi không làm lộ thông tin cá nhân hay bí mật bảo mật."
+          - id: "C"
+            answer: "password, access_token, cookie phiên và toàn bộ thẻ thanh toán."
+            explanation: "Sai nghiêm trọng vì ghi mật khẩu, token xác thực và thông tin thẻ thanh toán vào log vi phạm an toàn thông tin và chuẩn PCI-DSS."
+          - id: "D"
+            answer: "Toàn bộ request body cùng session secret chưa che thông tin."
+            explanation: "Sai vì dump toàn bộ request body và session secret dễ làm rò rỉ dữ liệu mật vào hệ thống log tập trung."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Lợi ích của parameterized logging thay vì nối chuỗi ngay khi gọi DEBUG là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp tự động tạo distributed trace cho mọi lệnh DEBUG."
+            explanation: "Sai vì parameterized logging chỉ tối ưu chi phí dựng chuỗi thông điệp log, không tự tạo span cho distributed tracing."
+          - id: "B"
+            answer: "Giúp bỏ hoàn toàn nhu cầu lọc dữ liệu nhạy cảm."
+            explanation: "Sai vì việc che lọc dữ liệu bí mật vẫn phải thực hiện riêng bất kể viết log bằng nối chuỗi hay tham số hóa."
+          - id: "C"
+            answer: "Trì hoãn dựng message khi mức DEBUG đang bị tắt."
+            explanation: "Đúng vì khi mức `DEBUG` bị tắt ở runtime, logger kiểm tra ngưỡng log level trước và bỏ qua ngay việc format chuỗi/nối đối tượng, tránh tốn CPU và cấp phát bộ nhớ rác (GC pressure)."
+          - id: "D"
+            answer: "Buộc logger luôn thực thi format dù không ghi dòng nào."
+            explanation: "Sai vì ngược lại hoàn toàn: mục tiêu của parameterized logging là tránh thực thi format khi log level không được bật."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi một exception đi qua nhiều tầng ứng dụng, nên log thế nào để giảm trùng lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi stack trace tại ranh giới xử lý với ngữ cảnh đủ."
+            explanation: "Đúng vì áp dụng nguyên tắc log-and-throw hoặc để ngoại lệ nổi lên tới ranh giới xử lý cuối cùng (như global exception handler) để ghi một bản ghi duy nhất kèm đầy đủ stack trace và ngữ cảnh sẽ tránh nhân bản hàng loạt dòng log trùng cho cùng một lỗi."
+          - id: "B"
+            answer: "Ghi stack trace đầy đủ ở tất cả tầng rồi giữ nguyên."
+            explanation: "Sai vì vừa catch-log vừa rethrow ở mọi tầng sẽ tạo nhiều bản ghi dài giống hệt nhau cho một sự cố duy nhất, gây nhiễu và đội chi phí lưu trữ."
+          - id: "C"
+            answer: "Ghi lỗi dưới nhiều request_id khác nhau ở mỗi tầng."
+            explanation: "Sai vì đổi `request_id` ở mỗi tầng sẽ làm đứt gãy hoàn toàn khả năng tương quan log của cùng một request."
+          - id: "D"
+            answer: "Bỏ stack trace hoàn toàn và chỉ ghi HTTP status."
+            explanation: "Sai vì thiếu stack trace và thông điệp lỗi gốc ở ranh giới xử lý sẽ khiến việc tìm vị trí dòng code gây exception trở nên rất khó khăn."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao nên giảm log thành công của health-check endpoint?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các request lặp nhanh dễ tạo nhiễu và tăng chi phí."
+            explanation: "Đúng vì probe liveness/readiness từ Kubernetes hay load balancer gọi liên tục mỗi vài giây; ghi toàn bộ log thành công 200 OK sẽ chiếm phần lớn dung lượng log vô ích và che lấp các sự kiện thật sự quan trọng."
+          - id: "B"
+            answer: "Log health-check sẽ làm sai timestamp của trace."
+            explanation: "Sai vì ghi log access cho health check không làm thay đổi timestamp của các trace khác."
+          - id: "C"
+            answer: "Mọi request health-check đều là lỗi nên cần giấu."
+            explanation: "Sai vì health check thất bại (khác 2xx) vẫn cần được ghi nhận hoặc cảnh báo, chỉ nên lọc giảm các lần kiểm tra thành công lặp đi lặp lại."
+          - id: "D"
+            answer: "Collector không thể thu thập log có status 200."
+            explanation: "Sai vì collector hoàn toàn thu thập được mọi mã HTTP status nếu không có bộ lọc loại trừ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi một lỗi giống nhau lặp hàng nghìn lần mỗi phút, nên cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển toàn bộ log lỗi sang mức TRACE để giảm bớt cảnh báo."
+            explanation: "Sai vì hạ mức lỗi thật xuống `TRACE` sẽ làm mất hoàn toàn tín hiệu khi sự cố xảy ra trên production."
+          - id: "B"
+            answer: "Ghi đè và giữ lại bản ghi cuối cùng mà không đếm số lần lỗi."
+            explanation: "Sai vì không ghi nhận tần suất lặp lại sẽ đánh mất thông tin về quy mô tác động của sự cố."
+          - id: "C"
+            answer: "Tăng mức verbosity toàn cục để thu thêm các log tương tự."
+            explanation: "Sai vì tăng verbosity khi đang có bão log (log storm) càng làm nghẽn I/O, tràn bộ đệm collector và tăng chi phí dữ liệu."
+          - id: "D"
+            answer: "Rate-limit hoặc gom sự kiện và đếm số lần bị lặp."
+            explanation: "Đúng vì giới hạn tần suất (rate-limiting/throttling) hoặc gộp log lặp kèm bộ đếm (hoặc chuyển sang đo tần suất bằng metric) vừa bảo vệ pipeline khỏi quá tải vừa giữ được thông tin số lượng lỗi."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi sampling log ở lưu lượng cao, loại sự kiện nào cần đặc biệt tránh bỏ sót?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Request thành công định kỳ vốn đã có metric tổng hợp."
+            explanation: "Sai vì request thành công lặp lại với tần suất cao là ứng viên hàng đầu để giảm tỷ lệ mẫu (sampling) vì đã có metrics theo dõi lưu lượng."
+          - id: "B"
+            answer: "Log DEBUG ở vòng lặp chỉ dùng khi điều tra ngắn hạn."
+            explanation: "Sai vì log DEBUG trong vòng lặp có thể bật tạm hoặc lấy mẫu chọn lọc, không phải loại bắt buộc giữ 100% lâu dài."
+          - id: "C"
+            answer: "Log heartbeat trùng nhau không có thêm ngữ cảnh."
+            explanation: "Sai vì log heartbeat lặp đều có giá trị chẩn đoán thấp và hoàn toàn có thể lọc hoặc lấy mẫu."
+          - id: "D"
+            answer: "Audit event và lỗi nghiêm trọng cần giữ đầy đủ."
+            explanation: "Đúng vì sự kiện kiểm toán bảo mật (audit) và các lỗi `ERROR`/`CRITICAL` mang giá trị điều tra và tuân thủ pháp lý cao, không được phép bị rơi do sampling ngẫu nhiên."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Thay đổi log level tại runtime cần lưu ý rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi mức log khiến toàn bộ metric bị xóa khỏi storage."
+            explanation: "Sai vì thay đổi log level chỉ ảnh hưởng đến lượng dòng log phát ra từ logger của ứng dụng, không xóa chuỗi thời gian metrics."
+          - id: "B"
+            answer: "Bật DEBUG rộng có thể tăng tải và lộ dữ liệu ngoài ý muốn."
+            explanation: "Đúng vì mở rộng mức `DEBUG` trên diện rộng làm tăng đột biến I/O đĩa, CPU serialization, tắc nghẽn collector và có thể xuất ra biến/payload chứa thông tin nhạy cảm; cần giới hạn theo logger/package và tự động tắt sau thời gian ngắn."
+          - id: "C"
+            answer: "Đổi DEBUG thành INFO luôn làm chậm request hơn trước."
+            explanation: "Sai vì giảm mức chi tiết từ `DEBUG` về `INFO` giúp giảm công việc ghi log nên cải thiện hiệu năng chứ không làm chậm thêm."
+          - id: "D"
+            answer: "Đổi log level tự làm mới certificate cho mọi collector."
+            explanation: "Sai vì cấu hình log level của ứng dụng không liên quan đến vòng đời chứng chỉ TLS của collector."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Thu thập, Vận chuyển và Độ tin cậy Pipeline Log"
+    questions:
+      - index: 0
+        question: "Trong ứng dụng container Kubernetes, vì sao thường ghi log ra stdout/stderr?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Runtime thu stream để agent tập trung chuyển log đi."
+            explanation: "Đúng vì theo mô hình cloud-native (12-Factor App), container runtime (containerd/CRI-O) bắt hai luồng stdout/stderr ghi ra thư mục log trên node để DaemonSet agent (Fluent Bit, Vector, Promtail, OTel Collector) thu thập và đẩy về kho tập trung."
+          - id: "B"
+            answer: "stderr giúp tự chuyển mọi exception thành alert firing."
+            explanation: "Sai vì ghi ra `stderr` chỉ là luồng xuất dữ liệu chuẩn ở tầng OS, muốn thành cảnh báo vẫn phải qua phân tích log/metric và rule Alertmanager."
+          - id: "C"
+            answer: "stdout cho phép bỏ mọi tầng lưu trữ log tập trung."
+            explanation: "Sai vì log trên node chỉ lưu tạm và bị xoay vòng (log rotation); vẫn bắt buộc có hệ thống thu thập và lưu trữ tập trung."
+          - id: "D"
+            answer: "Pod dùng stdout để bảo đảm log được giữ vĩnh viễn."
+            explanation: "Sai vì khi Pod bị xóa hoặc bị thu hồi khỏi node, log cục bộ của container sẽ bị dọn dẹp theo chính sách kubelet."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Tại sao chỉ dựa vào file log nằm trong container là rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "File log trong container luôn được nhân bản sang mọi node."
+            explanation: "Sai vì lớp writable layer của container chỉ tồn tại cục bộ trên một node duy nhất, không tự sao chép sang các node khác."
+          - id: "B"
+            answer: "File log khiến HTTP header của ứng dụng thay đổi."
+            explanation: "Sai vì ghi file log bên trong container không làm biến đổi HTTP header của ứng dụng."
+          - id: "C"
+            answer: "Container không thể đọc file log đã được ứng dụng ghi."
+            explanation: "Sai vì tiến trình trong container vẫn đọc được file do chính nó ghi, vấn đề nằm ở tính phù du của filesystem container và khả năng thu thập tập trung."
+          - id: "D"
+            answer: "Container bị thay có thể làm mất log chưa gửi đi."
+            explanation: "Đúng vì container mang tính tạm thời (ephemeral): khi Pod crash, restart vượt giới hạn hoặc bị reschedule sang node khác, toàn bộ file log ghi bên trong lớp filesystem tạm của container sẽ biến mất nếu chưa được ship ra ngoài."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Collector bổ sung namespace, pod và service vào sự kiện nhằm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến mọi log ERROR thành cảnh báo dù không có rule."
+            explanation: "Sai vì làm giàu metadata (log enrichment) không tự động kích hoạt cảnh báo nếu chưa cấu hình rule."
+          - id: "B"
+            answer: "Cho phép lọc log theo workload và môi trường chạy."
+            explanation: "Đúng vì làm giàu sự kiện bằng siêu dữ liệu Kubernetes (`k8s.namespace.name`, `k8s.pod.name`, `service.name`, `node`) giúp nhanh chóng khoanh vùng log theo đúng dịch vụ, phiên bản hoặc cụm đang gặp sự cố."
+          - id: "C"
+            answer: "Thay timestamp sự kiện bằng thời gian pod được tạo."
+            explanation: "Sai vì metadata Pod bổ sung thông tin ngữ cảnh vị trí chạy chứ không ghi đè timestamp phát sinh của từng dòng log."
+          - id: "D"
+            answer: "Giúp collector tự xác định nguyên nhân gốc chỉ theo pod."
+            explanation: "Sai vì metadata workload chỉ hỗ trợ lọc và phân loại nhanh chứ không thay thế quá trình điều tra nguyên nhân gốc."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một node agent thu log và gửi tới hệ lưu trữ tập trung làm nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc, xử lý và forward sự kiện qua pipeline ingest."
+            explanation: "Đúng vì node agent (DaemonSet) theo dõi các tệp log trên host, thực hiện parse/gom dòng/làm giàu metadata/lọc bỏ dữ liệu nhạy cảm rồi nén, đệm và gửi tiếp tới kho lưu trữ hoặc tầng aggregator."
+          - id: "B"
+            answer: "Gom toàn bộ log vào volume cục bộ mà không chuyển qua mạng."
+            explanation: "Sai vì nếu chỉ giữ cục bộ trên từng node thì kỹ sư không thể tìm kiếm tập trung khi cụm có hàng chục node hay khi node bị hủy."
+          - id: "C"
+            answer: "Phân tách log theo từng pod và bỏ qua cơ chế retry khi gửi."
+            explanation: "Sai vì bỏ qua retry sẽ làm mất log mỗi khi mạng chập chờn hoặc backend tạm thời quá tải."
+          - id: "D"
+            answer: "Nén các tệp log rồi xóa ngay trước khi nhận phản hồi ACK."
+            explanation: "Sai vì xóa dữ liệu hoặc cập nhật offset trước khi nhận xác nhận (ACK) từ đích sẽ gây mất dữ liệu log khi gửi thất bại."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với Java stack trace gồm nhiều dòng, collector cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp đúng các dòng của cùng một sự kiện lỗi."
+            explanation: "Đúng vì mỗi dòng bắt đầu bằng `\tat ...` hay `Caused by:` thuộc cùng một exception; collector phải cấu hình multiline parser (hoặc ứng dụng xuất log JSON 1 dòng) để gom trọn stack trace vào một sự kiện thay vì tách rời."
+          - id: "B"
+            answer: "Tách từng dòng thành request độc lập không có ngữ cảnh."
+            explanation: "Sai vì nếu tách mỗi dòng stack trace thành một bản ghi log riêng lẻ, các dòng `\tat ...` sẽ mất timestamp, mức `ERROR` và `trace_id`, cực kỳ khó tìm kiếm."
+          - id: "C"
+            answer: "Chỉ giữ dòng đầu vì các dòng sau luôn trùng nội dung."
+            explanation: "Sai vì các dòng sau chứa tên lớp, phương thức, số dòng code và chuỗi `Caused by:` rất cần thiết để xác định nguyên nhân exception."
+          - id: "D"
+            answer: "Gộp mọi stack trace của cùng service vào một event."
+            explanation: "Sai vì các lỗi xảy ra ở các thời điểm và request khác nhau phải tách riêng theo từng sự kiện độc lập."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi schema JSON thay đổi và parser bắt đầu lỗi, nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa timestamp ở bản ghi để collector tự đoán schema."
+            explanation: "Sai vì xóa timestamp không khắc phục được lỗi parse JSON hay sai lệch kiểu trường và còn làm hỏng thứ tự thời gian."
+          - id: "B"
+            answer: "Kiểm tra trường thay đổi và định tuyến bản ghi lỗi riêng."
+            explanation: "Đúng vì đẩy các bản ghi không parse được vào nhánh lỗi/dead-letter (hoặc giữ nguyên chuỗi thô kèm tag lỗi và tăng metric đếm parse error) giúp không mất dữ liệu trong lúc đội ngũ đối chiếu trường thay đổi."
+          - id: "C"
+            answer: "Âm thầm bỏ mọi bản ghi không parse mà không đo số lượng."
+            explanation: "Sai vì im lặng vứt bỏ log lỗi parse sẽ tạo điểm mù nghiêm trọng đúng lúc ứng dụng có thể đang phát sinh lỗi mới."
+          - id: "D"
+            answer: "Đổi mọi trường về chuỗi rỗng rồi coi dữ liệu vẫn hợp lệ."
+            explanation: "Sai vì làm mất dữ liệu thật bên trong bản ghi log."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Pipeline logging bị backlog tăng khi storage đích chậm. Cần đo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian tải trang dashboard của từng phiên người dùng."
+            explanation: "Sai vì tốc độ mở giao diện dashboard không trực tiếp phản ánh áp lực nghẽn hàng đợi trong pipeline ingest."
+          - id: "B"
+            answer: "Tổng lượng request HTTP thành công ở tầng gateway."
+            explanation: "Sai vì lưu lượng người dùng ở gateway chỉ là tải đầu vào gián tiếp chứ không đo sức khỏe bộ đệm hay tỷ lệ mất log của collector."
+          - id: "C"
+            answer: "Độ trễ ingest, queue, retry và tỷ lệ sự kiện bị mất."
+            explanation: "Đúng vì bộ chỉ số nội tại của pipeline (`ingest lag`, mức đầy `queue/buffer`, số lần `retry` và số bản ghi `dropped`) giúp đánh giá chính xác mức độ nghẽn trước khi tràn đĩa hoặc rớt log."
+          - id: "D"
+            answer: "Mức tiêu thụ heap của ứng dụng nghiệp vụ không nối pipeline."
+            explanation: "Sai vì bộ nhớ heap của ứng dụng không liên quan đến tình trạng ứ đọng hàng đợi ở collector hay storage đích."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Với cơ chế gửi log at-least-once, tình huống nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi sự kiện chỉ được gửi một lần dù có lỗi mạng."
+            explanation: "Sai vì bảo đảm mỗi sự kiện xuất hiện tối đa hoặc đúng một lần dù lỗi mạng là ngữ nghĩa `at-most-once` hoặc `exactly-once`, không phải `at-least-once`."
+          - id: "B"
+            answer: "Mọi log mất khi receiver phản hồi thành công HTTP 200."
+            explanation: "Sai vì khi đã nhận ACK thành công, bên gửi mới tiến con trỏ đọc/xóa buffer."
+          - id: "C"
+            answer: "Collector tự xóa log nếu không có field severity."
+            explanation: "Sai vì cơ chế truyền tin `at-least-once` đảm bảo độ tin cậy chuyển phát chứ không tự ý lọc xóa theo field `severity`."
+          - id: "D"
+            answer: "Retry khiến một sự kiện được lưu trùng nếu đã nhận trước."
+            explanation: "Đúng vì nếu kho lưu trữ đã ghi nhận batch log nhưng phản hồi ACK bị mất hoặc timeout trên đường truyền, collector sẽ gửi lại batch đó khiến bản ghi xuất hiện lặp lại nếu hệ thống chưa khử trùng lặp."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Vì sao buffer ghi xuống disk ở collector hữu ích khi mất kết nối ngắn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc ứng dụng ngừng trả response cho mọi request."
+            explanation: "Sai vì mục tiêu của disk buffer là tách rời áp lực lưu trữ khỏi ứng dụng đang chạy, tránh làm treo luồng ứng dụng."
+          - id: "B"
+            answer: "Giữ log tạm để gửi lại sau thay vì chỉ dựa vào RAM."
+            explanation: "Đúng vì bộ đệm trên đĩa (persistent queue) có dung lượng lớn hơn nhiều so với RAM và giữ được dữ liệu log an toàn ngay cả khi collector khởi động lại trong lúc chờ backend kết nối lại."
+          - id: "C"
+            answer: "Đảm bảo log luôn được nhận đúng một lần tuyệt đối."
+            explanation: "Sai vì buffer trên đĩa tăng khả năng bền bỉ (at-least-once) nhưng bản thân nó không tự bảo đảm giao nhận exactly-once."
+          - id: "D"
+            answer: "Thay việc kiểm tra quota và dung lượng đĩa của node."
+            explanation: "Sai vì khi dùng disk buffer vẫn bắt buộc phải đặt giới hạn kích thước buffer tối đa (`max_chunks_up`/`queue_size`) và theo dõi dung lượng đĩa để tránh làm đầy đĩa node."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Tìm kiếm, Phân tích và Log-based Metrics"
+    questions:
+      - index: 0
+        question: "Khi điều tra lỗi chỉ xảy ra ở production, cách lọc log nào hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tìm tất cả dòng chứa chữ error trên toàn hệ không giới hạn giờ."
+            explanation: "Sai vì quét toàn văn không giới hạn thời gian hay dịch vụ rất chậm, tốn tài nguyên và trả về quá nhiều kết quả nhiễu."
+          - id: "B"
+            answer: "Đọc từ bản ghi cũ nhất trong kho lưu trữ bất kể môi trường."
+            explanation: "Sai vì bản ghi cũ nhất ở các môi trường khác không phản ánh lỗi mới phát sinh ở production."
+          - id: "C"
+            answer: "Thu hẹp thời gian, service, version và correlation ID."
+            explanation: "Đúng vì khoanh vùng trước bằng các trường đã đánh chỉ mục (cửa sổ thời gian sự cố, `env=prod`, `service`, `version`, `correlation_id`/`trace_id`) giúp thu hẹp tập quét cực nhanh và truy đúng chuỗi sự kiện liên quan."
+          - id: "D"
+            answer: "Truy vấn toàn bộ log của mọi namespace trong cả một năm."
+            explanation: "Sai vì phạm vi một năm trên mọi namespace sẽ vượt quá giới hạn truy vấn hoặc mất rất nhiều thời gian xử lý."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao nên lưu latency và status dưới các field riêng thay vì trong message?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép bỏ timestamp khi truy vấn theo mức INFO."
+            explanation: "Sai vì trường `timestamp` luôn cần thiết cho mọi truy vấn log theo thời gian, không liên quan việc tách field `latency` và `status`."
+          - id: "B"
+            answer: "Cho phép parser đoán mọi field thiếu trong schema."
+            explanation: "Sai vì tách field giúp ứng dụng xuất dữ liệu rõ ràng từ đầu chứ không phải để parser suy đoán trường bị thiếu."
+          - id: "C"
+            answer: "Cho phép lọc theo điều kiện và tính thống kê theo trường."
+            explanation: "Đúng vì khi `latency_ms` là trường số và `status` là trường riêng, hệ thống tìm kiếm có thể lọc khoảng giá trị (`latency_ms > 1000 AND status >= 500`) và vẽ biểu đồ tổng hợp p95/count trực tiếp mà không phải parse chuỗi message lúc truy vấn."
+          - id: "D"
+            answer: "Cho phép ghi ít log hơn mà không cần điều chỉnh sampling."
+            explanation: "Sai vì tách thuộc tính ra thành các field riêng không làm giảm số lượng dòng log phát sinh."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với Loki, dùng request_id làm label cho từng request gây rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm thay đổi thứ tự HTTP request do kernel chọn."
+            explanation: "Sai vì cách gắn nhãn trong Loki diễn ra khi thu thập/lưu trữ log, hoàn toàn không tác động đến thứ tự xử lý mạng ở kernel."
+          - id: "B"
+            answer: "Tạo quá nhiều stream do cardinality label rất cao."
+            explanation: "Đúng vì Loki tạo một index stream và chunk lưu trữ riêng cho mỗi tổ hợp giá trị label; gắn `request_id` duy nhất cho từng request vào label sẽ sinh hàng triệu stream nhỏ, làm cạn RAM/index và giảm mạnh hiệu năng truy vấn."
+          - id: "C"
+            answer: "Không thể tìm request_id trong nội dung log nếu không gắn label."
+            explanation: "Sai vì `request_id` nên để bên trong dòng log (structured JSON/logfmt) và lọc bằng LogQL filter (`|= \"...\"` hoặc `| json | request_id=\"...\"`) sau khi đã chọn stream theo `app`/`namespace`."
+          - id: "D"
+            answer: "Tự động xóa toàn bộ log được gửi từ nhiều namespace."
+            explanation: "Sai vì cardinality cao gây quá tải chỉ mục và từ chối ingest khi vượt `max_streams`, không tự động xóa dữ liệu hợp lệ ở các namespace khác."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi đối chiếu log với biểu đồ tỷ lệ lỗi tăng, bước nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra toàn bộ dòng DEBUG trong môi trường development."
+            explanation: "Sai vì biểu đồ lỗi ở production cần đối chiếu với log thực tế tại đúng môi trường và thời điểm lỗi xảy ra, không phải log DEBUG ở dev."
+          - id: "B"
+            answer: "Lấy bản ghi lỗi đầu tiên trong ngày bất kể mốc thời điểm tăng."
+            explanation: "Sai vì một lỗi đơn lẻ từ đầu ngày có thể không phải nguyên nhân gây ra đợt bùng phát tỷ lệ lỗi tại thời điểm đang điều tra."
+          - id: "C"
+            answer: "Chọn khoảng thời gian và nhóm service bị ảnh hưởng để tìm log."
+            explanation: "Đúng vì đồng bộ khung thời gian (time range) của biểu đồ metric tăng vọt sang giao diện truy vấn log và lọc đúng `service`/`env`/`level=ERROR` giúp tìm ra ngay thông báo lỗi đặc trưng của sự cố."
+          - id: "D"
+            answer: "Truy vấn log của những service không có traffic ở thời điểm đó."
+            explanation: "Sai vì các dịch vụ không có lưu lượng sẽ không phát sinh lỗi API liên quan."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Log-based metric đếm số lỗi parse phù hợp nhất khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi cần chứng minh pipeline đã thu đủ mọi log không mất."
+            explanation: "Sai vì bản thân việc đếm từ log đã vào kho không phát hiện được những dòng log đã bị rớt trước khi đến được bước đánh giá."
+          - id: "B"
+            answer: "Khi cần tổng hợp số sự kiện từ log có cấu trúc ổn định."
+            explanation: "Đúng vì log-based metrics (ví dụ qua LogQL metric queries hoặc processor ở collector) chuyển các sự kiện đếm được từ cấu trúc log ổn định (như lỗi parse ở tầng ingress/collector) thành chuỗi thời gian nhẹ để theo dõi xu hướng và đặt alert."
+          - id: "C"
+            answer: "Khi cần thay mọi metric trực tiếp bằng truy vấn full-text."
+            explanation: "Sai vì các chỉ số hiệu năng cốt lõi vẫn nên phát trực tiếp dưới dạng metrics từ ứng dụng để tiết kiệm tài nguyên hơn nhiều so với quét log."
+          - id: "D"
+            answer: "Khi cần tính chính xác số CPU core đang chạy trên node."
+            explanation: "Sai vì thông số phần cứng node phải thu thập qua system metrics (như node_exporter), không tính từ log."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Bảo mật, Kiểm toán, Chi phí Lưu trữ và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Với audit log cho thay đổi quyền truy cập, điều nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu tại bộ nhớ của pod để tránh rò rỉ nội dung."
+            explanation: "Sai vì lưu trong RAM của Pod sẽ mất sạch dấu vết kiểm toán ngay khi Pod khởi động lại."
+          - id: "B"
+            answer: "Ghi chủ thể, hành động, kết quả và bảo vệ tính toàn vẹn."
+            explanation: "Đúng vì nhật ký kiểm toán phải trả lời rõ ai thực hiện (`actor`), làm gì (`action`), lên tài nguyên nào (`target`), kết quả (`allow`/`deny`) vào lúc nào, đồng thời lưu tách biệt chống sửa xóa trái phép (append-only/WORM)."
+          - id: "C"
+            answer: "Chỉ ghi số dòng log đã tạo rồi bỏ thông tin thao tác."
+            explanation: "Sai vì thiếu chi tiết ai đã cấp hay thu hồi quyền gì thì audit log không có giá trị điều tra an ninh hay tuân thủ."
+          - id: "D"
+            answer: "Cho người được audit tự xóa bản ghi để giảm lưu trữ."
+            explanation: "Sai nghiêm trọng vì đối tượng chịu kiểm toán tuyệt đối không được phép sửa hoặc xóa dấu vết hành vi của chính mình."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trước khi ghi HTTP request, nên xử lý Authorization header thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ hoặc che token, chỉ giữ metadata cần chẩn đoán."
+            explanation: "Đúng vì `Authorization` chứa bearer token/API key hoặc thông tin Basic Auth có thể bị kẻ đọc log lợi dụng chiếm quyền ngay lập tức; cần xóa hoặc thay bằng dấu hiệu nhận biết an toàn (như `auth_scheme=Bearer`)."
+          - id: "B"
+            answer: "Gắn token vào log label để tìm nhanh mỗi tài khoản."
+            explanation: "Sai vì vừa làm lộ bí mật xác thực trực tiếp ra index label vừa gây bùng nổ cardinality."
+          - id: "C"
+            answer: "Mã hóa Base64 token rồi coi như đã không còn nhạy cảm."
+            explanation: "Sai vì Base64 chỉ là phép mã hóa biểu diễn hai chiều (encoding), bất kỳ ai đọc log đều giải mã ngược ra token gốc trong tích tắc."
+          - id: "D"
+            answer: "Ghi nguyên bearer token để tiện tái hiện request sau này."
+            explanation: "Sai vì lưu trữ token xác thực dạng văn bản rõ trong log tập trung là lỗ hổng rò rỉ thông tin xác thực."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao hash email trong log chưa chắc khiến dữ liệu vô danh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hash có thể bị liên kết hoặc đoán lại từ tập giá trị nhỏ."
+            explanation: "Đúng vì với hàm băm thông thường không salt (hoặc salt tĩnh bị lộ), kẻ tấn công có thể băm danh sách email phổ biến hoặc đối chiếu chéo nhiều hệ thống (rainbow table/correlation attack) để tìm lại chủ thể gốc."
+          - id: "B"
+            answer: "Hash luôn bảo đảm không ai liên hệ lại tới chủ thể gốc."
+            explanation: "Sai vì pseudonymization bằng hàm băm đơn giản không đồng nghĩa với ẩn danh tuyệt đối (anonymization) nếu không gian đầu vào có thể đoán hoặc đối chiếu được."
+          - id: "C"
+            answer: "Hash khiến collector bỏ qua hoàn toàn mọi quy định privacy."
+            explanation: "Sai vì dữ liệu băm có khả năng truy ngược lại cá nhân vẫn thường được xếp vào phạm vi dữ liệu cá nhân cần bảo vệ theo quy định privacy."
+          - id: "D"
+            answer: "Hash tự động xóa dữ liệu gốc khỏi mọi bản sao log."
+            explanation: "Sai vì việc băm một trường mới không tự xóa các bản log cũ đã ghi trường gốc trước đó."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi cấp quyền vào hệ tìm kiếm log, nguyên tắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một tài khoản admin chung cho tất cả nhóm vận hành."
+            explanation: "Sai vì dùng chung tài khoản admin làm mất khả năng truy vết cá nhân trong audit log và trao quyền quá mức cần thiết."
+          - id: "B"
+            answer: "Cấp quyền xem toàn bộ log cho mọi tài khoản phát triển."
+            explanation: "Sai vì lập trình viên không trực tiếp phụ trách hệ thống thanh toán hay bảo mật không nên được đọc toàn bộ log production nhạy cảm."
+          - id: "C"
+            answer: "Cho mọi người tải log chứa thông tin khách hàng để debug."
+            explanation: "Sai vì cho phép xuất/tải hàng loạt dữ liệu khách hàng ra máy cá nhân làm tăng nguy cơ rò rỉ dữ liệu."
+          - id: "D"
+            answer: "Phân quyền tối thiểu theo vai trò và phạm vi dữ liệu."
+            explanation: "Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu (RBAC kết hợp kiểm soát theo tenant/namespace/index) giúp mỗi nhóm chỉ xem được dữ liệu thuộc phạm vi trách nhiệm của mình."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để giảm chi phí lưu log dài hạn nhưng vẫn phục vụ sự cố, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa mọi log ERROR sau vài phút bất kể chính sách."
+            explanation: "Sai vì xóa quá sớm log lỗi sẽ khiến kỹ sư không còn dữ liệu khi cần điều tra sự cố xảy ra ngoài giờ hoặc sau vài giờ."
+          - id: "B"
+            answer: "Đặt retention theo nhóm log và yêu cầu lưu giữ."
+            explanation: "Đúng vì phân tầng vòng đời lưu trữ (ILM/retention policy): giữ ngắn hạn log access/INFO khối lượng lớn ở tầng nóng, chuyển log cần lưu lâu sang kho lạnh chi phí thấp (S3/object storage) và giữ audit log theo đúng thời hạn tuân thủ."
+          - id: "C"
+            answer: "Tắt hoàn toàn log ứng dụng và chỉ xem CPU metric."
+            explanation: "Sai vì thiếu log sẽ làm mất toàn bộ ngữ cảnh chi tiết khi chẩn đoán lỗi nghiệp vụ hay truy vết bảo mật."
+          - id: "D"
+            answer: "Giữ mọi log DEBUG ở storage nóng vô thời hạn."
+            explanation: "Sai vì lưu vô thời hạn log DEBUG trên SSD/storage nóng sẽ gây bùng nổ chi phí lưu trữ không cần thiết."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Kiểm thử end-to-end pipeline log sau thay đổi cấu hình nên xác minh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra ứng dụng khởi động thành công mà bỏ qua kho lưu log."
+            explanation: "Sai vì ứng dụng khởi động bình thường không bảo đảm collector đọc đúng, parse chuẩn hay đã gửi thành công vào kho lưu log."
+          - id: "B"
+            answer: "Xác nhận tiến trình collector đang chạy mà không đối chiếu bản ghi."
+            explanation: "Sai vì collector đang chạy vẫn có thể bị lỗi cấu hình parser, lỗi chứng chỉ xuất hoặc bị từ chối quyền ghi ở đích."
+          - id: "C"
+            answer: "Theo dõi tổng số dòng tăng lên mà bỏ qua parsing và phân quyền."
+            explanation: "Sai vì số dòng tăng nhưng bị lỗi tách trường JSON, sai timestamp hoặc làm lọt secret sẽ gây hại nghiêm trọng khi vận hành."
+          - id: "D"
+            answer: "Kiểm tra field, tìm kiếm, lộ secret và ingest lag."
+            explanation: "Đúng vì kiểm thử E2E phải xác minh toàn diện: bản ghi xuất hiện ở kho tìm kiếm với đúng schema/kiểu dữ liệu field, lọc truy vấn được, dữ liệu nhạy cảm đã được che/lọc và độ trễ ingest nằm trong ngưỡng cho phép."
+        correctAnswerId: "D"

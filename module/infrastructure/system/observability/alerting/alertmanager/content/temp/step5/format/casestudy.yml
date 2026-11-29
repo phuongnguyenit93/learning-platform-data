@@ -1,0 +1,696 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tiếp nhận cảnh báo từ Prometheus và luồng xử lý ban đầu"
+    cases:
+      - index: 0
+        situation: "Một nhóm SRE đưa Prometheus và Alertmanager vào vận hành nhưng toàn bộ cảnh báo CPU, bộ nhớ và lỗi API đều gửi trực tiếp tới một kênh chung; trong giờ cao điểm, nhân viên trực không phân biệt được sự cố cần hành động ngay với cảnh báo ít khẩn cấp."
+        resolve: "Phân loại lại toàn bộ alert rules bằng các nhãn chuẩn hóa (như `severity: critical|warning|info`, `team`, `service`), sau đó thiết kế cây `route` trong Alertmanager để phân luồng: `critical` đi tới kênh phân trang khẩn cấp (PagerDuty/SMS/kênh on-call ưu tiên), `warning` gửi vào kênh Slack theo đội sở hữu với `group_wait`/`repeat_interval` dài hơn, và tắt gửi trực tiếp các cảnh báo thông tin ít khẩn cấp. Lý do là Alertmanager chỉ tách lọc và định tuyến được khi Prometheus gắn đủ nhãn phân loại ngữ nghĩa ngay từ alert rule."
+        knowledge: "Prometheus chịu trách nhiệm đánh giá rule và gắn nhãn phân cấp (`severity`, `team`), còn Alertmanager đảm nhiệm định tuyến dựa trên cây `route` và `matchers`. Dồn tất cả mức độ cảnh báo vào một receiver duy nhất gây hiện tượng mỏi cảnh báo (alert fatigue), làm chìm sự cố nghiêm trọng trong giờ cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Prometheus hiển thị một alert đang ở trạng thái pending nhưng đội vận hành không thấy nó trong giao diện Alertmanager; người phụ trách kiểm tra receiver dù điều kiện cảnh báo chưa duy trì đủ thời gian để chuyển thành firing."
+        resolve: "Kiểm tra lại định nghĩa trường `for` trong alert rule của Prometheus và lịch sử biểu thức PromQL; nếu đây là cảnh báo cần phát ngay không cần chờ kéo dài (hoặc ngưỡng `for` đặt quá dài so với SLA phản ứng), hãy rút ngắn giá trị `for` xuống phù hợp với số chu kỳ `evaluation_interval` (ví dụ `2m` thay vì `15m`) rồi reload Prometheus. Lý do là trạng thái `pending` hoàn toàn bình thường và Prometheus không bao giờ đẩy alert ở trạng thái `pending` sang Alertmanager."
+        knowledge: "Trong vòng đời alert của Prometheus: điều kiện mới thỏa mãn lần đầu chuyển sang `pending` và chỉ chuyển sang `firing` sau khi duy trì liên tục suốt thời lượng `for`. Prometheus chỉ gửi các alert đã đạt trạng thái `firing` tới Alertmanager, nên việc kiểm tra receiver khi alert vẫn còn `pending` là nhầm giai đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một alert đã chuyển sang firing trong Prometheus nhưng không xuất hiện trên Alertmanager; Prometheus mới được chuyển sang môi trường khác và cấu hình địa chỉ Alertmanager chưa được cập nhật đồng bộ."
+        resolve: "Kiểm tra mục `alerting.alertmanagers` trong `prometheus.yml` (kiểm tra `static_configs` hoặc `kubernetes_sd_configs` / `relabel_configs` trỏ tới đúng Service/IP của Alertmanager ở môi trường mới), xác minh Prometheus kết nối thông mạng tới endpoint `/api/v2/alerts` của Alertmanager và theo dõi các metrics `prometheus_notifications_dropped_total` và `prometheus_notifications_errors_total`. Lý do là sau khi chuyển môi trường, Prometheus vẫn đang đẩy alert tới địa chỉ cũ hoặc bị từ chối bởi tường lửa/DNS mới."
+        knowledge: "Prometheus hoạt động theo mô hình chủ động đẩy (push) alert firing định kỳ sang danh sách endpoint khai báo tại `alerting.alertmanagers`. Nếu cấu hình service discovery hoặc địa chỉ đích bị lệch khi di chuyển môi trường, alert vẫn firing cục bộ trong Prometheus nhưng không bao giờ tới được Alertmanager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai Prometheus replica cùng đánh giá một rule cho cùng pod nhưng bộ external labels của chúng khác nhau ở nhãn replica; Alertmanager hiển thị hai bản cảnh báo tưởng như giống hệt nhau thay vì một bản đã được khử trùng lặp."
+        resolve: "Cấu hình `alert_relabel_configs` trong phần `alerting` của cả hai Prometheus (ví dụ action `labeldrop` với `regex: 'prometheus_replica|replica'`) để xóa nhãn định danh riêng từng replica trước khi gửi alert sang Alertmanager, đồng thời giữ giống hệt nhau mọi `external_labels` khác đại diện cho cụm (như `cluster`, `env`). Lý do là Alertmanager dùng toàn bộ tập nhãn nhận được để tính fingerprint định danh duy nhất cho mỗi cảnh báo."
+        knowledge: "Alertmanager khử trùng lặp (deduplicate) alert gửi từ các Prometheus HA dựa trên sự trùng khớp chính xác của toàn bộ labelset (fingerprint). Nếu `external_labels` giữ lại nhãn phân biệt replica (như `replica: prom-0` và `replica: prom-1`) mà không loại bỏ bằng `alert_relabel_configs`, Alertmanager sẽ xem đó là hai cảnh báo khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Định tuyến cảnh báo với Route và Matcher"
+    cases:
+      - index: 0
+        situation: "Đội hạ tầng định tuyến alert theo label team nhưng nhiều rule Prometheus cũ không có nhãn này; các cảnh báo rơi vào receiver mặc định và không đến người sở hữu dịch vụ."
+        resolve: "Rà soát và bổ sung bắt buộc nhãn `team` (hoặc `owner`) vào toàn bộ rule Prometheus cũ (có thể kết hợp kiểm tra tự động qua `promtool` / CI linter để chặn rule thiếu nhãn `team`), đồng thời cấu hình một kênh kiểm soát riêng cho `default` receiver (hoặc route bắt riêng `!team` / nhãn trống) để phát hiện sớm và quy trách nhiệm sửa các rule thiếu nhãn thay vì để trôi mất cảnh báo. Lý do là route con kiểm tra `team` sẽ không khớp khi nhãn này vắng mặt hoàn toàn."
+        knowledge: "Trong cây `route` của Alertmanager, một rule định tuyến theo `team=~\"...\"` sẽ bỏ qua mọi alert không có nhãn `team`, đẩy các alert đó rơi về `receiver` của route cha (thường là receiver mặc định). Thiếu chuẩn hóa nhãn bắt buộc ở tầng Prometheus rule làm phá vỡ định tuyến theo đội sở hữu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng thanh toán đặt severity bằng giá trị critical còn một bộ rule cũ dùng mức page; route khẩn cấp chỉ khớp critical nên một nhóm lỗi nghiêm trọng bị chuyển tới kênh thông thường."
+        resolve: "Chuẩn hóa toàn bộ hệ thống rule về một bảng từ vựng `severity` thống nhất (chỉ dùng `critical`, `warning`, `info`) và trong giai đoạn chuyển tiếp tạm thời cập nhật matcher của route khẩn cấp thành regex `severity=~\"critical|page\"` để không bỏ sót cảnh báo từ bộ rule cũ. Lý do là so khớp chuỗi chính xác `severity=\"critical\"` bỏ qua giá trị `page`, đẩy lỗi nghiêm trọng xuống kênh ưu tiên thấp."
+        knowledge: "Matcher dạng `=` trong Alertmanager đối chiếu chính xác tuyệt đối giá trị nhãn. Khi không thống nhất phân loại mức độ nghiêm trọng (severity taxonomy) giữa các kho rule Prometheus, các mức tương đương ngữ nghĩa như `critical` và `page` sẽ bị tách sang các nhánh route khác nhau nếu không dùng regex hoặc chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức dùng nhãn environment với giá trị prod, production và live trên các hệ thống khác nhau; route nhận cảnh báo production chỉ khớp một giá trị, khiến lịch trực nhận thông báo thiếu ổn định giữa các dịch vụ."
+        resolve: "Chuẩn hóa tên môi trường trong `external_labels` của Prometheus hoặc `relabel_configs` về một giá trị duy nhất (ví dụ `env: prod`), và trong lúc chưa đồng nhất xong ở tất cả cụm thì cập nhật matcher tại các route sản xuất của Alertmanager thành `environment=~\"prod|production|live\"` (có kiểm chứng bằng `amtool config routes test`). Lý do là lệch giá trị nhãn `environment` giữa các cụm khiến một số dịch vụ production không lọt vào quy trình on-call production."
+        knowledge: "Alertmanager không tự hiểu sự tương đương ngữ nghĩa giữa `prod`, `production` và `live`. Khi nhãn phân tách môi trường không đồng nhất từ nguồn phát sinh (Prometheus `external_labels` hoặc scrape relabeling), cây `route` sẽ phân loại sai môi trường trừ khi sử dụng matcher regex bao phủ hoặc chuẩn hóa nhãn tại nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Alertmanager có route cha định tuyến theo team=payments và route con theo severity=critical; một thay đổi matcher ở cấp cha khiến cảnh báo critical của team khác không bao giờ được xét đến route con."
+        resolve: "Kiểm tra lại cấu trúc cây định tuyến: đưa điều kiện `team=payments` xuống cấp nhánh con thay vì đặt ở cấp route cha bao trùm (hoặc giữ `route` gốc không có `matchers` chặn lọc để mọi cảnh báo đều được duyệt vào các nhánh con tương ứng của từng team), đồng thời dùng `amtool config routes test` kiểm tra đường đi của alert thuộc các team khác. Lý do là một alert chỉ được duyệt vào `routes` con nếu nó thỏa mãn toàn bộ `matchers` của route cha."
+        knowledge: "Cây `route` trong Alertmanager đánh giá phân cấp từ trên xuống: một route cha đóng vai trò bộ lọc điều kiện tiên quyết (AND logic) cho toàn bộ các route con bên dưới nó. Nếu thêm matcher hạn chế lên route cha, mọi alert không khớp cấp cha sẽ dừng ngay hoặc không bao giờ đi vào cây con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm vận hành thêm hai route con có điều kiện khớp chồng lấn cho cùng một alert; sau khi triển khai, cảnh báo chỉ đến một receiver dù đội phát triển tưởng cả hai kênh sẽ nhận."
+        resolve: "Bật `continue: true` trên route con thứ nhất (route đứng phía trên trong file cấu hình) nếu muốn alert sau khi khớp và gửi tới receiver thứ nhất vẫn tiếp tục được đánh giá sang các route con anh em tiếp theo; ngược lại nếu chỉ muốn một nơi nhận thì tách rạch ròi matcher để không chồng lấn. Lý do là mặc định `continue: false` làm Alertmanager dừng quá trình duyệt ngay tại nhánh con đầu tiên khớp."
+        knowledge: "Trong một danh sách `routes` cùng cấp, Alertmanager kiểm tra tuần tự từ trên xuống dưới và mặc định có `continue: false`: ngay khi tìm thấy một nhánh khớp, quá trình định tuyến dừng lại ở nhánh đó. Chỉ khi đặt tường minh `continue: true` trên nhánh đứng trước, alert mới được chuyển tiếp đánh giá cho nhánh anh em kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cảnh báo sự cố bảo mật cần được gửi đồng thời đến đội an ninh và đội trực hạ tầng; cấu trúc cây route hiện tại khiến việc thêm receiver thứ hai làm kết quả định tuyến khác dự kiến."
+        resolve: "Đặt hai route con cùng khớp điều kiện cảnh báo bảo mật dưới cùng một route cha và thiết lập `continue: true` trên route con đầu tiên để gửi bản sao tới cả receiver của đội an ninh lẫn đội trực hạ tầng; hoặc tạo một `receiver` tổng hợp cấu hình nhiều tích hợp (ví dụ vừa gửi Slack/webhook đội an ninh vừa gửi PagerDuty/email đội hạ tầng) nếu hai nhóm dùng chung `group_by` và bộ đếm thời gian. Lý do là một nhánh route đơn lẻ chỉ trỏ tới đúng một tên `receiver`, nên muốn phân tách theo hai cấu hình thời gian/nhóm khác nhau phải dùng `continue: true`."
+        knowledge: "Mỗi `route` trong Alertmanager chỉ nhận một thuộc tính `receiver` duy nhất, nhưng một `receiver` có thể định nghĩa nhiều cấu hình gửi (như nhiều `slack_configs`, `email_configs`) hoặc hai `route` con có thể cùng nhận một alert nhờ `continue: true`. Cần lưu ý thứ tự đặt route và phạm vi `routes` con để `continue` không kích hoạt nhầm sang các nhánh mặc định khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Route được cấu hình bằng matcher regex cho nhiều team, nhưng tên team mới chứa dấu gạch ngang và không thuộc tập giá trị dự kiến; cảnh báo rơi vào nhánh mặc định dù nhãn team vẫn có mặt."
+        resolve: "Cập nhật biểu thức regex trong `matchers` để bao gồm tên team mới có dấu gạch ngang (hoặc cho phép ký tự `-` trong pattern chung nếu định tuyến động, ví dụ `team=~\"payments|core-infra\"`), và thêm bài kiểm thử tự động trong CI với `amtool config routes test` cho mọi team hiện có khi thêm team mới. Lý do là regex matcher trong Alertmanager được neo toàn chuỗi (`^(?:...)$`) nên thiếu đúng giá trị mới hoặc thiếu `-` trong character class sẽ làm alert không khớp."
+        knowledge: "Khác với nhiều công cụ grep, regex matcher (`=~`) trong Prometheus và Alertmanager mặc định tự động neo đầu và cuối toàn bộ giá trị chuỗi (`^...$`). Vì vậy, mẫu khớp chỉ cho phép chữ cái hoặc thiếu liệt kê tên team mới chứa dấu `-` sẽ trượt hoàn toàn và đẩy alert về nhánh mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đội dùng matcher phủ định cho environment để bỏ cảnh báo môi trường thử nghiệm; các alert thiếu nhãn environment cũng được định tuyến theo cách không đúng giả định của người vận hành."
+        resolve: "Chuyển sang dùng danh sách trắng tường minh cho các môi trường cần nhận (`environment=~\"prod|staging\"`) thay vì chỉ phủ định `environment!=\"test\"`, hoặc kết hợp thêm điều kiện bắt buộc nhãn `environment` phải tồn tại (`environment=~\".+\", environment!=\"test\"`) để các alert thiếu nhãn không lọt chung vào luồng production. Lý do là trong mô hình matcher của Alertmanager, biểu thức phủ định `!=` hoặc `!~` cũng khớp luôn với các alert hoàn toàn không có nhãn đó (tương đương giá trị rỗng `\"\"`)."
+        knowledge: "Trong ngữ nghĩa matcher của Alertmanager/Prometheus, một nhãn không tồn tại trên alert được xem tương đương với chuỗi rỗng `\"\"`. Do đó điều kiện phủ định `environment!=\"dev\"` trả về đúng cho cả `environment=\"prod\"` lẫn alert bị thiếu hoàn toàn nhãn `environment`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Alertmanager cấu hình receiver mặc định là hộp thư của quản trị viên đã nghỉ việc; khi một dịch vụ mới chưa có route riêng phát cảnh báo, không ai trong nhóm trực nhận được thông báo."
+        resolve: "Thay `receiver` của root route (`route.receiver`) sang một kênh phân phối chung thuộc sở hữu của nhóm vận hành/nền tảng (như mailing list nhóm SRE hoặc kênh Slack `#alerts-unrouted` có người theo dõi), đồng thời thiết lập quy trình rà soát định kỳ các alert rơi vào receiver mặc định này để cập nhật route và owner đúng cho dịch vụ mới. Lý do là bất kỳ cảnh báo nào không khớp route con nào đều mặc định rơi về `route.receiver` ở cấp gốc."
+        knowledge: "Route gốc (root route) bắt buộc phải khai báo một `receiver` làm điểm đích cuối cùng (fallback) khi mọi route con đều không khớp. Gắn fallback receiver vào địa chỉ email cá nhân tạo ra điểm mù vận hành nghiêm trọng khi nhân sự thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Công ty có ba vùng production, mỗi vùng có nhóm trực riêng; một route chỉ khớp service mà không xét region khiến lỗi ở vùng dự phòng được gửi đến đội ở vùng chính."
+        resolve: "Bổ sung điều kiện `region` vào `matchers` của từng route con (hoặc phân nhánh theo `region` trước rồi phân nhánh theo `service` bên dưới), và kiểm tra bảo đảm mọi cụm Prometheus ở từng vùng đều gắn nhãn `region` tương ứng trong `external_labels`. Lý do là định tuyến chỉ theo tên `service` không phân biệt được cùng dịch vụ chạy ở ba vùng địa lý khác nhau."
+        knowledge: "Trong kiến trúc đa vùng (multi-region), tên `service` thường giống nhau giữa vùng chính và vùng dự phòng; chỉ có nhãn phân biệt vùng (như `region`, `cluster`) mới giúp Alertmanager định tuyến đúng tới lịch trực phụ trách từng khu vực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong giai đoạn đổi cơ cấu tổ chức, nhãn owner của nhiều alert được đổi từ team-platform sang team-infra; route cũ chưa chuyển đổi nên cùng loại sự cố được gửi sang hai quy trình xử lý khác nhau."
+        resolve: "Trong giai đoạn chuyển đổi, cấu hình matcher ở route đích khớp đồng thời cả tên nhãn cũ và mới (`owner=~\"team-platform|team-infra\"`) để hợp nhất về một quy trình trực duy nhất, sau đó hoàn tất đổi toàn bộ Prometheus rules sang `team-infra` và dọn bỏ tên cũ khỏi Alertmanager config bằng một lần triển khai đồng bộ. Lý do là chuyển đổi thiếu đồng bộ giữa kho rule Prometheus và cấu hình route Alertmanager gây phân mảnh xử lý sự cố."
+        knowledge: "Nhãn định tuyến là giao ước (contract) giữa rule sinh cảnh báo tại Prometheus và cây `route` tại Alertmanager. Khi thay đổi giá trị nhãn tổ chức mà không hỗ trợ giai đoạn chuyển tiếp hai giá trị song song, cảnh báo sẽ bị chia tách sang hai receiver hoặc rơi về fallback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một dịch vụ cần gửi warning qua email và critical qua kênh phân trang khẩn cấp; sau khi thêm route mới, một số cảnh báo warning cũng làm điện thoại người trực reo giữa đêm."
+        resolve: "Kiểm tra thứ tự và `matchers` của các route trong cây `route`: bảo đảm route gửi kênh phân trang khẩn cấp có kèm điều kiện chặt `severity=\"critical\"` (không chỉ khớp mỗi `service=\"...\"` mà quên `severity`), và kiểm tra không có route phía trên đặt `continue: true` vô tình đẩy tiếp alert `warning` rơi vào nhánh phân trang khẩn cấp. Dùng `amtool config routes test` truyền vào cặp nhãn `service` + `severity=warning` để xác minh chính xác nhánh nào đang khớp."
+        knowledge: "Nếu một route trỏ tới receiver phân trang thiếu matcher `severity=\"critical\"` hoặc đứng trước route `warning` với điều kiện khớp rộng hơn theo `service`, mọi mức độ cảnh báo của dịch vụ đó đều bị đẩy thẳng sang kênh phân trang đêm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Trong đợt triển khai canary, alert từ phiên bản thử nghiệm và phiên bản ổn định có cùng alertname và service; đội vận hành không phân biệt được nhánh phát hành khi nhận thông báo tổng hợp."
+        resolve: "Bổ sung nhãn phân biệt phiên bản/nhánh triển khai (như `version`, `track: canary|stable` hoặc `deployment`) vào chuỗi nhãn của metric/alert rule Prometheus, thêm nhãn này vào `group_by` nếu muốn tách riêng hai nhóm thông báo (hoặc tách `route` cho `track=\"canary\"` sang kênh riêng của đội phát triển thay vì đánh thức on-call sản xuất chính nếu hợp lệ), đồng thời hiển thị nhãn phiên bản trong template thông báo. Lý do là khi hai nhánh có cùng nhãn nhóm, Alertmanager gom chung và không hiển thị rõ phần nào là canary."
+        knowledge: "Alertmanager chỉ phân tách và hiển thị thông tin dựa trên nhãn (`labels`) và chú thích (`annotations`) mà Prometheus gửi sang. Nếu alert rule tổng hợp (aggregation `sum by (...)`) làm mất nhãn phân biệt canary với bản ổn định, hoặc `group_by` không tách nhóm theo nhãn đó, người trực sẽ không phân biệt được nguồn phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một người cập nhật cấu hình receiver ở route cha với kỳ vọng route con giữ người nhận riêng, nhưng sau reload các route con thiếu trường receiver bắt đầu dùng người nhận khác so với trước."
+        resolve: "Khai báo tường minh trường `receiver` trên tất cả các route con mà không phụ thuộc vào cơ chế kế thừa ngầm từ route cha, đồng thời dùng `amtool config routes show` (hoặc kiểm tra diff bằng script CI) trước khi reload khi thay đổi `receiver` ở cấp route cha. Lý do là theo quy tắc kế thừa của Alertmanager, bất kỳ route con nào bỏ trống trường `receiver` sẽ tự động kế thừa `receiver` của route cha gần nhất."
+        knowledge: "Trong cây `route` của Alertmanager, các thuộc tính như `receiver`, `group_by`, `group_wait`, `group_interval` và `repeat_interval` đều được kế thừa từ route cha xuống các route con nếu route con không khai báo đè lại. Thay đổi `receiver` ở route cha sẽ lập tức đổi đích nhận của mọi route con không chỉ định `receiver` riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Gom nhóm cảnh báo và chu kỳ gửi thông báo"
+    cases:
+      - index: 0
+        situation: "Nhóm dùng label pod trong group_by của Alertmanager; khi hàng trăm pod cùng lỗi, mỗi pod tạo một nhóm riêng và kênh chat nhận hàng trăm thông báo nối tiếp."
+        resolve: "Loại bỏ nhãn có độ biến thiên cao như `pod` (hoặc `instance`) khỏi danh sách `group_by` trên các route thông thường, chỉ giữ lại các nhãn gom nhóm cấp cao hơn như `['alertname', 'cluster', 'namespace', 'service']` (hoặc `['...']` cẩn trọng theo phạm vi), đồng thời hiển thị chi tiết danh sách từng `pod` lỗi bên trong nội dung thân thông báo qua template `{{ range .Alerts }}`. Lý do là mỗi giá trị duy nhất của bộ nhãn `group_by` sinh ra một notification group và một luồng thông báo riêng."
+        knowledge: "Tham số `group_by` quyết định cách Alertmanager gom các alert đang firing thành từng thông báo gộp. Đưa nhãn có cardinality cao như `pod` vào `group_by` phá hủy chức năng giảm nhiễu (aggregation), biến một sự cố hạ tầng thành hàng trăm thông báo rời rạc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cảnh báo lỗi HTTP được gom theo alertname duy nhất trên toàn tổ chức; thông báo chỉ có tiêu đề chung và trộn lỗi của nhiều cluster, khiến người trực không biết sự cố thuộc khu vực nào."
+        resolve: "Bổ sung các nhãn định vị hạ tầng và sở hữu dịch vụ (như `cluster`, `region`, `service`) vào `group_by: ['alertname', 'cluster', 'service']` và đảm bảo template tiêu đề thông báo đọc từ `{{ .GroupLabels.cluster }}` / `{{ .CommonLabels.service }}` (hoặc liệt kê rõ từng cluster trong danh sách alert). Lý do là gom chỉ theo `alertname` khiến các sự cố độc lập ở nhiều cluster bị trộn chung vào một nhóm và làm mất giá trị `CommonLabels` của `cluster`."
+        knowledge: "Trong Alertmanager, `CommonLabels` chỉ chứa các nhãn có giá trị giống hệt nhau trên **mọi** alert thuộc cùng nhóm. Khi gom nhiều cluster vào cùng một nhóm theo `alertname`, nhãn `cluster` không còn đồng nhất nên biến mất khỏi `CommonLabels`, khiến tiêu đề thông báo mất thông tin khu vực sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống gom alert theo service và cluster nhưng bỏ environment; các cảnh báo thử nghiệm và production xuất hiện chung một thông báo, làm người trực hiểu sai mức ảnh hưởng."
+        resolve: "Thêm nhãn `environment` (hoặc `env`) vào `group_by` ở route tương ứng (hoặc tách nhánh `route` con riêng biệt theo `environment` trước khi gom nhóm) để tách hoàn toàn nhóm thông báo của môi trường thử nghiệm khỏi môi trường production. Lý do là bất kỳ nhãn ranh giới môi trường nào không nằm trong `group_by` (và không được tách route) sẽ bị gộp chung vào một thông báo duy nhất."
+        knowledge: "Cơ chế gom nhóm của Alertmanager chỉ tách hai alert thành hai nhóm riêng nếu chúng khác nhau ở ít nhất một nhãn liệt kê trong `group_by` (hoặc đi vào hai nhánh `route` khác nhau). Thiếu `environment` trong `group_by` làm lẫn lộn mức độ nghiêm trọng giữa môi trường test và production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm chọn group_by bao gồm nhãn request_id biến đổi theo từng yêu cầu; số nhóm cảnh báo tăng mạnh cùng lưu lượng và tác dụng giảm nhiễu của Alertmanager gần như biến mất."
+        resolve: "Xóa ngay nhãn `request_id` (và mọi nhãn ID giao dịch/trace biến thiên liên tục) khỏi cả **alert rule Prometheus** (tổng hợp bằng `rate`/`count by (service, status_code)` trong PromQL, còn chi tiết `request_id` đẩy vào log/tracing hoặc chỉ làm exemplar/annotation nếu cần) lẫn khỏi `group_by` của Alertmanager. Lý do là `request_id` ở label không chỉ phá vỡ `group_by` của Alertmanager mà còn gây bùng nổ cardinality của tập alert và bộ nhớ của Prometheus/Alertmanager."
+        knowledge: "Đưa giá trị vô hạn như `request_id` vào nhãn của alert làm mỗi yêu cầu lỗi tạo thành một fingerprint và một group riêng biệt trong Alertmanager, làm vô hiệu hóa hoàn toàn cơ chế gom nhóm lẫn khử trùng lặp và tăng mạnh áp lực RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm alerts có group_wait ngắn nên trong vài giây đầu sự cố, từng cảnh báo phụ thuộc được gửi ra riêng rẽ trước khi cảnh báo gốc xuất hiện trong cùng nhóm."
+        resolve: "Tăng `group_wait` lên khoảng thời gian đủ lớn hơn 1–2 chu kỳ đánh giá rule và gửi alert của Prometheus (ví dụ `30s`–`60s` nếu `evaluation_interval` là `15s`–`30s`) để Alertmanager chờ gom đủ các cảnh báo phát sinh cùng lúc (và kịp áp dụng `inhibit_rules` nếu cảnh báo gốc xuất hiện sau vài giây). Lý do là `group_wait` quá ngắn (như `5s`) làm thông báo bắn đi ngay khi alert đầu tiên vừa tới, trước khi các alert cùng nhóm hoặc alert nguồn inhibition kịp đến."
+        knowledge: "Tham số `group_wait` quy định thời gian Alertmanager chờ đợi kể từ lúc một nhóm mới được tạo ra trước khi gửi thông báo đầu tiên cho nhóm đó. Khoảng trễ này giúp gom nhiều alert liên quan cùng sự cố vào một thông báo duy nhất và cho phép `inhibit_rules` kịp có hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội trực chỉnh group_wait thành thời gian dài để giảm nhiễu; một cảnh báo ngừng nhận thanh toán nghiêm trọng chỉ được gửi sau nhiều phút dù đã firing ngay từ đầu."
+        resolve: "Giữ `group_wait` ngắn cho nhánh route ưu tiên cao/thanh toán `severity=critical` (ví dụ `10s–30s`), và chỉ đặt `group_wait` dài (`2m–5m`) ở nhánh route `warning` hoặc cảnh báo hạ tầng ít khẩn cấp hơn. Lý do là thuộc tính `group_wait` được cấu hình theo từng `route` trong cây, không cần áp một giá trị chậm duy nhất cho toàn hệ thống."
+        knowledge: "Mỗi `route` trong Alertmanager có thể ghi đè riêng `group_wait`, `group_interval` và `repeat_interval`. Đánh đổi độ trễ phát hiện để giảm nhiễu chỉ nên áp dụng cho các luồng ưu tiên thấp, còn luồng `critical` ảnh hưởng doanh thu cần `group_wait` ngắn để bảo đảm MTTD (Mean Time To Detect)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong một sự cố vùng mạng, các alert mới cùng nhóm liên tục xuất hiện; nhóm chỉnh group_interval rất lớn khiến những vấn đề mới không được gửi tiếp trong khoảng người trực đang xử lý."
+        resolve: "Giảm `group_interval` xuống mức cân bằng (thường `5m` cho sự cố thông thường hoặc `1m–2m` cho nhánh khẩn cấp) để Alertmanager gửi cập nhật kịp thời khi có alert mới phát sinh hoặc đã phục hồi gia nhập vào một nhóm đang mở, trong khi vẫn tách biệt với `repeat_interval` dài hơn dùng cho việc nhắc lại khi nhóm không có thay đổi. Lý do là `group_interval` kiểm soát thời gian chờ tối thiểu trước khi gửi cập nhật thay đổi mới của nhóm sau notification đầu tiên."
+        knowledge: "Sau khi thông báo đầu tiên của nhóm đã gửi đi, `group_interval` quy định khoảng nghỉ tối thiểu giữa hai lần gửi khi tập alert trong nhóm có **thay đổi** (có alert mới firing thêm vào hoặc resolved). Đặt `group_interval` quá lớn làm chậm khả năng cập nhật phạm vi sự cố đang lan rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một cảnh báo vẫn firing nhiều giờ nhưng không được nhắc lại như quy định on-call; repeat_interval và lịch trực chuyển ca chưa được đối chiếu với chu kỳ thông báo thực tế."
+        resolve: "Kiểm tra và thiết lập `repeat_interval` tại route on-call phù hợp với chính sách chuyển ca và SLA nhắc lại (ví dụ `1h`–`4h` thay vì đặt `24h` hay quá dài), đồng thời kiểm tra lại receiver đích (như PagerDuty/Opsgenie thường tự khử trùng lặp incident nếu dùng cùng `dedup_key` nên muốn đánh thức ca trực mới cần cấu hình chính sách escalation trên chính hệ thống on-call chứ không chỉ dựa vào việc Alertmanager gửi lặp). Lý do là ngay cả khi Alertmanager phát lại sau `repeat_interval`, hệ thống on-call vẫn có thể gộp vào incident đang Ack."
+        knowledge: "`repeat_interval` xác định khoảng thời gian tối thiểu trước khi Alertmanager gửi lại thông báo cho một nhóm cảnh báo **không có thay đổi** nào nhưng vẫn đang firing. Lưu ý đối với công cụ quản lý trực (PagerDuty/Opsgenie), việc leo thang nhắc lại theo ca trực cần phối hợp giữa `repeat_interval` và chính sách escalation của công cụ đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội vận hành giảm repeat_interval xuống vài phút cho tất cả receiver; một sự cố kéo dài làm kênh email nhận quá nhiều lời nhắc dù người trực đã xác nhận đang xử lý."
+        resolve: "Tăng `repeat_interval` lên mức hợp lý cho từng kênh (ví dụ `4h–12h` cho kênh email/Slack thông thường, chỉ ngắn hơn cho kênh cần nhắc khẩn cấp chưa có phản hồi), và hướng dẫn người trực tạo `silence` có gắn lý do/số ticket sự cố nếu một lỗi đã xác nhận đang được xử lý kéo dài mà không muốn tiếp tục nhận thông báo lặp. Lý do là Alertmanager không có khái niệm 'Acknowledge' tích hợp từ email/Slack như hệ thống on-call."
+        knowledge: "Khác với PagerDuty hay Opsgenie có trạng thái Acknowledged để ngừng nhắc lại, Alertmanager chỉ có trạng thái đang firing, silenced hoặc muted. Đặt `repeat_interval` quá ngắn (vài phút) trên toàn bộ receiver sẽ tạo bão thư rác khi sự cố kéo dài nhiều giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Vào giờ bảo trì, một alert biến mất trước khi hết group_wait và không có thông báo firing nào được gửi; nhóm trực cho rằng Alertmanager đã làm rơi dữ liệu vì vẫn thấy sự kiện ngắn ở Prometheus."
+        resolve: "Giải thích nguyên lý chống nhấp nháy (anti-flapping) của `group_wait` cho nhóm trực và kiểm tra lại nếu thực sự cần bắt cả các lỗi ngắn bất thường thì giảm ngưỡng `for` trên Prometheus hoặc giảm `group_wait` trên route tương ứng (tuy nhiên trong giờ bảo trì, hành vi tự triệt tiêu alert ngắn thoáng qua là mong muốn để giảm nhiễu). Lý do là Alertmanager không làm mất dữ liệu mà cố ý không phát notification cho nhóm có alert kết thúc trước khi đồng hồ `group_wait` điểm."
+        knowledge: "Khi một alert firing tới Alertmanager và tạo nhóm mới, Alertmanager đợi hết `group_wait`. Nếu toàn bộ alert trong nhóm đó chuyển về resolved (ngừng firing) trước khi hết `group_wait`, Alertmanager coi đó là nhiễu ngắn hạn và hủy gửi cả thông báo firing lẫn resolved cho nhóm đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm thay group_by trong lúc đang có nhiều cảnh báo firing; người trực thấy các thông báo từ nhóm cũ và nhóm mới xuất hiện gần nhau sau reload, khó đối chiếu với trạng thái thực tế."
+        resolve: "Thực hiện thay đổi `group_by` vào khung giờ bảo trì ít cảnh báo đang firing (hoặc chấp nhận chu kỳ chuyển tiếp ngắn trong vòng một `group_wait`/`group_interval`), hiểu rõ khi cấu hình `route` thay đổi và reload, Alertmanager khởi tạo lại cây nhóm (aggregation groups) từ tập alert hiện tại theo khóa `group_by` mới nên các nhóm mới sẽ kích hoạt lại quy trình `group_wait` và gửi thông báo mới. Thông báo trước cho người trực khi thực hiện reload thay đổi cấu trúc `group_by`."
+        knowledge: "Các nhóm gom (aggregation groups) được duy trì động trong bộ nhớ theo cấu hình `route` hiện hành. Khi reload cấu hình với `group_by` mới, các nhóm cũ bị xóa và các alert đang firing được xếp vào nhóm mới, làm phát sinh đợt notification mới theo cấu trúc nhóm vừa định nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Khử trùng lặp và định danh cảnh báo"
+    cases:
+      - index: 0
+        situation: "Các alert khác nhau chỉ ở phần annotation mô tả nhưng có cùng labelset; người trực tưởng đang có nhiều cảnh báo riêng biệt, trong khi Alertmanager hiển thị một alert với nội dung thay đổi."
+        resolve: "Đưa các thuộc tính dùng để phân biệt các đối tượng thực thể lỗi độc lập (như `disk`, `queue`, `endpoint`, `mountpoint`) vào phần **`labels`** của alert rule Prometheus thay vì chỉ đặt trong `annotations` (ví dụ `summary` hay `description`), đồng thời chỉ giữ văn bản mô tả động (như giá trị `%` hiện tại) ở `annotations`. Lý do là Alertmanager chỉ tính định danh (fingerprint) dựa trên `labels`; phần `annotations` không tham gia định danh nên hai alert cùng `labels` bị gộp làm một."
+        knowledge: "Trong mô hình dữ liệu Prometheus/Alertmanager, `labels` định danh duy nhất một thực thể cảnh báo (tính fingerprint), còn `annotations` chỉ là siêu dữ liệu mô tả bổ sung. Nếu nhiều tài nguyên lỗi có cùng `labels` và chỉ khác nhau ở `annotations`, chúng sẽ ghi đè lẫn nhau thành một alert duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một rule Prometheus gắn pod UID vào labels của alert; sau mỗi lần pod được tạo lại, Alertmanager coi đây là cảnh báo mới và phát thêm thông báo dù vấn đề nghiệp vụ chưa thay đổi."
+        resolve: "Loại bỏ các nhãn thay đổi theo mỗi lần tái tạo container/pod (như `pod_uid`, `container_id`, hoặc `pod` đối với các cảnh báo cấp độ Deployment/Service) khỏi biểu thức tổng hợp PromQL trong alert rule (ví dụ dùng `by (namespace, deployment, service)`), giữ thông tin cấp cao ổn định ở `labels`. Lý do là mỗi `pod_uid` mới tạo ra một `labelset` hoàn toàn mới khiến Alertmanager cấp fingerprint mới và kích hoạt notification mới."
+        knowledge: "Bất kỳ sự thay đổi giá trị của một nhãn nào trong `labels` đều tạo ra fingerprint hoàn toàn khác biệt trên Alertmanager. Đưa định danh tạm thời như `pod_uid` vào `labels` làm Alertmanager không nhận ra đó là cùng một sự cố kéo dài qua quá trình pod restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong đợt mất kết nối, cùng một alert được gửi lại qua nhiều lần batch từ Prometheus; đội vận hành muốn hiểu vì sao số lần nhận alert và số notification gửi tới receiver không tương ứng một-một."
+        resolve: "Giải thích cơ chế tách biệt hai vòng lặp nhận và phát của Alertmanager cho đội vận hành và theo dõi riêng metric `alertmanager_alerts_received_total` (tổng lần Prometheus đẩy lặp lại mỗi chu kỳ `resend_delay` ~1 phút) với `alertmanager_notifications_total` (số lần thực sự gửi ra receiver), đồng thời kiểm tra cấu hình `resolve_timeout` phù hợp (lớn hơn chu kỳ resend của Prometheus, mặc định `5m`) để alert không bị đánh dấu nhầm là đã hết khi mạng chập chờn ngắn. Lý do là Prometheus liên tục đẩy lại trạng thái firing mỗi chu kỳ đánh giá, còn Alertmanager tự khử trùng lặp và chỉ phát thông báo theo nhịp `group_wait`/`group_interval`/`repeat_interval`."
+        knowledge: "Prometheus liên tục gửi lại toàn bộ các alert đang firing tới Alertmanager theo định kỳ (để duy trì trạng thái sống trước khi hết `resolve_timeout`). Alertmanager nhận tất cả các batch này, khử trùng lặp theo fingerprint, cập nhật bộ đếm thời gian `endsAt` và chỉ gửi notification tới receiver khi thỏa mãn chu kỳ nhóm/lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một alert đổi nhãn severity từ warning sang critical trong khi sự cố chưa khôi phục; Alertmanager ghi nhận thay đổi danh tính cảnh báo và quy trình trực nhận thông báo khác với lúc severity chỉ nằm trong annotation."
+        resolve: "Thiết kế quy ước rõ ràng: các mức độ cần định tuyến và đánh thức khác nhau (như `warning` -> `critical`) bắt buộc đặt ở **`labels`** để Alertmanager cấp fingerprint mới và kích hoạt ngay tuyến xử lý `critical` (với `group_wait` ngắn), đồng thời cân nhắc dùng hai tên `alertname` hoặc quy tắc rõ ràng (cùng ngưỡng `warning` và `critical` chạy song song kèm `inhibit_rules` che `warning` khi `critical` firing) để tránh khi ngưỡng hạ từ `critical` xuống `warning` hoặc chuyển cấp làm tạo hai sự cố rối mắt mà thiếu ngữ cảnh. Lý do là đổi giá trị `labels` tạo thành một alert mới (fingerprint mới) chứ không phải cập nhật tại chỗ."
+        knowledge: "Vì `severity` nằm trong `labels` tham gia tính toán fingerprint, việc thay đổi `severity` từ `warning` sang `critical` khiến bản ghi `warning` cũ dần hết hạn/resolve và bản ghi `critical` mới được tạo ra đi qua một nhánh route mới. Ngược lại, nếu đặt `severity` trong `annotations`, thay đổi sẽ không kích hoạt định tuyến lại sang kênh phân trang khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Alertmanager được đặt sau một load balancer chung nhưng hai instance có cấu hình route khác nhau; cùng một tập alert có lúc gửi tới Slack, lúc gửi email tùy instance tiếp nhận."
+        resolve: "Sửa kiến trúc triển khai theo chuẩn chính thức của Prometheus/Alertmanager: (1) Đồng bộ hóa tuyệt đối cùng một tệp cấu hình `alertmanager.yml` trên mọi replica thông qua GitOps/ConfigMap chung; (2) Cấu hình Prometheus gửi cảnh báo tới **tất cả** các instance Alertmanager qua service discovery (thay vì đi qua một LoadBalancer chia ngẫu nhiên tới 1 replica) và bật chế độ gossip HA (`--cluster.peer`) giữa các replica để chúng chia sẻ trạng thái và khử trùng lặp thông báo. Lý do là Alertmanager HA giả định tất cả các node cùng giữ một cấu hình route giống hệt nhau."
+        knowledge: "Trong cụm Alertmanager HA, mỗi replica tự chạy độc lập bộ máy đánh giá cây `route` trên cấu hình cục bộ của nó và chỉ trao đổi nhật ký đã gửi (`nflog`) qua giao thức gossip. Nếu đặt sau LoadBalancer hoặc cấu hình `route` giữa các instance không giống nhau, hành vi chọn receiver sẽ trở nên ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ức chế cảnh báo với Inhibition"
+    cases:
+      - index: 0
+        situation: "Khi nhiều node trong cùng rack mất điện, alert HostDown firing đồng thời với các alert mất kết nối ứng dụng; kênh trực nhận hàng trăm cảnh báo phụ thuộc dù nguyên nhân chung là mất nguồn điện."
+        resolve: "Cấu hình `inhibit_rules` trong `alertmanager.yml` với `source_matchers` là `alertname=\"HostDown\"` (hoặc `rack_power_loss`), `target_matchers` là tập các cảnh báo ứng dụng/kết nối phụ thuộc (như `alertname=~\"PodDown|AppUnreachable|HighLatency\"`), và đặt trường `equal: ['node']` (hoặc `['rack']`, `['cluster']`) phù hợp với nhãn chung có mặt trên cả hai loại alert. Lý do là khi cảnh báo nguyên nhân gốc đang firing, mọi cảnh báo triệu chứng có cùng nhãn đối chiếu sẽ bị ức chế không phát thông báo."
+        knowledge: "Cơ chế Inhibition của Alertmanager cho phép một alert nguồn đang firing (`source_matchers`) tạm thời chặn việc gửi thông báo của các alert đích (`target_matchers`) nếu cả hai chia sẻ cùng giá trị ở tất cả các nhãn liệt kê trong danh sách `equal`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội triển khai inhibition để alert ClusterDown che các alert ServiceUnavailable, nhưng hai alert có nhãn cluster không cùng giá trị nên cảnh báo phụ thuộc vẫn liên tục được gửi."
+        resolve: "Kiểm tra lại các giá trị thực tế của nhãn `cluster` trong Prometheus trên cả `ClusterDown` và `ServiceUnavailable` (xem có bị lệch định dạng tên cụm hoặc một bên dùng tên ngắn, một bên dùng FQDN hay thiếu nhãn `external_labels` không) để đồng nhất lại giá trị `cluster` ngay tại Prometheus rule/scrape config; sau đó xác minh lại trên UI Alertmanager phần trạng thái Inhibit. Lý do là điều kiện `equal: ['cluster']` đòi hỏi chuỗi giá trị của nhãn `cluster` trên alert nguồn và alert đích phải khớp nhau tuyệt đối từng ký tự."
+        knowledge: "Danh sách `equal` trong `inhibit_rules` thực hiện so khớp chuỗi chính xác giữa giá trị nhãn tương ứng của alert nguồn và alert đích. Chỉ cần một bên có khoảng trắng, viết hoa/thường hoặc quy ước đặt tên `cluster` khác (ví dụ `prod-us` vs `prod-us-1`), quy tắc ức chế sẽ không khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một quy tắc inhibition giữa severity=critical và severity=warning đặt điều kiện equal theo service, nhưng nhiều warning thiếu nhãn service; kết quả che hoặc không che cảnh báo khiến đội vận hành bất ngờ."
+        resolve: "Đảm bảo chuẩn hóa gắn đầy đủ nhãn `service` trên cả rule `critical` lẫn rule `warning`, hoặc thay đổi trường `equal` sang tập nhãn luôn tồn tại đồng nhất trên cả hai loại (ví dụ `equal: ['alertname', 'cluster', 'namespace']` nếu `warning` và `critical` cùng `alertname`), đồng thời tránh để cảnh báo `critical` thiếu nhãn cần `equal` gây che nhầm toàn cụm. Lý do là theo quy tắc của Alertmanager, nếu cả source và target đều **cùng thiếu** một nhãn trong `equal` thì vẫn được coi là bằng nhau (có thể gây che nhầm diện rộng), còn nếu một bên có và một bên thiếu thì không bằng nhau (không che)."
+        knowledge: "Trong `inhibit_rules`, nhãn vắng mặt được xử lý như giá trị rỗng `\"\"`: nếu một bên có `service=\"a\"` và bên kia thiếu nhãn `service` (`\"\"`), điều kiện `equal: ['service']` không thỏa mãn (không che); nhưng nếu cả hai đều thiếu nhãn `service` (`\"\" == \"\"`), quy tắc lại coi là bằng nhau và có thể che nhầm diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm tạo inhibition với source và target matcher có thể đồng thời khớp cùng một alert; các alert mức nghiêm trọng khác nhau không được che theo cách người viết chính sách dự kiến."
+        resolve: "Viết `source_matchers` và `target_matchers` loại trừ nhau hoàn toàn (ví dụ `source_matchers: ['severity=\"critical\"']` và `target_matchers: ['severity=~\"warning|info\"']`, hoặc dùng `alertname` hoàn toàn khác nhau), tránh dùng matcher rộng khiến một alert tự khớp cả source lẫn target hoặc hai alert ngang cấp che chéo nhau. Lý do là Alertmanager có cơ chế chặn một alert tự ức chế chính nó, nhưng nếu rule viết mơ hồ vẫn có thể khiến hai alert thuộc các nhóm khác che sai hoặc không che đúng cấp độ."
+        knowledge: "Một quy tắc `inhibit_rules` an toàn luôn phân tách rạch ròi tập hợp `source_matchers` (cảnh báo mức cao/gốc) và `target_matchers` (cảnh báo mức thấp/phụ thuộc) sao cho hai tập hợp không giao nhau, tránh vòng lặp tự ức chế hoặc ức chế ngược ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội đặt inhibition toàn cục giữa cảnh báo mất mạng và cảnh báo ứng dụng mà không đối chiếu region; khi một vùng mất mạng, cảnh báo ứng dụng ở vùng khác cũng không đến đúng người trực."
+        resolve: "Bổ sung ngay nhãn phạm vi địa lý/môi trường (như `region`, `datacenter`, `cluster`) vào danh sách `equal` của quy tắc `inhibit_rules` (ví dụ `equal: ['region', 'environment']`), và kiểm tra toàn bộ các `inhibit_rules` khác xem có rule nào thiếu nhãn cô lập phạm vi hay không. Lý do là thiếu nhãn phạm vi trong `equal` làm cho một sự cố mạng tại vùng A vô hiệu hóa toàn bộ cảnh báo ứng dụng ở vùng B và vùng C."
+        knowledge: "Danh sách `equal` trong `inhibit_rules` đóng vai trò biên giới cô lập phạm vi ảnh hưởng (blast radius). Nếu bỏ trống `equal` hoặc thiếu các nhãn vùng/môi trường (`region`, `cluster`, `env`), quy tắc ức chế trở thành toàn cục và dễ làm mù cảnh báo ở các khu vực độc lập đang gặp sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng thanh toán có alert DependencyDown và alert PaymentFailed cùng lúc; quy tắc inhibition che cả PaymentFailed dù mức ảnh hưởng tới khách hàng cần được thông báo riêng cho đội nghiệp vụ."
+        resolve: "Loại bỏ `PaymentFailed` khỏi phạm vi `target_matchers` của quy tắc `inhibit_rules` (ví dụ dùng matcher loại trừ `alertname!=\"PaymentFailed\"` hoặc gắn nhãn phân loại `impact=\"customer\"` và thêm `impact!=\"customer\"` vào `target_matchers`) để `DependencyDown` chỉ ức chế các cảnh báo kỹ thuật tầng dưới chứ không che mất cảnh báo tác động trực tiếp đến khách hàng/SLO. Lý do là đội nghiệp vụ và quy trình sự cố khách hàng cần biết ngay khi tính năng thanh toán ngừng hoạt động bất kể nguyên nhân gốc là phụ thuộc nào."
+        knowledge: "Quy tắc thiết kế Inhibition chuẩn chỉ nên che các cảnh báo triệu chứng kỹ thuật cấp thấp khi nguyên nhân gốc đã rõ, **không** nên ức chế các cảnh báo đo lường trực tiếp SLO hoặc trải nghiệm người dùng cuối (customer-facing impact alerts) vốn kích hoạt quy trình xử lý sự cố nghiệp vụ riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm thay đổi nhãn severity trong rule Prometheus nhưng quên cập nhật source matchers của inhibition; một đợt sự cố mới làm các thông báo phụ thuộc tràn ngập kênh trực."
+        resolve: "Đồng bộ lại `source_matchers` (và `target_matchers`) trong `inhibit_rules` của Alertmanager khớp với bộ giá trị `severity` mới, đồng thời bổ sung bài kiểm thử tự động kiểm tra tính hợp lệ và độ khớp của `inhibit_rules` trong pipeline CI mỗi khi sửa rule Prometheus hoặc `alertmanager.yml`. Lý do là `inhibit_rules` dựa trên matcher nhãn tĩnh nên khi giá trị nhãn ở rule Prometheus đổi mà Alertmanager không cập nhật, quy tắc ức chế trở thành vô hiệu."
+        knowledge: "Các quy tắc `inhibit_rules` gắn chặt với tên và giá trị nhãn sinh ra bởi Prometheus rules. Mọi thay đổi trong nhãn phân cấp (như đổi `severity` hay `alertname`) phải được cập nhật đồng bộ sang cả `route` lẫn `inhibit_rules` nếu không sẽ làm mất cơ chế chống nhiễu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tạm tắt cảnh báo với Silence và khung giờ hoạt động"
+    cases:
+      - index: 0
+        situation: "Nhân viên trực tạo silence cho alert CPU cao trên một pod đang bảo trì; khi Deployment tạo pod mới, cảnh báo từ pod thay thế vẫn làm điện thoại reo vì matcher của silence gắn với tên pod cũ."
+        resolve: "Khi tạo silence cho một đợt bảo trì Deployment/workload, chọn matcher theo nhãn ổn định cấp workload hoặc dịch vụ (như `namespace=\"prod\"`, `deployment=\"checkout\"` hoặc `service=\"checkout\"`, `alertname=\"HighCPU\"`) thay vì gắn vào nhãn biến động `pod=\"checkout-7d9f...\"`. Lý do là mỗi lần Deployment rolling restart hoặc thay thế pod sẽ sinh tên pod ngẫu nhiên mới không khớp với matcher tên pod cũ."
+        knowledge: "Silence trong Alertmanager lọc cảnh báo dựa trên `matchers` đối chiếu trực tiếp với các nhãn hiện tại của alert. Vì tên `pod` trong Kubernetes mang tính tạm thời (ephemeral), tạo silence gắn chặt vào tên `pod` cụ thể sẽ mất tác dụng ngay khi ReplicaSet tạo pod mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một silence được tạo bằng matcher chỉ theo alertname, bỏ qua environment và team; trong lúc bảo trì staging, cảnh báo cùng tên trên production cũng không được chuyển tới receiver."
+        resolve: "Xóa hoặc hết hạn ngay silence quá rộng đó và tạo lại silence mới luôn bao gồm đầy đủ bộ nhãn cô lập phạm vi tối thiểu (`environment=\"staging\"`, `cluster=\"...\"`, `team=\"...\"`, cùng `alertname` hoặc `service` cụ thể); đồng thời thiết lập quy ước hoặc công cụ tạo silence tự động điền sẵn nhãn `environment`/`cluster` từ alert đang chọn trên UI. Lý do là silence chỉ kiểm tra `alertname` sẽ áp dụng cho toàn bộ mọi môi trường và mọi dịch vụ trong toàn bộ Alertmanager."
+        knowledge: "Silence có hiệu lực toàn cục trên tất cả các `route` và `receiver` của cụm Alertmanager (trừ những nhánh không dùng chung, nhưng mặc định là toàn bộ cấu hình). Bỏ qua các nhãn định vị như `environment` và `cluster` trong matcher của silence tạo ra rủi ro che khuất hoàn toàn sự cố thật trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm trực tạo silence có thời hạn hai giờ nhưng quá trình bảo trì kéo dài qua đêm; thông báo bắt đầu xuất hiện trở lại khi silence hết hạn dù dịch vụ vẫn trong cửa sổ bảo trì."
+        resolve: "Gia hạn (update/extend) thời điểm kết thúc (`endsAt`) của silence hiện tại qua UI hoặc `amtool silence update`/`add` ngay khi có quyết định kéo dài cửa sổ bảo trì trong quy trình Change Management, hoặc tạo silence mới với thời hạn phù hợp trước khi silence cũ hết hiệu lực. Lý do là silence tự động chuyển sang trạng thái `expired` đúng mốc `endsAt` đã khai báo mà không tự gia hạn theo tiến độ công việc thực tế."
+        knowledge: "Mỗi silence trong Alertmanager có khoảng thời gian hiệu lực cố định từ `startsAt` đến `endsAt`. Ngay khi vượt quá `endsAt`, Alertmanager đánh dấu silence hết hạn và lập tức khôi phục gửi thông báo cho mọi alert vẫn đang ở trạng thái firing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một silence dùng thời điểm bắt đầu theo múi giờ khác với lịch bảo trì địa phương; cảnh báo chỉ bị tắt sau khi ca bảo trì đã kết thúc."
+        resolve: "Khi tạo silence qua API hoặc CLI (`amtool silence add`), luôn chỉ định thời gian có offset múi giờ rõ ràng theo chuẩn RFC3339 (hoặc quy đổi chính xác sang UTC có hậu tố `Z`, đồng thời kiểm tra lại giờ hiển thị theo local time trên UI trước khi xác nhận), và ưu tiên đồng bộ quy trình tạo silence tự động từ lịch bảo trì trên hệ thống quản lý thay đổi (Change Management). Lý do là API Alertmanager chuẩn hóa lưu trữ thời gian theo UTC nên nhập giờ địa phương mà gắn nhầm `Z` hoặc thiếu offset sẽ lệch lịch nhiều giờ."
+        knowledge: "Alertmanager API lưu trữ và so sánh mốc `startsAt`/`endsAt` của silence theo chuẩn thời gian UTC (RFC3339). Nhầm lẫn giữa múi giờ địa phương và UTC khi tạo silence đặt lịch trước khiến cửa sổ tắt cảnh báo bị dịch chuyển khỏi thời gian bảo trì thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành quên ghi lý do và người tạo cho nhiều silence; sau khi đổi ca, người trực mới không biết liệu cảnh báo bị ẩn do bảo trì hợp lệ hay do thao tác cũ chưa được dọn."
+        resolve: "Áp đặt quy chuẩn bắt buộc điền trường `createdBy` (tên/email kỹ sư trực) và `comment` (mã Change/Ticket Jira/Incidents kèm lý do rõ ràng) cho mọi silence (cấu hình API gateway/wrapper CLI hoặc kiểm tra định kỳ các silence thiếu comment/kéo dài bất thường để rà soát và xóa bỏ khi bàn giao ca). Lý do là Alertmanager UI hỗ trợ hiển thị `createdBy` và `comment` chính là để phục vụ bàn giao ca trực và kiểm toán."
+        knowledge: "Mỗi đối tượng silence trong Alertmanager đều có hai trường siêu dữ liệu bắt buộc theo thực hành tốt nhất là `createdBy` và `comment`. Thiếu thông tin ngữ cảnh làm người trực ca sau không dám xóa silence mồ côi vì sợ ảnh hưởng bảo trì, dẫn tới điểm mù giám sát kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ca trực tạo nhiều silence có matcher chồng nhau cho cùng dịch vụ; sau khi hết hạn một silence, cảnh báo vẫn không được gửi và nhóm hiểu nhầm Alertmanager đang lỗi."
+        resolve: "Kiểm tra danh sách toàn bộ các silence đang ở trạng thái `active` trên UI Alertmanager hoặc bằng `amtool silence query` lọc theo các nhãn của dịch vụ đó để phát hiện các silence chồng lấn còn hiệu lực (kể cả các silence rộng hơn ở cấp namespace/cluster), và hết hạn thủ công (`expire`) các silence thừa không còn nhu cầu. Lý do là chỉ cần **ít nhất một** silence `active` khớp được nhãn của alert thì notification của alert đó vẫn tiếp tục bị chặn."
+        knowledge: "Logic áp dụng silence của Alertmanager là phép hợp (OR) trên toàn bộ các silence đang `active`: nếu một alert khớp đồng thời 2 silence và mới chỉ có 1 silence hết hạn, silence thứ hai vẫn giữ alert ở trạng thái `silenced` và không phát thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong lúc xử lý sự cố, nhân viên muốn tắt riêng cảnh báo nhiều nhiễu trong một giờ, nhưng thao tác silence nhầm vào cả alert ngừng thanh toán có severity=critical."
+        resolve: "Khi tạo silence tạm thời để giảm nhiễu, luôn bổ sung thêm matcher khóa chặt tên cảnh báo cụ thể (`alertname=\"NoisyAlert\"`) và mức độ cụ thể (`severity=\"warning\"` hoặc `severity!=\"critical\"`) thay vì chỉ lọc theo tên dịch vụ/namespace rộng; đồng thời rà soát lại bộ lọc silence ngay trên UI (xem danh sách `Affected alerts` hiển thị trực tiếp các alert đang bị khớp trước và sau khi bấm tạo). Lý do là chức năng xem trước các alert bị ảnh hưởng giúp phát hiện ngay việc matcher nuốt nhầm alert `critical`."
+        knowledge: "Tạo silence chỉ dựa trên `service` hoặc `namespace` mà không chỉ định `alertname` hoặc `severity` sẽ che toàn bộ mọi cảnh báo của dịch vụ đó, kể cả các sự cố nghiêm trọng hoàn toàn khác phát sinh đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội phát triển cho rằng silence sẽ làm alert biến mất khỏi Prometheus; dashboard Prometheus vẫn hiển thị firing trong khi Alertmanager không gửi thông báo và hai nhóm đưa ra báo cáo trạng thái trái nhau."
+        resolve: "Thống nhất định nghĩa giữa các nhóm và cập nhật dashboard báo cáo: Prometheus là nơi đánh giá và phản ánh trạng thái thực tế của điều kiện lỗi (`ALERTS{alertstate=\"firing\"}`), còn Silence chỉ là cơ chế chặn phát thông báo tại tầng Alertmanager (`alertmanager_alerts{state=\"suppressed\"}`); nếu muốn kiểm tra tình trạng có đang bị tắt thông báo hay không phải đọc từ giao diện/metrics của Alertmanager. Lý do là Alertmanager không bao giờ gửi tín hiệu ngược về để tắt việc đánh giá rule trên Prometheus."
+        knowledge: "Luồng dữ liệu giữa Prometheus và Alertmanager là một chiều: Prometheus liên tục đánh giá PromQL và giữ trạng thái `firing` miễn là điều kiện lỗi còn đúng. Silence chỉ đặt cờ `suppressed` tại Alertmanager để không gửi notification tới receiver, không làm thay đổi trạng thái firing trên Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống có cửa sổ bảo trì lặp mỗi cuối tuần; nhóm tạo silence thủ công mỗi lần và thường quên thao tác trong ca đêm, khiến các đợt bảo trì định kỳ vẫn gây báo động."
+        resolve: "Thay thế thao tác tạo silence thủ công bằng cấu hình khai báo sẵn `time_intervals` (kèm `mute_time_intervals` trên nhánh `route` tương ứng trong `alertmanager.yml`) cho khung giờ bảo trì định kỳ cuối tuần (ví dụ `weekdays: ['saturday', 'sunday']`, `times: [{start_time: '01:00', end_time: '04:00'}]`, kèm `location` múi giờ rõ ràng); nếu lịch bảo trì động hơn hoặc chỉ áp cho từng nhóm nhỏ, dùng script tự động gọi API Alertmanager tạo silence trong pipeline bảo trì. Lý do là `mute_time_intervals` tự động lặp lại bền vững theo cấu hình GitOps mà không phụ thuộc trí nhớ ca trực."
+        knowledge: "Alertmanager cung cấp `time_intervals` và `mute_time_intervals` trong file cấu hình `route` để tự động tạm ngưng gửi thông báo theo lịch định kỳ (theo giờ, thứ trong tuần, ngày trong tháng, tháng) mà không cần tạo silence thủ công lặp đi lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội áp dụng mute_time_intervals cho một nhánh route ngoài giờ làm việc; cảnh báo phát sinh trong khoảng đó vẫn xuất hiện trong Alertmanager nhưng không có thông báo mà nhân viên trực mong đợi."
+        resolve: "Kiểm tra lại xem đây là hành vi mong muốn hay cấu hình nhầm khung giờ: đối với các cảnh báo vẫn cần theo dõi nhưng không đánh thức ngoài giờ, giải thích rõ rằng `mute_time_intervals` chỉ giữ alert ở trạng thái im lặng trong Alertmanager (và sẽ tự động phát thông báo ở lần đánh giá tiếp theo sau khi khung giờ mute kết thúc nếu alert vẫn còn firing); nếu một số mức độ khẩn cấp (`critical`) vẫn phải đánh thức ngoài giờ, hãy tách thành nhánh `route` riêng không gắn `mute_time_intervals`. Lý do là `mute_time_intervals` chặn mọi notification của nhánh route đó trong suốt khung thời gian khai báo."
+        knowledge: "Tương tự như silence, `mute_time_intervals` không xóa alert khỏi Alertmanager mà chỉ chặn việc gửi notification đi tới receiver trong khung thời gian cấu hình. Khi hết khung giờ mute mà alert vẫn tiếp tục firing, Alertmanager sẽ gửi lại thông báo theo chu kỳ nhóm/lặp bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một route dành cho đội hỗ trợ ban ngày được cấu hình active_time_intervals, song sự cố phát sinh ngoài khung giờ không đi đến receiver khẩn cấp như quy trình vận hành mong muốn."
+        resolve: "Tách cây route thành hai nhánh rõ ràng (hoặc đặt route `active_time_intervals` cho đội ban ngày với `continue: true` kết hợp một nhánh dự phòng/fallback phía dưới chỉ hoạt động vào khung giờ ngược lại, hoặc đặt nhánh khẩn cấp ngoài giờ dùng `mute_time_intervals` trùng với giờ hành chính). Lý do là khi một route dùng `active_time_intervals` nằm ngoài khung giờ hoạt động, Alertmanager chỉ **tạm dừng gửi thông báo** của chính route đó chứ không tự động chuyển alert sang một route anh em khác để định tuyến lại."
+        knowledge: "`active_time_intervals` (ngược lại với `mute_time_intervals`) quy định khung giờ mà một route được phép gửi notification; ngoài khung giờ đó, bản thân route vẫn khớp alert nhưng bị đặt ở trạng thái im lặng (muted) và không tự rơi tiếp xuống nhánh fallback bên dưới nếu không bật `continue: true` và thiết kế nhánh ngoài giờ đối xứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Trong tuần chuyển giờ mùa hè của đối tác nước ngoài, khoảng mute theo lịch định kỳ bị hiểu khác với giờ trực địa phương; một số alert bị im lặng ngoài cửa sổ bảo trì dự kiến."
+        resolve: "Khai báo tường minh trường `location` theo chuẩn tên múi giờ IANA (ví dụ `location: 'Asia/Ho_Chi_Minh'` hoặc `'America/New_York'`) bên trong từng định nghĩa `time_intervals` thay vì để mặc định là `UTC` và tự cộng trừ giờ thủ công theo mùa. Lý do là khi khai báo đúng IANA `location`, Alertmanager tự động xử lý chính xác quy tắc chuyển giờ mùa hè (DST) theo lịch khu vực đó mà không bị lệch 1 giờ khi sang mùa."
+        knowledge: "Mặc định `time_intervals` trong Alertmanager sử dụng múi giờ UTC (không có quy ước Daylight Saving Time). Chỉ định trường `location` với tên múi giờ IANA chuẩn giúp đồng bộ chính xác khung giờ mute/active với giờ địa phương kể cả trong tuần chuyển đổi DST."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cấu hình Receiver và tích hợp kênh thông báo"
+    cases:
+      - index: 0
+        situation: "Hệ thống dùng Slack làm receiver cho lỗi ứng dụng; sau khi webhook bị thay đổi, Alertmanager ghi nhận lỗi gửi thông báo dù alert vẫn có mặt và được nhóm đúng trong giao diện."
+        resolve: "Cập nhật URL Incoming Webhook mới (nên lưu qua `api_url_file` thay vì ghi cứng) trong `slack_configs`, chạy `amtool check-config` và reload Alertmanager, đồng thời kiểm tra metric `alertmanager_notifications_failed_total{integration=\"slack\"}` cùng log lỗi HTTP (như 404/403 từ Slack API) để xác nhận việc gửi thông báo đã khôi phục. Lý do là việc định tuyến và gom nhóm nằm nội bộ trong Alertmanager nên vẫn chạy bình thường dù bước gọi HTTP ra Slack receiver thất bại."
+        knowledge: "Alertmanager thực hiện nhận, gom nhóm và định tuyến độc lập với bước giao tiếp ra kênh bên ngoài (`receiver`). Khi webhook URL bị thu hồi hoặc đổi mới, UI Alertmanager vẫn hiển thị alert bình thường nhưng bộ đếm `alertmanager_notifications_failed_total` tăng lên và kênh Slack không nhận được tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức chuyển sang Slack channel mới nhưng token tích hợp không có quyền đăng tin ở channel đó; cấu hình receiver được tải thành công song notification liên tục thất bại."
+        resolve: "Mời bot Slack vào channel mới (đối với private channel) hoặc cấp lại phạm vi quyền OAuth (`chat:write` / `chat:write.public`) hay tạo Incoming Webhook gắn đúng channel mới trong Slack workspace, đồng thời gửi một alert thử nghiệm thực tế và kiểm tra `alertmanager_notifications_failed_total` để xác minh bot đã đăng tin được vào channel đích. Lý do là `amtool check-config` và quá trình reload của Alertmanager chỉ kiểm tra cú pháp YAML chứ không gọi thử Slack API để kiểm tra quyền trên channel."
+        knowledge: "Cấu hình receiver Slack trên Alertmanager có thể reload thành công với tên `channel` mới vì kiểm tra cấu hình không xác thực quyền runtime với dịch vụ ngoài. Các lỗi phân quyền như `channel_not_found` hoặc `not_in_channel` chỉ xuất hiện trong log và metric lỗi khi có thông báo thực sự được gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Receiver email dùng máy chủ SMTP nội bộ vừa thay chứng chỉ TLS; thông báo alert bắt đầu lỗi xác thực kết nối trong khi dịch vụ Prometheus và Alertmanager vẫn khỏe."
+        resolve: "Cập nhật chứng chỉ Root/Intermediate CA mới của máy chủ SMTP vào cấu hình `tls_config.ca_file` của `email_configs` (hoặc `global.smtp_require_tls` với trust store hệ thống của container/host Alertmanager) và xác minh tên host trong `smarthost` khớp với SAN của chứng chỉ SMTP mới, tuyệt đối không dùng `insecure_skip_verify: true` trên môi trường production nếu không có ngoại lệ bảo mật được phê duyệt. Lý do là thay đổi CA cấp phát chứng chỉ cho SMTP nội bộ khiến kết nối TLS của Alertmanager bị lỗi `x509: certificate signed by unknown authority`."
+        knowledge: "Khi kết nối tới SMTP server qua STARTTLS/TLS, Alertmanager đóng vai trò TLS client xác minh chuỗi tin cậy chứng chỉ dựa vào trust store hệ thống hoặc `tls_config.ca_file`. Nếu máy chủ SMTP nội bộ đổi sang chứng chỉ ký bởi CA chưa được tin cậy hoặc sai hostname, mọi email cảnh báo đều thất bại ở bước bắt tay TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội cấu hình email để gửi các alert chứa nhiều pod và instance; một thông báo quá dài khiến người trực khó đọc và một số client email cắt mất phần mô tả quan trọng."
+        resolve: "Thiết kế lại HTML/text template cho `email_configs` để đặt các thông tin hành động quan trọng nhất (tên dịch vụ, mức độ, runbook link, số lượng tổng alert trong nhóm và tóm tắt nguyên nhân) lên ngay đầu thư, giới hạn danh sách hiển thị chi tiết tối đa N phần tử đầu tiên (ví dụ top 10 pod kèm thông báo tổng số còn lại và đường link dẫn thẳng tới Alertmanager UI / Grafana dashboard để xem toàn bộ). Lý do là email quá lớn vượt ngưỡng hiển thị hoặc bị trình duyệt/client email cắt gọn (clipping) sẽ giấu mất thông tin quan trọng nếu đặt ở cuối thư."
+        knowledge: "Khi `group_by` gom hàng chục hoặc hàng trăm alert vào một notification duy nhất, vòng lặp `{{ range .Alerts }}` mặc định tạo nội dung email cực dài, dễ vượt giới hạn kích thước hiển thị của các trình đọc email (như Gmail message clipping) và làm chậm khả năng đọc hiểu khẩn cấp của người trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong một sự cố, receiver PagerDuty nhận nhiều sự kiện cho cùng alert group vì khóa định danh sự cố phía tích hợp không nhất quán; người trực phải xử lý các incident trùng lặp."
+        resolve: "Kiểm tra lại cấu hình `pagerduty_configs` (bao gồm `routing_key` / `service_key` và xem có chỉnh sửa tùy biến `client`/`group_by` hoặc dùng webhook trung gian tự chế tạo `dedup_key` thay đổi theo timestamp/annotation hay không), bảo đảm trường khóa khử trùng lặp (`dedup_key` trên PagerDuty Events API v2 hoặc khóa nhóm mặc định theo `GroupKey` của Alertmanager) ổn định xuyên suốt vòng đời sự cố từ lúc `firing` đến `resolved`. Lý do là PagerDuty mở một incident mới cho mỗi `dedup_key` khác nhau."
+        knowledge: "Tích hợp PagerDuty mặc định sử dụng `GroupKey` ổn định của Alertmanager làm `dedup_key` để gom mọi lần cập nhật firing/resolved vào một incident duy nhất. Nếu tùy chỉnh template sinh khóa thay đổi theo thời gian hoặc chạy song song nhiều route gửi về cùng service PagerDuty, incident trùng lặp sẽ phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một kênh trực nhận được thông báo firing nhưng không nhận thông báo resolved sau khi dịch vụ phục hồi; người nhận tưởng sự cố vẫn đang diễn ra dù giao diện Alertmanager đã chuyển trạng thái."
+        resolve: "Kiểm tra cấu hình receiver tương ứng (như `slack_configs`, `email_configs`, `webhook_configs`) xem trường `send_resolved` đã được đặt là `true` hay chưa (vì mặc định `send_resolved` trên một số tích hợp như Slack/Email/Webhook là `false` hoặc bị tắt thủ công, trong khi PagerDuty/Opsgenie thường mặc định là `true`), đồng thời xác nhận không có silence mới được tạo đè lên lúc cảnh báo phục hồi và kiểm tra lại điều kiện phục hồi từ Prometheus. Lý do là mặc định Alertmanager không gửi tin nhắn `resolved` cho nhiều receiver chat/email để giảm nhiễu nếu không bật `send_resolved: true`."
+        knowledge: "Thuộc tính `send_resolved` ở cấp từng cấu hình receiver kiểm soát việc Alertmanager có gửi thêm một notification thông báo trạng thái đã giải quyết sau khi toàn bộ alert trong nhóm ngừng firing hay không. Nhiều tích hợp (Slack, Email, Webhook) mặc định `send_resolved: false` nếu không khai báo tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm bật gửi resolved cho một receiver dùng để thống kê sự cố, nhưng receiver khác chỉ cần trạng thái firing; sau cập nhật cấu hình, hai kênh có số lượng notification khác nhau khiến báo cáo khó đối soát."
+        resolve: "Tách bạch rõ mục đích sử dụng giữa hai kênh và thiết lập `send_resolved` độc lập theo nhu cầu từng receiver (`send_resolved: true` cho webhook/hệ thống thống kê sự cố để đóng vòng đời incident, `send_resolved: false` cho kênh thông báo đơn thuần muốn giảm nhiễu), đồng thời giải thích cho nhóm báo cáo rằng tổng số notification gửi ra phụ thuộc trực tiếp vào `send_resolved` và `repeat_interval` chứ không tương đương số lượng sự cố duy nhất (`GroupKey`). Lý do là đếm raw notification trên hai cấu hình `send_resolved` khác nhau tất yếu cho ra số lượng chênh lệch gấp đôi trở lên."
+        knowledge: "Số lượng notification mà Alertmanager gửi đi tới mỗi receiver chịu ảnh hưởng đồng thời bởi `send_resolved` (bật thì cộng thêm thông báo khi khôi phục), `repeat_interval` và `group_interval`. Do đó không nên dùng số lượng tin nhắn thuần túy tại kênh chat để đối chiếu với số liệu thống kê incident ở hệ thống ticketing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một Alertmanager gửi webhook đến ứng dụng tạo ticket; khi webhook trả HTTP 500, hệ thống liên tục thử lại và ứng dụng ticket tạo nhiều vé cho cùng một nhóm cảnh báo."
+        resolve: "Thiết kế API nhận webhook của ứng dụng tạo ticket có tính lũy đẳng (idempotent) dựa trên trường `groupKey` (và `status` / `startsAt` hoặc `externalURL` trong JSON payload chuẩn của Alertmanager v4 webhook) để khi nhận cùng khóa nhóm đang mở, hệ thống cập nhật ticket hiện có thay vì tạo mới mỗi lần Alertmanager retry; đồng thời phía webhook chỉ trả HTTP 500 khi thực sự chưa lưu được và dùng `4xx` cho lỗi dữ liệu không thể thử lại. Lý do là Alertmanager tự động retry đối với mọi phản hồi HTTP `5xx` (và một số lỗi mạng/429) nhằm đảm bảo không mất thông báo."
+        knowledge: "Alertmanager thực hiện cơ chế retry với backoff đối với webhook receiver khi nhận mã lỗi `5xx` hoặc lỗi kết nối mạng (còn mã `2xx` coi như thành công, đa số `4xx` không retry). Nếu ứng dụng nhận webhook tạo bản ghi mới trước khi phát sinh lỗi 500 hoặc không kiểm tra trùng lặp theo `groupKey`, mỗi lần retry sẽ tạo thêm ticket trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Webhook receiver phản hồi HTTP 200 trước khi lưu notification vào hàng đợi, nhưng ứng dụng đích đôi khi lỗi ngay sau đó; Alertmanager ghi nhận gửi thành công còn nhóm trực không thấy ticket."
+        resolve: "Sửa dịch vụ nhận webhook để chỉ trả về HTTP `200`/`202` **sau khi** đã ghi bền vững payload cảnh báo vào cơ sở dữ liệu hoặc message queue (như Kafka/RabbitMQ đã ack lưu đĩa), còn nếu việc ghi nhận bị lỗi thì phải trả về HTTP `500`/`503` để Alertmanager giữ trạng thái thất bại, tăng metric lỗi và tự động retry; đồng thời bổ sung giám sát dead-letter queue phía dịch vụ tạo ticket. Lý do là HTTP 200 khiến Alertmanager đánh dấu trong `nflog` là đã gửi thành công và ngừng thử lại."
+        knowledge: "Alertmanager đánh giá thành công của bước giao tiếp receiver hoàn toàn dựa trên mã trạng thái HTTP phản hồi (`2xx`). Mô hình trả `200 OK` quá sớm trước khi ghi nhận dữ liệu bền vững (fire-and-forget phía server nhận) phá vỡ đảm bảo truyền tin ít nhất một lần (at-least-once delivery) của Alertmanager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một receiver gửi notification ra Internet qua proxy doanh nghiệp, nhưng cấu hình mạng mới chặn tên miền dịch vụ thông báo; alert và routing vẫn hoạt động trong khi kênh nhận hoàn toàn im lặng."
+        resolve: "Cấu hình tham số `http_config.proxy_url` (hoặc biến môi trường `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` có loại trừ các địa chỉ peer HA nội bộ) trên receiver hoặc mục `global.http_config`, làm việc với đội mạng mở whitelist tên miền dịch vụ đích (Slack/PagerDuty/Teams) qua proxy doanh nghiệp, và thiết lập cảnh báo meta-monitoring dựa trên `alertmanager_notifications_failed_total` qua một kênh nội bộ dự phòng (như SMTP nội bộ). Lý do là khi bị chặn ở lớp mạng outbound, Alertmanager không gửi được notification nhưng vẫn tiếp tục xử lý trạng thái nội bộ bình thường."
+        knowledge: "Các receiver HTTP (Slack, PagerDuty, Webhook) hỗ trợ cấu hình proxy riêng qua `http_config.proxy_url`. Lưu ý khi dùng biến môi trường proxy toàn cục trên container Alertmanager, bắt buộc phải đưa địa chỉ các peer Alertmanager HA và cụm nội bộ vào `NO_PROXY` để tránh làm hỏng kết nối cụm hoặc nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội quản trị lưu webhook URL và thông tin SMTP dưới dạng chuỗi trực tiếp trong repository cấu hình; sau khi repository mở rộng quyền đọc, nhóm bảo mật đặt câu hỏi về phạm vi lộ bí mật tích hợp."
+        resolve: "Di chuyển toàn bộ thông tin nhạy cảm sang các tham số đọc từ tệp bí mật (`api_url_file`, `smtp_auth_password_file`, `bearer_token_file`, `basic_auth.password_file`...) gắn qua Kubernetes `Secret` / Vault mount vào container Alertmanager, thay thế và thu hồi/xoay vòng toàn bộ webhook URL, token và mật khẩu SMTP cũ đã từng xuất hiện trong lịch sử Git. Lý do là `alertmanager.yml` thường được lưu trong Git hoặc hiển thị trên một số giao diện chẩn đoán nếu không tách secret ra file riêng."
+        knowledge: "Alertmanager cung cấp các trường cấu hình hậu tố `*_file` (như `api_url_file`, `smtp_auth_password_file`) và `authorization.credentials_file` để đọc thông tin xác thực từ tệp gắn ngoài vào lúc nạp cấu hình, giúp tệp `alertmanager.yml` trong kho mã nguồn không chứa bí mật văn bản rõ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Mẫu thông báo (Notification Templates)"
+    cases:
+      - index: 0
+        situation: "Một template thông báo sử dụng nhãn team và service trong tiêu đề, nhưng một số alert hệ thống không có các nhãn đó; thông báo xuất hiện với phần tiêu đề trống hoặc khó xác định chủ sở hữu."
+        resolve: "Cập nhật Go template sử dụng toán tử kiểm tra và giá trị dự phòng (như `{{ if .CommonLabels.service }}{{ .CommonLabels.service }}{{ else }}{{ .CommonLabels.alertname }}{{ end }}` hoặc hàm/pipeline hiển thị `GroupLabels` kèm nhãn fallback như `namespace`/`cluster`/`instance`), đồng thời chuẩn hóa lại các alert rule hệ thống để gắn bổ sung các nhãn sở hữu cơ bản (`team`, `service` hoặc `component`). Lý do là đọc trực tiếp một khóa không tồn tại trong `.CommonLabels` của Go template trả về chuỗi rỗng."
+        knowledge: "Trong Go template của Alertmanager, truy cập trường không có trong map `.CommonLabels` (do alert thiếu nhãn hoặc các alert trong cùng nhóm có giá trị nhãn khác nhau) sẽ trả ra giá trị rỗng, làm tiêu đề thông báo bị trống nếu không có nhánh điều kiện `if`/`else` dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm chỉnh mẫu thông báo bằng cú pháp Go template, nhưng cấu hình được triển khai với lỗi parse template; Alertmanager không tải cấu hình mới và các thông báo tiếp tục theo mẫu cũ."
+        resolve: "Chạy kiểm tra `amtool check-config /etc/alertmanager/alertmanager.yml` (vốn kiểm tra cả cú pháp YAML lẫn việc load và biên dịch tất cả file `.tmpl` khai báo trong mục `templates:`) trong pipeline CI trước khi đẩy cấu hình lên cụm, đồng thời giám sát metric `alertmanager_config_last_reload_successful` (báo động nếu bằng `0`) và sửa ngay lỗi cú pháp trong template để reload lại thành công. Lý do là Alertmanager từ chối áp dụng toàn bộ cấu hình mới khi có lỗi parse template để bảo vệ tiến trình không bị sập."
+        knowledge: "Khi nhận tín hiệu reload (SIGHUP hoặc `POST /-/reload`), Alertmanager kiểm tra toàn bộ YAML và biên dịch các tệp template trong `templates:`. Nếu bất kỳ hàm hoặc dấu ngoặc Go template nào sai cú pháp, reload thất bại, cấu hình cũ tiếp tục chạy và `alertmanager_config_last_reload_successful` chuyển về `0`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một alert có annotation chứa ký tự đặc biệt và đường dẫn URL dài; mẫu thông báo gửi sang kênh chat render nội dung khác so với preview và một phần liên kết bị sai."
+        resolve: "Sử dụng đúng hàm chuẩn hóa và thoát ký tự phù hợp với định dạng của từng kênh (ví dụ dùng hàm `urlquery` khi nhúng biến vào tham số URL, thoát các ký tự định dạng markdown/mrkdwn của Slack như `<`, `>`, `&`, `_`, `*` hoặc định dạng link `<url|label>` chuẩn của Slack thay vì markdown thông thường `[label](url)`), và kiểm thử render thực tế qua webhook tới kênh test trước khi đưa vào sử dụng rộng rãi. Lý do là mỗi nền tảng chat (Slack `mrkdwn`, MS Teams, Telegram HTML/Markdown) có bộ quy tắc phân tích ký tự đặc biệt khác nhau."
+        knowledge: "Go template trong Alertmanager mặc định không tự thoát ký tự (auto-escape) theo chuẩn riêng của Slack `mrkdwn` hay webhook JSON/HTML (trừ bộ template `html` mặc định của email). Các ký tự như `&`, `_`, `*` hoặc khoảng trắng trong URL/annotation có thể làm vỡ liên kết hoặc sai định dạng hiển thị trên kênh chat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Mẫu thông báo gộp nhiều alert chỉ hiển thị CommonLabels nên bỏ mất nhãn phân biệt instance ở từng alert; người trực không biết máy nào đang lỗi nếu không mở giao diện chi tiết."
+        resolve: "Chỉnh sửa template thân thông báo để lặp qua danh sách từng alert con bằng `{{ range .Alerts }}` (hoặc tách riêng `{{ range .Alerts.Firing }}` và `{{ range .Alerts.Resolved }}`), in ra các nhãn đặc thù của từng đối tượng như `{{ .Labels.instance }}`, `{{ .Labels.pod }}` và `{{ .Annotations.summary }}` bên cạnh phần tiêu đề chung dùng `.CommonLabels`/`.GroupLabels`. Lý do là `.CommonLabels` tự động loại bỏ bất kỳ nhãn nào có giá trị khác nhau giữa các alert trong cùng một nhóm."
+        knowledge: "Đối tượng dữ liệu truyền vào template Alertmanager phân biệt `.GroupLabels` (nhãn dùng để gom nhóm), `.CommonLabels` (giao điểm các nhãn giống nhau của mọi alert trong nhóm) và `.Alerts` (mảng chi tiết từng alert con). Khi nhiều máy cùng lỗi trong một nhóm, `instance` không nằm trong `.CommonLabels` mà chỉ đọc được khi lặp qua `.Alerts`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Receiver on-call cần một liên kết tới dashboard tương ứng với cluster, nhưng template đang tạo URL dựa trên nhãn environment thiếu ở một số alert; liên kết trong thông báo dẫn đến dashboard không đúng."
+        resolve: "Sửa template sinh URL dashboard để sử dụng trực tiếp nhãn `cluster` (hoặc kiểm tra ưu tiên lấy nhãn ổn định có mặt trên mọi rule như `{{ or .CommonLabels.cluster .GroupLabels.cluster }}` kết hợp thoát chuỗi qua `urlquery`, và cung cấp URL trang chủ dashboard dự phòng nếu cả nhãn đó cũng thiếu), đồng thời gắn bổ sung nhãn `cluster`/`environment` đầy đủ vào `external_labels` của tất cả cụm Prometheus. Lý do là nếu tham số biến `var-env=` trong URL Grafana bị rỗng do thiếu nhãn `environment`, dashboard sẽ nạp giá trị mặc định hoặc sai môi trường."
+        knowledge: "Liên kết động trong template thông báo phụ thuộc vào tính đầy đủ và nhất quán của nhãn trên alert. Khi nối chuỗi URL dựa trên nhãn không được bảo đảm tồn tại (như `environment` vắng mặt trên một số rule), đường dẫn sinh ra bị gãy tham số truy vấn hoặc trỏ nhầm dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm dùng annotation runbook_url để hướng dẫn xử lý, nhưng các rule khác nhau đặt tên annotation không thống nhất; một số thông báo khẩn cấp đến người trực mà không có đường dẫn runbook."
+        resolve: "Quy chuẩn hóa tên annotation bắt buộc là `runbook_url` trên toàn bộ các alert rule Prometheus (áp đặt qua CI rule linter như `promtool` / `pint` để từ chối PR chứa tên lệch như `runbook`, `wiki_url`), và trong giai đoạn dọn dẹp tạm thời cập nhật template sử dụng chuỗi dự phòng `{{ or .CommonAnnotations.runbook_url .CommonAnnotations.runbook .CommonAnnotations.link }}` (kèm mặc định liên kết tới trang chỉ mục runbook chung nếu vẫn thiếu). Lý do là template chỉ đọc đúng khóa đã khai báo nên lệch tên khóa sẽ làm mất nút/link hướng dẫn xử lý nhanh."
+        knowledge: "Không có từ khóa schema cứng cho `annotations` trong Prometheus; các tên như `summary`, `description`, `runbook_url` hoàn toàn do quy ước. Nếu không kiểm tra thống nhất tên khóa annotation bằng công cụ tự động ở CI, template Alertmanager sẽ bỏ sót hướng dẫn vận hành ở các rule viết sai tên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội SRE nâng cấp phiên bản Alertmanager và thay đổi một phần template; bản thông báo mới mất tên dịch vụ và thời điểm bắt đầu, khiến việc đối chiếu log sự cố khó hơn."
+        resolve: "Kiểm tra lại các tệp template mặc định hoặc tùy chỉnh sau nâng cấp (đối chiếu sự thay đổi của các biến built-in hoặc hàm định nghĩa lại tên template `define \"...\"` bị ghi đè trùng tên), khôi phục hiển thị tường minh tên dịch vụ (`{{ .Labels.service }}`) và mốc thời gian bắt đầu (`{{ .StartsAt.Format \"...\" }}` hoặc chuyển múi giờ mong muốn qua `tz`), và lưu giữ bộ ảnh chụp mẫu đầu ra (golden snapshot test) cho mọi template tùy chỉnh để kiểm thử tự động trước khi nâng cấp Alertmanager. Lý do là định nghĩa trùng tên template hoặc xóa mất khối hiển thị trường thời gian `StartsAt` khi chỉnh sửa gây mất ngữ cảnh sự cố."
+        knowledge: "Alertmanager cho phép định nghĩa và ghi đè các khối template Go qua `{{ define \"name\" }}`. Nếu tùy chỉnh lại template mặc định (như `slack.default.text`) mà quên giữ các trường quan trọng như `StartsAt` và nhãn dịch vụ, hoặc bị thay đổi cấu trúc sau nâng cấp, thông báo gửi ra sẽ thiếu thông tin truy vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm muốn ưu tiên thông tin khách hàng bị ảnh hưởng lên đầu thông báo nhưng Alertmanager chỉ có các label kỹ thuật; đội trực đang cân nhắc phần dữ liệu nào thuộc rule alert và phần nào thuộc mẫu receiver."
+        resolve: "Phân tách đúng trách nhiệm hai tầng: bổ sung các thông tin ngữ cảnh nghiệp vụ ổn định (như `tier`, `product_line`, `customer_impact` dạng liệt kê hữu hạn hoặc `summary`/`impact` mô tả tác động khách hàng trong `annotations` của rule Prometheus — lưu ý tránh đưa danh sách hàng nghìn ID khách hàng cá nhân vào `labels` gây high cardinality), sau đó chỉnh **template của receiver** để đưa khối hiển thị `impact`/`tier` lên vị trí đầu tiên của thông báo và đẩy các thông số kỹ thuật (`pod`, `instance`, nhãn chi tiết) xuống phần dưới. Lý do là Alertmanager không tự biết ngữ nghĩa kinh doanh nếu Prometheus rule không cung cấp dữ liệu đó."
+        knowledge: "Alert rule của Prometheus là nơi cung cấp dữ liệu đầu vào (tách rõ phân loại ít biến thiên vào `labels` và mô tả chi tiết vào `annotations`), còn template trong Alertmanager chỉ đảm nhiệm bố cục trình bày và sắp xếp thứ tự ưu tiên thông tin cho từng đối tượng người đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Triển khai Alertmanager High Availability (HA)"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp chạy ba replica Alertmanager để dự phòng; Prometheus chỉ gửi alert tới một replica qua địa chỉ cố định nên khi replica đó lỗi, thông báo không được phát dù các replica khác vẫn khỏe."
+        resolve: "Cấu hình `alerting.alertmanagers` trên Prometheus sử dụng service discovery (như `kubernetes_sd_configs` trỏ tới Headless Service / các pod Alertmanager, hoặc `static_configs` liệt kê đủ cả 3 địa chỉ IP/DNS của 3 replica) để Prometheus gửi song song mỗi alert tới **toàn bộ** các replica cùng lúc, tuyệt đối không đặt sau một ClusterIP/LoadBalancer chia tải 1-trong-3. Lý do là cơ chế HA của Alertmanager yêu cầu mọi replica đều nhận alert độc lập và tự phối hợp qua gossip để một node đại diện gửi thông báo."
+        knowledge: "Kiến trúc High Availability của Alertmanager không dùng mô hình Load Balancer phía trước (active-passive hay chia tải đơn lẻ). Prometheus phải được cấu hình gửi bản sao alert tới **tất cả** các Alertmanager replica trong cụm để bảo đảm khi một replica chết, các replica còn lại đã sẵn dữ liệu và tiếp quản việc gửi thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Prometheus gửi alert đến cả ba replica Alertmanager, nhưng các instance chưa cấu hình kết nối peer HA; cùng một sự cố tạo ba notification giống nhau trên kênh trực."
+        resolve: "Bật cấu hình cụm HA trên cả 3 instance Alertmanager bằng tham số dòng lệnh `--cluster.listen-address` (mặc định `0.0.0.0:9094`) và liệt kê địa chỉ tất cả các peer qua `--cluster.peer=<peer-host>:9094` (thường dùng DNS của Kubernetes Headless Service cho StatefulSet Alertmanager để các pod tự khám phá lẫn nhau), sau đó xác minh metric `alertmanager_cluster_members` bằng `3` trên mọi node. Lý do là nếu không kết nối thành cụm gossip, 3 replica chạy độc lập và mỗi node tự gửi một thông báo riêng cho cùng cảnh báo nhận được."
+        knowledge: "Các node Alertmanager HA kết nối với nhau qua giao thức Mesh/Gossip (cổng mặc định 9094 TCP/UDP) để đồng bộ danh sách `silences` và nhật ký đã gửi (`nflog`). Khi thiếu `--cluster.peer`, các instance hoạt động như những máy chủ đơn lẻ và gửi trùng lặp thông báo tới mọi receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Cụm Alertmanager HA có các peer ở hai vùng Kubernetes; sau khi cập nhật network policy chặn cổng gossip, thành viên vẫn nhận alert nhưng không trao đổi được trạng thái silence và notification log như trước."
+        resolve: "Mở lại lưu lượng hai chiều trên cổng gossip của Alertmanager (mặc định **cả TCP và UDP cổng `9094`** hoặc cổng cấu hình tại `--cluster.listen-address`) trong `NetworkPolicy` và tường lửa giữa hai vùng cho các pod Alertmanager, đồng thời theo dõi các metric `alertmanager_cluster_members`, `alertmanager_cluster_failed_peers` và `alertmanager_cluster_messages_queued` để bảo đảm cụm hội tụ trở lại. Lý do là giao tiếp HTTP API/UI (9093) hoạt động tách biệt với kênh đồng bộ trạng thái cụm gossip (9094)."
+        knowledge: "Alertmanager tách biệt cổng tiếp nhận API/Web UI (`9093` TCP) và cổng giao tiếp cụm HA Gossip (`9094` TCP và UDP). Nếu tường lửa hoặc `NetworkPolicy` chặn cổng `9094`, Prometheus vẫn đẩy alert vào cổng `9093` bình thường nhưng các peer bị chia tách không thể đồng bộ `silences` và `nflog`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành quan sát thấy các Alertmanager instance có peer list không đồng nhất sau khi một node khởi động lại; thông báo duplicate tăng ở một số receiver trong lúc cluster tái hội nhập."
+        resolve: "Đảm bảo cụm chạy bằng `StatefulSet` với Headless Service có DNS ổn định (`alertmanager-0.alertmanager-operated...`), thiết lập `--cluster.peer` trỏ tới danh sách đầy đủ các thành viên ổn định hoặc kiểm tra tham số `--cluster.reconnect-interval` / `--cluster.gossip-interval` và kiểm tra thời gian khởi động/khám phá DNS; chấp nhận thực tế thiết kế rằng trong khoảnh khắc ngắn peer vừa khởi động lại chưa kịp nhận xong trạng thái `nflog` từ cụm, Alertmanager ưu tiên tránh mất cảnh báo (at-least-once). Lý do là IP động thay đổi khi pod restart làm các peer khác mất dấu nếu không dùng DNS StatefulSet ổn định."
+        knowledge: "Cụm Alertmanager dựa vào cơ chế hội tụ gossip phân tán (eventual consistency). Trong giai đoạn một node khởi động lại hoặc tái gia nhập mạng trước khi đồng bộ xong `nflog` và xác định vị trí của mình trong danh sách peer (`peerPosition`), cơ chế khử trùng lặp tạm thời có thể cho phép phát lại thông báo để bảo đảm không bỏ sót sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống kỳ vọng Alertmanager HA loại bỏ hoàn toàn thông báo trùng, nhưng khi mạng bị phân vùng giữa các replica, hai nhóm instance cùng gửi thông báo sự cố tới receiver."
+        resolve: "Giải thích rõ giới hạn lý thuyết CAP của Alertmanager HA cho các bên liên quan và tăng tính bền vững cho liên kết mạng giữa các node Alertmanager (tránh trải peer qua đường WAN kém ổn định dễ split-brain nếu không cần thiết), đồng thời cấu hình receiver hỗ trợ khử trùng lặp ở đầu nhận (như dùng `dedup_key` trên PagerDuty hoặc `groupKey` lũy đẳng trên webhook ticketing) để lớp đích tự hợp nhất nếu xảy ra phân vùng mạng. Lý do là Alertmanager HA chọn tính sẵn sàng (AP) thay vì nhất quán chặt (CP): thà gửi trùng 2 lần khi đứt mạng giữa các peer còn hơn im lặng bỏ lọt sự cố thật."
+        knowledge: "Theo thiết kế HA của Prometheus Alertmanager, hệ thống ưu tiên đảm bảo gửi thông báo ít nhất một lần (at-least-once delivery) khi xảy ra chia tách mạng (network partition / split-brain). Hai phân mảnh không liên lạc được qua gossip sẽ tự coi mình là cụm hợp lệ và cùng gửi notification ra receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm triển khai Alertmanager bằng StatefulSet nhưng không cấp ổ đĩa bền vững cho dữ liệu cục bộ; sau khi toàn cụm restart, các silence đã tạo và lịch sử notification không còn như trước."
+        resolve: "Gắn `PersistentVolumeClaim` (`volumeClaimTemplates` trong `StatefulSet`) vào đường dẫn lưu trữ dữ liệu của Alertmanager (`--storage.path`, mặc định `/alertmanager` hoặc `/data`) để lưu bền vững hai tệp trạng thái `silences` và `nflog` qua các lần khởi động lại toàn cụm. Lý do là nếu dùng thư mục tạm `emptyDir` trong pod, việc tắt cùng lúc tất cả các pod sẽ xóa sạch bản sao trạng thái trong RAM và trên đĩa cục bộ khiến thông tin silence biến mất và mọi cảnh báo firing được gửi lại như mới."
+        knowledge: "Alertmanager không dùng cơ sở dữ liệu ngoài mà lưu `silences` và `nflog` (nhật ký notification đã gửi) vào các tệp cục bộ tại `--storage.path` và đồng bộ qua gossip. Khi toàn bộ replica khởi động lại cùng lúc trên `emptyDir`, không còn peer nào giữ trạng thái cũ để đồng bộ lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một thành viên HA có đồng hồ hệ thống lệch đáng kể so với các peer; thời điểm kết thúc silence và lịch gửi lặp không nhất quán giữa các node trong giờ bảo trì."
+        resolve: "Khắc phục đồng bộ thời gian NTP/chrony trên toàn bộ các host/worker node chạy cụm Alertmanager HA, bổ sung giám sát độ lệch thời gian (`node_timex_offset_seconds`) và tạm cách ly/khởi động lại node lệch giờ sau khi đồng hồ đã được đồng bộ đúng chuẩn UTC. Lý do là cụm Alertmanager HA không dùng đồng hồ logic tập trung mà dựa vào đồng hồ hệ thống của từng peer để tính độ trễ gửi theo vị trí (`peerPosition * settleTime`), thời hạn `endsAt` của silence và `repeat_interval`."
+        knowledge: "Các peer Alertmanager sử dụng dấu thời gian thực của hệ điều hành để điều phối thứ tự chờ phát thông báo trong cụm (`nflog` timestamps) và đánh giá hiệu lực của silence. Độ lệch đồng hồ lớn giữa các node làm sai lệch thời điểm xóa/hết hạn silence và phá vỡ trình tự khử trùng lặp theo thứ tự peer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội phát triển đổi cấu hình route trên một replica Alertmanager trước khi cập nhật các replica khác; các node nhận cùng alert nhưng chọn receiver khác nhau khiến nhiều nhóm trực bị đánh thức."
+        resolve: "Triển khai cấu hình `alertmanager.yml` đồng bộ qua một `ConfigMap`/`Secret` duy nhất hoặc một pipeline tự động hóa duy nhất đẩy và reload đồng loạt tất cả các replica (hoặc dùng sidecar `config-reloader` đọc từ cùng nguồn), đồng thời thiết lập cảnh báo đối chiếu metric `alertmanager_config_hash` giữa tất cả các replica trong cụm để phát hiện ngay nếu có một instance bị lệch phiên bản cấu hình. Lý do là giao thức gossip của Alertmanager chỉ đồng bộ dữ liệu runtime (`silences`, `nflog`) chứ **không** đồng bộ tệp cấu hình `alertmanager.yml`."
+        knowledge: "Alertmanager HA không có cơ chế tự động sao chép cấu hình `route`/`receiver` giữa các peer; người vận hành bắt buộc phải bảo đảm cấu hình giống hệt nhau trên mọi instance. Khi `alertmanager_config_hash` khác nhau giữa các replica, việc khử trùng lặp và định tuyến mất tính nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong quá trình rolling upgrade Alertmanager, một instance dùng phiên bản cũ vẫn chia sẻ trạng thái với các instance mới; nhóm chưa kiểm chứng tính tương thích cluster và hành vi gửi thông báo qua giai đoạn chuyển phiên bản."
+        resolve: "Đọc kỹ release notes về tương thích định dạng protobuf/gossip giữa phiên bản cũ và mới trước khi nâng cấp, thực hiện nâng cấp thử nghiệm rolling upgrade trên môi trường staging có đẩy cảnh báo thử để quan sát log cluster/metric `alertmanager_cluster_failed_peers` và thông báo trùng lặp, và tránh để cụm chạy ở trạng thái lệch phiên bản kéo dài (hoàn tất rolling update toàn bộ StatefulSet trong một cửa sổ ngắn). Lý do là nâng cấp nhảy qua nhiều bản major có thể thay đổi giao thức nội bộ giữa các peer."
+        knowledge: "Giao thức đồng bộ trạng thái `silences` và `nflog` qua gossip của Alertmanager sử dụng định dạng tuần tự hóa nội bộ. Dù các bản minor liền kề thường duy trì tương thích ngược khi rolling update, việc kiểm chứng tính tương thích cụm và giảm thiểu thời gian lệch phiên bản là bắt buộc để tránh hỏng đồng bộ HA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Doanh nghiệp có Alertmanager ở hai vùng nhưng không có đường mạng tới dịch vụ Slack từ vùng dự phòng; khi failover, alert vẫn firing nhưng người trực không nhận được tin nhắn."
+        resolve: "Kiểm tra và thiết lập đường mạng/proxy outbound đầy đủ từ vùng dự phòng tới tất cả các receiver ngoài (Slack, PagerDuty, SMTP...) tương đương vùng chính, và định kỳ chạy bài kiểm tra gửi thông báo từ từng replica ở cả hai vùng (thay vì chỉ kiểm thử luồng qua cụm chính). Lý do là trong cụm HA, bất kỳ replica nào đứng ở vùng dự phòng cũng có thể được bầu làm node gửi notification (đặc biệt khi vùng chính mất kết nối hoặc failover), nên mọi node đều phải có quyền truy cập ngang nhau tới toàn bộ receiver."
+        knowledge: "Trong cụm Alertmanager HA, vai trò gửi thông báo được luân chuyển theo chỉ số peer cho từng nhóm cảnh báo và tự động chuyển tiếp khi peer trước đó lỗi. Nếu một replica nằm ở vùng dự phòng thiếu đường kết nối ra receiver, sự cố failover sẽ làm đứt hoàn toàn thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử, giám sát và độ tin cậy quy trình cảnh báo"
+    cases:
+      - index: 0
+        situation: "Dashboard theo dõi chỉ có trạng thái pod Alertmanager Running; sau sự cố, nhóm mới phát hiện metric về notification failures tăng nhiều giờ dù pod và endpoint /-/healthy vẫn phản hồi."
+        resolve: "Bổ sung ngay bảng điều khiển và quy tắc cảnh báo cho các chỉ số sức khỏe thực chất của Alertmanager: `rate(alertmanager_notifications_failed_total[5m]) > 0`, `alertmanager_config_last_reload_successful == 0`, `alertmanager_cluster_members` và `prometheus_notifications_errors_total` (trên Prometheus), thay vì chỉ dựa vào tình trạng sống của container hoặc `/-/healthy`. Lý do là `/-/healthy` chỉ kiểm tra tiến trình HTTP đang phản hồi chứ không kiểm tra khả năng kết nối tới các receiver bên ngoài."
+        knowledge: "Endpoint `/-/healthy` và `/-/ready` của Alertmanager chỉ phản ánh tiến trình web nội bộ đã khởi động, hoàn toàn không chứng minh việc gửi thông báo tới Slack/Email/PagerDuty thành công. Giám sát `alertmanager_notifications_failed_total` tách theo nhãn `integration` là bắt buộc để phát hiện mù cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội triển khai một config YAML mới có matcher sai cú pháp; lệnh reload không áp dụng được cấu hình nhưng bản cũ vẫn chạy, khiến pipeline báo thành công dựa trên mã HTTP không đủ để kiểm tra."
+        resolve: "Cấu hình pipeline CI/CD bắt buộc chạy `amtool check-config` trước bước đẩy cấu hình, và sau khi gọi endpoint `POST /-/reload` phải kiểm tra mã trạng thái HTTP (chỉ `200 OK` mới là thành công vì reload lỗi trả `500`), đồng thời đối chiếu metric `alertmanager_config_last_reload_successful == 1` và `alertmanager_config_hash` thay đổi đúng với bản mới trước khi đánh dấu pipeline thành công. Lý do là `systemctl reload` hoặc script bỏ qua mã lỗi HTTP 500 của `/-/reload` khiến pipeline báo xanh giả."
+        knowledge: "Khi cấu hình mới có lỗi cú pháp YAML, matcher hay template, endpoint `/-/reload` của Alertmanager từ chối nạp và trả lỗi HTTP `500`, đồng thời giữ tiến trình tiếp tục chạy với cấu hình cũ để tránh sập dịch vụ. Pipeline triển khai không kiểm tra `alertmanager_config_last_reload_successful` sẽ che giấu lỗi triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm sửa routes và receivers trực tiếp trên môi trường production mà không chạy amtool check-config; sau reload, một lỗi cấu hình làm Alertmanager tiếp tục dùng bản trước và kênh mới không nhận alert."
+        resolve: "Cấm chỉnh sửa trực tiếp tệp cấu hình trên server production; chuyển sang quản lý qua GitOps với bước kiểm tra tự động `amtool check-config` (và `promtool check rules` cho file rule) trên mọi Pull Request trước khi hợp nhất và triển khai, kết hợp bật cảnh báo tức thì nếu `alertmanager_config_last_reload_successful == 0`. Lý do là `amtool check-config` phát hiện ngay lỗi cú pháp YAML, matcher không hợp lệ, tham chiếu receiver không tồn tại và lỗi Go template trước khi đưa lên production."
+        knowledge: "Công cụ dòng lệnh `amtool check-config` đi kèm Alertmanager thực hiện kiểm chứng toàn diện tệp cấu hình `alertmanager.yml` (bao gồm kiểm tra tham chiếu `receiver`, định dạng `time_intervals`, cú pháp regex/matcher và parse các file `templates`). Sử dụng nó làm chốt chặn trước khi reload giúp loại bỏ lỗi vận hành thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội CI/CD kiểm tra cú pháp YAML nhưng chưa kiểm tra route matcher và receiver tồn tại thực tế; cấu hình hợp lệ về định dạng song cảnh báo của team mới lại rơi vào receiver mặc định."
+        resolve: "Nâng cấp pipeline CI từ việc chỉ dùng YAML linter thông thường sang chạy `amtool check-config` (để xác minh mọi `receiver` tham chiếu đều tồn tại và cú pháp Alertmanager hợp lệ) kết hợp bộ unit test định tuyến chạy `amtool config routes test --config.file=... --verify.receivers=...` cho danh sách các bộ nhãn mẫu của từng team và dịch vụ. Lý do là một file YAML hợp lệ vẫn có thể định tuyến sai logic khiến cảnh báo rơi về fallback receiver."
+        knowledge: "Kiểm tra cú pháp YAML thuần túy không hiểu ngữ nghĩa cây `route` hay `matchers` của Alertmanager. Lệnh `amtool config routes test` cho phép mô phỏng một tập nhãn alert đầu vào và khẳng định chính xác tên `receiver` đầu ra mong đợi trong CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm kiểm thử routing chỉ với alert severity=critical trong production; các alert severity=warning của cùng team chưa từng được thử nên một nhánh cấu hình sai không được phát hiện."
+        resolve: "Xây dựng ma trận kiểm thử tự động bao phủ đầy đủ mọi nhánh trong cây `route` (test cả `critical`, `warning`, `info`, cảnh báo thiếu nhãn, cảnh báo từng vùng và từng kênh receiver) bằng `amtool config routes test` trong CI, nhằm bảo đảm không có nhánh `warning` nào bị bỏ sót hoặc đi nhầm sang kênh phân trang khẩn cấp/mặc định. Lý do là chỉ test một mức `severity=critical` không bao phủ được các điều kiện nhánh anh em hoặc `continue` phía dưới."
+        knowledge: "Cây `route` trong Alertmanager có thể chứa nhiều nhánh phân tầng phức tạp theo `team`, `severity`, `environment`. Kiểm thử định tuyến có giá trị chỉ khi bộ test case bao phủ đủ mọi tổ hợp nhãn đại diện cho toàn bộ các nhánh cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội SRE tạo cảnh báo thử nghiệm và xác nhận nó xuất hiện trong Alertmanager nhưng không kiểm tra receiver cuối; khi xảy ra sự cố thật, webhook đích đã bị vô hiệu hóa từ lâu."
+        resolve: "Thực hiện kiểm thử end-to-end định kỳ tới tận đích cuối của mọi receiver quan trọng (gửi alert thử nghiệm mang nhãn đặc biệt hoặc kiểm tra qua kênh test tới tận Slack/PagerDuty/Webhook thực tế xác nhận thông báo xuất hiện và HTTP 2xx trả về), kết hợp giám sát liên tục `alertmanager_notifications_failed_total` và thiết lập cảnh báo nhịp tim (Watchdog) kiểm tra toàn tuyến. Lý do là thấy alert trong Alertmanager UI mới chứng minh xong chặng Prometheus -> Alertmanager, chưa chứng minh được Alertmanager -> Receiver."
+        knowledge: "Đường đi một cảnh báo gồm nhiều chặng độc lập: Prometheus rule -> Alertmanager nhận & định tuyến -> Alertmanager gửi ra Receiver -> Hệ thống tích hợp ngoài xử lý. Xác nhận alert hiển thị trên giao diện Alertmanager không đảm bảo kết nối outbound và xác thực tới webhook đích vẫn còn hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một đợt thử nghiệm end-to-end gửi cảnh báo giả lập trực tiếp đến Alertmanager và nhận notification thành công; trong production, rule Prometheus thật có labelset khác nên route tương ứng không được chọn."
+        resolve: "Khi kiểm thử end-to-end định tuyến, trích xuất bộ nhãn đầu vào (bao gồm cả `external_labels` của Prometheus và các nhãn từ metric/rule) trực tiếp từ chính tệp Prometheus rule đang dùng trên production (hoặc kích hoạt điều kiện thử trực tiếp từ Prometheus staging giống hệt production) thay vì tự gõ tay một bộ nhãn giả định vào API Alertmanager. Lý do là bất kỳ sai lệch nhỏ nào về tên/giá trị nhãn giữa alert giả lập và alert thật từ Prometheus đều làm kết quả kiểm thử mất giá trị."
+        knowledge: "Đẩy JSON thủ công tới `/api/v2/alerts` của Alertmanager bỏ qua toàn bộ bước đánh giá PromQL, `external_labels` và `alert_relabel_configs` của Prometheus. Nếu bộ nhãn giả lập không khớp hoàn toàn nhãn thực tế do Prometheus sinh ra, bài kiểm thử thành công giả sẽ che lấp lỗi định tuyến thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội kiểm thử quy trình silence bằng cách tạo một alert giả lập nhưng không kiểm tra thời điểm hết hạn; sau ca bảo trì thật, alert bắt đầu được gửi trở lại sớm hơn quy trình xử lý dự kiến."
+        resolve: "Đưa bước kiểm chứng `startsAt`, `endsAt` (theo đúng múi giờ UTC/offset) và trạng thái chuyển tiếp `active` -> `expired` vào checklist kiểm thử quy trình tạo silence và quy trình bàn giao bảo trì, đồng thời cài đặt bước nhắc kiểm tra lại thời hạn silence trước khi kết thúc ca bảo trì thực tế. Lý do là việc thử nghiệm tạo silence chỉ kiểm tra lúc alert bị tắt mà bỏ qua kiểm tra cách tính `duration`/`endsAt` sẽ không phát hiện sai lệch thời gian hiệu lực."
+        knowledge: "Vòng đời của một silence bao gồm giai đoạn `pending`, `active` và `expired` phụ thuộc vào so sánh `startsAt`/`endsAt` với đồng hồ UTC của Alertmanager. Nếu không kiểm thử và xác minh cách tính thời hạn kết thúc so với thời lượng ca bảo trì thực tế, cảnh báo có thể bung ra giữa lúc bảo trì chưa hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một tổ chức có quy trình chuyển ca trực hằng ngày nhưng danh sách người nhận PagerDuty trong Alertmanager được cập nhật thủ công; đến ngày nghỉ lễ, cảnh báo khẩn cấp được gửi đến người không trực."
+        resolve: "Loại bỏ việc ghi cứng danh sách người trực cá nhân trong `alertmanager.yml`; thay vào đó cấu hình Alertmanager chỉ gửi tới một **Integration/Routing Key cố định của Service** trên nền tảng quản lý trực chuyên dụng (như PagerDuty, Opsgenie hoặc Grafana OnCall), còn toàn bộ lịch xoay ca hằng ngày, ngày nghỉ lễ, thay ca và escalation policy được quản lý tự động trên chính nền tảng on-call đó. Lý do là `alertmanager.yml` là cấu hình hạ tầng tĩnh không phù hợp để chỉnh tay theo lịch trực biến động từng ngày."
+        knowledge: "Alertmanager được thiết kế để định tuyến sự cố đến đúng dịch vụ hoặc đội sở hữu (`service`/`team` routing), không phải là hệ thống quản lý lịch trực nhân sự (on-call scheduling). Tách biệt trách nhiệm này giúp giảm thao tác sửa và reload cấu hình Alertmanager hằng ngày và tránh sai sót dịp lễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Prometheus và Alertmanager ở hai cụm khác nhau, khi một cụm gặp lỗi mạng hệ thống chỉ mất đường gửi alert; không có cảnh báo về chính đường ống cảnh báo nên đội trực không biết mình đang bị mù sự cố."
+        resolve: "Triển khai kiến trúc **Dead Man's Switch (Watchdog / Heartbeat)** kết hợp giám sát chéo độc lập: cấu hình một rule luôn firing (`vector(1)`) trên Prometheus gửi qua Alertmanager tới một dịch vụ theo dõi nhịp tim bên ngoài cụm (như Healthchecks.io, PagerDuty Dead Man's Snitch hoặc một hệ thống giám sát độc lập khác vùng), để nếu đường truyền giữa Prometheus – Alertmanager – Receiver bị đứt ở bất kỳ đoạn nào thì dịch vụ ngoài sẽ tự động báo động khi quá hạn không nhận được nhịp heartbeat. Lý do là bản thân hệ thống đang bị đứt mạng không thể tự gửi cảnh báo về việc nó mất liên lạc."
+        knowledge: "Một hệ thống cảnh báo không thể tự thông báo sự cố khi chính đường ống truyền tin của nó (Prometheus -> Alertmanager -> mạng outbound) bị đứt hoặc treo. Cơ chế Watchdog / Dead Man's Switch đảo ngược logic: hệ thống phải gửi tín hiệu sống liên tục, và sự im lặng kéo dài sẽ kích hoạt báo động từ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một alert Watchdog luôn firing để kiểm tra đường đi thông báo; sau khi cấu hình nhóm và route thay đổi, kênh giám sát độc lập không còn nhận nhịp định kỳ dù Alertmanager vẫn chạy."
+        resolve: "Kiểm tra lại cấu hình nhánh `route` riêng dành cho `alertname=\"Watchdog\"`: bảo đảm nhánh Watchdog nằm ở đầu danh sách `routes` (không bị route cha/anh em khác nuốt mất hoặc gắn `mute_time_intervals`), đặt `repeat_interval` ngắn khớp với chu kỳ kỳ vọng của bộ đếm Dead Man's Switch bên ngoài (ví dụ `1m–5m`, đảm bảo `group_interval` cũng nhỏ hơn hoặc bằng chu kỳ đó), đặt `group_wait` ngắn và dùng `amtool config routes test` xác minh alert Watchdog luôn đi tới đúng receiver heartbeat. Lý do là nếu thay đổi `repeat_interval` hoặc đổi thứ tự route vô tình áp `repeat_interval` 4 giờ hay `mute_time_intervals` lên Watchdog, dịch vụ giám sát ngoài sẽ báo lỗi mất nhịp."
+        knowledge: "Alert `Watchdog` cần một nhánh `route` độc lập hoàn toàn với các quy tắc giảm nhiễu chung (`repeat_interval` ngắn, không `mute_time_intervals`, không bị `inhibit_rules` che). Bất kỳ thay đổi chung nào ở route cha ảnh hưởng tới `repeat_interval` hoặc thứ tự đánh giá đều có thể làm ngắt nhịp heartbeat định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một ứng dụng tạo hàng nghìn alert trên cùng cluster do cardinality nhãn tăng bất thường; Alertmanager tiêu thụ nhiều bộ nhớ và số lượng nhóm tăng mạnh trong khi số sự cố nghiệp vụ thực sự không đổi."
+        resolve: "Sửa ngay alert rule PromQL trong Prometheus để tổng hợp dữ liệu ở mức dịch vụ/namespace/endpoint hợp lý (loại bỏ các nhãn biến thiên vô hạn như `request_id`, `user_id`, `trace_id`, URL thô khỏi cụm `by (...)` của rule), đồng thời bỏ nhãn biến thiên cao khỏi `group_by` của Alertmanager và thiết lập cảnh báo giám sát số lượng alert đang hoạt động (`alertmanager_alerts`) cùng mức dùng RAM của Alertmanager để phát hiện sớm hiện tượng bùng nổ cardinality. Lý do là xử lý hàng chục nghìn alert song song và lưu `nflog`/group trong RAM sẽ làm Alertmanager OOM và làm chậm chu kỳ gửi thông báo."
+        knowledge: "Mỗi alert có bộ nhãn duy nhất tiêu tốn bộ nhớ lưu trữ trong `alertmanager` (bảng alert nội bộ, `nflog` và các `aggregation groups`). Nếu một rule Prometheus sinh ra hàng nghìn alert đồng thời do high-cardinality labels, Alertmanager sẽ cạn RAM và suy giảm khả năng phát thông báo đúng hạn cho các sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Trong đợt mất điện trung tâm dữ liệu, hàng loạt alert giải quyết đồng thời khi hệ thống phục hồi; receiver nhận một đợt thông báo resolved dồn dập, lấn át những cảnh báo mới phát sinh sau khôi phục."
+        resolve: "Cân nhắc tắt `send_resolved: false` đối với các kênh chat/email nhiễu nhiều hoặc receiver chỉ cần biết lúc lỗi (chỉ giữ `send_resolved: true` cho các hệ thống ticketing/on-call tự động đóng incident), tinh chỉnh `group_by` để gom gọn các alert cùng hạ tầng thành ít nhóm hơn thay vì tách nhỏ quá mức, và thiết lập mức ưu tiên/phân kênh riêng cho cảnh báo mới firing (`severity=critical`) tách biệt với kênh log sự kiện khôi phục hoặc giảm tải rate limit phía webhook nhận. Lý do là khi hàng trăm nhóm cùng chuyển sang resolved trong vài giây, Alertmanager sẽ phát đồng loạt thông báo resolved tới mọi receiver đang bật `send_resolved: true`."
+        knowledge: "Sau sự cố diện rộng, quá trình khôi phục đồng loạt khiến các nhóm cảnh báo vừa phát ra đạt điều kiện chuyển sang resolved cùng lúc. Nếu `group_by` chia quá mịn và `send_resolved: true` được bật đại trà trên kênh chat của người trực, cơn bão thông báo resolved có thể che lấp các cảnh báo tái lỗi (regression) mới phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []

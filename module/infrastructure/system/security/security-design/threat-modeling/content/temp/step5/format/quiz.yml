@@ -1,0 +1,670 @@
+quiz:
+  - groupID: 1
+    groupName: "Mục tiêu, Phạm vi, Tài sản, Threat Actor và DFD"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của threat modeling là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên rủi ro để xử lý từ giai đoạn thiết kế."
+            explanation: "Đúng: Threat modeling giúp nhận diện sớm mối đe dọa kiến trúc, đánh giá mức rủi ro và thiết kế biện pháp giảm thiểu ngay trước khi viết code hoặc vận hành."
+          - id: "B"
+            answer: "Chứng minh hệ thống không còn bất kỳ lỗ hổng nào."
+            explanation: "Sai: Không có phương pháp phân tích thiết kế nào chứng minh được hệ thống tuyệt đối không có lỗ hổng lập trình hay lỗi vận hành."
+          - id: "C"
+            answer: "Thay thế kiểm thử bảo mật bằng tài liệu thiết kế."
+            explanation: "Sai: Threat modeling bổ trợ cho SAST/DAST và pentest bằng góc nhìn thiết kế, không thay thế việc kiểm thử thực tế."
+          - id: "D"
+            answer: "Liệt kê thành phần mà không cần đánh giá rủi ro."
+            explanation: "Sai: Chỉ vẽ danh sách thành phần mà không phân tích threat và ưu tiên xử lý thì chưa tạo ra giá trị phòng vệ cho thiết kế."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi xác định phạm vi threat model, nhóm thiết kế nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xét mã nguồn do nhóm phát triển trực tiếp viết."
+            explanation: "Sai: Bỏ qua hạ tầng, cơ sở dữ liệu, API đối tác hay pipeline build sẽ để sót nhiều bề mặt tấn công quan trọng."
+          - id: "B"
+            answer: "Loại bỏ dịch vụ bên ngoài khỏi sơ đồ kiến trúc."
+            explanation: "Sai: Tích hợp bên thứ ba tạo ra các ranh giới tin cậy và điểm nhập/xuất dữ liệu trọng yếu nên bắt buộc phải đưa vào mô hình."
+          - id: "C"
+            answer: "Chỉ đánh giá các thành phần đã có sự cố bảo mật."
+            explanation: "Sai: Cách làm phản ứng bị động này bỏ sót các thay đổi tính năng mới và luồng nghiệp vụ chưa từng bị tấn công."
+          - id: "D"
+            answer: "Chọn hệ thống, tài sản và phụ thuộc cần đánh giá."
+            explanation: "Đúng: Xác định rõ ranh giới hệ thống mục tiêu, tài sản cần bảo vệ, các dịch vụ/thư viện phụ thuộc và bối cảnh triển khai giúp buổi mô hình hóa tập trung và khả thi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Tài sản trong threat model nên được xác định dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng máy chủ và dung lượng lưu trữ đang sử dụng."
+            explanation: "Sai: Quy mô phần cứng thuần túy không cho biết dữ liệu hay chức năng nào có giá trị cao đối với kẻ tấn công hoặc tổ chức."
+          - id: "B"
+            answer: "Tên nhóm phát triển chịu trách nhiệm bảo trì thành phần."
+            explanation: "Sai: Tên nhóm phụ trách phục vụ phân công xử lý, không phải tiêu chí xác định giá trị tài sản bảo mật."
+          - id: "C"
+            answer: "Giá trị nghiệp vụ và yêu cầu bảo mật của tài sản."
+            explanation: "Đúng: Tài sản (dữ liệu nhạy cảm, khóa bí mật, tính khả dụng của dịch vụ lõi, quyền quản trị) được nhận diện theo giá trị kinh doanh và mức yêu cầu Confidentiality/Integrity/Availability."
+          - id: "D"
+            answer: "Mức độ phổ biến của công nghệ trong cộng đồng."
+            explanation: "Sai: Độ phổ biến của stack công nghệ không quyết định dữ liệu hoặc chức năng của hệ thống đó quan trọng ra sao."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Threat actor được mô tả phù hợp nhất bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một lỗ hổng kỹ thuật đã được xác nhận trong mã nguồn."
+            explanation: "Sai: Lỗ hổng kỹ thuật là điểm yếu (vulnerability/weakness) của hệ thống, không phải tác nhân con người hay nhóm tấn công."
+          - id: "B"
+            answer: "Chủ thể có mục tiêu, năng lực và cơ hội gây hại."
+            explanation: "Đúng: Threat actor (như kẻ tấn công ngoài Internet, nội gián ác ý, đối thủ cạnh tranh hay bot tự động) được đặc trưng bởi động cơ/mục tiêu, kỹ năng/nguồn lực và vị trí tiếp cận hệ thống."
+          - id: "C"
+            answer: "Một biện pháp kiểm soát được triển khai ở ranh giới mạng."
+            explanation: "Sai: Kiểm soát ở ranh giới mạng là security control bảo vệ hệ thống, trái ngược với tác nhân gây đe dọa."
+          - id: "D"
+            answer: "Một tài sản cần bảo vệ trong kiến trúc hệ thống."
+            explanation: "Sai: Tài sản là mục tiêu bị nhắm tới, còn threat actor là bên thực hiện hành vi tấn công hoặc lạm dụng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong DFD, thành phần nào thường biểu diễn tiến trình xử lý dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một process nhận, biến đổi hoặc phát dữ liệu."
+            explanation: "Đúng: Trong Data Flow Diagram (DFD), Process (hình tròn/oval) đại diện cho dịch vụ, hàm hoặc tác vụ tiếp nhận đầu vào, xử lý logic và chuyển tiếp dữ liệu đầu ra."
+          - id: "B"
+            answer: "Một trust boundary phân chia hai vùng tin cậy."
+            explanation: "Sai: Trust boundary là đường phân cách mức tin cậy giữa các thành phần, không phải thực thể xử lý dữ liệu."
+          - id: "C"
+            answer: "Một external entity nằm ngoài phạm vi hệ thống."
+            explanation: "Sai: External entity (hình chữ nhật) biểu diễn người dùng hoặc hệ thống bên ngoài tương tác với phạm vi phân tích."
+          - id: "D"
+            answer: "Một data store chỉ giữ dữ liệu mà không xử lý."
+            explanation: "Sai: Data store biểu diễn nơi lưu trữ tĩnh (CSDL, hàng đợi, tệp) chứ không thực hiện logic biến đổi dữ liệu."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trust boundary trong sơ đồ luồng dữ liệu biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nơi dữ liệu được sao lưu sang một vùng lưu trữ khác."
+            explanation: "Sai: Sao lưu sang vùng lưu trữ khác chỉ mô tả một luồng data flow hoặc cơ chế backup nếu chưa xét sự thay đổi mức đặc quyền."
+          - id: "B"
+            answer: "Nơi tiến trình chuyển từ đồng bộ sang bất đồng bộ."
+            explanation: "Sai: Kiểu giao tiếp đồng bộ hay bất đồng bộ không quyết định ranh giới tin cậy nếu hai thành phần cùng thuộc một miền đặc quyền."
+          - id: "C"
+            answer: "Nơi một thành phần đổi giao thức truyền thông."
+            explanation: "Sai: Đổi giao thức không tự tạo trust boundary; ngược lại nhiều lời gọi cùng giao thức vẫn vượt qua ranh giới tin cậy (như giữa client và server)."
+          - id: "D"
+            answer: "Nơi dữ liệu hoặc lời gọi đi qua miền tin cậy khác."
+            explanation: "Đúng: Trust boundary đánh dấu ranh giới nơi mức độ tin cậy, quyền sở hữu hoặc tập đặc quyền thay đổi (ví dụ Internet vào API Gateway, hoặc service này gọi sang tenant khác), là trọng tâm kiểm tra xác thực, phân quyền và validate."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Phân tích Mối đe dọa theo STRIDE"
+    questions:
+      - index: 0
+        question: "Theo STRIDE, attacker dùng token bị đánh cắp để giả làm user khác thuộc nhóm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tampering: sửa đổi dữ liệu trong quá trình truyền."
+            explanation: "Sai: Nếu kẻ tấn công dùng nguyên vẹn token bị đánh cắp của nạn nhân để mạo danh thì trọng tâm vi phạm thuộc nhóm xác thực danh tính, không phải sửa đổi gói tin."
+          - id: "B"
+            answer: "Repudiation: phủ nhận hành động đã thực hiện."
+            explanation: "Sai: Repudiation liên quan đến việc hệ thống thiếu bằng chứng chứng minh ai đã thực hiện thao tác."
+          - id: "C"
+            answer: "Spoofing: giả mạo danh tính của chủ thể hợp lệ."
+            explanation: "Đúng: Spoofing là mối đe dọa giả mạo danh tính (authentication), bao gồm dùng credential/session token đánh cắp để đóng vai người dùng hợp lệ."
+          - id: "D"
+            answer: "Information disclosure: đọc dữ liệu ngoài quyền."
+            explanation: "Sai: Việc đánh cắp token trước đó có thể xuất phát từ lộ thông tin, nhưng hành vi dùng token đó giả danh người dùng khác trong STRIDE là Spoofing."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một API cho phép sửa giá đơn hàng mà không kiểm tra tính toàn vẹn. STRIDE nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tampering: sửa dữ liệu hoặc tham số trái phép."
+            explanation: "Đúng: Tampering vi phạm tính toàn vẹn (Integrity), xảy ra khi kẻ tấn công thay đổi tham số request, giá trị đơn hàng hoặc dữ liệu lưu trữ mà server không kiểm chứng."
+          - id: "B"
+            answer: "Spoofing: giả danh một người dùng đã xác thực."
+            explanation: "Sai: Người dùng vẫn có thể đăng nhập bằng đúng tài khoản thật của mình khi sửa giá đơn hàng gửi lên."
+          - id: "C"
+            answer: "Denial of service: làm cạn tài nguyên của dịch vụ."
+            explanation: "Sai: Thay đổi giá đơn hàng nhắm vào gian lận tính toàn vẹn dữ liệu, không nhằm đánh sập dịch vụ."
+          - id: "D"
+            answer: "Repudiation: phủ nhận một giao dịch đã gửi."
+            explanation: "Sai: Tình huống mô tả lỗ hổng cho phép chỉnh sửa giá trị dữ liệu, không phải thiếu nhật ký kiểm toán giao dịch."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Hệ thống không lưu dấu vết đủ tin cậy để quy hành động về actor. Đây là nguy cơ STRIDE nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spoofing: kẻ tấn công giả danh một principal khác."
+            explanation: "Sai: Spoofing xảy ra ở bước xác thực danh tính, còn đây là thiếu bằng chứng audit không thể chối cãi sau khi thao tác diễn ra."
+          - id: "B"
+            answer: "Repudiation: khó chứng minh ai đã thực hiện hành động."
+            explanation: "Đúng: Repudiation đối ứng với tính chất Non-repudiation; khi thiếu log toàn vẹn hoặc bằng chứng gắn với danh tính thực, chủ thể có thể phủ nhận thao tác đã làm."
+          - id: "C"
+            answer: "Elevation of privilege: user có thêm quyền quản trị."
+            explanation: "Sai: Thiếu dấu vết kiểm toán không đồng nghĩa người dùng tự nâng được cấp quyền quản trị."
+          - id: "D"
+            answer: "Information disclosure: dữ liệu bí mật bị đọc trái phép."
+            explanation: "Sai: Tình huống không nói dữ liệu bị lộ ra ngoài mà nói về việc không thể quy trách nhiệm hành động."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Log chứa access token và được nhiều người đọc. STRIDE nào mô tả trực tiếp rủi ro này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tampering: log bị sửa mà không để lại dấu vết."
+            explanation: "Sai: Rủi ro trực tiếp ở đây là người có quyền đọc log nhìn thấy thông tin bí mật không được phép, chưa đề cập việc sửa tệp log."
+          - id: "B"
+            answer: "Denial of service: log chiếm hết dung lượng lưu trữ."
+            explanation: "Sai: Vấn đề không nằm ở dung lượng đĩa hay hiệu năng ghi log mà ở lộ lọt bí mật xác thực."
+          - id: "C"
+            answer: "Spoofing: actor dùng danh tính giả để đăng nhập."
+            explanation: "Sai: Spoofing có thể là hệ quả sau khi kẻ đọc log lấy được token, còn bản thân việc token bị lộ ra cho nhiều người đọc là Information disclosure."
+          - id: "D"
+            answer: "Information disclosure: lộ dữ liệu trái phép."
+            explanation: "Đúng: Information disclosure vi phạm tính bí mật (Confidentiality) khi bí mật nhạy cảm như access token xuất hiện ở kênh log có nhiều đối tượng không đủ thẩm quyền truy cập."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một endpoint cho phép request lớn không giới hạn khiến worker cạn bộ nhớ. STRIDE nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tampering: thay nội dung request sau khi xác thực."
+            explanation: "Sai: Request lớn hợp lệ về mặt cấu trúc không nhất thiết sửa đổi dữ liệu lưu trữ của hệ thống."
+          - id: "B"
+            answer: "Repudiation: người dùng phủ nhận đã gửi request."
+            explanation: "Sai: Hậu quả trực tiếp của tình huống là làm sập tiến trình xử lý, không phải tranh chấp bằng chứng hành động."
+          - id: "C"
+            answer: "Denial of service: làm dịch vụ không đáp ứng yêu cầu."
+            explanation: "Đúng: Denial of Service (DoS) đối ứng với tính sẵn sàng (Availability), xảy ra khi một request không giới hạn kích thước làm cạn RAM/CPU khiến dịch vụ ngừng phục vụ."
+          - id: "D"
+            answer: "Information disclosure: worker để lộ dữ liệu bộ nhớ."
+            explanation: "Sai: Cạn kiệt bộ nhớ gây OOM crash hoặc treo dịch vụ trước tiên, không phải cơ chế đọc lén dữ liệu bộ nhớ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Lỗi kiểm tra quyền cho phép user thường gọi thao tác admin. Đây là STRIDE nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spoofing: dùng tên user khác khi xác thực."
+            explanation: "Sai: User thường vẫn đăng nhập bằng đúng danh tính của chính họ chứ không giả danh tài khoản admin."
+          - id: "B"
+            answer: "Elevation of privilege: đạt quyền cao hơn được cấp."
+            explanation: "Đúng: Elevation of Privilege (EoP) đối ứng với Authorization; thiếu kiểm tra phân quyền (broken access control) cho phép chủ thể thực hiện hành động vượt quá phạm vi quyền được phép."
+          - id: "C"
+            answer: "Tampering: sửa dữ liệu lưu trữ ngoài quy trình."
+            explanation: "Sai: Bản chất lỗ hổng là vượt qua rào cản phân quyền để gọi chức năng quản trị, không chỉ giới hạn ở sửa dữ liệu."
+          - id: "D"
+            answer: "Denial of service: khiến dịch vụ ngừng hoạt động."
+            explanation: "Sai: Tình huống mô tả leo thang đặc quyền gọi API quản trị trái phép, không phải tấn công làm nghẽn dịch vụ."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi áp dụng STRIDE cho một process trong DFD, cách nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán đủ sáu loại đe dọa cho mọi thành phần theo mặc định."
+            explanation: "Sai: Gán máy móc cả 6 loại cho mọi phần tử (kể cả data store hay external entity không xử lý mã) tạo ra danh sách nhiễu và kém trọng tâm."
+          - id: "B"
+            answer: "Chỉ xét spoofing nếu process có giao diện đăng nhập."
+            explanation: "Sai: Spoofing còn xảy ra ở xác thực API nội bộ, service-to-service token, webhook hay chứng thư, không chỉ ở màn hình đăng nhập."
+          - id: "C"
+            answer: "Chỉ áp dụng STRIDE cho máy chủ đặt ngoài Internet."
+            explanation: "Sai: Các tiến trình nội bộ phía sau API gateway vẫn chịu đe dọa qua các trust boundary nội bộ hoặc di chuyển ngang."
+          - id: "D"
+            answer: "Xem xét từng loại đe dọa theo bề mặt và luồng liên quan."
+            explanation: "Đúng: STRIDE-per-element/per-interaction xem xét có chủ đích từng mối đe dọa gắn với ngữ cảnh đầu vào, luồng dữ liệu qua trust boundary và hành vi của process đó."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Phân tích Quyền riêng tư theo LINDDUN"
+    questions:
+      - index: 0
+        question: "LINDDUN được dùng chủ yếu để phân tích khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lỗi cấu hình mạng và phân đoạn hạ tầng."
+            explanation: "Sai: Kiểm tra phân đoạn mạng thuộc phạm vi an ninh hạ tầng, không phải trọng tâm của mô hình LINDDUN."
+          - id: "B"
+            answer: "Khả năng chịu tải và tính sẵn sàng của dịch vụ."
+            explanation: "Sai: LINDDUN tập trung vào bảo vệ quyền riêng tư, không đánh giá hiệu năng hay SLA chịu tải."
+          - id: "C"
+            answer: "Rủi ro quyền riêng tư và dữ liệu cá nhân."
+            explanation: "Đúng: LINDDUN (Linkability, Identifiability, Non-repudiation, Detectability, Disclosure, Unawareness, Non-compliance) là phương pháp threat modeling chuyên biệt cho privacy."
+          - id: "D"
+            answer: "Lỗ hổng thực thi mã trong thư viện bên thứ ba."
+            explanation: "Sai: Lỗ hổng thư viện (CVE/RCE) thuộc phạm vi bảo mật ứng dụng/SCA và STRIDE, không phải phân tích quyền riêng tư LINDDUN."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong LINDDUN, Linkability mô tả nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liên kết các bản ghi để suy ra chúng thuộc cùng cá nhân."
+            explanation: "Đúng: Linkability xảy ra khi kẻ quan sát có thể ghép nối nhiều hành động, phiên truy cập hoặc bản ghi dữ liệu rời rạc với nhau (dù chưa biết tên thật) để biết chúng xuất phát từ cùng một chủ thể."
+          - id: "B"
+            answer: "Xác định danh tính một người từ một bản ghi riêng lẻ."
+            explanation: "Sai: Nhận diện trực tiếp danh tính của một người thuộc nhóm Identifiability."
+          - id: "C"
+            answer: "Phát hiện một người có đang dùng dịch vụ hay không."
+            explanation: "Sai: Phát hiện sự tồn tại hoặc trạng thái sử dụng của bản ghi/đối tượng là Detectability."
+          - id: "D"
+            answer: "Tiết lộ nội dung dữ liệu cá nhân cho bên không có quyền."
+            explanation: "Sai: Tiết lộ nội dung dữ liệu nhạy cảm thuộc nhóm Disclosure of information."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một bộ dữ liệu tưởng đã ẩn danh nhưng còn thuộc tính hiếm giúp suy ra cá nhân. LINDDUN nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Identifiability: khả năng nhận diện một cá nhân."
+            explanation: "Đúng: Identifiability (tái định danh) xảy ra khi các quasi-identifier hoặc thuộc tính hiếm (ngày sinh, mã vùng, nghề nghiệp) cho phép xác định chính xác danh tính thực của chủ thể dữ liệu."
+          - id: "B"
+            answer: "Linkability: khả năng nối các bản ghi liên quan."
+            explanation: "Sai: Linkability chỉ nối các sự kiện lại với nhau mà chưa nhất thiết chỉ ra tên thật; khi đã suy ra được danh tính cá nhân cụ thể thì đó là Identifiability."
+          - id: "C"
+            answer: "Detectability: khả năng nhận biết sự hiện diện của dữ liệu."
+            explanation: "Sai: Detectability chỉ dừng ở mức biết sự tồn tại của đối tượng/hành vi, chưa nhận diện được danh tính cá nhân."
+          - id: "D"
+            answer: "Unawareness: người dùng không biết dữ liệu được xử lý."
+            explanation: "Sai: Unawareness liên quan tới việc thiếu minh bạch thông báo và quyền kiểm soát của người dùng, không phải kỹ thuật tái định danh dữ liệu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một dịch vụ cho phép bên ngoài chứng minh một người đã thực hiện hành động cụ thể. LINDDUN nào cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Disclosure: nội dung dữ liệu được tiết lộ trái phép."
+            explanation: "Sai: Disclosure tập trung vào lộ nội dung bí mật, còn việc tạo bằng chứng không thể chối cãi gắn với danh tính người dùng là khía cạnh khác."
+          - id: "B"
+            answer: "Non-repudiation: khả năng gắn hành động với cá nhân."
+            explanation: "Đúng: Trong khi STRIDE coi Non-repudiation là mục tiêu tốt, dưới góc độ privacy (như bỏ phiếu ẩn danh, tố giác), Non-repudiation lại là mối đe dọa vì bên ngoài có thể chứng minh không thể chối cãi người dùng đã làm hành động nhạy cảm."
+          - id: "C"
+            answer: "Detectability: sự hiện diện của người dùng có thể bị nhận biết."
+            explanation: "Sai: Detectability chỉ cho biết có hành động/mục dữ liệu tồn tại, chưa cung cấp bằng chứng xác thực gắn chặt người thực hiện."
+          - id: "D"
+            answer: "Non-compliance: xử lý dữ liệu trái yêu cầu pháp lý."
+            explanation: "Sai: Non-compliance là nhóm vi phạm chính sách/quy định chung, không mô tả đặc thù kỹ thuật về bằng chứng gắn hành động với cá nhân."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Kẻ quan sát suy ra một người đang khám bệnh qua thời điểm truy cập portal. LINDDUN nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Identifiability: xác định chính xác danh tính người đó."
+            explanation: "Sai: Kẻ quan sát suy ra trạng thái/hoạt động (đang khám bệnh) từ tín hiệu phụ mà không cần giải mã nội dung hồ sơ."
+          - id: "B"
+            answer: "Linkability: ghép nhiều bản ghi thành cùng một hồ sơ."
+            explanation: "Sai: Tình huống tập trung vào việc nhận biết sự hiện diện của một sự kiện/hoạt động nhạy cảm qua kênh phụ thời gian, không phải nối nhiều bản ghi."
+          - id: "C"
+            answer: "Unawareness: người dùng không biết có thu thập dữ liệu."
+            explanation: "Sai: Unawareness nói về nhận thức của chủ thể dữ liệu, không mô tả hành vi suy luận từ quan sát lưu lượng."
+          - id: "D"
+            answer: "Detectability: nhận biết sự hiện diện hoặc hoạt động."
+            explanation: "Đúng: Detectability xảy ra khi bên quan sát có thể nhận biết một cá nhân hoặc một mục thông tin/hoạt động có tồn tại hay đang diễn ra dựa vào lưu lượng, thời điểm hoặc phản hồi khác biệt."
+        correctAnswerId: "D"
+      - index: 5
+        question: "API trả về hồ sơ cá nhân cho client không có quyền. LINDDUN nào mô tả trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Unawareness: thiếu nhận thức về cách dữ liệu được dùng."
+            explanation: "Sai: Lỗi API rò rỉ dữ liệu cá nhân cho bên thứ ba là lộ thông tin chứ không chỉ là thiếu thông báo minh bạch."
+          - id: "B"
+            answer: "Disclosure: tiết lộ dữ liệu cá nhân ngoài dự kiến."
+            explanation: "Đúng: Disclosure (Information Disclosure) trong LINDDUN phản ánh trực tiếp việc dữ liệu cá nhân bị phơi bày cho thực thể không được phép tiếp cận."
+          - id: "C"
+            answer: "Non-compliance: không đáp ứng nghĩa vụ bảo vệ dữ liệu."
+            explanation: "Sai: Lộ dữ liệu có thể kéo theo vi phạm pháp lý, nhưng mối đe dọa kỹ thuật trực tiếp khi API trả sai hồ sơ là Disclosure."
+          - id: "D"
+            answer: "Linkability: liên kết nhiều sự kiện về cùng cá nhân."
+            explanation: "Sai: API trả trực tiếp nội dung hồ sơ cá nhân ra ngoài chứ không dừng ở mức liên kết các bản ghi ẩn danh."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Ứng dụng thu thập vị trí liên tục nhưng không thông báo rõ cho người dùng. LINDDUN nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Detectability: người khác suy ra người dùng đang hiện diện."
+            explanation: "Sai: Tình huống nhấn mạnh việc chính chủ thể dữ liệu không được thông tin minh bạch về việc thu thập vị trí."
+          - id: "B"
+            answer: "Identifiability: dữ liệu giúp xác định một cá nhân cụ thể."
+            explanation: "Sai: Dữ liệu vị trí có thể giúp định danh, nhưng vấn đề thiếu thông báo cho người dùng được phân loại riêng trong LINDDUN."
+          - id: "C"
+            answer: "Unawareness: người dùng không nhận biết hoạt động xử lý."
+            explanation: "Đúng: Unawareness đề cập tới việc người dùng không biết hoặc không kiểm soát được dữ liệu cá nhân nào của mình đang bị thu thập, xử lý và chia sẻ."
+          - id: "D"
+            answer: "Disclosure: nội dung vị trí bị gửi cho bên không có quyền."
+            explanation: "Sai: Tình huống chưa nói vị trí bị rò rỉ cho bên thứ ba trái phép mà nói về thu thập ngầm thiếu minh bạch với người dùng."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Một sản phẩm lưu dữ liệu lâu hơn mục đích và trái chính sách đã công bố. LINDDUN nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Non-compliance: vi phạm chính sách hoặc nghĩa vụ."
+            explanation: "Đúng: Non-compliance mô tả việc thiết kế hoặc vận hành xử lý/lưu trữ dữ liệu cá nhân không tuân thủ chính sách bảo mật đã cam kết, nguyên tắc tối thiểu hóa hoặc luật định (như GDPR)."
+          - id: "B"
+            answer: "Linkability: ghép bản ghi từ nhiều hệ thống khác nhau."
+            explanation: "Sai: Tình huống nói về thời hạn lưu trữ sai cam kết, không phải việc nối chéo bản ghi giữa các nguồn."
+          - id: "C"
+            answer: "Disclosure: gửi dữ liệu cho người nhận không được phép."
+            explanation: "Sai: Lưu quá hạn trái chính sách không đồng nghĩa dữ liệu đã bị phát tán ra cho bên ngoài."
+          - id: "D"
+            answer: "Detectability: suy ra một người đang dùng dịch vụ."
+            explanation: "Sai: Detectability là khả năng phát hiện sự tồn tại dữ liệu từ bên ngoài, không phải vi phạm thời hạn retention."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Attack Tree và Abuse Case"
+    questions:
+      - index: 0
+        question: "Trong attack tree, nút gốc thường biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một biện pháp kiểm soát được chọn để giảm rủi ro."
+            explanation: "Sai: Biện pháp kiểm soát (mitigation) được đối chiếu lên các nút lá hoặc nhánh để chặn đường tấn công, không phải nút gốc."
+          - id: "B"
+            answer: "Một tài sản hợp lệ mà hệ thống cần bảo vệ."
+            explanation: "Sai: Nút gốc diễn đạt mục tiêu của kẻ tấn công nhắm vào tài sản (ví dụ: 'Chiếm quyền admin' hoặc 'Đánh cắp dữ liệu khách hàng'), không phải tên tài sản đứng độc lập."
+          - id: "C"
+            answer: "Một sự kiện kiểm thử đã xác nhận khai thác thành công."
+            explanation: "Sai: Attack tree là mô hình phân rã các kịch bản khả dĩ ở mức thiết kế, không phải log kết quả pentest."
+          - id: "D"
+            answer: "Mục tiêu tấn công tổng thể cần đạt được."
+            explanation: "Đúng: Attack tree phân rã từ nút gốc (root goal - mục tiêu cuối của attacker) xuống các mục tiêu con và hành động cụ thể ở các nút lá."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong attack tree, AND và OR node khác nhau như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AND cần một nhánh; OR cần tất cả nhánh con thành công."
+            explanation: "Sai: Ý nghĩa logic của AND và OR đã bị đảo ngược hoàn toàn."
+          - id: "B"
+            answer: "Cả hai loại node đều yêu cầu mọi nhánh con thành công."
+            explanation: "Sai: Nếu mọi nhánh đều bắt buộc thì không cần phân biệt hai loại nút OR và AND."
+          - id: "C"
+            answer: "AND cần mọi nhánh; OR chỉ cần một nhánh con thành công."
+            explanation: "Đúng: Nút OR biểu thị các con đường thay thế nhau (attacker chỉ cần đạt một nhánh là xong), còn nút AND biểu thị các điều kiện đồng thời (attacker phải hoàn thành tất cả nhánh con mới đạt nút cha)."
+          - id: "D"
+            answer: "Hai loại node chỉ biểu thị thứ tự thực hiện các bước."
+            explanation: "Sai: AND/OR biểu thị điều kiện logic tổ hợp để thành công, không chỉ là trình tự tuần tự theo thời gian."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Abuse case khác use case thông thường ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mô tả luồng nghiệp vụ hợp lệ từ góc nhìn người dùng."
+            explanation: "Sai: Đó là định nghĩa của use case thông thường phục vụ thiết kế chức năng đúng kỳ vọng."
+          - id: "B"
+            answer: "Liệt kê giao diện cần xây dựng trong từng sprint."
+            explanation: "Sai: Danh sách màn hình/UI thuộc backlog thiết kế sản phẩm, không phải mục đích của abuse case."
+          - id: "C"
+            answer: "Ghi lại kết quả kiểm thử hiệu năng của hệ thống."
+            explanation: "Sai: Abuse case là kịch bản mô tả mối đe dọa trước khi xây dựng hoặc kiểm thử, không phải báo cáo benchmark hiệu năng."
+          - id: "D"
+            answer: "Mô tả cách chức năng bị lạm dụng gây hại."
+            explanation: "Đúng: Abuse case (misuse case) nhìn hệ thống từ góc độ kẻ tấn công hoặc người dùng ác ý để mô tả cách tính năng hợp lệ bị lợi dụng ngoài ý muốn, từ đó suy ra yêu cầu bảo mật."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Đánh giá Likelihood, Impact và Ưu tiên Rủi ro"
+    questions:
+      - index: 0
+        question: "Khi ước lượng likelihood của một threat, yếu tố nào nên được xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số lượng dòng mã trong thành phần bị ảnh hưởng."
+            explanation: "Sai: Kích thước mã nguồn không phản ánh mức độ phơi nhiễm ra Internet, độ khó khai thác hay các lớp kiểm soát phòng vệ đang có."
+          - id: "B"
+            answer: "Khả năng, cơ hội, mức phơi lộ và kiểm soát hiện có."
+            explanation: "Đúng: Likelihood phụ thuộc vào năng lực và động cơ của threat actor, bề mặt phơi nhiễm (exposed Internet vs nội bộ), độ phức tạp khai thác và hiệu quả của các biện pháp kiểm soát hiện hữu."
+          - id: "C"
+            answer: "Chỉ mức độ nghiêm trọng tối đa nếu tấn công thành công."
+            explanation: "Sai: Hậu quả nếu thành công là yếu tố đánh giá Impact, tách biệt với xác suất xảy ra (Likelihood)."
+          - id: "D"
+            answer: "Số lượng nhóm đã tham gia buổi threat modeling."
+            explanation: "Sai: Số người tham dự cuộc họp không ảnh hưởng đến xác suất kẻ tấn công khai thác được hệ thống."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Impact của một threat nên đánh giá theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tính chi phí hạ tầng cần để khôi phục máy chủ."
+            explanation: "Sai: Chi phí dựng lại máy chủ thường nhỏ hơn rất nhiều so với thiệt hại mất dữ liệu khách hàng, phạt pháp lý hoặc gián đoạn doanh thu."
+          - id: "B"
+            answer: "Chỉ đếm số request mà attacker có thể gửi mỗi giây."
+            explanation: "Sai: Lưu lượng request mỗi giây là chỉ số kỹ thuật của cuộc tấn công, không đo lường hậu quả kinh doanh hay mức độ tổn hại dữ liệu."
+          - id: "C"
+            answer: "Đánh giá hậu quả với dữ liệu, dịch vụ và nghiệp vụ."
+            explanation: "Đúng: Đánh giá Impact toàn diện xem xét thiệt hại kỹ thuật (lộ/hỏng dữ liệu, mất quyền kiểm soát) quy đổi sang tác động nghiệp vụ (tài chính, gián đoạn vận hành, tuân thủ pháp lý, uy tín)."
+          - id: "D"
+            answer: "Dùng số lượng lỗ hổng trong scanner làm đại diện."
+            explanation: "Sai: Một lỗ hổng duy nhất trên hệ thống lõi thanh toán có tác động lớn hơn hàng chục cảnh báo thấp trên trang tĩnh."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một rủi ro có likelihood thấp nhưng impact rất lớn. Cách ưu tiên nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xếp cuối vì xác suất thấp luôn quan trọng hơn tác động."
+            explanation: "Sai: Rủi ro tác động thảm họa (như lộ toàn bộ khóa gốc hoặc xóa sạch dữ liệu production) không thể xếp cuối chỉ vì xác suất thấp."
+          - id: "B"
+            answer: "Đánh giá theo ma trận và khẩu vị rủi ro đã thống nhất."
+            explanation: "Đúng: Đối chiếu với risk matrix và risk appetite của tổ chức bảo đảm các rủi ro low-likelihood/high-impact vẫn được xem xét nghiêm túc, gắn ngưỡng chấp nhận rõ ràng và có biện pháp phòng ngừa/phục hồi phù hợp."
+          - id: "C"
+            answer: "Bỏ qua vì chưa có bằng chứng sự cố xảy ra thực tế."
+            explanation: "Sai: Chờ sự cố thảm họa xảy ra mới xử lý đi ngược hoàn toàn mục tiêu phòng ngừa từ thiết kế của threat modeling."
+          - id: "D"
+            answer: "Chỉ ưu tiên sau khi scanner tự động xác nhận lỗ hổng."
+            explanation: "Sai: Nhiều mối đe dọa kiến trúc tác động lớn không thể phát hiện bằng scanner tự động."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Risk matrix định tính nên được sử dụng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hỗ trợ nhất quán khi xếp hạng, không thay thế phán đoán."
+            explanation: "Đúng: Ma trận rủi ro (Thấp/Trung bình/Cao/Nghiêm trọng) giúp chuẩn hóa ngôn ngữ thảo luận và thứ tự ưu tiên giữa các nhóm, nhưng vẫn cần ngữ cảnh chuyên môn và giải trình giả định đi kèm."
+          - id: "B"
+            answer: "Tạo xác suất chính xác tuyệt đối cho mọi kịch bản."
+            explanation: "Sai: Ma trận định tính dùng thang bậc ước lượng chứ không phải mô hình định lượng xác suất chính xác tuyệt đối."
+          - id: "C"
+            answer: "Chứng minh rủi ro thấp không thể xảy ra trong production."
+            explanation: "Sai: Mức rủi ro thấp vẫn có thể xảy ra nếu điều kiện môi trường hoặc năng lực kẻ tấn công thay đổi."
+          - id: "D"
+            answer: "Thay thế việc ghi rõ giả định và mức độ bất định."
+            explanation: "Sai: Nếu không ghi lại các giả định đằng sau ô điểm trên ma trận thì người đọc sau này sẽ không biết khi nào đánh giá đó trở nên lỗi thời."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Chiến lược Giảm thiểu và Residual Risk"
+    questions:
+      - index: 0
+        question: "Nhóm thiết kế quyết định loại bỏ tính năng upload công khai để giảm threat. Đây là chiến lược nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Avoidance: loại bỏ hoạt động tạo ra rủi ro."
+            explanation: "Đúng: Risk avoidance là chủ động không triển khai hoặc gỡ bỏ tính năng/luồng xử lý gây rủi ro cao, qua đó triệt tiêu hoàn toàn bề mặt tấn công tương ứng."
+          - id: "B"
+            answer: "Mitigation: thêm kiểm soát để giảm khả năng hoặc tác động."
+            explanation: "Sai: Mitigation là giữ lại tính năng upload nhưng bổ sung quét mã độc, giới hạn định dạng và cô lập lưu trữ."
+          - id: "C"
+            answer: "Transfer: chuyển một phần trách nhiệm hoặc tổn thất."
+            explanation: "Sai: Transfer là chia sẻ hậu quả rủi ro sang bên thứ ba (như mua bảo hiểm mạng hoặc dùng dịch vụ đối tác có cam kết SLA/trách nhiệm)."
+          - id: "D"
+            answer: "Acceptance: chấp nhận rủi ro còn lại có chủ đích."
+            explanation: "Sai: Acceptance là giữ nguyên rủi ro hiện hữu mà không thay đổi thiết kế vì chi phí xử lý vượt quá lợi ích."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một control làm giảm xác suất khai thác nhưng không loại bỏ threat. Đây là cách xử lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Avoidance: loại bỏ hoàn toàn chức năng liên quan."
+            explanation: "Sai: Avoidance loại bỏ hẳn nguồn sinh rủi ro, chứ không giữ lại chức năng và thêm control giảm xác suất."
+          - id: "B"
+            answer: "Transfer: chuyển rủi ro sang nhà cung cấp bảo hiểm."
+            explanation: "Sai: Transfer chuyển giao tổn thất tài chính/trách nhiệm, không làm giảm xác suất kỹ thuật bị khai thác."
+          - id: "C"
+            answer: "Acceptance: ghi nhận rủi ro mà không cần xử lý."
+            explanation: "Sai: Acceptance không bổ sung biện pháp kiểm soát mới để làm giảm xác suất khai thác."
+          - id: "D"
+            answer: "Mitigation: giảm likelihood hoặc impact của rủi ro."
+            explanation: "Đúng: Risk mitigation là áp dụng kiểm soát kỹ thuật hoặc quy trình (như rate limit, validate đầu vào, phân quyền) để hạ thấp khả năng khai thác thành công hoặc mức độ thiệt hại."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Sau khi thêm MFA và kiểm tra quyền, một phần rủi ro vẫn còn. Phần đó gọi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Inherent risk: rủi ro trước khi áp dụng kiểm soát."
+            explanation: "Sai: Inherent risk là mức rủi ro vốn có ban đầu khi chưa đặt bất kỳ biện pháp kiểm soát nào."
+          - id: "B"
+            answer: "Transferred risk: rủi ro đã chuyển cho bên khác."
+            explanation: "Sai: MFA và kiểm tra quyền là kiểm soát giảm thiểu nội bộ, không phải hợp đồng chuyển giao rủi ro cho bên thứ ba."
+          - id: "C"
+            answer: "Residual risk: rủi ro còn lại sau kiểm soát."
+            explanation: "Đúng: Residual risk (rủi ro tồn dư) là phần rủi ro vẫn còn sau khi đã áp dụng các biện pháp giảm thiểu (ví dụ nguy cơ đánh cắp session cookie sau khi đã đăng nhập qua MFA), cần được theo dõi hoặc phê duyệt chấp nhận."
+          - id: "D"
+            answer: "Detection risk: rủi ro do công cụ giám sát bỏ sót."
+            explanation: "Sai: Thuật ngữ chuẩn chỉ phần rủi ro còn sót lại sau mọi kiểm soát phòng ngừa/giảm thiểu là Residual risk."
+        correctAnswerId: "C"
+  - groupID: 7
+    groupName: "Kiểm chứng Giả định, Thay đổi Kiến trúc và Phụ thuộc"
+    questions:
+      - index: 0
+        question: "Một threat model ghi giả định rằng API chỉ nhận traffic từ gateway. Việc nào cần làm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi giả định là đúng vì đã được ghi trong tài liệu."
+            explanation: "Sai: Giả định chưa được kiểm chứng là nguồn gốc phổ biến nhất khiến kẻ tấn công đi vòng qua lớp bảo vệ (bypass gateway)."
+          - id: "B"
+            answer: "Xóa threat liên quan vì gateway nằm trong mạng nội bộ."
+            explanation: "Sai: Không thể xóa mối đe dọa khi chưa chứng minh thực sự không có đường truy cập trực tiếp nào vào backend API."
+          - id: "C"
+            answer: "Xác minh giả định bằng kiến trúc và kiểm soát thực tế."
+            explanation: "Đúng: Mọi giả định an ninh trong threat model phải chuyển thành yêu cầu kiểm chứng cụ thể (ví dụ kiểm tra firewall/NetworkPolicy, mTLS bắt buộc từ gateway và test kết nối trực tiếp để chắc chắn bị chặn)."
+          - id: "D"
+            answer: "Chỉ kiểm tra giả định sau khi xảy ra sự cố production."
+            explanation: "Sai: Chờ sự cố mới kiểm tra giả định kiến trúc làm mất ý nghĩa phòng ngừa sớm của threat modeling."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Cách nào kiểm chứng một mitigation đã thiết kế thực sự hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu hoàn thành khi ticket triển khai đã đóng."
+            explanation: "Sai: Ticket đóng chỉ thể hiện công việc code/cấu hình đã xong theo đánh giá người làm, chưa chứng minh control ngăn được tấn công."
+          - id: "B"
+            answer: "Tạo kiểm thử chứng minh control chặn kịch bản."
+            explanation: "Đúng: Chuyển từng mối đe dọa/abuse case thành test bảo mật cụ thể (security unit/integration test hoặc negative test) xác nhận hành vi tấn công thực sự bị từ chối và ghi nhận đúng."
+          - id: "C"
+            answer: "Dựa vào việc threat không xuất hiện trong log tuần qua."
+            explanation: "Sai: Không thấy tấn công trong một tuần chỉ có nghĩa chưa ai thử khai thác hoặc log chưa bắt được, không chứng minh control có hiệu lực."
+          - id: "D"
+            answer: "Chỉ kiểm tra tài liệu có mô tả control tương ứng."
+            explanation: "Sai: Mô tả trên tài liệu thiết kế không bảo đảm mã nguồn triển khai đúng như thiết kế."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi kiến trúc thay đổi thêm data store và trust boundary mới, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên threat model vì mục tiêu nghiệp vụ không đổi."
+            explanation: "Sai: Thêm kho dữ liệu và ranh giới tin cậy mới làm thay đổi bề mặt tấn công dù mục tiêu nghiệp vụ vẫn giữ nguyên."
+          - id: "B"
+            answer: "Chỉ cập nhật danh sách tài sản mà không xét luồng dữ liệu."
+            explanation: "Sai: Không vẽ luồng dữ liệu đi qua trust boundary mới sẽ bỏ sót các nguy cơ xác thực, mã hóa và phân quyền trên đường kết nối đó."
+          - id: "C"
+            answer: "Chờ đánh giá định kỳ cuối năm mới sửa threat model."
+            explanation: "Sai: Threat model cần sống cùng quá trình phát triển; để tới cuối năm mới cập nhật khiến thiết kế mới chạy trên production mà không được phân tích đe dọa."
+          - id: "D"
+            answer: "Cập nhật DFD và đánh giá lại các threat liên quan."
+            explanation: "Đúng: Thực hiện threat modeling liên tục (incremental/delta threat modeling) ngay khi có thay đổi kiến trúc đáng kể để cập nhật DFD, nhận diện threat mới và bổ sung kiểm soát kịp thời."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong kiến trúc cloud, một dịch vụ managed do nhà cung cấp vận hành. Threat model nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại dịch vụ khỏi mô hình vì nhà cung cấp chịu mọi rủi ro."
+            explanation: "Sai: Theo mô hình trách nhiệm chia sẻ, khách hàng vẫn tự cấu hình IAM, mã hóa, mạng và dữ liệu đưa vào dịch vụ managed."
+          - id: "B"
+            answer: "Xác định ranh giới trách nhiệm và kiểm soát của mỗi bên."
+            explanation: "Đúng: Làm rõ phần nào thuộc nhà cung cấp (hạ tầng vật lý, runtime dịch vụ) và phần nào thuộc khách hàng (IAM policy, public access, encryption key, audit) để thiết kế kiểm soát đúng chỗ không bỏ sót."
+          - id: "C"
+            answer: "Giả định mọi cấu hình mặc định của dịch vụ đều an toàn."
+            explanation: "Sai: Nhiều dịch vụ cloud ưu tiên tiện lợi ở cấu hình mặc định (như mở truy cập mạng rộng hoặc chưa bật log chi tiết), không an toàn theo mặc định cho mọi ngữ cảnh."
+          - id: "D"
+            answer: "Chỉ đánh giá bảo mật vật lý của trung tâm dữ liệu."
+            explanation: "Sai: Bảo mật vật lý là phần việc của nhà cung cấp cloud, trong khi rủi ro phổ biến nhất lại nằm ở cấu hình sai của khách hàng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một thư viện bên thứ ba xử lý dữ liệu nhạy cảm trong luồng. Threat modeling nên xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nguồn gốc, quyền truy cập, cập nhật và hành vi phụ thuộc."
+            explanation: "Đúng: Thành phần bên thứ ba mang rủi ro chuỗi cung ứng và mở rộng đặc quyền, nên cần xét độ tin cậy nguồn phát hành, dữ liệu/quyền mà thư viện chạm tới, cơ chế vá lỗi và khả năng cô lập."
+          - id: "B"
+            answer: "Số phiên bản phát hành vì thư viện phổ biến thường đáng tin cậy."
+            explanation: "Sai: Thư viện phổ biến và có nhiều phiên bản vẫn thường xuyên gặp lỗ hổng nghiêm trọng hoặc bị tấn công chiếm quyền tài khoản maintainer."
+          - id: "C"
+            answer: "Giấy phép phần mềm vì rủi ro phụ thuộc chủ yếu mang tính pháp lý."
+            explanation: "Sai: Ngoài giấy phép mã nguồn, thư viện xử lý dữ liệu nhạy cảm còn tiềm ẩn rủi ro lộ dữ liệu, lỗ hổng bảo mật và mã độc."
+          - id: "D"
+            answer: "Tác động hiệu năng vì thư viện không nằm trong mã nguồn nội bộ."
+            explanation: "Sai: Mã thư viện bên thứ ba chạy chung tiến trình và có cùng quyền truy cập dữ liệu như mã nội bộ, nên bắt buộc phải đưa vào phân tích bảo mật."
+        correctAnswerId: "A"

@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm BOLA/IDOR, Tenant Scope và Truy vấn An toàn"
+    questions:
+      - index: 0
+        question: "API đã xác thực người gọi. Trước khi trả một hồ sơ cụ thể, kiểm tra nào còn cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu principal, action và object theo policy phía server."
+            explanation: "Đúng: Xác thực (authentication) chỉ biết caller là ai; trước khi trả tài nguyên cụ thể, server phải đánh giá authorization giữa principal, hành động (action) và chính đối tượng được yêu cầu theo policy."
+          - id: B
+            answer: "Chỉ kiểm tra access token còn hạn và chữ ký token hợp lệ."
+            explanation: "Sai: Token hợp lệ và còn hạn chỉ chứng minh danh tính (authentication), không chứng minh người gọi được phép đọc hồ sơ cụ thể này."
+          - id: C
+            answer: "Kiểm tra ID hồ sơ có đúng định dạng mà API công bố."
+            explanation: "Sai: Kiểm tra định dạng ID chỉ là bước validate đầu vào, không kiểm soát được việc người dùng thay ID hợp lệ của người khác để đọc trái phép."
+          - id: D
+            answer: "Xác nhận request đến từ mạng nội bộ hoặc gateway đã biết."
+            explanation: "Sai: Vị trí mạng nội bộ hay đi qua gateway không tự động cấp quyền truy cập mọi hồ sơ của người dùng cuối nếu thiếu kiểm tra quyền theo chủ thể và đối tượng."
+        correctAnswerId: A
+      - index: 1
+        question: "Một endpoint GET /orders/{id} trả đơn của người khác khi thay ID. Lỗi này là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CSRF vì request đọc dữ liệu được gửi từ trình duyệt."
+            explanation: "Sai: CSRF xảy ra khi trình duyệt gửi request giả mạo kèm cookie tự động; còn ở đây caller chủ động đổi ID trên API và hệ thống thiếu kiểm tra quyền sở hữu đối tượng."
+          - id: B
+            answer: "SSRF vì server truy cập tài nguyên theo địa chỉ do client chọn."
+            explanation: "Sai: SSRF là lỗi server bị lừa gửi request tới URL/địa chỉ nội bộ hoặc bên ngoài do client chỉ định, không phải lỗi lộ đơn hàng theo ID."
+          - id: C
+            answer: "Broken authentication vì token của caller không được xác minh."
+            explanation: "Sai: Người gọi vẫn có token xác thực hợp lệ (đã qua authentication), vấn đề nằm ở khâu phân quyền (authorization) trên đối tượng đơn hàng."
+          - id: D
+            answer: "BOLA/IDOR vì thiếu kiểm tra quyền trên object được tham chiếu."
+            explanation: "Đúng: BOLA (Broken Object Level Authorization) hay IDOR xảy ra khi API nhận tham chiếu object từ client nhưng không xác minh chủ thể có quyền trên object đó hay không."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao dùng UUID khó đoán cho resource ID vẫn không ngăn BOLA?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "UUID không thể được dùng làm khóa chính trong hệ thống phân tán."
+            explanation: "Sai: UUID hoàn toàn có thể dùng làm khóa chính trong hệ thống phân tán, nhưng tính khó đoán của định danh không thay thế được cơ chế phân quyền."
+          - id: B
+            answer: "UUID có thể bị giải mã để suy ra trực tiếp owner của object."
+            explanation: "Sai: UUIDv4 ngẫu nhiên không mã hóa thông tin owner bên trong để giải mã, nhưng UUID vẫn có thể bị lộ qua log, URL, Referer hoặc API danh sách."
+          - id: C
+            answer: "ID khó đoán không thay quyết định quyền trên object."
+            explanation: "Đúng: Giấu ID bằng UUID chỉ là security through obscurity; một khi UUID bị rò rỉ hoặc chia sẻ, hệ thống thiếu kiểm tra quyền trên object vẫn cho phép truy cập trái phép."
+          - id: D
+            answer: "UUID luôn tạo ra cùng một giá trị giữa các tenant khác nhau."
+            explanation: "Sai: UUID được sinh ngẫu nhiên/duy nhất toàn cục chứ không trùng nhau giữa các tenant, nhưng điều đó không ngăn việc truy cập chéo nếu biết UUID."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong API đa tenant, tenant scope nên được lấy từ đâu khi truy vấn object?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ query parameter do client gửi trong mỗi request."
+            explanation: "Sai: Query parameter do client truyền lên có thể bị sửa tùy ý để vượt qua ranh giới tenant nếu không lấy từ ngữ cảnh xác thực tin cậy."
+          - id: B
+            answer: "Từ principal hoặc context tin cậy đã được xác thực phía server."
+            explanation: "Đúng: Tenant scope phải được trích xuất từ principal, claim đã xác minh hoặc session/context tin cậy phía server (hoặc đối chiếu quyền nếu user thuộc nhiều tenant)."
+          - id: C
+            answer: "Từ trường tenantId trong body để client chọn workspace mong muốn."
+            explanation: "Sai: Tin vào trường tenantId trong request body cho phép kẻ tấn công đổi giá trị sang tenant khác để đọc hoặc ghi dữ liệu chéo."
+          - id: D
+            answer: "Từ header bất kỳ vì gateway sẽ tự động xác minh giá trị đó."
+            explanation: "Sai: Gateway không tự động xác minh mọi header tùy ý; nếu tin header chưa được strip/xác thực ở ranh giới tin cậy thì client vẫn có thể giả mạo."
+        correctAnswerId: B
+      - index: 4
+        question: "Cách nào ngăn endpoint đọc object theo ID của tenant khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa tenant và quyền caller vào điều kiện truy vấn."
+            explanation: "Đúng: Kết hợp chặt chẽ điều kiện lọc tenant và chính sách quyền của caller ngay trong truy vấn (hoặc kiểm tra chặt ở tầng dữ liệu/policy) để object ngoài phạm vi không bao giờ được trả ra."
+          - id: B
+            answer: "Tải object trước rồi chỉ ẩn tên tenant trong response trả về."
+            explanation: "Sai: Tải object từ tenant khác rồi chỉ che tên tenant vẫn làm rò rỉ toàn bộ dữ liệu nghiệp vụ của đối tượng thuộc tenant kia."
+          - id: C
+            answer: "Kiểm tra ID có tiền tố giống tenant hiện tại trước khi truy vấn."
+            explanation: "Sai: Tiền tố ID dễ bị đoán hoặc sửa theo quy ước đặt tên; kiểm tra tiền tố không thể thay thế kiểm tra tenant ownership và policy thực sự."
+          - id: D
+            answer: "Mã hóa ID trong URL rồi giải mã sau khi đọc bản ghi."
+            explanation: "Sai: Mã hóa ID trong URL chỉ che giấu định danh thô; nếu thiếu kiểm tra quyền sau khi giải mã thì bất kỳ ai có ID mã hóa đều vẫn đọc được bản ghi tenant khác."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi cập nhật object, điểm nào cần được kiểm tra trước khi ghi thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra người dùng có role editor ở cấp ứng dụng."
+            explanation: "Sai: Role editor ở cấp ứng dụng chỉ cho biết người dùng có thể sửa loại tài nguyên nói chung, không chứng minh họ được sửa đúng đối tượng cụ thể này."
+          - id: B
+            answer: "Chỉ kiểm tra object tồn tại và chưa bị soft delete."
+            explanation: "Sai: Object tồn tại và chưa xóa không đồng nghĩa người gọi hiện tại có quyền ghi lên đối tượng đó."
+          - id: C
+            answer: "Kiểm tra owner sau khi lưu để có thể rollback nếu sai."
+            explanation: "Sai: Kiểm tra quyền sau khi ghi rất nguy hiểm vì gây tác dụng phụ ngoài ý muốn (trigger, audit, event hoặc rò rỉ trạng thái) trước khi kịp rollback."
+          - id: D
+            answer: "Kiểm tra quyền trên đúng object trước khi ghi."
+            explanation: "Đúng: Phải đánh giá đầy đủ quyền sửa/cập nhật của principal trên chính đối tượng mục tiêu trước khi thực hiện bất kỳ thao tác ghi nào vào lưu trữ."
+        correctAnswerId: D
+      - index: 6
+        question: "Với endpoint liệt kê object, cách áp dụng authorization nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy toàn bộ dữ liệu rồi lọc object bị cấm ở giao diện client."
+            explanation: "Sai: Trả toàn bộ dữ liệu về client rồi mới lọc trên UI làm rò rỉ toàn bộ bản ghi nhạy cảm trong payload mạng và công cụ kiểm tra API."
+          - id: B
+            answer: "Phân trang toàn bộ trước rồi bỏ các object không được phép."
+            explanation: "Sai: Phân trang trước rồi mới lọc bỏ các bản ghi bị cấm khiến số phần tử mỗi trang bị lệch, rò rỉ tổng số bản ghi và làm hỏng phân trang."
+          - id: C
+            answer: "Lọc tenant/ownership trong query trước phân trang."
+            explanation: "Đúng: Đưa điều kiện lọc tenant, ownership và quyền đọc vào trực tiếp truy vấn trước khi tính phân trang và tổng số, đảm bảo chỉ trả về đúng dữ liệu được phép."
+          - id: D
+            answer: "Trả tổng số bản ghi toàn hệ thống để client tự lọc kết quả."
+            explanation: "Sai: Trả tổng số bản ghi toàn hệ thống làm lộ thông tin thống kê của các tenant khác và vẫn vi phạm cô lập dữ liệu khi chưa lọc phía server."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Quan hệ Cha-Con, Batch, GraphQL, Export và Field Policy"
+    questions:
+      - index: 0
+        question: "Một invoice thuộc order của tenant A. User có quyền xem order nhưng không có quyền xem invoice. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra quyền invoice và quan hệ với order."
+            explanation: "Đúng: Phải kiểm tra độc lập cả quyền trên tài nguyên con (invoice) lẫn tính hợp lệ của liên kết với tài nguyên cha (order thuộc đúng tenant/phạm vi) để tránh bắc cầu quyền trái phép."
+          - id: B
+            answer: "Cho phép vì quyền đọc order tự động bao gồm mọi invoice liên quan."
+            explanation: "Sai: Quyền trên đối tượng cha không tự động suy ra quyền trên mọi tài nguyên con nhạy cảm hơn (như hóa đơn tài chính)."
+          - id: C
+            answer: "Chỉ kiểm tra user thuộc tenant của order cha là đủ."
+            explanation: "Sai: Cùng thuộc tenant A không có nghĩa mọi người dùng trong tenant đó đều có quyền xem mọi loại tài nguyên nhạy cảm của tenant."
+          - id: D
+            answer: "Dựa vào việc invoice ID được gửi trong URL của order hợp lệ."
+            explanation: "Sai: Cấu trúc URL lồng nhau chỉ là tham số đầu vào từ client; attacker có thể ghép invoice ID khác vào URL của một order hợp lệ nếu server không kiểm tra quan hệ."
+        correctAnswerId: A
+      - index: 1
+        question: "Một batch update nhận 50 object ID. Cách kiểm tra quyền nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra object đầu tiên rồi xử lý toàn bộ batch."
+            explanation: "Sai: Chỉ kiểm tra phần tử đầu tiên cho phép attacker chèn 49 ID của nạn nhân phía sau để vượt qua kiểm tra quyền."
+          - id: B
+            answer: "Authorize từng object; quy định rõ xử lý partial."
+            explanation: "Đúng: Phải kiểm tra quyền cho từng object ID trong batch và thiết kế rõ hợp đồng xử lý (từ chối toàn bộ atomic hoặc trả kết quả từng phần an toàn không lộ thông tin chéo)."
+          - id: C
+            answer: "Kiểm tra user có quyền update chung trên collection hay không."
+            explanation: "Sai: Quyền chung trên collection không kiểm soát được ranh giới sở hữu giữa các object cụ thể bên trong danh sách."
+          - id: D
+            answer: "Chỉ kiểm tra số lượng ID để giới hạn kích thước request."
+            explanation: "Sai: Giới hạn số lượng ID chỉ chống quá tải (DoS), hoàn toàn không kiểm soát xem caller có quyền sửa các ID đó hay không."
+        correctAnswerId: B
+      - index: 2
+        question: "GraphQL query trả nested object từ resolver. Authorization nên được đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ở giao diện trước khi gửi GraphQL query."
+            explanation: "Sai: Kiểm tra ở giao diện dễ dàng bị bỏ qua bằng cách gọi trực tiếp endpoint GraphQL với query tự soạn."
+          - id: B
+            answer: "Chỉ ở gateway dựa trên tên operation của GraphQL."
+            explanation: "Sai: Tên operation do client tự đặt trong GraphQL và không thể hiện các nhánh nested field mà query truy cập sâu bên trong."
+          - id: C
+            answer: "Chỉ ở root resolver vì mọi field con đều kế thừa quyền."
+            explanation: "Sai: Một nested object có thể được đi tới từ nhiều đường dẫn query khác nhau và có chính sách riêng; chỉ kiểm tra ở root resolver sẽ bỏ sót nhánh con."
+          - id: D
+            answer: "Tại resolver hoặc policy layer cho từng object và field nhạy cảm."
+            explanation: "Đúng: Thực thi kiểm tra quyền trực tiếp tại policy/service layer được gọi bởi từng object resolver và field resolver nhạy cảm để bảo vệ mọi đường đi của query."
+        correctAnswerId: D
+      - index: 3
+        question: "Endpoint export CSV cần xử lý quyền object thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ kiểm tra vì export là tác vụ nội bộ do user khởi tạo."
+            explanation: "Sai: Mọi endpoint xuất dữ liệu do người dùng gọi đều là điểm lộ dữ liệu hàng loạt nếu bỏ qua kiểm tra quyền đối tượng."
+          - id: B
+            answer: "Chỉ kiểm tra role export mà không xét từng bản ghi được xuất."
+            explanation: "Sai: Có role export chỉ cho phép dùng tính năng xuất file, không đồng nghĩa được xuất dữ liệu của tenant hoặc owner khác."
+          - id: C
+            answer: "Áp dụng cùng phạm vi object và field được phép như API đọc."
+            explanation: "Đúng: Endpoint export phải áp dụng nhất quán cùng phạm vi tenant/object và chính sách ẩn/lọc field như API đọc dữ liệu thông thường."
+          - id: D
+            answer: "Dùng quyền của service account để xuất mọi tenant rồi lọc sau."
+            explanation: "Sai: Dùng quyền service account xuất toàn bộ mọi tenant tạo rủi ro rò rỉ dữ liệu nghiêm trọng nếu bước lọc sau bị lỗi hoặc chậm trễ, đồng thời lãng phí tài nguyên."
+        correctAnswerId: C
+      - index: 4
+        question: "Object-level authorization khác field-level authorization ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Object-level chỉ áp dụng cho database, field-level chỉ áp dụng UI."
+            explanation: "Sai: Cả kiểm soát cấp đối tượng lẫn cấp trường dữ liệu đều phải được thực thi ở phía server (API/policy/data layer), không chỉ ở UI hay database."
+          - id: B
+            answer: "Object-level kiểm soát object; field-level giới hạn thuộc tính."
+            explanation: "Đúng: Object-level authorization quyết định chủ thể có được phép thực hiện hành động trên bản ghi cụ thể hay không, còn field-level authorization giới hạn những thuộc tính nào của bản ghi đó được đọc hoặc sửa."
+          - id: C
+            answer: "Object-level xác thực user; field-level xác thực chữ ký request."
+            explanation: "Sai: Cả hai đều là cơ chế phân quyền (authorization), không phải bước xác thực danh tính người dùng hay xác minh chữ ký request."
+          - id: D
+            answer: "Hai khái niệm giống nhau và có thể dùng thay thế hoàn toàn."
+            explanation: "Sai: Có quyền đọc một object không mặc nhiên đồng nghĩa được đọc hoặc sửa mọi field nhạy cảm (như giá vốn, ghi chú nội bộ, role) của object đó."
+        correctAnswerId: B
+      - index: 5
+        question: "Client gửi ownerId mới trong PATCH body. Server nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận nếu caller đã có quyền update object hiện tại."
+            explanation: "Sai: Cho phép tự ý đổi ownerId qua PATCH thông thường (mass assignment) có thể dẫn tới chiếm đoạt hoặc đẩy quyền sở hữu object trái phép."
+          - id: B
+            answer: "Chấp nhận khi ownerId mới thuộc cùng tenant với caller."
+            explanation: "Sai: Dù cùng tenant, người dùng bình thường chưa chắc có đặc quyền chuyển giao quyền sở hữu tài nguyên cho tài khoản khác."
+          - id: C
+            answer: "Ghi ownerId trước rồi kiểm tra policy ở request tiếp theo."
+            explanation: "Sai: Ghi trước rồi kiểm tra ở request sau để lại trạng thái sai lệch trong hệ thống và cho phép attacker khai thác ngay trước khi bị phát hiện."
+          - id: D
+            answer: "Chỉ đổi owner qua luồng riêng có kiểm tra và audit."
+            explanation: "Đúng: Phải chặn gán trực tiếp ownerId trong endpoint cập nhật thông thường (whitelist field được sửa) và chỉ cho phép chuyển quyền sở hữu qua luồng chuyên biệt có kiểm tra chính sách và ghi audit."
+        correctAnswerId: D
+      - index: 6
+        question: "Cache response object dùng cho nhiều user nên chọn cache key ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dùng object ID vì response luôn giống nhau với mọi caller."
+            explanation: "Sai: Với dữ liệu phân quyền theo đối tượng hoặc trường, hai user khác nhau có thể nhận kết quả allow/deny hoặc tập field khác nhau cho cùng một object ID."
+          - id: B
+            answer: "Dùng URL path và thời điểm tạo response làm cache key."
+            explanation: "Sai: Nếu cache key chỉ gồm URL path và timestamp mà không phân tách chủ thể/tenant, người dùng sau có thể nhận nhầm response riêng tư đã cache của người dùng trước."
+          - id: C
+            answer: "Thêm principal/tenant vào key hoặc cache dữ liệu chung."
+            explanation: "Đúng: Đưa định danh principal/tenant/tập quyền vào cache key để cô lập kết quả theo ngữ cảnh phân quyền, hoặc chỉ cache dữ liệu công khai/chung rồi chạy policy trước khi trả về."
+          - id: D
+            answer: "Bỏ cache key để mọi request dùng cùng một bản response mới nhất."
+            explanation: "Sai: Thiếu khóa phân tách (cache key) khi dùng chung bộ đệm khiến mọi request đều đọc trúng một bản dữ liệu duy nhất, gây rò rỉ dữ liệu chéo nghiêm trọng."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "TOCTOU, Chia sẻ ACL, Service-to-Service, Background Job và RLS"
+    questions:
+      - index: 0
+        question: "Owner của object có thể đổi đồng thời với request update. Cách nào giảm TOCTOU?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra quyền và ghi trong cùng transaction."
+            explanation: "Đúng: Thực hiện kiểm tra điều kiện quyền/ownership và cập nhật dữ liệu nguyên tử trong cùng transaction (hoặc kèm điều kiện WHERE owner_id = ... / optimistic lock version) để loại bỏ khoảng hở Time-of-Check to Time-of-Use."
+          - id: B
+            answer: "Kiểm tra owner trước request rồi tin kết quả trong thời gian dài."
+            explanation: "Sai: Lưu kết quả kiểm tra owner trong thời gian dài khiến hệ thống tiếp tục cho phép ghi ngay cả khi quyền sở hữu đã chuyển sang người khác."
+          - id: C
+            answer: "Đọc owner từ cache và ghi object ở một transaction khác."
+            explanation: "Sai: Đọc từ cache rồi ghi ở transaction khác tạo ra đúng khe hở thời gian TOCTOU để hai thao tác xen kẽ và vượt qua kiểm tra quyền."
+          - id: D
+            answer: "Chỉ khóa giao diện khi có hai người cùng mở object."
+            explanation: "Sai: Khóa trên giao diện chỉ mang tính hiển thị, hoàn toàn không ngăn được hai API request chạy đồng thời gửi trực tiếp tới backend."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi nào API có thể trả 404 thay cho 403 với object ngoài quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi policy không muốn tiết lộ object có tồn tại."
+            explanation: "Đúng: Trả về 404 Not Found cho mọi object ngoài quyền truy cập giúp che giấu sự tồn tại của tài nguyên (ngăn tấn công dò ID/resource enumeration) khi chính sách bảo mật yêu cầu."
+          - id: B
+            answer: "Khi object tồn tại nhưng caller cần biết chính xác owner."
+            explanation: "Sai: API bảo mật không nên tiết lộ danh tính owner của tài nguyên mà caller không có quyền truy cập."
+          - id: C
+            answer: "Khi mọi lỗi authorization phải được hiển thị thành lỗi server."
+            explanation: "Sai: Lỗi phân quyền là lỗi phía client (4xx), không được biến thành lỗi nội bộ server (5xx)."
+          - id: D
+            answer: "Khi ID không đúng định dạng và chưa được truy vấn."
+            explanation: "Sai: ID sai định dạng thường trả về 400 Bad Request ở bước validate input chứ không phải tình huống phân biệt 404/403 sau kiểm tra quyền."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao không nên coi resource ID là credential để cấp quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ID thường được tạo từ hash và không thể thay đổi theo thời gian."
+            explanation: "Sai: Cấu trúc tạo ID (dạng tuần tự, UUID hay hash) không phải lý do chính; cốt lõi là bản chất của ID chỉ dùng để định danh tài nguyên."
+          - id: B
+            answer: "ID là tham chiếu; quyền phải dựa trên principal và policy."
+            explanation: "Đúng: Resource ID chỉ là tham chiếu chỉ định đối tượng muốn thao tác; quyền truy cập luôn phải được đánh giá dựa trên danh tính principal đã xác thực và chính sách phân quyền hiện hành."
+          - id: C
+            answer: "ID luôn được công khai nên không thể dùng trong URL API."
+            explanation: "Sai: Resource ID vẫn được dùng bình thường trong URL hoặc payload API khi đi kèm cơ chế kiểm tra quyền ở phía server."
+          - id: D
+            answer: "ID chỉ phù hợp cho dữ liệu đọc và không dùng cho cập nhật."
+            explanation: "Sai: Resource ID dùng cho cả đọc, cập nhật lẫn xóa; ở mọi thao tác đều không thể coi bản thân ID là bằng chứng quyền hạn."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi chuyển quyền sở hữu một document, điều gì cần được đánh giá lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cập nhật owner label trong giao diện người dùng."
+            explanation: "Sai: Cập nhật nhãn hiển thị trên UI không làm thay đổi quyền thực thi thực tế trong ACL/policy ở backend."
+          - id: B
+            answer: "Chỉ thay ID của document để tránh URL cũ còn hoạt động."
+            explanation: "Sai: Đổi ID tài liệu không phải cách quản lý quyền; chủ cũ hoặc người được chia sẻ vẫn cần được xử lý rõ ràng trong ACL."
+          - id: C
+            answer: "Chỉ xóa cache phía client mà không thay đổi ACL lưu trữ."
+            explanation: "Sai: Xóa cache client không cập nhật dữ liệu phân quyền gốc ở server; các ACL cũ vẫn còn hiệu lực."
+          - id: D
+            answer: "Đánh giá lại quyền của hai owner và quan hệ chia sẻ."
+            explanation: "Đúng: Cần tính toán lại quyền của chủ sở hữu cũ (thu hồi hoặc hạ cấp), cấp quyền cho chủ sở hữu mới và rà soát toàn bộ danh sách chia sẻ/ACL hiện hữu để tránh sót quyền cũ."
+        correctAnswerId: D
+      - index: 4
+        question: "Một tài liệu được chia sẻ qua ACL rồi chủ sở hữu thu hồi quyền. Hệ thống cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ẩn tài liệu trong danh sách của người được chia sẻ."
+            explanation: "Sai: Chỉ ẩn trên UI danh sách nhưng không gỡ quyền trong ACL cho phép người bị thu hồi vẫn mở trực tiếp tài liệu bằng API hoặc URL cũ."
+          - id: B
+            answer: "Cập nhật ACL và vô hiệu cache/link còn hiệu lực."
+            explanation: "Đúng: Phải cập nhật xóa/thu hồi bản ghi trong ACL gốc, đồng thời vô hiệu hóa các cache quyết định quyền, token hoặc liên kết chia sẻ còn hiệu lực gắn với quyền vừa gỡ."
+          - id: C
+            answer: "Đổi document ID để các client không còn tìm thấy tài liệu."
+            explanation: "Sai: Đổi document ID làm gãy liên kết của những người vẫn còn quyền hợp lệ và không thay thế cho việc gỡ bỏ quyền trong ACL."
+          - id: D
+            answer: "Giữ quyền cũ tới khi người nhận đăng xuất khỏi hệ thống."
+            explanation: "Sai: Chờ người dùng đăng xuất mới áp dụng thu hồi quyền khiến dữ liệu nhạy cảm vẫn tiếp tục bị truy cập trái phép trong suốt thời gian phiên còn sống."
+        correctAnswerId: B
+      - index: 5
+        question: "Service A gọi Service B thay mặt user. B chỉ thấy service identity. Rủi ro nào cần tránh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "B coi mọi request nội bộ là request của administrator."
+            explanation: "Sai: Coi mọi request nội bộ là admin là lỗi trust boundary nghiêm trọng, nhưng câu hỏi nhấn mạnh rủi ro mất ngữ cảnh chủ thể gốc khi gọi thay mặt user."
+          - id: B
+            answer: "A tự ký lại request bằng một key mới cho mỗi endpoint."
+            explanation: "Sai: Ký request theo từng endpoint là chi tiết cơ chế xác thực kênh gọi, không giải quyết bài toán truyền và kiểm tra quyền của user gốc."
+          - id: C
+            answer: "B thực thi quyền service mà bỏ qua subject gốc."
+            explanation: "Đúng: Nếu Service B chỉ dựa vào danh tính dịch vụ của A (mà không nhận và kiểm tra subject/delegation context của user gốc), mọi user qua A có thể leo thang để truy cập dữ liệu của người khác."
+          - id: D
+            answer: "B từ chối mọi request vì service identity không phải con người."
+            explanation: "Sai: Giao tiếp service-to-service hợp lệ vẫn hoạt động bình thường nếu truyền kèm ngữ cảnh chủ thể tin cậy (user assertion/token delegation) để B áp dụng policy đối tượng."
+        correctAnswerId: C
+      - index: 6
+        question: "Một background export được xếp hàng khi user còn quyền nhưng chạy sau khi quyền bị thu hồi. Worker nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra lại quyền khi worker thực thi job."
+            explanation: "Đúng: Worker phải đánh giá lại quyền hiện tại của chủ thể trên các đối tượng liên quan ngay tại thời điểm thực thi job (time of execution), không mù quáng tin trạng thái lúc enqueue."
+          - id: B
+            answer: "Luôn dùng quyền tại thời điểm enqueue dù quyền đã bị thu hồi."
+            explanation: "Sai: Dùng quyền cũ tại thời điểm xếp hàng sẽ xuất và phát tán dữ liệu nhạy cảm cho người dùng đã bị thu hồi quyền truy cập."
+          - id: C
+            answer: "Chạy bằng quyền admin để bảo đảm job không bị gián đoạn."
+            explanation: "Sai: Chạy job bằng quyền admin bỏ qua hoàn toàn ranh giới phân quyền của người dùng đã khởi tạo tác vụ."
+          - id: D
+            answer: "Chỉ kiểm tra user ID tồn tại mà không kiểm tra trạng thái quyền."
+            explanation: "Sai: User ID vẫn tồn tại trong hệ thống ngay cả khi quyền trên một tài liệu hoặc workspace cụ thể đã bị gỡ bỏ."
+        correctAnswerId: A
+      - index: 7
+        question: "Presigned URL cho object riêng tư nên được giới hạn như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép URL dùng vô thời hạn để tránh lỗi tải lại."
+            explanation: "Sai: Presigned URL không giới hạn thời gian tồn tại tương đương với việc công khai vĩnh viễn đối tượng đó cho bất kỳ ai có đường dẫn."
+          - id: B
+            answer: "Chỉ dựa vào độ dài URL để ngăn người khác đoán được."
+            explanation: "Sai: Nếu URL bị lộ qua log hoặc chia sẻ, độ dài URL không ngăn được người khác sử dụng nếu không giới hạn thời hạn, hành động và phạm vi."
+          - id: C
+            answer: "Dùng cùng URL cho toàn bộ object thuộc một tenant."
+            explanation: "Sai: Presigned URL cần gắn chặt vào đúng object cụ thể; dùng chung cho cả tenant sẽ làm lộ toàn bộ tệp của tenant đó."
+          - id: D
+            answer: "Giới hạn object, action, expiry và khả năng thu hồi."
+            explanation: "Đúng: Phải giới hạn presigned URL ở phạm vi chính xác một object, một hành động (như GET hoặc PUT), thời gian sống (expiry) ngắn nhất có thể và có cơ chế thu hồi/xoay khóa khi cần."
+        correctAnswerId: D
+      - index: 8
+        question: "Database row-level security hỗ trợ object authorization theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế mọi kiểm tra quyền ở API và các dịch vụ khác."
+            explanation: "Sai: Row-level security (RLS) là lớp phòng vệ chiều sâu (defense-in-depth) chứ không thay thế các kiểm tra nghiệp vụ, field policy hay dịch vụ không dùng chung DB đó."
+          - id: B
+            answer: "Tự xác định danh tính người dùng cuối từ địa chỉ IP."
+            explanation: "Sai: Database không tự xác định danh tính người dùng từ địa chỉ IP kết nối (thường là IP của app server hoặc connection pool)."
+          - id: C
+            answer: "Lọc tại tầng dữ liệu theo context tin cậy của request."
+            explanation: "Đúng: RLS áp dụng chính sách lọc bắt buộc ngay ở tầng cơ sở dữ liệu dựa trên biến ngữ cảnh/session context tin cậy (như tenant_id, user_id) được app server thiết lập cho mỗi request."
+          - id: D
+            answer: "Mã hóa row để user chỉ đọc được bản ghi thuộc sở hữu."
+            explanation: "Sai: RLS là cơ chế lọc truy vấn theo điều kiện policy của từng hàng dữ liệu, không phải cơ chế mã hóa từng dòng bằng khóa riêng của từng user."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Ngữ cảnh Tenant/Group, Lifecycle, Streaming và Rò rỉ Metadata"
+    questions:
+      - index: 0
+        question: "Vì sao tenantId trong request body không nên là nguồn quyết định duy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client có thể gửi tenantId ở nhiều định dạng JSON khác nhau."
+            explanation: "Sai: Vấn đề cốt lõi không phải định dạng JSON mà là bản thân dữ liệu từ client gửi lên không đáng tin cậy để xác định quyền."
+          - id: B
+            answer: "TenantId luôn thay đổi sau mỗi lần user đăng nhập."
+            explanation: "Sai: TenantId gắn với tổ chức/workspace của tài khoản nên không tự đổi ngẫu nhiên mỗi lần đăng nhập."
+          - id: C
+            answer: "Body chỉ chứa dữ liệu nghiệp vụ và không thể có context."
+            explanation: "Sai: Body vẫn có thể chứa thông tin ngữ cảnh do client chọn (ví dụ chuyển workspace), nhưng server bắt buộc phải đối chiếu nó với quyền hợp lệ của caller."
+          - id: D
+            answer: "Caller có thể sửa giá trị để yêu cầu truy cập tenant khác."
+            explanation: "Đúng: Dữ liệu trong request body nằm dưới sự kiểm soát của caller; nếu server không xác minh caller thực sự thuộc tenantId đó thì kẻ tấn công có thể đổi sang ID của tenant khác."
+        correctAnswerId: D
+      - index: 1
+        question: "Một user thuộc group được chia sẻ tài liệu. Điều kiện nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cần tên group xuất hiện trong token của user."
+            explanation: "Sai: Tên group trong token có thể đã cũ (stale) sau khi user bị xóa khỏi group nếu hệ thống không kiểm tra trạng thái thành viên hiện hành."
+          - id: B
+            answer: "Kiểm tra membership và quyền tài liệu còn hiệu lực."
+            explanation: "Đúng: Phải xác minh cả hai vế: user hiện vẫn là thành viên hợp lệ của group đó và quyền chia sẻ giữa group với tài liệu mục tiêu vẫn đang có hiệu lực."
+          - id: C
+            answer: "Chỉ cần tài liệu có cùng owner với group được chia sẻ."
+            explanation: "Sai: Quyền chia sẻ phụ thuộc vào bản ghi phân quyền/ACL gán cho group trên tài liệu, không phải việc so sánh tên hay owner giữa group và tài liệu."
+          - id: D
+            answer: "Chỉ cần user đã từng mở tài liệu trong một phiên trước."
+            explanation: "Sai: Lịch sử từng mở tài liệu trong quá khứ không đồng nghĩa hiện tại vẫn còn quyền; quyền có thể đã bị thu hồi sau phiên đó."
+        correctAnswerId: B
+      - index: 2
+        question: "Object đã soft delete nhưng API vẫn trả được khi biết ID. Cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra ID có còn trong cache của ứng dụng."
+            explanation: "Sai: Nếu cache vẫn giữ bản ghi đã xóa mềm thì kiểm tra cache không ngăn được việc lộ dữ liệu; cần kiểm tra trạng thái vòng đời và xóa/vô hiệu cache."
+          - id: B
+            answer: "Chỉ kiểm tra object có file đính kèm hay không."
+            explanation: "Sai: Trạng thái có tệp đính kèm hay không không quyết định quyền truy cập đối với một đối tượng đã bị xóa mềm."
+          - id: C
+            answer: "Kiểm tra lifecycle và policy của object đã xóa."
+            explanation: "Đúng: Phải kiểm tra trạng thái vòng đời (deleted_at/status) của object và áp dụng policy rõ ràng (từ chối truy cập API thường, chỉ cho phép khôi phục/xem thùng rác với đúng chủ thể có quyền)."
+          - id: D
+            answer: "Chỉ kiểm tra user có role đọc collection hay không."
+            explanation: "Sai: Quyền đọc collection ở cấp chung không cho phép truy cập các đối tượng đã bị đưa vào trạng thái xóa mềm nếu policy cấm."
+        correctAnswerId: C
+      - index: 3
+        question: "WebSocket gửi event chứa object tới client đã mở kết nối từ trước. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ authorize lúc handshake và giữ quyền suốt kết nối."
+            explanation: "Sai: Chỉ kiểm tra quyền lúc handshake ban đầu sẽ tiếp tục đẩy dữ liệu nhạy cảm tới client ngay cả sau khi user bị gỡ quyền xem object hoặc rời tenant."
+          - id: B
+            answer: "Kiểm tra quyền event/object và khi quan hệ đổi."
+            explanation: "Đúng: Phải kiểm tra quyền đối tượng trước khi đẩy từng event/thông điệp và cập nhật hoặc ngắt đăng ký (subscription) ngay khi quyền sở hữu, membership hoặc ACL thay đổi."
+          - id: C
+            answer: "Gửi mọi event rồi để client tự quyết định có hiển thị không."
+            explanation: "Sai: Gửi toàn bộ event xuống client rồi để frontend ẩn đi vẫn làm rò rỉ trọn vẹn dữ liệu trong khung truyền WebSocket của trình duyệt."
+          - id: D
+            answer: "Chỉ kiểm tra session còn sống, không cần xét resource."
+            explanation: "Sai: Phiên đăng nhập còn hoạt động không đồng nghĩa user có quyền nhận mọi sự kiện của mọi object trong hệ thống."
+        correctAnswerId: B
+      - index: 4
+        question: "User được xem object nhưng không được xem trường internalNotes. Cách bảo vệ phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp dụng field policy khi serialize hoặc truy xuất."
+            explanation: "Đúng: Áp dụng field-level policy trực tiếp ở tầng truy xuất dữ liệu hoặc serialize DTO phía server (chỉ chọn các trường được phép theo vai trò/quyền) để internalNotes không bao giờ rời khỏi server."
+          - id: B
+            answer: "Ẩn trường bằng CSS nhưng vẫn gửi giá trị trong JSON response."
+            explanation: "Sai: Ẩn bằng CSS chỉ giấu hiển thị trên giao diện; giá trị thật của internalNotes vẫn nằm nguyên trong payload JSON trả về từ API."
+          - id: C
+            answer: "Đổi tên field để client không biết thuộc tính nhạy cảm."
+            explanation: "Sai: Đổi tên trường chỉ là che giấu hình thức (obscurity), bất kỳ ai đọc payload JSON vẫn thấy được nội dung ghi chú nội bộ."
+          - id: D
+            answer: "Chỉ bỏ trường khỏi trang chi tiết, giữ nguyên ở API export."
+            explanation: "Sai: Bảo vệ không nhất quán giữa trang chi tiết và API export tạo ra lỗ hổng rò rỉ dữ liệu trực tiếp qua chức năng xuất dữ liệu."
+        correctAnswerId: A
+      - index: 5
+        question: "Search API chỉ trả object được phép nhưng tổng số kết quả là tổng toàn hệ thống. Rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Metadata về số lượng vẫn có thể tiết lộ dữ liệu."
+            explanation: "Đúng: Rò rỉ metadata như tổng số bản ghi (total count) hoặc facet count toàn hệ thống cho phép kẻ tấn công suy đoán sự tồn tại hoặc số lượng dữ liệu nhạy cảm của tenant khác bằng cách thay đổi từ khóa tìm kiếm."
+          - id: B
+            answer: "Không có rủi ro vì response không chứa object ngoài quyền."
+            explanation: "Sai: Dù không trả nội dung object, việc lộ tổng số bản ghi khớp điều kiện tìm kiếm vẫn tạo kênh rò rỉ thông tin (inference/oracle attack)."
+          - id: C
+            answer: "Chỉ ảnh hưởng hiệu năng do count query chạy trên nhiều bảng."
+            explanation: "Sai: Vấn đề ở đây là lỗ hổng bảo mật rò rỉ thông tin liên tenant, không chỉ đơn thuần là bài toán hiệu năng truy vấn."
+          - id: D
+            answer: "Chỉ là lỗi giao diện vì số lượng không phải dữ liệu tài nguyên."
+            explanation: "Sai: Số đếm kết quả do backend trả về trong metadata tìm kiếm là thông tin phản ánh trực tiếp dữ liệu lưu trữ của toàn hệ thống chứ không chỉ là lỗi hiển thị UI."
+        correctAnswerId: A
+      - index: 6
+        question: "API trả 403 cho ID tồn tại và 404 cho ID không tồn tại. Điều gì có thể bị lộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại database đang lưu trữ object được truy vấn."
+            explanation: "Sai: Mã trạng thái HTTP 403 và 404 là phản hồi chuẩn của HTTP, không tiết lộ loại cơ sở dữ liệu bên dưới."
+          - id: B
+            answer: "Khóa mã hóa dùng để bảo vệ object trên storage."
+            explanation: "Sai: Khác biệt giữa 403 và 404 không liên quan và không làm lộ khóa mã hóa dữ liệu."
+          - id: C
+            answer: "Phiên bản HTTP mà client dùng để gửi request."
+            explanation: "Sai: Phiên bản HTTP được thương lượng ở tầng giao thức mạng giữa client và server, không bị suy ra từ 403 hay 404."
+          - id: D
+            answer: "Sự tồn tại của object qua khác biệt phản hồi."
+            explanation: "Đúng: Sự khác biệt hành vi phản hồi (403 khi ID có thật nhưng bị cấm, 404 khi ID không có thật) trở thành oracle cho phép attacker quét (enumerate) chính xác ID nào đang tồn tại trong hệ thống."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Kiểm thử BOLA, Quyền hỗ trợ, Audit Log và Fail-Closed"
+    questions:
+      - index: 0
+        question: "Bộ kiểm thử BOLA nên ưu tiên trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra admin truy cập object của chính admin."
+            explanation: "Sai: Chỉ kiểm tra trường hợp hợp lệ (happy path) của admin với tài nguyên của chính mình không bao giờ phát hiện được lỗ hổng truy cập chéo đối tượng."
+          - id: B
+            answer: "Chỉ kiểm tra ID hợp lệ và response có schema đúng."
+            explanation: "Sai: Đúng schema JSON và ID hợp lệ không bảo đảm quyền truy cập trên đối tượng được bảo vệ đúng cách."
+          - id: C
+            answer: "Thử user khác tenant/owner với từng action đọc và ghi."
+            explanation: "Đúng: Trọng tâm của kiểm thử BOLA là dùng tài khoản khác owner, khác tenant hoặc khác role để thử tất cả các thao tác đọc, tạo, sửa, xóa trên ID của nạn nhân ở cả API đơn lẻ lẫn batch/export."
+          - id: D
+            answer: "Chỉ kiểm tra user chưa đăng nhập gọi endpoint công khai."
+            explanation: "Sai: User chưa đăng nhập gọi endpoint công khai thuộc kiểm thử xác thực cơ bản hoặc cấu hình route, không kiểm tra được BOLA giữa các chủ thể đã xác thực."
+        correctAnswerId: C
+      - index: 1
+        question: "Một batch endpoint cho phép xử lý thành công một phần. Điều gì cần được bảo đảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nếu một ID bị cấm thì tự động cho phép các ID còn lại."
+            explanation: "Sai: Mỗi ID trong danh sách có thể thuộc các owner hoặc tenant khác nhau; không thể suy luận quyền của các ID còn lại từ một ID."
+          - id: B
+            answer: "Chỉ trả tổng số thành công mà không lưu kết quả từng object."
+            explanation: "Sai: Nếu không trả kết quả theo từng phần tử đúng chuẩn (kèm che thông tin ID ngoài quyền), client không biết mục nào thành công, nhưng vẫn phải kiểm soát không lộ thông tin chéo."
+          - id: C
+            answer: "Authorize từng object và không rò rỉ kết quả chéo."
+            explanation: "Đúng: Server phải kiểm tra quyền độc lập cho từng object trong batch và thiết kế phản hồi từng phần đồng nhất (ví dụ không phân biệt lý do từ chối làm lộ tồn tại ID của người khác)."
+          - id: D
+            answer: "Bỏ qua ID không hợp lệ và cập nhật mọi ID còn lại."
+            explanation: "Sai: Cập nhật mọi ID còn lại mà không đánh giá quyền từng đối tượng vẫn cho phép attacker sửa đổi dữ liệu trái phép thông qua batch API."
+        correctAnswerId: C
+      - index: 2
+        question: "Admin hỗ trợ có quyền truy cập object của khách hàng. Kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép admin đọc mọi object mà không cần lưu dấu vết."
+            explanation: "Sai: Cho phép nhân viên hỗ trợ xem tự do mọi dữ liệu khách hàng mà không ghi nhật ký gây rủi ro lạm dụng nội bộ và không thể điều tra sự cố."
+          - id: B
+            answer: "Áp dụng quyền hỗ trợ có phạm vi, lý do và audit phù hợp."
+            explanation: "Đúng: Áp dụng mô hình break-glass/support access với phạm vi tối thiểu (scoped theo ticket/tenant và thời hạn ngắn), yêu cầu ghi rõ lý do truy cập và lưu audit log đầy đủ, bất biến."
+          - id: C
+            answer: "Dùng ID ngẫu nhiên để admin không thể truy cập nhầm object."
+            explanation: "Sai: ID ngẫu nhiên không ngăn nhân viên hỗ trợ tìm hoặc truy cập nhầm đối tượng khi họ tra cứu từ hệ thống quản trị."
+          - id: D
+            answer: "Chỉ cho phép admin truy cập qua giao diện và không qua API."
+            explanation: "Sai: Giao diện quản trị vẫn gọi xuống API; nếu API thiếu kiểm soát phạm vi và audit thì việc chỉ hạn chế ở UI không bảo vệ được hệ thống."
+        correctAnswerId: B
+      - index: 3
+        question: "Audit log cho quyết định object authorization nên ghi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi HTTP status để tránh lưu nhiều metadata."
+            explanation: "Sai: Chỉ ghi mã HTTP status (như 403 hay 200) không đủ ngữ cảnh để biết ai đã truy cập đối tượng nào và vì sao được phép hay bị chặn."
+          - id: B
+            answer: "Ghi toàn bộ secret và dữ liệu object để tái hiện request."
+            explanation: "Sai: Tuyệt đối không ghi secret, token hoặc toàn bộ payload nhạy cảm của đối tượng vào audit log vì làm phát sinh nguy cơ rò rỉ dữ liệu qua log."
+          - id: C
+            answer: "Chỉ ghi user agent vì có thể suy ra danh tính từ trình duyệt."
+            explanation: "Sai: User-Agent chỉ mô tả phần mềm client và dễ bị giả mạo, không thể dùng để suy ra danh tính principal hay đối tượng bị tác động."
+          - id: D
+            answer: "Ghi subject, action, resource, decision và context phù hợp."
+            explanation: "Đúng: Cần ghi đầy đủ các trường phục vụ truy vết: chủ thể (subject/actor), hành động (action), định danh tài nguyên/tenant (resource), quyết định (allow/deny) và ngữ cảnh/correlation ID (tránh ghi secret)."
+        correctAnswerId: D
+      - index: 4
+        question: "Authorization service tạm thời không phản hồi khi API cần quyết định truy cập. Hành vi nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép request để duy trì availability cho mọi người dùng."
+            explanation: "Sai: Mở cửa cho phép mọi request khi hệ thống phân quyền sập (fail-open) khiến bất kỳ người dùng nào cũng có thể truy cập trái phép mọi đối tượng."
+          - id: B
+            answer: "Fail closed hoặc dùng fallback đã được kiểm soát."
+            explanation: "Đúng: Áp dụng cơ chế fail-closed (từ chối truy cập mặc định khi không đánh giá được policy), hoặc chỉ dùng fallback cục bộ có giới hạn TTL ngắn và phạm vi kiểm soát chặt chẽ nếu kiến trúc cho phép."
+          - id: C
+            answer: "Bỏ qua policy cho request GET và chỉ chặn request ghi."
+            explanation: "Sai: Request GET vẫn có thể đọc trộm dữ liệu mật hoặc PII của tenant khác; không thể bỏ qua kiểm tra phân quyền đối với thao tác đọc."
+          - id: D
+            answer: "Dùng kết quả allow gần nhất mà không xét thời hạn cache."
+            explanation: "Sai: Dùng kết quả allow cũ vô thời hạn khiến người dùng đã bị thu hồi quyền vẫn tiếp tục truy cập được tài nguyên nếu authorization service gián đoạn."
+        correctAnswerId: B
+      - index: 5
+        question: "Ma trận kiểm thử object authorization nên được tổ chức theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết hợp principal, action, owner, tenant và trạng thái."
+            explanation: "Đúng: Xây dựng ma trận kết hợp đầy đủ các chiều: principal (vai trò/người dùng), hành động (CRUD/export/batch), quyền sở hữu/chia sẻ, ranh giới tenant và trạng thái vòng đời (như active/soft-deleted/revoked)."
+          - id: B
+            answer: "Chỉ liệt kê endpoint và xác nhận mọi request trả mã 200."
+            explanation: "Sai: Chỉ kiểm tra mã 200 cho mọi endpoint bỏ sót toàn bộ các ca phủ định (negative tests) nơi hệ thống bắt buộc phải trả về 403/404."
+          - id: C
+            answer: "Chỉ kiểm tra từng role riêng lẻ mà không thay object ID."
+            explanation: "Sai: Không thay đổi object ID sang đối tượng của người khác/tenant khác thì không thể kiểm chứng được tính cô lập ở cấp đối tượng."
+          - id: D
+            answer: "Chỉ kiểm tra UI theo từng nhóm người dùng đã đăng nhập."
+            explanation: "Sai: Chỉ kiểm thử trên giao diện UI bỏ qua khả năng attacker gọi thẳng API bằng script với các tham số và ID bị chỉnh sửa."
+        correctAnswerId: A

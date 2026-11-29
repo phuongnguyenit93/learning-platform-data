@@ -1,0 +1,1261 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Prometheus, mô hình dữ liệu chuỗi thời gian và phương pháp đo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Prometheus giải quyết những nhu cầu giám sát nào trong hệ thống dịch vụ phân tán?"
+        knowledge: "Nhu cầu giám sát mà Prometheus giải quyết: thu thập số liệu tổng hợp theo thời gian thực (time series) trong môi trường container/cloud biến động IP liên tục nhờ service discovery động, ngôn ngữ truy vấn PromQL mạnh mẽ, cảnh báo độc lập không phụ thuộc cơ sở dữ liệu ngoài và khả năng chịu lỗi cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt metrics, logs và traces khi tìm nguyên nhân một API chậm bất thường như thế nào?"
+        knowledge: "Phân vai khi điều tra API chậm: Metrics (Prometheus) phát hiện nhanh triệu chứng và khung thời gian bất thường (p99 tăng, pool đầy, GC spike); Traces xác định request cụ thể bị chậm ở hop/downstream nào; Logs cung cấp thông điệp lỗi chi tiết, stack trace và tham số ngữ cảnh của sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả mô hình dữ liệu chuỗi thời gian của Prometheus từ tên metric, labels, sample đến timestamp ra sao?"
+        knowledge: "Mô hình dữ liệu chuỗi thời gian của Prometheus: mỗi dòng dữ liệu gồm cặp khóa-giá trị `{__name__=\"...\", label1=\"val1\", ...}` định danh duy nhất một time series; mỗi sample gắn với chuỗi đó chứa một timestamp mili-giây (int64) và một giá trị số thực (float64) được lưu theo thứ tự thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt một time series với một metric name khi cùng tên có nhiều tổ hợp nhãn như thế nào?"
+        knowledge: "Phân biệt Metric Name và Time Series: một metric name (ví dụ `http_requests_total`) chỉ mô tả tên chung của phép đo, còn mỗi tổ hợp giá trị nhãn khác nhau (`method=\"GET\", status=\"200\"` vs `status=\"500\"`) tạo thành một time series riêng biệt trong TSDB—nên số series bằng tích các tổ hợp nhãn thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích cơ chế pull-based scraping của Prometheus khác với mô hình push metrics như thế nào?"
+        knowledge: "So sánh Pull-based Scraping (Prometheus chủ động HTTP GET `/metrics` định kỳ) với Push-based (app tự đẩy metric tới collector): Pull giúp Prometheus biết ngay target chết qua `up == 0`, tự điều tiết nhịp thu thập (backpressure tự nhiên) và app không cần cấu hình địa chỉ backend; Push lại cần cho job ngắn hạn hoặc mạng bị chặn inbound."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định tiêu chí nào khiến một hệ thống phù hợp hoặc không phù hợp với Prometheus tự vận hành?"
+        knowledge: "Phạm vi phù hợp của Prometheus tự vận hành: cực tốt cho giám sát hạ tầng, dịch vụ dài hạn, cảnh báo SLO và dữ liệu số liệu dạng chuỗi thời gian độ phân giải vài giây; không phù hợp để lưu sự kiện rời rạc từng user/request (high cardinality), log văn bản dài, hoặc hệ thống tính cước tài chính đòi hỏi chính xác tuyệt đối 100% từng bản ghi không mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ so sánh Prometheus với hệ thống lưu trữ log khi cần thống kê độ trễ và tỷ lệ lỗi như thế nào?"
+        knowledge: "Đối chiếu Prometheus TSDB và hệ thống lưu Log (như ELK) cho bài toán thống kê: tính tỷ lệ lỗi và p99 latency trên hàng triệu request từ Prometheus cực nhẹ và nhanh (nhờ counter/histogram cộng dồn trong RAM và nén Gorilla/XOR); truy vấn thống kê tương tự trên log đòi hỏi parse và scan lượng dữ liệu lớn hơn gấp nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chọn các chỉ số nào để giám sát một API theo mô hình RED và giải thích giá trị vận hành của chúng ra sao?"
+        knowledge: "Mô hình RED cho giám sát dịch vụ (Request-driven): đo Rate (số request/giây), Errors (số/tỷ lệ request thất bại) và Duration (phân phối độ trễ qua histogram); bộ ba này phản ánh trực tiếp trải nghiệm người dùng cuối và là nền tảng để tính SLI/SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ áp dụng mô hình USE để theo dõi CPU, bộ nhớ, đĩa và mạng của một máy chủ như thế nào?"
+        knowledge: "Mô hình USE cho giám sát tài nguyên hạ tầng (Resource-driven): với mỗi tài nguyên (CPU, RAM, Disk, Network), đo Utilization (% thời gian bận/đã dùng), Saturation (lượng công việc phải xếp hàng chờ—CPU load/run queue, disk queue, memory swap/OOM) và Errors (lỗi thiết bị/drop gói)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ liên kết SLI và SLO với các metric cần thu thập trước khi xây dựng dashboard như thế nào?"
+        knowledge: "Thiết kế Metrics xuất phát từ SLI/SLO: xác định trước cam kết độ tin cậy và độ trễ (ví dụ 99.9% request < 300ms), từ đó chọn đúng counter/histogram và các ranh giới bucket/nhãn cần thiết để đo được chính xác phân số SLI trước khi vẽ dashboard hay viết alert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt độ trễ do client quan sát với thời gian xử lý ứng dụng mà Prometheus đang đo ra sao?"
+        knowledge: "Khác biệt điểm đo Client vs Server: metric trên Server chỉ đo thời gian từ lúc web server nhận vào đến lúc trả xong (bỏ qua mạng Internet, DNS, TLS, hàng đợi Load Balancer và retry của client); cần kết hợp cả metric ở edge/client hoặc blackbox probe để phản ánh đúng độ trễ người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định giới hạn của Prometheus khi cần tra cứu từng sự kiện riêng lẻ hoặc lưu toàn bộ request ra sao?"
+        knowledge: "Giới hạn ngữ nghĩa của Prometheus: Prometheus lưu số liệu tổng hợp (aggregated counters/histograms) với độ chính xác float64, không lưu từng sự kiện cá biệt kèm `user_id`/`request_id` (nếu cố nhồi vào label sẽ nổ RAM/TSDB)—khi cần truy vết từng giao dịch riêng lẻ phải dùng Logs hoặc Distributed Tracing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế quy ước đặt tên metric để thể hiện đơn vị và ý nghĩa phép đo nhất quán như thế nào?"
+        knowledge: "Quy ước đặt tên metric chuẩn Prometheus: sử dụng snake_case, tiền tố miền/ứng dụng rõ ràng, hậu tố đơn vị cơ bản chuẩn SI (`_seconds`, `_bytes`, `_ratio`) và kết thúc bằng `_total` cho counter để người viết PromQL hiểu ngay đơn vị và kiểu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt các loại metric counter, gauge, histogram và summary qua một ứng dụng web thực tế như thế nào?"
+        knowledge: "Ánh xạ 4 kiểu metric trong ứng dụng web: Counter đếm tổng `http_requests_total` và `errors_total`; Gauge đo `active_connections` và `jvm_memory_used_bytes`; Histogram đo phân phối `http_request_duration_seconds_bucket` (cộng gộp được đa pod); Summary tính quantile cục bộ sẵn trên từng instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định các nguồn dữ liệu metrics cần thu thập từ ứng dụng, node, database và network như thế nào?"
+        knowledge: "Bản đồ nguồn thu thập Metrics toàn hệ thống: Application instrumentation (HTTP/gRPC/business metrics), OS/Node (`node_exporter`), Database/Cache (`postgres_exporter`/`redis_exporter`), Container/K8s (`kube-state-metrics`, cAdvisor) và Network/Endpoint availability (`blackbox_exporter`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ mô tả đường đi từ ứng dụng instrument metrics đến Prometheus, recording rules, Grafana và cảnh báo như thế nào?"
+        knowledge: "Luồng vận hành tổng thể trong hệ sinh thái Prometheus: Ứng dụng mở `/metrics` -> Service Discovery & Relabeling tìm target -> Scraper kéo mẫu lưu TSDB (Head/WAL/Blocks) -> Recording Rules tính sẵn chuỗi tổng hợp -> Grafana truy vấn PromQL hiển thị & Alerting Rules đẩy cảnh báo sang Alertmanager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cơ chế scrape, service discovery và bảo mật endpoint thu thập"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng sơ đồ scrape một ứng dụng có nhiều replica và xác định Prometheus truy cập endpoint nào ra sao?"
+        knowledge: "Nguyên tắc scrape ứng dụng có nhiều replica: Prometheus KHÔNG scrape qua Load Balancer/Service VIP (vì sẽ chỉ trúng ngẫu nhiên một replica mỗi lần), mà phải khám phá và scrape trực tiếp từng IP:port của mọi replica riêng lẻ để thu thập đầy đủ time series tách biệt theo nhãn `instance`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của HTTP metrics endpoint và exposition format khi Prometheus thu thập dữ liệu như thế nào?"
+        knowledge: "Giao thức thu thập Exposition Format: target mở một HTTP endpoint (thường `/metrics`) trả về dữ liệu văn bản thuần (Prometheus text format hoặc OpenMetrics) gồm dòng `# HELP`, `# TYPE` và từng mẫu `metric{labels} value`; Prometheus đọc luồng này qua HTTP GET theo chu kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra endpoint metrics có trả dữ liệu hợp lệ và mã HTTP thành công bằng những bước nào?"
+        knowledge: "Các bước kiểm tra thủ công một endpoint `/metrics`: dùng `curl -i` từ mạng/pod cùng phạm vi để xác minh mã HTTP 200, `Content-Type` hợp lệ, định dạng text exposition đúng chuẩn (không lẫn HTML lỗi, không thiếu giá trị, tên/nhãn hợp lệ) và kiểm tra tốc độ phản hồi có dưới `scrape_timeout` không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn scrape_interval và evaluation_interval theo nhu cầu phát hiện sự cố và chi phí hệ thống ra sao?"
+        knowledge: "Thiết lập `scrape_interval` và `evaluation_interval`: thường đặt đồng bộ (ví dụ 15s hoặc 30s); interval ngắn giúp phát hiện sự cố nhanh và đồ thị mịn hơn nhưng tăng băng thông, CPU scrape và dung lượng TSDB; tránh đặt `evaluation_interval` nhanh hơn `scrape_interval` một cách vô ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá mối quan hệ giữa scrape_timeout, scrape_interval và thời gian endpoint phản hồi như thế nào?"
+        knowledge: "Ràng buộc bắt buộc `scrape_timeout < scrape_interval` (ví dụ timeout 10s, interval 15s): nếu endpoint phản hồi chậm hơn `scrape_timeout`, Prometheus hủy lần scrape đó và đánh dấu `up = 0` để không làm dồn ứ các chu kỳ thu thập tiếp theo; cần tối ưu endpoint `/metrics` trả về trong vài chục đến vài trăm mili-giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá tác động của scrape chậm và scrape timeout đến tính đầy đủ của chuỗi thời gian khi số target tăng ra sao?"
+        knowledge: "Hệ quả khi scrape chậm hoặc timeout hàng loạt khi mở rộng quy mô: tạo các khoảng trống (gaps) trong TSDB khiến `rate()` trả về rỗng hoặc sai số, tốn kết nối mở giữ lâu trên Prometheus scraper và làm tăng độ trễ lan truyền cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt job và instance labels trong cấu hình scrape và cách chúng thể hiện trên dashboard ra sao?"
+        knowledge: "Hai nhãn tự động cốt lõi do Prometheus gắn cho mọi chuỗi của một target: `job` (tên nhóm cấu hình scrape đại diện cho một loại dịch vụ/exporter) và `instance` (mặc định là `host:port` từ `__address__` phân biệt từng thực thể). Khi vẽ dashboard cấp dịch vụ, thường nhóm theo `job` và tách chi tiết theo `instance`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích vai trò của các metric up, scrape_duration_seconds và scrape_samples_scraped khi kiểm tra target như thế nào?"
+        knowledge: "Bộ metric tự sinh cho mỗi lần scrape (`scrape_*` và `up`): `up` (1 nếu scrape thành công, 0 nếu lỗi kết nối/timeout/parse), `scrape_duration_seconds` (thời gian hoàn tất GET `/metrics`—phát hiện target phản hồi chậm sắp timeout) và `scrape_samples_scraped` (kiểm soát đột biến số lượng sample)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt target không reachable, endpoint trả lỗi và ứng dụng chưa phát sinh metric bằng dấu hiệu nào?"
+        knowledge: "Phân biệt ba trạng thái target qua UI Targets và `up`: Target không reachable hoặc endpoint trả lỗi HTTP 5xx/parse error đều cho `up == 0` kèm thông báo lỗi cụ thể trong `Last Error`; còn ứng dụng chạy nhưng một metric nghiệp vụ chưa xuất hiện thì `up == 1` và `scrape_samples_scraped > 0` (do metric chưa được khởi tạo/gọi lần nào)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá tác động của việc thay đổi scrape_interval đến độ phân giải đồ thị và chi phí lưu trữ như thế nào?"
+        knowledge: "Đánh đổi khi thay đổi `scrape_interval`: giảm từ 60s xuống 10s làm số lượng sample mỗi giây tăng gấp 6 lần (tăng chi phí WAL, băng thông, disk IOPS và RAM truy vấn range dài), đồng thời các truy vấn `rate()` cần cửa sổ tối thiểu >= 4x `scrape_interval` cũng phải điều chỉnh tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích Prometheus đánh dấu series stale khi target ngừng xuất metrics hoặc biến mất khỏi discovery như thế nào?"
+        knowledge: "Cơ chế Staleness Handling của Prometheus: khi một series đang được scrape bỗng ngừng xuất hiện ở lần scrape kế tiếp hoặc target biến mất khỏi Service Discovery, Prometheus ghi một staleness marker đặc biệt; kể từ đó truy vấn instant sẽ không trả về giá trị cũ nữa (thay vì giữ bóng ma trong lookback delta 5 phút)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ điều tra vì sao metric của một instance không còn xuất hiện dù ứng dụng vẫn phản hồi request bình thường như thế nào?"
+        knowledge: "Điều tra metric biến mất dù app vẫn xử lý request bình thường: kiểm tra `up` và `scrape_samples_scraped` xem scrape có lỗi không -> kiểm tra `sample_limit` (vượt giới hạn mẫu bị drop cả scrape) -> kiểm tra `metric_relabel_configs` -> kiểm tra code app xem có lỗi weak reference Gauge hay đổi tên metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ sử dụng cấu hình scrape tĩnh trong tình huống nào và xác định hạn chế khi số instance thay đổi ra sao?"
+        knowledge: "Giới hạn của `static_configs`: chỉ phù hợp cho hạ tầng cố định (như vài máy chủ vật lý, thiết bị mạng hoặc môi trường lab nhỏ); khi triển khai container/autoscaling có IP đổi liên tục, static config đòi hỏi sửa tay và reload liên tục, dễ bỏ sót instance mới hoặc báo lỗi `up == 0` giả cho instance đã hủy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ mô tả cách service discovery cập nhật danh sách target động trong Prometheus như thế nào?"
+        knowledge: "Cơ chế hoạt động của Service Discovery (SD) trong Prometheus: Prometheus duy trì kết nối watch/polling tới nguồn SD (Kubernetes API, Consul, EC2, DNS SRV, file JSON/YAML) để nhận danh sách target kèm metadata (`__meta_*`) theo thời gian thực và tự động cập nhật tập mục tiêu scrape mà không cần reload cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ lựa chọn Kubernetes service discovery cho Pod, Service hoặc EndpointSlice dựa trên đối tượng cần giám sát ra sao?"
+        knowledge: "Chọn `role` trong `kubernetes_sd_configs`: dùng `pod` để scrape trực tiếp từng Pod (chi tiết từng container); dùng `endpoints` hoặc `endpointslice` khi muốn dựa vào Service selector và trạng thái Ready của Pod (EndpointSlice mở rộng tốt hơn ở cụm lớn); dùng `service` cho blackbox probe vào ClusterIP; dùng `node` cho cAdvisor/kubelet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt target labels xuất phát từ service discovery với nhãn do ứng dụng xuất ra như thế nào?"
+        knowledge: "Phân biệt Target Labels (nhãn do SD + `relabel_configs` gắn trước khi scrape như `pod`, `namespace`, `node`, `job`) và Metric Labels (nhãn do chính ứng dụng xuất ra trong `/metrics` như `method`, `status`). Lưu ý cơ chế `honor_labels` quyết định bên nào thắng nếu trùng tên nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ tổ chức scrape metrics trong Kubernetes khi workload nằm ở nhiều namespace và môi trường khác nhau ra sao?"
+        knowledge: "Tổ chức Scrape đa Namespace / đa Môi trường trong Kubernetes: dùng `kubernetes_sd_configs` với phạm vi `namespaces` rõ ràng hoặc dùng nhãn discovery + `relabel_configs` (`keep`/`drop`) để giữ nhãn `namespace`, `env` chuẩn xác và tránh một cụm Prometheus dev vô tình scrape nhầm target production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ kiểm tra vì sao Pod mới có endpoint metrics nhưng chưa xuất hiện trong danh sách Targets như thế nào?"
+        knowledge: "Truy vết khi Pod mới có `/metrics` nhưng chưa thấy trong Prometheus Targets: kiểm tra Service Discovery UI xem target có được phát hiện không (nếu không thì kiểm tra RBAC/selector/annotations); nếu có ở Service Discovery nhưng biến mất khỏi Targets thì do một rule `drop` hoặc thiếu khớp `keep` trong `relabel_configs`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ phân biệt cấu hình Prometheus Operator, ServiceMonitor và PodMonitor theo cách khám phá endpoint như thế nào?"
+        knowledge: "So sánh ServiceMonitor và PodMonitor trong Prometheus Operator: `ServiceMonitor` khám phá các endpoint thông qua tài nguyên Kubernetes `Service` (Endpoints/EndpointSlice) khớp `selector` (chỉ thấy các Pod khớp Service và thường lọc Pod Ready); `PodMonitor` trỏ trực tiếp vào nhãn `Pod` mà không cần tạo `Service` trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ kiểm tra namespace selector, label selector và port name khi một ServiceMonitor không tạo target như mong đợi ra sao?"
+        knowledge: "Checklist gỡ lỗi `ServiceMonitor` không sinh Target: (1) Prometheus CR `serviceMonitorSelector` và `serviceMonitorNamespaceSelector` có khớp nhãn/namespace của ServiceMonitor không; (2) `ServiceMonitor.spec.selector` và `namespaceSelector` có khớp `Service` không; (3) `endpoints[].port` phải khớp ĐÚNG `name` (không phải số port) của port trong `Service`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ xác định tác động của RBAC và network policy khi Prometheus không thể khám phá hoặc scrape Pod như thế nào?"
+        knowledge: "Rào cản RBAC và NetworkPolicy khi scrape trên Kubernetes: ServiceAccount của Prometheus bắt buộc phải có quyền `get`, `list`, `watch` trên `pods`, `services`, `endpoints`, `endpointslices` (ClusterRole/Role); đồng thời `NetworkPolicy` phải mở luồng Ingress tới đúng cổng metrics của Pod đích từ Pod/namespace của Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ chọn cách giám sát endpoint bên ngoài Kubernetes mà không làm lẫn nhãn môi trường như thế nào?"
+        knowledge: "Giám sát Endpoint bên ngoài Kubernetes (External VM, Managed DB, SaaS): dùng `static_configs` hoặc `file_sd_configs` / `http_sd_configs` tách thành `job` riêng, gắn nhãn `env`, `region`, `tier` tường minh qua `relabel_configs` và tách biệt khỏi nhãn `namespace`/`pod` của Kubernetes để không làm nhiễu bảng lọc K8s."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ so sánh file-based service discovery và discovery do nền tảng cloud cung cấp về tính cập nhật và vận hành ra sao?"
+        knowledge: "So sánh `file_sd_configs` và Cloud SD (`ec2_sd`, `gce_sd`, `consul_sd`): Cloud SD tự động đồng bộ trực tiếp với API nền tảng theo thời gian thực nhưng phụ thuộc vào IAM/API rate limit của cloud; `file_sd` (Prometheus tự watch file JSON/YAML cập nhật nguyên tử) đơn giản, trung lập với mọi hệ thống tự động hóa bên ngoài (Ansible/Terraform/custom registrar)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ thiết kế cấu hình scrape riêng cho endpoint yêu cầu TLS hoặc xác thực HTTP như thế nào?"
+        knowledge: "Cấu hình Scrape cho Endpoint có TLS/Auth: khai báo `scheme: https`, phần `tls_config` (trỏ `ca_file`, `cert_file`/`key_file` nếu dùng mTLS, `server_name`) và `authorization` / `basic_auth` (`credentials_file` trỏ tới Secret mount vào Pod) trong scrape job."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ kiểm tra lỗi chứng chỉ, SNI hoặc quyền truy cập khi endpoint metrics HTTPS bị scrape thất bại ra sao?"
+        knowledge: "Gỡ lỗi scrape HTTPS thất bại: kiểm tra `Last Error` trên Targets UI—lỗi `x509: certificate signed by unknown authority` (thiếu/sai CA file), `certificate is valid for ..., not ...` (sai `server_name` SNI hoặc dùng IP thay hostname), `401/403` (token/client cert hết hạn hoặc sai quyền)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ bảo vệ endpoint metrics khỏi truy cập công khai nhưng vẫn cho Prometheus thu thập đúng cách như thế nào?"
+        knowledge: "Bảo vệ Endpoint `/metrics` ở Production: tách cổng management/metrics riêng khỏi cổng API public (không expose qua Ingress/Load Balancer ngoài Internet), giới hạn truy cập bằng NetworkPolicy/Firewall chỉ cho phép IP/Pod Prometheus scrape, và bổ sung TLS/mTLS hoặc Bearer token nếu mạng nội bộ không hoàn toàn tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Relabeling target và lọc metric trong quá trình thu thập"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt relabel_configs và metric_relabel_configs theo thời điểm và đối tượng được biến đổi ra sao?"
+        knowledge: "Phân biệt hai giai đoạn Relabeling: `relabel_configs` chạy TRƯỚC khi scrape trên metadata của từng Target (chỉ nhìn thấy nhãn SD như `__meta_*`, `__address__`, quyết định có scrape target nào và gắn nhãn target gì); `metric_relabel_configs` chạy SAU khi scrape trên từng sample metric trả về trước khi ghi vào TSDB (dùng để bỏ bớt metric/nhãn thừa hoặc đổi tên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích các nhãn nội bộ bắt đầu bằng dấu gạch dưới kép trong quá trình relabeling target như thế nào?"
+        knowledge: "Ý nghĩa các nhãn nội bộ bắt đầu bằng `__` (double underscore): đây là các nhãn tạm thời phục vụ cấu hình scrape (`__address__`, `__scheme__`, `__metrics_path__`, `__param_*`) hoặc metadata thô từ service discovery (`__meta_kubernetes_pod_name`, `__meta_consul_tags`); mọi nhãn còn lại bắt đầu bằng `__` sẽ tự động bị xóa bỏ sau khi kết thúc quá trình relabeling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng quy tắc relabeling để chuyển metadata Kubernetes thành nhãn service và namespace có ích ra sao?"
+        knowledge: "Chuyển đổi metadata Kubernetes thành nhãn hữu ích: dùng `action: replace` với `source_labels: [__meta_kubernetes_namespace]` -> `target_label: namespace`, hoặc dùng `action: labelmap` với regex `__meta_kubernetes_pod_label_(.+)` để ánh xạ có chọn lọc nhãn app thành nhãn chuẩn trên target."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng hành động keep hoặc drop trong relabeling để chỉ thu thập target phù hợp như thế nào?"
+        knowledge: "Lọc Target bằng `action: keep` và `action: drop`: `keep` chỉ giữ lại các target có `source_labels` khớp `regex` (ví dụ chỉ giữ Pod có annotation `prometheus.io/scrape: \"true\"`); `drop` loại bỏ những target khớp điều kiện (như bỏ Pod đã Completed/Succeeded hoặc container init). Lưu ý nếu không khớp bất kỳ `keep` nào thì target bị loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế quy tắc thay đổi __address__ hoặc __metrics_path__ khi target cần đi qua địa chỉ truy cập khác ra sao?"
+        knowledge: "Viết lại địa chỉ và đường dẫn truy cập bằng `__address__` và `__metrics_path__`: ví dụ đọc annotation đổi cổng hoặc đường dẫn (`__meta_kubernetes_pod_annotation_prometheus_io_path` -> `__metrics_path__`), hoặc thay `__address__` thành địa chỉ của `blackbox_exporter:9115` trong khi đẩy IP/URL đích thật vào `__param_target` (kèm gán lại nhãn `instance`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá ảnh hưởng của labelmap, labeldrop và labelkeep đối với tính nhất quán của các target labels như thế nào?"
+        knowledge: "Rủi ro của `labelmap`, `labeldrop` và `labelkeep`: `labelmap` quá rộng (copy mọi nhãn pod/cloud) làm phình cardinality và tạo nhãn rác; `labeldrop` hoặc `labelkeep` cấu hình sai regex có thể vô tình xóa mất `job`, `instance` hoặc các nhãn định danh quan trọng gây lỗi trùng/mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra thứ tự áp dụng nhiều quy tắc relabeling để giải thích vì sao target bị loại bỏ ra sao?"
+        knowledge: "Thứ tự thực thi tuần tự trong Relabeling: các rule trong `relabel_configs` chạy từ trên xuống dưới; kết quả biến đổi hoặc hành động `drop`/`keep` ở bước trước ảnh hưởng trực tiếp tới dữ liệu đầu vào của bước sau (nếu bước 1 đã `drop` target hoặc xóa nhãn thì các bước sau không còn thấy target/nhãn đó nữa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ sử dụng giao diện hoặc thông tin discovery của Prometheus để kiểm tra nhãn trước và sau relabeling như thế nào?"
+        knowledge: "Kiểm chứng Relabeling trên giao diện Prometheus: mở mục `Status -> Service Discovery` để xem toàn bộ `Discovered Labels` (trước relabeling, gồm đủ các nhãn `__meta_*`) và đối chiếu ngay bên cạnh với `Target Labels` (sau relabeling) hoặc xem kết quả `Dropped` để phát hiện ngay rule viết sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn metric_relabel_configs để loại metric không cần thiết mà vẫn không che giấu metric kiểm tra scrape như thế nào?"
+        knowledge: "Dùng `metric_relabel_configs` cắt giảm chi phí một cách an toàn: sử dụng `source_labels: [__name__]` với `action: drop` để loại bỏ các metric nặng không dùng (như histogram bucket thừa của thư viện bên thứ ba), nhưng KHÔNG BAO GIỜ áp dụng drop bừa bãi ảnh hưởng tới nhãn định danh target hay làm hỏng khả năng kiểm tra `up`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt giảm số target được scrape với giảm số metric được ingest sau scrape về chi phí ra sao?"
+        knowledge: "So sánh chi phí giữa `relabel_configs` (drop target) và `metric_relabel_configs` (drop metric): loại bỏ target ngay ở `relabel_configs` tiết kiệm 100% băng thông mạng, CPU HTTP scrape và TSDB; còn `metric_relabel_configs` vẫn tốn chi phí mở kết nối, truyền tải và parse toàn bộ trang `/metrics` rồi mới bỏ bớt mẫu trước khi lưu TSDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định cách bảo đảm job và instance labels vẫn có ý nghĩa khi proxy hoặc load balancer nằm giữa Prometheus và target như thế nào?"
+        knowledge: "Giữ ý nghĩa `job` và `instance` khi scrape qua Proxy/Blackbox/Exporter trung gian: không để `instance` mang địa chỉ IP của chính proxy/blackbox_exporter dùng chung cho mọi đích; phải dùng `relabel_configs` sao chép địa chỉ/tên dịch vụ đích thực tế (từ `__address__` hoặc `__param_target`) vào `target_label: instance` trước khi ghi đè `__address__` bằng địa chỉ proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thiết kế Counter, Gauge, Histogram và Summary trong thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Counter phù hợp với những sự kiện tăng dần nào và xử lý reset sau restart ra sao?"
+        knowledge: "Đặc tính của `Counter`: chỉ đếm các đại lượng tích lũy tăng đơn điệu (số request, số lỗi, tổng byte gửi, tổng thời gian xử lý) và chỉ có thể reset về 0 khi tiến trình khởi động lại; không bao giờ giảm giá trị thủ công trong code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt giá trị counter tích lũy với tốc độ tăng của counter khi xây dựng dashboard như thế nào?"
+        knowledge: "Vì sao không vẽ giá trị thô của Counter lên Dashboard: giá trị thô chỉ phản ánh thời gian tiến trình đã chạy (uptime) từ lần restart cuối; luôn phải áp dụng hàm `rate()` (tốc độ mỗi giây) hoặc `increase()` (tổng tăng trong cửa sổ) để quan sát cường độ sự kiện thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng rate và increase cho counter để tránh hiểu sai biểu đồ sau khi một process restart ra sao?"
+        knowledge: "Cơ chế xử lý Restart của `rate()` và `increase()`: khi gặp mẫu `v[i] < v[i-1]` trong cửa sổ range vector, PromQL tự nhận biết đó là counter reset, cộng tiếp giá trị mới vào tổng phần tăng trước khi reset nên đồ thị tốc độ luôn dương và mượt mà qua các lần restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định vì sao Gauge phù hợp cho số kết nối đang mở hoặc bộ nhớ đang dùng nhưng không phù hợp để đếm tổng request?"
+        knowledge: "Phạm vi của `Gauge`: đại diện cho ảnh chụp trạng thái tức thời có thể tăng hoặc giảm tự do (RAM đang dùng, nhiệt độ CPU, số kết nối mở, độ dài hàng đợi); không dùng Gauge để đếm tổng số request vì nếu reset theo chu kỳ sẽ mất mọi sự kiện biến động giữa hai lần scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích cách histogram biểu diễn số lượng quan sát theo bucket, tổng giá trị và số lần đo như thế nào?"
+        knowledge: "Cấu trúc 3 thành phần của Histogram cổ điển: khi đo giá trị (như độ trễ), thư viện xuất đồng thời `<name>_bucket{le=\"...\"}` (các counter cộng dồn số quan sát <= ngưỡng `le`, kèm `+Inf`), `<name>_sum` (tổng giá trị đã đo—dùng tính trung bình) và `<name>_count` (tổng số lần đo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn bucket boundaries của histogram dựa trên SLO độ trễ và độ chính xác cần thiết ra sao?"
+        knowledge: "Thiết kế ranh giới Bucket (`le`) cho Histogram: tập trung mật độ bucket dày quanh ngưỡng SLO và phân phối độ trễ kỳ vọng của dịch vụ (ví dụ nhiều mốc ở vùng 50ms-500ms nếu SLO là 300ms) và thưa dần ở vùng đuôi dài, giữ tổng số bucket gọn (~8-15 mốc) để cân bằng độ chính xác và chi phí series."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá chi phí số chuỗi thời gian phát sinh khi bật nhiều bucket trên mọi endpoint như thế nào?"
+        knowledge: "Bài toán nhân bản Cardinality của Histogram: một Histogram có `B` buckets trên một metric có `L` tổ hợp nhãn sẽ sinh ra `(B + 2) x L` time series trên MỖI replica; nếu bật 20 buckets cho mọi endpoint ít quan trọng có nhiều tag, cụm TSDB sẽ bị ngập bởi hàng trăm nghìn series phần lớn bằng 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt histogram truyền thống với native histogram theo định dạng, lưu trữ và khả năng truy vấn ra sao?"
+        knowledge: "So sánh Classic Histogram và Native Histogram (Sparse Exponential Buckets trong Prometheus 2.40+/3.0): Classic tạo mỗi bucket thành một time series riêng biệt cố định trước; Native Histogram lưu toàn bộ phân phối bucket tự động co giãn độ phân giải vào một chuỗi thời gian duy nhất, cắt giảm mạnh cardinality và chi phí cấu hình bucket thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích summary tạo quantile ở phía ứng dụng khác histogram tính quantile ở phía server như thế nào?"
+        knowledge: "Khác biệt kiến trúc giữa Summary và Histogram: `Summary` tính toán các phân vị (như `quantile=\"0.99\"`) trực tiếp trong bộ nhớ ứng dụng trên cửa sổ trượt thời gian rồi xuất số cuối cùng; `Histogram` chỉ đếm vào bucket ở app và đẩy việc tính phân vị cho server Prometheus (`histogram_quantile`) sau khi có thể cộng gộp nhiều instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ dùng ví dụ phân phối độ trễ nào để chứng minh không thể lấy trung bình p99 của các instance thành p99 toàn dịch vụ?"
+        knowledge: "Chứng minh toán học không thể lấy trung bình p99 giữa các instance: giả sử instance A xử lý 10.000 req/s với p99 = 50ms và instance B xử lý 100 req/s bị lỗi với p99 = 5000ms; trung bình `(50+5000)/2 = 2525ms` sai hoàn toàn so với p99 thật của toàn hệ thống (~50ms vì 99% lưu lượng đi vào A). Phân vị không có tính cộng tuyến tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chọn histogram hay summary khi cần tổng hợp p95 latency của nhiều replica bằng tiêu chí nào?"
+        knowledge: "Tiêu chí chọn Histogram vs Summary: luôn chọn `Histogram` khi dịch vụ chạy từ 2 replica trở lên và cần xem p95/p99 toàn dịch vụ hoặc tính tỷ lệ đạt Latency SLO linh hoạt ở backend; chỉ cân nhắc `Summary` cho ứng dụng đơn lẻ (singleton) cần độ chính xác phân vị cao ở một vài mốc cố định mà không cần cộng gộp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đọc một histogram HTTP latency có nhãn le để hiểu ý nghĩa bucket tích lũy như thế nào?"
+        knowledge: "Đọc hiểu Bucket tích lũy (Cumulative Histogram): giá trị tại `le=\"0.5\"` bao gồm TẤT CẢ request có thời gian <= 0.5s (tức đã bao gồm cả các bucket `0.1`, `0.25` nhỏ hơn); và giá trị tại `le=\"+Inf\"` luôn bằng đúng `<name>_count`. Số request nằm trong khoảng `(0.25, 0.5]` bằng hiệu `bucket{le=\"0.5\"} - bucket{le=\"0.25\"}`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phát hiện metric có đơn vị không nhất quán khi ứng dụng xuất milliseconds nhưng tên metric biểu thị seconds ra sao?"
+        knowledge: "Kiểm tra lỗi lệch đơn vị metric: đối chiếu tên metric (`_seconds`, `_bytes`) với giá trị thực tế thu được tại `/metrics` (ví dụ `http_request_duration_seconds_sum / _count` ra `250` thay vì `0.25` nghĩa là app đang ghi milliseconds vào metric mang tên seconds); cần sửa ngay ở instrumentation để không làm hỏng các truy vấn chuẩn và alert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế metric theo kết quả thành công, thất bại và loại thao tác mà không ghi dữ liệu cá nhân vào labels như thế nào?"
+        knowledge: "Thiết kế nhãn nghiệp vụ an toàn: chỉ dùng các nhãn phân loại có tập giá trị hữu hạn (`operation=\"create_order\"`, `outcome=\"success\"|\"business_error\"|\"system_error\"`, `error_type`); tuyệt đối không gắn `user_id`, `email`, `order_id` hoặc thông điệp lỗi tự do vào labels."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xử lý metric trả NaN, Inf hoặc dữ liệu không hợp lệ từ một exporter bằng những kiểm tra nào?"
+        knowledge: "Xử lý giá trị đặc biệt (`NaN`, `+Inf`, `-Inf`) từ Exporter: `+Inf` thường xuất hiện bình thường ở nhãn `le=\"+Inf\"` của histogram hoặc phép chia cho 0 trong PromQL; còn `NaN` trong dữ liệu scrape (lỗi chia 0 ở exporter/gauge) làm hỏng phép tính tổng hợp `sum`/`avg`—cần kiểm tra trực tiếp `/metrics` của exporter và dùng lọc/sửa ở nguồn exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Truy vấn PromQL cơ bản, hàm tổng hợp và phân tích theo thời gian"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích các kiểu dữ liệu instant vector, range vector, scalar và string trong PromQL như thế nào?"
+        knowledge: "Bốn kiểu dữ liệu của PromQL: `Instant Vector` (tập time series, mỗi series có đúng 1 sample tại thời điểm đánh giá), `Range Vector` (tập time series, mỗi series chứa mảng nhiều sample trong khoảng `[duration]`), `Scalar` (một giá trị số thực đơn lẻ không nhãn) và `String` (chuỗi tĩnh ít dùng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt instant query và range query khi vẽ biểu đồ hoặc kiểm tra giá trị tại một thời điểm ra sao?"
+        knowledge: "Phân biệt Instant Query (`/api/v1/query`—đánh giá biểu thức tại một mốc thời gian `time` duy nhất, dùng cho bảng Stat, Table hoặc đánh giá Alert) với Range Query (`/api/v1/query_range`—chạy biểu thức theo từng bước `step` từ `start` đến `end` để vẽ đường biểu đồ theo thời gian)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ viết một truy vấn PromQL chọn các series của một metric theo label service và environment như thế nào?"
+        knowledge: "Cú pháp bộ chọn (Vector Selector) chuẩn: `http_requests_total{service=\"order-api\", env=\"prod\"}`; lọc càng cụ thể theo các nhãn chính (`job`, `service`, `env`, `namespace`) ngay trong selector càng giúp TSDB khoanh vùng ít series và trả kết quả nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh bộ lọc nhãn chính xác và regex trong PromQL về kết quả và chi phí truy vấn như thế nào?"
+        knowledge: "So sánh bộ lọc chính xác (`=`, `!=`) và Regex (`=~`, `!~`): matcher `=` tra cứu trực tiếp bảng chỉ mục đảo ngược của TSDB rất nhanh; regex `=~` phải quét khớp mẫu trên toàn bộ tập giá trị của nhãn đó (đặc biệt chậm nếu dùng mẫu mở đầu rộng như `.*foo.*` trên nhãn nhiều giá trị)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt selector không khớp series nào với giá trị sample bằng không trong một truy vấn PromQL ra sao?"
+        knowledge: "Phân biệt Empty Vector vs Sample có giá trị 0: selector không khớp chuỗi nào (hoặc chuỗi chưa từng được khởi tạo/đã stale) trả về empty result `{}` (không vẽ điểm trên đồ thị, không tham gia phép chia/so sánh); một series đang hoạt động có giá trị `0` vẫn xuất hiện bình thường với sample `0`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng sum, avg, min, max và count để tổng hợp metrics giữa nhiều instance như thế nào?"
+        knowledge: "Ý nghĩa các Aggregation Operators: `sum` (cộng tổng thông lượng/lỗi/RAM toàn dịch vụ), `avg` (giá trị trung bình giữa các instance), `max`/`min` (tìm instance chịu tải cao nhất/thấp nhất không bị trung bình làm phẳng) và `count` (đếm số lượng series/instance thỏa điều kiện)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế truy vấn sum by để giữ nhãn service nhưng bỏ nhãn pod trong đồ thị lưu lượng như thế nào?"
+        knowledge: "Cú pháp `sum by (service) (rate(http_requests_total[5m]))`: gom toàn bộ series có cùng giá trị nhãn `service`, loại bỏ `pod`, `instance` và mọi nhãn khác không nằm trong danh sách `by(...)`, trả về một đường tổng hợp duy nhất cho mỗi dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt sum by và sum without khi muốn kiểm soát các nhãn còn lại của kết quả ra sao?"
+        knowledge: "Chọn `by(...)` hay `without(...)`: `by (service, env)` liệt kê các nhãn MUỐN GIỮ (an toàn khi nguồn phát sinh thêm nhãn mới không mong muốn); `without (pod, instance)` liệt kê các nhãn MUỐN BỎ (tiện lợi khi muốn giữ toàn bộ các nhãn ngữ cảnh khác như `method`, `status`, `handler`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ sử dụng rate cho counter HTTP requests để tính request mỗi giây trên cửa sổ thời gian phù hợp như thế nào?"
+        knowledge: "Đo RPS chuẩn từ Counter: `sum by (service) (rate(http_requests_total[5m]))`; kết quả có đơn vị là requests/second, trong đó cửa sổ `[5m]` phải đạt tối thiểu 4x `scrape_interval` (ví dụ scrape 15s -> tối thiểu `[1m]`, thông dụng `[5m]`) để đảm bảo đủ mẫu và mượt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt rate và irate khi phân tích xu hướng dài hạn so với biến động ngắn của counter ra sao?"
+        knowledge: "So sánh `rate()` và `irate()`: `rate()` tính tốc độ trung bình trên toàn bộ các mẫu trong cửa sổ (ổn định, không bị nhảy loạn, bắt buộc dùng cho alerting rule và xu hướng); `irate()` chỉ tính tốc độ tức thời giữa 2 mẫu cuối cùng trong cửa sổ (bắt rất nhạy microburst trên đồ thị zoom cận, nhưng bỏ qua mọi biến động trước 2 mẫu cuối và dễ gây nhiễu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chọn increase hay rate khi báo cáo tổng số sự kiện và tốc độ sự kiện trong một cửa sổ thời gian ra sao?"
+        knowledge: "Chọn `increase()` hay `rate()`: `increase(metric[1h])` trả về tổng số sự kiện tăng thêm trong đúng 1 giờ (thực chất bằng `rate * 3600` giây, hữu ích khi báo cáo \"có bao nhiêu lỗi trong 1h qua\"); `rate()` chuẩn hóa về đơn vị/giây nên dễ so sánh giữa các cửa sổ thời gian khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý việc rate trả kết quả nhiễu khi cửa sổ truy vấn chứa quá ít sample ra sao?"
+        knowledge: "Khắc phục nhiễu `rate()` khi ít mẫu: tăng độ dài range vector (`[1m]` -> `[5m]` hoặc dùng `$__rate_interval` trong Grafana vốn tự động tính `max(step + scrape_interval, 4 * scrape_interval)`), đảm bảo luôn có nhiều hơn 2 mẫu ngay cả khi bị lỡ một lần scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt delta, idelta và deriv trên gauge với rate trên counter qua các tình huống đo khác nhau như thế nào?"
+        knowledge: "Hàm trên Gauge (`delta`, `idelta`, `deriv`) vs Counter (`rate`): `rate` dành riêng cho Counter vì tự bù counter reset (không bao giờ âm); `delta`/`idelta` tính hiệu số thuần túy `cuối - đầu` của Gauge (có thể âm khi RAM/queue giảm); `deriv` dùng hồi quy tuyến tính tính tốc độ thay đổi mỗi giây của Gauge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định một counter bị reset dựa trên truy vấn và phân biệt với việc target bị thay thế ra sao?"
+        knowledge: "Phát hiện Counter Reset vs Target Replacement: dùng `resets(counter[1h]) > 0` trên cùng nhãn `instance`/`pod` để đếm số lần bộ đếm giảm giá trị (tiến trình restart giữ nguyên nhãn); còn khi Pod bị thay mới trong K8s, nhãn `pod` đổi tên tạo series hoàn toàn mới chứ `resets()` trên chuỗi cũ không tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ dùng histogram_quantile với sum by le và nhãn dịch vụ để ước lượng p95 latency như thế nào?"
+        knowledge: "Công thức chuẩn tính p95 Latency toàn dịch vụ: `histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m])))`; ba nguyên tắc bắt buộc: (1) `rate()` trước `sum()`, (2) luôn giữ `le` trong `sum by`, (3) không lấy trung bình trực tiếp kết quả quantile."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ tính tỷ lệ request vượt ngưỡng SLO bằng histogram bucket và tổng count như thế nào?"
+        knowledge: "Tính tỷ lệ Request đạt/vượt ngưỡng SLO từ Histogram: `1 - (sum by (service) (rate(http_request_duration_seconds_bucket{le=\"0.3\"}[5m])) / sum by (service) (rate(http_request_duration_seconds_count[5m])))`; đây là phép tính chính xác tuyệt đối không chịu sai số nội suy của `histogram_quantile`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ đánh giá sai số quantile của histogram khi các bucket quá rộng quanh ngưỡng quan trọng như thế nào?"
+        knowledge: "Sai số nội suy tuyến tính của `histogram_quantile`: PromQL giả định các mẫu phân bố ĐỀU bên trong bucket chứa phân vị cần tìm; nếu có khoảng bucket quá rộng (ví dụ từ 0.5s nhảy thẳng lên 5.0s) và p95 rơi vào giữa khoảng đó, giá trị p95 ước lượng có thể lệch vài giây so với thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ sử dụng avg_over_time, max_over_time và min_over_time để tìm hiện tượng spike ngắn trên gauge ra sao?"
+        knowledge: "Bắt gai ngắn (Microburst) trên Gauge bằng Range Functions: `avg_over_time` làm phẳng mất đỉnh nhọn khi nhìn khoảng thời gian dài; `max_over_time(gauge[5m])` giúp phát hiện đỉnh sử dụng CPU/queue cao nhất từng xảy ra giữa các bước vẽ đồ thị; `min_over_time` kiểm tra mức nền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ sử dụng count_over_time và changes để phân biệt số sample với số lần giá trị thay đổi trong một khoảng thời gian ra sao?"
+        knowledge: "Phân biệt `count_over_time(v[window])` (đếm tổng số lượng sample đã được scrape trong cửa sổ—dùng để kiểm tra thiếu mẫu/scrape gap) với `changes(v[window])` (đếm số lần giá trị của gauge thay đổi khác với mẫu liền trước—dùng để bắt hiện tượng dao động trạng thái/flapping)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ phân biệt phép tính trung bình theo thời gian trên một series với trung bình giữa nhiều instance tại cùng thời điểm như thế nào?"
+        knowledge: "Phân biệt `*_over_time` (tổng hợp theo chiều THỜI GIAN trên TỪNG series riêng lẻ) với Aggregation Operators `avg`/`sum` (tổng hợp theo chiều KHÔNG GIAN qua nhiều series tại CÙNG một thời điểm); thường kết hợp cả hai theo đúng thứ tự ngữ nghĩa (ví dụ `avg(avg_over_time(...))` vs `avg_over_time(...)`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ dùng offset để so sánh metric hiện tại với cùng thời điểm ngày trước hoặc tuần trước như thế nào?"
+        knowledge: "So sánh lịch sử bằng `offset`: viết `sum(rate(http_requests_total[5m])) / sum(rate(http_requests_total[5m] offset 1w))` (hoặc trừ nhau) để phát hiện lưu lượng hiện tại tăng/giảm bất thường so với cùng giờ hôm qua (`1d`) hoặc tuần trước (`1w`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ đánh giá giới hạn của phép so sánh offset khi tải theo mùa hoặc số instance thay đổi ra sao?"
+        knowledge: "Giới hạn của phép so sánh `offset`: dễ sai lệch vào các ngày lễ/sự kiện đặc biệt không theo tuần thường, hoặc khi hệ thống vừa deploy/thay đổi cấu trúc nhãn; ngoài ra nếu truy vấn theo từng `instance`/`pod` mà pod đã thay mới sau 1 tuần thì hai vế sẽ không khớp nhãn (phải `sum by (service)` trước khi đối chiếu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ lựa chọn subquery khi cần dùng kết quả tính rate làm đầu vào cho hàm theo thời gian ra sao?"
+        knowledge: "Cú pháp và ứng dụng Subquery (`<instant_expr>[<range>:<step>]`): cho phép dùng đầu ra của một hàm instant (như `rate`) làm chuỗi đầu vào cho hàm range (như `max_over_time(rate(http_requests_total[5m])[1h:1m])`) để tìm đỉnh RPS trong 1 giờ qua; lưu ý tốn CPU hơn và nên chuyển thành recording rule nếu dùng thường xuyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Vector matching, xử lý dữ liệu thiếu và ngữ nghĩa đánh giá PromQL"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt các toán tử so sánh dùng để lọc vector với toán tử có bool modifier trong PromQL như thế nào?"
+        knowledge: "Toán tử so sánh trong PromQL (`==`, `!=`, `>`, `<`, `>=`, `<=`): mặc định hoạt động ở chế độ lọc (filter)—chỉ giữ lại các series thỏa điều kiện kèm giá trị gốc; khi thêm từ khóa `bool` (như `up == bool 1`), kết quả giữ toàn bộ series và biến giá trị thành `1` (đúng) hoặc `0` (sai), rất hữu ích để đếm hoặc tính tỷ lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý việc cộng hoặc chia hai vector có tập labels khác nhau bằng quy tắc vector matching như thế nào?"
+        knowledge: "Quy tắc One-to-One Vector Matching mặc định: khi thực hiện phép toán nhị phân (`+`, `-`, `/`, `*`) giữa vector trái và phải, Prometheus tìm từng cặp có TẬP NHÃN GIỐNG HỆT NHAU (trừ `__name__`); phần tử nào không tìm thấy cặp tương ứng ở vế kia sẽ bị loại bỏ khỏi kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích on và ignoring giúp chọn nhãn ghép cặp khi kết hợp hai metric như thế nào?"
+        knowledge: "Kiểm soát nhãn ghép cặp với `on(...)` và `ignoring(...)`: `on(service, instance)` ép phép toán chỉ so khớp trên đúng các nhãn liệt kê (bỏ qua mọi nhãn khác); `ignoring(status, code)` khớp trên tất cả nhãn ngoại trừ danh sách bị bỏ qua—rất cần thiết khi chia hai metric có một vài nhãn khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định khi nào dùng group_left hoặc group_right cho phép ghép nhiều-một mà không tạo kết quả sai ra sao?"
+        knowledge: "Phép ghép Nhiều-Một (Many-to-One / One-to-Many) với `group_left` và `group_right`: dùng khi một vế có nhiều series tương ứng với một series ở vế kia (ví dụ nhân `container_cpu_usage` theo nhiều container với thông tin metadata `kube_pod_labels`, hoặc chia số lỗi theo từng `status` cho tổng request theo `service`); `group_left(extra_label)` giữ tập nhãn vế trái và lấy thêm nhãn phụ từ vế phải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra lỗi many-to-many matching not allowed trong PromQL bằng cách phân tích nhãn và số series như thế nào?"
+        knowledge: "Gỡ lỗi `found duplicate series for the match group ... many-to-many matching not allowed`: nghĩa là sau khi áp dụng `on`/`ignoring`, CẢ hai vế đều có từ 2 series trở lên mang cùng khóa ghép cặp (thường do quên lọc `job`/`container` hoặc quên `sum by` ở vế \"một\"); kiểm tra từng vế riêng lẻ với cùng bộ nhãn để tìm nhãn dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng or, and và unless để kết hợp hoặc loại trừ tập series trong những tình huống chẩn đoán nào?"
+        knowledge: "Ứng dụng chẩn đoán của `and`, `or`, `unless`: `A and B` giữ các series của A thỏa thêm điều kiện ở B (ví dụ tỷ lệ lỗi cao VÀ RPS > 10); `A unless B` loại bỏ khỏi A các series đang có mặt ở B (ví dụ cảnh báo lỗi trừ các pod đang nằm trong danh sách bảo trì); `A or B` điền giá trị dự phòng khi vế A rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tính tỷ lệ HTTP 5xx trên tổng request mà vẫn giữ đúng nhãn của từng service như thế nào?"
+        knowledge: "Công thức chuẩn tính tỷ lệ HTTP 5xx theo Service: `sum by (service) (rate(http_requests_total{status=~\"5..\"}[5m])) / sum by (service) (rate(http_requests_total[5m]))`; vì cả tử số và mẫu số đều dùng `sum by (service)` nên tập nhãn hai vế khớp hoàn toàn 1-1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tránh phép chia tạo giá trị không xác định khi mẫu số có thể bằng không bằng chiến lược truy vấn nào?"
+        knowledge: "Tránh giá trị `NaN`/`+Inf` hoặc nhiễu khi mẫu số bằng 0: trong PromQL `0 / 0 = NaN`; cách khắc phục chuẩn là thêm điều kiện mẫu số dương bằng `(tử_số / (mẫu_số > 0))` hoặc `... and (mẫu_số > threshold)` để loại bỏ các endpoint chưa có traffic thay vì chia cho 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ sử dụng label_replace hoặc label_join để xử lý sự khác biệt nhãn giữa các exporter như thế nào?"
+        knowledge: "Chuẩn hóa nhãn khác biệt giữa các Exporter bằng `label_replace` và `label_join`: dùng `label_replace` trích xuất phần tử bằng regex (ví dụ tách bỏ `:port` khỏi `instance` để join với `node_exporter` qua tên host), và `label_join` nối nhiều nhãn thành một nhãn chung phục vụ vector matching."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế truy vấn phát hiện sự thiếu vắng một metric bằng absent hoặc absent_over_time ra sao?"
+        knowledge: "Phát hiện thiếu metric bằng `absent(v)` và `absent_over_time(v[window])`: trả về một sample giá trị `1` (mang các nhãn so khớp `=` trong selector) khi không có series nào tồn tại; `absent_over_time` nghiêm ngặt hơn—chỉ báo `1` khi KHÔNG có bất kỳ sample nào xuất hiện trong suốt toàn bộ khoảng thời gian `[window]`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt việc không có sample mới do target down với service thực sự có lưu lượng bằng không như thế nào?"
+        knowledge: "Phân biệt Target Down vs Zero Traffic: kiểm tra `up == 0` (hoặc `absent(up{job=...})`) để biết target có mất kết nối/không scrape được hay không; nếu `up == 1` ổn định và `rate(http_requests_total[5m]) == 0` thì đích thực dịch vụ khỏe nhưng không có request đi vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ chọn bước thời gian query_range để cân bằng độ chi tiết với chi phí và khả năng đọc đồ thị như thế nào?"
+        knowledge: "Chọn bước `step` trong Range Query (`/api/v1/query_range`): `step` quá nhỏ (ví dụ 1s trên khoảng 7 ngày) sinh ra hàng trăm nghìn điểm dữ liệu gây timeout trình duyệt/Prometheus; `step` quá lớn (ví dụ 1h) có thể bỏ sót gai biến động nếu không dùng hàm range phù hợp (`max_over_time` hoặc `rate[step]`); nên giữ số điểm trên biểu đồ khoảng 300-1200 điểm theo độ rộng pixel màn hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân tích tác động của lookback delta và staleness markers đến kết quả truy vấn tại một thời điểm ra sao?"
+        knowledge: "Ảnh hưởng của `lookback delta` (mặc định 5 phút) và Staleness Markers: tại thời điểm `t` của instant query, nếu series không có staleness marker, Prometheus lùi tối đa 5 phút để lấy mẫu gần nhất; do đó nếu `scrape_interval` > 5m (không khuyến nghị) chuỗi sẽ bị đứt đoạn, còn khi có staleness marker chuỗi bị cắt ngay lập tức không đợi đủ 5 phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định sai lệch trong truy vấn khi thay đổi window rate từ một phút lên năm phút bằng phép kiểm chứng nào?"
+        knowledge: "Kiểm chứng tác động khi đổi `rate[1m]` lên `rate[5m]`: vẽ đồng thời hai biểu đồ trên Grafana trong một đợt spike ngắn thực tế; `[1m]` giữ đỉnh cao và phản ứng nhanh nhưng dễ nhiễu và hay rỗng nếu mất 1-2 scrape; `[5m]` làm mượt đỉnh xuống 5 lần (nếu spike chỉ dài 1m) nhưng cho tín hiệu ổn định hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra tại sao kết quả truy vấn trong Prometheus expression browser khác đồ thị Grafana dù dùng cùng biểu thức ra sao?"
+        knowledge: "Lý do biểu thức giống nhau nhưng Grafana và Prometheus UI ra kết quả khác nhau: kiểm tra khác biệt về `step` (Grafana `Min step` vs Prometheus tự chia), thời gian cửa sổ trong `rate[$__rate_interval]` (biến động theo step của Grafana) vs cố định `[5m]`, `Time range` và timezone, hoặc kiểu hiển thị `Instant` vs `Range`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Recording rules, alerting rules và tích hợp Alertmanager"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích recording rule giúp giảm chi phí truy vấn lặp lại và tạo metric dẫn xuất như thế nào?"
+        knowledge: "Vai trò của Recording Rule: đánh giá trước các biểu thức PromQL nặng (như `sum(rate(..._bucket[5m]))` trên hàng nghìn pod) theo chu kỳ nền và ghi kết quả thành một time series mới gọn nhẹ trong TSDB, giúp tăng tốc độ load dashboard nhiều người dùng và tránh timeout khi đánh giá alert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những tiêu chí về độ phức tạp, tần suất truy vấn và chi phí nào giúp bạn quyết định tạo recording rule?"
+        knowledge: "Tiêu chí quyết định tạo Recording Rule: biểu thức có chi phí quét lớn (nhiều series/buckets/subquery), được lặp lại trên nhiều panel dashboard hoặc nhiều alerting rule, hoặc cần dùng làm dữ liệu đầu vào dài hạn (như recording rule tổng request tốt/tổng cho SLO 30 ngày)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế tên và labels của recording rule để phân biệt metric gốc với metric đã được tổng hợp ra sao?"
+        knowledge: "Quy ước đặt tên và nhãn Recording Rule (`level:metric:operations`, ví dụ `service:http_requests:rate5m`): thể hiện rõ cấp độ tổng hợp, nguồn metric và phép toán đã chạy; luôn giữ lại các nhãn định danh cần thiết (`service`, `env`, `region`) trong `by (...)` và loại bỏ `pod`/`instance` để phân biệt rõ với raw metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức rule files và rule groups theo nhóm ứng dụng hoặc mục tiêu vận hành như thế nào?"
+        knowledge: "Tổ chức Rule Files và Rule Groups: nhóm theo dịch vụ/domain và tính chất (file riêng cho recording rules, alerting rules, SLO rules); đặt các recording rule phụ thuộc theo tầng vào CÙNG một group theo thứ tự từ dưới lên vì Prometheus thực thi tuần tự từng rule trong một group."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích evaluation_interval ảnh hưởng đến độ mới của recording rule và thời điểm cảnh báo ra sao?"
+        knowledge: "Tác động của `evaluation_interval`: quyết định tần suất cập nhật mẫu mới của recording rule và tần suất kiểm tra điều kiện alerting rule; recording rule tổng hợp nặng cho báo cáo dài có thể đặt 1m, còn rule cảnh báo sự cố cấp tính cần 15s-30s (nhưng không nhanh hơn `scrape_interval` một cách vô ích)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra tính nhất quán và độ trễ của recording rule phụ thuộc vào kết quả một rule group khác ra sao?"
+        knowledge: "Rủi ro phụ thuộc giữa các Rule Group khác nhau: Prometheus chạy các rule group song song và độc lập nhau; nếu alert rule ở group B đọc metric từ recording rule ở group A, có thể bị trễ 1 chu kỳ đánh giá hoặc lệch pha thời gian—nên đặt chúng vào chung một group theo thứ tự tuần tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra lỗi biểu thức hoặc nhãn của recording rule trước khi triển khai bằng công cụ nào?"
+        knowledge: "Công cụ kiểm tra tĩnh Rule trước khi triển khai: sử dụng `promtool check rules <file.yml>` để xác thực cú pháp YAML, tính hợp lệ của biểu thức PromQL, tên nhãn, trường `for` và cú pháp Go template trong annotations."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tổ chức unit test cho recording rule với dữ liệu giả lập để kiểm tra kết quả tổng hợp như thế nào?"
+        knowledge: "Tổ chức Unit Test cho Recording Rule bằng `promtool test rules`: định nghĩa `input_series` (bao gồm cả dữ liệu tăng đều và counter reset), cấu hình `interval` và `eval_time`, rồi khẳng định chuỗi output trong `exp_samples` khớp đúng tên metric, nhãn và giá trị số tính toán được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt alerting rule với recording rule về điều kiện kích hoạt và dữ liệu kết quả như thế nào?"
+        knowledge: "Phân biệt Recording Rule và Alerting Rule: Recording Rule (`record:`) luôn ghi kết quả thành một time series mới vào TSDB ở mọi chu kỳ; Alerting Rule (`alert:`) kiểm tra biểu thức như điều kiện lọc boolean (chỉ sinh trạng thái cảnh báo `Pending`/`Firing` và ghi chuỗi hệ thống `ALERTS` khi biểu thức trả về ít nhất một series)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế alerting rule dựa trên tỷ lệ lỗi thay vì số lỗi tuyệt đối để tránh báo động sai khi lưu lượng biến đổi ra sao?"
+        knowledge: "Thiết kế Alerting Rule theo Error Ratio thay vì số lỗi tuyệt đối: chia `rate(errors)` cho `rate(total)` để tự co giãn theo lưu lượng giờ cao điểm/thấp điểm; bắt buộc kèm điều kiện lưu lượng tối thiểu (`and rate(total) > min_rps`) để 1-2 request lỗi lúc nửa đêm không báo 100% lỗi giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ sử dụng for trong alerting rule để hạn chế cảnh báo do spike ngắn mà vẫn không phát hiện quá chậm như thế nào?"
+        knowledge: "Tinh chỉnh tham số `for` trong Alerting Rule: yêu cầu điều kiện vi phạm duy trì liên tục suốt khoảng `for` trước khi chuyển sang `Firing`; cân bằng giữa loại bỏ spike ngắn (nhiễu GC/restart/mạng thoáng qua) và độ trễ phát hiện (tối thiểu `scrape + evaluation + for`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích trạng thái inactive, pending và firing của một alert qua chuỗi metric theo thời gian như thế nào?"
+        knowledge: "Vòng đời trạng thái Alert (`Inactive` -> `Pending` -> `Firing`): khi biểu thức không trả kết quả là `Inactive`; lần đầu trả về series là `Pending` (chưa gửi Alertmanager); nếu giữ nguyên liên tục qua hết `for` sẽ chuyển `Firing` (gửi liên tục tới Alertmanager); nếu trở về rỗng giữa lúc `Pending` sẽ reset bộ đếm `for`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lựa chọn keep_firing_for khi cần giảm hiện tượng alert chập chờn trong một sự cố kéo dài ra sao?"
+        knowledge: "Ứng dụng `keep_firing_for` (tính năng từ Prometheus 2.42+): giữ alert tiếp tục ở trạng thái `Firing` thêm một khoảng thời gian sau khi điều kiện hết khớp; hữu ích để ngăn cảnh báo bị resolved rồi firing lại liên tục (flapping) khi lỗi chập chờn hoặc metric mất vài chu kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ tạo cảnh báo target down và phân biệt với cảnh báo ứng dụng còn reachable nhưng không phục vụ request như thế nào?"
+        knowledge: "Phân biệt Alert Hạ tầng (`up == 0` - Target Down) và Alert Khả năng phục vụ (API 5xx/readiness): `up == 0` báo Prometheus không scrape được tiến trình (chết hẳn, mất mạng, sai port); nếu target vẫn `up == 1` nhưng trả lỗi 5xx hoặc mất kết nối DB, cảnh báo ứng dụng/blackbox probe sẽ bắt được tình trạng \"còn sống nhưng không phục vụ được\"."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đặt labels severity, team và service trong alert mà không tạo một alert mới cho mỗi giá trị động ra sao?"
+        knowledge: "Thiết kế Alert Labels chuẩn (`severity`, `team`, `service`, `env`): giữ các nhãn này cố định và có cardinality thấp để Alertmanager nhóm/định tuyến chuẩn; tuyệt đối không gắn các giá trị thay đổi liên tục (như phần trăm hiện tại hay timestamp) vào `labels` vì sẽ liên tục sinh alert mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ sử dụng annotations để đính kèm mô tả, dashboard và runbook cho người trực vận hành như thế nào?"
+        knowledge: "Sử dụng `annotations` cung cấp ngữ cảnh hành động: chèn `summary` ngắn gọn, `description` chi tiết chứa giá trị động qua template `{{ $value }}` và `{{ $labels.* }}`, kèm URL trỏ thẳng tới Grafana dashboard (gắn sẵn biến filter) và tài liệu Runbook hướng dẫn xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ kiểm tra rule phát cảnh báo nhiều lần vì nhãn instance thay đổi sau rollout bằng cách nào?"
+        knowledge: "Tránh nổ lại Alert sau Rolling Deployment: nếu alert được viết ở cấp độ từng `instance`/`pod` mà Pod cũ bị thay bởi Pod mới với nhãn `instance` khác, alert cũ sẽ resolved và alert mới lại firing; với dịch vụ stateless nên tổng hợp ở cấp `service` (hoặc đếm tỷ lệ pod lỗi) để giữ danh tính alert ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ phân biệt chức năng đánh giá alerting rule trong Prometheus và chức năng phân phối cảnh báo của Alertmanager ra sao?"
+        knowledge: "Phân công giữa Prometheus và Alertmanager: Prometheus chịu trách nhiệm đánh giá PromQL, quản lý trạng thái `pending`/`firing` và đẩy danh sách alert firing sang Alertmanager; Alertmanager chịu trách nhiệm khử trùng lặp (HA), nhóm (grouping), ức chế (inhibition), tạm tắt (silence) và định tuyến gửi tới receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ thiết kế nhóm cảnh báo, route, inhibition và silence để giảm nhiễu trong một sự cố dây chuyền như thế nào?"
+        knowledge: "Giảm nhiễu sự cố dây chuyền bằng Alertmanager: dùng `group_by` gộp nhiều alert con cùng service/cluster vào 1 thông báo; dùng `route` phân luồng theo `severity`/`team`; dùng `inhibit_rules` chặn thông báo phụ (như `PodLatencyHigh`) khi cảnh báo gốc (`ClusterDown`/`DatabaseDown`) đang firing; dùng `silences` khi bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định vì sao alert đang firing trong Prometheus nhưng chưa có thông báo tới kênh on-call ra sao?"
+        knowledge: "Gỡ lỗi Alert Firing nhưng On-call không nhận tin: kiểm tra Alertmanager đã nhận được từ Prometheus chưa (`prometheus_notifications_errors_total` / Alertmanager UI) -> kiểm tra có bị `Silence` hoặc `Inhibition` nuốt không -> kiểm tra `amtool config routes test` có khớp đúng receiver không -> kiểm tra `alertmanager_notifications_failed_total` (lỗi webhook/API key)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ thiết kế cảnh báo burn rate cho SLO theo nhiều cửa sổ thời gian để cân bằng phát hiện nhanh và ít false positive như thế nào?"
+        knowledge: "Cảnh báo SLO Multi-Window Multi-Burn-Rate: dùng hai cửa sổ nối `and` (cửa sổ dài đảm bảo tiêu thụ đáng kể error budget, cửa sổ ngắn = 1/12 cửa sổ dài đảm bảo lỗi vẫn đang xảy ra ở hiện tại); chia tầng tốc độ đốt cao (như 14.4x trên `1h` & `5m` để page khẩn cấp) và tốc độ đốt thấp (1x-3x trên `3d` & `6h` để tạo ticket)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ kiểm thử alerting rules bằng các sample đại diện cho trạng thái bình thường, lỗi ngắn và lỗi kéo dài ra sao?"
+        knowledge: "Kiểm thử toàn diện Alerting Rule với `promtool test rules`: viết các test case cho 3 kịch bản tối thiểu—(1) tín hiệu bình thường dưới ngưỡng (0 alert), (2) gai lỗi ngắn hơn `for` (vẫn 0 alert firing), và (3) lỗi kéo dài qua `for` (firing đúng thời điểm, đúng labels và rendered annotations)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ quản lý phiên bản của rule và kiểm tra thay đổi trong CI trước khi reload Prometheus như thế nào?"
+        knowledge: "Quản lý Rule qua GitOps & CI/CD: lưu rule trong Git kèm `CODEOWNERS`, chạy `promtool check rules` + `promtool test rules` trong CI cho mọi PR, triển khai reload qua `POST /-/reload` hoặc Operator, và giám sát `prometheus_config_last_reload_successful` để chắc chắn không nạp cấu hình lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Cấu trúc lưu trữ TSDB, retention và cơ chế compaction"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cấu trúc TSDB của Prometheus gồm head block, WAL và các block lưu trên đĩa ra sao?"
+        knowledge: "Kiến trúc lưu trữ TSDB của Prometheus: gồm `Head Block` trong RAM (lưu các series đang hoạt động và dữ liệu mới nhất khoảng 2 giờ), `WAL` (Write-Ahead Log trên đĩa ghi tuần tự bảo vệ dữ liệu trong Head trước sự cố crash), và các `Persisted Blocks` bất biến (thư mục ULID mỗi block chứa chunks dữ liệu nén, index và meta.json)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả quá trình một sample mới được ghi vào head và WAL rồi trở thành dữ liệu của block như thế nào?"
+        knowledge: "Luồng ghi một Sample trong TSDB: sample mới được ghi đồng thời vào bộ đệm `Head Block` trong RAM (theo từng chunk nén XOR/Gorilla) và ghi nối tiếp vào `WAL` trên đĩa; định kỳ (mỗi 2 giờ), dữ liệu cũ trong Head được đóng gói (flush/cut) thành một immutable block trên đĩa và dọn bớt phần WAL cũ qua checkpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá vai trò của WAL trong khôi phục sau restart và các giới hạn của bảo đảm dữ liệu ra sao?"
+        knowledge: "Vai trò và giới hạn của WAL: khi Prometheus crash hoặc restart, TSDB đọc lại các đoạn WAL và checkpoint để khôi phục chính xác trạng thái `Head Block` vào RAM (quá trình WAL replay); tuy nhiên WAL không thay thế backup dài hạn nếu hỏng ổ đĩa vật lý và WAL replay kéo dài thời gian khởi động lại nếu Head có quá nhiều active series."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt retention theo thời gian và retention theo dung lượng khi quản lý ổ đĩa Prometheus như thế nào?"
+        knowledge: "Phân biệt hai tham số Retention: `--storage.tsdb.retention.time` (mặc định 15d—xóa block có thời gian kết thúc cũ hơn ngưỡng) và `--storage.tsdb.retention.size` (xóa block cũ nhất trước khi tổng dung lượng TSDB vượt ngưỡng bytes); khi cấu hình cả hai, điều kiện nào chạm trước sẽ kích hoạt xóa trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ ước lượng dung lượng TSDB từ samples per second, số series và thời gian lưu giữ như thế nào?"
+        knowledge: "Ước lượng dung lượng đĩa TSDB: `Disk_Bytes ≈ Ingest_Samples_Per_Second x Bytes_Per_Sample (thường ~1-2 bytes sau nén) x Retention_Seconds + WAL_Size + Compaction_Headroom`; cần cộng thêm khoảng 20-30% không gian trống tạm thời cho quá trình gộp block (compaction) và WAL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá tác động của churn time series do Pod thay đổi hoặc labels động đến bộ nhớ và WAL ra sao?"
+        knowledge: "Tác động của Series Churn (thay đổi Pod IP/tên liên tục): dù tổng số target không đổi, mỗi lần Pod mới lên tạo bộ series hoàn toàn mới khiến `Head Block` phải giữ đồng thời cả series mới lẫn series cũ (tới khi hết cửa sổ 2h), làm tăng vọt bộ nhớ RAM, phình to file WAL và làm chậm cả WAL replay lẫn inverted index lookup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định dấu hiệu memory pressure tăng vì active series nhiều chứ không phải vì số target tăng như thế nào?"
+        knowledge: "Phân biệt áp lực RAM do Active Series vs Target Count: theo dõi `prometheus_tsdb_head_series` (tổng chuỗi đang mở trong Head—yếu tố tiêu tốn RAM chính, mỗi series tốn vài KB RAM) và `prometheus_tsdb_head_series_created_total` (tốc độ sinh chuỗi mới/churn) đối chiếu với `prometheus_sd_discovered_targets`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích compaction và retention xóa block cũ theo vòng đời dữ liệu như thế nào?"
+        knowledge: "Cơ chế Compaction và Retention trên Blocks: định kỳ tiến trình compactor gộp nhiều block nhỏ (2h) thành các block lớn hơn (như 6h, 18h, nhiều ngày) để tối ưu index và giảm số file mở, đồng thời xóa hoàn toàn các block đã vượt quá ngưỡng thời gian hoặc dung lượng retention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra các nguyên nhân khiến Prometheus sử dụng nhiều CPU khi thực hiện compaction hoặc truy vấn lớn ra sao?"
+        knowledge: "Nguyên nhân CPU tăng vọt khi Compaction hoặc Query lớn: compaction phải giải nén, sắp xếp lại chỉ mục inverted index và nén lại hàng triệu series (tốn nhiều CPU và disk I/O); truy vấn phạm vi dài quét qua nhiều block kèm regex nặng trên nhãn cardinality cao cũng đẩy CPU và bộ nhớ query engine lên trần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt số series đang hoạt động với tổng số series từng tồn tại trong khoảng retention như thế nào?"
+        knowledge: "Phân biệt Active Series và Total Series trong kỳ Retention: tại một thời điểm `Head` chỉ giữ các `active series` đang được scrape gần đây (~2h); nhưng trong 15 ngày retention, nếu mỗi ngày rollout tạo bộ Pod mới, tổng số chuỗi từng tồn tại nằm rải rác trên các block đĩa có thể lớn hơn gấp hàng chục lần, làm chậm các truy vấn dài ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ nhận biết tình huống ổ đĩa gần đầy có nguy cơ làm scrape, ghi dữ liệu hoặc truy vấn thất bại ra sao?"
+        knowledge: "Rủi ro khi ổ đĩa TSDB sắp đầy: compaction cần thêm dung lượng tạm để ghi block mới trước khi xóa block cũ; nếu đĩa chạm 95-100%, compaction thất bại, WAL không ghi được làm dừng scrape, hoặc Prometheus bị crash liên tục khi WAL replay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định quy trình snapshot TSDB phục vụ backup và các lưu ý về tính nhất quán như thế nào?"
+        knowledge: "Quy trình Backup an toàn bằng TSDB Snapshot API (`POST /api/v1/admin/tsdb/snapshot`, cần bật `--web.enable-admin-api`): Prometheus tạo hard-link nhất quán của toàn bộ các block trên đĩa vào thư mục `snapshots/` mà không làm gián đoạn luồng ghi (không copy trực tiếp thư mục `/data` đang chạy dễ gây hỏng WAL/index)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt khôi phục từ snapshot với kỳ vọng có đủ mọi sample mới phát sinh sau snapshot ra sao?"
+        knowledge: "Giới hạn RPO của TSDB Snapshot: snapshot chỉ đóng băng dữ liệu các block và dữ liệu đã checkpoint/flush tới thời điểm gọi API (hoặc có thể chọn bỏ qua head nếu `skip_head=true`); mọi sample mới phát sinh sau thời điểm chụp snapshot cho tới lúc sự cố sẽ không có trong bản khôi phục trừ khi có bản HA hoặc Remote Write."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Mở rộng Prometheus, High Availability, Remote Write và Exporters"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh Prometheus federation và remote write theo mục tiêu tổng hợp, lưu trữ dài hạn và khả năng truy vấn như thế nào?"
+        knowledge: "So sánh Federation và Remote Write: `Federation` (một Prometheus cấp cao định kỳ scrape `/federate` của Prometheus cấp dưới để lấy các metric đã tổng hợp qua recording rule—phù hợp gom chỉ số tổng quan đa cụm); `Remote Write` đẩy liên tục luồng mẫu thô từ WAL sang kho lưu trữ dài hạn phân tán (Thanos/Mimir/Cortex/VictoriaMetrics) ngay khi scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn kiến trúc nhiều Prometheus độc lập theo cluster so với một Prometheus tập trung dựa trên yêu cầu nào?"
+        knowledge: "Lựa chọn nhiều Prometheus theo Cluster (Sharded/Federated) vs một Prometheus tập trung khổng lồ: đặt Prometheus cục bộ gần workload trong từng cluster/AZ giảm rủi ro mất mạng WAN làm mất giám sát, giới hạn bán kính ảnh hưởng và tránh vượt trần RAM/CPU của một tiến trình đơn; dùng tầng truy vấn tập trung (Thanos Querier/Mimir) để gộp góc nhìn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế high availability với hai Prometheus scrape cùng target mà vẫn kiểm soát dữ liệu trùng khi tập hợp ra sao?"
+        knowledge: "Kiến trúc High Availability (HA) cặp Prometheus: triển khai 2 replica Prometheus cấu hình giống hệt nhau cùng scrape chung một tập target (gắn `external_labels` khác nhau ở nhãn `replica: A|B`); Alertmanager tự động khử trùng lặp (khi xóa nhãn replica qua `alert_relabel_configs`), còn tầng đọc dài hạn (Thanos/Mimir) thực hiện deduplication dựa trên nhãn replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá giới hạn của Prometheus local TSDB khi cần truy vấn dữ liệu nhiều tháng hoặc nhiều vùng như thế nào?"
+        knowledge: "Giới hạn của Local TSDB đơn lẻ: không thể mở rộng dung lượng theo chiều ngang trên một cụm duy nhất, thời gian lưu trữ bị trói vào đĩa cục bộ (thường chỉ 15-30 ngày), và không có giao diện truy vấn hợp nhất xuyên suốt nhiều cluster/region khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn giải pháp remote storage phù hợp khi cần retention dài hạn và khả năng truy vấn xuyên cluster bằng tiêu chí nào?"
+        knowledge: "Tiêu chí chọn giải pháp Remote Storage dài hạn (Thanos, Grafana Mimir, Cortex, VictoriaMetrics): nhu cầu thời gian lưu trữ (nhiều tháng/năm trên Object Storage S3), tốc độ truy vấn dữ liệu lịch sử (downsampling/compaction), hỗ trợ khử trùng lặp HA, tính đa thuê bao (multi-tenancy) và chi phí vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt remote write queue, shard và retry khi đường truyền tới hệ thống lưu trữ ngoài bị chậm như thế nào?"
+        knowledge: "Cơ chế nội bộ của Remote Write (WAL Watcher, Shards, Queue, Retry): thành phần remote write đọc liên tục từ WAL, chia các series theo hash vào nhiều `shards` song song, gom batch vào bộ đệm queue và gửi HTTP POST (Snappy-compressed protobuf); nếu đích chậm hoặc trả 5xx/429, nó tự backoff retry và tăng/giảm số shard động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ nhận biết remote write backlog và nguy cơ mất sample sau khoảng lỗi kéo dài bằng metric nào?"
+        knowledge: "Giám sát Remote Write Backlog bằng metric nội bộ: theo dõi `prometheus_remote_storage_highest_timestamp_in_seconds - prometheus_remote_storage_queue_highest_sent_timestamp_seconds` (độ trễ gửi), `prometheus_remote_storage_samples_pending`, `samples_retried_total` và `samples_dropped_total` (cảnh báo mất dữ liệu nếu WAL bị quay vòng đè mất trước khi gửi kịp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá tác động của remote write đến CPU, bộ nhớ, băng thông và chi phí của Prometheus ra sao?"
+        knowledge: "Chi phí tài nguyên của Remote Write: ngoài scrape thông thường, Prometheus phải giữ thêm hàng đợi mẫu trong RAM, tốn thêm CPU nén Snappy/protobuf, tốn băng thông egress mạng liên tục ra kho ngoài (đặc biệt đắt nếu gửi xuyên region/cloud) và tăng tải đọc WAL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ sử dụng external labels để phân biệt cluster, region hoặc replica trong hệ thống nhiều Prometheus như thế nào?"
+        knowledge: "Vai trò của `external_labels`: gắn tự động các nhãn nhận diện toàn cục (`cluster`, `region`, `env`, `prometheus_replica`) khi Prometheus gửi dữ liệu ra ngoài qua Remote Write, Federation hoặc Alertmanager, giúp phân biệt dữ liệu cùng tên metric đến từ các cụm khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn Pushgateway cho một batch job ngắn hạn và xác định rủi ro stale metrics sau khi job hoàn thành ra sao?"
+        knowledge: "Dùng `Pushgateway` cho Batch Job ngắn hạn và rủi ro Stale Metrics: job chạy xong trong vài giây không kịp đợi Prometheus scrape nên đẩy kết quả tới Pushgateway để Prometheus scrape sau; rủi ro là Pushgateway lưu mãi giá trị cuối cùng cho đến khi bị xóa bằng tay hoặc API, khiến Prometheus liên tục scrape lại số liệu cũ (stale) tưởng như mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích nguy cơ mất thông tin tình trạng hoạt động và lưu lại metric cũ khi dùng Pushgateway cho ứng dụng chạy lâu dài ra sao?"
+        knowledge: "Lý do KHÔNG dùng Pushgateway cho ứng dụng chạy dài: Pushgateway trở thành điểm lỗi đơn lẻ (SPOF) và nút thắt cổ chai, làm mất hoàn toàn cơ chế kiểm tra sống chết tự động `up == 0` của từng instance ứng dụng (vì `up` lúc này chỉ phản ánh Pushgateway còn sống) và tiếp tục phát số liệu cũ sau khi app chết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế phát hiện job chạy thất bại khi batch job không đẩy được metric hoàn thành như thế nào?"
+        knowledge: "Giám sát Batch Job thất bại khi không đẩy được metric: yêu cầu job đẩy gauge timestamp thành công gần nhất (`job_last_success_timestamp_seconds`) khi kết thúc êm; viết alert `time() - job_last_success_timestamp_seconds > max_expected_interval` (có thể kết hợp kiểm tra job failure counter hoặc trạng thái CronJob từ `kube-state-metrics`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ chọn node_exporter, blackbox_exporter hoặc ứng dụng tự instrument khi cần đo hạ tầng và tính sẵn sàng dịch vụ ra sao?"
+        knowledge: "Phân công giữa Exporters và App Instrumentation: dùng `node_exporter` đo hệ điều hành/phần cứng (CPU, meminfo, filesystem, netdev), `blackbox_exporter` đo khả năng kết nối từ ngoài vào qua mạng, exporter chuyên dụng (Postgres/Redis/Kafka) cho hệ thống bên thứ ba, và tự instrument trực tiếp trong mã ứng dụng cho logic nghiệp vụ và độ trễ API nội tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt đo ứng dụng từ bên trong với black-box probe từ bên ngoài về khả năng phát hiện lỗi như thế nào?"
+        knowledge: "So sánh White-box Monitoring (metric từ bên trong app) vs Black-box Probing (`blackbox_exporter` từ bên ngoài): White-box thấy rõ nguyên nhân bên trong (GC, pool, exception), nhưng hoàn toàn mù nếu DNS lỗi, Load Balancer sập, TLS cert hết hạn hoặc tường lửa chặn kết nối trước khi request chạm được tới app—đó là lúc cần Black-box probe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ sử dụng blackbox exporter để kiểm tra DNS, TCP, HTTP hoặc TLS và phân tích metric kết quả ra sao?"
+        knowledge: "Khai thác `blackbox_exporter`: cấu hình module kiểm tra `http_2xx`, `tcp_connect`, `dns`, `icmp`; phân tích các metric trả về như `probe_success` (1/0), `probe_duration_seconds` (tách nhỏ từng pha DNS, connect, TLS, processing qua `probe_http_duration_seconds`), `probe_http_status_code` và `probe_ssl_earliest_cert_expiry` (cảnh báo trước khi hết hạn chứng chỉ TLS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định giới hạn của việc dùng exporter trung gian khi dữ liệu nguồn bị lỗi hoặc tốc độ lấy mẫu khác scrape interval như thế nào?"
+        knowledge: "Giới hạn của Exporter trung gian (như DB/CloudWatch/SNMP exporter): exporter chỉ là cầu nối dịch giao thức nên có thể gặp timeout khi truy vấn nguồn chậm, làm sai lệch góc nhìn thời gian nếu API nguồn cập nhật chậm hơn `scrape_interval` (như CloudWatch 1-5 phút/lần), hoặc bị rate limit từ API nhà cung cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tích hợp Grafana, thiết kế dashboard và tối ưu hiển thị"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo datasource Prometheus trong Grafana và xác minh kết nối, quyền và phạm vi dữ liệu như thế nào?"
+        knowledge: "Cấu hình Prometheus Datasource trong Grafana: trỏ đúng URL Prometheus/Thanos/Mimir Query Frontend, khai báo `Scrape interval` mặc định khớp cụm Prometheus (để `$__rate_interval` tính đúng), cấu hình TLS/Auth nếu có, và dùng nút Save & Test kiểm tra API `/api/v1/query` phản hồi thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế dashboard Grafana hiển thị request rate, error rate, latency và saturation cho một service ra sao?"
+        knowledge: "Bố cục Dashboard chuẩn cho một Service: hàng đầu hiển thị tổng quan 4 tín hiệu RED + SLO (RPS, Error Ratio %, p50/p95/p99 Latency, Error Budget còn lại); các hàng dưới chi tiết theo từng route/status, các phụ thuộc downstream và tài nguyên Saturation (CPU, RAM/GC, DB pool, Queue)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ cấu hình biến dashboard theo environment, service và instance mà không tạo truy vấn tốn kém như thế nào?"
+        knowledge: "Tối ưu Template Variables (`$env`, `$service`, `$instance`) trong Grafana: dùng `label_values(up{env=\"$env\"}, service)` hoặc truy vấn trên một metric nhẹ ít series (như `up` hay recording rule) thay vì chạy `label_values(http_request_duration_seconds_bucket, service)` vốn ép Prometheus quét hàng trăm nghìn chuỗi bucket gây chậm khi mở dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt panel dạng time series, stat, table và heatmap theo loại dữ liệu Prometheus như thế nào?"
+        knowledge: "Chọn loại Panel Grafana phù hợp dữ liệu Prometheus: `Time series` cho chuỗi tốc độ/latency biến đổi theo thời gian; `Stat`/`Gauge` với query `Instant` cho chỉ số tổng hợp tức thời (như `up`, % error budget); `Table` cho danh sách chi tiết top endpoint/pod lỗi; `Heatmap` để nhìn phân bố nhiều bucket histogram theo thời gian mà không mất hình dạng đa đỉnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức unit và legend của một panel để không nhầm bytes, seconds và requests per second như thế nào?"
+        knowledge: "Chuẩn hóa Unit và Legend trên Panel: luôn chọn đúng đơn vị trong phần Standard Options (`seconds (s)`, `bytes (IEC/SI)`, `req/sec`, `percent (0.0-1.0)`) khớp đúng với hậu tố metric Prometheus để Grafana tự quy đổi đẹp (ms, MiB); đặt Legend gọn bằng `{{service}} - {{instance}}` hoặc `{{status}}` thay vì hiển thị chuỗi raw label dài gây rối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định giới hạn của việc xem histogram như một đường trung bình khi muốn điều tra tail latency ra sao?"
+        knowledge: "Hạn chế của xem độ trễ trung bình hoặc 1 đường quantile đơn lẻ trên Dashboard: đường trung bình che giấu độ trễ đuôi của nhóm request chậm; thậm chí một đường p99 vẫn không thấy được phân phối hai đỉnh (bimodal: nhóm hit cache 5ms và nhóm miss DB 800ms)—dùng `Heatmap` từ bucket histogram sẽ thấy rõ cấu trúc phân phối thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng dashboard từ recording rules để giảm tải cho Prometheus khi nhiều người cùng truy cập như thế nào?"
+        knowledge: "Tăng tốc Dashboard nhiều người xem bằng Recording Rules: thay các biểu thức nặng trên hàng chục panel (đặc biệt panel tổng quan nhiều ngày hoặc tính `histogram_quantile` toàn cụm) bằng tên metric của Recording Rule đã tổng hợp sẵn, giảm tải quét TSDB trên Prometheus từ vài giây xuống vài chục mili-giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt Grafana panel bị no data với Prometheus target down qua các bước kiểm tra nào?"
+        knowledge: "Phân biệt Panel `No data` vs Target `DOWN`: kiểm tra trên Prometheus trực tiếp biểu thức của panel và trạng thái `up` của target; nếu `up == 0` là Target Down (không scrape được); nếu `up == 1` và có dữ liệu trên Prometheus Expression Browser nhưng Grafana báo `No data` thì lỗi nằm ở Datasource, biến lọc dashboard hoặc lệch cửa sổ `Time range`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra Grafana time range, query step và rate interval khi đồ thị hiển thị khác expression browser ra sao?"
+        knowledge: "Đồng bộ kết quả giữa Grafana và Prometheus Expression Browser: kiểm tra xem Grafana có đang dùng `$__rate_interval` (nhỏ hơn hoặc lớn hơn `[5m]` cố định ở Prometheus UI) không, đối chiếu `Min step` / `Resolution`, `Time range` (UTC vs Local browser timezone) và chế độ `Instant` vs `Range` query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế dashboard liên kết đến log hoặc traces bằng labels tương ứng để hỗ trợ chẩn đoán như thế nào?"
+        knowledge: "Liên kết Dashboard Metrics sang Logs và Traces (Observability Correlation): cấu hình Data Links trên panel/table truyền động các nhãn ngữ cảnh (`service`, `namespace`, `pod`, `trace_id`) và biến thời gian (`$__from`, `$__to`) vào URL của Kibana/Loki/Tempo/Jaeger để người trực chuyển từ đỉnh lỗi sang xem log/trace chỉ bằng một cú nhấp chuột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định quyền truy cập phù hợp để tránh người dùng xem hoặc sửa dashboards và metrics của môi trường nhạy cảm ra sao?"
+        knowledge: "Phân quyền truy cập Grafana và Datasource: tách riêng Organization/Folder theo môi trường hoặc nhóm, gán quyền `Viewer` cho dashboard production (khóa sửa trực tiếp trên UI), và lưu ý rằng người có quyền Explore hoặc truy vấn API trực tiếp tới một Prometheus Datasource có thể đọc mọi metric trong cụm Prometheus đó nếu chưa tách cụm/proxy phân quyền theo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá chi phí truy vấn Grafana khi refresh quá thường xuyên và dashboard có nhiều panel nặng như thế nào?"
+        knowledge: "Kiểm soát chi phí truy vấn từ Grafana: tránh đặt `Auto-refresh` quá ngắn (như `5s`) cho các dashboard nặng hoặc màn hình TV treo cả ngày; giới hạn số panel đồng thời trên một tab (dùng collapsed rows chỉ load khi mở rộng) và đặt `max data points` hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết lập quy trình provision dashboard và datasource bằng cấu hình phiên bản để tránh chỉnh sửa thủ công thiếu kiểm soát ra sao?"
+        knowledge: "Dashboard-as-Code (Provisioning): quản lý toàn bộ file cấu hình Datasource YAML và Dashboard JSON (hoặc viết bằng Grafonnet/Terraform) trong Git repository, tự động nạp vào Grafana qua provisioning directory/ConfigMap sidecar và tắt quyền lưu đè thủ công trên UI production để tránh trôi lệch cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm soát cardinality, bảo mật và vận hành hệ thống Prometheus"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cardinality của labels ảnh hưởng đến số series và tài nguyên Prometheus như thế nào?"
+        knowledge: "Cơ chế ảnh hưởng của Label Cardinality tới Prometheus: số lượng nhãn và số giá trị duy nhất của mỗi nhãn nhân với nhau tạo thành tổng số Active Time Series; mỗi series chiếm RAM liên tục trong `Head Block` (tạo cấu trúc mục từ điển, posting lists và chunk buffers), nên cardinality cao là nguyên nhân số 1 gây OOMKill ở Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ ước lượng số series mới khi thêm nhãn user_id, route, status và instance vào một metric ra sao?"
+        knowledge: "Ước lượng tổ hợp Cardinality khi thêm nhãn: giả sử `user_id` = 100.000 người dùng hoạt động, `route` = 20, `status` = 5, `instance` = 10; tổng series = `100.000 x 20 x 5 x 10 = 100.000.000` chuỗi thời gian (và nhân thêm 20 lần nếu là histogram), làm sập tức thì mọi cụm Prometheus thông thường—do đó `user_id` không được phép vào nhãn metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh nhãn route template với raw URL chứa ID để xác định nguồn bùng nổ cardinality như thế nào?"
+        knowledge: "So sánh Route Template (`/orders/{id}`) vs Raw URL (`/orders/98421`): với 1 triệu đơn hàng mỗi ngày, Raw URL tạo 1 triệu active series mới mỗi ngày (unbounded cardinality + churn liên tục); Route Template giữ số series cố định bằng số lượng API endpoint định nghĩa trong router của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế quy ước nhãn cho endpoint, method, status và environment mà vẫn hỗ trợ truy vấn điều tra ra sao?"
+        knowledge: "Quy chuẩn thiết kế bộ nhãn an toàn cho HTTP Metrics: chỉ chọn các chiều có miền giá trị hữu hạn và đóng (`method`, `route_template`, `status` hoặc `outcome`, `env`, `service`), chuẩn hóa mọi đường dẫn không khớp (404 scanner) về một giá trị duy nhất như `/not-found`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phát hiện một metric chứa tag động do input người dùng và quyết định sửa ở instrumentation hay metric relabeling như thế nào?"
+        knowledge: "Phát hiện và xử lý nhãn động do Input người dùng: kiểm tra trang `Status -> TSDB Status` trong Prometheus UI (xem `Top 10 label names with highest number of values` và `Series count by metric name`); ưu tiên sửa tận gốc tại mã nguồn instrumentation (chặn/chuẩn hóa template), trong lúc chờ deploy có thể dùng tạm `metric_relabel_configs` (`labeldrop` hoặc `drop` metric) để cứu cụm Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng các chỉ số về head series, samples ingested và series churn để điều tra Prometheus tăng RAM như thế nào?"
+        knowledge: "Điều tra tăng RAM đột biến bằng bộ metric TSDB nội bộ: kiểm tra `prometheus_tsdb_head_series` (số series đang mở tăng vọt?), `prometheus_tsdb_head_samples_appended_total` (tốc độ nạp mẫu), `prometheus_tsdb_head_series_created_total` (churn rate—tốc độ tạo series mới) và `go_memstats_heap_inuse_bytes` để tách biệt do tăng cardinality với do query nặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra một truy vấn PromQL tốn nhiều bộ nhớ do phép ghép vector hoặc regex trên nhãn có cardinality cao ra sao?"
+        knowledge: "Chẩn đoán truy vấn PromQL gây ngốn RAM (Query OOM): kiểm tra Query Log (`--query.log-file`) hoặc `prometheus_engine_queries_concurrent_max` tìm các query quét range dài nhiều ngày chứa regex mở rộng (`{uri=~\".*\"}`), phép nhân chéo vector lớn hoặc `count`/`sum` trên hàng triệu chuỗi; bảo vệ bằng `--query.max-samples` và `--query.timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt tăng số sample theo thời gian với tăng số series do labels mới về chi phí lưu trữ như thế nào?"
+        knowledge: "So sánh chi phí tăng Samples theo thời gian vs tăng Series mới: tăng số mẫu theo thời gian (ví dụ giữ cùng 10.000 series nhưng lưu 30 ngày thay vì 15 ngày) chỉ tăng tuyến tính dung lượng ĐĨA nén (rất rẻ, ~1-2 byte/sample); còn tăng số lượng SERIES mới làm tăng cả RAM trong Head Block, chỉ mục inverted index, kích thước WAL và độ chậm mọi truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định metric nào nên được loại bỏ hoặc tổng hợp để giữ chi phí trong ngân sách mà không mất tín hiệu SLO ra sao?"
+        knowledge: "Tối ưu ngân sách Series mà giữ nguyên tín hiệu SLO: rà soát `TSDB Status` để tìm các metric chiếm nhiều series nhất nhưng không có dashboard/alert nào dùng (thường là các bucket histogram thừa hoặc metric chi tiết từng cache/thread/partition); dùng recording rule tổng hợp trước rồi drop metric chi tiết hoặc tắt bớt histogram ở endpoint không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá nguy cơ metric_relabel_configs che khuất lỗi thực sự khi loại bỏ nhiều series để giảm cardinality như thế nào?"
+        knowledge: "Rủi ro khi cắt giảm Cardinality bằng `metric_relabel_configs` quá tay: nếu drop bỏ toàn bộ một nhãn phân tách (như `status` hay `uri`) hoặc drop cả metric nguồn của recording/alerting rule mà không rà soát trước, các biểu thức tổng hợp có thể bị mất dữ liệu hoặc làm ẩn đi lỗi cục bộ ở một endpoint/trạng thái quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế ngưỡng cảnh báo cho số active series, TSDB disk usage và scrape failures để phát hiện quá tải sớm ra sao?"
+        knowledge: "Thiết kế cảnh báo sớm cho chính Prometheus: đặt ngưỡng báo động khi `prometheus_tsdb_head_series` đạt 75-80% ngưỡng chịu đựng RAM, dung lượng đĩa TSDB đạt 80%, `scrape_samples_limit` hoặc `prometheus_target_scrapes_exceeded_sample_limit_total > 0` và `up == 0` tăng bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giới hạn truy vấn quá rộng hoặc dashboard bất hợp lý để bảo vệ hệ thống giám sát khỏi cạn tài nguyên như thế nào?"
+        knowledge: "Bảo vệ Prometheus Query Engine khỏi truy vấn lạm dụng: cấu hình các cờ giới hạn bảo vệ như `--query.max-concurrency` (số truy vấn đồng thời), `--query.max-samples` (tổng số mẫu tối đa một query được phép nạp vào RAM, mặc định 50M), `--query.timeout` (ví dụ 2m) và `sample_limit` trên từng scrape job."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lập quy trình review metric mới bao gồm tên, unit, label cardinality, mục đích và chi phí như thế nào?"
+        knowledge: "Quy trình Review khi thêm Metric mới (Instrumentation Gate): mọi PR thêm metric mới phải giải trình rõ: mục đích (gắn với dashboard/alert/SLO nào), tên chuẩn & đơn vị, tập nhãn và ước lượng cardinality tối đa (cấm ID động), và kiểm chứng trong môi trường staging trước khi lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra cấu hình Prometheus và rule files trước khi reload để tránh gián đoạn thu thập như thế nào?"
+        knowledge: "Kiểm tra cấu hình trước khi Reload Prometheus: chạy `promtool check config prometheus.yml` (tự động kiểm tra cả cú pháp các `rule_files` tham chiếu) trong CI và trước khi gửi `POST /-/reload`; theo dõi metric `prometheus_config_last_reload_successful` (phải bằng `1`) ngay sau mỗi lần reload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá tác động của lỗi cấu hình discovery khiến toàn bộ target biến mất sau reload bằng những bước nào?"
+        knowledge: "Xử lý sự cố mất toàn bộ Target sau khi Reload lỗi Discovery: kiểm tra `prometheus_sd_discovered_targets` tụt về 0, kiểm tra log của Prometheus về lỗi kết nối API Kubernetes/Consul hoặc lỗi relabeling `drop` toàn bộ; khắc phục bằng cách rollback tức thời cấu hình discovery/relabeling trong Git và kiểm tra lại màn hình `Service Discovery`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt lỗi scrape, lỗi TSDB, lỗi remote write và lỗi truy vấn bằng dashboard nội bộ của Prometheus ra sao?"
+        knowledge: "Dashboard giám sát nội bộ Prometheus (Self-monitoring): tách riêng các nhóm panel theo từng phân hệ—Scrape (`scrape_duration`, `target_scrapes_sample_out_of_bounds`), TSDB (`head_series`, `compactions_failed_total`, `wal_corruptions_total`), Remote Write (`samples_pending`, `dropped_total`) và Query/Rules (`rule_evaluation_failures_total`, `query_duration`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ tổ chức cập nhật Prometheus theo từng instance để giảm rủi ro mất quan sát trong lúc nâng cấp như thế nào?"
+        knowledge: "Nâng cấp Prometheus Zero-downtime với cặp HA: trong mô hình 2 replica HA cùng scrape song song, tiến hành rolling upgrade từng replica một (cập nhật replica A -> đợi WAL replay xong, `up` ổn định và remote write bắt kịp -> mới cập nhật replica B); tuyệt đối không restart cả hai replica cùng lúc gây khoảng trống giám sát và mất cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ kiểm soát quyền truy cập giao diện Prometheus, API truy vấn và endpoint quản trị theo ranh giới mạng nào?"
+        knowledge: "Bảo mật truy cập giao diện và API quản trị Prometheus: không phơi bày UI/API Prometheus trực tiếp ra Internet; đặt sau Reverse Proxy có xác thực/SSO (hoặc Grafana làm cổng truy vấn duy nhất), tắt hoặc giới hạn nghiêm ngặt các cờ nguy hiểm như `--web.enable-admin-api` (cho phép xóa series/snapshot) và `--web.enable-lifecycle` (cho phép reload/quit qua HTTP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ bảo vệ token, certificate và thông tin xác thực của scrape target khi Prometheus chạy trên Kubernetes ra sao?"
+        knowledge: "Quản lý Credential và Secret cho Scrape trên Kubernetes: lưu Bearer token, mật khẩu và chứng chỉ client TLS trong Kubernetes `Secret` (hoặc đồng bộ từ Vault qua External Secrets), mount vào Pod Prometheus hoặc cấu hình qua `Prometheus` CRD (`secrets` / `tlsConfig`), áp dụng RBAC chỉ cho phép ServiceAccount của Prometheus đọc các Secret cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ kiểm tra Prometheus có đang ghi dữ liệu từ endpoint không đáng tin cậy và nguy cơ metric poisoning như thế nào?"
+        knowledge: "Phòng chống Metric Poisoning (nguồn không tin cậy bơm dữ liệu giả/nhiễu cardinality): chỉ scrape các target đã xác thực qua Service Discovery nội bộ tin cậy (không cho phép user tự đăng ký target bừa bãi vào SD), giới hạn `sample_limit` và `label_limit` trên từng scrape job để một target lỗi hoặc bị chiếm quyền không thể đánh sập TSDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ phân biệt nhãn lấy từ target và nhãn xuất bởi ứng dụng để tránh giả mạo thông tin service hoặc environment ra sao?"
+        knowledge: "Chống giả mạo nhãn dịch vụ/môi trường (`honor_labels: false` mặc định): nếu để `honor_labels: true`, ứng dụng có thể tự xuất nhãn `job=\"payment\"` hoặc `env=\"prod\"` ghi đè lên nhãn thật do Prometheus gán lúc scrape; mặc định giữ `honor_labels: false` (nhãn trùng từ app bị đổi thành `exported_*`) trừ các trường hợp đặc biệt như Pushgateway/Federation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ thiết kế quy trình kiểm thử phục hồi khi Prometheus bị mất Pod, đầy đĩa hoặc lỗi WAL như thế nào?"
+        knowledge: "Diễn tập phục hồi thảm họa cho Prometheus: kiểm thử ba tình huống—(1) Xóa Pod kiểm tra thời gian WAL replay và tính toàn vẹn dữ liệu trên PersistentVolume; (2) Giả lập đầy đĩa kiểm tra cảnh báo và quy trình mở rộng PV/giảm retention; (3) Kiểm thử phục hồi dữ liệu lịch sử từ TSDB snapshot (hoặc thay thế nhanh từ replica HA/remote storage khi hỏng WAL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Chẩn đoán sự cố thực tế và thiết kế kiến trúc Prometheus hoàn chỉnh"
+    questions:
+      - index: 0
+        question: "Nếu target hiển thị DOWN nhưng gọi endpoint metrics trực tiếp thành công, bạn sẽ kiểm tra discovery, relabeling, TLS và đường mạng ra sao?"
+        knowledge: "Điều tra Target `DOWN` dù `curl /metrics` từ bên ngoài thành công: (1) Dùng đúng mạng/Pod Prometheus kiểm tra NetworkPolicy/firewall tới IP:port đích; (2) Kiểm tra `Service Discovery` và `relabel_configs` xem `__address__`, `__scheme__` (http vs https) hay `__metrics_path__` có bị viết sai không; (3) Kiểm tra `Last Error` trên Targets UI (lỗi TLS/SNI, lỗi auth 401/403, lỗi timeout vượt `scrape_timeout` hoặc vượt `sample_limit`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu ServiceMonitor tồn tại nhưng Prometheus không thấy target nào, bạn sẽ lần theo selector, port và RBAC như thế nào?"
+        knowledge: "Truy vết `ServiceMonitor` có sẵn nhưng 0 Target: kiểm tra chuỗi khớp nối 4 mắt xích—(1) Prometheus CRD `serviceMonitorSelector`/`serviceMonitorNamespaceSelector` có bắt đúng nhãn/namespace của `ServiceMonitor` không; (2) `ServiceMonitor.spec.selector` và `namespaceSelector` có khớp `Service` không; (3) tên `port` (phải là tên chữ, không phải số) có khớp `Service.spec.ports[].name` và Pod có đang `Ready` không; (4) kiểm tra log Prometheus Operator và RBAC của Prometheus ServiceAccount."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu một dashboard báo tỷ lệ lỗi âm hoặc đột ngột bằng không sau rollout, bạn sẽ kiểm tra counter reset và cách tổng hợp ra sao?"
+        knowledge: "Chẩn đoán Dashboard báo tỷ lệ lỗi âm hoặc tụt về 0 sau Rollout: nếu báo giá trị âm, kiểm tra có đang dùng `delta()`/`deriv()` (dành cho gauge) nhầm lên counter bị reset hoặc trừ hai rate lệch tập nhãn không; nếu tụt về 0 bất ngờ, kiểm tra có vẽ giá trị thô của counter (reset về 0 sau rollout) không, kiểm tra nhãn mới sau deploy có làm gãy vector matching tử/mẫu số hay `rate` cửa sổ quá ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu p99 latency của nhiều instance đều cao nhưng biểu đồ tổng hợp lại thấp, bạn sẽ kiểm tra histogram và truy vấn quantile như thế nào?"
+        knowledge: "Giải thích p99 từng Instance đều cao nhưng biểu đồ tổng hợp lại thấp: kiểm tra câu truy vấn tổng hợp có đang sai phương pháp như tính `avg(instance_p99)` hoặc chạy `histogram_quantile` rồi mới lấy trung bình thay vì `sum by (le)` trước; kiểm tra xem `sum by (le)` có vô tình bỏ sót `rate()` hay có trộn lẫn các instance lệch đơn vị (ms vs s) không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu remote write queue tăng liên tục mà local scrape vẫn khỏe, bạn sẽ phân tích backlog, băng thông và backend nhận ghi ra sao?"
+        knowledge: "Xử lý Remote Write Queue tăng liên tục dù Local Scrape khỏe: theo dõi `prometheus_remote_storage_samples_pending` và `highest_sent_timestamp`; kiểm tra log Prometheus xem remote storage trả mã lỗi gì (429 rate limit, 503 quá tải, lỗi TLS/timeout mạng), kiểm tra băng thông egress, số lượng `max_shards` và dung lượng batch để tránh bị ghi đè WAL mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu Prometheus tăng RAM đột biến sau một bản phát hành, bạn sẽ điều tra nhãn động, series churn và metric mới theo trình tự nào?"
+        knowledge: "Quy trình điều tra Prometheus tăng RAM đột biến sau Release: (1) Xem `prometheus_tsdb_head_series` và `TSDB Status` tìm metric nào vừa tăng số chuỗi đột biến; (2) Kiểm tra `Top 10 label names with highest number of values` xem có nhãn động mới (URL chứa ID, error message, user_id) hay bật histogram quá nhiều bucket không; (3) Kiểm tra series churn từ Pod crashloop; (4) Tạm thời drop chuỗi/nhãn lỗi bằng `metric_relabel_configs` nếu cần cứu cụm ngay rồi sửa code app."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu alert đang firing nhưng on-call không nhận thông báo, bạn sẽ phân biệt lỗi đánh giá rule với routing và inhibition của Alertmanager ra sao?"
+        knowledge: "Phân tách lỗi Alert Firing nhưng không tới On-call: kiểm tra trên Prometheus Alerts UI xem trạng thái thực sự là `Firing` (chứ không phải `Pending`) -> kiểm tra `prometheus_notifications_errors_total` xác nhận Prometheus đã đẩy được sang Alertmanager -> trên Alertmanager UI kiểm tra alert có bị `Silenced` hoặc `Inhibited` không -> chạy `amtool config routes test` đối chiếu nhãn alert với cây route và kiểm tra `alertmanager_notifications_failed_total`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu Grafana hiển thị No data trong khi Prometheus expression browser có sample, bạn sẽ kiểm tra datasource, labels và query time range như thế nào?"
+        knowledge: "Gỡ lỗi Grafana `No data` trong khi Prometheus UI có kết quả: đối chiếu URL/môi trường của Datasource trong Grafana xem có trỏ nhầm cụm Prometheus khác không; kiểm tra các biến lọc (`$env`, `$service`) có chứa giá trị cũ hoặc chuỗi regex sai không; kiểm tra sự khác biệt của `$__rate_interval` (quá ngắn) vs `[5m]` và kiểm tra lệch múi giờ / `Time range`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu TSDB gần đầy trước hạn retention, bạn sẽ phân tích ingest rate, histogram buckets, cardinality và lựa chọn giảm tải như thế nào?"
+        knowledge: "Ứng phó khi TSDB gần đầy trước hạn Retention: kiểm tra `TSDB Status` và `scrape_samples_scraped` theo từng job để tìm nguồn phình dữ liệu (thường do bật `scrape_interval` quá dày, thêm metric histogram lớn hoặc cardinality explosion); giảm tạm `--storage.tsdb.retention.size` để bảo vệ đĩa không crash, drop metric dư thừa qua `metric_relabel_configs` và lên kế hoạch đẩy dữ liệu dài ngày sang Remote Storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Nếu một query PromQL bị timeout chỉ khi người dùng chọn khoảng thời gian dài, bạn sẽ tối ưu biểu thức, step hoặc recording rules ra sao?"
+        knowledge: "Tối ưu Query PromQL bị Timeout ở khoảng thời gian dài: (1) Chuyển biểu thức phức tạp (nhiều `histogram_quantile`, `sum`, regex) sang Recording Rule tính sẵn ở mức service; (2) Thay bộ lọc regex `=~` bằng so khớp chính xác `=` và thu hẹp selector theo `job`/`env`; (3) Tăng `step` tương ứng độ dài range trên Grafana và tắt các subquery lồng sâu tốn CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế kiến trúc Prometheus cho hệ thống Java trên Kubernetes gồm discovery, relabeling, PromQL, rules, Grafana, HA và retention theo SLO như thế nào?"
+        knowledge: "Kiến trúc Prometheus hoàn chỉnh cho hệ thống Java trên Kubernetes: Spring Boot + Micrometer xuất `/actuator/prometheus` (route template chuẩn, histogram buckets khớp SLO, bảo vệ cổng/NetworkPolicy) -> Prometheus Operator (ServiceMonitor/PodMonitor + relabeling chuẩn hóa `service`, `env`, `namespace`, giới hạn `sample_limit`) chạy cặp HA 2 replica (`external_labels` có `replica`) -> Recording Rules phân tầng cho RED/SLO -> Alertmanager HA (khử trùng lặp, route, inhibit) -> Grafana provisioned dashboard qua GitOps, và Remote Write sang Thanos/Mimir nếu cần giữ số liệu dài hạn xuyên cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Văn hóa DevOps, Quản lý Git và Pipeline CI"
+    questions:
+      - index: 0
+        question: "Trong một nhóm mà lập trình viên bàn giao mã rồi nhóm vận hành mới chịu trách nhiệm triển khai, bạn sẽ thay đổi cách phối hợp và phân định trách nhiệm như thế nào để áp dụng DevOps và rút ngắn vòng phản hồi?"
+        knowledge: "Mô hình CALMS (Culture, Automation, Lean, Measurement, Sharing) và nguyên lý phá bỏ ranh giới silo giữa Dev và Ops qua sở hữu trọn vòng đời (you build it, you run it); cơ chế vòng phản hồi liên tục từ production về đội phát triển, làm việc theo lô nhỏ (small batch size) và dùng chung mục tiêu độ tin cậy cũng như quy trình tự phục vụ qua nền tảng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn chiến lược nhánh Git, quy tắc pull request và cách xử lý xung đột như thế nào để nhiều nhóm có thể tích hợp thay đổi thường xuyên mà vẫn bảo vệ nhánh phát hành?"
+        knowledge: "So sánh các mô hình phân nhánh Git (Trunk-Based Development với nhánh ngắn ngày/feature flag so với GitFlow/GitHub Flow) về tần suất tích hợp và chi phí merge conflict; cơ chế bảo vệ nhánh chính (branch protection, status checks bắt buộc, code review, CODEOWNERS) và giữ commit nhỏ, đồng bộ liên tục với nhánh chính để giảm xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thiết kế pipeline CI cho ứng dụng có nhiều thư viện phụ thuộc, bạn sẽ sắp xếp các bước build, kiểm thử và kiểm tra chất lượng như thế nào để phát hiện lỗi sớm, tái lập được kết quả và cung cấp phản hồi nhanh?"
+        knowledge: "Nguyên tắc tối ưu pipeline CI theo phản hồi nhanh (fail-fast: chạy lint, compile, unit test nhẹ trước các kiểm thử tích hợp nặng và cho phép chạy song song); cơ chế bảo đảm tính tái lập (reproducible builds) bằng lockfile phụ thuộc, môi trường container bất biến và bộ nhớ đệm (dependency cache) có khóa rõ ràng để giảm thời gian build."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm thử tự động, Continuous Delivery/Deployment và Rollback"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt continuous integration, continuous delivery và continuous deployment bằng những điều kiện phát hành và cơ chế kiểm soát cụ thể nào trong một hệ thống có môi trường staging và production?"
+        knowledge: "Ranh giới giữa Continuous Integration (tự động build và kiểm thử khi hợp nhất mã), Continuous Delivery (artifact luôn ở trạng thái sẵn sàng phát hành qua các kiểm chứng tự động ở staging, còn bước đẩy lên production cần quyết định/phê duyệt nghiệp vụ) và Continuous Deployment (tự động phát hành thẳng lên production khi mọi quality gate tự động đều đạt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu bộ kiểm thử tự động liên tục thất bại không ổn định dù mã không thay đổi, bạn sẽ điều tra nguồn gây flaky test và tổ chức các lớp kiểm thử như thế nào để pipeline vẫn tạo được tín hiệu đáng tin cậy?"
+        knowledge: "Các nguyên nhân gốc phổ biến của flaky test (điều kiện tranh chấp bất đồng bộ, phụ thuộc thời gian/thứ tự chạy, dữ liệu dùng chung giữa các test, dịch vụ mạng bên ngoài không ổn định); mô hình Test Pyramid phân tầng rõ unit, integration và end-to-end test; cách cô lập/cách ly (quarantine) test lỗi ngẫu nhiên và dùng test doubles/môi trường tách biệt để giữ độ tin cậy tín hiệu CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một phiên bản mới gây tăng lỗi ở production, bạn sẽ thiết kế quy trình phát hành từng phần, kiểm tra sức khỏe và quay lui như thế nào để hạn chế tác động mà vẫn truy vết được phiên bản đã triển khai?"
+        knowledge: "Các chiến lược triển khai giảm bán kính ảnh hưởng như canary release, rolling update và blue-green deployment kết hợp tách biệt triển khai mã với bật tính năng qua feature flag; cơ chế kiểm tra sức khỏe tự động (health check, synthetic probe, theo dõi tỷ lệ lỗi) làm điều kiện dừng hoặc tự động rollback về artifact bất biến trước đó gắn cùng commit SHA/version tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Infrastructure as Code và Bảo mật quy trình CI/CD"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng infrastructure as code để tạo và duy trì các môi trường dev, staging và production như thế nào nhằm kiểm soát khác biệt cấu hình, quản lý state và rà soát thay đổi trước khi áp dụng?"
+        knowledge: "Nguyên lý khai báo hạ tầng bằng mã nguồn (declarative IaC) và cấu trúc tái sử dụng qua module tham số hóa nhằm giữ đồng nhất giữa dev, staging và production (environment parity); cơ chế quản lý state từ xa có khóa đồng thời (remote state locking), phát hiện sai lệch cấu hình (drift detection) và quy trình xem trước bản kế hoạch (plan/diff) trên pull request trước khi apply."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong quy trình CI/CD có sử dụng tài khoản triển khai và thông tin kết nối cơ sở dữ liệu, bạn sẽ quản lý bí mật, giới hạn quyền và kiểm tra bảo mật ở những điểm nào để giảm nguy cơ lộ thông tin hoặc phát hành mã có lỗ hổng?"
+        knowledge: "Nguyên tắc bảo mật tích hợp sớm (Shift-Left Security / DevSecOps) gồm quét secrets trước khi commit/trong CI, SAST, SCA kiểm tra lỗ hổng thư viện và quét cấu hình IaC/image; cơ chế quản lý secrets tập trung (vault/secret manager), cấp phát định danh ngắn hạn (như OIDC) với quyền tối thiểu (least privilege) theo từng môi trường và che giấu bí mật trong nhật ký pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quan sát hệ thống, SLI/SLO, Ứng phó sự cố và Chỉ số DORA"
+    questions:
+      - index: 0
+        question: "Khi người dùng báo ứng dụng chậm nhưng các máy chủ không có cảnh báo CPU, bạn sẽ kết hợp metrics, logs, traces và các chỉ số trải nghiệm người dùng như thế nào để xác định nơi phát sinh độ trễ?"
+        knowledge: "Ba trụ cột quan sát hệ thống (Observability: metrics đo xu hướng phân vị độ trễ và hàng đợi tài nguyên ngoài CPU như I/O/DB pool, distributed tracing theo dõi từng chặng request giữa các dịch vụ, structured logs gắn correlation ID) kết hợp đo lường phía người dùng (RUM/synthetic monitoring) để phân biệt nghẽn mạng, truy vấn chậm, dịch vụ phụ thuộc hay trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng SLI, SLO và cơ chế cảnh báo cho một API quan trọng như thế nào để nhóm phát triển và vận hành cùng đưa ra quyết định về độ tin cậy và tốc độ phát hành dựa trên error budget?"
+        knowledge: "Mối quan hệ giữa SLI (chỉ số đo lường thực tế gắn với trải nghiệm người dùng như availability, latency), SLO (ngưỡng mục tiêu tin cậy nội bộ) và Error Budget (phần lỗi cho phép = 1 - SLO); cơ chế dùng error budget làm ngôn ngữ chung cân bằng giữa tốc độ ra tính năng mới của Dev với độ ổn định của Ops, và thiết kế cảnh báo dựa trên burn rate thay vì chỉ ngưỡng tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong một sự cố production kéo dài, bạn sẽ tổ chức trực ca, phân vai ứng phó, dùng runbook và thực hiện postmortem như thế nào để khôi phục dịch vụ nhanh và ngăn sự cố lặp lại?"
+        knowledge: "Quy trình quản lý sự cố có cấu trúc: phân công vai trò điều phối (Incident Commander, người xử lý kỹ thuật, người truyền thông) trong trực ca on-call; sử dụng runbook chuẩn hóa để chẩn đoán và giảm thiểu tác động nhanh (mitigation trước khi tìm nguyên nhân sâu); và tổ chức blameless postmortem tập trung vào cải tiến hệ thống, tự động hóa và hành động phòng ngừa có người theo dõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng các chỉ số DORA cùng phản hồi từ khách hàng và nhóm vận hành như thế nào để đánh giá cải tiến DevOps, đồng thời tránh việc tối ưu một chỉ số làm suy giảm chất lượng hoặc độ ổn định?"
+        knowledge: "Bốn chỉ số DORA cân bằng hai cặp đối trọng: nhóm tốc độ thông lượng (Deployment Frequency, Lead Time for Changes) và nhóm độ ổn định phục hồi (Change Failure Rate, Failed Deployment Recovery Time/MTTR); nguyên tắc đọc đồng thời cả bốn chỉ số kết hợp phản hồi chất lượng từ khách hàng và mức độ quá tải của đội ngũ (toil/burnout) để tránh tình trạng chạy theo tốc độ ảo (Goodhart's Law)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

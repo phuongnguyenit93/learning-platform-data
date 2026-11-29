@@ -1,0 +1,492 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Quản lý CPU, Cgroup Quota và Thread Pool tính toán"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java chạy trên Kubernetes thường xuyên bị throttling CPU dù node còn nhiều lõi rảnh; biểu đồ CPU trung bình thấp nhưng cgroup cpu.stat ghi nhận thời gian throttled tăng đúng lúc p99 latency xấu đi."
+        resolve: "Đối chiếu `cpu.stat` (`nr_throttled`, `throttled_time`) với biểu đồ p99 latency, sau đó tăng CPU limit hoặc tối ưu các burst công việc (như JIT warmup, batch, GC song song) để không tiêu thụ hết quota trong một chu kỳ. Cách này phù hợp khi ứng dụng có các nhịp tải dồn ngắn nhưng node vẫn còn năng lực CPU; nếu CPU limit quá chặt so với burst cần nới limit hoặc giảm số thread chạy song song."
+        knowledge: "Cgroup v1/v2 CFS bandwidth control giới hạn CPU theo quota trên từng chu kỳ ngắn (thường 100ms): khi container dùng hết quota ở đầu chu kỳ, kernel sẽ đình chỉ toàn bộ runnable threads cho tới chu kỳ kế tiếp dù node còn core rảnh, nên biểu đồ CPU trung bình trên nhiều giây che khuất hiện tượng throttling cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một JVM được cấp CPU request cao nhưng CPU limit thấp; nhóm vận hành chỉ nhìn CPU utilization so với request nên không nhận ra giới hạn quota đang làm các đợt tải ngắn bị chậm."
+        resolve: "Đặt CPU request sát với mức tiêu thụ ổn định và nới CPU limit đủ cho burst hợp lý, đồng thời cấu hình cảnh báo theo tỷ lệ sử dụng so với CPU limit và thời gian bị throttled thay vì chỉ so với request. Cách này hiệu quả khi workload có tính chu kỳ hoặc khởi động nặng; tránh đặt limit quá thấp so với số worker/GC threads của JVM."
+        knowledge: "Trong Kubernetes, CPU `requests` quyết định phần tài nguyên bảo đảm khi node tranh chấp và dùng cho scheduling, còn CPU `limits` thiết lập ngưỡng cứng CFS quota mà container không được vượt trong mỗi period, khiến các đợt tải ngắn bị bóp nghẹt ngay cả khi CPU request còn dư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng có nhiều worker thread chạy CPU-bound và tổng CPU gần 100%; tăng số thread làm throughput giảm do context switching, khiến đội phát triển cần xác định mức concurrency phù hợp với số CPU thực sự được cấp."
+        resolve: "Đo throughput và latency qua các mức concurrency khác nhau để thu gọn kích thước worker pool CPU-bound về gần `availableProcessors()` (hoặc cộng thêm 1–2 thread nếu có ít I/O chờ). Phù hợp với workload thuần tính toán đã bão hòa CPU; nếu ứng dụng có trộn lẫn blocking I/O, cần tách riêng pool CPU-bound và I/O-bound."
+        knowledge: "Khi số runnable thread vượt quá số CPU logic được cấp, hệ điều hành phải context switch liên tục (lưu/khôi phục thanh ghi, làm nguội CPU cache L1/L2 và TLB), biến thời gian CPU hữu ích thành chi phí lập lịch và làm throughput tổng thể sụt giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một JVM có CPU cao trong thời gian dài và GC log ghi nhận nhiều chu kỳ garbage collection; nhóm SRE cần phân biệt CPU tiêu thụ bởi business code với chi phí GC trước khi tăng replica."
+        resolve: "Bật và phân tích GC logs (hoặc JFR/JVM metrics như `jvm.gc.pause`, `process.cpu.usage`) để tách riêng thời gian CPU dành cho GC khỏi CPU của ứng dụng, rồi mới quyết định tối ưu allocation rate, điều chỉnh GC hay scale replica. Cần làm bước chẩn đoán này trước khi scale ngang vì thêm pod không giảm áp lực cấp phát trên mỗi request nếu nguyên nhân là code tạo rác quá nhiều."
+        knowledge: "Trong JVM, CPU tiến trình bao gồm cả mutator threads (business logic) và collector threads (concurrent marking, compaction, STW collection); khi heap gần ngưỡng hoặc allocation rate cao, GC tiêu tốn phần lớn chu kỳ CPU khiến việc nhìn tổng CPU dễ dẫn tới scale sai hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng Java dùng thread pool lớn hơn số CPU nhiều lần cho tác vụ chủ yếu tính toán; hàng đợi runnable tăng và thời gian chuyển ngữ cảnh cao khiến latency tăng dù số request không đổi."
+        resolve: "Giới hạn kích thước CPU-bound pool xấp xỉ số lõi CPU khả dụng trong container và chuyển phần request dư thừa sang hàng đợi có kiểm soát kích thước hoặc cơ chế reject sớm. Áp dụng hiệu quả cho tác vụ xử lý ảnh, mã hóa, tính toán biểu thức; cần đảm bảo JVM nhận đúng số CPU container qua `-XX:ActiveProcessorCount` hoặc cgroup awareness."
+        knowledge: "Tác vụ CPU-bound không nhường CPU khi chờ I/O nên việc tạo thread gấp nhiều lần số lõi chỉ kéo dài run queue của bộ lập lịch OS, làm tăng scheduling latency và cache thrashing mà không tạo thêm năng lực tính toán song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Bộ nhớ Heap, Off-Heap (Direct Memory, Metaspace) và RSS trong Container"
+    cases:
+      - index: 0
+        situation: "Một pod bị OOMKilled dù Java heap chưa chạm -Xmx; tổng memory cgroup còn bao gồm metaspace, thread stack, direct buffer, native library và các vùng native khác nên giới hạn container bị vượt."
+        resolve: "Cấp tổng memory limit container đủ cho heap cộng phần dự phòng native (metaspace, thread stacks, direct buffers, code cache, native libs), đồng thời bật Native Memory Tracking (NMT) để đo từng vùng nhớ thực tế. Áp dụng bắt buộc cho mọi JVM trong container; tránh nâng `-Xmx` sát memory limit vì sẽ thu hẹp phần đệm off-heap và kích hoạt OOM killer sớm hơn."
+        knowledge: "Linux OOM killer đánh giá tổng RSS và bộ nhớ tính vào cgroup (`memory.current`), trong khi `-Xmx` chỉ khống chế Java Heap; toàn bộ Metaspace, stack của từng thread, JIT Code Cache, DirectByteBuffer và thư viện JNI/C đều chiếm bộ nhớ tiến trình ngoài phạm vi quản lý của GC heap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ có heap usage tăng đều sau mỗi đợt tải và không giảm sau major GC; heap dump cho thấy cache giữ reference tới session đã hết hạn, làm object không thể được thu hồi."
+        resolve: "Chụp heap dump và phân tích dominator tree/GC roots để tìm cấu trúc cache hoặc collection đang giữ tham chiếu mạnh tới session hết hạn, sau đó bổ sung eviction theo TTL/kích thước hoặc xóa entry khi session kết thúc. Phù hợp với leak trong vùng heap có dấu hiệu live set tăng sau mỗi Full GC; không nên tạm thời tăng `-Xmx` vì chỉ trì hoãn thời điểm tràn heap."
+        knowledge: "Garbage Collector chỉ thu hồi được các đối tượng không còn reachable từ GC roots (thread stack, static fields, JNI references); một map toàn cục hoặc cache thiếu eviction sẽ giữ chặt reference graph khiến Old Gen tăng dần sau mỗi chu kỳ major GC cho tới khi cạn heap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng có heap sau GC ổn định nhưng RSS tăng qua nhiều ngày; nhóm vận hành cần kiểm tra native memory, direct buffers, metaspace và thread stacks thay vì tiếp tục tăng heap."
+        resolve: "Bật NMT (`-XX:NativeMemoryTracking=summary/detail`) để so sánh baseline qua nhiều giờ và đối chiếu biểu đồ direct buffer, metaspace, số thread và native allocations (như glibc malloc/jemalloc arenas). Phù hợp khi heap sau GC phẳng nhưng RSS tiếp tục leo thang; nếu nghi ngờ native allocator fragmentation có thể kiểm tra cấu hình `MALLOC_ARENA_MAX` hoặc dùng jemalloc."
+        knowledge: "Heap chỉ là một phần của Resident Set Size (RSS); các cấp phát native qua `ByteBuffer.allocateDirect`, JNI, deflate/inflate streams (zlib) hoặc phân mảnh heap của C allocator không hiển thị trong heap metrics và không tự co lại theo chu kỳ Java GC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một JVM gặp OutOfMemoryError: Metaspace sau nhiều lần hot reload; classloader cũ vẫn bị giữ bởi static registry và thread context classloader nên metadata của các class đã ngừng dùng không được giải phóng."
+        resolve: "Đặt `-XX:MaxMetaspaceSize` để tạo ngưỡng an toàn thay vì để ăn tràn RAM node, đồng thời dùng heap dump/classloader analyzer truy tìm static registry, `ThreadLocal` hoặc driver hook đang neo giữ instance `ClassLoader` cũ sau hot reload và gỡ bỏ ở lifecycle shutdown. Hiệu quả nhất trong môi trường dev/app server hay redeploy; về lâu dài nên ưu tiên khởi động tiến trình mới thay vì hot reload lặp lại trên production."
+        knowledge: "Trong JVM, mỗi class và metadata của nó gắn chặt với `ClassLoader` đã nạp nó; chỉ cần một tham chiếu sống từ bên ngoài (static cache, `DriverManager`, shutdown thread, `ThreadLocal`) tới bất kỳ class hoặc object nào thuộc classloader đó thì toàn bộ classloader cùng Metaspace tương ứng đều không thể được unload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service Netty sử dụng direct ByteBuffer để giảm copy dữ liệu nhưng direct memory tăng tới giới hạn; heap dump không chỉ ra nơi giữ bộ đệm và nhóm phải đối chiếu native memory, allocator metrics và vòng đời reference."
+        resolve: "Đặt trần `-XX:MaxDirectMemorySize` phù hợp với memory container, theo dõi metrics `PooledByteBufAllocator` (usedDirectMemory, chunk count) và rà soát vòng đời mọi `ByteBuffer`/`ByteBuf` giữ tham chiếu lâu dài ở hàng đợi hoặc connection chậm. Áp dụng cho hệ thống I/O thông lượng cao dùng Netty/NIO; tránh tăng direct memory limit mù quáng nếu chưa xác định tốc độ giải phóng bộ đệm."
+        knowledge: "Direct `ByteBuffer` cấp phát bộ nhớ off-heap thông qua `Unsafe.allocateMemory` nhằm tránh bước copy trung gian giữa JVM heap và kernel socket buffer, nhưng việc giải phóng mặc định phụ thuộc vào `Cleaner`/ReferenceQueue khi đối tượng vỏ trên heap bị GC hoặc vào cơ chế reference counting tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng dùng Netty pooled ByteBuf và quên release ở nhánh exception; leak detector phát cảnh báo theo allocation site, trong khi bộ nhớ off-heap tăng dần sau mỗi lần xử lý lỗi."
+        resolve: "Bật Netty `ResourceLeakDetector` ở mức `PARANOID` trên môi trường kiểm thử để lấy đúng stack trace nơi cấp phát, rồi bọc xử lý `ByteBuf` trong khối `try-finally` hoặc gọi `ReferenceCountUtil.release()` ở mọi nhánh lỗi và callback. Đây là giải pháp bắt buộc với pooled `ByteBuf`; trên production chỉ giữ leak detector ở mức `SIMPLE` để tránh chi phí CPU cao."
+        knowledge: "Netty `PooledByteBuf` quản lý vòng đời bằng reference counting (`refCnt`) độc lập với GC để tái sử dụng vùng nhớ off-heap tức thì; nếu một nhánh ngoại lệ làm `refCnt` không giảm về 0, vùng bộ đệm không được trả về pool và khiến allocator phải liên tục cấp phát chunk native mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một service dùng memory-mapped file để đọc dữ liệu lớn; heap usage thấp nhưng RSS và page cache tăng, khiến nhóm SRE nhầm rằng ứng dụng không dùng bộ nhớ dù container gần chạm giới hạn."
+        resolve: "Tính cả phần working set của file ánh xạ vào memory budget của container, giới hạn kích thước map hoặc dùng `madvise`/đọc tuần tự theo chunk khi dữ liệu lớn hơn RAM khả dụng, và theo dõi `cgroup memory.stat` (file/cache) thay vì chỉ nhìn Java heap. Phù hợp với service đọc file chỉ mục hoặc dữ liệu lớn qua `FileChannel.map`; nếu container hạn hẹp RAM thì streaming I/O hoặc direct I/O kiểm soát bộ nhớ dễ dự đoán hơn."
+        knowledge: "`mmap` ánh xạ trực tiếp các trang page cache của nhân hệ điều hành vào không gian địa chỉ ảo của tiến trình thay vì cấp phát trên Java heap; các trang page cache sạch/bẩn được tính vào cgroup memory usage của container nên vẫn kích hoạt OOM killer dù JVM heap usage rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý vòng đời Thread, Virtual Thread và ThreadLocal"
+    cases:
+      - index: 0
+        situation: "Một JVM có số lượng thread tăng dần sau mỗi lần deploy và không giảm khi tải hạ; thread dump cho thấy tác vụ tạo executor mới nhưng không shutdown, gây tiêu thụ stack memory và scheduler overhead."
+        resolve: "Dùng chung một `ExecutorService` có vòng đời gắn với ứng dụng hoặc gọi `executor.shutdown()`/`shutdownNow()` trong `try-finally` và hook đóng bean/module khi tác vụ kết thúc, đồng thời đặt tên thread rõ ràng để dễ truy vết qua thread dump. Cần sửa triệt để ở code tạo executor; giữ executor ngắn hạn không đóng sẽ rò rỉ thread trên mỗi chu kỳ sử dụng hoặc deploy nóng."
+        knowledge: "Mỗi `ExecutorService` giữ tham chiếu tới các worker thread đang chạy hoặc chờ trên queue nên các thread đó là non-daemon/GC root sống tới khi pool bị `shutdown`; mỗi thread lại chiếm khoảng 512KB–1MB stack native cùng cấu trúc nhân OS và tăng chi phí lập lịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng tạo thread-per-request khi nhận burst traffic; số thread tăng vượt giới hạn container, context switching tăng và hệ thống không còn đủ tài nguyên để xử lý request mới."
+        resolve: "Thay mô hình tạo thread không giới hạn theo từng request bằng bounded thread pool có kích thước kiểm soát hoặc mô hình non-blocking I/O/virtual threads kèm cơ chế giới hạn concurrency tổng thể. Phù hợp khi traffic có tính đột biến cao; kết hợp thêm rate limit hoặc load shedding ở lớp biên để bảo vệ tài nguyên lõi."
+        knowledge: "Việc khởi tạo thread hệ điều hành mới cho mọi request đồng thời làm tăng đột ngột lượng native stack memory, chi phí tạo/hủy thread trong kernel và mức độ tranh chấp CPU/context switch, khiến hệ thống rơi vào vòng xoáy quá tải (thrashing) khi burst xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service dùng cached thread pool cho tác vụ gọi API đối tác có thời gian chờ dài; khi đối tác chậm, pool tạo thêm nhiều thread thay vì giới hạn concurrency, khiến tài nguyên máy chủ cạn dần."
+        resolve: "Thay `Executors.newCachedThreadPool()` bằng `ThreadPoolExecutor` có `corePoolSize`/`maximumPoolSize` và queue hữu hạn, đồng thời áp đặt timeout và bulkhead riêng cho lời gọi API đối tác chậm. Áp dụng cho mọi outbound I/O có độ trễ không ổn định; nếu cần độ đồng thời rất lớn trên I/O chờ thì có thể kết hợp non-blocking client hoặc `Semaphore` giới hạn concurrency."
+        knowledge: "`newCachedThreadPool` đặt `maximumPoolSize` bằng `Integer.MAX_VALUE` và dùng `SynchronousQueue`: mỗi khi không có thread rảnh (do đối tác phản hồi chậm), pool lập tức tạo thread mới không giới hạn cho tới khi cạn RAM, file descriptor hoặc CPU của tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng chạy trên JDK 21–23 dùng synchronized quanh đoạn blocking I/O; virtual threads bị pin vào carrier threads trong lúc chờ, làm số carrier thread khả dụng giảm và throughput thấp hơn kỳ vọng."
+        resolve: "Thay khối `synchronized` bao quanh thao tác blocking I/O bằng `ReentrantLock` (hoặc thu hẹp scope `synchronized` chỉ quanh vùng memory thuần, không chứa I/O), đồng thời bật cờ `-Djdk.tracePinnedThreads=full` hoặc JFR event `jdk.VirtualThreadPinned` để phát hiện điểm pinning. Phù hợp cho JDK 21–23; nếu nâng cấp lên JDK 24+ (JEP 491) vấn đề pinning trên `synchronized` đã được xử lý ở tầng JVM nhưng vẫn nên giữ lock ngắn."
+        knowledge: "Trên JDK 21–23, khi một virtual thread đi vào `synchronized` monitor, JVM không thể unmount virtual thread đó khỏi carrier platform thread lúc gặp blocking I/O, làm carrier thread bị giữ cứng và thu hẹp số worker thực thi toàn cục của `ForkJoinPool`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service có ScheduledExecutorService dùng để refresh cache nhưng tác vụ đôi khi chạy lâu hơn chu kỳ; các lần chạy chồng lấn và backlog tăng, làm số thread cùng truy cập tài nguyên vượt dự kiến."
+        resolve: "Dùng `scheduleWithFixedDelay` thay cho `scheduleAtFixedRate` khi không muốn lần chạy sau bắt đầu trước khi lần trước xong, bổ sung lock/cờ chống chồng lấn hoặc đặt timeout nội bộ ngắn hơn chu kỳ làm mới cache. Ngoài ra cần bọc `try-catch` trong tác vụ vì exception chưa bắt trong `ScheduledExecutorService` sẽ âm thầm ngừng lịch chạy sau đó."
+        knowledge: "`ScheduledExecutorService` chỉ thực thi từng lần trên một thread nhưng `scheduleAtFixedRate` tính mốc kích hoạt tiếp theo từ thời điểm bắt đầu kỳ trước, nên khi tác vụ chạy lố chu kỳ thì lần kế tiếp chạy ngay lập tức gây tích tụ backlog, tranh chấp tài nguyên hoặc chồng lấn nếu chia sang pool ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng dùng ThreadLocal để lưu request context trong pool; tác vụ không xóa giá trị sau khi hoàn tất nên worker thread giữ reference tới object lớn và dữ liệu người dùng của request trước."
+        resolve: "Luôn gọi `threadLocal.remove()` trong khối `finally` trước khi trả worker thread về pool, hoặc truyền request context tường minh qua tham số/ScopedValue (JDK hiện đại) để tự động thu hồi theo scope. Áp dụng bắt buộc với thread pool xử lý đa người dùng nhằm tránh cả memory leak lẫn rò rỉ dữ liệu chéo giữa các request."
+        knowledge: "Worker thread trong pool được tái sử dụng lâu dài nên `ThreadLocalMap` gắn trên đối tượng `Thread` tiếp tục giữ strong reference tới value sau khi request kết thúc; nếu không gọi `remove()`, object lớn và ngữ cảnh người dùng cũ vẫn tồn tại tới khi thread chết hoặc bị ghi đè."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "File Descriptor, Socket và quản lý kết nối mạng"
+    cases:
+      - index: 0
+        situation: "Một tiến trình Java báo Too many open files sau vài giờ chạy; số file descriptor của PID tăng đều vì một nhánh đọc file không đóng stream khi gặp exception, dù heap và CPU bình thường."
+        resolve: "Bao bọc mọi `InputStream`, `OutputStream`, `Reader`, `Channel` bằng `try-with-resources` để bảo đảm `close()` luôn chạy kể cả khi ném ngoại lệ, đồng thời theo dõi số FD qua `/proc/<pid>/fd` hoặc metric `process_files_open_files`. Đây là biện pháp căn bản ở mã nguồn; tăng `ulimit -n` chỉ giúp trì hoãn chứ không giải quyết rò rỉ FD."
+        knowledge: "Mỗi tệp tin hoặc socket đang mở chiếm một slot trong bảng file descriptor của tiến trình ở kernel; dù đối tượng Java hết tham chiếu, tài nguyên OS chỉ được giải phóng khi `close()` chạy tường minh hoặc qua `Cleaner`/finalizer chậm trễ khi GC thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một service tải file lên object storage nhưng response stream không được đóng trong nhánh timeout; socket và file descriptor bị giữ lại, khiến số kết nối mở tăng sau mỗi lần upload lỗi."
+        resolve: "Sử dụng `try-with-resources` cho đối tượng response/body của HTTP/SDK client và kiểm tra kỹ nhánh timeout hoặc cancellation để đảm bảo `close()` hoặc `abort()` luôn được gọi trước khi ném lỗi ra ngoài. Áp dụng cho mọi client tải lên/tải xuống object storage; tránh dựa vào garbage collector để đóng socket rò rỉ dưới tải cao."
+        knowledge: "Khi request timeout ở mức ứng dụng, SDK hoặc HTTP client thường chỉ ngắt luồng chờ mà không tự hủy luồng dữ liệu response còn mở nếu người gọi không đóng tường minh, khiến TCP socket và file descriptor tương ứng bị treo ở trạng thái mở trong pool hoặc hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng mở socket tới nhiều host nhưng không đặt giới hạn pool; khi danh sách endpoint thay đổi, số socket ESTABLISHED tăng vượt dự kiến và tiến trình chạm giới hạn file descriptor."
+        resolve: "Đặt giới hạn tổng số kết nối và giới hạn theo từng host (`maxConnTotal`, `maxConnPerRoute`) kèm chính sách eviction cho endpoint ít dùng và kiểm tra whitelist endpoint hợp lệ. Phù hợp với proxy, webhook dispatcher hoặc service giao tiếp nhiều đối tác; tránh tạo HTTP client mới cho từng host động."
+        knowledge: "Mỗi kết nối mạng tới một host tiêu thụ một file descriptor và bộ đệm socket kernel; nếu chỉ giới hạn trên từng host hoặc không đặt trần toàn cục thì số host tăng động theo dữ liệu đầu vào sẽ nhân số socket `ESTABLISHED` vượt quá ngưỡng `RLIMIT_NOFILE` của tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API client tạo kết nối TCP mới cho từng request thay vì tái sử dụng keep-alive; số socket TIME_WAIT tăng mạnh trong đợt tải, cổng ephemeral bị áp lực và độ trễ kết nối tăng."
+        resolve: "Dùng chung một HTTP client hỗ trợ connection pooling (keep-alive) với cấu hình kích thước pool và idle timeout phù hợp thay vì khởi tạo kết nối TCP mới mỗi request. Áp dụng cho hầu hết giao tiếp HTTP/gRPC nội bộ và đối tác; chỉ tắt keep-alive trong trường hợp đặc biệt cần phân tán kết nối qua L4 load balancer từng gói."
+        knowledge: "Khi phía client đóng kết nối TCP trước, socket chuyển sang trạng thái `TIME_WAIT` trong khoảng `2*MSL` (thường 60 giây trên Linux) để đảm bảo các gói trễ không làm nhiễu kết nối mới cùng 4-tuple, khiến việc mở/đóng liên tục làm cạn dải ephemeral port (`ip_local_port_range`) và tốn chi phí handshake/TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Connection Pool (Database & HTTP) và vòng đời mượn/trả kết nối"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ outbound bị lỗi kết nối sau khi tăng replica; mỗi replica tạo connection pool với max size cố định nên tổng số kết nối đồng thời vượt giới hạn database, dù cấu hình từng pod có vẻ an toàn."
+        resolve: "Tính toán tổng ngân sách kết nối theo công thức `max_replicas * maximumPoolSize + admin/migration headroom < DB max_connections`, đồng thời thu gọn pool mỗi pod hoặc đặt lớp connection pooler tập trung (như PgBouncer/ProxySQL) phía trước database. Phù hợp khi service autoscale ngang; nếu cần tăng mạnh số replica, việc thêm pooler ở chế độ transaction pooling hiệu quả hơn nâng `max_connections` trên DB."
+        knowledge: "Database giới hạn tổng số backend connection để khống chế RAM và tranh chấp khóa nội bộ; mỗi replica giữ pool riêng với `maximumPoolSize` cố định nên tổng kết nối tăng tuyến tính theo số pod khi autoscaling, gây lỗi từ chối kết nối dù tải trên từng pod bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng dùng HikariCP nhưng connection acquisition time tăng cao; số connection đang active đạt maximum và thread request chờ trong pool, trong khi database CPU vẫn thấp."
+        resolve: "Kiểm tra thời gian giữ connection (usage time), số pending threads và bật `leakDetectionThreshold` của HikariCP để phân biệt giữa transaction chạy chậm/giữ kết nối qua I/O ngoài với pool quá nhỏ, rồi mới điều chỉnh pool size theo năng lực DB (`cores * 2 + effective_spindle_count` làm mốc tham khảo). Không vội tăng `maximumPoolSize` nếu nguyên nhân là giữ connection lâu vì chỉ đẩy tắc nghẽn sang lock contention trong DB."
+        knowledge: "Khi toàn bộ connection trong HikariCP đang ở trạng thái active, thread mới gọi `getConnection()` bị chặn chờ trên hàng đợi nội bộ tới khi có kết nối trả về hoặc hết `connectionTimeout`; DB CPU thấp cho thấy các phiên đang chờ I/O, khóa dữ liệu hoặc chưa được ứng dụng trả về chứ không phải DB bão hòa tính toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service không trả connection về pool khi transaction ném exception; active connections tăng dần tới maximum và leak detection log chỉ ra stack trace nơi connection được mượn nhưng không được đóng."
+        resolve: "Bọc vòng đời mượn/trả connection bằng `try-with-resources` hoặc transaction template chuẩn của framework để đảm bảo `close()` luôn trả connection về pool ở cả nhánh ngoại lệ, đồng thời cấu hình `leakDetectionThreshold` để bắt sớm stack trace rò rỉ trên staging/production. Áp dụng bắt buộc với JDBC thuần; khi dùng `@Transactional`, cần kiểm tra ranh giới transaction và luồng bất đồng bộ không tự truyền connection thủ công."
+        knowledge: "`Connection.close()` trên connection mượn từ pool thực chất không đóng socket TCP tới DB mà đưa wrapper trở lại hàng đợi rảnh của pool; nếu exception bỏ qua bước đóng, trạng thái trong pool vẫn đánh dấu `IN_USE` cho tới hết vòng đời hoặc bị leak detector cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng giữ connection database trong lúc gọi API bên ngoài; thời gian giữ connection tăng theo độ trễ đối tác, làm pool cạn dù thời gian thực thi query rất ngắn."
+        resolve: "Tách lời gọi API bên ngoài ra khỏi ranh giới `@Transactional`/kết nối database (thực hiện trước hoặc sau transaction, hoặc dùng mô hình outbox/saga bất đồng bộ nếu cần nhất quán cuối cùng). Áp dụng triệt để cho mọi service phối hợp DB và HTTP/RPC ngoài; giữ transaction chỉ bọc các thao tác đọc/ghi dữ liệu cục bộ để giải phóng connection ngay sau khi commit."
+        knowledge: "Connection được giữ từ lúc mở transaction tới lúc commit/rollback; vì độ trễ mạng và API đối tác thường lớn hơn hàng chục đến hàng trăm lần thời gian truy vấn SQL, việc chờ I/O ngoài bên trong transaction làm nhân hệ số chiếm giữ connection theo Little's Law (`L = λ * W`) và làm cạn pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một HTTP client pool không đóng response body sau khi đọc status code; connection không được trả về pool, pending acquisition tăng và request bắt đầu timeout dù backend vẫn khỏe."
+        resolve: "Luôn đọc hết hoặc gọi `close()`/`consume()` trên response entity/body stream bằng `try-with-resources` ngay cả khi chỉ kiểm tra HTTP status code hay nhận mã lỗi 4xx/5xx. Áp dụng cho Apache HttpClient, OkHttp, RestClient/WebClient; nếu bỏ qua bước đóng stream ở một nhánh rẽ, connection pool sẽ nhanh chóng hết slot khả dụng."
+        knowledge: "Với HTTP/1.1 keep-alive, TCP socket chỉ được trả về pool ở trạng thái sạch để tái sử dụng cho request kế tiếp sau khi toàn bộ payload phản hồi được đọc hết hoặc hủy bỏ đúng giao thức; giữ response body mở khiến pool coi kết nối đang bận (`leased`) vĩnh viễn cho tới khi timeout hoặc GC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service có idle connection tồn tại lâu hơn firewall timeout; request đầu tiên sau thời gian nhàn rỗi nhận reset, retry làm tăng latency và đội vận hành cần đồng bộ keepalive, idle eviction và timeout của các lớp mạng."
+        resolve: "Đặt `maxLifetime` (HikariCP) hoặc `evictIdleConnections` (HTTP pool) ngắn hơn rõ rệt so với idle timeout của firewall/NAT/LB (ví dụ trừ biên an toàn 30–60 giây), bật TCP keep-alive ở tầng OS/socket và cấu hình kiểm tra kết nối trước khi dùng nếu cần. Phù hợp với mọi hệ thống đi qua NAT gateway, cloud LB hoặc firewall stateful; tránh dựa vào retry ẩn vì thao tác ghi không idempotent có thể lỗi kép."
+        knowledge: "Thiết bị mạng stateful (firewall, NAT, Load Balancer) tự động xóa bảng trạng thái của kết nối TCP im lặng vượt ngưỡng idle timeout mà không gửi gói FIN/RST về hai đầu; khi ứng dụng tái dùng connection cũ từ pool, gói tin đầu tiên gặp trạng thái lạ và bị đáp lại bằng TCP RST."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Timeout, Retry, Idempotency và hủy tác vụ Downstream"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng đặt connect timeout dài nhưng không đặt read timeout cho API đối tác; các thread chờ vô thời hạn khi server giữ kết nối mà không trả dữ liệu, làm thread pool và connection pool dần cạn."
+        resolve: "Cấu hình đầy đủ bộ timeout gồm connect timeout, socket/read timeout và overall request/call timeout phù hợp với SLA của tầng gọi, đồng thời đảm bảo thread/connection được giải phóng khi hết hạn. Áp dụng cho mọi HTTP/gRPC/DB client; giá trị read timeout cần đặt chặt theo phân vị latency thực tế chứ không để mặc định vô hạn (`0`)."
+        knowledge: "`connectTimeout` chỉ giới hạn pha bắt tay TCP 3-way handshake; một khi kết nối đã thiết lập, nếu phía server bị treo xử lý hoặc không gửi byte dữ liệu nào, thao tác đọc trên blocking socket sẽ chờ vô thời hạn khi `soTimeout`/`readTimeout` bằng 0, giam giữ thread và socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm đặt timeout database ngắn nhưng retry ngay nhiều lần khi gặp lỗi; một sự cố database quá tải bị khuếch đại bởi retry storm và số request mới tiếp tục tăng."
+        resolve: "Nâng read/query timeout về mức sát thời gian xử lý bình thường có biên an toàn, áp dụng exponential backoff kèm jitter cho retry, giới hạn tổng ngân sách retry (retry budget) và ngắt mạch khi tỷ lệ lỗi vượt ngưỡng. Phù hợp khi downstream suy giảm sức khỏe; tránh retry tức thì và đồng loạt trên hàng loạt request vì chỉ khuếch đại khủng hoảng."
+        knowledge: "Timeout quá ngắn cắt đứt các truy vấn thực chất vẫn đang hoàn tất trên DB nhưng không giải phóng tải tức thì ở phía server, trong khi retry ngay lập tức không có backoff nhân gấp bội lưu lượng đến (`traffic * (1 + retries)`) đúng lúc hệ thống đang nghẽn (hiệu ứng retry storm / thundering herd)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống có retry policy ở cả HTTP client, service layer và message consumer; một thao tác có thể được thực hiện nhiều lần, làm tăng tải và tạo giao dịch trùng khi không có idempotency key."
+        resolve: "Tập trung cơ chế retry ở một tầng kiểm soát duy nhất (thường ở biên client ngoài cùng hoặc tầng điều phối) thay vì xếp chồng mọi lớp, kèm `Idempotency-Key` lưu trạng thái xử lý trên server cho các thao tác tạo/trừ tiền và chỉ retry với lỗi tạm thời có thể phục hồi. Bắt buộc với các thao tác thay đổi trạng thái nghiệp vụ; các thao tác read-only vẫn cần giới hạn tổng số lần thử tránh nhân tải theo cấp số nhân (`m * n * k`)."
+        knowledge: "Khi K tầng đều cấu hình R lần retry độc lập, một lỗi ở tầng sâu tạo ra tối đa `(R+1)^K` nỗ lực thực thi ở tầng dưới; thiếu khóa idempotency khiến server không phân biệt được request mới với request gửi lại sau timeout mạng, dẫn tới thực thi lặp nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng không hủy tác vụ downstream khi client đã timeout; các truy vấn database và HTTP call vẫn tiếp tục chạy nền, tiêu thụ thread và connection dù kết quả không còn được sử dụng."
+        resolve: "Truyền deadline/cancellation token xuyên suốt từ lớp API xuống HTTP client, executor và JDBC statement (`statement.setQueryTimeout` hoặc hủy `Future`/reactive subscription/`Context` của gRPC) ngay khi request gốc timeout hoặc client ngắt kết nối. Đặc biệt cần thiết với truy vấn nặng hoặc chuỗi gọi nhiều hop; lưu ý `Future.cancel(true)` chỉ hiệu quả khi code bên dưới tôn trọng `Thread.interrupt()`."
+        knowledge: "Timeout ở lớp controller hoặc API gateway chỉ trả HTTP 504 cho client mà không tự động hủy thread đang chạy nền hay truy vấn đang thực thi trên DB/downstream; các tác vụ mồ côi tiếp tục tiêu tốn CPU, I/O và giữ lock như request bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Hàng đợi, Backpressure, Semaphore và giới hạn tải (Rate Limiting)"
+    cases:
+      - index: 0
+        situation: "Một service dùng CompletableFuture với executor riêng nhưng không giới hạn queue; khi dependency chậm, số tác vụ chờ tăng không giới hạn và heap bị lấp đầy bởi các future cùng payload."
+        resolve: "Tạo `ThreadPoolExecutor` tường minh với `BlockingQueue` hữu hạn, `RejectedExecutionHandler` rõ ràng (như `CallerRunsPolicy`, trả lỗi 429/503 hoặc fallback) thay cho executor mặc định dùng queue không giới hạn trước khi đưa vào `CompletableFuture.supplyAsync`. Phù hợp cho mọi pipeline bất đồng bộ nhận tải từ bên ngoài; giữ thêm metric độ dài queue để cảnh báo sớm."
+        knowledge: "`Executors.newFixedThreadPool` sử dụng `LinkedBlockingQueue` có sức chứa `Integer.MAX_VALUE`; khi throughput downstream thấp hơn tốc độ đẩy task vào `CompletableFuture`, mỗi `CompletableFuture` cùng closure và payload bị giữ chặt trong hàng đợi trên heap cho tới khi cạn bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pipeline xử lý sự kiện dùng LinkedBlockingQueue không giới hạn; producer nhanh hơn consumer trong nhiều giờ và queue giữ toàn bộ message trong heap cho tới khi JVM hết bộ nhớ."
+        resolve: "Thay `LinkedBlockingQueue` không giới hạn bằng hàng đợi có dung lượng trần dựa trên ngân sách heap/SLA độ trễ và gắn cơ chế áp lực ngược (từ chối sớm hoặc làm chậm producer) hoặc chuyển buffer bền vững ra broker đĩa ngoài như Kafka khi cần hấp thụ spike dài. Dùng queue in-memory chỉ để làm mượt biến động ngắn hạn chứ không phải nơi lưu trữ lâu dài khi consumer đứng."
+        knowledge: "Theo định luật bảo toàn dòng, khi tốc độ sản xuất `λ > μ` (tốc độ tiêu thụ) kéo dài, hàng đợi không giới hạn tăng kích thước tuyến tính theo thời gian (`(λ - μ) * t`); toàn bộ message nằm dưới dạng object sống trên Java heap nên GC không thể thu hồi và tất yếu dẫn tới `OutOfMemoryError`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội đổi queue sang bounded capacity nhưng handler rejection chỉ ghi log rồi bỏ message; hệ thống không OOM nữa nhưng dữ liệu nghiệp vụ bị mất âm thầm và không có metric về rejected tasks."
+        resolve: "Xác định rõ chính sách mất tải theo nghiệp vụ: nếu dữ liệu quan trọng không được mất thì trả lỗi 429/503 cho caller retry hoặc đổ vào dead-letter/persistent queue; đồng thời luôn gắn counter metric và cảnh báo mỗi khi `RejectedExecutionHandler` kích hoạt. Không bao giờ chỉ `log.warn` rồi nuốt lỗi âm thầm với luồng dữ liệu tài chính hoặc sự kiện quan trọng."
+        knowledge: "Hàng đợi hữu hạn bảo vệ JVM khỏi OOM bằng cách chặn tăng bộ nhớ tại ngưỡng cứng, nhưng công việc bị từ chối buộc phải được chuyển hướng ở biên: việc bỏ lặng lẽ trong `DiscardPolicy` hoặc handler tự viết làm mất tính toàn vẹn dữ liệu mà không để lại tín hiệu trên biểu đồ tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng ArrayBlockingQueue nhỏ để giới hạn bộ đệm nhưng producer không có cơ chế backpressure; khi queue đầy, request bị reject hàng loạt và người dùng thấy lỗi dù downstream chỉ chậm tạm thời."
+        resolve: "Tính kích thước queue vừa đủ hấp thụ dao động nhỏ trong giới hạn latency cho phép, kết hợp cơ chế backpressure (như `CallerRunsPolicy` có kiểm soát, `offer` với timeout ngắn, reactive `request(n)` hoặc `429 Retry-After` tới producer) để làm chậm nguồn phát khi downstream chậm tạm thời. Tránh đặt `ArrayBlockingQueue` quá lớn chỉ để giấu nghẽn vì sẽ làm tăng tuổi thọ object và p99 latency."
+        knowledge: "Hàng đợi nhỏ nhanh chóng bão hòa khi xuất hiện micro-burst hoặc chậm tạm thời; nếu không truyền tín hiệu ngược để điều tiết tốc độ đầu vào (`backpressure`), mọi item vượt dung lượng đều chạm cơ chế fail-fast và gây tỷ lệ lỗi cao dù downstream vẫn phục hồi ngay sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống dùng semaphore để giới hạn số tác vụ đồng thời nhưng permit không được trả trong nhánh exception; số permit khả dụng giảm dần và throughput cuối cùng về 0 dù không còn tác vụ thực sự chạy."
+        resolve: "Chỉ gọi `semaphore.acquire()` trước khối `try` và luôn đặt `semaphore.release()` trong khối `finally` (hoặc đảm bảo nhánh `tryAcquire()` chỉ `release()` khi thực sự đã chiếm được permit). Kiểm tra kỹ cả trong luồng callback bất đồng bộ để tránh release thiếu khi promise lỗi hoặc release thừa làm phình tổng số permit."
+        knowledge: "`Semaphore` duy trì một bộ đếm permit nguyên tử; khác với lock gắn với thread sở hữu, permit không tự động hoàn trả khi một phương thức thoát bằng exception, nên mỗi lần bỏ sót `release()` làm hụt vĩnh viễn 1 đơn vị concurrency cho tới khi tổng permit về 0 và hệ thống treo hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service dùng rate limiter chung cho nhiều tenant; một tenant gửi burst traffic chiếm hết quota và các tenant còn lại bị từ chối dù tài nguyên tổng thể vẫn còn."
+        resolve: "Tách hạn mức rate limiter theo từng tenant (`tenantId` key) kết hợp một trần bảo vệ tổng toàn hệ thống (global cap) và hàng đợi riêng nếu cần ưu tiên SLA theo gói dịch vụ. Phù hợp với nền tảng multi-tenant SaaS; cần giới hạn thêm kích thước bảng lưu token bucket theo tenant để tránh phình bộ nhớ khi số lượng tenant lớn."
+        knowledge: "Khi nhiều tenant dùng chung một token bucket hoặc sliding window, một tenant gửi burst lớn sẽ tiêu thụ cạn toàn bộ token khả dụng trong cửa sổ thời gian, khiến các tenant tuân thủ hạn mức bị từ chối oan (hiện tượng noisy neighbor / head-of-line interference)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bộ đệm (Buffer), Cache và cô lập tài nguyên Pipeline"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng cache kết quả API không đặt giới hạn kích thước; traffic truy vấn nhiều khóa duy nhất làm heap tăng liên tục và GC thường xuyên, khiến đội phát triển cần chọn eviction policy và maximum weight."
+        resolve: "Sử dụng thư viện cache hỗ trợ giới hạn kích thước/trọng số tối đa (như Caffeine `maximumSize` hoặc `maximumWeight`) kèm chính sách eviction (W-TinyLFU/LRU) và theo dõi hit ratio cùng eviction count. Bắt buộc với mọi in-memory cache nhận key động từ input người dùng; cân nhắc chuyển sang cache phân tán (Redis) nếu dữ liệu chia sẻ hoặc vượt quá RAM an toàn của pod."
+        knowledge: "Map hoặc cache không có giới hạn sức chứa sẽ giữ strong reference tới mọi key từng được truy vấn; khi cardinality của key tăng theo lưu lượng thực tế, vùng Old Gen bị lấp đầy dần, làm chu kỳ Major GC chạy liên tục tới khi cạn heap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cache dùng TTL dài nhưng không có giới hạn số entry; các khóa không được truy cập lại vẫn tồn tại tới khi hết hạn và bộ nhớ tăng vượt mức dự kiến trong thời gian tải cao."
+        resolve: "Kết hợp TTL với giới hạn số lượng/trọng lượng tối đa (`maximumSize`/`maximumWeight`) để eviction chủ động đẩy bớt các entry ít được truy cập khi đạt trần bộ nhớ, thay vì chỉ chờ hết TTL. Đặc biệt cần thiết khi có spike truy vấn nhiều key dùng một lần hoặc key bất thường trong cửa sổ TTL dài."
+        knowledge: "Chính sách chỉ dùng TTL (`expireAfterWrite`) chỉ loại bỏ entry sau khi khoảng thời gian cố định trôi qua; trong thời gian tải đột biến với nhiều key mới không lặp lại, lượng bản ghi sống tích lũy đạt `arrival_rate * TTL` và vượt dung lượng heap dự kiến trước khi các key đầu tiên kịp hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cache bị cache stampede khi nhiều request đồng thời hết hạn cùng một key; mọi thread cùng gọi database để làm mới dữ liệu và tạo đỉnh tải không cần thiết."
+        resolve: "Áp dụng cơ chế single-flight / request coalescing (ví dụ `Cache.get(key, loader)` trên Caffeine có khóa theo từng key), kết hợp `refreshAfterWrite` làm mới nền bất đồng bộ, TTL có jitter ngẫu nhiên và trả giá trị cũ (stale-while-revalidate) khi phù hợp. Hiệu quả cho các hot key có tần suất đọc cực lớn và chi phí tính lại/truy vấn DB cao."
+        knowledge: "Khi một hot key hết hạn đồng thời, hàng loạt thread nhìn thấy cache miss tại cùng thời điểm và đồng loạt gửi truy vấn giống hệt nhau xuống database; sự khuếch đại đột biến theo số request đồng thời này tạo đỉnh tải đánh sập downstream dù tổng traffic đọc không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một pipeline ghi dữ liệu ra file bằng BufferedOutputStream nhưng chỉ flush khi buffer đầy; ứng dụng trả thành công trước khi dữ liệu được chuyển xuống tầng dưới, khiến người vận hành nhầm flush với bảo đảm bền vững."
+        resolve: "Phân biệt rõ ranh giới cam kết dữ liệu: nếu cần bảo đảm bền vững trước khi báo thành công (như WAL, giao dịch tài chính), phải gọi `FileChannel.force(true)` hoặc `FileOutputStream.getFD().sync()` sau khi flush; nếu chấp nhận mất dữ liệu mới nhất khi sập nguồn để đổi lấy thông lượng thì mới dùng buffered flush thông thường và ghi rõ giả định SLA."
+        knowledge: "`BufferedOutputStream.flush()` chỉ đẩy byte từ buffer trong Java heap qua syscall `write()` xuống page cache của nhân hệ điều hành chứ không ép đĩa vật lý ghi xong; nếu máy chủ mất điện hoặc kernel panic trước khi OS sync page cache, dữ liệu đã báo thành công vẫn có thể mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng dùng producer-consumer buffer để gom batch gửi đi; batch size quá lớn làm tăng latency và bộ nhớ đệm, còn batch quá nhỏ tạo quá nhiều request và overhead hệ thống."
+        resolve: "Đo p99 latency, thông lượng và mức chiếm dụng buffer qua nhiều ngưỡng kích thước batch trên tải thực tế, sau đó thiết lập tiêu chí kết hợp cả hai ngưỡng: gửi đi khi đủ số phần tử (`maxBatchSize`) HOẶC khi hết thời gian chờ tối đa (`lingerMs`). Áp dụng tốt cho log shipper, Kafka producer và batch DB insert để cân bằng giữa độ trễ lúc tải thấp và hiệu suất lúc tải cao."
+        knowledge: "Batch quá lớn buộc các phần tử đầu phải chờ đủ lô (tăng tail latency) và giữ buffer lớn trong bộ nhớ; ngược lại, batch quá nhỏ làm mất lợi thế gộp chi phí syscall, network round-trip, phân tích header và transaction commit trên mỗi thông điệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ gửi telemetry qua queue trong bộ nhớ khi backend mất kết nối; queue tăng tới giới hạn heap và làm chính ứng dụng nghiệp vụ bị OOM, vì tài nguyên pipeline không được cô lập."
+        resolve: "Cô lập tài nguyên cho luồng telemetry bằng ring buffer/queue dung lượng nhỏ cố định riêng biệt với chính sách `drop-newest` hoặc `drop-oldest` khi đầy và đặt timeout gửi ngắn, tách hoàn toàn khỏi pool xử lý nghiệp vụ. Với hệ thống cần độ tin cậy log/metric cao hơn nữa, đẩy việc đệm và retry ra sidecar agent chạy ở container riêng với cgroup limit độc lập."
+        knowledge: "Khi queue telemetry dùng chung Java heap với logic nghiệp vụ mà không đặt ngưỡng trần chặt chẽ, sự cố mất kết nối tới backend quan sát biến thành đòn phản hồi làm OOM chính tiến trình nghiệp vụ — vi phạm nguyên tắc tín hiệu quan sát không được phép đánh sập dịch vụ chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Dung lượng tổng thể (Capacity Planning), Replica Scaling và cấu hình Container"
+    cases:
+      - index: 0
+        situation: "Một hệ thống có thread pool, connection pool và queue đều được cấu hình riêng nhưng không tính tổng số tác vụ có thể chờ; khi upstream tăng tải, hàng đợi cộng dồn làm request tồn tại lâu hơn timeout của người dùng."
+        resolve: "Lập ngân sách độ trễ đầu-cuối (latency budget) từ biên vào lõi: rút ngắn dung lượng queue nội bộ, đồng bộ deadline giữa API gateway, worker pool và connection pool sao cho tổng thời gian chờ tối đa nhỏ hơn client timeout, đồng thời loại bỏ tác vụ hết hạn khỏi hàng đợi trước khi thực thi. Phù hợp với kiến trúc phân tầng; tránh đặt queue lớn ở từng lớp vì chỉ tích lũy công việc vô ích."
+        knowledge: "Tổng thời gian sống của một request là tổng độ trễ xếp hàng qua từng lớp (`T_queue_thread + T_queue_pool + T_exec`); khi các pool cấu hình độc lập với queue lớn, request xếp hàng lâu hơn SLA của client nhưng vẫn được xử lý xong sau khi người dùng đã bỏ đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng dùng circuit breaker để ngăn gọi dependency lỗi nhưng không giới hạn số request đang chờ trước breaker; backlog vẫn tiếp tục tích tụ và tiêu thụ bộ nhớ dù cuộc gọi mới đã bị chặn."
+        resolve: "Kết hợp circuit breaker với bulkhead (giới hạn concurrency hoặc `Semaphore`/queue nhỏ đứng trước breaker) và cơ chế shed load tức thì khi trạng thái là `OPEN` hoặc số request chờ chạm trần. Áp dụng cho mọi service gọi dependency dễ treo; nhờ vậy khi breaker mở, luồng gọi nhận fallback/lỗi nhanh tức thì thay vì xếp hàng ăn RAM."
+        knowledge: "Circuit breaker ngắt luồng gọi tới dependency lỗi ở điểm phát hành cuộc gọi, nhưng nếu lớp tiếp nhận phía trước vẫn nhận request không giới hạn hoặc xếp vào backlog chờ lock/thread trước breaker thì bộ nhớ heap và worker vẫn bị tiêu thụ cạn kiệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service có nhiều replica và mỗi replica đặt cache 2 GB cùng pool 100 connection; autoscaling lên 20 replica làm tổng memory reservation và số kết nối vượt khả năng của cluster và database."
+        resolve: "Thiết kế kiến trúc replica nhẹ về trạng thái cục bộ: chuyển cache lớn sang tầng cache phân tán dùng chung hoặc giảm cache mỗi pod theo kích thước node, dùng connection pool nhỏ hơn (hoặc proxy pooler), và đặt `maxReplicas` trên HPA gắn chặt với giới hạn RAM cluster cùng `max_connections` của DB. Cần kiểm toán lại định mức tài nguyên trước khi bật autoscaling đa pod."
+        knowledge: "Dung lượng RAM cache cục bộ và số connection pool tối đa trên mỗi pod tăng theo cấp số nhân với số replica (`N * (cache + overhead)` và `N * poolMax`), nên thông số tối ưu cho 1–2 pod sẽ làm sập cluster và database khi HPA scale lên 20 pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một JVM chạy trong container nhưng -XX:MaxRAMPercentage được đặt cao; heap được tính gần sát memory limit và không chừa đủ không gian cho native memory, direct buffers, metaspace và thread stacks."
+        resolve: "Hạ `-XX:MaxRAMPercentage` xuống khoảng 50%–75% tùy khối lượng native/off-heap thực đo (hoặc đặt `-Xmx` tường minh khi container lớn) và dành phần đệm cố định cho Metaspace, thread stacks, Code Cache, DirectByteBuffer và OS page cache. Phù hợp với container có memory limit nhỏ đến trung bình; luôn xác minh bằng stress test và NMT trước khi chốt tỷ lệ."
+        knowledge: "`-XX:MaxRAMPercentage` chỉ tính kích thước tối đa của Java Heap theo giới hạn cgroup, không tính phần bộ nhớ ngoài heap của JVM và thư viện native; đặt tỷ lệ 85%–90% trên container vừa/nhỏ khiến tổng footprint vượt quá cgroup limit ngay khi tải thật chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Garbage Collection, Native Memory Tracking (NMT) và phân tích bộ nhớ JVM"
+    cases:
+      - index: 0
+        situation: "Một nhóm bật Native Memory Tracking để điều tra RSS tăng nhưng chỉ đọc heap metrics; NMT cho thấy phần Thread, Class và Internal tăng theo thời gian, giúp khoanh vùng vùng native cần điều tra."
+        resolve: "Chụp baseline NMT (`jcmd <pid> VM.native_memory baseline`) rồi sau vài giờ lấy `summary.diff` và `detail.diff` để xác định chính xác call site hoặc thành phần đang tăng ở nhóm Thread, Class hay Internal (direct buffers/malloc). Hiệu quả cho điều tra RSS leo thang ngoài heap; nếu nhóm `Internal` tăng mạnh cần kiểm tra `ByteBuffer`, zlib/defalter và thư viện JNI."
+        knowledge: "JVM Native Memory Tracking (NMT) phân loại bộ nhớ nội bộ của tiến trình HotSpot theo từng vùng (`Java Heap`, `Class`, `Thread`, `Code`, `GC`, `Internal`); nhìn `Thread` hoặc `Class` tăng cho thấy rò rỉ thread/classloader dù heap metrics vẫn ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng có GC pause dài và allocation rate cao; nhóm chỉ tăng heap size làm footprint tăng mà không giảm tốc độ tạo object tạm, trong khi pause vẫn vượt mục tiêu và hot path mới là nơi cần tối ưu."
+        resolve: "Dùng JFR (`jdk.ObjectAllocationInNewTLAB`, `jdk.ObjectAllocationOutsideTLAB`) hoặc async-profiler ở chế độ `alloc` để xác định hàm hot path sinh nhiều object tạm và tối ưu cấu trúc dữ liệu/tái sử dụng buffer trước khi chỉnh `-Xmx`. Áp dụng khi allocation rate (MB/s) cao bất thường; tăng heap chỉ kéo giãn khoảng cách giữa các lần GC chứ có thể làm pause lâu hơn nếu live set hoặc tập quét lớn lên."
+        knowledge: "Thời gian tạm dừng GC tỉ lệ với số lượng object sống cần sao chép/đánh dấu và tần suất cạn Young/Old Gen do allocation rate quyết định; cấp heap lớn hơn không làm giảm tốc độ tạo rác mà thậm chí kéo dài chu kỳ quét hoặc làm tiêu thụ RAM thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng sử dụng G1GC nhưng đặt pause target rất thấp; collector tăng công việc concurrent và CPU overhead, khiến throughput giảm dù pause thực tế không đạt mục tiêu mong muốn."
+        resolve: "Đo song song phân vị GC pause (`MaxGCPauseMillis` thực tế), phần trăm CPU dành cho GC và throughput nghiệp vụ, rồi nới `-XX:MaxGCPauseMillis` về giá trị thực tế chấp nhận được (thường 100–200ms với G1GC) hoặc giảm allocation rate nếu muốn hạ thêm pause. Tránh ép mục tiêu pause quá thấp vượt khả năng của thuật toán phân vùng G1GC."
+        knowledge: "Trong G1GC, mục tiêu `-XX:MaxGCPauseMillis` chỉ là soft goal: đặt quá thấp khiến collector thu nhỏ Young Gen quá mức, kích hoạt mixed/concurrent marking dày đặc hơn và tăng chi phí write barrier/refinement trên mutator, từ đó ngốn CPU và làm giảm throughput."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một JVM dùng ZGC hoặc Shenandoah để giảm pause nhưng nhóm chỉ so sánh số liệu heap occupancy; CPU overhead, native memory và throughput theo workload chưa được đo nên quyết định đổi collector thiếu cơ sở."
+        resolve: "Đánh giá đồng bộ 4 trục trước và sau khi đổi GC trên workload giống production: phân vị latency (p99/p99.9), throughput tối đa, CPU overhead và tổng RSS/native memory (kể cả footprint của ZGC/Shenandoah). Chỉ chuyển sang low-pause GC khi lợi ích tail latency bù đắp được chi phí CPU và RAM tăng thêm; với service batch ưu tiên throughput thì Parallel/G1GC thường hiệu quả hơn."
+        knowledge: "ZGC và Shenandoah thực hiện đánh dấu, di chuyển object đồng thời bằng load/store barriers và cấu trúc metadata bổ sung nên đánh đổi phần CPU cùng bộ nhớ phụ trợ để giữ STW pause dưới vài mili-giây; chỉ nhìn heap occupancy sẽ bỏ sót tác động tới chi phí tài nguyên và năng lực xử lý tổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một pod có CPU limit thấp và GC cần nhiều CPU concurrent; collector không kịp hoàn thành chu kỳ trước khi allocation pressure tăng, dẫn tới pause hoặc allocation stall kéo dài."
+        resolve: "Tăng CPU limit đủ cho cả mutator lẫn concurrent GC threads, điều chỉnh giảm `-XX:ConcGCThreads`/`-XX:ParallelGCThreads` nếu container ít vCPU để tránh tranh chấp quá mức, hoặc giảm allocation rate để chu kỳ concurrent hoàn thành kịp trước khi heap đầy. Áp dụng cho container chạy low-pause/concurrent GC dưới cgroup quota chặt."
+        knowledge: "Thuật toán concurrent GC chạy song song với ứng dụng: khi bị cgroup CPU limit bóp nghẹt, collector không đủ chu kỳ CPU để hoàn thành pha mark/relocate trước lúc heap cạn, buộc JVM rơi vào chế độ fallback STW Full GC hoặc chặn thread cấp phát (allocation stall)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ bị OOMKilled ngay sau Full GC; heap dump cho thấy live set thấp hơn -Xmx nhưng RSS vượt cgroup limit do native library và direct memory, khiến việc tăng heap không giải quyết được."
+        resolve: "Đối chiếu `dmesg`/Kubernetes pod termination reason (`OOMKilled`), NMT summary và giới hạn cgroup memory để xác định vùng native/direct hoặc native library nào chiếm dụng phần vượt ngưỡng, sau đó đặt trần `-XX:MaxDirectMemorySize` hoặc tăng memory limit container thay vì tăng `-Xmx`. Việc nâng `-Xmx` trong tình huống này sẽ làm tổng bộ nhớ càng vượt giới hạn nhanh hơn."
+        knowledge: "Full GC chỉ chứng minh Java heap live set nhỏ hơn `-Xmx` chứ không thu hồi được bộ nhớ cấp phát qua JNI/native library hoặc phần direct memory chưa tới ngưỡng giải phóng; khi tổng `Heap + Native + PageCache` vượt `memory.max` của cgroup, kernel lập tức OOM-kill container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Giám sát chỉ số (Observability) và chẩn đoán điểm nghẽn tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một nhóm chỉ cảnh báo heap usage vượt 80% mà không theo dõi post-GC occupancy; heap thường tăng theo tải rồi được thu hồi bình thường, tạo cảnh báo nhiễu và che khuất leak thật."
+        resolve: "Thiết kế cảnh báo dựa trên tỷ lệ heap sử dụng ngay sau Mixed/Full GC (`jvm_memory_used_bytes{area=\"heap\"}` ở đáy chu kỳ GC hoặc vùng `Old Gen` post-GC) kết hợp tốc độ tăng dài hạn (linear slope) và thời gian GC overhead. Cách này lọc bỏ nhiễu của chu kỳ cấp phát–thu hồi bình thường và phát hiện chính xác rò rỉ thật."
+        knowledge: "Heap JVM hoạt động theo mô hình răng cưa: bộ nhớ tăng dần trong lúc Young/Old Gen tích lũy rác rồi rơi xuống sau GC; ngưỡng >80% trước GC là trạng thái vận hành bình thường trước khi collector dọn dẹp, không đồng nghĩa với memory leak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng có nhiều thread chờ synchronized lock do một thread giữ khóa trong lúc gọi dịch vụ bên ngoài; thread dump tại nhiều thời điểm cho thấy cùng monitor contention và giúp xác định lock holder."
+        resolve: "Thu thập chuỗi 3–5 thread dump cách nhau vài giây hoặc bản ghi JFR `JavaMonitorEnter`, tìm thread đang giữ monitor ở trạng thái `RUNNABLE` tại I/O ngoài rồi di chuyển lời gọi HTTP/RPC/DB ra khỏi khối `synchronized` (hoặc thu hẹp khóa chỉ bảo vệ biến chia sẻ trong bộ nhớ). Phù hợp để giải quyết nhanh nghẽn đồng thời mà không cần tăng số thread."
+        knowledge: "Một khối `synchronized` chỉ cho phép một thread giữ monitor tại một thời điểm; nếu lock holder chờ I/O mạng chậm trong khi giữ khóa, mọi thread khác cần khóa đó đều chuyển sang trạng thái `BLOCKED` dù CPU rảnh, tạo điểm nghẽn nối tiếp toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service mở file, socket và connection pool nhưng chỉ theo dõi heap; số file descriptor và socket tăng tới giới hạn OS trong khi memory metrics vẫn bình thường, khiến lỗi Too many open files xuất hiện đột ngột."
+        resolve: "Bổ sung metric OS/JVM về file descriptor (`process_files_open_files` so với `process_files_max_files`), số socket theo trạng thái TCP (`ESTABLISHED`, `CLOSE_WAIT`, `TIME_WAIT`) và kích thước connection pool vào dashboard quan sát chuẩn. Bắt buộc với mọi service làm việc với file/mạng để phát hiện xu hướng tăng tuyến tính trước khi chạm `ulimit`."
+        knowledge: "File descriptor và socket là tài nguyên hữu hạn của kernel được quản lý theo bảng riêng cho từng PID (`RLIMIT_NOFILE`), độc lập với Java heap; tiến trình có thể sập vì `Too many open files` dù heap usage vẫn phẳng và thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội SRE theo dõi process RSS nhưng không đối chiếu memory cgroup, page cache và shared memory; container bị OOM kill dù số liệu process riêng lẻ không vượt giới hạn được hiển thị."
+        resolve: "Theo dõi song song `container_memory_working_set_bytes` (hoặc `cgroup memory.current` trừ reclaimable page cache) cùng `memory.stat` (anon, file, slab/shmem) thay vì chỉ đọc `RSS` của một PID đơn lẻ. Áp dụng cho mọi workload chạy trong Docker/Kubernetes, đặc biệt khi pod có sidecar, file tạm trên `tmpfs` hoặc đọc ghi dữ liệu lớn."
+        knowledge: "Kernel Linux tính giới hạn OOM ở cấp cgroup cho tổng bộ nhớ của tất cả tiến trình trong container cộng page cache đang giữ và shared memory (`tmpfs`/POSIX shm); chỉ xem RSS riêng của process Java bỏ qua phần bộ nhớ dùng chung và vùng nhớ do sidecar hoặc cache hệ thống chiếm dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng có thời gian chờ connection pool tăng nhưng dashboard chỉ hiển thị số connection active; không có pending threads, acquisition timeout và leak detection nên nhóm không phân biệt được pool quá nhỏ với connection leak."
+        resolve: "Bổ sung bộ 4 chỉ số cốt lõi cho connection pool trên dashboard: `active`, `idle`, `pending` (threads waiting), `acquisition_duration` / `timeout_count` cùng cảnh báo `leakDetection`. Nhờ đối chiếu tỷ lệ `active/max`, `usage_time` và `pending`, đội vận hành tách bạch được ngay tình trạng thiếu kích thước pool hợp lệ với rò rỉ không đóng connection."
+        knowledge: "Khi pool bão hòa, chỉ số `active == max` giống hệt nhau giữa trường hợp tải cao cần thêm kết nối với trường hợp rò rỉ connection; điểm khác biệt nằm ở thời gian giữ kết nối bất thường, log leak detection và hàng đợi thread chờ (`pending`) không giải tỏa ngay cả khi lưu lượng giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service có request latency tăng khi queue depth và buffer utilization cùng tăng; nhóm chỉ scale CPU mà không xem tốc độ producer/consumer và downstream capacity, khiến backlog tiếp tục phình."
+        resolve: "Đo đồng thời tốc độ đẩy vào (arrival rate), tốc độ xử lý của consumer, độ trễ và error rate của downstream cùng mức sử dụng pool/socket; từ đó mở rộng năng lực downstream, tăng consumer concurrency (nếu downstream chịu tải được) hoặc áp dụng backpressure/rate limit ở đầu vào thay vì chỉ scale CPU. Scale CPU chỉ có ích khi consumer bị nghẽn tính toán nội tại."
+        knowledge: "Khi điểm nghẽn nằm ở downstream I/O chậm hoặc giới hạn concurrency của consumer, việc tăng CPU cho node hiện tại không làm tăng tốc độ rút hàng đợi (`μ`), nên độ dài hàng đợi và thời gian chờ trong queue tiếp tục tăng theo mức chênh lệch `λ - μ`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Tối ưu có kiểm chứng, Graceful Shutdown và Readiness Probe"
+    cases:
+      - index: 0
+        situation: "Một hệ thống xử lý batch có giới hạn concurrency theo cấu hình nhưng không điều chỉnh theo số CPU và connection database; khi scale ngang, tổng concurrency vượt capacity và hiệu năng toàn hệ thống giảm."
+        resolve: "Tham số hóa mức concurrency của batch worker theo tỷ lệ tài nguyên thực cấp (số CPU khả dụng) và chia ngân sách connection pool/throughput downstream theo số pod tối đa (`global_budget / active_replicas`), hoặc dùng cơ chế điều phối phân tán/lease giới hạn tổng concurrency toàn cụm. Phù hợp với hệ thống batch chạy trên autoscaler hoặc nhiều instance song song."
+        knowledge: "Cấu hình concurrency tĩnh được tinh chỉnh cho 1 instance sẽ nhân bội theo số replica khi scale ngang, biến tổng tải đồng thời lên gấp N lần sức chịu đựng của database hoặc dịch vụ đích và gây tranh chấp khóa, cạn connection pool làm thông lượng toàn hệ thống sụt giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm sửa lỗi bằng cách tăng heap, thread pool và connection pool cùng lúc; throughput có cải thiện ngắn hạn nhưng database, CPU và memory đều chạm ngưỡng mới, khiến không xác định được thay đổi nào có ích và điểm nghẽn kế tiếp ở đâu."
+        resolve: "Thực hiện tối ưu theo vòng lặp kiểm chứng: lập giả thuyết từ profiling/metrics, chỉ thay đổi một nhóm tham số liên quan tại mỗi lần thử nghiệm dưới tải chuẩn hóa, đo lại cả CPU, RAM, DB load và phân vị latency trước khi giữ thay đổi. Phù hợp với mọi quy trình performance tuning để tránh chữa triệu chứng cục bộ và dịch chuyển bottleneck mù quáng."
+        knowledge: "Các tài nguyên trong hệ thống liên kết chặt chẽ với nhau: tăng đồng thời thread pool và connection pool cùng heap làm thay đổi đồng loạt điểm cân bằng contention, áp lực GC và tải database, khiến không thể cô lập biến nguyên nhân–kết quả và che khuất điểm nghẽn kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service được triển khai bản mới và thấy memory giảm sau restart; đội vận hành kết luận đã sửa leak nhưng chưa quan sát đủ chu kỳ tải, GC và số lượng object sống để xác nhận xu hướng tăng dài hạn đã biến mất."
+        resolve: "Theo dõi tối thiểu vài chu kỳ tải đại diện (bao gồm giờ cao điểm), so sánh đồ thị live-set sau Full/Mixed GC (`post-GC heap` hoặc NMT RSS trend), đếm số instance của lớp nghi vấn qua `jcmd GC.class_histogram` và kiểm tra độ dốc tăng trưởng trước khi xác nhận đã hết leak. Chỉ restart dịch vụ khi cần giảm thiểu tác động tức thời, không dùng trạng thái sau restart làm bằng chứng sửa lỗi."
+        knowledge: "Khởi động lại tiến trình xóa sạch toàn bộ trạng thái bộ nhớ cũ về mức nền ban đầu nên biểu đồ luôn sụt giảm ngay sau deploy; memory leak thực thụ biểu hiện qua đường xu hướng tăng đơn điệu của live set sau nhiều chu kỳ GC dưới tải lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng shutdown hook để đóng executor, connection pool và flush buffer nhưng container gửi SIGKILL khi grace period quá ngắn; tác vụ cleanup không hoàn tất và tài nguyên hoặc dữ liệu chưa flush bị bỏ lại."
+        resolve: "Nâng `terminationGracePeriodSeconds` của container lớn hơn thời gian cần thiết để drain request đang xử lý và flush buffer, lắng nghe `SIGTERM` đúng trình tự (ngừng nhận traffic qua readiness/endpoint trước, chờ in-flight request xong mới đóng connection pool/executor và flush dữ liệu) và thiết lập `preStop` hook nếu cần chờ load balancer cập nhật endpoint. Phù hợp với mọi microservice xử lý ghi/stream dữ liệu."
+        knowledge: "Kubernetes/Docker gửi `SIGTERM` trước rồi đợi hết `terminationGracePeriodSeconds` mới gửi `SIGKILL` không thể bắt hay trì hoãn; nếu JVM mất quá nhiều thời gian dọn dẹp hoặc chưa kịp chạy hết shutdown hook thì tiến trình bị giết cưỡng bức, làm gián đoạn request và mất dữ liệu chưa flush."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm thiết kế readiness probe chỉ kiểm tra process còn sống; connection pool đã cạn và worker queue đầy nhưng pod vẫn nhận traffic, làm lỗi lan rộng dù liveness chưa thất bại."
+        resolve: "Phân tách rõ liveness probe (kiểm tra tiến trình không deadlock/hỏng nặng) với readiness probe (kiểm tra khả năng phục vụ lưu lượng mới, có xét tới trạng thái quá tải của worker queue, dependency trọng yếu hoặc trạng thái đang shutdown nhưng tránh tạo cascade failure khi DB chung sập nhẹ). Khi pool cạn cục bộ hoặc queue đầy vượt ngưỡng, trả `503` ở readiness để load balancer tạm ngừng điều hướng traffic tới pod bị nghẽn."
+        knowledge: "Readiness probe quyết định việc pod có được giữ trong danh sách endpoint của Service/Load Balancer hay không; nếu readiness chỉ kiểm tra process sống giống liveness, pod đã bão hòa queue và cạn connection pool vẫn tiếp tục nhận request mới, khiến lỗi timeout lan rộng trên toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []

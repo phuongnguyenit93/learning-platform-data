@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Closed-world, Reachability và Metadata cơ bản"
+    questions:
+      - index: 0
+        question: "Phân tích closed-world của Native Image chủ yếu xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các lớp và method đi tới từ entry point đã biết."
+            explanation: "Đúng. Theo giả định closed-world, `native-image` thực hiện phân tích tĩnh điểm chạm (points-to analysis) từ hàm `main` và các entry point được đăng ký để tìm tập hợp lớp, method và field có thể chạm tới được, loại bỏ phần mã chết còn lại khỏi binary."
+          - id: B
+            answer: "Mọi lớp có mặt trong tất cả JAR của classpath ứng dụng."
+            explanation: "Sai. Nếu đóng gói toàn bộ mọi lớp trên classpath thì binary sẽ phình to vô ích; closed-world chỉ giữ lại những lớp và thành phần thật sự reachable từ entry point."
+          - id: C
+            answer: "Mọi method có thể được gọi qua reflection ở runtime."
+            explanation: "Sai. Phân tích tĩnh không thể tự suy đoán hết các chuỗi tên lớp/method truyền động vào reflection nếu không có reachability metadata khai báo bổ sung."
+          - id: D
+            answer: "Toàn bộ resource trong mọi thư mục của ứng dụng."
+            explanation: "Sai. Tài nguyên (như file cấu hình, template) không tự động đưa hết vào image trừ khi khớp mẫu `resource-config.json` / `reachability-metadata.json`."
+        correctAnswerId: A
+      - index: 1
+        question: "Vì sao Class.forName bằng tên lấy từ cấu hình có thể lỗi trong native executable?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Native Image không hỗ trợ khởi tạo lớp khi chương trình chạy."
+            explanation: "Sai. Native Image hoàn toàn hỗ trợ khởi tạo lớp (static initializer) ở runtime, miễn là lớp đó đã được phân tích là reachable và đóng gói vào executable."
+          - id: B
+            answer: "Tên lớp trong cấu hình luôn bị xóa khi đóng gói executable."
+            explanation: "Sai. Chuỗi tên lớp trong cấu hình vẫn đọc được bình thường nếu file cấu hình tồn tại, vấn đề nằm ở việc bản thân lớp Java đó không được biên dịch vào binary."
+          - id: C
+            answer: "Phân tích tĩnh không tự nhận ra mọi lớp được nạp động."
+            explanation: "Đúng. Khi tên lớp truyền vào `Class.forName(...)` đến từ file cấu hình, biến môi trường hoặc input động, phân tích tĩnh closed-world không suy ra được lớp đích nên sẽ loại bỏ lớp hoặc thiếu metadata phản chiếu nếu chưa khai báo trong `reflect-config.json`."
+          - id: D
+            answer: "Heap của native executable không lưu được metadata của lớp."
+            explanation: "Sai. Native executable vẫn lưu metadata lớp trong image heap cho mọi lớp đã được đăng ký/reachable khi build."
+        correctAnswerId: C
+      - index: 2
+        question: "Tracing Agent của GraalVM thường được dùng để hỗ trợ công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động chuyển mọi lời gọi reflection thành lời gọi tĩnh."
+            explanation: "Sai. Tracing Agent không viết lại bytecode hay sửa mã nguồn Java thành lời gọi tĩnh; nó chỉ quan sát lúc chạy trên JVM để xuất file cấu hình JSON."
+          - id: B
+            answer: "Đo thời gian startup để tự chọn garbage collector phù hợp."
+            explanation: "Sai. Lựa chọn GC (như Serial GC hay G1 trên Oracle GraalVM) là cờ cấu hình lúc `native-image` build, không phải chức năng của Tracing Agent."
+          - id: C
+            answer: "Phát hiện và sửa các lỗi JNI trong thư viện native."
+            explanation: "Sai. Tracing Agent chỉ ghi nhận các lời gọi JNI từ/tới Java để tạo `jni-config.json`, không tự sửa lỗi logic hay bộ nhớ bên trong code C/C++."
+          - id: D
+            answer: "Ghi nhận truy cập động trong workload thử nghiệm."
+            explanation: "Đúng. Khi chạy ứng dụng trên JVM kèm `-agentlib:native-image-agent=config-output-dir=...`, Tracing Agent ghi lại mọi truy cập reflection, dynamic proxy, JNI, resource và serialization phát sinh trong lúc chạy test/workload mẫu để sinh reachability metadata."
+        correctAnswerId: D
+      - index: 3
+        question: "Reflection metadata cần khai báo những thông tin nào khi ứng dụng truy cập động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các lớp cùng constructor, method hoặc field cần truy cập."
+            explanation: "Đúng. Trong `reflect-config.json` (hoặc `reachability-metadata.json`), cần khai báo rõ tên lớp cùng các constructor, method (kèm signature tham số) hoặc field cụ thể sẽ được truy vấn/gọi qua reflection ở runtime."
+          - id: B
+            answer: "Toàn bộ biến môi trường sẽ được đọc khi process khởi động."
+            explanation: "Sai. Biến môi trường hệ điều hành đọc qua `System.getenv()` ở runtime, không phải nội dung khai báo của reflection metadata."
+          - id: C
+            answer: "Mọi package trong classpath và thứ tự nạp từng JAR."
+            explanation: "Sai. Native Image không nạp các file JAR theo thứ tự classpath lúc runtime như JVM truyền thống; reflection metadata làm việc ở mức từng class và thành viên của nó."
+          - id: D
+            answer: "Tất cả file cấu hình được lưu ngoài thư mục executable."
+            explanation: "Sai. File cấu hình bên ngoài filesystem được đọc bằng I/O thông thường ở runtime, không cần khai báo trong reflection metadata."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi tạo dynamic proxy trong Native Image, metadata thường cần mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các interface được kết hợp để tạo proxy lúc chạy."
+            explanation: "Đúng. Vì Native Image không sinh bytecode động trên JVM lúc chạy (`Proxy.newProxyInstance`), `proxy-config.json` (hoặc reachability metadata) phải liệt kê trước danh sách các interface kết hợp để lớp proxy được tạo sẵn lúc build."
+          - id: B
+            answer: "Mọi implementation của interface trong toàn bộ classpath."
+            explanation: "Sai. Dynamic proxy được sinh từ danh sách các Java interface và `InvocationHandler`, không cần kê khai mọi lớp implementation khác trên classpath."
+          - id: C
+            answer: "Các địa chỉ IP mà proxy có thể gọi khi ứng dụng chạy."
+            explanation: "Sai. Đây là dynamic proxy của `java.lang.reflect.Proxy` trong ngôn ngữ Java, không phải network proxy HTTP/SOCKS."
+          - id: D
+            answer: "Những thread sẽ thực thi từng method của proxy."
+            explanation: "Sai. Metadata tạo lớp proxy không phụ thuộc vào danh tính hay số lượng thread sẽ gọi method của proxy lúc chạy."
+        correctAnswerId: A
+      - index: 5
+        question: "Ứng dụng đọc template từ classpath nhưng native executable báo thiếu file; cần xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng heap size để resource được giữ trong bộ nhớ."
+            explanation: "Sai. Nếu resource không được đưa vào image lúc build thì dù tăng `-Xmx` lớn tới đâu cũng không làm file template tự xuất hiện."
+          - id: B
+            answer: "Đưa resource cần dùng vào cấu hình image."
+            explanation: "Đúng. Mặc định `native-image` không nhúng mọi tệp tài nguyên trên classpath vào binary; cần khai báo pattern đường dẫn (ví dụ qua `resource-config.json` / `reachability-metadata.json` hoặc cờ `-H:IncludeResources=...`) để nhúng template vào image."
+          - id: C
+            answer: "Bật JIT compiler để classloader tìm lại resource."
+            explanation: "Sai. Native executable dùng AOT (Substrate VM), không chạy JIT compiler và không quét lại các file JAR ngoài."
+          - id: D
+            answer: "Thêm mọi thư mục trong máy build vào PATH."
+            explanation: "Sai. Biến môi trường `PATH` dùng để hệ điều hành tìm executable binary, không phải cơ chế `ClassLoader.getResourceAsStream()` đọc classpath resource."
+        correctAnswerId: B
+      - index: 6
+        question: "Vì sao ServiceLoader có thể không tìm thấy provider trong native executable?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Native Image không hỗ trợ interface có nhiều implementation."
+            explanation: "Sai. Native Image hỗ trợ đầy đủ đa hình và nhiều implementation của một interface nếu chúng reachable hoặc được cấu hình đúng."
+          - id: B
+            answer: "Provider luôn phải được tạo bằng JNI thay vì Java."
+            explanation: "Sai. `ServiceLoader` nạp các lớp Java thuần túy thông qua file descriptor trong `META-INF/services/` và constructor mặc định, không liên quan JNI."
+          - id: C
+            answer: "Provider phải được tạo qua reflection thay vì ServiceLoader."
+            explanation: "Sai. Bản thân `ServiceLoader` bên dưới dùng resource lookup (`META-INF/services/...`) và reflection khởi tạo provider; khi có đủ metadata, `ServiceLoader` hoạt động bình thường."
+          - id: D
+            answer: "Service descriptor hoặc lớp provider chưa được giữ lại trong image."
+            explanation: "Đúng. Để `ServiceLoader.load(...)` tìm và khởi tạo được provider, cả tệp `META-INF/services/<Interface>` (resource) lẫn constructor không tham số của lớp provider (reflection) đều phải được giữ lại trong image."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Khởi tạo lớp và Tương tác JNI"
+    questions:
+      - index: 0
+        question: "Rủi ro chính khi class được khởi tạo ở build time là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Static value có thể mang môi trường build sang runtime."
+            explanation: "Đúng. Khi cấu hình `--initialize-at-build-time`, khối `static {}` chạy trên máy build và giá trị các trường `static` được chụp cứng vào image heap; thông tin như hostname, timezone, IP, seed ngẫu nhiên hoặc đường dẫn máy build có thể bị đóng băng sang production."
+          - id: B
+            answer: "Class đó sẽ luôn được biên dịch lại mỗi khi process khởi động."
+            explanation: "Sai. Native executable đã được biên dịch AOT trước thành mã máy, không biên dịch lại class mỗi lần khởi động."
+          - id: C
+            answer: "Mọi method của class sẽ bị loại khỏi executable."
+            explanation: "Sai. Các method reachable của class vẫn được biên dịch vào executable để ứng dụng gọi bình thường ở runtime."
+          - id: D
+            answer: "JVM sẽ tự động nạp lại class từ file JAR gốc."
+            explanation: "Sai. Native executable chạy độc lập không có JVM và không nạp lại class từ JAR gốc lúc runtime."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi static initializer cần đọc secret riêng của production, nên chọn cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa secret vào static field trong lúc build executable."
+            explanation: "Sai. Đưa secret vào image heap lúc build vừa làm lộ secret trong file binary artifact vừa không thay đổi được theo từng môi trường triển khai."
+          - id: B
+            answer: "Khởi tạo class lúc runtime sau khi nạp cấu hình."
+            explanation: "Đúng. Dùng `--initialize-at-runtime=<ClassName>` (hoặc đưa logic đọc secret vào khởi tạo ở runtime thay vì khối `static` chạy lúc build) để executable đọc secret thực tế từ môi trường production khi khởi động."
+          - id: C
+            answer: "Lưu secret trong tên class để Native Image giữ lại."
+            explanation: "Sai. Không thể nhúng secret động của production vào tên class Java tĩnh và làm như vậy sẽ lộ thông tin nhạy cảm trong symbol/binary."
+          - id: D
+            answer: "Dùng tracing agent để ghi secret vào reflection metadata."
+            explanation: "Sai. Reflection metadata chỉ khai báo cấu trúc lớp/method cần phản chiếu, không lưu giá trị secret cho production."
+        correctAnswerId: B
+      - index: 2
+        question: "JNI metadata trong Native Image chủ yếu phục vụ tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép Java gọi mọi method private mà không cần reflection."
+            explanation: "Sai. JNI là giao tiếp hai chiều giữa Java và mã native C/C++; nó không phải công cụ bỏ qua kiểm soát truy cập trong code Java thuần."
+          - id: B
+            answer: "Tự động biên dịch thư viện C thành bytecode Java."
+            explanation: "Sai. Native Image không biên dịch mã C thành bytecode Java; thư viện C vẫn ở dạng mã máy (shared/static library)."
+          - id: C
+            answer: "Khai báo thành phần Java mà native code gọi qua JNI."
+            explanation: "Đúng. Khi mã C/C++ gọi ngược vào Java qua JNI (`FindClass`, `GetMethodID`, `GetFieldID`), phân tích tĩnh không thấy được các tham chiếu từ mã native, nên phải khai báo lớp/method/field đó trong `jni-config.json` (hoặc `reachability-metadata.json`)."
+          - id: D
+            answer: "Đóng gói mọi thư viện hệ điều hành vào Java heap."
+            explanation: "Sai. Thư viện chia sẻ hệ điều hành (`.so`/`.dll`) là mã native ngoài Java heap, không thể đóng gói vào Java heap."
+        correctAnswerId: C
+      - index: 3
+        question: "Điều gì cần được kiểm tra khi native executable nạp shared library?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thư viện có cùng phiên bản JDK với máy build hay không."
+            explanation: "Sai. Shared library C/C++ phụ thuộc vào ABI hệ điều hành và kiến trúc phần cứng chứ không gắn với phiên bản JDK của máy build."
+          - id: B
+            answer: "Tên package Java có trùng với tên file thư viện hay không."
+            explanation: "Sai. Tên file shared library (như `libfoo.so`) không bắt buộc phải trùng với tên package Java."
+          - id: C
+            answer: "File thư viện có nằm trong Java classpath hay không."
+            explanation: "Sai. Trình nạp động của hệ điều hành tìm shared library theo `java.library.path`, `LD_LIBRARY_PATH` (Linux) hoặc đường dẫn hệ thống, không tìm như class trên Java classpath."
+          - id: D
+            answer: "Đúng OS, kiến trúc và ABI của môi trường đích."
+            explanation: "Đúng. Shared library native (`.so`, `.dylib`, `.dll`) phải khớp chính xác hệ điều hành, kiến trúc CPU (x86_64/ARM64) và C runtime ABI (như glibc vs musl) với cả native executable lẫn container đích."
+        correctAnswerId: D
+      - index: 4
+        question: "Native thread gọi callback vào Java qua JNI cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển thread thành daemon trước khi gọi bất kỳ method nào."
+            explanation: "Sai. Quyền daemon hay non-daemon chỉ quyết định JVM/runtime có chờ thread khi thoát hay không (có thể dùng `AttachCurrentThreadAsDaemon`), nhưng bước bắt buộc vẫn là attach thread trước."
+          - id: B
+            answer: "Attach thread theo JNI trước khi gọi vào Java."
+            explanation: "Đúng. Một thread tạo trực tiếp từ mã C/native chưa đăng ký với runtime Substrate VM sẽ không có `JNIEnv*` hợp lệ; phải gọi `AttachCurrentThread` (và `DetachCurrentThread` khi xong) trước khi thực thi callback Java."
+          - id: C
+            answer: "Gọi System.gc() để đồng bộ trạng thái thread với runtime."
+            explanation: "Sai. `System.gc()` chỉ gợi ý chạy bộ thu gom rác và không thể gọi hợp lệ từ một native thread chưa được attach vào runtime."
+          - id: D
+            answer: "Tạo một Java classloader mới cho mỗi lần callback."
+            explanation: "Sai. Native Image không hỗ trợ nạp lớp động bằng custom classloader theo kiểu JVM và việc tạo classloader không giúp attach native thread."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Dynamic Features, Framework và Reachability nâng cao"
+    questions:
+      - index: 0
+        question: "Vì sao plugin JAR được tải tùy ý sau khi native executable khởi động là vấn đề?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Closed-world không biết trước lớp plugin mới."
+            explanation: "Đúng. Mô hình closed-world yêu cầu toàn bộ bytecode và các lớp ứng dụng phải được biết trước tại thời điểm build để phân tích và biên dịch AOT thành mã máy; không thể nạp và thực thi tùy ý các file `.jar`/bytecode mới sau khi binary đã chạy."
+          - id: B
+            answer: "Native Image chỉ cho phép một JAR trong classpath."
+            explanation: "Sai. Khi chạy lệnh `native-image`, người build có thể đưa nhiều JAR vào classpath/modulepath bình thường."
+          - id: C
+            answer: "Plugin không thể gọi method của interface Java."
+            explanation: "Sai. Vấn đề không nằm ở cú pháp gọi method interface mà là không thể nạp bytecode lớp mới bên ngoài thế giới đóng của image."
+          - id: D
+            answer: "Executable không thể đọc file từ filesystem sau khi chạy."
+            explanation: "Sai. Native executable đọc dữ liệu cấu hình/JSON/tệp từ filesystem bình thường; điều bị giới hạn là nạp và biên dịch bytecode Java mới lúc chạy."
+        correctAnswerId: A
+      - index: 1
+        question: "Ứng dụng dùng Java serialization cho lớp chỉ được tham chiếu động; cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi object được serialize phải lưu trên filesystem cục bộ."
+            explanation: "Sai. Java serialization làm việc qua luồng byte bất kỳ (`ObjectOutputStream`/`ObjectInputStream`), không bắt buộc lưu trên filesystem cục bộ."
+          - id: B
+            answer: "Giữ lớp và metadata cần cho serialization."
+            explanation: "Đúng. Native Image chỉ tạo hỗ trợ serialization/deserialization cho những lớp được khai báo trong `serialization-config.json` (hoặc reachability metadata), để giữ lại lớp và thông tin cấu trúc cần thiết khi giải mã luồng byte lúc runtime."
+          - id: C
+            answer: "Tất cả trường của object phải chuyển thành biến static."
+            explanation: "Sai. Trường `static` thuộc về class chứ không được tuần tự hóa theo từng instance object trong Java serialization."
+          - id: D
+            answer: "Serialization phải được thay bằng JNI trong mọi trường hợp."
+            explanation: "Sai. Java serialization vẫn hoạt động bình thường trên Native Image miễn là lớp mục tiêu được đăng ký đầy đủ serialization metadata."
+        correctAnswerId: B
+      - index: 2
+        question: "ResourceBundle chỉ tải được locale mặc định trong native executable; cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap tối đa có đủ lớn cho mọi bản dịch hay không."
+            explanation: "Sai. Thiếu locale trong `ResourceBundle` là do file `.properties`/class bản dịch chưa được đưa vào image, không phải do thiếu dung lượng heap."
+          - id: B
+            answer: "Các locale khác có được bật trong hệ điều hành hay không."
+            explanation: "Sai. Dữ liệu `ResourceBundle` của Java lấy từ các tệp bản dịch và dữ liệu locale đi kèm ứng dụng/JDK trong image, không tự động lấy từ cấu hình locale hệ điều hành."
+          - id: C
+            answer: "Bundle và locale cần dùng phải có trong image."
+            explanation: "Đúng. Mặc định `native-image` chỉ bao gồm locale mặc định; cần khai báo tên `ResourceBundle` và danh sách locales trong `resource-config.json` (hoặc `-H:IncludeLocales=...`) để giữ đủ bản dịch cần thiết."
+          - id: D
+            answer: "Ứng dụng có chạy bằng virtual thread hay không."
+            explanation: "Sai. Việc tìm thấy hay không các locale của `ResourceBundle` hoàn toàn không liên quan tới virtual threads."
+        correctAnswerId: C
+      - index: 3
+        question: "Spring AOT Runtime Hints thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số worker thread được tạo khi server khởi động."
+            explanation: "Sai. Thread pool của web server được cấu hình qua properties (như Tomcat/Netty threads), không phải chức năng của Spring AOT `RuntimeHints`."
+          - id: B
+            answer: "Đăng ký trước reflection, proxy và resource."
+            explanation: "Đúng. API `RuntimeHints` / `RuntimeHintsRegistrar` trong Spring Framework 6 / Spring Boot 3 cho phép khai báo lập trình các gợi ý về reflection, JDK/CGLIB proxy, resource patterns và serialization để bộ xử lý AOT sinh ra file metadata chuẩn cho GraalVM Native Image."
+          - id: C
+            answer: "Chuyển mọi bean thành lớp JNI để gọi nhanh hơn."
+            explanation: "Sai. Spring AOT không biến bean Java thành mã JNI; nó tạo mã khởi tạo bean tĩnh và file reachability metadata."
+          - id: D
+            answer: "Thay thế toàn bộ dependency injection bằng biến môi trường."
+            explanation: "Sai. Spring AOT vẫn thực hiện dependency injection (thậm chí sinh code khởi tạo bean trực tiếp lúc build) chứ không thay DI bằng biến môi trường."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi nâng phiên bản thư viện có reachability metadata, nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên artifact có giữ nguyên giữa các lần phát hành."
+            explanation: "Sai. Dù cùng groupId và artifactId, bên trong phiên bản thư viện mới có thể thêm/đổi tên lớp nội bộ được gọi qua reflection hoặc resource."
+          - id: B
+            answer: "Metadata phải khớp phiên bản dependency đang dùng."
+            explanation: "Đúng. GraalVM Reachability Metadata Repository gắn metadata theo từng phiên bản thư viện cụ thể; khi nâng cấp dependency, cấu trúc lớp reflection/JNI/resource có thể thay đổi nên phải kiểm tra cập nhật metadata tương ứng và test lại binary."
+          - id: C
+            answer: "Số lượng class trong JAR có bằng phiên bản trước."
+            explanation: "Sai. Số lượng class thay đổi theo tính năng mới là bình thường, điều quan trọng là các truy cập động phải được metadata bao phủ đúng."
+          - id: D
+            answer: "Thư viện có được đóng gói trong executable của máy build."
+            explanation: "Sai. Executable tạo cho từng lần build luôn đóng gói các lớp reachable từ dependency hiện tại, vấn đề nằm ở độ khớp của metadata."
+        correctAnswerId: B
+      - index: 5
+        question: "Ứng dụng dựa vào classpath scanning để tìm plugin; hướng xử lý phù hợp cho Native Image là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng thời gian startup để scanner có thêm thời gian chạy."
+            explanation: "Sai. Native executable không có danh sách file `.class` trên classpath JAR để quét lúc chạy, nên chờ lâu hơn cũng không tìm thấy."
+          - id: B
+            answer: "Đưa toàn bộ thư mục home của người dùng vào image."
+            explanation: "Sai. Đưa thư mục cá nhân vào image vừa vô nghĩa với plugin Java vừa gây lộ dữ liệu và phình kích thước binary."
+          - id: C
+            answer: "Đăng ký plugin bằng thông tin xác định lúc build."
+            explanation: "Đúng. Thay vì quét gói/annotation trên classpath lúc runtime, nên chuyển sang đăng ký tường minh lúc build (ví dụ dùng annotation processor, AOT code generation hoặc `ServiceLoader` kèm metadata) để closed-world biết trước danh sách plugin."
+          - id: D
+            answer: "Bật JIT để scanner có thể định nghĩa class mới."
+            explanation: "Sai. Native Image chạy AOT và không có JIT compiler để quét hoặc định nghĩa class động trên classpath."
+        correctAnswerId: C
+      - index: 6
+        question: "Static initializer mở kết nối database trong lúc native-image build; nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng timeout database để build chờ kết nối lâu hơn."
+            explanation: "Sai. Môi trường CI build không nên kết nối tới DB thật, và socket/network connection mở trong lúc build không thể sống sót đóng băng sang file executable."
+          - id: B
+            answer: "Tắt kiểm tra reachability cho toàn bộ package database."
+            explanation: "Sai. Reachability không thể bị tắt cho một package đang dùng; vấn đề phát sinh do class được cấu hình khởi tạo ở build time."
+          - id: C
+            answer: "Lưu connection object vào image heap để dùng lại production."
+            explanation: "Sai. Socket hoặc database connection đang mở gắn với file descriptor và trạng thái mạng nhất thời của máy build, không thể lưu vào image heap (GraalVM cũng báo lỗi phát hiện đối tượng bị cấm trong image heap)."
+          - id: D
+            answer: "Chuyển việc kết nối sang runtime initialization phù hợp."
+            explanation: "Đúng. Cần đặt lớp đó khởi tạo lúc runtime (`--initialize-at-runtime`) hoặc tái cấu trúc để việc mở connection pool diễn ra khi ứng dụng thật sự khởi chạy ở production."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Môi trường Build, PGO và Đánh đổi Hiệu năng - Bộ nhớ"
+    questions:
+      - index: 0
+        question: "Native executable thường bị ràng buộc bởi thuộc tính nào của môi trường build?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên người dùng và thư mục home của người biên dịch."
+            explanation: "Sai. Mã máy sinh ra không phụ thuộc vào username hay đường dẫn thư mục cá nhân của người chạy build (trừ trường hợp code ứng dụng tự chụp hardcoded path ở build time)."
+          - id: B
+            answer: "Phiên bản trình duyệt được cài trên máy build."
+            explanation: "Sai. Trình duyệt trên máy build không liên quan đến quá trình biên dịch AOT hay định dạng file thực thi."
+          - id: C
+            answer: "OS và kiến trúc CPU mà binary được biên dịch cho."
+            explanation: "Đúng. Khác với bytecode JVM đa nền tảng (`Write Once, Run Anywhere`), Native Image biên dịch thẳng ra mã máy nhị phân đặc thù cho từng hệ điều hành (Linux/macOS/Windows) và kiến trúc CPU (x86_64/ARM64)."
+          - id: D
+            answer: "Tên repository Git chứa mã nguồn ứng dụng."
+            explanation: "Sai. Tên repo Git chỉ phục vụ quản lý mã nguồn, không ràng buộc khả năng chạy của file binary."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao binary build trên glibc có thể không chạy trong Alpine Linux?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Alpine không hỗ trợ chạy bất kỳ executable native nào."
+            explanation: "Sai. Alpine Linux chạy được binary native bình thường miễn là binary được liên kết tĩnh hoàn toàn hoặc liên kết với `musl libc`."
+          - id: B
+            answer: "Alpine chỉ chạy ứng dụng Java dưới dạng file JAR."
+            explanation: "Sai. Alpine có thể chạy native executable (nhất là khi build trực tiếp trên môi trường musl hoặc dùng `--static --libc=musl`), không bị giới hạn chỉ chạy JAR."
+          - id: C
+            answer: "Alpine dùng musl libc nên thiếu thư viện glibc mà binary liên kết."
+            explanation: "Đúng. Native executable mặc định trên các distro như Ubuntu/Debian liên kết động với `glibc` (`ld-linux-x86-64.so.2`, `libc.so.6`), trong khi Alpine Linux dùng `musl libc` nên không tương thích ABI/dynamic linker trừ khi build với musl."
+          - id: D
+            answer: "Native Image luôn yêu cầu hệ điều hành có systemd."
+            explanation: "Sai. Native executable là tiến trình Linux bình thường, chạy được trong mọi container tối giản kể cả distroless/scratch không có systemd."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi phát hành native executable cho ARM64 và x86_64, cách làm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Build và kiểm thử riêng cho từng kiến trúc đích."
+            explanation: "Đúng. Tập lệnh ARM64 (aarch64) và x86_64 hoàn toàn khác nhau, nên cần build hai artifact riêng trên runner/toolchain tương ứng và chạy test xác minh trên từng kiến trúc."
+          - id: B
+            answer: "Đổi tên cùng một binary để tạo hai artifact khác nhau."
+            explanation: "Sai. Đổi tên file không thay đổi định dạng ELF và mã máy bên trong; binary x86_64 sẽ báo `Exec format error` trên máy ARM64."
+          - id: C
+            answer: "Dùng một executable x86_64 vì JVM tự chuyển mã khi chạy."
+            explanation: "Sai. Native executable không chạy trên JVM và cũng không có cơ chế tự biên dịch chéo kiến trúc bên trong binary."
+          - id: D
+            answer: "Chỉ đổi biến môi trường để binary nhận kiến trúc mới."
+            explanation: "Sai. Biến môi trường không thể làm nhân CPU ARM64 thực thi trực tiếp mã máy x86_64."
+        correctAnswerId: A
+      - index: 3
+        question: "Native Image build trong CI bị hệ điều hành kill vì thiếu RAM; nên làm gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm heap runtime của ứng dụng trong production."
+            explanation: "Sai. Tham số runtime `-Xmx` khi chạy binary sau này không giảm lượng RAM cần thiết cho trình biên dịch AOT `native-image` trên máy CI."
+          - id: B
+            answer: "Tăng số worker thread của ứng dụng được biên dịch."
+            explanation: "Sai. Cấu hình số worker thread trong ứng dụng không giúp giảm bộ nhớ khi chạy bước phân tích tĩnh ở CI."
+          - id: C
+            answer: "Bật thêm resource scanning để giảm số class được phân tích."
+            explanation: "Sai. Quét thêm resource không cắt giảm đồ thị phân tích class và còn có thể tăng dữ liệu đóng gói vào image."
+          - id: D
+            answer: "Cấp đủ RAM cho native compilation trong CI."
+            explanation: "Đúng. Phân tích điểm chạm closed-world và tối ưu hóa AOT trên đồ thị toàn bộ ứng dụng rất ngốn bộ nhớ (thường cần vài GB tới >8 GB RAM); cần tăng RAM cho runner CI (hoặc giới hạn `-J-Xmx` / số luồng biên dịch phù hợp với RAM sẵn có) để tránh OOM killer."
+        correctAnswerId: D
+      - index: 4
+        question: "Profile-Guided Optimization có hiệu quả nhất khi profile được thu thập ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chạy một lần khởi động rỗng không có request."
+            explanation: "Sai. Khởi động rỗng không có lưu lượng thực tế khiến profile thiếu hoàn toàn dữ liệu về các nhánh code nóng (hot paths) khi xử lý request."
+          - id: B
+            answer: "Lấy từ một binary khác dù code và dependency khác biệt."
+            explanation: "Sai. Dữ liệu profile (`.iprof`) gắn chặt với cấu trúc class/method của phiên bản mã nguồn đang build; dùng profile không khớp sẽ sai lệch hoặc bị bỏ qua."
+          - id: C
+            answer: "Thu profile từ workload đại diện cho production."
+            explanation: "Đúng. Với PGO, chạy bản build instrumented dưới kịch bản tải mô phỏng sát lưu lượng production giúp trình biên dịch AOT biết chính xác các nhánh rẽ nóng, call site đa hình thường gặp và tần suất gọi để tối ưu inlining/bố trí mã đạt throughput gần hoặc ngang JVM JIT."
+          - id: D
+            answer: "Tạo thủ công bằng cách liệt kê tên các method trong source."
+            explanation: "Sai. File `.iprof` cần thống kê tần suất nhánh rẽ, kiểu thực tế và call graph do runtime thu thập khi chạy thật chứ không phải danh sách tên hàm viết tay."
+        correctAnswerId: C
+      - index: 5
+        question: "Khác biệt nào thường thấy giữa startup và throughput dài hạn của Native Image so với JVM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Native Image luôn có throughput cao hơn sau mọi thời gian warm-up."
+            explanation: "Sai. JVM HotSpot sử dụng JIT phân tầng kèm profiling động liên tục (speculative optimizations, deoptimization) nên thường đạt đỉnh throughput cao hơn ở các workload chạy dài nếu không dùng PGO."
+          - id: B
+            answer: "JVM không thể tối ưu code sau khi ứng dụng đã khởi động."
+            explanation: "Sai. Ngược lại, điểm mạnh cốt lõi của JVM là JIT compiler liên tục theo dõi và tối ưu hóa các hàm nóng sau khi khởi động."
+          - id: C
+            answer: "Native Image thường khởi động nhanh; JVM JIT tối ưu khi chạy lâu."
+            explanation: "Đúng. Native Image khởi tạo sẵn image heap và biên dịch AOT trước nên thời gian khởi động rất nhanh (tính bằng mili-giây) và tốn ít RAM ban đầu, còn JVM cần thời gian warm-up nhưng JIT tối ưu động rất mạnh cho dịch vụ chạy dài hạn."
+          - id: D
+            answer: "Hai runtime luôn có cùng startup và throughput nếu dùng cùng heap."
+            explanation: "Sai. Cơ chế thực thi (AOT mã máy tĩnh vs bytecode + interpreter + JIT động) tạo ra sự khác biệt rõ rệt về thời gian startup, footprint bộ nhớ và đường cong throughput."
+        correctAnswerId: C
+      - index: 6
+        question: "RSS của native executable cao hơn heap được báo cáo; nên xem xét điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap không gồm stack, code và native allocation."
+            explanation: "Đúng. Resident Set Size (RSS) đo toàn bộ RAM vật lý mà tiến trình đang giữ: ngoài Java heap còn có mã máy executable/image heap ánh xạ vào bộ nhớ, thread stacks, bộ đệm metadata GC, JNI/direct buffer và cấp phát bộ nhớ C (`malloc`)."
+          - id: B
+            answer: "Chỉ số heap đã tính cả mọi vùng memory của tiến trình."
+            explanation: "Sai. Chỉ số heap chỉ đo vùng đối tượng do GC quản lý, bỏ qua thread stack, code segment và cấp phát native ngoài heap."
+          - id: C
+            answer: "RSS chỉ chứa file JAR được giữ trong Java classpath."
+            explanation: "Sai. Native executable không giữ các file JAR trên classpath lúc chạy; bộ nhớ ánh xạ là phần code/data segment của chính binary."
+          - id: D
+            answer: "Mọi chênh lệch đều do filesystem page cache của host."
+            explanation: "Sai. Dù tệp binary được ánh xạ qua page cache góp một phần vào RSS nếu được truy cập, sự chênh lệch còn đến từ thread stack, GC structures và native memory allocation của chính tiến trình."
+        correctAnswerId: A
+      - index: 7
+        question: "Vì sao cần đo native memory khi đánh giá mức tiêu thụ bộ nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì heap usage phản ánh đầy đủ cả memory của thư viện C."
+            explanation: "Sai. Bộ nhớ do thư viện C/JNI hoặc `DirectByteBuffer` cấp phát nằm ngoài vùng heap được GC báo cáo."
+          - id: B
+            answer: "Thread stack và native allocation nằm ngoài heap."
+            explanation: "Đúng. Trong cả JVM lẫn Native Image, mỗi thread tiêu tốn stack riêng ngoài heap cùng các vùng nhớ native (JNI, Netty direct buffer, memory-mapped files); nếu chỉ chỉnh/đo heap mà quên phần off-heap và tổng RSS/cgroup memory, container vẫn dễ bị OOMKill."
+          - id: C
+            answer: "Vì RSS chỉ tăng khi garbage collector chạy full collection."
+            explanation: "Sai. RSS tăng khi hệ điều hành cấp phát trang vật lý cho cả heap lẫn off-heap/stack khi ứng dụng chạm tới vùng nhớ mới, không chỉ lúc full GC."
+          - id: D
+            answer: "Vì native executable không có vùng nhớ dành cho object."
+            explanation: "Sai. Native executable vẫn có Java heap (cùng bộ GC như Serial GC) để cấp phát và thu gom object động trong lúc chạy."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Kiểm thử, Container Runtime, Chẩn đoán và Đánh giá áp dụng"
+    questions:
+      - index: 0
+        question: "Khi cần phân tích stack trace của native crash, artifact nào nên được giữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ file JAR nguồn và ảnh container cuối cùng."
+            explanation: "Sai. File JAR nguồn không cho biết địa chỉ hàm trong native executable bị crash (nhất là khi image sản xuất đã strip symbols)."
+          - id: B
+            answer: "Log access của reverse proxy trước thời điểm crash."
+            explanation: "Sai. Access log chỉ ghi nhận request HTTP bên ngoài, không chứa địa chỉ lệnh, thanh ghi hay native call stack tại thời điểm tiến trình gặp tín hiệu `SIGSEGV`/`SIGABRT`."
+          - id: C
+            answer: "Giữ binary, symbols và core dump khớp phiên bản."
+            explanation: "Đúng. Để giải mã địa chỉ bộ nhớ trong stack trace thành tên hàm và dòng mã nguồn khi điều tra native crash (qua `gdb`/`lldb`), cần lưu trữ đúng bộ ba khớp phiên bản build: file binary, debug symbols (`.debug`/unstripped binary) và `core dump`."
+          - id: D
+            answer: "File cấu hình heap size và biến môi trường runtime."
+            explanation: "Sai. Cấu hình biến môi trường không giúp ánh xạ các địa chỉ hex trong crash stack trace về tên hàm."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao nên chạy integration test trên native executable thực tế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để thay thế toàn bộ unit test chạy trên JVM."
+            explanation: "Sai. Unit test trên JVM chạy rất nhanh trong chu kỳ phát triển hằng ngày; native test dùng bổ sung để kiểm chứng tính tương thích sau bước build AOT chứ không thay thế toàn bộ unit test."
+          - id: B
+            answer: "Để tự động sinh profile PGO cho mọi workload production."
+            explanation: "Sai. Integration test chỉ kiểm tra đúng sai chức năng, không đại diện đầy đủ phân phối lưu lượng production cho PGO (và phải chạy với binary instrumented mới sinh `.iprof`)."
+          - id: C
+            answer: "Để bảo đảm executable chạy được trên mọi hệ điều hành."
+            explanation: "Sai. Một native executable chỉ chạy trên OS và kiến trúc mà nó được biên dịch cho, chạy test trên một nền tảng không làm nó chạy được trên mọi hệ điều hành."
+          - id: D
+            answer: "Để xác nhận reflection và resource hoạt động trong binary."
+            explanation: "Đúng. Nhiều lỗi thiếu reflection, proxy, JNI, serialization metadata hoặc thiếu resource chỉ bộc lộ ở runtime bên trong native binary (trên JVM vẫn chạy qua bình thường), nên bắt buộc phải chạy integration test trực tiếp trên native executable."
+        correctAnswerId: D
+      - index: 2
+        question: "Native executable gọi thư viện JNI nhưng container runtime báo thiếu shared object; cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Runtime image có chứa thư viện và loader path phù hợp."
+            explanation: "Đúng. Nếu dùng multi-stage Docker build, file `.so` có thể còn nằm ở stage builder hoặc thiếu trong `LD_LIBRARY_PATH`/`java.library.path` của container runtime đích (hoặc thiếu thư viện hệ thống phụ thuộc của `.so` đó)."
+          - id: B
+            answer: "Java heap có đủ chỗ lưu toàn bộ file thư viện hay không."
+            explanation: "Sai. Hệ điều hành nạp shared object `.so` vào không gian địa chỉ code/mmap của tiến trình chứ không nạp vào Java heap."
+          - id: C
+            answer: "Reflection metadata có liệt kê tên mọi package JNI hay không."
+            explanation: "Sai. Thiếu file shared object (`.so`) ở tầng OS dynamic linker (`UnsatisfiedLinkError`) là lỗi thiếu tệp/đường dẫn thư viện native chứ không phải thiếu danh sách package trong reflection metadata."
+          - id: D
+            answer: "JAR ứng dụng có được thêm vào biến CLASSPATH hay chưa."
+            explanation: "Sai. Native executable không sử dụng `CLASSPATH` hay JAR khi chạy."
+        correctAnswerId: A
+      - index: 3
+        question: "Ứng dụng native kết nối HTTPS thất bại trong container tối giản; nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số worker thread tối đa của HTTP client có đủ cho tải không?"
+            explanation: "Sai. Lỗi kết nối HTTPS ngay từ bước bắt tay TLS trong container tối giản (như `scratch`/`distroless`) thường do xác thực chứng chỉ chứ không phải thiếu worker thread."
+          - id: B
+            answer: "Trust store và CA certificate có trong runtime image."
+            explanation: "Đúng. Container tối giản (`scratch` hoặc base thiếu gói `ca-certificates`) có thể không có chứng chỉ Root CA hoặc file `cacerts` ở đường dẫn mà binary/OpenSSL/JSSE tìm kiếm, khiến TLS handshake báo lỗi không tin cậy chứng chỉ."
+          - id: C
+            answer: "PGO profile có chứa hostname của các đối tác hay không."
+            explanation: "Sai. PGO chỉ tối ưu hiệu năng mã máy, không chứa danh sách hostname hay ảnh hưởng tới xác thực TLS."
+          - id: D
+            answer: "Heap dump có lưu certificate chain từ lần gọi trước không?"
+            explanation: "Sai. Certificate chain được xác minh theo trust store tại thời điểm TLS handshake, không lấy từ heap dump."
+        correctAnswerId: B
+      - index: 4
+        question: "Ứng dụng native định dạng ngày giờ khác JVM khi chạy trong container; cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kích thước code cache của executable có đủ lớn không."
+            explanation: "Sai. Native executable biên dịch sẵn mã máy (không dùng JIT code cache như HotSpot) và định dạng ngày giờ không phụ thuộc kích thước code."
+          - id: B
+            answer: "Số lượng proxy interface đã khai báo trong metadata."
+            explanation: "Sai. Proxy metadata liên quan đến `java.lang.reflect.Proxy`, không điều khiển múi giờ hay quy tắc format ngày tháng."
+          - id: C
+            answer: "Native thread có được attach vào runtime đúng cách không."
+            explanation: "Sai. Nếu native thread chưa attach thì không gọi được callback Java; vấn đề định dạng ngày giờ sai lệch bắt nguồn từ dữ liệu locale/timezone."
+          - id: D
+            answer: "Timezone, locale và dữ liệu vùng trong runtime image."
+            explanation: "Đúng. Container tối giản thường thiếu gói `tzdata` hoặc mặc định biến môi trường `TZ=UTC`/`LANG=C`; đồng thời Native Image cần bao gồm đủ locale (`-H:IncludeLocales=...`) nếu ứng dụng định dạng theo ngôn ngữ/vùng cụ thể."
+        correctAnswerId: D
+      - index: 5
+        question: "Readiness probe của Kubernetes thất bại ngay sau khi native process khởi động; nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng liveness failure threshold để process không bị kill."
+            explanation: "Sai. `livenessProbe` kiểm tra tiến trình còn sống hay treo deadlock; việc điều chỉnh liveness threshold không giải quyết nguyên nhân vì sao endpoint readiness báo chưa sẵn sàng (và liveness fail khi chưa ready nên tách bằng `startupProbe`/`readinessProbe`)."
+          - id: B
+            answer: "Xóa health endpoint khỏi cấu hình của ứng dụng."
+            explanation: "Sai. Bỏ health endpoint làm Kubernetes không biết khi nào Pod thật sự sẵn sàng nhận traffic."
+          - id: C
+            answer: "Đặt readiness thành thành công ngay khi tạo process."
+            explanation: "Sai. Báo ready ngay khi process vừa lên trong khi DB pool, cache hay kết nối downstream chưa khởi tạo xong sẽ khiến request người dùng đi vào bị lỗi hàng loạt."
+          - id: D
+            answer: "Chỉ báo ready khi các dependency cần thiết đã sẵn sàng."
+            explanation: "Đúng. Dù native process khởi động cực nhanh (vài chục ms), kết nối mạng tới DB/broker hoặc warmup cục bộ vẫn cần thời gian; `readinessProbe` chỉ nên trả OK sau khi ứng dụng đã mở cổng và các dependency bắt buộc sẵn sàng phục vụ."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi quyết định chuyển workload Java sang Native Image, cách đánh giá nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ so kích thước binary với file JAR sau khi đóng gói."
+            explanation: "Sai. So sánh kích thước file tĩnh không phản ánh thời gian khởi động, mức tiêu thụ RAM (RSS), hiệu năng throughput/p99 hay chi phí thời gian/RAM build CI."
+          - id: B
+            answer: "Đo startup, throughput, memory và chi phí build."
+            explanation: "Đúng. Đánh giá chuyển đổi phải đo toàn diện trên workload thực tế: độ lợi về thời gian cold-start và RSS so với đánh đổi về peak throughput/latency dài hạn, khả năng tương thích reflection/library và chi phí thời gian/tài nguyên CI build."
+          - id: C
+            answer: "Chỉ đo heap usage khi ứng dụng chưa nhận request."
+            explanation: "Sai. Đo heap lúc rảnh bỏ qua peak RSS khi có tải, bỏ qua hiệu năng JIT vs AOT và áp lực GC thực tế."
+          - id: D
+            answer: "Chọn Native Image nếu số class trong ứng dụng ít."
+            explanation: "Sai. Quyết định không dựa vào số lượng class nhiều hay ít mà dựa trên đặc thù workload (ví dụ serverless/CLI/autoscaling nhanh hợp Native Image, còn dịch vụ long-running cần peak throughput tối đa có thể hợp JVM hơn)."
+        correctAnswerId: B
+      - index: 7
+        question: "Một ứng dụng cần runtime compilation mã do người dùng cung cấp; cần cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể giữ phần này trên JVM hoặc thiết kế lại."
+            explanation: "Đúng. Vì Native Image dựa trên closed-world AOT (không hỗ trợ nạp và biên dịch bytecode Java động tùy ý sinh ra ở runtime qua `javac`/classloader), nên cần giữ dịch vụ đó trên JVM hoặc tách module biên dịch/script sang kiến trúc khác (như sandbox riêng/Truffle)."
+          - id: B
+            answer: "Chỉ cần khai báo resource metadata cho mã người dùng."
+            explanation: "Sai. `resource-config.json` chỉ nhúng tệp tĩnh có sẵn từ lúc build, không thể dự đoán và biên dịch mã do người dùng nhập sau khi đã phát hành."
+          - id: C
+            answer: "Native Image sẽ tự biên dịch mọi mã mới thành machine code."
+            explanation: "Sai. Native executable thông thường không mang theo trình biên dịch JIT để biến bytecode người dùng mới sinh ra thành mã máy lúc runtime."
+          - id: D
+            answer: "Tăng heap size sẽ cho phép thêm class tùy ý vào image."
+            explanation: "Sai. Tập lớp trong image cố định tại thời điểm build, tăng dung lượng heap lúc chạy không cho phép nạp class Java tùy ý."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi native executable crash trong code C mà không có Java exception, nên thu thập gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ heap histogram từ một lần chạy thành công trước đó."
+            explanation: "Sai. Heap histogram Java của lần chạy trước không chứa trạng thái ngăn xếp C, thanh ghi hay vị trí con trỏ gây lỗi bộ nhớ ở lần chạy crash."
+          - id: B
+            answer: "Danh sách dependency Maven không kèm phiên bản binary."
+            explanation: "Sai. Danh sách dependency Maven chỉ ở mức thư viện Java nguồn, không thể giải mã địa chỉ lệnh native trong thư viện C hoặc binary."
+          - id: C
+            answer: "Ảnh dashboard CPU của node tại thời điểm gần nhất."
+            explanation: "Sai. Biểu đồ CPU node không cho biết hàm C hay dòng lệnh nào đã truy cập bộ nhớ bất hợp lệ (`SIGSEGV`)."
+          - id: D
+            answer: "Core dump, native stack và symbols đúng phiên bản."
+            explanation: "Đúng. Khi crash xảy ra ở mã C/JNI (ví dụ segmentation fault), sẽ không có Java stack trace; cần thu thập `core dump`, output native stack trace (hoặc `hs_err` nếu có) kèm debug symbols khớp chính xác bản binary đang chạy để phân tích bằng `gdb`/`lldb`."
+        correctAnswerId: D

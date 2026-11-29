@@ -1,0 +1,682 @@
+quiz:
+  - groupID: 1
+    groupName: "Mã hóa Đối xứng, Bất đối xứng, Chế độ và AEAD"
+    questions:
+      - index: 0
+        question: "Mục tiêu nào được cung cấp trực tiếp bởi mã hóa dữ liệu bằng khóa bí mật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát hiện mọi thay đổi dữ liệu mà không cần khóa."
+            explanation: "Sai: Phát hiện mọi thay đổi dữ liệu là mục tiêu toàn vẹn (integrity) của hash/MAC hoặc AEAD, không phải tính chất trực tiếp của mã hóa thuần túy."
+          - id: B
+            answer: "Giữ nội dung bí mật với bên không có khóa phù hợp."
+            explanation: "Đúng: Mã hóa dữ liệu bằng khóa bí mật cung cấp tính bí mật (confidentiality), đảm bảo bên không sở hữu khóa giải mã không đọc được nội dung plaintext."
+          - id: C
+            answer: "Chứng minh danh tính người tạo ra thông điệp."
+            explanation: "Sai: Mã hóa đối xứng không tự chứng minh danh tính người tạo thông điệp nếu khóa được chia sẻ hoặc thiếu cơ chế xác thực thông điệp."
+          - id: D
+            answer: "Ngăn người gửi phủ nhận việc đã tạo thông điệp."
+            explanation: "Sai: Tính chống chối bỏ (non-repudiation) chỉ có được thông qua chữ ký số bất đối xứng gắn với private key duy nhất của người gửi."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong mã hóa đối xứng, bên gửi và bên nhận cần điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bên nhận dùng private key để mở ciphertext từ public key bên gửi."
+            explanation: "Sai: Dùng cặp public/private key khác nhau là cơ chế của mật mã bất đối xứng, không phải mã hóa đối xứng."
+          - id: B
+            answer: "Hai bên tự tạo khóa riêng, không đồng bộ bí mật dùng chung."
+            explanation: "Sai: Nếu hai bên không đồng bộ cùng một khóa bí mật (hoặc khóa dẫn xuất tương đương), bên nhận không thể giải mã được ciphertext."
+          - id: C
+            answer: "Khóa giải mã được gửi kèm ciphertext qua cùng kênh truyền."
+            explanation: "Sai: Gửi khóa bí mật dạng rõ kèm ciphertext trên cùng kênh truyền làm mất hoàn toàn tính bí mật vì bất kỳ ai chặn được bản tin đều giải mã được."
+          - id: D
+            answer: "Hai bên cùng giữ khóa bí mật để mã hóa và giải mã."
+            explanation: "Đúng: Mã hóa đối xứng sử dụng cùng một khóa bí mật (shared secret key) cho cả quá trình mã hóa ở bên gửi và giải mã ở bên nhận."
+        correctAnswerId: D
+      - index: 2
+        question: "Đặc điểm nào mô tả đúng mật mã bất đối xứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn nhanh hơn mã hóa đối xứng với dữ liệu lớn."
+            explanation: "Sai: Mật mã bất đối xứng dựa trên phép toán số học phức tạp (như lũy thừa mô-đun hoặc đường cong elliptic) nên chậm hơn nhiều lần so với mã hóa đối xứng trên dữ liệu lớn."
+          - id: B
+            answer: "Dùng một khóa bí mật duy nhất cho cả hai chiều."
+            explanation: "Sai: Dùng một khóa bí mật duy nhất cho cả hai chiều là đặc trưng của mật mã đối xứng."
+          - id: C
+            answer: "Không cần bảo vệ private key khi đã có chứng chỉ."
+            explanation: "Sai: Chứng chỉ số chỉ công bố và xác thực public key; private key vẫn phải luôn được giữ bí mật tuyệt đối."
+          - id: D
+            answer: "Dùng cặp khóa công khai và riêng tư có quan hệ toán học."
+            explanation: "Đúng: Mật mã bất đối xứng sử dụng một cặp khóa có liên hệ toán học gồm public key (công khai) và private key (giữ bí mật)."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao hệ thống thường dùng mô hình mã hóa lai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bất đối xứng thiết lập khóa; đối xứng mã hóa dữ liệu."
+            explanation: "Đúng: Mô hình mã hóa lai (hybrid encryption) kết hợp mật mã bất đối xứng để trao đổi/bọc khóa phiên an toàn và mật mã đối xứng (nhanh, hiệu quả) để mã hóa khối lượng dữ liệu thực tế."
+          - id: B
+            answer: "Dùng hash để mã hóa dữ liệu rồi dùng MAC để giải mã."
+            explanation: "Sai: Hàm băm (hash) là hàm một chiều không thể giải mã, còn MAC dùng để xác thực toàn vẹn chứ không giải mã dữ liệu."
+          - id: C
+            answer: "Dùng khóa công khai cho toàn bộ dữ liệu nhằm tăng tốc."
+            explanation: "Sai: Mã hóa toàn bộ dữ liệu lớn trực tiếp bằng khóa công khai rất chậm và bị giới hạn kích thước khối dữ liệu đầu vào."
+          - id: D
+            answer: "Dùng hai thuật toán đối xứng cùng khóa cho mọi payload."
+            explanation: "Sai: Dùng hai thuật toán đối xứng với cùng một khóa không giải quyết bài toán phân phối khóa ban đầu qua kênh không tin cậy và vi phạm nguyên tắc tách khóa."
+        correctAnswerId: A
+      - index: 4
+        question: "Điểm yếu chính của chế độ AES-ECB khi mã hóa dữ liệu có mẫu lặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ECB dùng IV ngẫu nhiên cho mỗi message để che mẫu lặp."
+            explanation: "Sai: Chế độ ECB (Electronic Codebook) không sử dụng IV; mỗi khối plaintext độc lập luôn được mã hóa thành cùng một ciphertext dưới cùng khóa."
+          - id: B
+            answer: "ECB liên kết mỗi khối với khối trước để khuếch tán thay đổi."
+            explanation: "Sai: Liên kết khối trước với khối sau (chaining) là cơ chế của CBC, không phải ECB."
+          - id: C
+            answer: "Khối plaintext lặp tạo ra khối ciphertext giống nhau."
+            explanation: "Đúng: Vì ECB mã hóa từng khối 16 byte hoàn toàn độc lập và tất định, các khối plaintext giống hệt nhau sẽ tạo ra các khối ciphertext giống nhau, làm lộ cấu trúc/mẫu dữ liệu."
+          - id: D
+            answer: "ECB tự xác minh MAC tag trước khi trả plaintext."
+            explanation: "Sai: ECB là chế độ mã hóa thuần túy không tạo MAC tag và không cung cấp kiểm tra tính toàn vẹn."
+        correctAnswerId: C
+      - index: 5
+        question: "AES-GCM cung cấp những thuộc tính nào khi được dùng đúng cách?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp mã hóa kèm xác thực tính toàn vẹn dữ liệu."
+            explanation: "Đúng: AES-GCM là chế độ AEAD (Authenticated Encryption with Associated Data), vừa mã hóa bảo mật payload vừa tạo authentication tag bảo vệ toàn vẹn cho cả ciphertext và AAD."
+          - id: B
+            answer: "GCM chỉ xác thực AAD mà không xác thực ciphertext payload."
+            explanation: "Sai: Tag xác thực trong AES-GCM (tính bằng GHASH) bao phủ cả AAD lẫn toàn bộ ciphertext."
+          - id: C
+            answer: "GCM che payload nhưng không xác thực thay đổi ciphertext."
+            explanation: "Sai: GCM kiểm tra toàn vẹn toàn bộ ciphertext qua authentication tag trước khi trả về dữ liệu hợp lệ."
+          - id: D
+            answer: "GCM cần chữ ký số riêng để kiểm tra toàn vẹn mỗi message."
+            explanation: "Sai: Bản thân AES-GCM đã tích hợp sẵn authentication tag xác thực toàn vẹn đối xứng, không cần chữ ký số riêng cho từng message."
+        correctAnswerId: A
+      - index: 6
+        question: "Điều kiện quan trọng nào áp dụng cho nonce khi dùng AES-GCM với cùng khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nonce không được lặp lại dưới cùng một khóa."
+            explanation: "Đúng: AES-GCM vận hành trên cơ chế stream cipher CTR kết hợp GHASH; tái sử dụng một cặp (key, nonce) cho hai bản tin khác nhau làm lộ keystream (XOR hai plaintext) và làm hỏng khóa xác thực GHASH."
+          - id: B
+            answer: "Nonce phải giữ bí mật giống như khóa mã hóa."
+            explanation: "Sai: Nonce không cần giữ bí mật (thường truyền công khai kèm ciphertext), điều bắt buộc là tính duy nhất dưới cùng một khóa."
+          - id: C
+            answer: "Nonce có thể lặp nếu plaintext của hai message khác nhau."
+            explanation: "Sai: Chính khi hai plaintext khác nhau mà dùng trùng cặp (key, nonce), phép XOR hai ciphertext sẽ triệt tiêu keystream và làm lộ thông tin cả hai plaintext."
+          - id: D
+            answer: "Nonce cần ngẫu nhiên, không cần bảo đảm duy nhất."
+            explanation: "Sai: Với nonce 96-bit, sinh ngẫu nhiên thuần túy quá nhiều lần dưới cùng một khóa có thể gây va chạm (birthday bound); điều kiện cốt lõi bắt buộc là không bao giờ trùng lặp."
+        correctAnswerId: A
+      - index: 7
+        question: "Trong AEAD, Associated Data (AAD) có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "AAD được xác thực và cũng được mã hóa cùng ciphertext."
+            explanation: "Sai: AAD không bị mã hóa thành ciphertext nên các bên trung gian (như router hoặc header parser) vẫn đọc được metadata trong AAD."
+          - id: B
+            answer: "AAD chỉ được dùng làm nonce khi giải mã message."
+            explanation: "Sai: Nonce và AAD là hai tham số đầu vào tách biệt của AEAD; AAD chứa metadata cần gắn chặt vào chữ ký xác thực của bản tin."
+          - id: C
+            answer: "AAD được mã hóa cùng payload nhưng không tham gia xác thực."
+            explanation: "Sai: Ngược lại hoàn toàn, AAD không được mã hóa nhưng lại tham gia tính toán authentication tag."
+          - id: D
+            answer: "AAD được xác thực cùng ciphertext nhưng không mã hóa."
+            explanation: "Đúng: Trong AEAD, AAD (như header, phiên bản giao thức, ID bản ghi) được giữ ở dạng rõ để xử lý định tuyến/ngữ cảnh nhưng được xác thực toàn vẹn cùng với ciphertext."
+        correctAnswerId: D
+      - index: 8
+        question: "Vì sao dùng AES-CBC đơn lẻ thường chưa đủ để bảo vệ thông điệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CBC bảo đảm toàn vẹn nếu IV được tạo ngẫu nhiên và bí mật."
+            explanation: "Sai: IV ngẫu nhiên chỉ giúp bảo vệ tính bí mật (IND-CPA), không ngăn được kẻ tấn công sửa đổi bit trên ciphertext hay IV."
+          - id: B
+            answer: "CBC cần MAC riêng hoặc chế độ AEAD để bảo vệ toàn vẹn."
+            explanation: "Đúng: AES-CBC chỉ cung cấp tính bí mật, không bảo vệ toàn vẹn ciphertext nên dễ bị sửa đổi (bit-flipping) hoặc tấn công padding oracle nếu không kết hợp MAC (Encrypt-then-MAC) hoặc dùng AEAD."
+          - id: C
+            answer: "CBC chống sửa đổi nếu padding được kiểm tra trước khi trả dữ liệu."
+            explanation: "Sai: Việc giải mã và kiểm tra padding trước khi có MAC chính là nguyên nhân tạo ra kênh rò rỉ padding oracle."
+          - id: D
+            answer: "CBC tự xác thực nguồn gốc bằng IV duy nhất của mỗi message."
+            explanation: "Sai: IV là giá trị công khai không có khóa xác thực, không thể chứng minh nguồn gốc hay tính toàn vẹn của thông điệp."
+        correctAnswerId: B
+      - index: 9
+        question: "Padding oracle có thể xuất hiện khi hệ thống xử lý lỗi CBC như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phản hồi lỗi khác nhau có thể tiết lộ trạng thái padding."
+            explanation: "Đúng: Khi server trả mã lỗi, thông báo hoặc thời gian xử lý khác nhau giữa lỗi padding sai và lỗi nghiệp vụ/MAC sai, attacker có thể gửi ciphertext biến đổi lặp lại để suy ra từng byte plaintext."
+          - id: B
+            answer: "Server trả lỗi chung cho mọi ciphertext nên không tiết lộ padding."
+            explanation: "Sai: Trả lỗi đồng nhất sau khi đã xác minh MAC (Encrypt-then-MAC) là cách phòng chống padding oracle chứ không tạo ra lỗ hổng."
+          - id: C
+            answer: "Attacker phải biết private key mới tạo được ciphertext sửa đổi."
+            explanation: "Sai: CBC là mã hóa đối xứng và attacker chỉ cần sửa trực tiếp ciphertext truyền trên mạng mà không cần biết bất kỳ khóa nào."
+          - id: D
+            answer: "Lỗi padding chỉ tiết lộ IV, không cho biết trạng thái giải mã."
+            explanation: "Sai: Thông qua việc thử sửa byte ở khối ciphertext đứng trước, oracle cho phép attacker khôi phục toàn bộ plaintext của khối kế tiếp chứ không chỉ biết IV."
+        correctAnswerId: A
+      - index: 10
+        question: "Khi dùng ChaCha20-Poly1305, yêu cầu nào tương tự AES-GCM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nonce có thể dùng lại nếu mỗi message có tag mới."
+            explanation: "Sai: Dù mỗi bản tin có tag khác nhau, việc dùng lại cùng (key, nonce) trong ChaCha20 làm lặp lại keystream và cho phép giải mã XOR hai plaintext cũng như khôi phục khóa Poly1305."
+          - id: B
+            answer: "Nonce phải duy nhất khi dùng lại cùng khóa AEAD."
+            explanation: "Đúng: Cả ChaCha20-Poly1305 và AES-GCM đều là AEAD dựa trên stream cipher, nên tuyệt đối không được tái sử dụng nonce dưới cùng một khóa."
+          - id: C
+            answer: "Poly1305 tự sinh nonce nên caller không cần quản lý."
+            explanation: "Sai: Thuật toán ChaCha20-Poly1305 nhận nonce làm tham số đầu vào; caller/giao thức phải tự bảo đảm tính duy nhất của nonce."
+          - id: D
+            answer: "Tag phải được gửi qua một kênh bí mật riêng."
+            explanation: "Sai: Authentication tag của AEAD là dữ liệu công khai đi kèm ciphertext để bên nhận xác minh toàn vẹn, không cần kênh bí mật riêng."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Hash, HMAC, Chữ ký số, CSPRNG và Password Hashing"
+    questions:
+      - index: 0
+        question: "Một digest SHA-256 công khai có thể chứng minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xác nhận nội dung khớp với digest đã biết."
+            explanation: "Đúng: SHA-256 không dùng khóa bí mật nên một digest công khai chỉ giúp kiểm tra xem dữ liệu hiện tại có khớp với giá trị digest đã cho hay không (chống lỗi truyền tải ngẫu nhiên nếu nguồn digest đáng tin)."
+          - id: B
+            answer: "Dữ liệu không thể bị thay đổi bởi người có chủ đích."
+            explanation: "Sai: Nếu kẻ tấn công có chủ đích sửa được cả dữ liệu lẫn digest công khai (vì không có khóa bí mật bảo vệ), người nhận vẫn thấy khớp."
+          - id: C
+            answer: "Người gửi chắc chắn là chủ sở hữu của dữ liệu."
+            explanation: "Sai: Bất kỳ ai cũng có thể tính SHA-256 trên cùng dữ liệu nên digest không chứng minh danh tính người gửi."
+          - id: D
+            answer: "Thông điệp được giữ bí mật trong quá trình truyền."
+            explanation: "Sai: Hàm băm chỉ tạo bản tóm tắt một chiều từ dữ liệu chứ không mã hóa hay giữ bí mật thông điệp."
+        correctAnswerId: A
+      - index: 1
+        question: "HMAC khác hash thông thường ở điểm cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HMAC tạo tag bằng khóa bí mật được các bên chia sẻ."
+            explanation: "Đúng: HMAC kết hợp hàm băm mật mã với một shared secret key theo cấu trúc chuẩn hai vòng (ipad/opad), giúp xác minh đồng thời tính toàn vẹn và nguồn gốc biết secret (chống length extension)."
+          - id: B
+            answer: "HMAC dùng private key để tạo chữ ký có thể công khai."
+            explanation: "Sai: Dùng private key để ký công khai cho mọi người xác minh là chữ ký số bất đối xứng, không phải HMAC đối xứng."
+          - id: C
+            answer: "HMAC tự mã hóa payload trước khi tạo digest."
+            explanation: "Sai: HMAC chỉ xuất ra tag xác thực (MAC), không mã hóa payload."
+          - id: D
+            answer: "HMAC không cần khóa vì dựa trên collision resistance."
+            explanation: "Sai: HMAC bắt buộc phải có khóa bí mật; chính hàm băm thuần túy (như SHA-256) mới không dùng khóa."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong chữ ký số thông thường, khóa nào được dùng để ký và xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cùng một secret key được cả hai bên dùng để ký."
+            explanation: "Sai: Dùng cùng một secret key ở cả hai bên là cơ chế của MAC/HMAC đối xứng, không phải chữ ký số."
+          - id: B
+            answer: "Private key người nhận ký, public key người gửi giải mã."
+            explanation: "Sai: Người gửi phải ký bằng private key của chính mình; không ai ký bằng private key của người nhận và chữ ký số dùng để xác minh chứ không giải mã."
+          - id: C
+            answer: "Private key ký; public key tương ứng xác minh chữ ký."
+            explanation: "Đúng: Người ký dùng private key (chỉ mình họ nắm giữ) để tạo chữ ký số, còn bất kỳ bên nhận nào cũng có thể dùng public key tương ứng để xác minh tính hợp lệ."
+          - id: D
+            answer: "Public key ký, private key của người nhận xác minh."
+            explanation: "Sai: Public key được công bố rộng rãi; nếu dùng public key để ký thì ai cũng có thể giả mạo chữ ký."
+        correctAnswerId: C
+      - index: 3
+        question: "Chữ ký số hợp lệ có tự chứng minh signer là một tổ chức đáng tin không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; chữ ký số chỉ dùng để mã hóa nội dung bí mật."
+            explanation: "Sai: Chữ ký số phục vụ xác thực, toàn vẹn và chống chối bỏ chứ không dùng để mã hóa nội dung bí mật."
+          - id: B
+            answer: "Có; chữ ký hợp lệ tự xác nhận danh tính pháp lý của signer."
+            explanation: "Sai: Về mặt toán học, chữ ký hợp lệ chỉ chứng minh dữ liệu được ký bởi private key tương ứng với public key đang dùng để kiểm tra."
+          - id: C
+            answer: "Không; cần tin cậy binding giữa public key và signer."
+            explanation: "Đúng: Chữ ký chỉ khớp toán học với public key; muốn tin signer là một tổ chức cụ thể, phải có cơ chế xác thực sự ràng buộc (binding) giữa public key đó với danh tính tổ chức (như PKI certificate chain tin cậy)."
+          - id: D
+            answer: "Có; mọi public key đều mặc nhiên thuộc chủ thể ghi trong file."
+            explanation: "Sai: Bất kỳ ai cũng có thể tự tạo cặp khóa và điền tên tổ chức giả vào metadata; không thể mặc nhiên tin public key nếu thiếu xác minh từ CA/trust store."
+        correctAnswerId: C
+      - index: 4
+        question: "Nguồn ngẫu nhiên mật mã cần đáp ứng yêu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cần chuỗi trông ngẫu nhiên khi quan sát bằng mắt."
+            explanation: "Sai: Chuỗi trông ngẫu nhiên bằng mắt thường vẫn có thể được sinh bởi thuật toán tuyến tính dễ dự đoán trạng thái bên trong."
+          - id: B
+            answer: "Có thể dùng timestamp hiện tại làm seed duy nhất."
+            explanation: "Sai: Timestamp có độ biến thiên rất nhỏ và dễ bị kẻ tấn công đoán đúng trong khoảng thời gian phát hành khóa."
+          - id: C
+            answer: "Nên dùng bộ sinh giả ngẫu nhiên thông thường cho khóa."
+            explanation: "Sai: Bộ sinh giả ngẫu nhiên thông thường (non-crypto PRNG) không chống lại việc suy ngược trạng thái từ các đầu ra trước đó, không an toàn để tạo khóa hay token."
+          - id: D
+            answer: "CSPRNG cần entropy đủ từ nguồn ngẫu nhiên tin cậy."
+            explanation: "Đúng: Phải dùng CSPRNG (Cryptographically Secure Pseudorandom Number Generator) được cấp đủ entropy từ nguồn ngẫu nhiên của hệ điều hành/phần cứng để đầu ra không thể dự đoán."
+        correctAnswerId: D
+      - index: 5
+        question: "Salt và nonce khác nhau chủ yếu ở mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Salt là IV cho block cipher; nonce là salt cho password hash."
+            explanation: "Sai: Ngược lại, nonce/IV dùng trong mã hóa và giao thức, còn salt dùng bổ sung vào đầu vào hàm băm mật khẩu/KDF."
+          - id: B
+            answer: "Salt dùng để giải mã; nonce dùng để ký dữ liệu."
+            explanation: "Sai: Cả salt và nonce đều không phải khóa để giải mã hay ký dữ liệu."
+          - id: C
+            answer: "Salt và nonce đều phải giữ bí mật như khóa mật mã."
+            explanation: "Sai: Cả salt (lưu cạnh password hash) lẫn nonce (truyền cạnh ciphertext/request) đều thường không cần giữ bí mật."
+          - id: D
+            answer: "Salt phân biệt đầu vào hash; nonce tạo tính mới trong giao thức."
+            explanation: "Đúng: Salt giúp làm đa dạng đầu vào hash (chống bảng cầu vồng và trùng hash khi hai người cùng mật khẩu), còn nonce (number used once) đảm bảo tính duy nhất/mới cho từng thông điệp hoặc phiên trong giao thức mật mã."
+        correctAnswerId: D
+      - index: 6
+        question: "HKDF thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HKDF dẫn xuất khóa con theo context và mục đích."
+            explanation: "Đúng: HKDF (HMAC-based Key Derivation Function) trích xuất và mở rộng từ một khóa nguồn/IKM thành nhiều khóa con tách biệt theo từng ngữ cảnh (info) và mục đích sử dụng (như khóa mã hóa, khóa MAC)."
+          - id: B
+            answer: "Tạo chữ ký số mà không cần cặp khóa."
+            explanation: "Sai: HKDF là hàm dẫn xuất khóa đối xứng, không tạo chữ ký số bất đối xứng."
+          - id: C
+            answer: "Mã hóa trực tiếp file lớn bằng một passphrase."
+            explanation: "Sai: Mã hóa tệp lớn dùng thuật toán AEAD đối xứng (như AES-GCM), còn dẫn xuất khóa từ passphrase yếu cần password KDF chậm như Argon2id chứ không dùng HKDF đơn thuần."
+          - id: D
+            answer: "Thay thế CSPRNG để tạo entropy từ timestamp."
+            explanation: "Sai: HKDF không tự sinh entropy mới từ timestamp; nó đòi hỏi khóa đầu vào đã có entropy cao từ CSPRNG hoặc trao đổi khóa ECDH."
+        correctAnswerId: A
+      - index: 7
+        question: "Vì sao không nên lưu mật khẩu bằng một lần SHA-256 đơn giản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Salt riêng cho từng mật khẩu khiến một vòng hash đủ chậm."
+            explanation: "Sai: Salt giúp chống rainbow table và hash giống nhau, nhưng một vòng SHA-256 vẫn cực kỳ nhanh nên attacker vẫn thử brute-force rất nhanh trên từng mật khẩu."
+          - id: B
+            answer: "SHA-256 luôn giải mã ngược được về mật khẩu gốc."
+            explanation: "Sai: SHA-256 là hàm băm một chiều, không thể giải mã ngược trực tiếp về mật khẩu gốc; rủi ro nằm ở tốc độ thử đoán (guessing) quá cao."
+          - id: C
+            answer: "SHA-256 yêu cầu public key để xác minh digest."
+            explanation: "Sai: SHA-256 là hàm băm không khóa, hoàn toàn không dùng public key."
+          - id: D
+            answer: "Hash nhanh cho phép thử rất nhiều mật khẩu mỗi giây."
+            explanation: "Đúng: SHA-256 được thiết kế tối ưu cho tốc độ nên phần cứng hiện đại (GPU/ASIC) có thể thử hàng tỷ mật khẩu mỗi giây; lưu mật khẩu cần thuật toán chuyên dụng chậm và tốn bộ nhớ như Argon2id, scrypt hoặc bcrypt."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "RSA-OAEP/PSS, ECDH, Forward Secrecy và PKI/TLS"
+    questions:
+      - index: 0
+        question: "RSA-OAEP và RSA-PSS thường phục vụ mục đích nào tương ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "OAEP cho chữ ký; PSS cho mã hóa dữ liệu."
+            explanation: "Sai: Hai vai trò bị đảo ngược: OAEP là lược đồ đệm cho mã hóa RSA, còn PSS là lược đồ đệm cho chữ ký số RSA."
+          - id: B
+            answer: "Cả hai đều là chế độ mã hóa xác thực AEAD."
+            explanation: "Sai: RSA-OAEP và RSA-PSS là các chuẩn đệm bất đối xứng (PKCS#1 v2.x), không phải chế độ AEAD đối xứng."
+          - id: C
+            answer: "OAEP cho băm; PSS cho trao đổi khóa đối xứng."
+            explanation: "Sai: Cả OAEP và PSS đều không phải hàm băm độc lập hay cơ chế trao đổi khóa đối xứng."
+          - id: D
+            answer: "OAEP dùng để mã hóa; PSS tạo chữ ký số."
+            explanation: "Đúng: RSA-OAEP (Optimal Asymmetric Encryption Padding) dùng cho mã hóa khóa công khai an toàn, còn RSA-PSS (Probabilistic Signature Scheme) dùng cho tạo và xác minh chữ ký số."
+        correctAnswerId: D
+      - index: 1
+        question: "Sau ECDH, ứng dụng nên xử lý shared secret như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng KDF để dẫn xuất khóa phiên từ shared secret."
+            explanation: "Đúng: Shared secret thô từ ECDH (tọa độ điểm trên đường cong) không phân bố đều hoàn toàn và không gắn ngữ cảnh giao thức; cần đưa qua KDF (như HKDF) kèm context/transcript để dẫn xuất khóa phiên đối xứng."
+          - id: B
+            answer: "Công bố shared secret để xác minh public key."
+            explanation: "Sai: Shared secret từ ECDH là bí mật chung giữa hai bên; công bố nó sẽ phá hủy toàn bộ tính bí mật của phiên."
+          - id: C
+            answer: "Dùng trực tiếp làm nonce cho mọi bản tin."
+            explanation: "Sai: Dùng shared secret làm nonce công khai sẽ làm lộ bí mật chung và hoàn toàn sai mục đích của ECDH."
+          - id: D
+            answer: "Ghi shared secret vào log để hai bên đối chiếu."
+            explanation: "Sai: Ghi shared secret vào log làm lộ khóa phiên cho bất kỳ ai đọc log."
+        correctAnswerId: A
+      - index: 2
+        question: "Forward secrecy trong một phiên TLS thường được hỗ trợ bởi cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng khóa trao đổi tạm thời và xóa private key tạm thời."
+            explanation: "Đúng: Forward secrecy (như ECDHE) tạo cặp khóa trao đổi tạm thời (ephemeral) riêng cho từng phiên và hủy private key tạm thời ngay sau khi thiết lập khóa phiên, nên nếu khóa dài hạn của server bị lộ về sau thì các phiên cũ vẫn không bị giải mã."
+          - id: B
+            answer: "Dùng một RSA private key cố định để mã hóa mọi phiên."
+            explanation: "Sai: Dùng RSA key exchange tĩnh (mã hóa premaster secret bằng RSA key dài hạn của server) không có forward secrecy: lộ RSA private key sẽ giải mã được toàn bộ lưu lượng TLS đã ghi lại trước đó."
+          - id: C
+            answer: "Lưu lại toàn bộ ephemeral private key để phục hồi phiên."
+            explanation: "Sai: Lưu lại ephemeral private key làm mất hoàn toàn tính chất forward secrecy vì kẻ tấn công đánh cắp bản lưu sẽ giải mã được các phiên cũ."
+          - id: D
+            answer: "Dùng chung một session key cho tất cả kết nối."
+            explanation: "Sai: Dùng chung một session key cho mọi kết nối khiến khi khóa bị lộ, toàn bộ kết nối trước và sau đều bị giải mã."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi xác minh chứng chỉ TLS cho một hostname, client cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra chữ ký của leaf certificate bằng chính nó."
+            explanation: "Sai: Kiểm tra chữ ký tự thân không chứng minh chứng chỉ được cấp bởi một CA đáng tin cậy; kẻ tấn công dễ dàng tự ký một chứng chỉ giả."
+          - id: B
+            answer: "Chấp nhận mọi chứng chỉ nếu handshake hoàn tất."
+            explanation: "Sai: Không xác minh chứng chỉ cho phép kẻ tấn công đứng giữa (MitM) hoàn tất TLS handshake bằng chứng chỉ giả mạo bất kỳ."
+          - id: C
+            answer: "Chỉ kiểm tra Common Name và bỏ qua hostname thực tế."
+            explanation: "Sai: Theo chuẩn hiện đại, việc khớp hostname phải kiểm tra trong extension Subject Alternative Name (SAN); Common Name (CN) đã lỗi thời và không thay thế kiểm tra hostname thực tế."
+          - id: D
+            answer: "Kiểm tra chain tin cậy và hostname trong SAN phù hợp."
+            explanation: "Đúng: Client phải xác minh chuỗi chứng chỉ (chain validation) tới root CA trong trust store tin cậy, kiểm tra hiệu lực thời gian/thu hồi và đối chiếu hostname đích khớp với danh sách SAN."
+        correctAnswerId: D
+      - index: 4
+        question: "Chứng chỉ máy chủ còn hạn và có chữ ký CA hợp lệ nhưng sai hostname thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client nên thử mã hóa dữ liệu rồi mới quyết định tin cậy."
+            explanation: "Sai: Nếu gửi dữ liệu đi trước khi từ chối chứng chỉ sai hostname, dữ liệu nhạy cảm đã rơi vào tay máy chủ sai danh tính (MitM)."
+          - id: B
+            answer: "Client có thể chấp nhận nếu khóa công khai đủ dài."
+            explanation: "Sai: Độ dài khóa công khai không bảo chứng máy chủ đang kết nối đúng là domain bạn định truy cập; kẻ tấn công có thể dùng chứng chỉ hợp lệ của domain khác."
+          - id: C
+            answer: "Client chỉ cần kiểm tra OCSP rồi bỏ qua hostname."
+            explanation: "Sai: OCSP chỉ cho biết chứng chỉ chưa bị CA thu hồi, không thay đổi sự thật rằng chứng chỉ đó được cấp cho một hostname khác."
+          - id: D
+            answer: "Sai hostname thì client phải từ chối chứng chỉ."
+            explanation: "Đúng: Sai lệch hostname là dấu hiệu có thể đang kết nối nhầm máy chủ hoặc bị tấn công MitM bằng chứng chỉ hợp lệ của domain khác; client bắt buộc phải từ chối kết nối."
+        correctAnswerId: D
+      - index: 5
+        question: "PKI dùng certificate chủ yếu để cung cấp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cơ chế mã hóa mọi dữ liệu mà không cần private key."
+            explanation: "Sai: Mật mã khóa công khai vẫn sử dụng private key tương ứng để giải mã hoặc ký; certificate không thay thế private key."
+          - id: B
+            answer: "Certificate ràng buộc public key với danh tính hoặc thuộc tính."
+            explanation: "Đúng: Digital certificate (được CA tin cậy ký) xác nhận sự ràng buộc giữa một public key với danh tính chủ thể (như domain, tổ chức) và thuộc tính sử dụng khóa."
+          - id: C
+            answer: "Một bản sao private key để các bên dùng chung."
+            explanation: "Sai: Certificate chỉ chứa public key và thông tin định danh; private key không bao giờ được nhúng vào certificate để dùng chung."
+          - id: D
+            answer: "Bằng chứng rằng mọi ứng dụng trong CA đều an toàn."
+            explanation: "Sai: Chứng chỉ CA chỉ xác nhận danh tính chủ sở hữu public key chứ không bảo đảm ứng dụng đó không có lỗi phần mềm hay lỗ hổng bảo mật."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Quản lý Khóa, Constant-Time, Envelope Encryption và Nonce"
+    questions:
+      - index: 0
+        question: "Base64 có vai trò gì khi truyền dữ liệu mật mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo chữ ký số có thể xác minh bằng public key."
+            explanation: "Sai: Base64 là hàm mã hóa thuận nghịch không cần khóa, hoàn toàn không phải chữ ký số bất đối xứng."
+          - id: B
+            answer: "Bảo vệ toàn vẹn bằng MAC với khóa dùng chung."
+            explanation: "Sai: Base64 không kiểm tra tính toàn vẹn hay sử dụng khóa bí mật như MAC."
+          - id: C
+            answer: "Base64 biểu diễn byte dạng văn bản, không giữ bí mật."
+            explanation: "Đúng: Base64 là phép chuyển đổi biểu diễn (encoding) dữ liệu nhị phân sang tập ký tự ASCII an toàn để truyền qua văn bản/JSON/header, hoàn toàn không có tác dụng bảo mật hay giữ bí mật."
+          - id: D
+            answer: "Mã hóa nội dung bằng khóa đối xứng có độ dài cố định."
+            explanation: "Sai: Base64 không phải thuật toán mã hóa đối xứng và có thể giải mã ngược (decode) bởi bất kỳ ai không cần khóa."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao so sánh MAC tag hoặc secret nên dùng constant-time comparison?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động xác minh nguồn gốc public key của bên gửi."
+            explanation: "Sai: Phép so sánh byte không xác minh public key của bên gửi."
+          - id: B
+            answer: "Constant-time giảm rò rỉ qua thời gian so sánh byte."
+            explanation: "Đúng: So sánh chuỗi thông thường dừng ngay ở byte khác đầu tiên, làm thời gian thực thi thay đổi theo số byte khớp và tạo lỗ hổng timing side-channel cho phép dò từng byte tag/secret."
+          - id: C
+            answer: "Tăng entropy của tag trong quá trình xác minh."
+            explanation: "Sai: Hàm so sánh chỉ kiểm tra bằng nhau hay khác nhau chứ không làm tăng entropy của MAC tag."
+          - id: D
+            answer: "Ngăn mọi loại replay mà không cần nonce hoặc trạng thái."
+            explanation: "Sai: Constant-time comparison chống rò rỉ thông tin qua thời gian xử lý, không có khả năng phát hiện hay ngăn replay attack."
+        correctAnswerId: B
+      - index: 2
+        question: "Key separation giúp giảm rủi ro nào trong thiết kế mật mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ nhu cầu xác minh certificate chain trong TLS."
+            explanation: "Sai: Xác minh certificate chain trong TLS thuộc về PKI/xác thực danh tính, không bị loại bỏ bởi key separation."
+          - id: B
+            answer: "Cho phép dùng lại nonce giữa các thuật toán khác nhau."
+            explanation: "Sai: Mỗi thuật toán/khóa vẫn cần quản lý nonce độc lập; key separation không cho phép dùng lại nonce tùy tiện."
+          - id: C
+            answer: "Dùng khóa riêng cho từng mục đích và ngữ cảnh."
+            explanation: "Đúng: Dùng các khóa tách biệt cho từng mục đích và ngữ cảnh (ví dụ tách khóa mã hóa và khóa MAC, tách theo tenant/giao thức) giúp ngăn tấn công tái sử dụng chéo ngữ cảnh và giới hạn thiệt hại khi một khóa bị lộ."
+          - id: D
+            answer: "Giúp một khóa ngắn đạt mức an toàn của khóa dài."
+            explanation: "Sai: Độ dài khóa quyết định độ khó brute-force của thuật toán; tách khóa không làm tăng độ mạnh của một khóa ngắn."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi xoay KEK trong envelope encryption, thao tác nào thường đủ nếu DEK vẫn an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rewrap DEK bằng KEK mới, không mã hóa lại payload."
+            explanation: "Đúng: Trong envelope encryption, payload được mã hóa bởi DEK và chỉ DEK được bọc bởi KEK; khi xoay KEK định kỳ (nếu DEK chưa lộ), chỉ cần giải bọc và bọc lại (rewrap) DEK bằng KEK mới mà không phải mã hóa lại toàn bộ payload lớn."
+          - id: B
+            answer: "Đổi nonce nhưng giữ nguyên KEK và DEK đã lộ."
+            explanation: "Sai: Nếu khóa đã lộ, chỉ đổi nonce là vô ích vì attacker đã có khóa để giải mã hoặc giả mạo."
+          - id: C
+            answer: "Băm payload bằng khóa mới để thay ciphertext hiện tại."
+            explanation: "Sai: Không thể thay thế ciphertext của dữ liệu bằng cách băm payload."
+          - id: D
+            answer: "Xóa payload cũ rồi tạo lại toàn bộ dữ liệu từ đầu."
+            explanation: "Sai: Xóa và tạo lại toàn bộ payload gây mất dữ liệu hoặc tốn chi phí lớn không cần thiết khi DEK vẫn còn an toàn."
+        correctAnswerId: A
+      - index: 4
+        question: "Vì sao nên tách khóa mã hóa dữ liệu và khóa ký số?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa mã hóa không thể được xoay vòng khi còn dữ liệu."
+            explanation: "Sai: Khóa mã hóa vẫn xoay vòng được (ví dụ thông qua KEK rewrap hoặc mã hóa lại theo phiên bản khóa)."
+          - id: B
+            answer: "Tách khóa để giới hạn quyền và rủi ro dùng sai."
+            explanation: "Đúng: Mã hóa và ký số có vòng đời, yêu cầu lưu trữ/sao lưu và nguyên tắc sử dụng khác nhau (khóa giải mã cần khôi phục khi mất, còn khóa ký không nên sao chép rộng rãi để giữ tính chống chối bỏ và tránh dùng sai mục đích giữa các thuật toán)."
+          - id: C
+            answer: "Khóa ký luôn có thể dùng thay khóa mã hóa đối xứng."
+            explanation: "Sai: Khóa ký bất đối xứng không thể dùng thay thế trực tiếp cho khóa mã hóa đối xứng."
+          - id: D
+            answer: "Một khóa dùng chung giúp chữ ký tự động có tính bí mật."
+            explanation: "Sai: Dùng chung một khóa giữa các phép toán dễ gây xung đột ngữ nghĩa mật mã, không hề tạo thêm tính bí mật cho chữ ký."
+        correctAnswerId: B
+      - index: 5
+        question: "Nonce dạng bộ đếm có ưu điểm nào khi được quản lý đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không cần lưu trạng thái vì mọi node tự chọn cùng giá trị."
+            explanation: "Sai: Bộ đếm bắt buộc phải lưu/đồng bộ trạng thái bền vững hoặc phân vùng không gian nonce giữa các node để không bị trùng."
+          - id: B
+            answer: "Luôn bí mật nên attacker không thể quan sát nonce."
+            explanation: "Sai: Giá trị bộ đếm tuần tự dễ đoán trước và không cần giữ bí mật; ưu điểm của nó là bảo đảm tính duy nhất tuyệt đối (không lo va chạm ngẫu nhiên)."
+          - id: C
+            answer: "Bộ đếm giúp nonce duy nhất nếu quản lý trạng thái đúng."
+            explanation: "Đúng: Bộ đếm tăng đơn điệu bảo đảm tính duy nhất tuyệt đối (không gặp xác suất va chạm sinh nhật như nonce ngẫu nhiên) nếu trạng thái bộ đếm được lưu bền vững hoặc phân tách chuẩn xác."
+          - id: D
+            answer: "Có thể reset bộ đếm sau restart mà không ảnh hưởng an toàn."
+            explanation: "Sai: Reset bộ đếm về 0 sau khi khởi động lại mà vẫn dùng cùng khóa sẽ lập tức gây lặp lại nonce cũ đã dùng trước đó."
+        correctAnswerId: C
+      - index: 6
+        question: "Điều gì có thể xảy ra nếu hai node dùng cùng khóa và bộ đếm nonce độc lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ciphertext tự động thêm salt để tránh va chạm."
+            explanation: "Sai: Ciphertext AEAD không tự động thêm salt ngầm để tránh va chạm nếu bộ đếm nonce bắt đầu từ cùng giá trị."
+          - id: B
+            answer: "Hai node có thể sinh nonce trùng dưới cùng khóa."
+            explanation: "Đúng: Khi hai node khởi tạo cùng bộ đếm độc lập (ví dụ đều bắt đầu từ 0, 1, 2...) dưới cùng một khóa AEAD, chúng sẽ sinh ra các cặp (key, nonce) trùng nhau, dẫn tới phá vỡ tính bí mật và toàn vẹn."
+          - id: C
+            answer: "Nonce trùng chỉ ảnh hưởng hiệu năng chứ không ảnh hưởng an toàn."
+            explanation: "Sai: Trùng nonce dưới cùng khóa AEAD là lỗi an toàn nghiêm trọng bậc nhất, không phải vấn đề hiệu năng."
+          - id: D
+            answer: "Chữ ký số tự chuyển thành MAC khi nonce bị trùng."
+            explanation: "Sai: Trùng nonce không biến đổi thuật toán chữ ký số thành MAC mà làm lộ keystream và khóa xác thực của AEAD."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Lựa chọn Thuật toán, Agility và Thực hành Triển khai An toàn"
+    questions:
+      - index: 0
+        question: "Độ dài khóa đối xứng nên được lựa chọn dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng người dùng có quyền truy cập cùng hệ thống."
+            explanation: "Sai: Độ dài khóa đối xứng phụ thuộc vào độ khó tấn công brute-force (security level như 128-bit hoặc 256-bit), không tỷ lệ theo số lượng người dùng hệ thống."
+          - id: B
+            answer: "Chọn theo mức an toàn và thời gian bảo vệ dữ liệu."
+            explanation: "Đúng: Chọn độ dài khóa (ví dụ AES-128 hoặc AES-256) dựa trên mức an toàn mật mã mục tiêu (128-bit trở lên), yêu cầu tuân thủ và khoảng thời gian dữ liệu cần được bảo vệ trước năng lực tính toán tương lai."
+          - id: C
+            answer: "Kích thước file lớn nhất mà ứng dụng cần mã hóa."
+            explanation: "Sai: Các chế độ mã hóa chuẩn hoạt động trên khóa cố định (128/256 bit) bất kể kích thước tệp cần mã hóa là vài byte hay nhiều terabyte."
+          - id: D
+            answer: "Độ dài hostname của máy chủ nhận ciphertext."
+            explanation: "Sai: Độ dài tên miền/hostname của máy chủ không liên quan gì đến việc lựa chọn độ dài khóa mật mã đối xứng."
+        correctAnswerId: B
+      - index: 1
+        question: "Cryptographic agility có ý nghĩa gì trong một hệ thống lâu dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chọn thuật toán bất kỳ từ header do client gửi."
+            explanation: "Sai: Tin tưởng chọn bất kỳ thuật toán nào client gửi trong header tạo lỗ hổng algorithm downgrade; agility phải đi kèm allowlist thuật toán an toàn phía server."
+          - id: B
+            answer: "Giữ nguyên thuật toán cũ để dữ liệu luôn tương thích."
+            explanation: "Sai: Cố giữ thuật toán cũ lỗi thời (như SHA-1 hay DES) khiến hệ thống dễ bị bẻ gãy khi năng lực tính toán tăng lên."
+          - id: C
+            answer: "Cho phép thay thuật toán và tham số khi tiêu chuẩn đổi."
+            explanation: "Đúng: Cryptographic agility là khả năng thiết kế định dạng dữ liệu (gắn algorithm/version ID) và kiến trúc phần mềm để dễ dàng nâng cấp, thay thế thuật toán hoặc độ dài khóa khi tiêu chuẩn cũ suy yếu mà không phải viết lại toàn bộ hệ thống."
+          - id: D
+            answer: "Bỏ metadata thuật toán nhằm đơn giản hóa định dạng."
+            explanation: "Sai: Bỏ metadata thuật toán/phiên bản khóa khiến hệ thống không biết dữ liệu cũ được mã hóa hay ký bằng thuật toán nào khi tiến hành di trú."
+        correctAnswerId: C
+      - index: 2
+        question: "Vì sao không nên tự thiết kế thuật toán hoặc chế độ mật mã mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi thuật toán tự viết đều chậm hơn mọi thuật toán chuẩn."
+            explanation: "Sai: Tốc độ thực thi không phải vấn đề chính; một thuật toán tự chế có thể chạy rất nhanh nhưng lại dễ dàng bị phá vỡ về mặt toán học."
+          - id: B
+            answer: "Chỉ thư viện thương mại mới được phép thực hiện mật mã."
+            explanation: "Sai: Các thuật toán chuẩn mở (như AES, SHA-256, ChaCha20, Ed25519) được công bố công khai và có nhiều thư viện mã nguồn mở uy tín triển khai, không độc quyền thương mại."
+          - id: C
+            answer: "Thiết kế sai dễ tạo lỗi khó phát hiện bằng kiểm thử."
+            explanation: "Đúng: Mật mã đòi hỏi thẩm định toán học sâu rộng qua nhiều năm (cryptanalysis); các lỗi thiết kế tinh vi hoặc kênh kề rất dễ tồn tại mà kiểm thử chức năng thông thường không thể phát hiện."
+          - id: D
+            answer: "Thuật toán chuẩn không thể chạy trên phần cứng hiện đại."
+            explanation: "Sai: Các thuật toán chuẩn hiện đại (như AES với AES-NI hoặc ChaCha20) được tối ưu rất mạnh trên phần cứng phổ thông."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi giải mã AEAD, ứng dụng nên xử lý plaintext khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi plaintext ra file tạm trước khi xác minh tag."
+            explanation: "Sai: Ghi dữ liệu chưa xác thực ra đĩa hoặc bộ nhớ dùng chung trước khi xác minh tag khiến kẻ tấn công có thể tiêm dữ liệu giả vào bước xử lý tiếp theo."
+          - id: B
+            answer: "Chỉ dùng plaintext sau khi tag xác thực thành công."
+            explanation: "Đúng: Nguyên tắc bắt buộc với AEAD là chỉ giải phóng và sử dụng plaintext sau khi authentication tag được xác minh thành công; nếu tag sai phải hủy bỏ mọi dữ liệu giải mã tạm và từ chối thông điệp."
+          - id: C
+            answer: "Đọc plaintext trước rồi kiểm tra tag sau khi xử lý nghiệp vụ."
+            explanation: "Sai: Xử lý nghiệp vụ trước khi kiểm tra tag cho phép attacker thực thi logic ứng dụng bằng ciphertext giả mạo (tạo lỗ hổng RCE, injection hoặc side-channel)."
+          - id: D
+            answer: "Bỏ qua tag nếu ciphertext đến từ mạng nội bộ."
+            explanation: "Sai: Mạng nội bộ vẫn có thể bị xâm nhập hoặc lỗi truyền dữ liệu; luôn phải xác minh authentication tag bất kể nguồn gửi."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong mã hóa lai cho thông điệp gửi tới người nhận, ai dùng khóa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa dữ liệu bằng public key người gửi và bọc bằng private key."
+            explanation: "Sai: Mã hóa bằng public key người gửi không giúp người nhận giải mã được bằng khóa của họ, và private key không dùng để bọc khóa cho người nhận."
+          - id: B
+            answer: "Dùng private key người nhận để mã hóa payload rồi công bố DEK."
+            explanation: "Sai: Private key người nhận chỉ do người nhận giữ bí mật (người gửi không có), và tuyệt đối không được công bố DEK dạng rõ."
+          - id: C
+            answer: "DEK mã hóa payload; public key bọc DEK cho người nhận."
+            explanation: "Đúng: Người gửi sinh một DEK đối xứng ngẫu nhiên để mã hóa payload dữ liệu, rồi dùng public key của người nhận để bọc (wrap/encrypt) DEK đó; khi nhận, người nhận dùng private key của mình để mở DEK và giải mã payload."
+          - id: D
+            answer: "Băm payload bằng public key người nhận để có thể giải mã sau."
+            explanation: "Sai: Hàm băm không thể dùng để mã hóa/giải mã khôi phục lại payload ban đầu."
+        correctAnswerId: C

@@ -1,0 +1,562 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Hàm Băm Mật mã và Các Thuộc tính An toàn"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt mục tiêu toàn vẹn dữ liệu, xác thực nguồn gốc và tính bí mật khi lựa chọn hash, MAC hoặc chữ ký số như thế nào?"
+        knowledge: "Ba thuộc tính bảo mật cốt lõi và ánh xạ công cụ mật mã: hash không khóa chỉ kiểm tra toàn vẹn trước thay đổi ngẫu nhiên/không có chủ đích tin cậy; MAC dùng khóa bí mật chung để đảm bảo cả toàn vẹn và xác thực nguồn gốc giữa các bên cùng giữ khóa; chữ ký số dùng khóa bất đối xứng bổ sung khả năng xác minh công khai và chống chối bỏ, trong khi cả ba đều không cung cấp tính bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích hàm băm mật mã nhận dữ liệu đầu vào có độ dài tùy ý và tạo digest có độ dài cố định như thế nào?"
+        knowledge: "Cơ chế nén một chiều của hàm băm mật mã: chia thông điệp độ dài bất kỳ (kèm padding chuẩn hóa độ dài) thành các khối cố định, xử lý tuần tự qua hàm nén hoặc trạng thái nội bộ (state) để hội tụ thành chuỗi digest kích thước cố định mang tính khuếch tán mạnh (hiệu ứng tuyết lở)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt tính kháng tiền ảnh, kháng tiền ảnh thứ hai và kháng va chạm trong thiết kế hàm băm như thế nào?"
+        knowledge: "Ba tính chất an toàn chuẩn của hàm băm: preimage resistance (khó tìm M từ H(M)), second-preimage resistance (cho trước M1, khó tìm M2 != M1 để H(M2) = H(M1)), và collision resistance (khó tìm bất kỳ cặp M1 != M2 nào có H(M1) = H(M2)), với mức độ khó tấn công và thứ tự kéo theo giữa các tính chất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vì sao việc tìm hai thông điệp bất kỳ có cùng digest khác với việc tìm thông điệp khớp một digest đã cho như thế nào?"
+        knowledge: "Khác biệt giữa bài toán va chạm tự do (attacker tự chọn cả hai đầu vào M1 và M2 nên tận dụng được không gian ghép cặp kiểu nghịch lý ngày sinh) và bài toán nhắm đích cố định (đích digest hoặc M1 đã bị khóa cứng trước, không thể chọn tự do hai phía để đối chiếu chéo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích ảnh hưởng của birthday bound đến độ an toàn va chạm khi digest có độ dài hữu hạn như thế nào?"
+        knowledge: "Giới hạn nghịch lý ngày sinh (birthday paradox): với đầu ra độ dài n bit, độ phức tạp tìm va chạm xấp xỉ 2^(n/2) phép thử thay vì 2^n (tương ứng mức an toàn va chạm của hash 256 bit là ~128 bit), quyết định kích thước digest tối thiểu cần chọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định vì sao digest của dữ liệu công khai chỉ hỗ trợ kiểm tra nội dung có thay đổi, nhưng không chứng minh ai đã tạo ra dữ liệu như thế nào?"
+        knowledge: "Bản chất hàm băm công khai không chứa bí mật: bất kỳ ai đều có thể tính lại digest hợp lệ cho dữ liệu giả mạo nếu kẻ tấn công có quyền thay thế cả nội dung lẫn giá trị digest; chỉ khi digest được bảo vệ bằng kênh tin cậy độc lập, MAC hoặc chữ ký số mới xác minh được nguồn gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt cryptographic hash với checksum hoặc CRC về mục tiêu và khả năng chống sửa đổi có chủ đích như thế nào?"
+        knowledge: "Sự khác biệt giữa phát hiện lỗi ngẫu nhiên (CRC/checksum dùng phép toán tuyến tính phát hiện nhiễu truyền tải nhưng dễ tính ngược để chỉnh sửa giữ nguyên mã kiểm tra) và hàm băm mật mã (phi tuyến, kháng tiền ảnh và va chạm để chống kẻ tấn công cố ý làm giả nội dung trùng digest)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn hàm băm cho kiểm tra toàn vẹn tệp, content addressing và xác minh artifact dựa trên yêu cầu an toàn và hiệu năng như thế nào?"
+        knowledge: "Tiêu chí chọn hàm băm theo ngữ cảnh ứng dụng: yêu cầu kháng va chạm mạnh cho content addressing/deduplication và ký artifact (ưu tiên SHA-256, SHA-3 hoặc BLAKE3), cân nhắc tăng tốc phần cứng (SHA extensions/SIMD) trên khối lượng dữ liệu lớn và khả năng nâng cấp thuật toán (algorithm agility)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn so sánh SHA-256, SHA-512 và các biến thể SHA-2 về độ dài digest, hiệu năng và phạm vi sử dụng như thế nào?"
+        knowledge: "Đặc điểm họ hàm băm SHA-2: SHA-256 (từ word 32-bit, digest 256 bit, 128-bit collision security) phổ biến rộng nhờ hỗ trợ phần cứng; SHA-512 (từ word 64-bit, thường nhanh hơn SHA-256 trên CPU 64-bit, mức an toàn va chạm 256 bit); các biến thể cắt gọn như SHA-384 hay SHA-512/256 giúp giảm rủi ro length extension."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt kiến trúc xử lý của SHA-2 với SHA-3 và giải thích sponge construction mang lại đặc điểm gì như thế nào?"
+        knowledge: "So sánh cấu trúc Merkle–Damgård (SHA-2 xử lý tuần tự khối qua hàm nén, đầu ra trùng toàn bộ trạng thái nội bộ nên dễ bị length extension) và cấu trúc Sponge/Keccak (SHA-3 hấp thụ vào phần rate và tách biệt phần capacity ẩn, kháng tự nhiên tấn công length extension và linh hoạt đầu ra)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn so sánh SHA-3 với SHAKE về đầu ra cố định và đầu ra có thể mở rộng như thế nào?"
+        knowledge: "Sự khác nhau giữa hàm băm độ dài cố định (SHA3-256/512) và XOF - Extendable-Output Function (SHAKE128/SHAKE256 cùng nền tảng Keccak): SHAKE cho phép vắt (squeeze) chuỗi bit đầu ra độ dài tùy ý phục vụ dẫn xuất khóa/masking, kèm lưu ý domain separation để đầu ra dài ngắn khác nhau không là tiền tố của nhau nếu khác tham số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá BLAKE2 và BLAKE3 trong các hệ thống cần băm dữ liệu tốc độ cao hoặc xử lý song song như thế nào?"
+        knowledge: "Đặc tính hiệu năng và kiến trúc của họ BLAKE: BLAKE2 (2b/2s tối ưu cho 64-bit/32-bit, hỗ trợ sẵn chế độ keyed/personalization không cần HMAC) và BLAKE3 (cấu trúc cây Merkle cho phép băm song song đa luồng và SIMD trên dữ liệu lớn, kèm chế độ XOF và KDF tích hợp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định vì sao MD5 và SHA-1 không còn phù hợp cho mục tiêu cần kháng va chạm như thế nào?"
+        knowledge: "Sự sụp đổ thực tế của MD5 và SHA-1: đã tồn tại các thuật toán tạo va chạm thực thi với chi phí tính toán thấp (nhất là chosen-prefix collision), cho phép tạo hai tài liệu hoặc chứng chỉ khác nghĩa có cùng digest; chỉ có thể gặp ở hệ thống kế thừa phi bảo mật và tuyệt đối không dùng cho chữ ký hay toàn vẹn chống tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn giải thích length extension attack có thể ảnh hưởng đến một số cấu trúc hash kiểu Merkle–Damgård khi ứng dụng ghép secret với message như thế nào?"
+        knowledge: "Cơ chế tấn công mở rộng độ dài trên Merkle–Damgård (MD5, SHA-1, SHA-256): vì giá trị digest chính là toàn bộ trạng thái nội bộ sau khối cuối, kẻ tấn công biết H(secret || M) và độ dài secret có thể dùng giá trị digest đó làm trạng thái khởi tạo để tính tiếp H(secret || M || padding || M') mà không cần biết secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt hash thông thường, keyed hash và message authentication code trong việc bảo vệ dữ liệu như thế nào?"
+        knowledge: "Phân biệt cơ chế: hash thông thường không có bí mật nên chỉ kiểm tra thay đổi vô ý/cần kênh tin cậy riêng; keyed hash là hàm băm nhận thêm khóa bí mật tích hợp đúng chuẩn (như BLAKE2/KMAC) để chống giả mạo; MAC là nguyên thủy mật mã chuẩn hóa bảo đảm tính xác thực nguồn gốc và toàn vẹn dựa trên khóa bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thực hành Băm, Canonicalization và Domain Separation"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn digest length phù hợp với mức rủi ro va chạm và yêu cầu tương thích của hệ thống như thế nào?"
+        knowledge: "Nguyên tắc chọn độ dài digest: đối chiếu với giới hạn birthday bound (2^(n/2)) và mục tiêu bảo mật (tối thiểu 256 bit cho kháng va chạm 128-bit ở hệ thống hiện đại), cân nhắc không cắt ngắn digest tùy tiện trừ khi chỉ cần kiểm tra tiền ảnh trong phạm vi hẹp và đã tính đủ xác suất va chạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế quy trình băm tệp lớn theo luồng để giới hạn bộ nhớ mà vẫn bảo đảm digest phản ánh đúng toàn bộ byte đầu vào như thế nào?"
+        knowledge: "Mô hình băm streaming (incremental hashing): khởi tạo ngữ cảnh trạng thái băm một lần, đọc tệp từng khối kích thước cố định (chunk/buffer) đẩy tuần tự vào hàm cập nhật trạng thái (update) đến hết luồng rồi mới chốt (finalize), bảo đảm tiêu thụ RAM hằng số và không bỏ sót hay trùng lặp byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý dữ liệu có nhiều cách biểu diễn tương đương trước khi băm để các bên tính ra cùng digest như thế nào?"
+        knowledge: "Chuẩn hóa biểu diễn trước khi băm (canonical representation): thống nhất bảng mã ký tự (UTF-8 chuẩn hóa Unicode NFC/NFKC), định dạng kết thúc dòng, chuẩn hóa chữ hoa/thường hoặc định dạng số, và xác định ranh giới độ dài từng trường để tránh tình huống hai bên tạo chuỗi byte khác nhau cho cùng ý nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vai trò của canonicalization và serialization xác định khi băm JSON, XML hoặc cấu trúc dữ liệu phức tạp như thế nào?"
+        knowledge: "Vai trò của deterministic serialization (như JSON Canonicalization Scheme - RFC 8785 hoặc XML C14N): loại bỏ sự bất định do thứ tự khóa trong map/object, khoảng trắng, cách escape ký tự hoặc định dạng số dấu phẩy động, bảo đảm mọi triển khai khác ngôn ngữ đều sinh ra chuỗi byte giống hệt nhau để băm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng domain separation để tránh một digest hoặc kết quả băm trong ngữ cảnh này bị diễn giải nhầm sang ngữ cảnh khác như thế nào?"
+        knowledge: "Kỹ thuật tách miền ngữ cảnh (domain separation): gắn tiền tố định danh duy nhất (context tag/version) hoặc phân tách độ dài rõ ràng (length-prefixing) vào đầu vào hàm băm để digest của một loại đối tượng hoặc bước giao thức không bao giờ trùng hoặc bị đánh tráo sang ngữ cảnh sử dụng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt việc thêm salt cho hash với việc dùng secret key trong MAC và giải thích mục đích của từng cơ chế như thế nào?"
+        knowledge: "Sự khác nhau về bản chất bí mật và mục tiêu: salt là giá trị ngẫu nhiên công khai dùng để làm mỗi lần băm mật khẩu khác nhau nhằm chống rainbow table và tấn công hàng loạt; secret key trong MAC là bí mật tuyệt đối giữ kín giữa các bên tin cậy để ngăn kẻ ngoài tạo hoặc giả mạo tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định khi nào cần dùng hash để định danh nội dung và khi nào cần MAC hoặc chữ ký để xác minh nguồn gốc như thế nào?"
+        knowledge: "Tiêu chí phân định công cụ: dùng hash không khóa khi danh tính của dữ liệu chính là nội dung (content addressing, kiểm tra tải về đối chiếu với checksum từ nguồn tin cậy); chuyển sang MAC (nội bộ chia sẻ khóa) hoặc chữ ký số (xác minh công khai/nhiều bên) khi cần chứng minh dữ liệu do thực thể hợp lệ phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích vì sao hash hoặc chữ ký số không tự cung cấp tính bí mật cho thông điệp như thế nào?"
+        knowledge: "Phân tách mục tiêu bảo mật: digest chỉ là tóm tắt một chiều không khôi phục trực tiếp nhưng dữ liệu gốc đi kèm vẫn truyền ở dạng rõ, còn chữ ký số chỉ chứng minh nguồn gốc và toàn vẹn của thông điệp rõ (hoặc digest của nó); để che giấu nội dung phải kết hợp mã hóa (encryption/AEAD)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mã Xác thực Thông điệp (MAC): HMAC, CMAC, Poly1305 và Xác minh"
+    questions:
+      - index: 0
+        question: "Bạn mô tả MAC tạo ra tag xác thực thông điệp bằng khóa bí mật dùng chung như thế nào?"
+        knowledge: "Mô hình nguyên thủy MAC đối xứng: người gửi đưa thông điệp và khóa bí mật K qua thuật toán MAC để sinh authentication tag đi kèm thông điệp; người nhận dùng chính khóa K tính lại tag trên thông điệp nhận được và đối chiếu khớp hoàn toàn để xác nhận cả tính toàn vẹn lẫn nguồn phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt MAC với hash không khóa về khả năng chống giả mạo khi attacker có thể tự tạo thông điệp và digest như thế nào?"
+        knowledge: "Cơ sở chống giả mạo (unforgeability): với hash không khóa, kẻ tấn công chặn trên đường truyền có thể sửa thông điệp rồi tự tính lại digest mới; với MAC, không có khóa bí mật K thì kẻ tấn công không thể tính được tag hợp lệ cho bất kỳ thông điệp bị sửa đổi hoặc tạo mới nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích HMAC kết hợp hash function với khóa bí mật qua các lớp inner và outer padding như thế nào?"
+        knowledge: "Cấu trúc lồng hai lớp của HMAC (RFC 2104): chuẩn hóa khóa K theo kích thước khối (block size) của hàm băm, thực hiện `H((K XOR opad) || H((K XOR ipad) || message))`; hai lớp băm lồng nhau với ipad/opad giúp loại bỏ nguy cơ length extension attack ngay cả trên hàm băm Merkle–Damgård."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh HMAC-SHA-256 với HMAC-SHA-512 về độ an toàn, hiệu năng và khả năng tương thích như thế nào?"
+        knowledge: "Đối chiếu HMAC-SHA-256 và HMAC-SHA-512: cả hai đều có biên an toàn thực tế rất cao trước các tấn công hiện biết (HMAC không phụ thuộc trực tiếp vào kháng va chạm của hash nền như ký số); HMAC-SHA-256 tương thích chuẩn giao thức rộng và gọn tag hơn, còn HMAC-SHA-512 tận dụng thanh ghi 64-bit nhanh hơn trên phần cứng 64-bit với thông điệp lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt HMAC với cách ghép trực tiếp secret key vào trước hoặc sau message rồi băm như thế nào?"
+        knowledge: "Rủi ro của các cấu trúc ghép thô sơ: `H(K || M)` trên hàm băm Merkle–Damgård dễ bị length extension attack; `H(M || K)` dễ bị tấn công nếu hàm băm nền yếu về va chạm (cho phép tìm va chạm tiền tố); HMAC có chứng minh an toàn mật mã học dựa trên tính giả ngẫu nhiên (PRF) của hàm nén."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích CMAC sử dụng block cipher như AES để tạo message authentication tag như thế nào?"
+        knowledge: "Cơ chế Cipher-based MAC (CMAC / RFC 4493): mã hóa tuần tự các khối dữ liệu theo chuỗi giống CBC với khóa đối xứng và dùng hai subkey dẫn xuất (K1, K2) XOR vào khối cuối tùy thông điệp có cần padding hay không, khắc phục lỗ hổng nối khối của CBC-MAC thông thường trên thông điệp độ dài thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn so sánh HMAC, CMAC và KMAC về primitive mật mã, cách sử dụng khóa và môi trường phù hợp như thế nào?"
+        knowledge: "So sánh ba chuẩn MAC: HMAC dựa trên hàm băm truyền thống (SHA-2) tối ưu cho phần mềm và giao thức web; CMAC dựa trên block cipher (AES) phù hợp phần cứng/IoT đã có sẵn bộ tăng tốc AES; KMAC xây dựng trên Keccak/cSHAKE (NIST SP 800-185) hỗ trợ độ dài tag/XOF linh hoạt và domain separation tự nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích cách Poly1305 tạo authentication tag và vì sao việc dùng one-time key đúng quy định là điều kiện an toàn quan trọng như thế nào?"
+        knowledge: "Bản chất one-time MAC đa thức của Poly1305 (RFC 8439): tính giá trị đa thức theo modulo số nguyên tố 2^130 - 5 bằng cặp khóa (r, s) sinh mới cho mỗi thông điệp từ khóa chính và nonce; nếu tái sử dụng cùng one-time key cho hai thông điệp khác nhau, kẻ tấn công có thể giải phương trình khôi phục khóa r và giả mạo tag tùy ý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá khi nào nên dùng chế độ keyed của BLAKE2 hoặc BLAKE3 thay cho HMAC như thế nào?"
+        knowledge: "Đánh đổi khi chọn keyed BLAKE2/BLAKE3 so với HMAC: chế độ keyed tích hợp sẵn đạt tốc độ cao hơn đáng kể (nhất là một lượt băm thay vì hai lượt như HMAC và hỗ trợ đa luồng ở BLAKE3) khi kiểm soát cả hai đầu giao tiếp; HMAC lại vượt trội về mức độ chuẩn hóa liên hệ thống, FIPS/compliance và hỗ trợ rộng trên mọi nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn độ dài MAC tag và phân tích xác suất giả mạo khi tag bị cắt ngắn như thế nào?"
+        knowledge: "Ảnh hưởng của tag truncation đến bảo mật: xác suất đoán trúng một tag độ dài t bit trong mỗi lần thử là 2^(-t); cắt ngắn tag làm tăng tỷ lệ thành công của tấn công trực tuyến nếu thiếu rate limiting chặt chẽ, nên thường giữ tối thiểu 128 bit (hoặc 96-128 bit cho các giao thức có giới hạn nghiêm ngặt về băng thông và số lần thử)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác minh MAC tag theo cách so sánh constant-time để giảm rò rỉ thông tin qua thời gian phản hồi như thế nào?"
+        knowledge: "Phòng chống timing side-channel attack khi kiểm chứng MAC: phép so sánh chuỗi byte thông thường dừng ngay tại byte sai đầu tiên tạo sai lệch thời gian tính theo micro-giây giúp kẻ tấn công dò từng byte tag hợp lệ; bắt buộc dùng hàm so sánh thời gian hằng số (constant-time equality) duyệt hết toàn bộ độ dài tag bất kể vị trí sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý trường hợp MAC verification thất bại để tránh tiết lộ chi tiết nội bộ hoặc tạo oracle cho attacker như thế nào?"
+        knowledge: "Nguyên tắc xử lý lỗi đồng nhất và an toàn: khi xác minh MAC thất bại, phải từ chối ngay trước khi parse/giải mã sâu hơn (đặc biệt trong cấu trúc Encrypt-then-MAC), trả về mã lỗi chung chung không phân biệt sai cấu trúc, sai khóa hay sai tag, và tránh ghi log tag/key vào phản hồi hoặc log công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý Khóa MAC, Dẫn xuất Khóa (HKDF) và AEAD"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao bên nào giữ khóa MAC đều có khả năng tạo tag hợp lệ và điều đó giới hạn khả năng quy trách nhiệm như thế nào?"
+        knowledge: "Tính đối xứng trong mô hình MAC: cả bên phát hành lẫn bên xác minh đều nắm cùng một khóa bí mật K nên bên xác minh hoàn toàn có thể tự tạo một thông điệp kèm tag hợp lệ; vì vậy MAC không cung cấp tính chống chối bỏ (non-repudiation) trước bên thứ ba trong tranh chấp pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế phân phối khóa MAC giữa nhiều dịch vụ sao cho chỉ các bên cần tạo hoặc xác minh tag mới có quyền sử dụng khóa như thế nào?"
+        knowledge: "Nguyên tắc tối thiểu hóa phạm vi chia sẻ khóa MAC: không phát tán một khóa dùng chung cho toàn bộ hạ tầng; chỉ cấp khóa cho cặp dịch vụ giao tiếp trực tiếp qua secret manager/KMS có kiểm soát truy cập, tách biệt khóa theo kênh giao tiếp và ưu tiên chuyển sang chữ ký bất đối xứng nếu có nhiều bên chỉ cần xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quản lý khóa MAC riêng cho từng đối tác hoặc từng tenant để giảm phạm vi ảnh hưởng khi một khóa bị lộ như thế nào?"
+        knowledge: "Cô lập blast radius qua phân tách khóa theo đối tác/tenant: cấp phát khóa độc lập (hoặc dẫn xuất riêng bằng KDF gắn tenant_id) cho từng đối tác/tenant; khi một khóa bị rò rỉ hoặc đối tác ngừng hợp tác, chỉ thu hồi và xoay vòng khóa của đối tác đó mà không ảnh hưởng các bên khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng key derivation và context separation để tạo khóa MAC khác nhau cho từng mục đích từ một khóa gốc như thế nào?"
+        knowledge: "Kỹ thuật tách khóa theo ngữ cảnh (key separation): tuyệt đối không dùng cùng một khóa gốc cho cả mã hóa và tạo MAC hay cho nhiều giao thức khác nhau; dùng KDF với tham số thông tin ngữ cảnh tường minh (info/context label như mục đích, phiên bản, chiều truyền) để sinh các khóa con độc lập về mặt mật mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng HKDF với các bước extract và expand để dẫn xuất khóa MAC hoặc khóa ký theo ngữ cảnh, và vì sao không nên xem hash thông thường là KDF tùy ý như thế nào?"
+        knowledge: "Kiến trúc hai pha của HKDF (RFC 5869): bước `Extract` tập trung entropy từ tài liệu khóa đầu vào có độ đồng đều chưa cao (cùng salt) thành khóa giả ngẫu nhiên PRK; bước `Expand` mở rộng PRK kèm trường `info` phân tách ngữ cảnh thành nhiều khóa con; dùng hash thô sơ dễ gặp rủi ro thiên lệch entropy và thiếu cấu trúc chuẩn chống length extension."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt MAC với authenticated encryption như AES-GCM hoặc ChaCha20-Poly1305 về việc bảo vệ toàn vẹn và tính bí mật như thế nào?"
+        knowledge: "So sánh MAC đơn thuần và AEAD (Authenticated Encryption with Associated Data): MAC chỉ bảo đảm toàn vẹn và xác thực mà không mã hóa nội dung; AEAD (AES-GCM, ChaCha20-Poly1305) tích hợp chặt chẽ cả mã hóa bí mật dữ liệu lẫn authentication tag cho ciphertext và dữ liệu liên kết AAD (như header), tránh sai sót khi tự ghép mã hóa với MAC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chống Phát lại và MAC cho HTTP Request/Webhook"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao MAC hợp lệ không tự ngăn replay một thông điệp đã được gửi trước đó như thế nào?"
+        knowledge: "Phạm vi bảo vệ của MAC là tính toàn vẹn và nguồn gốc của từng thông điệp tĩnh chứ không có khái niệm trạng thái hay thời gian: nếu kẻ tấn công chặn và gửi lại nguyên văn thông điệp kèm tag hợp lệ, máy chủ nhận vẫn tính ra tag khớp hoàn toàn trừ khi có cơ chế kiểm tra tính mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kết hợp MAC với nonce, sequence number, timestamp hoặc trạng thái chống phát lại để bảo vệ giao thức như thế nào?"
+        knowledge: "Bổ sung tính tươi mới (freshness) vào thông điệp có MAC: đưa trực tiếp `timestamp` (giới hạn cửa sổ thời gian hợp lệ), `nonce` ngẫu nhiên (lưu vết một lần trong replay cache cùng TTL) hoặc `sequence number` tăng đơn điệu (với phiên có thứ tự) vào phần dữ liệu được tính MAC để kẻ tấn công không thể tách rời hay phát lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế MAC cho webhook để ràng buộc MAC tag với raw request body, timestamp và định danh endpoint như thế nào?"
+        knowledge: "Thiết kế chữ ký/HMAC cho webhook an toàn: tính MAC trên chuỗi ghép chuẩn hóa gồm timestamp (gửi qua header riêng), định danh sự kiện/endpoint đích và toàn bộ raw request body byte-for-byte trước khi parse JSON; phía nhận phải kiểm tra độ lệch timestamp trước rồi mới xác minh MAC theo constant-time."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý canonicalization của HTTP method, path, query, headers và body khi tạo MAC cho API request như thế nào?"
+        knowledge: "Xây dựng canonical request string cho ký API: cố định hóa các thành phần tham gia tính MAC (HTTP method viết hoa, path chuẩn hóa, danh sách query parameter sắp xếp theo thứ tự từ điển và URL-encode thống nhất, tập header được ký viết thường tên và cắt khoảng trắng thừa, kèm digest của payload body)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định cách xử lý header trùng lặp, thứ tự header hoặc encoding khác nhau để tránh hai bên tính MAC trên dữ liệu khác nhau như thế nào?"
+        knowledge: "Khắc phục bất đồng bộ qua proxy/gateway khi ký HTTP: chỉ ký tập con header ổn định không bị proxy trung gian sửa đổi, quy định rõ quy tắc gộp giá trị header trùng tên (theo thứ tự xuất hiện ngăn cách bằng dấu phẩy), thống nhất thứ tự sắp xếp tên header và chuẩn hóa phần trăm mã hóa (percent-encoding) trước khi băm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quản lý thời gian chấp nhận timestamp và lưu nonce đã dùng để cân bằng chống replay với sai lệch đồng hồ như thế nào?"
+        knowledge: "Cân bằng replay window và dung sai đồng hồ: đặt ngưỡng chênh lệch timestamp hợp lý (ví dụ ±5 phút với đồng bộ NTP), lưu nonce/request ID đã xử lý vào bộ nhớ đệm phân tán với TTL tối thiểu bằng toàn bộ cửa sổ thời gian chấp nhận (kể cả phần dung sai), nhờ đó chặn phát lại trong cửa sổ hợp lệ mà không làm phình kho lưu trữ vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chữ ký số: RSA, ECDSA, EdDSA và Lựa chọn Thuật toán"
+    questions:
+      - index: 0
+        question: "Bạn giải thích chữ ký số sử dụng private key để ký và public key để xác minh thông điệp hoặc digest như thế nào?"
+        knowledge: "Nguyên lý mật mã khóa bất đối xứng cho chữ ký số: người ký dùng private key duy nhất của mình tạo chữ ký gắn với thông điệp (hoặc digest của thông điệp), còn bất kỳ bên nào sở hữu public key tương ứng đều xác minh được tính toàn vẹn và nguồn gốc mà không thể dùng public key để giả mạo chữ ký mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt chữ ký số với MAC về mô hình khóa, khả năng xác minh độc lập và khả năng quy trách nhiệm như thế nào?"
+        knowledge: "Khác biệt kiến trúc giữa chữ ký số và MAC: MAC dùng chung khóa bí mật nên chỉ xác minh được trong nhóm tin cậy nội bộ và không chống chối bỏ; chữ ký số tách biệt khóa ký (private) và khóa kiểm chứng (public), cho phép nhiều bên độc lập xác minh công khai và hỗ trợ quy trách nhiệm (non-repudiation) gắn với khóa ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá giới hạn của khái niệm non-repudiation khi private key có thể bị chia sẻ, đánh cắp hoặc sử dụng qua dịch vụ ký thay mặt như thế nào?"
+        knowledge: "Khoảng cách giữa tính chất toán học và ngữ nghĩa pháp lý/vận hành của non-repudiation: chữ ký số chỉ chứng minh một bản sao của private key đã tham gia ký; nếu khóa bị lộ, dùng chung nhiều người hoặc nằm trên dịch vụ ký tập trung thiếu kiểm soát truy cập/audit mạnh, chủ thể vẫn có thể phủ nhận trách nhiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vì sao chữ ký số chỉ có ý nghĩa xác thực danh tính khi public key được liên kết đáng tin cậy với chủ thể như thế nào?"
+        knowledge: "Bài toán tin cậy danh tính khóa công khai: toán học chữ ký chỉ khẳng định thông điệp khớp với một cặp khóa nào đó; nếu thiếu cơ chế gắn kết public key với danh tính thực thể (như PKI/X.509 certificate, trust store quản trị chặt hoặc web of trust), kẻ tấn công có thể tự tạo cặp khóa giả mạo danh tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh RSA-PSS với RSA PKCS#1 v1.5 signature về padding, tính ngẫu nhiên và lựa chọn cho hệ thống mới như thế nào?"
+        knowledge: "So sánh hai chuẩn padding chữ ký RSA: PKCS#1 v1.5 là padding tất định cũ, dễ gặp rủi ro sai sót triển khai parser (như lỗi Bleichenbacher e=3 khi kiểm tra padding thiếu chặt chẽ); RSA-PSS (Probabilistic Signature Scheme) sử dụng salt ngẫu nhiên và có chứng minh an toàn mật mã học chặt chẽ, là lựa chọn ưu tiên cho hệ thống mới nếu phải dùng RSA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt RSA signature với RSA encryption và giải thích vì sao hai mục đích này không được dùng thay thế cho nhau như thế nào?"
+        knowledge: "Tách biệt cơ chế ký và mã hóa RSA: ký dùng private key (với padding ký như PSS) để xác thực và toàn vẹn dữ liệu công khai; mã hóa dùng public key (với padding mã hóa như OAEP) để bảo mật nội dung; không phải cứ đảo ngược phép toán với private key là thành mã hóa vì ai có public key cũng đọc được, và dùng chung một cặp khóa cho cả ký lẫn giải mã gây rủi ro tấn công chéo giao thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn mô tả ECDSA tạo chữ ký từ private key, message digest và nonce dùng trong mỗi lần ký như thế nào?"
+        knowledge: "Cấu trúc tạo chữ ký ECDSA trên đường cong elliptic: tính digest thông điệp, sinh một số ngẫu nhiên bí mật dùng một lần `k` (nonce/ephemeral key) để tính điểm `R` trên đường cong lấy thành phần `r`, rồi kết hợp `k`, private key và digest theo modulo bậc nhóm để tính `s`, tạo thành cặp `(r, s)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích vì sao tái sử dụng hoặc làm lộ nonce của ECDSA có thể dẫn tới khôi phục private key như thế nào?"
+        knowledge: "Điểm yếu chí tử của nonce `k` trong ECDSA: nếu `k` bị lộ ở một chữ ký, hay hai thông điệp khác nhau dùng cùng một giá trị `k` (cùng `r`), hoặc `k` có độ thiên lệch/dự đoán được (biased nonce), các phương trình tuyến tính theo modulo bậc đường cong cho phép giải trực tiếp tìm ra private key vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn so sánh nonce ECDSA được sinh ngẫu nhiên với nonce xác định theo RFC 6979 về yêu cầu triển khai và rủi ro như thế nào?"
+        knowledge: "So sánh nguồn sinh `k` cho ECDSA: sinh ngẫu nhiên thuần túy phụ thuộc hoàn toàn vào chất lượng CSPRNG hệ thống (dễ hỏng ở môi trường nhúng/VM mới khởi động thiếu entropy); deterministic ECDSA (RFC 6979) dẫn xuất `k` bằng HMAC từ private key và digest thông điệp nên loại bỏ rủi ro lặp/thiếu entropy mà vẫn cần bảo vệ side-channel lúc tính toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá Ed25519 và Ed448 về trải nghiệm triển khai, hiệu năng và khả năng tương thích so với các lựa chọn chữ ký khác như thế nào?"
+        knowledge: "Ưu thế và đánh đổi của họ EdDSA (Ed25519/Ed448 - RFC 8032): sử dụng đường cong Edwards an toàn, tốc độ ký và xác minh rất nhanh, kích thước khóa và chữ ký nhỏ gọn, sinh nonce xác định tích hợp sẵn tránh lỗi lặp nonce của ECDSA; điểm hạn chế là một số hệ thống doanh nghiệp cũ hoặc HSM phần cứng đời cũ ưu tiên chuẩn ECDSA P-256/RSA hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt các biến thể EdDSA thuần, pre-hash và có context khi giao thức cần ký dữ liệu theo ngữ cảnh như thế nào?"
+        knowledge: "Phân biệt các chế độ EdDSA: PureEdDSA (như Ed25519) băm thông điệp hai lượt trực tiếp nên cần dữ liệu nằm sẵn hoặc đọc lại được nhưng chống tấn công va chạm tốt; HashEdDSA (như Ed25519ph) nhận digest tiền băm phù hợp cho luồng streaming/HSM băng thông hẹp; chế độ `ctx` (như Ed25519ctx/Ed448) gắn chuỗi ngữ cảnh tách miền trực tiếp vào quá trình ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn thuật toán chữ ký dựa trên yêu cầu bảo mật, kích thước khóa, chữ ký, hiệu năng và hỗ trợ nền tảng như thế nào?"
+        knowledge: "Khung chọn thuật toán chữ ký số: ưu tiên Ed25519 cho hệ thống mới cần hiệu năng cao, khóa/chữ ký nhỏ và ít rủi ro cấu hình; chọn ECDSA P-256/P-384 khi cần chuẩn tương thích FIPS/WebAuthn/HSM truyền thống; chọn RSA-PSS (3072+ bit) chỉ khi hệ sinh thái bắt buộc tương thích RSA (chú ý chữ ký/khóa lớn và ký chậm hơn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn giải thích vì sao cần xác định rõ thuật toán và tham số khi xác minh chữ ký thay vì để verifier tự suy đoán từ dữ liệu đầu vào như thế nào?"
+        knowledge: "Nguyên tắc neo cấu hình thuật toán phía verifier: để header/dữ liệu bên ngoài tự quyết định thuật toán hoặc đường cong xác minh mở đường cho tấn công hạ cấp thuật toán (algorithm downgrade), nhầm lẫn tham số đường cong yếu hoặc algorithm confusion; verifier phải đối chiếu chặt chẽ với whitelist thuật toán cho phép của khóa tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xử lý thuật toán chữ ký yếu hoặc đã bị loại bỏ trong quá trình algorithm migration mà vẫn duy trì xác minh dữ liệu lịch sử như thế nào?"
+        knowledge: "Chiến lược chuyển đổi thuật toán (algorithm migration & crypto-agility): tách biệt chính sách cho dữ liệu mới (cấm tuyệt đối ký mới và từ chối xác minh thuật toán yếu với giao dịch hiện hành) và kho lưu trữ lịch sử (áp dụng dấu thời gian tin cậy/re-signing bằng thuật toán mạnh hơn trước thời điểm thuật toán cũ bị phá vỡ hoàn toàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Triển khai Chữ ký An toàn, Canonicalization và Ký Artifact"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt chữ ký trên thông điệp gốc với chữ ký trên digest và giải thích quy trình hash-then-sign hoạt động như thế nào?"
+        knowledge: "Mô hình Hash-then-Sign trong thực tế: thay vì ký trực tiếp dữ liệu kích thước lớn vào phép toán toán học giới hạn bit, thông điệp được băm bằng hàm băm kháng va chạm phù hợp (đôi khi thực hiện bên trong thuật toán như Ed25519 hoặc truyền digest cho RSA/ECDSA) rồi mới ký; phải bảo đảm độ mạnh hàm băm tương xứng độ mạnh cặp khóa ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế domain separation hoặc context binding để chữ ký hợp lệ trong một giao thức không thể bị tái sử dụng ở giao thức khác như thế nào?"
+        knowledge: "Ngăn tấn công tái sử dụng chữ ký chéo giao thức (cross-protocol replay): nhúng chuỗi định danh giao thức, phiên bản, mục đích sử dụng và định danh bên nhận vào dữ liệu được ký (hoặc dùng trường context chuyên dụng của thuật toán) để chữ ký sinh ra ở ngữ cảnh này không bao giờ xác minh hợp lệ ở ngữ cảnh khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chuẩn hóa cấu trúc dữ liệu trước khi ký để tránh khác biệt giữa thứ tự trường, encoding và biểu diễn số như thế nào?"
+        knowledge: "Kỷ luật serialization xác định trước khi ký: áp dụng định dạng nhị phân có lược đồ chặt chẽ hoặc chuẩn canonicalization (như JCS cho JSON, sắp xếp thuộc tính, chuẩn hóa biểu diễn số nguyên/thực và Unicode) để bảo đảm người ký và người xác minh chuyển đổi cấu trúc dữ liệu thành đúng một chuỗi byte duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro khi ký JSON chưa canonicalize hoặc chuỗi dữ liệu có nhiều biểu diễn tương đương như thế nào?"
+        knowledge: "Lỗ hổng từ sự mơ hồ biểu diễn (ambiguous encoding): nếu dữ liệu có khóa trùng lặp, khoảng trắng, thứ tự phần tử khác nhau hoặc cách thoát ký tự khác nhau giữa parser của người ký và người nhận, kẻ tấn công có thể làm hai hệ thống hiểu hai ngữ nghĩa khác nhau trên cùng chữ ký, hoặc làm hỏng xác minh chữ ký hợp lệ qua trung gian tái serialize."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt encoding chữ ký ASN.1 DER với dạng chữ ký fixed-width trong các giao thức sử dụng ECDSA như thế nào?"
+        knowledge: "Hai định dạng đóng gói cặp số `(r, s)` của ECDSA: ASN.1 DER có độ dài biến thiên (chuẩn phổ biến trong X.509/TLS/OpenSSL) dễ gặp lỗi parser nếu kiểm tra không chặt; định dạng raw/fixed-width (nối trực tiếp `r || s` với độ dài cố định như trong JWS/JWT) đơn giản, dễ kiểm tra kích thước nhưng đòi hỏi padding đủ byte 0 ở đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra tính canonical của chữ ký ECDSA và xử lý signature malleability khi cùng một thông điệp có thể có nhiều biểu diễn chữ ký như thế nào?"
+        knowledge: "Tính biến dạng chữ ký (signature malleability) trong ECDSA: với cặp `(r, s)` hợp lệ thì `(r, n - s)` cũng hợp lệ trên cùng thông điệp, và định dạng DER không chuẩn có thể chèn byte thừa; khi giao thức dùng hash của chữ ký làm định danh (hoặc chống trùng lặp), cần ép buộc quy tắc low-s (`s <= n/2`) và phân tích DER nghiêm ngặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác minh chữ ký trên file hoặc artifact lớn theo luồng và bảo đảm byte được kiểm tra đúng với byte sẽ được sử dụng như thế nào?"
+        knowledge: "Chống lỗi TOCTOU (Time-of-Check to Time-of-Use) khi xác minh artifact lớn: băm và xác minh theo luồng song song hoặc ghi vào vùng lưu trữ cô lập không thể bị sửa bởi tiến trình khác trước khi kích hoạt; chỉ mở khóa/cài đặt đúng bản sao đã xác minh thành công chữ ký chứ không đọc lại tệp từ đường dẫn công cộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế quy trình ký và xác minh phần mềm, firmware hoặc gói cập nhật để ngăn artifact bị thay thế trên đường phân phối như thế nào?"
+        knowledge: "Kiến trúc ký chuỗi cung ứng phần mềm (secure software/firmware signing): ký digest của artifact và metadata đóng gói bằng khóa cô lập trong HSM/hệ thống ký tách biệt với máy build công cộng; tích hợp public key/root tin cậy cố định (embedded trust root) vào trình cài đặt/bootloader để kiểm tra trước khi chạy hoặc nạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kết hợp chữ ký với manifest, version và metadata để ngăn rollback về một bản phát hành cũ vẫn có chữ ký hợp lệ như thế nào?"
+        knowledge: "Phòng chống tấn công hạ cấp phiên bản (rollback / freeze attack): không chỉ ký tệp thực thi đơn lẻ mà phải ký toàn bộ manifest chứa số phiên bản tăng đơn điệu, thời hạn hiệu lực và danh sách hash các thành phần; phía thiết bị/trình cập nhật lưu chỉ số phiên bản an toàn tối thiểu trong bộ nhớ chống hạ cấp để từ chối bản cũ dù chữ ký còn hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt xác minh chữ ký mật mã thành công với quyết định tin cậy signer hoặc cho phép cài đặt artifact như thế nào?"
+        knowledge: "Hai tầng kiểm tra độc lập trong xác minh tin cậy: tầng mật mã học chỉ xác nhận chữ ký khớp với một public key cụ thể; tầng ủy quyền/tin cậy phải kiểm tra thêm public key đó có thuộc danh sách signer được phép phát hành loại artifact này hay không, chứng chỉ còn hiệu lực và chưa bị thu hồi hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chuỗi Tin cậy, Quản lý Khóa Ký, Xoay vòng và Kiểm toán"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng chuỗi tin cậy cho public signing key thông qua certificate, trust store, key pinning hoặc cơ chế phân phối khóa như thế nào?"
+        knowledge: "Các mô hình neo tin cậy (root of trust) cho khóa xác minh: dùng PKI phân cấp (Root CA -> Intermediate CA -> Signing Certificate), trust store quản trị nội bộ, phân phối qua endpoint có chữ ký/TLS bảo vệ (như JWKS) hoặc ghim khóa cứng (key pinning) cho thiết bị khép kín, kèm kế hoạch cập nhật root/pin dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các bước cần thực hiện khi xác minh certificate chứa public key ký, bao gồm chain, validity, key usage và trạng thái thu hồi như thế nào?"
+        knowledge: "Quy trình xác minh chứng chỉ X.509 đầy đủ (RFC 5280): xây dựng và kiểm tra chữ ký chuỗi chứng chỉ tới Root CA tin cậy, kiểm tra khoảng thời gian hiệu lực (`notBefore`/`notAfter`), xác minh trường `KeyUsage`/`ExtendedKeyUsage` đúng mục đích ký (như `digitalSignature`, `codeSigning`), kiểm tra ràng buộc tên/tên miền và tra cứu trạng thái thu hồi (CRL/OCSP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quản lý private signing key bằng HSM, KMS hoặc secure hardware để giới hạn khả năng xuất khóa và kiểm soát quyền ký như thế nào?"
+        knowledge: "Bảo vệ khóa ký bằng ranh giới phần cứng/dịch vụ mật mã: sinh private key trực tiếp bên trong HSM/KMS với thuộc tính không cho phép export (`non-extractable`), mọi thao tác ký gửi dữ liệu/digest vào bên trong thực hiện và tách biệt quyền quản trị khóa với quyền sử dụng khóa ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế phân quyền signing service để ứng dụng chỉ được yêu cầu ký đúng loại dữ liệu và đúng mục đích như thế nào?"
+        knowledge: "Kiểm soát truy cập hạt mịn tại signing service: áp dụng xác thực danh tính dịch vụ gọi (mTLS/workload identity), ánh xạ mỗi client tới đúng key ID và loại payload/ngữ cảnh được phép ký (tránh cung cấp API ký tùy ý kiểu signing oracle), kết hợp giới hạn tần suất và luồng phê duyệt cho khóa phát hành sản phẩm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xoay vòng khóa MAC hoặc signing key mà vẫn hỗ trợ xác minh dữ liệu được tạo bằng khóa cũ trong giai đoạn chuyển tiếp như thế nào?"
+        knowledge: "Chiến lược xoay vòng khóa có giai đoạn chồng lấn (overlapping key rotation): phát hành và phân phối khóa xác minh mới kèm `kid` trước khi chuyển sang ký bằng khóa mới; giữ khóa xác minh cũ ở trạng thái chỉ xác minh (verify-only) cho đến khi toàn bộ dữ liệu/token cũ hết hạn hoặc được ký lại rồi mới gỡ bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định thời điểm thu hồi khóa, ngừng ký và xử lý chữ ký lịch sử khi phát hiện private key bị compromise như thế nào?"
+        knowledge: "Xử lý sự cố lộ private key và tính hợp lệ lịch sử: lập tức thu hồi chứng chỉ/khóa và chặn mọi lượt dùng mới; đánh giá dấu thời gian tin cậy (trusted timestamping từ TSA) để phân biệt chữ ký phát sinh hợp lệ trước thời điểm lộ khóa với chữ ký có thể bị giả mạo sau thời điểm nghi ngờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý key identifier và phiên bản thuật toán trong message envelope để verifier chọn đúng khóa mà không tin dữ liệu định tuyến khóa một cách mù quáng như thế nào?"
+        knowledge: "Quản trị siêu dữ liệu định tuyến khóa (`kid`, `alg`) trong phong bì thông điệp: dùng `kid` chỉ như gợi ý tra cứu trong tập khóa tin cậy nội bộ đã được cấu hình sẵn cho đúng issuer và ngữ cảnh; từ chối dùng `kid` để tải đường dẫn tùy ý, chống path traversal hoặc chọn nhầm khóa của tenant/mục đích khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn ngăn algorithm downgrade hoặc key confusion khi message cho phép người gửi tự khai báo thuật toán và key identifier như thế nào?"
+        knowledge: "Chống hạ cấp và nhầm lẫn khóa tại verifier: mỗi bản ghi khóa trong trust store phải gắn chặt thuật toán và loại khóa dự kiến (ví dụ `kid-1` chỉ dùng `Ed25519` hoặc `RS256`), bắt buộc giá trị khai báo trong message phải khớp chính xác với chính sách thuật toán của khóa đó và thuộc whitelist cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt key rotation, key revocation và key destruction trong vòng đời khóa dùng cho MAC và chữ ký số như thế nào?"
+        knowledge: "Ba thao tác vòng đời khóa mật mã: Key Rotation là thay thế chủ động theo lịch trình từ khóa cũ sang khóa mới mà vẫn duy trì xác minh chuyển tiếp; Key Revocation là vô hiệu hóa khẩn cấp niềm tin trước hạn do nghi ngờ lộ khóa; Key Destruction là xóa an toàn không thể khôi phục tài liệu khóa sau khi hết nhu cầu sử dụng/kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế audit trail cho hoạt động ký và xác minh để truy vết signer, key version, mục đích, thời điểm và kết quả mà không làm lộ private key như thế nào?"
+        knowledge: "Nhật ký kiểm toán mật mã an toàn: ghi nhận đầy đủ danh tính dịch vụ gọi ký, `kid`/key version, thuật toán, digest của dữ liệu được ký (thay vì toàn bộ nội dung nhạy cảm), dấu thời gian và kết quả; tuyệt đối không ghi raw private key, secret MAC key hay nonce ECDSA vào log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá cách lưu trữ public key và metadata xác minh để các hệ thống độc lập có thể kiểm tra chữ ký lâu dài như thế nào?"
+        knowledge: "Kiến trúc lưu trữ xác minh dài hạn (long-term signature validation - LTV): lưu kèm gói dữ liệu các chứng chỉ trung gian, phản hồi OCSP/CRL tại thời điểm ký và dấu thời gian tin cậy (trusted timestamp), đồng thời duy trì kho lưu trữ public key lịch sử bất biến gắn chặt khoảng thời gian hiệu lực và trạng thái thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm thử Mật mã, Xử lý Lỗi và Ứng phó Lộ Khóa"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử hash, MAC và chữ ký bằng known-answer test, test vector chuẩn và negative test ra sao?"
+        knowledge: "Chiến lược kiểm thử đúng đắn mật mã học: đối chiếu triển khai với bộ Known-Answer Tests (KAT) và test vector chính thức (từ NIST, RFC, Wycheproof) để kiểm tra tương thích thuật toán, kết hợp negative tests cố ý truyền sai khóa, sai thuật toán hoặc dữ liệu hỏng để bảo đảm hàm xác minh từ chối dứt khoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng test để phát hiện việc thay đổi một byte của message, tag, digest hoặc signature mà verifier vẫn chấp nhận như thế nào?"
+        knowledge: "Kiểm thử độ nhạy bit (bit-flipping / mutation testing): tự động lật từng bit/byte tại vị trí đầu, giữa, cuối của payload, digest, MAC tag và chữ ký (kể cả bit padding), xác nhận mọi biến đổi đơn lẻ đều bị từ chối thay vì bị bỏ qua do lỗi cắt chuỗi hoặc kiểm tra thiếu toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm thử khả năng chống replay, tag truncation, nonce reuse và key confusion trong một giao thức dùng MAC như thế nào?"
+        knowledge: "Bộ ca kiểm thử tấn công giao thức MAC: gửi lại thông điệp hợp lệ hai lần hoặc ngoài cửa sổ timestamp; gửi tag bị cắt ngắn hơn độ dài quy định để kiểm tra không so sánh tiền tố; thử lặp lại nonce ở Poly1305/replay cache; thử dùng khóa của tenant/mục đích khác để phát hiện thiếu key separation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử chữ ký với message rỗng, message lớn, encoding lỗi, chữ ký bị cắt và tham số không hợp lệ như thế nào?"
+        knowledge: "Kiểm thử biên và dữ liệu dị dạng (edge-case & malformed input testing): thử nghiệm thông điệp rỗng (0 byte), thông điệp vượt ngưỡng bộ nhớ để kiểm tra streaming, chữ ký thiếu/thừa byte, cấu trúc DER hỏng (trailing bytes/non-minimal encoding), `s=0` hoặc `r >= n` trong ECDSA, và điểm vô cực/khóa nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích cách xử lý lỗi khác nhau giữa parse failure, key lookup failure và signature verification failure mà không tạo oracle hoặc rò rỉ dữ liệu như thế nào?"
+        knowledge: "Phòng chống side-channel và oracle từ thông báo lỗi: phân tách chi tiết kỹ thuật vào log nội bộ an toàn cho vận hành (phân biệt lỗi định dạng, không tìm thấy `kid`, sai chữ ký), nhưng ở phản hồi ra bên ngoài phải trả lỗi đồng nhất với thời gian xử lý ổn định để kẻ tấn công không dò được sự tồn tại khóa hay cấu trúc padding."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế interoperability test giữa nhiều thư viện hoặc nền tảng để bảo đảm cùng một chuẩn hash, MAC hoặc chữ ký cho kết quả tương thích như thế nào?"
+        knowledge: "Kiểm thử tương thích đa nền tảng (cross-implementation interoperability): trao đổi cặp dữ liệu ký và xác minh chéo giữa các thư viện/dịch vụ khác nhau dùng chung bộ test vector và quy tắc encoding (DER vs raw `r||s`, UTF-8/JCS canonicalization, hex/Base64URL), phát hiện sớm sai khác ngầm về padding hoặc thứ tự byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng quy trình ứng phó khi phát hiện MAC key hoặc private signing key bị lộ, bao gồm thu hồi, xoay khóa, đánh giá dữ liệu bị ảnh hưởng và thông báo như thế nào?"
+        knowledge: "Kịch bản ứng phó sự cố lộ khóa (key compromise playbook): kích hoạt quy trình khẩn cấp (thu hồi khóa/chứng chỉ ngay lập tức, ngừng cấp chữ ký/tag mới), xoay vòng sang khóa sạch sinh từ KMS/HSM, khoanh vùng thời điểm rò rỉ từ audit log để đánh giá dữ liệu/giao dịch có thể bị giả mạo, xử lý vô hiệu hóa hoặc tái ký và thông báo tới các bên liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []

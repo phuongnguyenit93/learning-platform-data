@@ -1,0 +1,730 @@
+quiz:
+  - groupID: 1
+    groupName: "systemd Cơ bản: Unit, Phụ thuộc, Vòng đời và Khôi phục"
+    questions:
+      - index: 0
+        question: "systemd quản lý dịch vụ nền trên Linux thông qua khái niệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Process group mô tả mọi tiến trình cùng người dùng."
+            explanation: "Sai, process group là khái niệm gom tiến trình của POSIX phục vụ điều khiển tín hiệu, còn systemd dùng các unit để mô tả và điều phối dịch vụ cùng tài nguyên hệ thống."
+          - id: B
+            answer: "Package manifest mô tả tệp cài đặt của ứng dụng."
+            explanation: "Sai, package manifest thuộc về trình quản lý gói như dpkg hay rpm để đóng gói cài đặt, không phải đối tượng quản lý vòng đời runtime của systemd."
+          - id: C
+            answer: "Kernel module mô tả driver được nạp khi khởi động."
+            explanation: "Sai, kernel module là phần mở rộng chạy trong không gian nhân Linux (`modprobe`), không phải khái niệm trung tâm để systemd quản lý các service user-space."
+          - id: D
+            answer: "Unit mô tả dịch vụ hoặc tài nguyên cần quản lý."
+            explanation: "Đúng, mọi đối tượng mà systemd quản lý đều được định nghĩa dưới dạng `unit` (như `.service`, `.socket`, `.timer`, `.target`, `.mount`) với các tệp cấu hình khai báo tương ứng."
+        correctAnswerId: D
+      - index: 1
+        question: "File unit service của systemd thường được chia thành những section chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "[Unit], [Service] và [Install]."
+            explanation: "Đúng, một tệp `.service` chuẩn gồm `[Unit]` (mô tả và quan hệ phụ thuộc/thứ tự chung), `[Service]` (lệnh thực thi, user, restart policy) và `[Install]` (thông tin phục vụ `systemctl enable`/`disable`)."
+          - id: B
+            answer: "[Unit], [Runtime] và [Security]."
+            explanation: "Sai, các tùy chọn runtime và bảo mật (như `RuntimeDirectory=`, `NoNewPrivileges=`) được đặt bên trong section `[Service]` chứ không nằm ở section `[Runtime]` hay `[Security]`."
+          - id: C
+            answer: "[Service], [Process] và [Startup]."
+            explanation: "Sai, systemd không định nghĩa các section tên `[Process]` hay `[Startup]` trong tệp unit service."
+          - id: D
+            answer: "[System], [Daemon] và [Target]."
+            explanation: "Sai, đây không phải ba section chuẩn của tệp `.service`; `Target` là một loại unit riêng (`.target`), còn `[System]`/`[Daemon]` không tồn tại trong unit file."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong unit file, `After=` chủ yếu xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự khởi động tương đối giữa các unit."
+            explanation: "Đúng, `After=` (cùng cặp với `Before=`) chỉ định thứ tự thực thi khi các unit nằm trong cùng một transaction khởi động (và đảo ngược thứ tự khi dừng), chứ tự nó không kéo dependency vào."
+          - id: B
+            answer: "Điều kiện bắt buộc để unit phụ thuộc phải thành công."
+            explanation: "Sai, quan hệ ràng buộc kéo và yêu cầu unit khác phải hoạt động thuộc về `Requires=` hoặc `BindsTo=`, không phải `After=`."
+          - id: C
+            answer: "Chính sách tự khởi động lại khi process thoát."
+            explanation: "Sai, chính sách tự khởi động lại được khai báo bằng `Restart=` và `RestartSec=` trong section `[Service]`."
+          - id: D
+            answer: "Việc kéo unit được nêu vào transaction hiện tại."
+            explanation: "Sai, `After=` không tự động kích hoạt unit được liệt kê; muốn kéo unit phụ thuộc vào transaction phải dùng thêm `Wants=` hoặc `Requires=`."
+        correctAnswerId: A
+      - index: 3
+        question: "Khác biệt quan trọng giữa `Wants=` và `Requires=` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Wants luôn dừng unit chính nếu dependency thất bại."
+            explanation: "Sai, đó là hành vi của `Requires=` (hoặc `BindsTo=`); ngược lại, `Wants=` là phụ thuộc yếu nên unit chính vẫn khởi động dù dependency thất bại."
+          - id: B
+            answer: "Requires chỉ sắp thứ tự, không kéo dependency vào."
+            explanation: "Sai, chỉ sắp thứ tự mà không kéo dependency vào là vai trò của `After=`/`Before=`; cả `Wants=` và `Requires=` đều kéo unit phụ thuộc vào transaction."
+          - id: C
+            answer: "Requires tạo quan hệ phụ thuộc mạnh hơn Wants."
+            explanation: "Đúng, nếu unit trong `Requires=` khởi động thất bại hoặc bị dừng rõ ràng, unit chính cũng không được chạy (hoặc bị dừng theo), trong khi `Wants=` chỉ cố gắng kéo chạy cùng chứ không làm fail unit chính."
+          - id: D
+            answer: "Hai directive có cùng hành vi trong mọi trường hợp."
+            explanation: "Sai, sự khác biệt giữa phụ thuộc yếu (`Wants=`) và phụ thuộc mạnh (`Requires=`) quyết định unit chính có bị hủy/dừng khi dependency lỗi hay không."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong systemd, `systemctl enable app.service` thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết lập liên kết để unit được kéo vào lúc boot."
+            explanation: "Đúng, `systemctl enable` đọc section `[Install]` (như `WantedBy=multi-user.target`) và tạo symlink trong thư mục `.wants`/`.requires` tương ứng ở `/etc/systemd/system` để unit tự chạy khi hệ thống boot tới target đó."
+          - id: B
+            answer: "Bật chế độ tự restart khi process trả mã lỗi."
+            explanation: "Sai, cơ chế tự restart khi lỗi được cấu hình bằng `Restart=` bên trong section `[Service]`, không phải bằng lệnh `systemctl enable`."
+          - id: C
+            answer: "Khởi động service ngay trong phiên hiện tại."
+            explanation: "Sai, `systemctl enable` mặc định chỉ tạo symlink kích hoạt cho lần boot sau chứ không khởi động ngay dịch vụ (trừ khi truyền thêm `--now`)."
+          - id: D
+            answer: "Nạp lại nội dung unit file vào systemd manager."
+            explanation: "Sai, nạp lại các unit file đã chỉnh sửa từ đĩa vào bộ nhớ của systemd manager là nhiệm vụ của `systemctl daemon-reload`."
+        correctAnswerId: A
+      - index: 5
+        question: "Muốn enable và start service trong cùng thao tác, dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "systemctl reload --enable app.service."
+            explanation: "Sai, `systemctl reload` yêu cầu dịch vụ đang chạy nạp lại cấu hình của chính nó và không hỗ trợ cờ `--enable` để vừa bật tự khởi động vừa start."
+          - id: B
+            answer: "systemctl enable --now app.service."
+            explanation: "Đúng, cờ `--now` kết hợp với `enable` sẽ vừa tạo symlink tự khởi động theo `[Install]` vừa thực hiện `start` ngay lập tức (tương tự `disable --now` vừa tắt vừa dừng)."
+          - id: C
+            answer: "systemctl start --preset app.service."
+            explanation: "Sai, `start` không có tùy chọn `--preset` để bật cấu hình enable; `systemctl preset` là lệnh con riêng dùng để áp dụng chính sách preset hệ thống."
+          - id: D
+            answer: "systemctl daemon-reload app.service."
+            explanation: "Sai, `daemon-reload` chỉ nạp lại định nghĩa unit file cho toàn bộ systemd manager và không nhận tên một service cụ thể để enable hay start."
+        correctAnswerId: B
+      - index: 6
+        question: "Sau khi chỉnh sửa unit file trên đĩa, bước nào cập nhật cấu hình manager?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy systemctl reload app.service."
+            explanation: "Sai, `systemctl reload` bảo ứng dụng bên trong service đọc lại config riêng của ứng dụng (ví dụ `nginx -s reload`), không khiến systemd manager đọc lại tệp `.service` mới sửa."
+          - id: B
+            answer: "Chạy systemctl daemon-reload."
+            explanation: "Đúng, `systemctl daemon-reload` yêu cầu PID 1 (`systemd`) quét và nạp lại toàn bộ các unit file cùng drop-in override đã thay đổi trên đĩa trước khi `restart` hoặc `start`."
+          - id: C
+            answer: "Chạy systemctl restart systemd-journald."
+            explanation: "Sai, khởi động lại `systemd-journald` chỉ khởi động lại dịch vụ ghi log hệ thống chứ không làm systemd manager nạp lại unit file."
+          - id: D
+            answer: "Chạy systemctl enable app.service."
+            explanation: "Sai, `enable` chỉ cập nhật symlink trong `[Install]` và có thể cảnh báo unit file đã đổi trên đĩa, nhưng không thay thế bước `daemon-reload`."
+        correctAnswerId: B
+      - index: 7
+        question: "`systemctl reload app.service` khác `restart` ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Reload yêu cầu ứng dụng nạp lại cấu hình khi hỗ trợ."
+            explanation: "Đúng, `reload` thực thi directive `ExecReload=` (thường gửi tín hiệu `SIGHUP` hoặc lệnh điều khiển) để tiến trình hiện tại đọc lại cấu hình mà không ngắt kết nối hay tạo PID mới, với điều kiện unit có hỗ trợ `ExecReload=`."
+          - id: B
+            answer: "Hai lệnh thực hiện cùng một thao tác khởi tạo process mới."
+            explanation: "Sai, chỉ `restart` mới dừng tiến trình cũ và khởi chạy tiến trình mới (hoặc `reload-or-restart` fallback khi không có `ExecReload=`), còn `reload` giữ nguyên tiến trình đang chạy."
+          - id: C
+            answer: "Reload kết thúc process đang chạy rồi tạo một process mới."
+            explanation: "Sai, kết thúc tiến trình hiện tại và khởi tạo tiến trình mới là hành vi của `systemctl restart`, không phải `reload`."
+          - id: D
+            answer: "Restart giữ nguyên process cũ và nạp lại tệp cấu hình."
+            explanation: "Sai, đây là mô tả bị đảo ngược với `reload`; `restart` luôn thực hiện chu trình stop rồi start lại service với PID mới."
+        correctAnswerId: A
+      - index: 8
+        question: "Trong unit service, `Type=oneshot` thường dùng cho trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng báo sẵn sàng bằng giao thức notify."
+            explanation: "Sai, ứng dụng gửi thông điệp `READY=1` qua socket `sd_notify` sử dụng `Type=notify`, không phải `Type=oneshot`."
+          - id: B
+            answer: "Chạy một lệnh tác vụ rồi kết thúc."
+            explanation: "Đúng, `Type=oneshot` phù hợp cho tác vụ khởi tạo, migration hoặc script chạy một lần rồi thoát; systemd sẽ đợi lệnh hoàn tất mới coi quá trình start xong."
+          - id: C
+            answer: "Service tạo nhiều child process và dùng PID file."
+            explanation: "Sai, mô hình daemon truyền thống tự `fork()` ra nền rồi thoát tiến trình cha và ghi PID file thuộc về `Type=forking`."
+          - id: D
+            answer: "Daemon chạy liên tục ở nền và giữ process chính."
+            explanation: "Sai, daemon chạy liên tục không tự fork và giữ nguyên tiến trình chính do systemd quản lý thường sử dụng `Type=simple` (hoặc `Type=exec`)."
+        correctAnswerId: B
+      - index: 9
+        question: "`RemainAfterExit=yes` có tác dụng nào với oneshot service?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chạy lại lệnh sau mỗi lần lệnh kết thúc."
+            explanation: "Sai, việc tự chạy lại liên tục sau khi tiến trình kết thúc thuộc về directive `Restart=`, không phải `RemainAfterExit=yes`."
+          - id: B
+            answer: "Giữ unit ở trạng thái active sau khi lệnh kết thúc."
+            explanation: "Đúng, với `Type=oneshot` và `RemainAfterExit=yes`, dù tiến trình của `ExecStart=` đã thoát thành công, systemd vẫn coi unit đang ở trạng thái `active (exited)` cho tới khi bị stop (và chạy `ExecStop=` nếu có)."
+          - id: C
+            answer: "Giữ process sống dù chương trình đã gọi exit."
+            explanation: "Sai, khi chương trình gọi `exit` thì tiến trình hệ điều hành đã kết thúc; systemd chỉ giữ trạng thái logic `active` của unit chứ không ép process tiếp tục tồn tại."
+          - id: D
+            answer: "Ngăn systemd gửi tín hiệu dừng tới process."
+            explanation: "Sai, `RemainAfterExit=yes` không chặn `systemctl stop`; khi dừng unit, systemd sẽ chạy `ExecStop=` và đưa unit về trạng thái `inactive`."
+        correctAnswerId: B
+      - index: 10
+        question: "`ExecStart=` trong systemd unit được thực thi như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy trong shell đăng nhập của User= được chỉ định."
+            explanation: "Sai, `ExecStart=` không khởi tạo login shell của người dùng nên không tự nạp `.bashrc` hay `.profile`."
+          - id: B
+            answer: "Luôn chạy qua /bin/bash và mở rộng shell variables."
+            explanation: "Sai, systemd không tự bọc lệnh qua `/bin/bash -c` (nếu cần pipe, redirect hay globbing thì phải gọi tường minh `/bin/sh -c '...'`)."
+          - id: C
+            answer: "Chạy executable trực tiếp, không tự mở shell."
+            explanation: "Đúng, systemd tách đối số và gọi `execve()` trực tiếp lên đường dẫn tuyệt đối của tệp thực thi, tránh overhead và rủi ro shell injection (chỉ nội suy biến kiểu `${VAR}` hoặc `$VAR` do chính systemd hỗ trợ)."
+          - id: D
+            answer: "Được phân tích như một câu lệnh PowerShell."
+            explanation: "Sai, PowerShell là trình thông dịch chủ yếu trên Windows, không phải cơ chế thực thi lệnh của systemd trên Linux."
+        correctAnswerId: C
+      - index: 11
+        question: "Muốn service chạy bằng tài khoản chuyên biệt, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt UID= và GID= trong section [Unit]."
+            explanation: "Sai, systemd không dùng directive `UID=`/`GID=` và thông tin tài khoản thực thi không nằm trong section `[Unit]`."
+          - id: B
+            answer: "Đặt Account= và Password= trong section [Service]."
+            explanation: "Sai, không có directive `Account=` hay `Password=` trong systemd unit; service Linux chuyển ngữ cảnh người dùng không cần khai báo mật khẩu."
+          - id: C
+            answer: "Đặt Owner= và Mode= trong section [Install]."
+            explanation: "Sai, `[Install]` chỉ chứa thông tin enable như `WantedBy=`, không có `Owner=` hay `Mode=`."
+          - id: D
+            answer: "Đặt User= và Group= trong section [Service]."
+            explanation: "Đúng, khai báo `User=` và `Group=` trong `[Service]` (hoặc `DynamicUser=yes` khi cần tài khoản động) giúp dịch vụ chạy với quyền tối thiểu thay vì `root`."
+        correctAnswerId: D
+      - index: 12
+        question: "`Restart=on-failure` thường yêu cầu systemd làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi động lại sau mọi lần stop có chủ đích."
+            explanation: "Sai, khi người quản trị chạy `systemctl stop` hoặc tiến trình thoát sạch với mã 0, `Restart=on-failure` sẽ không khởi động lại."
+          - id: B
+            answer: "Chỉ restart khi máy chủ khởi động lại."
+            explanation: "Sai, tự chạy khi máy chủ boot phụ thuộc vào việc unit được `enable` (section `[Install]`), không phải directive `Restart=on-failure`."
+          - id: C
+            answer: "Khởi động lại sau exit lỗi hoặc kết thúc bất thường."
+            explanation: "Đúng, `Restart=on-failure` kích hoạt restart khi tiến trình thoát với exit code khác 0, bị giết bởi tín hiệu bất thường (như SIGSEGV/SIGKILL), hoặc quá watchdog/timeout."
+          - id: D
+            answer: "Không restart nếu process thoát với mã khác không."
+            explanation: "Sai, thoát với exit code khác 0 chính là điều kiện kích hoạt điển hình nhất của `Restart=on-failure`."
+        correctAnswerId: C
+      - index: 13
+        question: "Vai trò của `RestartSec=` trong unit file là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt timeout để systemd chờ lệnh reload hoàn tất."
+            explanation: "Sai, thời gian chờ khi start/stop/reload được điều khiển bởi `TimeoutStartSec=`, `TimeoutStopSec=` hoặc `TimeoutSec=`."
+          - id: B
+            answer: "Giới hạn tổng số lần service được restart."
+            explanation: "Sai, giới hạn số lần thử khởi động trong một khung thời gian được cấu hình bằng `StartLimitBurst=` và `StartLimitIntervalSec=`."
+          - id: C
+            answer: "Đặt thời gian tối đa service được phép khởi động."
+            explanation: "Sai, giới hạn thời gian khởi động tối đa trước khi coi là timeout thuộc về `TimeoutStartSec=`, không phải `RestartSec=`."
+          - id: D
+            answer: "Đặt khoảng chờ trước lần restart tiếp theo."
+            explanation: "Đúng, `RestartSec=` quy định thời gian systemd tạm nghỉ (mặc định 100ms) trước khi khởi động lại service nhằm tránh crash-loop tiêu tốn CPU liên tục."
+        correctAnswerId: D
+      - index: 14
+        question: "Nếu service liên tục crash và chạm giới hạn khởi động, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "WantedBy và DefaultDependencies."
+            explanation: "Sai, `WantedBy=` và `DefaultDependencies=` kiểm soát việc gắn target khi boot và phụ thuộc mặc định, không quyết định ngưỡng giới hạn crash-loop."
+          - id: B
+            answer: "TimeoutStopSec và KillMode của unit service."
+            explanation: "Sai, hai tham số này điều khiển cách chờ và gửi tín hiệu kết thúc tiến trình khi dừng service, không quy định giới hạn số lần restart."
+          - id: C
+            answer: "RestartSec cùng WatchdogSec trong unit."
+            explanation: "Sai, `WatchdogSec=` dùng để kiểm tra heartbeat `WATCHDOG=1` của tiến trình còn `RestartSec=` là khoảng nghỉ giữa các lần restart; tham số trực tiếp quyết định ngưỡng khóa crash-loop là start limit."
+          - id: D
+            answer: "StartLimitIntervalSec và StartLimitBurst."
+            explanation: "Đúng, systemd báo `start-limit-hit` khi số lần khởi động vượt quá `StartLimitBurst=` trong khoảng `StartLimitIntervalSec=` (nên kiểm tra ngưỡng này cùng `RestartSec=` và log nguyên nhân crash gốc)."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "systemd Nâng cao: Targets, Timers, Journal và Phân quyền Tối thiểu"
+    questions:
+      - index: 0
+        question: "systemd target thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhóm các unit thành một trạng thái vận hành."
+            explanation: "Đúng, `.target` unit đóng vai trò điểm đồng bộ hóa để nhóm nhiều service/unit khác nhau thành một mức vận hành logic (như `multi-user.target`, `graphical.target`, `network-online.target`)."
+          - id: B
+            answer: "Lưu trạng thái process và mã thoát cuối cùng."
+            explanation: "Sai, thông tin PID, trạng thái chạy và exit code cuối cùng của từng tiến trình được systemd theo dõi cho từng `.service` unit chứ không lưu trong `.target`."
+          - id: C
+            answer: "Định nghĩa lệnh thực thi cho một service daemon."
+            explanation: "Sai, lệnh thực thi (`ExecStart=`) được định nghĩa trong tệp `.service`, còn `.target` không có section `[Service]`."
+          - id: D
+            answer: "Đặt tài khoản và quyền truy cập cho service."
+            explanation: "Sai, `User=`, `Group=` và các directive hardening được cấu hình trong `.service` chứ không phải trong `.target`."
+        correctAnswerId: A
+      - index: 1
+        question: "`WantedBy=multi-user.target` trong [Install] thường có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Enable tạo liên kết để target kéo service vào boot."
+            explanation: "Đúng, khi chạy `systemctl enable`, systemd tạo symlink trong `multi-user.target.wants/` trỏ tới unit đó, nhờ vậy khi hệ thống đạt `multi-user.target` lúc khởi động sẽ tự động kích hoạt service."
+          - id: B
+            answer: "Target sẽ tự reload service mỗi khi cấu hình đổi."
+            explanation: "Sai, `WantedBy=` chỉ định liên kết kích hoạt lúc boot khi enable, không tự theo dõi thay đổi file cấu hình để reload service."
+          - id: C
+            answer: "Service luôn khởi động trước khi target được active."
+            explanation: "Sai, `WantedBy=` chỉ thiết lập quan hệ `Wants=` từ target tới service (thường đi kèm `Before=` nếu cần thứ tự, nhưng bản thân `WantedBy=` không phải là `Before=` tường minh cho mọi unit khác)."
+          - id: D
+            answer: "Service trở thành dependency bắt buộc của mọi target."
+            explanation: "Sai, `WantedBy=multi-user.target` chỉ gắn service vào `multi-user.target` dưới dạng phụ thuộc yếu (`Wants=`), không phải bắt buộc (`Requires=`) của mọi target."
+        correctAnswerId: A
+      - index: 2
+        question: "systemd timer unit thường được ghép với unit loại nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mount unit lưu kết quả của tác vụ định kỳ."
+            explanation: "Sai, `.mount` unit quản lý điểm gắn kết filesystem chứ không phải tác vụ chạy theo lịch của timer."
+          - id: B
+            answer: "Socket unit giữ kết nối cho đến giờ chạy."
+            explanation: "Sai, `.socket` unit dùng cho cơ chế socket activation (kích hoạt service khi có kết nối mạng/IPC), không ghép với lịch chạy của timer."
+          - id: C
+            answer: "Service unit được kích hoạt theo lịch timer."
+            explanation: "Đúng, một `.timer` unit (ví dụ `backup.timer`) sẽ kích hoạt `.service` unit cùng tên (hoặc được chỉ định qua `Unit=`) khi đến lịch đơn điệu hoặc lịch dương lịch."
+          - id: D
+            answer: "Target unit chứa danh sách lịch cron."
+            explanation: "Sai, lịch thực thi nằm ngay trong chính tệp `.timer` (`OnCalendar=`, `OnUnitActiveSec=`), không đặt trong `.target`."
+        correctAnswerId: C
+      - index: 3
+        question: "`Persistent=true` trong timer với `OnCalendar=` hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ process của service chạy liên tục giữa hai lần lịch."
+            explanation: "Sai, `Persistent=true` không giữ process chạy nền liên tục; việc giữ trạng thái active sau khi chạy xong là vai trò của `RemainAfterExit=yes` trên `.service`."
+          - id: B
+            answer: "Chạy service nhiều lần để bù mọi lịch bị trễ."
+            explanation: "Sai, systemd chỉ kích hoạt chạy bù một lần ngay khi timer hoạt động trở lại chứ không chạy dồn nhiều lần cho toàn bộ số chu kỳ đã lỡ."
+          - id: C
+            answer: "Lưu stdout của tác vụ vào journal lâu dài."
+            explanation: "Sai, việc lưu stdout vào journal được cấu hình mặc định bởi `StandardOutput=journal` và chế độ lưu bền vững của `journald` (`Storage=persistent`), không phải `Persistent=true` trong timer."
+          - id: D
+            answer: "Bù lần chạy đã lỡ khi timer không hoạt động."
+            explanation: "Đúng, với `Persistent=true`, systemd lưu dấu thời gian lần chạy cuối xuống đĩa để nếu máy tắt qua thời điểm `OnCalendar=`, lần khởi động lại sau sẽ chạy bù ngay một lần."
+        correctAnswerId: D
+      - index: 4
+        question: "Lệnh nào lọc journal theo một service systemd cụ thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "journalctl -u app.service."
+            explanation: "Đúng, cờ `-u` (`--unit`) của `journalctl` lọc chính xác các bản ghi log thuộc về `app.service` (có thể kết hợp `-f`, `-n`, `--since`)."
+          - id: B
+            answer: "dmesg --unit app.service."
+            explanation: "Sai, `dmesg` đọc kernel ring buffer chứ không hỗ trợ tùy chọn `--unit` để lọc log của systemd service."
+          - id: C
+            answer: "journalctl --pid=systemd app.service."
+            explanation: "Sai, `journalctl` không nhận tên `systemd` làm giá trị cho cờ `--pid=` và cũng không lọc theo unit bằng cách đó."
+          - id: D
+            answer: "systemctl logs app.service."
+            explanation: "Sai, `systemctl` không có lệnh con `logs`; xem log systemd trên Linux dùng `journalctl` (hoặc xem vài dòng cuối trong `systemctl status`)."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi `systemctl status` báo service failed, bước chẩn đoán hữu ích nào tiếp theo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa unit file rồi cài lại systemd manager."
+            explanation: "Sai, xóa unit file hay cài lại systemd không giúp tìm ra nguyên nhân lỗi của ứng dụng hoặc cấu hình sai bên trong service."
+          - id: B
+            answer: "Đọc journal của unit và kiểm tra exit status."
+            explanation: "Đúng, chạy `journalctl -u <unit> -e` (hoặc `-xe`) để xem thông báo lỗi chi tiết cùng mã thoát/tín hiệu trong trường `status=`/`Result=` giúp xác định nhanh nguyên nhân crash, thiếu quyền hoặc sai đường dẫn."
+          - id: C
+            answer: "Tăng RestartSec trước khi kiểm tra log."
+            explanation: "Sai, tăng `RestartSec` chỉ làm dịch vụ chờ lâu hơn trước khi thử lại chứ không giải quyết hay làm rõ nguyên nhân service bị lỗi."
+          - id: D
+            answer: "Enable lại service để ghi đè nguyên nhân lỗi."
+            explanation: "Sai, `systemctl enable` chỉ tạo symlink cho boot và không xóa hoặc sửa nguyên nhân khiến tiến trình thoát lỗi."
+        correctAnswerId: B
+      - index: 6
+        question: "`EnvironmentFile=` trong unit service thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy lệnh shell để tạo biến mới mỗi giây."
+            explanation: "Sai, `EnvironmentFile=` đọc tệp tĩnh chứa các cặp `KEY=VALUE` khi service khởi động, không chạy lệnh shell định kỳ mỗi giây."
+          - id: B
+            answer: "Đặt biến môi trường cho toàn bộ systemd manager."
+            explanation: "Sai, biến trong `EnvironmentFile=` chỉ áp dụng riêng cho tiến trình của unit service đó, không đặt cho toàn bộ systemd manager."
+          - id: C
+            answer: "Lưu secret đã mã hóa trong journal của service."
+            explanation: "Sai, biến môi trường đọc từ `EnvironmentFile=` không được mã hóa và đưa vào journal; ngược lại cần phân quyền chặt cho tệp này để tránh lộ secret."
+          - id: D
+            answer: "Nạp biến môi trường từ file cho process service."
+            explanation: "Đúng, `EnvironmentFile=` cho phép tách cấu hình biến môi trường (hoặc thông tin nhạy cảm với quyền tệp `0600`) ra khỏi tệp `.service` công khai và nạp vào tiến trình khi khởi chạy."
+        correctAnswerId: D
+      - index: 7
+        question: "Directive `NoNewPrivileges=yes` nhằm mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn process có thêm privilege qua exec."
+            explanation: "Đúng, `NoNewPrivileges=yes` bật cờ kernel `PR_SET_NO_NEW_PRIVS`, khiến tiến trình và mọi tiến trình con của nó không thể leo thang đặc quyền qua các binary có bit `setuid`/`setgid` hoặc file capabilities khi gọi `execve()`."
+          - id: B
+            answer: "Tự cấp capability cần thiết khi service khởi động."
+            explanation: "Sai, việc cấp một tập Linux capabilities tối thiểu khi khởi động thuộc về `AmbientCapabilities=` và `CapabilityBoundingSet=`, không phải `NoNewPrivileges=yes`."
+          - id: C
+            answer: "Chạy service với quyền root dù User đã đặt."
+            explanation: "Sai, `NoNewPrivileges=yes` là biện pháp siết chặt bảo mật, hoàn toàn không bỏ qua `User=` để chạy dưới quyền `root`."
+          - id: D
+            answer: "Cho phép service bỏ qua file permission của Linux."
+            explanation: "Sai, directive này không cấp quyền bỏ qua DAC/file permission (việc bỏ qua quyền tệp thuộc về `CAP_DAC_OVERRIDE`)."
+        correctAnswerId: A
+      - index: 8
+        question: "`ProtectSystem=strict` thường ảnh hưởng tới filesystem như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ẩn mọi mount point khỏi process service."
+            explanation: "Sai, `ProtectSystem=strict` vẫn cho phép đọc cây thư mục hệ thống chứ không ẩn toàn bộ mount point."
+          - id: B
+            answer: "Làm phần lớn filesystem chỉ đọc với service."
+            explanation: "Đúng, `ProtectSystem=strict` mount toàn bộ hệ thống tệp ở chế độ chỉ đọc (`read-only`) trong mount namespace riêng của service (trừ `/dev`, `/proc`, `/sys`), buộc phải khai báo tường minh những thư mục cần ghi qua `ReadWritePaths=` hoặc `StateDirectory=`."
+          - id: C
+            answer: "Chỉ cho phép service đọc thư mục /tmp."
+            explanation: "Sai, cô lập `/tmp` riêng cho service là tác dụng của `PrivateTmp=yes`, không phải `ProtectSystem=strict`."
+          - id: D
+            answer: "Cho service quyền ghi toàn bộ filesystem host."
+            explanation: "Sai, `ProtectSystem=strict` là mức bảo vệ chặt nhất để hạn chế quyền ghi chứ không mở quyền ghi toàn bộ host."
+        correctAnswerId: B
+      - index: 9
+        question: "`RuntimeDirectory=` trong service unit giúp systemd làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo thư mục dữ liệu bền vững dưới /var/lib."
+            explanation: "Sai, tạo và cấp quyền thư mục dữ liệu bền vững dưới `/var/lib/` là chức năng của `StateDirectory=`, không phải `RuntimeDirectory=`."
+          - id: B
+            answer: "Tạo thư mục runtime dưới /run và quản lý vòng đời."
+            explanation: "Đúng, `RuntimeDirectory=` tự động tạo thư mục dưới `/run/` (gán đúng chủ sở hữu `User=`/`Group=`) để lưu socket hoặc PID file tạm thời và mặc định dọn dẹp khi service dừng."
+          - id: C
+            answer: "Chuyển working directory sang thư mục chứa executable."
+            explanation: "Sai, chỉ định thư mục làm việc hiện tại cho tiến trình là nhiệm vụ của `WorkingDirectory=`, không phải `RuntimeDirectory=`."
+          - id: D
+            answer: "Tạo thư mục log riêng trong journal namespace."
+            explanation: "Sai, thư mục lưu log riêng dưới `/var/log/` dùng `LogsDirectory=`, còn `RuntimeDirectory=` dùng cho dữ liệu tạm thời trong `/run/`."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Quản lý Dịch vụ trên Windows (SCM) và macOS (launchd)"
+    questions:
+      - index: 0
+        question: "Windows Service Control Manager (SCM) chịu trách nhiệm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu event log của mọi ứng dụng desktop."
+            explanation: "Sai, quản lý và lưu trữ các nhật ký sự kiện trên Windows thuộc về Windows Event Log service (`EventLog`), không phải nhiệm vụ chính của SCM."
+          - id: B
+            answer: "Lập lịch mọi thread của ứng dụng lên CPU."
+            explanation: "Sai, việc lập lịch thread lên CPU là trách nhiệm của Windows kernel scheduler, không phải Service Control Manager."
+          - id: C
+            answer: "Quản lý package update và driver kernel."
+            explanation: "Sai, cập nhật gói thuộc về Windows Update/TrustedInstaller, còn nạp và điều khiển vòng đời driver là phần riêng dù SCM có danh mục driver service; vai trò trung tâm của SCM là quản lý Windows services."
+          - id: D
+            answer: "Cài đặt, cấu hình và điều khiển Windows services."
+            explanation: "Đúng, Service Control Manager (`services.exe`) duy trì cơ sở dữ liệu các dịch vụ đã cài đặt trong Registry và điều phối khởi động, dừng, tạm dừng, phụ thuộc cùng chính sách khôi phục dịch vụ."
+        correctAnswerId: D
+      - index: 1
+        question: "Trên Windows, service start type Automatic có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Service chỉ chạy khi được gọi qua named pipe."
+            explanation: "Sai, khởi chạy theo sự kiện kích hoạt cụ thể (như thiết bị cắm vào, IP thay đổi, RPC/pipe) là cơ chế Trigger Start đi kèm kiểu Manual hoặc Automatic, không phải định nghĩa chung của Automatic."
+          - id: B
+            answer: "Service bị vô hiệu hóa cho đến khi admin enable."
+            explanation: "Sai, trạng thái bị vô hiệu hóa không thể khởi động là kiểu `Disabled`, không phải `Automatic`."
+          - id: C
+            answer: "SCM khởi động service trong quá trình boot."
+            explanation: "Đúng, các service đặt `Automatic` được SCM tự động khởi chạy khi hệ điều hành Windows khởi động mà không cần người dùng đăng nhập."
+          - id: D
+            answer: "Service chỉ chạy khi người dùng đăng nhập."
+            explanation: "Sai, Windows services chạy ở Session 0 độc lập với phiên đăng nhập desktop của người dùng; tác vụ chỉ chạy khi user login thường dùng Task Scheduler hoặc Run keys."
+        correctAnswerId: C
+      - index: 2
+        question: "Windows service đặt kiểu Disabled sẽ có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự khởi động chậm sau các Automatic services."
+            explanation: "Sai, khởi động trì hoãn sau nhóm Automatic thông thường là hành vi của `Automatic (Delayed Start)`, không phải `Disabled`."
+          - id: B
+            answer: "Chỉ được khởi động bởi tài khoản LocalSystem."
+            explanation: "Sai, ngay cả `LocalSystem` hay Administrator cũng không thể start một service đang ở trạng thái `Disabled` (SCM sẽ trả lỗi `ERROR_SERVICE_DISABLED`)."
+          - id: C
+            answer: "Chạy một lần rồi tự chuyển sang Manual."
+            explanation: "Sai, Windows SCM không có cơ chế tự động chuyển trạng thái từ `Disabled` sang `Manual` sau khi chạy một lần."
+          - id: D
+            answer: "Không khởi động được cho tới khi được enable."
+            explanation: "Đúng, khi ở trạng thái `Disabled`, cả quá trình boot lẫn thao tác khởi chạy thủ công hay theo phụ thuộc đều bị SCM từ chối cho tới khi start type được đổi lại sang Manual hoặc Automatic."
+        correctAnswerId: D
+      - index: 3
+        question: "Delayed Automatic Start trên Windows được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự trì hoãn mọi lần restart sau crash."
+            explanation: "Sai, khoảng chờ trước khi restart sau khi service bị crash được thiết lập riêng trong tab Recovery (`Restart service after`), không phải Delayed Automatic Start."
+          - id: B
+            answer: "Chờ người dùng đăng nhập rồi mới chạy service."
+            explanation: "Sai, `Automatic (Delayed Start)` vẫn chạy sau khi hệ thống boot xong một khoảng ngắn dù chưa có ai đăng nhập desktop."
+          - id: C
+            answer: "Khởi động sau nhóm Automatic thông thường."
+            explanation: "Đúng, `Automatic (Delayed Start)` giúp SCM khởi chạy các dịch vụ ít khẩn cấp sau khi toàn bộ dịch vụ `Automatic` quan trọng đã lên, giảm nghẽn CPU/I/O lúc khởi động."
+          - id: D
+            answer: "Chỉ khởi động sau khi một service phụ thuộc dừng."
+            explanation: "Sai, phụ thuộc giữa các service yêu cầu dịch vụ nền phải đang chạy trước khi dịch vụ phụ thuộc khởi động chứ không chờ dừng."
+        correctAnswerId: C
+      - index: 4
+        question: "Windows service dependency thường ảnh hưởng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dependency chỉ xác định thứ tự dừng, không ảnh hưởng start."
+            explanation: "Sai, danh sách `DependOnService` ảnh hưởng trực tiếp tới thứ tự khởi động (và đồng thời buộc dừng các service phụ thuộc khi dừng service gốc)."
+          - id: B
+            answer: "SCM khởi động dependency trước service phụ thuộc."
+            explanation: "Đúng, khi khởi chạy một service có khai báo `DependOnService`, SCM sẽ bảo đảm các dịch vụ dependency được khởi động trước rồi mới start service đó."
+          - id: C
+            answer: "Dependency buộc hai service chạy trong cùng process."
+            explanation: "Sai, quan hệ phụ thuộc không gộp process; việc chạy chung hay riêng process (`SERVICE_WIN32_SHARE_PROCESS` vs `OWN_PROCESS`) là thuộc tính kiểu service độc lập."
+          - id: D
+            answer: "SCM bỏ qua dependency nếu service chạy dưới LocalSystem."
+            explanation: "Sai, SCM luôn tuân thủ đồ thị phụ thuộc bất kể tài khoản thực thi của service là `LocalSystem` hay tài khoản khác."
+        correctAnswerId: B
+      - index: 5
+        question: "Tài khoản LocalSystem phù hợp khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Service chỉ cần đọc một thư mục dữ liệu riêng."
+            explanation: "Sai, nếu chỉ cần truy cập thư mục riêng thì nên dùng `LocalService` hoặc tài khoản dịch vụ riêng (như gMSA/virtual account) theo nguyên tắc tối thiểu đặc quyền."
+          - id: B
+            answer: "Service cần truy cập mạng bằng danh tính người dùng."
+            explanation: "Sai, `LocalSystem` không mang danh tính của người dùng cụ thể trên mạng (nó dùng tài khoản máy `COMPUTER$` khi ra mạng AD)."
+          - id: C
+            answer: "Dành cho service cần quyền hệ thống rất cao."
+            explanation: "Đúng, `LocalSystem` (`NT AUTHORITY\\SYSTEM`) sở hữu gần như toàn quyền cục bộ trên máy Windows, nên chỉ dùng cho dịch vụ hệ thống thực sự cần đặc quyền sâu thay vì lạm dụng cho ứng dụng thường."
+          - id: D
+            answer: "Service cần hiển thị cửa sổ trong phiên desktop."
+            explanation: "Sai, từ Windows Vista trở đi, Session 0 Isolation không cho phép service tương tác trực tiếp với desktop người dùng."
+        correctAnswerId: C
+      - index: 6
+        question: "NetworkService thường có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không thể truy cập tài nguyên mạng dưới bất kỳ hình thức nào."
+            explanation: "Sai, tài khoản không gửi thông tin xác thực máy ra mạng (truy cập kiểu ẩn danh) là `LocalService`, còn `NetworkService` sinh ra để xác thực mạng bằng danh tính máy."
+          - id: B
+            answer: "Quyền cục bộ ngang LocalSystem và không có danh tính mạng."
+            explanation: "Sai, `NetworkService` có quyền cục bộ bị giới hạn (tương đương nhóm Users + một số đặc quyền service) chứ không ngang hàng `LocalSystem`."
+          - id: C
+            answer: "Quyền cục bộ hạn chế, dùng danh tính máy trên mạng."
+            explanation: "Đúng, `NT AUTHORITY\\NetworkService` giảm thiểu rủi ro cục bộ hơn `LocalSystem`, đồng thời khi kết nối tới tài nguyên mạng trong domain sẽ xác thực bằng tài khoản máy tính (`DOMAIN\\COMPUTER$`)."
+          - id: D
+            answer: "Chỉ được chạy service trong phiên desktop người dùng."
+            explanation: "Sai, giống các tài khoản dịch vụ khác, `NetworkService` chạy nền trong Session 0 chứ không gắn với phiên desktop tương tác của người dùng."
+        correctAnswerId: C
+      - index: 7
+        question: "PowerShell cmdlet nào thường dùng để xem Windows services?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Get-Service."
+            explanation: "Đúng, cmdlet `Get-Service` liệt kê tên, tên hiển thị và trạng thái (`Running`, `Stopped`, `Paused`) của các Windows services cục bộ hoặc theo bộ lọc."
+          - id: B
+            answer: "Get-WinEvent."
+            explanation: "Sai, `Get-WinEvent` dùng để truy vấn bản ghi từ Windows Event Log chứ không liệt kê danh sách Windows services."
+          - id: C
+            answer: "Get-ScheduledTask."
+            explanation: "Sai, `Get-ScheduledTask` truy vấn các tác vụ định kỳ trong Windows Task Scheduler, không phải services do SCM quản lý."
+          - id: D
+            answer: "Get-Process."
+            explanation: "Sai, `Get-Process` liệt kê các tiến trình hệ điều hành đang chạy chứ không hiển thị cấu hình, trạng thái service hay các service đang dừng."
+        correctAnswerId: A
+      - index: 8
+        question: "Muốn xem log System liên quan đến service trên Windows, công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng Get-Service với tham số -LogPath."
+            explanation: "Sai, `Get-Service` chỉ đọc thông tin và điều khiển trạng thái service chứ không có tham số `-LogPath` để đọc Event Log."
+          - id: B
+            answer: "Dùng Get-WinEvent hoặc Event Viewer."
+            explanation: "Đúng, mọi sự kiện khởi động, dừng, timeout hay crash của Service Control Manager đều được ghi vào kênh `System` trong Windows Event Log, có thể tra cứu qua `Get-WinEvent -LogName System` hoặc Event Viewer."
+          - id: C
+            answer: "sc.exe queryex với tham số -EventLog."
+            explanation: "Sai, `sc.exe queryex` chỉ hiển thị trạng thái mở rộng (như PID và flags) của service từ SCM, không hỗ trợ tham số `-EventLog`."
+          - id: D
+            answer: "Get-Process và lọc theo tên service."
+            explanation: "Sai, `Get-Process` chỉ xem các tiến trình đang sống tại thời điểm hiện tại, không chứa lịch sử log lỗi service."
+        correctAnswerId: B
+      - index: 9
+        question: "Lệnh `sc.exe query` chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi tài khoản đăng nhập của service."
+            explanation: "Sai, đổi tài khoản thực thi hoặc cấu hình service trong `sc.exe` sử dụng lệnh con `sc.exe config ... obj= ...`, không phải `query`."
+          - id: B
+            answer: "Xem trạng thái hiện tại của service."
+            explanation: "Đúng, `sc.exe query <tên_service>` truy vấn Service Control Manager để trả về `STATE` (`RUNNING`, `STOPPED`, `START_PENDING`...), kiểu service và mã thoát (`WIN32_EXIT_CODE`)."
+          - id: C
+            answer: "Sửa file cấu hình service rồi tự restart."
+            explanation: "Sai, `sc.exe query` chỉ đọc trạng thái service, không chỉnh sửa tệp cấu hình ứng dụng hay tự động restart."
+          - id: D
+            answer: "Đọc event log của Service Control Manager."
+            explanation: "Sai, để đọc event log của SCM phải dùng Event Viewer hoặc `Get-WinEvent`/`wevtutil`, không dùng `sc.exe query`."
+        correctAnswerId: B
+      - index: 10
+        question: "Windows service recovery actions có thể cấu hình để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng quyền tài khoản sau mỗi lần crash."
+            explanation: "Sai, recovery actions không bao giờ leo thang quyền tài khoản service sau khi gặp lỗi."
+          - id: B
+            answer: "Xóa event log cũ khi service khởi động lại."
+            explanation: "Sai, SCM không xóa lịch sử Event Log trong quá trình khôi phục dịch vụ."
+          - id: C
+            answer: "Tự sửa mọi lỗi ứng dụng trước khi restart."
+            explanation: "Sai, cơ chế recovery chỉ kích hoạt hành động phục hồi đã định nghĩa trước chứ không tự phân tích hay vá lỗi bên trong mã nguồn ứng dụng."
+          - id: D
+            answer: "Chọn hành động sau lần service thất bại."
+            explanation: "Đúng, Windows cho phép đặt hành động tương ứng cho lần lỗi thứ nhất, thứ hai và các lần sau (`First/Second/Subsequent failures`) như `Restart the Service`, `Run a Program`, `Restart the Computer` hoặc `Take No Action`."
+        correctAnswerId: D
+      - index: 11
+        question: "Trong macOS, launchd quản lý loại thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kernel extensions được nạp khi khởi động hệ thống."
+            explanation: "Sai, kernel extensions (kext) hoặc system extensions chạy ở cấp nhân/hệ thống mở rộng được quản lý bởi cơ chế nạp extension của macOS (`kmutil`/`systemextensionsctl`), không phải nhiệm vụ chính của `launchd`."
+          - id: B
+            answer: "Ứng dụng giao diện đang hiển thị trên thanh Dock."
+            explanation: "Sai, vòng đời giao diện và quản lý ứng dụng GUI trên Dock thuộc về WindowServer và LaunchServices/Dock, còn `launchd` là PID 1 điều phối các tiến trình nền."
+          - id: C
+            answer: "Các tác vụ định kỳ chạy thủ công trong Terminal."
+            explanation: "Sai, `launchd` quản lý daemon và agent chạy nền tự động theo sự kiện, lịch hoặc `KeepAlive`, không chỉ giới hạn ở lệnh chạy thủ công trong Terminal."
+          - id: D
+            answer: "Các daemon hệ thống và agent theo phiên người dùng."
+            explanation: "Đúng, `launchd` là init/service manager thống nhất của macOS, quản lý cả `LaunchDaemons` (cấp hệ thống) lẫn `LaunchAgents` (theo phiên người dùng) thông qua các file `.plist`."
+        correctAnswerId: D
+      - index: 12
+        question: "LaunchDaemon khác LaunchAgent chủ yếu ở phạm vi chạy nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Agent quản lý kernel task; daemon quản lý app menu."
+            explanation: "Sai, `LaunchAgent` chạy trong ngữ cảnh phiên đăng nhập người dùng (có thể tương tác UI/session), còn `LaunchDaemon` chạy nền toàn hệ thống."
+          - id: B
+            answer: "Daemon chỉ chạy sau login; agent chạy trước boot."
+            explanation: "Sai, thứ tự bị đảo ngược: `LaunchDaemon` khởi chạy cùng hệ thống trước khi người dùng đăng nhập, còn `LaunchAgent` chỉ nạp khi người dùng mở phiên đăng nhập."
+          - id: C
+            answer: "Daemon chạy ở cấp hệ thống; agent gắn với phiên người dùng."
+            explanation: "Đúng, `LaunchDaemon` (trong `/Library/LaunchDaemons`, `/System/Library/LaunchDaemons`) chạy toàn cục không phụ thuộc user login (thường với `root` hoặc user chỉ định), còn `LaunchAgent` chạy riêng cho từng user session và có quyền truy cập giao diện đồ họa của phiên đó."
+          - id: D
+            answer: "Cả hai đều chỉ chạy trong phiên GUI của root."
+            explanation: "Sai, `LaunchDaemon` không chạy trong phiên GUI, còn `LaunchAgent` chạy dưới quyền và phiên đăng nhập của từng người dùng cụ thể."
+        correctAnswerId: C
+      - index: 13
+        question: "Trong launchd property list, `ProgramArguments` thường mô tả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Executable cùng danh sách đối số khi launch."
+            explanation: "Đúng, khóa `ProgramArguments` trong tệp `.plist` là một mảng chuỗi (`<array><string>...</string></array>`), trong đó phần tử đầu tiên thường là đường dẫn executable và các phần tử tiếp theo là đối số truyền vào `exec`."
+          - id: B
+            answer: "Tên tài khoản, nhóm và quyền filesystem của process."
+            explanation: "Sai, tài khoản và nhóm thực thi trong `.plist` dùng các khóa `UserName`, `GroupName` và `Umask`, không phải `ProgramArguments`."
+          - id: C
+            answer: "Đường dẫn log mà launchd phải rotate hàng ngày."
+            explanation: "Sai, đường dẫn xuất log trong `.plist` được cấu hình bằng `StandardOutPath` và `StandardErrorPath`, không nằm ở `ProgramArguments`."
+          - id: D
+            answer: "Điều kiện KeepAlive và lịch khởi động định kỳ."
+            explanation: "Sai, cấu hình giữ tiến trình sống dùng khóa `KeepAlive`, còn lịch định kỳ dùng `StartInterval` hoặc `StartCalendarInterval`."
+        correctAnswerId: A
+      - index: 14
+        question: "Lệnh `launchctl bootstrap` thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc dừng job và xóa file plist khỏi đĩa."
+            explanation: "Sai, gỡ bỏ job khỏi domain sử dụng `launchctl bootout` (và lệnh này cũng không tự xóa file `.plist` khỏi ổ đĩa)."
+          - id: B
+            answer: "Hiển thị log của mọi process thuộc một user."
+            explanation: "Sai, xem log thống nhất trên macOS dùng lệnh `log show`/`log stream`, còn `launchctl print` mới xem trạng thái job trong launchd."
+          - id: C
+            answer: "Nạp job vào launchd domain được chỉ định."
+            explanation: "Đúng, `launchctl bootstrap <domain-target> <path-to-plist>` (ví dụ `system` hoặc `gui/<uid>`) là lệnh hiện đại thay thế `launchctl load` để đăng ký và nạp cấu hình service vào launchd domain tương ứng."
+          - id: D
+            answer: "Sửa nhãn Label và tự tạo executable cho job."
+            explanation: "Sai, `launchctl bootstrap` chỉ đọc tệp `.plist` có sẵn để nạp vào domain, không chỉnh sửa khóa `Label` hay biên dịch tạo file thực thi."
+        correctAnswerId: C

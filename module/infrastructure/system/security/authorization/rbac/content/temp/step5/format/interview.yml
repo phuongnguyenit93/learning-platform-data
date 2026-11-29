@@ -1,0 +1,435 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi RBAC, thiết kế Role và kích hoạt theo phiên"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mô hình RBAC kiểm soát quyền truy cập thông qua quan hệ giữa người dùng, vai trò và quyền như thế nào?"
+        knowledge: "Cấu trúc trung gian của RBAC (Role-Based Access Control theo chuẩn NIST INCITS 359): thay vì gán từng quyền trực tiếp cho từng người dùng, quyền (`Permission`) được gom vào Vai trò (`Role`) đại diện cho chức năng công việc, và người dùng (`User`) được gán các vai trò phù hợp. Khi người dùng thực hiện yêu cầu trong một phiên (`Session`), hệ thống đánh giá xem ít nhất một vai trò đang kích hoạt của người dùng đó có chứa quyền tương ứng hay không, giúp tách biệt quản trị nhân sự khỏi cấu trúc quyền kỹ thuật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt user, role, permission và session trong mô hình RBAC ra sao?"
+        knowledge: "Bốn thực thể nền tảng của Core RBAC: `User` là danh tính con người hoặc workload được xác thực; `Role` là tập hợp chức năng/trách nhiệm nghiệp vụ trừu tượng đóng vai trò cầu nối; `Permission` là sự phê duyệt cụ thể để thực hiện một thao tác trên một đối tượng/tài nguyên; còn `Session` là ánh xạ động tại thời điểm thực thi nối một `User` với tập con các `Role` mà người dùng đó đang kích hoạt, cho phép áp dụng nguyên tắc ít đặc quyền nhất ngay trong từng phiên làm việc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn mô hình hóa quan hệ nhiều-nhiều giữa người dùng và vai trò, cũng như giữa vai trò và quyền như thế nào?"
+        knowledge: "Thiết kế mô hình quan hệ N-N (Many-to-Many) trong RBAC: sử dụng hai bảng/tập ánh xạ trung gian tách biệt gồm User Assignment (`UA: User <-> Role`, lưu kèm `scope`, `assigned_by`, `expires_at`) và Permission Assignment (`PA: Role <-> Permission`). Cách tách này bảo đảm một người dùng có thể kiêm nhiệm nhiều vai trò, một vai trò có thể gán cho nhiều người dùng và chứa nhiều quyền, đồng thời khi thay đổi tập quyền của một vai trò thì có hiệu lực đồng bộ cho tất cả người dùng mang vai trò đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định một permission cần mô tả tài nguyên, hành động và phạm vi áp dụng ở mức chi tiết nào?"
+        knowledge: "Thiết kế độ hạt (Granularity) của Permission theo cấu trúc `resource:action` (kèm phạm vi `scope` nếu cần): tránh quá thô (như `admin_all` làm mất khả năng phân tách trách nhiệm) nhưng cũng tránh quá vụn đến từng nút UI hoặc từng cột riêng lẻ gây bùng nổ số lượng quyền khó kiểm toán. Mức chi tiết chuẩn nên bám theo các thực thể nghiệp vụ và thao tác có ranh giới rủi ro rõ ràng (ví dụ `invoice:read`, `invoice:create`, `invoice:approve`, `report:export`), tách biệt phần định nghĩa hành động khỏi ngữ cảnh dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt quyền xem, tạo, sửa, xóa, phê duyệt và quản trị đối với cùng một loại tài nguyên như thế nào?"
+        knowledge: "Phân tầng mức độ rủi ro của hành động trên cùng một tài nguyên: `read` (xem thông tin) có rủi ro bảo mật dữ liệu nhưng không làm thay đổi trạng thái; `create`/`update` thay đổi dữ liệu nghiệp vụ; `delete` mang tính phá hủy không thể đảo ngược hoặc ảnh hưởng tính toàn vẹn; `approve` là thao tác xác nhận giao dịch đòi hỏi tách biệt khỏi người tạo (SoD); còn `admin`/`manage` cho phép thay đổi cấu hình, chia sẻ quyền hoặc vòng đời tài nguyên. Tuyệt đối không gộp ngầm `approve` hay `delete` vào quyền sửa thông thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn thiết kế role theo chức năng công việc và trách nhiệm thực tế thay vì sao chép nguyên trạng sơ đồ tổ chức như thế nào?"
+        knowledge: "Nguyên tắc Job-Function Modeling thay cho Org-Chart Mirroring: sơ đồ tổ chức (phòng ban, chi nhánh) thay đổi thường xuyên theo tái cấu trúc và một phòng ban có nhiều người làm các công việc khác nhau với mức quyền khác nhau. Role phải được thiết kế xoay quanh nhiệm vụ nghiệp vụ ổn định (như `Accounts_Payable_Clerk`, `Incident_Responder`, `Code_Reviewer`), còn phòng ban hay chi nhánh nên đóng vai trò phạm vi (scope) hoặc thuộc tính lọc dữ liệu để tránh trộn lẫn quyền hành chính với quyền nghiệp vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt business role với technical role khi xây dựng danh mục vai trò như thế nào?"
+        knowledge: "Kiến trúc Role Two-Tier (Business Role vs Technical/IT Role): `Business Role` phản ánh vai trò nghiệp vụ mà nhân sự/quản lý hiểu được và phê duyệt trong quy trình IGA (ví dụ `Nhân viên kế toán công nợ`), đóng vai trò nhóm gói các `Technical Role` (hoặc Application Role) nằm ở lớp dưới (`ERP_Invoice_Viewer`, `Bank_Portal_ReadOnly`, `BI_Finance_User`) vốn ánh xạ trực tiếp tới từng quyền trong ứng dụng cụ thể. Sự phân tách này giúp quản lý nghiệp vụ rà soát quyền dễ dàng mà vẫn giữ tính mô-đun kỹ thuật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xác định ranh giới giữa quyền mặc định của một vai trò và quyền đặc biệt cần cấp riêng như thế nào?"
+        knowledge: "Áp dụng quy tắc 80/20 (Birthright vs Requestable/Exception Roles) trong thiết kế Role: một role tiêu chuẩn chỉ nên chứa các quyền tối thiểu dùng chung bắt buộc cho >80% người thực hiện chức năng đó (least-common-denominator permissions). Các quyền nhạy cảm, ít dùng hoặc chỉ một vài cá nhân cần (như xuất dữ liệu hàng loạt, xóa vĩnh viễn, sửa cấu hình thanh toán) phải tách thành các role bổ sung nhỏ (add-on/elevated roles) cấp riêng qua quy trình phê duyệt và có thời hạn, tránh phình quyền mặc định cho số đông."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn đặt tên, mô tả và phân loại role để quản trị viên hiểu rõ mục đích cùng phạm vi của từng vai trò ra sao?"
+        knowledge: "Chuẩn hóa Role Catalog Naming & Metadata Governance: áp dụng quy ước đặt tên nhất quán theo cấu trúc `<domain/app>_<function>_<privilege_level>` (tránh tên mơ hồ như `PowerUser`, `Staff2`, `TempAdmin`). Mỗi bản ghi role trong danh mục phải có trường bắt buộc gồm: mô tả mục đích nghiệp vụ, phạm vi áp dụng (`global`/`tenant`/`project`), mức độ nhạy cảm/rủi ro (`Low`/`Medium`/`High`/`Privileged`), chủ sở hữu vai trò (`role_owner`) chịu trách nhiệm phê duyệt và các quy tắc xung đột SoD liên quan."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xác định một role nên chứa tập quyền ổn định nào và khi nào cần tách thành nhiều role nhỏ hơn như thế nào?"
+        knowledge: "Tiêu chí tách Role (Role Cohesion & Separation): giữ các quyền trong cùng một role khi chúng cùng phục vụ một luồng công việc khép kín, có cùng chủ sở hữu phê duyệt và cùng mức rủi ro. Cần tách thành nhiều role nhỏ ngay khi: (1) một tập quyền tạo ra xung đột phân tách nhiệm vụ (SoD); (2) một phần quyền có mức độ nhạy cảm/rủi ro cao hơn hẳn phần còn lại (chỉ đọc vs xuất/xóa/quản trị); hoặc (3) các nhóm người dùng khác nhau chỉ cần các tập con tách biệt rõ rệt của role đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn lựa chọn cách kết hợp nhiều role cho một người dùng để phản ánh nhiệm vụ mà không cấp dư quyền ra sao?"
+        knowledge: "Chiến lược Multi-Role Composition (Modular Roles): thay vì tạo một vai trò đơn khối chứa toàn bộ quyền cho một vị trí lai, xây dựng các role mô-đun theo từng khối chức năng nhỏ (ví dụ `Catalog_Editor` + `Order_Viewer` + `Support_Responder`) và gán tổ hợp đúng các role cần thiết cho người dùng. Trước khi gán thêm role, hệ thống phải kiểm tra xung đột SoD và tổng hợp tập quyền hiệu lực (effective permissions) để xác nhận tổng quyền không vượt quá nhu cầu công việc thực tế."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn phân biệt role assignment với role activation trong hệ thống hỗ trợ kích hoạt vai trò theo phiên như thế nào?"
+        knowledge: "Phân tách Static Assignment và Dynamic Activation theo chuẩn NIST RBAC: `Role Assignment` là việc gán lâu dài các vai trò mà một người dùng *được phép* đảm nhận dựa trên nhiệm vụ của họ (eligible roles); còn `Role Activation` là việc người dùng hoặc hệ thống chủ động bật một tập con các vai trò đã gán đó vào hoạt động trong một `Session` cụ thể. Nhờ tách bạch hai bước, người dùng có vai trò quản trị vẫn làm việc hằng ngày với phiên chỉ kích hoạt vai trò người dùng thường, giảm mạnh bán kính thiệt hại nếu phiên bị chiếm đoạt hoặc bấm nhầm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn thiết kế session role activation để người dùng chỉ sử dụng tập quyền cần thiết trong từng phiên làm việc ra sao?"
+        knowledge: "Thiết kế Just-In-Time (JIT) / Session Role Activation: mặc định khi đăng nhập, phiên chỉ kích hoạt các vai trò mức thấp không nhạy cảm (`baseline active roles`). Khi cần thực hiện tác vụ đặc quyền, người dùng phải thực hiện thao tác kích hoạt rõ ràng (`assume role` / `activate role`) kèm khai báo lý do/ticket, hoàn tất xác thực tăng cường (step-up MFA) và kiểm tra ràng buộc Dynamic SoD giữa các role đang bật trong cùng phiên. Phiên đặc quyền được cấp một token riêng với TTL ngắn và tự động hạ quyền khi hết hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn xác định cách giới hạn thời gian và ngữ cảnh sử dụng của một role đặc quyền như thế nào?"
+        knowledge: "Kiểm soát Time-Bound & Context-Bound Privileged Roles: không cấp quyền đặc quyền ở trạng thái thường trực (`standing privilege`), mà chuyển sang cơ chế kích hoạt có thời hạn tối đa ngắn (ví dụ 1–4 giờ), ràng buộc với ngữ cảnh an toàn (chỉ cho kích hoạt từ thiết bị quản lý, mạng VPN nội bộ, hoặc khung cửa sổ bảo trì được duyệt). Khi hết thời gian, quyền tự động thu hồi trên cả kho trạng thái lẫn phiên đang mở, đồng thời toàn bộ hành động thực hiện trong lúc role đặc quyền đang kích hoạt phải được ghi audit log mức chi tiết cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Phân cấp vai trò (Role Hierarchy), phạm vi và kết hợp mô hình"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt role hierarchy với việc gán trực tiếp cùng một tập quyền cho nhiều vai trò như thế nào?"
+        knowledge: "Cơ chế kế thừa trong Hierarchical RBAC so với gán quyền lặp (Flat RBAC): trong flat RBAC, nếu vai trò quản lý cần mọi quyền của nhân viên cộng thêm quyền duyệt, quản trị viên phải sao chép thủ công tập quyền sang hai vai trò dễ dẫn đến lệch đồng bộ khi thêm quyền mới. Role Hierarchy thiết lập quan hệ thứ tự bộ phận (`Senior_Role >= Junior_Role`), giúp vai trò cấp trên tự động kế thừa toàn bộ quyền của vai trò cấp dưới và dễ mô hình hóa trách nhiệm tăng tiến, nhưng làm tăng độ phức tạp khi tính toán tập quyền hiệu lực và kiểm tra xung đột SoD."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế role hierarchy để vai trò cấp cao kế thừa quyền của vai trò cấp thấp mà không tạo vòng lặp ra sao?"
+        knowledge: "Mô hình hóa Role Hierarchy dưới dạng Đồ thị có hướng không chu trình (DAG - Directed Acyclic Graph): mỗi cạnh kế thừa `Parent -> Child` biểu thị `Parent` kế thừa quyền của `Child`. Hệ thống quản trị bắt buộc kiểm tra phát hiện chu trình (cycle detection bằng DFS/topological sort) ngay tại thời điểm tạo hoặc sửa quan hệ kế thừa để chặn tuyệt đối vòng lặp (`A -> B -> A`) gây treo đệ quy hoặc lỗi tính quyền, đồng thời giới hạn độ sâu tối đa của cây phân cấp (thường 2–3 tầng) để tránh kế thừa bắc cầu khó kiểm soát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định cách xử lý xung đột khi quyền được kế thừa từ nhiều nhánh role hierarchy khác nhau như thế nào?"
+        knowledge: "Giải quyết xung đột đa kế thừa trong Role Hierarchy: theo mô hình RBAC thuần túy chỉ có quyền tích cực (positive permissions), quyền hiệu lực của một role là phép hợp (union) các quyền từ mọi nhánh tổ tiên/con cháu—tuy nhiên điều này có thể vô tình gom hai quyền xung đột SoD vào cùng một role (inheritance-induced SoD violation). Nếu hệ thống có hỗ trợ quy tắc phủ định/cấm tường minh (`explicit deny`), phải áp dụng nguyên tắc tất định `deny-overrides` (từ chối thắng cho phép) bất kể độ sâu nhánh kế thừa và kiểm tra ràng buộc SoD trên cả tập quyền kế thừa bắc cầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn đánh giá khi nào nên dùng role composition và khi nào cần một role độc lập để tránh kế thừa ngoài ý muốn ra sao?"
+        knowledge: "Lựa chọn giữa Role Inheritance/Composition và Independent Role: chỉ dùng kế thừa phân cấp khi tồn tại quan hệ bao hàm thực sự ổn định ('mọi thứ vai trò B làm được thì vai trò A chắc chắn phải làm được', như `Viewer -> Editor`). Ngược lại, trong các vai trò chuyên biệt hoặc quản trị (ví dụ `Auditor` chỉ xem log bảo mật không nên là cha của `Operator`, hay `System_Admin` không nên tự động kế thừa quyền phê duyệt giao dịch tài chính của `Finance_Director`), bắt buộc giữ làm các role độc lập hoặc dùng composition có chọn lọc để tránh mở rộng quyền ngoài ý muốn (privilege creep)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn kiểm soát thay đổi role hierarchy để một lần sửa role cha không vô tình mở rộng quyền cho quá nhiều người như thế nào?"
+        knowledge: "Quản trị Blast Radius của thay đổi trên Role Hierarchy: vì một cạnh kế thừa nối sai hoặc thêm quyền vào một role lá phổ biến sẽ lan tỏa lên tất cả các role cấp trên trong DAG, mọi chỉnh sửa cấu trúc hierarchy phải qua quy trình kiểm soát thay đổi nghiêm ngặt: tự động tính toán trước báo cáo tác động (Impact Analysis—liệt kê chính xác số lượng user và role cấp trên bị ảnh hưởng, kiểm tra có phát sinh vi phạm SoD hay không), yêu cầu peer review/phê duyệt từ chủ sở hữu các role cấp trên liên quan, và ghi audit version lịch sử thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt RBAC với DAC, MAC và ABAC về nguồn quyết định quyền truy cập ra sao?"
+        knowledge: "So sánh bốn mô hình kiểm soát truy cập kinh điển: DAC (Discretionary) cho phép chính chủ sở hữu tài nguyên tự do chia sẻ quyền cho người khác; MAC (Mandatory) áp đặt nhãn bảo mật phân cấp cứng bởi quản trị trung tâm (`clearance >= classification`), người dùng không thể tự thay đổi quyền; RBAC cấp quyền trung tâm dựa trên vai trò chức năng của người dùng; còn ABAC đánh giá linh hoạt dựa trên biểu thức thuộc tính động của chủ thể, tài nguyên, hành động và ngữ cảnh môi trường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định giới hạn của RBAC thuần túy khi quyết định còn phụ thuộc vào chủ sở hữu tài nguyên, tenant, địa điểm hoặc thời gian như thế nào?"
+        knowledge: "Nhận diện điểm gãy của RBAC thuần túy (Pure RBAC Limitations): RBAC trả lời tốt câu hỏi 'người dùng có được phép thực hiện hành động X trên loại tài nguyên Y không', nhưng bất lực khi quyền phụ thuộc vào ngữ cảnh cụ thể của từng bản ghi hoặc thời điểm gọi—như chỉ được sửa đơn hàng *của chính mình*, chỉ xem dữ liệu thuộc *tenant A*, giới hạn hạn mức duyệt tiền, hoặc chỉ truy cập trong *giờ hành chính từ mạng nội bộ*. Cố nhồi các biến thể này thành tên role (như `Editor_TenantA_Branch1_Morning`) sẽ lập tức gây ra role explosion."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn kết hợp RBAC với điều kiện theo thuộc tính hoặc ngữ cảnh mà vẫn giữ được mô hình vai trò dễ quản trị như thế nào?"
+        knowledge: "Thiết kế mô hình Hybrid RBAC + Scope/ABAC: giữ RBAC làm khung nền xác định tập quyền chức năng thô (Role -> Action permissions), và tách phần ngữ cảnh thành hai cơ chế gọn nhẹ: (1) Scoped Role Assignment (`User + Role + Scope`, ví dụ gán role `Editor` chỉ trong `project:123` hoặc `tenant:ABC`) để giải quyết phân quyền theo đơn vị/tài nguyên mà không nhân bản định nghĩa role; (2) Gắn các điều kiện ABAC bổ sung (ownership check, IP/device posture, approval threshold) tại tầng thực thi chính sách sau khi kiểm tra role hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn thiết kế role có phạm vi toàn hệ thống, theo tổ chức, theo dự án hoặc theo tenant như thế nào?"
+        knowledge: "Mô hình hóa Multi-Scope RBAC (Global, Organization, Tenant, Project/Resource): tách định nghĩa tập quyền của Role (Role Definition) khỏi phạm vi gắn kết (Assignment Scope) trong bảng `role_assignments(user_id, role_id, scope_type, scope_id)`. Phân loại rõ các role chỉ được phép gán ở cấp nền tảng (`scope_type = GLOBAL`, như `Platform_Support`) so với các role chỉ hợp lệ trong một `TENANT` hoặc `PROJECT` cụ thể (`Project_Admin`), bảo đảm kiểm tra ranh giới phạm vi trước khi thừa nhận bất kỳ quyền nào của vai trò."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn ngăn một role có quyền trong một đơn vị tổ chức bị sử dụng ngoài phạm vi đơn vị đó ra sao?"
+        knowledge: "Ngăn Cross-Scope / Cross-Tenant Role Leakage: khi kiểm tra quyền cho một tài nguyên cụ thể, bộ đánh giá quyền không chỉ kiểm tra 'user có role `Editor` không', mà bắt buộc đối chiếu phạm vi của assignment với phạm vi của tài nguyên đích (`assignment.scope_type == \"TENANT\" && assignment.scope_id == resource.tenant_id`, hoặc kiểm tra quan hệ cha-con trong cây tổ chức). Tuyệt đối không lưu danh sách tên role phẳng thiếu `scope_id` vào token/session dùng chung cho nhiều đơn vị tổ chức mà không kèm ranh giới phạm vi rõ ràng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn phân biệt quyền quản trị danh mục role với quyền thực hiện nghiệp vụ được cấp bởi role như thế nào?"
+        knowledge: "Tách biệt Control Plane (Role Administration) và Data Plane (Business Execution): quyền tạo/sửa định nghĩa role, thêm permission vào role hoặc gán role cho người dùng (`iam:role:assign`, `iam:role:write`) phải tách rời hoàn toàn khỏi các quyền nghiệp vụ mà role đó mang lại (`finance:payment:approve`). Nếu một quản trị viên kỹ thuật có quyền tự gán bất kỳ role nào cho chính mình, họ có thể tự leo thang đặc quyền sang toàn bộ chức năng nghiệp vụ; do đó cần kiểm soát chặt quyền quản trị RBAC bằng phân tách nhiệm vụ và phê duyệt đa bước."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Nguyên tắc Least Privilege và phân tách nhiệm vụ (SoD)"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế least privilege để người dùng chỉ nhận các vai trò và quyền cần thiết cho nhiệm vụ hiện tại ra sao?"
+        knowledge: "Thực thi Least Privilege xuyên suốt vòng đời RBAC: bắt đầu từ phân rã vai trò theo nhiệm vụ tối thiểu (tránh các vai trò 'siêu cấp' mặc định), chỉ cấp quyền khi có nhu cầu nghiệp vụ xác thực thay vì cấp phòng ngừa, ưu tiên cơ chế kích hoạt tạm thời (JIT) cho quyền nhạy cảm, thu hồi ngay các vai trò cũ khi người dùng chuyển vị trí công tác thay vì cộng dồn quyền (privilege accumulation), và định kỳ loại bỏ các quyền không sử dụng qua phân tích nhật ký truy cập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn role mặc định khi tạo tài khoản mới để tránh cấp quyền vượt quá nhu cầu như thế nào?"
+        knowledge: "Nguyên tắc Safe Default Role Provisioning: tài khoản mới khởi tạo không được gán sẵn vai trò có quyền ghi, xóa hay xem dữ liệu nhạy cảm; role mặc định phải là vai trò tối thiểu nhất (như `Authenticated_Guest` hoặc `Base_Employee` chỉ truy cập cổng thông tin chung/hồ sơ cá nhân), hoặc chỉ tự động gán các birthright roles đã được chuẩn hóa theo bộ phận từ hệ thống HRIS. Các vai trò nghiệp vụ chuyên sâu phải đi qua quy trình yêu cầu và phê duyệt tường minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm soát tài khoản quản trị và vai trò đặc quyền bằng nguyên tắc phân tách quyền quản trị với quyền sử dụng hằng ngày ra sao?"
+        knowledge: "Phân tách tài khoản thường và tài khoản đặc quyền (Admin vs Daily-Driver Separation): kỹ sư hoặc quản trị viên không dùng chung một tài khoản vừa đọc email/lướt web vừa giữ vai trò `System_Admin`/`Production_DB_Admin`. Thay vào đó, tách thành tài khoản thông thường cho công việc hằng ngày và tài khoản quản trị riêng (hoặc cơ chế elevation JIT ngắn hạn) được bảo vệ bằng MFA chống phishing, giới hạn mạng truy cập (bastion/VPN), và không cấp hộp thư nhận liên kết phishing cho tài khoản đặc quyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế cơ chế break-glass access cho tình huống khẩn cấp và kiểm soát việc sử dụng sau sự kiện như thế nào?"
+        knowledge: "Kiến trúc Break-Glass Access an toàn cho RBAC: duy trì tài khoản hoặc vai trò khẩn cấp độc lập (không phụ thuộc SSO nếu SSO gặp sự cố) được niêm phong thông tin xác thực trong kho bí mật (vault) hoặc chia mảnh khóa giữa nhiều lãnh đạo. Khi kích hoạt, hệ thống tự động phát cảnh báo thời gian thực tới đội bảo mật/quản lý, giới hạn thời gian hiệu lực ngắn, ghi nhận đầy đủ mọi lệnh và truy cập phát sinh, và bắt buộc thực hiện quy trình hậu kiểm (post-incident review + xoay vòng bí mật + thu hồi quyền) ngay sau khi sự cố kết thúc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt Static Separation of Duties và Dynamic Separation of Duties trong việc ngăn xung đột vai trò ra sao?"
+        knowledge: "So sánh Static SoD (SSD) và Dynamic SoD (DSD) theo chuẩn RBAC: `Static SoD` áp đặt ràng buộc ngay tại thời điểm *gán vai trò* (`UA`)—cấm một người dùng được gán đồng thời hai vai trò xung đột (ví dụ không thể vừa là `Payment_Creator` vừa là `Payment_Approver` ngay cả khi không dùng cùng lúc), phù hợp chống gian lận nội bộ nghiêm trọng. Ngược lại, `Dynamic SoD` cho phép gán cả hai vai trò cho cùng một người (để linh hoạt luân phiên ca trực), nhưng cấm *kích hoạt* đồng thời cả hai trong cùng một `Session` làm việc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định các cặp role không được phép cùng cấp cho một người dùng theo quy tắc phân tách nhiệm vụ như thế nào?"
+        knowledge: "Xây dựng Ma trận Xung đột SoD (SoD Conflict Matrix): rà soát các chuỗi quy trình nghiệp vụ nhạy cảm (Procure-to-Pay, Order-to-Cash, Change Management, IAM Admin) để tìm các cặp hoặc tập quyền mà nếu gộp lại một người có thể tự gây ra và che giấu sai phạm (như `Tạo nhà cung cấp` + `Duyệt thanh toán`, `Lập trình/Sửa code` + `Triển khai trực tiếp Production không qua review`, `Gán role` + `Kiểm toán log`). Lưu ý kiểm tra xung đột ở cấp *quyền hiệu lực* (kể cả qua kế thừa hierarchy) chứ không chỉ đối chiếu tên role bề mặt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn thiết kế ràng buộc số lượng hoặc cardinality để giới hạn số người giữ một vai trò nhạy cảm như thế nào?"
+        knowledge: "Cơ chế Role Cardinality Constraint: áp đặt ngưỡng số lượng tối đa người dùng được phép gán một vai trò cực kỳ nhạy cảm tại bất kỳ thời điểm nào (ví dụ tối đa 2–3 người giữ `Root_Billing_Admin` hoặc `BreakGlass_Custodian`), hoặc tối đa số người được kích hoạt đồng thời một role trong hệ thống. Chính sách này ngăn chặn tình trạng 'lạm phát quản trị viên' theo thời gian; khi đạt ngưỡng, mọi yêu cầu cấp mới đều bị chặn tại khâu phê duyệt trừ khi thu hồi bớt một người đang giữ vai trò."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn ngăn một người vừa tạo vừa phê duyệt cùng giao dịch bằng cách kết hợp role constraint và kiểm tra quan hệ nghiệp vụ ra sao?"
+        knowledge: "Kết hợp RBAC SoD với Object-Level SoD (Kiểm tra quan hệ giao dịch): nếu một người có thể đóng vai `Creator` ở dự án A và `Approver` ở dự án B (hoặc dùng Dynamic SoD đổi phiên), vai trò đơn thuần chưa đủ chặn người đó tạo đơn ở phiên 1 rồi tự đổi phiên duyệt chính đơn đó. Do đó, tầng nghiệp vụ phải kiểm tra bổ sung điều kiện dữ liệu cấp bản ghi (`approver_id != record.created_by && approver_id != record.last_modified_by`) kết hợp với ràng buộc role, bảo đảm tách biệt tuyệt đối trên từng đối tượng giao dịch cụ thể."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xử lý trường hợp một tổ chức nhỏ không đủ nhân sự để đáp ứng đầy đủ phân tách nhiệm vụ như thế nào?"
+        knowledge: "Áp dụng Compensating Controls (Kiểm soát bù trừ) khi thiếu nhân sự tách vai: ở công ty nhỏ nơi một nhân sự buộc phải kiêm nhiệm hai vai trò nhạy cảm, không được âm thầm bỏ qua kiểm soát mà phải thay thế bằng các biện pháp bù trừ chặt chẽ: dùng Dynamic SoD (tách phiên), bắt buộc giám sát chéo định kỳ (100% giao dịch nhạy cảm hoặc báo cáo thay đổi hệ thống phải được lãnh đạo/bên thứ ba độc lập đối soát hàng tuần), ghi audit log bất biến không thể tự xóa bởi người thực hiện, và áp dụng ngưỡng cảnh báo giá trị cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn thiết kế ngoại lệ SoD có thời hạn, lý do, người phê duyệt và kiểm soát bù trừ ra sao?"
+        knowledge: "Quy trình Quản trị Ngoại lệ SoD (SoD Risk Acceptance / Exception Workflow): khi buộc phải cấp tạm hai vai trò xung đột (ví dụ hỗ trợ khẩn cấp hay nhân sự nghỉ phép dài), ngoại lệ phải được ghi nhận rõ ràng trong hệ thống quản trị rủi ro gồm: lý do nghiệp vụ, ngày hết hạn bắt buộc (auto-expire), phê duyệt từ cả hai chủ sở hữu quy trình/bộ phận rủi ro (Risk Owner + Role Owner), và gắn kèm kiểm soát bù trừ bắt buộc (tăng tần suất rà soát giao dịch phát sinh trong thời gian ngoại lệ có hiệu lực)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn phát hiện toxic combination khi một người tích lũy nhiều vai trò riêng lẻ hợp lệ nhưng tổng hợp lại tạo quyền nguy hiểm như thế nào?"
+        knowledge: "Phát hiện Toxic Combinations (Quyền độc hại phát sinh từ tích lũy): một người dùng có thể được cấp rời rạc `Role_A` (sửa thông tin nhà cung cấp), `Role_B` (tạo hóa đơn) và `Role_C` (duyệt chi nhỏ) qua nhiều đợt yêu cầu hợp lệ khác nhau hoặc kế thừa gián tiếp từ các group/hierarchy. Hệ thống phân tích quyền phải triển khai phép giải đồ thị quyền hiệu lực (tính tổng hợp `User -> Groups -> Roles -> Hierarchy -> Fine-grained Permissions`) để đối chiếu tự động với tập luật rủi ro đa chiều (SoD rules ở mức permission) trước khi cấp mới và trong các đợt quét định kỳ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Vòng đời cấp quyền, thay đổi nhân sự và thu hồi nhanh"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng quy trình yêu cầu cấp role có lý do nghiệp vụ, người bảo trợ và thời hạn sử dụng như thế nào?"
+        knowledge: "Chuẩn hóa Access Request Workflow trong quản trị danh tính (IGA): mọi yêu cầu xin cấp role ngoài quyền mặc định phải ghi nhận cấu trúc dữ liệu bắt buộc gồm: mục tiêu (`role_id`, `scope`), lý do nghiệp vụ/mã công việc (`justification`/`ticket_id`), người bảo trợ hoặc quản lý trực tiếp xác nhận nhu cầu, và thời hạn hiệu lực (`ttl` / `end_date`, đặc biệt bắt buộc cho nhà thầu và vai trò nhạy cảm). Đồng thời hệ thống tự động chạy kiểm tra xung đột SoD trước khi chuyển tới bước phê duyệt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định các cấp phê duyệt cần thiết khi yêu cầu một role có quyền truy cập dữ liệu nhạy cảm hoặc thao tác tài chính ra sao?"
+        knowledge: "Phân tầng Chuỗi Phê duyệt theo Mức độ Rủi ro (Risk-Based Multi-Stage Approval): quyền mức thấp có thể chỉ cần quản lý trực tiếp duyệt (hoặc tự động duyệt theo chính sách); nhưng với role truy cập dữ liệu mật/PII hay phê duyệt tài chính, bắt buộc áp dụng phê duyệt đa cấp: (1) Quản lý trực tiếp xác nhận nhân sự có nhu cầu công việc thực tế; (2) Role Owner / Data Owner xác nhận phạm vi truy cập phù hợp và không làm loãng bảo mật; (3) Bộ phận Rủi ro/Bảo mật duyệt bổ sung nếu phát hiện ngoại lệ SoD hoặc đặc quyền hệ thống. Cấm tuyệt đối người yêu cầu tự phê duyệt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế quy trình cấp quyền tạm thời và tự động thu hồi khi hết thời hạn như thế nào?"
+        knowledge: "Cơ chế Time-Bound Role Assignment & Automated Expiration: lưu trường `valid_from` và `expires_at` ngay trên bản ghi `user_role_assignment` (và phản ánh vào thời hạn token nếu dùng token ngắn hạn). Kết hợp hai lớp thực thi thu hồi: kiểm tra điều kiện thời gian thực (`now < expires_at`) ngay lúc đánh giá quyền tại điểm thực thi để quyền mất hiệu lực chính xác từng giây, song song với tác vụ nền định kỳ dọn dẹp/thu hồi bản ghi hết hạn ở các hệ thống đích và gửi thông báo gia hạn trước khi hết hạn nếu cần."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt cấp quyền theo người dùng trực tiếp với cấp quyền thông qua nhóm hoặc đơn vị tổ chức ra sao?"
+        knowledge: "So sánh Direct User-Role Assignment và Group/Org-Based Assignment: cấp qua nhóm/đơn vị tổ chức (Attribute/Group-driven RBAC) giúp tự động hóa cao khi có người mới gia nhập hay rời nhóm, dễ mở rộng cho hàng nghìn nhân sự; nhưng nếu thiếu kiểm soát, việc thêm người vào một nhóm cho mục đích giao tiếp/email có thể vô tình cấp nhầm quyền hệ thống hoặc làm khó truy vết ai phê duyệt quyền nào. Do đó cần tách riêng 'nhóm phân phối/giao tiếp' với 'nhóm bảo mật gắn role', và chỉ dùng cấp trực tiếp cho các ngoại lệ có thời hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn quản lý role assignment khi người dùng chuyển phòng ban, đổi chức năng hoặc kiêm nhiệm nhiều vị trí như thế nào?"
+        knowledge: "Quản trị Mover Lifecycle (Chuyển vị trí/kiêm nhiệm) để chống Privilege Creep: sai lầm phổ biến nhất là chỉ cộng thêm vai trò của bộ phận mới mà quên thu hồi vai trò của bộ phận cũ. Hệ thống cần tự động phát hiện sự kiện thay đổi chức danh/phòng ban từ HRIS: thu hồi mặc định toàn bộ role gắn với vị trí cũ (hoặc đặt thời gian chuyển giao ngắn có ngày hết hạn cứng 7–14 ngày nếu cần bàn giao), đồng thời yêu cầu người quản lý mới phê duyệt lại các ngoại lệ; với trường hợp kiêm nhiệm chính thức, ghi nhận rõ thời hạn kiêm nhiệm và kiểm tra SoD giữa hai vị trí."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định những quyền cần thu hồi ngay khi nhân viên nghỉ việc hoặc hợp đồng đối tác kết thúc ra sao?"
+        knowledge: "Quy trình Leaver Deprovisioning tức thì và triệt để: ngay tại mốc thời điểm chấm dứt hợp đồng (hoặc khi kích hoạt trạng thái `terminated` khẩn cấp trong HRIS), phải thực hiện chuỗi thu hồi ưu tiên theo mức độ rủi ro: (1) Khóa danh tính trung tâm (IdP) và thu hồi toàn bộ phiên đăng nhập/refresh token/API key/SSH cert đang hoạt động để cắt đường vào tức thì; (2) Thu hồi toàn bộ role assignment trên mọi ứng dụng nội bộ, SaaS và hạ tầng đám mây; (3) Chuyển giao quyền sở hữu tài nguyên/dịch vụ do người đó đứng tên cho người quản lý."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn đồng bộ thay đổi nhân sự từ hệ thống nguồn để vòng đời role assignment luôn phản ánh trạng thái hiện tại như thế nào?"
+        knowledge: "Kiến trúc Joiner-Mover-Leaver (JML) hướng nguồn thẩm quyền (HR-Driven Provisioning): kết nối HRIS/hệ thống quản lý đối tác làm nguồn chân lý cho trạng thái nhân sự (`active`, `on_leave`, `terminated`, `department`, `job_code`) đẩy sự kiện sang nền tảng IAM/IGA qua chuẩn đồng bộ (như SCIM 2.0, webhook có chữ ký hoặc batch đối soát định kỳ). Các quy tắc gán/thu hồi vai trò tự động phản ứng theo chuyển đổi trạng thái nhân sự (kể cả trạng thái tạm nghỉ dài hạn `on_leave` cần tạm đình chỉ quyền nhạy cảm) kèm đối soát hàng ngày để bù trừ nếu mất sự kiện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xử lý tài khoản bị vô hiệu hóa nhưng vẫn còn role assignment hoặc session đang hoạt động ra sao?"
+        knowledge: "Đóng khe hở giữa Trạng thái Tài khoản, Role Assignment và Session: vô hiệu hóa tài khoản (`disabled`/`suspended`) chỉ ở DB hoặc chỉ xóa role mà quên hủy phiên cũ sẽ để lại cửa sổ tấn công qua session cookie hoặc JWT access token còn hạn. Cần bảo đảm ba lớp chặn đồng thời: (1) Vô hiệu hóa tài khoản phải lập tức kích hoạt thu hồi toàn bộ session, refresh token, OAuth grant và API key cá nhân; (2) Xóa hoặc tạm treo toàn bộ role assignment (tránh trường hợp mở khóa lại tài khoản sau này vô tình khôi phục quyền cũ không kiểm soát); (3) Kiểm tra trạng thái hoạt động của tài khoản tại lớp thực thi quyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xác định cách thu hồi quyền nhanh trên nhiều hệ thống khi một role hoặc tài khoản bị phát hiện cấp sai như thế nào?"
+        knowledge: "Cơ chế Emergency Mass/Cross-System Revocation: khi phát hiện cấp nhầm role hoặc tài khoản bị nghi xâm phạm trên nhiều ứng dụng, cần có đường ống thu hồi tập trung đẩy lệnh vô hiệu hóa đồng loạt từ IAM/IGA qua SCIM/API tới các hệ thống đích kèm danh sách thu hồi tức thời (revocation list / back-channel logout / token versioning). Đồng thời hạ thời gian sống của access token xuống ngắn (5–15 phút) và theo dõi trạng thái xác nhận thu hồi thành công của từng hệ thống đích để xử lý thủ công ngay nếu có ứng dụng bị lỗi đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn kiểm soát độ trễ của cache hoặc bản sao quyền để thay đổi role không tiếp tục có hiệu lực ngoài dự kiến ra sao?"
+        knowledge: "Quản trị Revocation Latency (Cache & Token Staleness Control): quyền thường bị trễ thu hồi do được nhúng vào JWT claim dài hạn hoặc cache cục bộ tại ứng dụng. Để kiểm soát độ trễ trong ngưỡng SLA rủi ro cho phép: giữ TTL của token/cache quyền thật ngắn (vài chục giây tới vài phút tùy độ nhạy cảm), thiết kế cơ chế event-driven invalidation (pub/sub xóa cache ngay khi `role_assignment` hoặc `role_permissions` thay đổi), hoặc lưu `authz_epoch`/`permission_version` tập trung trên kho tốc độ cao (Redis) để so sánh nhanh trên mỗi request nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn phát hiện tài khoản mồ côi, role không còn chủ sở hữu và quyền không còn gắn với nhiệm vụ nào như thế nào?"
+        knowledge: "Phát hiện và dọn dẹp Orphaned Accounts & Stale Entitlements: đối soát định kỳ (reconciliation) giữa danh sách tài khoản/role assignment trên mọi ứng dụng với danh mục nhân sự đang hoạt động trong HRIS để phát hiện tài khoản mồ côi (tồn tại trên app nhưng không có chủ sở hữu hợp lệ trong HRIS). Tương tự, đối với các role thiếu `role_owner` (do người quản lý cũ nghỉ việc) hoặc quyền không phát sinh lượt sử dụng thực tế trong 90–180 ngày (unused permissions), gắn cờ cảnh báo chuyển giao chủ sở hữu mới hoặc tự động đưa vào danh sách ưu tiên thu hồi trong đợt access review."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Danh tính máy, ánh xạ nhóm và đồng bộ đa hệ thống"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quản lý role cho tài khoản dịch vụ và danh tính máy để tránh dùng chung quyền rộng giữa nhiều workload ra sao?"
+        knowledge: "Phân tách Role cho Workload Identity (Least Privilege cho Máy): tuyệt đối không cấp một `Shared_Service_Admin` cho nhiều dịch vụ dùng chung vì một workload bị xâm phạm sẽ làm lộ toàn bộ hệ thống. Mỗi service/workload phải có danh tính riêng biệt (xác thực qua OIDC workload identity, mTLS/SPIFFE hoặc IAM role chuyên biệt) và được gắn các technical role hẹp đúng theo tập API/bảng dữ liệu mà dịch vụ đó cần đọc hoặc ghi, kèm đánh giá định kỳ để cắt bỏ quyền thừa khi tính năng thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt quyền của người dùng tương tác với quyền của service account, bot và workload identity như thế nào?"
+        knowledge: "Tách biệt danh mục và chính sách giữa Human User và Non-Human Identity (NHI): tài khoản người dùng tương tác đăng nhập theo phiên ngắn có MFA/step-up, chịu ràng buộc chức năng công việc và quyền truy cập dữ liệu người thật (UI/báo cáo). Ngược lại, service account/bot/workload chạy tự động không qua MFA tương tác nên phải bị giới hạn nghiêm ngặt về phạm vi API máy-tới-máy (M2M scopes), không được sở hữu quyền quản trị người dùng hay truy cập dữ liệu ngoài phạm vi job, áp dụng credential ngắn hạn không lưu khóa tĩnh và phân biệt rõ luồng gọi thay mặt user (`on-behalf-of`) với luồng tự chạy nền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn ánh xạ nhóm từ hệ thống danh tính hoặc nhà cung cấp liên kết sang role nội bộ mà không tin mù quáng tên nhóm bên ngoài như thế nào?"
+        knowledge: "Ánh xạ an toàn External IdP Groups -> Internal Roles (Claim Mapping & Allowlisting): không bao giờ ánh xạ tự động 1-1 theo chuỗi tên nhóm thô (ví dụ hễ IdP ngoài gửi group `Admins` là cấp ngay quyền `SuperAdmin` nội bộ), vì một tổ chức đối tác hoặc kẻ tấn công tạo nhóm trùng tên trên IdP liên kết có thể tự leo thang quyền. Bắt buộc phải ánh xạ theo cặp `(trusted_issuer_id + immutable_external_group_id)` qua bảng cấu hình allowlist tường minh trên hệ thống nội bộ, tách biệt namespace giữa các tenant/IdP, và chỉ ánh xạ vào các role trong phạm vi được ủy quyền cho liên kết đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý nested group và group membership thay đổi khi đồng bộ role giữa nhiều directory như thế nào?"
+        knowledge: "Đồng bộ Nested Groups và Membership Delta giữa nhiều Directory: nhiều ứng dụng đích không hỗ trợ phân giải nhóm lồng nhau (nested group `Group_A -> Group_B -> User`) hoặc giới hạn số lượng group claim trong token JWT. Cần chọn giải pháp đồng bộ rõ ràng: hoặc làm phẳng (flatten) cây membership tại lớp IGA/IdP trước khi đẩy danh sách thành viên hiệu lực qua SCIM tới ứng dụng đích (kèm phát hiện vòng lặp nhóm), hoặc dùng tra cứu đồ thị phía backend; đồng thời xử lý đồng bộ gia tăng (incremental delta + full reconciliation định kỳ) để bảo đảm xóa khỏi nhóm cha lập tức gỡ bỏ quyền ở mọi nhóm con."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định nguồn nào là authoritative cho user, group, role và permission trong một tổ chức có nhiều hệ thống danh tính ra sao?"
+        knowledge: "Phân định System of Record (Authoritative Source) cho từng thực thể RBAC: trong kiến trúc đa hệ thống, tránh việc sửa tay quyền ở cả HR, AD/IdP, IGA lẫn từng ứng dụng gây xung đột ghi đè. Phải quy định rõ: HRIS là nguồn thẩm quyền cho trạng thái nhân sự và thuộc tính tổ chức (`user_status`, `department`); IdP/Directory là nguồn thẩm quyền xác thực danh tính và nhóm tổ chức; nền tảng IGA là nguồn thẩm quyền cho quy trình phê duyệt `User <-> Role`; còn từng ứng dụng sở hữu định nghĩa kỹ thuật của `Permission` (và đồng bộ danh mục quyền về IGA)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn thiết kế role mapping giữa nhiều ứng dụng hoặc nhiều miền tổ chức mà vẫn giữ được phạm vi quyền riêng biệt như thế nào?"
+        knowledge: "Thiết kế Federated & Cross-Domain Role Mapping có ranh giới cô lập: giữ cho các `Business Role` ở tầng quản trị trung tâm đóng vai trò điều phối (orchestrator), ánh xạ sang các `Application Role` riêng của từng ứng dụng đích kèm định danh miền/tenant rõ ràng (`tenant_id`/`org_id`). Tuyệt đối không dùng chung một tên role phẳng cho mọi ứng dụng nếu ngữ nghĩa khác nhau (ví dụ `Manager` ở hệ thống HR khác hoàn toàn `Manager` ở cổng thanh toán), và đảm bảo token phát hành cho ứng dụng A chỉ chứa các role/scope thuộc audience của ứng dụng A."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn quản lý role assignment khi một người có nhiều danh tính hoặc nhiều tài khoản trong các hệ thống khác nhau ra sao?"
+        knowledge: "Liên kết Danh tính (Identity Correlation & Multi-Account Governance): một cá nhân thực tế có thể sở hữu tài khoản nhân viên thường, tài khoản quản trị riêng, hoặc nhiều tài khoản cục bộ trên các hệ thống kế thừa. Nền tảng IGA phải ánh xạ tất cả các tài khoản đó về một thực thể con người duy nhất (`Master_Identity_ID` từ HRIS) để: (1) Đánh giá xung đột SoD và toxic combination trên *tổng hợp mọi tài khoản* của cùng một người (ngăn lách SoD bằng cách dùng hai tài khoản); (2) Thu hồi đồng loạt toàn bộ tài khoản liên kết khi nhân sự đó nghỉ việc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Xử lý Role Explosion, Role Mining và quản trị thay đổi"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá nguyên nhân role explosion khi số lượng vai trò tăng theo từng phòng ban, địa điểm, dự án và ngoại lệ như thế nào?"
+        knowledge: "Chẩn đoán nguyên nhân gốc rễ của Role Explosion (Tích Đề-các vai trò): số lượng role bùng nổ theo cấp số nhân (`Chức năng x Phòng ban x Chi nhánh x Dự án x Ngoại lệ`) khi tổ chức cố nhúng các thuộc tính dữ liệu/phạm vi vào ngay trong định nghĩa role (ví dụ tạo `Sales_Viewer_Hanoi_TeamA`, `Sales_Viewer_HCM_TeamB`), hoặc mỗi khi có một ngoại lệ nhỏ lại nhân bản thành một role tùy chỉnh mới (`Custom_Staff_17`) thay vì dùng cơ chế phân tách phạm vi (Scoped Role) hoặc thuộc tính ngữ cảnh (ABAC)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sử dụng role mining để tìm các nhóm quyền thường xuất hiện cùng nhau và đề xuất role phù hợp ra sao?"
+        knowledge: "Kỹ thuật Role Mining (Khai phá vai trò từ dữ liệu thực tế): kết hợp phương pháp Top-Down (phỏng vấn nghiệp vụ định nghĩa chức năng chuẩn) với Bottom-Up Role Mining (phân cụm tập quyền `User x Permission` hiện có và nhật ký sử dụng quyền thực tế để tìm các mẫu tập con quyền đồng xuất hiện cao). Quá trình này giúp phát hiện các vai trò cốt lõi chung (core roles), sau đó đưa các cụm quyền ứng cử viên qua bước xác nhận ý nghĩa nghiệp vụ từ Role Owner (tránh tạo ra các cụm toán học vô nghĩa) trước khi chuẩn hóa thành danh mục role."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân tích dữ liệu sử dụng quyền để hợp nhất role trùng lặp hoặc loại bỏ permission không còn cần thiết như thế nào?"
+        knowledge: "Tối ưu hóa danh mục vai trò bằng Usage Analytics (Right-Sizing Roles): đối chiếu quyền được cấp (`granted permissions`) với nhật ký thực thi thực tế (`observed usage`) trong chu kỳ đủ dài (ví dụ 90–180 ngày, chú ý xét các tác vụ theo quý/năm như quyết toán thuế). Các permission chưa từng được dùng bởi bất kỳ thành viên nào trong role nên được đề xuất gỡ bỏ; các role có độ chồng lấn tập quyền >85–90% và cùng mức rủi ro được hợp nhất lại (role consolidation) thành một role chuẩn kèm phần chênh lệch tách làm add-on role nhỏ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định role nào không còn được sử dụng hoặc có số người dùng quá ít để tiếp tục duy trì như thế nào?"
+        knowledge: "Dọn dẹp Role Rác và Role Đơn lẻ (Dead & Micro-Role Pruning): chạy thống kê danh mục để phát hiện: (1) Role có `0` người dùng gán (orphan/unused roles) hoặc không phát sinh lượt kích hoạt/truy cập nào trong kỳ rà soát -> đưa vào trạng thái deprecated rồi xóa; (2) Role chỉ phục vụ 1–2 người dùng do tạo riêng theo yêu cầu cá nhân trước đây (one-off custom roles) -> phân tích rã về tổ hợp các role chuẩn sẵn có kết hợp quyền ngoại lệ có thời hạn (time-bound exception) nhằm giữ danh mục vai trò gọn sạch."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn cân bằng giữa role theo chức danh, role theo nhiệm vụ và role theo ứng dụng để giảm số lượng vai trò mà vẫn rõ trách nhiệm ra sao?"
+        knowledge: "Mô hình hóa Role Cân bằng (Functional/Task-Based Core + Scoped App Mapping): tránh thiết kế theo chức danh HR thuần túy (vì cùng chức danh `Senior Engineer` ở hai mảng khác nhau cần quyền khác nhau) và tránh tách role vụn vặt cho từng màn hình. Thay vào đó, xây dựng một tầng `Business/Task Roles` gọn nhẹ theo các nhiệm vụ nghiệp vụ rõ ràng (ai làm việc gì), ánh xạ xuống `Application Roles` chuẩn của từng hệ thống, và dùng tham số `Scope` (dự án/tenant/phòng ban) để tách phạm vi dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định khi nào một tổ hợp role riêng lẻ tốt hơn việc tạo role mới cho từng biến thể người dùng như thế nào?"
+        knowledge: "Quy tắc Ngừng Nhân bản Role (Composition over Specialization): khi một nhóm nhỏ người dùng kiêm nhiệm thêm một phần việc của vai trò khác hoặc cần thêm một nhóm quyền bổ trợ đã có sẵn, hãy gán tổ hợp các role mô-đun sẵn có (miễn không vi phạm SoD) thay vì tạo một role mới gộp cả hai. Chỉ nên định nghĩa role mới khi biến thể đó đại diện cho một chức năng công việc lâu dài, có nhiều người đảm nhận lặp lại, có chủ sở hữu rõ ràng và bộ quyền khác biệt đủ lớn so với việc ghép các role hiện có."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn quản lý role theo phạm vi tổ chức lớn có nhiều cấp kế thừa mà không làm quyền trở nên khó dự đoán ra sao?"
+        knowledge: "Kiểm soát độ phức tạp trong Organization-Wide RBAC: giới hạn chặt độ sâu cây kế thừa (tối đa 2–3 cấp) và không trộn lẫn cây kế thừa tổ chức (Org Hierarchy) với cây kế thừa chức năng nghiệp vụ (Role Hierarchy). Thay vào đó, giữ cây kế thừa vai trò thật nông, gắn phạm vi tổ chức làm thuộc tính trên `Role Assignment` (`org_unit_id` có thể kế thừa xuống đơn vị con theo quy tắc rõ ràng), và cung cấp công cụ 'Effective Permission Simulator' cho phép quản trị viên tra cứu ngay một user cụ thể thực sự có những quyền gì trên đơn vị nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thiết kế ủy quyền quản trị role cho từng đơn vị nhưng ngăn quản trị viên đơn vị tự cấp quyền vượt phạm vi được giao như thế nào?"
+        knowledge: "Mô hình Delegated Role Administration an toàn (Permission Boundary): khi ủy quyền cho quản trị viên chi nhánh/tenant tự gán role cho nhân sự đơn vị mình, phải áp đặt ba rào chắn cứng ở backend: (1) Scope Isolation—chỉ được gán/thu hồi cho user và tài nguyên nằm trong đúng `unit_id`/`tenant_id` được giao; (2) Privilege Ceiling (No Escalation)—quản trị viên đơn vị không thể gán các role nền tảng hay gán một tập quyền lớn hơn giới hạn cho phép (permission boundary) của chính đơn vị đó; (3) Self-Grant Block—cấm tự nâng quyền cho chính tài khoản của mình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xác định cách ủy quyền phê duyệt yêu cầu truy cập khi người phê duyệt vắng mặt mà vẫn bảo đảm SoD ra sao?"
+        knowledge: "Quy trình Approval Delegation an toàn (Out-of-Office Governance): khi quản lý hoặc Role Owner vắng mặt, hệ thống hỗ trợ ủy quyền phê duyệt tạm thời cho người thay thế (backup approver) với ngày bắt đầu và ngày kết thúc tự động rõ ràng. Tuy nhiên, bộ máy quy trình phải kiểm tra ràng buộc SoD ngay tại bước ủy quyền và phê duyệt: người được ủy quyền không thể tự duyệt yêu cầu của chính mình, không được duyệt các yêu cầu tạo xung đột SoD với quyền hiện tại của bản thân (nếu quy định cấm), và mọi hành động duyệt thay phải ghi log rõ cả `delegated_by` lẫn `acting_approver`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn kiểm soát thay đổi permission trong một role đang được nhiều hệ thống và nhiều nhóm người dùng sử dụng như thế nào?"
+        knowledge: "Quản trị Thay đổi Role dùng chung (Shared Role Impact Control): việc thêm một permission nhạy cảm vào một role phổ biến tương đương cấp ngay quyền đó cho hàng trăm/hàng nghìn người dùng trên nhiều hệ thống. Trước khi thay đổi, bắt buộc chạy phân tích tác động (Impact Assessment) tính toán số lượng user bị ảnh hưởng và kiểm tra xem quyền mới thêm có kích hoạt xung đột SoD mới cho bất kỳ user hiện hữu nào không; yêu cầu đồng thuận phê duyệt từ đại diện các hệ thống/nhóm sử dụng chính, và cân nhắc tạo role bổ sung mới thay vì làm phình role cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn thiết kế versioning và quy trình phê duyệt thay đổi role để có thể đánh giá tác động trước khi áp dụng ra sao?"
+        knowledge: "Áp dụng Role-as-Code & Versioning Governance: quản lý định nghĩa Role -> Permission trong kho cấu hình có kiểm soát phiên bản (Git/IAM Registry) với `role_version` tăng dần. Mọi đề xuất sửa đổi phải qua quy trình Pull Request/Change Request chạy kiểm tra tự động (phát hiện chu trình hierarchy, kiểm tra ma trận SoD, mô phỏng diff quyền của user thật), qua bước duyệt hai người (Role Owner + Security Reviewer), phát hành thử nghiệm (dry-run/audit trước khi enforce) và hỗ trợ rollback về phiên bản trước nếu phát sinh lỗi nghiệp vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn đánh giá ảnh hưởng của việc xóa role hoặc permission đang được gán cho người dùng và ứng dụng như thế nào?"
+        knowledge: "Quy trình Safe Deprecation trước khi xóa Role/Permission: tuyệt đối không xóa cứng một role hay permission khi chưa kiểm tra phụ thuộc, vì có thể làm gián đoạn luồng vận hành quan trọng hoặc khiến logic kiểm tra ở ứng dụng lỗi. Thực hiện 4 bước: (1) Quét tham chiếu tĩnh trong mã nguồn ứng dụng, policy ABAC/RBAC và số lượng `active_assignments`; (2) Kiểm tra nhật ký sử dụng thực tế xem còn ai gọi permission đó không; (3) Đưa vào trạng thái `DEPRECATED` (ngừng cho cấp mới, di dời người dùng sang role thay thế trước); (4) Chỉ xóa hẳn sau giai đoạn theo dõi không còn lưu lượng sử dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Access Review, Permission Drift, Audit và giám sát"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng báo cáo access review để chủ sở hữu dữ liệu và quản lý xác nhận quyền của từng người dùng theo chu kỳ ra sao?"
+        knowledge: "Thiết kế Chiến dịch Access Review (User Access Recertification) hiệu quả: xuất dữ liệu từ trạng thái quyền thực tế hiện hành (kể cả quyền kế thừa qua group/hierarchy và quyền trực tiếp), làm giàu thêm ngữ cảnh dễ hiểu cho người duyệt (tên nghiệp vụ của role thay vì mã kỹ thuật khó hiểu, phòng ban hiện tại của user, lần sử dụng cuối `last_used_at` và cảnh báo xung đột SoD/ít dùng). Phân công người rà soát theo đúng trách nhiệm (quản lý trực tiếp duyệt nhu cầu nhân sự, Role/Data Owner duyệt các role đặc quyền), yêu cầu chọn rõ `Approve` hoặc `Revoke` kèm lý do nếu giữ lại quyền nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn tần suất recertification dựa trên mức độ nhạy cảm và rủi ro của vai trò như thế nào?"
+        knowledge: "Phân tầng Tần suất Recertification theo Mức độ Rủi ro (Risk-Based Cadence): không rà soát đồng loạt mọi quyền cùng tần suất để tránh chứng 'mệt mỏi phê duyệt' (rubber-stamping). Các role đặc quyền cao (`Admin`, truy cập dữ liệu khách hàng/tài chính nhạy cảm, ngoại lệ SoD, quyền nhà thầu ngoài) cần rà soát hàng tháng hoặc hàng quý; các role nghiệp vụ tiêu chuẩn rà soát 6 tháng/lần; còn các quyền cơ bản ít rủi ro (birthright permissions) rà soát hàng năm hoặc kích hoạt tự động theo sự kiện đổi vị trí (event-triggered review)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế quy trình xử lý khi quản lý không phản hồi yêu cầu rà soát quyền đúng hạn như thế nào?"
+        knowledge: "Chống bỏ lửng Access Review (Escalation & Default-Revoke Policy): tuyệt đối không mặc định coi việc người duyệt im lặng quá hạn là 'đồng ý gia hạn quyền' (auto-approve), vì điều đó vô hiệu hóa mục đích kiểm toán. Thiết lập chuỗi nhắc nhở tự động trước hạn, leo thang (escalate) lên cấp quản lý cao hơn hoặc Role Owner khi quá hạn đợt 1, và áp dụng chính sách thu hồi mặc định (auto-revoke hoặc tạm đình chỉ các role nhạy cảm/không mặc định) nếu vẫn không có xác nhận sau thời hạn cuối cùng—đồng thời tạo đường khôi phục nhanh có duyệt bù nếu thu hồi nhầm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt quyền được cấp theo chính sách với quyền thực tế đang có hiệu lực trên từng hệ thống ra sao?"
+        knowledge: "Phân biệt Intended Permissions (Policy/IGA Catalog) và Effective Permissions (Runtime Reality): quyền trên giấy/hệ thống quản trị có thể khác xa quyền thực tế vì nhiều lý do: lỗi đồng bộ chưa đẩy lệnh thu hồi sang ứng dụng đích, người dùng giữ tài khoản phụ tạo thủ công trực tiếp trên DB/app, kế thừa bắc cầu qua nested group ẩn, hoặc các thay đổi trực tiếp trên production (break-glass/hotfix) chưa đồng bộ ngược. Do đó không thể chỉ kiểm toán bảng cấu hình ở IGA mà phải thu thập dữ liệu quyền thực tế trực tiếp từ từng hệ thống đích để đối chiếu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn kiểm tra permission drift khi cấu hình trong hệ thống đích khác với danh mục role được phê duyệt như thế nào?"
+        knowledge: "Phát hiện và khắc phục Permission Drift (Configuration Drift): xây dựng tác vụ đối soát định kỳ (Scheduled Reconciliation) đọc danh sách `user-role-permission` thực tế từ các hệ thống đích (qua API/SCIM/export) và so sánh (diff) với trạng thái chuẩn đã phê duyệt trong IGA/Role-as-Code repository. Phân loại sai lệch (tài khoản/quyền thừa chưa đăng ký, role bị sửa tay thêm permission ở app đích, lệnh thu hồi bị treo), phát cảnh báo tới đội bảo mật, và thực hiện sửa lệch tự động (auto-remediation về trạng thái chuẩn cho hệ thống hỗ trợ) hoặc mở ticket xử lý khẩn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn ghi nhận audit trail cho việc tạo role, sửa permission, cấp quyền, thu hồi và sử dụng quyền đặc quyền ra sao?"
+        knowledge: "Thiết kế RBAC Audit Trail toàn diện (Control Plane & Data Plane Events): ghi nhận đầy đủ cả sự kiện quản trị thay đổi cấu trúc quyền (`role_created`, `role_permission_added/removed`, `hierarchy_changed`, `role_assigned`, `role_revoked`, `sod_exception_granted`) lẫn sự kiện sử dụng quyền đặc quyền (`role_activated`, `break_glass_used`, `privileged_action_executed`). Mọi sự kiện dùng dấu thời gian đồng bộ UTC, `correlation_id` nối xuyên suốt từ ticket yêu cầu -> người duyệt -> hệ thống thực thi để phục vụ truy vết đầu cuối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn bảo vệ log kiểm toán để người quản trị role không thể tự sửa hoặc xóa dấu vết thay đổi quyền như thế nào?"
+        knowledge: "Bảo toàn tính bất biến và phân tách trách nhiệm cho Audit Log: người có quyền quản trị RBAC/IAM không được phép có quyền xóa, sửa hoặc tắt luồng ghi log kiểm toán. Đẩy log thời gian thực ra kho lưu trữ tập trung độc lập theo mô hình chỉ ghi thêm (append-only / WORM storage hoặc SIEM ở vùng bảo mật tách biệt mà Role Admin chỉ có quyền đọc hạn chế hoặc không có quyền thao tác hạ tầng lưu trữ), kết hợp cảnh báo ngay lập tức nếu có bất kỳ nỗ lực thay đổi cấu hình logging hoặc gián đoạn đường truyền log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xác định các trường thông tin cần lưu để truy vết ai cấp quyền, ai phê duyệt, lý do và thời điểm hiệu lực ra sao?"
+        knowledge: "Lược đồ dữ liệu truy vết Attribution & Accountability cho Role Assignment: mỗi bản ghi cấp/đổi quyền trong audit log và bảng lịch sử phải lưu đầy đủ các trường: `actor_id` (tài khoản hoặc tiến trình hệ thống thực hiện lệnh gán), `target_user_id`, `role_id` và `scope`, `action` (`grant`/`revoke`/`modify`), `request_ticket_id` + `business_justification`, `approver_id(s)` + `approval_timestamp`, `effective_from` và `expires_at`, `source_ip`/`session_id`, cùng giá trị trước và sau thay đổi (`before_state`/`after_state`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn phát hiện hành vi sử dụng role khác thường so với nhiệm vụ hoặc lịch sử truy cập của người dùng như thế nào?"
+        knowledge: "Phát hiện lạm dụng quyền dựa trên hành vi (Behavioral Access Anomaly Detection): xây dựng baseline sử dụng quyền bình thường cho từng người dùng và từng nhóm vai trò cùng chức năng (peer-group baseline). Giám sát các dấu hiệu bất thường như: một tài khoản bỗng kích hoạt hoặc dùng các quyền nhạy cảm thuộc role cũ chưa từng đụng tới trong nhiều tháng, truy cập lượng bản ghi tăng vọt bất thường (data hoarding/scraping), hoặc một người dùng thực hiện chuỗi hành động đặc trưng của vai trò khác hẳn bộ phận mình—nhằm phát hiện sớm tài khoản bị chiếm đoạt hoặc lạm dụng nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn thiết kế cảnh báo khi một role nhạy cảm được cấp hàng loạt, thay đổi permission đột ngột hoặc được sử dụng ngoài giờ ra sao?"
+        knowledge: "Thiết kế Rule & Threshold Alerting cho RBAC Security Monitoring: cấu hình cảnh báo ưu tiên cao (SOC/Security Ops) cho các mẫu rủi ro: (1) Bulk Assignment—số lượng user được gán một vai trò đặc quyền vượt ngưỡng baseline trong cửa sổ ngắn; (2) Privilege Escalation Change—role phổ biến hoặc mặc định bất ngờ được thêm quyền `admin`/`delete`/`export`; (3) Off-hours / Anomalous Activation—kích hoạt role đặc quyền hoặc break-glass ngoài giờ làm việc, từ IP/quốc gia lạ, hoặc kích hoạt ngay sau khi đổi phương thức MFA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xác định cách đo hiệu quả RBAC qua số quyền dư thừa, toxic combination, thời gian thu hồi và kết quả access review như thế nào?"
+        knowledge: "Bộ chỉ số đo lường trưởng thành và hiệu quả RBAC (KPI/KRI): theo dõi định kỳ các chỉ số định lượng gồm: (1) `Unused Privilege Ratio` (tỷ lệ role/permission được cấp nhưng không sử dụng sau 90 ngày); (2) `Toxic Combination / Open SoD Violations` (số user vi phạm SoD chưa có ngoại lệ hợp lệ); (3) `Deprovisioning SLA / Revocation Latency` (thời gian từ lúc HR đánh dấu nghỉ việc tới lúc 100% phiên và quyền bị cắt); (4) `Access Review Revocation Rate` & `Completion SLA` (tỷ lệ quyền bị gỡ sau rà soát và tỷ lệ hoàn thành đúng hạn); và (5) `Standing vs JIT Admin Ratio`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Kiểm thử, điều tra sự cố và nghiệm thu RBAC"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử RBAC bằng ma trận user-role-permission để xác minh cả trường hợp được phép và bị từ chối ra sao?"
+        knowledge: "Kiểm thử tự động bằng Ma trận Access Control (`Role x Endpoint/Action x Scope`): xây dựng bảng kiểm thử bao phủ đầy đủ cả test dương tính (vai trò hợp lệ trong đúng phạm vi phải truy cập được) lẫn test âm tính (nguồn chưa xác thực bị 401, vai trò thấp hơn bị 403, sai `tenant_id`/`scope` bị 403). Đảm bảo kiểm thử chạy qua toàn bộ đường dẫn thực thi API (không chỉ test unit hàm kiểm tra quyền rời rạc) để phát hiện cả các endpoint mới thêm bị quên gắn kiểm tra quyền (missing access control)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế test cho role hierarchy, inheritance, scope và SoD để phát hiện quyền vô tình được kế thừa như thế nào?"
+        knowledge: "Kiểm thử Bất biến Cấu trúc RBAC (Hierarchy, Scope & SoD Tests): viết các ca kiểm thử xác minh: (1) Không tồn tại chu trình trong đồ thị role hierarchy và tập quyền hiệu lực tính ra khớp đúng tập kỳ vọng; (2) Quyền kế thừa chỉ có hiệu lực trong đúng ranh giới `scope` được gán (gán role cha ở dự án A tuyệt đối không cho phép truy cập dự án B); (3) Hệ thống chặn cả việc gán trực tiếp lẫn gán gián tiếp (qua group/hierarchy) các cặp vai trò vi phạm Static SoD, và chặn kích hoạt đồng thời trong cùng phiên đối với Dynamic SoD."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm thử thay đổi role assignment đồng thời với request đang chạy để xác minh thời điểm quyền mới có hiệu lực ra sao?"
+        knowledge: "Kiểm thử Concurrency & Revocation Timing (Race Condition Testing): mô phỏng kịch bản người dùng đang giữ phiên hợp lệ và gửi luồng request liên tục trong lúc quản trị viên thu hồi role hoặc vô hiệu hóa tài khoản. Đo lường chính xác khoảng thời gian trễ tối đa trước khi request tiếp theo bị từ chối `403/401` (xác minh cache invalidation, version check và token TTL hoạt động đúng SLA), đồng thời kiểm tra với giao dịch hai bước (ví dụ mở trang tạo đơn lúc còn quyền rồi gửi lệnh phê duyệt sau khi bị thu hồi quyền phải bị chặn ở backend)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xây dựng quy trình điều tra khi người dùng truy cập được chức năng ngoài dự kiến hoặc bị từ chối dù đã có role phù hợp như thế nào?"
+        knowledge: "Playbook Triage Sự cố Phân quyền (Over-Privilege vs False Denial): khi có khiếu nại hoặc sự cố, thực hiện truy vết có hệ thống: (1) Lấy `correlation_id`/`decision_id` trong audit log tại thời điểm gọi để xem danh tính, phạm vi và tập role/claim thực tế mà bộ đánh giá nhìn thấy; (2) Tính đồ thị quyền hiệu lực (`User -> Groups -> Roles -> Hierarchy -> Permissions`) để phát hiện quyền vô tình kế thừa (nếu truy cập được ngoài dự kiến) hoặc kiểm tra xem role gán có sai `scope`, hết hạn, chưa kích hoạt trong phiên hay bị cache cũ (nếu bị từ chối nhầm); (3) Đối chiếu permission drift giữa IGA và ứng dụng đích trước khi vá và thêm test hồi quy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định bằng chứng cần có để chứng minh mô hình RBAC đáp ứng least privilege, separation of duties, auditability và khả năng quản trị lâu dài như thế nào?"
+        knowledge: "Bộ Bằng chứng Nghiệm thu và Tuân thủ RBAC (Compliance & Audit Evidence Package): để chứng minh hệ thống RBAC đạt chuẩn bền vững cho kiểm toán, cần cung cấp đầy đủ: (1) Role Catalog chuẩn hóa kèm ma trận Role-Permission, chủ sở hữu vai trò và bằng chứng kiểm tra không có quyền dư thừa/tài khoản mồ côi; (2) Ma trận quy tắc SoD, bằng chứng hệ thống chặn xung đột tự động và hồ sơ ngoại lệ có phê duyệt + kiểm soát bù trừ; (3) Nhật ký kiểm toán bất biến chứng minh quy trình JML (onboard/mover/leaver SLA) và báo cáo hoàn tất Access Review định kỳ; (4) Kết quả kiểm thử tự động ma trận quyền và đối soát không có permission drift."
+        answer: ""
+        readmeRelated: {anchorList: []}

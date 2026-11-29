@@ -1,0 +1,661 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Alertmanager, nhãn và vòng đời cảnh báo"
+    questions:
+      - index: 0
+        question: "Prometheus Alertmanager giải quyết những vấn đề nào khi hệ thống có nhiều cảnh báo phát sinh đồng thời?"
+        knowledge: "Vai trò cốt lõi của Alertmanager trong pipeline giám sát: tiếp nhận luồng cảnh báo thô từ nhiều nguồn Prometheus, khử trùng lặp (deduplication), gom nhóm nhiều cảnh báo cùng sự cố (grouping), ức chế cảnh báo hệ quả (inhibition), tạm ẩn bảo trì (silencing/mute) và định tuyến gửi tới đúng receiver để giảm nhiễu cho đội on-call."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trách nhiệm đánh giá alerting rule của Prometheus với trách nhiệm xử lý thông báo của Alertmanager như thế nào?"
+        knowledge: "Tách biệt hai tầng trách nhiệm: Prometheus chịu trách nhiệm thu thập time-series, định kỳ đánh giá biểu thức PromQL trong alerting rules theo khoảng thời gian for và đẩy trạng thái cảnh báo qua HTTP API; Alertmanager không truy vấn metric mà chỉ tập trung quản lý trạng thái thông báo, gom nhóm, lọc và phát tin tới các kênh bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả đường đi của một cảnh báo từ metric, biểu thức PromQL, trạng thái firing đến receiver cuối cùng như thế nào?"
+        knowledge: "Chuỗi xử lý đầu-cuối: exporter/target sinh metric -> Prometheus scrape và đánh giá PromQL rule -> chuyển từ inactive sang pending (chờ hết thời lượng for) rồi firing -> Prometheus POST payload JSON tới API /api/v2/alerts của Alertmanager -> Alertmanager chạy qua các bước silence, inhibition, route matching, grouping, deduplication, render template và gọi receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt label và annotation trong một alert theo vai trò định danh, định tuyến và trình bày thông báo như thế nào?"
+        knowledge: "Chức năng khác biệt của hai tập cặp key-value trong alert: labels tạo nên danh tính duy nhất (fingerprint) của cảnh báo, dùng cho deduplication, grouping, route matching, inhibition và silence; annotations chỉ mang ngữ cảnh mô tả cho con người (summary, description, runbook_url) và không tham gia định danh hay điều hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế bộ label alertname, severity, team, service và environment để phục vụ vận hành nhiều nhóm như thế nào?"
+        knowledge: "Nguyên tắc chuẩn hóa schema label đa nhóm: định nghĩa tập label phân loại ổn định có cardinality thấp (như alertname chỉ tên rule, severity phân cấp mức độ, team chỉ chủ sở hữu định tuyến, service/component chỉ hệ thống đích, environment phân tách prod/staging) để cây route Alertmanager, silence và dashboard thống nhất hoạt động tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Vì sao việc gắn label thay đổi liên tục như timestamp hoặc request ID có thể làm tăng số cảnh báo và phá vỡ cơ chế khử trùng lặp?"
+        knowledge: "Cơ chế tính fingerprint của Alertmanager: danh tính một alert là hàm băm của toàn bộ tập labels. Nếu chèn giá trị biến động cao (timestamp, trace_id, giá trị metric thô) vào label, mỗi lần đánh giá sẽ tạo một fingerprint hoàn toàn mới, phá hỏng deduplication, sinh hàng loạt alert rời rạc và làm phình bộ nhớ trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định khi nào nên thêm thông tin vào annotation thay vì label của cảnh báo ra sao?"
+        knowledge: "Quy tắc đặt dữ liệu vào annotation: mọi thông tin biến thiên theo từng lần xảy ra hoặc phục vụ đọc hiểu (giá trị đo được $value, thông báo lỗi chi tiết, liên kết dashboard/runbook, hướng dẫn khắc phục) phải nằm ở annotation; chỉ giữ ở label những thuộc tính cố định cần dùng để gom nhóm, khớp matcher hoặc phân biệt thực thể sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt trạng thái pending, firing và resolved của cảnh báo với trạng thái gửi thông báo trong Alertmanager như thế nào?"
+        knowledge: "Hai vòng đời trạng thái khác nhau: Prometheus quản lý trạng thái đánh giá rule (pending khi điều kiện đúng nhưng chưa đủ thời gian for, firing khi đã kích hoạt, resolved khi điều kiện hết đúng); trong khi Alertmanager theo dõi trạng thái vòng đời thông báo (active, suppressed bởi silence/inhibition, unprocessed, hoặc đã gửi/nhắc lại/resolved) dựa trên bộ đếm timer nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định cách các thời điểm startsAt và endsAt ảnh hưởng đến vòng đời cảnh báo mà Alertmanager tiếp nhận ra sao?"
+        knowledge: "Ý nghĩa của startsAt và endsAt trong payload alert gửi tới Alertmanager: startsAt đánh dấu thời điểm alert bắt đầu firing; endsAt (khi được Prometheus cập nhật liên tục trong mỗi chu kỳ resend) xác định thời hạn tối đa Alertmanager coi alert còn active trước khi tự động chuyển sang resolved nếu không nhận được cập nhật mới (hoặc dùng resolve_timeout khi endsAt vắng mặt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá tác động của một cảnh báo chập chờn liên tục giữa firing và resolved đến trải nghiệm on-call như thế nào?"
+        knowledge: "Hệ quả của hiện tượng flapping alert: mỗi chu kỳ chuyển đổi firing -> resolved -> firing tạo ra một bản ghi thông báo mới (reset đồng hồ group_wait/repeat_interval và tạo nhiều chu kỳ gửi firing/resolved), gây mỏi mệt cảnh báo (alert fatigue), đánh thức on-call liên tục và làm loãng ngữ cảnh sự cố thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt việc giảm nhiễu ở biểu thức alerting rule với việc gom nhóm hoặc ức chế cảnh báo ở Alertmanager ra sao?"
+        knowledge: "Hai tầng giảm nhiễu bổ trợ nhau: tầng rule (PromQL) tinh chỉnh ngưỡng, cửa sổ thời gian trượt (avg_over_time, rate), thời lượng for và hysteresis để loại bỏ nhiễu dao động đơn lẻ trước khi alert hình thành; tầng Alertmanager giải quyết nhiễu tương quan khi nhiều sự cố hợp lệ cùng nổ ra thông qua grouping, inhibition và silence."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xây dựng tiêu chí đánh giá một cảnh báo có thể hành động được thay vì chỉ báo một biến động metric như thế nào?"
+        knowledge: "Tiêu chuẩn actionable alert (triết lý symptom-based alerting): cảnh báo chỉ nên kích hoạt khi tác động đến SLO/người dùng hoặc sắp xảy ra lỗi nghiêm trọng, gắn rõ tác động nghiệp vụ, chủ sở hữu xử lý và bước khắc phục cụ thể trong runbook; các biến động tài nguyên nhất thời chưa ảnh hưởng dịch vụ chỉ nên ghi nhận ở dashboard hoặc mức thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu trúc cấu hình và định tuyến cảnh báo (Routing & Matchers)"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức cấu trúc tệp cấu hình Alertmanager để dễ quản lý global settings, routes, receivers và templates như thế nào?"
+        knowledge: "Cấu trúc chuẩn của alertmanager.yml: gồm các khối chính global (SMTP, Slack/HTTP proxy, resolve_timeout), templates (danh sách đường dẫn file .tmpl ngoài), route (cây định tuyến bắt đầu từ root route), receivers (định nghĩa đích nhận) và inhibit_rules/time_intervals; nên tách template ra thư mục riêng và quy ước đặt tên receiver/matcher nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định những thông số toàn cục nào cần thiết lập trước khi triển khai Alertmanager cho một hệ thống production?"
+        knowledge: "Các thiết lập nền trong khối global của alertmanager.yml: resolve_timeout phù hợp chu kỳ gửi lại của nguồn cảnh báo, cấu hình máy chủ gửi chung (smtp_smarthost, smtp_from, smtp_auth_* hoặc slack_api_url), http_config (proxy_url, TLS CA/timeouts) cho các webhook ngoài và giới hạn kích thước/kết nối HTTP an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả vai trò của route gốc và receiver mặc định trong cây định tuyến của Alertmanager như thế nào?"
+        knowledge: "Vai trò của root route trong Alertmanager: là nút gốc duy nhất tiếp nhận 100% cảnh báo đi vào, thiết lập các giá trị mặc định kế thừa (group_by, group_wait, group_interval, repeat_interval) cho toàn cây và chỉ định receiver mặc định làm lưới an toàn hứng mọi alert không khớp bất kỳ route con nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt receiver với route khi thiết kế cơ chế chuyển cảnh báo đến nhiều nhóm vận hành như thế nào?"
+        knowledge: "Phân tách logic điều hướng và kênh tích hợp: route là nút logic dùng matchers (theo label) và timer để quyết định ai sẽ nhận và gom nhóm ra sao; receiver là thực thể định nghĩa cấu hình kỹ thuật của các kênh gửi (Slack channel, email, PagerDuty, webhook) được một hoặc nhiều route tham chiếu tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng matcher chính xác và matcher biểu thức chính quy để phân luồng cảnh báo theo label như thế nào?"
+        knowledge: "Cú pháp matchers hiện đại trong Alertmanager (thay thế match/match_re cũ): hỗ trợ 4 toán tử = (khớp chính xác), != (khác), =~ (khớp regex toàn chuỗi - anchored) và !~ (không khớp regex); nhiều matcher trong cùng danh sách kết hợp theo logic AND, cho phép phân luồng linh hoạt theo từng nhóm dịch vụ hoặc ngoại lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cây route phân cấp theo môi trường, team, severity và service để tránh phải lặp nhiều điều kiện như thế nào?"
+        knowledge: "Nguyên lý thừa kế điều kiện theo chiều sâu cây route: đặt nhánh phân tách rộng ở tầng trên (ví dụ environment=prod vs staging), dưới nhánh prod chia tiếp theo team hoặc service, và ở tầng lá mới rẽ nhánh theo severity (critical -> PagerDuty, warning -> Slack) để tận dụng ngữ cảnh lọc của node cha mà không lặp lại điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra thứ tự các route con ảnh hưởng đến receiver được chọn trong trường hợp nhiều điều kiện cùng khớp như thế nào?"
+        knowledge: "Thuật toán duyệt cây theo chiều sâu (depth-first, top-to-bottom) của Alertmanager: khi duyệt danh sách routes con, nếu một route khớp và có continue: false (mặc định), Alertmanager dừng xét các route anh em bên dưới; do đó các route đặc hiệu hơn phải đặt phía trên các route tổng quát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những yêu cầu gửi cảnh báo tới nhiều kênh nào khiến bạn chọn continue trong cây route, và bạn kiểm tra kết quả ra sao?"
+        knowledge: "Cơ chế cờ continue: true trên một route: cho phép alert sau khi khớp và đi vào nhánh hiện tại vẫn tiếp tục được đối chiếu với các route anh em kế tiếp, dùng khi cần vừa gửi kênh team vừa gửi kênh audit/NOC hoặc hệ thống lưu vết sự cố. Cần kiểm chứng bằng amtool config routes test để xác nhận không gây trùng ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý tình huống một alert cần gửi tới cả đội sở hữu dịch vụ và đội trực sự cố trung tâm bằng cấu hình route ra sao?"
+        knowledge: "Hai mẫu cấu hình gửi đồng thời nhiều đội: (1) dùng route riêng cho từng đích với continue: true ở route đầu tiên để luồng xử lý đi tiếp tới route thứ hai; hoặc (2) gom nhiều integration configs vào chung một receiver (chỉ phù hợp nếu cả hai đội chia sẻ chung group_by và repeat_interval)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn ngăn cảnh báo từ môi trường thử nghiệm bị gửi tới kênh trực production bằng quy tắc matcher nào?"
+        knowledge: "Thiết kế rào chắn cách ly môi trường trên cây route: đặt nhánh bắt môi trường non-prod (ví dụ environment =~ 'dev|staging|qa' hoặc environment != 'prod') ngay đầu danh sách routes với receiver riêng (hoặc blackhole/kênh dev) và continue: false, kết hợp ràng buộc explicit environment = 'prod' tại nhánh dẫn tới kênh on-call."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá rủi ro của matcher quá rộng hoặc thiếu label khiến cảnh báo rơi vào receiver mặc định như thế nào?"
+        knowledge: "Hai chiều rủi ro khi thiết kế matcher thiếu chặt chẽ: matcher regex quá rộng (ví dụ thiếu phân biệt môi trường hoặc khớp chuỗi con không mong muốn) đẩy nhầm thông báo đánh thức on-call; ngược lại alert thiếu label bắt buộc (như thiếu team/severity) sẽ trượt qua mọi route con và rơi xuống receiver mặc định ở root (có thể bị bỏ qua hoặc làm ngập kênh chung)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xây dựng quy tắc định tuyến cho cảnh báo chưa được gắn nhãn team để không bỏ sót nhưng vẫn phát hiện lỗi cấu hình ra sao?"
+        knowledge: "Chiến lược fallback an toàn cho alert thiếu nhãn team: dùng matcher team='' (hoặc đặt receiver mặc định tại root) dẫn tới một kênh triage chung của platform/SRE kèm chú thích cảnh báo thiếu metadata để xử lý tạm thời và truy vết sửa alerting rule gốc, thay vì trỏ vào null/blackhole receiver gây mất sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sử dụng route con để kế thừa hoặc ghi đè group_by và các khoảng thời gian thông báo theo cách nào?"
+        knowledge: "Cơ chế kế thừa thuộc tính trong cây route: mọi route con mặc định thừa hưởng group_by, group_wait, group_interval, repeat_interval và mute/active time_intervals từ node cha gần nhất; khi một dịch vụ hoặc mức severity cần hành vi riêng, chỉ cần khai báo lại các trường đó tại route con (hoặc dùng group_by: ['...'] để tắt gom nhóm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt route không khớp và receiver gửi thất bại khi một cảnh báo không xuất hiện ở kênh đích như thế nào?"
+        knowledge: "Cô lập lỗi mất thông báo giữa bước định tuyến và bước vận chuyển: kiểm tra cảnh báo đang gắn vào receiver nào qua API/UI hoặc amtool alert + amtool config routes test; nếu đã vào đúng receiver nhưng không tới kênh ngoài thì kiểm tra log Alertmanager và metric alertmanager_notifications_failed_total để xác định lỗi HTTP/SMTP/TLS tại receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra hành vi định tuyến với nhiều bộ label giả lập trước khi đưa cấu hình mới vào production ra sao?"
+        knowledge: "Kiểm thử hồi quy cây route trước khi triển khai: sử dụng lệnh amtool config routes show để xem cấu trúc trực quan và amtool config routes test --config.file=... <label=value>... với bộ test case đại diện cho mọi môi trường, team, severity và trường hợp thiếu label để xác nhận kết quả receiver khớp đúng kỳ vọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Gom nhóm, khử trùng lặp và chu kỳ gửi thông báo"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn group_by dựa trên cách đội on-call nhận diện một sự cố chung như thế nào?"
+        knowledge: "Nguyên lý thiết kế group_by theo đơn vị ứng phó sự cố (blast-radius unit): gom các cảnh báo có khả năng xuất phát từ cùng một lỗi hạ tầng hoặc dịch vụ (thường gồm cluster, namespace/environment, service hoặc alertname) để on-call nhận một bản tóm tắt duy nhất thay vì hàng chục tin nhắn rời rạc khi một node hay microservice gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cân nhắc việc group_by theo alertname, service hoặc cluster để tránh trộn các sự cố độc lập với nhau ra sao?"
+        knowledge: "Đánh đổi độ mịn của group_by: nếu chỉ group_by theo cluster, lỗi của hai dịch vụ hoàn toàn độc lập thuộc hai team khác nhau có thể bị gộp chung; nếu thêm service và alertname (hoặc đặt route theo team trước rồi mới group_by theo cluster/service), từng nhóm sự cố tách bạch theo chủ sở hữu mà vẫn gom được nhiều instance cùng lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích hậu quả khi group_by chứa quá nhiều label có tính biến động hoặc quá ít label phân biệt sự cố như thế nào?"
+        knowledge: "Hai thái cực cấu hình group_by sai: đưa label biến động cao (như instance, pod, job_id) vào group_by làm vô hiệu hóa gom nhóm (mỗi Pod tạo một notification riêng); ngược lại đặt group_by quá ít label (hoặc rỗng) gộp các sự cố không liên quan vào một nhóm lớn gây khó theo dõi và che khuất cảnh báo mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định sự khác nhau giữa grouping và deduplication khi nhiều instance cùng gửi cảnh báo tương tự ra sao?"
+        knowledge: "Phân biệt hai cơ chế giảm nhiễu: Deduplication loại bỏ các bản sao giống hệt nhau của cùng một alert (cùng tập labels, thường do nhiều Prometheus HA replica cùng gửi); Grouping gom nhiều alert khác nhau (khác label như instance=pod-1 và instance=pod-2) nhưng chia sẻ chung tập group_by labels thành một thông báo tổng hợp duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng những thuộc tính nào của alert để đánh giá hai bản thông báo có cùng danh tính và có thể khử trùng lặp?"
+        knowledge: "Cơ sở khử trùng lặp trong Alertmanager: dựa hoàn toàn trên tập cặp key-value trong trường labels (không tính annotations hay startsAt/endsAt). Hai alert có tập labels y hệt nhau tạo ra cùng một fingerprint nên được gộp làm một thực thể duy nhất và chỉ gửi thông báo một lần theo trạng thái nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích tình huống hai Prometheus replica gửi cùng một cảnh báo nhưng label khác nhau khiến thông báo bị trùng ra sao?"
+        knowledge: "Lỗi cấu hình external_labels trong cặp Prometheus HA: nếu mỗi Prometheus replica gắn một giá trị replica label riêng (như prometheus_replica=prom-a vs prom-b) và không dùng alert_relabel_configs để xóa nhãn replica trước khi gửi tới Alertmanager, hai bản cảnh báo sẽ có tập labels khác nhau, tạo hai fingerprint riêng và bị gửi trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn group_wait để chờ các cảnh báo cùng sự cố xuất hiện mà không làm trễ phản ứng khẩn cấp như thế nào?"
+        knowledge: "Vai trò của group_wait: khoảng thời gian Alertmanager chờ kể từ lúc nhóm mới được tạo (có alert đầu tiên) trước khi gửi thông báo lần đầu để gom thêm các alert liên quan từ chu kỳ đánh giá tiếp theo. Cần đặt ngắn (10s-30s) cho cảnh báo khẩn cấp để bảo đảm tốc độ phản ứng, và có thể dài hơn cho cảnh báo tổng hợp ít gấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định group_interval phù hợp khi một nhóm cảnh báo đang hoạt động có thêm hoặc bớt thành viên ra sao?"
+        knowledge: "Cơ chế hoạt động của group_interval: là khoảng chờ tối thiểu giữa hai lần gửi thông báo cho một nhóm đã được gửi trước đó khi tập alert thành viên trong nhóm có sự thay đổi (thêm alert mới firing hoặc có alert resolved). Đặt quá ngắn gây spam cập nhật liên tục khi sự cố lan rộng; đặt hợp lý (thường 3m-5m) giúp cập nhật bối cảnh kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn chọn repeat_interval để nhắc lại một sự cố chưa xử lý mà không làm on-call bị quá tải thông báo như thế nào?"
+        knowledge: "Chức năng của repeat_interval: là chu kỳ gửi lại thông báo cho một nhóm cảnh báo đang tiếp tục firing dù không có thành viên nào thay đổi. Cần đặt theo mức độ nghiêm trọng và quy trình trực (ví dụ 1h-4h cho critical nếu kênh không có hệ thống acknowledge riêng như Slack, hoặc 12h-24h cho warning) và lưu ý repeat_interval luôn phải là bội số thực tế lớn hơn group_interval."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt tác động của group_wait, group_interval và repeat_interval lên lịch gửi của cùng một nhóm cảnh báo như thế nào?"
+        knowledge: "Trục thời gian ba bộ đếm của một notification group: group_wait chỉ áp dụng một lần duy nhất cho thông báo đầu tiên khi nhóm hình thành; group_interval điều tiết tần suất gửi khi có biến động thành viên (thêm mới hoặc resolved) trong nhóm; còn repeat_interval quy định khoảng thời gian nhắc lại khi nhóm không đổi trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn điều tra lý do alert đang firing nhưng chưa có thông báo dựa trên grouping, thời gian chờ và route như thế nào?"
+        knowledge: "Các điểm nghẽn thời gian thường gặp khi alert firing chưa gửi ngay: nhóm đang nằm trong cửa sổ group_wait hoặc vừa gửi một lần trước đó nên đang bị giữ bởi group_interval/repeat_interval; hoặc alert thuộc nhóm đã có sẵn bị silence/inhibit/mute_time_interval; kiểm tra trực tiếp trạng thái alert trên Alertmanager UI/API và so sánh với cấu hình route tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá rủi ro khi đặt group_wait quá dài cho cảnh báo mức nghiêm trọng cao như thế nào?"
+        knowledge: "Hệ lụy của group_wait quá dài (nhiều phút) trên route critical: làm chậm trực tiếp thời gian phát hiện sự cố (MTTD) và vượt ngân sách SLA ứng phó, đặc biệt nguy hiểm với lỗi mất kết nối diện rộng hoặc lỗi chỉ phát sinh trên một thực thể đơn lẻ (nhóm chỉ có 1 alert vẫn phải đợi hết group_wait mới phát tin)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế các khoảng gửi thông báo khác nhau cho cảnh báo critical và warning dựa trên SLO phản ứng ra sao?"
+        knowledge: "Phân tầng timing theo mức độ ưu tiên trên route con: nhánh critical đặt group_wait ngắn (10s-30s), group_interval vừa phải (2m-5m) và repeat_interval ngắn hơn (30m-2h) để bám sát SLO phản ứng nhanh; nhánh warning đặt group_wait lâu hơn (1m-5m), group_interval dài (10m-15m) và repeat_interval lớn (12h-24h) để ưu tiên gom nhóm giảm nhiễu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "resolve_timeout có vai trò gì khi nguồn cảnh báo không cung cấp endsAt, và bạn kiểm chứng hành vi đó ra sao?"
+        knowledge: "Cơ chế resolve_timeout (mặc định 5m trong global): chỉ có tác dụng khi client gửi alert qua API mà không đặt trường endsAt; nếu quá resolve_timeout mà nguồn không gửi lại cập nhật, Alertmanager tự chuyển alert sang resolved (lưu ý Prometheus hiện đại luôn đặt endsAt nên resolve_timeout không ghi đè endsAt của Prometheus). Kiểm chứng bằng cách gửi alert thử qua API có/không có endsAt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt việc gửi thông báo resolved với việc một cảnh báo biến mất khỏi nguồn dữ liệu như thế nào?"
+        knowledge: "Sự khác biệt giữa kết thúc bình thường và mất dữ liệu nguồn: thông báo resolved phát đi khi biểu thức rule trả về kết quả rỗng (điều kiện lỗi không còn đúng) và Prometheus gửi bản cập nhật kết thúc hoặc hết endsAt; ngược lại nếu exporter ngừng scrape (metric biến mất) mà rule không bắt case absent()/up==0, alert có thể tự resolved giả tạo dù dịch vụ thực tế đang chết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Những yêu cầu của quy trình ứng phó sự cố nào quyết định việc bật hoặc tắt send_resolved cho từng receiver?"
+        knowledge: "Cân nhắc bật/tắt send_resolved trên receiver: bật send_resolved=true cho hệ thống quản lý sự cố tự động đóng ticket (PagerDuty/Opsgenie) hoặc kênh Slack cần biết sự cố đã tự phục hồi; tắt send_resolved=false với email hoặc kênh thông báo nhiều nhiễu khi cảnh báo hay chập chờn để tránh tăng gấp đôi số lượng tin nhắn mà không giúp ích cho hành động xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ức chế cảnh báo (Inhibition)"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cơ chế inhibition và lý do nó khác hoàn toàn với việc xóa alerting rule như thế nào?"
+        knowledge: "Bản chất của inhibition (inhibit_rules): tạm thời chặn gửi thông báo cho các cảnh báo đích (target) chỉ khi có một cảnh báo nguồn (source) mức cao hơn đang cùng firing; cảnh báo đích vẫn được Prometheus đánh giá và hiển thị trong Alertmanager với trạng thái inhibited (khác với xóa rule làm mất hoàn toàn khả năng phát hiện lỗi độc lập khi không có lỗi nguồn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế inhibition rule để cảnh báo mất cả cluster ức chế các cảnh báo mất từng instance như thế nào?"
+        knowledge: "Mẫu inhibition phân tầng hạ tầng: đặt source_matchers khớp cảnh báo gốc phạm vi rộng (ví dụ alertname='ClusterDown' hoặc severity='critical'), target_matchers khớp cảnh báo hệ quả phạm vi hẹp (như alertname='InstanceDown', 'PodCrashLooping' hoặc severity='warning') và khai báo equal: ['cluster', 'environment'] để chỉ ức chế trong đúng cụm đang hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt source_matchers, target_matchers và equal trong một quy tắc inhibition như thế nào?"
+        knowledge: "Ba thành phần cấu thành một inhibit_rule: source_matchers xác định điều kiện của cảnh báo đang active đóng vai trò nguyên nhân gốc; target_matchers xác định các cảnh báo sẽ bị ẩn thông báo; equal liệt kê danh sách tên label bắt buộc phải có giá trị giống hệt nhau giữa cặp source và target để giới hạn phạm vi ức chế đúng ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn các label phải giống nhau giữa cảnh báo nguồn và đích để tránh ức chế sự cố không liên quan ra sao?"
+        knowledge: "Nguyên tắc chọn trường equal: phải chọn tập label định danh chung cho ranh giới ảnh hưởng thực tế giữa nguyên nhân và hệ quả (ví dụ cluster, region hoặc environment, service), tránh thiếu label môi trường khiến lỗi ở staging vô tình ức chế cảnh báo trên production, hoặc đưa label quá chi tiết không tồn tại trên cả hai phía."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích rủi ro khi các label được liệt kê trong equal đều vắng mặt trên cả cảnh báo nguồn và đích như thế nào?"
+        knowledge: "Hành vi đặc thù của equal trong Alertmanager: hai alert được coi là bằng nhau đối với một label trong equal nếu cả hai đều có cùng giá trị HOẶC cả hai đều không có label đó. Do vậy nếu thiếu nhãn equal trên cả source và target (ví dụ cả hai thiếu nhãn cluster), quy tắc có thể ức chế nhầm toàn cục xuyên ranh giới hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn ngăn việc inhibition vô tình ẩn cảnh báo critical khi chỉ muốn giảm cảnh báo warning ra sao?"
+        knowledge: "Ràng buộc bảo vệ cảnh báo nghiêm trọng trong target_matchers: luôn chỉ định tường minh mức độ ưu tiên thấp trong target_matchers (ví dụ severity='warning' hoặc severity!='critical') và kiểm tra source_matchers không tự khớp ngược vào chính các alert ngang cấp nếu không có chủ đích, bảo đảm không bao giờ ức chế mất tín hiệu critical độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý tình huống cảnh báo nguồn đã resolved nhưng cảnh báo đích vẫn firing và cần gửi lại thông báo như thế nào?"
+        knowledge: "Cơ chế tự giải phóng ức chế của Alertmanager: trạng thái inhibited được đánh giá động theo thời gian thực; ngay khi cảnh báo nguồn hết firing (resolved), điều kiện inhibition ngừng hiệu lực và cảnh báo đích còn firing sẽ tự động thoát khỏi trạng thái suppressed để được định tuyến gửi thông báo trong chu kỳ xử lý kế tiếp mà không cần can thiệp thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm thử inhibition rule bằng những bộ cảnh báo nguồn và đích nào để xác nhận đúng phạm vi ức chế?"
+        knowledge: "Bộ kịch bản kiểm thử đơn vị/tích hợp cho inhibit_rules: gửi cặp (source + target cùng nhãn equal) để xác nhận target bị suppressed; gửi cặp khác giá trị nhãn equal (khác cluster/env) để xác nhận không bị ức chế chéo; kiểm thử thiếu label equal; và kiểm thử giải phóng sau khi source chuyển sang resolved."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá lúc nào nên dùng inhibition thay vì grouping để giảm nhiễu cho một chuỗi lỗi phụ thuộc như thế nào?"
+        knowledge: "So sánh Grouping vs Inhibition cho chuỗi lỗi phụ thuộc: dùng Grouping khi các cảnh báo có cùng bản chất hoặc cùng một nhóm xử lý cần xem chung chi tiết trong một thông báo; dùng Inhibition khi một lỗi gốc mức cao làm hàng loạt cảnh báo khác (khác loại/khác team hoặc mức thấp hơn) trở nên dư thừa và hoàn toàn không cần kích hoạt thông báo riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tạm ẩn cảnh báo và khung giờ im lặng (Silence & Mute Time Intervals)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt silence, inhibition và mute time interval theo nguyên nhân và phạm vi không gửi thông báo như thế nào?"
+        knowledge: "Ba cơ chế tắt thông báo trong Alertmanager: Silence là thao tác tạm thời có thời hạn do con người/hệ thống tạo qua UI/API theo label matchers (dùng khi bảo trì/đang xử lý sự cố); Inhibition là luật tĩnh tắt cảnh báo hệ quả khi có cảnh báo gốc firing; Mute time interval là lịch định kỳ gắn trực tiếp vào route theo khung giờ/ngày cố định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tạo silence với matcher, thời hạn, người tạo và mô tả phù hợp cho một đợt bảo trì như thế nào?"
+        knowledge: "Thực hành tạo silence chuẩn vận hành: chỉ định thời gian bắt đầu/kết thúc sát khung cửa sổ bảo trì (startsAt/endsAt), bộ matchers tối thiểu nhưng đủ hẹp để khoanh đúng đối tượng bảo trì, ghi rõ trường createdBy (tên người/bot thực hiện) và comment chứa mã change request/ticket cùng lý do để thuận tiện kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định các label bắt buộc trong silence để không vô tình che khuất cảnh báo của dịch vụ khác ra sao?"
+        knowledge: "Quy tắc thu hẹp phạm vi matcher khi tạo silence: không chỉ lọc theo tên alertname chung chung hay chỉ một severity, mà luôn gắn kèm cặp định danh ngữ cảnh như environment, cluster, namespace, service hoặc instance đích để bảo đảm các dịch vụ khác chạy cùng Alertmanager vẫn cảnh báo bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế silence cho một cluster cụ thể khi nhiều môi trường dùng chung Alertmanager như thế nào?"
+        knowledge: "Kỹ thuật cô lập silence trong Alertmanager dùng chung (shared instance): bắt buộc đưa các label ranh giới hạ tầng (cluster='prod-ap-1', environment='production') vào danh sách matchers của silence, kiểm tra lại danh sách alert đang active khớp matcher trên UI hoặc qua amtool silence query trước khi xác nhận tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra vì sao một cảnh báo vẫn firing nhưng không được gửi do silence bằng những thông tin nào?"
+        knowledge: "Truy vết cảnh báo bị chặn bởi silence: kiểm tra trạng thái suppressedBy và danh sách silence ID trên Alertmanager UI/API (/api/v2/alerts) hoặc dùng amtool alert --silenced, sau đó tra cứu chi tiết silence tương ứng (matchers, startsAt/endsAt, createdBy, comment) để xác định nguyên nhân và người tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý silence hết hạn hoặc được kết thúc sớm để cảnh báo tiếp tục đến đúng người nhận ra sao?"
+        knowledge: "Hành vi sau khi expire silence: Alertmanager không xóa lịch sử silence mà đánh dấu trạng thái expired (giữ trong retention để audit); ngay khi silence hết hạn hoặc bị kết thúc sớm (expire qua UI/amtool), mọi alert vẫn đang firing thuộc phạm vi đó lập tức được đánh giá lại và gửi thông báo theo chu kỳ route bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng quy trình phê duyệt và rà soát silence nhằm tránh lạm dụng việc tắt cảnh báo kéo dài như thế nào?"
+        knowledge: "Quản trị vòng đời silence chống điểm mù giám sát: giới hạn thời lượng tối đa của silence thủ công, yêu cầu gắn ticket/change ID trong comment, gửi thông báo audit lên kênh chung khi có silence mới được tạo, định kỳ rà soát các silence kéo dài (hoặc cảnh báo qua metric alertmanager_silences{state='active'}) và xử lý triệt để rule gây nhiễu thay vì silence lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt silence tạo thủ công với lịch mute_time_intervals cho các khung giờ cố định như thế nào?"
+        knowledge: "So sánh Silence vs Time Intervals (mute_time_intervals / active_time_intervals): Silence mang tính thời vụ, tạo động qua API/UI và tự hết hạn, áp dụng cho mọi route khớp label; Time Intervals khai báo tĩnh trong file cấu hình alertmanager.yml gắn trực tiếp vào từng route cụ thể để lặp lại hàng ngày/tuần (như ngoài giờ hành chính hoặc khung backup cố định)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý múi giờ, ngày lễ và thay đổi giờ mùa hè khi cấu hình thời gian mute hoặc active time intervals như thế nào?"
+        knowledge: "Cấu hình location trong time_intervals: mặc định Alertmanager dùng UTC nên nếu không khai báo trường location (ví dụ 'Asia/Ho_Chi_Minh' hoặc IANA timezone chuẩn) sẽ bị lệch giờ địa phương hoặc sai khi đổi DST; ngoài ra time_intervals hỗ trợ định nghĩa theo days_of_month/months cho ngày lễ cố định nhưng không tự cập nhật ngày lễ âm lịch/biến động nếu không quản lý qua automation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế chính sách chỉ gửi cảnh báo ít nghiêm trọng trong giờ làm việc nhưng luôn gửi sự cố critical như thế nào?"
+        knowledge: "Tách nhánh mute/active time interval theo severity trên cây route: đặt route con cho severity='critical' không gắn mute_time_intervals để gửi 24/7; đặt route con cho severity='warning' gắn active_time_intervals (hoặc mute_time_intervals cho buổi tối và cuối tuần) kèm múi giờ rõ ràng, lưu ý kiểm tra trạng thái alert sau khung mute sẽ tự được gửi khi vào lại giờ làm việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá nguy cơ một silence dùng regex quá rộng khiến nhiều cảnh báo không liên quan cùng bị ẩn ra sao?"
+        knowledge: "Rủi ro của regex matcher cẩu thả trong silence (như '.*' hoặc thiếu neo/điều kiện phụ): Alertmanager khớp regex toàn chuỗi, nhưng một biểu thức quá rộng như service=~'.*api.*' có thể nuốt cả các service critical không thuộc đợt bảo trì; cần xem trước danh sách alert khớp khi tạo silence và ưu tiên exact match (=) bất cứ khi nào có thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Cấu hình Receiver và mẫu thông báo (Templates)"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn receiver email, Slack, webhook hoặc hệ thống trực sự cố dựa trên mức nghiêm trọng và nhu cầu xác nhận xử lý như thế nào?"
+        knowledge: "Ánh xạ kênh receiver theo yêu cầu phản ứng: hệ thống trực sự cố (PagerDuty, Opsgenie, VictorOps) dùng cho mức critical cần đánh thức on-call, luân phiên ca trực, xác nhận (acknowledge) và leo thang (escalation); Slack/Teams dùng cho cộng tác điều tra nhanh và cảnh báo mức warning; email dùng cho báo cáo tổng hợp ít gấp; webhook dùng tích hợp tự động hóa hoặc ticketing nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cách tách kênh thông báo thông tin, cảnh báo cần điều tra và cảnh báo đánh thức on-call như thế nào?"
+        knowledge: "Phân tầng kênh thông báo chống mỏi mệt cảnh báo: tách biệt rõ kênh paging (critical ảnh hưởng trực tiếp SLO/khách hàng -> đánh thức con người), kênh triage/chờ điều tra (warning/degraded -> gửi Slack nhóm trong giờ làm việc hoặc tạo ticket) và kênh informational/audit (thông báo deploy/mute/tự phục hồi -> không tạo tiếng ồn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình một receiver có nhiều đích nhận nhưng vẫn tránh việc cùng một người nhận lặp thông báo không cần thiết ra sao?"
+        knowledge: "Quản lý đa cấu hình trong một receiver và phân tách danh sách người nhận: hạn chế khai báo vừa gửi Slack cá nhân vừa gửi email cá nhân và PagerDuty cho cùng một người trên cùng mức severity; phân chia rõ vai trò từng kênh (ví dụ PagerDuty giữ việc paging cá nhân, Slack channel dùng làm nơi thảo luận nhóm) và tránh trùng lặp giữa các route có continue: true."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý URL webhook, token và thông tin xác thực của receiver để không lộ bí mật trong repository như thế nào?"
+        knowledge: "Bảo mật credential trong cấu hình Alertmanager: tuyệt đối không hardcode token, mật khẩu SMTP hay webhook URL nhạy cảm vào Git; thay vào đó sử dụng các trường *_file của Alertmanager (như api_url_file, bearer_token_file, password_file, slack_api_url_file) đọc từ Kubernetes Secret mount vào container hoặc render động bởi hệ thống quản lý bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra lỗi cấu hình URL, chứng chỉ TLS, proxy hoặc mạng khi Alertmanager không gọi được webhook như thế nào?"
+        knowledge: "Gỡ lỗi kết nối từ Alertmanager tới webhook đích: kiểm tra metric alertmanager_notifications_failed_total{integration='webhook'} và log chi tiết lỗi HTTP/TLS; kiểm tra thiết lập http_config (proxy_url, tls_config với ca_file/insecure_skip_verify), kiểm chứng khả năng phân giải DNS, tường lửa/NetworkPolicy chiều ra và thử gọi trực tiếp từ trong Pod bằng curl/httpie."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý giới hạn tốc độ và lỗi tạm thời của API kênh thông báo mà không để retry làm tăng nhiễu ra sao?"
+        knowledge: "Kiểm soát tải gửi tới API ngoài (Slack/Teams/PagerDuty): Alertmanager tự động retry theo exponential backoff với lỗi tạm thời (5xx/network/429) nhưng sẽ drop nếu quá hạn hoặc nghẽn hàng đợi; để tránh bị rate-limit, cần gom nhóm (grouping) chặt chẽ hơn, tăng group_interval/repeat_interval và tránh gửi thông báo quá chi tiết từng alert riêng lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế webhook receiver sao cho chịu được việc nhận lại thông báo mà không tạo sự cố hoặc ticket trùng như thế nào?"
+        knowledge: "Thiết kế webhook consumer đạt tính idempotent: dựa vào khóa nhóm bất biến từ payload Alertmanager (như groupKey, status và fingerprint của từng alert) để thực hiện upsert/cập nhật sự cố hiện có thay vì tạo mới mỗi lần Alertmanager gửi lại do repeat_interval, cập nhật thành viên nhóm hoặc retry mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá khả năng retry của Alertmanager và cơ chế xử lý trùng lặp của hệ thống nhận thông báo như thế nào?"
+        knowledge: "Phân tích đảm bảo gửi tin at-least-once của Alertmanager: khi gửi thất bại tạm thời hoặc trong quá trình HA failover/mạng chập chờn, Alertmanager có thể gửi lại cùng một notification; do đó phía hệ thống nhận (PagerDuty/Opsgenie hoặc custom webhook) bắt buộc phải sử dụng dedup_key/groupKey để hợp nhất trạng thái thay vì dựa vào giao vận exactly-once."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tạo thông báo chứa tiêu đề, mức nghiêm trọng, dịch vụ, môi trường, thời điểm và runbook URL như thế nào để on-call hành động nhanh?"
+        knowledge: "Cấu trúc thông điệp tối ưu khả năng phản ứng sự cố: hiển thị ngay ở tiêu đề các thông tin định vị (trạng thái FIRING/RESOLVED, mức severity, environment, service/alertname, số lượng alert trong nhóm); trong phần thân liệt kê tóm tắt nguyên nhân, danh sách thực thể ảnh hưởng, thời gian bắt đầu và liên kết trực tiếp tới runbook và dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quyết định trường nào cần đặt trong summary, description và annotation để template dễ bảo trì như thế nào?"
+        knowledge: "Chuẩn hóa quy ước annotations trong alerting rule: summary giữ ngắn gọn một dòng để làm tiêu đề/tóm tắt nhanh; description trình bày chi tiết ngữ cảnh lỗi, giá trị đo và ngưỡng; các siêu dữ liệu cấu trúc như runbook_url, dashboard_url tách ra thành annotation riêng để Go template của Alertmanager trích xuất thành nút bấm hoặc liên kết chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng Go template của Alertmanager để hiển thị common labels, group labels và danh sách alert thành viên như thế nào?"
+        knowledge: "Mô hình dữ liệu Data truyền vào Go template của Alertmanager: gồm .Status (firing/resolved), .Receiver, .GroupLabels (các nhãn dùng để gom nhóm), .CommonLabels / .CommonAnnotations (các giá trị giống nhau trên mọi alert trong nhóm) và mảng .Alerts (kèm .Alerts.Firing, .Alerts.Resolved) để duyệt vòng lặp range in chi tiết từng thành viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế template cho một nhóm có nhiều alert mà vẫn tránh thông báo quá dài hoặc thiếu bối cảnh như thế nào?"
+        knowledge: "Kỹ thuật trình bày nhóm lớn (high fan-out) trong Go template: đưa các trường chung (.CommonLabels, .CommonAnnotations) ra phần header một lần duy nhất thay vì lặp lại cho mỗi alert; bên trong vòng lặp chỉ in các label khác biệt (ví dụ instance/pod), giới hạn số lượng hiển thị (ví dụ tối đa 10 mục kèm đếm tổng số còn lại) để không vượt giới hạn ký tự của Slack/webhook."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xử lý trường hợp template tham chiếu một label hoặc annotation không tồn tại để nội dung thông báo vẫn có ích ra sao?"
+        knowledge: "Phòng thủ dữ liệu thiếu trong Go template: truy cập trực tiếp khóa không tồn tại trong map có thể trả về chuỗi rỗng hoặc gây rối định dạng; sử dụng cấu trúc điều kiện `{{ if .Annotations.runbook_url }}` hoặc hàm kiểm tra để chỉ render khối văn bản/liên kết khi giá trị có thật và cung cấp giá trị dự phòng rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra cách escape và định dạng Markdown, HTML hoặc JSON cho từng receiver để tránh lỗi hiển thị như thế nào?"
+        knowledge: "Xử lý an toàn cú pháp đích trong template: JSON payload cho webhook dễ vỡ nếu annotation chứa dấu ngoặc kép hoặc xuống dòng không được escape (dùng hàm tích hợp như `toJson` hoặc `reReplaceAll`); Slack sử dụng mrkdwn riêng (`<url|text>`), còn email cần chú ý HTML escaping (`html/template` vs `text/template`) để tránh hỏng layout hoặc chèn mã ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xây dựng liên kết từ thông báo tới dashboard, biểu đồ metric và runbook theo từng service như thế nào?"
+        knowledge: "Kỹ thuật sinh deep-link tự động trong alerting rule hoặc Alertmanager template: sử dụng biến nhãn ($labels.cluster, $labels.service, $labels.instance) kết hợp hàm `urlquery` để gắn tham số lọc trực tiếp vào URL Grafana dashboard hoặc Prometheus graph (generatorURL), giúp người trực mở ngay đúng biểu đồ sự cố chỉ với một cú nhấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định những dữ liệu nhạy cảm nào không được đưa vào label, annotation hoặc message template của cảnh báo?"
+        knowledge: "Nguyên tắc bảo mật thông tin trong dữ liệu cảnh báo: không đưa thông tin định danh cá nhân (PII như email, số điện thoại khách hàng), token xác thực, chuỗi kết nối DB/mật khẩu hoặc payload request thô vào label hay annotation vì thông báo sẽ được đẩy qua các kênh bên thứ ba (Slack, email, SaaS incident) và lưu trữ dài hạn trong lịch sử log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn phân biệt lỗi template rendering với lỗi kênh gửi nhận khi thông báo không đến đúng định dạng như thế nào?"
+        knowledge: "Cô lập lỗi render template và lỗi giao vận kênh nhận: lỗi cú pháp hoặc thực thi Go template thường được ghi rõ trong log Alertmanager ở bước notification pipeline (trước khi gọi HTTP/SMTP) hoặc làm vỡ định dạng JSON khiến webhook đích trả 400 Bad Request; kiểm thử tách biệt template bằng amtool template render trước khi kiểm tra kênh nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Triển khai sẵn sàng cao (High Availability & Clustering)"
+    questions:
+      - index: 0
+        question: "Bạn mô tả mô hình triển khai Alertmanager nhiều replica và cách các peer trao đổi trạng thái với nhau như thế nào?"
+        knowledge: "Kiến trúc High Availability không cần cơ sở dữ liệu ngoài của Alertmanager: nhiều replica độc lập hình thành một cluster ngang hàng sử dụng giao thức gossip (memberlist qua TCP/UDP cổng 9094 mặc định) để đồng bộ hai loại trạng thái chính là danh sách silences và nhật ký notification (nflog), không dùng cơ chế leader election cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những rủi ro sẵn sàng nào khiến bạn cấu hình Prometheus gửi alert đến tất cả replica Alertmanager thay vì chỉ một địa chỉ?"
+        knowledge: "Lý do không đặt Load Balancer che một địa chỉ duy nhất trước cụm Alertmanager: nếu Prometheus chỉ gửi tới một replica qua LB, khi replica đó hỏng hoặc mất gói giữa đường, cụm Alertmanager còn lại có thể không nhận được trạng thái firing mới nhất; cấu hình Prometheus liệt kê toàn bộ các replica (qua service discovery) bảo đảm mọi replica đều nhận bản sao độc lập và đồng bộ gossip bổ trợ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích cơ chế HA của Alertmanager hỗ trợ khử trùng lặp notification khi các replica cùng nhận alert ra sao?"
+        knowledge: "Cơ chế phân vai gửi tin có độ trễ lệch pha (staggered waiting) trong Alertmanager cluster: mỗi replica có vị trí thứ tự (position) trong mesh; replica 0 gửi thông báo ngay khi hết timer, còn replica 1, 2 chờ thêm một khoảng nhỏ (peer-timeout * position) và kiểm tra nflog đồng bộ qua gossip; nếu thấy replica trước đã ghi nhận gửi thành công thì các replica sau bỏ qua, tránh gửi trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá khả năng xuất hiện thông báo trùng trong giai đoạn phân vùng mạng hoặc cluster chưa hội tụ như thế nào?"
+        knowledge: "Giới hạn CAP của gossip clustering trong Alertmanager: cơ chế ưu tiên tính sẵn sàng (AP - Availability & Partition tolerance) thay vì nhất quán tuyệt đối; nếu xảy ra split-brain (hai replica không liên lạc được qua cổng cluster) hoặc độ trễ gossip vượt quá cửa sổ chờ giữa các peer, cả hai đều nghĩ mình cần gửi và sẽ phát sinh thông báo trùng (thà gửi trùng còn hơn bỏ sót sự cố)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn số replica và cách phân bố Alertmanager trên nhiều node hoặc zone để hạn chế điểm lỗi đơn ra sao?"
+        knowledge: "Quy hoạch triển khai HA Alertmanager: thường triển khai 3 replica (đủ dự phòng khi bảo trì 1 node vẫn còn 2 node duy trì HA) phân bổ đều qua các Availability Zone hoặc worker node khác nhau bằng PodAntiAffinity/topologySpreadConstraints và kèm PodDisruptionBudget để không bị tắt đồng thời nhiều replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định các cổng, kết nối peer và điều kiện khám phá thành viên cần bảo đảm khi tạo cụm Alertmanager như thế nào?"
+        knowledge: "Tham số mạng bắt buộc cho Alertmanager clustering: khai báo `--cluster.listen-address` (mặc định 0.0.0.0:9094, cả TCP và UDP cho memberlist gossip), chỉ định `--cluster.peer` trỏ tới danh sách các peer (hoặc headless Service DNS trong Kubernetes) và bảo đảm firewall/NetworkPolicy mở thông cổng 9094 giữa các Pod Alertmanager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn điều tra trường hợp các replica Alertmanager không nhìn thấy nhau dù mỗi replica vẫn đang chạy như thế nào?"
+        knowledge: "Chẩn đoán cụm Alertmanager bị cô lập peer (cluster size = 1): kiểm tra metric `alertmanager_cluster_members` trên từng replica, kiểm tra log khởi động với cờ `--cluster.peer` và phân giải DNS của headless Service, kiểm tra `--cluster.advertise-address` trong môi trường NAT/multi-host và xác minh cổng 9094 TCP/UDP không bị NetworkPolicy/firewall chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra điều gì xảy ra với silence và trạng thái notification khi một replica bị restart hoặc không còn kết nối với cluster?"
+        knowledge: "Cơ chế đồng bộ trạng thái khi node khởi động lại: khi một replica quay trở lại cluster gossip, các peer đang sống tự động đồng bộ lại bộ trạng thái silences và nflog hiện hành sang cho replica mới qua cơ chế full-state sync định kỳ; dữ liệu trên đĩa (`--storage.path`) cũng giúp giữ lại trạng thái cục bộ qua restart nếu cả cụm khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế lưu trữ dữ liệu và cấu hình Alertmanager để khởi động lại hoặc nâng cấp mà không mất kiểm soát vận hành ra sao?"
+        knowledge: "Lưu trữ bền vững và đồng nhất cấu hình trong HA cluster: gắn PersistentVolume cho `--storage.path` (lưu các snapshot nflog và silences) để bảo toàn trạng thái ngay cả khi toàn bộ replica khởi động lại cùng lúc; đồng thời bảo đảm tệp cấu hình alertmanager.yml và templates giống hệt nhau trên mọi replica (qua ConfigMap/Secret hoặc GitOps) vì Alertmanager không tự đồng bộ file cấu hình qua gossip."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phối hợp external labels của các Prometheus HA replica để tránh Alertmanager coi cùng một sự cố thành nhiều alert khác nhau như thế nào?"
+        knowledge: "Chuẩn hóa nhãn định danh từ cụm Prometheus HA: hai Prometheus replica cùng đánh giá chung bộ rule phải có `external_labels` giống nhau cho ngữ cảnh cụm/môi trường, còn nhãn phân biệt replica (ví dụ `prometheus_replica`) phải được loại bỏ bằng `alert_relabel_configs` trong phần `alerting` của Prometheus trước khi đẩy sang Alertmanager để giữ cùng fingerprint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm thử khả năng chuyển giao notification khi một replica Alertmanager đột ngột dừng hoạt động ra sao?"
+        knowledge: "Kịch bản diễn tập HA failover cho Alertmanager: tạo một alert firing và kiểm tra replica đứng đầu đang đảm nhận gửi, sau đó chủ động tắt (kill/scale down) replica đó trong lúc alert vẫn firing hoặc tiếp tục tạo biến động nhóm mới; quan sát log và metric `alertmanager_notifications_total` trên các replica còn lại để xác nhận thông báo vẫn được gửi đúng hạn và `alertmanager_cluster_members` cập nhật chuẩn xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Vận hành, kiểm thử, giám sát và quản trị Alertmanager"
+    questions:
+      - index: 0
+        question: "Bạn thiết lập kết nối và cấu hình alertmanager endpoints của Prometheus để gửi alert đúng đến cụm Alertmanager như thế nào?"
+        knowledge: "Cấu hình khối `alerting.alertmanagers` trong prometheus.yml: dùng `static_configs` hoặc service discovery (`kubernetes_sd_configs`, `dns_sd_configs`) để phát hiện toàn bộ IP/Port HTTP (9093) của từng replica Alertmanager (tránh trỏ qua một VIP/ClusterIP duy nhất che mất các replica), cấu hình `path_prefix` hoặc TLS/basic_auth nếu có và theo dõi trạng thái qua trang `/config` và metric của Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt lỗi Prometheus không gửi alert với lỗi Alertmanager đã nhận nhưng không định tuyến được như thế nào?"
+        knowledge: "Cô lập ranh giới giữa Prometheus và Alertmanager: kiểm tra trang `/alerts` của Prometheus và các metric `prometheus_notifications_dropped_total` / `prometheus_notifications_errors_total` để xem Prometheus có đẩy được tới Alertmanager không; sau đó kiểm tra `/api/v2/alerts` hoặc `amtool alert` xem Alertmanager đã lưu alert chưa, từ đó đối chiếu cấu hình route và log gửi receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng amtool hoặc API của Alertmanager để kiểm tra alerts, silences và trạng thái cluster như thế nào?"
+        knowledge: "Bộ lệnh vận hành CLI và HTTP API v2 của Alertmanager: dùng `amtool alert query` xem danh sách alert hiện tại (kèm `--silenced`, `--inhibited`), `amtool silence query/add/expire` quản lý silence, `amtool cluster show` kiểm tra thành viên cluster gossip, hoặc truy vấn trực tiếp các endpoint `/api/v2/status`, `/api/v2/alerts`, `/api/v2/silences` để tích hợp tự động hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra cấu hình YAML và template trước khi reload bằng những công cụ và bước xác nhận nào?"
+        knowledge: "Quy trình tiền kiểm (preflight) với `amtool check-config alertmanager.yml`: xác thực cú pháp YAML, kiểm tra tham chiếu tên receiver trong cây route, xác thực tính hợp lệ của file template đi kèm và time_intervals; kết hợp chạy `amtool config routes test` cho kịch bản định tuyến và `amtool template render` cho mẫu thông báo trước khi gửi tín hiệu reload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn triển khai cập nhật cấu hình receiver hoặc route và reload an toàn trên nhiều replica bằng quy trình nào?"
+        knowledge: "Quy trình reload không gián đoạn trên cụm Alertmanager: sau khi vượt qua `amtool check-config`, đồng bộ cấu hình mới tới tất cả replica (tránh trạng thái cấu hình lệch giữa các peer gây sai khác route/template khi failover), kích hoạt nạp lại nóng qua HTTP POST `/-/reload` (hoặc SIGHUP) và kiểm tra metric `alertmanager_config_last_reload_successful == 1` trên toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích log và metric của Alertmanager để phát hiện lỗi notification, độ trễ gửi và số alert đang được xử lý như thế nào?"
+        knowledge: "Bộ chỉ số quan sát nội tại của Alertmanager: theo dõi `alertmanager_alerts` (số alert active/suppressed), `alertmanager_notifications_total` và `alertmanager_notifications_failed_total` (phân theo `integration`) để phát hiện lỗi gửi kênh đích, `alertmanager_notification_latency_seconds` đo độ trễ gọi API ngoài, kết hợp đọc log mức warn/error để tìm nguyên nhân chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định cảnh báo giám sát chính Alertmanager hoặc đường gửi notification để nhận biết hệ thống cảnh báo bị hỏng như thế nào?"
+        knowledge: "Meta-monitoring cho chính hạ tầng cảnh báo: thiết lập rule giám sát `alertmanager_config_last_reload_successful == 0`, `alertmanager_cluster_members` thấp hơn số replica kỳ vọng, tỷ lệ `alertmanager_notifications_failed_total` tăng, `prometheus_notifications_errors_total > 0` và theo dõi sức khỏe kết nối giữa các thành phần độc lập với kênh cần bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng cảnh báo kiểm tra định kỳ kiểu watchdog để xác minh đầu-cuối từ Prometheus đến kênh trực sự cố ra sao?"
+        knowledge: "Mẫu Dead Man's Switch (Watchdog alert): cấu hình một alerting rule luôn đúng (`vector(1)`) trong Prometheus gửi liên tục tới Alertmanager qua một route riêng có `repeat_interval` ngắn đi tới dịch vụ giám sát heartbeat bên ngoài (như Healthchecks.io, Dead Man's Snitch hoặc PagerDuty heartbeat); nếu dịch vụ ngoài không nhận được tín hiệu đúng hạn, nó tự phát báo động mất kết nối pipeline cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức kiểm thử tổng hợp tạo firing, resolved, grouped, inhibited và silenced alert để kiểm chứng pipeline như thế nào?"
+        knowledge: "Kiểm thử tích hợp đầu-cuối (end-to-end) cho Alertmanager: sử dụng `amtool alert add` hoặc script gọi API `/api/v2/alerts` trong môi trường staging (hoặc gắn label test riêng) để đẩy các bộ dữ liệu giả lập kiểm chứng đủ vòng đời: gom nhóm nhiều alert chung group_by, kích hoạt inhibit_rule, khớp silence, kiểm tra render nội dung và xác nhận thông báo tới đúng sandbox receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn dùng các tiêu chí nào để đo tỷ lệ cảnh báo nhiễu, số lần đánh thức on-call và khả năng phát hiện sự cố thực tế?"
+        knowledge: "Chỉ số đánh giá chất lượng hệ thống cảnh báo (Alert Hygiene KPIs): tỷ lệ alert không cần hành động hoặc tự resolved nhanh (noise/flapping ratio), tổng số lần page ngoài giờ trên mỗi ca trực on-call, tỷ lệ sự cố thực tế bị bỏ sót không có cảnh báo (false negative) và thời gian trung bình từ lúc phát sinh đến khi on-call xác nhận xử lý (MTTA)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân tích một đợt alert storm sau sự cố cluster để điều chỉnh grouping, inhibition và routing mà không bỏ sót vấn đề gốc như thế nào?"
+        knowledge: "Quy trình hậu kiểm alert storm (Post-incident tuning): xuất toàn bộ lịch sử alert phát sinh trong khung thời gian sự cố, phân nhóm theo nguyên nhân gốc (root cause) vs hệ quả dây chuyền; bổ sung `inhibit_rules` chặn hệ quả khi có lỗi gốc rõ ràng, tinh chỉnh `group_by` để gom theo cụm/dịch vụ thay vì từng pod, và hạ độ ưu tiên hoặc tăng `for` cho các rule phụ thuộc trước khi chỉnh route."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lập quy trình điều tra khi cảnh báo critical đã firing nhưng không có ai nhận được thông báo theo thứ tự kiểm tra nào?"
+        knowledge: "Checklist chẩn đoán mất thông báo sự cố critical: (1) kiểm tra Prometheus `/alerts` xem rule có firing và có đẩy lỗi trong `prometheus_notifications_errors_total` không; (2) kiểm tra `amtool alert` xem Alertmanager đã nhận alert chưa; (3) kiểm tra alert có bị silence/inhibit/mute_time_interval chặn không; (4) kiểm tra `amtool config routes test` xem có rơi nhầm receiver/blackhole không; (5) kiểm tra log và metric lỗi của receiver đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định quyền truy cập cần bảo vệ trên giao diện, API và chức năng tạo silence để tránh thao tác trái phép như thế nào?"
+        knowledge: "Bảo mật lớp quản trị Alertmanager: Alertmanager không tích hợp RBAC phức tạp sẵn nên cần đặt sau reverse proxy xác thực (OIDC/SSO, mTLS hoặc Basic Auth qua `--web.config.file`), giới hạn quyền gọi POST/DELETE tới `/api/v2/silences` và `/-/reload` chỉ cho tài khoản vận hành được ủy quyền, và bật HTTPS cho kết nối giữa Prometheus và Alertmanager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế kiểm soát thay đổi qua Git và CI/CD cho cấu hình Alertmanager, bao gồm review, kiểm thử và rollback như thế nào?"
+        knowledge: "Quy trình GitOps/CI-CD cho alertmanager.yml và templates: lưu toàn bộ cấu hình trong Git có CODEOWNERS review theo từng team sở hữu route; pipeline CI chạy tự động `amtool check-config`, bộ test `amtool config routes test` và kiểm tra template; triển khai tự động kèm kiểm chứng `config_last_reload_successful` và có bước rollback nhanh về commit trước đó nếu reload lỗi hoặc định tuyến sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định tiêu chí nghiệm thu Alertmanager về độ tin cậy thông báo, giảm nhiễu, tính sẵn sàng và khả năng ứng phó sự cố như thế nào?"
+        knowledge: "Tiêu chí Production Readiness cho Alertmanager: độ tin cậy giao vận (cụm HA >=3 replica đồng bộ gossip không mất notification khi rớt 1 node, có meta-monitoring + watchdog hoạt động), hiệu quả giảm nhiễu (grouping/inhibition/mute được kiểm chứng giảm trùng và cảnh báo hệ quả), chất lượng thông báo (template chuẩn đủ ngữ cảnh/runbook, không lộ bí mật) và quy trình GitOps/rollback hoàn chỉnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []

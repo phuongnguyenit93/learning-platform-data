@@ -1,0 +1,466 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên lý xác thực bằng mật khẩu và Threat Model"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của mật khẩu trong xác thực danh tính và những giới hạn của việc chỉ dựa vào một bí mật do người dùng biết như thế nào?"
+        knowledge: "Vai trò của mật khẩu như yếu tố Knowledge (something you know) dễ triển khai phổ quát và không đòi hỏi phần cứng chuyên biệt; giới hạn cốt lõi gồm khả năng bị đoán, tái sử dụng qua nhiều dịch vụ, dễ đánh cắp qua phishing/keylogger và không chứng minh được quyền sở hữu thiết bị vật lý."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt xác thực bằng mật khẩu với việc lưu trữ, quản lý và khôi phục thông tin xác thực trong toàn bộ vòng đời tài khoản như thế nào?"
+        knowledge: "Phân tách hai mảng trong vòng đời credential: Verification (so khớp mật khẩu khi đăng nhập qua kênh an toàn và chống lạm dụng trực tuyến) so với Lifecycle Management (đăng ký, băm lưu trữ có salt, nâng cấp thuật toán, đổi mật khẩu, đặt lại khi quên và thu hồi khi rò rỉ) để tránh điểm yếu ở khâu quản lý phá vỡ lớp xác thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xây dựng threat model cho luồng đăng ký, đăng nhập, đổi mật khẩu, đặt lại mật khẩu và khôi phục tài khoản như thế nào?"
+        knowledge: "Phương pháp lập threat model theo từng bề mặt tấn công: liệt kê tài sản (mật khẩu, hash, reset token, phiên), ranh giới tin cậy (client, proxy, app server, DB, kênh email/SMS) và ánh xạ mối đe dọa đặc trưng cho từng luồng như account enumeration, brute force, credential stuffing, session hijacking, token leakage và social engineering."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt password authentication với passwordless authentication và xác định khi nào mật khẩu vẫn là một yếu tố cần được hỗ trợ như thế nào?"
+        knowledge: "So sánh mô hình dựa trên bí mật chia sẻ truyền qua mạng (password) với xác thực mật mã bất đối xứng hoặc token gắn thiết bị (passwordless như WebAuthn/passkey); đánh giá trường hợp vẫn cần mật khẩu làm phương án tương thích ngược, dự phòng khi mất thiết bị hoặc khi hệ sinh thái client chưa hỗ trợ passwordless."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn đánh giá rủi ro khi người dùng tái sử dụng cùng một mật khẩu trên nhiều dịch vụ và cách giảm thiểu credential stuffing như thế nào?"
+        knowledge: "Cơ chế khuếch đại rủi ro của password reuse (một vụ rò rỉ ở dịch vụ bên ngoài kéo theo xâm nhập hàng loạt ở dịch vụ khác) và các lớp phòng vệ trước credential stuffing: kiểm tra mật khẩu đã lộ khi tạo/đổi, bổ sung MFA, rate limiting theo IP/thiết bị/ASN và cảnh báo đăng nhập bất thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Chính sách mật khẩu, chuẩn hóa Unicode và kiểm tra mật khẩu bị lộ"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn chính sách mật khẩu dựa trên mức độ nhạy cảm của tài khoản, nguy cơ bị tấn công và trải nghiệm người dùng như thế nào?"
+        knowledge: "Nguyên tắc thiết kế chính sách mật khẩu theo rủi ro (như NIST SP 800-63B): cân bằng giữa chi phí đoán/tấn công (độ dài, chặn mật khẩu yếu) và gánh nặng nhận thức của người dùng để tránh ép buộc quy tắc phức tạp phản tác dụng khiến họ ghi chép ra ngoài hoặc đặt theo mẫu dễ đoán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định độ dài tối thiểu và tối đa của mật khẩu dựa trên khả năng chống đoán và giới hạn kỹ thuật của hệ thống như thế nào?"
+        knowledge: "Cơ sở chọn ngưỡng độ dài: tối thiểu đủ lớn (thường tối thiểu 8–12 ký tự tùy có MFA hay không) để tạo không gian tìm kiếm chống brute force; tối đa đủ rộng (ví dụ 64–128 ký tự trở lên) để hỗ trợ passphrase và password manager trong khi vẫn chặn payload quá lớn gây cạn kiệt CPU/RAM khi băm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn so sánh hiệu quả của mật khẩu dài, khó đoán với các quy tắc bắt buộc phối hợp chữ hoa, chữ số và ký tự đặc biệt như thế nào?"
+        knowledge: "Lý thuyết entropy thực tế so với composition rules: quy tắc ép chữ hoa/số/ký tự đặc biệt thường dẫn đến mẫu dự đoán được (ví dụ viết hoa chữ đầu, thêm 1 hoặc ! cuối chuỗi), trong khi độ dài lớn làm tăng hàm mũ không gian tìm kiếm và hiệu quả hơn trước cả tấn công từ điển lẫn brute force."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế chính sách cho phép passphrase dài, khoảng trắng và ký tự Unicode mà vẫn bảo đảm các hệ thống xử lý nhất quán như thế nào?"
+        knowledge: "Yêu cầu chấp nhận đầy đủ ký tự in được (ASCII kể cả khoảng trắng và Unicode) nhằm khuyến khích passphrase dễ nhớ có entropy cao; tránh lọc bỏ hoặc từ chối vô lý ký tự đặc biệt/khoảng trắng ở cả client lẫn backend và xử lý nhất quán mã hóa UTF-8 xuyên suốt pipeline xác thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xử lý chuẩn hóa Unicode và quy tắc so sánh mật khẩu để cùng một mật khẩu không bị diễn giải khác nhau giữa các thành phần như thế nào?"
+        knowledge: "Vấn đề tương đương chuẩn Unicode (cùng ký tự có dấu có thể biểu diễn bằng NFC dựng sẵn hoặc NFD tổ hợp dẫn đến byte sequence và hash khác nhau); áp dụng nhất quán một dạng chuẩn hóa (thường NFC hoặc NFKC theo khuyến nghị NIST) trên chuỗi UTF-8 trước khi băm và xác minh ở mọi điểm nhập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn giới hạn kích thước đầu vào mật khẩu để tránh từ chối mật khẩu hợp lệ nhưng vẫn ngăn request tiêu tốn tài nguyên quá mức như thế nào?"
+        knowledge: "Thiết lập trần độ dài hợp lý ở lớp tiếp nhận (ví dụ 64–256 ký tự hoặc giới hạn byte tương ứng) kèm từ chối rõ ràng bằng lỗi validation thay vì xử lý chuỗi khổng lồ đưa vào thuật toán KDF, giúp vừa hỗ trợ passphrase dài vừa ngăn tấn công DoS bằng payload mật khẩu cực dài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn giải thích vì sao không nên âm thầm cắt ngắn mật khẩu trước khi xác minh hoặc băm như thế nào?"
+        knowledge: "Rủi ro của silent truncation (như giới hạn 72 byte của bcrypt hoặc cắt chuỗi ngầm): người dùng tưởng phần đuôi dài tăng bảo mật nhưng thực tế bị bỏ qua khi so khớp, gây hiểu nhầm độ mạnh thực sự và có thể tạo lỗ hổng xác thực sai lệch giữa các phiên bản thư viện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thiết kế chính sách chặn mật khẩu phổ biến, dễ đoán hoặc đã xuất hiện trong các bộ dữ liệu rò rỉ như thế nào?"
+        knowledge: "Cơ chế Password Denylist/Blocklist: đối chiếu mật khẩu mới với danh sách mật khẩu phổ biến, chuỗi lặp/tuần tự, thông tin ngữ cảnh tài khoản (username, email, tên dịch vụ) và cơ sở dữ liệu mật khẩu rò rỉ trước khi chấp nhận tạo hoặc đổi mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn đánh giá việc kiểm tra mật khẩu bị lộ qua dịch vụ bên ngoài và bảo vệ quyền riêng tư của người dùng trong quá trình kiểm tra như thế nào?"
+        knowledge: "Kỹ thuật kiểm tra breach password bảo toàn riêng tư: tuyệt đối không gửi mật khẩu thô hoặc toàn bộ hash qua mạng tới bên thứ ba; sử dụng mô hình k-anonymity (chỉ gửi tiền tố hash ngắn và đối chiếu hậu tố cục bộ) hoặc đồng bộ bộ lọc/cơ sở dữ liệu nội bộ để tránh lộ bí mật người dùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xác định khi nào nên yêu cầu người dùng đổi mật khẩu và vì sao không nên bắt buộc đổi định kỳ nếu không có dấu hiệu rủi ro như thế nào?"
+        knowledge: "Chuyển dịch từ forced periodic rotation sang event-driven rotation: bắt buộc đổi mật khẩu định kỳ khiến người dùng chọn mật khẩu tăng dần theo chu kỳ dễ đoán; chỉ buộc đổi khi có bằng chứng hoặc nghi ngờ lộ lọt credential, phát hiện mật khẩu thuộc breach list hoặc thay đổi quyền nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn cho phép password manager, autofill và paste mật khẩu trong biểu mẫu xác thực mà vẫn duy trì bảo vệ chống tấn công như thế nào?"
+        knowledge: "Hỗ trợ trình quản lý mật khẩu để nâng cao chất lượng mật khẩu thực tế: không vô hiệu hóa thao tác paste, sử dụng thuộc tính chuẩn (như autocomplete=current-password/new-password) cho autofill, đồng thời phòng thủ đánh cắp credential bằng HTTPS, CSP và chống clickjacking/XSS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn thiết kế phản hồi về độ mạnh mật khẩu để hướng dẫn người dùng mà không tiết lộ quá nhiều chi tiết cho kẻ tấn công như thế nào?"
+        knowledge: "Nguyên tắc Password Strength Feedback (ước lượng dựa trên entropy/zxcvbn thay vì đếm ký tự cơ học): hiển thị gợi ý cải thiện rõ ràng ở pha đăng ký/đổi mật khẩu, đồng thời không dùng thông báo lỗi chi tiết để lộ trạng thái tài khoản hoặc kết cấu mật khẩu hiện tại trong pha đăng nhập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn xử lý việc người dùng chọn lại mật khẩu cũ hoặc mật khẩu đã bị lộ bằng chính sách nào?"
+        knowledge: "Chính sách chặn tái sử dụng mật khẩu đã lộ hoặc mật khẩu gần đây: kết hợp kiểm tra breach denylist, đối chiếu với lịch sử hash mật khẩu cũ (password history) khi bắt buộc reset do sự cố, và tách biệt rõ ngưỡng lịch sử để không làm người dùng lách bằng thay đổi nhỏ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn phân biệt mật khẩu người dùng tự chọn với mật khẩu tạm thời do hệ thống cấp và kiểm soát việc sử dụng lần đầu như thế nào?"
+        knowledge: "Kiểm soát Temporary Password / Onboarding Secret: sinh ngẫu nhiên từ CSPRNG với độ entropy cao, giới hạn thời hạn ngắn, truyền qua kênh tách biệt an toàn, chỉ dùng một lần và ép buộc người dùng đặt mật khẩu mới ngay sau lần đăng nhập đầu tiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Nguyên lý Password Hashing, thuật toán băm và Salt"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao mật khẩu phải được băm bằng password hashing function chuyên dụng thay vì lưu plaintext hoặc mã hóa có thể giải ngược như thế nào?"
+        knowledge: "Nguyên lý xác minh không cần lưu bí mật gốc: hàm băm một chiều chuyên dụng đảm bảo ngay cả quản trị viên hay kẻ chiếm được DB cũng không thể khôi phục trực tiếp mật khẩu; trái lại mã hóa hai chiều tạo điểm thất bại đơn nếu khóa giải mã bị lộ kèm dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt hash mật khẩu với hash thông thường dùng cho checksum hoặc kiểm tra toàn vẹn dữ liệu như thế nào?"
+        knowledge: "Sự khác biệt về mục tiêu thiết kế: hash toàn vẹn (SHA-256, BLAKE2) tối ưu cho tốc độ thực thi rất cao nên dễ bị crack hàng tỷ lần/giây bằng GPU/ASIC; password hash (KDF) cố tình làm chậm và tiêu tốn bộ nhớ/CPU có kiểm soát để nâng chi phí tấn công offline."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn so sánh Argon2id, scrypt, bcrypt và PBKDF2 theo khả năng chống tấn công offline, yêu cầu tài nguyên và mức độ hỗ trợ triển khai như thế nào?"
+        knowledge: "Tiêu chí so sánh 4 thuật toán KDF chuẩn: Argon2id (memory-hard + kháng side-channel, khuyến nghị hàng đầu), scrypt (memory-hard mạnh nhưng ít linh hoạt tham số hơn Argon2id), bcrypt (tốt hơn PBKDF2 trước GPU nhưng không memory-hard cao và giới hạn 72 byte), PBKDF2 (chỉ CPU-bound, yếu trước GPU/ASIC nhưng phổ biến cho yêu cầu tuân thủ cũ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn lựa chọn tham số memory cost, time cost và parallelism cho Argon2id dựa trên phần cứng, tải xác thực và ngân sách độ trễ như thế nào?"
+        knowledge: "Cách tinh chỉnh bộ ba tham số Argon2id: ưu tiên tăng memory cost (ví dụ hàng chục MB) trong giới hạn RAM khả dụng cho đồng thời nhiều lượt đăng nhập, chọn parallelism phù hợp số luồng xử lý, sau đó điều chỉnh time cost/iterations để đạt thời gian xác minh mục tiêu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xác định work factor phù hợp cho password hashing bằng benchmark trên môi trường triển khai thực tế như thế nào?"
+        knowledge: "Phương pháp benchmark thực nghiệm: đo thời gian băm và mức sử dụng RAM/CPU ngay trên cấu hình hạ tầng production (hoặc tương đương) dưới tải đồng thời dự kiến, từ đó chọn work factor cao nhất còn nằm trong ngân sách độ trễ chấp nhận được (thường vài trăm ms)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn cân bằng chi phí tính toán và bộ nhớ của password hashing để làm chậm tấn công offline mà không gây quá tải dịch vụ xác thực như thế nào?"
+        knowledge: "Bài toán đánh đổi giữa Offline Brute-Force Resistance và Online Availability: tính toán mức tải đồng thời tối đa (concurrent logins x memory per hash) để ngăn OOM hoặc nghẽn CPU trên auth server, kết hợp giới hạn concurrency và rate limiting ở biên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn tạo salt ngẫu nhiên, duy nhất cho từng mật khẩu bằng nguồn sinh số ngẫu nhiên an toàn và quản lý salt cùng hash như thế nào?"
+        knowledge: "Thực hành chuẩn với Salt: dùng CSPRNG của hệ điều hành tạo salt đủ dài (tối thiểu 16 byte / 128 bit) riêng cho mỗi lần tạo hoặc đổi mật khẩu, lưu salt trực tiếp cùng chuỗi hash (hoặc trong định dạng tự mô tả) để truy xuất khi xác minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn giải thích vì sao salt không cần giữ bí mật nhưng vẫn phải độc lập và đủ ngẫu nhiên cho từng bản ghi mật khẩu như thế nào?"
+        knowledge: "Cơ chế bảo vệ của Salt công khai: mục đích của salt không phải che giấu như khóa bí mật mà là cá nhân hóa hàm băm cho từng bản ghi, vô hiệu hóa rainbow table dựng sẵn và ngăn kẻ tấn công phát hiện các tài khoản dùng cùng mật khẩu hay crack song song một lần cho nhiều user."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Pepper, Algorithm Agility và nâng cấp Hash (Rehash-on-Login)"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt salt với pepper và xác định khi nào hệ thống cần thêm pepper để tăng lớp bảo vệ như thế nào?"
+        knowledge: "Khác biệt giữa Salt (giá trị công khai lưu cùng hash trong DB để chống precomputation/trùng lặp) và Pepper (bí mật cấp ứng dụng không lưu trong DB, thường áp dụng qua HMAC/keyed KDF); pepper hữu ích khi muốn bảo vệ thêm trước rủi ro chỉ lộ bản sao DB hoặc SQL injection đọc bảng user."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lưu trữ và bảo vệ pepper tách khỏi cơ sở dữ liệu mật khẩu bằng secret manager hoặc HSM như thế nào?"
+        knowledge: "Nguyên tắc tách biệt vùng tin cậy cho Pepper: lưu trong Secret Manager, KMS hoặc HSM (hoặc biến môi trường cô lập quyền truy cập) thay vì cùng DB hay source code; nếu có thể, thực hiện bước HMAC/key derivation bằng HSM để giá trị pepper không bao giờ rời khỏi vùng an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế quy trình luân chuyển pepper khi thay đổi khóa mà không làm mất khả năng xác minh các mật khẩu đã lưu như thế nào?"
+        knowledge: "Cơ chế Pepper Versioning/Rotation: gắn định danh phiên bản khóa (pepper_version/key_id) với mỗi bản ghi hash, giữ các phiên bản pepper cũ ở chế độ chỉ đọc để xác minh khi đăng nhập và rehash sang phiên bản pepper mới (hoặc bọc lớp ngoài bằng khóa mới theo kiểu envelope)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn lựa chọn định dạng lưu password hash có chứa thuật toán, salt và tham số để hỗ trợ nâng cấp thuật toán về sau như thế nào?"
+        knowledge: "Thiết kế Self-Describing Hash Format (như chuẩn PHC string format): mã hóa rõ tên thuật toán, phiên bản, các cost parameters, salt và digest vào cùng chuỗi lưu trữ, giúp hệ thống nhận biết chính xác cách xác minh từng bản ghi mà không phụ thuộc cấu hình cứng toàn cục."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế cơ chế algorithm agility để nâng cấp password hashing khi tiêu chuẩn hoặc năng lực phần cứng thay đổi như thế nào?"
+        knowledge: "Nguyên lý Algorithm Agility: tách biệt cấu hình thuật toán/tham số mục tiêu (current policy) khỏi hàm xác minh đa phiên bản (legacy + modern verifiers), cho phép nâng dần chuẩn băm hoặc di chuyển giữa các thuật toán mà không làm gián đoạn đăng nhập của người dùng hiện hữu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn triển khai rehash-on-login để nâng cấp hash cũ sau khi người dùng xác thực thành công mà không cần đặt lại toàn bộ mật khẩu như thế nào?"
+        knowledge: "Luồng Rehash-on-Login: kiểm tra mật khẩu người dùng nhập vào bằng thuật toán/tham số ghi trong bản ghi cũ; chỉ khi xác minh thành công (lúc hệ thống có sẵn plaintext tạm thời trong bộ nhớ) mới kiểm tra xem hash có lỗi thời không để băm lại theo chuẩn mới và cập nhật DB."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xử lý tài khoản có hash theo thuật toán yếu hoặc tham số cũ nhưng người dùng chưa đăng nhập lại trong thời gian dài như thế nào?"
+        knowledge: "Chiến lược xử lý tài khoản ngủ đông (Dormant/Legacy Hashes): không thể rehash trực tiếp nếu không có mật khẩu gốc, nên có thể bọc lớp hash yếu bằng KDF mạnh hơn (hash wrapping/pre-hashing migration), đặt cờ buộc reset mật khẩu trước lần dùng tiếp theo nếu thuật toán cũ quá yếu, hoặc vô hiệu hóa sau ngưỡng thời gian."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn đánh giá rủi ro khi dùng cùng salt cho nhiều tài khoản hoặc dùng salt cố định trong toàn hệ thống như thế nào?"
+        knowledge: "Hậu quả của static/shared salt: biến toàn bộ DB thành mục tiêu của một bảng tra cứu chung cho salt đó, làm lộ ngay các tài khoản có mật khẩu giống nhau thông qua hash trùng lặp và cho phép kẻ tấn công bẻ khóa đồng loạt nhiều tài khoản với chi phí chỉ bằng một lần thử."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Chống thuật toán yếu, xác minh an toàn và bảo vệ Hash"
+    questions:
+      - index: 0
+        question: "Vì sao MD5, SHA-1 hoặc SHA-256 đơn lẻ không phù hợp để lưu mật khẩu dù chúng hữu ích cho checksum và kiểm tra tính toàn vẹn?"
+        knowledge: "Phân tích lỗ hổng của fast cryptographic hash với mật khẩu: thiết kế tốc độ cực cao trên phần cứng song song (GPU/FPGA/ASIC) khiến hàng tỷ mật khẩu có thể bị thử mỗi giây khi DB bị lộ, đồng thời thiếu tham số điều chỉnh độ trễ và độ khó bộ nhớ như KDF chuyên dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sử dụng thư viện password hashing đã được kiểm chứng và tránh tự triển khai thuật toán băm mật khẩu như thế nào?"
+        knowledge: "Nguyên tắc không tự viết mật mã (Don't roll your own crypto): ưu tiên dùng thư viện chuẩn được cộng đồng kiểm toán rộng rãi của ngôn ngữ/hệ điều hành hỗ trợ Argon2id/scrypt/bcrypt, kiểm tra cấu hình mặc định an toàn và theo dõi cập nhật vá lỗi side-channel."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế quy trình xác minh hash để so sánh an toàn, hạn chế rò rỉ thông tin qua timing và xử lý lỗi định dạng như thế nào?"
+        knowledge: "Thực hành xác minh hash an toàn: dùng hàm so sánh constant-time (hằng thời gian) khi đối chiếu byte digest, xử lý ngoại lệ định dạng hash hỏng một cách nhất quán như sai mật khẩu để tránh crash hoặc phân biệt lỗi, và xóa/giải phóng biến chứa mật khẩu gốc sớm nhất có thể."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kiểm soát tài nguyên CPU và bộ nhớ của password hashing để chống việc endpoint đăng nhập bị lợi dụng gây từ chối dịch vụ như thế nào?"
+        knowledge: "Phòng chống Asymmetric DoS trên endpoint đăng nhập: giới hạn kích thước đầu vào mật khẩu, áp đặt rate limit trước khi gọi KDF, giới hạn số tác vụ hashing đồng thời (concurrency/worker pool semaphore) và cách ly tài nguyên để lượt đăng nhập không làm sập toàn bộ dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn bảo vệ password hash trong cơ sở dữ liệu, backup, bản sao phân tích và môi trường staging khỏi truy cập không cần thiết như thế nào?"
+        knowledge: "Bảo vệ dữ liệu hash ở tầng lưu trữ (Defense in Depth): phân quyền tối thiểu bảng credential, mã hóa DB và bản backup (encryption at rest + quản lý khóa riêng), tuyệt đối không sao chép password hash thật sang môi trường dev/staging/analytics (ẩn hoặc thay thế bằng dữ liệu giả)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định những dữ liệu xác thực nào tuyệt đối không được ghi vào application log, audit log, trace hoặc error report như thế nào?"
+        knowledge: "Quy tắc Data Redaction cho luồng xác thực: phân loại và lọc bỏ hoàn toàn mật khẩu thô, password hash, salt/pepper, reset token, session ID và Authorization header khỏi HTTP access log, structured application log, APM trace, stack trace và crash report."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Bảo vệ luồng đăng nhập, chống Enumeration, Brute Force và Credential Stuffing"
+    questions:
+      - index: 0
+        question: "Bạn mô tả trình tự xử lý một lần đăng nhập từ nhận identifier và password đến kiểm tra hash, phát hành session hoặc token như thế nào?"
+        knowledge: "Kiến trúc tuần tự luồng đăng nhập an toàn: nhận payload qua TLS, kiểm tra định dạng/kích thước input và rate limit, chuẩn hóa identifier/Unicode mật khẩu, tra cứu tài khoản (hoặc chạy dummy hash nếu không tồn tại), xác minh hash constant-time, kiểm tra trạng thái tài khoản/MFA/rehash, tạo phiên mới chống fixation và ghi audit log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế thông báo lỗi đăng nhập thống nhất để tránh tiết lộ tài khoản có tồn tại, đang bị khóa hoặc có mật khẩu sai như thế nào?"
+        knowledge: "Nguyên tắc Generic Error Responses: trả về thông điệp và mã trạng thái HTTP giống hệt nhau (ví dụ thông tin đăng nhập không hợp lệ) cho các trường hợp sai username, sai mật khẩu hoặc tài khoản bị khóa tạm, chỉ hướng dẫn chi tiết qua kênh liên hệ ngoài luồng nếu cần."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn ngăn username hoặc email enumeration qua nội dung response, status code, thời gian phản hồi và luồng đăng nhập như thế nào?"
+        knowledge: "Kiểm soát mọi kênh rò rỉ Account Enumeration: đồng nhất cấu trúc JSON/HTML, HTTP status code, header, redirect path và thời gian xử lý trên toàn bộ các điểm tiếp xúc (đăng nhập, đăng ký, quên mật khẩu, kiểm tra availability) để không phân biệt được tài khoản tồn tại hay không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn đánh giá side channel timing có thể tiết lộ trạng thái tài khoản hoặc kết quả xác minh mật khẩu, đồng thời dùng dummy hash hoặc kỹ thuật phù hợp để giảm thiểu như thế nào?"
+        knowledge: "Cơ chế giảm thiểu Timing Side-Channel: nếu bỏ qua bước KDF khi không tìm thấy user, thời gian phản hồi chênh lệch hàng trăm ms sẽ làm lộ sự tồn tại của tài khoản; khắc phục bằng cách luôn thực hiện một phép băm giả (dummy hash verification) với cùng thuật toán/work factor trước khi trả lỗi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế rate limiting theo tài khoản, địa chỉ nguồn, thiết bị hoặc tín hiệu rủi ro để hạn chế brute force như thế nào?"
+        knowledge: "Chiến lược Rate Limiting đa tầng: kết hợp bộ đếm trượt (sliding window/token bucket) theo nhiều chiều khóa như cặp IP+tài khoản, riêng tài khoản, riêng IP/subnet và device fingerprint/session, đồng thời tin cậy đúng header IP từ reverse proxy đã xác thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt rate limiting, progressive delay, temporary lockout và permanent lockout về hiệu quả bảo vệ và nguy cơ gây DoS như thế nào?"
+        knowledge: "Đánh đổi giữa khả năng chặn dò mật khẩu và nguy cơ tự khóa người dùng (Self-DoS): rate limiting/progressive delay làm chậm tốc độ thử mà vẫn cho người dùng thật đăng nhập được; temporary lockout chặn cứng ngắn hạn; permanent lockout tạo rủi ro DoS cao nếu kẻ tấn công cố ý nhập sai hàng loạt tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn lựa chọn ngưỡng và thời gian khóa tài khoản sao cho hạn chế password guessing mà không để kẻ tấn công khóa tài khoản người dùng hợp lệ như thế nào?"
+        knowledge: "Thiết kế khóa có kiểm soát: thay vì khóa toàn bộ tài khoản từ mọi nơi chỉ sau vài lần sai, ưu tiên khóa cục bộ theo cặp (account, IP/device) hoặc áp dụng exponential backoff ngắn hạn kết hợp bước xác minh bổ sung/CAPTCHA khi vượt ngưỡng để người dùng thật vẫn tiếp cận được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xử lý tấn công phân tán dùng nhiều địa chỉ IP hoặc nhiều tài khoản để né giới hạn đăng nhập như thế nào?"
+        knowledge: "Phòng vệ trước Distributed Attacks (botnet/proxy xoay vòng IP): vượt ra ngoài rate limit theo từng IP đơn lẻ bằng cách tổng hợp tín hiệu theo dải IP/ASN, danh tiếng IP, TLS/browser fingerprint, hành vi tương tác và giới hạn tốc độ theo từng tài khoản đích hoặc toàn hệ thống."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn phát hiện credential stuffing bằng cách kết hợp tỷ lệ thất bại, thiết bị, nguồn truy cập và mẫu hành vi đăng nhập như thế nào?"
+        knowledge: "Dấu hiệu nhận diện Credential Stuffing: tỷ lệ lỗi đăng nhập tăng đột biến trên nhiều tài khoản khác nhau từ các nguồn hạ tầng đám mây/proxy ẩn danh, mật độ cao yêu cầu tự động bỏ qua bước tải giao diện thông thường và xuất hiện tỷ lệ thành công bất thường từ thiết bị lạ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn phân biệt password spraying với brute force nhắm vào một tài khoản và thiết kế cơ chế phát hiện phù hợp như thế nào?"
+        knowledge: "So sánh mô hình phát hiện: Brute Force tập trung nhiều mật khẩu vào một/ít tài khoản (phát hiện qua counter theo account), trong khi Password Spraying thử rất ít mật khẩu phổ biến trên hàng nghìn tài khoản (né ngưỡng từng user nên phải phát hiện qua tương quan tổng số user thất bại từ cùng nguồn/dải thời gian)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sử dụng CAPTCHA hoặc challenge bổ sung trong luồng đăng nhập theo tín hiệu rủi ro mà không biến chúng thành lớp bảo vệ duy nhất như thế nào?"
+        knowledge: "Vai trò lớp đệm của Adaptive Challenge (CAPTCHA/Proof-of-Work/Email challenge): chỉ đóng vai trò lọc bot khi điểm rủi ro tăng cao nhằm giảm tải KDF và chặn tự động hóa, luôn đi kèm rate limit server-side và mật khẩu/MFA mạnh vì CAPTCHA có thể bị vượt bởi dịch vụ giải thuê hoặc AI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn bảo vệ endpoint đăng nhập trước request flooding và chi phí tính toán lớn từ password hashing như thế nào?"
+        knowledge: "Kiến trúc chống cạn kiệt tài nguyên tại /login: lọc bot và áp đặt rate limit ở tầng biên (WAF/API Gateway) trước khi đi vào logic ứng dụng, kiểm tra ràng buộc đầu vào nhanh trước khi cấp phát bộ nhớ KDF, và giới hạn hàng đợi/concurrency cho worker thực hiện password hashing."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn tổ chức thứ tự kiểm tra input, tra cứu tài khoản và xác minh hash để giảm lãng phí tài nguyên mà vẫn hạn chế account enumeration như thế nào?"
+        knowledge: "Thiết kế trình tự kiểm tra tối ưu: kiểm tra cú pháp/độ dài input và rate limit trước (từ chối sớm mọi input không hợp lệ trước khi tra DB hay băm); sau bước tra cứu DB mới chạy KDF (kể cả dummy hash khi user không tồn tại) để giữ thời gian phản hồi đồng nhất mà không tốn KDF cho rác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn bảo đảm mật khẩu được truyền an toàn qua mạng bằng TLS và xử lý rủi ro khi TLS kết thúc tại reverse proxy như thế nào?"
+        knowledge: "Bảo vệ mật khẩu trên đường truyền (In-Transit Security): bắt buộc HTTPS/TLS cấu hình mạnh với HSTS, không truyền mật khẩu qua URL/GET query; khi TLS termination diễn ra ở reverse proxy/load balancer cần bảo mật chặng nội bộ (mTLS/private network) và cấu hình proxy không log request body."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Quản lý Phiên sau đăng nhập, xác minh lại và đổi mật khẩu"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế session sau khi xác thực thành công để chống session fixation, session hijacking và tái sử dụng phiên cũ như thế nào?"
+        knowledge: "Các nguyên tắc bảo vệ vòng đời Session: sinh mới hoàn toàn session ID bằng CSPRNG sau đăng nhập (chống fixation), đặt cờ cookie Secure/HttpOnly/SameSite và ràng buộc ngữ cảnh hợp lý (chống hijacking), đồng thời xóa state phiên cũ phía server khi hết hạn hoặc đăng xuất (chống reuse)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác định khi nào cần thu hồi session hoặc token hiện tại sau khi người dùng đổi mật khẩu hoặc phát hiện tài khoản bị xâm nhập như thế nào?"
+        knowledge: "Chính sách Session Invalidation khi thay đổi bảo mật: khi đổi/đặt lại mật khẩu hoặc nghi bị xâm nhập, cần thu hồi ngay toàn bộ phiên và refresh token đang hoạt động (trừ phiên hiện tại đã được xác thực hợp lệ nếu người dùng tự đổi), thông qua session store hoặc tăng giá trị token/session version."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt xác thực thành công bằng mật khẩu với việc duy trì trạng thái đăng nhập an toàn trong suốt vòng đời session như thế nào?"
+        knowledge: "Phân tách sự kiện xác thực điểm (Authentication Event) và trạng thái tin cậy liên tục (Session Continuity): mật khẩu chỉ chứng minh danh tính tại thời điểm đăng nhập; suốt phiên sau đó cần áp dụng idle/absolute timeout, kiểm tra bất thường và khả năng thu hồi tức thì khi trạng thái tài khoản thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế xác minh lại mật khẩu trước thao tác nhạy cảm như đổi email, thay yếu tố xác thực hoặc thay đổi thông tin thanh toán như thế nào?"
+        knowledge: "Cơ chế Re-authentication / Step-up Verification: với các hành động rủi ro cao, không chỉ dựa vào session cookie có sẵn (có thể bị bỏ quên trên máy mở khóa); yêu cầu nhập lại mật khẩu (hoặc yếu tố MFA mạnh hơn) trong một cửa sổ thời gian gần (ví dụ 5 phút) gắn với thao tác đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xây dựng quy trình đổi mật khẩu khi người dùng còn đăng nhập và xác minh mật khẩu hiện tại để ngăn thay đổi trái phép như thế nào?"
+        knowledge: "Kiểm soát luồng Change Password trong phiên: bắt buộc xác minh mật khẩu hiện tại (kèm rate limit riêng chống đoán mật khẩu từ phiên bị bỏ quên), áp dụng chính sách kiểm tra mật khẩu mới/breach list, chống CSRF, băm lưu mật khẩu mới và thu hồi các phiên khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Đặt lại mật khẩu, Reset Token một lần và thông báo bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn xử lý việc người dùng quên mật khẩu bằng reset token hoặc mã xác minh có entropy cao, thời hạn ngắn và chỉ dùng một lần như thế nào?"
+        knowledge: "Các thuộc tính bắt buộc của Password Reset Token: sinh từ CSPRNG đủ độ dài/entropy (ví dụ >= 128–256 bit cho link token), không suy đoán được theo user ID hay thời gian, có TTL ngắn (10–15 phút) và bị tiêu hủy ngay sau một lần sử dụng thành công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lưu trữ reset token theo dạng hash và xác minh token mà không để giá trị dùng được bị lộ qua cơ sở dữ liệu như thế nào?"
+        knowledge: "Bảo vệ Reset Token ở tầng lưu trữ: chỉ gửi giá trị thô qua kênh người dùng một lần và lưu digest băm mật mã học (như SHA-256 cho token entropy cao, hoặc kèm selector+hashed verifier) vào DB; khi xác minh thì băm token nhận được và so sánh constant-time để lộ DB vẫn không dùng được token."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn ràng buộc reset token với đúng tài khoản, mục đích và phiên yêu cầu để ngăn token bị dùng sai ngữ cảnh như thế nào?"
+        knowledge: "Ràng buộc ngữ cảnh (Context Binding) cho Reset Token: gắn chặt token với định danh tài khoản cụ thể, loại mục đích (password_reset tách biệt với email_verify để tránh token confusion) và trạng thái mật khẩu/phiên hiện tại; kiểm tra toàn bộ các ràng buộc trước khi cho phép đặt mật khẩu mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn ngăn reset token bị rò rỉ qua URL referrer, access log, analytics hoặc lịch sử trình duyệt như thế nào?"
+        knowledge: "Giảm thiểu rò rỉ token qua URL: đặt Referrer-Policy: no-referrer, không nhúng script bên thứ ba/analytics trên trang đặt lại mật khẩu, trao đổi token lấy phiên reset ngắn hạn qua POST và xóa token khỏi URL ngay (redirect hoặc fragment), đồng thời cấu hình proxy không ghi tham số nhạy cảm vào log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế phản hồi yêu cầu đặt lại mật khẩu để không tiết lộ email hoặc username có tồn tại trong hệ thống như thế nào?"
+        knowledge: "Chống Enumeration trên endpoint Forgot Password: luôn trả về cùng thông báo thành công chung (ví dụ nếu email tồn tại, hướng dẫn đã được gửi) với HTTP status và thời gian phản hồi đồng nhất bằng xử lý bất đồng bộ (queue gửi mail ngoài luồng HTTP)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn giới hạn số lần gửi email hoặc SMS reset để tránh bị lạm dụng gửi spam và gây phiền nhiễu cho người dùng như thế nào?"
+        knowledge: "Kiểm soát lạm dụng gửi thông báo reset (Mail/SMS Bombing & Cost Abuse): áp đặt rate limit theo tài khoản đích (cooldown tối thiểu giữa các lần gửi), theo IP/subnet nguồn, kết hợp challenge chống bot khi vượt ngưỡng để ngăn tấn công spam hộp thư hoặc đốt phí SMS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định thời điểm reset token phải bị vô hiệu hóa sau khi dùng, hết hạn, yêu cầu mới hoặc thay đổi thông tin tài khoản như thế nào?"
+        knowledge: "Vòng đời thu hồi Reset Token toàn diện: vô hiệu hóa tức thì ngay khi hoàn tất đặt lại mật khẩu, khi vượt quá TTL, khi có yêu cầu tạo token mới thay thế (hoặc giới hạn số token sống), khi mật khẩu được đổi bằng luồng khác và khi email/trạng thái tài khoản thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thông báo cho người dùng qua kênh tin cậy khi mật khẩu được đổi hoặc đặt lại và cung cấp cách phản ứng khi họ không thực hiện thao tác như thế nào?"
+        knowledge: "Cơ chế Security Notification & Rapid Response: gửi thông báo tức thì tới kênh liên hệ tin cậy (kèm thời gian, IP/thiết bị ước lượng) mỗi khi mật khẩu thay đổi hoặc yêu cầu reset nhạy cảm hoàn tất, kèm đường dẫn hoặc hướng dẫn khóa tài khoản/thu hồi phiên khẩn cấp nếu không phải chủ tài khoản thực hiện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Khôi phục tài khoản, chống vượt MFA và bảo vệ quyền sở hữu"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy trình khôi phục tài khoản khi người dùng mất quyền truy cập email hoặc số điện thoại đã đăng ký như thế nào?"
+        knowledge: "Thiết kế luồng Account Recovery dự phòng khi mất kênh chính: sử dụng các bằng chứng thay thế đã đăng ký trước (recovery codes, thiết bị tin cậy/passkey phụ, email dự phòng) hoặc quy trình xác minh danh tính đa bước có kiểm duyệt và thời gian chờ thay vì nới lỏng kiểm tra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn đánh giá rủi ro của help desk, câu hỏi bảo mật và xác minh thủ công trong quá trình khôi phục mật khẩu như thế nào?"
+        knowledge: "Điểm yếu của yếu tố dựa trên tri thức dễ tra cứu (câu hỏi bảo mật truyền thống) và quy trình thủ công (social engineering nhắm vào nhân viên hỗ trợ); cần loại bỏ security questions, chuẩn hóa checklist bằng chứng khó giả mạo, tách quyền phê duyệt và ghi audit chi tiết."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn ngăn account recovery trở thành đường vòng yếu hơn cơ chế đăng nhập và các yếu tố bảo vệ hiện có như thế nào?"
+        knowledge: "Nguyên tắc Equivalent Assurance trong Recovery: độ mạnh xác minh của luồng khôi phục phải tương đương hoặc cao hơn chính sách đăng nhập của tài khoản; nếu tài khoản bật MFA, đặt lại mật khẩu qua email không được tự động đăng nhập luôn hay tắt MFA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác minh yêu cầu đổi mật khẩu đến từ người dùng hợp lệ khi tài khoản đang có dấu hiệu bị chiếm quyền như thế nào?"
+        knowledge: "Xử lý xung đột quyền kiểm soát khi tài khoản có dấu hiệu compromise: tạm đóng băng các thay đổi credential/recovery tự động, đòi hỏi step-up bằng yếu tố chưa bị ảnh hưởng hoặc xác minh danh tính ngoài băng tần, đồng thời rà soát thay đổi email/MFA gần nhất trước khi mở lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế lưu giữ password history bằng hash riêng biệt và kiểm tra tái sử dụng mật khẩu mà không lưu plaintext như thế nào?"
+        knowledge: "Cơ chế Password History an toàn: lưu danh sách N hash gần nhất (mỗi hash đều dùng salt riêng và chuẩn KDF hiện tại), khi người dùng đổi mật khẩu thì lấy mật khẩu mới băm so sánh lần lượt với các bản ghi lịch sử rồi mới lưu đè vòng tròn khi hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phối hợp password authentication với MFA để tăng mức đảm bảo mà không làm luồng khôi phục mật khẩu vô tình bỏ qua MFA như thế nào?"
+        knowledge: "Tách bạch Password Reset và MFA Bypass: hoàn tất đặt lại mật khẩu qua email chỉ khôi phục yếu tố Knowledge; khi đăng nhập tiếp theo hệ thống vẫn phải yêu cầu yếu tố Possession/Inherence (MFA hoặc recovery code) trước khi cấp phiên đầy đủ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định khi nào nên yêu cầu step-up authentication hoặc xác minh lại trước khi cho phép thay đổi mật khẩu như thế nào?"
+        knowledge: "Đánh giá ngữ cảnh kích hoạt Step-up cho thao tác Password Change: dựa trên độ tuổi phiên hiện tại, thay đổi IP/thiết bị so với lúc đăng nhập, quyền hạn tài khoản (admin/thanh toán) hoặc vừa thực hiện đăng nhập qua kênh liên kết bên thứ ba để yêu cầu xác minh lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xử lý tình huống kẻ tấn công đã đổi mật khẩu và thu hồi email khôi phục để ngăn chủ tài khoản lấy lại quyền kiểm soát như thế nào?"
+        knowledge: "Cơ chế bảo vệ chống chiếm đoạt toàn phần (Anti-Lockout Takeover): giữ lịch sử thay đổi email/kênh khôi phục trong cửa sổ thời gian an toàn, gửi liên kết hoàn tác (revert link) tới email gốc ngay khi thay đổi, áp dụng cooling-off period và hỗ trợ khóa tài khoản khẩn cấp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Giám sát, Audit Log, ứng phó rò rỉ và kiểm thử Production"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế giám sát cho đăng nhập thành công, thất bại, khóa tài khoản, đổi mật khẩu và reset để phát hiện hành vi bất thường như thế nào?"
+        knowledge: "Kiến trúc giám sát hành vi xác thực (Authentication Telemetry): thu thập sự kiện có cấu trúc theo thời gian thực để phát hiện đột biến tỷ lệ thất bại, phân bố bất thường theo IP/ASN, chuỗi reset mật khẩu hàng loạt hoặc đăng nhập thành công ngay sau nhiều lần thất bại từ thiết bị lạ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn các trường cần ghi trong audit event về password authentication mà không lưu mật khẩu, hash hoặc reset token như thế nào?"
+        knowledge: "Thiết kế Audit Event chuẩn xác và an toàn: ghi đủ ngữ cảnh điều tra (timestamp UTC, event_type, actor/subject_id hoặc hash định danh, outcome, failure_reason nội bộ, source_ip, user_agent, correlation_id) và loại bỏ hoàn toàn secret, mật khẩu thô, password hash hay reset token."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định các chỉ số như login failure rate, reset rate, lockout rate và password hash latency để theo dõi sức khỏe hệ thống như thế nào?"
+        knowledge: "Bộ chỉ số vận hành và bảo mật (SLI/KPI xác thực): theo dõi baseline và ngưỡng cảnh báo cho tỷ lệ lỗi đăng nhập (phân biệt brute force/stuffing), tần suất yêu cầu reset (phát hiện spam/enumeration), tỷ lệ lockout (phát hiện Self-DoS) và p95/p99 password hash latency (theo dõi quá tải CPU/RAM)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt lỗi xác thực do người dùng nhập sai với lỗi hệ thống do database, hash verifier hoặc dịch vụ gửi reset message như thế nào?"
+        knowledge: "Phân tách nội bộ giữa Authentication Failure và System/Dependency Failure: ở log và metrics nội bộ phân loại rõ lỗi sai credential (401/invalid_credentials) với lỗi hạ tầng (DB timeout, KDF OOM, SMTP/SMS provider lỗi) để không nhầm sự cố hệ thống thành tấn công hoặc ngược lại, nhưng vẫn giữ phản hồi ngoài nhất quán chống enumeration."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xây dựng quy trình ứng phó khi cơ sở dữ liệu password hash bị rò rỉ, bao gồm đánh giá thuật toán, tham số, salt và nguy cơ crack offline như thế nào?"
+        knowledge: "Quy trình Incident Response cho Hash Breach: khoanh vùng điểm rò rỉ, kiểm kê thuật toán/work factor/salt/pepper của tập bản ghi bị lộ để ước lượng thời gian crack offline thực tế, ưu tiên xử lý trước nhóm tài khoản dùng thuật toán yếu hoặc không có pepper, và chuẩn bị kế hoạch thông báo minh bạch."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn quyết định khi nào cần buộc reset mật khẩu hàng loạt, thu hồi session hoặc tăng cường MFA sau một sự cố rò rỉ credential như thế nào?"
+        knowledge: "Ma trận quyết định khắc phục hậu sự cố: buộc đổi mật khẩu toàn bộ hoặc có chọn lọc (đặc biệt khi hash yếu, thiếu salt/pepper hoặc lộ mật khẩu plaintext), đồng loạt thu hồi active sessions/refresh tokens, nâng cấp thuật toán KDF, và ép kích hoạt MFA hoặc chặn credential bị lộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn kiểm tra xem mật khẩu hoặc reset token có xuất hiện trong log, crash dump, telemetry, backup hoặc hệ thống hỗ trợ hay không bằng cách nào?"
+        knowledge: "Phương pháp kiểm toán rò rỉ bí mật (Secret Hygiene Audit): quét tự động bằng pattern/entropy trên log tập trung, kiểm tra cấu hình masking của HTTP proxy/APM/error tracker, rà soát quy trình sanitize dữ liệu khi trích xuất backup sang staging và kiểm tra phiếu hỗ trợ khách hàng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thiết kế kiểm thử cho brute force, enumeration, credential stuffing, replay reset token và timing differences trong luồng password authentication như thế nào?"
+        knowledge: "Thiết kế Security Test Suite cho xác thực mật khẩu: kiểm tra ngưỡng rate limit/lockout trước brute force và spraying, so sánh byte-by-byte response/status và đo phân phối thời gian phản hồi (user tồn tại so với không tồn tại), kiểm thử từ chối reuse/expired reset token và thử dùng sai ngữ cảnh tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xây dựng kiểm thử cho password hashing để xác minh salt riêng, tham số đúng, thuật toán có thể nâng cấp và xác minh không bị suy giảm như thế nào?"
+        knowledge: "Chiến lược kiểm thử lớp Hashing & Migration: khẳng định hai lần băm cùng mật khẩu sinh hai chuỗi hash khác nhau (unique salt), phân tích metadata chuỗi hash khớp thuật toán và cost parameters mục tiêu, kiểm thử luồng rehash-on-login từ legacy hash lên chuẩn mới và benchmark hiệu năng dưới tải."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn kiểm thử các trường hợp mật khẩu dài, Unicode, khoảng trắng, ký tự đặc biệt và đầu vào vượt giới hạn để phát hiện truncation hoặc xử lý không nhất quán như thế nào?"
+        knowledge: "Kiểm thử biên và mã hóa ký tự (Edge Cases): thử mật khẩu có emoji/dấu tổ hợp Unicode (NFC vs NFD), khoảng trắng đầu/cuối/giữa, ký tự đặc biệt/null byte, mật khẩu vượt ngưỡng 72 byte (phát hiện truncation ngầm) và payload quá dài để bảo đảm xử lý nhất quán và từ chối an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn xác lập tiêu chí nghiệm thu end-to-end để chứng minh hệ thống lưu mật khẩu an toàn, chống dò đoán tài khoản và hỗ trợ đổi hoặc khôi phục mật khẩu đáng tin cậy như thế nào?"
+        knowledge: "Tiêu chí nghiệm thu bảo mật toàn diện (Acceptance Criteria): bao phủ cả bảo mật lưu trữ (KDF mạnh, salt/pepper, zero secret logging), phòng thủ trực tuyến (chống enumeration, rate limit/stuffing, dummy hash), vòng đời phiên/recovery an toàn (reset token hash/1 lần, không vượt MFA) và khả năng quan sát/ứng phó sự cố đã kiểm chứng."
+        answer: ""
+        readmeRelated: {anchorList: []}

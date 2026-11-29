@@ -1,0 +1,661 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiểm kê Đặc quyền, Least Privilege, JIT và JEA"
+    questions:
+      - index: 0
+        question: "Một tổ chức cần kiểm kê tài khoản đặc quyền trên máy chủ, cloud, database và thiết bị mạng; cách thu thập nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn HR roster làm nguồn duy nhất rồi suy ra tài khoản quản trị theo chức danh nhân sự."
+            explanation: "Sai: Danh sách nhân sự không phản ánh tài khoản cục bộ, tài khoản dịch vụ, tài khoản tạo thủ công hay quyền được cấp trực tiếp trên từng nền tảng."
+          - id: B
+            answer: "Import danh sách vault vì tài khoản đặc quyền đều phải lưu tại đó trước khi đưa vào inventory."
+            explanation: "Sai: Các tài khoản shadow admin, local admin hoặc service account chưa onboarding vào vault sẽ bị bỏ sót hoàn toàn nếu chỉ lấy dữ liệu từ vault."
+          - id: C
+            answer: "Đối chiếu directory, cấu hình nền tảng và log sử dụng để hợp nhất inventory."
+            explanation: "Đúng: Kết hợp dữ liệu từ directory (AD/IdP), cấu hình IAM/OS/DB/mạng và log xác thực giúp phát hiện cả tài khoản chính thức lẫn tài khoản ẩn hoặc chưa được quản lý."
+          - id: D
+            answer: "Dùng CMDB làm nguồn chính, không cần đối chiếu quyền hiệu lực trên từng nền tảng."
+            explanation: "Sai: CMDB thường cập nhật chậm hoặc chỉ ghi nhận tài sản, không thể thay thế việc kiểm tra quyền quản trị hiệu lực thực tế đang tồn tại trên hệ thống đích."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi phát hiện tài khoản quản trị không rõ chủ sở hữu, bước xử lý nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán trưởng bộ phận hiện tại làm owner để hoàn tất inventory trước kỳ audit."
+            explanation: "Sai: Gán owner hình thức khi chưa biết mục đích sử dụng và phạm vi phụ thuộc khiến rủi ro tài khoản thừa hoặc backdoor vẫn tồn tại."
+          - id: B
+            answer: "Xác minh owner và mục đích với hệ thống liên quan, rồi hạn chế hoặc thu hồi quyền."
+            explanation: "Đúng: Điều tra ngữ cảnh qua chủ hệ thống và log trước khi cô lập, giới hạn hoặc thu hồi quyền giúp loại bỏ rủi ro an ninh mà không gây gián đoạn dịch vụ ngoài ý muốn."
+          - id: C
+            answer: "Đổi mật khẩu nhưng giữ nguyên quyền tới kỳ review kế tiếp vì chưa có bằng chứng lạm dụng."
+            explanation: "Sai: Tài khoản vô chủ vẫn giữ đặc quyền thường trực và có thể còn SSH key, token hoặc phiên cũ đang hoạt động nếu không kiểm tra và thu hồi kịp thời."
+          - id: D
+            answer: "Xóa ngay tài khoản mà không kiểm tra dependency hoặc tài khoản phục vụ khẩn cấp."
+            explanation: "Sai: Xóa mù quáng có thể làm sập batch job, dịch vụ nền hoặc vô hiệu hóa tài khoản break-glass khi xảy ra sự cố hạ tầng."
+        correctAnswerId: B
+      - index: 2
+        question: "Một tài khoản nhận quyền qua nested group và role kế thừa; access review cần đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xem role gán trực tiếp và coi nested group là quyền của nhóm khác."
+            explanation: "Sai: Bỏ qua tư cách thành viên lồng nhau sẽ che khuất đường leo thang đặc quyền gián tiếp mà tài khoản thực sự sở hữu."
+          - id: B
+            answer: "Xem nhóm cấp cao nhất, bỏ qua membership lồng nhau để tránh đếm trùng quyền."
+            explanation: "Sai: Không trải phẳng chuỗi kế thừa nhóm làm người review không thấy được tổng tập quyền thực tế mà tài khoản được hưởng trên hệ thống."
+          - id: C
+            answer: "Tính quyền hiệu lực từ mọi đường cấp trực tiếp, gián tiếp và tài nguyên."
+            explanation: "Đúng: Đánh giá effective permissions phải hợp nhất quyền gán trực tiếp, quyền kế thừa qua nested group/role và quyền thừa hưởng từ tài nguyên cha (như org/folder/subscription)."
+          - id: D
+            answer: "So sánh chức danh với ma trận role mà không tính quyền trên tài nguyên cha."
+            explanation: "Sai: Đối chiếu chức danh mang tính ước lệ và bỏ sót quyền quản trị rộng được kế thừa từ cấp thư mục, project hoặc OU cha."
+        correctAnswerId: C
+      - index: 3
+        question: "Cách thiết kế least privilege cho nhóm quản trị production nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền Owner cho cả nhóm để xử lý sự cố nhanh trong production."
+            explanation: "Sai: Quyền Owner toàn cục vi phạm nguyên tắc đặc quyền tối thiểu, mở rộng bán kính nổ khi một tài khoản bị xâm nhập hoặc thao tác nhầm."
+          - id: B
+            answer: "Dùng một role admin chung cho mọi môi trường để dễ vận hành và cấp quyền."
+            explanation: "Sai: Gộp quyền giữa dev/staging và production khiến lỗ hổng hoặc thao tác thử nghiệm ở môi trường thấp có thể ảnh hưởng trực tiếp tới production."
+          - id: C
+            answer: "Giữ quyền thường trực rộng và chỉ xin phê duyệt khi có kỳ audit."
+            explanation: "Sai: Standing privilege kéo dài tạo bề mặt tấn công thường trực, còn việc xin duyệt khi audit không ngăn được lạm dụng trong suốt thời gian vận hành."
+          - id: D
+            answer: "Cấp quyền theo tác vụ, tài nguyên và thời hạn cần thiết."
+            explanation: "Đúng: Least privilege kết hợp phân tách môi trường, giới hạn phạm vi hành động trên đúng tài nguyên đích và chỉ kích hoạt trong cửa sổ thời gian cần thiết."
+        correctAnswerId: D
+      - index: 4
+        question: "Một quy trình yêu cầu quyền nhạy cảm cần separation of duties; thiết kế nào giảm xung đột lợi ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho người yêu cầu tự duyệt khi ticket đủ chi tiết và có lịch sử tốt."
+            explanation: "Sai: Self-approval vô hiệu hóa hoàn toàn kiểm soát độc lập, cho phép một cá nhân tự mở đặc quyền mà không có bên thứ hai kiểm chứng."
+          - id: B
+            answer: "Tách người yêu cầu, người phê duyệt và người thực thi theo mức rủi ro."
+            explanation: "Đúng: Phân tách nhiệm vụ bảo đảm không một cá nhân đơn lẻ nào vừa đề xuất, vừa phê duyệt và tự thực hiện thay đổi rủi ro cao, giảm nguy cơ gian lận và sai sót."
+          - id: C
+            answer: "Để vault admin tự duyệt vì họ là người giữ credential trong hệ thống."
+            explanation: "Sai: Vault admin đã nắm quyền quản trị kho bí mật; nếu tự duyệt yêu cầu truy cập của chính mình sẽ tạo điểm mù kiểm soát nghiêm trọng."
+          - id: D
+            answer: "Dùng nhóm trực ca vừa yêu cầu vừa duyệt để rút ngắn thời gian xử lý."
+            explanation: "Sai: Nếu cùng một nhóm trực có thể tự yêu cầu và tự phê duyệt cho nhau thì nguyên tắc kiểm soát chéo độc lập không được đảm bảo."
+        correctAnswerId: B
+      - index: 5
+        question: "Một kỹ sư cần quyền production trong vài phút để xử lý ticket; JIT nên được cấu hình thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ràng buộc danh tính, tài nguyên, ticket, phê duyệt và thời hạn ngắn."
+            explanation: "Đúng: Mô hình JIT chuẩn gắn chặt quyền tạm thời với đúng người dùng, đúng tài sản đích, mã ticket hợp lệ, bước phê duyệt và tự động hết hạn sau thời gian ngắn."
+          - id: B
+            answer: "Cấp role quản trị cố định rồi nhắc người dùng tự gỡ quyền sau công việc."
+            explanation: "Sai: Phụ thuộc vào thao tác thủ công dễ bị quên hoặc trì hoãn, biến quyền tạm thời thành standing privilege kéo dài."
+          - id: C
+            answer: "Cho phép người dùng tự chọn thời lượng dài nhất để tránh xin gia hạn giữa ca."
+            explanation: "Sai: Thời lượng quá dài làm tăng cửa sổ rủi ro nếu tài khoản bị chiếm đoạt hoặc thao tác ngoài phạm vi ticket."
+          - id: D
+            answer: "Cấp quyền theo nhóm công việc và để quyền tồn tại đến kỳ rà soát."
+            explanation: "Sai: Để quyền tồn tại đến kỳ review định kỳ đi ngược lại bản chất cấp phát tức thời và thu hồi tự động của JIT."
+        correctAnswerId: A
+      - index: 6
+        question: "Hết thời hạn JIT nhưng access token đã cấp vẫn còn hiệu lực; kiểm soát nào hoàn tất việc thu hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa yêu cầu JIT khỏi portal vì token cũ sẽ tự mất quyền ngay lập tức."
+            explanation: "Sai: Bản ghi yêu cầu trong portal hết hạn không tự động hủy các bearer token hoặc phiên SSH/RDP đang mở nếu không có cơ chế đẩy thu hồi."
+          - id: B
+            answer: "Thu hồi grant và vô hiệu hóa token, session còn quyền truy cập."
+            explanation: "Đúng: Thu hồi hoàn chỉnh đòi hỏi xóa role/grant ở control plane đồng thời thu hồi refresh/access token (hoặc ép đánh giá lại phiên) và ngắt active session."
+          - id: C
+            answer: "Đổi mật khẩu vault nhưng không xử lý token hoặc session đã phát hành."
+            explanation: "Sai: Đổi mật khẩu không làm mất hiệu lực của access token, chứng chỉ ngắn hạn hoặc phiên kết nối đã thiết lập trước đó."
+          - id: D
+            answer: "Chờ browser đóng tab rồi coi phiên đặc quyền đã kết thúc."
+            explanation: "Sai: Đóng tab trình duyệt không hủy token phía server hay chấm dứt kết nối đặc quyền đang chạy ở tầng broker hoặc API."
+        correctAnswerId: B
+      - index: 7
+        question: "JEA khác với cấp shell quản trị toàn quyền ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ công bố thao tác, tham số và tài nguyên được phép cho nhiệm vụ."
+            explanation: "Đúng: Just Enough Administration (JEA) dùng constrained endpoint để chỉ cho phép chạy đúng tập lệnh/cmdlet, tham số và phạm vi tài nguyên đã khai báo."
+          - id: B
+            answer: "Cấp root ngắn hạn rồi lưu lại lịch sử lệnh đã chạy trên máy đích."
+            explanation: "Sai: Đây là cơ chế JIT kết hợp ghi log; người dùng vẫn có toàn quyền thực thi bất kỳ lệnh nào trong shell suốt thời gian được cấp."
+          - id: C
+            answer: "Giới hạn thời gian đăng nhập nhưng giữ nguyên tập lệnh và module hệ thống."
+            explanation: "Sai: Giữ nguyên toàn bộ lệnh và module hệ thống không giới hạn bề mặt thao tác theo nguyên tắc JEA."
+          - id: D
+            answer: "Ẩn lệnh trên giao diện nhưng shell vẫn gọi được trực tiếp từ command line."
+            explanation: "Sai: Chỉ ẩn trên UI không phải kiểm soát phân quyền thực sự vì người dùng vẫn có thể gọi trực tiếp lệnh qua CLI hoặc script."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Password Vault, Luân chuyển Credential và Kiểm soát Bí mật"
+    questions:
+      - index: 0
+        question: "Password vault và privileged session broker có vai trò khác nhau như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vault ghi hình phiên, còn broker chỉ lưu password được mã hóa để tái sử dụng."
+            explanation: "Sai: Mô tả này đảo ngược vai trò cốt lõi của hai thành phần trong kiến trúc PAM."
+          - id: B
+            answer: "Vault giữ credential; broker kiểm soát kết nối và phiên quản trị."
+            explanation: "Đúng: Password vault lưu trữ, mã hóa, cấp phát và luân chuyển secret; session broker làm điểm trung gian định tuyến, tiêm credential, áp policy và giám sát/ghi phiên."
+          - id: C
+            answer: "Vault phê duyệt yêu cầu, còn broker kiểm kê tài khoản không có owner."
+            explanation: "Sai: Workflow phê duyệt và discovery/inventory là chức năng quản trị chính sách, không phải định nghĩa phân tách giữa kho lưu bí mật và bộ trung gian phiên."
+          - id: D
+            answer: "Vault và broker cùng lưu secret, khác nhau chủ yếu ở giao diện quản trị."
+            explanation: "Sai: Broker không nên lưu trữ bí mật dài hạn mà chỉ nhận credential tạm thời từ vault để thiết lập phiên thay mặt người dùng."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi onboarding một tài khoản quản trị vào vault, trình tự nào giảm nguy cơ nhận nhầm credential?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Import trước, rồi tìm owner nếu checkout báo lỗi."
+            explanation: "Sai: Đưa tài khoản vào vault khi chưa xác minh chủ sở hữu và nơi sử dụng dễ gây lệch mật khẩu hoặc gán nhầm thông tin đăng nhập."
+          - id: B
+            answer: "Đổi password ngay mà không hỏi consumer đang phụ thuộc vào tài khoản."
+            explanation: "Sai: Tự ý xoay mật khẩu trước khi lập bản đồ dependency có thể làm ngưng trệ ứng dụng, scheduled task hoặc công cụ tự động hóa."
+          - id: C
+            answer: "Xác minh owner và dependency, rồi kiểm soát chuyển đổi và rotation."
+            explanation: "Đúng: Xác thực đúng chủ sở hữu và các thành phần phụ thuộc trước khi nạp vào vault, kiểm tra kết nối và kích hoạt rotation giúp chuyển giao an toàn."
+          - id: D
+            answer: "Giữ plaintext cạnh vault để phục hồi nếu chuyển đổi ban đầu gặp lỗi."
+            explanation: "Sai: Lưu bản rõ song song ngoài vault tạo thêm điểm lộ lọt nghiêm trọng, triệt tiêu mục tiêu bảo vệ của hệ thống PAM."
+        correctAnswerId: C
+      - index: 2
+        question: "Nhiều máy chủ dùng chung mật khẩu local administrator; biện pháp nào giảm lateral movement?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ mật khẩu chung, tăng độ dài và complexity."
+            explanation: "Sai: Độ phức tạp không ngăn được tấn công pass-the-hash hoặc việc dùng lại mật khẩu đã trích xuất để di chuyển ngang sang toàn bộ máy chủ khác."
+          - id: B
+            answer: "Dùng credential riêng theo máy và quản lý rotation tập trung."
+            explanation: "Đúng: Cô lập mật khẩu local admin duy nhất cho từng host (như LAPS/PAM vault) và xoay định kỳ hoặc sau mỗi lần sử dụng giúp chặn lateral movement giữa các máy."
+          - id: C
+            answer: "Đổi mật khẩu chung theo tháng rồi gửi qua email nội bộ."
+            explanation: "Sai: Vẫn dùng chung một mật khẩu cho nhiều máy và phát tán qua email làm tăng thêm nguy cơ lộ lọt qua hộp thư."
+          - id: D
+            answer: "Bật MFA cho domain account, giữ password local như cũ."
+            explanation: "Sai: MFA trên domain account không bảo vệ được tài khoản local administrator dùng chung khi kẻ tấn công đăng nhập cục bộ hoặc dùng hash trực tiếp."
+        correctAnswerId: B
+      - index: 3
+        question: "Trước khi rotation service account, thông tin nào cần có để tránh gián đoạn workload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách người đọc vault và lần đăng nhập gần nhất của từng nhân viên."
+            explanation: "Sai: Thông tin người dùng truy cập vault không cho biết dịch vụ, ứng dụng hay pipeline nào đang dùng credential đó để xác thực."
+          - id: B
+            answer: "Inventory consumer, dependency và lịch cập nhật để kiểm tra kết nối."
+            explanation: "Đúng: Nắm rõ mọi ứng dụng, dịch vụ, job tiêu thụ secret cùng thứ tự cập nhật và kịch bản kiểm tra kết nối (hoặc dual-credential/grace period) giúp xoay an toàn không gián đoạn."
+          - id: C
+            answer: "Số lượng hash và độ dài password đang lưu trong database."
+            explanation: "Sai: Độ dài mật khẩu hay số hash trong CSDL không giúp xác định nơi đang cấu hình hoặc cache credential của service account."
+          - id: D
+            answer: "Danh sách subnet, không cần xác định tiến trình đang dùng credential."
+            explanation: "Sai: Chỉ biết dải mạng không đủ để cập nhật cấu hình dịch vụ hoặc khởi động lại đúng tiến trình tiêu thụ bí mật mới."
+        correctAnswerId: B
+      - index: 4
+        question: "Rotation đã đổi secret trong vault nhưng cập nhật hệ thống đích thất bại; cách phục hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa bản ghi cũ trong vault để mọi consumer tự lấy credential mới."
+            explanation: "Sai: Hệ thống đích chưa nhận secret mới nên mọi consumer lấy giá trị mới từ vault đều sẽ xác thực thất bại, đồng thời mất luôn secret cũ để khôi phục."
+          - id: B
+            answer: "Retry vô hạn trên tất cả hệ thống mà không theo dõi trạng thái từng đích."
+            explanation: "Sai: Thử lại mù quáng không ghi nhận trạng thái có thể làm khóa tài khoản, gây bão log hoặc che khuất nguyên nhân lỗi kết nối."
+          - id: C
+            answer: "Đánh dấu lệch trạng thái, đồng bộ lại đích hoặc hoàn tác và kiểm tra kết nối."
+            explanation: "Đúng: Phải đánh dấu trạng thái out-of-sync, giữ lịch sử phiên bản secret an toàn để đồng bộ lại đích (reconcile) hoặc hoàn tác có kiểm soát rồi verify kết nối."
+          - id: D
+            answer: "Ghi nhận rotation thành công vì vault đã lưu mật khẩu mới."
+            explanation: "Sai: Vault và hệ thống đích đang lệch nhau; đánh dấu thành công sẽ khiến mọi lần checkout hoặc vận hành sau đó thất bại."
+        correctAnswerId: C
+      - index: 5
+        question: "Một service account chỉ phục vụ batch job nhưng có thể đăng nhập shell tương tác; kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên để nhận diện tài khoản máy trong danh sách quản trị."
+            explanation: "Sai: Đặt lại tên chỉ giúp dễ nhìn trên báo cáo mà không ngăn cản việc sử dụng tài khoản để mở shell tương tác."
+          - id: B
+            answer: "Cho phép shell nhưng chỉ xem log theo lịch hằng tháng."
+            explanation: "Sai: Việc rà soát log chậm theo tháng chỉ phát hiện muộn sau khi tài khoản đã bị lạm dụng để đăng nhập tương tác."
+          - id: C
+            answer: "Tắt interactive login, giới hạn quyền và nguồn gọi của job."
+            explanation: "Đúng: Chặn đăng nhập tương tác (nologin/deny interactive logon), thu hẹp đặc quyền đúng nhu cầu batch job và ràng buộc nguồn thực thi giúp loại bỏ rủi ro dùng sai mục đích."
+          - id: D
+            answer: "Chia sẻ credential cho nhóm vận hành để xử lý job lỗi."
+            explanation: "Sai: Chia sẻ mật khẩu service account làm mất tính định danh cá nhân (non-repudiation) và mở rộng phạm vi lộ bí mật."
+        correctAnswerId: C
+      - index: 6
+        question: "Workload cần truy cập cloud API mà không dùng access key dài hạn; lựa chọn nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng workload identity để cấp credential ngắn hạn theo workload."
+            explanation: "Đúng: Cơ chế workload identity / OIDC federation cấp token ngắn hạn tự động cho đúng danh tính workload mà không cần lưu secret tĩnh dài hạn."
+          - id: B
+            answer: "Tạo access key quản trị mới mỗi lần deploy."
+            explanation: "Sai: Vẫn tạo ra static key cần quản lý, thu hồi và mang quyền quản trị quá rộng cho workload."
+          - id: C
+            answer: "Dùng tài khoản cá nhân của kỹ sư cho workload."
+            explanation: "Sai: Gắn dịch vụ vào danh tính con người gây lỗi khi nhân sự nghỉ việc và làm lẫn lộn log kiểm toán giữa người và máy."
+          - id: D
+            answer: "Mã hóa key dài hạn trong image của workload."
+            explanation: "Sai: Đưa secret vào container/VM image dù đã mã hóa vẫn đối mặt rủi ro rò rỉ khóa giải mã hoặc trích xuất từ registry và runtime."
+        correctAnswerId: A
+      - index: 7
+        question: "SSH key và certificate đặc quyền cần vòng đời quản lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ private key lâu dài nếu file được mã hóa và passphrase đủ mạnh."
+            explanation: "Sai: Key tồn tại vô thời hạn dễ tích tụ ở nhiều nơi, khó kiểm soát khi nhân sự chuyển vai trò hoặc máy trạm bị xâm nhập."
+          - id: B
+            answer: "Kiểm kê public key, không lưu thông tin owner của private key."
+            explanation: "Sai: Nếu không gắn owner và mục đích vào cặp khóa thì không thể xác định trách nhiệm giải trình hoặc thu hồi chính xác khi thay đổi nhân sự."
+          - id: C
+            answer: "Thu hồi key khi nhân sự nghỉ việc, không xét thay đổi quyền."
+            explanation: "Sai: Khi kỹ sư chuyển bộ phận hoặc giảm quyền, giữ nguyên SSH key đặc quyền cũ tạo ra privilege creep nghiêm trọng."
+          - id: D
+            answer: "Gắn owner, phạm vi, hạn dùng và quy trình thu hồi rõ ràng."
+            explanation: "Đúng: Quản lý vòng đời SSH key/certificate (ưu tiên short-lived SSH cert) yêu cầu gắn định danh chủ sở hữu, phạm vi máy đích, TTL và cơ chế thu hồi tức thời."
+        correctAnswerId: D
+      - index: 8
+        question: "Một thao tác reveal credential có mức ảnh hưởng rất cao; dual control nên được áp dụng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho vault administrator tự phê duyệt vì họ chịu trách nhiệm vận hành vault."
+            explanation: "Sai: Cho phép quản trị viên tự duyệt thao tác xem bí mật phá vỡ nguyên tắc kiểm soát kép và tăng rủi ro lạm dụng nội gián."
+          - id: B
+            answer: "Cho người yêu cầu xác nhận lần hai bằng cùng một tài khoản và phiên làm việc."
+            explanation: "Sai: Xác nhận hai lần bởi cùng một người chỉ giúp chống bấm nhầm chứ không tạo ra sự phê duyệt độc lập của bên thứ hai."
+          - id: C
+            answer: "Yêu cầu hai cá nhân độc lập phê duyệt hoặc đồng kiểm soát theo mức rủi ro."
+            explanation: "Đúng: Dual control đòi hỏi tối thiểu hai chủ thể độc lập (hoặc tách người yêu cầu và người phê duyệt/cùng nhập phân mảnh kiểm soát) trước khi giải mã hiển thị secret rủi ro cao."
+          - id: D
+            answer: "Chỉ ghi log sau khi reveal để kiểm toán viên có thể xem lại."
+            explanation: "Sai: Ghi log chỉ là biện pháp phát hiện hậu kiểm, không ngăn chặn được hành vi lộ bí mật nhạy cảm ngay tại thời điểm truy cập."
+        correctAnswerId: C
+      - index: 9
+        question: "Cách giảm việc người quản trị nhìn thấy secret khi cần kết nối hệ thống đích là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép tải secret xuống máy trạm nhưng xóa file sau khi kết thúc phiên."
+            explanation: "Sai: Khi file chứa bí mật đã nằm trên máy trạm, người dùng hoặc mã độc có thể sao chép lại trước khi bị xóa."
+          - id: B
+            answer: "Lưu secret trên máy trạm rồi xóa file sau khi phiên quản trị kết thúc."
+            explanation: "Sai: Dù có cơ chế xóa tự động sau phiên, secret vẫn từng hiện diện rõ trên endpoint quản trị viên và có thể bị đánh cắp trong lúc làm việc."
+          - id: C
+            answer: "Gửi credential qua email mã hóa để người dùng nhập thủ công khi kết nối."
+            explanation: "Sai: Người quản trị vẫn trực tiếp biết giá trị bí mật gốc và có thể lưu lại hoặc tái sử dụng ngoài sự kiểm soát của PAM."
+          - id: D
+            answer: "Inject credential qua broker mà không hiển thị secret gốc."
+            explanation: "Đúng: Password injection (credential-less session launch) giúp session broker lấy bí mật từ vault và xác thực trực tiếp với đích mà người dùng không bao giờ nhìn thấy secret."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Session Brokering, Recording và Break-glass"
+    questions:
+      - index: 0
+        question: "Session brokering đem lại kiểm soát nào cho SSH hoặc RDP đặc quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay xác thực đích bằng một tài khoản dùng chung cho toàn bộ phiên quản trị."
+            explanation: "Sai: Brokering không đồng nghĩa dùng chung tài khoản không định danh; ngược lại nó giúp ánh xạ rõ ai đang mở phiên thông qua tài khoản quản trị nào."
+          - id: B
+            answer: "Tăng tốc kết nối bằng cách cache password trên máy người dùng cuối."
+            explanation: "Sai: Lưu cache mật khẩu trên máy trạm làm tăng rủi ro rò rỉ credential, trái với mục tiêu tập trung kiểm soát tại broker."
+          - id: C
+            answer: "Ghi lại IP đích nhưng không kiểm tra danh tính người mở phiên quản trị."
+            explanation: "Sai: Nếu không xác thực danh tính người dùng trước khi mở phiên thì không thể áp dụng chính sách phân quyền hay truy vết trách nhiệm."
+          - id: D
+            answer: "Định tuyến qua điểm kiểm soát, áp policy và gắn phiên với danh tính."
+            explanation: "Đúng: Session broker buộc kết nối đi qua gateway trung gian để xác thực người dùng, áp dụng chính sách lệnh/kênh, ghi nhận phiên và gắn mọi thao tác với danh tính thực."
+        correctAnswerId: D
+      - index: 1
+        question: "Session recording cần metadata nào để phục vụ điều tra và kiểm toán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Video tự chứng minh ai đăng nhập và ai đã phê duyệt thao tác quản trị."
+            explanation: "Sai: Bản thân luồng video chỉ ghi hình ảnh/ký tự màn hình; nó không tự chứa bằng chứng về luồng phê duyệt hay danh tính xác thực ở tầng PAM."
+          - id: B
+            answer: "Username và hostname, rồi suy thời gian từ log hệ điều hành ở máy đích."
+            explanation: "Sai: Đối chiếu thủ công qua log OS dễ bị lệch múi giờ và thiếu ngữ cảnh phê duyệt, ticket hoặc bằng chứng chống giả mạo."
+          - id: C
+            answer: "Ghi danh tính, thời điểm, tài sản, ticket và bằng chứng toàn vẹn."
+            explanation: "Đúng: Metadata chuẩn gồm danh tính người dùng, tài khoản đặc quyền sử dụng, tài sản đích, timestamp đồng bộ, mã ticket/approval và mã băm/chữ ký bảo toàn tính toàn vẹn."
+          - id: D
+            answer: "Clipboard và secret nhập vào để tái hiện mọi thao tác trong phiên."
+            explanation: "Sai: Lưu trữ raw secret hoặc dữ liệu nhạy cảm từ clipboard làm tăng rủi ro lộ thông tin mật trong chính kho bằng chứng."
+        correctAnswerId: C
+      - index: 2
+        question: "Một phiên đặc quyền đang xóa dữ liệu ngoài phạm vi ticket; hệ thống nên phản ứng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ phiên kết thúc rồi mới phân tích recording để tránh gián đoạn người dùng."
+            explanation: "Sai: Chờ kết thúc phiên đồng nghĩa để hành vi phá hoại hoặc xóa dữ liệu ngoài phạm vi hoàn tất trước khi có hành động ngăn chặn."
+          - id: B
+            answer: "Cảnh báo thời gian thực và cho phép chấm dứt phiên theo thẩm quyền."
+            explanation: "Đúng: Giám sát phiên theo thời gian thực giúp phát hiện lệnh/hành vi bất thường, phát cảnh báo ngay tới SOC/người giám sát và ngắt kết nối tức thời khi cần."
+          - id: C
+            answer: "Ghi sự kiện để xem lại sau khi phiên đóng, không can thiệp lúc đang chạy."
+            explanation: "Sai: Cách tiếp cận chỉ hậu kiểm không giúp giảm thiểu thiệt hại đang diễn ra đối với dữ liệu production."
+          - id: D
+            answer: "Chỉ gửi email nhắc nhở vì session đã được phê duyệt từ đầu."
+            explanation: "Sai: Phê duyệt ban đầu chỉ có giá trị trong phạm vi ticket; hành vi vượt phạm vi đòi hỏi khả năng phong tỏa phiên ngay lập tức."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi ghi hình terminal hoặc RDP, làm thế nào hạn chế thu thập bí mật và dữ liệu cá nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Che vùng nhạy cảm, giới hạn người xem và retention theo mục đích."
+            explanation: "Đúng: Kết hợp che/ẩn dữ liệu nhạy cảm (keystroke masking khi nhập password, redaction), phân quyền xem recording chặt chẽ và thiết lập thời hạn lưu trữ phù hợp giúp cân bằng kiểm toán và bảo vệ dữ liệu."
+          - id: B
+            answer: "Ghi toàn bộ màn hình và clipboard, cấp quyền đọc rộng cho nhóm quản trị."
+            explanation: "Sai: Thu thập không lọc và mở quyền xem rộng biến kho recording thành nguồn rò rỉ PII và secret nội bộ."
+          - id: C
+            answer: "Tắt recording cho phiên nhạy cảm mà không tạo bằng chứng thay thế tương đương."
+            explanation: "Sai: Tắt hoàn toàn ghi nhận phiên nhạy cảm tạo ra điểm mù nghiêm trọng cho kiểm toán và điều tra sự cố."
+          - id: D
+            answer: "Lưu recording vô thời hạn vì có thể cần cho điều tra trong tương lai."
+            explanation: "Sai: Lưu giữ không giới hạn thời gian làm tăng phơi nhiễm dữ liệu cá nhân và vi phạm nguyên tắc tối thiểu hóa dữ liệu."
+        correctAnswerId: A
+      - index: 4
+        question: "Một break-glass account phải dùng khi IdP hoặc PAM gián đoạn; thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng tài khoản quản trị thường ngày để tránh phải học quy trình mới."
+            explanation: "Sai: Tài khoản thường ngày thường phụ thuộc vào IdP/PAM hoặc có quá nhiều người dùng quen thuộc, dễ mất kiểm soát trong tình huống khẩn cấp."
+          - id: B
+            answer: "Tách luồng khẩn cấp, bảo vệ credential và kiểm tra định kỳ."
+            explanation: "Đúng: Tài khoản break-glass phải độc lập với IdP/PAM, bảo vệ bằng phương thức lưu trữ an toàn (như custody kép/vault ngoại tuyến), phát cảnh báo mức cao khi dùng và được diễn tập kiểm thử định kỳ."
+          - id: C
+            answer: "Đặt mật khẩu break-glass trong wiki nội bộ để luôn truy cập được."
+            explanation: "Sai: Lưu mật khẩu khẩn cấp trên wiki nội bộ khiến bất kỳ ai có quyền đọc tài liệu đều có thể lấy được đặc quyền cao nhất."
+          - id: D
+            answer: "Tắt cảnh báo khi đăng nhập break-glass để tránh nhiễu lúc sự cố."
+            explanation: "Sai: Đăng nhập break-glass là sự kiện cực kỳ nhạy cảm, bắt buộc phải tạo cảnh báo ưu tiên cao ngay lập tức để đội an ninh xác minh."
+        correctAnswerId: B
+      - index: 5
+        question: "Sau khi sử dụng break-glass trong sự cố, việc nào cần thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên credential để dùng lại khi khẩn cấp lần sau mà không cần chuẩn bị."
+            explanation: "Sai: Credential khẩn cấp đã được tiết lộ cho người xử lý sự cố; giữ nguyên sẽ khiến tài khoản đó có thể bị truy cập lại ngoài quy trình."
+          - id: B
+            answer: "Xóa recording vì break-glass là ngoại lệ ngoài quy trình PAM thông thường."
+            explanation: "Sai: Truy cập khẩn cấp càng cần lưu giữ đầy đủ log và bằng chứng để giải trình trước kiểm toán và phục vụ rà soát hậu sự cố."
+          - id: C
+            answer: "Chỉ báo quản lý trực ca, không review quyền đã dùng trong sự cố."
+            explanation: "Sai: Không rà soát các thay đổi và quyền phát sinh trong lúc xử lý khẩn cấp dễ để sót tài khoản phụ hoặc cấu hình nới lỏng sau sự cố."
+          - id: D
+            answer: "Thu hồi phiên, xoay credential và lưu bằng chứng sau sự cố."
+            explanation: "Đúng: Ngay sau khi khôi phục, phải đóng mọi phiên khẩn cấp, luân chuyển mật khẩu/khóa break-glass mới, đối chiếu thao tác đã thực hiện và lưu trọn vẹn bằng chứng kiểm toán."
+        correctAnswerId: D
+      - index: 6
+        question: "Một trung tâm dữ liệu cần truy cập offline khi mạng và IdP mất kết nối; kiểm soát nào tăng trách nhiệm giải trình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giao một bản mật khẩu cho bất kỳ kỹ sư nào có mặt tại phòng máy."
+            explanation: "Sai: Phát mật khẩu rộng rãi khi mất mạng làm không thể quy trách nhiệm cá nhân và dễ gây lộ bí mật lâu dài."
+          - id: B
+            answer: "Lưu credential trên USB dùng chung và không ghi lại người đã nhận."
+            explanation: "Sai: USB dùng chung không ghi nhận bàn giao khiến không biết ai đã truy cập tài sản nhạy cảm trong thời gian gián đoạn."
+          - id: C
+            answer: "Cho phép đăng nhập offline vô thời hạn để bảo đảm tính sẵn sàng."
+            explanation: "Sai: Không đặt thời hạn và đối soát sau khôi phục sẽ duy trì đường truy cập ngoại tuyến ngoài tầm kiểm soát của hệ thống PAM."
+          - id: D
+            answer: "Niêm phong credential, custody kép, ghi nhận người nhận và đối soát sau khôi phục."
+            explanation: "Đúng: Niêm phong vật lý/tách phần bí mật theo dual custody, ghi nhật ký bàn giao theo danh tính và đối soát/xoay credential ngay khi hệ thống kết nối lại bảo đảm trách nhiệm giải trình."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Giám sát Bypass, Xác thực Mạnh, Kiểm toán, HA và Ứng phó Sự cố"
+    questions:
+      - index: 0
+        question: "Kiểm toán phát hiện local admin đăng nhập trực tiếp ngoài PAM; bước nào giúp tìm đường bypass?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu log host, network path, inventory và nguồn xác thực."
+            explanation: "Đúng: Kiểm tra log đăng nhập trên OS đích (nguồn IP, phương thức auth), cấu hình tường lửa/nhảy mạng, danh sách tài khoản local/SSH key giúp xác định chính xác lỗ hổng bypass PAM."
+          - id: B
+            answer: "Xem log PAM vì phiên ngoài luồng không được ghi nhận trong hệ thống."
+            explanation: "Sai: Phiên đi vòng trực tiếp tới host không đi qua broker nên sẽ không xuất hiện trong log phiên của PAM."
+          - id: C
+            answer: "Đổi mật khẩu vault để ngăn mọi hình thức đăng nhập trực tiếp trên host."
+            explanation: "Sai: Nếu người dùng đăng nhập qua SSH key còn sót, tài khoản local ngoài vault hoặc mật khẩu chưa đồng bộ thì đổi secret trong vault không chặn được hết đường bypass."
+          - id: D
+            answer: "Tắt local account mà không xác minh dependency của ứng dụng đang chạy."
+            explanation: "Sai: Vô hiệu hóa mù quáng trước khi điều tra nguồn gốc có thể gây gián đoạn dịch vụ hoặc xóa mất dấu vết phục vụ phân tích đường bypass."
+        correctAnswerId: A
+      - index: 1
+        question: "Nhà cung cấp cần bảo trì một máy chủ production; cách cấp quyền nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo VPN dùng chung cho subnet quản trị để nhà cung cấp tự kết nối."
+            explanation: "Sai: VPN dùng chung mở quyền truy cập cả phân đoạn mạng và thiếu kiểm soát từng phiên của từng kỹ sư bên thứ ba."
+          - id: B
+            answer: "Cấp quyền thường trực để nhà cung cấp xử lý yêu cầu bất ngờ ngoài giờ."
+            explanation: "Sai: Cấp standing privilege cho bên ngoài làm tăng rủi ro chuỗi cung ứng trong suốt thời gian không có hoạt động bảo trì."
+          - id: C
+            answer: "Gửi mật khẩu root qua kênh hỗ trợ và yêu cầu đổi sau vài tháng."
+            explanation: "Sai: Chia sẻ mật khẩu root trực tiếp làm mất khả năng định danh cá nhân và phơi nhiễm tài khoản cao nhất trên máy chủ."
+          - id: D
+            answer: "Cấp danh tính riêng, MFA, tài nguyên cụ thể, thời hạn và giám sát."
+            explanation: "Đúng: Vendor access an toàn cần tài khoản định danh riêng cho từng cá nhân, bắt buộc MFA, giới hạn đúng máy chủ/công việc theo cửa sổ JIT và ghi hình phiên qua PAM."
+        correctAnswerId: D
+      - index: 2
+        question: "PAM cần xác minh posture thiết bị trước khi mở phiên đặc quyền; tín hiệu nào có ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kích thước màn hình, phiên bản browser và ngôn ngữ hiển thị của máy."
+            explanation: "Sai: Đây chỉ là thông số giao diện/User-Agent dễ giả mạo và không phản ánh mức độ an toàn bảo mật của thiết bị đầu cuối."
+          - id: B
+            answer: "Tên user local và số ứng dụng đang mở trên desktop của quản trị viên."
+            explanation: "Sai: Tên tài khoản cục bộ hay số lượng cửa sổ ứng dụng không cho biết thiết bị có được doanh nghiệp quản lý và bảo vệ hay không."
+          - id: C
+            answer: "Dựa vào IP công cộng mà không kiểm tra trạng thái bảo vệ endpoint."
+            explanation: "Sai: IP công cộng có thể bị chia sẻ qua NAT hoặc đến từ một thiết bị chưa vá lỗi, không có EDR trong cùng văn phòng."
+          - id: D
+            answer: "Kiểm tra quản lý, mã hóa, EDR và compliance của thiết bị."
+            explanation: "Đúng: Device posture đáng tin cậy kiểm tra thiết bị thuộc MDM/quản lý doanh nghiệp, bật mã hóa ổ đĩa, EDR đang hoạt động khỏe mạnh và đạt chuẩn tuân thủ bản vá."
+        correctAnswerId: D
+      - index: 3
+        question: "MFA cho quản trị viên cần chống phishing real-time; lựa chọn nào mạnh hơn OTP qua SMS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng MFA chống phishing gắn xác thực với origin hoặc thiết bị."
+            explanation: "Đúng: Phishing-resistant MFA (như FIDO2/WebAuthn hoặc client certificate) ràng buộc mật mã với tên miền/origin đích và phần cứng thiết bị, chặn được tấn công AiTM/proxy giả mạo."
+          - id: B
+            answer: "Tăng độ dài mã SMS và yêu cầu đọc mã qua điện thoại bàn khi đăng nhập."
+            explanation: "Sai: SMS OTP hay thoại vẫn có thể bị người dùng nhập nhầm vào trang giả mạo theo thời gian thực hoặc bị chiếm đoạt qua SIM swap."
+          - id: C
+            answer: "Gửi OTP email thứ hai để attacker phải kiểm soát thêm một hộp thư."
+            explanation: "Sai: OTP qua email không gắn với origin nên người dùng vẫn có thể bị lừa nhập mã vào site phishing trung gian."
+          - id: D
+            answer: "Chỉ yêu cầu MFA khi người dùng truy cập từ ngoài giờ làm việc."
+            explanation: "Sai: Giảm tần suất MFA theo giờ không nâng cao khả năng chống phishing và bỏ qua các cuộc tấn công diễn ra ngay trong giờ hành chính."
+        correctAnswerId: A
+      - index: 4
+        question: "Log PAM cần gửi SIEM để tái dựng chuỗi truy cập; tập dữ liệu nào có giá trị nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tương quan danh tính, approval, ticket, checkout, session và tài sản."
+            explanation: "Đúng: Liên kết đầy đủ từ danh tính người dùng, mã ticket, người phê duyệt, sự kiện lấy/tiêm credential đến session ID và tài sản đích giúp tái dựng trọn vẹn chuỗi nhân quả."
+          - id: B
+            answer: "Gửi số lần login thành công theo ngày để giảm lượng dữ liệu ingest."
+            explanation: "Sai: Số liệu tổng hợp theo ngày làm mất hoàn toàn chi tiết từng sự kiện và không thể truy vết một phiên bất thường cụ thể."
+          - id: C
+            answer: "Gửi username và IP vì các sự kiện approval, checkout đã nằm trong vault."
+            explanation: "Sai: Tách rời dữ liệu approval và checkout khỏi SIEM khiến đội SOC không thể tương quan nhanh giữa phiên đang chạy và tính hợp lệ của yêu cầu."
+          - id: D
+            answer: "Gửi toàn bộ secret và clipboard để SIEM có đủ ngữ cảnh điều tra."
+            explanation: "Sai: Đẩy secret và nội dung clipboard vào SIEM sẽ phát tán bí mật sang hệ thống log vốn có nhiều người phân tích truy cập."
+        correctAnswerId: A
+      - index: 5
+        question: "Làm thế nào bảo vệ audit log và recording khỏi bị sửa bởi chính quản trị viên PAM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho vault administrator xóa log khi dọn dung lượng rồi ghi lại lý do."
+            explanation: "Sai: Nếu admin PAM có quyền xóa log thì họ có thể xóa dấu vết hành vi lạm dụng của chính mình trước khi bị phát hiện."
+          - id: B
+            answer: "Lưu log trên máy chủ quản trị và dựa vào phân quyền hệ điều hành."
+            explanation: "Sai: Quản trị viên có quyền root/admin trên máy chủ PAM vẫn có thể sửa hoặc xóa tệp log lưu cục bộ."
+          - id: C
+            answer: "Lưu bất biến, tách quyền quản trị và kiểm tra tính toàn vẹn."
+            explanation: "Đúng: Đẩy log/recording sang kho lưu trữ bất biến (WORM/append-only) thuộc quyền quản lý của nhóm an ninh/kiểm toán tách biệt kèm chữ ký hoặc hash kiểm chứng toàn vẹn."
+          - id: D
+            answer: "Xuất log khi audit, không cần giữ bản gốc sau khi gửi báo cáo."
+            explanation: "Sai: Chỉ xuất báo cáo thủ công theo đợt không bảo vệ được dữ liệu gốc trong quá trình vận hành và làm mất khả năng điều tra sự cố quá khứ."
+        correctAnswerId: C
+      - index: 6
+        question: "Retention cho session recording và audit evidence nên được thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo mục đích, yêu cầu kiểm toán, độ nhạy và thời hạn lưu cần thiết."
+            explanation: "Đúng: Chính sách retention cần cân đối giữa nghĩa vụ tuân thủ/điều tra, phân loại độ nhạy dữ liệu, chi phí lưu trữ và hỗ trợ legal hold khi có sự cố."
+          - id: B
+            answer: "Lưu recording vĩnh viễn để không bỏ sót bằng chứng tiềm năng cho điều tra."
+            explanation: "Sai: Lưu vĩnh viễn gây phình chi phí lưu trữ và kéo dài rủi ro phơi nhiễm thông tin nhạy cảm có trong video phiên."
+          - id: C
+            answer: "Xóa recording sau 24 giờ dù đang có điều tra hoặc legal hold."
+            explanation: "Sai: Xóa quá sớm làm mất bằng chứng trước khi phát hiện xâm nhập muộn hoặc vi phạm yêu cầu giữ chứng cứ pháp lý."
+          - id: D
+            answer: "Dùng cùng thời hạn cho log, video, credential và dữ liệu nghiệp vụ."
+            explanation: "Sai: Metadata/audit log nhẹ cần lưu lâu hơn video nặng, còn credential hết hạn cần tiêu hủy an toàn chứ không giữ chung một mốc thời gian."
+        correctAnswerId: A
+      - index: 7
+        question: "Vault HA và disaster recovery cần kiểm chứng điều gì ngoài khả năng truy cập secret?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phục hồi dữ liệu, metadata, khóa, audit trail và nhất quán failover."
+            explanation: "Đúng: Kiểm thử HA/DR phải xác nhận bản sao đồng bộ cả secret, cấu hình policy/metadata, master key/HSM để giải mã, tính liên tục của audit log và không bị split-brain khi chuyển mạch."
+          - id: B
+            answer: "Đo thời gian mở giao diện vì secret thiếu có thể tạo lại khi cần."
+            explanation: "Sai: Giao diện mở nhanh nhưng thiếu dữ liệu secret hoặc khóa giải mã sẽ làm tê liệt toàn bộ hoạt động khôi phục hạ tầng."
+          - id: C
+            answer: "Đếm node hoạt động và coi nhiều node là bằng chứng không mất dữ liệu."
+            explanation: "Sai: Số lượng node đang chạy không chứng minh dữ liệu đã được nhân bản đầy đủ hay hệ thống có thể failover sạch khi gặp sự cố thực tế."
+          - id: D
+            answer: "Dùng tài khoản admin chung khi primary lỗi để khôi phục nhanh hơn."
+            explanation: "Sai: Dùng tài khoản dùng chung khi failover làm mất dấu vết ai đã thực hiện thao tác khôi phục nhạy cảm trên hệ thống vault."
+        correctAnswerId: A
+      - index: 8
+        question: "Một chương trình PAM muốn đo hiệu quả sau triển khai; bộ chỉ số nào phản ánh tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thống kê tổng số tài khoản đã import và số user đăng nhập portal."
+            explanation: "Sai: Chỉ đếm số lượng import hay lượt truy cập portal không phản ánh được mức độ giảm thiểu đặc quyền thừa hay khả năng kiểm soát rủi ro."
+          - id: B
+            answer: "Ghi nhận số lần login và số ticket đóng trong tháng không xét quyền tồn đọng."
+            explanation: "Sai: Khối lượng ticket và login đo hoạt động vận hành chứ không chứng minh được tỷ lệ standing privilege đã giảm hay phiên có được giám sát."
+          - id: C
+            answer: "Theo dõi dung lượng recording lưu trữ mà không xét phiên thiếu bằng chứng."
+            explanation: "Sai: Dung lượng video tăng lên không cho biết tỷ lệ bao phủ giám sát hay liệu vẫn còn nhiều đường kết nối bypass không được ghi hình."
+          - id: D
+            answer: "Đo quyền thường trực, JIT, rotation, session evidence và thời gian thu hồi."
+            explanation: "Đúng: Các chỉ số kết quả thực chất gồm tỷ lệ giảm standing privilege, tỷ lệ truy cập qua JIT, tỷ lệ tuân thủ rotation, độ phủ session recording và thời gian thu hồi quyền/mật khẩu khi có thay đổi."
+        correctAnswerId: D
+      - index: 9
+        question: "Ticket JIT có thể được tái sử dụng để mở nhiều phiên khác nhau; ràng buộc nào khắc phục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra ticket còn mở, không cần ràng buộc phiên với tài nguyên đích."
+            explanation: "Sai: Chỉ kiểm tra trạng thái ticket đang mở cho phép một mã ticket được dùng để nhảy sang nhiều máy chủ không liên quan."
+          - id: B
+            answer: "Gắn phê duyệt với danh tính, tài nguyên, thời hạn và session."
+            explanation: "Đúng: Ràng buộc chặt bản ghi phê duyệt với đúng người yêu cầu, đúng tài nguyên đích đã duyệt, cửa sổ thời gian hiệu lực và giới hạn số lượng/trạng thái phiên sử dụng giúp chặn tái sử dụng trái phép."
+          - id: C
+            answer: "Cho phép tái sử dụng ticket nếu cùng người yêu cầu và cùng nhóm trực."
+            explanation: "Sai: Ticket cũ có thể bị dùng lại cho mục đích phát sinh ngoài phạm vi ban đầu đã được phê duyệt."
+          - id: D
+            answer: "Tăng thời hạn ticket để người dùng không phải xin phê duyệt nhiều lần."
+            explanation: "Sai: Kéo dài thời hạn mở rộng cửa sổ lạm dụng ticket cho các phiên truy cập không còn nằm trong nhiệm vụ ban đầu."
+        correctAnswerId: B
+      - index: 10
+        question: "Một credential automation bị lộ trong repository; phản ứng ban đầu nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa commit chứa secret và kiểm tra không còn tham chiếu trong repository."
+            explanation: "Sai: Kể cả khi xóa lịch sử git hay force-push, secret từng bị lộ vẫn có thể đã bị clone, cache hoặc quét tự động; không thu hồi secret thì rủi ro vẫn còn nguyên."
+          - id: B
+            answer: "Chuyển repository sang private và chờ lần rotation định kỳ tiếp theo."
+            explanation: "Sai: Chuyển private không xóa được bản sao đã lộ trước đó và việc chờ rotation định kỳ tạo ra khoảng thời gian trống cho kẻ tấn công khai thác."
+          - id: C
+            answer: "Thu hồi secret, xác định consumer, rà soát sử dụng và giữ bằng chứng."
+            explanation: "Đúng: Ưu tiên hàng đầu là thu hồi/xoay ngay credential bị lộ, xác định các pipeline/service đang dùng để cập nhật an toàn, điều tra log lạm dụng và bảo toàn bằng chứng sự cố."
+          - id: D
+            answer: "Đổi tên service account để attacker không nhận ra credential cũ."
+            explanation: "Sai: Đổi tên hiển thị không làm mất hiệu lực của khóa, token hoặc mật khẩu cũ nếu bản thân secret chưa bị thu hồi."
+        correctAnswerId: C

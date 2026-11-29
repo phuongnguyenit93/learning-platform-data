@@ -1,0 +1,86 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểm kê tài nguyên và phân tách môi trường"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp vận hành máy ảo, cơ sở dữ liệu quản lý và bộ cân bằng tải trên hai tài khoản đám mây; danh sách tài nguyên hiện được ghi thủ công trong bảng tính và không cập nhật khi nhóm dự án tạo môi trường tạm. Sau đợt kiểm tra chi phí, xuất hiện nhiều địa chỉ IP và đĩa không rõ chủ sở hữu, trong khi một dịch vụ quan trọng chưa có thông tin người chịu trách nhiệm. Nhóm hạ tầng cần xác định cách kiểm kê, gắn thuộc tính và đối chiếu tài nguyên đang tồn tại để hỗ trợ vận hành và truy vết."
+        resolve: "Thiết lập cơ chế kiểm kê tài nguyên tự động trực tiếp từ API của nhà cung cấp đám mây (cloud resource inventory) thay cho bảng tính thủ công, đồng bộ định kỳ vào một danh mục tập trung. Ban hành chuẩn gắn nhãn (tagging/labeling) bắt buộc ở cấp chính sách trước khi khởi tạo (như owner, service, environment, cost-center và ttl cho môi trường tạm), kèm quy tắc từ chối hoặc gắn cờ tài nguyên thiếu nhãn. Thực hiện đối chiếu chéo giữa dữ liệu kiểm kê, hóa đơn và cấu hình IaC để xử lý IP/đĩa mồ côi, xác định người chịu trách nhiệm cho dịch vụ trọng yếu trước khi thu hồi tài nguyên không dùng."
+        knowledge: "Kiểm kê tài nguyên hạ tầng dựa trên nguồn dữ liệu động từ API đám mây và hệ thống gắn nhãn nhất quán (tagging taxonomy) là nền tảng của quản trị vận hành và kiểm soát chi phí (FinOps). Chính sách ép buộc siêu dữ liệu (policy-as-code / tag enforcement) giúp gắn kết mỗi tài nguyên kỹ thuật với chủ sở hữu, dịch vụ nghiệp vụ và vòng đời sử dụng, ngăn ngừa tình trạng tài nguyên mồ côi gây lãng phí và mất khả năng truy vết khi có sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phát triển sử dụng chung một tài khoản đám mây cho staging và production, chỉ phân biệt môi trường bằng tiền tố tên tài nguyên. Một pipeline thử nghiệm đã chọn nhầm biến môi trường khiến thay đổi security group của staging áp dụng lên máy production; hai môi trường còn dùng chung khóa truy cập của tài khoản dịch vụ. Nhóm cần đánh giá cách phân tách tài nguyên, cấu hình và quyền giữa các môi trường trước khi mở rộng hệ thống."
+        resolve: "Tách biệt staging và production ở cấp ranh giới cô lập mạnh hơn tiền tố tên: sử dụng tài khoản đám mây (account/project/subscription) riêng biệt cho từng môi trường, hoặc tối thiểu là VPC/namespace độc lập kèm ranh giới IAM tách rời. Cấp phát tài khoản dịch vụ, khóa truy cập và kho lưu trữ bí mật riêng cho mỗi môi trường để pipeline thử nghiệm không thể xác thực sang production. Đồng thời áp dụng khóa ngữ cảnh biến môi trường theo nhánh và yêu cầu bước phê duyệt (approval gate) trước khi thực thi thay đổi mạng hay bảo mật trên production."
+        knowledge: "Phân tách môi trường (Environment Isolation) chỉ bảo đảm an toàn khi cô lập đồng thời ở tầng tài khoản, mạng, danh tính và cấu hình thay vì chỉ dựa vào quy ước đặt tên. Khi hai môi trường dùng chung tài khoản và chung thông tin xác thực dịch vụ, một sai sót chọn nhầm tham số ở pipeline thử nghiệm có thể làm mở rộng bán kính ảnh hưởng (blast radius) trực tiếp lên hệ thống production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Infrastructure as Code và cấu hình theo trạng thái mong muốn"
+    cases:
+      - index: 0
+        situation: "Nhóm dự án đã chuyển cấu hình mạng, máy ảo và cơ sở dữ liệu sang Infrastructure as Code, nhưng mỗi kỹ sư chạy công cụ từ máy cá nhân với phiên bản provider khác nhau và lưu state ở ổ đĩa riêng. Trong hai lượt triển khai gần nhau, một lượt tạo trùng tài nguyên, lượt còn lại báo muốn thay thế máy chủ đang phục vụ khách hàng. Đội nền tảng cần phân tích điều kiện để hạ tầng có thể tái lập, quản lý state và phối hợp thay đổi an toàn giữa các thành viên."
+        resolve: "Chuyển tệp trạng thái (state) lên kho lưu trữ từ xa tập trung (remote backend) có mã hóa, lưu lịch sử phiên bản và hỗ trợ khóa phân tán (state locking) để chặn các lượt chạy đồng thời ghi đè lên nhau. Cố định phiên bản công cụ IaC, module và provider bằng tệp khóa (version lock file) nhằm bảo đảm hành vi lập kế hoạch nhất quán giữa mọi thành viên. Đưa quá trình chạy plan và apply về pipeline CI/CD tập trung để thống nhất ngữ cảnh thực thi, kiểm soát quyền ghi state và rà soát thay đổi trước khi áp dụng."
+        knowledge: "Hạ tầng có thể tái lập (Reproducible Infrastructure) đòi hỏi mã khai báo được quản lý phiên bản, ràng buộc phiên bản provider cố định và một trạng thái nguồn chuẩn duy nhất (single source of truth state) có cơ chế khóa đồng thời. Khi state phân tán trên ổ đĩa cá nhân, công cụ IaC mất ánh xạ chuẩn với tài nguyên thực tế trên đám mây, dẫn đến tạo trùng tài nguyên hoặc hiểu sai cần hủy-tạo lại máy chủ đang phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cụm máy chủ ứng dụng được cấu hình tự động theo trạng thái mong muốn: cùng phiên bản runtime, chính sách firewall và tệp cấu hình dịch vụ. Khi ứng dụng gặp lỗi, kỹ sư sửa trực tiếp một máy để khôi phục kết nối nhưng không cập nhật định nghĩa cấu hình; lần đồng bộ sau tự đưa máy về cấu hình cũ và lỗi tái diễn. Nhóm cần đánh giá sự khác biệt giữa trạng thái khai báo và trạng thái thực tế, khả năng hội tụ và cách xử lý thay đổi khẩn cấp."
+        resolve: "Xác định nguyên nhân lỗi từ cấu hình chuẩn, đưa bản sửa lỗi vào định nghĩa trạng thái mong muốn trong kho mã nguồn và triển khai đồng bộ có kiểm soát cho cả cụm thay vì sửa tay cục bộ. Trong tình huống khẩn cấp buộc phải can thiệp trực tiếp (break-glass), cần ghi nhận thay đổi, tạm cô lập hoặc tạm hoãn tự động đồng bộ trên nút đó trong thời hạn ngắn có giám sát và nhanh chóng hợp nhất bản vá vào mã nguồn khai báo để các chu kỳ hội tụ sau không hoàn nguyên lỗi."
+        knowledge: "Cấu hình theo trạng thái mong muốn (Desired State Configuration) vận hành dựa trên vòng lặp hội tụ liên tục (convergence/reconciliation loop), luôn đối chiếu trạng thái thực tế của máy chủ với mô tả khai báo và cưỡng chế đưa về đúng khai báo. Mọi chỉnh sửa thủ công ngoài luồng (out-of-band change) chỉ tạo sự sai lệch cục bộ tạm thời (configuration drift) và sẽ tự động bị ghi đè ở chu kỳ đồng bộ tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm soát thay đổi và phát hiện drift"
+    cases:
+      - index: 0
+        situation: "Trong buổi duyệt thay đổi hạ tầng, bản plan cho một lần tái cấu trúc module IaC cho thấy sẽ xóa rồi tạo lại một cơ sở dữ liệu production có dung lượng lớn, mặc dù người gửi pull request mô tả đây chỉ là đổi tên biến. Chưa có bằng chứng về thời gian gián đoạn, dữ liệu có thể mất hoặc phương án phục hồi; lịch triển khai đã được đặt vào cuối ngày. Nhóm cần xác định những thông tin phải thẩm định và điều kiện phê duyệt trước khi áp dụng thay đổi."
+        resolve: "Từ chối phê duyệt và dời lịch triển khai cuối ngày cho đến khi làm rõ nguyên nhân bản plan yêu cầu xóa-tạo lại cơ sở dữ liệu (thường do thay đổi định danh tài nguyên trong module hoặc đụng thuộc tính bất biến). Yêu cầu đánh giá phương án chuyển đổi định danh trong state an toàn (như di chuyển tham chiếu state thay vì hủy tài nguyên) để bảo toàn CSDL đang chạy. Nếu bắt buộc thay thế, chỉ được phê duyệt khi có ước lượng thời gian gián đoạn, bản sao lưu đã kiểm chứng khả năng phục hồi, kịch bản hoàn nguyên (rollback) và cửa sổ bảo trì được thống nhất."
+        knowledge: "Trong IaC, việc tái cấu trúc module hoặc đổi tên định danh có thể làm thay đổi địa chỉ tài nguyên trong state, khiến công cụ lập kế hoạch phá hủy tài nguyên cũ và dựng tài nguyên mới. Quy trình kiểm soát thay đổi hạ tầng bắt buộc thẩm định kết quả thực thi dự kiến (plan output) thay vì dựa vào mô tả của người gửi, đặc biệt với tài nguyên lưu trạng thái (stateful) có rủi ro mất dữ liệu và downtime kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau một sự cố kết nối, quản trị viên mở thủ công một cổng vào security group trên production để chẩn đoán rồi quên thu hồi. Công cụ kiểm tra drift sau đó báo cấu hình thực tế khác định nghĩa IaC, nhưng một thành viên định chấp nhận thay đổi vào mã nguồn vì hệ thống đang hoạt động bình thường. Nhóm vận hành cần phân tích nguồn gốc sai lệch, ảnh hưởng bảo mật và quy trình quyết định hoàn nguyên hoặc hợp thức hóa cấu hình."
+        resolve: "Không chấp nhận mù quáng thay đổi drift vào mã IaC chỉ vì hệ thống vẫn vận hành bình thường. Trước tiên cần kiểm tra nhật ký thay đổi để xác định nguồn gốc cổng mở, phạm vi IP được phép truy cập và đánh giá rủi ro phơi nhiễm bề mặt tấn công trên production. Nếu quy tắc mở cổng chỉ phục vụ xử lý sự cố tạm thời, tiến hành hoàn nguyên (remediate) về trạng thái chuẩn bằng việc áp dụng lại từ IaC; chỉ hợp thức hóa vào mã nguồn khi có nhu cầu nghiệp vụ chính đáng đã qua rà soát bảo mật và phê duyệt thay đổi."
+        knowledge: "Phát hiện drift (Drift Detection) giúp nhận diện sai lệch giữa trạng thái hạ tầng thực tế và định nghĩa nguồn chuẩn phát sinh từ thao tác thủ công ngoài quy trình. Hệ thống hoạt động bình thường về chức năng không đồng nghĩa với an toàn bảo mật; việc đồng bộ ngược mọi sai lệch vào mã IaC sẽ vô tình hợp thức hóa các ngoại lệ bảo mật thiếu kiểm soát và phá vỡ tính kỷ luật của quản trị thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân quyền và giám sát hạ tầng"
+    cases:
+      - index: 0
+        situation: "Một pipeline triển khai hạ tầng có credential dùng chung với quyền quản trị mọi tài nguyên trên cả ba môi trường và thông tin này được cấp cho runner CI xử lý pull request. Nhóm kiểm thử chỉ cần tạo máy ảo trong một vùng staging, nhưng pipeline vẫn có thể xóa kho lưu trữ và thay đổi quyền của production; lịch sử thao tác không phân biệt được người yêu cầu ban đầu. Nhóm cần đánh giá phân quyền tối thiểu, ranh giới tin cậy và khả năng kiểm toán hoạt động tự động."
+        resolve: "Thu hồi credential tĩnh dùng chung toàn quyền và thay bằng cơ chế cấp phát phiên ngắn hạn (như OIDC federation) gắn với từng vai trò riêng biệt theo môi trường và loại tác vụ. Thiết lập ranh giới tin cậy rõ ràng: runner xử lý pull request từ nhánh chưa tin cậy chỉ được phép chạy đọc/kiểm tra (plan) trên phạm vi staging, trong khi quyền ghi hạ tầng và thay đổi quyền trên production phải tách sang pipeline của nhánh bảo vệ có bước phê duyệt độc lập. Truyền thông tin người khởi tạo, mã PR và mã pipeline vào ngữ cảnh định danh để nhật ký kiểm toán truy vết được chủ thể thực sự."
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (Least Privilege) và phân định ranh giới tin cậy (Trust Boundary) giúp giới hạn phạm vi thao tác của các tác nhân tự động đúng với nhiệm vụ được giao. Việc cấp chung một credential quản trị cho runner xử lý pull request không chỉ mở rộng nguy cơ leo thang đặc quyền sang production mà còn làm mất tính quy trách nhiệm (accountability) trong lịch sử kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ API chạy trên nhóm máy ảo tự mở rộng vừa có thay đổi cấu hình CPU và giới hạn kết nối. Sau triển khai, p95 latency tăng mạnh ở một vùng nhưng tổng tỷ lệ lỗi vẫn thấp; dashboard chỉ theo dõi số máy đang hoạt động, còn cảnh báo dựa vào ngưỡng CPU trung bình. Đội vận hành cần xác định dữ liệu quan sát nào liên hệ được thay đổi hạ tầng với chất lượng dịch vụ và cách đánh giá sức khỏe hệ thống khi lưu lượng phân bố không đều."
+        resolve: "Bổ sung hệ thống đo lường phân tách theo từng vùng sẵn sàng (AZ/region) và từng máy chủ thay vì chỉ nhìn chỉ số tổng hợp: theo dõi p95/p99 latency, lưu lượng yêu cầu, độ bão hòa kết nối (connection pool, hàng đợi kết nối, tỷ lệ từ chối/timeout) và hiện tượng CPU throttling. Đối chiếu mốc thời gian triển khai cấu hình mới với phân bố lưu lượng giữa các vùng để xác định vùng đang chịu tải lệch hoặc nghẽn giới hạn kết nối. Chuyển trọng tâm cảnh báo sang chỉ số phản ánh trải nghiệm dịch vụ (SLI độ trễ và độ bão hòa) kết hợp điều kiện theo từng vùng."
+        knowledge: "Giám sát hạ tầng dựa trên giá trị trung bình toàn cụm hoặc chỉ đếm số lượng máy đang chạy sẽ che lấp hiện tượng nghẽn cục bộ khi lưu lượng phân bố không đều (traffic skew). Để liên kết được thay đổi cấu hình hạ tầng với chất lượng dịch vụ, cần kết hợp dữ liệu phân vị độ trễ (tail latency) với các tín hiệu bão hòa tài nguyên (saturation) ở độ chi tiết theo từng vùng và từng thực thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Sao lưu phục hồi và quản lý vòng đời hệ thống"
+    cases:
+      - index: 0
+        situation: "Công ty yêu cầu khôi phục cơ sở dữ liệu đặt hàng trong tối đa hai giờ và mất không quá mười lăm phút dữ liệu. Hệ thống hiện sao lưu mỗi đêm, nhân bản đồng bộ sang vùng khác và dashboard luôn báo bản sao lưu hoàn tất, nhưng chưa từng diễn tập restore; một lần xóa nhầm dữ liệu đã được nhân bản sang vùng dự phòng. Nhóm cần đánh giá khả năng đáp ứng yêu cầu RTO, RPO, tính toàn vẹn bản sao và những phép kiểm chứng cần thực hiện."
+        resolve: "Tái thiết kế kiến trúc sao lưu vì cơ chế sao lưu mỗi đêm chỉ đạt RPO 24 giờ, không đáp ứng mức RPO <= 15 phút: bổ sung sao lưu nhật ký giao dịch liên tục phục vụ khôi phục theo thời điểm (PITR) với tần suất dưới 15 phút và lưu bản sao bất biến/tách biệt (immutable/isolated backup) để không bị lan truyền thao tác xóa nhầm từ nhân bản đồng bộ. Tổ chức diễn tập khôi phục định kỳ trên môi trường tách biệt để đo lường trực tiếp thời gian dựng lại dữ liệu thực tế so với ngưỡng RTO <= 2 giờ, đồng thời chạy truy vấn kiểm tra tính toàn vẹn dữ liệu thay vì chỉ tin trạng thái báo thành công của tác vụ backup."
+        knowledge: "Nhân bản đồng bộ (synchronous replication) bảo vệ tính sẵn sàng khi mất vùng nhưng sẽ sao chép tức thời cả lỗi thao tác logic như xóa nhầm dữ liệu, nên không thay thế được bản sao lưu độc lập và bất biến. Hơn nữa, RPO được quyết định bởi tần suất chụp trạng thái và lưu nhật ký giao dịch, còn RTO và tính khả dụng của bản sao chỉ được chứng minh bằng các bài kiểm thử khôi phục thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong kế hoạch ngừng hoạt động dịch vụ báo cáo cũ, nhóm dự định xóa máy ảo và load balancer để giảm chi phí. Tuy nhiên, bản ghi DNS vẫn trỏ về địa chỉ cũ, snapshot đĩa chứa dữ liệu khách hàng còn được giữ vô thời hạn và một batch job của bộ phận tài chính vẫn gọi API vào cuối tháng; kho IaC có thể tạo lại tài nguyên ở lần chạy tiếp theo. Người phụ trách cần xác định các phụ thuộc, nghĩa vụ lưu giữ dữ liệu và tiêu chí hoàn tất vòng đời hạ tầng trước khi thu hồi tài nguyên."
+        resolve: "Xây dựng danh sách kiểm tra ngừng hoạt động (decommissioning checklist) thực thi theo thứ tự phụ thuộc trước khi xóa máy ảo và load balancer: phối hợp bộ phận tài chính chuyển đổi hoặc tắt batch job cuối tháng, xác nhận không còn lưu lượng gọi API thực tế qua log, sau đó gỡ bỏ bản ghi DNS trước hoặc đồng thời với việc thu hồi IP nhằm phòng tránh lỗi hoặc chiếm dụng tên miền (dangling DNS). Đồng thời rà soát nghĩa vụ tuân thủ để ẩn danh hóa, lưu trữ có thời hạn hoặc hủy snapshot chứa dữ liệu khách hàng đúng quy định, và gỡ bỏ định nghĩa dịch vụ khỏi kho IaC để ngăn pipeline tái tạo lại tài nguyên ở lần chạy sau."
+        knowledge: "Quản lý vòng đời hạ tầng ở pha kết thúc (Decommissioning) đòi hỏi giải quyết triệt để các phụ thuộc dịch vụ, tài nguyên đi kèm, dữ liệu tồn dư và mã nguồn khai báo thay vì chỉ tắt máy chủ. Bỏ sót bản ghi DNS có thể tạo rủi ro dangling DNS takeover, giữ snapshot vô thời hạn gây phơi nhiễm dữ liệu cá nhân và chi phí ẩn, còn giữ nguyên cấu hình trong kho IaC sẽ làm hệ thống tự phục hồi trái ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

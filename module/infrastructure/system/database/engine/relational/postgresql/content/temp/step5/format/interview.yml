@@ -1,0 +1,580 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Thiết kế Schema, Khóa và Ràng buộc toàn vẹn dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn dựa trên những đặc điểm nghiệp vụ và yêu cầu vận hành nào để lựa chọn PostgreSQL làm hệ quản trị cơ sở dữ liệu?"
+        knowledge: "Cần đối chiếu đặc thù bài toán với thế mạnh của PostgreSQL: dữ liệu có cấu trúc quan hệ chặt chẽ cần đảm bảo ACID nghiêm ngặt, cần truy vấn SQL phức tạp (JOIN, CTE, window function), hỗ trợ dữ liệu bán cấu trúc `jsonb`, kiểu dữ liệu/chỉ mục mở rộng (`GIN`, `GiST`, `PostGIS`), cùng yêu cầu vận hành về replication, MVCC, hệ sinh thái công cụ và giấy phép mã nguồn mở so với mô hình phân tán ngang thuần túy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân chia schema và đặt tên bảng, cột, khóa, constraint như thế nào để hệ thống dễ mở rộng và bảo trì?"
+        knowledge: "Cần hiểu vai trò namespace của `schema` trong PostgreSQL (tách biệt theo bounded context/module, phân quyền truy cập và quản lý `search_path`), kết hợp quy ước đặt tên chữ thường `snake_case` để tránh phải bọc dấu ngoặc kép do quy tắc gấp chữ hoa-thường của PostgreSQL, cùng quy tắc đặt tên tường minh cho `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `CHECK` và `INDEX` giúp dễ đọc log lỗi và viết migration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn khóa chính tự nhiên hay khóa thay thế cho từng bảng dựa trên những đánh đổi nào?"
+        knowledge: "Cần phân tích đánh đổi giữa natural key (có ý nghĩa nghiệp vụ nhưng dễ thay đổi khi quy tắc đổi, kích thước lớn hoặc ghép nhiều cột làm nặng B-tree index và foreign key) với surrogate key (`BIGINT GENERATED ALWAYS AS IDENTITY` hoặc `UUID`/`UUIDv7`): đánh giá tính bất biến, chi phí lưu trữ, phân mảnh trang B-tree khi chèn ngẫu nhiên (UUIDv4 so với UUIDv7/tuần tự) và nhu cầu định danh toàn cục giữa nhiều dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quyết định mức độ chuẩn hóa dữ liệu và thời điểm chấp nhận phi chuẩn hóa dựa trên nhu cầu truy vấn như thế nào?"
+        knowledge: "Cần nắm nguyên tắc chuẩn hóa (thường tới 3NF/BCNF) để loại bỏ dư thừa và bất thường cập nhật (insert/update/delete anomaly), đồng thời xác định khi nào phi chuẩn hóa có kiểm soát là hợp lý: dựa trên hồ sơ truy vấn đọc nóng bị nghẽn do JOIN nhiều bảng hoặc tổng hợp lớn, cân nhắc chi phí đồng bộ dữ liệu dẫn xuất (trigger, `MATERIALIZED VIEW`, hoặc cập nhật tầng ứng dụng) và chấp nhận mức trễ nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô hình hóa quan hệ một-nhiều và nhiều-nhiều bằng khóa ngoại trong PostgreSQL như thế nào?"
+        knowledge: "Cần nắm cách đặt cột tham chiếu `FOREIGN KEY` ở phía bảng nhiều cho quan hệ 1-N và sử dụng bảng liên kết trung gian (junction table) chứa cặp khóa ngoại kết hợp `PRIMARY KEY` ghép (hoặc `UNIQUE`) cho quan hệ N-N, kèm thuộc tính phát sinh trên chính mối liên kết đó; đồng thời lưu ý PostgreSQL không tự tạo index trên cột khóa ngoại ở bảng con nên cần chủ động đánh index khi truy vấn/xóa từ bảng cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn hành vi ON DELETE và ON UPDATE của foreign key như thế nào để bảo toàn dữ liệu nghiệp vụ?"
+        knowledge: "Cần phân biệt ngữ nghĩa và rủi ro của `RESTRICT`/`NO ACTION` (khác nhau ở thời điểm kiểm tra cuối câu lệnh hay cuối transaction khi `DEFERRABLE`), `CASCADE` (tiện cho dữ liệu phụ thuộc chặt nhưng có thể xóa lan truyền hàng triệu dòng gây khóa lớn hoặc mất lịch sử), `SET NULL` và `SET DEFAULT`; từ đó chọn theo vòng đời nghiệp vụ, nhu cầu audit và chiến lược soft delete."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kết hợp PRIMARY KEY, UNIQUE, CHECK, NOT NULL và FOREIGN KEY để bảo vệ những bất biến dữ liệu nào?"
+        knowledge: "Cần hiểu vai trò bổ trợ của từng ràng buộc ở tầng DB làm tuyến phòng thủ cuối cùng: `NOT NULL` loại bỏ giá trị thiếu không hợp lệ, `PRIMARY KEY` đảm bảo định danh duy nhất không rỗng, `UNIQUE` chống trùng khóa nghiệp vụ, `FOREIGN KEY` giữ toàn vẹn tham chiếu giữa bảng, và `CHECK` (cùng `EXCLUDE` constraint khi chống chồng lấn khoảng thời gian/không gian) kiểm soát miền giá trị và quan hệ giữa các cột trên cùng một dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi nào bạn chọn UNIQUE constraint, và khi nào cần unique partial index để bảo vệ quy tắc chỉ áp dụng cho một phần dữ liệu?"
+        knowledge: "Cần phân biệt `UNIQUE` constraint áp dụng trên toàn bộ bảng (và lưu ý hành vi mặc định coi các giá trị `NULL` là khác nhau trừ khi dùng `NULLS NOT DISTINCT` ở phiên bản mới) với `CREATE UNIQUE INDEX ... WHERE ...` (unique partial index): partial index giải quyết các bài toán chỉ yêu cầu duy nhất trên tập con (như mỗi người dùng chỉ có một bản ghi `active = true` hoặc bỏ qua dòng soft-deleted `deleted_at IS NULL`), đồng thời hiểu rằng `ON CONFLICT` cần khớp đúng định nghĩa index điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểu dữ liệu, NULL, Thay đổi Schema và Phân vùng bảng"
+    questions:
+      - index: 0
+        question: "Bạn chọn integer, bigint, numeric hay kiểu số thực cho các giá trị tiền tệ, định danh và phép tính như thế nào?"
+        knowledge: "Cần nắm sự khác biệt về độ chính xác, phạm vi và chi phí lưu trữ/CPU: `integer`/`bigint` cho số nguyên và khóa định danh (tránh tràn ngưỡng `integer` ~2.1 tỷ trên bảng tăng trưởng lâu dài), `numeric`/`decimal` cho tiền tệ và tính toán chính xác thập phân không sai số làm tròn nhị phân, còn `real`/`double precision` (floating-point) chỉ dùng cho dữ liệu khoa học/đo đạc chấp nhận sai số dấu phẩy động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt timestamp with time zone và timestamp without time zone khi lưu thời điểm sự kiện như thế nào?"
+        knowledge: "Cần hiểu cơ chế lưu trữ nội bộ của PostgreSQL: cả hai kiểu đều chiếm 8 byte và không lưu tên múi giờ kèm theo từng dòng, nhưng `timestamptz` (`timestamp with time zone`) quy đổi mốc thời gian về UTC khi lưu và định dạng lại theo `TimeZone` của session khi đọc (đúng cho thời điểm tuyệt đối như log, giao dịch), còn `timestamp` (`without time zone`) giữ nguyên giá trị lịch/giờ địa phương bỏ qua múi giờ và DST."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cân nhắc dùng text, varchar, enum, domain và check constraint cho dữ liệu có tập giá trị hữu hạn như thế nào?"
+        knowledge: "Cần nắm đặc thù trong PostgreSQL: `text` và `varchar(n)` dùng chung cơ chế lưu trữ nội bộ (không có lợi thế hiệu năng khi giới hạn `n`, chỉ thêm kiểm tra độ dài); `ENUM` lưu gọn dạng 4 byte và giữ thứ tự nhưng khó sửa/xóa giá trị khi migrate; `CHECK` constraint trên `text` hoặc bảng danh mục tham chiếu bằng `FOREIGN KEY` linh hoạt hơn khi tập giá trị thay đổi; còn `DOMAIN` giúp tái sử dụng kiểu kèm ràng buộc trên nhiều bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quyết định lưu dữ liệu ở cột quan hệ truyền thống, array hay jsonb dựa trên nhu cầu cập nhật và truy vấn như thế nào?"
+        knowledge: "Cần so sánh mô hình lưu trữ, ràng buộc toàn vẹn và chi phí cập nhật/thống kê: cột quan hệ chuẩn hỗ trợ foreign key, thống kê chính xác của planner và cập nhật độc lập từng trường; `array` gọn cho danh sách giá trị đồng nhất ít khi thay đổi phần tử; `jsonb` (lưu dạng nhị phân có thể đánh `GIN` index) phù hợp cho metadata động theo từng bản ghi, nhưng khó ép schema/foreign key và cập nhật một khóa bên trong vẫn tạo phiên bản dòng mới trong MVCC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý giá trị NULL và logic ba giá trị trong thiết kế ràng buộc và điều kiện truy vấn ra sao?"
+        knowledge: "Cần hiểu logic ba giá trị (`TRUE`, `FALSE`, `UNKNOWN`) của SQL: mọi phép so sánh thông thường với `NULL` đều cho `UNKNOWN`, khiến `WHERE` loại bỏ dòng (đặc biệt bẫy `NOT IN` khi subquery trả về `NULL` làm cả tập kết quả rỗng), trong khi `CHECK` constraint chỉ từ chối dòng khi biểu thức đánh giá ra `FALSE` (vẫn cho phép `UNKNOWN`). Do đó cần dùng `IS NULL`/`IS NOT NULL`, `IS DISTINCT FROM`, `COALESCE`, `NOT EXISTS` và đặt `NOT NULL` chặt chẽ cho cột bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng identity column, default và generated column trong những trường hợp nào?"
+        knowledge: "Cần phân biệt: `GENERATED ALWAYS/BY DEFAULT AS IDENTITY` là chuẩn SQL hiện đại thay thế `serial`/`bigserial` với quản lý sequence và quyền rõ ràng hơn; `DEFAULT` gán giá trị khởi tạo khi `INSERT` bỏ qua cột (vẫn cho phép cập nhật sau); còn `GENERATED ALWAYS AS (...) STORED` tự động tính giá trị bất biến (deterministic) từ các cột cùng dòng và lưu vật lý để có thể đánh index mà không cần viết trigger."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy trình thay đổi schema cho bảng lớn để hạn chế thời gian khóa và rủi ro triển khai như thế nào?"
+        knowledge: "Cần nắm mức độ khóa `ACCESS EXCLUSIVE` của các lệnh `ALTER TABLE` và cơ chế hàng đợi khóa (lock queue) làm tắc cả truy vấn `SELECT` nếu DDL phải chờ giao dịch đọc/ghi dài: ưu tiên các thao tác chỉ sửa metadata (như `ADD COLUMN ... DEFAULT` hằng số từ PostgreSQL 11+, không rewrite bảng), dùng `CREATE INDEX CONCURRENTLY`, thêm `CHECK`/`FOREIGN KEY` với `NOT VALID` rồi `VALIDATE CONSTRAINT` riêng, đặt `lock_timeout` + `statement_timeout`, và tách migration theo mô hình expand-and-contract."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những tiêu chí nào giúp bạn quyết định có nên phân vùng bảng theo thời gian hoặc khóa nghiệp vụ trong PostgreSQL?"
+        knowledge: "Cần đánh giá bài toán dựa trên quy mô dữ liệu và vòng đời lưu trữ: declarative partitioning (`RANGE`, `LIST`, `HASH`) phát huy hiệu quả khi bảng rất lớn (hàng chục/trăm GB trở lên), phần dữ liệu nóng tập trung trong khoảng thời gian/tenant gần đây để vừa khít bộ nhớ và index, cần cắt bỏ dữ liệu cũ tức thì bằng `DROP/DETACH PARTITION` thay cho `DELETE` gây bloat, và phần lớn truy vấn đều mang điều kiện trên partition key để kích hoạt partition pruning."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quản lý khóa phân vùng, tạo phân vùng mới và loại bỏ dữ liệu cũ như thế nào để tránh ảnh hưởng truy vấn?"
+        knowledge: "Cần nắm các điểm vận hành cốt lõi của bảng phân vùng: chọn partition key khớp mẫu lọc phổ biến (lưu ý mọi `PRIMARY KEY`/`UNIQUE` constraint phải chứa partition key), tự động hóa tạo trước phân vùng tương lai (hoặc dùng `pg_partman`) tránh lỗi insert khi thiếu partition hay phình `DEFAULT` partition, và dùng `ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY` trước khi `DROP` để gỡ dữ liệu cũ mà không khóa dài truy vấn đọc/ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Truy vấn SQL, Phân trang và Thao tác ghi dữ liệu an toàn"
+    questions:
+      - index: 0
+        question: "Bạn viết và kiểm tra JOIN để tránh nhân bản dòng không mong muốn khi kết hợp nhiều bảng như thế nào?"
+        knowledge: "Cần nắm quan hệ cardinality (1-1, 1-N, N-N) giữa các bảng tham gia `JOIN`: khi join với bảng phía nhiều rồi chạy `COUNT`/`SUM` trên cột bảng một sẽ làm sai lệch kết quả do nhân bản dòng (fan-out). Cần kiểm tra khóa nối (`ON`), tổng hợp trước từng bảng con trong subquery/CTE rồi mới join, hoặc dùng `LATERAL`/`EXISTS` khi chỉ cần một bản ghi đại diện hoặc kiểm tra điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh EXISTS, IN và JOIN khi diễn đạt điều kiện tồn tại quan hệ dựa trên ngữ nghĩa và hiệu suất như thế nào?"
+        knowledge: "Cần phân biệt ba cấu trúc về ngữ nghĩa và kế hoạch thực thi: `JOIN` có thể nhân bản dòng nếu bên phải khớp nhiều bản ghi; `IN (subquery)` dễ dính bẫy trả về rỗng với `NOT IN` khi tập con có `NULL`; còn `EXISTS`/`NOT EXISTS` mang đúng ngữ nghĩa semi-join/anti-join, dừng ngay khi tìm thấy bản ghi khớp đầu tiên và an toàn với `NULL`, thường được planner chuyển thành `Hash Semi Join`/`Nested Loop Semi Join` hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt WHERE và HAVING khi lọc dữ liệu trước và sau phép tổng hợp như thế nào?"
+        knowledge: "Cần nắm thứ tự thực thi logic của câu lệnh SQL: `WHERE` lọc từng dòng thô trước khi `GROUP BY` và hàm tổng hợp chạy (giúp loại bỏ dữ liệu thừa sớm và tận dụng được index), trong khi `HAVING` lọc trên các nhóm sau khi `GROUP BY` và tổng hợp đã hoàn tất (dùng cho điều kiện trên kết quả như `HAVING COUNT(*) > 5`). Đặt điều kiện lọc cấp dòng sang `HAVING` sẽ làm mất khả năng dùng index và tăng dữ liệu phải gom nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng window function để xếp hạng, tính tổng lũy kế hoặc lấy bản ghi mới nhất theo nhóm như thế nào?"
+        knowledge: "Cần hiểu khác biệt giữa `GROUP BY` (gộp nhiều dòng thành một) và window function (`OVER (PARTITION BY ... ORDER BY ... ROWS/RANGE BETWEEN ...)`, giữ nguyên từng dòng chi tiết): dùng `ROW_NUMBER()`, `RANK()`, `DENSE_RANK()` cho xếp hạng hoặc lọc top-1 mỗi nhóm (kèm `DISTINCT ON` đặc trưng của PostgreSQL cho bài toán lấy dòng đầu theo nhóm), `SUM() OVER` cho tổng lũy kế và `LAG`/`LEAD` để so sánh với dòng liền kề."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn CTE, subquery hay view dựa trên khả năng đọc hiểu và kế hoạch thực thi truy vấn như thế nào?"
+        knowledge: "Cần phân biệt vai trò tái sử dụng và hành vi tối ưu hóa của PostgreSQL: `VIEW` đóng gói logic dùng chung giữa nhiều truy vấn (còn `MATERIALIZED VIEW` lưu kết quả tĩnh để đọc nhanh nhưng cần `REFRESH`); subquery gọn cho một vị trí lồng; `CTE` (`WITH`) tăng tính cấu trúc và hỗ trợ `WITH RECURSIVE` cho dữ liệu phân cấp. Từ PostgreSQL 12 trở đi, CTE không đệ quy mặc định được inline như subquery (trừ khi chỉ định `AS MATERIALIZED`), cho phép giữ code sạch mà vẫn đẩy điều kiện lọc xuống được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng phân trang ổn định bằng OFFSET/LIMIT hoặc keyset pagination theo những yêu cầu nào?"
+        knowledge: "Cần nắm giới hạn của `OFFSET/LIMIT`: vẫn phải đọc và đếm qua `N` dòng bị bỏ qua (tốn O(N) khi trang sâu) và dễ nhảy/trùng dòng khi có dữ liệu chèn hoặc xóa xen giữa nếu `ORDER BY` không có tie-breaker duy nhất. Với trang sâu hoặc luồng feed thay đổi liên tục, cần chuyển sang keyset/cursor pagination (`WHERE (sort_col, id) < ($last_val, $last_id) ORDER BY sort_col DESC, id DESC LIMIT k`) tận dụng trực tiếp B-tree index ở độ phức tạp O(1) theo vị trí trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng INSERT ... ON CONFLICT và RETURNING để triển khai thao tác ghi lặp lại an toàn như thế nào?"
+        knowledge: "Cần hiểu cơ chế upsert nguyên tử `INSERT ... ON CONFLICT (target) DO NOTHING | DO UPDATE SET ...` dựa trên một `UNIQUE` constraint/index (hoặc exclusion constraint cho `DO NOTHING`) để đảm bảo tính lũy đẳng dưới tải đồng thời mà không cần kiểm tra-rồi-chèn thủ công; kết hợp `EXCLUDED` để truy cập giá trị định chèn và `RETURNING` để lấy ID/trạng thái sau ghi trong một round-trip mạng duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế quy trình ghi theo lô và COPY để nhập dữ liệu lớn mà vẫn kiểm soát lỗi và tính nhất quán ra sao?"
+        knowledge: "Cần phân biệt tốc độ và khả năng xử lý lỗi của `COPY` (ghi luồng trực tiếp với overhead parse/WAL tối thiểu nhưng mặc định toàn bộ batch rollback nếu có một dòng lỗi) với batch `INSERT` nhiều dòng / `UNNEST` hoặc `COPY` vào bảng staging không ràng buộc: mô hình chuẩn là nạp thô vào staging table qua `COPY`, kiểm tra/làm sạch/đối chiếu bằng SQL rồi chuyển sang bảng đích trong transaction kèm `ON CONFLICT` theo từng lô vừa phải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn truyền tham số và phân quyền tài khoản ứng dụng như thế nào để giảm rủi ro SQL injection?"
+        knowledge: "Cần kết hợp phòng thủ theo lớp: luôn dùng prepared statements / parameterized queries ở driver (tách biệt hoàn toàn cú pháp SQL với dữ liệu, chỉ dùng allowlist cho tên cột/bảng động như `ORDER BY` thay vì nối chuỗi); đồng thời áp dụng nguyên tắc tối thiểu đặc quyền cho user ứng dụng (không dùng superuser/owner bảng, tách quyền DDL migration khỏi quyền DML runtime) để giới hạn mức độ thiệt hại nếu xảy ra lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Transaction, MVCC, Snapshot và Mức cô lập (Isolation Levels)"
+    questions:
+      - index: 0
+        question: "Bạn giải thích tính nguyên tử, nhất quán, cô lập và bền vững của transaction trong PostgreSQL qua một thao tác nghiệp vụ như thế nào?"
+        knowledge: "Cần ánh xạ bốn tính chất ACID vào cơ chế thực thi cụ thể của PostgreSQL thông qua một nghiệp vụ đa bước (như chuyển khoản hoặc đặt hàng trừ tồn kho): Atomicity đảm bảo commit toàn bộ hoặc rollback khi lỗi nhờ trạng thái transaction log (`pg_xact`); Consistency được bảo vệ qua constraint/trigger và logic giao dịch; Isolation cách ly qua MVCC snapshot và lock; Durability đảm bảo dữ liệu đã commit không mất khi crash nhờ ghi WAL xuống đĩa (`fsync`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định ranh giới transaction và xử lý lỗi khi một yêu cầu cập nhật nhiều bảng như thế nào?"
+        knowledge: "Cần nắm nguyên tắc thiết kế transaction ngắn gọn và toàn vẹn: mọi thay đổi dữ liệu thuộc cùng một bất biến nghiệp vụ phải nằm trong một `BEGIN ... COMMIT` (không đặt lời gọi mạng/dịch vụ ngoài vào bên trong transaction để tránh giữ lock/snapshot lâu). Khi một câu lệnh lỗi giữa transaction trong PostgreSQL, cả transaction rơi vào trạng thái aborted và phải `ROLLBACK` (hoặc quay về `SAVEPOINT` nếu muốn phục hồi cục bộ có chủ đích)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "MVCC trong PostgreSQL cho phép reader và writer tương tác với các phiên bản hàng dữ liệu như thế nào?"
+        knowledge: "Cần hiểu mô hình đa phiên bản (Multi-Version Concurrency Control) của PostgreSQL: thay vì ghi đè tại chỗ hay dùng rollback segment như một số DBMS khác, thao tác `UPDATE` tạo ra một tuple phiên bản mới trong heap và đánh dấu `xmax` trên tuple cũ, còn `DELETE` đánh dấu `xmax` trên tuple cũ. Nhờ vậy, reader không chặn writer và writer không chặn reader khi chỉ đọc/ghi dữ liệu thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Snapshot của transaction ảnh hưởng thế nào đến những dòng mà một câu SELECT có thể nhìn thấy?"
+        knowledge: "Cần nắm cấu trúc `snapshot` (`xmin`, `xmax`, danh sách `xip` đang chạy) kết hợp các trường hệ thống `xmin`/`xmax` trên mỗi tuple: một câu `SELECT` chỉ nhìn thấy các phiên bản dòng được tạo bởi transaction đã commit trước thời điểm lấy snapshot (hoặc bởi chính transaction hiện tại) và chưa bị xóa bởi transaction đã commit trước snapshot đó. Thời điểm lấy snapshot phụ thuộc vào mức cô lập (mỗi câu lệnh ở `Read Committed` so với đầu transaction ở `Repeatable Read`/`Serializable`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt các mức cô lập Read Committed, Repeatable Read và Serializable của PostgreSQL như thế nào?"
+        knowledge: "Cần nắm chính xác hành vi riêng của PostgreSQL (lưu ý `Read Uncommitted` được xử lý như `Read Committed`, và `Repeatable Read` của PostgreSQL ngăn được cả phantom read nhờ Snapshot Isolation): `Read Committed` (mặc định) tạo snapshot mới cho mỗi câu lệnh; `Repeatable Read` giữ cố định một snapshot cho cả transaction và ném lỗi `40001` khi gặp xung đột ghi đồng thời trên cùng dòng; `Serializable` dùng Serializable Snapshot Isolation (SSI) theo dõi tập đọc-ghi (`SIREAD` locks) để ngăn mọi bất thường tuần tự hóa như write skew."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận diện và tái hiện các hiện tượng đọc không lặp lại, ghi chồng và bất thường tuần tự hóa trong PostgreSQL ra sao?"
+        knowledge: "Cần biết thiết kế kịch bản hai phiên (session A và B) chạy xen kẽ các lệnh `BEGIN`, `SELECT`, `UPDATE`, `COMMIT` ở các mức cô lập tương ứng: non-repeatable read và lost update (khi đọc rồi ghi lại dựa trên giá trị cũ) xảy ra ở `Read Committed`; còn write skew (hai giao dịch đọc tập chung, mỗi bên sửa một dòng khác nhau làm vi phạm bất biến chung) vẫn xảy ra ở `Repeatable Read` và chỉ bị phát hiện/chặn ở `Serializable` với mã lỗi `SQLSTATE 40001`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Trong trường hợp nào bạn cần mức cô lập Serializable, và bạn thiết kế retry ra sao khi gặp lỗi serialization?"
+        knowledge: "Cần xác định các bài toán có bất biến trải trên nhiều dòng hoặc kiểm tra điều kiện tồn tại trước khi chèn/sửa (như đặt lịch không trùng, phân bổ hạn mức tổng ngân sách, chống write skew) mà khóa dòng đơn lẻ không bảo vệ hết; đồng thời khi bật `Serializable` (hoặc `Repeatable Read`), ứng dụng bắt buộc phải bắt mã lỗi `40001` (`serialization_failure`) để rollback sạch và retry toàn bộ transaction với backoff có giới hạn (cùng hành vi lũy đẳng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cơ chế Khóa (Locking) và Xử lý tranh chấp đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt row-level lock, table-level lock và các trạng thái chờ khóa khi nhiều transaction chạy đồng thời như thế nào?"
+        knowledge: "Cần phân biệt bảng ma trận xung đột khóa ở cấp bảng (`ACCESS SHARE` của `SELECT`, `ROW EXCLUSIVE` của DML, đến `SHARE`/`ACCESS EXCLUSIVE` của `CREATE INDEX`/DDL) với khóa cấp dòng (`FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE`) trong PostgreSQL. Khi một transaction giữ khóa xung đột, các phiên khác chuyển sang trạng thái chờ (`wait_event_type = 'Lock'`) và có thể tạo hiệu ứng tắc nghẽn dây chuyền nếu một lệnh DDL `ACCESS EXCLUSIVE` đứng đợi phía trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng SELECT ... FOR UPDATE, NOWAIT và SKIP LOCKED để phối hợp các worker xử lý tác vụ như thế nào?"
+        knowledge: "Cần nắm cơ chế khóa bi quan (pessimistic locking) khi nhiều worker cùng lấy việc từ bảng hàng đợi/tồn kho: `FOR UPDATE` (hoặc `FOR NO KEY UPDATE` nhẹ hơn khi không sửa khóa) khóa các dòng đã chọn tới hết transaction; `NOWAIT` báo lỗi ngay nếu dòng đã bị khóa thay vì treo chờ; còn `SKIP LOCKED` bỏ qua các dòng đang bị worker khác giữ khóa để chọn dòng rảnh kế tiếp, tránh xung đột chờ khóa trên hàng đợi công việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tìm nguyên nhân deadlock, tái hiện chuỗi khóa và chỉnh lại thứ tự cập nhật để giảm deadlock ra sao?"
+        knowledge: "Cần hiểu cơ chế phát hiện deadlock tự động của PostgreSQL (chờ qua `deadlock_timeout`, mặc định 1s, rồi kiểm tra đồ thị chờ và hủy một transaction với mã `40P01` kèm log chi tiết các PID và câu lệnh liên quan). Để xử lý, cần đọc log deadlock để tái dựng chuỗi tài nguyên bị khóa chéo nhau giữa hai luồng (bao gồm cả khóa ngầm trên foreign key bảng cha), rồi chuẩn hóa thứ tự khóa nhất quán (như sắp xếp theo ID tăng dần trước khi `UPDATE`/`FOR UPDATE`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những tác động nào xảy ra khi một transaction mở quá lâu dù không chạy truy vấn liên tục?"
+        knowledge: "Cần nhận diện tác hại nghiêm trọng của trạng thái `idle in transaction`: phiên không tiêu tốn CPU nhưng vẫn giữ nguyên khóa bảng/dòng đã lấy (có thể chặn cả `ALTER TABLE` hoặc DML khác) và giữ nguyên snapshot/`xmin` cũ, khiến `VACUUM`/`autovacuum` không thể dọn bất kỳ dead tuple nào phát sinh sau thời điểm đó trên toàn database, gây phình bảng/index và kéo tụt hiệu năng chung; có thể giới hạn bằng `idle_in_transaction_session_timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn advisory lock thay vì khóa hàng dữ liệu trong những tình huống phối hợp nghiệp vụ nào?"
+        knowledge: "Cần phân biệt khóa gắn với dữ liệu bảng với `advisory lock` (`pg_advisory_lock`, `pg_try_advisory_xact_lock`, v.v.): advisory lock khóa theo khóa số nguyên tùy ứng dụng quy ước mà không cần tồn tại dòng dữ liệu nào trong bảng và không gây tác động MVCC/bloat. Nó phù hợp cho điều phối phân tán mức ứng dụng (leader election, chạy cron job duy nhất, khóa theo tài nguyên chưa được tạo), với lưu ý phân biệt phạm vi session-level với transaction-level (`_xact_`) khi dùng qua connection pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng pg_stat_activity và pg_locks ra sao để xác định phiên đang chờ khóa và phiên đang chặn nó?"
+        knowledge: "Cần biết cách truy vấn các system view chẩn đoán khóa của PostgreSQL: dùng `pg_stat_activity` lọc `wait_event_type = 'Lock'` cùng hàm `pg_blocking_pids(pid)` để tìm trực tiếp PID đang chặn, đối chiếu sang `pg_locks` (kiểm tra `granted = false` so với `granted = true` theo `locktype`, `relation`, `transactionid`, `tuple`) để biết chính xác loại khóa, bảng bị khóa và câu truy vấn gốc của cả bên chờ lẫn bên giữ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản lý MVCC, VACUUM, Bloat và Thống kê dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao UPDATE và DELETE có thể tạo phiên bản hàng cũ cần được dọn dẹp trong mô hình MVCC như thế nào?"
+        knowledge: "Cần liên kết trực tiếp cơ chế MVCC với rác dữ liệu: mỗi lần `DELETE` chỉ đánh dấu tuple cũ hết hiệu lực (`xmax`) và mỗi lần `UPDATE` thực chất tương đương đánh dấu cũ + ghi thêm phiên bản tuple mới để các snapshot đang chạy vẫn đọc được dữ liệu trước đó. Khi mọi transaction cũ hơn mốc `xmax` kết thúc, các tuple cũ đó trở thành dead tuple không còn ai nhìn thấy nhưng vẫn chiếm chỗ trong data page và index cho đến khi được dọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "VACUUM thường và autovacuum duy trì khả năng tái sử dụng không gian và hiệu suất bảng như thế nào?"
+        knowledge: "Cần nắm các nhiệm vụ của `VACUUM` (không khóa đọc/ghi thông thường): quét và đánh dấu không gian của dead tuple trong heap và index là có thể tái sử dụng lại qua Free Space Map (FSM), cập nhật Visibility Map (VM) để hỗ trợ Index-Only Scan và bỏ qua trang toàn all-visible ở lần dọn sau, đồng thời đóng băng XID. Tiến trình `autovacuum` tự động chạy định kỳ theo ngưỡng `scale_factor` + `threshold` để ngăn bloat tích tụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện và đánh giá table bloat hoặc index bloat trước khi quyết định biện pháp xử lý ra sao?"
+        knowledge: "Cần biết các công cụ và chỉ số đo mức độ phình (bloat) thực chất: theo dõi `n_dead_tup` trong `pg_stat_user_tables`, dùng extension `pgstattuple` (hoặc `pgstatindex`) để đo chính xác tỷ lệ `dead_tuple_percent` và `free_percent` trên trang dữ liệu thực tế (tránh dựa vào ước lượng thô dễ sai), và đánh giá xem dung lượng trống đã vượt quá mức tự cân bằng của workload hay làm giảm tỷ lệ cache hit/tăng sequential scan trước khi can thiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi autovacuum không theo kịp tốc độ cập nhật, bạn đánh giá ngưỡng kích hoạt, worker và chi phí I/O như thế nào?"
+        knowledge: "Cần nắm các tham số điều chỉnh tốc độ và tần suất của `autovacuum`: bảng rất lớn với `autovacuum_vacuum_scale_factor = 0.2` mặc định phải chờ hàng chục triệu dòng chết mới chạy một lần (cần hạ `scale_factor` riêng theo từng bảng hoặc dùng `autovacuum_vacuum_insert_scale_factor`); số lượng `autovacuum_max_workers` quyết định số bảng dọn song song; và hạn mức chi phí I/O (`autovacuum_vacuum_cost_limit` / `cost_delay`) quy định tốc độ worker đọc/ghi thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt VACUUM, VACUUM FULL và REINDEX về lợi ích, chi phí và mức độ khóa như thế nào?"
+        knowledge: "Cần phân biệt rạch ròi ba thao tác: `VACUUM` thường chạy song song với DML (không `ACCESS EXCLUSIVE`) nhưng chỉ trả dung lượng về FSM trong file để PostgreSQL tái dùng chứ hiếm khi thu nhỏ kích thước file trên OS; `VACUUM FULL` viết lại toàn bộ bảng và index để trả dung lượng về hệ điều hành nhưng khóa `ACCESS EXCLUSIVE` toàn bảng và cần gấp đôi dung lượng đĩa tạm; còn `REINDEX` (hỗ trợ `CONCURRENTLY` từ PG 12+) chỉ xây dựng lại index bị bloat mà không đụng heap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Vì sao việc đóng băng transaction ID và ngăn transaction ID wraparound lại quan trọng đối với PostgreSQL?"
+        knowledge: "Cần hiểu giới hạn 32-bit tuần hoàn của Transaction ID (`xid`, khoảng 4 tỷ giá trị với nửa vòng ~2 tỷ làm ngưỡng quá khứ/tương lai): nếu các tuple cũ không được `VACUUM` đánh dấu đóng băng (`frozen`) trước khi XID tiến gần ngưỡng wraparound (`autovacuum_freeze_max_age`), dữ liệu cũ có nguy cơ bị hiểu nhầm là thuộc tương lai và biến mất khỏi tầm nhìn. Để bảo vệ dữ liệu, PostgreSQL sẽ kích hoạt anti-wraparound vacuum ép buộc và cuối cùng từ chối ghi mới nếu chạm giới hạn an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng ANALYZE và thống kê dữ liệu để giúp planner ước lượng số dòng chính xác hơn như thế nào?"
+        knowledge: "Cần nắm cơ chế thu thập thống kê của `ANALYZE` (lưu vào `pg_statistic` / `pg_stats`): lấy mẫu ngẫu nhiên để ước lượng số dòng bảng, `null_frac`, `n_distinct`, giá trị phổ biến nhất (`most_common_vals`) và `histogram_bounds`. Khi dữ liệu lệch phân bố hoặc hai cột có tương quan phụ thuộc (ví dụ `city` và `country`), cần tăng `default_statistics_target` cho cột quan trọng hoặc tạo extended statistics (`CREATE STATISTICS`) để tránh planner ước lượng sai cardinality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "UPDATE có thể sử dụng HOT update trong những điều kiện nào và điều đó liên quan thế nào đến index và fillfactor?"
+        knowledge: "Cần hiểu cơ chế Heap-Only Tuple (HOT) update giúp tối ưu mạnh workload cập nhật nhiều: `UPDATE` chỉ được thực hiện theo dạng HOT khi không thay đổi bất kỳ cột nào có mặt trong bất kỳ index nào của bảng VÀ trang heap hiện tại còn đủ chỗ trống để chứa phiên bản tuple mới. Nhờ đó PostgreSQL không phải chèn thêm mục vào B-tree index; việc giảm `fillfactor` dưới 100% giúp chừa sẵn không gian trống trên trang để tăng tỷ lệ HOT update và hạn chế index bloat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thiết kế Chỉ mục (Indexing) trong PostgreSQL"
+    questions:
+      - index: 0
+        question: "Những đặc điểm của điều kiện lọc, phép so sánh và sắp xếp nào khiến bạn chọn B-tree index?"
+        knowledge: "Cần nắm phạm vi hỗ trợ của `B-tree` (loại index mặc định trong PostgreSQL): tối ưu cho các phép so sánh có thứ tự (`=`, `<`, `<=`, `>`, `>=`, `BETWEEN`, `IN`), kiểm tra `IS NULL`/`IS NOT NULL`, tìm kiếm tiền tố chuỗi (`LIKE 'abc%'` với collation phù hợp hoặc `text_pattern_ops`), và hỗ trợ trả về kết quả đã sắp xếp sẵn cho `ORDER BY` / `MIN` / `MAX` mà không cần bước `Sort` tốn bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Thứ tự cột trong composite index ảnh hưởng ra sao đến các mẫu truy vấn phổ biến của ứng dụng?"
+        knowledge: "Cần nắm quy tắc tiền tố trái (leftmost prefix) và tương tác giữa điều kiện bằng với khoảng trong B-tree nhiều cột `(a, b, c)`: truy vấn lọc cột `a` hoặc `(a, b)` tận dụng trực tiếp cây B-tree, trong khi lọc chỉ cột `b` kém hiệu quả hơn nhiều (thường phải quét rộng hoặc bỏ qua index). Đặc biệt nên đặt các cột so sánh bằng (`=`) trước cột so sánh khoảng (`>`, `<`, `BETWEEN`) hoặc `ORDER BY`, kết hợp xem xét độ chọn lọc của từng cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng covering index với INCLUDE và index-only scan để giảm truy cập heap trong trường hợp nào?"
+        knowledge: "Cần hiểu điều kiện để planner chọn `Index Only Scan`: toàn bộ cột trong cả mệnh đề `WHERE` lẫn `SELECT` đều phải có sẵn trong index (nhờ đưa các cột chỉ dùng để trả về vào mệnh đề `INCLUDE` mà không cần đưa vào khóa sắp xếp của B-tree), ĐỒNG THỜI các trang dữ liệu tương ứng trên bảng phải được đánh dấu `all-visible` trong Visibility Map (do `VACUUM` duy trì) để tránh phải quay lại đọc trang heap kiểm tra MVCC visibility."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn partial index hoặc expression index để tăng tốc một mẫu truy vấn cụ thể như thế nào?"
+        knowledge: "Cần phân biệt hai kỹ thuật tối ưu chỉ mục chuyên sâu: `Partial index` (`CREATE INDEX ... WHERE condition`) chỉ lập chỉ mục cho tập con dữ liệu hay được truy vấn (ví dụ đơn hàng đang mở `status = 'PENDING'` chiếm 2% bảng), giúp index nhỏ gọn vừa RAM và giảm chi phí ghi cho 98% dòng còn lại; còn `Expression index` (`ON table (LOWER(email))`) lưu trước giá trị hàm để tăng tốc điều kiện lọc biến đổi mà index trên cột gốc không dùng được — với yêu cầu biểu thức trong `WHERE` phải khớp đúng định nghĩa index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh B-tree, GIN, GiST và BRIN khi lập chỉ mục cho dữ liệu thông thường, jsonb, tìm kiếm và bảng rất lớn như thế nào?"
+        knowledge: "Cần nắm thế mạnh cấu trúc của bốn loại index: `B-tree` cho dữ liệu vô hướng có thứ tự; `GIN` (Generalized Inverted Index) cho dữ liệu chứa nhiều phần tử con như `jsonb`, `array`, và `tsvector` full-text search (đọc nhanh nhưng ghi/cập nhật nặng hơn); `GiST` cho dữ liệu hình học/không gian (`PostGIS`), kiểu khoảng (`range`) và `EXCLUDE` constraint; còn `BRIN` (Block Range Index) chỉ lưu min/max theo dải block vật lý, kích thước cực nhỏ, phù hợp bảng append-only rất lớn có cột tăng đơn điệu theo thứ tự vật lý như `created_at`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn cân bằng tốc độ đọc với chi phí ghi và không gian lưu trữ khi thêm hoặc xóa index như thế nào?"
+        knowledge: "Cần đánh giá chi phí toàn diện của mỗi index dư thừa: mỗi `INSERT` và `DELETE` phải cập nhật mọi index trên bảng, mỗi `UPDATE` trên cột có index làm mất khả năng tối ưu HOT update, tăng kích thước WAL và áp lực I/O checkpoint/autovacuum. Khi dọn index, cần kiểm tra `pg_stat_user_indexes` (`idx_scan = 0` trong chu kỳ đủ dài, loại trừ các index phục vụ `UNIQUE`/`PRIMARY KEY` hoặc báo cáo định kỳ hiếm chạy) và xóa bằng `DROP INDEX CONCURRENTLY`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân tích Kế hoạch thực thi (EXPLAIN) và Tối ưu truy vấn"
+    questions:
+      - index: 0
+        question: "Bạn đọc các phần quan trọng của EXPLAIN để giải thích vì sao planner chọn sequential scan, index scan hoặc join cụ thể như thế nào?"
+        knowledge: "Cần hiểu cấu trúc cây node của `EXPLAIN` (đọc từ trong ra ngoài/từ node lá lên gốc) cùng các thông số `cost=startup..total`, `rows`, `width` và mô hình chi phí của planner: planner chọn `Seq Scan` thay vì `Index Scan` hoặc `Bitmap Index Scan` khi ước lượng tỷ lệ dòng khớp đủ lớn (hoặc bảng nhỏ) khiến đọc tuần tự rẻ hơn random I/O trên heap (`random_page_cost` so với `seq_page_cost`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "EXPLAIN ANALYZE và BUFFERS giúp bạn so sánh ước lượng với thực tế và xác định chi phí I/O như thế nào?"
+        knowledge: "Cần phân biệt `EXPLAIN` (chỉ ước lượng kế hoạch) với `EXPLAIN (ANALYZE, BUFFERS)` (thực thi thật câu lệnh — lưu ý bọc trong transaction rồi `ROLLBACK` nếu là DML — để lấy `actual time`, `actual rows`, `loops` và thống kê trang bộ nhớ `shared hit`/`read`/`dirtied`/`written`). Đối chiếu `actual rows` với `estimated rows` giúp phát hiện sai lệch thống kê, còn `Buffers: shared read` lớn cho thấy truy vấn phải đọc nhiều từ đĩa/OS cache thay vì `shared_buffers`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi kế hoạch truy vấn ước lượng sai cardinality, bạn kiểm tra phân bố dữ liệu và các thống kê liên quan ra sao?"
+        knowledge: "Cần nắm quy trình chẩn đoán lỗi ước lượng `rows` (nguyên nhân phổ biến nhất khiến planner chọn sai thuật toán join hoặc scan): kiểm tra thời điểm chạy `ANALYZE` gần nhất trong `pg_stat_user_tables`, xem chi tiết phân phối `most_common_vals` và `histogram_bounds` trong `pg_stats`, phát hiện tình trạng đa cột tương quan phụ thuộc hoặc biểu thức phức tạp làm planner giả định độc lập, từ đó chạy `ANALYZE`, tăng statistics target hoặc thêm `CREATE STATISTICS`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chẩn đoán tình huống sort hoặc hash operation tràn ra đĩa và đánh giá work_mem như thế nào?"
+        knowledge: "Cần biết đọc dấu hiệu tràn bộ nhớ trong `EXPLAIN (ANALYZE, BUFFERS)`: node `Sort` xuất hiện `Sort Method: external merge Disk: ...kB` thay vì `quicksort Memory`, hoặc `Hash` báo `Batches > 1` kèm `temp read/written` trong `BUFFERS` (và metric `temp_bytes` trong `pg_stat_database`). Khi điều chỉnh `work_mem`, cần nhớ hạn mức này cấp **cho từng node sort/hash trên mỗi truy vấn đồng thời**, nên tính tổng ngân sách RAM cẩn thận hoặc chỉ nâng `SET LOCAL work_mem` cho truy vấn báo cáo cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích tác động của nested loop, hash join và merge join lên thời gian xử lý ở các quy mô dữ liệu khác nhau như thế nào?"
+        knowledge: "Cần nắm đặc tính thuật toán và chi phí của ba phép join: `Nested Loop` nhanh nhất khi tập ngoài rất nhỏ và tập trong có index tốt (O(N * log M)), nhưng dễ bùng nổ thời gian nếu planner ước lượng sai khiến vòng ngoài lớn; `Hash Join` hiệu quả cho tập dữ liệu vừa-lớn không có thứ tự sẵn nếu bảng băm vừa `work_mem` (phép nối bằng `=`); còn `Merge Join` tối ưu cho hai tập rất lớn đã có thứ tự sẵn từ index hoặc bước sort, tiêu tốn ít bộ nhớ trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá việc chạy song song truy vấn hoặc thay đổi cấu hình planner dựa trên kết quả đo nào?"
+        knowledge: "Cần hiểu điều kiện kích hoạt Parallel Query (`Gather`/`Gather Merge`, `max_parallel_workers_per_gather`, `min_parallel_table_scan_size`) phù hợp cho truy vấn quét/tổng hợp lớn bị nghẽn CPU hơn là OLTP cực ngắn vốn tốn chi phí khởi tạo worker; đồng thời khi chỉnh các tham số planner (như `random_page_cost` cho SSD, `effective_cache_size`), phải kiểm chứng bằng `EXPLAIN (ANALYZE, BUFFERS)` và benchmark đại diện chứ không tắt `enable_seqscan` làm giải pháp lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng pg_stat_statements và các chỉ số thời gian thực thi để xác định truy vấn gây tải lớn như thế nào?"
+        knowledge: "Cần biết khai thác extension `pg_stat_statements` để tìm nút thắt theo hai góc nhìn: tổng thời gian tiêu thụ (`total_exec_time` — phát hiện truy vấn nhẹ nhưng gọi hàng triệu lần làm bão hòa CPU) và độ trễ từng lần/I/O (`mean_exec_time`, `max_exec_time`, `shared_blks_read`, `temp_blks_written`, `rows`), kết hợp đối chiếu với `log_min_duration_statement` và `auto_explain` để nắm tham số cụ thể của các truy vấn chậm bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi cùng một truy vấn đôi lúc nhanh và đôi lúc chậm, bạn kiểm tra parameter, plan cache, khóa và cache dữ liệu ra sao?"
+        knowledge: "Cần kiểm tra bốn nhóm nguyên nhân gây dao động độ trễ (tail latency) trên cùng một SQL: sai lệch phân bố dữ liệu theo tham số (parameter skew) kết hợp `plan_cache_mode` (khi prepared statement chuyển từ custom plan sang generic plan không tối ưu), chờ khóa do transaction khác chạy đồng thời (`pg_stat_activity`/`log_lock_waits`), tình trạng cache ấm so với cache lạnh (`shared_blks_read` so với `hit`), và nhiễu nền từ checkpoint hoặc autovacuum."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức thử nghiệm truy vấn trên dữ liệu đại diện để tránh kết luận sai khi dữ liệu production khác môi trường phát triển như thế nào?"
+        knowledge: "Cần nắm nguyên nhân môi trường dev hay đánh lừa tối ưu: bảng nhỏ vài nghìn dòng khiến planner chọn `Seq Scan` nhanh trong RAM nhưng sụp đổ khi lên hàng chục triệu dòng, phân bố giá trị thực tế bị lệch (skew) hoặc nhiều dead tuple/bloat mà dữ liệu giả không có. Giải pháp là dựng dữ liệu kiểm thử gần quy mô/phân bố production (từ bản ẩn danh hóa), chạy `ANALYZE`, đo cả trạng thái cache lạnh lẫn nóng và kiểm tra `EXPLAIN (ANALYZE, BUFFERS)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "WAL, Checkpoint, Sao lưu và Khôi phục (PITR)"
+    questions:
+      - index: 0
+        question: "WAL ghi nhận những thay đổi nào và hỗ trợ bảo đảm độ bền của transaction cùng khả năng phục hồi ra sao?"
+        knowledge: "Cần hiểu nguyên lý Write-Ahead Logging (WAL): mọi thay đổi trên data page (heap, index) đều phải được ghi tuần tự vào WAL buffer và đẩy xuống đĩa (`fsync`) **trước** khi báo commit thành công và trước khi trang dữ liệu bẩn tương ứng bị đẩy xuống data file. Nhờ ghi tuần tự rất nhanh và lưu cả full-page writes sau checkpoint để chống rách trang (torn page), PostgreSQL khôi phục lại toàn bộ giao dịch đã commit khi mất điện/crash mà không cần flush mọi trang ngẫu nhiên lúc commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vai trò của WAL, dữ liệu đã ghi xuống data file và checkpoint trong quá trình khôi phục sau crash như thế nào?"
+        knowledge: "Cần nắm cơ chế đồng bộ giữa bộ nhớ và đĩa: khi chạy bình thường, trang dữ liệu thay đổi nằm trong `shared_buffers` (dirty pages) và được background writer/checkpointer ghi dần xuống data files; `checkpoint` đánh dấu một mốc an toàn (REDO location) nơi mọi trang bẩn trước đó đã nằm chắc trên đĩa. Khi khởi động lại sau crash, PostgreSQL đọc từ mốc checkpoint gần nhất trong `pg_control` và phát lại (redo) toàn bộ bản ghi WAL từ mốc đó trở đi để tái dựng trạng thái nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cân nhắc cấu hình synchronous_commit và fsync theo yêu cầu độ bền dữ liệu cùng rủi ro vận hành như thế nào?"
+        knowledge: "Cần phân biệt rạch ròi mức độ an toàn của hai tham số: tắt `fsync = off` mang rủi ro hỏng toàn bộ dữ liệu (data corruption) nếu hệ thống mất điện hoặc crash OS nên hầu như không bao giờ tắt ở production; trong khi `synchronous_commit` (`on`, `local`, `remote_write`, `remote_apply`, `off`) chỉ điều chỉnh việc client có chờ WAL ghi xuống đĩa (hoặc xác nhận từ standby) trước khi nhận thông báo commit hay không — đặt `off` tăng tốc ghi nhưng chấp nhận mất vài trăm mili-giây giao dịch mới nhất nếu crash mà vẫn giữ DB toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Checkpoint quá thường xuyên hoặc quá thưa có thể tác động thế nào đến I/O, WAL và thời gian khôi phục?"
+        knowledge: "Cần hiểu sự đánh đổi của `checkpoint_timeout`, `max_wal_size` và `checkpoint_completion_target`: checkpoint quá dày làm sinh nhiều full-page writes (tăng đột biến dung lượng WAL và I/O ghi ngẫu nhiên); ngược lại checkpoint quá thưa khiến lượng WAL cần giữ lại tăng lớn và kéo dài thời gian replay WAL (tăng RTO) khi phục hồi sau crash. Chỉnh `checkpoint_completion_target` hợp lý giúp trải đều lượt ghi trang bẩn tránh bão I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định nguyên nhân WAL tăng bất thường và những yếu tố khiến dung lượng WAL không được giải phóng ra sao?"
+        knowledge: "Cần phân biệt hai nhóm nguyên nhân gây đầy `pg_wal`: nhóm **tạo ra nhiều WAL** (batch `UPDATE`/`DELETE` lớn, `VACUUM FULL`/`REINDEX`, `full_page_writes` cao do checkpoint dày) và nhóm **giữ lại WAL không cho tái chế/xóa** (lệnh `archive_command` bị lỗi liên tục không đẩy được file đi, replication slot không hoạt động/standby mất kết nối giữ `restart_lsn` đứng yên, hoặc `wal_keep_size` đặt quá lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng kế hoạch lưu trữ WAL và archive để hỗ trợ khôi phục dữ liệu tới một thời điểm cụ thể như thế nào?"
+        knowledge: "Cần nắm kiến trúc nền tảng cho Point-in-Time Recovery (PITR): kết hợp một bản sao lưu vật lý gốc (base backup qua `pg_basebackup` hoặc công cụ như pgBackRest/Barman) với luồng lưu trữ liên tục mọi phân đoạn WAL sinh ra sau đó qua `archive_mode = on` và `archive_command` đẩy sang kho lưu trữ độc lập ngoài máy chủ DB, đảm bảo kiểm tra mã thoát thành công của `archive_command` để PostgreSQL không xóa sớm WAL chưa lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn giữa pg_dump/pg_restore và sao lưu vật lý dựa trên kích thước dữ liệu, mục tiêu RPO và RTO như thế nào?"
+        knowledge: "Cần so sánh sao lưu logic (`pg_dump`/`pg_dumpall`) với sao lưu vật lý (file-level base backup + WAL archive): `pg_dump` linh hoạt cho DB nhỏ, di chuyển giữa các phiên bản lớn hoặc sao lưu chọn lọc từng bảng/schema, nhưng mất thời gian chạy lại toàn bộ `INSERT`/tạo index khi restore (RTO chậm với DB lớn) và chỉ phản ánh một snapshot thời điểm (RPO cao); còn sao lưu vật lý + WAL archive hỗ trợ DB lớn nhanh hơn và đạt RPO thấp tới từng giây nhờ PITR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra tính nhất quán của backup và thực hành restore định kỳ để xác nhận khả năng phục hồi như thế nào?"
+        knowledge: "Cần biến kiểm thử khôi phục thành quy trình bắt buộc thay vì chỉ kiểm tra file backup tồn tại: bật `data_checksums` từ khi khởi tạo cluster và kiểm tra backup manifest (`pg_verifybackup`), định kỳ diễn tập khôi phục trên máy chủ tách biệt theo cả hai chế độ (restore bản full mới nhất và restore PITR kèm chuỗi WAL), chạy truy vấn kiểm tra dữ liệu và đo thực tế thời gian khôi phục so với SLA RTO/RPO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thực hiện Point-in-Time Recovery khi một thao tác xóa nhầm dữ liệu đã được commit theo quy trình nào?"
+        knowledge: "Cần nắm từng bước phục hồi PITR an toàn không làm mất thêm dữ liệu: không ghi đè trực tiếp lên máy chủ production đang chạy mà chuẩn bị một instance sạch từ base backup gần nhất trước thời điểm sự cố, cấu hình `restore_command` trỏ về kho WAL archive, đặt `recovery_target_time` (hoặc `recovery_target_xid`/`lsn`) ngay trước thời điểm lệnh xóa lỗi, khởi động ở chế độ pause (`recovery_target_action = 'pause'`) để kiểm chứng dữ liệu rồi mới promote hoặc trích xuất dữ liệu bị mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quản lý lịch sử sao lưu, quyền truy cập, mã hóa và thời hạn lưu giữ để hạn chế rủi ro mất dữ liệu như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc bảo vệ bản sao lưu như tài sản nhạy cảm và tuyến phòng thủ cuối trước thảm họa/ransomware: lưu bản sao lưu tách biệt hạ tầng vật lý/tài khoản với máy chủ chính (off-site và hỗ trợ bất biến/object lock), mã hóa dữ liệu backup cả lúc truyền và lúc lưu, phân quyền chặt chỉ cho phép ghi/đọc cần thiết (chống xóa nhầm hoặc xóa độc hại), và thiết lập chính sách retention khớp quy định kiểm toán cùng chu kỳ xóa tương ứng cho WAL archive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Replication, High Availability và Failover"
+    questions:
+      - index: 0
+        question: "Streaming replication trong PostgreSQL truyền thay đổi từ primary sang standby thông qua WAL như thế nào?"
+        knowledge: "Cần nắm kiến trúc quy trình truyền phát WAL liên tục: trên primary, tiến trình `walsender` đọc các bản ghi WAL ngay khi sinh ra (hoặc sau khi flush) và gửi qua kết nối TCP tới tiến trình `walreceiver` trên standby; standby ghi WAL nhận được xuống đĩa rồi tiến trình `startup` phát lại (replay) liên tục các thay đổi ở mức block vật lý để đồng bộ trạng thái và phục vụ truy vấn đọc khi bật `hot_standby = on`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn replication đồng bộ hay bất đồng bộ dựa trên yêu cầu độ trễ, tính sẵn sàng và khả năng mất dữ liệu như thế nào?"
+        knowledge: "Cần phân tích đánh đổi CAP/hiệu năng qua `synchronous_standby_names` và `synchronous_commit`: replication bất đồng bộ cho độ trễ ghi thấp và không chặn primary khi standby gặp sự cố, nhưng có nguy cơ mất giao dịch chưa kịp truyền (RPO > 0) nếu primary chết đột ngột; ngược lại replication đồng bộ bảo vệ RPO = 0 nhưng tăng độ trễ commit theo RTT mạng tới standby và có thể làm treo toàn bộ thao tác ghi nếu tất cả standby đồng bộ cùng mất kết nối (cần thiết kế quorum với nhiều standby)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích replication lag và tác động của nó đến kết quả đọc từ standby như thế nào?"
+        knowledge: "Cần phân biệt các chặng trễ của replication lag (send lag, write lag, flush lag, replay lag) và tác động lên ứng dụng: dữ liệu đọc từ standby có thể cũ hơn trạng thái vừa ghi trên primary (vi phạm read-your-own-writes), đồng thời các truy vấn đọc chạy quá lâu trên standby có thể xung đột với quá trình replay WAL (`hot_standby_feedback` hoặc `max_standby_streaming_delay` dẫn tới hủy truy vấn đọc hoặc tăng lag). Do đó cần phân loại rạch ròi truy vấn nào bắt buộc đọc từ primary và truy vấn nào chấp nhận stale read."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Replication slot giúp theo dõi tiến độ tiêu thụ WAL như thế nào và có thể gây rủi ro dung lượng ra sao?"
+        knowledge: "Cần hiểu cơ chế bảo vệ dữ liệu của physical/logical replication slot: primary ghi nhận mốc `restart_lsn` mà mỗi standby/subscriber đã nhận được và cam kết giữ lại toàn bộ phân đoạn WAL từ mốc đó trở đi để standby không bị mất đồng bộ khi tạm ngắt. Rủi ro lớn nhất là nếu một standby chết lâu hoặc bị gỡ bỏ mà không drop slot tương ứng, `pg_wal` trên primary sẽ tích tụ vô hạn cho tới khi đầy đĩa và làm sập cả hệ thống (có thể giảm thiểu bằng `max_slot_wal_keep_size`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh physical replication và logical replication để chọn cách nhân bản hoặc di chuyển một phần dữ liệu như thế nào?"
+        knowledge: "Cần phân biệt hai mô hình nhân bản của PostgreSQL: physical replication sao chép từng byte block vật lý toàn bộ cluster (cùng phiên bản chính, dùng cho HA/failover và read replica); còn logical replication giải mã WAL thành thay đổi logic (INSERT/UPDATE/DELETE) qua mô hình `Publication`/`Subscription` theo từng bảng cụ thể, cho phép nhân bản chọn lọc một phần bảng/dòng, giữ bảng đọc-ghi độc lập ở đích và hỗ trợ nâng cấp phiên bản lớn không gián đoạn (nhưng mặc định không tự đồng bộ DDL và sequence)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế quy trình failover, promote standby và ngăn split-brain cho hệ thống PostgreSQL như thế nào?"
+        knowledge: "Cần nắm các điều kiện an toàn khi chuyển đổi primary trong cụm HA (như dùng Patroni kết hợp consensus store etcd/Consul): phát hiện lỗi chính xác qua health check có ngưỡng tránh giật mạng giả, chọn standby có LSN mới nhất để `promote`, định tuyến lại kết nối ứng dụng (VIP/HAProxy/PgBouncer/driver multi-host `targetServerType=primary`), và quan trọng nhất là cơ chế fencing (STONITH hoặc thu hồi lease trước khi promote) để cô lập primary cũ, tuyệt đối không để hai node cùng nhận ghi gây split-brain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá sự thay đổi timeline và cách đưa replica cũ trở lại sau failover như thế nào?"
+        knowledge: "Cần hiểu ý nghĩa của `timeline ID` khi một standby được promote thành primary mới (tăng timeline để phân tách nhánh lịch sử WAL mới với nhánh của primary cũ): nếu primary cũ (hoặc một standby khác đã đi xa hơn theo timeline cũ) được bật lại sau failover, lịch sử WAL của hai bên đã phân nhánh và không thể ghép thẳng vào streaming replication. Khi đó cần chạy `pg_rewind` (yêu cầu bật `wal_log_hints` hoặc `data_checksums`) để đưa về điểm phân nhánh chung hoặc dựng lại từ `pg_basebackup`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn dùng pg_stat_replication và các chỉ số WAL để giám sát trạng thái primary và standby như thế nào?"
+        knowledge: "Cần biết đọc thông tin từ `pg_stat_replication` trên primary (trạng thái `state`, `sync_state`, và tính khoảng cách byte/thời gian giữa `pg_current_wal_lsn()` với `sent_lsn`, `write_lsn`, `flush_lsn`, `replay_lsn` qua `pg_wal_lsn_diff`), kết hợp `pg_replication_slots` (kiểm tra `active` và lượng WAL bị giữ) và `pg_stat_wal_receiver` trên standby để tách bạch lag do nghẽn mạng (send lag) với lag do standby thiếu I/O hoặc vướng truy vấn đọc (replay lag)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Giám sát, Bộ nhớ, Bảo mật, Nâng cấp và Vận hành Production"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng pg_stat_activity để phân biệt kết nối nhàn rỗi, truy vấn đang chạy và transaction nhàn rỗi nhưng chưa kết thúc như thế nào?"
+        knowledge: "Cần nắm ý nghĩa các cột trọng tâm của `pg_stat_activity`: cột `state` phân tách `active` (đang thực thi câu lệnh), `idle` (kết nối rảnh ngoài transaction), `idle in transaction` (đã mở transaction nhưng ứng dụng chưa commit/rollback), và `idle in transaction (aborted)`; kết hợp `xact_start`, `query_start`, `state_change`, `wait_event_type`/`wait_event` và `query` để nhanh chóng phát hiện kết nối treo hoặc chiếm giữ snapshot lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phối hợp giới hạn max_connections với connection pool của ứng dụng để tránh cạn tài nguyên như thế nào?"
+        knowledge: "Cần hiểu kiến trúc process-per-connection của PostgreSQL: mỗi kết nối mở chiếm bộ nhớ riêng, tăng chi phí đồng bộ snapshot và context switching nếu quá nhiều kết nối chạy song song. Vì vậy cần đặt `max_connections` đủ cho nhu cầu thực tế cộng phần dự phòng `superuser_reserved_connections`, dùng connection pool ở tầng ứng dụng (như HikariCP) hoặc pooler trung gian (`PgBouncer` chế độ transaction pooling khi có hàng trăm instance/serverless) để dồn hàng nghìn kết nối client về vài chục kết nối DB hoạt động hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá shared_buffers, work_mem và memory cho các phiên đồng thời để tránh tình trạng sử dụng quá mức RAM như thế nào?"
+        knowledge: "Cần nắm mô hình sử dụng RAM hai tầng của PostgreSQL (phối hợp với OS page cache): `shared_buffers` (thường khởi điểm ~25% RAM trên máy chủ chuyên dụng, không cấp quá lớn để tránh double buffering quá mức với OS cache) cấp cố định toàn cụm; còn `work_mem` cấp động cho **từng phép sort/hash** của **từng truy vấn đồng thời** (cộng thêm `maintenance_work_mem` cho vacuum/tạo index). Tính toán sai tích số lượng kết nối đồng thời với `work_mem` có thể khiến OS hết RAM và kích hoạt OOM Killer giết tiến trình Postgres."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt sự cố do CPU, I/O lưu trữ, mạng, khóa hoặc truy vấn kém bằng các metric và log nào?"
+        knowledge: "Cần vận dụng phương pháp chẩn đoán đa tầng bằng chỉ số hệ thống kết hợp wait events của PostgreSQL: dùng `wait_event_type` trong `pg_stat_activity` (`Lock` chỉ ra tranh chấp khóa, `IO` chỉ ra nghẽn đọc/ghi đĩa hoặc WAL sync, `Client` phản ánh chờ ứng dụng/mạng, `LWLock` chỉ tranh chấp nội bộ hoặc buffer), đối chiếu với OS metrics (`iostat`/IOPS/latency, CPU user/sys/iowait, network packet loss), `pg_stat_statements` và log câu lệnh chậm để khoanh vùng đúng nút thắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng cảnh báo cho lỗi kết nối, transaction lâu, autovacuum, WAL, dung lượng đĩa và replication lag như thế nào?"
+        knowledge: "Cần thiết lập bộ cảnh báo phân tầng theo mức độ ảnh hưởng và xu hướng: tỷ lệ kết nối dùng trên `max_connections`, thời gian tồn tại của transaction `active` và `idle in transaction`, tiến độ `autovacuum` và khoảng cách XID tới ngưỡng wraparound (`age(datfrozenxid)`), dung lượng `pg_wal` và tỷ lệ `archive_command` thất bại, mức sử dụng đĩa dữ liệu trước khi chạm ngưỡng đầy, cùng replication lag tính theo byte/thời gian và trạng thái slot bất hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức role, quyền trên schema và bảng theo nguyên tắc tối thiểu đặc quyền trong PostgreSQL như thế nào?"
+        knowledge: "Cần hiểu mô hình `ROLE` của PostgreSQL (có thể là role nhóm không đăng nhập hoặc user đăng nhập) và cấu trúc phân cấp quyền: tách riêng role chủ sở hữu (`owner`) chạy migration/DDL, role ứng dụng đọc-ghi chỉ có `USAGE` trên schema và `SELECT/INSERT/UPDATE/DELETE` (qua `ALTER DEFAULT PRIVILEGES` cho bảng mới), role chỉ đọc cho phân tích/BI, và thu hồi quyền mặc định quá rộng trên schema `public` (đặc biệt lưu ý thay đổi mặc định từ PostgreSQL 15+)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kết hợp pg_hba.conf, TLS và chính sách xác thực để kiểm soát kết nối tới PostgreSQL như thế nào?"
+        knowledge: "Cần nắm cấu trúc đánh giá tuần tự từ trên xuống của `pg_hba.conf` (`type`, `database`, `user`, `address`, `auth-method`): dùng `hostssl` (hoặc `hostgssenc`) để bắt buộc mã hóa TLS cho kết nối từ xa (chống `trust` hoặc `password` truyền văn bản thuần), chỉ định dải CIDR hẹp cho từng dịch vụ, dùng thuật toán xác thực mạnh `scram-sha-256` (thay thế `md5` cũ) hoặc chứng chỉ mTLS (`cert`) cho các thành phần hạ tầng nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Row-level security hỗ trợ kiểm soát truy cập dữ liệu theo người dùng hoặc tenant như thế nào, và bạn kiểm tra chính sách đó ra sao?"
+        knowledge: "Cần hiểu cơ chế Row-Level Security (`ENABLE ROW LEVEL SECURITY` + `CREATE POLICY ... USING (...) WITH CHECK (...)`): PostgreSQL tự động ghép điều kiện của policy (thường dựa vào `current_user` hoặc biến session như `current_setting('app.tenant_id', true)`) vào mọi câu truy vấn đọc và ghi. Khi kiểm thử và vận hành, cần lưu ý superuser và role `BYPASSRLS` (cũng như table owner nếu không bật `FORCE ROW LEVEL SECURITY`) sẽ bỏ qua policy, kiểm tra hiệu năng index kèm điều kiện RLS và đề phòng rò rỉ biến session qua connection pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tương thích extension và triển khai nâng cấp phiên bản PostgreSQL với phương án kiểm thử và rollback như thế nào?"
+        knowledge: "Cần phân biệt nâng cấp bản vá nhỏ (minor upgrade — chỉ thay binary rồi restart nhanh) với nâng cấp phiên bản lớn (major upgrade — thay đổi định dạng nội bộ qua `pg_upgrade` có `--link`, `pg_dumpall`, hoặc zero-downtime bằng logical replication). Trước khi nâng cấp, phải rà soát ghi chú phát hành (breaking changes, thay đổi collation OS/glibc làm lệch index), kiểm tra hỗ trợ của mọi extension trên bản đích, diễn tập nâng cấp trên staging, chạy `ANALYZE` sau nâng cấp và chuẩn bị sẵn snapshot/chiến lược quay lui nếu lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi một migration khiến transaction bị chờ khóa và dịch vụ tăng độ trễ, bạn điều tra và xử lý sự cố theo thứ tự nào?"
+        knowledge: "Cần nắm quy trình phản ứng nhanh khi kẹt khóa DDL trong production: xác định ngay chuỗi chặn trong `pg_stat_activity` qua `pg_blocking_pids()` (thấy câu lệnh `ALTER TABLE` đang chờ `ACCESS EXCLUSIVE` và làm toàn bộ `SELECT`/DML đến sau xếp hàng phía sau), quyết định chấm dứt phiên migration đang chờ (`pg_cancel_backend` hoặc `pg_terminate_backend`) hoặc phiên giao dịch dài đang cản nó để giải phóng ngay lưu lượng ứng dụng, sau đó rà soát lại migration (thêm `lock_timeout`, tách bước an toàn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế bài kiểm thử tải và khôi phục nào để chứng minh PostgreSQL đáp ứng các mục tiêu hiệu suất, RPO và RTO trước khi đưa vào production?"
+        knowledge: "Cần kết hợp hai nhóm kiểm chứng thực nghiệm trước khi go-live: về hiệu năng, chạy load test với dữ liệu kích thước/phân bố tương đương production (kết hợp `pgbench` hoặc kịch bản tải thực tế của ứng dụng) để đo độ trễ p95/p99, TPS, hành vi checkpoint, autovacuum và connection pool ở tải đỉnh; về khả năng phục hồi, thực hiện diễn tập rút nguồn/hạ node primary (đo failover time và dữ liệu mất so với RPO/RTO) cùng diễn tập khôi phục PITR từ backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Changelog, Changeset, Checksum và Lịch sử triển khai"
+    questions:
+      - index: 0
+        question: "Trong Liquibase, changelog có vai trò chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu toàn bộ bản sao dữ liệu ở từng lần chạy migration."
+            explanation: "Sai vì changelog chỉ chứa định nghĩa các thay đổi cấu trúc và dữ liệu tham chiếu/seed dưới dạng lệnh migration chứ không lưu bản backup toàn bộ dữ liệu."
+          - id: B
+            answer: "Lưu danh sách kết nối JDBC đang hoạt động trên server."
+            explanation: "Sai vì danh sách kết nối JDBC thuộc về tầng cấu hình DataSource và connection pool của ứng dụng, không nằm trong changelog."
+          - id: C
+            answer: "Ghi thứ tự thay đổi schema và dữ liệu để triển khai."
+            explanation: "Đúng vì changelog là tệp (hoặc cây tệp) liệt kê tuần tự các changeset mô tả sự tiến hóa của schema và dữ liệu theo phiên bản để Liquibase thực thi nhất quán qua các môi trường."
+          - id: D
+            answer: "Thay thế mọi transaction cho các thay đổi SQL đã chạy."
+            explanation: "Sai vì changelog là nơi khai báo chuỗi migration, còn cơ chế transaction vẫn phụ thuộc vào từng changeset và khả năng hỗ trợ giao dịch của database."
+        correctAnswerId: C
+      - index: 1
+        question: "Một changeset trong Liquibase thường được định danh duy nhất bằng tổ hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`id`, `context` và checksum SQL sau khi chạy."
+            explanation: "Sai vì `context` là bộ lọc môi trường và checksum dùng để phát hiện thay đổi nội dung chứ không phải khóa định danh của changeset."
+          - id: B
+            answer: "`id`, `author` và đường dẫn changelog chứa nó."
+            explanation: "Đúng vì Liquibase dùng bộ ba `(id, author, filename/filepath)` làm định danh duy nhất trong bảng `DATABASECHANGELOG` (nếu đổi đường dẫn tệp cần lưu ý `logicalFilePath` để tránh bị coi là changeset mới)."
+          - id: C
+            answer: "`author`, `label` và timestamp của lần thực thi."
+            explanation: "Sai vì `label` là nhãn lọc khi triển khai còn timestamp là thời điểm chạy được ghi vào lịch sử, không phải bộ khóa định danh nguồn."
+          - id: D
+            answer: "`filename`, `dbms` và tên tài khoản chạy update."
+            explanation: "Sai vì `dbms` chỉ định hệ quản trị áp dụng và tên tài khoản DB chạy update không tạo nên danh tính của changeset."
+        correctAnswerId: B
+      - index: 2
+        question: "Nếu một changeset đã được thực thi thành công và không có cờ đặc biệt, lần `update` sau sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy lại changeset nếu database đã có dữ liệu mới."
+            explanation: "Sai vì Liquibase chỉ dựa vào lịch sử trong `DATABASECHANGELOG` (và cờ như `runAlways`/`runOnChange` nếu có), không chạy lại chỉ vì dữ liệu bảng ứng dụng thay đổi."
+          - id: B
+            answer: "Chạy lại changeset mỗi khi ứng dụng được khởi động."
+            explanation: "Sai vì nếu chạy lại mọi changeset mỗi lần khởi động sẽ gây lỗi tạo trùng bảng/cột; mặc định mỗi changeset chỉ chạy một lần."
+          - id: C
+            answer: "Bỏ qua changeset đã được ghi trong lịch sử triển khai."
+            explanation: "Đúng vì khi đối chiếu thấy bộ ba `(id, author, filename)` đã tồn tại trong `DATABASECHANGELOG` với checksum khớp và không bật `runAlways`/`runOnChange`, Liquibase sẽ bỏ qua changeset đó."
+          - id: D
+            answer: "Rollback changeset rồi chạy lại để kiểm tra checksum."
+            explanation: "Sai vì Liquibase kiểm tra checksum trực tiếp bằng cách băm nội dung định nghĩa hiện tại và so với cột `MD5SUM` đã lưu, không tự rollback để kiểm tra."
+        correctAnswerId: C
+      - index: 3
+        question: "Bảng `DATABASECHANGELOG` của Liquibase chủ yếu lưu thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nội dung snapshot toàn bộ bảng trước mỗi lần migration."
+            explanation: "Sai vì `DATABASECHANGELOG` không lưu bản chụp dữ liệu của các bảng nghiệp vụ trước khi migration."
+          - id: B
+            answer: "Lưu changeset đã chạy cùng checksum và metadata."
+            explanation: "Đúng vì bảng `DATABASECHANGELOG` lưu một bản ghi cho mỗi changeset đã thực thi gồm `ID`, `AUTHOR`, `FILENAME`, `DATEEXECUTED`, `ORDEREXECUTED`, `EXECTYPE`, `MD5SUM` (checksum), `TAG`, `CONTEXTS`, `LABELS`."
+          - id: C
+            answer: "Trạng thái các connection JDBC của migration đang mở."
+            explanation: "Sai vì bảng này ghi lịch sử các changeset đã áp dụng lâu dài, không quản lý trạng thái các kết nối JDBC đang mở."
+          - id: D
+            answer: "Lịch của mọi job CI/CD được cấu hình ngoài database."
+            explanation: "Sai vì thông tin trong `DATABASECHANGELOG` chỉ phản ánh các changeset Liquibase đã chạy trên chính database đó."
+        correctAnswerId: B
+      - index: 4
+        question: "Vai trò chính của bảng `DATABASECHANGELOGLOCK` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa migration để tránh hai tiến trình chạy đồng thời."
+            explanation: "Đúng vì trước khi chạy `update`, Liquibase đánh dấu cột `LOCKED=1` (cùng thông tin host và thời điểm) trong `DATABASECHANGELOGLOCK` để bảo đảm tại một thời điểm chỉ có duy nhất một tiến trình áp dụng thay đổi lên database."
+          - id: B
+            answer: "Lưu từng câu SQL trước khi thay đổi được thực thi."
+            explanation: "Sai vì `DATABASECHANGELOGLOCK` chỉ chứa đúng một dòng trạng thái khóa (`ID=1`), không lưu nội dung các câu SQL migration."
+          - id: C
+            answer: "Thay thế cơ chế khóa bản ghi của database giao dịch."
+            explanation: "Sai vì đây là khóa phối hợp mức ứng dụng/Liquibase cho quy trình migration, không thay thế row lock của các giao dịch nghiệp vụ."
+          - id: D
+            answer: "Ghi lịch sử checksum của mọi lần chỉnh sửa changeset."
+            explanation: "Sai vì checksum được lưu ở cột `MD5SUM` trong bảng `DATABASECHANGELOG`, không phải `DATABASECHANGELOGLOCK`."
+        correctAnswerId: A
+      - index: 5
+        question: "Nếu hai instance cùng chạy Liquibase `update` trên một database, điều gì giúp giảm xung đột?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi instance chọn ngẫu nhiên một changeset để cập nhật."
+            explanation: "Sai vì các changeset phải chạy tuần tự đúng thứ tự phụ thuộc chứ không chọn ngẫu nhiên để chạy song song."
+          - id: B
+            answer: "Lock khiến một tiến trình đợi khi tiến trình kia chạy."
+            explanation: "Đúng vì tiến trình lấy được khóa trong `DATABASECHANGELOGLOCK` sẽ chạy migration, còn tiến trình thứ hai phải chờ (theo polling/timeout) cho tới khi khóa được giải phóng rồi kiểm tra lại `DATABASECHANGELOG` và bỏ qua các changeset đã xong."
+          - id: C
+            answer: "Hai instance tự chia đôi tập changeset rồi cùng commit."
+            explanation: "Sai vì việc chia đôi changeset sẽ phá vỡ thứ tự phụ thuộc schema và Liquibase không hoạt động theo cơ chế phân mảnh changeset như vậy."
+          - id: D
+            answer: "Mỗi instance chỉ kiểm tra checksum rồi bỏ qua locking."
+            explanation: "Sai vì nếu bỏ qua khóa, cả hai instance có thể cùng chạy đồng thời một changeset mới gây lỗi đụng độ DDL."
+        correctAnswerId: B
+      - index: 6
+        question: "Điều gì thường xảy ra khi nội dung changeset đã chạy bị sửa và checksum không còn khớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liquibase luôn âm thầm chạy lại phần mới được chỉnh sửa."
+            explanation: "Sai vì trừ khi bật `runOnChange` (hoặc khai báo `validCheckSum`), Liquibase không tự chạy lại mà coi việc sửa changeset cũ là bất thường."
+          - id: B
+            answer: "Liquibase có thể báo lỗi xác thực checksum khi chạy."
+            explanation: "Đúng vì trong pha validate trước khi cập nhật, Liquibase phát hiện checksum hiện tại khác giá trị `MD5SUM` đã lưu trong `DATABASECHANGELOG` và ném lỗi `ValidationFailedException` để ngăn sai lệch giữa các môi trường."
+          - id: C
+            answer: "Liquibase tự xóa lịch sử changeset cũ khỏi database."
+            explanation: "Sai vì Liquibase bảo vệ lịch sử đã triển khai, không tự ý xóa dòng lịch sử chỉ vì file changelog bị sửa."
+          - id: D
+            answer: "Liquibase luôn rollback thành công mọi DDL trước đó."
+            explanation: "Sai vì phát hiện sai checksum khiến quá trình dừng lại báo lỗi chứ không tự động kích hoạt rollback các DDL trước đó."
+        correctAnswerId: B
+      - index: 7
+        question: "`clearCheckSums` trong Liquibase có tác dụng chủ yếu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy lại toàn bộ SQL của changeset đã được ghi nhận."
+            explanation: "Sai vì `clearCheckSums` không thực thi lại các câu SQL nghiệp vụ hay DDL của những changeset đã chạy."
+          - id: B
+            answer: "Xóa mọi dòng lịch sử trong bảng `DATABASECHANGELOG`."
+            explanation: "Sai vì các dòng bản ghi changeset đã chạy vẫn được giữ nguyên; lệnh này chỉ đặt cột `MD5SUM` về `NULL`."
+          - id: C
+            answer: "Xóa checksum lưu để lần sau tính lại khi cập nhật."
+            explanation: "Đúng vì `clearCheckSums` xóa giá trị ở cột `MD5SUM` trong `DATABASECHANGELOG`, khiến lần chạy `update` kế tiếp tính lại checksum mới cho các changeset đã chạy (thường dùng có kiểm soát khi nâng cấp phiên bản Liquibase thay đổi thuật toán băm hoặc xử lý lỗi định dạng)."
+          - id: D
+            answer: "Hủy mọi khóa còn tồn tại trên các bảng của ứng dụng."
+            explanation: "Sai vì lệnh giải phóng khóa migration kẹt là `releaseLocks`, còn `clearCheckSums` chỉ xóa cột checksum."
+        correctAnswerId: C
+      - index: 8
+        question: "`runOnChange` phù hợp với loại changeset nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Changeset cần chạy lại nếu nội dung hợp lệ được sửa đổi."
+            explanation: "Đúng vì `runOnChange=\"true\"` thường dùng cho các đối tượng mang tính tái tạo được (rerunnable) như `CREATE OR REPLACE VIEW`, stored procedure, function hoặc trigger, để Liquibase tự chạy lại khi định nghĩa thay đổi."
+          - id: B
+            answer: "Changeset cần chạy lại ở mọi lần update dù không đổi."
+            explanation: "Sai vì chạy lại ở mọi lần update ngay cả khi nội dung không đổi là hành vi của cờ `runAlways`, không phải `runOnChange`."
+          - id: C
+            answer: "Changeset chỉ chạy trong lần khởi tạo database đầu tiên."
+            explanation: "Sai vì changeset thông thường vốn mặc định chạy một lần; `runOnChange` sinh ra chính để cho phép chạy lại khi có sửa đổi về sau."
+          - id: D
+            answer: "Changeset bắt buộc chạy ở mỗi môi trường một lần duy nhất."
+            explanation: "Sai vì mục đích của `runOnChange` là cho phép cập nhật lại khi checksum thay đổi chứ không khóa cứng đúng một lần chạy."
+        correctAnswerId: A
+      - index: 9
+        question: "Khác biệt cốt lõi của `runAlways` so với changeset thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chạy khi checksum khác checksum đã lưu trong lịch sử."
+            explanation: "Sai vì chỉ chạy lại khi checksum thay đổi là cơ chế của `runOnChange`."
+          - id: B
+            answer: "Chạy mỗi lần `update`, kể cả khi nội dung không đổi."
+            explanation: "Đúng vì `runAlways=\"true\"` khiến Liquibase luôn thực thi changeset đó trong mọi lần chạy `update` (thường dùng cho các tác vụ idempotent như làm mới quyền hoặc kiểm tra dữ liệu tham chiếu động)."
+          - id: C
+            answer: "Chỉ chạy nếu database vừa được tạo ở lần đầu tiên."
+            explanation: "Sai vì nếu chỉ chạy một lần khi database mới tạo thì không cần đặt `runAlways`."
+          - id: D
+            answer: "Được chạy một lần cho mỗi connection JDBC được khởi tạo."
+            explanation: "Sai vì Liquibase chỉ chạy trong pha migration `update` (bảo vệ bằng lock), không gắn với từng connection JDBC."
+        correctAnswerId: B
+      - index: 10
+        question: "Khi một changeset đã triển khai và cần chỉnh logic mới, cách tổ chức lịch sử nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa changeset cũ và xoá checksum ở mọi môi trường."
+            explanation: "Sai vì sửa trực tiếp changeset đã triển khai rồi xóa checksum làm mất tính bất biến của lịch sử, dễ bỏ qua bước thực thi trên các môi trường đã chạy bản cũ hoặc tạo sai lệch giữa dev và prod."
+          - id: B
+            answer: "Đổi id changeset cũ mà không ghi lại lịch sử triển khai."
+            explanation: "Sai vì đổi `id` sẽ biến nó thành changeset hoàn toàn mới trên môi trường đã chạy bản cũ, dễ gây lỗi chạy trùng lệnh tạo bảng/cột."
+          - id: C
+            answer: "Thêm changeset mới thay vì sửa trực tiếp changeset cũ."
+            explanation: "Đúng vì nguyên tắc append-only xem các changeset đã triển khai là bất biến; mọi thay đổi tiếp theo nên viết thành changeset mới (như `ALTER TABLE`, cập nhật dữ liệu) để mọi môi trường chuyển tiếp tuần tự và đồng nhất."
+          - id: D
+            answer: "Xóa bảng `DATABASECHANGELOG` trước lần chạy tiếp theo."
+            explanation: "Sai vì xóa `DATABASECHANGELOG` làm mất toàn bộ dấu vết lịch sử và khiến Liquibase cố chạy lại toàn bộ các changeset từ đầu."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Định dạng Changelog, Include và Formatted SQL"
+    questions:
+      - index: 0
+        question: "Liquibase hỗ trợ định dạng changelog nào trong các lựa chọn sau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ XML; mọi định dạng khác cần viết plugin riêng."
+            explanation: "Sai vì ngoài XML truyền thống, Liquibase hỗ trợ sẵn nhiều định dạng khác trong nhân lõi."
+          - id: B
+            answer: "Changelog có thể dùng XML, YAML, JSON và SQL."
+            explanation: "Đúng vì Liquibase hỗ trợ chính thức cả 4 định dạng phổ biến là XML, YAML, JSON (dùng cấu trúc trừu tượng độc lập vendor DB) và Formatted SQL (dùng SQL thuần kèm comment chỉ thị)."
+          - id: C
+            answer: "Chỉ JSON và SQL thuần không có chú thích changeset."
+            explanation: "Sai vì Liquibase hỗ trợ cả XML và YAML, và tệp SQL cần comment chỉ thị (`--liquibase formatted sql`, `--changeset ...`) để Liquibase phân tích từng changeset."
+          - id: D
+            answer: "Chỉ YAML và các tệp SQL không thể chứa rollback."
+            explanation: "Sai vì XML và JSON cũng được hỗ trợ đầy đủ, và trong Formatted SQL vẫn khai báo được lệnh rollback qua comment `--rollback ...`."
+        correctAnswerId: B
+      - index: 1
+        question: "Thẻ `include` trong changelog giúp thực hiện việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tham chiếu mọi file trong folder mà không cần đường dẫn."
+            explanation: "Sai vì tự động quét cả thư mục là chức năng của thẻ `includeAll`, còn `include` chỉ định đường dẫn tới một tệp changelog cụ thể."
+          - id: B
+            answer: "Tham chiếu một changelog con vào chuỗi thay đổi chung."
+            explanation: "Đúng vì thẻ `include` cho phép chia nhỏ changelog gốc (root/master changelog) thành các tệp theo phiên bản, module hoặc tính năng mà vẫn bảo đảm thứ tự thực thi tường minh."
+          - id: C
+            answer: "Tự tạo một checksum chung cho mọi changeset con."
+            explanation: "Sai vì Liquibase vẫn tính và lưu checksum riêng lẻ cho từng changeset bên trong các tệp được include."
+          - id: D
+            answer: "Gộp mọi changeset thành duy nhất một giao dịch trên DB."
+            explanation: "Sai vì mặc định mỗi changeset chạy trong transaction riêng của nó chứ không bị `include` gộp thành một transaction khổng lồ."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi dùng `includeAll` với một thư mục changelog, cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ file mới nhất theo timestamp mới được đưa vào chạy."
+            explanation: "Sai vì `includeAll` nạp tất cả các tệp changelog hợp lệ trong thư mục chứ không chỉ lấy mỗi tệp mới nhất."
+          - id: B
+            answer: "Tất cả changeset trong folder đều được chạy song song."
+            explanation: "Sai vì Liquibase luôn thực thi tuần tự các tệp và các changeset bên trong chúng, không chạy song song."
+          - id: C
+            answer: "Các file được đưa vào theo thứ tự sắp xếp tên file."
+            explanation: "Đúng vì `includeAll` quét thư mục và nạp các tệp theo thứ tự từ điển (alphanumeric) của tên đường dẫn tệp, nên cần quy ước đặt tên có tiền tố số phiên bản/ngày tháng nhất quán (như `001_...`, `002_...`) để không sai thứ tự phụ thuộc."
+          - id: D
+            answer: "Mọi file được đổi id changeset theo tên bảng sẽ tạo."
+            explanation: "Sai vì `includeAll` giữ nguyên `id` và `author` do người viết khai báo bên trong từng tệp."
+        correctAnswerId: C
+      - index: 3
+        question: "Tùy chọn `relativeToChangelogFile` giúp xác định đường dẫn `include` như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải đường dẫn dựa trên thư mục hiện hành của máy chạy."
+            explanation: "Sai vì theo mặc định khi `relativeToChangelogFile=false`, đường dẫn được phân giải từ classpath/searchPath gốc chứ không phải thư mục làm việc bất kỳ, còn bật `true` là tương đối theo tệp changelog."
+          - id: B
+            answer: "Giải đường dẫn dựa trên schema mặc định của database."
+            explanation: "Sai vì `relativeToChangelogFile` dùng để tìm tệp changelog trên hệ thống tệp hoặc classpath, không liên quan đến schema trong DB."
+          - id: C
+            answer: "Giải đường dẫn dựa trên thư mục cài đặt Java Runtime."
+            explanation: "Sai vì đường dẫn không phân giải từ thư mục cài JRE."
+          - id: D
+            answer: "Giải đường dẫn theo vị trí file changelog chứa khai báo."
+            explanation: "Đúng vì khi đặt `relativeToChangelogFile=\"true\"`, đường dẫn trong `include` hoặc `includeAll` được tính tương đối từ thư mục chứa chính tệp changelog đang khai báo thẻ đó, giúp tái cấu trúc thư mục dễ dàng hơn."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong formatted SQL changelog, dòng nào thường mở đầu một changeset?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`--rollback author:id` để khai báo danh tính thay đổi."
+            explanation: "Sai vì dòng `--rollback ...` dùng để khai báo câu SQL hoàn tác nằm ở cuối hoặc sau phần thân của changeset, không phải dòng mở đầu."
+          - id: B
+            answer: "`--include context:id` để khai báo danh tính thay đổi."
+            explanation: "Sai vì đây không phải cú pháp comment chuẩn để khai báo changeset trong Formatted SQL của Liquibase."
+          - id: C
+            answer: "`--validate label:id` để khai báo danh tính thay đổi."
+            explanation: "Sai vì Formatted SQL không dùng chỉ thị `--validate` để mở đầu changeset."
+          - id: D
+            answer: "`--changeset author:id` khai báo định danh của thay đổi."
+            explanation: "Đúng vì sau dòng header `--liquibase formatted sql` ở đầu tệp, mỗi changeset được bắt đầu bằng comment `--changeset author:id` (có thể kèm các thuộc tính như `context:...` hoặc `runOnChange:true`)."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Precondition, Context và Labels"
+    questions:
+      - index: 0
+        question: "Precondition trong Liquibase giúp kiểm tra điều gì trước một changeset?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều kiện về trạng thái database trước khi thực thi."
+            explanation: "Đúng vì precondition cho phép kiểm tra các điều kiện thực tế trên database (như `tableExists`, `columnExists`, `dbms`, `runningAs`, `sqlCheck`) trước khi chạy cả changelog hoặc từng changeset để bảo đảm an toàn."
+          - id: B
+            answer: "Khả năng khôi phục dữ liệu sau khi transaction đã commit."
+            explanation: "Sai vì precondition kiểm tra điều kiện đầu vào trước khi thực thi chứ không kiểm thử khôi phục dữ liệu sau commit."
+          - id: C
+            answer: "Số tiến trình CI/CD được chạy đồng thời trong pipeline."
+            explanation: "Sai vì precondition kiểm tra trạng thái bên trong database mục tiêu, không điều phối số lượng runner CI/CD."
+          - id: D
+            answer: "Khả năng tăng cỡ connection pool của JDBC khi quá tải."
+            explanation: "Sai vì cấu hình kích thước connection pool không thuộc phạm vi kiểm tra của precondition."
+        correctAnswerId: A
+      - index: 1
+        question: "Với precondition `onFail=\"HALT\"`, điều gì xảy ra nếu điều kiện không đạt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Changeset được đánh dấu đã chạy dù chưa thực hiện SQL."
+            explanation: "Sai vì hành vi đánh dấu đã chạy mà bỏ qua SQL tương ứng với `onFail=\"MARK_RAN\"`."
+          - id: B
+            answer: "Changeset bị bỏ qua và sẽ được thử ở lần update tới."
+            explanation: "Sai vì bỏ qua tạm thời để thử lại ở lần sau tương ứng với `onFail=\"CONTINUE\"`."
+          - id: C
+            answer: "Liquibase tự tạo đối tượng còn thiếu rồi tiếp tục chạy."
+            explanation: "Sai vì precondition chỉ làm nhiệm vụ kiểm tra điều kiện chứ không tự động sinh DDL sửa lỗi."
+          - id: D
+            answer: "Báo lỗi và dừng update nếu điều kiện không thỏa."
+            explanation: "Đúng vì `HALT` là hành vi mặc định khi precondition thất bại: Liquibase dừng ngay quá trình `update` và báo lỗi để tránh áp dụng migration trên trạng thái database không như kỳ vọng."
+        correctAnswerId: D
+      - index: 2
+        question: "Với precondition thất bại và `onFail=\"MARK_RAN\"`, kết quả thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dừng update, giữ changeset chưa chạy để thử lại sau."
+            explanation: "Sai vì dừng update là `HALT`, còn bỏ qua chưa chạy để thử lại sau là `CONTINUE`."
+          - id: B
+            answer: "Chạy changeset rồi đánh dấu lỗi sau khi commit SQL."
+            explanation: "Sai vì khi precondition thất bại, các lệnh trong changeset sẽ không được thực thi."
+          - id: C
+            answer: "Đánh dấu đã chạy và bỏ qua các thay đổi của changeset."
+            explanation: "Đúng vì `MARK_RAN` ghi nhận changeset vào bảng `DATABASECHANGELOG` với `EXECTYPE=MARK_RAN` mà không chạy SQL, rất hữu ích khi đồng bộ vào DB đã có sẵn bảng/cột đó từ trước."
+          - id: D
+            answer: "Rollback changeset khác và bắt đầu thử lại precondition."
+            explanation: "Sai vì `MARK_RAN` không kích hoạt rollback các changeset khác."
+        correctAnswerId: C
+      - index: 3
+        question: "Với precondition thất bại và `onFail=\"CONTINUE\"`, hành vi chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh dấu changeset đã chạy dù không thực hiện thay đổi."
+            explanation: "Sai vì đánh dấu đã chạy là `onFail=\"MARK_RAN\"`; với `CONTINUE`, changeset chưa được ghi vào `DATABASECHANGELOG`."
+          - id: B
+            answer: "Dừng ngay toàn bộ changelog và không cho chạy lần sau."
+            explanation: "Sai vì `CONTINUE` không dừng changelog mà bỏ qua changeset hiện tại để chạy tiếp các changeset phía sau."
+          - id: C
+            answer: "Bỏ qua precondition rồi thực hiện changeset như bình thường."
+            explanation: "Sai vì khi precondition thất bại, phần thân changeset không được phép chạy (chỉ `WARN` mới cảnh báo rồi vẫn chạy changeset)."
+          - id: D
+            answer: "Bỏ qua changeset lúc này, có thể thử lại lần cập nhật sau."
+            explanation: "Đúng vì `CONTINUE` bỏ qua việc thực thi changeset ở lần chạy hiện tại và tiếp tục các changeset kế tiếp, đồng thời không đánh dấu đã chạy nên ở lần `update` sau precondition sẽ được đánh giá lại."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi dùng `context` trong Liquibase, mục tiêu phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác định database vendor duy nhất cho mỗi câu truy vấn."
+            explanation: "Sai vì để giới hạn theo loại hệ quản trị CSDL (PostgreSQL, Oracle, MySQL...), Liquibase dùng thuộc tính `dbms`, không phải `context`."
+          - id: B
+            answer: "Đặt transaction isolation cho mọi kết nối của ứng dụng."
+            explanation: "Sai vì `context` là bộ lọc chọn changeset khi chạy migration, không cấu hình isolation level."
+          - id: C
+            answer: "Quy định thứ tự chạy mọi câu SELECT trong changeset."
+            explanation: "Sai vì thứ tự thực thi phụ thuộc vị trí trong changelog, không do `context` quy định."
+          - id: D
+            answer: "Lọc changeset theo môi trường hoặc nhóm triển khai."
+            explanation: "Đúng vì gắn `context` (như `dev`, `test`, `prod`, `seed-data`) cho phép khi chạy `update` chỉ định tham số `--contexts` để kích hoạt hoặc loại trừ các tập changeset phù hợp từng môi trường."
+        correctAnswerId: D
+      - index: 5
+        question: "`labels` trong changeset thường hữu ích cho mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh số tự tăng cho changeset đã chạy theo thứ tự."
+            explanation: "Sai vì thứ tự thực thi được Liquibase ghi nhận tự động ở cột `ORDEREXECUTED` trong `DATABASECHANGELOG`, không dùng `labels`."
+          - id: B
+            answer: "Gán giá trị khóa chính cho bảng mới khi khởi tạo."
+            explanation: "Sai vì `labels` là thẻ phân loại metadata cho changeset chứ không sinh giá trị khóa chính cho dữ liệu bảng."
+          - id: C
+            answer: "Chọn tập thay đổi theo biểu thức label lúc triển khai."
+            explanation: "Đúng vì `labels` (như `release-1.2`, `feature-billing`) cho phép người vận hành truyền biểu thức lọc `--label-filter` (hỗ trợ `AND`, `OR`, `!`) lúc triển khai để chọn đúng các changeset thuộc đợt phát hành hoặc tính năng cần chạy."
+          - id: D
+            answer: "Đặt giới hạn bộ nhớ sử dụng cho câu SQL trong changelog."
+            explanation: "Sai vì `labels` không kiểm soát cấp phát bộ nhớ của máy chủ DB."
+        correctAnswerId: C
+      - index: 6
+        question: "Precondition `sqlCheck` thích hợp khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng kết quả SQL kiểm tra trước khi thực thi thay đổi."
+            explanation: "Đúng vì `sqlCheck` thực thi một câu truy vấn SQL trả về một giá trị đơn (như `SELECT COUNT(*) ...`) và đối chiếu với `expectedResult` để kiểm tra điều kiện dữ liệu hoặc trạng thái phức tạp trước khi chạy changeset."
+          - id: B
+            answer: "Cần tự động phát sinh SQL rollback cho mọi changeset."
+            explanation: "Sai vì `sqlCheck` chỉ đọc giá trị kiểm tra điều kiện đầu vào, không sinh mã rollback."
+          - id: C
+            answer: "Cần giới hạn số connection khi chạy script migration."
+            explanation: "Sai vì `sqlCheck` chạy một truy vấn kiểm tra trên kết nối hiện có chứ không giới hạn connection pool."
+          - id: D
+            answer: "Cần chuyển mọi câu SELECT thành constraint của bảng."
+            explanation: "Sai vì `sqlCheck` kiểm tra điều kiện một lần tại thời điểm chạy migration, không tạo ràng buộc thường trực trên bảng."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Rollback, Kiểm chứng lệnh và Chiến lược Migration an toàn"
+    questions:
+      - index: 0
+        question: "Với changeset dùng SQL tùy chỉnh không thể tự đảo, việc chuẩn bị rollback nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự viết lệnh rollback và kiểm thử trên môi trường staging."
+            explanation: "Đúng vì với các thẻ trừu tượng như `createTable`, Liquibase tự suy ra được rollback (`dropTable`), nhưng với thẻ `<sql>` hay `sqlFile` tùy chỉnh hoặc DML phức tạp, cần khai báo tường minh khối `<rollback>` (hoặc `--rollback`) và kiểm thử cả chiều tiến lẫn chiều lùi trên staging."
+          - id: B
+            answer: "Dùng `clearCheckSums` thay cho script rollback hoàn chỉnh."
+            explanation: "Sai vì `clearCheckSums` chỉ xóa giá trị MD5SUM trong bảng lịch sử chứ không hoàn tác các thay đổi schema/dữ liệu đã chạy."
+          - id: C
+            answer: "Chỉ chạy lại câu SQL với thứ tự ngược của các dòng."
+            explanation: "Sai vì chạy lại chính các câu SQL đó theo thứ tự ngược không thể đảo ngược tác động của `UPDATE`, `DELETE` hay `ALTER`."
+          - id: D
+            answer: "Đặt `runAlways` để tự hoàn tác mọi câu lệnh đã chạy."
+            explanation: "Sai vì `runAlways` khiến changeset chạy đi chạy lại mỗi lần update chứ không phải cơ chế rollback."
+        correctAnswerId: A
+      - index: 1
+        question: "Nếu migration `DROP COLUMN` xóa cả dữ liệu cột, rủi ro rollback chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Việc tạo lại cột luôn phục hồi nguyên dữ liệu ban đầu."
+            explanation: "Sai vì lệnh `ADD COLUMN` trong rollback chỉ tạo ra một cột rỗng (NULL hoặc giá trị mặc định) chứ không thể lấy lại dữ liệu đã bị `DROP COLUMN` xóa mất."
+          - id: B
+            answer: "Rollback luôn xóa mọi bảng liên quan trước khi tạo cột."
+            explanation: "Sai vì rollback của một thao tác cột không tự động xóa toàn bộ các bảng khác."
+          - id: C
+            answer: "Liquibase không hỗ trợ khai báo rollback cho thay đổi này."
+            explanation: "Sai vì bạn vẫn có thể khai báo khối `<rollback>` tạo lại cột, nhưng vấn đề cốt lõi là không phục hồi được dữ liệu đã mất."
+          - id: D
+            answer: "Việc tạo lại cột không tự phục hồi được giá trị đã mất."
+            explanation: "Đúng vì `DROP COLUMN` là thay đổi mang tính phá hủy dữ liệu (destructive change); việc rollback bằng cách thêm lại cột không khôi phục được dữ liệu cũ trừ khi có bản sao lưu trước đó (hoặc dùng chiến lược không xóa ngay như expand-contract)."
+        correctAnswerId: D
+      - index: 2
+        question: "Lệnh rollback theo tag của Liquibase thường nhằm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảo các changeset đã chạy sau mốc tag được chọn."
+            explanation: "Đúng vì khi gắn tag cho trạng thái ổn định trước khi phát hành (như `liquibase tag v1.0`), lệnh `liquibase rollback v1.0` sẽ hoàn tác ngược thứ tự toàn bộ changeset đã chạy kể từ sau mốc tag đó để đưa database về đúng trạng thái tại thời điểm tag."
+          - id: B
+            answer: "Đánh dấu mọi changeset chưa chạy là đã triển khai."
+            explanation: "Sai vì đánh dấu changeset chưa chạy là đã triển khai là tác dụng của `changelogSync`, không phải rollback."
+          - id: C
+            answer: "Chạy lại tất cả changeset được gắn label của tag."
+            explanation: "Sai vì rollback theo tag dùng để hoàn tác các thay đổi sau mốc tag chứ không chạy tiến lại theo label."
+          - id: D
+            answer: "Chuyển toàn bộ changelog sang database dự phòng."
+            explanation: "Sai vì lệnh rollback chỉ hoàn tác các changeset trên database mục tiêu hiện tại."
+        correctAnswerId: A
+      - index: 3
+        question: "Lệnh `update-sql` hữu ích trong quy trình review vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy SQL trên database rồi đảo bằng transaction tự động."
+            explanation: "Sai vì `update-sql` không thực thi các câu lệnh migration lên dữ liệu thật của database mà chỉ xuất ra văn bản SQL dự kiến."
+          - id: B
+            answer: "Xóa checksum đã lưu để xác thực nội dung từng changeset."
+            explanation: "Sai vì `update-sql` không chỉnh sửa checksum trong bảng `DATABASECHANGELOG`."
+          - id: C
+            answer: "Đánh dấu mọi changeset là đã chạy, không thực thi SQL."
+            explanation: "Sai vì đánh dấu đã chạy mà không thực thi SQL là lệnh `changelogSync` (hoặc `changelog-sync-sql` để xem SQL đồng bộ), không phải `update-sql`."
+          - id: D
+            answer: "Hiển thị SQL dự kiến mà không áp dụng migration lên DB."
+            explanation: "Đúng vì `update-sql` đối chiếu changelog với `DATABASECHANGELOG` hiện tại và in ra chính xác toàn bộ câu lệnh SQL (kể cả lệnh ghi vào bảng lịch sử) sẽ được chạy nếu thực thi `update`, giúp DBA và team review trước tác động khóa bảng và hiệu năng."
+        correctAnswerId: D
+      - index: 4
+        question: "Lệnh `rollback-sql` có công dụng nào khi chuẩn bị phương án phục hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục schema ngay và không cần quyền thay đổi dữ liệu."
+            explanation: "Sai vì `rollback-sql` là chế độ dry-run xuất kịch bản SQL, không trực tiếp thay đổi schema trên DB."
+          - id: B
+            answer: "Đánh dấu các changeset là đã chạy mà không thực thi."
+            explanation: "Sai vì đây không phải lệnh đồng bộ đánh dấu lịch sử."
+          - id: C
+            answer: "Đồng bộ snapshot hai database và thêm bảng bị thiếu."
+            explanation: "Sai vì so sánh và đồng bộ chênh lệch giữa hai database là chức năng của `diff` / `diffChangeLog`, không phải `rollback-sql`."
+          - id: D
+            answer: "Xem trước các lệnh SQL dự kiến cho thao tác rollback."
+            explanation: "Đúng vì `rollback-sql` (theo tag, count hoặc date) tạo ra toàn bộ tập lệnh SQL hoàn tác dự kiến mà không thực thi lên DB, giúp kiểm tra trước xem mọi changeset cần lùi đều có rollback hợp lệ và an toàn."
+        correctAnswerId: D
+      - index: 5
+        question: "`liquibase validate` thường được dùng để thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra cấu trúc và định nghĩa changelog trước update."
+            explanation: "Đúng vì `validate` kiểm tra tính hợp lệ cú pháp XML/YAML/JSON, tham chiếu tệp `include`, phát hiện trùng lặp định danh `(id, author, filepath)` và lỗi checksum sớm trong CI hoặc trước khi chạy `update`."
+          - id: B
+            answer: "Chạy đầy đủ các changeset chưa có trong lịch sử database."
+            explanation: "Sai vì chạy các changeset mới lên database là chức năng của lệnh `update`."
+          - id: C
+            answer: "Đo tải SQL thực tế khi toàn bộ migration được chạy."
+            explanation: "Sai vì `validate` không thực thi các câu DDL/DML trong changeset để đo tải hiệu năng."
+          - id: D
+            answer: "Khôi phục bảng lịch sử sau khi đã xóa changelog."
+            explanation: "Sai vì `validate` chỉ kiểm tra tính hợp lệ chứ không phục hồi dữ liệu đã xóa."
+        correctAnswerId: A
+      - index: 6
+        question: "Lệnh `status` của Liquibase thường giúp trả lời câu hỏi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liệt kê các changeset chưa chạy trên database hiện tại."
+            explanation: "Đúng vì `liquibase status` (nhất là với `--verbose`) đối chiếu changelog với `DATABASECHANGELOG` để báo cáo còn bao nhiêu và những changeset nào chưa được áp dụng lên database mục tiêu."
+          - id: B
+            answer: "Những transaction nào đang chờ khóa bảng ứng dụng."
+            explanation: "Sai vì trạng thái khóa hàng/bảng của các giao dịch ứng dụng phải xem từ catalog/metrics của chính hệ quản trị CSDL."
+          - id: C
+            answer: "Những kết nối JDBC nào đang idle trong pool ứng dụng."
+            explanation: "Sai vì Liquibase CLI không giám sát số kết nối rảnh trong HikariCP hoặc connection pool của ứng dụng."
+          - id: D
+            answer: "Những file backup nào đã được upload vào kho lưu trữ."
+            explanation: "Sai vì Liquibase quản lý lịch sử migration schema/dữ liệu chứ không quản lý kho tệp sao lưu vật lý."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi dùng `generateChangelog` từ database hiện hữu, quy trình an toàn cần bổ sung điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy kết quả trực tiếp trên production mà bỏ qua review."
+            explanation: "Sai vì đầu ra tự sinh có thể khác thứ tự phụ thuộc, thiếu kiểu dữ liệu đặc thù hoặc chứa mặc định không phù hợp nếu không kiểm tra kỹ."
+          - id: B
+            answer: "Review changelog sinh ra trước khi đưa vào version control."
+            explanation: "Đúng vì `generateChangelog` tạo baseline từ trạng thái DB hiện có; nhóm phát triển cần rà soát kỹ kiểu cột, index, constraint, tên changeset và đồng bộ trạng thái ban đầu (như qua `changelogSync`) trước khi lưu vào Git."
+          - id: C
+            answer: "Xóa toàn bộ lịch sử cũ trước khi generate changelog."
+            explanation: "Sai vì thao tác baseline thường áp dụng cho DB chưa dùng Liquibase hoặc cần giữ cẩn thận dấu vết đồng bộ bằng `changelogSync` chứ không xóa bừa lịch sử cũ."
+          - id: D
+            answer: "Dùng output làm bản sao lưu dữ liệu giao dịch đầy đủ."
+            explanation: "Sai vì `generateChangelog` chủ yếu trích xuất cấu trúc schema (DDL) làm mốc khởi tạo migration, không thay thế công cụ backup dữ liệu sản xuất."
+        correctAnswerId: B
+      - index: 8
+        question: "`changelogSync` phù hợp với nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi nhận đã chạy mà không thực thi thay đổi schema."
+            explanation: "Đúng vì `changelogSync` chèn các bản ghi vào `DATABASECHANGELOG` để đánh dấu các changeset hiện có là đã chạy mà không thực thi SQL (rất hữu ích khi áp dụng Liquibase vào một database hiện hữu đã có sẵn các bảng từ baseline changelog)."
+          - id: B
+            answer: "Thực thi toàn bộ changeset bất kể lịch sử hiện có."
+            explanation: "Sai vì `changelogSync` không chạy các câu DDL/DML của changeset."
+          - id: C
+            answer: "Đảo mọi thay đổi rồi ghi lại checksum của từng lệnh."
+            explanation: "Sai vì `changelogSync` không thực hiện rollback."
+          - id: D
+            answer: "Xóa toàn bộ lịch sử deploy trước khi cập nhật tiếp."
+            explanation: "Sai vì `changelogSync` thêm bản ghi đánh dấu vào `DATABASECHANGELOG` chứ không xóa lịch sử."
+        correctAnswerId: A
+      - index: 9
+        question: "Với migration thêm cột `NOT NULL` vào bảng lớn đang có dữ liệu, bước nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm `NOT NULL` ngay và đợi DB tự sinh mọi giá trị cũ."
+            explanation: "Sai vì nếu cột mới `NOT NULL` không có `DEFAULT` hoặc DB cần viết lại toàn bộ bảng cũ để điền giá trị, thao tác có thể gây lỗi hoặc giữ khóa bảng rất lâu gây downtime."
+          - id: B
+            answer: "Xóa các hàng thiếu giá trị mới trước khi thay đổi cột."
+            explanation: "Sai vì xóa bỏ dữ liệu hiện có của bảng lớn chỉ để thêm một cột mới sẽ làm mất dữ liệu nghiệp vụ nghiêm trọng."
+          - id: C
+            answer: "Thêm cột nullable, backfill, rồi siết ràng buộc sau."
+            explanation: "Đúng vì chia nhỏ qua nhiều pha: (1) thêm cột ở trạng thái cho phép `NULL` (nhanh, ít khóa), (2) backfill dữ liệu theo từng lô nhỏ (batch) để tránh nghẽn I/O/lock, rồi (3) áp dụng ràng buộc `NOT NULL` (hoặc `NOT VALID` rồi `VALIDATE` trên PostgreSQL) khi mọi dòng đã đầy đủ."
+          - id: D
+            answer: "Đổi bảng sang chế độ chỉ đọc vĩnh viễn rồi thêm cột."
+            explanation: "Sai vì chuyển bảng sang chỉ đọc vĩnh viễn sẽ làm tê liệt chức năng ghi của ứng dụng."
+        correctAnswerId: C
+      - index: 10
+        question: "Khi nâng cấp schema cùng lúc có hai phiên bản ứng dụng, chiến lược nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Drop cột cũ trước khi deploy bản mới lên một instance."
+            explanation: "Sai vì các instance chạy phiên bản ứng dụng cũ vẫn đang đọc/ghi cột cũ sẽ lập tức gặp lỗi SQL."
+          - id: B
+            answer: "Đổi tên bảng trực tiếp và yêu cầu mọi client cập nhật tức thì."
+            explanation: "Sai vì trong triển khai rolling/zero-downtime không thể đồng bộ cắt chuyển tức thì toàn bộ instance trong đúng một mili giây."
+          - id: C
+            answer: "Expand trước để tương thích, contract sau khi app cũ rời đi."
+            explanation: "Đúng vì mô hình Expand-Contract mở rộng schema tương thích ngược trước (thêm cột/bảng mới, giữ cột cũ và đồng bộ kép nếu cần) để cả app v1 và v2 cùng chạy ổn định, rồi mới thu gọn (contract: xóa cột cũ) sau khi tất cả instance cũ đã tắt hẳn."
+          - id: D
+            answer: "Đóng mọi connection và thay schema không cần kiểm tra."
+            explanation: "Sai vì ngắt mọi kết nối sẽ gây gián đoạn dịch vụ (downtime) và dễ bỏ sót lỗi tương thích giữa hai phiên bản."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Tích hợp Spring Boot, CI/CD và Đa môi trường"
+    questions:
+      - index: 0
+        question: "Trong Spring Boot, thuộc tính nào chọn changelog Liquibase cần chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`spring.datasource.schema` chỉ đường dẫn changelog."
+            explanation: "Sai vì `spring.datasource.schema` là thuộc tính cũ cho cơ chế khởi tạo SQL cơ bản của Spring Boot (nay thay bằng `spring.sql.init.*`), không phải cấu hình Liquibase."
+          - id: B
+            answer: "`spring.jpa.hibernate.ddl-auto` chỉ đường dẫn changelog."
+            explanation: "Sai vì `spring.jpa.hibernate.ddl-auto` điều khiển việc Hibernate tự tạo/validate schema (thường nên đặt `validate` hoặc `none` khi dùng Liquibase), không trỏ tới tệp changelog."
+          - id: C
+            answer: "`spring.liquibase.enabled` chỉ đường dẫn changelog."
+            explanation: "Sai vì `spring.liquibase.enabled` nhận giá trị boolean (`true`/`false`) để bật hoặc tắt auto-configuration của Liquibase."
+          - id: D
+            answer: "`spring.liquibase.change-log` chỉ đường dẫn changelog."
+            explanation: "Đúng vì `spring.liquibase.change-log` (mặc định `classpath:/db/changelog/db.changelog-master.yaml`) chỉ định đường dẫn tới tệp changelog gốc cho bean `SpringLiquibase` thực thi."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong Spring Boot, thuộc tính nào dùng để bật hoặc tắt Liquibase tự chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`spring.liquibase.contexts` điều khiển chạy migration."
+            explanation: "Sai vì `spring.liquibase.contexts` chỉ lọc các changeset theo tên context khi Liquibase đang được bật."
+          - id: B
+            answer: "`spring.datasource.url` điều khiển chạy migration."
+            explanation: "Sai vì `spring.datasource.url` là chuỗi kết nối JDBC tới database, không phải công tắc bật/tắt Liquibase."
+          - id: C
+            answer: "`spring.liquibase.enabled` điều khiển chạy migration."
+            explanation: "Đúng vì đặt `spring.liquibase.enabled=false` sẽ tắt việc Spring Boot tự chạy Liquibase khi khởi động ứng dụng (hữu ích khi migration được tách ra chạy riêng trong pipeline CI/CD hoặc init container)."
+          - id: D
+            answer: "`spring.jpa.show-sql` điều khiển chạy migration."
+            explanation: "Sai vì `spring.jpa.show-sql` chỉ bật ghi log các câu SQL do Hibernate/JPA sinh ra."
+        correctAnswerId: C
+      - index: 2
+        question: "Để lọc Liquibase changeset theo context khi dùng Spring Boot, thuộc tính nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`spring.liquibase.default-schema` chọn context thực thi."
+            explanation: "Sai vì `spring.liquibase.default-schema` chỉ định schema mặc định để Liquibase đặt các đối tượng và bảng lịch sử."
+          - id: B
+            answer: "`spring.liquibase.contexts` chọn context khi thực thi."
+            explanation: "Đúng vì `spring.liquibase.contexts` (ví dụ `dev,seed` hoặc `prod`) truyền danh sách context vào Liquibase để chỉ thực thi các changeset có `context` khớp điều kiện trên môi trường tương ứng."
+          - id: C
+            answer: "`spring.jpa.properties.contexts` chọn context thực thi."
+            explanation: "Sai vì đây không phải thuộc tính cấu hình Liquibase mà thuộc nhóm thuộc tính của JPA/Hibernate."
+          - id: D
+            answer: "`spring.datasource.hikari.contexts` chọn context thực thi."
+            explanation: "Sai vì nhóm `spring.datasource.hikari.*` cấu hình cho pool kết nối HikariCP chứ không có khóa `contexts` cho Liquibase."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao không thể mặc định coi mọi DDL migration là một transaction có thể rollback?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liquibase không thể chạy bất kỳ statement nào trong transaction."
+            explanation: "Sai vì Liquibase mặc định vẫn bọc mỗi changeset trong transaction (trừ khi đặt `runInTransaction=\"false\"`); giới hạn nằm ở bản chất hỗ trợ transactional DDL của từng hệ quản trị DB."
+          - id: B
+            answer: "Mỗi DB có cơ chế commit và DDL transaction khác nhau."
+            explanation: "Đúng vì trong khi PostgreSQL hay SQL Server hỗ trợ rollback phần lớn lệnh DDL trong transaction, thì MySQL hay Oracle tự động thực hiện implicit commit trước/sau nhiều lệnh DDL (`CREATE/ALTER/DROP`), nên nếu changeset chứa nhiều lệnh DDL bị lỗi giữa chừng thì phần đã chạy trước đó không thể tự rollback bằng transaction."
+          - id: C
+            answer: "Mọi câu ALTER TABLE đều chỉ hỗ trợ commit theo từng hàng."
+            explanation: "Sai vì câu lệnh `ALTER TABLE` là thao tác thay đổi metadata/cấu trúc bảng, không commit theo từng hàng riêng lẻ."
+          - id: D
+            answer: "Mọi database đều tự rollback DDL khi ứng dụng bị đóng."
+            explanation: "Sai vì nếu database tự thực hiện implicit commit cho lệnh DDL (như MySQL/Oracle) thì việc đóng ứng dụng không hoàn tác lại các lệnh DDL đã commit đó."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong CI/CD, bước nào giúp ngăn migration không hợp lệ đến production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy thẳng production để lấy lỗi thực tế rồi mới test."
+            explanation: "Sai vì chạy thử nghiệm trực tiếp trên production có thể làm gián đoạn dịch vụ, hỏng dữ liệu hoặc khóa bảng diện rộng."
+          - id: B
+            answer: "Xóa `DATABASECHANGELOG` để mọi changeset chạy lại."
+            explanation: "Sai vì xóa lịch sử triển khai làm hỏng cơ chế theo dõi phiên bản và gây lỗi trùng lặp đối tượng."
+          - id: C
+            answer: "Thay đổi checksum sau deploy nhằm tránh các bước review."
+            explanation: "Sai vì né tránh kiểm tra checksum và review sẽ che giấu sai khác giữa mã nguồn và môi trường thật."
+          - id: D
+            answer: "Validate, xem SQL và thử update/rollback trên DB staging."
+            explanation: "Đúng vì quy trình CI/CD an toàn kết hợp `liquibase validate`, xuất `update-sql`/`rollback-sql` để review tác động khóa bảng và chạy kiểm thử cả `update` lẫn `rollback` trên database staging/ephemeral có dữ liệu đại diện trước khi lên production."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi triển khai migration trên nhiều môi trường, cách quản lý nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Version control changelog, cấu hình riêng từng môi trường."
+            explanation: "Đúng vì lưu toàn bộ changelog trong Git làm nguồn chân lý duy nhất (single source of truth), giữ lịch sử changeset bất biến và truyền URL, secret, `contexts` riêng qua cấu hình của từng môi trường (dev, staging, prod)."
+          - id: B
+            answer: "Chỉnh changelog đã chạy trực tiếp trên từng server độc lập."
+            explanation: "Sai vì chỉnh sửa thủ công riêng lẻ từng môi trường sẽ gây lệch schema (schema drift) và lỗi checksum không đồng bộ."
+          - id: C
+            answer: "Dùng chung một mật khẩu admin cố định cho mọi môi trường."
+            explanation: "Sai vì dùng chung mật khẩu quản trị cố định làm mất cô lập bảo mật giữa dev/staging và production."
+          - id: D
+            answer: "Xóa lịch sử migration khi chuyển từ staging sang production."
+            explanation: "Sai vì mỗi môi trường có bảng `DATABASECHANGELOG` riêng phản ánh trạng thái đã chạy trên chính DB của môi trường đó, không bao giờ xóa lịch sử một cách tùy tiện."
+        correctAnswerId: A

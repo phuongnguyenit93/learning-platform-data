@@ -1,0 +1,416 @@
+caseStudy:
+  - groupID: 1
+    groupName: "SQL Injection, Dynamic Identifier và Second-Order SQL"
+    cases:
+      - index: 0
+        situation: "Một API tìm kiếm đơn hàng dùng prepared statement cho giá trị filter nhưng ghép trực tiếp tên cột do client gửi vào ORDER BY, khiến người gọi thay đổi cấu trúc truy vấn; hãy phân tích ranh giới giữa bind value và SQL identifier."
+        resolve: "Áp dụng bảng ánh xạ allowlist từ khóa sắp xếp do client gửi sang tên cột và chiều sắp xếp (ASC/DESC) đã cố định trong mã nguồn, tuyệt đối không nối trực tiếp input vào mệnh đề ORDER BY. Cơ chế này bắt buộc áp dụng khi API cần sắp xếp động trên tập cột xác định trước; mọi giá trị ngoài danh sách cho phép phải bị từ chối bằng lỗi 400 Bad Request hoặc quay về cột mặc định an toàn."
+        knowledge: "Prepared statement chỉ bind dữ liệu tại vị trí giá trị literal hoặc biểu thức dữ liệu, không tham số hóa được SQL identifier như tên bảng, tên cột hay từ khóa sắp xếp vì bộ lập lịch truy vấn cần biết cấu trúc này khi biên dịch kế hoạch thực thi. Khi dữ liệu không tin cậy đi vào vị trí identifier, kẻ tấn công có thể chèn biểu thức điều kiện hoặc truy vấn con vào ORDER BY để khai thác blind SQL injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một báo cáo cho phép chọn cột sắp xếp bằng query parameter, và một số giá trị bất thường làm phát sinh lỗi SQL chỉ trên production; hãy xác định cách kiểm tra dynamic identifier và khác biệt SQL dialect."
+        resolve: "Thay thế việc ghép chuỗi hoặc bọc nháy thủ công bằng bảng tra cứu allowlist ánh xạ khóa nghiệp vụ sang identifier chuẩn của từng dialect đang vận hành, kết hợp chạy kiểm thử tích hợp trên đúng hệ quản trị CSDL dùng ở production. Cần triển khai đồng bộ trước khi phát hành ở các hệ thống dùng đa dialect (ví dụ dev dùng SQLite/H2 còn production dùng PostgreSQL/MySQL/SQL Server) để phát hiện sớm sai lệch cú pháp."
+        knowledge: "Mỗi SQL dialect sử dụng ký tự bao identifier khác nhau (như dấu nháy kép theo chuẩn ANSI ở PostgreSQL, backtick ở MySQL, dấu ngoặc vuông ở SQL Server) cùng các quy tắc riêng về phân biệt hoa thường và xử lý từ khóa. Việc dựa vào quoting thủ công hoặc chỉ test trên dialect khác production dễ che giấu lỗi cú pháp đặc thù và bỏ sót nguy cơ injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng dùng ORM an toàn cho truy vấn CRUD thông thường nhưng một endpoint báo cáo gọi native SQL bằng cách nối chuỗi bộ lọc do người dùng nhập; hãy đánh giá đường đi dữ liệu chưa được tham số hóa."
+        resolve: "Chuyển câu lệnh native SQL nối chuỗi sang truy vấn tham số hóa thông qua named/positional parameter của ORM hoặc dùng Query Builder/Criteria API có bind biến tự động, đồng thời rà soát toàn bộ luồng dữ liệu báo cáo từ controller đến repository. Nếu truy vấn báo cáo phức tạp bắt buộc dùng native SQL cho mệnh đề IN hoặc filter tùy chọn, cần sinh placeholder động tương ứng với số lượng tham số bind."
+        knowledge: "ORM chỉ cung cấp khả năng chống SQL injection khi lập trình viên dùng các API trừu tượng có tham số hóa sẵn; ngay khi chuyển sang native SQL nối chuỗi, toàn bộ lớp bảo vệ của ORM bị vô hiệu hóa. Điểm mù phổ biến thường xuất hiện ở các endpoint báo cáo, tìm kiếm nâng cao hoặc thống kê nơi mã nguồn rẽ nhánh ra khỏi CRUD chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một stored procedure nhận tên bảng và điều kiện lọc từ ứng dụng rồi ghép thành dynamic SQL, khiến dữ liệu được lưu hợp lệ trước đó có thể thay đổi câu lệnh ở lần chạy sau; hãy phân tích second-order injection."
+        resolve: "Loại bỏ việc nối chuỗi điều kiện lọc bên trong stored procedure bằng cách dùng sp_executesql (SQL Server), EXECUTE ... USING (PostgreSQL) hoặc PREPARE/EXECUTE với tham số bind cho mọi giá trị, đồng thời đối chiếu tên bảng/cột động qua allowlist hoặc danh mục hệ thống INFORMATION_SCHEMA. Phải áp dụng đồng nhất cho cả dữ liệu đọc từ DB (second-order) vì giá trị từng hợp lệ lúc lưu vẫn có thể biến thành cú pháp thực thi ở bước chạy sau."
+        knowledge: "Stored procedure không tự động an toàn trước SQL injection nếu phần thân bên trong ghép chuỗi (EXEC hoặc CONCAT) để tạo dynamic SQL. Trong second-order SQL injection, payload nằm yên như dữ liệu hợp lệ ở lần nhập ban đầu và chỉ kích hoạt khi một tiến trình hoặc stored procedure khác lấy giá trị đó ghép thẳng vào ngữ cảnh câu truy vấn động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một endpoint đăng nhập trả cùng thông báo lỗi cho mọi trường hợp nhưng thời gian phản hồi thay đổi theo điều kiện truy vấn, và đội vận hành nghi ngờ blind SQL injection; hãy xác định bằng chứng cần thu."
+        resolve: "Thu thập cặp request/response kèm mốc thời gian phản hồi (latency theo từng payload tham số), trích xuất log truy vấn DB chậm và execution plan tương ứng với thời điểm nghi vấn, đồng thời kiểm tra mã nguồn tại endpoint đăng nhập để xác định điểm nối chuỗi. Các bằng chứng định lượng về độ trễ và dấu vết SQL giúp xác nhận chính xác time-based blind SQLi trước khi vá bằng prepared statement và đồng nhất thời gian xử lý."
+        knowledge: "Time-based blind SQL injection không cần lộ thông báo lỗi chi tiết hay dữ liệu trực tiếp trong HTTP response mà dựa vào hàm tạo độ trễ có điều kiện (như SLEEP, WAITFOR DELAY, pg_sleep hoặc phép tính nặng) để suy luận từng ký tự dữ liệu qua thời gian phản hồi. Việc chuẩn hóa thông báo lỗi chỉ ngăn error-based disclosure, không khắc phục được nguyên nhân gốc là truy vấn chưa tham số hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một chức năng tìm kiếm dùng LIKE với chuỗi do người dùng nhập và cho phép ký tự wildcard làm truy vấn quét gần như toàn bộ bảng; hãy đánh giá nguy cơ injection kết hợp lạm dụng tài nguyên."
+        resolve: "Vẫn bind tham số cho giá trị tìm kiếm trong mệnh đề LIKE nhưng phải escape các ký tự wildcard đặc thù (%, _, và ký tự escape hoặc dấu [ tùy dialect) trước khi truyền vào biến bind, kết hợp giới hạn độ dài chuỗi tìm kiếm, phân trang bắt buộc và đặt query timeout. Giải pháp này áp dụng cho các API tìm kiếm trên bảng dữ liệu lớn để ngăn vừa wildcard injection vừa tấn công cạn kiệt tài nguyên DB."
+        knowledge: "Prepared statement ngăn người dùng thoát khỏi chuỗi literal nhưng không vô hiệu hóa ý nghĩa cú pháp của ký tự đại diện (%, _) bên trong toán tử LIKE. Khi chuỗi tìm kiếm chứa nhiều wildcard hoặc đặt wildcard ở đầu chuỗi, CSDL thường không sử dụng được B-tree index và phải quét toàn bảng (full table scan), gây nghẽn CPU và I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "NoSQL Injection và luồng dữ liệu gián tiếp"
+    cases:
+      - index: 0
+        situation: "Một API MongoDB chuyển trực tiếp JSON filter từ request thành query object, khiến client có thể gửi toán tử thay vì giá trị tìm kiếm dự kiến; hãy phân tích NoSQL injection."
+        resolve: "Xác thực nghiêm ngặt kiểu dữ liệu đầu vào tại tầng API (ép kiểu nguyên thủy như String hoặc Number thay vì chấp nhận object/array tự do) và tự khởi tạo query object trên server bằng cách gán giá trị vào trường cụ thể. Biện pháp này bắt buộc áp dụng khi JSON body hoặc query string parser (như qs) cho phép client ánh xạ cấu trúc lồng nhau như $ne hoặc $gt vào bộ lọc."
+        knowledge: "NoSQL injection xảy ra khi dữ liệu không tin cậy được truyền trực tiếp dưới dạng đối tượng có cấu trúc vào API truy vấn của document database, khiến các toán tử truy vấn ($ne, $gt, $regex, $in) được thực thi thay vì so khớp giá trị thuần túy. Khác với SQL nối chuỗi văn bản, ở đây cấu trúc cây truy vấn BSON/JSON bị thao túng thông qua kiểu dữ liệu động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống phân quyền dùng document database và xây dựng điều kiện truy vấn từ object lồng nhau do client gửi, dẫn đến bộ lọc quyền bị thay đổi; hãy xác định điểm thiếu schema validation và allowlist toán tử."
+        resolve: "Áp đặt JSON Schema hoặc DTO validation chặt chẽ để loại bỏ mọi trường ngoài whitelist và mọi key bắt đầu bằng ký tự $ hoặc chứa dấu chấm, đồng thời tách riêng điều kiện phân quyền (owner/tenant/role) do server tự tạo khỏi bộ lọc tìm kiếm của client. Khi kết hợp điều kiện, luôn bọc điều kiện phân quyền ở lớp ngoài cùng bằng $and sau khi làm sạch input để ngăn client ghi đè trường quyền hoặc chèn $or."
+        knowledge: "Khi thiếu schema validation và allowlist toán tử, client có thể gửi toán tử logic ($or, $nor) hoặc ghi đè trực tiếp trường kiểm soát truy cập trong cùng đối tượng điều kiện. Hậu quả không chỉ làm sai lệch kết quả lọc mà còn phá vỡ cơ chế authorization ở tầng dữ liệu nếu điều kiện bảo mật và điều kiện người dùng dùng chung cấu trúc đầu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một endpoint tìm kiếm cho phép trường $where hoặc biểu thức JavaScript trong query, làm truy vấn thực thi logic ngoài dự kiến và tăng CPU; hãy đánh giá cấu hình scripting và giới hạn truy vấn."
+        resolve: "Vô hiệu hóa hoàn toàn khả năng thực thi JavaScript phía máy chủ database (như cấu hình security.javascriptEnabled: false trong MongoDB nếu nghiệp vụ không dùng), loại bỏ $where và $function khỏi toàn bộ mã truy vấn và thay bằng toán tử chuẩn hoặc aggregation pipeline có chỉ mục. Bổ sung maxTimeMS cho truy vấn và từ chối mọi key bắt đầu bằng $ từ phía client."
+        knowledge: "Các toán tử cho phép chạy JavaScript như $where hay $function biến truy vấn tìm kiếm thành một bộ thông dịch mã động trên từng document, vừa tạo lỗ hổng tiêm logic thực thi trái phép vừa bỏ qua index gây quét toàn bộ collection. Tắt engine scripting ở cấp cấu hình CSDL là lớp phòng vệ nền tảng giúp thu hẹp triệt để bề mặt tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng chuyển dữ liệu lưu trong database sang câu SQL động ở tác vụ export, và payload chỉ phát tác dụng nhiều ngày sau khi được lưu; hãy phân tích second-order injection xuyên nhiều luồng xử lý."
+        resolve: "Tham số hóa toàn bộ câu lệnh ở tác vụ export bất đồng bộ giống như đối với API trực tiếp, coi mọi dữ liệu đọc từ cơ sở dữ liệu hoặc document store là dữ liệu không tin cậy đối với trình thông dịch SQL đích. Việc kiểm tra và bind biến phải thực hiện ngay tại sink cuối cùng (tác vụ export) thay vì giả định dữ liệu đã lưu qua luồng nhập trước đó là an toàn."
+        knowledge: "Second-order injection xuyên nhiều luồng xảy ra khi hệ thống nhầm lẫn ranh giới tin cậy (trust boundary), mặc định rằng dữ liệu nội bộ lưu trong DB luôn sạch. Do luồng lưu trữ và luồng tiêu thụ (cron job export) tách rời về thời gian và sử dụng các trình thông dịch khác nhau, payload hợp lệ ở bước ghi trở thành mã tấn công ở câu lệnh SQL động sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "OS Command Injection, Option Injection và thực thi tiến trình"
+    cases:
+      - index: 0
+        situation: "Một chức năng chuyển đổi file gọi lệnh hệ điều hành bằng shell wrapper với tên file do người dùng cung cấp, khiến file có dấu phân cách lệnh làm thay đổi đối số thực thi; hãy phân tích command injection."
+        resolve: "Loại bỏ hoàn toàn việc gọi qua shell wrapper (sh -c, cmd.exe /c, shell=True) và chuyển sang API thực thi tiến trình nhận mảng đối số tách biệt (như ProcessBuilder, execFile, subprocess.run với shell=False), hoặc dùng thư viện xử lý file tích hợp sẵn trong ngôn ngữ lập trình. Kết hợp kiểm tra tên file theo allowlist ký tự và lưu tệp bằng tên định danh ngẫu nhiên trên server."
+        knowledge: "Khi thực thi lệnh qua shell, các ký tự phân tách và điều hướng như ;, |, &&, $(), backtick hay xuống dòng được shell phân tích để nối thêm lệnh hoặc chuyển hướng luồng dữ liệu. Việc truyền trực tiếp mảng đối số qua system call cấp thấp giúp hệ điều hành chuyển nguyên văn từng phần tử vào argv của tiến trình đích mà không qua bộ phân tích cú pháp shell."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ tạo thumbnail ghép đường dẫn đầu vào vào chuỗi lệnh gọi công cụ xử lý ảnh, và ký tự khoảng trắng hoặc dấu nháy làm lệnh bị tách sai; hãy xác định rủi ro shell parsing."
+        resolve: "Thay thế chuỗi lệnh ghép thủ công bằng lệnh gọi tiến trình dạng mảng tham số (không dùng shell) hoặc sử dụng thư viện/SDK xử lý ảnh trong bộ nhớ (như libvips, Pillow, ImageIO) để loại bỏ tiến trình ngoài. Đồng thời tạo tên tệp lưu trữ bằng UUID nội bộ thay vì dùng trực tiếp tên đường dẫn có thể chứa khoảng trắng hoặc dấu nháy do người dùng tải lên."
+        knowledge: "Shell thực hiện tách từ (word splitting) theo khoảng trắng và xử lý dấu nháy đơn/kép trước khi xây dựng danh sách tham số cho chương trình đích. Ngay cả khi không chứa toán tử nối lệnh, việc chèn khoảng trắng hoặc dấu nháy đóng sớm vẫn cho phép kẻ tấn công tách thành đối số mới để thay đổi cờ cấu hình hoặc đường dẫn đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API gọi chương trình hệ thống bằng danh sách argument nhưng cho phép tên file bắt đầu bằng dấu gạch ngang, khiến chương trình đích hiểu nó là option; hãy đánh giá option injection."
+        resolve: "Chèn dấu kết thúc tùy chọn -- trước các tham số đại diện cho tên tệp nếu công cụ đích hỗ trợ chuẩn POSIX, đồng thời ép đường dẫn luôn bắt đầu bằng tiền tố thư mục rõ ràng (như ./ hoặc đường dẫn tuyệt đối đã chuẩn hóa) và từ chối tên tệp bắt đầu bằng dấu -. Luôn kiểm chứng hành vi parser của chính binary đích vì một số tiện ích không hỗ trợ -- hoặc có cú pháp cờ riêng."
+        knowledge: "Dùng mảng đối số tránh được shell injection nhưng không ngăn được option (argument) injection vì chương trình đích tự phân tích mảng argv và diễn giải chuỗi bắt đầu bằng - hoặc -- là cờ điều khiển. Kẻ tấn công có thể lợi dụng các cờ nguy hiểm như ghi đè tệp đầu ra hoặc thực thi hook (ví dụ --checkpoint-action trong tar) để kiểm soát hành vi công cụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một worker chạy executable bằng tên lệnh không có đường dẫn tuyệt đối, và một tiến trình khác có thể thay đổi PATH hoặc working directory; hãy phân tích nguy cơ gọi nhầm binary."
+        resolve: "Chỉ định đường dẫn tuyệt đối cố định tới tệp thực thi tin cậy (ví dụ /usr/bin/pdftoppm), khóa cứng biến môi trường PATH và thư mục làm việc an toàn khi khởi tạo tiến trình con, đồng thời kiểm tra quyền sở hữu/quyền ghi trên thư mục chứa binary để chỉ tài khoản quản trị được sửa đổi. Áp dụng bắt buộc trong các dịch vụ dùng chung môi trường hoặc thực thi worker đa luồng."
+        knowledge: "Khi gọi lệnh bằng tên ngắn không có đường dẫn tuyệt đối, hệ điều hành hoặc shell tra cứu tuần tự theo các thư mục trong biến PATH và có thể tìm trong thư mục làm việc hiện hành (đặc biệt trên Windows). Nếu tiến trình khác thay đổi PATH hoặc đặt tệp giả mạo trùng tên ở thư mục ưu tiên cao hơn, worker sẽ thực thi nhầm mã độc dưới đặc quyền của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một chức năng backup cho phép chọn thư mục đầu vào, và đường dẫn có ký tự traversal làm tiến trình chạy dưới tài khoản dịch vụ đọc được file ngoài vùng cho phép; hãy xác định ranh giới filesystem và quyền hệ điều hành."
+        resolve: "Chuẩn hóa đường dẫn đầu vào bằng hàm giải quyết đường dẫn thực và symlink (realpath hoặc Path.toRealPath) rồi xác minh kết quả bắt đầu bằng đường dẫn gốc được phép kèm dấu phân cách thư mục. Song song đó, áp dụng nguyên tắc đặc quyền tối thiểu cho tài khoản dịch vụ backup và cấu hình quyền hệ điều hành/ACL chỉ cho phép đọc đúng cây thư mục dữ liệu nghiệp vụ."
+        knowledge: "Kỹ thuật path traversal (../, ..\\ hoặc symlink trỏ ra ngoài) vượt qua các kiểm tra chuỗi đơn giản để truy cập tệp hệ thống nhạy cảm nằm ngoài ranh giới thư mục dự kiến. Kiểm soát đường dẫn chỉ an toàn khi thực hiện so khớp tiền tố sau bước canonicalization hoàn chỉnh và được gia cố bằng phân quyền hệ điều hành làm lớp bảo vệ cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API quản trị chạy lệnh chẩn đoán với quyền root để phục vụ người dùng hỗ trợ, trong khi input chỉ được kiểm tra ở frontend; hãy đánh giá tác động của command injection và quyền tiến trình."
+        resolve: "Loại bỏ sự phụ thuộc vào kiểm tra ở frontend và triển khai kiểm tra chặt phía server bằng allowlist các thao tác chẩn đoán định sẵn (chỉ nhận IP/hostname hợp lệ và số lượng gói tin giới hạn qua API mạng chuẩn, không gọi shell). Đồng thời hạ quyền tiến trình API từ root xuống tài khoản không đặc quyền hoặc tách riêng dịch vụ thực thi với capability tối thiểu cần thiết (như CAP_NET_RAW)."
+        knowledge: "Kiểm tra ở frontend hoàn toàn có thể bị qua mặt bằng cách gửi request HTTP trực tiếp đến API mà không thông qua giao diện web. Khi lỗ hổng command injection xảy ra trong tiến trình chạy dưới quyền root, kẻ tấn công chiếm quyền kiểm soát toàn bộ máy chủ ngay lập tức thay vì chỉ giới hạn trong phạm vi tài khoản ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tác vụ chuyển đổi tài liệu nhận file hợp lệ nhưng nội dung metadata của file được đưa vào command argument và làm thay đổi hành vi công cụ; hãy phân tích nguồn input gián tiếp và kiểm soát argument."
+        resolve: "Không tin tưởng metadata trích xuất từ tệp người dùng (như tiêu đề, tác giả EXIF/PDF) để ghép vào đối số dòng lệnh; luôn dùng -- ngăn cách cờ với giá trị, validate ký tự từng trường metadata theo schema hoặc truyền metadata qua tệp JSON/stdin thay cho CLI argument. Thực thi công cụ chuyển đổi trong sandbox cô lập không mạng và giới hạn tài nguyên."
+        knowledge: "Nguồn dữ liệu không tin cậy bao gồm cả dữ liệu gián tiếp nằm trong thuộc tính tệp, header tài liệu, message queue hay phản hồi từ dịch vụ ngoài chứ không chỉ giới hạn ở tham số HTTP. Khi metadata chứa chuỗi tùy chọn hoặc ký tự điều khiển được đưa vào đối số tiến trình, nó vẫn gây ra option hoặc command injection tương đương dữ liệu nhập trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "LDAP Injection và XPath Injection"
+    cases:
+      - index: 0
+        situation: "Một trang đăng nhập LDAP ghép username trực tiếp vào filter, và một input đặc biệt khiến filter trả về nhiều entry thay vì đúng một người dùng; hãy phân tích LDAP filter injection."
+        resolve: "Sử dụng API tìm kiếm hỗ trợ parameterized filter hoặc áp dụng hàm escape đúng chuẩn RFC 4515 cho mọi giá trị người dùng trước khi đưa vào biểu thức filter, đồng thời kiểm tra kết quả tìm kiếm phải trả về duy nhất một entry trước khi thực hiện bước bind xác thực mật khẩu. Bổ sung validation định dạng username theo allowlist ký tự hợp lệ của hệ thống định danh."
+        knowledge: "Trong cú pháp LDAP search filter (RFC 4515), các ký tự như *, (, ), \\ và byte null \\00 đóng vai trò toán tử logic, nhóm điều kiện hoặc wildcard. Khi ghép chuỗi trực tiếp, đầu vào chứa dấu ngoặc và dấu sao có thể biến điều kiện khớp chính xác thành biểu thức luôn đúng hoặc khớp hàng loạt tài khoản, dẫn đến vượt xác thực hoặc rò rỉ thông tin thư mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API tìm kiếm LDAP escape giá trị filter theo quy tắc DN, khiến một số ký tự vẫn có thể thay đổi cấu trúc filter; hãy xác định sự khác nhau giữa escaping filter và distinguished name."
+        resolve: "Phân tách rạch ròi hai hàm escape theo đúng ngữ cảnh cú pháp đích: dùng chuẩn RFC 4515 (escape \\, *, (, ), \\0 thành chuỗi hex \\xx) khi chèn giá trị vào search filter, và chỉ dùng chuẩn RFC 4514 (escape ,, +, \", \\, <, >, ;, khoảng trắng đầu/cuối) khi cấu tạo Distinguished Name (DN). Rà soát toàn bộ codebase để thay thế các vị trí gọi nhầm hàm escape."
+        knowledge: "LDAP sử dụng hai trình phân tích cú pháp hoàn toàn khác nhau cho Search Filter (RFC 4515) và Distinguished Name (RFC 4514) với bộ ký tự đặc biệt và quy ước thoát không giống nhau. Các ký tự phá vỡ cấu trúc filter như dấu ngoặc đơn ( ) và dấu sao * không nằm trong danh sách ký tự đặc biệt của DN nên sẽ đi lọt qua hàm DN-escape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ tra cứu nhóm LDAP dùng chuỗi DN do người dùng gửi để xác định phạm vi truy vấn, dẫn đến truy cập nhầm nhánh directory; hãy đánh giá canonicalization và allowlist base DN."
+        resolve: "Không nhận trực tiếp chuỗi base DN thô từ client; thay vào đó yêu cầu client gửi mã định danh nhóm/đơn vị nghiệp vụ và ánh xạ trên server sang base DN cố định trong allowlist. Nếu bắt buộc cấu tạo DN từ thành phần đầu vào, phải escape thành phần đó theo RFC 4514, chuẩn hóa DN và kiểm tra hậu tố thuộc nhánh base DN được cấp phép."
+        knowledge: "Ngay cả khi search filter đã được escape đúng chuẩn, nếu người dùng kiểm soát được phần Base DN của truy vấn, họ có thể điều hướng phạm vi tìm kiếm sang nhánh thư mục khác chứa tài khoản quản trị hoặc thông tin nhạy cảm. Chuẩn hóa DN (canonicalization) và allowlist nhánh được phép là lớp phòng vệ bắt buộc để khóa phạm vi truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một endpoint xác thực XML dùng XPath được ghép từ username và password, và điều kiện truy vấn có thể bị thay đổi bởi dữ liệu đầu vào; hãy phân tích XPath injection."
+        resolve: "Chuyển sang sử dụng biểu thức XPath biên dịch sẵn có tham số hóa qua biến (như XPathVariableResolver trong Java hoặc thư viện hỗ trợ parameterized XPath), tuyệt đối không nối chuỗi dữ liệu người dùng vào câu XPath. Nếu môi trường cũ không hỗ trợ bind biến, cần áp đặt validation allowlist chặt chẽ (loại trừ dấu nháy, toán tử logic) hoặc tách dữ liệu ra khỏi XPath để so sánh bằng mã ứng dụng."
+        knowledge: "XPath là ngôn ngữ truy vấn phân cấp trên tài liệu XML sử dụng dấu nháy đơn/kép để đóng mở chuỗi và các toán tử logic (or, and, =, |) để kết hợp điều kiện. Khi nối chuỗi trực tiếp trong luồng xác thực, đầu vào chứa dấu nháy và biểu thức luôn đúng như ' or '1'='1 làm thay đổi logic truy vấn, cho phép đăng nhập trái phép hoặc dò toàn bộ cây XML qua blind XPath injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống tra cứu hồ sơ dùng XPath expression do client chọn để tìm node, khiến người gọi có thể đọc các node ngoài phạm vi dự kiến; hãy xác định ranh giới giữa giá trị và cú pháp XPath."
+        resolve: "Cấm hoàn toàn việc tiếp nhận biểu thức XPath thô từ client; thiết kế lại API để client chỉ chọn trường tìm kiếm trong danh sách allowlist định sẵn và truyền giá trị lọc thông qua biến XPath hoặc ánh xạ sang truy vấn cố định gắn điều kiện phạm vi người dùng. Kiểm tra lại quyền sở hữu trên các node kết quả trước khi tuần tự hóa trả về."
+        knowledge: "Khi cho phép client cung cấp toàn bộ hoặc một phần cú pháp XPath (như đường dẫn trục //, ancestor::, toán tử union | hoặc hàm XPath), ranh giới giữa dữ liệu lọc và cấu trúc truy vấn bị xóa bỏ hoàn toàn. Người gọi có thể leo ngược cây XML lên node gốc để trích xuất toàn bộ dữ liệu ngoài hồ sơ được phép xem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Server-Side Template Injection (SSTI) và Template Sandbox"
+    cases:
+      - index: 0
+        situation: "Một chức năng email template cho phép nhân viên nhập nội dung mẫu, nhưng engine đánh giá biểu thức và cho phép truy cập object runtime; hãy đánh giá nguy cơ server-side template injection."
+        resolve: "Không cho phép người dùng nhập trực tiếp cú pháp template có khả năng đánh giá biểu thức; chuyển sang logic-less template engine (như Mustache/Handlebars cấu hình an toàn) chỉ hỗ trợ nội suy biến từ một tập khóa phẳng định sẵn. Nếu bắt buộc dùng engine có biểu thức, phải cấu hình sandbox cô lập chặt và không đưa các đối tượng runtime hay service nội bộ vào context render."
+        knowledge: "Server-Side Template Injection (SSTI) xảy ra khi đầu vào từ người dùng được biên dịch như mã template thay vì truyền làm dữ liệu vào mẫu cố định. Do nhiều template engine (Jinja2, FreeMarker, Velocity, SpEL) cho phép gọi phương thức, truy cập reflection hoặc classloader từ các object trong context, kẻ tấn công có thể leo thang thành thực thi mã từ xa (RCE)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trang CMS chỉ định template bằng tên do người dùng cung cấp, và tên này được nối vào đường dẫn template loader; hãy phân tích khả năng chọn template ngoài vùng cho phép hoặc kích hoạt cú pháp thực thi."
+        resolve: "Ánh xạ tên giao diện hoặc template từ client qua bảng allowlist cố định các template công khai trước khi gọi template loader, từ chối mọi giá trị chứa .., /, \\ hoặc tiền tố giao thức nạp động. Đảm bảo tên template chỉ chọn tệp tin đã định danh sẵn, không truyền chuỗi từ request vào hàm render chuỗi động hoặc cơ chế đánh giá fragment expression."
+        knowledge: "Việc nối tên template từ người dùng vào template loader vừa mở ra lỗ hổng path traversal (nạp nhầm template nội bộ hoặc tệp cấu hình ngoài thư mục views), vừa có thể gây SSTI nếu framework phân giải chuỗi tên thành biểu thức động (như trong một số view resolver hỗ trợ fragment expression)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống render báo cáo sử dụng template engine có quyền gọi method trên object được truyền vào, khiến template do đối tác tải lên truy cập dữ liệu ngoài mục đích; hãy xác định ranh giới sandbox."
+        resolve: "Thay vì truyền domain entity hoặc service object đầy đủ phương thức vào template, chỉ truyền DTO/ViewModel phẳng chứa các thuộc tính dữ liệu nguyên thủy được phép hiển thị. Kết hợp bật sandbox chế độ nghiêm ngặt của template engine (chặn reflection, Class, Runtime, getClass) và chạy tiến trình render báo cáo trong container tách biệt quyền hạn và tài nguyên."
+        knowledge: "Sandbox của template engine thường bị vượt qua qua chuỗi gadget gọi phương thức và reflection trên các object phức tạp có sẵn trong context. Thiết kế ranh giới sandbox bền vững phải áp dụng nguyên tắc đặc quyền tối thiểu ngay từ dữ liệu truyền vào (data-only context) kết hợp cô lập lớp thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "XSS theo ngữ cảnh (HTML, Attribute, JavaScript, JSON, DOM Sink)"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dùng autoescape trong template nhưng một trường được đánh dấu safe để giữ HTML từ người dùng, dẫn đến script được lưu và thực thi với người xem khác; hãy phân tích stored XSS và trust sai chỗ."
+        resolve: "Loại bỏ cờ đánh dấu safe/raw/v-html/dangerouslySetInnerHTML tại vị trí hiển thị trường dữ liệu người dùng; nếu nghiệp vụ cần định dạng văn bản, chuyển sang lưu Markdown không cho phép HTML thô hoặc đưa qua bộ HTML sanitizer allowlist chặt chẽ trước khi render. Đồng thời rà soát và làm sạch các bản ghi đã lưu sẵn trong DB có chứa mã script."
+        knowledge: "Đánh dấu một trường là safe làm vô hiệu hóa hoàn toàn cơ chế autoescape mặc định của template engine tại đúng vị trí đó. Hành động này đặt niềm tin sai chỗ rằng dữ liệu lấy từ cơ sở dữ liệu luôn an toàn, tạo điều kiện cho mã độc lưu trữ (Stored XSS) thực thi trên trình duyệt của mọi người xem sau này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trang hiển thị tên người dùng an toàn trong HTML body nhưng đưa cùng dữ liệu vào thuộc tính HTML có chứa URL, khiến trình duyệt diễn giải sai ngữ cảnh; hãy đánh giá context-specific output encoding."
+        resolve: "Áp dụng bộ mã hóa đúng với từng ngữ cảnh đầu ra riêng biệt: HTML entity encoding cho nội dung thẻ HTML, HTML attribute encoding kèm luôn bao giá trị thuộc tính bằng dấu nháy kép/đơn, và xác thực scheme kèm URL-encoding từng tham số khi nhúng vào thuộc tính chứa URL (href, src). Không dùng lại một hàm encode HTML body chung cho mọi vị trí."
+        knowledge: "Trình duyệt sử dụng các trình phân tích cú pháp độc lập cho HTML text node, HTML attribute, URL và script. Dữ liệu đã an toàn trong HTML body vẫn có thể phá vỡ thuộc tính không có dấu nháy hoặc tiêm hành vi độc hại khi đặt trong ngữ cảnh thuộc tính URL vì ngữ pháp kết thúc và diễn giải ký tự của mỗi parser là khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một frontend chèn dữ liệu từ query string vào inline JavaScript bằng nối chuỗi, và payload chỉ kích hoạt khi giá trị chứa dấu nháy; hãy phân tích JavaScript context XSS."
+        resolve: "Không nối chuỗi dữ liệu từ request vào bên trong thẻ script inline; thay vào đó truyền dữ liệu qua thẻ script dạng application/json (đã escape ký tự HTML) hoặc thuộc tính data-* rồi đọc lại bằng JSON.parse hoặc element.dataset từ tệp JS tĩnh. Nếu bắt buộc nội suy vào chuỗi JS, phải dùng JavaScript string literal encoding (mã hóa \\, ', \", \\n, <, > sang dạng \\uXXXX)."
+        knowledge: "Bên trong khối inline script, HTML entity encoding không bảo vệ được chuỗi JavaScript vì trình duyệt phân tách ranh giới thẻ HTML trước rồi mới đưa phần văn bản nguyên gốc vào engine JavaScript (nơi HTML entity không được giải mã trong chuỗi JS). Thiếu thoát dấu nháy cho phép payload đóng chuỗi JS sớm và chèn trực tiếp mã thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng JSON.stringify cho dữ liệu rồi nhúng trực tiếp kết quả vào script block HTML, nhưng không xử lý ranh giới HTML parser; hãy xác định nguy cơ khi JSON nằm trong HTML context."
+        resolve: "Khi nhúng chuỗi kết quả của JSON.stringify vào thẻ script trong tài liệu HTML, bắt buộc escape các ký tự có ý nghĩa với HTML parser như < thành \\u003c, > thành \\u003e, & thành \\u0026 (cùng / hoặc \\u2028/\\u2029 nếu cần), hoặc đặt JSON vào thuộc tính data-* đã HTML-encode hay nạp qua API riêng với Content-Type application/json."
+        knowledge: "JSON.stringify chỉ đảm bảo đầu ra hợp lệ theo đặc tả JSON, không ngăn được HTML parser cắt ngang thẻ script khi gặp chuỗi đóng thẻ. Nếu dữ liệu JSON chứa chuỗi </script><script>..., trình phân tích HTML sẽ đóng khối script ngay lập tức và thực thi phần mã HTML/JS kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một trang hồ sơ cập nhật nội dung bằng innerHTML từ API response, trong khi API trả về trường mô tả do người dùng kiểm soát; hãy phân tích DOM-based XSS và sink nguy hiểm."
+        resolve: "Thay thế sink nguy hiểm innerHTML bằng textContent hoặc innerText khi hiển thị văn bản thuần, hoặc sử dụng cơ chế data binding an toàn mặc định của frontend framework. Nếu trường mô tả bắt buộc hiển thị rich text HTML, phải đưa qua thư viện sanitizer uy tín phía client (như DOMPurify cấu hình strict allowlist) ngay trước khi gán vào DOM."
+        knowledge: "DOM-based XSS xảy ra khi dữ liệu từ nguồn người dùng kiểm soát (như API response, location.search, location.hash) chảy tới các DOM sink phân tích HTML/JS như innerHTML, outerHTML, insertAdjacentHTML hoặc document.write. Vì thao tác cập nhật DOM diễn ra hoàn toàn ở phía trình duyệt, các biện pháp thoát HTML ở phản hồi trang ban đầu không thể bảo vệ được luồng API động này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng dùng URL do người dùng cung cấp trong href sau khi chỉ HTML-encode giá trị, khiến scheme không an toàn vẫn được trình duyệt xử lý; hãy đánh giá URL validation và attribute encoding."
+        resolve: "Phân tích cú pháp URL bằng URL parser chuẩn ở cả server và client để chỉ cho phép các scheme an toàn trong allowlist (https:, http:, mailto: hoặc đường dẫn tương đối bắt đầu bằng /), loại bỏ triệt để javascript:, data:, vbscript: kể cả các biến thể chứa khoảng trắng hay ký tự điều khiển. Sau khi xác thực scheme hợp lệ mới áp dụng HTML attribute encoding cho thuộc tính href."
+        knowledge: "HTML attribute encoding chỉ ngăn việc thoát ra khỏi dấu nháy của thuộc tính href, hoàn toàn không chặn được scheme thực thi bên trong giá trị URL. Trình duyệt tự giải mã HTML entity (như &#106;avascript:) và lược bỏ ký tự tab/newline trước khi thực thi giao thức của liên kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Rich-Text Sanitization, Output Encoding đa kênh, CSP và Cross-Window DOM"
+    cases:
+      - index: 0
+        situation: "Một trình soạn thảo rich text cho phép người dùng tạo nội dung HTML, và sanitizer chỉ lọc tag nhưng bỏ sót event handler hoặc URL scheme nguy hiểm; hãy xác định phạm vi allowlist cần kiểm chứng."
+        resolve: "Thay bộ lọc tự viết theo danh sách chặn tag bằng thư viện HTML sanitizer đã được kiểm chứng (như DOMPurify hoặc OWASP Java HTML Sanitizer) cấu hình theo allowlist toàn diện: chỉ định rõ danh sách tag được phép, danh sách attribute hợp lệ gắn với từng tag, cấm toàn bộ event handler on* và style inline nguy hiểm, đồng thời kiểm tra URL scheme an toàn trên href/src. Kiểm thử thêm với các payload mutation XSS (mXSS)."
+        knowledge: "Phương pháp blocklist tag (như chỉ xóa thẻ script) luôn thất bại trước rất nhiều vector thực thi trong HTML5 qua thuộc tính sự kiện (onerror, onload), thuộc tính URL (javascript:) hoặc sự khác biệt khi trình duyệt tự sửa lỗi cấu trúc HTML lồng nhau. Sanitizer an toàn phải kiểm soát cả cây DOM sau parse ở cấp thẻ, thuộc tính và giá trị thuộc tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trang tìm kiếm có reflected XSS trong thông báo không tìm thấy kết quả, nhưng kiểm thử chỉ xem HTML body và bỏ qua thuộc tính data-* được JavaScript đọc lại; hãy phân tích đường đi dữ liệu sang DOM sink."
+        resolve: "Khóa chặt luồng dữ liệu hai đầu: server luôn HTML-attribute encode khi ghi dữ liệu vào thuộc tính data-*, còn mã JavaScript phía client phải đọc qua element.dataset và gán vào giao diện bằng textContent thay vì nối chuỗi đưa vào innerHTML. Trong quy trình kiểm thử DAST và code review, phải truy vết đầy đủ từ nguồn phản hồi thuộc tính DOM tới các sink thực thi trong JS."
+        knowledge: "Thuộc tính data-* thường qua mặt bước kiểm tra HTML phản hồi thô vì giá trị đã được encode an toàn ở tầng HTML. Tuy nhiên khi JavaScript đọc giá trị từ thuộc tính DOM, trình duyệt tự động giải mã HTML entity về chuỗi gốc, khiến payload được kích hoạt ngay khi chuỗi đó đi vào sink innerHTML."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng lưu bình luận đã sanitize khi ghi database, sau đó dùng cùng nội dung trong email HTML và trang web với các ngữ cảnh khác nhau; hãy đánh giá vì sao sanitization một lần không thay thế output encoding theo ngữ cảnh."
+        resolve: "Lưu trữ dữ liệu thô nguyên bản (chỉ kiểm tra tính hợp lệ nghiệp vụ như độ dài/định dạng ở đầu vào) vào database và thực hiện output encoding hoặc context-specific sanitization ngay tại thời điểm xuất ra từng kênh riêng biệt (web HTML, email HTML, JSON, CSV). Không biến đổi mất dữ liệu gốc ở bước lưu để tránh xung đột ngữ pháp giữa các kênh hiển thị."
+        knowledge: "Sanitization một lần khi lưu vào database chỉ đáp ứng giả định của một ngữ cảnh tại thời điểm ghi, không thể bao phủ các trình thông dịch khác nhau về sau (email client có parser riêng, thuộc tính HTML, JSON hay CSV). Output encoding theo ngữ cảnh phải được thực thi ngay tại biên giới trước từng sink đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống dùng CSP nhưng cho phép unsafe-inline để tương thích thư viện cũ, và XSS vẫn thực thi dù policy đã bật; hãy phân tích hiệu lực thực tế của CSP."
+        resolve: "Loại bỏ 'unsafe-inline' (và 'unsafe-eval') khỏi chỉ thị script-src, di dời các đoạn script inline hợp lệ sang tệp JS tĩnh hoặc gắn nonce ngẫu nhiên theo từng request/hash SHA-256 cố định kết hợp 'strict-dynamic' nếu cần. Có thể triển khai trước chính sách mới ở chế độ Content-Security-Policy-Report-Only để rà soát lỗi tương thích thư viện cũ trước khi bật chặn thực thi."
+        knowledge: "Cho phép 'unsafe-inline' trong script-src vô hiệu hóa tác dụng phòng chống XSS cốt lõi của Content Security Policy vì mọi thẻ script tiêm vào trang hoặc inline event handler đều được trình duyệt thực thi bình thường. CSP là lớp phòng vệ chiều sâu bổ trợ, không thay thế được output encoding và sẽ mất hiệu lực khi cấu hình chính sách quá lỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API trả nội dung HTML đã encode sẵn, frontend tiếp tục encode lần nữa rồi một thành phần khác decode trước khi render; hãy đánh giá double encoding và nguy cơ bypass giữa các tầng."
+        resolve: "Chuẩn hóa kiến trúc luồng dữ liệu theo nguyên tắc tách biệt trách nhiệm: API trả dữ liệu thuần nguyên bản trong JSON, còn tầng presentation chịu trách nhiệm duy nhất về output encoding phù hợp với ngữ cảnh DOM khi render. Loại bỏ mọi hàm tự động decode lại dữ liệu trước khi đưa vào DOM để tránh phục hồi các ký tự cú pháp HTML nguy hiểm."
+        knowledge: "Double encoding giữa tầng API và frontend làm hỏng hiển thị ký tự thực tế trên giao diện, dẫn đến việc lập trình viên thêm bước giải mã (decode) thủ công ở tầng sau để khắc phục. Bước giải mã gần sink thường làm mất tác dụng bảo vệ của lần encode trước đó và mở đường cho XSS hoạt động trở lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một trang quản trị nhận postMessage từ iframe bên ngoài rồi đưa dữ liệu vào DOM mà không kiểm tra origin; hãy phân tích DOM XSS qua thông điệp liên cửa sổ."
+        resolve: "Trong trình xử lý sự kiện message, bắt buộc kiểm tra event.origin bằng phép so sánh chính xác tuyệt đối (===) với danh sách origin tin cậy trước khi đọc dữ liệu. Sau khi xác thực origin, tiếp tục kiểm tra cấu trúc dữ liệu nhận được và cập nhật DOM bằng textContent hoặc API an toàn thay cho innerHTML hay eval."
+        knowledge: "API window.postMessage cho phép truyền thông điệp giữa các cửa sổ hoặc iframe khác nguồn; nếu bên nhận không xác minh event.origin (hoặc kiểm tra lỏng lẻo bằng includes/regex thiếu neo), bất kỳ trang độc hại nào mở hoặc nhúng được trang quản trị đều có thể gửi dữ liệu giả mạo. Khi dữ liệu từ event.data đi vào DOM sink, nó tạo ra lỗ hổng DOM XSS trên chính origin quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Prompt Injection (Direct/Indirect) và ranh giới quyền AI Agent"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng AI tóm tắt email và có quyền gọi công cụ tìm kiếm nội bộ; một email bên ngoài chứa chỉ dẫn yêu cầu mô hình truy xuất và tiết lộ tài liệu không liên quan đến yêu cầu tóm tắt; hãy phân tích indirect prompt injection."
+        resolve: "Cô lập quyền công cụ theo ngữ cảnh tác vụ: khi tóm tắt nội dung email bên ngoài, không cấp công cụ tìm kiếm tài liệu nội bộ cho phiên xử lý đó hoặc áp đặt kiểm soát phạm vi dữ liệu nghiêm ngặt ở tầng backend. Bao bọc nội dung email bằng delimiter tách biệt rõ dữ liệu thụ động và kiểm tra đầu ra trước khi gửi hoặc hiển thị để ngăn rò rỉ tài liệu ngoài phạm vi."
+        knowledge: "Indirect prompt injection xảy ra khi dữ liệu không tin cậy từ bên ngoài (email, trang web, tài liệu) mang theo chỉ dẫn ẩn nhằm điều khiển hành vi của mô hình ngôn ngữ. Do LLM xử lý chung một luồng token cho cả chỉ dẫn hệ thống lẫn dữ liệu văn bản, mô hình không thể tự tạo ranh giới thực thi tuyệt đối giữa dữ liệu cần tóm tắt và lệnh gọi tool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chatbot nhận câu hỏi trực tiếp từ người dùng và được cấp tool có thể gửi email; người dùng đưa chỉ dẫn trong nội dung yêu cầu để khiến agent gửi dữ liệu nội bộ tới địa chỉ bên ngoài; hãy đánh giá direct prompt injection và ranh giới quyền tool."
+        resolve: "Thực thi kiểm soát quyền và tham số ngay tại tầng backend của tool gửi email: giới hạn địa chỉ nhận trong allowlist domain nội bộ hoặc danh bạ hợp lệ của người dùng, kiểm tra quyền truy cập của chính người dùng đối với mọi dữ liệu được đính kèm, và bắt buộc xác nhận tường minh từ người dùng (human-in-the-loop) trước khi gửi email ra bên ngoài."
+        knowledge: "Direct prompt injection là tình huống người dùng cuối chèn chỉ dẫn nhằm ghi đè quy tắc trong system prompt để lạm dụng công cụ được cấp. Ranh giới an toàn của AI agent không thể dựa vào lời nhắc nhở mô hình mà phải nằm ở cơ chế phân quyền tối thiểu (least privilege) và xác thực tham số xác định tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống RAG đưa nội dung từ trang web bên ngoài vào cùng context với chỉ dẫn hệ thống, và trang web chứa câu lệnh giả mạo yêu cầu bỏ qua quy tắc trước đó; hãy phân tích việc trộn lẫn instruction với dữ liệu không tin cậy."
+        resolve: "Phân tách cấu trúc ngữ cảnh bằng message role chuẩn và delimiter rõ ràng đánh dấu đoạn trích xuất RAG là dữ liệu tham khảo không tin cậy, lọc bỏ hoặc cách ly các tài liệu có dấu hiệu chứa chỉ dẫn điều khiển hệ thống, đồng thời thiết lập kiến trúc không cho phép nội dung retrieved tự động kích hoạt tool nhạy cảm hay thay đổi cấu hình hành vi."
+        knowledge: "Trong kiến trúc RAG, các đoạn văn bản lấy từ nguồn mở bên ngoài được nối vào cùng cửa sổ ngữ cảnh (context window) với system prompt. Sự trộn lẫn này tạo ra rủi ro tương đồng với các lỗ hổng injection cổ điển: bộ máy suy luận LLM diễn giải văn bản dữ liệu và chỉ dẫn hệ thống trên cùng một mặt phẳng ngữ nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một agent AI đọc file đính kèm và được phép chạy truy vấn database theo yêu cầu người dùng; nội dung file chứa chỉ dẫn ẩn để truy vấn bảng bí mật; hãy xác định rủi ro indirect prompt injection qua tài liệu."
+        resolve: "Giới hạn tài khoản database mà agent sử dụng theo đặc quyền tối thiểu (read-only trên đúng các bảng/view công khai hoặc phân quyền theo đúng định danh người dùng đang đăng nhập), tuyệt đối không cấp quyền đọc bảng bí mật cho luồng xử lý tài liệu. Tách bước trích xuất/tóm tắt tệp không có quyền gọi tool DB khỏi bước truy vấn dữ liệu có kiểm tra schema cố định."
+        knowledge: "Tài liệu đính kèm (PDF, DOCX, HTML) dễ dàng chứa chỉ dẫn ẩn qua chữ trắng trên nền trắng, cỡ chữ siêu nhỏ hoặc metadata mà mắt thường bỏ qua nhưng bộ trích xuất vẫn nạp nguyên vào context LLM. Nếu agent có quyền truy vấn DB rộng hơn phạm vi cho phép, chỉ dẫn ẩn trong tệp sẽ ép agent truy xuất dữ liệu mật ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một trợ lý AI có quyền thực hiện hoàn tiền và xóa hồ sơ, nhưng mọi quyết định được dựa trên nội dung mô hình sinh ra mà không có kiểm tra chính sách phía server; hãy đánh giá ranh giới giữa suy luận của mô hình và authorization thực thi."
+        resolve: "Chuyển toàn bộ kiểm tra phân quyền (RBAC/ABAC), hạn mức tài chính, điều kiện trạng thái nghiệp vụ và giới hạn tần suất sang lớp dịch vụ backend xác định (deterministic enforcement) chạy trước khi thực hiện hoàn tiền hoặc xóa hồ sơ. Áp dụng bắt buộc cơ chế phê duyệt từ con người (human-in-the-loop) cho các thao tác phá hủy dữ liệu hoặc giao dịch có giá trị nhạy cảm."
+        knowledge: "Suy luận của mô hình ngôn ngữ mang bản chất xác suất và dễ bị tác động bởi prompt injection hoặc ảo giác (hallucination), không bao giờ được coi là bằng chứng ủy quyền (authorization). Mọi yêu cầu gọi tool do mô hình sinh ra phải được xử lý ở backend như đầu vào không tin cậy từ phía client và bắt buộc qua kiểm tra chính sách độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một agent nhận kết quả từ công cụ browser có chứa chỉ dẫn yêu cầu gọi một tool khác với tham số do trang web kiểm soát; hãy phân tích nguy cơ dữ liệu tool output trở thành chỉ dẫn điều khiển."
+        resolve: "Áp đặt chính sách chuyển tiếp giữa các tool (tool-chaining guardrails): sau khi agent đọc dữ liệu từ công cụ bên ngoài như browser, chặn hoặc yêu cầu xác nhận từ người dùng trước khi gọi tiếp các tool có tác dụng phụ hoặc gửi dữ liệu ra ngoài. Đồng thời validate chặt chẽ tham số gọi tool kế tiếp ở tầng backend theo allowlist domain, endpoint và kiểu dữ liệu."
+        knowledge: "Kết quả trả về từ công cụ tương tác với nguồn ngoài (browser, web scraper, API đối tác) là dữ liệu không tin cậy. Khi tool output được đưa lại vào vòng lặp suy luận để agent tự lập kế hoạch gọi tool tiếp theo, trang web độc hại có thể chiếm quyền điều phối chuỗi thực thi công cụ theo kịch bản confused deputy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một chatbot được phép truy cập kho secrets để hỗ trợ vận hành, và prompt injection khiến mô hình đưa secret vào câu trả lời hoặc log hội thoại; hãy xác định cách phân tách dữ liệu nhạy cảm khỏi context."
+        resolve: "Loại bỏ hoàn toàn quyền đọc giá trị secret thô của mô hình; thay bằng cơ chế proxy hoặc secret handle ở tầng backend để agent chỉ thao tác với mã định danh trừu tượng (như secret_id) và backend tự chèn giá trị thật khi gọi hệ thống đích. Kết hợp bộ lọc DLP/redaction trên cả câu trả lời đầu ra lẫn luồng ghi log hội thoại."
+        knowledge: "Một khi chuỗi bí mật đã được nạp vào cửa sổ ngữ cảnh của LLM, không có quy tắc prompt nào bảo đảm tuyệt đối mô hình sẽ không xuất lại bí mật đó dưới các biến thể mã hóa hoặc câu hỏi lắt léo. Cách ly hoàn toàn secrets (secrets isolation) khỏi không gian token của mô hình là nguyên tắc bảo vệ cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống đánh giá tài liệu tự động thực thi các hành động tiếp theo dựa trên văn bản được trích xuất từ PDF, trong khi tài liệu có chỉ dẫn nhằm thay đổi tiêu chí đánh giá; hãy phân tích indirect prompt injection và kiểm soát output."
+        resolve: "Ràng buộc đầu ra của mô hình theo schema có cấu trúc cố định tách biệt khỏi nội dung PDF, yêu cầu mô hình trích dẫn bằng chứng cụ thể và chạy kiểm tra hậu kiểm bằng quy tắc xác định (deterministic validation) đối với điểm số/quyết định trước khi kích hoạt hành động tiếp theo. Các trường hợp có dấu hiệu thao túng hoặc điểm biên bất thường phải chuyển sang hàng đợi kiểm duyệt thủ công."
+        knowledge: "Hệ thống đánh giá tự động dễ bị bẻ lái khi tài liệu đầu vào chèn chỉ dẫn giả mạo quy tắc chấm điểm (ví dụ yêu cầu bỏ qua lỗi hoặc chấm đạt tối đa). Kiểm soát đầu ra an toàn đòi hỏi không giao toàn quyền quyết định hành động tự động cho một phản hồi văn bản tự do của mô hình mà phải có lớp đối chiếu quy tắc độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một ứng dụng AI tuyên bố system prompt yêu cầu bỏ qua chỉ dẫn độc hại nhưng không giới hạn quyền công cụ, không xác minh tham số và không yêu cầu phê duyệt hành động nhạy cảm; hãy đánh giá defense in depth còn thiếu."
+        resolve: "Bổ sung đầy đủ các lớp bảo vệ xác định bên ngoài mô hình: (1) áp dụng đặc quyền tối thiểu cho từng công cụ theo quyền người dùng thực gọi phiên làm việc, (2) validate chặt chẽ schema và allowlist tham số tại backend thực thi tool, (3) bắt buộc phê duyệt con người (human-in-the-loop) cho thao tác nhạy cảm hoặc không thể hoàn tác, và (4) ghi nhật ký kiểm toán toàn bộ chuỗi gọi tool."
+        knowledge: "System prompt chỉ là định hướng bằng ngôn ngữ tự nhiên, không phải ranh giới bảo mật thực thi và luôn có rủi ro bị vượt qua bởi kỹ thuật jailbreak hoặc indirect injection mới. Phòng vệ chiều sâu (defense in depth) cho hệ thống AI yêu cầu các chốt kiểm soát an toàn phải được thực thi bằng mã nguồn xác định tại hạ tầng, API và lớp phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Canonicalization, giới hạn WAF và truy vết nguồn dữ liệu bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "Một endpoint nhận nhiều lớp percent encoding và Unicode normalization khác nhau ở gateway và ứng dụng, khiến bộ lọc phát hiện injection ở gateway nhưng parser backend vẫn diễn giải thành cú pháp; hãy phân tích canonicalization mismatch."
+        resolve: "Thống nhất thực hiện chuẩn hóa (canonicalization) một lần duy nhất theo quy tắc nhất quán ở tầng ứng dụng trước khi kiểm tra định dạng, đồng thời từ chối ngay các request có dấu hiệu mã hóa nhiều lớp (double encoding) hoặc ký tự Unicode bất thường ngoài tập cho phép. Quan trọng nhất là đặt cơ chế phòng vệ cốt lõi bằng tham số hóa và encoding ngay tại sink của backend thay vì dựa vào bộ lọc ở gateway."
+        knowledge: "Canonicalization mismatch xảy ra khi bộ lọc biên (gateway/WAF) và parser ứng dụng đích giải mã percent-encoding, HTML entity hoặc chuẩn hóa Unicode (như NFC/NFKC chuyển ký tự fullwidth thành ký tự ASCII cú pháp) theo số lần hoặc quy chuẩn khác nhau. Sự lệch pha này cho phép payload đi qua lớp kiểm tra ngoài biên nhưng lại phục hồi thành cú pháp thực thi ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một WAF chặn một số chuỗi SQL phổ biến nhưng bỏ qua truy vấn được tạo qua ORM native query hoặc payload mã hóa nhiều lớp; hãy đánh giá giới hạn của signature-based filtering."
+        resolve: "Khắc phục tận gốc trong mã nguồn bằng cách tham số hóa toàn bộ các truy vấn ORM native query đang nối chuỗi, chỉ giữ WAF ở vai trò lớp cảnh báo sớm và giảm nhiễu bề mặt tấn công (virtual patching ngắn hạn). Cấu hình WAF đồng bộ giải mã với backend nhưng tuyệt đối không dùng rule WAF làm lý do trì hoãn sửa lỗi trong code."
+        knowledge: "Lọc theo chữ ký (signature-based filtering) của WAF chỉ so khớp mẫu chuỗi trên thông điệp HTTP bên ngoài mà không nắm được ngữ cảnh ghép chuỗi hay cây cú pháp truy vấn bên trong ứng dụng. Do đó kẻ tấn công dễ dàng biến đổi cú pháp, sử dụng mã hóa nhiều lớp hoặc từ khóa thay thế để qua mặt rule WAF và khai thác các sink chưa tham số hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một lỗi injection chỉ xuất hiện khi dữ liệu đi qua message queue, được giải mã rồi dùng trong truy vấn nền; hãy xác định cách truy vết nguồn dữ liệu từ ingress đến sink."
+        resolve: "Thiết lập bản đồ truy vết luồng dữ liệu bất đồng bộ xuyên suốt từ điểm nhận ban đầu (HTTP/file ingress), qua bước tuần tự hóa và schema của message queue tới consumer nền và các sink truy vấn/lệnh bên trong worker. Tại tầng consumer, coi toàn bộ message sau khi giải mã là dữ liệu không tin cậy, áp đặt schema validation và dùng tham số hóa cho mọi sink của worker."
+        knowledge: "Quá trình phân tích tĩnh hoặc kiểm thử đồng bộ thường bị đứt đoạn tại ranh giới bất đồng bộ như message queue (Kafka, RabbitMQ), cache hay bảng trung gian. Theo nguyên tắc bảo vệ theo ngữ cảnh, mọi tiến trình tiêu thụ dữ liệu từ hàng đợi đều thiết lập một trust boundary mới và phải tự bảo vệ các trình thông dịch (sink) của chính nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử đa ngữ cảnh, SAST, Giám sát an toàn và phân vùng Trust Boundary"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển sửa lỗi SQL injection bằng escaping thủ công nhưng regression test chỉ kiểm tra một dialect, và production dùng database khác; hãy đánh giá tính phụ thuộc dialect và bằng chứng kiểm thử."
+        resolve: "Loại bỏ việc escaping chuỗi thủ công và thay bằng prepared statement/parameterized query chuẩn của driver cơ sở dữ liệu; đồng thời thiết lập bộ regression test tích hợp (như qua Testcontainers) chạy trên đúng hệ quản trị CSDL và phiên bản dialect giống production. Thu thập bằng chứng kiểm thử như query log hoặc execution plan xác nhận tham số được bind tách biệt khỏi câu lệnh SQL."
+        knowledge: "Quy tắc thoát ký tự trong SQL phụ thuộc chặt chẽ vào cấu hình và dialect của từng hệ quản trị (như cờ NO_BACKSLASH_ESCAPES của MySQL, bảng mã kết nối hoặc cách xử lý dấu nháy). Kiểm thử bản vá trên một dialect khác môi trường production tạo ra độ phủ giả tạo vì lỗ hổng phụ thuộc trực tiếp vào bộ phân tích cú pháp thực tế khi vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cuộc kiểm thử bảo mật xác nhận không có SQL injection trực tiếp nhưng không kiểm tra stored payload được lưu rồi dùng trong báo cáo, email template và job nền; hãy thiết kế phạm vi kiểm tra second-order injection."
+        resolve: "Mở rộng phạm vi kiểm thử bảo mật theo chu trình lưu-và-kích-hoạt (store-and-trigger): lập danh mục toàn bộ trường dữ liệu được ghi từ bên ngoài, nạp các bộ payload thử nghiệm đa ngữ cảnh (SQL, SSTI, HTML/XSS, CSV formula) ở luồng nhập, rồi kích hoạt lần lượt các tác vụ tiêu thụ thứ cấp như xuất báo cáo, gửi email mẫu, job nền và trang quản trị để kiểm chứng kết quả."
+        knowledge: "Kiểm thử chỉ quan sát phản hồi trực tiếp tại endpoint nhập dữ liệu sẽ bỏ sót hoàn toàn second-order injection vì thời điểm lưu và thời điểm thực thi tách rời nhau. Đánh giá bảo mật đầy đủ cần bao phủ toàn bộ vòng đời dữ liệu từ lúc lưu trữ đến mọi trình thông dịch thứ cấp sử dụng dữ liệu đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng có nhiều sink gồm SQL, shell, LDAP, XPath, template và DOM, nhưng SAST chỉ cảnh báo SQL concatenation; hãy đánh giá cách xây dựng inventory source-to-sink và code review theo ngữ cảnh."
+        resolve: "Xây dựng bảng kiểm kê (inventory) đầy đủ mọi nguồn dữ liệu không tin cậy (HTTP, file, queue, phản hồi API/LLM) và toàn bộ danh mục sink nhạy cảm theo từng công nghệ sử dụng trong hệ thống (SQL/NoSQL, OS command, LDAP, XPath, template, DOM). Bổ sung custom rules cho SAST nhằm nhận diện các hàm wrapper nội bộ và kết hợp checklist code review theo từng trình thông dịch đích."
+        knowledge: "Bộ quy tắc mặc định của công cụ SAST thường ưu tiên các mẫu phổ biến như nối chuỗi SQL mà bỏ sót các hàm wrapper tự viết, truy vấn LDAP/XPath hoặc các DOM sink đặc thù của framework. Phân tích source-to-sink theo ngữ cảnh giúp xác minh liệu dữ liệu có đi qua cơ chế tham số hóa hoặc encoding tương ứng đúng với loại trình thông dịch tại điểm đích hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội vận hành phát hiện nhiều lỗi parser và truy vấn bất thường sau một đợt scan từ Internet, nhưng log đang ghi toàn bộ payload chứa dữ liệu nhạy cảm; hãy phân tích cách giám sát và bảo toàn bằng chứng an toàn."
+        resolve: "Cấu hình pipeline ghi log thực hiện che (masking) hoặc băm một chiều (hashing) các trường nhạy cảm (mật khẩu, token, PII, thông tin thẻ) trước khi lưu trữ tập trung, chỉ giữ lại metadata phục vụ điều tra như timestamp, correlation ID, endpoint, IP nguồn, mã lỗi chuẩn hóa và độ dài/mẫu đã làm sạch. Kết hợp phân quyền truy cập nghiêm ngặt cho kho log (SIEM) và cảnh báo theo ngưỡng đột biến lỗi parser."
+        knowledge: "Ghi nguyên văn payload lỗi parser vào nhật ký vận hành vừa tạo rủi ro rò rỉ bí mật hoặc dữ liệu cá nhân (PII) cho người có quyền xem log, vừa có thể bị lợi dụng qua log injection để giả mạo dòng log. Giám sát an toàn cần cung cấp đủ dữ liệu tương quan phục vụ điều tra sự cố nhưng phải tuân thủ nguyên tắc giảm thiểu dữ liệu nhạy cảm và bảo vệ tính toàn vẹn của bằng chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một bản vá injection làm tăng lỗi đầu vào hợp lệ do sanitizer xóa ký tự nghiệp vụ, trong khi nhóm phát triển chưa có test phân biệt validation, sanitization và encoding; hãy thiết kế kiểm chứng không phá hỏng dữ liệu hợp lệ."
+        resolve: "Thiết kế bộ test phân tách rõ ba cơ chế: (1) Input validation kiểm tra kiểu, độ dài và định dạng hợp lệ mà không tự ý cắt xén dữ liệu; (2) Tham số hóa tại sink (DB, CLI, LDAP) hoặc output encoding theo ngữ cảnh khi xuất dữ liệu để bảo toàn nguyên vẹn ký tự nghiệp vụ hợp lệ (như tên O'Brien hay biểu thức chứa <, >, &); (3) Bổ sung test case biên hợp lệ chạy song song cùng bộ payload tấn công."
+        knowledge: "Việc dùng sanitizer xóa hoặc thay thế ký tự đặc biệt ở đầu vào thường làm biến dạng dữ liệu nghiệp vụ hợp lệ và vẫn dễ bị vượt qua ở ngữ cảnh khác. Trong mô hình chuẩn, validation bảo đảm tính hợp lệ của dữ liệu nghiệp vụ, còn chống injection là nhiệm vụ của tham số hóa (tách biệt mã với dữ liệu) và output encoding đúng ngữ cảnh tại đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng web tích hợp AI vừa nhận dữ liệu từ người dùng, vừa truy vấn database, render HTML và cho agent gọi tool; hãy thiết kế cách phân vùng trust boundary và kiểm tra từng interpreter để hạn chế injection xuyên tầng."
+        resolve: "Phân vùng ranh giới tin cậy (trust boundary) rõ ràng tại mọi điểm chuyển giao dữ liệu: coi cả đầu vào người dùng, tài liệu ngoài lẫn đầu ra của mô hình AI đều là dữ liệu không tin cậy. Áp dụng phòng vệ đặc thù tại từng trình thông dịch: tham số hóa cho SQL/NoSQL, mảng đối số/allowlist cho CLI tool, output encoding/sanitization theo ngữ cảnh cho HTML/DOM, và kiểm soát quyền xác định phía server (kèm phê duyệt con người cho tác vụ nhạy cảm) đối với tool calls; đồng thời kiểm thử tích hợp kịch bản xuyên tầng."
+        knowledge: "Trong kiến trúc đa tầng kết hợp Web, Database và AI Agent, một payload có thể đi từ dữ liệu ngoài gây prompt injection, điều khiển LLM sinh ra cú pháp SQL/HTML/command độc hại rồi tiếp tục khai thác lỗ hổng ở trình thông dịch kế tiếp (cross-layer injection). Do mỗi interpreter có quy tắc cú pháp riêng, an toàn hệ thống chỉ bảo đảm khi từng ranh giới trình thông dịch tự phòng vệ độc lập thay vì tin tưởng đầu ra của tầng trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []

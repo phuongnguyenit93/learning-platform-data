@@ -1,0 +1,457 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khởi tạo yêu cầu bảo mật từ mục tiêu, tài sản và Threat Model"
+    questions:
+      - index: 0
+        question: "Anh/chị bắt đầu chuyển mục tiêu bảo mật của tổ chức thành yêu cầu cho một hệ thống mới bằng cách nào?"
+        knowledge: "Quá trình chuyển đổi đi từ trên xuống kết hợp bối cảnh cụ thể của hệ thống: (1) Thu thập mục tiêu an toàn tổ chức (chính sách bảo mật, khẩu vị rủi ro, nghĩa vụ pháp lý/tuân thủ); (2) Xác định ngữ cảnh nghiệp vụ, phân loại dữ liệu và mức độ trọng yếu của hệ thống mới; (3) Kết hợp baseline chuẩn hóa (như OWASP ASVS theo cấp độ L1/L2/L3 hoặc chuẩn nội bộ) với kết quả phân tích rủi ro/threat model ban đầu để cụ thể hóa thành các yêu cầu chức năng và phi chức năng có thể kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào xác định yêu cầu bảo mật cần thiết từ tài sản, loại dữ liệu, quy trình nghiệp vụ và tác động nếu xảy ra sự cố?"
+        knowledge: "Áp dụng phương pháp tiếp cận dựa trên tài sản và tác động (asset & impact-driven): kiểm kê các tài sản giá trị cao (dữ liệu PII/tài chính, bí mật hệ thống, tính khả dụng của luồng cốt lõi), phân loại mức độ nhạy cảm, và phân tích tác động theo bộ ba CIA (Confidentiality, Integrity, Availability) cùng tính chống chối bỏ nếu bị xâm phạm. Các luồng nghiệp vụ nhạy cảm cao (thanh toán, phê duyệt, xuất dữ liệu) sẽ dẫn xuất ra mức yêu cầu kiểm soát nghiêm ngặt hơn so với luồng công khai thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị sử dụng threat model để suy ra yêu cầu bảo mật cụ thể từ các mối đe dọa và đường tấn công như thế nào?"
+        knowledge: "Dựa trên sơ đồ luồng dữ liệu (DFD) và ranh giới tin cậy (trust boundaries), áp dụng khung phân tích mối đe dọa (như STRIDE, Attack Trees hoặc LINDDUN cho quyền riêng tư) để liệt kê từng kịch bản tấn công có thể xảy ra tại mỗi điểm chạm. Với mỗi mối đe dọa được ưu tiên xử lý (mitigate), chuyển hóa biện pháp đối phó trừu tượng thành yêu cầu bảo mật cụ thể nêu rõ điều kiện bảo vệ, cơ chế kiểm soát bắt buộc và hành vi từ chối khi bị tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi chưa có đầy đủ thông tin về mối đe dọa hoặc kiến trúc, anh/chị ghi nhận giả định và khoảng trống yêu cầu ra sao?"
+        knowledge: "Thay vì bịa đặt chi tiết kỹ thuật hoặc bỏ qua phần chưa rõ, cần ghi nhận tường minh các giả định (assumptions — ví dụ giả định kênh mạng nền tảng cung cấp mTLS hay IdP quản lý MFA) và các khoảng trống tri thức (open questions / TBD) gắn với chủ sở hữu và mốc thời gian làm rõ trước giai đoạn thiết kế chi tiết/release. Nếu một giả định bị sai lệch sau này, hệ thống quản lý yêu cầu phải tự động kích hoạt đánh giá lại các yêu cầu phụ thuộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định ranh giới hệ thống và các thành phần nằm trong phạm vi yêu cầu bảo mật như thế nào?"
+        knowledge: "Xác định ranh giới (system boundary / scope) bằng cách phân tách rõ thành phần do đội phát triển xây dựng/vận hành (in-scope), hạ tầng nền tảng dùng chung (shared services như SSO, KMS, logging), và hệ thống bên thứ ba ngoài tầm kiểm soát trực tiếp. Lập bản đồ toàn bộ điểm vào/ra (UI, API, webhook, batch job, admin console, kênh lưu trữ, CI/CD) và xác định giao diện tin cậy nơi hệ thống phải tự kiểm chứng dữ liệu hay token từ bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những bên liên quan nào cần tham gia xác định yêu cầu bảo mật và cách giải quyết bất đồng giữa họ ra sao?"
+        knowledge: "Các bên liên quan chính gồm Product Owner/Nghiệp vụ (xác định giá trị tài sản, UX và khẩu vị rủi ro), Kiến trúc sư & Kỹ sư phát triển (tính khả thi kỹ thuật), Security Engineer (threat model & chuẩn kiểm soát), Legal/Compliance/Privacy (yêu cầu pháp lý) và SRE/Vận hành (khả năng giám sát, phục hồi). Khi phát sinh bất đồng giữa tốc độ/chi phí và an toàn, giải quyết dựa trên phân tích rủi ro định lượng/định tính, đề xuất phương án thiết kế thay thế ít ma sát hơn, hoặc đưa cấp có thẩm quyền ký chấp nhận rủi ro có thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đặc tả yêu cầu đo lường được, ưu tiên hóa và đánh đổi kiến trúc"
+    questions:
+      - index: 0
+        question: "Anh/chị phân biệt yêu cầu bảo mật, mục tiêu kiểm soát, giải pháp thiết kế và tiêu chí kiểm thử như thế nào?"
+        knowledge: "Cần phân tách rõ bốn tầng trừu tượng: Mục tiêu kiểm soát (control objective) nêu kết quả bảo vệ tổng quát (ví dụ ngăn truy cập trái phép dữ liệu khách hàng); Yêu cầu bảo mật (security requirement) đặc tả *cái gì* hệ thống phải đạt được một cách đo được và không trói buộc công nghệ (ví dụ mọi API xử lý PII phải xác thực và kiểm tra quyền sở hữu); Giải pháp thiết kế (design/control) chọn *cách làm* cụ thể (ví dụ OAuth2/OIDC + kiểm tra `tenant_id`); còn Tiêu chí kiểm thử (acceptance/test criteria) định nghĩa điều kiện pass/fail để kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những đặc điểm nào giúp một yêu cầu bảo mật rõ ràng, đơn nghĩa, khả thi và có thể kiểm chứng?"
+        knowledge: "Một yêu cầu bảo mật chất lượng cao cần đáp ứng các tiêu chí tương tự SMART/IEEE 830: đơn nghĩa (chỉ một cách hiểu duy nhất về chủ thể, đối tượng, hành động và ngoại lệ), cụ thể và đo lường được (có ngưỡng định lượng hoặc quy tắc rõ), khả thi về mặt kỹ thuật và chi phí trong bối cảnh hệ thống, nhất quán không mâu thuẫn với yêu cầu khác, có thể truy vết về rủi ro nguồn và có thể kiểm chứng khách quan (testable)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào viết yêu cầu theo cách tránh các từ mơ hồ như an toàn, phù hợp hoặc đủ mạnh mà không có tiêu chí đo lường?"
+        knowledge: "Loại bỏ các tính từ định tính không kiểm chứng được ('an toàn', 'mạnh', 'nhanh chóng', 'hợp lý', 'tối ưu') bằng cách thay thế bằng chuẩn mực kỹ thuật, ngưỡng số học hoặc hành vi hệ thống cụ thể. Ví dụ thay 'mã hóa đủ mạnh' bằng 'sử dụng AES-256-GCM hoặc ChaCha20-Poly1305 cho dữ liệu lưu trữ nhạy cảm với khóa xoay vòng tối đa 365 ngày'; thay 'khóa tài khoản phù hợp' bằng 'áp dụng giới hạn tốc độ tối đa X lần thử thất bại trong Y phút trước khi yêu cầu xác thực bổ sung hoặc khóa tạm thời'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị chuyển một mong muốn chung như chỉ người có thẩm quyền mới truy cập được thành điều kiện chấp nhận cụ thể ra sao?"
+        knowledge: "Phân rã mong muốn tổng quát thành bộ điều kiện chấp nhận có thể kiểm thử (ví dụ theo cấu trúc Given-When-Then) bao gồm cả luồng hợp lệ và luồng từ chối: xác định rõ chủ thể được phép (vai trò, thuộc tính sở hữu tài nguyên, trạng thái phiên), cơ chế xác thực bắt buộc, hành vi từ chối mặc định (trả mã HTTP `401`/`403` không lộ dữ liệu), và yêu cầu ghi audit event khi truy cập bị từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định mức ưu tiên của yêu cầu dựa trên rủi ro, tác động nghiệp vụ, khả năng khai thác và chi phí thực hiện như thế nào?"
+        knowledge: "Ưu tiên hóa yêu cầu theo ma trận rủi ro (Likelihood × Impact) kết hợp yếu tố thực tiễn: mức độ tiếp xúc bề mặt tấn công (public-facing so với nội bộ), mức độ dễ khai thác (có cần xác thực hay không), mức độ thiệt hại nghiệp vụ/pháp lý nếu bị khai thác, và chi phí/độ phức tạp triển khai. Những yêu cầu chặn đứng các lỗ hổng tác động nghiêm trọng ở bề mặt công khai (như Broken Object Level Authorization, lộ bí mật, RCE) luôn được xếp mức P0/bắt buộc trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nguồn lực không đủ để đáp ứng mọi yêu cầu cùng lúc, anh/chị quyết định thứ tự triển khai và ghi nhận rủi ro còn lại ra sao?"
+        knowledge: "Triển khai theo từng đợt (phased rollout): ưu tiên hoàn thành toàn bộ các yêu cầu chặn rủi ro cao nhất ngay trước ngày ra mắt (MVP security baseline) và áp dụng biện pháp giảm thiểu tạm thời (compensating controls như WAF rule, hạn chế phạm vi người dùng/IP, tăng giám sát) cho các yêu cầu mức thấp hơn dời sang pha sau. Mọi rủi ro còn lại (residual risk) phải được ghi nhận trong risk register kèm chủ sở hữu, hạn khắc phục và phê duyệt chính thức từ người có thẩm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào xác định một yêu cầu bảo mật áp dụng cho toàn hệ thống hay chỉ cho một thành phần, luồng dữ liệu hoặc nhóm người dùng?"
+        knowledge: "Gắn thẻ phạm vi (applicability scope) cho từng yêu cầu dựa trên bản đồ tài sản và ranh giới tin cậy: các yêu cầu nền tảng (như TLS, quản lý secret, logging chuẩn, xác thực) áp dụng toàn hệ thống (cross-cutting); trong khi yêu cầu đặc thù (như xác thực lại trước khi chuyển tiền, kiểm duyệt file tải lên, mã hóa cấp trường dữ liệu) chỉ gắn với đúng thành phần, endpoint, phân loại dữ liệu hoặc vai trò người dùng (ví dụ admin vs khách) có phát sinh rủi ro tương ứng, tránh áp dụng dàn trải gây lãng phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị xử lý các yêu cầu xung đột giữa bảo mật, hiệu năng, khả dụng, khả năng mở rộng và trải nghiệm người dùng như thế nào?"
+        knowledge: "Khi phát sinh đánh đổi (ví dụ kiểm tra revocation/auth mỗi request làm tăng độ trễ, hoặc bước MFA làm giảm tỷ lệ chuyển đổi người dùng), cần lượng hóa cụ thể cả chi phí lẫn rủi ro rồi chọn giải pháp thiết kế cân bằng theo ngữ cảnh rủi ro (risk-proportionate design). Ví dụ: áp dụng step-up MFA chỉ cho thao tác rủi ro cao thay vì mọi trang; dùng token ngắn hạn kết hợp kiểm tra cục bộ và sự kiện thu hồi cho API tải cao; mọi quyết định đánh đổi đều phải được ghi nhận thành Architecture Decision Record (ADR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đặc tả yêu cầu định danh, xác thực, quản lý phiên và khôi phục tài khoản"
+    questions:
+      - index: 0
+        question: "Những yêu cầu nào cần được đặt ra cho mức độ bảo đảm danh tính trước khi cho phép truy cập các chức năng nhạy cảm?"
+        knowledge: "Cần quy định rõ mức bảo đảm danh tính (Identity Assurance Level / Authentication Assurance Level theo NIST SP 800-63) tương ứng với độ nhạy của chức năng: quy trình xác minh danh tính lúc đăng ký/cấp tài khoản (identity proofing), tính duy nhất và không tái sử dụng của định danh chủ thể, và mức độ mạnh của phương thức xác thực (AAL1/AAL2/AAL3) yêu cầu trước khi truy cập dữ liệu hoặc hành động có tác động tài chính/quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị đặc tả yêu cầu xác thực cho người dùng, quản trị viên và tài khoản dịch vụ theo mức rủi ro khác nhau như thế nào?"
+        knowledge: "Phân tách yêu cầu theo ba nhóm đối tượng: người dùng cuối áp dụng xác thực hiện đại hỗ trợ MFA/passkey và chống brute force; quản trị viên bắt buộc MFA chống phishing (như FIDO2/WebAuthn), giới hạn truy cập mạng quản trị và phê duyệt JIT; còn tài khoản dịch vụ/workload không dùng mật khẩu tĩnh hay API key dài hạn mà bắt buộc xác thực mật mã ngắn hạn (mTLS/SPIFFE, OIDC workload identity hoặc private-key assertion)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào xác định khi nào cần MFA, xác thực tăng cường hoặc xác thực lại cho một thao tác nhạy cảm?"
+        knowledge: "Dựa vào đánh giá rủi ro hành động và ngữ cảnh: MFA bắt buộc đối với truy cập quản trị, truy cập từ xa và tài khoản xử lý dữ liệu nhạy cảm; xác thực tăng cường (step-up authentication) kích hoạt khi phát hiện tín hiệu bất thường (thiết bị lạ, IP/vị trí rủi ro, thay đổi ngữ cảnh phiên); còn xác thực lại (re-authentication với `max_age` ngắn) bắt buộc ngay trước các thao tác không thể đảo ngược hoặc nhạy cảm cao như đổi mật khẩu, đổi email/MFA, cấp API key hay giao dịch tài chính lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị đặt yêu cầu về vòng đời mật khẩu, credential, API key và workload identity dựa trên rủi ro và khả năng vận hành ra sao?"
+        knowledge: "Đặc tả đầy đủ vòng đời từ tạo, lưu trữ, phân phối, sử dụng đến xoay vòng và thu hồi: mật khẩu người dùng tuân thủ độ dài tối thiểu, kiểm tra danh sách mật khẩu bị lộ (breached password check) và hash bằng thuật toán kháng brute-force (Argon2id/scrypt/bcrypt) chứ không ép đổi định kỳ vô nghĩa; API key/secret bắt buộc có thời hạn hết hạn (TTL), phạm vi quyền tối thiểu, cơ chế xoay vòng không downtime (hỗ trợ đa khóa song song) và thu hồi tức thì; workload identity ưu tiên tự động cấp ngắn hạn không lưu tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những yêu cầu nào cần có cho liên kết danh tính, SSO, federation và xác minh nguồn phát hành thông tin xác thực?"
+        knowledge: "Đặc tả chặt cho OIDC/SAML federation: chỉ tin cậy danh sách trắng các Identity Provider (IdP) đã phê duyệt, xác minh đầy đủ chữ ký số qua JWKS/metadata chuẩn, đối chiếu chặt `iss`, `aud`, `exp`/`nbf`, `nonce`/`state` và sử dụng giao thức bảo vệ hiện đại (Authorization Code + PKCE `S256`). Đặc biệt phải yêu cầu định danh người dùng theo cặp `(iss, sub)` bất biến thay vì ghép tự động qua email chưa xác minh chủ quyền để ngăn chiếm đoạt tài khoản chéo IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị đặc tả yêu cầu quản lý phiên, thời hạn, thu hồi và xử lý phiên bị nghi xâm phạm như thế nào?"
+        knowledge: "Yêu cầu quản lý phiên cần định nghĩa rõ: sinh session ID/token đủ entropy bằng CSPRNG, truyền qua cookie `HttpOnly; Secure; SameSite` (hoặc token ngắn hạn + refresh rotation), đặt cả thời gian chờ không hoạt động (idle timeout) lẫn thời hạn tối đa tuyệt đối (absolute timeout), xoay session ID sau khi đăng nhập/thay đổi đặc quyền (chống session fixation). Khi đăng xuất, đổi mật khẩu hoặc phát hiện bất thường (như refresh token reuse), hệ thống phải vô hiệu hóa toàn bộ phiên liên quan ở phía server trong ngưỡng thời gian xác định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào để yêu cầu khôi phục tài khoản có mức bảo vệ tương xứng với quy trình xác thực thông thường?"
+        knowledge: "Quy trình khôi phục tài khoản (account recovery) không được trở thành cửa hậu yếu hơn luồng đăng nhập chính: cấm dùng câu hỏi bảo mật dễ đoán, cấm gửi mật khẩu cũ hay mật khẩu mới dạng plaintext qua email/SMS, giới hạn token đặt lại mật khẩu dùng một lần với thời hạn ngắn (ví dụ 15 phút) lưu dạng hash phía server. Với tài khoản bảo vệ bởi MFA, khôi phục thiết bị MFA phải qua xác minh đa kênh độc lập hoặc mã khôi phục một lần lưu an toàn, kèm thông báo cảnh báo tức thì và vô hiệu hóa mọi phiên đang mở sau khi khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đặc tả yêu cầu phân quyền và kiểm soát truy cập"
+    questions:
+      - index: 0
+        question: "Anh/chị chuyển nguyên tắc least privilege và default deny thành yêu cầu phân quyền có thể kiểm thử ra sao?"
+        knowledge: "Đặc tả hành vi mặc định chặn (fail-closed / default-deny): mọi endpoint, tài nguyên và thao tác khi chưa có quy tắc cho phép tường minh đều phải từ chối (`403 Forbidden` hoặc `401 Unauthorized`), không mặc định mở rồi mới lọc ngoại lệ. Với least privilege, xây dựng ma trận quyền ánh xạ từng vai trò/danh tính tới đúng tập thao tác tối thiểu cần thiết và yêu cầu kiểm thử âm tính xác minh mọi vai trò khác đều bị từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những yêu cầu nào giúp bảo đảm quyền được kiểm tra theo chủ thể, tài nguyên, hành động và ngữ cảnh?"
+        knowledge: "Yêu cầu kiểm soát truy cập phải bắt buộc đánh giá tập trung ở phía server (Policy Enforcement Point / Policy Decision Point) dựa trên bốn chiều: chủ thể đã xác thực (subject identity/roles), tài nguyên đích và chủ sở hữu (resource/tenant), hành động yêu cầu (read/create/update/delete/approve), và ngữ cảnh (thời gian, mạng tin cậy, trạng thái thiết bị, mức xác thực). Tuyệt đối cấm tin tưởng cờ phân quyền hay `user_id`/`role` do client tự truyền mà không xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đặc tả kiểm soát truy cập cấp đối tượng để ngăn truy cập chéo tenant hoặc truy cập tài nguyên không thuộc quyền như thế nào?"
+        knowledge: "Để chống BOLA/IDOR và rò rỉ dữ liệu chéo tenant, phải yêu cầu mọi truy vấn và thao tác lên bản ghi đơn lẻ hoặc danh sách đều lọc bắt buộc theo `tenant_id` và kiểm tra quyền sở hữu/quan hệ của `subject_id` lấy từ ngữ cảnh đã xác thực ở tầng dữ liệu/service. Cần đặt tiêu chí kiểm thử cụ thể rằng người dùng thuộc Tenant A gửi ID hợp lệ của bản ghi thuộc Tenant B phải bị từ chối và không rò rỉ thông tin tồn tại của bản ghi đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào xác định yêu cầu thu hồi quyền phải có hiệu lực trong bao lâu sau khi vai trò hoặc trạng thái tài khoản thay đổi?"
+        knowledge: "Xác định SLA thu hồi quyền (revocation propagation window) tỷ lệ nghịch với mức độ rủi ro: đối với khóa tài khoản do nghỉ việc/xâm phạm hoặc thu hồi quyền quản trị, phải quy định thời gian có hiệu lực tối đa (ví dụ dưới 1–5 phút hoặc tức thời qua session revocation/cache invalidation); với thay đổi vai trò nghiệp vụ thông thường có thể chấp nhận theo chu kỳ TTL ngắn của access token (ví dụ 5–15 phút). Yêu cầu này quyết định trực tiếp kiến trúc caching và thời hạn token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị đặt yêu cầu phân tách nhiệm vụ và phê duyệt kép cho các thao tác đặc quyền dựa trên tiêu chí nào?"
+        knowledge: "Áp dụng Separation of Duties (SoD) và Dual Control (maker-checker) khi một hành động đơn lẻ có thể gây tổn thất tài chính lớn, thay đổi chính sách an ninh cốt lõi, cấp/sửa quyền quản trị cao, xuất lượng lớn dữ liệu nhạy cảm hoặc tiêu hủy khóa/dữ liệu gốc. Yêu cầu phải nêu rõ người khởi tạo và người phê duyệt là hai danh tính độc lập, không thể tự phê duyệt yêu cầu của mình và toàn bộ chuỗi phê duyệt được ghi log bất biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những yêu cầu nào cần áp dụng cho truy cập của nhà cung cấp, đối tác và nhân viên hỗ trợ vào hệ thống?"
+        knowledge: "Mọi truy cập hỗ trợ kỹ thuật, đối tác hay nhà cung cấp phải tuân theo nguyên tắc truy cập tạm thời có giới hạn (Just-in-Time / time-bound access) kèm ticket phê duyệt của chủ sở hữu dữ liệu, dùng danh tính riêng có MFA chứ không dùng chung tài khoản hệ thống. Phải áp dụng phạm vi quyền tối thiểu (ưu tiên dữ liệu ẩn danh/che lọc hoặc môi trường tái hiện trước khi chạm production), ghi nhận toàn bộ phiên thao tác (session audit) và tự động thu hồi quyền ngay khi hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đặc tả yêu cầu bảo vệ dữ liệu, mã hóa và quyền riêng tư"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định yêu cầu phân loại dữ liệu và mức bảo vệ tương ứng cho từng loại thông tin như thế nào?"
+        knowledge: "Xây dựng sơ đồ phân loại dữ liệu chuẩn hóa (ví dụ Public, Internal, Confidential, Restricted/PII/Financial/Secrets) và gắn bộ quy chuẩn bảo vệ bắt buộc cho từng cấp độ: yêu cầu mã hóa truyền tải/lưu trữ, phân tách khóa, kiểm soát truy cập, che lọc hiển thị, lưu trữ log, quyền xuất dữ liệu và thời hạn xóa. Mọi thực thể dữ liệu mới trong thiết kế đều phải được gán nhãn phân loại ngay từ giai đoạn phân tích yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào chuyển mục tiêu data minimization thành giới hạn cụ thể về trường dữ liệu được thu thập, sử dụng và chia sẻ?"
+        knowledge: "Yêu cầu tối thiểu hóa dữ liệu (data minimization) phải kiểm kê từng trường dữ liệu đầu vào/lưu trữ/API response và buộc chứng minh mục đích nghiệp vụ hợp lệ cho từng trường (loại bỏ các trường thu thập 'phòng khi cần'). Đặc tả API chỉ trả về đúng các trường cần thiết cho màn hình/tác vụ đó (tránh trả nguyên object database có chứa trường nội bộ/PII dư thừa) và không chia sẻ trường nhạy cảm sang bên thứ ba hay hệ thống phân tích khi chưa ẩn danh hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đặc tả yêu cầu mã hóa dữ liệu khi truyền và khi lưu trữ theo loại dữ liệu, luồng và môi trường ra sao?"
+        knowledge: "Đối với dữ liệu truyền tải (in transit), quy định bắt buộc TLS 1.2+/1.3 với cipher suite hỗ trợ PFS cho cả luồng công cộng lẫn giao tiếp nội bộ giữa các dịch vụ (mTLS cho luồng nhạy cảm), từ chối plain HTTP/giao thức yếu. Đối với lưu trữ (at rest), chỉ định rõ mức mã hóa: toàn bộ đĩa/database/object storage/backup dùng AES-256, và bổ sung mã hóa cấp trường/envelope encryption (AES-256-GCM/ChaCha20-Poly1305) cho dữ liệu Restricted/PII/secret ngay cả trên môi trường staging nếu chứa dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những yêu cầu nào cần đặt ra cho quản lý khóa, rotation, thu hồi và khôi phục để bảo vệ dữ liệu đã mã hóa?"
+        knowledge: "Đặc tả vòng đời khóa độc lập với mã nguồn ứng dụng: cấm hardcode khóa trong code/config/Git; lưu khóa gốc trong KMS/HSM; tách biệt khóa theo môi trường và mục đích (encrypt vs sign) và theo tenant nếu cần cách ly cao; quy định chu kỳ cryptoperiod/rotation không làm gián đoạn đọc dữ liệu cũ; yêu cầu quy trình thu hồi khẩn cấp khi nghi lộ và sao lưu khóa an toàn bảo đảm khả năng khôi phục dữ liệu sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định yêu cầu masking, redaction hoặc tokenization cho API, log, giao diện và dữ liệu thử nghiệm như thế nào?"
+        knowledge: "Đặc tả rõ cách che dữ liệu theo ngữ cảnh tiêu thụ: giao diện người dùng và báo cáo chỉ hiển thị phần tối thiểu (masking như 4 số cuối thẻ/CCCD) trừ khi có hành động xem chi tiết được kiểm toán; log và trace bắt buộc redaction toàn bộ secret/token/mật khẩu/PII nhạy cảm; hệ thống lưu trữ/thanh toán ưu tiên tokenization để thay thế giá trị thật bằng mã đại diện vô nghĩa; còn môi trường dev/test/staging cấm dùng dữ liệu thật của production nếu chưa ẩn danh hóa (anonymization) hoặc sinh dữ liệu tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào đặc tả thời hạn lưu giữ, xóa dữ liệu và xử lý bản sao trong backup, snapshot hoặc hệ thống phân tích?"
+        knowledge: "Gắn thời hạn lưu giữ tối đa (retention period) và cơ chế xóa tự động (TTL/purge) cho từng loại dữ liệu dựa trên nhu cầu nghiệp vụ và quy định pháp lý. Đặc tả rõ phạm vi xóa không chỉ trên bảng chính mà còn trên chỉ mục tìm kiếm, cache, data warehouse và tệp xuất; đồng thời giải quyết bản sao trong backup/snapshot bất biến bằng cách quy định vòng đời hết hạn của backup hoặc áp dụng cryptographic erasure (xóa khóa mã hóa riêng theo đối tượng/tenant)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị đặt yêu cầu bảo vệ dữ liệu trong quá trình xuất, tải xuống, chia sẻ và chuyển giao cho bên thứ ba ra sao?"
+        knowledge: "Mọi tính năng export/download dữ liệu nhạy cảm phải kiểm tra phân quyền tường minh, giới hạn khối lượng/tốc độ xuất (chống bulk scraping), gắn watermark hoặc ghi audit trail đầy đủ người xuất/thời điểm/phạm vi, và truyền qua kênh mã hóa có liên kết hết hạn ngắn (signed URL ngắn hạn). Khi chuyển giao cho bên thứ ba, yêu cầu mã hóa đầu-cuối, tối thiểu hóa trường dữ liệu gửi đi và ràng buộc thỏa thuận xử lý dữ liệu/lưu trú theo vùng địa lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những yêu cầu nào cần có để bảo đảm dữ liệu nhạy cảm không xuất hiện trong log, trace, metric hoặc thông báo lỗi?"
+        knowledge: "Đặt yêu cầu thiết kế an toàn cho toàn bộ pipeline quan sát (observability): định nghĩa danh sách trường cấm ghi (mật khẩu, token, session ID, khóa, số thẻ, PII nhạy cảm) trong log cấu trúc, distributed trace span/tag, nhãn metric (vì nhãn metric thường có độ phân giải công khai cao) và HTTP error response. Bắt buộc kiểm thử tự động trong CI/test để phát hiện rò rỉ bí mật trong log và lỗi trước khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đặc tả yêu cầu Logging, Audit, giám sát và thông báo lỗi an toàn"
+    questions:
+      - index: 0
+        question: "Anh/chị đặc tả yêu cầu logging và audit để có thể truy vết hành động quan trọng mà vẫn bảo vệ quyền riêng tư như thế nào?"
+        knowledge: "Phân tách mục đích giữa application debug log và security audit log: audit log phải trả lời đầy đủ câu hỏi ai (actor/subject), làm gì (action), lên tài nguyên nào (target/tenant), khi nào (timestamp UTC), từ đâu (source IP/correlation ID) và kết quả gì. Để bảo vệ quyền riêng tư, dùng định danh ẩn danh/ID nội bộ (`user_id`/`sub`) thay cho PII thô (họ tên, email, số giấy tờ), che lọc payload nhạy cảm và phân quyền đọc log độc lập theo nguyên tắc ít quyền nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào xác định các sự kiện bắt buộc phải ghi, trường dữ liệu cần có và thời hạn lưu bằng chứng?"
+        knowledge: "Xác định danh sách sự kiện bắt buộc dựa trên threat model và quy định tuân thủ (như OWASP Logging Vocabulary): đăng nhập thành công/thất bại, khóa tài khoản, cấp/thu hồi/thay đổi quyền, tạo/xoay/thu hồi secret hoặc khóa, đọc/xuất dữ liệu Restricted, thay đổi cấu hình an ninh, và mọi lỗi từ chối truy cập/xác thực đầu vào bất thường. Quy định lược đồ chuẩn (structured JSON với `timestamp`, `actor_id`, `action`, `resource`, `outcome`, `trace_id`) và thời hạn lưu trữ bằng chứng (ví dụ 90 ngày nóng + 1–7 năm lưu trữ lạnh tùy yêu cầu pháp lý)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đặt yêu cầu về đồng bộ thời gian, tính toàn vẹn log và khả năng phát hiện việc sửa hoặc xóa audit record ra sao?"
+        knowledge: "Yêu cầu mọi máy chủ và dịch vụ đồng bộ đồng hồ qua NTP/UTC tin cậy để tái dựng chính xác dòng thời gian sự cố giữa nhiều microservice. Để bảo đảm tính toàn vẹn bằng chứng, log phải được đẩy thời gian thực ra hệ thống tập trung/SIEM tách biệt hoàn toàn quyền quản trị so với hệ thống tạo log, lưu trên kho bất biến (append-only/WORM), áp dụng cơ chế chống log injection (sanitize ký tự xuống dòng/điều khiển) và có chữ ký/hash chain hoặc cảnh báo ngay nếu luồng log bị gián đoạn hay bị sửa/xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những tiêu chí nào giúp chuyển yêu cầu giám sát bảo mật thành cảnh báo có ngưỡng, người nhận và hành động xử lý rõ ràng?"
+        knowledge: "Tránh viết yêu cầu giám sát mơ hồ như 'phải theo dõi tấn công'; mỗi quy tắc cảnh báo cần đặc tả đủ 4 thành phần: điều kiện/ngưỡng kích hoạt cụ thể (ví dụ số lần `401`/`403` vượt ngưỡng trong cửa sổ thời gian, truy cập `Decrypt` bất thường ngoài baseline), mức độ ưu tiên (SEV1–SEV3), kênh và nhóm người nhận chịu trách nhiệm (SOC/On-call), và playbook phản ứng kèm SLA tiếp nhận để tránh hội chứng mỏi cảnh báo (alert fatigue)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định yêu cầu về thông báo lỗi để người dùng hiểu vấn đề nhưng không tiết lộ thông tin nội bộ như thế nào?"
+        knowledge: "Đặc tả cơ chế xử lý lỗi hai lớp (fail-safe error handling): phía người dùng/API caller chỉ nhận mã lỗi chuẩn hóa, thông điệp chung mang tính hướng dẫn an toàn và một mã tra cứu (`correlation_id`/`request_id`); tuyệt đối không lộ stack trace, câu lệnh SQL, đường dẫn file nội bộ, phiên bản thư viện hay lý do phân biệt chi tiết (như 'sai mật khẩu' vs 'không tồn tại user' ở luồng đăng nhập/quên mật khẩu). Chi tiết kỹ thuật đầy đủ chỉ ghi vào log nội bộ gắn cùng `correlation_id` để đội vận hành tra cứu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đặc tả yêu cầu bảo mật API, mạng và tích hợp hệ thống"
+    questions:
+      - index: 0
+        question: "Làm thế nào đặc tả yêu cầu kiểm tra đầu vào, xử lý đầu ra và giới hạn tài nguyên cho các API công khai?"
+        knowledge: "Đặc tả bảo vệ API công khai theo ba lớp: (1) Đầu vào: kiểm tra schema nghiêm ngặt ở phía server (kiểu dữ liệu, độ dài tối đa, miền giá trị, allowlist ký tự, chuẩn hóa encoding và từ chối trường không khai báo chống mass assignment); (2) Đầu ra: context-aware output encoding, đặt `Content-Type` và security headers chống XSS/MIME sniffing, lọc chỉ trả các trường được phép; (3) Giới hạn tài nguyên: đặt kích thước payload tối đa, độ sâu JSON/XML, pagination limit tối đa và request timeout để chống DoS/tiêu thụ tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị đặt yêu cầu về rate limiting, chống lạm dụng và kiểm soát tải cho endpoint có nguy cơ bị khai thác như thế nào?"
+        knowledge: "Xác định các endpoint nhạy cảm cao dễ bị tấn công tự động (đăng nhập, quên mật khẩu, OTP, đăng ký, tìm kiếm nặng, xuất dữ liệu, thanh toán) và đặt ngưỡng rate limiting đa chiều theo IP, tài khoản/tenant, thiết bị và phiên với đơn vị đo rõ ràng (req/phút hoặc req/giờ). Đặc tả phản hồi chuẩn `429 Too Many Requests` kèm `Retry-After`, cơ chế backoff/CAPTCHA hoặc thử thách bổ sung khi vượt ngưỡng, và giới hạn chi phí tính toán (cost-based rate limit) cho các truy vấn nặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những yêu cầu nào cần có cho phân đoạn mạng, mã hóa kết nối và giới hạn giao tiếp giữa các dịch vụ?"
+        knowledge: "Yêu cầu kiến trúc mạng phân tách các vùng tin cậy (public edge, application tier, data tier, management/control plane) theo nguyên tắc default-deny: chỉ mở đúng cổng/giao thức cần thiết và chặn truy cập trực tiếp từ mạng ngoài vào tầng dữ liệu hoặc quản trị. Giữa các microservice nội bộ, đặc tả bắt buộc mã hóa và xác thực hai chiều (mTLS/workload identity) kết hợp chính sách ủy quyền service-to-service rõ ràng (dịch vụ A chỉ gọi được endpoint cụ thể của dịch vụ B) và kiểm soát egress ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị chuyển mục tiêu giảm bề mặt tấn công thành yêu cầu loại bỏ hoặc giới hạn endpoint, giao thức và chức năng không cần thiết ra sao?"
+        knowledge: "Cụ thể hóa nguyên tắc attack surface reduction thành danh sách kiểm tra đo được: tắt mọi endpoint debug/diagnostics/Swagger công khai trên production; vô hiệu hóa HTTP method không dùng; loại bỏ giao thức/cipher yếu (SSL/TLS < 1.2, HTTP plain không chuyển hướng); tách giao diện/API quản trị ra khỏi cổng public của người dùng cuối; và đóng gói runtime tối giản không kèm công cụ shell/trình biên dịch không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào đặc tả yêu cầu an toàn cho upload file, webhook, callback và tích hợp với hệ thống bên ngoài?"
+        knowledge: "Với upload file: kiểm tra allowlist phần mở rộng và magic bytes (nội dung thật), giới hạn kích thước, đổi tên file ngẫu nhiên, quét malware trước khi xử lý, lưu ở storage cô lập không có quyền thực thi và phục vụ qua domain tách biệt. Với webhook/outbound integration: bắt buộc xác thực chữ ký HMAC/TLS kèm timestamp chống replay ở đầu nhận; và ở đầu gửi phải kiểm tra URL đích chống SSRF (cấm dải IP nội bộ/loopback/metadata `169.254.169.254`, chặn redirect tùy ý) cùng circuit breaker/timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đặc tả yêu cầu khả dụng, sao lưu, phục hồi và ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định yêu cầu về tính sẵn sàng, khả năng chịu lỗi và phục hồi khi một thành phần bảo mật không hoạt động như thế nào?"
+        knowledge: "Cần quy định rõ chế độ lỗi (failure mode) cho từng thành phần bảo mật: các điểm kiểm tra xác thực, phân quyền, KMS/giải mã dữ liệu nhạy cảm bắt buộc phải **fail-closed** (từ chối yêu cầu thay vì bỏ qua kiểm tra an toàn khi gặp lỗi). Để không đánh đổi tính sẵn sàng, đồng thời phải đặc tả yêu cầu dự phòng (HA đa vùng, caching cục bộ có TTL ngắn và an toàn cho JWKS/policy khi đã có bản hợp lệ trước đó, circuit breaker và cơ chế graceful degradation cho thành phần không trọng yếu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những mục tiêu RTO, RPO và tiêu chí phục hồi nào cần được rút ra từ tác động nghiệp vụ và mức độ quan trọng của dữ liệu?"
+        knowledge: "Thông qua Phân tích Tác động Nghiệp vụ (BIA - Business Impact Analysis), chuyển hóa mức độ chịu đựng gián đoạn và mất dữ liệu của từng phân hệ thành chỉ tiêu định lượng: RTO (Recovery Time Objective - thời gian tối đa được phép khôi phục dịch vụ) và RPO (Recovery Point Objective - lượng dữ liệu tối đa chấp nhận mất theo thời gian). Các chỉ tiêu này kéo theo yêu cầu kỹ thuật tương ứng về tần suất sao lưu/replication, kiến trúc active-active hay warm standby, và thứ tự ưu tiên khôi phục các dịch vụ nền tảng (IdP/KMS trước ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đặt yêu cầu bảo vệ backup, kiểm tra khả năng restore và xác minh tính toàn vẹn dữ liệu phục hồi ra sao?"
+        knowledge: "Yêu cầu sao lưu không chỉ nêu lịch backup mà phải đặc tả đủ 4 yếu tố: (1) Mã hóa backup bằng khóa tách biệt với hệ thống chính; (2) Lưu bản sao bất biến (WORM/Object Lock) và tách miền quyền truy cập (air-gapped/separate account) chống ransomware phá hủy backup; (3) Tần suất diễn tập restore thực tế vào môi trường cô lập để đo RTO/RPO thật; và (4) Kiểm tra tính toàn vẹn/toàn vẹn logic dữ liệu sau khi restore trước khi mở lại cho người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào đặc tả quy trình ứng phó sự cố, cô lập, thu hồi credential và thông báo khi có dấu hiệu xâm phạm?"
+        knowledge: "Đặc tả khả năng sẵn sàng ứng phó sự cố (incident readiness) như một yêu cầu kiến trúc: hệ thống phải hỗ trợ cơ chế cô lập nhanh node/tenant/tài khoản bị xâm phạm (kill switch), thu hồi hàng loạt hoặc từng phần phiên đăng nhập, refresh token, API key và khóa bị lộ trong SLA xác định, bảo toàn log/snapshot phục vụ pháp y trước khi rebuild, và có quy trình/kênh thông báo sự cố tới bên liên quan và cơ quan quản lý đúng thời hạn luật định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Yêu cầu chuỗi cung ứng phần mềm, bên thứ ba và tuân thủ"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định các yêu cầu bảo mật cần áp dụng cho dependency, artifact, build pipeline và quy trình phát hành như thế nào?"
+        knowledge: "Áp dụng chuẩn bảo mật chuỗi cung ứng phần mềm (như NIST SSDF, SLSA): ghim phiên bản dependency và kiểm tra integrity hash, tạo SBOM cho mỗi bản build, quét SCA/SAST/secret scanning tự động chặn bản dựng có lỗ hổng nghiêm trọng chưa xử lý. Bảo vệ build pipeline (CI/CD runner cô lập, không dùng static cloud secret dài hạn mà dùng OIDC federation, bắt buộc code review trước khi merge), ký mật mã artifact/container image và xác minh chữ ký tại cổng triển khai (deployment gate)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những bằng chứng nào cần được yêu cầu từ nhà cung cấp để chứng minh các kiểm soát bảo mật của dịch vụ thuê ngoài?"
+        knowledge: "Không chấp nhận cam kết bằng lời; phải yêu cầu bằng chứng độc lập và kiểm chứng được tùy theo mức rủi ro dữ liệu: báo cáo kiểm toán độc lập còn hiệu lực (SOC 2 Type II, ISO 27001/27701, PCI-DSS nếu xử lý thẻ), tóm tắt kết quả pentest định kỳ gần nhất và kế hoạch khắc phục, kiến trúc mã hóa/cô lập đa tenant, SLA thông báo sự cố bảo mật, chứng minh khả năng xuất/xóa dữ liệu khi chấm dứt hợp đồng và quyền kiểm toán (audit rights)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị chuyển nghĩa vụ pháp lý, tiêu chuẩn và cam kết hợp đồng thành yêu cầu kỹ thuật có thể xác minh như thế nào?"
+        knowledge: "Phân tách các điều khoản trừu tượng trong luật (GDPR, Nghị định bảo vệ dữ liệu cá nhân), chuẩn ngành (PCI-DSS, HIPAA, ISO 27001) hoặc hợp đồng khách hàng thành các yêu cầu kỹ thuật cụ thể gắn với thành phần hệ thống (controls mapping). Ví dụ nghĩa vụ 'quyền được xóa dữ liệu trong X ngày' được chuyển thành yêu cầu API xóa/ẩn danh, cơ chế xóa chéo cache/index/warehouse và chính sách crypto-shredding/hết hạn backup kèm test case kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào tránh việc sao chép checklist tuân thủ mà không chứng minh được yêu cầu thực sự giảm rủi ro?"
+        knowledge: "Tránh tư duy 'check-box compliance' bằng cách luôn truy ngược mỗi hạng mục tuân thủ về kịch bản đe dọa (threat scenario) và mục tiêu giảm rủi ro cụ thể trong bối cảnh hệ thống thực tế. Thay vì chỉ nộp tài liệu khẳng định 'đã bật logging' hay 'đã quét lỗ hổng', yêu cầu phải gắn với tiêu chí hiệu lực thực thi (effectiveness criteria): chứng minh bằng test case, attack simulation hoặc kết quả thực tế rằng kiểm soát đó chặn/phát hiện được hành vi tấn công tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Truy vết (Traceability) và quản lý thay đổi yêu cầu bảo mật"
+    questions:
+      - index: 0
+        question: "Anh/chị liên kết mỗi yêu cầu với rủi ro, tài sản, thành phần kiến trúc, control và test case bằng cơ chế truy vết nào?"
+        knowledge: "Xây dựng cơ chế truy vết hai chiều (bidirectional traceability) bằng định danh duy nhất cho từng yêu cầu (`REQ-SEC-xxx`) liên kết trực tiếp trong công cụ quản lý dự án/Git (Requirements Traceability Matrix - RTM hoặc liên kết Issue/ADR/Test). Chuỗi liên kết chuẩn đi từ Nguồn gốc (Rủi ro / Threat ID / Điều khoản tuân thủ / Tài sản) → Yêu cầu bảo mật → Thành phần kiến trúc/Control cài đặt → Test case/Bằng chứng kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những thông tin nào cần có trong ma trận truy vết để biết yêu cầu nào chưa có thiết kế, triển khai hoặc kiểm thử tương ứng?"
+        knowledge: "Một Requirements Traceability Matrix (RTM) hiệu quả cần chứa các cột cốt lõi: `Requirement ID` & mô tả tóm tắt, `Source/Risk ID` (mối đe dọa hoặc nghĩa vụ gốc), `Priority/Criticality`, `Applicable Component`, `Design/Control Reference` (tài liệu thiết kế/PR triển khai), `Verification Method & Test Case ID`, `Execution Status & Evidence Link` (Pass/Fail/Pending/Waived), và `Owner`. Nhờ lọc các hàng trống ở cột thiết kế hoặc kiểm thử, đội ngũ lập tức phát hiện yêu cầu bị bỏ sót (coverage gaps)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị quản lý phiên bản, nguồn gốc và lịch sử thay đổi của yêu cầu bảo mật trong suốt vòng đời sản phẩm ra sao?"
+        knowledge: "Quản lý bộ yêu cầu bảo mật dưới dạng 'Requirements-as-Code' (Markdown/YAML có cấu trúc lưu trong Git cùng mã nguồn hoặc kho kiến trúc) để mọi chỉnh sửa đều có commit history, người phê duyệt (Pull Request review), số phiên bản ngữ nghĩa (semantic versioning) và ghi chú lý do thay đổi. Việc gắn nguồn gốc (provenance) giúp khi kiểm toán hoặc điều tra sự cố có thể biết chính xác yêu cầu đó xuất hiện từ bản phát hành nào và vì sao bị sửa đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi kiến trúc hoặc mô hình đe dọa thay đổi, anh/chị xác định yêu cầu nào cần bổ sung, sửa hoặc đánh giá lại như thế nào?"
+        knowledge: "Thiết lập điều kiện kích hoạt đánh giá tác động (change-triggered impact analysis): bất kỳ thay đổi nào làm biến đổi ranh giới tin cậy (thêm API công khai mới, tích hợp đối tác mới, lưu thêm loại dữ liệu nhạy cảm mới, đổi luồng xác thực hoặc mô hình triển khai) đều phải cập nhật lại threat model và truy vấn qua ma trận truy vết để xác định các yêu cầu bị ảnh hưởng, bổ sung yêu cầu mới hoặc kiểm chứng lại các giả định trước đây còn đúng hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Tiêu chí chấp nhận và kiểm chứng yêu cầu bảo mật"
+    questions:
+      - index: 0
+        question: "Anh/chị thiết kế tiêu chí chấp nhận cho một yêu cầu bảo mật sao cho kết quả kiểm thử có thể đưa ra kết luận pass hoặc fail rõ ràng ra sao?"
+        knowledge: "Tiêu chí chấp nhận (Acceptance Criteria) phải được viết dưới dạng điều kiện nhị phân rõ ràng (pass/fail) không phụ thuộc cảm tính người kiểm thử: nêu rõ tiền điều kiện (preconditions), đầu vào/hành động cụ thể, và kết quả quan sát được bắt buộc ở cả phản hồi API, trạng thái dữ liệu lẫn bản ghi audit log. Ví dụ thay vì 'kiểm tra phân quyền chặt chẽ', quy định rõ 'khi User A gọi GET `/orders/{id_cua_B}` với token hợp lệ của A, hệ thống phải trả HTTP 403/404, không trả dữ liệu đơn hàng của B và ghi sự kiện từ chối truy cập vào audit log'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào xây dựng test case dương tính, âm tính và misuse case để kiểm chứng yêu cầu bảo mật?"
+        knowledge: "Một yêu cầu bảo mật đầy đủ phải được kiểm chứng bởi cả ba loại kịch bản: (1) Positive test case xác nhận luồng hợp lệ không bị kiểm soát bảo mật làm hỏng; (2) Negative test case xác minh hệ thống từ chối đúng dữ liệu sai, token hết hạn, thiếu quyền hoặc vượt giới hạn; và (3) Misuse/Abuse case mô phỏng tư duy kẻ tấn công cố tình lách quy trình nghiệp vụ (race condition, BOLA, parameter tampering, bypass bước xác thực) để chứng minh hệ thống đứng vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị chọn mức kiểm thử phù hợp ở cấp thành phần, tích hợp, hệ thống và vận hành cho từng loại yêu cầu như thế nào?"
+        knowledge: "Áp dụng kim tự tháp kiểm thử bảo mật theo bản chất yêu cầu: cấp đơn vị/thành phần (unit/component test) kiểm tra logic xác thực schema, hàm mã hóa, policy rule cô lập; cấp tích hợp (integration test) kiểm chứng luồng OIDC/mTLS, kết nối KMS, phân quyền API + DB; cấp hệ thống (E2E/DAST/pentest) kiểm tra ranh giới trình duyệt/proxy, rate limiting và chuỗi tấn công đa bước; còn cấp vận hành (chaos/GameDay/compliance scan) kiểm tra cấu hình hạ tầng, logging SIEM và khôi phục backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những phương pháp nào giúp kiểm tra yêu cầu bảo mật trong điều kiện tải cao, lỗi phụ thuộc hoặc mất kết nối?"
+        knowledge: "Sử dụng kỹ thuật fault injection / chaos engineering và stress testing có mục tiêu bảo mật: giả lập mất kết nối tới IdP/KMS/Redis session store để xác nhận hệ thống hành xử fail-closed theo đúng đặc tả (không tự mở bypass quyền khi cache trống); chạy kiểm thử đồng thời cao (concurrency/race condition test) vào luồng rút tiền/đổi refresh token/cấp quyền để phát hiện lỗi TOCTOU; và kiểm thử tải trên endpoint có rate limiting để xác minh lớp bảo vệ không bị sập trước khi chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xử lý yêu cầu không thể kiểm thử trực tiếp bằng cách xác định bằng chứng thay thế và giới hạn kết luận ra sao?"
+        knowledge: "Một số yêu cầu mang tính quy trình, vật lý hoặc phụ thuộc nhà cung cấp (như quy trình HSM bên trong cloud vendor, thời gian lưu trữ backup 5 năm, quy trình ứng phó sự cố) không thể chạy test tự động trực tiếp trong CI. Cần chỉ định phương pháp xác minh thay thế (Inspection/Review cấu hình IaC, Audit báo cáo SOC 2/ISO của bên thứ ba, hoặc Diễn tập tabletop/GameDay) và ghi rõ phạm vi giới hạn của kết luận kiểm chứng đó trong ma trận truy vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào bảo đảm môi trường và dữ liệu kiểm thử phản ánh đủ điều kiện rủi ro mà không làm lộ dữ liệu thật?"
+        knowledge: "Môi trường staging/security-test phải tái hiện sát cấu hình kiến trúc bảo mật của production (bật TLS, gateway, WAF/rate-limit, RBAC/IAM, phân tách tenant) chứ không tắt hết bảo vệ cho tiện test. Tuyệt đối không copy dữ liệu production thô sang môi trường test; thay vào đó dùng dữ liệu tổng hợp (synthetic data) hoặc dữ liệu đã ẩn danh/tokenization có cấu trúc đa tenant, edge-case ký tự đặc biệt và khối lượng đủ lớn, đồng thời dùng bộ credential/khóa hoàn toàn riêng biệt với production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị xác định mức coverage của yêu cầu bảo mật và cách xử lý yêu cầu chưa có bằng chứng kiểm chứng như thế nào?"
+        knowledge: "Đo coverage yêu cầu bảo mật theo tỷ lệ % yêu cầu P0/P1/P2 đã được ánh xạ tới ít nhất một kiểm chứng thực thi gần nhất đạt trạng thái Pass (không chỉ tính tỷ lệ đã viết test mà tính tỷ lệ có bằng chứng hợp lệ). Yêu cầu P0/P1 chưa có bằng chứng kiểm chứng phải được xem là hạng mục chưa hoàn tất (blocking release gate) cho tới khi bổ sung test/bằng chứng thành công hoặc có quyết định ngoại lệ phê duyệt chính thức kèm biện pháp bù trừ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những điều kiện nào cần đáp ứng trước khi một yêu cầu bảo mật được xem là hoàn tất và có thể đưa vào vận hành?"
+        knowledge: "Định nghĩa tiêu chí hoàn tất (Security Definition of Done) rõ ràng: (1) Thiết kế và mã nguồn đã triển khai đầy đủ kiểm soát theo yêu cầu và qua peer/security review; (2) Mọi test case dương tính, âm tính và misuse case liên kết đều chạy Pass trên cấu hình gần production; (3) Quét tự động (SAST/SCA/IaC/secrets) không còn phát hiện vi phạm liên quan; (4) Logging/alerting và runbook vận hành cho kiểm soát đó đã sẵn sàng; và (5) Ma trận truy vết đã cập nhật đủ bằng chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Quản trị ngoại lệ, tích hợp SDLC và cải tiến liên tục"
+    questions:
+      - index: 0
+        question: "Anh/chị xử lý ngoại lệ khi một yêu cầu không thể đáp ứng đúng hạn bằng cách đặt biện pháp bù trừ, owner và ngày hết hạn ra sao?"
+        knowledge: "Mọi ngoại lệ (security exception / waiver) phải được quản lý theo quy trình chính thức chứ không bỏ qua âm thầm: yêu cầu ghi rõ định danh yêu cầu bị trì hoãn, phạm vi và lý do kỹ thuật/nghiệp vụ, mức rủi ro tồn dư, biện pháp kiểm soát bù trừ (compensating controls) đang áp dụng để hạ rủi ro trong thời gian chờ, cá nhân chịu trách nhiệm khắc phục (Risk Owner), người có thẩm quyền phê duyệt độc lập, và ngày hết hạn cứng (time-bound, ví dụ 30–90 ngày) kèm nhắc lịch tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để đánh giá lại quyết định chấp nhận rủi ro khi bằng chứng mới hoặc bối cảnh khai thác thay đổi?"
+        knowledge: "Quyết định chấp nhận rủi ro hay ngoại lệ chỉ hợp lệ tại thời điểm phê duyệt dựa trên giả định lúc đó. Phải thiết lập các sự kiện kích hoạt rà soát lại trước hạn: xuất hiện lỗ hổng đang bị khai thác thực tế (KEV/zero-day) làm tăng khả năng tấn công, tăng mức độ nhạy cảm dữ liệu hoặc mở rộng hệ thống ra Internet công cộng, biện pháp bù trừ ngừng hiệu lực, hoặc xảy ra sự cố liên quan. Khi bối cảnh thay đổi vượt khẩu vị rủi ro, quyết định cũ tự động mất hiệu lực và phải khắc phục khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị tích hợp security requirements vào refinement, thiết kế, phát triển, review và release gate như thế nào?"
+        knowledge: "Nhúng yêu cầu bảo mật xuyên suốt SDLC (Security by Design): ở bước refinement, gắn thẻ security stories và acceptance criteria trực tiếp vào backlog nghiệp vụ (không tách thành ticket rời dễ bị cắt bỏ); ở bước thiết kế, kiểm tra khớp threat model và ADR; ở bước phát triển & review, dùng security checklist và kiểm tra tự động trong PR; và ở release gate, yêu cầu 100% yêu cầu trọng yếu đạt Pass hoặc có ngoại lệ hợp lệ trước khi phát hành production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những chỉ số nào giúp đánh giá chất lượng yêu cầu bảo mật, mức độ truy vết và tỷ lệ kiểm chứng thành công theo thời gian?"
+        knowledge: "Đo lường hiệu quả chương trình security requirements bằng các chỉ số định lượng theo thời gian: `Traceability Coverage` (% tính năng/tài sản trọng yếu có yêu cầu bảo mật liên kết tới risk và test), `Verification Pass Rate` (% yêu cầu được kiểm chứng thành công trước release), tỷ lệ `Requirement Ambiguity / Rework` (số yêu cầu phải sửa lại do mơ hồ lúc dev/test), số lượng và tuổi thọ trung bình của `Active Exceptions` (ngoại lệ quá hạn), và số lỗi bảo mật lọt qua khâu yêu cầu (requirements-gap defects) phát hiện ở pentest hoặc production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị sử dụng incident, penetration test và phản hồi vận hành để cải thiện bộ yêu cầu bảo mật cho các phiên bản tiếp theo như thế nào?"
+        knowledge: "Xây dựng vòng phản hồi khép kín (continuous feedback loop): sau mỗi sự cố bảo mật, bug bounty hoặc đợt penetration test, thực hiện phân tích nguyên nhân gốc (Postmortem/RCA) để trả lời câu hỏi 'lỗ hổng này xảy ra do thiếu yêu cầu, do yêu cầu viết mơ hồ, hay do thiếu test case kiểm chứng?'. Từ đó cập nhật lại thư viện mẫu yêu cầu (security requirements catalog), bổ sung regression misuse case vào bộ kiểm thử tự động và cập nhật lại tiêu chí review cho các dự án kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []

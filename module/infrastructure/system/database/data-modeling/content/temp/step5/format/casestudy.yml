@@ -1,0 +1,484 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Đa tổ chức, phân quyền và phiên bản học vụ"
+    cases:
+      - index: 0
+        situation: "Một nền tảng học trực tuyến phục vụ nhiều doanh nghiệp cần quản lý người học thuộc nhiều tổ chức, vai trò khác nhau theo từng tổ chức và quyền xem dữ liệu tách biệt; nhóm phát triển phải thiết kế thực thể, khóa và ràng buộc để tránh lộ dữ liệu giữa các khách hàng."
+        resolve: "Tách riêng thực thể `User`, `Organization` (tenant) và bảng trung gian `Membership(tenant_id, user_id, role_id)` với ràng buộc duy nhất `(tenant_id, user_id)`. Đưa `tenant_id` vào mọi bảng dữ liệu nghiệp vụ (khóa học, bài nộp, điểm số) và dùng khóa ngoại ghép `(tenant_id, entity_id)` để ngăn tham chiếu chéo giữa các tổ chức; kết hợp Row-Level Security (RLS) theo `tenant_id` phiên làm việc và composite index dẫn đầu bằng `tenant_id`. Cách này phù hợp mô hình shared-schema giúp cô lập logic chặt chẽ mà vẫn dễ tiến hóa; nếu có khách hàng yêu cầu cô lập vật lý riêng mới tách schema hoặc database riêng."
+        knowledge: "Thiết kế đa tổ chức (multi-tenancy) theo mô hình shared-database/shared-schema dựa trên khóa phân biệt `tenant_id` (tenant discriminator), khóa ngoại ghép (composite foreign key) bảo toàn toàn vẹn tham chiếu trong phạm vi từng tenant, bảng giao thoa (junction table) biểu diễn quan hệ nhiều-nhiều có thuộc tính vai trò, và cơ chế Row-Level Security (RLS) thực thi kiểm soát truy cập ở tầng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trường đại học cho phép mỗi môn học thay đổi đề cương và điều kiện tiên quyết theo học kỳ, trong khi bảng điểm cũ phải phản ánh đúng quy định tại thời điểm sinh viên đăng ký; cần mô hình hóa phiên bản môn học và lịch sử ghi danh."
+        resolve: "Tách khái niệm `Course` (mã môn bất biến) khỏi `CourseVersion(course_version_id, course_id, term_id, syllabus, credits)` và bảng `CoursePrerequisite(course_version_id, required_course_id, rule_type)`. Bảng `Enrollment` và `TranscriptItem` trỏ trực tiếp tới `course_version_id` (kèm ảnh chụp số tín chỉ và thang điểm tại thời điểm ghi danh) thay vì trỏ về `Course` hiện hành. Áp dụng khi quy chế đào tạo thay đổi theo kỳ và cần truy xuất đúng tiêu chuẩn xét tốt nghiệp của khóa cũ; nếu chỉ sửa lỗi chính tả không ảnh hưởng học vụ mới cho phép cập nhật tại chỗ."
+        knowledge: "Nguyên lý tách thực thể định danh bất biến (invariant identity) khỏi thực thể phiên bản theo thời gian (versioned entity), ràng buộc bất biến lịch sử (historical immutability) trong ghi danh và bảng điểm, cùng mô hình hóa đồ thị có hướng không chu trình (DAG) cho điều kiện tiên quyết theo từng phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống thi trực tuyến cho phép giảng viên sửa câu hỏi sau khi đề đã phát hành, nhưng điểm và bài làm của thí sinh phải đối chiếu được với nội dung họ thực sự nhìn thấy; cần xác định ranh giới giữa ngân hàng câu hỏi, phiên bản đề và lượt thi."
+        resolve: "Phân tách ba tầng: `QuestionBank` (ngân hàng gốc có thể chỉnh sửa để sinh bản ghi `QuestionVersion` bất biến mới), `ExamPaperVersion(paper_version_id, question_version_id, display_order, max_score)` đóng băng cấu trúc đề khi phát hành, và `ExamAttempt` / `AttemptAnswer` gắn chặt với `paper_version_id` và `question_version_id`. Ngoài ra lưu ảnh chụp hiển thị hoặc thứ tự xáo trộn đáp án của từng lượt thi để bảo chứng bằng chứng chấm điểm. Cách này bắt buộc khi có phúc khảo hoặc kiểm toán thi cử; chi phí lưu trữ tăng nhẹ do không ghi đè phiên bản cũ."
+        knowledge: "Mô hình phân tách kho mẫu (template/catalog) và bản phát hành bất biến (immutable published snapshot), phiên bản hóa nội dung theo hướng chỉ thêm (append-only versioning) và khóa ngoại trỏ về phiên bản cụ thể nhằm bảo đảm tính tái lập (reproducibility) của kết quả đánh giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thương mại điện tử, tồn kho và đối soát đơn hàng"
+    cases:
+      - index: 0
+        situation: "Trang thương mại điện tử bán áo theo màu, cỡ và chất liệu, mỗi biến thể có mã hàng, giá và tồn kho riêng, còn thuộc tính sản phẩm thay đổi theo ngành hàng; đội sản phẩm cần chọn cấu trúc dữ liệu vừa kiểm soát tính duy nhất vừa hỗ trợ lọc tìm kiếm."
+        resolve: "Dùng mô hình lõi quan hệ gồm `Product` (thông tin chung, ngành hàng) và `ProductVariant(variant_id, product_id, sku, price, stock_qty)` với ràng buộc `UNIQUE(sku)` và khóa duy nhất trên tổ hợp thuộc tính biến thể cốt lõi. Với thuộc tính mô tả đa dạng theo ngành hàng, lưu cột `JSONB` (kèm kiểm tra JSON Schema theo danh mục và GIN index cho lọc) hoặc tách cột/bảng chuẩn cho các trường lọc phổ biến (màu, cỡ) thay vì EAV thuần túy gây join phức tạp. Phù hợp khi danh mục mở rộng liên tục; cần chuẩn hóa các thuộc tính tạo SKU để ngăn trùng biến thể."
+        knowledge: "Thiết kế Product-Variant (tách SPU và SKU), đánh đổi giữa mô hình quan hệ chuẩn hóa, EAV (Entity-Attribute-Value) và mô hình lai Relational + JSONB (hybrid schema), cùng ràng buộc duy nhất tổ hợp (composite unique constraint) và chiến lược chỉ mục cho truy vấn lọc đa chiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sàn giao dịch có nhiều nhà bán cùng chào một sản phẩm với giá, thời hạn giao và chính sách hoàn trả khác nhau; báo cáo doanh thu phải tách giá niêm yết, giá bán thực tế, phí nền tảng và phần thanh toán cho từng nhà bán."
+        resolve: "Tách `CatalogProduct` (sản phẩm chuẩn hóa của sàn) khỏi `SellerOffer(offer_id, product_id, seller_id, list_price, shipping_sla, return_policy_id)` để nhiều nhà bán gắn vào cùng sản phẩm. Khi đặt hàng, `OrderItem` chụp lại `offer_id`, `list_price`, `sale_price`, chiết khấu và tỷ lệ phí sàn tại thời điểm mua; tách bảng `SellerSettlementLine` ghi nhận doanh thu gộp, phí nền tảng, trợ giá và phần thực trả cho nhà bán. Phù hợp với mô hình marketplace nhiều bên; tránh tính lại báo cáo tài chính từ bảng `SellerOffer` vốn biến động theo ngày."
+        knowledge: "Mô hình hóa thực thể chào bán (listing/offer separation) tách khỏi danh mục chuẩn (canonical catalog), lưu ảnh chụp giá trị giao dịch (transaction-time snapshot) và tách dòng đối soát tài chính đa bên (multi-party settlement decomposition) trong bảng sự kiện đơn hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Chuỗi bán lẻ luân chuyển hàng giữa cửa hàng và kho trung tâm, có trường hợp chuyển một phần, thất lạc hoặc kiểm kê điều chỉnh; cần mô hình hóa số dư tồn kho và lịch sử biến động để điều tra chênh lệch tại bất kỳ thời điểm nào."
+        resolve: "Thiết kế sổ cái biến động tồn kho bất biến `InventoryMovement(movement_id, sku_id, location_id, qty_delta, movement_type, ref_doc_type, ref_doc_id, occurred_at)` ghi mọi nghiệp vụ nhập, xuất, hàng đang đi đường (`in_transit`), thất lạc và phiếu điều chỉnh kiểm kê. Bảng `InventoryBalance(sku_id, location_id, on_hand, reserved, in_transit)` chỉ đóng vai trò số dư tổng hợp được cập nhật nguyên tử theo giao dịch, kết hợp chụp số dư định kỳ theo ngày nếu lịch sử dài. Cách này bảo đảm tái tạo số dư tại bất kỳ thời điểm nào để truy vết thất thoát; đánh đổi là cần quản lý khóa cập nhật khi trừ tồn đồng thời."
+        knowledge: "Mô hình sổ cái tồn kho chỉ thêm (append-only inventory ledger), phân biệt trạng thái vật lý (on-hand, in-transit, damaged) với số lượng giữ chỗ (reserved), và kỹ thuật bảng tổng hợp số dư kèm ảnh chụp định kỳ (periodic snapshot) phục vụ truy vấn điểm thời gian (point-in-time reconstruction)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Website bán hàng cho phép một đơn được giao nhiều đợt, trả lại một phần và hoàn tiền vào nhiều phương thức thanh toán; thiết kế quan hệ giữa đơn, dòng hàng, kiện giao, yêu cầu trả và giao dịch hoàn tiền phải giữ được đối soát."
+        resolve: "Tách rõ đồ thị chứng từ: `Order` -> `OrderLine` (số lượng đặt) -> `Shipment` / `ShipmentItem` (liên kết `order_line_id`, số lượng thực giao từng đợt) -> `ReturnRequest` / `ReturnItem` (liên kết `shipment_item_id`, không vượt số lượng đã giao) -> `Refund` / `RefundAllocation` (phân bổ về từng `PaymentTransaction` gốc). Thiết lập ràng buộc kiểm tra tổng số lượng giao/trả theo `order_line_id` và tổng tiền hoàn theo từng giao dịch thanh toán ban đầu. Cần thiết khi vận hành đa kho hoặc đa phương thức thanh toán để ngăn hoàn tiền vượt mức hoặc mất dấu từng kiện."
+        knowledge: "Chuẩn hóa chuỗi chứng từ nghiệp vụ tách rời (decoupled fulfillment, return & payment graphs), bảng phân bổ nhiều-nhiều (allocation bridge table) giữa hoàn tiền và thanh toán gốc, cùng bất biến đối soát số lượng và giá trị tiền tệ (reconciliation invariants)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Sổ cái tài chính, thuê bao định kỳ và khoản vay"
+    cases:
+      - index: 0
+        situation: "Ví điện tử ghi nhận nạp tiền, chuyển tiền, phí và giao dịch đảo chiều, trong khi khách hàng yêu cầu xem số dư tức thời và kiểm toán viên cần lần theo từng biến động; nhóm dữ liệu phải xác định mô hình sổ cái, khóa tham chiếu và tính bất biến của lịch sử."
+        resolve: "Áp dụng mô hình kế toán ghi sổ kép với `Account`, `JournalEntry(entry_id, idempotency_key, entry_type, ref_entry_id, created_at)` bất biến và `LedgerLine(line_id, entry_id, account_id, direction, amount)` bảo đảm tổng Nợ bằng tổng Có trong cùng một giao dịch. Giao dịch đảo chiều tạo `JournalEntry` mới tham chiếu `ref_entry_id` thay vì sửa hay xóa dòng cũ; đồng thời duy trì `AccountBalance` cập nhật trong cùng transaction (khóa hàng theo thứ tự `account_id` để tránh deadlock) nhằm đọc số dư tức thời. Phù hợp hệ thống tài chính cần kiểm toán tuyệt đối; cần đánh index theo `(account_id, created_at)` và khóa duy nhất trên `idempotency_key`."
+        knowledge: "Nguyên lý sổ cái ghi sổ kép bất biến (immutable double-entry ledger), giao dịch bù trừ/đảo chiều (compensating entry) thay cho cập nhật tại chỗ, khóa chống trùng lặp (idempotency key), và mẫu vật liệu hóa số dư (materialized balance) bảo đảm nhất quán giao dịch ACID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ phần mềm thu phí theo tháng, cho phép nâng gói giữa kỳ, dùng thử, tạm ngừng và áp mã ưu đãi; cần biểu diễn các khoảng hiệu lực, chu kỳ hóa đơn và thay đổi gói để truy vấn quyền sử dụng tại một ngày bất kỳ."
+        resolve: "Tách `Subscription` (hợp đồng thuê bao) khỏi chuỗi đoạn hiệu lực không chồng lấn `SubscriptionSegment(segment_id, subscription_id, plan_id, status, valid_from, valid_to)` và bảng `SubscriptionDiscount(subscription_id, coupon_id, valid_from, valid_to)`. Dùng khoảng thời gian nửa mở `[valid_from, valid_to)` kèm ràng buộc loại trừ chồng lấn (`EXCLUDE USING gist`) trên `(subscription_id, valid_range)` để xác định duy nhất gói và trạng thái tại bất kỳ ngày nào; riêng `Invoice` và `InvoiceLine` lưu kỳ tính cước và phần tính theo tỷ lệ (proration) đã chốt. Thích hợp khi chính sách nâng/hạ gói phức tạp và cần kiểm chứng quyền dùng quá khứ."
+        knowledge: "Mô hình hóa dữ liệu theo dòng thời gian hiệu lực (valid-time temporal modeling), khoảng nửa mở `[start, end)` tránh khe hở hay trùng biên, ràng buộc loại trừ khoảng (range exclusion constraint), và tách biệt trạng thái quyền sử dụng (entitlement) với chứng từ tính cước theo tỷ lệ (proration billing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Công ty cho vay tiêu dùng quản lý một khoản vay với lịch trả góp, trả sớm, trễ hạn và cơ cấu lại nợ; dữ liệu phải lưu được lịch nghĩa vụ gốc, các lần điều chỉnh và khoản thanh toán thực nhận mà không mất lịch sử."
+        resolve: "Tách ba thực thể độc lập theo thời gian: `LoanScheduleVersion(schedule_id, loan_id, version_no, reason, effective_from)` cùng `InstallmentObligation` (nghĩa vụ gốc hoặc sau mỗi lần cơ cấu nợ, giữ nguyên phiên bản cũ), `LoanAdjustment` (phí phạt trễ hạn, miễn giảm lãi), và `LoanPayment` + `PaymentAllocation(payment_id, installment_id, principal_paid, interest_paid, fee_paid)`. Không ghi đè lịch trả nợ ban đầu khi trả sớm hay cơ cấu nợ, mà tạo phiên bản lịch mới kế thừa dư nợ còn lại. Cách làm này bắt buộc trong tín dụng để giải trình cách tính gốc/lãi và đáp ứng kiểm toán."
+        knowledge: "Phân tách nghĩa vụ hợp đồng theo phiên bản (versioned obligation schedule), bảng phân bổ thanh toán (payment waterfall allocation) tới từng kỳ hạn và thành phần gốc/lãi/phí, cùng nguyên tắc bất biến lịch sử (non-destructive history) trong mô hình hóa tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Hồ sơ y tế, lịch khám và kê đơn thuốc"
+    cases:
+      - index: 0
+        situation: "Hai chi nhánh bệnh viện tạo hồ sơ khác nhau cho cùng một bệnh nhân và có thể phát hiện trùng sau nhiều năm điều trị; thiết kế định danh bệnh nhân cần hỗ trợ hợp nhất có kiểm soát nhưng vẫn giữ dấu vết các hồ sơ và chỉ định ban đầu."
+        resolve: "Duy trì `PatientRecord` (hồ sơ cục bộ tại từng chi nhánh, giữ nguyên khóa gốc gắn với các lần khám/chỉ định cũ) và tách thực thể định danh tổng thể `MasterPatient(master_patient_id, status)` qua bảng ánh xạ có lịch sử `PatientMergeLink(source_record_id, target_master_id, merged_at, merged_by, unmerged_at, merge_reason)`. Mọi chỉ định y khoa vẫn giữ `source_record_id` ban đầu nhưng truy vấn lâm sàng hợp nhất thông qua `target_master_id` đang hiệu lực, cho phép tách lại (unmerge) nếu hợp nhất nhầm. Phù hợp mạng lưới đa cơ sở y tế yêu cầu vết kiểm toán tuyệt đối."
+        knowledge: "Mẫu định danh chủ (Master Patient Index - MPI / golden record), mô hình survivorship & link-table cho phép hợp nhất và hoàn tác (reversible merge), và bảo toàn khóa ngoại bất biến về hồ sơ nguồn nhằm đáp ứng truy vết pháp lý y tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Chuỗi phòng khám xếp lịch bác sĩ, phòng khám và thiết bị dùng chung, trong đó một lịch hẹn có thể đổi giờ hoặc bị hủy sát giờ; nhóm phát triển phải bảo đảm không chồng chéo tài nguyên và ghi nhận lịch sử thay đổi."
+        resolve: "Mô hình hóa `Appointment(appointment_id, patient_id, current_status)` và bảng phân bổ tài nguyên `ResourceBooking(booking_id, appointment_id, resource_type, resource_id, time_range, active_flag)` tách riêng cho bác sĩ, phòng và thiết bị. Áp dụng ràng buộc loại trừ `EXCLUDE USING gist` trên `(resource_id, time_range) WHERE (active_flag = true)` để CSDL ngăn trực tiếp trùng lịch ở mức vật lý; đồng thời lưu bảng `AppointmentEvent` ghi mọi lần đổi giờ, hủy hoặc vắng mặt. Áp dụng khi cần bảo đảm không xung đột tài nguyên dưới tải đặt lịch đồng thời cao."
+        knowledge: "Mô hình hóa đặt chỗ đa tài nguyên (multi-resource scheduling), ràng buộc loại trừ khoảng thời gian có điều kiện (partial exclusion constraint), và tách trạng thái lịch hẹn hiện tại khỏi nhật ký sự kiện chuyển trạng thái (state transition audit log)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhà thuốc nhận đơn có nhiều thuốc với liều dùng và số lần cấp phát, một số thuốc được thay bằng biệt dược tương đương sau khi dược sĩ xác nhận; mô hình dữ liệu phải phân biệt chỉ định gốc, lựa chọn thay thế và lần xuất kho thực tế."
+        resolve: "Tách ba tầng rõ ràng: `Prescription` / `PrescriptionLine(rx_line_id, prescribed_molecule_id, dosage, prescribed_qty, refills_allowed)` giữ nguyên chỉ định của bác sĩ; `DispenseSubstitution(sub_id, rx_line_id, dispensed_product_id, reason_code, pharmacist_id, approved_at)` ghi nhận quyết định thay thế biệt dược; và `DispenseEvent` / `DispenseLotAllocation` ghi nhận từng lần cấp phát thực tế theo lô/hạn dùng. Ràng buộc tổng số lượng cấp phát qua các lần không vượt quá mức cho phép của `PrescriptionLine`. Thiết kế này bảo đảm an toàn dược lâm sàng và đối soát bảo hiểm y tế."
+        knowledge: "Phân tách ý định kê đơn (prescribed intent), quyết định thay thế lâm sàng (controlled substitution) và sự kiện thực thi xuất kho theo lô (lot-level fulfillment), bảo toàn nguồn gốc trách nhiệm giữa bác sĩ kê đơn và dược sĩ cấp phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đặt phòng, giữ chỗ đồng thời và quản lý thư viện"
+    cases:
+      - index: 0
+        situation: "Nền tảng đặt phòng khách sạn bán theo loại phòng nhưng chỉ xác định số phòng cụ thể khi khách nhận phòng, đồng thời áp dụng giá theo ngày và hạn chế đặt trùng; cần mô hình hóa tồn phòng, lịch giá và khoảng thời gian đặt."
+        resolve: "Tách hai cấp tồn kho: cấp `RoomType` dùng bảng `RoomTypeInventory(room_type_id, stay_date, total_rooms, booked_count)` và `RoomRatePlan(room_type_id, rate_plan_id, stay_date, price)` để kiểm tra chỗ trống và tính giá từng đêm theo ngày lưu trú (`ReservationNight`); cấp `PhysicalRoom` chỉ gán vào bảng `RoomAssignment(reservation_id, room_id, stay_range)` lúc check-in kèm ràng buộc không trùng khoảng thời gian trên `room_id`. Cách này cho phép linh hoạt tối ưu công suất phòng trước ngày khách đến mà vẫn ngăn bán quá công suất (`booked_count <= total_rooms`)."
+        knowledge: "Mô hình hóa tồn kho phân cấp theo loại hình và thực thể vật lý (pooled-type vs. assigned-unit inventory), bảng lịch theo ngày (daily inventory/rate bucket) kết hợp khoảng thời gian lưu trú, và kiểm soát nhất quán hạn mức đặt chỗ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống bán vé hòa nhạc nhận hàng nghìn lượt chọn cùng một ghế trong vài giây, vé có thể giữ chỗ tạm thời rồi hết hạn; cần xác định khóa duy nhất và trạng thái đặt chỗ để ngăn bán trùng mà vẫn theo dõi giao dịch thất bại."
+        resolve: "Với trạng thái ghế của từng suất diễn `EventSeat(event_id, seat_id, status)`, dùng cơ chế giữ chỗ có thời hạn `SeatHold(hold_id, event_id, seat_id, user_id, expires_at, status)` kèm partial unique index trên `(event_id, seat_id) WHERE status IN ('HELD', 'SOLD')` (kết hợp kiểm tra `expires_at` hoặc tác vụ giải phóng giữ chỗ quá hạn). Các lượt thử thất bại do tranh chấp hay hết hạn được ghi riêng vào bảng nhật ký `BookingAttemptLog` không khóa cạnh tranh với ghế. Giải pháp giúp ngăn tuyệt đối bán trùng trong mili-giây mà vẫn thu thập đủ dữ liệu phân tích nghẽn giao dịch."
+        knowledge: "Chỉ mục duy nhất có điều kiện (partial unique index) để thực thi tính duy nhất theo trạng thái hoạt động, mẫu giữ chỗ có thời hạn (TTL reservation/lease pattern), và tách dữ liệu tranh chấp nóng (hot contention state) khỏi bảng sự kiện thất bại chỉ ghi thêm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thư viện thành phố có nhiều bản in của cùng một đầu sách, lịch sử mượn trả, hàng đợi giữ sách và phí quá hạn; thiết kế phải phân biệt tác phẩm, ấn bản, bản sao vật lý và quyền mượn của từng độc giả."
+        resolve: "Phân tách chuẩn ba tầng FRBR: `Work` (tác phẩm trừu tượng) -> `Edition` (ấn bản theo ISBN, nhà xuất bản, ngôn ngữ) -> `PhysicalCopy(copy_id, edition_id, barcode, condition, status)` (từng quyển vật lý). `Loan` gắn với `copy_id` cụ thể và kiểm tra `UNIQUE(copy_id) WHERE returned_at IS NULL`; `HoldRequest` gắn với `Work` hoặc `Edition` kèm thứ tự hàng đợi FIFO và hạn giữ; `FineLedger` tính phí phát sinh gắn với `loan_id` để bảo đảm minh bạch lịch sử thu/miễn phí. Cách này giải quyết triệt để việc đặt giữ theo đầu sách trong khi quản lý hư hỏng/mất theo từng bản sao."
+        knowledge: "Mô hình phân tầng thực thể thư mục (Work-Edition-Item / FRBR separation), chỉ mục duy nhất bán phần cho trạng thái đang mượn (active loan uniqueness), hàng đợi ưu tiên theo thời gian (FIFO hold queue) và sổ cái phí phạt tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Sự kiện vận hành, đơn vị đo và chuỗi thời gian"
+    cases:
+      - index: 0
+        situation: "Đơn vị chuyển phát nhận sự kiện quét mã từ nhiều kho theo thứ tự đến không ổn định, có bản tin trùng hoặc đến muộn; khách hàng muốn xem trạng thái hiện tại nhưng bộ phận vận hành cần tra toàn bộ hành trình gói hàng."
+        resolve: "Lưu toàn bộ bản tin vào bảng sự kiện bất biến `TrackingEvent(event_id, tracking_no, source_system, source_event_id, event_time, ingested_at, event_type, facility_id)` với ràng buộc `UNIQUE(source_system, source_event_id)` để khử trùng lặp. Tách bảng `ShipmentCurrentState(tracking_no, current_status, last_event_time, last_event_id)` chỉ cập nhật có điều kiện khi sự kiện mới có `(event_time, state_priority)` lớn hơn mốc hiện tại, tránh sự kiện đến muộn ghi đè lùi trạng thái. Phù hợp hệ thống logistics phân tán cần cả đọc nhanh lẫn truy vết hành trình đầy đủ."
+        knowledge: "Kiến trúc kết hợp nhật ký sự kiện bất biến (immutable event log) và hình chiếu trạng thái hiện tại (current-state projection), khóa chống trùng đầu vào (idempotent ingestion), và xử lý sự kiện đến trễ/lệch thứ tự (out-of-order event handling theo event-time vs. processing-time)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng giao đồ ăn ghép một đơn với nhiều tài xế qua các lần nhận rồi hủy, đồng thời tính thời gian giao dựa trên vị trí và ca làm việc; nhóm dữ liệu cần thể hiện lịch sử phân công và truy vấn tài xế phù hợp theo khu vực."
+        resolve: "Tách `DeliveryOrder` khỏi lịch sử điều phối `DispatchAssignment(assignment_id, order_id, driver_id, offered_at, accepted_at, canceled_at, status)` với `UNIQUE(order_id) WHERE status IN ('OFFERED', 'ACCEPTED', 'PICKED_UP')` bảo đảm mỗi thời điểm đơn chỉ gắn một tài xế hiệu lực. Lưu riêng bảng `DriverShift(shift_id, driver_id, zone_id, shift_range, vehicle_type)` và bảng vị trí tức thời `DriverLiveLocation(driver_id, geom_point, updated_at)` đánh chỉ mục không gian (GiST/geohash) tách khỏi lịch sử tọa độ thô. Mô hình này giúp truy vấn tìm tài xế khả dụng cực nhanh mà không mất lịch sử từ chối/hủy đơn."
+        knowledge: "Tách trạng thái nóng vị trí thời gian thực (hot spatial state) khỏi chuỗi lịch sử di chuyển (cold telemetry), chỉ mục không gian/lưới địa lý (spatial index / geohashing) kết hợp cửa sổ ca làm việc, và lịch sử phân công (assignment history) với ràng buộc duy nhất trạng thái hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống nhà hàng cho phép khách thêm hoặc bớt nguyên liệu, chọn nhiều món kèm và áp giá combo theo từng thời điểm; phiếu bếp và hóa đơn phải phản ánh đúng lựa chọn khi khách đặt dù thực đơn đã được cập nhật."
+        resolve: "Xây dựng danh mục cấu hình động gồm `MenuItem`, `ModifierGroup`, `ModifierOption` và `ComboRule` có hiệu lực theo khung giờ; nhưng khi khách đặt, `OrderItem` và `OrderItemModifier` phải lưu cả khóa tham chiếu lẫn ảnh chụp tại thời điểm đặt (`item_name_snapshot`, `unit_price_snapshot`, `modifier_action` ADD/REMOVE, `delta_price_snapshot`). Phiếu bếp (`KitchenTicket`) và hóa đơn đọc trực tiếp từ cấu trúc dòng đơn hàng đã đóng băng này, hoàn toàn độc lập với chỉnh sửa thực đơn sau đó. Áp dụng cho mọi hệ thống POS/F&B có giá và công thức biến động."
+        knowledge: "Mô hình cấu hình sản phẩm kèm tùy biến phân cấp (configurable item & modifier tree) kết hợp đóng băng dữ liệu giao dịch (order-time snapshot denormalization) để bảo toàn tính bất biến của chứng từ bếp và kế toán trước thay đổi danh mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhà máy có hàng chục nghìn cảm biến gửi số đo mỗi giây, dữ liệu cần lưu nhiều năm nhưng truy vấn chủ yếu theo thiết bị và khoảng thời gian; nhóm kiến trúc phải chọn kiểu lưu trữ, phân vùng, chỉ mục và chính sách lưu trữ phù hợp."
+        resolve: "Chuyển sang lưu trữ hướng chuỗi thời gian (time-series database hoặc bảng quan hệ phân vùng theo thời gian kết hợp lưu trữ cột/nén khối), khóa chính hoặc cụm sắp xếp `(device_id, recorded_at)` tùy mẫu đọc từng thiết bị. Phân vùng bảng theo khoảng thời gian (time-range partitioning theo ngày/tuần) giúp xóa/lưu trữ lạnh partition cũ dễ dàng theo chính sách retention, đồng thời tạo bảng tổng hợp cuộn (downsampled rollups theo phút/giờ) cho truy vấn nhiều năm để tránh quét hàng tỷ bản ghi thô. Không dùng bảng đơn B-Tree không phân vùng vì phình chỉ mục sẽ làm nghẽn ghi."
+        knowledge: "Mô hình dữ liệu chuỗi thời gian (time-series modeling), phân vùng theo khoảng thời gian (time-range partitioning), chiến lược nén và làm mịn dữ liệu theo thời gian (downsampling / continuous aggregates), và đánh đổi giữa B-Tree theo `(device_id, time)` với BRIN/LSM-tree cho tải ghi cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Công ty điện lực nhận chỉ số đồng hồ từ thiết bị thông minh, sau đó đôi khi phải thay thế số đọc lỗi để tính lại hóa đơn; hệ thống phải phân biệt sự kiện đo ban đầu, phiên bản hiệu chỉnh và kết quả tính tiền đã phát hành."
+        resolve: "Áp dụng chuỗi phiên bản bất biến cho số đo: bảng `MeterReading(reading_id, meter_id, reading_at, ingested_at, value, origin_type, supersedes_reading_id, is_active)` luôn giữ nguyên bản đo gốc từ thiết bị và thêm bản ghi hiệu chỉnh mới trỏ về `supersedes_reading_id`. Bảng `BillingStatement` tham chiếu đích danh tập `reading_id` đã dùng tại kỳ chốt hóa đơn; khi có số đo sửa sai, hệ thống sinh chứng từ điều chỉnh bù trừ (`credit/debit note`) tham chiếu hóa đơn cũ thay vì ghi đè hóa đơn đã phát hành. Thiết yếu cho ngành tiện ích cần kiểm toán công tơ và hóa đơn tài chính."
+        knowledge: "Chuỗi phiên bản bất biến cho dữ liệu đo lường (superseding chain / correction lineage), phân biệt thời điểm đo với thời điểm ghi nhận hiệu chỉnh (bitemporal tracking), và nguyên tắc phát hành chứng từ điều chỉnh bù trừ (adjustment invoice) thay cho sửa lịch sử tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Mô hình tài liệu, dữ liệu trích xuất và đồ thị"
+    cases:
+      - index: 0
+        situation: "Tòa soạn đăng bài có cấu trúc linh hoạt gồm đoạn văn, ảnh, bảng, trích dẫn và nhiều ngôn ngữ, trong khi biên tập viên cần tra quan hệ tác giả, danh mục và quyền xuất bản; cần cân nhắc mô hình document và quan hệ khi nội dung thay đổi liên tục."
+        resolve: "Áp dụng mô hình lai: dùng các bảng quan hệ chuẩn hóa cho siêu dữ liệu có cấu trúc chặt và cần ràng buộc tham chiếu (`Article`, `ArticleTranslation`, `Author`, `ArticleAuthorRole`, `Category`, `PublicationRight`), còn phần thân bài gồm các khối đoạn văn, ảnh, bảng, trích dẫn lưu ở cột `body_blocks` dạng `JSONB` theo từng bản dịch kèm `schema_version`. Cách này giữ được toàn vẹn quyền tác giả và quy trình duyệt bài bằng SQL, đồng thời cho phép bổ sung loại block nội dung mới mà không phải thay đổi lược đồ cột liên tục."
+        knowledge: "Kiến trúc dữ liệu lai (hybrid relational-document modeling): dùng mô hình quan hệ cho thực thể có quan hệ nhiều-nhiều, phân quyền và toàn vẹn tham chiếu, dùng document schema có phiên bản cho nội dung bán cấu trúc có thứ tự (polymorphic content blocks)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng tuyển dụng tiếp nhận CV nhiều định dạng, trích xuất kỹ năng và kinh nghiệm với độ tin cậy khác nhau, còn ứng viên có thể sửa hồ sơ; cần mô hình hóa dữ liệu gốc, dữ liệu được trích xuất và lịch sử xác minh để không nhầm suy đoán thành sự thật."
+        resolve: "Tách thành ba lớp dữ liệu rõ rệt: `RawDocument` (file CV gốc và metadata tải lên), `ExtractedAssertion(assertion_id, doc_id, field_type, extracted_value, confidence_score, extractor_version, extracted_at)` lưu suy đoán của hệ thống trích xuất, và `VerifiedProfileItem(item_id, candidate_id, field_type, canonical_value, verification_status, source_assertion_id, verified_by)` biểu diễn hồ sơ chính thức. Khi ứng viên chỉnh sửa hoặc nhà tuyển dụng xác nhận, chỉ cập nhật lớp `VerifiedProfileItem` (kèm lịch sử xác minh) mà không xóa `ExtractedAssertion`, tránh trộn lẫn dữ liệu suy đoán với sự thật đã kiểm chứng."
+        knowledge: "Phân tầng dữ liệu theo độ tin cậy và nguồn gốc (data provenance & epistemic separation): tách dữ liệu thô (raw source), dữ liệu suy diễn kèm điểm tin cậy (probabilistic extraction) và hồ sơ chuẩn đã xác thực (curated/verified truth)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Mạng xã hội cần hiển thị danh sách người theo dõi, bạn chung và gợi ý kết nối trong mạng hàng triệu tài khoản; đội hệ thống phải đánh giá cách biểu diễn các cạnh quan hệ và chi phí truy vấn nhiều bước giữa mô hình quan hệ và đồ thị."
+        resolve: "Với mạng lưới truy vấn đa bước sâu (bạn của bạn, gợi ý bậc 2-3, đường đi ngắn nhất), dùng cơ sở dữ liệu đồ thị (property graph) hoặc lớp chỉ mục đồ thị chuyên dụng vì index-free adjacency cho độ phức tạp tỷ lệ với bậc nút thay vì phép self-join lớn trên SQL. Tuy nhiên, nếu bài toán chủ yếu chỉ là danh sách follower/following bậc 1 và bạn chung ở quy mô vừa, bảng quan hệ `Follow(follower_id, followee_id, created_at)` với cặp chỉ mục đảo `(follower_id, followee_id)` và `(followee_id, follower_id)` kèm cache tập giao sẽ đơn giản hơn về vận hành và giao dịch."
+        knowledge: "So sánh mô hình quan hệ và mô hình đồ thị (property graph), nguyên lý index-free adjacency trong duyệt đồ thị đa bước (multi-hop traversal) so với chi phí self-join bảng cạnh trên RDBMS, và thiết kế cặp chỉ mục đảo cho quan hệ có hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ngân hàng muốn phát hiện nhóm tài khoản chuyển tiền vòng tròn qua nhiều trung gian, nhưng các tài khoản, thiết bị và số điện thoại có thể liên hệ theo nhiều kiểu; nhóm phân tích cần thiết kế mô hình đồ thị hỗ trợ truy vết và giữ nguồn gốc từng mối liên hệ."
+        resolve: "Mô hình hóa bằng đồ thị thuộc tính đa kiểu (heterogeneous property graph) gồm các nút `Account`, `Customer`, `Device`, `PhoneNumber` và các cạnh có hướng mang thuộc tính thời gian, trọng số và nguồn dữ liệu (`TRANSFERRED_TO`, `USED_DEVICE`, `OWNS_PHONE`, `source_feed`, `first_seen_at`, `last_seen_at`, `evidence_ref`). Lưu cạnh tường minh thay vì gộp suy luận để luôn truy vết vì sao hai tài khoản bị gắn liên đới; dùng truy vấn khớp mẫu chu trình (cycle detection / k-hop path) trên đồ thị phục vụ phân tích gian lận mà vẫn kiểm chứng được bằng chứng từng bước."
+        knowledge: "Mô hình đồ thị thuộc tính không đồng nhất (heterogeneous property graph), cạnh mang siêu dữ liệu nguồn gốc và cửa sổ thời gian (edge provenance & temporal validity), và ứng dụng duyệt mẫu đồ thị (graph pattern matching) trong phát hiện gian lận vòng tròn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng giao thông đô thị kết hợp xe buýt, tàu điện và đi bộ, mỗi chặng có lịch hoạt động và hạn chế chuyển tuyến; cần xác định cách lưu nút, cạnh, tuyến và các phiên bản lịch để tìm đường đi khả thi theo giờ xuất phát."
+        resolve: "Tách cấu trúc không gian tĩnh (`Stop`, `TransferLink` với thời gian đi bộ và quy tắc cấm/hạn chế chuyển tuyến) khỏi đồ thị lịch trình phụ thuộc thời gian (`Route`, `RouteVersion(effective_range)`, `Trip`, `StopTime(trip_id, stop_id, arrival_offset, departure_offset, seq)` và lịch chạy `ServiceCalendar`). Khi định tuyến theo giờ xuất phát, xây dựng đồ thị mở rộng theo thời gian hoặc thuật toán quét kết nối lọc đúng `RouteVersion` và `ServiceCalendar` có hiệu lực tại ngày giờ đó. Mô hình này giúp cập nhật biểu đồ giờ theo mùa mà không làm hỏng mạng lưới trạm."
+        knowledge: "Mô hình đồ thị phụ thuộc thời gian (time-dependent / time-expanded graph) cho mạng lưới giao thông đa phương thức (GTFS-style modeling), tách lớp hạ tầng tĩnh khỏi lớp lịch trình có phiên bản hiệu lực theo ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân tích kinh doanh, quy kết sự kiện và dữ liệu chuyên biệt"
+    cases:
+      - index: 0
+        situation: "Ban điều hành chuỗi bán lẻ cần so sánh doanh thu theo cửa hàng, mặt hàng, khuyến mãi và thời gian, kể cả khi sản phẩm đổi nhóm ngành; nhóm BI phải xác định mức chi tiết bảng sự kiện, chiều phân tích và lịch sử thuộc tính."
+        resolve: "Thiết kế kho dữ liệu theo mô hình lược đồ hình sao (star schema) với bảng sự kiện ở mức chi tiết nhỏ nhất là từng dòng hóa đơn `FactSalesLine(date_key, store_key, product_version_key, promo_key, qty, gross_amount, discount_amount, net_amount)`. Chiều `DimProduct` áp dụng SCD Type 2 (`product_version_key`, `product_id`, `category`, `valid_from`, `valid_to`, `is_current`) để mỗi giao dịch nối vào phiên bản sản phẩm đúng thời điểm bán, đồng thời giữ `product_id` tự nhiên để tổng hợp theo phân loại mới nhất khi cần. Phù hợp với hệ thống BI cần vừa bảo toàn lịch sử phân loại cũ vừa cắt lát đa chiều nhanh."
+        knowledge: "Thiết kế kho dữ liệu đa chiều (dimensional modeling / star schema), xác định độ hạt bảng sự kiện (fact grain), và kỹ thuật Slowly Changing Dimension Type 2 (SCD2) kết hợp khóa thay thế (surrogate key) để xử lý lịch sử thay đổi thuộc tính chiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng quảng cáo ghi nhận lượt hiển thị, nhấp và mua hàng từ nhiều thiết bị, trong đó sự kiện mua có thể đến muộn hoặc bị gửi lại; bộ phận phân tích cần mô hình hóa khóa chống trùng và quy tắc liên kết sự kiện để báo cáo chuyển đổi có thể kiểm chứng."
+        resolve: "Tách bảng sự kiện thô theo loại (`AdImpression`, `AdClick`, `ConversionEvent`) với khóa tự nhiên/idempotency `(event_source, external_event_id)` để loại bỏ bản tin gửi lại; chuẩn hóa hai dấu thời gian `occurred_at` và `received_at`. Xây dựng bảng cầu định danh `IdentityGraphEdge(device_id, user_id, linked_at, confidence)` và bảng kết quả quy kết tách biệt `ConversionAttribution(conversion_id, model_version, touchpoint_event_id, weight, attributed_at)` dựa trên cửa sổ quy kết xác định. Việc lưu riêng bảng quy kết có phiên bản cho phép chạy lại khi sự kiện mua đến muộn mà vẫn giải trình được số liệu."
+        knowledge: "Khử trùng lặp sự kiện phân tán (idempotent event ingestion), phân tách sự kiện gốc với bảng quy kết suy diễn có phiên bản (versioned attribution fact), và kỹ thuật xử lý dữ liệu đến muộn (late-arriving facts) trong phân tích chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng chuyển tiền quốc tế lưu tỷ giá thay đổi từng phút, phí theo hành lang thanh toán và số tiền người nhận được chốt tại thời điểm xác nhận; cần tổ chức dữ liệu để hóa đơn quá khứ không thay đổi khi biểu phí hoặc tỷ giá mới xuất hiện."
+        resolve: "Dùng bảng tham chiếu `FxRateQuote(quote_id, base_ccy, quote_ccy, rate, valid_from, valid_to)` và `CorridorFeeRule` có hiệu lực theo thời gian để phát hành báo giá tạm thời (`TransferQuote`) có `expires_at`. Ngay khi khách xác nhận giao dịch, bảng `RemittanceOrder` chụp cứng `applied_fx_rate`, `fee_amount`, `send_amount`, `receive_amount`, cùng `fx_quote_id` và `fee_rule_id` đã áp dụng vào chính bản ghi chứng từ. Tuyệt đối không join lại bảng tỷ giá hiện hành khi xuất hóa đơn hoặc báo cáo quá khứ; mô hình này bắt buộc cho thanh toán xuyên biên giới."
+        knowledge: "Mẫu chốt báo giá có thời hạn (locked quote pattern) và lưu ảnh chụp tỷ giá/biểu phí bất biến (immutable rate & fee snapshot) tại thời điểm xác lập giao dịch tài chính nhằm bảo đảm tính nhất quán kế toán đa tiền tệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Cổng thông tin bất động sản quản lý căn hộ, đất nền và nhà phố với thuộc tính khác nhau, đồng thời cần lọc theo vị trí, diện tích và pháp lý; nhóm phát triển phải lựa chọn giữa bảng chuyên biệt, thuộc tính động và document để không làm mất khả năng kiểm tra dữ liệu."
+        resolve: "Sử dụng mô hình Supertype/Subtype (Class Table Inheritance) hoặc Hybrid Relational + JSONB: bảng cha `PropertyListing(listing_id, property_type, location_id, geom, area_sqm, legal_status, price)` chứa mọi trường chung và ràng buộc kiểm tra/chỉ mục phục vụ lọc nhanh theo vị trí, diện tích, pháp lý; các thuộc tính đặc thù (số tầng, hướng ban công, lộ giới) đưa vào bảng con chuyên biệt (`ApartmentDetail`, `LandPlotDetail`, `TownhouseDetail`) nếu cần kiểm tra kiểu chặt, hoặc vào cột `attributes JSONB` có kiểm tra schema theo `property_type` nếu thuộc tính biến động nhanh. Tránh EAV thuần vì lọc đa điều kiện sẽ chậm và khó kiểm tra tính hợp lệ."
+        knowledge: "So sánh các mẫu kế thừa và thuộc tính động: Class Table Inheritance (bảng cha-con chuẩn hóa), Single Table Inheritance, EAV và Hybrid JSONB; đánh đổi giữa khả năng kiểm tra ràng buộc kiểu (type safety / check constraints), hiệu năng chỉ mục lọc và độ linh hoạt tiến hóa lược đồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hợp tác xã nông nghiệp theo dõi thửa ruộng có ranh giới địa lý, mùa vụ, kết quả xét nghiệm đất và lịch sử chia tách thửa; cần mô hình hóa quan hệ không gian và tính liên tục của dữ liệu khi ranh giới thay đổi."
+        resolve: "Phân tách thực thể hình học theo thời gian `LandParcelVersion(parcel_version_id, parcel_code, boundary_geom, area_sqm, valid_from, valid_to)` khỏi bảng phả hệ biến động ranh giới `ParcelLineage(parent_parcel_version_id, child_parcel_version_id, event_type, changed_at)`. Các thực thể nghiệp vụ như `CropSeason` và `SoilTestSample(sample_id, sample_point_geom, parcel_version_id, tested_at)` gắn với `parcel_version_id` hiệu lực tại thời điểm đo (đồng thời lưu tọa độ điểm lấy mẫu để đối chiếu không gian sau khi chia tách). Dùng kiểu Polygon kèm chỉ mục không gian (R-Tree/GiST) để truy vấn chồng lấn và truy vết lịch sử canh tác liên tục."
+        knowledge: "Mô hình hóa dữ liệu không gian theo thời gian (spatio-temporal data modeling), đồ thị phả hệ chia tách/hợp nhất thực thể địa lý (parcel lineage DAG), chỉ mục không gian R-Tree/GiST và gắn dữ liệu quan trắc theo tọa độ điểm kết hợp phiên bản vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Quản lý hồ sơ, quyền sở hữu và truy vết nhiều cấp"
+    cases:
+      - index: 0
+        situation: "Trung tâm chăm sóc công dân tiếp nhận phản ánh qua điện thoại, ứng dụng và email, nhiều phản ánh có thể nói về cùng một sự cố; thiết kế cần hỗ trợ gộp hồ sơ, nhiều lần chuyển cơ quan xử lý và đo thời gian thực hiện theo từng trạng thái."
+        resolve: "Tách `InboundReport` (phản ánh thô từ điện thoại, app, email giữ nguyên nội dung gốc) khỏi `IncidentCase` (hồ sơ sự cố hợp nhất), liên kết qua `ReportCaseLink(report_id, case_id, linked_at, link_status)` để hỗ trợ gộp hoặc tách lại. Lưu tách riêng bảng `CaseAssignmentHistory(case_id, agency_id, assigned_from, assigned_to)` và `CaseStateTransition(case_id, from_status, to_status, entered_at, exited_at, duration_sec)` để đo chính xác SLA của từng cơ quan và từng trạng thái. Mô hình này giúp phân tích tắc nghẽn xử lý mà không làm mất dấu vết tiếp nhận ban đầu."
+        knowledge: "Phân tách kênh tiếp nhận thô (intake records) khỏi thực thể vụ việc hợp nhất (canonical case), mẫu theo dõi chuyển trạng thái có khoảng thời gian (state-duration / SLA interval tracking) và lịch sử luân chuyển trách nhiệm (chain of custody)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đơn vị tổ chức hội thảo có vé theo hạng, danh sách chờ và các lần chuyển nhượng vé giữa người tham dự; dữ liệu phải chứng minh ai có quyền vào cửa tại thời điểm quét và vì sao quyền đó thay đổi."
+        resolve: "Tách thực thể vé bất biến `Ticket(ticket_id, tier_id, quota_ref)` khỏi chuỗi chuyển nhượng bất biến `TicketOwnershipTransfer(transfer_id, ticket_id, from_attendee_id, to_attendee_id, transfer_type, effective_from, effective_to)` và bảng tra cứu nhanh `TicketCurrentHolder(ticket_id, holder_id, qr_token_version)` kèm `WaitlistEntry` có thứ tự ưu tiên theo hạng vé. Khi quét tại cổng, ghi `GateCheckinLog(checkin_id, ticket_id, presented_holder_id, scanned_at, result, transfer_id_matched)` để chứng minh đúng chủ sở hữu tại thời điểm quét dù vé có được chuyển nhượng sau đó."
+        knowledge: "Mô hình quyền sở hữu theo dòng thời gian (temporal ownership ledger), thu hồi/cấp lại định danh vé (token rotation) khi chuyển nhượng, và nhật ký kiểm tra quyền truy cập gắn tham chiếu bằng chứng tại thời điểm quét."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trò chơi trực tuyến cho phép vật phẩm chuyển giữa nhân vật, kho tài khoản và chợ giao dịch, một số vật phẩm chỉ được sở hữu một bản; cần mô hình hóa quyền sở hữu hiện tại, lịch sử giao dịch và các ràng buộc chống nhân đôi."
+        resolve: "Định nghĩa mỗi vật phẩm cá thể hóa bằng `ItemInstance(item_instance_id, item_template_id, is_unique, current_owner_type, current_owner_id, lock_version)` với khóa chính duy nhất `item_instance_id` và `UNIQUE(item_template_id) WHERE is_unique = true` nếu toàn server chỉ cho phép một bản. Mọi chuyển dịch giữa nhân vật, kho tài khoản hay chợ giao dịch phải thực hiện trong một giao dịch ACID cập nhật nguyên tử `current_owner` (dùng optimistic locking `lock_version` hoặc khóa hàng) đồng thời ghi một dòng vào sổ cái `ItemTransferLedger(transfer_id, item_instance_id, from_owner, to_owner, reason, tx_id)`. Điều này loại bỏ khả năng nhân đôi vật phẩm do race condition."
+        knowledge: "Mô hình hóa thực thể duy nhất toàn cục (singleton/unique instance tracking), cập nhật vị trí sở hữu nguyên tử bằng kiểm soát đồng thời lạc quan/bi quan (optimistic/pessimistic locking) và sổ cái chuyển dịch bảo toàn bất biến tổng số lượng (conservation invariant)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ xem phim phải xác định quyền phát một bộ phim theo quốc gia, loại thuê bao và khoảng ngày hiệu lực, trong khi cùng phim có nhiều bản lồng tiếng hoặc phụ đề; nhóm dữ liệu cần tách nội dung, phiên bản phát và hợp đồng cấp quyền."
+        resolve: "Chia thành ba miền thực thể: `Title` (tác phẩm phim) -> `MediaAssetVersion(asset_id, title_id, video_profile)` và `AudioSubtitleTrack(track_id, asset_id, lang_code, track_type)`; `LicenseContract` -> `DistributionRight(right_id, title_id, country_code, tier_id, valid_range)` có chỉ mục theo `(country_code, tier_id, valid_range)` (kèm ngoại lệ cấp phép theo ngôn ngữ nếu hợp đồng quy định); và tầng kiểm tra quyền phát đối chiếu đồng thời quốc gia, gói thuê bao và ngày hiện tại. Tách biệt như vậy cho phép gia hạn bản quyền hoặc thêm phụ đề mới mà không phải nhân bản dữ liệu phim."
+        knowledge: "Tách biệt thực thể nội dung logic (content catalog), biến thể kỹ thuật đa phương tiện (localized media assets) và thực thể quy tắc bản quyền theo không gian-thời gian (geo-temporal entitlement matrix)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhà sản xuất dược phẩm cần truy hồi sản phẩm từ một lô nguyên liệu qua các lần pha trộn, đóng gói và phân phối, có lô được tách hoặc gộp; thiết kế phải hỗ trợ truy vết nhiều cấp và xác định chính xác phạm vi thu hồi."
+        resolve: "Mô hình hóa bằng đồ thị phả hệ lô hàng có hướng không chu trình (Lot Lineage DAG): thực thể `BatchLot(lot_id, material_id, lot_type, qty, created_at)` và bảng cạnh chuyển hóa `LotTransformationEdge(parent_lot_id, child_lot_id, process_step_id, qty_used, transformed_at)` hỗ trợ đầy đủ tách lô (1 cha -> nhiều con) và gộp lô (nhiều cha -> 1 con), nối tiếp tới `DistributionShipment(lot_id, distributor_id, shipped_at)`. Dùng truy vấn đệ quy (`WITH RECURSIVE`) hoặc đồ thị để duyệt xuôi từ lô nguyên liệu lỗi ra toàn bộ lô thành phẩm và điểm phân phối cần thu hồi, hoặc duyệt ngược tìm nguyên nhân gốc."
+        knowledge: "Mô hình đồ thị truy xuất nguồn gốc (genealogy / provenance DAG) cho quy trình sản xuất tách-gộp (split-merge lot tracking), truy vấn đệ quy đa cấp (recursive CTE / graph traversal) cho phân tích tác động thu hồi (forward/backward traceability)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hãng hàng không quản lý một mã đặt chỗ có nhiều hành khách và chặng bay, mỗi hành khách có thể đổi chuyến hoặc hoàn vé riêng; dữ liệu cần phân biệt đặt chỗ, vé, coupon từng chặng và lịch sử thay đổi quyền bay."
+        resolve: "Chuẩn hóa theo cấu trúc hàng không: `BookingPNR` (nhóm đặt chỗ) -> `Passenger` và `FlightSegment` (lịch trình bay), tách riêng thực thể quyền vận chuyển `Ticket(ticket_id, pnr_id, passenger_id)` và `TicketCoupon(coupon_id, ticket_id, segment_id, coupon_seq, status)`. Khi một hành khách đổi chuyến hoặc hoàn một chặng, chỉ phát hành `Ticket` mới hoặc cập nhật trạng thái `TicketCoupon` tương ứng kèm bản ghi `CouponHistory` mà không ảnh hưởng các hành khách khác trong cùng `BookingPNR`. Cách này giải quyết chính xác nghiệp vụ tách/đổi vé cá nhân dưới chung một mã đặt chỗ."
+        knowledge: "Phân tách thực thể đặt chỗ tổng hợp (PNR aggregate), chứng từ tài chính cá nhân (e-ticket) và đơn vị thực thi từng chặng (flight coupon state machine), bảo toàn lịch sử trao đổi/hoàn trả từng phần (partial exchange & refund lineage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Đối soát viễn thông, tài sản và chứng từ kế toán"
+    cases:
+      - index: 0
+        situation: "Nhà mạng thu thập bản ghi sử dụng thoại và dữ liệu di động từ nhiều hệ thống, có bản ghi trùng, đến trễ và phải tổng hợp theo gói cước; cần chọn khóa nhận diện, chiến lược phân vùng và cấu trúc phục vụ đối soát hóa đơn."
+        resolve: "Thu thập vào bảng sự kiện thô `UsageRecord(mediation_id, source_system, source_record_id, subscriber_id, usage_time, ingested_at, units)` với khóa chống trùng `(source_system, source_record_id)` và phân vùng theo ngày của `usage_time` (giữ phân vùng mở cho bản ghi đến trễ). Tách bước định giá thành `RatedUsage(usage_id, billing_cycle_id, plan_version_id, rated_amount, invoice_id)` để khi bản ghi đến trễ sau kỳ chốt hóa đơn, nó được gán vào kỳ tiếp theo như một khoản truy thu mà vẫn đối chiếu 1-1 với `UsageRecord` gốc."
+        knowledge: "Kiến trúc phân tách thu thập thô (mediation/deduplication) và định giá tính cước (rating & billing), phân vùng theo thời gian sự kiện (event-time partitioning) kết hợp xử lý dữ liệu trễ kỳ kế toán (out-of-period billing adjustment)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tổ chức từ thiện nhận quyên góp một lần hoặc định kỳ qua nhiều cổng thanh toán, người ủng hộ có thể yêu cầu ẩn danh công khai nhưng kế toán vẫn phải đối chiếu; thiết kế cần phân biệt danh tính nội bộ, quyền hiển thị và dòng tiền thực nhận."
+        resolve: "Tách rõ ba lớp dữ liệu: `DonorIdentity` (thông tin pháp lý/liên hệ phục vụ biên lai và kiểm toán, hạn chế quyền truy cập), `DonationPledge` / `DonationTransaction(tx_id, donor_id, gateway_id, gateway_tx_ref, gross_amount, gateway_fee, net_amount, settled_at)` giữ dòng tiền đối soát đầy đủ, và bảng hiển thị công khai `PublicRecognition(tx_id, is_anonymous, display_alias)` chỉ xuất nhãn 'Nhà hảo tâm ẩn danh' khi người dùng chọn ẩn danh. Cách này vừa bảo vệ quyền riêng tư trước công chúng vừa giữ vẹn toàn chứng từ kế toán và đối chiếu ngân hàng."
+        knowledge: "Phân tách danh tính thực và chế độ hiển thị công khai (PII isolation & display projection), tách tổng tiền ủng hộ/phí cổng/thực nhận trong giao dịch thanh toán, và kiểm soát truy cập theo vai trò (RBAC/column-level security) cho dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Mạng xe đạp chia sẻ theo dõi xe, bến đỗ, chuyến đi và thay đổi vị trí khi nhân viên điều chuyển xe; nhóm vận hành muốn biết số xe khả dụng hiện tại và thống kê tình trạng từng bến vào cuối mỗi ngày."
+        resolve: "Kết hợp bảng sự kiện `BikeMovementEvent(event_id, bike_id, event_type, station_id, occurred_at)` (bao gồm chuyến đi, điều chuyển nội bộ và bảo trì) với bảng trạng thái hiện tại `BikeCurrentState(bike_id, status, current_station_id, updated_at)` và `StationLiveCounter(station_id, available_bikes, empty_docks)`. Để thống kê cuối ngày chính xác và nhanh, chốt bảng tổng hợp `StationDailySnapshot(snapshot_date, station_id, bikes_end_of_day, trips_in, trips_out, rebalanced_net)` thay vì cộng dồn toàn bộ lịch sử từ đầu mỗi lần báo cáo."
+        knowledge: "Mô hình kết hợp dòng sự kiện di chuyển (movement event stream), bảng trạng thái tức thời (operational state projection) và ảnh chụp cuối ngày (end-of-day periodic snapshot fact) phục vụ phân tích cân bằng mạng lưới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Chuỗi gara sửa ô tô cần ghi nhận một bộ phận được lắp, tháo rồi lắp lại ở xe khác, cùng thông tin bảo hành theo số sê-ri; mô hình phải biểu diễn vòng đời linh kiện và quan hệ với từng lần sửa chữa."
+        resolve: "Mô hình hóa linh kiện quản lý theo sê-ri như một thực thể độc lập `SerializedPart(part_id, part_sku, serial_no, warranty_start, warranty_end, current_status)` với `UNIQUE(part_sku, serial_no)` thay vì chỉ lưu tên phụ tùng trong phiếu sửa chữa. Tạo bảng lịch sử lắp đặt `PartInstallationHistory(install_id, part_id, vehicle_id, installed_repair_order_id, installed_at, removed_repair_order_id, removed_at)` với ràng buộc tối đa một dòng đang mở (`WHERE removed_at IS NULL`) cho mỗi `part_id`. Nhờ đó truy vết trọn vẹn linh kiện đã qua những xe nào và xác minh điều kiện bảo hành."
+        knowledge: "Định danh tài sản theo số sê-ri (serialized asset tracking), mô hình hóa khoảng thời gian gắn kết giữa linh kiện và vật chủ (installation interval table) kèm chỉ mục duy nhất bán phần cho trạng thái đang lắp đặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Tập đoàn theo dõi tài sản cố định chuyển giữa chi nhánh, đổi bộ phận sử dụng và điều chỉnh phương pháp khấu hao; nhóm kế toán cần đối chiếu nguyên giá, giá trị còn lại và các quyết định có hiệu lực theo thời gian."
+        resolve: "Tách `FixedAsset(asset_id, asset_code, acquisition_date, original_cost)` chứa nguyên giá gốc bất biến khỏi hai dòng lịch sử riêng biệt: `AssetCustodyHistory(asset_id, branch_id, department_id, effective_from, effective_to)` cho đơn vị sử dụng và `DepreciationPolicyHistory(asset_id, method, useful_life_months, salvage_value, effective_from, effective_to)` cho quyết định khấu hao. Giá trị còn lại từng kỳ được chốt trong bảng bất biến `MonthlyDepreciationLedger(asset_id, period_month, depreciation_amount, accumulated_dep, net_book_value, policy_history_id)`, giúp đối chiếu sổ sách kế toán tại mọi mốc quá khứ mà không bị biến đổi khi đổi chính sách."
+        knowledge: "Tách thực thể gốc bất biến khỏi đa dòng thời gian thuộc tính (multi-timeline SCD2 cho đơn vị quản lý và chính sách khấu hao), kết hợp sổ cái khấu hao định kỳ đóng băng (periodic accounting ledger) bảo đảm nhất quán kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống hóa đơn điện tử phục vụ nhiều quốc gia với mẫu thông tin thuế, quy tắc đánh số và thời gian lưu trữ khác nhau; dữ liệu hóa đơn đã phát hành phải truy xuất được nguyên trạng dù cấu hình pháp lý thay đổi."
+        resolve: "Tách `CountryTaxConfigVersion(config_version_id, country_code, numbering_rule, tax_schema, retention_years, effective_range)` khỏi chứng từ đã phát hành `EInvoice(invoice_id, country_code, sequence_no, config_version_id, issued_at, payload_snapshot, signed_document, retention_until)`. Đánh số tuần tự theo từng dải quy định bằng bộ đếm cô lập theo `(country_code, series_key, fiscal_period)` và lưu nguyên văn `payload_snapshot` cùng bản ký số bất biến của hóa đơn, tách biệt hoàn toàn với cấu hình hiện hành. Cách này bảo đảm tuân thủ pháp lý đa quốc gia ngay cả khi luật thuế thay đổi sau nhiều năm."
+        knowledge: "Phiên bản hóa quy tắc nghiệp vụ theo vùng pháp lý (versioned regulatory rules), mô hình chứng từ bất biến (immutable legal document snapshot) kết hợp lưu trữ lai bán cấu trúc cho trường thuế theo quốc gia, và cấp phát số chứng từ liên tục theo dải (scoped sequence management)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Lập lịch, định danh, hợp đồng và tiến hóa lược đồ"
+    cases:
+      - index: 0
+        situation: "Trường phổ thông phân lịch giáo viên dạy nhiều lớp ở nhiều cơ sở, có tiết ghép và lịch thay thế đột xuất; thiết kế phải kiểm soát trùng phòng, trùng giáo viên và theo dõi lịch thực tế so với lịch kế hoạch."
+        resolve: "Phân tách hai tầng: `PlannedScheduleSlot(slot_id, term_id, teacher_id, room_id, campus_id, time_range)` và bảng thực thi `ActualSession(session_id, planned_slot_id, session_date, time_range, actual_teacher_id, actual_room_id, status)`, dùng bảng trung gian `SessionClassGroup(session_id, class_id)` để hỗ trợ tiết ghép nhiều lớp. Áp dụng ràng buộc không chồng lấn thời gian trên `actual_teacher_id` và `actual_room_id` đối với các buổi không bị hủy (`EXCLUDE USING gist`), giúp phát hiện tức thời xung đột khi điều phối dạy thay đột xuất và so sánh độ lệch kế hoạch."
+        knowledge: "Phân tách lịch kế hoạch (planned timetable) với phiên bản thực tế (actual occurrence/exception overrides), quan hệ nhiều-nhiều cho tiết ghép (co-scheduled classes), và ràng buộc loại trừ khoảng thời gian cho phát hiện xung đột phòng/giảng viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ngân hàng quản lý hồ sơ định danh khách hàng có giấy tờ hết hạn, địa chỉ từng thời kỳ và kết quả kiểm tra từ nhiều nhà cung cấp; cần tách dữ liệu khai báo, bằng chứng và trạng thái xác minh theo mốc thời gian."
+        resolve: "Thiết kế theo bốn thực thể tách biệt: `CustomerClaim` (thông tin khách khai báo theo thời kỳ, gồm `CustomerAddressHistory`), `IdentityDocument(doc_id, customer_id, doc_type, doc_no, issued_at, expires_at)` kèm tệp bằng chứng, `VerificationCheck(check_id, subject_type, subject_id, provider_id, raw_response_json, checked_at, outcome)` ghi nguyên văn kết quả từng nhà cung cấp, và `KycStatusTimeline(customer_id, kyc_level, valid_from, valid_to, derived_from_check_id)` tổng hợp trạng thái hợp lệ theo mốc thời gian. Cách này đáp ứng kiểm toán AML/KYC vì tách rõ lời khai, bằng chứng và kết luận xác minh."
+        knowledge: "Tách biệt lớp khai báo (self-reported claims), lớp bằng chứng kiểm chứng bên thứ ba (immutable verification evidence) và lớp trạng thái tổng hợp theo dòng thời gian (effective-dated compliance status)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp ký hợp đồng gồm phụ lục và nhiều vòng sửa đổi điều khoản, mỗi bên có thể ký ở thời điểm khác nhau; hệ thống phải xác định phiên bản nào có hiệu lực với từng giao dịch mà không ghi đè văn bản cũ."
+        resolve: "Xây dựng mô hình chuỗi phiên bản bất biến: `Contract` (khung hợp đồng) -> `ContractVersion(version_id, contract_id, parent_version_id, doc_type, effective_from, effective_to, status)` chỉ chuyển sang hiệu lực khi tập bản ghi `ContractSignature(version_id, party_id, signed_at, signature_proof)` đủ chữ ký các bên. Mọi giao dịch nghiệp vụ phát sinh (`Transaction`) phải khóa ngoại trực tiếp tới `contract_version_id` đang có hiệu lực tại ngày giao dịch, tuyệt đối không ghi đè văn bản hoặc điều khoản cũ."
+        knowledge: "Mô hình hóa hợp đồng bất biến theo chuỗi tu chỉnh (append-only contract & amendment versioning), điều kiện kích hoạt hiệu lực đa chữ ký (multi-party execution state) và tham chiếu phiên bản hợp đồng từ bảng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội sản phẩm muốn phân tích hành trình người dùng qua web và ứng dụng, nhưng tên sự kiện và thuộc tính được đổi trong các bản phát hành; mô hình dữ liệu cần giữ lược đồ sự kiện, lịch sử phiên bản và khả năng so sánh số liệu giữa các kỳ."
+        resolve: "Thiết kế kho sự kiện gồm `EventTrackingSchema(event_schema_id, canonical_event_name, version, payload_schema, app_version_range)` và gắn `event_schema_id` vào mỗi bản ghi sự kiện thu thập `ProductEvent(event_id, raw_name, event_schema_id, properties_json, occurred_at)`. Đồng thời duy trì bảng ánh xạ ngữ nghĩa `CanonicalEventMapping(raw_name, raw_property, canonical_event_id, canonical_property_id, app_version_range)` để lớp phân tích chuyển đổi các tên cũ và mới về cùng một định nghĩa chuẩn khi tính phễu (funnel) qua nhiều kỳ phát hành."
+        knowledge: "Quản trị tiến hóa lược đồ sự kiện (event schema registry & versioning), tách định danh ngữ nghĩa chuẩn (canonical taxonomy) khỏi tên phát hành thô (raw instrumentation names) để bảo toàn khả năng so sánh chuỗi thời gian phân tích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng thương mại quốc tế có danh mục hàng hóa đa ngôn ngữ, từ đồng nghĩa và cây phân loại thay đổi theo thị trường; cần mô hình hóa định danh danh mục ổn định để bộ lọc, tìm kiếm và báo cáo không bị sai sau khi đổi tên."
+        resolve: "Cấp cho mỗi nút phân loại một `category_id` vô nghĩa (surrogate ID) bất biến toàn cầu; tách tên hiển thị và từ đồng nghĩa theo ngôn ngữ vào `CategoryTranslation(category_id, locale, display_name, synonyms)` và tách cấu trúc cây phân loại theo từng thị trường vào `MarketTaxonomyEdge(market_id, parent_category_id, child_category_id, valid_from, valid_to)`. Các bộ lọc, chỉ mục tìm kiếm và báo cáo nội bộ luôn khóa theo `category_id` bất biến, chỉ giải mã nhãn ngôn ngữ ở tầng hiển thị; nhờ vậy đổi tên hay sắp xếp lại cây theo thị trường không làm sai lịch sử số liệu."
+        knowledge: "Tách khóa định danh bất biến (surrogate identity) khỏi thuộc tính nhãn đa ngôn ngữ (i18n translation table), mô hình cây phân cấp đa ngữ cảnh (market-scoped hierarchy / closure table) và tách lớp từ đồng nghĩa tìm kiếm (search synonym mapping)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Đặc trưng học máy, đồng bộ ngoại tuyến và quy trình phê duyệt"
+    cases:
+      - index: 0
+        situation: "Nền tảng gợi ý sản phẩm dùng lịch sử xem, mua, đánh giá cùng đặc trưng sản phẩm thay đổi theo ngày; đội học máy cần truy nguyên bộ dữ liệu và giá trị đặc trưng tại thời điểm từng mô hình đưa ra gợi ý."
+        resolve: "Lưu các tương tác thô dạng append-only (`UserInteractionEvent`) với dấu thời gian chính xác `occurred_at`; tách bảng đặc trưng theo thời gian hiệu lực (point-in-time feature table) `ProductFeatureHistory(product_id, feature_set_version, valid_from, valid_to, features_vec)` cho huấn luyện không rò rỉ tương lai. Tại thời điểm model đưa ra gợi ý trực tuyến, ghi lại `InferenceLog(inference_id, user_id, model_version_id, served_at, candidate_ids, feature_snapshot_or_ref)` chụp đúng vector đặc trưng thực tế đã dùng để phục vụ kiểm chứng và tái lập tập huấn luyện."
+        knowledge: "Mô hình Feature Store với bảng lịch sử đặc trưng thời gian thực (point-in-time / time-travel feature tables), chống rò rỉ dữ liệu tương lai (data leakage prevention), và lưu vết suy luận (inference logging) bảo đảm tính tái lập mô hình học máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm phân tích khách hàng muốn báo cáo doanh số theo phân khúc và khu vực của khách hàng tại thời điểm mua, dù khách đã chuyển địa chỉ hoặc đổi phân khúc; cần xác định cách lưu lịch sử chiều khách hàng và nối với giao dịch gốc."
+        resolve: "Áp dụng SCD Type 2 cho bảng chiều khách hàng `DimCustomer(customer_sk, customer_nk, segment, region, valid_from, valid_to, is_current)` và nối bảng sự kiện giao dịch `FactOrder` tới đúng khóa thay thế `customer_sk` tại thời điểm đặt hàng (cùng `customer_nk` để tra cứu theo khách hàng hiện tại). Ở hệ thống OLTP nguồn, nên lưu kèm `customer_segment_snapshot` và `region_snapshot` ngay trên bảng `Order` để quá trình nạp kho dữ liệu không phải nội suy lại lịch sử nếu thiếu nhật ký thay đổi."
+        knowledge: "Kỹ thuật Slowly Changing Dimension Type 2 (SCD2) trong kho dữ liệu, phân biệt khóa tự nhiên (natural key) và khóa thay thế theo phiên bản (versioned surrogate key), và lưu vết ngữ cảnh giao dịch (transaction-time context capture)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng kiểm kê của nhân viên kho hoạt động ngoại tuyến nhiều giờ rồi đồng bộ lại, có thể ghi nhận cùng mặt hàng trên hai thiết bị; thiết kế phải lưu được nguồn gốc từng thay đổi và xử lý xung đột mà không đánh mất dữ liệu."
+        resolve: "Không đồng bộ bằng giá trị ghi đè cuối cùng, mà mô hình hóa các thao tác ngoại tuyến như nhật ký sự kiện bất biến `OfflineCountDelta(op_id, device_id, session_id, sku_id, location_id, counted_qty_or_delta, local_seq, captured_at, sync_status)`. Khi đồng bộ về máy chủ, giữ nguyên mọi bản ghi theo `op_id` duy nhất (chống trùng khi retry), tự động gộp các biến động độc lập hoặc đưa vào bảng `SyncConflictQueue` nếu hai thiết bị chốt kiểm kê tuyệt đối trái ngược trên cùng lô để quản lý kho xác nhận thủ công."
+        knowledge: "Mô hình hóa đồng bộ ngoại tuyến (offline-first sync) bằng nhật ký thao tác bất biến (operation-based log), khóa chống trùng phía client (`client_op_id`), siêu dữ liệu nguồn gốc thiết bị (provenance metadata) và hàng đợi giải quyết xung đột không phá hủy dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trò chơi thi đấu cập nhật điểm liên tục cho hàng triệu người chơi, bảng xếp hạng cần hiển thị gần thời gian thực nhưng cũng phải chốt thứ hạng chính thức mỗi mùa; nhóm kỹ thuật phải lựa chọn dữ liệu sự kiện, bảng tổng hợp và chỉ mục phù hợp."
+        resolve: "Tách ba tầng dữ liệu: (1) `MatchScoreEvent` ghi nhận kết quả từng trận đấu làm nguồn sự thật bất biến; (2) cấu trúc xếp hạng tức thời (`LeaderboardLive` trên Sorted Set hoặc bảng phân vùng có chỉ mục `(season_id, score DESC, updated_at ASC)` cập nhật bất đồng bộ) phục vụ đọc top-N và thứ hạng gần đúng; (3) bảng bất biến `SeasonFinalStanding(season_id, player_id, final_rank, final_score, finalized_at)` được tổng hợp và kiểm chứng lại từ `MatchScoreEvent` khi đóng mùa giải để bảo đảm công bằng tuyệt đối."
+        knowledge: "Mẫu kiến trúc CQRS tách đường ghi sự kiện (append-only score log) khỏi hình chiếu đọc tối ưu xếp hạng (ordered index / sorted set projection), và chốt ảnh chụp chính thức (immutable season snapshot) tách khỏi dữ liệu gần thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Cổng cấp giấy phép xây dựng yêu cầu nhiều bước thẩm định từ các cơ quan khác nhau, hồ sơ có thể bổ sung, trả lại hoặc bị thu hồi quyết định; thiết kế phải phản ánh trạng thái, người phê duyệt, phiên bản hồ sơ và dấu vết pháp lý."
+        resolve: "Kết hợp thực thể gốc `PermitApplication(application_id, applicant_id, current_version_id, current_stage)` với `ApplicationSubmissionVersion(version_id, application_id, version_no, submitted_docs_hash, submitted_at)` bất biến cho mỗi lần nộp mới/bổ sung, `ReviewStepTask(task_id, version_id, agency_id, assignee_id, decision, decision_note, decided_at)` cho từng cơ quan thẩm định, và nhật ký pháp lý không xóa `LegalDecisionLog(decision_id, application_id, version_id, action, authority_id, legal_basis, effective_at)`. Chỉ cho phép cấp hoặc thu hồi giấy phép thông qua việc chèn bản ghi mới vào `LegalDecisionLog`."
+        knowledge: "Mô hình hóa quy trình phê duyệt đa cơ quan (multi-stage workflow state machine), phiên bản hóa hồ sơ nộp (immutable submission snapshots) và nhật ký quyết định hành chính bất biến (append-only legal audit trail)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Kiểm soát truy cập, định mức sản xuất và dữ liệu nhạy cảm"
+    cases:
+      - index: 0
+        situation: "Tòa nhà thông minh lưu thẻ ra vào, quyền mở cửa theo ca và nhật ký mở khóa từ đầu đọc đôi khi mất mạng; dữ liệu phải giải thích ai có quyền tại thời điểm sự kiện và phân biệt nhật ký đến muộn với quyền hiện hành."
+        resolve: "Lưu quy tắc phân quyền dạng khoảng thời gian hiệu lực `AccessGrant(grant_id, card_id, door_group_id, shift_rule, valid_from, valid_to, revoked_at)` không xóa cứng khi thu hồi. Nhật ký từ đầu đọc lưu tách hai mốc thời gian trong `AccessEventLog(event_id, reader_id, card_id, occurred_at, received_at, reader_decision, matched_grant_id)` với khóa chống trùng `(reader_id, reader_seq_no)`. Nhờ giữ lịch sử `AccessGrant`, hệ thống đối chiếu được tại `occurred_at` thẻ có hợp lệ hay do đầu đọc mất mạng chưa kịp nhận danh sách thu hồi khi đối chiếu nhật ký đến muộn."
+        knowledge: "Mô hình hóa kiểm soát truy cập theo thời gian (temporal ACL / RBAC), phân tách hai trục thời gian `occurred_at` vs. `received_at` cho thiết bị biên ngoại tuyến (edge-offline ingestion), và đối chiếu quyết định cục bộ với chính sách lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp sản xuất quản lý cấu trúc linh kiện của thành phẩm theo nhiều tầng, có bộ phận dùng chung và phiên bản định mức nguyên vật liệu theo nhà máy; nhóm thiết kế phải hỗ trợ truy vấn thành phần đệ quy và truy vết tác động khi một linh kiện bị lỗi."
+        resolve: "Biểu diễn cấu trúc sản phẩm thành đồ thị có hướng không chu trình (BOM DAG) thông qua `ItemMaster`, `BomVersion(bom_id, parent_item_id, plant_id, version_no, valid_from, valid_to, status)` và bảng cạnh `BomComponent(bom_id, child_item_id, qty_per_parent, scrap_factor, seq)`. Tách `BomVersion` theo `plant_id` và khoảng hiệu lực cho phép một thành phẩm có định mức khác nhau giữa các nhà máy, đồng thời dùng chung `child_item_id` mà không nhân bản dữ liệu. Khi một linh kiện lỗi, dùng truy vấn đệ quy (`WITH RECURSIVE`) hoặc bảng closure duyệt ngược từ `child_item_id` lên toàn bộ thành phẩm bị ảnh hưởng."
+        knowledge: "Mô hình hóa Bill of Materials (BOM) nhiều tầng dạng DAG (adjacency list / closure table), phiên bản hóa theo nhà máy và thời gian hiệu lực (effectivity dating), và truy vấn đệ quy hai chiều (BOM explosion & where-used impact analysis)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Công ty mua sắm vật tư lập đơn mua cho nhiều nhà cung cấp, nhận hàng từng đợt, kiểm tra chất lượng và trả lại phần không đạt; thiết kế cần liên kết nhu cầu, cam kết mua, lô hàng thực nhận và công nợ để tránh tính trùng số lượng."
+        resolve: "Chuẩn hóa chuỗi chứng từ tách biệt theo nguyên tắc đối chiếu ba bên: `PurchaseRequisitionLine` -> `RequisitionPoAllocation` -> `PurchaseOrderLine(po_line_id, ordered_qty)` -> `GoodsReceiptLine(gr_line_id, po_line_id, received_qty)` -> `QualityInspection(qc_id, gr_line_id, accepted_qty, rejected_qty)` -> `VendorReturnLine(return_line_id, gr_line_id, returned_qty)` -> `VendorInvoiceLine(inv_line_id, gr_line_id, billed_qty)`. Tuyệt đối không lưu tổng nhận/trả cộng dồn dễ sai lệch khi sửa phiếu, mà ràng buộc `SUM(accepted + rejected) <= received` và chỉ đối chiếu công nợ theo `accepted_qty` thực đạt sau QC."
+        knowledge: "Quy trình đối soát ba bên trong chuỗi cung ứng (three-way matching: PO - Goods Receipt - Invoice), bảng phân bổ định lượng bảo toàn ràng buộc (quantity allocation bridge) và tách trạng thái nhận vật lý với trạng thái đạt chất lượng (QC-gated payable)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng khảo sát cho phép khách hàng tự cấu hình biểu mẫu gồm câu hỏi lặp, điều kiện hiển thị và nhiều kiểu trả lời, nhưng bộ phận dữ liệu vẫn cần phân tích kết quả giữa các phiên bản; cần cân nhắc lưu cấu trúc biểu mẫu và câu trả lời dưới dạng quan hệ hay document."
+        resolve: "Áp dụng kiến trúc lai: `SurveyForm` và `FormVersion(form_version_id, schema_json)` lưu cấu trúc cây câu hỏi, nhánh điều kiện hiển thị và nhóm câu hỏi lặp bằng `JSONB` (mỗi câu hỏi có một `canonical_question_key` bất biến qua các phiên bản); phần nộp bài lưu `SurveySubmission(submission_id, form_version_id, submitted_at, raw_payload_json)` và chuẩn hóa các câu trả lời đã nộp vào bảng phân tích `AnswerFact(submission_id, canonical_question_key, repeat_group_idx, value_text, value_num, option_key)` phục vụ truy vấn tổng hợp SQL/BI qua nhiều phiên bản. Cách này tránh gánh nặng EAV khi hiển thị form động mà vẫn thống kê nhanh."
+        knowledge: "Kiến trúc lai Document-Relational (lưu biểu mẫu động dưới dạng JSON schema có phiên bản và trích xuất câu trả lời chuẩn hóa dạng bảng fact), duy trì định danh ngữ nghĩa câu hỏi ổn định xuyên phiên bản (cross-version question lineage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm nghiên cứu lâm sàng theo dõi người tham gia ở nhiều cơ sở, lịch thăm khám có thể lệch kế hoạch và dữ liệu phải tách khỏi thông tin định danh; mô hình dữ liệu cần hỗ trợ quản lý lần thăm khám, mức độ đầy đủ và truy vết chỉnh sửa có kiểm toán."
+        resolve: "Tách biệt hai vùng dữ liệu (khác schema hoặc database): vùng định danh chứa `SubjectPII(subject_internal_id, name, national_id)` chỉ cơ sở trực tiếp được xem, và vùng nghiên cứu lâm sàng chỉ dùng mã giả danh `StudyParticipant(participant_study_code, site_id, enrolled_at)` nối qua bảng cầu hạn chế quyền. Mô hình hóa lịch khám gồm `ProtocolVisitTemplate(visit_code, target_day, window_min, window_max)` và `ActualVisit(visit_id, participant_study_code, visit_code, scheduled_date, actual_date, deviation_flag, completeness_status)`. Mọi chỉnh sửa giá trị bệnh án ghi qua bảng bất biến `CrfFieldAuditLog(audit_id, record_id, field_name, old_val, new_val, reason_for_change, changed_by, changed_at)`."
+        knowledge: "Giả danh hóa dữ liệu y sinh (pseudonymization / PII separation), mô hình hóa cửa sổ thăm khám lâm sàng (protocol window vs. actual visit deviation), và nhật ký kiểm toán thay đổi bắt buộc lý do (GCP audit trail)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Chuẩn hóa, khóa, chỉ mục, phân vùng và tuân thủ dữ liệu"
+    cases:
+      - index: 0
+        situation: "Doanh nghiệp nhập danh sách khách hàng và hóa đơn từ bảng tính, khiến địa chỉ và thông tin liên hệ bị lặp trong hàng triệu dòng, sửa địa chỉ lại làm sai báo cáo cũ; nhóm phân tích phải nhận diện phụ thuộc dữ liệu và mức chuẩn hóa phù hợp với nghiệp vụ."
+        resolve: "Phân tích phụ thuộc hàm để đưa dữ liệu lên Chuẩn 3 (3NF): tách thực thể `Customer(customer_id, ...)` và `CustomerAddress` khỏi bảng `Invoice(invoice_id, customer_id, issued_at, ...)` nhằm triệt tiêu dư thừa và bất thường cập nhật. Tuy nhiên, để việc sửa địa chỉ hiện tại của khách hàng không làm biến dạng chứng từ hóa đơn quá khứ, áp dụng phi chuẩn hóa có chủ đích ngay trên `Invoice` bằng các cột ảnh chụp (`billing_address_snapshot`, `contact_snapshot`) tại thời điểm phát hành hóa đơn."
+        knowledge: "Các dạng chuẩn quan hệ (1NF, 2NF, 3NF/BCNF), nhận diện phụ thuộc hàm bắc cầu (transitive dependency) gây dư thừa dữ liệu, và phân biệt ranh giới giữa chuẩn hóa danh mục với đóng băng ảnh chụp chứng từ lịch sử (point-in-time snapshot denormalization)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống thành viên bán lẻ dùng email và số điện thoại làm mã nhận diện nhưng cả hai đều có thể thay đổi hoặc được tái sử dụng; cần xác định khóa nghiệp vụ, khóa thay thế và quy tắc hợp nhất tài khoản mà không gắn nhầm điểm thưởng."
+        resolve: "Sử dụng khóa thay thế bất biến (surrogate key: `member_id`) làm khóa chính nội bộ cho mọi bảng điểm thưởng, đơn hàng và giao dịch; đưa email và số điện thoại sang bảng `MemberIdentifier(identifier_id, member_id, id_type, id_value, verified_at, valid_from, valid_to)` với ràng buộc `UNIQUE(id_type, id_value) WHERE valid_to IS NULL` (mỗi số/email đang hiệu lực chỉ gắn một tài khoản). Khi tái sử dụng số điện thoại cũ của người khác, chỉ kết thúc `valid_to` ở hồ sơ cũ và gắn cho hồ sơ mới sau xác thực; việc hợp nhất tài khoản chỉ thực hiện khi xác minh hai bên và chuyển điểm qua giao dịch sổ cái có kiểm soát."
+        knowledge: "Phân tách khóa thay thế bất biến (surrogate key) với khóa tự nhiên khả biến (mutable natural key), quản lý định danh theo vòng đời hiệu lực (temporal identifier table), và cơ chế hợp nhất tài khoản an toàn (verified account merge & point-ledger transfer)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trang quản trị đơn hàng thường lọc theo khách hàng, khoảng ngày, trạng thái và sắp xếp theo lần cập nhật gần nhất, nhưng dữ liệu đã lên hàng chục triệu bản ghi; đội kỹ thuật phải thiết kế chỉ mục và đánh giá chi phí ghi khi kết hợp nhiều điều kiện truy vấn."
+        resolve: "Thiết kế chỉ mục ghép (composite B-Tree index) tuân theo quy tắc Equality trước - Sort/Range sau: đặt `(customer_id, status, updated_at DESC)` khi truy vấn lọc theo khách hàng và trạng thái rồi sắp xếp theo `updated_at`, hoặc `(status, updated_at DESC)` nếu lọc toàn sàn không qua `customer_id`; kết hợp phân trang keyset (seek pagination theo `(updated_at, order_id)`) thay cho `OFFSET` sâu. Không tạo tràn lan mọi tổ hợp chỉ mục vì làm tăng chi phí ghi khi `updated_at` cập nhật liên tục; cân nhắc partial index chỉ đánh trên các trạng thái đơn đang xử lý nếu đa số đơn đã hoàn tất ít được truy vấn."
+        knowledge: "Nguyên lý cấu trúc B-Tree composite index (Equality-Sort-Range rule, leftmost prefix), chỉ mục bán phần (partial index) giảm chi phí ghi và dung lượng, keyset pagination, và đánh đổi giữa tốc độ đọc đa điều kiện với hệ số khuếch đại ghi (write amplification)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ SaaS triển khai cho khách hàng ở nhiều khu vực pháp lý, mỗi khu vực có yêu cầu lưu trữ riêng và một số tổ chức cần tách dữ liệu vật lý; nhóm kiến trúc phải lựa chọn chiến lược phân vùng, phân tách lược đồ và định danh xuyên vùng để hỗ trợ di chuyển khách hàng."
+        resolve: "Thiết kế định danh toàn cầu không phụ thuộc máy chủ cục bộ (UUIDv7/Snowflake hoặc khóa ghép `(region_id, tenant_id, local_id)`) để tránh đụng độ khóa chính khi di chuyển khách hàng giữa các vùng. Kết hợp tầng điều phối định tuyến toàn cục (`GlobalTenantDirectory` ánh xạ `tenant_id -> region_code, shard_uri, isolation_tier`) với ba cấp phân tách tại vùng: shared schema phân vùng theo `tenant_id` cho khách nhỏ, schema riêng hoặc database riêng cho khách yêu cầu tách vật lý. Cách này bảo đảm dữ liệu cư trú đúng biên giới pháp lý mà vẫn di trú từng tenant không cần đổi khóa ứng dụng."
+        knowledge: "Chiến lược cô lập dữ liệu đa vùng (data residency & multi-tier isolation: shared schema, schema-per-tenant, database-per-tenant), thiết kế khóa định danh toàn cầu chống xung đột (globally unique keys) và bảng mục lục định tuyến tenant (tenant routing directory) hỗ trợ di trú."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng thương mại cần xóa dữ liệu cá nhân theo yêu cầu nhưng vẫn phải giữ chứng từ kế toán, thông tin giao dịch và quan hệ đối soát; thiết kế phải phân định dữ liệu có thể xóa, dữ liệu cần giữ và ràng buộc tham chiếu giữa chúng."
+        resolve: "Áp dụng kiến trúc tách dữ liệu định danh (PII Vault) khỏi dữ liệu tài chính-giao dịch: lưu thông tin cá nhân (`CustomerPII`: họ tên, email, SĐT, địa chỉ giao hàng) trong bảng riêng tham chiếu qua `customer_id` giả danh, trong khi `Order`, `Invoice` và `LedgerEntry` chỉ giữ `customer_id` vô danh (và mã vùng thuế phi định danh nếu luật kế toán bắt buộc). Khi có yêu cầu xóa dữ liệu cá nhân, xóa hoặc hủy khóa mã hóa (`crypto-shredding`) các bản ghi trong `CustomerPII` và đánh dấu ẩn danh trên `Customer` mà không dùng `ON DELETE CASCADE` sang bảng hóa đơn/giao dịch, giữ nguyên vẹn ràng buộc tham chiếu và số liệu đối soát."
+        knowledge: "Thiết kế tuân thủ quyền được lãng quên (GDPR data erasure) bằng phân tách kho PII (PII vaulting) và ẩn danh hóa có kiểm soát (anonymization / crypto-shredding), thiết kế ràng buộc khóa ngoại an toàn (tránh cascade xóa chứng từ tài chính) để cân bằng pháp lý lưu trữ kế toán với quyền riêng tư."
+        answer: ""
+        readmeRelated:
+          anchorList: []

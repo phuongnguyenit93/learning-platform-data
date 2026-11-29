@@ -1,0 +1,1131 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế SLI/SLO và định nghĩa Good/Bad Events"
+    cases:
+      - index: 0
+        situation: "Một sàn thương mại điện tử đặt cảnh báo CPU máy chủ vượt 80% trong năm phút, nhưng khách hàng vẫn thanh toán bình thường; trong khi đó lỗi tạo đơn tăng mà CPU không đổi, khiến đội SRE cần xác định tín hiệu nào thực sự phản ánh tác động tới người dùng."
+        resolve: "Chuyển cảnh báo gây phân tâm (paging) sang SLI/SLO hướng trải nghiệm người dùng như tỷ lệ tạo đơn/thanh toán thành công và burn rate error budget, đồng thời hạ các cảnh báo tài nguyên như CPU > 80% xuống mức dashboard theo dõi hoặc ticket dự báo dung lượng khi có dấu hiệu bão hòa kéo dài."
+        knowledge: "Trong mô hình alerting theo triệu chứng (symptom-based alerting), mức CPU cao là nguyên nhân tiềm ẩn chứ không đồng nghĩa với người dùng bị ảnh hưởng; ngược lại, nhiều sự cố logic, khóa DB hay lỗi bên thứ ba làm hỏng giao dịch người dùng mà không làm tăng CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng ngân hàng có SLO 99,95% cho giao dịch chuyển tiền thành công theo tháng; nhóm vận hành chỉ theo dõi số lỗi tuyệt đối và bỏ qua lượng giao dịch, khiến cảnh báo trong giờ cao điểm khác thường so với khi hệ thống ít người dùng."
+        resolve: "Thay ngưỡng đếm lỗi tuyệt đối bằng tỷ lệ chuẩn hóa `good_events / valid_events` (hoặc `1 - bad_rate`) gắn với burn rate của SLO 99,95%, kết hợp điều kiện lưu lượng tối thiểu hoặc cửa sổ đa khung giờ để vừa phản ánh đúng tác động tương đối lúc cao điểm vừa tránh nhiễu lúc đêm vắng."
+        knowledge: "SLI sẵn sàng được định nghĩa là tỷ lệ phần trăm sự kiện tốt trên tổng sự kiện hợp lệ. Dùng số lỗi tuyệt đối bỏ qua mẫu số lưu lượng, làm cảnh báo quá nhạy vào giờ cao điểm hợp lệ và quá trễ hoặc sai lệch so với ngân sách lỗi hàng tháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng đặt xe đạt độ sẵn sàng HTTP 99,9% nhưng nhiều yêu cầu gọi xe trả 200 kèm trạng thái không tìm được tài xế do lỗi nội bộ; nhóm sản phẩm muốn alerting phản ánh khả năng hoàn thành hành trình thay vì chỉ trạng thái HTTP."
+        resolve: "Định nghĩa lại good/bad events dựa trên mã kết quả nghiệp vụ trong phản hồi hoặc metric chuyên biệt của luồng đặt xe (tách lỗi nội bộ hệ thống điều phối khỏi trường hợp thực sự hết tài xế khu vực) và chuẩn hóa API trả mã trạng thái hoặc nhãn metric lỗi rõ ràng để SLI đo đúng hành trình hoàn thành."
+        knowledge: "Mã HTTP `200 OK` chỉ xác nhận lớp truyền tải HTTP xử lý xong yêu cầu, không bảo đảm giá trị nghiệp vụ đầu ra. Khi ứng dụng nuốt lỗi nội bộ và bọc trong HTTP 200, SLI chỉ đọc status HTTP sẽ cho kết quả lạc quan giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống tra cứu hồ sơ y tế có SLO 95% request phản hồi trong 300 mili giây; dashboard đang cảnh báo theo latency trung bình nên hàng nghìn yêu cầu rất chậm ở đuôi phân phối không xuất hiện trong cảnh báo."
+        resolve: "Chuyển sang đo SLI dựa trên tỷ lệ request có độ trễ `<= 300ms` từ dữ liệu histogram (`le=\"0.3\"`) hoặc phân vị p95 thực tế (`histogram_quantile`), rồi thiết lập cảnh báo burn rate dựa trên phần trăm request vượt ngưỡng 300ms thay vì dùng trung bình cộng (`avg`)."
+        knowledge: "Giá trị trung bình che giấu độ lệch phân phối đuôi (tail latency) vì một lượng nhỏ yêu cầu cực chậm bị kéo xuống bởi hàng loạt yêu cầu nhanh. SLO 95% <= 300ms tương ứng trực tiếp với phân vị p95 và tỷ lệ sự kiện tốt theo bucket thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ tìm kiếm có p99 latency tăng gấp ba trong đợt tải cao nhưng tổng request lỗi vẫn thấp; nhóm trực vận hành phải xác định liệu độ trễ có đang vi phạm mục tiêu người dùng và mức độ khẩn cấp của tín hiệu."
+        resolve: "Đối chiếu p99 hiện tại với ngưỡng latency SLO đã cam kết của dịch vụ tìm kiếm: nếu tỷ lệ request chậm hơn ngưỡng SLO đang đốt error budget độ trễ nhanh, kích hoạt cảnh báo theo mức độ burn rate tương ứng (ticket hoặc page nếu kéo dài/vượt ngưỡng nghiêm trọng); nếu vẫn nằm trong mục tiêu người dùng chấp nhận được, chỉ ghi nhận phục vụ tối ưu năng lực."
+        knowledge: "Độ trễ cao không tạo mã lỗi HTTP nhưng vẫn phá vỡ trải nghiệm người dùng và làm cạn ngân sách lỗi nếu latency nằm trong định nghĩa SLO; mức độ khẩn cấp phải dựa trên tốc độ tiêu thụ error budget của latency SLO chứ không chỉ dựa vào bội số tăng tương đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ xử lý thanh toán có chỉ số request thành công bằng cách đếm tất cả mã HTTP dưới 500; lỗi xác thực do backend phát sinh 403 tăng mạnh nhưng không được xem là lỗi hệ thống, khiến đội SRE cần xác minh lại định nghĩa good event và bad event."
+        resolve: "Rà soát phân loại mã `4xx`: tách biệt lỗi thực sự từ phía client gửi sai đầu vào (`400`, `404` hợp lệ) khỏi lỗi hệ thống hoặc cấu hình sai khiến backend từ chối nhầm (`403` bất thường do hỏng auth/ACL, `429` do giới hạn nội bộ sai). Đưa các nhóm `4xx` xuất phát từ lỗi phía máy chủ vào tập bad events (hoặc loại bỏ các lỗi client thuần túy khỏi valid events một cách nhất quán)."
+        knowledge: "Quy ước `HTTP < 500 = good event` thường bỏ sót các sự cố cấu hình quyền truy cập, hết hạn token dịch vụ hoặc khóa nhầm tài khoản vốn trả `401`/`403` nhưng gây gián đoạn người dùng nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trang thương mại có endpoint kiểm tra sức khỏe trả 200 trong khi cơ sở dữ liệu đọc không còn phản hồi; hệ thống giám sát độ sẵn sàng chỉ dùng health check và không phát hiện khách không thể mở chi tiết đơn hàng."
+        resolve: "Thay thế cảnh báo dựa trên shallow health check (`/health` tĩnh) bằng SLI đo trực tiếp từ lưu lượng người dùng thực tế trên endpoint nghiệp vụ (`/orders/{id}`) kết hợp synthetic probe mô phỏng luồng đọc chi tiết đơn hàng từ database, đồng thời phân tách `/live` và `/ready` đúng nghĩa."
+        knowledge: "Shallow health check chỉ chứng minh tiến trình HTTP đang chạy chứ không kiểm chứng toàn bộ đường đi dữ liệu qua phụ thuộc (DB, cache, mạng). Dựa vào health check nông tạo điểm mù nghiêm trọng trước lỗi từng phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm vận hành định nghĩa availability SLI bằng tỷ lệ pod Running; một đợt lỗi cấu hình tại gateway khiến toàn bộ request công khai thất bại dù tất cả pod vẫn Running, đặt ra câu hỏi về mức quan sát phù hợp."
+        resolve: "Đo availability SLI tại điểm gần người dùng nhất có thể (tại lớp edge/API gateway hoặc từ synthetic/RUM client) thay vì trạng thái container trong Kubernetes, đồng thời giữ trạng thái pod chỉ làm tín hiệu chẩn đoán nguyên nhân gốc."
+        knowledge: "Trạng thái `Pod Running` phản ánh hạ tầng lập lịch tiến trình chứ không đo khả năng phục vụ yêu cầu qua toàn chuỗi DNS, TLS, ingress/gateway và ứng dụng. SLI tốt phải đứng ở ranh giới tương tác của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng di động có số lượt yêu cầu cao nhưng một vùng mạng di động liên tục timeout; số liệu từ backend bỏ qua các yêu cầu chưa tới máy chủ, khiến SLO nội bộ vẫn đẹp trong khi khách phản ánh sự cố."
+        resolve: "Bổ sung nguồn đo từ phía client (Real User Monitoring - RUM trong app di động) và các điểm đo synthetic từ nhiều nhà mạng/vùng địa lý để thu thập các lỗi DNS, TLS và timeout trước khi chạm tới hạ tầng backend, đồng thời tách cảnh báo theo vùng/nhà mạng."
+        knowledge: "Telemetry chỉ thu thập tại máy chủ backend bị thiên lệch sống sót (survivorship bias): các kết nối rớt ở mạng di động, CDN hoặc LB trước khi tới ứng dụng sẽ không bao giờ xuất hiện trong metric backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Doanh nghiệp cung cấp API B2B cho hai nhóm khách hàng khác nhau, một nhóm chỉ sử dụng trong giờ làm việc và một nhóm chạy liên tục; alerting đang dùng cùng một SLO và một mức severity dù tác động khi ngừng dịch vụ không giống nhau."
+        resolve: "Phân tách SLO và chính sách routing/severity theo từng phân khúc khách hàng hoặc tier dịch vụ (dựa trên nhãn `tier`/`tenant_group` hoặc endpoint riêng): nhóm chạy 24/7 áp ngưỡng burn rate gửi pager mọi lúc, còn nhóm chỉ dùng giờ hành chính định tuyến cảnh báo ban đêm thành ticket hoặc kiểm tra theo lịch hoạt động."
+        knowledge: "SLO và mức độ nghiêm trọng của cảnh báo phải phản ánh chi phí gián đoạn thực tế đối với người dùng mục tiêu; áp dụng một tiêu chuẩn cứng nhắc cho mọi nhóm khách hàng gây thừa pager ở nhóm ít nhạy cảm hoặc thiếu bảo vệ ở nhóm trọng yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Hệ thống gửi thông báo bất đồng bộ trả HTTP 202 ngay khi nhận yêu cầu nhưng queue phía sau bị kẹt nhiều giờ; bộ phận hỗ trợ chỉ có cảnh báo request lỗi và không biết khi nào thông báo thực tế đến được khách."
+        resolve: "Xây dựng SLI đầu-cuối (end-to-end) cho luồng bất đồng bộ gồm hai phần: tỷ lệ tiếp nhận thành công (`202`) và thời gian xử lý hoàn tất tính từ lúc nhận sự kiện đến lúc gửi xong thông báo (độ tuổi thông điệp lâu nhất / queue lag và tỷ lệ giao thành công), rồi đặt cảnh báo khi độ trễ hoàn tất vượt SLO."
+        knowledge: "Với kiến trúc bất đồng bộ, HTTP `202 Accepted` chỉ xác nhận đã xếp hàng chờ chứ chưa hoàn thành cam kết với người dùng. SLI của hệ thống queue phải đo cả độ tươi/thời gian hoàn thành xử lý lẫn kết quả thực thi ở worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nền tảng phân tích dữ liệu có SLO dữ liệu báo cáo được cập nhật trong vòng 15 phút, nhưng alerting chỉ đo uptime của dịch vụ nhận sự kiện; pipeline ngừng xử lý mà không tạo lỗi HTTP nên bảng điều khiển vẫn báo xanh."
+        resolve: "Thiết kế SLI độ tươi dữ liệu (data freshness) dựa trên hiệu thời gian `now() - last_processed_event_timestamp` (hoặc watermark pipeline) và tỷ lệ bản ghi xử lý kịp trong cửa sổ 15 phút, đồng thời đặt cảnh báo khi độ trễ cập nhật dữ liệu vượt ngưỡng hoặc checkpoint không tiến triển."
+        knowledge: "Đối với hệ thống xử lý dữ liệu theo lô hoặc luồng, chỉ số quan trọng với người dùng là **freshness** và **correctness**, không phải HTTP uptime của cổng thu nhận. Pipeline bị treo im lặng không sinh lỗi HTTP nhưng vẫn phá vỡ SLO dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một dịch vụ xác thực có mục tiêu thành công 99,99% nhưng metric đang tính cả request sai mật khẩu do người dùng nhập nhầm; tỷ lệ lỗi tăng sau chiến dịch quảng cáo làm on-call nhận cảnh báo dù hạ tầng hoạt động bình thường."
+        resolve: "Loại bỏ các lỗi đầu vào hợp lệ do người dùng gây ra (sai mật khẩu, hết hạn OTP) khỏi tập bad events của availability SLI (hoặc tách riêng làm metric bảo mật/anti-bruteforce không gắn với paging hạ tầng), giữ SLI tập trung vào lỗi hệ thống (`5xx`, timeout, lỗi kết nối kho danh tính)."
+        knowledge: "Availability SLI nhằm đo độ tin cậy của hệ thống khi phục vụ yêu cầu hợp lệ; tính cả lỗi nghiệp vụ do người dùng nhập sai vào bad events khiến độ nhạy cảnh báo phụ thuộc vào hành vi người dùng cuối thay vì sức khỏe dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Error Budget, Burn Rate và phân đoạn phạm vi SLI/SLO"
+    cases:
+      - index: 0
+        situation: "Trong một tháng có 30 ngày, API thanh toán tiêu thụ phần lớn error budget ngay trong giờ đầu do sự cố nhà cung cấp; đội SRE chỉ cảnh báo khi SLO cả tháng đã vi phạm nên không có thông tin để phản ứng sớm."
+        resolve: "Áp dụng mô hình cảnh báo **burn rate** trên error budget (ví dụ mức tiêu thụ 14,4x đốt 2% ngân sách tháng trong 1 giờ sẽ lập tức paging), thay vì chờ tổng error budget tháng chạm 0% mới báo."
+        knowledge: "Cảnh báo khi SLO cả tháng đã vi phạm là chỉ số trễ (lagging indicator), lúc đó thiệt hại đã hoàn tất. Burn rate đo tốc độ tiêu thụ ngân sách lỗi hiện tại so với tốc độ cho phép đều đặn trong 30 ngày, giúp phát hiện sự cố nghiêm trọng chỉ sau vài phút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành dùng ngưỡng burn rate cao trên cửa sổ năm phút để phát hiện sự cố nặng, nhưng một sai lệch nhỏ kéo dài cả ngày vẫn âm thầm tiêu thụ error budget; nhóm cần đánh giá việc quan sát nhiều khoảng thời gian."
+        resolve: "Triển khai cấu trúc **multi-window, multi-burn-rate**: kết hợp cặp cửa sổ ngắn/dài để bắt cả đốt ngân sách nhanh (ví dụ burn rate `14.4x` trên `1h` & `5m` cho page, `6x` trên `6h` & `30m` cho page) lẫn rò rỉ chậm kéo dài (ví dụ `1x`–`3x` trên `3d` & `6h` gửi ticket xử lý trong giờ làm việc)."
+        knowledge: "Một cửa sổ ngắn đơn lẻ không đủ nhạy với lỗi rỉ rả kéo dài (slow burn) vì tỷ lệ lỗi nhỏ dưới ngưỡng kích hoạt tức thì nhưng vẫn làm cạn ngân sách trong vài ngày; dùng nhiều tầng burn rate với hai cửa sổ lồng nhau (dài + ngắn) giúp cân bằng tốc độ phát hiện và tỷ lệ báo giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một website có lưu lượng rất thấp vào ban đêm; hai request thất bại làm tỷ lệ lỗi trong năm phút vọt lên 100%, khiến pager đánh thức người trực dù chỉ có hai khách bị ảnh hưởng."
+        resolve: "Bổ sung điều kiện lọc lưu lượng tối thiểu (ví dụ `total_requests > N` trong cửa sổ đánh giá hoặc kết hợp cửa sổ dài hơn + kiểm tra tổng số lỗi tuyệt đối tối thiểu trước khi gửi page ban đêm), hoặc dùng synthetic probe định kỳ ổn định mẫu số cho dịch vụ ít tải."
+        knowledge: "Khi mẫu số (valid events) rất nhỏ, phân phối tỷ lệ lỗi có phương sai cực lớn nên một vài sự cố đơn lẻ tạo tỷ lệ 50–100% và burn rate ảo rất cao trong cửa sổ ngắn dù tác động thực tế đến ngân sách tháng không đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng API có 200.000 request mỗi phút; mức lỗi 1% trong mười phút khiến hàng chục nghìn người dùng thất bại nhưng cảnh báo dựa trên ngưỡng 100 lỗi tuyệt đối chỉ được cấu hình cho các endpoint nhỏ hơn."
+        resolve: "Chuyển toàn bộ cảnh báo phát hiện tác động người dùng sang **error rate / burn rate theo SLO** của từng dịch vụ thay vì ngưỡng số lỗi tuyệt đối dùng chung, bảo đảm mức lỗi 1% trên nền tảng lưu lượng lớn kích hoạt cảnh báo burn rate ngay lập tức."
+        knowledge: "Ngưỡng số lỗi tuyệt đối không co giãn theo quy mô lưu lượng: một con số nhỏ gây báo động giả trên dịch vụ rất lớn (hoặc bị bỏ qua khi cấu hình cao) trong khi tỷ lệ phần trăm và burn rate phản ánh đúng mức độ vi phạm cam kết SLO bất kể lưu lượng tăng hay giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một sản phẩm hỗ trợ tính năng tra cứu miễn phí và giao dịch tài chính; hệ thống gộp tất cả endpoint vào một availability SLI nên lỗi giao dịch quan trọng bị che bởi lưu lượng tra cứu lớn."
+        resolve: "Phân đoạn (segment) SLI/SLO theo nhóm chức năng hoặc độ quan trọng của luồng nghiệp vụ: tách riêng SLI/SLO cho nhóm endpoint giao dịch tài chính với mục tiêu chặt chẽ và burn-rate alert riêng biệt, không gộp chung mẫu số với API tra cứu lưu lượng cao."
+        knowledge: "Khi gộp nhiều luồng có lưu lượng chênh lệch vào cùng một SLI, lưu lượng khổng lồ của tính năng ít quan trọng sẽ pha loãng tỷ lệ lỗi của tính năng cốt lõi, làm che khuất sự cố nghiêm trọng về doanh thu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ đa vùng nhận 90% traffic từ châu Á và 10% từ châu Âu; region châu Âu ngừng phục vụ nhưng SLI tổng thể vẫn ở trên ngưỡng, khiến đội trực không nhận cảnh báo về một tập khách hàng cụ thể."
+        resolve: "Tính toán và đánh giá SLI/burn-rate alert theo từng chiều phân tách quan trọng (`by (region)` hoặc `by (cluster)`) để mỗi khu vực độc lập đều kích hoạt cảnh báo khi vùng đó mất khả năng phục vụ, đồng thời giữ bảng tổng hợp toàn cầu cho bức tranh điều hành."
+        knowledge: "Tổng hợp SLI ở mức toàn cầu (global aggregation) khiến một phân khúc chiếm tỷ trọng lưu lượng nhỏ (10% tại châu Âu) bị che khuất hoàn toàn ngay cả khi khu vực đó lỗi 100%, vi phạm trải nghiệm của toàn bộ nhóm người dùng khu vực đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong ngày Black Friday, số request của sàn bán hàng tăng gấp mười và tỷ lệ lỗi tăng nhẹ; đội vận hành cần phân biệt mức ảnh hưởng thực tế của sự cố với độ nhạy của cảnh báo theo tỷ lệ lỗi."
+        resolve: "Dựa vào **burn rate trên SLO** làm chuẩn ưu tiên xử lý (vì tỷ lệ lỗi tăng nhẹ vượt ngưỡng ngân sách tức là hàng loạt khách hàng đang lỗi thật tương xứng với quy mô tải x10), kết hợp theo dõi số lượng giao dịch thành công/thất bại tuyệt đối và tín hiệu bão hòa hạ tầng để quyết định mở rộng tài nguyên hay giảm tải có chủ đích (load shedding)."
+        knowledge: "Trong sự kiện lưu lượng tăng gấp 10 lần, cùng một tỷ lệ phần trăm lỗi 1% sẽ ảnh hưởng số lượng khách hàng thực tế gấp 10 lần ngày thường và đốt error budget đúng theo tỷ lệ đó nếu tính trên tổng request sự kiện; tỷ lệ lỗi giữ nguyên độ nhạy nhất quán cho trải nghiệm mỗi lượt gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống định nghĩa độ sẵn sàng bằng số phút không bị lỗi thay vì tỷ lệ request tốt; nhiều sự cố ngắn liên tiếp trong một phút bị tính giống một phút lỗi liên tục, làm báo cáo SLO và cảnh báo không phản ánh cùng quy ước."
+        resolve: "Thống nhất một định nghĩa duy nhất giữa báo cáo SLO và logic cảnh báo: chuyển sang event-based SLI (`good_requests / total_requests`) nếu hệ thống phục vụ request rời rạc, hoặc nếu buộc dùng time-based SLI (good minutes) thì rule burn rate và dashboard SLO phải dùng chung đúng công thức định nghĩa 'bad minute' đó."
+        knowledge: "Time-based SLI (good minutes) phóng đại các sự cố chớp nhoáng và không phân biệt mức độ tải giữa giờ cao điểm với ban đêm, đồng thời gây lệch pha giữa số liệu báo cáo và cảnh báo nếu rule dùng event-based."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng video có mục tiêu thời gian bắt đầu phát dưới hai giây nhưng chỉ có histogram latency tại máy API; thời gian tải qua CDN và thiết bị người dùng không được đo, khiến nhóm kỹ thuật phải xác định nguồn tín hiệu cho SLI trải nghiệm."
+        resolve: "Bổ sung phép đo từ phía trình phát video của người dùng (RUM player startup time / client telemetry) kết hợp metric biên CDN làm nguồn chính cho SLI khởi phát video, đồng thời giữ histogram phía API làm tín hiệu chẩn đoán phân đoạn bên trong backend."
+        knowledge: "SLI phải đo tại điểm gần trải nghiệm thực tế của người dùng nhất. Với nội dung đa phương tiện truyền qua CDN và giải mã trên thiết bị, thời gian API nội bộ chỉ chiếm một phần nhỏ trong tổng thời gian chờ của người xem."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một đội sản phẩm thay đổi SLO từ 99,9% thành 99,99% mà không đánh giá lại burn-rate alert; cùng mức lỗi cũ giờ tiêu thụ ngân sách nhanh hơn nhưng thông báo khẩn cấp không thay đổi."
+        resolve: "Cập nhật đồng bộ tham số ngân sách lỗi (`error_budget = 1 - SLO`, từ `0.001` xuống `0.0001`) trong mọi rule burn rate mỗi khi thay đổi mục tiêu SLO (tốt nhất dùng SLO-as-code / bộ sinh rule tự động từ một file định nghĩa SLO duy nhất để ngưỡng alert tự co giãn gấp 10 lần tương ứng)."
+        knowledge: "Nâng SLO từ `99.9%` lên `99.99%` làm giảm ngân sách lỗi cho phép xuống còn 1/10. Do đó cùng một tỷ lệ lỗi sẽ có burn rate cao gấp 10 lần; nếu rule cảnh báo gắn cứng ngưỡng tỷ lệ lỗi cũ thay vì tham chiếu `1 - SLO`, cảnh báo sẽ kích hoạt quá trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Hệ thống tự động mở cảnh báo về vi phạm SLO hằng tháng ngay ngày đầu tiên khi chưa đủ dữ liệu; người trực thấy một vài request lỗi nhưng không biết nên phân biệt xu hướng dài hạn với sự cố hiện tại thế nào."
+        resolve: "Không cảnh báo dựa trên tỷ lệ tuân thủ tích lũy từ đầu kỳ (`month-to-date` với mẫu nhỏ ở đầu tháng), mà dùng **sliding window burn rate** (ví dụ so sánh tốc độ đốt ngân sách trong cửa sổ trượt 5m/1h/6h/3d so với ngân sách chuẩn 30 ngày) để phân biệt tức thời sự cố hiện tại với tổng mức tiêu hao dài hạn."
+        knowledge: "Phép tính tích lũy theo tháng lịch (calendar month-to-date) có mẫu số quá nhỏ trong những ngày đầu tháng, dẫn đến biến động cực mạnh chỉ vì vài lỗi đơn lẻ. Cửa sổ trượt (rolling window) kết hợp burn rate chuẩn hóa luôn giữ kích thước mẫu ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội hạ tầng nhận cảnh báo khi lượng error budget còn dưới 10%, nhưng không có cảnh báo nào lúc hệ thống bắt đầu đốt ngân sách nhanh; đến khi pager đổ chuông thì phần lớn ngân sách đã mất và việc giảm tác động rất khó."
+        resolve: "Thay cảnh báo mức ngân sách còn lại (remaining budget threshold) bằng cảnh báo **tốc độ tiêu thụ (burn rate)** đa cửa sổ (fast burn để page kịp thời trong vài phút/giờ khi sự cố bùng phát, slow burn để tạo ticket trước khi hao mòn quá nhiều), đồng thời giữ ngưỡng budget còn lại dưới 10% chỉ làm tín hiệu quản trị đóng băng phát hành (release freeze)."
+        knowledge: "Ngưỡng error budget còn lại chỉ báo trạng thái sau khi thiệt hại gần như đã xảy ra xong (lagging). Burn rate alerting cho biết ngay tại thời điểm hiện tại ngân sách đang bị đốt nhanh bất thường để can thiệp trước khi cạn kiệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế ngưỡng cảnh báo, cửa sổ đánh giá và tín hiệu bão hòa"
+    cases:
+      - index: 0
+        situation: "Một công ty đặt ngưỡng độ trễ cố định 500 mili giây cho mọi API, dù API báo cáo có SLO vài chục giây còn API xác thực phải phản hồi dưới 200 mili giây; hệ thống vừa báo động giả vừa bỏ sót sự cố."
+        resolve: "Loại bỏ ngưỡng tĩnh toàn cục 500ms; cấu hình ngưỡng độ trễ và SLO riêng theo từng nhóm dịch vụ/route (gắn qua nhãn rule hoặc SLO catalog: `< 200ms` cho xác thực, vài chục giây cho xuất báo cáo) để cảnh báo bám sát kỳ vọng thực tế của từng API."
+        knowledge: "Mỗi loại API có đặc trưng xử lý và kỳ vọng người dùng hoàn toàn khác nhau. Áp đặt một ngưỡng tĩnh chung vừa gây nhiễu liên tục cho tác vụ nặng hợp lệ vừa tạo điểm mù cho các endpoint yêu cầu độ trễ cực thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ theo dõi cảm biến có lưu lượng tăng theo chu kỳ ca làm; cảnh báo static threshold về request mỗi giây kích hoạt đều đặn đầu mỗi ca dù không có lỗi, khiến nhân viên bỏ qua các thông báo thực sự quan trọng."
+        resolve: "Gỡ bỏ cảnh báo pager theo ngưỡng RPS tĩnh khi tăng trưởng nằm trong năng lực phục vụ; chỉ giữ cảnh báo triệu chứng (tỷ lệ lỗi, độ trễ vi phạm SLO) và ngưỡng bão hòa thực tế (queue lag tăng liên tục, hết pool kết nối), hoặc nếu cần giám sát bất thường lưu lượng thì so sánh theo tính chu kỳ cùng khung giờ/tuần trước với mức severity thông tin."
+        knowledge: "Tăng lưu lượng theo chu kỳ nghiệp vụ là hiện tượng bình thường chứ không phải lỗi. Dùng static threshold trên biến động tải tự nhiên tạo ra cảnh báo giả lặp lại định kỳ, dẫn tới hiện tượng chai lì cảnh báo (alert fatigue)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trang đặt vé có độ trễ tăng vào mỗi lần mở bán và trở lại bình thường trong vài phút; cảnh báo p95 vượt ngưỡng lập tức tạo hàng trăm thông báo ngắn hạn nhưng người dùng chỉ ghi nhận một ít lỗi thực tế."
+        resolve: "Bổ sung khoảng thời gian xác nhận `for:` (pending duration) hoặc cặp cửa sổ dài + ngắn trong burn rate để lọc qua các đỉnh nhọn ngắn tự phục hồi (transient spikes), đồng thời kiểm tra lại xem độ trễ tăng thoáng qua lúc mở bán có tiêu thụ đáng kể error budget hay không trước khi kích hoạt pager."
+        knowledge: "Đánh giá trên một điểm lấy mẫu đơn lẻ không có độ trễ xác nhận (`for: 0m`) sẽ khuếch đại các dao động ngắn hạn bình thường khi mở phiên tải lớn thành bão cảnh báo dù tác động tích lũy tới SLO không đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API thanh toán bị lỗi kéo dài hai phút rồi phục hồi; rule dùng điều kiện giữ liên tục mười phút nên không bao giờ firing, dù trong hai phút đó hàng nghìn giao dịch thất bại."
+        resolve: "Với dịch vụ trọng yếu có lưu lượng cao (như thanh toán), rút ngắn thời gian xác nhận (`for` khoảng 1–2 phút) hoặc dùng quy tắc fast-burn trên error budget với cửa sổ ngắn 5m kết hợp 1h ở mức burn rate cao (như 14.4x) hoặc cảnh báo tốc độ lỗi nghiêm trọng để bắt kịp sự cố lớn ngắn nhưng gây thiệt hại nặng."
+        knowledge: "Mệnh đề `for: 10m` đòi hỏi điều kiện phải giữ đúng liên tục trong suốt 10 phút không ngắt quãng mới chuyển sang `Firing`. Điều này bỏ sót hoàn toàn các sự cố cực nặng nhưng kéo dài dưới 10 phút hoặc ngắt quãng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống batch chạy theo lịch mỗi sáu giờ và có thể mất 40 phút xử lý; cảnh báo job chưa hoàn tất sau 10 phút liên tục báo lỗi, dù các lần chạy thành công đều có thời lượng tương tự."
+        resolve: "Điều chỉnh ngưỡng thời lượng chạy tối đa vượt mức p95/p99 lịch sử của batch thành công (ví dụ > 60 phút kèm biên an toàn, hoặc dựa trên tiến độ xử lý còn tiến triển) thay vì mốc 10 phút cố định, đồng thời kết hợp dead-man's-switch kiểm tra job có khởi chạy và hoàn tất đúng chu kỳ 6 giờ."
+        knowledge: "Ngưỡng thời gian thực thi của tác vụ định kỳ phải căn cứ vào phân phối thời gian chạy thực tế của dữ liệu lịch sử chứ không thể đặt tùy tiện ngắn hơn thời gian chạy bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm vận hành cảnh báo nếu disk usage vượt 85%, nhưng phân vùng log tăng nhanh từ 60% lên 95% trong năm phút; cảnh báo tĩnh không cho biết tốc độ cạn tài nguyên và thời gian còn lại trước khi ghi thất bại."
+        resolve: "Bổ sung cảnh báo dự báo cạn tài nguyên bằng phép tính tốc độ tăng trưởng tuyến tính (`predict_linear(node_filesystem_avail_bytes[1h], 4 * 3600) < 0` hoặc tương đương theo cửa sổ ngắn 15m/1h) để ước lượng thời gian đầy đĩa (Time-to-Full) thay vì chỉ dựa vào mốc phần trăm tĩnh 85%."
+        knowledge: "Đầy đĩa là hiện tượng phụ thuộc vào tốc độ ghi dữ liệu (rate of change) chứ không chỉ mức phần trăm hiện tại: 85% với tốc độ tăng 1%/tháng không khẩn cấp, nhưng tăng 7%/phút sẽ sập hệ thống trước khi con người kịp phản ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một cluster Kubernetes có CPU utilization trên 90% của một pod nhưng HPA đang mở rộng kịp và request vẫn đáp ứng SLO; nhóm on-call nhận cảnh báo mức khẩn cấp do chỉ số tài nguyên mà chưa có tín hiệu tác động."
+        resolve: "Hạ mức cảnh báo CPU pod đơn lẻ xuống thông tin hoặc loại bỏ khỏi paging; chỉ cảnh báo khẩn cấp khi xảy ra đồng thời tác động SLO (lỗi/độ trễ) hoặc khi autoscaler gặp bế tắc (ví dụ HPA đã chạm `maxReplicas` mà tài nguyên vẫn bão hòa kéo dài, hoặc pod không scale được)."
+        knowledge: "Trong hệ thống có autoscaling (HPA), việc pod chạm ngưỡng CPU cao trước khi scale-out là cơ chế kích hoạt mở rộng bình thường; báo động khẩn cấp trên CPU đơn lẻ xung đột với mục tiêu vận hành co giãn tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một queue tăng từ 1.000 lên 20.000 message do một đợt tải đột biến, nhưng sau đỉnh tải tốc độ tiêu thụ đã vượt tốc độ nhận và backlog đang giảm; cảnh báo theo độ dài queue đơn thuần vẫn đánh thức người trực dù hệ thống đang tự phục hồi."
+        resolve: "Kết hợp độ dài queue với tốc độ tiêu thụ ròng hoặc ước tính thời gian xả hết backlog (`backlog / (consume_rate - produce_rate)`): chỉ cảnh báo khẩn cấp khi tốc độ tiêu thụ nhỏ hơn tốc độ nhận kéo dài hoặc tuổi message vượt SLO (consumer lag age), không page khi hệ thống đang tự rút hàng đợi nhanh."
+        knowledge: "Độ dài queue tại một thời điểm là chỉ số trạng thái (stock), chưa phản ánh xu hướng tăng hay giảm (flow). Khi tốc độ xử lý đã vượt tốc độ nạp và thời gian chờ còn trong ngưỡng SLO, hàng đợi đang tự phục hồi mà không cần can thiệp thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hệ thống xử lý hóa đơn có queue chỉ chứa 100 message nhưng message cũ nhất đã chờ ba giờ; ngưỡng độ dài queue không phát hiện việc consumer mắc kẹt trên một tác vụ có lỗi."
+        resolve: "Thêm metric và cảnh báo theo **tuổi của message cũ nhất chưa xử lý** (oldest unacked message age / consumer lag time) kết hợp kiểm tra heartbeat tiến độ commit offset của consumer thay vì chỉ giám sát số lượng message trong hàng đợi."
+        knowledge: "Khi consumer bị treo hoặc lặp lại vô hạn trên một poison message, lượng phần tử tồn đọng có thể ít (100 message) nếu lưu lượng vào thấp, nhưng thời gian chờ của dữ liệu lại vượt xa SLO; độ tuổi message mới phản ánh trực tiếp độ trễ trải nghiệm thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xử lý Metric, phép tính tổng hợp và trạng thái No Data"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ dùng metric counter tổng số lỗi trong tiến trình; sau khi container khởi động lại, giá trị counter giảm về 0 khiến cảnh báo so sánh trực tiếp hai mẫu đo đưa ra kết quả sai."
+        resolve: "Sử dụng các hàm chuyên dụng cho counter như `rate()` hoặc `increase()` (vốn tự động phát hiện và bù trừ điểm reset về 0) thay vì dùng `delta()` hay phép trừ trực tiếp hai mẫu đo thô trên counter."
+        knowledge: "Counter là đại lượng tăng đơn điệu chỉ đặt lại về 0 khi tiến trình khởi động lại. Phép trừ tuyến tính đơn thuần sẽ ra số âm hoặc bỏ sót số tăng trước/sau reset, còn `rate()`/`increase()` xử lý chuẩn hóa counter reset trong cửa sổ thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm phát triển tính request rate từ số liệu counter nhưng bỏ qua việc pod mới xuất hiện giữa cửa sổ quan sát; alerting nhấp nháy trong mỗi đợt deploy dù lưu lượng người dùng ổn định."
+        resolve: "Tính tổng tốc độ theo service trước bằng `sum by (service) (rate(http_requests_total[5m]))` thay vì `rate(sum(...))` (việc `sum` trước khi `rate` gây nhảy vọt giả khi chuỗi mới xuất hiện hoặc biến mất), kết hợp cửa sổ `rate` đủ rộng so với chu kỳ scrape (ít nhất 4x scrape interval) và khởi tạo nhãn counter bằng 0 lúc app startup nếu cần."
+        knowledge: "Trong PromQL và hệ thống TSDB, luôn phải áp dụng `rate()`/`increase()` trên từng chuỗi thời gian gốc rồi mới tổng hợp (`sum(rate(...))`); làm ngược lại hoặc ngoại suy từ chuỗi mới tạo giữa cửa sổ rollout làm biến dạng tốc độ tính được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống ghi latency vào histogram với các bucket quá thô quanh ngưỡng SLO 300 mili giây; nhóm SRE không thể đánh giá đáng tin cậy số request nhanh hơn mục tiêu để cảnh báo vi phạm."
+        resolve: "Cấu hình lại biên các bucket histogram của ứng dụng (ví dụ thêm mốc `0.1`, `0.2`, `0.3`, `0.5` giây hoặc chuyển sang native/exponential histogram) sao cho có đúng một ranh giới bucket trùng khớp ngưỡng SLO `300ms`, rồi tính tỷ lệ good events trực tiếp từ bucket đó."
+        knowledge: "Tính `histogram_quantile` hoặc nội suy tuyến tính trên các bucket thô tạo sai số lớn khi ngưỡng SLO nằm lơ lửng giữa hai biên bucket xa nhau. Khi có bucket `le=\"0.3\"`, tỷ lệ sự kiện đạt SLO được đếm chính xác không cần nội suy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java ghi metric duration dưới đơn vị giây, trong khi rule cảnh báo giả định mili giây; dashboard hiển thị số thấp bất thường và sự cố chậm nghiêm trọng không tạo thông báo."
+        resolve: "Chuẩn hóa quy ước đơn vị đo (ví dụ quy chuẩn Prometheus dùng đơn vị cơ bản là giây với hậu tố `_seconds`), cập nhật lại ngưỡng trong rule và dashboard cho khớp đơn vị thực tế của metric, đồng thời bổ sung bài kiểm thử đơn vị cho rule và nhãn mô tả đơn vị rõ ràng."
+        knowledge: "Sai lệch đơn vị đo (giây so với mili giây, bytes so với bits) làm ngưỡng cảnh báo bị lệch hệ số 1000 lần, dẫn tới hệ thống hoàn toàn im lặng trước các sự cố độ trễ nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm tổng hợp percentile latency của từng pod bằng phép lấy trung bình để tạo p99 toàn dịch vụ; khi pod nhỏ có p99 xấu, giá trị hiển thị không phản ánh phân phối request toàn bộ hệ thống."
+        resolve: "Thay việc lấy trung bình các giá trị percentile (`avg(pod_p99)`) bằng tổng hợp từ dữ liệu **histogram bucket thô**: `histogram_quantile(0.99, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m])))` để tính đúng phân vị p99 toàn cục trên mọi request."
+        knowledge: "Phân vị (percentile) không có tính chất cộng tính hoặc lấy trung bình được (average of percentiles is mathematically invalid), vì mỗi pod có số lượng request và phân phối khác nhau; chỉ các bộ đếm bucket của histogram mới tổng hợp chính xác qua nhiều instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một website có bốn endpoint khác nhau và team cộng tỷ lệ lỗi phần trăm của từng endpoint rồi chia đều; endpoint thanh toán ít lưu lượng nhưng quan trọng và endpoint tải ảnh rất lớn bị gộp mà không xét trọng số request."
+        resolve: "Tính tỷ lệ lỗi tổng hợp theo đúng tổng sự kiện có trọng số (`sum(bad_events) / sum(valid_events)`) thay vì trung bình cộng tỷ lệ phần trăm giữa các endpoint, đồng thời tách riêng SLI cho endpoint thanh toán trọng yếu thay vì gộp chung với endpoint tải ảnh."
+        knowledge: "Trung bình không trọng số của các tỷ lệ phần trăm đánh đồng tác động của endpoint lưu lượng nhỏ với endpoint lưu lượng khổng lồ (nghịch lý Simpson), làm sai lệch hoàn toàn bức tranh độ tin cậy thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Số lỗi của API tăng đột biến khi triển khai nhưng số liệu monitoring bị trễ ba phút; cảnh báo tính tại thời điểm hiện tại dựa trên các chuỗi thời gian chưa cập nhật nên phát hiện chậm hơn mong đợi."
+        resolve: "Tìm hiểu nguyên nhân trễ chuỗi thu thập (tối ưu chu kỳ scrape/remote-write queue hoặc giảm buffer ingestion) và chỉ áp dụng dịch chuyển thời gian (`offset` hoặc evaluation delay phù hợp) nếu độ trễ không thể hạ thấp hơn, kết hợp synthetic probe trực tiếp hoặc cảnh báo nhanh tại tầng ingress/LB vốn có độ trễ thu thập thấp."
+        knowledge: "Nếu hệ thống đánh giá rule chạy trên dữ liệu trễ (ingestion lag) mà không tính đến độ trễ đó, cửa sổ gần nhất sẽ thiếu mẫu mới nhất; ngược lại, dùng `offset` chỉ bù được tính nhất quán chuỗi dữ liệu chứ không rút ngắn thời gian phát hiện sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ vừa dừng hoàn toàn và không còn đẩy metric request lỗi; rule chỉ báo khi tỷ lệ lỗi vượt ngưỡng nên trở về trạng thái không dữ liệu thay vì khẩn cấp, khiến sự cố mất dịch vụ không có người nhận."
+        resolve: "Bổ sung cảnh báo phát hiện mất dịch vụ song song với rule tỷ lệ lỗi: kiểm tra `up == 0`, `absent(metric_name)` hoặc số lượng endpoint sẵn sàng bằng `0`, đồng thời cấu hình chính sách xử lý `No Data` trên nền tảng alerting chuyển sang `Alerting` cho các rule sống còn của dịch vụ luôn chạy."
+        knowledge: "Khi dịch vụ sập hoàn toàn hoặc mất kết nối thu thập, mẫu số và tử số của biểu thức tỷ lệ lỗi đều biến mất; phép chia trả về tập rỗng (`no data`), khiến rule dựa vào tỷ lệ lỗi tự tắt hoặc không firing nếu không có rule liveness/absent riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một exporter của database không còn scrape được vì chứng chỉ hết hạn, nhưng database vẫn phục vụ truy vấn; cảnh báo missing metrics bị đặt severity critical ngang với lỗi toàn hệ thống và làm đội trực chẩn đoán nhầm."
+        resolve: "Phân biệt rõ cảnh báo mất khả năng quan sát (`ExporterDown` / `ScrapeFailed`) ở mức `warning` hoặc routing về đội nền tảng observability, tách khỏi cảnh báo tác động người dùng (`DatabaseUnavailable` kiểm tra qua kết nối ứng dụng hoặc synthetic query) ở mức `critical`."
+        knowledge: "Mất telemetry từ một exporter là sự cố của đường ống giám sát (monitoring blindness), chưa chắc là sự cố của hệ thống đích. Gắn nhãn `critical` ngang hàng lỗi sản phẩm làm đội trực xử lý sai hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Trong quá trình rolling deploy, các instance cũ biến mất còn instance mới chưa cung cấp đủ histogram; rule SLI thiếu mẫu và nhảy giữa no data với firing, khiến kênh trực nhận thông báo liên tục."
+        resolve: "Tổng hợp chuỗi dữ liệu ở cấp dịch vụ (`sum by (service)`) trước khi chia tỷ lệ và cấu hình trạng thái `NoData -> KeepLastState` (hoặc `OK` đối với rule phụ thuộc lưu lượng tối thiểu), đồng thời giữ sẵn các nhãn metric khởi tạo giá trị 0 khi ứng dụng mới khởi động và đảm bảo độ trễ `for:` đủ vượt qua khoảng trống scrape ngắn lúc rollout."
+        knowledge: "Trong rolling deploy, việc chuyển đổi tập instance tạo ra khoảng trống mẫu ngắn hoặc bộ đếm chưa có nhãn lỗi khởi tạo; nếu rule thiếu cơ chế giữ trạng thái ổn định khi mất mẫu thoáng qua, hệ thống sẽ dao động liên tục giữa `No Data` và `Firing`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một hệ thống quan sát dùng Prometheus scraping mỗi phút nhưng rule đánh giá mất mục tiêu sau 30 giây; độ trễ scrape bình thường đôi khi khiến cảnh báo endpoint không sẵn sàng được phát ra sai."
+        resolve: "Đồng bộ tần suất đánh giá và cửa sổ kiểm tra mất dữ liệu lớn hơn chu kỳ scrape ít nhất 2–3 lần (ví dụ scrape 60s thì cửa sổ phát hiện `absent` hoặc staleness phải >= 3 phút kèm `for: 2m`) để tránh báo giả do dao động mạng nhẹ hoặc jitter trong một lần scrape."
+        knowledge: "Prometheus có ngưỡng staleness và chu kỳ scrape rời rạc. Cửa sổ đánh giá ngắn hơn khoảng thời gian giữa hai lần scrape liên tiếp chắc chắn sẽ gặp điểm trống dữ liệu hoặc đánh giá lặp trên cùng một mẫu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một API chỉ chạy vào giờ hành chính; ngoài giờ không có request nên phép chia lỗi trên tổng request không có mẫu hợp lệ, khiến nhóm kỹ thuật phải xác định hành vi no data phù hợp cho SLI dịch vụ theo lịch."
+        resolve: "Cấu hình hành vi `NoData -> OK` (hoặc xử lý `> 0` kèm fallback `or vector(0)` trong biểu thức khi không có traffic hợp lệ) cho SLI tỷ lệ lỗi của API chạy theo lịch giờ hành chính, kết hợp synthetic probe hoặc cảnh báo `absent` riêng nếu cần chắc chắn dịch vụ vẫn sẵn sàng vào đầu giờ mở cửa."
+        knowledge: "Khi lưu lượng bằng 0 (`0 / 0 = NaN` trong phép chia tỷ lệ), đây là trạng thái thiếu dữ liệu hợp lệ tự nhiên ngoài giờ phục vụ chứ không phải lỗi hạ tầng; xử lý `NoData` sai thành `Alerting` sẽ gây nhiễu toàn bộ đêm và cuối tuần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thiết kế nhãn, phạm vi tổng hợp và kiến trúc thu thập HA"
+    cases:
+      - index: 0
+        situation: "Một tổ chức triển khai hai cụm Prometheus ở hai vùng để dự phòng; khi một vùng mất mạng, cảnh báo cùng sự cố được gửi từ hai bộ xử lý độc lập và người trực nhận hai chuỗi incident không liên kết."
+        resolve: "Cho cả hai cụm Prometheus gửi cảnh báo tới một **cụm Alertmanager HA tập trung** (dùng gossip cluster chung hoặc cấu hình `external_labels` giống nhau ngoại trừ nhãn phân biệt bản sao Prometheus được loại trừ khỏi `group_by`) để Alertmanager tự khử trùng lặp (deduplicate) và gom chung thành một thông báo duy nhất."
+        knowledge: "Alertmanager thực hiện deduplication các cảnh báo có cùng bộ nhãn định danh (fingerprint) khi hai bản sao Prometheus HA cùng gửi về một cluster Alertmanager; ngược lại nếu giữ nhãn tên Prometheus khác nhau trong fingerprint hoặc dùng hai Alertmanager tách rời không liên kết, cùng sự cố sẽ phát thành hai chuỗi incident."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một rule tổng hợp lỗi theo tên pod nhưng tên pod đổi sau mỗi rollout; các chuỗi cảnh báo cũ được resolve và cảnh báo mới được tạo lại, khiến nhân viên không thấy một sự cố kéo dài liên tục."
+        resolve: "Loại bỏ các nhãn có vòng đời ngắn như `pod` hoặc `container_id` khỏi biểu thức `by (...)` của rule cảnh báo cấp dịch vụ, thay vào đó tổng hợp và gắn nhãn ổn định theo `namespace`, `service` (hoặc `deployment`), còn tên pod lỗi chỉ dùng để tra cứu chi tiết trong dashboard hoặc log."
+        knowledge: "Trong Alertmanager, tập hợp nhãn của một alert tạo thành fingerprint duy nhất xác định vòng đời incident. Khi một nhãn như `pod` thay đổi tên sau rollout, hệ thống coi alert cũ đã `Resolved` và sinh một alert hoàn toàn mới, làm đứt mạch theo dõi sự cố và gửi lặp notification."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng nhiều tenant dùng nhãn customer_id cho metric lỗi; hàng chục nghìn tenant làm số cảnh báo tiềm năng tăng quá lớn, đồng thời một tenant bị lỗi thật dễ bị chôn trong lượng thông báo còn lại."
+        resolve: "Không đưa nhãn có cardinality cực cao (`customer_id`) vào trực tiếp rule alerting paging toàn hệ thống; thay vào đó phân nhóm theo `tier`/`shard` trong metric cảnh báo SLO chung (hoặc tách cảnh báo riêng cho nhóm khách hàng VIP/Enterprise), còn chi tiết từng `customer_id` bị ảnh hưởng tra cứu qua log/trace hoặc báo cáo riêng."
+        knowledge: "Giữ nhãn high-cardinality (`customer_id`) trong metric và rule alerting gây phình bộ nhớ TSDB, quá tải quá trình đánh giá rule và tạo hàng chục nghìn chuỗi alert riêng rẽ làm tràn kênh thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm vận hành muốn cảnh báo khi database disk sử dụng quá 90% nhưng metric chỉ báo phân vùng root, còn tablespace dữ liệu nằm ở đĩa riêng gần đầy; kênh thông báo không có tín hiệu đúng phần tài nguyên thực sự có nguy cơ."
+        resolve: "Kiểm tra danh sách mount point thực tế chứa dữ liệu DB (`df -h` / cấu hình `node_exporter` `mountpoint`), gỡ bỏ bộ lọc cứng `mountpoint=\"/\"` khỏi rule hoặc giám sát toàn bộ các phân vùng dữ liệu (`mountpoint=~\"^/(var/lib/postgresql|data).*\"`) kèm dự báo tốc độ đầy đĩa."
+        knowledge: "Các bộ lọc nhãn mặc định như `mountpoint=\"/\"` bỏ sót hoàn toàn các ổ đĩa gắn thêm (EBS/PV) nơi cơ sở dữ liệu thường lưu trữ dữ liệu và WAL/log thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống API có một node trả lỗi 500 liên tục nhưng 20 node còn lại khỏe; rule chỉ xét tổng tỷ lệ lỗi service nên không vượt ngưỡng, khiến load balancer tiếp tục đưa một phần khách tới node lỗi."
+        resolve: "Bổ sung một tầng rule phát hiện **lệch cục bộ (outlier/single-instance error)** ở mức `warning`/tự động cô lập (hoặc health check loại bỏ instance khỏi LB) bên cạnh rule SLO tổng thể của service, nhằm phát hiện và cách ly một instance hỏng (~5% tải) trước khi làm hao mòn error budget."
+        knowledge: "Tổng hợp trung bình trên toàn cụm 21 node làm pha loãng lỗi 100% của một node đơn lẻ thành dưới 5% trên tổng service. Nếu không có cơ chế health check tốt hoặc cảnh báo outlier theo instance, một nhóm người dùng xui rủi rơi vào node đó vẫn gặp lỗi liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng gRPC trả HTTP 200 cho nhiều lời gọi thất bại ở mức gRPC status; rule chỉ dựa vào mã HTTP nên bỏ qua sự cố mà nhóm khách hàng nhận được trong mỗi yêu cầu."
+        resolve: "Chuyển điều kiện tính bad events trong rule SLI của dịch vụ gRPC sang đọc nhãn `grpc_status` (hoặc `grpc_server_handled_total` với `grpc_code!~\"OK|NotFound|InvalidArgument\"`) thay vì chỉ kiểm tra mã HTTP `5xx`."
+        knowledge: "gRPC truyền tải trên HTTP/2 và trả mã HTTP `200` cho phần lớn phản hồi bất kể nghiệp vụ/hệ thống có lỗi; mã lỗi thực tế (`UNAVAILABLE`, `INTERNAL`, `DEADLINE_EXCEEDED`) nằm ở tầng gRPC status trong HTTP/2 trailer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội phát triển đổi tên metric response_duration_seconds sau refactor mà không cập nhật rule cảnh báo; dashboard cũ trở nên trống, nhưng pipeline kiểm tra cấu hình vẫn thông qua vì biểu thức hợp lệ về cú pháp."
+        resolve: "Bổ sung bước kiểm tra đối chiếu tên metric tồn tại trong CI/CD (kiểm tra `absent` trên rule hoặc chạy `promtool test rules` kết hợp danh sách metric schema/contract test từ ứng dụng), và duy trì metric cũ song song trong một chu kỳ chuyển tiếp hoặc thông báo breaking change metric trước khi xóa."
+        knowledge: "Kiểm tra cú pháp rule (như `promtool check rules`) chỉ xác nhận biểu thức PromQL hợp lệ về mặt ngữ pháp chứ không biết metric có thực sự tồn tại trong TSDB hay không; metric bị đổi tên lặng lẽ khiến biểu thức trả về tập rỗng và vô hiệu hóa cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng thêm nhãn region vào metric SLI nhưng rule cũ tổng hợp toàn cầu; một vùng mới có tỷ lệ lỗi rất cao bị trung bình với các vùng khỏe và không tạo alert tại đội chịu trách nhiệm địa phương."
+        resolve: "Cập nhật biểu thức tổng hợp trong rule alerting giữ lại nhãn `region` (`by (service, region)`) để đánh giá SLO và kích hoạt burn-rate alert độc lập cho từng khu vực, đồng thời gắn `region` vào quy tắc `group_by` và `routes` gửi đúng đội vận hành khu vực đó."
+        knowledge: "Phép tổng hợp `sum without (region)` gộp dữ liệu của vùng lưu lượng thấp đang gặp sự cố vào các vùng lưu lượng lớn đang khỏe, vừa che mất lỗi cục bộ vừa mất ngữ cảnh để định tuyến đúng đội trực khu vực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phân biệt tín hiệu bất thường, ngữ cảnh hệ thống và tín hiệu nghiệp vụ"
+    cases:
+      - index: 0
+        situation: "Một hệ thống đặt cảnh báo anomaly detection dựa trên hai tuần lịch sử; ngày nghỉ lễ có mô hình truy cập hoàn toàn khác khiến thuật toán báo lỗi lưu lượng bất thường liên tục dù không có vi phạm SLO."
+        resolve: "Không dùng thuật toán anomaly detection thuần túy trên lưu lượng (traffic volume) để gửi pager; chuyển sang cảnh báo dựa trên **SLI/SLO người dùng** (error rate, latency burn rate) vốn không coi thay đổi mẫu truy cập ngày lễ là lỗi khi hệ thống vẫn phục vụ tốt, và chuyển bất thường lưu lượng sang mức thông tin hoặc cần kết hợp điều kiện lỗi."
+        knowledge: "Mô hình anomaly detection dựa vào dữ liệu quá khứ ngắn hạn (2 tuần) dễ thất bại trước tính mùa vụ đặc biệt (lễ, cuối tháng, khuyến mãi) và thường nhầm lẫn giữa sự thay đổi lưu lượng hợp lệ với sự cố kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ có mức tải tăng dần do chiến dịch marketing, nhưng cảnh báo so với baseline lịch sử coi mọi tăng trưởng là bất thường; nhóm SRE cần phân biệt thay đổi kinh doanh hợp lệ với sự cố cần xử lý ngay."
+        resolve: "Tách tín hiệu tăng trưởng lưu lượng (capacity/forecasting) ra khỏi cảnh báo sự cố pager: chỉ gửi cảnh báo khẩn cấp khi lưu lượng tăng kéo theo **suy giảm SLI hoặc tiến gần ngưỡng bão hòa tài nguyên** (Time-to-Saturation), đồng thời phối hợp thông báo trước lịch chiến dịch marketing để cập nhật định mức dung lượng."
+        knowledge: "Tăng trưởng lưu lượng kinh doanh là tín hiệu tích cực nếu hệ thống đáp ứng tốt SLO và còn dư địa mở rộng. Cảnh báo so sánh baseline lưu lượng không gắn kèm chất lượng dịch vụ tạo nhiễu ngay khi sản phẩm thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng đo p99 latency mỗi phút và có vài request cực chậm đơn lẻ; ngưỡng cảnh báo thay đổi liên tục theo số mẫu ít, làm người trực không thể nhận định liệu trải nghiệm của đa số khách có bị ảnh hưởng."
+        resolve: "Đo trên cửa sổ đánh giá rộng hơn hoặc yêu cầu số lượng mẫu tối thiểu trước khi firing, kết hợp theo dõi đồng thời tỷ lệ request vượt ngưỡng SLO (`good/total`) và các phân vị bổ trợ (p50, p95, p99) để đánh giá đúng xem độ chậm chỉ là vài ngoại lệ đơn lẻ hay ảnh hưởng diện rộng."
+        knowledge: "Phân vị p99 trên cửa sổ quá ngắn (1 phút) có độ nhạy cực cao với một vài mẫu ngoại lai (outliers) khi số lượng request thấp, khiến p99 dao động mạnh dù 98% người dùng vẫn có trải nghiệm rất nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cluster cơ sở dữ liệu có replication lag tăng 15 giây trong lúc chạy backup và giảm ngay sau đó; cảnh báo critical mặc định khiến đội SRE phải thức dậy dù mục tiêu nghiệp vụ chấp nhận độ trễ này."
+        resolve: "Điều chỉnh ngưỡng và thời gian `for:` của cảnh báo replication lag bám sát yêu cầu nghiệp vụ thực tế (ví dụ ngưỡng critical chỉ khi lag vượt mức ảnh hưởng đọc dữ liệu hoặc không giảm sau khi cửa sổ backup kết thúc), và phân tách mức `warning` hoặc ức chế có kiểm soát trong khung giờ backup hợp lệ."
+        knowledge: "Ngưỡng mặc định từ vendor/template cộng đồng thường không khớp với kiến trúc và cam kết nghiệp vụ của từng hệ thống; tác vụ nền nặng như snapshot/backup tạo độ trễ nhất thời chấp nhận được nếu đã nằm trong thiết kế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp sử dụng cùng một rule memory usage cho cache Redis và ứng dụng stateless; cache cố ý dùng gần hết RAM để giữ dữ liệu nên alert liên tục firing trong khi chỉ một phần hệ thống thực sự có rủi ro."
+        resolve: "Tách rule theo bản chất workload: với Redis/in-memory cache, bỏ cảnh báo phần trăm RAM đơn thuần và thay bằng theo dõi tỷ lệ **eviction bất thường**, **hit rate tụt giảm mạnh** hoặc ngưỡng bộ nhớ hệ điều hành sát OOM; chỉ giữ cảnh báo memory leak/gần chạm `memory limit` cho ứng dụng stateless."
+        knowledge: "Hệ thống bộ nhớ đệm (Redis, Memcached) được thiết kế để lấp đầy `maxmemory` nhằm tối đa hóa hiệu quả cache rồi xoay vòng bằng chính sách eviction (LRU/LFU); việc sử dụng gần 100% `maxmemory` là trạng thái vận hành bình thường chứ không phải rò rỉ bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống ghi nhật ký tạo cảnh báo mỗi khi có thông điệp ERROR, nhưng một thư viện ghi lỗi có thể phục hồi hàng nghìn lần mỗi phút; đội trực cần phân biệt mức độ log với ảnh hưởng dịch vụ và điều kiện điều tra."
+        resolve: "Ngưng đánh thức on-call trực tiếp trên từng dòng log `ERROR`; chuyển log thành metric đếm tần suất kết hợp lọc ngoại lệ đã biết hoặc chỉ cảnh báo khi lỗi log đi kèm thất bại ở điểm cuối (SLI/retry cạn kiệt), đồng thời sửa lại mức log của thư viện lỗi tự phục hồi về `WARN`."
+        knowledge: "Log `ERROR` trong mã nguồn thường phản ánh ngoại lệ cục bộ bên trong tiến trình (có thể đã được retry thành công), không đồng nghĩa với giao dịch người dùng bị hỏng. Cảnh báo trực tiếp theo log tạo nhiễu lớn và phụ thuộc vào kỷ luật ghi log của lập trình viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng thanh toán muốn cảnh báo khi giao dịch thất bại vượt 50 lượt trong một phút, nhưng giao dịch thử nghiệm từ kiểm thử nội bộ chiếm phần lớn lỗi; rule không phân biệt traffic production và synthetic test khiến cảnh báo bị nhiễu."
+        resolve: "Gắn nhãn phân tách rõ nguồn lưu lượng (`traffic_type=\"production\"` vs `\"synthetic\"` / `environment`) trong metric và cập nhật bộ lọc rule thanh toán chỉ tính giao dịch production thật, đồng thời tạo kênh kiểm thử riêng cho synthetic test."
+        knowledge: "Trộn lẫn lưu lượng kiểm thử/canary/synthetic vào cùng tập dữ liệu đo SLI production làm sai lệch mẫu số và tử số của tỷ lệ lỗi, dẫn đến cảnh báo giả do hoạt động QA hoặc phát triển gây ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đội trực vận hành mong cảnh báo certificate TLS hết hạn trước 14 ngày, nhưng chỉ theo dõi chứng chỉ tại edge; chứng chỉ mTLS giữa các service nội bộ hết hạn sau ba ngày mà không có kênh thông báo."
+        resolve: "Mở rộng thu thập hạn sử dụng chứng chỉ cho toàn bộ chuỗi tin cậy nội bộ (kiểm tra metric từ cert-manager, service mesh CA/trust anchor, webhook TLS và keystore dịch vụ) và áp dụng chung chính sách cảnh báo đa ngưỡng (ví dụ `warning` trước 30 ngày, `critical` trước 7 ngày) trên mọi lớp chứng chỉ."
+        knowledge: "Trong kiến trúc Zero Trust và service mesh, chứng chỉ TLS nội bộ (mTLS giữa microservice, CA trung gian, webhook kube-apiserver) có vai trò sống còn tương đương chứng chỉ biên; khi chứng chỉ nội bộ hết hạn, toàn bộ giao tiếp nội bộ sập đồng loạt mà edge TLS vẫn hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hệ thống sao lưu database có job trả trạng thái thành công nhưng bản backup không thể restore; nhóm vận hành chỉ alert theo exit code và chưa có tín hiệu kiểm tra được khả năng phục hồi thực tế."
+        resolve: "Thiết lập quy trình kiểm thử khôi phục tự động định kỳ (restore drill sang môi trường sandbox, kiểm tra tính toàn vẹn checksum/dữ liệu) và xuất metric `last_verified_restore_timestamp_seconds` cùng `restore_test_success`, rồi đặt cảnh báo khi quá hạn chưa kiểm chứng phục hồi thành công."
+        knowledge: "Exit code `0` của tác vụ backup chỉ chứng minh tiến trình nén/tải tệp chạy xong, không bảo đảm tệp không bị hỏng, đủ khóa giải mã hoặc có thể khôi phục thành một cơ sở dữ liệu hoạt động được (Schrodinger's backup)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một dịch vụ batch quan trọng chỉ chạy vào cuối tháng; rule báo thất bại sau mỗi lần chạy không phát hiện trường hợp scheduler bị tắt và không có lần chạy nào được ghi nhận."
+        resolve: "Triển khai mô hình **Dead Man's Switch / Heartbeat alerting**: ghi nhận metric `batch_last_success_timestamp_seconds` và đặt cảnh báo kiểm tra tuổi lần chạy thành công gần nhất (ví dụ `time() - batch_last_success_timestamp_seconds > 32 * 86400` hoặc kiểm tra lịch kết thúc cuối tháng không có bản ghi thành công mới)."
+        knowledge: "Rule chỉ kích hoạt khi có sự kiện `status=failed` sẽ im lặng hoàn toàn khi bản thân tác vụ hoặc bộ lập lịch ngừng chạy (absence of failure != success). Các tác vụ định kỳ bắt buộc phải giám sát cả tín hiệu hoàn tất tích cực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nền tảng thương mại theo dõi số đơn mỗi phút như tín hiệu kinh doanh; đơn giảm 80% trong giờ bình thường nhưng các HTTP endpoint vẫn 200, khiến SRE cần đánh giá cảnh báo theo tín hiệu đầu ra nghiệp vụ."
+        resolve: "Bổ sung cảnh báo bất thường đầu ra nghiệp vụ (ví dụ tốc độ tạo đơn/thanh toán giảm đột ngột so với cùng khung giờ/ngày trong tuần trước khi vượt ngưỡng biên độ an toàn) định tuyến ở mức điều tra cao cho đội trực phối hợp sản phẩm, vì đây là dấu hiệu lỗi im lặng ở UI, cổng thanh toán ngoài hoặc sai logic giá khiến khách không đặt được hàng."
+        knowledge: "Metric nghiệp vụ (orders/minute, checkouts/minute) đóng vai trò lớp phát hiện cuối cùng cho các lỗi logic hoặc lỗi frontend/bên thứ ba không làm phát sinh mã lỗi HTTP 5xx ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Grouping, tính ổn định nhãn và chu kỳ gửi thông báo"
+    cases:
+      - index: 0
+        situation: "Một sự cố mất database khiến 40 service đồng loạt trả lỗi 500 và mỗi service gửi một cảnh báo riêng; người trực nhận hàng trăm notification trong một phút mà không nhìn ra nguyên nhân chung của sự cố."
+        resolve: "Cấu hình `group_by` hợp lý theo ngữ cảnh sự cố (ví dụ `['cluster', 'environment', 'alertname']` hoặc gom theo `team`/`domain` kèm `group_wait` 30s) kết hợp quy tắc **inhibition** từ cảnh báo gốc (`DatabaseDown`) ức chế các cảnh báo triệu chứng phụ thuộc (`ServiceHighErrorRate` hoặc `DBConnectionErrors`) để gom thành một thông báo cô đọng."
+        knowledge: "Trong Alertmanager, `group_by` gộp nhiều alert xảy ra đồng thời có cùng tập nhãn khóa thành một notification duy nhất, còn inhibition ẩn các cảnh báo hệ quả khi cảnh báo nguyên nhân gốc đã firing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống alerting nhóm tất cả cảnh báo theo nhãn severity=critical và gửi một thông báo lớn; trong cùng nhóm có lỗi thanh toán và lỗi lưu trữ, khiến hai đội khác nhau không biết mục nào thực sự thuộc trách nhiệm của họ."
+        resolve: "Đưa nhãn định danh quyền sở hữu và dịch vụ (`team`, `service`, `environment`) vào cấu trúc routing tree trước bước grouping (mỗi nhánh route theo `team` có receiver riêng), và giữ `group_by` theo `['team', 'service', 'cluster']` thay vì chỉ gom chung theo `severity`."
+        knowledge: "Nhóm theo `severity` đơn thuần phá vỡ ranh giới trách nhiệm (ownership), khiến một thông báo trộn lẫn lỗi của nhiều đội khác nhau và không thể định tuyến tới đúng lịch on-call chuyên biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng Kubernetes tạo alert cho từng pod theo tên chứa mã ngẫu nhiên; trong lúc autoscaling, tên pod thay đổi liên tục và cùng một sự cố trở thành hàng chục nhóm thông báo mới."
+        resolve: "Loại bỏ `pod` khỏi danh sách `group_by` của Alertmanager và khỏi phần tổng hợp nhãn của rule đánh giá SLI (dùng `namespace`, `deployment`/`service`, `alertname`), để mọi biến động scale hoặc restart pod vẫn nằm gọn trong một nhóm cảnh báo ổn định duy nhất."
+        knowledge: "Tên pod do ReplicaSet/Deployment sinh ra là chuỗi nhất thời (ephemeral); đưa nhãn biến thiên này vào `group_by` hoặc fingerprint của rule sẽ tạo ra nhóm thông báo mới mỗi khi pod bị thay thế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội hạ tầng nhóm cảnh báo theo cluster nhưng bỏ qua tên service; khi ba ứng dụng độc lập cùng lỗi trong một cluster, chỉ một tiêu đề thông báo xuất hiện và người trực nghĩ rằng đã xử lý xong cả nhóm."
+        resolve: "Bổ sung `service` và `alertname` vào `group_by` (hoặc dùng template thông báo liệt kê đầy đủ danh sách từng alert firing bên trong nhóm và tách sub-route theo `service`/`team`) để các sự cố độc lập không bị che khuất dưới một tiêu đề chung."
+        knowledge: "Khi `group_by` quá thô (chỉ gồm `cluster`), mọi lỗi khác nhau xảy ra cùng lúc trên cụm bị gộp chung vòng đời notification; sửa xong một ứng dụng dễ gây ngộ nhận là toàn nhóm đã ổn nếu người trực không kiểm tra từng phần tử trong nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ có hai endpoint quan trọng, đăng nhập và thanh toán, cùng vi phạm SLO nhưng được gom chung theo nhãn service; nhân viên trực chỉ thấy tổng số cảnh báo mà không biết mức tác động của từng luồng nghiệp vụ."
+        resolve: "Phân loại các luồng nghiệp vụ trọng yếu bằng nhãn `sli_group` hoặc `route_group` (ví dụ `login`, `checkout`) trong rule cảnh báo và đưa nhãn đó vào template tiêu đề/tóm tắt của notification (hoặc `group_by: ['service', 'sli_group']`) để thể hiện rõ mức ảnh hưởng của từng luồng."
+        knowledge: "Gom quá rộng mà thiếu thông tin chi tiết cấp luồng nghiệp vụ trong nội dung tóm tắt làm người trực mất khả năng ưu tiên xử lý giữa luồng thanh toán và các luồng phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội SRE phát hiện một alert thay đổi nhãn error_message mỗi khi exception chứa mã đơn hàng; hệ thống coi từng giá trị là một alert mới và gửi notification liên tục mặc dù cùng một lỗi đang kéo dài."
+        resolve: "Chuyển nội dung động như `error_message`, mã đơn hàng hay timestamp ra khỏi **labels** và chỉ đặt thông tin mô tả khái quát vào **annotations** (như `summary`, `description`) hoặc log/trace đính kèm, giữ bộ nhãn alert hoàn toàn ổn định theo `service`, `error_type`, `environment`."
+        knowledge: "Alertmanager xác định danh tính duy nhất (fingerprint) của mỗi cảnh báo dựa trên tập hợp tất cả các **labels**, không tính **annotations**. Bất kỳ nhãn nào chứa giá trị biến thiên theo từng request (order ID, timestamp) đều tạo ra alert mới liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng monitoring dùng nhãn instance theo địa chỉ IP nhưng node Kubernetes thay IP khi thay thế; cảnh báo đang mở tự resolve rồi firing lại dưới IP mới, khiến lịch sử điều tra bị tách rời."
+        resolve: "Sử dụng định danh logic ổn định thay cho IP nhất thời trong rule và `group_by` (ví dụ `node_name`, `host`, `service`, `cluster`, hoặc relabel tách cổng/IP thành tên logic ổn định khi cần), và gắn liên kết lịch sử tới cùng nhóm dịch vụ/node group."
+        knowledge: "Trên hạ tầng cloud động, địa chỉ IP của node/instance không bền vững qua các chu kỳ autoscaling hoặc thay thế node; định danh cảnh báo gắn chặt IP làm đứt gãy chuỗi trạng thái của cùng một sự cố hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhóm alerting áp group_wait rất dài để giảm nhiễu; sự cố thanh toán nghiêm trọng xảy ra lúc nửa đêm nhưng thông báo đầu tiên đến on-call sau nhiều phút trong khi SLO đang bị tiêu thụ nhanh."
+        resolve: "Đặt `group_wait` ngắn cho nhánh route sự cố khẩn cấp (`critical`/`page`, thường `10s`–`30s`) để gửi thông báo đầu tiên kịp thời, và chỉ đặt `group_wait` dài hơn (ví dụ `1m`–`5m`) cho các nhánh `warning`/ticket ít khẩn cấp hơn."
+        knowledge: "`group_wait` là khoảng thời gian Alertmanager tạm giữ notification đầu tiên của một nhóm mới tạo để chờ xem có thêm alert cùng nhóm đến hay không. Cấu hình `group_wait` quá lớn trên nhánh `critical` làm tăng trực tiếp độ trễ phát hiện (MTTD)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một đội vận hành đặt group_interval quá ngắn; mỗi lần thêm một alert liên quan vào nhóm, người trực nhận thông báo cập nhật gần như ngay lập tức và không thể phân biệt sự cố mới với diễn tiến của sự cố cũ."
+        resolve: "Tăng `group_interval` lên mức hợp lý (thường `5m`–`10m`) để gom các alert phát sinh thêm trong cùng sự cố thành một lần cập nhật định kỳ thay vì bắn liên tục, đồng thời tách rõ trong template notification đâu là cảnh báo mới thêm vào nhóm đang mở."
+        knowledge: "`group_interval` quy định khoảng thời gian tối thiểu trước khi Alertmanager gửi thông báo cập nhật khi tập alert trong một nhóm đang mở có thay đổi (thêm hoặc resolve bớt thành viên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Hệ thống cảnh báo lặp thông báo cùng một incident mỗi năm phút cho tới khi resolve; trong một sự cố kéo dài hai giờ, điện thoại on-call nhận hàng chục lần rung dù người trực đã xác nhận đang xử lý."
+        resolve: "Tăng `repeat_interval` của Alertmanager lên ngưỡng phù hợp (ví dụ `2h`–`4h` cho critical sau khi đã giao nhận qua hệ thống quản lý incident) và giao nhiệm vụ nhắc/leo thang trạng thái cho nền tảng on-call (PagerDuty/Opsgenie/Grafana OnCall) vốn biết dừng chuông ngay khi kỹ sư bấm `Acknowledge`."
+        knowledge: "Alertmanager chỉ quản lý trạng thái kỹ thuật của alert (`Firing`/`Resolved`) và không biết con người đã `Acknowledge` incident hay chưa; nếu đặt `repeat_interval: 5m` trực tiếp ra SMS/call, người trực sẽ bị làm phiền liên tục trong suốt thời gian điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một công ty cấu hình repeat interval rất dài nhằm giảm áp lực trực; nhân viên on-call ban đầu mất kết nối sau khi nhận thông báo và sự cố vẫn tồn tại nhưng đội dự phòng không có thêm dấu hiệu cần can thiệp."
+        resolve: "Tách bạch hai cơ chế: giữ `repeat_interval` ở mức trung bình (ví dụ `1h`–`2h`) như lớp bảo vệ phòng trường hợp mất gói notification, còn việc chuyển tiếp nhanh sang người trực dự phòng (secondary on-call) khi người đầu tiên không xác nhận trong 5–10 phút phải thực hiện qua **escalation policy** của hệ thống quản lý lịch trực."
+        knowledge: "`repeat_interval` dài làm giảm khả năng tự phục hồi khi thông báo đầu tiên bị thất lạc hoặc thiết bị người trực mất mạng, nhưng bản thân `repeat_interval` cũng không thay thế được cơ chế escalation có theo dõi `Acknowledge`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Inhibition, Silence và kiểm soát Suppression"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng có nhiều lỗi phụ thuộc cùng một cache; nhóm hệ thống muốn giữ một alert gốc và hạn chế các alert thứ cấp, nhưng cơ chế gom nhóm hiện tại lại che mất dấu hiệu một database khác cũng gặp lỗi độc lập."
+        resolve: "Thay việc gom chung mọi lỗi hạ tầng vào một nhóm duy nhất bằng các rule **inhibition** có điều kiện `equal` chặt chẽ theo thành phần phụ thuộc (chỉ ức chế alert lỗi kết nối tới đúng `dependency=redis` khi `RedisDown` firing, không ức chế alert gắn với `dependency=postgres`), giúp lỗi database độc lập vẫn hiển thị bình thường."
+        knowledge: "Inhibition quá rộng hoặc `group_by` thiếu nhãn phân biệt nguồn lỗi sẽ vô tình ẩn luôn các sự cố độc lập xảy ra song song, tạo điểm mù nguy hiểm khi sự cố dây chuyền xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng đặt rule inhibition giữa cảnh báo mất node và cảnh báo pod không sẵn sàng; nhãn cluster không được so khớp đầy đủ nên sự cố một node lại làm im lặng cảnh báo của pod trên cluster khác."
+        resolve: "Bổ sung đầy đủ các nhãn phạm vi bắt buộc (`['cluster', 'environment', 'node']`) vào danh sách `equal` của `inhibit_rules` trong Alertmanager để cảnh báo nguồn chỉ ức chế cảnh báo đích khi cả hai thuộc cùng đúng cụm, môi trường và node tương ứng."
+        knowledge: "Trong cấu hình `inhibit_rules`, mảng `equal` quy định các nhãn phải có giá trị giống hệt nhau giữa `source_matchers` và `target_matchers`. Nếu thiếu nhãn `cluster` trong `equal`, một node lỗi ở cụm staging có thể dập tắt toàn bộ cảnh báo pod trên cụm production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp muốn khi database chính ngừng hoạt động thì hạn chế cảnh báo kết nối thất bại ở các service phụ thuộc; hệ thống không có thông tin quan hệ phụ thuộc và người trực phải tự lọc hàng trăm cảnh báo liên quan."
+        resolve: "Chuẩn hóa gắn nhãn mô tả phụ thuộc hoặc luồng lỗi trong metric/rule (ví dụ `dependency=\"primary-db\"`, `cluster`, `env`) từ service catalog, sau đó thiết lập `inhibit_rules` từ `DatabaseDown` tới các rule `DependencyConnectionFailed` khớp cùng `cluster`/`env`/`dependency`; đồng thời giữ các cảnh báo SLO cấp cao ở một tầng thông báo tóm tắt tác động người dùng."
+        knowledge: "Inhibition dựa trên nhãn thuần túy không tự biết đồ thị phụ thuộc (topology) nếu không có nhãn chung kết nối giữa cảnh báo nguồn và cảnh báo đích; việc chuẩn hóa metadata phụ thuộc là điều kiện tiên quyết để suppression chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống giám sát phân biệt alert CPU cao ở một pod với alert toàn bộ service không phục vụ được; nhóm vận hành áp inhibition sai chiều khiến tín hiệu lỗi người dùng nghiêm trọng bị che bởi alert tài nguyên mức thấp."
+        resolve: "Đảo ngược và chuẩn hóa chiều của `inhibit_rules`: luôn đặt cảnh báo cấp độ cao hơn / nguyên nhân tổng quát hoặc tác động người dùng nghiêm trọng (`severity=critical`, `ServiceUnavailable`, `NodeDown`) làm `source_matchers`, và chỉ dùng `target_matchers` cho các cảnh báo phụ hoặc mức thấp hơn (`severity=warning`, `PodCPUHigh`)."
+        knowledge: "Nguyên tắc của inhibition là tín hiệu tổng quát/nghiêm trọng cao che tín hiệu chi tiết/mức thấp (hoặc nguyên nhân gốc che hệ quả). Đảo ngược chiều (`warning` che `critical`) làm câm lặng đúng cảnh báo quan trọng nhất cần đánh thức on-call."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm tạo silence toàn cluster để bảo trì mạng trong 30 phút nhưng quên giới hạn nhãn environment; cảnh báo production cũng bị tắt trong lúc đội khác gặp sự cố thật."
+        resolve: "Áp dụng quy chuẩn bắt buộc cho mọi thao tác tạo silence (và kiểm tra qua script/UI template): phải chỉ định tối thiểu các matcher thu hẹp phạm vi gồm `environment`, `cluster` và `service` (hoặc `alertname`) cụ thể, không cho phép tạo silence thiếu `environment` hoặc dùng wildcard rộng toàn cục."
+        knowledge: "Silence hoạt động theo phép khớp matcher trên tất cả nhãn có sẵn; nếu bỏ trống nhãn `environment` hay `cluster`, bộ lọc khớp trên mọi môi trường đang dùng chung Alertmanager, vô hiệu hóa cảnh báo của cả hệ thống production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong đợt cập nhật database có lịch bảo trì, người quản trị tạo silence không có thời điểm hết hạn ngắn và quên xóa sau khi hoàn tất; ba ngày sau lỗi nghiêm trọng vẫn không đến người trực."
+        resolve: "Bắt buộc đặt thời hạn kết thúc ngắn (`endsAt`) khớp đúng cửa sổ bảo trì (ví dụ tối đa 1–4 giờ), tích hợp bước tự động đóng silence vào quy trình kết thúc bảo trì (CI/CD change ticket), và thiết lập cảnh báo/báo cáo kiểm toán hàng ngày liệt kê mọi silence đang hoạt động quá ngưỡng thời gian quy định."
+        knowledge: "Silence đặt thời hạn quá dài hoặc vô thời hạn thực chất là tắt cảnh báo âm thầm sau khi bảo trì kết thúc; Alertmanager vẫn đánh dấu alert là `suppressed` trong suốt thời gian silence còn hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ tạm dừng có chủ đích khi chuyển vùng, nhưng automation tạo silence theo tên pod; những pod mới trong đợt rollout không khớp bộ lọc và gửi pager liên tục mặc dù hoạt động đã được phê duyệt."
+        resolve: "Cập nhật automation bảo trì để tạo silence theo các nhãn bền vững như `environment`, `region`, `namespace` và `service` (hoặc `deployment`) thay vì nhãn `pod` nhất thời, đồng thời giới hạn thời lượng silence đúng theo cửa sổ chuyển vùng."
+        knowledge: "Tên pod thay đổi theo từng lần tạo mới khi rollout hoặc autoscale, nên bộ lọc silence gắn cứng với tên pod cũ không thể áp dụng cho các pod vừa sinh ra trong chính đợt bảo trì đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm trực đặt silence cho một alert đang nhấp nháy để ngủ qua đêm; nguyên nhân lỗi chưa được xử lý và cảnh báo về mất dữ liệu có thể bị bỏ qua cùng với nhiễu, khiến bộ phận quản lý yêu cầu quy trình kiểm soát suppression."
+        resolve: "Thiết lập chính sách quản trị suppression: cấm silence vĩnh viễn hoặc silence rộng theo `service` để ngủ qua đêm; mọi silence phải gắn ticket theo dõi nguyên nhân gốc, chỉ khớp chính xác `alertname` đang nhiễu (không chặn các alert mất dữ liệu khác), giới hạn TTL ngắn và phải được rà soát ngay trong buổi bàn giao ca sáng hôm sau."
+        knowledge: "Dùng silence thay cho việc sửa lỗi hoặc tinh chỉnh rule biến sự cố thật thành nợ kỹ thuật ẩn, đồng thời nếu bộ lọc quá rộng sẽ chặn nhầm cả các cảnh báo nghiêm trọng khác của cùng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một sự cố tại nhà cung cấp cloud khiến alert mất nhiều vùng xuất hiện đồng thời; automation tự tạo inhibition quá rộng làm các tín hiệu phục hồi cũng bị ẩn, khiến đội vận hành không biết khi nào dịch vụ trở lại bình thường."
+        resolve: "Cấu hình `send_resolved: true` hợp lý trên receiver cho các sự cố cấp dịch vụ chính và kiểm soát chặt phạm vi `inhibit_rules`/silence tự động theo từng vùng cụ thể; đồng thời sử dụng trực tiếp trạng thái SLI/SLO dashboard và synthetic health check độc lập để xác nhận phục hồi thay vì chỉ chờ thông báo resolved từ một nhánh bị ức chế."
+        knowledge: "Khi một cảnh báo đang ở trạng thái bị ức chế (`inhibited`) hoặc bị `silenced` lúc phát sinh và lúc kết thúc, Alertmanager sẽ không gửi cả notification kích hoạt lẫn notification `resolved` về receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng có hai alert riêng cho độ trễ và tỷ lệ lỗi, nhưng cả hai có cùng nhãn group và chỉ một alert hiển thị trong bản tóm tắt kênh chat; nhân viên trực bỏ sót thay đổi mức độ nghiêm trọng của sự cố."
+        resolve: "Cập nhật template tin nhắn Slack/chat của Alertmanager để lặp qua danh sách đầy đủ `.Alerts.Firing` (hiển thị từng `alertname`, `severity`, `summary` và thay đổi trạng thái trong nhóm) thay vì chỉ in `.CommonLabels` hay phần tử đầu tiên, hoặc đưa `alertname`/`severity` vào `group_by` nếu muốn tách riêng các cảnh báo khác bản chất."
+        knowledge: "Nếu template thông báo chỉ hiển thị tiêu đề chung (`.GroupLabels` / `.CommonAnnotations` hoặc phần tử đầu), khi một alert mới có mức độ nghiêm trọng hơn gia nhập cùng nhóm, người trực chỉ thấy một bản tóm tắt cũ và bỏ sót diễn biến leo thang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Routing, phân định trách nhiệm (Ownership) và phân loại mức độ"
+    cases:
+      - index: 0
+        situation: "Một công ty chia routing theo nhãn team, nhưng metric của API mới chưa có nhãn owner; cảnh báo rơi vào receiver mặc định chỉ nhận email không người đọc trong lúc hệ thống thanh toán ngừng hoạt động."
+        resolve: "Thiết lập kiểm tra bắt buộc trong CI (`promtool` / linter tùy chỉnh) từ chối mọi rule cảnh báo thiếu nhãn `team`/`owner` và `severity` hợp lệ; đồng thời đổi receiver mặc định (`route` gốc) sang một kênh trực điều phối được giám sát chủ động (như đội SRE/triage) kèm cảnh báo riêng về rule mất ownership."
+        knowledge: "Cây định tuyến của Alertmanager chuyển mọi cảnh báo không khớp bất kỳ nhánh con nào về `receiver` mặc định ở root route. Nếu root receiver là hộp thư không có người trực, mọi thiếu sót về nhãn ownership đều dẫn tới bỏ lọt sự cố nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng có service do nhóm nền tảng quản lý hạ tầng và nhóm sản phẩm quản lý nghiệp vụ; cảnh báo lỗi checkout được route tới đội hạ tầng do nhãn service, làm thời gian xác định chủ xử lý tăng cao."
+        resolve: "Phân tách nhãn trách nhiệm theo từng rule thay vì gắn cứng một `owner` cho toàn bộ service: các rule hạ tầng (node, kubelet, ingress platform) gắn `team: platform`, còn rule SLI nghiệp vụ checkout (`5xx` ứng dụng, lỗi tạo đơn) gắn `team: checkout-product`, kèm thông tin cả hai đội liên quan trong runbook để điều phối nhanh khi cần."
+        knowledge: "Trách nhiệm xử lý (ownership) gắn với bản chất của tín hiệu cảnh báo chứ không chỉ tên dịch vụ; gửi cảnh báo lỗi mã nguồn nghiệp vụ tới đội hạ tầng tạo thêm bước chuyển tiếp (handoff) kéo dài MTTR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng của một đối tác nội bộ đổi tên nhóm phụ trách trong catalog nhưng rule cảnh báo vẫn giữ nhãn owner cũ; khi sự cố xảy ra, thông báo đến lịch on-call của nhóm đã giải thể."
+        resolve: "Liên kết nhãn `team`/`owner` trong rule cảnh báo với nguồn dữ liệu duy nhất từ Service Catalog (sinh rule/routing tự động qua GitOps khi metadata nhóm thay đổi) và chạy kiểm thử định kỳ đối chiếu danh sách `team` trong Alertmanager routes với các lịch on-call còn hiệu lực."
+        knowledge: "Cấu hình nhãn `owner` viết tay rời rạc dễ bị lệch (drift) khi cơ cấu tổ chức thay đổi, dẫn đến lỗi định tuyến im lặng về các kênh hoặc lịch trực không còn người phụ trách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Doanh nghiệp có các mức severity warning, critical và page nhưng nhiều nhóm định nghĩa khác nhau; cùng một lỗi tỷ lệ thanh toán tăng 5% được đội này đánh critical còn đội khác chỉ tạo ticket."
+        resolve: "Ban hành bộ tiêu chuẩn định nghĩa `severity` thống nhất toàn công ty gắn liền với **hành động yêu cầu và tốc độ tác động SLO**: ví dụ `critical`/`page` bắt buộc phải đánh thức con người ngay vì đang đốt nhanh error budget hoặc mất dữ liệu; `warning`/ticket chỉ xử lý trong giờ làm việc khi còn thời gian trước khi ảnh hưởng khách hàng."
+        knowledge: "Severity là giao ước vận hành quy định kênh thông báo và SLA phản hồi chứ không phải cảm tính kỹ thuật. Thiếu chuẩn chung làm mất tính nhất quán của hệ thống escalation và gây bất công bằng tải trực giữa các đội."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API công khai có lỗi 500 trong hai phút trên môi trường staging và production, nhưng cả hai cảnh báo dùng cùng nhãn service; thông báo chỉ nêu tên API khiến người trực mất thời gian xác định môi trường bị ảnh hưởng."
+        resolve: "Bắt buộc gắn nhãn `environment` (ví dụ `prod`, `staging`) vào mọi chuỗi metric (qua `external_labels` của Prometheus hoặc relabeling) và hiển thị rõ `{{ .CommonLabels.environment }}` ngay đầu tiêu đề thông báo, đồng thời định tuyến tách biệt nhánh `prod` (pager) với `staging` (kênh chat/ticket)."
+        knowledge: "Nhãn `environment` là ngữ cảnh phân biệt tác động tức thì tới khách hàng thật với môi trường thử nghiệm; thiếu nhãn này cả ở routing lẫn notification title gây hoảng loạn hoặc chậm trễ điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng dịch vụ toàn cầu route tất cả alert theo múi giờ Việt Nam trong khi khách Mỹ có giờ cao điểm khác; một sự cố lớn xảy ra khi đội trực khu vực tương ứng chưa nhận trách nhiệm xử lý."
+        resolve: "Phân tách routing và lịch trực theo nhãn `region` hoặc sử dụng tính năng `time_intervals` / lịch on-call theo khu vực (follow-the-sun) để sự cố ảnh hưởng trực tiếp khách hàng tại vùng Mỹ trong giờ cao điểm của vùng đó được định tuyến tới đội đang trực chủ động hoặc có lịch 24/7 theo SLA toàn cầu."
+        knowledge: "Cảnh báo có tác động tới người dùng toàn cầu phải đi theo lịch trực bảo đảm phủ sóng giờ phục vụ thực tế của người dùng cuối, không thể chỉ căn theo giờ hành chính của một văn phòng đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một công ty dùng mô hình follow-the-sun để chuyển giao on-call, nhưng incident mở ngay trước giờ bàn giao không được chuyển quyền rõ ràng; cảnh báo tiếp tục gửi tới người trực cũ đang ngoại tuyến."
+        resolve: "Thiết lập quy trình bàn giao ca trực (on-call handoff checklist) kèm tính năng chuyển quyền incident đang mở (reassign active incidents) trong hệ thống quản lý sự cố khi đổi ca, để toàn bộ thông báo lặp và leo thang của incident còn mở tự động chuyển sang người nhận ca mới."
+        knowledge: "Lịch trực follow-the-sun chỉ tự động đổi người nhận đối với các incident **mới phát sinh** sau mốc giờ chuyển ca; các incident đã mở trước đó vẫn giữ nguyên người được giao (assignee) nếu không có cơ chế bàn giao hoặc tự động tái phân công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống gửi cảnh báo đồng thời qua email, Slack và điện thoại cho mọi mức severity; các thay đổi CPU nhỏ làm cả nhóm bị đánh thức, trong khi incident khẩn cấp không còn nổi bật giữa thông báo thông thường."
+        resolve: "Áp dụng chiến lược định tuyến phân tầng theo `severity`: chỉ gửi điện thoại/SMS/pager cho mức `critical`/`page` (SLI burn rate nhanh, mất khả dụng), gửi Slack/chat cho `warning` xử lý trong giờ, và tạo ticket hoặc email tổng hợp cho cảnh báo dự báo/thông tin, tắt hoàn toàn việc gửi trùng mọi kênh cho cảnh báo thấp."
+        knowledge: "Khi mọi mức độ đều dùng kênh gián đoạn cao nhất (điện thoại), tỷ lệ tín hiệu trên nhiễu (signal-to-noise ratio) giảm về 0 và người trực sẽ tắt chuông hoặc bỏ qua cả cảnh báo khẩn cấp thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng yêu cầu cảnh báo critical tới pager, warning vào kênh chat và thông tin dự báo tài nguyên vào ticket; các rule hiện không có nhãn ưu tiên nên mọi cảnh báo đều kích hoạt một quy trình như nhau."
+        resolve: "Chuẩn hóa và gắn bắt buộc nhãn `severity` (như `critical`, `warning`, `info`) hoặc nhãn hành động (`notify_channel`) vào từng rule cảnh báo, rồi xây dựng cây `routes` trong Alertmanager rẽ nhánh theo nhãn `severity` tới các receiver riêng biệt (`pager-receiver`, `slack-warning`, `jira-ticket`)."
+        knowledge: "Alertmanager thực hiện phân tuyến dựa trên bộ khớp nhãn (`matchers`) của cây `routes`. Nếu các rule không mang nhãn phân loại mức độ ưu tiên, toàn bộ cảnh báo buộc phải đi theo một nhánh mặc định giống nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kênh thông báo dự phòng, Escalation, lịch trực và bảo mật dữ liệu"
+    cases:
+      - index: 0
+        situation: "Đội vận hành phát hiện receiver của nhóm thanh toán chỉ cấu hình kênh chat; khi chat platform gặp sự cố, cảnh báo thanh toán critical không đến được ai dù Alertmanager vẫn firing."
+        resolve: "Cấu hình tối thiểu hai kênh thông báo độc lập cho các dịch vụ trọng yếu (`critical`): chuyển hướng chính vào hệ thống quản lý sự cố/pager (cuộc gọi, SMS, push notification) kèm một kênh dự phòng không phụ thuộc vào nền tảng chat nội bộ, và theo dõi metric `alertmanager_notifications_failed_total` để phát hiện lỗi gửi webhook chat."
+        knowledge: "Không được dùng kênh chat doanh nghiệp làm điểm lỗi đơn (SPOF) cho cảnh báo khẩn cấp; khi nền tảng chat sập hoặc mất kết nối webhook, kênh đồng bộ không có cơ chế đánh thức và leo thang (escalation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức sử dụng email làm kênh thông báo duy nhất cho sự cố hạ tầng; đợt mất DNS khiến cả email outbound và việc truy cập dashboard quan sát đều bị gián đoạn, đặt ra yêu cầu về kênh dự phòng độc lập."
+        resolve: "Triển khai kênh thông báo khẩn cấp ngoài băng (out-of-band) sử dụng dịch vụ pager/SMS bên thứ ba độc lập với hạ tầng DNS và mail nội bộ (cấu hình endpoint dự phòng hoặc giải pháp Alertmanager đặt ở vùng/cloud tách biệt), đồng thời lưu sẵn runbook ngoại tuyến."
+        knowledge: "Kênh cảnh báo gặp lỗi chung số phận (fate sharing) với hệ thống đang giám sát (cùng phụ thuộc DNS, mail server hoặc mạng nội bộ) sẽ tê liệt đúng lúc hạ tầng xảy ra sự cố lớn nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một lần diễn tập, SMS đã bị nhà cung cấp chặn theo hạn mức gửi nhưng dashboard alerting vẫn hiển thị notification đã được xử lý; đội SRE cần phân biệt sự kiện firing với bằng chứng giao nhận thực tế của kênh."
+        resolve: "Tích hợp webhook phản hồi trạng thái giao nhận (delivery receipt / callback) từ nhà cung cấp SMS/pager vào hệ thống giám sát, thiết lập kênh dự phòng tự động (ví dụ chuyển sang voice call hoặc push app khi SMS thất bại/bị throttle) và định kỳ chạy diễn tập kiểm tra đầu-cuối tới thiết bị người trực thật."
+        knowledge: "Trạng thái gửi thành công tại Alertmanager (`200/202` từ API trung gian) chỉ xác nhận yêu cầu đã được đẩy tới cổng gửi, không bảo đảm tin nhắn vượt qua bộ lọc hạn mức, nhà mạng hay tới được điện thoại người trực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống pager có quy tắc escalation sau 10 phút không xác nhận; người trực đầu tiên đã nhận và đang xử lý nhưng quên acknowledge, khiến nhiều cấp quản lý tiếp tục bị gọi dù sự cố không cần thêm người."
+        resolve: "Tích hợp thao tác `Acknowledge` một chạm trực tiếp trong thông báo Slack/ứng dụng di động hoặc tự động ack khi người trực bấm nhận trong luồng điều phối incident, kèm hướng dẫn bắt buộc ack ngay khi tiếp nhận sự cố trong quy trình trực."
+        knowledge: "Cơ chế escalation dựa vào tín hiệu phản hồi tường minh (`Acknowledge`) để phân biệt người trực đã tiếp nhận với trường hợp mất liên lạc; thiếu thao tác ack làm hệ thống coi như sự cố bị bỏ rơi và kích hoạt các tầng gọi tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội trực acknowledge alert để ngăn escalation, rồi rời máy trong một giờ mà không cập nhật trạng thái; sự cố vẫn tồn tại nhưng người trực dự phòng không biết có ai thực sự đang xử lý."
+        resolve: "Cấu hình cơ chế **re-escalation / timeout sau Acknowledge** (nếu sự cố chưa chuyển sang `Resolved` hoặc chưa có cập nhật/ghi nhận xử lý sau 30 phút kể từ lúc ack thì nhắc lại hoặc leo thang sang secondary on-call), đồng thời yêu cầu cập nhật trạng thái ngắn gọn trên kênh incident sau mỗi mốc thời gian cố định."
+        knowledge: "Trạng thái `Acknowledged` chỉ ngăn thông báo lặp tức thì chứ không giải quyết sự cố; nếu hệ thống không có ngưỡng hết hạn ack (ack timeout), sự cố có thể bị treo vô thời hạn sau một lần bấm xác nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong một sự cố mất database, 30 alert liên quan được tạo thành các incident độc lập trên hệ thống trực; việc acknowledge một incident không ảnh hưởng các incident còn lại và lịch trực bị quá tải."
+        resolve: "Gom nhóm hợp lý tại Alertmanager (tăng `group_by` theo `cluster`/`service`/`incident_group` trước khi đẩy webhook tạo incident) hoặc bật tính năng **incident grouping / correlation** trên nền tảng on-call để gộp mọi alert cùng gốc sự cố vào một incident duy nhất, nhờ đó một thao tác `Acknowledge` áp dụng cho toàn bộ nhóm."
+        knowledge: "Nếu mỗi alert đơn lẻ sinh ra một incident riêng trên hệ thống trực, tải nhận thức và thao tác acknowledge tăng theo cấp số nhân trong các sự cố dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Doanh nghiệp quy định lỗi mức cao phải gọi người trực trong năm phút; một thay đổi routing gửi sang receiver không có lịch trực hợp lệ, nhưng cấu hình vẫn được chấp nhận và chỉ phát hiện khi xảy ra sự cố."
+        resolve: "Thêm kiểm tra tự động trong pipeline CI/CD để đối chiếu mọi `receiver` / `integration_key` trong Alertmanager với danh sách service và escalation policy đang hoạt động trên nền tảng on-call (xác nhận có ít nhất một lịch trực hợp lệ ở mọi khung giờ), kết hợp kiểm thử gửi thử nghiệm định kỳ."
+        knowledge: "Kiểm tra cú pháp YAML của Alertmanager chỉ xác nhận định dạng hợp lệ chứ không xác minh được lịch trực, khóa tích hợp hay người nhận bên phía nhà cung cấp pager có còn hoạt động hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tổ chức có lịch trực ban đêm nhưng phần mềm cảnh báo sử dụng múi giờ UTC không khớp với lịch nhân sự; notification lúc 23 giờ bị chuyển tới người đã kết thúc ca trực."
+        resolve: "Chuẩn hóa cấu hình múi giờ tường minh (ví dụ `Asia/Ho_Chi_Minh` hoặc định nghĩa `location` IANA trong `time_intervals` của Alertmanager và lịch on-call) thay vì phụ thuộc múi giờ mặc định UTC, đồng thời viết test xác minh ranh giới chuyển ca lúc 00:00 giờ địa phương."
+        knowledge: "Lệch múi giờ giữa hệ thống định tuyến (`UTC`) và lịch trực nhân sự (`UTC+7`) làm thời điểm chuyển ca bị dịch đi 7 tiếng, khiến người vừa hết ca vẫn bị đánh thức còn người nhận ca mới không nhận được cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm chăm sóc khách hàng cần biết sự cố người dùng nhưng không cần nhận mọi alert kỹ thuật; tất cả thông báo đang được chuyển vào kênh chung khiến đội hỗ trợ không nhận biết khi nào nên đăng thông báo tình trạng dịch vụ."
+        resolve: "Tách riêng một nhánh thông báo hướng khách hàng cho đội CSKH/Incident Commander: chỉ chuyển tiếp các cảnh báo vi phạm **SLO cấp người dùng đã được xác nhận** hoặc sự kiện mở/cập nhật incident chính thức (kèm thông điệp phi kỹ thuật giải thích tính năng bị ảnh hưởng), giữ các cảnh báo hạ tầng chi tiết ở kênh kỹ thuật nội bộ."
+        knowledge: "Các bên liên quan khác nhau cần mức độ trừu tượng hóa thông tin khác nhau; đẩy nguyên thô hàng loạt alert kỹ thuật vào kênh CSKH gây quá tải thông tin và làm chậm phản hồi truyền thông với khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nền tảng phân quyền truy cập cảnh báo theo team nhưng receiver mặc định chuyển thông tin chi tiết khách hàng vào kênh chat công cộng; một alert chứa tên tenant và URL có token gây rủi ro lộ dữ liệu."
+        resolve: "Loại bỏ ngay PII, token và thông tin nhạy cảm khỏi nhãn/annotation của rule cảnh báo (làm sạch URL trước khi xuất metric hoặc trong template thông báo), chuyển receiver mặc định sang kênh riêng tư của đội triage bảo mật/SRE và áp quyền truy cập kênh chat chặt chẽ theo nhóm phụ trách."
+        knowledge: "Thông báo cảnh báo thường được sao chép sang nhiều hệ thống trung gian (chat, email, ticket); đưa dữ liệu nhạy cảm (PII, secret token trong query string) vào metric/alert sẽ làm rò rỉ dữ liệu ngoài ranh giới phân quyền ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một dịch vụ thu thập alert từ nhiều tenant có quy định dữ liệu riêng; template thông báo chung vô tình đưa thông tin lỗi của tổ chức này vào kênh trực của tổ chức khác."
+        resolve: "Cô lập nghiêm ngặt routing và template theo nhãn `tenant_id` (mỗi tenant có nhánh route, receiver và kênh riêng không rơi về receiver chia sẻ chung, hoặc tách riêng Alertmanager config/tenant instance), và thêm bài kiểm thử tự động (`amtool config routes test`) xác minh mọi nhãn `tenant_id` đều đi đúng kênh biệt lập."
+        knowledge: "Khi cấu hình `group_by` thiếu nhãn `tenant_id` hoặc route fallback gom chung nhiều tenant vào một thông báo, các chi tiết trong `.Alerts` của một tenant sẽ bị trộn chung vào payload gửi cho tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Thiết kế nội dung cảnh báo, ngữ cảnh điều tra và Runbook"
+    cases:
+      - index: 0
+        situation: "Nhóm kỹ thuật đưa toàn bộ nhãn Prometheus vào tiêu đề thông báo pager; cảnh báo chứa hàng chục trường nên phần mô tả quan trọng bị cắt trên điện thoại và người trực không biết cần xử lý gì."
+        resolve: "Thiết kế tiêu đề thông báo ngắn gọn theo chuẩn cố định dưới ~100 ký tự gồm đúng 4 yếu tố cốt lõi: `[Severity][Environment] Service - Triệu chứng ngắn` (ví dụ `[CRIT][prod] checkout-api: burn rate 14x`), còn các nhãn phụ chuyển xuống phần thân tin nhắn hoặc liên kết tới dashboard."
+        knowledge: "Màn hình khóa điện thoại, SMS và ứng dụng pager cắt ngắn tiêu đề sau vài chục ký tự; nhồi nhét hàng loạt nhãn kỹ thuật vào tiêu đề làm mất thông tin định hướng hành động ngay giây đầu tiên khi người trực thức giấc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một alert báo lỗi cao tại service checkout nhưng không có link dashboard, runbook, cluster hay vùng ảnh hưởng; người trực mất 20 phút tìm đúng môi trường dù tín hiệu đã phát hiện kịp thời."
+        resolve: "Chuẩn hóa template annotations bắt buộc cho mọi rule gồm: `summary` (tác động người dùng), `environment`/`cluster`/`region` từ nhãn động, `dashboard_url` trỏ thẳng tới panel đã lọc sẵn theo biến `{{$labels.service}}` & `{{$labels.cluster}}`, và `runbook_url` dẫn tới hướng dẫn xử lý tương ứng."
+        knowledge: "Mỗi phút người trực tốn để tìm đúng cụm, đúng dashboard và đúng tài liệu là thời gian cộng trực tiếp vào MTTR. Cảnh báo giàu ngữ cảnh điều tra rút ngắn đáng kể thời gian từ lúc nhận tin tới bước khoanh vùng đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội vận hành thêm runbook URL vào annotation của rule, nhưng sau khi tái cấu trúc tài liệu, đường dẫn trả 404; cuộc diễn tập cho thấy nhân viên trực mới không biết bắt đầu kiểm tra từ đâu."
+        resolve: "Đưa kiểm tra tính hợp lệ của `runbook_url` (HTTP 200 link checker hoặc kiểm tra đường dẫn file tương đối nếu lưu runbook chung trong cùng Git repository với alert rules) vào pipeline CI/CD, và sử dụng permalink cố định thay cho URL dễ vỡ theo cấu trúc thư mục wiki."
+        knowledge: "Tài liệu runbook chỉ có giá trị khi truy cập được ngay trong tình huống áp lực cao; liên kết chết (link rot) khiến người trực mất điểm tựa quy trình và dễ xử lý cảm tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng dự trữ có cảnh báo hàng đợi giao dịch chậm; runbook chỉ nói khởi động lại consumer mà không mô tả điều kiện an toàn, khiến một lần xử lý làm mất trạng thái công việc dở dang."
+        resolve: "Bổ sung vào runbook các phần bắt buộc trước khi thao tác: (1) bước kiểm tra chẩn đoán (lag, DLQ, lỗi DB), (2) điều kiện tiên quyết an toàn trước khi restart (drain in-flight jobs, kiểm tra tính idempotent/checkpoint), (3) lệnh rollback hoặc cách xác nhận phục hồi an toàn."
+        knowledge: "Runbook thiếu điều kiện an toàn biến thao tác khắc phục tự động hóa trong đầu người trực thành rủi ro gây sự cố thứ cấp nghiêm trọng hơn (như mất trạng thái đang xử lý hoặc nhân đôi dữ liệu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng tài chính có runbook về lỗi database nhưng không ghi rõ thao tác nào có thể ảnh hưởng dữ liệu khách hàng; người trực mới thực hiện bước khôi phục rủi ro chỉ vì cảnh báo được gắn severity critical."
+        resolve: "Phân loại rõ mức độ rủi ro trong runbook: tách các bước chỉ đọc/giảm tải an toàn (bước kiểm tra tức thì) khỏi các thao tác có nguy cơ ảnh hưởng dữ liệu (như failover ép buộc, truncate/replay, sửa bản ghi) kèm ghi chú cảnh báo màu đỏ và yêu cầu phê duyệt/leo thang tới DBA hoặc senior trước khi thực hiện."
+        knowledge: "Trong tình trạng căng thẳng lúc nhận cảnh báo `critical`, kỹ sư ít kinh nghiệm có xu hướng làm theo bất kỳ lệnh nào ghi trong runbook; tài liệu phải làm rõ ranh giới an toàn dữ liệu và điểm cần escalate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một alert về certificate gần hết hạn có runbook hướng dẫn kiểm tra chứng chỉ nhưng không ghi owner hay hệ thống quản lý chứng chỉ; nhiều đội cùng mở ticket mà không đội nào gia hạn kịp."
+        resolve: "Bổ sung thông tin định danh sở hữu và quy trình thực thi cụ thể vào runbook và nhãn rule: tên đội chịu trách nhiệm gia hạn, nơi quản lý chứng chỉ (cert-manager, AWS ACM, Vault hay DNS challenge), và các bước kiểm tra sau gia hạn, đồng thời tự động hóa gia hạn chứng chỉ để loại bỏ thao tác thủ công."
+        knowledge: "Cảnh báo có bước kiểm tra nhưng thiếu người chịu trách nhiệm (owner) và công cụ thực thi rõ ràng dẫn đến hiệu ứng bàng quan (bystander effect), khiến thời hạn trôi qua dù đã cảnh báo trước nhiều ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội SRE sở hữu hơn 400 rule cảnh báo nhưng mỗi rule có mức threshold do một người tự chọn; không có lịch sử lý do hoặc liên hệ SLO, nên sau sáu tháng không ai dám thay những rule thường gây nhiễu."
+        resolve: "Quản lý toàn bộ rule dưới dạng mã nguồn (Alerting-as-Code trên Git) và chuẩn hóa metadata ghi rõ: mục tiêu SLO liên kết, lý do chọn ngưỡng/cửa sổ (`rationale` trong comment hoặc annotation), chủ sở hữu (`team`) và ngày rà soát gần nhất; lập lịch dọn dẹp và hiệu chỉnh định kỳ hàng quý cho các rule gây nhiễu."
+        knowledge: "Rule thiếu tài liệu hóa lý do thiết kế trở thành 'hộp đen lịch sử' (Chesterton's fence) khiến kỹ sư sợ chạm vào khi bảo trì, làm tích tụ hàng trăm rule rác theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Giảm nhiễu (Alert Fatigue), xử lý Flapping và đo lường hiệu quả Alerting"
+    cases:
+      - index: 0
+        situation: "Một đội sản phẩm tạo cảnh báo cho mỗi lần cache miss vì nghĩ hit rate phải bằng 100%; lượng thông báo cao khiến kỹ sư bỏ qua cả cảnh báo về dữ liệu thanh toán thực sự bị mất."
+        resolve: "Xóa bỏ cảnh báo paging cho cache miss đơn lẻ; chuyển hit rate cache thành chỉ số theo dõi trên dashboard hoặc chỉ cảnh báo mức `warning` khi hit rate giảm sâu kéo dài kèm dấu hiệu tăng tải DB và suy giảm latency SLO."
+        knowledge: "Cache miss là hành vi bình thường (cold start, TTL hết hạn, dữ liệu ít truy cập) và không ảnh hưởng trực tiếp tính đúng đắn dữ liệu. Cảnh báo trên các biến động bình thường làm bão hòa sự chú ý của đội trực (alert fatigue)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Doanh nghiệp có dịch vụ ít dùng trong mùa thấp điểm; alert mỗi khi lưu lượng thấp làm trực vận hành nhận thông báo liên tục dù đây là thay đổi nhu cầu thông thường, khiến nhóm cần xác định mục tiêu cảnh báo hành động được."
+        resolve: "Loại bỏ rule báo lưu lượng thấp theo ngưỡng tĩnh cho khung giờ/mùa thấp điểm; nếu cần phát hiện sự cố đứt đường dẫn traffic thật, kết hợp điều kiện lưu lượng giảm đột ngột với tỷ lệ lỗi hoặc kết quả synthetic probe vẫn hoạt động, hoặc tắt paging nếu không có hành động khắc phục nào kỹ sư có thể làm khi người dùng ít truy cập."
+        knowledge: "Một cảnh báo đạt chuẩn hành động được (actionable alert) phải đòi hỏi can thiệp kỹ thuật rõ ràng của con người. Biến động nhu cầu tự nhiên của người dùng không phải lỗi hệ thống để đánh thức kỹ sư."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng quản lý nhân sự có lịch bảo trì mỗi Chủ nhật nhưng rule uptime vẫn gửi cảnh báo critical ngay khi hệ thống tắt theo kế hoạch; đội trực muốn giảm nhiễu mà không bỏ lỡ lỗi bất ngờ trong cửa sổ này."
+        resolve: "Tích hợp tự động quy trình bảo trì tạo **silence có phạm vi hẹp** (khớp chính xác `service=hr-app` và `env=prod`) đúng thời lượng dự kiến của ca bảo trì (hoặc dùng `mute_time_intervals` cho khung giờ bảo trì cố định nếu được phê duyệt), đồng thời giữ nguyên cảnh báo nếu hệ thống chưa phục hồi lại sau khi kết thúc cửa sổ bảo trì."
+        knowledge: "Tắt ứng dụng có kế hoạch là trạng thái kỳ vọng, nên giữ cảnh báo hoạt động trong lúc này tạo nhiễu chắc chắn; tuy nhiên việc ức chế phải giới hạn chặt chẽ theo tên dịch vụ và thời điểm kết thúc bảo trì để bắt lỗi phục hồi thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cluster Kubernetes autoscale liên tục và các pod bị thay thế theo kế hoạch; alert container restart đếm cả những lần khởi động bình thường, khiến trang cảnh báo luôn đỏ dù người dùng không bị ảnh hưởng."
+        resolve: "Tinh chỉnh lại điều kiện cảnh báo container: chỉ cảnh báo mức `warning`/`ticket` khi phát hiện vòng lặp lỗi bất thường (`CrashLoopBackOff`, `OOMKilled`, hoặc tốc độ restart liên tục trên một Deployment trong 15–30 phút không giảm) thay vì đếm mỗi sự kiện pod bị thu hồi/thay thế bình thường của HPA/rollout, và giữ paging cho SLI dịch vụ."
+        knowledge: "Trong Kubernetes, việc pod bị xóa, thu hồi (evict/scale-in) hay tạo lại trong rolling update là vòng đời bình thường của hệ thống điều phối. Cảnh báo thô trên mọi sự kiện container thoát tạo nhiễu liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service có lỗi ngắt quãng mỗi 20 giây và tự phục hồi sau 10 giây; alert firing và resolved lặp lại suốt đêm, khiến nhóm trực cần phân tích flapping và chu kỳ kiểm tra tín hiệu."
+        resolve: "Khử dao động (anti-flapping) bằng cách mở rộng cửa sổ đánh giá (`rate(...[5m])` thay vì `1m`), đặt `for:` đủ dài để xác nhận xu hướng, sử dụng hysteresis (ngưỡng kích hoạt cao hơn ngưỡng phục hồi, ví dụ bật khi > 5%, tắt khi < 2%) hoặc dùng burn-rate alert đa cửa sổ, đồng thời mở ticket điều tra nguyên nhân gốc gây lỗi chu kỳ 20 giây (như GC pause, health check timeout hoặc cron job xung đột)."
+        knowledge: "Flapping xảy ra khi tín hiệu dao động ngay quanh một ngưỡng đơn trên cửa sổ đánh giá quá ngắn hoặc chu kỳ kiểm tra trùng nhịp với một tác vụ gây nhiễu ngắn. Tách ngưỡng vào/ra (hysteresis) và mở rộng cửa sổ giúp ổn định trạng thái cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống đặt điều kiện ổn định 15 phút trước khi resolve alert; service đã phục hồi sau hai phút nhưng kênh sự cố vẫn hiển thị critical quá lâu, khiến đội hỗ trợ thông báo sai trạng thái cho khách hàng."
+        resolve: "Giảm thời gian trễ giữ trạng thái resolve (`resolve_timeout` / keep-firing) xuống mức ngắn hợp lý (ví dụ 2–5 phút tùy chu kỳ đánh giá), và tách riêng kênh cập nhật trạng thái cho đội CSKH dựa trên **tình trạng phục hồi thực tế của SLI/synthetic check thời gian thực** kết hợp xác nhận từ Incident Commander thay vì đợi tín hiệu auto-resolve trễ."
+        knowledge: "Đặt cửa sổ giữ ổn định quá dài trước khi resolve giúp tránh flapping nhưng làm kéo dài trạng thái sự cố giả trên dashboard vận hành và gây lệch thông tin truyền thông với khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng API có alert mức warning khi tỷ lệ lỗi vượt 1% và critical khi vượt 5%; lúc lỗi tăng mạnh cả hai alert cùng pager và tạo hai incident cho cùng một đợt gián đoạn."
+        resolve: "Áp dụng **inhibition rule** trong Alertmanager để alert `severity=critical` tự động ức chế alert `severity=warning` có cùng `alertname` (hoặc cùng `service`, `cluster`, `environment`), đồng thời chỉ định tuyến nhánh `critical` ra pager còn nhánh `warning` chỉ vào kênh chat/ticket."
+        knowledge: "Khi hai ngưỡng mức độ khác nhau của cùng một chỉ số cùng sử dụng một `alertname` hoặc không có quy tắc ức chế lẫn nhau, sự tăng vọt vượt cả hai ngưỡng sẽ kích hoạt đồng thời hai cảnh báo trùng lặp cho một nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng gửi warning khi disk vượt 80% và critical khi vượt 95%; khi disk đã gần đầy, cảnh báo warning vẫn chiếm vị trí đầu bảng và làm người trực mất thời gian nhận ra mức nguy hiểm thực sự."
+        resolve: "Thiết lập `inhibit_rules` giữa cặp nhãn cùng `cluster`/`node`/`mountpoint`: khi `severity=critical` (`> 95%` hoặc sắp đầy trong vài giờ) đang firing thì tự động ức chế `severity=warning` (`> 80%`) của chính phân vùng đĩa đó, bảo đảm giao diện chỉ hiển thị mức độ khẩn cấp hiện tại."
+        knowledge: "Inhibition theo cấp độ (`critical` ức chế `warning` trên cùng thực thể tài nguyên) giữ bảng điều khiển gọn sạch và phản ánh đúng trạng thái leo thang mới nhất của sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội vận hành định silence cho region đang mất kết nối nhưng chỉ lọc theo tên service, không giới hạn nhãn region; khi bản dự phòng tại vùng khác bắt đầu lỗi độc lập, cảnh báo của vùng đó cũng bị ẩn mà không ai nhận ra."
+        resolve: "Bắt buộc đưa đầy đủ nhãn định vị phạm vi (`region`, `cluster`, `environment`) vào mọi thao tác silence sự cố khu vực; kiểm tra danh sách alert bị ảnh hưởng (preview matched alerts) trước khi lưu silence để xác nhận không che khuất vùng dự phòng khỏe mạnh."
+        knowledge: "Khi mất kết nối một region, hệ thống thường chuyển tải sang region dự phòng (failover). Silence thiếu nhãn `region` sẽ vô tình bịt mắt đội trực đúng lúc vùng dự phòng đang gánh tải gấp đôi và gặp lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nền tảng có hàng nghìn alert không gắn service owner; trong sự cố mạng, các thông báo đều route về đội nền tảng mặc định, khiến đội trực chung bị nghẽn và các nhóm ứng dụng không biết trách nhiệm của mình."
+        resolve: "Áp dụng chính sách bắt buộc khai báo `owner`/`team` ở mọi service và alert rule (kiểm tra tự động trong CI), gán fallback owner theo `namespace` hoặc service catalog khi chưa có nhãn riêng trên rule, và tổ chức rà soát định kỳ chuyển giao các rule vô chủ về đúng đội sản phẩm."
+        knowledge: "Đưa cảnh báo thiếu ownership vào một kênh chung của đội nền tảng tạo ra 'bi kịch của tài nguyên chung' (tragedy of the commons): đội nền tảng bị quá tải còn đội sở hữu ứng dụng mất phản hồi trực tiếp về dịch vụ của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một kỹ sư nhận 150 cảnh báo trong một ca trực nhưng chỉ hai cảnh báo dẫn đến hành động khắc phục; ban quản lý muốn giảm alert fatigue mà vẫn giữ khả năng phát hiện sự cố trước khi khách phản ánh."
+        resolve: "Thực hiện kiểm toán toàn bộ 150 cảnh báo sau ca trực theo phương pháp phân loại: xóa hoặc hạ xuống dashboard/log đối với các alert không có hành động khắc phục rõ ràng, gộp các alert nguyên nhân hạ tầng thành triệu chứng SLI/burn rate trên trải nghiệm khách hàng, bổ sung inhibition/grouping và đo lại tỷ lệ cảnh báo hành động được hàng tuần."
+        knowledge: "Tỷ lệ hành động hữu ích chỉ 2/150 (~1,3%) là dấu hiệu điển hình của thiết kế alerting theo nguyên nhân cấp thấp thay vì SLO người dùng; mọi cảnh báo không gắn hành động cụ thể đều làm giảm tốc độ phản ứng với sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội SRE quyết định xóa mọi cảnh báo ít khi firing để giảm nhiễu; trong lần diễn tập mất backup, không còn rule báo việc backup không chạy và nhóm kiểm toán phát hiện lỗ hổng về rủi ro hiếm."
+        resolve: "Không đánh đồng 'ít firing' với 'vô dụng': giữ lại các cảnh báo bảo vệ rủi ro hiếm nhưng hậu quả nghiêm trọng (như mất backup, chứng chỉ sắp hết hạn, hỏng đường truyền giám sát) ở kênh kiểm tra định kỳ hoặc pager mức thích hợp, và chỉ xóa những rule **hay firing giả** hoặc không còn đại diện cho rủi ro thật."
+        knowledge: "Cảnh báo phòng ngừa rủi ro thảm họa (high-impact, low-frequency) như lỗi backup hay hết hạn CA được thiết kế để gần như không bao giờ kêu nếu hệ thống khỏe; xóa bỏ chúng chỉ vì ít kêu tạo ra lỗ hổng nghiêm trọng về tuân thủ và phục hồi thảm họa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Hệ thống đo MTTA bằng thời gian người trực bấm acknowledge, nhưng nhiều alert được auto-ack ngay khi gửi; báo cáo cho thấy phản hồi rất nhanh dù chưa ai thực sự bắt đầu điều tra."
+        resolve: "Tắt tính năng auto-ack cho các sự cố cần người xử lý, và tách định nghĩa MTTA thành thời gian từ lúc alert kích hoạt tới lúc kỹ sư thực sự nhận xử lý hoặc ghi nhận bước điều tra đầu tiên (human acknowledge / first investigation update), kết hợp đo cả tỷ lệ cảnh báo bị auto-ack."
+        knowledge: "Auto-ack làm méo mó chỉ số hiệu năng vận hành (Goodhart's Law): biến MTTA thành chỉ số đẹp giả tạo trên báo cáo trong khi khách hàng vẫn chịu đựng sự cố chưa có người xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm vận hành đo số lượng alert fired mỗi tuần và coi số lượng giảm là chất lượng tốt hơn; sau khi đổi routing, một số cảnh báo không còn được gửi ra ngoài dù hệ thống vẫn ghi firing trong backend."
+        resolve: "Đo song song cả **số cảnh báo firing theo thực tế sự cố**, **tỷ lệ sự cố được phát hiện bởi alerting trước khi khách hàng/hỗ trợ báo (proactive detection rate)** và **tỷ lệ giao nhận thành công qua từng receiver** (`alertmanager_notifications_total` trừ `failed`), không dùng số lượng notification giảm đơn thuần làm KPI chất lượng."
+        knowledge: "Số lượng notification giảm có thể đến từ việc cắt nhầm đường truyền routing hoặc tắt nhầm cảnh báo quan trọng chứ không phải do hệ thống ổn định hơn; chất lượng alerting phải đo bằng độ chính xác (precision) và độ bao phủ (recall)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một công ty đo MTTR từ lúc alert firing đến khi resolve, nhưng người dùng đã bị ảnh hưởng 30 phút trước khi rule kích hoạt; đội SRE cần phân biệt độ trễ phát hiện với thời gian khôi phục sau phát hiện."
+        resolve: "Tách rõ chuỗi thời gian sự cố thành hai chỉ số độc lập: **MTTD** (Mean Time To Detect = từ thời điểm SLI bắt đầu suy giảm thực tế tới lúc alert gửi ra) và **MTTR thực tế** (từ lúc phát hiện/bắt đầu xử lý tới khi khôi phục dịch vụ), từ đó tinh chỉnh cửa sổ đánh giá hoặc nguồn đo để rút ngắn 30 phút MTTD."
+        knowledge: "Nếu chỉ đo thời gian từ lúc hệ thống cảnh báo phát tin tới lúc đóng alert, điểm mù 30 phút trước khi phát hiện bị che khuất hoàn toàn khỏi báo cáo độ tin cậy và không thúc đẩy cải thiện tốc độ phát hiện sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Nền tảng chuyển từ cảnh báo dựa trên hạ tầng sang alert burn rate SLO; nhân viên trực thấy số trang cảnh báo giảm, nhưng không biết đã bỏ lỡ trường hợp mất dữ liệu không thể hiện trong request latency hay lỗi."
+        resolve: "Bổ sung **Correctness / Data Integrity SLI** và **Durability alerts** song song với Availability/Latency SLO (ví dụ kiểm tra đối soát checksum/số bản ghi giữa nguồn và đích, lỗi ghi bất đồng bộ vào DLQ, kiểm tra định kỳ toàn vẹn dữ liệu), vì bảo toàn dữ liệu là mục tiêu độ tin cậy riêng không thể suy ra từ HTTP status."
+        knowledge: "SLI request latency và HTTP error rate chỉ bao phủ tính sẵn sàng và tốc độ phản hồi đồng bộ; các lỗi làm sai lệch hoặc thất thoát dữ liệu ngầm (silent data corruption/loss) đòi hỏi tín hiệu và SLI toàn vẹn dữ liệu riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Kiểm thử cấu hình, CI/CD và diễn tập chuỗi cảnh báo đầu-cuối"
+    cases:
+      - index: 0
+        situation: "Đội vận hành định kỳ chạy game day ngắt kết nối database để kiểm thử alerting; rule CPU và uptime vẫn firing nhưng cảnh báo về lỗi giao dịch người dùng không xuất hiện, khiến quy trình xác minh phạm vi phát hiện cần được xem lại."
+        resolve: "Cập nhật kịch bản game day thành bài kiểm thử bao phủ từ triệu chứng người dùng đến kênh thông báo: đo trực tiếp sự thay đổi SLI giao dịch khi ngắt kết nối DB, bổ sung rule SLI/SLO giao dịch bị thiếu hoặc sửa biểu thức tính lỗi bị nuốt, rồi chạy lại game day cho tới khi pager nhận được đúng cảnh báo tác động người dùng."
+        knowledge: "Game day không chỉ kiểm tra máy chủ có gửi alert nào không, mà phải xác minh **tín hiệu phản ánh trải nghiệm người dùng** (symptom-based SLI) thực sự kích hoạt đúng severity và đúng người phụ trách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm tạo rule mới và chỉ kiểm tra biểu thức hợp lệ về cú pháp; khi áp lên dữ liệu ba tháng, rule sẽ firing vào mỗi lần batch hợp lệ chạy, nhưng điều này không được phát hiện trước khi triển khai."
+        resolve: "Bổ sung bước **backtesting / historical replay** trên dữ liệu chuỗi thời gian lịch sử (hoặc chạy `promtool test rules` với bộ test case mô phỏng chuỗi mẫu thực tế, bao gồm cả khung giờ batch chạy hợp lệ) trước khi đưa rule mới sang trạng thái kích hoạt paging."
+        knowledge: "Biểu thức hợp lệ về cú pháp không bảo đảm ngưỡng phù hợp với hành vi thực tế của hệ thống; đánh giá lại trên dữ liệu lịch sử hoặc shadow alerting là cách tốt nhất để ước lượng tỷ lệ báo động giả trước khi bật thông báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong CI, pipeline kiểm tra file cảnh báo không lỗi cấu trúc nhưng không phát hiện tên metric đã bị bỏ trong ứng dụng; sau deploy, rule không có dữ liệu và đội trực nghĩ hệ thống đã ổn."
+        resolve: "Tích hợp kiểm tra hợp đồng metric (metric contract check) trong CI/CD: đối chiếu các tên metric được tham chiếu trong rule alerting với danh sách metric xuất thực tế từ ứng dụng hoặc TSDB staging, và đặt cảnh báo `absent()` cho các metric SLI cốt lõi không được phép biến mất."
+        knowledge: "Linter cú pháp như `promtool check rules` chỉ phân tích AST của PromQL chứ không kiểm tra sự tồn tại của metric trong hệ thống đang chạy, nên dễ bỏ qua lỗi gãy liên kết sau refactor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm đổi tên nhãn severity và team trong bộ rule, nhưng cấu hình routing vẫn dùng tên nhãn cũ; alert vẫn firing ở Prometheus song không đến đúng receiver sau khi cập nhật production."
+        resolve: "Viết bộ kiểm thử định tuyến tự động bằng `amtool config routes test` trong CI/CD với các bộ nhãn thực tế trích xuất từ chính rule alerting (kiểm tra khớp `team`, `severity`, `environment`), đồng thời đồng bộ thay đổi rule và routing trong cùng một bản phát hành được kiểm chứng liên kết."
+        knowledge: "Prometheus rule và Alertmanager routing ghép nối lỏng qua bộ nhãn (loose coupling). Khi hai cấu hình không được kiểm thử tích hợp cùng nhau trên CI, việc đổi tên nhãn sẽ âm thầm đẩy alert vào root receiver mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội thử alert bằng cách tắt service thật trên môi trường staging; notification không tới pager vì môi trường staging bị silence mặc định và không có cách xác nhận chuỗi cảnh báo hoạt động từ đầu tới cuối."
+        resolve: "Xây dựng cơ chế **kiểm thử đầu-cuối an toàn (synthetic/canary test alert)**: gửi một alert thử nghiệm có nhãn đặc biệt (như `alertname=Watchdog` hoặc `test=true` đi theo cùng nhánh routing tới kênh kiểm chứng riêng hoặc tài khoản test trên pager) mà không phải tắt dịch vụ staging hay bỏ silence bảo vệ staging nói chung."
+        knowledge: "Thử nghiệm bằng cách phá hủy dịch vụ thật trên staging vừa tốn công vừa không kiểm chứng được tuyến đường production khi staging bị chặn silence; test alert đầu-cuối phải kiểm tra được cả chuỗi đánh giá, routing và giao nhận tới đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Doanh nghiệp phát hành hệ thống cảnh báo bằng GitOps nhưng thay đổi cả routing, inhibition và rule trong một lần; sau triển khai, số trang gửi pager giảm mạnh và không thể xác định thành phần nào gây thay đổi."
+        resolve: "Chia nhỏ các thay đổi cấu hình alerting thành các PR độc lập (tách thay đổi rule khỏi thay đổi routing và inhibition), yêu cầu kiểm thử `amtool config routes test` / `promtool test rules` và diff danh sách route/alert bị ảnh hưởng trước khi merge, kết hợp theo dõi metrics nội bộ Alertmanager (`alertmanager_notifications_total`, `suppressed`) ngay sau rollout."
+        knowledge: "Thay đổi đồng thời nhiều lớp lọc và định tuyến trong hệ thống cảnh báo gây mất khả năng quy chiếu nguyên nhân (attribution), khiến việc giảm pager đột ngột khó phân biệt giữa giảm nhiễu thành công và hỏng đường truyền cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nền tảng có cấu hình Alertmanager dự phòng đa vùng; khi mất kết nối giữa các bản sao, cùng cảnh báo tạo notification trùng hoặc không đồng bộ silence, khiến quy trình trực phải đánh giá hành vi khi phân vùng mạng."
+        resolve: "Thiết kế cụm Alertmanager theo kiến trúc phân vùng mạng thực tế (nhận thức rõ Alertmanager dùng gossip đồng bộ trạng thái kiểu eventual consistency nên khi split-brain ưu tiên **availability gửi cảnh báo** chấp nhận trùng tạm thời thay vì bỏ sót), giám sát `alertmanager_cluster_members` và `alertmanager_cluster_failed_peers_total`, đồng thời bật deduplication ở phía incident platform nhận webhook."
+        knowledge: "Alertmanager cluster giao tiếp bằng giao thức gossip (mesh) để chia sẻ trạng thái notification và silence. Khi mạng giữa các node Alertmanager bị chia cắt (network partition), các bản sao hoạt động độc lập theo lựa chọn ưu tiên không bỏ sót cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ monitoring phụ thuộc vào database của chính sản phẩm đang giám sát; khi database hỏng, cả dữ liệu metric và kênh alert biến mất, khiến đội vận hành cần xem xét khả năng phát hiện khi hệ thống quan sát bị sự cố."
+        resolve: "Tách rời hoàn toàn hạ tầng lưu trữ và vận hành của hệ thống observability/alerting khỏi database và cụm sản phẩm chính (chạy trên cụm quản lý hoặc nhà cung cấp độc lập), đồng thời triển khai probe giám sát từ bên ngoài (external synthetic check) để phát hiện cả khi hạ tầng chính lẫn đường ống giám sát nội bộ cùng sập."
+        knowledge: "Nguyên tắc thiết kế độ tin cậy đòi hỏi hệ thống giám sát không được chia sẻ cùng điểm lỗi (fate sharing) với hệ thống mục tiêu mà nó đang bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một tổ chức thay đổi nhà cung cấp pager nhưng chỉ thử gửi thông báo mẫu từ giao diện; trong sự cố thật, alert có nhãn đặc biệt không khớp tuyến gửi mới và bị rơi vào receiver mặc định."
+        resolve: "Khi chuyển đổi nhà cung cấp pager, chạy kiểm thử hồi quy toàn bộ ma trận định tuyến bằng `amtool` và phát các mẫu payload đại diện cho mọi tổ hợp nhãn (`team`, `severity`, `region`, `env`, nhãn đặc biệt) qua webhook thật tới kênh thử nghiệm của nhà cung cấp mới trước khi cắt chuyển hoàn toàn."
+        knowledge: "Nút gửi thông báo mẫu từ UI chỉ kiểm chứng kết nối API key cơ bản, không kiểm tra được logic khớp matcher, template payload JSON và ánh xạ trường dữ liệu của từng nhánh routing thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Phối hợp đa tín hiệu, giám sát đường dẫn Alerting và tự chẩn đoán"
+    cases:
+      - index: 0
+        situation: "Đội trực nhận một cảnh báo lỗi đăng nhập ở một region nhưng runbook gợi ý khởi động lại toàn bộ service toàn cầu; nhóm nền tảng cần đánh giá tính tương xứng của hành động xử lý với phạm vi ảnh hưởng."
+        resolve: "Sửa lại runbook để yêu cầu bước kiểm tra bán kính ảnh hưởng (blast radius) theo `region`/`cluster` trước khi hành động: chỉ thực hiện thao tác cô lập/khởi động lại/failover trong đúng `region` gặp lỗi (trích xuất từ nhãn `$labels.region`), tuyệt đối tránh thao tác toàn cầu hóa sự cố cục bộ."
+        knowledge: "Hành động khắc phục phải tương xứng và khu trú theo đúng phạm vi lỗi (blast radius containment); khởi động lại toàn cầu vì lỗi một vùng có thể kéo sập luôn các vùng đang khỏe mạnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống gửi cảnh báo từ cả log, metric và synthetic test cho cùng lỗi checkout; ba tín hiệu có thời điểm firing khác nhau khiến người trực phải đối chiếu thay vì nhận được một bức tranh ảnh hưởng khách hàng."
+        resolve: "Thống nhất chọn **SLI từ metric luồng checkout thật** làm cảnh báo paging chính, chuyển tín hiệu synthetic test thành cảnh báo bổ sung khi lưu lượng thật thấp hoặc kiểm tra biên ngoài, còn cảnh báo từ log hạ xuống thành tài liệu chẩn đoán trên dashboard hoặc liên kết vào cùng một incident correlation group."
+        knowledge: "Khi nhiều hệ thống đo cùng một triệu chứng với chu kỳ lấy mẫu và ngưỡng khác nhau đều được phép paging độc lập, người trực bị quá tải bởi nhiều luồng sự cố trùng lặp cho cùng một nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng bán lẻ có synthetic check từ một khu vực duy nhất; khu vực đó gặp lỗi ISP làm alert website down toàn cầu, trong khi khách ở các khu vực khác vẫn truy cập được bình thường."
+        resolve: "Triển khai probe synthetic từ tối thiểu 3 khu vực/nhà mạng độc lập và áp dụng quy tắc đồng thuận (quorum, ví dụ >= 2/3 điểm đo thất bại) trước khi kích hoạt cảnh báo `website down toàn cầu`, còn lỗi tại 1 điểm đo đơn lẻ chỉ báo `warning` cho khu vực tương ứng."
+        knowledge: "Một điểm đo synthetic đơn lẻ không phân biệt được sự cố của máy chủ đích với lỗi đường truyền mạng cục bộ tại chính điểm đặt probe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nền tảng đa vùng có synthetic probe toàn cầu nhưng nhóm alerting lấy trung bình kết quả; khi một khu vực hỏng hoàn toàn, tỷ lệ thành công chung vẫn vượt ngưỡng và không có thông báo cho đội phụ trách khu vực đó."
+        resolve: "Đánh giá kết quả synthetic probe theo từng khu vực mục tiêu (`by (probe_region, target_region)`), kích hoạt cảnh báo riêng cho đội phụ trách vùng bị lỗi thay vì lấy trung bình cộng tất cả các điểm đo toàn cầu."
+        knowledge: "Lấy trung bình tỷ lệ thành công giữa nhiều vùng địa lý che lấp sự cố mất kết nối 100% ở một khu vực cụ thể, tương tự lỗi tổng hợp SLI toàn cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp chỉ tạo cảnh báo về latency và error rate của HTTP API; một lỗi xác thực làm request bị chặn trước gateway và không có metric ở backend, khiến khách không đăng nhập được trong khi SLI backend xanh."
+        resolve: "Đo và cảnh báo SLI tại **lớp biên (API gateway/CDN/edge proxy)** và kết hợp **synthetic end-to-end login test** định kỳ từ bên ngoài, đồng thời theo dõi sự sụt giảm bất thường của lưu lượng hợp lệ chạm tới backend (traffic drop anomaly khi kết hợp lỗi 4xx tăng ở gateway)."
+        knowledge: "Các request bị từ chối ở tầng WAF, CDN, DNS hay API gateway không bao giờ đi tới ứng dụng backend; do đó backend SLI luôn bỏ sót mọi lỗi xảy ra ở các lớp trước nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm cảnh báo có hơn 50.000 rule theo từng tenant, nhưng hệ thống đánh giá rule không theo kịp lịch và kết quả bị trễ; đội SRE cần đánh giá khả năng mở rộng và dấu hiệu sức khỏe của chính nền tảng cảnh báo."
+        resolve: "Giám sát chặt các metric tự chẩn đoán của bộ đánh giá rule (`prometheus_rule_group_last_duration_seconds`, `prometheus_rule_evaluation_failures_total`, `prometheus_rule_group_iterations_missed_total`), tối ưu bằng **recording rules** tính sẵn các biểu thức nặng, gom rule theo `tenant_id` dùng biểu thức vector thay vì nhân bản 50.000 rule đơn lẻ, hoặc phân mảnh (sharding) Prometheus/Ruler theo nhóm tenant."
+        knowledge: "Khi thời gian đánh giá một `rule_group` vượt quá `evaluation_interval`, Prometheus bị trễ lịch hoặc bỏ qua chu kỳ đánh giá (missed iterations), khiến cảnh báo kích hoạt muộn hoặc mất mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong một lần mất mạng giữa Prometheus và Alertmanager, rule vẫn ở trạng thái firing nhưng không có notification gửi tới pager; đội vận hành cần xác định cách phát hiện đường gửi cảnh báo bị đứt trước sự cố nghiêm trọng."
+        resolve: "Triển khai cảnh báo tim mạch **Watchdog / Dead Man's Switch**: tạo một rule `vector(1)` luôn ở trạng thái `Firing` trong Prometheus, định tuyến qua Alertmanager tới một dịch vụ giám sát heartbeat bên ngoài (như Healthchecks.io, PagerDuty Watchdog hoặc Dead Man's Snitch); nếu dịch vụ ngoài không nhận được tín hiệu định kỳ mỗi vài phút sẽ lập tức gọi người trực."
+        knowledge: "Theo dõi `prometheus_notifications_errors_total` bên trong Prometheus chỉ phát hiện khi bản thân Prometheus còn chạy và không giải quyết được trường hợp mất mạng tới kênh thông báo ngoài; Dead Man's Switch kiểm chứng toàn bộ đường ống từ đánh giá rule tới nhận tin ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống có alert về service bị mất metric và alert về Prometheus không scrape được; khi Prometheus hỏng toàn bộ, hai tín hiệu cùng mất dữ liệu khiến on-call không nhận được bất kỳ thông báo nào về giám sát đang mù."
+        resolve: "Đặt cơ chế kiểm tra chéo từ bên ngoài (Watchdog heartbeat gửi ra hệ thống bên ngoài + một cụm meta-monitoring độc lập hoặc synthetic monitor kiểm tra endpoint `/ready` của Prometheus và Alertmanager) để phát hiện ngay khi toàn bộ nền tảng giám sát bị ngừng hoạt động."
+        knowledge: "Một hệ thống giám sát không thể tự cảnh báo về cái chết hoàn toàn của chính nó (tự quy chiếu); phát hiện mù giám sát toàn phần bắt buộc phải dựa vào thành phần độc lập bên ngoài hoặc quy ước heartbeat đảo ngược (mất tín hiệu = báo động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Tự động khắc phục, quản trị vận hành và kiểm toán hệ thống cảnh báo"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng xử lý dữ liệu có quy trình khắc phục hoàn toàn tự động sau vài giây; cảnh báo critical vẫn được gửi mỗi lần phục hồi, khiến kỹ sư bị đánh thức dù không có hành động thủ công nào cần thực hiện."
+        resolve: "Tăng `for:` (hoặc cửa sổ xác nhận burn rate) lớn hơn thời gian hoàn tất chu kỳ tự phục hồi (auto-remediation), hạ sự kiện tự phục hồi thành công xuống mức log/metric thông tin trên dashboard, và chỉ paging người trực khi quá trình tự khắc phục **thất bại** hoặc sự cố kéo dài vượt ngưỡng thời gian cho phép."
+        knowledge: "Theo nguyên tắc actionable alerting, nếu hệ thống đã tự sửa chữa an toàn trong vài giây mà không ảnh hưởng SLO, việc đánh thức con người là hoàn toàn dư thừa và gây mệt mỏi trực ca."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng đã thiết kế quy trình tự khắc phục cho pod không khỏe nhưng không phân biệt trường hợp lặp đi lặp lại; hệ thống tự restart hàng chục lần trong đêm và không tạo cảnh báo về lỗi kéo dài ảnh hưởng người dùng."
+        resolve: "Bổ sung **circuit breaker và giới hạn tần suất (rate/count cap)** cho cơ chế auto-remediation (ví dụ tối đa 3 lần tự restart trong 30 phút), kết hợp cảnh báo `critical` gửi con người khi số lần tự khắc phục vượt ngưỡng hoặc khi SLI dịch vụ vẫn tiếp tục suy giảm bất chấp đã restart."
+        knowledge: "Tự động khắc phục không có bộ đếm vòng lặp sẽ che giấu lỗi hệ thống nghiêm trọng (như memory leak hay lỗi cấu hình) thành chuỗi restart vô tận (restart loop) làm mất ổn định dịch vụ kéo dài mà không gọi kỹ sư can thiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ thanh toán có cảnh báo dữ liệu bất thường xuất hiện rất hiếm nhưng có thể gây thất thoát tiền; đội sản phẩm muốn bảo đảm mức ưu tiên cao mà không làm pager trở thành kênh cho mọi cảnh báo theo số liệu đơn lẻ."
+        resolve: "Áp dụng tiêu chuẩn phân loại nghiêm ngặt: chỉ giữ ngoại lệ paging cho các chỉ báo **mất toàn vẹn tài chính/dữ liệu đã xác minh** (kết hợp kiểm tra chéo hoặc đối soát chắc chắn để tránh báo giả), còn các biến động số liệu đơn lẻ chưa xác minh rủi ro thất thoát đưa về hàng đợi kiểm tra chuyên trách thay vì mở rộng tiêu chuẩn pager đại trà."
+        knowledge: "Các rủi ro ảnh hưởng trực tiếp tới tiền và tính toàn vẹn dữ liệu xứng đáng mức ưu tiên khẩn cấp (pager) dù xác suất thấp, miễn là điều kiện kích hoạt có độ chính xác cao (high precision) để không làm loãng kênh pager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành dùng cùng một ngưỡng, lịch trực và runbook cho sự cố production lẫn hệ thống thử nghiệm; trong đợt bảo trì staging, người trực nhận nhiều cuộc gọi còn lỗi giao dịch production bị lẫn trong danh sách."
+        resolve: "Tách biệt hoàn toàn chính sách routing theo nhãn `environment`: chỉ `environment=prod` mới được phép gửi tới lịch on-call/pager và dùng runbook khẩn cấp; mọi cảnh báo từ `staging`/`dev` định tuyến về kênh chat của nhóm phát triển hoặc ticket không gây gián đoạn ngoài giờ."
+        knowledge: "Môi trường thử nghiệm thường xuyên chịu thay đổi chưa ổn định và không phục vụ người dùng thật; trộn chung luồng paging của staging với production phá hủy kỷ luật cảnh báo và che khuất sự cố thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng có nhiều nhóm trực cùng chung webhook gửi cảnh báo; một thay đổi quyền truy cập làm kênh của nhóm này bị vô hiệu hóa mà các nhóm khác không biết, khiến việc kiểm thử giao nhận theo từng tuyến trở nên cần thiết."
+        resolve: "Tách webhook/credentials theo từng receiver và nhóm phụ trách, giám sát metric lỗi gửi theo từng receiver (`alertmanager_notifications_failed_total{integration=...}`) và thiết lập lịch kiểm thử gửi xác nhận định kỳ cho từng tuyến receiver độc lập."
+        knowledge: "Dùng chung một webhook hoặc không giám sát tỷ lệ lỗi giao nhận theo từng `integration` tạo lỗi âm thầm ở mức từng nhóm nhận dù hệ thống alerting trung tâm vẫn hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức yêu cầu có bằng chứng mọi cảnh báo critical được nhận và có người chịu trách nhiệm; các incident được resolve tự động khi metric phục hồi mà không có bản ghi ai đã điều tra, gây khó khăn khi kiểm toán sau sự cố."
+        resolve: "Kết nối Alertmanager với nền tảng quản lý incident (PagerDuty/Opsgenie/Jira) để lưu vết đầy đủ lịch sử vòng đời (`Triggered`, `Acknowledged by`, `Resolved`, ghi chú điều tra/postmortem link), và yêu cầu đối với các sự cố `critical` đã tự resolve nhanh vẫn phải có xác nhận review cuối ca hoặc biên bản sự cố theo quy định kiểm toán."
+        knowledge: "Alertmanager chỉ lưu trạng thái tạm thời trên RAM/nflog chứ không phải hệ thống lưu trữ hồ sơ kiểm toán (audit trail) về trách nhiệm con người; quản trị sự cố đòi hỏi dấu vết ai đã tiếp nhận và kết luận nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội SRE cập nhật runbook sau mỗi postmortem nhưng rule cảnh báo vẫn trỏ đến tài liệu cũ; một sự cố lặp lại khiến ca trực sau áp dụng phương án xử lý đã được chứng minh là không an toàn."
+        resolve: "Đưa yêu cầu rà soát và cập nhật `runbook_url` / nội dung runbook như một hạng mục hành động bắt buộc (mandatory action item) trong quy trình đóng postmortem, lưu runbook phiên bản hóa trên Git với URL cố định theo `alertname` để mọi cập nhật an toàn đều tự động có hiệu lực ngay với rule hiện hành."
+        knowledge: "Postmortem chỉ thực sự ngăn chặn sự cố lặp lại khi bài học được chuyển hóa vào tài liệu trực tiếp mà người trực mở ra từ cảnh báo; tách rời nơi cập nhật runbook với URL gắn trên rule làm phương án lỗi thời tồn tại mãi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một công ty giữ hàng trăm silence cũ từ nhiều đợt bảo trì nhưng không có chủ sở hữu hay lý do; trong lần kiểm tra vận hành, không ai giải thích được vì sao cảnh báo database trên một cluster không bao giờ hiện ra."
+        resolve: "Thực hiện dọn dẹp ngay toàn bộ silence mồ côi, đồng thời áp đặt chính sách tạo silence bắt buộc có `CreatedBy` (định danh người tạo), `Comment` gắn mã ticket/change request lý giải lý do, thời hạn `endsAt` giới hạn tối đa, và cảnh báo định kỳ khi số lượng silence kéo dài vượt ngưỡng kiểm soát."
+        knowledge: "Silence không có metadata chủ sở hữu, lý do và thời hạn ngắn tích tụ thành 'điểm mù hợp thức hóa' khiến các hệ thống trọng yếu mất khả năng cảnh báo trong thời gian dài mà không ai nhớ nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nền tảng API đặt mục tiêu giảm 60% số lần pager trong quý mà không tăng tỷ lệ sự cố bị khách phát hiện trước; báo cáo hiện chỉ đếm notification, chưa phân biệt alert có hành động được, alert sai và alert bỏ sót."
+        resolve: "Thiết lập quy trình đánh giá chất lượng cảnh báo định kỳ (alert review hàng tuần/tháng): gắn thẻ phân loại sau mỗi ca trực cho mọi page (`Actionable`, `False Positive`, `Noise/Auto-resolved`, `Duplicate`) và đối chiếu với tỷ lệ sự cố do khách hàng/hỗ trợ phát hiện trước (**Customer-Detected Incident Rate / Recall**) để vừa cắt đúng phần nhiễu vừa bảo toàn hoặc cải thiện độ nhạy phát hiện sự cố thật."
+        knowledge: "Tối ưu hệ thống cảnh báo là bài toán cân bằng giữa **Precision** (tỷ lệ alert thật sự cần hành động) và **Recall** (khả năng không bỏ sót sự cố trước khách hàng). Chỉ đếm tổng số pager sẽ khuyến khích tắt bừa cảnh báo và làm tăng sự cố bỏ lọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []

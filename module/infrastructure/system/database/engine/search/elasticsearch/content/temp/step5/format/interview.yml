@@ -1,0 +1,1087 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc nền tảng và cơ chế gần thời gian thực"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá khi nào Elasticsearch phù hợp hơn cơ sở dữ liệu quan hệ cho nhu cầu truy vấn của một ứng dụng như thế nào?"
+        knowledge: "Tiêu chí kiến trúc phân biệt công cụ tìm kiếm phân tán (Elasticsearch) với RDBMS: ưu thế của Elasticsearch nằm ở tìm kiếm toàn văn đa ngôn ngữ có xếp hạng độ liên quan (BM25), lọc mặt nạ (faceted search) trên nhiều thuộc tính tùy chọn, tổng hợp thống kê nhanh trên dữ liệu lớn và mở rộng ngang dễ dàng; ngược lại RDBMS vượt trội ở giao dịch ACID đa bảng, ràng buộc toàn vẹn tham chiếu và nguồn sự thật chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích mối quan hệ giữa document, index, field và shard trong Elasticsearch ra sao?"
+        knowledge: "Phân cấp tổ chức dữ liệu trong Elasticsearch: Document là đơn vị JSON được lập chỉ mục (chứa các cặp field-value); Index là tập hợp logic các document có cùng cấu hình/mapping; ở tầng vật lý mỗi Index được chia thành một hoặc nhiều Primary Shard (mỗi shard thực chất là một Apache Lucene index độc lập chứa các segment bất biến) kèm các Replica Shard để chịu lỗi và mở rộng đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả vai trò của inverted index đối với tìm kiếm toàn văn bằng ví dụ nghiệp vụ nào?"
+        knowledge: "Cấu trúc cốt lõi Inverted Index (Chỉ mục đảo ngược): thay vì quét từng document để tìm từ, Lucene ánh xạ mỗi từ khóa (term đã chuẩn hóa) tới danh sách các Document ID chứa từ đó kèm tần suất và vị trí (posting list), giúp truy vấn tìm kiếm sản phẩm hoặc bài viết đạt tốc độ dưới chục mili-giây trên hàng triệu bản ghi và hỗ trợ khớp cụm từ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt mục tiêu tìm kiếm toàn văn với tra cứu chính xác và phân tích tổng hợp dữ liệu như thế nào?"
+        knowledge: "Ba cấu trúc lưu trữ chuyên biệt của Lucene tương ứng với ba nhu cầu truy vấn: Inverted Index cho tìm kiếm toàn văn (full-text phân tích token) và tra cứu chính xác trên giá trị rời rạc (keyword); BKD Tree cho lọc khoảng số/ngày/địa lý tốc độ cao; và Doc Values (cấu trúc lưu theo cột trên đĩa) cho sắp xếp (sort) và tổng hợp (aggregations)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định nguồn dữ liệu gốc và vai trò của Elasticsearch trong kiến trúc tìm kiếm ra sao?"
+        knowledge: "Nguyên tắc System of Record (SoR) vs Secondary Search Index: Elasticsearch không đảm bảo giao dịch ACID đa document và dễ mất dữ liệu nếu cấu hình sai, do đó thường đóng vai trò chỉ mục tìm kiếm thứ cấp (CQRS read model) đồng bộ từ RDBMS/NoSQL gốc, ngoại trừ dữ liệu log/sự kiện chỉ ghi nối tiếp (append-only) có chính sách lưu giữ rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn diễn giải tính gần thời gian thực của Elasticsearch và hệ quả đối với ứng dụng cần đọc ngay sau khi ghi như thế nào?"
+        knowledge: "Bản chất Near Real-Time (NRT): tài liệu mới ghi vào bộ đệm in-memory buffer chưa thể tìm kiếm được ngay cho đến khi chu kỳ refresh (mặc định 1 giây) tạo ra Lucene segment mới trong filesystem cache; do đó luồng đọc ngay sau khi ghi (read-your-own-writes) bằng search có thể chưa thấy bản ghi mới nếu không đọc theo ID (GET) hoặc chờ refresh có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt thao tác refresh, flush và lưu bền dữ liệu theo những bảo đảm nào?"
+        knowledge: "Ba cơ chế trong vòng đời ghi dữ liệu Lucene/Elasticsearch: Ghi ban đầu vào in-memory buffer và translog (transaction log được fsync để bảo đảm độ bền khi sập node); Refresh chuyển buffer thành Lucene segment mới (giúp tìm kiếm được nhưng vẫn ở OS page cache); Flush đẩy toàn bộ segment xuống đĩa (fsync) và cắt dọn translog cũ để giải phóng dung lượng và rút ngắn thời gian phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Index, Document ID và mô hình hóa quan hệ"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy tắc đặt tên index, alias và data stream để dễ quản trị theo môi trường như thế nào?"
+        knowledge: "Quy ước đặt tên chuẩn (như env-domain-entity-version cho index vật lý, env-domain-entity-read/write cho alias và logs/metrics-dataset-namespace cho data stream): tách biệt tên logic ứng dụng gọi (alias) khỏi tên index vật lý để hỗ trợ reindex không gián đoạn, rollover tự động theo ILM và phân quyền RBAC theo tiền tố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cân nhắc một index chung với nhiều index theo tenant hoặc loại dữ liệu trên những tiêu chí nào?"
+        knowledge: "Đánh đổi giữa Shared Index (kèm trường tenant_id và shard routing) và Index riêng theo tenant/loại: quá nhiều index nhỏ tạo bùng nổ số lượng shard làm cạn JVM heap cluster state; ngược lại gộp chung nhiều thực thể khác hẳn cấu trúc vào một index gây mapping loãng (sparse fields), nhiễu thống kê điểm BM25 (IDF) và khó thiết lập vòng đời lưu trữ riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định mức chi tiết của mỗi document từ yêu cầu truy vấn và cập nhật như thế nào?"
+        knowledge: "Nguyên tắc xác định độ hạt (Document Granularity): mỗi document tương ứng trực tiếp với một đơn vị kết quả cần trả về và xếp hạng trên màn hình tìm kiếm (như Product hay SKU tùy bài toán), cân bằng giữa việc chứa đủ thông tin cần lọc/tìm kiếm với tần suất cập nhật từng phần để tránh phải ghi lại toàn bộ document lớn liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế ID document để tránh ghi trùng khi đồng bộ từ một hệ thống nguồn ra sao?"
+        knowledge: "Sử dụng khóa tự nhiên/định danh tất định từ hệ thống nguồn (deterministic ID) làm _id thay cho ID tự sinh ngẫu nhiên giúp thao tác index lại mang tính idempotent (ghi đè đúng bản ghi khi chạy lại pipeline hoặc nhận sự kiện trùng), dù cần lưu ý hiệu năng kiểm tra tồn tại khi chèn mới (đã giảm nhiều ở Lucene mới) và tránh đặt _id quá dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý quan hệ một-nhiều khi biểu diễn dữ liệu bằng document Elasticsearch như thế nào?"
+        knowledge: "Bốn mẫu mô hình hóa quan hệ trong Elasticsearch (vốn không hỗ trợ JOIN tự do hiệu năng cao): Denormalization (phi chuẩn hóa nhúng thông tin cha vào mỗi document con), Nested Objects (giữ độc lập từng phần tử mảng con trong cùng document), Join field / Parent-Child (hai loại document cùng shard nối khi đọc, tốn bộ nhớ và chậm hơn) và Application-side join."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ưu và nhược điểm của nhúng dữ liệu so với tách document khi dữ liệu thay đổi thường xuyên ra sao?"
+        knowledge: "Đánh đổi giữa nhúng (Denormalization/Nested) và tách (Application join/Parent-Child): nhúng cho tốc độ đọc cực nhanh trong một lần truy vấn không cần join, nhưng cập nhật một thuộc tính của thực thể cha/con đổi nhanh buộc phải reindex lại toàn bộ document chứa nó (đặc biệt tốn kém với mảng nested lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mapping và lựa chọn kiểu dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn quyết định dùng mapping tường minh hay dynamic mapping dựa trên những rủi ro nào?"
+        knowledge: "Rủi ro của Dynamic Mapping mặc định trên production: suy diễn sai kiểu dữ liệu từ bản ghi đầu tiên (như số nguyên thành long, chuỗi ngày thành text, gây lỗi index hoặc sai lệch truy vấn sau này), bùng nổ số lượng field (mapping explosion) làm quá tải cluster state, và sinh dư hai trường text+keyword tốn đĩa và heap; nên dùng mapping tường minh hoặc dynamic: strict/false có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra kiểu dữ liệu được suy diễn tự động trước khi đưa dữ liệu vào production như thế nào?"
+        knowledge: "Quy trình kiểm chứng mapping trước production: chạy thử mẫu dữ liệu đại diện (bao gồm cả giá trị biên, số thập phân, chuỗi định dạng ngày, null và trường động) vào môi trường staging/index thử nghiệm, trích xuất kết quả từ GET /_mapping, tinh chỉnh thành mapping tường minh trong index template rồi khóa dynamic ở mức strict hoặc định tuyến qua dynamic_templates."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế dynamic template để kiểm soát các trường mới xuất hiện ra sao?"
+        knowledge: "Cơ chế dynamic_templates trong mapping: định nghĩa quy tắc khớp theo kiểu JSON (match_mapping_type), mẫu tên trường (match/unmatch/path_match) để tự động áp kiểu chuẩn (ví dụ mọi chuỗi mặc định là keyword thay vì text+keyword, hoặc mọi trường *_at là date), giúp linh hoạt với payload mở rộng mà vẫn kiểm soát dung lượng và tránh mapping explosion."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn kiểu text hay keyword cho một trường dựa trên truy vấn cần hỗ trợ như thế nào?"
+        knowledge: "Khác biệt căn bản giữa text và keyword: kiểu text đi qua analyzer tách thành từng token để phục vụ tìm kiếm toàn văn (match), không hỗ trợ sắp xếp hay aggregation trực tiếp (nếu không bật fielddata tốn heap); kiểu keyword giữ nguyên toàn bộ giá trị chuỗi không phân tích để lọc chính xác (term), sắp xếp và tổng hợp (terms aggregation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng multi-fields để hỗ trợ vừa tìm kiếm toàn văn vừa sắp xếp hoặc tổng hợp trên cùng dữ liệu ra sao?"
+        knowledge: "Tính năng fields (multi-fields) trong mapping cho phép lập chỉ mục cùng một giá trị đầu vào theo nhiều cách khác nhau mà chỉ lưu một lần trong _source: ví dụ trường chính kiểu text để tìm kiếm toàn văn, kèm các sub-field như .keyword cho lọc chính xác/sort/aggregation hoặc .autocomplete dùng analyzer edge n-gram."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn kiểu số nguyên, số thực hoặc scaled_float cho giá và điểm số dựa trên tiêu chí nào?"
+        knowledge: "Chọn kiểu số phù hợp phạm vi và độ chính xác: dùng byte/short/integer/long đúng kích thước dữ liệu để tiết kiệm bộ nhớ BKD tree; tránh float/double cho tiền tệ dễ sai số dấu phẩy động mà ưu tiên scaled_float (lưu nội bộ dạng long nhân với scaling_factor cố định như 100 cho 2 chữ số thập phân, vừa chính xác vừa nén rất tốt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế trường date khi dữ liệu đến từ nhiều nguồn có định dạng và múi giờ khác nhau như thế nào?"
+        knowledge: "Chuẩn hóa thời gian khi lập chỉ mục: khai báo danh sách format tường minh (như strict_date_optional_time||epoch_millis) để tránh suy diễn nhầm sang text, chuẩn hóa toàn bộ mốc thời gian đầu vào về UTC (hoặc kèm offset ISO-8601 để Elasticsearch quy đổi về UTC epoch), và lưu riêng tên múi giờ gốc nếu cần hiển thị hoặc thống kê theo lịch địa phương."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn mô hình hóa trường boolean, IP và các giá trị phân loại để giảm lỗi truy vấn ra sao?"
+        knowledge: "Sử dụng kiểu chuyên dụng thay cho chuỗi chung chung: boolean cho cờ nhị phân (tránh nhầm chuỗi 'true'/'false' hoặc '1'/'0' khi dữ liệu nguồn thiếu đồng nhất), kiểu ip (hỗ trợ cả IPv4/IPv6 và lọc theo dải CIDR như 192.168.0.0/16), và keyword chuẩn hóa chữ hoa/thường cho mã trạng thái/danh mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Dữ liệu lồng nhau, tối ưu lưu trữ và tiến hóa Mapping"
+    questions:
+      - index: 0
+        question: "Bạn chọn kiểu object, nested hoặc flattened khi document chứa mảng đối tượng như thế nào?"
+        knowledge: "So sánh ba kiểu lưu mảng/đối tượng lồng nhau: object mặc định làm phẳng mảng thành các danh sách giá trị độc lập (nhanh, nhẹ nhưng mất liên kết giữa các thuộc tính cùng phần tử); nested lưu mỗi phần tử thành một Lucene document ẩn riêng (giữ đúng tương quan nội phần tử nhưng tốn bộ nhớ và chậm khi cập nhật); flattened gom cả đối tượng vào một trường keyword duy nhất (chống bùng nổ field cho metadata động nhưng chỉ hỗ trợ lọc khớp đơn giản, không range/full-text)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chứng minh nguy cơ ghép nhầm các phần tử trong mảng object khi truy vấn như thế nào?"
+        knowledge: "Cơ chế làm phẳng (flattening) mảng object của Lucene: mảng [{color: 'red', size: 'S'}, {color: 'blue', size: 'L'}] được lưu nội bộ thành {color: ['red', 'blue'], size: ['S', 'L']}. Khi truy vấn tìm 'red' VÀ 'L' trên kiểu object thường, document vẫn khớp sai (cross-object matching) dù không có phần tử nào đồng thời mang cả hai thuộc tính đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế truy vấn nested để bảo đảm các điều kiện cùng thuộc một phần tử mảng ra sao?"
+        knowledge: "Cấu trúc nested query và nested aggregation: khai báo đường dẫn path trỏ tới trường nested và gói toàn bộ điều kiện bool (ví dụ color='blue' AND size='L') bên trong một khối nested duy nhất (tránh tách thành hai nested query riêng lẻ), kết hợp cấu hình inner_hits nếu cần biết phần tử mảng nào đã khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện rủi ro tăng số lượng field quá mức do JSON có cấu trúc động như thế nào?"
+        knowledge: "Hiện tượng Mapping Explosion: khi dữ liệu nguồn có các khóa JSON sinh động (như user ID làm tên key hoặc nhãn tùy biến không giới hạn), cluster state trên toàn cụm phình to gây chậm cập nhật metadata và chạm ngưỡng index.mapping.total_fields.limit (mặc định 1000). Cần tái cấu trúc thành mảng cặp {key, value} dùng nested hoặc dùng kiểu flattened."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý các field có giá trị null, rỗng hoặc vắng mặt để bộ lọc trả đúng kết quả ra sao?"
+        knowledge: "Hành vi của Lucene với giá trị rỗng/null: mảng rỗng [] và giá trị null mặc định không được lập chỉ mục vào inverted index nên truy vấn exists sẽ bỏ qua. Có thể dùng tham số mapping null_value (cho phép thay null bằng giá trị đại diện để lọc được với điều kiện cùng kiểu dữ liệu) hoặc chuẩn hóa cấu trúc nguồn trước khi ingest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn cân nhắc bật hoặc tắt indexing và doc_values cho từng field dựa trên nhu cầu nào?"
+        knowledge: "Tối ưu dung lượng đĩa và tốc độ ghi bằng cách tắt cấu trúc không dùng đến: đặt index: false cho trường chỉ cần lưu để hiển thị (hoặc chỉ dùng để sort/aggregate qua doc_values) nhằm bỏ qua bước xây dựng inverted index; ngược lại đặt doc_values: false cho trường keyword chỉ dùng để lọc mà không bao giờ sort hay aggregation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn lưu _source và các field được lưu riêng khi cần truy xuất hoặc hiển thị kết quả như thế nào?"
+        knowledge: "Vai trò của _source (lưu bản JSON gốc ban đầu: cần thiết cho reindex, update API, highlight và hiển thị tài liệu) so với store: true trên từng field riêng lẻ hoặc _source filtering (_source: includes/excludes) khi document quá lớn. Hiểu rủi ro tắt _source là mất khả năng reindex trực tiếp trong Elasticsearch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng runtime fields khi cần thêm logic truy vấn mà chưa thay đổi dữ liệu đã index ra sao?"
+        knowledge: "Cơ chế Schema-on-Read của Runtime Fields: định nghĩa trường tính toán động (bằng Painless script hoặc trong truy vấn/mapping) để trích xuất, ghép chuỗi hoặc sửa logic trên dữ liệu đã lưu mà không cần reindex ngay, lý tưởng cho thử nghiệm quy tắc mới hoặc sửa nhanh lỗi mapping tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá chi phí truy vấn của runtime fields so với việc tính sẵn giá trị lúc ingest như thế nào?"
+        knowledge: "Đánh đổi tốc độ đọc vs linh hoạt: Runtime fields không được đánh chỉ mục sẵn nên khi lọc (đặc biệt nếu không có bộ lọc thu hẹp trước) phải chạy script trên từng document gây tăng mạnh CPU và độ trễ; sau khi logic ổn định trên tập lớn, nên chuyển sang tính sẵn ở bước ingest (indexed fields) để đạt hiệu năng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức index template và component template để các index mới tuân thủ cùng quy ước ra sao?"
+        knowledge: "Kiến trúc Composable Index Templates: tách các khối cấu hình tái sử dụng (như settings shard/ILM, bộ analyzer chung, các nhóm field chuẩn) thành Component Templates rồi lắp ghép vào Index Template khớp theo index_patterns với thứ tự priority rõ ràng, bảo đảm mọi index mới sinh ra đều đồng nhất chuẩn mực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thay đổi mapping của một field đã có dữ liệu khi kiểu cũ không còn phù hợp bằng cách nào?"
+        knowledge: "Tính bất biến của mapping hiện có trong Lucene: không thể đổi trực tiếp kiểu dữ liệu (như text sang keyword hoặc integer sang float) trên các segment đã ghi. Quy trình chuẩn là tạo index mới với mapping đúng (hoặc thêm multi-field mới và update_by_query nếu chỉ bổ sung), chạy Reindex API và chuyển alias sang index mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lập kế hoạch reindex có khả năng kiểm tra đối chiếu và chuyển đổi alias an toàn ra sao?"
+        knowledge: "Quy trình Zero-Downtime Reindex: tạo index đích mới, bật cơ chế ghi kép (dual-write) hoặc tạm đồng bộ tăng dần theo timestamp/CDC cho dữ liệu phát sinh trong lúc reindex, chạy _reindex (kèm slices và requests_per_second để không quá tải cluster), đối chiếu số lượng document và kiểm thử truy vấn trên index mới rồi tráo alias nguyên tử bằng _aliases."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế quy trình phát hành phiên bản mapping khi nhiều ứng dụng đang sử dụng index như thế nào?"
+        knowledge: "Chiến lược tiến hóa tương thích ngược cho mapping dùng chung: quy tắc chỉ thêm trường mới hoặc thêm sub-field mới (multi-fields) trên alias đọc chung; nếu thay đổi phá vỡ (đổi tên/kiểu field), duy trì song song phiên bản mapping mới trên index/alias v2 để từng client nâng cấp dần trước khi thu hồi bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Analyzer, Tokenization và xử lý văn bản tìm kiếm"
+    questions:
+      - index: 0
+        question: "Bạn giải thích quá trình analyzer biến văn bản đầu vào thành token trong tìm kiếm ra sao?"
+        knowledge: "Chuỗi xử lý Text Analysis Pipeline: văn bản thô đi qua Character Filter (làm sạch/biến đổi ký tự trước khi tách) -> Tokenizer (chia chuỗi thành luồng token và ghi nhận vị trí offset) -> Token Filter (biến đổi, chuẩn hóa, loại bỏ hoặc mở rộng token), tạo ra danh sách term đưa vào Inverted Index và áp dụng tương ứng lên chuỗi truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt character filter, tokenizer và token filter khi thiết kế analyzer như thế nào?"
+        knowledge: "Vai trò từng thành phần trong Custom Analyzer: mỗi analyzer có 0 hoặc nhiều Character Filter (ví dụ html_strip, mapping thay ký tự đặc biệt), đúng 1 Tokenizer (standard, whitespace, keyword, edge_ngram) và 0 hoặc nhiều Token Filter chạy tuần tự (lowercase, asciifolding, stop, synonym)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chọn analyzer cho nội dung tiếng Việt có dấu, không dấu và nhiều cách viết tên riêng ra sao?"
+        knowledge: "Đặc thù tiếng Việt trong tìm kiếm toàn văn: tách từ ghép tiếng Việt (bằng plugin chuyên biệt như Vietnamese analysis hoặc tokenizer chuẩn kết hợp ngữ cảnh), kết hợp giữ cả dạng có dấu lẫn không dấu (qua asciifolding với preserve_original: true hoặc multi-field riêng) để vừa khớp truy vấn không dấu tăng recall vừa ưu tiên điểm cao hơn cho bản khớp đúng dấu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý văn bản đa ngôn ngữ khi mỗi ngôn ngữ cần quy tắc phân tích khác nhau như thế nào?"
+        knowledge: "Các chiến lược thiết kế chỉ mục đa ngôn ngữ: tách riêng index theo từng ngôn ngữ (tối ưu thống kê IDF và analyzer riêng biệt), tách field/sub-field theo ngôn ngữ (như title.vi, title.en) trong cùng document khi một bản ghi có nhiều bản dịch, và kiểm soát độ phức tạp khi truy vấn đa ngôn ngữ đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá ảnh hưởng của lowercase, asciifolding và chuẩn hóa Unicode đến kết quả tìm kiếm ra sao?"
+        knowledge: "Tác động của chuẩn hóa ký tự (Normalization): lowercase giúp tìm kiếm không phân biệt hoa thường; chuẩn hóa Unicode (icu_normalizer NFC/NFKC) xử lý hiện tượng cùng chữ có dấu tiếng Việt nhưng khác mã tổ hợp/dựng sẵn; asciifolding bỏ dấu giúp mở rộng recall nhưng có thể gây nhiễu nghĩa (như 'mơ' và 'mở' trùng nhau) nếu không kết hợp trường giữ nguyên dấu để cộng điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng stemming và stop words trong trường hợp nào để không làm mất ý nghĩa nghiệp vụ?"
+        knowledge: "Đánh đổi của Stemming (rút gọn gốc từ làm tăng recall nhưng dễ gộp nhầm nghĩa chuyên ngành hoặc tên riêng) và Stop Words (loại bỏ từ phổ biến làm giảm dung lượng nhưng có thể phá hủy truy vấn cụm từ chính xác như 'to be or not to be' hay mã/tên ngắn); hiện đại thường hạn chế bỏ stop words cứng nhờ tối ưu BM25 và WAND/cutoff_frequency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng quy tắc đồng nghĩa để tăng recall mà không tạo quá nhiều kết quả sai như thế nào?"
+        knowledge: "Thiết kế bộ từ đồng nghĩa (Synonym Graph Filter): phân biệt đồng nghĩa hai chiều (tương đương hoàn toàn) và đồng nghĩa một chiều (mở rộng từ hẹp/viết tắt sang từ chuẩn, tránh chiều ngược gây nhiễu), dùng synonym_graph hỗ trợ cụm từ nhiều chữ, và tách điểm thưởng để kết quả khớp đúng từ gốc luôn xếp trên từ đồng nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt index-time analyzer với search-time analyzer và lý do cần tách chúng ra sao?"
+        knowledge: "Phân tách analyzer lúc lập chỉ mục và lúc tìm kiếm: mặc định dùng chung để đồng nhất không gian token, nhưng cần tách khi dùng edge n-gram (chỉ mở rộng tiền tố lúc index, lúc search dùng standard để tránh khớp các tiền tố thừa), hoặc mở rộng đồng nghĩa lúc tìm kiếm (search_analyzer) để dễ cập nhật bộ từ đồng nghĩa mà không phải reindex toàn bộ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm thử token sinh ra bằng công cụ analyze trước khi áp dụng analyzer tùy chỉnh như thế nào?"
+        knowledge: "Sử dụng _analyze API để kiểm chứng trực tiếp chuỗi token đầu ra (kèm position, start_offset, end_offset) trên các câu mẫu thực tế, từ ghép, ký tự đặc biệt, viết tắt và so sánh kết quả giữa index analyzer và search analyzer trước khi tạo index template."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế autocomplete bằng edge n-gram, search_as_you_type hoặc completion suggester theo tiêu chí nào?"
+        knowledge: "So sánh ba kỹ thuật gợi ý gõ phím (Autocomplete): Completion Suggester (dùng cấu trúc FST trong RAM, độ trễ cực thấp vài ms nhưng kém linh hoạt ở bộ lọc phức tạp và khớp từ đầu chuỗi); kiểu search_as_you_type (tích hợp sẵn shingle/edge_ngram hỗ trợ khớp cụm từ tiện dụng); và Edge N-gram tùy biến kết hợp bool filter (linh hoạt theo quyền/danh mục sản phẩm nhưng tốn đĩa và bộ nhớ chỉ mục hơn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn cân nhắc n-gram ở thời điểm index so với các truy vấn prefix lúc tìm kiếm ra sao?"
+        knowledge: "Đánh đổi tốc độ đọc vs dung lượng/tốc độ ghi: Edge N-gram sinh trước mọi tiền tố lúc index làm tăng kích thước chỉ mục và thời gian lập chỉ mục nhưng truy vấn đạt tốc độ tra cứu O(1) như term bình thường; trong khi prefix query (hoặc index_prefixes) không phình dữ liệu bằng nhưng phải duyệt danh sách term khớp tiền tố trong từ điển FST lúc tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phòng tránh việc wildcard hoặc regexp query gây tăng độ trễ trên dữ liệu lớn bằng cách nào?"
+        knowledge: "Rủi ro của wildcard/regexp bắt đầu bằng ký tự đại diện (*abc) là buộc Lucene quét toàn bộ từ điển term trên mọi shard gây tốn CPU và heap; phòng tránh bằng cách chặn qua query validation/search.allow_expensive_queries: false, chuyển sang thiết kế analyzer n-gram/reverse token nếu thực sự cần tìm hậu tố, hoặc dùng kiểu trường wildcard chuyên dụng của Elasticsearch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lựa chọn normalizer cho trường keyword cần tìm kiếm không phân biệt hoa thường ra sao?"
+        knowledge: "Cơ chế Normalizer cho kiểu keyword: khác với analyzer vốn tách chuỗi thành nhiều token, normalizer chỉ chạy character filter và token filter (như lowercase, asciifolding) mà không có tokenizer, giữ nguyên toàn chuỗi làm một token duy nhất giúp lọc chính xác (term) và gộp nhóm (terms aggregation) không phân biệt hoa thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế chức năng tìm kiếm tên người hoặc sản phẩm khi lỗi chính tả xuất hiện thường xuyên như thế nào?"
+        knowledge: "Xử lý lỗi chính tả (Typo tolerance): áp dụng tham số fuzziness (AUTO dựa trên độ dài từ theo khoảng cách chỉnh sửa Damerau-Levenshtein tối đa 1-2 ký tự, đặt prefix_length >= 1 để giới hạn bùng nổ nhánh tìm kiếm), kết hợp tìm kiếm chính xác được boost cao hơn nhánh fuzzy hoặc dùng phonetic/suggest fallback khi kết quả chính xác quá ít."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xử lý thay đổi bộ từ đồng nghĩa khi index đã chứa hàng triệu document ra sao?"
+        knowledge: "Thách thức cập nhật đồng nghĩa trên index lớn: nếu đặt synonym trong index analyzer thì bắt buộc phải reindex; nếu đặt ở search_analyzer hoặc dùng Synonyms API (_synonyms) kết hợp synonym_graph, có thể cập nhật bộ từ đồng nghĩa động (reload search analyzers) mà không cần reindex lại hàng triệu document."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Query DSL, Bool Query và truy vấn lọc dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cấu trúc Query DSL để xây dựng yêu cầu tìm kiếm có nhiều điều kiện như thế nào?"
+        knowledge: "Cấu trúc khai báo JSON của Elasticsearch Query DSL: phân biệt rõ giữa Leaf Queries (truy vấn lá đối khớp trực tiếp trên một hoặc vài field như match, term, range) và Compound Queries (truy vấn tổ hợp như bool, dis_max, function_score), cùng hai ngữ cảnh thực thi Query Context (tính điểm liên quan _score) và Filter Context (chỉ kiểm tra đúng/sai và được cache)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt term query và match query theo cách Elasticsearch xử lý dữ liệu tìm kiếm ra sao?"
+        knowledge: "Khác biệt xử lý đầu vào: match query đưa chuỗi tìm kiếm đi qua search analyzer của field (phù hợp trường text); ngược lại term query là term-level query không phân tích chuỗi đầu vào mà tìm khớp chính xác từng byte với token đã lưu trong inverted index (nên dùng cho keyword, số, boolean, date — nếu dùng trên text chữ hoa sẽ trượt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chọn match_phrase, match hay multi_match để hỗ trợ các kiểu tìm kiếm nội dung như thế nào?"
+        knowledge: "Phạm vi sử dụng từng loại full-text query: match cho tìm kiếm từ khóa rời trên một field (hỗ trợ operator AND/OR); match_phrase (kèm slop) khi cần các từ xuất hiện đúng thứ tự và gần nhau trong cụm từ; multi_match khi tìm cùng lúc trên nhiều field với các chế độ kết hợp điểm như best_fields, most_fields hoặc cross_fields."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kết hợp must, should, filter và must_not trong bool query theo mục tiêu truy vấn ra sao?"
+        knowledge: "Ngữ nghĩa bốn mệnh đề trong bool query: must (bắt buộc khớp và tham gia tính _score), filter (bắt buộc khớp nhưng bỏ qua tính điểm và tận dụng filter cache), must_not (bắt buộc không khớp trong filter context) và should (tăng điểm nếu khớp khi có must/filter, hoặc phải thỏa mãn tối thiểu minimum_should_match nếu không có must/filter)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định minimum_should_match cho yêu cầu tìm kiếm nhiều từ với độ linh hoạt khác nhau như thế nào?"
+        knowledge: "Cân bằng Precision và Recall qua minimum_should_match (trong match hoặc bool.should): khi người dùng nhập chuỗi dài 5-6 từ, đặt điều kiện AND (100%) dễ gây 0 kết quả nếu dư một từ nhiễu, còn OR hoàn toàn lại trả nhiều kết quả rác; có thể cấu hình dạng tỷ lệ phần trăm hoặc biểu thức bậc thang (như '3<75%') để linh hoạt theo độ dài truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tách điều kiện lọc không cần tính điểm khỏi điều kiện ảnh hưởng độ liên quan ra sao?"
+        knowledge: "Tối ưu hiệu năng và độ sạch điểm số bằng cách đưa toàn bộ điều kiện nhị phân (trạng thái active, danh mục, khoảng giá, ngày tạo, tenant_id) vào bool.filter hoặc bool.must_not thay vì bool.must; giúp Lucene bỏ qua bước tính BM25 và tận dụng bitset query cache cho các bộ lọc lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế truy vấn có khoảng giá, trạng thái, thời gian và từ khóa mà vẫn giữ hiệu năng như thế nào?"
+        knowledge: "Phối hợp cấu trúc tối ưu theo từng loại điều kiện: các điều kiện lọc chính xác/khoảng (status, price range, created_at range) đặt trong bool.filter để chạy trên BKD tree và inverted index được cache; từ khóa tìm kiếm đặt trong must/should; tránh dùng script filter trong truy vấn nóng và lưu ý độ chính xác làm tròn mốc thời gian (như now/d) để tận dụng query cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý truy vấn theo field lồng nhau với điều kiện lọc nhiều thuộc tính trong một nested document ra sao?"
+        knowledge: "Cách kết hợp nested query trong bool: mọi điều kiện phải cùng đúng trên cùng một phần tử mảng phải nằm chung bên trong một khối nested.query (và chỉ định score_mode phù hợp nếu cần chấm điểm), phân biệt với tình huống đặt nhiều khối nested riêng biệt cho các phần tử mảng khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định khi nào truy vấn exists có thể phản ánh sai ý nghĩa của dữ liệu thiếu hoặc rỗng?"
+        knowledge: "Lưu ý hành vi của exists query: trả về true khi field có ít nhất một giá trị khác null được lập chỉ mục, nhưng trả false cho cả field vắng mặt, giá trị null, mảng rỗng [] lẫn chuỗi rỗng nếu cấu hình bỏ qua; nếu trường từng dùng null_value trong mapping thì exists lại trả true cho giá trị null, dễ gây hiểu nhầm nếu không thống nhất quy ước dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế lọc dữ liệu theo khu vực bằng geo_point và các truy vấn địa lý như thế nào?"
+        knowledge: "Mô hình hóa tọa độ với kiểu geo_point và các truy vấn địa lý: geo_bounding_box (lọc theo khung bản đồ chữ nhật nhanh nhất), geo_distance (tìm trong bán kính từ tâm), geo_polygon, kết hợp sắp xếp theo khoảng cách (_geo_distance) hoặc giảm điểm theo khoảng cách (gauss decay trong function_score)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn sắp xếp theo điểm liên quan, thời gian hay tín hiệu nghiệp vụ trong từng màn hình tìm kiếm ra sao?"
+        knowledge: "Chiến lược sắp xếp theo ngữ cảnh trải nghiệm: màn hình tìm kiếm từ khóa mặc định ưu tiên _score (có thể kết hợp hàm suy giảm theo thời gian hoặc độ phổ biến); màn hình duyệt danh mục/lọc không từ khóa (match_all + filter) sắp xếp theo thời gian mới nhất, giá hoặc doanh số; chú ý chọn tie-breaker ổn định (như _id hoặc _doc) khi các bản ghi đồng điểm/đồng giá trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Relevance Scoring, đánh giá chất lượng và trải nghiệm tìm kiếm"
+    questions:
+      - index: 0
+        question: "Bạn giải thích tác động của BM25 và thống kê tần suất từ tới thứ tự kết quả như thế nào?"
+        knowledge: "Ba thành phần cốt lõi của thuật toán BM25: Term Frequency (TF có độ bão hòa phi tuyến, tránh spam từ khóa làm điểm tăng vô hạn), Inverse Document Frequency (IDF đánh trọng số cao cho từ hiếm xuất hiện ở ít document) và Field-length Norm (ưu tiên field ngắn gọn chứa từ khóa hơn đoạn văn dài lê thê); lưu ý trên index nhỏ hoặc chia nhiều shard, thống kê IDF cục bộ từng shard có thể gây lệch điểm nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá sự khác biệt giữa độ chính xác và độ bao phủ khi điều chỉnh truy vấn tìm kiếm ra sao?"
+        knowledge: "Đánh đổi kinh điển Precision (tỷ lệ kết quả trả về thực sự phù hợp) và Recall (tỷ lệ kết quả phù hợp thực tế tìm được): nới lỏng truy vấn (OR, fuzziness, stemming, synonym) giúp tăng recall nhưng dễ kéo tụt precision; siết chặt truy vấn (AND, match_phrase, lọc chặt) tăng precision nhưng tăng nguy cơ bỏ sót hoặc trả về 0 kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn áp dụng boosting cho field tiêu đề, mô tả và thẻ nội dung dựa trên những quan sát nào?"
+        knowledge: "Kỹ thuật Field Boosting (ví dụ title^3, tags^2, description^1) dựa trên tín hiệu chất lượng ngữ nghĩa của từng trường và hành vi người dùng: tránh chọn hệ số boost cảm tính quá lớn làm át các yếu tố khác, kiểm thử ảnh hưởng lên phân bố điểm BM25 (vốn đã thiên về trường ngắn như title nhờ length normalization)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng function_score hoặc các cách điều chỉnh điểm để kết hợp độ liên quan với độ phổ biến ra sao?"
+        knowledge: "Cơ chế function_score (hoặc rank_feature/script_score): kết hợp điểm văn bản BM25 với tín hiệu nghiệp vụ như lượt bán, đánh giá sao, độ mới (decay functions: gauss/exp/linear) thông qua field_value_factor (nên dùng modifier như log1p để nén độ lệch) và chọn score_mode/boost_mode (multiply/sum) phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn hạn chế một tín hiệu kinh doanh lấn át độ liên quan văn bản bằng cách nào?"
+        knowledge: "Kiểm soát tác động của Business Signals lên Relevance: nén thang đo của biến có phân phối lệch mạnh (dùng hàm log/sqrt thay vì nhân tuyến tính trực tiếp lượt mua), đặt ngưỡng trần max_boost, hoặc áp dụng kỹ thuật Rescoring (top-K rescore) chỉ tinh chỉnh xếp hạng trên nhóm ứng viên có điểm văn bản đủ tốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng explain để tìm hiểu vì sao một document được xếp hạng cao hơn document khác như thế nào?"
+        knowledge: "Công cụ chẩn đoán điểm _explain (hoặc tham số explain: true trong _search, chỉ dùng khi debug vì tốn chi phí): phân rã chi tiết cây công thức tính _score của từng document (giá trị TF, IDF, field norm, boost từng nhánh bool và giá trị function_score) giúp xác định đúng nguyên nhân lệch thứ hạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức bộ truy vấn đánh giá relevance với ví dụ đúng, sai và kỳ vọng xếp hạng ra sao?"
+        knowledge: "Xây dựng Judgment List (Golden Dataset) cho đánh giá chất lượng tìm kiếm: tổng hợp các nhóm truy vấn đại diện (head queries phổ biến, tail queries hiếm, truy vấn có lỗi chính tả, truy vấn lọc), gắn nhãn mức độ liên quan (0-3) từ chuyên gia nghiệp vụ hoặc dữ liệu click/mua hàng thực tế để kiểm thử hồi quy tự động sau mỗi lần chỉnh sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn chọn các thước đo như precision, recall, MRR hoặc NDCG để đánh giá chất lượng tìm kiếm như thế nào?"
+        knowledge: "Chọn metric đánh giá phù hợp mục tiêu sản phẩm: Precision@K / Recall@K khi chỉ quan tâm khớp đúng hay sai trong top K; MRR (Mean Reciprocal Rank) khi người dùng chỉ cần tìm thấy 1 kết quả đúng nhất đứng càng cao càng tốt; và NDCG@K (Normalized Discounted Cumulative Gain) khi kết quả có nhiều mức độ liên quan phân cấp và thứ tự vị trí rất quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích trường hợp kết quả đứng đầu sai dù người dùng nhập chính xác tên sản phẩm ra sao?"
+        knowledge: "Các nguyên nhân phổ biến khiến khớp chính xác tụt hạng: không tách nhánh khớp chính xác (match_phrase hoặc keyword/exact subfield được boost mạnh) khỏi nhánh khớp từ rời; lỗi length norm ưu tiên bản ghi ngắn hơn chứa một phần tên; tín hiệu phổ biến/function_score cộng điểm quá mạnh cho sản phẩm khác; hoặc phân tán IDF giữa các shard nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế chiến lược xử lý truy vấn không trả kết quả và gợi ý mở rộng phạm vi tìm kiếm như thế nào?"
+        knowledge: "Chiến lược Zero-Result Mitigation: áp dụng quy trình fallback nhiều tầng có kiểm soát (nới lỏng minimum_should_match -> bật fuzziness -> bỏ bớt bộ lọc phụ hoặc mở rộng từ đồng nghĩa) kèm thông báo minh bạch cho người dùng, gợi ý chỉnh sửa chính tả và phân tích log các truy vấn 0 kết quả để bổ sung từ đồng nghĩa hoặc cải thiện dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn dùng highlighting để hiển thị đoạn khớp và tránh ảnh hưởng đến hiệu năng truy vấn ra sao?"
+        knowledge: "Cơ chế Highlighting trong Elasticsearch: ưu tiên unified highlighter (tốc độ cao, hỗ trợ tốt đa ngôn ngữ và nhiều loại query) hoặc fvh (fast vector highlighter cho trường văn bản rất dài bằng cách bật term_vector: with_positions_offsets), giới hạn fragment_size và number_of_fragments, đồng thời lưu ý plain highlighter phải chạy lại analyzer lúc đọc trên văn bản dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn chọn suggesters phù hợp với gợi ý sửa chính tả hoặc gợi ý cụm từ như thế nào?"
+        knowledge: "Phân biệt các loại Suggesters: Term Suggester (sửa lỗi chính tả từng từ riêng lẻ), Phrase Suggester (sửa lỗi chính tả có xét ngữ cảnh cụm từ liền kề qua mô hình N-gram language model) và Completion Suggester (gợi ý tự động hoàn thành cụm từ theo tiền tố cực nhanh từ FST trong bộ nhớ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân trang, tối ưu băng thông và phân tích hiệu năng truy vấn"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt các chiến lược phân trang from/size và search_after khi số kết quả lớn ra sao?"
+        knowledge: "Đánh đổi phân trang phân tán: from + size buộc mỗi shard sắp xếp và trả về (from + size) tài liệu cho coordinating node gộp lại, độ phức tạp tăng vọt theo độ sâu (bị chặn bởi index.max_result_window mặc định 10.000); ngược lại search_after dùng giá trị sắp xếp (sort values) của bản ghi cuối trang trước làm con trỏ, giữ độ phức tạp ổn định cho phân trang sâu vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phối hợp point in time với search_after để phân trang ổn định khi dữ liệu được cập nhật liên tục như thế nào?"
+        knowledge: "Vai trò của Point in Time (PIT) kết hợp search_after: PIT tạo một ngữ cảnh đọc nhẹ giữ cố định tập segment tại thời điểm bắt đầu duyệt (tương tự ảnh chụp nhất quán), ngăn hiện tượng trượt trang (trùng hoặc sót document) do quá trình refresh/merge diễn ra giữa các lần chuyển trang khi dùng search_after với tie-breaker duy nhất (như _shard_doc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải quyết việc document đổi thứ tự giữa hai lần lấy trang kết quả bằng cách nào?"
+        knowledge: "Nguyên nhân lệch trang khi dữ liệu biến động hoặc nhiều document đồng điểm _score: buộc phải thêm trường khóa tie-breaker ổn định và duy nhất vào cuối mảng sort (như updated_at + id hoặc _shard_doc khi dùng PIT), và áp dụng PIT để đóng băng tập dữ liệu trong suốt phiên duyệt trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định trường hợp sử dụng scroll hoặc phương án đọc dữ liệu hàng loạt thay vì phân trang giao diện như thế nào?"
+        knowledge: "Phân biệt phân trang giao diện người dùng (UI pagination: dùng from/size cho top trang đầu hoặc PIT + search_after) với xuất dữ liệu hàng loạt/offline export (trước đây dùng Scroll API giữ search context nặng nề; hiện tại khuyến nghị PIT + search_after kết hợp sliced search để song song hóa và chủ động đóng PIT sau khi xong)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn hạn chế số lượng kết quả và trường trả về để giảm băng thông và thời gian phản hồi như thế nào?"
+        knowledge: "Tối ưu payload phản hồi từ Elasticsearch: dùng _source filtering (includes/excludes) hoặc tham số fields để chỉ lấy đúng các cột hiển thị trên UI (tránh kéo văn bản dài hoặc vector embedding nặng), đặt size=0 khi chỉ cần lấy kết quả aggregations, và thiết lập track_total_hits: false (hoặc giới hạn 10.000) để Lucene kích hoạt tối ưu WAND bỏ qua đếm chính xác toàn bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng profiling để xác định phần truy vấn hoặc aggregation chiếm nhiều tài nguyên ra sao?"
+        knowledge: "Sử dụng tham số profile: true trong _search API (chỉ dùng cho chẩn đoán từng truy vấn): phân rã chi phí nano-giây chi tiết theo từng shard, từng thành phần rewrite/collect/advance trong Query DSL và từng bước build_aggregation/collect của Aggregations, giúp tìm chính xác nhánh truy vấn hoặc script gây nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích một truy vấn có điểm số đúng nhưng độ trễ tăng mạnh sau khi dữ liệu lớn lên như thế nào?"
+        knowledge: "Quy trình điều tra suy giảm độ trễ theo quy mô dữ liệu: chạy profile: true để xem phần lớn thời gian nằm ở shard nào và pha nào (query hay fetch hay aggregation), kiểm tra số shard quét có quá nhiều hay quá to, rà soát xem có mất tối ưu block-max WAND do function_score/track_total_hits, lọc regex/nested nặng, hoặc thiếu bộ nhớ filesystem cache dẫn đến đọc đĩa tăng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế bộ lọc và sắp xếp có thể tái sử dụng mà không vô tình thay đổi ngữ nghĩa tìm kiếm ra sao?"
+        knowledge: "Kỹ thuật cấu trúc truy vấn chuẩn hóa ở tầng ứng dụng: tách biệt rõ ràng danh sách điều kiện ngữ nghĩa (query) khỏi mảng điều kiện ràng buộc (filter) sử dụng cấu trúc dữ liệu typed, áp dụng Search Templates (Mustache) hoặc Query Builder kiểm soát chặt chẽ để mọi bộ lọc mặc định (như is_deleted=false, tenant_id) luôn nằm ở bool.filter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Aggregations và phân tích thống kê dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng aggregations để chuyển kết quả tìm kiếm thành số liệu thống kê theo yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "Mô hình thực thi Aggregations trên tập document khớp với truy vấn gốc: kết hợp Query DSL làm bộ lọc đầu vào rồi chạy cây phân tích thống kê trên cấu trúc cột Doc Values của Lucene ngay trong một lượt quét phân tán, trả về đồng thời cả hits lẫn các bảng tổng hợp đa chiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt bucket aggregation, metric aggregation và pipeline aggregation qua các bài toán nào?"
+        knowledge: "Ba họ Aggregation trong Elasticsearch: Bucket (nhóm document thành các xô dựa trên tiêu chí như terms, range, date_histogram — ví dụ nhóm đơn hàng theo danh mục/ngày), Metric (tính toán trị số từ các document trong một bucket như sum, avg, percentiles — ví dụ tổng doanh thu) và Pipeline (tính toán dẫn xuất trên đầu ra của các aggregation khác như đạo hàm, trung bình trượt, tỷ lệ giữa hai bucket)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế terms aggregation khi field có rất nhiều giá trị phân biệt như thế nào?"
+        knowledge: "Thách thức của High-Cardinality Terms Aggregation: tốn nhiều bộ nhớ xây dựng bảng đếm và dễ vượt giới hạn bucket; tối ưu bằng cách thu hẹp phạm vi qua filter trước, đặt kích thước size hợp lý, cân nhắc execution_hint (map vs global_ordinals — ưu tiên map cho tập lọc nhỏ), hoặc chuyển sang composite aggregation nếu cần phân trang duyệt toàn bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện sai số hoặc kết quả thiếu trong terms aggregation phân tán trên nhiều shard ra sao?"
+        knowledge: "Bản chất xấp xỉ của terms aggregation trên nhiều shard: mỗi shard chỉ trả về top shard_size cục bộ để coordinating node gộp lại nên tổng số đếm có thể thiếu phần đóng góp từ shard khác hoặc bỏ sót nhóm nằm ở ranh giới; cần kiểm tra hai chỉ số doc_count_error_upper_bound và sum_other_doc_count trong phản hồi, đồng thời tăng shard_size hoặc dùng composite nếu cần độ chính xác tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chọn composite aggregation khi cần duyệt đầy đủ nhiều nhóm kết quả như thế nào?"
+        knowledge: "Cơ chế phân trang phân tán của Composite Aggregation: dùng thuộc tính sources (kết hợp nhiều chiều như date_histogram và terms) và con trỏ after_key trả về ở mỗi trang để duyệt tuần tự toàn bộ các tổ hợp nhóm mà không bị giới hạn kích thước trang đơn lẻ hay tràn bộ nhớ coordinating node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng date_histogram để thống kê theo ngày, tuần hoặc tháng có xét múi giờ ra sao?"
+        knowledge: "Cấu hình date_histogram chuẩn xác cho báo cáo theo lịch: phân biệt fixed_interval (khoảng cố định như 1h, 1d) với calendar_interval (đơn vị lịch chính xác theo tháng/năm có số ngày khác nhau như 1M, 1y), truyền tham số time_zone (theo múi giờ IANA như Asia/Ho_Chi_Minh) để ranh giới ngày/tháng khớp giờ địa phương và dùng min_doc_count: 0 nếu cần lấp đầy khoảng trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế bộ lọc faceted search khi người dùng liên tục chọn và bỏ chọn các thuộc tính như thế nào?"
+        knowledge: "Phân biệt Query Scope và Post-Filter trong Faceted Search: nếu đặt bộ lọc thuộc tính (ví dụ color=red) vào query chính thì aggregation màu sắc cũng bị lọc mất các lựa chọn màu khác; giải pháp là tách bộ lọc thuộc tính đang chọn vào post_filter (chỉ lọc kết quả hits mà không lọc aggregations) hoặc dùng aggregations kiểu filter/global để giữ đầy đủ số đếm cho mọi lựa chọn còn lại (multi-select faceting)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt cardinality aggregation với việc đếm giá trị phân biệt chính xác trong trường hợp nào?"
+        knowledge: "Thuật toán HyperLogLog++ đằng sau Cardinality Aggregation: ước lượng số lượng phần tử duy nhất (distinct count) chỉ tiêu tốn một lượng bộ nhớ cố định nhỏ bất kể hàng triệu bản ghi phân tán trên nhiều shard (không phải gom toàn bộ giá trị về coordinator), đánh đổi một biên độ sai số nhỏ kiểm soát qua tham số precision_threshold."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá sai số chấp nhận được khi ước lượng số lượng người dùng hoặc sản phẩm duy nhất ra sao?"
+        knowledge: "Cân chỉnh precision_threshold trong cardinality aggregation: ngưỡng càng cao thì độ chính xác càng tiệm cận tuyệt đối (chính xác nếu số lượng duy nhất thực tế nhỏ hơn ngưỡng) nhưng mức tiêu tốn bộ nhớ mỗi bucket tăng tuyến tính (~8 byte * threshold); phân biệt nhu cầu phân tích xu hướng dashboard (chấp nhận sai số 1-2%) với đối soát kế toán/hóa đơn (không dùng ước lượng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng percentiles và histogram để quan sát phân phối thay vì chỉ trung bình như thế nào?"
+        knowledge: "Nhận diện phân phối lệch (skewed distribution) và ngoại lai qua Percentiles (p50, p95, p99 dùng thuật toán TDigest/HDR) và Histogram (chia khoảng giá trị đều nhau): giúp phát hiện đuôi dài độ trễ hoặc nhóm giá bán tập trung mà giá trị trung bình (avg) thường che khuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế một báo cáo kết hợp các nhóm và phép tính dẫn xuất bằng pipeline aggregation ra sao?"
+        knowledge: "Phân biệt Parent Pipeline Aggregations (tính trên bucket con ngay trong bucket cha như tính tổng hợp hoặc dẫn xuất trong bucket) và Sibling Pipeline Aggregations (tính trên toàn bộ chuỗi bucket anh em như avg_bucket, moving_fn, derivative, bucket_script để lọc/chia tỷ lệ chuyển đổi), lưu ý giới hạn phải chỉ định buckets_path chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra sự khác biệt giữa tổng hợp trên document gốc và nested document như thế nào?"
+        knowledge: "Chuyển đổi ngữ cảnh tài liệu khi tổng hợp trường nested: bắt buộc bọc aggregation bằng khối nested (trỏ đúng path) để thống kê đúng từng phần tử con; và dùng reverse_nested khi muốn nhảy ngược từ phạm vi phần tử con lên đếm số lượng hoặc tổng hợp thuộc tính của document cha tương ứng (tránh đếm trùng nhiều biến thể thành nhiều sản phẩm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lựa chọn top_hits hoặc top_metrics để lấy đại diện của một nhóm dựa trên nhu cầu nào?"
+        knowledge: "So sánh hai metric aggregation lấy bản ghi đại diện trong mỗi bucket: top_hits trả về toàn bộ hoặc một phần JSON _source của top N document (linh hoạt hiển thị chi tiết nhưng tốn chi phí pha fetch từ đĩa), còn top_metrics chỉ đọc các trường số/keyword trực tiếp từ Doc Values (nhanh và tiết kiệm bộ nhớ hơn nhiều khi chỉ cần lấy một vài giá trị mới nhất/cao nhất của nhóm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm soát giới hạn bucket, bộ nhớ và thời gian thực thi của aggregation phức tạp ra sao?"
+        knowledge: "Cơ chế bảo vệ cụm trước aggregation lồng sâu: giới hạn tổng số bucket tối đa (search.max_buckets mặc định 65.536), tránh lồng nhiều tầng terms high-cardinality làm nhân số bucket theo cấp số nhân, theo dõi fielddata/request circuit breaker và cài đặt timeout hoặc depth limit ở lớp API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn quyết định khi nào nên tính trước kết quả phân tích hoặc dùng index chuyên biệt cho báo cáo như thế nào?"
+        knowledge: "Chiến lược tối ưu phân tích quy mô lớn: khi aggregation trên dữ liệu thô liên tục quá chậm hoặc tốn tài nguyên, chuyển sang tính toán trước theo lịch bằng Transforms (tạo entity-centric index tóm tắt theo user/sản phẩm) hoặc Rollups (nén số liệu theo khung thời gian cho dữ liệu cũ), hoặc đưa sang kho dữ liệu OLAP chuyên biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Ingest Pipeline và nạp dữ liệu hàng loạt (Bulk Indexing)"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế ingest pipeline để chuẩn hóa và làm sạch document trước khi index như thế nào?"
+        knowledge: "Kiến trúc Ingest Node và Processors tuần tự: đặt ingest pipeline chạy trước bước lập chỉ mục để thực hiện biến đổi dữ liệu (trim, lowercase, date parsing, grok/dissect log, enrich từ index tham chiếu) ngay trong Elasticsearch hoặc gắn làm default_pipeline/final_pipeline của index nhằm đảm bảo mọi nguồn nạp đều tuân thủ một chuẩn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn các bước gán trường, chuyển kiểu, xử lý lỗi và loại bỏ dữ liệu nhạy cảm trong ingest pipeline ra sao?"
+        knowledge: "Lắp ghép các processor đặc thù (set, convert, rename, remove/redact cho PII, script khi logic phức tạp) theo đúng thứ tự phụ thuộc; thiết kế xử lý lỗi trên từng bước (on_failure ở cấp processor hoặc pipeline, ignore_failure cho trường không bắt buộc) và kiểm thử trước qua _ingest/pipeline/_simulate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý document lỗi định dạng khi nạp dữ liệu hàng loạt mà không làm mất khả năng truy vết như thế nào?"
+        knowledge: "Mẫu Dead Letter Index / DLQ trong Ingest Pipeline: cấu hình khối on_failure dùng processor set để ghi lại thông tin lỗi (_ingest.on_failure_message, processor_type, timestamp) rồi chuyển hướng (_index sang một index lỗi riêng như dlq-*) thay vì làm sập cả batch hoặc bỏ qua âm thầm, giúp theo dõi và nạp lại sau khi sửa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế bulk indexing với kích thước batch và số luồng phù hợp theo những tín hiệu nào?"
+        knowledge: "Tinh chỉnh Bulk API theo thông số thực tế thay vì đoán mò: kích thước batch tối ưu thường nằm theo dung lượng MB (thường 5-15 MB mỗi request) hơn là số lượng document cố định; tăng dần số luồng ghi song song trong khi quan sát độ trễ, CPU và chỉ số write thread pool rejections (HTTP 429) để dừng trước điểm bão hòa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tác động của refresh interval và replica lên tốc độ nạp dữ liệu như thế nào?"
+        knowledge: "Tối ưu cho nạp dữ liệu khởi tạo hàng loạt (initial bulk load): tạm tăng index.refresh_interval (như 30s hoặc -1) để giảm tần suất tạo segment nhỏ và giảm tải merge liên tục, và tạm đặt number_of_replicas về 0 (sau đó bật lại để replica sao chép song song dạng segment thay vì chạy lại phân tích từng document), rồi khôi phục giá trị bình thường sau khi nạp xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý một phần thao tác Bulk thành công và một phần thất bại như thế nào?"
+        knowledge: "Cơ chế phản hồi từng mục của Bulk API: HTTP status tổng thể vẫn trả về 200 OK ngay cả khi một số item bên trong thất bại; ứng dụng bắt buộc kiểm tra cờ errors: true và duyệt mảng items để phân loại lỗi tạm thời có thể retry với backoff (429 queue full, lỗi mạng) khỏi lỗi dữ liệu vĩnh viễn (400 mapper_parsing_exception) để đẩy sang DLQ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Đồng bộ dữ liệu, kiểm soát phiên bản và nhất quán với nguồn"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng đồng bộ tăng dần từ cơ sở dữ liệu nguồn sang Elasticsearch bằng cách nào?"
+        knowledge: "Hai mô hình đồng bộ tăng dần (Incremental Sync): Polling theo dấu thời gian/con trỏ cập nhật (dễ triển khai nhưng khó bắt lệnh xóa cứng và tạo tải truy vấn định kỳ lên DB nguồn) so với Event-driven / Change Data Capture (CDC đọc binlog/WAL qua Debezium/Kafka kết hợp Outbox Pattern, phản ứng gần thời gian thực và bắt trọn vẹn cả sự kiện xóa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải quyết sự kiện cập nhật đến sai thứ tự khi hai bản ghi cùng một document được xử lý song song ra sao?"
+        knowledge: "Chống out-of-order updates trong pipeline phân tán: định tuyến các sự kiện của cùng một document ID vào chung một phân vùng hàng đợi (Kafka partition key) để giữ thứ tự, kết hợp dùng version_type=external (hoặc external_gte) với số phiên bản/timestamp đơn điệu tăng từ DB nguồn để Elasticsearch tự từ chối sự kiện cũ đến muộn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn update, upsert hay ghi đè document khi nhận sự kiện thay đổi dữ liệu như thế nào?"
+        knowledge: "Đánh đổi giữa Full Re-index (PUT ghi đè toàn bộ document từ bản ghi đầy đủ), Partial Update (chỉ gửi phần trường thay đổi) và Upsert: Partial Update tiện cho trường đổi nhanh nhưng vẫn buộc Lucene đọc _source cũ, đánh dấu xóa bản cũ và ghi segment mới, đồng thời dễ gây sai lệch dữ liệu nếu bản gốc trong ES chưa tồn tại hoặc sự kiện trước bị sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng cơ chế kiểm soát phiên bản hoặc optimistic concurrency để tránh ghi đè dữ liệu mới bằng cách nào?"
+        knowledge: "Cơ chế Optimistic Concurrency Control của Elasticsearch: sử dụng cặp tham số if_seq_no và if_primary_term cho cập nhật nội bộ theo trạng thái vừa đọc (trả về 409 Conflict nếu có ghi xen ngang), và dùng version + version_type=external khi phiên bản do hệ thống nguồn bên ngoài nắm giữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quy trình kiểm tra độ lệch giữa dữ liệu nguồn và index tìm kiếm ra sao?"
+        knowledge: "Chiến lược đối soát phát hiện trôi dữ liệu (Drift Reconciliation): kiểm tra định kỳ theo lô (batch checksum, so sánh tổng số bản ghi, danh sách ID và trường updated_at theo cửa sổ thời gian giữa DB nguồn và Elasticsearch), tự động phát sự kiện sửa bù (repair sync) cho các bản ghi thiếu hoặc lệch phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định thời điểm và cách xóa document khi nguồn đã xóa hoặc vô hiệu hóa bản ghi như thế nào?"
+        knowledge: "Đồng bộ trạng thái xóa: khi hệ thống nguồn xóa mềm (soft delete), cập nhật trạng thái tương ứng hoặc xóa khỏi index tìm kiếm để tránh trả kết quả không còn hiệu lực; đối với xóa cứng ở nguồn, cần lan truyền lệnh DELETE (hoặc delete_by_query thận trọng nếu xóa theo lô) qua CDC/Outbox thay vì dựa vào polling vốn không thấy dòng đã xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá chi phí cập nhật thường xuyên các document chứa nhiều đối tượng lồng nhau ra sao?"
+        knowledge: "Chi phí ẩn của Nested Update trong Lucene: mỗi phần tử nested là một Lucene document ẩn nằm liền kề trong cùng block; cập nhật dù chỉ một thuộc tính nhỏ của một phần tử nested cũng buộc Lucene đánh dấu xóa và ghi lại toàn bộ document cha lẫn toàn bộ các document con lồng nhau, gây khuếch đại ghi (write amplification) và tăng tải segment merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế ánh xạ dữ liệu sản phẩm có nhiều biến thể, mức giá và tồn kho thay đổi nhanh như thế nào?"
+        knowledge: "Tách biệt tần suất thay đổi trong mô hình hóa tìm kiếm thương mại điện tử: giữ thông tin sản phẩm/biến thể ít đổi (tên, mô tả, thuộc tính) trong Elasticsearch để tìm kiếm và lọc; tránh bắn từng biến động tồn kho/giá từng giây vào document nested lớn bằng cách gom lô cập nhật (debouncing), chuyển biến thể thành document ở mức SKU, hoặc kiểm tra giá/tồn kho tức thời ở dịch vụ nguồn/Redis sau khi tìm ra tập kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định mức độ chấp nhận dữ liệu cũ trong kết quả tìm kiếm khi pipeline đồng bộ bị chậm ra sao?"
+        knowledge: "Quản trị Sync Lag SLA theo từng loại dữ liệu: phân định trường ít nhạy cảm độ trễ (mô tả bài viết chịu trễ vài chục giây) với trường nhạy cảm (sản phẩm hết hàng, ẩn bài vi phạm cần phản ánh nhanh); thiết lập theo dõi độ trễ từ lúc DB commit đến khi ES refresh xong (end-to-end lag) và ưu tiên hàng đợi ưu tiên cao cho các sự kiện khẩn cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Vector Search, Hybrid Search và đánh giá tìm kiếm ngữ nghĩa"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt tìm kiếm từ khóa với tìm kiếm ngữ nghĩa bằng vector theo những trường hợp nào?"
+        knowledge: "So sánh Lexical Search (BM25 trên inverted index) và Semantic/Vector Search (dense_vector embedding): tìm kiếm từ khóa vượt trội khi tra cứu chính xác mã sản phẩm, SKU, tên riêng, từ khóa kỹ thuật cụ thể; tìm kiếm vector hiểu ngữ nghĩa, đồng nghĩa tự nhiên, câu hỏi mô tả dài hoặc tìm kiếm đa phương thức ngay cả khi không trùng từ vựng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định cách tạo embedding cho tiêu đề, mô tả và nội dung dài của document ra sao?"
+        knowledge: "Xử lý giới hạn cửa sổ ngữ cảnh (context length) của mô hình embedding: với nội dung ngắn, ghép tiêu đề + mô tả cốt lõi thành một vector; với tài liệu dài, áp dụng chiến lược phân đoạn (chunking có chồng lấn overlap) rồi lưu từng đoạn kèm metadata cha dưới dạng nested vector hoặc các document đoạn riêng để không mất thông tin ở phần cuối văn bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chọn độ đo tương đồng vector dựa trên mô hình embedding và yêu cầu ứng dụng như thế nào?"
+        knowledge: "Ba độ đo phổ biến của dense_vector: cosine (đo góc giữa hai vector, bỏ qua độ lớn — chuẩn hóa sẵn thành dot_product giúp tính nhanh hơn), dot_product (tích vô hướng, tối ưu tốc độ khi vector đã chuẩn hóa L2 về độ dài đơn vị) và l2_norm (khoảng cách Euclid xét cả độ dài vector); nguyên tắc bắt buộc là dùng đúng độ đo mà mô hình embedding đã được huấn luyện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế mapping vector với số chiều và cách tổ chức metadata phù hợp ra sao?"
+        knowledge: "Cấu hình trường dense_vector: khai báo đúng dims khớp đầu ra mô hình, lựa chọn index: true cùng kiểu chỉ mục HNSW (hoặc lượng tử hóa int8_hnsw / bb_hnsw để giảm mạnh RAM tiêu thụ) và lưu kèm các trường metadata dạng keyword/numeric/date tách biệt ở cùng cấp hoặc nested để lọc kết hợp hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích đánh đổi giữa tìm kiếm vector chính xác và approximate k-nearest neighbors như thế nào?"
+        knowledge: "So sánh Exact kNN (script_score tính khoảng cách lên toàn bộ tập đã lọc — chính xác 100% recall nhưng độ phức tạp O(N) chỉ phù hợp tập nhỏ vài nghìn bản ghi) với Approximate kNN (HNSW graph — độ trễ cực thấp O(log N) trên hàng triệu vector nhờ duyệt đồ thị phân tầng, đánh đổi một phần nhỏ độ chính xác/recall điều chỉnh qua num_candidates)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ảnh hưởng của số lượng vector và cấu trúc chỉ mục gần đúng đến bộ nhớ và độ trễ ra sao?"
+        knowledge: "Chi phí tài nguyên của đồ thị HNSW trong Lucene: mỗi segment duy trì một đồ thị HNSW riêng cần nằm gọn trong bộ nhớ off-heap/filesystem cache để đạt tốc độ cao; số chiều lớn, số vector nhiều và tham số kết nối m / ef_construction cao làm tăng mạnh RAM cần thiết, tốc độ nạp chậm hơn và tăng chi phí merge segment."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kết hợp điều kiện lọc metadata với truy vấn kNN để tránh trả kết quả ngoài phạm vi như thế nào?"
+        knowledge: "Phân biệt Pre-filtering và Post-filtering trong kNN Search: Elasticsearch thực hiện bộ lọc filter tích hợp trong quá trình duyệt đồ thị HNSW (pre/in-flight filtering) thay vì lọc sau khi đã lấy top K; bảo đảm luôn trả đủ K kết quả hợp lệ theo quyền/danh mục/trạng thái dù tỷ lệ lọc hẹp, nhưng nếu bộ lọc quá hẹp cần tăng num_candidates hoặc cân nhắc exact kNN trên tập nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng hybrid search kết hợp truy vấn lexical và vector như thế nào?"
+        knowledge: "Kiến trúc Hybrid Search: chạy song song nhánh truy vấn từ khóa (BM25 qua query/sub_searches) và nhánh tìm kiếm ngữ nghĩa (knn) trên cùng tập dữ liệu và bộ lọc chung, tận dụng thế mạnh khớp chính xác của lexical và khả năng hiểu ý định của vector trong một yêu cầu duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn điều chỉnh trọng số hoặc dùng phương pháp hợp nhất thứ hạng để kết hợp hai nhóm kết quả ra sao?"
+        knowledge: "Vấn đề kết hợp hai thang điểm không tương thích (điểm BM25 không bị chặn trên so với cosine similarity trong [0, 1]): tránh cộng thô trực tiếp mà sử dụng Reciprocal Rank Fusion (RRF — kết hợp dựa trên thứ hạng vị trí 1/(k + rank) không phụ thuộc thang điểm) hoặc chuẩn hóa min-max/linear combination có hiệu chỉnh trọng số trên tập đánh giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế quy trình đánh giá offline cho tìm kiếm ngữ nghĩa bằng bộ câu hỏi thực tế như thế nào?"
+        knowledge: "Đánh giá định lượng hệ thống Vector/Hybrid Search: xây dựng tập câu hỏi thực tế phân loại rõ (câu hỏi ngữ nghĩa, từ khóa chính xác, câu hỏi dài, đa nghĩa) kèm tài liệu đích mong đợi, đo NDCG@K, Recall@K và MRR để so sánh từng phiên bản mô hình embedding, cách chunking và tỷ lệ trộn hybrid trước khi A/B testing trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra tác động của embedding sai ngôn ngữ hoặc sai miền dữ liệu lên chất lượng tìm kiếm ra sao?"
+        knowledge: "Rủi ro suy giảm ngữ nghĩa khi dùng mô hình embedding tổng quát tiếng Anh cho dữ liệu tiếng Việt hoặc thuật ngữ chuyên ngành hẹp (y tế, pháp lý, mã kỹ thuật): nhận diện qua tỷ lệ trượt trên truy vấn miền đặc thù và đánh giá nhu cầu dùng mô hình đa ngôn ngữ phù hợp, fine-tune trên dữ liệu nội bộ hoặc dựa nhiều hơn vào hybrid search."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lên phương án tái tạo embedding và chuyển đổi index khi thay đổi mô hình vector như thế nào?"
+        knowledge: "Tính không tương thích giữa các không gian vector của các phiên bản mô hình embedding khác nhau: bắt buộc phải tính lại vector cho toàn bộ tài liệu khi nâng cấp mô hình hoặc đổi số chiều; thực hiện song song trên index mới (hoặc trường vector mới), kiểm thử chất lượng offline xong mới chuyển alias nguyên tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn cân nhắc chi phí lưu trữ vector, nạp dữ liệu và truy vấn khi tăng số chiều như thế nào?"
+        knowledge: "Độ nhạy tài nguyên theo số chiều vector (dimensions): tăng số chiều từ 384 lên 1536 làm kích thước lưu trữ thô, áp lực RAM off-heap cho HNSW và thời gian tính khoảng cách nhân lên 4 lần; áp dụng giảm chiều (Matryoshka embeddings) hoặc lượng tử hóa (int8_hnsw/bbq) để cắt giảm 4x-32x bộ nhớ mà vẫn giữ phần lớn recall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xử lý trường hợp truy vấn có nhiều từ khóa định danh mà tìm kiếm vector trả về kết quả kém chính xác ra sao?"
+        knowledge: "Nhược điểm của dense vector với định danh chính xác (mã SKU, số hóa đơn, tên model hiếm thường bị mô hình nén ngữ nghĩa làm mờ): giải pháp là định tuyến truy vấn hoặc áp dụng Hybrid Search kết hợp từ khóa BM25/term match có trọng số ưu tiên cao cho trường định danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tổ chức bước reranking cho tập ứng viên nhỏ và đánh giá ảnh hưởng đến độ trễ như thế nào?"
+        knowledge: "Kiến trúc Retrieve-and-Rerank hai giai đoạn: giai đoạn 1 dùng hybrid search/BM25/HNSW lấy nhanh top N ứng viên (ví dụ 50-100 tài liệu); giai đoạn 2 dùng mô hình Cross-Encoder / Learning-to-Rank chấm điểm sâu từng cặp (query, document) để tinh chỉnh top 10, luôn giám sát chặt độ trễ cộng thêm ở pha suy luận mô hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn quyết định khi nào nên ưu tiên lexical search, vector search hoặc hybrid search theo hành vi người dùng ra sao?"
+        knowledge: "Khung quyết định chiến lược tìm kiếm: ưu tiên Lexical khi truy vấn ngắn, chứa mã định danh, từ khóa chính xác và chi phí hạ tầng thấp; ưu tiên Vector cho tìm kiếm tương đồng hình ảnh/văn bản dài hoặc hệ thống hỏi đáp RAG; và chọn Hybrid Search làm mặc định tối ưu cho tìm kiếm thương mại điện tử và tài liệu tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Quản trị Shard, Data Tier và vòng đời Index (ILM)"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn số primary shard ban đầu dựa trên dung lượng, tốc độ tăng dữ liệu và đặc điểm truy vấn như thế nào?"
+        knowledge: "Nguyên tắc định cỡ Primary Shard: nhắm tới kích thước mỗi shard khoảng 10-50 GB (tối đa vài chục GB để dễ di chuyển và phục hồi); số primary shard quyết định mức song song tối đa cho ghi/đọc trên một index và không thể đổi trực tiếp sau khi tạo (trừ split/shrink/reindex), do đó phải tính theo tổng dung lượng dự kiến của chu kỳ lưu giữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vai trò của replica trong tính sẵn sàng và mở rộng đọc như thế nào?"
+        knowledge: "Hai chức năng của Replica Shard: bảo đảm High Availability (tự động thăng cấp thành primary khi node chứa primary sập và ngăn phân bổ trùng node với primary của nó) và mở rộng thông lượng đọc/truy vấn song song trên nhiều bản sao; đổi lại tốn gấp đôi dung lượng đĩa và chi phí CPU lập chỉ mục đồng thời trên bản sao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn diễn giải các trạng thái sức khỏe green, yellow và red của cluster và hành động phù hợp ra sao?"
+        knowledge: "Ngữ nghĩa 3 mức trạng thái Cluster Health: Green (mọi primary và replica đều được phân bổ đủ), Yellow (tất cả primary đều hoạt động bình thường nhưng ít nhất một replica chưa phân bổ — thường xảy ra khi cluster chỉ có 1 node hoặc thiếu dung lượng đĩa/node, vẫn đọc ghi được nhưng mất dự phòng) và Red (ít nhất một primary shard bị mất/chưa phân bổ — dữ liệu không đầy đủ, cần ưu tiên điều tra khôi phục khẩn cấp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra lý do một shard không được phân bổ bằng các thông tin vận hành nào?"
+        knowledge: "Công cụ chẩn đoán sự cố phân bổ shard: gọi GET /_cluster/allocation/explain để xem lý do chi tiết từng node từ chối nhận shard (ví dụ chạm ngưỡng disk watermark low/high/flood_stage, sai quy tắc awareness/tier routing, xung đột phiên bản node, hoặc max_shards_per_node)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tình huống quá nhiều shard nhỏ và tác động đến heap, metadata và hiệu năng ra sao?"
+        knowledge: "Hiện tượng Oversharding (quá nhiều shard kích thước vài MB): mỗi shard đều duy trì cấu trúc bộ nhớ Lucene, file descriptors và bản ghi trạng thái trong cluster state (đồng bộ qua mọi node); hàng chục nghìn shard nhỏ làm cạn JVM heap, kéo dài thời gian khởi động/khôi phục và buộc mỗi truy vấn phải hợp nhất kết quả từ quá nhiều mảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn data tier và chính sách phân bổ shard phù hợp với vòng đời dữ liệu như thế nào?"
+        knowledge: "Kiến trúc Hot-Warm-Cold-Frozen Data Tiers: dữ liệu mới đang ghi mạnh và truy vấn nhiều đặt trên Hot tier (CPU cao, SSD nhanh); dữ liệu cũ hơn chỉ đọc chuyển sang Warm/Cold (ổ đĩa dung lượng lớn hơn, tắt replica hoặc dùng searchable snapshots) để tối ưu chi phí hạ tầng theo tuổi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế rollover cho index sự kiện theo kích thước, số document hoặc thời gian như thế nào?"
+        knowledge: "Cơ chế Rollover cho dữ liệu chuỗi thời gian: đặt ngưỡng kết hợp (ví dụ max_primary_shard_size: 50gb HOẶC max_age: 7d HOẶC max_docs) thay vì chỉ cắt theo ngày cố định; giúp tránh sinh ra hàng loạt shard tí hon vào ngày ít log hoặc shard khổng lồ vào ngày cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức index lifecycle management để dữ liệu cũ chuyển tầng hoặc bị xóa đúng hạn ra sao?"
+        knowledge: "Chính sách ILM (Index Lifecycle Management) tự động hóa các pha Hot -> Warm -> Cold -> Delete: tự động thực hiện rollover khi chạm ngưỡng, shrink/forcemerge giảm số segment trên pha Warm khi không còn ghi, chuyển node sang tầng lưu trữ rẻ hơn và xóa toàn bộ index hết hạn (nhanh và sạch hơn hẳn delete_by_query)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cân nhắc dùng data stream so với index thông thường cho dữ liệu chuỗi thời gian như thế nào?"
+        knowledge: "Ưu thế của Data Stream cho dữ liệu append-only có trường @timestamp: tự động quản lý chuỗi backing indices ẩn bên dưới, tích hợp liền mạch với ILM rollover, ép mặc định ghi vào index mới nhất và hỗ trợ định tuyến truy vấn theo khoảng thời gian để bỏ qua các index cũ ngoài phạm vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra việc ILM bị kẹt và xác định bước xử lý an toàn ra sao?"
+        knowledge: "Chẩn đoán lỗi chính sách vòng đời bằng GET <index>/_ilm/explain: xem pha và bước (action/step) đang bị kẹt kèm thông báo lỗi (ví dụ thiếu node có tier attribute phù hợp, hết dung lượng đĩa khi shrink/forcemerge, hoặc alias chưa trỏ is_write_index); xử lý gốc rễ hạ tầng/cấu hình trước khi gọi _ilm/retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Tối ưu tài nguyên Cluster, hiệu năng và chống quá tải"
+    questions:
+      - index: 0
+        question: "Bạn chọn chiến lược scale up hay scale out khi khối lượng tìm kiếm tăng như thế nào?"
+        knowledge: "Đánh đổi Scale Up vs Scale Out trong Elasticsearch: tăng tài nguyên node (RAM cho filesystem cache, CPU, NVMe IOPS) giúp giảm chi phí phân tán và tăng tốc từng shard nhưng giới hạn JVM heap mỗi node khuyến nghị tối đa ~30-32GB (để giữ compressed oops); Scale Out (thêm data node) giúp mở rộng dung lượng, thông lượng song song và khả năng chịu lỗi nhưng đòi hỏi số lượng shard đủ để dàn đều tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tìm nguyên nhân một node dùng CPU cao dù tổng tải toàn cluster không đổi bằng cách nào?"
+        knowledge: "Điều tra điểm nóng cục bộ trên một node (Node Skew): dùng _nodes/hot_threads để xem stack trace các luồng đang đốt CPU (thường do GC liên tục, script Painless nặng, regex hoặc segment merge), kiểm tra phân bố shard và tốc độ truy vấn theo node (_nodes/stats) để phát hiện hot shard do custom routing lệch hoặc coordinating node gánh toàn bộ truy vấn/aggregation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá tác động của segment merge lên tốc độ ghi, I/O và latency tìm kiếm như thế nào?"
+        knowledge: "Cơ chế nền Segment Merge của Lucene: gộp nhiều segment nhỏ thành segment lớn hơn và loại bỏ vật lý các document đã đánh dấu xóa/cập nhật; giúp đọc nhanh hơn và giải phóng đĩa nhưng tiêu thụ mạnh disk I/O và CPU, có thể làm tăng độ trễ đọc/ghi nếu không giới hạn băng thông merge hoặc cập nhật dữ liệu liên tục tạo quá nhiều tombstone."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát bộ nhớ JVM heap, filesystem cache và circuit breaker để tránh lỗi quá tải ra sao?"
+        knowledge: "Nguyên tắc chia RAM vàng của Elasticsearch: dành khoảng 50% RAM cho JVM Heap (không vượt ngưỡng ~30-32GB để giữ con trỏ nén compressed oops) phục vụ cấu trúc nội bộ/aggregation, và dành 50% còn lại cho OS Filesystem Cache giúp Lucene đọc inverted index/doc values/HNSW nhanh từ RAM; kết hợp theo dõi parent/fielddata/request circuit breakers."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích kết quả slow log và các chỉ số search thread pool để tìm truy vấn gây nghẽn như thế nào?"
+        knowledge: "Cấu hình index.search.slowlog (fetch và query phase ở ngưỡng warn/info riêng từng index) để bắt chính xác Query DSL chậm thực tế trên production; theo dõi hàng đợi và số lượt từ chối của search thread pool (_cat/thread_pool/search) nhằm phát hiện tình trạng quá tải concurrency trước khi người dùng gặp lỗi 429."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện hotspot do routing hoặc phân bố shard không đều bằng cách nào?"
+        knowledge: "Kiểm tra cân bằng tải qua _cat/shards và _nodes/stats/indices: phát hiện trường hợp một vài shard có dung lượng/số docs/search_total vượt trội phần còn lại do lạm dụng custom _routing giá trị phân bố lệch, hoặc cấu hình total_shards_per_node / disk watermark gây dồn shard về ít node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế shard routing cho dữ liệu nhiều tenant và cân nhắc rủi ro khi một tenant tăng trưởng đột biến ra sao?"
+        knowledge: "Mô hình định tuyến theo tenant (?routing=tenant_id): giúp truy vấn của một tenant chỉ chạm 1 shard thay vì quét toàn bộ cluster, tăng thông lượng rõ rệt; nhưng rủi ro lớn là 'noisy neighbor' khi một tenant phình to gấp trăm lần các tenant khác gây lệch dung lượng và CPU trên đúng shard đó — cần tách riêng tenant khổng lồ sang index riêng hoặc phân nhóm theo nhiều routing key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn giới hạn tài nguyên và cơ chế từ chối truy vấn quá nặng khi hệ thống quá tải như thế nào?"
+        knowledge: "Bảo vệ ổn định cụm trước truy vấn độc hại hoặc quá nặng: thiết lập search.default_search_timeout, tắt search.allow_expensive_queries (chặn leading wildcard, script không giới hạn), giới hạn search.max_buckets, kích hoạt Adaptive Replica Selection (chọn shard phản hồi nhanh nhất) và áp dụng rate limit/graceful degradation ở tầng API gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Sao lưu Snapshot, phục hồi thảm họa và nâng cấp Cluster"
+    questions:
+      - index: 0
+        question: "Bạn lập kế hoạch snapshot repository và lịch sao lưu đáp ứng mục tiêu phục hồi như thế nào?"
+        knowledge: "Cơ chế Snapshot & Restore tăng dần (Incremental Snapshots) của Elasticsearch lên kho đối tượng (S3/GCS/Azure/NFS): mỗi lần chụp chỉ đẩy các Lucene segment mới sinh chưa có trong repository giúp tiết kiệm thời gian và chi phí, kết hợp Snapshot Lifecycle Management (SLM) lập lịch chụp và xóa bản cũ theo chính sách RPO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm chứng snapshot và thực hành restore để bảo đảm có thể khôi phục index sau sự cố ra sao?"
+        knowledge: "Diễn tập khôi phục định kỳ: một bản snapshot chỉ đáng tin khi đã được restore thử sang một cluster kiểm thử tách biệt (hoặc đổi tên index bằng rename_pattern/rename_replacement để không đè index đang chạy), kiểm tra trạng thái SUCCESS/PARTIAL, số lượng bản ghi và truy vấn thực tế nhằm đo lường RTO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng phương án khôi phục khi một số shard mất dữ liệu và cluster cần đưa dịch vụ hoạt động trở lại như thế nào?"
+        knowledge: "Quy trình xử lý thảm họa khi trạng thái Red mất cả primary lẫn replica của một shard: ưu tiên kiểm tra khả năng gắn lại ổ đĩa/node cũ để shard tự phục hồi; nếu mất vĩnh viễn, đánh giá phương án restore index từ snapshot gần nhất, reindex bổ sung phần dữ liệu phát sinh sau thời điểm snapshot từ hệ thống nguồn (System of Record), hoặc dùng phương án khẩn cấp chỉ khi chấp nhận mất dữ liệu shard hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lập kế hoạch nâng cấp phiên bản Elasticsearch có kiểm tra tương thích index, client và plugin ra sao?"
+        knowledge: "Quy trình Rolling Upgrade vs Full-Cluster Restart: kiểm tra ma trận tương thích phiên bản index Lucene (index tạo ở bản major cũ quá 1 đời không đọc được ở bản mới), chạy Upgrade Assistant kiểm tra cảnh báo deprecation (loại bỏ mapping type, cài đặt cũ), xác nhận Java client/plugin tương thích và chụp snapshot toàn bộ trước khi nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá rủi ro của việc chạy reindex hoặc thay đổi alias khi cluster đang chịu tải lớn như thế nào?"
+        knowledge: "Tác động tài nguyên của Reindex trên cụm đang tải cao: phát sinh đồng thời đọc quét lớn ở index nguồn và ghi/merge nặng ở index đích dễ làm cạn write thread pool, tăng GC và độ trễ tìm kiếm; cần điều tiết bằng requests_per_second (throttling), chạy ngoài giờ cao điểm và đảm bảo nguyên tử khi chuyển alias (remove + add trong một lệnh _aliases)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Bảo mật, phân quyền (RBAC/DLS/FLS) và bảo vệ dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế xác thực, TLS và phân quyền truy cập Elasticsearch cho các ứng dụng khác nhau như thế nào?"
+        knowledge: "Ba lớp bảo mật chuẩn của Elasticsearch: mã hóa giao thông liên node (transport TLS) và giao thông client (HTTP TLS), xác thực danh tính bằng tài khoản dịch vụ/API Key (tách biệt theo từng ứng dụng thay vì dùng chung tài khoản superuser elastic), và áp dụng Role-Based Access Control (RBAC) theo nguyên tắc đặc quyền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt quyền đọc document, quản lý index và quản trị cluster khi cấp role như thế nào?"
+        knowledge: "Phân tách thẩm quyền trong Elasticsearch RBAC: Cluster Privileges (monitor, manage — chỉ cấp cho công cụ vận hành/admin, không cấp cho ứng dụng nghiệp vụ), Index Privileges cấp quản trị (create_index, delete_index, manage — tách khỏi luồng đọc/ghi thường ngày) và Index Privileges cấp dữ liệu (read, write, create_doc, delete) giới hạn đúng mẫu tên index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn áp dụng cơ chế giới hạn truy cập theo document hoặc field cho dữ liệu nhiều đối tượng sử dụng ra sao?"
+        knowledge: "Kiểm soát truy cập chi tiết bằng Document-Level Security (DLS — dùng Query DSL trong định nghĩa role để lọc tự động những bản ghi người dùng được xem) và Field-Level Security (FLS — chỉ định danh sách field được phép hoặc bị ẩn khỏi phản hồi), đồng thời hiểu chi phí bổ sung ở bước lọc truy vấn và yêu cầu tính năng bảo mật tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý dữ liệu cá nhân cần xóa khỏi index, snapshot và hệ thống nguồn theo chính sách nào?"
+        knowledge: "Tuân thủ quyền được xóa (GDPR / Data Erasure) trên kho dữ liệu phân tán: xóa ở DB nguồn và xóa bản ghi tương ứng trên index (lưu ý xóa trong Lucene ban đầu chỉ là tombstone cho đến khi segment merge/expunge_deletes), đồng thời giải quyết bài toán dữ liệu PII nằm trong các snapshot cũ bất biến (mã hóa bằng khóa riêng theo người dùng để crypto-shredding, tách PII ra khỏi index tìm kiếm hoặc giữ thời hạn lưu snapshot ngắn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn hạn chế việc lộ thông tin qua truy vấn, log và kết quả highlight bằng cách nào?"
+        knowledge: "Ngăn rò rỉ dữ liệu nhạy cảm trên đường tìm kiếm: không đánh chỉ mục hoặc loại bỏ PII khỏi _source bằng ingest pipeline nếu không cần tìm; kết hợp FLS ẩn các trường mật khỏi _source và highlight; tắt/lọc dữ liệu nhạy cảm trong slow log và audit log phía ứng dụng; và kiểm soát chặt truy vấn wildcard/aggregation có thể dùng để dò dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo vệ cụm Elasticsearch trước truy vấn tự do hoặc yêu cầu aggregation quá lớn từ người dùng như thế nào?"
+        knowledge: "Nguyên tắc không bao giờ để client cuối gửi trực tiếp Query DSL thô tới Elasticsearch: dựng lớp tìm kiếm trung gian (Search API/BFF) kiểm duyệt chặt chẽ tham số đầu vào (whitelist các trường được lọc/sort/aggregate, giới hạn size/from/độ dài chuỗi tìm kiếm, áp dụng rate limit) và dùng Search Templates để cố định cấu trúc truy vấn an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Kết nối Java API Client và Spring Data Elasticsearch"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cách kết nối Java API Client và cấu hình endpoint, chứng chỉ cùng thông tin xác thực như thế nào?"
+        knowledge: "Kiến trúc kết nối chuẩn của Elasticsearch Java API Client mới (thay thế RestHighLevelClient đã ngừng hỗ trợ): khởi tạo RestClientTransport với JacksonJsonpMapper trên nền Apache HttpAsyncClient; cấu hình nhiều node endpoint để cân bằng tải/chịu lỗi, nạp SSLContext tin cậy chứng chỉ CA (TLS), dùng API Key hoặc credential qua header an toàn và quản lý vòng đời đóng client sạch sẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý phiên bản Elasticsearch server và Java client để tránh lỗi tương thích như thế nào?"
+        knowledge: "Quản trị tương thích phiên bản: giữ đồng bộ major version giữa Elasticsearch Server và co.elastic.clients:elasticsearch-java (tận dụng cơ chế API versioning compatibility header từ bản 8.x khi server cao hơn minor version), đồng thời lưu ý tương thích với phiên bản Spring Boot / Spring Data Elasticsearch sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức lớp truy cập Elasticsearch trong ứng dụng Java để tách truy vấn tìm kiếm khỏi nghiệp vụ ra sao?"
+        knowledge: "Tổ chức tầng Search Repository / Adapter trong Java: tách biệt các mô hình tiêu chí tìm kiếm miền (SearchCriteria, SearchResult) khỏi chi tiết JSON/DSL của Elasticsearch client, đóng gói các bước build query, chuyển đổi hit/aggregation và xử lý lỗi hạ tầng tại lớp infrastructure để giữ sạch business service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn Spring Data Elasticsearch repositories hoặc client trực tiếp dựa trên độ phức tạp truy vấn như thế nào?"
+        knowledge: "Đánh đổi trong Spring Data Elasticsearch: ElasticsearchRepository phù hợp cho thao tác CRUD và lọc đơn giản theo tên phương thức; ElasticsearchOperations / ElasticsearchTemplate linh hoạt hơn với Criteria/NativeQuery; còn sử dụng trực tiếp Java API Client (ElasticsearchClient) mạnh và rõ ràng nhất cho các bài toán truy vấn phức tạp (hybrid kNN, function_score, pipeline aggregations, PIT) mà không bị giới hạn bởi lớp trừu tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn ánh xạ entity Java với mapping index mà vẫn kiểm soát phiên bản và các trường bổ sung ra sao?"
+        knowledge: "Quản lý ánh xạ đối tượng Java (Jackson / MappingElasticsearchConverter): kiểm soát tên trường (@Field / @JsonProperty), định dạng ngày tháng nhất quán, tắt tự động tạo/sửa mapping index khi ứng dụng khởi động trên production (createIndex = false) để quản trị mapping bằng file template chuẩn hóa, và cấu hình bỏ qua trường lạ (FAIL_ON_UNKNOWN_PROPERTIES = false) để hỗ trợ tiến hóa schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng bool query, sorting và aggregation từ đầu vào người dùng bằng Java như thế nào?"
+        knowledge: "Sử dụng Fluent Builder API bất biến của ElasticsearchClient (Query.of, BoolQuery.Builder, SortOptions, Aggregation): lắp ghép động các nhánh filter/must/should chỉ khi tham số đầu vào hợp lệ, luôn whitelist tên trường được phép sort/aggregate để chống lỗi truy vấn hoặc rò rỉ dữ liệu, và chuẩn hóa trích xuất kết quả từ từng kiểu Aggregate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý timeout, retry và thất bại một phần khi Java client gửi yêu cầu đến cluster ra sao?"
+        knowledge: "Cấu hình độ bền bỉ phía Java client: thiết lập connectTimeout, socketTimeout hợp lý theo SLA truy vấn tìm kiếm (không chờ vô hạn làm nghẽn thread pool), phân biệt lỗi có thể retry (mạng, 502/503/429) với lỗi logic (400), bọc Circuit Breaker để fallback (như truy vấn DB cơ bản hoặc trả danh sách mặc định) khi cluster tìm kiếm sự cố, và kiểm tra shards.failed / timed_out trong SearchResponse."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tích hợp Bulk API trong ứng dụng Java và quản lý backpressure cùng retry như thế nào?"
+        knowledge: "Sử dụng BulkIngester trong Java API Client: cấu hình ngưỡng xả lô theo cả số lượng (bulkActions), dung lượng byte (bulkSize), thời gian chờ (flushInterval) và giới hạn số yêu cầu bay đồng thời (concurrentRequests) để tạo backpressure tự nhiên; triển khai BulkListener kiểm tra từng item lỗi để retry có giới hạn hoặc đẩy sang DLQ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế kiểm thử tích hợp có dữ liệu và mapping thật để kiểm tra độ liên quan truy vấn ra sao?"
+        knowledge: "Chiến lược Integration Testing với Testcontainers (ElasticsearchContainer): khởi chạy đúng phiên bản Elasticsearch thật, nạp sẵn index template/mapping/analyzer thật của dự án, bơm bộ dữ liệu mẫu và thực hiện truy vấn kiểm chứng cả cấu trúc lọc (filter, nested, aggregation) lẫn thứ tự xếp hạng relevance (kiểm tra danh sách ID mong đợi đứng top) sau mỗi lần refresh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thu thập trace và metrics từ ứng dụng Java để phân biệt chậm do client, mạng hay Elasticsearch như thế nào?"
+        knowledge: "Quan sát phân tán (Observability) cho luồng tìm kiếm: gắn Micrometer/OpenTelemetry instrumenting HTTP transport để đo tổng thời gian ở phía Java client và thời gian serialize/deserialize JSON, đối chiếu trực tiếp với trường took (mili-giây thực thi nội bộ trên cluster Elasticsearch) trong phản hồi SearchResponse để cô lập điểm nghẽn ở client, mạng hay shard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Kiểm chứng vận hành, điều tra sự cố và kiến trúc thực tế"
+    questions:
+      - index: 0
+        question: "Bạn kiểm chứng hiệu năng tìm kiếm bằng dữ liệu đại diện và kế hoạch tải trước khi đưa vào production như thế nào?"
+        knowledge: "Quy trình Load Testing & Benchmarking chuẩn (như dùng Elastic Rally hoặc k6/JMeter): nạp lượng dữ liệu và phân bố độ dài/cardinality sát thực tế production (đủ lớn để kiểm tra áp lực filesystem cache), chạy kịch bản pha trộn cả truy vấn tìm kiếm, aggregation lẫn ghi đồng thời, và đánh giá p95/p99 latency cùng mức sử dụng heap/I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích nguyên nhân thời gian tìm kiếm tăng sau khi thêm nhiều bộ lọc và aggregation như thế nào?"
+        knowledge: "Quy trình cô lập nguyên nhân tăng độ trễ truy vấn: dùng Profile API tách riêng thời gian pha query, rewrite, collector và từng aggregation; kiểm tra xem có điều kiện lọc mới nào không nằm trong filter context, có aggregation high-cardinality/nested/pipeline nặng hay mất hiệu quả query cache do tham số thời gian không làm tròn, và kiểm tra mức tăng áp lực heap/GC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đưa ra lộ trình điều tra khi một truy vấn có kết quả khác nhau giữa môi trường thử nghiệm và production ra sao?"
+        knowledge: "Checklist đối chiếu lệch kết quả giữa Staging và Production: so sánh mapping và custom analyzer đang áp dụng (GET /_mapping, /_settings), kiểm tra phiên bản từ điển đồng nghĩa/plugin, kiểm chứng trạng thái dữ liệu thực tế và số lượng primary shard (lệch thống kê IDF trên tập nhỏ với nhiều shard), chạy _analyze trên cùng đầu vào và dùng _explain so sánh công thức tính điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế tìm kiếm thương mại điện tử có bộ lọc biến thể, sắp xếp giá và xếp hạng sản phẩm như thế nào?"
+        knowledge: "Kiến trúc tìm kiếm E-commerce điển hình: mô hình hóa sản phẩm kèm mảng biến thể (nested hoặc tách ở mức SKU tùy nhu cầu lọc thuộc tính kết hợp màu+size+tồn kho), multi-fields (text tiếng Việt + keyword + autocomplete), faceted search giữ lựa chọn thuộc tính qua post_filter, hybrid/boosting kết hợp điểm văn bản BM25 với tín hiệu bán chạy và cơ chế kiểm tra tồn kho/giá cuối cùng từ nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế tìm kiếm tài liệu nội bộ có phân quyền truy cập, đồng nghĩa và gợi ý truy vấn như thế nào?"
+        knowledge: "Thiết kế Enterprise Document Search: đồng bộ metadata phân quyền (ACL/group IDs) vào từng document để luôn ép lọc quyền xem trong bool.filter (hoặc DLS), tách đoạn văn bản dài thành các chunk khi kết hợp vector search để trích đúng đoạn khớp kèm highlighting, quản trị bộ từ đồng nghĩa chuyên ngành qua Synonyms API và hỗ trợ gợi ý cụm từ/sửa lỗi chính tả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn triển khai tìm kiếm nhật ký sự kiện theo thời gian với chính sách lưu trữ và giới hạn chi phí như thế nào?"
+        knowledge: "Kiến trúc Log/Event Analytics tối ưu chi phí: dùng Data Stream kết hợp ILM tự động rollover theo kích thước shard chuẩn (30-50GB) và tuổi dữ liệu; tắt index/doc_values hoặc dùng wildcard/flattened cho trường không lọc/tổng hợp; di chuyển dữ liệu cũ từ Hot SSD sang Warm/Cold/Frozen (searchable snapshots) và tự động xóa khi hết hạn lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chọn tiêu chí nào để chứng minh một hệ thống Elasticsearch vừa trả kết quả liên quan vừa đạt yêu cầu vận hành và bảo mật?"
+        knowledge: "Bộ tiêu chí nghiệm thu toàn diện cho hệ thống tìm kiếm: Chất lượng tìm kiếm (NDCG/Precision/Recall đạt ngưỡng trên bộ golden queries, tỷ lệ 0-result thấp), Hiệu năng & Độ tin cậy (p95/p99 latency dưới tải thực, zero-downtime reindex/upgrade, diễn tập snapshot restore thành công, cảnh báo shard/heap/lag đầy đủ) và Bảo mật (TLS, RBAC tối thiểu, chặn DSL thô từ người dùng cuối và chính sách xử lý PII)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

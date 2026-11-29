@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiểm kê Tài sản và Thu thập Log Tập trung"
+    questions:
+      - index: 0
+        question: "Thông tin nào giúp asset inventory hỗ trợ ưu tiên điều tra sự cố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Owner, criticality, vị trí, exposure và phụ thuộc của tài sản."
+            explanation: "Đúng vì biết chủ sở hữu để phối hợp nhanh, mức trọng yếu và dữ liệu nhạy cảm để ưu tiên, mức phơi lộ mạng để đánh giá rủi ro và phụ thuộc dịch vụ để khoanh vùng bán kính ảnh hưởng."
+          - id: "B"
+            answer: "Chỉ hostname và địa chỉ IP hiện tại của từng máy trong mạng."
+            explanation: "Sai vì chỉ có hostname và IP không cho biết tài sản đó chạy dịch vụ gì, quan trọng mức nào hay ai chịu trách nhiệm."
+          - id: "C"
+            answer: "Số lượng tiến trình đang chạy và phiên bản trình duyệt người dùng."
+            explanation: "Sai vì thông tin trạng thái tức thời của tiến trình hay trình duyệt không phản ánh giá trị kinh doanh, mức độ tiếp xúc mạng hay chủ sở hữu tài sản."
+          - id: "D"
+            answer: "Tên nhóm hỗ trợ cùng ngày mua thiết bị và thời hạn bảo hành."
+            explanation: "Sai vì thông tin bảo hành phục vụ quản lý tài sản kế toán/CNTT, không hỗ trợ đánh giá mức độ ưu tiên bảo mật khi xảy ra sự cố."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi hợp nhất nhiều nguồn asset inventory, cách nào giảm tài sản trùng hoặc đã lỗi thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp mọi bản ghi cùng subnet rồi giữ bản ghi được cập nhật gần nhất."
+            explanation: "Sai vì một subnet chứa hàng chục đến hàng trăm thiết bị khác nhau; gộp theo subnet sẽ làm mất dữ liệu các thiết bị riêng biệt."
+          - id: "B"
+            answer: "Xóa bản ghi không được EDR nhìn thấy trong lần quét gần nhất."
+            explanation: "Sai vì thiết bị mạng, appliance hoặc máy chủ tắt tạm thời/chưa cài EDR vẫn tồn tại và có thể lộ dịch vụ nếu xóa nhầm khỏi kho tài sản."
+          - id: "C"
+            answer: "Hợp nhất theo ID chuẩn, nguồn tin cậy và vòng đời tài sản."
+            explanation: "Đúng vì đối chiếu theo định danh bất biến (như cloud resource ID, serial/UUID), xếp hạng nguồn chuẩn (source of truth) theo từng trường dữ liệu và gắn trạng thái vòng đời (active/decommissioned) giúp khử trùng lặp chính xác."
+          - id: "D"
+            answer: "Ưu tiên nguồn có nhiều trường nhất mà không kiểm tra độ tin cậy."
+            explanation: "Sai vì một nguồn có nhiều trường nhưng cập nhật chậm hoặc lỗi thời sẽ ghi đè dữ liệu chính xác từ hệ thống cloud/EDR thời gian thực."
+        correctAnswerId: "C"
+      - index: 2
+        question: "EDR phát hiện một máy chủ lạ trong mạng nhưng CMDB không có bản ghi; SOC nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua vì CMDB không ghi nhận nên thiết bị không thuộc quản lý."
+            explanation: "Sai vì thiết bị chưa có trong CMDB (shadow IT hoặc thiết bị kẻ tấn công dựng lên) chính là điểm mù nguy hiểm cần điều tra ngay."
+          - id: "B"
+            answer: "Xóa cảnh báo để tránh tạo incident từ tài sản chưa đăng ký."
+            explanation: "Sai vì xóa cảnh báo che giấu dấu hiệu xâm nhập hoặc tài sản ngoài tầm kiểm soát."
+          - id: "C"
+            answer: "Xác minh nguồn phát hiện, chủ sở hữu và cô lập theo mức rủi ro."
+            explanation: "Đúng vì cần kiểm tra xem máy chủ thuộc đội nào hay là thiết bị trái phép, rà soát hoạt động bất thường trên EDR/network log, cô lập nếu có dấu hiệu rủi ro rồi cập nhật quy trình CMDB."
+          - id: "D"
+            answer: "Tắt EDR trên máy để kiểm tra xem thiết bị có tiếp tục hoạt động."
+            explanation: "Sai vì tắt EDR làm mất hoàn toàn telemetry và khả năng ứng phó trên thiết bị đang nghi ngờ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Thiết kế log collection cho máy chủ ở mạng chập chờn cần ưu tiên cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buffer có giới hạn, retry backoff và chuyển tiếp an toàn."
+            explanation: "Đúng vì hàng đợi cục bộ có giới hạn dung lượng (disk/memory queue với chính sách quay vòng rõ ràng) giúp không mất log khi mạng rớt, `retry backoff` tránh làm nghẽn khi mạng phục hồi và TLS/auth bảo vệ đường truyền."
+          - id: "B"
+            answer: "Gửi UDP không lưu đệm để tránh log tồn đọng khi mất kết nối."
+            explanation: "Sai vì UDP là giao thức không đảm bảo giao nhận (fire-and-forget); toàn bộ log trong lúc mất mạng hoặc nghẽn sẽ bị rơi vĩnh viễn."
+          - id: "C"
+            answer: "Tăng vô hạn hàng đợi trên endpoint và bỏ qua cảnh báo dung lượng."
+            explanation: "Sai vì hàng đợi không giới hạn khi mất kết nối kéo dài sẽ làm đầy đĩa hoặc tràn RAM, gây sập dịch vụ trên máy chủ nguồn."
+          - id: "D"
+            answer: "Giữ log tại máy đến cuối tháng rồi chuyển thủ công về SIEM."
+            explanation: "Sai vì giữ log cả tháng trên máy làm SOC mù hoàn toàn trước sự cố theo thời gian thực và tăng nguy cơ kẻ tấn công xóa log cục bộ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao log bảo mật nên được chuyển tới kho tập trung có quyền ghi hạn chế và chống sửa đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm nguy cơ sửa hoặc xóa dấu vết và hỗ trợ điều tra tập trung."
+            explanation: "Đúng vì khi máy chủ nguồn bị chiếm quyền, kẻ tấn công không thể sửa hay xóa các bản ghi đã đẩy ra kho tập trung dạng append-only/WORM, đồng thời SOC dễ dàng tương quan sự kiện đa nguồn."
+          - id: "B"
+            answer: "Cho phép mọi analyst sửa log để bổ sung ngữ cảnh ngay khi triage."
+            explanation: "Sai vì nhật ký gốc (raw log) phải bất biến để giữ tính toàn vẹn bằng chứng; ghi chú điều tra phải lưu riêng ở hệ thống case management."
+          - id: "C"
+            answer: "Lưu duy nhất trên endpoint để tránh phụ thuộc hệ thống trung tâm."
+            explanation: "Sai vì lưu cục bộ khiến log dễ bị xóa khi endpoint bị xâm nhập hoặc hỏng đĩa và không thể tương quan chéo."
+          - id: "D"
+            answer: "Chỉ mã hóa log khi truyền, không cần kiểm soát quyền ghi dữ liệu."
+            explanation: "Sai vì nếu thiếu kiểm soát truy cập và cơ chế chống sửa đổi ở kho lưu trữ, người dùng đặc quyền hoặc quy trình bị chiếm quyền vẫn sửa xóa được log đã lưu."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Timestamp giữa endpoint, firewall và SIEM lệch nhau gây khó điều tra; kiểm soát nền tảng nào cần được chuẩn hóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi mọi timestamp sang giờ địa phương của analyst trực ca."
+            explanation: "Sai vì dùng giờ địa phương (nhất là khi có nhiều múi giờ hoặc quy ước giờ mùa hè DST) dễ gây nhầm lẫn thứ tự sự kiện."
+          - id: "B"
+            answer: "Dùng thời điểm SIEM nhận log thay cho thời điểm sự kiện xảy ra."
+            explanation: "Sai vì độ trễ mạng, buffer hoặc batch ingestion làm thời điểm SIEM nhận log khác với thời điểm sự kiện thực sự xảy ra trên hệ thống nguồn."
+          - id: "C"
+            answer: "Đồng bộ NTP, dùng UTC nhất quán và giám sát clock drift."
+            explanation: "Đúng vì đồng bộ đồng hồ bằng NTP/chrony tin cậy trên toàn hạ tầng, chuẩn hóa lưu trữ múi giờ UTC (ISO-8601) và cảnh báo độ lệch đồng hồ giúp dựng timeline điều tra chính xác."
+          - id: "D"
+            answer: "Tăng độ dài timestamp để bù cho sai lệch giữa các máy chủ."
+            explanation: "Sai vì độ phân giải mili-giây hay nano-giây không sửa được việc đồng hồ giữa các máy chủ bị lệch pha nhau."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "SIEM, Detection Engineering và Phân loại Cảnh báo"
+    questions:
+      - index: 0
+        question: "Chuẩn hóa log từ nhiều nhà cung cấp giúp detection engineering đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay mọi field khác nhau bằng một chuỗi message nguyên bản duy nhất."
+            explanation: "Sai vì gộp hết thành một chuỗi tự do làm mất cấu trúc trường dữ liệu, khiến rule tương quan chạy chậm và dễ khớp nhầm."
+          - id: "B"
+            answer: "Chuyển toàn bộ log sang cùng định dạng văn bản nhưng giữ tên field riêng."
+            explanation: "Sai vì nếu giữ tên field khác nhau (ví dụ `src_ip`, `sourceAddress`, `client_ip`), detection rule vẫn phải viết lại logic cho từng nhà cung cấp."
+          - id: "C"
+            answer: "Loại bỏ field ít xuất hiện để giảm kích thước mà không xem xét use case."
+            explanation: "Sai vì cắt bỏ trường dữ liệu tùy tiện có thể làm mất thông tin quan trọng như command line, user agent hoặc mã lỗi chi tiết phục vụ điều tra."
+          - id: "D"
+            answer: "Ánh xạ sự kiện về schema chung để truy vấn và tương quan nhất quán."
+            explanation: "Đúng vì chuẩn hóa về mô hình chung (như ECS, OCSF hoặc CIM) giúp viết một rule phát hiện/truy vấn thống nhất trên log từ nhiều hãng firewall, IdP và cloud khác nhau."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một SIEM correlation rule nên kết hợp sự kiện theo nguyên tắc nào để phát hiện hành vi đáng ngờ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp mọi event trong cùng subnet thành một incident duy nhất mỗi ngày."
+            explanation: "Sai vì gộp thô theo cả subnet và cả ngày sẽ trộn lẫn hoạt động của nhiều máy chủ khác nhau, che khuất chuỗi tấn công thực sự."
+          - id: "B"
+            answer: "Kích hoạt alert khi một event riêng lẻ xuất hiện bất kể ngữ cảnh."
+            explanation: "Sai vì phát hiện đơn lẻ không có ngữ cảnh dễ bùng nổ cảnh báo giả và không liên kết được các bước leo thang theo chuỗi."
+          - id: "C"
+            answer: "So khớp chuỗi log nguyên văn mà không chuẩn hóa danh tính hoặc thời gian."
+            explanation: "Sai vì nếu không chuẩn hóa danh tính thực thể và căn chỉnh thời gian, SIEM không thể nối các sự kiện từ nhiều nguồn (ví dụ IdP -> VPN -> Endpoint)."
+          - id: "D"
+            answer: "Liên kết event theo thực thể, thời gian, ngữ cảnh và chuỗi hành vi."
+            explanation: "Đúng vì correlation hiệu quả dựa trên khóa thực thể chung (user, host, session, IP), cửa sổ thời gian hợp lý, ngữ cảnh bình thường và trình tự hành vi bất thường."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi xây correlation cho chuỗi đăng nhập thất bại rồi thành công, yếu tố nào giúp giảm cảnh báo sai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết hợp cùng principal, nguồn, thiết bị, cửa sổ thời gian và kết quả."
+            explanation: "Đúng vì gộp điều kiện cùng tài khoản đích (`principal`), đối chiếu nguồn IP/ASN/thiết bị, cửa sổ thời gian ngắn hợp lý và kết quả thành công sau chuỗi thất bại (hoặc khác biệt thiết bị/vị trí bất thường) giúp lọc nhiễu người dùng gõ nhầm mật khẩu."
+          - id: "B"
+            answer: "Chỉ đếm tổng số lần đăng nhập thất bại của toàn bộ tổ chức."
+            explanation: "Sai vì đếm tổng toàn tổ chức không liên kết được với tài khoản vừa đăng nhập thành công sau đó."
+          - id: "C"
+            answer: "Gộp mọi lần đăng nhập từ cùng quốc gia thành một chuỗi tấn công."
+            explanation: "Sai vì hàng nghìn nhân viên hợp pháp trong cùng quốc gia tạo ra vô số chuỗi thất bại rồi thành công ngẫu nhiên không liên quan nhau."
+          - id: "D"
+            answer: "Bỏ qua đăng nhập thành công vì sự kiện này thường là hoạt động bình thường."
+            explanation: "Sai vì chính sự kiện thành công sau nhiều lần thất bại mới phân biệt nỗ lực dò mật khẩu bị chặn với trường hợp kẻ tấn công đã vào được hệ thống."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Đánh giá severity của alert nên dựa trên tập yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng event tương tự trong một phút mà không xét tài sản đích."
+            explanation: "Sai vì một lượt quét ồn ào trên máy thử nghiệm ít rủi ro hơn nhiều so với một truy cập trái phép đơn lẻ vào hệ thống thanh toán/domain controller."
+          - id: "B"
+            answer: "Mức độ nghiêm trọng mặc định của signature do nhà cung cấp đặt."
+            explanation: "Sai vì mức mặc định của nhà cung cấp không biết tầm quan trọng của tài sản hay các biện pháp kiểm soát bù trong tổ chức bạn."
+          - id: "C"
+            answer: "Thứ tự alert xuất hiện trên dashboard và số analyst đang trực."
+            explanation: "Sai vì năng lực ca trực hay thứ tự hiển thị không liên quan tới mức độ nghiêm trọng thực tế của mối đe dọa."
+          - id: "D"
+            answer: "Impact, độ tin cậy, phạm vi, exploitability và ngữ cảnh tài sản."
+            explanation: "Đúng vì kết hợp độ chính xác tín hiệu phát hiện (confidence), mức độ ảnh hưởng nếu bị xâm nhập, phạm vi lan rộng, khả năng khai thác và độ trọng yếu của tài sản giúp analyst ưu tiên đúng sự cố nguy hiểm nhất."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Analyst nhận cảnh báo malware mức cao nhưng endpoint đã bị cách ly tự động; bước triage đầu tiên nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh phạm vi, bằng chứng, hành động tự động và trạng thái endpoint."
+            explanation: "Đúng vì cần kiểm tra xem máy đã thực sự cô lập mạng thành công chưa, tiến trình độc hại đã bị chặn triệt để chưa, bằng chứng thực thi là gì và có dấu hiệu lan sang máy/tài khoản khác trước thời điểm cách ly không."
+          - id: "B"
+            answer: "Đóng alert ngay vì EDR đã cách ly nên không còn nguy cơ tồn tại."
+            explanation: "Sai vì kẻ tấn công có thể đã đánh cắp credential hoặc di chuyển ngang sang máy khác trước khi lệnh cách ly có hiệu lực."
+          - id: "C"
+            answer: "Khởi động lại máy để xóa tiến trình đáng ngờ trước khi thu thập dữ liệu."
+            explanation: "Sai vì khởi động lại ngay sẽ làm mất dữ liệu volatile trong RAM (tiến trình, kết nối, key) rất quan trọng cho điều tra."
+          - id: "D"
+            answer: "Nâng severity lên mức cao nhất mà không kiểm tra tài sản hoặc tác động."
+            explanation: "Sai vì thay đổi severity cảm tính trước khi xác minh bằng chứng và ngữ cảnh tài sản sẽ làm sai lệch quy trình điều phối."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Quy tắc phát hiện tạo nhiều false positive do hoạt động quản trị hợp lệ; cách tinh chỉnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt rule trên toàn bộ môi trường để giảm số lượng alert ngay lập tức."
+            explanation: "Sai vì tắt hoàn toàn rule sẽ tạo điểm mù phát hiện cho toàn tổ chức."
+          - id: "B"
+            answer: "Loại mọi event từ tài khoản quản trị khỏi nguồn telemetry của SIEM."
+            explanation: "Sai vì tài khoản quản trị là mục tiêu giá trị nhất của kẻ tấn công; bỏ thu thập log quản trị khiến không thể điều tra leo thang đặc quyền."
+          - id: "C"
+            answer: "Dùng suppression hẹp theo ngữ cảnh đã xác minh và theo dõi độ bao phủ."
+            explanation: "Đúng vì cần ngoại trừ chính xác điều kiện hợp lệ (kết hợp cụ thể actor + host nguồn + tiến trình/lệnh đã xác minh + thay đổi được duyệt) thay vì ngoại trừ rộng theo tên tài khoản, và định kỳ rà soát để tránh bị lợi dụng."
+          - id: "D"
+            answer: "Tăng threshold đến khi alert biến mất mà không kiểm tra hành vi bị bỏ sót."
+            explanation: "Sai vì nâng ngưỡng bừa bãi làm rule bỏ qua các cuộc tấn công tốc độ chậm hoặc tần suất thấp (low-and-slow)."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Trước khi đưa detection rule mới vào production, nhóm nên kiểm chứng bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ incident thật xảy ra rồi mới xác nhận rule có phát hiện được hay không."
+            explanation: "Sai vì rule có thể sai logic trường dữ liệu hoặc quá ồn gây sập SIEM khi đưa thẳng lên production mà chưa kiểm thử."
+          - id: "B"
+            answer: "Chạy rule trên một mẫu log nhỏ chỉ chứa sự kiện bình thường."
+            explanation: "Sai vì chỉ chạy trên dữ liệu bình thường chỉ đo được phần nhiễu (false positive) chứ không chứng minh được rule có bắt trúng hành vi tấn công (true positive) hay không."
+          - id: "C"
+            answer: "Đánh dấu rule đã đạt vì cú pháp truy vấn được SIEM chấp nhận."
+            explanation: "Sai vì truy vấn hợp lệ về cú pháp vẫn có thể sai tên trường chuẩn hóa, sai điều kiện logic hoặc gây tốn tài nguyên quá mức."
+          - id: "D"
+            answer: "Replay dữ liệu, kiểm thử logic và đo false positive/negative."
+            explanation: "Đúng vì cần kiểm thử bằng dữ liệu lịch sử (historical replay), mô phỏng kỹ thuật tấn công (atomic/purple team test) để kiểm tra cả tỷ lệ dương tính giả (FP) lẫn âm tính giả (FN) và hiệu năng truy vấn."
+        correctAnswerId: "D"
+      - index: 7
+        question: "MITRE ATT&CK mapping hỗ trợ SOC ra sao và giới hạn nào cần nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế hoàn toàn phân tích rủi ro bằng danh sách kỹ thuật ATT&CK."
+            explanation: "Sai vì ATT&CK là khung tri thức hành vi đối thủ, không thay thế phân tích tác động kinh doanh, tài sản trọng yếu và bối cảnh đe dọa riêng của tổ chức."
+          - id: "B"
+            answer: "Xác nhận mọi kỹ thuật được map đều có thể phát hiện chính xác trong SOC."
+            explanation: "Sai vì có một rule gắn nhãn kỹ thuật ATT&CK không có nghĩa rule đó bao phủ mọi biến thể của kỹ thuật đó hoặc đầy đủ nguồn telemetry."
+          - id: "C"
+            answer: "Dùng mã kỹ thuật ATT&CK làm severity mặc định cho mọi alert."
+            explanation: "Sai vì cùng một kỹ thuật ATT&CK (ví dụ PowerShell execution) có mức độ rủi ro hoàn toàn khác nhau tùy ngữ cảnh máy và tài khoản thực thi."
+          - id: "D"
+            answer: "Map kỹ thuật đối thủ để tìm gap, không chứng minh full coverage."
+            explanation: "Đúng vì ánh xạ theo ATT&CK giúp trực quan hóa năng lực phát hiện, tìm khoảng trống telemetry/detection theo TTP, nhưng chỉ đánh dấu được các trường hợp đã biết chứ không đảm bảo độ phủ 100% trước mọi biến thể."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Nhiều alert phát sinh từ cùng một chiến dịch trên một endpoint; SIEM nên xử lý thế nào để analyst không bị ngập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo ticket độc lập cho từng event để không bỏ sót thông tin ban đầu."
+            explanation: "Sai vì hàng trăm ticket rời rạc cho cùng một sự việc gây quá tải (alert fatigue) và làm analyst mất bức tranh tổng thể chuỗi tấn công."
+          - id: "B"
+            answer: "Deduplicate và group theo thực thể, thời gian cùng incident context."
+            explanation: "Đúng vì khử trùng lặp và gộp các alert liên quan theo host/user/chiến dịch trong cửa sổ thời gian giúp gom toàn bộ bằng chứng vào một incident mạch lạc."
+          - id: "C"
+            answer: "Xóa alert trùng dựa trên nội dung message mà không giữ liên kết nguồn."
+            explanation: "Sai vì xóa bỏ bản ghi gốc làm mất thông tin tần suất, mốc thời gian chi tiết và bằng chứng phục vụ điều tra."
+          - id: "D"
+            answer: "Gộp tất cả alert trong ngày vào một incident bất kể nguồn hoặc đối tượng."
+            explanation: "Sai vì gộp mọi alert không liên quan của cả tổ chức vào một incident sẽ trộn lẫn các sự cố độc lập."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Quản lý detection-as-code đem lại lợi ích vận hành nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Review version control, test, approval và rollout có kiểm soát."
+            explanation: "Đúng vì lưu detection rule dưới dạng mã trong Git giúp có lịch sử thay đổi (audit trail), peer review trước khi merge, kiểm thử tự động trong CI và triển khai/rollback nhất quán qua pipeline."
+          - id: "B"
+            answer: "Sửa truy vấn trực tiếp trên SIEM production để giảm thời gian phát hành."
+            explanation: "Sai vì sửa trực tiếp trên UI production dễ gây lỗi không kiểm soát và đi ngược quy trình detection-as-code."
+          - id: "C"
+            answer: "Cho phép mọi analyst thay đổi rule mà không lưu lịch sử phiên bản."
+            explanation: "Sai vì thiếu version control khiến không biết ai đã sửa rule nào, khi nào và không thể khôi phục nhanh khi rule lỗi."
+          - id: "D"
+            answer: "Đóng băng toàn bộ rule sau khi phát hành để tránh mọi thay đổi."
+            explanation: "Sai vì detection cần liên tục tinh chỉnh theo thay đổi hạ tầng và kỹ thuật tấn công mới; detection-as-code hỗ trợ thay đổi an toàn chứ không đóng băng."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Ứng phó Sự cố, Pháp chứng Số và Threat Hunting"
+    questions:
+      - index: 0
+        question: "Khi tổ chức quy trình incident response, trình tự hoạt động tổng quát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện, xóa toàn bộ dữ liệu, khôi phục backup rồi mới xác định nguyên nhân."
+            explanation: "Sai vì xóa ngay sẽ tiêu hủy bằng chứng và nếu chưa tìm ra nguyên nhân gốc (root cause/persistence) thì hệ thống vừa khôi phục sẽ bị xâm nhập lại ngay."
+          - id: "B"
+            answer: "Chuẩn bị, phát hiện, ngăn chặn, loại bỏ, phục hồi và cải tiến."
+            explanation: "Đúng vì đây là vòng đời chuẩn (Preparation -> Detection & Analysis -> Containment -> Eradication -> Recovery -> Post-Incident Activity / Lessons Learned) giúp xử lý có hệ thống và phòng tái diễn."
+          - id: "C"
+            answer: "Containment, công bố truyền thông, đóng ticket và bỏ qua hậu kiểm."
+            explanation: "Sai vì thiếu bước loại bỏ triệt để (eradication), phục hồi an toàn và hậu kiểm rút kinh nghiệm."
+          - id: "D"
+            answer: "Điều tra, vá hệ thống, thông báo rồi chỉ chuẩn bị runbook sau sự cố."
+            explanation: "Sai vì công tác chuẩn bị (Preparation: runbook, phân quyền, log, liên hệ khẩn cấp) phải làm trước khi sự cố xảy ra."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Containment và eradication khác nhau như thế nào trong xử lý sự cố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Containment xóa malware; eradication chỉ cô lập thiết bị khỏi mạng."
+            explanation: "Sai vì hai khái niệm bị đảo ngược hoàn toàn."
+          - id: "B"
+            answer: "Containment hạn chế lan rộng; eradication loại bỏ attacker foothold."
+            explanation: "Đúng vì containment là hành động tức thời để khoanh vùng, chặn lây lan và giảm thiệt hại (cách ly host, chặn IP/domain, khóa tài khoản), còn eradication là dọn sạch mã độc, backdoor, cơ chế persistence và lỗ hổng gốc."
+          - id: "C"
+            answer: "Hai hoạt động giống nhau và có thể thay thế tùy công cụ EDR."
+            explanation: "Sai vì đây là hai giai đoạn kế tiếp có mục tiêu và hành động khác nhau trong quy trình ứng phó."
+          - id: "D"
+            answer: "Eradication luôn phải hoàn tất trước khi áp dụng bất kỳ biện pháp cô lập nào."
+            explanation: "Sai vì nếu không cô lập trước, kẻ tấn công vẫn tiếp tục di chuyển ngang hoặc xóa dữ liệu trong lúc đội ngũ đang dọn dẹp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi cô lập một máy chủ nghi bị xâm nhập, analyst cần cân nhắc điều gì để bảo toàn chứng cứ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt nguồn ngay trong mọi trường hợp để chắc chắn attacker không tiếp tục hoạt động."
+            explanation: "Sai vì rút điện/tắt nguồn ngay lập tức xóa sạch dữ liệu volatile trong bộ nhớ (RAM) và có thể làm mất khóa giải mã hoặc trạng thái tiến trình đang điều tra."
+          - id: "B"
+            answer: "Xóa tài khoản và tệp đáng ngờ trước khi lưu dấu vết hệ thống."
+            explanation: "Sai vì xóa tệp đáng ngờ khi chưa sao lưu bằng chứng (image/hash) sẽ làm mất dấu vết phục vụ phân tích pháp chứng số."
+          - id: "C"
+            answer: "Để máy tiếp tục kết nối mạng cho đến khi đội điều tra hoàn tất phân tích."
+            explanation: "Sai vì giữ kết nối mạng mở bình thường tạo điều kiện cho kẻ tấn công tiếp tục đánh cắp dữ liệu hoặc lan sang hệ thống khác."
+          - id: "D"
+            answer: "Cân nhắc tác động nghiệp vụ, thu thập volatile evidence và ghi lại hành động."
+            explanation: "Đúng vì cần chọn cách cô lập phù hợp (như network/EDR isolation thay vì tắt nguồn đột ngột), đánh giá tác động dịch vụ trọng yếu, thu thập RAM/trạng thái tiến trình-mạng và ghi log mọi thao tác kèm mốc thời gian."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Ransomware đang lan qua SMB trong mạng nội bộ; hành động containment ban đầu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cô lập máy bị ảnh hưởng, chặn đường lan truyền và bảo toàn bằng chứng."
+            explanation: "Đúng vì cần nhanh chóng cách ly các host nhiễm mã độc, chặn giao thức/cổng SMB (445) hoặc phân đoạn mạng ngang giữa các máy trạm/máy chủ để cắt đà mã hóa, đồng thời giữ snapshot/bằng chứng phục vụ truy vết nguồn lây."
+          - id: "B"
+            answer: "Tắt toàn bộ máy chủ trong doanh nghiệp để ngăn mọi kết nối SMB."
+            explanation: "Sai vì tắt toàn bộ hạ tầng một cách mù quáng gây sập mọi dịch vụ không liên quan và xóa sạch bằng chứng trong RAM."
+          - id: "C"
+            answer: "Xóa các bản sao mã hóa ngay lập tức trước khi xác định phạm vi lây nhiễm."
+            explanation: "Sai vì xóa dữ liệu vội có thể phá hủy khả năng giải mã/phục hồi (nếu có lỗ hổng mã hóa hoặc khóa) và mất dấu vết điều tra."
+          - id: "D"
+            answer: "Chờ phân tích đầy đủ mọi file rồi mới ngăn kết nối ngang giữa các máy."
+            explanation: "Sai vì ransomware lây lan và mã hóa chỉ trong vài phút; chờ phân tích hoàn tất mới chặn sẽ khiến toàn bộ mạng bị mã hóa."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Tài khoản nhân viên bị chiếm và token phiên vẫn còn hiệu lực; nhóm ứng phó nên ưu tiên việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi mật khẩu, giữ session hiện tại để người dùng không bị gián đoạn."
+            explanation: "Sai vì ở nhiều hệ thống SSO/SaaS, đổi mật khẩu không tự động vô hiệu hóa refresh token hoặc session cookie đang hoạt động của kẻ tấn công."
+          - id: "B"
+            answer: "Revoke session, reset credential và kiểm tra truy cập liên quan."
+            explanation: "Đúng vì phải thu hồi ngay toàn bộ session/refresh token đang mở (revoke sessions), đặt lại mật khẩu và yếu tố MFA/API key liên quan, đồng thời kiểm tra xem tài khoản có tạo rule chuyển tiếp email, thiết bị MFA lạ hay truy cập dữ liệu nhạy cảm không."
+          - id: "C"
+            answer: "Xóa tài khoản khỏi directory nhưng không kiểm tra token đã phát hành."
+            explanation: "Sai vì một số ứng dụng/token stateless ngắn hạn hoặc tích hợp OAuth bên thứ ba vẫn có thể dùng cho tới khi hết hạn hoặc bị revoke trực tiếp."
+          - id: "D"
+            answer: "Chặn địa chỉ IP gần nhất và coi sự cố danh tính đã được xử lý."
+            explanation: "Sai vì kẻ tấn công có thể dùng ngay VPN/proxy từ địa chỉ IP khác bằng chính session token đang giữ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Chain of custody của chứng cứ số cần ghi nhận những thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên file và người gửi qua email, không cần ghi các lần chuyển giao."
+            explanation: "Sai vì thiếu thông tin chuyển giao, lưu trữ và giá trị hash sẽ không chứng minh được chứng cứ không bị chỉnh sửa giữa chừng."
+          - id: "B"
+            answer: "Người thu thập, thời điểm, nguồn, phương pháp, hash và lịch sử bàn giao."
+            explanation: "Đúng vì chain of custody đầy đủ ghi rõ ai thu thập, khi nào (UTC), từ hệ thống nguồn nào, bằng công cụ/phương pháp gì, mã băm (SHA-256) tại lúc thu thập và toàn bộ lịch sử truy cập/bàn giao/lưu trữ."
+          - id: "C"
+            answer: "Chỉ ghi hash cuối cùng vì giá trị hash tự chứng minh toàn bộ quá trình."
+            explanation: "Sai vì hash cuối cùng chỉ cho biết hiện trạng tại thời điểm cuối, không chứng minh bản thu ban đầu có khớp hay ai đã tiếp xúc trước đó."
+          - id: "D"
+            answer: "Chỉ ghi thời điểm phân tích và kết luận của analyst chịu trách nhiệm."
+            explanation: "Sai vì thiếu hoàn toàn nguồn gốc thu thập và chuỗi bảo quản từ hiện trường sự cố."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong điều tra máy nghi bị compromise, vì sao cần thu thập dữ liệu volatile trước khi tắt máy khi tình huống cho phép?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu trên ổ đĩa luôn biến mất trước dữ liệu trong bộ nhớ khi tắt máy."
+            explanation: "Sai vì ổ đĩa là bộ nhớ bền vững (non-volatile) vẫn lưu dữ liệu sau khi tắt nguồn, ngược lại RAM mới mất dữ liệu."
+          - id: "B"
+            answer: "Tắt máy giúp giữ nguyên mọi trạng thái và chứng cứ trong bộ nhớ."
+            explanation: "Sai vì ngắt điện/tắt máy làm mất toàn bộ nội dung bộ nhớ tạm (RAM)."
+          - id: "C"
+            answer: "Dữ liệu RAM, tiến trình và kết nối có thể mất khi hệ thống tắt."
+            explanation: "Đúng vì theo nguyên tắc Order of Volatility, thông tin dễ mất nhất (RAM, tiến trình đang chạy fileless, socket mạng đang mở, khóa mã hóa trong bộ nhớ) phải thu thập trước khi tắt hay khởi động lại máy."
+          - id: "D"
+            answer: "Dữ liệu volatile không có giá trị điều tra nếu đã có log từ SIEM."
+            explanation: "Sai vì mã độc chạy hoàn toàn trên bộ nhớ (fileless malware), payload giải mã trong RAM hay kết nối ẩn thường không xuất hiện đầy đủ trong log SIEM."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Để tạo forensic image có thể kiểm chứng, quy trình thu thập nên áp dụng kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng write blocker khi phù hợp, tạo image và xác minh hash nguồn/bản sao."
+            explanation: "Đúng vì dùng hardware/software write blocker tránh làm thay đổi dữ liệu gốc khi đọc, sao chụp nguyên bản (bit-stream image), đối chiếu hash mật mã giữa thiết bị nguồn và bản sao, và chỉ phân tích trên bản sao."
+          - id: "B"
+            answer: "Sao chép file bằng trình quản lý tệp rồi tin vào kích thước bản sao."
+            explanation: "Sai vì copy file thông thường bỏ qua unallocated space/deleted files, làm thay đổi MAC timestamps của file và kích thước tệp không kiểm chứng được tính toàn vẹn từng bit."
+          - id: "C"
+            answer: "Mount ổ đĩa ở chế độ ghi để công cụ pháp chứng đọc nhanh hơn."
+            explanation: "Sai vì mount ở chế độ ghi (read-write) làm hệ điều hành ghi metadata truy cập lên đĩa gốc, làm nhiễm bẩn chứng cứ."
+          - id: "D"
+            answer: "Chỉ tính hash sau khi analyst đã chỉnh sửa image để loại dữ liệu thừa."
+            explanation: "Sai vì mọi chỉnh sửa trên image gốc đều phá hủy tính nguyên vẹn; hash phải tính ngay khi thu thập để đối chiếu khớp tuyệt đối với nguồn."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Threat hunting khác alert triage ở điểm trọng tâm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Triage tự động chặn tiến trình độc hại; hunt chỉ đóng các alert trùng lặp."
+            explanation: "Sai vì phân tích và xử lý alert trùng thuộc triage/SIEM correlation, không phải mục tiêu của threat hunting."
+          - id: "B"
+            answer: "Hunt chỉ chạy lại các alert severity cao để xác nhận kết quả tự động."
+            explanation: "Sai vì hunt chủ động tìm mối đe dọa chưa bị rule tự động phát hiện chứ không chỉ kiểm tra lại alert cũ."
+          - id: "C"
+            answer: "Triage xử lý cảnh báo sẵn có; hunt tìm dấu hiệu theo giả thuyết ngoài alert."
+            explanation: "Đúng vì alert triage mang tính phản ứng (reactive) dựa trên cảnh báo do công cụ sinh ra, còn threat hunting mang tính chủ động (proactive) xuất phát từ giả thuyết về TTP/threat intel để truy tìm dấu vết xâm nhập lẩn tránh."
+          - id: "D"
+            answer: "Triage tập trung vào giả thuyết; hunt chỉ phân loại ticket theo SLA."
+            explanation: "Sai vì vai trò giữa triage và threat hunting bị mô tả ngược nhau."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Một cuộc hunt không tìm thấy dấu hiệu xâm nhập; báo cáo nên thể hiện những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi “không phát hiện gì” vì không có sự kiện đáng ngờ trong dữ liệu."
+            explanation: "Sai vì kết luận ngắn cụt không cho biết cuộc hunt đã kiểm tra phạm vi nào, dữ liệu gì và có điểm mù nào hay không."
+          - id: "B"
+            answer: "Xóa truy vấn sau khi hunt để tránh người khác hiểu sai kết quả."
+            explanation: "Sai vì lưu lại truy vấn giúp tái sử dụng, kiểm chứng lại sau này và chuyển hóa thành detection rule nếu cần."
+          - id: "C"
+            answer: "Chỉ lưu số lượng event được kiểm tra mà không ghi nguồn telemetry."
+            explanation: "Sai vì nếu thiếu nguồn telemetry (ví dụ có log DNS hay Process Creation không), người đọc không đánh giá được độ tin cậy của kết luận âm tính."
+          - id: "D"
+            answer: "Giả thuyết, phạm vi, dữ liệu, truy vấn, giới hạn và kết luận."
+            explanation: "Đúng vì báo cáo hunt chuẩn phải ghi rõ giả thuyết ban đầu, phạm vi tài sản/thời gian, nguồn dữ liệu đã dùng, logic truy vấn, các khoảng trống telemetry (limitations) và khuyến nghị cải thiện detection/logging."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Quản lý Lỗ hổng, Runbook và Tự động hóa SOAR"
+    questions:
+      - index: 0
+        question: "Đội vulnerability management nên ưu tiên lỗ hổng nào khi nhiều hệ thống có cùng CVSS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sắp xếp chỉ theo CVSS giảm dần mà không xét vị trí triển khai."
+            explanation: "Sai vì CVSS cơ bản đo mức độ nghiêm trọng lý thuyết, không phản ánh hệ thống đang lộ Internet hay nằm sau nhiều lớp cô lập."
+          - id: "B"
+            answer: "Ưu tiên máy có nhiều lỗ hổng nhất bất kể khả năng bị khai thác."
+            explanation: "Sai vì nhiều lỗ hổng chưa có mã khai thác trên máy ít quan trọng vẫn rủi ro thấp hơn một lỗ hổng RCE đang bị khai thác tích cực trên máy chủ biên."
+          - id: "C"
+            answer: "Exposure, exploitability, criticality và compensating controls."
+            explanation: "Đúng vì risk-based vulnerability management ưu tiên dựa trên khả năng tiếp cận (exposure), bằng chứng/xác suất khai thác (KEV/EPSS), tầm quan trọng của tài sản và các lớp kiểm soát bù hiện hữu."
+          - id: "D"
+            answer: "Chọn lỗ hổng có bản vá nhỏ nhất để hoàn tất nhiều ticket nhanh hơn."
+            explanation: "Sai vì tối ưu theo số lượng ticket đóng nhanh mà bỏ qua mức độ rủi ro sẽ để lại các điểm yếu nguy hiểm nhất chưa được vá."
+        correctAnswerId: "C"
+      - index: 1
+        question: "KEV hoặc bằng chứng khai thác thực tế nên ảnh hưởng thế nào đến thứ tự xử lý lỗ hổng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua CVSS vì KEV hoặc EPSS đã thay thế mọi đánh giá tác động."
+            explanation: "Sai vì KEV/EPSS cho biết nguy cơ bị khai thác, còn mức độ tác động và ngữ cảnh tài sản vẫn cần đánh giá kết hợp."
+          - id: "B"
+            answer: "Tăng ưu tiên khi có khai thác thực tế hoặc bằng chứng exploitation."
+            explanation: "Đúng vì lỗ hổng nằm trong danh mục KEV (Known Exploited Vulnerabilities) hoặc có mã khai thác công khai đang được sử dụng ngoài thực tế mang xác suất bị tấn công rất cao, cần rút ngắn SLA xử lý."
+          - id: "C"
+            answer: "Chỉ xử lý KEV nếu hệ thống đã ghi nhận bị xâm nhập thành công."
+            explanation: "Sai vì mục tiêu của quản lý lỗ hổng là vá phòng ngừa trước khi kẻ tấn công kịp khai thác thành công."
+          - id: "D"
+            answer: "Giữ nguyên thứ tự ban đầu vì dữ liệu khai thác không ảnh hưởng risk."
+            explanation: "Sai vì rủi ro phụ thuộc trực tiếp vào cả xác suất/mối đe dọa khai thác (likelihood) lẫn mức độ tác động (impact)."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Triển khai bản vá bảo mật trên hệ thống trọng yếu cần quy trình nào để giảm rủi ro gián đoạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cài đồng loạt mọi bản vá ngay khi phát hành mà không cần đánh giá phụ thuộc."
+            explanation: "Sai vì vá đồng loạt không kiểm thử trên hệ thống trọng yếu có thể gây lỗi tương thích và làm sập toàn bộ cụm dịch vụ."
+          - id: "B"
+            answer: "Kiểm thử tương thích, triển khai theo đợt và có kế hoạch rollback."
+            explanation: "Đúng vì cần thử nghiệm trên môi trường staging/canary trước, triển khai từng nhóm nhỏ (phased/ring rollout) kèm theo dõi sức khỏe dịch vụ và sẵn sàng snapshot/rollback nếu phát sinh sự cố."
+          - id: "C"
+            answer: "Trì hoãn mọi bản vá cho đến kỳ nâng cấp phần cứng tiếp theo."
+            explanation: "Sai vì chu kỳ phần cứng kéo dài nhiều năm, để lộ lỗ hổng nghiêm trọng quá lâu trước kẻ tấn công."
+          - id: "D"
+            answer: "Chỉ vá máy có cảnh báo malware vì lỗ hổng chưa khai thác không gây rủi ro."
+            explanation: "Sai vì khi đã có cảnh báo malware thì hệ thống đã bị tấn công; quản lý lỗ hổng phải vá chủ động trước đó."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi chưa thể vá một lỗ hổng nghiêm trọng, exception nên được quản trị ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu accepted vĩnh viễn để tránh lặp lại quá trình xin phê duyệt."
+            explanation: "Sai vì bối cảnh đe dọa và bản vá thay đổi liên tục; ngoại lệ vĩnh viễn khiến rủi ro bị bỏ quên hoàn toàn."
+          - id: "B"
+            answer: "Chỉ ghi lý do kỹ thuật và bỏ qua người chịu trách nhiệm nghiệp vụ."
+            explanation: "Sai vì quyết định chấp nhận rủi ro tồn dư phải có chủ sở hữu nghiệp vụ/quản lý thẩm quyền phê duyệt chứ không chỉ đội kỹ thuật tự quyết."
+          - id: "C"
+            answer: "Ẩn finding khỏi dashboard cho đến khi đội vận hành có thời gian xử lý."
+            explanation: "Sai vì giấu finding làm mất khả năng theo dõi rủi ro tồn dư và sai lệch báo cáo tuân thủ."
+          - id: "D"
+            answer: "Ngoại lệ cần người chịu trách nhiệm, biện pháp bù và hạn review."
+            explanation: "Đúng vì mọi risk exception phải ghi rõ lý do chưa vá được, các biện pháp bù (WAF rule, ACL mạng, tắt tính năng), người phê duyệt/chịu trách nhiệm và ngày hết hạn để rà soát lại."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một incident runbook hữu ích cần có những thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách công cụ được cài đặt trên máy analyst và mật khẩu quản trị."
+            explanation: "Sai vì tuyệt đối không lưu mật khẩu quản trị dạng rõ trong tài liệu runbook."
+          - id: "B"
+            answer: "Trigger, scope, validation, actions, escalation và exit criteria."
+            explanation: "Đúng vì runbook chuẩn phải giúp người trực ca thực thi nhất quán: điều kiện kích hoạt, phạm vi áp dụng, bước xác minh đúng/sai, thao tác containment/remediation an toàn, đường dây leo thang và tiêu chí kết thúc/đóng sự cố."
+          - id: "C"
+            answer: "Một tập lệnh tự chạy mọi hành động mà không cần xác minh điều kiện."
+            explanation: "Sai vì chạy tự động không qua xác minh dễ gây sự cố nghiêm trọng (ví dụ cách ly nhầm domain controller hoặc server thanh toán)."
+          - id: "D"
+            answer: "Mô tả sự cố chung và đường dẫn tới tài liệu sản phẩm liên quan."
+            explanation: "Sai vì thiếu các bước kiểm chứng và hành động cụ thể thì analyst vẫn lúng túng khi xử lý sự cố khẩn cấp."
+        correctAnswerId: "B"
+      - index: 5
+        question: "SOAR playbook tự động khóa tài khoản khi phát hiện hành vi đáng ngờ; kiểm soát nào nên đi kèm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động khóa mọi tài khoản có một alert mà không kiểm tra ngữ cảnh."
+            explanation: "Sai vì alert giả hoặc tài khoản dịch vụ/lãnh đạo bị khóa tự động hàng loạt có thể gây gián đoạn kinh doanh nghiêm trọng (self-DoS)."
+          - id: "B"
+            answer: "Cho phép playbook xóa log để giảm dung lượng khi xử lý incident."
+            explanation: "Sai vì playbook không bao giờ được xóa log điều tra; ngược lại mọi hành động tự động của SOAR phải được ghi nhận đầy đủ."
+          - id: "C"
+            answer: "Chạy lại hành động vô hạn đến khi API trả về trạng thái thành công."
+            explanation: "Sai vì retry vô hạn dễ gây quá tải API IdP hoặc tạo hiệu ứng lặp lỗi khi thiếu điều kiện dừng và backoff."
+          - id: "D"
+            answer: "Human approval hoặc guardrail cho hành động tác động lớn và có audit."
+            explanation: "Đúng vì các thao tác tác động mạnh (khóa VIP/service account, chặn subnet lớn) cần danh sách bảo vệ (allowlist/guardrail), bước phê duyệt của con người khi vượt ngưỡng rủi ro, giới hạn tần suất (circuit breaker) và ghi audit trail đầy đủ."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Vận hành SOC, Phối hợp Sự cố và Giám sát Độ phủ"
+    questions:
+      - index: 0
+        question: "MTTD và MTTR đo lường khía cạnh nào của hoạt động SOC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MTTD đo tổng alert; MTTR đo số incident được mở trong một tháng."
+            explanation: "Sai vì cả MTTD và MTTR đều là chỉ số đo lường theo thời gian (Mean Time To ...), không phải số đếm số lượng alert hay incident."
+          - id: "B"
+            answer: "MTTD là thời gian phát hiện; MTTR là thời gian phản ứng/phục hồi."
+            explanation: "Đúng vì MTTD (Mean Time To Detect) đo thời gian trung bình từ lúc mối đe dọa phát sinh tới khi SOC phát hiện, còn MTTR (Mean Time To Respond/Recover) đo thời gian trung bình để xử lý, ngăn chặn hoặc khôi phục sau khi phát hiện."
+          - id: "C"
+            answer: "MTTD đo thời gian vá lỗ hổng; MTTR đo thời gian cập nhật asset inventory."
+            explanation: "Sai vì thời gian vá lỗ hổng thuộc chỉ số quản lý lỗ hổng (như Mean Time To Remediate/Patch), không phải định nghĩa chuẩn của MTTD trong SOC."
+          - id: "D"
+            answer: "Hai chỉ số đều đo thời gian analyst dành để đóng một cảnh báo."
+            explanation: "Sai vì MTTD đo độ trễ phát hiện tính từ thời điểm xảy ra sự kiện đến lúc có cảnh báo, trước cả khi analyst bắt đầu xử lý."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao chỉ đếm số alert đã đóng không phản ánh đầy đủ hiệu quả SOC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số alert đóng càng cao thì mức độ bảo vệ và hiệu quả SOC càng tốt."
+            explanation: "Sai vì số alert đóng cao có thể chỉ do rule sinh quá nhiều cảnh báo giả (noise) khiến analyst tốn công đóng hàng loạt."
+          - id: "B"
+            answer: "Số ticket mỗi analyst càng lớn thì năng lực điều tra càng cao."
+            explanation: "Sai vì chạy theo số lượng ticket dễ tạo động lực đóng nhanh qua loa (rubber-stamping), bỏ sót các dấu hiệu xâm nhập tinh vi."
+          - id: "C"
+            answer: "Cần xét chất lượng phát hiện, tác động, false positive và kết quả xử lý."
+            explanation: "Đúng vì hiệu quả SOC phải đo bằng chất lượng thực chất: tỷ lệ true positive/false positive, độ phủ kỹ thuật quan trọng, MTTD/MTTR và việc có ngăn chặn/loại bỏ được sự cố thực sự hay không."
+          - id: "D"
+            answer: "Số rule được triển khai đủ để chứng minh coverage của toàn bộ hệ thống."
+            explanation: "Sai vì nhiều rule nhưng thiếu nguồn log, sai ngưỡng hoặc không được kiểm thử vẫn tạo ra rất nhiều khoảng trống phát hiện."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Thông tin nào cần có trong bàn giao ca SOC để tránh mất ngữ cảnh điều tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số alert đã đóng trong ca và tên người nhận ca sau."
+            explanation: "Sai vì số lượng alert đã đóng không cho ca sau biết các sự cố đang mở đang ở bước nào hay cần theo dõi điều gì."
+          - id: "B"
+            answer: "Incident, owner, timeline, evidence, actions và next steps."
+            explanation: "Đúng vì bàn giao ca chuẩn phải truyền đạt đầy đủ các incident đang xử lý, người phụ trách, diễn biến thời gian, bằng chứng đã thu, hành động containment đã thực hiện và bước tiếp theo cần làm (kèm thay đổi hạ tầng/cảnh báo lưu ý)."
+          - id: "C"
+            answer: "Toàn bộ log thô của ngày mà không có ưu tiên hay trạng thái xử lý."
+            explanation: "Sai vì đẩy log thô chưa chắt lọc không giúp ca sau nắm nhanh tình huống khẩn cấp hay tiến độ điều tra."
+          - id: "D"
+            answer: "Danh sách công cụ SOC đang hoạt động mà không cần ghi sự cố tồn đọng."
+            explanation: "Sai vì mục tiêu cốt lõi của shift handover là đảm bảo tính liên tục trong điều tra các sự cố đang mở."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi alert liên quan tới hệ thống thanh toán trọng yếu, tiêu chí nào nên kích hoạt escalation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tác động dịch vụ, dữ liệu, lan rộng và nghĩa vụ báo cáo."
+            explanation: "Đúng vì hệ thống thanh toán có độ nhạy cảm cao về dữ liệu thẻ/tài chính, tác động trực tiếp đến doanh thu/khách hàng, nguy cơ lan rộng và ràng buộc báo cáo tuân thủ (như PCI-DSS/pháp lý) theo SLA chặt chẽ."
+          - id: "B"
+            answer: "Số lượng alert cùng loại trong dashboard của ca trực hiện tại."
+            explanation: "Sai vì một cảnh báo xác thực mức nghiêm trọng trên hệ thống thanh toán vẫn phải leo thang ngay dù chỉ xuất hiện một lần."
+          - id: "C"
+            answer: "Tên nhóm phát hiện và số lượng analyst có thể tham gia xử lý."
+            explanation: "Sai vì tiêu chí leo thang phải xuất phát từ mức độ rủi ro và tác động sự cố chứ không phụ thuộc tên nhóm hay nhân sự rảnh."
+          - id: "D"
+            answer: "Mức độ quen thuộc của analyst với sản phẩm bị cảnh báo."
+            explanation: "Sai vì nếu analyst không quen thuộc với hệ thống trọng yếu thì càng cần escalate lên chuyên gia hoặc chủ hệ thống liên quan."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Sự cố xảy ra tại nhà cung cấp SaaS lưu dữ liệu doanh nghiệp; SOC cần phối hợp theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ nhà cung cấp tự đóng sự cố rồi xóa alert khỏi SIEM nội bộ."
+            explanation: "Sai vì sự cố phía SaaS vẫn có thể làm lộ token tích hợp, tài khoản SSO hoặc dữ liệu khách hàng của doanh nghiệp."
+          - id: "B"
+            answer: "Chỉ điều tra khi có quyền truy cập trực tiếp vào hạ tầng nhà cung cấp."
+            explanation: "Sai vì khách hàng hầu như không có quyền truy cập trực tiếp máy chủ của nhà cung cấp SaaS; vẫn phải điều tra từ audit log SaaS, log IdP và điểm tích hợp phía mình."
+          - id: "C"
+            answer: "Phối hợp, xác minh dữ liệu và phân định nghĩa vụ thông báo."
+            explanation: "Đúng vì theo mô hình trách nhiệm chia sẻ, SOC phải làm việc với đầu mối bảo mật của nhà cung cấp, kiểm tra log/OAuth token/API key phía doanh nghiệp, xác định dữ liệu bị ảnh hưởng và phối hợp pháp chế/PR thực hiện thông báo theo hợp đồng & quy định."
+          - id: "D"
+            answer: "Chuyển toàn bộ trách nhiệm xử lý cho bộ phận mua sắm và hợp đồng."
+            explanation: "Sai vì bộ phận mua sắm không có năng lực kỹ thuật để thu hồi credential, đánh giá phạm vi lộ dữ liệu hay bảo vệ người dùng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Post-incident review nên tạo ra kết quả nào để giảm khả năng tái diễn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nguyên nhân gốc, kiểm soát thiếu, action owner, deadline và kiểm chứng."
+            explanation: "Đúng vì hậu kiểm không đổ lỗi (blameless PIR) chỉ phát huy tác dụng khi chỉ ra được root cause, khoảng trống kiểm soát/detection, giao hạng mục khắc phục rõ người phụ trách, hạn hoàn thành và kiểm thử xác nhận đã đóng khoảng trống."
+          - id: "B"
+            answer: "Một bản tóm tắt sự kiện để lưu trữ mà không cần hành động tiếp theo."
+            explanation: "Sai vì chỉ tóm tắt quá khứ mà không có kế hoạch khắc phục (action items) thì sự cố tương tự vẫn sẽ lặp lại."
+          - id: "C"
+            answer: "Chỉ thay đổi chữ ký phát hiện để tránh tạo lại cùng loại alert."
+            explanation: "Sai vì chỉ chỉnh chữ ký cảnh báo mà không sửa lỗ hổng gốc hoặc kiểm soát phòng ngừa sẽ khiến kẻ tấn công tiếp tục khai thác âm thầm."
+          - id: "D"
+            answer: "Đóng incident sau khi dịch vụ hoạt động mà không đánh giá khả năng tái diễn."
+            explanation: "Sai vì phục hồi dịch vụ mới giải quyết triệu chứng tức thời, chưa củng cố hàng rào bảo vệ lâu dài."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Detection rule phụ thuộc DNS log nhưng một vùng mạng chưa gửi DNS telemetry; SOC nên xử lý khoảng trống này thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt detection rule vì dữ liệu DNS không có trong mọi phân vùng mạng."
+            explanation: "Sai vì tắt rule sẽ làm mất khả năng phát hiện ở cả những vùng mạng đã thu thập đầy đủ DNS log."
+          - id: "B"
+            answer: "Giả định không có DNS event đồng nghĩa không có truy vấn đáng ngờ."
+            explanation: "Sai vì đây là điểm mù telemetry (blind spot); không có log chỉ có nghĩa là không quan sát được chứ không phải an toàn."
+          - id: "C"
+            answer: "Bổ sung nguồn log và đánh giá phần phát hiện đang mù."
+            explanation: "Đúng vì cần ghi nhận rõ phân vùng chưa phủ trong ma trận độ phủ detection, ưu tiên triển khai đẩy DNS telemetry cho vùng thiếu và dùng nguồn bổ trợ tạm thời (proxy/firewall/EDR network log) nếu có."
+          - id: "D"
+            answer: "Thay DNS log bằng số liệu tổng lưu lượng mạng mà không cập nhật detection."
+            explanation: "Sai vì số liệu tổng lưu lượng (byte count) không chứa tên miền truy vấn mà detection rule cần phân tích."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Dấu hiệu nào giúp phát hiện data exfiltration khi lưu lượng outbound tăng nhưng vẫn nằm trong ngưỡng tổng băng thông?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cảnh báo khi tổng băng thông vượt ngưỡng cố định của toàn doanh nghiệp."
+            explanation: "Sai vì kẻ tấn công thường trích xuất dữ liệu từ từ (low-and-slow) hoặc trộn vào giờ làm việc để không vượt ngưỡng tổng băng thông."
+          - id: "B"
+            answer: "Chỉ kiểm tra kết nối tới IP nằm trong danh sách chặn công khai."
+            explanation: "Sai vì kẻ tấn công thường tuồn dữ liệu qua dịch vụ lưu trữ hợp pháp, cloud storage mới tạo hoặc domain sạch chưa kịp vào danh sách chặn."
+          - id: "C"
+            answer: "Bỏ qua lưu lượng mã hóa vì không thể đọc payload để nhận diện dữ liệu."
+            explanation: "Sai vì ngay cả khi payload được mã hóa TLS, metadata (SNI, đích đến, tỷ lệ bytes gửi/nhận, thời gian, tiến trình/user nguồn) vẫn cung cấp tín hiệu rất mạnh."
+          - id: "D"
+            answer: "Phân tích đích đến, loại dữ liệu, danh tính nguồn và baseline theo thời gian."
+            explanation: "Đúng vì đối chiếu hành vi bất thường theo baseline từng tài khoản/máy chủ (kết nối ra dịch vụ chia sẻ tệp lạ, tỷ lệ upload vượt trội download ngoài giờ, truy cập kho dữ liệu nhạy cảm ngay trước khi đẩy ra ngoài) giúp phát hiện rò rỉ dữ liệu tinh vi."
+        correctAnswerId: "D"

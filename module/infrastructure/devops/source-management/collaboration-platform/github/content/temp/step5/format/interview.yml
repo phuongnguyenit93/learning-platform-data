@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổ chức repository, nhánh, fork và pull request"
+    questions:
+      - index: 0
+        question: "Khi nhiều nhóm cùng phát triển các dịch vụ có chu kỳ phát hành khác nhau, bạn sẽ lựa chọn cách tổ chức repository trong GitHub, quy định quyền sở hữu mã nguồn và quản lý phụ thuộc giữa các kho như thế nào?"
+        knowledge: "Cần nắm sự đánh đổi giữa polyrepo (tách repository theo dịch vụ để cô lập quyền và chu kỳ phát hành độc lập) với monorepo (dùng chung lịch sử nhưng đòi hỏi `CODEOWNERS` và CI lọc theo đường dẫn). Đồng thời hiểu cách quản lý phụ thuộc giữa các kho qua package registry (như GitHub Packages) gắn phiên bản bất biến thay vì nhánh động, kết hợp phân quyền sở hữu theo GitHub Teams."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế quy trình tạo nhánh, mở pull request và lựa chọn merge commit, squash merge hoặc rebase merge ra sao để vừa giữ lịch sử thay đổi dễ truy vết vừa hạn chế xung đột khi nhiều người cộng tác?"
+        knowledge: "Cần hiểu nguyên tắc phân nhánh ngắn hạn (như GitHub Flow), dùng Draft PR để phản hồi sớm và phân biệt ba kiểu hợp nhất trên GitHub: `merge commit` (giữ nguyên toàn bộ lịch sử nhánh), `squash and merge` (gộp thành một commit đại diện cho PR) và `rebase and merge` (giữ lịch sử tuyến tính). Phải biết cân nhắc giữa truy vết commit chi tiết với độ gọn lịch sử, giữ PR nhỏ và đồng bộ thường xuyên để giảm xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi cộng tác viên bên ngoài gửi pull request từ một fork đã chậm nhiều phiên bản so với repository gốc, bạn sẽ hướng dẫn đồng bộ nhánh, xử lý xung đột và xác minh nội dung thay đổi trước khi hợp nhất như thế nào?"
+        knowledge: "Cần nắm quan hệ `upstream` (repository gốc) và `origin` (fork), cùng các cách đồng bộ nhánh từ upstream (Sync fork trên GitHub hoặc fetch và rebase/merge cục bộ). Phải hiểu nguyên tắc giải quyết xung đột theo hướng bảo toàn thay đổi của fork mà không ghi đè mã mới từ upstream, chạy lại toàn bộ CI checks và kiểm tra diff cuối cùng trước khi hợp nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Code review, bảo vệ nhánh và quản lý công việc"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng CODEOWNERS, yêu cầu phê duyệt từ reviewer và quy tắc xử lý review đã lỗi thời như thế nào để bảo đảm những thay đổi liên quan đến mã nhạy cảm được đúng người xem xét?"
+        knowledge: "Cần hiểu cú pháp và thứ tự khớp mẫu của tệp `CODEOWNERS` (quy tắc khớp sau cùng được ưu tiên, gắn cá nhân hoặc `@org/team` theo đường dẫn nhạy cảm) kết hợp tùy chọn bắt buộc phê duyệt từ Code Owners. Đồng thời nắm vai trò của cơ chế hủy bỏ phê duyệt cũ khi có commit mới (`dismiss stale approvals`) và tách biệt người gửi PR với người có quyền phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu nhóm muốn cấm push trực tiếp lên nhánh chính nhưng vẫn cho phép tự động hợp nhất khi kiểm thử đạt, bạn sẽ cấu hình branch protection hoặc rulesets, required status checks và quyền bypass theo những nguyên tắc nào?"
+        knowledge: "Cần phân biệt Branch Protection Rules với Repository Rulesets (hỗ trợ quản lý tập trung và xếp tầng). Phải nắm cơ chế chặn push trực tiếp, bắt buộc PR và `required status checks` (kèm yêu cầu nhánh được cập nhật mới nhất so với base), phối hợp `Auto-merge`/Merge Queue để hợp nhất tự động an toàn, và giới hạn chặt danh sách `bypass` chỉ cho tài khoản khẩn cấp hoặc bot có kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức GitHub Issues, nhãn, milestone và Projects như thế nào để chuyển yêu cầu sản phẩm thành công việc có thể theo dõi, liên kết với pull request và xác minh hoàn thành mà không cập nhật trạng thái thủ công quá nhiều?"
+        knowledge: "Cần nắm cách chuẩn hóa GitHub Issues (labels phân loại, milestones theo đợt phát hành, issue forms), liên kết tự động Issue với PR bằng từ khóa đóng (`Closes #...`, `Fixes #...`) để tự cập nhật khi merge, và thiết lập GitHub Projects (bảng/bảng tính với trường tùy chỉnh cùng built-in workflows tự động chuyển trạng thái theo sự kiện của Issue và PR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân quyền tổ chức, kiểm tra tự động và bảo mật kho mã"
+    questions:
+      - index: 0
+        question: "Trong một GitHub organization có nhiều nhóm nội bộ và nhà thầu, bạn sẽ thiết kế quyền theo team, vai trò ở repository, quy trình mời và thu hồi quyền như thế nào để đáp ứng nguyên tắc đặc quyền tối thiểu?"
+        knowledge: "Cần nắm mô hình phân quyền nhiều lớp của GitHub Organization: vai trò cấp tổ chức (`Owner`, `Member`, và tách `Outside collaborator` cho nhà thầu để không kế thừa quyền mặc định của tổ chức), quản lý nhóm qua `Teams` và năm cấp quyền repository (`Read`, `Triage`, `Write`, `Maintain`, `Admin`). Đồng thời hiểu quy trình kiểm soát truy cập gồm bắt buộc 2FA/SSO, cấp quyền tối thiểu và rà soát/thu hồi kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi pull request từ nguồn không tin cậy kích hoạt GitHub Actions, bạn sẽ giới hạn quyền của GITHUB_TOKEN, bảo vệ secrets, kiểm soát workflow và thiết lập các kiểm tra bắt buộc như thế nào để tránh trao quyền phát hành cho mã chưa được duyệt?"
+        knowledge: "Cần hiểu ranh giới bảo mật sự kiện GitHub Actions với PR từ fork: `pull_request` chạy bằng `GITHUB_TOKEN` chỉ đọc và không có quyền truy cập secrets, trái ngược với `pull_request_target` chạy trong ngữ cảnh nhánh gốc (dễ lộ secret nếu checkout và chạy mã từ PR ngoài). Phải biết khai báo `permissions` tối thiểu cho `GITHUB_TOKEN`, yêu cầu phê duyệt chạy workflow cho người đóng góp ngoài và tách workflow kiểm thử khỏi workflow phát hành có bảo vệ môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phối hợp Dependabot alerts, secret scanning và code scanning trong GitHub như thế nào để phân loại phát hiện bảo mật, xử lý cảnh báo sai và ưu tiên sửa các rủi ro thực sự ảnh hưởng tới repository?"
+        knowledge: "Cần phân biệt vai trò ba lớp bảo vệ trên GitHub: `Dependabot alerts` (phát hiện CVE trong thư viện phụ thuộc), `Secret scanning` (tìm chuỗi bí mật lộ trong mã/lịch sử và hỗ trợ push protection) và `Code scanning` (phân tích tĩnh SAST như CodeQL trên mã nguồn). Phải nắm tiêu chí phân loại ưu tiên dựa trên mức độ nghiêm trọng, ngữ cảnh khai thác thực tế và cách ghi nhận lý do khi đóng cảnh báo dương tính giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu một thành viên vô tình đẩy access token vào commit của nhánh công khai, bạn sẽ tổ chức thu hồi bí mật, rà soát nhật ký truy cập, xử lý lịch sử Git và ngăn ngừa tái diễn ra sao khi bản sao của commit có thể đã được tải về?"
+        knowledge: "Cần nắm nguyên tắc xử lý lộ bí mật trên kho công khai: coi như bí mật đã bị xâm phạm ngay lập tức nên bước đầu tiên bắt buộc là thu hồi/xoay vòng (revoke & rotate) access token trước khi xử lý lịch sử Git. Sau đó phải rà soát nhật ký truy cập để đánh giá mức độ ảnh hưởng, làm sạch lịch sử bằng công cụ viết lại lịch sử (như `git filter-repo`) và bật secret scanning push protection để ngăn tái diễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phát hành phiên bản và quy trình mã nguồn mở"
+    questions:
+      - index: 0
+        question: "Khi phát hành phiên bản ứng dụng từ GitHub, bạn sẽ quản lý tag, GitHub Release, ghi chú thay đổi và artifact đi kèm như thế nào để người sử dụng kiểm chứng được nguồn gốc và tải đúng bản phát hành?"
+        knowledge: "Cần hiểu mối liên kết giữa Git tag (theo Semantic Versioning và hỗ trợ ký xác thực GPG/SSH) với GitHub Release (kèm ghi chú thay đổi tự động hoặc tuyển chọn, tệp artifact biên dịch và cờ pre-release/latest). Để người dùng kiểm chứng tính toàn vẹn và nguồn gốc bản dựng, cần biết cung cấp tệp checksum (SHA-256) và build provenance attestation gắn với commit cùng workflow tạo ra artifact."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng quy trình tiếp nhận đóng góp mã nguồn mở trên GitHub như thế nào bằng CONTRIBUTING, issue và pull request templates, quy tắc ứng xử, giấy phép và cách phản hồi để vừa bảo vệ chất lượng dự án vừa hỗ trợ cộng tác viên mới?"
+        knowledge: "Cần nắm bộ tài liệu nền tảng cho cộng tác mã nguồn mở trên GitHub (Community Health Files): `LICENSE` (xác lập điều khoản pháp lý), `CONTRIBUTING.md` (hướng dẫn thiết lập và quy trình đóng góp), `CODE_OF_CONDUCT.md` (chuẩn mực ứng xử) và Issue/PR templates (chuẩn hóa thông tin cần thiết). Đồng thời hiểu cách duy trì chất lượng mà vẫn thân thiện qua gắn nhãn `good first issue`, CI tự động và phản hồi review rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

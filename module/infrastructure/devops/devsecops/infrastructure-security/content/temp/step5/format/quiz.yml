@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Danh tính, Phân đoạn mạng, Hardening và Mã hóa"
+    questions:
+      - index: 0
+        question: "Runner CI cần đọc artifact cloud trong 15 phút. Cách cấp quyền nào hạn chế hậu quả lộ credential?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trao quyền qua OIDC để nhận credential ngắn hạn."
+            explanation: "Đúng. Trao quyền qua liên kết OIDC giúp CI runner nhận credential tạm thời có thời hạn ngắn (như 15 phút) chỉ cho đúng job đang chạy, giảm thiểu thiệt hại nếu bị lộ."
+          - id: "B"
+            answer: "Ghi access key cố định vào biến môi trường của job."
+            explanation: "Sai. Access key cố định tồn tại dài hạn; nếu lộ trong biến môi trường hoặc log job thì kẻ tấn công có thể khai thác kéo dài cho đến khi thu hồi thủ công."
+          - id: "C"
+            answer: "Dùng khóa quản trị chia sẻ giữa các repository."
+            explanation: "Sai. Dùng chung khóa quản trị giữa nhiều repository vừa vi phạm nguyên tắc ít quyền nhất vừa mở rộng phạm vi ảnh hưởng khi một repo bị xâm nhập."
+          - id: "D"
+            answer: "Lưu mật khẩu người dùng vào file trên runner."
+            explanation: "Sai. Lưu mật khẩu người dùng vào tệp trên runner rất dễ bị tiến trình khác hoặc bản build sau đọc trộm và không có cơ chế tự hết hạn ngắn hạn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Quản trị viên cloud có quyền sửa IAM và firewall. Cách nào giảm rủi ro chiếm quyền tài khoản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giới hạn thời gian đăng nhập trên console cloud."
+            explanation: "Sai. Giới hạn thời gian phiên đăng nhập console chỉ rút ngắn thời lượng mỗi phiên chứ không ngăn được kẻ tấn công đăng nhập lại nếu chỉ cần mật khẩu."
+          - id: "B"
+            answer: "Áp MFA và tài khoản riêng có quyền tối thiểu."
+            explanation: "Đúng. Bắt buộc xác thực đa yếu tố (MFA) chống lộ mật khẩu và tách riêng tài khoản quản trị theo quyền tối thiểu giúp cô lập rủi ro chiếm quyền tài khoản đặc quyền."
+          - id: "C"
+            answer: "Dùng chung tài khoản admin có mật khẩu đổi định kỳ."
+            explanation: "Sai. Dùng chung một tài khoản admin làm mất khả năng truy vết cá nhân và tăng nguy cơ rò rỉ thông tin đăng nhập cho nhiều người, dù có đổi mật khẩu định kỳ."
+          - id: "D"
+            answer: "Chỉ chặn truy cập console ngoài giờ làm việc."
+            explanation: "Sai. Chỉ chặn ngoài giờ làm việc không bảo vệ được tài khoản nếu kẻ tấn công đăng nhập trong giờ hành chính bằng mật khẩu bị đánh cắp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "VPC có subnet web và DB riêng, chỉ web cần PostgreSQL. Rule nào hạn chế dịch chuyển ngang tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho cả VPC vào DB trên tất cả cổng ứng dụng."
+            explanation: "Sai. Mở toàn bộ cổng cho cả VPC khiến bất kỳ workload nào khác trong VPC bị xâm nhập đều có thể kết nối thẳng vào database hoặc dịch vụ phụ trên DB."
+          - id: "B"
+            answer: "Chỉ cho nhóm web vào DB qua TCP 5432."
+            explanation: "Đúng. Giới hạn firewall hoặc security group chỉ cho phép nguồn từ nhóm web đi vào đúng cổng PostgreSQL TCP 5432 giảm tối đa bề mặt dịch chuyển ngang."
+          - id: "C"
+            answer: "Mở TCP 5432 từ Internet để web truy cập."
+            explanation: "Sai. Mở TCP 5432 ra Internet phơi bày trực tiếp cơ sở dữ liệu cho các cuộc tấn công dò mật khẩu và khai thác lỗ hổng từ bên ngoài."
+          - id: "D"
+            answer: "Cho mọi subnet vào DB nhưng chặn lưu lượng ICMP."
+            explanation: "Sai. Chặn ICMP chỉ tắt ping chứ vẫn để toàn bộ các subnet khác kết nối được vào cổng dữ liệu trên DB."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Block storage cloud chứa dữ liệu nhạy cảm. Cấu hình nào bảo vệ dữ liệu lưu trữ và quyền giải mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng TLS ở load balancer nhưng không mã hóa đĩa."
+            explanation: "Sai. TLS ở load balancer chỉ mã hóa lưu lượng mạng trên đường truyền tới người dùng, không bảo vệ dữ liệu đang lưu trên block storage nếu ổ đĩa hoặc snapshot bị truy cập."
+          - id: "B"
+            answer: "Giữ snapshot trong subnet riêng mà không mã hóa."
+            explanation: "Sai. Snapshot chưa mã hóa dù nằm trong mạng riêng vẫn chứa dữ liệu bản rõ và có thể bị đọc nếu có quyền IAM sao chép hoặc gắn snapshot."
+          - id: "C"
+            answer: "Bật mã hóa đĩa và giới hạn quyền sử dụng khóa KMS."
+            explanation: "Đúng. Bật mã hóa dữ liệu lưu trữ cho block volume và snapshot kết hợp kiểm soát chặt quyền sử dụng khóa trên KMS bảo vệ cả dữ liệu trên đĩa lẫn quyền giải mã."
+          - id: "D"
+            answer: "Giới hạn cổng SSH rồi giữ khóa ở cloud-init user data."
+            explanation: "Sai. Lưu khóa trong `cloud-init` user data rất nguy hiểm vì bất kỳ tiến trình hoặc người dùng nào truy cập được metadata service trên VM đều có thể đọc thấy khóa."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Máy bastion chỉ cần SSH bằng public key. Cấu hình nào giảm rủi ro đăng nhập đặc quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi cổng SSH và giữ mật khẩu cho tài khoản root."
+            explanation: "Sai. Đổi cổng SSH chỉ là che giấu bề mặt và vẫn để ngỏ nguy cơ dò mật khẩu trực tiếp vào tài khoản `root`."
+          - id: "B"
+            answer: "Bật SSH password cho root nhưng giới hạn dải IP."
+            explanation: "Sai. Vẫn bật đăng nhập bằng mật khẩu cho `root` khiến kẻ tấn công có thể tấn công vét cạn mật khẩu nếu đứng từ dải IP cho phép."
+          - id: "C"
+            answer: "Đặt mật khẩu root vào vault rồi vẫn cho đăng nhập root."
+            explanation: "Sai. Giữ đăng nhập `root` trực tiếp qua SSH làm giảm tính truy vết cá nhân và cho phép chiếm ngay quyền cao nhất."
+          - id: "D"
+            answer: "Tắt xác thực SSH bằng mật khẩu và root login trực tiếp."
+            explanation: "Đúng. Cấu hình tắt xác thực mật khẩu SSH và tắt đăng nhập `root` trực tiếp buộc mọi người đăng nhập bằng tài khoản cá nhân với khóa public key riêng rồi mới leo thang quyền khi cần."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Hai dịch vụ nội bộ cần xác thực danh tính cả hai đầu trong kết nối. Cơ chế nào đáp ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng TLS để xác thực chứng chỉ phía server."
+            explanation: "Sai. TLS một chiều chỉ giúp client xác thực chứng chỉ của server, phía server chưa xác thực được danh tính mật mã của client gọi tới."
+          - id: "B"
+            answer: "Dùng firewall giới hạn dải IP của các subnet."
+            explanation: "Sai. Firewall theo dải IP chỉ kiểm tra địa chỉ mạng nguồn chứ không xác thực danh tính từng dịch vụ."
+          - id: "C"
+            answer: "Mã hóa payload với base64 trước khi gửi request."
+            explanation: "Sai. Base64 chỉ là phép mã hóa biểu diễn dữ liệu có thể giải ngược dễ dàng, không có tác dụng bảo mật hay xác thực danh tính."
+          - id: "D"
+            answer: "Dùng mTLS và kiểm tra chứng chỉ của cả hai phía."
+            explanation: "Đúng. Mutual TLS (mTLS) yêu cầu cả client và server trình chứng chỉ X.509 hợp lệ khi bắt tay TLS và xác minh chuỗi tin cậy của cả hai đầu."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Bảo mật IaC, Policy as Code và Kubernetes"
+    questions:
+      - index: 0
+        question: "Terraform plan cho thấy security group mở SSH 22 từ `0.0.0.0/0`. Cách xử lý nào đúng trước apply?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu hẹp dải IP được phép rồi quét lại bản plan."
+            explanation: "Đúng. Khi phát hiện cấu hình rủi ro trong `terraform plan` (mở SSH `0.0.0.0/0`), cần sửa mã IaC để thu hẹp dải IP nguồn được phép rồi chạy lại plan và quét bảo mật trước khi apply."
+          - id: "B"
+            answer: "Đổi port SSH trong image ứng dụng đã deploy trên cloud."
+            explanation: "Sai. Đổi port SSH bên trong image ứng dụng không sửa được rule mở rộng trên security group và không ngăn máy quét cổng trên Internet tìm thấy dịch vụ."
+          - id: "C"
+            answer: "Tắt rule scanner vì dải IP đã được khai báo."
+            explanation: "Sai. Tắt rule của trình quét IaC là che giấu lỗi bảo mật nghiêm trọng, để lọt lỗ hổng lên môi trường cloud."
+          - id: "D"
+            answer: "Apply trước để xem có ai thực sự kết nối được."
+            explanation: "Sai. Apply cấu hình mở cổng 22 ra toàn Internet lên cloud trước sẽ lập tức phơi bày máy chủ trước bot dò quét tự động."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Đội muốn chặn Terraform tạo bucket public bằng policy as code. Bước nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu ticket review sau khi Terraform đã apply."
+            explanation: "Sai. Ghi nhận ticket review sau khi đã `apply` là xử lý thụ động khi bucket public đã kịp tạo trên cloud."
+          - id: "B"
+            answer: "Chỉ quét access log sau khi bucket được tạo."
+            explanation: "Sai. Quét access log sau khi bucket đã tạo chỉ phát hiện truy cập sau sự cố chứ không ngăn chặn việc tạo bucket công khai từ đầu."
+          - id: "C"
+            answer: "Đánh giá plan theo policy và chặn CI khi vi phạm."
+            explanation: "Đúng. Policy as code đánh giá trực tiếp tệp kế hoạch `terraform plan` JSON trong pipeline CI và trả lỗi chặn bước `apply` nếu phát hiện cấu hình cho phép public access."
+          - id: "D"
+            answer: "Đặt nhãn `private` cho bucket rồi bỏ kiểm tra policy."
+            explanation: "Sai. Nhãn `private` chỉ là metadata mô tả, không có tác dụng cưỡng chế chính sách truy cập và bỏ qua kiểm tra policy làm mất hàng rào bảo vệ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Security group production bị sửa trực tiếp trên console, lệch IaC. Trước khi đồng bộ nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sửa state thủ công để loại chênh lệch trên dashboard."
+            explanation: "Sai. Sửa tay tệp state để giấu chênh lệch khiến mã IaC và hạ tầng thực tế càng lệch nhau, gây rủi ro phá hủy hoặc mở lỗ hổng trong lần apply kế tiếp."
+          - id: "B"
+            answer: "Bỏ qua vì thay đổi có thể do administrator hợp lệ."
+            explanation: "Sai. Bỏ qua drift trên security group production có thể vô tình giữ lại rule mở cổng nguy hiểm hoặc bị ghi đè mất thay đổi khẩn cấp ở lần chạy sau."
+          - id: "C"
+            answer: "Xóa toàn bộ stack rồi áp lại từ nhánh release."
+            explanation: "Sai. Xóa toàn bộ stack trên production để chạy lại từ đầu gây gián đoạn dịch vụ nghiêm trọng và mất trạng thái hạ tầng."
+          - id: "D"
+            answer: "Xem drift qua plan, xác minh rồi đồng bộ theo IaC."
+            explanation: "Đúng. Cần chạy `terraform plan` để xem chính xác drift, xác minh nguyên nhân thay đổi thủ công trên console rồi cập nhật mã IaC hoặc hoàn nguyên cấu hình thống nhất theo IaC."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Terraform đánh dấu biến mật khẩu DB là `sensitive`, nhưng state vẫn chứa giá trị. Bảo vệ state thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa backend và giới hạn IAM đọc state."
+            explanation: "Đúng. Thuộc tính `sensitive = true` của Terraform chỉ ẩn giá trị trên CLI/log chứ vẫn ghi nguyên giá trị bí mật vào tệp state; vì vậy bắt buộc lưu state ở remote backend có mã hóa và siết quyền IAM đọc state."
+          - id: "B"
+            answer: "Chỉ dùng `sensitive=true` để loại mật khẩu khỏi state."
+            explanation: "Sai. `sensitive = true` không loại bỏ hay mã hóa giá trị khỏi tệp `terraform.tfstate`."
+          - id: "C"
+            answer: "Đẩy state vào Git private và duyệt bằng pull request."
+            explanation: "Sai. Đẩy tệp state chứa mật khẩu bản rõ vào Git khiến bí mật nằm vĩnh viễn trong lịch sử commit của mọi bản sao kho mã nguồn."
+          - id: "D"
+            answer: "Chỉ ẩn output CI rồi lưu state trên runner."
+            explanation: "Sai. Lưu state cục bộ trên runner CI vừa dễ thất lạc giữa các lần chạy vừa có thể bị lộ qua workspace hoặc bộ nhớ đệm của runner."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Pod giám sát tại namespace `metrics` chỉ cần get/list Pod ở đó. Cấp RBAC nào vừa đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán cluster-admin cho ServiceAccount bằng ClusterRoleBinding."
+            explanation: "Sai. `cluster-admin` qua `ClusterRoleBinding` trao toàn quyền quản trị mọi tài nguyên trên toàn bộ các namespace của cluster, dư thừa quyền nghiêm trọng."
+          - id: "B"
+            answer: "Dùng ClusterRoleBinding gán quyền edit trên toàn cluster."
+            explanation: "Sai. Quyền `edit` trên toàn cluster qua `ClusterRoleBinding` cho phép sửa đổi và xóa tài nguyên ở mọi namespace, vượt xa nhu cầu chỉ đọc Pod trong `metrics`."
+          - id: "C"
+            answer: "Tạo Role đọc pods và RoleBinding trong namespace metrics."
+            explanation: "Đúng. Tạo `Role` giới hạn động từ `get`, `list` trên tài nguyên `pods` và gắn với ServiceAccount bằng `RoleBinding` ngay trong namespace `metrics` bảo đảm đúng nguyên tắc ít quyền nhất."
+          - id: "D"
+            answer: "Dùng ServiceAccount mặc định ở namespace kube-system."
+            explanation: "Sai. Dùng ServiceAccount mặc định ở namespace `kube-system` làm trộn lẫn ranh giới phân quyền giữa workload giám sát và thành phần hệ thống lõi."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Cluster phải từ chối Pod vi phạm mức Restricted thay vì chỉ cảnh báo. Nhãn namespace nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`pod-security.kubernetes.io/audit: restricted`."
+            explanation: "Sai. Nhãn `pod-security.kubernetes.io/audit: restricted` chỉ ghi nhận sự kiện vi phạm vào audit log mà vẫn cho phép Pod chạy bình thường."
+          - id: "B"
+            answer: "`pod-security.kubernetes.io/warn: restricted`."
+            explanation: "Sai. Nhãn `pod-security.kubernetes.io/warn: restricted` chỉ hiển thị cảnh báo cho người dùng lúc tạo Pod chứ không chặn Pod vi phạm."
+          - id: "C"
+            answer: "`pod-security.kubernetes.io/enforce: restricted`."
+            explanation: "Đúng. Trong Pod Security Admission của Kubernetes, chế độ `enforce` với mức `restricted` sẽ từ chối mọi Pod vi phạm cấu hình bảo mật nghiêm ngặt."
+          - id: "D"
+            answer: "`pod-security.kubernetes.io/enforce: privileged`."
+            explanation: "Sai. Mức `privileged` là mức mở rộng nhất, hầu như không áp đặt hạn chế bảo mật nào cho container."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Giám sát, Ngoại lệ chính sách và Ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Sau khi VM bị xóa, đội bảo mật vẫn cần biết ai sửa IAM policy cloud. Thiết kế log nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi log hệ điều hành trên ổ đĩa VM rồi xóa cùng VM."
+            explanation: "Sai. Log hệ điều hành trên ổ đĩa VM sẽ mất khi VM bị xóa và cũng không ghi lại các thao tác thay đổi IAM policy diễn ra ở tầng điều khiển cloud."
+          - id: "B"
+            answer: "Bật audit control plane và lưu log tập trung chống sửa."
+            explanation: "Đúng. Bật nhật ký kiểm toán tầng điều khiển cloud và đẩy về kho tập trung chống sửa xóa bảo đảm lưu giữ đầy đủ bằng chứng ai đã sửa IAM policy ngay cả khi VM bị xóa."
+          - id: "C"
+            answer: "Chỉ lưu access log của dịch vụ load balancer."
+            explanation: "Sai. Access log của load balancer chỉ ghi nhận yêu cầu HTTP/TCP đi qua ứng dụng, không ghi nhận các lệnh quản trị IAM."
+          - id: "D"
+            answer: "Đọc log build của runner khi xảy ra sự cố."
+            explanation: "Sai. Log build của runner chỉ phản ánh hoạt động của CI pipeline, không ghi nhận thay đổi IAM được thực hiện trực tiếp qua console hoặc CLI ngoài CI."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một resource vi phạm policy IaC nhưng cần ngoại lệ tạm để migration. Hồ sơ nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt rule policy toàn dự án đến khi migration hoàn tất."
+            explanation: "Sai. Tắt hẳn rule policy cho toàn dự án khiến mọi tài nguyên mới khác cũng bị bỏ qua kiểm tra bảo mật trong suốt thời gian chờ migration."
+          - id: "B"
+            answer: "Ghi lý do rủi ro, owner, biện pháp bù và hạn hết."
+            explanation: "Đúng. Hồ sơ ngoại lệ tạm thời phải ghi rõ lý do kỹ thuật và rủi ro chấp nhận, chủ sở hữu chịu trách nhiệm (owner), biện pháp kiểm soát bù và ngày hết hạn cụ thể."
+          - id: "C"
+            answer: "Thay tên resource để scanner bỏ qua rule hiện có."
+            explanation: "Sai. Đổi tên resource để lách scanner làm mất kiểm soát tuân thủ và che giấu rủi ro thay vì quản trị minh bạch."
+          - id: "D"
+            answer: "Chuyển lỗi sang cảnh báo mà không ghi người duyệt."
+            explanation: "Sai. Hạ mức lỗi xuống cảnh báo mà không ghi nhận người phê duyệt và thời hạn khiến ngoại lệ dễ bị lãng quên vĩnh viễn."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Bastion có CVE nghiêm trọng trong OpenSSH và lộ SSH ra Internet. Ưu tiên xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi cổng SSH rồi trì hoãn cập nhật bản vá đến kỳ sau."
+            explanation: "Sai. Đổi cổng SSH không vá được lỗ hổng trong OpenSSH; công cụ quét cổng tự động nhanh chóng tìm ra cổng mới và vẫn khai thác được CVE."
+          - id: "B"
+            answer: "Tăng tài nguyên bastion để giảm tải khi bị scan."
+            explanation: "Sai. Tăng CPU/RAM của bastion không khắc phục lỗi bảo mật trong OpenSSH mà chỉ làm lãng phí chi phí."
+          - id: "C"
+            answer: "Thêm tag hardened vào image nhưng giữ bản CVE."
+            explanation: "Sai. Gắn nhãn `hardened` lên image vẫn giữ bản OpenSSH có CVE nghiêm trọng là sai sự thật và không giảm bất kỳ rủi ro khai thác nào."
+          - id: "D"
+            answer: "Giới hạn nguồn truy cập, vá và kiểm chứng phiên bản."
+            explanation: "Đúng. Cần thực hiện đồng bộ cả giảm phơi nhiễm ngay lập tức (thu hẹp dải IP hoặc VPN nguồn được phép SSH), cập nhật bản vá OpenSSH khắc phục CVE và kiểm chứng lại phiên bản đang chạy."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một access key cloud bị in vào log CI công khai. Hành động ứng phó ban đầu nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu hồi key, kiểm audit và cấp lại qua cơ chế an toàn."
+            explanation: "Đúng. Khi access key bị lộ công khai, phải thu hồi ngay lập tức để cắt đứt nguy cơ lạm dụng, kiểm tra audit log xem khóa đã bị dùng trái phép chưa và cấp lại quyền mới qua cơ chế an toàn."
+          - id: "B"
+            answer: "Chỉ xóa dòng log và giữ nguyên access key đang dùng."
+            explanation: "Sai. Chỉ xóa dòng log không làm vô hiệu hóa khóa đã bị bot quét thu thập trước đó; giữ nguyên key cũ khiến hệ thống tiếp tục đứng trước nguy cơ bị xâm nhập."
+          - id: "C"
+            answer: "Chuyển job sang runner khác để ẩn khóa cũ."
+            explanation: "Sai. Chuyển job sang runner khác không ảnh hưởng đến hiệu lực của access key đã bị lộ trong nhật ký công khai."
+          - id: "D"
+            answer: "Đổi tên biến secret trong CI mà không thu hồi key."
+            explanation: "Sai. Đổi tên biến secret trong CI không thu hồi giá trị access key cũ trên hệ thống cloud."
+        correctAnswerId: "A"

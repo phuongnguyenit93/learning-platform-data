@@ -1,0 +1,1111 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Migration có phiên bản và Quy ước thiết kế"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao thay đổi lược đồ cơ sở dữ liệu cần được quản lý bằng migration có phiên bản như thế nào?"
+        knowledge: "Nguyên lý Schema as Code: quản lý thay đổi CSDL bằng các tập lệnh có phiên bản gắn với Git giúp đảm bảo khả năng tái lập chính xác qua mọi môi trường (dev/staging/prod), truy vết rõ lịch sử ai thay đổi gì khi nào, hỗ trợ review tự động và tích hợp triển khai nhất quán trong CI/CD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt migration có kiểm soát với chỉnh sửa schema thủ công trực tiếp trên từng môi trường ra sao?"
+        knowledge: "So sánh hai cách tiếp cận: chỉnh sửa tay trực tiếp dễ gây lệch cấu trúc giữa các môi trường (schema drift), thiếu bản ghi kiểm toán/peer review, dễ sót bước khi triển khai lên production và không tái tạo được DB từ đầu; trong khi migration có phiên bản thực thi tuần tự, có khóa chống chạy đúp, có checksum và đồng bộ với mã nguồn ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định các yêu cầu nghiệp vụ và kỹ thuật cần có trước khi đề xuất một migration như thế nào?"
+        knowledge: "Phân tích tiền điều kiện thiết kế migration: làm rõ mục tiêu nghiệp vụ, bảng/cột bị tác động và quy mô số dòng thực tế trên production, đánh giá khóa bảng/downtime cho phép, kiểm tra tính tương thích với các phiên bản ứng dụng/consumer downstream (CDC/BI) và xác định phương án rollback hoặc forward-fix."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt thay đổi cấu trúc, thay đổi dữ liệu và thay đổi dữ liệu tham chiếu trong kế hoạch migration ra sao?"
+        knowledge: "Phân loại ba bản chất thay đổi: thay đổi cấu trúc (DDL — tạo/sửa bảng, cột, index, ràng buộc, thường ảnh hưởng khóa/metadata); thay đổi dữ liệu nghiệp vụ (DML/backfill — chuyển đổi lượng bản ghi lớn hiện có, ảnh hưởng I/O và replication lag); và dữ liệu tham chiếu/danh mục (seed/reference data — cần đảm bảo idempotent khi chạy lặp qua các môi trường)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá mức độ rủi ro của một thay đổi schema từ quy mô dữ liệu và các ứng dụng phụ thuộc như thế nào?"
+        knowledge: "Ma trận đánh giá rủi ro migration: kết hợp kích thước bảng/tần suất ghi (bảng hàng trăm triệu dòng dễ kẹt khóa DDL hoặc bão I/O), loại thao tác (thêm cột nullable nhanh vs đổi kiểu/thêm NOT NULL/xóa cột phá vỡ tương thích), số lượng dịch vụ/pipeline phụ thuộc đang đọc-ghi bảng đó và mức độ khó phục hồi nếu lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức lịch sử thay đổi schema để người mới có thể tái tạo một database từ đầu ra sao?"
+        knowledge: "Tính bất biến và liền mạch của chuỗi migration: giữ nguyên toàn bộ các script đã phát hành từ phiên bản đầu tiên (hoặc gom định kỳ thành baseline/snapshot sạch đã kiểm chứng trên môi trường mới khi lịch sử quá dài) để chỉ cần một lệnh chạy trên DB trống sẽ dựng lại chính xác cấu trúc, index, ràng buộc và dữ liệu khởi tạo chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy ước đặt tên và đánh số migration để dễ theo dõi khi nhiều người cùng phát triển như thế nào?"
+        knowledge: "Quy ước đặt tên chống xung đột khi làm việc song song: dùng tiền tố thời gian chính xác (YYYYMMDDHHMMSS) thay vì số thứ tự tăng dần 001/002 (dễ trùng số khi nhiều nhánh PR mở cùng lúc), kèm mô tả ngắn gọn rõ hành động theo chuẩn công cụ (ví dụ V20261128143000__add_order_status_idx.sql)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định một migration nên chứa bao nhiêu thay đổi để vừa dễ review vừa dễ xử lý lỗi ra sao?"
+        knowledge: "Nguyên tắc tách nhỏ đơn vị nguyên tử (atomic & single-purpose migration): mỗi file migration chỉ nên phục vụ một thay đổi logic rõ ràng (đặc biệt tách riêng DDL nặng với DDL nhẹ và tách riêng DDL với DML backfill lớn), giúp code review nhanh, hạn chế bán kính lỗi nếu thất bại giữa chừng (nhất là ở engine không hỗ trợ transactional DDL) và dễ khoanh vùng xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quyết định khi nào cần tách một thay đổi lớn thành nhiều migration liên tiếp như thế nào?"
+        knowledge: "Các trường hợp bắt buộc tách thành nhiều bước phát hành liên tiếp: khi thay đổi phá vỡ tương thích ngược với bản ứng dụng đang chạy (phải tách thành pha Expand, pha Backfill, deploy app mới rồi mới pha Contract), khi trộn lệnh cần chạy ngoài transaction (như CREATE INDEX CONCURRENTLY) với lệnh trong transaction, hoặc khi thao tác khóa lâu cần cô lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn liên kết migration với mã nguồn ứng dụng và phiên bản phát hành theo cách nào?"
+        knowledge: "Quản lý đồng bộ mã nguồn và lược đồ (Co-versioning): đặt các tệp migration ngay trong repository của dịch vụ sở hữu database đó (được gắn tag release/commit SHA chung), ghi rõ trong lịch sử phát hành/CI artifact phiên bản ứng dụng nào tương thích với phiên bản schema nào, và dùng hợp đồng tương thích N/N-1 cho quá trình triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm soát Schema Drift, Xung đột nhánh và Đa dịch vụ"
+    questions:
+      - index: 0
+        question: "Bạn xác định schema nào là nguồn sự thật khi cấu trúc giữa development, staging và production khác nhau ra sao?"
+        knowledge: "Phân biệt nguồn sự thật về trạng thái thực tế và nguồn sự thật thiết kế: ở góc độ lịch sử thay đổi mong muốn, repository Git chứa các script migration đã hợp nhất là nguồn chuẩn; nhưng khi xử lý sự cố sản xuất, cấu trúc thực tế đang phục vụ dữ liệu trên Production là thực tế bất biến mà các thay đổi tiếp theo phải đối chiếu để hòa giải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm chứng một môi trường có đúng phiên bản schema mà ứng dụng yêu cầu bằng cách nào?"
+        knowledge: "Kiểm tra hai tầng trước khi ứng dụng nhận traffic: đối chiếu bảng theo dõi lịch sử của công cụ migration (flyway_schema_history / databasechangelog) xem phiên bản mới nhất đã áp dụng thành công và không có bản ghi pending/failed, kết hợp kiểm tra schema validation/pre-flight check của ứng dụng hoặc ORM đối với các bảng/cột trọng yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện schema drift do thao tác thủ công hoặc script ngoài quy trình như thế nào?"
+        knowledge: "Cơ chế phát hiện lệch lược đồ (Drift Detection): định kỳ chạy công cụ so sánh DDL thực tế trên production (như pg_dump --schema-only / mysqldump --no-data hoặc lệnh diff/snapshot của Liquibase/Atlas/SchemaSpy) với kết quả dựng từ toàn bộ chuỗi migration trong Git trên một DB tạm sạch, kèm cảnh báo audit log khi có lệnh DDL chạy ngoài tài khoản CI/CD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý trường hợp một nhóm đã thay đổi schema trên production nhưng chưa bổ sung migration vào repository ra sao?"
+        knowledge: "Quy trình hòa giải drift an toàn mà không phá production: trích xuất chính xác DDL đã chạy tay trên production, đưa vào script migration có kèm kiểm tra điều kiện an toàn (IF NOT EXISTS / preconditions của Liquibase hoặc Flyway repair/baseline có kiểm soát) để script chạy trơn trên production (ghi nhận trạng thái đã áp dụng) đồng thời vẫn tạo mới đúng trên dev/staging/CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quy trình kiểm duyệt migration khi nhiều nhóm cùng sở hữu một database như thế nào?"
+        knowledge: "Quản trị thay đổi trên shared database: thiết lập CODEOWNERS cho thư mục migration yêu cầu phê duyệt chéo từ DBA/Platform và đại diện các nhóm liên quan, quy định rõ quyền sở hữu bảng/schema theo từng domain, bắt buộc kiểm tra tác động lên view/khóa ngoại/index chung và chạy kiểm thử tích hợp toàn cục trước khi merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm soát thứ tự áp dụng migration trong các nhánh phát triển được hợp nhất không theo thứ tự ra sao?"
+        knowledge: "Vấn đề out-of-order migration khi nhánh A tạo timestamp sớm hơn nhưng merge sau nhánh B đã chạy trên staging/prod: tránh đặt số phiên bản cố định sớm gây kẹt thứ tự tuyến tính, yêu cầu rebase/đặt lại timestamp migration sang mốc mới nhất trước khi merge vào nhánh chính (CI chặn PR có migration cũ hơn phiên bản đã phát hành, trừ trường hợp cố ý bật outOfOrder có kiểm soát)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý hai migration phát triển độc lập cùng thay đổi một bảng trước khi merge như thế nào?"
+        knowledge: "Giải quyết xung đột logic trên cùng bảng trước khi hợp nhất: phát hiện thông qua kiểm tra danh sách bảng chạm tới trong PR và chạy thử toàn bộ chuỗi migration trên DB sạch trong CI; phối hợp gộp hoặc tuần tự hóa hai migration (ví dụ kiểm tra xem cả hai có thêm cùng tên cột/index, hay một bên xóa/đổi kiểu cột mà bên kia đang tham chiếu) để đảm bảo kết quả cuối hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá tác động của việc chỉnh sửa một migration đã chạy ở production như thế nào?"
+        knowledge: "Nguyên tắc bất biến của migration đã phát hành (Immutable History): sửa trực tiếp nội dung tệp migration đã chạy trên production làm sai lệch checksum và khiến công cụ như Flyway/Liquibase báo lỗi chặn toàn bộ pipeline về sau, đồng thời các môi trường đã chạy bản cũ sẽ không nhận thay đổi mới. Mọi sửa đổi sau khi đã áp dụng phải viết thành một tệp migration mới (forward change)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức migration riêng cho từng service trong kiến trúc microservices dùng chung hạ tầng database ra sao?"
+        knowledge: "Cô lập phạm vi quản lý trong hạ tầng dùng chung: cấp riêng database hoặc schema độc lập cho mỗi microservice kèm tài khoản và bảng lịch sử migration riêng (flyway_schema_history nằm trong từng schema của service), cấm tham chiếu khóa ngoại/JOIN trực tiếp xuyên schema dịch vụ và cho phép từng service tự chạy pipeline migration độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quản lý migration trong hệ thống có nhiều schema hoặc nhiều database phụ thuộc lẫn nhau như thế nào?"
+        knowledge: "Điều phối phụ thuộc liên cơ sở dữ liệu (cross-schema/cross-DB ordering): ưu tiên cắt giảm phụ thuộc cứng ở tầng schema bằng sự kiện/API; nếu bắt buộc có phụ thuộc (ví dụ schema lõi cung cấp view/hợp đồng cho schema báo cáo), phải thiết kế thay đổi theo pha tương thích ngược, định nghĩa rõ thứ tự triển khai tầng cung cấp trước tầng tiêu thụ và kiểm thử tích hợp đa schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chiến lược Expand–Migrate–Contract và Tương thích ngược"
+    questions:
+      - index: 0
+        question: "Bạn chọn thay đổi tương thích ngược hay yêu cầu nâng cấp đồng thời ứng dụng và database dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí quyết định Zero-Downtime Backward-Compatible vs Coordinated Downtime: dựa vào SLA uptime của dịch vụ, mô hình triển khai (rolling/blue-green bắt buộc ứng dụng cũ và mới chạy song song trên cùng một schema nên đòi hỏi tương thích ngược), chi phí kỹ thuật để giữ tương thích tạm thời và liệu hệ thống có cho phép cửa sổ bảo trì dừng toàn bộ ứng dụng hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn định nghĩa khả năng tương thích giữa phiên bản ứng dụng cũ, mới và schema chuyển tiếp như thế nào?"
+        knowledge: "Khái niệm tương thích N và N-1 (Forward & Backward Schema Compatibility): tại thời điểm chuyển tiếp, schema mới phải cho phép phiên bản ứng dụng cũ (N-1) tiếp tục đọc/ghi không lỗi và không làm hỏng tính toàn vẹn dữ liệu cho bản mới (N); đồng thời bản mới (N) cũng phải sẵn sàng hoạt động (hoặc fallback) nếu cần rollback về phiên bản ứng dụng cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích chiến lược expand–migrate–contract bằng ví dụ đổi cấu trúc dữ liệu ra sao?"
+        knowledge: "Chu trình ba pha của Expand–Migrate–Contract (ví dụ tách cột full_name thành first_name và last_name): pha Expand thêm cột mới ở trạng thái nullable song song với cột cũ; pha Migrate triển khai ứng dụng ghi đồng thời cả hai (dual-write), chạy backfill dữ liệu lịch sử, rồi chuyển dần sang đọc cột mới; pha Contract chỉ xóa cột cũ khi chắc chắn không còn phiên bản ứng dụng nào tham chiếu nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn bổ sung cột mới mà vẫn cho phép các phiên bản ứng dụng cũ tiếp tục ghi dữ liệu như thế nào?"
+        knowledge: "Quy tắc thêm cột an toàn cho bản ghi cũ (Safe Column Addition): cột mới thêm ở bước đầu phải cho phép NULL hoặc có giá trị DEFAULT ở tầng database để các câu lệnh INSERT từ phiên bản ứng dụng cũ (không liệt kê cột mới) không bị từ chối; tránh dùng SELECT * ở ứng dụng để không bị lệch ánh xạ cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế bước chuyển dữ liệu từ cột cũ sang cột mới khi ứng dụng còn đang hoạt động ra sao?"
+        knowledge: "Kết hợp hai cơ chế đồng bộ trực tuyến để không sót dữ liệu: kích hoạt dual-write ở ứng dụng mới (hoặc trigger tạm thời ở DB nếu còn app cũ đang ghi cột cũ) để mọi bản ghi mới/cập nhật đều có dữ liệu ở cột mới, chạy song song với job backfill theo lô nhỏ cho toàn bộ bản ghi lịch sử chưa có giá trị ở cột mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định thời điểm an toàn để ngừng đọc hoặc ghi vào cột cũ như thế nào?"
+        knowledge: "Cổng kiểm tra trước khi cắt bỏ sử dụng cột cũ: xác nhận qua dữ liệu triển khai (tất cả pod/instance phiên bản ứng dụng cũ đã tắt hoàn toàn), kiểm tra tỷ lệ giá trị thiếu/chênh lệch giữa cột cũ và mới bằng 0 trong nhiều chu kỳ kiểm tra, và theo dõi metric/query log xác nhận không còn câu SQL hoặc pipeline BI/CDC nào đọc hay ghi cột cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quyết định lúc nào có thể xóa một cột đã ngừng sử dụng từ ứng dụng ra sao?"
+        knowledge: "Nguyên tắc trì hoãn bước Contract có kiểm soát: chỉ xóa vật lý cột cũ ở một bản phát hành sau khi mã nguồn không còn đọc/ghi cột đó đã ổn định hoàn toàn qua cửa sổ rollback an toàn (không còn khả năng rollback ứng dụng về bản dùng cột cũ), đã tách cột khỏi mọi view/trigger/CDC và đã có backup trước khi xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý việc đổi tên cột mà không làm hỏng những bản ứng dụng chưa được cập nhật như thế nào?"
+        knowledge: "Tránh chạy trực tiếp ALTER TABLE RENAME COLUMN trên production khi còn bản ứng dụng cũ hoặc consumer đang đọc tên cũ: áp dụng Expand–Migrate–Contract bằng cách tạo cột mang tên mới, đồng bộ dữ liệu qua dual-write/trigger + backfill, chuyển toàn bộ ứng dụng sang tên mới rồi mới xóa cột tên cũ (hoặc dùng view tương thích tạm thời nếu chỉ phục vụ đọc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế thay đổi tên bảng khi nhiều dịch vụ vẫn sử dụng tên cũ ra sao?"
+        knowledge: "Cơ chế chuyển đổi tên bảng không gián đoạn: tạo bảng mới (hoặc đổi tên kết hợp tạo View/Synonym mang tên bảng cũ để làm lớp tương thích tạm thời cho các dịch vụ chưa nâng cấp — lưu ý khả năng cập nhật qua view của từng engine), đồng bộ dữ liệu chuyển tiếp và thông báo lộ trình ngừng hỗ trợ (deprecation window) cho các đội phụ thuộc trước khi gỡ tên cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Biến đổi Cột, Kiểu dữ liệu và Ràng buộc an toàn"
+    questions:
+      - index: 0
+        question: "Bạn chuyển một trường dạng chuỗi sang kiểu số mà vẫn xử lý được dữ liệu không hợp lệ như thế nào?"
+        knowledge: "Không bao giờ ép kiểu trực tiếp tại chỗ (ALTER COLUMN TYPE) trên production vì vừa khóa bảng rewrite vừa đổ vỡ toàn bộ lệnh nếu có một dòng chuỗi bẩn ('N/A', khoảng trắng). Cần thêm cột kiểu số mới (nullable), chạy kiểm tra/backfill tách riêng các bản ghi lỗi sang bảng kiểm tra hoặc quy ước xử lý, dùng dual-write rồi chuyển đổi dần theo Expand–Migrate–Contract."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thay đổi độ dài cột mà không làm mất dữ liệu hoặc gây lỗi ghi ngoài ý muốn ra sao?"
+        knowledge: "Phân biệt mở rộng độ dài (widening, ví dụ VARCHAR(50) -> VARCHAR(255) — thường chỉ đổi metadata hoặc nhẹ hơn nhiều tùy engine, nhưng chú ý giới hạn kích thước khóa index) với thu hẹp độ dài (narrowing — có nguy cơ cắt cụt dữ liệu hoặc lỗi ghi nếu dữ liệu hiện tại hay ứng dụng cũ vẫn vượt ngưỡng mới). Với thu hẹp, phải kiểm tra max length thực tế, chặn từ tầng ứng dụng/ràng buộc mềm trước khi thu hẹp vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đưa một cột từ cho phép NULL sang NOT NULL theo các bước an toàn như thế nào?"
+        knowledge: "Quy trình bật NOT NULL không khóa toàn bảng kéo dài: đảm bảo ứng dụng đã luôn ghi giá trị hợp lệ (không ghi NULL mới), chạy backfill điền giá trị cho toàn bộ bản ghi NULL cũ theo lô, sau đó ở PostgreSQL dùng CHECK (col IS NOT NULL) NOT VALID (chỉ kiểm tra dòng mới ngay lập tức mà không quét bảng) rồi chạy VALIDATE CONSTRAINT (chỉ giữ khóa chia sẻ nhẹ) trước khi đổi sang NOT NULL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thêm giá trị mặc định cho cột mới mà vẫn kiểm soát tác động tới dữ liệu hiện có ra sao?"
+        knowledge: "Hiểu cơ chế xử lý DEFAULT theo engine và phiên bản: ở các bản hiện đại (PostgreSQL 11+, MySQL 8.0 INSTANT), thêm cột có hằng số DEFAULT chỉ cập nhật metadata tức thì không viết lại bảng (ngoại trừ biểu thức biến động như random()/UUID); tuy nhiên nếu ngữ nghĩa nghiệp vụ khác nhau giữa bản ghi cũ (cần giá trị lịch sử riêng) và bản ghi mới, phải tách bước gán DEFAULT với bước backfill có chủ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế bổ sung ràng buộc UNIQUE khi dữ liệu đang có bản ghi trùng như thế nào?"
+        knowledge: "Quy trình xử lý dữ liệu trùng trước khi áp đặt UNIQUE: chạy truy vấn tìm và phân loại các cặp trùng lặp, phối hợp nghiệp vụ quyết định giữ bản ghi chuẩn nào và gộp/xóa/đánh dấu bản ghi trùng, cập nhật khóa ngoại trỏ về bản ghi bị gộp nếu có, đồng thời đảm bảo ứng dụng không tiếp tục tạo trùng trong lúc dọn dẹp trước khi tạo UNIQUE INDEX (ưu tiên CONCURRENTLY) và gắn ràng buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định cách xử lý dữ liệu vi phạm CHECK hoặc khóa ngoại trước khi bật ràng buộc ra sao?"
+        knowledge: "Mẫu hai pha NOT VALID -> VALIDATE (hoặc kiểm tra tiền điều kiện trước khi thêm ràng buộc): chạy truy vấn phát hiện toàn bộ bản ghi mồ côi/vi phạm trước để sửa hoặc làm sạch, sau đó thêm ràng buộc ở trạng thái NOT VALID (ngăn dữ liệu mới vi phạm ngay mà không khóa quét dữ liệu cũ) rồi chạy VALIDATE CONSTRAINT sau khi dữ liệu lịch sử đã sạch hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chuyển khóa chính tự nhiên sang khóa thay thế trong một hệ thống đang có nhiều bảng tham chiếu như thế nào?"
+        knowledge: "Kế hoạch chuyển đổi khóa chính đa bảng theo từng pha: thêm cột surrogate PK mới (kèm UNIQUE index và backfill giá trị duy nhất), thêm cột FK mới tương ứng ở các bảng con và backfill ánh xạ theo khóa tự nhiên cũ, duy trì dual-write cả hai loại khóa và xác minh nhất quán, chuyển dần toàn bộ JOIN/truy vấn sang khóa mới rồi mới hạ cấp khóa tự nhiên cũ xuống thành thuộc tính thường/unique."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lên kế hoạch thay đổi khóa ngoại khi quan hệ nghiệp vụ giữa các bảng được tổ chức lại ra sao?"
+        knowledge: "Quản lý tái cấu trúc quan hệ (ví dụ đổi 1-n sang n-n hoặc đổi bảng cha tham chiếu): tạo cấu trúc quan hệ/bảng trung gian mới song song trong khi vẫn giữ khóa ngoại cũ hoạt động; đồng bộ dữ liệu sang mô hình mới qua dual-write và backfill; kiểm tra không còn vi phạm tham chiếu trước khi bật ràng buộc khóa ngoại mới (lưu ý tạo index trên cột FK trước) rồi mới gỡ bỏ ràng buộc cũ ở pha Contract."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quyết định nên dùng view hoặc lớp tương thích tạm thời trong quá trình chuyển schema như thế nào?"
+        knowledge: "Vai trò của View tương thích (Compatibility View / Updatable View): rất hữu ích khi nhiều consumer đọc hoặc báo cáo BI không thể nâng cấp kịp cùng lúc với bảng gốc (ví dụ giữ nguyên tên cột/bảng cũ sau khi tách bảng). Tuy nhiên cần đánh giá giới hạn hiệu năng (view phức tạp có thể làm optimizer mất index) và hạn chế hỗ trợ INSERT/UPDATE qua view có JOIN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Dual Write, Triển khai Zero-Downtime và Contract"
+    questions:
+      - index: 0
+        question: "Bạn quản lý sự khác biệt giữa ứng dụng đọc từ cấu trúc cũ và ứng dụng đọc từ cấu trúc mới ra sao?"
+        knowledge: "Nguyên tắc nhất quán đọc trong giai đoạn chuyển tiếp: ứng dụng mới cần đọc ưu tiên từ nguồn mới với cơ chế fallback có kiểm soát sang nguồn cũ (hoặc chỉ chuyển sang đọc nguồn mới sau khi đã hoàn tất backfill và xác nhận dual-write đang lấp đầy mọi ghi mới), đảm bảo cả bản cũ và bản mới đều thấy dữ liệu thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm thử chiến lược dual write khi hai trường hoặc hai bảng phải cùng được cập nhật như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử dual-write: kiểm tra mọi điểm ghi trong mã nguồn (bao gồm cả batch job, webhook, admin tool chứ không chỉ API chính) xem có cập nhật đồng thời cả hai đích trong cùng transaction nội bộ hoặc với xử lý lỗi đồng bộ hay không; chạy kiểm thử cạnh tranh song song (concurrency test) và giả lập lỗi một nhánh để kiểm chứng hành vi rollback/cơ chế bù."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện và sửa chênh lệch dữ liệu do dual write thất bại ở một nhánh ra sao?"
+        knowledge: "Cơ chế đối soát và tự sửa (Shadow Read / Reconciliation Loop): trong lúc chạy dual-write, ứng dụng đọc thử cả hai nguồn ở chế độ shadow compare (hoặc chạy job đối soát định kỳ theo updated_at/ID) ghi log chi tiết mọi sai lệch sang metric/cảnh báo; sau khi sửa đường ghi bị sót, chạy job hòa giải idempotent đồng bộ lại các bản ghi lệch từ nguồn chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng feature flag hoặc cơ chế chuyển tuyến để giảm rủi ro khi đổi đường đọc dữ liệu như thế nào?"
+        knowledge: "Tách biệt thời điểm deploy code và thời điểm bật hành vi mới bằng Feature Flag nhiều nấc: (1) tắt hoàn toàn (chỉ đọc/ghi cũ), (2) bật dual-write, (3) bật shadow-read so sánh kết quả âm thầm, (4) bật canary chuyển 1–10–100% lưu lượng đọc sang cấu trúc mới. Nếu phát hiện lỗi logic hoặc chậm, chỉ cần tắt flag tức thì mà không cần rollback mã nguồn hay schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định thời điểm bật ràng buộc mới mà không làm lỗi giao dịch của ứng dụng cũ ra sao?"
+        knowledge: "Trình tự khóa chặt ràng buộc an toàn: bất kỳ ràng buộc mới nào chặt hơn trước (NOT NULL, UNIQUE, CHECK, FK mới) đều có thể khiến bản ứng dụng N-1 (chưa cập nhật logic ghi) gặp lỗi SQL khi đang chạy song song. Vì vậy chỉ được phép kích hoạt ràng buộc thực thi (enforce) sau khi 100% instance ứng dụng cũ đã tắt hẳn và dữ liệu lịch sử đã sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá thay đổi nào có thể triển khai không downtime và thay đổi nào cần cửa sổ bảo trì như thế nào?"
+        knowledge: "Phân loại theo mức độ khóa và chi phí chuyển tiếp: các thay đổi bổ sung (thêm bảng mới, thêm cột nullable, tạo index online, mở rộng Expand–Contract) hoàn toàn thực hiện được zero-downtime; ngược lại các thay đổi không thể tránh khóa độc quyền kéo dài (ví dụ đại tu toàn bộ bảng khổng lồ trên engine cũ không có online DDL, hoặc di chuyển hạ tầng cắt chuyển nguyên cụm đòi hỏi nhất quán ghi tuyệt đối) có thể cần cửa sổ bảo trì ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lập kế hoạch triển khai nhiều bước khi hệ thống dùng rolling deployment hoặc blue–green deployment ra sao?"
+        knowledge: "Đồng bộ hóa migration với chiến lược phát hành nhiều bản ứng dụng chạy chung một DB: trong Rolling hay Blue-Green deployment, cụm mới và cụm cũ dùng chung database trong suốt quá trình chuyển mạch (và trong khoảng giữ môi trường Blue sẵn sàng rollback). Do đó mỗi bản phát hành chỉ chạy migration tương thích hoàn toàn với cả hai bản app, tách pha Expand và Contract thành các lần deploy riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định trình tự triển khai schema, dữ liệu và ứng dụng để tránh khoảng thời gian không tương thích như thế nào?"
+        knowledge: "Trình tự chuẩn từng bước theo pha: (1) chạy migration pha Expand lên DB trước khi có bản app mới nào dùng tới; (2) triển khai app mới bật ghi kép/tương thích cả cũ lẫn mới; (3) chạy backfill dữ liệu lịch sử và đối soát sạch; (4) bật đọc cấu trúc mới và ngừng ghi cấu trúc cũ; (5) đợi qua ngưỡng rollback rồi chạy migration pha Contract xóa cấu trúc cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm chứng phương án ứng dụng rollback về phiên bản trước có còn chạy được với schema mới ra sao?"
+        knowledge: "Kiểm thử khả năng quay lui ứng dụng (N -> N-1 App Rollback Verification): trong môi trường staging/CI, áp dụng migration mới lên DB, chạy phiên bản app mới ghi một số dữ liệu, rồi quay lui chạy lại binary/container của phiên bản app cũ (N-1) và chạy toàn bộ bộ test tích hợp đọc-ghi để chứng minh app cũ không gãy SQL vì cột mới hay ràng buộc mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế thay đổi schema cho nhiều vùng triển khai có lịch nâng cấp khác nhau như thế nào?"
+        knowledge: "Điều phối đa vùng / đa cụm nâng cấp lệch pha: tách biệt hoàn toàn gói migration tương thích ngược để từng vùng (region/cell) có thể nâng cấp tuần tự (canary region trước) mà không phụ thuộc chéo vào schema vùng khác; với cụm có đồng bộ dữ liệu liên vùng (active-active/logical replication), pha Expand phải chạy xong ở tất cả các vùng trước khi bất kỳ vùng nào bật ghi trường mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm soát việc giữ lại cấu trúc cũ quá lâu sau khi ứng dụng đã chuyển sang cấu trúc mới ra sao?"
+        knowledge: "Ngăn ngừa nợ kỹ thuật schema (Zombie Columns/Tables): ngay khi tạo ticket pha Expand, tạo sẵn ticket pha Contract gắn thời hạn cụ thể (ví dụ sau 1–2 sprint hoặc 14 ngày ổn định), đánh dấu @Deprecated trong mã nguồn/metadata schema và kiểm tra định kỳ qua query log/audit để dọn dẹp đúng hạn tránh phình lưu trữ và gây nhầm lẫn cho người bảo trì sau này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đặt tiêu chí quyết định kết thúc giai đoạn chuyển tiếp và thực hiện bước contract như thế nào?"
+        knowledge: "Bộ tiêu chí đóng pha chuyển tiếp (Contract Gate): (1) 100% traffic đã chuyển sang đọc/ghi cấu trúc mới qua ít nhất một chu kỳ kinh doanh trọn vẹn (không cần rollback app); (2) kết quả đối soát giữa dữ liệu cũ và mới khớp 100%; (3) kiểm tra query log/performance schema/CDC xác nhận số truy cập vào cột/bảng cũ bằng 0 trong khoảng thời gian theo dõi quy định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thiết kế Backfill quy mô lớn và Xử lý lỗi từng phần"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt data migration với backfill dữ liệu đã tồn tại theo những điều kiện nào?"
+        knowledge: "Phân biệt khái niệm và mục đích: Data migration là khái niệm rộng chỉ mọi thao tác di chuyển/biến đổi cấu trúc dữ liệu (từ bảng/hệ thống này sang bảng/hệ thống khác hoặc đổi định dạng giá trị); còn Backfill là bước điền giá trị cho một cột/bảng mới được thêm vào trên các bản ghi lịch sử đã tồn tại trước khi tính năng ghi mới được bật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn thực hiện chuyển đổi dữ liệu trong migration hay bằng một công việc chạy riêng dựa trên yếu tố nào?"
+        knowledge: "Tiêu chí tách job chạy nền riêng khỏi tool migration (Flyway/Liquibase): dựa vào số lượng bản ghi và thời lượng thực thi ước tính (nếu vượt vài giây đến một phút sẽ làm treo pipeline deploy, giữ lock/transaction quá lâu và gây timeout), nhu cầu kiểm soát tốc độ (throttling), tạm dừng/tiếp tục giữa chừng và cần chạy ngoài transaction đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế backfill cho bảng có hàng trăm triệu bản ghi mà không khóa hệ thống quá lâu ra sao?"
+        knowledge: "Kiến trúc backfill phân lô an toàn (Chunked / Throttled Backfill): chia toàn bộ bảng thành các lát cắt nhỏ theo khóa chính/khóa chỉ mục, cập nhật từng batch nhỏ trong transaction ngắn (giải phóng row lock ngay sau mỗi batch), chèn khoảng nghỉ (sleep/adaptive throttling theo replication lag, CPU và I/O hiện tại), và chạy trên index sẵn có để tránh full table scan lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định kích thước batch, tần suất chạy và giới hạn tài nguyên cho backfill như thế nào?"
+        knowledge: "Kỹ thuật tinh chỉnh batch size động: bắt đầu với batch nhỏ (ví dụ 500–2000 dòng mỗi transaction) để kiểm tra thời gian chạy (mục tiêu dưới vài trăm mili-giây mỗi batch), theo dõi sát replication lag, CPU, disk IOPS và autovacuum/undo log; tự động giảm tốc độ hoặc tạm dừng (backpressure) khi chỉ số tải production vượt ngưỡng an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế công việc backfill có thể tiếp tục sau khi tiến trình bị dừng giữa chừng ra sao?"
+        knowledge: "Cơ chế lưu điểm kiểm tra (Checkpointing / Resumability): lưu lại con trỏ khóa cuối cùng đã xử lý thành công (last_processed_id hoặc watermark phạm vi) vào bảng trạng thái bền vững sau mỗi batch hoàn tất; khi job khởi động lại sau lỗi hay tạm dừng, đọc watermark đó để tiếp tục ngay từ batch kế tiếp thay vì quét lại từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo đảm backfill chạy lại không tạo bản ghi trùng hoặc ghi đè dữ liệu mới hơn như thế nào?"
+        knowledge: "Đảm bảo tính idempotent và chống ghi đè dữ liệu mới (Stale Overwrite Protection): chỉ cập nhật những dòng thỏa điều kiện cột mới chưa được điền (WHERE new_col IS NULL) hoặc cột mới có timestamp cập nhật cũ hơn, kết hợp dùng khóa duy nhất (UPSERT / ON CONFLICT DO NOTHING hoặc kiểm tra version) để chạy lại bao nhiêu lần kết quả vẫn an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý các bản ghi được ứng dụng cập nhật đồng thời trong lúc backfill như thế nào?"
+        knowledge: "Phối hợp thứ tự ưu tiên giữa luồng ứng dụng trực tiếp và job backfill: đảm bảo ứng dụng mới đã bật dual-write (luôn ghi giá trị mới nhất cho mọi thay đổi hiện tại) trước khi backfill chạy, và trong câu lệnh UPDATE của backfill luôn thêm điều kiện không ghi đè dòng đã có giá trị mới hoặc kiểm tra phiên bản/updated_at để tránh tình trạng backfill đọc dữ liệu cũ rồi ghi đè lên bản cập nhật mới hơn của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định cách theo dõi tiến độ backfill và ước lượng phần công việc còn lại ra sao?"
+        knowledge: "Quan sát tiến độ backfill theo thời gian thực: ghi nhận tổng phạm vi khóa cần chạy (min_id..max_id lúc bắt đầu), xuất metric định kỳ gồm số dòng đã xử lý, tốc độ (rows/sec), tỷ lệ phần trăm hoàn thành theo vị trí con trỏ, số bản ghi lỗi và ETA dự kiến hoàn tất, đồng thời đặt cảnh báo nếu job bị đứng hoặc chậm bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn khóa phân trang hoặc điều kiện truy cập để quét dữ liệu ổn định khi backfill như thế nào?"
+        knowledge: "Chọn khóa Keyset Pagination thay cho LIMIT/OFFSET: OFFSET trên bảng trăm triệu dòng có chi phí O(N) tăng dần theo độ sâu và dễ bị trượt dòng khi có chèn/xóa đồng thời. Cần phân mảnh quét theo khóa chính tuần tự hoặc khóa chỉ mục duy nhất (WHERE id > last_id AND id <= max_id ORDER BY id LIMIT batch_size) để mỗi batch luôn chạy với chi phí O(log N) ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý bản ghi lỗi riêng lẻ trong một batch mà không làm dừng toàn bộ quá trình như thế nào?"
+        knowledge: "Chiến lược cô lập lỗi từng phần (Partial Error Isolation / Bisect Fallback): khi một batch gặp lỗi dữ liệu bẩn hoặc vi phạm ràng buộc, không bỏ qua âm thầm toàn bộ batch cũng không dừng vĩnh viễn luồng sạch; thay vào đó chia nhỏ/lặp từng bản ghi trong riêng batch lỗi đó (hoặc bắt ngoại lệ từng dòng) để hoàn tất các bản ghi hợp lệ và đẩy bản ghi lỗi sang hàng đợi cách ly."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lưu dấu các bản ghi không chuyển đổi được để kiểm tra và xử lý sau như thế nào?"
+        knowledge: "Thiết kế bảng cách ly lỗi (Dead-Letter / Quarantine Table): lưu khóa định danh bản ghi lỗi, mã/thông báo lỗi cụ thể, ảnh chụp giá trị đầu vào, tên job và thời điểm thất bại. Nhờ đó đội ngũ kỹ thuật và nghiệp vụ có thể thống kê nguyên nhân, sửa dữ liệu nguồn rồi chạy tái xử lý (reprocess) chính xác các bản ghi đó mà không làm tắc luồng backfill chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Xác minh, Đối chiếu và Hòa giải dữ liệu sau Migration"
+    questions:
+      - index: 0
+        question: "Bạn xác định cách kiểm tra tính đầy đủ và chính xác của dữ liệu sau chuyển đổi ra sao?"
+        knowledge: "Khung xác minh chất lượng dữ liệu sau migration gồm ba lớp: tính đầy đủ (không thiếu/rớt bản ghi so với nguồn), tính chính xác chuyển đổi (kiểu dữ liệu, đơn vị, ánh xạ giá trị đúng quy tắc) và tính toàn vẹn quan hệ (không có bản ghi mồ côi hay vi phạm bất biến nghiệp vụ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đối chiếu số lượng bản ghi, tổng kiểm tra và ràng buộc nghiệp vụ giữa dữ liệu cũ và mới như thế nào?"
+        knowledge: "Bộ chỉ số đối chiếu định lượng (Data Reconciliation Checks): so sánh COUNT(*) theo từng phân đoạn thời gian/trạng thái, đối chiếu SUM/AVG các cột tài chính/số lượng, kiểm tra checksum/hash nội dung hàng trên các cột khóa, và chạy các truy vấn bất biến nghiệp vụ (như tổng số dư không âm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế kiểm tra mẫu và kiểm tra toàn bộ dữ liệu khi xác minh migration theo những tiêu chí nào?"
+        knowledge: "Phân tầng phạm vi kiểm chứng theo rủi ro và chi phí: kiểm tra toàn bộ (full diff/checksum theo chunk) áp dụng cho bảng tài chính/cốt lõi hoặc bảng kích thước vừa; kiểm tra mẫu đại diện (stratified sampling phủ đủ các trường hợp biên: NULL, ký tự đặc biệt, dữ liệu lịch sử cũ và dữ liệu mới nhất) kết hợp đối chiếu tổng hợp cho bảng cực lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tránh việc kiểm tra dữ liệu sau migration gây quá tải database sản xuất như thế nào?"
+        knowledge: "Bảo vệ primary production khi chạy đối soát: định tuyến các truy vấn COUNT/SUM/checksum nặng sang Read Replica hoặc bản snapshot khôi phục riêng; chia nhỏ câu truy vấn đối soát theo lát cắt khoảng ID/thời gian có giới hạn tốc độ (throttled chunks) thay vì quét toàn bảng một lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bảo vệ khả năng truy vết khi một phép chuyển đổi dữ liệu làm mất thông tin ban đầu ra sao?"
+        knowledge: "Bảo toàn nguồn gốc dữ liệu (Data Lineage & Auditability) cho phép biến đổi mất mát (lossy transformation như gộp chuỗi, làm tròn, chuẩn hóa địa chỉ): lưu kèm cột nguồn gốc (raw_value / source_id) trong giai đoạn chuyển tiếp hoặc lưu nhật ký ánh xạ (mapping table) gồm giá trị cũ, giá trị mới và lý do/quy tắc chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định khi nào nên giữ bản sao dữ liệu gốc để phục hồi một bước chuyển đổi không thể đảo ngược như thế nào?"
+        knowledge: "Tiêu chí lưu bản sao phòng ngừa (Safety Snapshot / Shadow Column): bắt buộc giữ bản sao cột/bảng gốc (hoặc snapshot DB trước khi chạy) khi phép chuyển đổi có tính phá hủy không thể suy ngược (xóa cột, gộp bản ghi trùng, cắt chuỗi, chuẩn hóa làm tròn tài chính) và chỉ xóa bản sao khi đã kiểm chứng hoàn tất qua cửa sổ vận hành an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý dữ liệu nguồn không tuân thủ giả định nghiệp vụ của migration ra sao?"
+        knowledge: "Nguyên tắc phòng thủ trước dữ liệu bẩn lịch sử (Legacy Dirty Data): không giả định 100% dữ liệu cũ sạch như quy tắc ứng dụng mới; chạy script kiểm toán dữ liệu (data profiling) trên bản sao production trước khi viết migration để phát hiện ngoại lệ (NULL ngoài dự kiến, chuỗi sai định dạng, ngày tháng vô lý) và thống nhất quy tắc làm sạch với đội nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lập kế hoạch chuyển đổi từ một bảng lớn thành nhiều bảng có quan hệ như thế nào?"
+        knowledge: "Kỹ thuật tách bảng (Vertical/Relational Splitting) không gián đoạn: tạo các bảng chuẩn hóa mới trước; thiết lập dual-write ở tầng ứng dụng (ghi cả bảng cũ và cặp bảng mới trong cùng transaction); chạy backfill tách dữ liệu lịch sử theo lô giữ nguyên khóa định danh; đối soát chéo trước khi chuyển đọc sang các bảng mới và gỡ bỏ phần dư thừa ở bảng cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn chuyển dữ liệu từ nhiều bảng sang một bảng mới mà không làm mất lịch sử quan hệ ra sao?"
+        knowledge: "Kỹ thuật gộp bảng (Denormalization / Table Consolidation): thiết kế khóa chính và cột định danh nguồn (source_table, legacy_id) trên bảng hợp nhất mới để bảo toàn dấu vết quan hệ cũ, xử lý va chạm ID giữa các bảng nguồn (dùng khóa ghép hoặc sinh ID mới kèm bảng ánh xạ), đồng bộ dual-write và đối chiếu số dòng/khóa ngoại tham chiếu trước khi cắt chuyển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm soát thứ tự cập nhật các bảng có khóa ngoại phụ thuộc lẫn nhau như thế nào?"
+        knowledge: "Xử lý đồ thị phụ thuộc khóa ngoại khi nạp/chuyển dữ liệu: sắp xếp thứ tự thực thi theo topo (insert bảng cha trước bảng con, delete bảng con trước bảng cha); với phụ thuộc vòng (circular dependency), chèn với khóa ngoại tạm cho phép NULL rồi UPDATE lại sau, hoặc dùng DEFERRABLE INITIALLY DEFERRED (PostgreSQL) kiểm tra ràng buộc tại thời điểm COMMIT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá nguy cơ đếm trùng hoặc bỏ sót dữ liệu khi migration diễn ra đồng thời với luồng sự kiện như thế nào?"
+        knowledge: "Bài toán nhất quán ranh giới giữa luồng động và lô tĩnh (Streaming vs Batch Boundary): trong lúc chạy backfill, các bản ghi mới tiếp tục được tạo hoặc bản ghi cũ bị cập nhật thay đổi khóa sắp xếp/trạng thái. Cần cố định mốc biên (watermark / snapshot LSN) hoặc dùng dual-write + kiểm tra idempotency theo khóa tự nhiên và đối soát lại các bản ghi phát sinh trong cửa sổ thời gian chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra ảnh hưởng của timezone, encoding và precision tới dữ liệu sau chuyển kiểu như thế nào?"
+        knowledge: "Nhận diện bẫy mất dữ liệu âm thầm khi đổi kiểu: chuyển TIMESTAMP sang TIMESTAMPTZ có thể lệch giờ nếu không chỉ định rõ múi giờ gốc (UTC vs local); chuyển encoding (latin1/utf8mb3 sang utf8mb4) cần kiểm tra ký tự lỗi mã hóa; đổi kiểu số hoặc thời gian (DATETIME(6) sang DATETIME, DECIMAL(18,4) sang DECIMAL(18,2)) phải kiểm tra làm tròn và tràn biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xử lý giá trị mặc định và trường NULL để không làm thay đổi ý nghĩa nghiệp vụ trong quá trình chuyển đổi ra sao?"
+        knowledge: "Phân biệt ngữ nghĩa giữa NULL (chưa có thông tin/không áp dụng) và giá trị mặc định cụ thể (0, false, chuỗi rỗng): tránh gán bừa DEFAULT 0 cho các bản ghi lịch sử bị NULL nếu 0 mang nghĩa nghiệp vụ khác (ví dụ điểm đánh giá 0 khác với chưa đánh giá), làm sai lệch các phép AVG/COUNT sau này. Cần giữ nguyên phân biệt hoặc gắn cờ nguồn gốc rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế quy trình hòa giải dữ liệu sau migration nếu có chênh lệch so với nguồn như thế nào?"
+        knowledge: "Quy trình Data Reconciliation & Repair tự động: chạy job so sánh theo lô giữa cấu trúc cũ và mới (khi cả hai còn tồn tại song song), xuất danh sách bản ghi thiếu hoặc sai khác giá trị kèm nguồn sự thật ưu tiên (source of truth), tự động sửa các sai lệch an toàn trong transaction ngắn và ghi log chi tiết để kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Transaction, Khóa bảng, Replication và Giảm thiểu gián đoạn"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò transaction khi thực hiện DDL và data migration như thế nào?"
+        knowledge: "Transaction giúp đảm bảo tính nguyên tử (tất cả thành công hoặc cùng rollback) cho nhóm lệnh migration, ngăn trạng thái nửa vời khi lỗi xảy ra giữa chừng. Tuy nhiên khi kết hợp với bảng lớn, giữ một transaction mở quá lâu lại tích tụ undo/dead tuples và giữ khóa chặn luồng ứng dụng, nên cần cân nhắc phạm vi transaction nhỏ gọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định những lệnh DDL nào hỗ trợ transaction ở engine được sử dụng bằng cách nào?"
+        knowledge: "Phân biệt hành vi Transactional DDL giữa các DBMS: PostgreSQL hỗ trợ hầu hết DDL trong transaction (trừ một số lệnh như CREATE INDEX CONCURRENTLY, VACUUM, ALTER TYPE ADD VALUE trong một số ngữ cảnh); trong khi MySQL và Oracle ngầm định commit (implicit commit) trước và sau hầu hết lệnh DDL nên không thể rollback DDL bằng transaction thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá rủi ro khi công cụ migration mặc định chạy nhiều lệnh trong một transaction ra sao?"
+        knowledge: "Rủi ro gộp transaction mặc định: nếu một tệp chứa cả DDL lẫn cập nhật dữ liệu lớn, toàn bộ bảng có thể bị khóa cho đến khi xong hết tất cả các lệnh; ở engine không hỗ trợ transactional DDL (như MySQL), lệnh DDL ở giữa sẽ tự động commit các lệnh trước đó khiến phần sau lỗi không thể rollback đồng bộ; và các lệnh yêu cầu chạy ngoài transaction (CONCURRENTLY) sẽ báo lỗi ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định lệnh thay đổi schema nào có thể giữ khóa lâu trên bảng đang được ghi liên tục như thế nào?"
+        knowledge: "Nhận diện các lệnh gây khóa bảng kéo dài (Metadata/AccessExclusive Lock hoặc Table Rebuild): đổi kiểu dữ liệu cột (rewrite toàn bộ bảng), tạo index không dùng CONCURRENTLY/INPLACE, thêm ràng buộc FOREIGN KEY/CHECK/UNIQUE quét toàn bảng trực tiếp, và cả những lệnh DDL tưởng nhẹ nhưng phải xếp hàng chờ một giao dịch SELECT dài hoàn tất (lock queue amplification)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đo hoặc ước lượng thời gian khóa của một migration trước khi triển khai production ra sao?"
+        knowledge: "Ước lượng dựa trên thuật toán DDL của engine và thử nghiệm thực tế: kiểm tra tài liệu engine xem lệnh chạy ở chế độ metadata-only (INSTANT) hay copy/rewrite bảng; sau đó chạy thử migration trên một bản sao staging có dung lượng và số index tương đương production (kèm tải đọc/ghi mô phỏng đồng thời) để đo chính xác thời gian giữ lock và phát hiện hiệu ứng xếp hàng chờ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn chiến lược thêm index trên bảng lớn để giảm thời gian chặn giao dịch như thế nào?"
+        knowledge: "Chiến lược Online Index Creation: dùng CREATE INDEX CONCURRENTLY (PostgreSQL) hoặc ALGORITHM=INPLACE, LOCK=NONE (MySQL 8.0) để cho phép các giao dịch đọc/ghi vẫn chạy song song trong lúc dựng B-tree. Lưu ý xử lý trường hợp tạo index CONCURRENTLY bị lỗi để lại INVALID index cần dọn dẹp và thử lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá ảnh hưởng của việc tạo index lên CPU, I/O và tốc độ ghi trong giờ cao điểm ra sao?"
+        knowledge: "Dù tạo index ở chế độ online không khóa bảng, quá trình quét toàn bộ dữ liệu và sắp xếp/ghi B-tree vẫn tiêu tốn mạnh CPU, RAM sắp xếp, IOPS đọc-ghi đĩa và sinh lượng lớn WAL/redo log (có thể làm sụt tỷ lệ cache hit và tăng replication lag). Đồng thời sau khi tạo xong, mọi lệnh INSERT/UPDATE/DELETE tiếp theo đều chậm hơn nhẹ vì phải cập nhật thêm cây index mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định lúc nào nên tạo index trước và lúc nào nên áp dụng ràng buộc sau như thế nào?"
+        knowledge: "Kỹ thuật tách bước Index và Constraint để giảm thời gian giữ khóa độc quyền: với UNIQUE hay PRIMARY KEY trên bảng lớn, trước tiên tạo UNIQUE INDEX CONCURRENTLY (không chặn đọc/ghi), sau đó mới chạy ALTER TABLE ... ADD CONSTRAINT ... USING INDEX (chỉ đổi metadata trong vài mili-giây); tương tự, tạo index trên cột FK trước khi thêm khóa ngoại để tránh quét bảng chậm khi kiểm tra tham chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế ngưỡng lock timeout và statement timeout phù hợp cho migration như thế nào?"
+        knowledge: "Cơ chế tự ngắt an toàn (Fail-Fast Timeout Guard): đặt lock_timeout ngắn (ví dụ 2–5 giây) cho lệnh DDL để nếu bị kẹt chờ một giao dịch dài, migration sẽ tự hủy nhanh trước khi hàng đợi khóa phía sau nó làm tắc nghẽn toàn bộ lưu lượng ứng dụng (kết hợp vòng lặp retry có nghỉ); và đặt statement_timeout tách biệt rõ cho DDL nhanh với job backfill."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý migration bị chờ khóa bởi một giao dịch dài mà không làm gián đoạn toàn hệ thống ra sao?"
+        knowledge: "Quy trình xử lý kẹt khóa (Lock Queue Mitigation): nhờ đã đặt lock_timeout, migration sẽ tự dừng an toàn không tạo hiệu ứng domino; sau đó kiểm tra bảng phiên hoạt động (pg_stat_activity / SHOW PROCESSLIST) để tìm giao dịch dài (thường là báo cáo nặng hoặc phiên idle in transaction) đang giữ khóa, phối hợp kết thúc phiên treo hoặc chạy lại migration vào lúc giao dịch đó đã xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phát hiện và xử lý deadlock phát sinh giữa migration với giao dịch ứng dụng như thế nào?"
+        knowledge: "Phân tích vòng lặp khóa giữa DDL/DML migration và ứng dụng: deadlock thường xảy ra khi migration khóa bảng A rồi xin khóa bảng B (ví dụ thêm khóa ngoại hoặc backfill đa bảng) ngược chiều với thứ tự khóa của giao dịch ứng dụng. Phát hiện qua error log deadlock graph, khắc phục bằng cách giảm phạm vi khóa mỗi bước, đặt lock_timeout kèm retry backoff và đồng nhất thứ tự truy cập bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn chọn khoảng thời gian triển khai dựa trên lưu lượng, kích thước bảng và khả năng phục hồi ra sao?"
+        knowledge: "Lập lịch chạy migration rủi ro cao/nặng tài nguyên dựa trên ba yếu tố: chọn vùng trũng lưu lượng ghi đồng thời thấp nhất trong ngày/tuần để giảm xác suất tranh chấp khóa; ước lượng thời gian chạy theo kích thước bảng hiện tại; và chọn khung giờ có đủ nhân sự trực kỹ thuật lẫn thời gian dự phòng để thực hiện rollback/restore nếu có sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm soát số lượng migration hoặc backfill được phép chạy đồng thời trên cùng database như thế nào?"
+        knowledge: "Giới hạn song song chống cộng hưởng tải: sử dụng khóa thực thi phân tán (distributed lock của Flyway/Liquibase hoặc advisory lock) để tuần tự hóa các thay đổi schema; đối với backfill độc lập, giới hạn số lượng worker chạy đồng thời qua bảng điều phối/hàng đợi tập trung và không cho phép nhiều backfill I/O nặng chạy chồng lên cùng cụm trong giờ cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định ảnh hưởng của replication lag trong khi migration thay đổi nhiều dữ liệu ra sao?"
+        knowledge: "Tác động dây chuyền của DML lớn lên replication: một lệnh UPDATE/DELETE hàng triệu dòng trên Primary tạo lượng lớn WAL/binlog dồn dập khiến Replica áp dụng không kịp (lag tăng vọt), làm ứng dụng đọc từ replica gặp dữ liệu cũ hoặc bị ngắt truy vấn do xung đột khóa. Cần theo dõi độ trễ byte/giây của mọi replica liên tục và tự động tạm dừng batch backfill khi lag vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra khả năng đọc trên replica sau khi primary áp dụng migration như thế nào?"
+        knowledge: "Xác minh đồng bộ schema và truy vấn trên Read Replica: sau khi Primary chạy migration xong, kiểm tra trạng thái replica đã áp dụng tới mốc LSN/GTID sau migration chưa (tránh trường hợp ứng dụng mới đọc từ replica khi replica chưa kịp nhận cột/bảng mới gây lỗi column does not exist), đồng thời kiểm tra không có truy vấn đọc dài trên replica bị hủy do lock conflict với DDL vừa chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá rủi ro khi một thay đổi schema gây tăng kích thước transaction log ra sao?"
+        knowledge: "Tính toán đột biến dung lượng WAL/binlog khi chạy migration viết lại bảng (table rewrite, thêm cột có default ở engine cũ, hoặc backfill lớn): lượng log phát sinh đột ngột có thể gấp nhiều lần kích thước bảng, làm đầy phân vùng đĩa log, bão hòa băng thông archive log/backup và làm nghẽn mạng replication. Cần kiểm tra dung lượng đĩa trống và giới hạn tốc độ ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế điểm dừng an toàn cho một migration dài khi có tín hiệu suy giảm dịch vụ như thế nào?"
+        knowledge: "Thiết kế cơ chế ngắt mạch chủ động (Kill Switch & Graceful Abort): mọi job backfill hoặc công cụ online migration dài phải hỗ trợ dừng giữa chừng (SIGINT / cờ cấu hình động) tại ranh giới mỗi batch mà vẫn giữ nguyên trạng thái nhất quán và watermark tiến độ, tự động dừng khi phát hiện p99 latency, error rate của ứng dụng hoặc replication lag vượt ngưỡng báo động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn quyết định giữa công cụ schema migration và các kỹ thuật thay bảng trực tuyến theo điều kiện nào?"
+        knowledge: "Lựa chọn giữa chạy ALTER TABLE trực tiếp trong Flyway/Liquibase và dùng công cụ Online Schema Change (gh-ost, pt-online-schema-change, pg_repack): khi engine hỗ trợ DDL tức thì/online (thêm cột nullable, tạo index CONCURRENTLY) thì dùng trực tiếp qua công cụ migration; khi cần thao tác bắt buộc viết lại toàn bộ bảng khổng lồ (đổi kiểu cột, thu hồi bloat, thêm cột ở bản MySQL cũ) phải chuyển sang kỹ thuật tạo bảng bóng (shadow table) + đồng bộ trigger/binlog + hoán đổi nguyên tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Rollback, Forward Fix và Phục hồi sau Migration lỗi"
+    questions:
+      - index: 0
+        question: "Bạn giải thích khác biệt giữa rollback schema và rollback dữ liệu sau khi ứng dụng đã ghi theo định dạng mới ra sao?"
+        knowledge: "Phân biệt hoàn nguyên cấu trúc và hoàn nguyên dữ liệu: rollback schema (như DROP cột vừa thêm hoặc khôi phục ràng buộc cũ) có thể hoàn tác DDL ngay lập tức, nhưng không tự khôi phục dữ liệu đã bị sửa/xóa hay bảo toàn các giao dịch mới mà ứng dụng đã ghi theo định dạng mới. Nếu rollback schema mù quáng khi ứng dụng mới đã ghi dữ liệu vào cột mới sẽ làm mất sạch dữ liệu vừa phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân loại migration có thể đảo ngược và migration chỉ nên sửa tiến bằng những tiêu chí nào?"
+        knowledge: "Tiêu chí phân loại Reversible vs Forward-Only Migration: dựa vào tính bảo toàn thông tin (thêm bảng/cột/index mới có thể undo sạch; trong khi xóa cột, cắt dữ liệu, gộp bản ghi hay ép kiểu mất mát là không thể đảo ngược nguyên vẹn), chi phí khóa khi chạy undo và rủi ro mất dữ liệu phát sinh sau thời điểm áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế migration đảo ngược cho thao tác thêm bảng hoặc thêm cột mà không gây mất dữ liệu ra sao?"
+        knowledge: "Nguyên tắc thiết kế undo an toàn cho thao tác bổ sung: đối với thêm bảng/cột mới ở pha Expand khi ứng dụng đã quay lui về bản cũ, chỉ xóa bảng/cột trong script undo nếu chắc chắn chưa chứa dữ liệu cần giữ, hoặc ưu tiên đổi tên/vô hiệu hóa (như DROP NOT NULL / đánh dấu deprecated / giữ cột lại qua bản forward-fix) để không bao giờ đánh mất dữ liệu thật vừa được ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý rollback khi một cột cũ đã bị xóa và dữ liệu mới không còn đủ để tái tạo nó như thế nào?"
+        knowledge: "Quy trình khắc phục khi đã lỡ chạy pha Contract phá hủy quá sớm: nếu không thể suy ngược lại từ cột mới hay audit/event log, tuyệt đối không dùng script undo tạo lại cột rỗng vô nghĩa; phải khôi phục bảng/cột đó từ bản snapshot/PITR trước thời điểm xóa vào một môi trường cô lập rồi hợp nhất bù (merge back) cho các bản ghi lịch sử kết hợp xử lý logic ứng dụng cho bản ghi mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lập kế hoạch forward fix khi rollback sẽ gây rủi ro lớn hơn so với sửa lỗi tại chỗ ra sao?"
+        knowledge: "Chiến lược Roll-Forward (Forward Fix) trong sản xuất: khi DB đã nhận dữ liệu mới hoặc undo script có nguy cơ xóa dữ liệu/gây khóa bảng lần hai, không chạy rollback schema mà giữ nguyên hiện trạng an toàn, phát hành nhanh một migration mới (hoặc bản vá code) để nới lỏng ràng buộc gây lỗi, bổ sung giá trị mặc định/cột thiếu hoặc sửa sai lệch ngay trên tiến trình đi tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định dữ liệu nào sẽ bị ảnh hưởng nếu chạy script rollback sau một khoảng thời gian ứng dụng đã hoạt động ra sao?"
+        knowledge: "Phân tích bán kính mất mát (Blast Radius) trước khi chạy rollback: rà soát toàn bộ thay đổi mà script undo thực hiện (DROP TABLE/COLUMN, TRUNCATE, REVOKE, thay đổi giá trị), truy vấn kiểm tra số lượng bản ghi mới phát sinh hoặc bản ghi đã cập nhật kể từ mốc thời gian chạy migration (created_at/updated_at >= T_migrate) để định lượng chính xác dữ liệu nào sẽ bị xóa hay lệch trước khi quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lập kịch bản khôi phục database từ backup khi migration làm hỏng dữ liệu như thế nào?"
+        knowledge: "Kịch bản thảm họa khi data migration làm hỏng diện rộng: dừng ngay các job/ứng dụng đang ghi lỗi để chặn lan truyền hỏng dữ liệu; xác định chính xác mốc thời gian/LSN ngay trước khi migration chạy; dựng bản backup + phát lại transaction log (PITR) lên môi trường phục hồi (hoặc thay thế primary), xác minh tính toàn vẹn trước khi mở lại kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định cách phối hợp point-in-time recovery với các giao dịch hợp lệ phát sinh sau migration ra sao?"
+        knowledge: "Xử lý khoảng dữ liệu hợp lệ giữa T_migrate và T_detect (Delta Recovery): sau khi phục hồi bản DB sạch tại thời điểm trước migration lên một instance song song (hoặc khôi phục thành primary mới), đối chiếu transaction log/binlog/audit log hoặc bảng tạm từ bản DB bị hỏng để trích xuất có chọn lọc những giao dịch hợp lệ phát sinh sau migration (không chạm vào phần bị hỏng) và phát lại/bù trừ lên DB sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn giữa khôi phục một phần dữ liệu và khôi phục toàn bộ database dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí chọn Partial Table Recovery vs Full Database Restore: nếu lỗi chỉ khu trú ở một hoặc vài bảng độc lập và ít khóa ngoại chéo, khôi phục bảng đó từ sandbox PITR rồi nạp lại vào production giúp tránh mất toàn bộ giao dịch mới ở các bảng khỏe mạnh và giảm downtime; ngược lại nếu hỏng lan rộng nhiều bảng quan hệ phức tạp hoặc cấu trúc hệ thống bị phá vỡ, full restore toàn DB đảm bảo nhất quán toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm chứng tính sẵn sàng của backup và tài nguyên restore ngay trước khi chạy migration rủi ro cao ra sao?"
+        knowledge: "Cổng kiểm tra an toàn tiền migration (Pre-Migration Backup Gate): chụp mới một bản snapshot/backup nhất quán ngay trước cửa sổ triển khai, xác minh bản backup hoàn tất và đọc được checksum, kiểm tra dung lượng đĩa trống và băng thông mạng đủ để restore trong giới hạn RTO, đồng thời chuẩn bị sẵn tập lệnh kiểm chứng sau restore."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn định nghĩa điều kiện dừng triển khai và quyết định rollback dựa trên số liệu vận hành như thế nào?"
+        knowledge: "Ngưỡng kích hoạt dừng/hoàn nguyên khách quan (Automated & Manual Abort Criteria): đặt trước các chỉ số giám sát rõ ràng như migration vượt quá ngưỡng lock_timeout/thời gian tối đa cho phép, replication lag vượt trần an toàn, tỷ lệ lỗi SQL/5xx của ứng dụng tăng vọt hoặc độ trễ p99 chạm ngưỡng SLO sau khi triển khai, để ra quyết định dừng tức thì không chần chừ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế quy trình xử lý migration thất bại sau khi một phần DDL đã được commit như thế nào?"
+        knowledge: "Xử lý trạng thái bán hoàn thành (Partial Commit Recovery — đặc biệt phổ biến ở MySQL không có transactional DDL): không vội chạy lại mù quáng file cũ (sẽ lỗi 'table/column already exists'); kiểm tra trạng thái thực tế trong DB để xác định lệnh nào đã chạy xong và lệnh nào bị lỗi, khắc phục nguyên nhân lỗi, hoàn tất phần còn lại bằng tay có ghi chép hoặc chỉnh sửa điều kiện idempotent rồi mới cập nhật trạng thái tracking."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định thay đổi nào đã được áp dụng thực tế khi trạng thái công cụ migration báo lỗi ra sao?"
+        knowledge: "Đối chiếu trạng thái thực tế và bảng tracking: đọc bảng lịch sử công cụ (flyway_schema_history cột success=0 hoặc databasechangelog / databasechangeloglock), đồng thời truy vấn trực tiếp metadata hệ thống (information_schema / pg_catalog / SHOW CREATE TABLE) để biết chính xác bảng, cột, index hay ràng buộc nào thực sự đã được tạo trên DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn tránh chạy lại thao tác phá hủy trong lúc phục hồi từ một migration chưa hoàn tất như thế nào?"
+        knowledge: "Nguyên tắc phòng thủ khi phục hồi sự cố migration: không tùy tiện dùng lệnh drop/clean hay xóa bản ghi tracking để ép chạy lại từ đầu toàn bộ script chứa các lệnh INSERT/UPDATE/DELETE hoặc đổi cấu trúc; tách phần đã thành công, kiểm tra trước mọi lệnh có tính thay đổi dữ liệu và thực thi nốt phần còn thiếu trên một bản thử nghiệm tương tự trước khi chạy lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn lưu hồ sơ thao tác sửa chữa thủ công để sau đó lịch sử migration vẫn đáng tin cậy như thế nào?"
+        knowledge: "Đồng bộ hóa trạng thái sau can thiệp tay (Audit & History Reconciliation): mọi lệnh SQL sửa tay trong sự cố phải được ghi lại đầy đủ vào ticket/postmortem, phản ánh tương ứng vào repository (bằng script điều chỉnh idempotent hoặc cập nhật baseline/checksum qua lệnh repair có kiểm soát) và kiểm chứng bằng cách chạy lại toàn bộ chuỗi migration trên DB sạch trong CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân tích nguyên nhân một migration thành công ở staging nhưng thất bại tại production như thế nào?"
+        knowledge: "Những khác biệt ẩn giữa staging và production thường gây gãy migration: kích thước bảng chênh lệch hàng trăm lần (gây timeout hoặc OOM), tồn tại dữ liệu bẩn lịch sử không có ở staging (vi phạm UNIQUE/NOT NULL), lưu lượng ghi đồng thời gây deadlock/chờ lock, schema drift do chỉnh tay trước đó trên production, hoặc khác biệt phiên bản engine/cấu hình tham số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn thiết kế migration script có thể được review độc lập trước khi thực thi ra sao?"
+        knowledge: "Chuẩn hóa script migration dễ review (Reviewable Migration Design): viết SQL tường minh (tránh code sinh động khó đoán trước tác động), giới hạn một mục đích rõ ràng mỗi file, bổ sung comment giải thích lý do nghiệp vụ và đánh giá tác động khóa/I/O, tách rõ pha Expand/Backfill/Contract và không gộp chung các thay đổi lớn vào một PR khó kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản lý Migration với Flyway"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn Flyway hay Liquibase dựa trên mô hình phát triển, loại database và quy trình release như thế nào?"
+        knowledge: "So sánh thực dụng Flyway và Liquibase: Flyway ưu tiên SQL thuần (SQL-first), cấu hình đơn giản, dễ đọc và nhanh gọn khi nhóm làm chủ một loại DBMS cụ thể; Liquibase mạnh hơn về định dạng khai báo trừu tượng (XML/YAML/JSON) hỗ trợ đa engine, preconditions phong phú, rollback định nghĩa sẵn trong cùng changeSet, diff/snapshot và nhãn ngữ cảnh (contexts/labels)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả cơ chế theo dõi migration đã áp dụng của Flyway trong một dự án như thế nào?"
+        knowledge: "Cơ chế bảng flyway_schema_history: mỗi lần chạy migrate, Flyway quét các file script trong classpath/thư mục, so sánh phiên bản, tên và mã băm CRC32 (checksum) với các dòng đã ghi trong bảng flyway_schema_history (gồm installed_rank, version, description, script, checksum, success), từ đó chỉ thực thi các phiên bản mới theo thứ tự tăng dần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức versioned migration và repeatable migration của Flyway cho những loại thay đổi nào?"
+        knowledge: "Phân biệt hai loại script cốt lõi của Flyway: Versioned migration (tiền tố V, chỉ chạy đúng một lần theo thứ tự phiên bản) dùng cho mọi thay đổi bảng, cột, index, ràng buộc và biến đổi dữ liệu; Repeatable migration (tiền tố R, chạy lại sau các bản V mỗi khi checksum nội dung thay đổi) phù hợp cho định nghĩa idempotent như CREATE OR REPLACE VIEW, function, trigger hoặc seed dữ liệu tham chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đặt quy ước tên script Flyway để người review nhận biết thứ tự và mục đích ra sao?"
+        knowledge: "Cú pháp chuẩn của Flyway (<Prefix><Version>__<Description>.sql): dùng hai dấu gạch dưới (__) phân tách phần phiên bản và mô tả; phiên bản dùng timestamp chuẩn (ví dụ V202611281430__create_orders_table.sql) thay cho V1, V2 để tránh đụng độ phiên bản giữa các nhánh; mô tả dùng snake_case thể hiện chính xác hành động và bảng bị tác động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý sự thay đổi checksum khi nội dung một migration Flyway đã chạy bị chỉnh sửa như thế nào?"
+        knowledge: "Khi checksum tệp khác với bảng flyway_schema_history, Flyway báo lỗi validate để bảo vệ tính nhất quán giữa các môi trường. Nếu chỉnh sửa xảy ra do nhầm lẫn trước khi phát hành, phải hoàn nguyên file cũ và viết một bản V mới để sửa; chỉ dùng flyway repair khi buộc phải đồng bộ lại checksum cho các trường hợp ngoại lệ đã hiểu rõ hậu quả (như thay đổi ký tự xuống dòng CRLF/LF hoặc đã áp dụng giống nhau ở mọi nơi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định dùng baseline Flyway khi đưa công cụ vào database đang có sẵn schema ra sao?"
+        knowledge: "Quy trình tiếp nhận DB legacy (Brownfield Adoption): xuất cấu trúc schema hiện tại thành script khởi tạo chuẩn (ví dụ V1__baseline.sql) và chạy lệnh baseline (hoặc baselineOnMigrate) với cùng số phiên bản baselineVersion tại production. Nhờ đó Flyway đánh dấu mốc xuất phát là V1 trên DB đã có dữ liệu để chỉ chạy từ V2 trở đi, trong khi các môi trường trống mới dựng vẫn chạy đầy đủ từ V1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra điểm baseline được chọn có tương ứng với trạng thái thực tế của database như thế nào?"
+        knowledge: "Xác minh tính tương đương giữa script baseline và production: chạy script baseline trên một DB trống tạm thời, sau đó dùng công cụ schema diff so sánh từng bảng, cột, kiểu dữ liệu, index, constraint và view giữa DB tạm đó với schema production thực tế để đảm bảo không thiếu hay sai lệch bất kỳ đối tượng nào trước khi đóng dấu baseline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý migration bị thiếu hoặc sai thứ tự do merge nhánh bằng cách nào?"
+        knowledge: "Xử lý hiện tượng ignored/pending version thấp hơn phiên bản hiện tại trên DB: mặc định Flyway từ chối chạy migration có version nhỏ hơn bản mới nhất đã áp dụng. Cách chuẩn là đổi số phiên bản/timestamp của file mới chưa chạy lên cao hơn bản mới nhất trước khi merge (hoặc cấu hình cổng CI chặn từ PR); nếu cần chạy lại bản sửa đổi theo logic mới thì tạo file V mới ở cuối chuỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá khi nào cho phép áp dụng migration ngoài thứ tự trong Flyway và rủi ro kèm theo ra sao?"
+        knowledge: "Đánh đổi của tham số outOfOrder = true: giúp nhánh tính năng cũ merge muộn vẫn có thể tự động chạy trên môi trường đã có phiên bản cao hơn mà không cần đổi tên file, nhưng phá vỡ tính tất định về thứ tự thực thi giữa các môi trường (staging chạy A trước B, prod lại chạy B trước A) và dễ gây lỗi phụ thuộc ẩn nếu hai migration chạm cùng bảng/dữ liệu. Thường nên tắt ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế các script repeatable cho view hoặc stored procedure mà vẫn quản lý thay đổi có thể kiểm chứng như thế nào?"
+        knowledge: "Quy tắc thiết kế Repeatable migration (R__): mọi lệnh bên trong bắt buộc phải idempotent (CREATE OR REPLACE VIEW/FUNCTION, DROP IF EXISTS trước khi tạo lại), tự quản lý thứ tự phụ thuộc giữa các view nếu có view lồng nhau, lưu trữ dưới Git để review diff rõ ràng mỗi lần sửa và lưu ý Flyway không tự xóa view nếu xóa file R__ (phải tạo script V hoặc R mới để drop)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định trường hợp nào phải dùng lệnh repair của Flyway và cần kiểm tra điều gì trước đó ra sao?"
+        knowledge: "Hai trường hợp hợp lệ của flyway repair: (1) dọn bản ghi trạng thái failed (success=0) sau khi đã xử lý thủ công xong nguyên nhân và trạng thái DB ở các engine không hỗ trợ transactional DDL; (2) đồng bộ lại checksum/description khi đã xác minh tệp đổi không làm lệch schema thực tế. Trước khi chạy repair, bắt buộc kiểm tra đối chiếu schema DB thực tế khớp với kỳ vọng của script."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm soát placeholder và cấu hình theo môi trường trong migration Flyway như thế nào?"
+        knowledge: "Sử dụng placeholders (${schema_name}, ${app_user}) cho các tham số thay đổi hợp pháp giữa các môi trường; lưu ý cực kỳ quan trọng rằng Flyway tính checksum trên nội dung file gốc hoặc sau khi thay thế tùy cấu hình và thay đổi giá trị placeholder ở những môi trường khác nhau có thể dẫn đến lệch cấu trúc/hành vi. Cần khai báo giá trị mặc định rõ ràng, kiểm tra mọi placeholder đều được gán và không đưa logic điều kiện phức tạp theo môi trường vào trong SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định cách Flyway phối hợp khóa thực thi để tránh hai pipeline cùng thay đổi schema ra sao?"
+        knowledge: "Cơ chế khóa đồng thời của Flyway: trước khi áp dụng migration, Flyway sử dụng khóa mức bảng trên flyway_schema_history hoặc advisory lock gốc của engine (như pg_advisory_lock trên PostgreSQL, GET_LOCK trên MySQL) để đảm bảo tại một thời điểm chỉ có duy nhất một tiến trình được chạy migration, các tiến trình khác sẽ chờ hoặc thất bại an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra lịch sử Flyway sau khi chạy migration và trước khi cho phép ứng dụng khởi động như thế nào?"
+        knowledge: "Cổng xác minh (Post-Migrate Gate): kiểm tra exit code của tiến trình chạy Flyway, thực thi flyway info / flyway validate (hoặc truy vấn flyway_schema_history) xác nhận không còn migration trạng thái Pending, Failed hay Outdated trước khi bước deploy tiếp theo cho phép khởi động hoặc chuyển traffic vào phiên bản ứng dụng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Quản lý Migration với Liquibase"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cơ chế quản lý changelog và changeSet của Liquibase theo cách dễ review như thế nào?"
+        knowledge: "Mô hình phân cấp của Liquibase: một root changelog (master) tập hợp các tệp con theo thứ tự khai báo (include/includeAll), mỗi tệp chứa các đơn vị thay đổi nguyên tử gọi là changeSet. Mỗi changeSet được định danh duy nhất bằng bộ ba (id, author, filepath) và được Liquibase theo dõi trạng thái thực thi cùng MD5Sum trong bảng DATABASECHANGELOG."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn cách xác định id, author và đường dẫn changeSet để tránh xung đột khi làm việc nhóm ra sao?"
+        knowledge: "Quy ước định danh chống đụng độ trong Liquibase: đặt id theo timestamp hoặc mã ticket kết hợp tên ngắn gọn thay vì số 1, 2, 3 dễ trùng giữa các lập trình viên; điền author rõ ràng; cố định cách tham chiếu đường dẫn tương đối (logicalFilePath hoặc cấu trúc thư mục nhất quán) để khi di chuyển/đóng gói JAR hay chạy từ thư mục khác không làm thay đổi filepath dẫn đến chạy lại changeSet cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt changeSet viết bằng SQL với changeSet khai báo trong XML, YAML hoặc JSON theo các yêu cầu nào?"
+        knowledge: "So sánh Formatted SQL với định dạng khai báo (XML/YAML/JSON): SQL thuần cho phép kiểm soát chi tiết cú pháp đặc thù engine (hint, index CONCURRENTLY, partition) và dễ đọc với DBA, nhưng phải tự viết block rollback thủ công và không di động giữa các hãng DB; còn định dạng khai báo hỗ trợ tự sinh SQL theo từng loại DB và tự sinh rollback cho các thao tác chuẩn (createTable, addColumn) nhưng kém linh hoạt với tính năng nâng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng preconditions của Liquibase để bảo vệ một thay đổi chỉ hợp lệ ở trạng thái schema nhất định như thế nào?"
+        knowledge: "Cơ chế tiền kiểm tra (Preconditions) trong Liquibase: gắn điều kiện ở cấp changelog hoặc changeSet (tableExists, columnExists, indexExists, sqlCheck) kèm hành động onFail (HALT để dừng an toàn, MARK_RAN để bỏ qua và đánh dấu đã chạy khi nhận chuyển đổi từ DB tạo tay, WARN hoặc CONTINUE). Giúp tránh chạy sai trạng thái giả định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế rollback cho changeSet Liquibase và kiểm chứng logic đảo ngược ra sao?"
+        knowledge: "Khai báo thẻ <rollback> trong từng changeSet (tự động với thao tác DDL chuẩn hoặc viết SQL đảo ngược tường minh cho thao tác tùy chỉnh/DML). Kiểm chứng định kỳ trong CI bằng vòng lặp update -> kiểm tra schema -> rollback -> kiểm tra schema trở về trạng thái trước đó (hoặc dùng update-testing-rollback của Liquibase) để đảm bảo script rollback thực sự chạy được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định khi nào không thể tin tưởng rollback tự sinh và cần viết hướng xử lý riêng như thế nào?"
+        knowledge: "Giới hạn của auto-rollback Liquibase: công cụ không thể tự sinh rollback cho thẻ <sql>, <sqlFile>, <modifyDataType> chính xác trong mọi tình huống, hay các thao tác phá hủy như dropColumn/dropTable/deleteData (vì không có dữ liệu cũ để khôi phục). Trong các trường hợp này phải tự viết block rollback có kiểm soát hoặc ghi chú rõ <rollback/> rỗng kèm quy trình forward-fix/restore từ backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng contexts hoặc labels để kiểm soát changeSet theo môi trường và phạm vi triển khai như thế nào?"
+        knowledge: "Phân biệt Contexts và Labels trong Liquibase: cả hai đều lọc changeSet nào được chạy lúc thực thi (ví dụ chỉ chạy seed test data ở context='dev,test', không chạy ở prod), trong đó tác giả changeSet đặt context cố định theo vai trò còn người vận hành truyền biểu thức logic khi chạy (và Labels cho phép biểu thức lọc phía người chạy linh hoạt hơn). Tuy nhiên cần hạn chế lạm dụng để tránh schema prod khác biệt quá lớn với staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn cân nhắc việc dùng runOnChange hoặc runAlways trong Liquibase để tránh chạy lại ngoài ý muốn ra sao?"
+        knowledge: "Rủi ro của runOnChange và runAlways: runOnChange='true' chạy lại changeSet mỗi khi checksum thay đổi (chỉ an toàn cho code idempotent như CREATE OR REPLACE VIEW/PROCEDURE, tuyệt đối không dùng cho CREATE TABLE hay INSERT không idempotent); runAlways='true' chạy trong mọi lần deploy nên nếu không cẩn thận sẽ gây chậm pipeline hoặc ghi đè dữ liệu mỗi lần khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra cơ chế khóa changelog của Liquibase và xử lý trường hợp khóa tồn tại sau sự cố như thế nào?"
+        knowledge: "Cơ chế bảng DATABASECHANGELOGLOCK (cột LOCKED, LOCKGRANTED, LOCKEDBY): ngăn nhiều tiến trình Liquibase chạy song song. Khi một pipeline bị kill đột ngột (OOM, mất điện) trước khi nhả khóa, các lần chạy sau sẽ treo chờ vô hạn. Trước khi chạy lệnh release-locks (hoặc cập nhật LOCKED=0), bắt buộc kiểm tra cột LOCKEDBY và tiến trình CI/CD để chắc chắn không có một pipeline hợp lệ khác đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn dùng công cụ diff của Liquibase để phát hiện sai lệch schema nhưng vẫn kiểm soát chất lượng script như thế nào?"
+        knowledge: "Sử dụng diff / diff-changelog đúng vai trò: rất mạnh để phát hiện nhanh schema drift giữa hai môi trường hoặc gợi ý khung changeSet ban đầu, nhưng không được phép tin tưởng đẩy thẳng script do diff tự sinh lên production mà không review. Vì diff không hiểu ý định nghiệp vụ (ví dụ nó thấy đổi tên cột thành DROP cũ + ADD mới gây mất dữ liệu, thiếu CONCURRENTLY, thiếu xử lý backfill)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định sự khác nhau giữa trạng thái tracking của công cụ và trạng thái schema thực tế ra sao?"
+        knowledge: "Bản chất tách rời giữa bảng tracking (DATABASECHANGELOG / flyway_schema_history) và metadata vật lý của DB: bảng tracking chỉ là nhật ký do công cụ tự ghi, có thể bị lệch nếu ai đó sửa tay DB ngoài quy trình, xóa nhầm bảng, hoặc ở engine không có transactional DDL khiến DDL chạy xong một nửa nhưng ghi tracking thất bại. Cần đối chiếu trực tiếp bảng tracking với information_schema/catalog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý cơ sở dữ liệu đã được tạo thủ công trước khi đưa Liquibase vào quản lý như thế nào?"
+        knowledge: "Quy trình đưa DB legacy vào quản lý của Liquibase: xuất cấu trúc hiện hành bằng generate-changelog để tạo tệp khởi tạo chuẩn, kiểm chứng trên DB rỗng bằng diff với DB thật, sau đó chạy lệnh changelog-sync (hoặc changelog-sync-sql) trên DB đang chạy để đánh dấu toàn bộ changeSet khởi tạo là đã thực thi mà không chạy lại DDL phá dữ liệu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn tổ chức file changelog theo tính năng hoặc theo phiên bản để bảo đảm lịch sử dễ theo dõi ra sao?"
+        knowledge: "Hai cách tổ chức cấu trúc changelog trong Liquibase: theo phiên bản phát hành (releases/v1.2/...) dễ theo dõi thứ tự tuyến tính và đối chiếu với bản release sản phẩm; theo tính năng/domain (chức năng riêng) dễ tìm lịch sử của một bảng nhưng cần file master liệt kê tường minh thứ tự include (tránh includeAll tự động quét theo bảng chữ cái gây lệch thứ tự nếu đặt tên thiếu chuẩn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn quyết định khi nào dùng tính năng đặc thù Flyway hoặc Liquibase và khi nào giữ SQL di động giữa các engine ra sao?"
+        knowledge: "Đánh đổi giữa tính di động (portability) và tối ưu hóa cho engine đích: chỉ cần giữ SQL chuẩn/khai báo trừu tượng khi sản phẩm thực sự phải hỗ trợ chạy trên nhiều loại DBMS khác nhau (ví dụ phần mềm đóng gói bán cho khách hàng dùng cả PostgreSQL và Oracle); còn với hệ thống dịch vụ nội bộ gắn cố định một engine (như PostgreSQL), nên tận dụng triệt để SQL đặc thù an toàn (CONCURRENTLY, NOT VALID, partial index) thay vì đánh đổi hiệu năng và khóa bảng chỉ để giữ tính di động lý thuyết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Kiểm thử Migration và Tương thích trong CI"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử script migration trên đúng loại và phiên bản database dự kiến triển khai như thế nào?"
+        knowledge: "Nguyên tắc Parity Test trong CI: tuyệt đối không chỉ test migration trên H2/SQLite giả lập cho PostgreSQL/MySQL (khác cú pháp DDL, khóa, collation, transactional DDL). Sử dụng Docker/Testcontainers dựng đúng engine và phiên bản major/minor giống production để chạy toàn bộ chuỗi migration thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các kiểm thử cần có để bảo đảm một database mới có thể chạy toàn bộ lịch sử migration ra sao?"
+        knowledge: "Bài test 'Clean Build From Scratch': trên mỗi PR trong CI, dựng một database hoàn toàn trống, chạy tuần tự toàn bộ migration từ phiên bản đầu tiên đến mới nhất (validate + migrate), kiểm tra không có lỗi phụ thuộc thứ tự hay tên trùng, và chạy kiểm tra ánh xạ entity/ORM hoặc test tích hợp ứng dụng ngay trên schema đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm thử nâng cấp từ snapshot schema cũ lên phiên bản mới trong CI bằng cách nào?"
+        knowledge: "Bài test 'Incremental Upgrade from Production Baseline': bên cạnh test trên DB trống, dựng sẵn một bản snapshot schema (kèm dữ liệu mẫu đã che PII) đại diện cho trạng thái đang chạy ở production (hoặc N-1), sau đó chỉ áp dụng các file migration mới trong PR để phát hiện xung đột với dữ liệu hiện hữu, khóa lâu hoặc phụ thuộc ràng buộc thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng bộ dữ liệu kiểm thử có NULL, bản ghi trùng, kích thước lớn và ràng buộc phức tạp như thế nào?"
+        knowledge: "Thiết kế Fixture kiểm thử dữ liệu thực tế cho migration: cố tình đưa vào các trường hợp biên thường bị bỏ sót (cột NULL, chuỗi rỗng, ký tự Unicode/emoji, bản ghi vi phạm chuẩn mới nếu dữ liệu cũ chưa sạch, chuỗi quan hệ cha-con nhiều cấp) và chạy kiểm thử quy mô vừa đủ trên staging để phát hiện lỗi ép kiểu hoặc hiệu năng quét bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra data migration có xử lý đúng các tình huống biên mà dữ liệu sản xuất có thể gặp ra sao?"
+        knowledge: "Kiểm thử hành vi Data Migration với dữ liệu biên (Edge-Case Testing): viết các ca kiểm thử tự động xác minh cách script xử lý giá trị biên số học (0, âm, tràn số), múi giờ/ngày giáp ranh, chuỗi dài chạm ngưỡng cột, bản ghi mồ côi và batch cuối cùng không đủ kích thước chunk, đồng thời kiểm tra tổng đối chiếu trước/sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá migration có thể chạy lại an toàn sau lỗi mạng hoặc pipeline bị hủy bằng cách nào?"
+        knowledge: "Kiểm thử khả năng phục hồi và tính idempotent: đối với các script phi giao dịch hoặc job backfill, chạy thử kịch bản giết tiến trình giữa chừng (sau khi một nửa batch hoặc một phần lệnh đã thực thi), rồi chạy lại và xác minh kết quả cuối cùng hoàn toàn chính xác, không trùng bản ghi và không lỗi trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức kiểm thử tương thích ứng dụng cũ và mới với schema ở giai đoạn chuyển tiếp như thế nào?"
+        knowledge: "Ma trận kiểm thử tương thích chéo (Cross-Version Matrix Testing) trong CI: dựng DB với schema sau migration mới nhất, sau đó chạy song song cả bộ test tích hợp của phiên bản ứng dụng hiện hành (N-1) lẫn phiên bản ứng dụng mới (N) để đảm bảo không có bất kỳ truy vấn đọc/ghi nào của bản cũ bị gãy trong lúc rolling deployment."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm thử rollback ứng dụng khi schema mới đã được áp dụng bằng cách nào?"
+        knowledge: "Kịch bản kiểm thử Rollback Readiness: áp dụng migration mới -> chạy bản app mới tạo dữ liệu mới -> dừng app mới và khởi chạy lại bản app cũ (N-1) trên chính DB đã chứa dữ liệu mới đó -> kiểm chứng app cũ vẫn khởi động, đọc/ghi bình thường và xử lý hợp lệ các bản ghi mới sinh ra bởi app N."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đưa kiểm tra checksum và tính nhất quán lịch sử migration vào CI như thế nào?"
+        knowledge: "Cổng kiểm tra tĩnh và lịch sử (Static & History Linting in CI): kiểm tra git diff chặn mọi PR sửa đổi hoặc xóa file migration đã hợp nhất trên nhánh chính (immutable history check), kiểm tra tên file đúng quy ước và không trùng version/timestamp, chạy linter SQL (như Squawk/SQLFluff) phát hiện lệnh nguy hiểm (như thêm NOT NULL trực tiếp hay thiếu CONCURRENTLY), và chạy validate checksum với snapshot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xây dựng pipeline CI/CD để tự động kiểm tra migration trước khi cho phép triển khai ra sao?"
+        knowledge: "Luồng cổng chất lượng tự động (CI/CD Migration Gate): giai đoạn PR chạy lint SQL + immutable history check + clean & incremental DB test + N/N-1 compatibility test; giai đoạn CD trước khi lên production chạy dry-run/info kiểm tra các migration pending, kiểm tra cổng an toàn (backup mới nhất, lag replica) và yêu cầu phê duyệt thủ công đối với migration rủi ro cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Triển khai CI/CD, Bảo mật và Giám sát sau Migration"
+    questions:
+      - index: 0
+        question: "Bạn xác định thời điểm chạy migration trong pipeline so với build và triển khai ứng dụng như thế nào?"
+        knowledge: "Thứ tự chuẩn trong CD pipeline (Expand-first Deployment): chạy bước migration (Expand) sau khi build thành công và ngay trước khi rolling/canary triển khai phiên bản ứng dụng mới nhận traffic; còn nếu có pha Contract (xóa cột cũ), tách thành bước sau khi 100% instance ứng dụng mới đã ổn định (hoặc ở bản phát hành kế tiếp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý việc nhiều instance ứng dụng đồng thời khởi động và đều muốn chạy migration ra sao?"
+        knowledge: "Rủi ro chạy migration nhúng trong startup của ứng dụng phân tán (nhiều replica pod Kubernetes cùng khởi động): tuy Flyway/Liquibase có khóa phân tán tuần tự hóa, nhưng các pod khác vẫn có thể bị treo quá timeout liveness/readiness probe khi chờ migration lớn, hoặc trộn quyền DDL vào tài khoản runtime. Giải pháp tốt nhất là tách việc chạy migration ra khỏi vòng đời khởi động của app pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quyết định nên chạy migration bằng job triển khai riêng hay khi ứng dụng khởi động theo tiêu chí nào?"
+        knowledge: "So sánh Dedicated Migration Job (Init/Pre-deploy Job trong CI/CD hoặc Kubernetes Job) với App-Startup Migration: ứng dụng nhỏ/đơn giản có thể chạy lúc khởi động để tiện dụng ở dev; nhưng môi trường production chuyên nghiệp bắt buộc dùng Job triển khai riêng biệt để tách quyền DDL khỏi app runtime, kiểm soát chặt thời điểm chạy, dễ quan sát log/lỗi và không làm kẹt autoscaling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế quyền database riêng cho tiến trình migration và quyền tối thiểu cho ứng dụng như thế nào?"
+        knowledge: "Nguyên tắc tách quyền Runtime và Migration (Least Privilege Separation): tài khoản runtime của ứng dụng chỉ được cấp quyền DML (SELECT, INSERT, UPDATE, DELETE) trên dữ liệu nghiệp vụ; tài khoản riêng của Migration Job mới có quyền DDL (CREATE, ALTER, INDEX, DROP) trên schema mục tiêu và bảng lịch sử migration, giúp giảm thiểu rủi ro nếu ứng dụng bị lỗ hổng SQL injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý secret kết nối và thông số môi trường trong pipeline mà không đưa vào repository ra sao?"
+        knowledge: "Quản trị bí mật an toàn trong CI/CD: tuyệt đối không commit mật khẩu/URL DB vào file cấu hình Flyway/Liquibase trong Git; lưu thông tin xác thực trong Secret Manager (Vault, AWS Secrets Manager, GitHub/GitLab OIDC short-lived credentials), tiêm vào biến môi trường ngay lúc chạy job, và bật mask log CI để không lộ secret khi in lệnh lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cơ chế phê duyệt thay đổi schema có rủi ro cao trước khi triển khai production như thế nào?"
+        knowledge: "Phân tầng phê duyệt (Risk-Based Approval Workflow): migration rủi ro thấp (thêm bảng mới, thêm cột nullable) có thể tự động đi qua sau khi pass toàn bộ cổng CI; migration rủi ro cao (chạm bảng lớn, đổi kiểu, thêm ràng buộc/xóa cột, backfill lớn) được công cụ phân loại gắn nhãn yêu cầu manual approval của DBA/Tech Lead kèm xem trước danh sách câu SQL sẽ chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cổng kiểm tra trước triển khai dựa trên backup, dung lượng và tình trạng replication ra sao?"
+        knowledge: "Pre-Deployment Health Gate tự động trước khi chạy migration production: kiểm tra bản backup gần nhất còn hợp lệ trong ngưỡng RPO, kiểm tra dung lượng đĩa trống trên cả phân vùng data và WAL/log (đủ gánh rewrite/index nếu có), kiểm tra replication lag dưới ngưỡng cho phép và không có giao dịch dài/migration khác đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn mô tả thứ tự phát hành migration trong chiến lược rolling deployment của một dịch vụ như thế nào?"
+        knowledge: "Chuỗi triển khai Rolling Deployment chuẩn: (1) Job chạy migration pha Expand (tương thích cả N-1 và N) hoàn tất trên DB; (2) Kubernetes/Orchestrator thay thế cuốn chiếu từng pod từ N-1 sang N (trong khoảng thời gian chuyển tiếp cả hai phiên bản cùng truy cập DB an toàn); (3) Xác nhận toàn bộ pod N khỏe mạnh qua canary/SLO; (4) Pha Contract chỉ chạy ở đợt triển khai sau khi chắc chắn không rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý xung đột khi hai pipeline độc lập triển khai migration tới cùng database ra sao?"
+        knowledge: "Điều phối đồng thời ở cả tầng CI/CD lẫn tầng DB: sử dụng concurrency group / deployment lock theo tên database trong hệ thống CI/CD để xếp hàng các job triển khai tuần tự, kết hợp lớp khóa thứ hai tại DB (Flyway/Liquibase lock) và bước kiểm tra mới nhất (git pull + validate) để tránh hai nhánh đè lịch sử hoặc chạy sai thứ tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế cơ chế ghi nhận ai đã chạy migration, phiên bản nào và kết quả thực thi ra sao?"
+        knowledge: "Kiểm toán đầy đủ lịch sử triển khai (Migration Audit Trail): kết hợp bảng tracking nội bộ của Flyway/Liquibase (ghi version, installed_by, installed_on, execution_time, success) với metadata từ CI/CD pipeline (PR link, commit SHA, người phê duyệt, người kích hoạt deploy, log stdout đầy đủ lưu tập trung) để truy vết tức thì khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn theo dõi thời lượng, lỗi, số dòng chuyển đổi và tác động tới độ trễ ứng dụng sau migration như thế nào?"
+        knowledge: "Giám sát tác động trực tiếp của migration (Migration Observability): xuất metric từ job migration (thời gian chạy từng file, trạng thái, số dòng xử lý mỗi batch) và gắn mốc thời gian triển khai (annotation) lên dashboard giám sát DB + APM ứng dụng để đối chiếu ngay sự thay đổi về CPU, lock waits, replication lag, lỗi SQL và p95/p99 latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn chọn các chỉ số và câu truy vấn kiểm tra sức khỏe ngay sau thay đổi schema ra sao?"
+        knowledge: "Bộ kiểm tra Post-Migration Smoke Check: xác minh bảng tracking ở trạng thái sạch (không failed/pending), kiểm tra không còn INVALID index hay ràng buộc chưa validate, chạy truy vấn kiểm tra các luồng đọc/ghi chính và EXPLAIN các truy vấn trọng yếu trên bảng vừa sửa để chắc chắn planner vẫn chọn đúng index kỳ vọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định thời gian cần giữ trạng thái giám sát tăng cường sau một migration lớn như thế nào?"
+        knowledge: "Cửa sổ theo dõi tăng cường (Hypercare Window): thời lượng theo dõi phải bao phủ tối thiểu qua một đỉnh lưu lượng cao điểm tiếp theo (và qua một chu kỳ chạy các job batch/báo cáo cuối ngày hoặc cuối tuần nếu bảng bị ảnh hưởng có job định kỳ đọc tới), vì nhiều lỗi đổi execution plan hay thiếu index chỉ lộ ra khi lưu lượng thực tế tăng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn tổ chức cảnh báo khi migration thành công nhưng ứng dụng bắt đầu phát sinh lỗi truy vấn ra sao?"
+        knowledge: "Phát hiện lỗi tương thích logic sau khi DDL xong: thiết lập cảnh báo tức thì theo sự gia tăng đột biến của các mã lỗi SQL từ ứng dụng (như undefined_column, not_null_violation, unique_violation, type_mismatch) và lỗi HTTP 5xx ngay sau mốc deployment annotation, giúp đội trực ca khoanh vùng ngay lập tức xem lỗi bắt nguồn từ bản app hay migration vừa chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định tiêu chí để chặn release nếu schema giữa các môi trường không đồng nhất như thế nào?"
+        knowledge: "Cổng chặn đồng nhất môi trường (Environment Parity Gate): trước khi thúc đẩy release lên production, pipeline chạy bước kiểm tra checksum lịch sử migration (flyway validate / liquibase status) và so sánh schema snapshot giữa staging với production; nếu phát hiện có drift chưa giải thích hoặc thiếu phiên bản trung gian, chặn ngay việc deploy cho tới khi hòa giải xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm thử khả năng triển khai lại cùng một phiên bản ứng dụng và migration mà không tạo thay đổi ngoài ý muốn ra sao?"
+        knowledge: "Kiểm thử tính lũy đẳng triển khai (Re-deploy Idempotency Test) trong CI: chạy job migration lần thứ nhất -> xác nhận thành công -> chạy lại chính job migration đó lần thứ hai với cùng phiên bản code -> xác nhận exit code thành công, không có lệnh SQL nào chạy lại trái phép, không sinh bản ghi trùng trong seed data và schema không thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Kịch bản Multi-Tenant, Sharding, CDC và Chuẩn hóa quy trình"
+    questions:
+      - index: 0
+        question: "Bạn lập kế hoạch thay đổi schema nhiều tenant khi các tenant có kích thước dữ liệu rất khác nhau như thế nào?"
+        knowledge: "Phân nhóm triển khai theo quy mô tenant (Tiered Tenant Migration): trong mô hình database-per-tenant hoặc schema-per-tenant, một alter nặng trên tenant lớn hàng trăm GB có thể kéo dài hàng giờ và chặn các tenant nhỏ nếu chạy tuần tự chung hàng đợi. Cần phân loại tenant nhỏ/vừa/lớn, chạy song song có kiểm soát cho nhóm nhỏ và lập lịch/cơ chế online DDL riêng cho các 'whale tenants'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm soát tiến độ và xử lý lỗi khi cần chạy migration trên hàng trăm database của các tenant ra sao?"
+        knowledge: "Kiến trúc điều phối Fleet Migration: dùng bảng điều khiển trung tâm lưu trạng thái từng tenant (pending, running, succeeded, failed kèm phiên bản hiện tại), chạy theo worker pool giới hạn độ song song (concurrency limit) để không làm quá tải DB host chung, đảm bảo tính idempotent để khi lỗi ở tenant thứ 50 chỉ cần sửa và chạy tiếp cho các tenant còn lại mà không đụng vào 49 tenant đã xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế chiến lược rollout từng phần để phát hiện rủi ro trước khi triển khai rộng như thế nào?"
+        knowledge: "Chiến lược Canary Fleet Rollout: áp dụng migration theo từng làn sóng (waves): bắt đầu từ 1–2 tenant nội bộ/thử nghiệm -> nhóm canary nhỏ (1–5% tenant có lưu lượng thực nhưng rủi ro thấp) -> theo dõi lỗi/độ trễ -> mở rộng dần lên toàn bộ các tenant còn lại. Cách này giới hạn bán kính sự cố nếu script có lỗi logic ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định cách quản lý sự khác biệt schema có chủ đích giữa những khách hàng sử dụng nhiều phiên bản ứng dụng ra sao?"
+        knowledge: "Quản trị lệch phiên bản có kiểm soát (Version-Pinned Multi-Tenant Schema): lưu ánh xạ phiên bản ứng dụng đang gắn cho từng tenant trong control plane; áp dụng triệt để nguyên tắc tương thích ngược (Expand trước) và chạy migration theo đúng phiên bản mục tiêu mà tenant đó nâng cấp tới, tránh cho tenant đang chạy app cũ nhận phải pha Contract xóa cột của bản app mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá ảnh hưởng của migration trên database dùng partitioning hoặc sharding như thế nào?"
+        knowledge: "Đặc thù kỹ thuật trên bảng phân vùng và phân mảnh: trên bảng partitioned, tạo index/ràng buộc hoặc đổi kiểu cột sẽ nhân lên theo số lượng partition (hàng trăm phân vùng con dễ giữ nhiều khóa đồng thời hoặc tốn thời gian dài); trên hệ sharded, không có giao dịch phân tán nguyên tử cho DDL xuyên tất cả các shard nên dễ xảy ra trạng thái tạm thời các shard lệch schema nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý việc thay đổi schema phải diễn ra trên nhiều shard trong khi dịch vụ vẫn ghi dữ liệu ra sao?"
+        knowledge: "Quy trình triển khai Sharded Schema Migration an toàn: bắt buộc mọi thay đổi phải tương thích ngược hoàn toàn (Expand–Migrate–Contract) vì trong lúc chạy tuần tự/song song trên N shard sẽ luôn có khoảnh khắc shard này đã có cột mới còn shard kia chưa có. Phải đợi xác nhận 100% shard đã hoàn tất pha Expand rồi mới triển khai ứng dụng bật ghi vào trường mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý thứ tự thay đổi ở database nguồn và các hệ thống đồng bộ dữ liệu downstream như thế nào?"
+        knowledge: "Hợp đồng dữ liệu đa tầng (Upstream–Downstream Schema Contract): nhận diện toàn bộ hệ thống downstream (Data Warehouse, Search Index, Cache, Read Model) qua bản đồ phụ thuộc; khi đổi cấu trúc ở DB nguồn, cần thông báo và mở rộng schema ở tầng chuyển đổi/đích trước (hoặc dùng phiên bản hóa topic/schema registry) để sự kiện mới từ DB nguồn không làm sập pipeline tiêu thụ downstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra ảnh hưởng của migration đến công cụ CDC hoặc luồng sự kiện dựa trên thay đổi bảng ra sao?"
+        knowledge: "Tác động của DDL tới CDC (như Debezium đọc WAL/binlog): đổi tên/kiểu/xóa cột trên bảng đang bật CDC có thể làm lệch schema registry, gãy parser của consumer phía sau hoặc làm mất khả năng đọc lại các sự kiện cũ trong hàng đợi; trên một số hệ dùng trigger/publication, thay đổi cột còn có thể làm kẹt slot hoặc yêu cầu cập nhật lại cấu hình danh sách cột của publication trước khi chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế phương án chuyển đổi trường dữ liệu khi API hoặc hợp đồng sự kiện bên ngoài chưa thể thay đổi đồng thời như thế nào?"
+        knowledge: "Tách biệt mô hình lưu trữ nội bộ và hợp đồng giao tiếp ngoài (Anti-Corruption / Adapter Layer): giữ nguyên định dạng trường trên API/Event bên ngoài (ví dụ hỗ trợ cả trường cũ và mới qua lớp ánh xạ/serializer trong ứng dụng hoặc view tương thích) trong khi nâng cấp dần cấu trúc lưu trữ bên dưới theo Expand–Migrate–Contract, rồi thực hiện chu kỳ deprecation riêng cho API bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn chuẩn bị tài liệu vận hành migration gồm tiền điều kiện, thời gian dự kiến, bước xác minh và phương án phục hồi ra sao?"
+        knowledge: "Mẫu Runbook cho Migration rủi ro cao (Migration Runbook Template): ghi rõ mục đích và PR liên kết, các cổng tiền điều kiện (backup, disk, lag), từng bước thực thi kèm câu lệnh kiểm tra tiến độ/lock, ước lượng thời lượng và khung giờ thực hiện, bộ truy vấn xác minh sau chạy (smoke check) và kịch bản dừng/forward-fix/restore cụ thể khi vượt ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn tổ chức review thay đổi schema với DBA, lập trình viên và đội vận hành theo những câu hỏi nào?"
+        knowledge: "Checklist review đa vai trò cho PR Migration: (1) Lịch sử bất biến & naming đúng chuẩn chưa? (2) Có giữ tương thích ngược N/N-1 khi rolling deploy không? (3) Tác động khóa bảng/I/O trên kích thước bảng thật là bao nhiêu (có dùng CONCURRENTLY/NOT VALID/chunked backfill chưa)? (4) Có ảnh hưởng tới index/query plan hiện có, replication lag, CDC hoặc PII/quyền truy cập không? (5) Nếu lỗi giữa chừng thì rollback hoặc forward-fix thế nào?"
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn ghi lại quyết định kỹ thuật và các giả định của migration để người khác có thể bảo trì như thế nào?"
+        knowledge: "Tài liệu hóa ngữ cảnh thiết kế (Migration Context & ADR): với những migration phức tạp (chọn phi chuẩn hóa, trì hoãn pha Contract, xử lý ngoại lệ dữ liệu lịch sử, lý do tách bảng), ghi kèm comment ngay đầu script hoặc dẫn chiếu sang ADR/ticket giải thích 'tại sao' chọn phương án đó và các điều kiện cần thỏa mãn trước khi dọn dẹp tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân tích nguyên nhân lặp lại của các migration lỗi để cải tiến quy trình phát triển như thế nào?"
+        knowledge: "Vòng lặp cải tiến sau sự cố migration (Postmortem -> Guardrail): thống kê phân loại các lần migration lỗi/chậm (thiếu test dữ liệu thật, dùng lệnh khóa bảng, sửa file cũ, quên pha Expand) rồi chuyển hóa bài học thành kiểm tra tự động trong CI (thêm SQL lint rule, cập nhật bộ dữ liệu mẫu staging, bổ sung pre-flight check hoặc mẫu script chuẩn) thay vì chỉ nhắc nhở bằng tay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn chọn những tiêu chí nào để chứng minh một quy trình schema migration an toàn, có thể tái hiện và phù hợp CI/CD?"
+        knowledge: "Bộ tiêu chí đánh giá độ trưởng thành của quy trình migration: 100% thay đổi qua code review và quản lý phiên bản không có schema drift; khả năng dựng mới từ đầu và nâng cấp từ baseline tự động hoàn toàn trong CI trên đúng engine thật; triển khai zero-downtime tương thích rolling deploy (tỷ lệ lỗi deployment/khóa sự cố bằng 0); kiểm soát quyền tách biệt và có cơ chế xác minh/hòa giải dữ liệu rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,396 @@
+caseStudy:
+  - groupID: 1
+    groupName: "State Machine và quy trình phê duyệt"
+    cases:
+      - index: 0
+        situation: "Một hệ thống mua sắm cho phép nhân viên tạo yêu cầu mua hàng rồi tự chuyển trạng thái sang Approved bằng cách gọi trực tiếp endpoint cập nhật trạng thái, dù giao diện chỉ hiển thị nút Submit; hãy phân tích lỗ hổng bỏ qua bước phê duyệt và ranh giới kiểm tra transition."
+        resolve: "Thực thi ma trận chuyển trạng thái (state transition matrix) và kiểm tra quyền chuyển đổi ngay tại tầng domain/service phía server, tách biệt endpoint phê duyệt khỏi endpoint nộp yêu cầu, không bao giờ dựa vào việc ẩn nút trên giao diện UI để bảo vệ bước phê duyệt."
+        knowledge: "Kiểm soát ở client (ẩn nút, tắt menu) chỉ mang tính trải nghiệm người dùng chứ không tạo thành ranh giới bảo mật. Bất kỳ kẻ tấn công nào cũng có thể gọi trực tiếp API cập nhật trạng thái nếu backend không ràng buộc rõ cặp `(current_state, actor_role) -> allowed_next_state`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một yêu cầu mua hàng đã được quản lý phê duyệt nhưng người tạo vẫn sửa nhà cung cấp và tổng tiền trước khi bộ phận tài chính thực thi; hãy xác định cách bảo vệ nội dung đã được duyệt và điều kiện cần phê duyệt lại."
+        resolve: "Khóa bất biến các trường trọng yếu (nhà cung cấp, số tiền, mặt hàng) ngay khi chuyển sang trạng thái `Approved`, hoặc gắn chữ ký/version snapshot vào quyết định phê duyệt và tự động đưa yêu cầu quay về trạng thái `Draft`/`PendingApproval` nếu có bất kỳ sửa đổi nào xảy ra trước bước thực thi."
+        knowledge: "Quyết định phê duyệt chỉ có giá trị pháp lý và nghiệp vụ đối với đúng phiên bản nội dung mà người duyệt đã xem xét. Nếu dữ liệu gốc vẫn sửa được sau khi duyệt mà không vô hiệu hóa trạng thái phê duyệt, cơ chế phê duyệt bị biến thành hình thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhân viên vừa tạo vừa phê duyệt khoản hoàn ứng của chính mình do backend chỉ kiểm tra role Approver mà không kiểm tra quan hệ giữa người tạo và người duyệt; hãy đánh giá lỗi phân tách nhiệm vụ."
+        resolve: "Bổ sung ràng buộc **Separation of Duties (SoD)** tại tầng kiểm tra nghiệp vụ trước khi phê duyệt (`approverId != requesterId`), đồng thời kiểm tra xung đột vai trò trên toàn bộ chuỗi sở hữu và ủy quyền thay vì chỉ đối chiếu danh sách role tĩnh."
+        knowledge: "Kiểm soát truy cập dựa trên vai trò (**RBAC**) chỉ trả lời người dùng có chức năng phê duyệt hay không, chứ không ngăn được xung đột lợi ích trên cùng một đối tượng. Nguyên tắc phân tách nhiệm vụ yêu cầu chủ thể khởi tạo giao dịch và chủ thể phê duyệt phải là hai cá nhân độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một workflow hỗ trợ nhiều bước Review, Approve và Execute nhưng API chỉ kiểm tra trạng thái hiện tại do client gửi lên, khiến request có thể nhảy từ Draft sang Executed; hãy phân tích invariant của state machine."
+        resolve: "Đọc trạng thái hiện tại trực tiếp từ bản ghi trong database ở phía server bên trong transaction (kèm khóa hoặc kiểm tra điều kiện `WHERE status = :expectedCurrentStatus`), định nghĩa tập chuyển tiếp hợp lệ theo state machine thay vì tin giá trị trạng thái do client gửi lên."
+        knowledge: "Tin tưởng `currentStatus` từ request payload cho phép client làm giả tiền điều kiện của state machine và nhảy cóc qua các bước trung gian (`Draft -> Executed`). Trạng thái có thẩm quyền duy nhất phải nằm trong kho lưu trữ phía server và chỉ được chuyển đổi theo đồ thị hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân quyền đối tượng, phạm vi tổ chức và thuộc tính"
+    cases:
+      - index: 0
+        situation: "Một người dùng thay orderId trong endpoint hủy đơn và hủy được đơn thuộc tài khoản khác vì service chỉ kiểm tra trạng thái đơn; hãy xác định thiếu quyền theo đối tượng trong thao tác hủy."
+        resolve: "Bổ sung kiểm tra quyền sở hữu đối tượng (**Object-Level Authorization**) ngay trong truy vấn hoặc service hủy đơn (xác nhận `order.ownerId == currentUserId` hoặc người dùng thuộc nhóm quản trị hợp pháp), kết hợp truy vấn lọc theo chủ sở hữu `WHERE id = :orderId AND user_id = :actorId`."
+        knowledge: "Lỗ hổng **Broken Object Level Authorization (BOLA/IDOR)** xảy ra khi API kiểm tra hợp lệ điều kiện nghiệp vụ (như trạng thái đơn có hủy được không) và quyền chung mà quên xác minh chủ thể gọi API có quyền thao tác trên đúng `orderId` cụ thể đó hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhân viên thuộc chi nhánh A truy cập hồ sơ khách hàng chi nhánh B bằng cách gửi branchId khác trong request body; hãy phân tích việc tin tenant hoặc organizational scope do client khai báo."
+        resolve: "Lấy `branchId` và `tenantId` trực tiếp từ token/session đã xác thực ở phía server để làm bộ lọc bắt buộc cho mọi truy vấn dữ liệu, bỏ qua hoặc từ chối (`403 Forbidden`) nếu client cố truyền tham số phạm vi tổ chức khác với quyền được cấp."
+        knowledge: "Mọi định danh phạm vi tổ chức hay tenant truyền trong request body, query param hoặc header tùy chỉnh đều nằm trong tầm kiểm soát của client. Nếu backend không đối chiếu phạm vi này với danh tính đã xác thực, người dùng có thể truy cập ngang hàng sang dữ liệu chi nhánh khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API cập nhật hồ sơ cho phép người dùng thêm trường creditLimit và riskStatus dù hai trường này chỉ dành cho quản trị viên; hãy đánh giá mass assignment và quyền ghi theo thuộc tính."
+        resolve: "Sử dụng DTO riêng biệt chỉ chứa các trường người dùng được phép sửa (explicit allowlist) khi nhận dữ liệu đầu vào, tách hẳn API cập nhật hồ sơ thông thường khỏi API quản trị thay đổi `creditLimit`/`riskStatus` có kiểm tra quyền riêng ở tầng thuộc tính."
+        knowledge: "Lỗ hổng **Mass Assignment** (Broken Object Property Level Authorization) phát sinh khi framework tự động ánh xạ toàn bộ JSON body vào entity/model nội bộ. Kẻ tấn công chỉ cần bổ sung tên trường nhạy cảm vào payload để tự nâng hạn mức hoặc thay đổi trạng thái rủi ro của chính mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đơn hàng đã được duyệt giảm giá 10% nhưng client gửi lại unitPrice thấp hơn khi xác nhận thanh toán và backend dùng giá client gửi; hãy xác định nguồn dữ liệu giá đáng tin cậy và invariant cần bảo vệ."
+        resolve: "Không nhận đơn giá (`unitPrice`), mức giảm giá hay tổng tiền thanh toán từ client; backend tự tra cứu giá gốc từ catalog/hợp đồng tại thời điểm tạo báo giá hoặc thanh toán, áp dụng quy tắc khuyến mãi phía server và xác minh lại invariant tổng tiền trước khi trừ tiền."
+        knowledge: "Client chỉ nên gửi định danh sản phẩm, số lượng và mã khuyến mãi (ý định mua hàng), không phải đơn giá đã tính sẵn. Tin tưởng trường giá do client gửi lại cho phép chỉnh sửa payload để thanh toán với giá tùy ý dù quy trình duyệt giảm giá trước đó hoàn toàn đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Business Invariants, tranh chấp đồng thời và tiền tệ"
+    cases:
+      - index: 0
+        situation: "Một khách hàng áp dụng cùng coupon qua nhiều request đồng thời và vượt giới hạn sử dụng một lần cho mỗi tài khoản; hãy phân tích race condition trong kiểm tra và ghi nhận redemption."
+        resolve: "Áp dụng ràng buộc duy nhất ở mức database (`UNIQUE(coupon_id, user_id)`) kết hợp kiểm tra và ghi nhận lượt dùng trong cùng một transaction nguyên tử (hoặc dùng cấu trúc atomic script trên store trung tâm), trả lỗi xung đột khi vi phạm giới hạn một lần."
+        knowledge: "Kiểm tra tồn tại (`SELECT COUNT`) rồi mới chèn bản ghi dùng coupon (`INSERT`) ở hai bước tách rời tạo ra cửa sổ race condition. Nhiều request gửi song song trong vài mili-giây đều thấy người dùng chưa sử dụng coupon và cùng vượt qua bước kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chương trình khuyến mãi giới hạn 100 lượt nhưng nhiều giao dịch đồng thời đều đọc số lượt còn lại là 1 rồi cùng được chấp nhận; hãy đánh giá tính nguyên tử của quota enforcement."
+        resolve: "Thay thế mẫu đọc-rồi-cập-nhật bằng câu lệnh cập nhật có điều kiện nguyên tử (`UPDATE promotions SET remaining = remaining - 1 WHERE id = :id AND remaining > 0`) hoặc đếm bằng Lua script/atomic decrement và kiểm tra số dòng bị ảnh hưởng (`rowsAffected == 1`) trước khi xác nhận hưởng ưu đãi."
+        knowledge: "Trong môi trường đồng thời cao, đọc `remaining == 1` vào bộ nhớ ứng dụng rồi ghi đè giá trị mới khiến mọi luồng song song đều nhìn thấy cùng một giá trị cũ. Chỉ có phép toán giảm có điều kiện nguyên tử tại hệ quản trị dữ liệu mới bảo đảm chính xác invariant tổng lượt không âm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai khách hàng cùng mua sản phẩm cuối cùng trong kho và cả hai đơn đều được xác nhận do tồn kho chỉ được kiểm tra trước khi tạo đơn; hãy phân tích cách bảo vệ invariant tồn kho."
+        resolve: "Thực thi trừ/giữ chỗ tồn kho nguyên tử trong chính transaction tạo đơn bằng cập nhật có điều kiện (`UPDATE inventory SET available = available - :qty WHERE sku = :sku AND available >= :qty`), khóa bi quan (`SELECT FOR UPDATE`) hoặc khóa lạc quan (`version`) kèm cơ chế xử lý xung đột."
+        knowledge: "Kiểm tra tồn kho trước khi mở transaction tạo đơn là lỗi **TOCTOU** điển hình. Khi nhiều khách hàng cùng mua món hàng cuối cùng tại một thời điểm, cả hai giao dịch đều đọc thấy tồn kho bằng 1 và cùng xác nhận đơn dẫn tới bán âm kho (overselling)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đơn hàng giữ chỗ tồn kho trong 30 phút nhưng job giải phóng reservation chạy trễ, trong khi thanh toán vẫn được chấp nhận sau khi reservation hết hạn; hãy xác định cách đồng bộ thời hạn và trạng thái."
+        resolve: "Không phụ thuộc duy nhất vào job nền dọn reservation để chặn thanh toán muộn; tại thời điểm xác nhận thanh toán phải kiểm tra điều kiện thời hạn ngay trong transaction (`status = 'RESERVED' AND expires_at > NOW()`), đồng thời chuyển đổi trạng thái sang `CONFIRMED` nguyên tử hoặc gia hạn hợp lệ trước khi thu tiền."
+        knowledge: "Job nền định kỳ luôn có độ trễ thực thi so với thời điểm hết hạn thực tế. Nếu luồng thanh toán chỉ dựa vào cờ trạng thái mà không kiểm tra dấu thời gian `expires_at` ngay lúc commit, đơn hàng hết hạn giữ chỗ vẫn có thể bị thu tiền sau khi hàng đã bị phân bổ lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một khách hàng gửi số lượng âm trong request đổi trả, khiến hệ thống cộng hàng vào kho và tạo khoản hoàn tiền không hợp lệ; hãy đánh giá validation ngữ nghĩa và các invariant số lượng."
+        resolve: "Bổ sung validation chặt chẽ ở cả schema API lẫn domain invariant cho mọi trường số lượng và số tiền (`qty >= 1` với biên trên hợp lý, kiểm tra `qty <= purchasedQty - alreadyReturnedQty` trong đổi trả), sử dụng kiểu số học an toàn chống tràn số nguyên."
+        knowledge: "Thiếu kiểm tra miền giá trị ngữ nghĩa khiến các phép toán nhân (`qty * price`) đảo dấu khi đầu vào là số âm, biến thao tác trừ tồn kho thành cộng hoặc biến khoản mua thành khoản hoàn tiền. Validation phải bảo đảm cả tính hợp lệ cú pháp lẫn quy luật nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API chuyển tiền kiểm tra số dư trước transaction rồi thực hiện debit sau đó, cho phép hai request đồng thời cùng rút vượt số dư; hãy phân tích TOCTOU và kiểm soát concurrency."
+        resolve: "Gộp bước kiểm tra số dư và ghi nợ vào cùng một database transaction, khóa bản ghi tài khoản nguồn theo thứ tự xác định (`SELECT ... FOR UPDATE` hoặc cập nhật có điều kiện `WHERE balance >= :amount`) kèm ràng buộc tầng dữ liệu `CHECK (balance >= 0)`."
+        knowledge: "Tách bước kiểm tra số dư ra ngoài transaction tạo lỗ hổng **Time-of-Check to Time-of-Use (TOCTOU)**. Hai giao dịch rút tiền gửi đồng thời cùng vượt qua kiểm tra ban đầu tại thời điểm chưa có giao dịch nào ghi nợ, khiến tài khoản bị rút âm vượt quá số dư thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống tính phí bằng số thực và làm tròn ở các service khác nhau, khiến chia nhỏ một giao dịch thành nhiều giao dịch nhỏ tạo ra tổng phí thấp hơn; hãy đánh giá tính nhất quán của phép tính tiền tệ."
+        resolve: "Biểu diễn toàn bộ số tiền và phí bằng đơn vị nguyên nhỏ nhất (minor units như đồng/cents) hoặc `BigDecimal` chuẩn hóa, thống nhất một công thức tính và quy tắc làm tròn duy nhất tại một service thẩm quyền, đồng thời rà soát chênh lệch làm tròn với ngưỡng phí tối thiểu."
+        knowledge: "Số thực dấu phẩy động (`float`/`double`) gây sai số biểu diễn nhị phân, còn việc làm tròn rời rạc trên từng giao dịch nhỏ tạo kẽ hở **rounding arbitrage** (chia nhỏ giao dịch để phần phí lẻ luôn bị làm tròn xuống 0)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một khách hàng thay currencyCode trong request sau khi giá đã được báo bằng USD nhưng backend giữ nguyên con số và hiểu thành VND; hãy phân tích invariant giữa số tiền và đơn vị tiền tệ."
+        resolve: "Gắn chặt `amount` và `currencyCode` như một cặp giá trị bất biến (`Money`) lưu trong báo giá/đơn hàng phía server; khi thanh toán chỉ đối chiếu mã đơn hàng hoặc xác minh `request.currencyCode == order.currencyCode`, tuyệt đối không tách rời con số khỏi đơn vị tiền tệ gốc."
+        knowledge: "Một giá trị số học chỉ có ý nghĩa tài chính khi đi cùng đơn vị tiền tệ xác định. Nếu backend chấp nhận thay đổi `currencyCode` từ client mà vẫn giữ nguyên mệnh giá số đã báo trước đó, chênh lệch tỷ giá giữa các đồng tiền sẽ gây thất thoát tài chính nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Idempotency, xử lý sự kiện và giao dịch phân tán"
+    cases:
+      - index: 0
+        situation: "Một giao dịch thanh toán thành công nhưng client timeout trước khi nhận response rồi retry, dẫn tới hai payment record và hai lần trừ tiền; hãy đánh giá thiết kế idempotency."
+        resolve: "Yêu cầu client truyền `Idempotency-Key` duy nhất cho mỗi giao dịch thanh toán, lưu key kèm trạng thái xử lý và kết quả phản hồi vào kho bền vững trong cùng ranh giới xử lý để các lần retry mang cùng key nhận lại đúng kết quả giao dịch đầu tiên thay vì tạo payment mới."
+        knowledge: "Trong mạng phân tán, timeout không đồng nghĩa với giao dịch thất bại phía server mà chỉ thể hiện client không nhận được câu trả lời. Nếu thiếu cơ chế idempotency, việc client tự động retry khi gặp timeout mạng sẽ thực thi trùng lặp side effect trừ tiền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai request cùng dùng một idempotency key nhưng khác payload amount, và hệ thống trả lại kết quả của request đầu mà không phát hiện nội dung không khớp; hãy xác định hợp đồng key với payload."
+        resolve: "Lưu kèm giá trị băm chuẩn hóa của toàn bộ payload nghiệp vụ (`request_hash`) bên cạnh `idempotency_key`; khi nhận lại cùng key, đối chiếu `request_hash` và trả lỗi xung đột (`409 Conflict` hoặc `422 Unprocessable Entity`) nếu payload khác với lần gọi ban đầu."
+        knowledge: "Hợp đồng idempotency chỉ hợp lệ cho việc thử lại đúng **cùng một thao tác** đã gửi trước đó. Nếu không kiểm tra sự khớp nhau giữa key và payload, lỗi lập trình hoặc tấn công tái sử dụng key với số tiền khác sẽ nhận nhầm kết quả cũ hoặc che giấu sai lệch giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API lưu idempotency key sau khi thực hiện side effect, tạo khoảng trống để hai request đồng thời cùng thanh toán; hãy phân tích thứ tự ghi nhận và tính nguyên tử."
+        resolve: "Chèn bản ghi `idempotency_key` ở trạng thái `IN_PROGRESS` bằng ràng buộc duy nhất (`UNIQUE`) **trước khi** thực hiện side effect thanh toán (hoặc trong cùng transaction khóa bản ghi trước rồi mới gọi tác vụ bên ngoài), xử lý xung đột đồng thời để request thứ hai chờ hoặc nhận trạng thái đang xử lý."
+        knowledge: "Ghi idempotency key **sau khi** thực hiện side effect để lại khoảng thời gian đua (race window) trong suốt lúc xử lý thanh toán. Hai request trùng gửi sát nhau đều thấy key chưa tồn tại, cùng đi qua bước trừ tiền trước khi request đầu kịp lưu key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một webhook từ cổng thanh toán được gửi lại nhiều lần sau timeout và mỗi lần đều kích hoạt hoàn tiền; hãy đánh giá deduplication theo event ID và trạng thái nghiệp vụ."
+        resolve: "Lưu `webhook_event_id` vào bảng deduplication có khóa duy nhất (`PRIMARY/UNIQUE KEY`) trong cùng transaction xử lý hoàn tiền, kết hợp kiểm tra trạng thái nghiệp vụ của giao dịch gốc (`status != REFUNDED`) và xác thực chữ ký webhook từ cổng thanh toán."
+        knowledge: "Các nhà cung cấp cổng thanh toán vận hành theo cơ chế giao hàng ít nhất một lần (**at-least-once delivery**) nên sẽ gửi lại webhook khi phản hồi chậm. Consumer bắt buộc phải xử lý trùng lặp ở cả cấp độ định danh sự kiện lẫn trạng thái đối tượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một consumer nhận sự kiện OrderApproved cũ sau sự kiện OrderCancelled mới hơn và ghi đè trạng thái đơn thành Approved; hãy phân tích thứ tự sự kiện và version check."
+        resolve: "Gắn số phiên bản đơn điệu (`version`/`sequenceNumber`) cho mỗi đối tượng đơn hàng và đưa vào sự kiện; consumer chỉ áp dụng chuyển trạng thái khi `event.version > order.version` đồng thời kiểm tra luật chuyển đổi hợp lệ theo state machine (như không cho phép quay lại từ trạng thái kết thúc `Cancelled`)."
+        knowledge: "Trong hệ thống hướng sự kiện bất đồng bộ, độ trễ mạng, phân vùng (partition) và retry khiến message có thể đến sai thứ tự thời gian phát sinh. Dựa vào thời điểm nhận cuối cùng (last-write-wins theo wall-clock) làm sự kiện cũ ghi đè trạng thái mới hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một service cập nhật database thành công nhưng publish event thất bại, khiến hệ thống kho không nhận được lệnh giữ hàng; hãy đánh giá ranh giới transaction và transactional outbox."
+        resolve: "Áp dụng mẫu **Transactional Outbox**: ghi bản ghi thay đổi nghiệp vụ và bản ghi sự kiện vào bảng `outbox` trong cùng một local database transaction, sau đó dùng tiến trình relay (polling hoặc CDC) đọc bảng `outbox` để phát event ra broker bảo đảm ít nhất một lần."
+        knowledge: "Không thể đảm bảo tính nguyên tử trực tiếp giữa hai hệ thống khác nhau (database và message broker) bằng cách ghi DB xong rồi mới gọi `publish()` trên mạng (**dual write problem**). Transactional Outbox thu gọn tính nguyên tử về đúng một transaction cục bộ của database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một message consumer xử lý thành công nghiệp vụ nhưng mất ACK, sau đó broker redeliver và tạo thêm một phiếu giao hàng; hãy xác định cách làm consumer idempotent."
+        resolve: "Triển khai **Idempotent Consumer**: tạo bảng `processed_messages(message_id PRIMARY KEY)` nằm trong chính database nghiệp vụ của service giao hàng; chèn `message_id` cùng lúc với lệnh tạo phiếu giao hàng trong cùng một local transaction trước khi gửi ACK về broker."
+        knowledge: "Khi consumer xử lý xong nhưng mất kết nối trước khi gửi ACK, message broker sẽ cấp phát lại (redeliver) thông điệp đó. Việc kết hợp ghi nhận đã xử lý vào cùng transaction nghiệp vụ biến cơ chế `at-least-once` của broker thành hiệu ứng **effectively-once**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một quy trình đặt hàng qua nhiều service đã trừ tiền nhưng service cấp kho thất bại, trong khi thao tác bù trừ hoàn tiền cũng timeout; hãy phân tích trạng thái trung gian và cách theo dõi saga compensation."
+        resolve: "Mô hình hóa tường minh các trạng thái trung gian trong Saga (như `COMPENSATING`, `COMPENSATION_PENDING`, `MANUAL_INTERVENTION`), thực thi thao tác bù trừ hoàn tiền theo cơ chế hàng đợi bền vững có idempotency key riêng và backoff retry liên tục kèm cảnh báo vận hành nếu vượt ngưỡng."
+        knowledge: "Trong kiến trúc Saga phân tán, hành động bù trừ (compensation) cũng là một lời gọi mạng nên có thể timeout hoặc lỗi như hành động chính. Nếu không lưu trạng thái bù trừ bền vững và retry an toàn, hệ thống sẽ rơi vào trạng thái nửa vời mất tiền mà không có hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hạn mức, ràng buộc dữ liệu duyệt và quyền lúc thực thi"
+    cases:
+      - index: 0
+        situation: "Một yêu cầu hoàn tiền được gửi hai lần với hai request ID khác nhau nhưng cùng payment reference, khiến tổng tiền hoàn vượt số tiền đã thu; hãy xác định invariant tổng refund không vượt captured amount."
+        resolve: "Khóa bản ghi thanh toán gốc trong transaction hoàn tiền (pessimistic/optimistic lock), tính tổng số tiền đã hoàn trước đó cộng với số tiền hoàn mới và chỉ cho phép thực hiện khi `totalRefunded + newRefund <= capturedAmount`, kết hợp ràng buộc cấp database `CHECK (refunded_amount <= captured_amount)`."
+        knowledge: "Kiểm tra trùng chỉ dựa trên `requestId` bỏ sót trường hợp hai yêu cầu hoàn tiền hợp lệ khác ID cùng nhắm vào một giao dịch gốc. Invariant tài chính cốt lõi không nằm ở mã yêu cầu mà là tổng hoàn trả không được vượt quá số tiền thực tế đã thu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhân viên hỗ trợ có quyền hoàn tiền tối đa 500.000 đồng nhưng có thể gửi nhiều yêu cầu liên tiếp ngay dưới hạn mức mà không bị kiểm tra tổng hạn mức theo ngày; hãy phân tích quota theo cửa sổ thời gian."
+        resolve: "Thiết lập bộ đếm cộng dồn theo cửa sổ thời gian (như tổng hoàn tiền theo ngày/giờ trên mỗi nhân viên hỗ trợ) được cập nhật và kiểm tra nguyên tử trong transaction kèm khóa bản ghi quota của nhân viên đó, ngăn lách hạn mức bằng cách chia nhỏ nhiều yêu cầu sát trần."
+        knowledge: "Giới hạn đơn lẻ trên từng giao dịch (per-transaction cap) không kiểm soát được thiệt hại tích lũy nếu không đi kèm **velocity limit** theo chủ thể và khoảng thời gian. Kẻ lạm dụng thường gửi lặp lại nhiều giao dịch ngay dưới ngưỡng để rút lượng tiền lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API điều chỉnh giá cho phép nhập giá 0 đồng khi user có quyền sửa catalog nhưng không có quyền phát hành chương trình miễn phí; hãy đánh giá phân tách quyền cấu hình và quyền thực thi nghiệp vụ."
+        resolve: "Tách biệt quyền chỉnh sửa mô tả sản phẩm khỏi quyền thiết lập giá/giảm giá đặc biệt, bổ sung invariant giá sàn tối thiểu (`price >= minAllowedPrice`) cho thao tác sửa catalog thông thường và bắt buộc luồng phê duyệt hai cấp khi áp dụng mức giá `0` hoặc chiết khấu sâu."
+        knowledge: "Gán quá nhiều năng lực thay đổi nghiệp vụ vào một quyền chỉnh sửa chung vi phạm nguyên tắc tối thiểu đặc quyền (**Least Privilege**). Biến một mặt hàng bình thường thành giá `0` thực chất là hành vi cấp phát khuyến mãi miễn phí cần quy trình kiểm soát riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một người dùng đổi địa chỉ giao hàng sau khi đơn đã được bàn giao cho hãng vận chuyển, khiến kiện hàng đi tới địa chỉ mới mà không có xác minh bổ sung; hãy xác định transition và giới hạn sửa dữ liệu theo trạng thái."
+        resolve: "Áp dụng quy tắc bất biến theo trạng thái (**state-dependent mutability**): từ chối API đổi địa chỉ khi đơn hàng đã chuyển sang trạng thái `SHIPPED`/`HANDED_OVER`, hoặc chuyển sang quy trình yêu cầu đổi tuyến riêng có phê duyệt/phí bổ sung qua API hãng vận chuyển và xác thực lại người dùng."
+        knowledge: "Quyền chỉnh sửa một thuộc tính không cố định suốt vòng đời đối tượng mà phụ thuộc chặt chẽ vào trạng thái hiện tại. Sửa địa chỉ sau khi hàng đã rời kho làm tách rời dữ liệu hiển thị của hệ thống khỏi lộ trình vận chuyển thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một khách hàng hủy đơn trong lúc worker đang xác nhận thanh toán, tạo ra trạng thái vừa Cancelled vừa Paid; hãy phân tích race condition giữa hai luồng xử lý."
+        resolve: "Đưa cả luồng hủy đơn và luồng xác nhận thanh toán đi qua cùng cơ chế khóa trên aggregate đơn hàng (`SELECT ... FOR UPDATE` hoặc `WHERE status = 'PENDING_PAYMENT' AND version = :v`), bảo đảm `Cancelled` và `Paid` là hai trạng thái loại trừ lẫn nhau hoàn toàn; nếu hủy thắng thì hoàn tiền giao dịch đến muộn."
+        knowledge: "Hai luồng xử lý độc lập cùng đọc trạng thái `Pending` rồi cập nhật các nhánh khác nhau sẽ phá vỡ tính nhất quán của state machine. Trong giao dịch cạnh tranh, chỉ một transition được phép thắng tại một thời điểm trên cùng đơn hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một yêu cầu phê duyệt đã được duyệt dựa trên hạn mức của quản lý tại thời điểm gửi nhưng quản lý bị thu hồi quyền trước khi bước Execute chạy; hãy xác định thời điểm kiểm tra lại quyền."
+        resolve: "Tái kiểm tra hiệu lực quyền hạn và hạn mức của người phê duyệt (cũng như tính hợp lệ điều kiện thực thi) tại thời điểm thực thi bước `Execute` hoặc thu hồi/đánh dấu cần duyệt lại các yêu cầu đang chờ ngay khi sự kiện thu hồi quyền quản lý xảy ra."
+        knowledge: "Khoảng thời gian trễ giữa thời điểm `Approve` và thời điểm `Execute` (Time-of-Approval to Time-of-Execution) khiến ngữ cảnh quyền lực có thể đã thay đổi. Kiểm tra quyền một lần tại quá khứ không đảm bảo hành động vẫn được phép thực thi ở hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tài khoản quản trị bật feature flag bỏ qua bước kiểm tra hạn mức trong production và không có audit record về thay đổi; hãy đánh giá kiểm soát thay đổi rule và quyền quản trị."
+        resolve: "Cấm thay đổi trực tiếp các feature flag mang tính kiểm soát bảo mật/hạn mức tài chính mà không qua quy trình phê duyệt thay đổi (dual control), lưu nhật ký kiểm toán bất biến ghi rõ ai đổi gì khi nào, và tách biệt cờ kỹ thuật (rollout) khỏi quy tắc invariant cốt lõi (invariant không được phép tắt qua flag)."
+        knowledge: "Feature flag vận hành không có cơ chế phê duyệt và audit log trở thành cửa hậu hợp pháp để vô hiệu hóa các rào chắn nghiệp vụ quan trọng. Những invariant tài chính mang tính sống còn không nên để tắt mở tùy tiện bằng cấu hình động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhân viên có quyền sửa thông tin nhà cung cấp thay đổi tài khoản ngân hàng sau khi hóa đơn được duyệt nhưng trước khi thanh toán; hãy phân tích ràng buộc giữa dữ liệu đã phê duyệt và dữ liệu dùng để thực thi."
+        resolve: "Lưu snapshot bất biến thông tin thanh toán (số tài khoản ngân hàng đích, tên chủ tài khoản, số tiền) vào chính chứng từ hóa đơn tại thời điểm phê duyệt để bước thanh toán chỉ sử dụng dữ liệu đã đóng băng, hoặc tự động hủy trạng thái `Approved` buộc duyệt lại nếu thông tin ngân hàng nhà cung cấp thay đổi."
+        knowledge: "Tham chiếu động (late binding) tới hồ sơ nhà cung cấp có thể thay đổi độc lập cho phép sửa đích đến dòng tiền sau khi bước duyệt hóa đơn đã hoàn tất. Hóa đơn chỉ hợp lệ đối với đúng thông số thanh toán tại thời điểm người duyệt xác nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một batch import có 500 dòng, trong đó 20 dòng thuộc tenant khác, nhưng hệ thống chỉ xác minh tenant ở cấp file và vẫn nhập toàn bộ; hãy đánh giá authorization từng đối tượng trong bulk operation."
+        resolve: "Thực thi kiểm tra quyền sở hữu và phạm vi tenant trên **từng phần tử/dòng dữ liệu** bên trong vòng lặp xử lý batch (hoặc gắn điều kiện `tenant_id = :authenticatedTenantId` cho mọi câu lệnh xử lý/tra cứu), từ chối toàn bộ file hoặc cô lập dòng vi phạm kèm báo cáo lỗi chi tiết."
+        knowledge: "Xác thực ở mức vỏ bọc (file header hay request đầu vào) tạo giả định sai rằng mọi dữ liệu bên trong đều đồng nhất về mặt sở hữu. Trong thao tác hàng loạt (bulk import/update), mỗi đối tượng con vẫn có thể trỏ tới tài nguyên thuộc tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một job nền chạy theo quyền service account rộng và thực hiện thao tác thay mặt người dùng đã mất quyền truy cập tài nguyên từ trước; hãy phân tích confused deputy và kiểm tra quyền lúc thực thi."
+        resolve: "Không chạy tác vụ nền bằng quyền quản trị toàn hệ thống một cách mù quáng: truyền định danh/phạm vi quyền hẹp gắn với người dùng thực vào ngữ cảnh tác vụ, và bắt buộc kiểm tra lại quyền truy cập hiện tại của người dùng trên tài nguyên đích ngay tại thời điểm job thực thi."
+        knowledge: "Lỗ hổng **Confused Deputy** xảy ra khi một thành phần có đặc quyền cao (background worker/service account) thực hiện hành động thay mặt chủ thể có quyền thấp hơn mà không xác minh lại quyền thực của chủ thể tại thời điểm chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Side effect lặp, lạm dụng chuỗi hành động và nhất quán aggregate"
+    cases:
+      - index: 0
+        situation: "Một workflow cho phép người dùng gọi endpoint Approve nhiều lần và mỗi lần lại tăng số lượng điểm thưởng; hãy xác định cách bảo vệ transition đã hoàn tất khỏi side effect lặp."
+        resolve: "Bảo vệ chuyển đổi trạng thái bằng cập nhật có điều kiện nguyên tử (`UPDATE ... SET status = 'APPROVED' WHERE id = :id AND status = 'PENDING_APPROVAL'`), chỉ kích hoạt side effect cộng điểm thưởng đúng một lần khi lệnh cập nhật xác nhận chuyển đổi thành công (`rowsAffected == 1`)."
+        knowledge: "Nếu thao tác phê duyệt không có tính **idempotent** theo chuyển tiếp trạng thái, việc gọi lại `Approve` trên đối tượng đã ở trạng thái `APPROVED` tiếp tục chạy nhánh logic bên dưới và nhân bản các tác dụng phụ như cộng điểm hay phát thưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống tính điểm loyalty cộng điểm theo tổng tiền trước giảm giá nhưng quy tắc công bố yêu cầu tính theo số tiền thực thu; hãy phân tích business invariant và các nguồn dữ liệu tính điểm."
+        resolve: "Định nghĩa invariant công thức tính điểm tập trung tại một domain service duy nhất, lấy đầu vào trực tiếp từ trường số tiền thực thu đã chốt sau giảm giá (`net_paid_amount`) trên bản ghi thanh toán quyết toán, đồng thời bổ sung kiểm thử tự động các tình huống áp dụng coupon và miễn giảm."
+        knowledge: "Tính sai nguồn dữ liệu đầu vào (gross subtotal thay vì net revenue) làm chênh lệch giá trị quy đổi lợi ích, cho phép người dùng kết hợp mã giảm giá 90–100% vẫn nhận lượng điểm thưởng tương đương giá gốc không hề chi trả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một người dùng chia một giao dịch lớn thành nhiều giao dịch nhỏ để né ngưỡng yêu cầu phê duyệt cấp cao; hãy xác định cách phát hiện chuỗi giao dịch có liên hệ theo chủ thể và khoảng thời gian."
+        resolve: "Theo dõi và cộng dồn giá trị giao dịch theo cửa sổ trượt (rolling window) gắn với chủ thể khởi tạo, đối tượng thụ hưởng và ngữ cảnh liên quan; nếu tổng tích lũy vượt ngưỡng phê duyệt cấp cao trong khoảng thời gian quy định thì nâng cấp yêu cầu phê duyệt bất kể giá trị từng giao dịch đơn lẻ."
+        knowledge: "Kỹ thuật **structuring / smurfing** chia nhỏ một giao dịch vượt ngưỡng thành nhiều giao dịch hợp lệ dưới ngưỡng nhằm né cơ chế kiểm soát. Kiểm tra quy tắc đơn lẻ theo từng request độc lập không thể phát hiện hành vi tích lũy này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một chương trình giới thiệu bạn bè cho phép cùng một thiết bị tạo nhiều tài khoản và tự giới thiệu lẫn nhau để nhận thưởng; hãy phân tích lạm dụng logic qua chuỗi hành động hợp lệ."
+        resolve: "Kết hợp kiểm soát chuỗi hành vi và tín hiệu rủi ro: xác minh danh tính/phương thức thanh toán duy nhất, chỉ mở khóa thưởng giới thiệu sau khi người được giới thiệu hoàn tất giao dịch thực chất đạt ngưỡng giá trị tối thiểu, và áp dụng giới hạn theo dấu vết thiết bị/IP/cụm tài khoản liên kết."
+        knowledge: "Tấn công lạm dụng logic thường không vi phạm bất kỳ validation cú pháp hay lỗi kỹ thuật nào ở từng bước riêng lẻ mà ghép các hành động hợp lệ (đăng ký, nhập mã, nhận thưởng) thành vòng khép kín tạo lợi ích bất chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đơn hàng đã được xác nhận nhưng client có thể gọi lại endpoint ApplyPromotion để thay đổi giá trị sau khi payment intent được tạo; hãy xác định ranh giới bất biến giữa quote, order và payment."
+        resolve: "Đóng băng tổng giá trị và các hạng mục khuyến mãi của đơn hàng ngay tại thời điểm chuyển sang trạng thái `CONFIRMED` / tạo `PaymentIntent`, chặn hoàn toàn mọi endpoint chỉnh sửa khuyến mãi sau mốc này hoặc buộc hủy `PaymentIntent` cũ và tính lại báo giá mới từ đầu."
+        knowledge: "Ranh giới chuyển giao từ giai đoạn báo giá (**Quote**) sang chốt đơn và tạo yêu cầu thanh toán (**PaymentIntent**) là mốc bất biến về giá. Cho phép sửa giá trị đơn sau khi đã khởi tạo lệnh thu tiền gây lệch số tiền thanh toán thực tế với giá trị đơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API cho phép sửa số lượng sau khi thanh toán nhưng chỉ cập nhật order table mà không điều chỉnh payment hoặc inventory reservation; hãy phân tích tính nhất quán giữa các aggregate."
+        resolve: "Cấm sửa trực tiếp số lượng trên bản ghi đơn hàng sau khi đã thu tiền; mọi thay đổi sau thanh toán phải đi qua luồng điều chỉnh nghiệp vụ thống nhất (Amendment/Cancel-and-Recreate hoặc bổ sung chứng từ thu thêm/hoàn tiền và điều chỉnh tồn kho tương ứng trong transaction/Saga có kiểm soát)."
+        knowledge: "Đơn hàng, tồn kho và thanh toán là các aggregate có ràng buộc nhất quán chặt chẽ với nhau. Cập nhật cục bộ một bảng mà không đồng bộ sang hai aggregate còn lại phá vỡ sự khớp số liệu toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Nguồn dữ liệu thẩm quyền, cửa sổ thời gian và dual control"
+    cases:
+      - index: 0
+        situation: "Một thao tác chuyển quyền sở hữu tài sản số kiểm tra owner trong cache cũ, trong khi database đã ghi nhận owner mới; hãy đánh giá việc dùng dữ liệu stale để quyết định quyền và cập nhật."
+        resolve: "Mọi quyết định phân quyền nhạy cảm và chuyển quyền sở hữu tài sản số bắt buộc phải đọc và khóa trực tiếp trên database chính thức (`READ COMMITTED` kèm `SELECT FOR UPDATE` hoặc optimistic locking theo `version`), không dùng cache đọc nhanh có độ trễ cập nhật để quyết định chuyển nhượng."
+        knowledge: "Dữ liệu cache thường tồn tại độ trễ nhất định do cơ chế bất đồng bộ hoặc TTL chưa hết hạn (**stale data**). Dùng dữ liệu cũ để kiểm tra quyền sở hữu tạo cơ hội cho chủ cũ tiếp tục chuyển nhượng hoặc thao tác trên tài sản đã bán cho người khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một yêu cầu rút tiền được kiểm tra hạn mức theo ngày bằng timezone của client, khiến người dùng đổi timezone để vượt giới hạn ngày; hãy xác định nguồn thời gian và cách xác định cửa sổ hạn mức nhất quán."
+        resolve: "Chuẩn hóa nguồn thời gian hoàn toàn ở phía server (dùng múi giờ UTC thống nhất hoặc múi giờ cấu hình cố định gắn với tài khoản/chi nhánh trên server), tuyệt đối không nhận tham số `timezone` hoặc `localDate` từ request client để tính ranh giới ngày cho hạn mức rút tiền."
+        knowledge: "Cho phép client tự khai báo múi giờ cho phép đổi mốc `00:00` giữa các vùng múi giờ từ `-12` đến `+14`, qua đó dịch chuyển cửa sổ ngày để reset bộ đếm hạn mức và rút tiền nhiều lần vượt quá giới hạn thực tế trong 24 giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhân viên được phép duyệt hợp đồng dưới 100 triệu đồng nhưng có thể sửa giá trị hợp đồng sau khi phê duyệt để nâng lên 500 triệu đồng; hãy phân tích binding giữa quyết định phê duyệt và phiên bản dữ liệu."
+        resolve: "Gắn quyết định phê duyệt trực tiếp với mã định danh phiên bản nội dung (`approved_version`, `contract_hash` và `approved_amount_cap`), bảo đảm bước thực thi kiểm tra `contract.version == approval.approvedVersion` và `contract.amount <= approverLimit` trước khi kích hoạt hợp đồng."
+        knowledge: "Quyết định phê duyệt chỉ cấp quyền cho đúng tập dữ liệu và giá trị nằm trong thẩm quyền tại lúc duyệt. Nếu sau khi duyệt hợp đồng vẫn có thể tăng giá trị từ 100 triệu lên 500 triệu mà không mất hiệu lực chữ ký duyệt, hạn mức phê duyệt theo cấp bậc bị vô hiệu hóa hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một quy trình nhiều người duyệt cho phép cùng một người dùng chiếm hai vai trò bằng hai tài khoản khác nhau nhưng cùng danh tính nhân sự; hãy đánh giá cách thực thi dual control dựa trên danh tính thực."
+        resolve: "Thực thi nguyên tắc kiểm soát kép (**Dual Control**) dựa trên định danh nhân sự/cá nhân gốc (như `employeeId`, số CCCD hoặc subject định danh duy nhất từ SSO doanh nghiệp) thay vì `accountId`/`username`, đồng thời khóa không cho cùng một cá nhân đứng tên nhiều vai trò đối lập trên cùng quy trình."
+        knowledge: "Một cá nhân sở hữu hai tài khoản đăng nhập khác nhau (ví dụ tài khoản thường và tài khoản admin phụ) vẫn chỉ là một thực thể vật lý duy nhất. Kiểm tra SoD theo `accountId` dễ dàng bị qua mặt nếu hệ thống không quy chiếu về danh tính gốc thống nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API cho phép hủy giao dịch đã quyết toán vì chỉ kiểm tra trạng thái Pending trong cache, trong khi trạng thái database đã chuyển Settled; hãy phân tích nguồn trạng thái có thẩm quyền và tính nhất quán."
+        resolve: "Truy vấn trạng thái từ kho dữ liệu chính thức với chuyển đổi trạng thái nguyên tử (`UPDATE transactions SET status = 'CANCELLED' WHERE id = :id AND status = 'PENDING'`), đồng thời vô hiệu hóa cache ngay khi quyết toán và không bao giờ căn cứ vào cache để quyết định cho phép hủy giao dịch."
+        knowledge: "Các giao dịch tài chính có vòng đời trạng thái chặt chẽ trong đó `Settled` là trạng thái đã chốt không thể đảo ngược bằng lệnh hủy thông thường. Dựa vào trạng thái `Pending` còn lưu trong cache dẫn tới hủy nhầm giao dịch đã thanh toán hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một message có timestamp cũ được xử lý sau khi đối tượng đã chuyển sang trạng thái mới và làm giảm hạn mức đã được tính lại; hãy xác định cách kiểm tra version, sequence và tính hợp lệ của sự kiện."
+        resolve: "Sử dụng số thứ tự phiên bản tăng dần (`sequence_number` / `entity_version`) do nguồn gốc sự kiện cấp phát làm căn cứ xác thực, từ chối áp dụng mọi message có `sequence <= current_sequence` và kiểm tra điều kiện trạng thái hiện tại trước khi trừ hạn mức."
+        knowledge: "Timestamp hệ thống (wall-clock) giữa các máy chủ có thể bị trôi lệch (clock skew) và không phản ánh thứ tự nhân quả chính xác khi message đến trễ. Kiểm tra theo version tuần tự kết hợp state guard ngăn chặn việc một sự kiện quá khứ làm sai lệch hạn mức ở chu kỳ mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống retry tự động thao tác tạo vận đơn sau lỗi mạng nhưng nhà vận chuyển đã tạo vận đơn ở lần gọi đầu; hãy phân tích idempotency xuyên qua ranh giới tích hợp bên ngoài."
+        resolve: "Tạo và lưu khóa giao dịch phía mình trước khi gọi API nhà vận chuyển, truyền khóa đó vào trường idempotency/reference của đối tác (nếu đối tác hỗ trợ); khi gặp lỗi mạng, truy vấn API tra cứu trạng thái vận đơn theo mã tham chiếu đơn hàng ở phía đối tác trước khi quyết định tạo vận đơn mới."
+        knowledge: "Mạng lỗi giữa chừng có thể xảy ra sau khi hệ thống đối tác đã nhận và hoàn tất yêu cầu nhưng gói phản hồi không quay về được. Retry mù quáng xuyên ranh giới tích hợp ngoài mà không có khóa tham chiếu hay bước đối soát tra cứu sẽ tạo ra nhiều vận đơn trùng cho cùng một đơn hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm soát đa điểm vào, toàn vẹn audit và kiểm thử logic"
+    cases:
+      - index: 0
+        situation: "Một nhân viên quản trị có thể sửa trực tiếp bảng approval record qua API bảo trì mà không tạo audit event; hãy đánh giá kiểm soát đường truy cập quản trị và tính toàn vẹn audit."
+        resolve: "Loại bỏ hoặc khóa chặt mọi API bảo trì sửa trực tiếp bảng phê duyệt; bắt buộc mọi thao tác điều chỉnh khẩn cấp phải đi qua lớp domain service chuẩn có kiểm soát quyền kép (dual authorization) và tự động ghi nhật ký audit không thể chỉnh sửa (append-only audit log) trong cùng transaction."
+        knowledge: "Đường truy cập bảo trì đi vòng qua logic nghiệp vụ tạo ra lỗ hổng quản trị nội bộ nghiêm trọng: vừa phá vỡ invariant dữ liệu, vừa xóa sạch dấu vết truy nguyên (**non-repudiation**), khiến không thể kiểm toán ai đã thay đổi trạng thái phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một báo cáo phát hiện nhiều tài khoản dùng coupon theo cùng một chuỗi thao tác, nhưng từng request đều hợp lệ theo rule đơn lẻ; hãy xác định cách phân tích abuse case theo chuỗi sự kiện."
+        resolve: "Xây dựng hệ thống phát hiện bất thường theo chuỗi sự kiện và đồ thị liên kết (stateful sequence rules / correlation analytics theo chuỗi `signup -> apply_coupon -> cancel/order` theo cụm IP, thiết bị, phương thức thanh toán, hành vi thời gian), kết hợp đưa vào rule chặn hoặc đánh giá rủi ro trước khi cấp ưu đãi."
+        knowledge: "Các rule tĩnh kiểm tra trên từng request đơn lẻ không nhìn thấy bức tranh tổng thể về ý đồ lạm dụng trải dài qua nhiều bước và nhiều tài khoản. Phân tích chuỗi hành vi (**abuse case modeling**) giúp phát hiện mẫu tấn công có tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một lỗi triển khai khiến kiểm tra hạn mức chỉ chạy ở REST endpoint, trong khi cùng nghiệp vụ còn được gọi qua GraphQL, batch job và message consumer; hãy đánh giá tính nhất quán của enforcement ở các entry point."
+        resolve: "Đưa toàn bộ logic kiểm tra hạn mức, state machine và phân quyền đối tượng vào tầng **Application/Domain Service** dùng chung duy nhất, bắt buộc REST controller, GraphQL resolver, batch job và message consumer đều phải gọi qua service này chứ không cài đặt rule rời rạc ở tầng giao tiếp."
+        knowledge: "Cài đặt kiểm tra bảo mật ở tầng adapter (như controller REST hoặc middleware HTTP) khiến mọi điểm vào thay thế như GraphQL, job định kỳ hay hàng đợi message trở thành đường vòng bỏ qua hoàn toàn quy tắc nghiệp vụ cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một kiểm thử chỉ xác minh từng API riêng lẻ mà không thử chuỗi tạo, sửa, duyệt, hủy và thực thi, khiến lỗi bỏ qua bước phê duyệt không được phát hiện; hãy thiết kế phạm vi kiểm thử theo state machine."
+        resolve: "Thiết kế bộ kiểm thử bảo mật theo **state machine và ma trận vai trò**: kiểm thử cả happy path lẫn các ca tấn công chuyển trạng thái nhảy cóc (`Draft -> Executed`), gọi sai vai trò (`requester` tự duyệt), sửa dữ liệu sau khi duyệt, tái sử dụng request cũ và chèn thêm trường cấm."
+        knowledge: "Kiểm thử đơn vị từng endpoint riêng rẽ thường giả định dữ liệu đầu vào ở đúng trạng thái hợp lệ nên bỏ sót lỗi tương tác giữa các bước. Chỉ kiểm thử chuỗi chuyển đổi đầy đủ và các đường đi tiêu cực (negative transitions) mới lột tả hết lỗ hổng quy trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đợt kiểm thử tải không tạo được race condition vì các request chạy tuần tự ở test client, trong khi production có nhiều request đồng thời; hãy xác định cách tạo tranh chấp có kiểm soát và xác minh invariant."
+        resolve: "Viết kiểm thử tranh chấp đồng thời (concurrency integration test) sử dụng rào chắn đồng bộ (`CyclicBarrier` / `CountDownLatch`) để phóng đồng thời nhiều thread gọi cùng thao tác coupon/rút tiền/đặt mua sản phẩm cuối, sau đó xác minh chắc chắn invariant (`remaining >= 0`, tổng sử dụng không vượt hạn mức) trên kết quả cuối."
+        knowledge: "Các kịch bản test chạy tuần tự từng request một hoàn toàn không thể tái hiện cửa sổ race condition vài mili-giây trên production. Kiểm thử đồng thời có kiểm soát giúp chứng minh cơ chế khóa và câu lệnh nguyên tử thực sự đứng vững dưới tranh chấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một sự cố khiến số tiền hoàn, tồn kho và trạng thái đơn không khớp sau nhiều lần retry và message đến sai thứ tự; hãy lập cách bảo toàn audit evidence, tái dựng timeline và xác minh phục hồi invariant."
+        resolve: "Ngay lập tức cô lập luồng ghi lệch (tạm dừng consumer/job lỗi), bảo toàn nguyên vẹn bảng audit, outbox và log broker để đối soát pháp chứng; tái dựng lại dòng thời gian theo correlation ID và entity version để xác định nguyên nhân gốc, sau đó chạy kịch bản đối soát bù trừ idempotent (reconciliation) đưa các số dư, tồn kho và trạng thái đơn về đúng invariant."
+        knowledge: "Sửa tay trực tiếp số liệu mà không lưu vết và tái dựng chuỗi nhân quả sẽ làm mất bằng chứng kiểm toán tài chính và dễ làm sai lệch chồng chéo hơn nếu các message chậm vẫn đang chạy. Quy trình khắc phục chuẩn luôn gồm: đóng băng thu thập chứng cứ, tái dựng timeline, vá lỗi đồng bộ/idempotency và bù trừ có kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

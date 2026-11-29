@@ -1,0 +1,478 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc JVM, vòng đời nạp lớp và ClassLoader"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các thành phần chính của JVM từ class loader, runtime data areas đến execution engine và native interface như thế nào?"
+        knowledge: "Kiến trúc tổng thể của JVM gồm bốn phân hệ liên kết: Class Loader Subsystem (nạp, liên kết và khởi tạo file .class), Runtime Data Areas (Heap, Metaspace, JVM Stacks, PC Registers, Native Method Stacks), Execution Engine (Interpreter, trình biên dịch JIT C1/C2, Garbage Collector) và Java Native Interface (JNI) kết nối thư viện native."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt JVM, JRE và JDK theo vai trò trong quá trình phát triển và chạy ứng dụng Java ra sao?"
+        knowledge: "Phân biệt ba tầng phân phối Java: JVM là máy ảo thực thi bytecode đặc tả cho từng hệ điều hành; JRE gồm JVM cộng bộ thư viện chuẩn (API classes) đủ để chạy ứng dụng; JDK bao gồm JRE/JVM cộng bộ công cụ phát triển và chẩn đoán (javac, jcmd, jstack, jfr, javadoc) để biên dịch và gỡ lỗi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích quá trình một file .class được nạp, kiểm tra, liên kết và khởi tạo trước khi thực thi như thế nào?"
+        knowledge: "Chu trình đưa một lớp .class vào hoạt động trong JVM: Loading (tìm luồng byte và tạo đối tượng java.lang.Class tương ứng trong bộ nhớ) -> Linking (gồm Verification kiểm tra tính hợp lệ bytecode, Preparation cấp phát biến static với giá trị mặc định, Resolution giải quyết tham chiếu biểu tượng) -> Initialization (thực thi khối static{} và gán giá trị khởi tạo thật)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt loading, linking và initialization trong vòng đời của một class như thế nào?"
+        knowledge: "Phân biệt ba pha vòng đời lớp: Loading đọc định nghĩa nhị phân từ nguồn ngoài vào runtime; Linking xác minh an toàn cấu trúc, chuẩn bị vùng nhớ tĩnh và nối liên kết biểu tượng sang tham chiếu trực tiếp; Initialization thực sự chạy mã khởi tạo tĩnh (clinit) đúng một lần theo thứ tự an toàn đa luồng khi lớp được sử dụng chủ động lần đầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ mô tả các bước verification, preparation và resolution trong giai đoạn linking ra sao?"
+        knowledge: "Ba bước con trong pha Linking: Verification bảo đảm tệp .class tuân thủ đặc tả định dạng, không tràn/thiếu operand stack và hợp lệ kiểu trước khi chạy; Preparation cấp phát không gian cho các biến static với giá trị zero-default; Resolution thay thế các symbolic reference trong constant pool bằng direct reference tới lớp/phương thức/trường đích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích bytecode verifier kiểm tra những điều kiện an toàn nào trước khi JVM thực thi class như thế nào?"
+        knowledge: "Các kiểm tra an toàn cốt lõi của Bytecode Verifier: xác minh magic number/cấu trúc tệp lớp hợp lệ, bảo đảm không ép kiểu bất hợp pháp giữa các tham chiếu, không làm tràn/cạn operand stack trên mọi nhánh rẽ, biến cục bộ luôn được gán trước khi đọc và kiểm soát quyền truy cập private/protected cùng luồng nhảy (branch targets) hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt class loader bootstrap, platform và application cùng cơ chế delegation ra sao?"
+        knowledge: "Hệ thống phân cấp ba ClassLoader chuẩn và cơ chế Parent Delegation: Bootstrap ClassLoader (viết bằng C++, nạp các lớp lõi java.base), Platform ClassLoader (nạp mô-đun nền tảng mở rộng), và Application/System ClassLoader (nạp classpath/module ứng dụng); khi nhận yêu cầu nạp lớp, ClassLoader mặc định ủy quyền ngược lên cha trước khi tự tìm lớp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân tích parent delegation giúp tránh nạp trùng các class nền tảng nhưng có thể được tùy biến trong trường hợp nào như thế nào?"
+        knowledge: "Lý do tồn tại và ngoại lệ của Parent Delegation: ủy quyền lên cha ngăn mã ứng dụng nạp giả mạo các lớp nền tảng (như java.lang.String) và tránh nạp trùng lặp; tuy nhiên mô hình này được tùy biến (như Thread Context ClassLoader trong JDBC/JNDI/SPI, OSGi hoặc WebApp/Plugin isolation) khi lớp tầng cha cần nạp triển khai tầng con hoặc cần cô lập phiên bản thư viện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định nguyên nhân hai class cùng tên nhưng được nạp bởi hai class loader khác nhau không tương thích kiểu như thế nào?"
+        knowledge: "Khái niệm định danh lớp (Class Identity) trong JVM: một lớp trong JVM không chỉ được xác định bằng tên đầy đủ (fully qualified name) mà bởi cặp duy nhất (ClassLoader nạp nó, tên lớp đầy đủ); do đó hai đối tượng từ cùng một tệp .class nhưng nạp bởi hai instance ClassLoader khác nhau là hai kiểu hoàn toàn tách biệt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ giải thích quan hệ giữa class identity, class loader và lỗi ClassCastException khó hiểu ra sao?"
+        knowledge: "Giải mã lỗi ClassCastException dạng 'com.Foo cannot be cast to com.Foo': xảy ra khi một đối tượng tạo bởi ClassLoader A được ép kiểu sang cùng tên lớp com.Foo nhưng ở ngữ cảnh tham chiếu tới lớp nạp bởi ClassLoader B (thường gặp trong plugin, reflection, hot redeploy hoặc deserialization); kiểm tra bằng getClass().getClassLoader() của cả hai phía."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ phân biệt ClassNotFoundException với NoClassDefFoundError khi class không thể được tìm thấy hoặc khởi tạo như thế nào?"
+        knowledge: "Phân biệt ClassNotFoundException và NoClassDefFoundError: ClassNotFoundException là checked exception xảy ra khi mã ứng dụng gọi nạp động (Class.forName, loadClass) nhưng không tìm thấy tệp lớp trên classpath; NoClassDefFoundError là LinkageError xảy ra khi lớp có mặt lúc biên dịch nhưng bị thiếu lúc chạy hoặc lớp đó từng khởi tạo tĩnh thất bại trước đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ điều tra lỗi ExceptionInInitializerError và trạng thái class sau khi static initializer thất bại ra sao?"
+        knowledge: "Cơ chế lỗi ExceptionInInitializerError và trạng thái lỗi vĩnh viễn của lớp: xảy ra khi một ngoại lệ chưa bắt văng ra bên trong khối static{} hoặc khi khởi tạo biến static lúc pha Initialization; JVM đánh dấu lớp đó vào trạng thái erroneous, khiến mọi lần truy cập tiếp theo không chạy lại clinit mà ném thẳng NoClassDefFoundError."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ xác định class loader leak trong ứng dụng có plugin hoặc hot redeploy bằng những dấu hiệu nào?"
+        knowledge: "Dấu hiệu nhận diện ClassLoader Leak trong ứng dụng plugin/redeploy: số lượng lớp đã nạp và vùng Metaspace tăng dần sau mỗi lần reload mà không giảm sau Full GC; kiểm tra heap dump thấy nhiều instance ClassLoader cũ vẫn bị giữ sống qua tham chiếu từ static ThreadLocal, JDBC DriverManager, Timer/thread chưa dừng hoặc cache toàn cục."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn sẽ giải thích điều kiện để class loader và các class do nó nạp có thể được garbage collect như thế nào?"
+        knowledge: "Ba điều kiện bắt buộc để một ClassLoader và các lớp của nó được GC thu hồi: không còn bất kỳ instance nào của các lớp do ClassLoader đó nạp còn sống (reachable), không còn bất kỳ đối tượng java.lang.Class nào thuộc ClassLoader đó bị tham chiếu, và không còn tham chiếu sống nào trỏ trực tiếp tới chính đối tượng ClassLoader đó (từ thread, static field hay JNI)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Thực thi bytecode, trình biên dịch JIT và tối ưu hóa runtime"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của bytecode, interpreter và JIT compiler trong quá trình thực thi một phương thức Java ra sao?"
+        knowledge: "Mô hình thực thi kết hợp (Mixed-Mode Execution) của HotSpot JVM: mã Java được javac biên dịch thành bytecode độc lập nền tảng; Interpreter chạy nhanh từng lệnh bytecode lúc khởi động đồng thời đếm tần suất; khi phương thức/vòng lặp đủ nóng, JIT compiler biên dịch sang mã máy bản địa tối ưu hóa cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt interpreter, C1 và C2 compiler trong các JVM HotSpot hiện đại như thế nào?"
+        knowledge: "Vai trò ba bộ thực thi trong HotSpot JVM: Interpreter chạy bytecode ngay lập tức không tốn thời gian biên dịch nhưng tốc độ chậm; C1 (Client Compiler) biên dịch nhanh ra mã máy tối ưu cơ bản kèm thu thập dữ liệu profiling (levels 1-3); C2 (Server Compiler) tốn nhiều CPU/RAM biên dịch nhưng tận dụng dữ liệu profiling để tạo mã máy tối ưu sâu nhất (level 4)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích tiered compilation giúp cân bằng thời gian khởi động và hiệu năng chạy lâu dài ra sao?"
+        knowledge: "Cơ chế Tiered Compilation (bật mặc định từ Java 8+): kết hợp Interpreter (level 0) -> C1 (levels 1-3 vừa chạy nhanh hơn interpreter vừa thu thập thông tin nhánh rẽ/kiểu đối tượng) -> C2 (level 4 tối ưu tối đa dựa trên profile thực tế), giúp ứng dụng vừa khởi động nhanh ở pha đầu vừa đạt thông lượng đỉnh khi ổn định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định vì sao hiệu năng ứng dụng có thể cải thiện sau một khoảng warm-up và cách đo tránh sai lệch như thế nào?"
+        knowledge: "Hiện tượng JIT Warm-up và cách benchmark chính xác: ở những lần gọi đầu, code chạy bằng interpreter hoặc C1 chưa tối ưu và kích hoạt nạp lớp lười; sau khi vượt ngưỡng biên dịch, C2 sinh mã máy inlined làm hiệu năng tăng mạnh; khi đo benchmark (như JMH) bắt buộc phải tách riêng các vòng lặp warm-up khỏi pha đo và tránh dead code elimination."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích method inlining giúp JIT tối ưu lời gọi hàm và các giới hạn của quyết định inline ra sao?"
+        knowledge: "Cơ chế và giới hạn của Method Inlining: JIT chép thẳng thân hàm nhỏ/nóng vào nơi gọi để triệt tiêu chi phí stack frame và mở đường cho constant folding, escape analysis; quyết định inline bị giới hạn bởi kích thước bytecode phương thức (MaxInlineSize/FreqInlineSize), độ sâu lồng nhau và tính đa hình (monomorphic/bimorphic vs megamorphic call site)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ mô tả speculative optimization và deoptimization khi giả định về kiểu hoặc nhánh thực thi không còn đúng như thế nào?"
+        knowledge: "Cơ chế Speculative Optimization và Deoptimization (Uncommon Trap): dựa vào profiling, C2 đặt giả định lạc quan (như interface chỉ có một lớp triển khai hoặc nhánh if chưa từng xảy ra) để tối ưu mạnh; nếu sau này giả định sai (nạp lớp mới hoặc nhánh hiếm xảy ra), JVM thực hiện deoptimization—hủy mã biên dịch đó và chuyển về chạy an toàn trên interpreter."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giải thích escape analysis và scalar replacement có thể giảm cấp phát object như thế nào?"
+        knowledge: "Escape Analysis và Scalar Replacement: JIT phân tích xem một đối tượng mới tạo có thoát khỏi phạm vi phương thức hoặc thread hiện tại không (NoEscape); nếu không thoát, JIT thực hiện Scalar Replacement—tách các trường của đối tượng thành các biến cục bộ nằm trực tiếp trên thanh ghi CPU hoặc stack frame thay vì cấp phát trên Heap, giảm áp lực GC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định dấu hiệu JIT compilation hoặc code cache gây ảnh hưởng đến hiệu năng ứng dụng bằng công cụ nào?"
+        knowledge: "Công cụ chẩn đoán hoạt động JIT và Code Cache: dùng cờ JVM như -XX:+PrintCompilation (hoặc JFR events Compilation / CodeCacheStatistics), kiểm tra jcmd <PID> Compiler.codecache / Compiler.codelist; nếu Code Cache đầy (cảnh báo 'CodeCache is full. Compiler has been disabled'), JIT ngừng biên dịch mã mới khiến hiệu năng tụt xuống tốc độ interpreter."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt Java bytecode với machine code được JIT sinh ra khi điều tra hiệu năng như thế nào?"
+        knowledge: "Phân biệt Bytecode và Machine Code trong điều tra hiệu năng: Bytecode (đọc bằng javap -c) phản ánh cấu trúc biên dịch tĩnh của javac nhưng chưa phản ánh hiệu năng runtime; Machine code sau khi C2 tối ưu (xem qua JITWatch hoặc hsdis PrintAssembly) mới thể hiện việc hàm đã được inline, loop unrolling, scalar replacement hay sinh bẫy safepoint như thế nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ mô tả vai trò của invokedynamic và method handle trong các cơ chế gọi động của Java ra sao?"
+        knowledge: "Vai trò của invokedynamic (indy) và MethodHandles: invokedynamic trì hoãn việc liên kết đích lời gọi tới thời điểm chạy lần đầu thông qua bootstrap method trả về CallSite linh hoạt, giúp JVM triển khai gọn nhẹ lambda expressions, string concatenation hiện đại và các ngôn ngữ động trên JVM mà vẫn cho phép JIT inline và tối ưu hiệu năng cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ giải thích safepoint và vì sao một số thao tác JVM cần các thread đạt trạng thái an toàn trước khi tiếp tục như thế nào?"
+        knowledge: "Cơ chế Safepoint và Stop-The-World (STW): Safepoint là điểm trong mã thực thi nơi mọi trạng thái tham chiếu trên stack/thanh ghi của thread đều nhất quán (cần cho GC pause, thread dump, deoptimization, class redefinition); để vào safepoint, JVM đặt bẫy polling và chờ mọi thread đang chạy tự dừng (nếu một thread kẹt vòng lặp đếm dài hoặc native call không check safepoint sẽ tăng Time To Safepoint - TTSP)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Mô hình bộ nhớ JVM và cơ chế cấp phát đối tượng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt heap, Java thread stack, metaspace, code cache và direct memory trong mô hình bộ nhớ JVM ra sao?"
+        knowledge: "Phân tách 5 vùng nhớ cốt lõi trong JVM process: Heap (chứa object và mảng chia sẻ mọi thread, do GC quản lý); Thread Stacks (mỗi thread một stack riêng chứa call frames và biến cục bộ); Metaspace (lưu metadata lớp/phương thức ở native memory); Code Cache (lưu native code do JIT biên dịch); Direct/Native Memory (DirectByteBuffer, thư viện JNI, cấu trúc nội bộ GC/JVM)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giải thích object allocation trên heap và mối liên hệ giữa object header, field và alignment như thế nào?"
+        knowledge: "Cấu trúc cấp phát một đối tượng trên Heap: mỗi đối tượng gồm Object Header (Mark Word lưu hash/lock/GC age và Klass Word trỏ về metadata lớp trong Metaspace), tiếp theo là dữ liệu các instance fields được sắp xếp lại và chèn padding sao cho tổng kích thước là bội số của 8 bytes (object alignment) để CPU truy cập tối ưu và hỗ trợ Compressed Oops."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt stack frame, local variables, operand stack và return information khi một phương thức được gọi ra sao?"
+        knowledge: "Cấu trúc một Stack Frame cho mỗi lời gọi phương thức: gồm Local Variable Array (chứa tham số truyền vào và biến cục bộ của hàm), Operand Stack (ngăn xếp làm việc cho các lệnh bytecode tính toán) và Frame Data (tham chiếu tới Runtime Constant Pool, địa chỉ trả về và bảng xử lý ngoại lệ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định điều gì xảy ra khi thread stack vượt giới hạn và phân biệt StackOverflowError với OutOfMemoryError như thế nào?"
+        knowledge: "Phân biệt StackOverflowError và OutOfMemoryError liên quan đến Thread Stack: StackOverflowError xảy ra khi một thread gọi đệ quy quá sâu hoặc tạo biến cục bộ vượt quá kích thước -Xss đã cấp cho chính stack của thread đó; OutOfMemoryError ('unable to create native thread') xảy ra khi hệ điều hành/JVM hết RAM hoặc chạm trần thread/PID nên không cấp phát thêm stack cho thread mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích metaspace lưu metadata của class và khác PermGen ở các phiên bản Java hiện đại ra sao?"
+        knowledge: "Vai trò và sự khác biệt của Metaspace (Java 8+) so với PermGen cũ: Metaspace lưu trữ cấu trúc metadata của lớp, hằng số phương thức và bytecode đã nạp vào vùng native memory ngoài Heap (mặc định tự mở rộng tới giới hạn OS nếu không đặt -XX:MaxMetaspaceSize), loại bỏ lỗi kích thước cố định cứng nhắc của PermGen và tách biệt việc dọn lớp chết gắn với vòng đời ClassLoader."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá nguy cơ metaspace tăng liên tục khi ứng dụng tạo class hoặc class loader mới như thế nào?"
+        knowledge: "Rủi ro tăng Metaspace không kiểm soát: ứng dụng sinh lớp động liên tục (CGLib/ByteBuddy proxy, Groovy/Nashorn script, reflection class generation, JSON serializer tạo lớp mới, hoặc hot redeploy không giải phóng ClassLoader) làm Metaspace phình to ăn hết RAM native của host/container, gây Metaspace OOM (nếu đặt MaxMetaspaceSize) hoặc kích hoạt OS OOMKiller."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt heap memory với direct buffer và native memory khi tổng RAM process cao hơn Xmx ra sao?"
+        knowledge: "Lý giải tổng RAM tiến trình JVM (RSS) vượt xa -Xmx: tham số -Xmx chỉ giới hạn riêng vùng Java Heap; tổng RAM thực tế của tiến trình bằng Heap + Metaspace + (Số thread × -Xss) + Code Cache + Direct ByteBuffers (-XX:MaxDirectMemorySize) + cấu trúc dữ liệu nội bộ của GC (như Remembered Set của G1) + phân bổ native từ thư viện JNI/C."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ giải thích compressed ordinary object pointers ảnh hưởng đến cách tham chiếu object và giới hạn heap như thế nào?"
+        knowledge: "Cơ chế Compressed OOPs (Ordinary Object Pointers): trên JVM 64-bit, con trỏ 64-bit đầy đủ tốn nhiều RAM và CPU cache; nhờ quy ước object alignment 8 bytes (3 bit cuối luôn là 0), JVM mã hóa con trỏ thành số 32-bit dịch bit (Zero-based Compressed Oops), giúp quản lý tối ưu tới ~32GB Heap với mật độ cache cao hơn (trên ~32GB tự động tắt làm tăng kích thước tham chiếu)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ mô tả quá trình cấp phát object nhanh qua TLAB và trường hợp JVM cần cơ chế cấp phát khác ra sao?"
+        knowledge: "Cơ chế cấp phát nhanh qua TLAB (Thread-Local Allocation Buffer): để tránh nhiều thread tranh chấp khóa toàn cục khi cấp phát object mới trên Eden, mỗi thread được cấp sẵn một vùng đệm riêng (TLAB) để cấp phát cực nhanh bằng thao tác tăng con trỏ (pointer bumping); khi object quá lớn (humongous hoặc lớn hơn TLAB) hoặc TLAB đầy không kịp cấp mới, JVM rơi về đường cấp phát chậm (slow-path)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Nguyên lý thu gom rác và vòng đời tham chiếu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích generational hypothesis và cách young generation, old generation tận dụng vòng đời object như thế nào?"
+        knowledge: "Giả thuyết phân thế hệ (Weak Generational Hypothesis): phần lớn đối tượng tạo ra trong chương trình chết rất sớm (tồn tại ngắn trong một request), còn những đối tượng sống sót qua vài chu kỳ thu gom thường sống rất lâu; chia Heap thành Young và Old Generation giúp thu hồi Young thường xuyên, nhanh chóng trên tập sống nhỏ thay vì quét toàn bộ Heap."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt Eden, Survivor spaces và old generation trong một collector phân thế hệ ra sao?"
+        knowledge: "Vai trò các phân vùng trong collector phân thế hệ (như Parallel/G1): Eden là nơi cấp phát hầu hết các object mới; hai Survivor space (S0/S1 hoặc survivor regions) luân phiên giữ các object còn sống sau mỗi lần Young GC và đếm tuổi (tenuring threshold) trước khi thăng cấp (promote) lên Old Generation—nơi chứa các object sống dài hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ mô tả reachability và garbage collection roots quyết định object còn sống như thế nào?"
+        knowledge: "Nguyên lý Reachability và GC Roots: thay vì đếm tham chiếu (dễ lỗi vòng tham chiếu tròn), JVM xác định object còn sống bằng cách duyệt đồ thị xuất phát từ các GC Roots (biến cục bộ trên thread stack đang sống, biến static của lớp đã nạp, tham chiếu JNI, monitor đang giữ) để đánh dấu tất cả object tới được; phần không tới được xem là rác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt strong, soft, weak và phantom references theo hành vi thu hồi object ra sao?"
+        knowledge: "Phân biệt bốn cấp độ tham chiếu (java.lang.ref): Strong reference (mặc định, không bao giờ bị thu hồi khi còn tới được); SoftReference (chỉ bị thu hồi khi JVM sắp thiếu bộ nhớ/OOM, dùng cho cache); WeakReference (bị thu hồi ngay ở lần GC tiếp theo nếu hết strong ref, dùng cho WeakHashMap); PhantomReference (luôn trả null khi get(), dùng kèm ReferenceQueue để dọn dẹp hậu-thu hồi)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích finalization đã bị deprecated và những rủi ro của việc dựa vào finalizer để giải phóng tài nguyên như thế nào?"
+        knowledge: "Lý do finalize() bị deprecated và rủi ro khi sử dụng: finalizer chạy trên luồng nền không đảm bảo thời điểm thực thi (dễ cạn file descriptor trước khi chạy), làm chậm tạo/thu hồi object (tốn nhiều chu kỳ GC), có thể vô tình hồi sinh object đã chết và nuốt ngoại lệ; nên thay bằng try-with-resources (AutoCloseable) hoặc java.lang.ref.Cleaner."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt minor, major và full GC theo ngữ cảnh collector thay vì coi đây là thuật ngữ có ý nghĩa giống nhau ở mọi JVM như thế nào?"
+        knowledge: "Phân biệt thuật ngữ Minor, Major và Full GC theo từng Collector: Minor GC thu hồi riêng Young Generation (nhanh, thường xuyên); Major GC thường chỉ thu hồi Old Generation (hoặc mixed/concurrent cycle); Full GC thu hồi toàn bộ Heap kèm Metaspace/ClassLoader thường gây Stop-The-World dài; với ZGC/Shenandoah hoặc Generational ZGC, cách chia pha và ý nghĩa pause khác hoàn toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Các Garbage Collector, phân tích GC log và tinh chỉnh GC"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh Serial, Parallel, G1, ZGC và Shenandoah theo mục tiêu throughput, latency và quy mô heap ra sao?"
+        knowledge: "So sánh năm Collector chính của HotSpot JVM: Serial GC (1 luồng STW, hợp heap nhỏ <100MB); Parallel GC (đa luồng STW, tối ưu throughput tối đa không ưu tiên pause thấp); G1 GC (mặc định Java 9+, chia region cân bằng throughput và pause vài chục ms); ZGC và Shenandoah (concurrent compaction dùng colored pointers/load barriers, giữ pause dưới 1ms cho heap lớn tới TB)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn garbage collector cho dịch vụ cần p99 latency thấp dựa trên đặc điểm workload và giới hạn tài nguyên nào?"
+        knowledge: "Tiêu chí chọn Garbage Collector cho dịch vụ nhạy p99 latency: đánh giá quy mô Heap, ngân sách CPU dư (concurrent collector như ZGC/Shenandoah tốn thêm CPU nền cho barrier và concurrent threads để đổi lấy pause <1ms), tốc độ cấp phát (allocation rate) và phiên bản JDK (Generational ZGC trên JDK 21+ giảm mạnh áp lực cấp phát so với ZGC đơn thế hệ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích G1 chia heap thành region và dùng remembered set để thu thập các vùng phù hợp như thế nào?"
+        knowledge: "Cơ chế phân vùng và Remembered Set (RSet) của G1 GC: G1 chia Heap thành hàng nghìn region bằng nhau (1-32MB) đóng vai trò động là Eden/Survivor/Old; để thu hồi tập region nhiều rác (Collection Set) mà không quét cả Heap tìm tham chiếu ngoài trỏ vào, G1 duy trì RSet ghi nhận tham chiếu liên vùng cập nhật qua Card Table và Write Barrier."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt concurrent marking với stop-the-world evacuation trong hoạt động của G1 ra sao?"
+        knowledge: "Phân tách hai pha chính trong chu kỳ G1 GC: Concurrent Marking chạy song song với ứng dụng (tốn ít pause ngắn lúc Initial Mark và Remark) để xác định độ sống của các Old region tìm ra vùng nhiều rác nhất; Evacuation (Young GC và Mixed GC) chạy Stop-The-World dùng nhiều luồng GC sao chép object sống sang region mới và giải phóng nhanh region nguồn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích ZGC hoặc Shenandoah giảm thời gian pause bằng cách thực hiện nhiều công việc đồng thời với ứng dụng như thế nào?"
+        knowledge: "Cơ chế giữ pause dưới millisecond của ZGC và Shenandoah: thay vì dừng toàn bộ luồng ứng dụng lúc di dời object, cả hai dùng barrier đặc biệt (ZGC dùng colored pointers + load barriers; Shenandoah dùng load reference barriers) cho phép di chuyển object đồng thời (concurrent evacuation) trong khi ứng dụng vẫn chạy và tự cập nhật tham chiếu khi đọc tới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá trade-off giữa GC throughput, pause time, CPU overhead và dung lượng heap như thế nào?"
+        knowledge: "Tam giác đánh đổi cốt lõi trong GC tuning: tối ưu pause time cực thấp đòi hỏi làm nhiều việc đồng thời (tăng CPU overhead, giảm nhẹ throughput đỉnh) và cần thêm headroom Heap để tránh allocation stall; ép Heap quá nhỏ làm GC chạy liên tục ngốn CPU; tăng Heap lớn giảm tần suất GC nhưng nếu dùng STW collector sẽ làm mỗi lần Full GC lâu hơn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đọc GC log để xác định thời điểm pause, nguyên nhân kích hoạt và lượng bộ nhớ thu hồi ra sao?"
+        knowledge: "Đọc GC log thống nhất (Unified Logging -Xlog:gc* trên Java 9+): xác định loại GC và lý do kích hoạt (G1 Evacuation Pause, Metadata GC Threshold, Allocation Failure, Concurrent Mark), thời gian dừng thực tế (Pause time), mức chiếm dụng Heap trước->sau thu hồi (như 800M->200M(1024M)) và chi phí CPU (user/sys/real time phát hiện thiếu CPU hoặc swap)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt allocation rate cao với memory leak khi heap usage tăng trong lúc tải tăng như thế nào?"
+        knowledge: "Phân biệt Allocation Rate cao với Memory Leak trên GC log: khi Allocation Rate cao (tạo nhiều object tạm mỗi request), Heap tăng dựng đứng rất nhanh giữa các kỳ Young GC nhưng sau mỗi lần thu hồi lại tụt sâu về cùng một mức đáy thấp ổn định; ngược lại Memory Leak làm mức đáy sau mỗi lần Mixed/Full GC tăng tịnh tiến không bao giờ rơi lại nền cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ nhận diện dấu hiệu promotion failure, humongous allocation hoặc evacuation failure trong GC log ra sao?"
+        knowledge: "Nhận diện ba lỗi nguy hiểm trong GC log G1: Humongous Allocation (cấp phát mảng/object >= 50% kích thước một G1 region, chiếm thẳng Old region gây phân mảnh và mark sớm); Promotion Failure / To-space Exhausted và Evacuation Failure (không còn region trống để chứa object thăng cấp/evacuate khiến GC rơi về Serial Full GC rất chậm)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác định khi nào cần điều chỉnh heap size hoặc GC tuning thay vì thay đổi collector như thế nào?"
+        knowledge: "Khi nào chỉnh Heap/Tuning thay vì đổi Collector: nếu GC log cho thấy Allocation Rate cao gây Young GC dày hoặc To-space Exhausted do Heap chật, hay Humongous Allocation do region size nhỏ -> chỉ cần tăng -Xmx, chỉnh G1HeapRegionSize, ReservePercent hoặc tối ưu giảm cấp phát trong code; chỉ đổi sang ZGC/Shenandoah khi G1 đã tuning tốt mà pause vẫn vượt SLA p99."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ giải thích explicit System.gc có thể ảnh hưởng đến độ trễ và vì sao không nên dùng như cơ chế quản lý bộ nhớ ra sao?"
+        knowledge: "Tác hại của System.gc() chủ động trong mã nguồn/thư viện: mặc định System.gc() kích hoạt một chu kỳ Stop-The-World Full GC toàn bộ Heap gây khựng ứng dụng hàng giây (trừ khi bật -XX:+ExplicitGCInvokesConcurrent trên G1/ZGC); các thư viện NIO DirectByteBuffer đôi khi gọi ngầm System.gc() nên cần cẩn trọng khi đặt -XX:+DisableExplicitGC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Luồng thực thi, Java Memory Model và phân tích Thread Dump"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách JVM tạo và lập lịch Java platform threads so với virtual threads như thế nào?"
+        knowledge: "Cơ chế lập lịch hai mô hình luồng trên JVM (JDK 21+): mỗi Platform Thread ánh xạ 1:1 với một OS thread do nhân hệ điều hành cấp stack cố định và lập lịch preemption; Virtual Thread là luồng nhẹ do JVM quản lý (M:N), lưu stack frame động trên Heap và được lập lịch bởi ForkJoinPool các carrier platform threads khi chạy tác vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt Java thread với native OS thread trong các phiên bản Java trước và sau virtual threads ra sao?"
+        knowledge: "Tiến hóa ánh xạ thread Java: từ Java 1.3 đến trước Java 21, java.lang.Thread thực chất là vỏ bọc 1:1 cho OS native thread (tốn vài trăm KB-1MB stack và chi phí context switch kernel); từ Java 21 (Project Loom), Virtual Thread tách rời thực thể Thread Java khỏi OS thread, cho phép hàng trăm nghìn đến hàng triệu luồng đồng thời với chi phí RAM nhỏ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích virtual threads giúp mở rộng ứng dụng nhiều tác vụ I/O chờ đợi nhưng không làm CPU-bound code chạy nhanh hơn như thế nào?"
+        knowledge: "Giới hạn hiệu năng của Virtual Threads: khi virtual thread gọi thao tác I/O chặn tương thích JDK (socket/sleep/LockSupport), JVM unmount nó khỏi carrier OS thread để carrier phục vụ virtual thread khác (tăng mạnh độ đồng thời I/O); ngược lại tác vụ CPU-bound chiếm trọn nhân CPU nên vẫn bị giới hạn bởi số lượng nhân phần cứng (và không cần tạo nhiều hơn số core)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân tích pinning của virtual thread khi sử dụng synchronized hoặc native call theo phiên bản JDK và cách phát hiện ra sao?"
+        knowledge: "Hiện tượng Pinning trên Virtual Thread: khi virtual thread thực hiện thao tác chặn bên trong khối synchronized (trước JDK 24 - JEP 491) hoặc trong lời gọi JNI/native frame, JVM không thể unmount nó nên ghim cứng carrier OS thread, làm giảm số carrier phục vụ; phát hiện qua cờ -Djdk.tracePinnedThreads hoặc sự kiện JFR jdk.VirtualThreadPinned và khắc phục bằng ReentrantLock."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt synchronized, ReentrantLock và atomic operations về cơ chế phối hợp truy cập dữ liệu như thế nào?"
+        knowledge: "So sánh ba cơ chế đồng bộ Java: synchronized là từ khóa tích hợp ở mức monitor của object header (tự động mở khóa, từ biased/thin tới inflated OS mutex); ReentrantLock dùng AbstractQueuedSynchronizer (AQS) linh hoạt hỗ trợ tryLock, timeout, interruptible và fairness; Atomic classes (AtomicInteger/VarHandle) dùng lệnh phần cứng CAS (Compare-And-Swap) không khóa (lock-free) tối ưu cho tranh chấp thấp-vừa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích Java Memory Model, happens-before và visibility khi nhiều thread chia sẻ trạng thái ra sao?"
+        knowledge: "Nguyên lý Java Memory Model (JMM): do CPU cache và compiler/processor instruction reordering, thay đổi biến bởi một thread chưa chắc hiển thị (visibility) tức thì sang thread khác; JMM định nghĩa quan hệ happens-before (qua volatile, khóa monitor synchronized/Lock, thread start/join, final fields) bảo đảm thứ tự thực thi và tính nhìn thấy dữ liệu nhất quán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định nguyên nhân deadlock, livelock và starvation từ thread dump như thế nào?"
+        knowledge: "Nhận diện ba lỗi đồng thời qua chuỗi thread dump: Deadlock thể hiện rõ ở mục 'Found one Java-level deadlock' trong thread dump (chu trình Thread A giữ lock 1 chờ lock 2, Thread B giữ lock 2 chờ lock 1 ở trạng thái BLOCKED/WAITING); Livelock thấy các thread liên tục ở trạng thái RUNNABLE đổi qua lại nhưng tiến trình không tiến triển; Starvation thấy một nhóm thread kẹt lâu ở BLOCKED/WAITING trong khi các thread khác chiếm lock/CPU liên tục."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ đọc thread dump để phân biệt RUNNABLE, BLOCKED, WAITING và TIMED_WAITING theo ngữ cảnh thực tế ra sao?"
+        knowledge: "Giải đọc đúng trạng thái thread trong thread dump: RUNNABLE nghĩa là thread đang chạy CPU hoặc sẵn sàng chạy—nhưng cần nhìn stack trace xem có đang kẹt trong native socketRead0/epollWait (chờ I/O mạng) không; BLOCKED là đang chờ để vào monitor synchronized; WAITING (wait/park/join) là chờ vô thời hạn một tín hiệu đánh thức; TIMED_WAITING là ngủ/chờ có giới hạn timeout."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ tìm thread giữ monitor hoặc chờ lock lâu trong thread dump và xác định chuỗi phụ thuộc như thế nào?"
+        knowledge: "Truy vết chuỗi chờ lock trong thread dump: lấy địa chỉ object lock mà nhiều thread đang kẹt với dòng '- waiting to lock <0x...> (a ...)' (hoặc '- parking to wait for <0x...>' với ReentrantLock), tìm kiếm chính mã hex <0x...> đó trong toàn bộ thread dump để xác định thread đang có dòng '- locked <0x...>' và đọc stack trace của thread giữ lock xem nó đang làm gì (chờ DB/HTTP chậm hay tính toán nặng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ phân biệt thread leak với thread pool có số lượng worker lớn theo tải bằng những chỉ số nào?"
+        knowledge: "Phân biệt Thread Leak với Thread Pool co giãn hợp lệ: Thread Pool lành mạnh có tổng số thread tăng theo tải nhưng chặn trần ở maxPoolSize và tái sử dụng các tên thread quen thuộc (pool-X-thread-Y); Thread Leak thể hiện qua số live threads (jstat/JMX/JFR) tăng tuyến tính liên tục không quay về nền, tạo hàng loạt tên thread đánh số tăng mãi (Thread-1000, pool-999-thread-1) do quên shutdown ExecutorService."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ đánh giá tác động của thread pool queue, rejection policy và kích thước pool đến độ trễ ứng dụng ra sao?"
+        knowledge: "Thiết kế thông số ThreadPoolExecutor và tác động độ trễ: hàng đợi không giới hạn (unbounded LinkedBlockingQueue) che giấu quá tải bằng cách tích tụ request làm tăng vọt latency và có nguy cơ OOM (trong khi maxPoolSize không bao giờ được dùng tới); hàng đợi hữu hạn kết hợp kích thước pool hợp lý và RejectionPolicy rõ ràng (AbortPolicy trả lỗi nhanh bảo vệ SLA, tránh CallerRunsPolicy làm kẹt ngược luồng gọi I/O chính)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Bộ nhớ ngoài heap, tài nguyên native và lỗi JVM crash"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích native memory và direct byte buffer có thể gây OutOfMemoryError dù heap còn nhiều như thế nào?"
+        knowledge: "Cơ chế tiêu thụ off-heap của DirectByteBuffer và Native Memory: ByteBuffer.allocateDirect() cấp phát bộ nhớ trực tiếp qua Unsafe/OS malloc nằm ngoài Java Heap (-Xmx) và chỉ giữ một vỏ tham chiếu nhỏ trên Heap; khi tổng direct buffers chạm ngưỡng -XX:MaxDirectMemorySize hoặc khi tổng cấp phát native của thư viện C/Netty vượt quá RAM trống của OS/cgroup, JVM ném OutOfMemoryError hoặc bị OS giết dù Heap vẫn rảnh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt các dạng OutOfMemoryError như Java heap space, Metaspace, Direct buffer memory và unable to create native thread ra sao?"
+        knowledge: "Phân loại bốn thông điệp OutOfMemoryError phổ biến: 'Java heap space' (hoặc 'GC overhead limit exceeded') báo Heap đầy không đủ cấp phát object; 'Metaspace' báo vượt -XX:MaxMetaspaceSize do nạp quá nhiều lớp/ClassLoader leak; 'Direct buffer memory' báo vượt MaxDirectMemorySize do giữ nhiều DirectByteBuffer; 'unable to create native thread' báo hết RAM native, chạm ulimit -u hoặc cgroup pids.max."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ sử dụng Native Memory Tracking hoặc công cụ hệ điều hành để tìm vùng native memory tăng bất thường như thế nào?"
+        knowledge: "Điều tra tăng native memory bằng NMT và công cụ OS: bật cờ -XX:NativeMemoryTracking=summary (hoặc detail) rồi dùng jcmd <PID> VM.native_memory baseline và VM.native_memory detail.diff để xem vùng nào của JVM tăng (Internal/Direct, Thread, Class/Metaspace, Code, GC); nếu NMT không thấy phần tăng đó, dùng pmap/smaps hoặc eBPF/jemalloc profiling tìm rò rỉ trong thư viện JNI/C ngoài JVM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định nguy cơ file descriptor, socket hoặc native handle bị rò rỉ trong một JVM process bằng công cụ nào?"
+        knowledge: "Phát hiện rò rỉ File Descriptor và Socket trong tiến trình JVM: theo dõi số lượng FD đang mở qua /proc/<PID>/fd, lệnh lsof -p <PID> (đếm file chưa đóng hoặc socket kẹt ở CLOSE_WAIT), JMX OperatingSystemMXBean.getOpenFileDescriptorCount() so với MaxFileDescriptorCount (ulimit -n), và JFR FileRead/Socket events để truy về stack trace mở tài nguyên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế cách quản lý tài nguyên ngoài heap như socket, file và direct buffer để bảo đảm đóng đúng vòng đời ra sao?"
+        knowledge: "Quản trị vòng đời tài nguyên ngoài heap (off-heap & OS handles): luôn bọc stream, socket, channel, JDBC connection trong try-with-resources (AutoCloseable) thay vì dựa vào GC/finalizer; sử dụng connection/buffer pool có cơ chế đếm tham chiếu (như Netty ReferenceCounted ByteBuf.release() kèm leak detection) và giới hạn số lượng/kích thước bằng -XX:MaxDirectMemorySize."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích JNI hoặc thư viện native có thể làm JVM crash dù bytecode Java không có lỗi như thế nào?"
+        knowledge: "Rủi ro an toàn bộ nhớ khi gọi JNI / Foreign Function & Memory API: mã Java thuần được JVM kiểm tra biên mảng và an toàn kiểu nên chỉ ném exception; ngược lại thư viện C/C++ gọi qua JNI chạy trực tiếp trên con trỏ bộ nhớ native không có sandbox, nên lỗi dereference NULL, buffer overflow, use-after-free hay double-free sẽ gây tín hiệu SIGSEGV/SIGABRT làm sập ngay toàn bộ tiến trình JVM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đọc fatal error log và hs_err file để xác định thread, native frame và vị trí JVM crash ra sao?"
+        knowledge: "Giải đọc tệp hs_err_pid<PID>.log khi JVM crash (tạo ở thư mục làm việc hoặc theo -XX:ErrorFile): xem phần đầu xác định tín hiệu lỗi (SIGSEGV/SIGBUS/SIGABRT), hàm/thư viện 'Problematic frame' (C/C++ .so/.dll hay compiled Java frame), xem phần 'Current thread' và 'Native frames' (C stack) cùng 'Java frames' (Java stack) ngay bên dưới, kèm sơ đồ Memory/Dynamic libraries để khoanh vùng thư viện native hay JIT bug."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Công cụ chẩn đoán JVM, Java Flight Recorder và môi trường container"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng jcmd, jstack, jmap và jstat cho các mục tiêu chẩn đoán khác nhau như thế nào?"
+        knowledge: "Phân công bộ công cụ CLI chuẩn của JDK: jstat (-gc/-gcutil) theo dõi nhanh các thế hệ GC và tần suất thu gom theo thời gian thực với overhead cực thấp; jstack xuất thread dump xem trạng thái/lock; jmap (-histo/-dump) lấy thống kê hoặc heap dump; jcmd là công cụ đa năng hiện đại hợp nhất hầu hết tác vụ trên (Thread.print, GC.heap_dump, GC.class_histogram, VM.native_memory, JFR.start/dump)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn thời điểm và cách lấy heap dump để điều tra memory leak mà giảm ảnh hưởng đến production ra sao?"
+        knowledge: "Lấy Heap Dump an toàn cho production: lưu ý jcmd GC.heap_dump hoặc jmap -dump:live gây Stop-The-World pause tỷ lệ với dung lượng Heap (hàng giây-chục giây với heap lớn); nên ưu tiên cấu hình -XX:+HeapDumpOnOutOfMemoryError tự chụp khi sập, hoặc drain/tách pod khỏi load balancer rồi mới lấy dump (lưu ra volume đủ chỗ trống), hoặc dùng histogram nhẹ trước."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân tích dominator tree, retained size và GC roots trong heap dump để tìm object giữ bộ nhớ như thế nào?"
+        knowledge: "Phân tích Heap Dump (bằng Eclipse MAT/VisualVM): phân biệt Shallow Size (kích thước bản thân object) với Retained Size (tổng bộ nhớ giải phóng được nếu object này bị thu hồi); sắp xếp Dominator Tree theo Retained Size giảm dần để tìm đúng object/collection phình to nhất, rồi chạy 'Merge Shortest Paths to GC Roots' (loại trừ weak/soft ref) để tìm biến static, cache hay thread đang giữ chặt nó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt heap dump histogram với heap dump đầy đủ khi cần khoanh vùng loại object tăng bất thường ra sao?"
+        knowledge: "So sánh Class Histogram (jcmd GC.class_histogram / jmap -histo) với Full Heap Dump (.hprof): Histogram chỉ liệt kê bảng đếm số instance và tổng shallow bytes theo từng tên lớp—rất nhẹ, nhanh và xuất thẳng ra text giúp phát hiện ngay lớp nào đang tăng vọt; nhưng không cho biết tham chiếu nào đang giữ chúng sống (phải dùng Full Heap Dump mới lần ra GC roots và retained size)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ sử dụng Java Flight Recorder để thu thập CPU, allocation, lock contention và GC events như thế nào?"
+        knowledge: "Thu thập telemetry chi tiết bằng Java Flight Recorder (JFR): tích hợp sẵn trong JVM với overhead thấp, bật lúc khởi động (-XX:StartFlightRecording) hoặc động qua jcmd <PID> JFR.start/dump để ghi nhận ExecutionSample (CPU hotspots), ObjectAllocationInNewTLAB/OutsideTLAB (điểm cấp phát nặng), JavaMonitorEnter/Blocked (lock contention) và các sự kiện GC/Safepoint/IO để phân tích trên JDK Mission Control."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lựa chọn cấu hình JFR mặc định hoặc profile theo workload để cân bằng chi tiết dữ liệu và overhead ra sao?"
+        knowledge: "Chọn cấu hình JFR phù hợp mục tiêu: dùng settings=default (overhead thường <1%, chu kỳ lấy mẫu thưa hơn) cho ghi hình liên tục 24/7 trên production làm hộp đen điều tra sự cố quá khứ; chuyển sang settings=profile (tần suất lấy mẫu dày hơn, ghi chi tiết allocation path, lock contention, exceptions) trong các phiên điều tra ngắn hạn có mục tiêu hoặc load test."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ kết hợp JFR, thread dump và GC log để xác định nguyên nhân p99 latency tăng trong một dịch vụ Java như thế nào?"
+        knowledge: "Phối hợp ba nguồn bằng chứng điều tra p99 latency: đối chiếu mốc thời gian spike p99 với GC log xem có trùng STW pause/allocation stall hay Time-To-Safepoint dài không; dùng JFR đối chiếu các sự kiện JavaMonitorEnter, SocketRead/FileWrite chậm và Thread Allocation trong đúng cửa sổ giây đó; dùng chuỗi thread dump xác minh các luồng đang kẹt tại lock hoặc tài nguyên I/O nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ sử dụng JFR hoặc profiler để phân biệt CPU-bound, lock contention và thời gian chờ I/O ra sao?"
+        knowledge: "Phân loại điểm nghẽn qua JFR / Async-Profiler: CPU-bound thể hiện qua CPU FlameGraph (ExecutionSample) tập trung cao vào các hàm tính toán/regex/JSON trên luồng RUNNABLE; Lock contention thể hiện qua các sự kiện JavaMonitorEnter/ThreadPark dài kèm nhiều thread BLOCKED; I/O wait thể hiện qua sự kiện SocketRead/SocketWrite/FileRead kéo dài trong khi CPU usage thấp (wall-clock profile khác biệt lớn so với CPU profile)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ đánh giá chi phí và rủi ro khi bật profiling liên tục trong production bằng phép thử nào?"
+        knowledge: "Kiểm định chi phí Continuous Profiling (JFR/Async-Profiler) trước khi bật rộng rãi: chạy kiểm thử A/B hoặc canary trên môi trường tải giống production đo mức tăng %CPU, %RAM, độ trễ p95/p99, tốc độ sinh tệp recording trên đĩa (giới hạn maxsize/maxage) và xác nhận không gây nhiễu safepoint hay rò rỉ dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ giải thích container awareness giúp JVM nhận diện CPU và memory limits trong môi trường Kubernetes như thế nào?"
+        knowledge: "Cơ chế Container Awareness của JVM (bật mặc định từ JDK 8u191+ / 10+ qua UseContainerSupport): JVM đọc giới hạn tài nguyên từ hệ thống tệp cgroup v1/v2 của container thay vì thông số vật lý toàn host; từ đó tự tính số CPU khả dụng cho GC/JIT/ForkJoinPool (dựa trên CPU quota/shares) và định cỡ Heap mặc định theo tỷ lệ % giới hạn memory cgroup (MaxRAMPercentage)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xác định cấu hình heap phù hợp với memory limit của container khi cần chừa chỗ cho metaspace, thread stacks và native memory ra sao?"
+        knowledge: "Định cỡ Heap an toàn trong Container Kubernetes: không bao giờ đặt -Xmx hoặc -XX:MaxRAMPercentage quá sát 100% container memory limit (đặc biệt trên container nhỏ 512MB-2GB); thường đặt MaxRAMPercentage khoảng 70-75% (hoặc thấp hơn nếu app dùng nhiều DirectByteBuffer, JNI, nhiều thread hay Metaspace lớn) để chừa khoảng trống an toàn cho toàn bộ vùng off-heap và OS page cache tránh cgroup OOMKill."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ điều tra vì sao container bị OOMKilled dù JVM chưa ghi nhận Java heap OutOfMemoryError như thế nào?"
+        knowledge: "Giải mã container bị OOMKilled (Exit 137) khi Heap chưa đầy: nguyên nhân do tổng (Java Heap + Metaspace + Direct Buffers + Thread Stacks + Code Cache + Page Cache/tmpfs gắn với cgroup) vượt ngưỡng memory.max của container khiến Linux cgroup OOM killer kết thúc tiến trình tức thì trước khi Heap chạm -Xmx; kiểm tra bằng dmesg/container events, NMT và cgroup memory.stat."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ phân biệt CPU quota throttling với JVM thread contention khi ứng dụng chậm trong container ra sao?"
+        knowledge: "Phân tách CPU Throttling ở Kubernetes với Thread Contention trong JVM: kiểm tra chỉ số cgroup cpu.stat (nr_throttled và throttled_usec tăng mạnh trên Kubernetes nghĩa là container đã đốt hết CPU quota mỗi chu kỳ 100ms CFS và bị OS tạm dừng mọi thread dù app không có lock); ngược lại Thread Contention cho thấy CPU vẫn còn dư dưới limit nhưng nhiều thread kẹt BLOCKED/WAITING trong thread dump hoặc JFR lock events."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Tình huống chẩn đoán và xử lý sự cố JVM thực tế"
+    questions:
+      - index: 0
+        question: "Nếu heap usage tăng sau mỗi lần deploy nhưng GC không thu hồi được bộ nhớ, bạn sẽ kết hợp heap dump và class loader statistics để tìm nguyên nhân như thế nào?"
+        knowledge: "Điều tra tích lũy Heap/Metaspace sau mỗi lần deploy (hot redeploy/plugin reload): kiểm tra jcmd VM.classloader_stats hoặc jstat -class xem số lượng ClassLoader và lớp nạp có tăng cộng dồn không giảm sau Full GC không; sau đó mở heap dump tìm các instance ClassLoader cũ trong Dominator Tree và truy đường tới GC Roots (thường do ThreadLocal, JDBC driver, log appender hoặc thread chưa dừng giữ tham chiếu)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu p99 latency tăng đột biến trùng với GC pause, bạn sẽ đọc GC log và JFR để xác định nguyên nhân gốc ra sao?"
+        knowledge: "Truy vết p99 spike trùng với GC pause: đọc GC log tại đúng mốc thời gian đó xem nguyên nhân pause (Evacuation Pause quá lâu do live set lớn, To-space Exhausted, Humongous Allocation, Full GC do System.gc() hay TTSP dài); kết hợp JFR kiểm tra Allocation profiling (tìm đoạn code cấp phát ồ ạt/mảng lớn ngay trước pause) và Safepoint events (kiểm tra xem thread có kẹt trước khi vào pause không)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu CPU cao nhưng throughput thấp, bạn sẽ dùng thread dump, JFR và compilation data để phân biệt busy loop, lock contention và JIT behavior như thế nào?"
+        knowledge: "Khoanh vùng khi CPU cao nhưng thông lượng tụt: kiểm tra GC log/jstat xem GC có đang chạy liên tục 100% CPU do sắp cạn Heap không; xem JFR ExecutionSample/thread dump chuỗi liên tiếp xem các thread RUNNABLE có kẹt trong vòng lặp vô tận/regex backtracking (busy loop) hay liên tục tranh chấp spin/lock không; kiểm tra JFR/Compiler.codecache xem CodeCache đầy khiến JIT ngừng hoạt động rơi về interpreter hoặc deoptimization bão hòa không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Nếu JVM báo unable to create native thread, bạn sẽ kiểm tra thread count, process limits, stack size và container PID limits ra sao?"
+        knowledge: "Xử lý lỗi 'OutOfMemoryError: unable to create native thread': kiểm tra tổng số live threads trong JVM qua jstack/jcmd Thread.print xem có thread leak không; kiểm tra ulimit -u (RLIMIT_NPROC) của user và hệ thống (/proc/sys/kernel/threads-max, pid_max); kiểm tra giới hạn pids.max của Kubernetes/cgroup; và kiểm tra xem -Xss quá lớn kết hợp nhiều thread có làm cạn RAM native của host/container không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu heap còn trống nhưng process RSS tiếp tục tăng, bạn sẽ điều tra direct buffers, metaspace, thread stacks và native allocations như thế nào?"
+        knowledge: "Truy tìm nguyên nhân RSS tăng khi Heap ổn định: bật và so sánh ảnh chụp Native Memory Tracking (jcmd VM.native_memory baseline -> detail.diff) để định vị chính xác vùng tăng trong JVM (Metaspace, Thread stacks, CodeCache, GC structures, Internal/DirectByteBuffer qua JMX BufferPoolMXBean); nếu phần tăng nằm ngoài NMT, dùng pmap/smaps và profiler native (jemalloc/eBPF) tìm rò rỉ trong thư viện JNI/C hoặc page cache/tmpfs của cgroup."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Nếu ứng dụng bị deadlock sau một lần phát hành, bạn sẽ lấy và phân tích thread dump để tìm vòng chờ lock như thế nào?"
+        knowledge: "Chẩn đoán Deadlock sau khi phát hành: chụp 2-3 lần thread dump cách nhau vài giây bằng jcmd <PID> Thread.print (hoặc jstack -l <PID>) để thấy sự đứng yên hoàn toàn của các luồng bị kẹt; tìm mục 'Found one Java-level deadlock' ở cuối dump hoặc tự truy vết chu trình giữa '- waiting to lock <addr>' và '- locked <addr>' (hoặc AQS lock owners), đối chiếu stack trace với diff mã nguồn bản phát hành mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Nếu một phương thức chạy chậm ở lần gọi đầu nhưng nhanh hơn sau đó, bạn sẽ thiết kế phép đo để kiểm chứng tác động của JIT warm-up ra sao?"
+        knowledge: "Kiểm chứng hiệu ứng JIT Warm-up bằng thực nghiệm: dùng JMH (tách rõ WarmupIterations và MeasurementIterations với fork độc lập) hoặc ghi nhận độ trễ từng lần gọi từ lần thứ 1 tới thứ N kết hợp bật log biên dịch (-Xlog:jit+compilation* hoặc JFR Compilation events), đối chiếu mốc thời điểm tốc độ nhảy vọt với thời điểm phương thức được C1 rồi C2 biên dịch (kèm tách biệt yếu tố cold class loading và cold cache dữ liệu)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Nếu ứng dụng Java chạy tốt trên máy phát triển nhưng bị OOMKilled trong Kubernetes, bạn sẽ đối chiếu JVM flags, container limits và native memory như thế nào?"
+        knowledge: "Đối chiếu sự cố chạy tốt ở local nhưng OOMKilled (Exit 137) trên Kubernetes: so sánh container memory limit với thông số RAM máy dev; kiểm tra xem JVM có đang nhận diện đúng cgroup limit (jcmd VM.flags kiểm tra UseContainerSupport, -Xmx / MaxRAMPercentage); ước lượng tổng tiêu thụ ngoài Heap (Metaspace, DirectByteBuffer, số thread tải đỉnh × -Xss, native/JNI, page cache) và đối chiếu số liệu working_set container với dmesg OOM log để hạ MaxRAMPercentage hoặc tăng memory limit hợp lý."
+        answer: ""
+        readmeRelated: {anchorList: []}

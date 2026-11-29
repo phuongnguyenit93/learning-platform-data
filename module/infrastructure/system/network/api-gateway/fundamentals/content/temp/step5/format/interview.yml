@@ -1,0 +1,817 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Vai trò, Kiến trúc và Ranh giới trách nhiệm API Gateway"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích API Gateway giải quyết những vấn đề nào khi một ứng dụng có nhiều backend service?"
+        knowledge: "Vai trò điểm vào duy nhất (single entry point) giúp che giấu cấu trúc nội bộ các microservice trước client, đồng thời gom tập trung các mối quan tâm cắt ngang (cross-cutting concerns) như định tuyến, TLS termination, xác thực, rate limiting, ghi log và quan sát lưu lượng thay vì lặp lại ở từng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định tiêu chí nào để quyết định một hệ thống có cần API Gateway hay có thể để client gọi trực tiếp backend?"
+        knowledge: "Đánh giá theo số lượng service độc lập, đa dạng loại client (web/mobile/đối tác ngoài), nhu cầu áp dụng chính sách bảo mật/rate-limit tập trung và mức độ chịu đựng độ trễ thêm của một hop trung gian; với hệ thống monolithic đơn giản hoặc dịch vụ nội bộ thuần túy, reverse proxy/load balancer đơn giản có thể đủ mà không cần API Gateway đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt vai trò của API Gateway, reverse proxy, load balancer và ingress controller trong một kiến trúc dịch vụ như thế nào?"
+        knowledge: "Phân tầng chức năng mạng và ứng dụng: Load Balancer (L4/L7) phân phối lưu lượng theo kết nối/health check; Reverse Proxy che giấu backend và xử lý TLS/cache tĩnh; Ingress Controller hiện thực hóa quy tắc định tuyến L7 vào cụm Kubernetes; còn API Gateway bổ sung lớp quản trị API sâu hơn (xác thực JWT/OAuth2, rate limiting theo tenant/key, biến đổi request/response và chính sách API)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả đường đi của một HTTP request từ client qua gateway đến backend và quay lại như thế nào?"
+        knowledge: "Chuỗi xử lý vòng đời request tại gateway: nhận kết nối và kết thúc TLS -> kiểm tra giới hạn kích thước/header -> khớp quy tắc route -> chạy chuỗi filter/middleware đầu vào (xác thực, kiểm tra rate limit, gán correlation ID, biến đổi đường dẫn/header) -> chọn upstream khỏe mạnh qua load balancer và chuyển tiếp qua connection pool -> nhận response, chạy filter đầu ra và trả về client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân chia trách nhiệm giữa API Gateway, backend và client theo nguyên tắc nào để tránh trùng lặp logic nghiệp vụ?"
+        knowledge: "Nguyên tắc 'Smart Endpoints, Dumb Pipes' (hoặc giữ gateway mỏng): Gateway chỉ xử lý các chính sách hạ tầng và giao thức cắt ngang (routing, authN, coarse authZ, throttling, telemetry), tuyệt đối không nhúng quy tắc nghiệp vụ phức tạp hay tổng hợp dữ liệu nặng của từng domain; backend giữ toàn quyền kiểm soát logic nghiệp vụ, giao dịch và phân quyền chi tiết theo tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn điểm triển khai gateway phù hợp giữa vùng biên mạng, mạng nội bộ và cụm dịch vụ dựa trên yêu cầu nào?"
+        knowledge: "Lựa chọn vị trí đặt gateway theo mô hình bảo mật (North–South edge vs East–West internal): đặt ở vùng DMZ/biên mạng để lọc và bảo vệ lưu lượng Internet vào cụm, đặt gateway nội bộ riêng nếu cần kiểm soát định tuyến/rate-limit giữa các đội dịch vụ bên trong, hoặc dùng mô hình hai tầng (edge proxy mỏng ở biên + domain gateway/ingress bên trong cụm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ so sánh mô hình một gateway dùng chung và nhiều gateway theo miền nghiệp vụ về quản trị và mức cô lập sự cố như thế nào?"
+        knowledge: "Đánh đổi giữa Gateway tập trung (dễ thống nhất chuẩn bảo mật/quan sát nhưng dễ thành nút thắt tổ chức và bán kính nổ rộng nếu cấu hình sai làm sập tất cả) với mô hình nhiều Gateway theo miền/nhóm client (tăng tự chủ đội ngũ và cô lập sự cố, nhưng tốn thêm chi phí vận hành đồng bộ chuẩn xác thực/logging)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt API Gateway và Backend for Frontend khi phục vụ web, mobile và đối tác bên ngoài ra sao?"
+        knowledge: "API Gateway đóng vai trò tầng điều phối hạ tầng API chung (bảo mật, định tuyến, giới hạn tải), trong khi BFF (Backend for Frontend) là lớp dịch vụ ứng dụng thiết kế riêng cho từng trải nghiệm client (gom/lọc trường cho mobile tiết kiệm băng thông, giữ session cookie cho web SPA, hoặc giữ hợp đồng ổn định cho đối tác) mà không biến gateway dùng chung thành nơi chứa code nghiệp vụ cho từng giao diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá lợi ích và rủi ro của việc tập trung chính sách truy cập tại một gateway như thế nào?"
+        knowledge: "Lợi ích là nhất quán kiểm soát, giảm trùng lặp thư viện bảo mật và dễ kiểm toán; nhưng rủi ro lớn là tạo Single Point of Failure (cần HA đa vùng), tăng độ trễ nếu chuỗi plugin quá nặng, và nguy cơ phụ thuộc vào gateway khiến backend buông lỏng kiểm tra bảo mật ở tầng dịch vụ (mất defense-in-depth)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Những tiêu chí nào giúp bạn quyết định xử lý nào thuộc backend và xử lý nào thuộc gateway để giữ ranh giới trách nhiệm rõ ràng?"
+        knowledge: "Bộ câu hỏi phân định ranh giới: xử lý đó có áp dụng đồng nhất cho nhiều dịch vụ và độc lập với trạng thái nghiệp vụ trong DB không (thuộc gateway), hay nó phụ thuộc dữ liệu domain, giao dịch ACID, phân quyền sở hữu bản ghi (owner check) hoặc ghép nối nhiều quy trình nghiệp vụ (thuộc backend/BFF)?"
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế sơ đồ luồng request với các bước định tuyến, xác thực, giới hạn lưu lượng và gọi backend như thế nào?"
+        knowledge: "Thứ tự thực thi tối ưu trên pipeline của gateway để tiết kiệm tài nguyên và fail-fast: nhận kết nối/TLS -> khớp route (loại ngay 404 không hợp lệ) -> giới hạn kích thước/rate limit sơ bộ theo IP -> xác thực (401) và kiểm tra quyền thô (403) -> rate limit theo user/tenant/API key (429) -> biến đổi header/path -> gọi upstream với timeout/circuit breaker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định các mục tiêu độ trễ, thông lượng và khả năng sẵn sàng cho gateway dựa trên yêu cầu dịch vụ ra sao?"
+        knowledge: "Vì gateway nằm trên đường đi găng (critical path) của 100% lưu lượng API, SLO của gateway phải khắt khe hơn backend: chi phí độ trễ cộng thêm (gateway overhead) thường chỉ cho phép vài mili-giây ở p99, độ sẵn sàng cao hơn hoặc bằng dịch vụ lõi nhất phía sau, và công suất thông lượng (RPS/connections) phải tính cả đỉnh đột biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Định tuyến (Routing), Forwarded Headers và TLS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quy tắc định tuyến dựa trên HTTP method và URL path cho nhiều backend như thế nào?"
+        knowledge: "Cơ chế khớp route L7 kết hợp tập thuộc tính HTTP (method whitelist như GET/POST và path pattern chính xác hoặc prefix/param). Phân tách rõ quyền theo method (chỉ mở các method cần thiết thay vì wildcard *) và gom nhóm các route theo tiền tố tài nguyên của từng backend service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý trường hợp hai quy tắc route cùng khớp một request để tránh chuyển sai backend như thế nào?"
+        knowledge: "Hiểu cơ chế độ ưu tiên khớp route của gateway (exact match > prefix match dài nhất > regex/wildcard match, hoặc thứ tự ưu tiên priority tường minh). Cần tránh viết các quy tắc regex chồng lấn mơ hồ, ưu tiên sắp xếp route cụ thể lên trước route tổng quát và kiểm thử bảng định tuyến với các đường dẫn dễ trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng quy tắc định tuyến có xét host, header và query parameter trong trường hợp nào?"
+        knowledge: "Ứng dụng định tuyến nâng cao theo ngữ cảnh: định tuyến theo Host header khi nhiều tên miền/tenant dùng chung gateway; định tuyến theo HTTP header hoặc query parameter khi cần A/B testing, canary routing (theo X-Canary hoặc cookie), phân tách phiên bản API qua header, hoặc định tuyến thử nghiệm cho nhóm người dùng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng tiền tố đường dẫn để tách các API theo miền nghiệp vụ và thực hiện path rewriting như thế nào?"
+        knowledge: "Kỹ thuật cắt/viết lại tiền tố đường dẫn (strip_prefix / path rewrite): client gọi qua đường dẫn công khai có tiền tố domain (ví dụ /orders/v1/items), gateway khớp tiền tố /orders để chuyển sang Order Service và cắt bỏ tiền tố thành /v1/items nếu backend không biết tiền tố đó. Lưu ý tác động lên các đường dẫn tương đối hoặc link HATEOAS trả về từ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra một phép đổi đường dẫn ở gateway có làm sai route, tham số hoặc encoding tại backend ra sao?"
+        knowledge: "Các lỗi phổ biến của path rewriting: mất dấu gạch chéo đầu/cuối (trailing slash), vô tình giải mã rồi mã hóa lại (double URL-encoding/decoding) làm biến dạng tham số chứa %2F hoặc dấu cộng, hoặc xóa nhầm một phần đường dẫn khi khớp sai regex. Cần kiểm thử end-to-end với đường dẫn có ký tự đặc biệt, query string và kiểm tra log đường dẫn thực tế nhận được tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ bảo toàn query string, path parameter và HTTP method khi gateway chuyển tiếp request như thế nào?"
+        knowledge: "Nguyên tắc chuyển tiếp nguyên vẹn (transparent proxying): giữ nguyên HTTP method (tránh lỗi redirect 301/302 đổi POST thành GET, dùng 307/308 nếu cần redirect), nối giữ toàn bộ query parameters gốc khi rewrite path, và chỉ lọc/chuẩn hóa các tham số đặc thù khi có chủ đích rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn chính sách giữ nguyên hoặc thay đổi Host header khi backend yêu cầu virtual host khác nhau ra sao?"
+        knowledge: "Vai trò của Host header trong định tuyến virtual hosting và TLS SNI: giữ nguyên Host gốc (preserve_host) khi backend cần biết tên miền công khai để sinh URL redirect/link hoặc phân biệt tenant; ngược lại phải ghi đè Host bằng hostname đích của upstream khi backend là dịch vụ cloud/CDN/shared PaaS kiểm tra SNI và virtual host nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quản lý các header như X-Forwarded-For, Forwarded và X-Request-ID để truyền đúng thông tin request như thế nào?"
+        knowledge: "Chuẩn hóa chuỗi ngữ cảnh proxy: bổ sung địa chỉ IP nguồn vào X-Forwarded-For (hoặc header chuẩn RFC 7239 Forwarded), thiết lập X-Forwarded-Proto và X-Forwarded-Host để backend biết giao thức/tên miền công khai gốc, và sinh hoặc bảo toàn X-Request-ID / traceparent cho mục đích truy vết xuyên suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định ranh giới tin cậy của các forwarded headers để tránh client giả mạo địa chỉ IP như thế nào?"
+        knowledge: "Lỗ hổng giả mạo IP qua header (Header Spoofing): client ngoài Internet có thể tự gửi X-Forwarded-For: 127.0.0.1 để vượt qua rate limit IP hoặc IP whitelist. Gateway ở biên mạng bắt buộc phải xóa/ghi đè các header tin cậy từ client không đáng tin, hoặc cấu hình chính xác danh sách trusted_proxies (chỉ tin số hop IP đã biết từ CDN/LB phía trước)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ cấu hình chuyển tiếp HTTPS và HTTP/2 từ client đến gateway hoặc backend theo các điều kiện nào?"
+        knowledge: "Tối ưu giao thức truyền tải: bật HTTPS + HTTP/2 (hoặc HTTP/3) ở mặt ngoài với client để tận dụng ghép kênh (multiplexing) và nén header giảm độ trễ di động; ở mặt trong với backend, lựa chọn HTTP/1.1 keep-alive (phổ biến, tương thích rộng) hoặc HTTP/2/gRPC (bắt buộc khi backend là gRPC hoặc cần multiplexing nội bộ) có cân nhắc chi phí kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ quyết định nơi kết thúc TLS và nơi mã hóa lại kết nối trong hệ thống dựa trên yêu cầu bảo mật như thế nào?"
+        knowledge: "So sánh TLS Termination (giải mã TLS tại gateway, đi HTTP thường vào backend trong mạng nội bộ tin cậy — giảm tải CPU và dễ kiểm tra L7) với TLS Re-encryption / mTLS (mã hóa lại kết nối từ gateway tới backend — bắt buộc theo mô hình Zero Trust, tuân thủ PCI-DSS/HIPAA hoặc khi chạy qua mạng chia sẻ/đa tenant). Tránh TLS passthrough nếu gateway cần đọc/định tuyến theo HTTP path/header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế redirect và xử lý URL công khai khi gateway đứng sau một reverse proxy khác ra sao?"
+        knowledge: "Giải quyết vấn đề lệch ngữ cảnh đa lớp proxy (CDN/ALB -> API Gateway -> Backend): khi gateway hoặc backend tạo URL tuyệt đối (Location redirect, pagination links, OAuth callback), chúng cần đọc đúng X-Forwarded-Proto, X-Forwarded-Host, X-Forwarded-Port và X-Forwarded-Prefix từ proxy tin cậy phía trước (hoặc dùng cấu hình public base URL cố định) để tránh redirect về địa chỉ nội bộ hoặc http thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phiên bản API, Service Discovery và Quản lý Route"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử các route khi backend có đường dẫn chứa dấu cách, ký tự Unicode hoặc mã hóa phần trăm như thế nào?"
+        knowledge: "Kiểm thử xử lý URI encoding và chuẩn hóa đường dẫn (path normalization): xác minh cách gateway xử lý %20, %2F, ký tự Unicode UTF-8 và chuỗi '../' (chống path traversal bypass auth) trước và sau khi rewrite, đảm bảo không làm lệch chữ ký/tham số và ngăn chặn trường hợp gateway và backend diễn giải đường dẫn khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức route cho API phiên bản v1 và v2 để hỗ trợ chuyển đổi dần cho các client cũ như thế nào?"
+        knowledge: "Chiến lược quản lý vòng đời nhiều phiên bản API tại gateway: định tuyến song song v1 và v2 về hai cụm hoặc hai endpoint backend tách biệt, gắn header cảnh báo ngừng hỗ trợ (Deprecation / Sunset RFC 8594) trên phản hồi của v1, theo dõi lưu lượng còn lại trên v1 theo từng client/API key trước khi khóa và gỡ route cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn cách định tuyến theo path, hostname hoặc header cho nhiều phiên bản API dựa trên tiêu chí nào?"
+        knowledge: "So sánh ba phương pháp versioning trên gateway: URL Path (/v1/, /v2/ — trực quan, dễ cache CDN, dễ thử nghiệm trên trình duyệt nhưng đổi URI tài nguyên), Hostname (v1.api.example.com — dễ tách DNS/cụm vật lý nhưng tốn chứng chỉ/cấu hình), và Custom Header / Accept media type (giữ sạch URI RESTful nhưng khó debug, dễ bị cache proxy bỏ sót nếu thiếu Vary header)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý route không tồn tại và quyết định nội dung phản hồi HTTP 404 ở gateway như thế nào?"
+        knowledge: "Thiết kế phản hồi fallback khi không khớp route: trả mã HTTP 404 (hoặc 405 Method Not Allowed nếu khớp path nhưng sai method) theo định dạng lỗi chuẩn thống nhất (ví dụ JSON Problem Details), tuyệt đối không tiết lộ cấu trúc backend, stack trace hay danh sách route nội bộ, đồng thời theo dõi spike 404 để phát hiện cấu hình sai hoặc hành vi dò quét API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế quy tắc route để tránh vô tình công khai endpoint quản trị hoặc endpoint chỉ dành cho mạng nội bộ ra sao?"
+        knowledge: "Nguyên tắc Default-Deny và phân tách mặt phẳng quản trị (Control Plane vs Data Plane): không dùng wildcard chuyển tiếp toàn bộ /* sang backend mà chỉ khai báo tường minh từng route công khai (allowlist); chặn riêng các tiền tố nhạy cảm (/actuator, /metrics, /admin, /internal); và tách cổng/listener quản trị của gateway vào mạng nội bộ riêng biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng service discovery hoặc cấu hình tĩnh để tìm địa chỉ backend dựa trên đặc điểm thay đổi của hệ thống như thế nào?"
+        knowledge: "Lựa chọn cơ chế định vị upstream: cấu hình tĩnh (static IP/DNS cố định) phù hợp cho hạ tầng ít biến động hoặc trỏ qua một Load Balancer nội bộ ổn định; Service Discovery động (Kubernetes Endpoints/Services, Consul, Eureka) bắt buộc khi các instance backend autoscale hoặc triển khai liên tục với IP thay đổi theo giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thực hiện thay đổi route trong môi trường đang có lưu lượng mà không gây gián đoạn như thế nào?"
+        knowledge: "Cơ chế cập nhật cấu hình động không gián đoạn (Zero-Downtime Config Reload): sử dụng gateway hỗ trợ hot-reload / dynamic control plane (xDS, declarative API) thay vì khởi động lại tiến trình; giữ kết nối đang xử lý chạy xong (connection draining / graceful shutdown) trước khi đóng worker cũ; và áp dụng thay đổi từng phần qua canary hoặc từng node gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế quy trình kiểm tra cấu hình route và phát hiện xung đột trước khi triển khai như thế nào?"
+        knowledge: "Pipeline xác thực cấu hình route (Config Validation Gate): kiểm tra cú pháp YAML/JSON và schema của gateway (dry-run validation), chạy script phát hiện route trùng lặp/chồng lấn đường dẫn hoặc thiếu plugin xác thực, kiểm thử unit/integration test trên bộ mock route thực tế trong CI trước khi đồng bộ lên môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Biến đổi Request/Response, CORS và Hợp đồng API"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những header request hoặc response nào cần được thêm, xóa hay chuẩn hóa tại gateway dựa trên hợp đồng API ra sao?"
+        knowledge: "Quản trị header theo ranh giới tin cậy và hợp đồng API: bổ sung các header ngữ cảnh chuẩn (X-Request-ID, traceparent), xóa các header tiết lộ thông tin công nghệ nội bộ (Server, X-Powered-By) ở response, loại bỏ hop-by-hop headers (Connection, Keep-Alive) và xóa các header đặc quyền giả mạo ở request đầu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá khi nào nên biến đổi request body tại gateway và chi phí xử lý phát sinh ra sao?"
+        knowledge: "Đánh đổi khi biến đổi payload tại gateway: sửa request/response body buộc gateway phải đệm toàn bộ nội dung vào RAM (tăng tiêu thụ bộ nhớ, mất khả năng streaming, tăng CPU parse/serialize JSON và độ trễ). Chỉ nên biến đổi nhẹ ở mức trường metadata/tương thích ngược cho legacy client khi không thể sửa backend; tránh đưa logic chuyển đổi dữ liệu nghiệp vụ phức tạp vào gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đảm bảo Content-Type, Content-Length và transfer encoding nhất quán khi gateway chuyển tiếp request body như thế nào?"
+        knowledge: "Tính nhất quán giao thức HTTP framing: nếu gateway chỉnh sửa body, bắt buộc phải tính toán lại Content-Length (hoặc chuyển sang Transfer-Encoding: chunked) để tránh lỗi cắt cụt body hoặc lỗ hổng HTTP Request Smuggling; đồng thời không tự ý sửa đổi Content-Type hay charset khi truyền tải nhị phân/multipart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý response compression và các header cache để tránh trả nội dung sai cho client ra sao?"
+        knowledge: "Phối hợp nén dữ liệu (gzip/br) và chính sách caching: nếu gateway thực hiện nén hoặc cache response theo đường dẫn, cần tôn trọng Accept-Encoding của client và gắn đúng header Vary (Vary: Accept-Encoding, Origin, Authorization) cùng Cache-Control (no-store cho dữ liệu cá nhân/nhạy cảm) để không trả nhầm dữ liệu người dùng A cho người dùng B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế chính sách CORS tại gateway cho nhiều frontend origin mà vẫn giới hạn quyền truy cập như thế nào?"
+        knowledge: "Cấu hình CORS chặt chẽ theo danh sách cho phép (Origin Allowlist): không dùng wildcard Access-Control-Allow-Origin: * khi đi kèm Access-Control-Allow-Credentials: true; thay vào đó khớp Origin đầu vào với danh sách tên miền frontend tin cậy để phản chiếu lại đúng Origin kèm header Vary: Origin, giới hạn rõ Methods/Headers cho phép và tránh để cả gateway lẫn backend cùng chèn header CORS gây trùng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt CORS preflight với việc kiểm tra quyền ở backend để xử lý yêu cầu OPTIONS ra sao?"
+        knowledge: "Bản chất của CORS preflight (HTTP OPTIONS kèm Origin và Access-Control-Request-Method): trình duyệt gửi yêu cầu OPTIONS không đính kèm token/cookie xác thực để hỏi chính sách chia sẻ tài nguyên trước khi gửi request thật. Do đó gateway phải xử lý và phản hồi 200/204 cho preflight OPTIONS trước bước kiểm tra xác thực/rate-limit nghiêm ngặt (hoặc bypass auth riêng cho preflight)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ bảo vệ thông tin nhạy cảm trong header, query string và body khi gateway ghi log hoặc biến đổi request như thế nào?"
+        knowledge: "Nguyên tắc PII/Secret Redaction tại tầng gateway: cấu hình danh sách che mờ (masking/redaction) cho các header nhạy cảm (Authorization, Cookie, X-Api-Key), không đưa token/mật khẩu lên query string (vốn dễ lọt vào access log và proxy history), và mặc định không ghi nguyên văn request/response body vào log sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế ánh xạ mã lỗi từ backend ra response bên ngoài mà vẫn giữ được ý nghĩa và khả năng gỡ lỗi như thế nào?"
+        knowledge: "Chuẩn hóa lỗi biên không làm mất thông tin chẩn đoán: giữ nguyên ngữ nghĩa mã trạng thái nghiệp vụ của backend (400/404/409/422) thay vì biến mọi lỗi thành 500; che giấu chi tiết nội bộ (stack trace, tên bảng SQL, IP nội bộ) ở lỗi 5xx nhưng trả về correlation_id / request_id để đội kỹ thuật tra cứu nhanh log gốc ở cả gateway và backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ quyết định lúc nào gateway được phép chuẩn hóa response và lúc nào nên giữ nguyên hợp đồng API của backend ra sao?"
+        knowledge: "Ranh giới xử lý response: gateway chỉ nên chuẩn hóa định dạng lỗi phát sinh tại chính gateway (như 401/403/429/502/504) sao cho đồng nhất chuẩn JSON với hệ thống, còn phản hồi thành công (2xx) và lỗi nghiệp vụ (4xx) từ backend nên được chuyển tiếp nguyên vẹn hợp đồng API nhằm tránh phụ thuộc ghép đôi chặt chẽ giữa gateway và từng schema domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ hạn chế ảnh hưởng đến độ trễ khi thực hiện nhiều bước biến đổi request và response trên đường đi như thế nào?"
+        knowledge: "Tối ưu chi phí xử lý pipeline trên gateway: chỉ kích hoạt plugin/filter cần thiết theo từng route (tránh chạy toàn cục cho mọi traffic), ưu tiên xử lý streaming và thao tác header thay vì đọc đệm toàn bộ body/chạy regex nặng nhiều lần, và không gọi mạng đồng bộ tới dịch vụ ngoài trong mọi request khi có thể dùng cache cục bộ ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xác thực, OAuth 2.0/JWT và Phân quyền tại Gateway"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt authentication và authorization tại gateway bằng một yêu cầu truy cập tài nguyên cụ thể như thế nào?"
+        knowledge: "Phân tách hai bước kiểm soát truy cập trên một yêu cầu (ví dụ DELETE /orders/123): Authentication tại gateway xác minh danh tính người gọi có hợp lệ không (kiểm tra JWT/API key, trả 401 nếu thiếu/hỏng); Authorization kiểm tra danh tính đó có quyền thực hiện hành động hay không (ví dụ kiểm tra scope/role ở gateway hoặc quyền sở hữu đơn hàng ở backend, trả 403 nếu không đủ quyền)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn cơ chế xác thực API key, JWT, session cookie hoặc mutual TLS theo đối tượng client ra sao?"
+        knowledge: "Ánh xạ cơ chế xác thực phù hợp đối tượng: Session Cookie (HttpOnly, SameSite, Secure — hoặc mẫu BFF giữ token ở server) cho ứng dụng Web trình duyệt; OAuth 2.0/JWT ngắn hạn cho Mobile/SPA; API Key kết hợp IP allowlist/HMAC hoặc mTLS cho tích hợp đối tác B2B và giao tiếp machine-to-machine tin cậy cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra chữ ký, issuer, audience và thời hạn của JWT trước khi chuyển tiếp request như thế nào?"
+        knowledge: "Các bước xác thực JWT chuẩn (RFC 7519) tại gateway: lấy khóa công khai động qua JWKS endpoint của Authorization Server (có cache theo kid và làm mới khi xoay khóa), kiểm tra chữ ký điện tử đúng thuật toán cho phép (whitelist alg như RS256/ES256, chặn alg=none), xác minh iss (issuer), aud (audience khớp đúng API/hệ thống) và exp/nbf với sai số đồng hồ (clock skew) nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý token hết hạn, token chưa có hiệu lực hoặc token có thuật toán không được phép như thế nào?"
+        knowledge: "Phản hồi bảo mật nhất quán cho token lỗi: từ chối ngay tại gateway bằng HTTP 401 Unauthorized kèm header WWW-Authenticate chuẩn xác (không chuyển tiếp request sang backend), không để lộ chi tiết nhạy cảm về nguyên nhân giải mã khóa cho kẻ tấn công, đồng thời ghi log/metric phân loại lỗi token (expired vs invalid signature vs disallowed alg) để phát hiện tấn công hạ cấp thuật toán (algorithm confusion)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế tích hợp với nhà cung cấp OAuth 2.0 hoặc OpenID Connect để xác minh danh tính client ra sao?"
+        knowledge: "Mô hình tích hợp IdP (Keycloak/Auth0/Okta) với API Gateway: dùng JWT stateless validation qua JWKS cho độ trễ thấp nhất khi xác thực Access Token; hoặc dùng OAuth2 Token Introspection (có cache ngắn) khi cần kiểm tra trạng thái thu hồi token tức thì với opaque token, và tích hợp luồng Authorization Code + PKCE ở tầng BFF/client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định những kiểm tra quyền nào có thể thực hiện ở gateway và những kiểm tra quyền nào phải do backend quyết định?"
+        knowledge: "Phân tầng Coarse-Grained vs Fine-Grained Authorization: Gateway thực hiện phân quyền thô dựa trên thông tin có sẵn trong request/token (như route yêu cầu scope admin:write hoặc role manager); Backend bắt buộc thực hiện phân quyền mịn theo dữ liệu và ngữ cảnh nghiệp vụ (RBAC/ABAC/ReBAC như 'user A có phải chủ sở hữu đơn hàng 123 hay thuộc tenant X không')."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ truyền identity và claims đã xác thực đến backend mà không cho client tự giả mạo các header tin cậy như thế nào?"
+        knowledge: "Nguyên tắc chống giả mạo danh tính nội bộ (Identity Propagation): gateway phải chủ động xóa sạch (strip/overwrite) các header ngữ cảnh như X-User-Id, X-Tenant-Id, X-Roles từ request bên ngoài trước khi gắn lại giá trị đã trích xuất từ token xác thực hợp lệ, đồng thời bảo vệ kênh gateway–backend (bằng mTLS hoặc JWT nội bộ ký riêng) để ngăn client gọi thẳng backend giả header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chọn chính sách từ chối mặc định và cấp quyền theo scope hoặc role ở gateway như thế nào?"
+        knowledge: "Áp dụng nguyên tắc Fail-Closed / Default-Deny: mọi route mới khai báo trên gateway mặc định phải yêu cầu xác thực và chỉ cho phép đi qua khi khớp tối thiểu scope/role quy định (các endpoint thực sự công khai như /health hay /login phải được đánh dấu allow-anonymous tường minh), tránh rủi ro quên bật plugin auth làm lộ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ bảo vệ endpoint public khác với endpoint dành cho nội bộ hoặc đối tác theo các chính sách nào?"
+        knowledge: "Phân tách chính sách theo phân vùng người gọi (Traffic Zoning): endpoint public áp dụng WAF, giới hạn kích thước/rate limit chặt theo IP/user và CORS nghiêm ngặt; endpoint đối tác B2B bổ sung mTLS/IP allowlist, API key theo quota gói dịch vụ và audit log chi tiết; endpoint nội bộ tách hẳn sang listener/gateway riêng không phơi ra Internet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế quản lý vòng đời API key bao gồm cấp phát, giới hạn quyền, thu hồi và luân chuyển như thế nào?"
+        knowledge: "Vòng đời API Key an toàn: sinh khóa có độ ngẫu nhiên cao, chỉ lưu giá trị băm (hash) trên hệ thống lưu trữ của gateway, gắn phạm vi quyền (route/method scope) và hạn sử dụng rõ ràng cho từng key, hỗ trợ cơ chế hai key hoạt động song song (grace period) khi luân chuyển (rotation) để đối tác không bị gián đoạn, và cho phép thu hồi tức thì qua cache invalidation khi bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật Gateway-Backend, WAF, TLS và Secret"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định rủi ro của việc để gateway gửi token gốc của người dùng sang mọi backend như thế nào?"
+        knowledge: "Rủi ro lan truyền đặc quyền (Confused Deputy / Token Forwarding Blast Radius): gửi nguyên JWT/Access Token rộng quyền của người dùng xuống mọi microservice làm tăng nguy cơ lộ token nếu một service phụ bị xâm nhập, hoặc cho phép service đó dùng lại token mạo danh người dùng gọi sang service nhạy cảm khác. Giải pháp là áp dụng Token Exchange (OAuth 2.0 RFC 8693) hạ phạm vi audience/scope hoặc chuyển sang token nội bộ ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ triển khai xác thực giữa gateway và backend để ngăn truy cập trực tiếp bỏ qua gateway ra sao?"
+        knowledge: "Cơ chế ngăn Gateway Bypass (Defense in Depth): kết hợp cô lập mạng (backend chỉ lắng nghe trên private network không có IP công cộng và NetworkPolicy/Firewall chỉ cho phép nguồn từ subnet/service-account của gateway) cùng xác thực tầng ứng dụng (mTLS giữa gateway và backend hoặc service mesh SPIFFE ID, hoặc chữ ký token nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát quyền truy cập trong trường hợp backend được gọi cả qua gateway lẫn từ dịch vụ nội bộ như thế nào?"
+        knowledge: "Mô hình xác thực kép cho lưu lượng North–South và East–West: tách biệt ngữ cảnh người dùng cuối (end-user claims/token) với ngữ cảnh danh tính dịch vụ gọi (service identity qua mTLS/service token), không dùng một secret dùng chung cho tất cả và áp dụng chính sách phân quyền trên backend kiểm tra cả dịch vụ được phép gọi lẫn quyền của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cấu hình giới hạn kích thước request, header và body để giảm nguy cơ quá tải hoặc tấn công như thế nào?"
+        knowledge: "Các ngưỡng bảo vệ tài nguyên biên (Resource Boundary Limits): cấu hình trần tối đa cho độ dài URL, kích thước từng header và tổng số header (tránh lỗi tràn bộ đệm/Slowloris), kích thước request body tối đa theo đặc thù từng route (ví dụ API JSON nhỏ giới hạn vài trăm KB, chỉ route upload file mới mở lớn hơn) và timeout đọc header/body sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vai trò của WAF và các biện pháp lọc request tại gateway trong bảo vệ hệ thống như thế nào?"
+        knowledge: "Vai trò lớp phòng thủ ứng dụng (WAF / Request Validation) tại biên: chặn các mẫu tấn công phổ biến (SQLi, XSS, LFI, bot tự động, CVE đã biết) và thực thi kiểm tra lược đồ OpenAPI (schema validation cho method, content-type, trường bắt buộc) trước khi request chạm tới backend. Tuy nhiên WAF chỉ là lớp lọc bổ trợ, không thay thế được parameterized queries và kiểm tra logic ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế cách phát hiện và xử lý header không hợp lệ, request smuggling hoặc đường dẫn bất thường ra sao?"
+        knowledge: "Phòng chống HTTP Request Smuggling và Path Confusion: bắt buộc dùng bộ phân tích HTTP nghiêm ngặt (từ chối request chứa đồng thời cả Content-Length và Transfer-Encoding, từ chối nhiều Content-Length khác nhau hoặc ký tự điều khiển CRLF trong header), chuẩn hóa đường dẫn (reject '/../', null byte, mã hóa kép bất thường) đồng nhất giữa gateway và backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ triển khai chính sách TLS certificate và xoay vòng chứng chỉ ở gateway để tránh hết hạn như thế nào?"
+        knowledge: "Tự động hóa vòng đời chứng chỉ TLS: dùng ACME/cert-manager hoặc Vault PKI tự động cấp phát và gia hạn chứng chỉ trước khi hết hạn (ví dụ gia hạn ở 2/3 vòng đời), nạp chứng chỉ mới vào gateway qua hot-reload không rớt kết nối, ép buộc phiên bản TLS 1.2/1.3 cùng cipher suite an toàn (tắt TLS 1.0/1.1) và đặt cảnh báo sớm theo ngày hết hạn còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quản lý bí mật xác thực và cấu hình nhạy cảm của gateway qua nhiều môi trường như thế nào?"
+        knowledge: "Quản trị Secret theo nguyên tắc Zero Secrets in Git: không lưu client secret, khóa ký JWT, khóa mTLS hay Redis password dạng plain text trong file cấu hình declarative của gateway; dùng Secret Manager (Vault, Cloud KMS/Secrets Manager, Sealed Secrets/External Secrets) để tiêm động lúc runtime và phân tách khóa hoàn toàn giữa dev/staging/production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định dấu hiệu nào để phân biệt truy cập không được xác thực với truy cập không đủ quyền khi trả HTTP 401 hoặc 403?"
+        knowledge: "Chuẩn ngữ nghĩa HTTP Authentication vs Authorization: trả 401 Unauthorized khi thiếu thông tin xác thực, token hết hạn, sai chữ ký hoặc API key không hợp lệ (client có thể khắc phục bằng cách đăng nhập/làm mới token); trả 403 Forbidden khi danh tính đã được xác thực hợp lệ nhưng không có role/scope hoặc bị từ chối bởi IP allowlist/chính sách tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Rate Limiting, Throttling và Quản lý Quota"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác nhau giữa rate limiting, throttling và quota trong quản lý lưu lượng API như thế nào?"
+        knowledge: "Phân biệt ba cơ chế điều tiết lưu lượng: Rate Limiting đặt ngưỡng cứng số yêu cầu trên một đơn vị thời gian ngắn (giây/phút) và từ chối ngay phần vượt (429); Throttling điều chỉnh làm chậm hoặc xếp hàng làm phẳng lưu lượng trước khi từ chối; Quota giới hạn tổng khối lượng gọi trong chu kỳ dài (ngày/tháng) gắn liền với gói cước hoặc hợp đồng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn đơn vị giới hạn theo IP, API key, tài khoản hoặc tenant dựa trên rủi ro và mô hình kinh doanh ra sao?"
+        knowledge: "Chọn khóa đếm (rate-limit key) phù hợp ngữ cảnh: dùng địa chỉ IP (kèm ranh giới tin cậy XFF) cho endpoint chưa xác thực như login/đăng ký (lưu ý rủi ro NAT chung IP ở mạng di động/doanh nghiệp); dùng user_id cho người dùng đã đăng nhập; dùng api_key hoặc tenant_id để thực thi gói dịch vụ B2B và ngăn một khách hàng chiếm dụng tài nguyên chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng chính sách rate limit riêng cho endpoint đọc dữ liệu và endpoint ghi tốn tài nguyên như thế nào?"
+        knowledge: "Phân tầng giới hạn theo chi phí tài nguyên (Cost-based / Per-Route Rate Limiting): các endpoint GET nhẹ có thể cache cho phép ngưỡng cao hơn; các endpoint ghi nặng, tạo báo cáo, gửi OTP/email hoặc tìm kiếm phức tạp phải có giới hạn riêng chặt chẽ hơn nhiều (hoặc dùng trọng số request weight khác nhau trừ vào cùng một bucket) để không bị cạn tài nguyên backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh fixed window, sliding window và token bucket về độ chính xác, chi phí và hành vi khi lưu lượng tăng đột biến như thế nào?"
+        knowledge: "So sánh thuật toán giới hạn tốc độ: Fixed Window đơn giản tốn ít bộ nhớ nhưng gặp lỗi gấp đôi tải ở ranh giới chuyển phút; Sliding Window Log/Counter giải quyết lỗi ranh giới cho độ chính xác cao nhưng tốn bộ nhớ/tính toán hơn; Token Bucket (và Leaky Bucket) giữ trạng thái gọn (tokens + last_refill) cho phép burst ngắn có kiểm soát trong khi vẫn giới hạn tốc độ nạp trung bình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế chính sách token bucket để vừa cho phép burst ngắn vừa duy trì tốc độ truy cập trung bình ra sao?"
+        knowledge: "Hai tham số cốt lõi của Token Bucket: tốc độ nạp (refill rate — quyết định thông lượng trung bình bền vững dài hạn) và sức chứa xô (bucket capacity / burst size — quyết định số lượng yêu cầu tối đa được phép bùng phát tức thời khi mở ứng dụng hoặc tải trang nhiều API song song). Chọn burst vừa đủ mượt cho UX nhưng không vượt quá khả năng chịu đựng đột biến của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tránh hiện tượng nhiều request cùng vượt giới hạn tại ranh giới cửa sổ thời gian như thế nào?"
+        knowledge: "Khắc phục nhược điểm Boundary Burst của Fixed Window (ví dụ 100 req lúc 00:59 và 100 req lúc 01:01 tạo ra 200 req trong 2 giây): chuyển sang dùng Sliding Window Counter (tính trung bình có trọng số giữa cửa sổ trước và cửa sổ hiện tại) hoặc Token Bucket, giúp phân bổ giới hạn mượt mà theo thời gian liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ duy trì bộ đếm rate limit nhất quán khi gateway chạy nhiều instance như thế nào?"
+        knowledge: "Đồng bộ trạng thái đếm qua kho lưu trữ tập trung tốc độ cao (thường dùng Redis với Lua script nguyên tử để tránh race condition đọc-cộng-ghi). Với lưu lượng cực lớn muốn giảm số lần gọi Redis, có thể kết hợp đồng bộ bất đồng bộ theo chu kỳ ngắn hoặc cấp phát lô token cục bộ (local quota lease) cho từng instance gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích đánh đổi giữa rate limit cục bộ và rate limit phân tán khi bộ lưu trạng thái gặp sự cố ra sao?"
+        knowledge: "So sánh Local In-Memory (độ trễ gần 0, không phụ thuộc mạng ngoài, nhưng độ chính xác bị chia N theo số instance đang autoscale) với Distributed Redis (chính xác toàn cụm nhưng thêm 1 hop mạng và thành điểm phụ thuộc). Khi Redis gặp sự cố, cần dự phòng chế độ fallback sang local in-memory rate limit với ngưỡng ước lượng chia theo số instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ trả mã HTTP 429 và thông tin Retry-After cho client bị giới hạn lưu lượng như thế nào?"
+        knowledge: "Phản hồi HTTP chuẩn mực khi vượt ngưỡng: trả mã 429 Too Many Requests kèm header Retry-After (số giây hoặc mốc thời gian chờ trước khi thử lại) và bộ header thông tin giới hạn (X-RateLimit-Limit / RateLimit-Policy, Remaining, Reset theo chuẩn IETF draft). Giúp client biết thời điểm retry kèm jitter thay vì lặp tức thì gây bão tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế chính sách quota theo ngày hoặc tháng mà vẫn xử lý đúng trường hợp reset và thay đổi gói dịch vụ ra sao?"
+        knowledge: "Cơ chế quản lý Quota dài hạn: gắn bộ đếm theo chu kỳ thanh toán/múi giờ quy định (ví dụ khóa bucket theo tenant_id:YYYY-MM hoặc chu kỳ billing của khách hàng), tách biệt dữ liệu gói cước (tier limit) đọc linh hoạt khỏi bộ đếm sử dụng để khi nâng cấp gói có hiệu lực ngay lập tức mà không cần xóa mất lịch sử tiêu thụ, kèm thông báo sớm khi chạm ngưỡng 80%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt chính sách bảo vệ tài nguyên backend và chính sách bảo đảm công bằng giữa các tenant như thế nào?"
+        knowledge: "Hai tầng bảo vệ khác mục tiêu: Global/Upstream Protection đặt trần tổng năng lực chịu tải của backend (ngăn sập hệ thống khi tổng mọi client vượt ngưỡng); còn Per-Tenant Fairness / Quota giới hạn phần tài nguyên tối đa mỗi khách hàng được tiêu thụ để đảm bảo 'noisy neighbor' không chiếm hết năng lực phục vụ của các tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giảm nguy cơ một client độc chiếm kết nối hoặc tài nguyên xử lý của gateway bằng những giới hạn nào?"
+        knowledge: "Các cơ chế giới hạn tài nguyên kết nối tại gateway: giới hạn số kết nối TCP/HTTP2 đồng thời tối đa từ mỗi IP nguồn (connection limit), đặt timeout đọc header/body sớm chống tấn công giữ kết nối chậm (Slowloris), giới hạn số stream đồng thời trên một kết nối HTTP/2 (max_concurrent_streams) và đóng các kết nối idle quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kết hợp giới hạn concurrency và rate limit để bảo vệ backend có thời gian xử lý dài ra sao?"
+        knowledge: "Lý do rate limit (RPS) đơn thuần không đủ khi backend xử lý chậm: nếu một API mất 5 giây để xử lý, chỉ 20 RPS cũng đã tạo ra 100 request đang chạy song song gây cạn thread pool/DB connection của backend. Kết hợp Concurrency Limiting (giới hạn số request in-flight tối đa) hoặc bulkhead trên gateway giúp chặn ngay khi backend bắt đầu bão hòa thời gian xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm thử chính sách rate limiting với các kịch bản burst, nhiều client và nhiều instance gateway như thế nào?"
+        knowledge: "Chiến lược kiểm thử tải rate limit: chạy kịch bản mô phỏng đồng thời nhiều client key (kiểm chứng độc lập giữa các tenant), kịch bản đột biến burst ngắn rồi duy trì đều (xác minh bucket capacity và refill rate), gửi lưu lượng phân tán qua nhiều instance gateway cùng lúc (kiểm chứng đồng bộ Redis), và kiểm tra độ chính xác của mã 429 cùng header Retry-After."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ quyết định cách xử lý khi hệ thống lưu trạng thái rate limiting không khả dụng mà vẫn cân bằng an toàn và tính sẵn sàng ra sao?"
+        knowledge: "Chính sách Fail-Open vs Fail-Closed khi Redis rate-limit chết: với các API kinh doanh cốt lõi, chọn fail-closed sẽ đánh sập toàn bộ hệ thống chỉ vì lỗi kho phụ trợ, nên thường ưu tiên fail-open có giới hạn (degrade sang bộ đếm local in-memory trên từng gateway kết hợp circuit breaker tới Redis); chỉ cân nhắc fail-closed cho các endpoint cực kỳ nhạy cảm về chi phí/bảo mật (OTP, thanh toán, gửi SMS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Cân bằng tải (Load Balancing), Health Check và Kết nối Upstream"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn thuật toán round robin, least connections hoặc weighted load balancing cho nhóm backend dựa trên tải thực tế như thế nào?"
+        knowledge: "Lựa chọn thuật toán phân tải theo đặc tính xử lý upstream: Round Robin phù hợp khi các backend đồng nhất cấu hình và thời gian xử lý request đồng đều; Least Connections (hoặc P2C - Power of Two Choices) hiệu quả vượt trội khi thời gian xử lý giữa các request chênh lệch lớn tránh dồn ứ vào node chậm; Weighted dùng khi các instance có cấu hình phần cứng khác nhau hoặc đang chia tải canary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cấu hình health check để tránh gửi request đến backend không còn phục vụ được như thế nào?"
+        knowledge: "Phối hợp hai cơ chế kiểm tra sức khỏe: Active Health Check (gateway chủ động thăm dò định kỳ /healthz theo chu kỳ interval, timeout và ngưỡng successes/failures liên tiếp) và Passive Health Check / Outlier Detection (tự động loại tạm một backend khi nó liên tiếp trả lỗi 502/503/504 hoặc lỗi kết nối TCP từ traffic thật) để phản ứng nhanh trong vài giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt liveness và readiness khi quyết định backend nào đủ điều kiện nhận lưu lượng ra sao?"
+        knowledge: "Ngữ nghĩa khác biệt giữa Liveness (tiến trình còn sống chưa bị deadlock — dùng để orchestrator quyết định restart container) và Readiness (dịch vụ đã khởi động xong cache/kết nối DB và chưa quá tải — dùng để gateway/load balancer quyết định có đưa vào pool nhận traffic hay không). Gateway chỉ được phép định tuyến dựa trên Readiness của backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ điều chỉnh timeout và ngưỡng health check để tránh loại bỏ backend chỉ vì chậm tạm thời như thế nào?"
+        knowledge: "Tinh chỉnh tham số chống báo giả (Flapping Prevention): không đánh dấu unhealthy chỉ sau một lần lỗi mạng hoặc GC pause ngắn; sử dụng bộ đếm ngưỡng liên tiếp (ví dụ unhealthy_threshold = 3 lần thất bại liên tiếp, timeout probe dài hơn dao động bình thường nhưng ngắn hơn chu kỳ interval) và hạn chế kiểm tra sâu quá nặng (như quét DB phức tạp) trong endpoint health check."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế load balancing theo khả năng xử lý khác nhau của các backend như thế nào?"
+        knowledge: "Phân phối tải bất đối xứng và thích ứng: gán trọng số tĩnh (static weights) tương ứng tỷ lệ vCPU/RAM của từng nhóm máy chủ, kết hợp thuật toán nhận biết độ trễ hoặc số kết nối đang xử lý (least connections / latency-based / slow-start ramp-up khi instance mới khởi động cache còn lạnh) để các node yếu hoặc mới bật không bị ngập tải ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý tình huống một backend liên tục trở lại và rời khỏi nhóm endpoint khỏe mạnh ra sao?"
+        knowledge: "Ngăn ngừa hiệu ứng dao động Flapping (vào-ra pool liên tục làm sập cache và gây lỗi chập chờn): tăng ngưỡng healthy_threshold (yêu cầu nhiều lần probe thành công liên tiếp mới cho nhận tải lại), áp dụng cơ chế slow-start (tăng dần tỷ trọng tải từ 10% lên 100%) hoặc thời gian cô lập tăng dần (exponential ejection time) ở outlier detection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích ảnh hưởng của session affinity đến phân phối tải, khả năng mở rộng và phục hồi lỗi như thế nào?"
+        knowledge: "Đánh đổi của Sticky Session (Session Affinity qua cookie/consistent hashing): giúp giữ trạng thái bộ nhớ cục bộ trên một backend instance nhưng gây lệch tải (hot spot) khi một nhóm client hoạt động mạnh, mất khả năng chia tải mượt khi autoscale thêm node mới và làm đứt phiên toàn bộ client trên node đó nếu node bị lỗi/restart. Ưu tiên thiết kế backend stateless (lưu session vào Redis/JWT) và chỉ dùng consistent hashing cho cache locality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chọn cách xử lý kết nối dài, WebSocket hoặc HTTP streaming khi gateway cần định tuyến và cân bằng tải ra sao?"
+        knowledge: "Đặc thù của kết nối dài (WebSocket Upgrade 101, SSE, gRPC streaming): gateway chỉ cân bằng tải tại thời điểm thiết lập kết nối ban đầu (nên dùng Least Connections thay cho Round Robin để tránh lệch tải kéo dài), phải nâng idle_timeout / read_timeout phù hợp (hoặc dùng ping/heartbeat giữ kết nối), và cấu hình graceful draining để không cắt ngang toàn bộ kết nối đang mở khi reload/deploy gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra tác động của connection pooling và keep-alive giữa gateway với backend lên độ trễ như thế nào?"
+        knowledge: "Lợi ích và bẫy của Upstream Keep-Alive Pool: tái sử dụng kết nối TCP/TLS sẵn có loại bỏ chi phí bắt tay 3 bước và TLS handshake (giảm đáng kể p95/p99 latency và số cổng ephemeral port ở trạng thái TIME_WAIT). Cần chú ý đồng bộ idle_timeout của gateway ngắn hơn nhẹ so với keepalive_timeout của backend để tránh race condition gateway dùng lại đúng kết nối mà backend vừa đóng (gây lỗi 502)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ điều chỉnh giới hạn kết nối đồng thời đến từng backend để tránh quá tải như thế nào?"
+        knowledge: "Cơ chế Bulkhead / Max Connections per Upstream: đặt giới hạn số kết nối hoạt động tối đa (max_connections) và hàng đợi chờ tối đa (max_pending_requests) từ mỗi gateway tới từng backend cluster dựa trên công suất thread pool/DB pool của backend, ngăn một đợt chậm cục bộ ở một service làm cạn kết nối và kéo sập toàn bộ gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế gateway có nhiều instance và tránh điểm lỗi đơn trong chính gateway như thế nào?"
+        knowledge: "Kiến trúc High Availability cho chính lớp Gateway: triển khai tối thiểu 2–3+ instance gateway rải đều trên nhiều Availability Zone (stateless data plane), đặt phía sau Network/Cloud Load Balancer L4 hoặc Anycast DNS để phân tải và tự động loại node gateway lỗi, cấu hình autoscaling theo CPU/RPS/connections và tách biệt Control Plane để data plane vẫn chạy bình thường ngay cả khi control plane tạm mất kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá ảnh hưởng của service discovery cập nhật chậm đến định tuyến khi backend được triển khai liên tục ra sao?"
+        knowledge: "Khoảng hở đồng bộ trong Rolling Deployment (Stale Endpoints): khi Kubernetes/Consul tắt một pod backend nhưng thông tin xóa endpoint chưa kịp truyền qua DNS TTL hoặc control plane tới gateway, gateway vẫn gửi request vào IP đã chết gây lỗi 502. Khắc phục bằng việc kết hợp readiness probe fail trước khi tắt (preStop sleep + graceful shutdown ở backend), tắt DNS caching dài và bật passive outlier detection/retry idempotent ở gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Timeout, Retry, Circuit Breaker và Khả năng phục hồi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác nhau giữa timeout kết nối, timeout chờ phản hồi và timeout tổng request như thế nào?"
+        knowledge: "Phân biệt ba mốc timeout trên đường gọi upstream: Connect Timeout giới hạn thời gian bắt tay TCP/TLS (rất ngắn, vài trăm ms – 2s để phát hiện nhanh node chết); Read/Idle Timeout giới hạn khoảng lặng giữa hai gói dữ liệu nhận từ backend; Request/Try Timeout giới hạn tổng thời gian hoàn thành một lần gọi (bao gồm cả xử lý và truyền tải, hoặc tổng qua nhiều lần retry)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng timeout budget xuyên qua gateway và backend để tránh yêu cầu kéo dài vượt SLA ra sao?"
+        knowledge: "Nguyên lý phân tầng Timeout Budget (Cascading Deadline Propagation): tổng timeout ở gateway phải lớn hơn hoặc bằng tổng thời gian dự kiến của một lần thử + độ trễ retry, nhưng ngắn hơn timeout phía client để tránh lãng phí tài nguyên xử lý khi client đã bỏ cuộc; đồng thời truyền deadline còn lại (ví dụ header X-Request-Deadline hoặc gRPC-Timeout) xuống chuỗi microservice phía sau để dừng xử lý khi ngân sách thời gian đã hết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định trường hợp nào nên retry request khi gặp lỗi mạng hoặc HTTP 5xx mà không tạo tác dụng phụ ngoài ý muốn?"
+        knowledge: "Điều kiện tiên quyết để retry an toàn: chỉ retry khi lỗi mang tính tạm thời (connect failure, reset trước khi gửi request, hoặc HTTP 502/503/504) và thao tác chắc chắn an toàn để lặp lại (idempotent). Tuyệt đối không retry lỗi 4xx (trừ một số trường hợp đặc thù như 408/429 có xử lý riêng) hay lỗi 500 từ nghiệp vụ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế retry policy dựa trên HTTP method, tính idempotent và giới hạn số lần thử như thế nào?"
+        knowledge: "Cấu hình Retry Policy có kỷ luật: mặc định chỉ bật retry cho phương thức an toàn và idempotent theo chuẩn HTTP (GET, HEAD, PUT, DELETE); chỉ bật retry cho POST nếu route đó có cơ chế idempotency_key rõ ràng ở backend (hoặc lỗi xảy ra trước khi kết nối được thiết lập — retry_on: connect-failure); giới hạn số lần thử nhỏ (1–2 lần) trong tổng ngân sách timeout cố định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phối hợp retry với backoff và jitter để tránh tạo thêm tải lên backend đang gặp sự cố ra sao?"
+        knowledge: "Cơ chế Exponential Backoff + Full Jitter: mỗi lần retry tăng thời gian chờ theo cấp số nhân kèm yếu tố ngẫu nhiên (jitter) để rải đều thời điểm gọi lại thay vì để hàng nghìn yêu cầu dồn vào cùng một mili-giây đánh sập thêm backend đang hồi phục. Lưu ý trên API gateway đồng bộ hướng người dùng, thời gian backoff phải rất ngắn (vài chục đến vài trăm ms) để giữ p99 nằm trong SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt lỗi trả từ backend, lỗi kết nối đến backend và lỗi phát sinh tại gateway trong phản hồi cho client ra sao?"
+        knowledge: "Ngữ nghĩa mã lỗi 5xx ở tầng proxy/gateway: trả 500 hoặc giữ nguyên mã lỗi ứng dụng khi lỗi xuất phát từ logic bên trong backend; trả 502 Bad Gateway khi gateway nhận phản hồi hỏng/không hợp lệ hoặc đứt kết nối từ upstream; trả 503 Service Unavailable khi không có backend khỏe mạnh, circuit breaker mở hoặc gateway chủ động load shedding; trả 504 Gateway Timeout khi upstream không phản hồi kịp ngưỡng timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn cách sử dụng circuit breaker nhằm ngăn lỗi lan rộng từ một backend không ổn định như thế nào?"
+        knowledge: "Vai trò ngắt mạch (Circuit Breaker / Fail-Fast): khi một dịch vụ upstream bị chậm hoặc lỗi liên tục, việc giữ hàng nghìn request chờ đến hết timeout sẽ làm cạn toàn bộ thread/connection pool của gateway và kéo chết các route khỏe mạnh khác. Circuit breaker ngắt sớm ngay tại gateway để giải phóng tài nguyên và cho backend thời gian hồi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích trạng thái open, half-open và closed của circuit breaker qua một tình huống lỗi thực tế như thế nào?"
+        knowledge: "Máy trạng thái ba bước của Circuit Breaker: ở trạng thái Closed (bình thường), gateway cho mọi request đi qua và đếm tỷ lệ lỗi/timeout trong cửa sổ trượt; khi vượt ngưỡng, chuyển sang Open (trả lỗi 503 hoặc fallback ngay lập tức trong khoảng thời gian chờ mà không gọi upstream); hết thời gian chờ, chuyển sang Half-Open cho phép một vài request thăm dò đi qua — nếu thành công liên tiếp thì đóng mạch lại (Closed), nếu lỗi thì quay lại Open."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế fallback response mà vẫn tránh che giấu lỗi nghiệp vụ hoặc trả dữ liệu sai như thế nào?"
+        knowledge: "Nguyên tắc thiết kế Fallback an toàn (Graceful Degradation): chỉ áp dụng fallback trả dữ liệu cache cũ hoặc phản hồi suy giảm chức năng cho dữ liệu đọc không nhạy cảm tính tức thời (ví dụ gợi ý sản phẩm, banner), kèm cờ đánh dấu trạng thái suy giảm và vẫn ghi nhận metric lỗi gốc; tuyệt đối không trả '200 OK giả' cho các luồng ghi/tài chính/xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giới hạn hàng đợi và áp dụng load shedding khi tổng số request vượt năng lực phục vụ ra sao?"
+        knowledge: "Cơ chế kiểm soát quá tải (Queue Bounding & Load Shedding): không dùng hàng đợi vô hạn (gây tràn RAM và khiến mọi request đều hết timeout sau khi chờ vô ích); giới hạn độ dài hàng đợi nhỏ và từ chối nhanh (503 kèm Retry-After) các request vượt ngưỡng, có thể ưu tiên giữ lại các luồng quan trọng (priority shedding như thanh toán giữ lại, gợi ý/thống kê cắt trước)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phát hiện retry storm và đưa ra cơ chế giảm số lần gọi lại khi nhiều client cùng retry như thế nào?"
+        knowledge: "Hiện tượng khuếch đại retry (Retry Amplification): nếu chuỗi gọi gồm Client -> Gateway -> Service A -> Service B và mỗi tầng đều retry 3 lần thì 1 lỗi ở B tạo ra 3x3x3 = 27 request. Phát hiện qua tỷ lệ số request gọi upstream tăng vọt so với request vào gateway; khắc phục bằng retry budget (chỉ cho phép retry tối đa 10–20% tổng lưu lượng), chỉ retry ở một tầng nhất định và dừng retry khi nhận tín hiệu quá tải (circuit open / header no-retry)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ định nghĩa hành vi của gateway khi backend chậm, không phản hồi hoặc trả lỗi từng phần như thế nào?"
+        knowledge: "Phản ứng nhất quán theo từng chế độ lỗi upstream: khi backend không phản hồi kết nối thì thử chuyển sang instance khác trong pool (nếu idempotent); khi backend chậm vượt timeout thì hủy yêu cầu phía upstream và trả 504; khi chỉ một vài instance lỗi từng phần thì dùng outlier detection cô lập instance lỗi đó mà vẫn giữ các instance khỏe mạnh phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lựa chọn cách xử lý khi một request đã gửi đến backend nhưng gateway bị timeout trước khi nhận kết quả ra sao?"
+        knowledge: "Xử lý trạng thái bất định sau Read Timeout (Post-Send Timeout): lúc này backend có thể đã nhận và thực thi xong giao dịch (đặc biệt với POST/thanh toán), nên gateway tuyệt đối không được tự động retry mù quáng sang node khác. Gateway cần trả 504 rõ ràng, truyền thông tin request_id để client kiểm tra trạng thái hoặc dùng idempotency_key khi client gọi lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế chiến lược bảo vệ luồng ghi quan trọng khi gateway bị restart hoặc client mất kết nối như thế nào?"
+        knowledge: "Đảm bảo tính bền vững khi hạ tầng biến động: phía gateway thực hiện graceful shutdown (ngừng nhận kết nối mới trên LB, giữ các kết nối đang xử lý chạy hết trong khoảng draining timeout trước khi tắt process); phía ứng dụng dùng mẫu idempotency_key hoặc outbox để dù client rớt mạng giữa chừng vẫn không tạo giao dịch trùng khi thử lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ tổ chức cấu hình canary routing để chỉ một phần lưu lượng được chuyển sang backend phiên bản mới như thế nào?"
+        knowledge: "Kỹ thuật Weighted & Header-based Canary Routing: khai báo hai nhóm upstream (stable và canary) trên cùng route; giai đoạn đầu định tuyến theo header/cookie nội bộ để đội ngũ kiểm thử trên production trước, sau đó chuyển sang chia tải theo trọng số (ví dụ 95% stable / 5% canary) có giám sát tỷ lệ lỗi 5xx và độ trễ trước khi nâng dần lên 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt canary deployment và blue-green deployment khi thực hiện thay đổi route qua gateway ra sao?"
+        knowledge: "So sánh trên lớp định tuyến gateway: Canary chuyển dần tỷ trọng lưu lượng (1% -> 10% -> 50% -> 100%) sang phiên bản mới để giảm bán kính ảnh hưởng và quan sát thực tế; Blue-Green duy trì hai môi trường song song và thực hiện cắt chuyển toàn bộ 100% route (hoặc đổi selector) tức thì từ Blue sang Green sau khi Green đã qua kiểm thử, cho phép quay lui tức thì bằng một bước đảo route."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế rollback nhanh các thay đổi chính sách gateway sau khi tỷ lệ lỗi tăng như thế nào?"
+        knowledge: "Cơ chế Instant Policy Rollback: lưu toàn bộ cấu hình gateway dạng declarative theo phiên bản trong Git, duy trì pipeline CI/CD quay lui về bản cấu hình ổn định liền trước trong vài chục giây (hoặc bật/tắt plugin qua feature flag cấu hình), ưu tiên hoàn nguyên cấu hình ngay lập tức để khôi phục dịch vụ trước khi phân tích nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quan sát (Observability), Độ trễ và Kiểm thử tải"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng correlation ID và distributed tracing để theo dấu một request xuyên qua gateway và nhiều backend ra sao?"
+        knowledge: "Chuẩn hóa truyền vết ngữ cảnh (Context Propagation): gateway kiểm tra nếu request từ ngoài thiếu traceparent (W3C Trace Context) hoặc X-Request-ID thì tự sinh mới (hoặc không tin trace ID giả mạo từ bên ngoài tùy chính sách), gắn vào span gốc của OpenTelemetry, truyền xuống toàn bộ downstream và đưa vào access log lẫn error response để liên kết trọn vẹn đường đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ theo dõi latency của gateway và backend riêng biệt để xác định nơi phát sinh độ trễ như thế nào?"
+        knowledge: "Tách biệt ba thành phần độ trễ trong log/metrics của gateway: tổng thời gian phục vụ request (total_request_time), thời gian chờ và xử lý tại backend (upstream_response_time), và độ trễ nội tại của chính gateway (gateway_overhead = total - upstream, bao gồm TLS, parse, auth, rate-limit, transform). Nhờ đó biết ngay chậm do gateway quá tải/plugin nặng hay do backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn các metric request rate, error rate, latency percentile và saturation để đánh giá gateway ra sao?"
+        knowledge: "Bộ bốn tín hiệu vàng (Golden Signals) cho gateway: Traffic/Rate (RPS, băng thông vào/ra), Errors (tỷ lệ 4xx/5xx tách biệt lỗi gateway vs upstream), Latency theo phân vị histogram (p50, p95, p99) và Saturation (CPU, RAM buffer, số kết nối mở so với giới hạn fd/worker, kích thước hàng đợi chờ upstream)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng dashboard phân tách mã HTTP 4xx, 5xx và lỗi kết nối theo route hoặc upstream như thế nào?"
+        knowledge: "Thiết kế dashboard chẩn đoán nhanh theo chiều dữ liệu: tách rõ nhóm 4xx (401/403 lỗi xác thực, 404 sai route, 429 rate-limit) và 5xx (502 lỗi kết nối/phản hồi upstream, 503 circuit breaker/no healthy host, 504 upstream timeout, 500 từ backend), gom nhóm theo route_id/upstream_service để khoanh vùng đúng API gặp sự cố trong vài giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá vì sao độ trễ trung bình thấp nhưng p95 hoặc p99 của gateway tăng cao như thế nào?"
+        knowledge: "Phân tích đuôi trễ (Long-Tail Latency Analysis): trung bình thấp chứng tỏ đường đi thông thường nhanh, nhưng p95/p99 cao chỉ ra một phần nhỏ request gặp nút thắt không đều như TLS handshake mới (chưa reuse session), gọi JWKS/OAuth introspection bị hụt cache, retry nhiều lần khi một backend instance sắp chết, GC pause (trên gateway chạy JVM) hoặc nghẽn Redis rate-limit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giới hạn số lượng nhãn metric để tránh cardinality quá cao khi theo dõi từng route và client như thế nào?"
+        knowledge: "Kỹ thuật chống bùng nổ cardinality trên Prometheus/TSDB của gateway: chỉ gắn nhãn theo mẫu route đã chuẩn hóa (route template như /orders/{id} thay vì raw URL chứa hàng triệu ID cụ thể), không đưa user_id, IP nguồn hoặc random query params vào label metric (đẩy thông tin chi tiết vào access log/trace thay vì time-series metric)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế access log đủ thông tin gỡ lỗi nhưng không làm lộ token, dữ liệu cá nhân hoặc nội dung nhạy cảm ra sao?"
+        knowledge: "Thiết kế Structured Access Log an toàn: dùng JSON log chứa timestamp, request_id/trace_id, client IP (đã chuẩn hóa), method, route template, status, gateway_ms, upstream_ms, upstream_addr và error_flag; chủ động lọc/mask Authorization, Cookie, token trong URL và tránh ghi raw body ở môi trường production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết lập sampling cho distributed tracing để vừa kiểm soát chi phí vừa giữ được dấu vết của request lỗi như thế nào?"
+        knowledge: "Chiến lược kết hợp Head-based và Tail-based Sampling: dùng tỷ lệ lấy mẫu đầu (head sampling) thấp (ví dụ 1–5%) cho lưu lượng bình thường để kiểm soát băng thông và chi phí lưu trữ ở RPS cao, kết hợp Tail-based Sampling ở collector (hoặc force-sample theo header debug) để giữ lại 100% trace của các request gặp lỗi 5xx hoặc có độ trễ vượt ngưỡng p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt các chỉ số lỗi do gateway trả và lỗi thực sự xảy ra tại backend để tránh cảnh báo sai như thế nào?"
+        knowledge: "Gắn nhãn nguồn gốc phản hồi (response_flags / error_source: gateway vs upstream) trong metric và access log của gateway: phân biệt 503/504/429 do gateway tự sinh ra (upstream_status trống) với lỗi 4xx/5xx do backend trả về (có upstream_status), nhờ đó đội vận hành gateway không bị đánh thức oan khi lỗi nằm trong logic ứng dụng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định ngưỡng cảnh báo cho tỷ lệ HTTP 5xx, timeout và latency dựa trên SLO của API ra sao?"
+        knowledge: "Thiết lập cảnh báo theo mô hình SLO & Burn Rate: căn cứ vào Error Budget hàng tháng (ví dụ 99.9% thành công cho phép tối đa 0.1% lỗi 5xx/timeout), thiết lập cảnh báo đa cửa sổ (multi-window burn rate alert) để báo khẩn khi tốc độ tiêu hao ngân sách lỗi tăng vọt, đồng thời tách ngưỡng p99 latency riêng cho nhóm API nhanh (lookup) và API nặng (export/upload)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế thử nghiệm tải để xác định điểm nghẽn CPU, kết nối, TLS hoặc network I/O trên gateway như thế nào?"
+        knowledge: "Quy trình Load Testing chuyên sâu cho gateway: tách bài test không bật plugin so với bật đủ TLS 1.3 + JWT + Redis rate limit + logging để đo đúng chi phí thực tế từng lớp; kiểm thử cả kịch bản keep-alive tái sử dụng kết nối lẫn kịch bản nhiều kết nối mới (đo tải CPU TLS handshake), kích thước payload khác nhau và theo dõi mức tăng RSS memory, CPU per worker và socket queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ dự đoán nhu cầu mở rộng số instance gateway theo lưu lượng đỉnh và giới hạn tài nguyên như thế nào?"
+        knowledge: "Capacity Planning cho tầng Gateway: xác định trần năng lực an toàn của một instance gateway từ benchmark thực tế (RPS, concurrent TLS connections, băng thông mạng và mức dùng CPU tối đa ~60–70% giữ dư cho đột biến và mất 1 AZ), nhân với hệ số tăng trưởng đỉnh tải (flash sale/cao điểm) và cấu hình Horizontal Pod Autoscaler dựa trên CPU/RPS/active connections."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Quản trị Cấu hình, Phân quyền và Vòng đời Gateway"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý cấu hình route, authentication và rate limit dưới dạng phiên bản để có thể review và rollback như thế nào?"
+        knowledge: "Áp dụng GitOps / Declarative Configuration cho gateway: khai báo toàn bộ route, upstream, auth plugin và rate limit bằng file YAML/CRD trong Git (thay vì bấm tay trên Admin UI), mọi thay đổi đều qua Pull Request review, gắn tag phiên bản và đồng bộ tự động (ArgoCD/Flux/decK) giúp rollback về cấu hình cũ tức thì bằng git revert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng quy trình kiểm tra tự động để phát hiện route mâu thuẫn và chính sách thiếu xác thực trước khi triển khai ra sao?"
+        knowledge: "Cổng kiểm tra chính sách tự động trong CI (Policy-as-Code & Config Linter): kiểm tra schema hợp lệ bằng CLI validate của gateway, dùng OPA/Conftest hoặc script tùy chỉnh chặn PR nếu phát hiện route mới không có plugin xác thực mà thiếu nhãn public-approved, phát hiện xung đột path/method, thiếu timeout hoặc thiếu rate limit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức thay đổi cấu hình gateway giữa dev, staging và production mà vẫn giữ các chính sách cốt lõi như thế nào?"
+        knowledge: "Tách biệt chính sách dùng chung và tham số môi trường (Base + Overlay / Templating): sử dụng lớp cấu hình nền thống nhất cho chuẩn bảo mật (TLS, auth, header stripping, correlation ID) qua các công cụ như Helm/Kustomize, chỉ tham số hóa phần đặc thù môi trường (tên miền, địa chỉ upstream, ngưỡng rate limit) để tránh cấu hình sai lệch chính sách bảo mật khi lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân quyền nhóm vận hành và nhóm phát triển khi mỗi bên cần thay đổi các loại chính sách gateway khác nhau ra sao?"
+        knowledge: "Mô hình phân quyền tự phục vụ có rào chắn (Federated Ownership / Guardrailed Self-Service): nhóm phát triển dịch vụ được quyền khai báo route, path rewrite, timeout/retry và canary weight cho domain của mình (qua CRD/Git thư mục riêng có CODEOWNERS), trong khi nhóm Platform/Security kiểm soát chính sách toàn cục (TLS, WAF, auth provider, global rate limit và quy tắc phê duyệt tự động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng tài liệu hợp đồng API và thông báo thay đổi route hoặc rate limit cho client như thế nào?"
+        knowledge: "Quản trị vòng đời Developer Portal & API Contract: đồng bộ đặc tả OpenAPI/Swagger làm nguồn chuẩn sinh tài liệu và quy tắc xác thực trên gateway, công bố rõ hạn mức rate limit/quota và định dạng lỗi chuẩn cho client, sử dụng header Sunset/Deprecation và thông báo trước đủ dài qua changelog/email trước khi gỡ bỏ hoặc siết chặt route cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ theo dõi khả năng tương thích của gateway với HTTP clients khi nâng cấp phiên bản hoặc thay đổi cấu hình TLS ra sao?"
+        knowledge: "Kiểm thử tương thích client khi nâng cấp gateway: rà soát thống kê phiên bản TLS (1.1/1.2/1.3) và giao thức (HTTP/1.1 vs HTTP/2) đang được các client/đối tác thật sử dụng từ metric/log trước khi cắt bỏ chuẩn cũ; kiểm thử hành vi chuẩn hóa header/chunked encoding/status code trên staging với bộ test đại diện của mobile/partner SDK trước khi nâng cấp cuốn chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Xử lý sự cố và Thiết kế kiến trúc thực tế"
+    questions:
+      - index: 0
+        question: "Nếu một route mới vô tình chuyển request có chứa thông tin nhạy cảm đến sai backend, bạn sẽ điều tra và ngăn tái diễn như thế nào?"
+        knowledge: "Quy trình ứng cứu sự cố rò rỉ định tuyến (Misrouting Incident Response): lập tức gỡ/sửa route lỗi và quay lui cấu hình ổn định để cầm máu; kiểm tra access log ở cả gateway và backend nhận nhầm để khoanh vùng phạm vi request/dữ liệu đã lọt và phối hợp xóa log/cache nếu có; điều tra nguyên nhân (trùng độ ưu tiên prefix/regex, rewrite sai) và bổ sung kiểm thử route xung đột tự động trong CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một API trả HTTP 503 trong khi các backend vẫn báo healthy, bạn sẽ kiểm tra những lớp nào để tìm nguyên nhân?"
+        knowledge: "Danh sách khoanh vùng lỗi 503 từ gateway dù backend khỏe: kiểm tra trạng thái circuit breaker / outlier detection tại gateway có đang ở trạng thái Open không; kiểm tra ngưỡng max_connections / max_pending_requests hoặc load shedding bị chạm trần; kiểm tra service discovery/DNS có trỏ về endpoint cũ hay lệch cổng/TLS handshake lỗi giữa gateway và backend; và kiểm tra sức khỏe của chính Redis nếu cấu hình fail-closed."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu lưu lượng tăng đột biến khiến gateway trả HTTP 429 cho khách hàng quan trọng, bạn sẽ đánh giá lại chính sách giới hạn như thế nào?"
+        knowledge: "Điều tra và điều chỉnh chính sách 429 khẩn cấp: kiểm tra metric xem 429 đến từ global limit hay per-tenant/per-IP limit (đề phòng khách hàng bị gom chung một IP NAT doanh nghiệp hoặc bị nhiễu từ tenant khác), xem xét nâng burst/quota tạm thời cho VIP tier, tách khóa đếm theo tenant_id/api_key thay vì IP và đối chiếu công suất thực tế của backend trước khi nới trần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu mọi request qua gateway chậm hơn nhiều so với gọi trực tiếp backend, bạn sẽ thiết lập trình tự chẩn đoán như thế nào?"
+        knowledge: "Trình tự cô lập độ trễ gateway (Gateway Latency Troubleshooting): đối chiếu gateway_overhead = total_time - upstream_time trong log/tracing để xác nhận phần trễ thực sự nằm ở gateway; kiểm tra CPU/saturation của gateway (TLS handshake chưa reuse, chạy regex/body transform nặng); kiểm tra plugin gọi ngoài đồng bộ (auth introspection, Redis rate-limit timeout); và kiểm tra kết nối upstream keep-alive pooling có bị tắt gây bắt tay TCP/TLS lại liên tục không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu backend xử lý thành công lệnh thanh toán nhưng gateway timeout và client retry, bạn sẽ thiết kế cơ chế ngăn thanh toán trùng ra sao?"
+        knowledge: "Phối hợp đa tầng ngăn thanh toán trùng (End-to-End Idempotency): ở gateway, không cấu hình tự động retry cho phương thức POST thanh toán sau khi đã gửi dữ liệu đi; bắt buộc client đính kèm header Idempotency-Key duy nhất cho mỗi giao dịch thanh toán; ở backend thanh toán, lưu khóa idempotency kèm ràng buộc UNIQUE trong transaction để trả về kết quả giao dịch cũ nếu client chủ động retry sau 504 timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu một tenant làm quá tải endpoint dùng chung, bạn sẽ phân chia quota, giới hạn concurrency và bảo vệ các tenant khác như thế nào?"
+        knowledge: "Kiến trúc cô lập Noisy Neighbor đa tầng: định danh tenant qua JWT claim hoặc API key để áp dụng riêng Per-Tenant Rate Limit (Token Bucket) và Concurrency Limit trên từng endpoint nặng; áp dụng Bulkhead tách riêng connection pool/worker hoặc định tuyến riêng tenant lớn (VIP/heavy tenant) sang cụm backend/shard độc lập để bảo vệ SLA cho các tenant còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đề xuất thiết kế API Gateway cho nền tảng thương mại điện tử có web, mobile và đối tác, với yêu cầu xác thực, rate limiting, khả năng mở rộng và quan sát lỗi như thế nào?"
+        knowledge: "Kiến trúc tham chiếu API Gateway cho TMĐT: đặt cụm Gateway stateless đa AZ sau L4/Edge LB làm cửa ngõ chung (TLS termination, WAF, header sanitation, correlation ID), kết hợp BFF riêng cho Web/Mobile nếu cần tổng hợp giao diện và route riêng cho Partner B2B (mTLS/API Key); áp dụng xác thực OAuth2/JWT JWKS tại gateway kết hợp phân quyền chi tiết ở backend; dùng rate limit phân tầng theo tenant/key + concurrency limit bảo vệ luồng thanh toán/tồn kho (có idempotency key, không retry mù quáng); và xuất đầy đủ Golden Signals + trace + masked access log."
+        answer: ""
+        readmeRelated:
+          anchorList: []

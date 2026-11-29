@@ -1,0 +1,667 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Realm, Client và mô hình tích hợp"
+    questions:
+      - index: 0
+        question: "Trong Keycloak, realm đại diện cho phạm vi quản lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phạm vi riêng cho users, clients, roles và cấu hình."
+            explanation: "Đúng. Realm là đơn vị cô lập logic trong Keycloak, quản lý riêng danh sách người dùng, client, role, group, phiên đăng nhập và các cấu hình xác thực."
+          - id: B
+            answer: "Một máy chủ độc lập có database và cấu hình tách biệt."
+            explanation: "Sai. Nhiều realm chạy trên cùng một cụm Keycloak và dùng chung cơ sở dữ liệu nền tảng, không phải mỗi realm là một máy chủ hay database vật lý tách biệt."
+          - id: C
+            answer: "Nhóm tài khoản gắn với một ứng dụng cụ thể."
+            explanation: "Sai. Một realm có thể phục vụ nhiều ứng dụng (client) khác nhau để dùng chung danh tính và SSO, không bị giới hạn vào một ứng dụng đơn lẻ."
+          - id: D
+            answer: "Phiên đăng nhập riêng được tạo mỗi lần truy cập."
+            explanation: "Sai. Phiên đăng nhập của người dùng được biểu diễn bởi SSO session và client session bên trong realm, không phải bản thân realm."
+        correctAnswerId: A
+      - index: 1
+        question: "Client trong realm Keycloak thường đại diện cho thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một user hoặc group được tạo để cấp quyền trong realm."
+            explanation: "Sai. User và group là đối tượng danh tính của người dùng cuối hoặc tổ chức, còn client đại diện cho thực thể phần mềm yêu cầu xác thực hoặc nhận token."
+          - id: B
+            answer: "Một IdP bên ngoài dùng để chuyển tiếp đăng nhập."
+            explanation: "Sai. Nhà cung cấp danh tính bên ngoài được cấu hình trong mục Identity Providers để thực hiện identity brokering, không phải là client."
+          - id: C
+            answer: "Một phiên SSO được chia sẻ giữa nhiều ứng dụng."
+            explanation: "Sai. Phiên SSO là trạng thái đăng nhập của người dùng trên realm; các client tham gia vào phiên SSO đó chứ không phải chính phiên SSO."
+          - id: D
+            answer: "Ứng dụng hoặc dịch vụ tích hợp với Keycloak."
+            explanation: "Đúng. Client là các ứng dụng web, SPA, ứng dụng di động hoặc dịch vụ backend đăng ký trong realm để xác thực người dùng qua OIDC/SAML hoặc lấy token gọi dịch vụ."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao public client như ứng dụng chạy trong trình duyệt không thể giữ client secret an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Public client không được phép khai báo redirect URI."
+            explanation: "Sai. Public client vẫn phải khai báo redirect URI hợp lệ (allowlist) để Keycloak biết nơi trả authorization code sau khi đăng nhập."
+          - id: B
+            answer: "Public client chỉ hỗ trợ SAML, không hỗ trợ OIDC."
+            explanation: "Sai. Public client hỗ trợ đầy đủ OIDC, đặc biệt là Authorization Code flow kết hợp PKCE dành cho SPA và ứng dụng di động."
+          - id: C
+            answer: "Mã chạy trên thiết bị người dùng có thể bị quan sát."
+            explanation: "Đúng. Mã nguồn và bộ nhớ của ứng dụng chạy trên trình duyệt hoặc thiết bị người dùng có thể bị kiểm tra, dịch ngược hoặc trích xuất nên không thể bảo mật bí mật dùng chung."
+          - id: D
+            answer: "Client secret luôn bị Keycloak thay đổi sau mỗi lần login."
+            explanation: "Sai. Keycloak không tự xoay client secret sau mỗi lần đăng nhập; secret chỉ thay đổi khi quản trị viên chủ động tái tạo (regenerate)."
+        correctAnswerId: C
+      - index: 3
+        question: "Với confidential client, cơ chế nào phù hợp để xác thực client tại token endpoint?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng access token của user cuối làm credential cho client."
+            explanation: "Sai. Access token đại diện cho quyền truy cập của người dùng đối với resource server, không dùng để chứng minh danh tính của bản thân client tại token endpoint."
+          - id: B
+            answer: "Xác thực client bằng shared secret hoặc private key."
+            explanation: "Đúng. Confidential client chạy ở môi trường backend tin cậy nên có thể giữ an toàn client secret hoặc dùng cặp khóa bất đối xứng (Client JWT / mTLS) khi gọi token endpoint."
+          - id: C
+            answer: "Gửi client ID trong query string mà không xác minh."
+            explanation: "Sai. Client ID là định danh công khai, chỉ gửi client ID mà không có bằng chứng xác thực không giúp ngăn kẻ khác mạo danh confidential client."
+          - id: D
+            answer: "Dùng redirect URI làm bằng chứng sở hữu client."
+            explanation: "Sai. Redirect URI chỉ giúp bảo vệ luồng chuyển hướng trình duyệt tại authorization endpoint, không thay thế cơ chế xác thực client tại token endpoint."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Giao thức OIDC và SAML"
+    questions:
+      - index: 0
+        question: "Luồng OIDC Authorization Code thường hoàn tất việc lấy token ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client đổi authorization code tại token endpoint."
+            explanation: "Đúng. Sau khi nhận authorization code qua chuyển hướng trình duyệt, client gửi code kèm thông tin xác thực hoặc PKCE code verifier tới token endpoint qua kênh trực tiếp để nhận token."
+          - id: B
+            answer: "Trình duyệt đọc access token trực tiếp từ trang login."
+            explanation: "Sai. Trang login của Keycloak chỉ xử lý xác thực người dùng và trả authorization code về callback URI, không nhúng access token trực tiếp lên giao diện."
+          - id: C
+            answer: "Resource server phát token sau request API đầu tiên."
+            explanation: "Sai. Resource server chỉ xác minh token do Authorization Server (Keycloak) phát hành để cấp quyền truy cập API, không đóng vai trò phát hành OIDC token."
+          - id: D
+            answer: "IdP gửi mật khẩu người dùng tới callback URL."
+            explanation: "Sai. OIDC tách biệt bước xác thực tại IdP để ứng dụng không bao giờ nhận mật khẩu của người dùng; callback chỉ nhận authorization code và state."
+        correctAnswerId: A
+      - index: 1
+        question: "PKCE bảo vệ Authorization Code flow chủ yếu bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa toàn bộ token bằng public key của trình duyệt."
+            explanation: "Sai. PKCE không mã hóa token bằng khóa công khai của trình duyệt; cơ chế này dựa trên cặp giá trị ngẫu nhiên code_verifier và code_challenge dạng hash."
+          - id: B
+            answer: "Thay client ID bằng giá trị ngẫu nhiên trong URL."
+            explanation: "Sai. Client ID vẫn được giữ nguyên để Keycloak xác định ứng dụng; PKCE bổ sung code_challenge ở bước ủy quyền và code_verifier ở bước đổi token."
+          - id: C
+            answer: "Ký redirect URI bằng private key của người dùng."
+            explanation: "Sai. Người dùng cuối không giữ private key để ký redirect URI trong PKCE; ứng dụng client tự sinh code_verifier cho mỗi phiên yêu cầu xác thực."
+          - id: D
+            answer: "Code verifier ràng buộc bước đổi authorization code."
+            explanation: "Đúng. Client gửi code_challenge khi bắt đầu luồng và phải gửi đúng code_verifier gốc tại token endpoint, ngăn kẻ chặn được authorization code đổi lấy token."
+        correctAnswerId: D
+      - index: 2
+        question: "Cấu hình redirect URI của OIDC client nên theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép mọi URI cùng hostname để giảm lỗi tích hợp."
+            explanation: "Sai. Cho phép mọi đường dẫn trên cùng hostname có thể bị lợi dụng qua lỗ hổng open redirect hoặc endpoint không an toàn để đánh cắp authorization code."
+          - id: B
+            answer: "Dùng wildcard cho toàn bộ domain của tổ chức."
+            explanation: "Sai. Wildcard rộng trên toàn domain mở rộng bề mặt tấn công vì bất kỳ subdomain nào bị chiếm quyền hoặc có lỗ hổng chuyển hướng đều có thể nhận callback."
+          - id: C
+            answer: "Allowlist callback URI cụ thể, tránh wildcard rộng."
+            explanation: "Đúng. Khai báo danh sách URI chính xác (exact match) hoặc thu hẹp tối đa giúp Keycloak chỉ chuyển hướng code/token về đúng điểm cuối callback đã phê duyệt."
+          - id: D
+            answer: "Tin redirect URI do trình duyệt gửi sau đăng nhập."
+            explanation: "Sai. Redirect URI từ request chỉ được chấp nhận khi khớp với allowlist đã đăng ký trước trên client, tuyệt đối không tin tưởng vô điều kiện tham số từ phía client."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong OIDC, state và nonce thường giúp chống kiểu tấn công nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "State chống CSRF ở callback; nonce chống replay ID token."
+            explanation: "Đúng. Client kiểm tra state khớp với phiên trình duyệt trước khi chuyển hướng để chặn CSRF/login CSRF, còn nonce gắn ID token với yêu cầu xác thực ban đầu để chống phát lại."
+          - id: B
+            answer: "Dùng cả hai để thay việc kiểm tra chữ ký của token."
+            explanation: "Sai. State và nonce không thay thế bước xác minh chữ ký JWS và các claim chuẩn của token; thiếu xác minh chữ ký thì nội dung token vẫn có thể bị giả mạo."
+          - id: C
+            answer: "State mã hóa access token; nonce cấp quyền gọi API."
+            explanation: "Sai. State và nonce là chuỗi ngẫu nhiên dùng để đối chiếu và liên kết ngữ cảnh phiên, không có chức năng mã hóa hay mang thông tin phân quyền API."
+          - id: D
+            answer: "Cả hai dùng để gia hạn SSO session tự động."
+            explanation: "Sai. Việc gia hạn phiên sử dụng refresh token hoặc SSO session trên Keycloak, không liên quan đến tham số state và nonce trong yêu cầu xác thực."
+        correctAnswerId: A
+      - index: 4
+        question: "ID token trong OIDC chủ yếu mang thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách mọi quyền truy cập của resource server."
+            explanation: "Sai. ID token phục vụ client xác nhận người dùng đã đăng nhập; các quyền hoặc scope gọi API thường được đánh giá qua access token tại resource server."
+          - id: B
+            answer: "Claims xác thực về người dùng đã đăng nhập."
+            explanation: "Đúng. ID token là JWT chứa thông tin định danh và ngữ cảnh xác thực như sub, iss, aud, auth_time, exp cùng các claim hồ sơ người dùng theo scope đã cấp."
+          - id: C
+            answer: "Bí mật client đã đăng ký trong cấu hình realm."
+            explanation: "Sai. Client secret không bao giờ được nhúng vào ID token vì ID token có thể đi qua hoặc lưu ở phía client."
+          - id: D
+            answer: "Payload nghiệp vụ mà API trả về sau khi xử lý."
+            explanation: "Sai. ID token là bằng chứng xác thực do Keycloak cấp sau khi đăng nhập, không chứa dữ liệu nghiệp vụ do các API ứng dụng trả về."
+        correctAnswerId: B
+      - index: 5
+        question: "Resource server nhận JWT access token nên xác minh claim nào ngoài chữ ký và thời hạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên hiển thị của user phải khớp giao diện đăng nhập."
+            explanation: "Sai. Tên hiển thị chỉ phục vụ mục đích giao diện và có thể thay đổi hoặc trùng lặp, không phải tiêu chí bảo mật để xác nhận tính hợp lệ của token."
+          - id: B
+            answer: "Client secret phải bằng giá trị lưu trong trình duyệt."
+            explanation: "Sai. Trình duyệt không lưu client secret và access token cũng không chứa client secret để resource server đối chiếu."
+          - id: C
+            answer: "Realm phải có cùng tên với hostname resource server."
+            explanation: "Sai. Tên realm trong URL issuer độc lập với hostname của các resource server; nhiều API ở các domain khác nhau có thể dùng chung một realm."
+          - id: D
+            answer: "Issuer và audience phải phù hợp với API nhận token."
+            explanation: "Đúng. Kiểm tra iss đảm bảo token đến từ đúng realm Keycloak tin cậy, còn kiểm tra aud ngăn token cấp cho dịch vụ khác bị dùng lại trái phép trên API hiện tại."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong SAML, Assertion Consumer Service (ACS) URL có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ Keycloak dùng để tải signing key của IdP."
+            explanation: "Sai. Khóa công khai dùng để xác minh chữ ký của IdP được trao đổi qua SAML metadata hoặc cấu hình chứng thư trong Identity Provider, không qua ACS URL."
+          - id: B
+            answer: "Endpoint dùng để tạo user mới trong LDAP federation."
+            explanation: "Sai. Đồng bộ user với LDAP do cơ chế User Federation xử lý ở tầng nội bộ, không phải điểm cuối nhận phản hồi SAML."
+          - id: C
+            answer: "Điểm cuối SP nhận SAML response/assertion."
+            explanation: "Đúng. Sau khi IdP xác thực người dùng, trình duyệt gửi SAML Response chứa Assertion (thường qua HTTP-POST binding) tới ACS URL của Service Provider để thiết lập phiên."
+          - id: D
+            answer: "URL người dùng nhập mật khẩu khi bắt đầu đăng nhập."
+            explanation: "Sai. Người dùng nhập thông tin xác thực tại SSO endpoint của IdP (như Keycloak), sau đó mới được chuyển hướng về ACS URL của Service Provider."
+        correctAnswerId: C
+      - index: 7
+        question: "Entity ID trong cấu hình SAML dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mật khẩu dùng chung giữa IdP và service provider."
+            explanation: "Sai. SAML không dùng mật khẩu chia sẻ để nhận diện thực thể; độ tin cậy dựa trên cặp Entity ID, metadata và chữ ký số bằng cặp khóa bất đối xứng."
+          - id: B
+            answer: "Định danh IdP hoặc service provider trong quan hệ trust."
+            explanation: "Đúng. Entity ID (thường là một URI duy nhất) định danh rõ ràng bên phát hành (Issuer) và bên tiếp nhận (Audience) trong các thông điệp SAML."
+          - id: C
+            answer: "Thay thế chứng thư ký SAML response trong mọi trường hợp."
+            explanation: "Sai. Entity ID chỉ là định danh logic, không cung cấp tính toàn vẹn hay xác thực nguồn gốc như chữ ký số từ chứng thư X.509."
+          - id: D
+            answer: "Chứa danh sách group ánh xạ vào access token."
+            explanation: "Sai. SAML sử dụng AttributeStatement trong Assertion để truyền thông tin group hoặc thuộc tính, còn Entity ID chỉ dùng để nhận diện đối tác tin cậy."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Client Scope, Mapper, Role và Phân quyền"
+    questions:
+      - index: 0
+        question: "Client scope trong Keycloak hữu ích nhất khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo realm riêng cho từng tập claim tùy chọn."
+            explanation: "Sai. Tách realm chỉ để đổi tập claim gây phân mảnh danh tính và mất SSO giữa các ứng dụng; client scope giải quyết việc tái sử dụng ngay trong cùng realm."
+          - id: B
+            answer: "Lưu password riêng theo từng ứng dụng."
+            explanation: "Sai. Keycloak quản lý thông tin xác thực tập trung theo user trong realm; client scope không lưu trữ mật khẩu người dùng."
+          - id: C
+            answer: "Thay thế toàn bộ role và group mapping."
+            explanation: "Sai. Client scope không thay thế role hay group mà kết hợp với chúng để kiểm soát claim nào được đưa vào token."
+          - id: D
+            answer: "Dùng lại scope và mapper cho nhiều client."
+            explanation: "Đúng. Client scope đóng gói sẵn protocol mapper và cấu hình scope (mặc định hoặc tùy chọn) để gắn cho nhiều client, tránh cấu hình lặp lại thủ công."
+        correctAnswerId: D
+      - index: 1
+        question: "Protocol mapper trong Keycloak được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa database realm bằng khóa riêng của client."
+            explanation: "Sai. Protocol mapper hoạt động ở tầng giao thức OIDC/SAML khi tạo token hoặc assertion, không mã hóa cơ sở dữ liệu của Keycloak."
+          - id: B
+            answer: "Định tuyến request đăng nhập tới LDAP server."
+            explanation: "Sai. Kết nối và truy vấn thư mục LDAP do thành phần User Federation đảm nhiệm, không phải protocol mapper."
+          - id: C
+            answer: "Đưa thuộc tính user hoặc role vào claim của token."
+            explanation: "Đúng. Protocol mapper biến đổi và ánh xạ dữ liệu từ user attribute, group hoặc role thành các claim trong OIDC token/userinfo hoặc attribute trong SAML assertion."
+          - id: D
+            answer: "Tự động cấp quyền quản trị cho user vừa đăng nhập."
+            explanation: "Sai. Protocol mapper chỉ định dạng và lọc dữ liệu xuất ra token dựa trên quyền sẵn có, không tự cấp thêm role quản trị cho người dùng."
+        correctAnswerId: C
+      - index: 2
+        question: "Realm role và client role khác nhau chủ yếu ở phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Realm role thuộc realm; client role gắn với client."
+            explanation: "Đúng. Realm role có không gian tên toàn realm dùng cho quyền chung, còn client role nằm trong phạm vi một client cụ thể để tránh xung đột tên giữa các ứng dụng."
+          - id: B
+            answer: "Realm role chỉ dùng cho SAML; client role cho OIDC."
+            explanation: "Sai. Cả realm role và client role đều có thể ánh xạ vào cả OIDC token lẫn SAML assertion thông qua protocol mapper."
+          - id: C
+            answer: "Realm role thuộc user; client role chỉ thuộc service account."
+            explanation: "Sai. Cả hai loại role đều có thể gán cho user thông thường, group hoặc service account tùy theo bài toán phân quyền."
+          - id: D
+            answer: "Realm role không thể gán qua group hoặc composite role."
+            explanation: "Sai. Keycloak cho phép gán cả realm role và client role vào group hoặc kết hợp bên trong composite role."
+        correctAnswerId: A
+      - index: 3
+        question: "Composite role trong Keycloak giúp quản lý quyền theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một role bao gồm các role thành phần khác."
+            explanation: "Đúng. Composite role gom nhiều realm role hoặc client role thành phần thành một nhóm quyền logic; khi gán role cha cho user, user tự động thừa hưởng các role con."
+          - id: B
+            answer: "Mã hóa nhiều role thành claim không thể đọc."
+            explanation: "Sai. Các role thành phần sau khi mở rộng vẫn xuất hiện dưới dạng danh sách role rõ ràng trong token theo cấu hình mapper để resource server kiểm tra."
+          - id: C
+            answer: "Tự động tạo user khi role thành phần được gán."
+            explanation: "Sai. Role chỉ gán được cho user hoặc group đã tồn tại; composite role không thực hiện cấp phát hay tạo tài khoản mới."
+          - id: D
+            answer: "Thay thế client scope và protocol mapper trong token."
+            explanation: "Sai. Composite role tổ chức cấu trúc phân quyền ở tầng dữ liệu IAM, còn client scope và protocol mapper quyết định cách đưa role đó vào token."
+        correctAnswerId: A
+      - index: 4
+        question: "Group trong Keycloak thường hỗ trợ quản trị người dùng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo realm mới cho từng phòng ban trong tổ chức."
+            explanation: "Sai. Dùng group phân cấp theo phòng ban trong cùng realm giúp giữ SSO và quản trị thống nhất, tránh tạo quá nhiều realm dư thừa."
+          - id: B
+            answer: "Gom user để áp dụng role mapping và thuộc tính chung."
+            explanation: "Đúng. Group cho phép gán hàng loạt role và user attribute cho tập hợp người dùng theo cây phân cấp, giúp quản trị tập trung và giảm lỗi gán lẻ từng tài khoản."
+          - id: C
+            answer: "Là database schema riêng để lưu password người dùng."
+            explanation: "Sai. Group chỉ là cấu trúc tổ chức danh tính logic trong realm, không tạo schema cơ sở dữ liệu hay kho lưu mật khẩu riêng."
+          - id: D
+            answer: "Thay thế hoàn toàn user federation và identity broker."
+            explanation: "Sai. Group có thể nhận đồng bộ từ LDAP/IdP thông qua mapper, chứ không thay thế cơ chế kết nối kho người dùng ngoài hay chuyển tiếp xác thực."
+        correctAnswerId: B
+      - index: 5
+        question: "Việc gán role trong Keycloak có tự bảo vệ mọi endpoint của ứng dụng không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; mọi token Keycloak đều được API tự thực thi."
+            explanation: "Sai. Keycloak là nền tảng cấp danh tính và phát hành token chứa thông tin quyền; nó không tự động chặn hay kiểm tra lưu lượng bên trong từng API nếu ứng dụng không thực thi."
+          - id: B
+            answer: "Có; nếu role được tạo ở realm thay vì client."
+            explanation: "Sai. Dù dùng realm role hay client role, Keycloak vẫn chỉ ghi nhận vào token hoặc trả qua introspection; việc kiểm tra quyền trên endpoint do lớp bảo vệ của ứng dụng đảm nhiệm."
+          - id: C
+            answer: "Không; Keycloak chỉ hỗ trợ xác thực qua giao diện login."
+            explanation: "Sai. Ngoài đăng nhập tương tác, Keycloak còn hỗ trợ luồng máy-tới-máy, token endpoint và dịch vụ ủy quyền (Authorization Services), nhưng ứng dụng vẫn cần kiểm tra token."
+          - id: D
+            answer: "Không; resource server vẫn phải kiểm tra quyền trên request."
+            explanation: "Đúng. Resource server hoặc API gateway phải xác minh tính hợp lệ của token và đối chiếu role/scope/policy trước khi cho phép truy cập từng endpoint."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Identity Brokering, Federation, MFA và Bảo vệ đăng nhập"
+    questions:
+      - index: 0
+        question: "Identity brokering trong Keycloak giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng bộ password từ database ứng dụng vào realm."
+            explanation: "Sai. Identity brokering không thu thập hay đồng bộ mật khẩu từ ứng dụng hoặc IdP ngoài vào Keycloak; người dùng xác thực trực tiếp tại IdP đích."
+          - id: B
+            answer: "Chuyển xác thực tới IdP ngoài rồi nhận kết quả."
+            explanation: "Đúng. Keycloak đóng vai trò broker điều hướng người dùng sang IdP OIDC/SAML hoặc social login bên ngoài, sau đó xác minh token/assertion trả về để cấp phiên nội bộ."
+          - id: C
+            answer: "Thay OIDC và SAML bằng giao thức nội bộ riêng."
+            explanation: "Sai. Identity brokering hoạt động dựa trên các giao thức chuẩn như OIDC, OAuth 2.0 và SAML 2.0 để liên kết tin cậy với IdP bên ngoài."
+          - id: D
+            answer: "Cấp quyền database cho người dùng sau khi login."
+            explanation: "Sai. Identity brokering xử lý liên kết xác thực danh tính, không thực thi lệnh cấp quyền trực tiếp trên hệ quản trị cơ sở dữ liệu."
+        correctAnswerId: B
+      - index: 1
+        question: "User federation với LDAP/Active Directory khác identity brokering thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Federation chỉ dùng social login; brokering dành cho LDAP."
+            explanation: "Sai. Ngược lại, User Federation dùng để kết nối kho thư mục như LDAP/AD hoặc kho tùy chỉnh, còn Identity Brokering dùng cho IdP OIDC/SAML và social login."
+          - id: B
+            answer: "Cả hai đều đồng bộ password vào Keycloak mặc định."
+            explanation: "Sai. Với LDAP federation, Keycloak có thể ủy quyền kiểm tra mật khẩu trực tiếp sang LDAP mà không lưu mật khẩu; còn brokering không bao giờ nhận mật khẩu từ IdP ngoài."
+          - id: C
+            answer: "Federation nối kho user; brokering chuyển tiếp đăng nhập."
+            explanation: "Đúng. User Federation tích hợp trực tiếp kho tài khoản/thuộc tính vào vòng đời người dùng của realm, trong khi Identity Brokering chuyển hướng phiên đăng nhập sang IdP ngoài."
+          - id: D
+            answer: "Brokering chỉ đồng bộ group; federation chỉ đồng bộ role."
+            explanation: "Sai. Cả hai cơ chế đều hỗ trợ mapper để ánh xạ thuộc tính, group và role vào tài khoản Keycloak, sự khác biệt cốt lõi nằm ở mô hình tích hợp kho user hay chuyển tiếp phiên."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi liên kết tài khoản brokered theo email, kiểm soát nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh email và nguồn tin cậy trước khi link account."
+            explanation: "Đúng. Nếu tự động nối tài khoản chỉ dựa vào email chưa xác minh từ IdP ngoài, kẻ tấn công có thể mạo danh email trên IdP đó để chiếm đoạt tài khoản nội bộ (account takeover)."
+          - id: B
+            answer: "Tự liên kết mọi email trùng mà không cần xác minh."
+            explanation: "Sai. Tự động liên kết không kiểm tra trạng thái xác minh email và độ tin cậy của IdP là lỗ hổng nghiêm trọng dẫn đến chiếm quyền tài khoản có sẵn."
+          - id: C
+            answer: "Chỉ kiểm tra display name của tài khoản bên ngoài."
+            explanation: "Sai. Display name không có tính duy nhất và có thể bị người dùng tự ý đổi trên IdP ngoài, hoàn toàn không đủ làm căn cứ liên kết danh tính."
+          - id: D
+            answer: "Cho IdP ngoài tự chọn user ID nội bộ tùy ý."
+            explanation: "Sai. Keycloak phải kiểm soát ánh xạ định danh (brokered link) dựa trên thông tin đã xác thực và cấu hình tin cậy, không cho phép bên ngoài ghi đè trực tiếp user ID nội bộ."
+        correctAnswerId: A
+      - index: 3
+        question: "First Broker Login flow trong Keycloak thường xử lý việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo signing key mới mỗi lần người dùng đăng nhập."
+            explanation: "Sai. Signing key của realm được quản lý tập trung và xoay vòng theo chính sách bảo mật, không tạo mới theo từng lượt đăng nhập của người dùng."
+          - id: B
+            answer: "Đổi realm mặc định theo domain email người dùng."
+            explanation: "Sai. Phiên brokered diễn ra bên trong một realm đã xác định trước; flow này không chuyển người dùng sang realm khác."
+          - id: C
+            answer: "Thay việc xác minh assertion từ identity provider."
+            explanation: "Sai. Keycloak luôn xác minh chữ ký và tính hợp lệ của token/assertion từ IdP trước khi chuyển sang bước First Broker Login flow."
+          - id: D
+            answer: "Xử lý tạo user hoặc liên kết ở lần broker đầu."
+            explanation: "Đúng. First Broker Login là authentication flow chạy khi danh tính từ IdP ngoài chưa liên kết với user nào trong realm, cho phép đối chiếu thông tin, tạo mới hoặc xác nhận liên kết tài khoản hiện có."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi triển khai MFA cho người dùng Keycloak, lựa chọn nào chống phishing tốt hơn OTP thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "OTP gửi qua email có thời hạn sử dụng dài hơn."
+            explanation: "Sai. Tăng thời hạn OTP qua email còn làm kéo dài cửa sổ tấn công nếu mã bị lộ qua phishing hoặc chiếm quyền hộp thư."
+          - id: B
+            answer: "Câu hỏi bảo mật dùng chung giữa nhiều ứng dụng."
+            explanation: "Sai. Câu hỏi bảo mật là kiến thức tĩnh dễ bị lộ hoặc thu thập qua trang giả mạo, không được xem là yếu tố MFA an toàn."
+          - id: C
+            answer: "WebAuthn/passkey gắn xác thực với origin và authenticator."
+            explanation: "Đúng. Giao thức WebAuthn/FIDO2 ký thử thách mật mã ràng buộc chặt chẽ với origin (tên miền thật), khiến trang phishing ở domain khác không thể dùng lại chữ ký xác thực."
+          - id: D
+            answer: "Mã PIN cố định được lưu trong user profile."
+            explanation: "Sai. Mã PIN tĩnh lưu trong profile dễ bị đánh cắp qua giao diện giả mạo và không có cơ chế kiểm chứng tên miền như WebAuthn."
+        correctAnswerId: C
+      - index: 5
+        question: "Required Action trong Keycloak thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định tuyến request API tới một client khác."
+            explanation: "Sai. Required Action tác động vào quy trình tương tác của người dùng khi đăng nhập tại Keycloak, không định tuyến lưu lượng API."
+          - id: B
+            answer: "Thay role mapping sau khi người dùng đăng nhập."
+            explanation: "Sai. Thay đổi role mapping thuộc về cấu hình phân quyền hoặc mapper, không phải nhiệm vụ của Required Action."
+          - id: C
+            answer: "Cấp quyền admin tự động cho user chưa có MFA."
+            explanation: "Sai. Required Action thường dùng để buộc user bổ sung bảo mật như cấu hình OTP/WebAuthn trước khi vào hệ thống, không dùng để nâng đặc quyền."
+          - id: D
+            answer: "Buộc user hoàn thành bước như cập nhật password hoặc OTP."
+            explanation: "Đúng. Required Action là các tác vụ bắt buộc (như cập nhật mật khẩu, xác minh email, cấu hình OTP/WebAuthn, chấp nhận điều khoản) mà người dùng phải hoàn tất trước khi nhận phiên đăng nhập."
+        correctAnswerId: D
+      - index: 6
+        question: "Brute force detection trong Keycloak giúp giảm rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giả mạo chữ ký JWT của resource server."
+            explanation: "Sai. Giả mạo chữ ký JWT liên quan đến bảo vệ khóa ký và thuật toán xác minh token, không nằm trong phạm vi brute force detection."
+          - id: B
+            answer: "Thử mật khẩu lặp lại trên tài khoản đăng nhập."
+            explanation: "Đúng. Cơ chế này theo dõi số lần đăng nhập thất bại theo tài khoản để tạm khóa hoặc khóa vĩnh viễn theo ngưỡng cấu hình, hạn chế tấn công dò mật khẩu và credential stuffing."
+          - id: C
+            answer: "Truy cập database trực tiếp từ máy chủ ứng dụng."
+            explanation: "Sai. Truy cập trực tiếp vào cơ sở dữ liệu cần được ngăn chặn bằng phân vùng mạng, firewall và kiểm soát credential database."
+          - id: D
+            answer: "Thay certificate TLS của reverse proxy."
+            explanation: "Sai. Brute force detection bảo vệ luồng xác thực tài khoản trên Keycloak, không liên quan đến quản lý chứng thư TLS của lớp proxy."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Quản trị phiên, Service Account và Đa tenant"
+    questions:
+      - index: 0
+        question: "SSO session và client session trong Keycloak biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai loại access token có cùng audience."
+            explanation: "Sai. Session là trạng thái phiên được Keycloak lưu trữ và theo dõi trên server/cache, khác với access token là chuỗi chứng nhận cấp cho client."
+          - id: B
+            answer: "Một session database và một phiên TCP của trình duyệt."
+            explanation: "Sai. Cả hai đều là trạng thái phiên ở tầng định danh của Keycloak (thường lưu trong distributed cache/session store), không phải kết nối TCP."
+          - id: C
+            answer: "Phiên đăng nhập realm và trạng thái phiên theo client."
+            explanation: "Đúng. Một SSO session đại diện cho lần đăng nhập của người dùng trên toàn realm, trong khi mỗi ứng dụng người dùng truy cập trong phiên đó có một client session riêng gắn với SSO session."
+          - id: D
+            answer: "Hai bản sao độc lập của password người dùng."
+            explanation: "Sai. Phiên làm việc lưu thông tin trạng thái đăng nhập, thời gian hết hạn và client tham gia, tuyệt đối không lưu bản sao mật khẩu người dùng."
+        correctAnswerId: C
+      - index: 1
+        question: "Offline token/session cần được quản lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Coi như access token ngắn hạn, không cần revoke."
+            explanation: "Sai. Offline token tồn tại độc lập với SSO session thông thường và có thời hạn dài hơn nhiều, nên nếu không quản lý thu hồi sẽ tạo rủi ro kéo dài khi lộ token."
+          - id: B
+            answer: "Giới hạn scope, thời hạn và thu hồi khi không còn cần."
+            explanation: "Đúng. Chỉ cấp scope offline_access cho client và user thực sự cần, đặt thời gian idle/max lifespan hợp lý và hỗ trợ thu hồi (revoke) phiên offline khi thiết bị bị mất hoặc hết nhu cầu."
+          - id: C
+            answer: "Dùng chung cho mọi user trong cùng một realm."
+            explanation: "Sai. Mỗi offline token gắn với một user và một client cụ thể để theo dõi quyền ủy thác và thu hồi riêng lẻ."
+          - id: D
+            answer: "Chỉ lưu browser local storage để tự gia hạn."
+            explanation: "Sai. Lưu token có vòng đời dài như offline token trong browser local storage dễ bị đánh cắp qua XSS; nên ưu tiên backend confidential client hoặc lưu trữ an toàn."
+        correctAnswerId: B
+      - index: 2
+        question: "Service account của confidential client thường được dùng trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client gọi dịch vụ bằng client credentials khi được bật."
+            explanation: "Đúng. Khi bật Service Accounts Roles trên confidential client, ứng dụng có thể dùng OAuth 2.0 Client Credentials grant để lấy token đại diện cho chính dịch vụ gọi API khác mà không có người dùng tương tác."
+          - id: B
+            answer: "Người dùng cuối đăng nhập bằng mật khẩu cá nhân."
+            explanation: "Sai. Người dùng cuối đăng nhập tương tác qua Authorization Code flow với tài khoản user riêng, không dùng service account của client."
+          - id: C
+            answer: "Thay thế mọi tài khoản quản trị của realm."
+            explanation: "Sai. Tài khoản quản trị viên con người cần cá nhân hóa để kiểm toán và áp dụng MFA, không nên thay thế toàn bộ bằng service account."
+          - id: D
+            answer: "Cấp MFA cho người dùng không có authenticator."
+            explanation: "Sai. Service account dùng cho xác thực máy-tới-máy (M2M), không phải cơ chế cung cấp yếu tố xác thực đa nhân tố cho người dùng cuối."
+        correctAnswerId: A
+      - index: 3
+        question: "Cách nào giảm rủi ro khi cấp quyền cho service account?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ gán role cần thiết và giới hạn quyền quản trị."
+            explanation: "Đúng. Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege), chỉ cấp đúng các role nghiệp vụ hoặc quyền quản trị phạm vi hẹp mà dịch vụ thực sự cần để giảm thiệt hại nếu credential bị lộ."
+          - id: B
+            answer: "Gán realm-admin để tránh thiếu quyền khi gọi API."
+            explanation: "Sai. Gán toàn quyền quản trị realm cho một dịch vụ tự động khiến kẻ tấn công có thể kiểm soát toàn bộ user, client và cấu hình bảo mật nếu client secret bị rò rỉ."
+          - id: C
+            answer: "Dùng chung service account cho mọi tích hợp."
+            explanation: "Sai. Dùng chung một client/service account làm mất khả năng tách quyền theo dịch vụ, khó kiểm toán nguồn gốc hành động và không thể thu hồi riêng lẻ khi một hệ thống gặp sự cố."
+          - id: D
+            answer: "Lưu client secret trong source code để dễ rotate."
+            explanation: "Sai. Đưa client secret vào mã nguồn làm tăng nguy cơ lộ bí mật qua kho lưu trữ và khó xoay vòng; cần nạp từ secrets manager hoặc dùng khóa bất đối xứng."
+        correctAnswerId: A
+      - index: 4
+        question: "Vì sao không nên dùng master realm như realm nghiệp vụ thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Master realm không hỗ trợ tạo client hoặc user."
+            explanation: "Sai. Master realm vẫn hỗ trợ tạo client và user về mặt kỹ thuật, nhưng vai trò thiết kế của nó là quản trị hệ thống Keycloak."
+          - id: B
+            answer: "Master realm chỉ dành cho SAML identity provider."
+            explanation: "Sai. Master realm hỗ trợ chuẩn giao thức như các realm khác, không bị giới hạn chỉ cho SAML."
+          - id: C
+            answer: "Master realm không thể dùng database hoặc cache cluster."
+            explanation: "Sai. Master realm vận hành trên cùng hạ tầng database và cache cluster với toàn bộ các realm khác."
+          - id: D
+            answer: "Master realm quản lý admin Keycloak, cần bảo vệ riêng."
+            explanation: "Đúng. Master realm chứa các tài khoản siêu quản trị có quyền tạo, xóa và cấu hình mọi realm khác, nên cần tách biệt hoàn toàn khỏi ứng dụng nghiệp vụ và siết chặt truy cập."
+        correctAnswerId: D
+      - index: 5
+        question: "Muốn cách ly tenant mạnh hơn trong Keycloak, lựa chọn nào cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo group riêng rồi coi group là ranh giới tuyệt đối."
+            explanation: "Sai. Group trong cùng một realm vẫn chia sẻ cấu hình login, chính sách mật khẩu, client, khóa ký và không ngăn hoàn toàn rủi ro rò rỉ dữ liệu cấu hình giữa các tenant."
+          - id: B
+            answer: "Dùng chung admin account cho mọi tenant để dễ vận hành."
+            explanation: "Sai. Dùng chung tài khoản quản trị làm phá vỡ ranh giới trách nhiệm và tăng rủi ro một lỗi thao tác hoặc lộ tài khoản ảnh hưởng toàn bộ khách hàng."
+          - id: C
+            answer: "Tách realm khi cần ranh giới users, clients và sessions."
+            explanation: "Đúng. Mỗi realm có kho user, client, phiên SSO, chính sách bảo mật, khóa ký và quản trị viên riêng biệt (hoặc dùng tính năng Organizations khi phù hợp mô hình B2B nhẹ hơn), giúp cô lập tenant rõ ràng."
+          - id: D
+            answer: "Đặt tenant ID trong display name mà không áp policy."
+            explanation: "Sai. Display name chỉ là chuỗi mô tả giao diện, không tạo ra bất kỳ ranh giới kiểm soát truy cập hay cách ly dữ liệu nào."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Triển khai, Tính sẵn sàng cao và Vận hành bảo mật"
+    questions:
+      - index: 0
+        question: "Khi triển khai Keycloak sau reverse proxy, cấu hình nào cần được kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin mọi X-Forwarded-* header từ bất kỳ nguồn nào."
+            explanation: "Sai. Tin tưởng forwarded header từ nguồn không kiểm soát cho phép kẻ tấn công giả mạo IP nguồn (vượt qua brute force/allowlist) hoặc giả mạo host trong URL phát hành."
+          - id: B
+            answer: "Tắt hostname và TLS validation để proxy tự xử lý."
+            explanation: "Sai. Tắt kiểm soát hostname khiến issuer trong token và đường dẫn chuyển hướng có thể bị sai lệch hoặc lợi dụng, còn TLS vẫn phải được cấu hình đúng theo mô hình proxy."
+          - id: C
+            answer: "Đặt hostname; chỉ tin forwarded header từ proxy tin cậy."
+            explanation: "Đúng. Cấu hình hostname public tường minh giúp cố định issuer/endpoint chuẩn xác, đồng thời thiết lập chế độ proxy và danh sách proxy tin cậy để tránh giả mạo header."
+          - id: D
+            answer: "Dùng Host do client gửi làm địa chỉ public canonical."
+            explanation: "Sai. Phụ thuộc vào Host header từ client dễ dẫn đến tấn công Host header injection vào các liên kết xác thực và giá trị issuer."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong production, bảo vệ kênh giữa reverse proxy và Keycloak nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn dùng HTTP vì TLS đã kết thúc ở proxy."
+            explanation: "Sai. Nếu mạng nội bộ không được cô lập hoàn toàn hoặc nằm trong hạ tầng chia sẻ, truyền HTTP thuần giữa proxy và Keycloak có thể làm lộ mật khẩu, cookie phiên và client secret."
+          - id: B
+            answer: "Bảo vệ hop nội bộ theo trust boundary và threat model."
+            explanation: "Đúng. Tùy ranh giới tin cậy của hạ tầng, cần dùng TLS/mTLS (re-encrypt hoặc passthrough) hoặc kênh mạng được mã hóa/cô lập nghiêm ngặt cho kết nối từ proxy tới Keycloak."
+          - id: C
+            answer: "Dùng cookie đăng nhập làm chứng thư máy chủ."
+            explanation: "Sai. Cookie phiên chỉ nhận diện trình duyệt người dùng trong phiên SSO, không có cơ chế xác thực hay mã hóa kênh truyền ở tầng vận chuyển."
+          - id: D
+            answer: "Cho mọi backend truy cập cổng quản trị trực tiếp."
+            explanation: "Sai. Admin console và admin endpoint cần bị giới hạn chặt chẽ về mạng và phân quyền, không mở rộng rãi cho mọi dịch vụ nội bộ."
+        correctAnswerId: B
+      - index: 2
+        question: "Keycloak chạy nhiều node cần thành phần nền tảng nào được thiết kế sẵn sàng cao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ nhân bản file cấu hình trên từng node."
+            explanation: "Sai. Đồng bộ file cấu hình chỉ giúp các node khởi chạy giống nhau, không giải quyết chia sẻ trạng thái phiên đăng nhập hay tính nhất quán dữ liệu runtime."
+          - id: B
+            answer: "Chỉ cần load balancer, không cần database bền vững."
+            explanation: "Sai. Keycloak cần cơ sở dữ liệu quan hệ bền vững (như PostgreSQL HA) để lưu realm, user, client và cấu hình; không có database bền vững thì hệ thống sẽ mất dữ liệu."
+          - id: C
+            answer: "Một node giữ session, các node khác không cần phối hợp."
+            explanation: "Sai. Nếu session chỉ nằm cục bộ trên một node mà không đồng bộ hoặc phân tán, khi node đó gặp sự cố thì người dùng đang đăng nhập sẽ bị mất phiên và lỗi chuyển hướng."
+          - id: D
+            answer: "Database, distributed cache và load balancing phù hợp."
+            explanation: "Đúng. Cụm Keycloak HA cần database có dự phòng, distributed cache (Infinispan) đồng bộ trạng thái phiên/khóa giữa các node và load balancer kiểm tra sức khỏe chuẩn xác."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi Keycloak signing key được xoay vòng, resource server xác minh JWT nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ public key cũ vĩnh viễn và bỏ qua kid trong token."
+            explanation: "Sai. Nếu khóa cũ hết hạn hoặc bị thu hồi sau khi xoay vòng mà không cập nhật và đối chiếu kid, resource server sẽ từ chối token mới hợp lệ hoặc vẫn chấp nhận khóa đã thu hồi."
+          - id: B
+            answer: "Refresh JWKS theo chính sách và hỗ trợ overlap key."
+            explanation: "Đúng. Resource server cần cache JWKS hợp lý, làm mới khi gặp kid mới (có giới hạn tần suất để tránh DoS) và cho phép giai đoạn chuyển tiếp khi cả khóa cũ và khóa mới cùng nằm trong JWKS."
+          - id: C
+            answer: "Tin mọi kid do client gửi mà không tra JWKS."
+            explanation: "Sai. Kẻ tấn công có thể tự gắn kid giả mạo; resource server chỉ được dùng khóa công khai tra cứu từ JWKS đáng tin cậy của realm."
+          - id: D
+            answer: "Giải mã JWT bằng client secret thay cho public key."
+            explanation: "Sai. JWT access token của Keycloak mặc định ký bằng khóa bất đối xứng (như RSA/ECDSA) để resource server xác minh bằng public key trong JWKS, không dùng client secret."
+        correctAnswerId: B
+      - index: 4
+        question: "Sự kiện đăng nhập và thay đổi quản trị trong Keycloak nên được dùng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật audit events, bảo vệ log và giám sát bất thường."
+            explanation: "Đúng. Bật Login Events và Admin Events, đẩy log ra hệ thống SIEM tập trung có bảo vệ toàn vẹn (chống sửa/xóa) giúp phát hiện đăng nhập bất thường, thay đổi cấu hình trái phép và phục vụ điều tra sự cố."
+          - id: B
+            answer: "Tắt event để giảm dung lượng database production."
+            explanation: "Sai. Có thể giới hạn thời gian lưu event trong database và chuyển tiếp sang hệ thống log ngoài, chứ không nên tắt hoàn toàn vì sẽ mất dấu vết kiểm toán bảo mật."
+          - id: C
+            answer: "Ghi password và token đầy đủ để tiện điều tra."
+            explanation: "Sai. Ghi nhận mật khẩu hay token nhạy cảm dưới dạng rõ vào log vi phạm nghiêm trọng nguyên tắc bảo mật và có thể làm lộ hàng loạt phiên/tài khoản nếu log bị truy cập."
+          - id: D
+            answer: "Chỉ ghi log khi người dùng báo lỗi đăng nhập."
+            explanation: "Sai. Sự cố bảo mật hoặc thay đổi quyền ngầm thường không có người dùng báo cáo ngay; audit logging cần được bật liên tục để phát hiện sớm."
+        correctAnswerId: A

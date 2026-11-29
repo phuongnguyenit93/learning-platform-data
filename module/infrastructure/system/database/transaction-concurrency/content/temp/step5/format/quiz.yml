@@ -1,0 +1,886 @@
+quiz:
+  - groupID: 1
+    groupName: "ACID, Savepoint và An toàn giao dịch"
+    questions:
+      - index: 0
+        question: "Chuyển tiền trừ tài khoản A thành công nhưng cộng tài khoản B thất bại. Thuộc tính ACID nào đòi hủy cả hai thao tác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consistency: các ràng buộc dữ liệu luôn được kiểm tra."
+            explanation: "Sai. Consistency bảo đảm giao dịch chuyển hệ thống từ trạng thái hợp lệ này sang trạng thái hợp lệ khác theo các ràng buộc, không phải cơ chế rollback từng phần khi một bước lỗi."
+          - id: B
+            answer: "Isolation: các phiên không thấy ghi chưa được commit."
+            explanation: "Sai. Isolation điều chỉnh khả năng nhìn thấy dữ liệu giữa các phiên đồng thời chứ không xử lý hủy toàn bộ khi bước sau thất bại."
+          - id: C
+            answer: "Atomicity: các thao tác cùng commit hoặc cùng rollback."
+            explanation: "Đúng. Atomicity (tính nguyên tử) bảo đảm một giao dịch là đơn vị không thể chia nhỏ: hoặc tất cả thao tác trừ A và cộng B cùng thành công (COMMIT), hoặc cùng bị hủy bỏ (ROLLBACK)."
+          - id: D
+            answer: "Durability: dữ liệu đã commit vẫn bền qua sự cố."
+            explanation: "Sai. Durability bảo đảm kết quả của giao dịch đã COMMIT được lưu bền vững qua sự cố mất điện hoặc crash."
+        correctAnswerId: C
+      - index: 1
+        question: "Tồn kho không được âm sau COMMIT. Thiết kế nào trực tiếp bảo vệ tính nhất quán của giao dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng buffer cache để mọi lệnh cập nhật chạy nhanh hơn."
+            explanation: "Sai. Buffer cache chỉ giúp tăng tốc đọc/ghi trang dữ liệu trong RAM, không kiểm tra ràng buộc tồn kho không âm."
+          - id: B
+            answer: "Đọc từ replica để phát hiện những thay đổi chưa commit."
+            explanation: "Sai. Đọc từ replica không ngăn được việc ghi tồn kho âm trên primary và replica cũng chỉ nhận dữ liệu đã commit."
+          - id: C
+            answer: "Ràng buộc CHECK cùng logic nghiệp vụ giữ tồn kho hợp lệ."
+            explanation: "Đúng. Consistency trong ACID được bảo vệ trực tiếp bằng cách kết hợp ràng buộc ở tầng cơ sở dữ liệu (như CHECK (stock >= 0)) với logic trừ tồn kho đúng đắn trong giao dịch."
+          - id: D
+            answer: "Thêm chỉ mục thường trên tồn kho mà bỏ kiểm tra miền giá trị."
+            explanation: "Sai. Chỉ mục thường chỉ tăng tốc tìm kiếm hoặc sắp xếp chứ không cưỡng chế miền giá trị hợp lệ cho cột tồn kho."
+        correctAnswerId: C
+      - index: 2
+        question: "Phiên T1 đang cập nhật nhưng chưa COMMIT; phiên T2 không được đọc thay đổi này. Thuộc tính ACID liên quan nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Isolation: ngăn phiên khác quan sát ghi chưa commit."
+            explanation: "Đúng. Isolation (tính cô lập) kiểm soát mức độ các giao dịch đồng thời nhìn thấy thay đổi của nhau; các mức cô lập từ READ COMMITTED trở lên ngăn phiên T2 đọc dữ liệu chưa COMMIT (dirty read) của T1."
+          - id: B
+            answer: "Atomicity: hoàn tất mọi câu lệnh như một đơn vị."
+            explanation: "Sai. Atomicity bảo đảm toàn bộ giao dịch thành công hoặc thất bại cùng nhau, không trực tiếp quy định việc phiên khác có thấy dữ liệu dở dang hay không."
+          - id: C
+            answer: "Consistency: ràng buộc giá trị hợp lệ sau giao dịch."
+            explanation: "Sai. Consistency bảo đảm dữ liệu thỏa mãn bất biến và ràng buộc sau khi giao dịch hoàn tất."
+          - id: D
+            answer: "Durability: ghi kết quả commit bền vững qua crash."
+            explanation: "Sai. Durability chỉ bảo vệ dữ liệu sau khi giao dịch đã COMMIT thành công."
+        correctAnswerId: A
+      - index: 3
+        question: "DB đã xác nhận COMMIT rồi máy chủ gặp crash. Thuộc tính ACID nào yêu cầu thay đổi đã xác nhận vẫn được bảo toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Atomicity: hủy nhóm thao tác nếu một bước thất bại."
+            explanation: "Sai. Atomicity đảm bảo giao dịch chưa COMMIT hoặc gặp lỗi phải được hủy toàn bộ, không áp dụng sau khi COMMIT đã được xác nhận."
+          - id: B
+            answer: "Isolation: các phiên nhìn dữ liệu theo mức cô lập."
+            explanation: "Sai. Isolation quản lý tương tác giữa các giao dịch chạy song song, không liên quan đến phục hồi dữ liệu sau crash."
+          - id: C
+            answer: "Durability: giữ kết quả commit sau khi khởi động lại."
+            explanation: "Đúng. Durability (tính bền vững) cam kết rằng một khi DB đã báo COMMIT thành công (thường nhờ ghi nhật ký WAL/redo log xuống đĩa bền vững), thay đổi đó sẽ không bị mất dù hệ thống sập ngay sau đó."
+          - id: D
+            answer: "Consistency: mỗi trạng thái hoàn tất tuân quy tắc."
+            explanation: "Sai. Consistency liên quan đến tính hợp lệ của dữ liệu theo ràng buộc nghiệp vụ/schema."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi ghi hóa đơn và các dòng hóa đơn, ứng dụng muốn tránh hóa đơn thiếu dòng nếu lỗi giữa chừng. Cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi hóa đơn trước rồi đợi job hằng ngày bù các dòng bị thiếu."
+            explanation: "Sai. Chờ job cuối ngày bù dòng thiếu khiến hệ thống tồn tại hóa đơn sai lệch suốt trong ngày và dễ mất dấu dữ liệu."
+          - id: B
+            answer: "Cho từng INSERT tự COMMIT rồi dựa trên chỉ mục để nối dữ liệu."
+            explanation: "Sai. Nếu bật autocommit cho từng lệnh INSERT riêng lẻ, khi INSERT dòng hàng gặp lỗi thì bản ghi hóa đơn cha đã lỡ COMMIT và không tự rollback được."
+          - id: C
+            answer: "Tăng transaction timeout để mọi lệnh chắc chắn chạy thành công."
+            explanation: "Sai. Tăng timeout không ngăn được lỗi logic, lỗi vi phạm ràng buộc hay lỗi mạng làm đứt ngang quá trình chèn các dòng."
+          - id: D
+            answer: "Đặt các ghi liên quan vào cùng transaction, rollback khi lỗi."
+            explanation: "Đúng. Gom lệnh ghi hóa đơn và toàn bộ dòng chi tiết vào chung một transaction rõ ràng (BEGIN ... COMMIT) để nếu bất kỳ lệnh nào thất bại, toàn bộ được ROLLBACK sạch sẽ."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong giao dịch nhập hàng, bước cuối bị lỗi nhưng hai bước đầu cần được giữ để tiếp tục. Nên dùng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "COMMIT toàn bộ trước bước cuối rồi bỏ trạng thái transaction."
+            explanation: "Sai. Nếu COMMIT sớm trước bước cuối thì giao dịch ban đầu đã kết thúc; nếu phần sau cần hủy chung cùng hai bước đầu thì không thể rollback lại nữa."
+          - id: B
+            answer: "Đổi mức cô lập để tự hủy riêng lệnh cuối mà giữ kết quả."
+            explanation: "Sai. Thay đổi mức cô lập không có tác dụng hủy riêng một câu lệnh lỗi mà giữ lại các lệnh trước đó trong transaction."
+          - id: C
+            answer: "Khởi động một phiên DB khác để undo từng câu lệnh đã chạy."
+            explanation: "Sai. Một phiên DB khác không thể can thiệp vào bên trong transaction chưa commit của phiên hiện tại để undo từng lệnh."
+          - id: D
+            answer: "Tạo SAVEPOINT trước bước cuối rồi ROLLBACK TO SAVEPOINT."
+            explanation: "Đúng. SAVEPOINT tạo điểm đánh dấu bên trong transaction hiện tại; khi bước cuối thất bại, ROLLBACK TO SAVEPOINT chỉ hoàn tác từ điểm đánh dấu trở đi mà vẫn giữ nguyên kết quả hợp lệ của hai bước đầu."
+        correctAnswerId: D
+      - index: 6
+        question: "Một transaction chuyển tiền đã COMMIT nhưng tổng số dư bị sai vì code tính phí lỗi. Nhận xét nào đúng về ACID?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cần mã hóa invariant nghiệp vụ; ACID không sửa logic sai."
+            explanation: "Đúng. ACID bảo đảm thực thi nguyên tử, cô lập và bền vững cho các câu lệnh được gửi xuống, nhưng DB chỉ kiểm tra được các bất biến/ràng buộc được khai báo hoặc code ứng dụng thực thi đúng; code tính phí sai vẫn tạo ra trạng thái sai hợp pháp về mặt kỹ thuật."
+          - id: B
+            answer: "Atomicity tự động kiểm tra tổng số dư của mọi tài khoản."
+            explanation: "Sai. Atomicity chỉ bảo đảm chạy hết hoặc hủy hết nhóm lệnh chứ không hiểu logic nghiệp vụ tính tổng số dư."
+          - id: C
+            answer: "Durability tự động đối chiếu số dư sau mỗi lần commit."
+            explanation: "Sai. Durability chỉ lưu bền kết quả đã commit xuống đĩa chứ không kiểm toán lại logic số dư."
+          - id: D
+            answer: "Isolation tự động tính lại mọi công thức nghiệp vụ đã ghi."
+            explanation: "Sai. Isolation chỉ điều phối cạnh tranh đồng thời chứ không sửa công thức tính phí của ứng dụng."
+        correctAnswerId: A
+      - index: 7
+        question: "Client gửi lệnh thanh toán, mất kết nối trước khi nhận phản hồi COMMIT. Cách retry giảm nguy cơ tính tiền hai lần là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi lại lệnh không định danh và tin rằng lần đầu đã rollback."
+            explanation: "Sai. Mất kết nối sau khi gửi COMMIT không đồng nghĩa server đã rollback; giao dịch có thể đã COMMIT thành công trên DB và chỉ bị mất gói phản hồi trên mạng."
+          - id: B
+            answer: "Đổi transaction isolation rồi phát lại lệnh theo session mới."
+            explanation: "Sai. Đổi mức cô lập không giúp máy chủ nhận ra yêu cầu gửi lại là trùng lặp với yêu cầu trước đó."
+          - id: C
+            answer: "Dùng khóa idempotency để kiểm tra hoặc lặp lại an toàn."
+            explanation: "Đúng. Gắn idempotency key duy nhất cho yêu cầu thanh toán (lưu kèm ràng buộc UNIQUE tại DB) giúp server phát hiện lần retry đã được xử lý trước đó và trả lại kết quả cũ thay vì trừ tiền lần thứ hai."
+          - id: D
+            answer: "Tăng connection pool để hệ thống tự hủy lệnh chưa được ACK."
+            explanation: "Sai. Tăng connection pool chỉ tăng số kết nối khả dụng, không tự hủy hay khử trùng yêu cầu đã gửi xuống DB."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Các bất thường đồng thời (Concurrency Anomalies)"
+    questions:
+      - index: 0
+        question: "T1 cập nhật số dư nhưng chưa COMMIT; T2 đọc giá trị mới rồi T1 ROLLBACK. T2 đã gặp bất thường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dirty read: đọc thay đổi mà giao dịch ghi chưa commit."
+            explanation: "Đúng. Dirty read xảy ra khi giao dịch T2 đọc dữ liệu đang được T1 sửa đổi nhưng chưa COMMIT; sau khi T1 ROLLBACK, T2 đang cầm một giá trị ma chưa từng tồn tại hợp lệ."
+          - id: B
+            answer: "Phantom read: tập dòng thỏa điều kiện có thêm bản ghi."
+            explanation: "Sai. Phantom read là khi cùng một truy vấn điều kiện trả về số lượng dòng khác nhau do giao dịch khác chèn/xóa dòng mới và đã COMMIT."
+          - id: C
+            answer: "Lost update: hai phép ghi đè làm mất một thay đổi."
+            explanation: "Sai. Lost update xảy ra khi hai giao dịch cùng ghi vào một dòng làm mất kết quả cập nhật của một bên."
+          - id: D
+            answer: "Write skew: hai ghi khác dòng vi phạm bất biến chung."
+            explanation: "Sai. Write skew xảy ra trên hai dòng khác nhau khi hai giao dịch đọc từ snapshot cũ rồi cùng cập nhật vi phạm bất biến chung."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong cùng transaction, T1 đọc giá sản phẩm hai lần; T2 COMMIT đổi giá giữa hai lần đọc. Hiện tượng nào xảy ra nếu T1 thấy hai giá khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dirty read: đọc giá chưa được phiên thay đổi commit."
+            explanation: "Sai. T2 đã COMMIT trước lần đọc thứ hai của T1 nên đây không phải dirty read."
+          - id: B
+            answer: "Phantom read: số dòng thỏa điều kiện tăng lên."
+            explanation: "Sai. Số lượng dòng thỏa điều kiện không thay đổi, chỉ giá trị trên cùng một dòng bị thay đổi."
+          - id: C
+            answer: "Write skew: hai transaction sửa các dòng khác nhau."
+            explanation: "Sai. Write skew là bất thường ghi trên các dòng khác nhau phá vỡ bất biến chung, không phải đọc lặp cùng một dòng."
+          - id: D
+            answer: "Non-repeatable read: cùng dòng bị phiên khác sửa giữa hai lần."
+            explanation: "Đúng. Non-repeatable read (fuzzy read) xảy ra khi trong một transaction, cùng một dòng dữ liệu được đọc hai lần cho ra hai giá trị khác nhau vì một giao dịch khác đã sửa dòng đó và COMMIT ở giữa."
+        correctAnswerId: D
+      - index: 2
+        question: "T1 hai lần đếm đơn có status='open'; giữa hai lần T2 INSERT đơn open và COMMIT. Nếu kết quả đếm khác, đó là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Non-repeatable read: cùng một dòng bị đổi giá trị."
+            explanation: "Sai. Non-repeatable read liên quan tới việc một dòng đã có bị sửa đổi giá trị, còn ở đây xuất hiện thêm dòng mới thỏa predicate."
+          - id: B
+            answer: "Dirty read: T1 thấy một lệnh ghi chưa được COMMIT."
+            explanation: "Sai. T2 đã COMMIT đơn mới trước khi T1 đếm lần hai nên không phải dirty read."
+          - id: C
+            answer: "Lost update: hai phiên ghi đè giá trị một dòng."
+            explanation: "Sai. Không có hai giao dịch nào ghi đè mất cập nhật của nhau."
+          - id: D
+            answer: "Phantom read: tập dòng thỏa predicate đã thay đổi."
+            explanation: "Đúng. Phantom read xảy ra khi cùng một điều kiện tìm kiếm (predicate WHERE status = 'open') được chạy lại trong cùng transaction nhưng tập dòng khớp bị thay đổi do giao dịch khác đã INSERT (hoặc DELETE) dòng thỏa điều kiện và COMMIT."
+        correctAnswerId: D
+      - index: 3
+        question: "Hai phiên cùng đọc stock=10, mỗi phiên trừ 1 bằng cách ghi stock=9. Sau hai COMMIT stock vẫn 9. Đây là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dirty read: một phiên đã thấy giá trị chưa commit."
+            explanation: "Sai. Cả hai phiên đều đọc giá trị stock=10 đã được commit trước đó."
+          - id: B
+            answer: "Phantom read: tập sản phẩm tăng thêm một phần tử."
+            explanation: "Sai. Không có dòng sản phẩm mới nào được chèn thêm để gây phantom read."
+          - id: C
+            answer: "Lost update: phép ghi sau xóa hiệu ứng của phép ghi trước."
+            explanation: "Đúng. Đây là mẫu hình read-modify-write kinh điển gây Lost update: cả hai phiên tính dựa trên giá trị cũ 10 và ghi đè giá trị 9 lên nhau, làm mất một lượt trừ tồn kho."
+          - id: D
+            answer: "Read skew: hai cột của cùng bảng được đọc khác lúc."
+            explanation: "Sai. Read skew là hiện tượng chỉ đọc nhìn thấy trạng thái không nhất quán giữa hai thời điểm snapshot khác nhau, không phải ghi đè mất cập nhật."
+        correctAnswerId: C
+      - index: 4
+        question: "Có hai bác sĩ A/B cùng trực; mỗi phiên thấy cả hai đang trực rồi tắt lịch trực của chính mình. Cuối cùng không ai trực. Đây là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lost update: hai phiên cùng ghi đè một dòng bác sĩ."
+            explanation: "Sai. Phiên thứ nhất chỉ sửa dòng bác sĩ A, phiên thứ hai chỉ sửa dòng bác sĩ B, nên hai phiên không ghi đè cùng một dòng như lost update."
+          - id: B
+            answer: "Dirty read: một phiên đọc ghi chưa commit của bên kia."
+            explanation: "Sai. Cả hai phiên đều đọc dữ liệu đã commit từ snapshot ban đầu."
+          - id: C
+            answer: "Non-repeatable read: cùng dòng được đọc thấy giá trị khác."
+            explanation: "Sai. Mỗi phiên chỉ đọc một lần trước khi cập nhật, không phải đọc lại cùng dòng bị đổi."
+          - id: D
+            answer: "Write skew: cập nhật khác dòng phá vỡ bất biến chung."
+            explanation: "Đúng. Write skew là bất thường đặc trưng dưới Snapshot Isolation: hai giao dịch cùng đọc tập dữ liệu hợp lệ (2 bác sĩ đang trực), mỗi giao dịch sửa một dòng khác nhau không xung đột trực tiếp, nhưng kết hợp cả hai lại vi phạm bất biến chung (phải có ít nhất 1 người trực)."
+        correctAnswerId: D
+      - index: 5
+        question: "T1 đọc số dư A trước chuyển khoản, rồi số dư B sau khi T2 chuyển từ A sang B và COMMIT. Tổng sai tạm thời. Bất thường này là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lost update: hai transaction ghi đè cùng một số dư."
+            explanation: "Sai. T1 chỉ thực hiện thao tác đọc chứ không ghi đè số dư nào."
+          - id: B
+            answer: "Dirty write: một transaction sửa dòng chưa commit."
+            explanation: "Sai. T2 đã COMMIT và T1 không sửa dòng chưa commit."
+          - id: C
+            answer: "Read skew: hai giá trị được đọc từ hai snapshot khác nhau."
+            explanation: "Đúng. Read skew xảy ra (phổ biến dưới READ COMMITTED) khi một giao dịch chỉ đọc nhìn thấy một phần dữ liệu từ thời điểm trước khi giao dịch chuyển tiền commit và phần còn lại từ thời điểm sau khi commit, làm tổng A+B bị lệch tạm thời."
+          - id: D
+            answer: "Phantom read: tập dòng tài khoản có thêm bản ghi."
+            explanation: "Sai. Số lượng tài khoản không thay đổi nên không phải phantom read."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Mức cô lập và Toàn vẹn duy nhất"
+    questions:
+      - index: 0
+        question: "Ở READ COMMITTED kiểu PostgreSQL, hai SELECT liên tiếp trong một transaction thường lấy dữ liệu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi câu lệnh nhận snapshot mới tại lúc lệnh bắt đầu."
+            explanation: "Đúng. Ở mức READ COMMITTED trong PostgreSQL, mỗi câu lệnh đơn lẻ tự nhận một snapshot mới tại thời điểm câu lệnh đó bắt đầu chạy, nên SELECT thứ hai sẽ thấy mọi thay đổi đã COMMIT của các phiên khác trước khi SELECT thứ hai khởi chạy."
+          - id: B
+            answer: "Hai SELECT dùng snapshot cố định từ khi transaction mở."
+            explanation: "Sai. Giữ một snapshot cố định từ câu lệnh đầu của toàn bộ transaction là hành vi của REPEATABLE READ và SERIALIZABLE trong PostgreSQL."
+          - id: C
+            answer: "SELECT sau có thể đọc dữ liệu chưa commit của phiên khác."
+            explanation: "Sai. PostgreSQL không cho phép đọc dữ liệu chưa commit (ngay cả khi đặt READ UNCOMMITTED cũng hành xử như READ COMMITTED)."
+          - id: D
+            answer: "Mọi SELECT khóa hàng đã đọc đến khi transaction kết thúc."
+            explanation: "Sai. Trong MVCC của PostgreSQL, SELECT thường không khóa dòng để chặn người ghi."
+        correctAnswerId: A
+      - index: 1
+        question: "Ở PostgreSQL REPEATABLE READ, phát biểu nào về snapshot và write skew là chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi lệnh lấy snapshot mới và luôn chặn mọi write skew."
+            explanation: "Sai. Ở REPEATABLE READ, toàn bộ transaction dùng chung snapshot lấy tại câu lệnh đầu tiên (không lấy snapshot mới mỗi lệnh), và vẫn không chặn được write skew."
+          - id: B
+            answer: "Giữ snapshot ổn định nhưng vẫn có thể gặp write skew."
+            explanation: "Đúng. PostgreSQL hiện thực REPEATABLE READ bằng Snapshot Isolation: giữ nguyên một snapshot nhất quán trong suốt transaction (chặn dirty read, non-repeatable read và phantom read theo chuẩn PostgreSQL), nhưng vẫn có thể xảy ra write skew trên các dòng khác nhau."
+          - id: C
+            answer: "Các lệnh SELECT khóa toàn bộ dòng dữ liệu đã truy cập."
+            explanation: "Sai. SELECT thường ở REPEATABLE READ chỉ đọc phiên bản cũ theo snapshot MVCC mà không khóa các dòng đã truy cập."
+          - id: D
+            answer: "Mức cô lập này tương đương SERIALIZABLE cho mọi bất biến."
+            explanation: "Sai. Chỉ mức SERIALIZABLE (dùng Serializable Snapshot Isolation - SSI) mới phát hiện và chặn được bất thường write skew; REPEATABLE READ không tương đương SERIALIZABLE."
+        correctAnswerId: B
+      - index: 2
+        question: "Đâu là yêu cầu cốt lõi của mức cô lập SERIALIZABLE khi giao dịch chạy đồng thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi SELECT nhìn được thay đổi đã COMMIT ngay lập tức."
+            explanation: "Sai. Việc nhìn thấy thay đổi vừa COMMIT của phiên khác giữa chừng bên trong một transaction chính là đặc trưng của READ COMMITTED và vi phạm tính cô lập của SERIALIZABLE."
+          - id: B
+            answer: "Giao dịch được COMMIT theo đúng thứ tự chúng bắt đầu."
+            explanation: "Sai. Thứ tự tương đương tuần tự hợp lệ không bắt buộc phải trùng với thứ tự thời điểm BEGIN của các giao dịch."
+          - id: C
+            answer: "Kết quả tương đương một thứ tự thực thi tuần tự hợp lệ."
+            explanation: "Đúng. Tính khả tuần tự (Serializability) yêu cầu hiệu ứng cuối cùng và dữ liệu quan sát được khi chạy đồng thời nhiều giao dịch phải hoàn toàn tương đương với ít nhất một kịch bản chạy nối tiếp từng giao dịch một không chồng lấn."
+          - id: D
+            answer: "Từng câu lệnh chạy riêng lẻ và bỏ qua dữ liệu phiên khác."
+            explanation: "Sai. Các giao dịch vẫn tương tác trên cùng dữ liệu chung; DB dùng khóa phạm vi hoặc kiểm tra phụ thuộc (như SSI) để bảo đảm tính tương đương tuần tự."
+        correctAnswerId: C
+      - index: 3
+        question: "Hai giao dịch SERIALIZABLE xung đột, DB hủy một giao dịch với lỗi serialization. Ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry riêng câu lệnh cuối trong transaction đã bị hủy."
+            explanation: "Sai. Khi xảy ra lỗi serialization (SQLSTATE 40001), toàn bộ transaction đã bị DB ép rollback hoặc ở trạng thái aborted, không thể chỉ chạy lại câu lệnh cuối."
+          - id: B
+            answer: "Ghi đè kết quả bằng UPDATE mới không cần kiểm tra nữa."
+            explanation: "Sai. Bỏ qua logic đọc/kiểm tra rồi UPDATE đè sẽ làm hỏng tính đúng đắn nghiệp vụ mà SERIALIZABLE đang bảo vệ."
+          - id: C
+            answer: "Retry toàn bộ transaction sau lỗi theo chính sách hữu hạn."
+            explanation: "Đúng. Lỗi serialization là cơ chế bảo vệ bình thường của điều khiển đồng thời lạc quan/SSI; ứng dụng cần bắt mã lỗi đó, rollback gọn và chạy lại toàn bộ transaction từ đầu (đọc mới + tính toán + ghi) theo giới hạn số lần retry kèm backoff."
+          - id: D
+            answer: "Đổi mọi transaction sang READ UNCOMMITTED để tránh lỗi."
+            explanation: "Sai. Hạ xuống READ UNCOMMITTED làm mất hết bảo đảm cô lập và mở cửa cho dữ liệu sai lệch."
+        correctAnswerId: C
+      - index: 4
+        question: "Hai phiên cùng thấy email chưa tồn tại rồi cùng INSERT. Kiểm tra nào phải cưỡng chế tại DB để tránh trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "UNIQUE constraint trên email và xử lý conflict khi INSERT."
+            explanation: "Đúng. Kiểm tra bằng SELECT trước rồi INSERT tại ứng dụng luôn dính điều kiện tranh chấp (TOCTOU race condition); bắt buộc phải có UNIQUE constraint (hoặc unique index) tại tầng DB và xử lý lỗi trùng khóa (hoặc ON CONFLICT) khi chèn."
+          - id: B
+            answer: "SELECT kiểm tra email trước INSERT ở ứng dụng mỗi phiên."
+            explanation: "Sai. Dưới hầu hết mức cô lập (kể cả Snapshot Isolation), hai phiên đọc đồng thời đều thấy email chưa có và đều vượt qua bước kiểm tra SELECT tại ứng dụng."
+          - id: C
+            answer: "INDEX thường trên email và chặn trùng bằng điều kiện WHERE."
+            explanation: "Sai. INDEX không duy nhất không ngăn được hai bản ghi cùng giá trị email được chèn đồng thời."
+          - id: D
+            answer: "Cache danh sách email đang có ở mỗi worker của hệ thống."
+            explanation: "Sai. Cache ở từng worker không đồng bộ tức thời và không thay thế được tính nguyên tử của ràng buộc tại cơ sở dữ liệu."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Chiến lược cập nhật và Cơ chế khóa (Locking)"
+    questions:
+      - index: 0
+        question: "Nhiều phiên tăng cùng một counter; thao tác nào giảm rủi ro lost update thay cho đọc rồi ghi giá trị mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SELECT value trước rồi UPDATE bằng value+1 tại client."
+            explanation: "Sai. Đọc về client rồi ghi lại giá trị value + 1 tính sẵn là mẫu read-modify-write không nguyên tử, rất dễ mất lượt cập nhật khi hai phiên đọc cùng giá trị cũ."
+          - id: B
+            answer: "Gửi hai UPDATE value=giá_trị_cũ+1 theo thứ tự."
+            explanation: "Sai. Gửi giá trị cố định tính từ giá trị cũ vẫn bị ghi đè mất nếu nhiều phiên tính trên cùng giá trị đọc ban đầu."
+          - id: C
+            answer: "UPDATE counter SET value=value+1 trong một lệnh ghi."
+            explanation: "Đúng. Thực hiện cập nhật nguyên tử ngay tại câu lệnh DB (UPDATE counter SET value = value + 1) khiến DB tự lấy khóa dòng trên bản ghi và cộng trực tiếp trên giá trị mới nhất, loại bỏ hoàn toàn lost update giữa các phiên."
+          - id: D
+            answer: "Đọc counter từ replica rồi ghi lại kết quả lên primary."
+            explanation: "Sai. Đọc từ replica vốn có độ trễ đồng bộ (lag) rồi ghi đè lên primary càng làm trầm trọng nguy cơ ghi đè mất dữ liệu mới."
+        correctAnswerId: C
+      - index: 1
+        question: "Ứng dụng dùng version để chỉnh hồ sơ theo optimistic locking. UPDATE nào phát hiện hồ sơ bị người khác đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "UPDATE ... WHERE id=? và bỏ điều kiện version ở câu ghi."
+            explanation: "Sai. Nếu bỏ version khỏi mệnh đề WHERE, câu UPDATE sẽ ghi đè bất chấp phiên bản đã đổi bởi người khác."
+          - id: B
+            answer: "UPDATE ... WHERE version=? mà không lọc khóa hồ sơ."
+            explanation: "Sai. Thiếu id = ? trong WHERE sẽ cập nhật nhầm toàn bộ các hồ sơ khác đang có cùng số version."
+          - id: C
+            answer: "UPDATE ... WHERE id=? và đặt version về giá trị ban đầu."
+            explanation: "Sai. Không kiểm tra version ở điều kiện lọc và đặt lại version về giá trị ban đầu không phát hiện được xung đột ghi đồng thời."
+          - id: D
+            answer: "UPDATE ... WHERE id=? AND version=?, đồng thời tăng version."
+            explanation: "Đúng. Điều kiện WHERE id = ? AND version = ? kết hợp SET ..., version = version + 1 tạo phép kiểm tra và cập nhật có điều kiện (Compare-And-Swap): chỉ thành công khi không có ai sửa hồ sơ kể từ lúc đọc."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi UPDATE ... WHERE id=? AND version=? ảnh hưởng 0 dòng, cách diễn giải phù hợp nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lệnh đã thành công vì update 0 dòng nghĩa là không đổi."
+            explanation: "Sai. Số dòng ảnh hưởng bằng 0 nghĩa là điều kiện id và version không khớp (thường do version đã bị tăng bởi phiên khác hoặc bản ghi đã bị xóa), không phải cập nhật thành công."
+          - id: B
+            answer: "Dữ liệu có thể đã đổi; cần đọc lại và xử lý xung đột."
+            explanation: "Đúng. Khi câu lệnh cập nhật có kiểm tra version trả về rowCount == 0, ứng dụng biết phiên bản mình đang giữ đã cũ (hoặc bản ghi không còn), từ đó chủ động đọc lại trạng thái mới để báo xung đột hoặc thử lại."
+          - id: C
+            answer: "Mọi lỗi đều do deadlock nên cần restart toàn bộ DB."
+            explanation: "Sai. Xung đột optimistic locking trả về 0 dòng cập nhật chứ không phải lỗi deadlock và hoàn toàn không cần restart DB."
+          - id: D
+            answer: "Dòng chắc chắn bị xóa và không cần kiểm tra phiên bản."
+            explanation: "Sai. Phổ biến nhất là do phiên khác vừa sửa làm version thay đổi, chứ không thể kết luận chắc chắn dòng đã bị xóa nếu chưa đọc kiểm tra lại."
+        correctAnswerId: B
+      - index: 3
+        question: "Hai phiên cần sửa cùng một tài khoản, phải đọc trạng thái hiện tại trước khi ghi. Biện pháp bi quan nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SELECT ... FOR UPDATE để khóa dòng trong transaction."
+            explanation: "Đúng. SELECT ... FOR UPDATE đặt khóa ghi (exclusive row lock) ngay tại thời điểm đọc tài khoản, buộc phiên thứ hai muốn đọc để sửa phải chờ tới khi phiên thứ nhất COMMIT hoặc ROLLBACK xong mới đọc được trạng thái mới nhất."
+          - id: B
+            answer: "SELECT ... FOR SHARE rồi cho cả hai phiên ghi đồng thời."
+            explanation: "Sai. SELECT ... FOR SHARE chỉ lấy khóa chia sẻ cho phép nhiều phiên cùng giữ; nếu cả hai phiên giữ khóa S rồi cùng đòi nâng cấp lên khóa X để UPDATE sẽ rất dễ dẫn tới deadlock."
+          - id: C
+            answer: "SELECT thường rồi đợi sau COMMIT mới sửa giá trị."
+            explanation: "Sai. SELECT thường không khóa dòng và sau COMMIT của phiên thứ nhất thì giao dịch thứ hai đang mở (nếu ở snapshot isolation) hoặc dữ liệu đã đọc trước đó vẫn có nguy cơ sai lệch."
+          - id: D
+            answer: "SELECT từ replica rồi khóa bảng báo cáo trước khi ghi."
+            explanation: "Sai. Đọc từ replica có thể thấy dữ liệu trễ và khóa bảng báo cáo không bảo vệ được dòng tài khoản trên primary."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong PostgreSQL MVCC, T1 giữ row lock FOR UPDATE trên dòng X. Điều gì xảy ra với SELECT thường của T2?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SELECT thường phải chờ row lock của T1 được giải phóng."
+            explanation: "Sai. Điểm mạnh cốt lõi của MVCC (readers do not block writers, writers do not block readers) là SELECT thường không bị chặn bởi row lock FOR UPDATE."
+          - id: B
+            answer: "SELECT thường bị chuyển thành SELECT FOR UPDATE tự động."
+            explanation: "Sai. PostgreSQL không tự ý nâng cấp SELECT thường thành SELECT FOR UPDATE."
+          - id: C
+            answer: "SELECT thường vẫn đọc phiên bản nhìn thấy theo snapshot."
+            explanation: "Đúng. Trong PostgreSQL MVCC, SELECT thường không xin khóa dòng mà đọc phiên bản dữ liệu hợp lệ tương ứng với snapshot của T2, nên chạy song song mượt mà không phải chờ T1 nhả khóa."
+          - id: D
+            answer: "SELECT thường bỏ qua toàn bộ dòng đang có row lock."
+            explanation: "Sai. SELECT thường vẫn trả về dòng X theo phiên bản đã commit trong snapshot của T2, không bỏ qua dòng đó."
+        correctAnswerId: C
+      - index: 5
+        question: "Với khóa Shared (S) và Exclusive (X) thông dụng, cặp nào tương thích trên cùng tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai exclusive lock có thể cùng ghi một dòng dữ liệu."
+            explanation: "Sai. Hai khóa Exclusive (X) xung đột với nhau để ngăn hai giao dịch ghi đè đồng thời lên cùng một dòng."
+          - id: B
+            answer: "Hai shared lock có thể cùng giữ khi chưa có exclusive lock."
+            explanation: "Đúng. Khóa Shared (S) cho phép nhiều phiên cùng đọc đồng thời một tài nguyên miễn là không có phiên nào đang giữ khóa Exclusive (X) trên tài nguyên đó."
+          - id: C
+            answer: "Một shared và một exclusive cùng giữ trên một dòng."
+            explanation: "Sai. Khóa Exclusive (X) xung đột với cả khóa Shared (S) lẫn khóa Exclusive (X) khác."
+          - id: D
+            answer: "Mọi exclusive lock tự chuyển thành shared khi có reader."
+            explanation: "Sai. Khóa Exclusive (X) không tự hạ cấp thành Shared (S) khi có reader xin khóa S; reader xin khóa S sẽ phải chờ cho tới khi khóa X được giải phóng."
+        correctAnswerId: B
+      - index: 6
+        question: "Từ khóa toàn bảng sang khóa từng dòng thường có tác động nào khi workload ghi ở các dòng khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên phạm vi chặn nhưng giảm số lượng index phải dùng."
+            explanation: "Sai. Khóa từng dòng thu hẹp đáng kể phạm vi xung đột so với khóa toàn bảng chứ không giữ nguyên phạm vi chặn."
+          - id: B
+            answer: "Ngăn toàn bộ deadlock vì mỗi phiên chỉ giữ khóa một dòng."
+            explanation: "Sai. Khóa từng dòng vẫn có thể xảy ra deadlock nếu hai giao dịch khóa nhiều dòng theo thứ tự ngược nhau."
+          - id: C
+            answer: "Giảm ghi chặn nhau trên các dòng khác nhau, tốn thêm khóa."
+            explanation: "Đúng. Khóa hạt mịn (row-level lock) tăng mạnh mức độ song song vì hai phiên ghi hai dòng khác nhau không chặn nhau, nhưng đánh đổi bằng chi phí bộ nhớ và quản lý nhiều đối tượng khóa hơn so với một table lock duy nhất."
+          - id: D
+            answer: "Tăng khóa bảng bắt buộc để tránh các phiên ghi song song."
+            explanation: "Sai. Chuyển sang khóa từng dòng nhằm giảm nhu cầu khóa toàn bảng, giúp các phiên ghi ở những dòng khác nhau chạy song song."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Deadlock, Lock Timeout và Giảm tranh chấp khóa"
+    questions:
+      - index: 0
+        question: "T1 giữ lock A rồi chờ B; T2 giữ lock B rồi chờ A. Đây là tình huống gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lock timeout vì hai phiên đều vượt thời gian chờ cấu hình."
+            explanation: "Sai. Lock timeout xảy ra khi một phiên chờ khóa vượt ngưỡng thời gian quy định (thậm chí chỉ có một bên giữ khóa lâu mà không có vòng chờ)."
+          - id: B
+            answer: "Lost update vì hai phiên cùng ghi một phiên bản dữ liệu."
+            explanation: "Sai. Lost update là ghi đè mất cập nhật khi thiếu khóa hoặc kiểm soát phiên bản, không phải chờ vòng lẫn nhau."
+          - id: C
+            answer: "Phantom read vì T2 thêm dòng mới trùng điều kiện lọc."
+            explanation: "Sai. Phantom read là bất thường đọc thêm dòng mới thỏa predicate."
+          - id: D
+            answer: "Deadlock vì tồn tại chu trình phụ thuộc chờ khóa."
+            explanation: "Đúng. Đồ thị chờ khóa (wait-for graph) hình thành chu trình khép kín T1 -> T2 -> T1 khiến cả hai giao dịch chờ nhau vô hạn; đây chính là deadlock."
+        correctAnswerId: D
+      - index: 1
+        question: "Hai giao dịch cần khóa dòng A và B. Cách giảm xác suất deadlock khi cùng xử lý hai dòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một giao dịch khóa A rồi B, giao dịch kia khóa B rồi A."
+            explanation: "Sai. Khóa theo hai thứ tự ngược nhau (A -> B và B -> A) chính là nguyên nhân trực tiếp tạo ra chu trình deadlock."
+          - id: B
+            answer: "Mỗi giao dịch lấy khóa bất kỳ theo kết quả truy vấn đầu."
+            explanation: "Sai. Khóa theo thứ tự ngẫu nhiên phụ thuộc kết quả truy vấn đầu vẫn dễ tạo thứ tự đối nghịch và dẫn đến deadlock."
+          - id: C
+            answer: "Giao dịch khóa một dòng rồi ngủ ngẫu nhiên trước dòng sau."
+            explanation: "Sai. Ngủ giữa hai lần xin khóa kéo dài thời gian giữ khóa dòng đầu tiên, làm tăng xung đột và vẫn không loại bỏ chu trình chờ."
+          - id: D
+            answer: "Các giao dịch lấy khóa A rồi B theo cùng một thứ tự."
+            explanation: "Đúng. Quy ước toàn cục bắt buộc mọi giao dịch luôn xin khóa tài nguyên theo một thứ tự tất định chung (ví dụ sắp tăng dần theo khóa chính id: luôn khóa A trước B) sẽ phá vỡ điều kiện chờ vòng tròn và ngăn ngừa deadlock hiệu quả."
+        correctAnswerId: D
+      - index: 2
+        question: "DB phát hiện deadlock và chọn một transaction làm victim. Ứng dụng cần làm gì với giao dịch nạn nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rollback và retry toàn bộ transaction theo giới hạn đặt ra."
+            explanation: "Đúng. Khi DB hủy giao dịch nạn nhân bằng lỗi deadlock (và rollback các thay đổi dở dang của nó), ứng dụng phải đảm bảo phiên được rollback sạch sẽ rồi chạy lại toàn bộ transaction từ đầu theo giới hạn retry với jitter."
+          - id: B
+            answer: "COMMIT phần ghi đã thực hiện trong transaction lỗi."
+            explanation: "Sai. Giao dịch nạn nhân đã bị DB ép rollback/abort nên không thể COMMIT các thay đổi của nó."
+          - id: C
+            answer: "Retry riêng lệnh đang chờ khóa trên phiên đã thất bại."
+            explanation: "Sai. Trạng thái trước đó của giao dịch đã bị hủy bỏ; retry riêng một câu lệnh lẻ trong transaction lỗi sẽ thất bại hoặc mất ngữ cảnh nhất quán."
+          - id: D
+            answer: "Bỏ transaction và giữ các thay đổi trước khi bị khóa."
+            explanation: "Sai. Các thay đổi trước khi bị khóa trong cùng transaction đã bị rollback cùng với nạn nhân chứ không được giữ lại."
+        correctAnswerId: A
+      - index: 3
+        question: "Một transaction chờ khóa quá lâu và bị lock timeout, nhưng không có chu trình chờ. Nhận xét nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lock timeout chỉ xảy ra khi deadlock detector tìm thấy vòng."
+            explanation: "Sai. Khi phát hiện vòng chờ, deadlock detector xử lý bằng lỗi deadlock ngay lập tức (thường sau deadlock_timeout ngắn) thay vì chờ lock timeout thuần túy."
+          - id: B
+            answer: "Lock timeout đồng nghĩa mọi dữ liệu transaction bị mất bền."
+            explanation: "Sai. Lock timeout chỉ hủy câu lệnh hoặc giao dịch đang chờ chứ không làm mất dữ liệu đã commit bền vững trước đó."
+          - id: C
+            answer: "Lock timeout chứng minh optimizer chọn sai chỉ mục."
+            explanation: "Sai. Lock timeout cho biết có phiên khác giữ khóa quá lâu trên tài nguyên cần truy cập, không trực tiếp chứng minh optimizer chọn sai index."
+          - id: D
+            answer: "Lock timeout có thể xảy ra ngay cả khi không có deadlock."
+            explanation: "Đúng. Lock timeout xảy ra đơn giản khi thời gian chờ một khóa đang bị giao dịch khác giữ quá lâu (ví dụ phiên giữ khóa đang chạy transaction dài hoặc bị idle-in-transaction) vượt quá ngưỡng lock_timeout, hoàn toàn không cần có chu trình deadlock."
+        correctAnswerId: D
+      - index: 4
+        question: "Một giao dịch mở lâu khi đang gọi API ngoài, khiến nhiều phiên ghi chờ khóa. Hướng sửa hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng timeout giữ lock để phiên chờ lâu mà không báo lỗi."
+            explanation: "Sai. Tăng timeout chỉ khiến nhiều phiên xếp hàng chờ lâu hơn, nhanh chóng làm cạn kiệt connection pool của ứng dụng."
+          - id: B
+            answer: "Đưa gọi mạng ra ngoài transaction để giảm thời gian giữ khóa."
+            explanation: "Đúng. Tuyệt đối tránh giữ DB transaction và khóa dòng trong lúc thực hiện I/O mạng ra ngoài (vốn chậm và khó lường); hãy tách lời gọi API ra trước khi mở transaction ngắn gọn hoặc dùng mẫu outbox xử lý sau commit."
+          - id: C
+            answer: "Chuyển cả thao tác API thành câu lệnh SELECT bên trong DB."
+            explanation: "Sai. Không thể và không nên đẩy lời gọi HTTP/API ngoài vào câu SELECT bên trong database."
+          - id: D
+            answer: "Tăng số worker ghi đồng thời nhưng giữ nguyên transaction."
+            explanation: "Sai. Tăng thêm worker ghi đồng thời trong khi mỗi worker vẫn giữ khóa lâu càng làm tăng tắc nghẽn chờ khóa."
+        correctAnswerId: B
+      - index: 5
+        question: "Một counter chung bị hàng trăm worker UPDATE liên tục và trở thành hot row. Cách giảm tranh chấp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tán counter qua nhiều shard rồi tổng hợp khi đọc."
+            explanation: "Đúng. Kỹ thuật sharded counter chia một bộ đếm nóng thành K hàng/bucket độc lập (mỗi worker chọn ngẫu nhiên hoặc theo shard_id một dòng để cộng), giảm tranh chấp khóa xuống K lần và chỉ SUM(count) khi cần đọc tổng."
+          - id: B
+            answer: "Thêm nhiều index mới trên dòng counter đang bị tranh chấp."
+            explanation: "Sai. Thêm nhiều index trên dòng counter càng làm mỗi lượt UPDATE tốn thêm chi phí cập nhật chỉ mục mà không giảm tranh chấp khóa trên dòng đó."
+          - id: C
+            answer: "Mọi worker đọc counter từ replica rồi ghi lên cùng dòng."
+            explanation: "Sai. Mọi worker vẫn ghi vào cùng một dòng duy nhất trên primary nên điểm nghẽn row lock không hề giảm."
+          - id: D
+            answer: "Giữ lock dòng counter lâu hơn để hạn chế số lần cập nhật."
+            explanation: "Sai. Giữ lock dòng counter lâu hơn chỉ làm hàng đợi chờ khóa dài thêm và giảm thông lượng."
+        correctAnswerId: A
+      - index: 6
+        question: "Các worker nhận tác vụ từ queue DB, muốn bỏ qua task đã bị worker khác khóa. Dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SELECT ... FOR UPDATE NOWAIT để tự bỏ qua các task khóa."
+            explanation: "Sai. FOR UPDATE NOWAIT ném lỗi ngay khi gặp dòng đang bị khóa thay vì lặng lẽ bỏ qua để lấy dòng tiếp theo."
+          - id: B
+            answer: "SELECT ... FOR SHARE để tự nhận quyền cập nhật mọi task."
+            explanation: "Sai. FOR SHARE chỉ lấy khóa đọc chia sẻ, nhiều worker vẫn có thể cùng đọc một task và xung đột khi cập nhật."
+          - id: C
+            answer: "SELECT ... DISTINCT để loại trùng task đã bị khóa."
+            explanation: "Sai. DISTINCT chỉ loại bỏ dòng trùng trong kết quả SELECT, không liên quan đến trạng thái row lock."
+          - id: D
+            answer: "SELECT ... FOR UPDATE SKIP LOCKED để lấy task chưa khóa."
+            explanation: "Đúng. SELECT ... FOR UPDATE SKIP LOCKED tự động bỏ qua các dòng đang bị giao dịch khác giữ khóa và chỉ khóa, trả về những tác vụ chưa có ai xử lý, rất phù hợp cho mô hình DB job queue nhiều worker."
+        correctAnswerId: D
+      - index: 7
+        question: "Cần thử khóa một dòng ngay; nếu khóa đang bận thì trả lỗi tức thời để xử lý. Chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SELECT ... FOR UPDATE SKIP LOCKED để báo lỗi khi khóa bận."
+            explanation: "Sai. SKIP LOCKED bỏ qua các dòng đang bị khóa và trả về tập rỗng (hoặc dòng kế tiếp) chứ không ném lỗi ngay."
+          - id: B
+            answer: "SELECT ... FOR UPDATE NOWAIT để báo lỗi khi khóa đang bận."
+            explanation: "Đúng. SELECT ... FOR UPDATE NOWAIT cố gắng lấy khóa ghi ngay lập tức; nếu dòng đang bị phiên khác giữ khóa, DB không xếp hàng chờ mà trả về lỗi lock_not_available tức thì để ứng dụng xử lý."
+          - id: C
+            answer: "SELECT thường rồi tăng statement timeout để phát lỗi tức thì."
+            explanation: "Sai. SELECT thường không xin khóa dòng nên không phát hiện được khóa đang bận."
+          - id: D
+            answer: "SELECT ... FOR SHARE để đợi ghi xong rồi mới đọc dữ liệu."
+            explanation: "Sai. FOR SHARE vẫn mặc định đứng chờ khi dòng đang bị khóa ghi (Exclusive lock) nắm giữ."
+        correctAnswerId: B
+      - index: 8
+        question: "Sử dụng SKIP LOCKED cho hàng đợi có thể gây nhược điểm nào nếu một task liên tục bị khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Task luôn được lấy đầu tiên vì nó từng có row lock."
+            explanation: "Sai. Ngược lại, task đang có row lock sẽ bị các worker dùng SKIP LOCKED bỏ qua chứ không được lấy."
+          - id: B
+            answer: "Task có thể bị bỏ qua lâu và khó bảo đảm xử lý công bằng."
+            explanation: "Đúng. Vì SKIP LOCKED không bảo đảm thứ tự FIFO nghiêm ngặt khi nhiều worker cùng lấy và bỏ qua các dòng đang khóa (hoặc một giao dịch giữ khóa lâu/treo), các task phía sau có thể chạy trước hoặc task bị bỏ qua bị trễ/đói (starvation)."
+          - id: C
+            answer: "Mọi worker sẽ chờ task bị khóa dù đã bật SKIP LOCKED."
+            explanation: "Sai. Bản chất của SKIP LOCKED là không chờ các dòng đang bị khóa."
+          - id: D
+            answer: "Các task khác không thể COMMIT khi task đầu tiên bị khóa."
+            explanation: "Sai. Các worker xử lý những task khác vẫn COMMIT độc lập bình thường."
+        correctAnswerId: B
+      - index: 9
+        question: "Hai phiên cùng kiểm tra COUNT(*) WHERE status='active' rồi thêm người active khi còn dưới giới hạn. Để giữ giới hạn nghiêm, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng SERIALIZABLE kèm retry hoặc khóa bảo vệ bất biến."
+            explanation: "Đúng. Kiểm tra điều kiện tổng hợp COUNT(*) rồi chèn dòng mới là bài toán dễ bị write skew/phantom dưới Snapshot Isolation; cần chạy ở mức SERIALIZABLE (kèm retry khi lỗi serialization) hoặc dùng khóa rõ ràng trên thực thể cha/advisory lock để tuần tự hóa kiểm tra."
+          - id: B
+            answer: "Dùng READ COMMITTED và tin rằng COUNT khóa cả tập dòng."
+            explanation: "Sai. Dưới READ COMMITTED, COUNT(*) chỉ đọc dữ liệu đã commit tại thời điểm đếm và không khóa tập điều kiện khỏi các lượt INSERT mới."
+          - id: C
+            answer: "Dùng READ UNCOMMITTED để thấy mọi lượt thêm tạm thời."
+            explanation: "Sai. READ UNCOMMITTED còn dễ gây đọc nhầm bản ghi chưa commit (sẽ bị rollback sau đó), hoàn toàn không bảo đảm bất biến."
+          - id: D
+            answer: "Dùng INDEX thường trên status và bỏ kiểm tra xung đột."
+            explanation: "Sai. Index thường chỉ tăng tốc câu lệnh COUNT(*) chứ không khóa hay chặn hai phiên cùng thấy count nhỏ hơn ngưỡng và cùng chèn vượt giới hạn."
+        correctAnswerId: A
+  - groupID: 6
+    groupName: "MVCC, Snapshot và Xử lý xung đột Serialization"
+    questions:
+      - index: 0
+        question: "Khi UPDATE trong DB dùng MVCC như PostgreSQL, tác động cơ bản lên dòng dữ liệu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa trực tiếp mọi phiên bản cũ để mọi transaction thấy ngay."
+            explanation: "Sai. Nếu sửa đè trực tiếp tại chỗ mà không giữ phiên bản cũ (hoặc undo log), các giao dịch đang dùng snapshot trước đó sẽ không đọc được trạng thái nhất quán."
+          - id: B
+            answer: "Khóa toàn bảng và xóa phiên bản cũ trước khi commit."
+            explanation: "Sai. MVCC không khóa toàn bảng và không xóa ngay phiên bản cũ trước khi các snapshot cũ kết thúc."
+          - id: C
+            answer: "Chỉ thay đổi bản sao trong cache cho tới khi hết lock."
+            explanation: "Sai. Thay đổi trong transaction được ghi qua cơ chế MVCC và WAL chứ không chỉ giữ trong cache chờ hết lock."
+          - id: D
+            answer: "Tạo row version mới, giữ bản cũ cho snapshot còn cần."
+            explanation: "Đúng. Trong MVCC kiểu PostgreSQL (append-only tuple versioning), lệnh UPDATE đánh dấu xmax hết hạn cho phiên bản cũ và ghi một phiên bản tuple mới (với xmin của giao dịch hiện tại), giữ nguyên bản cũ cho những giao dịch đang giữ snapshot cũ đọc."
+        correctAnswerId: D
+      - index: 1
+        question: "T1 đang có snapshot cũ; T2 COMMIT một INSERT mới. SELECT trong T1 ở snapshot cũ thấy gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thấy INSERT mới ngay vì T2 đã xác nhận COMMIT."
+            explanation: "Sai. Nếu T1 đang giữ snapshot cũ (như trong REPEATABLE READ hoặc SERIALIZABLE), các thay đổi COMMIT sau thời điểm tạo snapshot không hiển thị trong snapshot đó."
+          - id: B
+            answer: "Không thấy INSERT mới nếu snapshot được giữ nguyên."
+            explanation: "Đúng. Một snapshot quy định ranh giới các giao dịch đã COMMIT tại thời điểm snapshot được chụp; bản ghi T2 INSERT và COMMIT sau mốc đó nằm ngoài tầm nhìn của snapshot cũ nên SELECT trong T1 không thấy."
+          - id: C
+            answer: "Thấy INSERT mới nếu T1 từng khóa một dòng bất kỳ."
+            explanation: "Sai. Việc T1 từng khóa một dòng khác không làm thay đổi ranh giới snapshot của T1."
+          - id: D
+            answer: "Thấy INSERT mới nếu T1 chỉ chạy truy vấn SELECT."
+            explanation: "Sai. Dù T1 chỉ chạy SELECT, nếu giao dịch dùng chung snapshot (REPEATABLE READ/SERIALIZABLE) thì kết quả đọc vẫn nhất quán theo snapshot cũ."
+        correctAnswerId: B
+      - index: 2
+        question: "Một transaction đọc giữ snapshot nhiều giờ. Vì sao hệ MVCC có thể tích tụ dead tuple?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Checkpoint tạm dừng vì snapshot yêu cầu flush mọi trang."
+            explanation: "Sai. Checkpoint vẫn diễn ra bình thường theo cấu hình và không bị dừng chỉ vì một snapshot đọc lâu."
+          - id: B
+            answer: "Phiên bản cũ chưa được dọn vì snapshot còn có thể cần."
+            explanation: "Đúng. Cơ chế dọn dẹp (VACUUM trong PostgreSQL hoặc purge thread trong InnoDB) không dám xóa các phiên bản dòng cũ phát sinh sau thời điểm snapshot đó được mở, vì giao dịch đọc kéo dài vẫn có thể truy cập tới chúng; kết quả là dead tuple phình to và gây table bloat."
+          - id: C
+            answer: "Các UPDATE không tạo phiên bản mới trong thời gian này."
+            explanation: "Sai. Các giao dịch UPDATE khác vẫn tiếp tục tạo phiên bản mới bình thường trong khi snapshot cũ đang mở."
+          - id: D
+            answer: "Deadlock detector giữ lại tuple vì chưa tìm vòng chờ."
+            explanation: "Sai. Deadlock detector chỉ kiểm tra chu trình chờ khóa chứ không giữ lại dead tuple."
+        correctAnswerId: B
+      - index: 3
+        question: "Đội ngũ cần bảo vệ bất biến liên quan hai dòng, nhưng hai phiên có thể ghi hai dòng khác nhau. Lựa chọn nào mạnh nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "READ COMMITTED cùng index trên từng dòng được ghi."
+            explanation: "Sai. READ COMMITTED không bảo vệ bất biến chéo dòng khi hai giao dịch đọc rồi sửa hai dòng khác nhau đồng thời."
+          - id: B
+            answer: "READ UNCOMMITTED với timeout rất thấp cho các phiên."
+            explanation: "Sai. READ UNCOMMITTED còn yếu hơn và cho phép đọc dữ liệu chưa commit."
+          - id: C
+            answer: "Autocommit từng lệnh cập nhật ở mỗi dòng độc lập."
+            explanation: "Sai. Autocommit từng câu lệnh rời rạc khiến hai bước kiểm tra và cập nhật nhiều dòng không nằm trong cùng một ranh giới cô lập."
+          - id: D
+            answer: "Dùng SERIALIZABLE và retry khi xung đột ràng buộc."
+            explanation: "Đúng. Mức SERIALIZABLE (hoặc khóa chung/advisory lock kết hợp) phát hiện các phụ thuộc đọc-ghi chéo dòng (rw-antidependency) để chặn write skew và buộc một bên rollback kèm retry an toàn."
+        correctAnswerId: D
+      - index: 4
+        question: "DB trả lỗi serialization_failure khi COMMIT. Quy tắc retry nào phù hợp để đảm bảo quyết định nghiệp vụ đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy lại toàn transaction gồm bước đọc quyết định và ghi."
+            explanation: "Đúng. Quyết định ghi trước đó được tính dựa trên dữ liệu cũ đã xung đột với phiên khác; ứng dụng phải mở lại transaction mới, đọc lại dữ liệu mới nhất, kiểm tra lại điều kiện nghiệp vụ rồi mới thực hiện ghi."
+          - id: B
+            answer: "Chạy lại mỗi COMMIT với cùng snapshot đã bị từ chối."
+            explanation: "Sai. Snapshot cũ đã bị vô hiệu hóa khi transaction bị abort và hơn nữa việc dùng lại snapshot cũ sẽ tiếp tục đưa ra quyết định sai."
+          - id: C
+            answer: "Chỉ chạy lại lệnh INSERT cuối mà bỏ qua logic kiểm tra."
+            explanation: "Sai. Bỏ qua bước đọc và kiểm tra logic rồi chèn thẳng có thể vi phạm bất biến nghiệp vụ mà giao dịch vừa bị chặn để bảo vệ."
+          - id: D
+            answer: "Giữ cache đọc cũ rồi cập nhật thêm một lần lên DB."
+            explanation: "Sai. Dùng lại cache đọc cũ tạo ra chính lỗi lost update hoặc write skew với trạng thái mới trên DB."
+        correctAnswerId: A
+  - groupID: 7
+    groupName: "Retry, Idempotency, Outbox/Saga và Giám sát tranh chấp"
+    questions:
+      - index: 0
+        question: "Nhiều client gặp conflict cùng lúc rồi retry tức thì, khiến tắc nghẽn kéo dài. Chiến lược nào tốt hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry ngay vô hạn với cùng khoảng thời gian giữa các phiên."
+            explanation: "Sai. Retry tức thì với chu kỳ cố định và vô hạn tạo hiệu ứng thundering herd, khiến các client tiếp tục đụng độ lặp lại và làm quá tải DB."
+          - id: B
+            answer: "Exponential backoff với jitter và số lần thử tối đa."
+            explanation: "Đúng. Exponential backoff (tăng dần thời gian chờ theo hàm mũ) kết hợp jitter (nhiễu ngẫu nhiên để rải đều thời điểm thử lại) và giới hạn số lần thử tối đa giúp giảm áp lực tranh chấp và cho hệ thống thời gian hồi phục."
+          - id: C
+            answer: "Tăng thread retry cho tới khi tất cả transaction thành công."
+            explanation: "Sai. Tăng thêm luồng retry song song càng làm tăng tranh chấp khóa và serialization failure."
+          - id: D
+            answer: "Bật timeout bằng 0 để các retry không bao giờ phải chờ."
+            explanation: "Sai. Timeout bằng 0 làm request thất bại hoặc không chờ đúng cách, không giải quyết tắc nghẽn đồng thời."
+        correctAnswerId: B
+      - index: 1
+        question: "Một request tạo thanh toán bị gửi lại sau timeout. Cơ chế nào chặn tạo hai giao dịch nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Random delay trước INSERT nhưng không lưu ID của request."
+            explanation: "Sai. Trì hoãn ngẫu nhiên không ngăn server xử lý lần request thứ hai nếu lần thứ nhất thực sự đã thành công trước khi rớt mạng."
+          - id: B
+            answer: "Idempotency key duy nhất được kiểm tra và lưu tại DB."
+            explanation: "Đúng. Lưu khóa idempotency duy nhất (với ràng buộc UNIQUE trong DB cùng transaction tạo giao dịch thanh toán) bảo đảm lần gọi lại cùng idempotency key sẽ chạm ràng buộc duy nhất hoặc đọc lại kết quả đã lưu thay vì tạo giao dịch mới."
+          - id: C
+            answer: "Mỗi retry sinh ID mới và coi là một lần mua riêng biệt."
+            explanation: "Sai. Sinh ID mới cho mỗi lần retry chính là nguyên nhân trực tiếp tạo ra nhiều giao dịch thanh toán trùng lặp cho cùng một đơn."
+          - id: D
+            answer: "Chuyển mức isolation thấp hơn để lệnh tạo chạy nhanh."
+            explanation: "Sai. Hạ mức isolation không giải quyết bài toán khử trùng yêu cầu gửi lại từ client qua mạng."
+        correctAnswerId: B
+      - index: 2
+        question: "Transaction ghi đơn hàng đồng thời gọi dịch vụ email; nếu retry transaction, email có thể gửi trùng. Thiết kế nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi email trước khi INSERT để chắc chắn thư được gửi đi."
+            explanation: "Sai. Gọi gửi email trước khi INSERT đơn hàng sẽ gửi thư sai sự thật nếu giao dịch DB sau đó thất bại hoặc bị rollback."
+          - id: B
+            answer: "Gửi email trong transaction rồi rollback cả email khi DB lỗi."
+            explanation: "Sai. Dịch vụ email bên ngoài không thuộc local transaction của DB nên DB rollback không thể thu hồi email đã gửi đi."
+          - id: C
+            answer: "Ghi outbox trong transaction rồi gửi sau commit có dedupe."
+            explanation: "Đúng. Theo mẫu Transactional Outbox: ghi sự kiện cần gửi email vào bảng outbox trong cùng local DB transaction với đơn hàng; sau khi COMMIT, worker đọc outbox để gửi email và dùng khóa chống trùng (dedupe/idempotency) nhằm bảo đảm an toàn khi retry."
+          - id: D
+            answer: "Tăng timeout email để tránh phải retry transaction ghi đơn."
+            explanation: "Sai. Tăng timeout của dịch vụ email còn giữ transaction DB mở lâu hơn khi mạng chậm và không chống được gửi trùng khi DB bị retry vì deadlock/serialization."
+        correctAnswerId: C
+      - index: 3
+        question: "Hai dịch vụ có database riêng và cần hoàn tác nghiệp vụ khi bước hai thất bại. Mẫu xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một local transaction duy nhất tự rollback cả hai database."
+            explanation: "Sai. Một local ACID transaction chỉ bao phủ được một database đơn lẻ, không tự rollback sang database độc lập của dịch vụ khác."
+          - id: B
+            answer: "Saga có bước bù trừ và theo dõi trạng thái mỗi dịch vụ."
+            explanation: "Đúng. Mẫu Saga điều phối chuỗi local transaction qua các dịch vụ (theo choreography hoặc orchestration) kèm trạng thái tiến độ và các bước bù trừ (compensating transactions) để hoàn tác ngữ nghĩa nghiệp vụ nếu bước sau thất bại."
+          - id: C
+            answer: "Một row lock trong DB thứ nhất sẽ khóa luôn DB thứ hai."
+            explanation: "Sai. Row lock chỉ tồn tại trong phạm vi một database cục bộ, không khóa được sang database của dịch vụ khác."
+          - id: D
+            answer: "Đổi tất cả transaction thành read-only để không cần bù trừ."
+            explanation: "Sai. Giao dịch read-only không thực hiện được thao tác ghi tạo đơn hay trừ kho của quy trình nghiệp vụ."
+        correctAnswerId: B
+      - index: 4
+        question: "Ứng dụng làm việc nặng qua mạng trong transaction đang giữ row lock. Thay đổi nào nên ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ row lock rồi gọi API nhiều lần để tránh retry."
+            explanation: "Sai. Giữ khóa trong lúc gọi API nhiều lần làm thời gian giữ khóa kéo dài gấp bội, gây nghẽn toàn bộ các phiên khác cần chạm tới dòng đó."
+          - id: B
+            answer: "Tính toán và gọi mạng trước khi vào vùng khóa ngắn."
+            explanation: "Đúng. Thực hiện toàn bộ tính toán nặng và các lời gọi mạng ngoài trước khi bắt đầu transaction (hoặc tách thành các pha), chỉ mở transaction DB trong khoảng thời gian ngắn nhất cho các thao tác đọc-kiểm tra-ghi."
+          - id: C
+            answer: "Tăng số lock đồng thời mà không đổi phạm vi transaction."
+            explanation: "Sai. Giữ nguyên phạm vi transaction dài mà tăng khóa đồng thời càng đẩy nhanh tắc nghẽn và deadlock."
+          - id: D
+            answer: "Dùng transaction dài hơn để các phiên khỏi tranh chấp."
+            explanation: "Sai. Transaction càng dài thì xác suất xung đột và tích tụ dead tuple càng cao."
+        correctAnswerId: B
+      - index: 5
+        question: "Muốn tái hiện lost update trong kiểm thử, bộ bước nào đủ mạnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho hai phiên cùng đọc giá trị cũ rồi cập nhật xen kẽ."
+            explanation: "Đúng. Dùng hai kết nối/luồng song song và đồng bộ hóa thời điểm (ví dụ bằng barrier/latch) để phiên 1 và phiên 2 cùng đọc giá trị cũ trước, sau đó lần lượt cập nhật và COMMIT xen kẽ sẽ phơi bày rõ lỗi lost update."
+          - id: B
+            answer: "Chạy từng giao dịch nối tiếp sau khi phiên trước COMMIT."
+            explanation: "Sai. Chạy nối tiếp sau khi phiên trước đã COMMIT là kịch bản tuần tự không có xung đột đồng thời, không thể tái hiện lost update."
+          - id: C
+            answer: "Chạy một phiên đọc SELECT nhiều lần mà không có ghi."
+            explanation: "Sai. Chỉ đọc SELECT mà không có thao tác ghi không tạo ra xung đột cập nhật."
+          - id: D
+            answer: "Đo throughput lúc chỉ có một transaction truy cập bảng."
+            explanation: "Sai. Chỉ một transaction truy cập bảng tại một thời điểm thì không có cạnh tranh ghi đồng thời."
+        correctAnswerId: A
+      - index: 6
+        question: "Dashboard cho thấy p95 tăng dù CPU thấp, nhiều phiên chờ khóa. Chỉ số nào giúp tìm nguyên nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo lock wait, phiên chặn và tuổi transaction giữ khóa."
+            explanation: "Đúng. CPU thấp kèm p95 tăng là dấu hiệu kinh điển của tranh chấp khóa/I/O chờ đợi; cần kiểm tra các view hệ thống (như pg_locks, pg_stat_activity với wait_event_type = Lock) để xem chuỗi phiên bị chặn, phiên giữ khóa (blocking PID) và tuổi transaction mở lâu."
+          - id: B
+            answer: "Cache hit và tổng số bảng không kèm trạng thái chờ."
+            explanation: "Sai. Tỷ lệ cache hit và số lượng bảng không chỉ ra được truy vấn nào đang giữ khóa và chặn các phiên khác."
+          - id: C
+            answer: "Kích thước dữ liệu sao lưu và số file snapshot gần nhất."
+            explanation: "Sai. Dung lượng backup và số snapshot không liên quan đến tắc nghẽn row/table lock runtime."
+          - id: D
+            answer: "Số kết nối TCP mà không xem truy vấn đang bị chặn."
+            explanation: "Sai. Chỉ đếm số kết nối TCP mà không xem trạng thái chờ khóa và câu lệnh của phiên chặn sẽ không tìm ra điểm nghẽn."
+        correctAnswerId: A

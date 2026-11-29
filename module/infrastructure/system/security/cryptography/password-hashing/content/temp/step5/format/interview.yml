@@ -1,0 +1,433 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Password Hashing và chống tấn công ngoại tuyến"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao mật khẩu cần được password hashing thay vì lưu plaintext hoặc mã hóa có thể giải mã như thế nào?"
+        knowledge: "Nguyên tắc không thể khôi phục (Irreversibility) trong lưu trữ mật khẩu: nếu lưu plaintext hoặc dùng mã hóa hai chiều (encryption), bất kỳ ai đọc được cơ sở dữ liệu cùng khóa giải mã (qua SQL injection, lộ backup hoặc nội gián) đều lấy được ngay mật khẩu gốc mà người dùng thường tái sử dụng ở nhiều dịch vụ khác. Password hashing biến đổi mật khẩu thành chuỗi một chiều có salt và chi phí tính toán cao, sao cho hệ thống chỉ cần xác minh khớp khi đăng nhập mà không bao giờ có khả năng giải mã ngược lại mật khẩu gốc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt password hashing, encryption và message authentication code theo mục tiêu bảo mật và khả năng khôi phục dữ liệu ra sao?"
+        knowledge: "Phân biệt ba cơ chế mật mã theo mục tiêu và tính thuận nghịch: `Encryption` (AES/RSA) nhằm bảo mật nội dung để bên có khóa giải mã khôi phục lại nguyên bản (dùng cho dữ liệu cần đọc lại); `MAC` (như HMAC) dùng khóa bí mật đối xứng để chứng minh tính toàn vẹn và nguồn gốc thông điệp nhưng chạy rất nhanh; còn `Password Hashing` (KDF chậm như Argon2id, bcrypt) là phép biến đổi một chiều không có khóa giải mã, cố tình tiêu tốn CPU/RAM kèm salt riêng cho từng mật khẩu để làm chậm tối đa cuộc tấn công dò đoán ngoại tuyến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ mô tả cách kẻ tấn công dùng bản dump cơ sở dữ liệu để dò mật khẩu ngoại tuyến và vì sao hash chậm làm tăng chi phí tấn công như thế nào?"
+        knowledge: "Mô hình tấn công Offline Brute-Force / Dictionary Attack: khi attacker lấy được bản dump cột `password_hash`, mọi giới hạn rate limit hay khóa tài khoản ở API đăng nhập đều trở nên vô tác dụng vì attacker thử mật khẩu trực tiếp trên phần cứng của chính mình (cụm GPU/ASIC) với hàng tỷ phép thử mỗi giây. Bằng cách dùng hàm dẫn xuất khóa chậm (key stretching) tốn hàng chục đến hàng trăm mili-giây và nhiều megabyte RAM cho mỗi lần tính, chi phí thời gian, điện năng và phần cứng cho mỗi mật khẩu thử tăng gấp hàng triệu lần, khiến việc dò vét cạn hoặc từ điển lớn trở nên bất khả thi về kinh tế."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao SHA-256 hoặc MD5 dùng trực tiếp không phù hợp để lưu mật khẩu dù chúng là hàm băm mật mã như thế nào?"
+        knowledge: "Khác biệt giữa Fast Cryptographic Hash và Password Hashing Function: MD5, SHA-1 hay SHA-256 được thiết kế tối ưu tốc độ trên phần cứng phổ thông lẫn chuyên dụng để kiểm tra toàn vẹn file lớn hoặc chữ ký số (một GPU hiện đại có thể tính hàng chục tỷ phép SHA-256 mỗi giây). Dù SHA-256 an toàn trước tiền ảnh với đầu vào entropy cao (như 256-bit key), mật khẩu của con người có entropy thấp và dễ đoán theo từ điển; tốc độ quá nhanh khiến kẻ tấn công có thể thử toàn bộ từ điển và biến thể chỉ trong vài giây đến vài phút."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định các đặc tính cần có của password hashing function như one-way, salt support và khả năng điều chỉnh chi phí ra sao?"
+        knowledge: "Bốn yêu cầu cốt lõi của một Password Hashing Function đạt chuẩn: (1) Tính một chiều (Preimage resistance) bảo đảm không suy ngược được mật khẩu từ hash; (2) Hỗ trợ Salt ngẫu nhiên duy nhất cho mỗi bản ghi để phá vỡ precomputed/rainbow table và ẩn mật khẩu trùng nhau; (3) Khả năng cấu hình chi phí (Work Factor / Cost Parameters) cho phép tăng độ khó theo định luật Moore và phần cứng mới mà không cần đổi thuật toán; (4) Kháng song song hóa phần cứng (Memory-hardness / Bandwidth-hardness) để giảm lợi thế của GPU/ASIC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lựa chọn password hashing algorithm dựa trên mức độ chống GPU/ASIC, khả năng triển khai và yêu cầu vận hành như thế nào?"
+        knowledge: "Tiêu chí đánh giá và lựa chọn thuật toán theo thực tế hệ thống: ưu tiên hàng đầu `Argon2id` (tiêu chuẩn PHC/OWASP hiện đại) nhờ kháng cả GPU/ASIC lẫn tấn công kênh kề; nếu môi trường không có thư viện Argon2id tin cậy hoặc giới hạn bộ nhớ khắt khe, chọn `scrypt` hoặc `bcrypt` (với lưu ý giới hạn 72 byte của bcrypt); chỉ dùng `PBKDF2-HMAC-SHA256/SHA512` khi có yêu cầu tuân thủ cứng (như FIPS 140-2/140-3) kèm số vòng lặp rất cao và giám sát chặt chi phí vận hành CPU/RAM khi tải đăng nhập đồng thời tăng cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Thuật toán Memory-Hard: So sánh, Argon2id và scrypt"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh Argon2id, bcrypt, scrypt và PBKDF2 về thiết kế, khả năng chống dò đoán và chi phí tài nguyên ra sao?"
+        knowledge: "Bảng so sánh kiến trúc bốn thuật toán password hashing chuẩn: `PBKDF2` chỉ là KDF phụ thuộc CPU thuần (memory negligible), rất yếu trước cụm GPU/ASIC vì tốn rất ít RAM; `bcrypt` dùng Blowfish key schedule (~4 KB bộ nhớ cố định), chống ASIC tốt hơn PBKDF2 nhưng vẫn bất lợi trước FPGA/GPU hiện đại và giới hạn 72 byte đầu vào; `scrypt` là thuật toán memory-hard đời đầu chống cả GPU/ASIC mạnh mẽ bằng ma trận RAM lớn; còn `Argon2id` (người thắng Password Hashing Competition) cải tiến với khả năng điều chỉnh độc lập RAM, CPU và luồng song song, tối ưu nhất hiện nay."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giải thích Argon2id kết hợp các cơ chế của Argon2i và Argon2d để cân bằng side-channel resistance với memory hardness như thế nào?"
+        knowledge: "Cơ chế lai (Hybrid Mode) của `Argon2id`: `Argon2d` truy cập bộ nhớ phụ thuộc dữ liệu (data-dependent memory access) nên tối đa hóa chi phí chống GPU/ASIC và tấn công time-memory trade-off, nhưng có nguy cơ rò rỉ qua cache-timing side-channel nếu dùng trên máy chia sẻ; ngược lại `Argon2i` truy cập bộ nhớ độc lập dữ liệu (data-independent) để chống side-channel nhưng dễ bị tối ưu hóa bộ nhớ hơn. `Argon2id` chạy nửa lượt đầu (`pass 0`) theo chế độ `Argon2i` để ngăn side-channel tiếp cận trực tiếp mật khẩu, và các lượt sau chuyển sang `Argon2d` để đạt độ kháng GPU/ASIC cao nhất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ lựa chọn giữa Argon2id, Argon2i và Argon2d theo mô hình đe dọa và khuyến nghị triển khai nào?"
+        knowledge: "Hướng dẫn chọn biến thể Argon2 theo chuẩn RFC 9106 & OWASP: `Argon2id` là lựa chọn mặc định cho gần như mọi ứng dụng xác thực mật khẩu web/API hiện đại vì cân bằng tốt nhất giữa chống cracking ngoại tuyến (GPU/ASIC) và chống side-channel. Chỉ cân nhắc `Argon2i` thuần trong môi trường cực kỳ nhạy cảm với side-channel đồng cư trú (multi-tenant shared CPU) khi cần chứng minh không phụ thuộc nhánh dữ liệu; và chỉ dùng `Argon2d` cho các tác vụ không lo ngại side-channel (như dẫn xuất khóa ví cục bộ đơn người dùng hoặc hệ thống cách ly hoàn toàn)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích memory cost, time cost và parallelism của Argon2 ảnh hưởng đến bảo mật và hiệu năng xác minh như thế nào?"
+        knowledge: "Vai trò ba tham số điều chỉnh của Argon2: `m` (Memory Cost - số KiB RAM cấp phát cho mỗi lần hash) tạo rào cản bộ nhớ chống chạy hàng nghìn luồng song song trên GPU/ASIC; `t` (Time Cost / Iterations - số lượt duyệt qua toàn bộ vùng nhớ) làm tăng tuyến tính thời gian tính toán và độ khó tấn công time-memory trade-off (TMTO); `p` (Parallelism - số làn/luồng tính toán độc lập) cho phép tận dụng CPU đa nhân hợp pháp để giữ latency đăng nhập thấp trong khi vẫn đòi hỏi cùng lượng RAM tổng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định cách chọn memory cost cho Argon2id khi server có giới hạn RAM và phải xử lý nhiều đăng nhập đồng thời ra sao?"
+        knowledge: "Bài toán cân bằng RAM và Concurrency cho Argon2id: tổng bộ nhớ đỉnh tiêu thụ tỉ lệ trực tiếp với `memory_cost × max_concurrent_verifications`. Nếu đặt `m` quá cao (ví dụ 256 MiB) trên container 1 GiB RAM mà không giới hạn luồng, chỉ cần 5–10 request đăng nhập đồng thời sẽ gây OOM kill toàn bộ service. Do đó cần định cỡ theo ngân sách RAM khả dụng (ví dụ theo mức OWASP khởi điểm 19 MiB–46 MiB với `t=2/1`, `p=1`), tính giới hạn số phép băm đồng thời tối đa, và tách riêng service xác thực hoặc điều chỉnh `t` tăng nhẹ nếu RAM bị thắt chặt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ hiệu chỉnh time cost và parallelism để tăng chi phí dò mật khẩu nhưng không làm endpoint đăng nhập dễ bị DoS như thế nào?"
+        knowledge: "Cân chỉnh `t` và `p` chống Asymmetric DoS trên Endpoint Login: `t` (time cost) tăng tuyến tính thời gian CPU chiếm dụng mỗi request—nếu đặt quá cao (ví dụ mất >500–1000ms mỗi lần verify), lượng request hợp lệ hoặc tấn công flood nhỏ có thể làm bão hòa toàn bộ CPU/worker thread. Còn `p` nên chọn phù hợp số core thực tế của worker (`p=1` thường tối ưu cho web server xử lý nhiều request song song, tránh context-switching thừa). Mục tiêu thực tế là tổng thời gian hash nằm trong khoảng 100–300ms kết hợp rate limit và semaphore giới hạn đồng thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt Argon2 memory cost với số vòng lặp CPU và giải thích vì sao memory hardness làm tăng chi phí GPU cracking ra sao?"
+        knowledge: "Tại sao Memory-Hardness khắc chế kiến trúc GPU/ASIC hiệu quả hơn CPU Iterations thuần túy: một GPU sở hữu hàng nghìn nhân tính toán đơn giản (ALU) nhưng bộ nhớ đệm/VRAM trên mỗi nhân rất hạn chế và băng thông bộ nhớ bị chia sẻ. Với thuật toán chỉ tốn CPU iterations, GPU chạy song song hàng chục nghìn mật khẩu cùng lúc gần như không bị nghẽn. Ngược lại, khi buộc mỗi phép thử phải cấp phát và truy cập ngẫu nhiên hàng chục MB RAM (`m`), GPU nhanh chóng cạn VRAM và nghẽn băng thông bộ nhớ, làm sụt giảm mạnh thông lượng dò mật khẩu và đẩy giá thành chip ASIC chuyên dụng tăng vọt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ so sánh scrypt với Argon2id về memory usage, parallelization và khả năng chống phần cứng chuyên dụng như thế nào?"
+        knowledge: "So sánh chi tiết `scrypt` và `Argon2id`: cả hai đều là thuật toán memory-hard có khả năng chống GPU/ASIC vượt trội so với bcrypt/PBKDF2. Tuy nhiên, `scrypt` sử dụng kiểu truy cập bộ nhớ phụ thuộc dữ liệu (tương tự Argon2d) nên dễ bị rủi ro cache-timing side-channel hơn Argon2id; ngoài ra `scrypt` gắn kết chặt chẽ giữa dung lượng RAM và thời gian CPU thông qua `N` (phải tăng gấp đôi RAM mới tăng gấp đôi thời gian, trừ khi tăng `p`), còn `Argon2id` tách rời độc lập `m` và `t` giúp tinh chỉnh linh hoạt hơn và có khả năng chống TMTO tối ưu hơn trên cùng ngân sách RAM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ giải thích tham số N, r và p của scrypt ảnh hưởng đến bộ nhớ, CPU và mức độ song song ra sao?"
+        knowledge: "Công thức và ý nghĩa ba tham số của `scrypt` (`N`, `r`, `p`): `N` (CPU/Memory cost factor, bắt buộc là lũy thừa của 2) quy định số khối trạng thái; `r` (block size factor, thường `r=8`) quy định kích thước mỗi khối (`128 * r` byte); và `p` (parallelization factor) số luồng xử lý độc lập chạy tuần tự hoặc song song. Lượng RAM xấp xỉ cho một luồng là `128 * r * N` byte (ví dụ `N=32768, r=8` tốn ~32 MiB), còn tổng chi phí CPU tỷ lệ thuận với `N * r * p`. Lưu ý tăng `p` tăng thời gian CPU nhưng không tăng lượng RAM tối thiểu nếu các luồng chạy tuần tự."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ lựa chọn tham số scrypt theo ngân sách tài nguyên của dịch vụ và tốc độ xác minh mục tiêu như thế nào?"
+        knowledge: "Quy trình định cỡ tham số `scrypt` trên môi trường thực tế: giữ `r=8` (kích thước khối 1024 byte chuẩn tối ưu cache line hiện đại), chọn `N` là lũy thừa của 2 sao cho bộ nhớ tiêu thụ `128 * r * N` nằm gọn trong ngân sách RAM mỗi worker khi nhân với mức độ đồng thời đỉnh (ví dụ mức OWASP `N=131072 (2^17), r=8, p=1` tốn 128 MiB hoặc `N=32768 (2^15), r=8, p=1` tốn 32 MiB nếu RAM hạn chế), sau đó tinh chỉnh `p` để đạt thời gian xác minh mục tiêu (~100–250ms) mà không vượt quá giới hạn CPU/latency p95."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Thuật toán truyền thống: bcrypt và PBKDF2"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả bcrypt dùng cost factor để điều chỉnh số vòng xử lý và chi phí tăng theo cấp số nhân như thế nào?"
+        knowledge: "Cơ chế Cost Factor theo lũy thừa của `bcrypt`: dựa trên hàm thiết lập khóa tốn kém Eksblowfish, tham số `cost` (thường từ 10 đến 14, ví dụ `$2b$12$...`) quy định thuật toán thực hiện `2^cost` vòng lặp xử lý nội bộ. Do đó mỗi khi tăng `cost` thêm 1 đơn vị, thời gian tính toán CPU cả ở phía server lẫn kẻ tấn công đều tăng gấp đôi (cấp số nhân), cho phép nâng độ khó đồng bộ với sự phát triển phần cứng; đồng thời trạng thái bảng khóa ~4 KB chạy vừa trong L1 cache giúp CPU xử lý ổn định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ đánh giá giới hạn độ dài đầu vào phổ biến của bcrypt và nguy cơ các thư viện xử lý khác nhau với mật khẩu vượt giới hạn ra sao?"
+        knowledge: "Rủi ro từ giới hạn 72 byte của `bcrypt`: đặc tả Eksblowfish của bcrypt chỉ xử lý tối đa 72 byte đầu tiên (tính theo UTF-8, tức có thể ít hơn 72 ký tự nếu dùng tiếng Việt có dấu hay emoji, và có thể bị cắt ở byte 71 nếu thư viện cộng thêm null terminator). Nguy hiểm ở chỗ một số thư viện âm thầm cắt cụt (silent truncation) khiến mọi ký tự sau byte 72 bị bỏ qua (passphrase dài khác nhau lại cho cùng một hash!), một số thư viện ném lỗi, và các phiên bản tiền tố `$2a$`/`$2x$`/`$2y$`/`$2b$` có hành vi xử lý ký tự có dấu khác nhau gây mất tương thích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xử lý mật khẩu dài hơn giới hạn đầu vào của một triển khai bcrypt mà không âm thầm cắt cụt hoặc tạo tương thích sai như thế nào?"
+        knowledge: "Các cách xử lý an toàn với giới hạn 72 byte của `bcrypt`: (1) Nếu chọn giữ nguyên bcrypt thuần túy, đặt giới hạn tối đa tường minh ở bước validate đầu vào (`<= 72 bytes UTF-8`) và báo lỗi rõ ràng cho người dùng thay vì âm thầm cắt cụt; (2) Nếu cần hỗ trợ passphrase dài, áp dụng pre-hashing chuẩn hóa như `HMAC-SHA256(pepper, password)` (hoặc `SHA-384/SHA-512` sau đó encode Base64 thành chuỗi cố định <= 72 byte không chứa null byte `0x00`) trước khi đưa vào bcrypt—lưu ý ghi rõ phiên bản lược đồ (như `bcrypt-sha256`) và tuyệt đối không tự ý bật trên các hash bcrypt cũ chưa di cư; (3) Tốt nhất là chuyển dần sang Argon2id vốn không giới hạn 72 byte."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích PBKDF2 sử dụng pseudorandom function lặp nhiều vòng và lựa chọn hash PRF phù hợp ra sao?"
+        knowledge: "Cấu trúc `PBKDF2` (Password-Based Key Derivation Function 2 - RFC 8018): áp dụng hàm giả ngẫu nhiên `PRF` (thường là `HMAC-SHA256` hoặc `HMAC-SHA512`) lặp đi lặp lại `c` (iterations) lần bằng phép XOR tích lũy trên `password` và `salt` để kéo dài thời gian tính toán. Khi lựa chọn PRF, ưu tiên `HMAC-SHA256` hoặc `HMAC-SHA512` (tránh `HMAC-SHA1` đã lỗi thời); lưu ý trên CPU 64-bit hiện đại `HMAC-SHA512` có lợi thế nhỏ trước phần cứng yếu hơn nhưng vẫn cần số vòng lặp cực lớn (hàng trăm nghìn vòng theo khuyến nghị OWASP) để bù đắp tính chất không tốn RAM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ so sánh PBKDF2 với các thuật toán memory-hard khi attacker dùng GPU hoặc ASIC để dò mật khẩu như thế nào?"
+        knowledge: "Điểm yếu chí tử của `PBKDF2` trước GPU và ASIC: toàn bộ phép tính `HMAC-SHA256/SHA512` lặp lại của PBKDF2 chỉ cần vài trăm byte bộ nhớ trong thanh ghi và không tạo áp lực RAM. Do đó, kẻ tấn công có thể triển khai hàng chục nghìn lõi song song trên GPU hoặc đúc mạch ASIC với mật độ cực cao để thực hiện hàng triệu phép thử PBKDF2 mỗi giây với chi phí điện và phần cứng thấp hơn hàng bậc so với Argon2id hay scrypt (vốn buộc phải trang bị băng thông bộ nhớ lớn cho mỗi luồng song song)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định khi nào PBKDF2 phù hợp do yêu cầu tương thích hoặc tiêu chuẩn tuân thủ và những biện pháp bù đắp cần thiết ra sao?"
+        knowledge: "Ngữ cảnh sử dụng hợp lệ của `PBKDF2` và kiểm soát bù đắp: chỉ nên chọn PBKDF2 khi bắt buộc phải tuân thủ tiêu chuẩn phần cứng/chính phủ như FIPS 140-2/140-3 (SP 800-132 chưa công nhận Argon2id trong mô-đun FIPS cũ) hoặc tương thích thiết bị nhúng/HSM không hỗ trợ memory-hard KDF. Khi bắt buộc dùng PBKDF2, cần bù đắp bằng: đặt số iteration theo ngưỡng tối thiểu mới nhất (ví dụ >= 600.000 với HMAC-SHA256 hoặc >= 210.000 với HMAC-SHA512), kết hợp `pepper` lưu ngoài DB trong HSM/Secret Manager, ép mật khẩu dài/blocklist mật khẩu yếu và tăng cường MFA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đánh giá tác động của số iteration PBKDF2 đến latency đăng nhập và khả năng xử lý tải đồng thời như thế nào?"
+        knowledge: "Tác động hiệu năng của `PBKDF2` Iterations: thời gian xác minh tỷ lệ thuận tuyến tính với `iterations`, và chi phí chủ yếu tiêu tốn trên CPU (gần như bằng 0 RAM). Nếu đặt `iterations` quá cao (ví dụ 1–2 triệu vòng) trên server ít nhân CPU, thời gian băm kéo dài hàng trăm mili-giây sẽ nhanh chóng làm bão hòa toàn bộ CPU cores khi có làn sóng đăng nhập đồng thời hoặc tấn công credential stuffing, dẫn tới tăng p99 latency và nghẽn toàn bộ request khác nếu không tách riêng worker pool hoặc áp đặt concurrency limit."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Salt, Pepper và quản lý bí mật bổ sung"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích salt là giá trị ngẫu nhiên riêng cho từng mật khẩu và vì sao salt không cần giữ bí mật như thế nào?"
+        knowledge: "Bản chất và mô hình bảo mật của `Salt`: salt là chuỗi byte ngẫu nhiên được sinh riêng biệt mỗi lần tạo hoặc đổi mật khẩu và lưu công khai ngay cạnh giá trị hash trong cơ sở dữ liệu (ví dụ nằm trong chuỗi PHC). Salt không phải là khóa bí mật—mục tiêu của salt là cá biệt hóa hàm băm cho từng tài khoản để vô hiệu hóa mọi bảng tra cứu tính sẵn (rainbow table) và ngăn tấn công hàng loạt song song; ngay cả khi attacker đọc được salt từ bản dump DB, attacker vẫn phải dò riêng từng mật khẩu một."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định độ dài salt và nguồn sinh số ngẫu nhiên mật mã cần dùng khi tạo password hash ra sao?"
+        knowledge: "Tiêu chuẩn sinh `Salt` an toàn: độ dài salt tối thiểu phải đạt 128 bit (16 byte—tương ứng 22 ký tự Base64 ở bcrypt hoặc 16 byte trong Argon2id/PBKDF2) để xác suất trùng lặp (birthday collision) trên hàng tỷ tài khoản là bằng không về mặt thực tế. Salt bắt buộc phải được sinh từ bộ sinh số giả ngẫu nhiên an toàn mật mã của hệ điều hành (CSPRNG), tuyệt đối không dùng PRNG thường (`rand()`, `Math.random()`), timestamp hay dẫn xuất tất định từ `username`/`user_id`/`email` (vì dẫn xuất tất định dễ đoán trước và giữ nguyên salt giữa các hệ thống khác nhau)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân tích vì sao salt riêng ngăn rainbow table và làm cho cùng một mật khẩu tạo ra các hash khác nhau như thế nào?"
+        knowledge: "Cơ chế chống Precomputation và Duplicate Disclosure bằng Per-User Salt: nếu không có salt, hai người dùng cùng đặt `password123` sẽ có hash giống hệt nhau—giúp kẻ tấn công nhận ra ngay các tài khoản dùng chung mật khẩu phổ biến và dùng một lần tra cứu bảng tính sẵn (rainbow table) để phá hàng triệu tài khoản cùng lúc. Khi ghép một salt ngẫu nhiên 128-bit duy nhất vào đầu vào trước khi băm, cùng một mật khẩu sinh ra hai hash hoàn toàn khác biệt, buộc kẻ tấn công phải thực hiện toàn bộ quy trình băm chậm riêng lẻ cho từng cặp `(salt_i, hash_i)`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao dùng chung salt cho nhiều tài khoản làm giảm khả năng chống dò mật khẩu ngoại tuyến ra sao?"
+        knowledge: "Lỗ hổng Global / Shared Salt: nếu cả hệ thống dùng chung một chuỗi salt tĩnh (hoặc vài salt tái sử dụng cho nhiều người dùng), chi phí tấn công hàng loạt giảm đi N lần (với N là số tài khoản dùng chung salt). Khi dò ngoại tuyến một mật khẩu từ điển `w`, kẻ tấn công chỉ cần tính `Hash(global_salt, w)` đúng MỘT lần rồi so sánh O(1) với toàn bộ N triệu bản ghi trong DB để bẻ khóa đồng thời tất cả những ai dùng mật khẩu đó, đồng thời làm lộ ngay các tài khoản trùng mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt salt với pepper về vai trò, cách lưu trữ và cách quản lý vòng đời như thế nào?"
+        knowledge: "So sánh `Salt` và `Pepper`: `Salt` là giá trị công khai, sinh ngẫu nhiên riêng cho từng mật khẩu, lưu ngay trong DB cùng hash nhằm chống rainbow table và tấn công đa mục tiêu, và đổi mới mỗi khi đổi mật khẩu. Ngược lại, `Pepper` là một khóa bí mật dùng chung ở cấp ứng dụng/hệ thống (hoặc theo phiên bản `pepper_id`), lưu tách biệt hoàn toàn khỏi database (trong HSM, KMS hoặc Secret Manager), nhằm phòng vệ chiều sâu: nếu kẻ tấn công chỉ đánh cắp được bản dump/backup của database (qua SQLi hoặc lộ snapshot) mà không có pepper, việc dò mật khẩu ngoại tuyến trở nên bất khả thi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế pepper được lưu ngoài database trong secret manager hoặc HSM để giảm tác động khi database bị dump ra sao?"
+        knowledge: "Kiến trúc cô lập `Pepper` khỏi Database: không bao giờ lưu pepper trong bảng DB, file config commit vào Git hay biến môi trường backup chung với DB. Lưu pepper (độ dài tối thiểu 256 bit ngẫu nhiên) trong Secret Manager/Vault hoặc dùng khóa không xuất được nằm trong KMS/HSM; khi xác thực, ứng dụng đọc pepper vào bộ nhớ (hoặc gọi API HMAC của KMS/HSM), tính biến đổi kèm pepper trước/sau bước password hashing. Nhờ tách ranh giới lưu trữ, một lỗ hổng SQL injection hoặc lộ file backup DB sẽ không cung cấp đủ dữ liệu để brute force hash ngoại tuyến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn cách kết hợp pepper với password hashing function và bảo đảm xác minh vẫn nhất quán giữa các phiên bản như thế nào?"
+        knowledge: "Hai mẫu kết hợp `Pepper` an toàn và Versioning: (1) Pre-hash HMAC (`peppered = HMAC-SHA256(pepper, password)`, rồi đưa vào Argon2id/bcrypt—lưu ý kết quả cố định 32 byte hoặc base64 44 ký tự giúp giải quyết luôn giới hạn 72 byte của bcrypt); (2) Post-hash Encrypt/HMAC (băm mật khẩu bằng Argon2id trước, sau đó mã hóa đối xứng AEAD hoặc HMAC đầu ra bằng pepper trong HSM—cho phép xoay vòng pepper hàng loạt trong DB mà *không cần* biết mật khẩu gốc!). Luôn lưu `pepper_version` (`v1`, `v2`) kèm bản ghi hash để server biết dùng đúng khóa khi xác minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xử lý pepper rotation khi không thể tính lại hash của toàn bộ người dùng nếu không có mật khẩu gốc ra sao?"
+        knowledge: "Chiến lược Pepper Rotation không làm gián đoạn đăng nhập: phụ thuộc vào vị trí đặt pepper: (1) Nếu dùng *pre-hash* pepper (pepper nằm bên trong phép băm một chiều Argon2id/bcrypt), không thể tính lại hash mới nếu không có mật khẩu gốc; giải pháp là duy trì bảng nhiều phiên bản pepper (`v1` cũ chỉ dùng verify, `v2` mới dùng tạo mới) và thực hiện nâng cấp dần khi người dùng đăng nhập thành công (`rehash-on-login` từ `v1` sang `v2`) kèm thời hạn ép reset cho tài khoản lâu không đăng nhập; (2) Nếu dùng *post-hash encryption* (`AEAD(pepper, argon2id_hash)`), server có thể giải mã lớp ngoài bằng `v1` và mã hóa lại hàng loạt bằng `v2` trong background mà không cần mật khẩu gốc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ đánh giá tác động khi pepper bị lộ cùng database và xác định phạm vi reset mật khẩu cần thiết như thế nào?"
+        knowledge: "Đánh giá mức độ nghiêm trọng khi `Pepper` lộ đồng thời cùng DB Hash: nếu kẻ tấn công chiếm được cả application server/secret manager chứa pepper lẫn bản dump DB, lớp bảo vệ bổ sung của pepper bị triệt tiêu—khi đó độ an toàn quay về đúng sức mạnh nguyên thủy của thuật toán băm chậm (`Argon2id`/`bcrypt`), `salt` riêng và độ mạnh mật khẩu của người dùng. Phạm vi ứng phó gồm: xoay vòng ngay pepper mới; đánh giá sức mạnh thuật toán hash (nếu dùng thuật toán yếu như PBKDF2 thấp/SHA-256 phải bắt buộc reset hàng loạt ngay; nếu dùng Argon2id mạnh vẫn ưu tiên reset nhóm đặc quyền và tài khoản nghi lộ, thu hồi toàn bộ phiên và theo dõi credential stuffing)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Định dạng lưu trữ Hash, Xác minh và chống Timing Attack"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế định dạng lưu hash có algorithm identifier, version, salt và cost parameters để hỗ trợ nâng cấp về sau ra sao?"
+        knowledge: "Chuẩn hóa cấu trúc lưu trữ tự mô tả theo PHC String Format (như `$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>` hoặc `$2b$12$<salt><hash>`): việc đóng gói đầy đủ mã thuật toán, phiên bản chuẩn, các tham số chi phí (`m`, `t`, `p` hoặc `cost`/`iterations`), `salt` và giá trị băm vào một chuỗi cấu trúc thống nhất giúp ứng dụng tự biết chính xác cách xác minh từng tài khoản riêng lẻ. Nhờ vậy, hệ thống có thể nâng cấp tham số hoặc đổi thuật toán cho tài khoản mới mà không làm hỏng các bản ghi cũ đang tồn tại song song."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định cách lưu trữ hash để ứng dụng có thể biết thuật toán và tham số nào cần dùng khi xác minh mật khẩu như thế nào?"
+        knowledge: "Nguyên tắc Self-Describing Credential Storage: không hard-code thuật toán hay `cost` cố định trong mã nguồn rồi mới lấy riêng chuỗi digest từ DB để verify, vì chỉ cần tăng cost trong config sẽ làm mọi user cũ mất khả năng đăng nhập. Thay vào đó, lưu chuỗi PHC đầy đủ (hoặc kèm các cột/tiền tố version rõ ràng như `{argon2id}`, `{bcrypt}` hoặc `pepper_version`), để bộ xác minh đọc metadata trực tiếp từ bản ghi lưu trữ lúc tính toán lại hash, còn cấu hình hệ thống hiện hành chỉ dùng để tạo hash mới và quyết định xem hash cũ có cần nâng cấp (`needsRehash`) hay không."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ lựa chọn cách encode password hash và tham số sao cho không bị mất thông tin khi chuyển database hoặc ngôn ngữ triển khai ra sao?"
+        knowledge: "Đảm bảo Portability qua Encoding chuẩn hóa: sử dụng chuỗi ASCII thuần chuẩn hóa theo PHC String Format (dùng bảng chữ cái Base64 không padding chuẩn của từng định dạng—lưu ý bcrypt dùng bảng mã Base64 biến thể riêng `./A-Za-z0-9` khác Base64 chuẩn RFC 4648) thay vì lưu byte nhị phân thô vào cột text dễ hỏng do charset/collation hoặc null-byte truncation. Kiểm soát độ dài cột `VARCHAR` đủ lớn (ví dụ tối thiểu 255 ký tự để chứa chuỗi Argon2id/PBKDF2 dài hoặc tiền tố phiên bản), và kiểm thử chéo giữa các ngôn ngữ/thư viện trước khi chuyển dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ mô tả quy trình xác minh mật khẩu bằng cách đọc algorithm metadata, tính lại hash và so sánh kết quả như thế nào?"
+        knowledge: "Luồng Verify Password chuẩn xác và an toàn: (1) Tra cứu bản ghi tài khoản theo định danh đã chuẩn hóa; (2) Nếu tìm thấy, phân tích chuỗi lưu trữ để kiểm tra tiền tố thuật toán nằm trong danh sách cho phép (allowlist, ngăn downgrade sang thuật toán bị cấm), trích xuất `version`, `salt` và `cost parameters` (cùng `pepper_version` nếu dùng); (3) Áp dụng đúng phép biến đổi + hàm băm lên mật khẩu người dùng nhập với đúng các tham số trích xuất được; (4) So sánh chuỗi/byte kết quả với hash đã lưu bằng hàm so sánh hằng thời gian (`constant-time comparison`); (5) Nếu khớp, kiểm tra xem cấu hình hiện tại có mạnh hơn không để kích hoạt rehash."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao phép so sánh hash nên có hành vi constant-time và những giới hạn của constant-time ở tầng ứng dụng ra sao?"
+        knowledge: "Cơ chế Constant-Time Comparison và giới hạn thực tế: phép so sánh chuỗi thông thường (`==` hoặc `memcmp`) dừng ngay tại byte đầu tiên khác nhau, tạo ra chênh lệch thời gian cực nhỏ (timing side-channel) giúp attacker trong mạng nội bộ độ trễ thấp có thể suy đoán dần từng byte nếu kiểm tra trực tiếp trên bí mật (nhất là với token/HMAC). Do đó cần dùng hàm so sánh hằng thời gian (`timingSafeEqual` / `MessageDigest.isEqual` tương đương của nền tảng). Tuy nhiên ở tầng ứng dụng trên mạng Internet, nhiễu mạng (network jitter), garbage collection, tối ưu hóa JIT và chênh lệch thời gian truy vấn DB lớn hơn rất nhiều so với nano-giây của phép so sánh—nên constant-time comparison là vệ sinh mật mã tốt nhưng không thay thế được các biện pháp chống timing enumeration ở cấp ceremony."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ ngăn account enumeration qua khác biệt thời gian xác minh giữa tài khoản không tồn tại và mật khẩu sai như thế nào?"
+        knowledge: "Phòng chống Timing-Based Account Enumeration trong luồng Login: nếu ứng dụng kiểm tra DB thấy `user == null` rồi trả về `401` ngay sau 2ms, trong khi trường hợp tìm thấy user lại chạy Argon2id/bcrypt mất 150ms trước khi báo sai mật khẩu, kẻ tấn công chỉ cần đo thời gian phản hồi thống kê (p50/p95) là liệt kê được toàn bộ email/username tồn tại trong hệ thống. Biện pháp phòng vệ là cân bằng độ trễ hai nhánh: luôn thực thi một phép tính băm giả (dummy hash verification) với đúng thuật toán và cost parameters chuẩn khi không tìm thấy tài khoản, đồng thời trả cùng mã HTTP và thông điệp chung."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn dummy hash để giảm chênh lệch thời gian cho username không tồn tại mà không làm tăng nguy cơ DoS ra sao?"
+        knowledge: "Thiết kế Dummy Hash an toàn chống cả Enumeration lẫn Amplification DoS: dummy hash phải được tính sẵn một lần lúc khởi động (hoặc lưu cấu hình cố định dùng đúng cost chuẩn đang áp dụng cho user thật) để khi `user == null`, server vẫn chạy đúng hàm `verify(dummyHash, inputPassword)` có độ trễ tương đương tài khoản thật mà không lộ biến động cấu hình. Để không biến dummy hash thành công cụ làm quá tải CPU/RAM (DoS) khi kẻ tấn công bắn hàng loạt username rác không tồn tại, bắt buộc phải đặt lớp rate limiting theo IP/ASN/thiết bị và giới hạn concurrency/WAF *trước* bước chạy hàm băm (cả thật lẫn giả)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Bảo vệ Endpoint đăng nhập, Concurrency và Benchmark chi phí"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo vệ password verification endpoint bằng rate limiting, concurrency limit và kiểm soát chi phí hashing như thế nào?"
+        knowledge: "Phòng thủ đa lớp cho Password Verification Endpoint (Chống Asymmetric CPU/RAM DoS): vì mỗi lần kiểm tra mật khẩu cố tình tiêu tốn tài nguyên lớn (100–300ms CPU + hàng chục MB RAM), kẻ tấn công có thể làm tê liệt máy chủ chỉ với lượng request vừa phải. Cần đặt các lớp lọc theo thứ tự từ rẻ đến đắt: (1) WAF/Gateway chặn bot và rate limit thô theo IP/ASN trước khi tới backend; (2) Kiểm tra hợp lệ đầu vào (độ dài tối đa, ký tự null); (3) Rate limit đa chiều theo `(IP + tài khoản)` và `(tài khoản)`; (4) Semaphore/pool giới hạn số phép băm chạy đồng thời để tránh OOM và cạn CPU."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định rủi ro memory exhaustion khi nhiều request Argon2id chạy đồng thời với memory cost cao ra sao?"
+        knowledge: "Tính toán và phòng ngừa Memory Exhaustion (OOM) với Argon2id/scrypt: khác với bcrypt chỉ tốn ~4 KB, một phiên bản Argon2id cấu hình `m=65536` (64 MiB) nếu cho phép 100 request đăng nhập chạy đồng thời trên một instance có 2 GiB RAM sẽ đòi hỏi tức thời 6.4 GiB RAM—gây Out-Of-Memory kill toàn bộ tiến trình hoặc kích hoạt swap làm chậm cả hệ thống. Ngoài ra cần tính cả độ trễ thu hồi bộ nhớ (memory fragmentation / GC delay) và phân biệt rõ luồng Argon2id tách biệt khỏi pool HTTP xử lý các endpoint khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế hàng đợi hoặc semaphore để giới hạn số password hash operation đồng thời mà vẫn giữ trải nghiệm đăng nhập như thế nào?"
+        knowledge: "Mẫu Bulkhead + Bounded Semaphore cho Password Hashing: tạo một hàng đợi/semaphore riêng có sức chứa tối đa `K` phép băm đồng thời tính theo công thức `min(CPU_cores, floor(Available_RAM_Budget / memory_cost))`. Khi có làn sóng request tăng đột biến, thay vì để hàng trăm thread cùng cấp phát RAM gây OOM, các request vượt quá `K` sẽ chờ trong hàng đợi ngắn có timeout chặt (ví dụ 1–2 giây); nếu quá hàng đợi thì trả về `429 Too Many Requests` / `503 Service Unavailable` kèm `Retry-After` (fail-fast có kiểm soát) để bảo vệ tính ổn định chung."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt rate limiting theo IP, tài khoản và thiết bị khi bảo vệ endpoint đăng nhập trước brute force ra sao?"
+        knowledge: "Chiến lược Multi-Key Rate Limiting cho Login: giới hạn chỉ theo IP dễ bị vượt qua qua botnet/proxy xoay IP và dễ chặn nhầm người dùng chung NAT văn phòng/CGNAT di động; giới hạn chỉ theo tài khoản lại cho phép kẻ tấn công gửi hàng triệu mật khẩu sai vào hàng triệu tài khoản khác nhau (password spraying) hoặc cố ý khóa tài khoản nạn nhân (lockout DoS). Do đó phải kết hợp đồng thời các khóa đếm: `(IP + account)` với ngưỡng chặt để chặn dò trực diện; `(account)` áp dụng progressive delay hoặc step-up challenge thay vì hard lockout; và `(IP/ASN/device fingerprint)` để phát hiện credential stuffing và spraying."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn tham số password hashing dựa trên benchmark thực tế của môi trường production thay vì chỉ dùng giá trị mặc định như thế nào?"
+        knowledge: "Vì sao không thể dùng mù quáng giá trị mặc định của thư viện: nhiều thư viện cũ đặt cost mặc định rất thấp để chạy nhanh trong test (như bcrypt cost=10, PBKDF2 10.000 iterations hoặc Argon2 mặc định lỗi thời), không đủ chống GPU hiện đại; ngược lại, thông số tham khảo trên máy chủ lớn có thể làm sập container production nhỏ (ít vCPU, ít RAM). Bắt buộc phải chạy benchmark trực tiếp trên đúng cấu hình phần cứng/container production mục tiêu (kể cả giới hạn cgroup CPU/RAM) để tìm điểm cân bằng tối ưu giữa sức mạnh mật mã và ngân sách tài nguyên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xây dựng benchmark có tính đến CPU, RAM, concurrency, p95/p99 latency và tải nền để chọn cost parameters ra sao?"
+        knowledge: "Phương pháp Benchmark đa chiều cho Cost Parameters: không chỉ đo thời gian chạy 1 luồng đơn lẻ trên máy rảnh; phải giả lập đúng tải nền thực tế và kiểm tra tại mức concurrency kỳ vọng (ví dụ p95 lưu lượng đăng nhập đỉnh + kịch bản spike 3x). Ghi nhận đồng thời: thời gian xử lý mỗi hash (mục tiêu thường 100–300ms cho đăng nhập tương tác), đỉnh sử dụng RSS RAM (đảm bảo luôn giữ biên an toàn <60–70% giới hạn container), độ bão hòa CPU (`CPU throttling` trên container), và phân bố latency `p95`/`p99` của toàn bộ luồng đăng nhập trước khi chốt thông số."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đánh giá khi nào cần tăng cost parameters theo thời gian và cách lập lịch rà soát định kỳ như thế nào?"
+        knowledge: "Quản trị Vòng đời Tham số Chi phí (Periodic Cost Re-evaluation): năng lực tính toán của GPU/ASIC tăng liên tục theo thời gian, nên một bộ tham số an toàn ở năm 2020 có thể trở nên lạc hậu sau vài năm. Cần lập lịch rà soát định kỳ mỗi 6–12 tháng (hoặc ngay khi nâng cấp thế hệ phần cứng server hay có khuyến nghị mới từ OWASP/NIST): chạy lại benchmark trên hạ tầng hiện tại, nếu thời gian tính một hash tụt xuống dưới ngưỡng mục tiêu (ví dụ <100ms) thì tăng `memory_cost` / `time_cost` (hoặc `cost`) lên mức mới và kích hoạt nâng cấp dần qua `rehash-on-login`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Nâng cấp Hash, Rehash-on-Login và Migration thuật toán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao cost parameters cần được lưu cùng hash để mỗi tài khoản có thể được nâng cấp dần ra sao?"
+        knowledge: "Tính độc lập nâng cấp từng bản ghi nhờ lưu kèm Cost Parameters: hàm băm mật khẩu là một chiều nên khi hệ thống tăng `cost` hoặc chuyển sang thuật toán mới, server không thể tự tính lại hash mới cho hàng triệu tài khoản đang nằm im trong DB. Nhờ mỗi bản ghi lưu trọn vẹn thông số đã dùng để tạo ra nó (trong chuỗi PHC), server vẫn xác minh chính xác các hash cũ ở thông số cũ trong khi tạo ngay hash ở thông số mới cho người dùng đăng ký mới và nâng cấp từng tài khoản cũ ngay khi có cơ hội."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế rehash-on-login khi người dùng nhập đúng mật khẩu nhưng hash đang dùng thuật toán hoặc tham số cũ như thế nào?"
+        knowledge: "Cơ chế nâng cấp trong suốt `Rehash-on-Login`: ngay tại thời điểm người dùng đăng nhập thành công (khi server đang có mật khẩu plaintext hợp lệ trong RAM sau khi verify khớp với hash cũ), kiểm tra xem thuật toán, phiên bản hoặc bất kỳ tham số chi phí (`m`, `t`, `p`, `cost`, `pepper_version`) của hash hiện tại có thấp hơn cấu hình chuẩn mới nhất hay không. Nếu có, thực hiện tính lại hash mới với salt ngẫu nhiên mới theo cấu hình chuẩn và cập nhật nguyên tử vào DB (tránh ghi đè nếu người dùng vừa đổi mật khẩu song song)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ sử dụng needsRehash hoặc cơ chế tương đương để xác định hash nào cần nâng cấp mà không yêu cầu reset hàng loạt ra sao?"
+        knowledge: "Vai trò của hàm kiểm tra cấu hình `needsRehash(storedHash, targetPolicy)`: thay vì kiểm tra chuỗi tiền tố thô dễ sai sót, bộ xác minh phân tích chuỗi PHC thành các tham số có cấu trúc và so sánh chính sách mục tiêu: (1) Thuật toán có phải là thuật toán hiện hành (ví dụ `argon2id`) không? (2) Phiên bản chuẩn có khớp không? (3) Từng tham số `memory_cost`, `time_cost`, `parallelism` (hoặc `cost` của bcrypt) có nhỏ hơn ngưỡng cấu hình hiện tại không (tránh rehash thừa nếu bằng hoặc mạnh hơn)? Nhờ kiểm tra tự động này, đại đa số người dùng hoạt động thường xuyên được nâng cấp âm thầm mà không bị ép đổi mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý migration từ MD5, SHA-1 hoặc hash nhanh cũ sang Argon2id khi người dùng đăng nhập như thế nào?"
+        knowledge: "Chiến lược Dual-Phase Migration từ Legacy Fast Hash (`MD5`/`SHA-1`) sang `Argon2id`: không chờ đợi người dùng đăng nhập mới bọc lại từng tài khoản vì trong lúc chưa đăng nhập, cột DB vẫn chứa `MD5(pw)` cực kỳ nguy hiểm nếu bị lộ. Cách chuẩn gồm 2 bước: (1) Ngay lập tức chạy tác vụ nền ngoại tuyến bọc toàn bộ hash cũ trong DB bằng Argon2id (`wrapped_hash = Argon2id(MD5(pw))` kèm tiền tố phân biệt như `argon2id-md5`) để khóa chặt lớp bảo vệ tức thì mà không cần biết mật khẩu gốc; (2) Khi người dùng đăng nhập, xác minh `Argon2id(MD5(input_pw)) == wrapped_hash`, nếu đúng thì bỏ lớp MD5 và rehash trực tiếp thành `Argon2id(input_pw)` chuẩn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn giữa rehash-on-login, bắt buộc reset mật khẩu và migration theo lô khi nâng cấp hệ thống hash ra sao?"
+        knowledge: "Chọn chiến lược Migration theo mức độ rủi ro của hệ thống cũ: (1) `Rehash-on-login` thuần túy phù hợp khi nâng cấp từ thuật toán đã tương đối an toàn (như bcrypt cost=10 lên Argon2id) để tối ưu UX; (2) `Batch-wrapping theo lô` (`Argon2id(legacy_hash)`) bắt buộc dùng khi hệ thống cũ lưu hash yếu (MD5/SHA-1/unsalted) để bảo vệ tức thì toàn bộ bản ghi kể cả tài khoản ngủ đông (dormant accounts); (3) `Bắt buộc reset mật khẩu` (force password reset) cần thiết khi nghi ngờ DB cũ đã từng bị lộ hoặc tài khoản không hoạt động quá lâu vẫn giữ hash yếu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ quản lý nhiều định dạng hash cùng lúc trong giai đoạn chuyển đổi mà vẫn tránh hạ cấp thuật toán mới như thế nào?"
+        knowledge: "Quản trị Multi-Format Verifier (Delegating / Composite Verifier) an toàn: sử dụng bộ điều phối xác minh định tuyến theo tiền tố định danh hợp lệ (ví dụ `$argon2id$`, `$2b$`, `{legacy-argon2-sha256}`), trong đó chỉ định rõ: (1) Tập hợp các tiền tố được phép *xác minh* (verify-only allowlist cho migration); (2) Duy nhất MỘT bộ tạo hash mặc định (primary encoder) dùng cho mọi thao tác tạo tài khoản, đổi mật khẩu và rehash. Tuyệt đối không cho phép API tạo mới hay rehash quay về thuật toán cũ dù cấu hình thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ ngăn downgrade attack khiến ứng dụng tiếp tục xác minh hoặc ghi mật khẩu bằng thuật toán yếu hơn sau migration ra sao?"
+        knowledge: "Chống Algorithm Downgrade Attack và đóng cửa thuật toán yếu: kẻ tấn công hoặc lỗi cấu hình có thể lợi dụng các tiền tố cũ (`{noop}`, `{md5}`, `{sha1}`) nếu thư viện vẫn hỗ trợ chúng vĩnh viễn. Cần thực thi: (1) Không bao giờ chấp nhận tiền tố plaintext/`noop` hay hash không salt trong môi trường production; (2) Đặt hạn chót migration rõ ràng—sau khi hoàn tất batch-wrapping hoặc qua cửa sổ thời gian chuyển đổi, loại bỏ hoàn toàn mã xác minh thuật toán yếu khỏi verify allowlist (và ép các tài khoản ngủ đông còn sót phải đi qua luồng quên mật khẩu an toàn); (3) Kiểm tra trong CI rằng primary encoder luôn là thuật toán mạnh mục tiêu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xử lý trường hợp thư viện password hashing được nâng cấp làm thay đổi encoding hoặc hành vi xác minh hash cũ như thế nào?"
+        knowledge: "Phòng ngừa Breaking Change khi nâng cấp thư viện Password Hashing: sự khác biệt giữa các phiên bản thư viện (như `$2a$` vs `$2b$` trong bcrypt xử lý ký tự >127, padding Base64 trong Argon2 hoặc cách chuẩn hóa đầu vào) có thể làm hàng loạt người dùng cũ bị từ chối đăng nhập. Trước khi nâng cấp thư viện, phải chạy bộ Golden Test Vectors chứa mẫu hash thật từ mọi giai đoạn lịch sử (bao gồm mật khẩu ASCII, UTF-8 có dấu, ký tự đặc biệt và độ dài sát ngưỡng), triển khai canary theo dõi tỷ lệ `login_fail` bất thường, và chuẩn bị adapter tương thích ngược nếu chuẩn format thay đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định cách bảo toàn khả năng đăng nhập khi thay đổi phiên bản thuật toán hoặc chuyển hash giữa nhiều dịch vụ như thế nào?"
+        knowledge: "Đảm bảo Tương thích Chéo Dịch vụ (Cross-Service Hash Portability): khi tách/gộp dịch vụ xác thực hoặc dùng chung DB giữa nhiều ngôn ngữ/runtime khác nhau, bắt buộc thống nhất đặc tả nhị phân và định dạng chuỗi chuẩn (PHC string format chuẩn RFC/reference, UTF-8 byte encoding nhất quán, cùng quy ước pre-hash/pepper version). Không dùng định dạng đóng gói độc quyền riêng của một framework/ngôn ngữ; và kiểm chứng chéo bằng bộ test vector chung (dịch vụ A tạo hash, dịch vụ B xác minh thành công và ngược lại) trước khi cắt lưu lượng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ thiết kế password reset sau khi phát hiện database hash bị rò rỉ và xác định nhóm tài khoản cần ưu tiên xử lý ra sao?"
+        knowledge: "Quy trình Force Password Reset ưu tiên theo rủi ro sau Rò rỉ Hash DB: không xử lý chậm trễ hay âm thầm bỏ qua nếu DB chứa hash có thể bị dò ngoại tuyến. Phân tầng hành động: (1) Khẩn cấp ngay lập tức cho nhóm tài khoản đặc quyền (`Admin`, nhân sự nội bộ), tài khoản dùng thuật toán cũ/yếu (PBKDF2 thấp/MD5/bcrypt cost thấp) và tài khoản không bật MFA—thu hồi toàn bộ phiên hiện tại, vô hiệu hóa mật khẩu cũ và ép đặt mật khẩu mới qua luồng reset token một lần an toàn; (2) Đối với tài khoản dùng Argon2id mạnh + MFA, thông báo minh bạch và áp dụng reset theo đợt có kiểm soát kèm rà soát dấu hiệu đăng nhập lạ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Chính sách mật khẩu, Encoding, An toàn lưu trữ và Telemetry"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao salt không bảo vệ được mật khẩu yếu khi attacker đã có hash database và có thể thử đoán ngoại tuyến như thế nào?"
+        knowledge: "Giới hạn của Salt trước Mật khẩu Yếu (Low-Entropy Passwords): salt chỉ ngăn việc dùng chung bảng tra cứu cho hàng loạt tài khoản cùng lúc, nhưng một khi kẻ tấn công nhắm vào từng tài khoản cụ thể (hoặc chạy 1000 mật khẩu phổ biến nhất trên từng salt trong DB), những mật khẩu yếu như `123456`, `qwerty`, `NgaySinh123` vẫn bị dò ra ngay trong những phép thử đầu tiên dù dùng Argon2id hay salt 256-bit. Bảo mật mật khẩu đòi hỏi kết hợp cả hai vế: lưu trữ bằng hàm băm chậm có salt mạnh VÀ kiểm soát chất lượng/entropy đầu vào của mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ kết hợp password hashing với password blocklist để ngăn người dùng đặt mật khẩu phổ biến hoặc đã bị lộ ra sao?"
+        knowledge: "Tích hợp Breached/Common Password Blocklist theo chuẩn NIST SP 800-63B: tại bước đăng ký và đổi/đặt lại mật khẩu (trước khi hash lưu DB), đối chiếu mật khẩu dự kiến với danh sách mật khẩu phổ biến và cơ sở dữ liệu mật khẩu từng bị rò rỉ (dùng bộ lọc cục bộ như Bloom filter/hash set hoặc tra cứu API ngoài theo giao thức `k-anonymity` chỉ gửi 5 ký tự đầu của SHA-1/SHA-256 hash). Tuyệt đối không ghi log mật khẩu thô khi từ chối, chỉ trả thông báo hướng dẫn người dùng chọn mật khẩu hoặc passphrase độc nhất khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế chính sách mật khẩu dựa trên độ dài, mật khẩu bị lộ và khả năng dùng password manager thay vì quy tắc ký tự cứng như thế nào?"
+        knowledge: "Thiết kế Chính sách Mật khẩu Hiện đại (NIST SP 800-63B & OWASP): loại bỏ các quy tắc phức tạp lỗi thời (như bắt buộc 1 chữ hoa + 1 số + 1 ký tự đặc biệt hoặc bắt đổi mật khẩu định kỳ 90 ngày vốn ép người dùng đặt theo mẫu dễ đoán kiểu `Spring@2026!`). Thay vào đó: ưu tiên độ dài tối thiểu (ít nhất 8–12 ký tự, khuyến khích passphrase dài hỗ trợ tối đa 64–128+ ký tự), cho phép mọi ký tự Unicode có thể in và dấu cách, không chặn dán (paste) để hỗ trợ Password Manager, và chặn dứt khoát mật khẩu trùng thông tin cá nhân hay nằm trong blocklist bị lộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý Unicode normalization và encoding để cùng một mật khẩu được xác minh nhất quán giữa các nền tảng ra sao?"
+        knowledge: "Chuẩn hóa Unicode & Character Encoding trước khi Hashing: cùng một ký tự có dấu (như chữ `é` hoặc tiếng Việt) có thể được biểu diễn khác nhau giữa các hệ điều hành/bàn phím—ví dụ dạng dựng sẵn `NFC` (macOS/web) so với dạng phân rã `NFD` (một số hệ thống khác)—dẫn đến chuỗi byte UTF-8 khác nhau và hash không khớp! Theo khuyến nghị NIST SP 800-63B, nên chuẩn hóa mật khẩu về dạng `NFC` hoặc `NFKC` (chú ý nhất quán một chuẩn duy nhất từ ngày đầu) và mã hóa tường minh sang UTF-8 trước khi truyền vào hàm hashing hoặc HMAC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định cách xử lý khoảng trắng đầu/cuối, ký tự null và chuỗi đa byte mà không âm thầm thay đổi mật khẩu như thế nào?"
+        knowledge: "Xử lý an toàn các ký tự biên trong Mật khẩu (No Silent Mutation): tuyệt đối không tự động `trim()` cắt khoảng trắng đầu/cuối mật khẩu (vì người dùng có thể cố ý dùng khoảng trắng trong passphrase, hoặc gõ nhầm lúc tạo rồi không hiểu sao lúc đăng nhập sau bị sai nếu logic khác nhau); thay vào đó cho phép khoảng trắng giữa/hai đầu hoặc nếu hệ thống có quy tắc từ chối khoảng trắng đầu/cuối thì phải báo lỗi validation rõ lúc tạo chứ không âm thầm sửa. Từ chối dứt khoát ký tự điều khiển nguy hiểm đặc biệt là null byte `\\x00` (vốn làm các hàm C-string/bcrypt cắt cụt chuỗi bất ngờ), và luôn tính giới hạn độ dài theo số byte UTF-8 thay vì số ký tự."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân tích rủi ro bcrypt 72-byte truncation khi người dùng dùng passphrase dài hoặc ký tự UTF-8 nhiều byte ra sao?"
+        knowledge: "Hệ lụy bảo mật và UX của 72-Byte Truncation trong `bcrypt`: một mật khẩu tiếng Việt có dấu hoặc emoji dùng UTF-8 tốn 2–4 byte cho mỗi ký tự, nên một passphrase 25–30 ký tự đã có thể vượt quá giới hạn 72 byte của bcrypt. Nếu thư viện âm thầm cắt bỏ phần dư sau byte 72, toàn bộ phần entropy ở cuối passphrase trở nên vô nghĩa—nghĩa là hai mật khẩu hoàn toàn khác nhau ở đoạn cuối sẽ đăng nhập thành công như nhau, tạo cảm giác an toàn giả tạo và gây lỗi xác minh chéo khi chuyển sang thư viện/thuật toán không cắt cụt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn cách xử lý peppered pre-hash hoặc post-hash khi cần tương thích mật khẩu dài và tránh các lỗi thiết kế phổ biến như thế nào?"
+        knowledge: "Thiết kế Pre-hash / Post-hash đúng chuẩn mật mã (tránh lỗ hổng Password Shucking): khi cần đưa mật khẩu dài qua thuật toán giới hạn độ dài (như bcrypt 72 byte), không nên dùng `SHA-256(password)` thô không salt đưa vào bcrypt (vì dễ bị tấn công 'password shucking' nếu DB chứa `SHA-256` thô rò rỉ từ nguồn khác). Thay vào đó, phải dùng hàm keyed PRF hoặc có domain separation + encode an toàn (như `Base64(HMAC-SHA256(pepper, password))` dài 44 byte ASCII không chứa null byte, hoặc `SHA-512` kết hợp salt/pepper trước khi vào bcrypt), và gắn phiên bản lược đồ rõ ràng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ bảo vệ password hash trong database backup, replica, export và log để hạn chế thêm các bản sao có thể bị dò ngoại tuyến ra sao?"
+        knowledge: "Thu hẹp bề mặt rò rỉ Password Hash ngoài Database chính: bản sao lưu (DB backups), read-replica, môi trường staging/analytics được nhân bản từ production thường có lớp bảo vệ lỏng lẻo hơn máy chủ chính và là nguồn rò rỉ hash phổ biến nhất. Phải mã hóa toàn bộ backup/snapshot bằng khóa KMS riêng có kiểm soát truy cập chặt; tuyệt đối không sao chép cột `password_hash` thật sang môi trường dev/staging/BI (áp dụng masking/xóa cột hoặc tạo tài khoản giả); loại bỏ cột `password_hash` khỏi mọi API/export báo cáo người dùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt hash password với password reset token và lựa chọn cách lưu reset token an toàn như thế nào?"
+        knowledge: "Khác biệt giữa Password Hashing (Low-Entropy) và Reset Token Hashing (High-Entropy): mật khẩu do người dùng tự đặt có entropy thấp nên bắt buộc dùng hàm băm chậm tốn tài nguyên (`Argon2id`/`bcrypt`) để chống dò ngoại tuyến. Ngược lại, password reset token hoặc API secret do hệ thống sinh ngẫu nhiên từ CSPRNG với entropy >= 128–256 bit thì không thể bị brute force dù attacker có hash; do đó chỉ cần băm nhanh bằng `SHA-256` (hoặc `HMAC-SHA256`) trước khi lưu vào DB để vừa ngăn lộ token nếu DB bị đọc trộm, vừa tránh tốn chi phí CPU/RAM khi tra cứu token."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ quản lý quyền truy cập database để chỉ thành phần xác thực cần thiết mới có thể đọc password hash ra sao?"
+        knowledge: "Nguyên tắc Least Privilege cho Kho lưu trữ Credential: tách cột/bảng chứa `password_hash` ra khỏi bảng hồ sơ người dùng thông thường (`user_profiles`), hoặc cấu hình quyền DB ở mức bảng/cột sao cho chỉ duy nhất `Authentication Service` mới có quyền `SELECT`/`UPDATE` trên bảng `user_credentials`. Các dịch vụ khác (Order, Reporting, Admin UI, Search Indexer) không bao giờ được truy cập trực tiếp bảng credential, và DTO/ORM model trả về trong ứng dụng phải mặc định loại trừ trường `password_hash` khỏi serialization."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ ngăn password hoặc hash xuất hiện trong application log, tracing, error report và telemetry như thế nào?"
+        knowledge: "Chống Credential Leakage trong Observability Pipeline: mật khẩu thô thường vô tình lọt vào HTTP request log, APM tracing payload, thông báo lỗi validation (`invalid password: '...'`), hoặc dump tham số ngoại lệ khi DB/hàm băm gặp sự cố. Phải áp dụng redaction tập trung tại lớp gateway/middleware/logger cho các trường nhạy cảm (`password`, `new_password`, `current_password`, `password_hash`), đánh dấu dữ liệu nhạy cảm không cho serialize trong cấu trúc đối tượng request, và kiểm thử tự động bộ lọc log (log scrubbing tests) trong CI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ thiết kế audit event cho password change, reset, hash upgrade và credential compromise mà không ghi lại bí mật ra sao?"
+        knowledge: "Thiết kế Credential Lifecycle Audit Events an toàn: ghi nhận đầy đủ sự kiện (`password_changed`, `password_reset_requested`, `password_reset_completed`, `password_hash_upgraded`, `breached_password_blocked`) kèm ngữ cảnh điều tra gồm `user_id`, `timestamp` UTC, `source_ip`, `user_agent`, `correlation_id`, và metadata không nhạy cảm như `old_algorithm`/`new_algorithm` hoặc `upgrade_reason` (`cost_increase`, `pepper_rotation`). Tuyệt đối không ghi mật khẩu cũ/mới, salt hay chuỗi hash đầy đủ vào sự kiện audit."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Kiểm thử, Chẩn đoán sự cố và Thiết kế vòng đời đầu cuối"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử password hashing bằng known test vectors, test tương thích, test cost parameters và kiểm tra xử lý lỗi như thế nào?"
+        knowledge: "Chiến lược Kiểm thử Chức năng & Tương thích Password Hashing: sử dụng bộ Known-Answer Test Vectors chuẩn từ RFC (như RFC 9106 cho Argon2id, RFC 7914 cho scrypt, RFC 6070 cho PBKDF2) để xác minh cài đặt thư viện cho ra kết quả khớp chuẩn quốc tế; kiểm thử trích xuất đúng chuỗi PHC và tham số cost đã cấu hình; kiểm thử đầu vào biên (chuỗi rỗng, độ dài tối đa, ký tự Unicode đa byte, null byte bị từ chối); và xác minh các chuỗi hash hỏng/thuật toán bị cấm phải trả lỗi từ chối an toàn chứ không crash hay vượt qua kiểm tra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xây dựng kiểm thử xác minh rằng mỗi mật khẩu mới nhận salt ngẫu nhiên riêng và hash không trùng nhau như thế nào?"
+        knowledge: "Kiểm thử Tính duy nhất của Salt & Non-Determinism: viết automated test gọi hàm tạo hash nhiều lần liên tiếp (ví dụ 100 lần) với *cùng một mật khẩu đầu vào* giống hệt nhau, sau đó tách phần `salt` và phần `digest` từ chuỗi PHC trả về để khẳng định: (1) Độ dài salt đạt tối thiểu 16 byte; (2) 100% giá trị salt khác nhau hoàn toàn; (3) 100% chuỗi hash đầu ra khác nhau; (4) Hàm `verify()` trả về `true` cho tất cả các chuỗi đó đối với đúng mật khẩu và `false` nếu sửa bất kỳ 1 bit nào trong hash hay mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm tra constant-time comparison và chênh lệch response timing giữa tài khoản tồn tại với tài khoản không tồn tại ra sao?"
+        knowledge: "Kiểm thử Thống kê Timing Side-Channel: tách thành hai mức kiểm tra: (1) Ở mức mã nguồn/unit, kiểm tra qua code review/static analysis rằng bước đối chiếu digest dùng hàm hằng thời gian của nền tảng; (2) Ở mức tích hợp endpoint `/login`, gửi hàng trăm/nghìn request xen kẽ giữa username tồn tại (sai mật khẩu) và username không tồn tại, thu thập phân phối thời gian phản hồi (p50, p95, kiểm định thống kê Mann-Whitney/Welch's t-test) để xác nhận không tồn tại chênh lệch thời gian hệ thống có thể khai thác làm account enumeration."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thực hiện load test cho đăng nhập để xác định cost parameters có gây cạn CPU hoặc RAM khi tải tăng đột biến hay không như thế nào?"
+        knowledge: "Load & Stress Testing cho Endpoint Đăng nhập với Cost thực tế: triển khai cụm ứng dụng trên cấu hình tài nguyên (CPU/RAM limits) giống hệt production, bắn lưu lượng đăng nhập đồng thời ở mức bình thường và mức đỉnh đột biến (burst 2x–5x, kèm tỷ lệ sai mật khẩu cao để kích hoạt cả dummy hash). Giám sát đồng thời tỷ lệ CPU throttling, mức RSS RAM đỉnh của từng pod/process, độ dài hàng đợi semaphore, số request bị từ chối 429/503 và độ trễ p95/p99 để xác nhận không xảy ra OOM kill hoặc nghẽn dây chuyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ đánh giá tính tương thích của password hash khi nhiều ứng dụng hoặc vùng triển khai dùng phiên bản thư viện khác nhau ra sao?"
+        knowledge: "Kiểm thử Cross-Service & Multi-Version Compatibility: thiết lập bộ Golden Hash Corpus được tạo bởi từng dịch vụ/phiên bản thư viện (bao gồm cả mật khẩu chứa Unicode NFC/NFD, ký tự đặc biệt, độ dài dài/ngắn và các biến thể `$2a$`/`$2b$` hoặc `argon2id v=19`), rồi chạy kiểm chứng chéo đảm bảo mọi service ở mọi region đều xác minh thành công hash do service khác tạo ra. Trước khi nâng cấp thư viện hoặc triển khai đa vùng, phải xác nhận không có khác biệt về `pepper_version`, UTF-8 encoding hay cách xử lý giới hạn độ dài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế quy trình ứng phó khi pepper hoặc password hash database bị lộ gồm rotation, reset, session revoke và monitoring như thế nào?"
+        knowledge: "Playbook Ứng phó Sự cố Rò rỉ Credential (Hash DB / Pepper Compromise): (1) Khoanh vùng và bịt lỗ hổng rò rỉ (SQLi, quyền backup, lộ secret manager); (2) Tạo và triển khai `pepper_version` mới; (3) Thu hồi toàn bộ session, refresh token và API key hiện hành của nhóm tài khoản bị ảnh hưởng; (4) Đánh giá rủi ro từng nhóm tài khoản (ưu tiên bắt buộc reset mật khẩu ngay cho admin, hash yếu, không MFA); (5) Bật giám sát tăng cường chống credential stuffing và thông báo minh bạch cho người dùng theo quy định tuân thủ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Nếu database password hash bị đánh cắp và attacker bắt đầu dò ngoại tuyến, bạn sẽ đánh giá rủi ro theo thuật toán, cost, salt và chất lượng mật khẩu ra sao?"
+        knowledge: "Ma trận Đánh giá Mức độ Tổn thương khi Lộ DB Hash: ước lượng tốc độ dò tối đa của attacker trên cụm GPU hiện đại theo 4 biến số: (1) Thuật toán (MD5/SHA/PBKDF2 thấp bị bẻ rất nhanh; bcrypt cost >= 12 chậm hơn đáng kể; Argon2id với `m` cao kháng GPU mạnh nhất); (2) Salt (thiếu salt hoặc salt dùng chung bị dò hàng loạt ngay lập tức; salt 128-bit riêng buộc dò từng tài khoản); (3) Pepper (nếu pepper nằm ngoài DB và chưa lộ, attacker không thể dò ngoại tuyến); (4) Chất lượng mật khẩu (tài khoản dùng mật khẩu ngắn/phổ biến vẫn có nguy cơ bị lộ sớm trước khi hoàn tất thông báo nếu không ép reset ngay)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Nếu tăng memory cost của Argon2id khiến login latency tăng mạnh và worker cạn RAM, bạn sẽ điều chỉnh tham số và concurrency như thế nào?"
+        knowledge: "Xử lý Khẩn cấp Sự cố Tuning Argon2id quá nặng trên Production: (1) Ngay lập tức áp đặt giới hạn số phép băm đồng thời (bounded semaphore theo `floor(Safe_RAM / memory_cost)`) để chặn đứng tình trạng OOM kill dây chuyền; (2) Hạ `memory_cost` xuống bậc an toàn phù hợp ngân sách RAM thực tế (ví dụ từ 128 MiB xuống 19–46 MiB theo ngưỡng OWASP) và tăng nhẹ `time_cost` (`t=2` hoặc `3`) nếu còn dư CPU để bù lại sức mạnh kháng cracking; (3) Mở rộng ngang (scale out) số instance cho dịch vụ xác thực tách biệt khỏi API nghiệp vụ khác, và dựa vào cơ chế lưu tham số trong chuỗi PHC để tự động điều chỉnh cho hash mới mà không làm hỏng user cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Nếu người dùng cũ không thể đăng nhập sau khi chuyển từ bcrypt sang Argon2id, bạn sẽ điều tra encoding, giới hạn độ dài và migration metadata ra sao?"
+        knowledge: "Quy trình Triage lỗi Đăng nhập sau Migration `bcrypt -> Argon2id`: kiểm tra theo 4 điểm gãy phổ biến: (1) `Migration Metadata / Format`: bộ xác minh mới có đang đọc đúng tiền tố `$2b$`/`$2a$` để định tuyến về verifier bcrypt thay vì đưa vào verifier Argon2id hay nhầm `pepper_version` không? (2) `Giới hạn 72 byte`: người dùng cũ trước đây đăng ký mật khẩu >72 byte bị bcrypt cắt cụt, nay nếu logic validation mới chặn >72 byte hoặc pre-hash khác trước sẽ không khớp; (3) `Character Encoding / Unicode`: chuyển thư viện làm thay đổi chuẩn hóa NFC/NFD hoặc xử lý ký tự đặc biệt/UTF-8; (4) `Log an toàn`: kiểm tra mã lỗi nội bộ (algorithm mismatch vs hash verification failed) mà không ghi mật khẩu thô."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Nếu hai hệ thống xác minh cùng một mật khẩu cho kết quả khác nhau, bạn sẽ kiểm tra normalization, character encoding, pepper version và thư viện như thế nào?"
+        knowledge: "Chẩn đoán Lệch Kết quả Xác minh giữa Hai Hệ thống (Cross-System Verification Mismatch): đối chiếu từng bước trên một test vector cố định (mật khẩu mẫu biết trước có dấu Unicode và ký tự đặc biệt): (1) Tiền xử lý đầu vào—hệ thống nào có `trim()` khoảng trắng hay chuẩn hóa Unicode `NFC`/`NFKC` khác nhau không? (2) Byte encoding—UTF-8 vs UTF-16/Latin-1 hay null-byte handling; (3) Pepper & Pre-hash—hai hệ thống có dùng cùng `pepper_version` và thứ tự HMAC/kết hợp pepper giống hệt nhau không? (4) Phiên bản thư viện & định dạng PHC—tiền tố `$2a$` vs `$2y$`/`$2b$`, phiên bản Argon2 `v=16` vs `v=19`, hay cách encode Base64 salt có padding không?"
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Nếu pepper bị lộ nhưng password hash chưa bị đánh cắp, bạn sẽ đánh giá phạm vi phản ứng và kế hoạch rotation dựa trên kiến trúc lưu trữ nào?"
+        knowledge: "Ứng phó có kiểm soát khi chỉ `Pepper` bị lộ (DB Hash còn an toàn): vì attacker chưa có bản dump hash DB nên chưa thể thực hiện dò ngoại tuyến ngay lúc này, nhưng lớp phòng thủ chiều sâu đã mất hiệu lực và cần xoay vòng trước khi có nguy cơ lộ DB trong tương lai. Kế hoạch hành động tùy thuộc kiến trúc: (1) Nếu dùng *post-hash encryption/HMAC* (`AEAD(pepper, hash)`), chạy job nền giải mã bằng `pepper_v1` và mã hóa lại bằng `pepper_v2` cho toàn bộ DB rồi vô hiệu hóa `v1` mà không ảnh hưởng người dùng; (2) Nếu dùng *pre-hash pepper*, tạo `pepper_v2` cho đăng ký/đổi mật khẩu mới, bật `rehash-on-login` chuyển dần từ `v1 -> v2`, rà soát toàn bộ dấu hiệu truy cập trái phép DB để chắc chắn DB chưa bị lộ, và đặt hạn chót ép đổi mật khẩu nếu không kịp chuyển đổi tự nhiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Nếu một số tài khoản vẫn dùng SHA-256 trực tiếp sau nhiều năm, bạn sẽ lập chiến lược nâng cấp không làm mất khả năng đăng nhập như thế nào?"
+        knowledge: "Chiến lược Triệt tiêu Legacy `SHA-256` tồn đọng không gián đoạn: (1) Không xóa ngay các tài khoản cũ nếu vẫn còn người dùng hợp lệ, nhưng lập tức chạy tác vụ batch trong DB bọc toàn bộ các bản ghi `SHA-256` còn sót bằng `Argon2id` (`wrapped = Argon2id(stored_sha256_hash)`) kèm định danh riêng `{wrapped-argon2-sha256}` để bảo vệ ngay trước rủi ro lộ bản dump DB mới; (2) Khi tài khoản đăng nhập thành công qua bước xác minh hai lớp `Argon2id(SHA-256(input_pw))`, thực hiện `rehash-on-login` chuyển sang `Argon2id(input_pw)` thuần chuẩn; (3) Với các tài khoản ngủ đông nhiều năm không đăng nhập sau thời hạn chuyển tiếp, đánh dấu vô hiệu hóa mật khẩu cũ và yêu cầu xác minh khôi phục đặt mật khẩu mới để đóng hẳn mã xác minh `SHA-256`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ thiết kế vòng đời password hashing đầu cuối từ lựa chọn thuật toán, tạo salt, lưu hash, xác minh, rehash, reset đến ứng phó rò rỉ như thế nào?"
+        knowledge: "Kiến trúc Tham chiếu Vòng đời Password Hashing Đầu cuối: (1) Đầu vào: kiểm tra blocklist mật khẩu bị lộ, chuẩn hóa Unicode NFC/UTF-8, không cắt cụt âm thầm; (2) Hashing: chọn `Argon2id` tinh chỉnh theo benchmark production (có thể kết hợp `pepper` lưu tại KMS/Secret Manager) với salt ngẫu nhiên CSPRNG >= 128 bit riêng từng mật khẩu; (3) Lưu trữ: lưu chuỗi tự mô tả PHC Format kèm `pepper_version` trong bảng cô lập đặc quyền, mã hóa backup; (4) Xác minh & Bảo vệ: rate limit + bounded semaphore chống DoS, dummy hash chống timing enumeration, constant-time compare, không ghi log bí mật; (5) Tiến hóa & Ứng phó: nâng cấp dần qua `needsRehash`/`rehash-on-login` (và batch-wrap cho legacy), kiểm thử test vector/load/timing định kỳ, và có sẵn playbook xoay vòng pepper + thu hồi phiên + reset ưu tiên theo rủi ro khi xảy ra rò rỉ."
+        answer: ""
+        readmeRelated: {anchorList: []}

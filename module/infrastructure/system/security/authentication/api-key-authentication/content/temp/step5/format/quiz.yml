@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Vai trò, Tạo lập và Lưu trữ API Key"
+    questions:
+      - index: 0
+        question: "API key thường được dùng để nhận diện thành phần nào khi gọi API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một người dùng cụ thể đang ngồi trước thiết bị."
+            explanation: "Sai vì API key thường gắn với ứng dụng gọi API thay vì đại diện cho danh tính riêng lẻ của từng người dùng cuối."
+          - id: B
+            answer: "Một ứng dụng hoặc client được cấp credential."
+            explanation: "Đúng vì API key là thông tin xác thực cấp cho client hoặc dự án để hệ thống nhận diện bên gọi và áp dụng quota, chính sách phù hợp."
+          - id: C
+            answer: "Vai trò nghiệp vụ gán cho nhân viên."
+            explanation: "Sai vì vai trò nghiệp vụ thuộc về mô hình phân quyền RBAC gắn với tài khoản người dùng chứ không phải bản chất nhận diện của API key."
+          - id: D
+            answer: "Một phiên đăng nhập tương tác trên trình duyệt."
+            explanation: "Sai vì phiên đăng nhập tương tác thường dùng cookie phiên hoặc OAuth/OIDC access token của người dùng, không phải API key."
+        correctAnswerId: B
+      - index: 1
+        question: "Giới hạn quan trọng của API key khi dùng độc lập là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không xác thực danh tính người dùng cuối."
+            explanation: "Đúng vì API key chỉ nhận diện ứng dụng hoặc dự án giữ khóa, không chứng minh được người dùng nào đang thao tác phía sau."
+          - id: B
+            answer: "Nó thay thế mọi quyết định phân quyền."
+            explanation: "Sai vì API key chỉ là thông tin nhận diện client; hệ thống vẫn phải tự kiểm tra scope, quyền tài nguyên và ngữ cảnh nghiệp vụ."
+          - id: C
+            answer: "Nó luôn xác minh danh tính người dùng cuối."
+            explanation: "Sai vì API key không chứa thông tin phiên đăng nhập hay xác thực cá nhân của người dùng cuối."
+          - id: D
+            answer: "Nó tự cung cấp MFA cho mọi request."
+            explanation: "Sai vì API key hoạt động như một bí mật tĩnh dạng bearer credential, không có cơ chế xác thực đa yếu tố đi kèm."
+        correctAnswerId: A
+      - index: 2
+        question: "Cách phù hợp để tạo API key có độ khó đoán cao là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng mã tăng dần theo từng khách hàng."
+            explanation: "Sai vì mã tăng dần dễ bị đoán ra quy luật, cho phép kẻ tấn công liệt kê hoặc thử hàng loạt key của khách hàng khác."
+          - id: B
+            answer: "Dùng hash của tên miền và ngày tạo."
+            explanation: "Sai vì tên miền và ngày tạo là dữ liệu có thể biết hoặc suy đoán trước, nên hàm băm từ chúng không tạo ra tính ngẫu nhiên bí mật."
+          - id: C
+            answer: "Dùng timestamp kết hợp tên ứng dụng."
+            explanation: "Sai vì không gian tìm kiếm của tên ứng dụng và mốc thời gian rất hẹp, dễ bị tái tạo lại nếu kẻ tấn công biết thời điểm cấp phát."
+          - id: D
+            answer: "Dùng bộ sinh số ngẫu nhiên an toàn."
+            explanation: "Đúng vì CSPRNG tạo chuỗi có độ ngẫu nhiên và entropy cao, ngăn kẻ tấn công dự đoán hoặc suy ra giá trị key tiếp theo."
+        correctAnswerId: D
+      - index: 3
+        question: "Điều gì quan trọng nhất khi chọn độ dài API key bí mật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có độ dài cố định giống mã số nhân viên."
+            explanation: "Sai vì mã số ngắn giống mã nhân viên có không gian khóa quá nhỏ, rất dễ bị tấn công dò thử hàng loạt."
+          - id: B
+            answer: "Có tiền tố dài để che phần bí mật ngắn."
+            explanation: "Sai vì tiền tố công khai không làm tăng độ khó đoán; nếu phần bí mật ngắn thì kẻ tấn công vẫn dễ vét cạn phần secret."
+          - id: C
+            answer: "Có thể đọc thuộc mà không cần trình quản lý."
+            explanation: "Sai vì API key dành cho phần mềm giao tiếp tự động và cần độ dài, tính ngẫu nhiên cao thay vì ưu tiên dễ nhớ như mật khẩu thủ công."
+          - id: D
+            answer: "Có đủ entropy để chống đoán và vét cạn."
+            explanation: "Đúng vì độ dài kết hợp bảng ký tự phù hợp phải mang lại đủ bit entropy để việc brute-force qua mạng hay ngoại tuyến trở nên bất khả thi."
+        correctAnswerId: D
+      - index: 4
+        question: "Một định dạng API key có tiền tố công khai và phần bí mật ngẫu nhiên mang lại lợi ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tra cứu key mà không lộ phần secret."
+            explanation: "Đúng vì tiền tố hoặc key ID công khai giúp định danh loại key, tra cứu bản ghi nhanh trong DB và nhận diện rò rỉ mà vẫn giữ bí mật phần secret."
+          - id: B
+            answer: "Thay thế việc lưu trạng thái thu hồi key."
+            explanation: "Sai vì tiền tố chỉ hỗ trợ nhận dạng và định tuyến tra cứu; hệ thống vẫn cần lưu trạng thái hoạt động hay thu hồi trên máy chủ."
+          - id: C
+            answer: "Cho phép xác minh request chỉ bằng tiền tố."
+            explanation: "Sai vì tiền tố là phần công khai hoặc bán công khai, tuyệt đối không đủ để xác thực thay cho phần secret."
+          - id: D
+            answer: "Làm cho phần bí mật không cần entropy cao."
+            explanation: "Sai vì tiền tố không đóng góp vào tính bí mật của key, phần secret ngẫu nhiên phía sau vẫn bắt buộc phải có entropy cao."
+        correctAnswerId: A
+      - index: 5
+        question: "Máy chủ nên lưu API key bí mật theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa bằng khóa nằm cùng bảng dữ liệu."
+            explanation: "Sai vì nếu kẻ tấn công đọc được bảng dữ liệu kèm khóa giải mã thì toàn bộ API key gốc đều bị lộ ngay lập tức."
+          - id: B
+            answer: "Lưu digest một chiều để đối chiếu khi xác minh."
+            explanation: "Đúng vì lưu hàm băm mật mã một chiều (kèm pepper/salt hoặc KDF phù hợp cho token) đảm bảo ngay cả khi DB bị lộ cũng không khôi phục được key gốc."
+          - id: C
+            answer: "Lưu Base64 để giảm kích thước bản ghi."
+            explanation: "Sai vì Base64 chỉ là phép mã hóa biểu diễn hai chiều dễ giải mã ngược và thực tế còn làm tăng kích thước chuỗi so với nhị phân."
+          - id: D
+            answer: "Lưu plaintext để có thể hiển thị lại cho chủ key."
+            explanation: "Sai vì lưu nguyên văn giúp bất kỳ lỗ hổng rò rỉ DB hay backup nào cũng làm lộ trực tiếp toàn bộ khóa truy cập của mọi client."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi xác minh API key đã lưu dưới dạng digest, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải mã digest đã lưu về API key gốc."
+            explanation: "Sai vì digest là hàm băm một chiều về mặt toán học không thể giải mã ngược lại giá trị gốc."
+          - id: B
+            answer: "So sánh tiền tố công khai và bỏ qua secret."
+            explanation: "Sai vì tiền tố chỉ dùng để tìm bản ghi ứng viên; bỏ qua secret sẽ cho phép bất kỳ ai biết key ID đều giả mạo được client."
+          - id: C
+            answer: "So sánh độ dài trước rồi chấp nhận key."
+            explanation: "Sai vì chỉ kiểm tra độ dài không xác minh được giá trị bí mật của credential."
+          - id: D
+            answer: "Tính digest đầu vào rồi so sánh an toàn."
+            explanation: "Đúng vì máy chủ tính lại digest của key nhận được theo đúng thuật toán lưu trữ và so sánh theo thời gian hằng số để tránh timing attack."
+        correctAnswerId: D
+      - index: 7
+        question: "Vì sao tiền tố hoặc key ID hữu ích trong kho lưu API key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế việc kiểm tra trạng thái key."
+            explanation: "Sai vì dù có key ID, hệ thống vẫn phải kiểm tra trạng thái hết hạn, thu hồi và xác minh digest của phần secret."
+          - id: B
+            answer: "Cho phép key ID tự nó cấp quyền truy cập."
+            explanation: "Sai vì key ID chỉ là mã định danh bản ghi chứ không phải bí mật xác thực để cấp quyền."
+          - id: C
+            answer: "Giúp lưu secret nguyên văn trong log tra cứu."
+            explanation: "Sai vì mục tiêu của key ID là cho phép ghi nhận và kiểm toán theo ID mà không bao giờ phải ghi phần secret vào log."
+          - id: D
+            answer: "Tra cứu bản ghi trước khi kiểm tra secret."
+            explanation: "Đúng vì key ID cho phép đánh chỉ mục và lấy đúng bản ghi key (đặc biệt khi dùng hash có salt hoặc KDF tốn chi phí) rồi mới đối chiếu digest secret."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Truyền tải, Bảo vệ kênh và Giới hạn của Client"
+    questions:
+      - index: 0
+        question: "API key nên được truyền qua kênh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Qua fragment URL để trình duyệt tự gửi."
+            explanation: "Sai vì phần fragment sau dấu thăng trên URL không được trình duyệt gửi lên máy chủ trong HTTP request."
+          - id: B
+            answer: "Qua tên host để gateway tự suy ra secret."
+            explanation: "Sai vì tên host là thông tin định tuyến công khai xuất hiện trong DNS và TLS SNI, không dùng để chứa bí mật xác thực."
+          - id: C
+            answer: "Qua header bảo mật trên kết nối TLS."
+            explanation: "Đúng vì truyền trong HTTP header như Authorization hoặc header riêng trên kênh HTTPS/TLS giúp mã hóa đường truyền và tránh lộ qua URL."
+          - id: D
+            answer: "Qua query string trong URL của request."
+            explanation: "Sai vì query string dễ bị ghi lại trong nhật ký máy chủ, proxy, lịch sử trình duyệt và header Referer."
+        correctAnswerId: C
+      - index: 1
+        question: "Đưa API key vào query string tạo thêm nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Key tự hết hạn khi URL được lưu vào history."
+            explanation: "Sai vì việc lưu URL vào lịch sử trình duyệt không tự động vô hiệu hóa key mà ngược lại làm kéo dài nguy cơ lộ."
+          - id: B
+            answer: "Key có thể lộ qua log, history hoặc referrer."
+            explanation: "Đúng vì URL đầy đủ thường được lưu trong access log của web server, CDN, lịch sử trình duyệt, công cụ phân tích hoặc rò qua Referer."
+          - id: C
+            answer: "TLS tự loại query string khỏi mọi access log."
+            explanation: "Sai vì TLS chỉ mã hóa dữ liệu trên mạng; sau khi giải mã ở điểm kết thúc TLS, web server và proxy vẫn thấy và có thể log toàn bộ URL."
+          - id: D
+            answer: "Trình duyệt luôn che query string khỏi proxy."
+            explanation: "Sai vì nếu có proxy trung gian kiểm tra hoặc ghi nhật ký HTTP, query string nằm trong đường dẫn request vẫn có thể bị ghi lại."
+        correctAnswerId: B
+      - index: 2
+        question: "TLS bảo vệ API key chủ yếu trước rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Người dùng cuối bị giả mạo trong ứng dụng."
+            explanation: "Sai vì TLS bảo vệ kênh truyền giữa hai đầu kết nối, không xác thực danh tính người dùng cuối bên trong logic ứng dụng."
+          - id: B
+            answer: "Key bị lộ từ mã nguồn hoặc log ứng dụng."
+            explanation: "Sai vì lỗi lưu secret cứng trong mã nguồn hoặc ghi nhầm vào log xảy ra tại máy chủ/client chứ không phải trên đường truyền mạng."
+          - id: C
+            answer: "Client có key được cấp scope quá rộng."
+            explanation: "Sai vì phân quyền và phạm vi scope là bài toán cấu hình phía máy chủ, không phụ thuộc vào giao thức vận chuyển TLS."
+          - id: D
+            answer: "Nghe lén hoặc sửa dữ liệu khi truyền."
+            explanation: "Đúng vì TLS mã hóa và bảo toàn tính toàn vẹn của gói tin trên đường truyền, ngăn kẻ tấn công mạng đánh cắp hoặc chỉnh sửa API key đang gửi."
+        correctAnswerId: D
+      - index: 3
+        question: "Một API key bị đánh cắp thường có đặc tính bảo mật nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Key yêu cầu chủ sở hữu có mặt khi sử dụng."
+            explanation: "Sai vì API key thông thường là bearer token tĩnh, máy chủ chỉ kiểm tra chuỗi key đúng chứ không đòi hỏi chủ sở hữu xác nhận trực tiếp."
+          - id: B
+            answer: "Ai giữ key đều có thể dùng credential."
+            explanation: "Đúng vì API key hoạt động theo cơ chế sở hữu chuỗi bí mật; nếu không có ràng buộc bổ sung như mTLS hay chữ ký khóa riêng, ai có key đều gọi được API."
+          - id: C
+            answer: "Key tự gắn với một người dùng đã đăng nhập."
+            explanation: "Sai vì bản thân chuỗi API key không tự ràng buộc với phiên đăng nhập của người dùng cụ thể."
+          - id: D
+            answer: "Key chỉ dùng được trên máy đã tạo ra nó."
+            explanation: "Sai vì API key không tự gắn với phần cứng của máy tạo ra nó trừ khi hệ thống kết hợp thêm chứng chỉ thiết bị hoặc giới hạn mạng."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao không nên nhúng API key bí mật dài hạn vào ứng dụng mobile hoặc frontend?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Người dùng có thể trích xuất secret từ client."
+            explanation: "Đúng vì mã nguồn JavaScript trên trình duyệt hoặc gói ứng dụng mobile đều nằm trên thiết bị người dùng nên có thể bị đọc, dịch ngược hoặc chặn bắt."
+          - id: B
+            answer: "TLS làm mất tác dụng khi key nằm trong client."
+            explanation: "Sai vì TLS vẫn mã hóa kết nối từ client tới server, vấn đề nằm ở việc chính phần mềm client không giữ được bí mật trước người dùng cuối."
+          - id: C
+            answer: "CORS tự động vô hiệu hóa mọi request ngoài miền."
+            explanation: "Sai vì CORS chỉ là cơ chế trình duyệt; một khi trích xuất được key, kẻ tấn công có thể gọi API trực tiếp bằng curl hoặc script ngoài trình duyệt."
+          - id: D
+            answer: "Minify mã nguồn sẽ bảo vệ key khỏi bị đọc."
+            explanation: "Sai vì minify chỉ rút gọn tên biến và khoảng trắng, giá trị chuỗi API key vẫn nằm nguyên trong bundle và dễ dàng bị trích xuất."
+        correctAnswerId: A
+      - index: 5
+        question: "CORS có phải cơ chế xác thực API key không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; nhưng CORS thay thế TLS khi truyền key."
+            explanation: "Sai vì CORS là tập header cho trình duyệt điều khiển truy cập chéo nguồn, không có chức năng mã hóa đường truyền như TLS."
+          - id: B
+            answer: "Có; CORS xác minh secret trước khi xử lý request."
+            explanation: "Sai vì CORS không kiểm tra hay xác thực giá trị API key."
+          - id: C
+            answer: "Không; CORS kiểm soát truy cập chéo nguồn."
+            explanation: "Đúng vì CORS chỉ hướng dẫn trình duyệt xem một origin khác có được phép đọc phản hồi hay không, hoàn toàn không xác thực danh tính client hay bảo vệ API trước script ngoài trình duyệt."
+          - id: D
+            answer: "Có; CORS cấp danh tính client cho mọi API call."
+            explanation: "Sai vì các công cụ không phải trình duyệt hoàn toàn bỏ qua CORS và header Origin có thể bị giả mạo ngoài trình duyệt."
+        correctAnswerId: C
+      - index: 6
+        question: "Giới hạn API key theo địa chỉ IP nên được xem như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bằng chứng chắc chắn về danh tính người dùng."
+            explanation: "Sai vì nhiều người dùng hoặc nhiều dịch vụ có thể chia sẻ chung một dải IP NAT hoặc hạ tầng đám mây."
+          - id: B
+            answer: "Ràng buộc bổ sung, không thay xác minh key."
+            explanation: "Đúng vì allowlist IP giúp giảm rủi ro khi key của máy chủ backend bị lộ, nhưng vẫn phải giữ cơ chế xác minh secret và quản lý thay đổi IP linh hoạt."
+          - id: C
+            answer: "Biện pháp ngăn key bị lộ trong repository."
+            explanation: "Sai vì kiểm soát IP diễn ra lúc gọi API, không ngăn được việc lập trình viên commit nhầm key lên repository."
+          - id: D
+            answer: "Cơ chế thay thế hoàn toàn việc xác minh key."
+            explanation: "Sai vì dựa hoàn toàn vào IP sẽ thất bại khi IP bị giả mạo ở tầng mạng nội bộ, dùng chung NAT hoặc thay đổi địa chỉ."
+        correctAnswerId: B
+      - index: 7
+        question: "Vì sao kiểm tra Origin hoặc Referer không đủ để bảo vệ API key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Origin và Referer không xác thực client."
+            explanation: "Đúng vì các HTTP client ngoài trình duyệt như curl hay script tự viết có thể đặt tùy ý header Origin và Referer, nên chúng chỉ mang tính ràng buộc phụ trên trình duyệt."
+          - id: B
+            answer: "Trình duyệt luôn mã hóa chúng bằng khóa riêng của server."
+            explanation: "Sai vì Origin và Referer được gửi dưới dạng HTTP header văn bản thường bên trong kết nối TLS, không được ký hay mã hóa bằng khóa riêng của server."
+          - id: C
+            answer: "Chúng chỉ được gửi khi request đã có API key hợp lệ."
+            explanation: "Sai vì trình duyệt gửi Origin hoặc Referer dựa trên quy tắc yêu cầu HTTP của trang web, độc lập với việc request có mang API key hay không."
+          - id: D
+            answer: "Chúng ngăn mọi công cụ ngoài trình duyệt gọi API."
+            explanation: "Sai vì công cụ ngoài trình duyệt không bị ràng buộc bởi cơ chế trình duyệt và có thể tự giả lập bất kỳ giá trị Origin hoặc Referer nào."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Scope, Quota, Rate Limit và Phân tách môi trường"
+    questions:
+      - index: 0
+        question: "Scope của API key nên được thiết kế theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn scope vào tên key mà không kiểm tra phía server."
+            explanation: "Sai vì tên hiển thị chỉ là nhãn mô tả; hệ thống bắt buộc phải cưỡng chế kiểm tra scope thực tế ở gateway hoặc backend."
+          - id: B
+            answer: "Cấp quyền quản trị để tránh lỗi thiếu quyền."
+            explanation: "Sai vì cấp quyền quá rộng vi phạm nguyên tắc đặc quyền tối thiểu và phóng đại thiệt hại khi key bị lộ."
+          - id: C
+            answer: "Dùng cùng scope rộng cho mọi client của tổ chức."
+            explanation: "Sai vì mỗi client có nhu cầu chức năng khác nhau; dùng chung scope rộng khiến một client bị xâm nhập kéo theo rủi ro cho toàn hệ thống."
+          - id: D
+            answer: "Chỉ cấp các hành động và tài nguyên thực sự cần."
+            explanation: "Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu theo từng hành động và tập tài nguyên giúp giới hạn bán kính thiệt hại nếu key bị rò rỉ."
+        correctAnswerId: D
+      - index: 1
+        question: "Một client chỉ cần đọc báo cáo nhưng key có quyền ghi và xóa. Rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phạm vi ảnh hưởng tăng nếu key bị lộ."
+            explanation: "Đúng vì khi key bị đánh cắp hoặc dùng sai mục đích, kẻ tấn công có thể sửa đổi hoặc xóa dữ liệu ngoài nhu cầu đọc báo cáo ban đầu."
+          - id: B
+            answer: "TLS sẽ chặn các thao tác xóa không mong muốn."
+            explanation: "Sai vì TLS chỉ bảo vệ đường truyền chứ không phân tích hay chặn các phương thức ghi hoặc xóa hợp lệ về mặt giao thức."
+          - id: C
+            answer: "Key chỉ hoạt động trong giờ làm việc."
+            explanation: "Sai vì cấp thừa quyền ghi và xóa không tự tạo ra giới hạn thời gian hoạt động cho API key."
+          - id: D
+            answer: "Quota đọc sẽ tự giới hạn quyền ghi của key."
+            explanation: "Sai vì hạn mức số lượng request đọc không ngăn được các thao tác ghi hoặc xóa nếu không tách quyền và kiểm soát scope riêng."
+        correctAnswerId: A
+      - index: 2
+        question: "Quota gắn với API key giúp kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mức sử dụng tài nguyên của client được nhận diện."
+            explanation: "Đúng vì quota giới hạn tổng số lượt gọi hoặc lưu lượng theo thời gian cho từng client/key, giúp chống lạm dụng và bảo vệ tính sẵn sàng."
+          - id: B
+            answer: "Danh tính pháp lý của người dùng cuối."
+            explanation: "Sai vì quota đo lường lưu lượng sử dụng chứ không xác minh danh tính pháp lý của cá nhân sử dụng ứng dụng."
+          - id: C
+            answer: "Tính bí mật của dữ liệu trong response."
+            explanation: "Sai vì tính bí mật của phản hồi được bảo vệ bởi phân quyền dữ liệu và mã hóa TLS, không phải bởi quota."
+          - id: D
+            answer: "Quyền sở hữu của client với từng bản ghi."
+            explanation: "Sai vì quyền sở hữu dữ liệu là kiểm soát phân quyền ở tầng đối tượng (BOLA/IDOR), không phải hạn mức sử dụng quota."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi một khách hàng dùng nhiều key cho cùng một ứng dụng, quota nên được cân nhắc ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ quota vì mỗi key đã có secret riêng."
+            explanation: "Sai vì có secret riêng không ngăn được việc client gửi lượng request quá lớn gây cạn kiệt tài nguyên hệ thống."
+          - id: B
+            answer: "Chỉ giới hạn theo key để client dễ chia nhỏ tải."
+            explanation: "Sai vì nếu chỉ giới hạn theo từng key, khách hàng có thể tạo thêm nhiều key mới để lách tổng hạn mức đã thỏa thuận."
+          - id: C
+            answer: "Cộng quota của mọi khách hàng vào một ngân sách chung."
+            explanation: "Sai vì dùng chung một ngân sách cho mọi khách hàng khiến một khách hàng gửi lưu lượng lớn làm cạn quota của các khách hàng khác."
+          - id: D
+            answer: "Có giới hạn theo key và tổng theo client khi phù hợp."
+            explanation: "Đúng vì áp dụng hạn mức kết hợp ở cả cấp độ từng key và cấp độ tài khoản/tổ chức giúp vừa xoay vòng key thuận tiện vừa chống lách quota."
+        correctAnswerId: D
+      - index: 4
+        question: "Một client vượt giới hạn tốc độ API. Phản hồi vận hành phù hợp thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả dữ liệu rỗng nhưng vẫn tính request thành công."
+            explanation: "Sai vì trả HTTP thành công kèm dữ liệu rỗng làm client hiểu nhầm trạng thái nghiệp vụ và không biết cần giảm tốc độ gửi."
+          - id: B
+            answer: "Tự nâng quota cho client để tránh gián đoạn."
+            explanation: "Sai vì tự động mở rộng hạn mức khi bị quá tải sẽ làm mất tác dụng bảo vệ hệ thống trước tấn công DoS hoặc lỗi vòng lặp từ client."
+          - id: C
+            answer: "Từ chối tạm thời và hướng dẫn retry."
+            explanation: "Đúng vì trả mã trạng thái giới hạn tốc độ như HTTP 429 kèm thông tin thời gian chờ (như Retry-After) giúp bảo vệ tài nguyên và để client lùi lịch hợp lý."
+          - id: D
+            answer: "Thu hồi vĩnh viễn mọi key trong cùng hệ thống."
+            explanation: "Sai vì vượt rate limit tạm thời có thể do tăng tải bình thường hoặc lỗi retry ngắn hạn, không nên thu hồi vĩnh viễn toàn bộ hệ thống."
+        correctAnswerId: C
+      - index: 5
+        question: "Nếu nhiều tổ chức chia sẻ cùng một API key, khó khăn nào tăng lên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi tổ chức tự có quota độc lập dù dùng chung key."
+            explanation: "Sai vì nếu chỉ dùng một key chung thì gateway không phân biệt được request thuộc tổ chức nào để tính quota độc lập."
+          - id: B
+            answer: "Khó quy trách nhiệm khi key bị lạm dụng."
+            explanation: "Đúng vì dùng chung key khiến nhật ký kiểm toán, hạn mức và việc thu hồi gắn chung một credential, không truy vết riêng được tổ chức gây sự cố và thu hồi sẽ ảnh hưởng tất cả."
+          - id: C
+            answer: "Key tự phân biệt tổ chức qua địa chỉ IP."
+            explanation: "Sai vì chuỗi API key không tự ánh xạ địa chỉ IP sang tổ chức và các tổ chức có thể dùng IP động hoặc proxy chung."
+          - id: D
+            answer: "Việc thu hồi key chỉ ảnh hưởng một tổ chức."
+            explanation: "Sai vì thu hồi key dùng chung sẽ làm gián đoạn đồng thời mọi tổ chức đang sử dụng key đó."
+        correctAnswerId: B
+      - index: 6
+        question: "Vì sao nên dùng API key riêng cho development, staging và production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm cho key production không cần xoay vòng."
+            explanation: "Sai vì key production vẫn cần xoay vòng định kỳ và thu hồi khi nghi lộ bất kể có tách môi trường hay không."
+          - id: B
+            answer: "Giảm phạm vi ảnh hưởng khi key bị lộ."
+            explanation: "Đúng vì môi trường thử nghiệm thường có kiểm soát lỏng hơn hoặc nhiều người tiếp cận hơn; tách key giúp lộ key dev/staging không mở đường vào dữ liệu production."
+          - id: C
+            answer: "Giúp mọi môi trường dùng chung quota dễ hơn."
+            explanation: "Sai vì các môi trường cần được cô lập quota để tải thử nghiệm hoặc lỗi lặp ở dev/staging không làm cạn hạn mức của production."
+          - id: D
+            answer: "Cho phép bỏ qua xác minh key ở môi trường thử nghiệm."
+            explanation: "Sai vì việc cấp key riêng vẫn nhằm duy trì quy trình xác minh thống nhất giữa các môi trường chứ không phải để bỏ qua xác thực."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Vòng đời Key, Xoay vòng, Thu hồi và Kiểm toán"
+    questions:
+      - index: 0
+        question: "Khi xoay vòng API key theo kế hoạch, cách triển khai nào giảm gián đoạn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng lại secret cũ nhưng thay tên hiển thị."
+            explanation: "Sai vì giữ nguyên chuỗi secret cũ không làm thay đổi bí mật xác thực; nếu secret cũ đã từng lộ âm thầm thì vẫn bị khai thác."
+          - id: B
+            answer: "Tắt xác minh key trong lúc triển khai."
+            explanation: "Sai vì tắt xác minh dù tạm thời cũng mở toang API cho truy cập trái phép trong suốt thời gian chuyển đổi."
+          - id: C
+            answer: "Cho phép hai key cùng hiệu lực ngắn hạn."
+            explanation: "Đúng vì khoảng thời gian chồng lấp ngắn hạn cho phép cấp key mới, cập nhật dần các client sang key mới rồi mới thu hồi key cũ mà không gây downtime."
+          - id: D
+            answer: "Thu hồi key cũ trước khi cấp key mới."
+            explanation: "Sai vì thu hồi key cũ ngay lập tức khi client chưa kịp cập nhật key mới sẽ gây gián đoạn dịch vụ."
+        correctAnswerId: C
+      - index: 1
+        question: "Điều gì cần xảy ra khi API key bị xác định đã lộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi tên key trong bảng quản trị."
+            explanation: "Sai vì đổi nhãn hiển thị không vô hiệu hóa chuỗi secret đang bị kẻ tấn công nắm giữ."
+          - id: B
+            answer: "Thu hồi key lộ và cấp key thay thế."
+            explanation: "Đúng vì cần cắt đứt quyền truy cập của key bị rò rỉ ngay lập tức và phát hành secret mới hoàn toàn cho client hợp pháp."
+          - id: C
+            answer: "Tăng quota để theo dõi request bất thường."
+            explanation: "Sai vì nới quota cho key đã lộ chỉ tạo điều kiện cho kẻ tấn công khai thác được nhiều dữ liệu hoặc tài nguyên hơn."
+          - id: D
+            answer: "Giữ key hoạt động tới kỳ rotation định kỳ."
+            explanation: "Sai vì chờ đến lịch xoay vòng định kỳ sẽ để kẻ tấn công tiếp tục lạm dụng key trong khoảng thời gian dài."
+        correctAnswerId: B
+      - index: 2
+        question: "Thời hạn hết hiệu lực của API key giúp ích điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm key không thể bị sao chép."
+            explanation: "Sai vì ngày hết hạn không ngăn được việc sao chép chuỗi key nếu nó bị lộ trong mã nguồn hay bộ nhớ."
+          - id: B
+            answer: "Tự xác minh danh tính người dùng cuối mỗi ngày."
+            explanation: "Sai vì thời hạn hiệu lực chỉ giới hạn tuổi thọ của credential client chứ không thực hiện xác thực người dùng cuối."
+          - id: C
+            answer: "Giới hạn thời gian secret bị lộ còn dùng được."
+            explanation: "Đúng vì đặt hạn sử dụng bắt buộc phải xoay vòng định kỳ và đảm bảo một key bị thất lạc âm thầm không tồn tại vĩnh viễn."
+          - id: D
+            answer: "Loại bỏ nhu cầu theo dõi và thu hồi key."
+            explanation: "Sai vì nếu phát hiện key lộ trước khi hết hạn, hệ thống vẫn phải thu hồi ngay lập tức và giám sát truy cập bất thường."
+        correctAnswerId: C
+      - index: 3
+        question: "Một key bị lộ công khai trên repository. Hành động ưu tiên nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thu hồi ngay, thay key và điều tra."
+            explanation: "Đúng vì key đã xuất hiện công khai phải được coi là đã bị xâm phạm; cần thu hồi tức thì, cấp key mới, rà soát nhật ký sử dụng và dọn lịch sử Git nếu cần."
+          - id: B
+            answer: "Đổi tên repository để secret cũ mất hiệu lực."
+            explanation: "Sai vì tên repository không liên quan đến hiệu lực xác thực API key trên máy chủ và bản sao đã bị bot quét vẫn còn giá trị."
+          - id: C
+            answer: "Chờ scanner xác nhận có request lạ mới thu hồi."
+            explanation: "Sai vì khi đã bị lộ trên repo công khai, kẻ tấn công có thể thu thập trong vài giây; chờ request lạ mới xử lý là quá muộn."
+          - id: D
+            answer: "Chỉ xóa dòng secret khỏi commit mới nhất."
+            explanation: "Sai vì giá trị secret vẫn nằm nguyên trong lịch sử commit trước đó và có thể đã bị bot tự động thu thập ngay khi push."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi thu hồi API key, hệ thống nên bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi request cũ được lưu cache tiếp tục được chấp nhận."
+            explanation: "Sai vì cho phép tiếp tục chấp nhận key đã thu hồi qua cache kéo dài quá lâu sẽ khiến kẻ tấn công tiếp tục truy cập được sau khi thu hồi."
+          - id: B
+            answer: "Key bị thu hồi vẫn dùng được cho endpoint đọc."
+            explanation: "Sai vì một khi key bị thu hồi, mọi quyền truy cập bao gồm cả thao tác đọc phải bị từ chối hoàn toàn."
+          - id: C
+            answer: "Chỉ IdP mới có thể vô hiệu hóa API key."
+            explanation: "Sai vì API key thường do hệ thống quản lý API hoặc gateway cấp phát và thu hồi trực tiếp, không bắt buộc phụ thuộc vào IdP."
+          - id: D
+            answer: "Các request mới với key đó bị từ chối nhanh chóng."
+            explanation: "Đúng vì trạng thái thu hồi phải được đồng bộ nhanh tới gateway và các node xác minh (hoặc giới hạn TTL cache rất ngắn) để chặn kịp thời."
+        correctAnswerId: D
+      - index: 5
+        question: "Vì sao secret thường chỉ nên hiển thị đầy đủ một lần khi tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm cơ hội lộ lại secret qua giao diện quản trị."
+            explanation: "Đúng vì kết hợp với việc máy chủ chỉ lưu digest một chiều, việc chỉ hiện secret một lần ngăn tài khoản quản trị bị chiếm hoặc nhân viên xem lại được secret cũ."
+          - id: B
+            answer: "Để server không cần lưu digest xác minh."
+            explanation: "Sai vì máy chủ vẫn bắt buộc phải lưu digest một chiều của secret để đối chiếu khi client gửi request."
+          - id: C
+            answer: "Giúp người dùng có thể tự khôi phục key khi quên."
+            explanation: "Sai vì nếu chỉ hiển thị một lần và lưu digest một chiều thì khi quên chỉ có thể tạo hoặc xoay vòng key mới chứ không xem lại được key cũ."
+          - id: D
+            answer: "Cho phép hỗ trợ kỹ thuật gửi lại key qua email."
+            explanation: "Sai vì việc không thể đọc lại secret chính là để ngăn nhân viên hỗ trợ xem hoặc gửi lại secret qua kênh thiếu an toàn như email."
+        correctAnswerId: A
+      - index: 6
+        question: "Ai nên được phép tạo hoặc thu hồi API key cho một client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi caller đã có một API key hợp lệ."
+            explanation: "Sai vì một caller chỉ có quyền gọi API nghiệp vụ không đồng nghĩa có quyền quản trị vòng đời credential của client."
+          - id: B
+            answer: "Chỉ hệ thống giám sát có quyền đọc log."
+            explanation: "Sai vì hệ thống đọc log làm nhiệm vụ quan sát và cảnh báo, không phải chủ sở hữu nghiệp vụ quản trị vòng đời key (trừ luồng phản ứng sự cố được phân quyền rõ)."
+          - id: C
+            answer: "Chủ sở hữu được ủy quyền theo quy trình quản trị."
+            explanation: "Đúng vì thao tác cấp, xoay vòng và thu hồi key ảnh hưởng trực tiếp tới an ninh và vận hành, nên phải giới hạn cho chủ sở hữu hoặc quản trị viên được phân quyền rõ."
+          - id: D
+            answer: "Bất kỳ người dùng nào biết tên client."
+            explanation: "Sai vì biết tên client là thông tin công khai hoặc dễ đoán, không phải căn cứ phân quyền để tạo hay hủy credential."
+        correctAnswerId: C
+      - index: 7
+        question: "Log kiểm toán về API key nên ghi thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Key ID, client, hành động và thời điểm."
+            explanation: "Đúng vì các trường này đủ để truy vết ai đã tạo, sửa scope, thu hồi hay sử dụng key nào vào lúc nào mà không làm lộ chuỗi bí mật."
+          - id: B
+            answer: "Giá trị secret đầy đủ để tiện điều tra."
+            explanation: "Sai vì ghi secret đầy đủ vào log biến hệ thống log thành điểm rò rỉ credential nghiêm trọng."
+          - id: C
+            answer: "Header Authorization nguyên vẹn của request."
+            explanation: "Sai vì header Authorization chứa trực tiếp credential bí mật cần phải che giấu trước khi lưu log."
+          - id: D
+            answer: "Bản sao key trong mọi response lỗi."
+            explanation: "Sai vì phản hồi lại key trong thông báo lỗi vừa vô ích cho client hợp pháp vừa có nguy cơ lộ secret qua log phía client hoặc proxy."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Bảo vệ Gateway, Cache, Kết hợp Token và Phát hiện lạm dụng"
+    questions:
+      - index: 0
+        question: "Gateway nên xử lý API key như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận key không rõ nguồn nếu backend đang khỏe."
+            explanation: "Sai vì bỏ qua bước xác minh khi key không hợp lệ làm mất hoàn toàn kiểm soát truy cập của gateway."
+          - id: B
+            answer: "Chuyển secret vào URL nội bộ để backend dễ đọc."
+            explanation: "Sai vì đưa secret vào URL nội bộ khiến chuỗi bí mật có nguy cơ lọt vào access log của các dịch vụ nội bộ phía sau."
+          - id: C
+            answer: "Ghi toàn bộ header để hỗ trợ chẩn đoán."
+            explanation: "Sai vì ghi nguyên văn mọi header sẽ lưu luôn cả API key hoặc token xác thực vào hệ thống log."
+          - id: D
+            answer: "Xác minh key, áp policy và che secret."
+            explanation: "Đúng vì API gateway kiểm tra tính hợp lệ, scope, quota, rate limit của key rồi truyền ngữ cảnh định danh đã xác thực xuống backend đồng thời lọc bỏ hoặc che secret nhạy cảm."
+        correctAnswerId: D
+      - index: 1
+        question: "Nếu backend có thể bị gọi trực tiếp ngoài API gateway, rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TLS nội bộ bảo đảm backend không cần xác minh caller."
+            explanation: "Sai vì mã hóa TLS thông thường chỉ bảo vệ đường truyền chứ không tự chứng minh request đã đi qua gateway hay được xác thực."
+          - id: B
+            answer: "Request có thể né kiểm soát key và quota gateway."
+            explanation: "Đúng vì nếu không chặn truy cập trực tiếp ở tầng mạng hoặc yêu cầu xác thực gateway-to-backend như mTLS, kẻ tấn công có thể gọi thẳng backend để vượt qua kiểm tra API key và rate limit."
+          - id: C
+            answer: "Backend sẽ kế thừa quota từ DNS của gateway."
+            explanation: "Sai vì DNS chỉ phân giải tên miền thành địa chỉ IP, hoàn toàn không thực thi hay truyền chính sách quota cho backend."
+          - id: D
+            answer: "Gateway tự động áp dụng policy cho mọi đường truy cập."
+            explanation: "Sai vì các request đi vòng qua địa chỉ IP hoặc endpoint trực tiếp của backend sẽ không hề đi qua gateway."
+        correctAnswerId: B
+      - index: 2
+        question: "Cache response API cần xử lý API key thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ key khỏi cache key để tăng tỷ lệ cache hit."
+            explanation: "Sai vì bỏ qua danh tính client hoặc credential khi cache dữ liệu riêng tư sẽ làm trả nhầm dữ liệu của client này cho client khác."
+          - id: B
+            answer: "Cache mọi response theo URL bất kể credential."
+            explanation: "Sai vì cùng một URL có thể trả về dữ liệu khác nhau tùy thuộc quyền hoặc tenant gắn với API key."
+          - id: C
+            answer: "Không chia sẻ response riêng tư giữa client."
+            explanation: "Đúng vì dữ liệu nhạy cảm hoặc riêng theo từng client cần tắt cache dùng chung (như Cache-Control: private/no-store) hoặc phân tách cache key theo client hợp lệ sau khi xác thực."
+          - id: D
+            answer: "Chỉ cache response khi key có scope ghi."
+            explanation: "Sai vì thao tác ghi thường thay đổi trạng thái chứ không phải tiêu chí quyết định việc cache an toàn giữa các client."
+        correctAnswerId: C
+      - index: 3
+        question: "Dấu hiệu nào có thể cho thấy API key đang bị lạm dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu lượng hoặc vị trí lệch mẫu thường lệ."
+            explanation: "Đúng vì lưu lượng tăng đột biến bất thường, xuất hiện từ dải IP/vùng địa lý lạ hoặc gọi các endpoint trái với hành vi thông thường là tín hiệu key có thể đã bị lộ và khai thác."
+          - id: B
+            answer: "Key được tạo bởi người quản trị hệ thống."
+            explanation: "Sai vì việc quản trị viên tạo key là quy trình cấp phát hợp pháp thông thường, không phải dấu hiệu lạm dụng."
+          - id: C
+            answer: "Tên hiển thị của key có chứa ký tự lạ."
+            explanation: "Sai vì tên hiển thị chỉ là siêu dữ liệu mô tả lúc tạo key, không phản ánh hành vi sử dụng bất thường khi gọi API."
+          - id: D
+            answer: "Client dùng TLS phiên bản mới hơn trước đây."
+            explanation: "Sai vì nâng cấp lên phiên bản TLS mới hơn như TLS 1.3 thường là cập nhật bình thường của phần mềm client để tăng bảo mật."
+        correctAnswerId: A
+      - index: 4
+        question: "API key khác cơ chế ký request bằng HMAC ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HMAC không cần secret chung giữa hai phía."
+            explanation: "Sai vì HMAC bắt buộc cả client và server phải dùng chung secret key để tạo và kiểm tra mã xác thực thông điệp."
+          - id: B
+            answer: "API key tự bảo đảm request không bị phát lại."
+            explanation: "Sai vì API key tĩnh gửi lặp lại qua mỗi request không tự chống replay nếu chuỗi key bị lộ, trong khi chữ ký HMAC thường kết hợp timestamp hoặc nonce."
+          - id: C
+            answer: "HMAC ký nội dung request bằng secret chung."
+            explanation: "Đúng vì thay vì gửi trực tiếp secret qua mạng ở mỗi lần gọi như API key, HMAC dùng secret chung để tính chữ ký toàn vẹn cho phương thức, đường dẫn, timestamp và payload."
+          - id: D
+            answer: "API key luôn ký body còn HMAC chỉ nhận diện client."
+            explanation: "Sai vì điều này bị ngược; API key thường gửi nguyên chuỗi nhận diện client, còn HMAC xác thực cả client lẫn tính toàn vẹn của nội dung request."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi dùng API key cùng access token người dùng, mỗi credential nên phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai cùng thay thế nhau để xác minh người dùng."
+            explanation: "Sai vì API key không đại diện cho danh tính người dùng cuối nên không thể thay thế access token người dùng."
+          - id: B
+            answer: "Key cấp quyền người dùng; token chỉ dùng tính quota."
+            explanation: "Sai vì vai trò bị đảo ngược; API key gắn với ứng dụng/client để theo dõi quota còn access token mang danh tính và quyền của người dùng."
+          - id: C
+            answer: "Token nhận diện gateway; key xác minh TLS server."
+            explanation: "Sai vì xác minh TLS server do chứng chỉ số X.509 đảm nhiệm, không phải chức năng của API key hay access token."
+          - id: D
+            answer: "Key nhận diện client; token xác định người dùng và quyền của họ."
+            explanation: "Đúng vì phân tách trách nhiệm rõ ràng giúp gateway nhận diện ứng dụng gọi API và tính quota bằng API key, còn hệ thống ủy quyền người dùng qua access token."
+        correctAnswerId: D
+      - index: 6
+        question: "Một API key thuộc service account không còn workload sử dụng. Nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng scope để tái sử dụng cho workload khác."
+            explanation: "Sai vì tái sử dụng key cũ và mở rộng scope làm mờ ranh giới trách nhiệm và tăng rủi ro rò rỉ chéo giữa các dịch vụ."
+          - id: B
+            answer: "Giữ key vô thời hạn để tránh ảnh hưởng bất ngờ."
+            explanation: "Sai vì các key mồ côi tồn tại lâu ngày không có người giám sát là mục tiêu dễ bị khai thác mà không bị phát hiện."
+          - id: C
+            answer: "Xác minh owner và phụ thuộc rồi thu hồi key không còn cần."
+            explanation: "Đúng vì kiểm tra lại chủ sở hữu và nhật ký sử dụng để chắc chắn không còn hệ thống phụ thuộc rồi thu hồi sẽ giúp làm sạch bề mặt tấn công."
+          - id: D
+            answer: "Chuyển key sang tài khoản nhân viên gần nhất."
+            explanation: "Sai vì key của service account không nên chuyển sang cá nhân nắm giữ thay cho quy trình rà soát và dọn dẹp credential dư thừa."
+        correctAnswerId: C
+      - index: 7
+        question: "Làm thế nào giảm nguy cơ secret lọt vào log và hệ thống theo dõi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa log bằng cùng API key đang được gửi."
+            explanation: "Sai vì dùng chính credential của client để mã hóa log không có ý nghĩa bảo mật và bất khả thi khi tổng hợp log tập trung."
+          - id: B
+            answer: "Chỉ tắt log ở gateway và giữ log backend nguyên vẹn."
+            explanation: "Sai vì nếu secret vẫn được truyền xuống backend mà không che lọc thì log ứng dụng hoặc hệ thống APM ở backend vẫn làm lộ secret."
+          - id: C
+            answer: "Che header nhạy cảm trước khi ghi log và trace."
+            explanation: "Đúng vì thực hiện redact hoặc mask các header xác thực và trường nhạy cảm tại gateway, middleware và SDK theo dõi giúp log không chứa credential thô."
+          - id: D
+            answer: "Ghi header đầy đủ rồi giới hạn quyền xem log."
+            explanation: "Sai vì log thường được chuyển tiếp qua nhiều hệ thống thu thập và lưu trữ lâu dài; phòng vệ gốc là không ghi secret thô vào log ngay từ đầu."
+        correctAnswerId: C
+      - index: 8
+        question: "Một API nhận nhiều key không hợp lệ liên tiếp. Kiểm soát nào hữu ích ngoài xác minh secret?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo key mới cho mỗi lần xác minh thất bại."
+            explanation: "Sai vì tự phát hành key khi xác minh thất bại sẽ cấp quyền trái phép cho kẻ tấn công đang dò key."
+          - id: B
+            answer: "Rate limit, cảnh báo và chặn thử sai."
+            explanation: "Đúng vì giới hạn tần suất lỗi xác thực theo IP/nguồn gọi, phát cảnh báo sớm và tạm chặn giúp chống tấn công dò vét key hoặc rà quét hệ thống."
+          - id: C
+            answer: "Tắt quota để request hợp lệ không bị ảnh hưởng."
+            explanation: "Sai vì tắt quota sẽ làm mất lớp bảo vệ tài nguyên trước lưu lượng tấn công liên tục."
+          - id: D
+            answer: "Trả về key ID hợp lệ gần nhất để client thử lại."
+            explanation: "Sai vì tiết lộ key ID hợp lệ giúp kẻ tấn công thu thập thông tin liệt kê client và thu hẹp không gian dò tìm."
+        correctAnswerId: B

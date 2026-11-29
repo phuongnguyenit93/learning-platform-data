@@ -1,0 +1,443 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Tài nguyên Runtime, Ngân sách và Vòng đời Cấp phát"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các nhóm tài nguyên mà một ứng dụng runtime thường sử dụng và mối quan hệ giữa chúng như thế nào?"
+        knowledge: "Năm nhóm tài nguyên cốt lõi của ứng dụng runtime (CPU, bộ nhớ heap/off-heap, thread, file descriptor/socket và connection/buffer pool) và mối tương quan chéo: tăng số lượng thread làm tăng bộ nhớ stack và context switch CPU; chờ chậm ở connection/socket giữ worker thread và buffer lâu hơn, kéo theo cạn heap hoặc nghẽn toàn bộ luồng xử lý."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt tài nguyên do JVM quản lý với tài nguyên do hệ điều hành cấp phát trực tiếp ra sao?"
+        knowledge: "Phân định ranh giới quản lý giữa JVM và OS: các đối tượng trên Java Heap được JVM cấp phát và thu gom tự động qua GC (với ngưỡng -Xmx); ngược lại, native thread, file descriptor, network socket, mmap/direct ByteBuffer và bộ nhớ JNI được hệ điều hành cấp phát trực tiếp qua syscall và chỉ được giải phóng khi đóng tường minh hoặc khi GC/Cleaner kịp dọn lớp bao bọc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xây dựng ngân sách CPU, bộ nhớ và I/O cho một dịch vụ dựa trên tải dự kiến bằng cách nào?"
+        knowledge: "Phương pháp lập ngân sách tài nguyên từ lưu lượng mục tiêu (RPS đỉnh, kích thước payload, độ phức tạp xử lý): đo mức tiêu thụ trên mỗi đơn vị yêu cầu (CPU-ms/req, allocation MB/req, kết nối đồng thời theo định luật Little L = λW), cộng phần dự phòng headroom cho GC, spikes và lớp hệ điều hành trước khi chốt limits."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định giới hạn tài nguyên phù hợp cho một ứng dụng khi chạy trên máy chủ dùng chung như thế nào?"
+        knowledge: "Nguyên tắc định giới hạn trên hạ tầng chia sẻ (multi-tenant/cgroups): thiết lập đồng bộ mức requests (bảo đảm tối thiểu) và limits (trần CPU quota, cgroup memory limit, ulimit FD, kích thước pool và queue) nhỏ hơn phần khả dụng của node sau khi trừ tài nguyên cho hệ điều hành/agent, tránh để một tiến trình chiếm cạn gây hiệu ứng hàng xóm ồn (noisy neighbor)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao việc cấp phát tài nguyên không giới hạn có thể làm ảnh hưởng các workload khác ra sao?"
+        knowledge: "Hiệu ứng lan truyền khi thiếu biên giới tài nguyên (unbounded allocation): cấp phát bộ nhớ không giới hạn kích hoạt OOMKiller của nhân Linux có thể chấm dứt nhầm tiến trình khác trên node; mở vô hạn thread/socket làm cạn bảng FD/PID toàn hệ thống; tiêu thụ CPU/IOPS đĩa không giới hạn gây starvation và tăng mạnh P99 latency cho các dịch vụ lân cận."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt mức sử dụng tài nguyên hiện tại, mức đỉnh và tốc độ tăng theo thời gian khi lập kế hoạch capacity như thế nào?"
+        knowledge: "Ba chiều đo lường trong Capacity Planning: mức sử dụng trung bình phản ánh chi phí vận hành nền; mức đỉnh (peak/P99 burst) quyết định giới hạn tối đa để không bị sập hoặc throttle lúc cao điểm; tốc độ tăng trưởng theo thời gian (slope/trend) giúp phân biệt rò rỉ tài nguyên ngắn hạn với nhu cầu mở rộng hạ tầng dài hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định vòng đời cấp phát, sử dụng và thu hồi của một tài nguyên runtime bằng những điểm kiểm soát nào?"
+        knowledge: "Mô hình vòng đời Acquire – Use – Release có kiểm soát: xác định điểm khởi tạo/mượn (kiểm tra giới hạn tối đa, đặt acquisition timeout), phạm vi sử dụng (gắn deadline, hạn chế giữ quá lâu qua các chặng chờ mạng), và điểm giải phóng tất định (try-with-resources, finally, shutdown hook) kể cả khi gặp exception hay cancellation."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế ownership rõ ràng cho file, socket, buffer và connection để tránh giải phóng sai hoặc rò rỉ như thế nào?"
+        knowledge: "Nguyên tắc sở hữu duy nhất (Single Ownership) trong quản lý tài nguyên: thành phần nào tạo hoặc mượn tài nguyên (connection, stream, pooled buffer) thì chịu trách nhiệm đóng/trả lại khi kết thúc (hoặc chuyển giao quyền sở hữu tường minh kèm reference counting ở buffer pool), tránh trường hợp hai nơi cùng đóng (double release) hoặc không bên nào đóng khi truyền qua hàm bất đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ lựa chọn giữa tái sử dụng tài nguyên và tạo mới theo từng request dựa trên chi phí nào?"
+        knowledge: "Tiêu chí đánh đổi giữa Pooling và tạo mới (Per-request allocation): nên tái sử dụng qua pool với tài nguyên có chi phí khởi tạo đắt đỏ (TCP/TLS handshake, kết nối DB, thread OS, buffer native lớn); với các đối tượng Java nhỏ ngắn hạn, việc tạo mới trên TLAB và để Young GC dọn lại thường nhanh và an toàn hơn việc đồng bộ hóa một object pool phức tạp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ đánh giá tác động của việc giữ tài nguyên lâu hơn cần thiết đối với khả năng mở rộng của ứng dụng ra sao?"
+        knowledge: "Hậu quả của thời gian nắm giữ tài nguyên kéo dài (theo định luật Little): khi một request giữ DB connection, buffer lớn hoặc worker thread xuyên suốt lúc chờ gọi API chậm hay xử lý phụ, số lượng tài nguyên bị khóa đồng thời tăng tỷ lệ thuận, làm cạn kiệt pool sớm và chặn khả năng mở rộng thông lượng dù CPU vẫn còn rảnh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Quản lý CPU, Concurrency và CPU Profiling"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt CPU utilization của process với CPU quota và CPU throttling trong container như thế nào?"
+        knowledge: "Cơ chế CFS Bandwidth Control của cgroup trong container: CPU utilization đo phần trăm thời gian CPU tiến trình thực sự chạy; CPU quota/limits (như 1000m = 100ms mỗi chu kỳ 100ms) quy định ngân sách tối đa trong mỗi cửa sổ; nếu nhiều thread chạy song song tiêu hết quota chỉ trong 20ms đầu, kernel sẽ đóng băng toàn bộ tiến trình (CPU throttling) suốt 80ms còn lại gây gai P99 latency dù trung bình CPU chưa cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định một ứng dụng bị nghẽn CPU hay đang chờ I/O bằng những chỉ số runtime và hệ điều hành nào?"
+        knowledge: "Cách phân tách CPU-bound với I/O-bound: nghẽn CPU thể hiện qua %usr/%sys cao chạm giới hạn core/quota, runqueue length (vmstat r) lớn hơn số CPU và thread dump/profiler tập trung vào hàm tính toán; nghẽn I/O thể hiện qua CPU thấp, %iowait cao hoặc lượng voluntary context switch tăng, thread nằm ở socketRead/ep_poll/wchan và độ trễ downstream/disk tăng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân tích ảnh hưởng của thread contention và context switching đến throughput của ứng dụng như thế nào?"
+        knowledge: "Đường cong suy giảm hiệu năng khi vượt ngưỡng song song tối ưu: khi số thread hoạt động vượt xa số lõi CPU hoặc tranh chấp gay gắt một khóa chung (lock contention), thời gian CPU bị lãng phí vào context switch (lưu/nạp thanh ghi, làm nguội L1/L2 cache và TLB) cùng chi phí futex/park-unpark, khiến throughput đạt đỉnh rồi đi xuống và tail latency tăng vọt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn số worker hoặc thread xử lý dựa trên số CPU khả dụng và đặc tính tác vụ ra sao?"
+        knowledge: "Nguyên tắc định cỡ worker theo loại workload: tác vụ CPU-bound giới hạn số thread gần với số nhân khả dụng (Runtime.getRuntime().availableProcessors()) để tối đa hóa cache và tránh tranh chấp lõi; tác vụ I/O-bound có thể mở rộng cao hơn (hoặc dùng non-blocking/virtual thread), nhưng vẫn phải giới hạn theo năng lực connection pool và downstream."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao số CPU mà JVM nhìn thấy có thể khác số CPU vật lý của máy chủ như thế nào?"
+        knowledge: "Cơ chế container awareness của JVM (UseContainerSupport từ Java 10+): trên máy chủ chạy container có cgroup CPU quota (ví dụ node 32 lõi nhưng pod limit 2 CPU), JVM hiện đại đọc giới hạn cgroup (cpu.max / cpu.cfs_quota_us) để trả về availableProcessors() = 2 phục vụ tính số GC thread và ForkJoinPool; ngược lại nếu chỉ đặt CPU requests mà không đặt limits hoặc dùng bản Java rất cũ, JVM có thể nhìn thấy toàn bộ 32 lõi vật lý."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế giới hạn concurrency để một đợt traffic tăng không làm CPU bị bão hòa ra sao?"
+        knowledge: "Bảo vệ CPU khỏi quá tải dây chuyền khi traffic đột biến: đặt giới hạn số lượng yêu cầu xử lý đồng thời (qua bounded thread pool + hàng đợi nhỏ, Semaphore hoặc concurrency limiter ở biên vào), từ chối nhanh (HTTP 429/503) phần dư thay vì nhận tất cả vào chạy tranh giành CPU khiến toàn bộ request đều chậm và timeout."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định khi nào nên dùng CPU profiling để tìm hot path thay vì chỉ tăng số core như thế nào?"
+        knowledge: "Khi nào cần CPU Profiling (JFR, async-profiler, Flame Graph) thay vì scale-up core: khi CPU cao nhưng một luồng đơn lẻ hoặc khóa đồng bộ đang làm nút thắt tuần tự (định luật Amdahl — thêm core không giúp nhanh hơn), khi thấy phần lớn CPU đốt vào serialization/regex/log/GC không cần thiết, hoặc khi cần giảm chi phí hạ tầng bằng cách tối ưu hot path."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Quản lý Heap, GC, Allocation Churn và Heap Dump"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt heap memory, metaspace, code cache và native memory trong một tiến trình JVM ra sao?"
+        knowledge: "Phân vùng bộ nhớ trong tiến trình JVM: Heap lưu các đối tượng Java do GC quản lý (-Xmx); Metaspace lưu metadata các lớp đã nạp nằm ở native memory (-XX:MaxMetaspaceSize); Code Cache chứa mã máy đã được JIT compiler tối ưu; Native memory còn lại gồm thread stacks, direct ByteBuffer, bộ nhớ quản trị của GC và thư viện C/JNI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn kích thước heap tối thiểu và tối đa dựa trên workload, container limit và headroom cho native memory như thế nào?"
+        knowledge: "Nguyên tắc định cỡ -Xms/-Xmx trong container: không cấp toàn bộ memory limit của container cho Java Heap; phải chừa khoảng trống (headroom thường 25%–35% hoặc tính chi tiết theo Metaspace + Direct Memory + số thread * stack + GC overhead) để tránh bị cgroup OOMKiller; có thể dùng -XX:MaxRAMPercentage và đặt -Xms = -Xmx để tránh chi phí co dãn heap khi tải ổn định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích mối quan hệ giữa object allocation rate, garbage collection và latency của request ra sao?"
+        knowledge: "Dây chuyền tác động từ tốc độ cấp phát đối tượng lên độ trễ: allocation rate quá cao làm đầy vùng Young Generation nhanh chóng, tăng tần suất Minor GC (và dễ tràn sớm sang Old Gen gây Mixed/Full GC); mỗi chu kỳ GC tiêu tốn CPU của ứng dụng và gây Stop-The-World pause làm tăng vọt P99 latency của request."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ nhận biết memory leak trong heap khác với việc heap tăng tạm thời do workload hoặc cache như thế nào?"
+        knowledge: "Nhận diện Heap Leak qua biểu đồ sau Full/Old GC (baseline post-GC heap): khi workload tăng hoặc cache nóng lên, đường sử dụng heap dao động theo hình răng cưa nhưng đáy sau mỗi lần GC đều trở về mức ổn định theo dung lượng cache tối đa; với memory leak, đường đáy sau GC liên tục tịnh tiến đi lên cho tới khi chạm -Xmx và phát sinh OutOfMemoryError: Java heap space."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân tích heap dump để tìm object được giữ lại ngoài dự kiến và đường tham chiếu gây giữ bộ nhớ ra sao?"
+        knowledge: "Quy trình phân tích Heap Dump (hprof từ jcmd GC.heap_dump hoặc -XX:+HeapDumpOnOutOfMemoryError bằng Eclipse MAT/VisualVM): dùng Dominator Tree để tìm các đối tượng giữ lượng Retained Heap lớn nhất, kiểm tra Histogram tìm lớp có số instance bất thường, và lần theo Path to GC Roots (loại trừ weak/soft reference) để xác định chính xác cấu trúc tĩnh/collection/ThreadLocal nào đang neo giữ bộ nhớ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt retained heap với shallow size khi xác định object nào đang chiếm bộ nhớ thực sự như thế nào?"
+        knowledge: "Hai thước đo kích thước trong Heap Dump: Shallow Size là dung lượng bộ nhớ của riêng bản thân một đối tượng (không tính các đối tượng khác mà nó trỏ tới, ví dụ một ArrayList rỗng hay có phần tử đều có shallow size nhỏ); Retained Heap là tổng bộ nhớ sẽ được GC giải phóng ngay nếu đối tượng đó không còn reachable, giúp tìm đúng \"kẻ giữ bộ nhớ\" (ví dụ một HashMap giữ hàng trăm MB dữ liệu con)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đánh giá tác động của allocation churn khi ứng dụng tạo nhiều object ngắn hạn dù heap sau GC vẫn thấp ra sao?"
+        knowledge: "Tác hại ngầm của Allocation Churn cao: dù không gây rò rỉ bộ nhớ (đáy heap sau GC vẫn thấp), việc tạo hàng GB/giây các object tạm (như nối chuỗi, boxing, parse JSON trung gian) ép GC chạy liên tục, ngốn phần lớn ngân sách CPU, gây tranh chấp cấp phát TLAB và tạo các gai latency định kỳ khi workload tăng cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ lựa chọn cách giảm allocation trong đường xử lý nóng mà không làm code khó bảo trì như thế nào?"
+        knowledge: "Tối ưu cấp phát có kiểm soát dựa trên Allocation Profiling (JFR / async-profiler): tập trung sửa đúng hot path chiếm đa số byte cấp phát (như dùng StringBuilder đúng kích thước, tái sử dụng buffer/matcher, tránh tạo stream/lambda phức tạp trong vòng lặp cực nóng hoặc chọn thư viện streaming JSON) thay vì tối ưu mù quáng mọi nơi bằng object pool tự chế làm code phức tạp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Off-Heap, Direct ByteBuffer, Native Memory và RSS Container"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích off-heap memory được dùng trong những trường hợp nào và các chi phí quản lý đi kèm ra sao?"
+        knowledge: "Ứng dụng và đánh đổi của Off-heap memory (Direct ByteBuffer, FFM MemorySegment, cache ngoài heap): dùng để thực hiện I/O zero-copy qua mạng/đĩa (Netty, Kafka, NIO) hoặc lưu tập dữ liệu cực lớn không muốn bị GC quét gây pause; đổi lại mất chi phí cấp phát/giải phóng thủ công hoặc phụ thuộc Cleaner, khó quan sát bằng heap dump truyền thống và có rủi ro OOMKiller cấp OS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt direct ByteBuffer, heap ByteBuffer và native allocation về vòng đời cùng khả năng thu hồi như thế nào?"
+        knowledge: "Vòng đời thu hồi ba loại bộ nhớ đệm: Heap ByteBuffer bọc mảng byte[] trên Java Heap nên tự động thu hồi qua Young/Old GC nhưng phải copy sang vùng nhớ tạm khi gọi OS I/O; Direct ByteBuffer cấp phát bộ nhớ native ngoài heap qua malloc/mmap nhưng vẫn gắn với một vỏ Java nhỏ trên heap để Cleaner giải phóng khi vỏ đó bị GC; Native allocation thuần (JNI/Unsafe/Arena) không chịu sự quản lý của GC mà đòi hỏi đóng/giải phóng tường minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định giới hạn direct memory và xử lý lỗi cấp phát direct buffer khi heap vẫn còn dung lượng ra sao?"
+        knowledge: "Cơ chế kiểm soát -XX:MaxDirectMemorySize: khi không cấu hình tường minh, giới hạn direct memory mặc định thường xấp xỉ -Xmx; lỗi OutOfMemoryError: Direct buffer memory xảy ra khi direct buffers còn sống (hoặc vỏ trên heap chưa kịp được Old GC thu gom để kích hoạt Cleaner) chạm trần này dù Java Heap vẫn còn trống; khắc phục bằng đặt giới hạn phù hợp, dùng pooling có trần hoặc giải phóng chủ động."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân tích rủi ro khi ứng dụng giữ tham chiếu đến buffer pool hoặc native memory lâu hơn dự kiến như thế nào?"
+        knowledge: "Rủi ro rò rỉ và giữ chậm trong Off-heap Buffer Pool (như Netty ByteBuf reference-counted): quên gọi release() làm rò rỉ vĩnh viễn vùng nhớ native không hiện trong heap dump; hoặc giữ tham chiếu tới một slice/buffer lớn khiến toàn bộ chunk của arena pool không thể thu hồi; đồng thời các lớp bao DirectByteBuffer sống lâu lọt vào Old Gen sẽ trì hoãn Cleaner giải phóng bộ nhớ native."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ theo dõi native memory của JVM để tìm phần tiêu thụ không xuất hiện trong heap dump bằng cách nào?"
+        knowledge: "Công cụ quan sát Native Memory ngoài Heap: bật -XX:NativeMemoryTracking=summary|detail và truy vấn qua jcmd <pid> VM.native_memory summary/detail (kèm baseline/diff theo thời gian) để bóc tách theo từng khu vực (Java Heap, Class/Metaspace, Thread, Code, GC, Internal/Direct); kết hợp pmap /proc/<pid>/smaps trên Linux hoặc async-profiler chế độ nativemem."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt memory leak trong Java heap với native memory leak hoặc memory mapping leak ra sao?"
+        knowledge: "Phân loại ba kiểu rò rỉ bộ nhớ theo dấu vết quan sát: Heap leak làm heap used sau GC tăng dần tới -Xmx (tìm bằng heap dump); Native memory leak làm RSS tiến trình và các mục Thread/Internal/malloc trong NMT (hoặc arena của glibc/JNI) tăng liên tục trong khi Java Heap ổn định; Memory mapping leak làm số lượng vùng ánh xạ (/proc/<pid>/maps chạm vm.max_map_count) hoặc kích thước mmap tăng không ngừng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đánh giá ảnh hưởng của page cache và resident set size đến tổng memory footprint của ứng dụng trong container như thế nào?"
+        knowledge: "Cách cgroup tính bộ nhớ container dẫn tới OOMKill: tổng sử dụng bộ nhớ tính vào giới hạn cgroup memory.max không chỉ gồm bộ nhớ riêng (RSS anonymous memory của JVM) mà còn bao gồm cả file-backed Page Cache do ứng dụng hoặc sidecar đọc/ghi tệp trong container sinh ra; cần theo dõi working_set (RSS + active cache) thay vì chỉ nhìn riêng JVM heap."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Quản lý Thread, Thread Pool, Virtual Thread và Timeout/Cancellation"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích thread tiêu thụ những loại tài nguyên nào ngoài CPU khi được tạo trong JVM ra sao?"
+        knowledge: "Chi phí bộ nhớ và OS của mỗi Platform Thread: ngoài thời gian lập lịch CPU, mỗi thread tạo mới tiêu tốn một vùng stack native ngoài heap (-Xss, mặc định thường 1MB nếu chạm tới trang nhớ), cấu trúc Thread Control Block trong kernel, đối tượng java.lang.Thread cùng các biến ThreadLocal giữ tham chiếu đối tượng trên Heap và tính vào hạn mức luồng (ulimit -u / pids.max)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định giới hạn số thread phù hợp dựa trên stack size, bộ nhớ native và nhu cầu concurrency như thế nào?"
+        knowledge: "Tính toán trần số lượng thread an toàn: tổng bộ nhớ stack tiềm năng (số thread * -Xss) phải nằm gọn trong phần headroom native memory còn lại của container sau khi trừ Heap, Metaspace và Direct Memory; kết hợp cân đối với số lõi CPU và giới hạn hệ thống (pids.max, nproc) để tránh lỗi OutOfMemoryError: unable to create native thread."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt platform thread và virtual thread về chi phí tài nguyên cùng giới hạn sử dụng ra sao?"
+        knowledge: "So sánh chi phí tài nguyên: Platform thread gắn 1:1 với OS thread nên đắt đỏ (stack native cố định lớn, context switch ở kernel, giới hạn vài trăm đến vài nghìn); Virtual thread lưu stack động nhỏ gọn trên Java Heap (ban đầu vài trăm byte), chuyển đổi nhẹ ở user-space qua carrier pool nên tạo được hàng chục nghìn luồng I/O đồng thời, nhưng cần tránh pinning và phải giới hạn tải lên tài nguyên ngoài (DB/API)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn thread pool hay virtual thread cho một dịch vụ I/O-bound theo đặc điểm workload nào?"
+        knowledge: "Tiêu chí chọn Bounded Thread Pool truyền thống hay Virtual Thread (Java 21+): chọn Virtual Thread khi dịch vụ có độ đồng thời I/O cực lớn (hàng nghìn kết nối chờ mạng/HTTP blocking) và mã nguồn không bị pin bởi synchronized/JNI; chọn Thread Pool cố định khi tác vụ thuần CPU-bound, cần giới hạn trực tiếp mức độ song song lên tài nguyên cục bộ hoặc chạy trên JDK cũ hơn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế bounded thread pool với queue và rejection policy để ngăn số tác vụ chờ tăng vô hạn như thế nào?"
+        knowledge: "Thiết kế ThreadPoolExecutor an toàn trước quá tải: tuyệt đối tránh Executors.newFixedThreadPool / newCachedThreadPool mặc định (vì dùng LinkedBlockingQueue không giới hạn dễ OOM hoặc tạo vô hạn thread); phải khai báo rõ corePoolSize, maxPoolSize, ArrayBlockingQueue/LinkedBlockingQueue có sức chứa hữu hạn và RejectedExecutionHandler rõ ràng (AbortPolicy trả 429/503 hoặc CallerRunsPolicy tạo backpressure)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định queue capacity phù hợp cho executor bằng latency mục tiêu, tốc độ xử lý và burst traffic ra sao?"
+        knowledge: "Nguyên tắc chọn kích thước hàng đợi Executor: thời gian chờ tối đa trong queue không được vượt quá ngân sách latency SLO (queue_capacity <= throughput * max_acceptable_queue_wait); queue đủ nhỏ để phát hiện quá tải và từ chối sớm (fail-fast) trước khi request hết timeout ở client, chỉ giữ thêm biên nhỏ hấp thụ xung nhịp burst ngắn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân tích tình huống thread pool cạn worker dù CPU utilization thấp bằng những giả thuyết nào?"
+        knowledge: "Các giả thuyết khi mọi worker đều bận nhưng CPU thấp: downstream/database phản hồi rất chậm hoặc mất kết nối không có socket timeout làm worker kẹt chờ I/O; cạn connection pool làm worker đứng đợi kết nối; xảy ra deadlock/lock contention nặng; hoặc Thread Pool Starvation (tác vụ cha trong pool gọi .get() chờ tác vụ con bị kẹt ngay trong queue của chính pool đó)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt thread leak với thread đang chờ hợp lệ hoặc pool có kích thước lớn theo cấu hình như thế nào?"
+        knowledge: "Cách phát hiện Thread Leak: theo dõi biểu đồ live thread count qua nhiều chu kỳ tải — pool cấu hình lớn nhưng ổn định sẽ dừng ở trần cố định (maxPoolSize) và các thread mang tên pool chuẩn ở trạng thái chờ tái sử dụng; Thread leak làm số lượng thread tăng đơn điệu qua thời gian (thường thấy các ExecutorService hoặc thư viện client tạo mới theo từng request mà quên gọi shutdown())."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ chẩn đoán deadlock, lock contention và thread starvation từ thread dump ra sao?"
+        knowledge: "Phân tích chuỗi Thread Dump (jcmd Thread.print chụp nhiều lần cách 2–5s): Deadlock thể hiện qua vòng lặp giữ-chờ lock cố định không đổi qua các lần chụp; Lock contention thể hiện qua hàng loạt worker bị BLOCKED hoặc WAITING (park) tại cùng một địa chỉ monitor/lock; Starvation thể hiện qua việc toàn bộ pool chờ I/O hoặc một thread giữ lock chạy quá lâu không nhả."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xử lý tác vụ bị treo để không giữ worker thread vô thời hạn bằng timeout, cancellation hoặc cơ chế nào?"
+        knowledge: "Cơ chế giải phóng worker khỏi tác vụ treo: kết hợp timeout ở tầng I/O (connect/read/query timeout để chặn ở socket không treo mãi) với Future.get(timeout) + future.cancel(true) để gửi tín hiệu interrupt; mã thực thi tác vụ phải hợp tác kiểm tra Thread.isInterrupted() hoặc bắt InterruptedException để dừng vòng lặp và dọn dẹp tài nguyên ngay."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ giải thích vì sao cần khôi phục trạng thái interrupt khi bắt và xử lý InterruptedException như thế nào?"
+        knowledge: "Quy ước bảo toàn tín hiệu hủy trong Java: khi JVM ném InterruptedException, cờ ngắt (interrupt flag) của thread bị tự động xóa về false; nếu lớp mã trung gian bắt ngoại lệ này mà không thể ném tiếp (hoặc chỉ dọn dẹp cục bộ) thì bắt buộc phải gọi lại Thread.currentThread().interrupt() để tầng gọi bên trên hoặc Executor biết rằng thread đã được yêu cầu dừng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ xác định những tài nguyên cần đóng khi một request bị timeout hoặc bị hủy giữa chừng ra sao?"
+        knowledge: "Kiểm kê dọn dẹp khi hủy ngang (cancellation cleanup): mọi tài nguyên đã mở gắn với request gồm HTTP response stream/body chưa đọc hết, kết nối/statement/ResultSet JDBC (kèm hủy câu truy vấn DB đang chạy qua Statement.cancel/socket timeout), buffer off-heap đang mượn, khóa đang giữ và tác vụ bất đồng bộ con đều phải được đóng/thu hồi trong nhánh hủy hoặc finally."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "File Descriptor, Socket, Ephemeral Port và Vòng đời Kết nối Mạng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các giới hạn file descriptor hoặc handle của process và cách chúng ảnh hưởng đến ứng dụng như thế nào?"
+        knowledge: "Hạn mức File Descriptor (FD trên Linux qua ulimit -n / fs.file-max) hoặc Handle trên Windows: mọi tệp mở, network socket, pipe, epoll instance đều tiêu tốn một FD; khi tiến trình chạm trần FD sẽ phát sinh lỗi Too many open files, không thể nhận kết nối HTTP mới, không kết nối được DB hay không đọc được tệp cấu hình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ nhận diện file descriptor leak qua số lượng file hoặc socket đang mở tăng liên tục ra sao?"
+        knowledge: "Dấu hiệu và công cụ phát hiện FD leak: theo dõi metric process_open_fds so với process_max_fds (hoặc số lượng trong /proc/<pid>/fd) tăng đơn điệu theo số request mà không giảm khi traffic hạ; dùng lsof -p <pid> hoặc ss -tanp phân loại xem FD rò rỉ nằm ở tệp thường chưa đóng hay socket kẹt trạng thái CLOSE_WAIT/ESTABLISHED."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế vòng đời mở, đọc ghi và đóng file để tránh giữ descriptor khi xử lý exception như thế nào?"
+        knowledge: "Nguyên tắc đóng tài nguyên tất định trong Java: luôn khai báo stream/channel/reader trong khối try-with-resources (AutoCloseable) để JVM tự động đóng theo thứ tự ngược lại dù nhánh try thành công hay ném ngoại lệ; chú ý bọc lớp ngoài cùng cẩn thận (hoặc tách khai báo từng lớp) và không giữ stream mở qua suốt thời gian sống của request bất đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt file descriptor đã bị xóa tên nhưng vẫn đang mở với file đã thực sự giải phóng dung lượng ra sao?"
+        knowledge: "Cơ chế tham chiếu Inode trên POSIX/Linux (unlink khi đang mở): lệnh rm chỉ xóa liên kết tên tệp khỏi thư mục; nếu tiến trình vẫn đang giữ FD mở tới inode đó (như tệp log cũ chưa xoay vòng đúng cách), dung lượng đĩa vẫn bị chiếm cho tới khi tiến trình đóng FD hoặc restart; phát hiện các tệp này qua lsof +L1 (trạng thái deleted)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định giới hạn socket và ephemeral port có thể gây lỗi kết nối khi tải tăng như thế nào?"
+        knowledge: "Giới hạn cặp 4-tuple và dải Ephemeral Port (ip_local_port_range trên Linux thường ~28k–60k cổng): khi một máy/container mở liên tục hàng chục nghìn kết nối outbound tới cùng một cặp IP:port đích, các cổng nguồn tạm bị chiếm giữ bởi kết nối đang mở hoặc trạng thái TIME_WAIT dẫn tới lỗi cạn cổng nguồn (Cannot assign requested address / EADDRNOTAVAIL)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt socket leak với connection pool lớn nhưng ổn định bằng những dấu hiệu nào?"
+        knowledge: "Tách biệt Socket Leak với Connection Pool hợp lệ: connection pool giữ một tập kết nối ổn định theo kích thước maxPoolSize với thời gian sống kiểm soát và số lượng cân bằng (ESTABLISHED giữ nguyên khi không tăng tải); socket leak biểu hiện qua số socket mở tăng liên tục không chặn (hoặc nhiều socket ở CLOSE_WAIT do bên kia đã gửi FIN nhưng ứng dụng không gọi close())."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết lập connect timeout, read timeout và idle timeout cho socket theo mục tiêu latency nào?"
+        knowledge: "Ba mốc timeout bổ trợ cho vòng đời socket: Connect timeout ngắn (vài trăm ms – 2s) để phát hiện nhanh nút đích chết/mất mạng; Read/Socket timeout chặn thời gian chờ từng gói phản hồi phù hợp với ngân sách latency API (tránh chờ vô hạn khi đích treo); Idle timeout dọn các kết nối nhàn rỗi trong pool trước khi firewall/LB trung gian âm thầm ngắt kết nối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân tích ảnh hưởng của TIME_WAIT và connection churn đến việc cạn ephemeral port ra sao?"
+        knowledge: "Tác động của Connection Churn (mở mới và đóng kết nối liên tục mỗi request): bên chủ động đóng kết nối TCP phải giữ socket ở trạng thái TIME_WAIT (thường 60s = 2*MSL) để đảm bảo gói tin trễ trên mạng không lẫn vào kết nối mới; nếu tốc độ tạo-đóng kết nối lớn hơn (ephemeral_ports / 60s), bảng cổng tạm sẽ cạn kiệt nhanh chóng; giải pháp chính là dùng HTTP Keep-Alive / connection pooling."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ lựa chọn keep-alive và connection reuse để giảm chi phí bắt tay mạng mà không giữ kết nối nhàn rỗi quá lâu như thế nào?"
+        knowledge: "Tối ưu tái sử dụng kết nối (HTTP Keep-Alive / Connection Pooling): giữ kết nối đã qua TCP 3-way handshake và TLS handshake để giảm độ trễ và CPU ở các request kế tiếp; nhưng phải đặt idle timeout phía client nhỏ hơn nhẹ so với idle timeout của reverse proxy/NAT/load balancer phía server để tránh lỗi stale connection (Connection reset / NoHttpResponseException)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Connection Pool và Giới hạn Kết nối Backend"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định kích thước connection pool phù hợp với giới hạn database, số worker và concurrency của ứng dụng ra sao?"
+        knowledge: "Nguyên tắc định cỡ DB Connection Pool (như HikariCP): không đặt pool quá lớn ngang số lượng request đồng thời vì DB chỉ có số lõi CPU và IOPS đĩa hữu hạn; quá nhiều kết nối chạy song song gây tranh chấp khóa và context switch nặng trên chính DB; kích thước hiệu quả thường tỷ lệ với số lõi DB cộng lượng chờ đĩa, và luôn nhỏ hơn mức trần max_connections của DB."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt pool exhaustion với database chậm khi request phải chờ lấy connection như thế nào?"
+        knowledge: "Khoanh vùng lỗi chờ ở tầng Pool hay tầng Database: theo dõi cặp metric pool (pending_threads, active_connections, connection_acquire_time) đối chiếu với query execution time tại DB; nếu active == max, pending tăng vọt nhưng thời gian chạy từng SQL trên DB vẫn ngắn thì nghi ngờ giữ connection quá lâu trong transaction (hoặc leak connection không đóng); nếu SQL execution time tăng cao làm giữ hết active connections thì gốc là do DB chậm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế acquisition timeout, max lifetime và idle timeout cho connection pool theo đặc tính backend ra sao?"
+        knowledge: "Ba tham số điều khiển sức khỏe Connection Pool: Acquisition/Connection timeout (ngắn, vài giây) để fail-fast khi pool cạn thay vì treo worker mãi; Idle timeout (giải phóng kết nối thừa khi tải thấp); Max lifetime đặt ngắn hơn vài chục giây so với wait_timeout của DB hoặc vòng đời firewall/DNS để chủ động làm mới kết nối êm ái trước khi bị cắt đột ngột."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý connection bị stale hoặc bị database đóng khi đang nằm trong pool bằng cách nào?"
+        knowledge: "Phòng chống Stale Connection trong pool: kích hoạt cơ chế kiểm tra tính hợp lệ trước khi mượn (connection-test / keepalive-time trong HikariCP dùng JDBC isValid() với timeout ngắn), thiết lập maxLifetime ngắn hơn ngưỡng ngắt kết nối nhàn rỗi của DB/LB, và cấu hình TCP keepalive ở cấp socket để phát hiện sớm kết nối chết âm thầm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ đánh giá tác động của retry khi connection pool đã cạn và database đang quá tải như thế nào?"
+        knowledge: "Hiệu ứng khuếch đại quá tải (retry storm) khi pool cạn: nếu cả tầng ứng dụng lẫn client bên ngoài cùng tự động thử lại ngay lập tức khi gặp lỗi acquire timeout, số yêu cầu chờ đợi tăng theo cấp số nhân, giữ worker thread bận kéo dài và dập tắt cơ hội phục hồi của DB; cần tắt retry ở các lỗi bão hòa cục bộ, áp dụng exponential backoff + jitter và retry budget/circuit breaker."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết lập giới hạn tổng connection khi một ứng dụng chạy nhiều replica để không vượt khả năng database ra sao?"
+        knowledge: "Tính toán phân bổ kết nối đa replica: tổng kết nối tiềm năng (max_replicas * maxPoolSize + dự phòng cho migration/admin/monitoring) phải nhỏ hơn max_connections của DB; khi hệ thống autoscale ngang nhiều Pod, phải giảm kích thước pool trên mỗi replica tương ứng hoặc đặt lớp connection pooler trung tâm (như PgBouncer/RDS Proxy) để gom kết nối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Buffer Pooling, Backpressure, Load Shedding, Bulkhead và Deadline"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích buffer pooling giúp giảm allocation nhưng có thể làm tăng memory retention như thế nào?"
+        knowledge: "Đánh đổi giữa tốc độ cấp phát và lượng giữ bộ nhớ của Buffer Pooling (như Netty PooledByteBufAllocator): tái sử dụng các khối bộ nhớ kích thước chuẩn giúp loại bỏ chi phí cấp phát/GC cho lưu lượng lớn; nhưng các chunk đã cấp vào pool thường được giữ lại lâu dài (ít trả ngay về OS khi hết đỉnh tải) và các thread-local cache nhỏ trên nhiều thread có thể nhân tổng RAM giữ tĩnh lên đáng kể."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn kích thước và số lượng buffer dựa trên message size, throughput và giới hạn bộ nhớ ra sao?"
+        knowledge: "Cân chỉnh thông số Buffer theo phân bố payload thực tế: kích thước buffer mặc định cần vừa với phần lớn kích thước bản tin phổ biến để tránh lãng phí phân mảnh nội bộ (internal fragmentation) hoặc phải nối ghép nhiều buffer nhỏ; tổng dung lượng tối đa (số lượng buffer * kích thước * số arena/worker) phải nằm trong giới hạn direct/heap memory đã cấp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ ngăn một consumer giữ buffer hoặc message payload quá lâu sau khi xử lý xong bằng cơ chế nào?"
+        knowledge: "Chống giữ tham chiếu và rò rỉ buffer ở Consumer: với pooled off-heap buffer dùng reference counting (retain/release), phải đảm bảo gọi release() trong finally ngay sau khi đọc xong trước khi chuyển sang bước bất đồng bộ dài; với buffer trên heap (như Disruptor RingBuffer hay mảng tái sử dụng), xóa trắng tham chiếu payload trong slot sau khi tiêu thụ để không neo giữ đối tượng cũ qua nhiều chu kỳ GC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân tích ảnh hưởng của queue không giới hạn đến heap, latency và khả năng phục hồi khi downstream chậm như thế nào?"
+        knowledge: "Nguy cơ của Unbounded Queue khi downstream chậm: bộ nhớ tăng không kiểm soát theo lượng tác vụ tích tụ dẫn tới OutOfMemoryError; các tác vụ xếp sâu trong hàng đợi chịu độ trễ chờ vượt xa timeout của người dùng (làm xử lý vô ích những request đã bị client hủy); và khi downstream hồi phục lại phải mất rất lâu xả tồn đọng mới trở lại bình thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế backpressure để tốc độ producer không vượt quá khả năng xử lý bền vững của consumer ra sao?"
+        knowledge: "Cơ chế điều tiết ngược (Backpressure) từ consumer lên producer: dùng hàng đợi hữu hạn kết hợp chặn có kiểm soát (BlockingQueue.put với timeout hoặc CallerRunsPolicy), điều khiển cửa sổ nhận (Reactive Streams request(n) / gRPC flow control / TCP window), hoặc trả tín hiệu chậm/từ chối tạm thời (HTTP 429 + Retry-After) để buộc nguồn phát giảm tốc độ phù hợp sức tiêu thụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lựa chọn giữa chờ, từ chối, giảm tải hoặc bỏ tác vụ khi hệ thống đạt ngưỡng tài nguyên theo tiêu chí nào?"
+        knowledge: "Chiến lược ứng xử tại ngưỡng bão hòa theo SLA và loại tác vụ: chờ trong queue ngắn cho xung nhịp ngắn hạn (spike nhỏ không vượt SLO); từ chối nhanh (fail-fast 429/503) cho API tương tác thời gian thực nhằm bảo vệ độ trễ; giảm tải (graceful degradation như tắt gợi ý/tính năng phụ) để giữ luồng lõi; chỉ bỏ tác vụ không trọng yếu hoặc đẩy sang xử lý bất đồng bộ sau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt load shedding chủ động với lỗi ngẫu nhiên do hệ thống đã hết tài nguyên như thế nào?"
+        knowledge: "Sự khác biệt giữa Load Shedding chủ động và sập thụ động: Load Shedding chủ động từ chối sớm ngay ở biên vào dựa trên ngưỡng concurrency/queue/latency đặt trước (giữ cho tiến trình khỏe mạnh, phục vụ phần traffic trong năng lực với độ trễ bình thường); hết tài nguyên thụ động khiến mọi request đang chạy đều treo timeout, lỗi OOM/FD cạn ngẫu nhiên và kéo sập toàn bộ instance."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định giới hạn concurrency và queue riêng cho từng dependency để tránh một backend chậm chiếm hết tài nguyên như thế nào?"
+        knowledge: "Phân bổ hạn mức tài nguyên độc lập theo từng Dependency: áp dụng mô hình Semaphore/ThreadPool/ConnectionPool riêng biệt cho mỗi dịch vụ hạ lưu (như DB chính, cổng thanh toán, dịch vụ đề xuất); kết hợp Circuit Breaker tự động mở ngắt mạch khi tỷ lệ lỗi/timeout tăng cao để một dependency chết chậm không hút sạch worker thread chung của toàn ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế bulkhead isolation cho các nhóm request có mức độ quan trọng và dependency khác nhau ra sao?"
+        knowledge: "Áp dụng mẫu kiến trúc Bulkhead (vách ngăn khoang tàu): cô lập nhóm worker thread, connection pool, queue và giới hạn băng thông cho từng luồng nghiệp vụ theo mức độ ưu tiên (ví dụ tách khoang thanh toán trọng yếu khỏi khoang báo cáo/tìm kiếm nặng hoặc tách theo tenant), bảo đảm bão tải ở nhóm ưu tiên thấp không thể làm cạn tài nguyên của nhóm trọng yếu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ giải thích vì sao timeout cần được truyền xuyên suốt các tầng thay vì mỗi tầng tự chờ một khoảng độc lập như thế nào?"
+        knowledge: "Vấn đề lệch pha timeout qua nhiều hop (Timeout Propagation / Remaining Budget): nếu Gateway đặt timeout 2s nhưng Service A và B đều đặt socket timeout độc lập 3s, khi Gateway đã hủy request ở giây thứ 2 thì Service A và B vẫn tiếp tục tốn CPU/DB xử lý thêm nhiều giây vô ích; cần truyền thời gian còn lại (deadline) qua header/gRPC context để toàn chuỗi gọi tự hủy đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ lựa chọn deadline, cancellation và retry budget để giới hạn tổng thời gian cùng tài nguyên của một request ra sao?"
+        knowledge: "Kiểm soát tổng chi phí một yêu cầu qua ba cơ chế phối hợp: Deadline ấn định mốc thời gian kết thúc tuyệt đối xuyên chuỗi gọi; Cancellation lan truyền tín hiệu ngắt ngay khi client ngắt kết nối hoặc hết deadline để giải phóng worker/DB; Retry budget giới hạn tỷ lệ request retry tối đa (ví dụ <= 10% lưu lượng) tránh khuếch đại tải khi toàn hệ thống đang quá tải."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Giám sát Chỉ số JVM/Container, Điều tra Rò rỉ và Kiểm thử Production"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định các metric JVM cần theo dõi để phát hiện heap pressure, GC overhead và allocation bất thường như thế nào?"
+        knowledge: "Bộ chỉ số JVM cốt lõi cho sức khỏe bộ nhớ: tỷ lệ sử dụng Old Gen sau GC (post-GC live data occupancy), tần suất và tổng thời gian GC pause (% thời gian ứng dụng bị dừng), tốc độ cấp phát (allocation rate MB/s) và tỷ lệ promotion sang Old Gen; sự gia tăng đồng thời của GC pause và allocation rate là dấu hiệu sớm của heap pressure."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ kết hợp heap usage, GC pause, allocation rate và live thread count để phân tích suy giảm hiệu năng ra sao?"
+        knowledge: "Tương quan đa chỉ số JVM khi suy giảm hiệu năng: nếu heap usage sau GC tăng kèm GC pause kéo dài -> áp lực thiếu heap hoặc heap leak; nếu heap sau GC thấp nhưng allocation rate và Minor GC CPU tăng vọt -> allocation churn quá mức; nếu live thread count tăng đột biến kèm CPU tăng hoặc giảm bất thường -> thread leak hoặc nghẽn I/O/lock giữ worker."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt heap committed với heap used và heap max khi đọc dashboard JVM như thế nào?"
+        knowledge: "Ba mức dung lượng Heap trên biểu đồ JVM: Heap Max (-Xmx) là trần tối đa JVM có thể mở rộng; Heap Committed là lượng bộ nhớ thực sự đã được JVM xin giữ từ hệ điều hành (nằm giữa -Xms và -Xmx, trực tiếp chiếm RSS/cgroup limit); Heap Used là phần đối tượng đang sống và rác chưa thu gom nằm bên trong vùng Committed."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ theo dõi direct memory, metaspace và native memory để nhận biết áp lực bộ nhớ ngoài heap bằng cách nào?"
+        knowledge: "Giám sát bộ nhớ JVM ngoài Heap (Non-heap & Off-heap): theo dõi metric JVM buffer pools (BufferPool.used/capacity cho direct và mapped buffers), Metaspace used/committed (phát hiện classloader leak khi nạp lớp động), số lượng live thread * -Xss, kết hợp jcmd VM.native_memory (NMT) để tách rõ các vùng cấp phát của C/JNI/GC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn các chỉ số container như working set, RSS, memory limit và CPU throttling để đánh giá runtime footprint ra sao?"
+        knowledge: "Chỉ số cgroup cấp container trong Kubernetes/Docker: container_memory_working_set_bytes (RSS + cache đang hoạt động — chỉ số trực tiếp kernel dùng để quyết định OOMKill khi chạm container_spec_memory_limit_bytes) và container_memory_rss; về CPU theo dõi tỷ lệ throttled periods (nr_throttled / nr_periods) và throttled_time để phát hiện nghẽn do CPU limit."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định vì sao process có thể bị OOMKilled dù heap usage chưa chạm mức tối đa của JVM như thế nào?"
+        knowledge: "Nguyên nhân bị cgroup OOMKiller (exit code 137) khi Heap chưa đầy: giới hạn container tính trên tổng Working Set (gồm Java Heap Committed + Metaspace + Thread Stacks + Direct ByteBuffer + Code Cache + bộ nhớ native/JNI + Page Cache của tệp tin ghi trong container); chỉ cần phần non-heap hoặc file cache phình vượt headroom là container bị kill ngay."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế dashboard kết hợp JVM metrics, process metrics và container metrics để thấy được toàn bộ giới hạn tài nguyên ra sao?"
+        knowledge: "Bố cục dashboard quan sát tài nguyên đa tầng: tầng Container hiển thị Working Set vs Memory Limit, CPU usage vs CPU Quota và Throttling%; tầng Process OS hiển thị RSS, Open FDs vs FD limit, số socket theo trạng thái TCP; tầng JVM/Runtime hiển thị Heap Used/Committed/Max, Direct Memory, GC pause, Thread/Connection pool active/pending để thấy ngay nút thắt ở tầng nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt resource leak với resource saturation do lưu lượng tăng cao nhưng hệ thống vẫn thu hồi đúng cách như thế nào?"
+        knowledge: "Tiêu chí phân biệt Leak và Saturation trên đồ thị thời gian: Resource saturation dao động đồng biến theo biểu đồ RPS/traffic và lập tức quay về mức nền (baseline) ban đầu khi lưu lượng giảm hoặc qua bước nghỉ; Resource leak có đường đáy (baseline) tăng đơn điệu tích lũy sau mỗi chu kỳ traffic và không bao giờ tự giải phóng hoàn toàn cho đến khi cạn ngưỡng hoặc restart."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xây dựng quy trình điều tra khi số thread, socket hoặc file descriptor tăng đều sau mỗi đợt traffic ra sao?"
+        knowledge: "Quy trình điều tra rò rỉ tài nguyên hệ thống tăng đều: kiểm tra xu hướng để cô lập đúng loại tài nguyên rò rỉ (thread count, FD hay socket); thu thập danh sách chi tiết lúc đang tăng cao (thread dump nhóm theo tên/stack tạo thread; lsof/ss phân loại đường dẫn tệp hay trạng thái socket CLOSE_WAIT); đối chiếu mã nguồn nơi tạo mới Executor, Client, Stream hoặc Connection mà thiếu close/shutdown ở nhánh lỗi/timeout."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác định những bằng chứng cần thu thập trước khi restart một process đang có dấu hiệu resource exhaustion như thế nào?"
+        knowledge: "Danh sách thu thập hiện trường (forensics) trước khi khởi động lại Pod/Process lỗi: chụp 2–3 lần Thread Dump (jcmd Thread.print), chạy NMT summary/detail (nếu đã bật), lấy Heap Dump (GC.heap_dump) nếu là áp lực heap, ghi nhận danh sách FD/socket (lsof, ss -tanp), trạng thái memory OS (/proc/<pid>/smaps, dmesg tìm OOM) và lưu lại bản sao log/metrics ngay thời điểm sự cố."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ thiết kế bài kiểm thử tải và soak test để phát hiện rò rỉ tài nguyên chỉ xuất hiện sau nhiều giờ vận hành ra sao?"
+        knowledge: "Thiết kế Soak Test (Endurance Test) phát hiện rò rỉ chậm: duy trì tải ổn định ở mức 70%–85% công suất thiết kế trong thời gian dài (nhiều giờ đến 24h) xen kẽ các kịch bản lỗi/timeout/cancel thực tế (chứ không chỉ happy path); theo dõi độ dốc (linear regression) của post-GC heap, RSS, Direct Memory, FD count và thread count để bắt sớm các rò rỉ nhỏ tích lũy theo thời gian."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ kiểm chứng rằng tài nguyên được thu hồi đúng khi request thành công, ném exception, timeout hoặc bị cancel như thế nào?"
+        knowledge: "Bộ kiểm thử vòng đời thu hồi tài nguyên qua 4 kịch bản kết thúc: chạy các integration test mô phỏng đủ 4 tình huống (hoàn tất bình thường, backend ném lỗi 500/SQL exception, kết nối chạm read/acquisition timeout, và client chủ động đóng kết nối/cancel Future giữa chừng); sau mỗi đợt kiểm tra phải xác minh các bộ đếm active connections, open FDs, pooled buffers và worker threads quay về đúng giá trị nền ban đầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ đặt tiêu chí nghiệm thu về giới hạn CPU, memory, thread, file, socket, pool, timeout và khả năng phục hồi trước khi đưa runtime vào production ra sao?"
+        knowledge: "Bảng tiêu chí nghiệm thu sẵn sàng vận hành (Production Readiness): thiết lập rõ giới hạn cứng cho mọi hàng đợi, thread/connection pool và direct memory; chứng minh headroom container an toàn không OOMKill hay CPU throttle vượt ngưỡng qua soak test; kiểm chứng đủ timeout xuyên suốt, backpressure/load shedding bảo vệ hệ thống khi quá tải và thu hồi sạch tài nguyên trong mọi kịch bản lỗi."
+        answer: ""
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,475 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Vòng đời kết nối JDBC, DataSource và cơ chế Pool"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vòng đời của một kết nối cơ sở dữ liệu từ lúc ứng dụng yêu cầu đến lúc tài nguyên được trả lại như thế nào?"
+        knowledge: "Phân biệt hai vòng đời lồng nhau: kết nối vật lý (khởi tạo TCP/TLS, xác thực, mở phiên ở DB, duy trì và hủy khi hết hạn hoặc lỗi) và kết nối logic được ứng dụng mượn (yêu cầu từ DataSource/pool, thiết lập trạng thái phiên/transaction, thực thi SQL, commit/rollback và gọi close() để trả về pool thay vì đóng socket)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong ứng dụng Java, bạn phân biệt vai trò của JDBC driver, DriverManager và DataSource như thế nào?"
+        knowledge: "JDBC driver là lớp hiện thực giao thức cụ thể của từng hệ quản trị DB; DriverManager là cơ chế đăng ký driver và tạo kết nối vật lý trực tiếp qua URL/thuộc tính tĩnh; DataSource là interface trừu tượng hóa điểm lấy Connection, tách cấu hình khỏi mã nghiệp vụ và hỗ trợ pooling, phân tán transaction cũng như quản lý vòng đời tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn DriverManager hay DataSource cho một dịch vụ có nhiều yêu cầu đồng thời dựa trên các tiêu chí nào?"
+        knowledge: "So sánh khả năng tái sử dụng kết nối (pooling), giới hạn đồng thời (max pool size), kiểm soát timeout chờ kết nối, khả năng cấu hình tập trung/tiêm phụ thuộc và giám sát chỉ số; DriverManager tạo kết nối mới mỗi lần gọi nên tốn chi phí handshake và dễ làm cạn tài nguyên DB dưới tải đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một đối tượng Connection trong JDBC đại diện cho những tài nguyên và trạng thái nào ở phía ứng dụng và cơ sở dữ liệu?"
+        knowledge: "Phía ứng dụng, Connection gắn với socket mạng, bộ đệm I/O, danh sách Statement/ResultSet đang mở và ngữ cảnh giao dịch; phía DB, nó tương ứng một phiên làm việc (session/backend process hoặc thread) giữ bộ nhớ phiên, biến phiên, trạng thái transaction, lock đang nắm giữ và con trỏ (cursor)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những bước mạng, xác thực và khởi tạo phiên nào có thể diễn ra trước khi một kết nối vật lý sẵn sàng chạy truy vấn?"
+        knowledge: "Trình tự thiết lập gồm phân giải DNS, bắt tay TCP 3 bước, đàm phán TLS/SSL (nếu bật), trao đổi giao thức khởi đầu và xác thực thông tin đăng nhập của DB, sau đó cấp phát phiên phía server và đồng bộ tham số phiên ban đầu (encoding, timezone, isolation, schema)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý các loại lỗi nào khi mở kết nối cơ sở dữ liệu và phân biệt chúng với lỗi khi thực thi câu lệnh ra sao?"
+        knowledge: "Lỗi mở kết nối thường liên quan mạng/từ chối cổng, sai thông tin xác thực, TLS, cạn kết nối DB hoặc hết thời gian chờ pool (thường phân loại tạm thời để retry có kiểm soát hoặc mở circuit breaker); lỗi thực thi câu lệnh phát sinh sau khi đã có phiên như cú pháp SQL, vi phạm ràng buộc, deadlock hay query timeout, cần xử lý theo ngữ nghĩa transaction (rollback)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Chi phí tạo mới kết nối vật lý ảnh hưởng thế nào đến độ trễ của ứng dụng dưới tải?"
+        knowledge: "Mỗi kết nối vật lý mới tiêu tốn nhiều vòng trao đổi mạng (TCP/TLS/auth) và tài nguyên CPU/RAM khởi tạo tiến trình hoặc luồng ở DB; khi tải tăng, việc mở kết nối liên tục đẩy độ trễ đuôi (p95/p99) lên cao, gây nghẽn hàng đợi và dễ chạm ngưỡng max_connections của DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Trong JDBC, trách nhiệm đóng ResultSet, Statement và Connection nên được phân chia như thế nào?"
+        knowledge: "Nguyên tắc đóng theo thứ tự ngược với lúc tạo (ResultSet -> Statement -> Connection) ở cùng tầng hoặc phạm vi đã mở tài nguyên đó; đóng ResultSet và Statement sớm ngay sau khi đọc xong giúp giải phóng cursor và bộ đệm, trong khi Connection được giải phóng ở ranh giới đơn vị công việc hoặc transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ dùng cơ chế quản lý tài nguyên của Java như thế nào để bảo đảm kết nối được giải phóng khi một thao tác ném ngoại lệ?"
+        knowledge: "Vận dụng AutoCloseable với khối try-with-resources (hoặc finally tường minh khi cần kiểm soát thứ tự rollback trước close), bảo đảm close() luôn chạy bất kể nhánh bình thường hay ngoại lệ, đồng thời chú ý ngoại lệ bị nuốt (suppressed exceptions) và tách biệt thao tác rollback trước khi trả kết nối về pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi ứng dụng gọi close() trên Connection lấy từ pool, điều gì cần xảy ra với kết nối logic và kết nối vật lý?"
+        knowledge: "Connection trả về từ pool thực chất là lớp bọc/proxy: gọi close() chỉ đánh dấu handle logic đã đóng, dọn tài nguyên con chưa đóng (Statement/ResultSet), rollback transaction dang dở nếu cần, khôi phục trạng thái phiên mặc định và đưa kết nối vật lý trở lại trạng thái nhàn rỗi trong pool thay vì đóng socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích khác biệt giữa một kết nối đang được mượn, một kết nối nhàn rỗi và một kết nối đã bị loại khỏi pool như thế nào?"
+        knowledge: "Kết nối đang mượn (active/in-use) đã được cấp cho một luồng ứng dụng và không sẵn sàng cho luồng khác; kết nối nhàn rỗi (idle) vẫn giữ socket vật lý mở trong pool chờ tái sử dụng; kết nối bị loại (evicted/retired) đã bị đóng kết nối vật lý khỏi pool do hết tuổi thọ, quá thời gian nhàn rỗi, kiểm tra hợp lệ thất bại hoặc lỗi nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ mô tả chuỗi thao tác mượn kết nối, chạy truy vấn và trả kết nối cho một HTTP request như thế nào?"
+        knowledge: "Nêu luồng thực thi gắn với phạm vi cần truy cập DB (tránh giữ kết nối suốt toàn bộ vòng đời HTTP request nếu có bước I/O ngoài DB): lấy Connection từ pool (áp dụng connectionTimeout), cấu hình trạng thái transaction/read-only, thực thi PreparedStatement và đọc ResultSet, commit hoặc rollback, rồi đóng tài nguyên để trả kết nối về pool trước khi hoàn tất phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý Transaction, trạng thái phiên và an toàn đồng thời"
+    questions:
+      - index: 0
+        question: "Chế độ auto-commit của JDBC tác động thế nào đến ranh giới transaction và thời điểm thay đổi dữ liệu được ghi nhận?"
+        knowledge: "Khi auto-commit = true, mỗi câu lệnh SQL tự động mở và commit một transaction riêng ngay khi hoàn tất nên không thể rollback gộp nhiều lệnh; đặt auto-commit = false gom các câu lệnh vào cùng một transaction cho tới khi gọi commit() hoặc rollback() tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định ranh giới transaction cho một nghiệp vụ gồm nhiều câu lệnh SQL dựa trên những yêu cầu nào?"
+        knowledge: "Căn cứ vào tính nguyên tử (atomicity - tất cả cùng thành công hoặc cùng hủy), yêu cầu nhất quán dữ liệu giữa các bảng, mức cô lập đọc liên tiếp trong cùng đơn vị công việc và nhu cầu giữ transaction càng ngắn càng tốt để giảm phạm vi khóa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn mức cô lập transaction như thế nào khi cân nhắc tính đúng đắn, hiện tượng đọc bất thường và hiệu năng?"
+        knowledge: "Đối chiếu các mức chuẩn (Read Uncommitted, Read Committed, Repeatable Read, Serializable) với các hiện tượng bất thường (dirty read, non-repeatable read, phantom read, write skew) và chi phí khóa hoặc xung đột MVCC/serialization retry để chọn mức thấp nhất vẫn bảo đảm đúng đắn nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu hai request đồng thời cập nhật cùng một bản ghi, bạn sẽ phân tích tác động của transaction và khóa dữ liệu ra sao?"
+        knowledge: "Phân tích cơ chế khóa hàng (row-level lock), thứ tự chờ khóa của transaction thứ hai cho đến khi transaction đầu commit hoặc rollback, nguy cơ deadlock khi thứ tự khóa nhiều bản ghi đảo ngược nhau, và lựa chọn giữa khóa bi quan (pessimistic locking) với khóa lạc quan (optimistic locking/versioning)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Một transaction cần commit hoặc rollback theo những nhánh thành công và lỗi nào để tránh giữ kết nối quá lâu?"
+        knowledge: "Định rõ nhánh thành công gọi commit() ngay khi xong các lệnh DB và nhánh ngoại lệ/kiểm tra điều kiện thất bại gọi rollback() lập tức trước khi trả kết nối về pool; tránh để kết nối quay về pool ở trạng thái transaction đang mở gây rò rỉ khóa và ô nhiễm phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu thao tác thứ ba trong một transaction gồm bốn thao tác thất bại, bạn sẽ thiết kế đường xử lý và khôi phục trạng thái như thế nào?"
+        knowledge: "Vận dụng rollback toàn bộ transaction để hủy hai thao tác đầu, hoặc sử dụng Savepoint nếu nghiệp vụ cho phép khôi phục cục bộ một bước phụ; đồng thời chú ý đồng bộ trạng thái bộ nhớ ứng dụng, không để ngoại lệ từ rollback che mất ngoại lệ gốc và trả kết nối sạch về pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát thời gian giữ transaction khi luồng nghiệp vụ cần gọi API bên ngoài như thế nào?"
+        knowledge: "Nguyên tắc không thực hiện lời gọi mạng/API bên ngoài bên trong transaction DB đang mở vì độ trễ mạng biến động làm giữ khóa và chiếm kết nối pool kéo dài; cần tách I/O ngoài DB ra trước hoặc sau transaction, dùng mẫu Outbox/bất đồng bộ hoặc bù trừ (compensation/Saga) khi cần nhất quán giữa các hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Các transaction kéo dài ảnh hưởng ra sao đến khóa cơ sở dữ liệu, thời gian mượn kết nối và khả năng phục vụ request khác?"
+        knowledge: "Transaction kéo dài giữ chặt lock (hoặc ngăn thu dọn phiên bản dữ liệu cũ ở MVCC), buộc các transaction khác xếp hàng chờ khóa; kết hợp với việc chiếm giữ Connection liên tục làm giảm thông lượng pool, tăng pending request và gây hiệu ứng domino hết kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi nhiều tầng service cùng tham gia một nghiệp vụ, bạn sẽ xác định bên nào sở hữu transaction và quyền đóng kết nối ra sao?"
+        knowledge: "Đặt quyền sở hữu transaction và vòng đời kết nối ở tầng điều phối nghiệp vụ (application service/use-case boundary) thay vì tầng DAO/repository; các tầng dưới dùng lại kết nối/transaction đang gắn với ngữ cảnh hiện tại và chỉ đóng Statement/ResultSet của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xem xét điều gì khi một hàm con mở transaction mới hoặc thay đổi ngữ cảnh transaction của hàm gọi?"
+        knowledge: "Đánh giá hành vi lan truyền transaction (propagation như REQUIRED so với REQUIRES_NEW): mở transaction lồng mới thường phải mượn thêm kết nối song song từ pool, dễ gây cạn pool tự khóa (pool exhaustion deadlock) khi pool nhỏ hoặc xung đột khóa dữ liệu với transaction cha đang tạm treo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Trạng thái auto-commit, mức cô lập, read-only và schema có thể ảnh hưởng các lần tái sử dụng cùng kết nối ra sao?"
+        knowledge: "Vì kết nối vật lý được tái sử dụng qua nhiều request, mọi thay đổi trạng thái phiên (autoCommit, transactionIsolation, readOnly, catalog/schema, session variables/temp tables) nếu không được đặt lại sẽ rò rỉ sang request kế tiếp, gây lỗi sai dữ liệu hoặc hành vi khó tái hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác minh pool khôi phục các thiết lập phiên về giá trị phù hợp trước khi giao kết nối cho request tiếp theo như thế nào?"
+        knowledge: "Kiểm tra cơ chế reset trạng thái của pool và JDBC driver khi trả hoặc mượn kết nối (rollback transaction chưa commit, reset auto-commit, isolation, read-only, network timeout), đối chiếu cấu hình mặc định của pool/DataSource và kiểm thử bằng cách cố ý thay đổi trạng thái phiên rồi mượn lại cùng kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Những rủi ro nào xuất hiện khi cùng một Connection được chia sẻ giữa nhiều thread hoặc tác vụ bất đồng bộ?"
+        knowledge: "JDBC Connection và trạng thái transaction không an toàn luồng (non-thread-safe): chia sẻ giữa nhiều thread gây tranh chấp buffer/giao thức, đan xen lệnh vào cùng một transaction, một thread gọi commit/rollback/close làm hỏng thao tác của thread khác, và phá vỡ cơ chế gắn kết nối theo ThreadLocal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xử lý việc giữ kết nối trong một tác vụ nền hoặc luồng xử lý kéo dài khác với request ngắn như thế nào?"
+        knowledge: "Tránh mượn một Connection suốt toàn bộ thời gian chạy của tác vụ nền; thay vào đó chia nhỏ công việc thành từng lô ngắn (batch/chunk), chỉ mượn kết nối và mở transaction cho từng lô rồi giải phóng ngay, và cân nhắc tách pool riêng để tác vụ nền không tranh chấp tài nguyên với request tương tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cấu hình kích thước Pool, Timeout và kiểm tra hợp lệ kết nối"
+    questions:
+      - index: 0
+        question: "Pool thường khởi tạo, cấp phát thêm, kiểm tra và thu hồi các kết nối vật lý theo những sự kiện nào?"
+        knowledge: "Nắm các mốc vòng đời do pool điều khiển: khởi tạo tập kết nối tối thiểu lúc startup hoặc khi có nhu cầu đầu tiên, mở thêm kết nối mới khi hết kết nối nhàn rỗi và chưa chạm ngưỡng tối đa, kiểm tra hợp lệ trước/sau khi mượn hoặc định kỳ khi nhàn rỗi, và thu hồi khi quá idle timeout, maxLifetime hoặc hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Các thông số số kết nối tối đa và số kết nối nhàn rỗi tối thiểu ảnh hưởng thế nào đến tài nguyên và khả năng chịu đột biến tải?"
+        knowledge: "maximumPoolSize giới hạn mức đồng thời tối đa tới DB để bảo vệ DB khỏi quá tải và định mức bộ nhớ; minimumIdle giữ sẵn kết nối mở để hấp thụ xung tải ngắn mà không tốn chi phí tạo kết nối mới tức thì, đánh đổi bằng tài nguyên phiên giữ thường trực trên DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ ước lượng kích thước pool ban đầu từ lưu lượng, thời gian giữ kết nối và khả năng của máy chủ cơ sở dữ liệu như thế nào?"
+        knowledge: "Dựa vào định luật Little (số kết nối hoạt động trung bình xấp xỉ thông lượng nhân thời gian giữ kết nối), số nhân CPU/năng lực I/O của máy chủ DB (tránh vượt quá số kết nối thực thi hiệu quả song song) và kết hợp kiểm thử tải thực tế để hiệu chỉnh thay vì đoán theo số lượng thread web."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi có nhiều instance ứng dụng, bạn sẽ tính tổng số kết nối tiềm năng để tránh vượt giới hạn kết nối của cơ sở dữ liệu ra sao?"
+        knowledge: "Tính tổng ngân sách kết nối theo công thức (số instance tối đa khi auto-scale nhân maximumPoolSize mỗi pool nhân số pool trên mỗi instance) cộng phần dự phòng cho tác vụ quản trị, migration và replica, bảo đảm tổng luôn nằm dưới giới hạn max_connections an toàn của DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Vì sao tăng kích thước pool có thể làm thông lượng giảm hoặc gây thêm tranh chấp dù ứng dụng đang chờ kết nối?"
+        knowledge: "Khi vượt ngưỡng tài nguyên vật lý của DB (CPU cores, đĩa I/O, lock contention), cho phép thêm nhiều kết nối chạy song song sẽ làm tăng chuyển ngữ cảnh (context switching), tranh chấp cache/lock và thời gian chờ I/O, khiến mỗi truy vấn chậm đi, thời gian giữ kết nối dài hơn và tổng thông lượng giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt thời gian chờ lấy kết nối từ pool với thời gian thiết lập kết nối vật lý như thế nào?"
+        knowledge: "Thời gian chờ lấy kết nối từ pool (connection acquisition/borrow timeout) là giới hạn tổng thời gian ứng dụng đợi pool giao một Connection sẵn dùng (bao gồm chờ hàng đợi hoặc chờ pool tạo mới); thời gian thiết lập kết nối vật lý (TCP/socket connect timeout) chỉ tính cho bước bắt tay mạng khi driver mở socket tới DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế phản hồi cho request khi hết thời gian chờ mượn kết nối để hệ thống không tiếp tục quá tải ra sao?"
+        knowledge: "Áp dụng cơ chế fail-fast khi hết connectionTimeout: trả lỗi thích hợp (như 503 Service Unavailable kèm Retry-After hoặc thông báo quá tải), không retry mù quáng ngay lập tức ở nội bộ gây khuếch đại tải, ghi log/metric để cảnh báo và kết hợp giảm tải/circuit breaker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Các timeout khi kết nối mạng, đọc dữ liệu, thực thi truy vấn, chờ pool và chạy transaction khác nhau về phạm vi như thế nào?"
+        knowledge: "Phân tầng rõ phạm vi: pool borrow timeout giới hạn thời gian đợi lấy Connection; connect timeout giới hạn bắt tay TCP tới DB; socket/read timeout giới hạn thời gian chờ gói phản hồi mạng từ DB; statement/query timeout giới hạn thời gian DB thực thi một câu lệnh; transaction timeout giới hạn tổng thời gian của cả chuỗi lệnh trong một giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Trong một request có giới hạn thời gian tổng thể, bạn sẽ phối hợp các timeout của ứng dụng và cơ sở dữ liệu thế nào?"
+        knowledge: "Thiết lập chuỗi timeout phân cấp theo ngân sách thời gian (deadline propagation): timeout tầng ngoài (HTTP/RPC request) phải lớn hơn tổng pool wait cộng thời gian chạy SQL/transaction, đồng thời statement timeout nhỏ hơn transaction timeout và socket timeout đủ lớn hơn statement timeout để nhận lỗi hủy truy vấn sạch trước khi cắt kết nối thô bạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn thời gian nhàn rỗi tối đa và tuổi thọ tối đa của kết nối dựa trên những yếu tố vận hành nào?"
+        knowledge: "Chọn idleTimeout dựa trên biến động tải ngày/đêm để thu hồi kết nối thừa lúc vắng tải nhưng tránh dao động đóng-mở liên tục; chọn maxLifetime ngắn hơn ngưỡng cắt phiên của DB, tường lửa hoặc vòng đời xoay chứng chỉ/IP (thường vài chục phút) và thêm jitter nhẹ để tránh đóng đồng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Nếu máy chủ cơ sở dữ liệu hoặc thiết bị mạng đóng kết nối nhàn rỗi sớm hơn pool dự kiến, bạn sẽ điều chỉnh cấu hình ra sao?"
+        knowledge: "Giảm maxLifetime và/hoặc idleTimeout của pool thấp hơn rõ rệt so với wait_timeout của DB và idle timeout của firewall/NAT/load balancer, bật keepalive ở tầng TCP hoặc kiểm tra hợp lệ kết nối khi mượn/định kỳ để loại bỏ kết nối đã bị đóng nửa chừng (half-open/stale)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ dùng kiểm tra tính hợp lệ của kết nối vào những thời điểm nào và đánh giá chi phí kiểm tra ra sao?"
+        knowledge: "Phân biệt các thời điểm validation: lúc mượn (testOnBorrow hoặc ngưỡng bỏ qua nếu vừa dùng gần đây), lúc trả hoặc kiểm tra nền định kỳ; cân nhắc chi phí thêm một vòng mạng (round-trip) cho mỗi truy vấn nếu kiểm tra mọi lần mượn so với cơ chế isValid() hoặc keepalive định kỳ với chi phí thấp hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Pool cần phát hiện và xử lý kết nối hỏng như thế nào sau khi cơ sở dữ liệu khởi động lại hoặc xảy ra failover?"
+        knowledge: "Pool kết hợp đánh dấu lỗi từ SQLException mang mã lỗi mất kết nối hoặc read-only trên nút cũ (evict ngay kết nối lỗi), kiểm tra validation trước khi giao kết nối, rút ngắn vòng đời/keepalive và cấu hình lại độ phân giải DNS/TTL hoặc driver failover để tránh giữ kết nối trỏ về nút cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích các lần tạo và hủy kết nối liên tục để tìm nguyên nhân gây tăng độ trễ như thế nào?"
+        knowledge: "Kiểm tra tần suất tạo và đóng kết nối vật lý so với tốc độ mượn-trả: tìm các nguyên nhân như cấu hình maxLifetime/idleTimeout quá ngắn, minimumIdle thấp hơn tải nền khiến pool co giãn liên tục, lỗi validation làm loại bỏ hàng loạt hoặc code tạo DataSource/pool mới lặp lại thay vì dùng singleton."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phát hiện rò rỉ kết nối và giám sát chỉ số Pool"
+    questions:
+      - index: 0
+        question: "Bạn định nghĩa rò rỉ kết nối trong ứng dụng dùng pool như thế nào và phân biệt nó với việc giữ kết nối lâu nhưng hợp lệ ra sao?"
+        knowledge: "Rò rỉ kết nối (connection leak) xảy ra khi ứng dụng mượn Connection nhưng không bao giờ gọi close() để trả về pool trên một nhánh thực thi; khác với giữ kết nối lâu hợp lệ (slow query hoặc long transaction) ở chỗ kết nối vẫn còn sống và cuối cùng được trả lại sau khi thao tác kết thúc, còn rò rỉ làm giảm vĩnh viễn số kết nối khả dụng đến khi cạn pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những đường đi của chương trình nào dễ bỏ sót thao tác trả kết nối khi có ngoại lệ hoặc hủy tác vụ?"
+        knowledge: "Các vị trí dễ rò rỉ gồm: mượn kết nối thủ công qua DataSource.getConnection() không bọc try-with-resources, nhánh return sớm hoặc ném ngoại lệ trước khối close(), ngoại lệ xảy ra trong khối finally khi đóng tài nguyên trước đó, hàm trả về ResultSet hoặc Stream mở ra ngoài phạm vi đóng kết nối, và luồng bất đồng bộ bị hủy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng ngưỡng phát hiện rò rỉ kết nối và thông tin call stack như thế nào để điều tra mà không gây báo động giả?"
+        knowledge: "Đặt ngưỡng leakDetectionThreshold lớn hơn thời gian giữ kết nối tối đa kỳ vọng của các tác vụ hợp lệ bình thường (và tính đến query/transaction timeout); dùng stack trace được ghi tại thời điểm mượn kết nối để truy ra chính xác điểm gọi getConnection() đã không giải phóng tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một truy vấn chạy lâu kích hoạt cảnh báo rò rỉ, bạn sẽ xác minh nguyên nhân trước khi sửa mã như thế nào?"
+        knowledge: "Đối chiếu thời điểm ghi nhận cảnh báo với thời điểm kết nối thực sự được trả lại (nếu sau đó có thông báo trả lại hoặc active giảm về bình thường), kiểm tra log/trace độ trễ của chính request đó và trạng thái truy vấn đang chạy trên DB (ví dụ bảng phiên hoạt động của DB) để phân biệt truy vấn chậm thật sự với rò rỉ thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra vòng đời của Statement, ResultSet và luồng đọc dữ liệu để xác định tài nguyên nào còn giữ kết nối ra sao?"
+        knowledge: "Truy vết từ tầng DAO/repository lên tới nơi tiêu thụ dữ liệu: kiểm tra xem PreparedStatement, ResultSet hoặc JDBC Stream/ScrollableResults có bị truyền qua các tầng mà không đóng theo đúng thứ tự trước khi trả Connection không, và đánh giá bộ đếm tài nguyên mở hoặc heap/thread dump để tìm tham chiếu còn giữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những chỉ số active, idle, total và pending của pool phản ánh sức khỏe hệ thống như thế nào khi quan sát cùng lúc?"
+        knowledge: "Phân tích tương quan 4 chỉ số: active tăng chạm total và pending > 0 báo hiệu bão hòa pool; active cao kéo dài kể cả khi hết tải gợi ý rò rỉ hoặc transaction treo; total bằng active mà không tăng thêm cho thấy đã chạm maximumPoolSize; idle cao liên tục cho thấy pool đang dư thừa tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá số lần chờ kết nối, thời gian chờ theo phân vị và số lần timeout của pool như thế nào?"
+        knowledge: "Không chỉ nhìn giá trị trung bình mà phải theo dõi phân vị p95/p99 của thời gian chờ (wait/acquire time) cùng tần suất acquire timeout; sự tăng vọt p99 và xuất hiện timeout là dấu hiệu sớm của nghẽn cục bộ hoặc xung tải vượt khả năng xử lý của pool trước khi toàn dịch vụ sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm sao bạn tách thời gian chờ mượn kết nối, thời gian thực thi SQL và thời gian xử lý nghiệp vụ trong một request chậm?"
+        knowledge: "Sử dụng span/timing riêng biệt cho từng giai đoạn: đo pool acquire time trước khi có Connection, đo SQL execution/fetch time ở tầng JDBC/interceptor, và đo thời gian xử lý logic hoặc I/O ngoài DB trong phạm vi request để xác định độ trễ đến từ thiếu kết nối, truy vấn chậm hay code ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ liên kết log, trace và các số đo pool để tìm request hoặc transaction đang giữ kết nối lâu như thế nào?"
+        knowledge: "Gắn correlation ID/trace ID xuyên suốt từ request log, DB query comment/session metadata đến log leak detection và metric pool; đối chiếu mốc thời gian tăng đột biến của active connections với các trace kéo dài hoặc truy vấn đang hoạt động trên DB để khoanh vùng đúng luồng nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết lập ngưỡng cảnh báo bão hòa pool như thế nào để phát hiện sớm mà không tạo nhiều cảnh báo nhiễu?"
+        knowledge: "Kết hợp điều kiện theo tỷ lệ sử dụng kéo dài qua một cửa sổ thời gian (ví dụ active/max vượt ngưỡng cao liên tục trong N phút) kèm tín hiệu tác động trực tiếp như pending threads > 0, acquire p99 tăng hoặc xuất hiện timeout, tránh cảnh báo chỉ dựa vào đỉnh tức thời một vài giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật kết nối, thông tin đăng nhập và phân tách Pool"
+    questions:
+      - index: 0
+        question: "Khi ghi log lỗi kết nối, bạn sẽ giữ thông tin chẩn đoán hữu ích mà không làm lộ mật khẩu, chuỗi kết nối hoặc dữ liệu nhạy cảm ra sao?"
+        knowledge: "Ghi nhận thông tin phục vụ chẩn đoán như SQLState, mã lỗi driver, host/port/tên pool, loại ngoại lệ và thời gian chờ, đồng thời lọc hoặc che mờ (masking) mật khẩu, token và tham số truy vấn nhạy cảm trong JDBC URL cũng như thông điệp ngoại lệ trước khi xuất ra log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quản lý thông tin đăng nhập cơ sở dữ liệu trong cấu hình triển khai và kho bí mật như thế nào?"
+        knowledge: "Tách thông tin đăng nhập khỏi mã nguồn và file cấu hình tĩnh trong repository; lưu trữ tập trung trong secret manager hoặc biến môi trường được mã hóa và phân quyền chặt theo môi trường, chỉ cấp quyền đọc tối thiểu cho danh tính chạy dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giới hạn quyền của tài khoản ứng dụng trên cơ sở dữ liệu như thế nào để giảm thiểu hậu quả khi bị lộ thông tin đăng nhập?"
+        knowledge: "Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege): tách tài khoản runtime của ứng dụng với tài khoản chạy schema migration, chỉ cấp quyền CRUD cần thiết trên đúng schema hoặc bảng mục tiêu, bỏ quyền quản trị/DDL và giới hạn nguồn kết nối mạng hoặc mức tài nguyên của role đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi bật TLS cho kết nối cơ sở dữ liệu, bạn sẽ kiểm tra những điều gì về chứng chỉ và xác thực máy chủ?"
+        knowledge: "Kiểm tra chế độ xác thực TLS (chỉ mã hóa đường truyền so với verify-ca và verify-full để xác minh chuỗi tin cậy CA và khớp hostname/SAN chống tấn công MITM), quản lý truststore, hạn sử dụng chứng chỉ và cân nhắc mTLS nếu kiến trúc yêu cầu xác thực client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế quy trình xoay vòng mật khẩu hoặc chứng chỉ để các kết nối cũ được thay thế mà không gián đoạn dịch vụ như thế nào?"
+        knowledge: "Hỗ trợ đồng thời hai thông tin đăng nhập hoặc chứng chỉ trong giai đoạn chuyển tiếp (overlapping validity), cập nhật secret mới cho ứng dụng (nạp lại cấu hình pool hoặc kích hoạt thay thế dần kết nối cũ bằng maxLifetime/soft-evict) rồi mới thu hồi thông tin cũ khi không còn phiên dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi ứng dụng sử dụng proxy cơ sở dữ liệu hoặc pool ở tầng trung gian, bạn sẽ đánh giá tác động của nhiều tầng quản lý kết nối ra sao?"
+        knowledge: "Phân tích sự tương tác giữa pool ứng dụng và proxy/pool trung gian (như chế độ session so với transaction pooling): tránh giữ trạng thái phiên hoặc prepared statement phụ thuộc phiên nếu proxy chia sẻ kết nối ở mức transaction, đồng thời cân chỉnh kích thước và timeout giữa hai tầng để không tạo hàng đợi kép hoặc đóng kết nối lệch pha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định dùng chung hay tách pool cho tác vụ đọc, ghi và xử lý nền dựa trên đặc điểm tải như thế nào?"
+        knowledge: "Áp dụng mẫu cô lập tài nguyên (bulkhead): tách pool khi đặc tính độ trễ, SLA hoặc đích kết nối khác nhau (như đọc từ replica so với ghi vào primary, tác vụ nền/báo cáo chạy lâu tách khỏi luồng API thời gian thực) để tránh một loại tải chiếm hết kết nối của loại khác, đồng thời kiểm soát tổng số kết nối cộng dồn tới DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Trong mô hình nhiều tenant hoặc nhiều cơ sở dữ liệu, bạn sẽ kiểm soát số pool và tổng ngân sách kết nối thế nào?"
+        knowledge: "Tránh tạo một pool lớn cố định cho từng tenant khi số tenant lớn vì dễ bùng nổ tổng kết nối; cân nhắc chia sẻ DB/schema với tenant isolation theo dữ liệu hoặc giới hạn động và thu hồi pool nhàn rỗi cho tenant ít dùng, đặt trần tổng kết nối toàn cụm theo sức chứa DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi request đồng thời tăng mạnh, bạn sẽ áp dụng giới hạn đồng thời hoặc cơ chế giảm tải nào trước điểm mượn kết nối?"
+        knowledge: "Đặt lớp bảo vệ trước pool như giới hạn đồng thời (bulkhead/semaphore), rate limiting, hàng đợi có giới hạn kích thước và từ chối sớm (load shedding) khi hệ thống quá tải, giúp luồng HTTP/worker không bị kẹt hàng loạt chờ kết nối và giữ độ trễ ổn định cho phần tải được phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chẩn đoán nghẽn kết nối, kiểm thử tải và vận hành thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt tình trạng thiếu kết nối trong pool với deadlock transaction hoặc chờ khóa trong cơ sở dữ liệu như thế nào?"
+        knowledge: "Đối chiếu chỉ số pool và trạng thái phiên DB: thiếu kết nối thuần túy thể hiện ở active = max, pending tăng và lỗi acquire timeout dù các truy vấn trong DB chạy nhanh; ngược lại deadlock hoặc chờ khóa thể hiện qua câu lệnh bị treo ở trạng thái lock-wait trong DB, lỗi deadlock từ DB driver và kéo theo pool đầy vì kết nối không trả về kịp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi pool luôn đầy nhưng CPU cơ sở dữ liệu thấp, bạn sẽ kiểm tra các giả thuyết về khóa, giao dịch dài và rò rỉ theo thứ tự nào?"
+        knowledge: "Khoanh vùng theo mức độ phổ biến và bằng chứng trực tiếp: trước tiên kiểm tra rò rỉ kết nối (active tăng không giảm, cảnh báo leak/thread dump giữ kết nối), tiếp theo kiểm tra transaction idle-in-transaction hoặc chờ lock trên DB, rồi kiểm tra chờ I/O mạng hoặc gọi API bên ngoài trong khi đang mở kết nối/transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi pool đầy và CPU cơ sở dữ liệu cao, bạn sẽ phân biệt vấn đề truy vấn kém hiệu quả với cấu hình pool chưa phù hợp ra sao?"
+        knowledge: "Kiểm tra danh sách truy vấn tiêu tốn nhiều CPU/I/O nhất trên DB (slow query, execution plan, thiếu index, quét toàn bảng): nếu từng câu lệnh mất thời gian thực thi cao bất thường thì gốc rễ là tối ưu SQL/dữ liệu; nếu SQL đã tối ưu và mỗi truy vấn rất nhanh nhưng tải đồng thời lớn hoặc quá nhiều kết nối gây tranh chấp thì mới xem xét điều chỉnh kích thước pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu chỉ số pool báo còn kết nối nhàn rỗi nhưng một nhóm request vẫn chờ lâu, bạn sẽ kiểm tra những khác biệt về pool hoặc luồng thực thi nào?"
+        knowledge: "Xác minh xem nhóm request đó có dùng đúng DataSource/pool đang quan sát hay đi qua một pool riêng (ví dụ pool read-only/pool phụ/tầng proxy), kiểm tra xem luồng có bị nghẽn ở tầng trước khi gọi getConnection() (thread pool web, lock đồng bộ trong ứng dụng) hoặc nhãn thu thập metric của pool có đang gắn nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi xuất hiện lỗi chờ kết nối theo từng đợt trong giờ cao điểm, bạn sẽ thu thập dữ liệu gì để tái hiện và xác định nút nghẽn?"
+        knowledge: "Thu thập dữ liệu chuỗi thời gian có độ phân giải ngắn quanh thời điểm bùng phát: metric pool (active, pending, acquire wait p99, timeout), thông lượng request/lưu lượng đột biến, thread dump ứng dụng, trạng thái lock/slow query trên DB và lịch chạy tác vụ định kỳ (cron/batch) trùng giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Sau một lần gián đoạn mạng ngắn, bạn sẽ quan sát và kiểm tra quá trình pool phục hồi như thế nào?"
+        knowledge: "Theo dõi số kết nối bị loại bỏ (evicted/discarded), tốc độ tạo lại kết nối mới, chỉ số pending và lỗi acquire/SQL sau sự cố; kiểm tra xem pool có phát hiện và dọn sạch kết nối half-open nhanh chóng không, và có xảy ra bão kết nối (connection storm) làm quá tải DB khi đồng loạt tạo lại kết nối hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi cơ sở dữ liệu chuyển sang nút dự phòng, bạn sẽ bảo đảm ứng dụng không tiếp tục dùng kết nối đã mất hiệu lực ra sao?"
+        knowledge: "Kết hợp loại bỏ kết nối ngay khi gặp lỗi mất kết nối hoặc lỗi nút chuyển thành read-only, cấu hình socket/network timeout hợp lý để tránh treo vô hạn ở kết nối cũ, tôn trọng DNS TTL thấp hoặc cơ chế nhận biết topology của driver và đẩy nhanh vòng đời thay thế kết nối hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ dùng kiểm thử tăng tải để xác định ngưỡng bão hòa, độ trễ chờ pool và điểm giảm thông lượng như thế nào?"
+        knowledge: "Thực hiện bài kiểm thử tăng tải theo bậc thang (step/ramp-up load test) kết hợp quan sát song song thông lượng (RPS), độ trễ đầu cuối, thời gian chờ pool và tài nguyên DB; xác định điểm uốn khi active chạm ngưỡng tối đa, hàng đợi pending bắt đầu tăng tuyến tính và thông lượng đi ngang hoặc suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Trong bài kiểm thử, bạn sẽ mô phỏng việc không trả kết nối và xác minh khả năng phát hiện, cảnh báo, phục hồi ra sao?"
+        knowledge: "Tạo kịch bản lỗi có kiểm soát (fault injection) giữ hoặc bỏ qua close() ở một nhánh truy cập DB: xác minh cảnh báo rò rỉ ghi đúng stack trace sau ngưỡng cấu hình, metric active/pending phản ánh đúng sự suy giảm kết nối và quy trình cảnh báo/khắc phục đưa hệ thống về trạng thái bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá tác động của việc tăng số bản sao ứng dụng lên tổng kết nối và thời gian chờ cơ sở dữ liệu như thế nào?"
+        knowledge: "Tính hiệu ứng nhân của việc scale ngang (số pod/instance nhân maximumPoolSize): khi mở rộng ứng dụng để giảm tải CPU tầng app, tổng kết nối tối đa tới DB tăng tương ứng, có thể đẩy DB vượt ngưỡng tối ưu, làm tăng tranh chấp khóa/CPU và kéo dài thời gian chờ dù từng pool riêng lẻ vẫn còn nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Nếu thời gian phản hồi tăng sau khi tăng số kết nối tối đa, bạn sẽ kiểm tra bằng chứng nào trước khi thay đổi cấu hình lần nữa?"
+        knowledge: "So sánh trước và sau thay đổi trên các chỉ số: CPU/I/O và wait events của DB, thời gian thực thi SQL trung bình/p99, tỷ lệ lock contention và thời gian chờ pool; nếu pool wait giảm nhưng SQL execution time và tài nguyên DB tăng vọt thì việc tăng pool đã gây quá tải đồng thời lên DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ quyết định ưu tiên tối ưu câu lệnh SQL, rút ngắn transaction hay tăng giới hạn pool dựa trên số liệu nào?"
+        knowledge: "Phân tích phân rã thời gian giữ kết nối và tài nguyên DB: ưu tiên tối ưu SQL khi thời gian chạy từng câu lệnh và CPU/I/O DB cao; ưu tiên rút ngắn transaction khi thấy chờ ngoài DB (API/xử lý bộ nhớ) trong giao dịch hoặc lock wait cao; chỉ tăng giới hạn pool khi kết nối chạy nhanh, DB còn nhiều dư địa tài nguyên và pending wait xuất phát từ thiếu khe đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xử lý các truy vấn đọc dữ liệu theo luồng hoặc tập kết quả rất lớn như thế nào để tránh chiếm kết nối quá lâu?"
+        knowledge: "Hạn chế giữ một Connection mở suốt thời gian stream hoặc xử lý chậm từng dòng dữ liệu bằng cách phân trang (keyset/cursor pagination theo lô nhỏ), cấu hình fetchSize phù hợp, tách kết nối/pool riêng cho xuất dữ liệu lớn hoặc đẩy sang tác vụ bất đồng bộ và bản sao đọc (read replica)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Trong quá trình tắt ứng dụng hoặc triển khai phiên bản mới, bạn sẽ ngừng nhận việc và đóng pool theo trình tự nào để tránh mất giao dịch?"
+        knowledge: "Thực hiện graceful shutdown theo trình tự: ngừng nhận request mới từ load balancer (readiness probe fail) và chặn tác vụ nền mới, đợi các request/transaction đang chạy hoàn tất commit hoặc rollback trong khoảng drain timeout hợp lý, sau đó mới đóng pool để đóng sạch các kết nối vật lý còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xây dựng kịch bản ứng phó khi hết kết nối cơ sở dữ liệu trên toàn cụm ứng dụng như thế nào?"
+        knowledge: "Xây dựng runbook ứng phó theo các bước: phát hiện nhanh qua dashboard và xác định nguyên nhân (bão tải, rò rỉ, truy vấn/lock treo, sự cố DB), áp dụng biện pháp giảm tải tức thời (rate limit, circuit breaker, tạm dừng tác vụ nền không thiết yếu, xử lý truy vấn/session kẹt trên DB), sau đó khắc phục gốc rễ và theo dõi hồi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Nếu phải thiết lập dashboard vận hành pool cho một dịch vụ mới, bạn sẽ chọn những biểu đồ và câu hỏi chẩn đoán nào để hỗ trợ trực ca?"
+        knowledge: "Thiết kế dashboard xoay quanh các nhóm chỉ số cốt lõi: trạng thái sức chứa pool (active, idle, max, pending), độ trễ và lỗi mượn kết nối (acquire wait p50/p95/p99, timeout count), vòng đời kết nối (tốc độ tạo/đóng/loại bỏ, leak alerts) đặt cạnh tốc độ truy vấn và tài nguyên DB để trả lời nhanh câu hỏi nghẽn do tải, do DB chậm hay do rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ đặt các tiêu chí chấp nhận nào cho cấu hình pool trước khi triển khai chính thức dưới tải thực tế?"
+        knowledge: "Định nghĩa tiêu chí định lượng (SLO/gate) khi chạy tải kỳ vọng và đột biến tải: không có lỗi acquire timeout hoặc rò rỉ kết nối, thời gian chờ pool p95/p99 nằm trong ngưỡng ngân sách độ trễ, tổng kết nối tối đa cụm không vượt ngưỡng an toàn của DB kể cả khi auto-scale, và kết nối tự phục hồi sạch sau mô phỏng lỗi mạng hoặc khởi động lại DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []

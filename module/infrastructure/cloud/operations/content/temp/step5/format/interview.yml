@@ -1,0 +1,88 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Quản lý thay đổi và Đo lường độ tin cậy (SLI/SLO)"
+    questions:
+      - index: 0
+        question: "Khi triển khai thay đổi cấu hình hạ tầng cho dịch vụ đang phục vụ người dùng, bạn sẽ đánh giá rủi ro, kiểm soát phê duyệt, triển khai từng bước và chuẩn bị phương án quay lui như thế nào?"
+        knowledge: "Quy trình quản lý thay đổi (Change Management) gồm đánh giá bán kính ảnh hưởng (blast radius) và mức độ rủi ro; cơ chế rà soát đồng cấp (peer review) kết hợp kiểm thử tự động trong môi trường tương đồng sản xuất; chiến lược phát hành từng bước (canary, blue-green, rolling) gắn ngưỡng kiểm chứng sức khỏe hệ thống và kế hoạch quay lui (rollback) nhanh, an toàn với trạng thái dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn SLI phản ánh trải nghiệm người dùng và đặt SLO cho một API quan trọng ra sao, đồng thời dùng error budget để đưa ra quyết định về tốc độ phát hành?"
+        knowledge: "Phân biệt SLI (chỉ số đo lường thực tế như tỷ lệ yêu cầu thành công, độ trễ phân vị p95/p99), SLO (mục tiêu tin cậy nội bộ theo cửa sổ thời gian) và SLA (cam kết hợp đồng); nguyên tắc chọn SLI gắn với hành trình người dùng thay vì chỉ số hạ tầng thuần túy; cơ chế tính ngân sách lỗi (error budget = 1 - SLO) và chính sách điều tiết giữa phát hành tính năng mới với đầu tư gia cố độ ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Giám sát hệ thống và Thiết kế cảnh báo"
+    questions:
+      - index: 0
+        question: "Khi thời gian phản hồi của ứng dụng tăng nhưng CPU và bộ nhớ vẫn bình thường, bạn sẽ kết hợp metrics, logs và distributed traces như thế nào để xác định tầng dịch vụ gây chậm?"
+        knowledge: "Ba trụ cột quan sát hệ thống (Observability): metrics cho thấy xu hướng độ trễ theo phân vị và các điểm nghẽn tài nguyên ngoài CPU/RAM (I/O, connection pool, lock, thread queue); distributed traces theo dõi đường đi từng span qua các dịch vụ để định vị điểm tăng độ trễ (network, DB, dịch vụ phụ thuộc); logs có cấu trúc gắn trace/request ID giúp truy xuất chi tiết lỗi hoặc truy vấn chậm cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế cảnh báo vận hành dựa trên dấu hiệu ảnh hưởng tới người dùng như thế nào để nhận biết sự cố sớm mà vẫn hạn chế cảnh báo nhiễu và đánh thức trực ca không cần thiết?"
+        knowledge: "Nguyên tắc cảnh báo theo triệu chứng ảnh hưởng người dùng (symptom-based alerting) thay vì chỉ theo ngưỡng tài nguyên cục bộ (cause-based); kỹ thuật cảnh báo theo tốc độ tiêu hao ngân sách lỗi (multi-window, multi-burn-rate SLO alerts) kết hợp thời gian duy trì, phân loại mức độ ưu tiên (page khẩn cấp vs. ticket theo dõi) và kiểm soát chống nhiễu (grouping, inhibition, deduplication)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ứng phó sự cố, Phân tích nguyên nhân và Runbook"
+    questions:
+      - index: 0
+        question: "Trong một sự cố khiến dịch vụ gián đoạn trên nhiều vùng đám mây, bạn sẽ xác định mức độ nghiêm trọng, phân vai xử lý, ưu tiên hành động và cập nhật thông tin cho các bên liên quan ra sao?"
+        knowledge: "Khung phân loại mức độ sự cố (Severity/SEV) dựa trên phạm vi và tác động tới người dùng/nghiệp vụ; mô hình điều phối sự cố (Incident Command System) phân tách vai trò Incident Commander, Operations/Tech Lead và Communications Lead; nguyên tắc ưu tiên khôi phục dịch vụ (mitigation) trước khi đào sâu nguyên nhân gốc và nhịp điệu cập nhật minh bạch qua status page/kênh nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Sau khi khôi phục dịch vụ từ một sự cố lặp lại, bạn sẽ tổ chức phân tích nguyên nhân và theo dõi hành động khắc phục như thế nào để giảm khả năng tái diễn mà không đổ lỗi cá nhân?"
+        knowledge: "Văn hóa phân tích sau sự cố không đổ lỗi (blameless postmortem) tập trung vào lỗ hổng hệ thống, quy trình và công cụ; kỹ thuật xây dựng dòng thời gian sự cố, xác định các yếu tố góp phần (contributing factors) thay vì một nguyên nhân đơn lẻ; cách thiết kế hành động khắc phục có người chịu trách nhiệm, hạn hoàn thành rõ ràng (SMART) và cơ chế rà soát định kỳ để bảo đảm thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng và kiểm thử runbook cho tình huống ứng dụng mất kết nối cơ sở dữ liệu như thế nào để người trực ca biết cách xác minh triệu chứng, giảm tác động và chuyển cấp khi cần?"
+        knowledge: "Cấu trúc chuẩn của một runbook vận hành hiệu quả: điều kiện kích hoạt, danh sách kiểm tra xác minh nhanh triệu chứng (từ ứng dụng, mạng, DNS đến trạng thái DB), các bước giảm thiểu tác động an toàn kèm lệnh/quyền hạn cụ thể, tiêu chí leo thang (escalation path) và điều kiện kết thúc; phương pháp giữ runbook luôn cập nhật qua diễn tập định kỳ (game day) và kiểm thử thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật vận hành, Sao lưu và Diễn tập phục hồi"
+    questions:
+      - index: 0
+        question: "Khi vận hành cả máy ảo và dịch vụ cloud được quản lý, bạn sẽ phân định trách nhiệm bảo mật, kiểm soát quyền truy cập, xử lý bí mật và ưu tiên vá lỗ hổng như thế nào?"
+        knowledge: "Mô hình trách nhiệm chung (Shared Responsibility Model) giữa IaaS (máy ảo tự quản lý OS/runtime) và dịch vụ quản lý (managed services); nguyên tắc quyền tối thiểu (least privilege) và truy cập tức thời (JIT) qua IAM; quản lý bí mật tập trung (secrets manager, mã hóa KMS, xoay vòng tự động); phương pháp đánh giá mức độ nghiêm trọng lỗ hổng (CVSS kết hợp mức độ phơi nhiễm thực tế) để ưu tiên vá lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định RPO, RTO, lịch sao lưu, thời hạn lưu giữ và cách kiểm thử khôi phục dữ liệu cho hệ thống giao dịch ra sao để phát hiện sớm bản sao lưu không sử dụng được?"
+        knowledge: "Định nghĩa và liên hệ giữa RPO (lượng dữ liệu tối đa chấp nhận mất) và RTO (thời gian tối đa khôi phục dịch vụ); thiết kế chiến lược sao lưu kết hợp snapshot định kỳ với point-in-time recovery (PITR), chính sách lưu giữ và bản sao bất biến/khác vùng (immutable/cross-region backup); quy trình kiểm thử khôi phục tự động vào môi trường cô lập và đối chiếu tính toàn vẹn dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu một vùng đám mây ngừng hoạt động hoàn toàn, bạn sẽ thiết kế và diễn tập chuyển đổi dự phòng như thế nào để kiểm chứng khả năng khôi phục dịch vụ, tính nhất quán dữ liệu và đường truy cập của người dùng?"
+        knowledge: "Các mô hình phục hồi đa vùng (pilot light, warm standby, active-active) và đánh đổi chi phí với RTO/RPO; cơ chế chuyển hướng lưu lượng người dùng (DNS failover, global load balancer), đồng bộ và xử lý trễ sao chép dữ liệu (replication lag/split-brain) khi promote bản sao lưu/replica; phương pháp diễn tập cô lập vùng (region evacuation/game day) có tiêu chí thành công và phương án hoàn nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Vận hành đa nền tảng Cloud và Tối ưu chi phí"
+    questions:
+      - index: 0
+        question: "Khi vận hành cùng một dịch vụ trên nhiều nền tảng cloud, bạn sẽ dùng hạ tầng dưới dạng mã, kiểm tra sai lệch cấu hình và tiêu chuẩn giám sát chung như thế nào để giữ khả năng kiểm soát?"
+        knowledge: "Nguyên tắc quản trị hạ tầng dưới dạng mã (IaC) theo cấu trúc module hóa và lưu trữ state an toàn; cơ chế phát hiện và xử lý sai lệch cấu hình (configuration drift detection) thông qua kiểm tra định kỳ và chính sách CI/CD (Policy as Code); chuẩn hóa chuẩn đo lường/log (như OpenTelemetry) và bộ chỉ số SLI thống nhất để giám sát tập trung xuyên suốt các nền tảng cloud."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi đề xuất giảm chi phí vận hành bằng rightsizing hoặc tắt tài nguyên ngoài giờ, bạn sẽ đo lường mức tiết kiệm và đánh giá tác động tới SLO, khả năng phục hồi và nhu cầu tải đột biến như thế nào?"
+        knowledge: "Nguyên tắc FinOps gắn chi phí đơn vị (unit economics) với hiệu năng và độ tin cậy; phân tích đường cơ sở sử dụng tài nguyên dài hạn và tải đỉnh trước khi rightsizing hoặc lên lịch tắt/bật ngoài giờ; đánh giá rủi ro mất dự phòng N+1, thời gian khởi động lại (warm-up/cold start) khi gặp tải đột biến, đồng thời thiết lập thử nghiệm từng bước gắn ngưỡng bảo vệ SLO và theo dõi biến động hóa đơn thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []

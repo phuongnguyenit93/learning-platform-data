@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Tư duy sản phẩm nền tảng, service catalog, golden path và self-service API"
+    questions:
+      - index: 0
+        question: "Đội kỹ thuật muốn biến một trang tổng hợp liên kết thành Internal Developer Platform thực thụ; thay đổi nào phản ánh đúng tư duy nền tảng như một sản phẩm nội bộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên thống nhất portal và hướng dẫn đăng ký tài nguyên qua kênh hỗ trợ."
+            explanation: "Sai vì vẫn phụ thuộc vào quy trình xử lý thủ công qua ticket/kênh hỗ trợ nên không giải quyết được nút thắt chờ đợi và không cung cấp năng lực tự phục vụ thực sự."
+          - id: "B"
+            answer: "Tập trung chuẩn hóa công cụ lập trình, còn mỗi đội tự xây quy trình cấp phát."
+            explanation: "Sai vì đẩy gánh nặng tự động hóa cấp phát về từng đội sản phẩm khiến tải nhận thức tăng cao, trùng lặp công sức và làm phân mảnh tiêu chuẩn vận hành."
+          - id: "C"
+            answer: "Cung cấp năng lực tự phục vụ có hợp đồng ổn định và cải tiến từ phản hồi."
+            explanation: "Đúng vì coi nền tảng là sản phẩm nội bộ nghĩa là phục vụ lập trình viên bằng khả năng tự phục vụ qua API/lộ trình chuẩn có SLA/hợp đồng rõ ràng và liên tục cải tiến theo phản hồi người dùng."
+          - id: "D"
+            answer: "Tái sử dụng một pipeline CI/CD chung làm giao diện trung tâm cho toàn tổ chức."
+            explanation: "Sai vì một pipeline dùng chung chỉ giải quyết khía cạnh build/deploy chứ không bao quát service catalog, cấp phát tài nguyên, chính sách bảo vệ hay trải nghiệm tự phục vụ toàn diện."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Sau khi hai nhóm đổi trách nhiệm vận hành, service catalog vẫn hiển thị chủ sở hữu cũ; cách tổ chức dữ liệu nào giúp khắc phục tận gốc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duy trì định danh dịch vụ ổn định, nguồn owner có thẩm quyền và lịch đồng bộ."
+            explanation: "Đúng vì gắn dịch vụ với ID bất biến, tham chiếu nguồn dữ liệu chủ sở hữu chuẩn (system of record của tổ chức/nhóm) và đồng bộ tự động định kỳ giúp catalog luôn phản ánh đúng thực tế khi chuyển giao."
+          - id: "B"
+            answer: "Ưu tiên xác định owner từ người commit mới nhất, rồi đồng bộ theo lần build."
+            explanation: "Sai vì người sửa mã gần nhất có thể thuộc đội khác hỗ trợ tạm thời hoặc bot tự động, không đại diện cho đội chịu trách nhiệm vận hành và trực sự cố dịch vụ."
+          - id: "C"
+            answer: "Đưa tên nhóm sở hữu vào dashboard và cập nhật khi có yêu cầu hỗ trợ."
+            explanation: "Sai vì cập nhật bị động khi phát sinh sự cố khiến thông tin luôn trễ và dễ định tuyến sai cảnh báo vận hành ngay thời điểm khẩn cấp."
+          - id: "D"
+            answer: "Lấy owner từ pipeline triển khai cuối cùng, dùng thay thế metadata của repo."
+            explanation: "Sai vì người kích hoạt pipeline hoặc tài khoản dịch vụ chạy deploy không đồng nghĩa với nhóm sở hữu dịch vụ; bỏ qua metadata khai báo làm mất tính nhất quán trong catalog."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một nhóm cần tạo dịch vụ mới theo golden path với ít thao tác thủ công; kết quả nào thể hiện template tự phục vụ đầy đủ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp repository và để từng đội bổ sung kiểm thử, vận hành sau khi phát hành."
+            explanation: "Sai vì chỉ tạo repo trống vẫn buộc lập trình viên tự cấu hình pipeline, giám sát và chuẩn vận hành sau đó, dễ dẫn đến thiếu nhất quán và mất nhiều công sức thủ công."
+          - id: "B"
+            answer: "Cấp cluster và dashboard, còn cấu hình bảo mật do ứng dụng thiết lập riêng."
+            explanation: "Sai vì bỏ qua cấu hình bảo mật mặc định khiến mỗi đội tự thiết kế kiểm soát an toàn riêng, dễ để lọt lỗ hổng và phá vỡ mục tiêu an toàn sẵn sàng của golden path."
+          - id: "C"
+            answer: "Sinh skeleton mã nguồn, còn service catalog được cập nhật bằng biểu mẫu."
+            explanation: "Sai vì vẫn tách rời bước đăng ký catalog thành thao tác nhập liệu thủ công, dễ bị quên hoặc sai lệch thông tin giữa dịch vụ thực tế và danh mục."
+          - id: "D"
+            answer: "Tạo repo, pipeline, catalog và quan sát theo template có chính sách kiểm chứng."
+            explanation: "Đúng vì golden path hoàn chỉnh tự động khởi tạo trọn gói mã nguồn, CI/CD, đăng ký service catalog, telemetry quan sát và áp sẵn policy kiểm chứng ngay từ đầu."
+        correctAnswerId: "D"
+      - index: 3
+        question: "API cấp phát cơ sở dữ liệu của IDP có thể nhận lại cùng một yêu cầu khi client timeout; thiết kế nào tránh tạo tài nguyên trùng lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng idempotency key, lưu trạng thái cấp phát và cung cấp API truy vấn tiến độ."
+            explanation: "Đúng vì khóa idempotency kết hợp lưu trạng thái thao tác giúp server nhận diện yêu cầu gửi lại, trả về kết quả của tác vụ đang chạy hoặc đã xong thay vì tạo database thứ hai."
+          - id: "B"
+            answer: "Giữ kết nối HTTP mở đến khi tài nguyên sẵn sàng, tự lặp request khi timeout."
+            explanation: "Sai vì cấp phát database thường kéo dài nhiều phút; giữ kết nối đồng bộ dễ gặp timeout ở proxy/client và việc retry không có idempotency key sẽ tạo trùng tài nguyên."
+          - id: "C"
+            answer: "Mỗi lần nhận retry tạo một tài nguyên mới, dọn trùng theo công việc định kỳ."
+            explanation: "Sai vì tạo tài nguyên trùng trước rồi mới dọn gây lãng phí chi phí cloud, cạn quota nhanh và có nguy cơ xóa nhầm database đang được ứng dụng kết nối."
+          - id: "D"
+            answer: "Trả mã thành công lúc tiếp nhận yêu cầu, ghi log khi quá trình cấp phát kết thúc."
+            explanation: "Sai vì trả thành công ngay mà không lưu trạng thái hay idempotency key không ngăn được client gửi lại tạo trùng và cũng không cho phép client theo dõi kết quả thực tế."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Quản lý cấu hình, cô lập môi trường, chính sách bảo vệ và danh tính"
+    questions:
+      - index: 0
+        question: "Khi một kỹ sư sửa cấu hình cloud trực tiếp khiến tài nguyên lệch khỏi cấu hình nền tảng đã phê duyệt, IDP nên xử lý drift ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép sửa console trước, đồng bộ IaC định kỳ sau khi kiểm tra chi phí."
+            explanation: "Sai vì cho phép sửa trực tiếp rồi mới đồng bộ muộn làm mất lớp kiểm tra bảo mật/chính sách tại thời điểm thay đổi và khiến hạ tầng thực tế lệch khỏi mã nguồn tin cậy."
+          - id: "B"
+            answer: "Giữ snapshot cấu hình sau triển khai làm nguồn điều chỉnh cho lần tiếp theo."
+            explanation: "Sai vì dùng snapshot thực tế sau khi đã bị sửa tay làm chuẩn sẽ hợp thức hóa các thay đổi ngoài quy trình, bỏ qua review và kiểm thử cấu hình."
+          - id: "C"
+            answer: "Lưu cấu hình mong muốn trong IaC, kiểm tra drift và đối soát qua quy trình duyệt."
+            explanation: "Đúng vì IaC là nguồn sự thật duy nhất (source of truth); phát hiện drift định kỳ giúp cảnh báo sai lệch sớm và đối soát qua quy trình duyệt để quyết định hoàn nguyên hay cập nhật mã."
+          - id: "D"
+            answer: "Để mỗi đội tự chọn công cụ cập nhật và chỉ tập hợp trạng thái cuối cùng."
+            explanation: "Sai vì nhiều công cụ cập nhật độc lập không qua lớp điều phối chung sẽ gây xung đột trạng thái, đè cấu hình của nhau và không thể kiểm soát tuân thủ tập trung."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một golden path cần tạo môi trường development và production từ cùng mẫu nhưng bảo đảm lỗi cấu hình không lan giữa hai môi trường; thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia tên resource theo môi trường nhưng giữ chung credential và backend state."
+            explanation: "Sai vì dùng chung backend state và thông tin xác thực không tạo được ranh giới cô lập; một lỗi chạy lệnh ở development vẫn có thể đọc, sửa hoặc xóa nhầm tài nguyên production."
+          - id: "B"
+            answer: "Cố định cùng hạn mức, tài khoản và pipeline để giảm khác biệt môi trường."
+            explanation: "Sai vì dùng chung tài khoản và pipeline xóa nhòa ranh giới phân quyền giữa môi trường thử nghiệm và vận hành thật, làm tăng bán kính ảnh hưởng khi có sai sót."
+          - id: "C"
+            answer: "Tạo từng môi trường từ template độc lập nhưng chia sẻ toàn bộ secret."
+            explanation: "Sai vì chia sẻ secret giữa development và production khiến nguy cơ lộ khóa ở môi trường thử nghiệm (vốn kiểm soát lỏng hơn) đe dọa trực tiếp dữ liệu production."
+          - id: "D"
+            answer: "Dùng template chung nhưng tách quyền, secret, state và quota theo môi trường."
+            explanation: "Đúng vì tái sử dụng cùng cấu trúc template giúp giữ tính nhất quán, trong khi tách biệt hoàn toàn quyền IAM, kho secret, state IaC và quota tạo ranh giới cô lập an toàn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một đội yêu cầu mở cơ sở dữ liệu production ra Internet qua self-service API, trái với chính sách an toàn mặc định; cơ chế kiểm soát nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra policy as code ở API lẫn bước cấp phát, từ chối hoặc xin ngoại lệ."
+            explanation: "Đúng vì kiểm tra policy-as-code ở cả cổng tiếp nhận API lẫn tầng thực thi IaC bảo đảm phòng vệ nhiều lớp, chặn cấu hình nguy hiểm ngay lập tức trừ khi có ngoại lệ được phê duyệt."
+          - id: "B"
+            answer: "Cấp phát trước rồi đưa cấu hình cần xem xét vào báo cáo tuân thủ định kỳ."
+            explanation: "Sai vì kiểm tra hậu kiểm cho phép database production mở công khai ra Internet tồn tại trong thực tế trước khi được phát hiện, tạo cửa sổ rủi ro bảo mật nghiêm trọng."
+          - id: "C"
+            answer: "Chỉ chạy rule kiểm tra trong template, cho phép gọi API trực tiếp ngoài rule."
+            explanation: "Sai vì nếu cho phép gọi self-service API trực tiếp bỏ qua rule kiểm tra của template thì bất kỳ client nào cũng có thể lách chính sách an toàn mặc định."
+          - id: "D"
+            answer: "Ghi log các cấu hình rủi ro và giao trách nhiệm khắc phục cho nhóm ứng dụng."
+            explanation: "Sai vì chỉ ghi log mang tính thụ động không ngăn được tài nguyên không an toàn được tạo ra và không bảo đảm đội ứng dụng sẽ xử lý kịp thời."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nhiều workflow tự phục vụ cần gọi API cloud để cấp tài nguyên cho các nhóm khác nhau; nền tảng nên quản lý danh tính thực thi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp token ngắn hạn theo workload, hạn chế phạm vi quyền và ghi audit trail."
+            explanation: "Đúng vì cấp phát danh tính ngắn hạn gắn theo từng workload/nhóm với đặc quyền tối thiểu và ghi nhận đầy đủ nhật ký kiểm toán giúp giảm thiểu rủi ro lộ token và truy vết rõ ai thực hiện hành động gì."
+          - id: "B"
+            answer: "Dùng một token quản trị chung trên runner, quay vòng theo lịch của nhóm."
+            explanation: "Sai vì dùng chung token quản trị rộng trên runner phá vỡ nguyên tắc cô lập giữa các nhóm; nếu một workflow bị lợi dụng, kẻ tấn công có thể thao tác trên tài nguyên của mọi nhóm khác."
+          - id: "C"
+            answer: "Đặt credential cloud trong template rồi mã hóa repo bằng quyền truy cập nhóm."
+            explanation: "Sai vì nhúng credential tĩnh vào template hoặc repository vẫn dễ rò rỉ qua lịch sử Git, bản sao cục bộ hoặc log thực thi, đồng thời rất khó xoay vòng tập trung."
+          - id: "D"
+            answer: "Gắn quyền quản trị tài nguyên cho mọi người dùng đã đăng nhập portal."
+            explanation: "Sai vì trao quyền quản trị rộng cho toàn bộ người dùng đăng nhập vi phạm nguyên tắc đặc quyền tối thiểu và làm mất tác dụng kiểm soát phân quyền của lớp self-service."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Tiến hóa template, đo trải nghiệm lập trình viên, khôi phục và kiểm soát tải"
+    questions:
+      - index: 0
+        question: "Golden path của một nhóm được nâng cấp với thay đổi không tương thích cho dịch vụ đã tạo trước đó; chiến lược tiến hóa template nào an toàn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nâng template cho toàn bộ repo ngay khi có bản mới, xử lý lỗi theo ticket."
+            explanation: "Sai vì ép buộc nâng cấp hàng loạt khi có breaking change sẽ làm gián đoạn pipeline hoặc vận hành của các dịch vụ đang chạy và tạo áp lực xử lý sự cố dồn dập."
+          - id: "B"
+            answer: "Phát hành bản template có version, kiểm thử tương thích và kế hoạch chuyển đổi."
+            explanation: "Đúng vì đánh phiên bản rõ ràng (semantic versioning), chạy kiểm thử tương thích và cung cấp lộ trình chuyển đổi (migration guide/công cụ hỗ trợ) cho phép các đội nâng cấp an toàn theo nhịp độ kiểm soát."
+          - id: "C"
+            answer: "Chỉ giữ một template đang phát triển, dự án cũ có thể tự sửa khi lỗi."
+            explanation: "Sai vì thiếu phiên bản ổn định buộc các dịch vụ cũ phải chạy theo bản đang thay đổi liên tục, làm mất tính dự đoán và phá vỡ cam kết hợp đồng của nền tảng."
+          - id: "D"
+            answer: "Đóng băng template của dịch vụ đã tạo và tránh thay đổi bản template gốc."
+            explanation: "Sai vì đóng băng hoàn toàn sẽ khiến các dịch vụ cũ không thể nhận bản vá bảo mật hoặc cải tiến quan trọng, còn nền tảng không thể tiến hóa đáp ứng yêu cầu mới."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Ban lãnh đạo hỏi IDP có thực sự cải thiện trải nghiệm phát triển thay vì chỉ tăng lượt dùng portal; bộ chỉ số nào trả lời sát nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm lượt truy cập portal và số biểu mẫu khởi tạo được hoàn thành."
+            explanation: "Sai vì lượt truy cập hay số biểu mẫu chỉ phản ánh mức độ mở giao diện (vanity metrics), không chứng minh được lập trình viên có bàn giao phần mềm nhanh hơn hay ít trở ngại hơn không."
+          - id: "B"
+            answer: "Theo dõi CPU của portal và số lần gọi API để thay thế đánh giá trải nghiệm."
+            explanation: "Sai vì CPU và lượng gọi API chỉ phản ánh tải kỹ thuật của hạ tầng portal, không đo lường được giá trị công việc hay mức độ hài lòng của lập trình viên."
+          - id: "C"
+            answer: "Kết hợp thời gian tạo dịch vụ, lead time, tỷ lệ tự phục vụ và phản hồi dev."
+            explanation: "Đúng vì kết hợp dữ liệu thực đo hiệu quả luồng công việc (thời gian tạo mới dịch vụ, lead time thay đổi, tỷ lệ hoàn tất không cần ticket hỗ trợ) với khảo sát phản hồi phản ánh trực tiếp trải nghiệm nhà phát triển."
+          - id: "D"
+            answer: "Đo số template đang có và tổng tài nguyên đã được hệ thống cấp phát."
+            explanation: "Sai vì có nhiều template hay nhiều tài nguyên được tạo không đồng nghĩa chúng dễ dùng; đôi khi tạo nhiều tài nguyên lại do quy trình thử sai hoặc trùng lặp."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một workflow Scaffolder đã tạo repository và service account nhưng thất bại khi cấp database; thiết kế khôi phục nào đáng tin cậy nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử lại cả luồng cấp phát và tự tạo tài nguyên mới nếu bước trước timeout."
+            explanation: "Sai vì chạy lại từ đầu mà tạo mới tài nguyên mỗi lần gặp timeout sẽ sinh ra nhiều repository hoặc service account rác và làm sai lệch liên kết với database."
+          - id: "B"
+            answer: "Đánh dấu thành công sau khi tạo repo, phần còn lại giao đội ứng dụng xử lý."
+            explanation: "Sai vì báo thành công khi database chưa sẵn sàng gây hiểu nhầm nghiêm trọng và đẩy phần sửa lỗi nửa chừng về cho người dùng tự xử lý thủ công."
+          - id: "C"
+            answer: "Lưu tiến độ từng bước, retry idempotent và bù trừ tài nguyên đã cấp sai."
+            explanation: "Đúng vì lưu checkpoint trạng thái từng bước cho phép thử lại idempotent đúng bước lỗi mà không tạo trùng bước trước, hoặc thực hiện rollback/bù trừ sạch sẽ nếu không thể tiếp tục."
+          - id: "D"
+            answer: "Dừng workflow khi lỗi, để người dùng xóa các tài nguyên rồi chạy lại."
+            explanation: "Sai vì bắt lập trình viên tự dọn dẹp tài nguyên tạo dở dang đòi hỏi quyền và hiểu biết chi tiết hạ tầng bên dưới, đi ngược mục tiêu tự phục vụ an toàn của IDP."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một tổ chức dùng chung IDP cho hàng trăm nhóm, có nhóm gửi số lượng lớn yêu cầu cấp phát và làm chậm nhóm khác; kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng quota mặc định cho mọi nhóm sau mỗi lần hệ thống từ chối yêu cầu."
+            explanation: "Sai vì nới rộng quota đồng loạt không giải quyết tình trạng một nhóm gây nghẽn (noisy neighbor) mà còn làm cạn tài nguyên chung nhanh hơn."
+          - id: "B"
+            answer: "Kiểm quota trên portal frontend và tin rằng mọi yêu cầu đều đi qua giao diện."
+            explanation: "Sai vì người dùng hoặc script tự động có thể gọi trực tiếp self-service API; kiểm soát chỉ ở frontend rất dễ bị vượt qua và không bảo vệ được worker phía sau."
+          - id: "C"
+            answer: "Để provider cloud kiểm soát quota chung mà không phân biệt nhóm sử dụng."
+            explanation: "Sai vì quota ở tầng tài khoản cloud áp dụng chung; nếu một nhóm dùng hết hạn mức của provider thì toàn bộ các nhóm khác cũng bị từ chối cấp phát theo."
+          - id: "D"
+            answer: "Kiểm quota và rate limit theo nhóm tại API và worker, có chỉ số sử dụng."
+            explanation: "Đúng vì áp dụng giới hạn tốc độ (rate limit) và hạn mức theo từng tenant/nhóm ở cả cổng API lẫn hàng đợi worker kèm số liệu giám sát giúp cô lập nhiễu tải và phân bổ công bằng."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Bảo mật chuỗi cung ứng, khả năng quan sát, ngoại lệ và vận hành nền tảng"
+    questions:
+      - index: 0
+        question: "Nền tảng cho phép nhiều nhóm sử dụng template và action có quyền tạo repository hoặc tài nguyên cloud; biện pháp nào giảm rủi ro chuỗi cung ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy template và plugin từ nhánh mặc định để nhận bản sửa mới tức thì."
+            explanation: "Sai vì tham chiếu động theo nhánh mặc định (như main) khiến mọi thay đổi hoặc mã độc bị chèn vào upstream tự động chạy trên hệ thống ngay lập tức mà chưa qua kiểm chứng."
+          - id: "B"
+            answer: "Pin phiên bản template và dependency, kiểm chứng nguồn và quyền chạy action."
+            explanation: "Đúng vì khóa cứng phiên bản/digest của template và thành phần phụ thuộc, xác thực chữ ký/nguồn gốc tin cậy và giới hạn quyền cho từng action giúp chặn mã giả mạo và thay đổi ngoài ý muốn."
+          - id: "C"
+            answer: "Dùng service token đặc quyền rộng cho mọi template nhằm hạn chế lỗi cấp phép."
+            explanation: "Sai vì dùng token quyền rộng cho mọi template tạo bán kính nổ cực lớn; chỉ cần một action hoặc dependency bị xâm nhập là có thể chiếm toàn bộ tài nguyên cloud."
+          - id: "D"
+            answer: "Tăng tần suất scan tài nguyên đã chạy thay cho kiểm tra nguồn template."
+            explanation: "Sai vì quét tài nguyên sau khi đã cấp phát chỉ là biện pháp phát hiện muộn, không ngăn được action độc hại thực thi lệnh hoặc đánh cắp bí mật trong lúc chạy template."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Người dùng báo thao tác tạo dịch vụ của IDP thường thất bại sau vài phút nhưng portal vẫn hoạt động; tín hiệu quan sát nào hữu ích nhất để tìm nguyên nhân?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi số lượt đăng nhập portal và tổng số artifact lưu ở registry."
+            explanation: "Sai vì portal vẫn hoạt động nên số lượt đăng nhập hay lượng artifact không cho biết workflow tạo dịch vụ bị nghẽn hoặc lỗi ở bước bất đồng bộ nào."
+          - id: "B"
+            answer: "Đo thành công và độ trễ từng bước cấp phát, kèm correlation ID và lỗi."
+            explanation: "Đúng vì gắn correlation ID xuyên suốt từ portal tới worker và đo tỷ lệ lỗi, thời gian xử lý từng bước giúp khoanh vùng chính xác bước gây chậm hoặc thất bại sau vài phút."
+          - id: "C"
+            answer: "Theo dõi chi phí node nền tảng mà không cần ghi trạng thái workflow."
+            explanation: "Sai vì chi phí hạ tầng không phản ánh logic thực thi hay mã lỗi trả về từ các API phụ thuộc trong từng bước của quy trình cấp phát."
+          - id: "D"
+            answer: "Chỉ dùng log của provider cloud để suy ra mọi lỗi của quy trình tự phục vụ."
+            explanation: "Sai vì quy trình tạo dịch vụ gồm nhiều bước nội bộ (như tạo repo, cập nhật catalog, cấu hình pipeline) không đi qua API provider cloud và không có ngữ cảnh ghép nối yêu cầu người dùng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một nhóm có nhu cầu hạ tầng hợp lệ nhưng nằm ngoài golden path chuẩn; cách xử lý nào cân bằng tự phục vụ với quản trị rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi ứng dụng dùng template nguyên trạng và chỉ xem xét yêu cầu khác biệt sau phát hành."
+            explanation: "Sai vì cứng nhắc ép buộc mọi trường hợp đặc thù dùng mẫu cũ sẽ cản trở nhu cầu nghiệp vụ chính đáng hoặc đẩy lập trình viên đi đường vòng ngoài nền tảng."
+          - id: "B"
+            answer: "Cho phép đội ứng dụng tạm tắt policy, ghi chú nguyên nhân vào backlog."
+            explanation: "Sai vì để người dùng tự tắt policy không có kiểm duyệt và thời hạn hết hiệu lực sẽ vô hiệu hóa hàng rào an toàn, tích tụ ngoại lệ vĩnh viễn không kiểm soát."
+          - id: "C"
+            answer: "Trao quyền admin tạm thời để đội ứng dụng tự vượt qua bước kiểm tra."
+            explanation: "Sai vì trao quyền admin vượt rào kiểm tra tạo rủi ro thao tác sai diện rộng, mất kiểm soát tuân thủ và không có dấu vết phê duyệt cho riêng ngoại lệ đó."
+          - id: "D"
+            answer: "Tạo luồng ngoại lệ có phê duyệt, thời hạn và trách nhiệm, rồi cải tiến golden path."
+            explanation: "Đúng vì cơ chế ngoại lệ có kiểm duyệt, gắn thời hạn thu hồi và chủ sở hữu giúp đáp ứng nhu cầu hợp lệ mà vẫn giữ quản trị rủi ro, đồng thời phản hồi dữ liệu để mở rộng golden path nếu nhu cầu lặp lại."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi self-service API cấp phát tài nguyên gặp lỗi quota từ nhà cung cấp, trách nhiệm vận hành IDP nên được thiết kế như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển ticket lỗi cấp phát cho đội ứng dụng ngay khi provider trả lỗi."
+            explanation: "Sai vì đội ứng dụng không quản lý hạn mức tài khoản cloud hay hợp đồng với nhà cung cấp; đẩy lỗi nền tảng về cho người dùng làm giảm niềm tin vào sản phẩm nội bộ."
+          - id: "B"
+            answer: "Công bố SLO, chủ sở hữu, trạng thái lỗi và quy trình escalation của nền tảng."
+            explanation: "Đúng vì coi IDP như sản phẩm nội bộ đòi hỏi cam kết SLO minh bạch, thông báo rõ trạng thái sự cố và có đội ngũ nền tảng chịu trách nhiệm xử lý hoặc nâng cấp hạn mức với provider."
+          - id: "C"
+            answer: "Ẩn chi tiết lỗi từ API và hướng dẫn người dùng thao tác lại sau một lúc."
+            explanation: "Sai vì lỗi vượt quota sẽ không tự hết khi người dùng thử lại ngay; che giấu thông tin khiến người dùng thử lại vô ích và gây nghẽn thêm cho hệ thống."
+          - id: "D"
+            answer: "Giữ một kênh chat tự hỗ trợ, chỉ xử lý ticket nếu sự cố gây mất dữ liệu tài nguyên cloud."
+            explanation: "Sai vì sự cố cạn quota làm tắc nghẽn toàn bộ luồng triển khai mới dù không gây mất dữ liệu; thiếu cơ chế hỗ trợ và cam kết vận hành rõ ràng sẽ làm tê liệt năng suất phát triển."
+        correctAnswerId: "B"

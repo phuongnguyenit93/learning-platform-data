@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc Chart, Values và Helper Template"
+    questions:
+      - index: 0
+        question: "Nhóm đóng gói ứng dụng thành Helm chart mới, cần nơi khai báo metadata, giá trị mặc định và template tài nguyên Kubernetes. Bố cục nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng values.yaml cho metadata, Chart.yaml cho mặc định và charts/ chứa template."
+            explanation: "Sai. Vai trò bị đảo ngược: `Chart.yaml` chứa metadata của chart, `values.yaml` chứa giá trị mặc định, còn `charts/` dùng để lưu các subchart hoặc dependency."
+          - id: "B"
+            answer: "Dùng Chart.lock cho metadata, charts/ cho mặc định và crds/ cho manifest."
+            explanation: "Sai. `Chart.lock` chỉ khóa phiên bản dependency đã phân giải, `charts/` chứa subchart và `crds/` chỉ chứa CustomResourceDefinition không qua template."
+          - id: "C"
+            answer: "Dùng Chart.yaml cho metadata, values.yaml cho mặc định và templates/ cho manifest."
+            explanation: "Đúng. Theo cấu trúc chuẩn của Helm chart, `Chart.yaml` khai báo metadata (tên, version, dependencies), `values.yaml` đặt cấu hình mặc định và `templates/` chứa các mẫu manifest Kubernetes."
+          - id: "D"
+            answer: "Dùng .helmignore cho metadata, templates/ cho mặc định và Chart.lock cho manifest."
+            explanation: "Sai. Tệp `.helmignore` dùng để loại trừ tệp khi đóng gói chart, không phải nơi khai báo metadata, còn `templates/` chứa template manifest chứ không phải giá trị mặc định."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Chart có replicaCount=1, tệp prod.yaml đặt replicaCount=2; lệnh cài đặt dùng cả -f prod.yaml và --set replicaCount=5. Giá trị nào được render?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng replicaCount=5 vì --set ghi đè giá trị cùng khóa trong tệp."
+            explanation: "Đúng. Thứ tự ưu tiên values của Helm tăng dần từ `values.yaml` mặc định đến tệp `-f` (`prod.yaml`) rồi đến `--set` trên CLI, nên `--set replicaCount=5` ghi đè các nguồn trước đó."
+          - id: "B"
+            answer: "Dùng replicaCount=2 vì tệp -f luôn ưu tiên hơn mọi cờ --set trong Helm."
+            explanation: "Sai. Cờ `--set` (và `--set-string`, `--set-file`) luôn có độ ưu tiên cao hơn các tệp values truyền qua `-f` hoặc `--values`."
+          - id: "C"
+            answer: "Lệnh thất bại vì replicaCount không được xuất hiện ở hai nguồn."
+            explanation: "Sai. Helm hợp nhất (merge) nhiều nguồn values theo thứ tự ưu tiên từ trái sang phải chứ không báo lỗi khi trùng khóa."
+          - id: "D"
+            answer: "Dùng replicaCount=1 từ values.yaml và bỏ qua cả hai ghi đè."
+            explanation: "Sai. `values.yaml` của chart có độ ưu tiên thấp nhất và sẽ bị ghi đè bởi cả `-f prod.yaml` lẫn `--set`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Chart có helper định nghĩa trong _helpers.tpl để tạo tên resource. Template Deployment cần chèn tên và căn lề YAML qua pipeline. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng .Files.Get đọc nội dung _helpers.tpl rồi chèn thẳng vào manifest."
+            explanation: "Sai. `.Files.Get` đọc tệp tĩnh ngoài thư mục `templates/` dưới dạng chuỗi thô, không thực thi được các khối `define` Go template trong `_helpers.tpl`."
+          - id: "B"
+            answer: "Dùng required gọi helper và tự động định dạng lề của tài nguyên."
+            explanation: "Sai. Hàm `required` dùng để kiểm tra biến bắt buộc có giá trị hay không, không dùng để gọi named template hay thụt lề YAML."
+          - id: "C"
+            answer: "Dùng toYaml .Chart để render helper với lề chuẩn trong template."
+            explanation: "Sai. `toYaml .Chart` chỉ tuần tự hóa đối tượng metadata `.Chart` thành YAML, không gọi các template helper định nghĩa trong `_helpers.tpl`."
+          - id: "D"
+            answer: "Dùng include gọi helper với context rồi truyền qua hàm nindent."
+            explanation: "Đúng. Khác với `template` (chỉ in thẳng ra output), hàm `include` trả về chuỗi kết quả để nối pipeline qua `| nindent <số>` nhằm xuống dòng và căn lề YAML chính xác."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Quản lý Release, Upgrade, History và Rollback"
+    questions:
+      - index: 0
+        question: "Một namespace cần hai bản cài độc lập từ cùng một chart, mỗi bản dùng file values riêng. Nên triển khai như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi helm install hai lần với cùng tên release và hai tệp values riêng trong namespace."
+            explanation: "Sai. Trong cùng một namespace, tên release của Helm là duy nhất; gọi `helm install` lần hai cùng tên release sẽ thất bại do trùng tên."
+          - id: "B"
+            answer: "Đặt tên chart khác nhau trong Chart.yaml mỗi khi cài thêm một bản."
+            explanation: "Sai. Không cần nhân bản và sửa `Chart.yaml` chỉ để cài nhiều thực thể; một chart dùng chung có thể tạo nhiều release độc lập."
+          - id: "C"
+            answer: "Cài hai release có tên khác nhau, cùng chart nhưng dùng values riêng."
+            explanation: "Đúng. Helm định danh mỗi thực thể triển khai bằng tên release trong namespace, nên cài với hai tên release khác nhau (kèm `-f` riêng) sẽ tạo hai bản độc lập từ cùng một chart."
+          - id: "D"
+            answer: "Gộp hai tệp values vào một release để Helm tự tạo hai bản cài."
+            explanation: "Sai. Truyền hai tệp `-f` cho một lệnh `helm install` chỉ tạo một release duy nhất với values được merge từ hai tệp."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Pipeline chạy lần đầu khi release chưa tồn tại và các lần sau phải nâng cấp release đó từ chart mới. Lệnh nào đáp ứng cả hai trường hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng helm install với cùng tên release cho mọi lần triển khai."
+            explanation: "Sai. `helm install` chỉ tạo release mới và sẽ báo lỗi nếu tên release đã tồn tại ở những lần chạy pipeline tiếp theo."
+          - id: "B"
+            answer: "Dùng helm upgrade --install với tên release và đường dẫn chart."
+            explanation: "Đúng. Cờ `--install` (hoặc `-i`) bảo Helm kiểm tra release: nếu chưa có thì tự động cài mới (`install`), nếu đã tồn tại thì nâng cấp (`upgrade`), giúp pipeline hoạt động lũy đẳng."
+          - id: "C"
+            answer: "Dùng helm template để tự động cập nhật release trên cluster."
+            explanation: "Sai. `helm template` chỉ render manifest cục bộ ra stdout mà không kết nối hay áp dụng thay đổi lên cluster."
+          - id: "D"
+            answer: "Dùng helm dependency update trước mỗi lần để cài lại release."
+            explanation: "Sai. `helm dependency update` chỉ tải và cập nhật subchart trong thư mục `charts/`, không thực hiện cài đặt hay nâng cấp release trên Kubernetes."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Release payments trong namespace prod đang ở revision 5 bị lỗi; revision 3 đã chạy ổn định. Lệnh nào đưa release về cấu hình revision 3?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy helm rollback payments 3 -n prod để phục hồi revision đó."
+            explanation: "Đúng. Lệnh `helm rollback <release> <revision> -n <namespace>` khôi phục release `payments` về cấu hình và manifest của revision 3 (tạo thành một revision mới kế tiếp)."
+          - id: "B"
+            answer: "Chạy helm upgrade payments 3 -n prod để chọn revision cũ."
+            explanation: "Sai. Cú pháp `helm upgrade` nhận tham số thứ hai là đường dẫn hoặc tên chart để nâng cấp, không nhận số revision của release cũ."
+          - id: "C"
+            answer: "Chạy helm history payments 3 -n prod để triển khai lại manifest."
+            explanation: "Sai. `helm history` chỉ liệt kê lịch sử các revision, không dùng để triển khai lại manifest của revision cũ."
+          - id: "D"
+            answer: "Chạy helm get values payments 3 -n prod để khôi phục ứng dụng."
+            explanation: "Sai. `helm get values` chỉ đọc và in cấu hình values của release ra màn hình, không thay đổi trạng thái triển khai trên cluster."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Sau nhiều lần nâng cấp release api ở namespace stage, nhóm muốn xem các revision và trạng thái từng lần phát hành trước khi rollback. Chạy gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy helm show chart api -n stage để đọc danh sách revision."
+            explanation: "Sai. `helm show chart` chỉ hiển thị nội dung `Chart.yaml` của một chart trong repo hoặc cục bộ, không tra cứu lịch sử release trên cluster."
+          - id: "B"
+            answer: "Chạy helm get manifest api -n stage để xem lịch sử release."
+            explanation: "Sai. `helm get manifest` chỉ xuất toàn bộ YAML Kubernetes của một revision cụ thể chứ không liệt kê bảng tóm tắt các revision và trạng thái."
+          - id: "C"
+            answer: "Chạy helm repo list -n stage để tra lịch sử từng lần upgrade của release."
+            explanation: "Sai. `helm repo list` chỉ liệt kê các Helm repository đã thêm trên máy client, không hiển thị lịch sử release trên cluster."
+          - id: "D"
+            answer: "Chạy helm history api -n stage để xem revision và trạng thái."
+            explanation: "Đúng. Lệnh `helm history <release> -n <namespace>` liệt kê danh sách các revision, thời gian cập nhật, trạng thái (`superseded`, `deployed`, `failed`) và mô tả từng lần phát hành."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Kiểm tra Chart, Dependency, Template nâng cao và Render"
+    questions:
+      - index: 0
+        question: "Trước khi đẩy chart vào registry, CI cần kiểm tra lỗi cấu trúc chart và nhiều lỗi template mà không cài lên cluster. Công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy helm test ./chart để kiểm tra biểu mẫu mà không có release."
+            explanation: "Sai. `helm test` chạy các Pod test hook trên một release đã được cài sẵn trên cluster, không kiểm tra tĩnh thư mục chart cục bộ."
+          - id: "B"
+            answer: "Chạy helm lint ./chart để kiểm tra chart ngay trong pipeline."
+            explanation: "Đúng. `helm lint` thực hiện kiểm tra tĩnh cấu trúc `Chart.yaml`, `values.yaml` và quá trình render các template của chart mà không cần kết nối hay cài đặt lên cluster."
+          - id: "C"
+            answer: "Chạy helm rollback ./chart để thử khả năng phục hồi của chart."
+            explanation: "Sai. `helm rollback` thao tác trên một release đang tồn tại trong cluster, không phải công cụ kiểm tra tĩnh chart trước khi đóng gói."
+          - id: "D"
+            answer: "Chạy helm uninstall ./chart để kiểm tra template bị sai cú pháp."
+            explanation: "Sai. `helm uninstall` dùng để gỡ bỏ một release khỏi cluster, không có chức năng kiểm tra cú pháp template của chart."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Chart app khai báo Redis làm dependency trong Chart.yaml; nhóm thay đổi constraint phiên bản và cần cập nhật charts/ cùng Chart.lock. Lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy helm dependency update ./app để lấy phụ thuộc và cập nhật khóa."
+            explanation: "Đúng. Lệnh `helm dependency update` phân giải lại các ràng buộc phiên bản mới trong `Chart.yaml`, tải gói `.tgz` vào `charts/` và cập nhật lại `Chart.lock`."
+          - id: "B"
+            answer: "Chạy helm repo update ./app để sinh Chart.lock theo danh sách phụ thuộc."
+            explanation: "Sai. `helm repo update` chỉ làm mới chỉ mục cục bộ của các chart repository đã đăng ký, không nhận đường dẫn chart để cập nhật `charts/` hay `Chart.lock`."
+          - id: "C"
+            answer: "Chạy helm package ./app để tự tải lại mọi dependency đã thay đổi."
+            explanation: "Sai. `helm package` mặc định chỉ đóng gói chart thành tệp `.tgz`, không tự đồng bộ lại `charts/` và `Chart.lock` khi `Chart.yaml` thay đổi nếu không thêm cờ cập nhật."
+          - id: "D"
+            answer: "Chạy helm show values ./app để đồng bộ thư mục charts/ và Chart.lock."
+            explanation: "Sai. `helm show values` chỉ đọc và in tệp `values.yaml` của chart ra stdout, không tải phụ thuộc hay cập nhật `Chart.lock`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Chart cần tạo Ingress khi values.ingress.enabled=true và bỏ hẳn manifest này khi false. Cách viết template nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng .Release.IsInstall để quyết định Ingress có được render trong lần upgrade hay không."
+            explanation: "Sai. `.Release.IsInstall` chỉ cho biết thao tác hiện tại có phải lần cài đầu tiên hay không, không phản ánh cấu hình `values.ingress.enabled`."
+          - id: "B"
+            answer: "Dùng .Chart.Version để bật tắt Ingress theo phiên bản chart."
+            explanation: "Sai. `.Chart.Version` chứa chuỗi phiên bản của chart trong `Chart.yaml`, không liên quan tới cờ cấu hình bật/tắt Ingress trong `values`."
+          - id: "C"
+            answer: "Bọc manifest trong if .Values.ingress.enabled trong template Ingress."
+            explanation: "Đúng. Đặt toàn bộ khối manifest bên trong `{{- if .Values.ingress.enabled }} ... {{- end }}` giúp Helm chỉ sinh tài nguyên Ingress khi `enabled` là `true` và bỏ trống khi `false`."
+          - id: "D"
+            answer: "Dùng .Files.Get để tự động bỏ file Ingress khi enabled=false."
+            explanation: "Sai. `.Files.Get` dùng để đọc nội dung tệp tĩnh, không điều khiển việc loại bỏ hay render có điều kiện một template manifest."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Sau khi cài release web, nhóm muốn chạy một Pod smoke test do chart cung cấp và nhận kết quả qua cơ chế Helm. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt Pod là pre-install hook và chỉ chạy helm lint để kiểm tra."
+            explanation: "Sai. Hook `pre-install` chạy trước khi tài nguyên ứng dụng được cài đặt và `helm lint` không thực thi Pod trên cluster."
+          - id: "B"
+            answer: "Đặt Pod trong templates/ rồi chỉ gọi helm show values web."
+            explanation: "Sai. `helm show values` chỉ xem tệp cấu hình mặc định, không kích hoạt hay thu thập kết quả chạy Pod kiểm thử."
+          - id: "C"
+            answer: "Đánh dấu Pod bằng hook test và chạy helm test với tên release."
+            explanation: "Đúng. Gắn annotation `helm.sh/hook: test` cho Pod kiểm thử trong `templates/` để Helm không tự tạo khi cài bình thường, rồi chạy `helm test web` để khởi chạy Pod và kiểm tra exit code."
+          - id: "D"
+            answer: "Đặt Pod trong crds/ rồi dùng helm dependency build để kiểm tra."
+            explanation: "Sai. Thư mục `crds/` chỉ dành cho định nghĩa CustomResourceDefinition và `helm dependency build` chỉ dựng lại phụ thuộc từ `Chart.lock`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Người duyệt muốn xem manifest Kubernetes sẽ được Helm tạo từ chart và prod.yaml, nhưng không muốn thay đổi cluster hay release. Lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy helm get manifest app -n prod để tạo bản render mới."
+            explanation: "Sai. `helm get manifest` chỉ tải về manifest của một release đã triển khai trước đó trên cluster chứ không render bản mới từ chart và `prod.yaml`."
+          - id: "B"
+            answer: "Chạy helm template app ./chart -f prod.yaml để render ra stdout."
+            explanation: "Đúng. Lệnh `helm template` thực hiện render toàn bộ template cục bộ với `prod.yaml` và in manifest Kubernetes hoàn chỉnh ra stdout mà không tác động tới cluster."
+          - id: "C"
+            answer: "Chạy helm pull ./chart -f prod.yaml để render manifest cục bộ."
+            explanation: "Sai. `helm pull` dùng để tải gói chart từ repository về máy, không dùng để render template kèm tệp `-f prod.yaml`."
+          - id: "D"
+            answer: "Chạy helm package ./chart -f prod.yaml để in manifest đã render."
+            explanation: "Sai. `helm package` đóng gói thư mục chart thành tệp nén `.tgz`, không render template Kubernetes ra màn hình."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Triển khai CI/CD, GitOps, Bảo mật Secret và Kiểm tra Release"
+    questions:
+      - index: 0
+        question: "Release Deployment cần chờ workload đạt trạng thái sẵn sàng trước khi lệnh cài đặt được tính là thành công. Cờ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng --timeout để tự bật kiểm tra Pod readiness khi cài đặt."
+            explanation: "Sai. Cờ `--timeout` chỉ quy định thời gian chờ tối đa; nếu không kèm `--wait`, Helm trả về ngay sau khi gửi manifest lên API server."
+          - id: "B"
+            answer: "Dùng --history-max để yêu cầu Pod đạt trạng thái Ready trước."
+            explanation: "Sai. Cờ `--history-max` chỉ giới hạn số revision tối đa được lưu trong lịch sử release của Helm."
+          - id: "C"
+            answer: "Dùng --dependency-update để chờ container ứng dụng khởi chạy."
+            explanation: "Sai. Cờ `--dependency-update` yêu cầu Helm cập nhật subchart trước khi cài đặt, không theo dõi trạng thái Pod Ready."
+          - id: "D"
+            answer: "Dùng --wait và đặt --timeout phù hợp cho bước cài đặt."
+            explanation: "Đúng. Cờ `--wait` buộc Helm chờ tất cả Pod/Deployment/Service đạt trạng thái Ready trong giới hạn thời gian `--timeout` trước khi đánh dấu lệnh thành công."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Nhóm dùng GitOps để triển khai Helm chart cho nhiều môi trường. Cách nào tạo trạng thái mong muốn có thể kiểm toán và tái lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu chart version và values theo môi trường trong Git để controller reconcile."
+            explanation: "Đúng. Khai báo cố định phiên bản chart và tệp `values` theo từng môi trường trong Git giúp GitOps controller đối chiếu liên tục, dễ kiểm toán lịch sử thay đổi và tái lập chính xác."
+          - id: "B"
+            answer: "Cho kỹ sư chỉnh values trực tiếp trên cluster rồi ghi lại khi cần kiểm tra bản deploy."
+            explanation: "Sai. Chỉnh trực tiếp trên cluster gây trôi lệch cấu hình (drift), mất dấu vết kiểm toán trước khi áp dụng và bị GitOps controller ghi đè."
+          - id: "C"
+            answer: "Chỉ lưu tên release trong Git, còn image tag luôn lấy latest."
+            explanation: "Sai. Dùng tag `latest` không cố định phiên bản mã chạy thực tế, làm mất khả năng tái lập và kiểm toán chính xác bản đang chạy."
+          - id: "D"
+            answer: "Tự nâng cấp chart trên máy cá nhân, bỏ qua diff giữa các môi trường."
+            explanation: "Sai. Chạy thủ công từ máy cá nhân phá vỡ luồng GitOps từ một nguồn chân lý duy nhất và dễ gây lỗi lệch môi trường."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Chart cần mật khẩu database nhưng nhóm không muốn secret lộ trong values.yaml, tham số CLI và lịch sử release. Phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa mật khẩu vào --set trong pipeline và che log của bước cài."
+            explanation: "Sai. Helm lưu toàn bộ values tính toán (gồm giá trị từ `--set`) vào bản lưu trạng thái release trong cluster, nên mật khẩu vẫn lộ qua `helm get values`."
+          - id: "B"
+            answer: "Dùng Secret được quản lý bên ngoài chart và tham chiếu từ workload."
+            explanation: "Đúng. Tạo và quản lý Kubernetes Secret độc lập qua công cụ bảo mật (như External Secrets Operator hoặc CSI Secret Store) rồi chỉ truyền tên Secret cho workload tham chiếu giúp mật khẩu không đi qua `values.yaml`, CLI hay lịch sử release Helm."
+          - id: "C"
+            answer: "Mã hóa file chart bằng helm package rồi giữ mật khẩu trong values."
+            explanation: "Sai. `helm package` chỉ nén thư mục chart thành `.tgz` chứ không mã hóa bí mật; giữ mật khẩu trong `values.yaml` vẫn làm lộ secret."
+          - id: "D"
+            answer: "Đặt mật khẩu trong ghi chú NOTES.txt để chỉ người vận hành thấy."
+            explanation: "Sai. `NOTES.txt` được render thành văn bản thuần lưu trong dữ liệu release và in trực tiếp ra console sau khi cài, không phải nơi bảo vệ secret."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Sau upgrade, nhóm muốn xem bộ values đã được tính toán cho release billing trong namespace prod, gồm cả mặc định của chart. Lệnh nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy helm show values billing -n prod để xem toàn bộ values đã merge của release."
+            explanation: "Sai. `helm show values` đọc `values.yaml` gốc của một chart chứ không đọc values đã triển khai của một release đang chạy trên cluster."
+          - id: "B"
+            answer: "Chạy helm history billing -n prod để in values sau khi merge."
+            explanation: "Sai. `helm history` chỉ hiển thị bảng lịch sử các revision (trạng thái, phiên bản chart, mô tả), không in nội dung values."
+          - id: "C"
+            answer: "Chạy helm get manifest billing -n prod để chỉ xem values gốc."
+            explanation: "Sai. `helm get manifest` xuất toàn bộ tài nguyên Kubernetes YAML đã được render của release, không phải cấu trúc values."
+          - id: "D"
+            answer: "Chạy helm get values billing --all -n prod để xem values tính toán."
+            explanation: "Đúng. Mặc định `helm get values` chỉ hiển thị các giá trị do người dùng ghi đè; thêm cờ `--all` (hoặc `-a`) sẽ xuất toàn bộ values đã hợp nhất bao gồm cả giá trị mặc định từ chart."
+        correctAnswerId: "D"

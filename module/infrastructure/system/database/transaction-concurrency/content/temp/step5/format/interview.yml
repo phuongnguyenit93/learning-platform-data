@@ -1,0 +1,751 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Transaction và các tính chất ACID"
+    questions:
+      - index: 0
+        question: "Transaction là gì, và bạn sẽ giải thích vai trò của ranh giới giao dịch trong một nghiệp vụ như thế nào?"
+        knowledge: "Khái niệm Transaction như một đơn vị công việc logic không thể chia cắt (logical unit of work): gom một chuỗi thao tác đọc/ghi liên quan sao cho toàn bộ cùng có hiệu lực hoặc cùng bị hủy bỏ; ranh giới giao dịch (BEGIN -> COMMIT/ROLLBACK) xác định phạm vi giữ khóa, khả năng nhìn thấy dữ liệu giữa các phiên và ranh giới phục hồi lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ minh họa tính nguyên tử của ACID bằng một nghiệp vụ chuyển tiền giữa hai tài khoản ra sao?"
+        knowledge: "Nguyên lý Atomicity (All-or-Nothing): trong chuỗi trừ tiền tài khoản nguồn và cộng tiền tài khoản đích, nếu bước sau thất bại (lỗi ràng buộc, sập kết nối, mất điện) thì cơ sở dữ liệu dùng undo/WAL để hoàn tác hoàn toàn bước trừ tiền trước đó, bảo đảm không tồn tại trạng thái tiền biến mất hoặc sinh thêm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định các bất biến dữ liệu mà tính nhất quán của transaction cần bảo vệ trong hệ thống đặt hàng như thế nào?"
+        knowledge: "Vai trò của Consistency trong ACID (chuyển DB từ trạng thái hợp lệ này sang trạng thái hợp lệ khác): kết hợp các ràng buộc cấu trúc tại DB (NOT NULL, CHECK tồn kho >= 0, FOREIGN KEY, UNIQUE) với các bất biến nghiệp vụ do logic ứng dụng duy trì trong ranh giới transaction (tổng chi tiết đơn khớp thanh toán, không bán âm kho)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích tính cô lập giúp các giao dịch đồng thời tránh ảnh hưởng không mong muốn đến nhau ra sao?"
+        knowledge: "Khái niệm Isolation trong xử lý đồng thời: kiểm soát mức độ các thay đổi chưa hoàn tất hoặc đang xen kẽ của một transaction ảnh hưởng đến góc nhìn dữ liệu và kết quả cập nhật của transaction khác, thông qua cơ chế khóa (locking) hoặc đa phiên bản (MVCC) tùy theo mức cô lập được chọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích tính bền vững của giao dịch sau COMMIT khi máy chủ bất ngờ mất điện như thế nào?"
+        knowledge: "Cơ chế bảo đảm Durability: trước khi trả thành công cho lệnh COMMIT, hệ quản trị bắt buộc phải ghi tuần tự các bản ghi thay đổi vào Write-Ahead Log (WAL / redo log) và đẩy xuống đĩa vật lý qua fsync (chứ không chỉ nằm ở buffer pool trên RAM), để khi khởi động lại sau mất điện có thể redo phục hồi mọi giao dịch đã commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt bảo đảm ACID của cơ sở dữ liệu với tính đúng đắn của quy tắc nghiệp vụ ở tầng ứng dụng ra sao?"
+        knowledge: "Giới hạn của DB ACID so với tầng ứng dụng: DB chỉ bảo vệ được các bất biến nó nhận thức được (ràng buộc cục bộ, nguyên tử đơn DB); nếu ứng dụng mở transaction sai ranh giới, dùng mức isolation quá lỏng cho bài toán đọc-rồi-ghi hoặc có logic sai ngoài DB thì transaction vẫn commit hợp lệ về mặt ACID nhưng tạo ra dữ liệu sai nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Vòng đời Transaction, Savepoint và Transaction Log"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vòng đời transaction từ BEGIN đến COMMIT hoặc ROLLBACK và những trạng thái cần theo dõi như thế nào?"
+        knowledge: "Mô hình trạng thái vòng đời Transaction: Active (đang chạy đọc/ghi và tích lũy khóa/phiên bản) -> Partially Committed (chạy xong lệnh cuối, chuẩn bị ghi log xác nhận) -> Committed (đã ghi bền log và giải phóng toàn bộ khóa) hoặc Failed -> Aborted/Rolled Back (hoàn tác thay đổi và nhả khóa). Cần theo dõi trạng thái idle-in-transaction và aborted chưa xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn phạm vi transaction cho một yêu cầu cần đọc, tính toán và cập nhật nhiều bản ghi dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí khoanh vùng Transaction Scope: giữ tất cả các thao tác cần tính nguyên tử hoặc cần góc nhìn nhất quán trên cùng một ranh giới ngắn gọn nhất có thể; tách các thao tác chuẩn bị dữ liệu không thay đổi trạng thái hoặc lời gọi mạng I/O chậm ra ngoài transaction để tối thiểu hóa thời gian giữ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá ảnh hưởng của auto-commit đến tính nguyên tử của chuỗi lệnh SQL như thế nào?"
+        knowledge: "Hành vi mặc định Auto-Commit (mỗi câu SQL đơn lẻ tự mở và tự commit một transaction riêng): nếu quên tắt auto-commit (hoặc thiếu @Transactional / BEGIN tường minh), hai lệnh UPDATE liên tiếp sẽ chạy ở hai transaction rời rạc — khi lệnh thứ hai lỗi, lệnh thứ nhất đã commit vĩnh viễn và không thể rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng SAVEPOINT khi xử lý nhiều bước có thể khôi phục từng phần trong một transaction ra sao?"
+        knowledge: "Cơ chế SAVEPOINT (lưu điểm đánh dấu trung gian bên trong một transaction đang mở): cho phép hoàn tác một phần các bước vừa chạy lỗi (ví dụ bước ghi log phụ hoặc thử phương án thanh toán dự phòng) về mốc savepoint và tiếp tục chạy bước thay thế trong cùng giao dịch; lưu ý PostgreSQL còn dựa vào savepoint để phục hồi khỏi lỗi SQL trong transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt ROLLBACK toàn bộ với ROLLBACK TO SAVEPOINT về trạng thái dữ liệu và khóa như thế nào?"
+        knowledge: "Khác biệt quan trọng về phạm vi hoàn tác: ROLLBACK toàn bộ kết thúc giao dịch, hủy mọi thay đổi từ BEGIN và giải phóng toàn bộ khóa đang giữ; trong khi ROLLBACK TO SAVEPOINT chỉ hoàn tác thay đổi dữ liệu sau mốc savepoint nhưng GIỮ NGUYÊN trạng thái mở của transaction và (ở hầu hết DBMS) tiếp tục giữ các khóa đã lấy trước đó cho tới khi COMMIT/ROLLBACK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định bên nào chịu trách nhiệm COMMIT và ROLLBACK khi nhiều tầng service cùng tham gia một nghiệp vụ ra sao?"
+        knowledge: "Nguyên tắc phân lớp quản trị Transaction (Transaction Propagation / Boundary Ownership): lớp điều phối Use Case / Application Service ở ngoài cùng nên sở hữu ranh giới BEGIN/COMMIT/ROLLBACK để phối hợp nhiều repository thành một đơn vị nguyên tử, thay vì để từng repository tự commit cục bộ hoặc dùng lồng ghép REQUIRES_NEW bừa bãi gây kẹt khóa với transaction cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý ngoại lệ giữa các bước cập nhật để transaction không bị bỏ lại trong trạng thái chưa hoàn tất như thế nào?"
+        knowledge: "Phòng tránh trạng thái Treo Giao Dịch (Dangling / Idle in Transaction): luôn bọc vòng đời transaction trong cấu trúc try-catch-finally hoặc template/proxy chuẩn (@Transactional, using/try-with-resources) để bảo đảm mọi nhánh ngoại lệ checked/unchecked đều kích hoạt ROLLBACK rõ ràng và đóng/trả connection kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả vai trò của transaction log hoặc write-ahead log trong việc khôi phục sau sự cố như thế nào?"
+        knowledge: "Nguyên lý Write-Ahead Logging (WAL) và phục hồi (như thuật toán ARIES): mọi thay đổi trang dữ liệu đều phải được ghi vào nhật ký tuần tự trên đĩa trước khi trang bẩn được đẩy về data file; khi khôi phục sau crash, engine thực hiện Analysis, Redo (tái tạo các thay đổi đã commit chưa kịp flush xuống bảng) và Undo (hoàn tác các thay đổi của transaction chưa kịp commit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra những giả định nào về độ bền khi hệ thống dùng commit bất đồng bộ hoặc cấu hình ghi log khác nhau?"
+        knowledge: "Đánh đổi giữa tốc độ ghi và độ bền vật lý (ví dụ `synchronous_commit=off` trong PostgreSQL, `innodb_flush_log_at_trx_commit=0/2` trong MySQL hoặc async replica commit): tắt đồng bộ fsync mỗi lần COMMIT giúp tăng thông lượng nhưng tạo cửa sổ mất vài trăm mili-giây giao dịch đã báo thành công nếu máy chủ sập nguồn — chỉ chấp nhận cho dữ liệu tái tạo được hoặc log, tuyệt đối tránh cho giao dịch tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phạm vi Transaction, Timeout và quản lý Connection"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt giao dịch ngắn và dài theo mức giữ tài nguyên, khả năng cạnh tranh và rủi ro vận hành như thế nào?"
+        knowledge: "Tác động dây chuyền của Long-Running Transaction: chiếm giữ kết nối trong connection pool lâu, giữ khóa dòng/bảng làm nghẽn hàng loạt phiên khác (tăng nguy cơ deadlock), ngăn quá trình thu hồi phiên bản cũ MVCC (gây phình bảng/undo log) và phóng đại rủi ro thất bại khi có xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ điều chỉnh thiết kế nếu một transaction đang giữ khóa phải chờ phản hồi từ dịch vụ bên ngoài ra sao?"
+        knowledge: "Chống mẫu gọi HTTP/RPC bên trong Database Transaction: thời gian chờ mạng hoặc timeout của dịch vụ ngoài giữ khóa DB và connection pool treo theo. Hướng chỉnh sửa là thực hiện lệnh gọi đọc/kiểm tra ngoài trước khi mở transaction, hoặc ghi trạng thái chờ vào DB + Outbox rồi xử lý lời gọi ngoài bất đồng bộ qua worker kèm cơ chế bù trừ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Việc giữ transaction mở khi người dùng vẫn đang nhập liệu có thể gây những tác động nào đến hiệu năng và truy cập đồng thời?"
+        knowledge: "Chống mẫu Interactive Transaction (giữ phiên DB mở qua thời gian suy nghĩ của con người): làm cạn connection pool rất nhanh, giữ khóa bi quan vô thời hạn nếu người dùng đóng trình duyệt, và làm phình undo/dead tuples. Phải thay bằng mô hình Optimistic Locking (lưu version khi tải form, chỉ mở transaction ngắn lúc người dùng bấm Lưu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế giới hạn thời gian và cơ chế hủy transaction khi request vượt quá thời gian cho phép ra sao?"
+        knowledge: "Phối hợp nhiều tầng Timeout đồng bộ: đặt `statement_timeout` và `lock_timeout` ở cấp DB (cùng `idle_in_transaction_session_timeout` dọn phiên treo), đặt transaction timeout ở tầng framework (`@Transactional(timeout=...)`) ngắn hơn HTTP request timeout để chủ động hủy câu lệnh đang chạy và hoàn tác sạch khi client đã ngắt kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ bảo đảm một connection được trả lại pool trong mọi nhánh xử lý thành công, thất bại hoặc timeout như thế nào?"
+        knowledge: "Phòng chống Connection Leak trong Pool (HikariCP): dùng quản lý tài nguyên tự động (try-with-resources / Spring TransactionManager), luôn rollback transaction đang mở trước khi trả connection về pool để không rò trạng thái phiên cũ, cấu hình `leakDetectionThreshold` để phát hiện sớm kết nối bị mượn quá hạn và theo dõi chỉ số active/pending connections."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lịch thực thi tuần tự và các bất thường đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả một lịch thực thi đồng thời của hai transaction theo thứ tự đọc và ghi dữ liệu như thế nào?"
+        knowledge: "Ký hiệu hóa Schedule (Lịch thực thi): biểu diễn chuỗi các phép toán theo trục thời gian gồm Read `R_i(X)`, Write `W_i(X)`, Commit `C_i` và Abort `A_i` của các giao dịch T1, T2 xen kẽ nhau, làm rõ thời điểm dữ liệu được ghi chưa commit và thời điểm các giao dịch quan sát thấy trạng thái của nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá một lịch thực thi có thể tương đương với thứ tự tuần tự các transaction dựa trên những tiêu chí nào?"
+        knowledge: "Khái niệm Conflict Serializability (Khả tuần tự xung đột): hai thao tác xung đột khi thuộc hai transaction khác nhau, truy cập cùng một đối tượng dữ liệu và có ít nhất một thao tác ghi (R-W, W-R, W-W). Một lịch thực thi đồng thời là đúng đắn (conflict-serializable) nếu có thể hoán đổi các bước không xung đột để tương đương với một lịch chạy nối tiếp T1->T2 hoặc T2->T1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng đồ thị phụ thuộc giữa các transaction để nhận diện xung đột và chu trình như thế nào?"
+        knowledge: "Phân tích Precedence / Serialization Graph (Đồ thị phụ thuộc): mỗi transaction là một đỉnh; vẽ cạnh có hướng Ti -> Tj nếu có cặp thao tác xung đột mà Ti thực hiện trước Tj (R-W, W-R, W-W). Nếu đồ thị không có chu trình (DAG), lịch thực thi khả tuần tự hóa theo thứ tự topo; sự xuất hiện của chu trình (ví dụ T1 -> T2 -> T1) chứng minh xảy ra bất thường không thể tuần tự hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt serial execution với serializable isolation trong hệ thống phục vụ nhiều yêu cầu đồng thời ra sao?"
+        knowledge: "Phân biệt Serial Execution (chỉ cho chạy vật lý từng transaction một nối tiếp nhau trên một luồng — an toàn tuyệt đối nhưng khó tận dụng đa nhân trừ khi giao dịch siêu ngắn in-memory) với Serializable Isolation (cho phép nhiều transaction chạy song song/xen kẽ nhưng engine dùng 2PL hoặc SSI bảo đảm kết quả cuối cùng luôn tương đương một thứ tự tuần tự hợp lệ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng một lịch thực thi minh họa dirty read và chỉ ra dữ liệu nào đã được đọc trước khi commit ra sao?"
+        knowledge: "Hiện tượng Dirty Read: T1 sửa X từ 100 thành 200 (chưa commit), T2 đọc X thấy giá trị 200 rồi tính toán dựa trên đó; sau đó T1 gặp lỗi và ROLLBACK X về lại 100 khiến T2 đã sử dụng dữ liệu ma chưa từng tồn tại hợp lệ (hoặc ở trạng thái trung gian dở dang)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả hiện tượng non-repeatable read khi cùng transaction đọc một hàng hai lần ra sao?"
+        knowledge: "Hiện tượng Non-Repeatable Read (Fuzzy Read): T1 đọc hàng X lần 1 thấy giá trị 100; trong lúc T1 chưa kết thúc, T2 sửa X thành 150 và COMMIT; khi T1 đọc lại đúng hàng X đó lần 2 thì nhận giá trị mới 150 — cùng một giao dịch đọc cùng một bản ghi hai lần cho hai kết quả khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ minh họa phantom read khi hai truy vấn cùng điều kiện lọc trả về tập hàng khác nhau như thế nào?"
+        knowledge: "Hiện tượng Phantom Read: T1 chạy truy vấn điều kiện `WHERE dept = 'IT'` lần 1 trả về 5 nhân viên; T2 chèn thêm (hoặc xóa/sửa để khớp điều kiện) nhân viên thứ 6 vào phòng IT rồi COMMIT; khi T1 chạy lại y nguyên truy vấn lọc đó lần 2 trong cùng transaction thì xuất hiện hàng 'bóng ma' thứ 6 dù các hàng cũ không hề đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt lost update với non-repeatable read trong tình huống nhiều người cùng sửa một số dư như thế nào?"
+        knowledge: "Phân biệt hai bất thường khác bản chất: Non-Repeatable Read là hiện tượng thuần túy ở phía ĐỌC (đọc hai lần ra kết quả khác nhau); còn Lost Update là bất thường ĐỌC-SỬA-GHI (T1 và T2 cùng đọc số dư 100, T1 cộng 20 ghi 120 rồi commit, T2 trừ 30 từ giá trị cũ 100 rồi ghi đè thành 70 và commit — làm mất hoàn toàn cập nhật +20 của T1)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xây dựng một lịch thực thi thể hiện write skew khi hai giao dịch cùng kiểm tra một điều kiện tổng thể ra sao?"
+        knowledge: "Hiện tượng Write Skew (bất thường đa hàng dưới Snapshot Isolation): quy tắc yêu cầu tối thiểu 1 bác sĩ trực; T1 và T2 cùng đọc danh sách thấy có 2 bác sĩ đang trực, T1 cập nhật bác sĩ A nghỉ phép, đồng thời T2 cập nhật bác sĩ B nghỉ phép; vì hai giao dịch sửa hai hàng khác nhau nên không xung đột khóa trực tiếp và cùng commit, dẫn đến kết quả 0 bác sĩ trực vi phạm bất biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích read skew hoặc inconsistent analysis ảnh hưởng đến báo cáo đọc nhiều bản ghi như thế nào?"
+        knowledge: "Hiện tượng Read Skew (Inconsistent Snapshot): giả sử tổng tiền hai tài khoản A và B là 100; T1 đọc A (50), sau đó T2 chuyển 20 từ A sang B và COMMIT (A=30, B=70), tiếp theo T1 đọc B (70) -> T1 tính tổng A + B = 120 dù ở mọi thời điểm hợp lệ tổng luôn là 100. Phản ánh lỗi thiếu snapshot nhất quán ở mức transaction (thường gặp dưới READ COMMITTED)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt những bất thường quan sát được ở mức hàng với vi phạm bất biến liên quan nhiều hàng ra sao?"
+        knowledge: "Phân cấp phạm vi bất thường đồng thời: bất thường đơn hàng (Dirty Read, Non-Repeatable Read, Lost Update trên một bản ghi) thường có thể giải quyết bằng khóa dòng hoặc First-Committer-Wins; ngược lại bất biến liên quan nhiều hàng hoặc tập kết quả (Phantom Read, Read Skew, Write Skew) đòi hỏi snapshot toàn transaction, khóa phạm vi (gap/predicate lock) hoặc kiểm chứng phụ thuộc đọc-ghi cấp Serializable (SSI)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân tích cách một transaction đọc dữ liệu được commit ở những thời điểm khác nhau và gây kết quả thiếu nhất quán như thế nào?"
+        knowledge: "Sự khác biệt giữa Statement-level Snapshot (mỗi câu SELECT trong READ COMMITTED nhìn thấy dữ liệu đã commit tại thời điểm câu lệnh đó bắt đầu — nên các câu lệnh khác nhau trong cùng giao dịch thấy các mốc thời gian khác nhau) và Transaction-level Snapshot (mọi câu đọc trong transaction đều neo vào một mốc thời gian duy nhất lúc giao dịch hoặc lệnh đầu tiên bắt đầu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phòng chống Lost Update và kiểm thử bất thường đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện trường hợp hai request đều đọc thấy tồn kho còn đủ nhưng cùng lúc trừ số lượng như thế nào?"
+        knowledge: "Nhận diện mẫu anti-pattern Read-Check-Update trong code: tách rời bước `SELECT qty` -> kiểm tra `if qty >= n` ở ứng dụng -> `UPDATE qty = qty - n` dưới mức READ COMMITTED mặc định mà không khóa dòng hoặc không kiểm tra điều kiện lúc ghi, dẫn đến cả hai request đồng thời vượt qua điều kiện kiểm tra và gây bán vượt tồn kho."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế cập nhật tồn kho có điều kiện để ngăn số lượng âm mà không cần khóa cả bảng ra sao?"
+        knowledge: "Mẫu Atomic Conditional Update tại DB: gộp điều kiện kiểm tra vào chính câu lệnh cập nhật (`UPDATE inventory SET stock = stock - :n WHERE sku = :sku AND stock >= :n`) kết hợp ràng buộc `CHECK (stock >= 0)` làm lưới an toàn; nhờ khóa dòng độc quyền của lệnh UPDATE, chỉ một transaction trừ thành công còn transaction kia thấy `rows_affected = 0` và thất bại sạch sẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng cột version hoặc điều kiện WHERE để ngăn lost update trong mô hình optimistic concurrency như thế nào?"
+        knowledge: "Cơ chế Optimistic Concurrency Control (CAS): thêm cột `version` nguyên (hoặc `updated_at` độ phân giải cao) vào bảng; khi ứng dụng đọc bản ghi với `version = v`, câu lệnh ghi bắt buộc kèm điều kiện `WHERE id = :id AND version = :v` đồng thời cập nhật `version = version + 1`. Chỉ transaction đầu tiên khớp được phiên bản hiện hành và cập nhật thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cách xử lý khi cập nhật lạc quan trả về không có hàng nào được thay đổi ra sao?"
+        knowledge: "Xử lý xung đột khi `affected_rows == 0` (OptimisticLockException): phân biệt hai trường hợp (bản ghi không tồn tại vs bản ghi đã bị phiên khác nâng `version`), rollback transaction hiện tại, và tùy nghiệp vụ mà thực hiện vòng lặp đọc lại trạng thái mới + kiểm tra lại điều kiện nghiệp vụ + retry giới hạn (backoff + jitter) hoặc trả mã lỗi 409 Conflict cho người dùng xác nhận lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn một chiến lược kiểm thử hai phiên đồng thời để tái hiện lost update một cách có kiểm soát như thế nào?"
+        knowledge: "Chiến lược Deterministic Concurrency Testing: không chạy ngẫu nhiên hàng nghìn request cầu may khó tái hiện mà dùng hai kết nối DB song song thực thi từng bước xen kẽ có chủ đích (T1 đọc -> T2 đọc -> T1 ghi & commit -> T2 ghi & commit) trên đúng engine DB thật (Testcontainers) để chứng minh lỗi xảy ra ổn định và xác minh bản sửa lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tìm những điểm xen kẽ đọc và ghi nào khiến bài kiểm thử concurrency cho kết quả thiếu ổn định?"
+        knowledge: "Nguyên nhân flaky concurrency tests: dùng `Thread.sleep()` đoán thời gian chờ khiến thứ tự thực thi thay đổi theo tải CPU, dùng chung cache/EntityManager cấp 1 thay vì hai session DB độc lập, hoặc không kiểm soát được điểm kết thúc đọc trước khi bên kia bắt đầu ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dùng barrier hoặc đồng bộ tiến trình trong kiểm thử để chủ động tạo tình huống tranh chấp như thế nào?"
+        knowledge: "Sử dụng công cụ đồng bộ đa luồng trong test (`CountDownLatch`, `CyclicBarrier`, `Phaser`): ép cả hai luồng mở transaction và hoàn thành bước `SELECT` xong tại rào chắn (barrier) trước khi cùng lúc mở khóa cho cả hai tiến vào bước `UPDATE`, bảo đảm 100% các lần chạy test đều tái tạo chính xác cửa sổ tranh chấp (race window)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ ghi nhận thứ tự sự kiện, mã giao dịch và trạng thái dữ liệu để đối chiếu lỗi đồng thời sau kiểm thử ra sao?"
+        knowledge: "Ghi dấu vết chẩn đoán (Concurrency Execution Trace): gắn nhãn luồng (T1/T2), dấu thời gian chính xác, `txid_current()` / `CONNECTION_ID()`, câu lệnh thực thi, trạng thái trả về (committed/deadlock/serialization error/rows affected) và chụp ảnh dữ liệu trước-sau vào log kiểm thử để chứng minh chính xác lịch thực thi đã diễn ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Các mức cô lập (Isolation Levels) và đánh đổi thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh ý nghĩa của READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ và SERIALIZABLE ở mức khái niệm như thế nào?"
+        knowledge: "Bốn mức cô lập theo chuẩn ANSI SQL-92 định nghĩa dựa trên các bất thường được ngăn chặn: READ UNCOMMITTED (cho phép đọc dữ liệu chưa commit — dirty read), READ COMMITTED (chặn dirty read, vẫn có non-repeatable & phantom), REPEATABLE READ (chặn thêm non-repeatable read, chuẩn ANSI vẫn cho phép phantom) và SERIALIZABLE (chặn toàn bộ, bảo đảm kết quả tương đương thực thi tuần tự)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao tên cùng một mức isolation có thể không bảo đảm cùng hành vi giữa các hệ quản trị cơ sở dữ liệu ra sao?"
+        knowledge: "Sự khác biệt triển khai thực tế vượt ngoài chuẩn SQL-92 cũ: chuẩn SQL-92 định nghĩa dựa trên khóa nên bỏ sót Snapshot Isolation và Write Skew. Ví dụ: ở mức REPEATABLE READ, PostgreSQL dùng Snapshot Isolation chặn cả phantom read nhưng vẫn cho phép write skew; MySQL InnoDB dùng MVCC + Next-Key Lock chặn phantom ở các truy vấn khóa nhưng SELECT thường vẫn là snapshot đọc cũ; còn mức READ UNCOMMITTED trong PostgreSQL thực chất hành xử như READ COMMITTED."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn mức cô lập cho thao tác cập nhật số dư khi hệ thống không được phép vi phạm bất biến tài chính như thế nào?"
+        knowledge: "Bảo vệ bất biến tài chính không nhất thiết ép mọi truy vấn chạy SERIALIZABLE toàn cục: có thể dùng READ COMMITTED hoặc REPEATABLE READ kết hợp khóa dòng bi quan (`SELECT ... FOR UPDATE` sắp xếp thứ tự ID tài khoản), cập nhật có điều kiện nguyên tử (`WHERE balance >= amount`) hoặc dùng SERIALIZABLE kèm chính sách retry khi cần bảo vệ các quy tắc chéo nhiều bảng phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn isolation cho một báo cáo đọc nhiều bảng nhưng chấp nhận độ mới dữ liệu có giới hạn ra sao?"
+        knowledge: "Chọn mức cô lập cho báo cáo nhất quán: ưu tiên `REPEATABLE READ` (trên PostgreSQL/MySQL dùng MVCC Snapshot Isolation với transaction `READ ONLY`) để toàn bộ các câu truy vấn nhiều bảng trong báo cáo nhìn thấy cùng một ảnh chụp thời gian thống nhất (tránh Read Skew) mà không chặn các luồng ghi OLTP; có thể chuyển hướng sang Read Replica để giảm tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích sự đánh đổi giữa mức cô lập cao, thông lượng, độ trễ và xác suất giao dịch phải chạy lại như thế nào?"
+        knowledge: "Đánh đổi hiệu năng của Isolation Level: nâng mức cô lập làm giảm bất thường đồng thời nhưng tăng chi phí khóa/chờ khóa (nếu dùng 2PL) hoặc tăng tỷ lệ hủy giao dịch do serialization failure (nếu dùng SSI/OCC) buộc ứng dụng phải retry nhiều lần, đồng thời kéo dài thời gian giữ phiên bản MVCC; cần cân bằng theo độ nhạy cảm dữ liệu và tỷ lệ xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm chứng READ COMMITTED có ngăn được lost update trong một luồng đọc rồi ghi cụ thể hay không bằng cách nào?"
+        knowledge: "Hành vi thực tế của READ COMMITTED với Lost Update: READ COMMITTED không giữ khóa đọc và không dùng snapshot toàn transaction cho câu UPDATE tiếp theo; hai transaction đọc cùng giá trị cũ rồi lần lượt UPDATE `SET x = new_val` đều có thể ghi đè lên nhau mà không báo lỗi — có thể kiểm chứng nhanh bằng bài test 2 session với barrier."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác minh mức REPEATABLE READ của hệ quản trị đang dùng xử lý phantom và write skew ra sao?"
+        knowledge: "Kiểm chứng thực nghiệm REPEATABLE READ theo từng engine: trên PostgreSQL (Snapshot Isolation) sẽ chặn được Lost Update (báo `could not serialize access due to concurrent update`) và chặn được Phantom Read cho SELECT thường, nhưng VẪN xảy ra Write Skew trên hai hàng khác nhau; trên MySQL InnoDB, `SELECT` thường không bị phantom nhờ snapshot, nhưng mixing `SELECT` thường rồi `UPDATE` trên hàng mới hoặc hai hàng khác nhau vẫn có thể gây anomaly nếu thiếu khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả cơ chế ngăn lịch thực thi không tuần tự hóa được ở mức SERIALIZABLE như thế nào?"
+        knowledge: "Hai trường phái triển khai mức SERIALIZABLE: Strict Two-Phase Locking kết hợp khóa phạm vi/predicate lock (chặn chờ lẫn nhau từ đầu như SQL Server truyền thống) và Serializable Snapshot Isolation (SSI trên PostgreSQL — chạy lạc quan trên MVCC không chặn đọc-ghi nhưng theo dõi các cạnh xung đột rw-antidependency để phát hiện cấu trúc nguy hiểm và abort một giao dịch trước khi tạo chu trình)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra tác động của SERIALIZABLE đối với thời gian chờ khóa hoặc lỗi cần retry khi tăng số request ra sao?"
+        knowledge: "Đo lường chi phí SERIALIZABLE dưới tải tăng dần: theo dõi tần suất lỗi `40001` (serialization_failure) trong PostgreSQL SSI hoặc số lượng lock wait/deadlock trong 2PL-based DB, đo độ trễ p95/p99 cộng dồn cả các vòng retry và kiểm tra xác suất livelock khi nhiều request tranh chấp cùng tập dữ liệu nóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định nhu cầu dùng snapshot ổn định cho một truy vấn phân tích kéo dài theo những tiêu chí nào?"
+        knowledge: "Tiêu chí dùng Snapshot ổn định (REPEATABLE READ READ ONLY): báo cáo đối soát kế toán, xuất dữ liệu snapshot nhiều bảng (như `pg_dump`) hoặc tính toán đa bước đòi hỏi số liệu tổng hợp khớp tuyệt đối tại một mốc thời gian (không bị lệch giữa đầu và cuối báo cáo), đồng thời cân nhắc tác động giữ dead tuples/undo log và tách sang replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích sự khác biệt giữa snapshot isolation và serializable isolation bằng một ví dụ write skew như thế nào?"
+        knowledge: "Điểm phân biệt ranh giới giữa Snapshot Isolation (SI) và Serializable (SSI): SI chỉ kiểm tra xung đột ghi-ghi (First-Committer-Wins trên cùng một hàng), nên khi T1 và T2 cùng đọc điều kiện chung và sửa hai hàng rời nhau (write skew trong bài toán trực ca bác sĩ hoặc rút tiền từ hai tài khoản liên kết), SI cho phép cả hai commit gây sai bất biến; chỉ Serializable phát hiện được xung đột đọc-ghi chéo và hủy một giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ chỉ ra những thông tin cần đọc trong tài liệu hệ quản trị trước khi dựa vào cam kết của một isolation level ra sao?"
+        knowledge: "Checklist đọc tài liệu DBMS về Concurrency: mức cô lập mặc định của engine, cơ chế triển khai nền tảng (Lock-based vs MVCC vs SSI), hành vi của câu lệnh UPDATE/DELETE khi gặp bản ghi bị sửa sau khi snapshot mở (như cơ chế EvalPlanQual trong PostgreSQL READ COMMITTED hay semi-consistent read), cách xử lý khóa phạm vi/gap lock và danh sách lỗi cần retry (SQLSTATE)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ chọn cách kiểm chứng hành vi isolation bằng thực nghiệm trên phiên bản cơ sở dữ liệu đang triển khai như thế nào?"
+        knowledge: "Kiểm chứng thực nghiệm thay vì suy đoán từ lý thuyết chung: viết bộ integration test chạy trực tiếp trên đúng phiên bản DBMS production (PostgreSQL/MySQL/SQL Server) tái hiện từng kịch bản (Lost Update, Phantom, Write Skew, `SELECT FOR UPDATE`) với hai kết nối đồng thời để xác nhận chính xác engine cho phép, chặn chờ hay ném lỗi mã nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cơ chế khóa (Locking), độ hạt khóa và Two-Phase Locking"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt shared lock và exclusive lock theo khả năng đọc hoặc ghi đồng thời như thế nào?"
+        knowledge: "Hai chế độ khóa cơ bản: Shared Lock (S-Lock / Read Lock — nhiều transaction có thể cùng giữ để đọc đồng thời một đối tượng, nhưng ngăn không cho bên nào lấy X-Lock để sửa) và Exclusive Lock (X-Lock / Write Lock — chỉ duy nhất một transaction được giữ tại một thời điểm để ghi/sửa, chặn mọi S-Lock và X-Lock khác cho đến khi nhả khóa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả các mức khóa hàng, trang, bảng và tác động của độ hạt khóa đến mức tranh chấp ra sao?"
+        knowledge: "Phân cấp độ hạt khóa (Lock Granularity) từ mịn tới thô (Row -> Page -> Table/Database) kèm Intent Locks (IS/IX) ở cấp cha để báo hiệu nhanh ý định khóa bên dưới: khóa càng mịn (Row-level) càng cho phép song song cao giảm tranh chấp nhưng tốn thêm bộ nhớ và CPU quản lý nhiều khóa; khóa càng thô (Table-level) ít tốn bộ nhớ quản lý khóa nhưng dễ làm nghẽn toàn bộ lưu lượng truy cập đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích cơ chế lock compatibility quyết định session nào được phép tiếp tục và session nào phải chờ như thế nào?"
+        knowledge: "Ma trận tương thích khóa (Lock Compatibility Matrix): khi session B yêu cầu khóa chế độ M trên tài nguyên đang bị session A giữ chế độ N, bộ quản lý khóa đối chiếu ma trận tương thích (S tương thích S; X xung đột với cả S và X; và các chế độ Intent/Metadata lock); nếu tương thích B được cấp khóa và chạy tiếp, nếu xung đột B phải vào hàng đợi chờ (hoặc báo lỗi nếu NOWAIT)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt khóa được lấy khi đọc, khi cập nhật và khi xác nhận giao dịch trong một hệ quản trị cụ thể ra sao?"
+        knowledge: "Vòng đời cấp và giữ khóa theo loại thao tác trong MVCC RDBMS: câu `SELECT` thông thường dùng MVCC snapshot nên không lấy khóa dòng (chỉ lấy metadata/relation access share lock rất nhẹ chống DROP/ALTER bảng); câu `SELECT ... FOR UPDATE` lấy row lock ngay lúc đọc; lệnh `UPDATE`/`DELETE` lấy khóa độc quyền trên các dòng khớp và giữ tới khi `COMMIT`/`ROLLBACK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng SELECT FOR UPDATE hoặc cơ chế tương đương khi cần đọc trước rồi cập nhật một bản ghi như thế nào?"
+        knowledge: "Mẫu Pessimistic Locking với `SELECT ... FOR UPDATE` (hoặc `FOR NO KEY UPDATE` trong PostgreSQL): khóa độc quyền các hàng ngay khi đọc nhằm chặn giao dịch khác đọc khóa hoặc sửa đổi hàng đó cho đến khi giao dịch hiện tại cập nhật xong và commit; lưu ý phải luôn truy vấn bằng điều kiện có index tốt, sắp xếp thứ tự khóa nhất quán và giữ transaction thật ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân nhắc NOWAIT hoặc SKIP LOCKED khi xây dựng hàng đợi tác vụ dựa trên cơ sở dữ liệu ra sao?"
+        knowledge: "Hai tùy chọn không chờ hàng đợi khóa: `FOR UPDATE NOWAIT` thất bại ngay lập tức thay vì treo chờ khi gặp dòng đang bị khóa (hữu ích để fail-fast phản hồi bận); còn `FOR UPDATE SKIP LOCKED` bỏ qua các dòng đang bị worker khác khóa và lấy ngay các dòng khả dụng tiếp theo — biến bảng DB thành hàng đợi công việc (job queue / outbox polling) đa worker không tranh chấp khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt khóa bi quan với khóa lạc quan dựa trên tần suất xung đột và chi phí thử lại như thế nào?"
+        knowledge: "Tiêu chí lựa chọn Pessimistic vs Optimistic Locking: Pessimistic (khóa trước khi sửa) phù hợp khi tỷ lệ xung đột cao hoặc chi phí rollback/retry rất đắt (nhiều bước tính toán lại, trải nghiệm người dùng bị mất form); Optimistic (dùng cột `version`, chỉ kiểm tra lúc ghi) tối ưu khi xung đột hiếm, tải đọc áp đảo và tránh giữ khóa DB qua thời gian xử lý ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích hiện tượng lock escalation có thể làm tăng phạm vi chặn các transaction khác ra sao?"
+        knowledge: "Cơ chế Lock Escalation (thường gặp trong SQL Server khi số lượng khóa hàng/trang trong một transaction vượt ngưỡng, ví dụ ~5000 locks, hoặc áp lực bộ nhớ lock): hệ thống tự động gộp hàng nghìn khóa dòng mịn thành một khóa bảng thô (Table X/S Lock), bất ngờ chặn đứng hàng loạt giao dịch khác chạm tới những dòng hoàn toàn không liên quan trong cùng bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ mô tả vai trò của gap lock hoặc predicate lock trong việc bảo vệ tập hàng khớp điều kiện ra sao?"
+        knowledge: "Khóa phạm vi chống Phantom Read và Write Skew: Gap Lock / Next-Key Lock (trong MySQL InnoDB REPEATABLE READ) khóa cả khoảng trống giữa các giá trị index để ngăn transaction khác `INSERT` thêm bản ghi mới lọt vào điều kiện truy vấn; Predicate Lock (hoặc SIREAD lock trong PostgreSQL SSI) theo dõi tập điều kiện lọc logic kể cả trên khoảng chưa có bản ghi để phát hiện xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ điều tra vì sao một lệnh UPDATE chỉ sửa ít hàng nhưng vẫn chờ khóa lâu do kế hoạch truy vấn hoặc index ra sao?"
+        knowledge: "Cạm bẫy thiếu Index khi chạy `UPDATE`/`DELETE` hoặc `SELECT FOR UPDATE`: nếu cột trong mệnh đề `WHERE` không có chỉ mục phù hợp, optimizer buộc phải thực hiện Sequential/Table Scan; trong các engine dùng khóa chặt (như MySQL InnoDB hoặc SQL Server), tiến trình quét có thể khóa tạm thời hoặc khóa lan sang toàn bộ các hàng/gap đi qua trước khi lọc bỏ, gây nghẽn toàn bảng dù thực tế chỉ sửa vài dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định thứ tự truy cập bảng và bản ghi để giảm tranh chấp và nguy cơ deadlock ra sao?"
+        knowledge: "Quy tắc Lock Ordering (Thứ tự khóa tất định): quy ước toàn hệ thống luôn khóa các thực thể theo một thứ tự cố định (ví dụ luôn sắp xếp danh sách `account_id` tăng dần trước khi `SELECT ... FOR UPDATE`, hoặc luôn khóa bảng cha Order trước bảng con OrderItem), giúp triệt tiêu về mặt toán học khả năng hình thành chu trình chờ khóa (deadlock)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích quy tắc hai pha khóa ảnh hưởng đến khả năng tuần tự hóa và thời điểm giải phóng khóa như thế nào?"
+        knowledge: "Giao thức Two-Phase Locking (2PL): gồm Pha mở rộng (Growing Phase — chỉ được xin thêm khóa, không được nhả) và Pha thu hẹp (Shrinking Phase — chỉ được nhả khóa, không được xin thêm), bảo đảm lịch thực thi khả tuần tự xung đột; trong thực tế DBMS dùng Strict 2PL (giữ toàn bộ X-lock cho tới tận lúc COMMIT/ROLLBACK) để tránh hoàn tác dây chuyền (cascading aborts)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phát hiện, chẩn đoán và xử lý Deadlock"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt lock wait timeout với deadlock detection dựa trên dấu hiệu và cơ chế xử lý như thế nào?"
+        knowledge: "Khác biệt bản chất giữa hai lỗi khóa: Lock Wait Timeout xảy ra khi phiên A chờ tuyến tính một khóa đang bị phiên B giữ quá lâu (B không hề chờ A, chỉ đang chạy chậm hoặc quên commit) cho đến khi hết ngưỡng chờ; còn Deadlock xảy ra khi A chờ B và B đồng thời chờ ngược lại A tạo thành vòng tròn bế tắc — bộ phát hiện deadlock chủ động ngắt một bên ngay sau chu kỳ kiểm tra (vài ms đến vài giây) mà không cần đợi hết timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lập sơ đồ wait-for graph của ba transaction để phát hiện chu trình chờ khóa ra sao?"
+        knowledge: "Sử dụng Wait-For Graph (Đồ thị chờ khóa): mỗi transaction đang hoạt động là một đỉnh; vẽ cạnh có hướng `Ti -> Tj` khi `Ti` đang bị chặn chờ khóa mà `Tj` đang nắm giữ. Khi kiểm tra ba giao dịch có chuỗi `T1 -> T2 -> T3 -> T1`, sự tồn tại của chu trình khép kín (cycle) khẳng định deadlock đã xảy ra và không thể tự giải phóng nếu không hủy một giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích một tình huống hai giao dịch cập nhật các bảng theo thứ tự ngược nhau và dẫn tới deadlock như thế nào?"
+        knowledge: "Kịch bản Deadlock kinh điển do ngược thứ tự khóa: T1 cập nhật/khóa hàng A (tài khoản 1) rồi yêu cầu khóa hàng B (tài khoản 2); đồng thời T2 đã cập nhật/khóa hàng B (tài khoản 2) rồi yêu cầu khóa hàng A (tài khoản 1). Cả hai cùng giữ nửa khóa cần thiết của nhau và chờ vô hạn cho tới khi engine phát hiện chu trình và rollback một bên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định transaction nào bị chọn làm nạn nhân deadlock và trạng thái công việc cần khôi phục ra sao?"
+        knowledge: "Cơ chế chọn Deadlock Victim của hệ quản trị: engine thường chọn hủy (abort/rollback) giao dịch có chi phí hoàn tác nhỏ nhất (ít dòng/undo log thay đổi nhất hoặc độ ưu tiên thấp hơn, như trong MySQL/SQL Server) hoặc giao dịch vừa phát hiện ra chu trình (như PostgreSQL), trả toàn bộ thay đổi của nạn nhân về trước BEGIN và nhả hết khóa để giao dịch còn lại tiếp tục chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng log, lock monitoring và thông tin session để tìm câu lệnh giữ khóa gây nghẽn như thế nào?"
+        knowledge: "Công cụ điều tra Lock & Deadlock trên DB: đọc chi tiết đồ thị deadlock trong error log (`log_lock_waits` / `innodb_print_all_deadlocks` / SQL Server Extended Events) để xem đúng 2 câu SQL va chạm và khóa đang giữ/đang xin; truy vấn view hệ thống thời gian thực (`pg_stat_activity` + `pg_locks` / `pg_blocking_pids`, `performance_schema.data_locks`) để truy ra session gốc đang giữ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thay đổi thứ tự cập nhật, kích thước giao dịch hoặc cấu trúc index để giảm deadlock lặp lại ra sao?"
+        knowledge: "Ba đòn bẩy thiết kế triệt tiêu Deadlock tận gốc: (1) chuẩn hóa thứ tự khóa các bản ghi/bảng theo khóa chính tăng dần ở mọi luồng code, (2) rút ngắn độ dài transaction và hoãn cập nhật các hàng nóng dùng chung xuống cuối giao dịch, (3) bổ sung index chuẩn để câu UPDATE/DELETE không quét thừa khóa nhiều dòng/gap không liên quan (lưu ý cả việc nâng khóa S->X từ `SELECT` thường sang `SELECT FOR UPDATE` ngay từ đầu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt một transaction bị deadlock với việc chờ lâu do transaction khác chưa commit như thế nào?"
+        knowledge: "Chẩn đoán phân biệt Blocked vs Deadlocked: nếu session bị nghẽn kéo dài hàng chục giây hoặc phút cho tới khi chạm `lock_timeout` mà không bị engine tự ngắt sớm, thường là Blocking Chain (một giao dịch ở đầu chuỗi bị treo `idle in transaction` hoặc chạy query chậm chưa chịu commit); khi có Deadlock thật, engine sẽ chủ động bắn lỗi `40P01` / `1213` rất nhanh kèm chi tiết chu trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý giao dịch thất bại vì deadlock bằng cách thử lại toàn bộ đơn vị công việc như thế nào?"
+        knowledge: "Nguyên tắc Retry khi gặp Deadlock: vì toàn bộ giao dịch nạn nhân đã bị DB rollback, ứng dụng không thể chỉ chạy lại một câu SQL lẻ bị lỗi mà phải bắt mã lỗi deadlock ở biên ngoài ranh giới transaction (`@Retryable` bọc ngoài `@Transactional`), khởi tạo lại giao dịch mới hoàn toàn từ đầu với dữ liệu đọc mới và giới hạn số lần thử kèm backoff ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đặt thời gian chờ khóa và timeout của request theo thứ tự nào để hệ thống trả lỗi có thể kiểm soát?"
+        knowledge: "Phân tầng Timeout hợp lý (Lock Timeout < Statement Timeout < Transaction Timeout < API Gateway/HTTP Timeout): đặt `lock_timeout` ngắn (ví dụ 2-5 giây) để giao dịch fail-fast nhả connection thay vì làm dồn ứ toàn bộ thread pool web tới tận khi HTTP timeout 30 giây, giúp hệ thống giữ lại dung lượng phục vụ cho các request không xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá khi nào nên chủ động hủy transaction giữ khóa quá lâu và các ảnh hưởng tới dữ liệu ra sao?"
+        knowledge: "Quyết định ngắt phiên giữ khóa (`pg_terminate_backend` / `KILL`) trong sự cố nghẽn dây chuyền: kiểm tra xem phiên blocker có phải luồng đọc báo cáo/idle in transaction đang chặn hàng trăm ghi production hay không; đánh giá tác động hủy phiên (chỉ rollback sạch sẽ các thay đổi chưa commit của chính phiên đó nhờ tính nguyên tử ACID, nhưng cần lưu ý thời gian rollback undo nếu phiên đã sửa hàng triệu dòng trước đó)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Cơ chế MVCC, Snapshot và bảo vệ bất biến dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích MVCC cho phép nhiều phiên đọc các phiên bản dữ liệu khác nhau mà không chặn mọi thao tác ghi như thế nào?"
+        knowledge: "Nguyên lý cốt lõi của Multi-Version Concurrency Control (MVCC): thay vì ghi đè trực tiếp tại chỗ và buộc người đọc chờ người ghi nhả khóa, DBMS duy trì nhiều phiên bản lịch sử của cùng một hàng dữ liệu; người đọc nhìn thấy phiên bản đã commit phù hợp với snapshot của mình trong khi người ghi tạo phiên bản mới độc lập — nhờ đó 'người đọc không chặn người ghi và người ghi không chặn người đọc'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả cách phiên bản hàng và timestamp hoặc transaction ID được dùng để quyết định dữ liệu hiển thị ra sao?"
+        knowledge: "Quy tắc hiển thị Visibility Rules trong MVCC: mỗi phiên bản hàng (tuple) gắn thông tin giao dịch tạo ra (`xmin`/DB_TRX_ID) và giao dịch xóa/thay thế (`xmax` hoặc con trỏ undo log), còn mỗi transaction khi lấy snapshot ghi nhận ranh giới giao dịch đã commit và danh sách đang chạy; một phiên bản chỉ hiển thị nếu được tạo bởi giao dịch đã commit trước snapshot và chưa bị xóa bởi giao dịch đã commit trước snapshot (hoặc do chính transaction hiện tại sửa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt snapshot tại thời điểm bắt đầu câu lệnh với snapshot tại thời điểm bắt đầu transaction như thế nào?"
+        knowledge: "Hai mốc lấy Snapshot theo mức cô lập: dưới READ COMMITTED, mỗi câu SQL mới trong giao dịch lấy lại một snapshot mới ngay lúc câu lệnh bắt đầu (nên thấy các thay đổi vừa được phiên khác commit giữa hai câu SELECT); dưới REPEATABLE READ / Snapshot Isolation, snapshot được cố định một lần duy nhất ở thời điểm câu đọc/ghi đầu tiên trong giao dịch (giữ góc nhìn đóng băng nhất quán suốt cả transaction)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích điều gì xảy ra khi một transaction đọc phiên bản cũ trong lúc transaction khác đã cập nhật cùng hàng ra sao?"
+        knowledge: "Hành vi song song giữa Đọc Snapshot và Ghi mới: khi T1 đang đọc phiên bản v1 từ snapshot của mình và T2 cập nhật hàng đó tạo ra v2 rồi commit, T1 hoàn toàn không bị chặn và tiếp tục đọc thấy v1 ổn định (non-blocking consistent read); tuy nhiên nếu T1 sau đó muốn sửa chính hàng này trong REPEATABLE READ thì gặp xung đột phiên bản mới (lost update protection)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả cách MVCC xử lý hai transaction đồng thời muốn cập nhật một bản ghi như thế nào?"
+        knowledge: "MVCC kết hợp Khóa ghi hoặc First-Committer-Wins khi hai bên cùng sửa một hàng: T1 cập nhật hàng X trước sẽ lấy khóa dòng độc quyền và tạo phiên bản mới; T2 muốn sửa cùng hàng X phải chờ T1 kết thúc. Nếu T1 rollback, T2 sửa tiếp bình thường; nếu T1 commit, dưới READ COMMITTED T2 đọc lại phiên bản mới rồi áp dụng lệnh UPDATE (dễ mất cập nhật nếu phụ thuộc giá trị đọc trước đó), còn dưới REPEATABLE READ PostgreSQL báo lỗi serialization/concurrent update."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xây dựng ví dụ nào để chứng minh MVCC không tự động ngăn mọi hiện tượng lost update hoặc write skew?"
+        knowledge: "Giới hạn của MVCC thuần túy: chứng minh Lost Update dưới MVCC READ COMMITTED (hai phiên cùng đọc số dư bằng `SELECT` thường vào biến ứng dụng rồi ghi lại bằng `UPDATE SET bal = :new_bal` — cả hai không xung đột kiểm tra phiên bản vì phép đọc trước đó không được theo dõi) và chứng minh Write Skew dưới MVCC Snapshot Isolation (hai phiên đọc cùng tập trực ca rồi cập nhật hai hàng khác nhau nên không chạm quy tắc First-Committer-Wins)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá tác động của transaction đọc kéo dài đối với việc thu hồi phiên bản dữ liệu cũ như thế nào?"
+        knowledge: "Hiện tượng chặn dọn rác phiên bản (Vacuum/Purge Blocker): vì snapshot của giao dịch đọc kéo dài vẫn có quyền nhìn thấy trạng thái dữ liệu tại thời điểm nó mở, hệ thống tuyệt đối không thể thu hồi bất kỳ phiên bản cũ hoặc undo record nào sinh ra sau mốc thời gian đó — khiến hàng triệu cập nhật từ các phiên khác bị tích tụ rác liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích sự tăng trưởng của undo hoặc phiên bản hàng cũ khi hệ thống có nhiều transaction lâu ra sao?"
+        knowledge: "Hệ quả vật lý của Version Accumulation: trong kiến trúc append-only MVCC (PostgreSQL) gây phình dung lượng bảng và index (table/index bloat) làm chậm sequential scan và tăng I/O; trong kiến trúc undo-based MVCC (MySQL InnoDB/Oracle) làm phình undo tablespace, kéo dài chuỗi lịch sử (history list length) buộc truy vấn đọc phải lần ngược nhiều bước undo làm giảm thông lượng đọc toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn phương pháp quan sát vacuum, garbage collection hoặc version cleanup phù hợp hệ quản trị đang dùng như thế nào?"
+        knowledge: "Chỉ số giám sát dọn phiên bản cũ theo DBMS: trên PostgreSQL theo dõi `pg_stat_user_tables` (tỷ lệ `n_dead_tup`, `last_autovacuum`), `pg_stat_activity` (tìm `xact_start` cũ hoặc `idle in transaction`) và tuổi Transaction ID chống wraparound; trên MySQL InnoDB theo dõi `History list length` trong `SHOW ENGINE INNODB STATUS` và dung lượng undo tablespace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích sự khác biệt giữa đọc phiên bản nhất quán và đọc có khóa trước khi cập nhật như thế nào?"
+        knowledge: "Phân biệt Consistent Read (`SELECT` thường đọc từ snapshot cũ lúc bắt đầu) với Current/Locking Read (`SELECT ... FOR UPDATE` / `LOCK IN SHARE MODE` đọc bản ghi mới nhất đã commit và đặt khóa dòng): một giá trị nhìn thấy trong snapshot đọc thường có thể đã lỗi thời so với trạng thái hiện tại, nên bất kỳ quyết định cập nhật tiếp theo nào đều phải dùng locking read, conditional update hoặc isolation thích hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm thử sự khác nhau về hành vi MVCC giữa truy vấn SELECT thông thường và SELECT FOR UPDATE ra sao?"
+        knowledge: "Kịch bản test đối chứng: mở T1 (REPEATABLE READ) chạy `SELECT` thấy A=100; mở T2 sửa A=200 và commit; ở T1 chạy lại `SELECT` thường vẫn thấy A=100 (giữ nguyên snapshot), nhưng nếu T1 chạy `SELECT ... FOR UPDATE` thì sẽ khác hẳn tùy DBMS (PostgreSQL báo lỗi concurrent update trong REPEATABLE READ hoặc thấy 200 trong READ COMMITTED; MySQL InnoDB đọc hiện tại trả về 200 kèm khóa dù đang ở REPEATABLE READ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định các giới hạn của snapshot khi cập nhật đồng thời một tập bản ghi có quan hệ logic như thế nào?"
+        knowledge: "Bất lực của Snapshot Isolation trước ràng buộc liên bản ghi: mỗi giao dịch chỉ nhìn thấy ảnh chụp quá khứ và kiểm tra xung đột ghi trên từng hàng mình sửa, không phát hiện được việc tập dữ liệu mình từng đọc để ra quyết định (read-set) vừa bị giao dịch khác làm thay đổi tính hợp lệ trên những hàng khác (read-write antidependency)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế transaction bảo vệ ràng buộc toàn cục khi dữ liệu liên quan được lưu trên nhiều hàng ra sao?"
+        knowledge: "Các mẫu bảo vệ bất biến đa hàng (Multi-Row Invariants): (1) nâng mức cô lập lên `SERIALIZABLE` (SSI) cho phép phát hiện write skew tự động; (2) áp dụng kỹ thuật Materialize Conflict — tạo một hàng cha hoặc bảng khóa đại diện chung (như khóa dòng DoctorSchedule hoặc Phòng/Ngày) để buộc mọi giao dịch liên quan cùng xin khóa `SELECT FOR UPDATE` trên đúng một bản ghi đó; (3) dùng `EXCLUDE` constraint hoặc trigger/ràng buộc chuyên biệt nếu DB hỗ trợ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ quyết định dùng unique constraint, conditional update hay isolation cao hơn để bảo vệ bất biến theo loại xung đột như thế nào?"
+        knowledge: "Ma trận chọn cơ chế bảo vệ bất biến gọn nhẹ nhất: chống tạo trùng thực thể/khóa -> dùng `UNIQUE` constraint (nhanh, chắc chắn mọi isolation); chống sửa cùng một bản ghi vượt ngưỡng/mất cập nhật -> dùng Conditional `UPDATE ... WHERE` hoặc cột `version`; bảo vệ điều kiện phức tạp trên tập nhiều hàng rời nhau -> dùng khóa bản ghi cha chung (`FOR UPDATE`) hoặc `SERIALIZABLE` kèm retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chiến lược Retry, Idempotency và Transactional Outbox"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt retry khi xảy ra lỗi có thể khôi phục với retry khi có lỗi dữ liệu hoặc vi phạm ràng buộc như thế nào?"
+        knowledge: "Phân tách Transient Errors vs Permanent/Business Errors: chỉ được phép retry tự động đối với lỗi đồng thời/hạ tầng tạm thời (deadlock, serialization failure, transient network reset); tuyệt đối không retry khi gặp lỗi dữ liệu đầu vào, sai cú pháp SQL, vi phạm CHECK/FOREIGN KEY hoặc lỗi logic nghiệp vụ vì chạy lại bao nhiêu lần vẫn thất bại và gây lãng phí tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân loại mã lỗi deadlock, serialization failure, lock timeout và lỗi kết nối theo chính sách xử lý như thế nào?"
+        knowledge: "Ánh xạ mã lỗi SQLSTATE sang chính sách xử lý: Deadlock (`40P01` PG / `1213` MySQL) và Serialization Failure (`40001`) là ứng viên hàng đầu cho retry toàn bộ transaction từ đầu; Lock Timeout (`55P03` / `1205`) có thể retry có giới hạn chặt hoặc trả 503 để tránh dồn nghẽn thêm; Connection/Commit-unknown error chỉ được retry nếu thao tác hoàn toàn idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế retry có giới hạn số lần, backoff và jitter để giảm dồn tải lên các hàng đang tranh chấp ra sao?"
+        knowledge: "Thiết kế Exponential Backoff with Full Jitter: giới hạn cứng số lần thử lại (ví dụ 3-5 lần) và ngân sách thời gian tổng thể; tăng dần thời gian chờ giữa các lần cộng thêm độ trễ ngẫu nhiên (jitter) để tách pha các giao dịch đang va chạm nhau trên cùng hàng nóng, ngăn hiện tượng hai giao dịch liên tục va nhau lại ở mọi chu kỳ retry (retry storm / livelock)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ngăn thao tác bị thực thi hai lần khi ứng dụng không nhận được phản hồi COMMIT nhưng database có thể đã ghi thành công như thế nào?"
+        knowledge: "Xử lý bài toán Ambiguous Commit (lỗi mạng ngay lúc client chờ kết quả COMMIT): DB có thể đã commit xong trước khi gói tin phản hồi bị rớt; bắt buộc phải thiết kế giao dịch mang tính lũy đẳng (idempotent) bằng cách lưu `request_id` / `idempotency_key` có ràng buộc `UNIQUE` ngay bên trong cùng transaction nghiệp vụ, để khi retry tìm thấy key đã tồn tại thì trả lại kết quả cũ thay vì ghi lần hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng idempotency key hoặc ràng buộc duy nhất để bảo vệ nghiệp vụ nhận thanh toán qua API như thế nào?"
+        knowledge: "Triển khai Idempotency cho Payment API: client gửi `Idempotency-Key` duy nhất theo từng giao dịch; server lưu key vào bảng `idempotency_keys` (có `UNIQUE` constraint) trong cùng DB transaction với bước ghi bút toán/tạo đơn hàng; kiểm tra khớp payload tránh dùng lại key cho yêu cầu khác, xử lý trường hợp request trùng đến khi request đầu còn đang chạy (trả 409/425) và lưu response đã hoàn tất để trả lại nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định khi nào cần đọc lại trạng thái dữ liệu trước khi chạy lại một transaction bị xung đột ra sao?"
+        knowledge: "Nguyên tắc Fresh Read on Retry: mọi giao dịch thất bại do deadlock, serialization error hoặc optimistic lock conflict đều bắt buộc phải khởi tạo phiên mới và đọc lại trạng thái dữ liệu mới nhất từ DB trước khi kiểm tra lại điều kiện nghiệp vụ (ví dụ kiểm tra lại số dư/tồn kho sau khi giao dịch thắng cuộc kia vừa trừ xong) rồi mới tính toán giá trị ghi mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đảm bảo một transaction được chạy lại từ đầu không tái sử dụng kết quả đọc cũ gây sai dữ liệu như thế nào?"
+        knowledge: "Phòng tránh Stale Cache trong Retry Loop: đặt cơ chế retry ở ranh giới bên ngoài vòng đời `@Transactional` / `EntityManager` (JPA Level-1 Cache); nếu retry bên trong cùng một phiên ORM chưa clear, Hibernate có thể trả lại thực thể cũ từ bộ nhớ đệm thay vì truy vấn lại giá trị mới từ DB — do đó mỗi lần retry phải dùng Persistence Context / Transaction hoàn toàn mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ bố trí việc gửi email, gọi API bên ngoài hoặc phát sự kiện ngoài transaction để tránh tác dụng phụ bị lặp khi retry ra sao?"
+        knowledge: "Tách Side-Effects không thể rollback ra khỏi Database Transaction: tuyệt đối không gửi email, gọi webhook hoặc publish message trực tiếp vào broker khi DB transaction chưa commit (vì nếu DB rollback hoặc retry, side-effect đã phát ra không thu hồi được); chỉ kích hoạt tác dụng phụ sau pha commit thành công (`TransactionSynchronization.afterCommit`) hoặc tin cậy hơn qua Transactional Outbox."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ dùng transactional outbox hoặc cơ chế tương đương để đồng bộ ghi dữ liệu và phát sự kiện như thế nào?"
+        knowledge: "Mẫu Transactional Outbox Pattern: ghi dữ liệu nghiệp vụ và bản ghi sự kiện vào bảng `outbox` trong CÙNG một DB transaction ACID (bảo đảm atomicity giữa cập nhật trạng thái và phát sinh sự kiện); sau đó một tiến trình độc lập (Polling publisher dùng `SKIP LOCKED` hoặc CDC như Debezium đọc WAL) đẩy sự kiện sang message broker với bảo đảm at-least-once kết hợp consumer idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý việc timeout ở phía ứng dụng khi trạng thái commit của cơ sở dữ liệu chưa xác định ra sao?"
+        knowledge: "Xử lý Socket/Read Timeout lúc COMMIT: chuyển trạng thái yêu cầu về `PENDING/UNKNOWN` thay vì báo thất bại vội vàng để người dùng bấm gửi lại gây trùng, thực hiện truy vấn đối chiếu trạng thái giao dịch bằng `idempotency_key` hoặc `client_transaction_id` trước khi quyết định gửi bù hay hoàn tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ quyết định lúc nào nên trả lỗi bận, xếp hàng hoặc giới hạn đồng thời thay vì tiếp tục retry như thế nào?"
+        knowledge: "Ngăn bão Retry làm sập toàn hệ thống: khi tỷ lệ xung đột hoặc độ sâu hàng đợi vượt ngưỡng (ví dụ >3-5 lần thử hoặc quá ngân sách thời gian request), phải ngừng retry ngay và kích hoạt bảo vệ tải — trả mã 429/503 kèm Retry-After cho client, áp dụng Bulkhead/Semaphore giới hạn số request đồng thời chạm vào cùng tài nguyên nóng, hoặc chuyển luồng ghi sang hàng đợi tuần tự hóa (queue/actor)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ theo dõi tỷ lệ retry thành công, số lần serialization failure và độ trễ cộng dồn để điều chỉnh chính sách ra sao?"
+        knowledge: "Giám sát hiệu quả chính sách Retry (Observability): thu thập metrics phân tách số lần thử (attempt=1, 2, 3...), tỷ lệ retry thành công vs thất bại chung cuộc, mã lỗi SQLSTATE kích hoạt retry, và độ trễ tích lũy đầu cuối; nếu tỷ lệ retry tăng cao bất thường chứng tỏ cần xử lý gốc rễ contention trong DB/thiết kế dữ liệu chứ không phải tăng thêm `maxAttempts`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế đường xử lý an toàn khi transaction liên quan nhiều dịch vụ không thể bao trong một giao dịch cơ sở dữ liệu như thế nào?"
+        knowledge: "Điều phối giao dịch phân tán không dùng 2PC nặng nề: áp dụng Saga Pattern (Choreography hoặc Orchestration) chia luồng lớn thành các giao dịch cục bộ ACID tại từng service nối tiếp qua sự kiện (với Transactional Outbox); mỗi bước có bước bù trừ (Compensating Transaction) thực hiện hoàn tác ngữ nghĩa nếu bước sau thất bại, và xử lý trạng thái trung gian rõ ràng (như `RESERVED` -> `CONFIRMED`/`CANCELLED`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Tối ưu tranh chấp (Contention), Hot Row và chẩn đoán nghẽn khóa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích hiện tượng hot row hoặc hot key khi nhiều request cùng cập nhật một bản ghi như thế nào?"
+        knowledge: "Điểm nghẽn tuần tự hóa tại Hot Row: dù cụm DB có hàng chục CPU core, khi hàng trăm request đồng thời cùng `UPDATE` một hàng duy nhất (như tài khoản tổng của sàn, sản phẩm flash-sale, bộ đếm lượt xem toàn cục), mọi transaction phải xếp hàng chờ X-lock nối tiếp trên đúng hàng đó làm thông lượng tụt thảm hại và gây tràn connection pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá cách tách bộ đếm, phân bổ khóa hoặc xử lý theo hàng đợi giúp giảm tranh chấp ghi ra sao?"
+        knowledge: "Ba kỹ thuật giải tỏa Hot Row Contention: (1) Sharded Counters / Sub-buckets (tách 1 hàng đếm hoặc tồn kho thành K hàng con, phân tải ngẫu nhiên lúc ghi và cộng gộp `SUM()` lúc đọc/tổng hợp); (2) Batching / Asynchronous Queue (gom nhiều cập nhật nhỏ vào hàng đợi rồi gộp ghi 1 lần định kỳ); (3) Chuyển trạng thái đọc-kiểm tra-tính tổng sang sổ cái append-only (chỉ `INSERT` dòng biến động mới thay vì `UPDATE` một hàng số dư chung)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn kích thước batch và số thao tác trong transaction để giảm thời gian giữ khóa mà vẫn bảo đảm tính đúng đắn như thế nào?"
+        knowledge: "Tối ưu Batch Size trong giao dịch cập nhật lớn: gom vừa đủ thao tác liên quan trong một transaction để giảm chi phí mạng và fsync COMMIT (ví dụ vài trăm đến một nghìn dòng thay vì 1 dòng/tx hay 1 triệu dòng/tx), đồng thời giữ thời gian giữ khóa ở mức mili-giây để các luồng giao dịch trực tuyến khác có thể chen vào giữa các lô mà không bị chờ quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cân nhắc sắp xếp thứ tự cập nhật và dùng index phù hợp để tránh mở rộng phạm vi khóa ra sao?"
+        knowledge: "Thu hẹp Lock Footprint và tránh Deadlock: luôn bổ sung chỉ mục cho cột lọc ở `UPDATE`/`DELETE` và cột khóa ngoại (tránh quét toàn bảng làm khóa lan hoặc khóa bảng con khi xóa cha), đồng thời sắp xếp thứ tự các bản ghi cần cập nhật trong batch theo khóa chính tăng dần trước khi thực thi để loại bỏ va chạm chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định nguyên nhân lock contention tăng đột biến từ các chỉ số thời gian chờ, blocked sessions và số transaction hoạt động như thế nào?"
+        knowledge: "Chuẩn đoán nghẽn khóa từ hệ thống giám sát DB: kiểm tra biểu đồ Wait Events (ví dụ `Lock:tuple`, `Lock:transactionid` trong PostgreSQL Performance Insights hoặc `innodb_row_lock_time_avg` trong MySQL), đếm số blocked sessions, độ sâu cây chặn (blocking tree) và tìm xem có transaction lâu đời (`idle in transaction` hoặc batch job) nào đang đứng đầu chuỗi chặn hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ liên kết trace của request với transaction ID và câu SQL để tìm nơi xảy ra chờ khóa ra sao?"
+        knowledge: "Truy vết đầu cuối Application-to-Database: gắn metadata ngữ cảnh (Trace ID, Endpoint, User/Job ID) vào câu SQL qua comment (`/* trace_id=... */` hoặc `application_name` / `sqlcommenter`) và log DB; khi phát hiện lock wait từ `pg_stat_activity`/`pg_locks`, truy ngược ngay về chính xác endpoint/luồng code nào đang mở transaction giữ khóa quá lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt pool connection bị cạn do truy vấn chậm, lock wait và connection leak bằng những phép đo nào?"
+        knowledge: "Phân biệt 3 nguyên nhân Pool Exhaustion: (1) Truy vấn chậm (DB CPU/IOPS cao, các câu SELECT/JOIN chạy lâu nhưng không ở trạng thái waiting on lock); (2) Lock Wait (DB CPU thấp, `pg_stat_activity` cho thấy hàng loạt phiên ở trạng thái `active` đang chờ khóa từ một phiên blocker); (3) Connection Leak (connection bị ứng dụng giữ ở trạng thái `idle` hoặc `idle in transaction` kéo dài không có truy vấn mới nào chạy cho đến khi chạm `maxLifetime` hoặc leak threshold)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chọn cách tối ưu khi CPU cơ sở dữ liệu thấp nhưng độ trễ transaction tăng và số phiên chờ khóa cao như thế nào?"
+        knowledge: "Xử lý nghịch lý CPU thấp nhưng Latency rất cao (tắc nghẽn do Lock Contention thay vì thiếu phần cứng): tăng CPU hoặc tăng connection pool lúc này chỉ làm hàng đợi chờ khóa dài thêm; hướng xử lý đúng là tìm và loại bỏ phiên giữ khóa lâu (gọi API ngoài trong tx, thiếu commit), thu ngắn ranh giới giao dịch, thêm index cho lệnh UPDATE/FK hoặc tách hot row/chuyển sang hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá ảnh hưởng của tăng số worker hoặc pool connection lên mức tranh chấp cùng một hàng ra sao?"
+        knowledge: "Định luật suy giảm hiệu năng khi tăng Concurrency trên tài nguyên tranh chấp (Universal Scalability Law): nếu 100 worker cùng lao vào khóa một hot row, việc tăng pool size từ 20 lên 200 chỉ làm tăng chi phí context-switch, tăng xác suất deadlock/serialization failure và tăng thời gian chờ trung bình mà thông lượng thực tế thậm chí giảm mạnh; giải pháp là giới hạn concurrency tại ứng dụng hoặc phân mảnh khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định ngưỡng cảnh báo khi deadlock, serialization failure hoặc lock wait vượt mức bình thường ra sao?"
+        knowledge: "Thiết lập Alerting & SLO cho Concurrency Health: thiết lập đường cơ sở (baseline) lúc tải bình thường rồi đặt cảnh báo theo tốc độ tăng đột biến (rate/minute) của `deadlocks`, lỗi `40001`, số phiên chờ khóa vượt quá N giây, sự xuất hiện của `idle in transaction` > 30-60 giây, và tỷ lệ kết nối đang chờ trong HikariCP (`hikaricp_connections_pending > 0`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Kiểm thử tải đồng thời, điều tra sự cố và nghiệm thu sản xuất"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế thử nghiệm tải hỗn hợp đọc và ghi để đo thông lượng, độ trễ và tỷ lệ giao dịch bị hủy như thế nào?"
+        knowledge: "Thiết kế Concurrency Load Test thực tế: pha trộn luồng đọc báo cáo, đọc đơn lẻ và luồng ghi giao dịch theo đúng tỷ lệ production với phân bố tập trung (Zipfian/skewed vào nhóm bản ghi nóng thay vì rải đều), đo song song throughput (TPS), p95/p99 latency, tỷ lệ lỗi serialization/deadlock, số lần retry và độ dài hàng đợi lock wait."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô phỏng cạnh tranh cập nhật cùng một bản ghi để so sánh cách tiếp cận optimistic và pessimistic locking ra sao?"
+        knowledge: "Thử nghiệm đối chiếu Optimistic vs Pessimistic dưới các mức xung đột khác nhau (ví dụ 1%, 10%, 50% request chạm cùng 1 hàng): ở mức xung đột thấp, Optimistic đạt throughput cao hơn nhờ không giữ khóa DB; khi mức xung đột tăng cao, tỷ lệ retry của Optimistic tăng vọt làm lãng phí công việc và vượt trễ của Pessimistic (`FOR UPDATE`) vốn xếp hàng tuần tự sạch sẽ trong một lượt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra kết quả cuối của các transaction đồng thời bằng bất biến nghiệp vụ và lịch sử thực thi như thế nào?"
+        knowledge: "Kiểm chứng bất biến hậu tải (Post-Test Invariant Verification): sau khi chạy hàng nghìn giao dịch đồng thời, kiểm tra tổng đại số (conservation of money: tổng số dư mọi ví trước và sau chuyển khoản nội bộ phải bằng nhau, tổng tồn kho ban đầu trừ tổng đơn thành công phải bằng tồn kho cuối, không có bản ghi âm hoặc trùng idempotency key) và đối chiếu tổng số giao dịch client ghi nhận thành công với bản ghi thực tế trong DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích trường hợp chỉ số tổng hợp cuối cùng đúng nhưng một số giao dịch riêng lẻ vẫn bị mất cập nhật ra sao?"
+        knowledge: "Bẫy kiểm thử chỉ nhìn tổng kết quả cuối (Aggregate Masking): ví dụ hai giao dịch cộng 10 và trừ 10 bị lost update lẫn nhau hoặc một giao dịch thất bại âm thầm vẫn khiến tổng không đổi hoặc lệch nhau bù trừ; bắt buộc phải đối chiếu lịch sử từng giao dịch (sổ cái chi tiết ledger entries / version sequence) so với log phản hồi từng request ở client để phát hiện mất cập nhật từng giao dịch riêng lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức điều tra một sự cố số dư sai gồm tái hiện lịch thực thi, xác định isolation và rà soát retry như thế nào?"
+        knowledge: "Quy trình điều tra Postmortem sự cố sai lệch số dư: (1) dựng lại dòng thời gian từ audit/ledger log, app trace và DB transaction ID quanh thời điểm phát sinh sai lệch; (2) kiểm tra mức isolation thực tế đang cấu hình ở connection/framework/DB; (3) rà soát code tìm chỗ đọc-rồi-ghi thiếu khóa, retry sai ranh giới (stale L1 cache hoặc retry thao tác không idempotent) hoặc thiếu kiểm tra điều kiện tại DB; (4) viết test tái hiện chính xác lỗi trước khi vá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định thay đổi isolation, bổ sung constraint hay sửa thiết kế nghiệp vụ dựa trên bằng chứng nào?"
+        knowledge: "Chọn giải pháp khắc phục đúng căn nguyên: bổ sung `CHECK`/`UNIQUE` constraint nếu lỗi do thiếu bảo vệ miền giá trị hoặc trùng key; nâng isolation/thêm `FOR UPDATE` hoặc Conditional Update nếu lỗi do xen kẽ đọc-ghi (Lost Update/Write Skew) và xung đột ở mức chấp nhận được; sửa thiết kế nghiệp vụ (như tách hot row, chuyển sang sổ cái append-only hoặc xếp hàng tuần tự) nếu khóa chặt làm tắc nghẽn thông lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đặt các tiêu chí nghiệm thu nào về tính đúng đắn, deadlock, độ trễ và khả năng phục hồi trước khi đưa xử lý đồng thời vào sản xuất?"
+        knowledge: "Bộ tiêu chí Production Readiness cho hệ thống giao dịch đồng thời: 100% bất biến dữ liệu và kiểm thử tranh chấp tự động (barrier tests + chaos/fault injection) đạt chuẩn không mất dữ liệu/trùng giao dịch; p95/p99 latency, tỷ lệ deadlock/serialization retry và độ dài lock wait nằm trong ngân sách SLA dưới tải đỉnh gấp 2x; đầy đủ timeout đa tầng, idempotency key và dashboard cảnh báo nghẽn khóa/connection pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []

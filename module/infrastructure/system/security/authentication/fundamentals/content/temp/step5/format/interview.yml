@@ -1,0 +1,478 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên lý xác thực, ranh giới tin cậy và đăng ký tài khoản"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt định danh, xác thực danh tính và phân quyền trong một hệ thống ứng dụng như thế nào?"
+        knowledge: "Phân biệt 3 khái niệm: Identification (tuyên bố danh tính qua username, email hoặc subject ID), Authentication (chứng minh quyền sở hữu credential gắn với danh tính đó), và Authorization (quyết định quyền truy cập tài nguyên sau khi danh tính đã được xác thực); hiểu vì sao tách bạch 3 bước giúp tránh nhầm lẫn giữa ai đang gọi và được phép làm gì."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ mô hình hóa vòng đời xác thực từ đăng ký, chứng minh quyền sở hữu credential, đăng nhập đến thu hồi ra sao?"
+        knowledge: "Vòng đời credential và phiên xác thực theo các pha: Onboarding/Issuance (tạo danh tính và phát hành credential ban đầu), Verification/Proof of Possession (kiểm tra credential khi đăng nhập), Maintenance/Rotation (đổi, gia hạn, đồng bộ), và Revocation/Deprovisioning (thu hồi khi lộ, hết hạn hoặc rời hệ thống)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định trust boundary giữa người dùng, thiết bị, ứng dụng client, identity provider và service đích như thế nào?"
+        knowledge: "Mô hình hóa trust boundary bằng cách xác định thành phần nào do người dùng kiểm soát (trình duyệt, thiết bị, app client — không thể tin hoàn toàn), kênh truyền (TLS), thực thể xác thực (IdP/Auth Server) và Resource Server; làm rõ ranh giới nào đòi hỏi xác minh mật mã hoặc chữ ký thay vì tin header hay client state."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt identifier, authenticator, credential và yếu tố xác thực trong một luồng đăng nhập ra sao?"
+        knowledge: "Khái niệm cốt lõi trong mô hình xác thực (theo NIST SP 800-63B): Identifier (định danh công khai như email, user ID), Authenticator (thiết bị hoặc phương tiện nắm giữ bí mật như FIDO key, app TOTP), Credential (cấu trúc liên kết danh tính với authenticator/khóa), và Authentication Factor (bản chất bằng chứng: biết, sở hữu, sinh trắc)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích ba nhóm yếu tố biết, sở hữu và sinh trắc học cùng giới hạn khi kết hợp chúng như thế nào?"
+        knowledge: "Ba nhóm yếu tố xác thực: Knowledge (mật khẩu, PIN — dễ lộ và tái sử dụng), Possession (khóa cứng, thiết bị giữ khóa — phụ thuộc bảo vệ phần cứng/thiết bị), và Inherence (sinh trắc học — không thể thu hồi nếu lộ mẫu gốc, cần liveness detection và xử lý cục bộ trên thiết bị thay vì gửi raw biometric)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá độ mạnh của một phương thức xác thực theo khả năng chống giả mạo, phishing, replay và chiếm đoạt credential ra sao?"
+        knowledge: "Các tiêu chí đánh giá độ mạnh phương thức xác thực: kháng giả mạo (cryptographic proof so với shared secret), kháng phishing (origin-bound như WebAuthn so với chuyển tiếp được như OTP), kháng replay (challenge-response/nonce), và mức độ tác động khi credential bị rò rỉ trên server hoặc client."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn xác thực phù hợp cho người dùng tương tác, workload máy-với-máy và thiết bị không có giao diện như thế nào?"
+        knowledge: "Phân loại đối tượng xác thực: Interactive user (trình duyệt/mobile hỗ trợ passkey, OIDC, MFA), Service-to-service workload (non-interactive, ưu tiên mTLS, workload identity ngắn hạn thay vì API key tĩnh), và Headless/Constrained device (OAuth 2.0 Device Authorization Grant hoặc client certificate nhúng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế chính sách xác thực nhất quán cho web, mobile, API và ứng dụng nội bộ mà vẫn phù hợp từng môi trường ra sao?"
+        knowledge: "Nguyên tắc chuẩn hóa chính sách xác thực tập trung (centralized IdP/auth policy) kết hợp thích nghi theo đặc thù từng kênh: Web (cookie HttpOnly/SameSite), Mobile (AppAuth/system browser kết hợp secure keystore), API (short-lived bearer hoặc sender-constrained token), và Internal app (SSO kết hợp device posture)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt xác minh danh tính ban đầu với xác thực lại trong các phiên sử dụng kéo dài như thế nào?"
+        knowledge: "Sự khác biệt giữa Initial Identity Verification (xác thực đầy đủ khi thiết lập phiên mới) và Re-authentication (yêu cầu chứng minh lại credential trong phiên đang tồn tại để bảo vệ trước thiết bị bị bỏ quên hoặc session hijacking)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác định khi nào một hành động nhạy cảm cần step-up authentication thay vì chỉ tin phiên đăng nhập hiện tại ra sao?"
+        knowledge: "Khái niệm Step-up Authentication: đánh giá mức nhạy cảm của thao tác (đổi credential, chuyển tiền, cấp quyền) và tín hiệu rủi ro phiên (tuổi phiên, thay đổi ngữ cảnh) để buộc xác thực lại bằng yếu tố mạnh (như passkey hoặc MFA) trước khi thực thi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ lựa chọn yêu cầu độ mạnh xác thực theo mức rủi ro của tài khoản, dữ liệu và thao tác nghiệp vụ như thế nào?"
+        knowledge: "Ánh xạ Authentication Assurance Level (AAL) theo mô hình rủi ro: phân loại tài sản/dữ liệu và hậu quả khi bị chiếm đoạt để quyết định chỉ dùng 1 yếu tố, bắt buộc MFA, hay đòi hỏi xác thực kháng phishing có ràng buộc phần cứng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ thiết kế quy trình đăng ký tài khoản để hạn chế tạo danh tính giả và chiếm đoạt tài khoản ngay từ đầu ra sao?"
+        knowledge: "Các cơ chế bảo vệ pha đăng ký: xác minh kênh liên hệ (email/phone verification) trước khi kích hoạt, chống đăng ký tự động (rate limit, bot detection), kiểm tra chính sách mật khẩu/credential yếu và ngăn tạo trùng hoặc chiếm trước định danh (pre-hijacking)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ phân biệt account proofing với authentication và xác định mức độ kiểm tra danh tính phù hợp theo dịch vụ như thế nào?"
+        knowledge: "Phân biệt Identity Proofing (xác minh danh tính thực ngoài đời gắn với tài khoản qua tài liệu, eKYC hoặc kênh tin cậy — IAL) với Authentication (chứng minh người quay lại đúng là chủ tài khoản đã tạo — AAL), từ đó chọn mức proofing tương xứng rủi ro dịch vụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn sẽ thiết kế quy trình thay đổi email hoặc số điện thoại đăng nhập để ngăn kẻ tấn công chiếm quyền liên kết tài khoản ra sao?"
+        knowledge: "Kiểm soát thay đổi primary identifier (email/SĐT): yêu cầu xác thực lại hiện tại (step-up), xác minh quyền kiểm soát định danh mới qua OTP/link một lần, thông báo tới kênh cũ và thu hồi hoặc đánh dấu phiên liên quan để chặn chiếm đoạt liên kết tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Quản lý mật khẩu, Password Hashing và chống lạm dụng đăng nhập"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích password hashing khác với encryption và vì sao mật khẩu không nên được lưu dạng có thể giải mã như thế nào?"
+        knowledge: "Bản chất hàm băm một chiều (one-way password hashing) so với mã hóa hai chiều (encryption): server không cần biết lại mật khẩu gốc để xác minh, giúp loại bỏ rủi ro giải mã hàng loạt nếu database hoặc encryption key bị rò rỉ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn Argon2id, scrypt, bcrypt hoặc PBKDF2 theo môi trường triển khai và yêu cầu tương thích ra sao?"
+        knowledge: "Đặc tính của các Key Derivation Function (KDF): Argon2id (memory-hard, kháng GPU/ASIC và side-channel — ưu tiên hiện nay), scrypt (memory-hard), bcrypt (giới hạn độ dài 72 byte và ít memory-hard hơn), và PBKDF2 (chỉ CPU-bound nhưng thường dùng khi cần tuân thủ FIPS hoặc môi trường hạn chế)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định cost parameters của password hashing dựa trên tài nguyên máy chủ và mục tiêu chống dò mật khẩu như thế nào?"
+        knowledge: "Nguyên tắc điều chỉnh cost parameters (memory, iterations/time cost, parallelism): cân bằng giữa ngưỡng trễ chấp nhận được khi đăng nhập trên phần cứng thực tế và chi phí tấn công brute force của kẻ tấn công, đồng thời tránh làm cạn kiệt RAM/CPU dẫn đến DoS."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích vai trò của salt riêng cho từng mật khẩu và pepper được quản lý tách biệt ra sao?"
+        knowledge: "Cơ chế của Salt (chuỗi ngẫu nhiên duy nhất cho từng mật khẩu lưu kèm hash để vô hiệu hóa rainbow table và hash trùng lặp) và Pepper (bí mật ứng dụng quản lý ngoài DB như KMS/HSM để bảo vệ thêm ngay cả khi chỉ bảng user bị lộ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế nâng cấp password hash theo kiểu rehash-on-login khi thuật toán hoặc cost parameters thay đổi như thế nào?"
+        knowledge: "Chiến lược nâng cấp hash không gián đoạn (Rehash-on-login): lưu metadata thuật toán và cost vào chuỗi hash chuẩn (như PHC format), kiểm tra khi người dùng đăng nhập thành công bằng mật khẩu gốc, và tính lại hash mới ngay trước khi lưu đè."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý mật khẩu yếu, mật khẩu phổ biến và mật khẩu đã xuất hiện trong dữ liệu rò rỉ bằng chính sách nào?"
+        knowledge: "Chính sách kiểm soát chất lượng mật khẩu theo chuẩn hiện đại (NIST SP 800-63B): chặn mật khẩu phổ biến và mật khẩu đã lộ trong breach database (ví dụ kiểm tra k-anonymity), ưu tiên độ dài tối thiểu thay vì quy tắc ký tự phức tạp hình thức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ cân bằng password length, passphrase, password manager và yêu cầu đổi mật khẩu định kỳ theo rủi ro ra sao?"
+        knowledge: "Đánh đổi giữa tính sử dụng và entropy: khuyến khích passphrase dài và hỗ trợ password manager (không chặn paste, hỗ trợ autofill), đồng thời loại bỏ ép buộc đổi mật khẩu định kỳ khi không có dấu hiệu xâm phạm vì dễ dẫn đến mật khẩu yếu dễ đoán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ ngăn password enumeration khi phản hồi đăng nhập hoặc khôi phục tài khoản có thể tiết lộ email tồn tại như thế nào?"
+        knowledge: "Nguyên lý chống Account Enumeration: thống nhất mã phản hồi, cấu trúc thông báo, và thời gian xử lý (constant-time hoặc thực hiện dummy hash check khi user không tồn tại) trên các endpoint đăng nhập, đăng ký và quên mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ lựa chọn thông báo lỗi đăng nhập và thời gian phản hồi để hạn chế dò tìm tài khoản mà vẫn hỗ trợ người dùng ra sao?"
+        knowledge: "Thiết kế UX an toàn cho lỗi đăng nhập: dùng thông điệp chung (ví dụ sai thông tin đăng nhập) để tránh rò rỉ trạng thái tài khoản, kết hợp hướng dẫn khôi phục chuẩn hóa mà không phân biệt email đã đăng ký hay chưa qua phản hồi tức thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ thiết kế rate limiting và progressive delay chống brute force, password spraying và credential stuffing như thế nào?"
+        knowledge: "Kiến trúc Rate Limiting đa chiều (theo IP, cặp IP và tài khoản, subnet/ASN, thiết bị) kết hợp Progressive Delay hoặc Exponential Backoff để làm chậm tấn công tự động mà vẫn hạn chế ảnh hưởng người dùng hợp lệ qua NAT."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ phân biệt brute force, password spraying và credential stuffing qua mẫu lưu lượng và nguồn credential ra sao?"
+        knowledge: "Nhận diện 3 mô hình tấn công qua dấu hiệu lưu lượng: Brute Force (nhiều mật khẩu vào 1 tài khoản), Password Spraying (vài mật khẩu phổ biến rải lên nhiều tài khoản để né ngưỡng khóa từng user), và Credential Stuffing (cặp email-mật khẩu rò rỉ thử hàng loạt với tỷ lệ khớp cao từ hạ tầng phân tán)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ đánh giá rủi ro khóa tài khoản cứng sau nhiều lần đăng nhập sai và lựa chọn biện pháp chống denial of service phù hợp như thế nào?"
+        knowledge: "Hạn chế của Hard Account Lockout (dễ bị kẻ tấn công lợi dụng khóa tài khoản hàng loạt gây DoS) và các phương án thay thế: khóa tạm thời theo thời gian tăng dần, thách thức bổ sung theo rủi ro, hoặc chặn ở tầng IP và tín hiệu thiết bị."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ xác định khi nào nên yêu cầu CAPTCHA, step-up hoặc xác minh bổ sung khi phát hiện hành vi đăng nhập bất thường ra sao?"
+        knowledge: "Sử dụng Risk-based Challenge (CAPTCHA, email/MFA verification, step-up): kích hoạt có chọn lọc khi vượt ngưỡng bất thường (tín hiệu bot, IP danh tiếng xấu, đột biến credential stuffing) để giữ ma sát thấp cho người dùng bình thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Xác thực đa yếu tố (MFA), OTP và quản lý thiết bị xác thực"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế multi-factor authentication và giải thích vì sao hai yếu tố thuộc cùng một nhóm không tạo thành MFA đúng nghĩa như thế nào?"
+        knowledge: "Bản chất của Multi-Factor Authentication: đòi hỏi tối thiểu hai yếu tố thuộc các nhóm độc lập (Knowledge, Possession, Inherence); kết hợp hai yếu tố cùng nhóm (ví dụ mật khẩu và câu hỏi bảo mật) chỉ là xác thực đa bước chứ không tăng độ đảm bảo độc lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ so sánh TOTP, HOTP, push notification, SMS OTP và email OTP về khả năng chống phishing và chiếm đoạt như thế nào?"
+        knowledge: "So sánh cơ chế truyền và khả năng chống tấn công của các loại MFA: TOTP/HOTP (shared secret trên app, dễ bị phishing qua AiTM proxy), Push MFA (phụ thuộc bảo vệ ngữ cảnh chống MFA fatigue), SMS/Email OTP (phụ thuộc an toàn mạng viễn thông hoặc hộp thư, dễ bị chuyển tiếp hoặc chiếm kênh)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích cách TOTP dùng secret và thời gian để tạo mã dùng một lần, cùng cách xử lý lệch đồng hồ ra sao?"
+        knowledge: "Cơ chế TOTP (RFC 6238): kết hợp secret chia sẻ và bộ đếm thời gian chia theo time-step (thường 30s) qua HMAC để sinh mã ngắn; xử lý clock drift bằng cửa sổ dung sai (time window ±1 bước) có kiểm soát mà không mở rộng quá mức làm tăng rủi ro đoán mã."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ bảo vệ secret TOTP khi cấp phát, hiển thị QR code, lưu trữ và thay thế thiết bị xác thực như thế nào?"
+        knowledge: "Vòng đời bảo mật TOTP secret: sinh bằng CSPRNG đủ entropy, truyền an toàn qua kênh TLS khi hiển thị QR (không cache hoặc log URI otpauth), mã hóa secret ở phía server (encryption at rest/KMS) và vô hiệu hóa secret cũ khi thay thiết bị."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định cách ngăn một OTP bị sử dụng lại hoặc bị thử nhiều lần trong cửa sổ thời gian hợp lệ ra sao?"
+        knowledge: "Bảo vệ tính chất dùng một lần và chống brute-force OTP: lưu dấu timestamp hoặc counter của mã đã dùng thành công để chặn replay trong cùng cửa sổ hợp lệ, đồng thời áp đặt rate limit nghiêm ngặt theo user và session cho số lần nhập sai OTP."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế push MFA có number matching hoặc thông tin ngữ cảnh để giảm MFA fatigue như thế nào?"
+        knowledge: "Giảm thiểu tấn công MFA Fatigue (Push Bombing): bổ sung Number Matching (yêu cầu nhập hoặc chọn đúng số hiển thị trên màn hình đăng nhập) và hiển thị thông tin ngữ cảnh (ứng dụng, vị trí ước lượng, thiết bị) thay vì chỉ nút Approve đơn giản, kèm giới hạn tần suất gửi push."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đánh giá rủi ro SMS OTP trước SIM swap, chuyển tiếp tin nhắn và chiếm quyền số điện thoại ra sao?"
+        knowledge: "Các lỗ hổng đặc thù của SMS OTP: SIM swapping (social engineering nhà mạng), định tuyến hoặc chuyển tiếp SS7/eSIM, xem trộm thông báo màn hình khóa, và mất kiểm soát khi đổi số điện thoại — lý do SMS chỉ nên là phương án dự phòng hoặc cho rủi ro thấp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế recovery codes dùng một lần và bảo đảm mã dự phòng không trở thành điểm yếu của MFA như thế nào?"
+        knowledge: "Thiết kế Recovery Codes an toàn: sinh ngẫu nhiên độ entropy cao, hiển thị một lần cho người dùng lưu ngoại tuyến, lưu trữ dạng băm một chiều (hashed) trong DB, đánh dấu tiêu hủy ngay sau khi dùng và bắt buộc xác thực mạnh trước khi cấp lại bộ mã mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định quy trình thay đổi hoặc mất thiết bị MFA mà không cho phép kẻ tấn công dùng hỗ trợ khách hàng để vượt xác thực ra sao?"
+        knowledge: "Quy trình đặt lại hoặc thay thế MFA chống thao túng Support: cấm nhân viên hỗ trợ tự tắt MFA chỉ dựa trên thông tin cơ bản; yêu cầu chuỗi xác minh đa lớp (recovery code, thiết bị tin cậy khác, hoặc identity proofing có độ trễ/cảnh báo chờ) kèm log kiểm toán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Passkey, WebAuthn và FIDO2"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt passkey, passwordless authentication và MFA trong các tình huống sử dụng thực tế như thế nào?"
+        knowledge: "Mối quan hệ giữa các khái niệm: Passwordless (đăng nhập không cần mật khẩu), MFA (đòi hỏi từ hai yếu tố độc lập trở lên), và Passkey (credential FIDO2/WebAuthn có thể thỏa mãn cả hai khi kết hợp possession của thiết bị/khóa với user verification như sinh trắc học hoặc PIN cục bộ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ mô tả WebAuthn và FIDO2 dùng cặp khóa công khai-riêng để xác thực với relying party như thế nào?"
+        knowledge: "Kiến trúc FIDO2/WebAuthn (CTAP và WebAuthn API): client/authenticator tạo cặp khóa bất đối xứng riêng cho từng Relying Party (RP), gửi public key và credential ID lên server lúc đăng ký, và dùng private key ký challenge ở thiết bị trong mỗi lần xác thực."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích vai trò của challenge, origin, RP ID và chữ ký trong việc chống phishing của WebAuthn ra sao?"
+        knowledge: "Cơ chế chống phishing mật mã học của WebAuthn: trình duyệt thu thập origin thực tế đưa vào clientDataJSON, authenticator ràng buộc chữ ký với rpIdHash (SHA-256 của RP ID) và challenge ngẫu nhiên do server cấp — khiến trang giả mạo khác domain không thể dùng lại assertion."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định cách server kiểm tra challenge chưa dùng, origin đúng và RP ID hash hợp lệ khi xác minh assertion như thế nào?"
+        knowledge: "Các bước xác minh assertion phía server: kiểm tra challenge khớp phiên hiện tại và chưa từng dùng (xóa ngay sau kiểm tra để chống replay), xác thực origin nằm trong danh sách cho phép, đối chiếu rpIdHash, kiểm tra flags (UP/UV), xác minh chữ ký bằng public key đã lưu và theo dõi signCount nếu áp dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt user presence với user verification trong một lần xác thực passkey ra sao?"
+        knowledge: "Phân biệt cờ User Presence (UP — xác nhận có người thật chạm hoặc tương tác vật lý, chống ký ngầm từ xa) và User Verification (UV — xác minh đúng chủ sở hữu qua sinh trắc học hoặc PIN cục bộ trên authenticator để đáp ứng đa yếu tố)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ so sánh passkey đồng bộ qua hệ sinh thái thiết bị với credential gắn thiết bị về khả năng phục hồi và rủi ro ra sao?"
+        knowledge: "Đánh đổi giữa Synced Passkeys (đồng bộ qua cloud keychain của hệ sinh thái giúp phục hồi dễ khi mất máy nhưng mở rộng bề mặt tin cậy sang tài khoản cloud) và Device-bound Passkeys (khóa phần cứng/TPM không xuất ra ngoài, độ cô lập cao nhưng đòi hỏi quy trình backup/multi-key)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế quy trình đăng ký nhiều passkey và quản lý danh sách authenticator cho một tài khoản như thế nào?"
+        knowledge: "Quản lý nhiều passkey cho một tài khoản: lưu danh sách credentialId, public key, metadata thiết bị (transports, tên gợi nhớ, thời điểm tạo và dùng gần nhất), hỗ trợ đăng ký dự phòng nhiều thiết bị và tránh trùng lặp qua excludeCredentials."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xử lý mất thiết bị chứa passkey và thu hồi credential không còn kiểm soát được ra sao?"
+        knowledge: "Xử lý mất thiết bị chứa passkey: cho phép người dùng tự thu hồi từng credentialId sau khi step-up bằng yếu tố dự phòng khác, kết hợp cơ chế khôi phục khi toàn bộ passkey bị mất để tránh khóa chết tài khoản nhưng không hạ cấp xuống kênh yếu hơn mức cho phép."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ đánh giá vai trò của attestation trong WebAuthn và xác định khi nào ứng dụng thực sự cần kiểm tra loại authenticator như thế nào?"
+        knowledge: "Vai trò của Attestation trong WebAuthn: chứng minh nguồn gốc phần cứng hoặc model authenticator (AAGUID, chuỗi chứng chỉ nhà sản xuất) trong pha đăng ký; ứng dụng đại chúng thường dùng none để bảo vệ quyền riêng tư, chỉ dùng direct hoặc enterprise khi chính sách tuân thủ yêu cầu hardware key cụ thể."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Xác thực dựa trên chứng chỉ (PKI, Client Certificate và mTLS)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt xác thực dựa trên certificate với xác thực bằng password hoặc shared secret trong môi trường doanh nghiệp ra sao?"
+        knowledge: "Điểm khác biệt cốt lõi giữa Certificate-based Auth (xác thực bất đối xứng dựa trên chứng minh sở hữu private key và chuỗi tin cậy CA mà không truyền bí mật qua mạng) với Password hoặc Shared Secret (cả hai bên biết cùng bí mật, dễ lộ khi truyền hoặc rò rỉ kho lưu trữ server)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ mô tả PKI, certificate chain, trust anchor và quá trình xác minh chứng chỉ client như thế nào?"
+        knowledge: "Cấu trúc xác minh PKI: Trust Anchor (Root CA tin cậy cấu hình sẵn), Certificate Chain (Leaf tới Intermediate CA tới Root), kiểm tra chữ ký từng mắt xích, tính toàn vẹn đường dẫn và bằng chứng sở hữu private key trong quá trình TLS handshake (CertificateVerify)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế mTLS để xác thực workload giữa các service và quản lý certificate lifecycle ra sao?"
+        knowledge: "Cơ chế Mutual TLS (mTLS) cho workload-to-workload: cả client và server đều xuất trình chứng chỉ và xác minh chéo trong TLS handshake; kết hợp quản lý vòng đời ngắn hạn (ephemeral certs qua SPIFFE/SPIRE, internal CA) để giảm thiểu tác động nếu private key bị lộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ kiểm tra subject, SAN, EKU, issuer và thời hạn chứng chỉ khi xác thực client certificate như thế nào?"
+        knowledge: "Các trường cần kiểm tra và ánh xạ định danh khi xác thực client certificate: tính hợp lệ thời gian (notBefore/notAfter), Issuer khớp CA được ủy quyền, Extended Key Usage (chứa id-kp-clientAuth), và trích xuất danh tính workload/user từ SAN (URI, DNS, email) hoặc Subject thay vì chỉ tin mỗi chain hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt thu hồi chứng chỉ bằng CRL và OCSP cùng các giới hạn khi trạng thái thu hồi không truy cập được ra sao?"
+        knowledge: "Cơ chế thu hồi chứng chỉ: CRL (danh sách thu hồi định kỳ, có độ trễ cập nhật và băng thông lớn) so với OCSP/OCSP Stapling (truy vấn trạng thái thời gian thực hoặc đính kèm qua TLS), cùng bài toán quyết định fail-open hay fail-closed khi responder không truy cập được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ tổ chức cấp mới, gia hạn và xoay vòng certificate tự động để tránh gián đoạn dịch vụ như thế nào?"
+        knowledge: "Tự động hóa vòng đời chứng chỉ (ACME, cert-manager, service mesh CA): cấp chứng chỉ thời hạn ngắn, gia hạn tự động trước ngưỡng hết hạn (ví dụ 2/3 TTL), reload không gián đoạn (hot reload với hiệu lực chồng lấp) và giám sát cảnh báo chứng chỉ sắp hết hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Quản lý Phiên (Session), Cookie và Bảo mật Token"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích session cookie duy trì trạng thái xác thực sau đăng nhập và các thuộc tính Secure, HttpOnly, SameSite bảo vệ nó ra sao?"
+        knowledge: "Cơ chế session cookie và bộ thuộc tính bảo vệ trên trình duyệt: Secure (chỉ gửi qua HTTPS), HttpOnly (chặn JavaScript đọc qua document.cookie để giảm tác động XSS), và SameSite (Lax/Strict/None để kiểm soát việc gửi cookie theo ngữ cảnh cross-site)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt session ID với access token và lựa chọn mô hình stateful hoặc stateless theo yêu cầu nào?"
+        knowledge: "So sánh Stateful Session ID (chuỗi ngẫu nhiên không mang nghĩa, kiểm soát thu hồi tức thì tại store server/Redis) với Stateless Access Token (như JWT tự chứa claim, giảm tra cứu DB nhưng khó thu hồi ngay trước khi hết hạn); cân nhắc mô hình lai hoặc thời hạn ngắn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ ngăn session fixation bằng cách thay session identifier sau khi xác thực hoặc nâng quyền như thế nào?"
+        knowledge: "Cơ chế tấn công Session Fixation (kẻ tấn công gài sẵn session ID trước khi nạn nhân đăng nhập) và biện pháp phòng ngừa bắt buộc: tái tạo (regenerate) session ID mới và hủy session cũ ngay tại thời điểm đăng nhập thành công hoặc thay đổi mức quyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế idle timeout và absolute timeout để giới hạn thời gian sử dụng phiên bị bỏ quên ra sao?"
+        knowledge: "Thiết kế thời hạn phiên với hai ngưỡng bổ sung nhau: Idle Timeout (đóng phiên nếu không có hoạt động trong một khoảng thời gian) và Absolute Timeout (giới hạn tuổi tối đa của phiên bất kể hoạt động liên tục để buộc xác thực lại định kỳ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý logout, revoke session và đăng xuất toàn bộ thiết bị khi credential bị xâm phạm như thế nào?"
+        knowledge: "Quản lý thu hồi phiên chủ động: logout cần xóa state phiên trên server/cache chứ không chỉ xóa cookie phía client; cung cấp cơ chế đăng xuất toàn bộ thiết bị bằng cách gắn session_version hoặc danh sách phiên hoạt động khi đổi mật khẩu, nghi bị chiếm hoặc mất thiết bị."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích CSRF có thể khai thác cookie xác thực được trình duyệt tự động gửi và cách phòng vệ phù hợp ra sao?"
+        knowledge: "Nguyên lý Cross-Site Request Forgery (CSRF): lợi dụng trình duyệt tự động đính kèm cookie xác thực từ yêu cầu khởi phát bởi trang độc hại khác origin; các lớp phòng vệ gồm SameSite cookie, Anti-CSRF Token (Synchronizer hoặc Double Submit), và kiểm tra Origin/Referer cho state-changing requests."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ bảo vệ token trong ứng dụng web và mobile để giảm rủi ro XSS, malware hoặc backup không an toàn như thế nào?"
+        knowledge: "Rủi ro lưu trữ token ở client: trên Web tránh localStorage/sessionStorage nếu có nguy cơ XSS (ưu tiên BFF pattern với HttpOnly cookie); trên Mobile lưu trong hardware-backed secure storage (Keychain/Keystore) và loại trừ khỏi cloud backup không mã hóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt access token và refresh token về quyền hạn, thời hạn và nơi lưu trữ như thế nào?"
+        knowledge: "Phân tách vai trò Access Token (quyền truy cập tài nguyên cụ thể, TTL ngắn, gửi tới Resource Server) và Refresh Token (chỉ dùng tại Authorization Server để xin cấp lại access token, TTL dài hơn, cần bảo vệ chặt và gắn cơ chế thu hồi/xoay vòng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ lựa chọn opaque token với introspection hoặc JWT tự xác minh theo yêu cầu thu hồi và độ trễ ra sao?"
+        knowledge: "Đánh đổi giữa Opaque Token kèm Token Introspection (RFC 7662 — kiểm tra trực tiếp trạng thái thu hồi và quyền mới nhất tại Auth Server nhưng tăng độ trễ và phụ thuộc mạng) với Self-contained JWT (xác minh cục bộ bằng public key nhanh, độc lập nhưng chấp nhận khoảng trễ thu hồi bằng TTL ngắn)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác minh JWT bằng cách kiểm tra chữ ký, thuật toán, issuer, audience, expiration và not-before như thế nào?"
+        knowledge: "Quy trình xác minh JWT chuẩn xác: ép buộc danh sách thuật toán cho phép (chặn alg=none hoặc nhầm lẫn RS256/HS256), xác minh chữ ký bằng key hợp lệ qua kid đáng tin, và kiểm tra đầy đủ các claim iss, aud, exp, nbf (có xử lý clock skew nhỏ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ thiết kế refresh token rotation và phát hiện reuse để nhận biết token family có thể đã bị đánh cắp ra sao?"
+        knowledge: "Cơ chế Refresh Token Rotation và Reuse Detection: mỗi lần làm mới cấp cặp token mới và vô hiệu hóa refresh token cũ; nếu phát hiện token cũ bị sử dụng lại (dấu hiệu đã bị đánh cắp và replay), lập tức thu hồi toàn bộ token family của phiên đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ giảm nguy cơ token replay bằng nonce, DPoP hoặc mTLS-bound access token theo bối cảnh nào?"
+        knowledge: "Sender-constrained Tokens để chống token replay khi bearer token bị lộ: sử dụng DPoP (Demonstrating Proof-of-Possession — client ký từng request bằng ephemeral key gắn jkt vào token) hoặc mTLS-bound token (cnf.x5t#S256 khớp client cert), kết hợp jti/nonce cho các giao dịch đặc biệt nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ xác định rủi ro khi token xuất hiện trong URL, log, crash report hoặc referrer và cách loại bỏ chúng như thế nào?"
+        knowledge: "Các kênh rò rỉ token ngoài ý muốn: query string URL (lộ qua browser history, HTTP Referer, proxy access log), log ứng dụng, crash dump và công cụ analytics/APM; cách phòng tránh là truyền token qua Authorization header hoặc POST body, thiết lập Referrer-Policy và redaction log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Liên kết danh tính (Federation), OIDC, SAML và Provisioning"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt OpenID Connect với OAuth 2.0 và giải thích ID token không phải access token như thế nào?"
+        knowledge: "Phân biệt mục đích thiết kế: OAuth 2.0 là giao thức ủy quyền truy cập tài nguyên (Access Token dành cho Resource Server, client không nên tự diễn giải), còn OpenID Connect (OIDC) xây dựng lớp xác thực phía trên trả về ID Token (JWT xác nhận danh tính và ngữ cảnh đăng nhập dành riêng cho Client/Relying Party)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ mô tả Authorization Code Flow với PKCE và vai trò của state, nonce trong bảo vệ luồng đăng nhập ra sao?"
+        knowledge: "Luồng Authorization Code Flow với PKCE (Proof Key for Code Exchange — code_verifier/code_challenge bảo vệ mã ủy quyền khỏi bị chặn đổi lấy token), kết hợp tham số state (chống CSRF và gắn ngữ cảnh phiên trình duyệt) và nonce (gắn ID Token với phiên auth để chống replay)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế Single Sign-On qua OIDC hoặc SAML giữa identity provider và nhiều ứng dụng relying party như thế nào?"
+        knowledge: "Mô hình Single Sign-On (SSO) giữa Identity Provider (IdP) và nhiều Relying Party/Service Provider (SP): phân biệt OIDC (JSON/REST/JWT hiện đại, phù hợp web/mobile/API) với SAML 2.0 (XML assertions/signatures phổ biến ở doanh nghiệp), quản lý trust metadata, chữ ký và luồng đăng xuất (Single Logout/Back-channel logout)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ liên kết tài khoản cục bộ với danh tính liên kết dựa trên issuer và subject ổn định để tránh account takeover ra sao?"
+        knowledge: "Nguyên tắc liên kết danh tính (Account Linking) an toàn trong OIDC/SAML: định danh bất biến là cặp (iss, sub) hoặc cặp (Issuer, NameID) ổn định trong SAML, tuyệt đối không dùng thuộc tính có thể thay đổi hoặc chưa xác minh (như tên hiển thị hay email chưa verify) làm khóa chính ánh xạ tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý trường hợp hai identity provider trả cùng email nhưng không chứng minh cùng một chủ thể như thế nào?"
+        knowledge: "Xử lý xung đột email giữa nhiều IdP (chống Pre-hijacking và Account Takeover): không tự động gộp hai danh tính liên kết chỉ vì trùng trường email; yêu cầu xác minh email_verified từ IdP tin cậy và buộc chủ tài khoản hiện tại xác thực trước khi liên kết thêm phương thức đăng nhập mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế Just-in-Time provisioning và đồng bộ vòng đời tài khoản bằng SCIM mà không cấp quyền quá mức ra sao?"
+        knowledge: "Quản lý vòng đời tài khoản liên kết: Just-in-Time (JIT) provisioning tạo tài khoản khi đăng nhập lần đầu nhưng cần gán quyền tối thiểu (least privilege) và kiểm soát claim mapping; SCIM cho phép IdP đồng bộ chủ động việc tạo, cập nhật nhóm/role và vô hiệu hóa kịp thời khi nhân sự nghỉ việc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt đăng nhập bằng IdP với việc ứng dụng tự quản lý mật khẩu và session về trách nhiệm bảo mật như thế nào?"
+        knowledge: "Phân chia ranh giới trách nhiệm bảo mật khi dùng IdP ngoài/doanh nghiệp: IdP chịu trách nhiệm xác thực credential, MFA và quản lý phiên SSO; ứng dụng vẫn chịu trách nhiệm xác minh assertion/token, quản lý phiên cục bộ, kiểm soát authorization và xử lý thu hồi/đăng xuất phía app."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Khôi phục tài khoản và xử lý sự cố chiếm đoạt"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng quy trình khôi phục tài khoản khi người dùng mất password, email, điện thoại và toàn bộ yếu tố MFA ra sao?"
+        knowledge: "Nguyên tắc thiết kế Recovery Fallback khi mất toàn bộ yếu tố: xây dựng thang phục hồi theo mức độ đảm bảo (recovery codes dự phòng, thiết bị/yếu tố tin cậy phụ, đến xác minh danh tính ngoài luồng có kiểm soát), cân bằng giữa tránh khóa chết người dùng hợp lệ và không mở cửa hậu yếu cho kẻ tấn công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế password reset link với token ngẫu nhiên, thời hạn ngắn, one-time use và ràng buộc đúng tài khoản như thế nào?"
+        knowledge: "Thiết kế Password Reset Token an toàn: sinh token ngẫu nhiên mật mã học (CSPRNG), chỉ lưu hash của token trong DB, giới hạn TTL ngắn (ví dụ 10-15 phút), vô hiệu hóa ngay sau một lần sử dụng hoặc khi tạo token mới, và ràng buộc chặt với đúng user_id."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ ngăn reset token bị lộ qua referrer, analytics, browser history hoặc log của reverse proxy ra sao?"
+        knowledge: "Bảo vệ URL chứa reset token khỏi rò rỉ gián tiếp: thiết lập header Referrer-Policy: no-referrer trên trang đích, tránh tải script bên thứ ba/analytics trên trang reset, đổi token lấy phiên tạm một lần qua POST hoặc form trung gian, và cấu hình proxy/server không log query string nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá email recovery và SMS recovery có thể làm suy yếu MFA mạnh đến mức nào khi chính kênh khôi phục bị chiếm quyền?"
+        knowledge: "Phân tích lỗ hổng mắt xích yếu nhất trong hệ thống xác thực: nếu tài khoản được bảo vệ bằng Passkey hoặc MFA mạnh nhưng cho phép khôi phục/tắt MFA chỉ bằng một email hoặc SMS OTP, kẻ chiếm quyền email/SIM có thể vượt qua toàn bộ lớp bảo vệ chính."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế quy trình hỗ trợ viên khôi phục tài khoản để chống social engineering và lạm dụng quyền nội bộ ra sao?"
+        knowledge: "Kiểm soát quy trình Helpdesk/Support Account Recovery: áp dụng nguyên tắc phân tách quyền và kiểm duyệt kép cho yêu cầu nhạy cảm, xác minh bằng bằng chứng ngoài băng tần đáng tin cậy thay vì thông tin công khai (ngày sinh, địa chỉ), ghi audit log đầy đủ và thông báo trì hoãn cho chủ tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ yêu cầu xác minh lại hoặc thông báo cho các kênh liên hệ cũ khi thay đổi yếu tố khôi phục như thế nào?"
+        knowledge: "Bảo vệ khi thay đổi yếu tố khôi phục (email dự phòng, SĐT, recovery keys): yêu cầu step-up authentication bằng yếu tố mạnh hiện có, áp dụng thời gian chờ (cooling-off period) nếu cần trước khi yếu tố mới có hiệu lực khôi phục, và gửi cảnh báo tức thì tới kênh liên hệ cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ quản lý recovery code, backup authenticator và trusted device để người dùng phục hồi nhưng kẻ tấn công khó lợi dụng ra sao?"
+        knowledge: "Quản lý các yếu tố dự phòng (Recovery Codes, Backup Authenticator, Trusted Device): khuyến khích đăng ký tối thiểu hai authenticator độc lập, giới hạn đặc quyền của trusted device (chỉ miễn bước MFA thông thường ở rủi ro thấp, không miễn khi đổi mật khẩu/MFA) và cấp khả năng xem/thu hồi từ cài đặt bảo mật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế quy trình xử lý tài khoản nghi bị chiếm gồm revoke session, reset credential, kiểm tra thiết bị và audit activity như thế nào?"
+        knowledge: "Quy trình ứng phó Account Compromise (Containment & Eradication): đồng loạt thu hồi mọi phiên hoạt động, refresh token và API token; vô hiệu hóa hoặc đặt lại credential và MFA bị nghi ngờ; rà soát danh sách thiết bị và ứng dụng ủy quyền mới thêm; và cung cấp nhật ký hoạt động bất thường để đối chiếu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Mô hình đe dọa, Xác thực theo rủi ro, Kiểm thử và Kiến trúc đầu cuối"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt phishing, adversary-in-the-middle và replay attack trong các luồng xác thực phổ biến ra sao?"
+        knowledge: "Phân biệt 3 kỹ thuật tấn công: Phishing truyền thống (trang giả thu thập credential tĩnh), Adversary-in-the-Middle / AiTM (reverse proxy đứng giữa chuyển tiếp trực tiếp phiên đăng nhập, OTP và đánh cắp session cookie sau đăng nhập), và Replay Attack (tái sử dụng credential, token hoặc assertion đã chặn được trong một phiên khác)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao passkey có khả năng chống phishing theo origin trong khi OTP có thể bị chuyển tiếp như thế nào?"
+        knowledge: "So sánh khả năng kháng AiTM/Phishing: OTP truyền thống (TOTP/SMS) chỉ là chuỗi số không gắn với domain nên nạn nhân nhập vào trang proxy vẫn bị chuyển tiếp thành công; ngược lại WebAuthn/Passkey gắn mật mã học với origin trình duyệt và rpIdHash, khiến proxy ở domain khác nhận assertion vô hiệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phát hiện MFA fatigue, push bombing và hành vi chấp thuận đăng nhập bất thường bằng tín hiệu nào?"
+        knowledge: "Tín hiệu phát hiện MFA Fatigue / Push Bombing: mật độ yêu cầu push lặp lại liên tục trong thời gian ngắn bị từ chối hoặc hết hạn, bất đồng bộ vị trí/IP giữa phiên khởi tạo và thiết bị chấp thuận, và hành vi chấp thuận đột ngột sau chuỗi lần từ chối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá nguy cơ SIM swap, malware trên thiết bị và đánh cắp cookie session trong threat model xác thực ra sao?"
+        knowledge: "Đánh giá mối đe dọa trong Threat Model xác thực: SIM swap nhắm vào kênh viễn thông phá vỡ SMS MFA/recovery; Malware trên thiết bị đầu cuối đánh cắp trực tiếp token/cookie đang lưu hoặc thao tác trong phiên đã xác thực (vượt qua cả MFA/passkey từ xa); Cookie theft dẫn đến session hijacking không cần biết mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế risk-based authentication dựa trên thiết bị, vị trí, IP, hành vi và lịch sử đăng nhập mà không phụ thuộc một tín hiệu đơn lẻ như thế nào?"
+        knowledge: "Nguyên lý Risk-Based / Adaptive Authentication: kết hợp nhiều tín hiệu độc lập (device fingerprint/posture, IP reputation, impossible travel/vị trí, hành vi tương tác, lịch sử đăng nhập) thành điểm rủi ro tổng hợp thay vì tin một tín hiệu dễ giả mạo (như IP hoặc User-Agent đơn lẻ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lựa chọn step-up authentication khi phát hiện thay đổi thiết bị, địa chỉ thanh toán hoặc thao tác chuyển tiền ra sao?"
+        knowledge: "Áp dụng Step-up theo ngữ cảnh rủi ro và giao dịch: khi phát hiện thay đổi thiết bị lạ, thêm địa chỉ giao hàng/thanh toán mới hoặc giao dịch giá trị cao, hệ thống giữ trải nghiệm mượt lúc duyệt thông thường nhưng buộc xác thực mạnh (Transaction Authorization/Passkey UV) ngay trước hành động nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế workload identity cho service-to-service để tránh chia sẻ password hoặc secret dài hạn giữa các ứng dụng như thế nào?"
+        knowledge: "Kiến trúc Workload Identity (thay thế static secret/password giữa các service): cấp định danh ngắn hạn tự động xoay vòng qua nền tảng tin cậy (OIDC federation, IAM Roles, SPIFFE/SVID, mTLS) để mỗi microservice chứng minh danh tính bằng token hoặc chứng chỉ ephemeral thay vì secret cấu hình tĩnh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ kiểm soát vòng đời credential, token, session và certificate khi nhân sự nghỉ việc hoặc workload bị xóa ra sao?"
+        knowledge: "Vòng đời offboarding và thu hồi truy cập toàn diện: đồng bộ chấm dứt danh tính từ nguồn nhân sự/IdP (SCIM/IAM) để khóa tài khoản, thu hồi ngay toàn bộ active session, refresh token, PAT/API key và thu hồi hoặc ngừng gia hạn workload certificate khi nhân sự nghỉ hoặc service bị hủy."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ kiểm thử authentication bằng các kịch bản brute force, replay, session fixation, token theft, recovery abuse và phishing simulation như thế nào?"
+        knowledge: "Thiết kế kịch bản Security Testing cho xác thực: kiểm thử tự động và thủ công bao phủ rate limit/brute force, kiểm tra từ chối replay assertion/token cũ, kiểm tra đổi session ID chống fixation, rà soát rò rỉ token/cookie, kiểm thử đường vòng qua account recovery và giả lập AiTM phishing để đo lường khả năng phát hiện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xây dựng audit log và cảnh báo cho đăng nhập thất bại, MFA reset, credential change, session revoke và đăng nhập rủi ro ra sao?"
+        knowledge: "Xây dựng Telemetry, Audit Log và Alerting cho hệ thống xác thực: ghi nhật ký có cấu trúc (ẩn hoàn toàn password/token thô) với timestamp, user/subject, IP, device/user-agent, kết quả và lý do cho các sự kiện trọng yếu (login fail spike, MFA reset, recovery, session revoke), kèm cảnh báo thời gian thực cho chuỗi hành vi bất thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ thiết kế chương trình xác thực đầu cuối cho hệ thống đa nền tảng gồm password, MFA, passkey, certificate, token, session, federation và account recovery như thế nào?"
+        knowledge: "Tích hợp kiến trúc xác thực đầu cuối (End-to-End Architecture) đa nền tảng: phối hợp lớp Identity Provider thống nhất, xác thực chính (Passkey/MFA kháng phishing kết hợp password hashing chuẩn làm dự phòng), quản lý phiên/token phù hợp từng client (BFF cookie cho Web, OIDC+PKCE cho Mobile, mTLS/DPoP cho API/workload), quy trình recovery đồng đẳng bảo mật và giám sát rủi ro liên tục."
+        answer: ""
+        readmeRelated: {anchorList: []}

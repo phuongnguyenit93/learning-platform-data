@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế token khôi phục dùng một lần, ngẫu nhiên và quản lý hết hạn"
+    cases:
+      - index: 0
+        situation: "Một người dùng yêu cầu đặt lại mật khẩu nhưng API trả thông báo khác nhau cho email tồn tại và email không tồn tại; đội vận hành phát hiện bot có thể thu thập danh sách tài khoản qua endpoint này, hãy phân tích nguy cơ account enumeration trong luồng recovery."
+        resolve: "Thống nhất mã HTTP và thông điệp phản hồi trung tính cho mọi yêu cầu reset (ví dụ: nếu email tồn tại trong hệ thống, hướng dẫn khôi phục sẽ được gửi). Cân bằng thời gian xử lý bằng cách đẩy tác vụ gửi email vào hàng đợi bất đồng bộ (background queue) để tránh rò rỉ qua độ trễ phản hồi (timing side-channel), đồng thời áp dụng rate limit theo IP và tài khoản."
+        knowledge: "Account enumeration xảy ra khi trạng thái tồn tại của định danh (email, username, số điện thoại) bị lộ qua sự khác biệt ở thông báo lỗi, mã trạng thái HTTP hoặc thời gian phản hồi. Danh sách tài khoản hợp lệ thu thập được giúp kẻ tấn công tối ưu hóa chiến dịch credential stuffing, phishing có chủ đích và brute-force MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ tạo reset token bằng timestamp và user ID nên các token có thể dự đoán được; một số tài khoản bị đổi mật khẩu dù chủ tài khoản không yêu cầu, hãy điều tra chất lượng token và phạm vi ảnh hưởng."
+        resolve: "Thay thế ngay bộ sinh token bằng CSPRNG (Cryptographically Secure Pseudo-Random Number Generator) tạo ít nhất 128-256 bit entropy (ví dụ 32 byte ngẫu nhiên mã hóa URL-safe Base64) không gắn với dữ liệu dự đoán được như timestamp hay user ID. Lập tức thu hồi toàn bộ reset token đang hoạt động, rà soát audit log đổi mật khẩu để khóa tạm và thông báo cho các tài khoản bị đổi ngoài ý muốn."
+        knowledge: "Token tạo từ dữ liệu có không gian tìm kiếm nhỏ hoặc có tính tuần tự như timestamp và user ID có thể bị đoán hoặc tái tạo thông qua thời gian gửi yêu cầu. Trong luồng khôi phục tài khoản, token chính là yếu tố ủy quyền thay đổi credential nên bắt buộc phải có độ ngẫu nhiên mật mã cao để xác suất đoán trúng là không đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cơ sở dữ liệu recovery lưu reset token ở dạng plaintext; bản backup bị lộ và kẻ tấn công dùng token chưa hết hạn để chiếm tài khoản, hãy đánh giá vòng đời token và tác động của việc lộ dữ liệu."
+        resolve: "Chỉ gửi token gốc (raw token) tới kênh liên lạc của người dùng và chỉ lưu giá trị băm mật mã một chiều (SHA-256 hoặc HMAC-SHA256 kèm pepper) của token trong cơ sở dữ liệu khi đối chiếu xác thực. Rút ngắn TTL của reset token xuống mức tối thiểu hợp lý (ví dụ 10-15 phút), kiểm tra lại quy trình bảo vệ bản sao lưu và thu hồi ngay toàn bộ token hiện hữu sau sự cố."
+        knowledge: "Reset token chưa hết hạn có giá trị tương đương mật khẩu tạm thời; nếu lưu plaintext trong database hoặc backup thì bất kỳ ai có quyền đọc snapshot đều có thể chiếm tài khoản trực tiếp. Lưu token ở dạng hash một chiều bảo đảm dữ liệu lưu trữ tĩnh không thể dùng ngược lại để xác thực khi bị rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một reset token vẫn dùng được nhiều lần sau khi đổi mật khẩu thành công; kẻ tấn công dùng lại liên kết cũ để đặt mật khẩu mới lần nữa, hãy phân tích yêu cầu one-time use và xử lý đồng thời."
+        resolve: "Đánh dấu token đã sử dụng (hoặc xóa bản ghi token) ngay khi giao dịch đặt lại mật khẩu thành công bằng câu lệnh cập nhật nguyên tử có điều kiện (như UPDATE ... SET used_at = NOW() WHERE token_hash = ? AND used_at IS NULL AND expires_at > NOW()). Chỉ cho phép đổi mật khẩu khi số dòng bị ảnh hưởng đúng bằng 1 để chặn hoàn toàn việc tái sử dụng hoặc chạy song song."
+        knowledge: "Tính chất dùng một lần (one-time use) yêu cầu token phải mất hiệu lực vĩnh viễn ngay tại lần tiêu thụ hợp lệ đầu tiên, không chờ đến khi hết TTL. Nếu không kết hợp cơ chế khóa/cập nhật nguyên tử trong cơ sở dữ liệu, các yêu cầu lặp lại hoặc đồng thời có thể vượt qua kiểm tra và kích hoạt thay đổi credential nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một người dùng yêu cầu reset nhiều lần trong vài phút và hệ thống giữ tất cả token cũ còn hiệu lực; một email cũ bị lộ sau đó vẫn cho phép thay đổi mật khẩu, hãy đánh giá chính sách vô hiệu hóa token trước đó."
+        resolve: "Khi phát hành reset token mới cho cùng một tài khoản và cùng mục đích, vô hiệu hóa tức thì (revoke/invalidate) toàn bộ token đang chờ trước đó trong cùng giao dịch tạo token mới. Nếu hệ thống hỗ trợ gửi lại email do trễ mạng trong vài chục giây, chỉ cân nhắc giữ hiệu lực theo chính sách ngắn chặt chẽ khi thực sự cần, còn mặc định chỉ một token mới nhất được phép hoạt động."
+        knowledge: "Duy trì đồng thời nhiều reset token hợp lệ làm mở rộng bề mặt tấn công theo thời gian và tăng nguy cơ rò rỉ từ các email cũ trong hộp thư lưu trữ hoặc thiết bị đã mất quyền kiểm soát. Vô hiệu hóa token tiền nhiệm bảo đảm tại mỗi thời điểm chỉ tồn tại duy nhất một bằng chứng khôi phục hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một reset link hết hạn theo thời gian máy chủ nhưng một cụm node có clock drift nên token bị chấp nhận lâu hơn dự kiến; hãy phân tích cách đồng bộ thời gian và kiểm tra expiry nhất quán."
+        resolve: "Bắt buộc đồng bộ thời gian bằng NTP/chrony trên toàn bộ node ứng dụng và giám sát cảnh báo khi clock skew vượt ngưỡng cho phép. Quan trọng hơn, sử dụng đồng hồ tập trung tại nơi lưu trữ (ví dụ hàm thời gian của cơ sở dữ liệu hoặc TTL của Redis) để tính toán và kiểm tra hết hạn token thay vì dựa vào đồng hồ cục bộ của từng node xử lý."
+        knowledge: "Trong hệ thống phân tán, lệch đồng hồ (clock drift) giữa node phát hành token và node xác thực làm sai lệch cửa sổ hiệu lực TTL, có thể kéo dài thời gian sống của token hoặc làm token vừa tạo bị từ chối nhầm. Neo mốc thời gian kiểm tra vào một nguồn chân lý nhất quán (single source of time) loại bỏ sai khác giữa các instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Bảo vệ liên kết khôi phục, chống rò rỉ và giới hạn scope hành động"
+    cases:
+      - index: 0
+        situation: "Một email reset chứa token trong query string và trang xác nhận tải analytics cùng tài nguyên bên thứ ba; token xuất hiện trong Referer hoặc access log, hãy đánh giá các kênh rò rỉ và cách cô lập luồng recovery."
+        resolve: "Loại bỏ toàn bộ script analytics, font/pixel bên thứ ba khỏi các trang thuộc luồng recovery và thiết lập Referrer-Policy: no-referrer cùng Content-Security-Policy chặt chẽ. Thiết kế endpoint nhận liên kết chuyển token từ query string sang trạng thái phiên ngắn hạn an toàn (HttpOnly cookie hoặc POST form với mã ẩn) rồi redirect ngay về URL sạch không chứa token để xóa khỏi lịch sử trình duyệt, đồng thời cấu hình redact query token khỏi access log."
+        knowledge: "Token đặt trong URL query string dễ bị rò rỉ qua nhiều kênh ngoài ý muốn như header Referer gửi tới tài nguyên bên thứ ba, lịch sử trình duyệt, proxy cache và access log máy chủ web. Cô lập trang nhạy cảm khỏi tài nguyên ngoại lai và rút token khỏi URL ngay khi tiếp nhận giúp giảm thiểu nguy cơ rò rỉ bí mật tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng tạo reset URL dựa trên Host header của request; attacker gửi Host giả khiến email recovery chứa domain do attacker kiểm soát, hãy phân tích nguy cơ host header injection và nguồn cấu hình origin đáng tin cậy."
+        resolve: "Tuyệt đối không dùng header Host, X-Forwarded-Host hay Origin từ HTTP request của client để ghép liên kết reset gửi qua email. Luôn đọc base URL/origin từ cấu hình tĩnh được kiểm soát phía server (environment config hoặc allowlist domain hợp lệ) và cấu hình web server/reverse proxy từ chối các request có Host header không khớp với danh sách domain cho phép."
+        knowledge: "Host Header Injection xảy ra khi ứng dụng tin tưởng thông tin định tuyến do client gửi để tạo URL tuyệt đối trong email thông báo. Kẻ tấn công gửi yêu cầu reset cho email nạn nhân kèm Host giả; khi nạn nhân bấm liên kết trong email hợp pháp, reset token bị gửi thẳng về máy chủ của kẻ tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một reset link được gửi qua HTTP do reverse proxy cấu hình sai scheme; người dùng mở liên kết trên mạng công cộng và token có thể bị chặn đọc, hãy đánh giá TLS termination và cách tạo URL khôi phục an toàn."
+        resolve: "Ép buộc cứng scheme https:// trong cấu hình base URL tạo liên kết khôi phục thay vì suy luận động từ request nội bộ sau TLS termination. Bật HSTS (Strict-Transport-Security với preload/includeSubDomains) trên domain chính, cấu hình chuyển hướng HTTP sang HTTPS ở edge và kiểm tra lại cấu hình X-Forwarded-Proto chỉ tin cậy từ reverse proxy nội bộ."
+        knowledge: "Khi TLS được kết thúc (terminate) tại load balancer hoặc reverse proxy, kết nối nội bộ về backend thường đi qua HTTP; nếu backend tự suy ra scheme từ giao thức nội bộ mà thiếu tin cậy X-Forwarded-Proto chuẩn xác, liên kết gửi ra ngoài sẽ mang tiền tố http://. Trên mạng công cộng không mã hóa, mọi request HTTP mang token đều có nguy cơ bị nghe lén (MitM)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống tự động mở liên kết trong email bằng security scanner để kiểm tra phishing; scanner truy cập URL reset và token bị tiêu thụ trước khi người dùng thật bấm vào, hãy phân tích tác động của GET side effect trong recovery flow."
+        resolve: "Tách luồng xác nhận làm hai bước: request GET tới URL reset chỉ hiển thị trang xác nhận (và kiểm tra token ở chế độ chỉ đọc nếu cần, không tiêu thụ token), còn thao tác tiêu thụ token và đặt lại mật khẩu bắt buộc phải thực hiện qua HTTP POST khi người dùng chủ động gửi biểu mẫu kèm CSRF token. Nhờ vậy các trình quét liên kết an toàn tự động (link prefetcher/security scanner) gửi GET sẽ không làm vô hiệu hóa token."
+        knowledge: "Các cổng bảo mật email doanh nghiệp và trình duyệt thường tự động gửi yêu cầu GET hoặc HEAD tới mọi URL trong email để quét mã độc trước khi người dùng mở thư. Theo đặc tả HTTP, phương thức GET phải mang tính an toàn (safe/idempotent) và không gây thay đổi trạng thái hệ thống như tiêu thụ token dùng một lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một reset token được ràng buộc với tài khoản nhưng không giới hạn mục đích; cùng token có thể gọi endpoint đổi email và thay MFA, hãy đánh giá việc tách scope giữa các loại recovery action."
+        resolve: "Gắn trường purpose/scope tường minh (ví dụ password_reset, email_verify, mfa_recovery) vào dữ liệu token lưu trữ và bắt buộc mọi endpoint nhạy cảm kiểm tra khớp đúng scope dự kiến trước khi chấp nhận. Cấm dùng reset token mật khẩu làm bằng chứng để tắt MFA hoặc đổi email khôi phục trong cùng bước; các thao tác nhạy cảm khác phải yêu cầu xác thực lại và kiểm tra bổ sung riêng."
+        knowledge: "Nguyên tắc đặc quyền tối thiểu cho token (token scoping / purpose binding) ngăn chặn rủi ro nâng quyền chéo chức năng (confused deputy) khi một mã xác thực cấp cho hành động A bị đem dùng ở endpoint B. Tách biệt rạch ròi phạm vi tác vụ giúp lỗi hoặc lạm dụng ở một luồng không làm sụp đổ các lớp bảo vệ khác của tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kênh khôi phục độc lập, mã dự phòng và thu hồi phiên"
+    cases:
+      - index: 0
+        situation: "Một người dùng hoàn tất reset mật khẩu nhưng các session và refresh token cũ vẫn hoạt động trên thiết bị bị đánh cắp; hãy phân tích chính sách thu hồi phiên sau khi credential thay đổi."
+        resolve: "Thu hồi ngay lập tức toàn bộ session hiện có, refresh token và trusted-device grant trên tất cả thiết bị ngay trong giao dịch hoàn tất đặt lại mật khẩu (trừ phiên mới vừa khởi tạo nếu cho phép tự động đăng nhập lại có kiểm soát). Tăng bộ đếm token_version hoặc cập nhật credential_changed_at trên tài khoản để các JWT ngắn hạn còn lại cũng bị từ chối ở lớp kiểm tra hoặc thu hồi ngay khi làm mới."
+        knowledge: "Khi người dùng phải khôi phục tài khoản, giả định an toàn mặc định là thiết bị cũ hoặc credential trước đó có thể đã bị xâm nhập. Nếu không cắt đứt toàn bộ phiên đang hoạt động và cơ chế cấp lại token (refresh token), kẻ tấn công giữ phiên cũ vẫn duy trì quyền truy cập liên tục sau khi chủ sở hữu đổi mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tài khoản bị chiếm qua reset mật khẩu và kẻ tấn công lập tức đăng ký email khôi phục mới; chủ tài khoản lấy lại mật khẩu nhưng attacker vẫn giữ đường khôi phục, hãy điều tra thứ tự cập nhật và xác minh recovery channel."
+        resolve: "Yêu cầu xác thực tăng cường (step-up authentication với MFA hiện tại hoặc passkey) trước khi cho phép thêm hay sửa recovery channel, kèm xác minh địa chỉ mới và gửi thông báo cảnh báo tức thì tới kênh cũ với tùy chọn hoàn tác khẩn cấp. Áp đặt thời gian chờ (hold period) trước khi kênh khôi phục mới có hiệu lực và hiển thị toàn bộ recovery channel để chủ tài khoản rà soát khi lấy lại tài khoản."
+        knowledge: "Kẻ tấn công sau khi chiếm được tài khoản thường cấy thêm phương thức khôi phục phụ để thiết lập cơ chế bám trụ lâu dài (persistence). Nếu không bảo vệ thao tác sửa recovery channel và không rà soát lại kênh phụ khi phục hồi tài khoản, vòng lặp chiếm đoạt sẽ tái diễn ngay sau khi chủ tài khoản đổi lại mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một người dùng mất điện thoại chứa authenticator TOTP và không còn thiết bị đăng nhập nào; support chỉ dựa vào email để tắt MFA, hãy đánh giá liệu email đó có đủ độc lập và đáng tin cậy cho recovery hay không."
+        resolve: "Không cho phép chỉ dựa vào một email thường để tắt hoàn toàn MFA; yêu cầu người dùng dùng mã khôi phục dự phòng (recovery codes) đã cấp khi bật MFA, hoặc xác minh kết hợp nhiều bằng chứng độc lập (ví dụ email phụ đã xác minh lâu dài kết hợp thiết bị/yếu tố thứ cấp, hoặc quy trình định danh có kiểm soát kèm thời gian chờ và cảnh báo). Nếu bắt buộc phải đặt lại MFA qua kênh phụ, đánh dấu rủi ro cao, áp dụng quarantine/cooldown và kiểm tra lịch sử truy cập gần nhất."
+        knowledge: "Mục đích của MFA là bảo vệ tài khoản ngay cả khi mật khẩu và hộp thư chính cùng bị lộ; nếu chỉ cần kiểm soát một địa chỉ email là có thể gỡ bỏ MFA, lớp bảo mật đa yếu tố bị hạ cấp thành bảo mật đơn yếu tố qua email. Kênh khôi phục MFA phải có mức đảm bảo tương xứng hoặc có cơ chế dự phòng ngoại tuyến độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một người dùng sử dụng recovery code để đăng nhập sau khi mất điện thoại nhưng hệ thống không đánh dấu code đã dùng; cùng code xuất hiện trong một lần đăng nhập trái phép sau đó, hãy phân tích replay và quản lý trạng thái code."
+        resolve: "Mỗi recovery code phải là mã dùng một lần duy nhất: ngay khi xác thực thành công, cập nhật trạng thái đã sử dụng (used_at) bằng thao tác nguyên tử trong database và không chấp nhận lại ở bất kỳ lần đăng nhập hay khôi phục nào sau đó. Hiển thị số lượng mã còn lại cho người dùng, cảnh báo khi gần hết và cho phép tạo bộ mã mới (đồng thời hủy toàn bộ mã cũ còn lại) sau khi đăng ký lại MFA."
+        knowledge: "Recovery code được thiết kế như tập hợp khóa dự phòng dùng một lần để thay thế cho thiết bị MFA bị mất. Nếu mã không được đánh dấu đã tiêu thụ ngay lập tức một cách nguyên tử, kẻ tấn công thu được mã từ ảnh chụp, bản in hoặc log cũ có thể thực hiện tấn công phát lại (replay attack) vô hạn lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống lưu recovery codes dạng plaintext để support có thể đọc lại khi người dùng yêu cầu; bản sao cơ sở dữ liệu bị lộ và toàn bộ mã dự phòng bị khai thác, hãy đánh giá cách lưu trữ và hiển thị mã an toàn."
+        resolve: "Sinh bộ recovery code với entropy đủ lớn (ví dụ 80-128 bit mỗi mã), chỉ hiển thị duy nhất một lần ngay lúc khởi tạo cho người dùng tải về/lưu trữ ngoại tuyến và tuyệt đối không lưu plaintext trong hệ thống. Trong database chỉ lưu giá trị hash một chiều (Argon2id/bcrypt hoặc HMAC-SHA256 tùy độ dài entropy), không cấp quyền cho support đọc lại mã cũ; nếu mất mã, người dùng phải tự xác thực mạnh hoặc qua quy trình cấp lại bộ mã mới."
+        knowledge: "Recovery code có quyền vượt qua lớp MFA nên có mức độ nhạy cảm ngang bằng hoặc cao hơn mật khẩu. Lưu plaintext để nhân viên hỗ trợ tra cứu vi phạm nguyên tắc bảo mật dữ liệu xác thực và biến mọi bản sao lưu database thành điểm sụp đổ toàn bộ hệ thống MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một số điện thoại từng dùng làm recovery channel được nhà mạng cấp lại cho người khác; chủ số mới nhận OTP và khôi phục được tài khoản cũ, hãy đánh giá việc xác minh quyền sở hữu kênh liên lạc theo thời gian."
+        resolve: "Không coi số điện thoại SMS là bằng chứng đủ mạnh để tự động đặt lại toàn bộ tài khoản (đặc biệt với tài khoản có MFA mạnh hoặc lâu không hoạt động), mà yêu cầu kết hợp thêm yếu tố xác thực khác hoặc dấu hiệu thiết bị quen thuộc. Định kỳ nhắc người dùng xác nhận lại thông tin liên hệ khôi phục khi đăng nhập, áp dụng chính sách thu hồi tin cậy SMS trên tài khoản dormant và theo dõi tín hiệu đổi SIM/tái cấp số từ nhà cung cấp viễn thông nếu nghiệp vụ rủi ro cao."
+        knowledge: "Số điện thoại không phải là định danh vĩnh viễn gắn trọn đời với một cá nhân; sau khi thuê bao bị hủy, nhà mạng sẽ tái cấp phát (SIM recycling) cho người dùng mới. Ngoài nguy cơ tái cấp số, kênh SMS còn dễ bị tấn công SIM swapping và nghe lén SS7 nên không đủ độ tin cậy làm yếu tố khôi phục độc lập duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tài khoản dùng cùng một hộp thư cho đăng nhập và nhận reset link; hộp thư bị chiếm trước nên attacker đổi mật khẩu mà không cần vượt qua yếu tố nào khác, hãy phân tích tính độc lập của recovery channel."
+        resolve: "Tách biệt yếu tố khôi phục khỏi phương thức đăng nhập chính: nếu hộp thư là định danh đăng nhập hoặc xác thực chính, quy trình khôi phục phải yêu cầu thêm một yếu tố độc lập (như MFA, passkey dự phòng, mã khôi phục ngoại tuyến hoặc email/số điện thoại dự phòng thuộc nhà cung cấp khác). Khi phát hiện đăng nhập bất thường hay thay đổi mật khẩu, không để kẻ chỉ kiểm soát hộp thư chính tự ý tắt toàn bộ MFA."
+        knowledge: "Nếu cả luồng đăng nhập lẫn luồng khôi phục đều quy về cùng một điểm kiểm soát (single point of failure) là hộp thư chính, mọi biện pháp tăng cường mật khẩu mạnh đều trở nên vô nghĩa khi email bị lộ. Nguyên lý độc lập kênh yêu cầu yếu tố khôi phục không được phụ thuộc hoàn toàn vào chính yếu tố đang bị nghi ngờ hoặc bị mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một người dùng mất quyền truy cập email chính nhưng recovery email cũng chuyển tiếp về cùng hộp thư; hệ thống coi hai địa chỉ là hai yếu tố độc lập, hãy đánh giá sự phụ thuộc chung giữa các kênh khôi phục."
+        resolve: "Yêu cầu người dùng xác nhận và khuyến khích sử dụng email khôi phục thuộc tên miền/nhà cung cấp khác biệt rõ ràng với email chính, đồng thời không tự động cộng dồn hai địa chỉ email như hai yếu tố độc lập ngang hàng với yếu tố sở hữu thiết bị (MFA/passkey/recovery code). Trong quy trình khôi phục có độ nhạy cảm cao, buộc kết hợp ít nhất hai kênh khác bản chất công nghệ (ví dụ email phụ kết hợp mã dự phòng hoặc phê duyệt đa bước) thay vì hai hộp thư dễ liên kết chéo."
+        knowledge: "Hai kênh xác thực nhìn bề ngoài khác tên gọi nhưng cùng chia sẻ hạ tầng, nhà cung cấp hoặc cơ chế chuyển tiếp (common-mode failure) thực chất chỉ tạo thành một điểm thất bại duy nhất. Khi hệ thống đánh giá sai mức độ độc lập giữa các kênh, kẻ tấn công chỉ cần chiếm được hộp thư đích cuối cùng là có thể vượt qua cả hai bước xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chống lạm dụng endpoint, Social Engineering và kiểm soát Help Desk"
+    cases:
+      - index: 0
+        situation: "Một attacker gửi hàng nghìn yêu cầu reset đến số điện thoại của một nạn nhân khiến SMS liên tục đến và phát sinh phí; hãy phân tích nguy cơ recovery endpoint bị lạm dụng để gây SMS bombing."
+        resolve: "Áp đặt rate limit đa chiều: giới hạn theo số điện thoại đích (per-target cooldown và hạn mức ngày, ví dụ tối đa 1 tin/60 giây và 5 tin/ngày), giới hạn theo tài khoản và theo IP/ASN nguồn, kết hợp exponential backoff sau các lần gửi liên tiếp. Hạn chế dải đầu số quốc tế có rủi ro cước cao (SMS toll fraud), phát hiện lưu lượng bất thường ở mức nhà cung cấp và ưu tiên dùng push notification hoặc email thay cho SMS khi phù hợp."
+        knowledge: "SMS bombing (hay SMS pumping/toll fraud) khai thác các endpoint gửi OTP không kiểm soát tần suất theo số đích để quấy rối nạn nhân hoặc trục lợi cước viễn thông. Khác với brute-force thông thường dễ chặn theo IP, kẻ tấn công có thể dùng botnet nhiều IP nhắm vào cùng một số điện thoại, nên rate limit theo định danh đích là bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint gửi email recovery không có giới hạn theo tài khoản hoặc địa chỉ nguồn; bot xoay vòng IP để vượt giới hạn đơn giản và làm nghẽn nhà cung cấp email, hãy đánh giá biện pháp chống lạm dụng phân tán."
+        resolve: "Thiết lập rate limit theo cả khóa tài khoản/email đích (normalized email, bỏ qua thủ thuật dấu chấm hoặc tag + nếu nhà cung cấp gộp chung hộp thư) lẫn IP, subnet (/24, /64) và ASN, kết hợp token bucket cho toàn hệ thống gửi mail. Tích hợp tín hiệu danh tiếng IP/bot detection ở tầng WAF, áp dụng thời gian chờ tăng dần và tách hàng đợi ưu tiên để lưu lượng recovery bất thường không làm nghẽn email giao dịch quan trọng."
+        knowledge: "Khi kẻ tấn công phân tán yêu cầu qua hàng nghìn IP dân cư hoặc proxy, giới hạn chỉ theo địa chỉ IP đơn lẻ hoàn toàn mất tác dụng. Bảo vệ chống lạm dụng phân tán đòi hỏi khóa kiểm soát gắn với tài nguyên bị tác động (tài khoản, email đích), nhóm mạng (ASN/subnet) và hạn mức thông lượng đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trang recovery dùng CAPTCHA duy nhất trước khi gửi OTP; bot tự động giải CAPTCHA qua dịch vụ bên ngoài và tiếp tục tạo lưu lượng lớn, hãy đánh giá vì sao CAPTCHA không thể là lớp kiểm soát duy nhất."
+        resolve: "Chỉ dùng CAPTCHA như một lớp làm chậm bổ trợ (friction layer), luôn kết hợp đồng bộ với rate limit cứng phía server theo tài khoản/đích nhận, cooldown giữa các lần gửi OTP, kiểm tra tín hiệu rủi ro phiên/thiết bị và giới hạn chi phí tối đa theo khung thời gian. Đảm bảo token xác minh CAPTCHA được kiểm tra phía server, dùng một lần và gắn chặt với hành động cụ thể."
+        knowledge: "CAPTCHA hiện đại có thể bị vượt qua bởi dịch vụ giải thuê nhân công giá rẻ (CAPTCHA farm) hoặc mô hình AI thị giác, nên không mang lại giới hạn tuyệt đối cho tài nguyên tốn kém như gửi SMS/email. Phòng thủ chiều sâu yêu cầu kiểm soát định lượng phía backend dựa trên tài nguyên đích chứ không dựa vào bài kiểm tra phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một người gọi help desk giả làm giám đốc và cung cấp thông tin cá nhân lấy từ mạng xã hội để yêu cầu reset MFA; nhân viên hỗ trợ chấp thuận mà không có quy trình phê duyệt bổ sung, hãy phân tích social engineering trong account recovery."
+        resolve: "Cấm tuyệt đối nhân viên help desk sử dụng thông tin cá nhân công khai (ngày sinh, địa chỉ, chức danh, lịch sử công tác) làm bằng chứng xác minh reset MFA. Thiết lập quy trình xác minh chuẩn hóa: bắt buộc xác thực qua kênh tin cậy đã đăng ký trước (callback theo số nội bộ trong danh bạ chính thức, kiểm tra qua video call nội bộ có xác nhận danh tính, hoặc mã hỗ trợ sinh sẵn trong phiên đăng nhập) kết hợp quy tắc kiểm tra chéo với quản trị viên bảo mật đối với tài khoản lãnh đạo."
+        knowledge: "Thông tin cá nhân (KBA - Knowledge-Based Authentication) rất dễ thu thập từ OSINT, mạng xã hội và các vụ rò rỉ dữ liệu cũ, không còn giá trị chứng minh danh tính trước social engineering. Tấn công nhắm vào con người ở bộ phận hỗ trợ (help desk pretexting) tận dụng tâm lý khẩn cấp và uy quyền để vượt qua toàn bộ kiểm soát kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhân viên hỗ trợ có quyền tắt MFA và đổi email recovery cho bất kỳ tài khoản nào chỉ bằng một thao tác; tài khoản đặc quyền bị chiếm sau khi nhân viên bị lừa, hãy đánh giá separation of duties và kiểm soát hành động hỗ trợ."
+        resolve: "Áp dụng phân tách nhiệm vụ (Separation of Duties) và quy trình phê duyệt hai người (dual control / four-eyes principle): nhân viên hỗ trợ thông thường chỉ được tạo yêu cầu hoặc xem trạng thái giới hạn, không thể tự mình vừa đổi kênh liên lạc vừa tắt MFA. Mọi thao tác trên tài khoản đặc quyền phải bị chặn ở tầng cấp 1 và chuyển lên nhóm bảo mật có phê duyệt kép, bắt buộc ghi lý do ticket và gửi cảnh báo thời gian thực tới chủ tài khoản lẫn SOC."
+        knowledge: "Quyền quản trị hỗ trợ quá tập trung cho phép một cá nhân đơn lẻ (single insider hoặc nhân viên bị lừa) thay đổi toàn bộ rào cản bảo vệ của bất kỳ tài khoản nào. Nguyên tắc phân tách nhiệm vụ và kiểm soát kép ngăn chặn một điểm thỏa hiệp duy nhất dẫn đến chiếm đoạt tài khoản đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một quy trình recovery khẩn cấp cho quản trị viên dùng tài khoản break-glass nhưng không yêu cầu phê duyệt kép hoặc audit riêng; thông tin đăng nhập bị sử dụng ngoài giờ mà không được phát hiện, hãy phân tích quản trị quyền khẩn cấp."
+        resolve: "Lưu trữ thông tin tài khoản break-glass (mật khẩu dài và khóa phần cứng FIDO2 vật lý) trong két bảo mật vật lý hoặc PAM vault phân tách hai mảnh (split-knowledge) yêu cầu ít nhất hai người có thẩm quyền cùng phê duyệt mở khóa. Cấu hình cảnh báo ưu tiên cao tức thì tới SOC và lãnh đạo ngay khi tài khoản break-glass đăng nhập hoặc được lấy secret, ghi audit log bất biến riêng biệt và bắt buộc xoay vòng toàn bộ credential ngay sau mỗi lần sử dụng."
+        knowledge: "Tài khoản break-glass tồn tại cho tình huống sụp đổ hệ thống xác thực chính (như IdP hỏng) nên thường có quyền tối cao và bỏ qua luồng thông thường. Vì ít được dùng hàng ngày, nếu thiếu giám sát tức thì và kiểm soát mở khóa kép, tài khoản này trở thành cửa hậu lý tưởng bị lạm dụng âm thầm ngoài giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức cho phép quản lý trực tiếp xác nhận danh tính nhân viên để reset tài khoản; quản lý và nhân viên thông đồng nhằm chiếm tài khoản có quyền cao, hãy đánh giá độ tin cậy và tính độc lập của bằng chứng phê duyệt."
+        resolve: "Không dựa vào một người phê duyệt duy nhất trong cùng chuỗi báo cáo cho các thao tác nâng quyền hoặc đặt lại tài khoản có quyền cao; yêu cầu phê duyệt độc lập từ đại diện an toàn thông tin/IT Security kết hợp với bằng chứng định danh khách quan (như kiểm tra trực tiếp thẻ nhân viên, đối chiếu hồ sơ HR hoặc xác nhận trên thiết bị quản lý bởi doanh nghiệp). Áp dụng giới hạn phạm vi quản lý chỉ được xác nhận cho nhân sự thuộc nhóm mình quản lý trực tiếp và không cho phép tự phê duyệt hay phê duyệt tài khoản ngoài phạm vi quyền hạn."
+        knowledge: "Phê duyệt chỉ dựa trên lời xác nhận chủ quan của một cá nhân thiếu tính độc lập dễ bị đánh bại bởi xung đột lợi ích, thông đồng nội bộ hoặc giả mạo tài khoản của người quản lý. Kiểm soát danh tính doanh nghiệp an toàn đòi hỏi bằng chứng đa nguồn từ các bộ phận tách biệt (IT Security, HR và quản lý trực tiếp) cùng dấu vết kiểm toán đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Khôi phục Passkey, thiết bị phần cứng và danh tính liên miền"
+    cases:
+      - index: 0
+        situation: "Một tài khoản chỉ có một passkey trên điện thoại và người dùng làm mất thiết bị trước chuyến công tác; passkey không được đồng bộ và không có security key dự phòng, hãy phân tích khả năng khôi phục mà không làm yếu cơ chế phishing-resistant."
+        resolve: "Khuyến khích và hướng dẫn người dùng đăng ký tối thiểu hai authenticator kháng phishing ngay lúc thiết lập (ví dụ một passkey trên thiết bị chính kèm một security key phần cứng dự phòng hoặc passkey thứ hai trên thiết bị khác), đồng thời cấp bộ recovery code entropy cao lưu ngoại tuyến. Khi rơi vào tình huống mất thiết bị duy nhất, cung cấp luồng khôi phục có mức đảm bảo cao tương xứng (như xác minh danh tính qua giấy tờ/IDV tự động hoặc xác thực nhân sự kèm thời gian chờ cooldown và thu hồi passkey cũ), tuyệt đối không mở lối tắt khôi phục chỉ qua một SMS hay mật khẩu yếu."
+        knowledge: "Device-bound passkey gắn khóa bí mật với phần cứng (TPM/Secure Enclave) của một thiết bị nên mang lại tính kháng phishing cao nhất, nhưng cũng tạo ra rủi ro khóa tài khoản (lockout) nếu chỉ có một bản duy nhất. Bảo toàn tính phishing-resistant đòi hỏi thiết kế đa yếu tố dự phòng cùng cấp độ mạnh hoặc quy trình khôi phục danh tính có độ đảm bảo tương đương."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một người dùng có passkey đồng bộ qua tài khoản cloud nhưng tài khoản cloud bị chiếm; attacker khôi phục passkey trên thiết bị khác và truy cập dịch vụ, hãy đánh giá chuỗi tin cậy giữa passkey provider và relying party."
+        resolve: "Đối với tài khoản có độ nhạy cảm cao hoặc tài khoản doanh nghiệp, kiểm tra trường attestation và cờ backup state (BE/BS flag trong WebAuthn authenticator data) để yêu cầu device-bound passkey trên thiết bị quản lý hoặc khóa phần cứng FIDO2 thay vì synced passkey khi chính sách bắt buộc. Với tài khoản tiêu dùng dùng synced passkey, theo dõi sự kiện thay đổi thiết bị/AAGUID mới, yêu cầu step-up khi có đăng nhập bất thường và hỗ trợ người dùng thu hồi toàn bộ credential bị nghi ngờ cùng phiên đang mở."
+        knowledge: "Synced passkey chuyển ranh giới tin cậy từ một thiết bị vật lý đơn lẻ sang toàn bộ chuỗi bảo mật của tài khoản cloud thuộc passkey provider (Apple iCloud Keychain, Google Password Manager). Relying party cần hiểu rõ mô hình tin cậy này qua metadata WebAuthn (cờ Backup Eligibility và Backup State) để áp dụng chính sách rủi ro phù hợp cho từng mức độ tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức cấp security key vật lý cho nhân viên nhưng mỗi người chỉ được đăng ký một key; một đợt mất thiết bị hàng loạt khiến nhiều người không thể đăng nhập, hãy đánh giá thiết kế authenticator dự phòng."
+        resolve: "Triển khai chính sách cấp phát cặp khóa dự phòng (ít nhất hai security key phần cứng độc lập cho mỗi nhân viên, trong đó một khóa dự phòng cất giữ tách biệt ở nơi an toàn, hoặc kết hợp một security key với platform authenticator trên máy trạm quản lý bởi MDM). Tích hợp quy trình cấp Temporary Access Pass (TAP) ngắn hạn có phê duyệt bởi IT/quản trị viên để nhân viên mất khóa đăng ký lại security key mới mà không hạ cấp xuống SMS hay mật khẩu đơn thuần."
+        knowledge: "Thiết kế xác thực phần cứng không có dự phòng (single authenticator) dễ gây gián đoạn vận hành trên diện rộng và buộc tổ chức phải mở ngoại lệ khôi phục yếu khi sự cố xảy ra. Mô hình 2-key hoặc Temporary Access Pass có kiểm soát duy trì đồng thời cả tính liên tục kinh doanh lẫn độ mạnh FIDO2/WebAuthn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhân viên cất recovery key cùng laptop chứa security key; laptop bị mất và cả hai phương tiện khôi phục đều rơi vào tay người khác, hãy phân tích rủi ro lưu trữ dự phòng cùng vị trí."
+        resolve: "Hướng dẫn và đào tạo người dùng lưu trữ mã khôi phục ngoại tuyến tách biệt hoàn toàn về mặt vật lý với thiết bị chính (ví dụ lưu trong trình quản lý mật khẩu riêng được bảo vệ tốt hoặc bản in cất tại két an toàn ở văn phòng/nhà riêng, không để trong túi đựng laptop hay file văn bản trên chính laptop đó). Phía hệ thống phải yêu cầu thêm PIN/sinh trắc học (User Verification) trên security key và cung cấp nút thu hồi từ xa toàn bộ khóa lẫn recovery key ngay khi báo mất máy."
+        knowledge: "Lưu trữ bản sao dự phòng cùng vị trí vật lý với phương tiện chính làm triệt tiêu giá trị dự phòng và biến vụ mất thiết bị thành mất toàn bộ các yếu tố kiểm soát (correlated failure). Ngoài phân tách vật lý, cơ chế User Verification (UV) trên FIDO2 bảo đảm người nhặt được khóa vật lý vẫn không thể dùng khóa nếu không có mã PIN hoặc sinh trắc học."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một người dùng thay điện thoại và không thể mở khóa platform authenticator cũ; ứng dụng hỗ trợ recovery qua email nhưng không xác minh thiết bị mới hoặc cảnh báo thiết bị cũ, hãy đánh giá quy trình thay thế authenticator."
+        resolve: "Trong quy trình thay thế authenticator, bắt buộc xác minh bổ sung bằng yếu tố độc lập (mã khôi phục, xác thực chéo từ thiết bị tin cậy khác hoặc IDV/step-up), buộc đăng ký authenticator mới và lập tức thu hồi (deactivate) credential gắn với thiết bị cũ. Gửi cảnh báo đa kênh tới cả email lẫn thiết bị/push cũ (nếu còn kênh) kèm liên kết báo cáo bất thường độc lập và áp dụng hạn chế tạm thời các thao tác nhạy cảm trên thiết bị mới."
+        knowledge: "Thay thế authenticator là thao tác chuyển giao gốc tin cậy sang một thiết bị mới chưa từng có lịch sử sử dụng. Nếu không thu hồi credential cũ và không phát cảnh báo ra ngoài thiết bị mới, kẻ tấn công chiếm quyền email có thể âm thầm gắn thêm thiết bị của mình mà chủ sở hữu không hay biết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp dùng thiết bị được quản lý bởi MDM; nhân viên bị mất máy và bộ phận IT xóa thiết bị từ xa nhưng recovery flow vẫn tin cậy device cookie cũ, hãy phân tích đồng bộ trạng thái thiết bị với hệ thống xác thực."
+        resolve: "Tích hợp webhook hoặc API trạng thái thiết bị giữa MDM/EDR và Identity Provider (IdP) để ngay khi thiết bị bị đánh dấu lost, wiped hoặc non-compliant, IdP lập tức thu hồi toàn bộ device certificate, refresh token, trusted-device cookie và session gắn với device ID đó. Trong luồng recovery và step-up, bắt buộc kiểm tra trạng thái tuân thủ thiết bị theo thời gian thực (real-time device posture) thay vì chỉ tin vào cookie dài hạn lưu trên trình duyệt."
+        knowledge: "Cookie tin cậy thiết bị là trạng thái tĩnh ở phía ứng dụng web; lệnh xóa máy từ xa (remote wipe) của MDM có thể bị trì hoãn nếu máy đang offline hoặc kẻ tấn công đã sao chép token trình duyệt trước đó. Đồng bộ vòng đời thiết bị giữa MDM và IdP bảo đảm ranh giới tin cậy bị cắt đứt ngay lập tức ở phía máy chủ khi máy bị báo mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhân viên nghỉ việc nhưng email công ty vẫn hoạt động trong thời gian bàn giao; người này dùng email để reset tài khoản SaaS cá nhân có dữ liệu doanh nghiệp, hãy đánh giá vòng đời danh tính và thu hồi recovery channel."
+        resolve: "Tự động hóa quy trình offboarding (JML - Joiner, Mover, Leaver) từ hệ thống HR: vô hiệu hóa đồng bộ tài khoản SSO, email công ty, recovery channel và thu hồi toàn bộ token ứng dụng SaaS ngay tại thời điểm chấm dứt quyền làm việc thay vì để mở trong giai đoạn bàn giao. Cấm sử dụng shadow SaaS cá nhân đăng ký bằng email công ty thông qua SSO bắt buộc (SAML/OIDC) và SCIM deprovisioning tự động."
+        knowledge: "Trong giai đoạn offboarding không đồng bộ, một hộp thư công ty còn hoạt động trở thành khóa vạn năng cho phép cựu nhân viên khôi phục lại quyền truy cập các dịch vụ ngoài tầm kiểm soát của doanh nghiệp. Quản trị vòng đời danh tính tập trung (IdP + SCIM) bảo đảm thu hồi quyền truy cập đồng thời tại mọi điểm chạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống SSO cho phép người dùng khôi phục tài khoản tại identity provider nhưng các ứng dụng relying party vẫn giữ session cũ; attacker tiếp tục dùng session ở một ứng dụng sau khi IdP đã reset credential, hãy phân tích phối hợp thu hồi phiên liên miền."
+        resolve: "Triển khai các chuẩn thu hồi phiên liên miền như OIDC Back-Channel Logout, SAML Single Logout (SLO) hoặc Shared Signals Framework (SSF / CAEP - Continuous Access Evaluation Protocol) giữa IdP và toàn bộ relying party. Rút ngắn thời lượng access token và session cục bộ tại relying party, đồng thời bắt buộc ứng dụng kiểm tra sự kiện thu hồi phiên khi IdP phát tín hiệu đặt lại mật khẩu hoặc khôi phục tài khoản."
+        knowledge: "Trong kiến trúc SSO, Identity Provider cấp xác thực ban đầu nhưng mỗi Relying Party thường duy trì session cookie hoặc access token cục bộ độc lập. Nếu thiếu cơ chế đẩy sự kiện thu hồi (push-based revocation) như Back-Channel Logout hay CAEP, việc reset mật khẩu ở IdP không tự động kết thúc phiên đang bị chiếm giữ tại các ứng dụng con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phân quyền, bối cảnh phiên và đánh giá rủi ro khi khôi phục"
+    cases:
+      - index: 0
+        situation: "Một quản trị viên tenant có thể reset mật khẩu của người dùng trong tenant khác do API chỉ kiểm tra vai trò support chung; hãy đánh giá authorization và tenant boundary trong thao tác recovery."
+        resolve: "Bắt buộc kiểm tra cả vai trò (RBAC) lẫn phạm vi sở hữu tenant (tenant_id của người gọi khớp với tenant_id của tài khoản mục tiêu) tại tầng backend đối với mọi API hỗ trợ và reset mật khẩu. Lấy tenant_id từ token xác thực tin cậy của phiên gọi API thay vì tham số do client truyền lên, đồng thời bổ sung kiểm thử tích hợp bảo mật (BOLA/IDOR cross-tenant test) trong CI."
+        knowledge: "Lỗ hổng Broken Object Level Authorization (BOLA) và Broken Function Level Authorization trong kiến trúc multi-tenant xảy ra khi hệ thống chỉ xác minh loại quyền chung (như is_support) mà bỏ qua ranh giới cách ly dữ liệu theo tenant. Trong thao tác nhạy cảm như reset mật khẩu, một lỗi vượt biên tenant dẫn đến chiếm đoạt tài khoản trên quy mô toàn nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công ty dùng địa chỉ email dùng chung cho nhiều nhân viên theo ca; quy trình recovery gửi reset link tới hộp thư chung và bất kỳ người trực nào cũng có thể đổi mật khẩu, hãy phân tích rủi ro danh tính không cá nhân hóa."
+        resolve: "Loại bỏ việc gắn tài khoản cá nhân hoặc tài khoản đặc quyền với hộp thư dùng chung (shared mailbox); cấp định danh cá nhân riêng biệt cho từng nhân viên theo ca và phân quyền truy cập tài nguyên chung qua nhóm quyền/RBAC trên hệ thống. Nếu bắt buộc phải giữ tài khoản dịch vụ/chung, khóa tính năng tự reset qua email và chuyển sang quản lý vòng đời bí mật tập trung (PAM/vault) với nhật ký kiểm tra người mượn phiên."
+        knowledge: "Định danh dùng chung phá vỡ nguyên tắc không thể chối bỏ (non-repudiation) và trách nhiệm giải trình (accountability), khiến hệ thống không thể xác định cá nhân nào đã yêu cầu khôi phục hay thực hiện hành động. Khi dùng hộp thư chung làm kênh khôi phục, mọi thành viên có quyền đọc hộp thư đều sở hữu quyền lực tương đương chủ tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một người dùng thay email khôi phục và ngay lập tức yêu cầu reset mật khẩu trong cùng phiên; hệ thống không yêu cầu xác minh qua kênh cũ hoặc thời gian chờ, hãy đánh giá nguy cơ attacker chiếm đồng thời cả hai bước."
+        resolve: "Bắt buộc xác thực tăng cường (mật khẩu hiện tại + MFA) trước khi đổi email khôi phục, đồng thời áp đặt quy tắc xác minh kênh mới kèm thông báo tức thì tới email cũ và thời gian chờ (cool-down) trước khi email mới được phép dùng để reset mật khẩu. Nếu phát hiện yêu cầu đổi email và reset mật khẩu nối tiếp trong một khoảng thời gian ngắn trên cùng phiên hoặc thiết bị lạ, chặn tự động và đưa vào luồng kiểm tra rủi ro."
+        knowledge: "Tấn công chiếm đoạt chuỗi khôi phục (recovery chain hijacking) lợi dụng một phiên đăng nhập bị đánh cắp để thay đổi địa chỉ liên hệ rồi tự gửi liên kết reset cho chính mình nhằm khóa chủ sở hữu thật ra ngoài. Việc tách rời bước thay đổi kênh liên lạc khỏi quyền sử dụng kênh đó để reset giúp tạo khoảng đệm phát hiện và ngăn chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một attacker đang giữ session hợp lệ nhưng không biết mật khẩu; endpoint recovery cho phép đổi mật khẩu chỉ bằng cách xác nhận lại email hiện tại, hãy phân tích việc dùng recovery để nâng quyền từ phiên bị chiếm."
+        resolve: "Không cho phép biến session đăng nhập thông thường thành bằng chứng đủ để tự đổi mật khẩu hoặc gỡ yếu tố bảo vệ mà không có xác thực lại (re-authentication). Yêu cầu người dùng nhập mật khẩu hiện tại kèm MFA khi đổi mật khẩu trong trạng thái đã đăng nhập; nếu quên mật khẩu, bắt buộc đi qua luồng khôi phục đầy đủ với token gửi ra kênh ngoài độc lập và xác minh các yếu tố bổ sung chứ không bỏ qua chỉ vì đang có session cookie."
+        knowledge: "Session token bị đánh cắp (qua XSS hoặc infostealer) thường chỉ cấp quyền sử dụng tạm thời trong thời hạn phiên mà không cung cấp mật khẩu hay khóa MFA gốc. Nếu luồng recovery nới lỏng điều kiện cho người đang giữ session, kẻ tấn công có thể nâng cấp quyền truy cập tạm thời thành quyền sở hữu vĩnh viễn đối với tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một yêu cầu recovery được tạo trên thiết bị mới từ quốc gia khác ngay sau nhiều lần đăng nhập thất bại; hệ thống vẫn xử lý như yêu cầu bình thường và phát hành token tức thì, hãy đánh giá risk-based recovery và các tín hiệu bất thường."
+        resolve: "Xây dựng bộ chấm điểm rủi ro theo ngữ cảnh (risk-based recovery) tổng hợp các tín hiệu: thiết bị chưa từng thấy, thay đổi vị trí địa lý bất khả thi (impossible travel), chuỗi đăng nhập thất bại liền trước đó, IP ẩn danh/Tor/datacenter và tần suất yêu cầu gần đây. Khi điểm rủi ro cao, không phát hành token tự động ngay lập tức mà nâng cấp yêu cầu xác minh (step-up sang mã dự phòng, thiết bị tin cậy hoặc IDV) hoặc áp dụng thời gian trì hoãn có thông báo cảnh báo tới kênh cũ."
+        knowledge: "Các cuộc tấn công chiếm đoạt tài khoản thường để lại dấu vết bất thường trước khi chạm tới bước recovery (như brute-force thất bại hoặc đổi đột ngột fingerprint thiết bị và mạng). Áp dụng kiểm soát thích ứng theo rủi ro giúp tăng ma sát đúng lúc đối với lưu lượng đáng ngờ mà không làm phiền trải nghiệm người dùng bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một người dùng hợp lệ đi công tác qua VPN doanh nghiệp nên bị đánh dấu rủi ro cao và không thể khôi phục tài khoản; hãy phân tích cách xử lý false positive mà không hạ thấp yêu cầu xác minh."
+        resolve: "Không chặn cứng người dùng chỉ dựa trên một tín hiệu đơn lẻ như IP VPN; kết hợp thêm các tín hiệu tin cậy dương tính như device posture/MDM certificate, lịch sử thiết bị quen thuộc (trusted device token) hoặc allowlist dải IP VPN egress của chính doanh nghiệp. Khi phát sinh nghi ngờ (step-up), luôn cung cấp lộ trình xác minh thay thế đủ mạnh (như passkey, mã khôi phục dự phòng hoặc xác thực từ thiết bị tin cậy khác) thay vì trả về thông báo từ chối chết không có lối thoát."
+        knowledge: "Hệ thống đánh giá rủi ro quá nhạy dễ tạo tỷ lệ dương tính giả (false positive) cao khi người dùng hợp lệ dùng VPN công ty, roaming quốc tế hay mạng di động CGNAT. Thiết kế đúng là dùng step-up verification có độ đảm bảo tương đương cho trường hợp mơ hồ chứ không chặn mù quáng hoặc hạ cấp quy trình xuống yếu hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tính nguyên tử giao dịch, bảo mật Telemetry và thu hồi toàn diện Credential"
+    cases:
+      - index: 0
+        situation: "Một reset token được dùng đồng thời bởi hai request gần như cùng lúc; cả hai request đều đọc trạng thái token còn hiệu lực trước khi cập nhật, dẫn tới hai lần đổi mật khẩu thành công, hãy phân tích tính nguyên tử và chống race condition."
+        resolve: "Gộp bước kiểm tra hợp lệ và đánh dấu tiêu thụ token vào một thao tác nguyên tử duy nhất (single atomic UPDATE/DELETE với điều kiện trạng thái chưa dùng và chưa hết hạn trong SQL transaction, hoặc Redis GETDEL/Lua script) thay vì mô hình đọc-trước-cập-nhật-sau (read-then-write). Chỉ thực hiện bước cập nhật mật khẩu và thu hồi phiên khi thao tác tiêu thụ token trả về xác nhận đúng 1 bản ghi bị thay đổi."
+        knowledge: "Race condition (TOCTOU) trong xác thực token xảy ra khi hai luồng song song cùng đọc thấy token chưa sử dụng trước khi luồng nào kịp ghi dấu đã dùng. Giải pháp bắt buộc là đưa điều kiện kiểm tra vào chính phép biến đổi nguyên tử ở tầng lưu trữ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống tạo token mới khi người dùng bấm gửi lại email nhưng message queue giao email cũ sau email mới; người dùng không biết liên kết nào còn hiệu lực và support không thể truy vết, hãy đánh giá trạng thái token và thứ tự thông báo."
+        resolve: "Gắn cho mỗi yêu cầu khôi phục một mã tham chiếu công khai không nhạy cảm (request_id / correlation_id) và dấu thời gian phát hành hiển thị ngắn gọn trong email để người dùng phân biệt email mới nhất, đồng thời đưa vào log hỗ trợ mà không ghi giá trị token bí mật. Áp dụng thời gian chờ tối thiểu giữa các lần bấm gửi lại (ví dụ 60 giây), đặt TTL ngắn cho hàng đợi gửi mail khôi phục và hiển thị thông báo rõ trên giao diện nếu một liên kết cũ bị thay thế bởi yêu cầu mới hơn."
+        knowledge: "Hệ thống gửi email bất đồng bộ qua queue và SMTP thường không bảo đảm thứ tự giao nhận (out-of-order delivery). Khi kết hợp với chính sách vô hiệu hóa token tiền nhiệm, người dùng dễ bấm nhầm thư đến muộn nếu thiếu cơ chế giới hạn tần suất gửi lại và mã đối chiếu yêu cầu phi bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trang recovery hiển thị lỗi khác nhau cho token sai, token hết hạn và tài khoản không tồn tại; attacker dùng phản hồi để dò tài khoản và token hợp lệ, hãy phân tích mức thông tin cần tiết lộ."
+        resolve: "Ở bước khởi tạo yêu cầu recovery, luôn trả cùng một thông báo chung bất kể tài khoản có tồn tại hay không. Ở bước xác nhận token đặt lại mật khẩu, gộp chung thông báo lỗi cho mọi trường hợp token không hợp lệ, đã sử dụng hoặc hết hạn (ví dụ: liên kết khôi phục không hợp lệ hoặc đã hết hạn, vui lòng yêu cầu lại) và không bao giờ xác nhận tài khoản tồn tại qua phản hồi lỗi chi tiết."
+        knowledge: "Thông báo lỗi quá chi tiết biến giao diện người dùng thành oracle giúp kẻ tấn công phân biệt trạng thái nội bộ (tài khoản tồn tại, token từng hợp lệ nhưng hết hạn hay đã dùng). Giữ phản hồi đồng nhất ở mức tối thiểu bảo vệ quyền riêng tư định danh mà vẫn hướng dẫn được người dùng thật khởi tạo lại luồng đúng cách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ ghi toàn bộ reset URL, OTP và recovery code vào application log để tiện debug; log được chuyển tới nhà cung cấp phân tích bên ngoài và lưu lâu hơn dữ liệu chính, hãy đánh giá rủi ro telemetry và retention."
+        resolve: "Áp dụng bộ lọc redaction/masking tự động ở lớp logger và log shipper để che hoặc loại bỏ hoàn toàn token, OTP, recovery code, password và query string nhạy cảm trước khi ghi ra đĩa hay gửi tới nền tảng phân tích bên ngoài. Tách log kiểm toán bảo mật (audit log) chỉ chứa metadata sự kiện (user_id, event_type, request_id, IP, kết quả) khỏi debug log, đặt retention ngắn cho log kỹ thuật và rà soát định kỳ log hiện có để xóa dữ liệu nhạy cảm bị lọt."
+        knowledge: "Telemetry và log tập trung thường có ranh giới truy cập rộng hơn cơ sở dữ liệu xác thực và thời gian lưu trữ kéo dài hàng tháng hoặc hàng năm. Ghi bí mật xác thực (credentials/OTP/reset URL) vào log tạo ra bản sao plaintext ngoài tầm kiểm soát thu hồi của hệ thống auth."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một người dùng hoàn tất recovery nhưng hệ thống chỉ thu hồi session web mà không thu hồi refresh token, API token hoặc trusted-device grant; attacker tiếp tục truy cập qua một kênh khác, hãy đánh giá phạm vi credential cần thu hồi."
+        resolve: "Thiết kế hàm thu hồi tập trung (global credential revocation) được gọi bắt buộc sau mọi sự kiện recovery thành công để vô hiệu hóa đồng loạt: web session, mobile session, OAuth2 refresh token, trusted-device token/remember-me cookie và các phiên SSO liên kết. Nếu người dùng chọn khôi phục do nghi bị chiếm đoạt, buộc thu hồi hoặc yêu cầu xác nhận lại toàn bộ API token dài hạn và phiên ủy quyền OAuth của bên thứ ba."
+        knowledge: "Các ứng dụng hiện đại duy trì nhiều loại token dài hạn song song trên web, mobile và API; thu hồi riêng lẻ từng loại sẽ để hở kênh truy cập tồn dư cho kẻ tấn công. Nguyên tắc dọn sạch toàn diện yêu cầu ràng buộc mọi cấp phát quyền dài hạn về một trạng thái thu hồi chung của danh tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tài khoản bị nghi xâm nhập có nhiều API key và webhook secret đang hoạt động; quy trình reset mật khẩu không cảnh báo hoặc rà soát các credential phi tương tác này, hãy phân tích phạm vi phục hồi toàn bộ danh tính."
+        resolve: "Bổ sung màn hình hậu kiểm bắt buộc ngay sau khi khôi phục tài khoản nghi bị xâm nhập để liệt kê toàn bộ non-human/long-lived credentials (API keys, Personal Access Tokens, OAuth app grants, SSH keys, webhook secrets) kèm thời điểm tạo và lần dùng gần nhất. Cho phép thu hồi hàng loạt chỉ bằng một thao tác hoặc tự động tạm khóa/xoay vòng các key nhạy cảm vừa được tạo trong khoảng thời gian nghi ngờ bị chiếm quyền."
+        knowledge: "Credential phi tương tác (API key, PAT, webhook, SSH key) không phụ thuộc vào mật khẩu người dùng và thường có thời hạn rất dài, nên vẫn hoạt động bình thường sau khi đổi mật khẩu và thu hồi session đăng nhập. Kẻ tấn công thường tạo thêm API key ẩn để duy trì cửa hậu (persistence) trước khi chủ tài khoản lấy lại quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tài khoản quản trị bị mất cả mật khẩu, passkey và điện thoại MFA; tổ chức dùng cùng quy trình self-service như tài khoản thông thường, hãy đánh giá yêu cầu xác minh và phê duyệt tăng cường cho tài khoản đặc quyền."
+        resolve: "Tắt hoàn toàn luồng self-service recovery qua email hoặc SMS đối với tài khoản quản trị/đặc quyền cao. Khi mất toàn bộ yếu tố đăng nhập, bắt buộc chuyển sang quy trình kiểm soát cao: xác minh trực tiếp đa kênh với nhóm An toàn thông tin, yêu cầu phê duyệt kép (two-person approval) từ quản trị viên cấp ngang/cao hơn, kiểm tra log bất thường trước khi mở khóa và cấp mã kích hoạt ngắn hạn (TAP) để đăng ký lại khóa phần cứng FIDO2 mới."
+        knowledge: "Tài khoản quản trị có phạm vi tác động toàn hệ thống nên không thể dùng cùng ngưỡng rủi ro với người dùng phổ thông. Áp dụng mức đảm bảo xác thực tỷ lệ thuận với đặc quyền (assurance proportional to privilege) ngăn chặn kẻ tấn công tận dụng luồng tự phục vụ để chiếm quyền quản trị tối cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Trường hợp đặc biệt, chống Downgrade và cảnh báo độc lập"
+    cases:
+      - index: 0
+        situation: "Một tài khoản lâu không sử dụng được khôi phục chỉ bằng email cũ dù nhân viên đã rời công ty và mailbox đã được tái cấp cho người mới; hãy phân tích rủi ro tài khoản dormant và tái sử dụng định danh."
+        resolve: "Áp dụng chính sách vòng đời tài khoản không hoạt động (dormant account policy): tự động tạm khóa hoặc hủy kích hoạt tài khoản quá ngưỡng thời gian không sử dụng, và gắn cơ chế kiểm tra tái kích hoạt chặt chẽ (bắt buộc xác minh danh tính độc lập hoặc phê duyệt quản trị chứ không cho tự mở khóa chỉ qua một email cũ). Với dịch vụ tích hợp doanh nghiệp, không tái cấp phát địa chỉ email cũ cho nhân viên mới hoặc buộc lưu lịch sử thay đổi định danh từ hệ thống HR/IdP để thu hồi quyền liên kết với định danh cũ."
+        knowledge: "Tái sử dụng địa chỉ email hoặc số điện thoại cũ của nhân sự đã nghỉ việc cho phép người kế nhiệm nhận được các liên kết khôi phục thuộc về tài khoản cũ trên dịch vụ ngoài (identity recycling attack). Tài khoản dormant không còn chủ nhân giám sát cảnh báo là mục tiêu dễ bị chiếm đoạt âm thầm nhất nếu vẫn mở khôi phục tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống cho phép khôi phục tài khoản trẻ vị thành niên qua email của người giám hộ nhưng không kiểm tra thay đổi quyền giám hộ; người không còn quyền vẫn có thể reset tài khoản, hãy đánh giá cập nhật quan hệ đại diện."
+        resolve: "Quản lý quan hệ ủy quyền/giám hộ như một liên kết có trạng thái, thời hạn và luồng thu hồi tường minh thay vì chuỗi email tĩnh; cung cấp quy trình cập nhật hoặc chấm dứt quyền giám hộ khi có thay đổi pháp lý hay khi chủ tài khoản đủ tuổi trưởng thành. Trước khi cho phép người giám hộ thực hiện recovery, kiểm tra trạng thái liên kết còn hiệu lực, gửi thông báo đồng thời tới tài khoản được bảo hộ (nếu phù hợp độ tuổi) và yêu cầu xác thực mạnh từ tài khoản giám hộ thay vì chỉ gửi link email."
+        knowledge: "Quan hệ ủy quyền đại diện (delegated authority) thay đổi theo thời gian (ly hôn, thay người giám hộ, người dùng đến tuổi tự quản lý); nếu hệ thống không đồng bộ trạng thái này, người từng được ủy quyền trở thành kênh truy cập trái phép lâu dài. Mọi thao tác đại diện phải kiểm tra quyền ủy quyền hiện hành tại thời điểm thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một người dùng khuyết tật không thể hoàn thành bước xác minh sinh trắc học duy nhất mà hệ thống hỗ trợ; kênh hỗ trợ thay thế lại yêu cầu thông tin công khai dễ đoán, hãy phân tích khả năng tiếp cận và mức đảm bảo tương đương."
+        resolve: "Thiết kế nhiều phương thức xác thực và khôi phục tuân thủ khả năng tiếp cận (accessibility) ngay từ kiến trúc gốc (ví dụ hỗ trợ security key phần cứng có nút bấm vật lý, mã TOTP/OTP qua trình đọc màn hình, mã khôi phục ngoại tuyến hoặc xác minh qua video hỗ trợ người khuyết tật có kiểm soát bảo mật) thay vì ép một phương thức sinh trắc học duy nhất. Bảo đảm kênh thay thế duy trì mức đảm bảo xác thực tương đương (equivalent assurance level), tuyệt đối không hạ cấp về câu hỏi bảo mật hay dữ liệu công khai."
+        knowledge: "Thiết kế bảo mật thiếu tính tiếp cận (accessibility) không chỉ loại trừ người dùng khuyết tật mà còn buộc đội vận hành phải tạo ra quy trình ngoại lệ thiếu kiểm soát. Nguyên tắc chuẩn là cung cấp nhiều lựa chọn thay thế có độ mạnh tương đương để vừa bảo đảm hòa nhập người dùng vừa giữ nguyên rào cản chống giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một quy trình recovery yêu cầu người dùng gửi ảnh giấy tờ tùy thân qua email không mã hóa; bản sao được nhiều nhân viên hỗ trợ tải về và lưu cục bộ, hãy đánh giá tối thiểu hóa dữ liệu và bảo vệ bằng chứng danh tính."
+        resolve: "Ngừng ngay việc thu thập ảnh giấy tờ tùy thân qua email thông thường; chuyển sang cổng tải lên mã hóa TLS trực tiếp hoặc dịch vụ xác minh danh tính (IDV) chuyên biệt tự động che/xác thực rồi trả về kết quả đạt/không đạt. Hạn chế quyền xem bằng chứng theo nguyên tắc cần-biết (RBAC chỉ định nhóm chuyên trách, xem trên trình duyệt có watermark và chặn tải xuống máy cá nhân), mã hóa dữ liệu tĩnh và tự động xóa bản sao giấy tờ theo TTL ngắn ngay sau khi hoàn tất xác minh."
+        knowledge: "Email thông thường không bảo đảm mã hóa đầu cuối và tạo ra nhiều bản sao không kiểm soát trong hộp thư gửi, máy chủ mail và máy trạm nhân viên hỗ trợ. Theo nguyên tắc tối thiểu hóa dữ liệu (data minimization), hệ thống chỉ nên thu thập lượng thông tin tối thiểu cần thiết để xác minh danh tính và tiêu hủy bằng chứng nhạy cảm ngay khi đạt mục đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhà cung cấp xác minh danh tính bên ngoài gặp sự cố và hệ thống tự động chuyển sang câu hỏi bảo mật yếu hơn; attacker tận dụng fallback để chiếm tài khoản, hãy phân tích downgrade path trong recovery."
+        resolve: "Loại bỏ hoàn toàn cơ chế tự động hạ cấp (fail-open / insecure fallback) xuống các yếu tố yếu như câu hỏi bảo mật (KBA) khi dịch vụ xác minh chính gặp sự cố. Thiết kế phương án dự phòng theo nguyên tắc fail-closed hoặc fallback ngang cấp (như chuyển sang nhà cung cấp IDV thứ hai có cùng chuẩn, dùng mã khôi phục ngoại tuyến, hoặc tạm xếp hàng đợi chờ xác minh thủ công có kiểm soát và thời gian trì hoãn thay vì nới lỏng tiêu chuẩn)."
+        knowledge: "Tấn công hạ cấp (downgrade attack) nhắm vào mắt xích yếu nhất trong chuỗi các phương án dự phòng; kẻ tấn công thậm chí có thể chủ động gây nghẽn (DoS) dịch vụ xác minh mạnh để ép hệ thống chuyển sang fallback yếu. Mức bảo mật thực tế của quy trình recovery luôn bị quyết định bởi đường đi dễ vượt qua nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một người dùng yêu cầu khôi phục tài khoản khi email và điện thoại đều bị chiếm; hệ thống không có phương thức xác minh độc lập nào khác nhưng vẫn cho support reset thủ công, hãy đánh giá quyết định từ chối hoặc trì hoãn recovery."
+        resolve: "Thiết lập chính sách fail-closed rõ ràng: nếu người dùng không còn bất kỳ bằng chứng sở hữu độc lập nào đạt ngưỡng tin cậy tối thiểu (như recovery code, passkey dự phòng hoặc xác minh danh tính pháp lý tin cậy đã gắn từ trước), phải từ chối khôi phục tự động và không cho phép support ghi đè cảm tính. Trong trường hợp tài khoản có quy trình điều tra đặc biệt, đóng băng tài khoản để bảo vệ dữ liệu và áp dụng trì hoãn kéo dài kèm yêu cầu xác minh bổ sung đáng tin cậy trước khi quyết định."
+        knowledge: "Không phải tài khoản nào bị mất toàn bộ yếu tố chứng minh cũng có thể khôi phục an toàn; cố tình mở cửa hậu thủ công khi thiếu bằng chứng xác thực sẽ biến bộ phận hỗ trợ thành điểm yếu cho kẻ tấn công chiếm đoạt. Trong an toàn thông tin, chấp nhận từ chối khôi phục hoặc khóa bảo vệ tài khoản khi không đủ căn cứ định danh là quyết định đúng đắn hơn việc trao tài khoản cho người không xác minh được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức áp dụng thời gian chờ 24 giờ sau khi đổi recovery email nhưng không thông báo tới kênh cũ; attacker thay email rồi chờ hết thời gian để hoàn tất reset mà nạn nhân không biết, hãy phân tích notification và delay control."
+        resolve: "Mọi cơ chế trì hoãn bảo mật (security hold/delay) bắt buộc phải đi kèm thông báo tức thì ra toàn bộ kênh liên hệ cũ đã xác minh (email cũ, SMS cũ, thông báo đẩy trên thiết bị cũ) ngay tại thời điểm khởi tạo thay đổi. Trong nội dung thông báo phải nêu rõ hành động đang chờ xử lý, thời điểm có hiệu lực và cung cấp nút hủy yêu cầu/đóng băng tài khoản một chạm (one-click cancel) để nạn nhân ngăn chặn trước khi hết thời gian chờ."
+        knowledge: "Thời gian chờ (delay control) chỉ phát huy tác dụng phòng thủ khi chủ sở hữu thật được cảnh báo kịp thời và có khả năng can thiệp trong cửa sổ thời gian đó. Nếu trì hoãn diễn ra âm thầm không thông báo qua kênh cũ, cơ chế delay chỉ làm chậm nhẹ thao tác của kẻ tấn công chứ không bảo vệ được tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một người dùng nhận thông báo có yêu cầu recovery không phải do mình khởi tạo nhưng liên kết báo cáo lạm dụng chỉ yêu cầu đăng nhập bằng chính tài khoản đang bị tấn công; hãy đánh giá kênh phản ứng độc lập."
+        resolve: "Thiết kế liên kết hủy yêu cầu hoặc báo cáo lạm dụng (abort/lock link) sử dụng một token hành động đơn mục đích có chữ ký/ngẫu nhiên mạnh gắn riêng với yêu cầu recovery đó, cho phép nạn nhân hủy ngay yêu cầu và đóng băng luồng khôi phục mà không cần đăng nhập vào tài khoản đang bị khóa hoặc bị đổi mật khẩu. Gửi liên kết này tới kênh liên lạc cũ đáng tin cậy và không cho phép kẻ tấn công vô hiệu hóa liên kết hủy bằng phiên đang chiếm giữ."
+        knowledge: "Khi tài khoản đang bị tấn công hoặc đã bị đổi mật khẩu tạm thời, nạn nhân thường mất khả năng đăng nhập bình thường để phản hồi cảnh báo. Kênh phản ứng khẩn cấp phải hoạt động độc lập với trạng thái đăng nhập hiện tại của tài khoản để bảo đảm quyền can thiệp tức thời cho chủ sở hữu thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Hậu kiểm bảo mật, nhất quán đa kênh và kiểm thử kịch bản"
+    cases:
+      - index: 0
+        situation: "Một quy trình recovery thành công nhưng không yêu cầu người dùng kiểm tra email, số điện thoại, passkey và thiết bị tin cậy đang đăng ký; attacker vẫn duy trì một phương thức truy cập phụ, hãy phân tích hậu kiểm sau khôi phục."
+        resolve: "Bổ sung bước hậu kiểm bảo mật bắt buộc (post-recovery security checkup) ngay sau khi khôi phục thành công, hiển thị rõ danh sách toàn bộ email phụ, số điện thoại, passkey, authenticator TOTP, thiết bị tin cậy và API/OAuth grant hiện có kèm thời điểm thêm mới. Bắt buộc người dùng xác nhận từng mục hoặc bấm thu hồi tất cả yếu tố lạ trước khi vào lại phiên làm việc bình thường, đồng thời gửi biên bản tóm tắt các yếu tố đang gắn với tài khoản."
+        knowledge: "Sau khi xâm nhập, kẻ tấn công thường gài thêm thiết bị tin cậy, khóa passkey phụ hoặc email chuyển tiếp để tái xâm nhập sau khi chủ tài khoản đổi mật khẩu. Quy trình khôi phục hoàn chỉnh không chỉ dừng ở việc cấp lại quyền vào tài khoản mà phải làm sạch toàn bộ cấu hình bảo mật của tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức cho phép nhân viên hỗ trợ xem toàn bộ giấy tờ và thông tin xác minh của người dùng trong ticket không giới hạn; dữ liệu được chia sẻ giữa nhiều nhóm ngoài phạm vi cần thiết, hãy đánh giá phân quyền, lưu giữ và audit hồ sơ recovery."
+        resolve: "Tách dữ liệu xác minh danh tính nhạy cảm khỏi hệ thống ticket chăm sóc khách hàng chung; lưu bằng chứng trong kho chuyên dụng có phân quyền RBAC/ABAC chặt chẽ chỉ cho nhóm xác minh được ủy quyền xem theo từng ticket được gán (just-in-time access). Che mờ thông tin thừa, áp dụng thời hạn tự xóa ngắn (TTL tự động), chặn xuất hàng loạt và ghi audit log mọi lượt xem hoặc truy xuất hồ sơ."
+        knowledge: "Hệ thống ticket hỗ trợ thường được nhiều bộ phận truy cập và có thời gian lưu trữ dài, nếu đính kèm trực tiếp giấy tờ tùy thân sẽ tạo rủi ro lộ dữ liệu cá nhân nội bộ (insider threat) và vi phạm quy định bảo vệ dữ liệu. Kiểm soát truy cập theo ngữ cảnh vụ việc kết hợp audit và xóa tự động giúp giới hạn phơi nhiễm PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng có luồng recovery khác nhau trên web, mobile và API nhưng chỉ web áp dụng rate limit và one-time token; attacker chuyển sang API cũ để bỏ qua kiểm soát, hãy phân tích tính nhất quán giữa các kênh."
+        resolve: "Hợp nhất toàn bộ logic recovery (sinh token, rate limit, kiểm tra one-time, chấm điểm rủi ro và thu hồi phiên) về một dịch vụ xác thực trung tâm dùng chung cho tất cả kênh web, mobile và API. Kiểm kê và tắt (deprecate/retire) các endpoint legacy v1/mobile cũ, đồng thời đưa kiểm thử bảo mật đồng bộ đa kênh vào bộ kiểm tra tự động trước mỗi lần phát hành."
+        knowledge: "Kẻ tấn công luôn tìm kiếm bề mặt tấn công yếu nhất trong hệ sinh thái dịch vụ; các endpoint API cũ dành cho ứng dụng mobile phiên bản trước thường bị bỏ quên khi đội phát triển bổ sung lớp phòng thủ mới trên giao diện web. Tính nhất quán chính sách (policy parity) qua một điểm thực thi chung ngăn chặn việc vượt rào bằng cách đổi client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm phát triển kiểm thử recovery chỉ với tài khoản bình thường; tài khoản có nhiều tenant, nhiều passkey và quyền quản trị có hành vi khác khi reset, hãy thiết kế phạm vi tình huống cần được kiểm chứng."
+        resolve: "Xây dựng ma trận kiểm thử (test matrix) bao phủ các hồ sơ tài khoản phức tạp: tài khoản đa tenant, tài khoản có nhiều passkey/MFA kết hợp, tài khoản quản trị đặc quyền cao, tài khoản SSO liên kết với relying party, tài khoản có API key/webhook đang chạy và tài khoản đang trong trạng thái hold/cooldown. Kiểm chứng cả trường hợp biên như gửi yêu cầu song song (race condition), đổi kênh khôi phục trước khi reset, mất thiết bị MDM và thu hồi đồng bộ giữa các dịch vụ."
+        knowledge: "Các lỗ hổng nghiêm trọng trong luồng recovery hiếm khi nằm ở happy path của tài khoản đơn giản mà thường phát sinh ở điểm giao thoa giữa phân quyền, đa yếu tố, đa tenant và trạng thái đồng bộ phiên. Thiết kế phạm vi kiểm thử theo ma trận rủi ro giúp phát hiện lỗi logic và lỗ hổng leo thang quyền trước khi đưa vào vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một sự cố cho thấy nhiều tài khoản bị chiếm sau khi help desk reset MFA; tổ chức cần xác định phạm vi, bảo toàn audit trail, thu hồi session và credential, đồng thời thông báo cho người bị ảnh hưởng, hãy phân tích các ưu tiên ứng phó."
+        resolve: "Ưu tiên ngay việc cô lập lỗ hổng đang diễn ra: tạm đình chỉ tài khoản hỗ trợ bị nghi ngờ hoặc đóng tạm quyền reset MFA hàng loạt trên công cụ help desk, đồng thời sao lưu bất biến toàn bộ audit log hỗ trợ, log xác thực và bản ghi ticket để điều tra truy vết. Ngay sau đó, thu hồi toàn bộ phiên đăng nhập, refresh token, passkey/MFA vừa đăng ký mới và API key trên tập tài khoản bị ảnh hưởng, thực hiện khôi phục về trạng thái tin cậy trước sự cố và phát thông báo minh bạch hướng dẫn người dùng rà soát."
+        knowledge: "Trong ứng phó sự cố chiếm đoạt tài khoản quy mô lớn, thứ tự ưu tiên chuẩn là ngăn chặn tiếp diễn (containment) và bảo toàn bằng chứng pháp lý số (evidence preservation) trước khi dọn dẹp để tránh mất dấu vết tấn công. Thu hồi toàn diện các yếu tố bám trụ mới cấy vào tài khoản và giao tiếp rõ ràng với người dùng giúp khôi phục niềm tin và ngăn tái xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Xác thực nâng cao, đồng bộ thu hồi và khôi phục trạng thái tin cậy"
+    cases:
+      - index: 0
+        situation: "Một hệ thống muốn giảm thời gian hỗ trợ nên bỏ bước xác minh bổ sung khi người dùng đã có session đăng nhập; attacker dùng session bị đánh cắp để thay toàn bộ recovery factor, hãy đánh giá re-authentication và step-up control."
+        resolve: "Áp đặt cơ chế re-authentication và step-up authentication bắt buộc đối với mọi thao tác thay đổi yếu tố khôi phục (thêm/xóa email phụ, số điện thoại, passkey, MFA hay tạo recovery code), bất kể người dùng đang có session hợp lệ. Kiểm tra dấu thời gian xác thực gần nhất (auth_time) kết hợp yêu cầu xác nhận lại yếu tố mạnh hiện có (passkey/MFA/mật khẩu), đồng thời gửi cảnh báo đa kênh tức thì ra các kênh cũ."
+        knowledge: "Phiên đăng nhập dài hạn được tối ưu cho trải nghiệm sử dụng hàng ngày, không đại diện cho sự hiện diện tức thời của chủ sở hữu trước các thay đổi gốc tin cậy của tài khoản. Step-up control kiểm tra lại danh tính tại thời điểm thực hiện hành động nhạy cảm giúp ngăn chặn session hijacking biến thành chiếm đoạt tài khoản toàn phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tài khoản doanh nghiệp cần khôi phục trong lúc identity provider chính ngừng hoạt động; phương án dự phòng dùng tài khoản cục bộ lâu không kiểm tra và không có người phê duyệt hiện diện, hãy đánh giá tính sẵn sàng và rủi ro của quy trình khẩn cấp."
+        resolve: "Thiết lập quy trình dự phòng Out-of-Band / Break-Glass có kiểm soát định kỳ: duy trì tài khoản khẩn cấp tách biệt với mật khẩu dài + khóa phần cứng FIDO2 cất trong két/PAM vault phân tách quyền mở khóa kép, và kiểm thử diễn tập (game day) hàng quý để bảo đảm luôn hoạt động khi IdP chính sự cố. Ghi nhật ký cục bộ độc lập không phụ thuộc IdP, giới hạn thời gian hiệu lực phiên khẩn cấp và bắt buộc thu hồi/xoay vòng toàn bộ bí mật ngay khi IdP phục hồi."
+        knowledge: "Tình huống IdP ngừng hoạt động tạo ra mâu thuẫn giữa tính sẵn sàng (availability) và bảo mật (security); nếu tài khoản dự phòng cục bộ không được diễn tập và xoay vòng định kỳ thì vừa dễ hỏng khi cần dùng thật, vừa tiềm ẩn rủi ro bị lạm dụng âm thầm. Quản trị chặt chẽ bằng phê duyệt kép, diễn tập định kỳ và audit độc lập giải quyết cân bằng cả hai mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức triển khai recovery policy mới nhưng không kiểm thử việc thu hồi token, session và authenticator trên các thiết bị đang offline; thiết bị quay lại mạng vẫn sử dụng credential cũ, hãy phân tích đồng bộ trạng thái thu hồi."
+        resolve: "Kiểm thử tường minh kịch bản thiết bị offline trong bài test thu hồi: rút ngắn thời gian sống của access token/chứng chỉ thiết bị ngắn hạn để thiết bị bắt buộc phải kiểm tra lại với máy chủ xác thực khi kết nối mạng trở lại, và sử dụng kiểm tra trạng thái tập trung (introspection/session store/CAEP) thay cho tin cậy token ngoại tuyến dài ngày. Đánh dấu revoked đối với device credential trên máy chủ để mọi yêu cầu đồng bộ đầu tiên khi thiết bị online lại đều bị từ chối và buộc xác thực lại từ đầu."
+        knowledge: "Thiết bị đang ngoại tuyến không nhận được thông điệp đẩy thu hồi (push notification hay lệnh xóa tức thì); nếu token hoặc chứng chỉ cục bộ có TTL quá dài và được xác thực hoàn toàn offline (stateless JWT dài hạn), thiết bị vẫn tiếp tục truy cập khi online lại. Đồng bộ thu hồi đáng tin cậy đòi hỏi giới hạn cửa sổ offline ngắn kết hợp kiểm tra trạng thái phía server khi nối lại kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống gửi reset link tới email đã thay đổi gần đây nhưng không yêu cầu xác minh thay đổi đó; attacker chiếm phiên, đổi email recovery rồi đặt lại mật khẩu, hãy đánh giá liên kết giữa thay đổi kênh liên lạc và độ tin cậy của recovery."
+        resolve: "Áp đặt hai lớp khóa chặt lên việc thay đổi kênh liên lạc khôi phục: yêu cầu xác minh sở hữu địa chỉ email mới bằng liên kết/OTP trước khi lưu chính thức, đồng thời giữ thông báo và quyền hủy từ email cũ kèm thời gian đóng băng (cool-down period, ví dụ 24-72 giờ) trước khi email mới được phép dùng cho thao tác reset mật khẩu. Gắn metadata timestamp verified_at cho mỗi recovery channel để logic reset mật khẩu tự động từ chối các kênh mới đổi chưa qua ngưỡng tin cậy."
+        knowledge: "Độ tin cậy của kênh khôi phục không chỉ phụ thuộc vào bản thân địa chỉ liên lạc mà còn phụ thuộc vào lịch sử xác minh và độ tuổi ổn định của kênh đó trên tài khoản. Nếu một kênh vừa thay đổi tức thì đã có quyền đặt lại mật khẩu mà không qua kiểm chứng chéo từ kênh cũ, toàn bộ hệ thống khôi phục trở nên mong manh trước một phiên bị chiếm ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tài khoản bị khôi phục sau khi kẻ tấn công thay mật khẩu và đăng ký MFA mới; hệ thống chỉ khôi phục mật khẩu gốc nhưng không có quy trình xem xét thay đổi bảo mật trong khoảng thời gian bị chiếm, hãy phân tích cách khôi phục trạng thái tin cậy của tài khoản."
+        resolve: "Xây dựng quy trình khôi phục trạng thái tin cậy toàn diện (account trust restoration) đối với các vụ chiếm đoạt đã xác nhận: tạm khóa/cô lập tài khoản trong lúc xử lý, thu hồi toàn bộ credential hiện hữu (mật khẩu, mọi thiết bị MFA/passkey, session, refresh token, API key, OAuth grant, email/SĐT recovery), đối chiếu audit log trong toàn bộ cửa sổ thời gian nghi ngờ bị xâm nhập để hoàn tác mọi thay đổi cấu hình bảo mật (quy tắc chuyển tiếp mail, webhook, phân quyền vai trò). Sau đó chỉ cấp lại quyền truy cập trên yếu tố xác thực mới hoàn toàn do chủ sở hữu thật tự thiết lập lại từ đầu."
+        knowledge: "Khôi phục mật khẩu đơn thuần chỉ đóng một cánh cửa vào trong khi bỏ mặc mọi cửa hậu và thay đổi cấu hình độc hại mà kẻ tấn công đã thiết lập trong thời gian nắm quyền. Khôi phục trạng thái tin cậy (restoring a known-good trust state) đòi hỏi phải rà soát theo dòng thời gian sự cố, xóa sạch toàn bộ artifact xác thực cũ lẫn mới sinh trong giai đoạn xâm nhập và tái thiết lập gốc tin cậy từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc OpenTelemetry, Java Agent, Starter và Resource"
+    questions:
+      - index: 0
+        question: "Khi muốn theo dõi một request đi qua nhiều dịch vụ Spring Boot, OpenTelemetry giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp các request khác nhau thành cùng một metric duy nhất."
+            explanation: "Sai. OpenTelemetry không gộp các request riêng lẻ thành một metric vô danh; mục tiêu của tracing là giữ tách biệt từng luồng xử lý qua trace ID."
+          - id: B
+            answer: "Chỉ đo mức CPU theo tiến trình, không cần request context."
+            explanation: "Sai. Chỉ đo CPU mức tiến trình không thể lần theo hành trình của một yêu cầu cụ thể qua nhiều microservice."
+          - id: C
+            answer: "Thu thập các span liên kết theo cùng trace xuyên dịch vụ."
+            explanation: "Đúng. OpenTelemetry tạo các span cho từng bước xử lý và lan truyền ngữ cảnh (trace ID, parent span ID) qua các lời gọi dịch vụ để ghép thành một distributed trace hoàn chỉnh."
+          - id: D
+            answer: "Thay các lời gọi HTTP thật bằng sự kiện log tổng hợp."
+            explanation: "Sai. OpenTelemetry quan sát thụ động luồng thực thi thực tế của ứng dụng chứ không thay thế giao tiếp HTTP."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi dùng OpenTelemetry Java agent, cách khởi chạy ứng dụng nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm tham số JVM `-classpath:opentelemetry-javaagent.jar`."
+            explanation: "Sai. Đưa JAR vào classpath thông thường không kích hoạt cơ chế bytecode instrumentation lúc JVM khởi động."
+          - id: B
+            answer: "Thêm tham số JVM `-Xbootclasspath:otel-collector.jar`."
+            explanation: "Sai. Tham số -Xbootclasspath không đăng ký Java agent, hơn nữa otel-collector là dịch vụ ngoài chứ không phải JAR agent."
+          - id: C
+            answer: "Thêm tham số JVM `-Dspring.agent=otel-collector.jar`."
+            explanation: "Sai. Spring Boot không có cờ hệ thống -Dspring.agent chuẩn để nạp OpenTelemetry Java agent."
+          - id: D
+            answer: "Thêm tham số JVM `-javaagent:/path/opentelemetry-javaagent.jar`."
+            explanation: "Đúng. Cờ -javaagent tiêu chuẩn của JVM cho phép OpenTelemetry agent can thiệp bytecode khi nạp lớp để tự động gắn instrumentation cho framework và thư viện."
+        correctAnswerId: D
+      - index: 2
+        question: "Lợi ích chính của auto-instrumentation trong ứng dụng Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự ghi spans cho nhiều framework và thư viện được hỗ trợ."
+            explanation: "Đúng. Auto-instrumentation tự động tạo span, thu thập metric và truyền context cho Spring MVC, WebClient, JDBC, Kafka và nhiều thư viện phổ biến mà không cần sửa mã nguồn."
+          - id: B
+            answer: "Loại bỏ hoàn toàn việc đặt tên service và cấu hình exporter."
+            explanation: "Sai. Người vận hành vẫn cần cấu hình tên dịch vụ (service.name) và đích xuất telemetry (OTLP endpoint) phù hợp với môi trường."
+          - id: C
+            answer: "Bảo đảm mọi nghiệp vụ riêng đều có span đủ chi tiết."
+            explanation: "Sai. Auto-instrumentation chỉ nắm bắt các điểm giao tiếp framework/thư viện chuẩn, còn các bước nghiệp vụ nội bộ đặc thù vẫn cần manual span nếu muốn tách riêng."
+          - id: D
+            answer: "Thay thế tất cả retry và timeout trong HTTP client."
+            explanation: "Sai. Agent chỉ thu thập dữ liệu quan sát telemetry, không thay đổi hành vi retry hay timeout của thư viện HTTP client."
+        correctAnswerId: A
+      - index: 3
+        question: "Spring Boot starter OpenTelemetry khác cách dùng Java agent ở khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Starter luôn chạy bên ngoài JVM như một sidecar độc lập."
+            explanation: "Sai. Spring Boot starter là thư viện đóng gói trực tiếp trong mã ứng dụng và chạy bên trong cùng JVM."
+          - id: B
+            answer: "Starter buộc viết lại toàn bộ controller để tạo span."
+            explanation: "Sai. Starter tận dụng cơ chế auto-configuration của Spring Boot để tự động instrument HTTP, JDBC hay RestTemplate/WebClient mà không cần viết lại controller."
+          - id: C
+            answer: "Tích hợp bằng dependency và cấu hình của ứng dụng."
+            explanation: "Đúng. Khác với Java agent gắn qua cờ JVM bên ngoài và dùng bytecode manipulation, Spring Boot starter được khai báo như dependency Maven/Gradle và cấu hình qua application.yml/properties."
+          - id: D
+            answer: "Starter chỉ gửi dữ liệu qua Syslog, không hỗ trợ OTLP."
+            explanation: "Sai. OpenTelemetry Spring Boot starter hỗ trợ xuất telemetry chuẩn qua giao thức OTLP tới Collector hoặc backend."
+        correctAnswerId: C
+      - index: 4
+        question: "`service.name` trong OpenTelemetry Resource chủ yếu phục vụ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định danh từng HTTP request để thay cho trace_id."
+            explanation: "Sai. Mỗi request riêng lẻ được phân biệt bằng trace_id duy nhất, còn service.name là thuộc tính chung ở mức tiến trình/dịch vụ."
+          - id: B
+            answer: "Định danh từng endpoint backend để thay cho route."
+            explanation: "Sai. Endpoint cụ thể được mô tả bằng thuộc tính span như http.route hoặc url.path chứ không dùng service.name."
+          - id: C
+            answer: "Tên dịch vụ phát telemetry, dùng để phân nhóm dữ liệu."
+            explanation: "Đúng. Thuộc tính Resource service.name định danh logic cho dịch vụ sinh ra traces, metrics và logs, giúp backend vẽ service map và lọc dữ liệu theo từng dịch vụ."
+          - id: D
+            answer: "Định danh từng user trong nhãn metric của hệ thống."
+            explanation: "Sai. Resource mô tả thực thể phát sinh telemetry (service, host, container), không dùng để gắn danh tính người dùng cuối."
+        correctAnswerId: C
+      - index: 5
+        question: "Cách cấu hình thông dụng để đặt service name khi chạy Java agent là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `OTEL_TRACE_ID` bằng tên service khi khởi động JVM."
+            explanation: "Sai. Không có biến môi trường chuẩn OTEL_TRACE_ID để khai báo tên dịch vụ; trace_id được sinh ngẫu nhiên 128-bit cho từng request."
+          - id: B
+            answer: "Đặt `OTEL_SERVICE_NAME` hoặc resource attribute tương ứng."
+            explanation: "Đúng. Biến môi trường OTEL_SERVICE_NAME (hoặc khóa service.name trong OTEL_RESOURCE_ATTRIBUTES / -Dotel.service.name) là cách chuẩn để gắn tên dịch vụ cho Java agent."
+          - id: C
+            answer: "Đặt `OTEL_SPAN_ID` bằng tên namespace của Kubernetes."
+            explanation: "Sai. Span ID là định danh 64-bit của từng span, không cấu hình qua biến môi trường hay gán bằng tên namespace."
+          - id: D
+            answer: "Đặt `OTEL_SAMPLER` bằng địa chỉ host ứng dụng backend."
+            explanation: "Sai. Biến OTEL_SAMPLER dùng để chọn chiến lược lấy mẫu trace (như parentbased_traceidratio), không dùng để đặt tên dịch vụ."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Thiết kế Spans thủ công, Events, Status và SpanKind"
+    questions:
+      - index: 0
+        question: "Khi auto-instrumentation đã tạo span HTTP, lúc nào nên thêm manual span?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi muốn ghi lại bản sao của mọi span HTTP đã có sẵn."
+            explanation: "Sai. Tạo thêm manual span trùng lặp với span HTTP có sẵn chỉ làm nhiễu trace và lãng phí tài nguyên lưu trữ."
+          - id: B
+            answer: "Tạo span cho bước nghiệp vụ chưa được theo dõi tự động."
+            explanation: "Đúng. Manual span phù hợp để đo thời gian và gắn thuộc tính cho các công đoạn xử lý nghiệp vụ nội bộ phức tạp (như tính giá, kiểm tra tồn kho, xử lý batch) mà agent không tự tách."
+          - id: C
+            answer: "Khi cần đổi tất cả span đang chạy thành loại SERVER."
+            explanation: "Sai. SpanKind phản ánh đúng vai trò giao tiếp (CLIENT/SERVER/INTERNAL), không tạo manual span chỉ để đổi toàn bộ sang SERVER."
+          - id: D
+            answer: "Khi muốn tránh phải truyền trace context qua HTTP."
+            explanation: "Sai. Manual span chỉ hoạt động bên trong dịch vụ, không thay thế cơ chế context propagation giữa các lời gọi HTTP."
+        correctAnswerId: B
+      - index: 1
+        question: "API nào phù hợp để bắt đầu một span thủ công trong Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `Span.current().newTrace(\"step\")` để tạo span."
+            explanation: "Sai. API Span của OpenTelemetry Java không có phương thức newTrace()."
+          - id: B
+            answer: "Gọi `Context.global().openSpan(\"step\")` để tạo span."
+            explanation: "Sai. Lớp Context của OpenTelemetry Java không có phương thức global() hay openSpan()."
+          - id: C
+            answer: "Tạo span qua `tracer.spanBuilder(\"step\").startSpan()`."
+            explanation: "Đúng. Trong OpenTelemetry Java API, người dùng lấy đối tượng Tracer rồi dùng spanBuilder(name) để cấu hình kind/attributes và gọi startSpan() để khởi tạo span."
+          - id: D
+            answer: "Gọi `SdkTracerProvider.createSpan(\"step\")` để tạo span."
+            explanation: "Sai. SdkTracerProvider quản lý cấu hình và vòng đời Tracer ở tầng SDK, không cung cấp hàm createSpan() trực tiếp cho mã nghiệp vụ."
+        correctAnswerId: C
+      - index: 2
+        question: "Tác dụng của `span.makeCurrent()` trong OpenTelemetry Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng span hiện tại và gửi ngay tới backend telemetry."
+            explanation: "Sai. Kết thúc span là nhiệm vụ của span.end(), còn makeCurrent() chỉ kích hoạt ngữ cảnh thực thi."
+          - id: B
+            answer: "Đưa span vào Context hiện hành để tạo span con phù hợp."
+            explanation: "Đúng. Gọi span.makeCurrent() (thường trong try-with-resources vì trả về Scope) gắn span đó vào Context hiện tại của thread, nhờ vậy các span hoặc log tạo bên trong sẽ nhận đúng parent và trace ID."
+          - id: C
+            answer: "Chuyển span thành metrics Counter theo tên thao tác."
+            explanation: "Sai. Phương thức makeCurrent() thuộc API tracing/context, không tự chuyển đổi span thành metric Counter."
+          - id: D
+            answer: "Thay trace_id của tất cả request đang chạy trong JVM."
+            explanation: "Sai. Context được lưu gắn với luồng hiện hành (ThreadLocal) hoặc đối tượng truyền đi chứ không ghi đè toàn cục các request khác trong JVM."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi tạo span thủ công, nên gọi `span.end()` trong khối `finally` vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo exporter luôn gửi dữ liệu bất kể bị mất mạng."
+            explanation: "Sai. Khối finally không thể khắc phục lỗi mất kết nối mạng tới Collector khi xuất dữ liệu."
+          - id: B
+            answer: "Đảm bảo span kết thúc dù thao tác ném exception."
+            explanation: "Đúng. Nếu ngoại lệ xảy ra trước khi tới cuối khối try mà không có finally gọi span.end(), span sẽ không bao giờ đóng lại, dẫn đến mất dữ liệu span hoặc rò rỉ tài nguyên."
+          - id: C
+            answer: "Đảm bảo sampler giữ toàn bộ các span đang tạo."
+            explanation: "Sai. Quyết định sampling được thực hiện lúc khởi tạo span (hoặc ở Collector), không phụ thuộc vào việc đặt span.end() trong finally."
+          - id: D
+            answer: "Đảm bảo response HTTP luôn trả về status 200."
+            explanation: "Sai. Kết thúc span chỉ chốt thời gian đo telemetry và không thay đổi mã HTTP response của ứng dụng."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi tạo span mới trong Context có span cha hiện hành, quan hệ thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Span mới tự sinh trace_id độc lập cho mỗi lần gọi."
+            explanation: "Sai. Chỉ khi không có parent trong Context (hoặc gọi setNoParent()) thì span mới mới khởi tạo một trace_id mới."
+          - id: B
+            answer: "Span mới luôn được đánh dấu root dù có Context."
+            explanation: "Sai. Khi có span cha đang active trong Context hiện hành, spanBuilder mặc định tạo child span chứ không phải root span."
+          - id: C
+            answer: "Span mới tự kết thúc cùng thời điểm span cha."
+            explanation: "Sai. Mỗi span quản lý thời lượng độc lập và bắt buộc phải được gọi span.end() riêng."
+          - id: D
+            answer: "Span mới lấy parent từ Context đang được kích hoạt."
+            explanation: "Đúng. Theo mặc định, startSpan() đọc Context.current() để kế thừa trace_id và đặt parentSpanId bằng span_id của span cha đang active."
+        correctAnswerId: D
+      - index: 5
+        question: "Sự khác biệt giữa span attribute và span event là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Attribute luôn là số; event chỉ được phép chứa chuỗi."
+            explanation: "Sai. Cả span attribute và các thuộc tính đi kèm event đều hỗ trợ nhiều kiểu giá trị như chuỗi, số, boolean và mảng."
+          - id: B
+            answer: "Attribute thay trace_id; event thay span_id của span."
+            explanation: "Sai. Attribute và event là metadata bổ sung bên trong span, hoàn toàn không thay thế trace_id hay span_id."
+          - id: C
+            answer: "Attribute mô tả dữ liệu; event đánh dấu thời điểm."
+            explanation: "Đúng. Span attribute là cặp key-value gắn đặc tính cho toàn bộ khoảng thời gian của span, còn span event giống như một log có timestamp đánh dấu một sự kiện xảy ra tại thời điểm cụ thể trong span."
+          - id: D
+            answer: "Attribute chỉ có ở log; event chỉ có ở metrics."
+            explanation: "Sai. Cả attribute và event đều là khái niệm cốt lõi gắn trực tiếp trên đối tượng Span trong tracing."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi muốn ghi dấu thời điểm cache miss trong một span, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay trace_id của span thành chuỗi `cache.miss`."
+            explanation: "Sai. Trace ID là chuỗi hex 128-bit định danh toàn bộ trace và không được sửa thành tên sự kiện."
+          - id: B
+            answer: "Chuyển trạng thái span thành ERROR ngay khi cache miss."
+            explanation: "Sai. Cache miss là hành vi bình thường trong hệ thống dùng cache trước khi truy vấn nguồn gốc, không phải lỗi thực thi để đánh dấu ERROR."
+          - id: C
+            answer: "Xóa tất cả span attribute để lưu thông tin cache miss."
+            explanation: "Sai. Không cần và không nên xóa các attribute hiện có để ghi nhận một sự kiện phát sinh trong span."
+          - id: D
+            answer: "Thêm event `cache.miss` vào span tại thời điểm xảy ra."
+            explanation: "Đúng. Dùng span.addEvent(\"cache.miss\") ghi lại chính xác mốc thời gian xảy ra cache miss bên trong dòng thời gian của span đang chạy."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi Java code bắt một exception, `span.recordException(e)` chủ yếu làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự biến exception thành một trace độc lập ngay lập tức."
+            explanation: "Sai. Ngoại lệ được gắn trực tiếp vào span hiện tại chứ không tách thành một trace riêng biệt."
+          - id: B
+            answer: "Tự retry thao tác lỗi với backoff và jitter mặc định."
+            explanation: "Sai. OpenTelemetry SDK chỉ ghi nhận dữ liệu quan sát, không tự động thực thi cơ chế retry nghiệp vụ."
+          - id: C
+            answer: "Ghi exception thành event của span để tìm nguyên nhân."
+            explanation: "Đúng. Phương thức recordException(e) thêm một event mang tên exception kèm các thuộc tính như exception.type, exception.message và exception.stacktrace vào span."
+          - id: D
+            answer: "Tự trả HTTP 500 và kết thúc response từ controller."
+            explanation: "Sai. Hàm recordException(e) không can thiệp vào luồng điều khiển HTTP hay tự động gửi phản hồi 500."
+        correctAnswerId: C
+      - index: 8
+        question: "Nếu một span phản ánh thao tác thất bại, thao tác nào đánh dấu lỗi phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `span.setStatus(StatusCode.OK)` để xác nhận thất bại."
+            explanation: "Sai. StatusCode.OK biểu thị thao tác hoàn thành thành công, trái ngược với trạng thái thất bại."
+          - id: B
+            answer: "Gọi `span.setAttribute(\"span_id\", \"ERROR\")` để sửa ID."
+            explanation: "Sai. Gắn attribute tùy ý không thay đổi trạng thái chuẩn của span cho hệ thống lọc lỗi và giữ lại trace."
+          - id: C
+            answer: "Gọi `span.setStatus(StatusCode.ERROR)` để đặt status lỗi."
+            explanation: "Đúng. Theo đặc tả OpenTelemetry, gọi span.setStatus(StatusCode.ERROR, message) (thường đi kèm recordException) đánh dấu rõ ràng span thất bại để UI trace và tail sampler nhận diện."
+          - id: D
+            answer: "Gọi `span.end(StatusCode.ERROR)` để thay đổi trạng thái."
+            explanation: "Sai. Phương thức span.end() không nhận tham số StatusCode; cần gọi setStatus() trước khi kết thúc span."
+        correctAnswerId: C
+      - index: 9
+        question: "Span kind `CLIENT` trong distributed tracing thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thao tác server đang nhận và xử lý request từ client."
+            explanation: "Sai. Phía tiếp nhận và xử lý request đến sử dụng SpanKind.SERVER."
+          - id: B
+            answer: "Thao tác nội bộ của JVM không liên quan hệ thống khác."
+            explanation: "Sai. Xử lý hoàn toàn nội bộ trong một tiến trình sử dụng SpanKind.INTERNAL."
+          - id: C
+            answer: "Thao tác service đang nhận một message từ queue."
+            explanation: "Sai. Tiếp nhận thông điệp bất đồng bộ từ hàng đợi/broker sử dụng SpanKind.CONSUMER."
+          - id: D
+            answer: "Thao tác phía client gửi lời gọi tới dịch vụ khác."
+            explanation: "Đúng. SpanKind.CLIENT đại diện cho đầu gửi của một lời gọi đồng bộ ra ngoài (như HTTP client, gRPC client hoặc truy vấn database)."
+        correctAnswerId: D
+      - index: 10
+        question: "Khi một service nhận HTTP request và tạo server span, kind phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SpanKind.CLIENT` cho bước xử lý request đầu vào."
+            explanation: "Sai. SpanKind.CLIENT dùng cho lời gọi đi ra khỏi dịch vụ tới hệ thống khác, không dùng cho điểm nhận request."
+          - id: B
+            answer: "`SpanKind.PRODUCER` cho bước xử lý request đầu vào."
+            explanation: "Sai. SpanKind.PRODUCER dùng khi gửi bản tin bất đồng bộ vào message broker như Kafka hoặc RabbitMQ."
+          - id: C
+            answer: "`SpanKind.SERVER` cho bước xử lý request đầu vào."
+            explanation: "Đúng. SpanKind.SERVER biểu thị ranh giới phía máy chủ tiếp nhận và xử lý một yêu cầu RPC/HTTP đồng bộ từ bên ngoài."
+          - id: D
+            answer: "`SpanKind.INTERNAL` cho bước xử lý request đầu vào."
+            explanation: "Sai. SpanKind.INTERNAL dùng cho thao tác nội bộ thuần túy, không thể hiện ranh giới giao tiếp mạng giữa hai dịch vụ."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Context Propagation, Async, Baggage và Log Correlation"
+    questions:
+      - index: 0
+        question: "Khi chạy tác vụ trên thread pool, vì sao có thể mất liên kết trace?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Span ID bắt buộc được đổi theo từng worker thread Java."
+            explanation: "Sai. Span ID định danh từng thao tác, không tự động biến mất hay bị ép đổi chỉ vì sự tồn tại của worker thread nếu Context được truyền đúng."
+          - id: B
+            answer: "Trace ID không thể đi qua phương thức bất đồng bộ nào."
+            explanation: "Sai. Trace ID hoàn toàn truyền được qua các luồng bất đồng bộ bằng cách sao chép hoặc bọc Context sang thread đích."
+          - id: C
+            answer: "Exporter chỉ gửi telemetry từ thread chính của JVM."
+            explanation: "Sai. Span sau khi end() được đưa vào BatchSpanProcessor/Exporter chạy ngầm bất kể được tạo ở thread nào."
+          - id: D
+            answer: "Context có thể mất khi tác vụ chạy trên thread khác."
+            explanation: "Đúng. OpenTelemetry mặc định lưu Context hiện hành trong ThreadLocal; khi đẩy task sang thread pool khác mà không wrap Executor hoặc chuyển Context thủ công, worker thread mới sẽ có Context rỗng và làm đứt trace."
+        correctAnswerId: D
+      - index: 1
+        question: "Với `CompletableFuture` chạy ở executor khác, cách giữ trace context nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tất cả span mới thành root span để tránh lỗi parent."
+            explanation: "Sai. Tạo root span mới sẽ cắt đứt mối liên hệ với request gốc, khiến không thể xem trọn vẹn luồng xử lý trên cùng một trace."
+          - id: B
+            answer: "Ghi trace_id vào metric label của mỗi task rồi đọc lại."
+            explanation: "Sai. Đưa trace_id vào metric label gây bùng nổ cardinality và không thể khôi phục quan hệ span cha-con trong trace."
+          - id: C
+            answer: "Mang Context sang thread chạy callback rồi kích hoạt."
+            explanation: "Đúng. Cần chụp lại Context.current() ở thread khởi tạo (hoặc dùng Context.taskWrapping(executor) / context.wrap(runnable)) để gọi makeCurrent() trong Scope trên worker thread chạy callback."
+          - id: D
+            answer: "Tắt sampler ở callback để tự nối span về trace trước."
+            explanation: "Sai. Tắt sampler không thể khôi phục trace_id hay parent_span_id nếu Context chưa được truyền sang thread mới."
+        correctAnswerId: C
+      - index: 2
+        question: "W3C Trace Context dùng HTTP header nào để truyền trace identifiers?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`traceparent` mang trace ID, parent ID và trace flags."
+            explanation: "Đúng. Chuẩn W3C Trace Context quy định header traceparent (dạng version-traceId-parentId-traceFlags) để truyền thông tin định danh trace và quyết định sampling xuyên qua HTTP."
+          - id: B
+            answer: "`baggage` mang trace ID, parent ID và trace flags."
+            explanation: "Sai. Header baggage dùng để truyền các cặp key-value ngữ cảnh nghiệp vụ bổ sung theo chuẩn W3C Baggage, không chứa traceparent ID."
+          - id: C
+            answer: "`authorization` mang trace ID, parent ID và trace flags."
+            explanation: "Sai. Header Authorization phục vụ xác thực và phân quyền HTTP (như Bearer JWT), không dùng để truyền trace identifiers."
+          - id: D
+            answer: "`content-type` mang trace ID, parent ID và trace flags."
+            explanation: "Sai. Header Content-Type mô tả định dạng MIME của phần thân thông điệp HTTP."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong propagation, `tracestate` thường dùng cho nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truyền trạng thái W3C dùng trong tracing qua service."
+            explanation: "Đúng. Bên cạnh traceparent chuẩn hóa ID, header tracestate chứa danh sách cặp key=value đặc thù của hệ thống/vendor tracing để duy trì trạng thái riêng xuyên suốt chuỗi dịch vụ."
+          - id: B
+            answer: "Truyền mật khẩu exporter qua tất cả request HTTP."
+            explanation: "Sai. Thông tin xác thực của exporter tới Collector nằm ở cấu hình backend nội bộ và tuyệt đối không phát tán qua header request người dùng."
+          - id: C
+            answer: "Truyền bucket boundaries của metric latency về client."
+            explanation: "Sai. Cấu hình bucket của Histogram là tham số đo metric cục bộ, không truyền qua tracestate trong HTTP propagation."
+          - id: D
+            answer: "Truyền cấu hình sampler của Collector thành JVM args."
+            explanation: "Sai. Tracestate mang metadata tracing theo từng request, không dùng để phân phối JVM arguments."
+        correctAnswerId: A
+      - index: 4
+        question: "Baggage trong OpenTelemetry khác span attributes ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Span attributes tự truyền sang mọi span ở service sau."
+            explanation: "Sai. Span attribute chỉ gắn cục bộ trên một span cụ thể và không tự động sao chép sang các span ở dịch vụ downstream."
+          - id: B
+            answer: "Baggage chỉ được ghi trong span và không truyền tiếp."
+            explanation: "Sai. Ngược lại, Baggage không tự động xuất hiện trong span trừ khi được đọc ra gán làm attribute, và công dụng chính của nó là lan truyền xuyên dịch vụ."
+          - id: C
+            answer: "Span attributes luôn chứa cùng dữ liệu với Baggage."
+            explanation: "Sai. Hai cơ chế tách biệt nhau hoàn toàn trừ khi lập trình viên chủ động đọc giá trị từ Baggage để ghi vào span attribute."
+          - id: D
+            answer: "Baggage có thể được truyền giữa service qua Context."
+            explanation: "Đúng. Baggage là các cặp key-value đi theo Context và được propagator đóng gói vào HTTP/messaging header để lan truyền sang các dịch vụ kế tiếp."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi sử dụng Baggage cho request, nguyên tắc bảo mật nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không truyền secrets hoặc PII vì Baggage có thể lan rộng."
+            explanation: "Đúng. Vì Baggage được tự động đính kèm vào HTTP header gửi tới mọi dịch vụ downstream (kể cả bên thứ ba nếu không lọc), đưa bí mật hoặc dữ liệu nhạy cảm (PII) vào Baggage gây rủi ro rò rỉ nghiêm trọng."
+          - id: B
+            answer: "Đặt access token vào Baggage để Collector tự xác thực."
+            explanation: "Sai. OpenTelemetry Collector không xác thực người dùng qua Baggage và việc nhúng access token vào Baggage làm lộ token qua mọi lời gọi nội bộ."
+          - id: C
+            answer: "Đặt mật khẩu vào Baggage để backend đọc khi cần debug."
+            explanation: "Sai. Đặt mật khẩu dạng rõ trong header truyền khắp hệ thống vi phạm nghiêm trọng nguyên tắc bảo mật."
+          - id: D
+            answer: "Giữ toàn bộ cookie người dùng trong Baggage dài hạn."
+            explanation: "Sai. Sao chép toàn bộ cookie vào Baggage làm phình kích thước header HTTP và phát tán thông tin phiên sang các dịch vụ không liên quan."
+        correctAnswerId: A
+      - index: 6
+        question: "Để tương quan log của Spring Boot với trace, nên bổ sung trường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`trace_id` và `span_id` vào log record khi có Context."
+            explanation: "Đúng. Bơm trace_id và span_id vào MDC (Mapped Diagnostic Context) của Logback/Log4j2 hoặc OTel log appender giúp liên kết trực tiếp từng dòng log với đúng span trong trace."
+          - id: B
+            answer: "`trace_id` và `span_id` vào đường dẫn HTTP request."
+            explanation: "Sai. Thay đổi đường dẫn URL của request để nhét trace_id sẽ phá vỡ định tuyến API và gây bùng nổ cardinality trên route."
+          - id: C
+            answer: "`trace_id` và `span_id` thành metric label mỗi request."
+            explanation: "Sai. Đưa trace_id hoặc span_id vào metric label sẽ tạo ra vô số chuỗi thời gian độc nhất làm sập hệ thống lưu trữ metric."
+          - id: D
+            answer: "`trace_id` và `span_id` vào tên thread cố định của JVM."
+            explanation: "Sai. Tên thread không phải nơi chuẩn để lưu metadata theo từng request và dễ gây nhầm lẫn trong thread pool tái sử dụng."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Metrics và Semantic Conventions"
+    questions:
+      - index: 0
+        question: "Vì sao gắn từng `request_id` thành label của Counter là ý tưởng không tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhãn tự động khiến trace context bị mất khỏi HTTP."
+            explanation: "Sai. Nhãn metric không can thiệp vào cơ chế truyền header traceparent trên HTTP."
+          - id: B
+            answer: "Nhãn làm thay đổi kết quả StatusCode của các spans."
+            explanation: "Sai. Metric label độc lập với trường StatusCode của từng span."
+          - id: C
+            answer: "Nhãn khiến Collector không thể xuất logs qua OTLP."
+            explanation: "Sai. Pipeline logs trong Collector không bị vô hiệu hóa vì cấu hình label của một metric Counter."
+          - id: D
+            answer: "Nhãn theo từng request khiến cardinality tăng rất cao."
+            explanation: "Đúng. Mỗi giá trị request_id là duy nhất nên sẽ sinh ra hàng triệu time series mới liên tục (unbounded cardinality), làm cạn RAM của SDK, Collector và TSDB backend."
+        correctAnswerId: D
+      - index: 1
+        question: "Loại metric nào phù hợp để đo thời gian xử lý request trong ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Counter ghi nhãn tên request cho từng request mới."
+            explanation: "Sai. Counter chỉ tăng đơn điệu để đếm tổng số lần hoặc tổng thời gian cộng dồn, không thể tính trực tiếp phân vị p95/p99 và dùng tên từng request gây bùng nổ cardinality."
+          - id: B
+            answer: "Histogram ghi các quan sát latency để phân tích phân phối."
+            explanation: "Đúng. Histogram phân nhóm các giá trị thời lượng đo được vào các bucket, cho phép backend tổng hợp và tính chính xác phân vị p50, p95, p99 theo thời gian."
+          - id: C
+            answer: "Gauge ghi số request đã hoàn tất từ lúc khởi động."
+            explanation: "Sai. Gauge biểu diễn giá trị tức thời có thể tăng hoặc giảm, không phù hợp để đo phân phối độ trễ của từng request."
+          - id: D
+            answer: "ObservableGauge ghi tổng số lỗi HTTP đã tích lũy."
+            explanation: "Sai. ObservableGauge đo lường một trạng thái tức thời qua callback chứ không thu thập phân phối độ trễ."
+        correctAnswerId: B
+      - index: 2
+        question: "Theo OpenTelemetry semantic conventions, thuộc tính HTTP nào ghi method?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`http.request.method` biểu diễn phương thức của HTTP request."
+            explanation: "Đúng. Trong đặc tả OpenTelemetry HTTP semantic conventions ổn định, thuộc tính chuẩn ghi phương thức HTTP (như GET, POST) là http.request.method."
+          - id: B
+            answer: "`http.response.method` biểu diễn phương thức của HTTP request."
+            explanation: "Sai. HTTP response không có phương thức riêng và semantic conventions không định nghĩa khóa http.response.method."
+          - id: C
+            answer: "`http.target.method` biểu diễn phương thức của HTTP request."
+            explanation: "Sai. Không có thuộc tính chuẩn http.target.method trong OpenTelemetry semantic conventions."
+          - id: D
+            answer: "`http.status.method` biểu diễn phương thức của HTTP request."
+            explanation: "Sai. Mã trạng thái phản hồi dùng http.response.status_code, không tồn tại thuộc tính http.status.method."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong HTTP server telemetry, ý nghĩa của `http.route` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Query string đầy đủ của người dùng trong mọi request."
+            explanation: "Sai. Chuỗi truy vấn query string thuộc url.query và thường chứa giá trị biến thiên cao hoặc nhạy cảm."
+          - id: B
+            answer: "Route template như `/orders/{id}` thay cho path cụ thể."
+            explanation: "Đúng. Thuộc tính http.route lưu mẫu đường dẫn đã tham số hóa (low cardinality) của framework, giúp nhóm gọn metric và đặt tên span như GET /orders/{id} mà không bị phình số chiều theo từng ID."
+          - id: C
+            answer: "IP của Pod đang xử lý request trên Kubernetes cluster."
+            explanation: "Sai. Địa chỉ mạng cục bộ của server hoặc Pod dùng các thuộc tính như server.address hoặc k8s.pod.*, không phải http.route."
+          - id: D
+            answer: "Đường dẫn file hệ thống chứa access log của service."
+            explanation: "Sai. Thuộc tính http.route chỉ đường dẫn định tuyến API HTTP chứ không phải đường dẫn file log."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Chiến lược Sampling và Pipeline Telemetry"
+    questions:
+      - index: 0
+        question: "Head sampling trong tracing quyết định giữ trace khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định sớm khi trace hoặc span bắt đầu được tạo."
+            explanation: "Đúng. Head-based sampling đưa ra quyết định giữ hay bỏ ngay tại thời điểm khởi tạo root span (hoặc khi nhận request chưa có parent sampled), giúp giảm chi phí tạo và gửi span ngay từ nguồn."
+          - id: B
+            answer: "Quyết định sau khi toàn bộ spans đã tới Collector."
+            explanation: "Sai. Đợi gom đủ toàn bộ span ở Collector rồi mới quyết định là cơ chế của tail-based sampling."
+          - id: C
+            answer: "Quyết định sau khi dashboard tính xong p99 latency."
+            explanation: "Sai. Dashboard chỉ truy vấn dữ liệu đã lưu ở backend chứ không quay ngược lại thực hiện head sampling."
+          - id: D
+            answer: "Quyết định khi log ERROR đầu tiên đã được lưu."
+            explanation: "Sai. Head sampling hoàn tất quyết định ngay lúc bắt đầu span đầu tiên, trước khi biết thao tác có sinh lỗi hay không."
+        correctAnswerId: A
+      - index: 1
+        question: "Ý nghĩa của `ParentBased` sampler thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn sample mọi child span ngay cả khi parent không sampled."
+            explanation: "Sai. Nếu bỏ qua quyết định của parent và tự lấy mẫu lẻ tẻ child span, dữ liệu trace nhận được sẽ bị khuyết đầu không đầy đủ."
+          - id: B
+            answer: "Tôn trọng sampling decision của parent khi parent hợp lệ."
+            explanation: "Đúng. ParentBased sampler kiểm tra cờ sampled trong parent Context (nếu có): giữ theo quyết định của parent để đảm bảo tính trọn vẹn của trace, và chỉ dùng root sampler khi là root span."
+          - id: C
+            answer: "Chỉ giữ span không có parent thuộc cùng một Java process."
+            explanation: "Sai. ParentBased hoạt động xuyên qua cả ranh giới tiến trình và mạng nhờ cờ trace flags trong traceparent."
+          - id: D
+            answer: "Buộc Collector sửa trace ID của mọi span đã nhận."
+            explanation: "Sai. Sampler quyết định việc ghi nhận span tại SDK và không yêu cầu Collector chỉnh sửa trace ID."
+        correctAnswerId: B
+      - index: 2
+        question: "Ưu điểm của tail sampling tại Collector trong việc tìm lỗi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn span trước khi request hoàn tất tại thread gọi HTTP."
+            explanation: "Sai. Đó là đặc điểm của head sampling; tail sampling phải chờ thu thập các span hoàn chỉnh rồi mới đánh giá."
+          - id: B
+            answer: "Chọn trace sau khi xét kết quả hoặc độ trễ của các span."
+            explanation: "Đúng. Vì đã nhận đủ các span của trace trong bộ đệm Collector, tail sampling có thể giữ lại 100% các trace có mã lỗi hoặc vượt ngưỡng độ trễ cao mà vẫn giảm tỷ lệ lưu trace bình thường."
+          - id: C
+            answer: "Chọn metric series theo label trước khi thu thập request."
+            explanation: "Sai. Tail sampling là kỹ thuật lọc theo trace ở tầng Collector, không áp dụng để lấy mẫu metric series."
+          - id: D
+            answer: "Chọn profile CPU chỉ dựa vào timeout của HTTP client."
+            explanation: "Sai. Tail sampling lọc dữ liệu span/trace dựa trên thuộc tính hoặc trạng thái trace chứ không chọn profile CPU."
+        correctAnswerId: B
+      - index: 3
+        question: "Nếu một trace không được lấy mẫu, cần hiểu về dữ liệu metric thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ Counter và Histogram cùng request đều phải mất."
+            explanation: "Sai. Nếu metric cũng bị bỏ theo trace sampling thì tổng lưu lượng (traffic) và tỷ lệ lỗi thực tế sẽ bị sai lệch."
+          - id: B
+            answer: "Ứng dụng sẽ tự vô hiệu hóa metrics SDK khi trace bị bỏ."
+            explanation: "Sai. Trong kiến trúc OpenTelemetry, tín hiệu metrics và traces được xử lý qua các SDK provider và exporter độc lập."
+          - id: C
+            answer: "Collector sẽ đổi toàn bộ metrics thành unsampled spans."
+            explanation: "Sai. Collector xử lý riêng pipeline metrics và pipeline traces, không chuyển đổi metrics thành span bị bỏ mẫu."
+          - id: D
+            answer: "Metrics vẫn được xuất qua pipeline độc lập với trace."
+            explanation: "Đúng. Trace sampling chỉ quyết định có ghi và gửi span hay không; các metric như số lượng request, tỷ lệ lỗi và histogram độ trễ vẫn ghi nhận đầy đủ 100% lưu lượng."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "OTLP, OpenTelemetry Collector, Chẩn đoán và Bảo mật"
+    questions:
+      - index: 0
+        question: "OTLP là gì trong kiến trúc OpenTelemetry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu trúc database chỉ dành cho việc lưu CPU flame graph."
+            explanation: "Sai. OTLP không phải là cơ sở dữ liệu lưu trữ mà là giao thức truyền tải dữ liệu quan sát."
+          - id: B
+            answer: "Giao thức trao đổi telemetry giữa SDK, Collector và backend."
+            explanation: "Đúng. OpenTelemetry Protocol (OTLP) là giao thức chuẩn (hỗ trợ gRPC và HTTP/Protobuf hoặc JSON) để truyền tải thống nhất traces, metrics và logs từ ứng dụng tới Collector và backend."
+          - id: C
+            answer: "Định dạng HTTP cookie truyền danh tính người dùng cuối."
+            explanation: "Sai. OTLP truyền dữ liệu telemetry ở hậu trường giữa hệ thống quan sát, không phải cookie xác thực trên trình duyệt."
+          - id: D
+            answer: "Bộ điều phối task của Java dùng để phát trace bất đồng bộ."
+            explanation: "Sai. Bộ điều phối bất đồng bộ thuộc API Context/Executor trong Java SDK, không phải định nghĩa của OTLP."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong cấu hình Java agent, biến `OTEL_EXPORTER_OTLP_ENDPOINT` thường đặt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên của span đầu tiên khi ứng dụng Spring Boot chạy."
+            explanation: "Sai. Tên span được quyết định bởi instrumentation hoặc spanBuilder, không khai báo qua biến endpoint của exporter."
+          - id: B
+            answer: "Địa chỉ đích OTLP để gửi telemetry đến Collector."
+            explanation: "Đúng. Biến môi trường OTEL_EXPORTER_OTLP_ENDPOINT chỉ định URL (như http://otel-collector:4317 hoặc :4318) nơi SDK/agent đẩy dữ liệu telemetry tới."
+          - id: C
+            answer: "Số lượng log record tối đa trước khi JVM kết thúc."
+            explanation: "Sai. Ngưỡng kích thước hàng đợi hoặc batch được cấu hình bằng các biến BSP/BLRP riêng, không phải endpoint."
+          - id: D
+            answer: "Danh sách những URL ứng dụng được phép gọi HTTP."
+            explanation: "Sai. Biến này xác định đích gửi dữ liệu telemetry ra ngoài chứ không phải whitelist URL nghiệp vụ của ứng dụng."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong Collector, `receivers` có nhiệm vụ chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận telemetry do SDK và agent gửi đến Collector."
+            explanation: "Đúng. Receivers là cửa ngõ tiếp nhận dữ liệu vào pipeline của OpenTelemetry Collector (theo kiểu push như OTLP hoặc pull như Prometheus scrape)."
+          - id: B
+            answer: "Xuất telemetry ra backend phân tích hoặc lưu trữ."
+            explanation: "Sai. Việc đẩy dữ liệu đã xử lý ra ngoài hệ thống lưu trữ thuộc trách nhiệm của exporters."
+          - id: C
+            answer: "Lọc PII và gom batch trước khi xuất telemetry."
+            explanation: "Sai. Các bước lọc, chỉnh sửa thuộc tính và gom lô (batching) do processors đảm nhiệm ở giữa pipeline."
+          - id: D
+            answer: "Quy định quyền truy cập database của ứng dụng."
+            explanation: "Sai. OpenTelemetry Collector chỉ xử lý luồng dữ liệu quan sát, không quản lý phân quyền database của ứng dụng."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong Collector, `processors` thường được dùng vào việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi động ứng dụng Spring Boot từ file JAR."
+            explanation: "Sai. Collector là dịch vụ thu thập telemetry độc lập, không khởi chạy file JAR ứng dụng Spring Boot."
+          - id: B
+            answer: "Phân giải các DNS record của server ứng dụng."
+            explanation: "Sai. Phân giải DNS thuộc về resolver của hệ thống, không phải chức năng của processors trong Collector."
+          - id: C
+            answer: "Tạo endpoint nhận request HTTP từ client."
+            explanation: "Sai. Mở cổng tiếp nhận dữ liệu vào Collector là nhiệm vụ của receivers."
+          - id: D
+            answer: "Lọc, biến đổi hoặc batch dữ liệu telemetry."
+            explanation: "Đúng. Processors đứng giữa receivers và exporters để thực hiện các tác vụ như gom lô (batch), giới hạn bộ nhớ (memory_limiter), xóa dữ liệu nhạy cảm hoặc lọc bớt telemetry."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong Collector, `exporters` thực hiện công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển telemetry đã xử lý đến hệ thống đích."
+            explanation: "Đúng. Exporters chịu trách nhiệm định dạng và gửi dữ liệu traces, metrics, logs sau khi qua processors tới một hoặc nhiều backend (như Jaeger, Tempo, Prometheus, Loki hoặc Collector khác)."
+          - id: B
+            answer: "Nhận HTTP request từ controller Spring Boot."
+            explanation: "Sai. Exporters là đầu ra của Collector chứ không phải thành phần tiếp nhận request từ ứng dụng."
+          - id: C
+            answer: "Tự instrument toàn bộ thư viện Java trong JVM."
+            explanation: "Sai. Việc gắn instrumentation trong JVM là nhiệm vụ của Java agent hoặc OpenTelemetry SDK bên trong ứng dụng."
+          - id: D
+            answer: "Khởi tạo tất cả Resource attributes của SDK."
+            explanation: "Sai. Resource attributes được tạo ra ở ứng dụng (hoặc bổ sung thêm qua resourcedetection processor), không phải bởi exporters."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi Java agent gửi OTLP/gRPC tới Collector, cổng thông dụng nào nên kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cổng 4317 khi Collector bật OTLP/gRPC receiver."
+            explanation: "Đúng. Theo chuẩn mặc định của OpenTelemetry Collector, OTLP receiver lắng nghe giao thức gRPC trên cổng 4317 (và HTTP trên cổng 4318)."
+          - id: B
+            answer: "Cổng 4318 khi Collector bật OTLP/gRPC receiver."
+            explanation: "Sai. Cổng 4318 là cổng mặc định dành cho giao thức OTLP/HTTP chứ không phải OTLP/gRPC."
+          - id: C
+            answer: "Cổng 9090 khi Collector bật OTLP/gRPC receiver."
+            explanation: "Sai. Cổng 9090 thường là cổng giao diện và truy vấn mặc định của Prometheus, không phải cổng chuẩn OTLP/gRPC."
+          - id: D
+            answer: "Cổng 9411 khi Collector bật OTLP/gRPC receiver."
+            explanation: "Sai. Cổng 9411 là cổng mặc định truyền thống của giao thức Zipkin."
+        correctAnswerId: A
+      - index: 6
+        question: "Nếu trace của một request mất span ở service kế tiếp, hướng điều tra nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng timeout JVM mà không xem headers giữa các dịch vụ."
+            explanation: "Sai. Tăng timeout không khắc phục được việc thiếu header propagation hay cấu hình sampler/exporter sai lệch giữa hai dịch vụ."
+          - id: B
+            answer: "Xóa mọi span được ghi bởi HTTP server rồi thử lại."
+            explanation: "Sai. Xóa các span phía server chỉ làm mất thêm dữ liệu quan sát thay vì nối lại được chuỗi gọi."
+          - id: C
+            answer: "Kiểm tra propagation headers, Context và sampling ở hai đầu."
+            explanation: "Đúng. Cần kiểm tra xem service gọi đi có chèn header traceparent/B3 không, gateway hoặc proxy có cắt header không, service nhận có extract Context hay không và exporter/sampler phía nhận có hoạt động đúng không."
+          - id: D
+            answer: "Đổi route của mọi HTTP request sang một backend duy nhất."
+            explanation: "Sai. Đổi route nghiệp vụ làm thay đổi luồng ứng dụng và không giải quyết lỗi cấu hình propagation giữa các dịch vụ."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi pipeline logs/traces có thể chứa token, nên xử lý telemetry thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xuất nguyên Authorization header để tiện truy vấn lâu dài."
+            explanation: "Sai. Lưu nguyên Authorization header làm lộ bearer token hợp lệ cho bất kỳ ai có quyền xem dashboard log hoặc trace."
+          - id: B
+            answer: "Gắn access token vào Baggage để tìm được mọi trace."
+            explanation: "Sai. Nhét access token vào Baggage khiến token bị phát tán rộng khắp các HTTP header và log downstream."
+          - id: C
+            answer: "Thêm mật khẩu người dùng vào tất cả span attributes."
+            explanation: "Sai. Lưu mật khẩu trong span attributes là vi phạm nghiêm trọng bảo mật dữ liệu."
+          - id: D
+            answer: "Redact dữ liệu nhạy cảm và giới hạn quyền cùng retention."
+            explanation: "Đúng. Cần che/xóa (redact) các trường nhạy cảm như token, mật khẩu ngay tại SDK/log filter hoặc Collector processor (attributes/transform), đồng thời áp dụng phân quyền RBAC và thời gian lưu trữ (retention) chặt chẽ."
+        correctAnswerId: D

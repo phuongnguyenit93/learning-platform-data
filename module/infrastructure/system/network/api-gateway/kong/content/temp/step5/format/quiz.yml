@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc cốt lõi: Service, Route, Upstream, Target và Cân bằng tải"
+    questions:
+      - index: 0
+        question: "Trong Kong Gateway, đối tượng Service thường mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều kiện chọn request từ client theo đường dẫn."
+            explanation: "Sai vì các điều kiện khớp request đến (path, host, method, header) được khai báo trên đối tượng Route chứ không phải Service."
+          - id: B
+            answer: "Backend mà gateway sẽ chuyển tiếp request đến."
+            explanation: "Đúng vì Service là thực thể trừu tượng đại diện cho một dịch vụ backend upstream (gồm protocol, host/upstream name, port, path gốc và các timeout) nơi Kong chuyển tiếp lưu lượng."
+          - id: C
+            answer: "Danh tính người dùng hoặc ứng dụng gọi API."
+            explanation: "Sai vì danh tính của client hoặc ứng dụng gọi API trong Kong được mô hình hóa bởi đối tượng Consumer."
+          - id: D
+            answer: "Quy tắc giới hạn lưu lượng của từng consumer."
+            explanation: "Sai vì quy tắc giới hạn lưu lượng được thiết lập thông qua Plugin (như Rate Limiting) gắn cho toàn cục, Service, Route hoặc Consumer."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong Kong Gateway, Route có chức năng chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình danh sách Target của một Upstream."
+            explanation: "Sai vì danh sách địa chỉ máy chủ backend và trọng số thuộc về đối tượng Target gắn vào Upstream, không phải Route."
+          - id: B
+            answer: "Route khớp request rồi chọn Service để định tuyến."
+            explanation: "Đúng vì Route đóng vai trò điểm vào định tuyến: nó so khớp các thuộc tính của request đến (paths, hosts, methods, headers, snis) và chuyển tiếp tới Service liên kết."
+          - id: C
+            answer: "Lưu credential xác thực cho người gọi API."
+            explanation: "Sai vì thông tin xác thực (API key, JWT secret, basic auth) được lưu gắn với đối tượng Consumer."
+          - id: D
+            answer: "Ghi nhật ký mọi request vào database riêng."
+            explanation: "Sai vì việc ghi nhật ký lưu lượng do các logging plugin (như file-log, http-log) đảm nhiệm chứ không phải chức năng mặc định của Route."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi cần cân bằng nhiều backend dưới một hostname logic, đối tượng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer đại diện nhóm Target phía sau Service."
+            explanation: "Sai vì Consumer đại diện cho phía gọi API (client), không đại diện cho nhóm máy chủ backend."
+          - id: B
+            answer: "Route đại diện danh sách server backend vật lý."
+            explanation: "Sai vì Route chỉ định nghĩa quy tắc so khớp request đầu vào và trỏ vào Service."
+          - id: C
+            answer: "Credential đại diện các địa chỉ backend vật lý."
+            explanation: "Sai vì Credential là thông tin xác thực thuộc về Consumer."
+          - id: D
+            answer: "Upstream đại diện các Target phía sau Service."
+            explanation: "Đúng vì Upstream tạo một tên máy chủ ảo (khớp với trường `host` của Service) và quản lý nhóm các Target backend để thực hiện cân bằng tải, ring-balancer và health check."
+        correctAnswerId: D
+      - index: 3
+        question: "Đối tượng Target của một Upstream trong Kong mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Target gồm địa chỉ backend và trọng số cân bằng."
+            explanation: "Đúng vì mỗi Target đại diện cho một instance backend cụ thể (dạng `ip:port` hoặc `hostname:port`) kèm theo thuộc tính `weight` để Upstream phân bổ tỷ lệ lưu lượng và theo dõi trạng thái khỏe/lỗi."
+          - id: B
+            answer: "Điều kiện path và method của request đầu vào."
+            explanation: "Sai vì điều kiện `paths` và `methods` thuộc cấu hình của Route."
+          - id: C
+            answer: "Định danh consumer và credential đăng nhập."
+            explanation: "Sai vì định danh client và khóa xác thực thuộc về Consumer và các plugin auth."
+          - id: D
+            answer: "Cấu hình plugin chạy riêng cho mọi endpoint."
+            explanation: "Sai vì Plugin trong Kong được gắn vào Service, Route, Consumer hoặc toàn cục, không gắn vào từng Target."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong Kong, Consumer biểu diễn đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer là danh tính client sử dụng API gateway."
+            explanation: "Đúng vì Consumer đại diện cho một người dùng, dịch vụ đối tác hoặc ứng dụng tiêu thụ API, làm điểm neo để gắn credential xác thực, nhóm ACL, rate limit riêng và theo dõi số liệu."
+          - id: B
+            answer: "Server backend nhận request từ gateway nội bộ."
+            explanation: "Sai vì máy chủ backend nhận request được biểu diễn bởi Service, Upstream và Target."
+          - id: C
+            answer: "Quy tắc dùng để khớp host và path của request."
+            explanation: "Sai vì quy tắc khớp host và path là chức năng của Route."
+          - id: D
+            answer: "Nhóm máy chủ mà Upstream phân phối lưu lượng."
+            explanation: "Sai vì nhóm máy chủ nhận lưu lượng từ Upstream là tập các Target."
+        correctAnswerId: A
+      - index: 5
+        question: "Kong Plugin có thể được áp dụng với phạm vi cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ toàn cục cho toàn bộ request gateway nhận."
+            explanation: "Sai vì ngoài phạm vi toàn cục (global), Kong cho phép gắn plugin chọn lọc xuống từng đối tượng cụ thể."
+          - id: B
+            answer: "Chỉ cho Target đang hoạt động trong Upstream."
+            explanation: "Sai vì Kong không cấu hình plugin ở cấp Target hay Upstream; phạm vi áp dụng nằm ở luồng vào Route/Service/Consumer."
+          - id: C
+            answer: "Chỉ cho một node trong cụm cơ sở dữ liệu Kong."
+            explanation: "Sai vì cấu hình plugin được đồng bộ cho các gateway node xử lý lưu lượng chứ không gắn riêng cho một node DB."
+          - id: D
+            answer: "Plugin gắn toàn cục hoặc Service/Route/Consumer."
+            explanation: "Đúng vì Kong cho phép kích hoạt plugin theo phạm vi global (mọi request) hoặc gắn cụ thể trên Service, Route, Consumer (và kết hợp nhiều phạm vi với thứ tự ưu tiên rõ ràng)."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi bật `strip_path` trên Route khớp tiền tố `/api`, tác động chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại phần path khớp trước khi chuyển tới Service."
+            explanation: "Đúng vì với `strip_path=true` (giá trị mặc định), phần đường dẫn khớp với Route (như `/api`) sẽ bị cắt bỏ; ví dụ request `/api/orders` gửi tới Service có path `/v1` sẽ thành `/v1/orders`."
+          - id: B
+            answer: "Giữ nguyên toàn bộ path và thêm tiền tố `/api`."
+            explanation: "Sai vì hành vi giữ nguyên tiền tố khớp khi proxy là khi đặt `strip_path=false`, không phải bật `strip_path`."
+          - id: C
+            answer: "Loại header Host trước khi gọi đến backend."
+            explanation: "Sai vì xử lý header `Host` khi proxy thuộc về tham số `preserve_host`, không phải `strip_path`."
+          - id: D
+            answer: "Đổi HTTP method thành GET khi chuyển tiếp request."
+            explanation: "Sai vì `strip_path` chỉ cắt phần đường dẫn khớp ở URI, giữ nguyên HTTP method của request."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi bật `preserve_host` trên Route, Kong thường xử lý Host header thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi Host thành tên Consumer đang xác thực."
+            explanation: "Sai vì thông tin Consumer được chuyển qua các header riêng như `X-Consumer-Username`, không ghi đè vào header `Host`."
+          - id: B
+            answer: "Chuyển Host gốc khi proxy đến upstream."
+            explanation: "Đúng vì mặc định (`preserve_host=false`) Kong đặt header `Host` theo hostname của Service; khi bật `preserve_host=true`, Kong giữ nguyên giá trị `Host` ban đầu từ client gửi lên để backend nhận biết tên miền gốc."
+          - id: C
+            answer: "Loại Host để backend tự suy ra từ path."
+            explanation: "Sai vì giao thức HTTP/1.1 yêu cầu header `Host`; Kong không xóa bỏ header này."
+          - id: D
+            answer: "Đổi Host thành ID của Route vừa khớp request."
+            explanation: "Sai vì Route ID không bao giờ được dùng làm giá trị cho header `Host` gửi sang upstream."
+        correctAnswerId: B
+      - index: 8
+        question: "Nếu Route chỉ khớp method `GET`, request `POST` cùng path sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vẫn khớp Route vì path đã được cấu hình."
+            explanation: "Sai vì Kong đánh giá đồng thời tất cả các tiêu chí khai báo trên Route (AND giữa `paths`, `methods`, `hosts`, `headers`); khác `methods` sẽ không khớp."
+          - id: B
+            answer: "Không khớp Route đó vì HTTP method khác."
+            explanation: "Đúng vì Route đó chỉ chấp nhận `GET`; request `POST` sẽ không khớp Route này (Kong tiếp tục kiểm tra Route khác nếu có, hoặc trả `404 no Route matched with those values`)."
+          - id: C
+            answer: "Được đổi thành GET trước khi vào backend."
+            explanation: "Sai vì bộ định tuyến Route chỉ thực hiện so khớp chứ không tự ý biến đổi HTTP method của client."
+          - id: D
+            answer: "Được coi là request từ Consumer mới."
+            explanation: "Sai vì định danh Consumer đến từ bước xác thực của plugin chứ không phụ thuộc vào việc Route có khớp hay không."
+        correctAnswerId: B
+      - index: 9
+        question: "Để tránh gửi request đến backend đã hỏng, Upstream có thể dùng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Route tự xóa Target khi thấy lỗi HTTP 404."
+            explanation: "Sai vì HTTP 404 thường là lỗi logic/resource từ ứng dụng backend và Route không tự xóa cấu hình Target khỏi Upstream."
+          - id: B
+            answer: "Consumer tự chuyển Target sang trạng thái idle."
+            explanation: "Sai vì Consumer là thực thể client, không quản lý trạng thái sức khỏe của các Target phía backend."
+          - id: C
+            answer: "Plugin CORS kiểm tra kết nối tới từng Target."
+            explanation: "Sai vì CORS Plugin chỉ xử lý header kiểm soát nguồn gốc trình duyệt, không kiểm tra sức khỏe server upstream."
+          - id: D
+            answer: "Health check đánh dấu Target khỏe hoặc lỗi."
+            explanation: "Đúng vì cấu hình health checks (active và/hoặc passive) trên Upstream giúp Kong tự động đánh dấu Target bị lỗi là `unhealthy`, tạm ngưng gửi request mới tới nó và phục hồi lại khi khỏe."
+        correctAnswerId: D
+      - index: 10
+        question: "Khác biệt chính giữa active và passive health checks là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Active chờ request; passive gửi probe theo lịch."
+            explanation: "Sai vì mô tả bị đảo ngược hoàn toàn giữa hai chế độ."
+          - id: B
+            answer: "Active gửi probe; passive quan sát traffic thật."
+            explanation: "Đúng vì active health check chủ động gửi các HTTP/HTTPS/TCP probe định kỳ tới từng Target (kể cả khi không có traffic), còn passive health check (circuit breaker) theo dõi lỗi kết nối, timeout hoặc mã HTTP 5xx từ chính các request thật đi qua."
+          - id: C
+            answer: "Active chỉ dùng TCP; passive chỉ dùng chứng chỉ."
+            explanation: "Sai vì cả active và passive đều hỗ trợ kiểm tra ở tầng HTTP/HTTPS/TCP (chứ không phải passive chỉ kiểm tra chứng chỉ)."
+          - id: D
+            answer: "Active thay đổi Route; passive thay đổi Consumer."
+            explanation: "Sai vì cả hai cơ chế đều chỉ cập nhật trạng thái `healthy`/`unhealthy` của Target trong Upstream ring-balancer."
+        correctAnswerId: B
+      - index: 11
+        question: "Target có trọng số bằng 0 trong Upstream thường mang ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận toàn bộ lưu lượng thay vì các Target khác."
+            explanation: "Sai vì `weight = 0` vô hiệu hóa việc phân phối lưu lượng tới Target đó chứ không dồn toàn bộ lưu lượng vào nó."
+          - id: B
+            answer: "Bắt buộc nhận health check nhưng chặn mọi log."
+            explanation: "Sai vì đặt trọng số bằng 0 là cách tắt gửi lưu lượng cân bằng tải tới Target (hoặc rút tải an toàn), không liên quan tới việc chặn log."
+          - id: C
+            answer: "Xóa mọi Route dùng chung với Upstream đó."
+            explanation: "Sai vì Target weight không làm xóa các đối tượng Route."
+          - id: D
+            answer: "Không nhận lưu lượng mới qua cơ chế cân bằng."
+            explanation: "Đúng vì trên ring-balancer của Kong, Target có `weight = 0` không được cấp slot nào trên vòng cân bằng tải nên sẽ không nhận traffic mới (thường dùng để drain tải hoặc giữ lịch sử Target)."
+        correctAnswerId: D
+      - index: 12
+        question: "Khi hai Target khỏe có weight 3 và 1, cách hiểu phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Target đầu chỉ nhận request có header đặc biệt."
+            explanation: "Sai vì weight điều khiển tỷ lệ phân phối tổng lưu lượng theo xác suất/vòng cân bằng chứ không lọc theo header."
+          - id: B
+            answer: "Target đầu dự kiến nhận lưu lượng nhiều hơn."
+            explanation: "Đúng vì trọng số (weight) tỷ lệ thuận với số slot phân bổ trên vòng cân bằng tải của Upstream; với tỷ lệ 3:1, Target đầu dự kiến nhận khoảng 75% lưu lượng còn Target thứ hai nhận khoảng 25%."
+          - id: C
+            answer: "Target thứ hai luôn nhận request trước Target đầu."
+            explanation: "Sai vì phân phối dựa trên thuật toán ring-balancer (hoặc consistent-hashing/least-connections), không cố định thứ tự ưu tiên tuyệt đối cho Target có trọng số nhỏ hơn."
+          - id: D
+            answer: "Target đầu phải có ba Consumer mới được chọn."
+            explanation: "Sai vì `weight` tính cho lưu lượng tới Target backend, không phụ thuộc số lượng Consumer."
+        correctAnswerId: B
+      - index: 13
+        question: "Trong cấu hình Service, tham số timeout hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian sống credential của Consumer."
+            explanation: "Sai vì thời hạn sống của token/credential do hệ thống phát hành hoặc cấu hình auth plugin quyết định."
+          - id: B
+            answer: "Giới hạn thời gian cấu hình lưu trong decK."
+            explanation: "Sai vì decK chỉ đồng bộ tệp cấu hình declarative, Service timeout dùng cho kết nối mạng runtime tới backend."
+          - id: C
+            answer: "Giới hạn thời gian máy khách được giữ API key."
+            explanation: "Sai vì Service timeout không quản lý thời hạn giữ API key của client."
+          - id: D
+            answer: "Đặt timeout kết nối, gửi và đọc từ backend."
+            explanation: "Đúng vì đối tượng Service trong Kong cung cấp `connect_timeout`, `write_timeout` (gửi dữ liệu lên upstream) và `read_timeout` (chờ phản hồi giữa hai thao tác đọc từ upstream) giúp bảo vệ gateway khỏi backend treo."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Plugin Bảo mật, Giới hạn lưu lượng và Biến đổi Request"
+    questions:
+      - index: 0
+        question: "Key Authentication Plugin thường kiểm tra thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ Target thuộc Upstream đang hoạt động."
+            explanation: "Sai vì plugin `key-auth` kiểm tra thông tin xác thực do client gửi lên, không kiểm tra địa chỉ Target phía backend."
+          - id: B
+            answer: "Kiểm tra API key từ client tại vị trí cấu hình."
+            explanation: "Đúng vì `key-auth` tìm chuỗi API key trong request đến (tại HTTP header như `apikey`, query parameter hoặc request body theo `config.key_names`) và đối chiếu với credential của Consumer."
+          - id: C
+            answer: "Checksum của tệp declarative config của decK."
+            explanation: "Sai vì decK là công cụ CLI quản lý cấu hình, không liên quan đến `key-auth` tại runtime."
+          - id: D
+            answer: "Phân vùng dữ liệu trong database của backend."
+            explanation: "Sai vì API gateway xử lý xác thực lớp biên, không kiểm tra phân vùng database bên trong dịch vụ backend."
+        correctAnswerId: B
+      - index: 1
+        question: "Sau khi bật key-auth, credential thường được liên kết với đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Upstream chứa các server backend được cân bằng."
+            explanation: "Sai vì Upstream đại diện cho cụm backend nhận tải, không sở hữu khóa xác thực của người dùng gọi API."
+          - id: B
+            answer: "Route chứa danh sách path và HTTP method."
+            explanation: "Sai vì plugin `key-auth` có thể bật trên Route/Service, nhưng từng API key cụ thể được cấp và gắn cho Consumer."
+          - id: C
+            answer: "Consumer được định danh để áp dụng chính sách."
+            explanation: "Đúng vì mỗi `keyauth_credential` thuộc về một Consumer cụ thể; khi xác thực thành công, Kong nhận diện được Consumer đó để áp dụng ACL, rate-limiting riêng và truyền header danh tính xuống backend."
+          - id: D
+            answer: "Target chứa địa chỉ hostname của backend."
+            explanation: "Sai vì Target là điểm cuối vật lý phía backend, không liên kết với credential của client."
+        correctAnswerId: C
+      - index: 2
+        question: "JWT Plugin của Kong chủ yếu thực hiện việc gì khi nhận token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự cấp OAuth access token từ refresh token."
+            explanation: "Sai vì JWT Plugin đóng vai trò xác thực token gửi đến gateway, không phải Authorization Server cấp phát token mới."
+          - id: B
+            answer: "Thay JWT thành API key trước khi gửi upstream."
+            explanation: "Sai vì mặc định Kong giữ JWT (hoặc gắn thêm header Consumer) khi chuyển tiếp chứ không đổi JWT thành API key."
+          - id: C
+            answer: "Xác minh JWT theo thông tin khóa và quy tắc."
+            explanation: "Đúng vì JWT Plugin trích xuất JWT từ header/query/cookie, tìm credential tương ứng qua claim `iss`/`kid`, xác minh chữ ký (HS256, RS256, ES256...) và kiểm tra các claim thời hạn như `exp`, `nbf`."
+          - id: D
+            answer: "Lưu mọi JWT đã dùng vào database của backend."
+            explanation: "Sai vì xác minh JWT mang tính phi trạng thái bằng mật mã và khóa đăng ký trên Kong, không lưu từng token vào DB của backend."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi kết hợp ACL Plugin với xác thực, nhóm ACL thường áp dụng cho ai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer đã được xác thực và gán nhóm phù hợp."
+            explanation: "Đúng vì sau khi plugin xác thực (như `key-auth`, `jwt`) xác định được Consumer, ACL Plugin kiểm tra danh sách nhóm (`acls`) mà Consumer đó thuộc về xem có nằm trong `allow` (hoặc không nằm trong `deny`) của Service/Route hay không."
+          - id: B
+            answer: "Target đã được health check và gán nhóm phù hợp."
+            explanation: "Sai vì Target thuộc về tầng cân bằng tải backend và không sử dụng nhóm ACL."
+          - id: C
+            answer: "Route đã được khai báo path và method phù hợp."
+            explanation: "Sai vì Route là đối tượng nơi quy tắc ACL `allow`/`deny` được áp đặt, còn chủ thể được kiểm tra quyền thành viên nhóm là Consumer."
+          - id: D
+            answer: "Upstream được gán nhiều endpoint backend khác."
+            explanation: "Sai vì Upstream không có khái niệm gán nhóm ACL."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi request vượt giới hạn do Rate Limiting Plugin, mã HTTP thường gặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP 401 biểu thị thiếu quyền đối với backend."
+            explanation: "Sai vì HTTP 401 Unauthorized dùng khi thiếu hoặc sai thông tin xác thực (như API key/JWT không hợp lệ), không phải vượt ngưỡng lưu lượng."
+          - id: B
+            answer: "HTTP 301 biểu thị chuyển hướng sang Target khác."
+            explanation: "Sai vì HTTP 301 là mã chuyển hướng URL vĩnh viễn (Moved Permanently)."
+          - id: C
+            answer: "HTTP 429 khi request vượt ngưỡng quota."
+            explanation: "Đúng vì khi client vượt quá giới hạn request theo giây/phút/giờ... đã cấu hình, Rate Limiting Plugin từ chối request bằng mã chuẩn HTTP `429 Too Many Requests` (mặc định kèm thông báo API rate limit exceeded)."
+          - id: D
+            answer: "HTTP 204 biểu thị hoàn tất mà không có nội dung."
+            explanation: "Sai vì HTTP 204 No Content là mã phản hồi thành công (ví dụ phản hồi cho preflight OPTIONS hoặc DELETE)."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong nhiều Kong node, rate-limit policy `local` cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bộ đếm luôn được đồng bộ cho toàn bộ Kong cluster."
+            explanation: "Sai vì policy `local` chỉ lưu bộ đếm trong bộ nhớ chia sẻ nội bộ của chính node Kong đó, không đồng bộ sang các node khác."
+          - id: B
+            answer: "Bộ đếm luôn được lưu trực tiếp trong request header."
+            explanation: "Sai vì bộ đếm lưu trong shared memory (`lua_shared_dict`) trên từng node Kong; header trả về (`X-RateLimit-Remaining-*`) chỉ để thông báo cho client."
+          - id: C
+            answer: "Bộ đếm theo từng node nên tổng hạn mức có thể lệch."
+            explanation: "Đúng vì mỗi node Kong đếm độc lập; nếu có N node đứng sau load balancer và hạn mức đặt 100 req/phút với policy `local`, một client có thể gửi tới gần `N * 100` req/phút trên toàn cụm."
+          - id: D
+            answer: "Bộ đếm được chia sẻ qua DNS của toàn bộ upstream."
+            explanation: "Sai vì DNS chỉ dùng phân giải tên miền sang IP, không lưu hay đồng bộ bộ đếm rate limit."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong triển khai nhiều Kong node, vì sao policy đếm giới hạn qua Redis hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động chuyển tất cả Target sang HTTP/2 khi có tải."
+            explanation: "Sai vì Redis chỉ làm kho lưu trữ bộ đếm tập trung cho plugin, không thay đổi giao thức HTTP/2 của backend."
+          - id: B
+            answer: "Thay thế mọi Plugin xác thực chạy trước backend."
+            explanation: "Sai vì Redis trong Rate Limiting Plugin không thay thế chức năng xác thực danh tính của `key-auth` hay `jwt`."
+          - id: C
+            answer: "Loại bỏ nhu cầu quan sát latency và HTTP status."
+            explanation: "Sai vì vẫn luôn cần giám sát độ trễ kết nối tới Redis và các mã trạng thái gateway."
+          - id: D
+            answer: "Chia sẻ bộ đếm giúp kiểm soát quota giữa các node."
+            explanation: "Đúng vì mọi Kong data plane cùng đọc/cập nhật chung bộ đếm nguyên tử trên Redis (tốc độ cao trong RAM), giúp thực thi hạn mức quota chính xác trên toàn cụm mà không cần đồng bộ nặng qua DB chính."
+        correctAnswerId: D
+      - index: 7
+        question: "CORS Plugin của Kong chủ yếu giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp dụng OAuth scope cho token của mọi client backend."
+            explanation: "Sai vì kiểm tra OAuth scope thuộc các plugin xác thực/ủy quyền API, không phải CORS."
+          - id: B
+            answer: "Đặt timeout cho TCP connection đến từng Target."
+            explanation: "Sai vì timeout kết nối backend thuộc cấu hình của đối tượng Service."
+          - id: C
+            answer: "Đặt chính sách cross-origin cho trình duyệt."
+            explanation: "Đúng vì CORS Plugin tập trung hóa việc trả về các header `Access-Control-Allow-*` (Origins, Methods, Headers, Credentials) và xử lý nhanh preflight request `OPTIONS` tại gateway thay vì phải lặp lại ở từng microservice."
+          - id: D
+            answer: "Đảm bảo request chỉ được xử lý ở đúng một node."
+            explanation: "Sai vì CORS là cơ chế bảo mật phía trình duyệt (Cross-Origin Resource Sharing), không phải định tuyến ghim node."
+        correctAnswerId: C
+      - index: 8
+        question: "Request Transformer Plugin thường dùng để thay đổi thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trọng số và địa chỉ Target của mỗi Upstream."
+            explanation: "Sai vì Request Transformer chỉ biến đổi nội dung HTTP request đang đi qua trước khi chuyển tới backend, không chỉnh sửa cấu hình Upstream/Target."
+          - id: B
+            answer: "Quyền quản trị của tài khoản dùng Admin API."
+            explanation: "Sai vì plugin này tác động vào dữ liệu proxy request, không quản lý quyền truy cập Admin API."
+          - id: C
+            answer: "Thứ tự các node trong cụm database gateway."
+            explanation: "Sai vì plugin biến đổi HTTP request không liên quan đến topology database của Kong."
+          - id: D
+            answer: "Thêm hoặc sửa header, query và body request."
+            explanation: "Đúng vì Request Transformer cho phép `add`, `append`, `replace`, `rename` hoặc `remove` các HTTP header, querystring parameter và trường body trước khi proxy tới Service upstream."
+        correctAnswerId: D
+      - index: 9
+        question: "IP Restriction Plugin của Kong phù hợp với trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số request theo Consumer và phút."
+            explanation: "Sai vì đếm số request theo đơn vị thời gian là nhiệm vụ của Rate Limiting Plugin."
+          - id: B
+            answer: "Xác thực JWT bằng chữ ký bất đối xứng."
+            explanation: "Sai vì xác thực token JWT thuộc về JWT Plugin."
+          - id: C
+            answer: "Cho phép hoặc chặn địa chỉ IP và dải CIDR."
+            explanation: "Đúng vì IP Restriction Plugin kiểm tra địa chỉ IP nguồn của client (lưu ý cấu hình đúng `trusted_ips` khi đứng sau LB/CDN) dựa trên danh sách `allow` hoặc `deny` các IP đơn lẻ và dải CIDR."
+          - id: D
+            answer: "Xóa thông tin đăng nhập khỏi mọi request."
+            explanation: "Sai vì plugin này chỉ kiểm soát truy cập theo IP (trả HTTP 403 nếu bị chặn), không biến đổi/xóa header thông tin đăng nhập như Request Transformer hay `hide_credentials`."
+        correctAnswerId: C
+      - index: 10
+        question: "Khi định tuyến TLS dựa trên SNI, SNI được gửi tại giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SNI nằm trong TLS handshake, trước HTTP request."
+            explanation: "Đúng vì Server Name Indication (SNI) là phần mở rộng trong bản tin `ClientHello` của quá trình bắt tay TLS (trước khi kênh mã hóa hoàn tất và trước khi HTTP request được gửi), giúp Kong chọn đúng chứng chỉ TLS hoặc khớp Route theo `snis`."
+          - id: B
+            answer: "Sau khi gateway đã chuyển xong response."
+            explanation: "Sai vì máy chủ cần biết hostname từ SNI ngay khi bắt tay TLS để xuất trình đúng chứng chỉ số cho client."
+          - id: C
+            answer: "Sau khi backend đọc hết request body."
+            explanation: "Sai vì mọi HTTP header và body đều được mã hóa và truyền sau khi TLS handshake (và SNI) đã hoàn tất."
+          - id: D
+            answer: "Khi decK cập nhật cấu hình trong Admin API."
+            explanation: "Sai vì SNI là phần của giao thức TLS trên đường truyền traffic từ client tới gateway proxy, không phải thao tác riêng của decK."
+        correctAnswerId: A
+      - index: 11
+        question: "Vì sao cần giới hạn truy cập vào Kong Admin API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Admin API chỉ hiển thị dữ liệu metric đã ẩn danh."
+            explanation: "Sai vì Admin API là giao diện điều khiển toàn quyền cấu hình của Kong chứ không chỉ xuất metric đọc."
+          - id: B
+            answer: "Admin API chỉ cho phép ping các Target bị lỗi."
+            explanation: "Sai vì Admin API hỗ trợ CRUD hầu hết mọi đối tượng cốt lõi của gateway."
+          - id: C
+            answer: "Admin API có quyền sửa cấu hình gateway, plugin."
+            explanation: "Đúng vì bất kỳ ai gọi được Admin API đều có thể tạo/sửa/xóa Service, Route, Upstream, Consumer, credential bí mật và tắt plugin bảo mật; do đó không được phơi bày Admin API ra Internet công cộng mà phải giới hạn mạng nội bộ, mTLS/RBAC hoặc loopback."
+          - id: D
+            answer: "Admin API chỉ trả thông tin công khai của Consumer."
+            explanation: "Sai vì Admin API có thể đọc và chỉnh sửa cả khóa xác thực, secret JWT và cấu hình bảo mật nhạy cảm."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "DB-less, Quản lý cấu hình với decK và Tích hợp Kubernetes"
+    questions:
+      - index: 0
+        question: "Với Kong DB-less mode, cấu hình gateway thường lấy từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ changeset Liquibase lưu trong PostgreSQL."
+            explanation: "Sai vì chế độ DB-less (`database = off`) không kết nối tới PostgreSQL hay bất kỳ cơ sở dữ liệu cấu hình nào."
+          - id: B
+            answer: "Đọc tệp cấu hình khai báo, không dùng database."
+            explanation: "Đúng vì ở DB-less mode, toàn bộ Service, Route, Upstream, Plugin và Consumer được nạp vào bộ nhớ của Kong từ tệp declarative config (`kong.yml`/`kong.yaml`) khi khởi động hoặc cập nhật qua endpoint `/config`."
+          - id: C
+            answer: "Credential tự sinh từ mỗi request đầu vào của client."
+            explanation: "Sai vì credential và Consumer vẫn phải được định nghĩa trước trong tệp cấu hình khai báo."
+          - id: D
+            answer: "Thông tin Target được lấy từ DNS mà không cần cấu hình."
+            explanation: "Sai vì mặc dù Service/Target có thể dùng tên miền DNS, bản thân cấu trúc Service, Route, Upstream vẫn phải khai báo trong tệp cấu hình."
+        correctAnswerId: B
+      - index: 1
+        question: "Lệnh `deck gateway dump` được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xuất cấu hình gateway ra tệp dạng khai báo."
+            explanation: "Đúng vì `deck gateway dump` đọc trạng thái cấu hình hiện tại từ Kong Admin API (Service, Route, Upstream, Plugin, Consumer...) và ghi ra tệp YAML/JSON declarative để sao lưu hoặc đưa vào Git."
+          - id: B
+            answer: "So sánh cấu hình tệp với gateway mà không thay đổi."
+            explanation: "Sai vì lệnh so sánh sự khác biệt giữa tệp và trạng thái gateway đang chạy là `deck gateway diff`."
+          - id: C
+            answer: "Áp dụng cấu hình tệp vào gateway qua Admin API."
+            explanation: "Sai vì áp dụng cấu hình từ tệp lên gateway là nhiệm vụ của `deck gateway sync`."
+          - id: D
+            answer: "Xóa toàn bộ plugin không có trong tệp khai báo."
+            explanation: "Sai vì `dump` chỉ đọc và xuất cấu hình ra tệp (read-only), không xóa đối tượng nào trên gateway."
+        correctAnswerId: A
+      - index: 2
+        question: "Trước khi áp cấu hình, `deck gateway diff` hỗ trợ việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi cấu hình từ gateway thành tệp cấu hình mới."
+            explanation: "Sai vì xuất cấu hình từ gateway ra tệp là chức năng của `deck gateway dump`."
+          - id: B
+            answer: "Đối chiếu cấu hình mong muốn với gateway hiện tại."
+            explanation: "Đúng vì `deck gateway diff` thực hiện dry-run: so sánh tệp cấu hình khai báo với trạng thái hiện có trên Admin API và in ra chính xác các đối tượng sẽ được tạo mới, cập nhật hay xóa bỏ trước khi thực thi `sync`."
+          - id: C
+            answer: "Tự khởi động lại mọi instance đang chạy."
+            explanation: "Sai vì decK làm việc qua Admin API mà không khởi động lại tiến trình các node Kong."
+          - id: D
+            answer: "Chuyển mô hình database sang chế độ DB-less."
+            explanation: "Sai vì chuyển sang DB-less thuộc cấu hình khởi động (`KONG_DATABASE=off`) của máy chủ Kong chứ không do `deck gateway diff` thực hiện."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi cần áp dụng trạng thái declarative qua decK, lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`deck gateway dump` áp dụng thay đổi theo tệp."
+            explanation: "Sai vì `dump` đi theo chiều ngược lại: xuất cấu hình từ Kong ra tệp."
+          - id: B
+            answer: "`deck gateway sync` đồng bộ cấu hình theo tệp."
+            explanation: "Đúng vì `deck gateway sync` đối chiếu và đẩy các thay đổi (tạo, sửa, xóa) từ tệp cấu hình khai báo lên Kong Admin API để trạng thái gateway khớp hoàn toàn với tệp."
+          - id: C
+            answer: "`deck gateway diff` tự thực thi toàn bộ thay đổi."
+            explanation: "Sai vì `diff` chỉ hiển thị chênh lệch dự kiến mà không áp dụng thay đổi lên gateway."
+          - id: D
+            answer: "`deck file validate` cập nhật plugin và Route."
+            explanation: "Sai vì `deck file validate` chỉ kiểm tra cú pháp và lược đồ tệp cấu hình cục bộ, không gọi Admin API cập nhật gateway."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi quản lý Kong config bằng Git và decK, lợi ích chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi thay đổi cấu hình để review và tái lập."
+            explanation: "Đúng vì áp dụng Configuration-as-Code với Git + decK giúp mọi thay đổi Route/Plugin đều có pull request review, lịch sử kiểm toán, phát hiện trôi cấu hình (drift) qua `diff` và tái dựng đồng nhất giữa các môi trường."
+          - id: B
+            answer: "Loại bỏ nhu cầu dùng thông tin bí mật bảo mật."
+            explanation: "Sai vì các secret (như Admin token, Redis password, khóa JWT) vẫn cần được quản lý an toàn qua biến môi trường/vault chứ không được lưu trần vào Git."
+          - id: C
+            answer: "Đảm bảo mọi request không bao giờ bị timeout."
+            explanation: "Sai vì quản lý cấu hình bằng Git và decK giúp triển khai nhất quán nhưng không thể ngăn lỗi mạng hoặc backend chậm gây timeout."
+          - id: D
+            answer: "Cho phép mọi người chỉnh Admin API không kiểm soát."
+            explanation: "Sai vì quy trình Git + decK khuyến khích khóa quyền sửa tay trực tiếp trên Admin API để tránh configuration drift."
+        correctAnswerId: A
+      - index: 5
+        question: "Kong Ingress Controller trong Kubernetes có nhiệm vụ chủ yếu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chạy câu lệnh SQL trên backend của từng Service."
+            explanation: "Sai vì Ingress Controller quản lý lớp định tuyến mạng vào cụm Kubernetes, không kết nối chạy SQL lên database của backend."
+          - id: B
+            answer: "Thay Kubernetes API server quản lý mọi tài nguyên."
+            explanation: "Sai vì Kong Ingress Controller chỉ theo dõi (watch) các tài nguyên liên quan từ Kubernetes API server chứ không thay thế API server."
+          - id: C
+            answer: "Chạy ứng dụng API thay cho container backend thực."
+            explanation: "Sai vì controller chỉ biên dịch cấu hình định tuyến cho Kong proxy chuyển lưu lượng tới các pod backend thực."
+          - id: D
+            answer: "Dùng tài nguyên Kubernetes để cấu hình Kong."
+            explanation: "Đúng vì Kong Ingress Controller (KIC) lắng nghe các đối tượng Kubernetes (`Ingress`, `Service`, `Endpoints`/`EndpointSlice`, `Gateway`/`HTTPRoute`, `KongPlugin`, `KongIngress`...) và tự động đồng bộ thành cấu hình Kong Gateway."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong Kubernetes, tài nguyên Ingress thường mô tả điều gì cho gateway?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Credential của từng Consumer để xác thực."
+            explanation: "Sai vì thông tin Consumer và credential trong KIC được khai báo bằng `KongConsumer` kết hợp Kubernetes `Secret`."
+          - id: B
+            answer: "Trạng thái của từng Target ở mỗi datacenter."
+            explanation: "Sai vì danh sách địa chỉ endpoint của Pod do Kubernetes `Endpoints`/`EndpointSlice` theo dõi, không khai báo thủ công trong `Ingress`."
+          - id: C
+            answer: "Chính sách sao lưu database của gateway."
+            explanation: "Sai vì `Ingress` mô tả quy tắc định tuyến HTTP/HTTPS vào cụm, không cấu hình backup database."
+          - id: D
+            answer: "Ánh xạ host hoặc path tới Kubernetes Service."
+            explanation: "Đúng vì đối tượng `Ingress` khai báo các rule ánh xạ theo `host`, `path` (và cấu hình TLS Secret) tới tên và cổng của Kubernetes `Service` đích để KIC dịch thành Kong Route và Service/Upstream."
+        correctAnswerId: D
+      - index: 7
+        question: "Với Kong Ingress Controller, tài nguyên `KongPlugin` dùng vào việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định pod mặc định giữ vai trò leader."
+            explanation: "Sai vì leader election của controller dùng cơ chế Lease của Kubernetes, không dùng CRD `KongPlugin`."
+          - id: B
+            answer: "Định nghĩa mật khẩu đăng nhập Kubernetes API."
+            explanation: "Sai vì xác thực với Kubernetes API dùng `ServiceAccount`, RBAC và kubeconfig/token."
+          - id: C
+            answer: "Khai báo plugin gắn với các tài nguyên của Kong."
+            explanation: "Đúng vì `KongPlugin` (hoặc `KongClusterPlugin`) là Custom Resource Definition (CRD) chứa tên plugin và cấu hình (`config`), sau đó được gắn qua annotation `konghq.com/plugins` vào `Ingress`, `Service`, `HTTPRoute` hoặc `KongConsumer`."
+          - id: D
+            answer: "Quản lý số bản sao ReplicaSet của backend."
+            explanation: "Sai vì số lượng bản sao pod do `Deployment`/`ReplicaSet` hoặc `HPA` của Kubernetes quản lý."
+        correctAnswerId: C
+      - index: 8
+        question: "Trong Kubernetes Gateway API, `HTTPRoute` thường biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định danh của người dùng và API key đã cấp."
+            explanation: "Sai vì `HTTPRoute` thuộc chuẩn Kubernetes Gateway API dùng cho định tuyến lưu lượng HTTP, không quản lý danh tính người dùng."
+          - id: B
+            answer: "Thiết lập tài nguyên lưu trữ cho ingress pod."
+            explanation: "Sai vì cấp phát lưu trữ thuộc về `PersistentVolumeClaim`/`Volume` chứ không nằm trong `HTTPRoute`."
+          - id: C
+            answer: "Định tuyến HTTP theo match tới backend tham chiếu."
+            explanation: "Đúng vì `HTTPRoute` gắn vào `Gateway` qua `parentRefs`, định nghĩa các quy tắc `matches` (path, header, query, method), `filters` (sửa header, rewrite) và `backendRefs` trỏ tới Kubernetes `Service` (hỗ trợ chia trọng số traffic)."
+          - id: D
+            answer: "Chỉ số CPU và bộ nhớ của gateway cluster."
+            explanation: "Sai vì chỉ số tài nguyên được thu thập qua Metrics Server/Prometheus chứ không phải nội dung của `HTTPRoute`."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Giám sát, Chẩn đoán sự cố và Kiến trúc Hybrid"
+    questions:
+      - index: 0
+        question: "Để Prometheus thu thập số liệu Kong, loại plugin nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Prometheus Plugin cung cấp metric để scrape."
+            explanation: "Đúng vì khi bật Prometheus Plugin trên Kong, gateway thu thập các chỉ số như số lượng request theo HTTP status/service/route, độ trễ Kong và độ trễ upstream, bộ nhớ shared dict rồi phơi bày tại endpoint `/metrics` trên Status API hoặc Admin API để Prometheus scrape."
+          - id: B
+            answer: "Key Authentication Plugin xuất metric về TCP."
+            explanation: "Sai vì `key-auth` chỉ đảm nhiệm kiểm tra API key, không mở endpoint metric chuẩn Prometheus."
+          - id: C
+            answer: "Request Transformer Plugin tự thu thập CPU."
+            explanation: "Sai vì Request Transformer chỉ chỉnh sửa thông tin HTTP request trước khi proxy."
+          - id: D
+            answer: "ACL Plugin ghi metric dưới dạng database log."
+            explanation: "Sai vì ACL Plugin kiểm tra nhóm quyền của Consumer, không xuất metric cho Prometheus."
+        correctAnswerId: A
+      - index: 1
+        question: "Correlation ID Plugin giúp điều tra request bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn ID để lần theo cùng request trong các log."
+            explanation: "Đúng vì Correlation ID Plugin sinh (hoặc giữ nguyên nếu client đã gửi) một mã định danh duy nhất (như `X-Correlation-ID` / `X-Request-ID`) gắn vào request gửi xuống upstream và response/log của Kong, giúp truy vết xuyên suốt một request qua gateway và nhiều microservice."
+          - id: B
+            answer: "Chỉ cho phép request của một Consumer mỗi lần."
+            explanation: "Sai vì plugin này chỉ gắn mã truy vết (correlation ID), không khóa tuần tự request của Consumer."
+          - id: C
+            answer: "Đồng bộ token JWT giữa các Kong node đang chạy."
+            explanation: "Sai vì Correlation ID không dùng để đồng bộ credential hay JWT giữa các node."
+          - id: D
+            answer: "Tự tạo Route khi request có Host chưa khai báo."
+            explanation: "Sai vì plugin này không tự động tạo Route mới từ lưu lượng đến."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi tỷ lệ HTTP 502/503 tăng đột biến, nhóm dữ liệu nào nên kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số lần decK chạy mà không xem backend."
+            explanation: "Sai vì `502 Bad Gateway` và `503 Service Unavailable` ở gateway thường phản ánh lỗi kết nối tới backend hoặc Upstream hết Target khỏe; chỉ đếm số lần chạy decK không tìm ra nguyên nhân."
+          - id: B
+            answer: "Số lượng Consumer chưa được tạo credential."
+            explanation: "Sai vì lỗi thiếu hoặc sai credential xác thực sẽ trả HTTP 401 hoặc 403, không gây ra 502/503."
+          - id: C
+            answer: "Chỉ tổng số Route mà không xem mã lỗi."
+            explanation: "Sai vì số lượng Route tĩnh không giải thích vì sao gateway không kết nối được tới upstream."
+          - id: D
+            answer: "Kiểm tra sức khỏe Target, latency và error log."
+            explanation: "Đúng vì 502/503 thường xảy ra khi Target upstream bị sập/đóng kết nối sớm, health check đánh dấu toàn bộ Target `unhealthy`, hết timeout hoặc backend quá tải; cần xem trạng thái health của Upstream, upstream latency và error log của Kong lẫn backend."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong kiến trúc hybrid của Kong, control plane có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quản lý cấu hình rồi phân phối đến các data plane."
+            explanation: "Đúng vì trong Hybrid Mode, Control Plane (CP) là nơi duy nhất kết nối database cấu hình và mở Admin API để quản trị, sau đó đẩy bản cấu hình cập nhật qua kết nối bảo mật (mTLS) tới các Data Plane (DP) thực thi proxy."
+          - id: B
+            answer: "Nhận toàn bộ request công khai thay các data plane."
+            explanation: "Sai vì mọi lưu lượng API từ người dùng đều đi trực tiếp qua các Data Plane để tối ưu độ trễ và mở rộng ngang; Control Plane không xử lý traffic proxy."
+          - id: C
+            answer: "Chạy mọi ứng dụng backend và lưu dữ liệu nghiệp vụ."
+            explanation: "Sai vì các dịch vụ backend chạy độc lập phía sau Data Plane, không chạy bên trong Kong Control Plane."
+          - id: D
+            answer: "Thay thế hoàn toàn cơ chế TLS ở mọi data plane."
+            explanation: "Sai vì các Data Plane vẫn trực tiếp kết thúc TLS với client và/hoặc thiết lập TLS tới backend upstream."
+        correctAnswerId: A
+      - index: 4
+        question: "Nếu kết nối control plane tạm gián đoạn trong hybrid mode, data plane thường có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự ngắt mọi Route cho đến lúc đồng bộ xong."
+            explanation: "Sai vì ưu điểm lớn của Hybrid Mode là tách biệt mặt phẳng điều khiển và mặt phẳng dữ liệu; sự cố tạm thời ở Control Plane không làm gián đoạn lưu lượng API hiện hành."
+          - id: B
+            answer: "Xóa tất cả Target vì không còn điều phối."
+            explanation: "Sai vì Data Plane vẫn giữ nguyên cấu hình Upstream và Target trong bộ nhớ/cache cục bộ."
+          - id: C
+            answer: "Tiếp tục proxy bằng cấu hình đã nhận trước đó."
+            explanation: "Đúng vì Data Plane lưu giữ bản cấu hình mới nhất (trong RAM và cache cục bộ) nên vẫn tiếp tục định tuyến, xác thực và proxy lưu lượng bình thường (chỉ không nhận được thay đổi cấu hình mới cho tới khi kết nối lại với Control Plane)."
+          - id: D
+            answer: "Tạo Consumer mới từ request không xác thực."
+            explanation: "Sai vì Data Plane không thể tự thay đổi cấu hình hay tạo Consumer mới khi mất kết nối tới Control Plane."
+        correctAnswerId: C

@@ -1,0 +1,577 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tài sản thông tin, mô hình CIA và quản trị rủi ro bảo mật"
+    questions:
+      - index: 0
+        question: "Làm thế nào để kiểm kê tài sản thông tin trong một tổ chức có hạ tầng tại chỗ, cloud và nhiều nhà cung cấp?"
+        knowledge: "Nguyên tắc kiểm kê tài sản (asset inventory): kết hợp phát hiện tự động qua agent/quét mạng/API cloud đa nhà cung cấp với danh mục sở hữu nghiệp vụ (CMDB), phân loại tài sản (dữ liệu, hạ tầng, danh tính, dịch vụ SaaS bên thứ ba), gắn chủ sở hữu chịu trách nhiệm và cập nhật liên tục để loại bỏ shadow IT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng tiêu chí phân loại dữ liệu dựa trên độ nhạy cảm, giá trị kinh doanh và nghĩa vụ bảo vệ như thế nào?"
+        knowledge: "Khung phân loại dữ liệu (data classification): xác định các cấp độ (Công khai, Nội bộ, Bí mật, Hạn chế nghiêm ngặt) dựa trên hậu quả nếu bị lộ/sửa/mất, nghĩa vụ pháp lý/hợp đồng (PII, tài chính, sở hữu trí tuệ) và ánh xạ trực tiếp mỗi cấp độ sang yêu cầu mã hóa, kiểm soát truy cập, lưu trữ và hủy bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong một hệ thống xử lý giao dịch, bạn xác định và cân bằng yêu cầu bảo mật, toàn vẹn và khả dụng ra sao?"
+        knowledge: "Phân tích bộ ba CIA (Confidentiality, Integrity, Availability) theo bối cảnh giao dịch: bảo đảm bí mật dữ liệu định danh/thanh toán, ưu tiên tuyệt đối tính toàn vẹn chống sửa đổi số liệu/trạng thái giao dịch và duy trì tính khả dụng đúng SLA; nhận diện điểm đánh đổi (như kiểm tra chặt hay mã hóa mạnh làm tăng độ trễ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Ngoài CIA, những thuộc tính bảo mật nào như xác thực nguồn gốc, trách nhiệm giải trình và chống chối bỏ cần được xem xét trong từng bối cảnh?"
+        knowledge: "Các thuộc tính bảo mật mở rộng ngoài CIA (mô hình Parkerian Hexad / IAAA): Authenticity (xác thực nguồn gốc hợp lệ), Accountability/Non-repudiation (quy trách nhiệm và bằng chứng chống phủ nhận hành động), Possession/Control (quyền kiểm soát tài sản) và Privacy (quyền riêng tư dữ liệu cá nhân)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt tài sản, mối đe dọa, lỗ hổng, điểm phơi lộ và rủi ro khi đánh giá một hệ thống như thế nào?"
+        knowledge: "Chuỗi quan hệ khái niệm trong quản trị rủi ro: Asset là thứ có giá trị cần bảo vệ; Vulnerability là điểm yếu bên trong hệ thống; Exposure là tình trạng điểm yếu hoặc tài sản bị bộc lộ cho đối tượng ngoài tiếp cận; Threat là tác nhân/sự kiện có khả năng khai thác; Risk là tổ hợp xác suất xảy ra và mức tác động khi threat khai thác vulnerability."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào để ước lượng khả năng xảy ra và mức tác động của một rủi ro khi dữ liệu sự cố lịch sử còn hạn chế?"
+        knowledge: "Phương pháp đánh giá rủi ro khi thiếu dữ liệu định lượng nội bộ: kết hợp phân tích định tính/bán định lượng (thang điểm xác suất theo mức độ phơi lộ, động lực đối thủ, độ phức tạp khai thác và tác động tài chính/pháp lý/vận hành), tham khảo tình báo mối đe dọa ngành (threat intel), mô hình FAIR và ước lượng chuyên gia có ghi rõ giả định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định khẩu vị rủi ro và ngưỡng chấp nhận rủi ro cho một dịch vụ quan trọng như thế nào?"
+        knowledge: "Quản trị rủi ro cấp lãnh đạo: phân biệt Risk Appetite (mức rủi ro tổng thể tổ chức sẵn sàng gánh vác để đạt mục tiêu kinh doanh) và Risk Tolerance (biên độ dao động cho phép theo từng dịch vụ/chỉ số), gắn ngưỡng chấp nhận với giới hạn thiệt hại tài chính, pháp lý, gián đoạn SLA và yêu cầu phê duyệt ngoại lệ có thời hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một kiểm soát đã được triển khai nhưng vẫn còn rủi ro, bạn đánh giá rủi ro tồn dư và quyết định xử lý tiếp ra sao?"
+        knowledge: "Đánh giá rủi ro tồn dư (residual risk = inherent risk sau khi trừ hiệu lực kiểm soát hiện tại): đối chiếu phần rủi ro còn lại với ngưỡng chấp nhận của tổ chức để chọn bốn chiến lược xử lý (giảm thiểu thêm bằng kiểm soát bù, chuyển giao qua bảo hiểm/hợp đồng, né tránh bằng dừng tính năng, hoặc chấp nhận có văn bản phê duyệt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn kiểm soát phòng ngừa, phát hiện và khắc phục như thế nào cho cùng một kịch bản tấn công?"
+        knowledge: "Phối hợp kiểm soát theo dòng thời gian sự cố: Preventive control (ngăn chặn trước khi xảy ra như MFA, phân quyền tối thiểu, vá lỗi), Detective control (nhận diện kịp thời khi bị vượt qua như SIEM, EDR, kiểm toán log) và Corrective control (khoanh vùng, cô lập, phục hồi backup và vá gốc rễ) nhằm tránh phụ thuộc đơn độc vào phòng ngừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Làm thế nào để chứng minh một kiểm soát bảo mật được thiết kế phù hợp và đang vận hành hiệu quả?"
+        knowledge: "Phân tách hai cấp kiểm chứng kiểm soát: Design Effectiveness (đối chiếu thiết kế kiểm soát với mối đe dọa, phủ đủ ngoại lệ và ranh giới tin cậy) và Operating Effectiveness (thu thập bằng chứng thực tế qua thời gian như log vận hành, kết quả kiểm thử tự động/pentest, tỷ lệ vi phạm và diễn tập sự cố chứng minh kiểm soát chạy đúng liên tục)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mô hình hóa mối đe dọa, kiến trúc an toàn và nguyên tắc phân quyền"
+    questions:
+      - index: 0
+        question: "Bạn phân tích sự khác nhau giữa threat, vulnerability, exploit và exposure bằng một ví dụ thực tế như thế nào?"
+        knowledge: "Chuỗi nhân quả an ninh qua ví dụ thực tế: Vulnerability là lỗi cấu hình/lỗi mã nguồn tồn tại sẵn (như bucket/API thiếu kiểm tra quyền), Exposure là việc dịch vụ đó bị mở công khai ra Internet mà không có lớp chắn, Threat là kẻ tấn công bên ngoài muốn đánh cắp dữ liệu, và Exploit là hành động/công cụ cụ thể lợi dụng lỗi đó để trích xuất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những phương pháp nào giúp nhận diện attack surface của một nền tảng có nhiều giao diện, dịch vụ và tích hợp bên thứ ba?"
+        knowledge: "Kỹ thuật lập bản đồ bề mặt tấn công (attack surface mapping): kiểm kê toàn bộ điểm vào/ra (UI, API công khai/nội bộ, webhook, cổng mạng, identity provider, luồng dữ liệu đối tác, mã nguồn client và chuỗi CI/CD), kết hợp quét khám phá ngoài biên (EASM), phân tích DFD và rà soát phụ thuộc bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức threat modeling từ giai đoạn thiết kế hệ thống và cập nhật mô hình khi kiến trúc thay đổi ra sao?"
+        knowledge: "Tích hợp threat modeling vào quy trình kỹ thuật: thực hiện nhẹ và lặp lại theo bốn câu hỏi cốt lõi (xây dựng gì, có thể hỏng thế nào, xử lý ra sao, kiểm chứng đủ chưa) ngay tại bước review thiết kế tính năng mới, lưu tài liệu cùng mã nguồn và kích hoạt cập nhật mỗi khi thêm luồng dữ liệu, dịch vụ hoặc ranh giới tin cậy mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn áp dụng STRIDE hoặc một phương pháp threat modeling khác như thế nào để phát hiện các mối đe dọa còn thiếu?"
+        knowledge: "Ứng dụng có hệ thống khung phân tích STRIDE (Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege): rà soát từng thành phần và luồng dữ liệu vượt qua trust boundary trên Data Flow Diagram (DFD) để ép buộc kiểm tra đủ cả 6 nhóm mối đe dọa, từ đó ánh xạ sang kiểm soát giảm thiểu tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào để xác định trust boundary giữa người dùng, mạng nội bộ, cloud service và nhà cung cấp?"
+        knowledge: "Nguyên tắc vẽ ranh giới tin cậy (trust boundary): đặt ranh giới tại mọi điểm chuyển giao quyền kiểm soát, cấp độ đặc quyền hoặc miền tin cậy khác nhau (trình duyệt-edge, mạng công cộng-VPC nội bộ, tenant A-tenant B, dịch vụ nội bộ-API đối tác, mặt phẳng dữ liệu-mặt phẳng điều khiển); mọi dữ liệu đi qua ranh giới phải được xác thực, kiểm quyền và xác minh đầu vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng attack tree cho một tài sản có giá trị cao như dữ liệu khách hàng hoặc hệ thống thanh toán như thế nào?"
+        knowledge: "Phương pháp cây tấn công (Attack Trees): đặt mục tiêu cuối của kẻ tấn công làm nút gốc (ví dụ chiếm dữ liệu khách hàng/chuyển tiền trái phép), phân rã thành các nhánh con theo quan hệ OR (các đường tấn công thay thế) và AND (chuỗi điều kiện bắt buộc đồng thời), rồi gắn chi phí/độ khó để ưu tiên chặn các nhánh rẻ và khả thi nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những nguyên tắc nào cần được đưa vào kiến trúc ngay từ đầu để hệ thống an toàn theo mặc định?"
+        knowledge: "Các nguyên lý thiết kế an toàn cốt lõi (Saltzer & Schroeder / Secure-by-Default): Fail-safe defaults (đóng mặc định), Complete mediation (kiểm tra mọi lượt truy cập), Least privilege, Economy of mechanism (giữ thiết kế đơn giản), Open design (không dựa vào giấu cơ chế), Separation of privilege và Minimize common mechanism."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kết hợp nhiều lớp kiểm soát để giảm khả năng một lỗi đơn lẻ dẫn tới xâm phạm toàn hệ thống ra sao?"
+        knowledge: "Nguyên tắc phòng vệ chiều sâu (Defense in Depth): bố trí các lớp kiểm soát độc lập và không cùng điểm lỗi đơn từ biên mạng, xác thực mạnh, phân quyền cấp đối tượng, mã hóa dữ liệu đến giám sát phát hiện bất thường; đảm bảo khi một lớp bị vượt qua thì lớp tiếp theo vẫn ngăn chặn hoặc khoanh vùng thiệt hại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Làm thế nào để áp dụng least privilege cho người dùng, quản trị viên, ứng dụng và workload?"
+        knowledge: "Thực thi nguyên tắc đặc quyền tối thiểu theo từng đối tượng: giới hạn quyền người dùng đúng chức năng công việc; quản trị viên dùng tài khoản thường hàng ngày và nâng quyền tạm thời (JIT) khi bảo trì; ứng dụng/workload chỉ được cấp quyền IAM, mạng và cơ sở dữ liệu tối thiểu cần cho tác vụ cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Trong tình huống một người vừa yêu cầu vừa phê duyệt thay đổi nhạy cảm, bạn áp dụng separation of duties như thế nào?"
+        knowledge: "Áp dụng phân tách nhiệm vụ (Separation of Duties - SoD): tách rời vai trò khởi tạo yêu cầu, vai trò phê duyệt và vai trò thực thi/kiểm toán (bắt buộc tối thiểu hai chủ thể độc lập cho thay đổi sản xuất, chi trả tài chính hoặc cấp quyền đặc biệt) bằng kiểm soát kỹ thuật trên hệ thống quản lý thay đổi và IAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Zero Trust thay đổi cách xác minh người dùng, thiết bị và phiên truy cập so với mô hình tin cậy theo vị trí mạng ra sao?"
+        knowledge: "Chuyển dịch tư duy từ an ninh theo chu vi mạng (castle-and-moat) sang Zero Trust (Never Trust, Always Verify): không mặc định tin cậy lưu lượng nội bộ hay VPN; mọi yêu cầu truy cập đều phải xác thực liên tục danh tính người dùng/workload, kiểm tra trạng thái tuân thủ thiết bị, đánh giá ngữ cảnh rủi ro và áp quyền tối thiểu cho từng phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế quy trình cấp mới, thay đổi và thu hồi quyền khi nhân sự gia nhập, chuyển vai trò hoặc rời tổ chức như thế nào?"
+        knowledge: "Quản trị vòng đời danh tính (Joiner-Mover-Leaver lifecycle): đồng bộ tự động từ hệ thống nhân sự làm nguồn sự thật sang nhà cung cấp danh tính (IdP/SSO) và các ứng dụng; cấp quyền theo vai trò mẫu khi gia nhập, loại bỏ quyền cũ trước khi cấp quyền mới lúc chuyển bộ phận (tránh tích lũy quyền), và thu hồi tức thời tài khoản/phiên/khóa khi nghỉ việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xác thực, quản lý danh tính và kiểm soát truy cập"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt authentication, authorization và accounting trong một luồng truy cập cụ thể ra sao?"
+        knowledge: "Mô hình AAA trong kiểm soát truy cập: Authentication xác minh chủ thể thực sự là ai (qua bằng chứng mật khẩu, MFA, chứng chỉ); Authorization quyết định chủ thể đã xác thực được phép làm gì trên tài nguyên nào; Accounting ghi nhận dấu vết sử dụng tài nguyên và hành động phục vụ kiểm toán, truy vết và phát hiện lạm dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nào MFA là cần thiết và bạn chọn các yếu tố xác thực theo mức rủi ro của giao dịch như thế nào?"
+        knowledge: "Nguyên lý kết hợp tối thiểu hai nhóm yếu tố độc lập (knowledge, possession, inherence) trong MFA: bắt buộc cho mọi truy cập từ ngoài, tài khoản đặc quyền và thao tác nhạy cảm (step-up MFA); lựa chọn mức đảm bảo yếu tố (từ authenticator app đến khóa phần cứng chống phishing) tỷ lệ thuận với mức độ rủi ro tài sản và giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá khả năng chống phishing của passkey, security key và OTP như thế nào?"
+        knowledge: "So sánh khả năng kháng phishing theo cơ chế ràng buộc tên miền (origin binding): OTP (SMS/email/TOTP) hoặc push phê duyệt đơn giản vẫn có thể bị đánh cắp qua trang giả mạo hoặc Adversary-in-the-Middle proxy; ngược lại passkey và security key FIDO2/WebAuthn ký chữ ký mật mã gắn chặt với origin thực tế nên miễn nhiễm với tên miền giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào để lưu trữ mật khẩu an toàn và lựa chọn password hashing algorithm cùng tham số phù hợp?"
+        knowledge: "Nguyên tắc lưu trữ mật khẩu một chiều an toàn: kết hợp salt ngẫu nhiên duy nhất cho mỗi người dùng để chống rainbow table với thuật toán băm mật khẩu chậm có điều chỉnh chi phí (như Argon2id ưu tiên kháng GPU/ASIC nhờ memory-hard, hoặc scrypt/bcrypt), hiệu chỉnh tham số bộ nhớ-vòng lặp-song song phù hợp phần cứng và dùng pepper bí mật khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng chính sách mật khẩu cân bằng giữa khả năng chống đoán, trải nghiệm người dùng và quản lý thông tin xác thực bị lộ như thế nào?"
+        knowledge: "Chính sách mật khẩu hiện đại (như hướng dẫn NIST): ưu tiên độ dài (passphrase) thay vì ép quy tắc ký tự phức tạp tùy tiện hay bắt đổi mật khẩu định kỳ vô cớ; chặn các mật khẩu phổ biến và mật khẩu đã xuất hiện trong cơ sở dữ liệu rò rỉ (breached passwords), kết hợp giới hạn tốc độ thử sai và MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo vệ quy trình khôi phục tài khoản để kẻ tấn công không thể dùng nó vượt qua MFA ra sao?"
+        knowledge: "Nguyên tắc bảo toàn mức đảm bảo khi khôi phục (no weaker recovery path): không cho phép đặt lại mật khẩu đơn lẻ hoặc câu hỏi bảo mật yếu tự động bỏ qua MFA; bảo vệ mã khôi phục dùng một lần entropy cao, áp dụng thời gian chờ và cảnh báo ngoài băng khi thay đổi kênh liên lạc, cùng xác minh danh tính đa chiều ở mức tương xứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn RBAC, ABAC hoặc kết hợp các mô hình kiểm soát truy cập như thế nào cho một tổ chức có nhiều đơn vị?"
+        knowledge: "Lựa chọn mô hình phân quyền theo độ phức tạp tổ chức: RBAC phù hợp cho quyền theo chức danh ổn định và dễ kiểm toán; ABAC/PBAC xử lý linh hoạt điều kiện động (đơn vị, tenant, thời gian, phân loại dữ liệu) tránh bùng nổ số lượng vai trò; mô hình lai kết hợp vai trò nền tảng với kiểm tra thuộc tính/quan hệ trên tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào để quản lý tài khoản đặc quyền, phiên quản trị và quyền truy cập khẩn cấp có thể kiểm toán?"
+        knowledge: "Kiểm soát truy cập đặc quyền (PAM): tách riêng tài khoản quản trị với tài khoản làm việc hàng ngày, cấp quyền đúng lúc có thời hạn (JIT) thông qua bastion/jump host có xác thực MFA mạnh, ghi hình/nhật ký đầy đủ phiên thao tác, và quản trị tài khoản break-glass khẩn cấp bằng kiểm soát kép kèm cảnh báo tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quản lý danh tính máy, service account và workload identity như thế nào để tránh credential tĩnh có vòng đời dài?"
+        knowledge: "Quản trị danh tính phi con người (NHI / workload identity): thay thế mật khẩu/API key tĩnh dài hạn bằng cơ chế xác thực dựa trên nền tảng và chứng chỉ/token ngắn hạn tự động xoay vòng (như workload identity federation, mTLS chứng chỉ ngắn hạn, secret động), gắn chủ sở hữu rõ ràng và áp dụng quyền tối thiểu cho từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế SSO và liên kết danh tính giữa các tổ chức như thế nào, đồng thời kiểm soát rủi ro từ federation?"
+        knowledge: "Kiến trúc xác thực tập trung và liên kết danh tính (SSO/Federation qua OIDC/SAML): tập trung xác thực tại IdP để áp dụng MFA và thu hồi phiên đồng bộ, nhưng phải kiểm soát chặt rủi ro phụ thuộc (xác minh chữ ký, issuer, audience, thời hạn assertion, chống giả mạo IdP và có phương án dự phòng/break-glass khi IdP gián đoạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Những thuộc tính nào của session cần được bảo vệ để giảm nguy cơ chiếm quyền phiên và replay?"
+        knowledge: "Bảo vệ vòng đời phiên an toàn: sinh session ID có entropy mật mã cao, luân chuyển ID mới sau đăng nhập/nâng quyền (chống session fixation), đặt thuộc tính truyền tải và lưu trữ an toàn (HTTPS, HttpOnly, Secure, SameSite), giới hạn thời gian nhàn rỗi và thời gian sống tuyệt đối, và hủy phiên phía máy chủ khi đăng xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn tổ chức access review định kỳ ra sao để phát hiện quyền dư thừa và tài khoản không còn cần thiết?"
+        knowledge: "Quy trình rà soát quyền định kỳ (access recertification): xuất danh sách quyền thực tế của người dùng, tài khoản dịch vụ và đối tác theo chu kỳ (tần suất dày hơn cho quyền đặc quyền); yêu cầu quản lý trực tiếp hoặc chủ sở hữu tài nguyên xác nhận giữ hay thu hồi, đối chiếu log sử dụng thực tế để phát hiện quyền ngủ đông và tự động thu hồi nếu quá hạn không duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mật mã học ứng dụng, PKI và quản lý vòng đời khóa"
+    questions:
+      - index: 0
+        question: "Trong trường hợp nào bạn chọn mã hóa đối xứng và khi nào cần mã hóa bất đối xứng?"
+        knowledge: "Đánh đổi tốc độ và phân phối khóa giữa hai hệ mật mã: dùng mã hóa đối xứng (như AES-GCM, ChaCha20-Poly1305) cho dữ liệu lớn và lưu trữ nhờ tốc độ rất cao khi các bên chia sẻ hoặc quản lý chung khóa qua KMS; dùng mã hóa bất đối xứng để trao đổi khóa phiên, xác thực danh tính và chữ ký số giữa các bên chưa từng chia sẻ bí mật trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích sự khác nhau giữa mã hóa, hashing và encoding như thế nào để tránh dùng sai mục đích?"
+        knowledge: "Phân biệt bản chất ba phép biến đổi dữ liệu: Encoding (như Base64, URL-encode) chỉ đổi định dạng biểu diễn công khai không có khóa và hoàn toàn đảo ngược được; Hashing là nén một chiều cố định dùng để kiểm tra toàn vẹn/định danh chứ không giải mã lại; Encryption dùng khóa để biến đổi dữ liệu bảo mật tính bí mật và giải mã được khi có khóa đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào để chọn hàm băm mật mã phù hợp cho kiểm tra toàn vẹn, lưu mật khẩu và định danh nội dung?"
+        knowledge: "Ánh xạ bài toán với loại hàm băm đúng chuẩn: kiểm tra toàn vẹn và content addressing cần hàm băm nhanh kháng va chạm mạnh (SHA-256, SHA-3, BLAKE3; loại bỏ MD5/SHA-1); lưu mật khẩu tuyệt đối không dùng hàm băm nhanh thông thường mà phải dùng Password Hashing Function chậm và tốn bộ nhớ (Argon2id, bcrypt, scrypt) kèm salt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Chữ ký số cung cấp những bảo đảm nào, và bạn xác minh chữ ký cùng danh tính người ký như thế nào?"
+        knowledge: "Hai lớp kiểm chứng của chữ ký số: về mặt toán học, xác minh chữ ký bằng public key bảo đảm tính toàn vẹn dữ liệu và nguồn gốc gắn với private key (hỗ trợ non-repudiation); về mặt danh tính, phải xác minh thêm chuỗi chứng chỉ/trust store liên kết public key đó với đúng chủ thể hợp lệ, còn hiệu lực và chưa bị thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế việc sử dụng TLS để bảo vệ dữ liệu trên đường truyền, xác thực máy chủ và khi cần xác thực cả client ra sao?"
+        knowledge: "Bảo vệ truyền tải với TLS hiện đại: bắt buộc phiên bản an toàn (TLS 1.2+ cấu hình cipher AEAD có Perfect Forward Secrecy hoặc TLS 1.3), xác minh đầy đủ chứng chỉ và tên miền máy chủ phía client chống MITM, và nâng cấp lên mutual TLS (mTLS) khi cần xác thực hai chiều mạnh mẽ cho giao tiếp dịch vụ-dịch vụ hoặc đối tác B2B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "PKI gồm những thành phần nào và quy trình cấp, gia hạn, thu hồi chứng thư số nên được quản lý như thế nào?"
+        knowledge: "Kiến trúc hạ tầng khóa công khai (PKI): gồm Certificate Authority (CA gốc/trung gian), Registration Authority (RA xác minh danh tính), kho lưu chứng chỉ và cơ chế kiểm tra thu hồi (CRL/OCSP); vận hành vòng đời qua tự động hóa cấp phát và gia hạn trước hạn (như ACME) với thời hạn ngắn để giảm phụ thuộc vào danh sách thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý vòng đời khóa mã hóa từ sinh, phân phối, lưu trữ, luân chuyển đến thu hồi như thế nào?"
+        knowledge: "Quản trị vòng đời khóa (NIST SP 800-57): sinh khóa bằng nguồn ngẫu nhiên chuẩn trong môi trường tin cậy, tách biệt khóa theo mục đích sử dụng (ký vs mã hóa), lưu trữ trong KMS/HSM cô lập, thiết lập lịch luân chuyển (rotation) gắn key version hỗ trợ giải mã dữ liệu cũ, và quy trình thu hồi/hủy an toàn khi hết hạn hoặc nghi ngờ lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn giữa KMS, HSM, secret manager và cơ chế lưu khóa cục bộ dựa trên yêu cầu nào?"
+        knowledge: "Phân vai công cụ lưu trữ bí mật: dùng HSM khi yêu cầu chuẩn phần cứng chống xâm nhập vật lý và khóa gốc không thể trích xuất; dùng Cloud KMS cho envelope encryption và kiểm soát IAM/audit tập trung; dùng Secret Manager để lưu và xoay vòng mật khẩu/API key/connection string cho ứng dụng; tránh lưu khóa trần cục bộ trừ trường hợp thiết bị biên cần giải pháp bảo mật phần cứng tại chỗ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Làm thế nào để chuẩn bị crypto agility khi thuật toán hoặc độ dài khóa hiện tại không còn đáp ứng yêu cầu an toàn?"
+        knowledge: "Thiết kế khả năng chuyển đổi mật mã linh hoạt (Crypto Agility): trừu tượng hóa giao diện gọi mật mã khỏi mã nghiệp vụ, gắn metadata phiên bản thuật toán và key ID vào mọi bản mã/chữ ký/token (self-describing envelope), tránh hardcode thuật toán hoặc độ dài khóa cố định, và chuẩn bị sẵn lộ trình hướng tới chuẩn kháng lượng tử/thuật toán mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đảm bảo nguồn ngẫu nhiên mật mã đủ an toàn cho token, nonce và khóa như thế nào?"
+        knowledge: "Yêu cầu đối với sinh số ngẫu nhiên mật mã học (CSPRNG): chỉ sử dụng bộ sinh ngẫu nhiên mật mã của hệ điều hành hoặc phần cứng có đủ entropy ngay từ lúc khởi động, tuyệt đối không dùng hàm ngẫu nhiên thường (PRNG phi mật mã) hay timestamp/PID để tạo session ID, khóa, salt hoặc nonce."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo vệ dữ liệu, quyền riêng tư và an toàn sao lưu"
+    questions:
+      - index: 0
+        question: "Bạn xác định dữ liệu nào cần mã hóa khi lưu trữ và dữ liệu nào cần bảo vệ khi truyền qua mạng ra sao?"
+        knowledge: "Nguyên tắc bảo vệ toàn diện dữ liệu theo trạng thái: toàn bộ luồng truyền mạng (kể cả mạng nội bộ theo tinh thần Zero Trust) mặc định dùng mã hóa đường truyền (TLS); ở trạng thái lưu trữ, áp dụng mã hóa nền tảng (disk/DB/object) cho toàn hệ thống và bổ sung mã hóa tầng ứng dụng/envelope encryption cho dữ liệu nhạy cảm theo kết quả phân loại dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để áp dụng data minimization nhằm giảm lượng dữ liệu nhạy cảm mà hệ thống thu thập và xử lý?"
+        knowledge: "Nguyên tắc tối thiểu hóa dữ liệu (Data Minimization): chỉ thu thập trường dữ liệu thực sự cần thiết cho mục đích nghiệp vụ, giảm độ chính xác nếu không cần chi tiết (ví dụ lưu năm sinh thay vì ngày sinh đầy đủ), loại bỏ sớm dữ liệu nhạy cảm khỏi log/analytics và rút ngắn thời gian lưu giữ dữ liệu gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế Data Loss Prevention để phát hiện và ngăn rò rỉ dữ liệu qua email, thiết bị đầu cuối và dịch vụ cloud như thế nào?"
+        knowledge: "Kiến trúc kiểm soát chống thất thoát dữ liệu (DLP): gắn nhãn phân loại dữ liệu làm cơ sở cho chính sách giám sát và chặn ở ba điểm (network/email gateway, endpoint/USB/clipboard và cloud/CASB); kết hợp nhận diện mẫu dữ liệu nhạy cảm với kiểm soát chia sẻ công khai, bắt đầu ở chế độ cảnh báo để tinh chỉnh trước khi chặn cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi nào nên dùng tokenization hoặc pseudonymization thay cho việc chia sẻ dữ liệu định danh trực tiếp?"
+        knowledge: "Phân biệt và áp dụng giảm nhạy cảm dữ liệu: dùng Tokenization (thay giá trị thật như số thẻ bằng token tham chiếu lưu trong vault cô lập) khi cần thu hẹp phạm vi tuân thủ (như PCI-DSS); dùng Pseudonymization (thay định danh trực tiếp bằng bí danh có khóa ánh xạ bảo vệ riêng) khi chia sẻ dữ liệu phục vụ phân tích hoặc kiểm thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng chính sách lưu giữ và xóa dữ liệu để đáp ứng nhu cầu nghiệp vụ, quyền riêng tư và yêu cầu pháp lý như thế nào?"
+        knowledge: "Quản trị lưu giữ và tiêu hủy dữ liệu (Retention & Disposal): lập lịch giữ dữ liệu theo từng nhóm phân loại (dung hòa giữa yêu cầu lưu vết pháp lý/kế toán với nguyên tắc xóa khi hết mục đích), tự động hóa vòng đời xóa trên cả kho chính lẫn bản sao/backup (hoặc áp dụng crypto-erasure theo chủ thể dữ liệu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào để bảo vệ backup khỏi ransomware, truy cập trái phép và sửa đổi âm thầm?"
+        knowledge: "Kiến trúc sao lưu kháng mã độc tống tiền (immutable & isolated backup): áp dụng nguyên tắc 3-2-1-1-0 với bản sao bất biến (WORM/Object Lock), cô lập tài khoản và thông tin xác thực quản lý backup tách biệt hoàn toàn với miền quản trị chính (air-gapped/logical isolation), bật mã hóa đầu cuối và kiểm tra tính toàn vẹn định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm chứng khả năng khôi phục backup bằng những bài thử nào và đo mức đáp ứng RTO/RPO ra sao?"
+        knowledge: "Kiểm chứng khôi phục thực tế: thực hiện diễn tập restore tự động định kỳ vào môi trường sandbox cô lập, xác minh cả bước giải mã khóa lẫn tính toàn vẹn dữ liệu và tính nhất quán ứng dụng sau khôi phục; đo thời gian phục hồi thực tế so với RTO và độ trễ mất dữ liệu so với RPO đã cam kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phân đoạn mạng, tường lửa và phòng vệ biên"
+    questions:
+      - index: 0
+        question: "Bạn phân đoạn mạng theo tài sản, luồng dữ liệu và mức độ tin cậy như thế nào để hạn chế lateral movement?"
+        knowledge: "Thiết kế phân đoạn mạng và micro-segmentation: tách biệt vùng mạng theo mức độ tin cậy và nhạy cảm (DMZ/công cộng, tầng ứng dụng, tầng dữ liệu, vùng quản trị/OOB), tách riêng môi trường non-prod và prod, chỉ mở đúng cổng và giao thức cần thiết giữa các phân đoạn để chặn di chuyển ngang khi một nút bị xâm chiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng firewall policy theo nguyên tắc deny by default mà vẫn duy trì các luồng nghiệp vụ cần thiết ra sao?"
+        knowledge: "Quy trình xây dựng chính sách tường lửa đóng mặc định: khởi đầu từ trạng thái chặn mọi lưu lượng đến và đi (ingress/egress deny-all), lập danh mục luồng giao tiếp hợp lệ (source, destination, port, protocol) dựa trên kiến trúc ứng dụng và quan sát lưu lượng thực tế, gắn chủ sở hữu và ngày hết hạn cho mỗi rule ngoại lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt vai trò của IDS và IPS, đồng thời xử lý thế nào khi hệ thống phát hiện có false positive?"
+        knowledge: "Khác biệt giữa IDS (phát hiện thụ động và cảnh báo trên bản sao lưu lượng, không gây gián đoạn dịch vụ) và IPS (đặt trực tiếp trên đường đi để chủ động chặn lưu lượng độc hại); xử lý false positive bằng cách chạy quy tắc mới ở chế độ giám sát trước, tinh chỉnh chữ ký/ngưỡng theo ngữ cảnh ứng dụng và ngoại lệ có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi nào nên dùng WAF, API gateway hoặc network firewall, và mỗi lớp bảo vệ được những loại rủi ro nào?"
+        knowledge: "Phân tầng phòng vệ theo lớp OSI: Network Firewall lọc lưu lượng tầng mạng/vận chuyển (IP, port, trạng thái kết nối); API Gateway thực thi xác thực, định tuyến, kiểm tra schema và rate limit cho lưu lượng API; WAF phân tích sâu tầng HTTP (Layer 7) để chặn mẫu tấn công web như SQLi, XSS, path traversal hoặc bot độc hại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chuẩn bị phòng vệ DDoS cho dịch vụ công khai như thế nào ở lớp mạng, ứng dụng và nhà cung cấp?"
+        knowledge: "Chiến lược chống DDoS đa tầng: sử dụng dịch vụ hấp thụ lưu lượng (scrubbing center/CDN/Anycast) ở lớp nhà cung cấp để chặn tấn công làm nghẽn băng thông (volumetric L3/L4); kết hợp giới hạn kết nối, caching, thách thức bot và rate limiting theo khóa ngữ cảnh ở biên ứng dụng (L7) cùng cơ chế tự động co giãn tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những rủi ro nào có thể phát sinh từ DNS spoofing, cache poisoning hoặc cấu hình DNS sai, và bạn giảm thiểu chúng ra sao?"
+        knowledge: "An ninh hạ tầng phân giải tên miền (DNS Security): nhận diện rủi ro giả mạo phản hồi, đầu độc cache, chiếm quyền tên miền phụ (subdomain takeover từ bản ghi CNAME trỏ dịch vụ đã xóa) và lộ cấu trúc nội bộ; giảm thiểu bằng bật DNSSEC xác thực nguồn gốc, khóa tài khoản quản trị DNS bằng MFA mạnh, dọn dẹp bản ghi thừa và tách Split-Horizon DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Củng cố cấu hình, quản lý lỗ hổng và bảo vệ điểm cuối"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng baseline hardening cho máy chủ và thiết bị đầu cuối dựa trên hệ điều hành, vai trò và mức độ phơi lộ như thế nào?"
+        knowledge: "Chuẩn hóa cấu hình an toàn (Security Hardening Baseline): áp dụng khung chuẩn (như CIS Benchmarks) tùy biến theo vai trò máy chủ/endpoint: gỡ bỏ dịch vụ và cổng không dùng, tắt tài khoản/giao thức mặc định yếu, cấu hình phân quyền tệp và kiểm soát nhân hệ điều hành chặt chẽ hơn cho máy chủ phơi lộ công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ưu tiên xử lý lỗ hổng khi có hàng trăm phát hiện với mức độ nghiêm trọng và khả năng khai thác khác nhau ra sao?"
+        knowledge: "Quản lý lỗ hổng theo rủi ro (Risk-Based Vulnerability Management): không chỉ sắp xếp máy móc theo điểm CVSS thô mà kết hợp thông tin khai thác thực tế (EPSS, danh sách lỗ hổng đang bị khai thác CISA KEV), mức độ phơi lộ ra Internet, giá trị tài sản chứa lỗ hổng và sự tồn tại của kiểm soát bù để ấn định SLA vá lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những giới hạn nào của vulnerability scanner cần được tính đến trước khi kết luận một hệ thống an toàn?"
+        knowledge: "Điểm mù của công cụ quét tự động: scanner chủ yếu đối chiếu chữ ký phiên bản phần mềm và cấu hình phổ biến nên bỏ sót lỗi logic nghiệp vụ, lỗ hổng phân quyền (BOLA/IDOR), lỗi chuỗi tấn công nhiều bước hoặc lỗ hổng zero-day; ngoài ra kết quả quét không xác thực (unauthenticated scan) có tỷ lệ bỏ sót cao và vẫn tồn tại false positive/negative."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế phạm vi và quy tắc engagement cho penetration test để kết quả hữu ích mà không gây gián đoạn dịch vụ như thế nào?"
+        knowledge: "Chuẩn bị kiểm thử xâm nhập (Penetration Testing RoE): xác định rõ phạm vi tài sản/IP được phép và ngoài phạm vi, lựa chọn hộp đen/hộp xám/hộp trắng theo mục tiêu, đặt quy tắc cấm hành động phá hủy/DoS trên production (hoặc dùng môi trường staging tương đương), thiết lập kênh liên lạc khẩn cấp và quy trình xử lý phát hiện nghiêm trọng ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Làm thế nào để duy trì cấu hình bảo mật nhất quán và phát hiện configuration drift trên nhiều môi trường?"
+        knowledge: "Chống trôi cấu hình (Configuration Drift Prevention): định nghĩa hạ tầng và cấu hình bảo mật dưới dạng mã (Infrastructure as Code / Policy as Code) gắn với image bất biến, áp dụng kiểm tra tuân thủ liên tục (CSPM/compliance scanning) phát hiện thay đổi thủ công ngoài luồng CI/CD và tự động cảnh báo hoặc khôi phục về trạng thái chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn triển khai endpoint detection and response để nhận biết hành vi đáng ngờ và hỗ trợ điều tra như thế nào?"
+        knowledge: "Vai trò của EDR trong bảo vệ thiết bị đầu cuối và máy chủ: giám sát liên tục telemetry tiến trình, cây lệnh, kết nối mạng, thay đổi hệ thống tệp/registry để phát hiện kỹ thuật tấn công không cần tệp (fileless) hoặc hành vi bất thường; hỗ trợ phản ứng nhanh như cô lập thiết bị từ xa và truy xuất bằng chứng điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo mật đám mây, container và API"
+    questions:
+      - index: 0
+        question: "Trong mô hình shared responsibility của cloud, bạn xác định ranh giới trách nhiệm giữa nhà cung cấp và khách hàng ra sao?"
+        knowledge: "Phân định trách nhiệm chia sẻ trên Cloud (Security OF the Cloud vs Security IN the Cloud): nhà cung cấp bảo vệ hạ tầng vật lý và lớp nền tảng; khách hàng luôn chịu trách nhiệm cho dữ liệu, cấu hình IAM, phân loại và mã hóa dữ liệu cùng cấu hình mạng/ứng dụng, với ranh giới dịch chuyển tùy mô hình IaaS, PaaS hay SaaS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cloud IAM để giới hạn quyền theo workload, môi trường và thời gian sử dụng như thế nào?"
+        knowledge: "Nguyên tắc thiết kế Cloud IAM an toàn: phân tách tài khoản/dự án theo môi trường (dev/staging/prod), cấp vai trò ngắn hạn cho workload thay vì access key tĩnh, giới hạn phạm vi hành động và tài nguyên cụ thể (kèm permission boundary/SCP bảo vệ trần quyền) và dùng cơ chế nâng quyền tạm thời (JIT) cho thao tác quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những cấu hình cloud nào thường tạo ra rủi ro phơi lộ dữ liệu và bạn kiểm soát chúng bằng quy trình nào?"
+        knowledge: "Rủi ro sai cấu hình đám mây phổ biến (cloud misconfiguration): mở công khai object storage/snapshot/database, lộ metadata service (IMDSv1) qua SSRF, mở security group `0.0.0.0/0` cho cổng quản trị hoặc cấp quyền IAM quá rộng; kiểm soát bằng guardrails phòng ngừa (SCP/OPA), quét IaC trước triển khai và giám sát CSPM liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn bảo vệ workload chạy trong container bằng cách kiểm soát image, quyền runtime, network và secrets như thế nào?"
+        knowledge: "Phòng vệ vòng đời container toàn diện: dùng base image tối giản đáng tin cậy, quét lỗ hổng và ký xác thực image trước khi chạy; ở runtime chạy với user không phải root, read-only root filesystem, loại bỏ Linux capabilities thừa; cô lập giao tiếp bằng network policy và tiêm secret động thay vì nhúng vào image/env tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế bảo mật cho API công khai để kiểm soát xác thực, phân quyền theo đối tượng, giới hạn tốc độ và lạm dụng ra sao?"
+        knowledge: "Bảo mật API công khai theo các rủi ro phổ biến (OWASP API Top 10): xác thực mạnh bằng token/mTLS chuẩn hóa, bắt buộc kiểm tra phân quyền cấp đối tượng (BOLA) và cấp thuộc tính/hàm tại dịch vụ đích, xác thực chặt schema/kích thước đầu vào, áp dụng rate limiting/quota chống lạm dụng và ẩn thông tin lỗi nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Bảo mật vòng đời phát triển phần mềm và chuỗi cung ứng"
+    questions:
+      - index: 0
+        question: "Bạn tích hợp security vào vòng đời phát triển phần mềm tổng quát từ yêu cầu, thiết kế, triển khai đến vận hành như thế nào?"
+        knowledge: "Mô hình Secure SDLC (Shift-Left & Continuous Security): gắn yêu cầu bảo mật từ bước phân tích nghiệp vụ, thực hiện threat modeling ở giai đoạn thiết kế, áp dụng chuẩn lập trình an toàn và kiểm tra tự động trong CI/CD, kiểm thử xâm nhập trước phát hành trọng yếu và duy trì giám sát-vá lỗi liên tục ở vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức secure code review để phát hiện lỗi kiểm soát truy cập, injection và xử lý dữ liệu không an toàn ra sao?"
+        knowledge: "Phương pháp rà soát mã bảo mật có trọng tâm: ưu tiên kiểm tra các ranh giới tin cậy (điểm nhận đầu vào chưa xác thực, truy vấn dữ liệu/lệnh hệ thống chống injection, luồng xác thực/phân quyền chống bypass, xử lý mật mã, lỗi và rò rỉ thông tin nhạy cảm), kết hợp checklist bảo mật với phân tích công cụ tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào để đánh giá rủi ro từ thư viện, package và nhà cung cấp trong software supply chain?"
+        knowledge: "Quản trị rủi ro thành phần bên thứ ba: kiểm tra lỗ hổng đã biết (CVE), trạng thái bảo trì và uy tín tác giả/nguồn phát hành, khóa phiên bản bằng lockfile và kiểm tra checksum/chữ ký, phòng chống tấn công typosquatting và dependency confusion qua kho lưu trữ trung gian nội bộ có kiểm duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn bảo vệ pipeline CI/CD khỏi việc lộ secret, sửa artifact và sử dụng runner không đáng tin như thế nào?"
+        knowledge: "Củng cố an ninh hệ thống CI/CD: cô lập runner dùng một lần (ephemeral runner) nhất là cho nhánh ngoài/PR công khai, bảo vệ secret theo môi trường với quyền tối thiểu và masking log, khóa nhánh chính bằng bắt buộc review, hạn chế quyền token của pipeline và tách biệt hạ tầng build với khóa ký phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "SBOM, chữ ký artifact và provenance giúp xác minh nguồn gốc phần mềm được phát hành ra sao?"
+        knowledge: "Bộ ba minh bạch chuỗi cung ứng phần mềm: SBOM liệt kê đầy đủ thành phần và phiên bản đóng gói bên trong sản phẩm giúp truy vết nhanh khi có lỗ hổng mới; chữ ký số bảo đảm tính toàn vẹn artifact không bị chỉnh sửa sau khi build; Build Provenance (như khung SLSA) chứng minh artifact được tạo từ đúng mã nguồn và quy trình CI/CD tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kết hợp SAST, DAST, SCA và kiểm thử thủ công như thế nào để phát hiện rủi ro ở các lớp khác nhau?"
+        knowledge: "Phối hợp đa kỹ thuật kiểm thử bảo mật (AppSec testing portfolio): SCA kiểm tra lỗ hổng và giấy phép thư viện bên thứ ba; SAST phân tích tĩnh mã nguồn phát hiện mẫu lỗi lập trình sớm; DAST kiểm thử hộp đen ứng dụng đang chạy tìm lỗi cấu hình/tương tác; kiểm thử thủ công tập trung vào lỗi logic nghiệp vụ và chuỗi khai thác phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Ghi nhật ký kiểm toán, giám sát và phát hiện mối đe dọa"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế logging và audit trail để hỗ trợ phát hiện sự cố mà vẫn kiểm soát chi phí và quyền riêng tư ra sao?"
+        knowledge: "Thiết kế hệ thống ghi nhật ký hiệu quả và an toàn: xác định rõ các sự kiện có giá trị bảo mật cao (đăng nhập, thay đổi quyền, truy cập dữ liệu nhạy cảm, cấu hình hệ thống), chuẩn hóa định dạng có cấu trúc kèm đồng bộ thời gian UTC, bảo vệ tính toàn vẹn kho log chống xóa sửa và phân tầng lưu trữ theo mức nóng/lạnh để tối ưu chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những trường dữ liệu nào cần loại bỏ hoặc che trước khi ghi log để tránh biến hệ thống giám sát thành nơi rò rỉ thông tin?"
+        knowledge: "Vệ sinh dữ liệu trong log (log sanitization): tuyệt đối không ghi mật khẩu, token phiên, API key, private key, mã OTP, thông tin thẻ thanh toán hoặc PII nhạy cảm; áp dụng danh sách trường cho phép kết hợp cơ chế masking/redaction ở cả ứng dụng lẫn pipeline thu thập log và chống lỗi log injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng SIEM use case bằng cách kết hợp log danh tính, endpoint, mạng và ứng dụng như thế nào?"
+        knowledge: "Tương quan đa nguồn trong SIEM: chuẩn hóa định danh thực thể chung (user ID, host, IP, trace ID) giữa nhật ký IdP/MFA, EDR trên endpoint, tường lửa/DNS và log ứng dụng để nối các mảnh tín hiệu rời rạc thành chuỗi tấn công hoàn chỉnh (ví dụ phát hiện đăng nhập lạ -> leo quyền -> trích xuất dữ liệu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào để phát triển detection rule có thể phát hiện hành vi tấn công mới mà không tạo quá nhiều cảnh báo nhiễu?"
+        knowledge: "Kỹ thuật phát triển quy tắc phát hiện (Detection Engineering): chuyển dịch từ khớp chữ ký tĩnh sang phát hiện hành vi/kỹ thuật tấn công (theo khung MITRE ATT&CK), thử nghiệm quy tắc trên dữ liệu lịch sử để đo tỷ lệ nhiễu (tuning), thêm ngữ cảnh ngoại lệ hợp lệ và gắn rõ playbook xác minh cho từng rule."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân loại và ưu tiên cảnh báo bảo mật dựa trên mức độ ảnh hưởng, độ tin cậy và bối cảnh tài sản như thế nào?"
+        knowledge: "Quy trình phân loại ưu tiên cảnh báo (Alert Triage & Prioritization): đánh giá kết hợp độ tin cậy của phát hiện, mức độ quan trọng của tài sản bị tác động (tài khoản đặc quyền/dữ liệu mật vs máy thử nghiệm), giai đoạn của chuỗi tấn công (kill chain) và tương quan với các cảnh báo liên quan nhằm tập trung nhân lực xử lý sự cố thực sự nguy hiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Ứng phó sự cố, điều tra số và duy trì hoạt động liên tục"
+    questions:
+      - index: 0
+        question: "Khi phát hiện dấu hiệu xâm nhập, bạn tổ chức các giai đoạn chuẩn bị, nhận diện, khoanh vùng, loại bỏ và khôi phục ra sao?"
+        knowledge: "Vòng đời ứng phó sự cố chuẩn (như NIST PICERL): chuẩn bị sẵn playbook, quyền truy cập khẩn cấp và liên lạc; nhận diện và xác nhận phạm vi xâm nhập; khoanh vùng (containment) ngăn lan rộng mà không vội phá hủy bằng chứng; loại bỏ triệt để (eradication) mã độc/cửa hậu và vá lỗ hổng; khôi phục an toàn có giám sát tăng cường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định cô lập một máy chủ hoặc vô hiệu hóa tài khoản bị nghi xâm nhập như thế nào để giảm thiệt hại mà vẫn duy trì hoạt động thiết yếu?"
+        knowledge: "Ra quyết định khoanh vùng cân bằng rủi ro: đánh giá mức độ chắc chắn của dấu hiệu xâm nhập và tầm quan trọng của hệ thống; ưu tiên cô lập mạng có kiểm soát (chặn kết nối ngang và ra ngoài nhưng giữ kênh thu thập bằng chứng/EDR), thu hồi token/phiên trước hoặc song song khi vô hiệu hóa tài khoản, và chuyển hướng lưu lượng sang nút dự phòng sạch nếu là dịch vụ thiết yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào để thu thập và bảo quản bằng chứng số với chain of custody có thể kiểm chứng?"
+        knowledge: "Nguyên tắc điều tra số (Digital Forensics & Chain of Custody): ưu tiên thu thập dữ liệu dễ bay hơi trước (bộ nhớ RAM, kết nối mạng, tiến trình chạy) rồi mới đến ảnh đĩa/log; tính và ký giá trị băm toàn vẹn (SHA-256) ngay lúc thu thập, làm việc trên bản sao chỉ đọc và ghi chép đầy đủ nhật ký ai đã tiếp nhận, di chuyển, lưu giữ bằng chứng theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Sau một sự cố bảo mật, bạn tổ chức post-incident review để tìm nguyên nhân gốc và theo dõi hành động khắc phục như thế nào?"
+        knowledge: "Đánh giá hậu sự cố không đổ lỗi (Blameless Post-Mortem): tái dựng dòng thời gian chính xác từ khi xâm nhập đến lúc phát hiện và khôi phục, áp dụng phân tích nguyên nhân gốc (lỗ hổng kỹ thuật, điểm mù giám sát, thiếu sót quy trình), lập danh sách hành động khắc phục có chủ sở hữu và thời hạn rõ ràng, đồng thời cập nhật detection rule và diễn tập lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế business continuity và disaster recovery để duy trì dịch vụ khi hạ tầng hoặc nhà cung cấp quan trọng gặp sự cố ra sao?"
+        knowledge: "Hoạch định liên tục kinh doanh và phục hồi thảm họa (BCP/DR): thực hiện phân tích tác động kinh doanh (BIA) xác định chức năng cốt lõi cùng mục tiêu RTO/RPO, thiết kế dự phòng đa vùng hoặc phương án chuyển đổi thủ công tạm thời khi mất nhà cung cấp trọng yếu, duy trì bản sao lưu độc lập và diễn tập định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Quản trị rủi ro đối tác, tuân thủ, an ninh vật lý và con người"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá rủi ro bảo mật của nhà cung cấp và đối tác có quyền truy cập dữ liệu hoặc hệ thống nội bộ như thế nào?"
+        knowledge: "Quản trị rủi ro bên thứ ba (TPRM): phân tầng nhà cung cấp theo độ nhạy dữ liệu tiếp cận và mức độ phụ thuộc vận hành; thẩm định trước khi ký hợp đồng qua chứng nhận độc lập (SOC 2, ISO 27001), bảng hỏi kỹ thuật, điều khoản bảo mật/thông báo sự cố trong hợp đồng; áp dụng kết nối tối thiểu cô lập và rà soát định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để chuyển yêu cầu tuân thủ thành kiểm soát kỹ thuật, quy trình vận hành và bằng chứng kiểm toán có thể xác minh?"
+        knowledge: "Ánh xạ tuân thủ vào vận hành kỹ thuật (Compliance-as-Code & Controls Mapping): phân rã điều khoản chuẩn/luật thành yêu cầu kiểm soát cụ thể trên hạ tầng, xác thực và quy trình phát triển; tự động hóa kiểm tra tuân thủ liên tục (thay vì gom chứng từ thủ công sát ngày kiểm toán) và lưu vết bằng chứng bất biến kèm thời điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thực hiện privacy impact assessment khi triển khai một quy trình thu thập hoặc chia sẻ dữ liệu cá nhân mới như thế nào?"
+        knowledge: "Đánh giá tác động quyền riêng tư (PIA/DPIA): lập bản đồ luồng dữ liệu cá nhân từ thu thập, lưu trữ, xử lý đến chia sẻ cho bên thứ ba; kiểm tra cơ sở pháp lý, sự đồng thuận, tối thiểu hóa dữ liệu và quyền chủ thể dữ liệu (xem/sửa/xóa); đánh giá rủi ro tái định danh/rò rỉ và áp dụng biện pháp giảm thiểu trước khi vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những kiểm soát vật lý nào cần có để bảo vệ phòng máy, thiết bị đầu cuối và phương tiện lưu trữ khỏi truy cập trái phép?"
+        knowledge: "Phòng vệ an ninh vật lý theo lớp (Physical Security): kiểm soát ra vào nhiều lớp tại phòng máy/trung tâm dữ liệu (thẻ từ/sinh trắc học, nhật ký vào ra, giám sát camera, chống bám đuôi), khóa vật lý tủ rack/cổng giao tiếp, mã hóa toàn bộ ổ đĩa thiết bị đầu cuối/media rời và quy trình hủy vật lý/xóa an toàn thiết bị khi thanh lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận diện và giảm thiểu social engineering trong các quy trình hỗ trợ, thanh toán và cấp quyền như thế nào?"
+        knowledge: "Phòng chống kỹ thuật xã hội (Social Engineering) ở cấp quy trình: loại bỏ sự phụ thuộc vào tin cậy qua giọng nói/email đơn lẻ bằng xác minh danh tính đa kênh ngoài băng (out-of-band verification), áp dụng xác thực kép cho thay đổi tài khoản ngân hàng/reset MFA qua help desk, và thiết kế giao diện cảnh báo rõ ngữ cảnh để giảm lừa đảo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá hiệu quả chương trình nhận thức bảo mật bằng hành vi và kết quả vận hành nào thay vì chỉ đo tỷ lệ hoàn thành khóa học?"
+        knowledge: "Đo lường hiệu quả văn hóa bảo mật theo hành vi thực tế: theo dõi tỷ lệ báo cáo email lừa đảo kịp thời (thay vì chỉ tỷ lệ click), số lượng sự cố rò rỉ bí mật trên kho mã, tốc độ tuân thủ áp dụng MFA/công cụ quản lý mật khẩu, mức độ chủ động yêu cầu threat model từ đội kỹ thuật và kết quả mô phỏng tình huống thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []

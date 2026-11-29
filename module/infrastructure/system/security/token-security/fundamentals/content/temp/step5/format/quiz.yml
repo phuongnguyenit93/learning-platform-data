@@ -1,0 +1,661 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình tin cậy, phân loại token và các claims cơ bản"
+    questions:
+      - index: 0
+        question: "Một API nhận bearer token trong header Authorization. Giả định tin cậy cốt lõi nào cần được hiểu đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token tự chứng minh người gửi là người dùng đã đăng nhập ban đầu."
+            explanation: "Sai. Bearer token thuần túy không chứng minh được người đang gửi có đúng là chủ sở hữu ban đầu hay là kẻ đã đánh cắp được token đó."
+          - id: B
+            answer: "Token chỉ có giá trị khi request xuất phát từ mạng nội bộ của tổ chức."
+            explanation: "Sai. Bearer token hoạt động độc lập với vị trí mạng; bất kỳ nơi nào gửi kèm token hợp lệ tới API đều có thể sử dụng nếu không có kiểm soát ràng buộc thêm."
+          - id: C
+            answer: "Ai nắm bearer token có thể dùng trong phạm vi quyền được cấp."
+            explanation: "Đúng. Mô hình bearer token coi bản thân chuỗi token là bằng chứng sở hữu quyền (tương tự tiền mặt); vì vậy token phải được truyền qua TLS, lưu trữ an toàn và giới hạn thời hạn/quyền."
+          - id: D
+            answer: "Token được gửi qua HTTPS thì không cần kiểm tra quyền ở API."
+            explanation: "Sai. HTTPS chỉ bảo vệ kênh truyền trên mạng; API vẫn phải xác minh chữ ký/trạng thái token, audience, scope và quyền truy cập tài nguyên."
+        correctAnswerId: C
+      - index: 1
+        question: "Một hệ thống phát hành token sau khi xác thực người dùng. Mô hình vòng đời nào mô tả đúng các bước quản trị token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo token một lần, dùng vô thời hạn rồi xóa khi người dùng đăng xuất."
+            explanation: "Sai. Token không có thời hạn (exp) sẽ kéo dài rủi ro vô hạn nếu bị đánh cắp và người dùng quên đăng xuất."
+          - id: B
+            answer: "Phát hành, lưu giữ, sử dụng, gia hạn hoặc thay thế, thu hồi và hết hạn."
+            explanation: "Đúng. Vòng đời bảo mật đầy đủ kiểm soát mọi giai đoạn từ phát hành (scope/TTL phù hợp), lưu trữ an toàn, kiểm chứng khi sử dụng, gia hạn/xoay vòng tới thu hồi chủ động hoặc tự hết hạn."
+          - id: C
+            answer: "Phát hành token, lưu cùng mật khẩu và chỉ thay khi người dùng đổi mật khẩu."
+            explanation: "Sai. Mật khẩu người dùng không nên lưu plaintext cùng token và chu kỳ sống của token ngắn hạn phải độc lập với tần suất đổi mật khẩu."
+          - id: D
+            answer: "Mã hóa token, gửi cho mọi dịch vụ rồi coi việc xóa cookie là thu hồi."
+            explanation: "Sai. Xóa cookie ở phía trình duyệt không vô hiệu hóa token nếu kẻ tấn công đã sao chép giá trị token đó trước khi đăng xuất."
+        correctAnswerId: B
+      - index: 2
+        question: "Một đội phát triển cân nhắc JWT và opaque token cho access token. Nhận định nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JWT luôn được mã hóa nên chỉ resource server mới đọc được payload."
+            explanation: "Sai. Đa số JWT dùng dạng JWS (chữ ký số với Base64URL), bất kỳ ai cầm token đều đọc được payload trừ khi dùng thêm JWE mã hóa."
+          - id: B
+            answer: "Opaque token chứa claim có thể xác minh độc lập mà không cần issuer."
+            explanation: "Sai. Opaque token là chuỗi tham chiếu ngẫu nhiên không tự mang thông tin claim để resource server tự giải mã và xác minh offline."
+          - id: C
+            answer: "JWT tự chứa claim; opaque token cần tra cứu trạng thái phía server."
+            explanation: "Đúng. JWT (self-contained) nhúng sẵn claims và chữ ký để resource server tự xác minh bằng public key/JWKS, còn opaque token (reference token) đòi hỏi gọi introspection hoặc tra cứu session store phía server."
+          - id: D
+            answer: "Hai dạng token có cùng cách xác minh và khác nhau chủ yếu ở độ dài."
+            explanation: "Sai. Khác biệt cốt lõi nằm ở kiến trúc xác minh (tự chứa xác minh cục bộ vs tham chiếu tra cứu tập trung) và khả năng thu hồi tức thời, không chỉ là độ dài."
+        correctAnswerId: C
+      - index: 3
+        question: "Một ứng dụng cần gọi API đơn hàng sau khi người dùng cấp quyền. Token nào nên được gửi tới resource server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Access token được cấp cho API với audience và scope phù hợp."
+            explanation: "Đúng. OAuth 2.0 quy định client dùng access token có đúng audience (API đơn hàng) và scope được cấp để gọi resource server."
+          - id: B
+            answer: "Refresh token được cấp cho client để duy trì phiên đăng nhập."
+            explanation: "Sai. Refresh token có thời hạn dài và chỉ được gửi tới token endpoint của authorization server để xin access token mới, tuyệt đối không gửi tới API nghiệp vụ."
+          - id: C
+            answer: "ID token dùng để chứng minh người dùng đã xác thực với client."
+            explanation: "Sai. ID token trong OIDC có audience là client (relying party), không dùng làm token ủy quyền gọi resource server."
+          - id: D
+            answer: "Authorization code nhận qua redirect để API tự đổi lấy quyền."
+            explanation: "Sai. Authorization code là mã dùng một lần để chính client đổi lấy token tại token endpoint (kèm PKCE/client auth), không dùng để gọi resource server."
+        correctAnswerId: A
+      - index: 4
+        question: "Một client OIDC nhận ID token sau khi người dùng đăng nhập. Mục đích chính của token này là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho resource server quyền đọc hoặc sửa tài nguyên theo scope."
+            explanation: "Sai. Ủy quyền truy cập tài nguyên tại resource server là vai trò của access token, không phải ID token."
+          - id: B
+            answer: "Cho client thay thế refresh token khi access token hết hạn."
+            explanation: "Sai. ID token không có chức năng làm mới access token đã hết hạn; việc gia hạn cần refresh token hoặc xác thực lại."
+          - id: C
+            answer: "Cho client biết thông tin xác thực về người dùng và phiên đăng nhập."
+            explanation: "Đúng. ID token chứa các claim xác thực (sub, iss, aud, auth_time, nonce, acr/amr...) giúp client xác minh ai đã đăng nhập tại IdP nào và trong ngữ cảnh nào."
+          - id: D
+            answer: "Cho mọi API chấp nhận token như bearer credential không cần kiểm tra."
+            explanation: "Sai. Không dùng ID token làm bearer credential gọi API và mọi token nhận tại API đều phải được kiểm tra đầy đủ."
+        correctAnswerId: C
+      - index: 5
+        question: "Một resource server nhận JWT có claim iss. Cách kiểm tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So khớp iss với issuer tin cậy đã cấu hình."
+            explanation: "Đúng. Kiểm tra claim iss khớp chính xác định danh authorization server/realm tin cậy giúp ngăn token phát hành từ một issuer hoặc tenant khác bị chấp nhận nhầm."
+          - id: B
+            answer: "Tin issuer bất kỳ nếu JWT có chữ ký hợp lệ về mặt toán học."
+            explanation: "Sai. Kẻ tấn công có thể tự tạo cặp khóa và phát hành JWT có chữ ký hợp lệ về toán học nhưng mang iss giả mạo."
+          - id: C
+            answer: "Dùng iss làm audience để quyết định API nào được gọi token."
+            explanation: "Sai. iss xác định bên phát hành (issuer), còn bên tiếp nhận hợp lệ được xác định qua claim aud (audience)."
+          - id: D
+            answer: "Bỏ qua iss khi subject là người dùng đã tồn tại trong database."
+            explanation: "Sai. Nhiều hệ thống khác nhau có thể dùng trùng giá trị sub (như username hoặc ID số tự tăng); bỏ qua iss dẫn tới nhầm lẫn danh tính giữa các nguồn cấp."
+        correctAnswerId: A
+      - index: 6
+        question: "Một hệ thống dùng claim sub để nhận diện chủ thể của token. Nhận định nào cần được lưu ý khi lưu liên kết người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "sub luôn là email và có thể dùng làm định danh toàn cục giữa issuer."
+            explanation: "Sai. Chuẩn OIDC không bắt buộc sub là email (thường là UUID/chuỗi mờ không đổi) và email có thể thay đổi hoặc tái cấp."
+          - id: B
+            answer: "sub giống nhau giữa mọi client nên có thể bỏ qua claim iss."
+            explanation: "Sai. Một số IdP dùng pairwise subject khác nhau theo từng client, và cùng một sub từ hai issuer khác nhau không đại diện cho cùng một người."
+          - id: C
+            answer: "sub được hiểu trong phạm vi issuer, không phải định danh toàn cục."
+            explanation: "Đúng. Theo chuẩn JWT/OIDC, sub chỉ đảm bảo duy nhất trong phạm vi của một iss cụ thể, nên hệ thống cần lưu khóa liên kết theo cặp (iss, sub)."
+          - id: D
+            answer: "sub chỉ có ý nghĩa khi token là opaque và không áp dụng cho JWT."
+            explanation: "Sai. sub là một trong những registered claim chuẩn quan trọng nhất của JWT (RFC 7519) và ID token OIDC."
+        correctAnswerId: C
+      - index: 7
+        question: "Một API nhận token có aud chứa định danh của dịch vụ thanh toán, trong khi request đang tới API hồ sơ. API hồ sơ nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận nếu token có scope read và chữ ký đã được xác minh."
+            explanation: "Sai. Scope read của dịch vụ thanh toán không có giá trị cho dịch vụ hồ sơ; chấp nhận sẽ tạo lỗ hổng token substitution / confused deputy."
+          - id: B
+            answer: "Chấp nhận nếu client_id là ứng dụng nội bộ cùng tổ chức."
+            explanation: "Sai. Ngay cả client nội bộ cũng có thể bị lạm dụng hoặc gửi nhầm token; kiểm tra audience là bắt buộc với mọi client."
+          - id: C
+            answer: "Chuyển tiếp token tới API thanh toán để API đó xác nhận thay."
+            explanation: "Sai. API thanh toán không thể quyết định thay quyền truy cập vào tài nguyên của API hồ sơ."
+          - id: D
+            answer: "Từ chối nếu aud không bao gồm API đang xử lý."
+            explanation: "Đúng. Resource server phải kiểm tra claim aud chứa đúng định danh của chính nó và từ chối ngay (HTTP 401/403) nếu token được cấp cho dịch vụ khác."
+        correctAnswerId: D
+      - index: 8
+        question: "Một JWT có exp và nbf. Cách diễn giải nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "exp hết hạn; nbf là thời điểm bắt đầu có hiệu lực."
+            explanation: "Đúng. Theo RFC 7519, token không được chấp nhận tại hoặc sau thời điểm exp (Expiration Time) và không được chấp nhận trước thời điểm nbf (Not Before), có thể cộng trừ dung sai lệch đồng hồ nhỏ."
+          - id: B
+            answer: "exp là thời điểm phát hành; nbf là thời điểm token phải được thu hồi."
+            explanation: "Sai. Thời điểm phát hành là iat, còn exp là mốc hết hạn chứ không phải thời điểm phát hành."
+          - id: C
+            answer: "exp giới hạn phiên người dùng; nbf giới hạn thời gian refresh token."
+            explanation: "Sai. Cả exp và nbf đều là mốc thời gian áp dụng cho chính JWT đang được kiểm tra."
+          - id: D
+            answer: "exp và nbf đều là thời điểm tùy chọn để hiển thị trong giao diện."
+            explanation: "Sai. Đây là các claim bảo mật dùng để kiểm soát cửa sổ thời gian hợp lệ của token khi xác minh."
+        correctAnswerId: A
+      - index: 9
+        question: "Một hệ thống kiểm tra claim iat của JWT. Claim này biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời điểm token được thu hồi tại authorization server."
+            explanation: "Sai. JWT tự chứa không mang sẵn thời điểm thu hồi trong tương lai khi mới phát hành; iat là dấu thời gian lúc cấp token."
+          - id: B
+            answer: "Thời điểm token bắt đầu có hiệu lực giống claim nbf."
+            explanation: "Sai. Thời điểm bắt đầu có hiệu lực là nbf; một token có thể được phát hành tại iat nhưng chỉ bắt đầu có hiệu lực ở một mốc nbf sau đó."
+          - id: C
+            answer: "Thời điểm người dùng xác nhận consent cho scope được cấp."
+            explanation: "Sai. Thời điểm cấp consent hay thời điểm xác thực (auth_time) khác với thời điểm ký phát hành bản thân JWT."
+          - id: D
+            answer: "iat cho biết thời điểm token được phát hành."
+            explanation: "Đúng. Claim iat (Issued At) ghi dấu thời gian Unix khi JWT được tạo và ký, giúp xác định tuổi của token hoặc đối chiếu với mốc thu hồi toàn cục của user."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Xác minh JWT/Opaque token, JWKS, Scope và OAuth/OIDC flow"
+    questions:
+      - index: 0
+        question: "Một API ghi nhận jti trong JWT và muốn chống việc bearer token bị phát lại. Kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sự hiện diện của jti tự động khiến JWT chỉ được dùng đúng một lần."
+            explanation: "Sai. Claim jti chỉ là một chuỗi định danh duy nhất; nếu resource server không lưu lại các jti đã dùng thì token vẫn gửi lại nhiều lần được."
+          - id: B
+            answer: "jti định danh token; replay cần thêm trạng thái kiểm soát."
+            explanation: "Đúng. Để dùng jti chống replay hoặc thu hồi lẻ từng token, phía xác minh phải duy trì kho lưu trạng thái (denylist hoặc danh sách jti đã tiêu thụ trong khoảng TTL còn lại của token)."
+          - id: C
+            answer: "jti thay thế exp và làm token hết hạn ngay sau request đầu tiên."
+            explanation: "Sai. jti không mang thông tin thời gian hết hạn và không thay thế claim exp."
+          - id: D
+            answer: "jti là chữ ký của issuer nên API có thể bỏ qua kiểm tra signature."
+            explanation: "Sai. jti chỉ là một trường JSON bình thường trong payload, hoàn toàn không thay thế chữ ký mật mã của JWT."
+        correctAnswerId: B
+      - index: 1
+        question: "Một resource server xác minh JWT ký bằng khóa bất đối xứng. Bộ kiểm tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh chữ ký, thuật toán cho phép, iss, aud và thời hạn."
+            explanation: "Đúng. Cần ép buộc danh sách thuật toán cho phép ở server (chặn alg=none hoặc nhầm lẫn HS256/RS256), xác minh chữ ký bằng khóa tin cậy và kiểm tra đầy đủ iss, aud, exp, nbf."
+          - id: B
+            answer: "Giải mã Base64, đọc claim rồi tin nội dung nếu JSON đúng định dạng."
+            explanation: "Sai. Không xác minh chữ ký cho phép bất kỳ ai tự tạo hoặc sửa đổi claim trong phần payload Base64URL."
+          - id: C
+            answer: "Chỉ kiểm tra chữ ký vì claim issuer và audience do client tự chọn."
+            explanation: "Sai. Issuer và audience do authorization server cấp và resource server bắt buộc phải đối chiếu để chống nhầm lẫn phạm vi."
+          - id: D
+            answer: "Chấp nhận thuật toán ghi trong header mà không giới hạn danh sách cho phép."
+            explanation: "Sai. Tin tưởng mù quáng trường alg trong header dễ dẫn đến tấn công algorithm confusion (như alg=none hoặc dùng public key làm khóa HMAC)."
+        correctAnswerId: A
+      - index: 2
+        question: "Một nhóm cho rằng payload JWT không cần bảo vệ vì token đã được ký. Nhận định nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chữ ký JWT mã hóa payload nên người giữ token không thể đọc claim."
+            explanation: "Sai. Chữ ký JWS chỉ bảo vệ tính toàn vẹn và xác thực nguồn gốc, không mã hóa che giấu dữ liệu payload."
+          - id: B
+            answer: "JWS bảo vệ tính toàn vẹn; payload thường đọc được và không được mã hóa."
+            explanation: "Đúng. Payload của JWS chỉ được encode bằng Base64URL nên ai nhận được token đều giải mã đọc được ngay; do đó không đưa bí mật hoặc PII quá nhạy cảm vào JWS nếu chưa dùng JWE."
+          - id: C
+            answer: "Base64URL che giấu nội dung tương đương mã hóa bằng khóa bí mật."
+            explanation: "Sai. Base64URL là phép mã hóa biểu diễn văn bản công khai không cần khóa, hoàn toàn không có tính bảo mật."
+          - id: D
+            answer: "Chỉ refresh token mới cần mã hóa; access token luôn chứa dữ liệu bí mật an toàn."
+            explanation: "Sai. Access token dạng JWS cũng đọc được công khai bởi bất kỳ bên trung gian/client nào cầm token."
+        correctAnswerId: B
+      - index: 3
+        question: "Một JWT có kid trỏ tới khóa không nằm trong JWKS đã cache. Resource server nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tải khóa từ URL tùy ý do token header cung cấp và tin kết quả."
+            explanation: "Sai. Tin tưởng URL như jku hoặc x5u ngay trong header JWT chưa kiểm chứng cho phép kẻ tấn công trỏ tới máy chủ giả mạo để cung cấp khóa ký của chính chúng (kèm rủi ro SSRF)."
+          - id: B
+            answer: "Dùng khóa bất kỳ trong cache để tránh làm mới JWKS khi tải cao."
+            explanation: "Sai. Xác minh chữ ký bằng khóa không khớp kid hoặc khóa ngẫu nhiên sẽ sai về mật mã và từ chối/chấp nhận sai token."
+          - id: C
+            answer: "Bỏ qua chữ ký và chấp nhận token nếu kid có định dạng hợp lệ."
+            explanation: "Sai. Bỏ qua xác minh chữ ký hoàn toàn vô hiệu hóa cơ chế bảo vệ tính toàn vẹn của JWT."
+          - id: D
+            answer: "Làm mới JWKS từ issuer tin cậy rồi chọn khóa theo kid."
+            explanation: "Đúng. Resource server chỉ truy vấn lại đúng JWKS endpoint đã cấu hình của issuer tin cậy (có rate-limit/cooldown tránh bị spam refresh khi kẻ xấu gửi kid rác) để lấy khóa mới khi xoay vòng."
+        correctAnswerId: D
+      - index: 4
+        question: "Một issuer chuẩn bị xoay khóa ký JWT. Trình tự triển khai nào giảm lỗi xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa khóa cũ khỏi JWKS rồi mới phát hành token bằng khóa mới."
+            explanation: "Sai. Xóa khóa cũ ngay lập tức khiến toàn bộ token còn hạn đã ký bằng khóa cũ bị resource server từ chối đồng loạt."
+          - id: B
+            answer: "Công bố khóa mới trước khi dùng và giữ khóa cũ tới khi token hết hạn."
+            explanation: "Đúng. Công bố khóa mới lên JWKS endpoint trước để các verifier kịp cập nhật cache, sau đó mới chuyển sang ký bằng khóa mới, và tiếp tục giữ khóa cũ trên JWKS ít nhất bằng thời gian sống tối đa của token cũ."
+          - id: C
+            answer: "Ký token mới bằng khóa chưa công bố và công bố JWKS sau khi phát hành."
+            explanation: "Sai. Phát hành token trước khi công bố public key trên JWKS làm các resource server không tìm thấy khóa xác minh và gây lỗi 401."
+          - id: D
+            answer: "Thay kid trong header token cũ mà không tạo chữ ký mới."
+            explanation: "Sai. Sửa header token làm hỏng chữ ký cũ và thay kid không làm khóa mới xác minh được chữ ký do khóa cũ tạo ra."
+        correctAnswerId: B
+      - index: 5
+        question: "Một authorization server phát hành opaque access token. API muốn biết token còn hoạt động và quyền hiện tại. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải mã opaque token bằng Base64 để lấy claim và thời hạn."
+            explanation: "Sai. Opaque token không chứa cấu trúc JSON/Base64 tự mô tả; việc giải mã chỉ cho ra chuỗi ngẫu nhiên hoặc lỗi."
+          - id: B
+            answer: "Dùng introspection để kiểm tra trạng thái opaque token."
+            explanation: "Đúng. Theo OAuth 2.0 Token Introspection (RFC 7662), resource server gửi opaque token tới introspection endpoint đã xác thực để nhận trạng thái active, scope, sub, exp hiện hành."
+          - id: C
+            answer: "Dùng UserInfo endpoint để thay mọi kiểm tra trạng thái token."
+            explanation: "Sai. UserInfo endpoint của OIDC trả thông tin hồ sơ người dùng cho client theo scope openid, không dùng để resource server kiểm tra audience hay quyền chi tiết của API."
+          - id: D
+            answer: "Tải JWKS rồi xác minh chữ ký dù token không phải JWT."
+            explanation: "Sai. Opaque token không phải JWS nên không có chữ ký để xác minh bằng khóa công khai trong JWKS."
+        correctAnswerId: B
+      - index: 6
+        question: "Một access token có scope invoices.read hợp lệ nhưng người dùng yêu cầu đọc hóa đơn của tenant khác. API cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận vì scope read cho phép đọc mọi hóa đơn trong hệ thống."
+            explanation: "Sai. Scope chỉ thể hiện quyền được ủy thác ở mức loại thao tác (coarse-grained), không tự cấp quyền vượt ranh giới tenant hoặc chủ sở hữu dữ liệu."
+          - id: B
+            answer: "Tin tenant ID do client gửi vì token đã có chữ ký hợp lệ."
+            explanation: "Sai. Chữ ký token chỉ bảo vệ nội dung bên trong token, không bảo chứng cho tham số tenant ID do client tự truyền trong request."
+          - id: C
+            answer: "Kiểm tra quyền đối tượng và tenant ngoài scope."
+            explanation: "Đúng. API phải kết hợp kiểm tra scope với phân quyền ở mức đối tượng/tenant (object-level authorization / BOLA check) dựa trên danh tính và tư cách thành viên đã xác minh."
+          - id: D
+            answer: "Chỉ kiểm tra sub và bỏ qua quan hệ sở hữu của hóa đơn."
+            explanation: "Sai. Biết danh tính sub mà không đối chiếu quyền sở hữu với hóa đơn đích vẫn dẫn tới lỗ hổng truy cập trái phép giữa các đối tượng."
+        correctAnswerId: C
+      - index: 7
+        question: "Một client web dùng OAuth authorization code flow để xin access token. Biện pháp nào bảo vệ code khỏi bị chặn và đổi bởi client khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt refresh token vào redirect URI để chỉ client gốc nhận được code."
+            explanation: "Sai. Không bao giờ trả refresh token qua URL chuyển hướng trình duyệt và điều đó không ngăn được việc đánh cắp authorization code."
+          - id: B
+            answer: "Dùng PKCE để ràng buộc code với verifier mà client ban đầu giữ."
+            explanation: "Đúng. PKCE (Proof Key for Code Exchange) gửi code_challenge ở bước ủy quyền và yêu cầu đúng code_verifier bí mật ở bước đổi token tại token endpoint, chặn kẻ đánh cắp code sử dụng lại."
+          - id: C
+            answer: "Dùng ID token làm client secret khi gọi token endpoint."
+            explanation: "Sai. Client chưa nhận được ID token trước khi hoàn tất đổi authorization code và ID token cũng không phải credential xác thực của client."
+          - id: D
+            answer: "Gửi access token trước rồi dùng state để đổi ngược thành authorization code."
+            explanation: "Sai. Luồng Authorization Code luôn cấp code trước rồi mới đổi lấy token; tham số state dùng để chống CSRF ở callback."
+        correctAnswerId: B
+      - index: 8
+        question: "Một relying party OIDC gửi nonce trong authentication request. Client nên làm gì khi nhận ID token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng nonce làm audience và so với định danh resource server."
+            explanation: "Sai. Nonce là chuỗi ngẫu nhiên gắn với phiên đăng nhập tại client, hoàn toàn khác với claim aud."
+          - id: B
+            answer: "Chuyển nonce tới UserInfo để server tự xác minh access token."
+            explanation: "Sai. UserInfo không xác minh nonce của ID token; chính relying party (client) phải kiểm tra claim nonce trong ID token."
+          - id: C
+            answer: "Bỏ qua nonce khi chữ ký ID token hợp lệ và phiên vẫn còn hoạt động."
+            explanation: "Sai. Bỏ qua kiểm tra nonce khiến client dễ bị tấn công phát lại (replay) ID token cũ hoặc chèn ID token từ phiên khác."
+          - id: D
+            answer: "So khớp nonce với giá trị đã lưu cho yêu cầu đăng nhập."
+            explanation: "Đúng. Client lưu giá trị nonce (thường gắn với phiên trình duyệt trước khi chuyển hướng) và xác minh claim nonce trong ID token khớp chính xác trước khi tạo phiên."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Refresh token, thu hồi, ràng buộc khóa và lưu trữ phía client"
+    questions:
+      - index: 0
+        question: "Một client nhận refresh token cùng access token. Refresh token nên được gửi tới đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resource server trong mỗi API request để xác thực quyền truy cập."
+            explanation: "Sai. Resource server chỉ nhận access token; gửi refresh token tới resource server làm tăng mạnh rủi ro lộ token dài hạn sang nhiều API khác nhau."
+          - id: B
+            answer: "UserInfo endpoint để lấy lại hồ sơ người dùng sau mỗi phiên."
+            explanation: "Sai. UserInfo endpoint nhận access token có scope openid/profile, không dùng refresh token."
+          - id: C
+            answer: "Redirect URI để client nhận access token mới qua trình duyệt."
+            explanation: "Sai. Redirect URI dùng để nhận authorization code trong bước đầu, không truyền refresh token qua URL trình duyệt."
+          - id: D
+            answer: "Gửi tới token endpoint của authorization server để xin token mới."
+            explanation: "Đúng. Refresh token chỉ được gửi qua kênh trực tiếp tới token endpoint của authorization server (kèm client authentication hoặc proof nếu có) để đổi lấy access token mới."
+        correctAnswerId: D
+      - index: 1
+        question: "Một authorization server áp dụng refresh token rotation. Điều gì xảy ra khi client dùng refresh token mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Server cấp token thay thế và vô hiệu hóa refresh token đã dùng."
+            explanation: "Đúng. Mỗi lần làm mới thành công, authorization server phát hành refresh token mới (kèm access token mới) và đánh dấu refresh token cũ đã sử dụng để chặn dùng lại."
+          - id: B
+            answer: "Server giữ token cũ hoạt động để mọi thiết bị có thể dùng song song."
+            explanation: "Sai. Giữ token cũ hoạt động song song vô hiệu hóa cơ chế phát hiện đánh cắp/dùng lại của refresh token rotation."
+          - id: C
+            answer: "Server chuyển refresh token thành ID token và giữ access token cũ."
+            explanation: "Sai. Refresh token không chuyển đổi thành ID token giữ access token cũ, mà dùng để cấp access token mới (và tùy chọn ID token mới)."
+          - id: D
+            answer: "Server chỉ đổi thời hạn của token cũ mà không phát hành token mới."
+            explanation: "Sai. Bản chất của rotation là xoay sang giá trị refresh token mới sau mỗi lần sử dụng."
+        correctAnswerId: A
+      - index: 2
+        question: "Một refresh token cũ bị sử dụng lại sau khi đã được rotate. Phản ứng nào giúp hạn chế replay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát hiện reuse và thu hồi token family hoặc phiên liên quan."
+            explanation: "Đúng. Dùng lại refresh token đã bị rotate là dấu hiệu mạnh cho thấy token cũ hoặc token mới đã bị đánh cắp; server cần thu hồi toàn bộ chuỗi (token family) và phiên liên quan, buộc người dùng xác thực lại."
+          - id: B
+            answer: "Cấp token mới cho request thứ hai vì cùng client ID chứng minh hợp lệ."
+            explanation: "Sai. Client ID là thông tin công khai; cấp tiếp token cho token cũ bị phát lại sẽ giúp kẻ đánh cắp duy trì phiên song song."
+          - id: C
+            answer: "Chấp nhận token cũ nếu địa chỉ IP không thay đổi so với lần trước."
+            explanation: "Sai. Kẻ tấn công có thể dùng proxy, mạng công ty NAT hoặc tấn công trên cùng máy trạm có cùng IP công cộng."
+          - id: D
+            answer: "Chỉ ghi log sự kiện vì rotation đã bảo đảm token cũ không có quyền."
+            explanation: "Sai. Nếu kẻ tấn công đã dùng token mới trước hoặc người dùng hợp lệ dùng lại token cũ sau khi kẻ xấu dùng trước đó, chỉ ghi log mà không thu hồi chuỗi sẽ để kẻ tấn công giữ quyền truy cập."
+        correctAnswerId: A
+      - index: 3
+        question: "Một resource server chấp nhận JWT tự chứa và không gọi issuer mỗi request. Hạn chế nào cần tính đến khi thu hồi token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JWT tự kiểm tra trạng thái thu hồi trực tuyến mỗi lần chữ ký được xác minh."
+            explanation: "Sai. Xác minh chữ ký JWT tự chứa là thao tác cục bộ offline, không tự động kết nối tới issuer để kiểm tra trạng thái thu hồi."
+          - id: B
+            answer: "Thu hồi refresh token làm mọi access token JWT lập tức mất hiệu lực ở mọi API."
+            explanation: "Sai. Nếu resource server chỉ xác minh chữ ký cục bộ mà không có cơ chế đồng bộ denylist/introspection, access token JWT đã phát hành vẫn hợp lệ cho tới khi exp hết hạn."
+          - id: C
+            answer: "JWT có thể còn được chấp nhận tới exp nếu chưa đồng bộ trạng thái thu hồi."
+            explanation: "Đúng. Đây là đánh đổi kinh điển của stateless JWT: cần đặt thời hạn access token ngắn, kết hợp revocation list/jti, token version hoặc introspection cho các luồng cực kỳ nhạy cảm."
+          - id: D
+            answer: "Xóa cookie client khiến mọi resource server tự nhận biết token đã bị thu hồi."
+            explanation: "Sai. Xóa cookie ở trình duyệt chỉ ảnh hưởng phía client đó, các resource server nhận bản sao JWT từ kẻ tấn công vẫn chấp nhận tới khi hết hạn."
+        correctAnswerId: C
+      - index: 4
+        question: "Một ứng dụng cần ràng buộc access token với khóa do client nắm giữ để giảm giá trị của token bị đánh cắp. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DPoP yêu cầu proof có chữ ký gắn với khóa client cho từng request."
+            explanation: "Đúng. DPoP (Demonstrating Proof-of-Possession, RFC 9449) ràng buộc token với khóa riêng của client thông qua claim cnf (jkt) và buộc mỗi request gửi kèm DPoP proof JWT được ký tương ứng."
+          - id: B
+            answer: "Nonce trong ID token mã hóa access token bằng khóa của authorization server."
+            explanation: "Sai. Nonce trong ID token chỉ chống replay lúc đăng nhập OIDC, không mã hóa hay ràng buộc khóa cho access token khi gọi API."
+          - id: C
+            answer: "jti làm access token chỉ hợp lệ trên địa chỉ IP đã cấp token."
+            explanation: "Sai. jti chỉ là định danh duy nhất của JWT, không gắn token với địa chỉ IP hay khóa mật mã của client."
+          - id: D
+            answer: "Refresh token rotation ràng buộc mọi access token với chứng thư thiết bị."
+            explanation: "Sai. Refresh token rotation chỉ thay đổi vòng đời refresh token, không gắn khóa chứng minh sở hữu vào access token."
+        correctAnswerId: A
+      - index: 5
+        question: "Một API dùng certificate-bound access token qua mutual TLS. Điều gì được xác minh khi nhận request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứng thư server phải có cùng subject với claim sub của người dùng."
+            explanation: "Sai. Chứng thư server định danh máy chủ API, không phải danh tính người dùng cuối."
+          - id: B
+            answer: "Chứng thư client thay thế hoàn toàn việc kiểm tra audience và scope."
+            explanation: "Sai. mTLS proof-of-possession chỉ chứng minh client là chủ sở hữu hợp pháp của token; API vẫn phải kiểm tra iss, aud, exp và scope."
+          - id: C
+            answer: "Chỉ cần kết nối TLS thành công; API không cần kiểm tra binding của token."
+            explanation: "Sai. Nếu không đối chiếu thumbprint của chứng thư client trong TLS với claim cnf.x5t#S256 của token thì một client khác có chứng thư hợp lệ vẫn dùng ké token bị đánh cắp được."
+          - id: D
+            answer: "Chứng thư TLS client phải khớp binding được ghi trong token."
+            explanation: "Đúng. Theo RFC 8705, resource server phải tính SHA-256 thumbprint của chứng thư client từ phiên mTLS và đối chiếu khớp với giá trị x5t#S256 trong claim cnf của token."
+        correctAnswerId: D
+      - index: 6
+        question: "Một SPA lưu access token lâu dài trong localStorage. Rủi ro nổi bật nào cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CSRF tự động đọc localStorage vì trình duyệt gửi nó như cookie."
+            explanation: "Sai. Trình duyệt không tự động đính kèm dữ liệu trong localStorage vào các request cross-site như cookie."
+          - id: B
+            answer: "HTTPS khiến token trong localStorage không thể bị truy cập bởi script."
+            explanation: "Sai. HTTPS chỉ bảo vệ trên đường truyền; bất kỳ mã JavaScript nào chạy trong cùng origin đều đọc trực tiếp được localStorage."
+          - id: C
+            answer: "SameSite cookie tự động bảo vệ token localStorage khỏi mọi XSS."
+            explanation: "Sai. Thuộc tính SameSite chỉ áp dụng cho cookie, hoàn toàn không bảo vệ Web Storage (localStorage/sessionStorage) khỏi XSS."
+          - id: D
+            answer: "JavaScript chạy do XSS có thể đọc và lấy token khỏi storage."
+            explanation: "Đúng. Nếu ứng dụng hoặc thư viện bên thứ ba dính lỗ hổng XSS, mã độc JavaScript đọc toàn bộ localStorage và trích xuất token để dùng ở nơi khác (vì vậy thường ưu tiên mô hình BFF với HttpOnly cookie)."
+        correctAnswerId: D
+      - index: 7
+        question: "Một web app dùng cookie phiên HttpOnly để trình duyệt gửi credential tới backend. Biện pháp nào vẫn cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp dụng SameSite phù hợp và token chống CSRF khi cần."
+            explanation: "Đúng. Cookie HttpOnly ngăn JavaScript đọc giá trị cookie nhưng trình duyệt vẫn tự động gửi cookie theo request, nên vẫn phải chống CSRF bằng SameSite (Lax/Strict), anti-CSRF token hoặc kiểm tra Origin/Sec-Fetch-Site."
+          - id: B
+            answer: "HttpOnly tự chặn request giả mạo vì trình duyệt không gửi cookie tự động."
+            explanation: "Sai. HttpOnly chỉ chặn truy cập từ document.cookie trong JavaScript, trình duyệt vẫn tự đính kèm cookie vào các HTTP request."
+          - id: C
+            answer: "Chỉ cần Secure flag vì nó xác minh nguồn gốc của mọi form submission."
+            explanation: "Sai. Secure flag chỉ yêu cầu gửi cookie qua HTTPS, không ngăn được tấn công CSRF phát từ một trang HTTPS độc hại khác."
+          - id: D
+            answer: "Đổi cookie sang localStorage để trình duyệt không tự đính kèm credential."
+            explanation: "Sai. Chuyển sang localStorage sẽ làm mất lớp bảo vệ chống đọc trộm token khi xảy ra XSS."
+        correctAnswerId: A
+      - index: 8
+        question: "Một client đưa access token vào query string để gọi API. Rủi ro rò rỉ nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token tự bị xóa khỏi URL trước khi proxy và trình duyệt ghi log."
+            explanation: "Sai. Proxy, CDN, web server và trình duyệt thường ghi nhận toàn bộ URL bao gồm query string mà không tự xóa token."
+          - id: B
+            answer: "Token có thể xuất hiện trong lịch sử, log, analytics hoặc Referer."
+            explanation: "Đúng. Chuẩn OAuth 2.0 (RFC 6750/9700) khuyến cáo không truyền bearer token trong URL query string vì dễ lưu vết trong access log, lịch sử trình duyệt và tiêu đề Referer; hãy dùng header Authorization."
+          - id: C
+            answer: "Query string được TLS mã hóa nên không thể lộ ở các thành phần đầu cuối."
+            explanation: "Sai. TLS chỉ mã hóa trên đường truyền mạng; sau khi giải mã TLS tại proxy/server hay trên thiết bị client, URL vẫn lộ ở dạng rõ."
+          - id: D
+            answer: "Token trong URL chỉ có thể bị lộ nếu chữ ký JWT không hợp lệ."
+            explanation: "Sai. Rò rỉ URL xảy ra ở tầng truyền/lưu vết HTTP, không phụ thuộc vào tính hợp lệ chữ ký của JWT."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Chống rò rỉ, kiểm soát nâng cao, ứng phó sự cố và giám sát"
+    questions:
+      - index: 0
+        question: "Một hệ thống ghi toàn bộ Authorization header vào log để tiện điều tra. Cách xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên token nhưng mã hóa file log bằng khóa lưu cạnh log."
+            explanation: "Sai. Lưu khóa mã hóa ngay cạnh file log không bảo vệ được dữ liệu nếu nơi lưu log bị truy cập, và vẫn làm token tồn tại trong log."
+          - id: B
+            answer: "Redact token và ghi metadata tối thiểu để tương quan sự kiện."
+            explanation: "Đúng. Cần loại bỏ/che giá trị bearer token trước khi ghi log, chỉ giữ metadata an toàn như request ID, jti/hash một chiều (nếu cần truy vết), sub, client_id và kết quả."
+          - id: C
+            answer: "Chỉ che ba ký tự cuối để vẫn có thể khôi phục token khi cần."
+            explanation: "Sai. Chữ ký hay phần lớn chuỗi token vẫn có thể bị tái dựng hoặc dùng lại trong một số trường hợp, và mục tiêu bảo mật là không cho phép khôi phục credential từ log."
+          - id: D
+            answer: "Chuyển token sang query string để log header không chứa credential."
+            explanation: "Sai. Chuyển sang query string lại làm lộ token vào access log URL, lịch sử trình duyệt và Referer header."
+        correctAnswerId: B
+      - index: 1
+        question: "Một ứng dụng dùng cookie HttpOnly để giữ phiên nhưng bị XSS trong trang. Nhận định nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HttpOnly ngăn JavaScript gửi request có cookie nên XSS không còn tác động."
+            explanation: "Sai. HttpOnly chỉ ngăn JavaScript đọc chuỗi cookie qua document.cookie; mã độc XSS vẫn gọi được fetch/XHR cùng origin và trình duyệt sẽ tự đính kèm cookie."
+          - id: B
+            answer: "XSS chỉ có thể đọc localStorage và không thể tương tác với phiên cookie."
+            explanation: "Sai. Dù không trích xuất được giá trị cookie HttpOnly ra ngoài, XSS vẫn thực thi hành động trực tiếp bên trong phiên đang đăng nhập của nạn nhân."
+          - id: C
+            answer: "Secure flag bảo đảm script cùng origin không thể gọi endpoint nhạy cảm."
+            explanation: "Sai. Secure flag chỉ yêu cầu cookie được gửi qua kết nối HTTPS, không giới hạn JavaScript cùng origin gọi API."
+          - id: D
+            answer: "XSS vẫn có thể thực hiện hành động thay người dùng qua phiên cookie."
+            explanation: "Đúng. HttpOnly giúp giảm nguy cơ đánh cắp token mang đi nơi khác, nhưng mã độc XSS vẫn gọi được các API nhạy cảm ngay từ trình duyệt nạn nhân; do đó vẫn bắt buộc phải chống XSS triệt để và kết hợp CSP."
+        correctAnswerId: D
+      - index: 2
+        question: "Một hệ thống đa tenant nhận JWT có issuer và audience hợp lệ nhưng claim tenant_id do issuer cấp. Kiểm soát nào cần thêm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận tenant_id nếu client gửi cùng giá trị trong request body."
+            explanation: "Sai. Request body do client kiểm soát nên việc khớp với request body không chứng minh quyền truy cập đối tượng/tài nguyên thực tế."
+          - id: B
+            answer: "Dùng sub làm tenant ID vì mọi subject thuộc duy nhất một tenant."
+            explanation: "Sai. Một người dùng (sub) có thể tham gia nhiều tenant khác nhau và sub đại diện cho chủ thể người dùng chứ không phải tenant."
+          - id: C
+            answer: "Ràng buộc tenant với tài nguyên và membership phía server."
+            explanation: "Đúng. Ngoài kiểm tra chữ ký, iss, aud và claim tenant_id trong token, API phải kiểm tra dữ liệu truy xuất thật sự thuộc tenant đó và chủ thể vẫn còn quyền/membership hợp lệ ở phía server."
+          - id: D
+            answer: "Bỏ kiểm tra tenant khi token được ký bằng khóa của issuer tin cậy."
+            explanation: "Sai. Chữ ký hợp lệ chỉ chứng minh nội dung token do issuer tạo, không tự lọc truy vấn database hay kiểm tra quan hệ sở hữu tài nguyên theo từng tenant."
+        correctAnswerId: C
+      - index: 3
+        question: "Một JWT được ký đúng nhưng được phát hành cho client khác. Client hiện tại nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận nếu sub là người dùng đã đăng nhập trên client hiện tại."
+            explanation: "Sai. Chấp nhận ID token phát hành cho client khác mở ra lỗ hổng cross-client token substitution."
+          - id: B
+            answer: "Xác minh aud chứa client ID; kiểm tra azp khi áp dụng."
+            explanation: "Đúng. Theo OIDC Core, client phải xác minh claim aud chứa chính client_id của mình (và kiểm tra claim azp khớp client_id khi aud có nhiều giá trị) trước khi tin nhận token."
+          - id: C
+            answer: "Chấp nhận nếu exp còn hiệu lực và thuật toán ký được cho phép."
+            explanation: "Sai. Token còn hạn và đúng thuật toán vẫn thuộc về một ứng dụng khác nếu aud không khớp."
+          - id: D
+            answer: "Chỉ kiểm tra issuer vì audience không ảnh hưởng việc xác thực client."
+            explanation: "Sai. Cùng một issuer phát hành token cho rất nhiều client khác nhau; bỏ qua aud khiến token của client A bị dùng lại để đăng nhập trái phép vào client B."
+        correctAnswerId: B
+      - index: 4
+        question: "Một bearer access token bị lộ trong log và có thể đang bị sử dụng. Ứng phó nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa dòng log vì token sẽ tự vô hiệu ngay khi bị sao chép."
+            explanation: "Sai. Xóa dòng log không vô hiệu hóa token đang lưu ở bên ngoài hoặc kẻ tấn công đã thu thập trước đó."
+          - id: B
+            answer: "Đổi tên client để token cũ không còn khớp với ứng dụng."
+            explanation: "Sai. Đổi tên hiển thị của client không thu hồi token đang có hiệu lực và có thể làm gián đoạn tích hợp."
+          - id: C
+            answer: "Thu hồi phiên, chặn token bằng denylist hoặc introspection và điều tra."
+            explanation: "Đúng. Cần chấm dứt ngay khả năng dùng tiếp bằng cách thu hồi phiên/refresh token, đưa jti vào denylist (hoặc đánh dấu inactive ở introspection), đồng thời kiểm tra log API để đánh giá tác động và sửa lỗi lộ log."
+          - id: D
+            answer: "Gia hạn token hiện tại để giảm lỗi khi người dùng đang hoạt động."
+            explanation: "Sai. Gia hạn token bị lộ sẽ kéo dài thời gian kẻ tấn công lợi dụng quyền truy cập trái phép."
+        correctAnswerId: C
+      - index: 5
+        question: "Một private signing key của issuer bị xâm phạm. Biện pháp nào xử lý đúng mức độ sự cố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thu hồi refresh token của người dùng, giữ nguyên khóa ký bị lộ."
+            explanation: "Sai. Kẻ tấn công nắm private signing key có thể tự ký bất kỳ access token hay ID token giả mạo nào mà không cần refresh token."
+          - id: B
+            answer: "Đổi tên kid trong JWKS nhưng tiếp tục dùng cùng private key."
+            explanation: "Sai. Vẫn giữ cùng cặp khóa mật mã thì kẻ tấn công chỉ cần cập nhật kid mới là tiếp tục giả mạo chữ ký hợp lệ."
+          - id: C
+            answer: "Ngừng ký, loại bỏ trust theo kid và đánh giá token đã phát hành."
+            explanation: "Đúng. Phải ngừng sử dụng khóa bị lộ ngay, tạo cặp khóa mới trên KMS/HSM, gỡ public key cũ khỏi JWKS để các verifier ngừng tin cậy và đánh giá/thu hồi các phiên nghi ngờ."
+          - id: D
+            answer: "Chỉ giảm exp của token mới mà không xử lý khóa hoặc verifier."
+            explanation: "Sai. Kẻ tấn công cầm private key có thể tự chọn giá trị exp dài tùy ý trong token giả mạo."
+        correctAnswerId: C
+      - index: 6
+        question: "Một SOC muốn phát hiện token bị sử dụng bất thường. Tập tín hiệu nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi reuse, vị trí, client, scope và tần suất request."
+            explanation: "Đúng. Giám sát phát hiện dùng lại refresh token đã rotate, thay đổi IP/vị trí/ASN bất thường, dùng token ở client/User-Agent lạ, gọi scope nhạy cảm hiếm dùng hoặc tăng đột biến tần suất giúp phát hiện sớm token bị đánh cắp."
+          - id: B
+            answer: "Chỉ đếm tổng token được phát hành mỗi ngày và bỏ qua request API."
+            explanation: "Sai. Token bị đánh cắp thường bị lạm dụng trực tiếp tại các API resource server chứ không chỉ ở bước phát hành."
+          - id: C
+            answer: "Theo dõi độ dài JWT và cảnh báo khi payload có nhiều claim."
+            explanation: "Sai. Kích thước JWT phụ thuộc cấu trúc claim do issuer thiết kế, không phải dấu hiệu cho thấy token bị đánh cắp hay lạm dụng."
+          - id: D
+            answer: "Chỉ cảnh báo token gần hết hạn vì replay thường xảy ra sau exp."
+            explanation: "Sai. Kẻ tấn công thường khai thác token ngay khi vừa đánh cắp trong lúc token vẫn còn hạn hiệu lực."
+        correctAnswerId: A
+      - index: 7
+        question: "Một API nhận token có exp hợp lệ nhưng nbf ở tương lai vài phút do lệch đồng hồ. Cách xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua nbf nếu exp còn hạn và chữ ký đã xác minh thành công."
+            explanation: "Sai. Bỏ qua hoàn toàn nbf khiến các token được cấp hẹn giờ hiệu lực cho tương lai bị sử dụng sớm hơn dự kiến."
+          - id: B
+            answer: "Kéo dài exp để token có thể sử dụng trước thời điểm nbf."
+            explanation: "Sai. exp là mốc hết hạn tối đa, không ảnh hưởng đến mốc bắt đầu hiệu lực nbf và phía verifier cũng không tự sửa payload của JWT đã ký."
+          - id: C
+            answer: "Dùng iat thay nbf vì hai claim luôn có cùng ý nghĩa."
+            explanation: "Sai. iat là thời điểm phát hành còn nbf là thời điểm bắt đầu có hiệu lực; hai giá trị này có thể khác nhau."
+          - id: D
+            answer: "Tôn trọng nbf, áp dụng clock skew nhỏ và đồng bộ đồng hồ."
+            explanation: "Đúng. Đồng bộ NTP chính xác trên cả issuer và resource server, đồng thời cho phép độ lệch đồng hồ (clock skew) nhỏ có giới hạn (ví dụ 30–60 giây) theo chuẩn JWT thay vì nới lỏng tới vài phút."
+        correctAnswerId: D

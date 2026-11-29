@@ -1,0 +1,406 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phân quyền mức đối tượng (BOLA), thuộc tính, chức năng (BFLA) và cô lập Tenant"
+    cases:
+      - index: 0
+        situation: "Một API quản lý đơn hàng yêu cầu bearer token hợp lệ nhưng người dùng chỉ cần thay orderId trong URL là đọc được đơn của khách hàng khác; hãy phân tích ranh giới giữa xác thực và kiểm tra quyền trên từng object."
+        resolve: "Thực thi kiểm tra quyền sở hữu/quan hệ ngay trong tầng service hoặc truy vấn dữ liệu bằng cách gắn ràng buộc `ownerId` (lấy từ token đã xác thực trên server, không lấy từ input) vào mệnh đề lọc tài nguyên và trả về `403` hoặc `404` nhất quán khi không hợp lệ. Áp dụng bắt buộc cho mọi endpoint nhận ID đối tượng (REST/GraphQL/RPC) thay vì chỉ gắn middleware kiểm tra đăng nhập ở gateway."
+        knowledge: "Xác thực (Authentication) chỉ chứng minh danh tính người gọi là hợp lệ (`who you are`), còn phân quyền mức đối tượng (Object-Level Authorization / phòng chống BOLA) xác minh chủ thể đó có quyền thực hiện thao tác trên đúng bản ghi `orderId` được yêu cầu hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint cập nhật hồ sơ cho phép client gửi thêm trường role, tenantId và accountStatus dù giao diện không hiển thị các trường này; hãy đánh giá nguy cơ mass assignment và quyền ghi theo thuộc tính."
+        resolve: "Tách riêng DTO/Input schema theo từng endpoint với danh sách thuộc tính được phép ghi tường minh (allowlist), tắt cơ chế bind tự động vào domain model và kiểm tra quyền riêng cho các trường nhạy cảm như `role`, `tenantId`, `accountStatus`. Áp dụng cho mọi API `POST/PUT/PATCH`; tuyệt đối không dựa vào việc ẩn field trên UI để ngăn sửa dữ liệu."
+        knowledge: "Lỗ hổng Mass Assignment (BOPLA ở chiều ghi) xảy ra khi framework tự động ánh xạ toàn bộ thuộc tính JSON đầu vào vào entity nội bộ, cho phép client ghi đè các trường đặc quyền dù giao diện người dùng không hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API quản trị được ẩn khỏi tài liệu OpenAPI nhưng vẫn có thể gọi trực tiếp bằng HTTP method PUT từ tài khoản người dùng thông thường; hãy phân tích lỗi phân quyền chức năng và cách kiểm tra toàn bộ endpoint."
+        resolve: "Áp dụng mô hình deny-by-default và kiểm tra vai trò/quyền chức năng (RBAC/ABAC/policy) tập trung trên từng endpoint kết hợp từng HTTP method, đồng thời quét đối chiếu toàn bộ route thực tế đăng ký trong router/controller với ma trận phân quyền thay vì chỉ dựa vào đặc tả OpenAPI. Bắt buộc cho mọi API nội bộ và quản trị kể cả endpoint chưa công bố."
+        knowledge: "Bảo mật dựa vào che giấu tài liệu (security by obscurity) không ngăn được truy cập trái phép vì kẻ tấn công có thể dò đường dẫn và phương thức HTTP; lỗi Broken Function Level Authorization (BFLA) phát sinh khi thiếu kiểm tra quyền ở cấp hành động/method."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ đa tenant xác minh JWT đúng chữ ký và audience nhưng truy vấn database chỉ lọc theo resource ID, khiến người dùng tenant A truy cập dữ liệu tenant B; hãy xác định điểm thiếu tenant isolation."
+        resolve: "Lấy `tenantId` từ claims đã xác thực của token hoặc ngữ cảnh phiên đáng tin cậy rồi truyền xuyên suốt làm điều kiện lọc bắt buộc ở mọi truy vấn DB, cache key và tìm kiếm (hoặc bật Row-Level Security ở database). Áp dụng nhất quán trên toàn bộ dịch vụ multi-tenant để không phụ thuộc vào trí nhớ lập trình viên ở từng câu query lẻ."
+        knowledge: "Chữ ký và `audience` của JWT chỉ bảo đảm token do hệ thống phát hành cho đúng dịch vụ, chưa tự động cô lập dữ liệu; thiếu ràng buộc `tenant_id` trong tầng truy xuất biến bất kỳ ID bản ghi đoán được nào thành truy cập chéo giữa các tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API gateway xác minh access token và chuyển tiếp X-User-Role do client gửi lên, trong khi service nội bộ tin header này để cấp quyền xóa tài nguyên; hãy phân tích nguy cơ giả mạo identity qua trust boundary."
+        resolve: "Xóa bỏ hoặc ghi đè hoàn toàn các header danh tính như `X-User-Role`, `X-User-Id` từ bên ngoài tại API gateway, chỉ truyền ngữ cảnh xác thực sang backend qua token có chữ ký nội bộ, mTLS identity hoặc header được gateway ký/tạo mới qua kênh mạng cô lập không cho phép truy cập trực tiếp. Áp dụng ở mọi trust boundary giữa vùng công khai và dịch vụ nội bộ."
+        knowledge: "Khi service nội bộ tin mù quáng vào HTTP header do lớp biên chuyển tiếp mà không có cơ chế xác thực kênh truyền hoặc xóa header giả mạo ở gateway, mọi client bên ngoài đều có thể tự chèn header để leo thang đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Xác thực Token, JWT/JWKS, Workload Identity và vòng đời API Key"
+    cases:
+      - index: 0
+        situation: "Sau khi identity provider xoay JWKS key, một số API instance vẫn chấp nhận token ký bằng key cũ đã bị thu hồi do cache public key không đồng nhất; hãy đánh giá hành vi rotation và thu hồi trên toàn cụm."
+        resolve: "Đồng bộ cơ chế xoay khóa theo `kid` với TTL cache JWKS ngắn hợp lý, chủ động refresh cache ngay khi gặp `kid` chưa biết (có rate-limit chống lạm dụng) và phát hành khóa mới song song trước khi rút khóa cũ khỏi JWKS sau thời gian grace period hoặc đẩy sự kiện thu hồi khẩn cấp khi khóa bị lộ. Phù hợp với cụm microservice tự xác minh JWT offline."
+        knowledge: "Kiểm chứng JWT dựa trên public key từ JWKS thường được cache trên bộ nhớ từng instance để giảm độ trễ; nếu không có chiến lược hết hạn cache nhất quán và thu hồi khóa rõ ràng, các node giữ cache cũ tiếp tục chấp nhận token đã thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API nhận JWT có thuật toán nằm trong header token và chấp nhận cấu hình thuật toán không được chính sách cho phép; hãy phân tích nguy cơ algorithm confusion hoặc downgrade."
+        resolve: "Cố định trước thuật toán ký được chấp nhận ở cấu hình verifier phía server (allowlist một thuật toán mạnh như RS256/EdDSA hoặc ES256), từ chối tường minh thuật toán `none`, không dùng `alg` trong header JWT để chọn hàm kiểm chứng và tách biệt khóa bất đối xứng với khóa đối xứng. Áp dụng ở mọi thư viện/middleware xác thực JWT."
+        knowledge: "Header JWT là dữ liệu chưa được xác thực trước khi kiểm chữ ký; nếu thư viện tin hoàn toàn trường `alg` do client gửi, kẻ tấn công có thể hạ cấp thuật toán hoặc lợi dụng nhầm lẫn giữa khóa công khai với khóa HMAC để giả mạo chữ ký hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một access token hợp lệ về chữ ký và thời hạn vẫn được dùng sau khi người dùng bị khóa tài khoản vì API không kiểm tra trạng thái thu hồi hoặc phiên; hãy đánh giá lựa chọn JWT self-validation và introspection."
+        resolve: "Kết hợp thời hạn access token ngắn với danh sách thu hồi (blacklist theo `jti` hoặc mốc `tokens_valid_after` của user trên cache phân tán), hoặc sử dụng opaque token kèm token introspection ở các API/ngữ cảnh cần thu hồi tức thời như khóa tài khoản, đổi mật khẩu. Chọn giải pháp dựa trên đánh đổi giữa độ trễ tra cứu tập trung và cửa sổ rủi ro khi bị thu hồi."
+        knowledge: "JWT tự xác minh (stateless self-validation) cho phép service kiểm tra độc lập bằng chữ ký mà không hỏi lại Authorization Server, nhưng đánh đổi bằng việc token vẫn hợp lệ cho tới hết `exp` trừ khi có tín hiệu trạng thái phiên/revocation bổ sung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service-to-service API chỉ kiểm tra client_id mà không kiểm tra scope hoặc audience, khiến credential của một dịch vụ đọc được dữ liệu ngoài phạm vi; hãy phân tích thiết kế workload identity và quyền tối thiểu."
+        resolve: "Cấp danh tính riêng cho từng workload (OAuth2 `client_credentials` riêng biệt hoặc SPIFFE/mTLS identity), kiểm tra chặt cả chữ ký, `aud` (đúng dịch vụ đích) lẫn `scope`/quyền hạn tối thiểu theo từng endpoint thay vì chỉ kiểm tra `client_id` có tồn tại. Áp dụng cho mọi giao tiếp service-to-service để giảm phạm vi ảnh hưởng khi một dịch vụ bị xâm nhập."
+        knowledge: "Kiểm tra `client_id` mới dừng ở mức nhận diện ứng dụng gọi là hợp lệ (authentication), trong khi nguyên tắc đặc quyền tối thiểu (least privilege) đòi hỏi ràng buộc đích đến (`audience`) và phạm vi thao tác được phép (`scope`) cho từng workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API key dùng chung cho tất cả đối tác bị lộ trong log của một nhà cung cấp, nhưng đội vận hành không thể xác định client nào đã thực hiện request hoặc thu hồi riêng credential; hãy đánh giá cách cấp phát và quản lý vòng đời key."
+        resolve: "Cấp phát API key riêng cho từng đối tác/ứng dụng với tiền tố nhận diện, phạm vi quyền hạn hẹp, ngày hết hạn rõ ràng và hỗ trợ giữ đồng thời hai key khi rotation; chỉ lưu giá trị hash của key phía server và gắn identity của key vào mọi log kiểm toán. Thay thế ngay mô hình dùng chung một secret giữa nhiều bên ngoài."
+        knowledge: "Credential dùng chung phá vỡ tính quy trách nhiệm (non-repudiation/attribution) và làm thao tác thu hồi gây gián đoạn diện rộng cho toàn bộ đối tác hợp lệ còn lại chỉ vì sự cố rò rỉ tại một bên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm tra quyền nhất quán, dữ liệu đầu ra (BOPLA) và luồng nghiệp vụ nhạy cảm"
+    cases:
+      - index: 0
+        situation: "Một API tải báo cáo theo reportId kiểm tra quyền ở endpoint xem metadata nhưng endpoint tải file lại chỉ kiểm tra đăng nhập; hãy phân tích sự không nhất quán giữa các thao tác trên cùng object."
+        resolve: "Tái sử dụng một lớp policy/authorization service chung cho mọi endpoint tác động lên cùng tài nguyên (`reportId`), bao gồm xem metadata, tải file, xuất bản, xóa hoặc tạo link tải trực tiếp. Kết hợp kiểm tra ma trận endpoint-object trong CI để không bỏ sót nhánh truy cập phụ."
+        knowledge: "Quyền kiểm soát bảo mật yếu nhất sẽ quyết định mức độ an toàn của toàn bộ đối tượng dữ liệu; phân quyền không nhất quán giữa endpoint chính và endpoint tải nội dung tạo ra đường vòng BOLA trực tiếp vào dữ liệu thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint tìm kiếm trả về email, số điện thoại và internal flags trong JSON dù người gọi chỉ cần tên hiển thị; hãy xác định nguy cơ excessive data exposure và quyền đọc từng field."
+        resolve: "Thiết kế response DTO chuyên biệt cho từng ngữ cảnh hiển thị (như danh sách tìm kiếm công khai chỉ chứa `id` và `displayName`), lọc trường nhạy cảm ở phía server hoặc áp dụng field-level authorization trước khi serialize JSON thay vì trả toàn bộ entity cho client tự ẩn. Áp dụng đặc biệt cho API tìm kiếm, autocomplete và danh sách công khai."
+        knowledge: "Lỗ hổng Excessive Data Exposure / BOPLA ở chiều đọc xảy ra khi API trả nguyên cấu trúc dữ liệu nội bộ qua mạng, tin vào giao diện chỉ hiển thị một phần trong khi mọi công cụ HTTP đều đọc được toàn bộ JSON response."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API batch cho phép gửi danh sách hàng nghìn userId và chỉ kiểm tra quyền trên phần tử đầu tiên, khiến các object khác tenant vẫn được trả về; hãy phân tích cách kiểm soát authorization cho bulk operations."
+        resolve: "Xác thực quyền cho toàn bộ tập ID đầu vào thay vì phần tử đại diện: lọc trực tiếp trên truy vấn bằng điều kiện `WHERE id IN (...) AND tenant_id = :authTenant` hoặc kiểm tra quyền từng item/nhóm quyền rõ ràng, đồng thời giới hạn số lượng phần tử tối đa trong một bulk request. Xác định rõ chính sách trả lỗi toàn bộ hay lọc bỏ phần tử không hợp lệ tùy yêu cầu nghiệp vụ."
+        knowledge: "Kiểm tra mẫu một phần tử trong thao tác hàng loạt tạo ra lỗ hổng BOLA theo lô: chỉ cần ghép một ID hợp lệ đứng đầu danh sách, kẻ gọi có thể kéo theo dữ liệu của nhiều tenant hoặc người dùng khác trong cùng câu truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tác vụ export được xếp hàng sau khi người dùng có quyền khởi tạo, nhưng quyền truy cập bị thu hồi trước lúc worker chạy và worker vẫn xuất dữ liệu; hãy đánh giá authorization tại thời điểm thực thi bất đồng bộ."
+        resolve: "Lưu ngữ cảnh chủ thể yêu cầu cùng thời điểm tạo job và bắt buộc worker kiểm tra lại trạng thái tài khoản, quyền truy cập hiện hành trên đối tượng trước khi truy xuất dữ liệu và trước khi bàn giao kết quả. Áp dụng cho mọi tác vụ nền kéo dài như export, báo cáo định kỳ hoặc xử lý hàng loạt."
+        knowledge: "Khoảng trễ giữa thời điểm xếp hàng và thời điểm worker thực thi làm quyền tại lúc tạo tác vụ có thể trở nên lỗi thời; mô hình authorization đúng phải phản ánh trạng thái quyền hiệu lực tại lúc tài nguyên thực sự bị đọc hoặc thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một endpoint chuyển quyền sở hữu tài nguyên kiểm tra owner trước khi cập nhật trong transaction riêng, tạo khoảng thời gian để một request đồng thời thay owner; hãy phân tích TOCTOU và tính nguyên tử của kiểm tra cùng cập nhật."
+        resolve: "Gộp bước kiểm tra điều kiện sở hữu hiện tại và cập nhật chủ sở hữu mới vào cùng một thao tác nguyên tử ở database (như `UPDATE ... WHERE id = :id AND owner_id = :expectedOwner` kèm kiểm tra số dòng ảnh hưởng, hoặc khóa bi quan `SELECT ... FOR UPDATE` / optimistic locking theo `version` trong một transaction duy nhất). Không tách kiểm tra và cập nhật thành hai transaction rời."
+        knowledge: "Lỗ hổng Time-of-Check to Time-of-Use (TOCTOU) xuất hiện khi trạng thái tài nguyên bị thay đổi bởi luồng song song nằm xen giữa bước đọc kiểm tra và bước ghi cập nhật, làm điều kiện phân quyền mất hiệu lực tại thời điểm ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API cập nhật trạng thái đơn hàng cho phép client gửi trực tiếp trạng thái Delivered dù quy trình chưa thanh toán hoặc chưa xuất kho; hãy xác định thiếu kiểm soát state transition và business authorization."
+        resolve: "Quản lý vòng đời đơn hàng bằng state machine trên server: chỉ cho phép các transition hợp lệ từ trạng thái hiện tại, gắn kiểm tra điều kiện nghiệp vụ (đã thanh toán, đã xác nhận kho) và vai trò tương ứng cho từng bước chuyển trạng thái, đồng thời không cho client gửi thẳng trường `status` tùy ý trên endpoint chung. Tách endpoint hành động cụ thể như `/pay`, `/ship`, `/deliver` giúp tách bạch phân quyền rõ ràng hơn."
+        knowledge: "Business-flow authorization đòi hỏi kiểm soát không chỉ chủ thể có được gọi endpoint hay không mà còn ngữ cảnh hợp lệ của quy trình: cho phép gán trực tiếp trạng thái đích bỏ qua các bước trung gian dẫn tới gian lận nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một endpoint thay đổi email yêu cầu access token nhưng không yêu cầu xác minh lại danh tính hoặc xác thực tăng cường, dẫn đến kẻ chiếm phiên đổi địa chỉ khôi phục; hãy đánh giá step-up authentication cho thao tác nhạy cảm."
+        resolve: "Áp dụng xác thực tăng cường (step-up authentication) như yêu cầu nhập lại mật khẩu/passkey/MFA gần nhất và kiểm tra claim `auth_time` hoặc `acr` của token còn tươi (ví dụ trong vài phút gần đây) cho các thay đổi nhạy cảm như đổi email, số điện thoại khôi phục hoặc rút tiền; gửi thêm thông báo cảnh báo tới kênh cũ và vô hiệu hóa phiên cũ sau khi đổi. Điều này cân bằng giữa tiện lợi lúc sử dụng thường ngày và an toàn tại điểm thay đổi danh tính."
+        knowledge: "Access token hoặc cookie phiên thông thường có thể bị chiếm dụng qua XSS, thiết bị bỏ quên hoặc rò rỉ phiên; kiểm tra thêm yếu tố xác thực mới (step-up) chặn kẻ giữ phiên thụ động chiếm quyền kiểm soát tài khoản vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Validation Schema, Allowlist trường và chống Injection"
+    cases:
+      - index: 0
+        situation: "Một API nhận JSON và deserialize trực tiếp vào domain entity, khiến client có thể sửa trường internalPrice và approvalStatus ngoài hợp đồng; hãy phân tích validation schema và allowlist field."
+        resolve: "Định nghĩa input model/DTO riêng tách biệt khỏi domain entity, cấu hình parser từ chối thuộc tính lạ (`fail on unknown properties` hoặc strict schema) và gán giá trị nội bộ như `internalPrice`, `approvalStatus` hoàn toàn bởi logic server. Áp dụng cho mọi endpoint nhận JSON/XML thay vì ánh xạ trực tiếp payload vào ORM entity."
+        knowledge: "Deserialization trực tiếp vào domain entity làm xóa nhòa ranh giới giữa hợp đồng API công khai và trạng thái nghiệp vụ nội bộ, cho phép client tác động lên các thuộc tính đáng lẽ chỉ do hệ thống tính toán hoặc quy trình phê duyệt quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint lọc dữ liệu ghép chuỗi sort column từ query parameter vào câu SQL, tạo ra truy vấn ngoài dự kiến dù giá trị filter đã được parameterize; hãy đánh giá kiểm soát identifier động."
+        resolve: "Ánh xạ giá trị `sortBy` và hướng sắp xếp từ request qua bảng tra cứu cố định (allowlist enum/map từ tên API sang tên cột và `ASC`/`DESC` hợp lệ trên server), từ chối bằng `400 Bad Request` nếu không khớp thay vì nối chuỗi vào SQL. Parameterized query (`?` / `:param`) không thay thế được cho kiểm soát identifier như tên bảng, tên cột hay từ khóa SQL."
+        knowledge: "Prepared statement chỉ tách biệt phần dữ liệu giá trị (literals) khỏi cú pháp câu lệnh, còn các định danh cấu trúc như tên cột hoặc mệnh đề `ORDER BY` không thể bind bằng placeholder thông thường và buộc phải qua allowlist nghiêm ngặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API tìm kiếm tài liệu dùng NoSQL query object trực tiếp từ request body, cho phép client gửi toán tử truy vấn thay vì giá trị tìm kiếm đơn giản; hãy phân tích NoSQL injection và schema validation."
+        resolve: "Xác thực schema đầu vào chặt chẽ theo kiểu dữ liệu nguyên thủy (bắt buộc chuỗi thuần túy thay vì object lồng nhau với field tìm kiếm), tách riêng cấu trúc truy vấn khỏi input người dùng và vô hiệu hóa việc truyền toán tử điều kiện từ JSON request body vào câu truy vấn DB. Cần kiểm tra đặc biệt ở các driver NoSQL nhận BSON/JSON query object."
+        knowledge: "Trong NoSQL, truy vấn thường được biểu diễn dưới dạng cấu trúc JSON nên nếu thiếu kiểm tra kiểu (type safety), một giá trị chuỗi kỳ vọng bị thay bằng object chứa toán tử sẽ làm thay đổi ngữ nghĩa truy vấn và vượt qua điều kiện lọc hoặc làm lộ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phòng chống SSRF, DNS Rebinding, Path Traversal và XXE"
+    cases:
+      - index: 0
+        situation: "Một endpoint nhận URL callback và gọi HTTP client tới địa chỉ do người dùng chỉ định; kẻ tấn công cung cấp địa chỉ loopback để truy cập trang quản trị nội bộ; hãy đánh giá SSRF."
+        resolve: "Áp dụng danh sách cho phép nghiêm ngặt (allowlist domain/IP đáng tin cậy khi nghiệp vụ cho phép), hoặc buộc phân giải DNS kiểm tra loại trừ toàn bộ dải địa chỉ nội bộ (loopback, private, link-local, metadata, multicast) kết hợp chặn ở tầng mạng egress (firewall/network policy cô lập pod). Không tự kiểm tra URL bằng regex đơn thuần vì dễ bỏ sót ngữ pháp URL đặc biệt."
+        knowledge: "Server-Side Request Forgery (SSRF) phát sinh khi ứng dụng thực hiện yêu cầu mạng từ địa chỉ do người dùng kiểm soát mà không tách biệt ranh giới tin cậy, biến server thành cầu nối đi vào vùng mạng nội bộ không công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tính năng import ảnh chỉ kiểm tra hostname trước khi tải, nhưng DNS trả về private IP sau khi kiểm tra và thay đổi ở lần resolve tiếp theo; hãy phân tích DNS rebinding và xác minh địa chỉ đích."
+        resolve: "Phân giải tên miền một lần, kiểm tra toàn bộ địa chỉ IP trả về phải thuộc dải công khai hợp lệ rồi kết nối trực tiếp tới chính IP đã xác minh đó (pin IP trong socket/custom DNS resolver, giữ nguyên header `Host`/SNI cho TLS), thay vì để HTTP client tự resolve DNS lại lần thứ hai. Bổ sung kiểm soát egress ở firewall tầng mạng làm lớp bảo vệ chiều sâu."
+        knowledge: "DNS rebinding khai thác khoảng cách giữa bước kiểm tra hostname và bước mở kết nối thực sự (TOCTOU ở tầng DNS): bản ghi DNS trả về IP công khai ở lần tra cứu kiểm tra với TTL cực ngắn, sau đó đổi sang IP nội bộ ở lần phân giải kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API fetch URL cho phép redirect tự động, khiến URL công khai chuyển hướng tới cloud metadata endpoint dù hostname ban đầu nằm trong allowlist; hãy đánh giá redirect policy và kiểm tra từng hop."
+        resolve: "Tắt tính năng tự động theo dõi HTTP redirect trên HTTP client (hoặc tự xử lý từng bước chuyển hướng với tối đa 1–3 hop và chạy lại toàn bộ quy trình kiểm tra scheme, host, IP đã phân giải cho mỗi `Location` đích trước khi gửi tiếp). Cần kết hợp cả egress block tới dải link-local metadata và yêu cầu IMDSv2 (session token) trên môi trường cloud."
+        knowledge: "Kiểm tra allowlist chỉ trên URL ban đầu sẽ mất tác dụng nếu HTTP client tự động đi theo mã chuyển hướng `301/302/307/308` tới tài nguyên nhạy cảm nội bộ như dịch vụ metadata của hạ tầng đám mây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API kiểm tra thumbnail chặn IPv4 private nhưng không xử lý IPv6 loopback, IPv4-mapped IPv6 và các dạng biểu diễn IP khác; hãy phân tích bypass SSRF qua địa chỉ thay thế."
+        resolve: "Sử dụng bộ phân tích địa chỉ chuẩn của thư viện mạng hệ thống sau khi chuẩn hóa URL đầy đủ (parse về cấu trúc nhị phân 32-bit IPv4 và 128-bit IPv6), kiểm tra đồng thời `isLoopback`, `isSiteLocal`, `isLinkLocal`, `isAnyLocal`, ULA IPv6 và trích xuất địa chỉ IPv4 nhúng trong IPv4-mapped IPv6 trước khi kết nối. Tuyệt đối tránh lọc chuỗi bằng danh sách đen theo văn bản."
+        knowledge: "Một địa chỉ IP có nhiều dạng biểu diễn hợp lệ trên hệ điều hành (IPv6 rút gọn/đầy đủ, IPv4-mapped IPv6, ký pháp số nguyên, bát phân hoặc thập lục phân); bộ lọc chuỗi thủ công chỉ kiểm tra IPv4 dạng chuẩn dễ bị bỏ qua khi tầng socket vẫn phân giải chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service xử lý webhook gọi URL phản hồi do tenant cấu hình và cho phép port bất kỳ, gây truy cập tới dịch vụ nội bộ trong mạng; hãy đánh giá allowlist scheme, host, port và egress controls."
+        resolve: "Giới hạn scheme chỉ cho phép `https` (hoặc `http` nếu thật sự cần), cố định cổng đích thuộc tập chuẩn (`443`, `80`), áp dụng xác minh IP công khai theo từng lần kết nối và tách webhook worker vào phân vùng mạng riêng với chính sách egress chặn toàn bộ dải mạng nội bộ và các cổng quản trị/CSDL. Điều này đặc biệt quan trọng cho nền tảng SaaS cho phép tenant tự cấu hình webhook."
+        knowledge: "Cho phép cổng tùy biến trong outbound webhook biến API thành công cụ quét dịch vụ hoặc giao tiếp với các thành phần nội bộ nghe trên cổng phi chuẩn bên trong VPC; phòng vệ nhiều lớp cần phối hợp validate ở ứng dụng với network egress policy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một endpoint proxy ảnh không giới hạn thời gian kết nối, số redirect hoặc kích thước phản hồi, khiến một URL chậm giữ worker và tải dữ liệu lớn vào bộ nhớ; hãy phân tích SSRF kết hợp resource exhaustion."
+        resolve: "Thiết lập chặt chẽ connect timeout, read timeout, tổng thời gian yêu cầu, số hop redirect tối đa (hoặc tắt redirect) và giới hạn cứng số byte đọc từ response stream (đọc theo chunk và ngắt kết nối ngay khi vượt ngưỡng thay vì dựa hoàn toàn vào `Content-Length`). Đưa tác vụ tải media vào worker pool cô lập với concurrency limit riêng để không làm tê liệt API chính."
+        knowledge: "SSRF kết hợp cạn kiệt tài nguyên xảy ra khi URL độc hại trả dữ liệu chậm kéo dài (slowloris chiều outbound) hoặc luồng phản hồi cực lớn, giam giữ thread worker, chiếm cạn băng thông và làm tràn bộ nhớ heap khi đọc toàn bộ body."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API cho phép người dùng upload file rồi server giải nén archive, trong đó tên entry chứa đường dẫn đi ra ngoài thư mục đích; hãy đánh giá path traversal trong quá trình giải nén."
+        resolve: "Chuẩn hóa đường dẫn đích (`normalize` / `getCanonicalPath`) bằng cách nối tên entry vào thư mục gốc đã chỉ định, kiểm tra đường dẫn kết quả phải bắt đầu bằng tiền tố thư mục đích kèm dấu phân cách trước khi tạo file, từ chối symlink và giới hạn cả kích thước giải nén lẫn số file để chống zip bomb. Nên chạy giải nén trong sandbox hoặc lưu tên file sinh ngẫu nhiên thay vì giữ nguyên tên entry."
+        knowledge: "Lỗ hổng Zip Slip (path traversal khi giải nén archive) xảy ra do ứng dụng nối trực tiếp tên entry bên trong tệp nén vào đường dẫn giải nén mà không chuẩn hóa, cho phép đường dẫn tương đối thoát ra ngoài thư mục chứa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một endpoint nhận XML từ đối tác và parser mặc định cho phép external entity, khiến request có thể đọc tài nguyên cục bộ hoặc gọi URL nội bộ; hãy phân tích cấu hình parser và XXE."
+        resolve: "Cấu hình XML parser tắt hoàn toàn DTD (`disallow-doctype-decl`) cùng external general entities và external parameter entities theo khuyến nghị bảo mật của parser đang dùng, đồng thời chuyển sang định dạng tuần tự hóa đơn giản hơn như JSON nếu giao thức cho phép. Áp dụng ở toàn bộ điểm parse XML kể cả upload file văn phòng (`.docx`, `.xlsx`, `.svg`) vốn dùng XML bên trong."
+        knowledge: "XML External Entity (XXE) xảy ra khi parser hỗ trợ khai báo DTD và thực thể ngoài mặc định, khiến tài liệu XML tham chiếu tới hệ thống tệp cục bộ hoặc URL mạng nội bộ trong quá trình phân giải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chống lạm dụng tài nguyên, giới hạn truy vấn, Rate Limit và Idempotency"
+    cases:
+      - index: 0
+        situation: "Một API nhận JSON lồng sâu và mảng rất lớn, khiến CPU tăng mạnh và bộ nhớ cạn dù tổng request rate không cao; hãy xác định giới hạn kích thước, độ sâu và số phần tử cần áp dụng."
+        resolve: "Áp dụng đồng thời nhiều giới hạn ngay ở tầng gateway và JSON parser: giới hạn kích thước request body tối đa (bytes), độ sâu lồng nhau tối đa của JSON (`maxDepth`), tổng số phần tử mảng, độ dài chuỗi và kích thước số. Chọn ngưỡng dựa trên phân vị P99 của payload hợp lệ để không ảnh hưởng khách hàng thật."
+        knowledge: "Chi phí phân tích cú pháp, kiểm tra schema và cấp phát đối tượng không chỉ phụ thuộc số request/giây mà còn tăng phi tuyến theo độ sâu đệ quy và số phần tử lồng nhau, cho phép một số ít payload cấu trúc phức tạp làm bão hòa CPU và bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint báo cáo cho phép tùy ý kết hợp nhiều bộ lọc và sort, tạo truy vấn database quét hàng triệu bản ghi trong một request; hãy đánh giá query cost control, timeout và quota theo endpoint."
+        resolve: "Giới hạn tập trường được phép lọc và sắp xếp theo các cột đã có index phù hợp, cấm các toán tử tốn kém như regex tự do hoặc wildcard đầu chuỗi trên bảng lớn, bắt buộc giới hạn khoảng thời gian/số điều kiện tối đa, đặt query timeout ở tầng DB và áp dụng quota hoặc xử lý bất đồng bộ cho báo cáo nặng. Có thể tách truy vấn báo cáo sang read-replica để bảo vệ tải giao dịch chính."
+        knowledge: "Cho phép người dùng tự do tổ hợp điều kiện lọc và sắp xếp làm mất hiệu lực của chỉ mục cơ sở dữ liệu, dẫn tới full table scan hoặc temporary filesort tiêu tốn IOPS, bộ nhớ đệm và CPU DB chỉ với vài request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API GraphQL cho phép nested query sâu và alias lặp hàng trăm lần, khiến một request tiêu tốn CPU và số lần truy vấn rất lớn; hãy phân tích query depth, complexity và batching limits."
+        resolve: "Áp đặt đồng thời giới hạn độ sâu truy vấn (`maxQueryDepth`), tính điểm phức tạp (`query complexity` có trọng số theo hệ số phân trang lồng nhau), giới hạn số lượng alias/operation batch trong một HTTP request, tắt introspection trên production nếu không phục vụ hệ sinh thái công khai và dùng DataLoader tránh N+1 query. Kiểm tra complexity phải chạy trên AST trước khi resolver thực thi."
+        knowledge: "Một endpoint GraphQL duy nhất cho phép biểu diễn đồ thị truy vấn tùy biến và lặp lại qua alias; nếu không tính tổng chi phí theo cây AST trước khi thực thi, một request hợp lệ về mặt cú pháp có thể nhân số lần gọi resolver và truy vấn DB lên hàng trăm hoặc hàng nghìn lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một endpoint export không giới hạn pagination size và cho phép client yêu cầu toàn bộ dữ liệu trong một response, gây tăng heap và timeout ở database; hãy xác định giới hạn pagination và streaming."
+        resolve: "Đặt ngưỡng `pageSize`/`limit` tối đa bắt buộc trên mọi API liệt kê (từ chối hoặc kẹp về mức trần nếu vượt), ưu tiên keyset/cursor pagination thay cho offset lớn, và với nhu cầu export toàn bộ dữ liệu thì chuyển sang cơ chế tạo file bất đồng bộ hoặc streaming ghi trực tiếp theo từng batch nhỏ thay vì nạp toàn bộ vào bộ nhớ heap. Điều này giữ ổn định cả memory lẫn connection DB."
+        knowledge: "Pagination không giới hạn khiến client kéo khối lượng bản ghi khổng lồ trong một giao dịch HTTP đồng bộ, làm phình kích thước tập kết quả JDBC, tăng thời gian giữ connection, tăng heap để serialize JSON lớn và gây timeout dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một khách hàng tự động retry khi timeout, nhưng API tạo thanh toán mới mỗi lần vì không lưu idempotency key nguyên tử; hãy phân tích duplicate side effect và cách xác định kết quả của request lặp."
+        resolve: "Yêu cầu client gửi `Idempotency-Key` duy nhất cho mỗi ý định giao dịch, lưu khóa kèm hash của payload và trạng thái (`IN_PROGRESS` / `COMPLETED`) bằng thao tác nguyên tử (ràng buộc `UNIQUE` trong DB hoặc khóa phân tán gắn TTL hợp lý), trả lỗi xung đột nếu cùng key nhưng khác nội dung request và trả lại đúng kết quả đã lưu khi client retry. Bắt buộc cho thanh toán, tạo đơn và phát hành tài nguyên."
+        knowledge: "Trong mạng phân tán, timeout không cho biết server chưa xử lý hay đã xử lý xong nhưng mất phản hồi; cơ chế idempotency bảo đảm việc gửi lại cùng yêu cầu nhiều lần chỉ tạo ra đúng một tác dụng phụ nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API áp dụng rate limit chỉ theo IP, khiến attacker phân tán request qua nhiều proxy để vượt quota trong khi người dùng chung NAT bị khóa nhầm; hãy đánh giá rate limit theo danh tính, tenant và hành vi."
+        resolve: "Thiết kế khóa rate limit theo nhiều tầng: kết hợp danh tính đã xác thực (`userId`, `clientId`, `apiKey`), `tenantId`, phân loại độ nặng endpoint và chỉ dùng IP (kèm subnet/tín hiệu hành vi) như lớp bổ sung cho endpoint ẩn danh trước đăng nhập. Đặt quota riêng theo gói dịch vụ để tránh một khách hàng hoặc một cụm proxy ảnh hưởng người dùng chung NAT."
+        knowledge: "Địa chỉ IP không đại diện 1-1 cho người dùng cuối: nhiều người dùng hợp pháp có thể chia sẻ cùng IP thoát qua NAT doanh nghiệp/di động, trong khi kẻ tấn công dễ dàng phân bổ lưu lượng qua hàng loạt IP proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một cụm API có nhiều instance nhưng mỗi instance giữ bộ đếm rate limit trong RAM riêng, cho phép client vượt giới hạn bằng cách phân phối request qua load balancer; hãy phân tích consistency và atomicity của distributed limiter."
+        resolve: "Chuyển trạng thái bộ đếm rate limit ra kho dữ liệu dùng chung có thao tác nguyên tử (như Redis thực thi sliding window/token bucket bằng Lua script), đồng thời xác định rõ chính sách fail-open hay fail-closed khi kho đếm gặp sự cố và cân nhắc cache cục bộ ngắn hạn chỉ khi chấp nhận sai số nhỏ để giảm round-trip. Dùng ngưỡng phù hợp cho các endpoint nhạy cảm đòi hỏi độ chính xác cao."
+        knowledge: "Bộ đếm lưu cục bộ trong bộ nhớ từng instance bị phân mảnh khi cân bằng tải phân phối request qua N node, làm hạn mức hiệu dụng thực tế bị nới rộng tối đa gấp N lần dự kiến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một endpoint gửi SMS OTP không giới hạn số lần gửi theo tài khoản và số điện thoại, gây chi phí tăng đột biến và làm phiền người dùng; hãy xác định quota, cooldown và phát hiện abuse."
+        resolve: "Áp đặt multi-dimensional quota cho luồng OTP: giới hạn số lần gửi theo `phoneNumber`, `userId`, IP và thiết bị, áp dụng thời gian chờ tăng dần (cooldown/exponential backoff) giữa các lần gửi lại, buộc hết hạn OTP cũ khi tạo mã mới, giới hạn số lần nhập sai OTP và giám sát đột biến lưu lượng theo đầu số/quốc gia để kích hoạt chặn hoặc CAPTCHA khi cần."
+        knowledge: "Các endpoint kích hoạt dịch vụ bên thứ ba mất phí như SMS/voice OTP là mục tiêu phổ biến của SMS pumping (toll fraud) và quấy rối người dùng nếu thiếu ràng buộc tần suất theo từng đối tượng đích và danh tính gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một API tạo tài khoản chấp nhận nhiều request đồng thời với cùng email vì kiểm tra tồn tại và insert không nằm trong ràng buộc nguyên tử; hãy phân tích race condition và chống automation abuse."
+        resolve: "Bắt buộc tạo ràng buộc `UNIQUE` ở cấp cơ sở dữ liệu trên cột email đã chuẩn hóa (chữ thường, cắt khoảng trắng) để việc kiểm tra và chèn diễn ra nguyên tử và xử lý lỗi trùng lặp một cách an toàn, kết hợp xác minh email, rate limit tạo tài khoản và kiểm tra tín hiệu tự động hóa (risk score/bot protection) ở lớp biên. Không dựa vào câu lệnh kiểm tra tồn tại ở tầng ứng dụng rồi mới insert."
+        knowledge: "Kiểm tra sự tồn tại trước rồi mới ghi dữ liệu ở hai lệnh tách rời tạo ra cửa sổ race condition: nhiều request đến đồng thời đều thấy email chưa tồn tại và cùng ghi thành công nếu cơ sở dữ liệu thiếu ràng buộc duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo vệ dữ liệu phản hồi, CORS/CSRF, Cache và ẩn thông tin trong Error/Log"
+    cases:
+      - index: 0
+        situation: "Một API CORS phản hồi Access-Control-Allow-Origin bằng giá trị Origin nhận được và bật credentials cho mọi request, khiến trang web không tin cậy có thể đọc dữ liệu phiên; hãy đánh giá cấu hình CORS và CSRF."
+        resolve: "Chỉ đối chiếu header `Origin` với danh sách allowlist chính xác (bao gồm scheme, host, port) trước khi trả `Access-Control-Allow-Origin` và `Access-Control-Allow-Credentials: true`, thêm `Vary: Origin` để cache trung gian không phục vụ nhầm và tuyệt đối không phản chiếu lại giá trị `Origin` tùy ý hoặc dùng mẫu khớp lỏng lẻo. Với API xác thực qua cookie, cần kết hợp phòng vệ CSRF đầy đủ."
+        knowledge: "Phản chiếu trực tiếp `Origin` kèm `Allow-Credentials: true` vô hiệu hóa chính sách Same-Origin Policy của trình duyệt: bất kỳ trang web độc hại nào cũng có thể gửi yêu cầu kèm cookie của nạn nhân và đọc dữ liệu trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API dùng cookie session cho thao tác chuyển tiền nhưng không kiểm tra CSRF token hoặc Origin, khiến trình duyệt gửi request từ trang bên ngoài; hãy phân tích CSRF protection."
+        resolve: "Với API dùng cookie session để thay đổi trạng thái (như chuyển tiền), áp dụng đồng thời thuộc tính cookie `SameSite=Lax/Strict`, kiểm tra token CSRF (synchronizer token hoặc double-submit token gắn với phiên), xác minh header `Origin`/`Referer` thuộc nguồn tin cậy và ưu tiên chuyển sang bearer token gửi qua header `Authorization` cho API hiện đại không phụ thuộc cookie trình duyệt tự gửi."
+        knowledge: "Trình duyệt tự động đính kèm cookie phiên vào các request cross-site, nên nếu API chỉ dựa vào cookie mà không kiểm tra bằng chứng chủ ý từ trang nguồn hợp lệ (CSRF token/Origin), trang web bên ngoài có thể kích hoạt hành động trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API trả dữ liệu cá nhân với Cache-Control mặc định, và reverse proxy dùng shared cache phục vụ response của một người dùng cho người khác; hãy đánh giá cache key và chính sách no-store."
+        resolve: "Gắn tường minh `Cache-Control: no-store, private` (và `Pragma: no-cache` khi cần tương thích proxy cũ) cho mọi phản hồi chứa dữ liệu cá nhân hoặc nhạy cảm, đồng thời cấu hình reverse proxy/CDN không lưu cache cho các endpoint xác thực và luôn đưa `Authorization` hoặc token/session vào `Vary` / cache key nếu bắt buộc phải cache theo từng người dùng."
+        knowledge: "Shared cache ở reverse proxy hoặc CDN mặc định dùng URL/query làm cache key; thiếu chỉ thị `no-store`/`private` làm phản hồi riêng tư của một phiên bị lưu lại và cấp nhầm cho người dùng kế tiếp (Web Cache Deception/Poisoning)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API trả lỗi validation có kèm SQL statement, filesystem path và stack trace, giúp người gọi suy ra cấu trúc nội bộ; hãy phân tích error handling và information disclosure."
+        resolve: "Chuẩn hóa bộ xử lý ngoại lệ toàn cục trả về cấu trúc lỗi an toàn (như RFC 9457 Problem Details với `type`, `title`, `status`, thông báo chung và `traceId`/`correlationId` ngẫu nhiên), ghi chi tiết stack trace, SQL và đường dẫn nội bộ vào log bảo mật phía server thay vì HTTP response. Riêng lỗi validation chỉ trả tên trường hợp đồng API và lý do vi phạm nghiệp vụ an toàn."
+        knowledge: "Thông báo lỗi chi tiết (stack trace, câu SQL, đường dẫn tệp, phiên bản thư viện) cung cấp bản đồ kiến trúc nội bộ giúp kẻ tấn công xác nhận giả thuyết dò quét lỗi tiêm nhiễm hoặc cấu hình sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Access log ghi nguyên Authorization header, query string và request body, khiến access token và dữ liệu cá nhân xuất hiện trong hệ thống log tập trung; hãy đánh giá redaction và kiểm soát truy cập log."
+        resolve: "Áp dụng cơ chế redaction/masking tại tầng middleware/logger trước khi ghi log: loại bỏ hoàn toàn header nhạy cảm (`Authorization`, `Cookie`, `X-Api-Key`), không ghi chuỗi query/body chứa mật khẩu, OTP, token hay PII thô (hoặc chỉ log whitelist trường siêu dữ liệu cần thiết), đồng thời mã hóa đường truyền log và phân quyền tối thiểu trên kho log tập trung."
+        knowledge: "Hệ thống log tập trung thường có phạm vi truy cập rộng hơn cơ sở dữ liệu sản xuất và lưu giữ lâu dài; ghi nguyên token hoặc dữ liệu cá nhân vào log biến nền tảng quan sát thành điểm rò rỉ thông tin xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo mật Webhook, Trust Boundary (Gateway/Proxy), Versioning và Signed URL"
+    cases:
+      - index: 0
+        situation: "Một webhook endpoint chỉ kiểm tra nguồn IP nhưng không xác minh chữ ký payload, cho phép request giả mạo sự kiện thanh toán từ Internet; hãy phân tích xác thực nguồn và toàn vẹn nội dung webhook."
+        resolve: "Bắt buộc xác minh chữ ký mật mã của webhook (như HMAC-SHA256 tính trên timestamp + raw request body bằng secret chia sẻ riêng cho từng endpoint) và dùng hàm so sánh constant-time thay vì chỉ lọc IP nguồn. Tắt parser biến đổi payload trước khi kiểm chữ ký để đảm bảo tính toàn vẹn từng byte."
+        knowledge: "Địa chỉ IP nguồn dễ bị thay đổi hoặc không còn tin cậy khi dịch vụ cung cấp webhook dùng hạ tầng đám mây dùng chung hay proxy; chỉ chữ ký mật mã mới chứng minh được thông điệp thực sự do đối tác phát hành và không bị sửa đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một webhook có chữ ký hợp lệ nhưng không kiểm tra timestamp hoặc event ID đã xử lý, khiến cùng một sự kiện hoàn tiền được gửi lại nhiều lần; hãy đánh giá replay protection và idempotent consumer."
+        resolve: "Yêu cầu chữ ký webhook bao phủ cả header thời gian (`X-Webhook-Timestamp`), từ chối mọi request lệch quá cửa sổ hợp lệ (ví dụ ±5 phút) và lưu `eventId` đã xử lý vào bảng database/kho lưu trữ bền vững có ràng buộc duy nhất để xử lý idempotent khi sự kiện đến lặp lại. Kết hợp hai lớp giúp chống cả tấn công phát lại cũ lẫn trùng lặp từ cơ chế retry chính đáng của đối tác."
+        knowledge: "Chữ ký HMAC hợp lệ vẫn giữ nguyên giá trị nếu kẻ tấn công hoặc lỗi mạng gửi lại đúng gói tin đã chụp trước đó; timestamp giới hạn cửa sổ thời gian hợp lệ và `eventId` duy nhất chặn tác dụng phụ lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API gateway xác thực token nhưng service backend vẫn có thể được truy cập trực tiếp từ mạng nội bộ mà không có authentication; hãy phân tích bypass gateway và xác thực tại service."
+        resolve: "Triển khai bảo vệ chiều sâu (Zero Trust nội bộ): ngoài kiểm soát mạng (NetworkPolicy/Security Group chỉ cho phép traffic từ gateway/service mesh tới backend), bắt buộc service backend vẫn xác thực mTLS hoặc xác minh lại chữ ký JWT/internal assertion và kiểm tra quyền nghiệp vụ thay vì tin vào vị trí mạng. Nhờ đó một lỗ hổng SSRF hoặc xâm nhập một pod nội bộ không thể truy cập tự do toàn bộ backend."
+        knowledge: "Gateway authentication tạo điểm mù nghiêm trọng nếu tồn tại đường truy cập bỏ qua gateway từ mạng nội bộ; mô hình chỉ tin vành đai mạng (perimeter security) dễ sụp đổ hoàn toàn khi một thành phần bên trong bị chiếm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một phiên bản API cũ vẫn hoạt động sau khi chính sách quyền mới được áp dụng cho phiên bản mới, cho phép client gọi endpoint legacy để lấy dữ liệu rộng hơn; hãy đánh giá versioning và deprecation security."
+        resolve: "Áp dụng chung bộ kiểm tra chính sách phân quyền và validation mới cho mọi phiên bản API còn đang phục vụ (tốt nhất chia sẻ cùng service/policy layer phía sau các adapter route), đặt lịch sunset/deprecation rõ ràng với header cảnh báo, theo dõi lượng gọi phiên bản cũ và gỡ bỏ hoặc vô hiệu hóa hoàn toàn endpoint legacy không đáp ứng yêu cầu bảo mật hiện hành."
+        knowledge: "Lỗ hổng Improper Inventory Management (API9) thường xuất hiện khi phiên bản API mới được vá bảo mật nhưng phiên bản cũ vẫn tồn tại trên hạ tầng, tạo con đường quay lại các quy tắc phân quyền lỏng lẻo trước đây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API file download kiểm tra quyền ở bước tạo link nhưng URL ký có thời hạn quá dài và không ràng buộc với người nhận, khiến link bị chia sẻ tiếp tục tải được; hãy phân tích quyền truy cập và vòng đời signed URL."
+        resolve: "Giữ thời hạn sống (TTL) của signed URL cực ngắn vừa đủ cho lượt tải tức thời, sinh link dùng một lần hoặc gắn chặt token xác nhận phiên/người nhận qua cookie/header bổ sung, và với dữ liệu mật thì kiểm tra lại quyền sở hữu người dùng trên endpoint proxy/authorization trước khi cấp phát luồng tải thay vì phát link tĩnh dài hạn."
+        knowledge: "Signed URL hoạt động như bearer capability token: bất kỳ ai sở hữu chuỗi URL hợp lệ đều có thể truy cập tài nguyên cho tới khi hết hạn mà không cần xác thực lại danh tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API đa tenant dùng tenantId từ request header để chọn schema database nhưng không xác minh tenant đó thuộc danh tính đã xác thực; hãy xác định nguy cơ tenant context spoofing."
+        resolve: "Không bao giờ dùng trực tiếp header `tenantId` do client gửi để chọn schema hay dữ liệu nếu chưa đối chiếu với tập tenant mà danh tính đã xác thực được phép truy cập (tốt nhất lấy `tenantId` trực tiếp từ token/session do server phát hành hoặc kiểm tra bảng mapping `user_tenants` mỗi request). Tách rõ trường hợp người dùng thuộc một tenant và trường hợp chuyển ngữ cảnh đa tenant được cấp phép."
+        knowledge: "Tin tưởng header ngữ cảnh chưa xác minh ở tầng định tuyến dữ liệu (DB schema/database selection) cho phép kẻ tấn công tráo mã định danh tenant và thực hiện truy cập chéo ngay cả khi danh tính bản thân hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API nội bộ tin X-Forwarded-For do mọi client gửi lên để áp dụng IP allowlist, khiến attacker tự đặt địa chỉ IP của mạng tin cậy; hãy phân tích proxy trust configuration."
+        resolve: "Cấu hình danh sách `trustedProxies` tường minh (IP/CIDR của chính load balancer/ingress đáng tin cậy) để ứng dụng chỉ đọc `X-Forwarded-For` từ các hop tin cậy theo chiều ngược từ phải sang trái và ghi đè/strip header này ở lớp proxy biên đối với kết nối từ Internet. Không bao giờ lấy phần tử đầu tiên của `X-Forwarded-For` trực tiếp làm căn cứ cho IP allowlist hay rate limit."
+        knowledge: "Header `X-Forwarded-For` là văn bản thuần có thể do client tự điền thêm giá trị giả ở đầu chuỗi; nếu ứng dụng không xác minh hop kết nối TCP trực tiếp có thuộc proxy đáng tin cậy hay không, mọi cơ chế kiểm soát dựa trên IP đều bị vượt qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm toán (Audit), giám sát bất thường, kiểm thử bảo mật và ứng phó sự cố"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ API không ghi audit event cho thao tác đọc dữ liệu nhạy cảm, khiến đội bảo mật không thể xác định phạm vi truy cập sau khi phát hiện token bị lộ; hãy đánh giá thiết kế audit và điều tra."
+        resolve: "Bổ sung audit log có cấu trúc (append-only, chống sửa đổi) cho cả thao tác đọc/tải/xuất dữ liệu nhạy cảm với tối thiểu các trường: `timestamp`, `actorId`, `tokenId/jti`, `tenantId`, `action`, `resourceType`, `resourceId`, số bản ghi trả về, IP nguồn và `traceId`, đồng thời tách riêng khỏi log ứng dụng thông thường và loại bỏ dữ liệu nhạy cảm thô trong payload. Điều này cho phép tái dựng chính xác bán kính ảnh hưởng khi có sự cố."
+        knowledge: "Audit log chỉ ghi thao tác thay đổi dữ liệu (write) tạo điểm mù điều tra nghiêm trọng đối với hành vi đánh cắp dữ liệu qua API đọc/export khi credential bị rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống chỉ cảnh báo theo số lượng HTTP 401 tổng thể, không phân tách client, endpoint hoặc tenant, khiến credential stuffing quy mô nhỏ trên nhiều tài khoản không bị phát hiện; hãy thiết kế quan sát và phát hiện hành vi bất thường."
+        resolve: "Thu thập và phân tách telemetry xác thực/phân quyền theo các chiều `endpoint`, `clientId/app`, `tenantId`, nguồn ASN/IP, `userAgent` và tỷ lệ lỗi `401/403` trên mỗi người dùng mục tiêu; thiết lập phát hiện bất thường theo phân tán IP (nhiều IP thử một hoặc nhiều tài khoản tốc độ thấp — low-and-slow credential stuffing) và tương quan với chuỗi `401` nối tiếp `200` thành công."
+        knowledge: "Ngưỡng cảnh báo tổng thể theo số lượng 401 toàn cục dễ bị nhiễu che khuất hoặc bị né bằng cách chia nhỏ tốc độ thử sai trên nhiều tài khoản và nhiều IP nguồn khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đợt phát hành mới thay đổi authorization middleware nhưng chỉ chạy happy-path tests, khiến quyền truy cập object và field bị mở rộng ngoài ý muốn; hãy đánh giá kiểm thử âm tính BOLA, BFLA và BOPLA."
+        resolve: "Bổ sung bộ kiểm thử âm tính (negative authorization tests) tự động trong CI/CD chạy sau mỗi thay đổi middleware và chính sách quyền: kiểm tra truy cập chéo object giữa user A và user B/tenant B (BOLA), user thường gọi endpoint quản trị hoặc HTTP method bị cấm (BFLA), và gửi trường nhạy cảm trong request hoặc kiểm tra schema response không rò rỉ field nội bộ (BOPLA). Nguyên tắc kiểm thử là khẳng định mã lỗi từ chối `403`/`404` và không có tác dụng phụ."
+        knowledge: "Kiểm thử happy-path chỉ chứng minh người có quyền đi qua được, hoàn toàn không phát hiện lỗ hổng mở quyền mặc định (fail-open) hoặc thiếu kiểm tra ở middleware mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cuộc kiểm thử bảo mật phát hiện SSRF chỉ khi URL dùng IPv4 dạng chuẩn, trong khi các dạng IPv6, redirect và DNS rebinding chưa được kiểm tra; hãy xây dựng phạm vi kiểm thử và tiêu chí xác minh phòng vệ."
+        resolve: "Xây dựng bộ test xác minh SSRF toàn diện bao phủ: địa chỉ loopback/private IPv4 và các dạng biểu diễn thay thế, IPv6 loopback/ULA và IPv4-mapped IPv6, URL chuyển hướng HTTP 30x từ host hợp lệ sang địa chỉ nội bộ, mô phỏng DNS trả IP công khai rồi đổi sang IP nội bộ (DNS rebinding), cổng phi chuẩn và kiểm tra thực tế chính sách egress firewall tại môi trường staging giống production. Tiêu chí đạt là yêu cầu bị chặn trước khi kết nối socket và không phát sinh lưu lượng tới đích nội bộ."
+        knowledge: "Kiểm thử đơn giản bằng một địa chỉ IPv4 chuẩn chỉ xác minh được lớp lọc bề mặt, trong khi bypass SSRF ngoài thực tế thường khai thác sự khác biệt giữa bộ phân tích URL, bộ phân giải DNS, cơ chế redirect và stack mạng OS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một sự cố API bị khai thác đồng thời qua token bị lộ, quyền object sai và endpoint export không giới hạn; hãy lập cách khoanh vùng ảnh hưởng, thu hồi credential, bảo toàn bằng chứng và xác minh khắc phục nhiều lớp."
+        resolve: "Thực hiện ứng phó nhiều lớp đồng thời: (1) cô lập và chặn khẩn cấp endpoint export bất thường cùng IP/client đang khai thác; (2) thu hồi toàn bộ token/signing key/API key bị ảnh hưởng và ép đăng nhập lại phiên nghi vấn; (3) bảo toàn ngay log truy cập, audit log, snapshot cấu hình và bằng chứng request trước khi xóa/triển khai lại; (4) vá triệt để phân quyền object/tenant và giới hạn export/rate limit rồi chạy kiểm thử âm tính xác minh cả 3 lỗ hổng đều đã đóng trước khi mở lại dịch vụ."
+        knowledge: "Khi sự cố kết hợp nhiều lỗ hổng chuỗi (token rò rỉ + BOLA + thiếu giới hạn export), nếu chỉ thu hồi token mà không vá quyền object và giới hạn tài nguyên thì kẻ tấn công có thể tái khai thác ngay bằng tài khoản hợp lệ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []

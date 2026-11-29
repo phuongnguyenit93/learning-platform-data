@@ -1,0 +1,733 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm, phân loại trường và ranh giới bảo vệ dữ liệu Telemetry"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt redaction, masking, filtering và data minimization khi bảo vệ dữ liệu trong hệ thống observability như thế nào?"
+        knowledge: "Phân tách bốn cơ chế bảo vệ dữ liệu: `Data Minimization` là không thu thập dữ liệu thừa ngay từ thiết kế; `Filtering` là loại bỏ toàn bộ bản ghi hoặc sự kiện không cần thiết; `Redaction` là xóa bỏ hoàn toàn hoặc thay hẳn trường nhạy cảm; `Masking` là che một phần hoặc thay bằng chuỗi đại diện nhằm giữ cấu trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định những rủi ro nào xảy ra khi dữ liệu nhạy cảm đã đi vào log, trace hoặc metric trước khi được che?"
+        knowledge: "Nhận diện chuỗi lan truyền rủi ro: dữ liệu thô khi chưa che sẽ tồn tại trong RAM ứng dụng, file stdout trên node, bộ đệm disk của Collector, các kênh copy/mirror và nhiều backend SaaS/backup có quyền truy cập rộng hơn hệ thống nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế mục tiêu bảo vệ dữ liệu của một pipeline telemetry dựa trên loại thông tin và nơi dữ liệu được chuyển tới như thế nào?"
+        knowledge: "Áp dụng đánh giá theo ma trận (Data Classification x Destination Trust): bí mật xác thực cấm tuyệt đối rời tiến trình; PII phải che/ẩn danh trước khi rời ranh giới tin cậy nội bộ sang hệ thống bên thứ ba hoặc kho log nhiều nhóm cùng đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt việc loại bỏ hoàn toàn một trường với việc thay giá trị bằng ký hiệu che trong các tình huống chẩn đoán nào?"
+        knowledge: "Phân định theo nhu cầu debug: `Drop/Remove` khi trường không có ích cho chẩn đoán (tránh rác chỉ mục và tốn dung lượng); `Replace/Mask` (như `[REDACTED]`) khi người điều tra cần biết trường đó đã từng tồn tại (ví dụ để phân biệt lỗi thiếu header vs header đã bị che)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá cách duy trì khả năng phát hiện và điều tra lỗi khi không được phép lưu giá trị dữ liệu gốc ra sao?"
+        knowledge: "Áp dụng kỹ thuật giữ lại siêu dữ liệu phi nhạy cảm (non-sensitive metadata): thay payload/giá trị gốc bằng `error_code`, `validation_rule_failed`, `payload_size`, `http.route`, `trace_id` và mã giả danh (pseudonym) để đủ khoanh vùng lỗi mà không lưu dữ liệu thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định những thành phần nào trong ứng dụng, Collector, gateway và kho lưu trữ có thể nhìn thấy dữ liệu chưa được redaction như thế nào?"
+        knowledge: "Lập sơ đồ Data Lineage qua từng điểm chạm: logger/ORM trong JVM -> stdout/container runtime log file trên node -> Agent/Collector buffer & debug log -> reverse proxy/ingress access log -> hệ thống tìm kiếm/cache và bản sao lưu archive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lập danh mục nguồn có thể phát sinh secret hoặc thông tin cá nhân trong telemetry theo quy trình nào?"
+        knowledge: "Thực hiện kiểm kê đa tầng: rà soát điểm ghi log thủ công trong code, cấu hình thư viện (HTTP client, JDBC/Hibernate, Jackson), auto-instrumentation (OTel headers/query/SQL), access log ở proxy/API Gateway và dữ liệu exception/validation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng chính sách trường được phép và trường bị cấm cho từng loại log, span và metric như thế nào?"
+        knowledge: "Xây dựng Telemetry Schema Policy phân tách rõ: bộ trường chuẩn bắt buộc (`timestamp`, `service`, `trace_id`, `status`), danh mục bị cấm tuyệt đối (`password`, `secret`, `token`, `cookie`, `pan`, `cccd`), và quy tắc allowlist cho custom attributes/labels."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân loại mật khẩu, API key, Bearer token, cookie, private key và connection string theo cách xử lý bắt buộc ra sao?"
+        knowledge: "Nhận thức toàn bộ nhóm Credentials/Secrets là dữ liệu cực kỳ nhạy cảm: không được phép lưu dù chỉ che một phần cuối (partial masking) ở telemetry vì có thể làm yếu bảo mật; bắt buộc `omission` tại nguồn hoặc `full redaction`/`drop` trước mọi export."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn nhận diện email, số điện thoại, địa chỉ, định danh người dùng và địa chỉ IP khi chúng xuất hiện trong ngữ cảnh vận hành như thế nào?"
+        knowledge: "Phân biệt hai dạng xuất hiện của PII: trong cấu trúc tường minh (trường JSON/attribute đặt tên rõ như `email`, `phone`, `client_ip`) và ẩn trong chuỗi hỗn hợp (URL query `?email=...`, thông báo lỗi validation, payload SQL hoặc log tự do)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá rủi ro khi những thuộc tính riêng lẻ có vẻ vô hại lại tiết lộ danh tính thông qua phép kết hợp như thế nào?"
+        knowledge: "Vận dụng khái niệm `Quasi-identifier` và rủi ro suy luận chéo: các thông tin như `ip_prefix` + `user_agent` + `region` + `timestamp` + `tier` khi đứng riêng không định danh ai, nhưng ghép lại giữa log và trace có thể thu hẹp về đúng một người dùng duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Những loại trường nào bắt buộc phải được redaction trước khi telemetry rời khỏi ranh giới tin cậy của ứng dụng?"
+        knowledge: "Xác định tập dữ liệu phải chặn ở ranh giới ứng dụng (Shift-Left): toàn bộ credentials/tokens/private keys, thông tin thẻ thanh toán (PCI), PII nhạy cảm cao (mật khẩu, mã OTP, CCCD, hồ sơ y tế) và raw request/response body chứa dữ liệu khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế nhãn phân loại mức độ nhạy cảm cho trường dữ liệu để quy tắc redaction có thể được áp dụng nhất quán như thế nào?"
+        knowledge: "Gắn metadata phân loại theo chuẩn thống nhất (ví dụ `PUBLIC_OPS`, `INTERNAL_CORRELATION`, `CONFIDENTIAL_PII`, `RESTRICTED_SECRET`) trong từ điển schema/annotation mã nguồn (như `@Sensitive(level=...)`) để các bộ lọc tại app, SDK và Collector xử lý đồng bộ theo cấp độ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Nhận diện Secret, PII và rủi ro lách quy tắc Sanitization"
+    questions:
+      - index: 0
+        question: "Bạn cân nhắc việc một log message có thể chứa nhiều loại secret khác nhau trong cùng một dòng khi thiết kế bộ nhận diện ra sao?"
+        knowledge: "Hiểu hành vi thực thi chuỗi quy tắc (rule chaining): bộ nhận diện không được dừng ngay sau khi khớp mẫu đầu tiên (first-match exit) mà phải quét tuần tự hoặc lặp toàn bộ chuỗi để che tất cả secret/PII xuất hiện đồng thời trên cùng một dòng log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng tên trường, cấu trúc dữ liệu và ngữ cảnh để nhận diện secret khác với việc chỉ dựa vào biểu thức chính quy như thế nào?"
+        knowledge: "Kết hợp hai tín hiệu bổ trợ: `Context/Key-based detection` (khớp tên khóa như `password`, `client_secret`, `auth_token` ngay cả khi giá trị ngắn không có prefix đặc trưng) với `Value/Pattern-based detection` (regex nhận diện `Bearer ...`, `sk_live_...`, JWT `eyJ...` dù nằm trong văn bản tự do)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt một chuỗi ngẫu nhiên bình thường với credential có khả năng bị lộ bằng những dấu hiệu nào?"
+        knowledge: "Vận dụng các đặc trưng phân biệt credential thật với chuỗi kỹ thuật (như UUID/git commit/trace ID): tiền tố chuẩn của nhà cung cấp (`ghp_`, `AKIA`, `xoxb-`), cấu trúc JWT 3 phần, độ dài và Shannon entropy cao kết hợp ngữ cảnh khóa/từ khóa xung quanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá điểm mạnh và giới hạn của việc phát hiện thông tin cá nhân bằng regex, cấu trúc trường và bộ nhận diện chuyên biệt như thế nào?"
+        knowledge: "So sánh ba phương pháp: `Schema/Key-based` chính xác tuyệt đối nhưng bỏ sót text tự do; `Regex` nhanh và kiểm soát tốt với mẫu có cấu trúc (email, thẻ có Luhn check) nhưng kém với tên người/địa chỉ; `NER/NLP detector` bắt được tên/địa chỉ tự do nhưng chi phí CPU cao và dễ có false positive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn tiêu chí giảm false negative trong phát hiện secret mà vẫn kiểm soát false positive gây mất dữ liệu chẩn đoán ra sao?"
+        knowledge: "Cân bằng Precision vs Recall theo độ nhạy: với secret/PCI ưu tiên Recall cao (giảm false negative tối đa) kèm xác thực phụ (Luhn check cho số thẻ, prefix/độ dài cho token, ngoại trừ `trace_id`/`uuid` chuẩn) để không che nhầm mã lỗi hay ID chẩn đoán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý trường hợp một token bị chia qua nhiều dòng log hoặc nhiều trường JSON mà quy tắc đơn giản không nhận ra như thế nào?"
+        knowledge: "Nhận diện điểm mù của bộ lọc từng dòng riêng lẻ (line-by-line): cần gom `multiline` (stack trace, request dump) hoặc tái hợp cấu trúc JSON hoàn chỉnh trước khi chạy sanitizer, đồng thời kiểm soát các cơ chế chia nhỏ log line dài (`CRI partial log`) của container runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định rủi ro từ secret xuất hiện dưới dạng URL encoding, base64 hoặc chuỗi đã escape trong telemetry như thế nào?"
+        knowledge: "Hiểu cơ chế biến dạng chuỗi làm trượt regex (`%2B`/`%3D` trong URL query, chuỗi escape `\\u0026` trong JSON lồng, `Authorization: Basic <base64>` hoặc payload JWT): bộ nhận diện cần chuẩn hóa/giải mã lớp vỏ trước khi khớp hoặc bổ sung pattern cho dạng encoded."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cách kiểm tra dữ liệu Unicode, khoảng trắng lạ và ký tự điều khiển có thể làm quy tắc redaction bỏ sót ra sao?"
+        knowledge: "Hiểu cách ký tự đặc biệt phá vỡ regex (`\\r\\n`, tab, zero-width space, Unicode normalization NFC/NFKC, homoglyph): chuẩn hóa Unicode và dải ký tự trắng trong test case để bảo đảm rule khớp ổn định không bị chèn ký tự ẩn vượt qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra giá trị nhạy cảm xuất hiện trong tên trường thay vì giá trị trường bằng những bộ dữ liệu kiểm thử nào?"
+        knowledge: "Nhận diện lỗ hổng khi đặt dữ liệu người dùng làm key JSON/metric (ví dụ `{\"user@mail.com\": 1}` hoặc query string tự do thành tên thuộc tính): cần kiểm thử bộ lọc quét cả key lẫn value (hoặc áp allowlist tên trường cố định)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý những định dạng log không có cấu trúc ổn định mà vẫn tránh lộ credential khi parser thất bại như thế nào?"
+        knowledge: "Thiết lập cơ chế Fail-Safe cho unstructured/unparsed log: khi JSON/pattern parser lỗi, không cho phép thả trôi bản ghi thô ra backend; buộc đi qua lớp regex sanitizer toàn dòng nghiêm ngặt, cắt ngắn độ dài an toàn hoặc drop/cách ly."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phát hiện secret do thư viện hoặc framework tự động ghi log ngoài các điểm instrumentation mà đội phát triển kiểm soát ra sao?"
+        knowledge: "Rà soát các thư viện hay tự in thông tin nhạy cảm (`RestTemplate`/`WebClient` wire log, `Hibernate` SQL parameter bind, `OAuth2` client debug, `Spring` property source dump): kiểm tra log thực tế trên staging bằng scanner phát hiện secret trước khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định các rủi ro khi regex redaction sử dụng mẫu quá rộng hoặc tốn CPU với dữ liệu đầu vào bất thường như thế nào?"
+        knowledge: "Hiểu nguy cơ `ReDoS` (Regular Expression Denial of Service / catastrophic backtracking) và nghẽn CPU Collector khi dùng regex tham lam lồng nhau trên chuỗi log dài; ưu tiên engine regex thời gian tuyến tính (RE2 trong OTel Collector/Go), neo đầu cuối rõ ràng và giới hạn độ dài dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn chọn chiến lược allowlist cho structured log thay vì chỉ duy trì danh sách mẫu secret cần loại bỏ theo tiêu chí nào?"
+        knowledge: "So sánh bảo mật `Allowlist` (chỉ giữ danh sách khóa đã duyệt, tự động xóa mọi khóa lạ) với `Blocklist` (chỉ xóa các khóa/mẫu đã biết): ưu tiên Allowlist cho dữ liệu có cấu trúc xác định (HTTP headers, user profile events, audit/payment logs) để miễn nhiễm với trường mới phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xử lý trường nhạy cảm nằm sâu trong object lồng nhau hoặc mảng dữ liệu khi thực hiện redaction như thế nào?"
+        knowledge: "Áp dụng duyệt cây cấu trúc đệ quy (recursive JSON/Map traversal) trong serializer ứng dụng hoặc bộ xử lý OTTL/transform tại Collector để đảm bảo mọi phần tử ở độ sâu bất kỳ (nested map, array of objects) đều bị kiểm tra và che đúng quy tắc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế quy tắc xử lý field có kiểu dữ liệu thay đổi giữa string, number và object mà không bỏ qua dữ liệu nhạy cảm ra sao?"
+        knowledge: "Tránh giả định cứng kiểu dữ liệu khi viết sanitizer (ví dụ chỉ che nếu field là `String`, bỏ qua nếu nó đến dưới dạng `Number`, `Array` hay `Map`): kiểm tra theo tên khóa và chuyển đổi an toàn bất kể kiểu dữ liệu thực tế để không bị bypass khi schema biến động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Sanitization theo ngữ cảnh HTTP, Database, Messaging và Exception"
+    questions:
+      - index: 0
+        question: "Bạn tránh ghi nguyên request body hoặc response body vào log nhưng vẫn giữ lại thông tin kiểm thử hợp đồng API như thế nào?"
+        knowledge: "Thay việc dump toàn bộ HTTP payload bằng metadata kiểm chứng hợp đồng an toàn: ghi `http.route`, `content_type`, `payload_bytes`, `schema_version`, danh sách tên trường thiếu/sai kiểu (`validation_errors[].field`) và `status_code`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý Authorization header và những header tùy biến chứa credential trước khi đưa vào access log ra sao?"
+        knowledge: "Áp dụng chính sách loại bỏ theo mặc định cho các header xác thực (`Authorization`, `Proxy-Authorization`, `X-Api-Key`, `X-Auth-Token`) tại cả reverse proxy, HTTP filter và OTel instrumentation; chỉ giữ thông tin phi bí mật như `auth_scheme` (Bearer/Basic) hoặc `key_id` đã cắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt cách xử lý Cookie, Set-Cookie và header chứa session ID khi ghi log HTTP như thế nào?"
+        knowledge: "Nhận thức `Cookie`, `Set-Cookie` và `X-Session-Token` tương đương credential đang hoạt động (chiếm được là chiếm phiên người dùng): bắt buộc chặn hoặc thay toàn bộ giá trị cookie bằng `[REDACTED]` ở cả access log và trace attributes, chỉ giữ số lượng hoặc tên cookie không nhạy cảm nếu thực sự cần debug."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế quy tắc redaction cho query string trong URL để giữ đường dẫn API nhưng không làm lộ tham số nhạy cảm như thế nào?"
+        knowledge: "Tách riêng `url.path` (hoặc `http.route`) khỏi `url.query`: hoặc tắt ghi `url.query` mặc định, hoặc áp allowlist tên tham số an toàn (như `page`, `size`, `sort`) và thay giá trị của các khóa nhạy cảm (`token`, `code`, `email`, `secret`, `sig`) bằng `[REDACTED]`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chuẩn hóa URL chứa path parameter định danh người dùng thành route template để tránh lộ dữ liệu như thế nào?"
+        knowledge: "Khai thác route matcher của web framework (`HttpServletRequest` / Spring `HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE`) hoặc rule rewrite tại proxy/Collector thay các đoạn động (`/users/alice@mail.com` hay `/accounts/012345`) về dạng `/users/{id}`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý webhook URL có token nhúng trong path hoặc query khi hệ thống ghi log lỗi kết nối ra sao?"
+        knowledge: "Nhận diện rủi ro các URL tích hợp ngoài (Slack/Teams webhook, presigned S3 URL, callback URL chứa token trong path hoặc `?token=`): chỉ log `host` và `scheme` khi báo lỗi kết nối HTTP client, hoặc che phần path/query sau domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định cách che username, password và credential nằm trong database connection string mà vẫn giữ được loại lỗi kết nối như thế nào?"
+        knowledge: "Dùng regex/URI parser làm sạch phần `userinfo` trong JDBC/URI connection string (`jdbc:postgresql://***:***@db.internal:5432/app`) trước khi log hoặc gắn span tag, giữ lại `db.system`, `server.address`, `server.port`, `db.name` và mã lỗi kết nối (`SQLState`/timeout)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý SQL statement, bind parameter và thông báo lỗi database trong log mà không làm lộ giá trị nghiệp vụ ra sao?"
+        knowledge: "Thực thi 3 quy tắc cho DB telemetry: 1) Chỉ ghi câu lệnh SQL đã tham số hóa (`WHERE email = ?`), 2) Không bật ghi bind parameter values trên production, 3) Sanitize thông báo lỗi constraint/duplicate key của DB vốn hay in kèm giá trị cột vi phạm (`Key (email)=(a@b.com) already exists`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế quy tắc cho log từ message queue khi message key, header hoặc payload có thể chứa định danh nhạy cảm như thế nào?"
+        knowledge: "Áp dụng kỷ luật bảo vệ tương đương HTTP API cho messaging (Kafka/RabbitMQ): chỉ log `topic`, `partition`, `offset`, `message_id`, `event_type`, `traceparent` và mã lỗi xử lý; che hoặc loại bỏ `message_key` (nếu dùng email/SĐT làm partition key), custom headers nhạy cảm và payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn ngăn exception message và stack trace vô tình chứa token, file path riêng tư hoặc dữ liệu đầu vào người dùng ra sao?"
+        knowledge: "Kiểm soát hai lớp đối với ngoại lệ: trong code tránh truyền input thô hoặc secret vào constructor `Exception(...)`; tại tầng log appender/OTel processor chạy sanitizer quét toàn bộ thông điệp `exception.message` và chuỗi `Caused by:` trong `exception.stacktrace` trước khi xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm thử multiline stack trace để chắc chắn một secret ở các dòng tiếp theo vẫn bị che như thế nào?"
+        knowledge: "Viết test case có `Nested Exception` nhiều tầng với chuỗi token/PII đặt ở dòng thứ 3–5 của `Caused by:` trong stack trace: kiểm chứng bước gộp multiline (hoặc JSON logging) giữ trọn stack trace và bộ lọc quét toàn văn bản ở chế độ multiline (`(?s)` / `(?m)`) che sạch dòng bên dưới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn cách ghi mã lỗi, vị trí xử lý và correlation ID thay cho nguyên giá trị dữ liệu nhạy cảm khi chẩn đoán lỗi ra sao?"
+        knowledge: "Chuyển tư duy debug từ 'đọc dữ liệu người dùng' sang 'đọc trạng thái kỹ thuật': kết hợp `error.code`, `error.type`, tên lớp/hàm phát sinh lỗi, `trace_id`/`span_id` và mã giả danh đối tượng để xác định chính xác nhánh code thất bại mà không cần dữ liệu thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kỹ thuật Masking, Tokenization, Pseudonymization và chống tái định danh"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt masking cố định, masking giữ một phần và xóa hoàn toàn giá trị theo mức độ nhạy cảm như thế nào?"
+        knowledge: "Phân loại mức độ che dữ liệu: `Full Redaction/Removal` cho mật khẩu/API key/CVV (không để lộ độ dài hay bất kỳ ký tự nào); `Fixed Mask` (như `***` không giữ ký tự gốc) cho trường cần giữ cấu trúc; `Partial Masking` (giữ đuôi/đầu tối thiểu như `***@domain.com`) chỉ dùng cho PII không phải bí mật xác thực khi hỗ trợ kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong những bối cảnh nào việc giữ bốn ký tự cuối của một định danh vẫn làm tăng rủi ro nhận diện cá nhân?"
+        knowledge: "Nhận diện rủi ro của partial masking trên tập hợp nhỏ hoặc kết hợp thuộc tính khác: 4 số cuối điện thoại/CCCD hoặc 4 ký tự đầu email khi kết hợp với `region`, `timestamp`, `tenant_id` hoặc địa chỉ IP đã đủ khoanh vùng chính xác một người dùng cụ thể, đồng thời làm lộ entropy của khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn giá trị thay thế thống nhất cho trường bị redaction để người đọc hiểu rằng dữ liệu đã bị che như thế nào?"
+        knowledge: "Đặt quy ước chuỗi đánh dấu chuẩn hóa toàn hệ thống (ví dụ `[REDACTED]` hoặc `[REDACTED:<TYPE>]` tránh trùng với dữ liệu hợp lệ thực tế), giúp phân biệt rõ ràng với giá trị rỗng hoặc lỗi mất dữ liệu và dễ viết kiểm thử tự động xác minh redaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ngăn việc dùng nhiều biểu diễn placeholder gây nhầm lẫn giữa dữ liệu thiếu, dữ liệu rỗng và dữ liệu đã che ra sao?"
+        knowledge: "Chuẩn hóa ngữ nghĩa 3 trạng thái trên schema JSON/telemetry: `null` hoặc vắng khóa nghĩa là không tồn tại; `\"\"` (chuỗi rỗng) nghĩa là client gửi rỗng; `[REDACTED]` (hoặc giá trị đại diện cố định) nghĩa là trường từng có dữ liệu nhưng đã bị chính sách bảo vệ che đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những nhu cầu liên kết sự kiện nào khiến bạn chọn tokenization hoặc pseudonymization thay vì giữ định danh gốc?"
+        knowledge: "Phân biệt hai bài toán cần tương quan mà không được lộ danh tính thật: `Pseudonymization` (băm có khóa HMAC) khi cần nhóm nhiều log/trace theo cùng một tài khoản/thiết bị để tìm lỗi lặp lại một chiều; `Tokenization` khi hệ thống cần tra ngược qua vault có kiểm soát quyền cho trường hợp khiếu nại/audit đặc biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt băm không khóa, HMAC và token ngẫu nhiên trong khả năng suy đoán lại dữ liệu có không gian giá trị nhỏ ra sao?"
+        knowledge: "So sánh khả năng chống brute-force trên dữ liệu miền nhỏ (SĐT, IPv4, CCCD): băm SHA-256 không khóa rất dễ bị bảng tra ngược phá giải; `HMAC` với khóa bí mật mạnh ngăn người ngoài tự tính lại hash nếu không có khóa; `Token ngẫu nhiên` qua vault không có quan hệ toán học với giá trị gốc nên an toàn nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý khóa hoặc bí mật dùng để tạo định danh giả để hệ thống telemetry không trở thành nơi lưu secret mới như thế nào?"
+        knowledge: "Quản trị khóa HMAC độc lập bên ngoài mã nguồn và cấu hình công khai (lưu trong Vault/KMS/Kubernetes Secret chỉ cấp cho service/Collector tin cậy), không ghi khóa/salt vào log nội bộ, và tách riêng quyền quản trị khóa HMAC khỏi quyền đọc dữ liệu backend telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn cân nhắc nhu cầu liên kết sự kiện giữa nhiều service khi lựa chọn giá trị thay thế ổn định hoặc chỉ dùng trong một phiên ra sao?"
+        knowledge: "Chọn phạm vi ổn định của pseudonym theo mục tiêu phân tích: dùng `Session-scoped token` / `trace_id` khi chỉ cần ghép một phiên truy cập ngắn hạn (an toàn nhất trước tương quan dài hạn), và dùng `Cross-service HMAC` (chung khóa xoay định kỳ) chỉ khi cần theo dõi lỗi lặp lại theo khách hàng xuyên nhiều ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá khả năng tái định danh khi nhiều trường đã được che một phần nhưng vẫn có thể kết hợp để nhận diện đối tượng như thế nào?"
+        knowledge: "Đánh giá tấn công liên kết đa thuộc tính (Mosaic Effect): một bản ghi có `email=a***@gmail.com` + `phone=***8912` + `city=HN` + `timestamp` có thể dễ dàng xác định chính xác danh tính qua dữ liệu phụ trợ; cần che toàn phần hoặc giảm độ chi tiết đồng bộ trên cả tập thuộc tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý dữ liệu cá nhân nằm trong nội dung tự do của phản hồi lỗi mà không thể phân tích cấu trúc chắc chắn ra sao?"
+        knowledge: "Áp dụng chiến lược làm sạch bảo thủ cho văn bản tự do (error message/response snippet): chạy bộ quét PII/secret đa mẫu trên toàn chuỗi, kết hợp cắt ngắn độ dài tối đa (truncate) hoặc thay toàn bộ thông điệp chi tiết từ bên thứ ba bằng mã lỗi chuẩn hóa nếu chứa dữ liệu không kiểm soát được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế quy trình kiểm thử để phát hiện các biến thể credential mới chưa nằm trong danh sách nhận diện như thế nào?"
+        knowledge: "Kết hợp kiểm thử chủ động trên staging bằng công cụ quét bí mật chuyên dụng (entropy-based scanner, gitleaks/trufflehog hoặc Sensitive Data Scanner chạy định kỳ trên mẫu log thử nghiệm) và rà soát cấu trúc mỗi khi nâng cấp SDK hay tích hợp nhà cung cấp API mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt bảo vệ log nghiệp vụ với bảo vệ audit log khi cả hai đều cần đủ bằng chứng nhưng không được lưu dư dữ liệu như thế nào?"
+        knowledge: "Phân tách mục đích hai luồng log: `Operational/Business Log` phục vụ debug kỹ thuật nên có thể ẩn danh mạnh và giữ ngắn hạn; `Security Audit Log` cần giữ định danh người thực hiện (`actor_id` nội bộ/bút danh kiểm toán), hành động và tài nguyên đích với tính toàn vẹn cao nhưng vẫn loại bỏ secret và payload dữ liệu khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Sanitization cho Metrics và Distributed Traces"
+    questions:
+      - index: 0
+        question: "Bạn chọn tập trường an toàn cho metric labels để tránh vô tình xuất bản user ID, email hoặc session token như thế nào?"
+        knowledge: "Áp dụng kỷ luật low-cardinality và non-PII cho nhãn metric: chỉ cho phép các chiều phân loại kỹ thuật hữu hạn (`service`, `env`, `http.route`, `method`, `status_class`, `region`), đồng thời chặn ở tầng SDK `View` hoặc Collector để không chấp nhận bất kỳ định danh người dùng nào làm nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý metric label có giá trị URL hoặc error message chứa thông tin nhạy cảm mà vẫn bảo toàn phép tổng hợp ra sao?"
+        knowledge: "Chuẩn hóa giá trị trước khi tạo chuỗi thời gian: thay `url.path` động bằng `http.route` template (`/orders/{id}`), thay `error.message` thô bằng `error.code` hoặc `exception.simple_name`, đảm bảo giữ nguyên khả năng group-by tổng hợp theo endpoint và nhóm lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định tác động của việc drop một metric label đến cardinality, tính chính xác của dashboard và các alert như thế nào?"
+        knowledge: "Hiểu cơ chế gộp chuỗi thời gian khi xóa label ở Collector/TSDB (`sum` lại các chuỗi trùng tên còn lại sau khi bỏ nhãn): việc drop nhãn thừa giúp giảm mạnh cardinality, nhưng nếu drop nhầm nhãn đang dùng trong `by (...)` của dashboard/alert (hoặc dùng `gauge` bị cộng dồn sai) sẽ làm hỏng cảnh báo; cần kiểm tra dependency trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn áp dụng allowlist đối với resource attributes của metrics khi thư viện tự động bổ sung metadata như thế nào?"
+        knowledge: "Kiểm soát `ResourceDetector` trên SDK và `resource`/`redaction` processor ở Collector: chỉ giữ lại các thuộc tính định danh hạ tầng cần thiết (`service.name`, `service.version`, `deployment.environment.name`, `k8s.namespace.name`, `k8s.pod.name`), lọc bỏ các `process.command_args` hay biến môi trường chứa mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá rủi ro thông tin nhạy cảm có thể lộ qua tên metric hoặc tên label thay vì giá trị của label ra sao?"
+        knowledge: "Nhận diện lỗ hổng đặt tên động (dynamic metric/label naming): nếu code nối giá trị dữ liệu trực tiếp vào tên metric (`orders.user_alice.count`) hoặc dùng tên query parameter người dùng làm tên label, hệ thống vừa lộ thông tin qua danh mục `__name__` vừa tạo cardinality không kiểm soát; cần luôn dùng tên tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra việc thay thế label nhạy cảm có làm hợp nhất sai những chuỗi thời gian vốn cần phân biệt hay không như thế nào?"
+        knowledge: "Phân tích nguy cơ va chạm nhãn (label collision) khi che hoặc xóa label trên TSDB: nếu thay `tenant_email` bằng `[REDACTED]` trên tất cả tenant hoặc drop label phân biệt mà vẫn giữ `Gauge` (như memory usage) gộp chung không cộng/trung bình đúng cách sẽ làm ghi đè trùng timestamp (duplicate sample error) hoặc méo số liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn thông tin thay thế để tiếp tục phân tích tỷ lệ lỗi theo route hoặc service mà không lưu tham số định danh của request ra sao?"
+        knowledge: "Sử dụng cặp thuộc tính chuẩn Semantic Conventions phi nhạy cảm (`service.name`, `http.route`, `http.request.method`, `http.response.status_code`, `error.type`) thay cho `url.full` hoặc `user_id` để vẫn tính chính xác RED metrics và SLO cho từng API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt dữ liệu nhạy cảm trong span attributes, span events và status message của trace như thế nào?"
+        knowledge: "Kiểm tra đủ cả ba vùng mang dữ liệu trên một `Span`: `Span Attributes` (URL, headers, DB query, custom tags), `Span Events` (ngoại lệ `exception.message`, `exception.stacktrace`, log events) và `Span Status Description` (thông báo lỗi tự do đi kèm `StatusCode.ERROR`) — mọi bộ lọc phải áp dụng trên cả 3 nơi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn cách che URL, query parameter và HTTP headers được SDK tracing tự động thu thập như thế nào?"
+        knowledge: "Cấu hình ngay tại SDK/Agent: dùng danh sách allowlist hẹp cho capture headers (không bật `all`), bật sanitize query parameters (chỉ giữ key, thay value bằng `REDACTED` hoặc tắt thu `url.query`), và dùng `SpanProcessor` hoặc Collector OTTL làm sạch `url.full` trước khi xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý database query trong trace để vẫn nhận diện loại thao tác chậm mà không lưu literal hoặc bind value nhạy cảm ra sao?"
+        knowledge: "Bật SQL statement sanitization (chuẩn hóa chuỗi hằng số và danh sách giá trị `IN (...)` thành `?` trong `db.query.text`), tắt thu thập JDBC/ORM bind parameter values và giữ các trường cấu trúc an toàn (`db.system`, `db.operation.name`, `db.collection.name`) để xác định bảng và kiểu query chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá rủi ro khi exception event của span mang nguyên error message có thông tin cá nhân như thế nào?"
+        knowledge: "Nhận thức `span.recordException(ex)` mặc định ghi nguyên chuỗi `ex.getMessage()` và stack trace vào `Span Event`: nếu ứng dụng ném lỗi chứa email/CCCD/token/SQL data, toàn bộ trace đó bị nhiễm PII; cần sanitize message trước khi record hoặc lọc `exception.message` tại `SpanProcessor`/Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế redaction cho trace baggage để tránh lan truyền dữ liệu nhạy cảm sang các service hoặc tenant khác ra sao?"
+        knowledge: "Giới hạn chặt chẽ quy ước `Baggage` (chỉ truyền khóa kỹ thuật được duyệt như `tenant.tier` hoặc `canary`), lọc bỏ/tước sạch baggage header lạ tại biên ingress và egress gateway, và cấu hình processor không tự động sao chép tất cả baggage thành span attributes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm soát các attribute do bên thứ ba truyền vào span để ngăn một service ghi thông tin không được phép của service khác như thế nào?"
+        knowledge: "Áp dụng ranh giới tin cậy và `redaction` allowlist cho các thuộc tính đến từ client/upstream (như header tùy biến, baggage hoặc SDK bên ngoài): ghi nhận tách biệt nguồn tạo (`service.name` / `instrumentation.scope`) và chặn hoặc ghi đè các attribute nhạy cảm tại Gateway/Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định những thuộc tính tối thiểu cần giữ trong trace để phân tích thời gian chờ và quan hệ upstream–downstream ra sao?"
+        knowledge: "Bảo toàn bộ khung xương chẩn đoán hiệu năng trên span: `trace_id`, `span_id`, `parent_span_id`, `span.kind`, `start/end timestamp`, `status.code`, `service.name`, `http.route`, `peer.service`/`server.address`, `db.system`/`db.operation.name` — đủ vẽ Waterfall và Service Map mà không cần payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra mối liên kết giữa log và trace sau khi xóa hoặc thay thế các định danh nhạy cảm như thế nào?"
+        knowledge: "Xác nhận bộ khóa liên kết kỹ thuật (`trace_id`, `span_id`, `service.name`) tuyệt đối không bị ảnh hưởng bởi rule redaction (tránh regex entropy cao che nhầm 32-hex `trace_id`), và nếu dùng pseudonym (`actor_ref`) thì cả pipeline log và trace phải dùng cùng hàm/khóa HMAC nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân biệt việc redaction dữ liệu trong span với việc sampling bỏ toàn bộ trace về nguy cơ lộ dữ liệu như thế nào?"
+        knowledge: "Nhận thức `Sampling` chỉ giảm số lượng trace được giữ (vẫn để lọt 100% dữ liệu nhạy cảm trên các trace được chọn giữ lại — đặc biệt khi tail-sampling giữ 100% trace lỗi nơi thường chứa input hỏng của user), nên `Redaction` bắt buộc phải thực thi trên mọi span bất kể tỷ lệ sample."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn phát hiện trường hợp một exporter gửi span gốc chưa che trong khi exporter khác nhận bản đã xử lý như thế nào?"
+        knowledge: "Rà soát đồ thị `service.pipelines` của Collector và cấu hình exporter trong SDK: kiểm tra xem có pipeline song song nào trỏ trực tiếp từ `receiver` tới `exporter` mà bỏ qua `redaction`/`transform` processor không, và kiểm thử đối chiếu đầu ra thực tế trên tất cả các đích xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Triển khai Redaction tại Ứng dụng, SDK và OpenTelemetry Collector"
+    questions:
+      - index: 0
+        question: "Bạn chọn vị trí đặt redaction tại nguồn ứng dụng, SDK, Collector agent hoặc Collector gateway dựa trên ranh giới bảo mật nào?"
+        knowledge: "Áp dụng mô hình phòng thủ nhiều lớp theo ranh giới tin cậy: che bí mật/payload nhạy cảm ngay tại `Ứng dụng/SDK` trước khi ghi ra stdout/RAM node; thực thi lọc chuẩn hóa và kiểm soát egress tập trung tại `Collector Agent/Gateway` trước khi dữ liệu rời cụm hoặc sang SaaS bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt lợi ích của redaction trước khi serialize log với redaction sau khi Collector parse log như thế nào?"
+        knowledge: "So sánh hiệu năng và an toàn: che trước khi serialize JSON ở ứng dụng tránh được dữ liệu thô rơi xuống đĩa node (`/var/log/pods`), tránh phải parse/re-serialize chuỗi lớn và giữ nguyên tính hợp lệ của JSON; che tại Collector giúp cập nhật rule tập trung cho nhiều ứng dụng cũ không sửa code được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế pipeline OpenTelemetry Collector để thuộc tính nhạy cảm được loại bỏ trước mọi bước export ra sao?"
+        knowledge: "Đặt `redaction` và `transform` processors bắt buộc trong mọi pipeline (`traces`, `metrics`, `logs`) trước `batch` và `exporters`, đồng thời nếu dùng `spanmetrics` hoặc connector thì đặt redaction trước connector để không sao chép dữ liệu nhạy cảm sang nhánh metric phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức thứ tự parsing, transform, redaction và batching để không lưu tạm dữ liệu nhạy cảm lâu hơn cần thiết như thế nào?"
+        knowledge: "Sắp xếp chuỗi xử lý chuẩn: `memory_limiter` -> `filter` (drop bản ghi cấm) -> `parsing/extract` (tách cấu trúc JSON/log) -> `redaction/transform` (xóa/che trường nhạy cảm ngay trên RAM) -> `tail_sampling` -> `batch` -> `exporters`, hạn chế tối đa dữ liệu thô nằm trong batch queue hay disk queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định rủi ro khi quy tắc redaction chỉ được khai báo cho logs pipeline nhưng bỏ sót metrics hoặc traces pipeline ra sao?"
+        knowledge: "Nhận diện điểm mù đa tín hiệu: mật khẩu/URL query/exception PII thường đồng thời xuất hiện trong `Span Attributes`, `Span Events` của trace hoặc nhãn metric nếu chỉ lọc ở log; bắt buộc áp dụng chính sách sanitization đồng bộ qua cả 3 pipelines trên Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra trường hợp Collector có nhiều receiver, processor và exporter khiến một luồng dữ liệu bỏ qua bước redaction như thế nào?"
+        knowledge: "Kiểm toán đồ thị kết nối trong file YAML Collector: kiểm tra từng pipeline trong `service.pipelines` và từng `connector` trung gian để bảo đảm không có pipeline nào nối thẳng `receivers` -> `batch` -> `exporters` mà thiếu processor lọc bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn áp dụng chính sách kiểm tra dữ liệu trước khi gửi sang vendor bên ngoài hoặc kho lưu trữ do nhóm khác quản lý ra sao?"
+        knowledge: "Thiết lập cổng kiểm soát tại Collector Gateway biên (egress sanitization gate): áp `allowlist` chặt chẽ chỉ cho phép các trường đã phê duyệt đi qua trước exporter ra vendor ngoài, tách biệt NetworkPolicy không cho ứng dụng/agent đẩy thẳng ra Internet bỏ qua Gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý trường hợp processor redaction bị lỗi khởi tạo hoặc không nhận diện schema mới để tránh dữ liệu thô lọt ra ngoài như thế nào?"
+        knowledge: "Áp dụng kiểm định cấu hình trước khi chạy (`otelcol validate` trong CI/CD để lỗi khởi tạo làm fail rollout thay vì chạy thiếu processor), kết hợp rule quét fallback cho dữ liệu không khớp schema tại runtime để không thả trôi bản ghi chưa kiểm duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn cơ chế fail-closed hoặc quarantine đối với bản ghi không thể kiểm tra mà vẫn bảo đảm ứng dụng chính hoạt động như thế nào?"
+        knowledge: "Phân tách tính sẵn sàng của ứng dụng với tính an toàn của kênh xuất telemetry: ứng dụng vẫn chạy fail-open (không block request), còn tại tầng lọc Collector dùng cơ chế fail-closed đối với xuất dữ liệu (đẩy bản ghi unparsable/nghi ngờ vào kho quarantine nội bộ hạn chế quyền hoặc drop thay vì gửi thẳng ra ngoài)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giám sát việc Collector drop, redact hoặc giữ nguyên field để phát hiện thay đổi bất thường trong kết quả xử lý ra sao?"
+        knowledge: "Theo dõi các chỉ số tự giám sát và metric phát sinh từ processor (`otelcol_processor_dropped_*`, counter đếm số lần match regex redact/transform, tỷ lệ parse failure): tăng vọt bất thường hoặc tụt về 0 đột ngột đều là dấu hiệu rò rỉ mới hoặc rule bị hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế quy tắc chung có thể áp dụng cho nhiều service nhưng vẫn cho phép ngoại lệ được kiểm soát như thế nào?"
+        knowledge: "Phân tầng cấu hình quy tắc: áp dụng bộ rule nền bắt buộc chung (global secret/PII redaction) ở Collector Gateway cho toàn cụm, và tách các ngoại lệ đặc thù có điều kiện `service.name` + TTL rõ ràng ở tầng cấu hình riêng được Security phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn quản lý danh sách trường nhạy cảm theo phiên bản và cách cập nhật khi một thư viện instrumentation thêm attribute mới ra sao?"
+        knowledge: "Lưu từ điển trường nhạy cảm và allowlist trong Git theo semantic versioning, tích hợp bước kiểm tra diff thuộc tính tự động trên staging mỗi khi nâng cấp `opentelemetry-javaagent`/SDK để cập nhật rule kịp thời trước khi đưa lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn cân nhắc tách các policy theo loại dữ liệu hoặc mức độ tin cậy của nguồn thay vì dùng một regex duy nhất như thế nào?"
+        knowledge: "Áp dụng phân luồng xử lý theo ngữ cảnh (`routing` hoặc OTTL condition): dữ liệu từ dịch vụ thanh toán/xác thực đi qua policy allowlist nghiêm ngặt nhất; log hệ thống nội bộ đi qua policy chuẩn hóa nhẹ hơn, tránh một biểu thức regex khổng lồ vừa chậm vừa dễ che nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn bảo vệ file cấu hình redaction và quyền thay đổi pipeline để không ai có thể vô tình hoặc cố ý vô hiệu hóa quy tắc ra sao?"
+        knowledge: "Khóa quyền sửa đổi ConfigMap/Secret của Collector trên Kubernetes bằng RBAC (chỉ GitOps controller có quyền apply), quản lý file cấu hình trong Git với nhánh bảo vệ và `CODEOWNERS` bắt buộc chữ ký duyệt từ Security + Platform."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn áp dụng kiểm tra tĩnh hoặc policy-as-code để từ chối cấu hình Collector có đường export không qua redaction như thế nào?"
+        knowledge: "Viết test kiểm tra cấu hình Collector bằng OPA/Conftest (hoặc script test YAML trong CI): xác minh mọi pipeline có exporter ngoài đều phải khai báo `redaction`/`transform` processor nằm trước `batch` và `exporters`, và cấm bật `debug`/`logging` exporter trên config production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định các vị trí dữ liệu chưa che có thể nằm lại trong bộ nhớ đệm, retry queue hoặc log nội bộ của Collector ra sao?"
+        knowledge: "Kiểm kê các điểm tồn lưu tạm trong Collector: `sending_queue` (RAM hoặc `file_storage` PVC khi exporter lỗi retry), memory buffer trước processor, và container logs của chính Collector nếu bật `verbosity: detailed` trên debug exporter; cần đặt redaction trước khi vào sending_queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xử lý trường hợp Collector phát log debug chứa nguyên nội dung telemetry đang được redaction như thế nào?"
+        knowledge: "Thiết lập kỷ luật cấu hình vận hành Collector: cấm tuyệt đối `debug` exporter với `verbosity: detailed` hoặc log nội bộ dump payload ở production; kiểm tra bằng policy-as-code trong CI và tách log vận hành Collector vào kênh riêng có hạn mức bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm thử Redaction, đo Overhead và bảo toàn giá trị chẩn đoán"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng trường hợp kiểm thử với token giả lập, email, số điện thoại và chuỗi định danh trong logs, metrics và traces như thế nào?"
+        knowledge: "Tạo bộ dữ liệu test tổng hợp (synthetic test fixtures) chứa các biến thể giả lập nhưng đúng cấu trúc chuẩn của JWT, API key, email, SĐT, CCCD, connection string đẩy xuyên qua cả 3 tín hiệu (log record, metric label, span attribute/event) để xác nhận mọi đầu ra đều bị che hoặc loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tạo các mẫu đầu vào chứa JSON lồng nhau, cấu trúc rỗng, mảng và dữ liệu không đúng kiểu để kiểm tra redaction ra sao?"
+        knowledge: "Thiết kế test cases kiểm tra biên cấu trúc (edge-case structural tests): JSON lồng sâu nhiều cấp, secret nằm trong phần tử mảng, field có giá trị `null`/rỗng/boolean/number thay vì string, và JSON hỏng cú pháp để bảo đảm bộ lọc không crash và không bỏ sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm thử các biến thể encoding, dấu câu và khoảng trắng nhằm phát hiện cách lách quy tắc nhận diện secret như thế nào?"
+        knowledge: "Xây dựng các ca kiểm thử đối kháng (adversarial test cases): chèn secret ở dạng URL-encoded (`%2F`, `%3D`), JSON-escaped (`\\u0026`), base64, chuỗi có dấu gạch ngang/khoảng trắng lạ hoặc xuống dòng giữa token để kiểm chứng khả năng chuẩn hóa của sanitizer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá hiệu quả một quy tắc redaction bằng tỷ lệ bỏ sót dữ liệu nhạy cảm và tỷ lệ che nhầm trường hợp hợp lệ ra sao?"
+        knowledge: "Đo lường hai chỉ số đối nghịch trên tập test gắn nhãn: `False Negative Rate` (tỷ lệ secret/PII lọt lưới — yêu cầu tiệm cận 0% cho bí mật nghiêm trọng) và `False Positive Rate` (tỷ lệ che nhầm `trace_id`, `uuid`, mã lỗi hợp lệ làm mất giá trị chẩn đoán)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt kiểm thử đơn vị trên hàm sanitizer với kiểm thử tích hợp toàn pipeline telemetry như thế nào?"
+        knowledge: "Tách hai tầng kiểm thử: `Unit test` kiểm tra nhanh độ chính xác logic regex/hashing/traversal trên từng input/output hàm; `Integration test` (dùng InMemoryExporter hoặc Testcontainers Collector thật) kiểm chứng thứ tự processor, cấu hình OTLP và cả những nhánh phụ từ framework/library."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng bộ golden input/output để phát hiện hồi quy khi đổi regex hoặc cập nhật processor như thế nào?"
+        knowledge: "Áp dụng Snapshot/Golden Testing: lưu cặp tập tin đầu vào thô mẫu và đầu ra mong đợi sau sanitization trong Git; bất kỳ thay đổi regex, OTTL hay nâng cấp phiên bản Collector nào làm sai lệch đầu ra trên bộ mẫu chuẩn sẽ fail ngay trong CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm chứng rằng giá trị nhạy cảm không xuất hiện ở backend, dashboard, alert payload hoặc dữ liệu export sau khi xử lý như thế nào?"
+        knowledge: "Thực hiện kiểm chứng đầu cuối (end-to-end verification): sau khi gửi dữ liệu giả lập có đánh dấu canary qua staging, truy vấn kiểm tra trực tiếp trên Log Explorer, Trace View, Metrics label list, mẫu thông báo alert Slack/email và file export để xác nhận không rò ở bất kỳ điểm dừng nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn cách quét dữ liệu đã được ingest để phát hiện secret bị bỏ sót mà không tạo thêm bản sao dữ liệu nhạy cảm ra sao?"
+        knowledge: "Chạy job kiểm toán định kỳ (audit scanner) truy vấn chỉ đọc tại chỗ trên backend/archive tìm mẫu token/PII: kết quả báo cáo chỉ ghi `service`, `timestamp`, `field_name`, `rule_matched` và `trace_id` tham chiếu, tuyệt đối không sao chép giá trị secret thô vào ticket hay báo cáo cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra quy tắc redaction trong môi trường nhiều tenant khi mỗi tenant có định dạng log hoặc chính sách khác nhau như thế nào?"
+        knowledge: "Tổ chức ma trận test theo từng tenant/schema: xác nhận rule của tenant A không bỏ lọt định dạng riêng của tenant B, dữ liệu tách đúng pipeline/tenant routing, và thay đổi ngoại lệ của một tenant không làm yếu lớp bảo vệ mặc định của các tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thử nghiệm tình huống dữ liệu bị encode hai lần hoặc có ký tự Unicode bất thường để đánh giá khả năng nhận diện ra sao?"
+        knowledge: "Kiểm tra khả năng xử lý nhiều vòng chuẩn hóa (double URL-encoding như `%253D`, chuỗi NFC/NFD, ký tự điều khiển hoặc zero-width joiner): xác định giới hạn giải mã lặp tối đa (bounded decoding) để nhận diện được biến dạng mà không rơi vào vòng lặp vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn dùng property-based testing hoặc fuzz testing với dữ liệu tổng hợp để tìm các trường hợp sanitizer không xử lý đúng như thế nào?"
+        knowledge: "Sinh tự động hàng nghìn chuỗi ngẫu nhiên (chèn token giả vào giữa văn bản đa dạng, ký tự đặc biệt, độ dài cực lớn) qua property-based/fuzz testing để kiểm chứng hai bất biến: không bao giờ ném ngoại lệ crash app và không bao giờ xuất ra chuỗi chứa token mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phát hiện và kiểm soát những biểu thức regex có thể gây chậm hoặc nghẽn pipeline telemetry khi dữ liệu đầu vào bất thường như thế nào?"
+        knowledge: "Đo hiệu năng từng regex trên các chuỗi đầu vào dài/lặp xấu (ReDoS benchmark) và theo dõi CPU/latency của Collector processor: chuyển từ regex backtracking sang engine tuyến tính (RE2), bỏ các quantifier lồng nhau `(.*)*` và thay regex phức tạp bằng key-based/OTTL lookup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đo overhead CPU, bộ nhớ và độ trễ khi bật redaction dưới tải ghi log lớn như thế nào?"
+        knowledge: "Chạy load test so sánh A/B ở lưu lượng log/span đỉnh (tắt vs bật bộ lọc redaction trên ứng dụng và Collector): theo dõi CPU utilization, GC allocation rate (tránh tạo quá nhiều chuỗi String tạm trong Java), RAM RSS, queue backlog và tỷ lệ drop bản tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá tác động của redaction đến kích thước bản ghi, khả năng nén và chi phí lưu trữ như thế nào?"
+        knowledge: "Đo chênh lệch kích thước trung bình mỗi entry trước và sau redaction: việc xóa bỏ payload/header/SQL thừa làm giảm mạnh dung lượng ingest; các giá trị thay thế lặp lại cố định (`[REDACTED]`) giúp thuật toán nén chunk (zstd/lz4/gzip) đạt tỷ lệ nén cao hơn đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Khi trace và log không còn ghép được ngữ cảnh sau khi redaction, bạn truy tìm thuộc tính liên kết bị mất bằng cách nào?"
+        knowledge: "So sánh payload trước và sau processor trên staging: kiểm tra xem `trace_id`, `span_id` hay `request_id` có bị xóa nhầm bởi rule entropy cao/allowlist thiếu tên khóa, hoặc khóa HMAC pseudonym giữa hai dịch vụ bị lệch nên không khớp được bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra các truy vấn LogQL, PromQL và dashboard phụ thuộc trường bị xóa trước khi triển khai chính sách mới như thế nào?"
+        knowledge: "Thực hiện kiểm tra phụ thuộc tĩnh trên Git repo của dashboards/alerts/SLOs (tìm toàn bộ query tham chiếu tên trường sắp xóa hoặc che), đồng thời chạy thử trên staging với cấu hình lọc mới để xác nhận không có panel hay alert nào chuyển thành trống dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn kiểm chứng các alert về lỗi và độ trễ vẫn phát hiện đúng sự cố khi dữ liệu đầu vào đã được redaction ra sao?"
+        knowledge: "Chạy kiểm thử kịch bản sự cố tổng hợp (tạo lỗi 5xx, DB timeout, auth failure giả lập đi qua pipeline đã bật redaction): xác minh các metric RED, error status trên span và log error level/error_code vẫn kích hoạt đầy đủ các Monitor/Alert rule hiện hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn thiết kế canary rollout cho chính sách sanitizer mới để so sánh tỷ lệ lỗi xử lý và giá trị chẩn đoán như thế nào?"
+        knowledge: "Triển khai cấu hình sanitizer mới cho một tập nhỏ dịch vụ/Pod canary hoặc một Collector gateway thử nghiệm trước: theo dõi song song metric parse error, drop rate, CPU Collector và thử điều tra lỗi mẫu trước khi mở rộng toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn thu thập phản hồi từ đội vận hành khi thông báo lỗi bị che quá mức mà không yêu cầu ghi lại secret gốc ra sao?"
+        knowledge: "Thiết lập vòng phản hồi cải tiến sau sự cố (post-incident observability review): ghi nhận chính xác câu hỏi chẩn đoán nào bị tắc do che quá tay (ví dụ che nhầm `error_code` hay `http.route`), từ đó bổ sung metadata thay thế an toàn (`validation_field`, `error_category`) thay vì nới lỏng ghi secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn xác lập tiêu chí nghiệm thu cân bằng giữa không rò rỉ secret, không làm hỏng telemetry và giữ đủ bằng chứng điều tra như thế nào?"
+        knowledge: "Đặt chuẩn Definition of Done gồm 4 trụ cột: 0% secret/PII lọt qua bộ kiểm thử đa encoding; 100% trường liên kết (`trace_id`, `service`, `http.route`, `status`) và SLO metrics nguyên vẹn; overhead CPU/latency trong ngân sách; và toàn bộ kịch bản điều tra lỗi chính vẫn giải quyết được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Vận hành, ứng phó sự cố lộ Telemetry, quản trị ngoại lệ và kiểm toán"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt lỗi parser không đọc được dữ liệu với lỗi quy tắc redaction không khớp để chọn hướng xử lý như thế nào?"
+        knowledge: "Phân tách hai lỗi pipeline từ metric và dữ liệu mẫu: `Parser error` (ví dụ log JSON bị cắt cụt hoặc đổi định dạng khiến field không được tách ra để áp rule theo key) đòi hỏi sửa format tại nguồn/multiline/fallback regex; `Redaction mismatch` (đã parse đúng field nhưng regex/allowlist không bắt được mẫu mới) đòi hỏi cập nhật rule hoặc chuyển sang allowlist."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các bước điều tra khi một API key xuất hiện trong dashboard dù cấu hình Collector đã bật redaction ra sao?"
+        knowledge: "Truy vết đường đi bản ghi để tìm kẽ hở: kiểm tra bản ghi đó đi qua pipeline/exporter nào của Collector (có nhánh bypass hay connector sao chép trước khi redact không), xem tên field/cấu trúc có nằm ngoài phạm vi rule (nested/encoded) hay do ứng dụng đẩy thẳng tới backend không qua Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý sự cố một bản deploy mới bắt đầu ghi nội dung Authorization header vào span attributes bằng phương án nào?"
+        knowledge: "Thực hiện ứng cứu hai lớp tức thì: 1) Chặn ngay tại Collector Gateway bằng processor xóa/che thuộc tính `http.request.header.authorization` (bảo vệ toàn hệ thống trong vài phút), 2) Rollback hoặc vá cấu hình SDK/agent (`OTEL_INSTRUMENTATION_HTTP_*_CAPTURE_REQUEST_HEADERS`) của bản deploy mới, rồi thu hồi các token đã lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định phạm vi ảnh hưởng khi log nhạy cảm đã được gửi đến nhiều exporter hoặc hệ thống lưu trữ như thế nào?"
+        knowledge: "Đối chiếu bản đồ Data Lineage và cấu hình `exporters` của Collector tại thời điểm sự cố: liệt kê mọi đích đến (primary log store, SIEM, S3 archive, alerting webhooks, cache, disk queue), xác định chính xác khung thời gian từ lúc bản lỗi chạy tới lúc chặn xong và danh sách người dùng có quyền xem từng kho."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng quy trình khóa quyền truy cập, thu hồi secret và xử lý bản sao dữ liệu khi phát hiện redaction thất bại ra sao?"
+        knowledge: "Kích hoạt Incident Response cho lộ dữ liệu: tạm khóa quyền truy cập kho log/trace liên quan (hoặc hạn chế qua RBAC/Restriction Query), xoay vòng/thu hồi ngay toàn bộ secret/API key bị lộ, chạy lệnh xóa dữ liệu khỏi chỉ mục/chunk và kiểm tra dọn sạch trên backup/queue/chat alert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn ghi nhận và kiểm toán ai đã thay đổi chính sách redaction, lý do thay đổi và các phép kiểm thử đã chạy như thế nào?"
+        knowledge: "Tích hợp GitOps + CI Audit Trail: mọi thay đổi cấu hình sanitizer/Collector đều gắn với PR chứa mô tả lý do, người phê duyệt (Security + Platform), kết quả log chạy tự động bộ test secret/golden fixtures và nhật ký triển khai lên cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết lập cơ chế phê duyệt ngoại lệ khi nhóm ứng dụng muốn giữ một trường nhạy cảm để chẩn đoán lỗi hiếm gặp ra sao?"
+        knowledge: "Áp dụng quy trình Exception Governance chặt chẽ: yêu cầu giải trình vì sao dữ liệu thay thế (pseudonym/error code) không đủ, chỉ cho phép mở ở mức tối thiểu nhất (một trường PII không bao giờ là secret/password), cần chữ ký Security + Service Owner và đánh giá rủi ro trước khi áp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giới hạn thời gian, môi trường và quyền xem đối với ngoại lệ redaction để không biến thành lỗ hổng lâu dài như thế nào?"
+        knowledge: "Gắn 3 hàng rào kiểm soát cho mọi ngoại lệ: `Time-bound TTL` (tự động hết hạn/revert qua automation sau 24–72h), `Scope-bound` (chỉ áp dụng cho 1 service/Pod hoặc staging, không mở toàn cụm) và `Access-bound` (định tuyến vào index/kho riêng chỉ người được ủy quyền điều tra mới xem được)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế rollback khi sanitizer mới làm mất thông tin vận hành nhưng vẫn không cho phép dữ liệu thô chảy qua pipeline ra sao?"
+        knowledge: "Tổ chức tách lớp rule độc lập (immutable security baseline vs tunable optimization rules): khi rollback bản thay đổi gây che nhầm trường kỹ thuật, chỉ khôi phục hoặc nới riêng rule vừa sửa (hoặc thêm trường đó vào `allowed_keys` đã xác minh an toàn), tuyệt đối không tắt processor `redaction` tổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phối hợp giữa đội phát triển, bảo mật và vận hành để cập nhật quy tắc redaction sau một sự cố lộ telemetry như thế nào?"
+        knowledge: "Thực hiện postmortem đa nhóm tập trung vào hệ thống: Development sửa nguồn phát sinh và thêm unit test ở app; Security cập nhật mẫu nhận diện/secret scanner và kiểm tra tuân thủ; Platform/Ops vá rule Collector, bổ sung mẫu đó vào bộ Golden Test CI và siết chính sách policy-as-code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xây dựng bài kiểm thử end-to-end nào chứng minh từ ứng dụng qua Collector đến kho lưu trữ không còn token hay thông tin cá nhân không được phép?"
+        knowledge: "Thiết lập pipeline kiểm thử E2E định kỳ trên môi trường staging: bơm tập request mô phỏng mang secret/PII tổng hợp qua toàn bộ luồng (HTTP, DB, Kafka, Exception) -> đi qua SDK/Agent -> Collector -> lưu vào backend thật -> chạy script truy vấn backend xác nhận 0 kết quả khớp canary secret/PII và đủ dấu vết trace/log kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn định nghĩa những chỉ số nào cho thấy chính sách redaction đang hoạt động ổn định và vẫn cho phép tìm nguyên nhân lỗi hệ thống?"
+        knowledge: "Theo dõi bộ KPI cân bằng giữa an toàn và khả năng quan sát: `0` phát hiện secret/PII trong quét định kỳ backend, tỷ lệ `parse_error`/`dropped_unexpected` thấp ổn định, tỷ lệ giữ liên kết `log-to-trace correlation` đạt >99%, CPU overhead Collector trong ngưỡng và MTTR điều tra sự cố không tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,1417 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Hawtio, kiến trúc kết nối và phạm vi vận hành"
+    questions:
+      - index: 0
+        question: "Bạn mô tả Hawtio giải quyết những nhu cầu quan sát và quản trị nào trong hệ sinh thái ứng dụng Java?"
+        knowledge: "Vai trò của Hawtio như một web management console dạng modular cho ứng dụng Java: cung cấp giao diện trực quan trên trình duyệt để duyệt cấu trúc JMX/MBean, theo dõi tức thời bộ nhớ/GC/thread/class loading, quản trị các framework tích hợp (như Apache Camel, Spring Boot, ActiveMQ/Artemis) và thực thi các thao tác vận hành runtime qua giao thức HTTP/JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt một management console như Hawtio với dashboard metrics hoặc hệ thống distributed tracing ra sao?"
+        knowledge: "Phân định chức năng giữa Management Console và công cụ Telemetry dài hạn: Dashboard metrics (Prometheus/Grafana) lưu trữ chuỗi thời gian lịch sử để theo dõi xu hướng/cảnh báo nhiều replica; Distributed Tracing truy vết hành trình request xuyên dịch vụ; còn Hawtio là công cụ kiểm tra và điều khiển tương tác trực tiếp (live inspection & control) trên từng JVM instance tại thời điểm hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích quan hệ giữa Hawtio, JMX, MBean và Jolokia trong một phiên quan sát JVM như thế nào?"
+        knowledge: "Kiến trúc 4 lớp của một phiên quản trị Hawtio: MBean (Managed Bean) là các đối tượng Java công bố thuộc tính và thao tác; JMX (Java Management Extensions) và MBeanServer là chuẩn đăng ký và truy xuất MBean bên trong JVM; Jolokia là agent đóng vai trò cầu nối chuyển đổi JMX thành REST/HTTP JSON API; và Hawtio UI giao tiếp với Jolokia để hiển thị và điều khiển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định những dữ liệu cần thu thập từ runtime Java trước khi quyết định dùng Hawtio bằng cách nào?"
+        knowledge: "Đánh giá nhu cầu quan sát JVM runtime trước khi chọn công cụ: phân loại dữ liệu cần xem theo nhóm—trạng thái tài nguyên (Heap/Metaspace, GC pause, Thread states), cấu hình runtime (System properties, JVM flags), trạng thái thư viện tích hợp (Camel routes, connection pool, cache) và nhu cầu thao tác trực tiếp—để xem dữ liệu đã có sẵn dưới dạng MBean hay cần công cụ profiling/APM khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dựa vào những tiêu chí nào để quyết định truy cập console tương tác thay vì chỉ dùng telemetry tự động?"
+        knowledge: "Tiêu chí chuyển sang điều tra tương tác trên Hawtio: khi telemetry tự động báo bất thường nhưng cần đọc chi tiết tức thời các thuộc tính MBean không được scrape vào TSDB, cần lấy thread dump tại chỗ, kiểm tra trạng thái từng Camel route/endpoint hoặc cần thực hiện thao tác quản trị khẩn cấp (dừng route, xả cache, đổi log level) mà không khởi động lại JVM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt khả năng xem trạng thái với khả năng thực thi thao tác quản trị ngay trên console như thế nào?"
+        knowledge: "Ranh giới Read-only Observability vs Active Mutation trên Hawtio: xem trạng thái chỉ đọc attribute và metadata JMX (ít rủi ro thay đổi logic nhưng vẫn tốn CPU nếu truy vấn lớn), trong khi thực thi thao tác (ghi attribute hoặc invoke MBean operation như stop route, clear cache, trigger GC) trực tiếp thay đổi hành vi runtime của tiến trình đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định rủi ro vận hành khi một console quản trị có thể thay đổi trạng thái ứng dụng đang phục vụ người dùng ra sao?"
+        knowledge: "Các rủi ro vận hành của thao tác runtime từ console: gây gián đoạn lưu lượng ngoài ý muốn (dừng nhầm route/listener), gây sai lệch cấu hình giữa các replica (configuration drift biến mất sau khi restart), làm tăng đột biến tải (trigger Full GC/thread dump liên tục) và nguy cơ leo thang tấn công nếu tài khoản quản trị bị chiếm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng sơ đồ các thành phần và điểm kết nối từ trình duyệt đến JVM đang được Hawtio quan sát như thế nào?"
+        knowledge: "Luồng kết nối mạng đầu-cuối tới JVM qua Hawtio: Trình duyệt (Hawtio React/JS SPA) -> HTTPS qua Reverse Proxy/Ingress/Bastion -> Hawtio Server (phục vụ static UI và đóng vai trò proxy hoặc xác thực) -> Jolokia HTTP/JSON endpoint (nhúng trong app hoặc chạy dạng Java agent/proxy) -> MBeanServer bên trong JVM đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá các phương án triển khai Hawtio cùng ứng dụng, riêng biệt hoặc thông qua thành phần trung gian theo tiêu chí nào?"
+        knowledge: "So sánh 3 mô hình triển khai Hawtio: (1) Embedded trong app (Spring Boot/Quarkus/WAR) đơn giản khi test nhưng tăng phụ thuộc/attack surface cho từng app; (2) Standalone Hawtio server kết nối từ xa tới nhiều JVM có Jolokia agent giúp tách biệt UI khỏi app và quản lý tập trung; (3) Kết hợp JMX-to-Jolokia proxy khi app chỉ mở JMX nội bộ không nhúng Jolokia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định điều kiện để một ứng dụng Java có thể hiển thị thông tin quản trị hữu ích trong Hawtio như thế nào?"
+        knowledge: "Điều kiện tiên quyết để ứng dụng Java tương thích với Hawtio: JVM phải bật Platform MBeanServer (mặc định bật ở Java hiện đại), các thư viện/ứng dụng có đăng ký MBean chuẩn (như `camel-management` cho Camel, Actuator/JMX cho Spring), Jolokia agent/servlet được nạp và mở endpoint hợp lệ, và chính sách bảo mật cho phép đọc metadata `list`/`read`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra phiên bản Java, framework và Hawtio trước khi lựa chọn cách tích hợp ra sao?"
+        knowledge: "Kiểm tra ma trận tương thích phiên bản: đối chiếu phiên bản JDK (Java 8/11/17/21, đặc biệt thay đổi đóng gói module JPMS từ Java 9+), không gian tên Servlet (`javax.*` vs `jakarta.*` ở Spring Boot 2 vs 3, Hawtio v2 vs v4) và phiên bản plugin tương thích (ví dụ Camel 3 vs Camel 4) để tránh lỗi ClassNotFound hoặc UI không nhận diện MBean."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn tổ chức quyền sở hữu console theo nhóm ứng dụng, môi trường và trách nhiệm trực vận hành như thế nào?"
+        knowledge: "Mô hình quản trị phân quyền và sở hữu Hawtio: tách biệt instance/endpoint theo môi trường (dev/staging/prod), gán trách nhiệm bảo trì cấu hình bảo mật console cho đội Platform/SRE và phân quyền truy cập theo nhóm dịch vụ sở hữu (dev chỉ xem hoặc thao tác ở non-prod, on-call có quyền điều tra ở prod theo vai trò)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn giải thích lý do Hawtio không thay thế hoàn toàn hệ thống cảnh báo tự động trong production ra sao?"
+        knowledge: "Giới hạn của công cụ kiểm tra chủ động (Interactive Console): Hawtio đòi hỏi con người mở trình duyệt để xem trạng thái hiện tại, không lưu chuỗi thời gian dài hạn để đối chiếu trước-sau sự cố nhiều ngày trước và không tự động đánh giá ngưỡng SLO để phát cảnh báo chủ động 24/7 như Prometheus/Alertmanager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn những tình huống chẩn đoán nên dùng Hawtio như một công cụ bổ trợ bằng cách nào?"
+        knowledge: "Các tình huống phát huy thế mạnh của Hawtio: kiểm tra tức thời trạng thái nội tại không có trên dashboard (như thuộc tính chi tiết một MBean cụ thể, danh sách Camel routes và processor latency tại chỗ), chụp nhanh thread dump/GC status trên một Pod đang nghi ngờ lỗi và thực hiện thao tác phục hồi khẩn cấp đã được phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá ảnh hưởng của việc truy cập console vào JVM sản xuất đối với độ ổn định của ứng dụng như thế nào?"
+        knowledge: "Chi phí và tác động lên JVM production khi sử dụng Hawtio: việc poll định kỳ qua Jolokia tạo thêm các luồng HTTP và serialize JSON lớn từ hàng loạt MBean; lấy thread dump thường xuyên hoặc gọi operation nặng (như heap inspection/GC thủ công) có thể gây pause luồng ứng dụng, do đó cần kiểm soát tần suất refresh và phạm vi truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc JMX, MBean và mô hình quản trị JVM"
+    questions:
+      - index: 0
+        question: "Bạn giải thích JMX cung cấp mô hình quản lý và quan sát các đối tượng Java như thế nào?"
+        knowledge: "Kiến trúc 3 tầng của JMX (Instrumentation, Agent, Distributed Services): tầng Instrumentation định nghĩa các tài nguyên quản lý dưới dạng MBean; tầng Agent cung cấp MBeanServer làm sổ đăng ký trung tâm cho phép tra cứu và gọi hàm chuẩn hóa; tầng Distributed Services cung cấp các connector/adaptor (RMI, hoặc Jolokia HTTP) để công cụ ngoài tương tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả vai trò của MBean server trong việc đăng ký và truy xuất các đối tượng được quản lý ra sao?"
+        knowledge: "Chức năng của `MBeanServer` (`ManagementFactory.getPlatformMBeanServer()`): đóng vai trò registry và bộ điều phối trung gian bên trong JVM—mỗi MBean phải được đăng ký gắn với một `ObjectName` duy nhất, mọi thao tác bên ngoài (đọc attribute, ghi, invoke operation, lắng nghe notification) đều đi qua MBeanServer chứ không giữ tham chiếu trực tiếp tới object."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt Standard MBean, MXBean và Dynamic MBean dựa trên cách biểu diễn thông tin quản trị như thế nào?"
+        knowledge: "Ba loại MBean phổ biến trong JMX: Standard MBean định nghĩa giao diện tĩnh qua naming convention (`Foo` triển khai `FooMBean`); MXBean (Platform MXBean) dùng tập kiểu dữ liệu mở chuẩn hóa (`OpenType` như `CompositeData`, `TabularData`) giúp client không cần class riêng của server vẫn đọc được cấu trúc phức tạp; Dynamic MBean triển khai interface `DynamicMBean` để khai báo metadata động lúc runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định các thông tin quan trọng trong ObjectName của một MBean bằng cách nào?"
+        knowledge: "Cấu trúc chuẩn của `javax.management.ObjectName` dạng `domain:key1=value1,key2=value2`: phần `domain` phân tách không gian tên thư viện/ứng dụng (như `java.lang`, `org.apache.camel`), phần `key properties` là tập cặp khóa-giá trị (thường có `type`, `name`, `context`) xác định chính xác thực thể quản lý cụ thể trong MBeanServer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích ý nghĩa của domain và key properties khi tìm kiếm MBean trên một JVM như thế nào?"
+        knowledge: "Cơ chế lọc và truy vấn mẫu (wildcard pattern matching) trên `ObjectName`: sử dụng `domain` để khoanh vùng nhanh phân hệ (`java.lang:*`, `org.apache.camel:*`) và dùng các `key properties` (`type=routes,name=*`) để lọc hàng loạt MBean cùng nhóm mà không phải duyệt toàn bộ cây MBean trên JVM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức quy ước ObjectName để tránh xung đột giữa nhiều component hoặc instance ra sao?"
+        knowledge: "Quy tắc đặt tên `ObjectName` chống `InstanceAlreadyExistsException`: sử dụng domain riêng theo tổ chức/dịch vụ (ví dụ `com.company.orders`), luôn gắn thuộc tính phân cấp rõ ràng (`type`, `name`, `id`/`context`) và bổ sung định danh instance/tenant nếu cùng một JVM chạy nhiều context hoặc nhiều bean cùng loại song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt attribute, operation và notification của một MBean trong những tình huống quản trị nào?"
+        knowledge: "Ba thành phần giao diện của một MBean: Attribute biểu diễn trạng thái hoặc tham số cấu hình (đọc số lượng hàng đợi, bật/tắt cờ); Operation là phương thức thực thi hành động quản trị (xóa cache, dừng route, reset bộ đếm); Notification là cơ chế đẩy sự kiện bất đồng bộ từ MBean tới các listener (ví dụ cảnh báo vượt ngưỡng bộ nhớ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định một MBean có attribute chỉ đọc hay có thể ghi bằng cách nào?"
+        knowledge: "Kiểm tra khả năng ghi của MBean attribute: xem metadata `MBeanAttributeInfo` trả về từ MBeanServer (`isReadable()`, `isWritable()`—hiển thị qua giao diện thuộc tính của Hawtio hoặc thao tác `list` của Jolokia), kiểm tra getter/setter trong interface `*MBean` hoặc tài liệu framework để biết thuộc tính có cho phép sửa nóng lúc runtime không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tìm hiểu kiểu dữ liệu và đơn vị đo của một MBean attribute trước khi diễn giải giá trị ra sao?"
+        knowledge: "Tránh hiểu nhầm số liệu JMX: kiểm tra `type` và `description` trong `MBeanAttributeInfo` cùng tài liệu thư viện nguồn (ví dụ thời gian là nanoseconds hay milliseconds như `ProcessCpuTime` tính bằng ns trong khi `Uptime` tính bằng ms, bộ nhớ tính bằng bytes, giá trị `-1` nghĩa là không hỗ trợ) trước khi vẽ đồ thị hoặc so sánh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định một operation có thể gây tác dụng phụ trước khi gọi từ console như thế nào?"
+        knowledge: "Đánh giá tác động của MBean Operation trước khi invoke: đọc mô tả và chữ ký tham số trong `MBeanOperationInfo` (đặc biệt trường `impact` gồm `INFO`, `ACTION`, `ACTION_INFO`), phân biệt hàm truy vấn/diagnostic thuần túy (`dumpThreads`, `getStatistics`) với hàm thay đổi trạng thái (`stop`, `suspend`, `clear`, `gc`, `shutdown`) và kiểm tra trước trên môi trường non-prod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt thao tác đọc attribute với việc invoke operation khi điều tra một lỗi ứng dụng ra sao?"
+        knowledge: "Nguyên tắc 'Read-first' khi chẩn đoán sự cố qua JMX: thao tác đọc attribute nhìn chung thụ động và ít tốn kém giúp quan sát trạng thái hiện hữu; ngược lại invoke operation có thể tiêu tốn CPU lớn (lấy dump, tính toán nặng) hoặc làm thay đổi trạng thái/mất dấu vết hiện trường lỗi (reset stats, clear cache), nên chỉ gọi sau khi đã thu thập đủ attribute và log nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá thời điểm nên tạo MBean tùy chỉnh để lộ trạng thái nghiệp vụ ra ngoài như thế nào?"
+        knowledge: "Tiêu chí triển khai Custom MBean: chỉ nên tạo khi có trạng thái nội bộ hoặc thao tác vận hành cần quan sát/điều khiển trực tiếp qua JMX/Hawtio mà framework chưa xuất sẵn (như trạng thái hàng đợi nội bộ, feature toggle cục bộ, bộ đếm xử lý batch), tránh trùng lặp với metric đã xuất qua Micrometer/OpenTelemetry trừ khi cần thao tác tương tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế một MBean cho hàng đợi xử lý công việc sao cho người vận hành hiểu được độ dài và trạng thái xử lý ra sao?"
+        knowledge: "Thiết kế giao diện MBean rõ ràng cho Work Queue: cung cấp các attribute chỉ đọc phản ánh sức khỏe tức thời (`QueueSize`, `QueueCapacity`, `ActiveWorkers`, `ProcessedCount`, `FailedCount`, `OldestItemAgeMs`, `Paused`), bảo đảm phương thức đọc thread-safe/non-blocking (O(1) dùng biến atomic thay vì khóa toàn bộ queue), và tách riêng operation có kiểm soát (`pause`, `resume`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn quyết định những thông tin nào không được công bố thành MBean vì chứa bí mật hoặc dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Kiểm soát bề mặt lộ lọt thông tin trên JMX/MBean: tuyệt đối không đăng ký attribute hoặc operation trả về mật khẩu, khóa API, token phiên, chuỗi kết nối chứa credential, khóa riêng hoặc dữ liệu cá nhân khách hàng (PII), vì mọi người dùng có quyền `read` trên Hawtio/Jolokia hoặc JMX đều có thể đọc trực tiếp các attribute này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn kiểm tra việc một MBean không xuất hiện trong console có phải do chưa được đăng ký hay do quyền truy cập ra sao?"
+        knowledge: "Cô lập nguyên nhân thiếu MBean trong Hawtio: kiểm tra log khởi động ứng dụng xem bean/component quản lý JMX có được kích hoạt và đăng ký vào đúng `MBeanServer` không; đối chiếu bằng công cụ JMX local (như `jconsole`/JMX client trong container) nếu thấy MBean tồn tại nhưng Jolokia/Hawtio không hiển thị thì nguyên nhân nằm ở chính sách phân quyền/bộ lọc Jolokia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định ảnh hưởng của class loader và vòng đời component đến thời điểm đăng ký MBean như thế nào?"
+        knowledge: "Vòng đời đăng ký và hủy đăng ký MBean: MBean chỉ xuất hiện sau khi component/bean khởi tạo xong (ví dụ `CamelContext` start hoặc `@ManagedResource` được Spring context nạp) và phải được `unregisterMBean` khi shutdown/redeploy module (trong OSGi/servlet container nhiều class loader) để tránh rò rỉ class loader và lỗi xung đột tên khi tải lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn phân biệt JMX local với remote JMX khi chẩn đoán kết nối tới một JVM ra sao?"
+        knowledge: "Cơ chế JMX Local vs Remote JMX: JMX local kết nối trong cùng máy thông qua Attach API và socket/file tạm của tiến trình JVM (không mở cổng TCP); Remote JMX sử dụng RMI registry + cổng dữ liệu động/cố định (`com.sun.management.jmxremote.port`) qua mạng TCP để công cụ bên ngoài hoặc proxy kết nối tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn phân tích những hạn chế mạng và bảo mật của remote JMX so với truy cập qua Jolokia như thế nào?"
+        knowledge: "Ưu thế của Jolokia HTTP/JSON so với JMX RMI truyền thống: Remote JMX RMI dùng giao thức nhị phân Java serialization (nhiều lỗ hổng deserialization lịch sử), yêu cầu mở hai cổng (registry + RMI server port) gây khó khăn qua NAT/firewall/Kubernetes và thiếu kiểm soát quyền chi tiết ở mức HTTP; Jolokia dùng một cổng HTTP/HTTPS chuẩn, dễ đi qua reverse proxy, hỗ trợ TLS/CORS và RBAC chi tiết theo MBean."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xác định số liệu JMX nào biểu diễn JVM chung và số liệu nào là do ứng dụng hoặc thư viện xuất ra ra sao?"
+        knowledge: "Phân biệt theo domain của `ObjectName`: các domain `java.lang`, `java.nio`, `com.sun.management` thuộc Platform MXBeans chuẩn của JVM (Memory, GarbageCollector, Threading, OperatingSystem, Runtime); còn các domain như `org.apache.camel`, `org.springframework.boot`, `com.zaxxer.hikari` hoặc domain tùy chỉnh là số liệu do thư viện và ứng dụng đăng ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn kiểm tra những MBean nào có sẵn từ nền tảng JVM trước khi bổ sung instrumentation riêng như thế nào?"
+        knowledge: "Khảo sát Platform MXBeans có sẵn (`java.lang:*`): rà soát trước các MBean chuẩn gồm `Memory`, `MemoryPool`, `GarbageCollector`, `Threading`, `ClassLoading`, `Runtime`, `OperatingSystem` và `BufferPool` (`java.nio:*`) để tận dụng ngay chỉ số runtime sẵn có thay vì viết code đo đạc lại các tài nguyên JVM cơ bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn đánh giá rủi ro truy vấn hàng loạt MBean hoặc operation tốn tài nguyên trên JVM sản xuất ra sao?"
+        knowledge: "Tác động hiệu năng của JMX bulk queries: gọi `read` wildcard trên toàn bộ `java.lang:*` hoặc hàng nghìn MBean chi tiết (như từng endpoint/processor) buộc JVM chạy reflection, khóa đồng bộ đọc bảng thread/memory và serialize khối lượng JSON khổng lồ, gây tăng CPU và áp lực cấp phát heap (GC pressure) trên ứng dụng đang tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Jolokia: cơ chế HTTP/JSON, triển khai và khám phá MBean"
+    questions:
+      - index: 0
+        question: "Bạn giải thích Jolokia chuyển các thao tác JMX thành một giao diện HTTP/JSON như thế nào?"
+        knowledge: "Cơ chế cầu nối JMX-HTTP của Jolokia: Jolokia tiếp nhận HTTP GET/POST chứa JSON request mô tả loại thao tác (`type`: `read`, `write`, `exec`, `list`, `search`), `mbean` ObjectName và tham số; agent chuyển đổi thành lời gọi API chuẩn trên `MBeanServer` trong JVM, rồi tuần tự hóa kết quả trả về (bao gồm cả kiểu dữ liệu phức tạp) thành JSON response."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trách nhiệm của Jolokia agent và Hawtio UI trong việc hiển thị dữ liệu MBean ra sao?"
+        knowledge: "Phân tách Backend Agent và Frontend UI: Jolokia agent chạy gần hoặc bên trong JVM để truy vấn MBeanServer, thực thi chính sách kiểm soát truy cập JMX và trả JSON thuần; Hawtio UI chạy trên trình duyệt gửi các request Jolokia (trực tiếp hoặc qua Hawtio proxy), phân tích cấu trúc MBean trả về để kích hoạt plugin phù hợp (JVM, Camel, JMX tree) và vẽ biểu đồ/bảng tương tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn mô hình kết nối Jolokia thích hợp khi ứng dụng và console chạy trên hai máy khác nhau như thế nào?"
+        knowledge: "Lựa chọn topology kết nối từ xa trong Hawtio: nếu ứng dụng đã mở Jolokia HTTP endpoint an toàn trong mạng quản trị, Hawtio server đóng vai trò reverse proxy (`Hawtio Connect` / proxy servlet với allowlist host) chuyển tiếp yêu cầu từ trình duyệt tới Jolokia từ xa (tránh lỗi CORS và giữ bảo mật mạng); nếu ứng dụng chỉ mở JMX RMI thì dùng Jolokia Proxy Agent làm cầu nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá ưu nhược điểm của cách triển khai Jolokia bên trong ứng dụng so với một cơ chế agent khác ra sao?"
+        knowledge: "So sánh các kiểu đóng gói Jolokia: WAR/Servlet hoặc Spring Boot Actuator integration nhúng trực tiếp vào ứng dụng dùng chung HTTP server, cấu hình bảo mật ứng dụng nhưng gắn chặt vào framework; JVM Agent (`-javaagent:jolokia-jvm.jar`) hoạt động độc lập với mọi ứng dụng Java trên cổng HTTP riêng mà không cần sửa code; Proxy Agent kết nối qua JMX RMI không cần đụng tới tiến trình đích nhưng chịu hạn chế của RMI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra một endpoint Jolokia có sẵn và đúng đường dẫn trước khi cấu hình Hawtio như thế nào?"
+        knowledge: "Xác minh endpoint Jolokia trực tiếp qua HTTP: gửi yêu cầu GET tới đường dẫn chuẩn (ví dụ `/actuator/jolokia` với Spring Boot hoặc `/jolokia/` với servlet/JVM agent) hoặc gọi thao tác `version` (`.../version`), kiểm tra HTTP 200 kèm JSON phản hồi chứa `agent` version và `protocol` để khẳng định endpoint hoạt động đúng trước khi nối từ Hawtio."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định đường đi mạng từ trình duyệt hoặc console đến Jolokia endpoint bằng các bằng chứng nào?"
+        knowledge: "Truy vết đường đi mạng tới Jolokia: kiểm tra tab Network trên DevTools trình duyệt xem UI gọi trực tiếp URL Jolokia hay gọi qua `/proxy/...` của Hawtio server; kiểm tra cấu hình proxy/ingress path rewrite; đối chiếu log truy cập tại reverse proxy và access log/Jolokia log tại ứng dụng để xác nhận request đi đúng hop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt lỗi HTTP 401, 403, 404 và 5xx khi yêu cầu Jolokia thất bại như thế nào?"
+        knowledge: "Chẩn đoán theo mã HTTP khi gọi Jolokia: `401 Unauthorized` là thiếu hoặc sai thông tin xác thực (Basic/Bearer/session); `403 Forbidden` là đã xác thực nhưng bị chính sách `jolokia-access.xml`, Spring Security hoặc Hawtio proxy allowlist chặn; `404 Not Found` là sai context path/endpoint chưa bật; `502/504` là lỗi proxy/mạng tới backend, còn `500` hoặc HTTP `200` kèm `status: 403/404/500` bên trong JSON là lỗi thực thi tầng Jolokia/MBean."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định khi nào sự cố truy cập Jolokia xuất phát từ DNS, proxy, TLS hay ứng dụng ra sao?"
+        knowledge: "Cô lập tầng lỗi kết nối Jolokia từ Hawtio: kiểm tra phân giải tên miền từ host chạy Hawtio (`nslookup`/`dig`), kiểm tra TLS handshake và chuỗi CA (`openssl s_client`) nếu dùng HTTPS tới Jolokia, kiểm tra header/rewrite và timeout tại reverse proxy trung gian, và cuối cùng gọi `curl` trực tiếp từ localhost/Pod tới cổng ứng dụng để tách lỗi mạng khỏi lỗi ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra đáp ứng JSON của một thao tác đọc Jolokia để phân biệt giá trị MBean với thông tin lỗi như thế nào?"
+        knowledge: "Cấu trúc chuẩn của JSON Response trong giao thức Jolokia: lưu ý Jolokia thường trả HTTP `200 OK` ở tầng vận chuyển nhưng mang trường `status` nội bộ trong JSON (`200` là thành công kèm `value` và `timestamp`; `403`/`404`/`500` kèm `error_type`, `error` và `stacktrace` nếu thất bại), vì vậy cần đọc trường `status` và `error` trong body JSON chứ không chỉ nhìn HTTP status code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn mô tả cách Jolokia hỗ trợ khám phá MBean và metadata phục vụ giao diện quản trị ra sao?"
+        knowledge: "Cơ chế tự động khám phá của Jolokia phục vụ Hawtio: khi Hawtio khởi tạo phiên kết nối, nó gọi lệnh `list` tới Jolokia để lấy toàn bộ cây `domain -> MBean -> attr/op/desc`; dựa vào tập domain và thuộc tính trả về, Hawtio dựng cây JMX và tự động bật/ẩn các tab plugin (ví dụ thấy domain `org.apache.camel` sẽ kích hoạt plugin Camel)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt thao tác list, read và search của Jolokia theo mục đích sử dụng như thế nào?"
+        knowledge: "Ba thao tác chỉ đọc cốt lõi trong giao thức Jolokia: `search` nhận mẫu ObjectName có wildcard để tìm danh sách tên MBean khớp điều kiện (nhẹ nhất); `list` trả về metadata mô tả cấu trúc (tên attribute, chữ ký operation, kiểu dữ liệu, mô tả) của các MBean (nặng hơn nếu lấy toàn bộ); `read` lấy giá trị dữ liệu thực tế hiện tại của một hoặc nhiều attribute trên MBean."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Jolokia: kiểm soát thao tác, hiệu năng và bảo mật đường truyền"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá rủi ro của thao tác write và exec trên Jolokia endpoint trong môi trường production ra sao?"
+        knowledge: "Mức độ nguy hiểm của `write` và `exec` qua Jolokia HTTP API: `write` cho phép sửa trực tiếp cấu hình runtime (mức log, tham số pool); `exec` cho phép gọi bất kỳ phương thức MBean công khai nào (dừng service, xóa cache, thậm chí kích hoạt lỗ hổng RCE qua một số MBean nguy hiểm như `DiagnosticCommand` hoặc MLet nếu mở toàn bộ), nên bắt buộc phải vô hiệu hóa hoặc giới hạn danh sách trắng nghiêm ngặt ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định những điều kiện cần kiểm tra trước khi cho phép gọi một MBean operation qua Jolokia ra sao?"
+        knowledge: "Checklist kiểm soát trước khi cấp phép hoặc thực thi `exec` qua Jolokia: xác minh operation nằm trong danh sách trắng đã đánh giá tác động, kiểm tra tính xác thực và vai trò người gọi (RBAC), kiểm tra tham số đầu vào hợp lệ, đánh giá trạng thái tải hiện tại của JVM đích và bảo đảm có cơ chế ghi audit log đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy tắc giới hạn các ObjectName hoặc operation có thể truy cập qua Jolokia như thế nào?"
+        knowledge: "Cấu hình chính sách kiểm soát truy cập trong `jolokia-access.xml` (policy file): sử dụng chế độ mặc định từ chối, chỉ khai báo tường minh trong `<allow>` hoặc `<commands>` các lệnh được phép (`read`, `list`, `search`, `version`) và trong `<mbean>` liệt kê chính xác cặp `name` (`ObjectName`) cùng danh sách `attribute`/`operation` cho phép đọc hoặc thực thi, chặn các MBean nhạy cảm như `com.sun.management:type=DiagnosticCommand`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt lỗi do MBean không tồn tại với lỗi do người gọi không đủ quyền truy cập ra sao?"
+        knowledge: "Phân biệt `404 InstanceNotFoundException` với `403 SecurityException` trong Jolokia: khi MBean chưa đăng ký hoặc sai `ObjectName`, JSON trả về `status: 404` và `error_type: javax.management.InstanceNotFoundException`; khi bị chặn bởi `jolokia-access.xml` hoặc RBAC của container/Hawtio, kết quả trả HTTP `403` hoặc JSON `status: 403` với thông báo từ chối theo policy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích vì sao MBean có kiểu dữ liệu phức tạp có thể cần được chuyển đổi trước khi biểu diễn thành JSON như thế nào?"
+        knowledge: "Thách thức tuần tự hóa từ Java Object sang JSON trong Jolokia: JMX cho phép trả về các kiểu đặc thù (`CompositeData`, `TabularData`, `ObjectName`, `Date`, đối tượng lồng nhau hoặc tham chiếu vòng) mà JSON chỉ hỗ trợ kiểu cơ bản; Jolokia áp dụng bộ chuyển đổi (converters/extractors) kèm giới hạn độ sâu (`maxDepth`), số phần tử (`maxCollectionSize`) và số object (`maxObjects`) để tránh đệ quy vô hạn hoặc OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định cách xử lý các giá trị CompositeData, TabularData hoặc mảng khi hiển thị bằng Hawtio ra sao?"
+        knowledge: "Biểu diễn OpenType JMX trên giao diện Hawtio: `CompositeData` (như `HeapMemoryUsage` gồm `used`, `committed`, `max`, `init`) được Jolokia ánh xạ thành JSON object và Hawtio hiển thị dạng key-value/card chi tiết; `TabularData` và mảng được ánh xạ thành JSON array/map để Hawtio render thành bảng dữ liệu có thể sắp xếp và lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích tác động của một truy vấn Jolokia nhiều MBean tới CPU và độ trễ JVM như thế nào?"
+        knowledge: "Overhead của Jolokia bulk/wildcard read và `list`: mỗi request wildcard (`read` toàn domain hoặc `list` không lọc đường dẫn) ép Jolokia duyệt nhiều MBean, gọi getter tính toán số liệu tức thời và cấp phát chuỗi JSON lớn trong heap JVM; nếu nhiều tab Hawtio mở đồng thời với chu kỳ ngắn, lượng garbage sinh ra tăng vọt kéo theo CPU và GC pause tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn tần suất làm mới dữ liệu console để cân bằng mức độ cập nhật và tải lên ứng dụng ra sao?"
+        knowledge: "Tinh chỉnh polling interval (`Update rate` trong Hawtio Preferences): không để mức làm mới quá dày (1s) cho nhiều người dùng cùng mở vào JVM production; chọn ngưỡng vừa đủ cho điều tra (5s-10s hoặc tạm dừng auto-refresh khi chỉ đọc cấu hình tĩnh/thread dump) và sử dụng `bulk` request của Jolokia để gom nhiều lần đọc thành một HTTP call."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra vì sao một attribute đọc trực tiếp từ JMX khác với giá trị hiển thị qua giao diện Hawtio như thế nào?"
+        knowledge: "Nguyên nhân sai lệch giá trị giữa JMX gốc và Hawtio UI: khác biệt thời điểm lấy mẫu giữa hai lần đọc đối với số liệu biến động nhanh; phép chuyển đổi đơn vị hoặc làm tròn ở UI (bytes sang MiB, ns sang ms); giới hạn cắt ngắn `maxCollectionSize`/`maxDepth` của Jolokia; hoặc Hawtio đang hiển thị giá trị tính toán tổng hợp (tốc độ delta giữa hai lần poll) thay vì bộ đếm thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định những thông tin nào cần ghi log khi một lệnh Jolokia bị từ chối hoặc không thực thi thành công ra sao?"
+        knowledge: "Chuẩn bị dữ liệu log cho lỗi/từ chối Jolokia: ghi rõ danh tính người dùng/client IP nguồn, thời điểm UTC, loại lệnh Jolokia (`read`/`write`/`exec`), `ObjectName` và tên attribute/operation đích, lý do từ chối (lỗi xác thực, vi phạm `jolokia-access.xml` hay ngoại lệ JMX) để phục vụ cả debug lẫn điều tra bảo mật (tránh ghi tham số chứa mật khẩu)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá ảnh hưởng của reverse proxy hoặc ingress đến các header và chính sách truy cập Jolokia như thế nào?"
+        knowledge: "Tác động của Reverse Proxy/Ingress tới Jolokia: proxy có thể chỉnh sửa hoặc xóa các header quan trọng (`Origin`, `Referer`, `Authorization`, `X-Forwarded-Host`, `X-Forwarded-Proto`), áp giới hạn kích thước request/response cho truy vấn `list` lớn, hoặc thay đổi IP nguồn khiến cơ chế lọc `<remote><host>` trong `jolokia-access.xml` nhận sai IP của proxy thay vì client thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra cấu hình CORS khi Hawtio UI và endpoint quản trị nằm ở các origin khác nhau ra sao?"
+        knowledge: "Kiểm chứng Cross-Origin Resource Sharing (CORS) cho Jolokia: khi trình duyệt tải Hawtio từ một domain/cổng khác với URL Jolokia, trình duyệt gửi preflight `OPTIONS` kèm header `Origin`; cần kiểm tra `<cors>` trong `jolokia-access.xml` (hoặc cấu hình Spring/proxy) chỉ cho phép chính xác origin tin cậy (tránh `*` đi kèm `Access-Control-Allow-Credentials: true`) và hỗ trợ header xác thực cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn phân biệt nhu cầu truy cập HTTP/HTTPS của Jolokia với cổng JMX remote khi lập chính sách firewall như thế nào?"
+        knowledge: "Thiết kế Firewall Rule cho quản trị JVM: nếu dùng Jolokia, chỉ cần mở cổng HTTP/HTTPS quản trị cố định giữa Hawtio server (hoặc mạng quản trị) và Pod/VM ứng dụng, đóng hoàn toàn cổng JMX RMI động; ngược lại nếu dùng Jolokia Proxy tới JMX RMI từ xa, phải cố định cả RMI registry port và RMI server port trong phạm vi mạng nội bộ hẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định hậu quả của việc public Jolokia endpoint trực tiếp ra Internet mà không có kiểm soát truy cập như thế nào?"
+        knowledge: "Rủi ro nghiêm trọng khi phơi bày Jolokia ra mạng công cộng không bảo vệ: kẻ tấn công có thể liệt kê toàn bộ kiến trúc hệ thống (`list`), đọc system properties/biến môi trường chứa bí mật, gây DoS bằng truy vấn nặng hoặc khai thác `exec` trên các MBean hệ thống (như `DiagnosticCommand`, Logback reload, Spring/Camel MBean) dẫn đến thực thi mã từ xa (RCE)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế mô hình truy cập qua mạng quản trị riêng để không mở endpoint Jolokia cho người dùng cuối ra sao?"
+        knowledge: "Cách ly mặt phẳng quản trị (Management Plane Isolation): chạy endpoint Jolokia/Actuator trên cổng riêng (`management.server.port`) tách biệt với cổng traffic người dùng, chỉ gắn với Ingress/Service nội bộ không public ra Internet, áp dụng Kubernetes NetworkPolicy chỉ cho phép kết nối từ Pod Hawtio hoặc mạng VPN/Bastion quản trị kèm xác thực bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra tính tương thích của phiên bản Hawtio và Jolokia theo bản phân phối đang sử dụng như thế nào?"
+        knowledge: "Rà soát tương thích giữa Hawtio và Jolokia: kiểm tra bảng phát hành của Hawtio (ví dụ Hawtio v2/v3 dùng Jolokia 1.x trên `javax.servlet`, Hawtio v4 nâng lên Jolokia 2.x trên `jakarta.servlet`), kiểm chứng định dạng đường dẫn API, phản hồi `list`/`read` và cấu hình `jolokia-access.xml` (một số thẻ/chính sách thay đổi giữa Jolokia 1 và 2)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kết nối JVM và điều hướng trên Hawtio Console"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cách Hawtio khám phá các nhóm MBean và hiển thị thông tin trong giao diện như thế nào?"
+        knowledge: "Cơ chế JMX Tree và Plugin Discovery của Hawtio: ngay khi kết nối, UI gọi Jolokia `list` lấy danh sách các domain và MBean, nhóm chúng theo cấu trúc cây (`domain -> type -> name`) trong tab JMX, đồng thời kiểm tra sự hiện diện của các domain đặc trưng (như `java.lang`, `org.apache.camel`, `org.springframework.boot`) để kích hoạt các plugin giao diện tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định tiêu chí để lựa chọn JVM mục tiêu khi quản lý nhiều instance cùng ứng dụng ra sao?"
+        knowledge: "Tiêu chí khoanh vùng JVM instance cần kiểm tra trong môi trường đa replica: dựa vào tên Pod/hostname, IP nội bộ, chỉ số lỗi hoặc latency bất thường trên dashboard metrics/logs (hoặc `trace_id`/`pod` từ dòng log lỗi) để chọn chính xác instance đang gặp vấn đề trong danh sách kết nối Hawtio Connect thay vì thao tác ngẫu nhiên qua Load Balancer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức tên hiển thị và nhãn môi trường để tránh thao tác nhầm sang JVM production như thế nào?"
+        knowledge: "Kỹ thuật phòng tránh thao tác nhầm môi trường trên Console: cấu hình rõ ràng tên kết nối theo quy ước `<env>-<cluster>-<service>-<instance>`, kích hoạt tùy chọn tùy biến giao diện Hawtio (màu thanh điều hướng hoặc banner cảnh báo đỏ cho production vs xanh cho dev/staging) và tách biệt instance console/tài khoản truy cập giữa non-prod và prod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra trạng thái kết nối từ Hawtio đến một JVM khi giao diện không tải được dữ liệu như thế nào?"
+        knowledge: "Trình tự kiểm tra khi tab Hawtio Connect báo lỗi kết nối hoặc treo: kiểm tra URL/cổng/context path đích có đúng Jolokia endpoint không, kiểm tra `Test connection` trong màn hình Connect, xem DevTools Network tab tìm mã lỗi HTTP trả về từ `/proxy/...`, và kiểm tra log của Hawtio server xem proxy allowlist hoặc kết nối mạng có bị chặn không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt lỗi trình duyệt không tải được Hawtio UI với lỗi UI không đọc được Jolokia endpoint ra sao?"
+        knowledge: "Phân tách lỗi Frontend UI vs lỗi Backend Jolokia: nếu trình duyệt báo 404/502 khi mở trang gốc hoặc màn hình trắng do thiếu file `.js`/asset (lỗi `base href`/context path) thì là lỗi tải Hawtio UI; nếu khung giao diện Hawtio mở được nhưng dữ liệu MBean trống kèm lỗi khi gọi `/jolokia` hoặc `/proxy` thì là lỗi kết nối/xác thực/CORS tới Jolokia endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ý nghĩa của các thông tin version, process uptime và runtime arguments khi bắt đầu điều tra ra sao?"
+        knowledge: "Giá trị của màn hình Runtime/JVM overview khi mở đầu điều tra: `VmVersion`/`SpecVersion` xác nhận phiên bản JDK; `Uptime` và `StartTime` cho biết tiến trình có vừa tự restart/crash gần đây không; `InputArguments` tiết lộ các cờ cấu hình quan trọng đang chạy thực tế (`-Xmx`, GC collector, `-javaagent`, tham số TLS/JMX) so với kỳ vọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định phần nào trong Hawtio cung cấp khả năng truy vấn MBean thô khi plugin chuyên biệt không có như thế nào?"
+        knowledge: "Sử dụng tab `JMX` (MBean Browser) tổng quát trong Hawtio: cho phép duyệt trực tiếp mọi domain và `ObjectName` đã đăng ký trong `MBeanServer`, xem bảng Attributes/Operations/Notifications thô, xem đồ thị chuỗi thời gian tạm thời cho attribute dạng số và gọi operation trực tiếp ngay cả với các thư viện hoặc Custom MBean không có plugin UI riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra một MBean được tìm thấy nhưng attribute không hiển thị như kỳ vọng bằng cách nào?"
+        knowledge: "Chẩn đoán attribute thiếu hoặc không hiển thị đúng trong JMX tab: gọi trực tiếp Jolokia `list` và `read` trên `ObjectName` đó để xác nhận MBeanServer có trả về thuộc tính không; kiểm tra xem `jolokia-access.xml` có chặn quyền đọc attribute đó không, kiểu dữ liệu trả về có quá phức tạp/vượt `maxDepth` hoặc getter bên trong MBean có đang ném exception khi đọc không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn cách lọc MBean theo domain và ObjectName khi một JVM có hàng nghìn MBean ra sao?"
+        knowledge: "Kỹ thuật điều hướng nhanh trên cây MBean lớn: tận dụng ô Filter trên JMX tree theo `domain` hoặc thuộc tính đặc trưng (`type=routes`, tên bean), thu gọn các domain không liên quan, hoặc dùng URL/bookmark trực tiếp tới `ObjectName` trọng tâm và thao tác Jolokia `search` thay vì mở rộng toàn bộ cây gây chậm trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt dữ liệu runtime JVM với dữ liệu của thư viện tích hợp như Camel trong màn hình quản trị như thế nào?"
+        knowledge: "Phân tầng quan sát trên Hawtio Console: tab `Runtime`/`Threads` đọc từ Platform MXBeans (`java.lang:*`) phản ánh sức khỏe hạ tầng tiến trình JVM (heap, GC, thread, CPU); các tab chuyên biệt (như `Camel`, `Spring Boot`, `Logs`) đọc từ domain MBean riêng của framework (`org.apache.camel:*`, `org.springframework.boot:*`) phản ánh trạng thái luồng nghiệp vụ và tích hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định tác động của quyền Jolokia đến các chức năng mà một plugin Hawtio có thể hiển thị ra sao?"
+        knowledge: "Cơ chế ẩn/hiện chức năng dựa trên quyền RBAC của Hawtio/Jolokia (`canInvoke` checks): trước khi render các nút thao tác (như Start/Stop Camel route, Edit attribute, Dump threads), Hawtio gọi kiểm tra quyền qua JMX/Jolokia (`JMXSecurityMBean.canInvoke` hoặc phản hồi policy); nếu người dùng thiếu quyền `exec`/`write`, các nút thao tác sẽ bị vô hiệu hóa hoặc ẩn đi trên UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá khi nào nên dùng chế độ chỉ đọc hoặc môi trường sao chép để khảo sát các MBean chưa rõ tác dụng như thế nào?"
+        knowledge: "Nguyên tắc an toàn khi khám phá MBean lạ: không thử nghiệm ghi attribute hoặc bấm `Execute` trên các operation chưa rõ tác dụng trên JVM production; luôn dùng tài khoản chỉ đọc (`viewer`) để khảo sát trên prod và thực hiện kiểm thử hành vi của MBean operation trên môi trường staging/local sao chép trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra khả năng truy cập console từ các trình duyệt hoặc người dùng có vai trò khác nhau như thế nào?"
+        knowledge: "Kiểm thử ma trận truy cập Console: kiểm chứng với ít nhất hai nhóm vai trò (Read-only viewer vs Admin/Operator) trên trình duyệt sạch (Incognito không cache session cũ), xác nhận luồng đăng nhập SSO/Basic, kiểm tra tab được phép hiển thị và kiểm tra cơ chế `canInvoke` khóa đúng các nút chỉnh sửa đối với tài khoản chỉ đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định những thao tác trên console cần quy trình xác nhận và ghi nhận thay đổi trước khi thực hiện ra sao?"
+        knowledge: "Phân loại thao tác thay đổi trạng thái cần kiểm soát quy trình (Change Control): mọi hành động tác động trực tiếp luồng dữ liệu hoặc hiệu năng như `stop`/`suspend` Camel route, thay đổi mức log toàn cục, xóa cache lớn, thay đổi kích thước pool hoặc trigger heap/GC phải có vé sự cố/change ticket, xác nhận chéo (peer review) và ghi nhận lại sau thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế checklist kết nối một JVM mới vào console khi endpoint, chứng chỉ và tài khoản khác môi trường như thế nào?"
+        knowledge: "Checklist cấu hình kết nối JVM mới trên Hawtio: (1) xác nhận URL, cổng quản trị, context path Jolokia và tên môi trường rõ ràng; (2) xác nhận truststore/CA của Hawtio tin cậy chứng chỉ TLS của JVM đích; (3) xác nhận tài khoản/token kết nối đúng phạm vi quyền; (4) kiểm tra `hawtio.proxyWhitelist` cho phép đích mới; (5) chạy smoke test read-only."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá tác động của việc một JVM bị restart trong lúc Hawtio đang hiển thị số liệu ra sao?"
+        knowledge: "Hành vi của Hawtio khi JVM đích khởi động lại: các lần poll Jolokia định kỳ lập tức nhận lỗi kết nối (`502`/`503`/timeout) và đồ thị thời gian thực bị ngắt; sau khi JVM lên lại, mọi bộ đếm JMX tích lũy (`Uptime`, `CollectionCount`, Camel `ExchangesCompleted`) đều reset về 0 (và IP Pod trong Kubernetes có thể thay đổi làm địa chỉ kết nối cũ không còn hợp lệ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn phân tích nguyên nhân số liệu thay đổi hoặc biến mất khi người dùng chuyển giữa các instance như thế nào?"
+        knowledge: "Tính cục bộ theo từng JVM của dữ liệu Hawtio: mỗi kết nối Hawtio chỉ đọc bộ nhớ MBeanServer của một tiến trình JVM đơn lẻ tại thời điểm hiện tại, nên mỗi replica có lịch sử tải, thời gian uptime, bộ đếm GC và danh sách MBean động hoàn toàn riêng biệt (hoặc đang kết nối qua Load Balancer round-robin khiến mỗi lần poll nhảy sang một Pod khác nhau)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giám sát bộ nhớ JVM và Garbage Collection qua Hawtio"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn các chỉ số heap used, committed và max để đánh giá trạng thái bộ nhớ JVM như thế nào?"
+        knowledge: "Ý nghĩa ba ngưỡng `MemoryUsage` trong `java.lang:type=Memory`: `used` là dung lượng đối tượng thực sự đang chiếm dụng; `committed` là phần bộ nhớ JVM đã xin cấp phát và đảm bảo từ OS (nằm giữa `init` và `max`); `max` (`-Xmx`) là trần tối đa. Đánh giá độ an toàn bằng tỷ lệ `used / max` sau các chu kỳ GC thay vì chỉ so sánh `used / committed`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt heap memory với non-heap memory và phần tài nguyên tiến trình nằm ngoài heap ra sao?"
+        knowledge: "Phân rã vùng nhớ tiến trình JVM: Heap memory chứa các đối tượng Java được GC quản lý (`HeapMemoryUsage`); Non-heap memory (`NonHeapMemoryUsage` trong JMX) chứa Metaspace, Code Cache và Compressed Class Space; ngoài ra tiến trình OS còn tiêu thụ Native Memory ngoài JMX (Thread stacks, DirectByteBuffer/Off-heap, JNI, GC internal structures) khiến RSS container lớn hơn `Xmx + NonHeap`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đọc thông tin memory pool qua MXBean để xác định vùng nào đang tăng sử dụng bộ nhớ như thế nào?"
+        knowledge: "Phân tích chi tiết qua `java.lang:type=MemoryPool,name=*`: theo dõi riêng từng vùng như Eden/Survivor (Young Gen nơi cấp phát ngắn hạn), Tenured/Old Gen (nơi giữ đối tượng sống lâu—tăng liên tục báo hiệu leak hoặc cache phình to), Metaspace và CodeHeap để xác định chính xác vùng nhớ nào đang chạm ngưỡng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ý nghĩa của Metaspace và class metadata khi ứng dụng liên tục tải class mới ra sao?"
+        knowledge: "Cơ chế vùng nhớ Metaspace (từ Java 8 thay PermGen, nằm ở Native Memory): lưu giữ siêu dữ liệu class đã nạp. Nếu ứng dụng tạo dynamic proxy/reflection class liên tục (như Groovy/Jackson/CGLIB/hot redeploy) mà ClassLoader không được giải phóng, `Metaspace` sẽ tăng liên tục gây `OutOfMemoryError: Metaspace` hoặc đẩy RSS container vượt limit nếu không đặt `-XX:MaxMetaspaceSize`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá dấu hiệu rò rỉ bộ nhớ từ xu hướng heap sau GC thay vì chỉ nhìn giá trị đang dùng như thế nào?"
+        knowledge: "Nguyên tắc nhận diện Memory Leak qua đồ thị 'Răng cưa' (Sawtooth pattern): khi cấp phát bình thường, Heap tăng rồi rơi về một đường đáy ổn định sau mỗi chu kỳ Full/Mixed GC (`CollectionUsage`); dấu hiệu memory leak là đường đáy (baseline `used` ngay sau GC) tịnh tiến đi lên liên tục theo thời gian cho tới khi chạm `max`, kéo theo tần suất GC dày đặc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt mức heap sử dụng cao do cache hợp lệ với triệu chứng thiếu bộ nhớ bằng cách nào?"
+        knowledge: "Phân biệt Cache hợp lệ vs Thiếu bộ nhớ/Leak: Cache hợp lệ tăng lên tới ngưỡng dung lượng cấu hình (cap/eviction limit) rồi đi ngang ổn định với tỷ lệ GC pause thấp; thiếu bộ nhớ/leak thể hiện qua việc dù GC chạy liên tục (`CollectionCount` và `CollectionTime` tăng dựng đứng), lượng heap giải phóng được ngày càng ít và latency toàn ứng dụng sụt giảm nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng thông tin garbage collector MXBean để theo dõi số lần và thời gian GC như thế nào?"
+        knowledge: "Đọc các chỉ số từ `java.lang:type=GarbageCollector,name=*`: theo dõi `CollectionCount` (tổng số lần GC tích lũy của collector Young hoặc Old) và `CollectionTime` (tổng thời gian mili-giây dành cho GC), cùng `LastGcInfo` (thời lượng và mức sử dụng các pool trước/sau lần GC gần nhất) để tính tốc độ GC và phần trăm thời gian JVM bận dọn rác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá tác động của các lần dừng GC dài tới latency yêu cầu và trải nghiệm người dùng ra sao?"
+        knowledge: "Ảnh hưởng của Stop-The-World (STW) GC pauses: trong pha STW, mọi luồng ứng dụng bị tạm dừng hoàn toàn; một lần Full GC kéo dài vài giây tạo ngay đỉnh nhọn p99 latency, gây timeout các lời gọi RPC/HTTP từ client, làm rớt health check liveness/readiness của Kubernetes và kích hoạt retry storm từ các dịch vụ gọi lên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định vì sao chỉ so sánh tổng số lần GC không đủ để chẩn đoán hiệu năng như thế nào?"
+        knowledge: "Hạn chế của chỉ số `CollectionCount` đơn lẻ: hàng trăm lần Young GC ngắn (vài mili-giây mỗi lần) thường hoàn toàn bình thường và ít ảnh hưởng SLA, trong khi chỉ 1-2 lần Full GC kéo dài 10 giây có thể làm sập kết nối cả hệ thống. Cần luôn đối chiếu `CollectionCount` cùng `CollectionTime` (thời gian trung bình/tối đa mỗi lần pause) và tỷ lệ `% CPU time spent in GC`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra sự khác nhau giữa số liệu GC theo phiên bản JVM và collector đang sử dụng ra sao?"
+        knowledge: "Đặc thù `GarbageCollector` MXBean theo loại Collector (G1GC, Parallel, ZGC, Shenandoah): tên MBean thay đổi theo thuật toán (ví dụ `G1 Young Generation`/`G1 Old Generation` vs `ZGC Cycles`/`ZGC Pauses`); đặc biệt ở các collector đồng thời độ trễ thấp như ZGC/Shenandoah, `CollectionTime` có thể phản ánh tổng thời gian pha đồng thời hoặc pha pause ngắn khác nhau giữa các bản JDK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định dấu hiệu JVM đang gặp áp lực cấp phát đối tượng từ các chỉ số có sẵn như thế nào?"
+        knowledge: "Nhận diện High Allocation Rate qua JMX: quan sát tốc độ dốc lên rất nhanh của Eden Space trong `MemoryPool` giữa các lần thu gom, tần suất `Young Generation` GC tăng đột biến tỷ lệ với tải request hoặc xử lý payload lớn, đồng thời một phần đối tượng sống sót tràn sớm sang Old Gen (premature promotion) làm tăng tần suất Mixed/Full GC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giám sát CPU, Thread, Class Loading và cấu hình JVM Runtime"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt CPU của tiến trình JVM với mức sử dụng CPU của toàn hệ thống trong điều tra ra sao?"
+        knowledge: "Phân biệt hai chỉ số trong `java.lang:type=OperatingSystem`: `ProcessCpuLoad` (mức CPU riêng tiến trình JVM đang dùng trên tổng số nhân khả dụng của container/host) và `SystemCpuLoad` (tổng tải CPU của cả máy chủ/VM). Nếu `SystemCpuLoad` đạt 100% nhưng `ProcessCpuLoad` thấp, nguyên nhân nghẽn đến từ tiến trình khác (noisy neighbor) hoặc I/O wait cấp OS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá dữ liệu về số thread hiện tại, peak thread và daemon thread để phát hiện bất thường như thế nào?"
+        knowledge: "Đọc bộ chỉ số `java.lang:type=Threading`: theo dõi `ThreadCount` (tổng thread sống hiện tại), `PeakThreadCount` (đỉnh lịch sử giúp phát hiện từng có burst), `DaemonThreadCount` và `TotalStartedThreadCount` (tốc độ tạo thread mới). Nếu `ThreadCount` tăng dần không giảm là dấu hiệu thread leak (tạo Executor/thread không đóng) dễ dẫn đến `OutOfMemoryError: unable to create native thread`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt trạng thái RUNNABLE, BLOCKED, WAITING và TIMED_WAITING của thread Java như thế nào?"
+        knowledge: "Ý nghĩa 4 trạng thái `Thread.State` trên tab Threads của Hawtio: `RUNNABLE` đang thực thi trên CPU hoặc chờ I/O socket ở tầng OS; `BLOCKED` đang bị kẹt chờ vào khối `synchronized` (dấu hiệu lock contention); `WAITING` chờ vô thời hạn tín hiệu (`Object.wait`, `LockSupport.park` như worker pool rảnh); `TIMED_WAITING` chờ có giới hạn thời gian (`sleep`, `wait(timeout)`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng thread dump để xác định luồng đang giữ lock và những luồng đang chờ như thế nào?"
+        knowledge: "Kỹ thuật đọc Thread Dump (`Threading.dumpAllThreads`): tìm các luồng ở trạng thái `BLOCKED` ghi `waiting to lock <0x...>` (hoặc `parking to wait for <0x...>` với `ReentrantLock`), sau đó tra cứu chính địa chỉ định danh khóa `<0x...>` đó trong toàn bộ dump để tìm đúng luồng đang giữ (`locked <0x...>`) và xem stack trace của nó đang bị kẹt ở thao tác nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra dấu hiệu deadlock được JVM phát hiện và đối chiếu với triệu chứng ứng dụng ra sao?"
+        knowledge: "Phát hiện Deadlock qua `ThreadingMXBean` (`findDeadlockedThreads` / `findMonitorDeadlockedThreads`) hiển thị trực tiếp trong tab Threads của Hawtio: JVM xác nhận vòng tròn giữ-chờ khóa giữa hai hay nhiều thread (kể cả `synchronized` monitor lẫn `OwnableSynchronizer`), đối chiếu với triệu chứng ứng dụng bị treo cục bộ, thread pool cạn dần và CPU tụt xuống thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt tình trạng thiếu thread xử lý với tình trạng nghẽn ở database hoặc mạng bằng những bằng chứng nào?"
+        knowledge: "Phân tích Stack Trace của các luồng `RUNNABLE`/`WAITING` trong Thread Dump: nếu hàng loạt worker thread đang ở trạng thái `RUNNABLE` nhưng đỉnh call stack nằm tại `SocketInputStream.socketRead0` / JDBC driver / HTTP client, hoặc `WAITING` chờ connection từ HikariCP pool, thì nguyên nhân là nghẽn DB/mạng downstream (tăng thêm thread chỉ làm nặng thêm); ngược lại nếu CPU bão hòa hoặc hàng đợi task đầy trong khi DB rảnh mới là thiếu thread."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá rủi ro lấy nhiều thread dump liên tiếp khi JVM đang chịu tải lớn như thế nào?"
+        knowledge: "Chi phí của `dumpAllThreads(true, true)`: để chụp ảnh nhất quán các monitor và synchronizer, JVM phải đạt safepoint tạm dừng các thread trong thời gian ngắn và cấp phát cấu trúc `ThreadInfo[]` lớn (kèm serialize JSON qua Jolokia). Lấy dump liên tục với tần suất dày đặc trên JVM có hàng nghìn thread sẽ làm tăng độ trễ và áp lực bộ nhớ đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tìm nguyên nhân một pool thread tăng đến ngưỡng cấu hình mà throughput không tăng như thế nào?"
+        knowledge: "Hiện tượng bão hòa Thread Pool (Little's Law & Bottleneck): khi số thread hoạt động chạm `maxPoolSize` nhưng RPS không tăng (thậm chí giảm), cần đối chiếu thread dump xem các thread đang tranh chấp cùng một lock chung (Amdahl's Law), bị kẹt chờ downstream chậm, hay cạnh tranh CPU gây context-switching overhead quá mức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định giới hạn của dữ liệu JMX trong việc đo native memory hoặc memory leak ngoài heap ra sao?"
+        knowledge: "Điểm mù ngoài Heap của JMX tiêu chuẩn: Platform MXBeans chỉ đo được Heap, Metaspace, Code Cache và `BufferPool` (`direct`/`mapped`), không nhìn thấy chi tiết rò rỉ bộ nhớ từ thư viện JNI/C++, cấp phát `Unsafe.allocateMemory` không qua NIO pool, thread stack hay phân mảnh bộ nhớ `glibc malloc`. Khi RSS Pod tăng tới mức `OOMKilled` mà Heap/Metaspace vẫn thấp, phải chuyển sang Native Memory Tracking (`-XX:NativeMemoryTracking`) hoặc profiler OS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quyết định khi nào cần kết hợp Hawtio với heap dump, profiler hoặc công cụ JVM khác ra sao?"
+        knowledge: "Lộ trình leo thang công cụ chẩn đoán Java: dùng Hawtio quan sát nhanh xu hướng JMX, trạng thái thread, Camel route và lấy thread dump nhẹ; chuyển sang **Java Flight Recorder (JFR)** hoặc async-profiler khi cần phân tích CPU hotspot/allocation rate/lock contention ít overhead; và lấy **Heap Dump** (`jcmd GC.heap_dump` phân tích bằng Eclipse MAT) khi cần truy vết chính xác chuỗi tham chiếu gây memory leak trong Old Gen."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đọc dữ liệu class loading để nhận diện bất thường khi module ứng dụng được triển khai nhiều lần như thế nào?"
+        knowledge: "Theo dõi `java.lang:type=ClassLoading`: kiểm tra `LoadedClassCount` (số class đang nạp), `TotalLoadedClassCount` và `UnloadedClassCount`. Nếu sau mỗi lần hot-redeploy hoặc xử lý dynamic script mà `LoadedClassCount` tăng tịnh tiến trong khi `UnloadedClassCount` không tăng tương ứng kèm Metaspace phình to, đó là dấu hiệu ClassLoader leak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá dữ liệu về uptime và số lần restart để phân biệt sự cố liên tục với sự cố tạm thời ra sao?"
+        knowledge: "Đối chiếu `RuntimeMXBean.Uptime` trên Hawtio với lịch sử restart Pod/service: một instance có `Uptime` rất ngắn lặp đi lặp lại kết hợp lỗi ở các service phụ thuộc cho thấy tiến trình đang crash/OOMKilled theo chu kỳ (crash loop); ngược lại `Uptime` dài ổn định giúp loại trừ giả thuyết restart tiến trình và tập trung tìm trạng thái tích tụ (leak, deadlock)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định ý nghĩa của system properties và JVM arguments khi kiểm tra cấu hình runtime như thế nào?"
+        knowledge: "Kiểm chứng cấu hình thực thi qua `RuntimeMXBean` (`InputArguments`, `SystemProperties`): xác nhận các tham số thực sự có hiệu lực sau khi ghép từ Dockerfile, entrypoint script, ConfigMap và Helm (`-Xmx`, `-XX:+UseG1GC`, `-Dspring.profiles.active`, `-Djavax.net.ssl.trustStore`), phát hiện lỗi ghi đè cờ hoặc thiếu tham số môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn bảo vệ thông tin nhạy cảm có thể xuất hiện trong system properties hoặc JVM arguments như thế nào?"
+        knowledge: "Phòng chống lộ bí mật qua `RuntimeMXBean`: tuyệt đối không truyền mật khẩu DB, API key hay token qua dòng lệnh `-Dsecret=...` hoặc `System.setProperty` (vì chúng hiển thị công khai trên tab Runtime của Hawtio và lệnh `ps`), thay vào đó nạp bí mật qua file mount/Vault hoặc biến môi trường được kiểm soát và cấu hình ẩn thuộc tính nhạy cảm ở tầng quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn lựa chọn chỉ số JMX cần so sánh trước và sau khi triển khai một phiên bản ứng dụng mới ra sao?"
+        knowledge: "Bộ chỉ số Baseline JMX trước-sau phát hành (Release Verification): so sánh cùng mức tải giữa phiên bản cũ và mới về tỷ lệ Heap sau GC (`CollectionUsage`), tần suất và thời gian GC (`CollectionCount`/`CollectionTime`), số `ThreadCount` và trạng thái `BLOCKED`, `LoadedClassCount`, cùng thời gian xử lý trung bình của các MBean nghiệp vụ/Camel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xác định bằng chứng nào từ JVM cho thấy lỗi bắt nguồn từ GC, thread contention hay tài nguyên ngoài JVM như thế nào?"
+        knowledge: "Ma trận phân loại nguyên nhân gốc từ bằng chứng JVM trên Hawtio: **Do GC** khi Heap sau GC chạm trần `max` và `CollectionTime` tăng vọt đồng thời với độ trễ; **Do Thread Contention** khi nhiều thread `BLOCKED` tụ vào một địa chỉ lock dù CPU chưa hẳn tối đa; **Do ngoài JVM** khi nhiều thread `RUNNABLE`/`WAITING` dừng tại I/O socket DB/HTTP hoặc `SystemCpuLoad` cao trong khi `ProcessCpuLoad` thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Plugin Apache Camel: cấu trúc Context, Route và trạng thái vận hành"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của Apache Camel trong những luồng tích hợp được quan sát qua Hawtio như thế nào?"
+        knowledge: "Vai trò của Apache Camel trong kiến trúc tích hợp doanh nghiệp: triển khai các mẫu Enterprise Integration Patterns (EIP) để định tuyến, biến đổi, lọc, gộp và điều phối thông điệp giữa nhiều giao thức khác nhau (HTTP, Kafka, JMS, FTP, File, Database); Hawtio cung cấp plugin chuyên biệt trực quan hóa sơ đồ các route và luồng message này theo thời gian thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vì sao Camel đăng ký MBean để người quản trị xem trạng thái context, route và processor ra sao?"
+        knowledge: "Mô hình JMX Instrumentation tích hợp của Apache Camel (`camel-management`): khi khởi chạy, Camel tự động đăng ký hệ thống MBean phân cấp dưới domain `org.apache.camel` (gồm `context`, `routes`, `processors`, `endpoints`, `components`, `threadpools`), phơi bày đầy đủ số liệu thông lượng, độ trễ xử lý và các operation điều khiển vòng đời mà không cần viết code giám sát thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra điều kiện để plugin Camel của Hawtio hiển thị các route đang chạy như thế nào?"
+        knowledge: "Điều kiện kích hoạt tab Camel trên Hawtio: ứng dụng Java phải có dependency `camel-management` (JMX không bị tắt bằng `jmxEnabled=false`), `CamelContext` đã khởi động và đăng ký các MBean dưới `org.apache.camel:*`, endpoint Jolokia cho phép thao tác `list` và `read` đối với domain `org.apache.camel`, và phiên bản Hawtio hỗ trợ phiên bản Camel tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định nguyên nhân plugin Camel không xuất hiện dù ứng dụng có sử dụng Camel bằng cách nào?"
+        knowledge: "Gỡ lỗi mất tab Camel trong Hawtio: mở tab `JMX` kiểm tra xem domain `org.apache.camel` có tồn tại không; nếu không có thì kiểm tra ứng dụng đã thêm `camel-management` chưa hoặc có bị tắt JMX trong cấu hình (`camel.springboot.jmx-enabled=false`) không; nếu có MBean nhưng tab Camel không hiện thì kiểm tra quyền đọc trong `jolokia-access.xml` hoặc lỗi console trình duyệt/tương thích phiên bản plugin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt CamelContext với từng route khi xem cấu trúc tích hợp trong console như thế nào?"
+        knowledge: "Phân cấp quản lý của Apache Camel: `CamelContext` là bộ chứa runtime cấp cao nhất quản lý cấu hình dùng chung, registry, error handler mặc định, components và vòng đời chung; bên trong một `CamelContext` chứa nhiều `Route` độc lập (mỗi route có `from` consumer, chuỗi EIP/processor xử lý và `to` producer có thể start/stop/suspend riêng lẻ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đọc route ID, endpoint và processor để hiểu đường đi của một exchange trong Camel như thế nào?"
+        knowledge: "Đọc cấu trúc Route Diagram và bảng MBean trên Camel plugin: mỗi route có `RouteId` định danh; luồng đi bắt đầu từ Consumer Endpoint (`from(...)`), đi tuần tự qua từng `Processor` (transform, choice, filter, split, log) hoặc Producer Endpoint (`to(...)`), trong đó mỗi bước đều ghi nhận số lần đi qua, thời gian xử lý và trạng thái lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy ước route ID giúp tìm nhanh route từ cảnh báo hoặc log lỗi như thế nào?"
+        knowledge: "Chuẩn hóa đặt tên `routeId()` trong Camel DSL: thay vì để Camel tự sinh tên ngẫu nhiên (`route1`, `route2` dễ thay đổi khi thêm/bớt route), luôn đặt ID tường minh theo quy ước `<domain>-<source>-to-<target>-route` (ví dụ `order-kafka-to-erp-route`) khớp với tên logger/MDC và nhãn cảnh báo để tra cứu tức thì trên Hawtio."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định dữ liệu nào có thể sử dụng để so sánh số exchange hoàn tất, thất bại và đang xử lý ra sao?"
+        knowledge: "Các thuộc tính thống kê cốt lõi trên `ManagedRouteMBean`: `ExchangesTotal` (tổng exchange đã nhận), `ExchangesCompleted` (hoàn tất không lỗi), `ExchangesFailed` (thất bại chưa được xử lý hết), `ExchangesInflight` (đang xử lý dở ở thời điểm hiện tại) và `FailuresHandled` (lỗi đã được error handler/DLQ bắt xử lý)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn giải thích ý nghĩa của exchange trong Camel đối với việc quan sát một thông điệp đi qua route như thế nào?"
+        knowledge: "Khái niệm `Exchange` trong Apache Camel: là phong bì chứa toàn bộ ngữ cảnh một lần xử lý thông điệp gồm `ExchangeId` duy nhất, `Message` đầu vào (`In` gồm headers, body), `Properties` lưu siêu dữ liệu xuyên suốt route, `Exception` (nếu xảy ra lỗi) và pattern trao đổi (`InOnly` bất đồng bộ vs `InOut` đồng bộ), đóng vai trò đơn vị đo lường của mọi metric Camel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá sự khác nhau giữa tốc độ exchange vào route và tốc độ hoàn tất trong điều tra backlog như thế nào?"
+        knowledge: "Phát hiện ứ đọng (Backlog/Congestion) trên Camel route: nếu tốc độ `ExchangesTotal` tăng nhanh hơn tốc độ `ExchangesCompleted + ExchangesFailed`, chỉ số `ExchangesInflight` sẽ tăng liên tục và `MeanProcessingTime`/`MaxProcessingTime` kéo dài, báo hiệu consumer đang nhận nhanh hơn tốc độ xử lý của processor hoặc downstream endpoint bị nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt trạng thái started, stopped và suspended của route theo ngữ nghĩa vận hành như thế nào?"
+        knowledge: "Vòng đời trạng thái của Camel Route: `Started` là route đang hoạt động bình thường nhận và xử lý exchange; `Suspended` tạm ngừng consumer nhận thông điệp mới nhưng vẫn giữ tài nguyên/cổng kết nối sẵn sàng để `Resume` tức thì (nhẹ hơn và giữ cấu trúc endpoint); `Stopped` tắt hoàn toàn cả consumer lẫn các dịch vụ nội bộ của route và giải phóng tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá rủi ro mất thông điệp và ảnh hưởng hệ thống khác trước khi dừng hoặc tạm dừng route như thế nào?"
+        knowledge: "Tác động của thao tác `stop`/`suspend` route với `Inflight` exchanges và giao thức nguồn: với consumer không bền vững (như HTTP/Netty/timer), dừng route gây từ chối hoặc rớt request mới; cần kiểm tra cơ chế `GracefulShutdown` (chờ xử lý nốt `ExchangesInflight` trước khi dừng hẳn) và đánh giá lượng tồn đọng trên queue/topic nguồn trước khi thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế quy trình xác nhận trước khi thao tác start, stop hoặc suspend route trong production như thế nào?"
+        knowledge: "Quy trình vận hành an toàn khi đổi trạng thái Camel Route trên prod: xác minh đúng môi trường và `Pod`/`CamelContext` đích, kiểm tra `ExchangesInflight` và các route phụ thuộc (`direct:`, `seda:`), đối chiếu ticket phê duyệt, chọn `Suspend` trước `Stop` khi có thể để dễ khôi phục nhanh, và kiểm tra lại trạng thái consumer/queue sau khi thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra lý do route hiển thị started nhưng không xử lý thêm message nào như thế nào?"
+        knowledge: "Chẩn đoán Camel Route 'Started nhưng đứng im': kiểm tra `ExchangesInflight` (nếu bằng ngưỡng tối đa hoặc có exchange kẹt ở `MaxProcessingTime` cực lớn tức là luồng xử lý đang bị treo/deadlock tại một endpoint); nếu `Inflight = 0`, kiểm tra phía nguồn vào (broker mất kết nối, consumer bị mất partition assignment/rebalance, bộ lọc/cron lịch chưa tới giờ hoặc `RoutePolicy` tạm đình chỉ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân tích một route xử lý chậm bằng cách đối chiếu thời gian tại các processor như thế nào?"
+        knowledge: "Kỹ thuật khoanh vùng nút thắt trong Camel Route qua bảng Processors / Route Diagram: sắp xếp các processor trong route theo `MeanProcessingTime`, `MaxProcessingTime` và `TotalProcessingTime` (tính bằng ms); bước nào có thời gian xử lý chiếm tỷ trọng lớn nhất (ví dụ gọi SOAP/REST `to()`, biến đổi XML/JSON nặng hay truy vấn DB) chính là điểm cần tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Plugin Apache Camel: chẩn đoán lỗi, hiệu năng và quy trình xử lý"
+    questions:
+      - index: 0
+        question: "Bạn xác định processor hoặc endpoint gây lỗi khi tỷ lệ failed exchanges tăng ra sao?"
+        knowledge: "Kỹ thuật truy vết điểm lỗi trên Camel plugin: kiểm tra các thuộc tính `ExchangesFailed`, `FailuresHandled`, `Redeliveries` và `LastExchangeFailureTimestamp` ở mức `Route` trước, sau đó đi sâu vào danh sách `Processors` bên trong route đó để xem processor hoặc producer `to()` nào ghi nhận `ExchangesFailed`/`FailuresHandled` tăng đồng bộ với `LastProcessingTime` bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá độ đầy đủ của metrics Camel khi muốn theo dõi một hệ thống có retry và redelivery như thế nào?"
+        knowledge: "Đánh giá số liệu Retry/Redelivery qua Camel MBeans (`Redeliveries`, `ExternalRedeliveries`): MBean ghi nhận số lần thử lại và tổng thời gian trễ bị giữ lại bên trong route (làm `ExchangesInflight` và `MaxProcessingTime` tăng), nhưng không lưu chi tiết nguyên nhân từng lần retry hay payload của message đã vào Dead Letter Channel—cần kết hợp với application log và DLQ inspection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt failed exchange với lỗi đã được xử lý bởi error handler trong Camel như thế nào?"
+        knowledge: "Sự khác biệt giữa `ExchangesFailed` và `FailuresHandled` trên Camel Route MBean: `ExchangesFailed` tăng khi exchange kết thúc với một exception chưa được xử lý (trả lỗi về caller/consumer); `FailuresHandled` tăng khi exception bị `onException(...).handled(true)` hoặc Dead Letter Channel bắt giữ và đánh dấu kết thúc an toàn (lúc này `ExchangesCompleted` vẫn tăng dù thực chất có lỗi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định nguy cơ thao tác reset statistics khiến dữ liệu quan sát trước sự cố không còn đầy đủ ra sao?"
+        knowledge: "Tác động của operation `reset()` trên CamelContext/Route MBean: xóa sạch toàn bộ bộ đếm tích lũy (`ExchangesTotal`, `ExchangesFailed`, `MaxProcessingTime`, `MinProcessingTime`) về 0 trên JVM đang chạy, làm mất đường cơ sở so sánh trước-sau, làm sai lệch công cụ scrape Prometheus JMX exporter nếu đang dùng Counter tăng đơn điệu và xóa mất dấu vết lịch sử lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh dữ liệu route-level với endpoint-level hoặc processor-level khi khoanh vùng nút thắt ra sao?"
+        knowledge: "Phân tích đa tầng trên Camel MBeans: `Route-level` cho thấy bức tranh tổng thể (lưu lượng vào, backlog inflight, tổng thời gian một exchange); `Processor-level` tách riêng thời gian từng bước biến đổi/logic/gọi `to()`; `Endpoint-level` (`ManagedEndpointMBean`) phản ánh trạng thái kết nối và cấu hình URI cụ thể của đích gửi/nhận, giúp phân biệt lỗi logic biến đổi với lỗi I/O endpoint ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra một route hoạt động khác kỳ vọng sau khi thay đổi cấu hình endpoint như thế nào?"
+        knowledge: "Kiểm chứng cấu hình runtime trên Camel plugin/JMX: mở thuộc tính `EndpointUri` trên Endpoint/Route MBean và kiểm tra `RouteDescription` hoặc XML/YAML route definition được Camel plugin hiển thị (kèm thông số consumer/producer bean trong registry), đối chiếu tham số thực tế (timeout, queue name, TLS, poll delay) và theo dõi `ExchangesCompleted`/`ExchangesFailed` ngay sau khi nạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cách đối chiếu MBean Camel với log message ID để truy vết một giao dịch tích hợp ra sao?"
+        knowledge: "Liên kết số liệu tổng hợp MBean với dấu vết giao dịch cụ thể: sử dụng `ExchangeId` và `BreadcrumbId` chuẩn của Camel tự động đưa vào MDC log và header thông điệp; khi quan sát trên Hawtio thấy `ExchangesFailed`/`FailuresHandled` tăng ở một `RouteId` cụ thể, lọc kho log theo `camel.routeId` và `camel.exchangeId` (hoặc `LastExchangeFailureExchangeId` từ MBean) để đọc chi tiết lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt thao tác quản trị Camel qua Hawtio với việc sửa định nghĩa route trong mã nguồn như thế nào?"
+        knowledge: "Tính tạm thời của thao tác Console vs Source of Truth trong mã nguồn: các thao tác trên Hawtio (stop/suspend route, bật/tắt tracing, reset stats) chỉ thay đổi trạng thái runtime trong bộ nhớ JVM hiện tại và sẽ mất sạch khi Pod/JVM khởi động lại; mọi chỉnh sửa logic, URI endpoint hay error handler bền vững bắt buộc phải cập nhật trong mã nguồn/YAML cấu hình qua Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá ảnh hưởng của việc bật tracing hoặc statistics chi tiết trong Camel lên hiệu năng như thế nào?"
+        knowledge: "Chi phí hiệu năng của Camel Tracer (`BacklogTracer` / `Trace` tab trên Hawtio) và `ManagementStatisticsLevel`: bật BacklogTracer ghi lại bản sao body/headers của từng exchange đi qua từng processor vào bộ nhớ heap, có thể tiêu tốn mạnh RAM/CPU và làm chậm thông lượng ở route lưu lượng cao; vì vậy chỉ bật tạm thời với bộ lọc hẹp (`traceFilter`/số lượng message giới hạn) khi debug."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quyết định khi nào plugin Camel cung cấp đủ dữ liệu và khi nào phải bổ sung metrics hoặc tracing riêng ra sao?"
+        knowledge: "Giới hạn của Camel JMX Console so với Telemetry chuyên sâu: Hawtio Camel plugin đủ cho kiểm tra tức thời trạng thái route, processor latency trung bình/max và điều khiển khẩn cấp trên từng JVM; nhưng cần bổ sung Micrometer/Prometheus và OpenTelemetry tracing khi cần lưu lịch sử dài hạn, tính phân vị p99 chính xác qua nhiều replica hoặc nối trace xuyên qua các microservice non-Camel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra sự tương thích giữa Hawtio plugin và phiên bản Camel khi một màn hình không hiển thị đúng như thế nào?"
+        knowledge: "Khắc phục lỗi tương thích Hawtio Camel Plugin: đối chiếu phiên bản Camel runtime (Camel 2.x vs 3.x vs 4.x) với phiên bản Hawtio đang dùng vì tên thuộc tính MBean, cấu trúc `dumpRoutesAsXml` hoặc domain MBean có thay đổi giữa các major version; kiểm tra console trình duyệt (lỗi JS parse JSON MBean) và gọi thử trực tiếp operation MBean qua tab JMX thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn tổ chức quyền hạn của người được xem route và người có thể thay đổi trạng thái route như thế nào?"
+        knowledge: "Phân tách quyền RBAC cho Camel trên Jolokia/Hawtio: cấp cho vai trò `viewer` chỉ quyền `read` trên `org.apache.camel:*` (được xem sơ đồ route, số liệu exchange và trạng thái); giới hạn quyền `exec` đối với các operation thay đổi trạng thái (`start`, `stop`, `suspend`, `resume`, `reset`) và `BacklogTracer` chỉ cho vai trò `operator`/`admin` có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xây dựng runbook cho tình huống route có nhiều exchange in-flight nhưng downstream không phản hồi ra sao?"
+        knowledge: "Quy trình ứng phó khi Camel `ExchangesInflight` tăng kẹt do downstream treo: (1) xác nhận processor/endpoint `to()` đang tăng `MaxProcessingTime`; (2) kiểm tra thread dump trên tab Threads xem các Camel worker thread có đang kẹt tại `socketRead0` thiếu timeout không; (3) cân nhắc `suspend` consumer route nguồn để chặn nhận thêm tải (tránh OOM); (4) kiểm tra downstream và khôi phục/resume có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định cách xác minh route phục hồi sau một lần restart hoặc resume mà không gây xử lý trùng thông điệp như thế nào?"
+        knowledge: "Kiểm chứng an toàn sau khi `resume`/`start` lại Camel Route: theo dõi `ExchangesInflight` ổn định trở lại, đối chiếu `ExchangesCompleted` vs `ExchangesFailed` trên Hawtio, xác nhận không còn duplicate consumer hoặc message kẹt chưa commit offset trên broker nguồn, và kiểm tra cơ chế `IdempotentConsumer`/tính idempotent của downstream với các thông điệp đang chạy dở lúc gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản lý và mở rộng Plugin trên Hawtio"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn những plugin Hawtio cần thiết dựa trên thành phần thực sự có trong JVM như thế nào?"
+        knowledge: "Nguyên lý kiến trúc plugin động của Hawtio: Hawtio nạp sẵn các plugin chuẩn (JMX, Runtime/JVM, Threads, Camel, Spring Boot, Logs, Connect) và kích hoạt dựa trên sự hiện diện của domain MBean đích; ở góc độ triển khai, chỉ nên bật/đóng gói các plugin thực sự khớp với stack công nghệ của hệ thống và tắt các plugin dư thừa (như vô hiệu hóa Connect hoặc Terminal ở môi trường không dùng) để giảm bề mặt tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá các giới hạn của một plugin Hawtio khi ứng dụng không công bố MBean tương ứng ra sao?"
+        knowledge: "Sự phụ thuộc tuyệt đối của Hawtio Plugin vào JMX MBeans: mọi plugin đều không truy cập trực tiếp mã nguồn hay bộ nhớ biến nội bộ mà phải đọc qua Jolokia/MBeanServer; nếu ứng dụng tắt JMX, không cài module management của framework (như thiếu `camel-management` hay không bật `spring.jmx.enabled`), hoặc chính sách Jolokia ẩn domain đó, plugin sẽ tự động ẩn đi hoặc hiển thị trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào cần sử dụng giao diện MBean tổng quát thay vì plugin tích hợp chuyên biệt như thế nào?"
+        knowledge: "Khi nào dùng tab `JMX` thô thay cho Plugin chuyên biệt: dùng tab `JMX` khi cần đọc/gọi các MBean tùy chỉnh của doanh nghiệp, thư viện bên thứ ba không có plugin riêng (như HikariCP, Ehcache, Kafka client JMX), khi plugin chuyên biệt gặp lỗi tương thích phiên bản, hoặc khi cần kiểm tra giá trị attribute thô chưa qua định dạng của UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra plugin không tải được do lỗi tương thích, asset frontend hay kết nối API như thế nào?"
+        knowledge: "Quy trình chẩn đoán Plugin không tải/hiển thị: mở trình duyệt DevTools -> tab Console tìm lỗi JavaScript runtime/module federation (với Hawtio v4 custom plugin); kiểm tra tab Network tìm file bundle/manifest trả 404 (sai base path) hoặc request Jolokia `list`/`search` bị 403/500; cuối cùng kiểm tra tab `JMX` xem MBean nền tảng của plugin có thực sự tồn tại trên JVM không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tổ chức việc nâng cấp Hawtio cùng các plugin để hạn chế gián đoạn trong môi trường quản trị như thế nào?"
+        knowledge: "Chiến lược nâng cấp Hawtio Console và Plugin an toàn: tách Hawtio thành dịch vụ quản trị riêng (standalone) để có thể nâng cấp UI/plugin mà không phải restart các JVM ứng dụng nghiệp vụ; kiểm thử trước trên staging với đủ các phiên bản JDK/Camel/Spring Boot đang chạy, giữ đường dẫn rollback nhanh về container image cũ và thông báo xóa cache trình duyệt nếu thay đổi lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt sự cố plugin UI với sự cố ứng dụng Java thông qua các phép kiểm tra độc lập ra sao?"
+        knowledge: "Cách tách lỗi giao diện Hawtio khỏi lỗi của ứng dụng Java đích: gọi trực tiếp endpoint Jolokia bằng `curl` (ví dụ `read` attribute hoặc `list` domain MBean) từ máy quản trị; nếu Jolokia trả JSON hợp lệ và ứng dụng vẫn phục vụ traffic bình thường thì sự cố nằm ở frontend/plugin Hawtio; ngược lại nếu Jolokia timeout hoặc trả lỗi JMX thì kiểm tra tiến trình JVM đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá mức độ tin cậy của số liệu được plugin trình bày khi MBean vừa được đăng ký hoặc hủy đăng ký như thế nào?"
+        knowledge: "Hiểu độ trễ đồng bộ cây MBean trong Hawtio: giao diện UI chỉ gọi `list` làm mới danh sách MBean định kỳ hoặc khi kết nối mới, không phải lúc nào cũng phản ánh tức thì từng mili-giây khi một route động hay MBean tạm thời vừa được tạo/hủy; nếu polling `read` trúng MBean vừa bị `unregister`, request sẽ trả lỗi `InstanceNotFoundException` tạm thời cho tới chu kỳ refresh cây kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế các bước đánh giá tác động trước khi thực hiện một operation qua plugin thay vì truy xuất JMX trực tiếp ra sao?"
+        knowledge: "Cẩn trọng với các nút thao tác ẩn giấu nhiều lệnh JMX bên trong Plugin UI: một nút bấm thân thiện trên plugin (như Debug/Trace route, Restart context, Dump threads) có thể gọi ngầm hàng loạt operation `exec` hoặc bật trạng thái ghi bộ nhớ; cần hiểu rõ các MBean operation mà nút đó kích hoạt phía sau (quan sát trên Network tab ở môi trường test) trước khi dùng ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định những chức năng plugin phụ thuộc quyền chỉ đọc và những chức năng cần quyền thao tác như thế nào?"
+        knowledge: "Ánh xạ chức năng Plugin UI với quyền Jolokia: các màn hình xem sơ đồ, biểu đồ bộ nhớ/GC, bảng thread và thuộc tính route chỉ cần lệnh `list`, `search`, `read`; các chức năng như Start/Stop/Suspend route, chỉnh sửa attribute, kích hoạt Garbage Collection, đổi Log level hoặc bật Camel BacklogTracer đều gọi `write`/`exec` và bị khóa nếu thiếu quyền RBAC tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra log của ứng dụng Java khi một thao tác qua plugin được gửi đi nhưng không có hiệu lực như thế nào?"
+        knowledge: "Đối chiếu hai phía khi lệnh từ Plugin không có tác dụng: kiểm tra DevTools Network response từ Jolokia xem `status` trong JSON có thực sự là `200` hay là `403`/`500` bị UI nuốt nhẹ; sau đó kiểm tra application log của JVM đích xem thao tác có bị listener/RBAC từ chối, bị validator nội bộ bỏ qua, hay đang thực thi bất đồng bộ nhưng bị timeout/lỗi ở bước sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn cách mở rộng khả năng quan sát qua MBean tùy chỉnh khi plugin mặc định thiếu thông tin nghiệp vụ ra sao?"
+        knowledge: "Mở rộng khả năng quan sát cho Hawtio bằng Custom MBean (Spring `@ManagedResource` hoặc Standard/MXBean): đăng ký các thuộc tính nghiệp vụ/trạng thái nội bộ có ý nghĩa vận hành dưới domain riêng của dự án để hiển thị ngay trên tab `JMX` (và tùy chọn gắn nhãn dashboard) mà không nhất thiết phải viết custom frontend plugin cho Hawtio trừ khi cần giao diện chuyên biệt cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định các lưu ý kiểm thử khi một plugin chỉ hoạt động trên một số phiên bản framework như thế nào?"
+        knowledge: "Kiểm thử ma trận tương thích Plugin theo phiên bản Framework: dựng bộ test tích hợp với từng phiên bản mục tiêu (ví dụ Spring Boot 2.7 vs 3.x, Camel 3 vs 4, JDK 11 vs 17/21), kiểm tra tự động sự tồn tại của các `ObjectName`, tên attribute/operation mà plugin phụ thuộc, và xác minh UI không bị lỗi trắng trang hay gãy biểu đồ sau mỗi đợt nâng cấp thư viện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Bảo mật Console: xác thực, phân quyền và phòng vệ truy cập mạng"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế cơ chế xác thực người truy cập Hawtio phù hợp với môi trường triển khai như thế nào?"
+        knowledge: "Các cơ chế xác thực (Authentication) hỗ trợ trong Hawtio: không bao giờ tắt xác thực (`hawtio.authenticationEnabled=false`) ở môi trường chia sẻ/production; tùy hạ tầng có thể dùng JAAS/Container Realm, tích hợp Spring Security, xác thực qua OIDC/OAuth2 (Keycloak/Entra ID) ở Hawtio hiện đại hoặc ủy quyền xác thực SSO tại Reverse Proxy/IAP tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt xác thực ở proxy, ứng dụng chứa Hawtio và Jolokia endpoint về trách nhiệm bảo vệ ra sao?"
+        knowledge: "Phòng vệ chiều sâu (Defense in Depth) qua 3 lớp: Reverse Proxy/Gateway chặn truy cập trái phép từ ngoài mạng, xác thực SSO/mTLS trước khi chạm tới console; Hawtio Server quản lý phiên đăng nhập UI, kiểm tra vai trò và chuyển tiếp thông tin xác thực sang proxy servlet; Jolokia endpoint tại từng JVM đích là chốt chặn cuối cùng xác thực người gọi và áp dụng RBAC theo MBean ngay cả khi ai đó gọi bỏ qua Hawtio UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định quyền tối thiểu cần cấp cho người chỉ thực hiện quan sát runtime như thế nào?"
+        knowledge: "Thiết kế vai trò Read-only (`viewer`/`monitor`) theo nguyên tắc Least Privilege: trên Hawtio/Jolokia chỉ cho phép các lệnh `version`, `list`, `search`, `read` đối với nhóm MBean an toàn (`java.lang:*` trừ thao tác ghi/dump nhạy cảm, `org.apache.camel:*` chỉ đọc), chặn hoàn toàn `write` và `exec`, đồng thời ẩn/loại bỏ quyền đọc các MBean chứa thông tin môi trường nhạy cảm nếu cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế phân tách quyền xem attribute, sửa attribute và invoke operation trong hệ thống quản trị như thế nào?"
+        knowledge: "Mô hình phân quyền chi tiết (Fine-grained JMX RBAC): ánh xạ vai trò người dùng (`viewer`, `operator`, `admin`) với chính sách `jolokia-access.xml` hoặc Hawtio RBAC (`ACL` / `JMXSecurityMBean`) theo từng cấp: `viewer` chỉ gọi `read`; `operator` được gọi một số `exec` an toàn đã duyệt (như `suspend`/`resume` route); chỉ `admin` hoặc quy trình break-glass mới có quyền `write` cấu hình hoặc `exec` cấp hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra khả năng thực thi chính sách phân quyền JMX hoặc Jolokia theo phiên bản triển khai bằng cách nào?"
+        knowledge: "Xác minh thực tế cơ chế RBAC đang hoạt động: kiểm tra xem Hawtio/Jolokia có đang nạp đúng file policy (`hawtio.rolePrincipalClasses`, `jolokia.policyLocation`) hay không, kiểm tra log khởi động xác nhận không rơi về mặc định mở toàn bộ, và dùng `curl` gửi trực tiếp JSON POST gọi `exec`/`write` bằng token/cookie của tài khoản chỉ đọc để kiểm chứng hệ thống trả về `403 Forbidden`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn hạn chế đường truy cập Hawtio và Jolokia vào mạng quản trị hoặc VPN như thế nào?"
+        knowledge: "Phân tách mạng cho Management Console: không gắn DNS công cộng hay Public LoadBalancer cho Hawtio và Jolokia; chỉ phục vụ qua Internal LoadBalancer/VPN doanh nghiệp hoặc Bastion tunnel, kết hợp IP allowlist ở tường lửa/Ingress và Kubernetes `NetworkPolicy` chặn mọi lưu lượng tới cổng quản trị từ các namespace không liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức truy cập console qua HTTPS để bảo vệ session và thông tin xác thực ra sao?"
+        knowledge: "Mã hóa đường truyền đầu-cuối cho Hawtio: bắt buộc dùng HTTPS với TLS 1.2/1.3 từ trình duyệt tới Reverse Proxy (bảo vệ Basic Auth header, Bearer token, cookie phiên `Secure; HttpOnly; SameSite`), và bật HTTPS (hoặc mTLS/service mesh mTLS) cho chặng nội bộ từ Hawtio proxy tới endpoint Jolokia của từng ứng dụng Java."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra chứng chỉ TLS khi Hawtio và backend quản trị kết nối qua reverse proxy như thế nào?"
+        knowledge: "Xác minh TLS trên chuỗi kết nối Console: kiểm tra chứng chỉ công khai ở Ingress/Proxy (đầy đủ intermediate chain, đúng SAN domain, chưa hết hạn) và kiểm tra truststore của JVM chạy Hawtio server khi gọi HTTPS tới Jolokia backend (tránh tắt kiểm tra chứng chỉ kiểu trust-all trong production vì mở đường cho tấn công MITM nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định rủi ro khi lưu thông tin đăng nhập quản trị trong trình duyệt hoặc cấu hình không an toàn ra sao?"
+        knowledge: "Rủi ro lộ credential phía client và file cấu hình: lưu mật khẩu Basic Auth hoặc token dài hạn trong `localStorage`/URL query/bookmark dễ bị đánh cắp qua XSS, máy dùng chung hoặc lịch sử proxy; lưu mật khẩu plain-text trong cấu hình kết nối Hawtio hoặc Git repo tạo điểm lộ dây chuyền. Ưu tiên session cookie `HttpOnly` ngắn hạn kết hợp SSO/OIDC và secret manager."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá tác động của session timeout tới tính an toàn và trải nghiệm người vận hành như thế nào?"
+        knowledge: "Cân chỉnh `sessionTimeout` của Hawtio: timeout quá dài (hoặc vô hạn) làm tăng nguy cơ chiếm dụng phiên nếu máy quản trị bị bỏ quên không khóa màn hình; timeout quá ngắn lại làm gián đoạn quá trình trực sự cố hoặc đẩy thông báo lỗi khi người dùng đang xem đồ thị dài. Cần đặt mức hợp lý (ví dụ 15-30 phút không hoạt động) kèm cơ chế refresh token/đăng nhập lại mượt mà qua SSO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế chính sách sử dụng tài khoản cá nhân thay vì chia sẻ một tài khoản quản trị chung như thế nào?"
+        knowledge: "Nguyên tắc Accountability với tài khoản định danh cá nhân: cấm dùng chung tài khoản `admin`/`hawtio` cho cả đội vận hành vì không thể truy vết ai đã thực hiện thao tác dừng route hay sửa cấu hình khi có sự cố, và không thể thu hồi quyền riêng một cá nhân khi nghỉ việc; tích hợp danh tính cá nhân từ IdP/LDAP/OIDC và ánh xạ nhóm quyền tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn phương án tích hợp với hệ thống nhận dạng tập trung dựa trên khả năng phiên bản và môi trường như thế nào?"
+        knowledge: "Tích hợp Central Identity Provider (IdP) cho Hawtio: dùng OIDC/OAuth2 plugin tích hợp sẵn (trên Hawtio v3/v4 với Keycloak, Okta, Azure AD/Entra ID), dùng Spring Security OAuth2/SAML khi nhúng trong Spring Boot, hoặc dùng Reverse Proxy xác thực OIDC (như oauth2-proxy) truyền header/JWT tin cậy kèm mapping claim vai trò (roles) rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra đường truy cập Hawtio có vô tình được công khai qua ingress hoặc load balancer public như thế nào?"
+        knowledge: "Kiểm toán định kỳ bề mặt công khai (Exposure Audit): rà soát tất cả Ingress/Gateway/Route và Spring Boot `management.endpoints.web.exposure.include`, kiểm tra ứng dụng không mở `/actuator/jolokia` hoặc `/hawtio` trên cổng HTTP public (`server.port`), thực hiện quét từ ngoài mạng VPN xác nhận trả về lỗi kết nối hoặc 404/403 chứ không hiện trang đăng nhập console."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt CORS với kiểm soát xác thực và phân quyền khi bảo vệ Jolokia endpoint ra sao?"
+        knowledge: "Bản chất của CORS so với Authentication/Authorization: CORS chỉ là cơ chế trình duyệt kiểm soát website nào được phép đọc phản hồi cross-origin bằng JavaScript—nó hoàn toàn KHÔNG ngăn được công cụ CLI (`curl`, script) hoặc kẻ tấn công gọi thẳng vào Jolokia endpoint. Do đó bảo vệ Jolokia bắt buộc phải dựa vào xác thực danh tính và RBAC phía server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá nguy cơ CSRF đối với các thao tác thay đổi trạng thái được thực hiện qua trình duyệt như thế nào?"
+        knowledge: "Phòng chống Cross-Site Request Forgery (CSRF) trên Hawtio/Jolokia: vì Jolokia chấp nhận HTTP GET/POST để đọc hoặc thực thi thao tác khi trình duyệt tự động đính kèm cookie phiên/Basic Auth, một trang web độc hại có thể kích hoạt lệnh quản trị ngầm nếu thiếu bảo vệ. Cần dùng `SameSite=Strict/Lax` cho cookie, kiểm tra `Origin`/`Referer`, dùng CSRF token và cấu hình `<strict-checking>` trong Jolokia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Bảo mật thao tác quản trị: Allowlist, Audit Log và kiểm soát thay đổi"
+    questions:
+      - index: 0
+        question: "Bạn xác định biện pháp chặn thao tác Jolokia không được phép dù người dùng đoán được URL như thế nào?"
+        knowledge: "Nguyên tắc Server-side Enforcement (không dựa vào Security by Obscurity): đổi URL mặc định hay ẩn nút trên Hawtio UI hoàn toàn không đủ bảo vệ nếu người dùng biết URL `/jolokia/exec/...`; mọi kiểm tra xác thực, `<commands>` allowlist, `<mbean>` policy trong `jolokia-access.xml` và Spring Security phải được thực thi chặt chẽ ở tầng backend Jolokia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế danh sách cho phép MBean và operation dựa trên tác động vận hành thay vì mở toàn bộ JMX như thế nào?"
+        knowledge: "Thiết kế Allowlist tối thiểu trong `jolokia-access.xml` / RBAC: phân loại MBean theo mức rủi ro—cho phép đọc nhóm quan sát chuẩn (`java.lang:type=Memory`, `GarbageCollector`, `Threading`, `OperatingSystem`, `org.apache.camel:*`), chặn các MBean nhạy cảm (`Runtime` properties nếu chứa secret, `DiagnosticCommand`, `MLet`, Spring `ShutdownEndpoint`) và chỉ liệt kê đích danh từng tên `operation` được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giới hạn quyền gọi những operation có thể dừng route, xóa cache hoặc thay đổi cấu hình runtime như thế nào?"
+        knowledge: "Kiểm soát các High-Impact Operations (`stop`, `suspend`, `clear`, `setLogLevel`, `shutdown`): tách riêng khỏi nhóm quyền xem thông thường, yêu cầu vai trò `operator`/`sre-oncall` được cấp phát qua cơ chế Just-In-Time (JIT) hoặc phê duyệt tạm thời khi có sự cố, và ràng buộc ở mức `jolokia-access.xml`/RBAC chỉ cho phép trên đúng phạm vi MBean cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra xem một người dùng chỉ đọc có thể thực hiện operation thông qua API trực tiếp hay không như thế nào?"
+        knowledge: "Kiểm thử xâm nhập phân quyền (Bypass Testing): không chỉ nhìn nút bị làm mờ trên Hawtio UI—hãy lấy session cookie hoặc JWT của tài khoản chỉ đọc và gửi trực tiếp HTTP POST/GET tới endpoint `/jolokia` với payload `type: 'exec'` (như `gc` hoặc `stop` route) và `type: 'write'`, xác nhận server từ chối ở tầng API bằng mã `403`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng audit log ghi nhận người dùng, thời gian, đối tượng và kết quả thao tác quản trị ra sao?"
+        knowledge: "Thiết kế Audit Trail cho Hawtio/Jolokia: cấu hình audit interceptor/logger (như `hawtio-log` hoặc filter trên reverse proxy/Spring Security/Jolokia) ghi lại mọi lệnh `write`/`exec` (và đăng nhập) kèm các trường `timestamp` UTC, `actor` (user ID cá nhân), `source_ip`, `target_jvm`, `mbean_object_name`, `operation`/`attribute`, tham số (đã mask) và `outcome` (success/denied/error), đẩy tới kho audit log bất biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt thao tác xem chỉ số với thay đổi cấu hình cần phê duyệt và lưu bằng chứng như thế nào?"
+        knowledge: "Phân loại mức độ kiểm soát theo bản chất thao tác: các truy vấn `read`/`list`/`search` không cần phê duyệt từng lần (chỉ cần quyền truy cập phù hợp và ghi access log truy cập nhạy cảm); mọi thao tác `write`/`exec` làm thay đổi hành vi runtime phải gắn mã sự cố/change ticket, có bước xác nhận trước khi thực thi và lưu lại bản ghi audit cùng trạng thái trước-sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định cách che secret có trong attribute hoặc MBean operation output trước khi hiển thị trên console ra sao?"
+        knowledge: "Bảo vệ dữ liệu bí mật tại nguồn MBean và tầng trung gian: biện pháp triệt để nhất là không phơi bày secret trong MBean attribute/System Properties ngay từ thiết kế ứng dụng (nạp bí mật qua file/secret store); nếu framework có thuộc tính cấu hình dễ lẫn secret (như `Environment` hoặc `SystemProperties`), cần chặn quyền đọc MBean đó qua `jolokia-access.xml` hoặc cấu hình sanitizer (tương tự Actuator `sanitize`) che thành `******`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý cập nhật bảo mật Hawtio, Jolokia và các thư viện liên quan bằng quy trình nào?"
+        knowledge: "Quản trị lỗ hổng (Vulnerability Management) cho công cụ quản trị: theo dõi CVE/security advisory cho Hawtio, Jolokia, Spring Boot/Jetty và các dependency frontend (npm/React); tích hợp quét SCA (Dependabot/Trivy/Snyk) trong CI/CD, ưu tiên nâng cấp định kỳ các bản vá bảo mật (đặc biệt các lỗi liên quan deserialization, XSS, auth bypass và proxy SSRF)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá rủi ro giữ console truy cập được trong production dù đã không còn người sử dụng thường xuyên ra sao?"
+        knowledge: "Rủi ro của 'Standing Privileges & Unused Console': một console quản trị luôn bật nhưng bị lãng quên dễ bị bỏ sót bản vá bảo mật, tồn tại tài khoản cũ chưa thu hồi và mở rộng bề mặt tấn công cho lateral movement khi một node nội bộ bị xâm nhập. Nếu không có nhu cầu trực tiếp thường xuyên, nên tắt endpoint ở prod hoặc chỉ bật qua cơ chế truy cập tạm thời có kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xây dựng phương án thu hồi quyền khẩn cấp khi tài khoản vận hành bị xâm nhập như thế nào?"
+        knowledge: "Quy trình Revocation khẩn cấp: vô hiệu hóa ngay tài khoản trên IdP tập trung (OIDC/LDAP), thu hồi refresh token và hủy toàn bộ phiên session đang hoạt động trên Hawtio/Reverse Proxy (giảm session lifetime hoặc xoay khóa ký session), kiểm tra `audit log` các lệnh Jolokia thực thi gần nhất bởi tài khoản đó và rà soát lại các JVM đã được truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định các giới hạn về logging và bảo vệ dữ liệu khi ghi audit của các lời gọi quản trị như thế nào?"
+        knowledge: "An toàn dữ liệu trong chính Audit Log của Hawtio: không ghi nguyên giá trị tham số truyền vào MBean `write`/`exec` nếu thao tác đó có thể nhận credential hoặc payload chứa PII (cần áp dụng redaction trước khi ghi audit), đồng thời chỉ cấp quyền đọc audit log cho đội Security/Audit và bảo vệ tính toàn vẹn của kho lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế mô hình truy cập console chỉ qua bastion hoặc proxy đã được kiểm soát như thế nào?"
+        knowledge: "Kiến trúc Zero-Trust Access cho Hawtio: đặt Hawtio và các JVM đích trong subnet riêng tư không có IP công cộng; người vận hành phải xác thực MFA vào VPN hoặc Identity-Aware Proxy / Bastion host trước khi mở phiên HTTPS tới Hawtio, với quy tắc `hawtio.proxyWhitelist` giới hạn chính xác danh sách host nội bộ mà Hawtio được phép proxy tới (chống SSRF)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra các biện pháp bảo vệ vẫn hoạt động sau khi chuyển Hawtio qua một hostname hoặc ingress mới ra sao?"
+        knowledge: "Kiểm thử hồi quy bảo mật sau thay đổi hạ tầng Ingress/Hostname: xác minh chứng chỉ TLS khớp hostname mới, kiểm tra cấu hình OIDC redirect URI và cookie domain/SameSite hoạt động đúng, kiểm tra header `X-Forwarded-*` không làm hỏng cơ chế kiểm tra origin/CORS hoặc bypass xác thực ở proxy, và chạy lại test phân quyền 401/403 từ cả trong và ngoài mạng VPN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn cơ chế xác nhận bổ sung trước thao tác nguy hiểm nhưng vẫn cho phép xử lý sự cố khẩn cấp ra sao?"
+        knowledge: "Cân bằng An toàn vs Tốc độ ứng cứu (Break-glass Pattern): bình thường yêu cầu nâng quyền tạm thời (JIT elevation có phê duyệt ticket) và hộp thoại xác nhận rõ tên môi trường/JVM trước khi bấm nút thay đổi trạng thái; trong tình huống khẩn cấp (SEV-1), cho phép kích hoạt tài khoản/vai trò break-glass tự động ghi nhận audit mức cao và tự động thu hồi sau vài giờ kèm bắt buộc hậu kiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tổ chức thay đổi quyền Hawtio và Jolokia có thể kiểm toán và hoàn nguyên như thế nào?"
+        knowledge: "Quản trị cấu hình phân quyền theo hướng GitOps (Policy-as-Code): lưu toàn bộ cấu hình `jolokia-access.xml`, mapping vai trò RBAC Hawtio, `proxyWhitelist` và quy tắc Ingress trong kho Git có lịch sử commit rõ ràng và bắt buộc code review (CODEOWNERS Security/Platform), giúp dễ dàng kiểm toán ai thay đổi quyền khi nào và rollback về commit trước nếu phát sinh sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Triển khai Hawtio với Spring Boot, Reverse Proxy, Container và Kubernetes"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng cấu hình Hawtio cho môi trường development khác production ở những điểm nào?"
+        knowledge: "Phân biệt cấu hình Hawtio Dev vs Production: ở dev có thể bật xác thực đơn giản hoặc tắt auth cục bộ (`authenticationEnabled=false`), mở rộng danh sách thao tác `write`/`exec` và cho phép CORS linh hoạt để debug nhanh; ở production bắt buộc bật SSO/OIDC/RBAC chặt, tắt/giới hạn tối đa `write`/`exec`, ẩn sau VPN/Bastion TLS, bật audit log và giới hạn `proxyWhitelist`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định cách đưa Hawtio vào ứng dụng Spring Boot phù hợp với phiên bản và kiểu đóng gói hiện có ra sao?"
+        knowledge: "Tích hợp `hawtio-springboot` (hoặc `hawtio-springboot-starter`) theo phiên bản Spring Boot: kiểm tra tương thích Boot 2 (`javax.servlet` + Hawtio 2.x/3.x) vs Boot 3 (`jakarta.servlet` + Hawtio 4.x), khai báo `management.endpoints.web.exposure.include=hawtio,jolokia` trên Spring Boot Actuator, bật `spring.jmx.enabled=true` (vì Boot mặc định tắt JMX ở một số bản) và cấu hình bảo mật endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá rủi ro bật các management endpoint trên ứng dụng cùng cổng phục vụ người dùng như thế nào?"
+        knowledge: "Rủi ro dùng chung `server.port` cho cả traffic nghiệp vụ và `/actuator/hawtio`/`/actuator/jolokia`: nếu Ingress/Load Balancer định tuyến toàn bộ đường dẫn về cổng ứng dụng, một lỗi cấu hình path rule rất dễ làm lộ console quản trị ra Internet; đồng thời lưu lượng poll console dùng chung thread pool Tomcat/Netty với người dùng thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn cổng hoặc đường dẫn quản trị riêng khi chạy Hawtio sau reverse proxy như thế nào?"
+        knowledge: "Cô lập cổng quản trị trong Spring Boot + Reverse Proxy: đặt `management.server.port` sang một cổng riêng biệt (ví dụ 8081 tách khỏi cổng 8080 phục vụ người dùng), đặt `management.endpoints.web.base-path=/actuator` (hoặc tiền tố nội bộ rõ ràng) và chỉ ánh xạ cổng quản trị này qua Reverse Proxy nội bộ/Ingress quản trị có xác thực riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra đường dẫn context path khi Hawtio UI tải được nhưng các lời gọi Jolokia bị lỗi như thế nào?"
+        knowledge: "Gỡ lỗi lệch Context Path giữa Hawtio UI và Jolokia: khi chạy sau Reverse Proxy có rewrite prefix (ví dụ `/ops/hawtio` -> `/hawtio`), file HTML vẫn tải nhưng thẻ `<base href>` hoặc cấu hình `hawtio.url` khiến trình duyệt gọi sai sang `/jolokia` gốc (trả 404) thay vì `/ops/hawtio/jolokia`; kiểm tra trên DevTools Network và cấu hình chuẩn `base-path`/`X-Forwarded-Prefix`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cấu hình proxy header và TLS termination để console tạo đúng URL quản trị như thế nào?"
+        knowledge: "Cấu hình Forwarded Headers tại Reverse Proxy và Spring Boot/Servlet: truyền đầy đủ `X-Forwarded-Proto: https`, `X-Forwarded-Host`, `X-Forwarded-Port` và `X-Forwarded-Prefix` từ Nginx/Envoy/Ingress; bật `server.forward-headers-strategy=framework` (hoặc `native`) để Hawtio/OIDC tạo đúng redirect URI `https://` thay vì `http://` nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý trường hợp giao diện chạy được trên localhost nhưng bị lỗi khi truy cập qua domain như thế nào?"
+        knowledge: "Các nguyên nhân lỗi khi chuyển từ `localhost` sang domain thực: danh sách `hawtio.proxyWhitelist` hoặc Jolokia `<cors><allow-origin>` chưa bổ sung domain mới; cookie phiên gắn thuộc tính `Secure` hoặc `SameSite` bị trình duyệt chặn khi thiếu HTTPS hoặc khác domain; hoặc `redirect_uri` trong IdP/OIDC chưa đăng ký domain mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra chính sách CORS hoặc cookie khi truy cập console qua proxy ở môi trường khác như thế nào?"
+        knowledge: "Kiểm tra Preflight và Session Cookie qua DevTools Network: xác nhận response của `OPTIONS` có `Access-Control-Allow-Origin` khớp chính xác origin truy cập (không dùng `*` khi bật credentials) và `Access-Control-Allow-Credentials: true`; kiểm tra header `Set-Cookie` có `Path`, `Domain`, `Secure`, `SameSite` phù hợp đường dẫn proxy để trình duyệt gửi lại cookie ở các request Jolokia kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn triển khai Hawtio trong môi trường container và bảo vệ endpoint quản trị như thế nào?"
+        knowledge: "Thực hành đóng gói và bảo vệ Hawtio trên Container: tách Hawtio Standalone thành container riêng hoặc chạy Jolokia JVM agent trong image ứng dụng dưới user non-root; không công bố cổng quản trị qua `Service` công cộng; nạp `jolokia-access.xml` và chứng chỉ/secret qua ConfigMap/Secret read-only mount; và bảo đảm giới hạn RAM/CPU cho chính container console."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt localhost của container với địa chỉ host khi cấu hình kết nối tới ứng dụng Java ra sao?"
+        knowledge: "Ranh giới Network Namespace trong Container: `127.0.0.1`/`localhost` bên trong một container Hawtio chỉ trỏ tới chính container đó chứ không phải host hay container ứng dụng khác (trừ khi chạy chung Pod trên Kubernetes hoặc dùng host network); do đó khi cấu hình kết nối từ Hawtio standalone phải dùng DNS Service, Pod IP hoặc sidecar cùng Pod thay vì `localhost`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định cách truy cập Jolokia an toàn khi ứng dụng chạy trong Kubernetes nhiều replica như thế nào?"
+        knowledge: "Truy cập đích xác từng Pod trong Kubernetes đa replica: tránh nối Hawtio qua Kubernetes ClusterIP Service thông thường (vì kube-proxy chia tải ngẫu nhiên giữa các Pod làm phiên Hawtio nhảy lung tung); thay vào đó dùng `kubectl port-forward pod/<pod-name>` trong phiên điều tra có kiểm soát, hoặc cấu hình Hawtio Connect/Kubernetes integration kết nối theo địa chỉ Pod cụ thể (qua Headless Service DNS từng Pod) kèm RBAC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế cách chọn đúng pod hoặc instance JVM để điều tra một sự cố chỉ xảy ra trên một replica như thế nào?"
+        knowledge: "Quy trình khoanh vùng Pod lỗi trong cụm nhiều replica: lấy chính xác tên Pod (`k8s.pod.name`) từ cảnh báo Prometheus, dòng log lỗi hoặc trang trạng thái K8s (`RestartCount`, CPU/Memory cao); ánh xạ tên Pod sang kết nối đích tương ứng trong Hawtio Connect (hoặc `port-forward` trực tiếp tới Pod đó) để kiểm tra JMX/thread dump trên đúng replica đang bệnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra ảnh hưởng của load balancer lên việc console chuyển đổi giữa các JVM có trạng thái khác nhau ra sao?"
+        knowledge: "Hiện tượng 'Jumping Metrics / Ghost MBeans' khi Hawtio đi qua Load Balancer không sticky: mỗi lần UI poll Jolokia (mỗi vài giây), request bị LB đẩy sang một Pod khác nhau khiến biểu đồ heap/uptime nhảy loạn xạ và lệnh `exec` hoặc `list` trỏ vào trạng thái của Pod khác; giải pháp là kết nối trực tiếp tới từng Pod IP/Headless Pod DNS hoặc bật kết nối độc lập theo từng instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn đánh giá nhu cầu service discovery khi các instance Java thay đổi IP sau khi restart như thế nào?"
+        knowledge: "Quản lý danh sách đích động trong Kubernetes/Cloud: Pod IP thay đổi mỗi lần Deployment rollout hoặc crash restart khiến cấu hình IP tĩnh trong Hawtio Connect nhanh chóng lỗi thời. Cần dùng Headless Service DNS (`<pod>.<svc>.<ns>.svc.cluster.local`), tích hợp Hawtio Online/Kubernetes plugin tự khám phá Pod có annotation Jolokia theo nhãn namespace, hoặc cập nhật động danh sách đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Quản trị vận hành triển khai, kiểm thử và nâng cấp Hawtio"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cơ chế phân quyền theo namespace hoặc môi trường khi nhiều đội cùng sử dụng console như thế nào?"
+        knowledge: "Cô lập quyền quản trị đa đội (Multi-tenant Console Isolation): triển khai Hawtio theo từng môi trường/namespace hoặc tích hợp Hawtio Online với Kubernetes RBAC (xác thực người dùng qua OIDC/K8s token để chỉ hiển thị và cho phép kết nối tới các Pod trong namespace mà user có quyền), tránh gom toàn bộ team vào một console chung có quyền đọc/ghi chéo dịch vụ của nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra chính sách network policy, firewall và port mapping khi console không truy cập được Jolokia ra sao?"
+        knowledge: "Kiểm tra thông tuyến mạng giữa Hawtio và JVM đích: rà soát `NetworkPolicy` (ingress tại Pod ứng dụng và egress tại Pod Hawtio trên đúng cổng Jolokia như 8778/8081), kiểm tra Security Group/Firewall giữa subnet quản trị và subnet worker node, kiểm tra `containerPort`/`targetPort` của Pod/Service và thử kết nối TCP/HTTP trực tiếp từ Pod Hawtio."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định tác động khi một JVM chạy dưới quyền hệ điều hành hạn chế và không đăng ký được MBean như thế nào?"
+        knowledge: "Ảnh hưởng của OS/Container Security Context tới JMX và Agent: khi container chạy `readOnlyRootFilesystem`, non-root user hoặc thiếu quyền ghi `/tmp` (`hsperfdata_*`), công cụ JMX local Attach API (như `jcmd` hoặc gắn động Jolokia agent sau khi JVM đã chạy) có thể thất bại; ngoài ra nếu cấu hình bảo mật JVM (`SecurityManager` cũ hoặc chính sách module `--add-opens`) chặn reflection có thể làm hỏng một số MBean hoặc Jolokia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế kiểm thử smoke test cho Hawtio sau khi triển khai hoặc thay đổi cấu hình kết nối ra sao?"
+        knowledge: "Bộ Smoke Test sau deploy Hawtio: (1) kiểm tra trang đăng nhập UI tải HTTP 200 đủ static assets; (2) xác thực bằng tài khoản viewer và xác nhận kết nối tới một JVM đích trả về thông tin Runtime/Heap/Camel; (3) xác minh tài khoản viewer bị từ chối `403` khi gọi thử `exec`/`write` trực tiếp tới Jolokia; (4) kiểm tra audit log ghi nhận đúng sự kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng quy trình backup và quản lý cấu hình Hawtio nếu các thiết lập được duy trì ngoài mã nguồn như thế nào?"
+        knowledge: "Quản trị cấu hình bền vững cho Hawtio: tránh lưu thủ công danh sách kết nối hay tùy chỉnh trong `localStorage` trình duyệt hoặc volume cục bộ không sao lưu; khai báo toàn bộ cấu hình kết nối, `jolokia-access.xml`, `proxyWhitelist` và biến môi trường dưới dạng Kubernetes ConfigMap/Secret quản lý qua GitOps, và sao lưu định kỳ nếu dùng volume cấu hình động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cách giám sát chính console Hawtio để phát hiện tình trạng không thể sử dụng khi cần xử lý sự cố ra sao?"
+        knowledge: "Giám sát sức khỏe chính Hawtio Server (Monitoring the Monitor): cấu hình liveness/readiness probe HTTP cho container Hawtio, chạy kiểm tra tổng hợp (synthetic probe) định kỳ kiểm chứng trang login và kết nối proxy hoạt động bình thường, theo dõi CPU/RAM và error log của Hawtio Pod để bảo đảm console sẵn sàng trước khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá nên bật Hawtio thường trực hay chỉ mở trong phiên hỗ trợ vận hành theo những tiêu chí nào?"
+        knowledge: "Đánh đổi giữa Always-on vs On-demand Console ở Production: bật thường trực (chỉ chế độ Read-only sau VPN/SSO) giúp đội trực tiếp cận tức thì khi SEV-1 mà không mất thời gian triển khai; bật theo nhu cầu (scale-to-zero hoặc port-forward/JIT access) thu hẹp tối đa bề mặt tấn công cho các hệ thống tài chính/tuân thủ cao nơi hiếm khi cần thao tác trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế quy trình giới hạn thời gian và đối tượng được truy cập console trong một sự cố nghiêm trọng ra sao?"
+        knowledge: "Quy trình cấp quyền khẩn cấp có thời hạn (Time-boxed Incident Access): khi xảy ra sự cố cần thao tác qua Hawtio, cấp quyền `operator` tạm thời thông qua hệ thống JIT/PAM gắn với mã sự cố cho đúng kỹ sư trực trên đúng phạm vi cụm/ứng dụng bị ảnh hưởng, theo dõi toàn bộ lệnh qua audit log và tự động thu hồi quyền ngay khi hết hạn hoặc đóng sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định các điều kiện cần kiểm tra trước khi nâng cấp Hawtio trong hệ thống nhiều phiên bản Java như thế nào?"
+        knowledge: "Kiểm tra tiền nâng cấp Hawtio đa phiên bản JVM: rà soát yêu cầu JDK tối thiểu của bản Hawtio mới (ví dụ Hawtio 4 yêu cầu Java 17+ cho server), kiểm tra tương thích với phiên bản Jolokia agent đang chạy trên các ứng dụng Java 8/11 cũ hơn, kiểm tra thay đổi về cờ cấu hình (`hawtio.*`), OIDC config và các plugin Camel/Spring Boot đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xây dựng test cho khả năng kết nối JMX/Jolokia sau khi nâng cấp JVM hoặc framework ra sao?"
+        knowledge: "Kiểm thử hồi quy JMX/Jolokia sau nâng cấp JDK/Spring Boot/Camel: trên môi trường staging chạy bản nâng cấp, kiểm chứng JVM vẫn mở đúng cổng/đường dẫn Jolokia, thực hiện `list`/`read` các Platform MXBeans (đặc biệt tên GC MXBean mới của JDK 17/21) và `org.apache.camel:*`, xác nhận `jolokia-access.xml` vẫn nạp đúng và Hawtio UI hiển thị đủ các tab."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Xử lý sự cố kết nối, dữ liệu MBean và Plugin Hawtio"
+    questions:
+      - index: 0
+        question: "Bạn xác định nguyên nhân Hawtio hiển thị trạng thái kết nối thành công nhưng không có MBean nào như thế nào?"
+        knowledge: "Chẩn đoán tình trạng 'Connected nhưng cây JMX trống': kiểm tra thao tác Jolokia `list` trên DevTools Network xem trả về rỗng hay bị JSON lỗi (`maxDepth`/`maxObjects` cắt hoặc `403` từ `jolokia-access.xml` chặn toàn bộ domain); kiểm tra xem ứng dụng đích có bị tắt đăng ký MBean (`spring.jmx.enabled=false`) hoặc Hawtio đang kết nối nhầm vào một endpoint proxy trả HTTP 200 HTML trang login thay vì JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn điều tra lỗi Jolokia trả 401 khi người dùng đã đăng nhập Hawtio thành công bằng cách nào?"
+        knowledge: "Xử lý lệch xác thực giữa Hawtio UI và Jolokia Backend (Double-auth mismatch): người dùng đã đăng nhập vào Hawtio standalone nhưng khi Hawtio proxy chuyển tiếp sang JVM đích lại nhận `401` vì JVM đích yêu cầu Basic Auth/Bearer token hoặc mTLS riêng mà cấu hình kết nối Hawtio chưa truyền kèm credential phù hợp, hoặc header `Authorization` bị reverse proxy trung gian lược bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt lỗi quyền truy cập MBean với lỗi MBean chưa được đăng ký trong ứng dụng như thế nào?"
+        knowledge: "Phân biệt `403 Forbidden` (chính sách chặn) với `404 InstanceNotFoundException` (chưa đăng ký): gửi truy vấn Jolokia `read`/`search` trực tiếp; nếu JSON trả `status: 404` và `InstanceNotFoundException` (hoặc `search` trả mảng rỗng dù domain khác đọc bình thường) nghĩa là MBean chưa được tạo/đăng ký; nếu trả HTTP/JSON `403` kèm thông báo policy denied thì do RBAC/`jolokia-access.xml` chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra error log của reverse proxy, Hawtio và ứng dụng Java khi request quản trị trả 502 hoặc 504 ra sao?"
+        knowledge: "Phân tích lỗi `502 Bad Gateway` và `504 Gateway Timeout` theo chuỗi hop: kiểm tra log Reverse Proxy (upstream refused/TLS handshake fail -> 502; upstream quá `proxy_read_timeout` khi gọi MBean nặng/thread dump -> 504); kiểm tra log Hawtio server (lỗi kết nối proxy servlet tới Jolokia đích); kiểm tra JVM đích có đang bị Full GC stop-the-world hoặc OOM khiến không phản hồi HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định nguyên nhân một JVM có CPU cao nhưng Hawtio lại hiển thị thread count bình thường như thế nào?"
+        knowledge: "Chẩn đoán High CPU với Thread Count bình thường: số lượng thread không cần tăng cao để đốt 100% CPU—chỉ một hoặc vài thread rơi vào vòng lặp vô tận, regex backtracking (ReDoS), xử lý JSON/nén dữ liệu nặng hoặc GC chạy liên tục đã đủ chiếm hết CPU. Mở tab Threads của Hawtio lọc các thread ở trạng thái `RUNNABLE` và lấy liên tiếp 2-3 thread dump cách nhau vài giây để xem stack trace nào bị kẹt tại cùng một dòng tính toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích dấu hiệu heap tăng đều trong Hawtio và kiểm chứng giả thuyết memory leak bằng cách nào?"
+        knowledge: "Quy trình xác minh Memory Leak từ Hawtio: quan sát biểu đồ Heap và Old Gen (`MemoryPool`) qua nhiều chu kỳ GC xem giá trị đáy sau GC có tăng đều không; đối chiếu `CollectionCount`/`CollectionTime` xem Old GC chạy ngày càng dày mà thu hồi ít; sau đó kiểm chứng giả thuyết bằng cách chụp Heap Dump (`jcmd GC.heap_dump`) ở hai thời điểm cách nhau và phân tích Dominator Tree trong Eclipse MAT để tìm lớp giữ tham chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng số liệu GC trong console để quyết định cần lấy thêm GC log hoặc JFR như thế nào?"
+        knowledge: "Ngưỡng leo thang từ JMX GC metrics sang GC Log / JFR: khi quan sát trên Hawtio thấy `CollectionTime` tăng vọt bất thường, tỷ lệ thời gian chạy GC vượt 5-10% tổng uptime hoặc `LastGcInfo` cho thấy các lần dừng kéo dài vi phạm SLA latency, cần kích hoạt/thu thập GC log chi tiết (`-Xlog:gc*`) hoặc ghi bản JFR (Java Flight Recorder) để phân tích từng pha GC, nguyên nhân cấp phát (TLAB/humongous object) và thời lượng pause chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra sự khác biệt giữa số liệu runtime trên console và một công cụ monitoring khác ra sao?"
+        knowledge: "Đối chiếu sai lệch số liệu giữa Hawtio và Prometheus/APM: kiểm tra xem hai công cụ có đang nhìn vào cùng một Pod/instance không; đối chiếu định nghĩa và đơn vị đo (RSS của container OS vs `Heap + NonHeap` của JMX, MiB vs MB, CPU % trên 1 core vs % trên toàn bộ limit container); và kiểm tra chu kỳ tổng hợp (`rate[5m]` làm mượt của Prometheus vs mẫu tức thời mỗi 5s trên Hawtio)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định vì sao một MBean attribute từng hiển thị nay biến mất sau khi redeploy ứng dụng như thế nào?"
+        knowledge: "Nguyên nhân biến mất MBean/Attribute sau redeploy: thư viện hoặc framework mới nâng cấp đã đổi tên `ObjectName` hoặc loại bỏ attribute; tính năng tạo MBean bị tắt trong cấu hình mới (như `camel-management` bị loại khỏi pom/gradle hoặc `jmx.enabled=false`); hoặc bean đó được đăng ký lười (lazy-initialized) nên chỉ xuất hiện sau khi luồng nghiệp vụ tương ứng chạy lần đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn điều tra trường hợp một MBean operation trả thành công nhưng trạng thái thực tế không thay đổi ra sao?"
+        knowledge: "Gỡ lỗi 'Operation trả 200 nhưng không có hiệu lực': kiểm tra lại đúng đối tượng `ObjectName` và Pod vừa gọi (có gọi nhầm vào Pod khác qua Load Balancer không); kiểm tra tham số truyền vào và kiểu dữ liệu JSON (ví dụ boolean/int/String); đọc source code hoặc mô tả operation xem lệnh đó có chạy bất đồng bộ/chờ điều kiện phụ không, và kiểm tra log ứng dụng tại đúng thời điểm invoke."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra thay đổi trạng thái Camel route có ảnh hưởng đến message in-flight và retry như thế nào?"
+        knowledge: "Kiểm tra an toàn khi tác động vòng đời Camel Route: theo dõi thuộc tính `ExchangesInflight` trong quá trình chuyển sang `Suspended`/`Stopped` để chắc chắn `DefaultShutdownStrategy` đang rút cạn (drain) các message đang chạy dở thay vì ép hủy giữa chừng (`timeout` shutdown); kiểm tra route xử lý lỗi/redelivery đang đợi có bị ngắt đột ngột khiến message chưa ack quay lại queue nguồn không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý tình huống Camel plugin cho thấy route hoạt động nhưng downstream không nhận được thông điệp như thế nào?"
+        knowledge: "Truy vết khi Camel Route `Started` nhưng mất đầu ra: kiểm tra `ExchangesTotal` và `ExchangesCompleted` có tăng không (để biết message có thực sự vào route không); kiểm tra `FailuresHandled` (lỗi có bị `onException(...).handled(true)` nuốt mất hoặc rẽ sang Dead Letter Channel không); kiểm tra điều kiện EIP `filter`/`choice` có lọc bỏ hết message không; và kiểm tra thông số `EndpointUri` đích (nhầm topic/queue/URL mock)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định lý do Hawtio không hiển thị plugin Camel sau khi nâng cấp Camel hoặc thay đổi JMX settings ra sao?"
+        knowledge: "Khắc phục mất plugin Camel hậu nâng cấp: xác minh ứng dụng vẫn có `camel-management` và `camel.main.jmx-enabled=true` (không bị tắt bởi cấu hình tối ưu memory); kiểm tra tên domain `org.apache.camel` trên tab JMX thô; kiểm tra `jolokia-access.xml` có vô tình loại trừ domain mới không; và kiểm tra bản ghi chú phát hành Hawtio xem phiên bản Hawtio hiện tại đã hỗ trợ cấu trúc MBean của bản Camel mới nâng cấp chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt lỗi tải JavaScript frontend với lỗi API trong trình duyệt khi một plugin hiển thị trang trắng ra sao?"
+        knowledge: "Chẩn đoán màn hình trắng (White Screen) trên Hawtio bằng Browser DevTools: mở tab **Console** tìm uncaught JavaScript/React error (như `TypeError` khi parse dữ liệu MBean bất ngờ hoặc lỗi nạp remote plugin chunk); mở tab **Network** lọc các request trả về `4xx`/`5xx`—nếu lỗi ở file `.js`/`.css`/`plugin.json` thì là lỗi phân phối static asset/context path, nếu lỗi ở `/jolokia` thì là lỗi API/chính sách bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Chẩn đoán sự cố thực tế, chống Configuration Drift và nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra vì sao chỉ một người dùng không thấy chức năng quản trị mà người khác sử dụng được như thế nào?"
+        knowledge: "Cô lập lỗi phân quyền cục bộ theo người dùng: kiểm tra nhóm/vai trò (roles/claims) mà IdP trả về cho tài khoản đó trong JWT/session so với người dùng khác; kiểm tra mapping vai trò trong cấu hình Hawtio/Jolokia RBAC (`canInvoke` ẩn nút trên UI nếu thiếu role); và kiểm tra cache trình duyệt/phiên đăng nhập cũ chưa cập nhật quyền mới cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định ảnh hưởng của session hết hạn khi người vận hành đang thực hiện thao tác dài trên console ra sao?"
+        knowledge: "Xử lý tác động của Session Timeout giữa chừng khi điều tra: nếu phiên Hawtio hết hạn trong lúc người trực đang mở màn hình chờ hoặc chuẩn bị bấm thao tác dài (như lấy thread dump/truy vấn route), các request Jolokia ngầm sẽ bị trả `401`/redirect về trang login làm mất ngữ cảnh tab đang xem; cần thiết kế thông báo rõ hết phiên (không âm thầm treo spinner) và giữ các thao tác chạy dài theo hướng bất đồng bộ hoặc qua CLI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích các dấu hiệu cho thấy một truy vấn MBean gây thêm tải lên JVM đang bất ổn ra sao?"
+        knowledge: "Nhận diện tác động ngược (Observer Effect) từ truy vấn JMX/Hawtio: khi mở console vào JVM đang quá tải mà thấy CPU tăng thêm, thời gian phản hồi HTTP `/jolokia` kéo dài nhiều giây (hoặc timeout 504), lượng cấp phát Young Gen nhảy vọt đúng nhịp refresh của Hawtio hoặc các worker thread bị khựng lúc lấy `dumpAllThreads`, phải lập tức tắt auto-refresh, giảm số kết nối đồng thời và chuyển sang đọc log/metrics bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn cách thu thập bằng chứng về lỗi thông qua console mà hạn chế thao tác gây thay đổi trạng thái ra sao?"
+        knowledge: "Nguyên tắc thu thập bằng chứng không xâm lấn (Non-destructive Triage): chỉ sử dụng thao tác đọc (`Memory`, `GarbageCollector`, `Runtime`, `Camel` route stats, danh sách thread) và chụp ảnh/xuất bản sao JSON phản hồi Jolokia hoặc thread dump một lần có kiểm soát; tuyệt đối tránh bấm `Force GC`, `Reset statistics` hay `Restart/Stop` trước khi đã lưu đủ dấu vết gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế runbook xử lý khi Hawtio bị mất kết nối vào đúng thời điểm ứng dụng đang gặp sự cố như thế nào?"
+        knowledge: "Phương án dự phòng trong Runbook khi Console không truy cập được lúc SEV-1: hiểu nguyên nhân Hawtio mất kết nối thường chính là do JVM đích bị treo/Full GC/OOM hoặc mạng nghẽn; runbook phải chỉ rõ bộ công cụ thay thế trực tiếp trên node/Pod như `kubectl exec` dùng `jcmd <pid> Thread.print` / `GC.heap_info` / `VM.native_memory`, đọc trực tiếp Prometheus metrics và centralized logs để không bị phụ thuộc một điểm đơn vào Hawtio."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng quy trình phối hợp log, JMX metrics, thread dump và trace để chẩn đoán nguyên nhân lỗi Java ra sao?"
+        knowledge: "Quy trình điều tra đa tín hiệu cho ứng dụng Java: (1) dùng Prometheus metrics và Distributed Trace phát hiện dịch vụ/endpoint tăng p99 latency hoặc 5xx và xác định đúng Pod lỗi; (2) dùng Hawtio kiểm tra tức thời Heap/GC, Camel route status và chụp Thread Dump xem thread đang kẹt ở lock hay I/O downstream; (3) đối chiếu với structured logs (qua `trace_id`/`exchangeId`) để xác nhận nguyên nhân gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá tác động của thay đổi cấu hình runtime qua console đến khả năng tái tạo môi trường sau restart như thế nào?"
+        knowledge: "Hệ quả của thay đổi Ephemeral (Runtime-only) trên Console: mọi thay đổi thực hiện qua JMX/Hawtio (như sửa mức log, bật/tắt cờ tính năng, dừng một route, chỉnh tham số cache) chỉ tồn tại trong bộ nhớ tiến trình đó—chúng không đồng bộ sang các replica khác và sẽ biến mất hoàn toàn khi Pod bị recreate/autoscale, gây mất tính nhất quán và khó tái lập khi kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn ghi nhận và chuyển những thay đổi tạm thời trong console thành cấu hình có version để tránh configuration drift như thế nào?"
+        knowledge: "Quy trình đóng vòng Configuration Drift hậu sự cố: mọi thay đổi tạm thời qua Hawtio trong lúc chữa cháy phải được ghi nhận ngay vào timeline sự cố kèm giá trị mới; sau khi ổn định, mở Pull Request cập nhật vào file cấu hình nguồn (Spring `application.yml`, ConfigMap, Camel DSL) trong Git để triển khai đồng bộ toàn bộ replica qua CI/CD (hoặc hoàn nguyên thay đổi tạm thời nếu chỉ phục vụ debug)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định những thao tác quản trị cần kiểm chứng lại sau restart để tránh hiểu nhầm cấu hình đã được lưu bền ra sao?"
+        knowledge: "Kiểm tra lại trạng thái hậu khởi động (Post-restart Verification): sau khi JVM/Pod restart, đối chiếu trên Hawtio tất cả những thiết lập từng được can thiệp runtime trước đó—như trạng thái `Started`/`Stopped` của Camel route, mức log của logger, các tham số pool/threshold chỉnh qua JMX và cờ debug tracer—để bảo đảm cấu hình khởi động thực tế khớp đúng với trạng thái mong muốn trong Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế ca kiểm thử bảo mật để chứng minh tài khoản chỉ đọc không thể sửa attribute hoặc gọi operation nguy hiểm như thế nào?"
+        knowledge: "Kịch bản Security Acceptance Test cho tài khoản Read-only: (1) đăng nhập Hawtio UI bằng tài khoản viewer, kiểm chứng các nút chỉnh sửa attribute và nút Stop/Suspend Camel route bị vô hiệu hóa/ẩn; (2) gọi trực tiếp HTTP POST tới Jolokia endpoint bằng session/token đó với payload `write` (đổi log level/attribute) và `exec` (dừng route, gọi `DiagnosticCommand`, `gc`), khẳng định đều nhận mã `403` và trạng thái MBean thực tế không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định các tiêu chí nghiệm thu một triển khai Hawtio dựa trên khả năng quan sát, an toàn truy cập và khả năng xử lý sự cố ra sao?"
+        knowledge: "Bộ tiêu chí Production Readiness cho Hawtio: (1) Quan sát đầy đủ JVM runtime, Thread và plugin nghiệp vụ (Camel) trên đúng từng Pod đích qua proxy; (2) An toàn truy cập tuyệt đối (chỉ mở trong VPN/Bastion qua HTTPS, xác thực SSO/IdP cá nhân, `jolokia-access.xml` allowlist chặt, tài khoản viewer không gọi được `write`/`exec`, không lộ secret và đủ Audit Log); (3) Vận hành tin cậy (smoke test pass, có giám sát console và runbook dự phòng CLI)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn những biện pháp đo lường giá trị Hawtio bằng thời gian chẩn đoán, số thao tác quản trị và tỷ lệ sự cố được giải quyết như thế nào?"
+        knowledge: "Đo lường hiệu quả thực tế (KPIs) của Hawtio sau triển khai: theo dõi mức giảm thời gian khoanh vùng sự cố JVM/Camel (MTTI/MTTR) trong các ca trực nhờ lấy nhanh thread dump và kiểm tra route stats; thống kê tần suất thao tác quản trị thực hiện qua console so với tổng sự cố; đồng thời đối chiếu số lượng lỗi vận hành/drift phát sinh do thao tác console để liên tục siết chặt chính sách an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

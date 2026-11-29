@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình dữ liệu chuỗi thời gian và Line Protocol"
+    questions:
+      - index: 0
+        question: "Dữ liệu chuỗi thời gian phù hợp nhất với mẫu thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảng danh mục sản phẩm với các khóa ngoại và phiên bản SKU."
+            explanation: "Sai vì dữ liệu danh mục sản phẩm có quan hệ chặt chẽ và thường xuyên cập nhật theo khóa chính phù hợp với cơ sở dữ liệu quan hệ (RDBMS)."
+          - id: B
+            answer: "Tài liệu hợp đồng chứa nhiều đoạn văn và tệp đính kèm."
+            explanation: "Sai vì tài liệu văn bản phi cấu trúc và tệp đính kèm phù hợp hơn với kho tài liệu (document store) hoặc object storage."
+          - id: C
+            answer: "Giá trị đo kèm thời điểm ghi nhận và thuộc tính nguồn đo."
+            explanation: "Đúng vì đặc trưng cốt lõi của dữ liệu time-series là chuỗi các điểm đo gắn nhãn thời gian tăng dần theo chiều thời gian cùng metadata nguồn phát."
+          - id: D
+            answer: "Đồ thị người dùng liên kết nhau qua quan hệ nhiều cấp."
+            explanation: "Sai vì bài toán duyệt quan hệ mạng lưới nhiều cấp là thế mạnh của cơ sở dữ liệu đồ thị (graph database) chứ không phải time-series."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong mô hình dữ liệu InfluxDB 1.x/2.x, measurement đại diện cho gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhóm các điểm đo cùng loại, tương tự tên tập hợp số liệu."
+            explanation: "Đúng vì measurement đóng vai trò tương tự tên bảng trong SQL, gom các điểm đo cùng bản chất (ví dụ `cpu`, `temperature`) kèm tags, fields và timestamp."
+          - id: B
+            answer: "Khóa duy nhất được tự tăng mỗi lần ghi một điểm dữ liệu."
+            explanation: "Sai vì InfluxDB không dùng khóa tự tăng; mỗi điểm được định danh bởi tổ hợp measurement, tag set và timestamp."
+          - id: C
+            answer: "Đơn vị xác định khoảng cách thời gian giữa hai phép đo."
+            explanation: "Sai vì measurement là tên tập hợp số liệu chứ không quy định chu kỳ lấy mẫu hay độ phân giải timestamp."
+          - id: D
+            answer: "Chỉ số thống kê được tự tính theo tất cả tag của cơ sở dữ liệu."
+            explanation: "Sai vì measurement là cấu trúc chứa dữ liệu thô đầu vào chứ không phải một phép thống kê tổng hợp tự động."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong InfluxDB 1.x/2.x, đặc trưng chính của tag là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được dùng làm dấu thời gian và phải tăng theo mỗi phép ghi."
+            explanation: "Sai vì dấu thời gian nằm ở thành phần timestamp riêng ở cuối điểm dữ liệu, không phải ở tag."
+          - id: B
+            answer: "Được lưu dưới dạng giá trị chuỗi và hỗ trợ lọc theo chỉ mục."
+            explanation: "Đúng vì trong InfluxDB 1.x/2.x, cả tag key và tag value luôn là chuỗi ký tự và được đánh chỉ mục (inverted index) để lọc và `GROUP BY` nhanh."
+          - id: C
+            answer: "Được dùng để chứa nội dung nhị phân lớn và không thể lọc."
+            explanation: "Sai vì tag được lập chỉ mục để lọc nhanh và chỉ nên chứa nhãn ngắn có độ đa dạng kiểm soát được, không dùng lưu dữ liệu nhị phân lớn."
+          - id: D
+            answer: "Được lưu như giá trị số để luôn tính trung bình bằng SQL."
+            explanation: "Sai vì giá trị số dùng để tính toán tổng hợp (mean, sum, max) phải lưu ở field chứ không phải tag."
+        correctAnswerId: B
+      - index: 3
+        question: "Vai trò của field trong điểm dữ liệu InfluxDB 1.x/2.x là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác định tên bucket cùng chính sách giữ dữ liệu trên máy chủ."
+            explanation: "Sai vì bucket và retention policy là thuộc tính quản lý ở tầng lưu trữ trên server khi ghi, không nằm trong field của từng điểm đo."
+          - id: B
+            answer: "Gắn một danh tính series toàn cục không phụ thuộc measurement."
+            explanation: "Sai vì series trong InfluxDB 1.x/2.x được xác định bởi measurement + tag set; field key chỉ thuộc phần dữ liệu đo bên trong series đó."
+          - id: C
+            answer: "Luôn là nhãn chuỗi được lập chỉ mục cho mọi phép truy vấn lọc."
+            explanation: "Sai vì nhãn chuỗi được lập chỉ mục là tag; ngược lại, field không được lập chỉ mục trong InfluxDB 1.x/2.x."
+          - id: D
+            answer: "Chứa giá trị đo như số, chuỗi hoặc boolean của một thời điểm."
+            explanation: "Đúng vì field set lưu cặp khóa-giá trị thực tế của phép đo (float, integer, unsigned integer, string hoặc boolean) tại timestamp tương ứng và bắt buộc phải có ít nhất một field."
+        correctAnswerId: D
+      - index: 4
+        question: "Timestamp trong một điểm dữ liệu InfluxDB biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời điểm của quan sát được ghi, theo độ chính xác cấu hình."
+            explanation: "Đúng vì timestamp là dấu thời gian gắn với sự kiện hoặc số đo (thường tính theo UTC epoch ở độ phân giải ns, us, ms hoặc s tùy tham số precision)."
+          - id: B
+            answer: "Khoảng trễ mạng từ agent tới máy chủ lưu trữ dữ liệu."
+            explanation: "Sai vì timestamp biểu thị mốc thời gian xảy ra phép đo chứ không đo độ trễ truyền tải mạng."
+          - id: C
+            answer: "Khoảng thời gian tự động giữ lại điểm đo trước khi bị xóa."
+            explanation: "Sai vì thời hạn giữ lại dữ liệu do retention policy hoặc bucket retention quy định, không phải giá trị timestamp của từng điểm."
+          - id: D
+            answer: "Thời điểm mở kết nối tới máy chủ để gửi lệnh truy vấn."
+            explanation: "Sai vì timestamp gắn liền với dữ liệu được ghi vào chuỗi thời gian, không phải thời điểm client mở kết nối truy vấn."
+        correctAnswerId: A
+      - index: 5
+        question: "Cú pháp cơ bản của một dòng InfluxDB line protocol theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Field set và timestamp, tiếp theo measurement và tags."
+            explanation: "Sai vì line protocol luôn đặt tên measurement và tag set ở đầu dòng trước khoảng trắng đầu tiên."
+          - id: B
+            answer: "Measurement và tags, tiếp theo field set, rồi timestamp."
+            explanation: "Đúng vì cú pháp chuẩn của line protocol là `<measurement>[,<tag_key>=<tag_val>...] <field_key>=<field_val>[,...] [<timestamp>]`."
+          - id: C
+            answer: "Tags và timestamp, tiếp theo field set, rồi measurement."
+            explanation: "Sai vì timestamp (nếu có) luôn đứng ở vị trí cuối cùng của dòng sau khoảng trắng thứ hai, còn measurement đứng đầu."
+          - id: D
+            answer: "Timestamp và tags, tiếp theo measurement, rồi field set."
+            explanation: "Sai vì không thể đưa timestamp lên đầu dòng trong định dạng line protocol của InfluxDB."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi ghi field chuỗi bằng line protocol, cú pháp giá trị nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt giá trị chuỗi trong dấu nháy kép sau tên field."
+            explanation: "Đúng vì trong line protocol, giá trị field kiểu string bắt buộc phải bọc trong cặp dấu nháy kép (ví dụ `msg=\"ok\"`) để phân biệt với số hoặc boolean."
+          - id: B
+            answer: "Đặt tên measurement trong dấu nháy kép sau tên field."
+            explanation: "Sai vì tên measurement đứng ở đầu dòng và không dùng dấu nháy kép để bọc như giá trị field chuỗi."
+          - id: C
+            answer: "Đặt tất cả các tag trong dấu nháy kép cùng timestamp."
+            explanation: "Sai vì tag value không bọc trong dấu nháy kép (nếu có khoảng trắng hoặc dấu phẩy phải escape bằng `\\`), và timestamp là số nguyên."
+          - id: D
+            answer: "Đặt timestamp trong dấu nháy kép sau tên measurement."
+            explanation: "Sai vì timestamp đứng ở cuối dòng dạng số nguyên epoch không đặt trong dấu nháy kép."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi client gửi timestamp bằng giây thay vì nano giây, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển timestamp sang chuỗi không phân biệt đơn vị."
+            explanation: "Sai vì timestamp trong line protocol phải là số nguyên và server luôn cần biết đơn vị thời gian chính xác để quy đổi."
+          - id: B
+            answer: "Đổi timestamp thành tag trước khi gửi dữ liệu vào bucket."
+            explanation: "Sai vì đưa timestamp vào tag vừa sai mô hình chuỗi thời gian vừa gây bùng nổ cardinality."
+          - id: C
+            answer: "Cấu hình precision tương ứng để máy chủ diễn giải đúng."
+            explanation: "Đúng vì mặc định InfluxDB hiểu timestamp là nano giây (`ns`); khi gửi theo giây phải truyền tham số `precision=s` (hoặc cấu hình ở client SDK) để không bị lệch về năm 1970."
+          - id: D
+            answer: "Nhân timestamp bằng số lượng field trong một điểm đo."
+            explanation: "Sai vì nhân với số lượng field hoàn toàn làm sai lệch giá trị thời gian thực tế."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Thiết kế series, cardinality và lưu trữ theo retention"
+    questions:
+      - index: 0
+        question: "Trong InfluxDB 1.x/2.x, ghi cùng measurement, tag set và timestamp với field trùng tên thường ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị field trùng bị cộng dồn vào giá trị lưu trước."
+            explanation: "Sai vì InfluxDB 1.x/2.x không tự động cộng dồn các điểm trùng khóa thời gian khi ghi mà thực hiện ghi đè theo nguyên tắc last-write-wins."
+          - id: B
+            answer: "Lệnh ghi bị từ chối chỉ vì timestamp đã tồn tại trong series."
+            explanation: "Sai vì hệ thống cho phép ghi đè (upsert) điểm dữ liệu cùng measurement, tag set và timestamp mà không báo lỗi từ chối."
+          - id: C
+            answer: "Dòng ghi luôn tạo series mới có khóa độc lập với dữ liệu trước."
+            explanation: "Sai vì series được định danh duy nhất bởi measurement và tag set; giữ nguyên chúng sẽ ghi vào đúng series cũ."
+          - id: D
+            answer: "Giá trị field trùng được ghi mới đè lên giá trị cũ."
+            explanation: "Đúng vì một điểm dữ liệu được xác định duy nhất bởi `(measurement, tag set, timestamp)`, nên ghi lại cùng tên field sẽ thay thế giá trị trước đó (các field khác tên vẫn được hợp nhất)."
+        correctAnswerId: D
+      - index: 1
+        question: "Với dữ liệu cảm biến, lựa chọn nào nên làm tag khi giá trị ít biến đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vị trí trạm đo hoặc loại thiết bị được dùng thường xuyên để lọc."
+            explanation: "Đúng vì vị trí trạm đo và loại thiết bị là metadata hữu hạn, ít thay đổi và thường xuyên nằm trong mệnh đề lọc `WHERE` hoặc gom nhóm `GROUP BY`."
+          - id: B
+            answer: "Giá trị nhiệt độ đo liên tục theo từng giây của cảm biến."
+            explanation: "Sai vì giá trị đo biến thiên liên tục theo thời gian cần tổng hợp toán học nên phải lưu làm field."
+          - id: C
+            answer: "Nội dung phản hồi lỗi có mã ngẫu nhiên sau mỗi request."
+            explanation: "Sai vì dữ liệu ngẫu nhiên không bị chặn số lượng sẽ làm phình to chỉ mục series nếu đặt làm tag."
+          - id: D
+            answer: "Giá trị bộ đếm byte được tăng khi mỗi gói dữ liệu đến."
+            explanation: "Sai vì bộ đếm tăng liên tục là số liệu đo (field) dùng để tính tốc độ (`rate`/`derivative`), không phải nhãn phân loại (tag)."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao đưa một ID duy nhất cho từng sự kiện vào tag có thể gây hại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Những field dạng số sẽ mất khả năng hỗ trợ phép cộng và trung bình."
+            explanation: "Sai vì các field dạng số vẫn thực hiện được phép cộng và trung bình; vấn đề nằm ở sự phình to chỉ mục series."
+          - id: B
+            answer: "Các điểm đo sẽ bị tự chuyển sang định dạng document không nén."
+            explanation: "Sai vì công cụ lưu trữ TSM vẫn dùng cấu trúc time-series chứ không đổi sang định dạng document."
+          - id: C
+            answer: "Tất cả timestamp cùng tag được đồng bộ sang một nút duy nhất."
+            explanation: "Sai vì tác hại chính là bùng nổ số lượng series trên node lưu trữ chứ không phải dồn toàn bộ dữ liệu sang một nút."
+          - id: D
+            answer: "Số series khác nhau tăng mạnh, kéo theo chi phí bộ nhớ và index."
+            explanation: "Đúng vì mỗi giá trị mới của tag tạo ra một series riêng trong chỉ mục; ID duy nhất trên từng sự kiện gây high series cardinality, làm tăng vọt RAM, kích thước TSM/TSI index và chậm truy vấn."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi thiết kế series cho CPU theo máy chủ, tag nào thường hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Timestamp dạng chuỗi để tạo tag duy nhất cho mỗi điểm đo."
+            explanation: "Sai vì thời gian đã có trường timestamp riêng và đưa vào tag sẽ gây bùng nổ cardinality không kiểm soát."
+          - id: B
+            answer: "Số giây đã chạy được để tạo tag tăng liên tục theo thời gian."
+            explanation: "Sai vì uptime thay đổi liên tục ở mỗi kỳ thu thập, tạo vô số series thừa thay vì đóng vai trò thuộc tính định danh máy chủ."
+          - id: C
+            answer: "Host và region để lọc hoặc nhóm nhiều chuỗi CPU theo nguồn."
+            explanation: "Đúng vì `host` và `region` là tập thuộc tính hữu hạn đặc trưng cho nguồn phát metric, hỗ trợ lọc theo máy chủ hoặc tổng hợp theo vùng rất hiệu quả."
+          - id: D
+            answer: "Mức sử dụng CPU đo được để chia dữ liệu theo từng giá trị."
+            explanation: "Sai vì phần trăm CPU sử dụng là đại lượng đo biến thiên liên tục, cần lưu ở field để tính trung bình hoặc ngưỡng."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong InfluxDB 1.x, retention policy được gắn với phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi truy vấn SELECT và quy định số dòng tối đa trả cho client."
+            explanation: "Sai vì giới hạn số dòng trên truy vấn là chức năng của `LIMIT`, còn retention policy quản lý thời hạn lưu trữ dữ liệu trên đĩa."
+          - id: B
+            answer: "Một database và quy định khoảng thời gian lưu dữ liệu trong đó."
+            explanation: "Đúng vì trong InfluxDB 1.x, mỗi database có một hoặc nhiều retention policy (RP) xác định dữ liệu được giữ trong bao lâu (`DURATION`), hệ số nhân bản và kích thước shard group."
+          - id: C
+            answer: "Một tiến trình Telegraf và quy định tần suất thu thập dữ liệu."
+            explanation: "Sai vì tần suất thu thập của Telegraf do tham số `interval` trong cấu hình agent quyết định."
+          - id: D
+            answer: "Mỗi dashboard và quy định thời gian tự làm mới kết quả hiển thị."
+            explanation: "Sai vì thời gian làm mới biểu đồ là cấu hình trên giao diện dashboard, không phải retention policy của database."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong InfluxDB 2.x, bucket thông thường kết hợp thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một bộ cảnh báo cùng các lịch chạy thông báo đến người dùng."
+            explanation: "Sai vì quy tắc kiểm tra và gửi thông báo thuộc thành phần Checks và Notification Rules của InfluxDB 2.x."
+          - id: B
+            answer: "Không gian lưu trữ chuỗi thời gian và cấu hình retention."
+            explanation: "Đúng vì InfluxDB 2.x gộp khái niệm `database` và `retention policy` của bản 1.x thành một thực thể thống nhất gọi là `bucket`."
+          - id: C
+            answer: "Chỉ một dashboard cùng tập quyền truy cập biểu đồ."
+            explanation: "Sai vì bucket là nơi lưu dữ liệu chuỗi thời gian được tổ chức theo organization, không phải đối tượng chứa riêng cấu hình biểu đồ."
+          - id: D
+            answer: "Một plugin Telegraf cùng danh sách mọi input đang bật."
+            explanation: "Sai vì cấu hình plugin Telegraf nằm ở tệp `telegraf.conf` hoặc Telegraf Configuration, còn bucket là nơi đích lưu trữ dữ liệu."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Ngôn ngữ truy vấn, tổng hợp và downsampling"
+    questions:
+      - index: 0
+        question: "Cách mô tả ngôn ngữ truy vấn InfluxDB qua các thế hệ nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "1.x dùng Flux mặc định; 2.x chỉ dùng Gremlin; 3.x dùng SPARQL."
+            explanation: "Sai vì Gremlin và SPARQL là ngôn ngữ truy vấn đồ thị/RDF, không phải ngôn ngữ của InfluxDB."
+          - id: B
+            answer: "1.x dùng MongoQL; 2.x chỉ dùng PL/SQL; 3.x dùng HQL."
+            explanation: "Sai vì InfluxDB không dùng MongoQL, PL/SQL hay HQL làm ngôn ngữ truy vấn qua các phiên bản."
+          - id: C
+            answer: "1.x dùng InfluxQL; 2.x hỗ trợ Flux; 3.x hỗ trợ SQL."
+            explanation: "Đúng vì InfluxDB 1.x gắn liền với InfluxQL (kiểu SQL), 2.x giới thiệu Flux dạng functional data scripting (vẫn có thể bật v1 compatibility cho InfluxQL), và 3.x chuyển trọng tâm sang SQL chuẩn (cùng InfluxQL)."
+          - id: D
+            answer: "1.x dùng SQL chuẩn; 2.x chỉ hỗ trợ Cypher; 3.x dùng GraphQL."
+            explanation: "Sai vì bản 1.x dùng InfluxQL riêng (không phải SQL chuẩn đầy đủ) và bản 2.x/3.x không dùng Cypher hay GraphQL làm ngôn ngữ truy vấn chính."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong InfluxQL, GROUP BY time(5m) thường nhằm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhóm tất cả bản ghi theo năm phút đầu của tháng hiện tại."
+            explanation: "Sai vì `GROUP BY time(5m)` tạo các khoảng 5 phút liên tiếp trên toàn bộ dải thời gian của điều kiện `WHERE`, không chỉ 5 phút đầu tháng."
+          - id: B
+            answer: "Chia dữ liệu theo cửa sổ thời gian 5 phút để tổng hợp."
+            explanation: "Đúng vì `GROUP BY time(5m)` gom các điểm dữ liệu vào từng bucket thời gian 5 phút để áp dụng các hàm tổng hợp như `mean()`, `max()`, `count()`."
+          - id: C
+            answer: "Giới hạn kết quả trả về tối đa năm dòng mỗi phút."
+            explanation: "Sai vì giới hạn số điểm trả về dùng `LIMIT` hoặc `SLIMIT`, còn `time(5m)` là kích thước cửa sổ gom nhóm."
+          - id: D
+            answer: "Gộp mọi measurement vào một bảng có đúng năm hàng."
+            explanation: "Sai vì số lượng hàng đầu ra phụ thuộc vào tổng khoảng thời gian truy vấn chia cho 5 phút, không cố định là năm hàng."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong Flux, hàm range(start: ...) được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia kết quả truy vấn thành các trang có cùng kích thước."
+            explanation: "Sai vì `range()` lọc theo khoảng thời gian chứ không phân trang số lượng hàng như `limit(n: ..., offset: ...)`."
+          - id: B
+            answer: "Đổi precision của timestamp sau khi dữ liệu đã được ghi."
+            explanation: "Sai vì `range()` chỉ lọc dữ liệu lúc đọc theo mốc thời gian, không biến đổi độ chính xác dữ liệu đã lưu."
+          - id: C
+            answer: "Giới hạn khoảng thời gian cần đọc trước bước xử lý tiếp."
+            explanation: "Đúng vì Flux bắt buộc dùng `range(start: ...)` (thường kèm `stop: ...`) sau `from()` để thu hẹp dải thời gian cần quét từ bucket trước khi lọc hoặc tổng hợp."
+          - id: D
+            answer: "Đặt hạn lưu dữ liệu của bucket trước khi chạy truy vấn."
+            explanation: "Sai vì `range()` chỉ là bộ lọc cho truy vấn hiện tại, không thay đổi cấu hình retention của bucket."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong Flux, aggregateWindow(every: 1m, fn: mean) hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa mọi điểm trong mỗi phút sau khi tính tổng một lần."
+            explanation: "Sai vì `aggregateWindow` chỉ thực hiện biến đổi dữ liệu trên luồng truy vấn đọc ra, không xóa dữ liệu trong bucket."
+          - id: B
+            answer: "Chuyển tất cả timestamps sang cùng một mốc đầu ngày."
+            explanation: "Sai vì hàm gom theo từng cửa sổ 1 phút (`every: 1m`), không dồn toàn bộ dữ liệu về mốc đầu ngày."
+          - id: C
+            answer: "Chỉ lấy đúng một dòng dữ liệu đầu tiên mỗi phút hiện có."
+            explanation: "Sai vì tham số `fn: mean` tính giá trị trung bình của tất cả các điểm trong cửa sổ 1 phút chứ không lấy phần tử đầu tiên (`first`)."
+          - id: D
+            answer: "Tính giá trị trung bình theo các cửa sổ dài một phút."
+            explanation: "Đúng vì `aggregateWindow(every: 1m, fn: mean)` phân hoạch chuỗi thời gian thành các cửa sổ 1 phút và áp dụng hàm `mean` trên mỗi cửa sổ."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong InfluxDB 3, SQL được sử dụng phù hợp nhất cho nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết lập chính sách sao lưu hệ điều hành cho mọi node."
+            explanation: "Sai vì SQL là ngôn ngữ truy vấn dữ liệu trong database, không dùng để cấu hình backup mức hệ điều hành."
+          - id: B
+            answer: "Cấu hình token của Telegraf trước khi tạo từng metric."
+            explanation: "Sai vì token của Telegraf được cấu hình ở tệp cấu hình agent hoặc quản lý qua CLI/API xác thực."
+          - id: C
+            answer: "Truy vấn và tổng hợp số liệu chuỗi thời gian từ bảng dữ liệu."
+            explanation: "Đúng vì InfluxDB 3 sử dụng Apache Arrow/DataFusion làm engine truy vấn, hỗ trợ SQL chuẩn đầy đủ cho lọc, `GROUP BY` theo thời gian (`DATE_BIN`), JOIN và tổng hợp."
+          - id: D
+            answer: "Thay đổi đồng hồ hệ thống trên thiết bị phát dữ liệu."
+            explanation: "Sai vì câu lệnh SQL chạy trên máy chủ truy vấn dữ liệu, không điều khiển đồng hồ của thiết bị gửi."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi truy vấn dữ liệu nhiều tháng để vẽ biểu đồ, chiến lược nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo mỗi biểu đồ một bản sao đầy đủ của dữ liệu gốc."
+            explanation: "Sai vì nhân bản toàn bộ dữ liệu thô cho từng biểu đồ gây lãng phí lớn dung lượng lưu trữ và không giải quyết được tốc độ vẽ."
+          - id: B
+            answer: "Đọc mọi điểm ở mức mili giây rồi gửi toàn bộ về trình duyệt."
+            explanation: "Sai vì truyền hàng triệu điểm thô qua mạng sẽ làm nghẽn băng thông và treo trình duyệt trong khi màn hình chỉ có vài trăm đến vài nghìn pixel ngang."
+          - id: C
+            answer: "Lọc khoảng thời gian và tổng hợp theo độ phân giải biểu đồ."
+            explanation: "Đúng vì khoanh vùng dải thời gian kết hợp downsampling/gom nhóm theo cửa sổ phù hợp với độ rộng biểu đồ (hoặc đọc từ dữ liệu đã downsample) giúp giảm tải I/O và mạng."
+          - id: D
+            answer: "Bỏ lọc thời gian để optimizer tự giới hạn dữ liệu trả về."
+            explanation: "Sai vì bỏ điều kiện thời gian khiến database phải quét quá nhiều phân vùng lịch sử không cần thiết."
+        correctAnswerId: C
+      - index: 6
+        question: "Vì sao nên làm rõ timezone khi hiển thị dữ liệu từ timestamp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để bảo đảm mọi cảm biến có cùng khoảng thời gian lấy mẫu."
+            explanation: "Sai vì hiển thị timezone chỉ ảnh hưởng đến cách biểu diễn giờ cho người xem, không làm thay đổi tần suất lấy mẫu của cảm biến."
+          - id: B
+            answer: "Để diễn giải đúng giờ địa phương khi dữ liệu gốc dùng UTC."
+            explanation: "Đúng vì InfluxDB lưu timestamp theo UTC epoch; nếu không quy đổi đúng múi giờ hiển thị (và chú ý quy ước `tz(...)`), người vận hành dễ đối chiếu nhầm giờ xảy ra sự cố."
+          - id: C
+            answer: "Để tăng giới hạn lưu trữ dài hạn của mọi bucket hiện hữu."
+            explanation: "Sai vì timezone không liên quan đến dung lượng hay thời hạn lưu trữ dữ liệu của bucket."
+          - id: D
+            answer: "Để tự biến các field đo thành tags được lập chỉ mục."
+            explanation: "Sai vì timezone chỉ định múi giờ hiển thị hoặc gom nhóm theo lịch địa phương, không chuyển đổi cấu trúc field sang tag."
+        correctAnswerId: B
+      - index: 7
+        question: "Với dữ liệu metrics tăng nhanh, retention phù hợp mang lại điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn mọi truy vấn cần đọc dữ liệu trong thời gian gần nhất."
+            explanation: "Sai vì retention chỉ tự động xóa dữ liệu đã quá hạn tuổi, còn dữ liệu gần nhất vẫn đọc bình thường."
+          - id: B
+            answer: "Giới hạn thời gian giữ dữ liệu thô theo nhu cầu và chi phí."
+            explanation: "Đúng vì retention tự động hết hạn và dọn dữ liệu chi tiết cũ không còn nhu cầu tra cứu ở độ phân giải cao, giúp kiểm soát dung lượng đĩa và chi phí."
+          - id: C
+            answer: "Đổi giá trị các field kiểu số thành chuỗi trước khi xóa."
+            explanation: "Sai vì chính sách retention xóa bỏ các shard/dữ liệu quá hạn chứ không chuyển đổi kiểu dữ liệu của field."
+          - id: D
+            answer: "Luôn đồng bộ tất cả điểm đo sang những bucket mới mặc định."
+            explanation: "Sai vì muốn giữ dữ liệu tổng hợp sang bucket khác trước khi hết hạn thì phải cấu hình thêm task/continuous query downsampling riêng."
+        correctAnswerId: B
+      - index: 8
+        question: "Downsampling trong hệ thống time-series giải quyết bài toán nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số lượng dữ liệu trong kết quả nhưng giữ nguyên bản ghi."
+            explanation: "Sai vì downsampling tạo ra các điểm dữ liệu tổng hợp mới ở độ phân giải thưa hơn (ví dụ 1m, 1h) chứ không giữ nguyên từng bản ghi thô chi tiết."
+          - id: B
+            answer: "Nhân bản mọi điểm đo ra nhiều series để truy vấn nhanh."
+            explanation: "Sai vì nhân bản thành nhiều series sẽ làm tăng cardinality và dung lượng, trái ngược mục tiêu của downsampling."
+          - id: C
+            answer: "Chuyển tag thành timestamp để tránh dùng bộ nhớ index."
+            explanation: "Sai vì downsampling giảm mật độ theo thời gian bằng cách gom nhóm trên cửa sổ thời gian, không chuyển đổi tag thành timestamp."
+          - id: D
+            answer: "Lưu bản tổng hợp thưa hơn để phân tích dữ liệu lịch sử."
+            explanation: "Đúng vì downsampling tính trước các giá trị đại diện (avg, min, max, count) theo bước thời gian lớn hơn để giữ xu hướng dài hạn với chi phí lưu trữ thấp và truy vấn nhanh."
+        correctAnswerId: D
+      - index: 9
+        question: "Khi tổng hợp nhiệt độ mỗi giờ, vì sao nên lưu cả số điểm đếm nếu tính trung bình nhiều cấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để loại bỏ nhu cầu lưu tổng giá trị đo của từng khoảng."
+            explanation: "Sai vì muốn tính đúng trung bình tổng hợp từ nhiều khoảng cần có tổng giá trị (hoặc trung bình từng khoảng) kết hợp với số điểm đếm (`sum / count`)."
+          - id: B
+            answer: "Để buộc các giá trị thiếu được thay bằng số không mặc định."
+            explanation: "Sai vì lưu số điểm đếm nhằm tính trọng số chính xác chứ không dùng để điền số 0 vào dữ liệu thiếu."
+          - id: C
+            answer: "Để bảo đảm mọi khoảng thời gian có số cảm biến giống nhau."
+            explanation: "Sai vì trong thực tế số lượng mẫu giữa các giờ có thể lệch nhau do mất kết nối hoặc tần suất gửi khác nhau."
+          - id: D
+            answer: "Để tính trung bình có trọng số đúng khi gộp nhiều khoảng."
+            explanation: "Đúng vì trung bình của các giá trị trung bình sẽ sai nếu số lượng mẫu ở mỗi giờ không đều; lưu cả `count` (cùng `sum` hoặc `mean`) cho phép tính chính xác `sum(mean * count) / sum(count)` khi gộp theo ngày/tháng."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Thu thập với Telegraf và thiết kế cảnh báo"
+    questions:
+      - index: 0
+        question: "Telegraf input plugin chủ yếu đảm nhiệm công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi truy vấn cảnh báo và tự điều chỉnh retention của bucket."
+            explanation: "Sai vì cảnh báo và cấu hình retention thuộc phía hệ thống lưu trữ/giám sát, không phải chức năng của Telegraf input plugin."
+          - id: B
+            answer: "Vẽ biểu đồ trong trình duyệt theo tài khoản đang đăng nhập."
+            explanation: "Sai vì Telegraf là agent thu thập và chuyển tiếp dữ liệu chạy nền, không cung cấp giao diện vẽ biểu đồ."
+          - id: C
+            answer: "Thu thập metric từ hệ điều hành, dịch vụ hoặc thiết bị nguồn."
+            explanation: "Đúng vì input plugin đọc số liệu từ nguồn (như CPU, đĩa, Docker, PostgreSQL, MQTT, HTTP/Prometheus endpoint...) và chuyển thành metric nội bộ trong pipeline Telegraf."
+          - id: D
+            answer: "Tạo công cụ backup và phục hồi độc lập cho database server."
+            explanation: "Sai vì Telegraf không phải phần mềm sao lưu và khôi phục cơ sở dữ liệu."
+        correctAnswerId: C
+      - index: 1
+        question: "Telegraf output plugin chịu trách nhiệm chính cho việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi metrics đã xử lý tới đích như InfluxDB được cấu hình."
+            explanation: "Đúng vì output plugin nằm ở cuối pipeline Telegraf, đảm nhiệm tuần tự hóa và đẩy batch metric tới đích lưu trữ như InfluxDB, Kafka, Prometheus hoặc file."
+          - id: B
+            answer: "Loại bỏ trường nhạy cảm khỏi dữ liệu trước khi xuất sang đích."
+            explanation: "Sai vì lọc, đổi tên hoặc loại bỏ tag/field trong pipeline là vai trò của processor plugin hoặc các tham số lọc chung."
+          - id: C
+            answer: "Thu thập trực tiếp dữ liệu từ cổng SNMP của thiết bị nguồn."
+            explanation: "Sai vì thu thập từ SNMP là công việc của input plugin (`inputs.snmp`)."
+          - id: D
+            answer: "Đổi tên metric trong bộ nhớ trước khi chạy phép tổng hợp."
+            explanation: "Sai vì biến đổi metric trong bộ nhớ trước khi gửi thuộc trách nhiệm của processor plugin."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi muốn đổi tên field trước khi Telegraf ghi dữ liệu, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Input plugin để lưu điểm đo vào ổ đĩa theo chu kỳ dài hạn."
+            explanation: "Sai vì input plugin chỉ thu thập dữ liệu đầu vào chứ không thực hiện bước biến đổi tên field giữa pipeline."
+          - id: B
+            answer: "Dashboard plugin để thay đổi field gốc khi người dùng xem."
+            explanation: "Sai vì Telegraf không có khái niệm dashboard plugin; việc đổi tên ngay trên pipeline phải xử lý trước khi ghi."
+          - id: C
+            answer: "Output plugin để tự lấy dữ liệu từ hệ thống nguồn bên ngoài."
+            explanation: "Sai vì output plugin chỉ nhận metric đã qua xử lý để ghi ra đích, không lấy dữ liệu từ nguồn."
+          - id: D
+            answer: "Processor plugin để biến đổi hoặc lọc metric trong pipeline."
+            explanation: "Đúng vì các processor plugin (như `processors.rename`) hoạt động ở tầng giữa của Telegraf để sửa tên measurement, tag hoặc field trước khi chuyển tới output."
+        correctAnswerId: D
+      - index: 3
+        question: "Telegraf aggregator plugin có tác dụng chủ yếu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng hợp nhiều metric trong khoảng thời gian được thiết lập."
+            explanation: "Đúng vì aggregator plugin (như `aggregators.basicstats`, `aggregators.minmax`, `aggregators.histogram`) nhận luồng metric theo cửa sổ `period` để tạo ra các metric tổng hợp mới (min, max, mean...)."
+          - id: B
+            answer: "Ghi thêm token xác thực cho mọi input theo tên measurement."
+            explanation: "Sai vì token xác thực được cấu hình tại output plugin (ví dụ `outputs.influxdb_v2`) để gửi dữ liệu lên server."
+          - id: C
+            answer: "Tự tạo một bảng lưu vĩnh viễn cho từng dòng dữ liệu đầu vào."
+            explanation: "Sai vì Telegraf chỉ gom tạm metric trong bộ nhớ theo chu kỳ `period` rồi phát ra output chứ không lưu trữ vĩnh viễn."
+          - id: D
+            answer: "Luân chuyển bản sao replica để không cần retention policy."
+            explanation: "Sai vì Telegraf aggregator không quản lý replica hay thay thế chính sách retention của database."
+        correctAnswerId: A
+      - index: 4
+        question: "Tại sao nên đồng bộ đồng hồ của các máy gửi time-series?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm kích thước dữ liệu trường số bằng cách thay đơn vị đo."
+            explanation: "Sai vì đồng bộ đồng hồ (qua NTP/Chrony) chỉ chuẩn hóa mốc thời gian, không đổi đơn vị của giá trị field."
+          - id: B
+            answer: "Giảm mọi series cardinality ngay cả khi có nhiều tags khác."
+            explanation: "Sai vì series cardinality phụ thuộc vào số lượng tổ hợp measurement và tag set chứ không phụ thuộc vào độ lệch đồng hồ."
+          - id: C
+            answer: "Giảm sai lệch thời điểm khiến số liệu bị xếp sai trật tự."
+            explanation: "Đúng vì khi đồng hồ các host lệch nhau, sự kiện tương quan trên dashboard bị lệch pha, cửa sổ cảnh báo bỏ sót mẫu và dữ liệu ghi bị coi là đến muộn hoặc vượt trước hiện tại."
+          - id: D
+            answer: "Giảm thời gian khởi động máy chủ mà không cần thay đổi cấu hình."
+            explanation: "Sai vì đồng bộ thời gian hệ thống không liên quan đến tốc độ khởi động của máy chủ."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi điểm đo đến trễ, ứng dụng phân tích nên cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi điểm đến trễ thành tag của measurement mới."
+            explanation: "Sai vì tách dữ liệu đến trễ thành tag mới làm hỏng cấu trúc series thống nhất và tăng cardinality."
+          - id: B
+            answer: "Thay timestamp gốc bằng thời gian dashboard hiển thị."
+            explanation: "Sai vì thay đổi timestamp gốc làm mất mốc thời gian thực sự lúc sự kiện hoặc phép đo xảy ra."
+          - id: C
+            answer: "Loại toàn bộ điểm có timestamp cũ hơn thời điểm hiện tại."
+            explanation: "Sai vì hầu hết mọi điểm đo khi tới server đều có timestamp nhỏ hơn thời điểm hiện tại do độ trễ thu thập và truyền tải."
+          - id: D
+            answer: "Cho phép độ trễ dữ liệu phù hợp khi chọn cửa sổ và cảnh báo."
+            explanation: "Đúng vì nếu chạy task tổng hợp hoặc cảnh báo sát thời điểm hiện tại mà không có khoảng lùi (`offset`/grace window), các điểm đến trễ sẽ bị bỏ sót khỏi cửa sổ vừa tính."
+        correctAnswerId: D
+      - index: 6
+        question: "Một cảnh báo khi CPU vượt ngưỡng cần tránh nhấp nháy liên tục bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi mọi field CPU thành string để dễ so sánh theo thứ tự."
+            explanation: "Sai vì chuyển sang kiểu chuỗi không xử lý được nhiễu dao động quanh ngưỡng và còn gây sai lệch khi so sánh số học."
+          - id: B
+            answer: "Chỉ kiểm tra điểm đo mới nhất và gửi lại mỗi vài mili giây."
+            explanation: "Sai vì kiểm tra điểm đơn lẻ với tần suất dày đặc càng làm cảnh báo bật/tắt liên tục (flapping) và gây spam thông báo."
+          - id: C
+            answer: "Gỡ retention của bucket để cảnh báo luôn dùng lịch sử cũ."
+            explanation: "Sai vì cảnh báo vận hành chỉ đánh giá trên cửa sổ gần nhất chứ không cần giữ toàn bộ dữ liệu lịch sử vô hạn."
+          - id: D
+            answer: "Yêu cầu vượt ngưỡng trong khoảng đủ dài hoặc có hysteresis."
+            explanation: "Đúng vì yêu cầu duy trì vượt ngưỡng qua nhiều chu kỳ/thời lượng nhất định (for duration) kết hợp ngưỡng phục hồi thấp hơn ngưỡng kích hoạt (hysteresis) giúp lọc gai nhiễu tức thời."
+        correctAnswerId: D
+      - index: 7
+        question: "Trong hệ thống giám sát, vì sao phải có cảnh báo thiếu dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cảm biến dừng gửi có thể khiến ngưỡng giá trị không bị kích hoạt."
+            explanation: "Đúng vì khi thiết bị sập nguồn, agent treo hoặc đứt mạng, không có điểm mới gửi về nên các rule kiểm tra ngưỡng cao/thấp bình thường sẽ im lặng (cơ chế deadman alert giúp phát hiện sự cố im lặng này)."
+          - id: B
+            answer: "Mọi truy vấn aggregation sẽ trả lỗi nếu không có điểm trong cửa sổ."
+            explanation: "Sai vì khi không có điểm trong cửa sổ thời gian, truy vấn thường trả về tập rỗng chứ không mặc định ném lỗi hệ thống."
+          - id: C
+            answer: "Mọi sensor sẽ tự gửi số không nếu InfluxDB không phản hồi."
+            explanation: "Sai vì cảm biến bị ngắt kết nối hoặc mất nguồn không thể tự gửi giá trị 0 về máy chủ."
+          - id: D
+            answer: "Retention mặc định báo rõ nguyên nhân mọi lần không có dữ liệu."
+            explanation: "Sai vì chính sách retention chỉ xóa dữ liệu quá hạn chứ không có chức năng giám sát hay báo cáo nguyên nhân mất kết nối cảm biến."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi dùng rate từ bộ đếm tăng dần, điều gì cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bộ đếm phải lưu dưới dạng tag để tính trung bình theo thời gian."
+            explanation: "Sai vì giá trị bộ đếm là số đo biến đổi liên tục nên phải lưu dưới dạng field, không phải tag."
+          - id: B
+            answer: "Bộ đếm có thể reset nên phải nhận biết bước giảm bất thường."
+            explanation: "Đúng vì khi tiến trình khởi động lại hoặc bộ đếm tràn (wrap-around), giá trị giảm đột ngột về 0; hàm tính tốc độ cần cờ xử lý non-negative (như `non_negative_derivative()` hoặc `increase()`) để tránh sinh giá trị âm sai lệch."
+          - id: C
+            answer: "Bộ đếm tự tăng chính xác một đơn vị mỗi lần Telegraf đọc."
+            explanation: "Sai vì các bộ đếm thực tế (như số byte mạng, số request) tăng theo lưu lượng phát sinh chứ không tăng cố định 1 đơn vị mỗi lần lấy mẫu."
+          - id: D
+            answer: "Bộ đếm luôn cho số đo hợp lệ dù không có timestamp của mẫu."
+            explanation: "Sai vì tốc độ thay đổi (rate) được tính bằng biến thiên giá trị chia cho biến thiên thời gian (`Δv / Δt`), bắt buộc phải có timestamp chính xác."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Tối ưu nạp dữ liệu, bảo mật và vận hành"
+    questions:
+      - index: 0
+        question: "Khi ghi metric theo lô thay vì từng điểm, lợi ích thường thấy là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số lượt gửi qua mạng và chi phí xử lý mỗi yêu cầu."
+            explanation: "Đúng vì gom nhiều điểm (ví dụ 1000-5000 điểm mỗi batch HTTP) giúp giảm mạnh chi phí thiết lập HTTP/TLS, phân tích cú pháp và đồng bộ ghi đĩa trên mỗi yêu cầu."
+          - id: B
+            answer: "Loại bỏ hoàn toàn nhu cầu kiểm tra lỗi sau khi gửi dữ liệu."
+            explanation: "Sai vì client vẫn phải kiểm tra mã phản hồi HTTP (như 4xx, 5xx) để xử lý lỗi cú pháp một phần hoặc thử lại khi quá tải."
+          - id: C
+            answer: "Đảm bảo mọi điểm ghi trong lô luôn được lưu vĩnh viễn."
+            explanation: "Sai vì thời gian lưu trữ dữ liệu vẫn tuân theo cấu hình retention của database/bucket, không phụ thuộc cách ghi theo lô hay từng điểm."
+          - id: D
+            answer: "Buộc các measurement của lô dùng chung một timestamp."
+            explanation: "Sai vì mỗi dòng trong một batch line protocol vẫn mang giá trị measurement, tag set, field set và timestamp độc lập của riêng nó."
+        correctAnswerId: A
+      - index: 1
+        question: "Nếu ghi nhiều điểm thất bại do HTTP 429, chiến lược nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ xác thực cho yêu cầu tiếp theo để giảm độ trễ ghi."
+            explanation: "Sai vì HTTP 429 (`Too Many Requests`) là lỗi giới hạn tốc độ/quá tải, và bỏ xác thực sẽ bị từ chối với lỗi 401."
+          - id: B
+            answer: "Gửi lại liên tục không chờ để rút ngắn thời gian ghi."
+            explanation: "Sai vì retry dồn dập không có khoảng nghỉ sẽ làm nghẽn nặng hơn (retry storm) và tiếp tục bị server từ chối."
+          - id: C
+            answer: "Xóa toàn bộ timestamp cũ trước khi thử gửi dữ liệu tiếp."
+            explanation: "Sai vì xóa timestamp gốc sẽ làm hỏng dữ liệu thời gian và không giải quyết được nguyên nhân quá tải ở phía server."
+          - id: D
+            answer: "Giảm tốc và thử lại có backoff để tránh tăng tải đột ngột."
+            explanation: "Đúng vì khi gặp HTTP 429, client cần tôn trọng header `Retry-After` (nếu có) hoặc áp dụng exponential backoff kèm jitter và đệm cục bộ để giảm áp lực ghi."
+        correctAnswerId: D
+      - index: 2
+        question: "Để bảo vệ kênh Telegraf gửi dữ liệu lên InfluxDB, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng TLS và token được cấp đúng quyền ghi vào đích cần thiết."
+            explanation: "Đúng vì mã hóa TLS (kèm xác minh chứng chỉ) bảo vệ dữ liệu và token trên đường truyền, đồng thời dùng write-only token giới hạn phạm vi vào đúng bucket giúp giảm thiểu rủi ro nếu agent bị xâm nhập."
+          - id: B
+            answer: "Chỉ kiểm tra IP máy chủ và tắt xác minh chứng chỉ TLS."
+            explanation: "Sai vì tắt xác minh chứng chỉ (`insecure_skip_verify = true`) khiến kênh truyền dễ bị tấn công trung gian (MITM) đánh cắp token."
+          - id: C
+            answer: "Chia sẻ token quản trị toàn hệ thống cho mọi agent thu thập."
+            explanation: "Sai vì nếu một agent bị lộ, kẻ tấn công có thể đọc hoặc xóa toàn bộ dữ liệu trên mọi organization và bucket của cụm."
+          - id: D
+            answer: "Truyền mật khẩu trong tham số URL công khai để dễ debug."
+            explanation: "Sai vì thông tin xác thực trong URL thường bị ghi lại dạng văn bản rõ trong log của proxy, web server và công cụ giám sát."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi truy vấn một measurement rất chậm, bước điều tra nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng khoảng refresh dashboard mà không đo lại truy vấn."
+            explanation: "Sai vì giảm tần suất refresh chỉ làm thưa số lần chạy chứ không tìm ra và khắc phục nguyên nhân khiến bản thân truy vấn chạy chậm."
+          - id: B
+            answer: "Tạo tag mới duy nhất trên mỗi điểm để tách dữ liệu nhỏ hơn."
+            explanation: "Sai vì thêm tag duy nhất sẽ làm bùng nổ series cardinality, khiến truy vấn càng chậm và tốn RAM hơn nữa."
+          - id: C
+            answer: "Xem dải thời gian, bộ lọc tags và khối lượng series quét."
+            explanation: "Đúng vì hiệu năng truy vấn InfluxDB phụ thuộc trực tiếp vào độ rộng khoảng thời gian, tính chọn lọc của điều kiện lọc tag và tổng số series phải quét qua."
+          - id: D
+            answer: "Xóa bớt dữ liệu của các measurement khác mà không kiểm tra."
+            explanation: "Sai vì xóa dữ liệu ở measurement khác vừa gây mất dữ liệu vừa không giải quyết vấn đề nếu nguyên nhân nằm ở chính truy vấn hoặc cardinality của measurement hiện tại."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi bộ nhớ tăng mạnh theo số thiết bị, nguyên nhân nào đáng kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cardinality của tag set và số series khác nhau đang phát sinh."
+            explanation: "Đúng vì mỗi thiết bị mới kết hợp các giá trị tag khác nhau sẽ làm tăng tuyến tính (hoặc theo tích Đề-các) số series trong chỉ mục, trực tiếp đẩy mức tiêu thụ RAM lên cao."
+          - id: B
+            answer: "Số lượng màu sắc được cấu hình trong giao diện biểu đồ."
+            explanation: "Sai vì màu sắc hiển thị là thuộc tính giao diện phía trình duyệt, không ảnh hưởng tới bộ nhớ của tiến trình InfluxDB server."
+          - id: C
+            answer: "Độ chính xác phép đo số thực của một field không được hiển thị."
+            explanation: "Sai vì một giá trị float64 luôn chiếm kích thước cố định và không gây phình bộ nhớ tỷ lệ thuận theo số lượng thiết bị như series index."
+          - id: D
+            answer: "Tần suất làm mới trình duyệt của từng tài khoản dashboard."
+            explanation: "Sai vì tần suất refresh tăng tải CPU/truy vấn tức thời chứ không phải nguyên nhân khiến bộ nhớ tăng dài hạn theo số lượng thiết bị."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi xây dựng dashboard latency, chỉ dùng trung bình có điểm yếu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không bao giờ có thể tính từ field số trong time-series."
+            explanation: "Sai vì giá trị trung bình (`mean`) là phép tính rất cơ bản trên các field số trong cơ sở dữ liệu chuỗi thời gian."
+          - id: B
+            answer: "Không bộc lộ rõ các request rất chậm ở phần đuôi phân phối."
+            explanation: "Đúng vì giá trị trung bình dễ bị che lấp bởi phần lớn request nhanh, khiến độ trễ đuôi (tail latency như p95, p99) bị ẩn đi dù một nhóm người dùng đang gặp chậm nghiêm trọng."
+          - id: C
+            answer: "Luôn phải đọc từ một measurement khác thay vì dữ liệu nguồn."
+            explanation: "Sai vì hàm tính trung bình chạy trực tiếp trên measurement nguồn chứa dữ liệu latency."
+          - id: D
+            answer: "Luôn hiển thị giá trị lớn nhất của từng khoảng một cách chính xác."
+            explanation: "Sai vì trung bình cộng làm phẳng các đỉnh nhọn và luôn nhỏ hơn hoặc bằng giá trị lớn nhất (`max`)."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi cần khôi phục dữ liệu time-series sau lỗi lưu trữ, nên chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dùng TTL dài vì retention dài tự thay thế mọi backup."
+            explanation: "Sai vì cấu hình retention dài không bảo vệ được dữ liệu khi hỏng ổ đĩa, lỗi tệp hệ thống hoặc xóa nhầm bucket."
+          - id: B
+            answer: "Backup có thử khôi phục và xác định thời gian mất dữ liệu chấp nhận."
+            explanation: "Đúng vì hệ thống vận hành chuẩn cần sao lưu định kỳ ra nơi tách biệt, kiểm thử quy trình restore định kỳ và thiết lập mục tiêu RPO/RTO rõ ràng."
+          - id: C
+            answer: "Chỉ đặt thêm tags cho bản ghi vì tags sẽ sao lưu từng thời điểm."
+            explanation: "Sai vì tag chỉ là nhãn chỉ mục cho dữ liệu trên cùng hệ thống lưu trữ chứ không có chức năng sao lưu dự phòng."
+          - id: D
+            answer: "Chỉ tăng kích thước bucket để dữ liệu không bị mất khi hỏng đĩa."
+            explanation: "Sai vì bucket không giới hạn kích thước cố định theo kiểu chống hỏng phần cứng; khi đĩa lưu trữ lỗi thì dữ liệu trong bucket vẫn mất nếu không có backup hoặc nhân bản."
+        correctAnswerId: B

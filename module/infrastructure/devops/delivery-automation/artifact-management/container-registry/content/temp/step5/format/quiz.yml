@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Lưu trữ OCI, tag, digest và đẩy/kéo layer"
+    questions:
+      - index: 0
+        question: "Vì sao pipeline nên triển khai image theo digest thay vì chỉ theo tag?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Digest xác định đúng nội dung, dù tag có thể được gán lại."
+            explanation: "Đúng. Digest (ví dụ sha256 của manifest) gắn chặt với nội dung bất biến của artifact, trong khi tag là nhãn có thể bị đẩy đè trỏ sang bản build khác; triển khai theo digest đảm bảo các môi trường và node chạy đúng cùng một bản."
+          - id: B
+            answer: "Digest cho phép bỏ qua bước xác thực khi kéo image."
+            explanation: "Sai. Quy trình xác thực và phân quyền pull trên registry vẫn áp dụng như bình thường dù client kéo image bằng tag hay bằng digest."
+          - id: C
+            answer: "Digest tự thay thế layer cũ khi registry nhận bản mới."
+            explanation: "Sai. Digest chỉ là mã định danh băm nội dung; khi có bản build mới khác nội dung, hệ thống tạo digest mới chứ không ghi đè hay thay thế layer cũ."
+          - id: D
+            answer: "Digest giữ mọi image cũ dù chính sách retention của registry thay đổi."
+            explanation: "Sai. Chính sách retention và garbage collection của registry vẫn có thể xóa manifest hoặc blob không còn được giữ theo quy tắc cấu hình, bất kể image từng được tham chiếu theo digest hay tag."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi push một image, registry đã có blob cùng digest trong repository đích. Client thường có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tải lại blob để cập nhật thời gian tạo của layer."
+            explanation: "Sai. Giao thức OCI Distribution kiểm tra sự tồn tại của blob bằng HEAD/stat trước khi upload nhằm tránh truyền trùng lặp, không tải lại chỉ để cập nhật dấu thời gian."
+          - id: B
+            answer: "Thay digest blob bằng digest của image manifest."
+            explanation: "Sai. Mỗi blob và manifest có mã băm SHA-256 riêng theo nội dung byte của chính nó; không thể thay digest của blob bằng digest của manifest."
+          - id: C
+            answer: "Bỏ qua upload blob đó và gửi các phần còn thiếu."
+            explanation: "Đúng. Nhờ lưu trữ định địa chỉ theo nội dung (content-addressable storage), khi kiểm tra thấy repository đích đã có sẵn blob cùng digest, client bỏ qua việc đẩy lại blob đó và chỉ tải lên các layer hoặc manifest còn thiếu."
+          - id: D
+            answer: "Tạo tag riêng cho mỗi blob trước khi push tiếp."
+            explanation: "Sai. Tag trong OCI registry gắn vào manifest hoặc image index chứ không gắn riêng lẻ cho từng blob layer."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong OCI image manifest, các descriptor `config` và `layers` thể hiện thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền truy cập của người push và nhóm được pull."
+            explanation: "Sai. Quyền push/pull được quản lý bởi hệ thống xác thực và phân quyền của registry, không lưu bên trong descriptor của OCI image manifest."
+          - id: B
+            answer: "Tham chiếu tới blob cấu hình và các layer theo digest."
+            explanation: "Đúng. Trong OCI image manifest, mỗi descriptor (gồm mediaType, digest và size) trỏ tới blob cấu hình image (`config`) và danh sách các blob hệ thống tệp (`layers`) theo đúng digest bất biến."
+          - id: C
+            answer: "Địa chỉ của registry mirror và thứ tự các endpoint."
+            explanation: "Sai. Cấu hình registry mirror nằm ở phía container runtime (như containerd hoặc Docker daemon), không nằm trong trường `config` và `layers` của manifest."
+          - id: D
+            answer: "Lịch sử chạy container và trạng thái của mỗi tiến trình."
+            explanation: "Sai. Manifest mô tả cấu trúc tĩnh của image để tải về và giải nén, không lưu trạng thái hay tiến trình khi container đang chạy."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Xác thực, phân quyền, ký image và artifact OCI"
+    questions:
+      - index: 0
+        question: "Khi registry trả `401` kèm `WWW-Authenticate: Bearer`, client cần làm gì để thử lại yêu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên tag để registry cấp quyền mặc định."
+            explanation: "Sai. Quyền truy cập được kiểm tra ở mức repository và hành động (pull/push), không thể vượt qua mã 401 bằng cách đổi tên tag."
+          - id: B
+            answer: "Lấy token đúng scope rồi gửi header Authorization."
+            explanation: "Đúng. Theo cơ chế Bearer token authentication của Docker/OCI Registry, client đọc realm, service và scope trong header `WWW-Authenticate`, gọi auth service để lấy JWT/token phù hợp rồi gửi lại yêu cầu kèm `Authorization: Bearer <token>`."
+          - id: C
+            answer: "Bỏ qua token nếu đường truyền đã dùng HTTPS."
+            explanation: "Sai. HTTPS chỉ mã hóa kênh truyền giữa client và server, không thay thế cơ chế xác thực và cấp quyền truy cập repository của registry."
+          - id: D
+            answer: "Gửi password trong body của lệnh pull tiếp theo."
+            explanation: "Sai. Các yêu cầu kéo manifest/blob sử dụng GET/HEAD với header `Authorization`, không đặt mật khẩu trong request body."
+        correctAnswerId: B
+      - index: 1
+        question: "Tài khoản robot của job CI chỉ push image vào một repository. Cấp quyền nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền quản trị toàn registry để tránh lỗi phân quyền."
+            explanation: "Sai. Cấp quyền admin toàn registry khiến job CI nếu bị lộ secret có thể xóa hoặc chỉnh sửa toàn bộ repository và cấu hình hệ thống."
+          - id: B
+            answer: "Quyền pull toàn cục cho mọi nhóm phát triển."
+            explanation: "Sai. Chỉ có quyền pull không cho phép job CI đẩy image mới lên repository đích, đồng thời mở phạm vi đọc rộng hơn nhu cầu."
+          - id: C
+            answer: "Quyền sửa cấu hình và xoá tất cả repository."
+            explanation: "Sai. Cho phép sửa cấu hình và xóa mọi repository vi phạm nguyên tắc đặc quyền tối thiểu và gây rủi ro phá hủy artifact sản xuất."
+          - id: D
+            answer: "Quyền push trong repository đó, kèm pull khi cần."
+            explanation: "Đúng. Giới hạn tài khoản robot theo nguyên tắc đặc quyền tối thiểu chỉ trên đúng repository đích với quyền push (và pull nếu cần kiểm tra layer tồn tại hay kéo base cache) giúp giảm thiểu bán kính ảnh hưởng khi lộ thông tin xác thực."
+        correctAnswerId: D
+      - index: 2
+        question: "Để chặn triển khai image chưa được ký hợp lệ bằng Cosign, bước kiểm tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh chữ ký theo digest với khóa hoặc danh tính tin cậy."
+            explanation: "Đúng. Xác minh chữ ký Cosign gắn với digest bất biến của image bằng public key hoặc danh tính OIDC/issuer tin cậy giúp đảm bảo artifact chưa bị sửa đổi và đúng nguồn phát hành trước khi cho phép triển khai."
+          - id: B
+            answer: "Đối chiếu tên tag với thời gian pipeline chạy gần nhất trong CI."
+            explanation: "Sai. Tên tag và mốc thời gian không chứng minh được tính toàn vẹn mật mã hay ai là người đã tạo và đẩy artifact lên registry."
+          - id: C
+            answer: "Kiểm tra checksum của tag và bỏ qua danh tính ký."
+            explanation: "Sai. Checksum chỉ phát hiện lỗi truyền tải nếu kẻ tấn công không tự tạo lại giá trị băm mới, nhưng nếu bỏ qua danh tính ký thì không ngăn được image giả mạo."
+          - id: D
+            answer: "So khớp repository với danh sách image trên runner."
+            explanation: "Sai. Danh sách image cục bộ trên runner CI chỉ là cache tạm thời, không thay thế kiểm chứng chữ ký mật mã tại cổng kiểm soát triển khai (như admission controller)."
+        correctAnswerId: A
+      - index: 3
+        question: "Trường hợp sử dụng OCI artifact nào là điển hình đối với registry hỗ trợ OCI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân phối token đăng nhập runtime đến từng pod của cluster."
+            explanation: "Sai. Token đăng nhập runtime có vòng đời ngắn và được cấp phát qua dịch vụ danh tính hoặc Secrets/ServiceAccount của Kubernetes, không lưu làm OCI artifact trong registry."
+          - id: B
+            answer: "Lưu trạng thái pod để thay thế cơ sở dữ liệu của cluster."
+            explanation: "Sai. Trạng thái động của pod được lưu trong etcd của Kubernetes API server, OCI registry chỉ dùng để lưu và phân phối artifact bất biến."
+          - id: C
+            answer: "Thay DNS server bằng một manifest chứa bản ghi phân giải."
+            explanation: "Sai. OCI registry phân phối blob và manifest qua HTTP API, không thực hiện phân giải tên miền thời gian thực thay cho DNS server."
+          - id: D
+            answer: "Phân phối SBOM hoặc Helm chart cùng metadata và blob."
+            explanation: "Đúng. Nhờ đặc tả OCI Artifacts (như artifactType, config mediaType và referrers), container registry có thể lưu trữ và phân phối thống nhất Helm chart, SBOM, chữ ký hay attestation dưới dạng manifest kèm blob."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Thăng hạng phát hành, vòng đời, quét CVE và attestation"
+    questions:
+      - index: 0
+        question: "Khi thăng hạng image từ staging lên production, cách nào giữ đúng bản đã kiểm thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Build lại từ cùng commit rồi gán tag của production."
+            explanation: "Sai. Build lại ở bước sau có thể kéo gói phụ thuộc hoặc base image đã cập nhật, tạo ra binary khác với artifact đã được kiểm thử trên staging."
+          - id: B
+            answer: "Kéo tag `latest` trên staging và push lại dưới tag mới."
+            explanation: "Sai. Tag `latest` có thể đã bị pipeline khác ghi đè từ lúc kiểm thử xong đến lúc thăng hạng, nên không đảm bảo lấy đúng bản đã nghiệm thu."
+          - id: C
+            answer: "Sao chép artifact theo digest rồi xác minh tại đích."
+            explanation: "Đúng. Thăng hạng (promote) bằng cách sao chép hoặc gắn tag trực tiếp lên đúng digest đã kiểm thử ở staging và đối chiếu lại digest (kèm chữ ký nếu có) tại đích đảm bảo nguyên tắc build once, deploy many."
+          - id: D
+            answer: "Đổi tag trong Dockerfile và chạy build tại production."
+            explanation: "Sai. Chạy build tại môi trường production vừa tạo sai lệch artifact vừa đưa quy trình biên dịch không cần thiết vào môi trường vận hành."
+        correctAnswerId: C
+      - index: 1
+        question: "Xóa một tag trên registry nhưng dung lượng lưu trữ chưa giảm. Giải thích nào đúng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tag luôn chứa một bản sao đầy đủ của mọi layer."
+            explanation: "Sai. Tag chỉ là con trỏ tên trỏ tới một manifest digest; các layer được lưu chung dưới dạng blob có chia sẻ giữa nhiều tag và manifest."
+          - id: B
+            answer: "Registry phải tính lại digest cho từng blob trước khi xóa."
+            explanation: "Sai. Digest của blob đã cố định từ lúc upload, việc chưa giải phóng dung lượng là do cơ chế tham chiếu blob và dọn rác tách biệt với thao tác xóa tag."
+          - id: C
+            answer: "Image chỉ bị xóa khi tất cả runner ngừng pull bằng tag."
+            explanation: "Sai. Registry không khóa giữ dung lượng đĩa dựa trên lịch sử pull trước đó của runner; việc thu hồi blob phụ thuộc vào tham chiếu manifest và tiến trình garbage collection."
+          - id: D
+            answer: "Blob có thể còn được tham chiếu và cần garbage collection."
+            explanation: "Đúng. Xóa tag chỉ gỡ tham chiếu nhãn hoặc manifest ở tầng metadata; các blob layer có thể vẫn đang được manifest khác dùng chung hoặc nằm ở trạng thái mồ côi chờ tiến trình garbage collection thu hồi dung lượng vật lý."
+        correctAnswerId: D
+      - index: 2
+        question: "Image đã được quét và không có CVE mức nghiêm trọng. Vì sao vẫn nên quét lại sau một thời gian?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi lần pull sẽ làm thay đổi các package và metadata của image."
+            explanation: "Sai. Pull image chỉ tải nguyên vẹn các blob bất biến về client, không hề thay đổi gói phần mềm hay metadata bên trong image."
+          - id: B
+            answer: "Cơ sở dữ liệu lỗ hổng có thể cập nhật dù digest giữ nguyên."
+            explanation: "Đúng. Dù digest và các gói phần mềm bên trong image không đổi, các lỗ hổng bảo mật mới (CVE) vẫn liên tục được công bố và cập nhật vào cơ sở dữ liệu của công cụ quét, khiến image từng sạch nay trở nên có rủi ro."
+          - id: C
+            answer: "Registry luôn sửa lại manifest sau mỗi lần quét image."
+            explanation: "Sai. Bộ quét lỗ hổng chỉ đọc layer/SBOM để lập báo cáo hoặc gắn kết quả đính kèm, không tự chỉnh sửa nội dung image manifest gốc."
+          - id: D
+            answer: "Tag cũ sẽ tự trỏ sang image mới nếu có bản vá CVE."
+            explanation: "Sai. Registry không tự động cập nhật tag để trỏ sang bản vá mới; đội ngũ phải chủ động rebuild và phát hành image mới khi phát hiện CVE mới."
+        correctAnswerId: B
+      - index: 3
+        question: "Một provenance attestation đi kèm image thường hỗ trợ kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nguồn đầu vào và quá trình build đã tạo ra artifact."
+            explanation: "Đúng. Provenance attestation (ví dụ theo chuẩn SLSA/in-toto gắn với digest image) ghi nhận nguồn mã nguồn, tham số, builder và các bước tạo ra artifact để xác minh nguồn gốc tin cậy."
+          - id: B
+            answer: "Nhóm người dùng có quyền xoá toàn bộ repository."
+            explanation: "Sai. Phân quyền xóa repository thuộc chính sách RBAC/IAM của registry, không nằm trong dữ liệu provenance attestation của một bản build."
+          - id: C
+            answer: "Thời gian sống của token khi client yêu cầu pull."
+            explanation: "Sai. Thời hạn của token pull do dịch vụ xác thực phát hành JWT quy định tại thời điểm truy cập, không phải thông tin trong provenance."
+          - id: D
+            answer: "Địa chỉ node sẽ chạy pod sau khi image được kéo."
+            explanation: "Sai. Việc lập lịch pod lên node nào do Kubernetes scheduler quyết định lúc triển khai, hoàn toàn độc lập với provenance tạo ra tại thời điểm build."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi cần rollback nhưng tag phát hành đã từng bị gán lại, nên chọn image như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kéo tag `stable` hiện tại và tin vào tên tag cố định."
+            explanation: "Sai. Nếu tag phát hành như `stable` đã từng bị ghi đè, kéo lại tên tag đó sẽ lấy nhầm bản hiện tại hoặc bản không đúng phiên bản trước."
+          - id: B
+            answer: "Tạo tag mới từ Dockerfile cũ rồi deploy ngay."
+            explanation: "Sai. Chỉ build lại từ Dockerfile cũ không đảm bảo tái tạo y hệt các gói phụ thuộc như bản phát hành trước và làm chậm quá trình khôi phục sự cố."
+          - id: C
+            answer: "Dùng lại digest của bản phát hành trước đã kiểm định."
+            explanation: "Đúng. Sử dụng lại đúng digest bất biến của bản phát hành trước đã được lưu vết và kiểm định đảm bảo rollback chính xác về đúng artifact đã chạy ổn định dù tag có bị thay đổi."
+          - id: D
+            answer: "Chọn image có timestamp push cũ nhất trong registry."
+            explanation: "Sai. Image có thời điểm push cũ nhất có thể là bản thử nghiệm rất lâu trước đó hoặc không phải bản phát hành ổn định gần nhất trước sự cố."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Multi-arch, tag immutability, cache và khôi phục registry"
+    questions:
+      - index: 0
+        question: "Cùng một tag phải hỗ trợ `linux/amd64` và `linux/arm64`. OCI image index có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp binary của cả hai kiến trúc vào cùng một layer."
+            explanation: "Sai. Gộp tất cả kiến trúc vào một layer làm phình dung lượng tải về vô ích; mỗi kiến trúc cần hệ thống tệp và manifest riêng."
+          - id: B
+            answer: "Biên dịch lại image khi node dùng kiến trúc khác."
+            explanation: "Sai. OCI image index là tài liệu mô tả tĩnh được đẩy sẵn lên registry, không thực hiện biên dịch động mã nguồn khi node kéo image."
+          - id: C
+            answer: "Trỏ tới manifest phù hợp cho từng nền tảng đích."
+            explanation: "Đúng. OCI image index (manifest list) ánh xạ một tag chung tới danh sách các image manifest kèm thông tin `platform` (os/architecture), giúp runtime tự chọn và kéo đúng manifest cho `linux/amd64` hoặc `linux/arm64`."
+          - id: D
+            answer: "Lựa chọn cấu hình CPU của node trước khi pull."
+            explanation: "Sai. Kiến trúc phần cứng của node là cố định, container runtime đọc thông số OS/Arch hiện tại của máy để chọn manifest trong index chứ index không thay đổi cấu hình node."
+        correctAnswerId: C
+      - index: 1
+        question: "Để khôi phục registry sau sự cố mất dữ liệu, bộ sao lưu nào đầy đủ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Blob, metadata/DB và cấu hình liên quan được sao lưu nhất quán."
+            explanation: "Đúng. Registry tách dữ liệu nhị phân (blob layer/manifest trong object/block storage) khỏi metadata/tag/quyền trong cơ sở dữ liệu và tệp cấu hình; sao lưu đồng bộ cả ba thành phần mới khôi phục nguyên vẹn trạng thái hoạt động."
+          - id: B
+            answer: "Danh sách tag và lịch sử thao tác trên giao diện quản trị."
+            explanation: "Sai. Nếu chỉ có danh sách tag mà thiếu blob dữ liệu và cơ sở dữ liệu tham chiếu manifest, registry sau khôi phục sẽ không thể phục vụ lệnh pull."
+          - id: C
+            answer: "Cache image trên runner cùng bản sao Dockerfile từ các job CI gần nhất."
+            explanation: "Sai. Cache trên runner CI không đầy đủ toàn bộ lịch sử phiên bản, metadata phân quyền, chữ ký và digest đã phát hành trong registry."
+          - id: D
+            answer: "Các file manifest mới nhất và tên namespace trong registry."
+            explanation: "Sai. Thiếu các blob layer tương ứng với manifest và thiếu cấu hình tài khoản/chính sách thì registry không thể khôi phục hoàn chỉnh các image."
+        correctAnswerId: A
+      - index: 2
+        question: "Muốn ngăn tag phiên bản `v1.2.0` bị ghi đè sau phát hành, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt lịch tự xóa các tag trước ngày phát hành trên registry."
+            explanation: "Sai. Chính sách xóa tự động (retention) dọn dẹp các bản cũ, không ngăn được người dùng hoặc pipeline đẩy đè lên tag `v1.2.0` đang tồn tại."
+          - id: B
+            answer: "Giảm thời gian sống của access token CI xuống."
+            explanation: "Sai. Giảm TTL của token chỉ thu hẹp thời gian sử dụng một token phiên, không ngăn được job mới có token hợp lệ push đè cùng tên tag `v1.2.0`."
+          - id: C
+            answer: "Chỉ cho phép push tag từ các runner cố định."
+            explanation: "Sai. Giới hạn runner push vẫn không ngăn chính runner đó chạy nhầm pipeline và ghi đè lên tag phiên bản đã phát hành."
+          - id: D
+            answer: "Áp chính sách tag immutability cho các tag phiên bản."
+            explanation: "Đúng. Bật chính sách tag immutability trên registry với mẫu tag phiên bản (như `v*` hoặc SemVer) khiến registry từ chối mọi thao tác push ghi đè hoặc sửa đổi tag đã tồn tại."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi dùng pull-through cache cho upstream registry, nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm dung lượng cache, nhưng luôn tải lại mỗi blob từ nguồn."
+            explanation: "Sai. Mục tiêu của pull-through cache là lưu cục bộ các blob đã kéo để những lần pull sau đọc trực tiếp từ cache, tránh tải lại toàn bộ từ upstream."
+          - id: B
+            answer: "Giảm lượt tải từ upstream, nhưng cần quản lý vòng đời cache."
+            explanation: "Đúng. Pull-through cache giúp tăng tốc pull, tránh chạm giới hạn rate limit của upstream registry và giảm lưu lượng ra ngoài, nhưng cần chính sách retention/GC để tránh đầy đĩa lưu trữ cache."
+          - id: C
+            answer: "Bỏ xác thực với upstream, nhưng vẫn giữ nguyên quyền push."
+            explanation: "Sai. Nếu upstream yêu cầu đăng nhập (hoặc có rate limit theo tài khoản), proxy cache vẫn phải cấu hình thông tin xác thực tương ứng để kéo artifact từ upstream, và proxy cache thường phục vụ pull chứ không dùng để push ngược lên upstream."
+          - id: D
+            answer: "Khoá được tag ở upstream, nhưng phải thay đổi digest định kỳ."
+            explanation: "Sai. Pull-through cache không khóa thay đổi ở upstream và càng không tự thay đổi digest của image gốc."
+        correctAnswerId: B

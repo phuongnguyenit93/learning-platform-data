@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Helm, cấu trúc chart và quản lý values"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt chart, release, revision, chart version và appVersion trong Helm như thế nào, và sẽ dựa vào thông tin nào để truy vết chính xác phiên bản ứng dụng đang chạy trên Kubernetes?"
+        knowledge: "Cần phân biệt rõ năm khái niệm: `chart` (gói mẫu tài nguyên), `release` (thực thể cài đặt cụ thể từ chart), `revision` (phiên bản lịch sử thay đổi của release), `chart version` (phiên bản đóng gói chart theo SemVer) và `appVersion` (phiên bản ứng dụng bên trong). Đồng thời nắm cách truy vết bằng `helm list`, `helm history`, `helm get manifest` và đối chiếu thẻ `image` đang chạy trên Pod/Deployment."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi đóng gói một dịch vụ web có Deployment, Service và Ingress thành chart dùng chung, bạn sẽ tổ chức Chart.yaml, values.yaml, thư mục templates và quy ước tên tài nguyên như thế nào để nhiều release không xung đột?"
+        knowledge: "Cần nắm cấu trúc chuẩn của Helm chart (`Chart.yaml`, `values.yaml`, `templates/`, `_helpers.tpl`, `NOTES.txt`) và các đối tượng dựng sẵn như `.Release.Name`, `.Chart.Name`, `.Values`. Phải hiểu quy ước sinh tên động (`fullname` trong `_helpers.tpl` tuân thủ giới hạn độ dài tên Kubernetes) và bộ nhãn chuẩn (`app.kubernetes.io/instance`, `app.kubernetes.io/name`) để nhiều release cùng namespace không xung đột tên hay selector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế values mặc định, tệp cấu hình theo môi trường và giá trị ghi đè khi cài đặt hoặc nâng cấp như thế nào, đồng thời dùng schema để phát hiện cấu hình sai kiểu hoặc thiếu trường bắt buộc ra sao?"
+        knowledge: "Cần hiểu thứ tự ưu tiên gộp giá trị trong Helm: `values.yaml` mặc định của chart, các tệp `-f/--values` theo thứ tự truyền vào và cờ `--set`/`--set-string` có mức ưu tiên cao nhất, kèm quy tắc gộp map so với thay thế list. Ngoài ra cần nắm vai trò của `values.schema.json` (JSON Schema) để kiểm tra tự động kiểu dữ liệu, ràng buộc định dạng và trường bắt buộc trước khi kết xuất template."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Template Helm, dependency và kiểm tra chart trước triển khai"
+    questions:
+      - index: 0
+        question: "Khi template Helm sinh manifest Kubernetes không hợp lệ do điều kiện, vòng lặp hoặc thụt lề YAML, bạn sẽ vận dụng Go template, helper template và các bước kiểm tra kết quả render như thế nào để cô lập lỗi?"
+        knowledge: "Cần nắm cú pháp Go template và hàm Sprig thông dụng trong Helm (`define`/`include`, `toYaml`, `nindent`, `indent`, kiểm soát khoảng trắng `{{-`/`-}}`, `required`). Phải hiểu cách tách logic dùng lại vào `_helpers.tpl`, quản lý ngữ cảnh scope (`.` và `$`) bên trong vòng lặp `range`, và dùng `helm template --debug` hoặc `--dry-run --debug` để soi manifest kết xuất kèm vị trí lỗi YAML."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu chart ứng dụng phụ thuộc chart PostgreSQL và Redis, bạn sẽ quản lý dependency, phiên bản tương thích, Chart.lock và nguồn phân phối chart như thế nào để các lần triển khai có thể tái tạo?"
+        knowledge: "Cần hiểu cách khai báo phụ thuộc trong `Chart.yaml` (`dependencies` với ràng buộc phiên bản SemVer, `repository`, `condition`/`tags`), vai trò của `helm dependency update`/`build`, thư mục `charts/` và tệp `Chart.lock` khóa chặt phiên bản cùng digest subchart để tái tạo bản dựng. Đồng thời nắm cách truyền values xuống subchart qua tên subchart hoặc `global` và phân phối qua OCI registry/chart repository tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trước khi cài chart vào production, bạn sẽ kết hợp helm lint, kết xuất template, kiểm tra schema Kubernetes và chạy thử thay đổi như thế nào để phân biệt lỗi chart với lỗi chỉ xuất hiện khi tương tác với cluster thực tế?"
+        knowledge: "Cần phân biệt phạm vi phát hiện lỗi của từng bước kiểm tra: `helm lint` và `helm template` bắt lỗi cấu trúc chart/YAML/values schema; công cụ kiểm tra schema Kubernetes (như kubeconform) xác minh tương thích API theo phiên bản cluster; còn `helm upgrade/install --dry-run=server` (hoặc plugin diff) mới kiểm chứng các ràng buộc phụ thuộc cluster như admission webhook, RBAC hay xung đột tài nguyên đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Nâng cấp release, cấu hình, hooks và quản lý CRD"
+    questions:
+      - index: 0
+        question: "Trong lần nâng cấp một release có nhiều Pod, bạn sẽ theo dõi revision, tình trạng readiness, thời gian chờ và kết quả rollout như thế nào để quyết định khi nào bản phát hành thật sự sẵn sàng nhận lưu lượng?"
+        knowledge: "Cần hiểu hành vi mặc định của `helm upgrade` (chỉ xác nhận áp dụng manifest lên API server) so với cờ `--wait` và `--timeout` (chờ các tài nguyên đạt trạng thái sẵn sàng theo readiness probe). Đồng thời nắm vai trò của `--atomic` để tự động hoàn tác khi quá hạn, cách theo dõi lịch sử qua `helm history`/`helm status` và kiểm tra trực tiếp tiến trình rollout qua `kubectl rollout status`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi thay đổi ConfigMap hoặc Secret qua values nhưng Pod vẫn sử dụng cấu hình cũ, bạn sẽ phân tích cách Kubernetes cập nhật tài nguyên và thiết kế cơ chế kích hoạt rollout phù hợp như thế nào, đồng thời bảo vệ dữ liệu bí mật trong values và lịch sử release ra sao?"
+        knowledge: "Cần hiểu lý do Kubernetes không tự khởi động lại Pod khi `ConfigMap`/`Secret` thay đổi (biến môi trường không cập nhật và volume mount có độ trễ đồng bộ), từ đó vận dụng kỹ thuật tính checksum nội dung cấu hình đưa vào `podAnnotations` của Deployment để kích hoạt rollout. Đồng thời nhận thức rủi ro Helm lưu release history dạng Secret chứa cả plaintext values nên cần kết hợp giải pháp quản lý bí mật ngoài như External Secrets hoặc mã hóa values."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu cần chạy tác vụ migration cơ sở dữ liệu trước khi phiên bản ứng dụng mới hoạt động, bạn sẽ đánh giá việc dùng Helm hooks, thứ tự thực thi, chính sách dọn Job và khả năng phục hồi khi migration thất bại như thế nào?"
+        knowledge: "Cần nắm cơ chế Helm hooks (`pre-install`, `pre-upgrade`, `post-upgrade`, `hook-weight` sắp xếp thứ tự và `hook-delete-policy` kiểm soát dọn dẹp Job). Phải hiểu đặc thù tài nguyên hook tách khỏi vòng đời release thông thường (không tự rollback theo revision), đòi hỏi kịch bản migration có tính idempotent, tương thích ngược với phiên bản cũ và phương án xử lý khi hook hoặc upgrade thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi chart cài đặt cả CustomResourceDefinition và các custom resource phụ thuộc, bạn sẽ xử lý trình tự cài đặt, giới hạn nâng cấp hoặc xóa CRD của Helm và tương thích giữa các phiên bản như thế nào?"
+        knowledge: "Cần nắm giới hạn thiết kế của Helm đối với thư mục `crds/`: CRD chỉ được cài đặt một lần khi `helm install` mới và Helm cố tình không tự nâng cấp hay xóa CRD trong `helm upgrade`/`uninstall` để tránh mất dữ liệu custom resource hiện có. Từ đó cần biết chiến lược tách chart quản lý CRD riêng hoặc kiểm soát nâng cấp CRD thủ công/GitOps kèm đánh giá tương thích phiên bản API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Rollback sự cố và tích hợp CI/CD, GitOps"
+    questions:
+      - index: 0
+        question: "Nếu helm upgrade làm ứng dụng lỗi trên production, bạn sẽ sử dụng lịch sử release để lựa chọn rollback hay sửa tiến lên, rồi xác minh tài nguyên, cấu hình và thay đổi dữ liệu nào không tự quay về trạng thái cũ như thế nào?"
+        knowledge: "Cần hiểu cơ chế của `helm rollback <release> <revision>`: tạo một revision mới mang lại manifest của revision cũ cho các tài nguyên Helm quản lý. Tuy nhiên phải nhận thức giới hạn không tự hoàn tác đối với dữ liệu trong database, PVC, dữ liệu bên ngoài hay tài nguyên hook, từ đó đánh giá tiêu chí chọn rollback tức thì hay roll-forward và kiểm tra lại trạng thái Pod, cấu hình, dữ liệu sau khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tích hợp phát hành Helm vào CI/CD hoặc GitOps như thế nào để kiểm chứng chart và image, phân quyền triển khai, phê duyệt thay đổi và xử lý sự khác biệt giữa trạng thái khai báo với release đang chạy?"
+        knowledge: "Cần nắm hai mô hình tự động hóa Helm: Push-based CI/CD (pipeline kiểm tra chart/image, xác thực chữ ký và chạy `helm upgrade --install` theo quyền RBAC giới hạn) và Pull-based GitOps (controller như Argo CD hoặc Flux đồng bộ liên tục từ Git/OCI chart + values và tự phát hiện drift). Phải biết ghim phiên bản chart và image digest, áp dụng cổng phê duyệt PR/môi trường và xử lý trạng thái lỗi/drift release."
+        answer: ""
+        readmeRelated:
+          anchorList: []

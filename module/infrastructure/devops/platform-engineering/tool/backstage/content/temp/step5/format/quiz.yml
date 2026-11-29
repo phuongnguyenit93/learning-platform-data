@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Software Catalog và Metadata sở hữu"
+    questions:
+      - index: 0
+        question: "Trong repository dịch vụ Java, nơi nào nên khai báo entity Component để Software Catalog nhận diện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi entity trong `mkdocs.yml` của tài liệu dịch vụ."
+            explanation: "Sai. Tệp `mkdocs.yml` dùng để cấu hình điều hướng và plugin cho tài liệu MkDocs/TechDocs, không phải tệp định nghĩa entity của Backstage Software Catalog."
+          - id: "B"
+            answer: "Ghi `kind`, `metadata`, `spec` vào `catalog-info.yaml`."
+            explanation: "Đúng. Backstage Software Catalog sử dụng tệp `catalog-info.yaml` đặt trong repository với các trường chuẩn `kind`, `metadata` và `spec` để khai báo entity Component."
+          - id: "C"
+            answer: "Ghi entity trong workflow CI dưới mục `jobs`."
+            explanation: "Sai. Tệp workflow CI mô tả các bước build/test tự động của hệ thống CI, Backstage Catalog không đọc định nghĩa entity từ mục `jobs` của pipeline."
+          - id: "D"
+            answer: "Ghi entity vào biến môi trường của portal Backstage."
+            explanation: "Sai. Biến môi trường chỉ dùng để cấu hình runtime cho ứng dụng Backstage (như token hay URL backend), không dùng để khai báo danh sách Component theo từng repository."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Catalog hiển thị Component nhưng không biết đội nào chịu trách nhiệm. Trường nào gán nhóm sở hữu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `metadata.owner` trỏ tới entity Group tương ứng."
+            explanation: "Sai. Theo schema chuẩn của Backstage entity, `metadata` chứa `name`, `title`, `tags`, `annotations`; trường `owner` không nằm dưới `metadata` mà nằm trong `spec`."
+          - id: "B"
+            answer: "Đặt `spec.lifecycle` trỏ tới entity Group tương ứng."
+            explanation: "Sai. Trường `spec.lifecycle` mô tả giai đoạn vòng đời của dịch vụ (ví dụ `production`, `experimental`, `deprecated`), không chỉ định đội ngũ sở hữu."
+          - id: "C"
+            answer: "Đặt `metadata.tags` là tên Group phụ trách dịch vụ."
+            explanation: "Sai. Trường `metadata.tags` chỉ là danh sách nhãn phân loại tự do phục vụ tìm kiếm, không thiết lập quan hệ sở hữu `ownedBy` tới entity Group."
+          - id: "D"
+            answer: "Đặt `spec.owner` trỏ tới entity Group tương ứng."
+            explanation: "Đúng. Trường `spec.owner` là thuộc tính bắt buộc của Component dùng để gán entity reference tới Group (hoặc User) chịu trách nhiệm sở hữu dịch vụ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một Component tên `payment-api` nằm trong namespace mặc định. Entity reference đầy đủ nên viết thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`component:default/payment-api` trong đường dẫn tham chiếu."
+            explanation: "Đúng. Định dạng chuẩn của Backstage entity reference là `<kind>:<namespace>/<name>`, nên Component `payment-api` ở namespace `default` được viết là `component:default/payment-api`."
+          - id: "B"
+            answer: "`component/payment-api:default` trong đường dẫn tham chiếu."
+            explanation: "Sai. Dấu phân tách giữa `kind` và `namespace/name` phải là dấu hai chấm `:`, còn dấu `/` nằm giữa `namespace` và `name`."
+          - id: "C"
+            answer: "`payment-api:component/default` trong đường dẫn tham chiếu."
+            explanation: "Sai. Thứ tự thành phần bị đảo ngược; tên entity `payment-api` phải đứng cuối sau `<kind>:<namespace>/`."
+          - id: "D"
+            answer: "`service:default/payment-api` trong đường dẫn tham chiếu."
+            explanation: "Sai. Trong Backstage Software Catalog, loại entity (`kind`) chuẩn là `component` (với `spec.type: service`), không có `kind` là `service`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nhóm đã có `catalog-info.yaml` trong Git, muốn Catalog tiếp nhận và theo dõi mô tả đó. Cách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đính kèm đường dẫn Git vào trang TechDocs của dịch vụ."
+            explanation: "Sai. TechDocs chỉ hiển thị tài liệu kỹ thuật sau khi entity đã có trong Catalog, không tự động đăng ký entity mới vào Catalog."
+          - id: "B"
+            answer: "Đăng ký Location trỏ tới tệp mô tả entity trong Git."
+            explanation: "Đúng. Đăng ký một entity `Location` (hoặc cấu hình discovery/target trỏ tới URL tệp `catalog-info.yaml` trong Git) giúp Catalog backend nạp và đồng bộ định kỳ các cập nhật."
+          - id: "C"
+            answer: "Sao chép nội dung YAML thủ công vào database frontend."
+            explanation: "Sai. Frontend Backstage không có database riêng để dán YAML; dữ liệu Catalog được xử lý qua backend ingest từ Git/Location."
+          - id: "D"
+            answer: "Chỉ tạo menu plugin trỏ đến đường dẫn repository."
+            explanation: "Sai. Thêm liên kết menu ngoài chỉ tạo điều hướng UI, không đưa mô tả Component vào cơ sở dữ liệu đồ thị của Software Catalog."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Dịch vụ thanh toán phụ thuộc cơ sở dữ liệu được khai báo là Resource trong Catalog. Quan hệ nào mô tả phụ thuộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `spec.providesApis` trỏ tới Resource cơ sở dữ liệu."
+            explanation: "Sai. Trường `spec.providesApis` chỉ liệt kê các entity `API` mà Component cung cấp ra ngoài, không dùng để khai báo phụ thuộc vào `Resource`."
+          - id: "B"
+            answer: "Dùng `spec.consumesApis` trỏ tới Resource cơ sở dữ liệu."
+            explanation: "Sai. Trường `spec.consumesApis` dùng để tham chiếu tới các entity loại `API` mà Component tiêu thụ, không phải thực thể `Resource` hạ tầng."
+          - id: "C"
+            answer: "Dùng `spec.dependsOn` tham chiếu Resource cơ sở dữ liệu."
+            explanation: "Đúng. Trường `spec.dependsOn` cho phép Component khai báo phụ thuộc trực tiếp vào các entity `Resource` hoặc `Component` khác để hiển thị trên đồ thị phụ thuộc."
+          - id: "D"
+            answer: "Dùng `spec.memberOf` trỏ tới Resource cơ sở dữ liệu."
+            explanation: "Sai. Thuộc tính `spec.memberOf` được dùng trên entity `User` để khai báo thành viên của các `Group`, không áp dụng cho quan hệ phụ thuộc của Component."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Software Templates và TechDocs"
+    questions:
+      - index: 0
+        question: "Muốn tạo luồng self-service sinh repository từ mẫu trong Backstage. Cấu trúc entity nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `kind: Template`, gồm `parameters` và `steps`."
+            explanation: "Đúng. Backstage Scaffolder sử dụng entity `kind: Template` với `spec.parameters` (biểu mẫu nhập liệu) và `spec.steps` (chuỗi action tạo mã, đẩy Git và đăng ký Catalog)."
+          - id: "B"
+            answer: "Dùng `kind: Component`, gồm `parameters` và `steps`."
+            explanation: "Sai. `kind: Component` mô tả một dịch vụ hoặc thành phần phần mềm đã tồn tại, không hỗ trợ trường `parameters` và `steps` của Scaffolder."
+          - id: "C"
+            answer: "Dùng `kind: Location`, gồm `parameters` và `steps`."
+            explanation: "Sai. `kind: Location` chỉ dùng để trỏ Catalog tới các nguồn tệp entity bên ngoài, không phải mẫu khởi tạo tự phục vụ."
+          - id: "D"
+            answer: "Dùng `kind: Group`, gồm `parameters` và `steps`."
+            explanation: "Sai. `kind: Group` mô tả nhóm/tổ chức sở hữu trong mô hình tổ chức, không phải khuôn mẫu sinh repository."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Template yêu cầu người dùng chọn Java hoặc Node.js và nhập tên repo bắt buộc. Khai báo nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa enum và required vào `metadata.annotations` của Template."
+            explanation: "Sai. `metadata.annotations` chỉ lưu các cặp khóa-giá trị siêu dữ liệu dạng chuỗi cho plugin, không định nghĩa JSON Schema cho biểu mẫu Scaffolder."
+          - id: "B"
+            answer: "Đưa enum và required vào `spec.output` của Template."
+            explanation: "Sai. Mục `spec.output` định nghĩa các liên kết hoặc thông tin trả về cho người dùng sau khi chạy xong các bước tạo repo, không cấu hình ô nhập liệu."
+          - id: "C"
+            answer: "Đưa enum và required vào `spec.owner` của Template."
+            explanation: "Sai. Trường `spec.owner` chỉ định nhóm quản lý Template đó, không chứa cấu hình trường nhập liệu."
+          - id: "D"
+            answer: "Định nghĩa enum và required trong schema `spec.parameters`."
+            explanation: "Đúng. `spec.parameters` sử dụng JSON Schema để dựng form nhập liệu: thuộc tính `enum` tạo danh sách lựa chọn (`Java`, `Node.js`) và `required` ép buộc nhập tên repo."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Software Template tạo repository trên Git bằng credential được cấp cho portal. Thiết kế nào an toàn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi token tạo repo vào tham số nhập của mọi Template."
+            explanation: "Sai. Đưa token dùng chung vào form nhập liệu dễ làm lộ credential qua lịch sử chạy task hoặc chia sẻ sai phạm vi cho người dùng."
+          - id: "B"
+            answer: "Đặt token tạo repo trong nội dung file mẫu được sinh."
+            explanation: "Sai. Nhúng token vào mã nguồn được sinh sẽ đẩy thẳng bí mật vào repository Git mới tạo."
+          - id: "C"
+            answer: "Giới hạn quyền token và xử lý secret ở backend an toàn."
+            explanation: "Đúng. Lưu credential với quyền tối thiểu (least privilege) trong cấu hình backend bảo mật (ví dụ SCM integration / secret store) giúp Scaffolder action thao tác với Git mà không lộ token ra client."
+          - id: "D"
+            answer: "Trả token tạo repo trong output để người dùng tái sử dụng."
+            explanation: "Sai. Trả token trong `spec.output` làm lộ bí mật của hệ thống portal ra giao diện người dùng cuối."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Dịch vụ đã có mã nguồn nhưng chưa có TechDocs. Bộ tệp nào thường cần để biên soạn tài liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tệp `mkdocs.yml`, thư mục `docs/` và cấu hình TechDocs."
+            explanation: "Đúng. TechDocs dựa trên MkDocs nên cần `mkdocs.yml` mô tả cấu trúc tài liệu, thư mục `docs/` chứa các tệp Markdown và annotation TechDocs trên entity."
+          - id: "B"
+            answer: "Tệp `Dockerfile` và biến môi trường khởi chạy portal."
+            explanation: "Sai. `Dockerfile` phục vụ đóng gói container chạy ứng dụng hoặc portal, không phải nguồn biên soạn tài liệu Markdown cho TechDocs."
+          - id: "C"
+            answer: "Tệp `package.json` và workflow kiểm thử giao diện."
+            explanation: "Sai. `package.json` quản lý gói Node.js và workflow kiểm thử UI không thay thế cấu hình `mkdocs.yml` hay nội dung `docs/` của TechDocs."
+          - id: "D"
+            answer: "Tệp `catalog-info.yaml` cùng liên kết trang chủ dự án."
+            explanation: "Sai. Chỉ có `catalog-info.yaml` và liên kết trang chủ chưa đủ để TechDocs build và render trang tài liệu nội bộ nếu thiếu `mkdocs.yml` và `docs/`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong metadata annotations, giá trị nào trỏ TechDocs đến tài liệu nằm trong cùng repository?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`backstage.io/techdocs-ref: dir:.` cho entity tương ứng."
+            explanation: "Đúng. Annotation `backstage.io/techdocs-ref: dir:.` báo cho TechDocs tìm `mkdocs.yml` và thư mục `docs/` ngay tại thư mục hiện tại (cùng repository với `catalog-info.yaml`)."
+          - id: "B"
+            answer: "`backstage.io/source-location: dir:.` cho entity tương ứng."
+            explanation: "Sai. Annotation `backstage.io/source-location` dùng để trỏ tới vị trí mã nguồn tổng thể của entity (thường dùng dạng `url:...`), không phải annotation chỉ định nguồn TechDocs."
+          - id: "C"
+            answer: "`backstage.io/managed-by-location: dir:.` cho entity."
+            explanation: "Sai. Annotation `backstage.io/managed-by-location` do Catalog tự gắn để theo dõi nguồn gốc nạp entity, không dùng để cấu hình TechDocs."
+          - id: "D"
+            answer: "`backstage.io/view-url: dir:.` cho entity tương ứng."
+            explanation: "Sai. Annotation `backstage.io/view-url` chỉ định liên kết mở tệp nguồn trên giao diện SCM (như GitHub/GitLab), không phải tham chiếu thư mục tài liệu TechDocs."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Tích hợp DevOps, Plugin và Phân quyền"
+    questions:
+      - index: 0
+        question: "Portal cần truy vấn công cụ DevOps bằng token tổ chức nhưng không muốn lộ token trên browser. Cách tích hợp nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi API trực tiếp từ browser kèm token trong JavaScript."
+            explanation: "Sai. Mọi yêu cầu và token gửi từ JavaScript phía browser đều có thể bị đọc qua DevTools hoặc mã nguồn client."
+          - id: "B"
+            answer: "Nhúng token vào URL của iframe hiển thị trong portal."
+            explanation: "Sai. Đặt token trên URL của iframe sẽ làm lộ bí mật qua lịch sử trình duyệt, log proxy và header `Referer`."
+          - id: "C"
+            answer: "Đặt tích hợp ở backend, lưu secret ngoài mã frontend."
+            explanation: "Đúng. Gọi API công cụ DevOps qua backend plugin hoặc Backstage proxy (kèm `app-config`/secret backend) giữ token hoàn toàn trên server và không để lộ về browser."
+          - id: "D"
+            answer: "Đưa token vào metadata entity trong Software Catalog."
+            explanation: "Sai. Metadata trong `catalog-info.yaml` lưu công khai trong Git và được API Catalog trả về cho frontend, nên tuyệt đối không chứa secret."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Nhóm muốn thêm tab UI để hiển thị chất lượng build trên trang Component. Thành phần mở rộng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Viết Entity Provider để thay thế toàn bộ UI của Catalog."
+            explanation: "Sai. Entity Provider chạy ở backend để nạp dữ liệu entity vào Catalog, không tạo tab hay thành phần giao diện trên trang Component."
+          - id: "B"
+            answer: "Tạo backend scheduler để đồng bộ dữ liệu build định kỳ."
+            explanation: "Sai. Backend scheduler chỉ lên lịch tác vụ nền phía server, tự nó không sinh ra tab hiển thị UI trên trang Component."
+          - id: "C"
+            answer: "Bổ sung trường metadata trong YAML của Group ở Catalog."
+            explanation: "Sai. Sửa YAML của entity Group chỉ cập nhật thông tin nhóm sở hữu, không thêm được tab giao diện mới vào trang Component."
+          - id: "D"
+            answer: "Tạo frontend plugin/extension gắn vào trang Component."
+            explanation: "Đúng. Backstage mở rộng giao diện chi tiết thực thể bằng frontend plugin/entity page extension (ví dụ `EntityLayout.Route` hoặc declarative frontend extension) gắn vào trang Component."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Người dùng đã đăng nhập qua SSO nhưng không được phép thực thi Template tạo repository production. Điều gì cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần có session SSO, bỏ kiểm tra hành động tạo repo."
+            explanation: "Sai. Đăng nhập SSO chỉ giải quyết bước xác thực danh tính (authentication), không thay thế kiểm tra quyền hạn (authorization) theo hành động nhạy cảm."
+          - id: "B"
+            answer: "Áp quyền theo hành động và danh tính tại backend."
+            explanation: "Đúng. Backstage Permission Framework thực thi chính sách kiểm tra quyền theo danh tính người dùng/nhóm và hành động cụ thể ngay tại backend trước khi cho phép chạy Scaffolder Template."
+          - id: "C"
+            answer: "Ẩn nút tạo repo ở frontend là đủ để chặn mọi API."
+            explanation: "Sai. Chỉ ẩn giao diện phía frontend không ngăn được người dùng có session hợp lệ gọi trực tiếp endpoint API của Scaffolder backend."
+          - id: "D"
+            answer: "Gán quyền tạo repo cho toàn bộ User trong Catalog."
+            explanation: "Sai. Gán quyền cho tất cả User khiến mọi nhân viên đều có thể tạo repository production, trái với yêu cầu hạn chế quyền."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Danh tính SSO, Đồng bộ Catalog và Triển khai an toàn"
+    questions:
+      - index: 0
+        question: "Nhân viên đăng nhập bằng SSO cần được ánh xạ tới User trong Catalog. Thành phần nào xử lý nhận diện này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình Scaffolder Action viết lại `spec.owner` khi chạy."
+            explanation: "Sai. Scaffolder Action chỉ chạy trong luồng khởi tạo từ Template, không tham gia vào quá trình xác thực đăng nhập SSO."
+          - id: "B"
+            answer: "Cấu hình TechDocs Plugin thay đổi User entity theo email."
+            explanation: "Sai. TechDocs Plugin phụ trách build và hiển thị tài liệu kỹ thuật, không quản lý việc giải quyết danh tính đăng nhập."
+          - id: "C"
+            answer: "Cấu hình Catalog Processor tự tạo session đăng nhập mới."
+            explanation: "Sai. Catalog Processor xử lý dữ liệu entity trong quá trình ingest vào Catalog, không cấp token hay phiên đăng nhập Backstage cho người dùng."
+          - id: "D"
+            answer: "Cấu hình sign-in resolver ánh xạ danh tính sang user ref."
+            explanation: "Đúng. Trong Backstage auth backend, `sign-in resolver` tiếp nhận hồ sơ từ nhà cung cấp SSO và ánh xạ sang entity reference của `User` (và quyền sở hữu nhóm) trong Catalog để cấp Backstage token."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Team phụ trách dịch vụ đổi từ `team-a` sang `team-b`, nhưng trang Catalog vẫn hiển thị owner cũ. Nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi tên tab trên trang Component trong portal."
+            explanation: "Sai. Đổi nhãn hiển thị tab UI không làm thay đổi quan hệ sở hữu `ownedBy` được đọc từ dữ liệu Catalog."
+          - id: "B"
+            answer: "Chỉ thay đổi tên pipeline CI của repository dịch vụ."
+            explanation: "Sai. Tên pipeline CI không quy định chủ sở hữu của Component trong Backstage Software Catalog."
+          - id: "C"
+            answer: "Cập nhật `spec.owner`, đồng bộ entity và kiểm Group ref."
+            explanation: "Đúng. Backstage hiển thị owner dựa trên `spec.owner` trong `catalog-info.yaml`, quá trình ingest/làm mới entity vào Catalog và sự tồn tại hợp lệ của entity `Group` (`team-b`)."
+          - id: "D"
+            answer: "Thay URL TechDocs để trang Catalog tải dữ liệu mới."
+            explanation: "Sai. Đường dẫn TechDocs chỉ trỏ tới bộ tài liệu của dịch vụ, không quyết định hay kích hoạt cập nhật thông tin `spec.owner`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Chuẩn bị triển khai Backstage dùng chung cho nhiều đội trong production. Bộ biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho truy cập HTTP công khai và ghi token vào `app-config`."
+            explanation: "Sai. HTTP không mã hóa dễ bị nghe lén phiên đăng nhập, còn ghi token cứng trong `app-config` làm tăng nguy cơ lộ bí mật qua mã nguồn."
+          - id: "B"
+            answer: "Áp TLS, bảo vệ secret, phân quyền và giám sát backend."
+            explanation: "Đúng. Vận hành Backstage an toàn ở production đòi hỏi mã hóa đường truyền (TLS/HTTPS), nạp secret từ secret manager/biến môi trường an toàn, bật phân quyền backend và theo dõi log/metrics sức khỏe hệ thống."
+          - id: "C"
+            answer: "Cho mọi plugin dùng chung admin token của SCM."
+            explanation: "Sai. Dùng chung một admin token vi phạm nguyên tắc đặc quyền tối thiểu và mở rộng bán kính thiệt hại nếu có plugin hoặc tích hợp gặp sự cố."
+          - id: "D"
+            answer: "Tắt xác thực portal khi đã giới hạn menu frontend."
+            explanation: "Sai. Tắt xác thực khiến mọi API backend đều mở tự do bất kể menu frontend có bị ẩn hay không."
+        correctAnswerId: "B"

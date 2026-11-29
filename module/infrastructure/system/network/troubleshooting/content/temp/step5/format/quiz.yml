@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Khoanh vùng triệu chứng, phương pháp theo tầng và chẩn đoán DNS"
+    questions:
+      - index: 0
+        question: "Khi một nhóm người dùng báo ứng dụng chập chờn, bước điều tra đầu tiên nên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay DNS resolver của toàn bộ môi trường rồi đo kết quả."
+            explanation: "Sai. Thay đổi DNS resolver trên diện rộng khi chưa rõ triệu chứng là thao tác phỏng đoán, dễ gây gián đoạn thêm và làm mất dấu vết nguyên nhân gốc."
+          - id: B
+            answer: "Ghi thời điểm, bước tái hiện và phạm vi client bị ảnh hưởng."
+            explanation: "Đúng. Thu thập mốc thời gian, cách tái hiện và nhóm client bị ảnh hưởng giúp khoanh vùng xem sự cố mang tính cục bộ hay toàn hệ thống trước khi kiểm tra kỹ thuật."
+          - id: C
+            answer: "Tăng mọi timeout trước khi xác nhận lỗi xảy ra ở tầng nào."
+            explanation: "Sai. Tăng timeout một cách mù quáng có thể che lấp triệu chứng hoặc làm nghẽn kết nối kéo dài nếu gốc rễ nằm ở DNS, kết nối TCP hay lỗi ứng dụng."
+          - id: D
+            answer: "Khởi động lại gateway và tạm thời vô hiệu hóa access log."
+            explanation: "Sai. Khởi động lại gateway làm mất trạng thái sự cố hiện tại và tắt access log sẽ xóa mất dữ liệu chẩn đoán quan trọng."
+        correctAnswerId: B
+      - index: 1
+        question: "Một website lỗi trên mạng văn phòng nhưng chạy tốt qua mạng di động; phép thử nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So cùng URL, cùng thời điểm trên hai đường mạng khác nhau."
+            explanation: "Đúng. Giữ cố định URL và thời điểm khi kiểm thử trên hai đường mạng giúp cô lập biến số khác biệt ở DNS nội bộ, proxy, firewall hay định tuyến của mạng văn phòng."
+          - id: B
+            answer: "Chỉ xem CPU của backend mà không kiểm tra từng đường mạng."
+            explanation: "Sai. Vì website vẫn chạy tốt qua mạng di động, backend vẫn phục vụ được nên chỉ xem CPU backend sẽ bỏ qua khác biệt giữa hai đường mạng."
+          - id: C
+            answer: "Thử một URL khác trên mạng di động rồi suy ra nguyên nhân."
+            explanation: "Sai. So sánh hai URL khác nhau làm thay đổi cả đích đến và logic xử lý, không thể kết luận nguyên nhân xuất phát từ đường mạng văn phòng."
+          - id: D
+            answer: "Đổi chứng chỉ TLS của website trước khi thu thập triệu chứng."
+            explanation: "Sai. Thay đổi chứng chỉ TLS khi chưa có bằng chứng lỗi TLS từ mạng văn phòng có thể ảnh hưởng cả người dùng đang truy cập bình thường qua mạng di động."
+        correctAnswerId: A
+      - index: 2
+        question: "Sau đợt triển khai, tỷ lệ request lỗi tăng; hành động nào dựa trên chứng cứ tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mặc định do ứng dụng mới và xóa toàn bộ rule tường lửa."
+            explanation: "Sai. Xóa toàn bộ rule tường lửa là hành động thiếu cơ sở và tạo rủi ro bảo mật nghiêm trọng cho hệ thống."
+          - id: B
+            answer: "Tăng số bản sao Pod rồi bỏ qua phép đo trước và sau deploy."
+            explanation: "Sai. Scale Pod mà không so sánh số liệu trước và sau deploy sẽ không xác định được lỗi đến từ logic mới, cấu hình mạng hay quá tải tài nguyên."
+          - id: C
+            answer: "Khẳng định lỗi ở DNS khi chưa so sánh các request thành công."
+            explanation: "Sai. Kết luận vội vàng do DNS khi chưa phân tích các request thành công và thất bại dễ dẫn hướng điều tra sai lầm."
+          - id: D
+            answer: "Đối chiếu thời điểm deploy với log, metric và thay đổi liên quan."
+            explanation: "Đúng. So sánh mốc thời gian deploy cùng biểu đồ lỗi, access log và diff cấu hình hoặc mã nguồn là cách tiếp cận dựa trên bằng chứng để xác định nguyên nhân."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao nên kiểm tra DNS, đường IP, TCP, TLS rồi HTTP theo từng tầng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để chắc chắn mọi sự cố đều bắt đầu từ recursive DNS server."
+            explanation: "Sai. Sự cố mạng có thể xảy ra ở bất kỳ tầng nào từ định tuyến, firewall, chứng chỉ TLS đến ứng dụng HTTP, không phải lúc nào cũng từ DNS."
+          - id: B
+            answer: "Để áp dụng cùng một timeout cho tất cả protocol trên đường đi."
+            explanation: "Sai. Kiểm tra theo tầng nhằm khoanh vùng điểm hỏng hóc chứ không phải để đặt chung một ngưỡng timeout cho mọi giao thức."
+          - id: C
+            answer: "Để không cần đối chiếu log khi đã chạy một lệnh ping thành công."
+            explanation: "Sai. Ping thành công chỉ xác nhận khả năng phản hồi ICMP ở tầng mạng, không thay thế việc kiểm tra log TCP, TLS hay HTTP."
+          - id: D
+            answer: "Để xác định giai đoạn phát sinh lỗi thay vì đoán cấu hình."
+            explanation: "Đúng. Vì mỗi tầng phụ thuộc vào tầng bên dưới, kiểm tra tuần tự giúp xác định chính xác kết nối bị chặn hoặc lỗi tại khâu nào trước khi chỉnh sửa."
+        correctAnswerId: D
+      - index: 4
+        question: "Lệnh `dig @1.1.1.1 example.com A` kiểm tra cụ thể điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phản hồi bản ghi A từ recursive resolver được chỉ định."
+            explanation: "Đúng. Tham số @1.1.1.1 gửi truy vấn DNS trực tiếp tới resolver 1.1.1.1 để hỏi bản ghi IPv4 (A) của tên miền example.com, giúp tách biệt với resolver mặc định."
+          - id: B
+            answer: "Phản hồi HTTP khi truy cập máy chủ web bằng địa chỉ IPv4."
+            explanation: "Sai. Lệnh dig chỉ thực hiện truy vấn DNS ở cổng 53, không tạo kết nối HTTP tới máy chủ web."
+          - id: C
+            answer: "Bản ghi trong file hosts mà ứng dụng trên máy đang dùng."
+            explanation: "Sai. Lệnh dig truy vấn trực tiếp máy chủ DNS được chỉ định và bỏ qua cơ chế đọc file /etc/hosts cục bộ của hệ điều hành."
+          - id: D
+            answer: "Đường đi của TCP đến dịch vụ HTTPS trên máy đích."
+            explanation: "Sai. Kiểm tra đường đi mạng hoặc kết nối TCP tới cổng 443 cần dùng traceroute, tcpdump hoặc curl chứ không phải dig."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi truy vấn DNS nhận `NXDOMAIN`, cách diễn giải phù hợp nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DNS báo tên có tồn tại nhưng không chứa record A đang hỏi."
+            explanation: "Sai. Trường hợp tên miền tồn tại nhưng không có loại bản ghi được hỏi sẽ trả về mã NOERROR với phần Answer rỗng (NODATA), không phải NXDOMAIN."
+          - id: B
+            answer: "DNS báo chứng chỉ TLS của host đã hết hạn sử dụng."
+            explanation: "Sai. Giao thức DNS chỉ xử lý phân giải tên miền và hoàn toàn không kiểm tra hạn chứng chỉ TLS của máy chủ đích."
+          - id: C
+            answer: "DNS báo tên đang hỏi không tồn tại trong không gian tên."
+            explanation: "Đúng. NXDOMAIN (Non-Existent Domain) xác nhận rằng tên miền được truy vấn không tồn tại trong DNS zone có thẩm quyền hoặc đã gõ sai tên."
+          - id: D
+            answer: "DNS báo máy chủ web đang từ chối kết nối TCP."
+            explanation: "Sai. Việc từ chối kết nối TCP diễn ra khi client gửi gói SYN tới cổng dịch vụ (nhận TCP RST), không phải mã trạng thái trả về từ DNS."
+        correctAnswerId: C
+      - index: 6
+        question: "Phản hồi DNS `SERVFAIL` khác `NXDOMAIN` về ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resolver lỗi xử lý, chưa kết luận tên không tồn tại."
+            explanation: "Đúng. SERVFAIL cho biết resolver gặp trục trặc khi xử lý truy vấn (như timeout tới authoritative server hoặc lỗi DNSSEC), khác với NXDOMAIN vốn khẳng định tên không tồn tại."
+          - id: B
+            answer: "Tên miền chắc chắn chưa được đăng ký ở mọi DNS zone."
+            explanation: "Sai. SERVFAIL chỉ phản ánh sự cố trong quá trình phân giải chứ không chứng minh tên miền chưa được đăng ký."
+          - id: C
+            answer: "Tên miền tồn tại nhưng bản ghi AAAA chưa được công bố."
+            explanation: "Sai. Khi tên tồn tại nhưng thiếu bản ghi AAAA, phản hồi đúng chuẩn là NOERROR với danh sách câu trả lời rỗng, không phải SERVFAIL."
+          - id: D
+            answer: "Đường truyền HTTPS đến web server đã bị proxy ngắt."
+            explanation: "Sai. SERVFAIL là mã lỗi tầng phân giải tên miền DNS, xảy ra trước khi client mở kết nối HTTPS."
+        correctAnswerId: A
+      - index: 7
+        question: "Authoritative DNS đã cập nhật IP nhưng một số người dùng vẫn thấy IP cũ; vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Recursive resolver có thể còn giữ bản ghi cũ đến khi hết TTL."
+            explanation: "Đúng. Các recursive resolver trung gian và cache phía client lưu giữ kết quả DNS theo thời gian sống (TTL) của bản ghi cũ cho đến khi hết hạn mới truy vấn lại."
+          - id: B
+            answer: "Authoritative server bắt buộc chờ mọi trình duyệt khởi động lại."
+            explanation: "Sai. Máy chủ DNS có thẩm quyền cập nhật dữ liệu ngay lập tức theo zone và không có cơ chế chờ trình duyệt của người dùng khởi động lại."
+          - id: C
+            answer: "TCP luôn cache địa chỉ IP bằng lifetime của TLS certificate."
+            explanation: "Sai. Giao thức TCP làm việc với địa chỉ IP đích đã phân giải và không gắn bộ nhớ đệm DNS với thời hạn của chứng chỉ TLS."
+          - id: D
+            answer: "Router bắt buộc đồng bộ A record mới cho mỗi bảng định tuyến."
+            explanation: "Sai. Router chuyển tiếp gói tin dựa trên prefix IP trong bảng định tuyến, không lưu hay đồng bộ bản ghi DNS A record."
+        correctAnswerId: A
+      - index: 8
+        question: "Muốn kiểm tra chuỗi ủy quyền DNS từ root đến zone có thẩm quyền, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`curl -v https://example.com` để kiểm tra HTTP response."
+            explanation: "Sai. Lệnh curl chỉ dùng resolver của hệ thống để lấy IP rồi thực hiện kết nối TLS/HTTP, không hiển thị các bước ủy quyền DNS."
+          - id: B
+            answer: "`dig +trace example.com` để theo dõi các referral DNS."
+            explanation: "Đúng. Tùy chọn +trace khiến dig thực hiện truy vấn lặp từ root nameserver qua TLD đến authoritative nameserver, hiển thị rõ từng bước ủy quyền."
+          - id: C
+            answer: "`ss -ltnp` để liệt kê các socket TCP đang lắng nghe."
+            explanation: "Sai. Lệnh ss chỉ xem trạng thái các socket mạng cục bộ trên máy Linux, không truy vấn cây ủy quyền DNS."
+          - id: D
+            answer: "`ip route get 203.0.113.10` để xem route của máy."
+            explanation: "Sai. Lệnh ip route get kiểm tra bảng định tuyến IP của kernel Linux chứ không kiểm tra phân cấp DNS."
+        correctAnswerId: B
+      - index: 9
+        question: "Trên Linux, `getent hosts` có điểm khác biệt gì so với `dig` thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn truy vấn root DNS trực tiếp và bỏ qua resolver cục bộ."
+            explanation: "Sai. Lệnh getent hosts không tự truy vấn root DNS mà tuân theo cấu hình phân giải tên của hệ điều hành."
+          - id: B
+            answer: "Luôn dùng DNS-over-HTTPS để xác minh tên được mã hóa."
+            explanation: "Sai. Lệnh getent gọi thư viện chuẩn C (glibc/NSS) của hệ thống và không mặc định ép buộc dùng DNS-over-HTTPS."
+          - id: C
+            answer: "Tra cứu theo cấu hình hệ, có thể gồm cả file hosts."
+            explanation: "Đúng. Lệnh getent hosts đi qua Name Service Switch (/etc/nsswitch.conf) giống ứng dụng thông thường, nên có thể trả về ánh xạ từ /etc/hosts trước khi hỏi DNS, khác với dig vốn chỉ hỏi DNS."
+          - id: D
+            answer: "Chỉ đọc authoritative SOA và không thể trả địa chỉ IP."
+            explanation: "Sai. Mục đích chính của getent hosts là trả về địa chỉ IPv4 hoặc IPv6 cho hostname theo đúng cơ chế phân giải của hệ thống."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Kiểm tra IP, định tuyến, ICMP, traceroute và MTU"
+    questions:
+      - index: 0
+        question: "Một domain hoạt động qua IPv4 nhưng lỗi khi client ưu tiên IPv6; cặp phép thử nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chạy `curl -I` nhiều lần trên cùng kết nối IPv4."
+            explanation: "Sai. Kiểm thử lặp lại chỉ trên IPv4 không tái hiện được đường truyền IPv6 đang gây lỗi cho client."
+          - id: B
+            answer: "Chỉ đổi TTL của bản ghi A và bỏ qua mọi bản ghi AAAA."
+            explanation: "Sai. Đổi TTL bản ghi A không giải quyết và cũng không giúp chẩn đoán lỗi đường truyền IPv6 tương ứng với bản ghi AAAA."
+          - id: C
+            answer: "So `curl -4` với `curl -6` trên cùng URL để tách lỗi."
+            explanation: "Đúng. Ép giao thức bằng -4 và -6 trên cùng URL cho phép đối chiếu trực tiếp khả năng kết nối IPv4 và IPv6 để cô lập lỗi ở tầng mạng hay cấu hình dịch vụ."
+          - id: D
+            answer: "Chuyển hết request sang UDP 53 để kiểm tra đường HTTP."
+            explanation: "Sai. Cổng UDP 53 dùng cho DNS, không thể mang lưu lượng HTTP/HTTPS để kiểm thử kết nối ứng dụng web."
+        correctAnswerId: C
+      - index: 1
+        question: "Nếu nghi máy Linux chưa được gán IP đúng trên interface, nên kiểm tra lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem các HTTP header phía server bằng `curl -I`."
+            explanation: "Sai. Lệnh curl -I kiểm tra phản hồi HTTP từ máy chủ đích chứ không hiển thị cấu hình IP của các card mạng cục bộ."
+          - id: B
+            answer: "Xem địa chỉ interface bằng lệnh `ip addr show`."
+            explanation: "Đúng. Lệnh ip addr show liệt kê toàn bộ interface mạng trên Linux kèm trạng thái link, địa chỉ IPv4/IPv6 và subnet mask đang được gán."
+          - id: C
+            answer: "Xem bảng ARP của router từ lệnh `dig +trace`."
+            explanation: "Sai. Lệnh dig +trace truy vấn phân cấp tên miền DNS và không đọc được bảng ARP của router hay cấu hình IP trên máy."
+          - id: D
+            answer: "Xem chuỗi chứng chỉ từ lệnh `openssl version`."
+            explanation: "Sai. Lệnh openssl version chỉ in ra phiên bản thư viện OpenSSL đang cài đặt, không kiểm tra interface mạng."
+        correctAnswerId: B
+      - index: 2
+        question: "Lệnh Linux `ip route get 203.0.113.10` thường giúp xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản ghi DNS A mà resolver trả về cho hostname đích."
+            explanation: "Sai. Lệnh ip route get nhận đầu vào là địa chỉ IP và tra bảng định tuyến của kernel, không thực hiện truy vấn DNS."
+          - id: B
+            answer: "Các HTTP header mà reverse proxy chuyển tới backend."
+            explanation: "Sai. Định tuyến của kernel hoạt động ở tầng L3 và không biết đến nội dung HTTP header tầng ứng dụng."
+          - id: C
+            answer: "Chứng chỉ TLS mà trình duyệt nhận từ máy chủ đích."
+            explanation: "Sai. Xem chứng chỉ TLS thuộc về openssl s_client hoặc curl -v, không phải chức năng của ip route get."
+          - id: D
+            answer: "Route, gateway và interface mà kernel chọn cho đích."
+            explanation: "Đúng. Lệnh ip route get mô phỏng quyết định định tuyến thực tế của kernel Linux, chỉ rõ gói tin tới 203.0.113.10 sẽ đi qua interface nào, IP nguồn nào và next-hop gateway nào."
+        correctAnswerId: D
+      - index: 3
+        question: "Trên cùng subnet IPv4, bảng neighbor chứa thông tin quan trọng nào khi chẩn đoán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ánh xạ hostname sang certificate public key của TLS."
+            explanation: "Sai. Bảng neighbor làm việc ở tầng liên kết dữ liệu L2/L3 cục bộ, không lưu thông tin hostname hay khóa công khai TLS."
+          - id: B
+            answer: "Ánh xạ IP lân cận sang địa chỉ MAC trên liên kết."
+            explanation: "Đúng. Bảng neighbor (ARP cho IPv4 hoặc NDP cho IPv6) lưu ánh xạ từ địa chỉ IP của các máy cùng subnet hoặc default gateway sang địa chỉ MAC tương ứng, giúp phát hiện lỗi phân giải L2."
+          - id: C
+            answer: "Ánh xạ URL path sang cổng của HTTP reverse proxy."
+            explanation: "Sai. Ánh xạ URL path sang backend port thuộc cấu hình định tuyến tầng L7 trong reverse proxy, không nằm trong bảng neighbor."
+          - id: D
+            answer: "Ánh xạ DNS TTL sang thời gian chờ TCP handshake."
+            explanation: "Sai. DNS TTL và timeout bắt tay TCP là hai tham số độc lập hoàn toàn với bảng neighbor."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao không thể kết luận web server chết chỉ vì lệnh `ping` thất bại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ICMP bị chặn không chứng minh dịch vụ TCP cũng lỗi."
+            explanation: "Đúng. Nhiều firewall hoặc load balancer chủ động chặn gói ICMP Echo của ping để giảm bề mặt tấn công trong khi vẫn mở cổng TCP 80/443 cho lưu lượng web."
+          - id: B
+            answer: "Ping luôn sử dụng HTTP nên mọi web server đều bỏ qua."
+            explanation: "Sai. Lệnh ping tiêu chuẩn dùng giao thức ICMP ở tầng mạng, không sử dụng giao thức HTTP."
+          - id: C
+            answer: "Ping chỉ chạy được trên IPv6 và không hỗ trợ mạng IPv4."
+            explanation: "Sai. Lệnh ping hỗ trợ cả IPv4 (ICMPv4) và IPv6 (ICMPv6)."
+          - id: D
+            answer: "Ping chứng minh được server đã nhận TLS handshake."
+            explanation: "Sai. Ping không thiết lập kết nối TCP hay bắt tay TLS nên không phản ánh trạng thái của tầng TLS."
+        correctAnswerId: A
+      - index: 5
+        question: "Trong `traceroute`, dấu `*` tại một hop có nhất thiết là hop đó làm mất traffic không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; mọi dấu sao đều xác nhận router đã ngắt đường đi."
+            explanation: "Sai. Nếu các hop phía sau vẫn phản hồi bình thường thì gói tin vẫn đi xuyên qua hop có dấu sao đó."
+          - id: B
+            answer: "Có; mọi hop buộc phải phản hồi probe trong mọi điều kiện."
+            explanation: "Sai. Router không bắt buộc phải gửi lại ICMP Time Exceeded cho mọi gói probe; nhiều thiết bị giới hạn tốc độ hoặc tắt phản hồi vì lý do bảo mật và hiệu năng."
+          - id: C
+            answer: "Không; dấu sao luôn cho biết server đã trả HTTP 200."
+            explanation: "Sai. Dấu sao chỉ biểu thị việc hết thời gian chờ phản hồi từ hop đó trong traceroute, không liên quan đến mã HTTP 200."
+          - id: D
+            answer: "Không; hop có thể lọc hoặc giới hạn phản hồi probe."
+            explanation: "Đúng. Router tại hop trung gian có thể bỏ qua hoặc rate-limit việc sinh gói ICMP Time Exceeded cho control plane trong khi vẫn chuyển tiếp traffic dữ liệu bình thường."
+        correctAnswerId: D
+      - index: 6
+        question: "Traceroute thường tận dụng đặc tính nào của TTL/Hop Limit trong IP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm mỗi hop, để router báo khi gói hết giới hạn hop."
+            explanation: "Đúng. Traceroute gửi các gói probe với TTL (IPv4) hoặc Hop Limit (IPv6) tăng dần từ 1; mỗi router giảm giá trị này đi 1 và trả về ICMP Time Exceeded khi TTL về 0, qua đó lộ danh tính từng hop."
+          - id: B
+            answer: "Tăng mỗi hop, để client phát hiện bản ghi DNS hết hạn."
+            explanation: "Sai. Các router trên đường đi luôn giảm giá trị TTL/Hop Limit để chống lặp vòng định tuyến và giá trị này không liên quan đến DNS."
+          - id: C
+            answer: "Giữ nguyên mỗi hop, để đo cache HTTP ở proxy trung gian."
+            explanation: "Sai. Nếu TTL không giảm qua từng hop thì cơ chế hết hạn hop sẽ không kích hoạt phản hồi từ các router trung gian."
+          - id: D
+            answer: "Đổi theo TLS SNI, để lọc request không đúng hostname."
+            explanation: "Sai. TTL nằm trong phần đầu gói IP (L3), không liên quan đến trường SNI trong bắt tay TLS."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi `mtr` cho thấy loss ở hop giữa nhưng hop đích ổn, nên nhận định thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mất gói ở hop giữa chắc chắn khiến toàn bộ TCP request lỗi."
+            explanation: "Sai. Nếu hop đích vẫn nhận đủ gói probe với 0% loss, đường truyền dữ liệu xuyên qua hop giữa vẫn thông suốt."
+          - id: B
+            answer: "Cần xem tới hop cuối; hop giữa có thể hạn chế phản hồi ICMP."
+            explanation: "Đúng. Router trung gian thường ưu tiên chuyển tiếp gói dữ liệu và giới hạn tốc độ (rate-limit) việc trả ICMP Time Exceeded về cho mtr, nên tỷ lệ mất gói thực sự cần đánh giá tại hop đích."
+          - id: C
+            answer: "Tăng băng thông hop giữa là biện pháp cần làm ngay lập tức."
+            explanation: "Sai. Hiện tượng giới hạn phản hồi ICMP ở control plane router không phải do thiếu băng thông chuyển tiếp và cũng không thuộc quyền can thiệp trên mạng ISP."
+          - id: D
+            answer: "Hop cuối ổn chứng minh tất cả giao thức đều không lỗi."
+            explanation: "Sai. Kết quả hop cuối của mtr chỉ xác nhận tuyến đường đến IP đích ổn định đối với gói probe, chưa chứng minh dịch vụ TCP/TLS/HTTP tại cổng ứng dụng không bị lỗi."
+        correctAnswerId: B
+      - index: 8
+        question: "Request nhỏ chạy tốt nhưng request lớn bị treo qua VPN; nguyên nhân mạng nào nên nghi ngờ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MTU hoặc Path MTU Discovery gặp vấn đề trên đường truyền."
+            explanation: "Đúng. Đường hầm VPN thêm header đóng gói làm giảm MTU hiệu dụng; nếu các gói dữ liệu lớn đặt cờ DF nhưng thông báo ICMP Fragmentation Needed bị chặn (PMTUD blackhole), gói lớn sẽ bị rớt và kết nối treo."
+          - id: B
+            answer: "DNS TTL quá thấp nên kết nối TCP tự động bị ngắt sau DNS."
+            explanation: "Sai. DNS TTL chỉ kiểm soát thời gian lưu cache tên miền và không làm ngắt kết nối TCP dựa trên kích thước gói dữ liệu."
+          - id: C
+            answer: "HTTP cookie quá ngắn khiến bộ định tuyến loại gói TCP."
+            explanation: "Sai. Router thông thường xử lý gói tin dựa trên header L3/L4 và không hủy gói vì độ dài cookie HTTP."
+          - id: D
+            answer: "ALPN của trình duyệt không nhận ra địa chỉ IPv4 trên VPN."
+            explanation: "Sai. ALPN dùng để đàm phán giao thức ứng dụng (như h2 hoặc http/1.1) trong TLS handshake, không phụ thuộc kích thước payload qua VPN."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Phân tích kết nối TCP và bắt gói tin với ss/tcpdump"
+    questions:
+      - index: 0
+        question: "Bắt tay TCP thông thường thiết lập kết nối theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client ACK, server SYN rồi client FIN hoàn tất."
+            explanation: "Sai. Kết nối TCP không bắt đầu bằng ACK đơn lẻ và cờ FIN dùng để đóng kết nối chứ không phải thiết lập."
+          - id: B
+            answer: "Client FIN, server ACK rồi client SYN hoàn tất."
+            explanation: "Sai. Cờ FIN báo hiệu kết thúc luồng dữ liệu, không dùng để khởi tạo kết nối TCP ba bước."
+          - id: C
+            answer: "Client SYN, server FIN rồi client RST hoàn tất."
+            explanation: "Sai. Gói FIN hoặc RST từ server trả lời SYN sẽ đóng hoặc hủy bỏ kết nối thay vì thiết lập phiên làm việc."
+          - id: D
+            answer: "Client SYN, server SYN-ACK, cuối cùng client ACK."
+            explanation: "Đúng. Quy trình bắt tay 3 bước (3-way handshake) chuẩn gồm client gửi SYN, server đồng ý bằng SYN-ACK và client xác nhận lại bằng ACK."
+        correctAnswerId: D
+      - index: 1
+        question: "Bắt gói thấy client gửi SYN lặp lại nhưng không có SYN-ACK về; nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứng chỉ TLS hết hạn vì TLS đã hoàn tất xác minh peer."
+            explanation: "Sai. Khi bắt tay TCP còn chưa hoàn tất ở bước SYN, quá trình TLS handshake phía trên vẫn chưa hề bắt đầu."
+          - id: B
+            answer: "HTTP 404 vì web server đã xử lý request và từ chối path."
+            explanation: "Sai. Mã HTTP 404 chỉ được trả về sau khi kết nối TCP đã thiết lập thành công và ứng dụng đã đọc được đường dẫn HTTP."
+          - id: C
+            answer: "Cookie phiên vì trình duyệt đã nhận HTTP response đầu tiên."
+            explanation: "Sai. Không có dữ liệu HTTP nào được trao đổi nếu gói SYN đầu tiên chưa nhận được SYN-ACK."
+          - id: D
+            answer: "Lọc gói, tuyến phản hồi hoặc endpoint không nhận được SYN."
+            explanation: "Đúng. Việc gửi lại SYN mà không thấy SYN-ACK cho thấy gói bị firewall chặn âm thầm (drop), định tuyến chiều đi hoặc chiều về bị lỗi, hoặc máy chủ đích không nhận được gói."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi SYN đến cổng TCP nhận ngay RST từ đích, điều đó gợi ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đường truyền đã mất hết gói và không có response nào."
+            explanation: "Sai. Gói RST chính là phản hồi chủ động quay về client, chứng tỏ gói tin đã đến được đích hoặc một firewall trung gian có phản hồi."
+          - id: B
+            answer: "Tên DNS đang truy vấn không tồn tại trong zone."
+            explanation: "Sai. Khi client đã gửi gói SYN đến IP và cổng đích thì bước phân giải DNS đã kết thúc trước đó."
+          - id: C
+            answer: "Đích từ chối TCP, có thể do không có listener."
+            explanation: "Đúng. Khi nhận SYN vào cổng không có tiến trình lắng nghe (hoặc bị rule firewall REJECT), hệ điều hành đích trả ngay TCP RST để từ chối kết nối."
+          - id: D
+            answer: "Client và server đã bắt tay TLS và trao đổi HTTP."
+            explanation: "Sai. Gói RST ngay sau SYN cắt đứt nỗ lực mở kết nối TCP trước khi phiên TLS hay HTTP kịp hình thành."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn biết tiến trình Linux đang lắng nghe cổng TCP 8080 tại địa chỉ nào, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`dig -t MX` để xem địa chỉ bind của web server."
+            explanation: "Sai. Lệnh dig -t MX truy vấn bản ghi mail exchanger trên DNS, không kiểm tra socket đang mở trên máy Linux."
+          - id: B
+            answer: "`ss -ltnp` liệt kê địa chỉ nghe và tên tiến trình."
+            explanation: "Đúng. Các cờ -l (listening), -t (TCP), -n (không phân giải tên) và -p (hiển thị tiến trình/PID) của ss cho thấy chính xác socket 8080 đang bind vào 127.0.0.1 hay 0.0.0.0 và thuộc tiến trình nào."
+          - id: C
+            answer: "`ip route get` để liệt kê header HTTP của listener."
+            explanation: "Sai. Lệnh ip route get tra cứu bảng định tuyến L3 của kernel, không hiển thị cổng lắng nghe hay tiến trình ứng dụng."
+          - id: D
+            answer: "`openssl s_client` để xem các process trong kernel."
+            explanation: "Sai. Lệnh openssl s_client là công cụ kiểm thử kết nối TLS từ phía client, không liệt kê tiến trình đang lắng nghe cục bộ."
+        correctAnswerId: B
+      - index: 4
+        question: "Muốn bắt riêng gói liên quan host `203.0.113.7` và port 443 trên eth0, bộ lọc nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`tcpdump -ni eth0 'net 443 and host example.com'`."
+            explanation: "Sai. Từ khóa net dùng cho dải mạng/CIDR chứ không phải số cổng 443, và dùng hostname khi bắt gói dễ gây lọc sai nếu có nhiều IP hoặc cần khớp chính xác 203.0.113.7."
+          - id: B
+            answer: "`tcpdump -ni eth0 'tcp ttl 443 and udp 53'`."
+            explanation: "Sai. Bộ lọc này sai cú pháp logic BPF và nhầm lẫn giữa giá trị TTL của gói IP với cổng đích 443."
+          - id: C
+            answer: "`tcpdump -ni eth0 'host 203.0.113.7 and port 443'`."
+            explanation: "Đúng. Bộ lọc BPF chuẩn sử dụng host 203.0.113.7 kết hợp toán tử and với port 443 trên interface eth0 (cùng -n để không phân giải ngược DNS làm chậm quá trình bắt gói)."
+          - id: D
+            answer: "`tcpdump -ni eth0 'http status 443 and host 7'`."
+            explanation: "Sai. Cú pháp lọc BPF của tcpdump không hỗ trợ biểu thức lọc trực tiếp theo http status và host 7 không khớp địa chỉ 203.0.113.7."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong packet capture, các TCP retransmission lặp lại cho thấy điều gì cần điều tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chắc chắn có lỗi DNSSEC dù DNS query đã trả kết quả."
+            explanation: "Sai. DNSSEC liên quan đến xác thực chữ ký bản ghi DNS trước khi thiết lập kết nối, không gây truyền lại gói dữ liệu TCP đang chạy."
+          - id: B
+            answer: "Chắc chắn backend đã trả HTTP 404 do URL không khớp."
+            explanation: "Sai. Phản hồi HTTP 404 là một gói dữ liệu hợp lệ ở tầng ứng dụng, không kích hoạt việc truyền lại gói TCP."
+          - id: C
+            answer: "Chắc chắn TLS certificate sai tên và bị trình duyệt từ chối."
+            explanation: "Sai. Lỗi chứng chỉ TLS khiến client gửi TLS Alert và đóng kết nối sạch sẽ, không gây hiện tượng TCP retransmission lặp lại."
+          - id: D
+            answer: "Segment chưa được ACK kịp, có thể do mất gói hoặc trễ."
+            explanation: "Đúng. TCP gửi lại segment khi hết thời gian chờ RTO hoặc nhận nhiều duplicate ACK, báo hiệu có mất gói trên đường truyền, nghẽn mạng hoặc trễ lớn."
+        correctAnswerId: D
+      - index: 6
+        question: "TCP receiver quảng bá `Zero Window` trong capture thường phản ánh vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bên gửi đã hết DNS cache và phải làm lại phân giải."
+            explanation: "Sai. Khi kết nối TCP đang truyền dữ liệu, DNS cache hết hạn không làm thay đổi kích thước cửa sổ nhận của TCP."
+          - id: B
+            answer: "Receive buffer bên nhận đầy, chưa nhận thêm dữ liệu."
+            explanation: "Đúng. Giá trị TCP Window = 0 báo cho bên gửi tạm dừng truyền vì bộ đệm nhận phía máy nhận đã đầy (thường do tiến trình ứng dụng đọc dữ liệu quá chậm hoặc bị treo)."
+          - id: C
+            answer: "Router đã giảm IP TTL của gói tin xuống đúng 0."
+            explanation: "Sai. Khi IP TTL giảm về 0, router sẽ hủy gói tin và trả về thông điệp ICMP Time Exceeded chứ không gửi TCP Zero Window."
+          - id: D
+            answer: "TLS client đang không hỗ trợ chứng chỉ phía server."
+            explanation: "Sai. Lỗi chứng chỉ TLS kích hoạt cảnh báo ở lớp bản ghi TLS, không liên quan đến cơ chế kiểm soát luồng TCP Window."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Chẩn đoán bắt tay TLS và HTTP với curl/openssl"
+    questions:
+      - index: 0
+        question: "Khi cần quan sát từng bước kết nối HTTPS từ phía client, `curl -v` hữu ích vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn cho thấy mọi router chuyển tiếp giữa hai điểm."
+            explanation: "Sai. Liệt kê các router trung gian là chức năng của traceroute hoặc mtr, còn curl chỉ làm việc ở kết nối đầu cuối tới đích."
+          - id: B
+            answer: "Hiện bước kết nối, bắt tay TLS và HTTP phía client."
+            explanation: "Đúng. Chế độ verbose (-v) của curl in ra IP kết nối được, quá trình đàm phán TLS/ALPN, thông tin chứng chỉ cùng toàn bộ HTTP request/response header."
+          - id: C
+            answer: "Tự ghi toàn bộ packet capture ở mọi interface mạng."
+            explanation: "Sai. Bắt gói tin thô ở tầng liên kết trên các interface là nhiệm vụ của tcpdump, không phải curl -v."
+          - id: D
+            answer: "Tự thay đổi firewall rule khi phát hiện TLS bị lỗi."
+            explanation: "Sai. Lệnh curl là công cụ kiểm thử thụ động phía client và không có quyền hay chức năng sửa đổi firewall."
+        correctAnswerId: B
+      - index: 1
+        question: "Lệnh `openssl s_client -connect example.com:443 -servername example.com` giúp xem gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các DNS referral từ root cho đến nameserver của zone."
+            explanation: "Sai. Truy vết chuỗi ủy quyền DNS cần dùng dig +trace, không dùng openssl s_client."
+          - id: B
+            answer: "Các dòng iptables được áp dụng trong container backend."
+            explanation: "Sai. Lệnh openssl s_client chạy từ phía client để kiểm tra cổng TLS, không đọc được cấu hình firewall nội bộ của backend."
+          - id: C
+            answer: "Các HTTP access log trên reverse proxy ở port 443."
+            explanation: "Sai. Access log nằm trên máy chủ proxy; openssl s_client chỉ hiển thị thông tin giao thức ở mức phiên TLS."
+          - id: D
+            answer: "Chi tiết TLS handshake và chứng chỉ cho hostname SNI."
+            explanation: "Đúng. Tùy chọn -servername gửi phần mở rộng SNI để máy chủ trả về đúng chuỗi chứng chỉ, giúp kiểm tra phiên bản TLS, cipher suite và kết quả xác minh CA."
+        correctAnswerId: D
+      - index: 2
+        question: "Lỗi TLS hostname mismatch thường xảy ra trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IPv4 trả về không nằm cùng subnet với client."
+            explanation: "Sai. Quá trình xác thực tên miền trên chứng chỉ TLS không phụ thuộc vào việc máy chủ nằm cùng hay khác subnet với client."
+          - id: B
+            answer: "DNS resolver trả record AAAA thay vì record A khi hỏi."
+            explanation: "Sai. Chứng chỉ TLS gắn với tên miền (SAN/CN) nên truy cập qua IPv4 hay IPv6 đều hợp lệ nếu hostname khớp."
+          - id: C
+            answer: "Hostname truy cập không khớp tên ghi trong chứng chỉ."
+            explanation: "Đúng. Khi client kết nối tới một tên miền (hoặc truy cập trực tiếp bằng IP) không nằm trong trường Subject Alternative Name (SAN) của chứng chỉ máy chủ trả về, TLS sẽ báo lỗi hostname mismatch."
+          - id: D
+            answer: "HTTP server chỉ trả response qua keep-alive connection."
+            explanation: "Sai. HTTP keep-alive tái sử dụng kết nối TCP/TLS sẵn có và không gây ra lỗi sai lệch tên chứng chỉ."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi cần biết TLS chọn HTTP/2 hay HTTP/1.1, nên kiểm tra quá trình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ARP resolution từ địa chỉ IPv4 sang địa chỉ MAC ở L2."
+            explanation: "Sai. ARP chỉ phân giải địa chỉ vật lý MAC trong mạng LAN ở tầng L2, không liên quan đến đàm phán phiên bản HTTP."
+          - id: B
+            answer: "DNS negative caching ở recursive resolver của hệ thống."
+            explanation: "Sai. Cơ chế lưu cache kết quả DNS âm tính không tham gia vào việc lựa chọn giao thức HTTP/1.1 hay HTTP/2."
+          - id: C
+            answer: "TCP retransmission trên cổng UDP của dịch vụ HTTP."
+            explanation: "Sai. TCP retransmission là cơ chế truyền lại ở tầng vận chuyển TCP, không quyết định giao thức HTTP bên trong phiên TLS."
+          - id: D
+            answer: "Thỏa thuận ALPN trong TLS handshake giữa hai đầu."
+            explanation: "Đúng. ALPN (Application-Layer Protocol Negotiation) là phần mở rộng của TLS handshake cho phép client và server thống nhất sử dụng h2 (HTTP/2) hay http/1.1 ngay khi thiết lập kênh mã hóa."
+        correctAnswerId: D
+      - index: 4
+        question: "Dùng `curl --resolve example.com:443:203.0.113.10 https://example.com/` nhằm kiểm thử điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc web server cập nhật A record trên authoritative DNS."
+            explanation: "Sai. Cờ --resolve chỉ ghi đè cục bộ trong tiến trình curl, hoàn toàn không thay đổi bản ghi DNS trên máy chủ thẩm quyền."
+          - id: B
+            answer: "Thay chứng chỉ TLS của server bằng certificate từ client."
+            explanation: "Sai. Tùy chọn --resolve chỉ định hướng IP kết nối mà không gửi hay thay đổi chứng chỉ của server."
+          - id: C
+            answer: "Ép trình duyệt bỏ qua Host header và dùng IP trong URL."
+            explanation: "Sai. Mục đích của --resolve là giữ nguyên tên miền cho SNI và HTTP Host header thay vì phải gọi trực tiếp bằng IP trên URL."
+          - id: D
+            answer: "Chỉ định IP thử nghiệm, vẫn giữ hostname cho HTTP/TLS."
+            explanation: "Đúng. Tham số --resolve trỏ tên miền tới một IP đích cụ thể (ví dụ server staging trước khi đổi DNS) mà vẫn giữ nguyên example.com cho TLS SNI, kiểm tra chứng chỉ và HTTP Host header."
+        correctAnswerId: D
+      - index: 5
+        question: "Tùy chọn `curl -k` có ý nghĩa gì khi chẩn đoán HTTPS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự xác nhận certificate hợp lệ trên mọi host truy cập."
+            explanation: "Sai. Cờ -k thực tế bỏ qua bước xác minh tin cậy chứng chỉ chứ không chứng minh chứng chỉ đó hợp lệ."
+          - id: B
+            answer: "Bắt buộc HTTPS client đàm phán ciphersuite mới nhất."
+            explanation: "Sai. Tùy chọn -k (--insecure) không điều khiển phiên bản TLS hay lựa chọn ciphersuite."
+          - id: C
+            answer: "Tạm bỏ kiểm tra chứng chỉ TLS để khoanh vùng lỗi."
+            explanation: "Đúng. Trong môi trường chẩn đoán (không dùng cho production), curl -k tạm thời bỏ qua xác thực chứng chỉ để kiểm tra xem lỗi nằm ở phần tin cậy CA/tên miền hay ở tầng HTTP phía sau."
+          - id: D
+            answer: "Tự sửa chuỗi chứng chỉ CA đang thiếu trên server."
+            explanation: "Sai. Công cụ client curl chỉ bỏ qua việc báo lỗi xác thực cục bộ khi có -k chứ không chỉnh sửa cấu hình chuỗi CA trên máy chủ."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Xử lý mã lỗi Gateway, log tương quan và xác minh khắc phục"
+    questions:
+      - index: 0
+        question: "Khi reverse proxy trả HTTP 502, một nguyên nhân thường cần kiểm tra là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Upstream trả lỗi hoặc proxy không giao tiếp được."
+            explanation: "Đúng. HTTP 502 (Bad Gateway) xảy ra khi reverse proxy nhận phản hồi sai chuẩn giao thức từ upstream, kết nối upstream bị đóng đột ngột hoặc proxy không kết nối được tới backend."
+          - id: B
+            answer: "Ứng dụng đã trả HTTP 201 cho request tạo tài nguyên."
+            explanation: "Sai. Mã HTTP 201 là phản hồi thành công hợp lệ và sẽ được proxy chuyển về client nguyên vẹn chứ không đổi thành 502."
+          - id: C
+            answer: "Trang web đã chuyển hướng thành công sang domain mới."
+            explanation: "Sai. Chuyển hướng hợp lệ sử dụng nhóm mã 3xx như 301 hoặc 302, không phải lỗi 502."
+          - id: D
+            answer: "Client đã nhận HTTP 304 do cache còn hiệu lực."
+            explanation: "Sai. Mã HTTP 304 (Not Modified) cho biết dữ liệu cache còn mới và hoàn toàn bình thường."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi gateway trả HTTP 503, dữ liệu nào nên kiểm tra trước trong cụm backend?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Endpoint khả dụng, health check và trạng thái quá tải."
+            explanation: "Đúng. HTTP 503 (Service Unavailable) thường báo hiệu không còn backend endpoint khỏe trong pool cân bằng tải, health check thất bại hoặc dịch vụ đang quá tải/ngắt mạch."
+          - id: B
+            answer: "Chỉ số record DNS TXT của domain dùng cho email."
+            explanation: "Sai. Bản ghi DNS TXT phục vụ xác thực email (như SPF/DKIM) không liên quan đến khả năng phục vụ của cụm backend phía sau gateway."
+          - id: C
+            answer: "Phiên bản TLS của trình duyệt nhưng bỏ qua trạng thái app."
+            explanation: "Sai. Nếu trình duyệt không tương thích phiên bản TLS thì lỗi xảy ra ngay khi bắt tay TLS ở gateway chứ không trả mã HTTP 503."
+          - id: D
+            answer: "Số lượng client đang dùng IPv6 nhưng bỏ qua log gateway."
+            explanation: "Sai. Bỏ qua log gateway và thông số backend sẽ không thấy được lý do gateway đánh dấu upstream không sẵn sàng."
+        correctAnswerId: A
+      - index: 2
+        question: "Với HTTP 504 từ gateway, biểu hiện nào thường phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Máy chủ đã trả về tài nguyên mới và HTTP 201."
+            explanation: "Sai. Nếu upstream đã trả HTTP 201 kịp thời thì client sẽ nhận 201 thay vì 504."
+          - id: B
+            answer: "Gateway timeout trong lúc chờ upstream phản hồi."
+            explanation: "Đúng. HTTP 504 (Gateway Timeout) xuất hiện khi gateway đã gửi request tới upstream nhưng chờ quá thời gian giới hạn cấu hình mà chưa nhận được phản hồi."
+          - id: C
+            answer: "Trình duyệt không tìm thấy tên DNS và báo NXDOMAIN."
+            explanation: "Sai. Khi trình duyệt gặp NXDOMAIN, yêu cầu thậm chí chưa gửi được tới gateway để phát sinh mã HTTP 504."
+          - id: D
+            answer: "Server từ chối cổng TCP bằng gói RST tức thời."
+            explanation: "Sai. Kết nối tới cổng upstream bị từ chối tức thời thường khiến gateway trả HTTP 502 thay vì chờ đến hết timeout để trả 504."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi nghi firewall hoặc NAT gây timeout một chiều, nên đối chiếu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ bản ghi CNAME, bỏ qua kết quả handshake TCP."
+            explanation: "Sai. Bản ghi CNAME chỉ làm nhiệm vụ trỏ bí danh DNS và không giải thích được tình trạng mất gói một chiều trên kết nối đã có IP."
+          - id: B
+            answer: "So luồng đi và về, rule firewall cùng trạng thái NAT."
+            explanation: "Đúng. Đối chiếu tcpdump ở cả hai đầu gửi/nhận kết hợp kiểm tra bảng trạng thái NAT/conntrack và rule firewall giúp phát hiện gói bị chặn ở một chiều hoặc phiên NAT đã hết hạn."
+          - id: C
+            answer: "Chỉ nội dung JSON response từ ứng dụng đã trả 200."
+            explanation: "Sai. Nếu kết nối đã bị timeout một chiều do firewall hoặc NAT thì ứng dụng không thể nhận được HTTP 200."
+          - id: D
+            answer: "Chỉ ngày hết hạn certificate khi cổng TCP còn đóng."
+            explanation: "Sai. Khi cổng TCP còn chưa bắt tay được do tắc nghẽn firewall/NAT thì kiểm tra hạn chứng chỉ TLS không giúp tìm ra điểm nghẽn."
+        correctAnswerId: B
+      - index: 4
+        question: "DNS response UDP bị đặt cờ `TC` vì cắt bớt dữ liệu; bước xử lý tiếp theo là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển truy vấn sang HTTP GET qua cổng 443 của web."
+            explanation: "Sai. Giao thức DNS truyền thống không chuyển thẳng thành HTTP GET tới cổng 443 của trang web khi gặp gói bị cắt."
+          - id: B
+            answer: "Xóa toàn bộ record NS vì delegation đã bị hỏng."
+            explanation: "Sai. Cờ TC chỉ phản ánh gói trả lời quá lớn so với kích thước UDP cho phép (ví dụ nhiều bản ghi TXT/DNSSEC), không phải lỗi hỏng delegation."
+          - id: C
+            answer: "Gửi lại DNS query qua TCP để nhận phản hồi đầy đủ."
+            explanation: "Đúng. Theo chuẩn DNS, khi nhận gói UDP có cờ TC (Truncated), client hoặc resolver phải thử lại truy vấn qua TCP cổng 53 để nhận trọn vẹn dữ liệu."
+          - id: D
+            answer: "Buộc resolver trả NXDOMAIN dù tên còn tồn tại."
+            explanation: "Sai. Dữ liệu bị cắt bớt không đồng nghĩa tên miền không tồn tại nên không được trả sai thành NXDOMAIN."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi request đi qua gateway và nhiều service, cách nối log giữa các hệ thống là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ so tên hostname của từng máy chủ đang chạy."
+            explanation: "Sai. Tên hostname chỉ cho biết máy nào xử lý chứ không phân biệt được log của hàng nghìn request đồng thời đi qua cùng máy đó."
+          - id: B
+            answer: "Chỉ xem log start-up mà bỏ qua nhật ký từng request."
+            explanation: "Sai. Log khởi động chỉ ghi thông tin lúc dịch vụ bật lên, không chứa dấu vết xử lý của từng request runtime."
+          - id: C
+            answer: "Truyền cùng correlation ID qua gateway và từng service."
+            explanation: "Đúng. Sinh và lan truyền nhất quán một correlation ID (như X-Request-ID hoặc trace ID) qua mọi chặng giúp lọc và ghép nối chính xác toàn bộ log của một yêu cầu."
+          - id: D
+            answer: "Chỉ lọc theo CPU tổng của toàn bộ Pod đang chạy."
+            explanation: "Sai. Mức sử dụng CPU tổng là chỉ số tài nguyên hạ tầng, không giúp xâu chuỗi luồng log của một request cụ thể."
+        correctAnswerId: C
+      - index: 6
+        question: "Vì sao chỉ số p95/p99 latency thường cần thiết ngoài latency trung bình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để thấy phần đuôi request chậm bị giá trị trung bình che."
+            explanation: "Đúng. Giá trị trung bình (mean) dễ bị kéo thấp bởi đa số request nhanh, trong khi phân vị p95/p99 làm lộ rõ nhóm request chậm bất thường (tail latency) gây ảnh hưởng trải nghiệm người dùng."
+          - id: B
+            answer: "Để thay hoàn toàn packet capture khi nghi có mất gói."
+            explanation: "Sai. Phân vị latency giúp phát hiện hiện tượng chậm bất thường nhưng không thay thế được tcpdump để soi chi tiết mất gói hay retransmission."
+          - id: C
+            answer: "Để suy ra chính xác router nào gây lỗi từ một phép đo."
+            explanation: "Sai. Latency ứng dụng ở mức p95/p99 không chỉ rõ hop router nào trên mạng đang gặp sự cố."
+          - id: D
+            answer: "Để xác định ngay DNS record cần sửa mà không cần truy vấn."
+            explanation: "Sai. Số liệu độ trễ tổng hợp không cung cấp nội dung bản ghi DNS cần chỉnh sửa."
+        correctAnswerId: A
+      - index: 7
+        question: "Sau khi hình thành giả thuyết về lỗi mạng, cách sửa và xác minh nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng thời sửa DNS, firewall, proxy để tăng cơ hội hết lỗi."
+            explanation: "Sai. Thay đổi nhiều thành phần cùng lúc khiến không biết nguyên nhân thực sự là gì và dễ làm sự cố phức tạp hơn nếu phát sinh lỗi mới."
+          - id: B
+            answer: "Vô hiệu hóa toàn bộ log nhằm giảm nhiễu khi chạy thử."
+            explanation: "Sai. Tắt log làm mất bằng chứng kiểm chứng xem thay đổi vừa thực hiện có thực sự xử lý được lỗi hay không."
+          - id: C
+            answer: "Đổi một yếu tố có kiểm soát, đo lại và chuẩn bị rollback."
+            explanation: "Đúng. Thay đổi từng yếu tố một dựa trên giả thuyết, đo lường lại bằng metric/log để xác nhận tác dụng và luôn sẵn sàng phương án rollback giúp khắc phục an toàn, có kiểm chứng."
+          - id: D
+            answer: "Chỉ dựa vào một lần request thành công để kết luận hết lỗi."
+            explanation: "Sai. Với các lỗi mạng chập chờn hoặc phụ thuộc tải/định tuyến, một lần thử thành công đơn lẻ không đủ để khẳng định hệ thống đã ổn định."
+        correctAnswerId: C

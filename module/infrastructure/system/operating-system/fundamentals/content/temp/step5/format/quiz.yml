@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Kernel, System Call, Tiến trình và Luồng"
+    questions:
+      - index: 0
+        question: "Vai trò chính của kernel trong hệ điều hành là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp giao diện đồ họa và quản lý cửa sổ cho người dùng."
+            explanation: "Sai vì giao diện đồ họa và quản lý cửa sổ (như X11, Wayland, desktop environment) chạy ở không gian người dùng (user space), không phải chức năng cốt lõi của kernel."
+          - id: B
+            answer: "Biên dịch mã nguồn và liên kết thư viện của ứng dụng."
+            explanation: "Sai vì biên dịch và liên kết mã nguồn là công việc của trình biên dịch (compiler) và linker chạy như chương trình user space."
+          - id: C
+            answer: "Quản lý CPU, bộ nhớ, thiết bị và dịch vụ hệ thống."
+            explanation: "Đúng vì kernel là nhân hệ điều hành chạy ở chế độ đặc quyền để điều phối thời gian CPU, cấp phát bộ nhớ ảo/vật lý, điều khiển thiết bị I/O và cung cấp system call cho tiến trình."
+          - id: D
+            answer: "Cung cấp API cấp cao và quản lý thư viện dùng chung cho ứng dụng."
+            explanation: "Sai vì thư viện dùng chung (như `glibc`) và API cấp cao nằm ở tầng user space phía trên ranh giới system call của kernel."
+        correctAnswerId: C
+      - index: 1
+        question: "Điều gì mô tả đúng ranh giới giữa user mode và kernel mode?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "User mode và kernel mode có cùng quyền truy cập; chỉ khác vùng bộ nhớ đang dùng."
+            explanation: "Sai vì hai chế độ khác nhau ở mức đặc quyền phần cứng của CPU (privilege ring): user mode bị cấm thực thi các lệnh đặc quyền và truy cập trực tiếp phần cứng."
+          - id: B
+            answer: "User mode hạn chế lệnh đặc quyền; yêu cầu đặc quyền phải qua kernel."
+            explanation: "Đúng vì CPU bảo vệ hệ thống bằng cách chỉ cho kernel mode thực hiện lệnh điều khiển phần cứng/bộ nhớ; chương trình ở user mode muốn truy cập tài nguyên hệ thống phải chuyển ngữ cảnh qua system call."
+          - id: C
+            answer: "Kernel mode chỉ chạy ứng dụng nền; user mode dành cho trình điều khiển thiết bị."
+            explanation: "Sai vì ngược lại: trình điều khiển thiết bị (device driver) thường chạy trong kernel mode, còn cả ứng dụng nền lẫn tương tác đều chạy ở user mode."
+          - id: D
+            answer: "User mode được phép ghi thanh ghi thiết bị; kernel mode chỉ xác nhận kết quả."
+            explanation: "Sai vì truy cập thanh ghi điều khiển thiết bị và bộ nhớ vật lý là thao tác đặc quyền, bị phần cứng chặn hoàn toàn ở user mode."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi một tiến trình gọi system call để đọc file, điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiến trình chuyển hẳn thành kernel process và nhận PID mới."
+            explanation: "Sai vì vẫn chính tiến trình đó thực thi (giữ nguyên PID), chỉ có CPU chuyển tạm thời từ user mode sang kernel mode để thực hiện lời gọi hệ thống rồi quay lại."
+          - id: B
+            answer: "CPU chuyển sang xử lý trong kernel rồi trả kết quả về tiến trình gọi."
+            explanation: "Đúng vì lời gọi system call kích hoạt trap/ngắt phần mềm (như lệnh `syscall`) để CPU chuyển sang kernel mode, kernel kiểm tra quyền, đọc dữ liệu vào buffer và trả kết quả về user mode."
+          - id: C
+            answer: "Kernel sao chép toàn bộ file vào bộ nhớ riêng của tiến trình trước khi đọc."
+            explanation: "Sai vì `read()` chỉ đọc tối đa số byte được yêu cầu tại offset hiện tại chứ không nạp toàn bộ kích thước file vào không gian địa chỉ của tiến trình."
+          - id: D
+            answer: "Tiến trình gửi yêu cầu trực tiếp tới thiết bị mà không qua kernel."
+            explanation: "Sai vì tiến trình user space không được phép truy cập trực tiếp thiết bị lưu trữ hay filesystem nếu không thông qua kernel."
+        correctAnswerId: B
+      - index: 3
+        question: "Khác biệt nào giữa chương trình và tiến trình là chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chương trình là mã tĩnh; tiến trình là một thực thể đang chạy."
+            explanation: "Đúng vì chương trình là tập tin thực thi tĩnh nằm trên đĩa, còn tiến trình là thực thể động khi chương trình được nạp vào bộ nhớ kèm không gian địa chỉ, thanh ghi, file descriptor và PID."
+          - id: B
+            answer: "Chương trình luôn có PID; tiến trình chỉ tồn tại khi được lưu trên đĩa."
+            explanation: "Sai vì ngược lại: tiến trình đang chạy mới được kernel cấp PID và tồn tại trong bộ nhớ, còn file chương trình trên đĩa không có PID."
+          - id: C
+            answer: "Chương trình chứa trạng thái CPU; tiến trình chỉ chứa các thư viện liên kết."
+            explanation: "Sai vì trạng thái CPU (thanh ghi, program counter) thuộc về tiến trình/luồng đang thực thi, không nằm trong tệp chương trình tĩnh."
+          - id: D
+            answer: "Chương trình là một lần thực thi; tiến trình là file mã nguồn trên đĩa."
+            explanation: "Sai vì định nghĩa bị đảo ngược và nhầm lẫn giữa tệp mã nguồn/thực thi tĩnh với thực thể đang chạy."
+        correctAnswerId: A
+      - index: 4
+        question: "Trên hệ Unix, cặp fork() và exec() thường được dùng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "fork() tạo process con; exec() nạp image mới vào process hiện tại."
+            explanation: "Đúng vì `fork()` nhân bản tiến trình gọi để tạo tiến trình con có PID mới, sau đó tiến trình con thường gọi họ hàm `exec()` để thay thế bộ nhớ hiện tại bằng chương trình mới."
+          - id: B
+            answer: "fork() thay image hiện tại; exec() tạo tiến trình con với PID mới."
+            explanation: "Sai vì vai trò của hai hàm bị đảo ngược: `fork()` tạo tiến trình mới còn `exec()` thay thế image thực thi trong cùng PID."
+          - id: C
+            answer: "fork() tạo thread trong cùng tiến trình; exec() chỉ đổi mức ưu tiên CPU."
+            explanation: "Sai vì `fork()` tạo tiến trình độc lập có không gian địa chỉ riêng (dùng copy-on-write) chứ không tạo thread, và `exec()` nạp chương trình mới chứ không phải hàm chỉnh ưu tiên như `nice()`."
+          - id: D
+            answer: "fork() mở file descriptor; exec() thu hồi tài nguyên của tiến trình cha."
+            explanation: "Sai vì `fork()` sao chép bảng file descriptor từ cha sang con chứ không mở file mới, còn `exec()` chỉ thay mã và dữ liệu của chính tiến trình gọi."
+        correctAnswerId: A
+      - index: 5
+        question: "Một tiến trình đã kết thúc nhưng vẫn xuất hiện ở trạng thái zombie. Nguyên nhân thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiến trình bị treo khi chờ thiết bị và chưa nhận được tín hiệu kết thúc."
+            explanation: "Sai vì tiến trình bị treo chờ I/O thiết bị nằm ở trạng thái blocked/uninterruptible sleep (`D`), chưa kết thúc nên không phải zombie (`Z`)."
+          - id: B
+            answer: "Tiến trình con vẫn chạy nhưng bị scheduler tạm dừng để chờ CPU."
+            explanation: "Sai vì tiến trình đang chờ lượt CPU thuộc trạng thái runnable (`R`), còn zombie là tiến trình đã thoát hoàn toàn."
+          - id: C
+            answer: "Kernel giữ toàn bộ bộ nhớ của tiến trình để tiến trình có thể tiếp tục."
+            explanation: "Sai vì khi tiến trình kết thúc thành zombie, kernel đã giải phóng phần lớn bộ nhớ và tài nguyên của nó, chỉ giữ lại entry nhỏ trong bảng tiến trình để lưu exit status."
+          - id: D
+            answer: "Cha chưa gọi wait() hoặc waitpid() để thu trạng thái con."
+            explanation: "Đúng vì sau khi tiến trình con thoát, kernel giữ lại mã trạng thái kết thúc trong bảng tiến trình ở trạng thái `Z` (zombie) cho đến khi tiến trình cha gọi `wait()`/`waitpid()` thu thập."
+        correctAnswerId: D
+      - index: 6
+        question: "Orphan process trên Unix thường được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được chuyển thành zombie cho tới khi quản trị viên xóa PID."
+            explanation: "Sai vì orphan process vẫn đang chạy (không phải đã kết thúc) và sẽ được nhận nuôi tự động chứ không hóa thành zombie vĩnh viễn."
+          - id: B
+            answer: "Được nhận bởi init hoặc một tiến trình subreaper phù hợp."
+            explanation: "Đúng vì khi tiến trình cha kết thúc trước con, kernel chuyển quyền cha (reparenting) của orphan process sang tiến trình `init` (PID 1) hoặc `subreaper` gần nhất để sau này gọi `wait()` thu dọn khi con kết thúc."
+          - id: C
+            answer: "Bị kernel kết thúc ngay vì không còn tiến trình cha quản lý."
+            explanation: "Sai vì các daemon và tiến trình nền trên Unix hoạt động được chính nhờ tiếp tục chạy bình thường sau khi tiến trình cha ban đầu thoát."
+          - id: D
+            answer: "Được gộp vào tiến trình anh em gần nhất trong cùng process group."
+            explanation: "Sai vì tiến trình anh em không tự nhận nuôi hoặc hợp nhất không gian thực thi của orphan process."
+        correctAnswerId: B
+      - index: 7
+        question: "Các thread thuộc cùng một process thường chia sẻ tài nguyên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Stack riêng và bộ đếm chương trình của từng thread."
+            explanation: "Sai vì mỗi thread cần call stack và bộ đếm chương trình (PC/instruction pointer) độc lập để theo dõi luồng thực thi và lời gọi hàm riêng."
+          - id: B
+            answer: "Trạng thái thanh ghi và lịch chạy của từng thread."
+            explanation: "Sai vì tập thanh ghi CPU (registers) là ngữ cảnh thực thi riêng của từng thread khi được lập lịch trên lõi CPU."
+          - id: C
+            answer: "Instruction pointer và vùng stack của từng thread."
+            explanation: "Sai vì instruction pointer và stack đều là tài nguyên riêng biệt cho từng thread để không ghi đè khung gọi hàm của nhau."
+          - id: D
+            answer: "Không gian địa chỉ và bảng file descriptor của process."
+            explanation: "Đúng vì các thread trong cùng một process dùng chung không gian địa chỉ ảo (mã lệnh, dữ liệu toàn cục, heap) và các tài nguyên cấp process như bảng file descriptor."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Đồng bộ hóa, Lập lịch CPU và Chuyển ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Context switch giữa hai thread trên CPU thường bao gồm thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu trạng thái hiện tại rồi khôi phục trạng thái thread được chọn."
+            explanation: "Đúng vì khi chuyển ngữ cảnh, kernel lưu các thanh ghi CPU, stack pointer và program counter của thread hiện tại vào cấu trúc điều khiển (TCB) rồi nạp lại trạng thái của thread tiếp theo."
+          - id: B
+            answer: "Biên dịch lại toàn bộ mã của thread sắp được chạy."
+            explanation: "Sai vì mã thực thi của thread đã nằm sẵn trong bộ nhớ ở dạng mã máy (hoặc do runtime JIT quản lý độc lập), context switch không thực hiện biên dịch lại."
+          - id: C
+            answer: "Sao chép toàn bộ heap của process sang một vùng địa chỉ mới."
+            explanation: "Sai vì heap được giữ nguyên trong bộ nhớ; nếu chuyển giữa hai thread cùng process thậm chí không cần đổi bảng trang không gian địa chỉ."
+          - id: D
+            answer: "Đóng các file descriptor đang mở rồi tạo lại khi thread tiếp tục."
+            explanation: "Sai vì bảng file descriptor của process vẫn được giữ mở liên tục trong suốt quá trình context switch."
+        correctAnswerId: A
+      - index: 1
+        question: "Race condition xuất hiện trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một tiến trình chờ I/O hoàn tất trước khi tiếp tục xử lý."
+            explanation: "Sai vì chờ I/O là hành vi blocking bình thường của một luồng, không liên quan đến tranh chấp đồng thời trên dữ liệu dùng chung."
+          - id: B
+            answer: "Nhiều thread chỉ đọc cùng dữ liệu bất biến trong bộ nhớ."
+            explanation: "Sai vì nhiều luồng cùng đọc (read-only) dữ liệu bất biến không gây sai lệch trạng thái nên không tạo ra race condition."
+          - id: C
+            answer: "Kết quả phụ thuộc thứ tự truy cập dữ liệu chia sẻ không được đồng bộ."
+            explanation: "Đúng vì khi hai hoặc nhiều luồng đồng thời truy cập (ít nhất một luồng ghi) vào dữ liệu chia sẻ mà thiếu đồng bộ hóa (lock/atomic), kết quả cuối trở nên bất định theo thứ tự xen kẽ thực thi."
+          - id: D
+            answer: "Scheduler chuyển CPU giữa các thread theo một time slice cố định."
+            explanation: "Sai vì cơ chế time-slicing của scheduler là hoạt động bình thường của hệ điều hành đa nhiệm; nó chỉ làm bộc lộ race condition nếu ứng dụng thiếu đồng bộ hóa."
+        correctAnswerId: C
+      - index: 2
+        question: "Mutex thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo vệ vùng tới hạn bằng cơ chế loại trừ tương hỗ."
+            explanation: "Đúng vì mutex (mutual exclusion lock) đảm bảo tại một thời điểm chỉ có tối đa một thread giữ khóa và đi vào vùng tới hạn (critical section) truy cập tài nguyên dùng chung."
+          - id: B
+            answer: "Chuyển tiến trình từ user mode sang kernel mode an toàn."
+            explanation: "Sai vì việc chuyển đổi chế độ đặc quyền CPU được thực hiện bởi cơ chế system call và ngắt phần cứng, không phải mutex."
+          - id: C
+            answer: "Tăng số thread có thể chạy đồng thời trên cùng một CPU."
+            explanation: "Sai vì mutex tuần tự hóa quyền truy cập vào vùng tới hạn (thực chất giảm tính song song tại vùng tranh chấp) để đảm bảo đúng đắn dữ liệu."
+          - id: D
+            answer: "Lưu trạng thái tiến trình khi xảy ra context switch."
+            explanation: "Sai vì lưu và khôi phục thanh ghi khi context switch là nhiệm vụ của bộ lập lịch kernel trong Process/Thread Control Block, không phải của mutex."
+        correctAnswerId: A
+      - index: 3
+        question: "Một cách phổ biến để phòng deadlock do thứ tự lấy nhiều khóa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp dụng thứ tự lấy khóa thống nhất trên toàn bộ luồng thực thi."
+            explanation: "Đúng vì quy ước cấp phát khóa theo một thứ tự toàn cục cố định (lock ordering) phá vỡ điều kiện chờ đợi vòng tròn (circular wait) trong 4 điều kiện Coffman gây deadlock."
+          - id: B
+            answer: "Tăng ưu tiên cho mọi thread đang chờ một khóa."
+            explanation: "Sai vì nâng độ ưu tiên không phá vỡ chu trình chờ vòng giữa hai thread đang giữ khóa của nhau."
+          - id: C
+            answer: "Cho phép mọi thread giữ khóa vô thời hạn khi đã lấy thành công."
+            explanation: "Sai vì giữ khóa quá lâu hoặc vô thời hạn thực chất làm tăng nguy cơ tắc nghẽn hệ thống chứ không ngăn được deadlock."
+          - id: D
+            answer: "Tăng số lượng worker để mỗi thread có một khóa riêng."
+            explanation: "Sai vì các thread vẫn cần đồng bộ trên cùng tài nguyên chia sẻ thực tế; tạo khóa riêng không bảo vệ được dữ liệu dùng chung và không giải quyết tranh chấp nhiều khóa."
+        correctAnswerId: A
+      - index: 4
+        question: "Priority inversion xảy ra khi tình huống nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thread ưu tiên cao liên tục chiếm CPU, khiến thread ưu tiên thấp bị trì hoãn lâu."
+            explanation: "Sai vì tình huống thread ưu tiên cao lấn át thread ưu tiên thấp là hiện tượng bình thường của lập lịch theo ưu tiên (có thể gây starvation cho thread thấp), không phải priority inversion."
+          - id: B
+            answer: "Thread thấp giữ khóa cần cho thread cao, còn thread trung bình chiếm CPU."
+            explanation: "Đúng vì thread ưu tiên cao bị chặn gián tiếp bởi thread ưu tiên trung bình đang chạy chen ngang, ngăn không cho thread ưu tiên thấp chạy để nhả khóa."
+          - id: C
+            answer: "Hai thread cùng ưu tiên chờ một tài nguyên đã được giải phóng."
+            explanation: "Sai vì khi tài nguyên đã được giải phóng, scheduler sẽ đánh thức một thread đang chờ để tiếp tục chứ không xảy ra đảo ngược ưu tiên."
+          - id: D
+            answer: "Scheduler đổi thứ tự thread runnable sau mỗi lần hết time slice."
+            explanation: "Sai vì luân chuyển các tác vụ hết time slice là cơ chế chia sẻ CPU công bằng (như Round-Robin), không phải priority inversion."
+        correctAnswerId: B
+      - index: 5
+        question: "Starvation của một thread mô tả hiện tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thread đã thoát nhưng tiến trình cha chưa thu thập trạng thái."
+            explanation: "Sai vì đây là mô tả trạng thái zombie của tiến trình con đã kết thúc, không phải starvation."
+          - id: B
+            answer: "Hai thread giữ khóa của nhau và không thể tiếp tục thực thi."
+            explanation: "Sai vì hai bên cùng giữ tài nguyên và chờ lẫn nhau vĩnh viễn là hiện tượng deadlock."
+          - id: C
+            answer: "Thread runnable liên tục không được cấp tài nguyên cần thiết."
+            explanation: "Đúng vì starvation (đói tài nguyên) xảy ra khi một thread sẵn sàng chạy nhưng liên tục bị trì hoãn vô thời hạn (ví dụ do các tác vụ ưu tiên cao hơn chiếm hết CPU hoặc khóa)."
+          - id: D
+            answer: "Thread chờ thiết bị hoàn tất một thao tác I/O đang diễn ra."
+            explanation: "Sai vì chờ I/O hoàn tất là trạng thái blocked tạm thời theo chu kỳ thiết bị chứ không phải bị bỏ đói tài nguyên."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong preemptive scheduling, time slice chủ yếu có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian một tác vụ được giữ CPU trước khi có thể bị ngắt."
+            explanation: "Đúng vì time slice (quantum) đặt ngưỡng thời gian tối đa một thread runnable được chạy liên tục trước khi bộ lập lịch có thể thu hồi CPU để nhường cho tác vụ khác."
+          - id: B
+            answer: "Xác định lượng RAM tối đa mà một tiến trình được phép cấp phát."
+            explanation: "Sai vì giới hạn RAM của tiến trình được quản lý qua `rlimit` hoặc `cgroup`, không phải time slice của CPU scheduler."
+          - id: C
+            answer: "Quy định thời gian chờ tối đa trước khi system call trả về."
+            explanation: "Sai vì thời gian hoàn tất một system call phụ thuộc vào thiết bị I/O hoặc cơ chế timeout riêng của lời gọi, không do time slice quy định."
+          - id: D
+            answer: "Đặt thời hạn lưu dữ liệu trong page cache trước khi ghi ra đĩa."
+            explanation: "Sai vì chu kỳ đẩy dirty pages từ page cache xuống đĩa do các tham số writeback của bộ nhớ ảo kiểm soát, không liên quan đến time slice CPU."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi một máy có nhiều lõi CPU chạy workload CPU-bound, điều gì giúp tăng khả năng song song?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa mọi thread vào một hàng đợi để lần lượt chạy trên một lõi."
+            explanation: "Sai vì ép mọi thread chạy tuần tự trên một lõi duy nhất sẽ bỏ phí các lõi CPU còn lại và không tận dụng được tính song song phần cứng."
+          - id: B
+            answer: "Chuyển toàn bộ thread thành process riêng để tránh dùng chung bộ nhớ."
+            explanation: "Sai vì không phải lúc nào cũng cần tách thành process riêng (gây tốn chi phí IPC); điểm mấu chốt để chạy song song trên nhiều lõi là số lượng luồng/tác vụ runnable được phân phối đồng thời."
+          - id: C
+            answer: "Có nhiều thread runnable để scheduler phân phối trên các lõi khác nhau."
+            explanation: "Đúng vì với hệ thống đa lõi, scheduler cần đủ số lượng kernel-visible runnable threads (không bị khóa cứng vào một mutex chung) để lập lịch chạy đồng thời trên các lõi CPU."
+          - id: D
+            answer: "Tăng time slice của một thread để nó giữ CPU lâu hơn."
+            explanation: "Sai vì tăng time slice cho một thread chỉ kéo dài thời gian chạy của nó trên một lõi, không làm công việc chạy song song trên nhiều lõi."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Quản lý Bộ nhớ Ảo, Page Fault, Copy-on-Write và Cgroup"
+    questions:
+      - index: 0
+        question: "Không gian địa chỉ ảo của một process có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biểu diễn trực tiếp các sector vật lý trên ổ đĩa của máy."
+            explanation: "Sai vì sector ổ đĩa là địa chỉ lưu trữ khối ở tầng block device, còn không gian địa chỉ ảo là các trang bộ nhớ do MMU và kernel ánh xạ."
+          - id: B
+            answer: "Xác định vị trí cố định của mọi object trong RAM của host."
+            explanation: "Sai vì địa chỉ ảo không cố định với địa chỉ vật lý trên RAM; cùng một địa chỉ ảo ở hai process sẽ ánh xạ tới hai khung trang vật lý khác nhau."
+          - id: C
+            answer: "Cung cấp góc nhìn bộ nhớ riêng được ánh xạ tới bộ nhớ vật lý."
+            explanation: "Đúng vì bộ nhớ ảo tạo cho mỗi tiến trình một không gian địa chỉ liên tục, cô lập riêng biệt và được phần cứng MMU cùng page table của kernel ánh xạ linh hoạt sang các page frame RAM vật lý (hoặc swap)."
+          - id: D
+            answer: "Lưu bảng tên file mà tiến trình đã mở trong filesystem."
+            explanation: "Sai vì danh sách file đang mở nằm trong bảng file descriptor của kernel chứ không phải ý nghĩa của không gian địa chỉ ảo."
+        correctAnswerId: C
+      - index: 1
+        question: "Khác biệt chính giữa minor page fault và major page fault là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Minor luôn là lỗi truy cập; major luôn là thao tác ghi vào trang nhớ."
+            explanation: "Sai vì cả minor và major page fault đều là trường hợp trang chưa được ánh xạ sẵn trong page table của process (không phải lỗi phân vùng trái phép `SIGSEGV`) và có thể xảy ra ở cả đọc lẫn ghi."
+          - id: B
+            answer: "Major cần I/O nạp trang; minor thường không đọc storage."
+            explanation: "Đúng vì minor page fault chỉ cần cập nhật page table tới một trang đã nằm sẵn trong RAM (ví dụ trang dùng chung trong page cache hoặc cấp phát trang mới zero-fill), còn major page fault buộc phải thực hiện I/O chậm để đọc trang từ đĩa/swap."
+          - id: C
+            answer: "Minor chỉ xảy ra trong kernel; major chỉ xảy ra trong user mode."
+            explanation: "Sai vì cả hai loại page fault đều thường phát sinh khi tiến trình ở user mode truy cập vùng địa chỉ ảo của mình."
+          - id: D
+            answer: "Major tạo process mới; minor tạo thread mới trong process hiện tại."
+            explanation: "Sai vì page fault là sự kiện quản lý trang bộ nhớ ảo do MMU kích hoạt, không phải cơ chế sinh process hay thread."
+        correctAnswerId: B
+      - index: 2
+        question: "Demand paging thường hoạt động theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nạp toàn bộ trang của chương trình vào RAM ngay khi process được tạo."
+            explanation: "Sai vì nạp toàn bộ trang ngay từ đầu gây lãng phí RAM và làm chậm thời gian khởi động với những phần mã ít khi chạy."
+          - id: B
+            answer: "Giữ mọi trang trong swap và chỉ đưa vào CPU cache khi cần."
+            explanation: "Sai vì CPU chỉ làm việc trực tiếp với bộ nhớ chính (RAM) thông qua cache L1/L2/L3; dữ liệu từ swap bắt buộc phải được nạp vào RAM trước."
+          - id: C
+            answer: "Sao chép toàn bộ không gian địa chỉ mỗi khi một thread được tạo."
+            explanation: "Sai vì các thread dùng chung không gian địa chỉ của process và không liên quan đến nguyên tắc nạp trang theo nhu cầu."
+          - id: D
+            answer: "Nạp trang vào bộ nhớ khi tiến trình lần đầu truy cập trang đó."
+            explanation: "Đúng vì demand paging trì hoãn việc cấp phát khung trang RAM và đọc dữ liệu cho đến khi tiến trình thực sự truy cập vào địa chỉ thuộc trang đó và gây ra page fault."
+        correctAnswerId: D
+      - index: 3
+        question: "Copy-on-write sau fork() giúp tiết kiệm bộ nhớ bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi ngay toàn bộ trang của tiến trình cha xuống swap trước khi fork."
+            explanation: "Sai vì đẩy toàn bộ trang xuống swap khi `fork()` sẽ gây ra rất nhiều I/O đĩa không cần thiết và làm chậm hệ thống."
+          - id: B
+            answer: "Cấp một bản sao riêng của mọi trang cho tiến trình con ngay lập tức."
+            explanation: "Sai vì sao chép ngay mọi trang rất tốn RAM và vô ích nếu tiến trình con gọi `exec()` ngay sau `fork()`."
+          - id: C
+            answer: "Cho phép hai process cùng ghi một trang vật lý mà không cần bảo vệ."
+            explanation: "Sai vì nếu hai process ghi đè lên cùng trang vật lý sẽ phá vỡ tính cô lập bộ nhớ; kernel đánh dấu các trang chia sẻ là read-only để bắt lỗi ghi."
+          - id: D
+            answer: "Chia sẻ trang ban đầu và chỉ sao chép khi một bên thực hiện ghi."
+            explanation: "Đúng vì sau `fork()`, cha và con dùng chung các trang vật lý ở chế độ read-only; chỉ khi một bên cố ghi vào trang đó, page fault kích hoạt sao chép sang khung trang mới riêng biệt."
+        correctAnswerId: D
+      - index: 4
+        question: "Thrashing thường biểu hiện như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CPU dành phần lớn thời gian chạy ứng dụng thay vì chuyển ngữ cảnh."
+            explanation: "Sai vì khi bị thrashing, CPU bị lãng phí phần lớn thời gian chờ I/O swap và xử lý page fault thay vì thực thi logic ứng dụng."
+          - id: B
+            answer: "Hệ thống liên tục nạp và đẩy trang nhớ do working set vượt RAM."
+            explanation: "Đúng vì khi tổng lượng bộ nhớ hoạt động (working set) của các tiến trình vượt quá RAM vật lý, kernel liên tục đẩy trang ra swap rồi lại phải nạp lại ngay sau đó, làm sụt giảm nghiêm trọng hiệu năng."
+          - id: C
+            answer: "Scheduler giữ một thread trên cùng CPU để tăng cache locality."
+            explanation: "Sai vì CPU affinity nhằm tận dụng cache L1/L2 nóng hơn và cải thiện hiệu năng, ngược lại với hiện tượng nghẽn bộ nhớ thrashing."
+          - id: D
+            answer: "Filesystem liên tục cấp phát inode dù số file không thay đổi."
+            explanation: "Sai vì thrashing là hiện tượng quá tải trao đổi trang (paging/swapping) trong quản lý bộ nhớ ảo, không liên quan đến cấp phát inode."
+        correctAnswerId: B
+      - index: 5
+        question: "mmap() cho phép chương trình thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển một file thành process mới để scheduler quản lý riêng."
+            explanation: "Sai vì tạo tiến trình mới để chạy tệp thực thi là vai trò của `fork()`/`exec()`, không phải `mmap()`."
+          - id: B
+            answer: "Gắn một vùng file hoặc bộ nhớ vào không gian địa chỉ của process."
+            explanation: "Đúng vì `mmap()` ánh xạ trực tiếp nội dung file (file-backed mapping) hoặc vùng bộ nhớ ẩn danh (anonymous mapping) vào không gian địa chỉ ảo để đọc ghi như mảng bộ nhớ."
+          - id: C
+            answer: "Khóa toàn bộ dữ liệu file trong RAM cho tới khi process kết thúc."
+            explanation: "Sai vì `mmap()` hoạt động dựa trên demand paging và page cache nên trang vẫn có thể bị đẩy ra nếu thiếu RAM; muốn khóa trang trong RAM phải dùng `mlock()`."
+          - id: D
+            answer: "Thay thế system call read() bằng thao tác ghi trực tiếp xuống thiết bị."
+            explanation: "Sai vì `mmap()` vẫn đi qua hệ thống bộ nhớ ảo và page cache của kernel chứ không bỏ qua kernel để ghi thô xuống thiết bị."
+        correctAnswerId: B
+      - index: 6
+        question: "Một container bị OOM-kill dù host vẫn còn RAM khả dụng. Nguyên nhân nào có thể giải thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Filesystem của container đã hết inode nên kernel thu hồi RAM."
+            explanation: "Sai vì cạn inode chỉ làm lỗi không tạo được file mới (`ENOSPC`), không kích hoạt cơ chế OOM-killer thu hồi RAM."
+          - id: B
+            answer: "Kernel luôn yêu cầu mọi container dùng hết RAM host trước."
+            explanation: "Sai vì container hoạt động dưới cơ chế giới hạn tài nguyên riêng chứ không được phép chiếm toàn bộ RAM host khi đã đặt limit."
+          - id: C
+            answer: "Process trong container không được phép dùng bộ nhớ ảo."
+            explanation: "Sai vì các process trong container vẫn sử dụng không gian địa chỉ ảo bình thường như tiến trình Linux tiêu chuẩn."
+          - id: D
+            answer: "Container đã vượt giới hạn bộ nhớ được áp dụng bởi cgroup."
+            explanation: "Đúng vì cgroup (`memory.max` trong cgroup v2 hoặc `memory.limit_in_bytes` ở v1) áp đặt trần bộ nhớ riêng cho container; khi chạm ngưỡng này, cgroup OOM killer sẽ chấm dứt tiến trình bên trong dù host vẫn còn RAM trống."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Hệ thống Tệp, Phân quyền, File Descriptor và I/O Đĩa"
+    questions:
+      - index: 0
+        question: "Vì sao write() thành công chưa chắc dữ liệu đã bền vững sau mất điện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kernel chỉ ghi dữ liệu khi tiến trình gọi close() đúng một lần."
+            explanation: "Sai vì kernel ghi dirty pages theo luồng nền (writeback) hoặc khi ứng dụng gọi `fsync()`, không đợi riêng hàm `close()` và `close()` cũng không tự động bảo đảm đồng bộ đĩa."
+          - id: B
+            answer: "write() chỉ cập nhật tên file và chưa chuyển byte nào vào bộ nhớ."
+            explanation: "Sai vì `write()` đã sao chép dữ liệu từ buffer của user space vào page cache trong RAM của kernel."
+          - id: C
+            answer: "Dữ liệu có thể còn trong buffer hoặc page cache trước khi được đồng bộ."
+            explanation: "Đúng vì theo mặc định hệ điều hành dùng buffered I/O: `write()` trả về ngay sau khi ghi vào page cache trên RAM, dữ liệu chỉ bền vững trên đĩa sau khi được flush xuống thiết bị vật lý (như qua `fsync()`)."
+          - id: D
+            answer: "write() trả về đồng nghĩa dữ liệu đã nằm bền vững trên thiết bị."
+            explanation: "Sai vì lời gọi `write()` thông thường không đợi ổ đĩa xác nhận ghi xong vật lý; chỉ cờ `O_SYNC` hoặc lời gọi `fsync()`/`fdatasync()` mới ép đồng bộ."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong filesystem kiểu Unix, inode thường lưu thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên file hiển thị và đường dẫn tuyệt đối của mọi thư mục cha."
+            explanation: "Sai vì tên file và ánh xạ tới số hiệu inode được lưu trong directory entry (dentry) của thư mục chứa nó chứ không nằm trong inode."
+          - id: B
+            answer: "Tên file, quyền truy cập và đường dẫn tuyệt đối của file."
+            explanation: "Sai vì dù inode có lưu quyền truy cập, nó không chứa tên file hay đường dẫn tuyệt đối (một inode có thể có nhiều tên khác nhau qua hard link)."
+          - id: C
+            answer: "Danh sách tiến trình đang mở file và trạng thái file descriptor."
+            explanation: "Sai vì thông tin các file descriptor đang mở nằm ở bảng quản lý tiến trình và bảng open file trong bộ nhớ kernel, không lưu trên cấu trúc inode của filesystem."
+          - id: D
+            answer: "Metadata file cùng thông tin tham chiếu tới các khối dữ liệu."
+            explanation: "Đúng vì inode lưu trữ siêu dữ liệu (metadata) của file như kích thước, chủ sở hữu, quyền hạn, timestamp, số lượng hard link và con trỏ tới các data block trên đĩa."
+        correctAnswerId: D
+      - index: 2
+        question: "Khác biệt nào giữa hard link và symbolic link là chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hard link lưu đường dẫn văn bản; symbolic link tham chiếu trực tiếp cùng inode."
+            explanation: "Sai vì đặc điểm này bị đảo ngược giữa hai loại liên kết."
+          - id: B
+            answer: "Hard link chỉ dùng trong RAM; symbolic link chỉ tồn tại trong kernel."
+            explanation: "Sai vì cả hard link và symbolic link đều là các mục nhập được lưu trữ bền vững trên filesystem."
+          - id: C
+            answer: "Hard link là tên khác của cùng inode; symbolic link lưu đường dẫn đích."
+            explanation: "Đúng vì hard link trỏ trực tiếp tới cùng một số inode với file gốc (chỉ tạo được trong cùng filesystem), còn symbolic link (symlink) là một file riêng chứa chuỗi đường dẫn tới đích (có thể trỏ chéo filesystem và bị đứt nếu xóa đích)."
+          - id: D
+            answer: "Hard link luôn qua filesystem khác; symbolic link chỉ dùng cùng filesystem."
+            explanation: "Sai vì số inode chỉ có ý nghĩa trong nội bộ một filesystem nên hard link không thể tạo xuyên qua filesystem khác, trong khi symlink làm được điều đó."
+        correctAnswerId: C
+      - index: 3
+        question: "Một file bị unlink khi vẫn còn process giữ file descriptor mở. Điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "File bị xóa nội dung ngay dù process vẫn đang đọc descriptor."
+            explanation: "Sai vì trên hệ Unix, các process đang mở file vẫn có thể tiếp tục đọc và ghi qua file descriptor hiện có bình thường sau khi file bị `unlink()`."
+          - id: B
+            answer: "Dữ liệu file chỉ được giải phóng khi hết link và mọi descriptor đã đóng."
+            explanation: "Đúng vì `unlink()` chỉ gỡ bỏ tên file khỏi thư mục (giảm link count của inode); kernel chỉ thu hồi inode và giải phóng data block khi link count bằng 0 và không còn file descriptor nào mở."
+          - id: C
+            answer: "Đường dẫn file vẫn tồn tại cho tới khi descriptor cuối cùng được đóng."
+            explanation: "Sai vì đường dẫn tên file trong thư mục biến mất ngay sau lệnh `unlink()`, dù dung lượng đĩa vẫn còn bị chiếm giữ cho tới khi đóng descriptor."
+          - id: D
+            answer: "File descriptor tự động được đóng khi unlink() thành công."
+            explanation: "Sai vì `unlink()` không tác động tới bảng file descriptor của tiến trình đang mở; lập trình viên hoặc tiến trình phải tự gọi `close()` hoặc thoát tiến trình."
+        correctAnswerId: B
+      - index: 4
+        question: "Để mở /srv/app/config.yml, tiến trình thường cần quyền nào trên các thư mục cha?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền execute trên từng thư mục cha để traverse đường dẫn."
+            explanation: "Đúng vì đối với thư mục trên Unix, bit `execute` (`x`) đại diện cho quyền đi qua (search/traverse) thư mục để truy cập các mục bên trong theo tên đã biết mà không cần quyền liệt kê (`r`)."
+          - id: B
+            answer: "Quyền read trên mọi thư mục cha để duyệt tới file đích."
+            explanation: "Sai vì quyền `read` (`r`) trên thư mục chỉ cho phép liệt kê danh sách tên file (như lệnh `ls`), còn để đi xuyên qua đường dẫn tới tệp con thì bắt buộc cần quyền `x`."
+          - id: C
+            answer: "Quyền write trên từng thư mục cha để tạo đường dẫn mới."
+            explanation: "Sai vì quyền `write` (`w`) chỉ cần khi thêm, đổi tên hoặc xóa file trong thư mục, không cần khi chỉ mở đọc file con."
+          - id: D
+            answer: "Quyền ownership trên mọi thư mục cha để kiểm tra file."
+            explanation: "Sai vì tiến trình không cần sở hữu thư mục cha; chỉ cần được cấp quyền `x` thông qua user, group hoặc other permissions."
+        correctAnswerId: A
+      - index: 5
+        question: "Umask ảnh hưởng tới quyền file mới được tạo như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp thêm quyền execute cho file dựa trên nhóm sở hữu hiện tại."
+            explanation: "Sai vì `umask` đóng vai trò mặt nạ che (bỏ bớt quyền) chứ không bao giờ tự động cấp thêm quyền cho file."
+          - id: B
+            answer: "Loại bỏ các bit quyền tương ứng khỏi mode mà ứng dụng yêu cầu."
+            explanation: "Đúng vì quyền thực tế của file mới được tính bằng phép toán `mode & ~umask`, tức các bit bật trong `umask` sẽ bị tắt đi khỏi quyền mặc định ứng dụng yêu cầu."
+          - id: C
+            answer: "Thay đổi owner và group của file sau khi tạo xong."
+            explanation: "Sai vì thay đổi chủ sở hữu/nhóm dùng `chown`/`chgrp`, không liên quan đến `umask`."
+          - id: D
+            answer: "Ghi đè ACL hiện có để mọi người dùng có quyền giống nhau."
+            explanation: "Sai vì `umask` áp dụng cho permission bits cơ bản khi tạo mới (hoặc chịu tác động riêng bởi default ACL nếu thư mục có ACL), không đặt quyền giống nhau cho mọi người."
+        correctAnswerId: B
+      - index: 6
+        question: "Một process mở file và socket liên tục rồi gặp lỗi Too many open files. Nên kiểm tra gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn file descriptor của process và các descriptor chưa được đóng."
+            explanation: "Đúng vì lỗi `EMFILE` (Too many open files) báo hiệu tiến trình đã chạm giới hạn `RLIMIT_NOFILE` (`ulimit -n`), thường do rò rỉ file/socket descriptor không đóng hoặc giới hạn cấu hình quá thấp so với tải."
+          - id: B
+            answer: "Kích thước page cache mà kernel dành cho dữ liệu file."
+            explanation: "Sai vì page cache tự động co giãn theo RAM rảnh và không giới hạn số lượng file descriptor hay socket mà một tiến trình được mở."
+          - id: C
+            answer: "Số lượng inode đã dùng trong filesystem chứa thư mục làm việc."
+            explanation: "Sai vì hết inode gây lỗi `ENOSPC` khi tạo file mới trên đĩa, khác với lỗi `Too many open files` xảy ra kể cả khi mở thêm network socket."
+          - id: D
+            answer: "Số lượng thread runnable trong scheduler của hệ điều hành."
+            explanation: "Sai vì số lượng thread runnable ảnh hưởng tới CPU scheduling chứ không trực tiếp gây ra lỗi cạn kiệt file descriptor."
+        correctAnswerId: A
+      - index: 7
+        question: "Khác biệt nào giữa throughput và IOPS của thiết bị lưu trữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Throughput đo độ trễ một request; IOPS đếm số process đang chạy."
+            explanation: "Sai vì độ trễ một request là latency, còn IOPS đo số thao tác I/O mỗi giây chứ không đếm số process."
+          - id: B
+            answer: "Throughput đếm số file đang mở; IOPS đo dung lượng RAM còn trống."
+            explanation: "Sai vì cả throughput và IOPS đều là chỉ số hiệu năng truyền dữ liệu của thiết bị lưu trữ."
+          - id: C
+            answer: "Throughput đo dữ liệu mỗi đơn vị thời gian; IOPS đếm số thao tác I/O."
+            explanation: "Đúng vì throughput (ví dụ MB/s hoặc GB/s) đo tổng lượng byte truyền qua mỗi giây (thường quan trọng với I/O kích thước lớn/tuần tự), còn IOPS đo số lượng lệnh đọc/ghi hoàn thành mỗi giây (quan trọng với I/O nhỏ/ngẫu nhiên)."
+          - id: D
+            answer: "Throughput chỉ áp dụng đọc tuần tự; IOPS chỉ áp dụng ghi tuần tự."
+            explanation: "Sai vì cả hai chỉ số đều có thể đo cho cả thao tác đọc và ghi, tuần tự lẫn ngẫu nhiên."
+        correctAnswerId: C
+      - index: 8
+        question: "Gọi fsync() sau mỗi record thường tạo ra đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm độ bền dữ liệu để tăng số thao tác ghi đồng thời."
+            explanation: "Sai vì `fsync()` làm tăng độ bền dữ liệu chứ không làm giảm độ bền."
+          - id: B
+            answer: "Bỏ qua page cache và khiến mọi lần ghi chỉ cập nhật metadata."
+            explanation: "Sai vì `fsync()` đồng bộ cả dữ liệu (dirty data pages) lẫn metadata của file từ page cache xuống thiết bị lưu trữ."
+          - id: C
+            answer: "Thay đổi quyền truy cập file để các process khác đọc dữ liệu ngay."
+            explanation: "Sai vì `fsync()` chỉ đảm bảo dữ liệu xuống đĩa bền vững, không thay đổi permission bits của file."
+          - id: D
+            answer: "Tăng độ bền nhưng giảm throughput do flush thường xuyên."
+            explanation: "Đúng vì mỗi lần gọi `fsync()` buộc tiến trình chờ thiết bị lưu trữ xác nhận ghi xong dữ liệu và metadata xuống phần cứng bền vững, làm tăng latency và giảm mạnh throughput ghi tổng thể nếu gọi quá dày."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Tín hiệu, Pipe, Container và Ảo hóa"
+    questions:
+      - index: 0
+        question: "Điều gì có thể xảy ra khi process ghi vào pipe sau khi mọi reader đã đóng đầu đọc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Writer nhận EOF khi reader đóng đầu đọc và kết thúc ghi."
+            explanation: "Sai vì EOF chỉ xảy ra ở phía reader khi mọi writer đã đóng đầu ghi; ngược lại khi reader đóng hết đầu đọc thì phía writer bị lỗi broken pipe."
+          - id: B
+            answer: "Kernel giữ dữ liệu trong pipe cho tới khi reader mở lại đầu đọc."
+            explanation: "Sai vì với anonymous pipe (hoặc FIFO khi đầu đọc đã đóng), kernel không giữ chờ vô hạn mà báo lỗi ngay cho writer."
+          - id: C
+            answer: "Writer chờ tới khi reader mở lại rồi tiếp tục ghi."
+            explanation: "Sai vì writer chỉ bị block khi buffer pipe đầy nhưng vẫn còn ít nhất một reader đang mở; một khi mọi reader đã đóng, lời gọi `write()` thất bại ngay."
+          - id: D
+            answer: "Writer nhận SIGPIPE hoặc lỗi EPIPE khi thực hiện thao tác ghi."
+            explanation: "Đúng vì kernel gửi tín hiệu `SIGPIPE` tới tiến trình ghi (mặc định làm kết thúc tiến trình); nếu tiến trình bỏ qua hoặc chặn `SIGPIPE`, hàm `write()` trả về `-1` kèm mã lỗi `EPIPE`."
+        correctAnswerId: D
+      - index: 1
+        question: "Khác biệt nào giữa SIGTERM và SIGKILL trên Unix?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SIGTERM luôn kết thúc process ngay; SIGKILL cho phép xử lý cleanup."
+            explanation: "Sai vì hai tín hiệu bị mô tả ngược nhau: `SIGTERM` cho phép dọn dẹp nhẹ nhàng, còn `SIGKILL` chấm dứt ngay lập tức."
+          - id: B
+            answer: "SIGTERM chỉ gửi tới thread chính; SIGKILL chỉ gửi tới kernel."
+            explanation: "Sai vì cả hai tín hiệu đều do kernel chuyển tới tiến trình đích để kết thúc tiến trình."
+          - id: C
+            answer: "SIGTERM có thể được xử lý; SIGKILL không thể bị bắt hoặc bỏ qua."
+            explanation: "Đúng vì ứng dụng có thể đăng ký signal handler bắt `SIGTERM` (15) để đóng kết nối, flush dữ liệu trước khi thoát (graceful shutdown), còn `SIGKILL` (9) bị kernel ép thi hành thẳng và không thể catch hay ignore."
+          - id: D
+            answer: "SIGTERM dùng cho process nền; SIGKILL chỉ áp dụng cho process con."
+            explanation: "Sai vì cả hai tín hiệu đều có thể gửi tới bất kỳ tiến trình nào mà người gửi có đủ quyền."
+        correctAnswerId: C
+      - index: 2
+        question: "Đặc điểm nào phân biệt container với máy ảo truyền thống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng namespaces và cgroups để cô lập, nhưng chia sẻ kernel host."
+            explanation: "Đúng vì container là nhóm tiến trình chạy trực tiếp trên kernel Linux của host, dùng `namespaces` để cô lập góc nhìn (PID, net, mnt, user) và `cgroups` để giới hạn tài nguyên (CPU, RAM)."
+          - id: B
+            answer: "Container dùng hypervisor để khởi động một guest OS độc lập."
+            explanation: "Sai vì sử dụng hypervisor khởi chạy guest OS độc lập là mô hình của máy ảo (VM), không phải container tiêu chuẩn."
+          - id: C
+            answer: "Mỗi container chạy kernel riêng và mô phỏng toàn bộ phần cứng."
+            explanation: "Sai vì container không mô phỏng phần cứng và không chạy nhân hệ điều hành riêng; chính vì chia sẻ kernel host nên container nhẹ và khởi động nhanh hơn VM."
+          - id: D
+            answer: "Container luôn có filesystem và CPU riêng không chia sẻ với host."
+            explanation: "Sai vì dù container có rootfs riêng qua mount namespace/overlayfs, các tiến trình bên trong vẫn được lập lịch trực tiếp trên các lõi CPU vật lý của host."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong mô hình máy ảo, hypervisor và guest operating system có quan hệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hypervisor chỉ quản lý file; guest OS điều khiển trực tiếp phần cứng vật lý."
+            explanation: "Sai vì guest OS chỉ tương tác với phần cứng ảo do hypervisor cung cấp/trừu tượng hóa chứ không điều khiển thô trực tiếp toàn bộ phần cứng máy chủ."
+          - id: B
+            answer: "Guest OS dùng chung kernel host; hypervisor chỉ tạo network namespace."
+            explanation: "Sai vì dùng chung kernel host và network namespace là đặc trưng của container, còn máy ảo có guest kernel hoàn toàn tách biệt."
+          - id: C
+            answer: "Hypervisor chạy bên trong process ứng dụng; guest OS là một container."
+            explanation: "Sai vì hypervisor chạy ở tầng phần cứng hoặc tầng hệ điều hành host để quản lý các máy ảo độc lập, không nằm bên trong ứng dụng của guest."
+          - id: D
+            answer: "Hypervisor cung cấp phần cứng ảo; guest OS chạy kernel riêng trên phần cứng đó."
+            explanation: "Đúng vì hypervisor ảo hóa và phân chia tài nguyên CPU, RAM, đĩa, mạng thành một máy ảo hoàn chỉnh để bên trong đó guest OS khởi động nhân hệ điều hành riêng biệt."
+        correctAnswerId: D

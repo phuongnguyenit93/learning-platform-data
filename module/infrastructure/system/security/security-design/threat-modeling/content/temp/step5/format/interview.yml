@@ -1,0 +1,436 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phạm vi, Tài sản, Giả định và Tác nhân Tấn công"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định mục tiêu, phạm vi và mức độ chi tiết phù hợp cho một hoạt động threat modeling như thế nào?"
+        knowledge: "Cần nắm nguyên tắc cân bằng độ sâu phân tích (depth vs. velocity) dựa trên mục tiêu đánh giá (tính năng mới, thay đổi kiến trúc lớn hay kiểm tra hệ thống hiện hữu): xác định rõ ranh giới hệ thống trong phạm vi (in-scope), phần loại trừ (out-of-scope) và chọn mức trừu tượng (system-level hay component-level) tương xứng với mức độ nhạy cảm dữ liệu và rủi ro nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những thay đổi nào về kiến trúc, dữ liệu, người dùng hoặc môi trường triển khai khiến cần lập mới hay cập nhật threat model?"
+        knowledge: "Hiểu các ngưỡng kích hoạt cập nhật threat model (living threat model triggers): thay đổi trust boundary hoặc mô hình xác thực/phân quyền, bổ sung luồng dữ liệu nhạy cảm mới, mở rộng nhóm người dùng (như từ nội bộ ra public/đối tác), thay đổi hạ tầng triển khai (cloud, container, third-party integration) hoặc thay đổi mô hình đe dọa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị lựa chọn hệ thống, thành phần và luồng nghiệp vụ ưu tiên mô hình hóa dựa trên mức độ quan trọng và rủi ro ra sao?"
+        knowledge: "Áp dụng phương pháp phân tầng ưu tiên theo rủi ro (risk-based triage): ưu tiên các thành phần xử lý tài sản giá trị cao (crown jewels như PII, thanh toán, bí mật/khóa), các bề mặt tiếp xúc bên ngoài (Internet-facing APIs, cổng xác thực), các điểm tập trung đặc quyền (IAM, CI/CD) và các luồng có lịch sử thay đổi hoặc lỗi cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào xác định ranh giới hệ thống và các giả định cần ghi nhận trước khi bắt đầu phân tích mối đe dọa?"
+        knowledge: "Nắm cách tách biệt thành phần thuộc quyền kiểm soát trực tiếp với thực thể/phụ thuộc bên ngoài (external entities, third-party services) và ghi nhận tường minh các giả định nền tảng (assumptions như hạ tầng cloud đã cô lập VPC, TLS chứng thư hợp lệ, IdP đáng tin cậy) để mọi kết luận rủi ro có ngữ cảnh rõ ràng và có thể kiểm chứng lại nếu giả định bị phá vỡ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị kiểm kê tài sản cần bảo vệ, bao gồm dữ liệu, credential, dịch vụ, cấu hình và năng lực vận hành như thế nào?"
+        knowledge: "Mở rộng khái niệm tài sản (assets) vượt ra ngoài cơ sở dữ liệu nghiệp vụ: bao gồm dữ liệu ở mọi trạng thái, credential/signing key/session token, tính sẵn sàng của dịch vụ cốt lõi, cấu hình hạ tầng/quyền truy cập, uy tín tổ chức và các tài nguyên tính toán có thể bị lạm dụng (như compute/SMS quota)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những thuộc tính nào giúp phân loại tài sản theo tính bí mật, toàn vẹn, khả dụng, quyền riêng tư và tác động kinh doanh?"
+        knowledge: "Sử dụng khung phân loại đa chiều gắn giá trị bảo mật với từng tài sản: yêu cầu Confidentiality (mức độ mật), Integrity (hệ quả nếu bị sửa đổi trái phép), Availability (mức chịu đựng gián đoạn/RTO), Privacy/Regulatory (dữ liệu cá nhân, tuân thủ pháp lý) và tác động tài chính hoặc uy tín khi tài sản bị xâm phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị xác định tác nhân bên ngoài, người dùng nội bộ, quản trị viên, đối tác và workload có thể tương tác với hệ thống ra sao?"
+        knowledge: "Xây dựng danh mục tác nhân đe dọa (threat actors) toàn diện theo ranh giới tin cậy: kẻ tấn công ẩn danh bên ngoài, người dùng hợp lệ lạm dụng tính năng, người dùng nội bộ/quản trị viên có đặc quyền (insider threat), đối tác/nhà cung cấp tích hợp và các non-human identities (CI/CD, service account, bot) có quyền gọi API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào đánh giá năng lực, động cơ, nguồn lực và mức độ tiếp cận của từng nhóm tác nhân tấn công?"
+        knowledge: "Phân tích hồ sơ tác nhân (threat actor profiling) dựa trên động cơ (tài chính, gián điệp, phá hoại, tò mò), trình độ kỹ thuật và nguồn lực công cụ, vị trí tiếp cận ban đầu (từ Internet công cộng, mạng nội bộ hay đã có tài khoản/quyền thấp) để ước lượng tính khả thi của từng kịch bản tấn công trong bối cảnh hệ thống thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Data Flow Diagram (DFD) và Trust Boundaries"
+    questions:
+      - index: 0
+        question: "Anh/chị xây dựng data flow diagram để thể hiện tiến trình, kho dữ liệu, luồng truyền và ranh giới tin cậy như thế nào?"
+        knowledge: "Nắm chuẩn mô hình hóa Data Flow Diagram (DFD) với 4 thành phần chuẩn (External Entity, Process, Data Store, Data Flow) kết hợp đường Trust Boundary ngăn cách các vùng có mức độ tin cậy hoặc thẩm quyền khác nhau; bảo đảm mỗi luồng truyền thể hiện rõ chiều dữ liệu, giao thức và dữ liệu nhạy cảm mang theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những chi tiết nào trong DFD thường bị bỏ sót nhưng có thể làm thay đổi kết luận threat modeling?"
+        knowledge: "Nhận diện các thành phần ngầm dễ bị bỏ qua khi vẽ sơ đồ nghiệp vụ: mặt phẳng quản trị (admin portal, SSH/bastion), luồng CI/CD và artifact registry, cơ chế đồng bộ bất đồng bộ (queue, webhook, batch job), kênh telemetry/log/backup, kho cache trung gian, xác thực service-to-service và các luồng xử lý lỗi/phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xác định trust boundary tại gateway, service-to-service, database, cloud account và nhà cung cấp như thế nào?"
+        knowledge: "Hiểu nguyên tắc đặt Trust Boundary tại mọi điểm thay đổi mức độ tin cậy, chủ sở hữu hoặc đặc quyền: giữa trình duyệt/client công cộng với API Gateway, giữa các microservice khác miền nghiệp vụ hoặc khác cấp quyền, giữa ứng dụng với cơ sở dữ liệu/cache, giữa các tài khoản/VPC đám mây và giữa hệ thống nội bộ với API/SaaS bên thứ ba."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào nhận diện dữ liệu hoặc lệnh đi qua ranh giới tin cậy mà chưa được xác thực, kiểm tra hoặc giới hạn phù hợp?"
+        knowledge: "Áp dụng kỹ thuật rà soát tại từng điểm cắt Trust Boundary trên DFD: kiểm tra mọi luồng đi vào vùng tin cậy cao hơn xem đã có xác thực danh tính (authentication), kiểm tra quyền (authorization), xác thực lược đồ/kiểu dữ liệu đầu vào (input validation) và giới hạn tốc độ/kích thước (rate/size limits) hay đang tin cậy ngầm vào nguồn gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị kiểm tra tính đầy đủ của DFD bằng cách đối chiếu với kiến trúc triển khai, cấu hình mạng và telemetry ra sao?"
+        knowledge: "Thực hiện đối chiếu thực chứng (architecture-to-reality validation) để tránh DFD chỉ phản ánh thiết kế lý tưởng: so sánh sơ đồ với tệp Infrastructure as Code, firewall/security group rules, service mesh topology, danh sách API gateway routes và dữ liệu flow logs/distributed tracing thực tế trên môi trường chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân tích Mối đe dọa với STRIDE"
+    questions:
+      - index: 0
+        question: "Anh/chị áp dụng STRIDE cho từng thành phần và luồng dữ liệu theo quy trình nào để tránh bỏ sót loại mối đe dọa?"
+        knowledge: "Nắm cách vận dụng có hệ thống mô hình STRIDE-per-element và STRIDE-per-interaction: ánh xạ 6 nhóm mối đe dọa (Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege) tương ứng với từng loại phần tử DFD (External Entity, Process, Data Store, Data Flow) theo đúng quy luật ánh xạ chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi phân tích Spoofing, anh/chị xác định các danh tính, credential hoặc cơ chế xác thực có thể bị giả mạo như thế nào?"
+        knowledge: "Phân tích mối đe dọa giả mạo (vi phạm Authentication): kiểm tra mọi điểm xác định danh tính người dùng cuối, phiên/token, khóa API, địa chỉ IP/header chuyển tiếp, chứng chỉ dịch vụ hoặc DNS/webhook sender để tìm lỗ hổng đánh cắp bí mật, thiếu xác minh chữ ký hoặc tin cậy vào định danh tự khai báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đánh giá nguy cơ Tampering đối với dữ liệu, thông điệp, cấu hình và artifact trong quá trình truyền hoặc lưu trữ ra sao?"
+        knowledge: "Phân tích mối đe dọa sửa đổi trái phép (vi phạm Integrity): xem xét khả năng can thiệp payload trên đường truyền thiếu mã hóa/toàn vẹn, sửa tham số client-side (giá, vai trò, ID), thay đổi bản ghi trong Data Store thiếu kiểm soát truy cập, hoặc chỉnh sửa cấu hình/CI-CD artifact chưa được ký số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những tình huống Repudiation nào cần xem xét khi hệ thống thiếu bằng chứng đáng tin cậy về hành động và nguồn phát sinh?"
+        knowledge: "Phân tích mối đe dọa chối bỏ trách nhiệm (vi phạm Non-repudiation): nhận diện các thao tác quan trọng (giao dịch tài chính, thay đổi quyền, xóa dữ liệu, truy cập bí mật) thiếu audit log, dùng tài khoản dùng chung khó quy trách nhiệm cá nhân, thiếu đồng bộ thời gian hoặc cho phép người thực hiện tự sửa/xóa nhật ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định các điểm có thể dẫn tới Information Disclosure qua API, log, cache, backup hoặc thông báo lỗi như thế nào?"
+        knowledge: "Phân tích mối đe dọa rò rỉ thông tin (vi phạm Confidentiality): rà soát các kênh lộ dữ liệu trực tiếp và gián tiếp như phản hồi API trả dư trường nhạy cảm, cache dùng chung giữa các người dùng, log hoặc stack trace in bí mật/PII, tệp backup thiếu mã hóa và các tín hiệu suy luận (timing/error differences)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào đánh giá Denial of Service đối với tài nguyên tính toán, hàng đợi, dependency và các dịch vụ dùng chung?"
+        knowledge: "Phân tích mối đe dọa từ chối dịch vụ (vi phạm Availability): xác định các nút thắt tài nguyên (CPU, bộ nhớ, kết nối DB, dung lượng đĩa) có thể bị khuếch đại qua truy vấn phức tạp, payload lớn hoặc thuật toán đắt đỏ; đánh giá nguy cơ tràn hàng đợi (queue flooding), khóa tài khoản hàng loạt và hiệu ứng domino khi dependency bị nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị nhận diện các đường Elevation of Privilege từ quyền thấp tới quyền quản trị hoặc truy cập dữ liệu nhạy cảm ra sao?"
+        knowledge: "Phân tích mối đe dọa leo thang đặc quyền (vi phạm Authorization): tìm kiếm các điểm thiếu kiểm tra quyền ở cấp đối tượng/chức năng (IDOR/BOLA, BFLA), đường tiêm lệnh (injection/RCE), lạm dụng vai trò kế thừa/IAM role có quyền rộng quá mức hoặc kẽ hở chuyển từ vùng người dùng sang mặt phẳng quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một thành phần có nhiều loại luồng dữ liệu, anh/chị tránh áp dụng STRIDE máy móc và ưu tiên theo ngữ cảnh như thế nào?"
+        knowledge: "Tránh tạo danh sách mối đe dọa dàn trải mang tính hình thức bằng cách gom nhóm các luồng có cùng đặc tính bảo mật và ngữ cảnh tin cậy, tập trung phân tích sâu các luồng vượt qua Trust Boundary trọng yếu hoặc mang tài sản nhạy cảm thay vì liệt kê lặp lại máy móc những mối đe dọa không khả thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân tích Quyền riêng tư với LINDDUN và Hợp nhất Kết quả"
+    questions:
+      - index: 0
+        question: "Anh/chị lựa chọn LINDDUN khi mục tiêu phân tích tập trung vào quyền riêng tư và dữ liệu cá nhân trong trường hợp nào?"
+        knowledge: "Hiểu phạm vi chuyên biệt của khung LINDDUN (Linkability, Identifiability, Non-repudiation, Detectability, Disclosure of information, Unawareness, Non-compliance): sử dụng bổ sung hoặc song song với STRIDE khi hệ thống xử lý dữ liệu cá nhân (PII), theo dõi hành vi người dùng, y tế, tài chính hoặc chịu sự điều chỉnh của luật bảo vệ dữ liệu như GDPR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào nhận diện Linkability khi nhiều tập dữ liệu hoặc sự kiện riêng lẻ có thể liên kết thành hồ sơ của một cá nhân?"
+        knowledge: "Nắm bản chất mối đe dọa Linkability: ngay cả khi dữ liệu đã loại bỏ tên/email, việc tái sử dụng cùng mã định danh thiết bị, session correlation ID, dấu vết IP hoặc cặp thuộc tính đặc trưng qua nhiều bảng/sự kiện vẫn cho phép đối chiếu và liên kết các hành động rời rạc về cùng một chủ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đánh giá Identifiability từ các thuộc tính trực tiếp, gián tiếp và dữ liệu phụ trợ có thể kết hợp ra sao?"
+        knowledge: "Phân tích nguy cơ tái định danh (re-identification): ngoài định danh trực tiếp (CCCD, email), cần đánh giá các bộ định danh gián tiếp (quasi-identifiers như ngày sinh, mã vùng, giới tính, thời điểm giao dịch) khi kết hợp với dữ liệu công khai hoặc nguồn phụ trợ bên ngoài có thể chỉ đích danh một cá nhân cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những rủi ro Non-repudiation nào xuất hiện khi người dùng không thể kiểm soát hoặc phủ nhận việc ghi nhận hành vi của mình?"
+        knowledge: "Hiểu góc nhìn ngược của Non-repudiation trong quyền riêng tư (khác với bảo mật truyền thống): khi hệ thống lưu giữ bằng chứng ký số hoặc nhật ký bất biến gắn chặt danh tính cá nhân với các hành động nhạy cảm (báo cáo ẩn danh, quan điểm chính trị, hồ sơ sức khỏe), người dùng bị mất khả năng phủ nhận dẫn tới rủi ro ép buộc hoặc trả thù."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định nguy cơ Detectability khi một bên có thể suy ra sự hiện diện của cá nhân hoặc thuộc tính nhạy cảm qua phản hồi hệ thống như thế nào?"
+        knowledge: "Nhận diện rủi ro Detectability (suy luận sự tồn tại): kẻ quan sát không cần đọc được dữ liệu chi tiết nhưng vẫn biết được sự tồn tại của một bản ghi hay trạng thái cá nhân thông qua thông báo lỗi khác biệt (như email đã tồn tại), độ trễ phản hồi, mã trạng thái HTTP hoặc kích thước gói tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào phân tích Information Disclosure và Unawareness trong các luồng thu thập, sử dụng hoặc chia sẻ dữ liệu cá nhân?"
+        knowledge: "Phân biệt hai chiều rủi ro dữ liệu cá nhân: Information Disclosure là việc lộ dữ liệu cá nhân vượt quá phạm vi thu thập/chia sẻ tối thiểu (data minimization) cho bên không có thẩm quyền; còn Unawareness (hoặc Lack of Intervention) xảy ra khi chủ thể dữ liệu không biết dữ liệu của mình đang bị thu thập, chia sẻ cho bên thứ ba hoặc không có cơ chế xem/chỉnh sửa/xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị đánh giá Non-compliance khi mục đích xử lý, thời hạn lưu giữ hoặc cơ chế đồng ý không phù hợp với cam kết và nghĩa vụ áp dụng ra sao?"
+        knowledge: "Kiểm tra sự tuân thủ trong thiết kế xử lý dữ liệu (Privacy by Design): đối chiếu từng luồng dữ liệu với mục đích đã thông báo (purpose limitation), kiểm chứng cơ chế thu thập/thu hồi đồng ý (consent), xác minh thời hạn lưu giữ và lịch xóa tự động (retention/deletion) cùng ranh giới chuyển dữ liệu xuyên biên giới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi STRIDE và LINDDUN cùng chỉ ra rủi ro trên một luồng dữ liệu, anh/chị hợp nhất kết quả và tránh đếm trùng như thế nào?"
+        knowledge: "Thực hiện chuẩn hóa danh mục rủi ro hợp nhất: phân biệt các mối đe dọa giao thoa (như Information Disclosure trong STRIDE và LINDDUN) để gộp thành một đầu mục rủi ro chung có đủ cả tác động bảo mật lẫn tác động quyền riêng tư, đồng thời giữ riêng các khía cạnh đặc thù đối lập (như Auditability so với Deniability) để thiết kế kiểm soát cân bằng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Attack Tree, Abuse Case và Kiểm chứng Hành vi Hệ thống"
+    questions:
+      - index: 0
+        question: "Anh/chị xây dựng attack tree từ mục tiêu của tác nhân tới các bước, điều kiện và nhánh tấn công khả thi ra sao?"
+        knowledge: "Nắm cấu trúc phân rã mục tiêu tấn công của Attack Tree: đặt mục tiêu cuối cùng của kẻ tấn công ở nút gốc (root goal), phân tách dần xuống các nhánh con bằng toán tử logic OR (các phương án thay thế) và AND (các điều kiện bắt buộc đồng thời) cho tới các hành động kỹ thuật cụ thể tại nút lá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào phân biệt một attack path lý thuyết với đường tấn công có thể thực hiện trong kiến trúc và cấu hình hiện tại?"
+        knowledge: "Áp dụng kỹ thuật cắt tỉa dựa trên thực tế (reachability & constraint pruning): đối chiếu từng bước trên nhánh tấn công với topology mạng, kiểm soát phân quyền, cấu hình hệ thống và điều kiện thực thi thực tế để phân biệt đường đi khả thi (actionable attack path) với đường đi đã bị chặn hoặc đòi hỏi giả định phi thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xác định các tiền điều kiện, quyền ban đầu và phụ thuộc cần thiết cho từng nhánh trong attack tree như thế nào?"
+        knowledge: "Gắn thuộc tính điều kiện tiên quyết (preconditions) cho mỗi nút lá và nhánh AND: xác định rõ kẻ tấn công cần vị trí mạng nào, tài khoản hoặc quyền tối thiểu gì, sự tương tác của nạn nhân (phishing/click) hay điều kiện thời gian/trạng thái hệ thống nào mới thực hiện được bước tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những cách nào giúp phát hiện đường tấn công kết hợp nhiều điểm yếu nhỏ nhưng dẫn tới tác động lớn?"
+        knowledge: "Vận dụng tư duy đồ thị tấn công (attack path chaining / lateral movement analysis): liên kết đầu ra của một điểm yếu mức thấp/trung bình (như lộ thông tin cấu hình hoặc SSRF nội bộ) làm tiền điều kiện đầu vào cho bước kế tiếp (chiếm metadata credential hoặc leo thang đặc quyền) để nhìn thấy chuỗi tác động tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xây dựng abuse case từ hành vi sử dụng sai mục đích của người dùng hợp lệ hoặc tài khoản nội bộ như thế nào?"
+        knowledge: "Xây dựng Abuse Case dựa trên logic nghiệp vụ thay vì chỉ lỗi kỹ thuật: đặt giả thuyết người dùng hợp lệ hoặc nhân viên nội bộ cố tình lợi dụng tính năng thiết kế hợp pháp (như spam khuyến mãi, trích xuất dữ liệu hàng loạt qua API tìm kiếm, lạm dụng quy trình hoàn tiền hoặc xóa dấu vết) để trục lợi hoặc phá hoại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào mô tả misuse case để làm rõ tài sản bị ảnh hưởng, hành vi lạm dụng và kết quả không mong muốn?"
+        knowledge: "Nắm mẫu đặc tả Misuse Case chuẩn trong phân tích yêu cầu: định nghĩa rõ tác nhân lạm dụng (misuser), điều kiện kích hoạt, chuỗi tương tác với các use case hợp lệ (quan hệ threatens), tài sản bị tổn hại, hậu quả kinh doanh không mong muốn và yêu cầu kiểm soát bảo mật đối ứng (mitigates)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị kết hợp abuse case với user story và yêu cầu bảo mật để các tình huống lạm dụng được xem xét từ đầu như thế nào?"
+        knowledge: "Tích hợp bảo mật vào quy trình Agile/thiết kế (Security User Stories / Evil User Stories): bổ sung trực tiếp các tình huống lạm dụng và tiêu chí chấp nhận phủ định (negative acceptance criteria) ngay trong backlog của từng tính năng để đội phát triển và QA thiết kế phòng vệ trước khi viết code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những nguồn thông tin nào giúp kiểm chứng threat model phản ánh đúng hành vi của hệ thống thay vì chỉ dựa trên sơ đồ thiết kế?"
+        knowledge: "Sử dụng bằng chứng thực thi thực tế để hiệu chỉnh mô hình: đối chiếu với mã nguồn và cấu hình IaC/IAM thực tế, đặc tả OpenAPI/GraphQL, trace thực thi từ môi trường staging, nhật ký truy cập thực tế và kết quả kiểm thử bảo mật/pentest để bảo đảm không tồn tại luồng ngầm ngoài bản vẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đánh giá Khả năng, Tác động, Risk Scoring và Xử lý Rủi ro"
+    questions:
+      - index: 0
+        question: "Anh/chị đánh giá khả năng xảy ra của một mối đe dọa dựa trên mức phơi lộ, năng lực tác nhân, điều kiện khai thác và kiểm soát hiện có ra sao?"
+        knowledge: "Phân tích likelihood có cấu trúc: kết hợp mức độ tiếp xúc bề mặt tấn công (attack surface exposure), độ phức tạp và tính tự động hóa của kỹ thuật khai thác, năng lực/động cơ tác nhân mục tiêu và hiệu quả của các lớp kiểm soát phòng ngừa hiện đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào ước lượng tác động theo tính bí mật, toàn vẹn, khả dụng, quyền riêng tư, an toàn và gián đoạn nghiệp vụ?"
+        knowledge: "Đánh giá tác động đa chiều vượt ra ngoài khía cạnh kỹ thuật thuần túy: lượng hóa hậu quả nếu mối đe dọa thành công theo lộ dữ liệu bí mật/PII, sai lệch dữ liệu tài chính/vận hành, thời gian ngừng dịch vụ (downtime), rủi ro an toàn con người (nếu có), phạt tuân thủ và tổn hại uy tín."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị lựa chọn thang điểm và tiêu chí risk scoring để các nhóm có thể đánh giá nhất quán như thế nào?"
+        knowledge: "Xây dựng bộ tiêu chí chấm điểm định nghĩa rõ ràng (anchored rating scale như Thấp/Trung bình/Cao/Nghiêm trọng kèm ví dụ cụ thể về tài sản và ngưỡng tác động) để giảm tính chủ quan cá nhân giữa các nhóm, tránh phụ thuộc mù quáng vào một công thức tổng điểm cứng nhắc như DREAD vốn dễ gây tranh cãi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi thiếu dữ liệu định lượng về khả năng xảy ra, anh/chị biểu đạt độ bất định và tránh tạo cảm giác chính xác giả ra sao?"
+        knowledge: "Áp dụng nguyên tắc chống ngụy khoa học trong chấm điểm rủi ro (avoiding false precision): sử dụng mức phân loại định tính/khoảng ước lượng kèm giải thích bằng lời về mức độ tin cậy và các giả định thiếu dữ liệu thay vì gắn con số thập phân giả định thiếu cơ sở thống kê."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị phân biệt mức độ nghiêm trọng của một điểm yếu với mức rủi ro của mối đe dọa trong bối cảnh triển khai như thế nào?"
+        knowledge: "Phân tách tính chất nội tại của lỗ hổng (technical severity như CVSS) khỏi mức độ rủi ro thực tế (contextual risk): một điểm yếu nghiêm trọng cao nằm sau nhiều lớp cô lập và không chứa dữ liệu nhạy cảm có thể mang rủi ro thấp hơn một lỗ hổng trung bình nhưng phơi lộ trực tiếp ra Internet và dẫn tới tài sản cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào ưu tiên các mối đe dọa có thể kết hợp thành chuỗi tấn công hoặc ảnh hưởng nhiều tài sản cùng lúc?"
+        knowledge: "Áp dụng phương pháp ưu tiên theo điểm nút cổ chai (chokepoint prioritization) trên đồ thị tấn công: nâng mức ưu tiên cho các mối đe dọa đóng vai trò cầu nối chung (pivot points) hoặc nút thắt mở khóa nhiều tài sản/nhiều nhánh tấn công khác nhau nhằm cắt đứt đồng thời nhiều chuỗi tấn công với chi phí tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị xác định rủi ro còn lại sau mitigation và điều kiện cần để chấp nhận rủi ro đó như thế nào?"
+        knowledge: "Tính toán residual risk sau khi trừ đi phần giảm thiểu thực sự của kiểm soát (kiểm tra xem kiểm soát có hoàn toàn triệt tiêu hay chỉ giảm xác suất/tác động); việc chấp nhận rủi ro còn lại phải nằm trong khẩu vị rủi ro, có người sở hữu rủi ro đủ thẩm quyền ký duyệt, lý do rõ ràng và thời hạn rà soát lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những tiêu chí nào giúp lựa chọn giữa loại bỏ tính năng, giảm khả năng khai thác, giảm tác động, chuyển giao hoặc chấp nhận rủi ro?"
+        knowledge: "Vận dụng cây quyết định xử lý rủi ro gắn với giá trị kinh doanh và kiến trúc: loại bỏ/tái thiết kế khi tính năng rủi ro cao nhưng giá trị thấp; giảm khả năng khai thác qua kiểm soát phòng ngừa; giảm tác động (blast-radius containment) khi khó chặn tuyệt đối; chuyển giao/chấp nhận có kiểm soát khi chi phí giảm thiểu vượt giá trị bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thiết kế Mitigation, Yêu cầu Bảo mật và Kiểm chứng Control"
+    questions:
+      - index: 0
+        question: "Anh/chị chuyển một mối đe dọa đã xác định thành security requirement và tiêu chí kiểm chứng cụ thể ra sao?"
+        knowledge: "Thực hành chuyển hóa đầu ra threat model thành đặc tả kỹ thuật thực thi được: mỗi mối đe dọa ưu tiên được viết lại thành yêu cầu bảo mật dương tính/âm tính rõ ràng (ví dụ bắt buộc xác thực token theo issuer/audience, giới hạn truy cập đối tượng theo tenant) kèm tiêu chí kiểm thử pass/fail cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào lựa chọn preventive, detective và responsive controls phù hợp với nguyên nhân và đường tấn công?"
+        knowledge: "Phối hợp ba lớp kiểm soát theo điểm gãy của attack path: dùng preventive control tại nút gốc/ranh giới tin cậy để chặn khai thác (validate input, least privilege); đặt detective control để phát hiện hành vi bất thường hoặc cố gắng vượt biên (alert, audit log); và thiết kế responsive control để cô lập và phục hồi nhanh khi bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đánh giá liệu một mitigation có thực sự ngắt attack path hay chỉ làm tăng chi phí khai thác như thế nào?"
+        knowledge: "Đánh giá hiệu quả cấu trúc của biện pháp giảm thiểu: kiểm tra xem mitigation có loại bỏ hoàn toàn tiền điều kiện tại ranh giới tin cậy (như tắt tính năng không cần thiết hoặc xác thực mật mã chặt) hay chỉ làm chậm/gây khó (như làm rối mã nguồn, chặn theo IP dễ đổi) để không đánh giá quá cao các kiểm soát mang tính trì hoãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi mitigation tạo ra rủi ro mới hoặc ảnh hưởng khả dụng, anh/chị phân tích trade-off và phương án thay thế ra sao?"
+        knowledge: "Nhận diện tác dụng phụ của kiểm soát bảo mật (như lockout tài khoản có thể bị lạm dụng thành DoS, mã hóa chặt làm mất khả năng giám sát/tìm kiếm, timeout quá ngắn làm gián đoạn nghiệp vụ); cần mô hình hóa chính mitigation đó để tìm điểm cân bằng hoặc bổ sung kiểm soát thay thế ít gây gián đoạn hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định chủ sở hữu, thời hạn và bằng chứng hoàn thành cho từng biện pháp giảm thiểu như thế nào?"
+        knowledge: "Đưa đầu ra threat modeling vào quản trị thực thi (actionable tracking): mọi biện pháp giảm thiểu đều phải gắn với ticket cụ thể trên hệ thống quản lý công việc, có kỹ sư/đội chịu trách nhiệm triển khai, hạn hoàn thành tương xứng mức độ rủi ro và định nghĩa rõ loại bằng chứng (PR code, config IaC, kết quả test) để xác nhận hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào kiểm chứng control đã được triển khai đúng và hoạt động hiệu quả trong cấu hình thực tế?"
+        knowledge: "Thực hiện kiểm chứng hai bước sau triển khai: đối chiếu cấu hình thực tế trên môi trường chạy (không chỉ tin vào tài liệu thiết kế) và thực thi kiểm thử chức năng bảo mật lẫn kiểm thử phủ định (negative testing) để xác nhận control thực sự chặn được kịch bản tấn công mà không có đường vòng lách luật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị thiết kế test case để kiểm tra các giả thuyết tấn công, abuse case và điều kiện vượt qua trust boundary ra sao?"
+        knowledge: "Biến các nút lá của Attack Tree và Abuse Case thành kịch bản kiểm thử tự động hoặc thủ công (security regression tests): mô phỏng dữ liệu sai định dạng, token hết hạn/sai audience, truy cập chéo tenant (IDOR), vượt giới hạn tốc độ và thao tác sai trình tự nghiệp vụ tại các điểm cắt Trust Boundary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những phương pháp nào giúp kết hợp threat modeling với code review, security testing, penetration testing và red team?"
+        knowledge: "Sử dụng threat model làm bản đồ định hướng (threat-led security activities): dùng kết quả threat model để tập trung code review vào các đoạn xử lý trust boundary nhạy cảm, viết luật SAST/DAST tùy biến cho logic nghiệp vụ, cung cấp attack path ưu tiên cho pentest và kiểm chứng khả năng phát hiện-ứng phó của red team."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị xử lý mối đe dọa chưa thể tái hiện trong môi trường thử nghiệm nhưng có tác động tiềm tàng lớn như thế nào?"
+        knowledge: "Đối với các mối đe dọa khó tái hiện đầy đủ ở staging (như sự cố quy mô lớn, side-channel, điều kiện hạ tầng đặc thù hoặc tấn công chuỗi cung ứng): thực hiện kiểm tra thiết kế sâu, xác minh cấu hình bù trừ/cô lập blast radius, chuẩn bị kịch bản diễn tập tabletop/GameDay và tăng cường giám sát phát hiện ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Làm thế nào bảo đảm kết quả threat modeling được truy vết tới yêu cầu, quyết định kiến trúc, control và test evidence?"
+        knowledge: "Áp dụng mô hình Threat-Model-as-Code hoặc liên kết mã định danh hai chiều trong hệ thống quản lý kỹ thuật (ADR, issue tracker, test suite): gắn ID của từng threat vào Architecture Decision Record (ADR), security requirement, mitigation ticket và bộ test tự động để bảo đảm khả năng kiểm toán và duy trì lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Workshop, Rà soát Độc lập và Cập nhật Liên tục Threat Model"
+    questions:
+      - index: 0
+        question: "Anh/chị tổ chức workshop threat modeling để các nhóm kỹ thuật, nghiệp vụ, vận hành và bảo mật cùng phát hiện giả định sai ra sao?"
+        knowledge: "Áp dụng kỹ thuật điều phối workshop liên chức năng (cross-functional collaboration): chuẩn bị trước DFD sơ bộ để tiết kiệm thời gian, quy tụ đủ góc nhìn (product hiểu động cơ lạm dụng, dev hiểu luồng code, ops hiểu hạ tầng/mạng, security đặt câu hỏi phản biện) nhằm phơi bày sớm các giả định ngầm sai lệch giữa các nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những kỹ thuật nào giúp tránh thiên kiến của nhóm thiết kế khi tự đánh giá các mối đe dọa đối với hệ thống của mình?"
+        knowledge: "Nhận diện thiên kiến lạc quan/mù điểm của tác giả thiết kế (creator bias): sử dụng các bộ gợi ý có cấu trúc (STRIDE, Elevation of Privilege card game, OWASP checklists), mời người ngoài nhóm phản biện chéo (peer review), đặt câu hỏi theo tư duy kẻ tấn công ('Làm sao để phá vỡ giả định này?') và đối chiếu với sự cố thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị quyết định khi nào cần chuyên gia độc lập hoặc red team tham gia rà soát threat model như thế nào?"
+        knowledge: "Định nghĩa tiêu chí kích hoạt đánh giá độc lập dựa trên rủi ro: hệ thống Tier-0/hạ tầng cốt lõi, thay đổi mô hình mật mã hoặc xác thực/liên kết danh tính, xử lý dữ liệu quy định nghiêm ngặt, tích hợp đối tác độ tin cậy thấp hoặc khi nhóm tự đánh giá còn nhiều giả định chưa được kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào cập nhật threat model khi xuất hiện CVE mới, kỹ thuật tấn công mới hoặc thay đổi năng lực của đối thủ?"
+        knowledge: "Kết nối threat model với nguồn threat intelligence và quản lý lỗ hổng: khi có CVE nghiêm trọng hoặc TTP mới (như kỹ thuật khai thác CI/CD, SSRF cloud metadata mới), rà soát nhanh các thành phần/DFD liên quan trong threat model để đánh giá lại likelihood và bổ sung mitigation kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị theo dõi thay đổi trong cloud service, dependency, API, network route và workload identity để phát hiện threat mới ra sao?"
+        knowledge: "Kết hợp quy trình phát triển với tự động hóa phát hiện thay đổi kiến trúc (continuous architecture visibility): gắn cờ kiểm tra ở pull request khi sửa IaC/IAM policy/OpenAPI spec/dependency manifest, đồng thời dùng telemetry từ CSPM và service mesh để nhận diện luồng kết nối hoặc quyền mới phát sinh ngoài mô hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những thay đổi nào trong data flow, trust boundary hoặc quyền truy cập cần kích hoạt đánh giá lại ngay trước khi phát hành?"
+        knowledge: "Thiết lập tiêu chí chặn ở cổng phát hành (Security Design Gate): mọi thay đổi thêm endpoint công khai mới, nới lỏng quyền IAM/RBAC, mở kết nối mạng xuyên vùng tin cậy, thay đổi cơ chế lưu trữ/truyền PII hoặc thêm nhà cung cấp bên thứ ba đều bắt buộc cập nhật delta threat model trước khi triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị quản lý phiên bản, giả định, quyết định và lịch sử thay đổi của threat model để người khác có thể kiểm tra lại như thế nào?"
+        knowledge: "Quản trị threat model tương tự mã nguồn (Docs/Threat-Model-as-Code trong Git): lưu sơ đồ dạng text (như Mermaid/PlantUML/YAML), mô tả mối đe dọa, giả định và quyết định chấp nhận rủi ro theo từng commit/phiên bản phát hành để giữ lịch sử thay đổi minh bạch, có review và dễ so sánh diff."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào đánh giá mức độ bao phủ của threat model và nhận diện các thành phần hoặc luồng chưa được phân tích?"
+        knowledge: "Thực hiện kiểm kê độ phủ mô hình (coverage audit): đối chiếu danh sách service, API endpoint, data store, integration bên thứ ba và trust boundary trong DFD với inventory thực tế trên production/CMDB để phát hiện các thành phần bị bỏ sót hoặc các luồng mới triển khai nhưng chưa đưa vào threat model."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Báo cáo Quyết định, Đo lường Hiệu quả và Cải tiến Từ Sự cố"
+    questions:
+      - index: 0
+        question: "Anh/chị trình bày các mối đe dọa ưu tiên, tác động kinh doanh và rủi ro còn lại cho lãnh đạo theo cách hỗ trợ quyết định ra sao?"
+        knowledge: "Trình bày tóm tắt điều hành hướng quyết định (decision-oriented reporting): tránh liệt kê quá nhiều chi tiết kỹ thuật vụn vặt; tập trung vào nhóm rủi ro hàng đầu gắn với tài sản/mục tiêu kinh doanh bị ảnh hưởng, các phương án giảm thiểu kèm chi phí/đánh đổi tiến độ và phần rủi ro còn lại cần lãnh đạo phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những chỉ số nào phản ánh chất lượng threat modeling ngoài số lượng mối đe dọa được ghi nhận?"
+        knowledge: "Chuyển từ đo sản lượng sang đo hiệu quả giảm rủi ro thiết kế: tỷ lệ các tính năng/thay đổi rủi ro cao được threat model trước khi code, tỷ lệ mối đe dọa ưu tiên cao có biện pháp giảm thiểu được kiểm chứng hoàn tất, mức độ phát hiện sớm lỗi thiết kế trước pentest và tỷ lệ giảm lỗ hổng kiến trúc tái diễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đo thời gian xử lý mitigation, tỷ lệ attack path bị ngắt và số phát hiện tái diễn như thế nào?"
+        knowledge: "Thiết lập phép đo vận hành dựa trên dữ liệu truy vết: đo thời gian từ lúc chốt mitigation tới lúc triển khai và retest xong (Mitigation Lead Time), tỷ lệ các attack path trọng yếu trên Attack Tree đã bị cắt đứt hoàn toàn bởi kiểm soát thực tế, và số lỗi bảo mật phát hiện ở production thuộc nhóm đáng lẽ đã nhận diện ở thiết kế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào tích hợp lessons learned từ incident, bug bounty và penetration test vào lần threat modeling tiếp theo?"
+        knowledge: "Tạo vòng phản hồi cải tiến mô hình (feedback loop): đối với mỗi sự cố, báo cáo bug bounty hoặc phát hiện pentest nghiêm trọng, phân tích xem threat model trước đó đã bỏ sót thành phần, giả định sai hay đánh giá thấp likelihood, từ đó cập nhật bộ mẫu câu hỏi, thư viện mối đe dọa và quy tắc DFD cho các chu kỳ sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định khi nào threat model đã đủ cập nhật để hỗ trợ quyết định go-live hoặc thay đổi kiến trúc như thế nào?"
+        knowledge: "Đặt tiêu chí sẵn sàng của threat model tại cổng phát hành (Readiness Criteria): DFD khớp với kiến trúc triển khai thực tế của phiên bản sắp phát hành, các thay đổi trust boundary và luồng dữ liệu mới đã được phân tích, mọi rủi ro mức cao/nghiêm trọng đều đã có mitigation được kiểm chứng hoặc có quyết định chấp nhận rủi ro hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

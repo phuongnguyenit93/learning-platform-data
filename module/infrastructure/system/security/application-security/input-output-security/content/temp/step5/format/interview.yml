@@ -1,0 +1,547 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Trust Boundary, Canonicalization và Input Validation"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt input validation, canonicalization, sanitization và output encoding theo mục tiêu bảo mật như thế nào?"
+        knowledge: "Phân biệt bốn cơ chế theo vị trí trong luồng dữ liệu và mục tiêu: canonicalization đưa dữ liệu về dạng chuẩn duy nhất trước khi kiểm tra để tránh biểu diễn thay thế; input validation đối chiếu dữ liệu với đặc tả hợp lệ và từ chối phần sai (fail-closed); sanitization biến đổi hoặc loại bỏ thành phần nguy hiểm theo chính sách cho phép khi cần giữ lại dữ liệu giàu định dạng; output encoding chuyển đổi ký tự đặc biệt theo đúng ngữ cảnh đích (HTML, JS, URL, JSON, SQL) khi xuất dữ liệu để ngăn trình thông dịch hiểu nhầm dữ liệu thành mã thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định ranh giới tin cậy của dữ liệu khi đi từ trình duyệt, API client, message queue và file vào ứng dụng ra sao?"
+        knowledge: "Khái niệm trust boundary (ranh giới tin cậy): mọi dữ liệu đi vào từ bên ngoài vùng kiểm soát trực tiếp của tiến trình xử lý—bao gồm trình duyệt, API client, webhook, tệp tải lên, bản tin từ message queue dùng chung hoặc dịch vụ bên thứ ba—đều mặc định là untrusted. Cần xác định ranh giới tin cậy theo quyền kiểm soát schema, tính toàn vẹn và khả năng giả mạo ở nguồn phát, từ đó áp dụng kiểm tra và chuẩn hóa ngay tại điểm vượt ranh giới vào tầng xử lý của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy tắc validation theo allowlist dựa trên kiểu dữ liệu, định dạng, độ dài và miền giá trị như thế nào?"
+        knowledge: "Nguyên tắc thiết kế allowlist (positive validation): định nghĩa chặt chẽ những gì được phép chấp nhận theo từng thuộc tính gồm kiểu dữ liệu tường minh, định dạng cấu trúc (enum, pattern đơn giản an toàn), độ dài tối thiểu/tối đa (min/max length), tập ký tự hợp lệ và miền giá trị số hoặc ngày hợp lệ (range check). Quy tắc cần gắn với kiểu dữ liệu thực sự mà nghiệp vụ sử dụng, từ chối mọi giá trị nằm ngoài tập cho phép thay vì cố gắng sửa ngầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn allowlist hay denylist khi chấp nhận dữ liệu đầu vào và đánh giá giới hạn của từng cách ra sao?"
+        knowledge: "So sánh allowlist và denylist: allowlist xác định tập giá trị hợp lệ hữu hạn nên an toàn hơn trước các biến thể tấn công mới, ký tự mã hóa hoặc payload chưa từng biết, nhưng đòi hỏi hiểu rõ yêu cầu nghiệp vụ để không chặn nhầm dữ liệu hợp pháp. Denylist chỉ chặn các mẫu nguy hiểm đã biết nên dễ bị vượt qua qua biến thể cú pháp, encoding hoặc ký tự thay thế; chỉ nên dùng denylist như lớp phòng thủ bổ trợ hoặc cảnh báo, không làm chốt chặn chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt kiểm tra cú pháp với kiểm tra ngữ nghĩa nghiệp vụ đối với một input như thế nào?"
+        knowledge: "Phân biệt syntactic validation và semantic validation: kiểm tra cú pháp xác minh cấu trúc bề ngoài của dữ liệu (kiểu số, độ dài, định dạng email/UUID, JSON schema), thường thực hiện sớm tại lớp biên API. Kiểm tra ngữ nghĩa xác minh tính hợp lệ theo ngữ cảnh nghiệp vụ và trạng thái hệ thống (ví dụ số lượng đặt không vượt tồn kho, ngày kết thúc sau ngày bắt đầu, tài khoản nguồn thuộc quyền sở hữu của người dùng và trạng thái đơn cho phép chuyển đổi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định thứ tự canonicalization và validation để tránh dữ liệu vượt qua kiểm tra bằng biểu diễn khác nhau ra sao?"
+        knowledge: "Nguyên tắc canonicalize-before-validate: nhiều chuỗi khác nhau về byte hoặc mã hóa có thể biểu diễn cùng một thực thể logic (như URL encoding, HTML entity, đường dẫn tương đối, chữ hoa/thường hoặc Unicode tổ hợp). Nếu validate trước khi canonicalize, kẻ tấn công có thể giấu payload dưới dạng mã hóa để qua mặt bộ kiểm tra rồi bị giải mã ở tầng sau; do đó phải đưa dữ liệu về dạng chuẩn duy nhất trước khi áp dụng allowlist và giữ nguyên dạng chuẩn đó cho xử lý tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý Unicode normalization, ký tự tương đương và ký tự điều khiển trong input như thế nào?"
+        knowledge: "Cơ chế chuẩn hóa Unicode và kiểm soát ký tự đặc biệt: hiểu các dạng chuẩn hóa NFC/NFKC (phân biệt tương đương chuẩn và tương đương tương thích dễ biến đổi ký tự như full-width `<` thành ASCII `<`), nguy cơ homoglyph và tấn công bẻ gãy phân tách chuỗi. Cần chuẩn hóa Unicode trước khi kiểm tra độ dài hoặc allowlist, đồng thời từ chối hoặc loại bỏ ký tự điều khiển (như null byte `\\x00`, CR/LF, ký tự điều khiển C0/C1 hoặc BiDi override) tùy theo ngữ cảnh trường dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra nguy cơ bypass validation bằng double encoding hoặc nhiều lớp percent encoding ra sao?"
+        knowledge: "Cơ chế double encoding và multi-layer decoding mismatch: khi một thành phần (proxy, router, framework hoặc code ứng dụng) giải mã chuỗi `%252e%252e%252f` nhiều lần hoặc giải mã sau bước kiểm tra, payload bị ẩn dưới dạng `%25` sẽ vượt qua rule kiểm tra ban đầu. Cần xác định chính xác số lần decode của toàn pipeline, chỉ decode một lần tại điểm biên xác định, và phát hiện/từ chối dữ liệu còn chứa ký tự mã hóa bất hợp lệ sau khi đã chuẩn hóa về dạng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý tham số HTTP trùng tên hoặc xuất hiện đồng thời trong query string và request body như thế nào?"
+        knowledge: "Rủi ro HTTP Parameter Pollution (HPP) và bất đồng bộ parser giữa WAF/gateway và backend: khi cùng một tham số xuất hiện nhiều lần hoặc ở cả query string và body, các nền tảng khác nhau có thể chọn giá trị đầu, giá trị cuối, nối chuỗi hoặc gộp thành mảng. Cần quy định rõ nguồn tham số hợp lệ theo từng endpoint, từ chối request có tham số đơn trị bị lặp hoặc xung đột giữa các vị trí, và dùng cơ chế binding kiểu dữ liệu chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định content type và schema cần chấp nhận cho từng API endpoint ra sao?"
+        knowledge: "Kiểm soát Content-Type và strict schema validation: chỉ chấp nhận đúng `Content-Type` mong đợi (ví dụ `application/json`, từ chối `text/plain` hoặc `application/x-www-form-urlencoded` ngoài ý muốn để giảm rủi ro parser nhầm lẫn và CSRF đơn giản). Schema cần khai báo rõ các trường bắt buộc/tùy chọn, kiểu dữ liệu, ràng buộc cấu trúc và chính sách xử lý trường thừa (`additionalProperties: false` hoặc từ chối unknown fields) để ngăn mass assignment và tiêm thuộc tính ngoài thiết kế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế giới hạn kích thước, độ sâu và số phần tử của JSON input để ngăn payload gây cạn tài nguyên như thế nào?"
+        knowledge: "Phòng chống Resource Exhaustion / DoS ở tầng parsing: cấu hình giới hạn kích thước request body tối đa trước khi đọc toàn bộ vào bộ nhớ, giới hạn độ sâu lồng nhau (nesting depth), số lượng phần tử mảng, số key trong object và độ dài tối đa của chuỗi hoặc số lớn. Việc giới hạn cần áp đặt ở cả reverse proxy/API gateway lẫn parser của ứng dụng để tránh tràn stack, cạn heap hoặc quá tải CPU khi giải mã JSON độc hại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt dữ liệu thiếu, null, rỗng và giá trị mặc định để tránh logic validation không nhất quán ra sao?"
+        knowledge: "Ngữ nghĩa của omitted field (thiếu trường), `null`, chuỗi rỗng `\"\"` và default value: trong các thao tác tạo mới hay cập nhật từng phần (PATCH), sự nhầm lẫn giữa các trạng thái này có thể dẫn đến bỏ qua ràng buộc bắt buộc, ghi đè dữ liệu hiện có bằng null hoặc kích hoạt giá trị mặc định nhạy cảm. Cần phân biệt rõ trạng thái ở tầng deserialization/DTO, định nghĩa quy tắc xử lý nhất quán (như từ chối chuỗi chỉ gồm khoảng trắng với trường bắt buộc) trước khi gán mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lựa chọn cách từ chối input sai định dạng mà vẫn cung cấp lỗi đủ hữu ích nhưng không tiết lộ chi tiết nội bộ như thế nào?"
+        knowledge: "Nguyên tắc thiết kế thông báo lỗi an toàn (safe error handling): trả về mã lỗi chuẩn và thông điệp chỉ ra tên trường nghiệp vụ cùng yêu cầu định dạng tổng quát để client sửa đúng, không phản hồi nguyên văn chuỗi input độc hại (tránh reflected XSS/injection) và không lộ stack trace, tên bảng/cột, biểu thức regex nội bộ hay phiên bản thư viện parser. Chi tiết kỹ thuật phục vụ điều tra phải được ghi vào log nội bộ gắn với correlation ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn tổ chức validation dùng chung giữa REST API, tác vụ nền và message consumer để tránh mỗi luồng xử lý một quy tắc khác nhau ra sao?"
+        knowledge: "Tập trung hóa quy tắc kiểm tra và phòng thủ theo chiều sâu: tách quy tắc validation cốt lõi (đặc biệt là validation miền giá trị và ngữ nghĩa nghiệp vụ) vào tầng domain/application service dùng chung cho mọi entry point (HTTP controller, batch job, queue consumer), thay vì chỉ đặt ở lớp web controller. Lớp giao vận chỉ lo parse định dạng giao thức và ánh xạ lỗi, giúp tránh lỗ hổng khi dữ liệu đi qua kênh bất đồng bộ hoặc nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá vì sao validation ở giao diện người dùng không thể thay thế kiểm tra tại backend như thế nào?"
+        knowledge: "Mô hình client-server và khả năng kiểm soát của kẻ tấn công: mã chạy trên trình duyệt hoặc thiết bị di động (HTML5 attributes, JavaScript) nằm ngoài trust boundary và có thể bị vô hiệu hóa, chỉnh sửa hoặc bỏ qua hoàn toàn bằng proxy/cURL gửi trực tiếp tới API. Validation ở UI chỉ có giá trị cải thiện trải nghiệm người dùng và phản hồi sớm; backend luôn phải thực hiện đầy đủ xác thực, phân quyền và validation độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Sanitization, Parser An toàn, XXE, Deserialization và ReDoS"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt sanitization với validation và xác định khi nào việc loại bỏ ký tự có thể làm thay đổi ý nghĩa dữ liệu như thế nào?"
+        knowledge: "Khác biệt giữa từ chối (validation) và biến đổi (sanitization): validation giữ nguyên dữ liệu hoặc từ chối hoàn toàn nếu sai quy tắc, còn sanitization chủ động sửa/xóa ký tự để đưa về dạng an toàn. Việc tự ý xóa ký tự (như xóa `<script>`, dấu nháy đơn hay khoảng trắng) có thể làm sai lệch dữ liệu hợp pháp (ví dụ họ tên, công thức toán, mật khẩu) hoặc tạo ra chuỗi nguy hiểm mới sau khi ghép ký tự; do đó chỉ sanitize khi nghiệp vụ bắt buộc chấp nhận nội dung tự do/rich text và ưu tiên fail-closed validation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định giữ nguyên dữ liệu gốc, lưu dữ liệu đã chuẩn hóa hay lưu cả hai theo mục đích nào?"
+        knowledge: "Chiến lược lưu trữ dữ liệu sau chuẩn hóa: cần cân nhắc giữa tính toàn vẹn kiểm toán (auditability), hiển thị lại đúng ý người dùng và tính nhất quán khi tìm kiếm/so khớp. Dữ liệu nên được canonicalize để phục vụ xác thực, so khớp hoặc đánh chỉ mục (ví dụ email lowercase, số điện thoại dạng E.164), còn dữ liệu thô đã qua validation (chưa HTML-encode) có thể lưu khi cần giữ nguyên định dạng hiển thị gốc hoặc đối soát chữ ký; tránh lưu dữ liệu đã encode theo một ngữ cảnh cụ thể vào database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn ngăn dữ liệu đã được canonicalize hoặc sanitize ở một tầng bị xử lý lại gây sai lệch ở tầng tiếp theo như thế nào?"
+        knowledge: "Nguyên tắc idempotency và phân tách trách nhiệm giữa các tầng: nếu tầng đầu đã canonicalize/decode hoặc sanitize nhưng tầng sau tiếp tục decode lần nữa (double decoding) hoặc strip ký tự lần nữa, có thể làm hỏng dữ liệu hợp lệ hoặc tái tạo payload tấn công (ví dụ xóa lồng `scr<script>ipt`). Cần thiết kế pipeline một chiều với trạng thái dữ liệu rõ ràng (raw vs validated/canonicalized), dùng kiểu dữ liệu định danh rõ trạng thái và không giải mã lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế quy trình xử lý input nhiều định dạng để mỗi bước parser chỉ nhận đúng loại dữ liệu đã khai báo như thế nào?"
+        knowledge: "Ngăn chặn parser confusion và polyglot payload trong chuỗi xử lý đa định dạng (như JSON chứa XML, multipart chứa file hoặc dữ liệu nén): mỗi tầng phải xác nhận tường minh media type/cấu trúc trước khi chuyển giao, tách biệt ranh giới dữ liệu nhúng (không nội suy trực tiếp chuỗi chưa kiểm soát vào cấu trúc định dạng khác) và áp dụng chế độ phân tích cú pháp nghiêm ngặt (strict parsing) thay vì đoán định dạng tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra parser JSON, XML hoặc multipart có giới hạn tài nguyên và xử lý lỗi an toàn ra sao?"
+        knowledge: "Cấu hình giới hạn tài nguyên cho parser (parser hardening): với multipart cần giới hạn kích thước từng phần, tổng kích thước request, số lượng part và thư mục tạm an toàn; với JSON/XML cần giới hạn độ sâu lồng nhau, kích thước token/buffer, số thực thể mở rộng (entity expansion chống Billion Laughs) và timeout xử lý. Khi parser lỗi phải hủy luồng đọc sớm, dọn dẹp tài nguyên tạm và trả thông báo lỗi tổng quát không lộ chi tiết parser."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phòng chống XML External Entity và truy cập tài nguyên ngoài ý muốn bằng cấu hình parser nào?"
+        knowledge: "Cơ chế lỗ hổng XXE (XML External Entity) và DTD: khi XML parser hỗ trợ `DOCTYPE` và mở rộng external entity hoặc `XInclude`, kẻ tấn công có thể đọc tệp cục bộ, gây SSRF hoặc DoS qua đệ quy entity. Biện pháp chuẩn là vô hiệu hóa hoàn toàn DTD (`disallow-doctype-decl`), tắt `external-general-entities`, `external-parameter-entities`, tắt `load-external-dtd` và `XInclude` trên mọi XML parser/transformer (kể cả thư viện đọc DOCX, XLSX, SVG); nếu không bắt buộc dùng XML thì ưu tiên JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá rủi ro deserialization dữ liệu không tin cậy và lựa chọn định dạng trao đổi an toàn như thế nào?"
+        knowledge: "Rủi ro Insecure Deserialization: cơ chế native serialization (như Java ObjectInputStream, Python pickle, PHP unserialize) cho phép tái tạo đồ thị đối tượng tùy ý và kích hoạt gadget chain dẫn đến RCE, leo thang đặc quyền hoặc DoS ngay trong quá trình đọc stream. Cần tránh deserialize định dạng nhị phân hướng đối tượng từ nguồn không tin cậy; ưu tiên định dạng dữ liệu thuần cấu trúc không mang thông tin kiểu thực thi (như JSON, Protocol Buffers với schema tĩnh) và kết hợp xác thực tính toàn vẹn (HMAC/chữ ký số) hoặc allowlist lớp nghiêm ngặt nếu bất khả kháng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt serialize dữ liệu để truyền tải với deserialize object có thể kích hoạt hành vi trong runtime ra sao?"
+        knowledge: "Khác biệt giữa data-only serialization và polymorphic object serialization: định dạng dữ liệu thuần chỉ ánh xạ sang cấu trúc nguyên thủy/DTO cố định không có side effect, trong khi object deserialization cho phép chỉ định tên lớp động trong payload, gọi constructor, phương thức vòng đời (`readObject`, `__wakeup`, setter tự động) hoặc liên kết gadget trong classpath. Khi dùng thư viện JSON/YAML có hỗ trợ polymorphic type (`@type`, default typing), phải tắt tính năng phân giải kiểu động hoặc khóa cứng allowlist subtype."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định các loại input có thể gây regex denial of service và kiểm soát thời gian thực thi pattern như thế nào?"
+        knowledge: "Cơ chế ReDoS (Regular Expression Denial of Service) do catastrophic backtracking trên engine NFA: xảy ra khi regex chứa các nhóm lặp lồng nhau hoặc nhánh thay thế trùng lặp (như `(a+)+`, `(a|aa)+`) đối khớp với chuỗi dài không khớp ở cuối. Cần viết regex đơn giản không mơ hồ, giới hạn độ dài chuỗi đầu vào trước khi so khớp, ưu tiên dùng kiểm tra không dùng regex (như parser chuyên dụng cho email/URL/ngày) hoặc engine tuyến tính (RE2/DFA), kèm timeout hoặc kiểm thử ReDoS trong CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế validation cho số, ngày giờ, timezone và đơn vị đo để tránh lỗi chuyển đổi hoặc tràn giá trị ra sao?"
+        knowledge: "Xử lý an toàn dữ liệu định lượng và thời gian: với số cần kiểm tra giá trị đặc biệt (`NaN`, `Infinity`, `-0`), miền giá trị chống integer overflow/underflow và dùng kiểu thập phân chính xác (`BigDecimal`/integer theo đơn vị nhỏ nhất) cho tiền tệ thay vì float/double. Với ngày giờ cần buộc định dạng chuẩn (như ISO-8601), xử lý múi giờ và DST tường minh (chuẩn hóa về UTC khi lưu/tính toán), đồng thời quy định đơn vị đo cố định hoặc map theo allowlist để tránh sai lệch hệ số quy đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm soát Đường dẫn và Phòng chống Path Traversal"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt kiểm tra đường dẫn theo chuỗi với kiểm tra đường dẫn sau khi resolve canonical path như thế nào?"
+        knowledge: "Hạn chế của string-based path check so với canonical path check: lọc chuỗi như thay thế `../` rất dễ bị vượt qua bằng `....//`, mã hóa ký tự, mixed slashes hoặc tham chiếu tương đối phức tạp. Cách kiểm soát đúng là ghép đường dẫn với thư mục gốc cho phép, giải quyết về đường dẫn chuẩn tuyệt đối trên hệ thống tệp (`realpath`/canonical path) để loại bỏ mọi đoạn `.`, `..` và symlink, sau đó mới kiểm tra tiền tố thư mục gốc kèm dấu phân tách thư mục (để tránh trường hợp `/var/app/uploads_secret` khớp nhầm tiền tố `/var/app/uploads`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ngăn path traversal qua dấu chấm, dấu phân cách mã hóa hoặc đường dẫn tuyệt đối trên các hệ điều hành khác nhau ra sao?"
+        knowledge: "Các vector path traversal đa nền tảng: trên POSIX và Windows khác nhau ở dấu phân cách (`/` và `\\`), ký tự ổ đĩa (`C:`), đường dẫn UNC (`\\\\server\\share`), đường dẫn tuyệt đối, và tên thiết bị dành riêng trên Windows (`CON`, `NUL`). Giải pháp kết hợp gồm: không nhận trực tiếp đường dẫn thô từ client (ưu tiên dùng ID ánh xạ nội bộ), chỉ cho phép tên tệp phẳng theo allowlist ký tự nghiêm ngặt nếu cần tên, giải mã một lần rồi giải quyết canonical path và đối chiếu nằm chặt trong `baseDir` đã chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý symbolic link và TOCTOU khi ứng dụng kiểm tra đường dẫn rồi mới mở file như thế nào?"
+        knowledge: "Rủi ro symlink traversal và TOCTOU (Time-of-Check to Time-of-Use): nếu ứng dụng kiểm tra đường dẫn hợp lệ ở bước trước rồi mở tệp theo đường dẫn đó ở bước sau, kẻ tấn công hoặc tiến trình đồng thời có thể tráo đổi thành phần đường dẫn thành symbolic link trỏ ra ngoài `baseDir` giữa hai thời điểm. Cần tắt theo dõi symlink (hoặc dùng `O_NOFOLLOW` / mở dựa trên directory file descriptor như `openat`), xác minh canonical path của đối tượng thực sự được mở, và cô lập quyền hệ thống tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế kiểm soát quyền truy cập thư mục để một input file name không thể ghi ra ngoài vùng lưu trữ được phép ra sao?"
+        knowledge: "Phòng thủ nhiều lớp cho thao tác ghi tệp: không dùng tên tệp do người dùng cung cấp làm tên lưu trữ trực tiếp mà sinh tên ngẫu nhiên/UUID và lưu tên gốc dưới dạng metadata; nếu bắt buộc dùng cấu trúc thư mục thì phải xác minh canonical path nằm trong thư mục gốc an toàn. Ở tầng hệ điều hành và hạ tầng, áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) cho tài khoản tiến trình ứng dụng chỉ có quyền ghi vào đúng thư mục lưu trữ chỉ định, tách khỏi thư mục mã nguồn và cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Output Encoding theo Ngữ cảnh HTML, JavaScript, URL và JSON"
+    questions:
+      - index: 0
+        question: "Bạn giải thích output encoding khác gì với input validation và vì sao dữ liệu hợp lệ vẫn cần encode theo ngữ cảnh hiển thị như thế nào?"
+        knowledge: "Mối quan hệ bổ trợ giữa input validation và output encoding: nhiều chuỗi hoàn toàn hợp lệ về mặt nghiệp vụ (như họ tên `O'Reilly`, công thức `a < b`, mô tả chứa `&` hoặc URL có query string) vẫn mang ký tự cú pháp đặc biệt đối với trình phân tích đích (HTML, JS, SQL, URL). Input validation đảm bảo dữ liệu đúng nghĩa nghiệp vụ đầu vào, nhưng không thể cấm mọi ký tự cú pháp; output encoding chuyển đổi ký tự tại thời điểm xuất sao cho trình thông dịch đích coi chúng là dữ liệu thuần túy chứ không phải mã điều khiển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn HTML text encoding và HTML attribute encoding theo vị trí dữ liệu được chèn vào document ra sao?"
+        knowledge: "Phân biệt ngữ cảnh HTML element body và HTML attribute: trong nội dung thẻ HTML thông thường (`<div>...</div>`), chỉ cần mã hóa các ký tự như `&`, `<`, `>`, `\"`, `'` để ngăn mở thẻ mới. Trong ngữ cảnh thuộc tính HTML (như `value=\"...\"`), bắt buộc phải đặt giá trị trong dấu nháy kép/đơn và encode đầy đủ ký tự ngoài chữ-số (đặc biệt dấu nháy, khoảng trắng, dấu backtick và ký tự điều khiển) vì thuộc tính không có dấu nháy có thể bị bẻ gãy bởi khoảng trắng để chèn sự kiện mới (`onmouseover=...`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý dữ liệu không tin cậy trong thuộc tính HTML có chứa URL hoặc giá trị cần kiểm tra scheme như thế nào?"
+        knowledge: "Bảo mật thuộc tính mang ngữ nghĩa thực thi hoặc điều hướng (`href`, `src`, `action`, `formaction`, `style`, `on*`): encode HTML attribute không ngăn được `javascript:alert(1)` hoặc `data:text/html,...` vì trình duyệt giải mã HTML entity trước khi phân tích URL. Do đó không chèn trực tiếp dữ liệu người dùng vào event handler (`onclick`); với thuộc tính URL, phải kiểm tra scheme theo allowlist (`http:`, `https:`, hoặc đường dẫn tương đối an toàn) trước khi thực hiện URL encoding và HTML attribute encoding."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt HTML encoding với JavaScript string encoding khi đưa dữ liệu vào inline script ra sao?"
+        knowledge: "Ngữ cảnh phân tích của JavaScript parser bên trong `<script>`: trình duyệt không giải mã HTML entities (như `&quot;`, `&#x27;`) bên trong khối `<script>` thuần túy mà chỉ tìm chuỗi đóng `</script>` rồi chuyển phần thân cho JS engine. Nếu dùng HTML encoding trong inline script, chuỗi vẫn giữ nguyên hoặc sai nghĩa và kẻ tấn công vẫn có thể chèn `</script>` hoặc thoát khỏi chuỗi JS qua dấu nháy/backslash/newline. Dữ liệu đưa vào ngữ cảnh JS phải được encode theo quy tắc JS/Unicode escape (như `\\u003c`, `\\u0027`, `\\\\`) và ngăn đóng thẻ script."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế cách truyền dữ liệu server-rendered vào JavaScript bằng JSON serialization an toàn thay vì nối chuỗi như thế nào?"
+        knowledge: "Kỹ thuật truyền dữ liệu server-to-client an toàn: thay vì nội suy chuỗi trực tiếp vào mã JS thực thi (dễ gây DOM/reflected XSS), đặt dữ liệu đã được serialize thành JSON chuẩn vào phần tử tách biệt không thực thi (như `<script type=\"application/json\" id=\"...\">` hoặc `data-*` attribute đã HTML-encode) rồi đọc và parse phía client bằng `JSON.parse()` hoặc `dataset`. Cách này tách biệt ranh giới dữ liệu và mã thực thi, tránh lỗi thoát ngữ cảnh chuỗi JS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định vì sao JSON.stringify hoặc serializer đúng chuẩn không tự động bảo vệ mọi vị trí nhúng JSON vào HTML như thế nào?"
+        knowledge: "Nguy cơ break-out khi nhúng JSON trực tiếp vào HTML `<script>`: chuẩn JSON mặc định không bắt buộc escape ký tự `<`, `>`, `/` hay ký tự tách dòng Unicode (`\\u2028`, `\\u2029` trong một số ngữ cảnh JS cũ). Nếu chuỗi JSON chứa `</script><script>...` hoặc `<!--`, HTML parser sẽ đóng thẻ script sớm trước khi JS parser chạy, dẫn đến XSS dù JSON hợp lệ. Khi nhúng JSON vào HTML, cần escape thêm `<`, `>`, `&` (và `/` nếu cần) dưới dạng Unicode escape (`\\u003c`, `\\u003e`, `\\u0026`) hoặc đặt trong `data-*` attribute đã HTML-encode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn URL component encoding cho query parameter và path segment để tránh phá cấu trúc URL ra sao?"
+        knowledge: "Phân biệt mã hóa toàn bộ URL và mã hóa thành phần URL: chỉ áp dụng percent encoding (như `encodeURIComponent` hoặc URL query encoder chuẩn) lên từng giá trị tham số query hoặc từng path segment đơn lẻ, không encode cả chuỗi URL hoàn chỉnh (làm hỏng `://`, `?`, `&`, `=`). Việc encode từng thành phần ngăn giá trị người dùng chèn thêm tham số giả (`&admin=true`), mảnh `#` hoặc ký tự `/` làm thay đổi cấu trúc định tuyến và gây parameter injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt URL encoding với HTML attribute encoding khi đặt một URL vào thuộc tính href như thế nào?"
+        knowledge: "Thứ tự xếp lớp encoding (layered context encoding) cho `<a href=\"...\">`: dữ liệu đi từ trong ra ngoài theo đúng trình tự trình duyệt giải mã ngược lại. Trước hết kiểm tra scheme URL theo allowlist; tiếp theo URL-encode các thành phần tham số/đường dẫn do người dùng cung cấp để tạo URL hợp lệ; cuối cùng áp dụng HTML attribute encoding lên toàn bộ chuỗi URL khi chèn vào thuộc tính `href=\"...\"` để ký tự như `&` hay dấu nháy không phá vỡ cú pháp HTML."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra scheme và đích đến của URL do người dùng cung cấp để ngăn javascript hoặc data URL ở vị trí không được phép như thế nào?"
+        knowledge: "Phòng chống XSS qua URL scheme nguy hiểm và Open Redirect: chuẩn hóa (trim khoảng trắng, loại bỏ ký tự điều khiển như tab/newline ẩn giữa `java\\tscript:`), phân tích URL bằng parser chuẩn thay vì regex sơ sài, và đối chiếu scheme theo allowlist (thường chỉ `https:`, `http:`, hoặc `mailto:` tùy ngữ cảnh), chặn `javascript:`, `data:`, `vbscript:` và `file:`. Với chuyển hướng (redirect) hoặc đích đến tải tài nguyên, cần kiểm tra thêm host/origin theo allowlist hoặc chỉ chấp nhận đường dẫn tương đối bắt đầu bằng một dấu `/` (tránh protocol-relative `//evil.com`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích JSON output cần dùng serializer chuẩn và Content-Type phù hợp để tránh tạo dữ liệu sai cấu trúc ra sao?"
+        knowledge: "Bảo toàn cấu trúc JSON response và ngăn MIME sniffing/JSON injection: tự ghép chuỗi JSON dễ bỏ sót escape dấu nháy kép, backslash hoặc ký tự điều khiển dẫn đến hỏng cú pháp hoặc chèn thêm key ngoài ý muốn; luôn dùng serializer chuẩn của nền tảng. Đồng thời thiết lập đúng header `Content-Type: application/json; charset=utf-8` và `X-Content-Type-Options: nosniff` để trình duyệt không diễn giải phản hồi JSON chứa thẻ HTML thành tài liệu HTML gây XSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt JSON escaping với encoding cho HTML, JavaScript và URL khi cùng một giá trị được dùng ở nhiều ngữ cảnh như thế nào?"
+        knowledge: "Nguyên tắc context-aware output encoding: không tồn tại một phép mã hóa vạn năng cho mọi đích xuất. JSON escaping bảo vệ cấu trúc chuỗi JSON (`\"`, `\\\\`, ký tự điều khiển); HTML encoding dùng entity (`&lt;`); JS string encoding dùng escape JS/Unicode; URL encoding dùng `%XX`. Nếu cùng một dữ liệu thô được xuất ra API JSON, trang HTML và liên kết URL, phải lưu dữ liệu ở dạng nguyên bản đã validate và áp dụng đúng bộ encoder tại từng điểm xuất tương ứng, tránh encode nhầm hoặc encode chồng chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phòng chống XSS, Template Auto-escaping và HTML Sanitization"
+    questions:
+      - index: 0
+        question: "Bạn xử lý dữ liệu người dùng được hiển thị trong HTML email hoặc template server-side để tránh stored XSS như thế nào?"
+        knowledge: "Bảo vệ ở tầng render dữ liệu lưu trữ (stored XSS): dữ liệu đọc từ database vẫn phải được coi là untrusted tại thời điểm kết xuất ra template server-side hoặc HTML email (vì trình khách email/webmail cũng phân tích HTML và có thể thực thi script hoặc CSS/liên kết độc hại). Áp dụng mặc định context-aware auto-escaping của template engine cho mọi biến nội suy, kiểm tra scheme cho URL trong thẻ `<a>`/`<img>` và sanitize bằng allowlist nghiêm ngặt nếu bắt buộc hiển thị rich text."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá tác dụng và giới hạn của auto-escaping trong template engine khi có raw HTML hoặc safe-markup escape hatch ra sao?"
+        knowledge: "Cơ chế và giới hạn của auto-escaping: auto-escaping mặc định thường chỉ bảo vệ tốt ngữ cảnh HTML text hoặc thuộc tính đặt trong dấu nháy, nhưng không tự động an toàn khi nội suy vào inline `<script>`, `<style>`, thuộc tính không nháy hoặc URL `href` (`javascript:`). Ngoài ra, các hàm tắt bảo vệ như `raw`, `safe`, `dangerouslySetInnerHTML`, `{{{...}}}` sẽ vô hiệu hóa hoàn toàn auto-escaping; chỉ được phép dùng escape hatch này cho đầu ra đã qua HTML sanitizer tin cậy và phải kiểm soát chặt qua code review/linting."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định DOM sink nguy hiểm như innerHTML và lựa chọn API DOM an toàn hơn để cập nhật nội dung như thế nào?"
+        knowledge: "Phân biệt sink phân tích mã (execution/HTML-parsing sinks) và sink văn bản thuần trong DOM: các sink như `innerHTML`, `outerHTML`, `document.write`, `insertAdjacentHTML`, `eval`, `Function`, `setTimeout(string)` hoặc gán `location`/`href` trực tiếp sẽ diễn giải chuỗi thành HTML hoặc mã thực thi. Khi chỉ cập nhật văn bản, ưu tiên dùng `textContent`, `innerText` hoặc API tạo node tường minh (`createElement`, `setAttribute` sau khi kiểm tra tên/scheme thuộc tính); nếu buộc phải chèn HTML động thì phải sanitize phía client bằng thư viện chuẩn (như DOMPurify) ngay trước sink."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt reflected, stored và DOM-based XSS qua nguồn dữ liệu và vị trí thực thi payload ra sao?"
+        knowledge: "Phân loại ba dạng XSS theo luồng dữ liệu (source -> sink): Reflected XSS nhận payload từ request hiện tại và được server phản hồi trực tiếp vào HTML response; Stored XSS lưu payload vào kho lưu trữ (DB, log, file) rồi được server hoặc API trả lại cho nhiều người dùng sau đó; DOM-based XSS xảy ra hoàn toàn ở phía trình duyệt khi mã JavaScript đọc dữ liệu từ nguồn không tin cậy (source như `location.search`, `location.hash`, `postMessage`) và ghi vào DOM sink nguy hiểm mà không cần server đưa payload vào HTML tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quy trình kiểm tra context trước khi render dữ liệu vào HTML, attribute, script, style hoặc URL như thế nào?"
+        knowledge: "Quy trình context-aware rendering: trước khi đưa biến vào template hoặc DOM, xác định chính xác vị trí cấu trúc (HTML body, quoted attribute, CSS property/value, URL attribute, hay JS string/data block). Không cho phép nội suy vào ngữ cảnh không an toàn (như tên thẻ động, tên thuộc tính động, event handler, khối `<style>` tự do); áp dụng đúng bộ encoder hoặc trình kiểm tra allowlist tương ứng với ngữ cảnh đó và tránh lồng ghép nhiều ngữ cảnh khó kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá Content Security Policy hỗ trợ giảm tác động XSS và những hạn chế khi ứng dụng vẫn có unsafe-inline ra sao?"
+        knowledge: "Vai trò defense-in-depth của Content Security Policy (CSP): CSP không thay thế được output encoding hay sanitization nhưng giúp hạn chế nguồn tải script, chặn inline script và ngăn gửi dữ liệu ra ngoài qua `script-src`, `object-src 'none'`, `base-uri`. Nếu cấu hình vẫn giữ `'unsafe-inline'` hoặc `'unsafe-eval'`, hoặc cho phép whitelist domain rộng có JSONP/AngularJS bypass, kẻ tấn công vẫn thực thi được mã khi có lỗ hổng XSS; cần hướng tới CSP nghiêm ngặt dùng cryptographic nonce ngẫu nhiên theo request hoặc hash."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định khi nào cần HTML sanitization cho nội dung rich text và lựa chọn allowlist tag, attribute, protocol như thế nào?"
+        knowledge: "Nguyên tắc HTML sanitization cho rich text: chỉ sử dụng khi nghiệp vụ yêu cầu người dùng soạn thảo định dạng HTML (bài viết, bình luận rich text) mà output encoding sẽ làm mất thẻ định dạng. Bộ sanitizer phải phân tích HTML thành cây DOM chuẩn (không dùng regex), lọc theo allowlist tối thiểu cho phép thẻ an toàn (`p`, `b`, `i`, `ul`, `a`), thuộc tính an toàn (cấm toàn bộ `on*`, cân nhắc cấm `style` phức tạp hoặc lọc CSS property chặt chẽ) và kiểm tra scheme trong `href`/`src` (`https:`, `http:`), đồng thời bảo đảm đồng nhất parser giữa sanitizer và trình duyệt để tránh mutation XSS (mXSS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt HTML sanitizer với output encoder và giải thích vì sao chúng không thể thay thế lẫn nhau ra sao?"
+        knowledge: "Vai trò không thể thay thế giữa output encoder và HTML sanitizer: output encoder chuyển mọi thẻ HTML thành ký tự văn bản hiển thị nguyên văn (`<b>` thành `&lt;b&gt;`), phù hợp cho dữ liệu thuần túy (tên, tiêu đề, bình luận text) nhưng phá hỏng giao diện nếu dùng cho rich text. Ngược lại, HTML sanitizer giữ lại cấu trúc thẻ HTML hợp lệ theo allowlist và loại bỏ thành phần độc hại, nhưng nếu dùng nhầm sanitizer cho ngữ cảnh JavaScript string, thuộc tính hoặc URL thì vẫn có thể bị XSS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn ngăn double encoding hoặc double decoding làm hiển thị sai dữ liệu và mở ra đường bypass XSS như thế nào?"
+        knowledge: "Quản lý vòng đời dữ liệu tránh encode/decode lệch pha: dữ liệu lưu trong DB nên ở dạng chưa HTML-encode (raw đã qua validation/sanitization phù hợp) và chỉ encode đúng một lần tại lớp render cuối cùng theo đúng ngữ cảnh. Double encoding làm giao diện hiện `&amp;amp;` sai lệch và thường khiến lập trình viên tắt auto-escape để sửa lỗi, vô tình tạo XSS; ngược lại double decoding (ví dụ server trả chuỗi đã encode rồi JS giải mã lại trước khi gán `innerHTML`) làm vô hiệu hóa lớp bảo vệ ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế kiểm thử XSS theo từng context gồm HTML body, attribute, JavaScript string và URL như thế nào?"
+        knowledge: "Chiến lược kiểm thử XSS theo ngữ cảnh (context-specific testing): không chỉ thử một chuỗi `<script>alert(1)</script>` cho mọi nơi mà phải chọn payload thăm dò đặc trưng cho từng điểm chèn—dùng `<img src=x onerror=...>` cho HTML body, thoát dấu nháy `\" autofocus onfocus=...` cho attribute, thoát chuỗi `';...//` hoặc `</script>` cho inline JS, và `javascript:...` hoặc `data:` (kể cả ký tự trắng/mã hóa) cho URL attribute, nhằm xác minh cơ chế encode/validation ở từng ngữ cảnh thực sự có hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phòng chống SQL Injection"
+    questions:
+      - index: 0
+        question: "Bạn phòng chống SQL injection bằng parameterized query và xác định trường hợp tên bảng hoặc cột không thể bind như giá trị ra sao?"
+        knowledge: "Cơ chế Parameterized Query (Prepared Statement): tách biệt hoàn toàn cấu trúc câu lệnh SQL được biên dịch trước với dữ liệu tham số truyền vào qua placeholder (`?`, `:name`), khiến engine DB không bao giờ diễn giải giá trị bind thành từ khóa hay toán tử SQL. Tuy nhiên, bind parameter chỉ áp dụng cho giá trị literal (như trong `WHERE`, `INSERT VALUES`, `UPDATE SET`); các thành phần định danh cấu trúc như tên bảng, tên cột, từ khóa `ASC/DESC` hoặc danh sách cột không thể bind được mà phải ánh xạ qua allowlist tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn allowlist cho dynamic sort column hoặc order direction thay vì nối trực tiếp input vào SQL như thế nào?"
+        knowledge: "Kiểm soát thành phần SQL động không thể bind: khi cần sắp xếp hoặc lọc theo cột động, không nhận trực tiếp tên cột hay hướng sắp xếp để ghép vào câu truy vấn (kể cả khi đặt trong dấu nháy/backtick vẫn có thể bị escape hoặc lộ cấu trúc DB). Phải dùng bảng ánh xạ cố định (enum/map từ khóa API sang định danh cột nội bộ được phép) cho `ORDER BY` và ép `ASC`/`DESC` theo nhị phân allowlist, trả lỗi hợp lệ nếu giá trị không nằm trong map."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá nguy cơ SQL injection còn tồn tại trong stored procedure, ORM native query hoặc query builder ra sao?"
+        knowledge: "Nhận diện SQLi trong các lớp trừu tượng hiện đại: dùng stored procedure hay ORM không tự động miễn nhiễm SQL injection. Lỗ hổng vẫn xảy ra nếu bên trong stored procedure dùng câu lệnh nối chuỗi động (`EXEC(@sql)`, `EXECUTE IMMEDIATE`), nếu ORM gọi native query/raw SQL hoặc dùng nội suy chuỗi trong các hàm như `.where(\"name = '\" + input + \"'\")` thay vì tham số hóa, hoặc khi query builder cho phép truyền trực tiếp biểu thức thô vào `orderByRaw`/`selectRaw`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt escaping SQL thủ công với parameter binding và lý do không nên tự xây dựng cơ chế quoting như thế nào?"
+        knowledge: "Hạn chế của manual SQL escaping so với parameter binding: tự escape dấu nháy đơn hoặc ký tự đặc biệt rất dễ sai sót do khác biệt giữa các hệ quản trị CSDL (MySQL backslash vs ANSI SQL, chế độ `NO_BACKSLASH_ESCAPES`), lỗi đa byte/encoding ký tự (như GBK/Shift-JIS ăn mất backslash), hoặc áp dụng sai cho giá trị số không nằm trong dấu nháy. Parameter binding truyền dữ liệu qua giao thức nhị phân/tách biệt ở tầng driver và DB engine nên loại bỏ hoàn toàn phụ thuộc vào cú pháp quoting."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định cách xử lý dữ liệu tìm kiếm có ký tự wildcard để tránh thay đổi ngoài ý muốn ngữ nghĩa LIKE query ra sao?"
+        knowledge: "Xử lý wildcard trong toán tử `LIKE`: dù đã dùng parameterized query để ngăn SQL injection, các ký tự đại diện của `LIKE` như `%`, `_` (và `[` trong một số DB như SQL Server) bên trong chuỗi tham số vẫn có thể làm thay đổi ngữ nghĩa tìm kiếm (trả về toàn bộ bảng hoặc gây wildcard DoS làm chậm truy vấn). Cần escape các ký tự wildcard theo ký tự `ESCAPE` tường minh của DB trước khi ghép `%` ở hai đầu và đặt vào bind parameter, kết hợp giới hạn độ dài từ khóa tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phòng chống Command Injection và Thực thi Tiến trình An toàn"
+    questions:
+      - index: 0
+        question: "Bạn phòng chống command injection khi ứng dụng gọi tiến trình hệ điều hành từ input người dùng như thế nào?"
+        knowledge: "Chiến lược phòng chống OS Command Injection: trước hết ưu tiên sử dụng thư viện/API gốc của ngôn ngữ hoặc hệ thống thay vì gọi tiến trình ngoài (như nén file, xử lý ảnh, gửi mail bằng thư viện thay vì CLI). Khi bắt buộc gọi tiến trình ngoài, tuyệt đối không truyền chuỗi lệnh ghép từ input vào shell; sử dụng API thực thi trực tiếp theo mảng đối số, áp dụng allowlist nghiêm ngặt cho giá trị đầu vào và chạy tiến trình với quyền tối thiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn API thực thi process với danh sách đối số tách biệt thay vì ghép chuỗi shell ra sao?"
+        knowledge: "Cơ chế thực thi không qua shell (shell-less execution): các API dạng `execFile(cmd, args[])`, `ProcessBuilder(List<String>)` hoặc `subprocess.run(args, shell=False)` gọi trực tiếp lời gọi hệ thống tạo tiến trình (`execve`/`CreateProcess`) với mảng `argv` rời rạc, không khởi chạy `/bin/sh -c` hay `cmd.exe /c`. Nhờ vậy các ký tự metacharacter của shell (`;`, `|`, `&`, `&&`, `` ` ``, `$()`, `>`) trong phần tử đối số chỉ được truyền như chuỗi dữ liệu thuần túy chứ không bị phân tách thành lệnh phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm soát executable, option và working directory để input không thể biến thành tham số lệnh nguy hiểm như thế nào?"
+        knowledge: "Kiểm soát toàn diện cấu hình gọi tiến trình (Argument Injection & Binary Hijacking): luôn chỉ định đường dẫn tuyệt đối của executable cố định (không lấy tên lệnh từ input, không phụ thuộc biến môi trường `PATH` hay truyền biến môi trường không kiểm soát như `LD_PRELOAD`), giữ cố định các flag/option hoặc chọn theo allowlist, và kiểm soát chặt `working directory` an toàn. Điều này ngăn cả việc input không thoát shell nhưng lại chèn thêm flag nguy hiểm vào công cụ (ví dụ `--checkpoint-action=exec=...` ở `tar` hoặc `-oProxyCommand` ở `ssh`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý tên file bắt đầu bằng dấu gạch ngang hoặc chứa ký tự đặc biệt khi truyền vào command-line tool như thế nào?"
+        knowledge: "Phòng chống Argument/Option Injection qua tên tệp: ngay cả khi không dùng shell, một tên tệp như `-rf` hoặc `--output=/etc/cron...` truyền vào mảng đối số vẫn có thể bị chương trình CLI phân tích nhầm thành option/flag thay vì đường dẫn tệp. Cách xử lý chuẩn là chèn dấu kết thúc tùy chọn `--` trước các đối số đường dẫn (nếu công cụ hỗ trợ chuẩn POSIX/GNU), hoặc chuẩn hóa đường dẫn tệp thành đường dẫn tuyệt đối hoặc bắt đầu bằng `./` (như `./-file`), đồng thời kiểm tra allowlist tên tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định khi nào cần shell invocation và cách giảm rủi ro khi không thể tránh dùng shell ra sao?"
+        knowledge: "Đánh giá ngoại lệ khi buộc phải gọi shell: chỉ chấp nhận shell invocation khi công cụ bắt buộc phụ thuộc tính năng shell phức tạp không thể tách bằng pipe/redirect của code ứng dụng (rất hiếm trong backend chuẩn). Khi bất khả kháng, phải khóa cứng mẫu lệnh tĩnh không cho phép input quyết định cấu trúc lệnh, kiểm tra mọi biến đầu vào bằng allowlist ký tự cực hẹp (chỉ chữ-số/ký tự an toàn tuyệt đối, không chỉ escape denylist vì khác biệt giữa sh/bash/cmd/PowerShell), hoặc truyền dữ liệu qua `stdin`/tệp tạm thay vì dòng lệnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo mật Log và Chống Rò rỉ Dữ liệu qua API"
+    questions:
+      - index: 0
+        question: "Bạn ngăn log injection khi input chứa newline, carriage return hoặc ký tự giả mạo mức độ log như thế nào?"
+        knowledge: "Cơ chế Log Injection (Log Forging / CRLF Injection): nếu ghi trực tiếp chuỗi chưa làm sạch vào file log dạng văn bản nhiều dòng, kẻ tấn công có thể chèn `\\r`, `\\n` hoặc chuỗi giả lập định dạng thời gian/mức độ `[INFO]`/`[ERROR]` để tạo bản ghi giả đánh lừa điều tra viên, xóa dấu vết hoặc chèn mã điều khiển ANSI/terminal vào công cụ xem log. Cần loại bỏ hoặc encode ký tự xuống dòng và ký tự điều khiển (`\\r`, `\\n`, `\\t`, ANSI escape) trước khi ghi log, hoặc dùng structured logging tự động escape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế structured logging để dữ liệu người dùng không thể giả mạo ranh giới giữa các trường log ra sao?"
+        knowledge: "Lợi ích bảo mật của Structured Logging (như JSON log): thay vì ghép chuỗi tự do dễ bị phá cấu trúc, mỗi bản ghi log được serialize thành các cặp key-value chuẩn bằng serializer JSON/log framework chính thức. Serializer sẽ tự động escape dấu nháy kép, backslash và ký tự xuống dòng thành `\\n`, khóa chặt input của người dùng nằm trong một trường giá trị duy nhất (như `\"userAgent\": \"...\"`) nên không thể chèn thêm key giả mạo như `\"severity\": \"CRITICAL\"` hay tách thành dòng log mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định trường nào cần redact như password, access token, session ID và thông tin định danh trước khi ghi log như thế nào?"
+        knowledge: "Chính sách phân loại và làm sạch dữ liệu trước khi ghi log (Log Redaction): tuyệt đối không ghi vào log các bí mật xác thực (mật khẩu thô, PIN, API key, access/refresh token, private key, session ID, mã OTP, header `Authorization`/`Cookie`) và hạn chế tối đa PII/dữ liệu tài chính nhạy cảm (số thẻ, CCCD) trừ khi ẩn hóa theo chuẩn tuân thủ. Cần kết hợp chính sách ghi log theo allowlist (chỉ log trường cần thiết) với bộ lọc tự động redact ở tầng logger/HTTP interceptor để chặn rò rỉ từ ngoại lệ hoặc request dump."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt correlation ID an toàn với dữ liệu người dùng không nên đưa trực tiếp vào log ra sao?"
+        knowledge: "Quản lý Correlation ID / Request ID đáng tin cậy: header như `X-Request-ID` hay `X-Correlation-ID` do client gửi lên thuộc vùng untrusted và có thể chứa payload log injection, chuỗi quá dài gây phình log hoặc giá trị trùng lặp gây nhiễu truy vết. Ứng dụng tại gateway/edge nên tự sinh correlation ID (như UUIDv4/trace ID chuẩn) hoặc xác thực định dạng cực chặt (chỉ ký tự hex/UUID độ dài cố định) trước khi gắn vào ngữ cảnh log và tách biệt với dữ liệu nghiệp vụ do người dùng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý lỗi API để không trả stack trace, câu SQL, đường dẫn nội bộ hoặc secret trong response như thế nào?"
+        knowledge: "Nguyên tắc Fail-Secure Error Handling cho API: mọi ngoại lệ chưa bắt phải đi qua global exception handler tập trung để ánh xạ thành phản hồi lỗi chuẩn (như RFC 9457 Problem Details) chỉ gồm mã lỗi, thông điệp tổng quát và `traceId`/`correlationId`. Môi trường production phải tắt chế độ debug/whitelabel error page để tuyệt đối không trả stack trace, câu truy vấn SQL, đường dẫn tệp hệ thống, biến môi trường hay cấu hình kết nối ra HTTP response."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế response DTO theo allowlist field để tránh lộ thuộc tính nội bộ hoặc dữ liệu của đối tượng liên quan ra sao?"
+        knowledge: "Phòng chống Excessive Data Exposure bằng explicit Response DTO: thay vì trả thẳng entity của database/ORM hoặc dùng cơ chế loại trừ field (denylist `@JsonIgnore` dễ bị sót khi thêm cột mới), phải định nghĩa lớp DTO/ViewModel riêng theo nguyên tắc allowlist chỉ chứa đúng những trường client được phép xem theo vai trò và ngữ cảnh API. Quá trình ánh xạ từ domain/entity sang DTO phải tường minh và kiểm soát độ sâu đối tượng liên kết (tránh tự động serialize toàn bộ quan hệ nested)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt dữ liệu được phép lưu trong database với dữ liệu được phép xuất hiện trong API response như thế nào?"
+        knowledge: "Tách biệt mô hình lưu trữ (Persistence Model) và mô hình trao đổi API (Presentation/Contract Model): cơ sở dữ liệu lưu nhiều thông tin phục vụ xác thực, kiểm toán nội bộ, trạng thái vận hành, khóa mật mã hoặc dữ liệu nhạy cảm của người dùng (như `passwordHash`, `mfaSecret`, `internalNotes`, `deletedAt`, khóa nội bộ). Hợp đồng API chỉ nên phản ánh phần dữ liệu cần thiết cho tác vụ giao diện/tích hợp tại thời điểm gọi và được lọc theo quyền truy cập thực tế của caller."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định cách mask hoặc truncate dữ liệu nhạy cảm khi hiển thị trong log, audit record và API response ra sao?"
+        knowledge: "Kỹ thuật Data Masking và Truncation theo mục đích sử dụng: với bí mật xác thực (mật khẩu, token, CVV), phải redact hoàn toàn (`[REDACTED]`), không mask một phần. Với định danh cần đối chiếu nghiệp vụ hoặc hiển thị UI (như số thẻ 4 số cuối, email che phần giữa, số điện thoại che giữa), chỉ giữ lượng ký tự tối thiểu đủ nhận diện ở tầng xử lý/backend trước khi gửi ra API hoặc ghi audit log, đảm bảo thông tin còn lại không đủ để khôi phục hoặc liên kết trái phép dữ liệu nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn HTTP status và error code nhất quán mà không tiết lộ tài nguyên hoặc quy tắc bảo mật nội bộ như thế nào?"
+        knowledge: "Thiết kế phản hồi lỗi chống dò quét thông tin (Information Disclosure & Enumeration): tránh trả lỗi phân biệt quá chi tiết giữa 'sai tên đăng nhập' và 'sai mật khẩu', hoặc để lộ sự tồn tại của tài nguyên riêng tư (cân nhắc nhất quán `404` hoặc `403` theo thiết kế phân quyền để tránh IDOR enumeration). Áp dụng mã HTTP chuẩn (`400`, `401`, `403`, `404`, `422`, `500`) kết hợp mã lỗi nghiệp vụ nội bộ trừu tượng hóa, không mô tả cụ thể ngưỡng khóa tài khoản hay quy tắc kiểm tra bảo mật nội bộ trong thông báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra nguy cơ API trả quá nhiều trường do serialize trực tiếp entity hoặc object domain như thế nào?"
+        knowledge: "Cách phát hiện và rà soát Excessive Data Exposure trong mã nguồn và kiểm thử: kiểm tra ở tầng controller/handler xem có trả trực tiếp ORM entity, map/record thô từ DB hay dùng lazy-loading serialization không; rà soát các cấu hình serializer mặc định (như serialize mọi getter/thuộc tính public). Ở mức kiểm thử, đối chiếu JSON response thực tế của mọi endpoint với OpenAPI schema kỳ vọng (contract testing) và viết test tự động khẳng định các trường nhạy cảm nội bộ không xuất hiện trong payload trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Bảo mật File Upload, Giải nén Archive và Download"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế file upload validation theo extension, MIME type và file signature mà không tin riêng một trường do client khai báo ra sao?"
+        knowledge: "Kiểm tra đa lớp cho File Upload: header `Content-Type` và tên tệp gửi trong multipart request hoàn toàn do client kiểm soát và dễ bị giả mạo. Cần kiểm tra đồng thời: (1) extension theo allowlist (cẩn thận tên tệp có hai phần mở rộng như `shell.php.jpg` hoặc null byte), (2) kiểm tra magic bytes / file signature thực tế ở phần đầu (và cấu trúc) tệp để xác định đúng định dạng nhị phân, đối chiếu khớp với extension và loại MIME cho phép, và (3) nếu là ảnh/tài liệu có thể cân nhắc re-encode/re-process để loại bỏ payload ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm soát tên file do người dùng cung cấp để tránh path traversal, ghi đè file và lộ cấu trúc thư mục như thế nào?"
+        knowledge: "Ngắt liên kết giữa tên tệp người dùng cung cấp và đường dẫn lưu trữ vật lý: không dùng trực tiếp `originalFilename` làm tên tệp trên đĩa (dễ gây path traversal `../../`, đụng độ/ghi đè tệp người dùng khác, lỗi ký tự đặc biệt theo OS hoặc lộ thông tin tên gốc). Hệ thống phải sinh định danh lưu trữ ngẫu nhiên an toàn (UUID) không phần mở rộng hoặc gắn phần mở rộng đã chuẩn hóa theo allowlist; nếu cần hiển thị lại tên gốc khi tải về, chỉ giữ phần basename đã làm sạch ký tự điều khiển/dấu phân tách trong metadata database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế lưu trữ upload ngoài web root và cấp quyền truy cập file qua một luồng kiểm soát riêng như thế nào?"
+        knowledge: "Cách ly lưu trữ tệp tải lên (Storage Isolation): lưu tệp ở thư mục ngoài web root của web server hoặc trên object storage riêng biệt (như bucket S3 private không gắn static file execution/public listing) để kẻ tấn công không thể gọi URL trực tiếp kích hoạt thực thi mã phía server. Việc truy xuất tệp phải đi qua một endpoint/controller trung gian của ứng dụng hoặc signed URL ngắn hạn sau khi đã xác thực người dùng, kiểm tra quyền sở hữu/ủy quyền (authorization) và áp đặt header tải xuống an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định giới hạn kích thước file, số file, archive expansion ratio và thời gian xử lý để chống zip bomb ra sao?"
+        knowledge: "Phòng chống Zip Bomb / Decompression Bomb: một tệp nén dung lượng nhỏ có thể bung ra hàng gigabyte dữ liệu hoặc hàng chục nghìn tệp lồng nhau làm cạn đĩa, tràn bộ nhớ và treo CPU. Cần thiết lập hạn mức nghiêm ngặt trong suốt quá trình đọc luồng giải nén (không tin kích thước khai báo trong header tệp nén vì có thể bị làm giả): giới hạn tổng dung lượng đã giải nén tối đa, số lượng entry tối đa, độ sâu giải nén lồng nhau, tỷ lệ nén bất thường (compression ratio) và timeout/bộ nhớ cho tác vụ giải nén."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý archive extraction để ngăn Zip Slip và đường dẫn giải nén thoát khỏi thư mục đích như thế nào?"
+        knowledge: "Cơ chế lỗ hổng Zip Slip và biện pháp ngăn chặn: tên entry bên trong tệp nén (ZIP, TAR, 7z) có thể chứa chuỗi `../../` hoặc đường dẫn tuyệt đối; nếu thư viện hoặc code nối thẳng tên entry vào thư mục đích rồi ghi tệp, nó sẽ ghi đè tệp tùy ý ngoài thư mục giải nén. Trước khi tạo hoặc ghi bất kỳ entry nào, bắt buộc phải ghép đường dẫn đích, tính canonical path của đường dẫn đích và xác minh nó bắt đầu chính xác bằng canonical path của thư mục đích (kèm dấu phân tách thư mục), từ chối ngay toàn bộ archive nếu có bất kỳ entry vi phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra symbolic link, nested archive và file polyglot khi tiếp nhận tệp không tin cậy ra sao?"
+        knowledge: "Xử lý các kỹ thuật ẩn giấu và vượt kiểm tra nâng cao trong tệp: (1) với tệp nén, phát hiện và từ chối mọi entry kiểu symbolic link / hard link để tránh trỏ ra ngoài thư mục đích khi đọc/ghi tiếp theo; (2) với nested archive (tệp nén trong tệp nén), giới hạn độ sâu đệ quy bằng 0 hoặc mức tối thiểu và áp dụng hạn mức tổng cộng; (3) với polyglot file (một tệp hợp lệ đồng thời ở nhiều định dạng như GIFAR, JPEG+HTML/JS), dùng cơ chế tái tạo/chuyển mã (re-encoding ảnh, loại bỏ metadata/EXIF) và phục vụ trên domain tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức quarantine, malware scanning và trạng thái file trước khi cho phép ứng dụng hoặc người dùng tải xuống như thế nào?"
+        knowledge: "Quy trình cách ly và kiểm duyệt tệp theo trạng thái (Quarantine Pattern): tệp mới tải lên được đưa vào vùng cách ly riêng (quarantine bucket/folder) ở trạng thái `PENDING_SCAN`, hoàn toàn không hiển thị hoặc cho phép xử lý/tải xuống bởi người dùng cuối. Một worker độc lập thực hiện quét mã độc (antivirus/CDR), kiểm tra định dạng và chữ ký nhị phân; chỉ khi đạt yêu cầu mới chuyển trạng thái sang `CLEAN`/`AVAILABLE` và di chuyển sang kho lưu trữ chính, ngược lại đánh dấu `QUARANTINED`/`REJECTED` và xóa an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế download response với Content-Disposition và X-Content-Type-Options để giảm nguy cơ browser diễn giải sai nội dung như thế nào?"
+        knowledge: "Kiểm soát HTTP header khi trả tệp tải xuống: thiết lập `X-Content-Type-Options: nosniff` để ngăn trình duyệt tự đoán (MIME sniffing) nội dung tệp văn bản/binary thành HTML hoặc JavaScript thực thi được; thiết lập `Content-Type` chính xác theo kết quả kiểm định phía server (hoặc `application/octet-stream` cho tệp không cần xem trực tiếp); và cấu hình `Content-Disposition` đúng cách cùng tên tệp đã được làm sạch ký tự nháy, xuống dòng và đường dẫn (dùng chuẩn `filename*` UTF-8 hợp lệ) để tránh header injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định khi nào nên dùng Content-Disposition attachment thay vì inline cho loại file do người dùng tải lên như thế nào?"
+        knowledge: "Phân biệt `Content-Disposition: attachment` và `inline`: `inline` cho phép trình duyệt tự động hiển thị nội dung ngay trong cửa sổ cùng origin của ứng dụng, dễ dẫn đến thực thi script nếu tệp là HTML, SVG, XML hay PDF có kịch bản nhúng. Với hầu hết tệp do người dùng tải lên, mặc định phải dùng `attachment` để ép trình duyệt lưu về máy thay vì mở thực thi; chỉ dùng `inline` cho các loại an toàn đã được kiểm chứng/tái mã hóa (như ảnh raster PNG/JPEG) hoặc phục vụ qua một origin/domain sandbox tách biệt hoàn toàn với domain chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý SVG, HTML hoặc file văn bản do người dùng cung cấp để ngăn nội dung chủ động chạy trong origin của ứng dụng ra sao?"
+        knowledge: "Rủi ro Stored XSS từ tệp tĩnh tưởng chừng vô hại: định dạng SVG (là XML hỗ trợ `<script>`, `onload`, `<foreignObject>`) và HTML có thể chạy JavaScript với đầy đủ quyền truy cập cookie/DOM của origin phục vụ nếu trả về `inline` trên domain chính; ngay cả file `.txt` cũng có thể bị sniff nếu thiếu `nosniff`. Biện pháp gồm: phục vụ nội dung người dùng tải lên từ một domain riêng biệt không chia sẻ cookie/origin (sandbox domain), ép `Content-Disposition: attachment`, chặn hoặc sanitize SVG bằng bộ lọc XML/SVG chuyên dụng và kèm `Content-Security-Policy: sandbox` hoặc `default-src 'none'`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn bảo đảm file upload không bị thực thi do cấu hình web server hoặc mapping MIME không an toàn như thế nào?"
+        knowledge: "Củng cố hạ tầng phục vụ tệp (Server Hardening): ngay cả khi lọc tệp ở ứng dụng, lỗi cấu hình web server (như thư mục upload nằm trong document root, bật thực thi PHP/JSP/CGI trong thư mục lưu trữ, lỗi phân giải đa phần mở rộng kiểu `evil.php.png` trong Apache `mod_mime`, hoặc tệp `.htaccess`/`web.config` bị ghi đè) vẫn dẫn đến RCE. Phải đặt thư mục upload ngoài web root, tắt hoàn toàn handler thực thi script trên đường dẫn lưu tệp, không cho upload file cấu hình máy chủ và thu hồi quyền thực thi (`noexec`) trên phân vùng lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử và Xác minh An toàn Input/Output"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn test cases cho input validation và output encoding dựa trên ranh giới ngữ cảnh và các kiểu biểu diễn khác nhau như thế nào?"
+        knowledge: "Thiết kế bộ test case theo ranh giới và biểu diễn dữ liệu (Boundary & Representation Testing): bao phủ giá trị biên (độ dài 0, min, max, max+1), kiểu dữ liệu lệch (null, mảng thay vì chuỗi, số âm/NaN/tràn bit), các biến thể mã hóa (UTF-8 đa byte, Unicode NFKC tương đương, ký tự điều khiển, double percent-encoding) và đối chiếu từng ngữ cảnh đầu ra riêng biệt (HTML body, attribute, JS, URL, JSON) kèm trường hợp dữ liệu hợp lệ chứa ký tự đặc biệt (như `O'Reilly`, `a & b`) để tránh false positive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế fuzzing hoặc property-based tests để phát hiện parser crash, bypass canonicalization và lỗi xử lý ký tự như thế nào?"
+        knowledge: "Ứng dụng Fuzzing và Property-based Testing trong bảo mật I/O: thay vì chỉ dựa vào test ví dụ tĩnh, dùng fuzzing/property-based testing sinh lượng lớn chuỗi đột biến ngẫu nhiên (ký tự điều khiển, byte không hợp lệ, lồng ghép sâu, Unicode dị thường) để kiểm tra các bất biến bảo mật: parser không crash hay treo quá thời gian (ReDoS/DoS), mọi input sau canonicalization đều giữ đúng thuộc tính an toàn (idempotency), và quá trình decode-encode vòng lặp không làm lọt ký tự cấm qua ranh giới bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng regression tests cho SQL injection, command injection, XSS, path traversal và log injection ra sao?"
+        knowledge: "Xây dựng bộ Regression Test tự động gắn với từng lớp lỗ hổng I/O: mỗi điểm tiếp nhận và xuất dữ liệu trọng yếu (và mọi lỗ hổng từng phát hiện) đều cần test tự động khẳng định payload đặc trưng bị từ chối hoặc vô hiệu hóa đúng cơ chế—ví dụ payload SQLi không làm thay đổi cấu trúc truy vấn/số dòng trả về, đối số chứa metacharacter shell không thực thi lệnh phụ, payload XSS xuất ra dưới dạng text an toàn trong đúng DOM/HTML context, đường dẫn `../`/symlink bị chặn trước khi mở tệp và chuỗi chứa `\\r\\n` không tạo dòng log giả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử toàn bộ luồng input-to-output qua API, database, template và log để phát hiện lỗi encode sai tầng như thế nào?"
+        knowledge: "Kiểm thử tích hợp đầu-cuối (End-to-End Taint/Flow Verification): lỗ hổng encode sai tầng (như HTML-encode trước khi lưu DB dẫn đến hỏng dữ liệu khi xuất JSON/email, hoặc XSS xuất hiện ở luồng bất đồng bộ) chỉ lộ ra khi kiểm thử xuyên suốt chuỗi Input -> Validation -> DB/Queue -> Output/Log. Cần theo dõi một giá trị mang ký tự đặc biệt (`<>&\"'\\n%`) đi qua toàn bộ vòng đời: xác minh giá trị lưu trong DB giữ nguyên bản đúng nghĩa, log dạng structured không vỡ cấu trúc, JSON API serialize đúng và giao diện HTML/JS hiển thị nguyên vẹn không thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định bằng chứng cần thu để chứng minh một biện pháp validation, encoding hoặc file handling đã chặn được payload nguy hiểm mà không làm hỏng dữ liệu hợp lệ như thế nào?"
+        knowledge: "Tiêu chí bằng chứng xác minh hai chiều (Security Efficacy & Functional Integrity Evidence): bằng chứng kiểm chứng không chỉ chứng minh payload tấn công bị chặn/vô hiệu hóa (HTTP status từ chối, log cảnh báo không có side effect, output đã escape đúng context, tệp ngoài `baseDir` không bị tạo/đọc) mà còn phải chứng minh không phá vỡ dữ liệu nghiệp vụ hợp lệ (round-trip preservation cho tên có dấu nháy/Unicode, URL hợp lệ hoạt động đúng, tệp hợp lệ vẫn tải lên và đọc lại nguyên vẹn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

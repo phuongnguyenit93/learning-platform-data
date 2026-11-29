@@ -1,0 +1,482 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Lưu trữ mật khẩu, Hashing và chính sách mật khẩu"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng lưu mật khẩu người dùng bằng SHA-256 trực tiếp, không salt; sau khi database bị lộ, attacker có thể dùng rainbow table và GPU để dò nhiều mật khẩu phổ biến rất nhanh."
+        resolve: "Chuyển sang thuật toán băm mật khẩu chuyên dụng có salt ngẫu nhiên riêng cho từng tài khoản như Argon2id, kết hợp cơ chế nâng cấp hash dần khi người dùng đăng nhập thành công (verify SHA-256 cũ rồi băm lại ngay). Nếu không thể đợi người dùng tự đăng nhập, có thể băm bọc tạm thời các hash cũ trong cơ sở dữ liệu bằng Argon2id/HMAC hoặc buộc đặt lại mật khẩu cho tài khoản rủi ro cao."
+        knowledge: "SHA-256 là hàm băm mật mã đa dụng tối ưu cho tốc độ trên CPU/GPU và không tự thêm salt, nên hai mật khẩu giống nhau cho ra cùng digest và dễ bị tra cứu bằng rainbow table hoặc brute-force hàng tỷ phép thử mỗi giây khi lộ cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống đã thêm salt riêng cho từng mật khẩu nhưng vẫn dùng hash nhanh một vòng; nhóm cần đánh giá password hashing chuyên dụng như Argon2id, scrypt hoặc bcrypt với cost phù hợp để làm chậm dò offline."
+        resolve: "Thay thế hàm băm nhanh một vòng bằng Argon2id (ưu tiên nếu thư viện hỗ trợ), hoặc scrypt/bcrypt nếu bị giới hạn hạ tầng cũ; cấu hình memory, iterations và parallelism theo benchmark thực tế trên server để mỗi lần xác minh tốn khoảng vài chục đến vài trăm mili-giây mà không gây quá tải DoS khi đăng nhập đồng thời."
+        knowledge: "Salt ngẫu nhiên chống rainbow table và tấn công hàng loạt lên nhiều tài khoản cùng lúc, nhưng không làm chậm việc dò từng mật khẩu riêng lẻ; các thuật toán KDF chuyên dụng (Argon2id, scrypt, bcrypt) bổ sung yếu tố tốn bộ nhớ (memory-hard) và chi phí CPU có thể điều chỉnh để triệt tiêu lợi thế phần cứng song song như GPU/ASIC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dùng bcrypt nhưng cấu hình cost quá thấp từ nhiều năm trước; năng lực phần cứng hiện tại khiến chi phí thử mỗi mật khẩu không còn phù hợp với rủi ro."
+        resolve: "Đo lại thời gian xử lý bcrypt trên phần cứng sản xuất hiện tại để chọn mức cost mới cân bằng giữa bảo mật và độ trễ chấp nhận được (mục tiêu thường khoảng 100-300 ms mỗi lần verify dưới tải bình thường), lưu định danh phiên bản/cost trong chuỗi hash để nâng cấp có kiểm soát và kiểm tra giới hạn 72 byte đầu vào của bcrypt."
+        knowledge: "Tham số cost của bcrypt quyết định số vòng lặp theo hàm mũ (2^cost); khi năng lực tính toán phần cứng tăng theo thời gian, cùng một giá trị cost sẽ giảm chi phí tấn công offline. Ngoài ra, bcrypt truyền thống cắt ngắn đầu vào tại 72 byte và không có tính chất memory-hard mạnh như Argon2id."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm nâng cost Argon2id cho mật khẩu mới nhưng không có chiến lược rehash sau đăng nhập; tài khoản cũ tiếp tục dùng tham số yếu trong thời gian dài."
+        resolve: "Triển khai cơ chế lazy rehashing (rehash-on-login): khi người dùng đăng nhập thành công, đối chiếu tham số trong chuỗi hash hiện tại (algorithm, version, memory, iterations, parallelism) với chính sách mục tiêu; nếu yếu hơn, băm lại mật khẩu vừa nhập theo cấu hình mới và cập nhật DB ngay trong phiên đó. Với tài khoản lâu không đăng nhập và rủi ro cao, yêu cầu đặt lại mật khẩu."
+        knowledge: "Hàm băm mật khẩu là biến đổi một chiều nên server không thể tự nâng cấp cost nếu không có mật khẩu gốc; chuỗi định dạng chuẩn (như PHC string format) nhúng sẵn tham số ngay trong cột hash cho phép hệ thống phát hiện hash lỗi thời ở lần xác thực kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng lưu pepper chung trong cùng database với password hash; một lần lộ database đồng thời làm lộ cả yếu tố bí mật bổ sung."
+        resolve: "Tách pepper ra khỏi cơ sở dữ liệu và lưu trong KMS, HSM hoặc secret manager/biến môi trường tách biệt về mặt quyền truy cập (tính HMAC ở tầng ứng dụng hoặc dịch vụ chuyên trách), đồng thời hỗ trợ key versioning để xoay vòng pepper mà không làm hỏng xác thực các tài khoản cũ."
+        knowledge: "Pepper là bí mật cấp ứng dụng dùng chung (thường kết hợp qua HMAC trước hoặc sau bước KDF) nhằm bảo vệ hash ngay cả khi toàn bộ bảng người dùng bị trích xuất qua SQL injection hoặc lộ backup DB; nếu lưu chung trong cùng DB, ranh giới tin cậy bị phá vỡ và pepper mất tác dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Chính sách mật khẩu bắt buộc đổi mỗi 30 ngày khiến người dùng chỉ thay số cuối hoặc ghi mật khẩu ra giấy; đội bảo mật muốn chuyển sang kiểm tra mật khẩu bị lộ và hỗ trợ mật khẩu dài."
+        resolve: "Loại bỏ chính sách hết hạn mật khẩu định kỳ không có lý do rủi ro, thay bằng kiểm tra mật khẩu với danh sách mật khẩu phổ biến/đã bị lộ (breached password check), hỗ trợ mật khẩu/passphrase dài (cho phép tối đa ít nhất 64 ký tự cùng ký tự Unicode/khoảng trắng) và tích hợp MFA cho mọi tài khoản quan trọng."
+        knowledge: "Theo hướng dẫn hiện đại (như NIST SP 800-63B), việc ép đổi mật khẩu theo chu kỳ ngắn khiến người dùng tạo mẫu dự đoán được (tăng số cuối, đổi mùa) làm giảm entropy thực tế; phòng thủ hiệu quả hơn là chặn mật khẩu yếu/đã rò rỉ, khuyến khích độ dài và dùng xác thực đa yếu tố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chống Enumeration, Credential Stuffing và xác minh danh tính tài khoản"
+    cases:
+      - index: 0
+        situation: "Form đăng nhập phân biệt rõ 'email không tồn tại' và 'mật khẩu sai'; attacker dùng phản hồi để dò danh sách tài khoản hợp lệ."
+        resolve: "Chuẩn hóa thông báo lỗi đăng nhập thành một câu chung duy nhất (ví dụ 'Email hoặc mật khẩu không đúng') và trả cùng mã trạng thái HTTP, cùng cấu trúc response cho cả trường hợp tài khoản không tồn tại và sai mật khẩu; áp dụng tương tự với thông báo trung tính ở luồng quên mật khẩu và đăng ký."
+        knowledge: "Account enumeration xảy ra khi hệ thống phản hồi khác biệt về trạng thái tồn tại của định danh; attacker tận dụng danh sách tài khoản hợp lệ thu thập được để thu hẹp phạm vi tấn công credential stuffing, brute-force có chủ đích hoặc lừa đảo phishing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Endpoint quên mật khẩu trả thời gian phản hồi khác nhau đáng kể giữa email tồn tại và không tồn tại; attacker có thể suy đoán tài khoản qua timing dù thông báo hiển thị giống nhau."
+        resolve: "Đưa việc tạo token và gửi email vào hàng đợi bất đồng bộ chạy nền để endpoint HTTP trả về ngay lập tức với thông điệp trung tính giống nhau trong cả hai nhánh; nếu có bước xử lý đồng bộ liên quan đến bí mật/hash ở nhánh tồn tại, cần đảm bảo nhánh không tồn tại thực hiện khối lượng công việc tương đương."
+        knowledge: "Timing side-channel cho phép attacker phân biệt trạng thái nội bộ dựa trên độ trễ phản hồi mạng ngay cả khi nội dung JSON/HTML giống hệt nhau; các thao tác nặng như gọi SMTP server bên ngoài hay tính KDF chỉ chạy trên nhánh tồn tại là nguồn rò rỉ thời gian phổ biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tài khoản bị credential stuffing sau khi mật khẩu bị tái sử dụng từ vụ rò rỉ dịch vụ khác; hệ thống chỉ giới hạn theo IP nên bot phân tán vẫn thử được nhiều mật khẩu."
+        resolve: "Kết hợp rate limiting đa chiều theo cả tài khoản đích, IP, subnet/ASN và fingerprint thiết bị; đồng thời tích hợp kiểm tra mật khẩu lộ lọt (breached credential screening), áp dụng thách thức thích ứng theo rủi ro (step-up MFA/xác minh email khi ngữ cảnh lạ) và buộc đổi mật khẩu nếu khớp dữ liệu rò rỉ."
+        knowledge: "Credential stuffing dùng hàng triệu cặp username/password bị lộ từ dịch vụ khác kết hợp mạng botnet/proxy xoay IP liên tục, nên giới hạn thuần theo IP đơn lẻ dễ bị vượt qua; bảo vệ hiệu quả đòi hỏi kiểm soát ở cấp định danh đích và giảm giá trị của mật khẩu đơn lẻ bằng MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Rate limit đăng nhập khóa cứng tài khoản sau ba lần sai; attacker cố ý nhập sai cho nhiều người để gây denial of service và buộc người dùng hợp lệ không đăng nhập được."
+        resolve: "Tránh khóa cứng tài khoản dài hạn chỉ vì số lần sai; thay bằng làm chậm lũy tiến (progressive delay / exponential backoff) theo tài khoản và IP, áp dụng khóa tạm thời ngắn kết hợp yêu cầu thử thách bổ sung đối với IP/thiết bị đáng ngờ trong khi vẫn cho phép chủ tài khoản hợp lệ từ ngữ cảnh/thiết bị tin cậy đăng nhập."
+        knowledge: "Account lockout cứng tạo lỗ hổng tự gây từ chối dịch vụ (account lockout DoS) vì định danh đăng nhập thường mang tính công khai hoặc dễ đoán; thiết kế kiểm soát lạm dụng phải cân bằng giữa chặn kẻ tấn công và duy trì tính sẵn sàng cho người dùng thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đăng nhập dùng CAPTCHA sau một số lần thất bại nhưng bot farm giải được thử thách và tiếp tục credential stuffing; nhóm cần kết hợp tín hiệu rủi ro, giới hạn tốc độ và phát hiện bất thường."
+        resolve: "Không coi CAPTCHA là lớp phòng thủ duy nhất; xây dựng cơ chế đánh giá rủi ro (risk-based authentication) kết hợp tốc độ thử theo tài khoản, danh tiếng IP/proxy/TOR, bất thường TLS/browser fingerprint, tỷ lệ lỗi toàn cục và kích hoạt xác thực bổ sung (như OTP qua kênh tin cậy/MFA hoặc khóa xác thực) khi điểm rủi ro vượt ngưỡng."
+        knowledge: "CAPTCHA truyền thống chỉ tăng chi phí kinh tế nhẹ cho attacker vì dịch vụ giải CAPTCHA thuê ngoài có giá rất thấp; kiểm soát lạm dụng bền vững dựa trên phân tích hành vi nhiều tín hiệu và cơ chế phòng vệ nhiều lớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng cho phép username không phân biệt hoa thường nhưng tạo tài khoản và tra cứu bằng quy tắc Unicode khác nhau; các biến thể tên đăng nhập có thể ánh xạ sai danh tính."
+        resolve: "Áp dụng chuẩn hóa Unicode nhất quán (ví dụ NFC hoặc NFKC tùy chính sách) và case-folding chuẩn độc lập locale ngay tại một hàm canonicalize duy nhất trước khi lưu, kiểm tra trùng lặp và tra cứu; đồng thời tạo unique index trên cột giá trị đã canonicalize trong cơ sở dữ liệu."
+        knowledge: "Sự khác biệt giữa các dạng chuẩn hóa Unicode (composed vs decomposed, homoglyph, hoặc quy tắc chuyển chữ hoa/thường phụ thuộc locale như tiếng Thổ Nhĩ Kỳ) có thể dẫn đến va chạm danh tính (account collision) hoặc lệch kết quả so khớp giữa tầng ứng dụng và collation của cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một người dùng đổi email đăng nhập nhưng hệ thống chưa yêu cầu xác minh địa chỉ mới; attacker chiếm phiên đang mở có thể thay email và chiếm quyền khôi phục tài khoản."
+        resolve: "Yêu cầu xác thực lại (re-authentication / step-up MFA) trước khi khởi tạo đổi email, giữ nguyên email cũ cho tới khi người dùng xác nhận token gửi tới email mới trong thời hạn ngắn, đồng thời gửi thông báo cảnh báo kèm đường dẫn hủy tới email cũ và vô hiệu hóa các phiên/token khôi phục nhạy cảm sau khi hoàn tất thay đổi."
+        knowledge: "Email mới đóng vai trò neo tin cậy (trust anchor) cho thông báo bảo mật và khôi phục tài khoản; nếu cập nhật ngay khi chưa chứng minh quyền kiểm soát địa chỉ mới hoặc không xác thực lại phiên đang mở, kẻ chiếm phiên có thể khóa chủ cũ ra ngoài vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Người dùng đăng nhập thành công qua email chưa xác minh; ứng dụng tự động cấp quyền nhận thông báo và đặt lại mật khẩu qua địa chỉ chưa được chứng minh quyền kiểm soát."
+        resolve: "Chặn sử dụng địa chỉ email chưa qua bước xác minh quyền sở hữu (email verification) cho mục đích khôi phục mật khẩu, nhận thông báo nhạy cảm hoặc liên kết tài khoản; tách rõ trạng thái email chưa xác minh trong mô hình người dùng và chỉ kích hoạt đầy đủ tính năng recovery sau khi xác nhận token hợp lệ gửi về địa chỉ đó."
+        knowledge: "Đăng ký một địa chỉ email chưa chứng minh quyền sở hữu có thể cho phép người khác chiếm trước danh tính email của nạn nhân (pre-hijacking) hoặc định tuyến sai dữ liệu nhạy cảm; xác minh kênh liên lạc là điều kiện tiên quyết trước khi gắn địa chỉ đó vào ranh giới tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xác thực đa yếu tố qua SMS OTP và TOTP"
+    cases:
+      - index: 0
+        situation: "Nhóm thêm MFA bằng SMS OTP cho tài khoản quản trị nhưng không đánh giá nguy cơ SIM swap và chuyển hướng số điện thoại; attacker chiếm số có thể vượt lớp xác minh thứ hai."
+        resolve: "Loại bỏ SMS OTP đối với tài khoản quản trị và thao tác rủi ro cao, thay thế bằng phương thức chống phishing và độc lập nhà mạng như FIDO2/WebAuthn (security key/passkey) hoặc TOTP kết hợp kiểm soát thiết bị. Nếu bắt buộc giữ SMS làm dự phòng cho người dùng phổ thông, hạ mức đảm bảo của phiên đó và chặn dùng cho đặc quyền admin."
+        knowledge: "SMS OTP dựa trên hạ tầng viễn thông (SS7, hệ thống đại lý nhà mạng, quy trình cấp lại SIM) vốn nằm ngoài tầm kiểm soát của ứng dụng; tấn công SIM swapping, port-out trái phép hoặc chuyển tiếp tin nhắn/cuộc gọi cho phép attacker chặn mã OTP mà không cần chạm vào thiết bị nạn nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "OTP qua SMS được gửi tới số điện thoại đã thay đổi gần đây; hệ thống không áp dụng thời gian chờ hoặc xác minh bổ sung cho thay đổi yếu tố khôi phục."
+        resolve: "Yêu cầu step-up MFA bằng yếu tố cũ trước khi thay đổi số điện thoại, gửi cảnh báo qua kênh liên lạc cũ và áp dụng thời gian chờ/đóng băng (cooling-off period, ví dụ vài ngày) trước khi số mới được phép dùng để khôi phục tài khoản hoặc nhận OTP cho giao dịch nhạy cảm."
+        knowledge: "Thay đổi yếu tố xác thực hoặc khôi phục là điểm chuyển giao tin cậy rủi ro cao; nếu thiếu khoảng trễ bảo vệ và thông báo out-of-band, attacker chiếm được phiên ngắn hạn có thể thay ngay số điện thoại để hợp pháp hóa quyền truy cập lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dùng TOTP nhưng chấp nhận cửa sổ thời gian quá rộng để giảm lỗi đồng hồ; mã đã hết hiệu lực có thể được chấp nhận lâu hơn dự kiến."
+        resolve: "Thu hẹp cửa sổ chấp nhận TOTP xuống mức tối thiểu hợp lý theo chuẩn (thường chỉ ±1 bước thời gian 30 giây, tức tối đa 3 bước tính cả bước hiện tại, hoặc ±2 trong điều kiện mạng rất chậm) và giới hạn nghiêm ngặt số lần thử OTP sai liên tiếp trên mỗi tài khoản."
+        knowledge: "TOTP (RFC 6238) sinh mã dựa trên HMAC và bộ đếm thời gian chia theo bước (thường 30 giây); mở rộng cửa sổ sai số làm tăng thời gian sống hữu ích của mã OTP bị lộ qua nghe lén hoặc phishing và làm tăng xác suất đoán trúng khi thử brute-force."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một mã TOTP hợp lệ có thể được gửi nhiều lần trong cùng time step; hệ thống không ghi nhận mã đã dùng nên cùng OTP có thể bị replay trong cửa sổ hiệu lực."
+        resolve: "Lưu dấu cặp `(user_id, time_step)` hoặc giá trị time step của mã TOTP đã xác thực thành công gần nhất và từ chối mọi mã có time step nhỏ hơn hoặc bằng giá trị đã tiêu thụ đó (trong bộ nhớ/DB với TTL bao phủ cửa sổ hợp lệ) để chặn tái sử dụng mã trong cùng chu kỳ."
+        knowledge: "Thuật toán TOTP thuần túy chỉ là hàm xác định theo thời gian nên cùng một secret và cùng time step luôn tạo ra cùng một mã; nếu server xác thực không lưu trạng thái đã tiêu thụ (anti-replay tracking), một mã hợp lệ bị chặn bắt có thể bị phát lại nhiều lần trong cửa sổ 30-90 giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Server và thiết bị lệch đồng hồ khiến TOTP liên tục thất bại; nhóm tăng cửa sổ chấp nhận thay vì xử lý đồng bộ thời gian và giới hạn sai lệch hợp lý."
+        resolve: "Đảm bảo toàn bộ server xác thực đồng bộ thời gian chuẩn UTC qua NTP tin cậy, hướng dẫn người dùng bật tự động đồng bộ giờ trên thiết bị, và chỉ dùng cơ chế hiệu chỉnh sai lệch có giới hạn chặt (dựa trên chuỗi mã liên tiếp đối với token phần cứng cũ) thay vì nới rộng cửa sổ chấp nhận toàn cục."
+        knowledge: "Tính đúng đắn của TOTP phụ thuộc vào sự đồng bộ đồng hồ UTC giữa máy chủ xác thực và thiết bị sinh mã; nới rộng cửa sổ toàn cục để vá lỗi lệch giờ cục bộ làm suy yếu an toàn mật mã và tăng bề mặt replay cho toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Người dùng đăng ký TOTP và secret seed được hiển thị lại trong trang cài đặt sau khi hoàn tất; kẻ có quyền đọc session có thể lấy seed để tạo OTP lâu dài."
+        resolve: "Chỉ hiển thị QR code và secret seed một lần duy nhất trong luồng thiết lập ban đầu, mã hóa seed ở tầng ứng dụng (envelope encryption/KMS) khi lưu tại server, và ẩn hoàn toàn khỏi API đọc cấu hình sau khi người dùng đã xác nhận một mã OTP hợp lệ đầu tiên; nếu cần đổi thiết bị, yêu cầu step-up auth để cấp seed mới."
+        knowledge: "Secret seed TOTP là khóa bí mật chia sẻ đối xứng; bất kỳ ai đọc được seed đều có thể sao chép bộ sinh mã vĩnh viễn mà không bị phát hiện. Để lộ seed qua trang cài đặt khiến một lần chiếm phiên ngắn hạn (hoặc XSS) dẫn tới mất lớp MFA dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mã khôi phục MFA, hỗ trợ thủ công và chống MFA Fatigue"
+    cases:
+      - index: 0
+        situation: "Ứng dụng lưu recovery codes dạng plaintext và không đánh dấu mã đã dùng; một mã khôi phục bị lộ có thể được sử dụng nhiều lần để vượt MFA."
+        resolve: "Sinh recovery codes có entropy đủ lớn từ CSPRNG, hiển thị một lần cho người dùng lưu ngoại tuyến, chỉ lưu bản băm một chiều (hash có salt hoặc KDF phù hợp) trong DB, và đánh dấu mã đã sử dụng ngay trong transaction nguyên tử (hoặc xóa bản ghi mã đó) ngay khi xác thực thành công."
+        knowledge: "Recovery codes là cơ chế dự phòng có khả năng vượt qua MFA nên có giá trị tương đương yếu tố xác thực chính; lưu plaintext làm lộ toàn bộ mã khi DB bị rò rỉ, còn không tiêu thụ một lần (single-use) biến mã dự phòng thành mật khẩu thứ hai dùng lại vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng mất điện thoại và yêu cầu hỗ trợ tắt MFA qua cuộc gọi; quy trình help desk chỉ hỏi ngày sinh công khai nên attacker có thể social-engineer để chiếm tài khoản."
+        resolve: "Loại bỏ quyền tắt MFA dựa trên thông tin tĩnh dễ tìm; áp dụng quy trình xác minh đa tầng chặt chẽ như dùng recovery code một lần, xác minh định danh qua kênh bảo mật đối chiếu giấy tờ theo mức rủi ro, gửi cảnh báo kèm thời gian chờ qua nhiều kênh liên lạc đã xác minh và luôn ghi audit log mọi thao tác hỗ trợ."
+        knowledge: "Chuỗi xác thực chỉ mạnh bằng mắt xích yếu nhất; nếu quy trình hỗ trợ thủ công (help desk) dễ bị đánh lừa qua social engineering để gỡ MFA, toàn bộ đầu tư vào cơ chế MFA mạnh ở tầng kỹ thuật sẽ bị vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "MFA push gửi liên tục khi attacker đã biết mật khẩu; người dùng mệt mỏi và bấm Approve một thông báo không mong muốn, tạo điều kiện cho MFA fatigue."
+        resolve: "Áp dụng giới hạn tần suất (rate limit/cooldown) gửi push MFA và tạm dừng đẩy thông báo sau vài lần từ chối hoặc quá hạn; bắt buộc khớp số (number matching) trên ứng dụng xác thực; đồng thời cảnh báo người dùng đổi mật khẩu ngay hoặc chuyển sang phương thức chống phishing như WebAuthn/passkey."
+        knowledge: "Tấn công MFA fatigue khai thác yếu tố con người bằng cách gửi dồn dập yêu cầu phê duyệt khi đã có mật khẩu nạn nhân, khiến người dùng bấm nhầm hoặc bấm đồng ý để hết làm phiền; điều này đặc biệt nguy hiểm khi push chỉ cần một chạm thụ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Push MFA chỉ hiển thị nút Approve/Reject mà không có number matching hoặc thông tin ngữ cảnh; người dùng khó phân biệt yêu cầu đăng nhập thật với yêu cầu do attacker khởi tạo."
+        resolve: "Nâng cấp giao diện push MFA lên number matching (người dùng phải nhập hoặc chọn đúng số hiển thị trên màn hình đăng nhập) kết hợp hiển thị thông tin ngữ cảnh rõ ràng (tên ứng dụng, vị trí địa lý xấp xỉ, IP/thiết bị yêu cầu) để chỉ người đang thực sự thao tác trước phiên đăng nhập mới xác nhận được."
+        knowledge: "Number matching buộc người dùng xác minh sự tương ứng trực tiếp giữa phiên đang thao tác và thông báo trên thiết bị tin cậy, giúp ngăn chặn việc bấm phê duyệt nhầm từ xa và cung cấp thêm ngữ cảnh để phát hiện truy cập trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "WebAuthn, Passkey và phòng chống Downgrade"
+    cases:
+      - index: 0
+        situation: "Ứng dụng hỗ trợ WebAuthn nhưng không kiểm tra origin của client data; assertion từ một origin khác có thể bị chấp nhận nếu chỉ kiểm tra chữ ký."
+        resolve: "Giải mã `clientDataJSON` trong cả bước đăng ký và đăng nhập, kiểm tra chặt `type` (`webauthn.create` hoặc `webauthn.get`) và đối chiếu chính xác `origin` với danh sách origin hợp lệ của Relying Party (đúng scheme `https` và host tuyệt đối, không chỉ kiểm tra chữ ký hay tiền tố)."
+        knowledge: "Cơ chế chống phishing của WebAuthn dựa vào việc trình duyệt ký kèm `origin` thực tế của trang web vào `clientDataJSON`; nếu server bỏ qua bước kiểm tra `origin`, chữ ký hợp lệ tạo ra trên một trang/origin khác vẫn có thể bị tái sử dụng trái phạm vi tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Server WebAuthn không ràng buộc challenge với phiên đăng nhập đang chờ; assertion hợp lệ từ một phiên khác có thể bị ghép vào luồng xác thực hiện tại."
+        resolve: "Sinh `challenge` ngẫu nhiên tối thiểu 16 byte từ CSPRNG cho mỗi yêu cầu đăng ký/đăng nhập, lưu gắn chặt với phiên đang chờ (hoặc bản ghi server-side có TTL ngắn), đối chiếu `clientDataJSON.challenge` khớp tuyệt đối bằng so sánh constant-time và vô hiệu hóa challenge ngay sau một lần sử dụng."
+        knowledge: "Challenge đóng vai trò nonce chống tấn công phát lại (replay attack) và đánh tráo giữa các phiên trong WebAuthn; nếu challenge không được ràng buộc với đúng phiên và tiêu thụ một lần, một assertion hợp lệ từ luồng khác có thể bị ghép nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "RP ID được cấu hình quá rộng so với domain ứng dụng; credential có thể được dùng trên nhiều subdomain hơn phạm vi tin cậy dự kiến."
+        resolve: "Cấu hình `rp.id` hẹp nhất có thể đúng với phạm vi các ứng dụng thực sự cần dùng chung credential (ví dụ `auth.example.com` thay vì `example.com` nếu không muốn các subdomain độc lập khác chia sẻ phạm vi tin cậy), đồng thời xác minh `rpIdHash` trong `authenticatorData` luôn khớp SHA-256 của `rp.id` phía server."
+        knowledge: "WebAuthn cho phép `rp.id` là domain hiện tại hoặc domain cha hợp lệ (không phải public suffix); mọi subdomain cùng thuộc một `rp.id` sẽ chia sẻ không gian credential, nên đặt `rp.id` quá rộng sẽ mở rộng ranh giới tin cậy sang những subdomain ít được kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Passkey đồng bộ qua cloud account giúp người dùng khôi phục trên thiết bị mới, nhưng nhóm nhầm cơ chế đồng bộ này với credential phần cứng không thể export và thiết kế chính sách assurance sai."
+        resolve: "Phân biệt rõ hai mức assurance dựa trên cờ `BE` (Backup Eligibility) và `BS` (Backup State) trong `authenticatorData` cũng như attestation khi cần: chấp nhận synced passkey cho người dùng phổ thông để tối ưu khả năng khôi phục và chống phishing, nhưng với tài khoản đặc quyền cao hoặc yêu cầu tuân thủ nghiêm ngặt thì bắt buộc device-bound credential (như hardware security key không hỗ trợ backup)."
+        knowledge: "Synced passkey (multi-device credential) sao lưu khóa bí mật qua tài khoản đám mây (như iCloud Keychain hoặc Google Password Manager) nên mức đảm bảo gắn với bảo mật của tài khoản đồng bộ đó, khác với device-bound credential lưu khóa cố định trong phần tử phần cứng không thể xuất ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng chỉ cho đăng nhập bằng passkey trên một thiết bị nhưng không có quy trình thêm thiết bị thứ hai hoặc khôi phục; người dùng mất thiết bị bị khóa khỏi tài khoản."
+        resolve: "Cho phép và khuyến khích người dùng đăng ký nhiều passkey/authenticator trên các thiết bị độc lập (ví dụ điện thoại, laptop hoặc security key dự phòng), cung cấp giao diện quản lý thiết bị rõ ràng và thiết kế luồng khôi phục tài khoản an toàn (qua recovery code mạnh hoặc xác minh danh tính đa tầng tương xứng) khi mất toàn bộ thiết bị."
+        knowledge: "Ràng buộc tài khoản vào duy nhất một khóa phần cứng cục bộ không đồng bộ tạo ra điểm lỗi đơn (single point of failure); nếu thiếu cơ chế dự phòng hợp lý, người dùng sẽ bị khóa vĩnh viễn khi hỏng/mất máy hoặc buộc quản trị viên phải mở các đường hạ cấp yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "WebAuthn registration không kiểm tra attestation theo chính sách đã công bố; hệ thống ghi nhận authenticator ngoài nhóm thiết bị được phép dù nghiệp vụ yêu cầu ràng buộc thiết bị."
+        resolve: "Yêu cầu `attestation: 'direct'` (hoặc `'enterprise'` trong môi trường doanh nghiệp) ở bước đăng ký khi nghiệp vụ cần giới hạn model thiết bị, xác minh chuỗi chữ ký attestation theo FIDO Metadata Service (MDS) và đối chiếu AAGUID với danh sách cho phép (allowlist) trước khi lưu credential."
+        knowledge: "Attestation trong WebAuthn cung cấp bằng chứng mật mã về xuất xứ và dòng thiết bị (thông qua AAGUID và chứng thư nhà sản xuất), tách biệt với bước assertion thông thường vốn chỉ chứng minh quyền sở hữu khóa riêng đã đăng ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Authenticator counter của một passkey đồng bộ không tăng đơn điệu như thiết bị đơn lẻ; hệ thống khóa tài khoản ngay khi thấy counter lặp mà không xem xét mô hình multi-device."
+        resolve: "Kiểm tra cờ Backup State/Backup Eligibility trước khi đánh giá `signCount`: chỉ coi việc `signCount` không tăng (khi giá trị cũ và mới đều lớn hơn 0) là dấu hiệu nghi ngờ nhân bản khóa đối với thiết bị đơn lẻ (device-bound); với synced passkey, không được tự động khóa tài khoản chỉ vì `signCount` bằng 0 hoặc không tăng đơn điệu giữa các thiết bị."
+        knowledge: "Trong đặc tả WebAuthn, `signCount` dùng để phát hiện thiết bị phần cứng bị nhân bản trái phép; tuy nhiên với passkey đồng bộ đa thiết bị, các bản sao dùng chung cặp khóa trên nhiều máy độc lập không duy trì bộ đếm tăng đơn điệu toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng dùng passkey nhưng vẫn cho phép fallback mật khẩu yếu và SMS OTP mà không áp dụng step-up; attacker bỏ qua phương thức mạnh bằng đường dự phòng yếu hơn."
+        resolve: "Áp dụng chính sách xác thực phân tầng: khi tài khoản đã kích hoạt phương thức mạnh (passkey/phishing-resistant MFA), vô hiệu hóa mật khẩu/SMS OTP cho luồng đăng nhập chuẩn và thao tác nhạy cảm; nếu vẫn phải giữ đường dự phòng khẩn cấp, yêu cầu xác minh bổ sung, hạn chế quyền của phiên dự phòng và gửi cảnh báo ngay."
+        knowledge: "Tấn công hạ cấp (downgrade attack) nhắm vào phương thức xác thực yếu nhất còn đang mở trên tài khoản; độ an toàn thực tế của tài khoản không được quyết định bởi passkey mà bởi cơ chế fallback dễ vượt qua nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Xác thực bằng chứng chỉ số và mTLS"
+    cases:
+      - index: 0
+        situation: "Một hệ thống yêu cầu mTLS cho API nội bộ nhưng chỉ kiểm tra certificate chain; mọi client có chứng chỉ do CA chung cấp đều được gán cùng một danh tính và quyền."
+        resolve: "Tách rõ bước xác thực vận chuyển TLS (trust chain hợp lệ từ CA tin cậy) khỏi bước nhận diện danh tính và phân quyền: trích xuất định danh duy nhất của client từ SAN/Subject hoặc fingerprint của chứng chỉ, ánh xạ vào principal cụ thể và áp dụng chính sách phân quyền (ACL/RBAC) riêng cho từng service hoặc client."
+        knowledge: "Việc chứng chỉ có chuỗi tin cậy hợp lệ từ cùng một CA chỉ chứng minh client thuộc cùng hệ sinh thái CA đó chứ chưa xác định danh tính cụ thể hay phạm vi quyền hạn được phép gọi (Authentication và Authorization là hai bước tách biệt trong PKI/mTLS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Certificate client được xác minh thành công nhưng mapping Subject/SAN sang account dựa trên common name không duy nhất; hai certificate khác nhau có thể bị ánh xạ vào cùng principal."
+        resolve: "Không dùng Common Name (CN) tự do làm khóa định danh duy nhất; sử dụng trường có tính duy nhất được CA kiểm soát chặt như Subject Alternative Name (URI SPIFFE ID, DNS hoặc email đã chuẩn hóa), hoặc cặp `(Issuer DN, Serial Number)` / fingerprint SHA-256 của chứng chỉ để ánh xạ 1-1 vào principal."
+        knowledge: "Trong X.509, Common Name không được đảm bảo tính duy nhất giữa các nhánh hoặc thực thể khác nhau và đã bị khuyến cáo thay thế bằng SAN (Subject Alternative Name); ánh xạ theo trường có thể trùng lặp tạo rủi ro mạo danh chéo (principal confusion)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Client certificate hết hạn nhưng proxy giữ trạng thái xác thực cũ trong connection pool; request mới trên kết nối tái sử dụng tiếp tục được xử lý sau khi chứng chỉ hết hạn."
+        resolve: "Không tái sử dụng trạng thái xác thực TLS vô thời hạn qua kết nối dài ngày; cấu hình proxy/gateway giới hạn vòng đời tối đa của kết nối hoặc phiên TLS (đóng và bắt tay lại định kỳ), đồng thời kiểm tra lại mốc `NotAfter` của chứng chỉ client (tại tầng gateway hoặc ứng dụng nhận thông tin chứng chỉ tin cậy) trước khi xử lý request."
+        knowledge: "mTLS xác thực ở bước bắt tay TLS khi thiết lập kết nối; với HTTP keep-alive, gRPC hoặc connection pooling dài hạn, một kết nối mở trước thời điểm hết hạn vẫn tiếp tục truyền request sau mốc `NotAfter` nếu hạ tầng không chủ động đánh giá lại vòng đời kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Certificate của nhân viên bị thu hồi nhưng server không kiểm tra CRL hoặc OCSP theo chính sách; certificate đã revoke vẫn được chấp nhận trong thời gian dài."
+        resolve: "Kích hoạt kiểm tra thu hồi chứng chỉ qua OCSP (ưu tiên OCSP stapling hoặc responder nội bộ độ trễ thấp) hoặc đồng bộ CRL định kỳ tự động; quy định rõ chính sách xử lý khi không liên lạc được OCSP/CRL (fail-closed cho tài nguyên nhạy cảm hoặc dùng chứng chỉ ngắn hạn để giảm phụ thuộc vào hạ tầng thu hồi)."
+        knowledge: "Một chứng chỉ X.509 vẫn còn trong hạn `NotAfter` vẫn có thể bị mất khóa riêng hoặc nhân viên nghỉ việc nên cần vô hiệu hóa sớm qua CRL (Certificate Revocation List) hoặc OCSP (Online Certificate Status Protocol); nếu bỏ qua bước này, chứng chỉ bị thu hồi vẫn hợp lệ về mặt chữ ký đến tận ngày hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng chứng chỉ TLS của server để suy ra người dùng đã xác thực; chứng chỉ chỉ chứng minh danh tính endpoint và không thay thế xác thực user."
+        resolve: "Phân tách rành mạch hai chiều xác thực: dùng server TLS certificate để client xác minh đúng máy chủ (chống nghe lén/MITM), và dùng cơ chế xác thực client/người dùng riêng biệt (như mTLS với client certificate, session/OIDC token hoặc passkey) để máy chủ xác minh danh tính người gọi trước khi cấp quyền."
+        knowledge: "TLS một chiều (one-way TLS) chỉ cung cấp xác thực máy chủ (server authentication) và mã hóa kênh truyền; bản thân chứng chỉ TLS của server không mang thông tin hay bằng chứng sở hữu danh tính của phía client hay người dùng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Liên kết danh tính OIDC và luồng Authorization Code"
+    cases:
+      - index: 0
+        situation: "OIDC client xác minh chữ ký ID token nhưng không kiểm tra issuer và audience; token do issuer khác phát hành hoặc dành cho client khác có thể bị chấp nhận."
+        resolve: "Áp dụng đầy đủ quy trình validate ID token theo chuẩn OIDC Core: ngoài xác minh chữ ký bằng JWKS đúng `kid`, phải đối chiếu chính xác `iss` với định danh IdP đã cấu hình, kiểm tra `aud` chứa đúng `client_id` của ứng dụng (và kiểm tra `azp` nếu `aud` có nhiều phần tử), cùng kiểm tra `exp`/`iat`."
+        knowledge: "Một khóa công khai hoặc JWKS có thể dùng chung cho nhiều ứng dụng hoặc nhiều tenant; nếu chỉ kiểm tra chữ ký mà bỏ qua `iss` và `aud`, token cấp cho ứng dụng khác hoặc từ một issuer không mong muốn (confused deputy) sẽ lọt qua bước xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng OIDC không kiểm tra nonce trong ID token; phản hồi xác thực cũ có thể bị ghép vào phiên đăng nhập mới trong một số luồng."
+        resolve: "Sinh `nonce` ngẫu nhiên có entropy cao cho mỗi yêu cầu đăng nhập OIDC, lưu ràng buộc với phiên trình duyệt hiện tại (ví dụ trong cookie HttpOnly đã ký hoặc session server), gửi kèm trong authorization request và xác minh claim `nonce` trong ID token trả về khớp chính xác rồi xóa bỏ ngay."
+        knowledge: "Tham số `nonce` trong OIDC tạo liên kết mật mã giữa phiên trình duyệt khởi tạo yêu cầu đăng nhập và `id_token` do IdP ký trả về, giúp ngăn chặn tấn công phát lại (replay) hoặc chèn ID token lấy từ luồng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Authorization Code flow không dùng PKCE cho public client; mã authorization bị chặn có thể bị đổi lấy token bởi bên không sở hữu phiên khởi tạo."
+        resolve: "Bắt buộc sử dụng PKCE (`code_challenge` với phương thức `S256` và `code_verifier` ngẫu nhiên) cho mọi public client (SPA, mobile app, desktop app) và khuyến khích áp dụng cho cả confidential client theo OAuth 2.1 / RFC 9700, đồng thời cấu hình authorization server từ chối `plain` hoặc yêu cầu thiếu `code_challenge`."
+        knowledge: "Trên public client không thể giữ `client_secret` bí mật, nên nếu authorization code bị chặn qua custom URL scheme, log trình duyệt hoặc extension độc hại, kẻ tấn công có thể đổi code lấy token; PKCE ràng buộc bên đổi mã ở token endpoint phải chính là bên đã tạo `code_verifier` ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "OIDC callback không kiểm tra state gắn với phiên trình duyệt; attacker có thể khởi tạo login response của họ trong browser nạn nhân và gây login CSRF hoặc account confusion."
+        resolve: "Sinh giá trị `state` ngẫu nhiên không đoán được, lưu gắn chặt với phiên trình duyệt của người dùng (cookie `HttpOnly`, `SameSite=Lax` hoặc session server) trước khi chuyển hướng sang IdP, và tại callback phải so sánh `state` trả về khớp tuyệt đối với giá trị đã lưu rồi hủy bỏ ngay sau một lần dùng."
+        knowledge: "Thiếu kiểm tra `state` cho phép tấn công Login CSRF (Session Swapping), trong đó attacker hoàn tất một nửa luồng đăng nhập bằng tài khoản của mình rồi lừa trình duyệt nạn nhân gọi callback để gắn phiên nạn nhân vào tài khoản của attacker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng chấp nhận ID token như access token để gọi API; audience và mục đích token không đúng khiến ranh giới giữa đăng nhập và quyền truy cập tài nguyên bị xóa nhòa."
+        resolve: "Tách biệt vai trò hai loại token trong kiến trúc: chỉ dùng `id_token` tại OIDC client để xác minh danh tính người dùng khi tạo phiên cục bộ (không gửi sang resource API), và dùng `access_token` có `aud` trỏ đúng tới resource server cùng `scope` tối thiểu để gọi API; phía API phải từ chối mọi token không đúng `aud` hoặc sai loại token."
+        knowledge: "Trong OIDC/OAuth 2.0, `id_token` là bằng chứng xác thực (authentication) có `aud` là chính ứng dụng client, còn `access_token` là bằng chứng ủy quyền (authorization) có `aud` là API đích; dùng lẫn lộn xóa nhòa ranh giới phân quyền và có thể khiến API chấp nhận token cấp cho một client không có quyền truy cập tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo mật JWT, Refresh Token Rotation và Logout"
+    cases:
+      - index: 0
+        situation: "API xác minh JWT bằng cách tin thuật toán nêu trong header mà không có allowlist; cấu hình verifier sai có thể dẫn tới chấp nhận chữ ký không an toàn."
+        resolve: "Cấu hình thư viện xác minh JWT với danh sách thuật toán cho phép tường minh (algorithm allowlist, ví dụ chỉ `RS256` hoặc `EdDSA`), chỉ định đúng loại khóa tương ứng (chỉ dùng public key cho thuật toán bất đối xứng), từ chối hoàn toàn `alg: none` và kiểm tra `kid` đối chiếu với danh sách khóa tin cậy/JWKS hợp lệ."
+        knowledge: "Header của JWT do client gửi lên chưa được xác thực trước khi verify chữ ký; tin mù quáng vào trường `alg` dẫn tới lỗ hổng `alg=none` hoặc key confusion attack (ép server dùng chuỗi public key RSA làm khóa bí mật HMAC HS256 để tự ký token giả)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "JWT access token chỉ kiểm tra chữ ký mà không kiểm tra exp, nbf và clock skew; token đã hết hạn hoặc chưa có hiệu lực vẫn được chấp nhận."
+        resolve: "Bắt buộc bật kiểm tra các claim thời gian (`exp`, `nbf`, và `iat` nếu cần) trong bộ verify JWT với sai lệch đồng hồ (clock skew/leeway) nhỏ hợp lý (ví dụ 30-60 giây), giữ thời gian sống `exp` của access token ngắn (5-15 phút) và đồng bộ thời gian NTP trên các node cấp phát lẫn xác minh token."
+        knowledge: "Một JWT hợp lệ về mặt chữ ký vẫn giữ nguyên chữ ký đó mãi mãi nếu không ràng buộc vòng đời; bỏ qua `exp` khiến token bị lộ có giá trị vĩnh viễn, còn bỏ qua `nbf` cho phép dùng token trước thời điểm dự kiến có hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Refresh token sống lâu được lưu trong localStorage của ứng dụng web; XSS có thể lấy token và duy trì quyền truy cập sau khi người dùng đóng tab."
+        resolve: "Không lưu refresh token sống lâu trong `localStorage`/`sessionStorage` trên trình duyệt; chuyển sang mô hình Backend-for-Frontend (BFF) giữ token phía server và cấp cookie phiên `HttpOnly`, `Secure`, `SameSite=Lax/Strict` cho SPA, hoặc nếu buộc cấp token cho SPA thì rút ngắn vòng đời, bật rotation phát hiện reuse và bảo vệ chống XSS chặt chẽ."
+        knowledge: "Mọi dữ liệu trong `localStorage` đều có thể bị JavaScript đọc trực tiếp nếu ứng dụng hoặc thư viện bên thứ ba có lỗ hổng XSS, giúp attacker lấy cắp refresh token để duy trì truy cập ngoại tuyến lâu dài ngay cả sau khi người dùng đóng trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng triển khai refresh token rotation nhưng không phát hiện reuse token cũ; attacker dùng bản sao refresh token đã bị thay thế để tiếp tục lấy access token mới."
+        resolve: "Theo dõi token family (họ refresh token) hoặc trạng thái đã sử dụng/thu hồi của từng refresh token ở phía authorization server: mỗi lần đổi mới chỉ phát hành token mới và đánh dấu token cũ đã tiêu thụ; nếu phát hiện một refresh token đã tiêu thụ bị gửi lại lần nữa (reuse detection), lập tức thu hồi toàn bộ token family/phiên liên quan và buộc người dùng đăng nhập lại."
+        knowledge: "Refresh token rotation kết hợp reuse detection (theo chuẩn OAuth 2.0 Security Best Current Practice) biến hành vi đánh cắp token thành sự kiện có thể phát hiện: khi bên hợp lệ hoặc kẻ tấn công dùng lại token đã xoay vòng, hệ thống nhận ra sự phân nhánh bất thường và cắt toàn bộ chuỗi truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Logout chỉ xóa cookie ở trình duyệt nhưng access token bearer còn hiệu lực tới khi hết hạn; thiết bị bị mất vẫn gọi API được trong thời gian còn lại."
+        resolve: "Khi người dùng logout (hoặc đổi mật khẩu/thu hồi thiết bị), thực hiện đồng thời: xóa cookie phiên, thu hồi refresh token và session trên server, và giữ TTL của stateless JWT access token rất ngắn (vài phút); với luồng cần cắt quyền tức thì, bổ sung kiểm tra danh sách thu hồi (`jti` / `token_version` trong Redis) ở API gateway hoặc chuyển sang opaque token."
+        knowledge: "Bearer token tự chứa (stateless JWT) có hiệu lực cho tới khi hết `exp` mà không cần hỏi lại authorization server, nên xóa token phía client không ngăn được bản sao bị đánh cắp tiếp tục gọi API; đánh đổi giữa hiệu năng stateless và khả năng thu hồi tức thì cần giải quyết qua TTL ngắn hoặc tra cứu trạng thái ở biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Quản lý Session, Cookie và phòng chống CSRF"
+    cases:
+      - index: 0
+        situation: "Session ID được tạo trước khi đăng nhập và giữ nguyên sau xác thực; attacker có thể cố định session identifier rồi chờ nạn nhân đăng nhập để chiếm phiên."
+        resolve: "Luôn tạo mới hoàn toàn session ID (regenerate/rotate session identifier) và hủy session ẩn danh cũ ngay tại thời điểm xác thực thành công, đồng thời không bao giờ chấp nhận hoặc khởi tạo session ID từ tham số URL hay query string."
+        knowledge: "Lỗ hổng Session Fixation xảy ra khi kẻ tấn công biết hoặc đặt trước một session ID hợp lệ cho trình duyệt nạn nhân trước khi đăng nhập; nếu server giữ nguyên ID đó sau khi xác thực, phiên ẩn danh của attacker tự động được nâng thành phiên đã đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cookie phiên thiếu Secure và HttpOnly; cookie có thể bị gửi qua kết nối không mã hóa hoặc bị JavaScript đọc khi có XSS."
+        resolve: "Bắt buộc gắn cờ `Secure` (chỉ truyền qua HTTPS), `HttpOnly` (chặn `document.cookie` đọc từ JavaScript) và `SameSite=Lax` (hoặc `Strict` tùy luồng) cho mọi cookie mang session ID hoặc token xác thực; kèm theo bật HSTS trên toàn domain để ngăn hạ cấp về HTTP thuần."
+        knowledge: "Thiếu cờ `Secure` khiến trình duyệt có thể gửi cookie nhạy cảm qua kênh HTTP không mã hóa khi truy cập nhầm liên kết hoặc bị hạ cấp mạng; thiếu `HttpOnly` cho phép payload XSS đánh cắp trực tiếp giá trị phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Cookie SameSite=None được dùng cho đăng nhập liên miền nhưng không bật Secure; trình duyệt từ chối cookie hoặc hành vi khác nhau giữa môi trường."
+        resolve: "Bất cứ khi nào cấu hình `SameSite=None` cho cookie liên miền (cross-site), phải luôn bật kèm cờ `Secure` và phục vụ qua HTTPS kể cả ở môi trường phát triển/staging (dùng TLS cục bộ); hoặc thiết kế lại kiến trúc cùng site (same-site) để dùng `SameSite=Lax` an toàn hơn."
+        knowledge: "Các trình duyệt hiện đại bắt buộc quy tắc `SameSite=None` phải đi kèm `Secure` để tránh rò rỉ cookie cross-site qua kết nối không mã hóa; nếu thiếu `Secure`, trình duyệt sẽ từ chối lưu cookie hoặc xử lý thiếu nhất quán giữa HTTP local và HTTPS production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng chỉ kiểm tra CSRF token ở form đăng nhập nhưng không kiểm tra ở thao tác đổi email hoặc bật MFA; attacker có thể ép trình duyệt đã xác thực thay đổi yếu tố khôi phục."
+        resolve: "Áp dụng cơ chế chống CSRF nhất quán cho tất cả endpoint thay đổi trạng thái sau đăng nhập (đặc biệt đổi email, đổi mật khẩu, cấu hình MFA, cấp API key) bằng CSRF token gắn phiên (hoặc xác minh `Origin`/`Sec-Fetch-Site` kết hợp `SameSite=Lax/Strict`), và yêu cầu xác thực lại (re-auth) cho thao tác bảo mật quan trọng."
+        knowledge: "CSRF lợi dụng việc trình duyệt tự động đính kèm cookie phiên khi một trang web độc hại gửi request giả mạo tới ứng dụng đích; các thao tác quản lý tài khoản sau đăng nhập thường là mục tiêu giá trị cao nhất để chiếm quyền lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Session không bị rotate sau khi người dùng nâng quyền từ user lên admin; session cũ có thể tiếp tục tồn tại qua ranh giới đặc quyền."
+        resolve: "Thực hiện regenerate session ID ngay khi người dùng nâng cấp đặc quyền (step-up sang admin, sudo mode), vô hiệu hóa session cũ và gắn mức xác thực (AMR/ACR) cùng thời gian sống ngắn hơn cho phiên quản trị mới."
+        knowledge: "Ranh giới tin cậy thay đổi đáng kể khi chuyển từ quyền người dùng thường sang quản trị; giữ nguyên session identifier qua ranh giới đặc quyền khiến mọi sự cố rò rỉ hoặc cố định phiên ở mức thấp trước đó tự động kế thừa quyền hạn cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Người dùng chọn 'remember me' và server cấp cookie có thời hạn nhiều năm không gắn với trạng thái thu hồi thiết bị; thiết bị cũ vẫn giữ quyền truy cập sau khi đổi mật khẩu."
+        resolve: "Triển khai remember-me bằng token ngẫu nhiên gắn định danh thiết bị/phiên lưu phía server (chỉ lưu bản băm trong DB với thời hạn hợp lý như 30-90 ngày), xoay token mỗi lần dùng để phát hiện đánh cắp, cho phép người dùng thu hồi từng thiết bị và hủy toàn bộ token ghi nhớ khi đổi mật khẩu hoặc phát hiện bất thường."
+        knowledge: "Cookie thời hạn quá dài mang thông tin tự xác thực mà không đối chiếu trạng thái trên server (stateless long-lived token) phá vỡ khả năng vô hiệu hóa phiên từ xa; mọi sự kiện thay đổi thông tin bảo mật cốt lõi phải cắt đứt các phiên ghi nhớ cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Khôi phục tài khoản và phòng chống đường vòng yếu"
+    cases:
+      - index: 0
+        situation: "Quy trình password reset dùng token ngẫu nhiên nhưng không ràng buộc với user, thời hạn và mục đích; token có thể bị dùng lại hoặc áp cho tài khoản khác."
+        resolve: "Sinh token khôi phục từ CSPRNG (tối thiểu 128-256 bit entropy), chỉ lưu bản băm một chiều (SHA-256) trong DB gắn chặt với đúng `user_id`, mục đích (`password_reset`) và thời hạn ngắn (15-30 phút); khi xác minh phải kiểm tra đầy đủ user, mục đích, hạn dùng và đánh dấu tiêu thụ một lần."
+        knowledge: "Một chuỗi ngẫu nhiên chưa đủ đảm bảo an toàn nếu thiếu ngữ cảnh ràng buộc (domain separation): token không gắn mục đích hoặc người dùng có thể bị dùng chéo giữa các chức năng (như dùng token verify email để reset mật khẩu) hoặc áp nhầm tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Reset link được gửi qua email nhưng token vẫn còn hiệu lực sau khi đổi mật khẩu thành công; người nhặt được link cũ có thể đặt lại mật khẩu lần nữa."
+        resolve: "Đánh dấu token reset đã dùng ngay trong giao dịch đặt lại mật khẩu và đồng thời vô hiệu hóa toàn bộ các password reset token đang chờ còn lại của tài khoản đó bất kể mật khẩu được đổi qua link reset hay trong cài đặt; kết hợp thu hồi các phiên đăng nhập cũ."
+        knowledge: "Một tài khoản có thể có nhiều yêu cầu khôi phục trước đó qua các email chưa sử dụng; nếu không thu hồi toàn bộ token chờ khi mật khẩu đã được thay đổi, đường dẫn cũ còn nằm trong hộp thư hoặc lịch sử truy cập sẽ trở thành cửa hậu mở lại tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Password reset endpoint cho phép nhiều yêu cầu liên tiếp và gửi email không giới hạn; attacker có thể spam hộp thư nạn nhân và gây chi phí gửi thư."
+        resolve: "Áp dụng rate limiting và cooldown theo cả địa chỉ email đích lẫn IP/thiết bị gọi API (ví dụ tối đa 1 email mỗi 60 giây và giới hạn theo giờ/ngày cho mỗi tài khoản), kết hợp thử thách chống bot ở biểu mẫu gửi yêu cầu mà vẫn trả thông báo trung tính giống nhau để không làm lộ sự tồn tại của email."
+        knowledge: "Endpoint gửi thư không giới hạn dễ bị lạm dụng thành công cụ email bombing (gây phiền nhiễu, che lấp cảnh báo bảo mật thật trong hộp thư nạn nhân) và tiêu tốn hạn mức, uy tín IP của hệ thống gửi email."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Help desk cho phép đổi email hoặc tắt MFA chỉ dựa trên thông tin cá nhân dễ tìm; quy trình recovery trở thành đường vòng yếu hơn đăng nhập chính."
+        resolve: "Chuẩn hóa quy trình khôi phục thủ công theo nguyên tắc mức đảm bảo tương đương: cấm nhân viên hỗ trợ bỏ qua MFA hay đổi email chỉ qua PII công khai; bắt buộc dùng mã khôi phục đã cấp hoặc xác minh danh tính độ tin cậy cao (đối chiếu giấy tờ theo ngưỡng rủi ro), áp dụng thời gian chờ kèm cảnh báo về kênh cũ và kiểm toán mọi tác vụ help desk."
+        knowledge: "Tấn công vào quy trình hỗ trợ (recovery bypass) khai thác khoảng chênh lệch giữa bảo mật kỹ thuật tự động và quy trình vận hành thủ công; nếu kênh khôi phục có yêu cầu chứng minh thấp hơn kênh đăng nhập, kẻ tấn công sẽ luôn chọn đường vòng yếu nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "SAML, Account Linking, Step-up Auth và Audit đăng nhập"
+    cases:
+      - index: 0
+        situation: "Liên kết tài khoản social login bằng cách chỉ so sánh email mà không xác minh email_verified và issuer; attacker có thể liên kết nhầm danh tính vào tài khoản hiện hữu."
+        resolve: "Không tự động gộp tài khoản nội bộ với social login chỉ dựa trên claim `email` thô; chỉ liên kết khi nhà cung cấp danh tính khẳng định `email_verified == true` và nằm trong danh sách issuer tin cậy, hoặc an toàn hơn là yêu cầu người dùng đăng nhập vào tài khoản hiện có (kèm MFA) rồi chủ động gắn kết qua định danh bất biến `(issuer, sub)`."
+        knowledge: "Trong OIDC/OAuth, nhiều nhà cung cấp không xác minh quyền sở hữu email khi đăng ký hoặc cho phép người dùng đổi email hiển thị; liên kết tự động theo email chưa xác minh tạo lỗ hổng pre-hijacking hoặc chiếm đoạt tài khoản qua tài khoản bên thứ ba giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "JIT provisioning từ SAML assertion tự động cấp quyền admin theo group name do IdP gửi; mapping group không được allowlist nên thay đổi phía IdP mở rộng quyền ngoài dự kiến."
+        resolve: "Áp dụng cơ chế ánh xạ quyền theo nguyên tắc đặc quyền tối thiểu và danh sách cho phép (explicit role/group allowlist): phía SP chỉ map các ID/tên nhóm được phê duyệt tường minh từ đúng IdP được ủy quyền (kèm ràng buộc tenant), bỏ qua hoặc hạ về quyền mặc định thấp nhất với các nhóm lạ, và yêu cầu phê duyệt riêng cho vai trò admin."
+        knowledge: "Just-In-Time (JIT) provisioning tin vào thuộc tính từ IdP để tạo và phân quyền tài khoản; nếu không kiểm soát biên giới tin cậy ở tầng ánh xạ, việc đổi tên nhóm, thêm thành viên nhầm hoặc cấu hình sai bên IdP có thể dẫn tới leo thang đặc quyền tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "SAML service provider kiểm tra chữ ký assertion nhưng không kiểm tra audience, recipient và InResponseTo; assertion hợp lệ dành cho ứng dụng hoặc phiên khác có thể bị replay."
+        resolve: "Khi xác minh SAML Response/Assertion, ngoài kiểm tra chữ ký XML (và dùng đúng node đã ký để chống XML Signature Wrapping), bắt buộc đối chiếu `AudienceRestriction` trùng EntityID của SP, `SubjectConfirmationData/@Recipient` trùng ACS URL của SP, và `InResponseTo` khớp ID của AuthnRequest đã phát ra trong luồng SP-initiated (tiêu thụ một lần)."
+        knowledge: "Chữ ký trên SAML assertion chỉ chứng minh tài liệu do IdP phát hành nhưng không tự giới hạn nơi tiêu thụ; thiếu kiểm tra `Audience`, `Recipient` và `InResponseTo` mở đường cho tấn công phát lại assertion từ dịch vụ khác hoặc chèn assertion chéo phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng chấp nhận assertion SAML chưa kiểm tra NotBefore/NotOnOrAfter; assertion cũ tiếp tục được sử dụng sau thời gian hiệu lực."
+        resolve: "Bắt buộc kiểm tra đầy đủ các điều kiện thời gian `Conditions/@NotBefore`, `Conditions/@NotOnOrAfter` và `SubjectConfirmationData/@NotOnOrAfter` so với đồng hồ hiện tại của SP (chỉ cho phép clock skew nhỏ khoảng 1-3 phút), kết hợp lưu `AssertionID` trong thời gian còn hiệu lực để chống gửi lại cùng assertion nhiều lần."
+        knowledge: "Các mốc `NotBefore` và `NotOnOrAfter` trong SAML 2.0 giới hạn cửa sổ hiệu lực ngắn hạn của assertion nhằm hạn chế rủi ro lộ lọt thông điệp qua trình duyệt hoặc log; bỏ qua kiểm tra thời gian khiến assertion hết hạn có thể bị tái sử dụng lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đăng nhập liên kết OIDC và SAML không có quy tắc account linking rõ ràng; cùng email từ hai issuer khác nhau bị gộp thành một account mà không xác minh quyền sở hữu."
+        resolve: "Lưu bảng ánh xạ danh tính liên kết theo khóa duy nhất là cặp `(issuer, external_subject_id)` chứ không dùng email làm khóa chính; khi hai IdP khác nhau trả về cùng một địa chỉ email, không tự động hợp nhất mà yêu cầu người dùng xác thực vào tài khoản đích hiện hữu (kèm bước step-up/xác minh email) trước khi liên kết phương thức đăng nhập mới."
+        knowledge: "Một địa chỉ email có thể được quản lý bởi nhiều hệ thống danh tính độc lập với mức độ kiểm soát khác nhau (ví dụ một IdP công cộng và một IdP doanh nghiệp); hợp nhất tự động xuyên issuer làm xóa ranh giới phân tách tenant hoặc nhà cung cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Step-up authentication chỉ được yêu cầu lúc đăng nhập, không yêu cầu lại trước thao tác chuyển tiền hoặc đổi yếu tố MFA; session bị chiếm vẫn có thể thực hiện hành động rủi ro cao."
+        resolve: "Áp dụng Step-up Authentication theo từng hành động nhạy cảm: kiểm tra thời điểm xác thực gần nhất (`auth_time`) và mức độ phương thức (`amr`/`acr`) trong session/token trước các thao tác như chuyển tiền, đổi email, gỡ MFA hoặc cấp API token; nếu quá ngưỡng tuổi xác thực (ví dụ 5 phút) hoặc chưa dùng MFA mạnh, buộc xác thực lại trước khi thực thi."
+        knowledge: "Mức độ tin cậy của phiên suy giảm theo thời gian và không đủ bảo vệ nếu chỉ đánh giá tại thời điểm đăng nhập ban đầu; một phiên hợp lệ bị chiếm qua XSS hoặc thiết bị mở khóa sẵn vẫn có thể thực hiện hành động phá hoại nếu thiếu tái xác thực theo ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống chỉ ghi nhận đăng nhập thành công mà không lưu thiết bị, IP, phương thức MFA và kết quả rủi ro; đội bảo mật khó phát hiện đăng nhập bất thường hoặc điều tra account takeover."
+        resolve: "Thiết kế nhật ký sự kiện xác thực có cấu trúc (structured security audit logging) cho cả đăng nhập thành công, thất bại, cấp/thu hồi token, đổi mật khẩu/MFA và recovery; ghi rõ timestamp UTC, `user_id`/subject, IP nguồn, thiết bị/User-Agent, phương thức MFA, điểm rủi ro và `session_id`/`trace_id`, tuyệt đối không ghi mật khẩu hay token bí mật vào log và đẩy về SIEM để cảnh báo."
+        knowledge: "Logging và telemetry xác thực là nền tảng cho phát hiện xâm nhập, phản ứng sự cố và truy vết account takeover; chỉ lưu sự kiện thành công thiếu ngữ cảnh khiến đội bảo mật không thể phân biệt truy cập hợp pháp với hành vi chiếm đoạt hay dò mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []

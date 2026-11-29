@@ -1,0 +1,694 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Process, Vòng đời và Quản lý Tài nguyên Hệ điều hành"
+    questions:
+      - index: 0
+        question: "Process là gì và hệ điều hành quản lý tài nguyên của một process khác với chương trình đang lưu trên đĩa như thế nào?"
+        knowledge: "Phân biệt thực thể tĩnh và thực thể động: chương trình trên đĩa chỉ là tệp thực thi tĩnh chứa mã máy và dữ liệu khởi tạo; process là một thực thể đang chạy được hệ điều hành cấp phát không gian địa chỉ ảo riêng, bảng file descriptor/handle, biến môi trường, trạng thái CPU/thanh ghi và tối thiểu một luồng thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt process, thread và program theo không gian địa chỉ, trạng thái thực thi và quyền sở hữu tài nguyên như thế nào?"
+        knowledge: "Ba mức trừu tượng hóa thực thi: program là tệp nhị phân thụ động trên lưu trữ; process là đơn vị sở hữu tài nguyên và cô lập không gian địa chỉ ảo riêng; thread là đơn vị lập lịch CPU cơ bản nằm trong process, chia sẻ chung bộ nhớ và tài nguyên của process nhưng giữ stack và tập thanh ghi riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả các trạng thái chính trong vòng đời process và những sự kiện khiến process chuyển giữa các trạng thái đó như thế nào?"
+        knowledge: "Mô hình trạng thái vòng đời process (New, Ready, Running, Blocked/Waiting, Terminated): process mới tạo được đưa vào hàng đợi Ready; scheduler cấp CPU để chuyển sang Running; khi hết time slice quay về Ready; khi chờ I/O hoặc sự kiện khóa sẽ chuyển sang Blocked/Waiting cho tới khi I/O hoàn tất; và kết thúc ở Terminated."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vai trò của process ID, parent process ID và process control block trong quản lý process như thế nào?"
+        knowledge: "Cấu trúc dữ liệu quản trị process trong kernel: PID định danh duy nhất tiến trình đang sống; PPID ghi nhận tiến trình cha tạo ra nó (tạo cây quan hệ tiến trình); Process Control Block (PCB, như task_struct trên Linux) lưu trữ toàn bộ trạng thái tiến trình gồm con trỏ page table, bảng file mở, thanh ghi, thông số lập lịch và trạng thái thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt tạo process bằng fork và thay thế chương trình bằng exec trên Linux qua một luồng khởi chạy như thế nào?"
+        knowledge: "Mô hình khởi chạy tiến trình hai bước trên POSIX/Linux: fork() nhân bản tiến trình cha tạo tiến trình con giữ nguyên ngữ cảnh (cho phép cấu hình redirect file descriptor/pipe trước); ngay sau đó tiến trình con gọi execve() để thay thế toàn bộ ảnh bộ nhớ hiện tại bằng mã thực thi và dữ liệu của chương trình mới mà vẫn giữ nguyên PID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn mô tả cách process cha thu nhận trạng thái kết thúc của process con và hậu quả khi không gọi wait hoặc waitpid như thế nào?"
+        knowledge: "Cơ chế thu hồi trạng thái thoát (reaping): khi process con kết thúc, kernel giải phóng bộ nhớ và tài nguyên nhưng giữ lại mục bảng tiến trình chứa exit code/signal để process cha đọc qua wait()/waitpid(); nếu cha không gọi wait (và không cấu hình bỏ qua SIGCHLD), process con kẹt ở trạng thái zombie chiếm giữ PID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt zombie process và orphan process, nêu cách nhận diện và xử lý từng trường hợp như thế nào?"
+        knowledge: "Phân biệt hai trạng thái bất thường: Zombie là process con đã chết (trạng thái Z) nhưng cha còn sống mà chưa gọi wait() (không thể kill -9 trực tiếp, phải xử lý từ cha hoặc khởi động lại cha); Orphan là process con còn chạy nhưng cha đã chết trước, được kernel tự động gán lại cho tiến trình init/PID 1 thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích copy-on-write giúp giảm chi phí tạo process con sau fork như thế nào và khi nào cơ chế này phát sinh sao chép thực tế?"
+        knowledge: "Cơ chế tối ưu Copy-on-Write (CoW) khi fork(): ban đầu kernel không sao chép các trang bộ nhớ vật lý của cha mà cho cha và con dùng chung với quyền chỉ đọc trên page table; chỉ khi một trong hai tiến trình thực hiện ghi vào một trang, page fault xảy ra và kernel mới cấp phát, sao chép riêng trang đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt handle và process ID trên Windows khi quản lý vòng đời process như thế nào?"
+        knowledge: "Khác biệt định danh trên Windows: PID là số định danh tiến trình toàn hệ thống (có thể bị tái sử dụng sau khi tiến trình kết thúc); Handle là tham chiếu cục bộ trong handle table của một tiến trình tới kernel object của process đích (kèm quyền truy cập cụ thể như PROCESS_TERMINATE) và giữ cho kernel object tồn tại cho tới khi mọi handle được đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân tích các nguyên nhân khiến một process kết thúc bất thường và cách phân biệt exit code, signal hoặc exception như thế nào?"
+        knowledge: "Phân loại cách kết thúc tiến trình: thoát bình thường trả về exit code (0 thành công, khác 0 lỗi nghiệp vụ); bị chấm dứt bởi OS signal trên Linux (như SIGKILL/137 do OOMKiller, SIGSEGV/139 do lỗi bộ nhớ, SIGTERM/143); trên Windows thể hiện qua NTSTATUS/exception code (như 0xC0000005 Access Violation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định process nào đang giữ tài nguyên hoặc tạo nhiều process con bất thường trên Linux và Windows bằng cách nào?"
+        knowledge: "Công cụ kiểm tra cây tiến trình và tài nguyên nắm giữ: trên Linux dùng ps -ef --forest / pstree xem cây con, lsof /proc/<pid>/fd kiểm tra tệp/socket đang giữ; trên Windows dùng Process Explorer, Resource Monitor hoặc PowerShell (Get-CimInstance Win32_Process) xem ParentProcessId và bảng Handles."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá tác động của giới hạn số process, file descriptor hoặc handle đến khả năng hoạt động của ứng dụng như thế nào?"
+        knowledge: "Hậu quả khi chạm ngưỡng tài nguyên cấp hệ điều hành (ulimit -u nproc, ulimit -n nofile, pid_max hoặc handle limit): ứng dụng không thể mở thêm kết nối mạng/file mới (lỗi Too many open files), không thể spawn thêm thread (trên Linux mỗi thread tính vào giới hạn nproc/threads-max gây OutOfMemoryError unable to create native thread)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "User/Kernel Mode và Không gian Bộ nhớ Ảo của Process"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt user mode và kernel mode khi process thực hiện system call như thế nào?"
+        knowledge: "Cơ chế chuyển chế độ đặc quyền CPU (User mode vs Kernel mode): mã ứng dụng chạy ở user mode bị hạn chế truy cập trực tiếp phần cứng và bộ nhớ tiến trình khác; khi cần đọc file/mạng/tạo thread, process gọi system call kích hoạt trap/chuyển ngữ cảnh sang kernel mode để hệ điều hành kiểm tra quyền và thực thi an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích không gian địa chỉ ảo của process và vai trò của page table trong ánh xạ bộ nhớ như thế nào?"
+        knowledge: "Cơ chế bộ nhớ ảo (Virtual Memory): mỗi process nhìn thấy một dải địa chỉ liên tục độc lập; phần cứng MMU kết hợp cùng bộ đệm TLB tra cứu Page Table do kernel quản lý để dịch từng trang địa chỉ ảo (virtual page) sang khung trang vật lý thực tế (physical frame) hoặc xác định trang đang nằm trên swap/chưa cấp phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt heap, stack, data segment và memory-mapped region trong không gian địa chỉ process như thế nào?"
+        knowledge: "Bố cục phân vùng bộ nhớ ảo của process: Text/Code chứa mã máy chỉ đọc; Data/BSS chứa biến toàn cục và tĩnh; Heap mở rộng động cho cấp phát bộ nhớ dài hạn (malloc/JVM heap); Memory-mapped region (mmap) chứa thư viện động, tệp ánh xạ hoặc cấp phát lớn; Stack mở rộng tự động theo từng lời gọi hàm và biến cục bộ của mỗi thread."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích vì sao hai process có thể dùng cùng một địa chỉ ảo nhưng ánh xạ tới các vùng bộ nhớ vật lý khác nhau như thế nào?"
+        knowledge: "Cô lập không gian địa chỉ qua Page Table riêng biệt: mỗi process sở hữu bộ Page Table riêng (được nạp địa chỉ gốc vào thanh ghi CR3/TTBR khi context switch), nên cùng một giá trị địa chỉ ảo ở hai process khác nhau sẽ được MMU dịch thành hai khung trang RAM vật lý hoàn toàn tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô tả cơ chế bảo vệ bộ nhớ giữa các process và hậu quả khi một process truy cập vùng nhớ không được phép ra sao?"
+        knowledge: "Kiểm soát quyền truy cập ở mức trang nhớ: mỗi mục trong Page Table gắn cờ phân quyền (Read/Write/Execute, User/Supervisor); nếu process ghi vào trang chỉ đọc, truy cập địa chỉ chưa ánh xạ hoặc đọc vùng nhớ kernel, phần cứng MMU phát sinh ngắt Page Fault bất hợp lệ và hệ điều hành chấm dứt process bằng SIGSEGV (Linux) hoặc Access Violation (Windows)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích ảnh hưởng của page fault, swapping và memory pressure đến thời gian phản hồi của ứng dụng như thế nào?"
+        knowledge: "Phân biệt tác động hiệu năng: Minor page fault chỉ cập nhật ánh xạ trang đã có trong RAM nên rất nhanh; Major page fault (do swap-in từ đĩa hoặc đọc tệp ánh xạ chưa nạp) buộc thread bị block hàng mili-giây chờ I/O đĩa; khi memory pressure cao gây thrashing (swap liên tục) và làm tail latency của ứng dụng tăng vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt resident set size, virtual memory size và committed memory trên Windows khi điều tra process sử dụng bộ nhớ ra sao?"
+        knowledge: "Ý nghĩa các chỉ số bộ nhớ tiến trình: Virtual Size (VSZ) là tổng địa chỉ đã reserve/ánh xạ kể cả chưa dùng RAM thật; RSS (Linux) / Working Set (Windows) là phần thực sự đang nằm trong RAM vật lý (bao gồm cả bộ nhớ dùng chung); Private Bytes / Committed Memory phản ánh lượng bộ nhớ riêng hệ điều hành đã cam kết cấp phát cho tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định dấu hiệu memory leak ở cấp process và phân biệt với việc hệ điều hành sử dụng RAM làm cache như thế nào?"
+        knowledge: "Phân biệt rò rỉ bộ nhớ với Page Cache của OS: Memory leak thể hiện qua RSS / Private Bytes (hoặc AnonPages trong /proc/<pid>/smaps) của riêng process tăng đều không giảm qua các chu kỳ GC/tải thấp; ngược lại, OS Page Cache chiếm RAM trống hệ thống để tăng tốc đọc đĩa nhưng sẵn sàng giải phóng ngay (Available memory vẫn cao) khi ứng dụng cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thread, User/Kernel Thread và Platform vs Virtual Thread"
+    questions:
+      - index: 0
+        question: "Bạn giải thích thread chia sẻ những tài nguyên nào trong cùng process và mỗi thread sở hữu những trạng thái riêng nào?"
+        knowledge: "Cơ chế chia sẻ và cô lập trong đa luồng: các thread cùng một process dùng chung không gian địa chỉ ảo (code, heap, data, thư viện) và bảng file descriptor/handle mở; mỗi thread giữ riêng Thread ID, tập thanh ghi CPU (bao gồm program counter), ngăn xếp thực thi (stack), trạng thái lập lịch và bộ lưu trữ cục bộ (TLS/errno)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt user-level thread và kernel-level thread về khả năng lập lịch, chi phí và hành vi khi một thread bị block như thế nào?"
+        knowledge: "So sánh mô hình quản lý luồng: User-level thread chuyển đổi nhanh hoàn toàn ở user space không cần system call nhưng kernel không nhìn thấy nên không tận dụng được nhiều nhân CPU (nếu mô hình N:1) và một blocking syscall sẽ chặn cả process; Kernel-level thread được OS lập lịch trực tiếp lên đa nhân và không chặn chéo khi I/O, nhưng tốn chi phí chuyển ngữ cảnh vào kernel và RAM stack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả các trạng thái của thread và cách thread chuyển giữa running, runnable, blocked hoặc waiting như thế nào?"
+        knowledge: "Vòng đời trạng thái thread: Runnable (sẵn sàng chờ scheduler chọn), Running (đang thực thi trên lõi CPU), Blocked (chờ lấy mutex/monitor đang bị thread khác giữ), Waiting/Timed Waiting (chủ động tạm dừng chờ tín hiệu điều kiện, sleep hoặc hoàn tất I/O); khi có tín hiệu/lock trống hoặc hết time slice sẽ quay lại trạng thái Runnable."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích mối quan hệ giữa Java thread và native operating-system thread trong mô hình JVM truyền thống như thế nào?"
+        knowledge: "Mô hình ánh xạ 1:1 của Platform Thread trong JVM truyền thống: mỗi đối tượng java.lang.Thread (không phải virtual) tương ứng trực tiếp với một kernel-level thread do hệ điều hành tạo và lập lịch; do đó số lượng thread bị giới hạn bởi dung lượng stack mặc định (~1MB) và chi phí context switch của hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt platform thread và virtual thread của Java về cách ánh xạ tới thread hệ điều hành như thế nào?"
+        knowledge: "Mô hình M:N của Virtual Thread (Project Loom, Java 21+): Platform thread gắn 1:1 với một OS thread suốt vòng đời; Virtual thread là thực thể nhẹ do JVM quản lý (lưu stack chunk động trên heap) được mount lên tập nhỏ các platform carrier thread (ForkJoinPool) và tự động unmount trả carrier thread cho việc khác khi gặp thao tác I/O chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá khi nào virtual thread có lợi cho workload I/O-bound và khi nào không cải thiện workload CPU-bound như thế nào?"
+        knowledge: "Phạm vi hiệu quả của Virtual Thread: tăng vọt thông lượng và khả năng mở rộng đồng thời (hàng chục nghìn tác vụ) cho workload I/O-bound vì không giữ OS thread nhàn rỗi khi chờ mạng/DB; ngược lại, workload CPU-bound vẫn bị giới hạn bởi số lượng nhân CPU vật lý của carrier thread pool nên virtual thread không làm nhanh hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích tình huống virtual thread bị pin vào carrier thread và cách nhận diện hoặc giảm hiện tượng này như thế nào?"
+        knowledge: "Hiện tượng Pinning ở Virtual Thread: xảy ra khi virtual thread thực hiện thao tác blocking bên trong khối synchronized (ở các bản JDK trước khi JEP 491 khắc phục) hoặc gọi mã native/JNI, khiến JVM không thể unmount và làm kẹt luôn carrier OS thread; nhận diện bằng JFR event jdk.VirtualThreadPinned và giảm thiểu bằng cách thay synchronized quanh I/O bằng ReentrantLock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn mô tả vai trò của thread control block và stack riêng của từng thread trong quá trình thực thi như thế nào?"
+        knowledge: "Hai cấu trúc xương sống của một thread: Thread Control Block (TCB) trong kernel/runtime lưu định danh TID, con trỏ ngăn xếp (SP), bộ đếm chương trình (PC), thanh ghi và trạng thái lập lịch để phục hồi đúng điểm dừng khi chuyển luồng; Stack riêng lưu khung hàm gọi (stack frames), biến cục bộ và địa chỉ trả về giúp các thread chạy độc lập không đè dữ liệu lên nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định những dữ liệu chia sẻ giữa các thread có thể gây race condition và cách phát hiện chúng như thế nào?"
+        knowledge: "Nguồn gốc Race Condition trong không gian chia sẻ: các biến toàn cục, đối tượng trên heap, collection không đồng bộ hoặc tệp tin dùng chung bị nhiều thread truy cập đồng thời với ít nhất một luồng ghi mà thiếu đồng bộ hóa; phát hiện qua kiểm thử áp lực đa luồng, công cụ phân tích tĩnh, ThreadSanitizer (native) hoặc rà soát bất biến truy cập trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt concurrency và parallelism qua ví dụ ứng dụng chạy trên một lõi và nhiều lõi CPU như thế nào?"
+        knowledge: "Phân biệt bản chất thiết kế và thực thi: Concurrency là cấu trúc xử lý nhiều tác vụ xen kẽ tiến trình (có thể chạy trên 1 lõi CPU nhờ time-slicing chuyển đổi nhanh giữa các thread); Parallelism là thực thi đồng thời thực sự nhiều tác vụ tại cùng một thời điểm vật lý trên nhiều lõi CPU khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lập lịch CPU, Context Switch và Tác động Bộ nhớ Đệm"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của scheduler trong việc lựa chọn thread tiếp theo được cấp CPU như thế nào?"
+        knowledge: "Chức năng điều phối tài nguyên CPU của OS Scheduler: lựa chọn luồng từ hàng đợi sẵn sàng (ready queue) phân bổ lên các lõi CPU dựa trên độ ưu tiên, công bằng (fairness như CFS/EEVDF trên Linux), mức độ sử dụng CPU gần nhất và vị trí bộ nhớ đệm (cache locality) nhằm tối ưu thông lượng và độ trễ đáp ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt preemptive scheduling với cooperative scheduling về quyền thu hồi CPU và ảnh hưởng đến tính đáp ứng như thế nào?"
+        knowledge: "Cơ chế thu hồi CPU của bộ lập lịch: Preemptive scheduling dùng ngắt đồng hồ (timer interrupt) hoặc sự kiện ưu tiên cao để chủ động tước CPU khi hết quantum giúp đảm bảo công bằng và đáp ứng nhanh; Cooperative scheduling buộc thread tự nhường CPU (yield/I/O), nên một thread lặp vô hạn có thể làm treo cả hệ thống hoặc worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh các thuật toán scheduling như round-robin, priority scheduling và multilevel feedback queue theo workload như thế nào?"
+        knowledge: "Đánh đổi thuật toán lập lịch theo đặc tính tải: Round-Robin chia đều time slice cho mọi tác vụ nhưng kém tối ưu độ trễ tác vụ tương tác; Priority scheduling ưu tiên tác vụ quan trọng nhưng dễ gây starvation cho mức thấp; Multilevel Feedback Queue (MLFQ) tự động điều chỉnh độ ưu tiên theo hành vi CPU-bound hay I/O-bound để cân bằng cả hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích time slice hoặc quantum ảnh hưởng đến fairness và số lần context switch như thế nào?"
+        knowledge: "Sự đánh đổi khi chọn kích thước time slice (quantum): quantum quá ngắn tăng cảm giác song song và độ đáp ứng tương tác nhưng tạo quá nhiều context switch làm lãng phí CPU; quantum quá dài giảm chi phí chuyển đổi ngữ cảnh cho tác vụ tính toán nhưng làm tăng độ trễ chờ đợi (tail latency) của các tác vụ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt CPU-bound và I/O-bound thread khi đánh giá cách scheduler phân bổ thời gian CPU như thế nào?"
+        knowledge: "Hành vi phân bổ CPU cho hai nhóm workload: CPU-bound thread sử dụng cạn kiệt toàn bộ time slice liên tục nên thường bị giảm độ ưu tiên động hoặc xếp sau; I/O-bound thread chỉ chạy một đoạn ngắn rồi tự nguyện nhường CPU để chờ I/O nên scheduler thường ưu tiên cấp CPU ngay khi I/O xong để tối ưu độ phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích tác động của thread priority và priority inversion đến khả năng đáp ứng của tác vụ quan trọng như thế nào?"
+        knowledge: "Hiện tượng Priority Inversion: một thread ưu tiên cao bị chặn chờ một lock đang do thread ưu tiên thấp nắm giữ, trong khi một thread ưu tiên trung bình lại liên tục chiếm CPU khiến thread ưu tiên thấp không thể chạy để nhả lock, làm tác vụ quan trọng bị trễ vô hạn dù có độ ưu tiên cao nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích CPU affinity và NUMA locality ảnh hưởng đến hiệu năng thread trên máy nhiều socket như thế nào?"
+        knowledge: "Tác động phần cứng đa lõi và đa socket (NUMA): CPU affinity giúp giữ thread chạy lại trên cùng lõi để tận dụng dữ liệu nóng trong L1/L2 cache; trên máy nhiều socket, nếu thread chạy trên socket này nhưng truy cập RAM gắn ở socket khác (cross-NUMA remote access) sẽ chịu độ trễ và băng thông kém hơn đáng kể so với local node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn nhận diện tình trạng một thread bị starvation dù CPU tổng thể vẫn còn khả năng xử lý như thế nào?"
+        knowledge: "Nguyên nhân và dấu hiệu Starvation cục bộ: xảy ra khi một số thread bị gắn cứng affinity vào một tập lõi đang quá tải trong khi lõi khác rảnh, bị cgroup CPU quota/throttling (cfs_quota_us) giới hạn dù máy host còn CPU, bị priority scheduling chèn ép, hoặc kẹt chờ lock không công bằng (unfair lock)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt context switch giữa hai thread cùng process với context switch giữa hai process về trạng thái cần lưu và khôi phục như thế nào?"
+        knowledge: "Khác biệt chi phí ngữ cảnh bộ nhớ khi chuyển luồng: chuyển giữa hai thread cùng process chỉ lưu/nạp thanh ghi CPU, stack pointer, program counter và TCB mà giữ nguyên không gian địa chỉ ảo; chuyển giữa hai process khác nhau còn phải đổi bảng Page Table (thanh ghi CR3) và có thể làm mất hiệu lực TLB (nếu không có PCID/ASID), gây tốn kém hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn mô tả các bước chính của context switch và lý do thao tác này có chi phí dù không thực hiện công việc nghiệp vụ như thế nào?"
+        knowledge: "Chi phí trực tiếp và gián tiếp của Context Switch: bước trực tiếp gồm chuyển user sang kernel mode, lưu toàn bộ thanh ghi/FPU của luồng cũ vào TCB/PCB, chọn luồng mới và nạp lại trạng thái; chi phí gián tiếp lớn hơn nhiều là sự nguội đi (cache pollution/thrashing) của L1/L2 cache, TLB và branch predictor khi luồng mới chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đánh giá những yếu tố làm context switch tăng cao và ảnh hưởng của chúng đến throughput hoặc tail latency như thế nào?"
+        knowledge: "Tác nhân gây bão context switch: mở số lượng thread quá lớn vượt nhiều lần số lõi CPU, lock contention nặng khiến thread ngủ/thức liên tục, hoặc tác vụ I/O nhỏ gửi/nhận quá dày; hậu quả là tỷ lệ CPU dành cho kernel (%sys) tăng cao, bộ nhớ đệm bị xáo trộn làm giảm throughput và kéo giãn P99 tail latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt voluntary context switch và involuntary context switch khi phân tích hành vi một process như thế nào?"
+        knowledge: "Phân tách nguyên nhân chuyển ngữ cảnh (trên Linux nvcswch/nivcswch qua pidstat -w): Voluntary switch xảy ra khi thread tự nguyện nhường CPU để chờ I/O, sleep hoặc lock (tăng cao báo hiệu tắc nghẽn I/O hoặc lock contention); Involuntary switch xảy ra khi kernel cưỡng chế thu hồi CPU do hết time slice hoặc bị thread khác chiếm quyền (tăng cao báo hiệu quá tải thiếu CPU)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xác định khi nào thread bị chờ CPU, chờ I/O hoặc chờ lock từ metric và công cụ hệ điều hành như thế nào?"
+        knowledge: "Phương pháp phân biệt ba loại thời gian chờ: chờ CPU (runqueue latency) quan sát qua /proc/<pid>/schedstat hoặc pidstat/perf sched khi số runnable thread lớn hơn số lõi; chờ I/O thể hiện qua trạng thái D/wa hoặc strace/iostat; chờ lock (futex) quan sát qua wchan=futex, involuntary/voluntary switches và thread dump/JFR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn giải thích false sharing và cache-line contention có thể làm giảm hiệu năng khi nhiều thread cập nhật dữ liệu gần nhau như thế nào?"
+        knowledge: "Cơ chế False Sharing ở tầng CPU Cache (thường kích thước 64 byte/cache line): khi hai thread trên hai lõi khác nhau liên tục ghi vào hai biến độc lập về mặt logic nhưng lại nằm chung một cache line vật lý, giao thức đồng bộ cache (MESI) buộc phải vô hiệu hóa và truyền lại toàn bộ cache line qua lại giữa các lõi, làm sụt giảm nghiêm trọng thông lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đồng bộ hóa: Mutex, Semaphore, Atomic/CAS và Memory Model"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt mutex và semaphore theo quyền sở hữu lock, số lượng permit và mục đích đồng bộ như thế nào?"
+        knowledge: "So sánh hai cơ chế đồng bộ cốt lõi: Mutex là khóa loại trừ tương hỗ có khái niệm quyền sở hữu (chỉ thread đã lock mới được phép unlock) nhằm bảo vệ vùng dữ liệu chia sẻ; Semaphore là bộ đếm permit (counting hoặc binary) không gắn quyền sở hữu (một thread có thể release/post cho thread khác acquire/wait) dùng để điều tiết tài nguyên hoặc báo hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn mutex, binary semaphore hoặc counting semaphore cho một bài toán giới hạn số worker truy cập tài nguyên như thế nào?"
+        knowledge: "Tiêu chí chọn công cụ khóa theo mục đích: dùng Mutex để bảo vệ critical section chỉ cho 1 thread truy cập trạng thái chia sẻ và tránh lỗi giải phóng nhầm từ thread khác; dùng Binary Semaphore cho cơ chế báo hiệu producer-consumer 1 vị trí; dùng Counting Semaphore để giới hạn tối đa N worker/kết nối đồng thời truy cập tài nguyên hữu hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích condition variable phối hợp với mutex để chờ một điều kiện thay đổi như thế nào?"
+        knowledge: "Mô hình chuẩn hóa Wait/Signal với Condition Variable: thread kiểm tra điều kiện trạng thái bên trong vùng bảo vệ của mutex; nếu chưa thỏa mãn, hàm wait() tự động nhả mutex và đưa thread vào hàng đợi ngủ nguyên tử; khi thread khác đổi trạng thái và gọi notify/signal, thread chờ thức dậy lấy lại mutex và luôn kiểm tra lại điều kiện bằng vòng lặp while (chống spurious wakeup)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt monitor, intrinsic lock và explicit lock trong mô hình đồng bộ của Java như thế nào?"
+        knowledge: "Hệ thống khóa trong Java: Monitor là khái niệm kết hợp loại trừ tương hỗ với hàng đợi điều kiện (wait/notify); Intrinsic lock (synchronized) gắn sẵn trên mỗi đối tượng Java tự động khóa/nhả theo khối mã; Explicit lock (java.util.concurrent.locks.Lock như ReentrantLock) tách rời khỏi khối cú pháp, hỗ trợ tryLock có timeout, khóa ngắt được (lockInterruptibly), fairness và nhiều Condition riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích atomic operation và compare-and-swap (CAS) hỗ trợ cập nhật dữ liệu đồng thời mà không dùng mutex như thế nào?"
+        knowledge: "Nguyên lý đồng bộ lạc quan (optimistic concurrency) bằng lệnh phần cứng CAS: CPU thực hiện thao tác nguyên tử đọc giá trị tại địa chỉ nhớ, so sánh với giá trị kỳ vọng (expected) và chỉ ghi giá trị mới nếu vẫn trùng khớp; nếu có thread khác sửa chen giữa chừng, CAS trả thất bại để vòng lặp đọc lại và thử lại mà không cần đưa thread vào trạng thái ngủ ở kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá giới hạn của CAS khi có contention cao hoặc gặp vấn đề ABA như thế nào?"
+        knowledge: "Hai hạn chế của cơ chế CAS: khi contention quá cao, nhiều thread cùng quay vòng retry CAS liên tục gây tiêu tốn CPU và bão hòa bus bộ nhớ; vấn đề ABA xảy ra khi giá trị bị đổi từ A sang B rồi quay lại A khiến CAS tưởng chưa có thay đổi và ghi đè thành công (khắc phục bằng gắn bộ đếm phiên bản/stamp như AtomicStampedReference)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt atomicity, visibility và ordering trong đồng bộ bộ nhớ giữa các thread như thế nào?"
+        knowledge: "Ba thuộc tính nền tảng của lập trình đồng thời: Atomicity bảo đảm thao tác (như i++) diễn ra trọn vẹn không bị xen ngang; Visibility bảo đảm ghi nhận từ một thread được các thread khác đọc thấy kịp thời thay vì kẹt trong CPU cache/thanh ghi; Ordering bảo đảm trình tự thực thi lệnh không bị trình biên dịch hay CPU sắp xếp lại (reordering) làm sai ngữ nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích memory barrier và memory model bảo đảm quan hệ happens-before giữa các thao tác như thế nào?"
+        knowledge: "Cầu nối giữa phần mềm và phần cứng bộ nhớ: Memory Model (như JMM của Java) định nghĩa các quy tắc quan hệ happens-before ở mức ngôn ngữ (ghi volatile trước đọc volatile, unlock trước lock sau, start/join thread); trình biên dịch và JVM chèn các lệnh Memory Barrier/Fence phần cứng tương ứng để ngăn reorder và đồng bộ hóa store buffer/cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xác định khi nào volatile trong Java đủ để bảo đảm visibility và khi nào vẫn cần synchronized hoặc atomic class như thế nào?"
+        knowledge: "Phạm vi đảm bảo của từ khóa volatile trong Java: volatile bảo đảm visibility và ngăn instruction reordering (đủ cho cờ boolean trạng thái một bên ghi - nhiều bên đọc hoặc double-checked locking); nhưng volatile KHÔNG bảo đảm atomicity cho thao tác phức hợp đọc-sửa-ghi (như count++), nên phải dùng Atomic* hoặc synchronized."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn AtomicInteger, LongAdder hoặc synchronized counter dựa trên tần suất cập nhật và kiểu truy vấn như thế nào?"
+        knowledge: "Đánh đổi bộ đếm đa luồng trong Java: synchronized đơn giản cho contention thấp hoặc khi cần khóa kèm nhiều biến khác; AtomicInteger dùng một ô nhớ CAS nên nhanh ở mức cạnh tranh thấp-trung bình và đọc tổng tức thời chính xác; LongAdder phân tán cập nhật vào mảng Cell riêng tránh false sharing/CAS contention khi ghi cực nhiều, đổi lại thao tác sum() chậm hơn và không chụp ảnh nhất quán tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt read-write lock và mutex thông thường khi workload có nhiều thao tác đọc và ít thao tác ghi như thế nào?"
+        knowledge: "Cơ chế ReadWriteLock (như ReentrantReadWriteLock): cho phép nhiều reader cùng giữ shared lock song song khi không có writer, chỉ độc chiếm exclusive lock khi ghi, giúp tăng mạnh thông lượng nếu đọc áp đảo ghi và thời gian giữ lock đủ lớn; nhưng tốn chi phí quản lý trạng thái hơn mutex thường và có nguy cơ writer bị bỏ đói (starvation) nếu không thiết lập fairness."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá khi nào lock-free hoặc wait-free algorithm phù hợp và những chi phí về độ phức tạp cần cân nhắc ra sao?"
+        knowledge: "Đánh đổi của thuật toán Lock-free/Wait-free: mang lại độ trễ dự đoán được, tránh deadlock và chịu tải cạnh tranh không chặn trên các cấu trúc dữ liệu hiệu năng cao (queue, ring buffer); nhưng thiết kế rất phức tạp, khó chứng minh đúng đắn (dễ vướng lỗi memory ordering/ABA), khó bảo trì và thường chỉ tối ưu khi benchmark chứng minh lock truyền thống là nút thắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn giải thích semaphore có thể giới hạn số kết nối đồng thời tới database hoặc dịch vụ bên ngoài như thế nào?"
+        knowledge: "Ứng dụng Semaphore làm bộ điều tiết đồng thời (concurrency bulkhead): khởi tạo số lượng permit bằng đúng kích thước pool hoặc giới hạn cho phép của downstream; mỗi worker phải acquire() trước khi gọi dịch vụ (kèm tryAcquire(timeout) để fail-fast khi quá tải) và luôn release() trong khối finally."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn nhận diện race condition trong thao tác kiểm tra rồi cập nhật một biến chia sẻ và thiết kế cách khắc phục ra sao?"
+        knowledge: "Mẫu lỗi kinh điển Check-Then-Act (như kiểm tra map.containsKey rồi mới put, hoặc kiểm tra số dư rồi trừ): giữa bước đọc kiểm tra và bước ghi cập nhật, thread khác có thể xen vào làm thay đổi điều kiện; khắc phục bằng cách gộp cả hai bước vào cùng một khối khóa nguyên tử (synchronized/Lock) hoặc dùng phương thức nguyên tử (computeIfAbsent, CAS loop)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Deadlock, Livelock, Starvation và Thiết kế Critical Section"
+    questions:
+      - index: 0
+        question: "Bạn mô tả bốn điều kiện cần của deadlock và cách chúng cùng xuất hiện trong một hệ thống đa luồng như thế nào?"
+        knowledge: "Bốn điều kiện Coffman phải đồng thời thỏa mãn để xảy ra deadlock: Mutual Exclusion (tài nguyên chỉ một thread giữ), Hold and Wait (giữ một lock trong khi chờ lock khác), No Preemption (không tước được lock đang giữ) và Circular Wait (tạo thành chu trình chờ khép kín giữa hai hay nhiều thread); phá vỡ ít nhất một điều kiện sẽ ngăn được deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt deadlock, livelock và starvation qua biểu hiện quan sát được của các thread như thế nào?"
+        knowledge: "Nhận diện ba lỗi tiến triển của đa luồng: Deadlock làm các thread đứng im hoàn toàn ở trạng thái BLOCKED/WAITING với CPU gần 0% nhưng công việc không tiến triển; Livelock làm các thread liên tục thay đổi trạng thái/nhường nhau (CPU có thể cao) nhưng vẫn không hoàn thành việc; Starvation làm một thread cụ thể bị bỏ đói vô hạn trong khi các thread khác vẫn chạy bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng thứ tự lấy lock nhất quán để ngăn chu trình chờ và giảm nguy cơ deadlock như thế nào?"
+        knowledge: "Phá vỡ điều kiện Circular Wait bằng Global Lock Ordering: quy ước một thứ tự toàn cục (ví dụ sắp xếp theo ID tài khoản, mã băm định danh duy nhất hoặc phân cấp tầng lock cố định) và bắt buộc mọi luồng xử lý phải khóa theo đúng chiều tăng dần từ nhỏ đến lớn trước khi thực hiện thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện deadlock từ thread dump hoặc wait-for graph bằng cách xác định chuỗi thread và lock đang chờ như thế nào?"
+        knowledge: "Phân tích đồ thị chờ (Wait-for Graph) trong thread dump: tìm các thread ở trạng thái BLOCKED/WAITING đang chờ một monitor hoặc ownable synchronizer (waiting to lock <addr>), lần theo tên thread đang nắm giữ lock đó (locked <addr>), nếu xuất hiện chu trình khép kín T1 -> L2 -> T2 -> L1 -> T1 (JVM thường đánh dấu mục Found one Java-level deadlock) thì xác nhận deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý tình huống hai thread giữ hai lock khác nhau rồi chờ lock của nhau mà không thể tiến triển như thế nào?"
+        knowledge: "Hướng xử lý triệt để khóa chéo hai tài nguyên: sắp xếp thứ tự khóa cố định dựa trên khóa định danh ổn định của đối tượng (như System.identityHashCode kèm tie-breaker lock, hoặc ID nghiệp vụ), hoặc dùng tryLock với thời gian chờ + nhả lock đang giữ để lùi lại theo backoff ngẫu nhiên, hoặc tái cấu trúc gom về trạng thái bất biến/actor tuần tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt timeout-based lock acquisition với thử lock không chờ trong cách phòng tránh deadlock như thế nào?"
+        knowledge: "So sánh tryLock() không chờ và tryLock(timeout): thử lock tức thời trả về ngay nếu bận giúp tránh giữ chờ vô hạn nhưng dễ rơi vào livelock nếu các thread đồng loạt nhả và thử lại cùng lúc; thử lock có timeout kết hợp backoff ngẫu nhiên (jitter) cho phép chờ qua xung đột ngắn mà vẫn thoát được deadlock để báo lỗi hoặc thử lại an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá rủi ro priority inversion và áp dụng priority inheritance hoặc thiết kế lại vùng critical section ra sao?"
+        knowledge: "Xử lý Priority Inversion: ở tầng hệ điều hành/RTOS dùng giao thức Priority Inheritance (tạm thời nâng độ ưu tiên của thread giữ lock lên bằng thread ưu tiên cao đang chờ nó); ở tầng ứng dụng thu hẹp tối đa critical section, tuyệt đối không gọi I/O hoặc tác vụ nặng trong khi giữ lock và hạn chế trộn độ ưu tiên thread trên cùng lock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định critical section nào cần khóa và giảm thời gian giữ lock để hạn chế contention như thế nào?"
+        knowledge: "Nguyên tắc thiết kế Critical Section tối giản: chỉ bao bọc đúng thao tác đọc/sửa biến chia sẻ không biến tính được bằng atomic; đẩy mọi tính toán chuẩn bị, tạo đối tượng và nhất là lời gọi mạng/DB/log ra ngoài vùng khóa; hoặc chia nhỏ khóa (lock striping/sharding) để giảm xung đột trên một khóa đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân tích vì sao nested lock hoặc gọi callback khi đang giữ lock có thể gây deadlock khó tái hiện như thế nào?"
+        knowledge: "Nguy cơ của Open Calls bị ẩn (Alien method invocation inside lock): khi gọi một callback, listener hoặc hàm ngoài lúc đang giữ lock, mã nguồn ngoài có thể tự lấy thêm một lock khác theo thứ tự đảo ngược với luồng gọi từ bên ngoài, tạo ra phụ thuộc khóa lồng nhau không dự đoán được và chỉ bùng phát khi có xung đột thời điểm hiếm gặp; giải pháp là thực hiện open call sau khi đã nhả lock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giao tiếp Liên tiến trình (IPC), Shared Memory và Signal"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt process synchronization với thread synchronization khi dữ liệu được chia sẻ giữa các process như thế nào?"
+        knowledge: "Phạm vi đồng bộ hóa liên tiến trình so với nội tiến trình: các thread trong cùng process dùng chung không gian địa chỉ ảo nên đồng bộ bằng mutex/condition variable trong bộ nhớ tiến trình; các process tách biệt không gian địa chỉ nên buộc phải dùng đối tượng đồng bộ liên tiến trình do kernel quản lý (named semaphore/mutex, futex trong shared memory, file lock)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn pipe, named pipe, Unix domain socket hoặc TCP socket cho giao tiếp liên tiến trình dựa trên phạm vi và đặc tính dữ liệu ra sao?"
+        knowledge: "Tiêu chí chọn kênh IPC dạng luồng/gói: Anonymous Pipe chỉ dùng cho cha-con/tiến trình có quan hệ dòng họ một chiều; Named Pipe (FIFO) cho các process không cùng cha trên cùng máy nhưng giao tiếp đơn giản; Unix Domain Socket (UDS) hỗ trợ hai chiều, tốc độ cao trên cùng máy không qua ngăn xếp mạng TCP/IP; TCP socket dùng khi có nhu cầu giao tiếp qua mạng phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả cơ chế message queue giúp các process trao đổi thông điệp mà không cần chia sẻ cùng không gian địa chỉ như thế nào?"
+        knowledge: "Cơ chế Message Passing qua Message Queue (POSIX/System V): kernel quản lý hàng đợi các bản tin rời rạc có ranh giới rõ ràng và độ ưu tiên; process gửi sao chép dữ liệu từ user space vào bộ đệm kernel (msgsnd/mq_send) và process nhận đọc ra bất đồng bộ mà không cần ánh xạ chung vùng nhớ hay tự quản lý con trỏ liên kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh shared memory với message passing về tốc độ, độ phức tạp đồng bộ và khả năng cách ly như thế nào?"
+        knowledge: "Đánh đổi hai mô hình IPC cốt lõi: Shared Memory đạt tốc độ tối đa (zero-copy sau khi ánh xạ vào page table của các process, không cần syscall khi đọc/ghi) nhưng phức tạp về đồng bộ hóa và rủi ro một process lỗi làm hỏng dữ liệu của process khác; Message Passing cô lập an toàn và dễ đồng bộ qua kernel nhưng tốn chi phí copy dữ liệu và chuyển ngữ cảnh syscall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế vùng shared memory để nhiều process truy cập mà không đọc dữ liệu chưa hoàn tất ghi như thế nào?"
+        knowledge: "Giao thức đồng bộ nhất quán trên Shared Memory: không đọc trực tiếp khi đang ghi dở (torn read) bằng cách kết hợp vùng nhớ chia sẻ (shm_open + mmap) với khóa liên tiến trình (semaphore hoặc PTHREAD_PROCESS_SHARED mutex), hoặc dùng mô hình ring buffer / double buffering với cờ phiên bản atomic và memory barrier."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vai trò của semaphore hoặc mutex liên tiến trình khi đồng bộ truy cập shared memory như thế nào?"
+        knowledge: "Cơ chế bảo vệ truy cập đồng thời trên Shared Memory: vì vùng nhớ chia sẻ không tự có cơ chế loại trừ tương hỗ, cần dùng Named Semaphore hoặc Process-shared Mutex (đặt trong chính vùng shared memory với thuộc tính PTHREAD_PROCESS_SHARED hoặc Windows named mutex) để điều phối quyền ghi, đọc và báo hiệu có dữ liệu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý tình huống process giữ lock trong shared memory rồi bị crash để tránh các process khác chờ vô hạn ra sao?"
+        knowledge: "Phòng ngừa kẹt vĩnh viễn khi chủ sở hữu khóa liên tiến trình chết đột ngột: sử dụng Robust Mutex (PTHREAD_MUTEX_ROBUST trả về EOWNERDEAD khi owner crash để tiến trình sau phục hồi nhất quán trạng thái rồi gọi pthread_mutex_consistent), System V semaphore với cờ SEM_UNDO, Windows named mutex (WAIT_ABANDONED) hoặc thiết kế giao thức lock-free/timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn cơ chế IPC phù hợp khi cần truyền dữ liệu lớn giữa các process trên cùng máy như thế nào?"
+        knowledge: "Tối ưu truyền tải khối lượng lớn cục bộ: dùng Shared Memory (hoặc memory-mapped file) để tránh sao chép nhiều lần qua không gian kernel, kết hợp với kênh báo hiệu nhẹ (eventfd, pipe hoặc Unix domain socket chỉ gửi offset/độ dài hay truyền file descriptor qua SCM_RIGHTS) để đồng bộ hóa thông minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của serialization, copy dữ liệu và context switch đến hiệu năng message passing như thế nào?"
+        knowledge: "Ba nguồn chi phí chính của Message Passing ở thông lượng cao: CPU tốn chu kỳ để serialize/deserialize cấu trúc đối tượng; dữ liệu phải sao chép qua lại hai lần giữa user space và kernel buffer; mỗi lần gửi/nhận kích hoạt system call và có thể đánh thức tiến trình đích gây context switch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt signal với IPC truyền dữ liệu và xác định những tình huống signal phù hợp để điều khiển process ra sao?"
+        knowledge: "Bản chất bất đồng bộ của POSIX Signal: signal chỉ là thông báo ngắt phần mềm mang số hiệu sự kiện (không mang payload lớn ngoài siginfo nhỏ), phù hợp để ra lệnh điều khiển vòng đời (SIGTERM dừng êm, SIGHUP nạp lại cấu hình, SIGKILL cưỡng chế) hoặc báo lỗi phần cứng (SIGSEGV) chứ không dùng để truyền luồng dữ liệu nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý signal an toàn khi chương trình cần dọn dẹp tài nguyên hoặc kết thúc process như thế nào?"
+        knowledge: "Quy tắc Async-signal-safe trong Signal Handler: hàm xử lý signal ngắt luồng chạy bất kỳ lúc nào nên không được gọi các hàm không an toàn tái nhập (như malloc, printf, lấy mutex đang giữ dễ gây deadlock); mẫu chuẩn là chỉ đặt một cờ sig_atomic_t/atomic hoặc ghi một byte vào self-pipe/signalfd để luồng chính thực hiện dọn dẹp an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn giải thích sự khác nhau giữa graceful shutdown và forced termination đối với process đang giữ file hoặc transaction như thế nào?"
+        knowledge: "Tác động lên tính toàn vẹn dữ liệu khi kết thúc tiến trình: Graceful shutdown (như SIGTERM) cho phép ứng dụng ngừng nhận việc mới, hoàn tất giao dịch đang dở, flush bộ đệm ghi ra đĩa/mạng và đóng sạch kết nối; Forced termination (như SIGKILL hoặc TerminateProcess) chấm dứt tức thì ở kernel mà không chạy cleanup hook hay flush buffer user-space."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chẩn đoán Process và Thread trên Linux và Windows"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng ps, top, pidstat hoặc /proc để kiểm tra trạng thái, CPU, memory và thread của một process Linux như thế nào?"
+        knowledge: "Bộ công cụ quan sát tiến trình cơ bản trên Linux: ps hiển thị ảnh chụp nhanh trạng thái/PID/PPID/VSZ/RSS; top/htop theo dõi động CPU% và bộ nhớ; pidstat (-u -r -w -t) đo chi tiết CPU user/sys, page fault và context switch theo chu kỳ; /proc/<pid>/ cung cấp số liệu thô chính xác trực tiếp từ kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng ps -L, top -H hoặc taskset để xem thread và affinity của process Linux ra sao?"
+        knowledge: "Kiểm tra cấp độ từng luồng (LWP/TID) trên Linux: ps -eLf hoặc top -H -p <pid> liệt kê từng thread thuộc process kèm mức tiêu thụ CPU và trạng thái riêng để tìm thread nóng; taskset -pc <pid/tid> xem hoặc ghim mặt nạ lõi CPU (CPU affinity mask) cho phép luồng thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích các trường trong /proc/<pid>/status, /proc/<pid>/task và /proc/<pid>/wchan để điều tra thread bị block như thế nào?"
+        knowledge: "Khai thác hệ thống tệp ảo /proc cho chẩn đoán sâu: /proc/<pid>/status cho thấy trạng thái, số thread, VmRSS và voluntary/nonvoluntary_ctxt_switches; /proc/<pid>/task/<tid>/ chứa thư mục riêng cho từng thread; /proc/<pid>/task/<tid>/wchan hiển thị tên hàm kernel nơi thread đang ngủ (ví dụ futex_wait_queue, ep_poll)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng strace để xác định process đang chờ system call, file I/O hoặc network I/O nào như thế nào?"
+        knowledge: "Theo dõi biên tương tác kernel bằng strace: gắn strace -f -T -tt -p <pid> (hoặc -c để thống kê thời gian tổng hợp theo syscall) để xem thread đang bị chặn ở syscall nào (read, futex, connect, poll), mã lỗi trả về (errno) và thời gian thực thi từng syscall; lưu ý strace dùng ptrace gây chậm đáng kể nên thận trọng trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kết hợp perf stat, perf top hoặc perf record để xác định CPU hotspot và chi phí context switch trên Linux như thế nào?"
+        knowledge: "Phân tích hiệu năng thấp overhead bằng Linux perf: perf stat đo bộ đếm phần cứng (cycles, instructions, cache-misses, context-switches, page-faults); perf top và perf record (-g -F 99 -p <pid>) lấy mẫu call stack xác định hàm user/kernel nào đang tiêu tốn CPU nhiều nhất hoặc sinh ra nhiều context switch nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra giới hạn file descriptor, thread hoặc process bằng ulimit và các thông tin trong /proc ra sao?"
+        knowledge: "Kiểm tra ngưỡng giới hạn tài nguyên áp lên tiến trình đang chạy: dùng ulimit -a trong shell hoặc đọc trực tiếp /proc/<pid>/limits để biết giới hạn thực tế (Max open files, Max processes) của tiến trình đang chạy, đối chiếu với số FD đang mở trong /proc/<pid>/fd/ và giới hạn nhân (fs.file-max, kernel.threads-max, cgroup pids.max)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt process ở trạng thái D, S, R và Z trong Linux khi điều tra ứng dụng không phản hồi như thế nào?"
+        knowledge: "Ý nghĩa bốn mã trạng thái chính trên Linux: R (Running/Runnable - đang chạy hoặc sẵn sàng trong runqueue chờ CPU); S (Interruptible Sleep - ngủ chờ sự kiện/mạng/lock, nhận được signal); D (Uninterruptible Sleep - thường kẹt trong I/O đĩa/NFS cấp kernel không thể kill -9 ngay); Z (Zombie - đã thoát nhưng chờ cha wait())."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn dùng pstack, gdb hoặc công cụ tương đương để lấy stack của các thread trong process Linux khi nào?"
+        knowledge: "Lấy native stack trace khi ứng dụng viết bằng C/C++ hoặc JVM bị treo ở mã native/JNI không phản hồi jstack: chạy pstack <pid> hoặc gdb -batch -ex \"thread apply all bt\" -p <pid> để chụp toàn bộ call stack của mọi thread (cả user và điểm vào syscall); lưu ý gdb tạm dừng tiến trình trong lúc đọc stack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng Get-Process, Task Manager hoặc Process Explorer để tìm process và thread tiêu thụ tài nguyên trên Windows như thế nào?"
+        knowledge: "Bộ công cụ chẩn đoán tiến trình Windows: PowerShell Get-Process (kèm bộ đếm hiệu năng Get-Counter) hỗ trợ lọc tự động theo CPU/WorkingSet/Handles/Threads; Task Manager cho cái nhìn nhanh; Process Explorer (Sysinternals) đào sâu tới tab Threads của từng process để xem TID, mức CPU từng thread, start address và call stack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt handle count, thread count, private bytes và working set khi chẩn đoán process Windows như thế nào?"
+        knowledge: "Bốn chỉ số cốt lõi trên Windows: Handle Count đo số tham chiếu tới kernel object (tăng đều báo hiệu handle leak); Thread Count đo số OS thread đang mở; Private Bytes là bộ nhớ riêng đã commit cho tiến trình (tăng liên tục là dấu hiệu memory leak); Working Set là phần trang nhớ hiện nằm thực sự trong RAM vật lý (bao gồm cả DLL chia sẻ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng Wait Chain Traversal hoặc Resource Monitor để tìm chuỗi chờ và deadlock trên Windows như thế nào?"
+        knowledge: "Khai thác Wait Chain Traversal (WCT) tích hợp trong Resource Monitor (Analyze Wait Chain): cho phép truy vết tự động đồ thị chờ của một process Windows bị treo xem thread nào đang chờ thread khác, chờ critical section, mutex, socket hay I/O, giúp phát hiện nhanh chu trình deadlock hoặc nút thắt chờ liên tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn Process Monitor, Windows Performance Recorder hoặc Windows Performance Analyzer để phân tích hoạt động process/thread như thế nào?"
+        knowledge: "Chọn công cụ theo chiều sâu điều tra trên Windows: Process Monitor (ProcMon) theo dõi thời gian thực các thao tác File System, Registry, Network và Process/Thread tạo/hủy; Windows Performance Recorder (WPR) kết hợp Windows Performance Analyzer (WPA) ghi và phân tích sâu ETW trace cho CPU sampling, context switch, thread wait và disk I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra thread đang chờ kernel object hoặc I/O trên Windows bằng công cụ nào và diễn giải kết quả ra sao?"
+        knowledge: "Công cụ kiểm tra trạng thái chờ trên Windows: dùng Process Explorer (tab Threads > Stack hoặc Wait Reason), Analyze Wait Chain trong Resource Monitor, hoặc WinDbg (!threads, !locks, ~*k) và WPA (Thread Ready/Wait Analysis) để xem rõ thời gian thread bị block, lý do chờ (Executive, UserRequest, WrQueue) và đối tượng kernel liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt crash dump, hang dump và live thread snapshot khi điều tra một process Windows như thế nào?"
+        knowledge: "Phân loại ảnh chụp điều tra trên Windows: Crash dump được tự động/thủ công tạo ngay tại thời điểm phát sinh unhandled exception để tìm nguyên nhân sập; Hang dump chụp toàn bộ bộ nhớ và trạng thái mọi thread lúc tiến trình đang treo (lưu ý ảnh hưởng tạm dừng tiến trình lúc dump); Live thread snapshot/ETW đọc trạng thái không làm sập tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn so sánh cách Linux và Windows biểu diễn process, thread, handle và cơ chế đồng bộ trong chẩn đoán thực tế như thế nào?"
+        knowledge: "Đối chiếu kiến trúc Linux và Windows: Linux dùng mô hình hợp nhất file descriptor (FD) cho file/socket/pipe, coi thread như task chia sẻ bộ nhớ (clone/TID) và cung cấp thông tin văn bản qua /proc; Windows quản lý tách biệt kernel objects thông qua Handle table, dùng Win32/NT thread với API chuyên biệt (ETW/WCT) và công cụ Sysinternals/Performance Counters."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn lựa chọn công cụ quan sát phù hợp khi process tăng CPU, tăng thread count hoặc bị treo nhưng không crash như thế nào?"
+        knowledge: "Ma trận chọn công cụ theo triệu chứng sự cố: CPU tăng cao dùng profiler lấy mẫu (perf top/record trên Linux, WPR/WPA trên Windows, JFR/async-profiler cho Java); tăng thread count kiểm tra số luồng và stack tạo mới (top -H, /proc/<pid>/status, jstack); treo không crash kiểm tra wait chain, syscall và lock dump (wchan, strace, Analyze Wait Chain, jstack)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Ảnh hưởng đến Ứng dụng Java, Thread Pool và Điều tra Sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng jstack hoặc jcmd Thread.print để lấy thread dump của ứng dụng Java và xác định trạng thái từng thread như thế nào?"
+        knowledge: "Kỹ thuật lấy và đọc Thread Dump trên JVM: chạy jcmd <pid> Thread.print (hoặc jstack <pid>, ưu tiên jcmd hiện đại ít overhead hơn) lặp lại 3–5 lần cách nhau vài giây để phân biệt kẹt tĩnh với xử lý động; đọc từng mục thread gồm tên, nhóm pool, nid (hex), trạng thái java.lang.Thread.State và call stack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đọc thread dump Java để phân biệt RUNNABLE, BLOCKED, WAITING và TIMED_WAITING trong bối cảnh vận hành như thế nào?"
+        knowledge: "Ý nghĩa vận hành 4 trạng thái trong Java Thread Dump: RUNNABLE nghĩa là thread sẵn sàng/đang chạy trên CPU hoặc đang thực hiện blocking OS I/O; BLOCKED nghĩa là đang đứng chờ vào khối synchronized đang bị thread khác giữ monitor; WAITING / TIMED_WAITING nghĩa là đang chờ tín hiệu (Object.wait, LockSupport.park trên ReentrantLock/Executor/BlockingQueue) vô hạn hoặc có timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện deadlock trong thread dump Java bằng thông tin monitor, ownable synchronizer và chuỗi lock như thế nào?"
+        knowledge: "Đọc đồ thị khóa trong Thread Dump: kiểm tra các dòng \"- locked <0x...>\", \"- waiting to lock <0x...>\" (cho synchronized monitor) và \"- parking to wait for <0x...>\" cùng mục \"Locked ownable synchronizers\" (cho ReentrantLock/AQS khi chạy jcmd Thread.print -l); truy theo cặp lock giữ-chờ để tìm vòng lặp hoặc đọc phần tóm tắt deadlock ở cuối dump."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt thread đang ở trạng thái RUNNABLE nhưng thực tế chờ I/O với thread đang tiêu thụ CPU bằng cách đối chiếu công cụ nào?"
+        knowledge: "Giải mã trạng thái RUNNABLE gây hiểu nhầm trong Java: JVM xếp cả thread đang chạy tính toán lẫn thread đang kẹt trong blocking socketRead/fileRead native vào trạng thái RUNNABLE; để phân biệt, phải đối chiếu native thread ID (nid) với mức %CPU thực tế của OS thread đó (top -H / pidstat -t) và xem đỉnh stack (SocketInputStream.socketRead0 so với hàm tính toán)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn liên kết Java thread ID trong thread dump với native thread ID và số liệu CPU của hệ điều hành như thế nào?"
+        knowledge: "Quy trình ánh xạ OS thread -> Java thread: dùng top -H -p <pid> (Linux) hoặc Process Explorer (Windows) tìm TID có %CPU cao nhất ở dạng thập phân, chuyển TID đó sang hệ thập lục phân (hex, ví dụ printf '%x\\n' <tid>), rồi tìm giá trị nid=0x<hex> tương ứng trong output jstack/jcmd để biết chính xác đoạn code Java đang ngốn CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng Java Flight Recorder để xác định lock contention, thread park và socket wait, rồi đối chiếu công cụ hệ điều hành để đánh giá context switch như thế nào?"
+        knowledge: "Phối hợp tầng JVM (JFR) và tầng OS: dùng Java Flight Recorder ghi nhận các sự kiện JavaMonitorEnter (synchronized contention), ThreadPark (Lock/pool wait) và SocketRead/Write với thời lượng và stack trace chi tiết; đối chiếu song song với pidstat -w / perf stat ở hệ điều hành để xem lock contention có gây ra bão voluntary/involuntary context switch không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá ảnh hưởng của thread pool quá nhỏ hoặc quá lớn đến queueing, context switch và độ trễ ứng dụng Java như thế nào?"
+        knowledge: "Đánh đổi kích thước Thread Pool: pool quá nhỏ khiến CPU/I/O không được tận dụng hết, yêu cầu phải xếp hàng lâu trong workQueue (tăng queueing latency hoặc tràn queue); pool quá lớn (hàng nghìn platform thread) tiêu tốn hàng GB RAM stack, làm tăng bão context switch, cache thrashing và có thể làm sập database/downstream do quá tải đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn kích thước thread pool cho tác vụ CPU-bound và I/O-bound dựa trên tài nguyên và giới hạn downstream ra sao?"
+        knowledge: "Nguyên tắc định cỡ Thread Pool: tác vụ thuần CPU-bound đặt số thread xấp xỉ số lõi CPU khả dụng (N hoặc N+1, lưu ý giới hạn cgroup trong container) để tránh context switch dư thừa; tác vụ I/O-bound có thể cao hơn theo tỷ lệ chờ/tính toán (công thức Little / N*(1+W/C)), nhưng bị chặn trên bởi giới hạn connection pool DB, băng thông và sức chịu tải của downstream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phát hiện thread pool starvation khi worker bị chặn chờ tác vụ khác trong cùng pool bằng những dấu hiệu nào?"
+        knowledge: "Cơ chế và dấu hiệu Thread Pool Deadlock/Starvation: xảy ra khi tất cả N worker thread đều đang chạy tác vụ cha và gọi .get()/.join() chờ tác vụ con vốn bị đẩy vào chính workQueue của pool đó (nên không còn worker trống nào để lấy tác vụ con ra chạy); dấu hiệu là CPU gần 0%, queue đầy và toàn bộ worker bị park ở Future.get trong thread dump."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế timeout, cancellation và shutdown cho ExecutorService để tránh thread bị giữ vô thời hạn như thế nào?"
+        knowledge: "Quản trị vòng đời an toàn cho ExecutorService: luôn dùng bound queue và RejectedExecutionHandler rõ ràng; đặt timeout cho mọi thao tác chờ Future.get(timeout) và I/O client (kèm future.cancel(true) xử lý đúng InterruptedException để giải phóng worker); khi tắt ứng dụng dùng shutdown() -> awaitTermination() -> shutdownNow() để xả sạch tác vụ đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt synchronized, ReentrantLock, Semaphore và BlockingQueue trong việc phối hợp các worker Java như thế nào?"
+        knowledge: "Chọn cấu trúc đồng bộ hóa Java theo bài toán: synchronized cho mutual exclusion đơn giản trong phạm vi khối lệnh; ReentrantLock khi cần tryLock có timeout, interruptible, fairness hoặc nhiều Condition; Semaphore để giới hạn số lượng truy cập đồng thời (N permits); BlockingQueue để trao đổi dữ liệu an toàn và điều tiết backpressure giữa producer và consumer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác định nguyên nhân latency tăng sau khi tăng số worker dù CPU vẫn chưa đạt 100 phần trăm như thế nào?"
+        knowledge: "Giải thích nghịch lý tăng worker nhưng chậm hơn khi CPU thấp: nguyên nhân thường nằm ở tăng lock contention trên dữ liệu dùng chung (nhiều thread xếp hàng chờ một synchronized/ReentrantLock), cạn kiệt connection pool DB (worker đứng chờ lấy kết nối), bão context switch/GC pause do cấp phát bộ nhớ tăng vọt, hoặc downstream bị quá tải trả chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra tác động của virtual thread, carrier thread và pinning lên hiệu năng ứng dụng Java bằng công cụ nào?"
+        knowledge: "Công cụ quan sát Virtual Thread trên Java 21+: bật JFR theo dõi các sự kiện jdk.VirtualThreadStart/End, jdk.VirtualThreadPinned (kèm cờ -Djdk.tracePinnedThreads=full ở các bản JDK có hỗ trợ để in stack trace nơi bị pin) và jdk.VirtualThreadSubmitFailed; sử dụng jcmd Thread.dump_to_file -format=json để quan sát hàng loạt virtual thread và carrier pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn lựa chọn cách giới hạn concurrency khi dùng virtual thread để không tạo quá nhiều kết nối database hoặc request tới downstream như thế nào?"
+        knowledge: "Điều tiết tải với Virtual Thread: vì không nên dùng thread pool cố định để giới hạn đồng thời với virtual thread (tạo virtual thread mới cho mỗi tác vụ), phải sử dụng Semaphore (hoặc Bulkhead/connection pool có kích thước giới hạn) bao quanh các đoạn gọi tới database hoặc dịch vụ ngoài nhạy cảm để kiểm soát số lượng truy cập song song tối đa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế bài kiểm thử tải để đo throughput, p95/p99 latency, context switch và lock contention trước và sau khi thay đổi số thread như thế nào?"
+        knowledge: "Phương pháp benchmark kiểm chứng cấu hình thread: giữ cố định workload, dữ liệu và giới hạn CPU/RAM container; chạy thử tải ổn định ở nhiều mức kích thước thread pool, thu thập song song chỉ số ứng dụng (RPS, P95/P99 latency), dữ liệu JFR (lock contention, GC) và chỉ số OS (pidstat -w cho context switch, CPU %usr/%sys) để tìm điểm tối ưu trước khi suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xây dựng quy trình điều tra end-to-end khi ứng dụng Java bị treo, bao gồm thread dump, OS metrics, lock graph và kiểm tra tài nguyên như thế nào?"
+        knowledge: "Runbook điều tra ứng dụng Java bị treo toàn diện: kiểm tra tài nguyên OS trước (CPU, RAM/swap/OOM, đĩa/FD limit, trạng thái D/S/R qua top/pidstat/df/lsof) -> chụp liên tiếp nhiều thread dump bằng jcmd Thread.print và JFR để kiểm tra deadlock, lock contention hoặc pool starvation -> ánh xạ TID nóng sang nid nếu CPU cao -> kiểm tra kết nối mạng/DB downstream và GC log."
+        answer: ""
+        readmeRelated:
+          anchorList: []

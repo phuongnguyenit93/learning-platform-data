@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tư duy CI/CD, sự kiện Git và Pipeline dưới dạng mã"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt tích hợp liên tục, phân phối liên tục và triển khai liên tục như thế nào, và điều kiện nào khiến một nhóm nên chọn từng mức tự động hóa?"
+        knowledge: "Cần phân biệt ba cấp độ tự động hóa: Tích hợp liên tục (CI) là gộp mã thường xuyên về nhánh chung kèm build và kiểm thử tự động để phát hiện lỗi tích hợp sớm; Phân phối liên tục (Continuous Delivery) bảo đảm mọi thay đổi vượt qua kiểm thử luôn sẵn sàng phát hành bất kỳ lúc nào nhưng giữ bước duyệt thủ công trước production; Triển khai liên tục (Continuous Deployment) tự động hóa nốt bước đưa bản dựng đạt chuẩn thẳng ra production. Việc chọn mức nào phụ thuộc vào độ tin cậy và độ phủ của bộ kiểm thử tự động, mức sẵn sàng của cơ chế giám sát/cảnh báo/rollback (canary, feature flag), yêu cầu phê duyệt tuân thủ của nghiệp vụ và năng lực vận hành của đội ngũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế quy tắc kích hoạt pipeline từ commit, pull request, merge và Git tag như thế nào để vừa phản hồi sớm vừa tránh phát hành nhầm thay đổi chưa được duyệt?"
+        knowledge: "Cần phân biệt mục đích của từng sự kiện Git: commit trên nhánh feature và pull request dùng để chạy kiểm tra phản hồi sớm (lint, unit test, build thử không có quyền deploy thật) và làm điều kiện bắt buộc trước khi merge; sự kiện merge vào nhánh chính chạy kiểm thử tích hợp đầy đủ hơn và có thể đóng gói/deploy môi trường nội bộ; còn phát hành production nên gắn với Git tag được bảo vệ hoặc nhánh phát hành có kiểm soát. Kết hợp branch/tag protection rules (yêu cầu review và status checks xanh), lọc đường dẫn thay đổi (path filters) để tránh chạy thừa và tách biệt hoàn toàn điều kiện kích hoạt giữa luồng PR với luồng phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi xây dựng pipeline dưới dạng mã, bạn tổ chức các stage, job và quan hệ phụ thuộc ra sao để dễ kiểm tra thay đổi, tái sử dụng và xác định bước gây lỗi?"
+        knowledge: "Cần vận dụng tư duy Pipeline as Code (lưu cấu hình pipeline cùng mã nguồn trong Git để review, phân nhánh và hoàn tác đồng bộ). Tổ chức đồ thị phụ thuộc rõ ràng giữa các stage và job (DAG): tách giai đoạn logic từ kiểm tra tĩnh/build đến test, đóng gói và triển khai, cho phép các job độc lập chạy song song nhưng vẫn giữ cơ chế chặn sớm (fail-fast) khi bước tiền đề lỗi. Để dễ tái sử dụng và chẩn đoán, cần tách phần lặp thành template/composite action được đánh phiên bản thay vì sao chép YAML, giữ mỗi job đảm nhiệm một mục tiêu rõ ràng với tên bước tường minh, log gọn và xuất báo cáo lỗi riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Build nhất quán, kiểm thử tự động và tối ưu tốc độ pipeline"
+    questions:
+      - index: 0
+        question: "Bạn làm gì để một bản build chạy trên máy phát triển và CI tạo ra kết quả nhất quán, kể cả khi phụ thuộc hoặc phiên bản công cụ có thể thay đổi?"
+        knowledge: "Cần nắm nguyên tắc build lặp lại được (reproducible/hermetic build): cố định phiên bản compiler, SDK và công cụ build thông qua wrapper, toolchain manifest hoặc chạy trong container image ghim digest cố định thay vì phụ thuộc môi trường cài sẵn. Bắt buộc sử dụng và lưu lockfile phụ thuộc (như package-lock, go.sum, Cargo.lock hoặc phiên bản tường minh) kèm lệnh cài đặt sạch trên CI (như npm ci/frozen-lockfile) và proxy registry nội bộ để tránh thư viện ngoài thay đổi âm thầm. Chạy mỗi lượt CI trên môi trường sạch không lưu trạng thái tồn dư và dùng chung kịch bản build giữa máy cá nhân với CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sắp xếp unit test, integration test và kiểm thử đầu cuối trong pipeline thế nào để cân bằng tốc độ phản hồi với độ tin cậy của bản phát hành?"
+        knowledge: "Cần áp dụng mô hình Tháp kiểm thử (Test Pyramid) vào cấu trúc pipeline nhiều tầng: ưu tiên chạy kiểm tra tĩnh và unit test nhanh, ổn định, không phụ thuộc hệ thống ngoài ngay ở bước đầu mỗi commit/PR để phản hồi trong vài phút; tiếp đến là integration test (với cơ sở dữ liệu/dịch vụ giả lập cục bộ như container test) trước khi đóng gói hoặc sau khi build; còn kiểm thử đầu cuối (E2E) nặng và dễ chịu ảnh hưởng môi trường chạy trên staging/ephemeral environment hoặc thu gọn thành smoke test cốt lõi chặn cổng phát hành. Kết hợp chạy song song (test sharding) để giữ tốc độ mà không hy sinh độ tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi pipeline chạy chậm vì tải dependency và build lặp lại, bạn đánh giá cách dùng cache và chạy song song như thế nào mà vẫn tránh dùng kết quả cũ hoặc sai?"
+        knowledge: "Cần thiết kế cơ chế cache an toàn dựa trên nội dung: khóa cache (cache key) phải gắn chặt với hàm băm của lockfile và phiên bản công cụ/hệ điều hành để tự động vô hiệu hóa khi phụ thuộc thay đổi; thận trọng với fallback key quá rộng cho kết quả biên dịch nếu công cụ không kiểm tra incremental chính xác. Phân biệt rõ cache (tối ưu tốc độ tải phụ thuộc, có thể miss) với artifact build chính thức (phải truyền tường minh và bất biến giữa các job), đồng thời cân nhắc remote build cache theo input hash hoặc path filtering cho monorepo. Khi chạy song song (sharding/matrix), bảo đảm các job độc lập hoàn toàn về thư mục, dữ liệu test và không ghi đè chung vào một tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý Artifact, bảo vệ bí mật và cổng chất lượng"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế cách đặt phiên bản, lưu trữ và truy vết artifact từ commit nguồn đến bản đang chạy trong production như thế nào để có thể triển khai lại chính xác?"
+        knowledge: "Cần áp dụng nguyên tắc Build Once, Promote Many: đóng gói artifact một lần duy nhất sau kiểm thử và sử dụng lại chính artifact bất biến đó qua mọi môi trường thay vì build lại khi deploy. Gắn định danh duy nhất cho mỗi bản dựng kết hợp phiên bản phát hành (SemVer) với Git commit SHA/build ID cùng mã băm toàn vẹn (SHA-256 digest), lưu trong artifact/container registry có kiểm soát phiên bản. Ghi nhận đầy đủ siêu dữ liệu nguồn gốc (commit SHA, nhánh, pipeline run ID, provenance/SBOM) và lưu nhật ký triển khai/GitOps ánh xạ đúng digest đang chạy ở production để có thể tái triển khai chính xác từng byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn bảo vệ thông tin bí mật và quyền của tài khoản CI/CD ra sao khi pipeline phải truy cập registry hoặc môi trường triển khai, nhất là với mã từ pull request bên ngoài?"
+        knowledge: "Cần thay thế secret tĩnh dài hạn bằng cơ chế liên kết danh tính tạm thời (OIDC federation) cấp token ngắn hạn theo đúng repository, nhánh và môi trường đích; với secret bắt buộc phải lưu, cần mã hóa tập trung, giới hạn phạm vi theo môi trường, che khỏi log (secret masking) và cấp quyền tối thiểu riêng biệt giữa bước đẩy artifact với bước triển khai production. Đặc biệt với pull request từ fork bên ngoài, phải phòng ngừa nguy cơ mã độc đánh cắp bí mật bằng cách chạy kiểm tra PR ở ngữ cảnh không có secret và chỉ cấp quyền ghi/triển khai cho mã đã được kiểm duyệt, tuyệt đối tránh thực thi mã chưa tin cậy trong ngữ cảnh đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định cổng chất lượng trước khi phát hành dựa trên kết quả kiểm thử, phân tích mã và quét lỗ hổng như thế nào khi một kiểm tra cho kết quả không ổn định hoặc có cảnh báo ngoại lệ?"
+        knowledge: "Cần xây dựng Quality Gate đa tiêu chí với ngưỡng chặn rõ ràng gồm kết quả kiểm thử tự động, phân tích chất lượng/bảo mật mã tĩnh (SAST, độ phủ mã mới) và quét lỗ hổng phụ thuộc/image/secret. Khi gặp bài test không ổn định (flaky test), tránh bỏ qua hoặc retry vô hạn làm mất độ tin cậy của cổng; cần cô lập riêng vào nhóm theo dõi (quarantine) kèm hạn mức sửa dứt điểm nguyên nhân gốc như race condition hay dữ liệu dùng chung. Đối với cảnh báo ngoại lệ hoặc false positive, phải áp dụng quy trình phê duyệt có thời hạn (time-bound waiver) gắn với rule/CVE cụ thể, lý do kỹ thuật và biện pháp giảm thiểu bù đắp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý môi trường, xác minh sau triển khai và quay lui"
+    questions:
+      - index: 0
+        question: "Bạn quản lý cấu hình và quyền phê duyệt cho môi trường development, staging và production ra sao để hạn chế khác biệt môi trường và ngăn triển khai ngoài ý muốn?"
+        knowledge: "Cần giữ tính đồng nhất giữa các môi trường (environment parity) bằng cách dùng chung mã Infrastructure as Code và mẫu triển khai, chỉ tham số hóa cấu hình đặc thù theo môi trường (quy mô, endpoint, biến môi trường, secret) tách biệt hoàn toàn khỏi artifact ứng dụng theo nguyên lý Twelve-Factor. Kiểm soát quyền phát hành thông qua Deployment Environments với các quy tắc bảo vệ: chỉ cho phép nhánh/tag hợp lệ triển khai vào staging/production, bắt buộc phê duyệt thủ công bởi người độc lập trước khi vào production và áp dụng khóa đồng thời (concurrency lock) để ngăn hai lần triển khai chạy đè lên nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Sau khi tự động triển khai một phiên bản mới, bạn sẽ kiểm chứng sức khỏe ứng dụng và quyết định tiếp tục hoặc dừng phát hành dựa trên tín hiệu nào?"
+        knowledge: "Cần kết hợp kiểm chứng tức thời ở mức kỹ thuật và theo dõi hành vi thực tế sau triển khai: xác nhận health check/readiness probe, hoàn tất migration và chạy smoke test tự động cho các luồng nghiệp vụ chính ngay sau khi đưa phiên bản mới vào phục vụ. Khi đánh giá tiếp tục hay dừng phát hành (nhất là trong canary/blue-green), cần đối chiếu các tín hiệu vàng (Golden Signals/SLI) so với mức nền trước đó: tỉ lệ lỗi HTTP 5xx/exception, độ trễ phân vị cao (p95/p99), lưu lượng và mức bão hòa tài nguyên (CPU, bộ nhớ, connection pool) trong một cửa sổ quan sát (bake time) đủ dài, kèm ngưỡng tự động dừng hoặc rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu bản phát hành vượt qua CI nhưng gây lỗi trên production, bạn sẽ truy vết từ commit, pipeline và artifact đến lần triển khai, thực hiện quay lui và xác nhận phục hồi như thế nào?"
+        knowledge: "Cần nắm chuỗi truy vết ngược sự cố: từ phiên bản/digest đang chạy và mốc thời gian deploy trên production, đối chiếu lịch sử CD/GitOps về lại pipeline run tạo artifact, danh sách commit/PR mới gộp cùng thay đổi cấu hình hoặc feature flag. Khi quay lui (rollback), ưu tiên khôi phục dịch vụ nhanh nhất bằng cách tắt feature flag, chuyển định tuyến về phiên bản cũ hoặc tái triển khai đúng artifact digest ổn định trước đó mà không cần build lại; đồng thời lưu ý thiết kế tương thích ngược cho thay đổi schema cơ sở dữ liệu (expand-and-contract) để bản cũ không bị vỡ. Xác nhận phục hồi bằng việc các chỉ số lỗi, độ trễ và log trở về bình thường, sau đó bổ sung kiểm thử ngăn tái diễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,478 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Passkey, WebAuthn, FIDO2 và mô hình tin cậy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích passkey dùng mật mã khóa công khai để xác thực mà không cần chia sẻ mật khẩu với website như thế nào?"
+        knowledge: "Nguyên lý xác thực bất đối xứng (asymmetric cryptography) trong Passkey: khi đăng ký, thiết bị/authenticator sinh cặp khóa duy nhất (public key - private key) cho từng dịch vụ; private key luôn ở lại phía người dùng còn server chỉ lưu public key. Khi đăng nhập, server gửi một chuỗi thử thách ngẫu nhiên (challenge), client dùng private key ký số lên challenge cùng dữ liệu nguồn gốc, và server dùng public key đã lưu để xác minh chữ ký mà không hề tồn tại bí mật dùng chung (shared secret) như mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt WebAuthn, FIDO2 và CTAP về phạm vi chuẩn hóa cùng vai trò của từng thành phần ra sao?"
+        knowledge: "Kiến trúc phân tầng của hệ sinh thái FIDO2: FIDO2 là bộ chuẩn tổng thể gồm hai phần chính bổ sung cho nhau. WebAuthn (chuẩn W3C) định nghĩa API phía trình duyệt/ứng dụng (`navigator.credentials`) và giao thức giao tiếp giữa Relying Party (server) với Client/User Agent; trong khi CTAP (Client to Authenticator Protocol, chuẩn FIDO Alliance gồm CTAP1/CTAP2) định nghĩa giao thức tầng thấp giữa Client Platform (OS/trình duyệt) và Authenticator ngoài qua USB, NFC hoặc BLE."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ mô tả quan hệ giữa relying party, client platform, authenticator và user agent trong một phiên WebAuthn như thế nào?"
+        knowledge: "Mô hình bốn thực thể trong một ceremony WebAuthn: Relying Party (RP - ứng dụng/server cần xác thực) tạo yêu cầu đăng ký/đăng nhập kèm challenge; User Agent (trình duyệt hoặc webview/app client) thực thi JavaScript WebAuthn API và chèn thông tin origin thật; Client Platform (hệ điều hành/trình quản lý passkey) điều phối quyền truy cập phần cứng và giao tiếp với Authenticator; còn Authenticator là nơi lưu giữ private key, thực hiện kiểm tra người dùng (UP/UV) và tạo chữ ký mật mã trả ngược lại qua chuỗi trung gian về RP."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt platform authenticator với roaming authenticator theo nơi lưu khóa và cách người dùng tương tác ra sao?"
+        knowledge: "Phân loại Authenticator theo vị trí và khả năng gắn kết: Platform Authenticator được tích hợp sẵn trong thiết bị người dùng (như chip bảo mật TPM, Secure Enclave hoặc hệ thống sinh trắc học của OS) nên tiện lợi và gắn với hệ sinh thái thiết bị; Roaming (Cross-platform) Authenticator là thiết bị rời (như khóa bảo mật USB/NFC/BLE hoặc điện thoại đóng vai trò authenticator qua kênh hybrid) có thể mang sang dùng trên nhiều máy khác nhau, thường yêu cầu cắm/chạm vật lý, nhập PIN thiết bị hoặc quét mã QR liên thiết bị."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ so sánh passkey với mật khẩu, OTP và khóa bảo mật phần cứng về khả năng chống phishing và replay như thế nào?"
+        knowledge: "So sánh mức độ bảo đảm xác thực trước phishing và replay: mật khẩu dễ bị đánh cắp qua phishing, tái sử dụng hoặc lộ cơ sở dữ liệu; OTP qua SMS/Email/TOTP tuy chống replay theo thời gian nhưng vẫn dễ bị phishing thời gian thực (AiTM proxy) vì người dùng tự nhập mã vào trang giả. Passkey và khóa bảo mật phần cứng FIDO2 đều chống phishing ở cấp giao thức nhờ ràng buộc mật mã vào RP ID/origin thật do trình duyệt xác thực và chống replay bằng challenge dùng một lần, khác nhau chủ yếu ở khả năng đồng bộ đa thiết bị (passkey đồng bộ) so với khóa phần cứng gắn chặt vật lý (device-bound)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định các trust boundary giữa website, browser, hệ điều hành, authenticator và hệ sinh thái đồng bộ passkey ra sao?"
+        knowledge: "Phân tích các ranh giới tin cậy (Trust Boundaries) trong kiến trúc Passkey: Relying Party không tin tưởng dữ liệu thô từ trang web mà phải xác minh chữ ký của Authenticator và `clientDataJSON` do User Agent tạo ra. Browser và OS nằm ở ranh giới trung gian chịu trách nhiệm xác định đúng origin hiển thị cho người dùng và cô lập khóa giữa các domain; Authenticator bảo vệ private key trong môi trường an toàn (TEE/SE hoặc kho mã hóa); còn với passkey đồng bộ, ranh giới tin cậy mở rộng sang tài khoản đám mây và cơ chế mã hóa đầu cuối (E2EE) của nhà cung cấp hệ sinh thái đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giải thích vì sao private key của passkey không được gửi tới relying party trong quá trình đăng ký hoặc đăng nhập như thế nào?"
+        knowledge: "Bản chất của lược đồ chữ ký số (Digital Signature) so với xác thực dựa trên bí mật chia sẻ: việc chứng minh sở hữu private key được thực hiện bằng phép ký số lên `challenge` biến thiên theo từng phiên, nên bên kiểm tra (Relying Party) chỉ cần public key tương ứng để xác thực tính hợp lệ của chữ ký mà không cần biết private key. Nhờ giữ private key cô lập trong authenticator/kho đồng bộ mã hóa, ngay cả khi máy chủ RP bị xâm nhập và rò rỉ toàn bộ cơ sở dữ liệu public key, kẻ tấn công vẫn không thể giả mạo người dùng hay dùng lại thông tin đó để đăng nhập dịch vụ khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ mô tả vòng đời credential từ tạo khóa, đăng ký public key, xác thực đến thu hồi như thế nào?"
+        knowledge: "Quản lý toàn bộ vòng đời WebAuthn Credential: (1) Tạo cặp khóa mới trên authenticator gắn với `rpId` và `user.id` duy nhất cho tài khoản; (2) Đăng ký: RP xác minh `clientDataJSON`, `authenticatorData` (và attestation nếu cần) rồi lưu `credentialId`, public key (định dạng COSE), thuật toán, `signCount` và metadata; (3) Xác thực: RP cấp challenge, kiểm tra chữ ký assertion và các cờ UP/UV; (4) Bảo trì & Thu hồi: theo dõi sử dụng, đổi tên nhận diện, và vô hiệu hóa/xóa bản ghi public key phía server khi người dùng mất thiết bị hoặc nghi ngờ lộ quyền truy cập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt credential WebAuthn với tài khoản người dùng và giải thích một tài khoản có thể gắn nhiều credential ra sao?"
+        knowledge: "Tách biệt khái niệm User Account và Authentication Credential (quan hệ 1-N): tài khoản người dùng được định danh ổn định trên hệ thống qua `userHandle` (`user.id`), trong khi mỗi WebAuthn credential là một cặp khóa cụ thể được xác định bởi `credentialId`. Một tài khoản nên cho phép gắn nhiều credential đồng thời (ví dụ passkey trên laptop, điện thoại, trình quản lý mật khẩu và khóa phần cứng dự phòng) để tăng tính sẵn sàng, hỗ trợ truy cập đa nền tảng và tránh khóa chết tài khoản khi mất một thiết bị."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ thiết kế chính sách passkey cho ứng dụng đa nền tảng mà không phụ thuộc framework hoặc backend cụ thể như thế nào?"
+        knowledge: "Nguyên tắc thiết kế kiến trúc Passkey độc lập nền tảng (Platform-Agnostic Architecture): chuẩn hóa giao diện trao đổi JSON giữa client (web, iOS, Android) và backend theo đặc tả WebAuthn (Base64URL cho trường nhị phân, lưu trữ cấu trúc chuẩn `credentialId`, COSE public key, `rpId`, `userHandle`), tách riêng lớp quản lý challenge ngắn hạn dùng một lần trên bộ nhớ/cache phân tán, cấu hình danh sách origin hợp lệ bao gồm cả HTTPS origin và liên kết ứng dụng di động (Associated Domains / Digital Asset Links), đồng thời duy trì chính sách đồng nhất về `userVerification`, thuật toán COSE và khôi phục tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "RP ID, Origin và ràng buộc tên miền chống Phishing"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích RP ID xác định phạm vi website được phép sử dụng credential như thế nào?"
+        knowledge: "Cơ chế phạm vi hóa theo tên miền của `rp.id` (Relying Party ID): trong WebAuthn, RP ID là một tên miền hợp lệ (như `example.com` hoặc `auth.example.com`) được gắn cố định vào credential khi tạo khóa. Trình duyệt chỉ cho phép tạo hoặc sử dụng credential nếu origin hiện tại khớp đúng RP ID hoặc là một subdomain hợp lệ của RP ID đó (registrable domain suffix rule), đồng thời không bao giờ cho phép dùng tên miền công cộng cấp cao (public suffix như `.com` hay `.co.uk`) làm RP ID."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt RP ID với origin và nêu cách hai giá trị này được kiểm tra trong ceremony ra sao?"
+        knowledge: "Khác biệt và cơ chế đối chiếu giữa `RP ID` và `Origin`: Origin là chuỗi đầy đủ gồm scheme, host và port (ví dụ `https://login.example.com:8443`) do trình duyệt tự ghi nhận từ ngữ cảnh trang thật và nhúng vào `clientDataJSON.origin`; còn RP ID chỉ là thành phần hostname hoặc domain cha hợp lệ được băm SHA-256 thành `rpIdHash` trong `authenticatorData`. Trong quá trình xác minh trên server, phải kiểm tra đồng thời `clientDataJSON.origin` nằm trong danh sách allowlist chính xác (phải là HTTPS trừ localhost phát triển) VÀ `rpIdHash` trong `authenticatorData` khớp với SHA-256 của RP ID mà server cấu hình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định quy tắc chọn RP ID cho website có nhiều subdomain và các ranh giới tin cậy khác nhau như thế nào?"
+        knowledge: "Chiến lược chọn RP ID cho kiến trúc đa subdomain: nếu các subdomain (như `app.example.com`, `auth.example.com`, `portal.example.com`) thuộc cùng một ranh giới tin cậy quản trị và muốn dùng chung passkey, chọn domain gốc (`example.com`) làm RP ID chung. Ngược lại, nếu các subdomain thuộc về các tenant độc lập hoặc không tin cậy lẫn nhau (như `tenantA.saas.com` và `tenantB.saas.com`), bắt buộc phải đặt RP ID riêng theo từng subdomain cụ thể để cô lập credential giữa các tenant."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá rủi ro khi chọn RP ID quá rộng khiến nhiều subdomain cùng có khả năng yêu cầu xác thực credential ra sao?"
+        knowledge: "Mở rộng bề mặt tấn công (Blast Radius) khi đặt RP ID ở mức domain cha rộng: bất kỳ subdomain nào nằm dưới RP ID đó (kể cả trang blog cũ, môi trường thử nghiệm `dev.example.com`, trang tĩnh trên dịch vụ bên thứ ba hoặc subdomain bị lỗi XSS) đều có quyền gọi `navigator.credentials.get()` để yêu cầu người dùng ký assertion cho credential gắn với `rpId` chung. Nếu không tách ranh giới RP ID hoặc kiểm soát chặt mọi subdomain, một lỗ hổng ở subdomain ít quan trọng có thể dẫn đến lạm dụng hoặc đánh lừa người dùng xác thực cho hệ thống chính."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ mô tả origin gồm scheme, host và port được xác minh trong client data như thế nào?"
+        knowledge: "Quy tắc xác minh nghiêm ngặt `clientDataJSON.origin` ở phía server: khi giải mã `clientDataJSON` (Base64URL -> UTF-8 JSON), server không được chỉ kiểm tra khớp chuỗi con hay chỉ đối chiếu phần host, mà phải so sánh chính xác toàn bộ origin gồm scheme (bắt buộc `https://`, ngoại trừ `http://localhost` khi dev cục bộ), host và port (nếu không phải port mặc định 443) với tập allowlist tin cậy của server; với ứng dụng di động native liên kết web, đối chiếu theo định dạng origin đặc biệt của nền tảng (`ios:bundle-id:...` hoặc `android:apk-key-hash:...`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý yêu cầu WebAuthn từ iframe hoặc cross-origin context bằng các cơ chế cho phép và kiểm tra nào?"
+        knowledge: "Kiểm soát WebAuthn trong ngữ cảnh iframe / Cross-Origin: mặc định trình duyệt chặn gọi WebAuthn trong cross-origin iframe để chống clickjacking và lạm dụng danh tính; muốn hỗ trợ phải khai báo rõ thuộc tính `allow=\"publickey-credentials-get ...\"` (và `publickey-credentials-create` nếu đăng ký) trên thẻ `<iframe>` kết hợp HTTP `Permissions-Policy` phù hợp. Phía server cần kiểm tra trường `crossOrigin` trong `clientDataJSON` (sẽ là `true` nếu gọi từ cross-origin iframe) và chỉ cho phép `crossOrigin: true` đối với các tích hợp liên kết đối tác đã được phê duyệt rõ ràng trong chính sách bảo mật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giải thích vì sao RP ID hash trong authenticator data phải khớp với RP ID mà server mong đợi như thế nào?"
+        knowledge: "Vai trò mật mã của `rpIdHash` trong `authenticatorData`: authenticator tính `SHA-256(rpId)` từ chuỗi RP ID mà client platform chuyển xuống (đã được trình duyệt xác thực khớp origin) và ký số trực tiếp lên cấu trúc `authenticatorData || SHA-256(clientDataJSON)`. Việc server tự tính lại `SHA-256(expectedRpId)` và so sánh hằng thời gian với 32 byte đầu của `authenticatorData` bảo đảm rằng chữ ký thực sự được tạo cho đúng phạm vi tên miền của dịch vụ này, ngăn việc đánh tráo assertion hoặc lạm dụng credential từ RP khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế quy tắc allowlist origin cho production, staging và môi trường phát triển mà không mở rộng trust ngoài ý muốn ra sao?"
+        knowledge: "Cô lập cấu hình Origin Allowlist theo môi trường triển khai: tuyệt đối không đưa `http://localhost`, địa chỉ IP nội bộ hay domain staging/preview động vào allowlist của môi trường production, vì điều đó cho phép attacker dựng ứng dụng cục bộ hoặc chiếm môi trường test để thực hiện xác thực hợp lệ trên production. Cần quản lý allowlist theo cấu hình riêng biệt từng môi trường (12-factor config), dùng RP ID tách biệt cho staging/dev (ví dụ `staging.example.com`) thay vì dùng chung RP ID gốc của production, và chỉ khớp chính xác từng origin cố định (tránh wildcard)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân tích nguy cơ subdomain takeover đối với ứng dụng dùng chung RP ID như thế nào?"
+        knowledge: "Tác động của Subdomain Takeover lên mô hình tin cậy WebAuthn: khi một subdomain bỏ hoang (dangling CNAME trỏ tới dịch vụ đám mây đã xóa) nằm dưới `example.com` bị kẻ tấn công chiếm quyền, kẻ tấn công sở hữu một origin hợp lệ (`https://old.example.com`) được trình duyệt công nhận nằm trong phạm vi RP ID `example.com`. Dù origin này không vượt qua được kiểm tra allowlist origin trên server chính nếu server kiểm tra chặt, kẻ tấn công vẫn có thể lừa người dùng ký assertion hợp lệ với RP ID `example.com` trên trang giả mạo đó, hoặc khai thác nếu hệ thống chia sẻ session cookie/allowlist lỏng lẻo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ ngăn việc sử dụng credential trên domain giả mạo dù kẻ tấn công có thể sao chép giao diện đăng nhập ra sao?"
+        knowledge: "Cơ chế tự vệ chống giả mạo tên miền (Lookalike / Typosquatting Phishing) ở tầng trình duyệt và authenticator: ngay cả khi kẻ tấn công sao chép 100% giao diện đăng nhập tại `examp1e.com`, trình duyệt tự động trích xuất origin thực (`https://examp1e.com`) từ thanh địa chỉ chứ không tin mã JavaScript của trang. Do `examp1e.com` không khớp RP ID `example.com` đã gắn vào passkey lúc đăng ký, authenticator sẽ không hiển thị hoặc từ chối ký cho credential đó; và ngay cả trường hợp attacker chuyển tiếp yêu cầu (proxy) sang trang thật thì `clientDataJSON.origin` vẫn mang domain giả hoặc RP ID không khớp nên server thật sẽ từ chối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Registration Ceremony, Attestation và xác minh đăng ký"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả registration ceremony từ yêu cầu tạo challenge đến khi server lưu public key như thế nào?"
+        knowledge: "Luồng trình tự Registration Ceremony theo chuẩn WebAuthn: (1) Người dùng đã xác thực phiên hoặc đang đăng ký yêu cầu tạo passkey; (2) Server sinh `challenge` ngẫu nhiên lưu gắn phiên và trả về `PublicKeyCredentialCreationOptions`; (3) Client gọi `navigator.credentials.create()`, trình duyệt xác thực origin và yêu cầu authenticator sinh cặp khóa mới cùng đối tượng attestation; (4) Client gửi `AttestationResponse` (`clientDataJSON`, `attestationObject`, `transports`) về server; (5) Server đối chiếu challenge một lần, origin, `rpIdHash`, cờ UP/UV, attestation (nếu chính sách yêu cầu), trích xuất `credentialId` và COSE public key rồi lưu vào tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định các trường cần có trong PublicKeyCredentialCreationOptions và mục đích của từng trường ra sao?"
+        knowledge: "Cấu trúc và mục đích các trường cốt lõi của `PublicKeyCredentialCreationOptions`: `rp` (`id`, `name`) xác định dịch vụ; `user` (`id` dạng byte ngẫu nhiên/ổn định, `name`, `displayName`) định danh người dùng trên UI authenticator; `challenge` chống replay; `pubKeyCredParams` liệt kê thuật toán chữ ký ưu tiên theo thứ tự (như ES256 `-7`, RS256 `-257`); `timeout` giới hạn thời gian thao tác; `excludeCredentials` ngăn đăng ký trùng lặp cùng một authenticator đã có; `authenticatorSelection` điều chỉnh gắn thiết bị, `residentKey` và `userVerification`; `attestation` quy định mức độ cung cấp chứng thực phần cứng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ tạo challenge ngẫu nhiên, gắn với phiên đăng ký và bảo đảm challenge chỉ được sử dụng một lần như thế nào?"
+        knowledge: "Bảo mật vòng đời Challenge trong WebAuthn: challenge phải được sinh từ bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG) với độ dài tối thiểu 16 byte (khuyến nghị 32 byte) để chống đoán và đụng độ. Challenge cần được lưu phía server (trong session store hoặc cache phân tán kèm TTL ngắn như 2–5 phút), ràng buộc chặt với `user_id`/phiên khởi tạo ceremony và loại hành động (registration vs authentication), và bắt buộc phải xóa/đánh dấu đã tiêu thụ nguyên tử ngay lần kiểm tra đầu tiên (dù thành công hay thất bại xác minh) để chống tấn công replay."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích user.id và user.name khác nhau ra sao, cùng yêu cầu user handle ổn định nhưng không chứa PII như thế nào?"
+        knowledge: "Phân biệt định danh bất biến và định danh hiển thị trong WebAuthn: `user.id` (user handle) là chuỗi byte ngẫu nhiên tối đa 64 byte đóng vai trò khóa liên kết kỹ thuật lâu dài giữa tài khoản và các credential (đặc biệt để tra cứu khi đăng nhập không cần username), nên phải bất biến ngay cả khi người dùng đổi email/tên đăng nhập và tuyệt đối không chứa PII (như email, SĐT, số CMND) vì dữ liệu này nằm lại trên authenticator. Ngược lại, `user.name` và `user.displayName` là thông tin thân thiện con người để authenticator hiển thị cho người dùng chọn đúng tài khoản khi đăng nhập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn authenticatorSelection và residentKey requirement theo nhu cầu discoverable credential ra sao?"
+        knowledge: "Cấu hình `authenticatorSelection` phù hợp chiến lược Passkey: trường `residentKey` (`required`, `preferred`, `discouraged`) quyết định việc yêu cầu authenticator lưu trữ khóa kèm metadata tài khoản (discoverable credential) ngay trên thiết bị để hỗ trợ đăng nhập không cần nhập username hay autofill UI; `requireResidentKey` là cờ tương thích ngược cũ. Kết hợp với `authenticatorAttachment` (`platform`, `cross-platform` hoặc bỏ trống để cho phép mọi loại passkey kể cả hybrid/điện thoại) nhằm cân bằng giữa trải nghiệm passkey hiện đại (`residentKey: \"required\"` hoặc `\"preferred\"`) và khả năng tương thích khóa phần cứng đời cũ có bộ nhớ hạn chế."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt resident credential với non-resident credential và ảnh hưởng đến luồng đăng nhập không cần username như thế nào?"
+        knowledge: "Khác biệt kiến trúc giữa Resident (Discoverable) Credential và Non-resident (Server-side) Credential: Non-resident credential chỉ lưu hạt giống/khóa mã hóa lại trong `credentialId` (key wrapping) nên không tốn bộ nhớ authenticator, nhưng buộc server phải gửi danh sách `allowCredentials` (tức người dùng phải nhập username trước) mới đăng nhập được. Ngược lại, Discoverable/Resident credential lưu trực tiếp private key cùng `rpId` và `userHandle` trong bộ nhớ authenticator/kho đồng bộ, cho phép đăng nhập hoàn toàn không cần username (usernameless) và hiển thị gợi ý trong Conditional UI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn userVerification required, preferred hoặc discouraged dựa trên mức độ bảo đảm danh tính cần thiết ra sao?"
+        knowledge: "Ý nghĩa bảo mật và UX của tham số `userVerification`: `required` bắt buộc authenticator thực hiện xác minh chủ sở hữu cục bộ (sinh trắc học hoặc PIN thiết bị, thiết lập cờ UV=1) và ceremony thất bại nếu thiết bị không hỗ trợ—phù hợp khi dùng passkey làm xác thực một bước (passwordless/MFA tích hợp); `preferred` ưu tiên xác minh người dùng nếu có nhưng vẫn cho phép tiếp tục trên thiết bị chỉ có chạm (UP=1); `discouraged` tối ưu tốc độ hoặc dùng passkey chỉ làm yếu tố thứ hai sau mật khẩu mà không muốn làm phiền người dùng nhập PIN nhiều lần."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ giải thích attestation conveyance preference và lý do nhiều ứng dụng tiêu dùng có thể không cần attestation như thế nào?"
+        knowledge: "Cơ chế `attestation` conveyance (`none`, `indirect`, `direct`, `enterprise`): cho phép RP quyết định có yêu cầu authenticator gửi chứng chỉ chứng thực nguồn gốc phần cứng hay không. Với đa số ứng dụng tiêu dùng (consumer apps), nên dùng `\"none\"` vì mục tiêu chính là xác thực chống phishing cho chủ tài khoản thông qua cặp khóa bất đối xứng chứ không cần giới hạn hãng/model khóa phần cứng cụ thể; việc yêu cầu attestation làm tăng độ phức tạp duy trì danh sách metadata (FIDO MDS), dễ gây lỗi tương thích trên các trình quản lý passkey đồng bộ và kích hoạt cảnh báo quyền riêng tư trên trình duyệt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt attestation statement, attestation object và credential public key trong phản hồi đăng ký ra sao?"
+        knowledge: "Giải phẫu cấu trúc `AuthenticatorAttestationResponse`: `attestationObject` là đối tượng mã hóa CBOR chứa ba thành phần chính: `fmt` (định dạng attestation như `none`, `packed`, `apple`), `attStmt` (attestation statement chứa chữ ký và chuỗi chứng chỉ X.509 chứng minh xuất xứ thiết bị nếu có), và `authData` (`authenticatorData`). Trong phần `attestedCredentialData` của `authData` mới chứa `aaguid` (định danh mẫu authenticator), `credentialId` và `credentialPublicKey` (khóa công khai mã hóa chuẩn COSE để server lưu và dùng cho xác minh đăng nhập về sau)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác minh clientDataJSON gồm type, challenge, origin và các thuộc tính liên quan trong registration response như thế nào?"
+        knowledge: "Quy trình kiểm tra `clientDataJSON` trong Registration Response: (1) Giải mã Base64URL sang UTF-8 và parse JSON hợp lệ; (2) Kiểm tra trường `type` phải chính xác là `\"webauthn.create\"` (ngăn nhầm lẫn với assertion); (3) So sánh `challenge` trích xuất phải khớp chính xác với challenge ngẫu nhiên đã cấp cho phiên hiện tại và chưa từng dùng; (4) Xác minh `origin` nằm trong allowlist chính xác của dịch vụ và kiểm tra `crossOrigin` phù hợp chính sách iframe; (5) Bỏ qua an toàn các trường mở rộng lạ theo nguyên tắc tương thích tiến của đặc tả WebAuthn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ kiểm tra authenticatorData gồm rpIdHash, flags và signCount trong registration response ra sao?"
+        knowledge: "Phân tích và xác minh `authData` trong Registration Response: giải mã nhị phân `authData` để lấy `rpIdHash` (32 byte đầu) và kiểm tra khớp `SHA-256(expectedRpId)`; kiểm tra byte `flags` đảm bảo bit `UP` (User Present) = 1, bit `AT` (Attested Credential Data included) = 1, bit `UV` (User Verified) = 1 nếu chính sách yêu cầu `userVerification: \"required\"`; đọc `signCount` (4 byte big-endian) làm giá trị khởi đầu lưu vào DB (có thể bằng 0 với một số passkey đồng bộ); và trích xuất `aaguid`, `credentialId` (kiểm tra chưa tồn tại trùng hoặc giới hạn độ dài), cùng `credentialPublicKey` định dạng COSE hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ xác minh chữ ký attestation và certificate chain khi chính sách yêu cầu tin cậy authenticator cụ thể như thế nào?"
+        knowledge: "Quy trình xác minh Attestation Trustworthiness (thường dùng trong doanh nghiệp/ngân hàng có quy định phần cứng): (1) Kiểm tra định dạng `fmt` nằm trong danh sách cho phép; (2) Xác minh chữ ký trong `attStmt` trên `authData || SHA-256(clientDataJSON)` theo đúng đặc tả của từng format; (3) Kiểm chứng chuỗi chứng chỉ X.509 (`x5c`) dẫn tới Root CA tin cậy (tra cứu qua FIDO Metadata Service - MDS hoặc danh sách Root CA nội bộ), kiểm tra hiệu lực thời gian/thu hồi và đối chiếu `aaguid` trong chứng chỉ khớp với `aaguid` trong `authData` cũng như kiểm tra trạng thái chứng nhận FIDO/lỗ hổng đã biết của mẫu thiết bị đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ đánh giá rủi ro quyền riêng tư khi yêu cầu attestation có thể tiết lộ model hoặc định danh thiết bị ra sao?"
+        knowledge: "Hệ lụy quyền riêng tư (Privacy & Tracking Risk) của Attestation: chứng chỉ attestation và `aaguid` tiết lộ nhà sản xuất, dòng thiết bị cụ thể (hoặc thậm chí định danh nhóm thiết bị nhỏ), có thể bị lạm dụng để fingerprint/theo dõi người dùng chéo trang web hoặc phân biệt đối xử thiết bị. Vì lý do này, trình duyệt thường hiển thị hộp thoại xin phép người dùng khi RP yêu cầu `direct`/`enterprise` attestation, và chuẩn FIDO yêu cầu batch attestation (ít nhất 100.000 thiết bị dùng chung chứng chỉ) hoặc dùng anonymization CA (`indirect`) để bảo vệ tính ẩn danh cá nhân."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn sẽ phân biệt packed, TPM, Android Key, Apple và none attestation formats theo cách xác minh như thế nào?"
+        knowledge: "Đặc trưng các định dạng Attestation (`fmt`) phổ biến: `none` không kèm `attStmt` (không xác minh nguồn gốc phần cứng, phổ biến cho passkey tiêu dùng); `packed` là định dạng FIDO2 chuẩn hóa gọn nhẹ hỗ trợ cả self-attestation lẫn x5c full/ECDAA; `tpm` gói dữ liệu theo cấu trúc `TPMS_ATTEST` và `TPMT_PUBLIC` gắn với chip TPM của PC/Windows; `android-key` xác minh key attestation extension của Android KeyStore; `apple` sử dụng chuỗi chứng chỉ Apple WebAuthn Root CA và kiểm tra nonce (hash của `authData || clientDataHash`) nhúng trong extension của chứng chỉ lá."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 14
+        question: "Bạn sẽ xử lý lỗi registration khi challenge hết hạn, origin không hợp lệ hoặc public key algorithm không được hỗ trợ ra sao?"
+        knowledge: "Chiến lược xử lý lỗi Registration an toàn và thân thiện: luôn thu hồi/hủy challenge đã dùng ngay khi xác minh thất bại để tránh thử lại trên cùng challenge; với lỗi challenge hết hạn (`expired`), hướng dẫn người dùng khởi tạo lại phiên đăng ký mới (cấp challenge mới); với lỗi thuật toán COSE không hỗ trợ (ví dụ thiết bị cũ chỉ hỗ trợ RS256 hoặc EdDSA trong khi server chỉ gửi ES256), cấu hình `pubKeyCredParams` đa dạng hơn (`-7` ES256, `-257` RS256) và phản hồi lỗi rõ ràng; với lỗi `origin`/`rpIdHash` sai lệch, ghi log cảnh báo bảo mật mức cao và từ chối tuyệt đối không lưu credential."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Authentication Ceremony, Assertion và xác minh chữ ký"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả authentication ceremony từ lúc server tạo challenge đến khi xác minh chữ ký assertion như thế nào?"
+        knowledge: "Luồng trình tự Authentication Ceremony: (1) Server tạo `challenge` ngẫu nhiên lưu theo phiên đăng nhập, kèm danh sách `allowCredentials` (nếu biết user) hoặc rỗng (nếu discoverable) trong `PublicKeyCredentialRequestOptions`; (2) Client gọi `navigator.credentials.get()`, trình duyệt chèn origin và chuyển xuống authenticator; (3) Authenticator kiểm tra hiện diện/xác minh người dùng, dùng private key ký lên `authenticatorData || SHA-256(clientDataJSON)` tạo `signature`; (4) Client trả `AuthenticatorAssertionResponse` về server; (5) Server xác minh `clientDataJSON`, `rpIdHash`, cờ UP/UV, tìm public key theo `credentialId`, xác minh chữ ký số, kiểm tra `signCount` và tiêu thụ challenge trước khi cấp phiên đăng nhập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt allowCredentials với discoverable credential khi xây dựng luồng đăng nhập có hoặc không yêu cầu username ra sao?"
+        knowledge: "Thiết kế `allowCredentials` trong `PublicKeyCredentialRequestOptions`: khi dùng luồng nhập username trước (username-first), server tra cứu các `credentialId` (và `transports` gợi ý như `internal`, `usb`, `hybrid`) của user đó để điền vào `allowCredentials`, giúp hỗ trợ cả non-resident credential và hạn chế authenticator hiển thị tài khoản không liên quan. Ngược lại, trong luồng không cần username (usernameless) hoặc Conditional UI, `allowCredentials` để rỗng `[]`, buộc authenticator tự lọc các discoverable credential khớp `rpId` đang lưu trên thiết bị/hệ sinh thái đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích userHandle được trả về trong assertion có vai trò gì khi xác định tài khoản đăng nhập như thế nào?"
+        knowledge: "Vai trò của `response.userHandle` trong Assertion: đây là giá trị `user.id` được lưu trong discoverable credential trên authenticator và trả về khi đăng nhập (thường rỗng nếu là non-resident credential). Trong luồng đăng nhập không nhập username, server dùng `credentialId` (rawId) kết hợp `userHandle` để định danh chính xác tài khoản sở hữu khóa và kiểm tra tính nhất quán (`credential.userId == userHandle`); ngay cả khi người dùng đã nhập username trước, đối chiếu `userHandle` (nếu có) giúp bảo đảm tài khoản được chọn trên authenticator khớp đúng tài khoản đang yêu cầu đăng nhập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác minh clientDataJSON trong assertion bằng cách kiểm tra type, challenge, origin và crossOrigin ra sao?"
+        knowledge: "Xác minh `clientDataJSON` trong Authentication Response: giải mã Base64URL và parse JSON, sau đó kiểm tra tuần tự: `type` bắt buộc phải bằng `\"webauthn.get\"` (phân biệt rạch ròi với `\"webauthn.create\"` để chống cross-ceremony confusion); `challenge` khớp chính xác với challenge dùng một lần vừa cấp cho phiên đăng nhập này; `origin` khớp chính xác với allowlist origin tin cậy của server; và nếu `crossOrigin` có giá trị `true`, chỉ chấp nhận khi chính sách hệ thống cho phép đăng nhập từ iframe/embedded context đã xác định trước."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ kiểm tra rpIdHash, UP, UV, backup eligibility và backup state trong authenticatorData như thế nào?"
+        knowledge: "Phân tích bitmask `flags` và trường trong `authenticatorData` khi xác thực: kiểm tra 32 byte `rpIdHash` khớp `SHA-256(expectedRpId)`; kiểm tra byte `flags` đảm bảo bit `UP` (bit 0) bắt buộc bằng 1 (xác nhận có sự hiện diện tương tác của người dùng); kiểm tra bit `UV` (bit 2) phải bằng 1 nếu chính sách yêu cầu xác minh chủ thể (ví dụ passwordless login hoặc step-up); và đọc hai cờ `BE` (Backup Eligible - bit 3) cùng `BS` (Backup State - bit 4) để biết credential thuộc loại gắn cứng thiết bị hay passkey có thể/đang đồng bộ đám mây phục vụ đánh giá rủi ro và kiểm tra tính nhất quán vòng đời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích assertion signature được tạo trên authenticatorData kết hợp hash của clientDataJSON như thế nào?"
+        knowledge: "Cấu trúc dữ liệu được ký trong WebAuthn Assertion (`sigBase`): authenticator không ký riêng lẻ mỗi `challenge`, mà tính `clientDataHash = SHA-256(clientDataJSON)` rồi ghép nối nhị phân `authenticatorData || clientDataHash` để ký bằng private key của credential. Nhờ cơ chế ràng buộc này, một chữ ký duy nhất đã bảo chứng đồng thời cả tính toàn vẹn của `rpIdHash`, các cờ `UP`/`UV`/`BE`/`BS`, `signCount` (trong `authenticatorData`) lẫn `challenge`, `origin` và `type` (trong `clientDataJSON`), ngăn chặn mọi nỗ lực tách rời hoặc chỉnh sửa bất kỳ thông số nào của phiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn COSE public key algorithm và xác minh chữ ký theo thuật toán đã đăng ký như thế nào?"
+        knowledge: "Lựa chọn và ràng buộc thuật toán mật mã COSE (CBOR Object Signing and Encryption): ưu tiên thuật toán đường cong elliptic hiện đại như `ES256` (-7, ECDSA P-256 + SHA-256) và `EdDSA` (-8, Ed25519) vì kích thước nhỏ và hiệu năng cao trên chip bảo mật, đồng thời có thể hỗ trợ dự phòng `RS256` (-257) cho một số TPM/khóa doanh nghiệp. Khi xác minh assertion, server bắt buộc phải dùng đúng public key và định danh thuật toán (`alg`) đã lưu gắn với `credentialId` từ lúc đăng ký (không tin theo tham số gửi lên lúc login) để ngăn tấn công hạ cấp hoặc nhầm lẫn thuật toán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ ngăn replay assertion bằng challenge dùng một lần, thời hạn ngắn và liên kết với phiên đăng nhập ra sao?"
+        knowledge: "Cơ chế chống Replay Attack cho Assertion: mỗi yêu cầu đăng nhập phải cấp một `challenge` mới đủ entropy (tối thiểu 128 bit) lưu phía server kèm thời hạn sống ngắn (TTL 1–5 phút) và gắn chặt với định danh phiên tạm hoặc transaction ID của người yêu cầu (tránh trường hợp attacker lấy challenge của mình ép nạn nhân ký rồi mang assertion đó gửi lại trong phiên của attacker—session binding). Ngay khi nhận phản hồi xác minh, server tiêu thụ/xóa challenge một cách nguyên tử trước khi hoàn tất kiểm tra chữ ký để loại trừ hoàn toàn race condition gửi song song."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt user presence với user verification và xác định khi nào chính sách cần cờ UV như thế nào?"
+        knowledge: "Phân biệt `UP` (User Presence) và `UV` (User Verification): `UP` chỉ chứng minh có con người tương tác vật lý ngay lúc đó (như chạm nút trên khóa USB) nhằm chống mã độc chạy ngầm tự động xác thực, nhưng không chứng minh người chạm là chủ tài khoản; ngược lại `UV` chứng minh người thực hiện vừa trải qua xác minh danh tính cục bộ trên authenticator (vân tay, khuôn mặt, hoặc PIN thiết bị). Chính sách bắt buộc `UV = 1` khi passkey dùng làm xác thực một bước (passwordless / 2-in-1 MFA) hoặc trước giao dịch nhạy cảm, còn có thể chỉ cần `UP = 1` khi passkey chỉ đóng vai trò yếu tố thứ hai sau mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ giải thích signCount có thể hỗ trợ phát hiện một số trường hợp clone authenticator nhưng không phải bằng chứng tuyệt đối ra sao?"
+        knowledge: "Nguyên lý và giới hạn của Signature Counter (`signCount`): một số authenticator phần cứng tăng đơn điệu giá trị `signCount` mỗi lần tạo chữ ký; nếu server lưu `storedSignCount` và nhận được assertion có `newSignCount <= storedSignCount` (khi cả hai > 0), đó là tín hiệu nghi ngờ private key đã bị sao chép (cloning) sang thiết bị khác chạy song song. Tuy nhiên, đây không phải bằng chứng tuyệt đối vì nhiều authenticator không hỗ trợ bộ đếm (luôn trả về 0), passkey đồng bộ giữa nhiều thiết bị không đồng bộ tuần tự bộ đếm, hoặc có thể xảy ra lỗi race condition mạng khi người dùng gửi hai phiên liên tiếp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xử lý signCount bằng không hoặc không tăng trong các hệ sinh thái passkey đồng bộ như thế nào?"
+        knowledge: "Xử lý `signCount` theo đặc tả WebAuthn Level 2/3 trong kỷ nguyên Passkey đồng bộ: vì passkey được đồng bộ đa thiết bị không thể duy trì một bộ đếm đơn điệu toàn cục nếu không có giao tiếp trực tuyến liên tục giữa các thiết bị, các hệ sinh thái (Apple, Google, trình quản lý mật khẩu) thường trả `signCount = 0` cố định. Do đó, server tuyệt đối không được coi `signCount == 0` là lỗi hay dấu hiệu clone; quy tắc kiểm tra chỉ kích hoạt cảnh báo bất thường khi giá trị `signCount` đã từng > 0 ở lần trước nhưng lần sau không tăng (`newCount != 0 || storedCount != 0` và `newCount <= storedCount`), và ưu tiên xem xét kết hợp các cờ `BE`/`BS` cùng tín hiệu rủi ro khác thay vì khóa oan."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ xác minh user verification flag và đánh giá mức bảo đảm khi authenticator không thực hiện xác minh người dùng ra sao?"
+        knowledge: "Đánh giá mức độ bảo đảm (Authentication Assurance Level) dựa trên cờ `UV`: trong `authenticatorData.flags`, dù server gửi yêu cầu `userVerification: \"preferred\"` hoặc `\"discouraged\"`, server luôn phải kiểm tra giá trị thực tế của bit `UV` trong phản hồi. Nếu ứng dụng thực hiện đăng nhập không mật khẩu (passwordless) hoặc giao dịch giá trị cao mà nhận được `UV = 0` (chỉ có xác nhận chạm `UP = 1`), hệ thống không được coi đó là xác thực đa yếu tố hoàn chỉnh, mà phải từ chối nếu chính sách yêu cầu `UV` bắt buộc hoặc hạ cấp mức tin cậy của phiên để yêu cầu thêm yếu tố bổ sung (step-up)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ xử lý assertion thiếu userHandle khi request cho phép nhiều credential hoặc đăng nhập không cần username như thế nào?"
+        knowledge: "Xử lý trường hợp `response.userHandle` vắng mặt hoặc null trong Assertion: non-resident credential (hoặc một số thiết bị cũ) không lưu `userHandle` nên chỉ trả về `credentialId` khi đăng nhập. Nếu là luồng đăng nhập không cần username (`allowCredentials` rỗng) mà nhận về assertion không có `userHandle`, server cần tra cứu `credentialId` trong kho credential đã đăng ký (vốn phải ánh xạ tới duy nhất một `user_id` trong phạm vi RP) để xác định tài khoản, hoặc từ chối nếu chính sách bắt buộc `userHandle` cho luồng usernameless; trong mọi trường hợp phải bảo đảm `credentialId` khớp đúng quyền sở hữu của duy nhất một tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn sẽ thiết kế kiểm soát chống đăng nhập nhầm tài khoản khi nhiều credential hoặc nhiều user có dữ liệu định danh gần giống nhau ra sao?"
+        knowledge: "Đảm bảo tính duy nhất trong ánh xạ Credential -> Tài khoản: trên UI authenticator, người dùng có thể nhầm lẫn giữa hai tài khoản cùng tên hiển thị (`displayName`) trên cùng dịch vụ, nên cần hiển thị `user.name` phân biệt rõ ràng (như email hoặc username đầy đủ) khi đăng ký. Phía server, khóa chính tra cứu bắt buộc phải dựa trên `credentialId` (duy nhất toàn cục cho mỗi cặp khóa) và `userHandle` dạng opaque ID ngẫu nhiên ổn định, tuyệt đối không ghép tài khoản theo `displayName`; nếu assertion thuộc luồng đã nhập username trước (`username-first`), phải kiểm tra chéo `credential.ownerUserId == expectedUser.id` và `userHandle == expectedUser.userHandle` trước khi mở phiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 14
+        question: "Bạn sẽ phân biệt backup eligibility và backup state flags với việc credential có thực sự được đồng bộ thành công hay không như thế nào?"
+        knowledge: "Ý nghĩa chính xác và giới hạn của hai cờ `BE` (Backup Eligible) và `BS` (Backup State) trong `authenticatorData`: `BE = 1` cho biết loại authenticator này có hỗ trợ sao lưu/đồng bộ khóa (multi-device credential) hay là khóa gắn cứng phần cứng (`BE = 0`, single-device); `BS = 1` cho biết tại thời điểm tạo/ký, credential đó đang nằm trong trạng thái được bật sao lưu/đồng bộ bởi trình quản lý thiết bị. Tuy nhiên, server không thể xác minh thực tế bản sao đã đồng bộ thành công sang thiết bị thứ hai hay chưa, và đặc tả quy định `BE` không được thay đổi từ `0` sang `1` trong suốt vòng đời credential (nếu thay đổi là bất thường nghiêm trọng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Discoverable Credentials, Conditional UI và giao thức CTAP2"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích discoverable credential cho phép authenticator tìm tài khoản phù hợp mà không cần server gửi allowCredentials ra sao?"
+        knowledge: "Cơ chế tự định danh phía Client của Discoverable Credential (Resident Key): thay vì dựa vào `credentialId` gửi xuống từ server, authenticator lưu trực tiếp bản ghi ánh xạ gồm `rpId`, `userHandle` (`user.id`), `user.name`/`displayName` và private key trong bộ nhớ an toàn của mình (hoặc kho đồng bộ). Khi nhận `navigator.credentials.get()` với `allowCredentials` rỗng, authenticator tự truy vấn tập khóa khớp với `rpId` hiện tại, hiển thị cho người dùng chọn tài khoản (nếu có nhiều hơn một) và trả về `credentialId` kèm `userHandle` để server xác định đúng chủ tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn luồng username-first, usernameless và conditional mediation theo trải nghiệm đăng nhập như thế nào?"
+        knowledge: "So sánh ba mẫu thiết kế UX đăng nhập WebAuthn: (1) `Username-first` (nhập username trước, server trả `allowCredentials`) phù hợp khi cần hỗ trợ non-resident key cũ hoặc điều hướng sang luồng mật khẩu/SSO theo domain doanh nghiệp; (2) `Usernameless` (bấm nút 'Đăng nhập bằng Passkey' mở thẳng modal chọn tài khoản) nhanh gọn nhưng đòi hỏi người dùng chủ động biết mình có passkey; (3) `Conditional Mediation` (gợi ý passkey ngay trong dropdown autofill của ô username) mang lại trải nghiệm mượt nhất cho giai đoạn chuyển tiếp vì người dùng vẫn thao tác trên một form đăng nhập quen thuộc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ mô tả conditional UI hoặc passkey autofill hoạt động cùng trường username trong trình duyệt ra sao?"
+        knowledge: "Cơ chế vận hành của Conditional UI (`mediation: \"conditional\"`): khi trang đăng nhập tải xong, ứng dụng kiểm tra hỗ trợ qua `isConditionalMediationAvailable()` và khởi chạy sẵn một lời gọi `navigator.credentials.get({ mediation: \"conditional\", ... })` chạy ngầm mà không bật hộp thoại chặn màn hình. Trên thẻ `<input autocomplete=\"username webauthn\">`, khi người dùng chạm vào ô nhập liệu, trình duyệt kết hợp danh sách passkey khả dụng cho `rpId` cùng gợi ý mật khẩu đã lưu vào menu autofill; nếu người dùng chọn một passkey, promise ngầm mới hoàn tất xác minh và đăng nhập tức thì mà không cần bấm nút gửi form."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá tác động của credential discovery đến quyền riêng tư và nguy cơ lộ danh sách tài khoản trên thiết bị như thế nào?"
+        knowledge: "Bảo vệ quyền riêng tư trong quá trình Credential Discovery: nếu website có thể tự động liệt kê các discoverable credential trên máy mà không có tương tác người dùng, trang web sẽ biết được người dùng có bao nhiêu tài khoản hoặc lộ thông tin trên máy dùng chung. WebAuthn ngăn điều này bằng Trust Boundary tại User Agent: danh sách tài khoản trên authenticator chỉ hiển thị trong UI hệ thống đáng tin cậy của trình duyệt/OS (trang web không đọc được danh sách này qua JS) và server chỉ nhận được duy nhất thông tin của credential sau khi người dùng chủ động chọn và hoàn tất xác nhận (UP/UV)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích CTAP2 kết nối client platform với authenticator qua USB, NFC hoặc BLE như thế nào?"
+        knowledge: "Kiến trúc truyền tải và lệnh của CTAP2 (Client to Authenticator Protocol v2): CTAP2 hoạt động ở tầng ứng dụng sử dụng mã hóa nhị phân CBOR (các lệnh như `authenticatorMakeCredential`, `authenticatorGetAssertion`, `authenticatorClientPIN`) chạy phía trên các lớp giao vận chuẩn hóa gồm HID over USB (giao tiếp trực tiếp có dây), ISO 7816/APDU over NFC (chạm tầm gần) và GATT over BLE (kết nối không dây tầm ngắn). Client Platform (OS/Browser) đóng vai trò cầu nối chuyển đổi tham số từ WebAuthn sang thông điệp CTAP2, xử lý chọn thiết bị, quản lý PIN và truyền kết quả ký số ngược về ứng dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt WebAuthn API trong browser với CTAP protocol giữa platform và authenticator ra sao?"
+        knowledge: "Ranh giới trách nhiệm giữa WebAuthn và CTAP: WebAuthn là chuẩn API JavaScript hướng về ứng dụng web (`Relying Party <-> Browser/Client`), chịu trách nhiệm quản lý ngữ cảnh web, kiểm tra `origin`, đóng gói `clientDataJSON` và truyền tải dữ liệu qua HTTPS. Trong khi đó, CTAP là giao thức phần cứng/nội bộ hướng xuống thiết bị (`Client Platform <-> External Authenticator`), chịu trách nhiệm phát hiện thiết bị qua USB/NFC/BLE, thiết lập kênh mã hóa/PIN cục bộ, chuyển `rpId` cùng `clientDataHash` (chứ không gửi toàn bộ thông điệp web thô) để authenticator tạo khóa hoặc ký assertion."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ so sánh khóa bảo mật USB/NFC với platform authenticator tích hợp trong điện thoại hoặc máy tính về khả năng sử dụng và khôi phục như thế nào?"
+        knowledge: "Trade-off giữa Roaming Hardware Key (USB/NFC) và Platform Authenticator: khóa phần cứng rời mang lại độ cách ly vật lý cao nhất (private key không rời chip phần cứng, chống đồng bộ tràn lan, phù hợp tài khoản đặc quyền cao), nhưng tăng chi phí mua sắm, bất tiện mang theo và nếu làm mất khóa mà không có khóa dự phòng thì không thể tự khôi phục từ đám mây. Ngược lại, platform authenticator kết hợp đồng bộ passkey có rào cản triển khai bằng 0, xác thực sinh trắc học nhanh và tự phục hồi khi đổi thiết bị mới trong cùng hệ sinh thái, nhưng phụ thuộc vào bảo mật của tài khoản đám mây."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế chính sách yêu cầu PIN hoặc biometric local verification trên authenticator mà không gửi dữ liệu sinh trắc học về server ra sao?"
+        knowledge: "Nguyên tắc Local-Only Biometric & ClientPIN trong FIDO2: dữ liệu sinh trắc học (vân tay, khuôn mặt) hay mã PIN thiết bị được xử lý hoàn toàn cục bộ bên trong enclave/authenticator để mở khóa quyền sử dụng private key; tuyệt đối không có bất kỳ mẫu sinh trắc học hay hash PIN nào được gửi qua WebAuthn về server. Phía server chỉ thực thi chính sách bằng cách yêu cầu `userVerification: \"required\"` trong options và xác minh bit cờ `UV == 1` trong `authenticatorData` trả về (được bảo vệ bởi chữ ký phần cứng/khóa mật mã)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Passkey đồng bộ và đăng nhập liên thiết bị (Cross-Device / Hybrid)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích passkey đồng bộ khác với credential gắn thiết bị về cách sao lưu, di chuyển và mô hình tin cậy như thế nào?"
+        knowledge: "So sánh Synced Passkey (Multi-device Credential) và Device-bound Credential: credential gắn thiết bị (khóa phần cứng hoặc TPM không xuất khóa) giữ private key cố định tại một phần cứng duy nhất (`BE=0`), nên mất thiết bị là mất khóa. Passkey đồng bộ (`BE=1`) cho phép trình quản lý mật khẩu/OS mã hóa đầu cuối và sao lưu private key lên đám mây để tự động đồng bộ sang mọi thiết bị khác của cùng người dùng; mô hình tin cậy lúc này mở rộng từ phần cứng cục bộ sang cả cơ chế bảo mật tài khoản đám mây và khóa khôi phục của nhà cung cấp đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ đánh giá bảo vệ end-to-end encryption và account security của nhà cung cấp hệ sinh thái đồng bộ passkey ra sao?"
+        knowledge: "Tiêu chí đánh giá an toàn của hệ sinh thái đồng bộ Passkey (Credential Provider): nhà cung cấp đồng bộ phải áp dụng End-to-End Encryption (E2EE) sao cho chính nhà cung cấp máy chủ đám mây cũng không thể giải mã lấy private key người dùng (ví dụ bảo vệ bằng PIN/mật khẩu thiết bị có sẵn trong Secure Enclave/HSM chống brute force). Khi đánh giá rủi ro cho dịch vụ, cần hiểu rằng nếu kẻ tấn công chiếm được tài khoản đám mây (Apple ID, Google Account, Password Manager) kèm yếu tố giải mã đồng bộ, kẻ tấn công có thể tải toàn bộ passkey đồng bộ về thiết bị mới—do đó tài khoản hệ sinh thái đồng bộ cần được bảo vệ bằng xác thực mạnh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt backup eligibility với backup state và xác định server nên dùng hai cờ này để quản lý rủi ro như thế nào?"
+        knowledge: "Vận dụng cờ `BE` (Backup Eligible) và `BS` (Backup State) trong quản trị rủi ro trên server: `BE=0` khẳng định khóa gắn cứng phần cứng (hữu ích cho chính sách doanh nghiệp chỉ chấp nhận FIDO2 hardware key hoặc attestation nghiêm ngặt); `BE=1` cho biết khóa có khả năng đồng bộ. Cờ `BS=1` báo hiệu khóa đang thực sự được đồng bộ/sao lưu đám mây (giảm lo ngại người dùng bị khóa chết khi mất máy, nhưng mở rộng bề mặt tin cậy sang tài khoản cloud). Server có thể lưu `BE`/`BS` khi đăng ký và theo dõi thay đổi của `BS` (từ 0 lên 1 có thể báo hiệu người dùng vừa bật sao lưu đám mây; còn `BE` không được phép đổi từ 0 sang 1) để áp dụng chính sách cấp bậc phù hợp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý việc người dùng mất quyền truy cập tài khoản đồng bộ passkey và cần khôi phục thiết bị ra sao?"
+        knowledge: "Thiết kế khả năng chống đứt gãy truy cập (Resilience) khi mất tài khoản đồng bộ: người dùng có thể bị khóa tài khoản Google/Apple/Password Manager hoặc chuyển đổi giữa hai hệ sinh thái khác nhau (iOS sang Android/Windows) mà chưa đồng bộ chéo. Dịch vụ không nên chỉ phụ thuộc vào một passkey đồng bộ duy nhất, mà cần khuyến khích đăng ký đa dạng (nhiều passkey trên các hệ sinh thái/trình quản lý khác nhau hoặc một khóa dự phòng), kết hợp với cơ chế khôi phục tài khoản độc lập an toàn (recovery codes, eKYC/quy trình xác minh bậc cao) để cấp lại quyền truy cập và thu hồi passkey cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ mô tả cross-device authentication dùng QR code, Bluetooth proximity và kết nối giữa thiết bị mới với thiết bị có passkey như thế nào?"
+        knowledge: "Kiến trúc luồng Cross-Device Authentication (CDA / CTAP2 Hybrid Transport): (1) Thiết bị mới (Client) hiển thị mã QR chứa khóa công khai tạm thời và thông tin định tuyến dịch vụ tunnel (FIDO hybrid); (2) Người dùng mở camera trên điện thoại đang giữ passkey để quét QR; (3) Hai thiết bị quảng bá và lắng nghe gói tin Bluetooth Low Energy (BLE) để chứng minh đang ở gần nhau về mặt vật lý (proximity check) và trao đổi khóa phiên mã hóa đầu cuối; (4) Luồng thông điệp WebAuthn/CTAP2 được chuyển tiếp qua máy chủ tunnel được mã hóa E2EE giữa hai thiết bị, điện thoại thực hiện UV rồi gửi assertion ký số về thiết bị mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích vai trò của hybrid transport và Bluetooth proximity trong giảm nguy cơ relay khi đăng nhập liên thiết bị ra sao?"
+        knowledge: "Vai trò bảo mật cốt lõi của BLE Proximity trong Hybrid Transport: nếu đăng nhập liên thiết bị bằng QR code chỉ giao tiếp thuần qua Internet (như mô hình quét QR đăng nhập thông thường), kẻ tấn công có thể chụp ảnh mã QR trên trang giả hoặc một máy ở xa gửi cho nạn nhân quét từ nửa vòng trái đất (remote QR phishing / relay attack). Cơ chế hybrid transport bắt buộc hai thiết bị phải nhìn thấy quảng bá BLE tầm ngắn của nhau và kết hợp nó vào thiết lập kênh mật mã Noise protocol, bảo đảm thiết bị đang mở trang web và điện thoại giữ passkey phải thực sự hiện diện vật lý cạnh nhau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định những tín hiệu nào cho biết ceremony đang diễn ra qua thiết bị khác và cách áp dụng chính sách rủi ro phù hợp như thế nào?"
+        knowledge: "Tín hiệu nhận diện phiên xác thực liên thiết bị (Cross-Device Signals): trong WebAuthn, `PublicKeyCredential.authenticatorAttachment` trả về `\"cross-platform\"` (thay vì `\"platform\"`), kết hợp với danh sách `transports` chứa `\"hybrid\"` (hoặc `\"cable\"` ở phiên bản cũ) và ngữ cảnh thiết bị đích (ví dụ thiết bị mới chưa từng thấy cookie/device token trước đó). Khi nhận diện ceremony qua hybrid transport, server có thể đánh giá đây là tình huống đăng nhập trên máy mới/máy tạm, áp dụng chính sách phiên ngắn hạn hơn, yêu cầu `UV=1` bắt buộc và cân nhắc gửi thông báo cảnh báo đăng nhập thiết bị mới cho chủ tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân tích nguy cơ relay hoặc social engineering khi người dùng quét QR đăng nhập trên thiết bị lạ ra sao?"
+        knowledge: "Giới hạn của kiểm tra vật lý trước Social Engineering tại chỗ và Proxy/Relay cục bộ: dù BLE proximity ngăn quét QR từ xa qua Internet, nhưng nếu kẻ tấn công đứng gần nạn nhân (trong cùng phòng/quán cà phê) hoặc lừa nạn nhân đưa điện thoại lại gần máy của kẻ tấn công và quét mã QR, kiểm tra BLE vẫn thỏa mãn. Ngoài ra, nếu nạn nhân quét QR trên máy tính bị cài mã độc hoặc máy công cộng, phiên đăng nhập sau khi hoàn tất trên máy đó sẽ bị kẻ tấn công chiếm dụng trực tiếp; do đó UI trên điện thoại phải hiển thị rõ tên domain/dịch vụ đang yêu cầu đăng nhập và cảnh báo người dùng chỉ xác nhận cho thiết bị mình đang trực tiếp sử dụng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế trải nghiệm đăng nhập liên thiết bị an toàn khi thiết bị đích là máy công cộng hoặc máy không được tin cậy như thế nào?"
+        knowledge: "Thiết kế bảo vệ phiên sau đăng nhập liên thiết bị trên Untrusted Device: khi người dùng dùng điện thoại quét QR để đăng nhập vào máy công cộng/mượn tạm (hybrid transport), thiết bị đích không nên giữ trạng thái đăng nhập dài hạn hoặc tự động lưu passkey mới vào máy đó. Nên cung cấp tùy chọn 'Phiên tạm thời / Không ghi nhớ thiết bị', rút ngắn TTL của session/refresh token, không tạo device trust cookie, yêu cầu xác thực lại (`step-up`) trước các thao tác nhạy cảm như đổi thông tin bảo mật, và nhắc người dùng đăng xuất hoặc cho phép thu hồi phiên từ xa qua điện thoại ngay sau khi xong việc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Vòng đời Credential, quản lý nhiều Passkey và khôi phục tài khoản"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức nhiều passkey cho một tài khoản để hỗ trợ nhiều thiết bị, khóa dự phòng và luồng đăng nhập doanh nghiệp ra sao?"
+        knowledge: "Mô hình dữ liệu và chính sách Multi-Passkey per Account: thiết kế bảng `webauthn_credentials` liên kết 1-N với `user_id`, lưu rõ `credential_id`, `public_key`, `algorithm`, `aaguid`, `transports`, `backup_eligible`, `backup_state`, `friendly_name`, `created_at` và `last_used_at`. Đặt giới hạn hợp lý số lượng passkey trên mỗi tài khoản để chống lạm dụng tài nguyên, dùng `excludeCredentials` lúc đăng ký thêm để tránh ghi đè/trùng lặp trên cùng authenticator, và phân loại theo bối cảnh sử dụng (khóa doanh nghiệp bắt buộc hardware-bound `BE=0` so với passkey đồng bộ cá nhân)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế giao diện quản lý credential cho phép người dùng xem tên, thời điểm tạo và thu hồi passkey như thế nào?"
+        knowledge: "Thiết kế UX Quản trị Passkey tự phục vụ (Self-Service Credential Management): hiển thị danh sách rõ ràng từng passkey gắn với tài khoản gồm tên gợi nhớ (tự động điền từ AAGUID thành tên hãng/nền tảng như 'iCloud Keychain', 'YubiKey 5' và cho phép người dùng đổi tên), trạng thái đồng bộ (`BE`/`BS`), thời điểm tạo và lần đăng nhập gần nhất (`last_used_at`). Thao tác xóa/thu hồi passkey phải yêu cầu xác nhận lại (step-up authentication), có cơ chế cảnh báo nếu người dùng sắp xóa phương thức đăng nhập duy nhất còn lại để tránh tự khóa tài khoản, và hỗ trợ tín hiệu cập nhật nếu giao thức trình duyệt hỗ trợ (WebAuthn Signal API)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định cách xử lý credential không còn sử dụng sau khi người dùng mất thiết bị hoặc nghi ngờ thiết bị bị xâm phạm ra sao?"
+        knowledge: "Quy trình ứng phó mất hoặc nghi ngờ xâm phạm thiết bị chứa Passkey: ngay khi người dùng báo mất thiết bị hoặc nghi ngờ bị lộ, cần xác định đúng `credentialId` gắn với thiết bị đó để xóa/thu hồi khỏi tài khoản trên server (ngăn không cho credential này ký assertion đăng nhập mới), đồng thời thực hiện thu hồi toàn bộ phiên đăng nhập hiện hành (sessions & refresh tokens) gắn với thiết bị hoặc tài khoản đó. Cần lưu giữ bản ghi audit về thời điểm và lý do thu hồi, và nhắc người dùng kiểm tra các tài khoản khác nếu thiết bị mất sử dụng passkey đồng bộ đám mây."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thu hồi passkey ở cấp tài khoản khi hệ sinh thái đồng bộ không cung cấp cơ chế thu hồi từng bản sao tức thời như thế nào?"
+        knowledge: "Nguyên tắc thu hồi Server-Side cho Synced Passkey: vì một passkey đồng bộ có thể nằm trên nhiều bản sao (điện thoại, laptop, máy tính bảng) dùng chung một `credentialId` và public key, việc xóa một thiết bị hay nhờ đám mây thu hồi từng bản sao cục bộ nằm ngoài tầm kiểm soát của Relying Party. Do đó, quyền quyết định tin cậy tối hậu nằm ở server: khi nghi ngờ một bản sao bị lộ (ví dụ lộ tài khoản đồng bộ), RP phải xóa `credentialId` đó khỏi danh sách khóa hợp lệ của tài khoản ở backend (tức vô hiệu hóa mọi bản sao dùng cặp khóa ấy), thu hồi toàn bộ session đang mở và yêu cầu người dùng đăng ký một cặp khóa passkey mới hoàn toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ kết hợp passkey với quy trình account recovery để tránh email hoặc SMS yếu trở thành đường vòng vượt qua xác thực mạnh ra sao?"
+        knowledge: "Nguyên tắc Weakest-Link trong Account Recovery: nếu tài khoản dùng passkey chống phishing làm phương thức chính nhưng chỉ cần gửi một đường link/OTP qua email hoặc SMS không bảo vệ để xóa hết passkey và đặt lại quyền truy cập, thì kẻ tấn công chỉ cần chiếm email/SIM là hạ cấp được toàn bộ bảo mật (downgrade attack). Để tránh đường vòng yếu, cần yêu cầu nhiều lớp xác minh khi khôi phục (như recovery code lưu offline, passkey dự phòng thứ hai, hoặc kết hợp xác minh đa kênh + thời gian chờ cooling-off kèm cảnh báo tức thời), và không cho phép luồng quên mật khẩu thông thường tự động gỡ bỏ passkey hoặc MFA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế quy trình thêm passkey mới yêu cầu xác thực bằng credential hiện có hoặc phương thức step-up nào?"
+        knowledge: "Kiểm soát rủi ro khi Enrolling Passkey mới (Post-login Step-up): việc gắn thêm passkey mới tương đương cấp một chìa khóa đăng nhập vĩnh viễn cho tài khoản, nên không được phép chỉ dựa vào một session cookie cũ đã mở từ lâu. Bắt buộc người dùng thực hiện re-authentication/step-up ngay trước khi gọi `navigator.credentials.create()` bằng passkey hiện có (hoặc MFA mạnh/mật khẩu + OTP mới nếu tài khoản chưa có passkey), đặt giới hạn tần suất thêm khóa mới, và gửi thông báo bảo mật ngoài băng tần ngay khi credential mới được thêm thành công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý trường hợp người dùng mất tất cả passkey và không còn thiết bị đáng tin cậy mà vẫn hạn chế social engineering như thế nào?"
+        knowledge: "Quy trình Total Credential Loss Recovery an toàn: khi người dùng mất toàn bộ passkey lẫn thiết bị tin cậy, tuyệt đối không dựa vào câu hỏi bảo mật yếu hay thông tin cá nhân dễ tra cứu để nhân viên hỗ trợ gỡ khóa ngay lập tức. Cần thiết kế lộ trình khôi phục phân tầng theo mức độ nhạy cảm tài khoản: ưu tiên dùng mã khôi phục dự phòng (recovery codes) đã phát hành trước đó; nếu không có, chuyển sang xác minh danh tính nâng cao (eKYC/đối chiếu giấy tờ/xác nhận bởi quản trị viên tổ chức đối với tài khoản doanh nghiệp), áp dụng khoảng thời gian chờ bắt buộc (waiting period 24–72h) kèm thông báo hủy bỏ khẩn cấp tới các kênh cũ trước khi cấp phép đăng ký passkey mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định khi nào cần kết hợp recovery code, xác minh danh tính bổ sung hoặc hỗ trợ thủ công trong khôi phục passkey ra sao?"
+        knowledge: "Phân tầng cơ chế khôi phục dựa trên mức độ rủi ro và đối tượng người dùng: (1) Recovery codes một lần (sinh CSPRNG, lưu hash trên server) phù hợp làm phương án tự phục vụ nhanh cho người dùng cá nhân có ý thức lưu trữ an toàn; (2) Xác minh danh tính bổ sung tự động (eKYC/tài liệu định danh, hoặc xác thực qua IdP/Admin doanh nghiệp) cần thiết khi người dùng mất cả thiết bị lẫn recovery code ở dịch vụ tài chính/dữ liệu nhạy cảm; (3) Hỗ trợ thủ công (Helpdesk) chỉ dùng làm chốt cuối với nguyên tắc four-eyes approval, audit log đầy đủ và không cho nhân viên tự ý tắt bảo vệ tài khoản ngay lập tức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế thông báo và audit event cho đăng ký, sử dụng, đổi tên và xóa passkey như thế nào?"
+        knowledge: "Thiết kế Security Notifications & Audit Trail cho vòng đời Passkey: ghi nhận immutable audit log cho mọi sự kiện quan trọng (`passkey_registered`, `passkey_auth_success`, `passkey_auth_failed`, `passkey_renamed`, `passkey_revoked`, `recovery_initiated`) kèm `user_id`, `credential_id` (hoặc hash/prefix nhận diện), `aaguid`, cờ `BE`/`BS`, `cross_origin`/hybrid flag, IP/ASN, user-agent và `timestamp` UTC. Đồng thời gửi thông báo tức thời qua kênh tin cậy (email/push app) khi có hành động làm thay đổi tập credential (đăng ký mới, xóa hoặc khôi phục) kèm hướng dẫn khóa khẩn cấp nếu không phải chủ tài khoản thực hiện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Mô hình đe dọa, giới hạn bảo vệ và phòng chống lạm dụng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao passkey có khả năng chống phishing nhờ ràng buộc origin nhưng vẫn không loại bỏ mọi nguy cơ chiếm tài khoản như thế nào?"
+        knowledge: "Phạm vi bảo vệ và giới hạn của Passkey trong Mô hình đe dọa (Threat Model): Passkey loại bỏ gần như triệt để phishing từ xa qua tên miền giả, credential stuffing và rò rỉ mật khẩu trên server nhờ chữ ký mật mã gắn chặt với `RP ID` và `origin`. Tuy nhiên, passkey không bảo vệ khỏi các mối đe dọa nằm ngoài bước xác thực ban đầu hoặc xảy ra trên chính endpoint/origin thật như: đánh cắp session cookie/refresh token sau khi đăng nhập (post-auth hijacking), mã độc/extension độc hại chạy trực tiếp trên thiết bị người dùng, lỗ hổng XSS trên chính domain RP, hay lừa đảo social engineering tại khâu khôi phục tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân tích adversary-in-the-middle, malicious browser extension và compromised endpoint ảnh hưởng đến passkey ra sao?"
+        knowledge: "Phân tích tác động của ba vectơ tấn công nâng cao lên Passkey: (1) `Adversary-in-the-Middle (AiTM)` đứng giữa mạng/reverse-proxy ở domain giả sẽ thất bại ngay từ bước ký WebAuthn vì trình duyệt chèn origin giả vào `clientDataJSON` khiến server thật từ chối (khác với mật khẩu/TOTP bị AiTM đánh cắp dễ dàng); (2) `Malicious Browser Extension` có quyền đọc DOM/cookie trên đúng origin thật không phá được private key nhưng có thể chèn kịch bản giả mạo giao dịch hoặc đánh cắp session token ngay sau khi passkey đăng nhập xong; (3) `Compromised Endpoint` (thiết bị nhiễm malware/RAT) cho phép kẻ tấn công thao tác trực tiếp trong phiên trình duyệt đã mở hoặc giả mạo lời gọi API trên máy nạn nhân."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ đánh giá rủi ro khi attacker kiểm soát thiết bị đã mở khóa hoặc tài khoản đồng bộ passkey dù private key không bị xuất ra như thế nào?"
+        knowledge: "Mô hình đe dọa từ kiểm soát phiên sử dụng và tài khoản đồng bộ (Credential Use without Key Extraction): dù private key được bảo vệ chống xuất thô, kẻ tấn công không cần trích xuất key nếu chiếm được thiết bị đang mở khóa (hoặc biết PIN thiết bị để vượt qua UV cục bộ) hoặc chiếm quyền tài khoản đám mây đồng bộ passkey (đồng bộ ngược khóa về thiết bị của attacker). Để giảm thiểu, hệ thống cần coi thiết bị là một lớp tin cậy có thể bị xâm phạm: yêu cầu sinh trắc học/UV cho thao tác nhạy cảm, giám sát dấu hiệu đồng bộ hoặc đăng nhập từ thiết bị mới bất thường, và cho phép chủ tài khoản thu hồi từng credential/phiên từ xa tức thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định cách chống social engineering khiến người dùng đăng ký credential của kẻ tấn công vào tài khoản nạn nhân ra sao?"
+        knowledge: "Phòng chống tấn công Cross-Enrollment / Attacker-Injected Passkey (lừa nạn nhân dùng phiên đã đăng nhập để tạo hoặc liên kết passkey nằm trên thiết bị của kẻ tấn công, ví dụ qua CSRF, mở quyền truy cập từ xa hoặc gửi QR hybrid registration): bắt buộc thực hiện bước step-up re-authentication ngay trước khi bắt đầu registration ceremony để chắc chắn chính chủ đang chủ động thực hiện; gắn chặt challenge đăng ký với phiên và CSRF token (ngăn lừa nạn nhân hoàn tất ceremony do attacker khởi tạo); hiển thị rõ cảnh báo trên thiết bị thực hiện rằng hành động này sẽ cấp quyền đăng nhập tài khoản; và gửi thông báo ngay khi có passkey mới gắn vào tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế rate limiting và risk signal cho registration, authentication và account recovery để giảm credential abuse như thế nào?"
+        knowledge: "Phòng chống lạm dụng bề mặt WebAuthn (Abuse Prevention): dù không có mật khẩu để brute force, các endpoint WebAuthn vẫn có thể bị lạm dụng để gây DoS bộ nhớ challenge, làm đầy danh sách credential của tài khoản, dò tài khoản (`account enumeration` qua phản hồi `allowCredentials` khác nhau giữa user tồn tại và không tồn tại), hoặc spam luồng khôi phục. Cần áp dụng rate limiting đa chiều (IP, phiên, tài khoản) cho các endpoint cấp challenge/đăng ký/khôi phục; trả về cấu trúc phản hồi hoặc danh sách `allowCredentials` giả lập/trung lập (hoặc dùng usernameless/conditional UI) để không làm lộ sự tồn tại tài khoản; và giám sát tỷ lệ thất bại xác minh bất thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Kiểm thử, giám sát, xử lý lỗi và triển khai Passkey độc lập nền tảng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử WebAuthn với sai origin, sai RP ID, challenge cũ, chữ ký sai và credential không thuộc tài khoản ra sao?"
+        knowledge: "Bộ kiểm thử bảo mật âm tính (Negative Security Testing) cho WebAuthn Verifier: thiết kế các test tự động (dùng virtual authenticator hoặc bộ giả lập phản hồi CBOR/JSON đã ký lại) nhằm khẳng định server bắt buộc từ chối trong mọi trường hợp: (1) `clientDataJSON.type` sai (`webauthn.create` nộp vào endpoint login và ngược lại); (2) `origin` sai scheme/port/domain hoặc `crossOrigin: true` ngoài chính sách; (3) `rpIdHash` không khớp RP ID kỳ vọng; (4) `challenge` hết hạn, chưa từng cấp, thuộc phiên khác hoặc gửi lại lần 2 (replay); (5) chữ ký assertion sai hoặc đổi 1 bit trong `authenticatorData`/`clientDataJSON`; (6) `credentialId` hợp lệ nhưng thuộc tài khoản khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xây dựng test case cho user verification, user presence, signCount và backup flags trong các loại authenticator khác nhau như thế nào?"
+        knowledge: "Ma trận kiểm thử trạng thái Cờ và Bộ đếm Authenticator: kiểm thử hành vi hệ thống trước các tổ hợp khác nhau từ virtual authenticator lẫn thiết bị thật: `UP=0` (bắt buộc từ chối ở mọi cấu hình); `UV=0` khi server cấu hình `required` (phải từ chối) so với khi cấu hình `preferred` (cho phép hoặc hạ bậc rủi ro theo chính sách); `signCount` tăng đều qua mỗi lần dùng (phải cập nhật DB), `signCount` không tăng khi `stored > 0` (kích hoạt cảnh báo/xử lý clone theo chính sách), và `signCount == 0` cố định ở passkey đồng bộ (phải cho phép bình thường); cùng kịch bản `BE=0, BS=0` so với `BE=1, BS=1` và tình huống bất hợp lệ `BE=0, BS=1` (phải từ chối)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm thử passkey đồng bộ và đăng nhập liên thiết bị trên nhiều trình duyệt, hệ điều hành và authenticator như thế nào?"
+        knowledge: "Chiến lược Kiểm thử Tương thích Đa Nền tảng (Cross-Platform Compatibility Matrix): thiết lập ma trận thử nghiệm trên các tổ hợp thực tế gồm desktop/mobile browsers (Chrome, Safari, Firefox, Edge), hệ điều hành (iOS/macOS iCloud Keychain, Android/Chrome Google Password Manager, Windows Hello), trình quản lý mật khẩu bên thứ ba và khóa cứng USB/NFC. Kiểm chứng đầy đủ cả luồng đăng ký, conditional UI autofill, đồng bộ sang thiết bị thứ hai cùng hệ sinh thái, và luồng cross-device qua QR/BLE hybrid giữa các hệ sinh thái khác nhau (như Android quét QR trên Safari macOS hoặc iOS quét QR trên Chrome Windows)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá khả năng tương thích khi browser hoặc authenticator không hỗ trợ thuật toán, extension hay transport được yêu cầu ra sao?"
+        knowledge: "Xử lý tính tương thích và Graceful Fallback theo năng lực thiết bị: trước khi hiển thị tùy chọn passkey, client nên kiểm tra API hỗ trợ (`PublicKeyCredential`, `isUserVerifyingPlatformAuthenticatorAvailable()`, `isConditionalMediationAvailable()`). Phía server nên công bố danh sách `pubKeyCredParams` theo thứ tự ưu tiên rộng rãi (`ES256` trước, bổ sung `RS256`/`EdDSA`) để không loại trừ TPM hoặc khóa cũ; tránh phụ thuộc cứng vào các WebAuthn extensions không phổ biến làm luồng chính; và không bắt buộc chặt `transports` khi tạo/gọi nếu dễ gây ẩn thiết bị, đồng thời cung cấp phương thức thay thế hợp lệ khi thiết bị không đáp ứng `UV` hoặc `residentKey`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế quy trình xử lý lỗi WebAuthn để phân biệt người dùng hủy, authenticator không sẵn sàng và server xác minh thất bại như thế nào?"
+        knowledge: "Phân loại và xử lý WebAuthn Error Lifecycle ở Client & Server: phía client cần phân biệt rõ các `DOMException` chuẩn: `NotAllowedError` (người dùng chủ động hủy hộp thoại, timeout, hoặc không có quyền/origin sai — không nên báo lỗi đỏ nghiêm trọng mà cho phép thử lại nhẹ nhàng), `InvalidStateError` (authenticator đã đăng ký credential nằm trong `excludeCredentials`), `NotSupportedError`/`SecurityError` (thiếu hỗ trợ/HTTPS/RP ID sai cấu hình) và `AbortError` (hủy conditional UI có chủ đích). Phía server phải tách biệt lỗi hết hạn challenge (tự động cấp lại thuận tiện) với lỗi bất biến bảo mật (sai origin/chữ ký) để phản hồi phù hợp mà không làm lộ chi tiết nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giám sát tỷ lệ đăng ký thành công, assertion failure, lỗi challenge, lỗi origin và tỷ lệ sử dụng passkey theo nền tảng ra sao?"
+        knowledge: "Hệ thống chỉ số vận hành và bảo mật (Observability & Funnel Metrics) cho Passkey: đo lường tỷ lệ chuyển đổi theo phễu tại từng bước (`registration_started -> client_created -> server_verified`, `auth_started -> client_asserted -> server_verified`), phân rã theo trình duyệt, hệ điều hành, loại authenticator (`platform` vs `cross-platform`/`hybrid`) và conditional UI vs modal. Theo dõi các mã lỗi chi tiết (`NotAllowedError` cao bất thường gợi ý UX khó hiểu; spike lỗi `challenge_expired` do TTL quá ngắn hoặc cache sự cố; lỗi `origin`/`rpIdHash` hoặc `signature_invalid` cảnh báo cấu hình sai hoặc dấu hiệu tấn công)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phát hiện bất thường khi một tài khoản đột ngột thêm nhiều credential hoặc xuất hiện luồng recovery đáng ngờ như thế nào?"
+        knowledge: "Giám sát bất thường hành vi Credential Lifecycle trên tài khoản: thiết lập quy tắc tương quan và cảnh báo theo thời gian thực khi một tài khoản đột ngột đăng ký liên tiếp nhiều passkey mới từ thiết bị/IP/ASN lạ, xuất hiện thay đổi xóa passkey cũ ngay sau khi thêm passkey mới hoặc ngay sau một sự kiện recovery/đổi email, hoặc phát hiện đăng nhập liên tiếp từ `aaguid` bất thường kèm thay đổi `BE`/`BS` đáng ngờ. Khi vượt ngưỡng rủi ro, tự động kích hoạt bước xác minh nâng cao, tạm giữ các thao tác nhạy cảm và gửi cảnh báo cho đội ngũ bảo mật lẫn chủ tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xây dựng chiến lược triển khai passkey từng bước từ optional, ưu tiên đăng nhập đến passwordless mà không khóa người dùng hiện hữu ra sao?"
+        knowledge: "Lộ trình Rollout Passkey an toàn theo từng giai đoạn (Phased Adoption): (1) Giai đoạn 1 (Opt-in & Shadow): cho phép người dùng tự nguyện thêm passkey trong cài đặt hoặc gợi ý sau khi đăng nhập thành công (post-login nudge), hỗ trợ song song mật khẩu/MFA cũ; (2) Giai đoạn 2 (Passkey-First & Conditional UI): triển khai autofill conditional UI làm mặc định trên form đăng nhập để tối đa hóa tỷ lệ sử dụng tự nhiên; (3) Giai đoạn 3 (Passkey-Default / Passwordless có kiểm soát): cho phép tài khoản mới tạo bằng passkey ngay từ đầu hoặc tùy chọn tắt mật khẩu cho người dùng đã có ít nhất 2 passkey/khóa dự phòng, luôn duy trì lộ trình fallback và recovery an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ đề xuất kiến trúc passkey độc lập nền tảng gồm registration, assertion, credential lifecycle, sync, cross-device, recovery và monitoring như thế nào?"
+        knowledge: "Tổng hợp kiến trúc Reference Architecture độc lập nền tảng cho Passkey: thiết kế dựa trên lõi chuẩn W3C WebAuthn / FIDO2 / CTAP2 tách bạch rõ các module: (1) Ceremony Orchestrator & Challenge Store (stateless API + cache phân tán cho challenge dùng một lần ngắn hạn); (2) Cryptographic Verifier (kiểm tra `origin`, `rpIdHash`, `UP`/`UV`, COSE signature, `BE`/`BS`, `signCount` không phụ thuộc ngôn ngữ/framework); (3) Credential Repository (lưu đa credential theo `userHandle` bất biến, hỗ trợ cả synced và cross-device hybrid); (4) Recovery & Step-up Engine (chống downgrade); và (5) Telemetry & Threat Monitoring ghi nhận đầy đủ phễu UX lẫn cảnh báo bất thường."
+        answer: ""
+        readmeRelated: {anchorList: []}

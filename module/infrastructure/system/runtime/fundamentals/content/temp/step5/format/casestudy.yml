@@ -1,0 +1,634 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nạp tệp thực thi và liên kết thư viện"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng chạy bình thường trên máy phát triển nhưng khi chép tệp thực thi sang máy chủ mới thì hệ điều hành báo không thể thực thi tệp; hai máy có kiến trúc bộ xử lý và định dạng tệp thực thi khác nhau."
+        resolve: "Biên dịch chéo (cross-compile) hoặc build trực tiếp bản phát hành đúng kiến trúc CPU mục tiêu (như `x86_64` vs `arm64`) và định dạng nhị phân của hệ điều hành đích (ELF, PE, Mach-O), đồng thời kiểm tra định dạng thực thi bằng `file` / `uname -m` hoặc đóng gói multi-arch trong CI."
+        knowledge: "Trình nạp của hệ điều hành (OS loader) yêu cầu tệp thực thi phải có phần đầu (header) đúng định dạng nhị phân bản địa và mã máy tương thích với tập lệnh (ISA) của CPU. Khi sai khác kiến trúc hoặc định dạng tệp thực thi, hệ điều hành từ chối nạp ngay tại thời điểm khởi chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chương trình đã đóng gói thành tệp thực thi chạy trên máy chủ đời mới nhưng dừng ngay với lỗi lệnh máy không hợp lệ khi triển khai lên máy đời cũ dù cùng họ kiến trúc CPU."
+        resolve: "Thiết lập cờ biên dịch nhắm tới tập lệnh cơ sở chung (baseline ISA, tránh tối ưu cục bộ theo máy build như `-march=native` hay bắt buộc AVX2/AVX-512 khi hạ tầng còn CPU cũ), hoặc dùng cơ chế kiểm tra cờ CPU lúc chạy (runtime dispatch) để chỉ bật lệnh mở rộng trên máy hỗ trợ."
+        knowledge: "Cùng một họ kiến trúc CPU, các thế hệ phần cứng mới bổ sung nhiều tập lệnh mở rộng (SIMD, vector, mã hóa). Khi tệp thực thi chứa lệnh máy mà CPU đời cũ không có bộ giải mã tương ứng, bộ xử lý phát sinh ngoại lệ **Illegal Instruction (`SIGILL`)** ngay khi chạm tới lệnh đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ khởi động thành công ở môi trường thử nghiệm nhưng thất bại trước khi in log ở môi trường sản xuất; bản phát hành mới phụ thuộc vào một thư viện dùng chung không tồn tại trên máy đích."
+        resolve: "Kiểm tra danh sách thư viện động bắt buộc trong bước đóng gói (`ldd`, `otool -L`, `dumpbin`), đóng gói đầy đủ các thư viện phụ thuộc vào image/môi trường sản xuất hoặc chuyển sang liên kết tĩnh (static linking) đối với các thư viện cần thiết."
+        knowledge: "Trình liên kết động (dynamic linker/loader) phải tìm và nạp toàn bộ các thư viện dùng chung (shared libraries) vào không gian địa chỉ trước khi trao quyền điều khiển cho điểm vào chương trình. Nếu thiếu bất kỳ thư viện bắt buộc nào, tiến trình bị dừng ngay ở pha nạp trước khi bất kỳ mã ghi log nào kịp thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai máy có cùng thư viện dùng chung nhưng phiên bản giao diện nhị phân khác nhau; chương trình chỉ lỗi lúc gọi một chức năng cụ thể sau vài phút chạy."
+        resolve: "Khóa chặt phiên bản thư viện phụ thuộc tương thích về ABI (soname/phiên bản chính xác), đóng gói kèm bản thư viện đúng chuẩn bên trong gói ứng dụng/container thay vì dùng chung thư viện hệ thống trôi nổi, và chạy kiểm tra tương thích ABI tự động khi nâng cấp thư viện."
+        knowledge: "**ABI (Application Binary Interface)** quy định bố cục bộ nhớ cấu trúc dữ liệu, quy ước gọi hàm và chữ ký nhị phân ở cấp mã máy. Hai phiên bản thư viện trùng tên nhưng khác ABI (thêm/sửa trường struct, đổi tham số hoặc thiếu symbol được phân giải muộn qua PLT/lazy binding) sẽ chỉ bộc lộ lỗi ngay thời điểm hàm bị gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tệp thực thi tải đúng thư viện khi chạy trực tiếp nhưng tải nhầm bản thư viện đặt trong thư mục của công cụ khác khi khởi chạy từ một quy trình tự động."
+        resolve: "Làm sạch các biến môi trường tìm kiếm thư viện (`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `PATH`) trong môi trường của quy trình tự động trước khi khởi chạy ứng dụng, và ưu tiên sử dụng đường dẫn thư viện gắn cố định vào tệp thực thi (`RPATH`/`RUNPATH` với `$ORIGIN` hoặc app-local isolation)."
+        knowledge: "Trình liên kết động tra cứu thư viện theo thứ tự ưu tiên từ các biến môi trường ghi đè trước rồi mới đến đường dẫn nhúng và thư mục hệ thống. Tiến trình con kế thừa nguyên văn biến môi trường từ quy trình tự động cha, nên sẽ nạp nhầm thư viện trùng tên nằm trong đường dẫn của công cụ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ngữ cảnh khởi chạy, tiến trình và tín hiệu hệ thống"
+    cases:
+      - index: 0
+        situation: "Ứng dụng đọc được tệp cấu hình khi mở từ thư mục cài đặt nhưng báo thiếu cấu hình khi khởi chạy bởi trình quản lý dịch vụ với thư mục làm việc khác."
+        resolve: "Không dựa vào đường dẫn tương đối theo thư mục làm việc hiện tại để tìm tệp cấu hình: truyền đường dẫn tuyệt đối qua tham số dòng lệnh hoặc biến môi trường, suy ra đường dẫn tương đối theo vị trí chính tệp thực thi, và cấu hình rõ `WorkingDirectory` trong service unit khi cần."
+        knowledge: "Hệ điều hành phân giải mọi đường dẫn tương đối dựa trên **Current Working Directory (CWD)** được gán lúc tiến trình khởi tạo. Trình quản lý dịch vụ thường chạy dịch vụ với CWD mặc định là `/` hoặc thư mục hệ thống thay vì thư mục cài đặt ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên đặt biến môi trường trong cửa sổ terminal rồi mở ứng dụng qua giao diện đồ họa; ứng dụng vẫn báo thiếu giá trị cấu hình dù lệnh kiểm tra trong terminal hiển thị đúng."
+        resolve: "Thiết lập biến môi trường ở phạm vi cấu hình phiên người dùng/hệ thống (hoặc tệp cấu hình khởi chạy riêng của ứng dụng/service) rồi khởi động lại phiên đồ họa và ứng dụng, hoặc khởi chạy ứng dụng trực tiếp từ chính cửa sổ terminal đã đặt biến đó."
+        knowledge: "Biến môi trường được truyền một chiều từ tiến trình cha sang tiến trình con tại thời điểm tạo tiến trình. Các ứng dụng mở từ giao diện đồ họa (GUI) thừa hưởng môi trường của trình quản lý phiên đồ họa chứ không kế thừa biến cục bộ đặt trong một tiến trình terminal độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chương trình gọi tiến trình con để xử lý ảnh; tiến trình cha hiển thị thành công nhưng một số ảnh không được tạo vì tiến trình con kết thúc với mã lỗi riêng."
+        resolve: "Ở tiến trình cha, luôn thu nhận và kiểm tra **mã thoát (exit code)** của từng tiến trình con sau khi hoàn tất thực thi, ghi nhận đầu ra stderr của tiến trình con và báo lỗi hoặc thử lại khi exit code khác `0` thay vì bỏ qua kết quả."
+        knowledge: "Mỗi tiến trình chạy độc lập trong không gian riêng và phản hồi kết quả thực thi về tiến trình cha thông qua mã thoát số nguyên (`0` biểu thị thành công, giá trị khác `0` biểu thị thất bại). Nếu tiến trình cha không kiểm tra giá trị trả về từ lệnh chờ con, lỗi của tiến trình con bị che giấu hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi tiến trình cha bị dừng đột ngột, các tiến trình con vẫn chạy và tiếp tục giữ CPU, bộ nhớ và cổng mạng; người vận hành khó xác định ai còn chịu trách nhiệm thu hồi chúng."
+        resolve: "Gom tiến trình cha và các tiến trình con vào chung một đơn vị quản lý vòng đời của hệ điều hành (như **cgroup** qua `systemd`, **Process Group**, hoặc **Job Object** với cờ đóng khi cha tắt trên Windows), kết hợp cơ chế phát hiện cha chết (pipe đóng / parent-death signal) để tiến trình con tự dọn dẹp và thoát theo."
+        knowledge: "Mặc định khi tiến trình cha kết thúc đột ngột, các tiến trình con trở thành tiến trình mồ côi (**orphan processes**), được tiến trình khởi tạo hệ thống (PID 1 / init) nhận quản lý và tiếp tục chạy độc lập với toàn bộ tài nguyên CPU, RAM và socket đang nắm giữ nếu không có cơ chế nhóm tiến trình cô lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công cụ dòng lệnh nhận được vài nghìn đường dẫn tệp nhưng không thể khởi chạy khi người dùng truyền tất cả đường dẫn trong cùng một lần gọi; chạy theo từng nhóm nhỏ lại thành công."
+        resolve: "Chia nhỏ danh sách đối số thành các lô kích thước an toàn (ví dụ qua `xargs` hoặc batching), hoặc truyền danh sách đường dẫn qua **stdin** hay tệp danh sách tham số (response file) thay vì nhồi hàng nghìn đường dẫn vào một lần gọi dòng lệnh."
+        knowledge: "Hệ điều hành đặt giới hạn kích thước tối đa cho vùng nhớ chứa đối số dòng lệnh và biến môi trường khi tạo tiến trình (`ARG_MAX` trên hệ thống kiểu POSIX hoặc giới hạn độ dài lệnh của `CreateProcess` trên Windows). Vượt giới hạn này làm lời gọi tạo tiến trình thất bại ngay với lỗi `E2BIG`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng nền chạy bình thường khi mở từ terminal nhưng dừng ngay sau khi người vận hành đóng terminal dù họ không gửi yêu cầu thoát ứng dụng."
+        resolve: "Chạy ứng dụng dưới sự quản lý của trình quản lý dịch vụ nền (`systemd`, Windows Service, launchd) hoặc tách hẳn khỏi phiên terminal bằng `nohup`/`setsid` (kèm chuyển hướng stdin/stdout/stderr ra khỏi terminal) hay chạy trong bộ ghép phiên như `tmux`/`screen`."
+        knowledge: "Khi terminal đóng, hệ điều hành gửi tín hiệu ngắt kết nối (**`SIGHUP`**) tới các tiến trình gắn với phiên terminal đó và đóng các đầu vào/ra gắn với pseudo-terminal. Tiến trình không tách session hoặc không xử lý `SIGHUP` sẽ lập tức dừng thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ báo trạng thái tiến trình là đang chạy ngay sau khi khởi động, trong khi yêu cầu đầu tiên vẫn thất bại vì các tài nguyên cần thiết chưa sẵn sàng."
+        resolve: "Phân tách rõ giữa trạng thái tiến trình đang sống (**Liveness**) và trạng thái sẵn sàng phục vụ (**Readiness**): chỉ gửi tín hiệu sẵn sàng (`sd_notify READY=1`, mở cổng lắng nghe hoặc trả HTTP 200 trên endpoint readiness) sau khi đã nạp xong cấu hình, kết nối cơ sở dữ liệu và khởi tạo xong tài nguyên nền."
+        knowledge: "Khoảnh khắc hệ điều hành khởi tạo xong tiến trình không đồng nghĩa phần mềm đã hoàn tất giai đoạn khởi động nghiệp vụ. Nếu bộ cân bằng tải hoặc client gửi yêu cầu trong lúc ứng dụng vẫn đang dựng kết nối và nạp dữ liệu nền, yêu cầu đầu tiên sẽ thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tính năng ít dùng chỉ gây lỗi khi được truy cập lần đầu; chương trình khởi động ổn định hàng giờ trước đó vì tài nguyên thực thi liên quan được nạp muộn."
+        resolve: "Chuyển sang nạp và kiểm tra sẵn (**eager loading / pre-flight check**) đối với các module động, tệp cấu hình, chứng chỉ và tài nguyên quan trọng ngay lúc khởi động dịch vụ, kết hợp kiểm thử tự động toàn bộ các nhánh chức năng (smoke test) trước khi chuyển lưu lượng thực vào."
+        knowledge: "Kỹ thuật **nạp muộn (lazy loading)** trì hoãn việc mở tệp, phân giải biểu tượng thư viện hay khởi tạo tài nguyên cho đến lần đầu tiên tính năng được gọi nhằm giảm thời gian khởi động. Tuy nhiên nó làm các lỗi thiếu tệp hoặc sai cấu hình bị che giấu suốt thời gian dài tới khi người dùng chạm vào nhánh đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Sau khi thay tệp thực thi bằng phiên bản mới, người vận hành thấy tiến trình đang chạy vẫn có hành vi của phiên bản cũ, còn tiến trình khởi động sau mới có hành vi mới."
+        resolve: "Thực hiện quy trình khởi động lại có kiểm soát (rolling restart) toàn bộ các tiến trình đang chạy sau khi cập nhật tệp thực thi trên đĩa, và xác minh lại phiên bản đang thực thi thực tế của từng tiến trình (qua PID/start time/version endpoint) sau rollout."
+        knowledge: "Khi khởi chạy một chương trình, hệ điều hành nạp mã lệnh từ tệp thực thi vào không gian bộ nhớ của tiến trình (hoặc giữ ánh xạ tới inode gốc đã mở). Việc ghi đè hoặc đổi tên tệp thực thi trên hệ thống tệp không làm thay đổi mã lệnh đang chạy trong RAM của tiến trình cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Cùng một dịch vụ chạy được dưới tài khoản quản trị nhưng không khởi động dưới tài khoản dịch vụ bị giới hạn quyền; log chỉ cho thấy lỗi truy cập vào tài nguyên hệ thống."
+        resolve: "Xác định chính xác tài nguyên bị từ chối trong log/audit (thư mục dữ liệu, cổng mạng đặc quyền `<1024`, thiết bị hay khóa hệ thống) rồi cấp đúng quyền tối thiểu cần thiết cho tài khoản dịch vụ (gán quyền sở hữu/ACL thư mục hoặc capability hẹp như `CAP_NET_BIND_SERVICE`) thay vì chạy toàn bộ dịch vụ với quyền quản trị."
+        knowledge: "Tài khoản quản trị (`root`/`Administrator`) bỏ qua các rào cản kiểm tra quyền truy cập tệp và tài nguyên hệ thống, che khuất lỗi thiếu phân quyền trong cấu hình triển khai. Tài khoản dịch vụ bị giới hạn theo nguyên tắc đặc quyền tối thiểu nên mọi tài nguyên chưa được cấp phép tường minh đều bị từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng đóng ngay khi được khởi chạy bởi lịch tác vụ và không ghi thông báo nào; đầu ra chuẩn, lỗi chuẩn và môi trường tương tác của nó khác lúc chạy thủ công."
+        resolve: "Chuyển hướng đầy đủ cả đầu ra chuẩn (stdout) và lỗi chuẩn (stderr) vào tệp nhật ký có quyền ghi xác định, thiết lập rõ `PATH`, thư mục làm việc và các biến môi trường cần thiết ngay trong tác vụ lịch, đồng thời tắt mọi kỳ vọng tương tác người dùng qua TTY ở đầu vào chuẩn (stdin)."
+        knowledge: "Trình lập lịch tác vụ nền chạy ứng dụng trong môi trường **non-interactive** không có terminal tương tác (TTY), biến môi trường tối giản và mặc định không giữ luồng đầu ra nếu không chuyển hướng. Ứng dụng đọc stdin hoặc phụ thuộc cấu hình shell tương tác sẽ thoát âm thầm ngay khi khởi chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một tiến trình cha chờ tiến trình con hoàn thành, nhưng cả hệ thống đứng im khi tiến trình con ghi lượng lớn dữ liệu vào đầu ra được chuyển qua một đường ống mà bên cha chưa đọc."
+        resolve: "Ở tiến trình cha, thiết lập đọc liên tục và đồng thời dữ liệu từ đầu đọc của pipe (cả stdout và stderr qua I/O không chặn hoặc luồng đọc riêng) **trước** khi chờ tiến trình con thoát, hoặc chuyển hướng đầu ra của tiến trình con vào tệp tạm/vùng hủy nếu tiến trình cha không xử lý luồng đó."
+        knowledge: "Đường ống (**pipe**) giữa hai tiến trình sử dụng một vùng đệm hữu hạn trong nhân hệ điều hành (thường vài chục KB). Khi tiến trình con ghi đầy vùng đệm này mà tiến trình cha chưa rút dữ liệu đi, kernel chặn tiến trình con tại thao tác ghi trong lúc tiến trình cha lại chặn ở bước chờ con thoát, dẫn đến **deadlock**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Khi nhận tín hiệu yêu cầu dừng, dịch vụ vẫn giữ các kết nối hiện tại quá lâu và bị hệ thống triển khai buộc kết thúc trước khi hoàn tất các tác vụ đang xử lý."
+        resolve: "Cài đặt cơ chế **graceful shutdown** có thời hạn: khi nhận tín hiệu dừng (`SIGTERM`), lập tức ngừng tiếp nhận kết nối mới, đóng kết nối rảnh, đặt thời hạn timeout hoàn tất các tác vụ đang xử lý nhỏ hơn grace period của hệ thống triển khai để kịp xả đệm và đóng trạng thái sạch sẽ trước khi bị buộc dừng (`SIGKILL`)."
+        knowledge: "Các trình quản lý dịch vụ chỉ chờ một khoảng thời gian ân hạn (grace period) sau khi gửi tín hiệu yêu cầu dừng êm. Nếu ứng dụng không chủ động từ chối lưu lượng mới và kết thúc các tác vụ đang chạy trong thời hạn đó, hệ thống buộc phải gửi tín hiệu cưỡng bức không thể chặn để thu hồi tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một tiến trình bị yêu cầu thoát nhưng vẫn hiện trong danh sách tiến trình với trạng thái chờ I/O; các lần gửi tín hiệu dừng tiếp theo không khiến nó rời trạng thái đó."
+        resolve: "Kiểm tra nguyên nhân tắc nghẽn ở tầng thiết bị, driver hoặc hệ thống tệp mạng (như mount mạng không phản hồi, lỗi đĩa) thông qua log kernel và thống kê I/O; khắc phục kết nối lưu trữ hoặc cấu hình timeout cho mount/thiết bị thay vì lặp lại lệnh gửi tín hiệu dừng vốn vô hiệu với trạng thái chờ I/O không ngắt được."
+        knowledge: "Khi một tiến trình đang nằm trong lời gọi hệ thống sâu của kernel ở trạng thái **chờ I/O không thể ngắt (uninterruptible sleep)**, kernel trì hoãn xử lý mọi tín hiệu gửi tới (kể cả tín hiệu dừng cưỡng bức) để bảo vệ tính nhất quán của trạng thái driver cho đến khi thao tác phần cứng trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một chương trình chạy được từ ổ cục bộ nhưng báo không đủ quyền thực thi khi được đặt trên một vùng lưu trữ đã gắn kết có chính sách hạn chế chạy tệp."
+        resolve: "Kiểm tra tùy chọn gắn kết (mount options) của vùng lưu trữ đích xem có áp dụng chính sách cấm thực thi (`noexec`) hay không; di chuyển tệp thực thi sang vùng lưu trữ cho phép chạy chương trình hoặc điều chỉnh lại chính sách mount trên phân vùng tin cậy nếu quy định bảo mật cho phép."
+        knowledge: "Hệ điều hành hỗ trợ các cờ chính sách ở cấp điểm gắn kết hệ thống tệp (mount point), tiêu biểu là **`noexec`**, giúp chặn hoàn toàn việc thực thi trực tiếp bất kỳ tệp nhị phân hay kịch bản nào nằm trên phân vùng đó bất kể quyền thực thi trên từng tệp đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý bộ nhớ tiến trình và bộ nhớ ảo"
+    cases:
+      - index: 0
+        situation: "Bộ nhớ sử dụng của một dịch vụ tăng đều qua nhiều ngày dù lượng yêu cầu mỗi giờ gần như không đổi; sau mỗi lần khởi động lại, bộ nhớ trở về mức thấp rồi tăng tiếp."
+        resolve: "Thu thập và so sánh ảnh chụp bộ nhớ (heap snapshots/profiling) qua nhiều mốc thời gian để xác định cấu trúc dữ liệu tăng trưởng không giới hạn (như bộ đệm thiếu chính sách đuổi/TTL, tài nguyên hoặc callback không hủy đăng ký), đồng thời đặt giới hạn dung lượng cho bộ đệm và cảnh báo tốc độ tăng RAM dài hạn."
+        knowledge: "**Rò rỉ bộ nhớ (memory leak)** hoặc giữ tham chiếu sống không giới hạn khiến lượng đối tượng không thể thu hồi tích lũy đều đặn theo thời gian chạy bất chấp tải ổn định, cuối cùng dẫn tới cạn kiệt bộ nhớ; khởi động lại tiến trình chỉ giải phóng tạm không gian địa chỉ chứ không sửa lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau đợt tải cao, lượng bộ nhớ cư trú của tiến trình không giảm về mức ban đầu dù các yêu cầu lớn đã hoàn tất; nhóm vận hành chưa rõ bộ nhớ còn được dùng hay chỉ đang được giữ để tái sử dụng."
+        resolve: "Đối chiếu chỉ số **bộ nhớ cư trú của hệ điều hành (RSS)** với chỉ số **bộ nhớ sống thực tế (live allocated heap)** từ runtime/profiler: nếu bộ nhớ sống đã hạ về mức nền thì lượng chênh lệch chỉ là bộ nhớ trống được allocator giữ lại tái sử dụng; chỉ cần tinh chỉnh tham số trả RAM về hệ điều hành (trim/decay) nếu phải chia sẻ bộ nhớ chặt chẽ giữa nhiều dịch vụ."
+        knowledge: "Các bộ cấp phát bộ nhớ (allocator) và runtime thường giữ lại các vùng nhớ đã giải phóng trong kho đệm nội bộ để phục vụ nhanh các yêu cầu cấp phát kế tiếp thay vì gọi trả trang nhớ về nhân hệ điều hành liên tục. Vì vậy RSS giữ nguyên ở mức đỉnh cũ sau đợt tải cao là hành vi tối ưu hóa phổ biến chứ không đồng nghĩa với memory leak."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chương trình xử lý dữ liệu theo cấu trúc lồng nhau chạy tốt với đầu vào nhỏ nhưng dừng vì tràn ngăn xếp khi gặp một đầu vào có độ sâu lớn bất thường."
+        resolve: "Chuyển đổi thuật toán xử lý đệ quy sâu sang thuật toán lặp sử dụng cấu trúc **ngăn xếp tường minh trên vùng nhớ Heap**, áp đặt giới hạn độ sâu lồng nhau tối đa cho đầu vào (input depth validation) ngay khi phân tích, và tránh cấp phát khối dữ liệu lớn trực tiếp trên khung ngăn xếp của hàm."
+        knowledge: "Mỗi luồng thực thi được cấp một **ngăn xếp lời gọi (call stack)** có kích thước hữu hạn cố định (thường chỉ vài MB) để lưu khung hàm và biến cục bộ. Khi độ sâu lồng nhau tăng quá mức, các khung hàm liên tiếp vượt qua vùng bảo vệ cuối stack và gây lỗi **Stack Overflow** chấm dứt chương trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng 32 bit không thể cấp phát thêm bộ nhớ trong khi máy 64 bit còn rất nhiều RAM trống; lỗi chỉ xuất hiện khi dữ liệu vượt một kích thước nhất định."
+        resolve: "Chuyển sang biên dịch và chạy phiên bản **64 bit** của ứng dụng để tận dụng không gian địa chỉ ảo rộng lớn, hoặc chia nhỏ dữ liệu thành từng phần xử lý tuần tự (streaming/chunking) nếu bị ràng buộc phải chạy nhị phân 32 bit cũ."
+        knowledge: "Một tiến trình **32 bit** chỉ có khả năng đánh địa chỉ tối đa `2^32` byte (4 GB không gian địa chỉ ảo, và thường bị giới hạn còn 2–3 GB cho không gian người dùng sau khi trừ phần hệ điều hành) bất kể máy chủ vật lý 64 bit sở hữu dung lượng RAM lớn hơn nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tiến trình bên trong container bị hệ điều hành kết thúc do vượt giới hạn bộ nhớ trong khi dashboard của máy chủ vật lý vẫn hiển thị nhiều RAM còn trống."
+        resolve: "Kiểm tra cấu hình giới hạn bộ nhớ của container (cgroup memory limit) và nhật ký OOM sự kiện của container, cấu hình mức tiêu thụ tối đa của runtime/ứng dụng thấp hơn ngưỡng giới hạn container (dành phần đệm cho bộ nhớ ngoài heap và bộ đệm tệp), hoặc điều chỉnh tăng memory limit cho container."
+        knowledge: "Môi trường container thực thi giới hạn bộ nhớ độc lập bằng cơ chế kiểm soát tài nguyên của hệ điều hành (cgroup). Khi tổng bộ nhớ tiêu thụ của container (bao gồm bộ nhớ tiến trình và page cache gắn với nó) vượt hạn mức này, trình quản lý OOM sẽ chấm dứt tiến trình bên trong container dù RAM vật lý toàn máy còn dồi dào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Khi số người dùng đồng thời tăng, hệ thống đọc ghi trang nhớ liên tục và phản hồi chậm hàng chục lần dù CPU thực hiện tính toán nghiệp vụ không cao."
+        resolve: "Nâng cấp dung lượng RAM vật lý hoặc giảm mức độ đồng thời/kích thước bộ đệm mỗi phiên sao cho toàn bộ tập dữ liệu nóng (**working set**) nằm vừa trong RAM, tối ưu cấu trúc dữ liệu giảm dấu chân bộ nhớ và kiểm soát chính sách sử dụng swap."
+        knowledge: "Khi tổng kích thước dữ liệu truy cập thường xuyên vượt quá RAM vật lý, hệ điều hành rơi vào trạng thái **thrashing**: liên tục hoán đổi các trang nhớ giữa RAM và đĩa swap, khiến tiến trình dành phần lớn thời gian chờ I/O đĩa thay vì sử dụng CPU tính toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một chương trình ánh xạ tệp dữ liệu rất lớn vào không gian địa chỉ nên công cụ giám sát hiển thị bộ nhớ ảo khổng lồ, nhưng bộ nhớ cư trú thực tế ban đầu rất nhỏ."
+        resolve: "Theo dõi chỉ số **bộ nhớ cư trú (RSS)** thực sự nằm trong RAM thay vì nhầm lẫn chỉ số **bộ nhớ ảo (Virtual Memory)** là RAM đã tiêu thụ; khi quét tệp khổng lồ bằng ánh xạ bộ nhớ, chủ động gợi ý cho hệ điều hành giải phóng các trang đã xử lý xong để tránh đẩy phình RSS về sau."
+        knowledge: "Nhờ cơ chế **bộ nhớ ảo** và **nạp trang theo yêu cầu (demand paging)**, việc ánh xạ tệp lớn vào không gian địa chỉ chỉ đăng ký dải địa chỉ ảo trong bảng trang mà chưa tiêu tốn RAM vật lý; hệ điều hành chỉ nạp từng trang dữ liệu thật vào RAM khi tiến trình thực sự truy cập tới trang đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng đang đọc một vùng tệp được ánh xạ vào bộ nhớ thì một tiến trình khác cắt ngắn tệp; lần truy cập kế tiếp gây lỗi truy cập bộ nhớ bất ngờ."
+        resolve: "Không cắt ngắn trực tiếp tệp đang được ánh xạ bộ nhớ bởi tiến trình khác (thay bằng ghi ra tệp mới rồi đổi tên nguyên tử để tiến trình cũ giữ nguyên phiên bản tệp ban đầu), hoặc dùng khóa đồng bộ phối hợp hay đọc qua hàm I/O thông thường thay vì giữ ánh xạ bộ nhớ dài hạn trên tệp biến động kích thước."
+        knowledge: "Ánh xạ tệp vào bộ nhớ liên kết trực tiếp dải địa chỉ ảo với các trang lưu trữ trên đĩa; khi tệp bị thu nhỏ kích thước, phần địa chỉ ảo vượt ngoài phạm vi tệp mới mất vùng hậu thuẫn vật lý và việc truy cập vào đó kích hoạt lỗi phần cứng/tín hiệu **`SIGBUS`** làm sập tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Sau nhiều chu kỳ cấp phát và giải phóng các khối kích thước khác nhau, tiến trình không cấp phát được một khối lớn dù tổng bộ nhớ còn trống trên giấy tờ vẫn đáng kể."
+        resolve: "Thay vì cấp phát và giải phóng xen kẽ các khối kích thước ngẫu nhiên, hãy dùng **memory pool / arena** cho các đối tượng cùng kích thước hoặc cùng vòng đời, chia dữ liệu lớn thành các khối mảnh vừa phải thay vì đòi một khối liên tục khổng lồ, hoặc chọn bộ cấp phát hiện đại tối ưu chống phân mảnh."
+        knowledge: "**Phân mảnh bộ nhớ ngoài (external fragmentation)** phát sinh khi các vùng nhớ trống nằm rời rạc xen kẽ với các khối đang dùng. Dù tổng dung lượng trống đủ lớn, bộ cấp phát vẫn thất bại vì không có một dải địa chỉ liên tục duy nhất đáp ứng kích thước yêu cầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Chương trình truy vấn lượng dữ liệu lớn thường nhanh nhưng đôi lúc tạm ngừng rõ rệt khi bộ phận quản lý bộ nhớ tự động thu hồi đối tượng; người dùng nhìn thấy các đợt tăng độ trễ ngắn."
+        resolve: "Giảm tốc độ sinh đối tượng tạm trong các truy vấn lớn (tái sử dụng bộ đệm, chọn cấu trúc dữ liệu gọn nhẹ ít con trỏ), tối ưu cấu hình bộ thu hồi bộ nhớ tự động ưu tiên độ trễ thấp (thu hồi đồng thời theo từng bước nhỏ thay vì dừng toàn bộ luồng), hoặc phân tán tải qua nhiều tiến trình nhỏ hơn."
+        knowledge: "Trong các runtime có quản lý bộ nhớ tự động (**Garbage Collection**), hệ thống định kỳ quét đồ thị tham chiếu để thu hồi vùng nhớ chết; khi lượng đối tượng tạm tích tụ nhanh, chu kỳ dọn dẹp có thể tạm dừng các luồng ứng dụng (**Stop-the-World pause**) gây ra các đỉnh tăng độ trễ đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một thiết bị nhúng có bộ nhớ hạn chế chạy ổn trong vài giờ nhưng sau nhiều lần bật tắt tính năng thì không tạo được vùng đệm mới; khởi động lại thiết bị tạm thời làm hết lỗi."
+        resolve: "Kiểm tra rò rỉ vùng đệm hoặc tài nguyên chưa được thu hồi đối xứng ở mỗi chu kỳ bật/tắt tính năng, chuyển sang cấp phát trước các vùng đệm cố định (static/pre-allocated pools) tái sử dụng suốt vòng đời thiết bị thay cho cấp phát động lặp lại trên phần cứng hạn chế RAM."
+        knowledge: "Trên hệ thống nhúng thiếu bộ nhớ ảo mở rộng hoặc dùng bộ cấp phát đơn giản, việc quên giải phóng một phần bộ nhớ hoặc tạo phân mảnh heap qua nhiều chu kỳ khởi tạo/hủy bỏ tính năng sẽ làm cạn dần không gian cấp phát liên tục; khởi động lại chỉ xóa sạch trạng thái tạm mà không giải quyết lỗi vòng đời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Ứng dụng xử lý ảnh thỉnh thoảng bị hỏng dữ liệu sau khi một vùng nhớ được tái sử dụng; lỗi xuất hiện nhiều hơn khi tăng số công việc song song và thay đổi lịch chạy."
+        resolve: "Siết chặt quản lý quyền sở hữu vùng nhớ giữa các tác vụ đồng thời (chỉ đưa bộ đệm trở lại pool tái sử dụng sau khi mọi luồng đọc/ghi đã hoàn tất qua bộ đếm tham chiếu hoặc hàng đợi đồng bộ rõ ràng), và dùng công cụ kiểm tra truy cập bộ nhớ/race condition tự động trong quá trình kiểm thử."
+        knowledge: "Lỗi tái sử dụng vùng nhớ quá sớm (**use-after-free / premature buffer reuse**) khiến hai công việc song song cùng đọc và ghi đè lên một địa chỉ vật lý duy nhất. Biểu hiện sai lệch dữ liệu mang tính ngẫu nhiên vì phụ thuộc trực tiếp vào thứ tự lập lịch thực thi giữa các luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Khi chuyển dịch vụ sang máy có nhiều nút bộ nhớ NUMA, số lõi CPU tăng nhưng một số tác vụ truy cập dữ liệu dùng chung lại chậm hơn trên máy ít lõi."
+        resolve: "Áp dụng thiết kế nhận thức NUMA (**NUMA-aware**): gắn tiến trình/luồng xử lý chạy trên cùng nút NUMA với vùng RAM chứa dữ liệu cục bộ của nó, phân chia dữ liệu theo nút thay vì chia sẻ ghi đè thường xuyên một cấu trúc toàn cục xuyên qua nhiều socket CPU."
+        knowledge: "Trên máy chủ kiến trúc **NUMA**, mỗi cụm CPU gắn trực tiếp với vùng RAM cục bộ; việc một CPU truy cập vùng nhớ nằm ở nút khác (remote memory access) phải đi qua bus liên kết chậm hơn và tranh chấp đồng bộ cache giữa các socket, làm giảm hiệu năng khi mở rộng số lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một công việc xử lý tập dữ liệu lớn có độ trễ thất thường giữa lần chạy đầu tiên và các lần chạy sau trên cùng máy; lượng lỗi trang nhớ và hoạt động bộ đệm của hệ điều hành cũng khác nhau."
+        resolve: "Thực hiện bước làm nóng bộ đệm (**cache warm-up**) trước khi đo hiệu năng hay đón lưu lượng thực tế, tách bạch rõ kết quả đo ở trạng thái nguội (**cold cache**) với trạng thái ấm (**warm cache**) khi kiểm thử chuẩn (benchmark), và tối ưu chiến lược đọc trước dữ liệu."
+        knowledge: "Lần chạy đầu tiên chịu chi phí **cold start**: dữ liệu phải nạp thực tế từ lưu trữ đĩa vào **page cache** của hệ điều hành và phát sinh nhiều page fault. Các lần chạy tiếp theo đọc trực tiếp từ bộ nhớ đệm RAM đã có sẵn nên độ trễ giảm đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Hệ thống chạy nhiều tiến trình song song có tổng nhu cầu bộ nhớ vượt RAM; có thời điểm một dịch vụ quan trọng bị chậm nặng dù bản thân nó không tăng tải."
+        resolve: "Thiết lập cơ chế bảo vệ và cô lập bộ nhớ ở cấp hệ điều hành (như mức bảo đảm tối thiểu `MemoryLow`/`MemoryMin` của cgroup cho dịch vụ trọng yếu và giới hạn trần `MemoryMax` cho tác vụ phụ trợ), hoặc tách dịch vụ quan trọng ra máy chủ độc lập để tránh bị hàng xóm chiếm dụng RAM."
+        knowledge: "Khi tổng nhu cầu RAM vượt khả năng vật lý, hệ điều hành giải quyết áp lực bộ nhớ toàn hệ thống bằng cách thu hồi page cache và đẩy trang nhớ ra swap. Thiếu cô lập tài nguyên, các dịch vụ ổn định vẫn bị mất bộ nhớ đệm và chậm theo khi tiến trình lân cận tăng tiêu thụ RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đa luồng, đồng thời và lập lịch thực thi"
+    cases:
+      - index: 0
+        situation: "Hai luồng cùng cập nhật số lượng đơn hàng đã xử lý; sau một ngày, số tổng kết nhỏ hơn số sự kiện thực tế dù từng lần tăng đều có vẻ đúng trong log."
+        resolve: "Bảo vệ biến đếm dùng chung bằng thao tác nguyên tử phần cứng (**atomic increment**) hoặc khóa đồng bộ (**mutex**), hoặc để mỗi luồng cộng dồn vào bộ đếm cục bộ riêng (thread-local counter) rồi mới tổng hợp lại."
+        knowledge: "Thao tác đọc–tăng–ghi biến đếm trong bộ nhớ không mang tính nguyên tử. Khi hai luồng cùng đọc một giá trị cũ rồi ghi đè kết quả của nhau lên vùng nhớ chia sẻ, một phần lượt cập nhật bị mất (**race condition / lost update**)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai tác vụ chạy đồng thời có lúc đứng chờ nhau vô thời hạn khi mỗi tác vụ đang giữ một khóa và đợi khóa còn lại để hoàn tất."
+        resolve: "Áp đặt quy tắc **thứ tự lấy khóa cố định (lock ordering)** trên toàn mã nguồn để mọi tác vụ luôn chiếm giữ các khóa theo cùng một trình tự nhất quán, hoặc dùng thao tác thử khóa có timeout kèm nhả khóa đang giữ và thử lại sau khoảng trễ ngẫu nhiên (backoff)."
+        knowledge: "**Deadlock** xảy ra khi hình thành chu trình chờ đợi khép kín giữa các luồng (Circular Wait kết hợp với Mutual Exclusion, Hold and Wait, No Preemption), khiến các tác vụ bị chặn vĩnh viễn không thể tiến triển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tác vụ nền giữ khóa chung trong thời gian dài khiến nhiều yêu cầu ngắn phải xếp hàng; CPU thấp nhưng thời gian phản hồi của toàn dịch vụ tăng mạnh."
+        resolve: "Thu hẹp tối đa phạm vi đoạn mã giữ khóa (không thực hiện I/O hay xử lý nặng bên trong vùng khóa), chuyển sang khóa đọc–ghi (**read-write lock**) cho phép nhiều luồng đọc song song, hoặc áp dụng kỹ thuật sao chép bất biến (copy-on-write) để tách việc chuẩn bị dữ liệu khỏi khóa."
+        knowledge: "**Tranh chấp khóa (lock contention)** ép các yêu cầu song song phải xếp hàng thực thi tuần tự tại điểm nghẽn khóa; các luồng chờ khóa chuyển sang trạng thái ngủ nên CPU thấp trong khi độ trễ toàn dịch vụ tăng vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ tăng số luồng làm việc từ vài chục lên vài nghìn để xử lý thêm yêu cầu, nhưng thông lượng lại giảm và số lần chuyển ngữ cảnh tăng vọt."
+        resolve: "Giới hạn số luồng thực thi tác vụ CPU xấp xỉ số lõi CPU vật lý khả dụng, và chuyển các công việc chờ I/O mạng sang mô hình **non-blocking / event-driven** hoặc tác vụ nhẹ (lightweight tasks/coroutines) trên một nhóm luồng kích thước vừa phải."
+        knowledge: "Mỗi luồng hệ điều hành tiêu tốn bộ nhớ stack riêng và chi phí **chuyển ngữ cảnh (context switch)** bao gồm lưu/tải thanh ghi và làm suy giảm hiệu quả CPU cache/TLB. Khi số luồng chạy vượt xa số nhân CPU, chi phí điều phối lấn át thời gian xử lý thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong hệ thống có nhóm luồng cố định, thời gian xử lý từng tác vụ không thay đổi nhiều nhưng hàng chờ lớn dần và yêu cầu mới hết hạn trước khi được thực thi."
+        resolve: "Kiểm tra nguyên nhân worker bận lâu (tách pool I/O chậm khỏi pool CPU, đặt timeout cho phụ thuộc ngoài), đặt giới hạn độ dài hàng chờ kèm **backpressure / từ chối sớm (load shedding)** khi quá tải thay vì giữ yêu cầu quá hạn trong hàng chờ, và mở rộng thêm worker/instance nếu tài nguyên cho phép."
+        knowledge: "Khi tốc độ yêu cầu đến vượt quá thông lượng phục vụ tối đa của nhóm luồng cố định, hàng chờ phình to liên tục (theo định luật Little), khiến thời gian chờ xếp hàng vượt quá thời hạn timeout của khách hàng dù thời gian tự thân xử lý mỗi tác vụ không đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công việc ưu tiên cao phải đợi tài nguyên mà một luồng ưu tiên thấp đang nắm giữ, trong khi các luồng ưu tiên trung bình liên tục được chạy; thời gian chờ trở nên khó dự đoán."
+        resolve: "Bật cơ chế **kế thừa ưu tiên (Priority Inheritance)** hoặc **Priority Ceiling** trên khóa đồng bộ của hệ thống thời gian thực, hoặc loại bỏ việc chia sẻ khóa trực tiếp giữa các tác vụ khác mức ưu tiên bằng hàng đợi truyền thông điệp không chặn."
+        knowledge: "Hiện tượng **đảo ngược ưu tiên (Priority Inversion)** xảy ra khi tác vụ ưu tiên trung bình giành mất CPU của luồng ưu tiên thấp đúng lúc luồng thấp đang giữ tài nguyên mà luồng ưu tiên cao chờ đợi, làm luồng ưu tiên cao bị trì hoãn gián tiếp vô định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng vẫn nhận kết nối nhưng các tác vụ hẹn giờ và phản hồi bất đồng bộ bị trì hoãn mỗi khi có một công việc tính toán lớn chạy trên cùng vòng lặp xử lý sự kiện."
+        resolve: "Tách các công việc tính toán CPU nặng và mọi thao tác chặn đồng bộ ra khỏi luồng **event loop**, đẩy chúng sang một **worker thread pool** riêng biệt hoặc chia nhỏ công việc tính toán thành từng lát ngắn để trả quyền điều phối lại cho vòng lặp sự kiện giữa các bước."
+        knowledge: "Mô hình **event loop** đơn luồng hoạt động dựa trên giả định mỗi tác vụ xử lý ngắn gọn và trả quyền ngay để vòng lặp tiếp tục đọc sự kiện I/O và timer. Một công việc tính toán dài chặn đứng toàn bộ vòng lặp sự kiện khiến timer và phản hồi bất đồng bộ bị trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ có hàng đợi tác vụ nền báo đã tắt thành công, nhưng sau mỗi lần triển khai lại có một số tác vụ đã nhận mà chưa kịp hoàn thành."
+        resolve: "Thực hiện **drain hàng đợi** đầy đủ trong quy trình graceful shutdown: ngừng nhận tác vụ mới, chờ toàn bộ worker xử lý xong các tác vụ đã nhận trong hàng đợi nội bộ (hoặc lưu bền vững các tác vụ chưa xử lý vào kho ngoài trước khi thoát) với grace period đủ lớn."
+        knowledge: "Hàng đợi tác vụ nằm trong bộ nhớ tiến trình sẽ bị hủy sạch nếu dịch vụ thoát ngay sau khi dừng cổng tiếp nhận mà không đợi rút hết các công việc đang tồn đọng trong hàng đợi nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một luồng liên tục kiểm tra trạng thái công việc và tiêu thụ gần hết một lõi CPU mà tiến độ xử lý không tăng; các luồng khác chỉ chạy chậm đi."
+        resolve: "Thay vòng lặp kiểm tra liên tục (**busy-waiting**) bằng cơ chế đồng bộ hóa chờ sự kiện của hệ điều hành (condition variable, semaphore, event notification/epoll) hoặc thêm khoảng nghỉ tăng dần (backoff sleep) để luồng nhường CPU khi chưa có công việc."
+        knowledge: "Vòng lặp polling không có lệnh chặn giữ luồng luôn ở trạng thái sẵn sàng chạy (`RUNNABLE`), khiến bộ lập lịch cấp phát 100% thời gian của một lõi CPU cho việc kiểm tra lặp vô ích và tranh chấp tài nguyên với các luồng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Trên máy một lõi, chương trình gần như không bộc lộ lỗi nhưng trên máy nhiều lõi đôi khi đọc giá trị trạng thái cũ dù luồng khác vừa cập nhật."
+        resolve: "Sử dụng biến nguyên tử kèm thứ tự bộ nhớ phù hợp (**atomic với acquire–release / sequential consistency**) hoặc mutex cho mọi biến trạng thái chia sẻ giữa các luồng, tránh dùng biến thông thường thiếu rào cản bộ nhớ (memory barrier)."
+        knowledge: "Trên kiến trúc CPU đa lõi, mỗi nhân có bộ nhớ đệm (cache) và bộ đệm ghi riêng, đồng thời phần cứng và trình biên dịch có thể tái sắp xếp thứ tự lệnh đọc/ghi. Khi thiếu đồng bộ hóa và **memory visibility**, thay đổi ở một lõi có thể không hiển thị kịp thời với lõi khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một dịch vụ dùng luồng làm việc được tái sử dụng giữa các yêu cầu; thông tin ngữ cảnh của yêu cầu trước thỉnh thoảng xuất hiện trong log của yêu cầu sau."
+        resolve: "Luôn đặt lại (clear/reset) toàn bộ dữ liệu lưu trên **Thread-Local Storage (TLS) / context** ở cuối mỗi yêu cầu bên trong khối dọn dẹp bảo đảm luôn chạy (`finally`/`defer`), hoặc truyền ngữ cảnh yêu cầu tường minh qua tham số thay vì giữ trạng thái ngầm trên luồng."
+        knowledge: "Trong mô hình thread pool, cùng một luồng vật lý được tái sử dụng để phục vụ nhiều yêu cầu kế tiếp nhau. Dữ liệu gắn với luồng không tự động bị xóa khi yêu cầu kết thúc, nên sẽ rò rỉ sang yêu cầu kế tiếp nếu thiếu bước làm sạch tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Khi nhiều tác vụ cùng ghi vào một tệp nhật ký, các dòng bị xen kẽ hoặc thiếu đoạn, còn chạy từng tác vụ riêng lẻ thì nhật ký hoàn chỉnh."
+        resolve: "Đẩy tất cả thông điệp log qua một luồng ghi tập trung (async logging queue) hoặc bảo vệ bước định dạng và ghi trọn vẹn một dòng bằng khóa mutex (hoặc gọi ghi một lần duy nhất trọn dòng ở chế độ nối thêm `O_APPEND` của hệ điều hành)."
+        knowledge: "Khi nhiều luồng ghi nhiều đoạn nhỏ nối tiếp vào cùng một mô tả tệp và bộ đệm mà không đồng bộ hóa, bộ lập lịch có thể xen kẽ các lệnh ghi giữa hai luồng ngay giữa dòng hoặc ghi đè vị trí con trỏ tệp của nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một ứng dụng chỉ bị treo khi tải cao đúng lúc đang thay đổi kích thước nhóm luồng xử lý; trong các lần chạy ít tải, thao tác này không gây triệu chứng."
+        resolve: "Rà soát tránh để luồng điều phối giữ khóa quản lý pool trong lúc chờ worker dừng (khi worker lại cần khóa đó để thoát), cô lập đồng bộ hóa khi thay đổi kích thước nhóm luồng, hoặc sử dụng cấu trúc pool đã kiểm chứng ổn định/giữ kích thước cố định dưới tải cao."
+        knowledge: "Thay đổi cấu trúc đồng thời (như resize thread pool) lúc tải cao làm gia tăng xác suất va chạm thời điểm thực thi (**concurrency timing window**), dễ kích hoạt các lỗi **deadlock hoặc race condition** bị ẩn hoàn toàn khi chạy tải nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Trên máy có nhiều lõi, một tiến trình thường chỉ dùng tối đa một lõi mặc dù hàng đợi công việc tăng; chỉ số CPU tổng thể không cao nên cảnh báo tải hệ thống không kích hoạt."
+        resolve: "Tìm nút cổ chai đơn luồng (event loop đơn, khóa toàn cục hoặc CPU affinity ghim 1 nhân), phân chia công việc ra nhiều luồng/tiến trình worker song song trên các lõi CPU, và cấu hình cảnh báo theo **mức sử dụng CPU từng nhân** hoặc **độ dài hàng đợi công việc** thay vì chỉ nhìn CPU trung bình toàn máy."
+        knowledge: "Một luồng thực thi đơn lẻ chỉ sử dụng được tối đa một nhân CPU tại bất kỳ thời điểm nào. Trên máy nhiều nhân, chỉ số CPU tổng thể tính trung bình qua mọi lõi sẽ che khuất tình trạng một nhân đang bão hòa 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tệp tin, mô tả tệp và luồng vào/ra"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng mở kết nối tới tệp, socket và thiết bị theo mỗi yêu cầu; sau nhiều giờ xuất hiện lỗi không thể mở thêm tài nguyên dù CPU và RAM vẫn còn."
+        resolve: "Đảm bảo mọi nhánh xử lý (kể cả khi gặp ngoại lệ) đều đóng sạch **file descriptor / handle** sau khi dùng xong (`try-finally`/`defer`/RAII), tái sử dụng socket qua **connection pool** thay vì mở mới mỗi yêu cầu, và chỉ điều chỉnh giới hạn hệ thống (`RLIMIT_NOFILE`) sau khi đã khắc phục rò rỉ."
+        knowledge: "Mỗi tiến trình bị hệ điều hành giới hạn số lượng mô tả tệp (file descriptor/handle) mở đồng thời. Rò rỉ dần các mô tả tệp, socket hoặc pipe không được đóng sẽ làm cạn bảng descriptor và khiến mọi thao tác mở tài nguyên mới thất bại (`EMFILE`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một phân vùng còn nhiều dung lượng tính theo byte nhưng chương trình không tạo được tệp nhật ký mới sau khi đã sinh hàng triệu tệp nhỏ."
+        resolve: "Kiểm tra số lượng **inode** còn trống (`df -i`), dọn dẹp các tệp nhỏ rác và chuyển sang lưu trữ gộp (tệp nhật ký xoay vòng, cơ sở dữ liệu nhúng hay archive thay vì mỗi bản ghi một tệp riêng); nếu buộc lưu rất nhiều tệp nhỏ, định dạng lại phân vùng với mật độ inode cao hơn hoặc dùng filesystem cấp phát inode động."
+        knowledge: "Nhiều hệ thống tệp cố định tổng số **inode** (cấu trúc siêu dữ liệu đại diện cho từng tệp/thư mục) ngay khi khởi tạo phân vùng. Khi hàng triệu tệp nhỏ dùng hết bảng inode, không thể tạo thêm tệp mới dù dung lượng block byte vẫn còn trống rất nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Tiến trình ghi log liên tục nhưng sau khi mất điện, vài dòng cuối không có trên đĩa dù người vận hành đã nhìn thấy thông báo ghi thành công trước đó."
+        resolve: "Thực hiện `flush` đẩy dữ liệu từ bộ đệm user-space xuống hệ điều hành ngay sau các bản ghi quan trọng, và gọi đồng bộ đĩa (`fsync`/`fdatasync` theo lô hợp lý) đối với dữ liệu cần bảo toàn tuyệt đối trước sự cố mất điện."
+        knowledge: "Thao tác ghi tệp thông thường chỉ đưa dữ liệu vào bộ đệm user-space hoặc **page cache** trong RAM của hệ điều hành và trả về thành công ngay. Dữ liệu chỉ thực sự bền vững trên ổ đĩa vật lý sau khi được hệ điều hành đẩy xuống và hoàn tất lệnh flush phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ ghi được dữ liệu vào tệp lúc chạy thủ công nhưng thất bại khi được triển khai trên hệ thống có thư mục cài đặt chỉ cho phép đọc."
+        resolve: "Tách biệt đường dẫn tệp tĩnh của chương trình khỏi đường dẫn ghi dữ liệu động và nhật ký: đọc đường dẫn thư mục ghi có quyền read-write (như `/var/lib`, `/var/log`, `/tmp` hoặc volume gắn ngoài) từ biến môi trường hoặc tệp cấu hình thay vì ghi vào thư mục cài đặt."
+        knowledge: "Trong môi trường sản xuất và container bảo mật, thư mục cài đặt ứng dụng thường được gắn quyền chỉ đọc nhằm ngăn sửa đổi mã nhị phân trái phép. Chương trình giả định ghi dữ liệu vào ngay cạnh tệp thực thi sẽ gặp lỗi từ chối quyền ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một chương trình yêu cầu đọc một khối dữ liệu từ luồng mạng hoặc đường ống nhưng mỗi lần chỉ nhận được một phần; vấn đề chỉ xảy ra với gói tin lớn hoặc kết nối chậm."
+        resolve: "Viết vòng lặp đọc tích lũy (**read loop**) đọc cộng dồn vào bộ đệm cho đến khi thu đủ số byte theo giao thức định khung (framing header / delimiter) hoặc gặp kết thúc luồng (EOF), không giả định một lần gọi đọc trả về toàn bộ thông điệp."
+        knowledge: "Luồng byte qua socket TCP hoặc pipe không duy trì ranh giới thông điệp của ứng dụng: hệ điều hành trả về ngay phần dữ liệu hiện có sẵn trong bộ đệm nhận (**short read / partial read**), đặc biệt dễ thấy khi dữ liệu lớn bị phân mảnh qua nhiều gói mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai tiến trình sử dụng chung một mô tả tệp, rồi đọc và di chuyển vị trí hiện tại xen kẽ; kết quả xử lý đôi lúc bỏ qua hoặc đọc lại các đoạn dữ liệu."
+        resolve: "Mở tệp độc lập trong từng tiến trình (để mỗi tiến trình sở hữu con trỏ vị trí tệp riêng), hoặc sử dụng các lời gọi đọc/ghi theo vị trí tuyệt đối (**`pread()` / `pwrite()`**) vốn không làm thay đổi con trỏ vị trí chung của mô tả tệp, kết hợp khóa tệp nếu cùng ghi."
+        knowledge: "Khi hai tiến trình thừa hưởng chung một mở tệp (open file description), chúng chia sẻ chung con trỏ vị trí đọc/ghi (**file offset**). Thao tác di chuyển vị trí rồi đọc (`seek` + `read`) thực hiện xen kẽ không nguyên tử làm tiến trình này xô lệch vị trí của tiến trình kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng trên Windows không thể đổi tên tệp log đang được tiến trình khác mở, trong khi quy trình tương tự trên hệ thống Unix có hành vi khác."
+        resolve: "Thiết kế quy trình xoay vòng tệp phù hợp hệ điều hành: trên Windows đóng handle tệp đang mở trước khi đổi tên (hoặc để chính tiến trình ghi tự xoay vòng tệp, hoặc mở với cờ cho phép chia sẻ xóa/đổi tên `FILE_SHARE_DELETE`); trên Unix dùng `rename` rồi gửi tín hiệu báo tiến trình ghi mở tệp mới."
+        knowledge: "Hệ thống tệp Unix tách tên tệp khỏi inode nên cho phép đổi tên hoặc xóa liên kết ngay cả khi tệp đang được mở; ngược lại Windows mặc định áp đặt khóa chia sẻ tệp ngăn đổi tên/xóa khi còn tiến trình khác giữ handle mở không có cờ `FILE_SHARE_DELETE`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Tệp cấu hình có tên chứa ký tự Unicode được mở bình thường trên một máy nhưng bị báo không tồn tại sau khi chuyển sang máy có cấu hình mã hóa hoặc hệ thống tệp khác."
+        resolve: "Chuẩn hóa tên tệp sang **UTF-8** và cùng một dạng chuẩn hóa Unicode (**NFC**) khi đóng gói hoặc trao đổi giữa các hệ điều hành, và ưu tiên sử dụng ký tự ASCII chuẩn không dấu cho tên tệp cấu hình và tài nguyên hệ thống."
+        knowledge: "Các hệ điều hành và hệ thống tệp khác nhau xử lý mã hóa tên tệp (UTF-8 vs UTF-16 vs codepage cục bộ) và dạng chuẩn hóa ký tự Unicode (NFC dựng sẵn vs NFD tổ hợp dấu rời) khác nhau, khiến tên tệp trông giống nhau trên giao diện nhưng khác chuỗi byte lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng xử lý tệp rất lớn bằng các lần ghi nhỏ liên tục và có thông lượng thấp; công cụ đo cho thấy số lần gọi I/O hệ thống tăng mạnh theo kích thước đầu vào."
+        resolve: "Đưa lớp **bộ đệm user-space (buffered I/O)** kích thước phù hợp (như 64 KB – 1 MB) hoặc gom nhiều bản ghi thành một lần gọi ghi khối lớn (`write` / `writev`) thay cho việc gọi syscall ghi từng bản ghi vài byte liên tục."
+        knowledge: "Mỗi lời gọi I/O trực tiếp phải trả chi phí chuyển chế độ vào nhân hệ điều hành, kiểm tra quyền và đồng bộ cấu trúc tệp. Thực hiện hàng triệu lần gọi I/O kích thước cực nhỏ làm chi phí system call áp đảo hoàn toàn tốc độ truyền tải của ổ đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một dịch vụ thao tác với thiết bị ngoại vi chờ đọc vô hạn sau khi thiết bị mất kết nối; thao tác dừng tiến trình từ giao diện quản trị cũng không trả về ngay."
+        resolve: "Chuyển sang giao tiếp **I/O không chặn (non-blocking I/O)** kết hợp cơ chế chờ đa kênh có đặt **timeout** (như `poll`/`epoll` với timeout) hoặc cấu hình timeout đọc ở tầng thiết bị/driver để tiến trình định kỳ thoát chờ và kiểm tra tín hiệu dừng ứng dụng."
+        knowledge: "Lời gọi đọc đồng bộ mặc định trên thiết bị ngoại vi sẽ chặn vô thời hạn khi thiết bị ngưng phản hồi (và có thể kẹt ở trạng thái chờ I/O sâu trong kernel không nhận tín hiệu dừng ngay lập tức), làm tiến trình không thể phản ứng với lệnh thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kết nối mạng, socket và giao tiếp dịch vụ"
+    cases:
+      - index: 0
+        situation: "Sau khi dịch vụ khởi động lại nhanh, nó không thể lắng nghe cổng cũ vì hệ điều hành vẫn báo địa chỉ đang được sử dụng dù giao diện quản trị không còn thấy tiến trình cũ."
+        resolve: "Bật tùy chọn socket **`SO_REUSEADDR`** trước khi gọi `bind()` trên socket lắng nghe của máy chủ, kiểm tra bảo đảm không còn tiến trình con giữ socket cũ, để máy chủ mới có thể chiếm lại cổng ngay sau khi khởi động lại."
+        knowledge: "Khi kết nối TCP phía máy chủ đóng lại trước, hệ điều hành giữ trạng thái **`TIME_WAIT`** trên các kết nối đó (thường 30–120 giây) để xử lý các gói tin đến trễ. Nếu không bật `SO_REUSEADDR`, hệ điều hành ngăn socket mới `bind()` vào cổng vẫn còn kết nối `TIME_WAIT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một máy chủ phản hồi tốt khi truy cập qua địa chỉ loopback nhưng không thể kết nối từ máy khác trong cùng mạng; tiến trình vẫn báo đã mở cổng lắng nghe thành công."
+        resolve: "Thay đổi địa chỉ lắng nghe (bind address) trong cấu hình máy chủ từ `127.0.0.1`/`localhost` sang `0.0.0.0` (hoặc `::` hay IP của card mạng ngoài cụ thể), và kiểm tra tường lửa mở cổng tương ứng cho lưu lượng từ mạng nội bộ."
+        knowledge: "Địa chỉ loopback (`127.0.0.1` / `::1`) là giao diện mạng ảo chỉ định tuyến lưu lượng nội bộ trong cùng một máy chủ. Khi dịch vụ bind vào địa chỉ loopback, hệ điều hành vẫn mở cổng thành công nhưng từ chối toàn bộ gói tin tới từ giao diện mạng vật lý bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một máy chủ nhận đủ số byte cần thiết trên kết nối TCP nhưng xử lý sai ranh giới thông điệp khi các lần chạy trả về số đoạn dữ liệu khác nhau."
+        resolve: "Thiết kế giao thức phân tách thông điệp (**message framing**) tường minh ở tầng ứng dụng (ví dụ tiền tố độ dài bản tin hoặc ký tự phân cách kết thúc bản ghi) kết hợp bộ đệm tích lũy đọc lặp lại cho tới khi hoàn chỉnh từng thông điệp độc lập."
+        knowledge: "TCP cung cấp kênh truyền **luồng byte liên tục (byte stream)** chứ không bảo toàn ranh giới gói tin của ứng dụng: một bản tin có thể bị cắt làm nhiều đoạn đọc nhỏ hoặc nhiều bản tin gộp thành một lần đọc tùy theo bộ đệm và tình trạng mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Kết nối TCP đã được thiết lập thành công nhưng yêu cầu nghiệp vụ vẫn đứng chờ tới khi hết thời gian; số kết nối mở cao và hàng đợi xử lý phía máy chủ tăng."
+        resolve: "Mở rộng năng lực rút và xử lý kết nối ở máy chủ (tăng số worker hoặc chuyển sang I/O bất đồng bộ), cấu hình kích thước hàng đợi lắng nghe (`backlog`) và giới hạn số kết nối đồng thời hợp lý kèm cơ chế trả lỗi quá tải sớm + timeout đọc/ghi rõ ràng thay vì để client chờ vô hạn."
+        knowledge: "Hệ điều hành hoàn tất bắt tay TCP 3 bước ở tầng kernel và đặt kết nối vào hàng đợi `accept` ngay cả khi tiến trình ứng dụng đang quá tải chưa kịp gọi `accept()` hoặc chưa đủ worker đọc dữ liệu từ socket, khiến client thấy kết nối thành công nhưng yêu cầu bị treo chờ timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi đổi địa chỉ IP của một dịch vụ nội bộ, một số tiến trình tiếp tục kết nối đến địa chỉ cũ trong khi các tiến trình khởi động sau sử dụng địa chỉ mới."
+        resolve: "Cấu hình TTL ngắn phù hợp cho bản ghi DNS nội bộ, bật làm mới phân giải DNS định kỳ và đặt **tuổi đời kết nối tối đa (max connection lifetime)** trong connection pool để đóng mở lại kết nối theo địa chỉ mới, hoặc thực hiện rolling restart các tiến trình cũ."
+        knowledge: "Nhiều runtime và thư viện mạng giữ bộ nhớ đệm kết quả phân giải DNS trong suốt vòng đời tiến trình hoặc duy trì kết nối TCP keep-alive dài hạn gắn với IP cũ lúc khởi tạo, nên không tự động nhận biết thay đổi IP ở DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một chương trình tạo hàng chục nghìn kết nối ngắn tới cùng máy chủ; sau một đợt cao điểm, các kết nối mới bắt đầu thất bại dù máy đích vẫn có khả năng phục vụ."
+        resolve: "Chuyển sang tái sử dụng kết nối lâu dài qua **connection pool / keep-alive** thay vì mở rồi đóng liên tục cho từng yêu cầu nhỏ; trường hợp bắt buộc tạo lượng lớn kết nối ngắn, mở rộng dải cổng tạm (**ephemeral port range**) và cân nhắc phân bổ nhiều IP nguồn/đích."
+        knowledge: "Mỗi kết nối TCP đi ra chiếm một cổng nguồn tạm thời trong dải hữu hạn của hệ điều hành và giữ cổng đó ở trạng thái **`TIME_WAIT`** sau khi đóng. Tạo hàng chục nghìn kết nối ngắn tới cùng một cặp IP:Port đích làm cạn kiệt cổng tạm (**ephemeral port exhaustion**) khiến kết nối mới không thể khởi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng dùng socket không chặn gặp các lần đọc chưa có dữ liệu ở thời điểm kiểm tra; dưới tải cao, nó đôi khi báo lỗi kết nối dù phiên làm việc vẫn còn tồn tại."
+        resolve: "Kiểm tra phân biệt đúng mã trả về trên socket không chặn: khi nhận **`EAGAIN` / `EWOULDBLOCK`** (chưa có dữ liệu sẵn sàng lúc đọc), đưa socket quay lại bộ theo dõi sự kiện (`epoll`/`poll`) để đợi lần sẵn sàng tiếp theo thay vì coi là lỗi ngắt kết nối; chỉ đóng phiên khi gặp `EOF` (`0` byte) hoặc mã lỗi mạng thực sự."
+        knowledge: "Ở chế độ **non-blocking I/O**, nếu bộ đệm nhận của kernel đang rỗng tại thời điểm gọi đọc, hệ điều hành trả về ngay trạng thái tạm thời (`EAGAIN`/`EWOULDBLOCK`) thay vì chặn luồng chờ. Nhầm lẫn mã tạm thời này với lỗi socket làm ứng dụng tự ngắt các phiên khỏe mạnh dưới tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một máy chủ truyền dữ liệu nhanh hơn tốc độ thiết bị của khách hàng có thể nhận; bộ đệm chờ gửi tăng liên tục kéo theo lượng bộ nhớ tiến trình tăng bất thường."
+        resolve: "Áp dụng **backpressure** ở tầng ứng dụng: kiểm soát ngưỡng đầy bộ đệm gửi (high-water mark) bằng cách tạm ngừng đọc dữ liệu nguồn/tạo phản hồi mới cho đến khi socket báo sẵn sàng ghi tiếp, đặt giới hạn hàng đợi gửi tối đa cho mỗi kết nối và ngắt các kết nối quá chậm vượt ngưỡng an toàn."
+        knowledge: "Khi máy khách tiêu thụ chậm làm đầy bộ đệm nhận TCP, cơ chế kiểm soát luồng TCP báo về máy chủ ngừng truyền thêm (**TCP flow control / ZeroWindow**). Nếu máy chủ vẫn tiếp tục đẩy dữ liệu không kiểm soát vào hàng đợi gửi ở user-space, bộ nhớ tiến trình sẽ phình to tới khi OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trên một số máy có đồng hồ hệ thống sai lệch, ứng dụng không bắt tay được kết nối mã hóa với máy chủ dù cùng chứng chỉ vẫn hợp lệ trên máy khác."
+        resolve: "Kích hoạt và giám sát dịch vụ đồng bộ thời gian **NTP / Chrony** liên tục trên toàn bộ máy khách và máy chủ để đảm bảo đồng hồ hệ thống chính xác theo UTC trước khi thiết lập các phiên mã hóa TLS."
+        knowledge: "Giao thức bắt tay TLS xác minh tính hợp lệ của chứng chỉ số bằng cách kiểm tra xem đồng hồ hiện tại của bên xác thực có nằm trong khoảng `NotBefore`–`NotAfter` hay không. Đồng hồ máy trạm bị lệch xa về quá khứ hoặc tương lai sẽ khiến chứng chỉ hợp lệ bị từ chối như chưa kích hoạt hoặc đã hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Khi kết nối mạng mất ngay sau thao tác gửi, ứng dụng không biết phía nhận đã xử lý thông điệp hay chưa; người dùng gửi lại và đôi khi thấy tác vụ được thực hiện hai lần."
+        resolve: "Thiết kế giao thức và API xử lý **lũy đẳng (idempotent)**: gắn mã định danh yêu cầu duy nhất (`idempotency key`) từ phía gửi và lưu vết đã xử lý ở phía nhận để khi nhận yêu cầu gửi lại, máy chủ trả về kết quả cũ thay vì thực thi lại nghiệp vụ."
+        knowledge: "Trên mạng không tin cậy, khi kết nối đứt ngay sau thao tác gửi, bên gửi không thể phân biệt giữa mất gói tin yêu cầu trên đường đi với mất gói tin phản hồi sau khi bên nhận đã xử lý xong. Gửi lại đơn thuần dẫn đến mô hình giao nhận at-least-once và gây trùng lặp nếu thiếu idempotency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một chương trình tự động thử lại ngay sau mỗi lỗi kết nối; khi dịch vụ phụ thuộc bị chậm, lượng kết nối mới tăng đột biến và cả hai bên gần như ngừng đáp ứng."
+        resolve: "Áp dụng cơ chế thử lại có kiểm soát bằng **Exponential Backoff kèm Jitter ngẫu nhiên**, đặt giới hạn tổng số lần retry (retry budget) và kết hợp **Circuit Breaker** ngắt mạch tạm thời khi dịch vụ phụ thuộc liên tục lỗi để cả hai phía có thời gian hồi phục."
+        knowledge: "Thử lại tức thì không có độ trễ giãn cách tạo ra **bão thử lại (retry storm / thundering herd)**: lượng yêu cầu nhân lên theo cấp số nhân đúng lúc máy đích đang suy giảm năng lực, làm nghẽn hoàn toàn hàng đợi kết nối và CPU của cả hai bên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Trong đợt cập nhật phiên bản, một số kết nối tồn tại lâu bị cắt giữa chừng và khách hàng nhận dữ liệu dở dang dù các yêu cầu mới đã chuyển sang tiến trình mới."
+        resolve: "Triển khai quy trình **connection draining / graceful shutdown**: rút tiến trình cũ khỏi bộ cân bằng tải trước, giữ cổng xử lý cho tới khi các yêu cầu đang dở trên kết nối dài hạn hoàn tất (kèm gửi thông báo đóng kết nối sạch như `Connection: close` hoặc khung `GOAWAY`), rồi mới tắt tiến trình cũ."
+        knowledge: "Khi chuyển phiên bản mới mà tắt ngang tiến trình cũ đang giữ các kết nối tồn tại lâu (keep-alive, streaming), các gói phản hồi chưa truyền hết bị cắt đứt giữa chừng. Rút tải có trật tự bảo đảm tính liên tục cho các kết nối đang hoạt động trong quá trình cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một dịch vụ vẫn giữ cổng mạng sau khi tiến trình chủ được dừng; kiểm tra cho thấy tiến trình con còn giữ một mô tả socket được kế thừa từ lúc khởi tạo."
+        resolve: "Đặt cờ **đóng khi thực thi chương trình mới (`FD_CLOEXEC` / `SOCK_CLOEXEC`)** ngay lúc tạo socket và mọi mô tả tệp nội bộ của dịch vụ (hoặc tắt kế thừa handle ở tiến trình con), đồng thời chủ động đóng các socket lắng nghe không cần thiết ở nhánh tiến trình con."
+        knowledge: "Mặc định khi tiến trình cha sinh tiến trình con, các mô tả tệp và socket đang mở được sao chép sang tiến trình con. Nếu tiến trình cha kết thúc nhưng tiến trình con vẫn còn giữ bản sao của socket lắng nghe đó, cổng mạng tiếp tục ở trạng thái bận và ngăn phiên bản mới khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thời gian, bản địa hóa và sinh số ngẫu nhiên"
+    cases:
+      - index: 0
+        situation: "Một quy trình đặt thời hạn xử lý theo đồng hồ hệ thống bị hết hạn bất thường sau khi hệ điều hành đồng bộ lại thời gian, dù lượng công việc thực tế không thay đổi."
+        resolve: "Chuyển sang dùng **đồng hồ đơn điệu (monotonic clock)** của hệ điều hành cho toàn bộ logic tính khoảng thời gian trôi qua, timeout, TTL cache và bộ đếm thời hạn; chỉ dùng đồng hồ treo tường (wall clock) để hiển thị ngày giờ lịch."
+        knowledge: "Đồng hồ treo tường (wall clock / `CLOCK_REALTIME`) có thể nhảy bước tiến hoặc lùi đột ngột khi hệ điều hành đồng bộ NTP. Ngược lại, **monotonic clock** chỉ tăng đơn điệu theo thời gian thực trôi qua nên không bị ảnh hưởng bởi điều chỉnh giờ hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tác vụ được lên lịch theo giờ địa phương chạy hai lần trong đêm chuyển giờ mùa hè ở một địa điểm, trong khi cùng lịch biểu ở nơi khác chỉ chạy một lần."
+        resolve: "Thiết lập máy chủ và trình lập lịch chạy theo chuẩn **UTC** (vốn không có quy tắc chuyển giờ mùa hè DST), hoặc cấu hình hệ thống lập lịch xử lý tường minh quy tắc chuyển đổi DST (bỏ qua giờ trùng/bù giờ nhảy cóc) đối với các tác vụ gắn với giờ địa phương."
+        knowledge: "Khi kết thúc giờ mùa hè (**DST**), đồng hồ địa phương quay lùi 1 giờ làm một khung giờ bị lặp lại hai lần trong cùng một đêm (và ngược lại bị nhảy bỏ 1 giờ khi bắt đầu DST). Lịch chạy đặt theo giờ địa phương dễ bị kích hoạt kép hoặc bỏ lỡ vào những đêm chuyển đổi này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Cùng một đầu vào chứa dấu thập phân và ngày tháng, một chương trình cho kết quả khác nhau khi chạy trên các máy có thiết lập vùng và ngôn ngữ hệ thống khác nhau."
+        resolve: "Chỉ định tường minh **Invariant Locale / C Locale** trong mọi thao tác phân tích và định dạng dữ liệu máy đọc (dấu chấm thập phân `.`, ngày giờ chuẩn **ISO 8601**) thay vì để phần mềm tự lấy thiết lập vùng mặc định của hệ điều hành, và chỉ định dạng theo ngôn ngữ người dùng ở tầng hiển thị."
+        knowledge: "Các hàm parse/format mặc định của runtime phụ thuộc vào cấu hình locale hệ điều hành (quy định dấu phân cách thập phân `,` vs `.` và thứ tự ngày/tháng `MM/DD` vs `DD/MM`). Cùng một chuỗi dữ liệu đầu vào sẽ cho giá trị hoàn toàn khác nhau giữa các máy khác thiết lập vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cụm dịch vụ ghi thời điểm sự kiện từ nhiều máy; đồng hồ giữa các máy lệch nhau khiến nhật ký có thứ tự khó hiểu và việc đối chiếu thời hạn phiên truy cập bị sai."
+        resolve: "Cấu hình đồng bộ thời gian chặt chẽ bằng **NTP / Chrony** (chế độ slew điều chỉnh mượt) và thống nhất lưu nhật ký/token ở chuẩn **UTC** trên mọi máy trong cụm, theo dõi chỉ số lệch đồng hồ để cảnh báo sớm, và dùng mã truy vết hoặc bộ đếm logic để xác định thứ tự nhân quả giữa các dịch vụ phân tán."
+        knowledge: "Đồng hồ phần cứng của mỗi máy chủ có tốc độ trôi tự nhiên khác nhau (clock drift). Khi thiếu đồng bộ thời gian liên tục giữa các máy trong hệ thống phân tán, mốc thời gian đối chiếu xuyên nút và kiểm tra hết hạn token sẽ bị sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tiến trình tạo nhiều công việc con ngay sau khi khởi động; các công việc sinh giá trị ngẫu nhiên lặp lại bất thường dù mong đợi các chuỗi khác nhau."
+        resolve: "Khởi tạo lại hạt giống (re-seed) hoặc sử dụng trực tiếp bộ sinh số ngẫu nhiên an toàn mật mã của hệ điều hành (**CSPRNG** lấy entropy từ `/dev/urandom` / `getrandom()` / hệ điều hành) bên trong từng tiến trình/công việc con sau khi tách, tránh dùng mốc thời gian thô theo giây làm seed chung."
+        knowledge: "Bộ sinh số giả ngẫu nhiên (PRNG) tạo chuỗi tất định hoàn toàn từ trạng thái seed ban đầu. Khi nhiều tiến trình con kế thừa chung trạng thái PRNG đã seed từ tiến trình cha trước lúc `fork`, hoặc cùng lấy đồng hồ giây hiện tại làm seed trong cùng một giây, chúng sẽ sinh ra các chuỗi giống hệt nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng khởi động trong môi trường cô lập có múi giờ mặc định khác máy chủ; dữ liệu báo cáo theo ngày đôi khi bị chuyển sang ngày trước hoặc ngày sau."
+        resolve: "Lưu trữ và tính toán toàn bộ dữ liệu thời gian nội bộ ở chuẩn **UTC**, chỉ thực hiện quy đổi sang múi giờ nghiệp vụ được cấu hình tường minh (qua định danh IANA như `Asia/Ho_Chi_Minh`) tại bước tổng hợp/hiển thị báo cáo chứ không phụ thuộc vào múi giờ mặc định của container."
+        knowledge: "Môi trường container và máy chủ đám mây thường mặc định múi giờ **UTC**, khác với múi giờ địa phương của doanh nghiệp hoặc máy phát triển. Khi ứng dụng cắt mốc ngày dựa vào múi giờ mặc định của hệ điều hành sở tại, ranh giới 00:00 bị dịch chuyển làm bản ghi giao thời rơi sang ngày khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Cô lập môi trường, phân quyền và chẩn đoán runtime"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ tạo tệp đầu ra với quyền truy cập khác nhau giữa lúc chạy trực tiếp và qua trình quản lý dịch vụ; các tiến trình dùng chung tệp đôi khi không thể mở dù thư mục cha không đổi."
+        resolve: "Thiết lập tường minh mặt nạ quyền tạo tệp (`UMask`) trong cấu hình trình quản lý dịch vụ và chỉ định quyền tệp mong muốn ngay trong lệnh tạo tệp của ứng dụng (kết hợp nhóm sở hữu chung hoặc ACL mặc định trên thư mục chia sẻ) thay vì phụ thuộc giá trị `umask` kế thừa ngẫu nhiên."
+        knowledge: "Quyền truy cập thực tế của tệp mới tạo được tính bằng `mode & ~umask`. Tiến trình chạy trực tiếp thừa hưởng `umask` của phiên người dùng, trong khi trình quản lý dịch vụ thường áp đặt `umask` mặc định riêng chặt chẽ hơn, làm các tiến trình dùng chung không đọc được tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng bị từ chối mở tệp hoặc tạo kết nối mạng trong môi trường sandbox dù quyền người dùng trên tệp và mạng có vẻ đã được cấp phù hợp."
+        resolve: "Kiểm tra nhật ký từ chối của chính cơ chế bảo mật bắt buộc hoặc sandbox đang áp dụng (như audit log của **SELinux**, **AppArmor**, **Landlock**, **Windows AppContainer**, hay chính sách mạng sandbox), rồi bổ sung đúng nhãn ngữ cảnh hoặc quy tắc ngoại lệ hẹp cho tài nguyên hợp lệ thay vì tắt lớp bảo vệ."
+        knowledge: "Các cơ chế **Mandatory Access Control (MAC)** và **sandbox** thực thi lớp chính sách độc lập nằm trên phân quyền người dùng truyền thống (DAC). Dù quyền đọc/ghi tệp hay quyền mạng cơ bản hợp lệ, hệ điều hành vẫn chặn nếu thao tác nằm ngoài phạm vi hồ sơ chính sách của sandbox."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tiến trình khởi chạy công cụ bên ngoài và vô tình cho công cụ đó thừa hưởng các biến môi trường chứa thông tin nhạy cảm; nhật ký lỗi của công cụ phụ xuất hiện dữ liệu không nên được ghi lại."
+        resolve: "Áp dụng nguyên tắc môi trường sạch (**allowlist**): khi tạo tiến trình con chạy công cụ phụ, xây dựng bảng biến môi trường mới chỉ gồm các biến tối thiểu công cụ đó cần (`PATH`, `LANG`, `HOME`) và loại bỏ toàn bộ biến chứa bí mật (`SECRET`, `TOKEN`, `PASSWORD`)."
+        knowledge: "Theo mặc định của hệ điều hành, tiến trình con thừa hưởng toàn bộ bản sao biến môi trường của tiến trình cha lúc khởi tạo. Nhiều công cụ phụ in ra toàn bộ ngữ cảnh hoặc biến môi trường khi gặp sự cố, dẫn tới rò rỉ thông tin bí mật sang nhật ký lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng hoạt động khi chạy trên máy trực tiếp nhưng bị hệ thống cô lập từ chối một số lời gọi hệ thống khi triển khai trong môi trường container với chính sách hạn chế."
+        resolve: "Xác định chính xác lời gọi hệ thống bị chặn qua `strace`/audit log, điều chỉnh ứng dụng hoặc cập nhật runtime tránh dùng syscall đặc quyền không phù hợp với container, hoặc bổ sung đúng capability/quy tắc **seccomp** tối thiểu cần thiết thay vì chạy container ở chế độ toàn quyền (`--privileged`)."
+        knowledge: "Container chia sẻ chung nhân hệ điều hành với máy chủ nên sử dụng bộ lọc **seccomp** và giảm **capabilities** để chặn các lời gọi hệ thống nhạy cảm có nguy cơ ảnh hưởng toàn máy chủ, khiến một số tính năng cấp thấp hoạt động trên máy vật lý bị từ chối bên trong container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ chạy ổn định suốt nhiều tuần rồi bị thoát bất thường; hệ thống có ghi nhận sự cố nhưng không tìm thấy dữ liệu chẩn đoán hoặc dấu vết ngăn xếp sau sự kiện."
+        resolve: "Bật cấu hình thu thập **core dump / crash dump** an toàn vào vị trí lưu trữ riêng, gắn bộ xử lý tín hiệu sập an toàn ghi dấu vết ngăn xếp khi gặp lỗi nghiêm trọng (`SIGSEGV`/`SIGABRT`), và đối chiếu nhật ký hệ điều hành (`dmesg`, nhật ký OOM killer, event log của service manager) để biết chính xác tiến trình tự sập hay bị OS chấm dứt."
+        knowledge: "Khi tiến trình bị chấm dứt bởi tín hiệu không thể chặn (như OOM killer) hoặc sập lỗi bộ nhớ mà chưa bật thu thập dump, ứng dụng không kịp ghi nhật ký trước khi thoát. Dấu vết nguyên nhân gốc khi đó chỉ được lưu lại ở tầng nhật ký của hệ điều hành và bộ điều phối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Biểu đồ CPU của một dịch vụ luôn thấp, nhưng nhiều yêu cầu vẫn có độ trễ cao; thông tin giám sát cho thấy đa số thời gian tiến trình đang chờ các hoạt động bên ngoài hoàn tất."
+        resolve: "Thực hiện phân tích độ trễ ngoài CPU (**off-CPU profiling / tracing** chi tiết theo từng pha chờ mạng, đĩa, DNS, khóa), thiết lập timeout hợp lý, song song hóa hoặc bất đồng bộ các tác vụ I/O độc lập và bổ sung bộ nhớ đệm giảm số lần chờ phụ thuộc ngoài."
+        knowledge: "Mức sử dụng CPU chỉ đo thời gian thực thi lệnh tính toán trên bộ xử lý (**on-CPU time**). Khi nút cổ chai nằm ở độ trễ chờ I/O mạng, đĩa hoặc khóa (**off-CPU wait**), luồng tiến trình ở trạng thái ngủ khiến CPU nhàn rỗi dù thời gian phản hồi yêu cầu rất chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ chạy trong container chỉ được phân bổ một phần thời gian CPU dù máy chủ vật lý còn rảnh; khi cao điểm, tác vụ hết hạn nhưng dashboard CPU toàn máy không xuất hiện mức tải cao."
+        resolve: "Theo dõi trực tiếp chỉ số **throttling của cgroup** (như `nr_throttled` và `throttled_time` trong `cpu.stat`) thay vì chỉ nhìn CPU tổng máy chủ, tinh chỉnh số luồng worker của runtime khớp với hạn mức CPU container cấp phát để tránh dùng hết quota sớm đầu chu kỳ, và nới rộng CPU limit hoặc đặt cấu hình bảo đảm CPU phù hợp tải đỉnh."
+        knowledge: "Giới hạn **cgroup CPU quota** phân bổ thời gian CPU theo từng chu kỳ ngắn cố định (thường 100ms). Khi ứng dụng tiêu thụ hết quota trong phần đầu chu kỳ, hệ điều hành tạm dừng toàn bộ luồng của container (**CPU throttling**) cho đến chu kỳ kế tiếp ngay cả khi máy chủ vật lý còn nhiều nhân CPU nhàn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một chương trình cần đặt chỗ cho vùng địa chỉ bộ nhớ rất lớn rồi chỉ sử dụng từng phần nhỏ; máy này báo lỗi ngay khi đặt chỗ, còn máy khác khởi chạy được nhưng gặp lỗi khi thực sự sử dụng vùng nhớ."
+        resolve: "Không đặt chỗ vùng địa chỉ ảo khổng lồ vượt quá nhu cầu thực tế một cách tùy tiện (chia nhỏ theo phân đoạn thực dùng hoặc tách cờ đặt chỗ địa chỉ khỏi cam kết bộ nhớ thực nếu OS hỗ trợ), và đồng bộ chính sách **memory overcommit** cùng cấu hình RAM/swap giữa các môi trường để đảm bảo hành vi nhất quán."
+        knowledge: "Các hệ điều hành hoặc cấu hình chính sách khác nhau thực thi **memory overcommit** khác nhau: chính sách kiểm soát chặt kiểm tra tổng hạn mức bộ nhớ cam kết ngay tại thời điểm cấp phát/đặt chỗ và từ chối ngay; chính sách cho phép overcommit trì hoãn kiểm tra đến lúc sử dụng thật và chỉ kết thúc tiến trình khi RAM vật lý cạn kiệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một dịch vụ phát sinh lỗi gián đoạn nhưng log chỉ có thông báo chung; lỗi xuất hiện tại ranh giới giữa tiến trình cha, tiến trình con và hệ điều hành nên khó xác định nơi sự cố xảy ra."
+        resolve: "Thiết lập cơ chế ghi nhật ký chi tiết xuyên biên tiến trình: tiến trình cha bắt buộc ghi lại mã thoát (exit code), tín hiệu kết thúc, và stderr của tiến trình con cùng mã lỗi hệ thống (`errno`) chuẩn xác; kết hợp theo dõi bằng công cụ truy vết syscall (`strace`/`dtruss`) và nhật ký hệ điều hành theo cùng mốc thời gian UTC."
+        knowledge: "Khi thông báo lỗi chung chung che mất mã lỗi gốc (`errno`), mã thoát của tiến trình con hoặc tín hiệu từ hệ điều hành, ranh giới giữa lỗi logic tiến trình cha, sự cố tiến trình con và hạn chế từ OS bị mờ nhòe. Quan sát đồng thời ngữ cảnh hai đầu tiến trình và dấu vết syscall giúp định vị chính xác nơi phát sinh sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []

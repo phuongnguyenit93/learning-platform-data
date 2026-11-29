@@ -1,0 +1,547 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Servlet Container và ServletContext"
+    questions:
+      - index: 0
+        question: "Servlet container giải quyết những trách nhiệm nào khi chạy ứng dụng web Java theo Jakarta Servlet?"
+        knowledge: "Nắm các dịch vụ nền tảng mà servlet container (như Tomcat, Jetty, Undertow) cung cấp theo đặc tả Jakarta Servlet: tiếp nhận kết nối mạng qua HTTP/HTTPS connector, phân tích thông điệp HTTP thành `HttpServletRequest`/`HttpServletResponse`, định tuyến request tới đúng Servlet/Filter, quản lý thread pool xử lý đồng thời, vòng đời `ServletContext`/`HttpSession`, nạp lớp cô lập theo WAR và áp dụng cấu hình bảo mật/tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trách nhiệm của servlet container với trách nhiệm của web framework như Spring MVC trong một request HTTP như thế nào?"
+        knowledge: "Phân tách tầng hạ tầng web với tầng điều phối ứng dụng: servlet container xử lý giao thức HTTP ở mức socket/connector, thực thi `Filter` chain ở biên ngoài, quản lý `HttpSession`/classloader và gọi vào một Servlet đăng ký (chính là `DispatcherServlet` trong Spring MVC); còn web framework đảm nhận định tuyến chi tiết theo `@RequestMapping`/HTTP method, data binding, validation, serialization JSON, `HandlerInterceptor` và ánh xạ exception nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả đường đi của một HTTP request từ connector qua servlet mapping, filter chain và servlet đến response như thế nào?"
+        knowledge: "Theo dõi luồng xử lý đầu-cuối trong container: HTTP Connector nhận kết nối và parse request header -> chuyển sang worker thread -> xác định web application theo `context path` và tìm `Servlet` khớp URL mapping -> xây dựng `FilterChain` gồm toàn bộ `Filter` khớp URL/servlet name theo thứ tự -> chạy qua từng `Filter.doFilter()` -> gọi `Servlet.service()` ghi kết quả vào response -> quay ngược ra các Filter (phần code sau `doFilter`) rồi flush xuống socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt web server, servlet container và application server theo chức năng và phạm vi quản lý như thế nào?"
+        knowledge: "Phân tầng theo năng lực xử lý: `Web server` (Nginx, Apache HTTPd) chuyên phục vụ tệp tĩnh, TLS termination, reverse proxy và cân bằng tải HTTP; `Servlet container` (Tomcat, Jetty) bổ sung môi trường thực thi động Java theo chuẩn Jakarta Servlet/WebSocket; `Application server` (WildFly, Payara) bao gồm cả servlet container cùng đầy đủ dịch vụ doanh nghiệp Jakarta EE như EJB, CDI, JTA/XA, JPA, JMS và clustering."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích vai trò của ServletContext và cách nó đại diện cho một web application trong container như thế nào?"
+        knowledge: "Hiểu `ServletContext` là đối tượng đại diện duy nhất cho một web application (một `WAR` triển khai tại một context path) trên mỗi JVM: cung cấp cầu nối để các Servlet/Filter/Listener giao tiếp với container (đọc tài nguyên tĩnh trong WAR, lấy `contextPath`, ghi log container, đăng ký động Servlet/Filter lúc startup) và lưu trữ `application-scoped attributes` dùng chung giữa mọi thành phần trong ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Định tuyến HTTP, Servlet Mapping và Dispatch Request"
+    questions:
+      - index: 0
+        question: "Bạn xác định context path và servlet mapping ảnh hưởng đến URL được xử lý bởi ứng dụng như thế nào?"
+        knowledge: "Hiểu cách phân giải cấu trúc URL đầy đủ trong Jakarta Servlet (`requestURI = contextPath + servletPath + pathInfo`): `contextPath` phân định gốc của ứng dụng web trên host (rỗng `\"\"` đối với ứng dụng ROOT hoặc `/myapp`), container khớp phần đầu URL vào đúng `ServletContext` trước rồi mới đối chiếu phần còn lại với các `url-pattern` của từng Servlet để xác định `servletPath` và `pathInfo`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả thứ tự ưu tiên mapping của servlet giữa exact match, longest path, extension và default mapping như thế nào?"
+        knowledge: "Nắm 4 quy tắc so khớp tuần tự chuẩn của đặc tả Jakarta Servlet (luôn dừng ở mức ưu tiên cao nhất khớp được): (1) `Exact match` khớp chính xác toàn đường dẫn (vd `/api/health`); (2) `Longest path-prefix match` dạng `/prefix/*` chọn đường dẫn tiền tố dài nhất khớp nhiều segment nhất; (3) `Extension match` dạng `*.ext` (vd `*.jsp`); (4) `Default servlet` (`/` khi không có rule nào trên khớp, thường dùng phục vụ tài nguyên tĩnh)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý trường hợp nhiều servlet mapping có vẻ cùng khớp một URL bằng cách áp dụng quy tắc mapping nào?"
+        knowledge: "Áp dụng tính tất định của thuật toán so khớp Jakarta Servlet: không bao giờ tồn tại sự nhập nhằng nếu tuân thủ thứ tự ưu tiên `exact > longest prefix > extension > default`. Ví dụ URL `/app/users.do` khớp cả `/app/*` (path prefix) và `*.do` (extension), container luôn chọn `/app/*`; giữa `/a/b/*` và `/a/*`, luôn chọn tiền tố dài hơn `/a/b/*`; cần thiết kế `url-pattern` rõ ràng tránh chồng chéo ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt mapping khai báo trong web.xml với mapping qua annotation và cách container hợp nhất cấu hình như thế nào?"
+        knowledge: "Hiểu cơ chế kết hợp metadata của đặc tả Servlet (`@WebServlet`, `@WebFilter`, `@WebListener` với `WEB-INF/web.xml` và `web-fragment.xml`): khi khởi động, container quét annotation (nếu `metadata-complete` không đặt là `true` trong `web.xml`) và hợp nhất với `web.xml`. Giá trị trong `web.xml` luôn ghi đè cấu hình annotation trùng tên servlet, rất hữu ích khi cần đổi mapping/tham số theo môi trường mà không sửa code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra vì sao request nhận 404 dù ứng dụng đã deploy thành công và servlet class có tồn tại như thế nào?"
+        knowledge: "Khoanh vùng lỗi cấu hình định tuyến khi gặp `404 Not Found`: kiểm tra `contextPath` thực tế khi deploy (tên file WAR hoặc config context XML có khớp URL gọi không); kiểm tra servlet có thực sự được đăng ký không (`metadata-complete='true'` làm container bỏ qua `@WebServlet`, hoặc thiếu dấu `/` đầu trong `url-pattern`, hoặc không quét JAR); kiểm tra `Filter` có chặn/chuyển hướng sai hoặc đường dẫn đi qua reverse proxy bị rewrite mất/dư prefix không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt các HTTP method được hỗ trợ bởi servlet và cách container xử lý method không được servlet triển khai như thế nào?"
+        knowledge: "Hiểu hành vi mặc định của `HttpServlet`: lớp cha `HttpServlet` định tuyến `GET`, `POST`, `PUT`, `DELETE`, `HEAD`, `OPTIONS`, `TRACE` tương ứng với `doGet`, `doPost`,... Mặc định `doHead` tự gọi `doGet` và chỉ trả header; `doOptions` tự liệt kê các method được subclass ghi đè trong header `Allow`; nếu client gọi một method mà subclass chưa override (`doPut` mặc định), `HttpServlet` trả `405 Method Not Allowed` (HTTP/1.1) hoặc `400`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích vai trò của HttpServlet.service và các phương thức doGet, doPost, doPut hoặc doDelete trong dispatch request như thế nào?"
+        knowledge: "Hiểu mẫu thiết kế Template Method trong `HttpServlet`: container chỉ gọi phương thức `service(ServletRequest, ServletResponse)` -> ép kiểu sang `HttpServletRequest`/`HttpServletResponse` -> gọi `protected void service(HttpServletRequest, HttpServletResponse)` để kiểm tra `req.getMethod()` và phân phối tới `doGet()`, `doPost()`, `doPut()`, `doDelete()`. Tránh override sai `service()` làm mất logic kiểm tra method chuẩn của `HttpServlet` (trừ trường hợp framework dispatcher riêng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt request URI, context path, servlet path, path info và query string khi phân tích định tuyến như thế nào?"
+        knowledge: "Nắm chính xác cách bóc tách URL trong `HttpServletRequest` (ví dụ URL `/shop/api/orders/42?expand=items` với context `/shop` và servlet mapping `/api/*`): `getRequestURI()` là `/shop/api/orders/42` (chưa decode đầy đủ, không gồm query string); `getContextPath()` là `/shop`; `getServletPath()` là `/api` (phần khớp pattern); `getPathInfo()` là `/orders/42` (phần dư sau wildcard `*`, null nếu exact/extension match); `getQueryString()` là `expand=items`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Vòng đời Servlet và An toàn đa luồng"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vòng đời Servlet từ khởi tạo, phục vụ nhiều request đồng thời đến khi container hủy servlet như thế nào?"
+        knowledge: "Nắm 4 giai đoạn vòng đời của một Servlet được container điều khiển: (1) Nạp lớp và khởi tạo instance (mặc định tạo **một instance duy nhất** trên mỗi khai báo servlet trong `ServletContext`); (2) Gọi `init(ServletConfig)` đúng một lần để cấu hình tài nguyên; (3) Nhiều worker thread gọi đồng thời `service(req, res)` phục vụ hàng loạt request; (4) Khi undeploy hoặc tắt server, container chờ các request đang chạy rồi gọi `destroy()` một lần để giải phóng tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vai trò của init, service và destroy, đồng thời xác định thời điểm container gọi từng phương thức như thế nào?"
+        knowledge: "Hiểu hợp đồng gọi hàm vòng đời của đặc tả Servlet: `init()` được gọi một lần trước khi Servlet phục vụ bất kỳ request nào (lúc nhận request đầu tiên hoặc lúc khởi động nếu cấu hình `load-on-startup`); `service()` được gọi mỗi khi có HTTP request khớp mapping; `destroy()` được gọi đúng một lần khi container đưa Servlet ra khỏi dịch vụ lúc reload/undeploy/shutdown, sau khi các luồng đang chạy trong `service()` thoát hoặc hết grace timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá ảnh hưởng của load-on-startup đến thời điểm khởi tạo servlet và thời gian phục vụ request đầu tiên như thế nào?"
+        knowledge: "Phân biệt lazy initialization (mặc định `load-on-startup < 0`, khởi tạo ở request đầu tiên làm request đó chịu toàn bộ độ trễ nạp Spring/DB/cache - cold start latency) với eager initialization (`load-on-startup >= 0` xếp thứ tự tăng dần từ `0`, `1`, `2`...): ép container chạy `init()` ngay lúc ứng dụng deploy/khởi động giúp phát hiện sớm lỗi cấu hình khi boot và giúp request đầu tiên từ người dùng đạt độ trễ thấp, đổi lại tăng thời gian startup ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định vì sao một servlet instance thường phục vụ nhiều request đồng thời và thiết kế code để bảo đảm thread safety ra sao?"
+        knowledge: "Hiểu mô hình đồng thời `Single-Instance / Multi-Threaded` của Servlet container: để tiết kiệm bộ nhớ và tránh tạo hủy object liên tục, một instance Servlet được dùng chung bởi hàng trăm worker thread cùng lúc. Do đó thiết kế code an toàn đa luồng bắt buộc phải giữ Servlet stateless (chỉ dùng biến cục bộ trong `doGet`/`doPost` nằm trên stack riêng từng thread), các dependency/config bất biến sau `init()`, hoặc dùng cấu trúc thread-safe khi chia sẻ bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận diện trạng thái mutable dùng chung trong servlet có thể gây race condition khi nhiều request chạy đồng thời như thế nào?"
+        knowledge: "Nhận diện các mẫu lỗi thread-safety kinh điển trong Servlet/Filter: khai báo instance field (hoặc static field) có thể thay đổi như `currentUser`, `SimpleDateFormat` (không thread-safe), `HashMap`/`ArrayList` dùng chung hoặc bộ đếm `count++` không nguyên tử; hậu quả là dữ liệu của request người dùng A bị ghi đè hoặc rò rỉ sang response của người dùng B, hoặc gây `ConcurrentModificationException`/vòng lặp vô hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt dữ liệu request-scoped, session-scoped và application-scoped để tránh chia sẻ nhầm trạng thái giữa người dùng như thế nào?"
+        knowledge: "Phân ranh giới 3 phạm vi lưu trữ attribute của Jakarta Servlet: `ServletRequest` (`request-scoped`) chỉ tồn tại cho một lượt xử lý request (và forward/include) trên một luồng nên an toàn giữa các user; `HttpSession` (`session-scoped`) gắn với một trình duyệt/phiên làm việc qua nhiều request (cần đồng bộ nếu một tab gửi nhiều request song song); `ServletContext` (`application-scoped`) dùng chung toàn bộ ứng dụng và mọi user (bắt buộc thread-safe)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý tài nguyên cần khởi tạo một lần và giải phóng khi web application dừng bằng lifecycle hook nào?"
+        knowledge: "Sử dụng đúng điểm móc vòng đời ứng dụng: đối với tài nguyên gắn riêng với một Servlet cụ thể, khởi tạo trong `Servlet.init()` và đóng trong `Servlet.destroy()`; đối với tài nguyên dùng chung toàn bộ ứng dụng web (connection pool tự quản lý, client pool, cache, scheduler), dùng `ServletContextListener` (`contextInitialized()` và `contextDestroyed()`) để đảm bảo khởi tạo trước mọi Servlet/Filter và giải phóng sau khi mọi Servlet/Filter đã dừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích vì sao không nên tạo thread hoặc executor không được quản lý trong servlet rồi để chúng sống qua lần redeploy như thế nào?"
+        knowledge: "Hiểu cơ chế gây leak nghiêm trọng `WebappClassLoader` khi tạo `new Thread()` hoặc `ExecutorService` không gọi `shutdownNow()` trong `destroy()`/`contextDestroyed()`: các worker thread sống tiếp giữ tham chiếu ẩn (`contextClassLoader` và frame ngăn xếp) tới classloader của bản deploy cũ, ngăn JVM GC toàn bộ các lớp và static state của ứng dụng cũ, dẫn tới tràn vùng nhớ `Metaspace` sau vài lần hot-redeploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Filter Chain và Request/Response Wrapper"
+    questions:
+      - index: 0
+        question: "Bạn mô tả Filter chain và vai trò của Filter trước và sau khi servlet xử lý request như thế nào?"
+        knowledge: "Hiểu mẫu thiết kế Intercepting Filter (`FilterChain`): trước khi request chạm tới Servlet đích, mỗi `Filter` thực thi phần tiền xử lý (pre-processing: xác thực, ghi log đầu vào, bọc request/response, thiết lập MDC/CORS); sau đó gọi `chain.doFilter(req, res)` chuyển xuống filter tiếp theo hoặc Servlet; khi Servlet xong và luồng quay ngược lại, phần mã sau `doFilter` thực thi hậu xử lý (post-processing: đo thời gian, nén gzip, dọn dẹp `ThreadLocal`/MDC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt thứ tự filter mapping theo URL pattern và servlet name khi cấu hình nhiều filter như thế nào?"
+        knowledge: "Nắm quy tắc sắp xếp `FilterChain` chuẩn trong đặc tả Jakarta Servlet: khi cấu hình trong `web.xml`, container ghép tất cả filter khớp theo `url-pattern` trước (theo đúng thứ tự xuất hiện các thẻ `<filter-mapping>` trong `web.xml`), rồi mới ghép tiếp tất cả filter khớp theo `servlet-name` (cũng theo thứ tự khai báo). Lưu ý khi dùng thuần `@WebFilter` không có `web.xml`, thứ tự giữa các filter không được đặc tả đảm bảo—cần khai báo `<filter-mapping>` tường minh hoặc dùng cơ chế sắp xếp của framework."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn dispatcher type REQUEST, FORWARD, INCLUDE, ERROR hoặc ASYNC cho filter theo mục đích xử lý nào?"
+        knowledge: "Hiểu 5 giá trị `DispatcherType` kiểm soát khi nào Filter được kích hoạt: `REQUEST` (mặc định, áp dụng cho request HTTP trực tiếp từ client); `FORWARD` (khi nội bộ gọi `RequestDispatcher.forward()`); `INCLUDE` (khi gọi `include()`); `ERROR` (khi container chuyển hướng tới trang xử lý lỗi, giúp filter gắn header/CORS hoặc log lỗi vẫn chạy); `ASYNC` (khi `AsyncContext.dispatch()` quay lại container sau xử lý bất đồng bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng Filter để thực hiện authentication, logging, CORS hoặc chuẩn hóa request mà không trộn logic nghiệp vụ như thế nào?"
+        knowledge: "Áp dụng phân tách mối quan tâm cắt ngang (cross-cutting concerns) ở lớp Filter: `CORS` filter xử lý preflight `OPTIONS` và gắn header `Access-Control-*` sớm; `Authentication` filter kiểm tra token/session rồi gắn `Principal` trước khi vào nghiệp vụ; `Logging/Tracing` filter khởi tạo `trace_id`/MDC trong khối `try` và luôn dọn sạch ở `finally` sau `doFilter`; `Encoding/Sanitization` filter chuẩn hóa charset hoặc header mà Servlet nghiệp vụ không cần biết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích cách FilterChain.doFilter chuyển quyền xử lý sang filter tiếp theo hoặc servlet như thế nào?"
+        knowledge: "Hiểu cơ chế điều phối con trỏ nội bộ của `FilterChain`: container giữ danh sách tuần tự các `Filter` đã khớp cùng một `Servlet` đích ở cuối chuỗi. Mỗi lần `chain.doFilter(request, response)` được gọi, container tăng con trỏ vị trí lên 1—nếu còn Filter thì gọi `nextFilter.doFilter(request, response, chain)`, còn nếu đã hết Filter thì gọi `targetServlet.service(request, response)` (và truyền tiếp đúng đối tượng wrapper nếu Filter trước đã bọc lại)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý trường hợp filter chặn request và tự tạo response mà không gọi doFilter như thế nào?"
+        knowledge: "Hiểu cơ chế ngắt mạch (short-circuit) trong `Filter`: khi kiểm tra điều kiện thất bại (như thiếu token trả `401`, không hợp lệ rate-limit trả `429`, hoặc đáp ứng `OPTIONS` preflight), Filter tự thiết lập HTTP status code, headers và ghi body phản hồi trực tiếp ra `response`, rồi `return` ngay **mà không gọi** `chain.doFilter()`. Các Filter phía sau và Servlet sẽ không được thực thi, nhưng các Filter đứng trước vẫn chạy nốt phần hậu xử lý của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng HttpServletRequestWrapper hoặc HttpServletResponseWrapper để thay đổi hành vi request/response trong phạm vi nào?"
+        knowledge: "Vận dụng Decorator Pattern với `HttpServletRequestWrapper` / `HttpServletResponseWrapper`: do đặc tả cấm sửa trực tiếp các đối tượng `Request`/`Response` gốc của container (và stream body chỉ đọc một lần), Filter tạo lớp bọc ghi đè các phương thức cần thiết (như giả lập/ẩn header, cung cấp `Principal` tùy chỉnh qua `getUserPrincipal()`/`isUserInRole()`, cache lại request body để đọc nhiều lần cho xác thực HMAC/logging, hoặc đệm `OutputStream` response để nén/ký/sửa status trước khi commit) rồi truyền wrapper vào `chain.doFilter(wrappedReq, wrappedRes)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt Filter với Spring MVC HandlerInterceptor về thời điểm chạy và phạm vi bao phủ request như thế nào?"
+        knowledge: "Phân tách vị trí thực thi trên pipeline: `Servlet Filter` thuộc đặc tả Jakarta Servlet, chạy **bên ngoài** `DispatcherServlet` nên bao phủ mọi request (kể cả static resource, JSP, servlet khác, lỗi 404/security trước Spring MVC) và không biết đến `@Controller`/`HandlerMethod` đích; `HandlerInterceptor` thuộc Spring MVC, chạy **bên trong** `DispatcherServlet` sau khi đã tìm ra `HandlerMethod` nên truy cập được annotation/controller bean và tách được pha `preHandle`/`postHandle`/`afterCompletion`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản lý sự kiện vòng đời với Listener"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn Listener phù hợp để theo dõi vòng đời ServletContext, HttpSession hoặc ServletRequest như thế nào?"
+        knowledge: "Nắm 3 nhóm listener vòng đời chuẩn trong Jakarta Servlet theo phạm vi: `ServletContextListener` theo dõi lúc ứng dụng web khởi động và tắt; `HttpSessionListener` theo dõi lúc phiên người dùng được tạo mới hoặc hủy/hết hạn (kèm `HttpSessionIdListener` khi đổi ID); `ServletRequestListener` theo dõi thời điểm mỗi request bước vào và rời khỏi web application."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt context listener, session listener và request listener qua những sự kiện mà chúng nhận được như thế nào?"
+        knowledge: "Phân biệt các cặp sự kiện đầu-cuối của từng loại listener: `ServletContextListener` nhận `contextInitialized`/`contextDestroyed` đúng một lần khi deploy/undeploy; `HttpSessionListener` nhận `sessionCreated`/`sessionDestroyed` (hữu ích đếm active sessions hoặc giải phóng tài nguyên gắn session); `ServletRequestListener` nhận `requestInitialized`/`requestDestroyed` cho từng HTTP request trên container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng attribute listener để theo dõi việc thêm, thay đổi hoặc xóa attribute trong application, session và request ra sao?"
+        knowledge: "Vận dụng `ServletContextAttributeListener`, `HttpSessionAttributeListener` và `ServletRequestAttributeListener`: mỗi listener cung cấp 3 callback `attributeAdded`, `attributeRemoved`, `attributeReplaced` (cùng `HttpSessionBindingListener` gắn trực tiếp lên chính object được đưa vào session), phục vụ audit thay đổi trạng thái dùng chung, debug ghi đè dữ liệu hoặc kích hoạt đồng bộ/dọn dẹp khi một đối tượng bị gỡ khỏi scope."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý tài nguyên dùng chung của ứng dụng bằng ServletContextListener và bảo đảm giải phóng đúng lúc như thế nào?"
+        knowledge: "Áp dụng mẫu khởi tạo-dọn dẹp tập trung trong `ServletContextListener`: trong `contextInitialized()`, mở connection pool, thread pool hoặc cache dùng chung rồi lưu vào `ServletContext` attribute (khiến tài nguyên sẵn sàng trước khi bất kỳ `Filter` hay `Servlet` nào nhận request); trong `contextDestroyed()`, đóng sạch theo thứ tự ngược lại và hủy đăng ký các tài nguyên đã cấp phát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá rủi ro khi listener tạo thread, đăng ký callback hoặc giữ tham chiếu tới classloader của web application như thế nào?"
+        knowledge: "Nhận diện nguyên nhân leak `WebappClassLoader` khi `contextDestroyed()` bỏ sót việc thu hồi tài nguyên đã đăng ký lúc startup: nếu listener khởi chạy background thread mà không `shutdownNow()`, đăng ký MBean vào `MBeanServer` toàn cục, đăng ký `DriverManager` JDBC hoặc `ShutdownHook` giữ tham chiếu tới lớp trong WAR, toàn bộ classloader của lần deploy cũ không thể được GC thu hồi sau redeploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Mô hình Thread Pool, Connector và Quản lý Timeout"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mô hình thread pool của servlet container và cách request được phân phối cho worker thread như thế nào?"
+        knowledge: "Hiểu cơ chế điều phối kết nối tới worker thread trong Tomcat/Jetty/Undertow: HTTP Connector nhận kết nối TCP, đẩy request sẵn sàng đọc vào hàng đợi (task queue) để các worker thread trong thread pool lấy ra thực thi tuần tự trọn bộ `FilterChain` -> `Servlet.service()` theo mô hình thread-per-request đồng bộ (trừ khi servlet chuyển sang async hoặc dùng virtual threads trên JDK 21+)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt thread xử lý accept connection, xử lý I/O và xử lý servlet request trong kiến trúc connector như thế nào?"
+        knowledge: "Phân tách 3 vai trò thread trong HTTP NIO connector hiện đại: `Acceptor thread` (1-2 thread) chuyên gọi `accept()` nhận kết nối TCP mới và kiểm tra giới hạn `maxConnections`; `Poller/Selector I/O thread` theo dõi sự kiện đọc/ghi socket không chặn (`OP_READ`/`OP_WRITE`) và đẩy yêu cầu có dữ liệu sang `Worker thread pool`; `Worker thread` thực thi parse HTTP, `Filter`, `Servlet` và ghi response."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định ảnh hưởng của số worker thread, hàng đợi request và giới hạn kết nối đến throughput và latency như thế nào?"
+        knowledge: "Hiểu tương tác giữa 3 tham số cấu hình connector (`maxThreads`, `acceptCount` của OS backlog, `maxConnections`): `maxThreads` giới hạn số request chạy song song đồng thời; nếu vượt quá `maxThreads`, request mới phải nằm chờ trong hàng đợi của connector làm tăng `queueing latency`; khi vượt `maxConnections` + `acceptCount`, kết nối mới bị từ chối/timeout ở tầng TCP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích vì sao tăng max thread không luôn cải thiện khả năng xử lý và có thể làm cạn tài nguyên downstream như thế nào?"
+        knowledge: "Nắm giới hạn định luật Amdahl / Little và nút thắt downstream: tăng `maxThreads` quá cao trên workload CPU-bound gây tăng mạnh CPU context switch và tiêu tốn RAM stack mỗi thread (~1MB); trên workload I/O-bound, tăng worker thread quá cỡ chỉ đẩy áp lực đồng thời xuống DB connection pool hữu hạn (gây pool exhaustion) hoặc làm sập microservice downstream thay vì tăng throughput tổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế xử lý request đồng thời để tránh giữ lock lâu hoặc thực hiện blocking I/O không cần thiết trên worker thread như thế nào?"
+        knowledge: "Áp dụng các kỹ thuật giải phóng worker thread nhanh chóng: thu hẹp phạm vi `synchronized`/lock chỉ quanh dữ liệu bộ nhớ ngắn nhất (không giữ lock trong lúc gọi DB hay HTTP ngoài); đặt timeout kết nối/đọc chặt cho mọi HTTP/JDBC client; sử dụng HTTP connection pooling; với tác vụ chờ lâu hoặc I/O bất đồng bộ, đẩy sang `AsyncContext` / reactive client / Virtual Threads."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá tác động của request chậm hoặc thread bị block đến các request khác khi container dùng thread pool hữu hạn như thế nào?"
+        knowledge: "Nhận diện hiệu ứng sập dây chuyền (thread pool exhaustion): chỉ cần một endpoint chậm (do lock contention hoặc downstream treo không timeout) giữ kín toàn bộ `maxThreads` (vd 200 worker threads), mọi request bình thường khác (kể cả `/health` probe hay static endpoint nhanh) đều bị kẹt cứng trong hàng đợi, khiến toàn bộ ứng dụng trả timeout hoặc `503` dù CPU vẫn rảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn timeout cho connection, request, keep-alive và tác vụ nghiệp vụ theo SLA như thế nào?"
+        knowledge: "Thiết lập hệ thống timeout phân tầng nhất quán (ngắn hơn ở tầng ngoài và phù hợp SLA): `connectionTimeout` (thời gian chờ client gửi xong request line/header sau khi mở TCP, chống Slowloris attack); `keepAliveTimeout` + `maxKeepAliveRequests` cân bằng tái sử dụng kết nối HTTP/1.1 với giải phóng file descriptor nhàn rỗi; `async/request timeout` và downstream client timeout phải nhỏ hơn timeout của reverse proxy/load balancer đứng trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quản lý HttpSession, Cookie và Session Clustering"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách HttpSession được tạo, định danh và liên kết với các request tiếp theo như thế nào?"
+        knowledge: "Hiểu cơ chế duy trì trạng thái trên giao thức HTTP stateless qua `HttpSession`: chỉ khi code gọi `request.getSession(true)` (hoặc `getSession()`), container mới cấp phát một đối tượng session kèm `sessionId` ngẫu nhiên an toàn mật mã và gửi cookie `Set-Cookie: JSESSIONID=...` về client; ở các request sau, trình duyệt gửi kèm cookie `JSESSIONID` để container tra cứu đúng `HttpSession` tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt session tracking qua cookie JSESSIONID với URL rewriting và đánh giá ưu nhược điểm từng cách như thế nào?"
+        knowledge: "So sánh hai phương thức truyền `sessionId` của đặc tả Servlet: `Cookie` (`JSESSIONID`) sạch sẽ, hỗ trợ cờ bảo mật `HttpOnly`/`Secure`/`SameSite`, là lựa chọn chuẩn trên production; `URL rewriting` (`;jsessionid=...` qua `response.encodeURL()`) dùng khi client tắt cookie nhưng cực kỳ rủi ro vì làm lộ `sessionId` qua lịch sử trình duyệt, access log proxy và header `Referer` (nên tắt `tracking-mode` URL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết lập cookie session với HttpOnly, Secure và SameSite phù hợp với mô hình xác thực và triển khai HTTPS như thế nào?"
+        knowledge: "Cấu hình đầy đủ các thuộc tính phòng vệ cookie trên container (`<cookie-config>` hoặc server config): bật `HttpOnly=true` chặn JavaScript (`document.cookie`) đánh cắp session khi bị XSS; bật `Secure=true` ép trình duyệt chỉ gửi cookie qua HTTPS (lưu ý cấu hình `X-Forwarded-Proto` nếu terminate TLS ở proxy); đặt `SameSite=Lax` (hoặc `Strict`) chống tấn công CSRF mặc định, chỉ dùng `None; Secure` khi thật sự cần cross-site SSO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích session fixation và cách thay đổi session ID sau khi xác thực để giảm rủi ro như thế nào?"
+        knowledge: "Hiểu kịch bản tấn công `Session Fixation`: kẻ tấn công lấy trước một `JSESSIONID` hợp lệ chưa đăng nhập, gài vào trình duyệt nạn nhân; sau khi nạn nhân đăng nhập thành công, nếu server vẫn giữ nguyên `sessionId` cũ thì kẻ tấn công cũng có quyền đã xác thực. Phòng chống bằng cách gọi `request.changeSessionId()` (Servlet 3.1+) hoặc hủy session cũ tạo mới ngay tại thời điểm đăng nhập thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý session timeout, invalidate và logout để thu hồi trạng thái người dùng như thế nào?"
+        knowledge: "Kiểm soát vòng đời kết thúc của session: cấu hình `session-timeout` (phút) hợp lý với mức độ nhạy cảm để tự động thu hồi phiên nhàn rỗi; khi người dùng đăng xuất, bắt buộc gọi `session.invalidate()` (xóa toàn bộ attribute và hủy `sessionId` ở phía server chứ không chỉ xóa cookie ở phía client), kết hợp gửi cookie hết hạn (`Max-Age=0`) để làm sạch phía trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt session attribute với application attribute và đánh giá rủi ro khi lưu object mutable vào session như thế nào?"
+        knowledge: "Phân tách phạm vi và rủi ro đồng thời: `application attribute` (`ServletContext`) dùng chung cho mọi người dùng; `session attribute` cô lập theo phiên một người dùng, nhưng vẫn có thể bị nhiều request song song (từ nhiều tab trình duyệt hoặc AJAX đồng thời) truy cập cùng lúc vào cùng object mutable trong session, gây race condition và làm cơ chế dirty-tracking của session replication bỏ sót thay đổi nếu không gọi lại `setAttribute()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế session replication hoặc shared session store khi ứng dụng chạy nhiều container instance như thế nào?"
+        knowledge: "So sánh các kiến trúc mở rộng ngang cho stateful session: (1) `In-memory replication` (Tomcat DeltaManager/BackupManager, cluster cache) sao chép trạng thái session giữa các node container, tốn băng thông khi nhiều node; (2) `Shared external store` (Spring Session + Redis/JDBC/Hazelcast) lưu tập trung ngoài container giúp container hoàn toàn stateless và dễ auto-scale; (3) thiết kế ứng dụng stateless hoàn toàn (JWT/signed token) khi phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý yêu cầu sticky session và failover khi một instance chứa session state bị mất như thế nào?"
+        knowledge: "Cân bằng giữa định tuyến gắn kết và khả năng chịu lỗi node: bật `sticky session` (affinity theo cookie `JSESSIONID` hoặc cookie riêng của Load Balancer) để mọi request của một phiên đi về đúng instance đang giữ cache cục bộ; nhưng vẫn phải kết hợp backup replication hoặc external session store để khi instance đó crash hoặc rolling deploy, Load Balancer chuyển traffic sang node khác mà người dùng không bị văng đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của việc lưu object lớn hoặc không serialize được trong session đến bộ nhớ và khả năng cluster như thế nào?"
+        knowledge: "Nhận diện tác hại của session phình to hoặc chứa kiểu không hợp lệ: mỗi object lớn lưu trong `HttpSession` nhân lên theo hàng chục nghìn người dùng đồng thời sẽ nhanh chóng cạn kiệt JVM Old Gen Heap (và không thể swap ra đĩa khi passivation); ngoài ra khi bật cluster replication hoặc Redis store, mọi attribute trong session bắt buộc phải implement `Serializable` hợp lệ—nếu không sẽ ném `NotSerializableException` làm hỏng failover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Xử lý Bất đồng bộ (AsyncContext) và Non-blocking I/O"
+    questions:
+      - index: 0
+        question: "Bạn giải thích AsyncContext cho phép servlet nhả container request thread trong khi chờ tác vụ I/O hoặc dịch vụ khác như thế nào?"
+        knowledge: "Hiểu cơ chế giải phóng worker thread của Jakarta Servlet 3.0+: khi servlet gọi `request.startAsync()`, container đánh dấu request bước vào chế độ bất đồng bộ và giữ nguyên kết nối socket + `AsyncContext` mở, trong khi worker thread ban đầu lập tức được trả về thread pool của container để phục vụ các request khác ngay khi `service()` thoát, còn việc chờ I/O/xử lý dài hạn được giao cho thread pool riêng hoặc callback bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả vòng đời async request từ startAsync, xử lý nền, dispatch hoặc complete đến khi response kết thúc như thế nào?"
+        knowledge: "Nắm đầy đủ trình tự vòng đời `AsyncContext`: request đi qua Filter chain vào Servlet -> gọi `AsyncContext asyncCtx = req.startAsync()` -> worker thread thoát khỏi `service()` (nhưng response chưa đóng) -> tác vụ nền hoặc event listener chạy hoàn tất -> gọi `asyncCtx.complete()` (kết thúc trực tiếp sau khi đã ghi response) hoặc `asyncCtx.dispatch('/target')` (đẩy ngược vào container thread xử lý tiếp với `DispatcherType.ASYNC`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định điều kiện async-supported cần có ở servlet và filter mapping để request có thể chạy bất đồng bộ như thế nào?"
+        knowledge: "Nắm quy tắc bắt buộc toàn chuỗi của đặc tả Servlet: để gọi được `startAsync()`, **mọi** thành phần tham gia xử lý request trên chuỗi đó—bao gồm chính `Servlet` đích VÀ **tất cả** các `Filter` chạy qua trước đó—đều phải khai báo `asyncSupported = true` (hoặc `<async-supported>true</async-supported>` trong `web.xml`). Chỉ cần một Filter trong chuỗi thiếu cờ này, `startAsync()` sẽ ném `IllegalStateException`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt AsyncContext.dispatch với complete và xác định khi nào mỗi thao tác phù hợp như thế nào?"
+        knowledge: "Phân biệt hai cách kết thúc một `AsyncContext`: `complete()` đóng trực tiếp vòng đời async sau khi tác vụ nền đã ghi xong dữ liệu ra `ServletResponse` (nhanh, gọn, phù hợp API REST/SSE trả JSON trực tiếp); `dispatch()` chuyển quyền kiểm soát trở lại container worker thread (với `DispatcherType.ASYNC`) để chạy qua JSP view rendering hoặc `Filter` (`ASYNC`) và framework servlet (như Spring MVC trả về `DeferredResult`/`Callable`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng AsyncListener để xử lý timeout, error và completion của async request như thế nào?"
+        knowledge: "Đăng ký `AsyncListener` qua `asyncContext.addListener(...)` để bắt 4 sự kiện vòng đời bất đồng bộ: `onStartAsync` (khi bắt đầu lại chu kỳ async), `onTimeout` (khi quá `asyncContext.setTimeout()` mà chưa `complete`/`dispatch`—nơi cần ghi mã `504`/`503` rồi gọi `complete()`), `onError` (khi container/I/O gặp lỗi, dùng để ghi log/dọn dẹp và `complete()`), và `onComplete` (dọn tài nguyên cuối cùng sau khi đóng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế timeout và cancellation cho async request để tránh tác vụ nền tiếp tục chạy sau khi client đã ngắt kết nối như thế nào?"
+        knowledge: "Kết hợp quản lý deadline và hủy tác vụ nền chủ động: luôn đặt `asyncContext.setTimeout(...)` hữu hạn (tránh mặc định vô hạn hoặc quá dài gây giữ kết nối mở mãi); lưu `Future`/`CancellationToken` của tác vụ nền để trong `AsyncListener.onTimeout()` và `onError()` (khi client đóng kết nối giữa chừng) lập tức gọi `future.cancel(true)` nhằm dừng công việc vô ích và giải phóng tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt Servlet asynchronous processing với non-blocking I/O của ServletInputStream và ServletOutputStream như thế nào?"
+        knowledge: "Phân biệt hai khái niệm bổ trợ trong Servlet 3.1+: `Asynchronous processing` (`startAsync`) chỉ nhả container worker thread trong lúc đợi xử lý logic nền, nhưng việc đọc `ServletInputStream` và ghi `ServletOutputStream` mặc định vẫn là **blocking I/O**; `Non-blocking I/O` (`ReadListener`/`WriteListener` chỉ hoạt động khi đã ở chế độ async) cho phép đọc và ghi từng chunk dữ liệu hoàn toàn theo sự kiện sẵn sàng của socket mà không bao giờ chặn thread khi mạng chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng ReadListener và WriteListener để xử lý dữ liệu sẵn sàng đọc hoặc ghi mà không chặn thread như thế nào?"
+        knowledge: "Nắm mô hình điều khiển sự kiện I/O của Servlet 3.1+: gọi `startAsync()`, sau đó gắn `inputStream.setReadListener(...)` và `outputStream.setWriteListener(...)`; ở chiều đọc, chỉ đọc trong vòng lặp khi `inputStream.isReady()` trả về `true` trong `onDataAvailable()` và kết thúc ở `onAllDataRead()`; ở chiều ghi, chỉ ghi khi `outputStream.isReady()` là `true` trong `onWritePossible()`, nếu `isReady()` thành `false` phải thoát hàm ngay chờ container gọi lại khi buffer mạng trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá rủi ro khi gọi blocking API hoặc chờ Future bên trong callback non-blocking của servlet như thế nào?"
+        knowledge: "Nhận diện lỗi phản mẫu phá hỏng kiến trúc bất đồng bộ: các callback `onDataAvailable`, `onWritePossible` hay `AsyncListener` chạy trực tiếp trên I/O / container thread. Nếu gọi JDBC đồng bộ, `Thread.sleep()` hoặc `future.get()` bên trong các callback này, luồng I/O bị chặn cứng làm mất toàn bộ lợi ích non-blocking, gây giảm thông lượng thê thảm và có nguy cơ deadlock nếu future đó cần chính thread container hoàn thành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Classloading, Memory Leak sau Redeploy và Tài nguyên JNDI"
+    questions:
+      - index: 0
+        question: "Bạn giải thích classloader isolation giữa web application và container, cùng quy tắc delegation khi nạp class như thế nào?"
+        knowledge: "Hiểu mô hình phân cấp classloader đặc biệt của Servlet container: mỗi ứng dụng web (`WAR`) có một `WebappClassLoader` riêng biệt để cô lập thư viện giữa các WAR với nhau và với container. Tuy nhiên, khác với quy tắc parent-first chuẩn của JVM, `WebappClassLoader` mặc định ưu tiên **child-first** (nạp lớp từ `WEB-INF/classes` và `WEB-INF/lib` trước, ngoại trừ các lớp lõi `java.*`, `jakarta.servlet.*` luôn ủy quyền cho parent để đảm bảo an toàn và giao diện chung)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý lỗi ClassNotFoundException, NoClassDefFoundError hoặc ClassCastException do thư viện trùng phiên bản giữa ứng dụng và container như thế nào?"
+        knowledge: "Phân biệt và gỡ lỗi xung đột lớp trong WAR: `ClassNotFoundException` / `NoClassDefFoundError` báo thiếu lớp lúc chạy (quên đóng gói dependency vào `WEB-INF/lib` hoặc thiếu JAR ở container `lib/`); `ClassCastException` cùng tên lớp (vd `Servlet cannot be cast to Servlet`) hoặc `LinkageError` xảy ra khi ứng dụng đóng gói trùng API do container cung cấp (`jakarta.servlet-api` quên đặt scope `provided`), khiến hai classloader nạp hai bản sao của cùng một class."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt thư viện đặt trong WEB-INF/lib với thư viện dùng chung ở cấp container về phạm vi classloader như thế nào?"
+        knowledge: "So sánh phạm vi nhìn thấy và quản trị phiên bản: thư viện trong `WEB-INF/lib` được nạp bởi `WebappClassLoader` riêng của từng WAR, giúp mỗi ứng dụng độc lập phiên bản thư viện (Jackson, Spring) mà không ảnh hưởng WAR khác; thư viện đặt ở thư mục `lib/` cấp container (như JDBC driver cho JNDI DataSource) do `CommonClassLoader` nạp dùng chung toàn server—nếu đặt thư viện có static state vào `lib/` chung sẽ gây chia sẻ trạng thái ngoài ý muốn giữa các ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định nguy cơ memory leak sau redeploy do ThreadLocal, static reference, JDBC driver hoặc thread chưa dừng như thế nào?"
+        knowledge: "Truy vết 4 nguồn giữ chặt tham chiếu tới `WebappClassLoader` sau khi `undeploy`: (1) `ThreadLocal` gán giá trị bằng lớp thuộc WAR nhưng không gọi `.remove()` trên worker thread dùng chung của container; (2) worker thread/Timer tự tạo trong app không gọi `shutdownNow()` trong `contextDestroyed()`; (3) JDBC driver đăng ký vào `DriverManager` cấp hệ thống mà không `deregisterDriver()` khi dừng; (4) static cache/logging framework giữ reference từ ngoài WAR—gây `OutOfMemoryError: Metaspace` khi redeploy nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý tài nguyên JNDI như DataSource để ứng dụng dùng connection pool do container cung cấp như thế nào?"
+        knowledge: "Hiểu cơ chế tách biệt cấu hình hạ tầng DB bằng JNDI trên servlet container: khai báo `<Resource name='jdbc/AppDB' type='javax.sql.DataSource' .../>` ở cấp container (`context.xml`/`server.xml` kèm JDBC driver trong container `lib/`) và tham chiếu `<resource-ref>` trong `web.xml` hoặc `InitialContext.lookup('java:comp/env/jdbc/AppDB')`. Ứng dụng không cần biết mật khẩu/pool config theo môi trường và container tự động đóng pool khi tắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Triển khai, Cấu hình Connector, Reverse Proxy và Xử lý Lỗi HTTP"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cấu hình deployment qua web.xml, annotation hoặc cấu hình container theo yêu cầu môi trường như thế nào?"
+        knowledge: "Kết hợp linh hoạt theo mức độ thay đổi giữa các môi trường: dùng annotation (`@WebServlet`, `@WebFilter`) cho định nghĩa gắn chặt với code; dùng `web.xml` khi cần kiểm soát thứ tự Filter tường minh, cấu hình trang lỗi chuẩn hoặc ghi đè tham số đóng gói; và đặt thông số phụ thuộc môi trường (port, TLS, datasource, proxy) ở cấu hình container hoặc biến môi trường bên ngoài để dùng chung một file WAR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả quy trình deploy và undeploy WAR, bao gồm việc kiểm tra context path, dependency và trạng thái ứng dụng như thế nào?"
+        knowledge: "Nắm chu trình triển khai an toàn trên container (Tomcat/Jetty): kiểm tra tên WAR hoặc file context descriptor quyết định `contextPath` (`ROOT.war` cho `/`); đảm bảo mọi tài nguyên JNDI và JDBC driver phụ thuộc đã có sẵn; thực hiện deploy (ưu tiên qua manager API/script nguyên tử hoặc tắt autoDeploy copy dở); theo dõi log khởi động xác nhận `ServletContextListener` và `load-on-startup` không ném exception rồi kiểm tra HTTP status trước khi mở traffic; khi undeploy phải xác nhận ngữ cảnh dừng sạch và tài nguyên được giải phóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt ứng dụng chạy trên external servlet container với embedded container trong Spring Boot về đóng gói, cấu hình và vận hành như thế nào?"
+        knowledge: "Đối chiếu hai mô hình triển khai: `External container` đóng gói file `WAR` mỏng tách riêng khỏi runtime Tomcat/Jetty cài trên server, chia sẻ một JVM cho nhiều WAR (tốn công cấu hình server riêng, dễ dính classloader/redeploy leak); `Embedded container` (Spring Boot) đóng gói `Fat JAR` chứa sẵn servlet container bên trong, mỗi service chạy trên một JVM/container độc lập cấu hình qua `application.yml`/env, rất phù hợp microservice/Docker và bất biến khi nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định những cấu hình connector nào cần điều chỉnh khi triển khai ứng dụng sau reverse proxy hoặc load balancer như thế nào?"
+        knowledge: "Điều chỉnh đồng bộ các thông số giữa proxy (Nginx/HAProxy/ALB) và servlet container connector: bật xử lý `Forwarded`/`X-Forwarded-*` headers (`RemoteIpValve` trên Tomcat, `ForwardedRequestCustomizer` trên Jetty) để redirect/link dùng đúng `https` và domain ngoài; cấu hình `keepAliveTimeout` của container lớn hơn của proxy để tránh race condition đóng kết nối gây lỗi 502; khớp `maxPostSize`/`maxHttpHeaderSize` với cấu hình proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết lập xử lý forwarded headers và remote address để ứng dụng nhận đúng scheme, host và client IP mà không tin proxy không đáng tin cậy ra sao?"
+        knowledge: "Phòng ngừa tấn công giả mạo IP và Host header spoofing: khi bật `RemoteIpValve`/`ForwardedHeaderFilter`, bắt buộc cấu hình `internalProxies` / `trustedProxies` chỉ chấp nhận `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` từ dải IP nội bộ của Load Balancer/Reverse Proxy tin cậy; mọi header `X-Forwarded-*` gửi thẳng từ client bên ngoài không tin cậy phải bị bỏ qua hoặc ghi đè ở proxy biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn kết thúc TLS tại reverse proxy hay servlet container dựa trên yêu cầu mã hóa và ranh giới mạng như thế nào?"
+        knowledge: "Cân nhắc kiến trúc bảo mật mạng và hiệu năng: kết thúc TLS tại `reverse proxy` (Nginx/ALB) giảm tải CPU cho JVM, tập trung quản lý/rotate chứng chỉ và hỗ trợ HTTP/2/WAF dễ dàng; kết thúc TLS trực tiếp tại `servlet container` (hoặc bật TLS nội bộ đầu-cuối từ proxy tới container) bắt buộc khi mạng nội bộ không tin cậy, cần zero-trust hoặc mTLS xác thực chứng chỉ client đi thẳng vào ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cấu hình giới hạn kích thước request body, multipart upload và timeout để bảo vệ container trước request quá lớn như thế nào?"
+        knowledge: "Thiết lập trần phòng vệ tài nguyên ở connector và servlet (`@MultipartConfig` / `<multipart-config>`): giới hạn `maxHttpHeaderSize`, `maxPostSize` (chống gửi form khổng lồ), `maxFileSize` và `maxRequestSize` cho upload multipart (trả về `413 Payload Too Large` sớm); kết hợp `fileSizeThreshold` đẩy file lớn xuống đĩa tạm thay vì giữ hết trong Heap RAM, cùng `connectionTimeout`/`asyncTimeout` ngăn chiếm dụng socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý multipart request và quản lý tệp tạm để tránh rò rỉ tài nguyên hoặc lưu dữ liệu ngoài ý muốn ra sao?"
+        knowledge: "Áp dụng kỷ luật bảo mật và dọn dẹp cho `@MultipartConfig` / `Part`: chỉ định thư mục `location` riêng biệt có quyền ghi chặt chẽ (không dùng chung `/tmp` công khai); luôn gọi `part.delete()` (hoặc `try-with-resources` trên `InputStream`) sau khi xử lý xong để xóa file tạm ngay thay vì đợi GC; kiểm tra MIME type/magic bytes thực tế và đặt tên file mới ngẫu nhiên (không tin `part.getSubmittedFileName()` tránh path traversal)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cấu hình error page và xử lý exception để không lộ stack trace hoặc thông tin nội bộ cho client production như thế nào?"
+        knowledge: "Khóa rò rỉ thông tin nhạy cảm (Information Disclosure) ở tầng container: cấu hình `<error-page>` trong `web.xml` (theo mã `404`/`500` hoặc `java.lang.Throwable`) trỏ tới servlet/trang lỗi chuẩn hóa trả JSON/HTML thân thiện; tắt thông báo lỗi chi tiết và phiên bản server mặc định trên container (`ErrorReportValve showReport='false' showServerInfo='false'` trên Tomcat), trong khi vẫn ghi đầy đủ stack trace vào log nội bộ kèm `trace_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt lỗi 400, 401, 403, 404, 405, 413, 500 và 503 trong quá trình chẩn đoán ứng dụng servlet như thế nào?"
+        knowledge: "Định vị nhanh tầng phát sinh lỗi theo mã HTTP: `400` (request syntax/header sai hoặc tham số binding lỗi); `401` (chưa xác thực hoặc token/session hết hạn); `403` (đã xác thực nhưng thiếu role/quyền ở security constraint hoặc CSRF fail); `404` (sai context path, servlet mapping hoặc thiếu file tĩnh); `405` (Servlet chưa implement HTTP method tương ứng); `413` (vượt `maxPostSize`/`maxFileSize`); `500` (exception chưa bắt trong Filter/Servlet); `503` (ứng dụng đang tắt/pause, hết worker thread hoặc proxy không nối được container)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Bảo mật trong Servlet Container"
+    questions:
+      - index: 0
+        question: "Bạn áp dụng declarative security qua security constraint, role và authentication mechanism của Jakarta Servlet như thế nào?"
+        knowledge: "Hiểu cơ chế bảo mật khai báo chuẩn của Jakarta Servlet (`web.xml` `<security-constraint>`, `<auth-constraint>`, `<user-data-constraint>` hoặc `@ServletSecurity`): định nghĩa tập URL pattern cần bảo vệ, danh sách `role-name` được phép, yêu cầu kênh mã hóa `CONFIDENTIAL` (ép HTTPS), kết hợp `<login-config>` (`BASIC`, `FORM`, `CLIENT-CERT` hoặc Jakarta Security `HttpAuthenticationMechanism`) liên kết với Security Realm của container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt container-managed authentication với xác thực do ứng dụng hoặc framework tự triển khai như thế nào?"
+        knowledge: "So sánh hai mô hình xác thực: `Container-managed` (Security Realm của Tomcat/Jetty, `<security-constraint>`) thực thi trước khi request chạm vào Servlet/Filter, cung cấp chuẩn `request.getUserPrincipal()`/`isUserInRole()` mà ứng dụng không cần viết code xác thực nhưng kém linh hoạt cho luồng phức tạp như OAuth2/JWT custom; `Application/Framework-managed` (Spring Security Filter Chain) chạy bên trong `Filter` của ứng dụng, di động hoàn toàn giữa các container và dễ tích hợp OIDC/JWT/MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế bảo vệ session cookie, CSRF và luồng logout trong ứng dụng web chạy trên servlet container như thế nào?"
+        knowledge: "Xây dựng phòng vệ toàn diện cho ứng dụng stateful dùng cookie: bật `HttpOnly`, `Secure`, `SameSite=Lax` trên `JSESSIONID` và gọi `changeSessionId()` sau login; đối với mọi request thay đổi trạng thái (`POST`/`PUT`/`DELETE`), kiểm tra Synchronizer Token (CSRF token lưu trong session đối chiếu với header/form ẩn) vì `SameSite=Lax` không bảo vệ hết mọi ngữ cảnh; khi logout dùng `POST` có kiểm tra CSRF rồi gọi `session.invalidate()` và `request.logout()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra quyền truy cập URL theo role và xử lý trường hợp user đã xác thực nhưng không đủ quyền như thế nào?"
+        knowledge: "Kiểm soát phân quyền chính xác theo nguyên tắc deny-by-default: kiểm tra thứ tự và độ bao phủ của `url-pattern` cùng `<http-method>` (cẩn thận bẫy chỉ bảo vệ `GET` trong `<security-constraint>` làm `POST`/`PUT` bị lọt, hoặc đặt `<http-method-omission>` an toàn); phân biệt rõ trạng thái chưa đăng nhập (`401 Unauthorized` chuyển tới trang/flow login) với đã đăng nhập nhưng thiếu role (`403 Forbidden` ghi nhận audit log từ chối truy cập và trả lỗi chuẩn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Chẩn đoán sự cố, Ranh giới Framework và Kiểm thử Tích hợp"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng access log, application log, JMX metric và thread dump để điều tra request chậm hoặc container quá tải như thế nào?"
+        knowledge: "Thực hiện quy trình tương quan bằng chứng từ ngoài vào trong: (1) xem `access log` (kèm `%D`/`%T` thời gian xử lý từng request, status code) để xác định endpoint nào chậm và thời điểm bùng phát; (2) xem `JMX metrics` (Tomcat `ThreadPool` `currentThreadsBusy`/`maxThreads`, `DataSource` active/wait, JVM Heap/GC); (3) chụp chuỗi `thread dump` (`jstack`/`jcmd`) xem các worker thread đang kẹt ở đâu; (4) đối chiếu `application log` tìm exception/timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn nhận diện thread pool exhaustion, stuck thread, connection pool exhaustion và memory pressure từ các dấu hiệu vận hành nào?"
+        knowledge: "Phân biệt 4 triệu chứng quá tải phổ biến trên servlet container: `thread pool exhaustion` khi `currentThreadsBusy == maxThreads` và request mới xếp hàng/timeout; `stuck thread` khi một số worker thread giữ nguyên một stack trace trong nhiều phút (Tomcat `StuckThreadDetectionValve` cảnh báo); `connection pool exhaustion` khi worker thread kẹt ở `DataSource.getConnection()` với `Active == MaxPool`; `memory pressure` khi Old Gen không giảm sau Full GC và thời gian GC pause chiếm tỷ lệ lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn điều tra tình huống ứng dụng trả 503 hoặc ngừng nhận request dù process container vẫn đang chạy như thế nào?"
+        knowledge: "Khoanh vùng nhanh nguyên nhân dịch vụ mất khả năng phục vụ dù PID còn sống: kiểm tra `ServletContext` có deploy thành công hoặc bị `stopped` qua Manager/log không; kiểm tra connector port có còn lắng nghe và `maxConnections` hoặc worker thread pool có bị cạn sạch không; kiểm tra health check trả `503` vì DB/dependency chết khiến Load Balancer loại node khỏi pool; hoặc JVM bị đóng băng do Full GC / deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt lỗi do servlet container, filter, servlet application và framework dispatcher khi một request thất bại như thế nào?"
+        knowledge: "Xác định tầng chịu trách nhiệm dựa trên nơi sinh log, định dạng response và vị trí stack trace: lỗi ở `connector/container` (400 header quá lớn, 413 vượt `maxPostSize`, 404 sai context path) xuất hiện trong container/access log và không vào bất kỳ Filter nào; lỗi ở `Filter` (401/403 security, CORS) cắt mạch trước Servlet; lỗi tại `DispatcherServlet`/framework (404 NoHandlerFoundException, 400 validation, `@ControllerAdvice`) nằm dưới `DispatcherServlet.doDispatch` trong stack trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định ranh giới giữa DispatcherServlet của Spring MVC và servlet container trong mapping, lifecycle, threading và exception handling như thế nào?"
+        knowledge: "Hiểu rõ vai trò `DispatcherServlet` chính là một `HttpServlet` chạy bên trong servlet container: về `mapping`, container chỉ khớp `/` (hoặc `/api/*`) để giao request cho `DispatcherServlet`, rồi `DispatcherServlet` tự dùng `HandlerMapping` định tuyến tới `@Controller`; về `lifecycle`, container gọi `init`/`destroy` trên `DispatcherServlet` để khởi tạo/đóng `WebApplicationContext`; về `threading`, vẫn dùng worker thread pool của container; về `exception`, `@ExceptionHandler` chỉ bắt lỗi bên trong `DispatcherServlet`, còn lỗi từ `Servlet Filter` phải xử lý ở `Filter` hoặc container `<error-page>`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế kiểm thử tích hợp để xác minh servlet mapping, filter order, session, async processing và security behavior trên container thực tế như thế nào?"
+        knowledge: "Xây dựng kiểm thử tích hợp chạy trên container thật (embedded Tomcat/Jetty hoặc Testcontainers với WAR thật thay vì mock `MockHttpServletRequest` vốn bỏ qua nhiều hành vi container): gửi HTTP request thực tế kiểm tra thứ tự ưu tiên mapping và `FilterChain` trên các `DispatcherType` (`REQUEST`/`ERROR`/`ASYNC`), xác nhận cờ `HttpOnly`/`Secure`/`SameSite` của `JSESSIONID`, kiểm tra `startAsync` + timeout `AsyncListener`, và test `401`/`403` từ security constraint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng checklist nghiệm thu triển khai servlet application dựa trên tính đúng đắn HTTP, an toàn, khả năng mở rộng và khả năng chẩn đoán như thế nào?"
+        knowledge: "Tổng hợp bộ tiêu chí production readiness cho ứng dụng Servlet: (1) HTTP đúng chuẩn (mapping chính xác, status code/error page sạch không lộ stack trace, charset/timeout rõ); (2) An toàn (TLS/trusted proxy headers đúng, cookie `HttpOnly`/`Secure`/`SameSite`, chống session fixation/CSRF, giới hạn kích thước upload/body); (3) Mở rộng & vòng đời (stateless/session cluster serializable, thread-safe, `load-on-startup`, shutdown sạch không leak `WebappClassLoader`); (4) Chẩn đoán (access log kèm latency + `trace_id`, JMX/metrics thread & DB pool, health readiness tách liveness)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

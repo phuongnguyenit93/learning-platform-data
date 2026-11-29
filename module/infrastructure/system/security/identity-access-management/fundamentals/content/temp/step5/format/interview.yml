@@ -1,0 +1,487 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm danh tính và Vòng đời tài khoản (Joiner-Mover-Leaver)"
+    questions:
+      - index: 0
+        question: "Bạn định nghĩa danh tính số và phân biệt danh tính, tài khoản, principal và thông tin xác thực trong một hệ thống IAM như thế nào?"
+        knowledge: "Phân tách 4 thực thể nền tảng trong IAM: Digital Identity (tập thuộc tính mô tả một con người hoặc thực thể ngoài đời), Account (bản ghi kỹ thuật đại diện cho danh tính trên một hệ thống/ứng dụng cụ thể), Principal (thực thể đang hoạt động gắn với ngữ cảnh xác thực tại thời điểm gọi), và Credential (bằng chứng bí mật/khóa dùng để chứng minh quyền kiểm soát danh tính)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế quy trình identity proofing cho người dùng đăng ký từ xa như thế nào để cân bằng độ tin cậy, trải nghiệm và nguy cơ giả mạo?"
+        knowledge: "Nguyên tắc Remote Identity Proofing (theo IAL1/IAL2/IAL3): phân tầng mức xác minh theo rủi ro dịch vụ — từ xác minh sở hữu kênh liên hệ (email/SĐT) ở mức cơ bản đến đối chiếu tài liệu định danh, kiểm tra sinh trắc học có chống giả mạo (liveness/deepfake detection) và đối chiếu nguồn tin cậy cho dịch vụ tài chính/nhạy cảm, tránh thu thập giấy tờ thừa khi rủi ro thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào để xác định mức độ bảo đảm danh tính và mức độ bảo đảm xác thực phù hợp với từng loại giao dịch?"
+        knowledge: "Khung phân tầng Assurance Levels (IAL cho độ tin cậy lúc xác minh danh tính ban đầu, AAL cho độ mạnh phương thức xác thực lúc đăng nhập, FAL cho liên kết danh tính): ánh xạ hậu quả tài chính/pháp lý/vận hành của từng loại giao dịch để chọn ngưỡng assurance tương xứng thay vì áp dụng một mức cứng nhắc cho toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức quy trình cấp tài khoản cho nhân sự mới như thế nào để quyền ban đầu phù hợp với vai trò và được phê duyệt đúng thẩm quyền?"
+        knowledge: "Quy trình Joiner (Onboarding) tự động có kiểm soát: đồng bộ dữ liệu nhân sự mới từ HR làm nguồn gốc, ánh xạ vào Birthright Roles tối thiểu theo chức danh/phòng ban (least privilege), định tuyến yêu cầu quyền bổ sung qua quản lý trực tiếp và chủ sở hữu tài nguyên để phê duyệt trước khi ngày bắt đầu có hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi nhân sự chuyển phòng ban hoặc thay đổi trách nhiệm, bạn cập nhật quyền và xử lý quyền cũ như thế nào để tránh tích lũy đặc quyền?"
+        knowledge: "Quy trình Mover chống Privilege Creep: khi thuộc tính phòng ban/vai trò trong HR thay đổi, tự động cấp quyền mới theo vai trò đích đồng thời lập lịch/thu hồi quyền thuộc vai trò cũ (hoặc đặt cửa sổ bàn giao ngắn có ngày hết hạn bắt buộc), kết hợp kiểm tra xung đột Separation of Duties."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo đảm thu hồi tài khoản, phiên và credential khi nhân sự nghỉ việc hoặc hợp đồng kết thúc ra sao?"
+        knowledge: "Quy trình Leaver (Offboarding) tức thì và toàn diện: kích hoạt từ sự kiện chấm dứt hợp đồng trong HR hoặc ngày hết hạn định sẵn để khóa tài khoản tại IdP, thu hồi ngay mọi session/refresh token đang hoạt động, vô hiệu hóa API key/PAT/SSH key, đồng bộ khóa tài khoản SaaS qua SCIM và chuyển giao dữ liệu công việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chọn nguồn dữ liệu danh tính có thẩm quyền nào và xử lý xung đột giữa HR, directory và hệ thống nghiệp vụ như thế nào?"
+        knowledge: "Kiến trúc Authoritative Source of Truth (HR-driven IAM): đặt hệ thống HR làm nguồn chuẩn cho vòng đời và trạng thái làm việc của nhân sự, Enterprise Directory/IdP làm nguồn trung tâm phân phối danh tính xuống ứng dụng đích (một chiều cho thuộc tính lõi), phát hiện sai lệch qua reconciliation job và không cho phép hệ thống con tự ghi đè ngược nguồn gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Vì sao nên dùng định danh bất biến thay cho email hoặc username làm khóa liên kết danh tính giữa các hệ thống?"
+        knowledge: "Nguyên lý Immutable Identifier (như UUID/externalId/OIDC sub): email và username có thể thay đổi theo tên gọi, đổi tên miền công ty hoặc bị tái cấp phát cho người khác trong tương lai — dùng thuộc tính thay đổi làm khóa liên kết gây gãy đồng bộ quyền, mất vết audit hoặc nghiêm trọng hơn là lỗi tái sử dụng danh tính dẫn tới chiếm quyền truy cập (account takeover)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý hai hồ sơ danh tính bị trùng hoặc một người có nhiều tài khoản như thế nào mà vẫn giữ được lịch sử kiểm toán?"
+        knowledge: "Quản trị Identity Correlation & Merging an toàn: phát hiện trùng lặp qua khóa khớp tin cậy, xác định hồ sơ chính và hợp nhất quyền sở hữu có kiểm duyệt; tuyệt đối không xóa cứng lịch sử tài khoản phụ mà đánh dấu trạng thái merged/archived liên kết về danh tính gốc để bảo toàn toàn bộ audit trail truy vết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phát hiện và xử lý orphaned account khi chủ sở hữu đã rời tổ chức hoặc không còn được xác định ra sao?"
+        knowledge: "Kiểm soát Orphaned Accounts: định kỳ đối chiếu danh sách tài khoản trên từng ứng dụng/cloud với danh sách nhân sự/nhà thầu đang hoạt động tại HR/IdP và kiểm tra tài khoản không có owner hoặc không đăng nhập lâu ngày; thực hiện cách ly (disable trước, giữ log điều tra) rồi mới thu hồi và xóa hẳn theo quy trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Xác thực (Authentication), MFA, Mật khẩu và Adaptive Access"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt authentication và authorization như thế nào trong một luồng truy cập từ lúc đăng nhập tới lúc thực hiện hành động?"
+        knowledge: "Tách bạch hai bước liên tiếp trong luồng truy cập: Authentication (AuthN) xác minh bằng chứng danh tính để tạo phiên/token tin cậy trả lời câu hỏi ai đang gọi; Authorization (AuthZ) dùng danh tính đã xác thực cùng vai trò, phạm vi và ngữ cảnh tài nguyên để quyết định có cho phép thực hiện hành động cụ thể hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá độ mạnh của các yếu tố xác thực dựa trên điều gì và kết hợp chúng thành MFA ra sao?"
+        knowledge: "Nguyên lý Multi-Factor Authentication: đánh giá từng yếu tố theo 3 nhóm độc lập (Knowledge, Possession, Inherence) và đặc tính kháng phishing, kháng replay, chống sao chép; MFA thực thụ đòi hỏi tối thiểu hai yếu tố thuộc hai nhóm khác nhau thay vì ghép hai yếu tố cùng nhóm (ví dụ mật khẩu + PIN)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn khi nào cần step-up authentication dựa trên độ nhạy của tài nguyên và rủi ro của giao dịch như thế nào?"
+        knowledge: "Cơ chế Step-up Authentication (Re-authentication theo ngữ cảnh): giữ đăng nhập ban đầu mượt mà cho thao tác đọc thông thường, nhưng buộc xác thực lại bằng yếu tố mạnh (passkey/MFA tươi) khi người dùng truy cập dữ liệu nhạy cảm, thay đổi cấu hình bảo mật (mật khẩu, MFA, API key), phê duyệt giao dịch giá trị lớn hoặc phiên đã cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Vì sao passkey hoặc security key có khả năng chống phishing tốt hơn OTP, và những điều kiện triển khai nào cần được bảo đảm?"
+        knowledge: "Phân biệt Origin-bound Cryptography và Shared-code OTP: OTP (TOTP/SMS) chỉ là chuỗi số tĩnh theo thời gian nên dễ bị proxy AiTM chuyển tiếp thành công; Passkey/FIDO2 ràng buộc chữ ký mật mã với origin và RP ID của trình duyệt, nhưng để chống phishing hoàn toàn phải bảo đảm không hạ cấp sang phương thức khôi phục/MFA yếu hơn và tắt fallback tùy tiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích cơ chế challenge-response của passkey/WebAuthn và cách relying party xác minh credential như thế nào?"
+        knowledge: "Luồng xác thực WebAuthn/FIDO2: Relying Party sinh challenge ngẫu nhiên một lần gửi tới client; authenticator dùng private key gắn với RP ký lên (authenticatorData chứa rpIdHash, flags UP/UV, signCount + hash của clientDataJSON chứa challenge và origin); server kiểm tra challenge chưa dùng, origin hợp lệ, rpIdHash khớp và xác minh chữ ký bằng public key đã đăng ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "TOTP hoạt động dựa trên yếu tố nào, và những rủi ro nào phát sinh từ việc chia sẻ hoặc lưu trữ seed bí mật?"
+        knowledge: "Cơ chế TOTP (RFC 6238): tính HMAC trên shared secret (seed) và bộ đếm thời gian chia theo bước 30 giây, cần dung sai lệch đồng hồ hẹp và chặn replay mã đã dùng; rủi ro chính nằm ở việc seed giống nhau giữa server và thiết bị — nếu lộ secret lúc hiển thị QR, lộ DB server chưa mã hóa hoặc đồng bộ app không an toàn thì kẻ tấn công sinh được mã song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phát hiện và giảm thiểu MFA fatigue hoặc push bombing như thế nào mà không làm gián đoạn người dùng hợp lệ?"
+        knowledge: "Phòng thủ trước MFA Fatigue (Push Bombing): thay nút Approve đơn giản bằng Number Matching (nhập/chọn số hiển thị trên màn hình đăng nhập), hiển thị ngữ cảnh (tên ứng dụng, vị trí, thiết bị), giới hạn tốc độ gửi push và tạm khóa/cảnh báo SOC khi có chuỗi từ chối hoặc hết hạn liên tiếp mà vẫn giữ kênh thay thế cho người dùng hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn password hashing algorithm, salt và work factor như thế nào để bảo vệ mật khẩu khi cơ sở dữ liệu bị lộ?"
+        knowledge: "Chuẩn lưu trữ mật khẩu an toàn: sử dụng hàm KDF memory-hard (ưu tiên Argon2id, tiếp theo scrypt hoặc bcrypt/PBKDF2 khi cần tương thích) để làm chậm tấn công GPU/ASIC offline, gắn salt ngẫu nhiên CSPRNG >= 128 bit riêng từng mật khẩu, benchmark work factor trên hạ tầng thực tế theo ngân sách độ trễ và hỗ trợ rehash-on-login."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xây dựng chính sách mật khẩu dựa trên độ dài, mật khẩu phổ biến/bị lộ và khả năng sử dụng thay vì chỉ dựa vào quy tắc ký tự như thế nào?"
+        knowledge: "Chính sách mật khẩu hiện đại (NIST SP 800-63B): ưu tiên độ dài tối thiểu (hỗ trợ passphrase dài và Unicode/khoảng trắng), chặn mật khẩu phổ biến hoặc đã rò rỉ trong breach list, cho phép password manager/paste, bỏ ép buộc quy tắc ký tự phức tạp hình thức và bỏ đổi mật khẩu định kỳ vô cớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn chống credential stuffing và brute-force login bằng rate limiting, risk signal và kiểm soát theo tài khoản ra sao?"
+        knowledge: "Phòng thủ đa lớp chống tấn công đăng nhập tự động: áp dụng rate limiting/progressive delay theo nhiều chiều (cặp IP+account, subnet/ASN, account đích) để tránh Self-DoS do khóa cứng toàn cục; kết hợp kiểm tra mật khẩu đã lộ, tín hiệu bot/thiết bị bất thường và kích hoạt challenge hoặc step-up MFA có chọn lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế quy trình account recovery như thế nào để người dùng hợp lệ lấy lại quyền truy cập mà kẻ tấn công không thể dễ dàng chiếm tài khoản?"
+        knowledge: "Nguyên tắc thiết kế Account Recovery cân bằng và đồng đẳng bảo mật: dùng reset token CSPRNG lưu dạng hash có TTL ngắn và dùng một lần, cung cấp nhiều phương án dự phòng đã đăng ký trước (recovery codes, backup authenticator), không cho khôi phục làm vô hiệu hóa MFA mạnh chỉ bằng một kênh yếu, và thông báo ngay cho kênh liên hệ cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xác minh danh tính khi đặt lại MFA hoặc thay đổi thông tin khôi phục như thế nào để tránh biến help desk thành đường vòng xác thực?"
+        knowledge: "Chống Social Engineering qua Help Desk: cấm hỗ trợ viên tắt MFA chỉ dựa trên thông tin cá nhân dễ tra cứu; yêu cầu bằng chứng dự phòng (recovery code/yếu tố thứ cấp) hoặc quy trình xác minh danh tính nghiêm ngặt có phê duyệt kép, áp dụng thời gian chờ (cooling-off) kèm cảnh báo tới kênh cũ và ghi audit đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sử dụng adaptive authentication và risk-based access để đánh giá vị trí, thiết bị, hành vi và độ nhạy tài nguyên như thế nào?"
+        knowledge: "Cơ chế Adaptive / Risk-based Access: tổng hợp nhiều tín hiệu độc lập (thiết bị đã quản lý/quen thuộc, IP reputation, impossible travel, hành vi truy cập và độ nhạy tài nguyên đích) thành điểm rủi ro động tại thời điểm đăng nhập và trong phiên để quyết định cho phép mượt, yêu cầu step-up MFA hay chặn truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định mức độ tin cậy của thiết bị trước khi cấp quyền truy cập và xử lý thiết bị không đạt posture policy ra sao?"
+        knowledge: "Kiểm soát Device Trust & Posture (MDM/EDR signals): xác minh danh tính phần cứng của thiết bị (device certificate/TPM attestation) kết hợp trạng thái tuân thủ (OS cập nhật, mã hóa ổ đĩa, không jailbreak/root, có EDR đang chạy); với thiết bị không đạt chuẩn thì từ chối truy cập tài nguyên nhạy cảm hoặc chỉ cấp quyền hạn chế kèm hướng dẫn khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý Phiên (Session) và Token"
+    questions:
+      - index: 0
+        question: "Session fixation xảy ra trong tình huống nào và bạn ngăn kẻ tấn công tái sử dụng session identifier trước đăng nhập như thế nào?"
+        knowledge: "Cơ chế Session Fixation: xảy ra khi ứng dụng chấp nhận session ID có sẵn (từ URL hoặc cookie gài trước) và giữ nguyên ID đó sau khi nạn nhân đăng nhập; phòng chống triệt để bằng cách không chấp nhận session ID từ URL và luôn sinh mới hoàn toàn session ID (kèm hủy phiên cũ) ngay khi xác thực thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cấu hình cookie session với Secure, HttpOnly và SameSite như thế nào cho từng luồng truy cập?"
+        knowledge: "Cấu hình thuộc tính bảo vệ Cookie: luôn bật Secure (chỉ gửi qua HTTPS) và HttpOnly (ngăn JavaScript đọc qua XSS); chọn SameSite=Strict cho cổng quản trị/ứng dụng nội bộ ít liên kết ngoài, SameSite=Lax cho web app thông thường (cho phép điều hướng top-level GET từ OIDC/link), và chỉ dùng SameSite=None+Secure khi bắt buộc cross-site nhúng kèm lớp chống CSRF khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi xác thực thành công hoặc thay đổi đặc quyền, vì sao cần thay session identifier và bạn thực hiện việc đó ra sao?"
+        knowledge: "Nguyên tắc Session Regeneration tại ranh giới tin cậy: bất kỳ thay đổi trạng thái tin cậy nào (anonymous -> authenticated, user -> admin/step-up) đều phải cấp session ID mới ngẫu nhiên từ CSPRNG, sao chép state cần thiết sang phiên mới rồi xóa ngay bản ghi phiên cũ trên store và ghi đè cookie mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn idle timeout, absolute timeout và giới hạn thời gian phiên quản trị dựa trên mức rủi ro như thế nào?"
+        knowledge: "Thiết lập Timeout theo mức nhạy cảm: Idle Timeout đóng phiên bỏ quên sau khoảng không hoạt động (ví dụ 15–30 phút cho ứng dụng nhạy cảm), Absolute Timeout buộc xác thực lại sau tuổi phiên tối đa bất kể có hoạt động; riêng phiên quản trị/đặc quyền cần timeout rất ngắn và kiểm tra step-up thường xuyên hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế logout cục bộ và logout liên kết SSO như thế nào để phiên ở các hệ thống liên quan được xử lý nhất quán?"
+        knowledge: "Phân tách Local Logout và Federated Single Logout (SLO): đăng xuất cục bộ phải xóa state phiên trên server/cache chứ không chỉ xóa cookie; đăng xuất SSO cần gọi RP-Initiated Logout tới IdP và kích hoạt Back-channel Logout (hoặc Front-channel/SAML SLO) để thông báo thu hồi đồng bộ tới các ứng dụng đang giữ phiên liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thu hồi session hoặc token đã cấp khi tài khoản bị xâm nhập mà không buộc toàn bộ người dùng đăng nhập lại như thế nào?"
+        knowledge: "Thu hồi có mục tiêu theo User/Session (Targeted Revocation): gắn session_id và token_version (hoặc epoch) riêng theo từng user/session; khi một tài khoản bị xâm nhập chỉ cần xóa tập phiên của user đó trong session store, thu hồi refresh token family và tăng user token_version trong cache phân tán (hoặc dùng OAuth revocation/introspection) mà không làm ảnh hưởng người dùng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt access token và refresh token về mục đích, thời hạn sống và nơi lưu trữ như thế nào?"
+        knowledge: "Phân tách vòng đời Token: Access Token mang quyền truy cập ngắn hạn (vài phút) gửi tới Resource Server; Refresh Token có quyền xin cấp lại access token với thời hạn dài hơn, chỉ gửi tới Authorization Server; trên Web nên giữ cả hai ở tầng BFF/HttpOnly cookie thay vì localStorage, trên Mobile dùng Keychain/Keystore an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn triển khai refresh token rotation và phát hiện reuse để hạn chế replay hoặc đánh cắp token ra sao?"
+        knowledge: "Cơ chế Refresh Token Rotation + Reuse Detection: gắn các refresh token vào một family_id và chỉ cho phép mỗi refresh token dùng đúng một lần để đổi lấy token mới; nếu một refresh token đã xoay vòng bị gửi lại lần hai, Auth Server kết luận có sự đánh cắp/replay và lập tức thu hồi toàn bộ token family của phiên đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi xác minh JWT, bạn kiểm tra chữ ký, thuật toán, issuer, audience và thời hạn như thế nào để tránh chấp nhận token sai ngữ cảnh?"
+        knowledge: "Quy trình JWT Validation nghiêm ngặt: khóa chặt danh sách thuật toán cho phép ở cấu hình server (chặn alg=none và nhầm lẫn khóa đối xứng/bất đối xứng), kiểm tra chữ ký bằng key tin cậy từ JWKS theo kid hợp lệ, và xác minh đầy đủ iss (đúng IdP), aud (đúng API/client này), exp và nbf (kèm dung sai lệch đồng hồ nhỏ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn lựa chọn opaque token hay self-contained token dựa trên nhu cầu introspection, thu hồi, khả năng mở rộng và độ trễ như thế nào?"
+        knowledge: "Đánh đổi Opaque Token vs Self-contained JWT: Opaque token giấu hoàn toàn claim nội bộ và thu hồi tức thì qua Token Introspection nhưng tăng lưu lượng/độ trễ tra cứu về Auth Server; JWT xác minh cục bộ không trạng thái nhanh và dễ mở rộng ngang nhưng khó thu hồi tức thời trước khi hết hạn (cần TTL ngắn hoặc kết hợp revocation list/BFF)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt scope và audience, và làm thế nào để ngăn access token được dùng cho API ngoài dự kiến?"
+        knowledge: "Ràng buộc kép Audience và Scope: Audience (aud) chỉ định rõ Resource Server/API nào được phép chấp nhận token (ngăn token của Service A bị replay sang Service B — confused deputy), còn Scope giới hạn hành động/dữ liệu trong API đó; Resource Server phải từ chối mọi token không chứa đúng aud của mình và kiểm tra scope tương ứng endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn bảo vệ token trong ứng dụng trình duyệt như thế nào trước XSS, rò rỉ qua URL, log hoặc storage phía client?"
+        knowledge: "Bảo vệ Token trên Browser: tránh lưu token trong localStorage/sessionStorage (dễ bị đánh cắp nếu có XSS) bằng kiến trúc Backend-for-Frontend (BFF) giữ token ở server và chỉ cấp HttpOnly/Secure/SameSite cookie cho trình duyệt; tránh luồng Implicit trả token trên URL fragment, áp dụng CSP chặt và redaction log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "OAuth 2.0, OpenID Connect, SAML và Liên kết danh tính (SCIM)"
+    questions:
+      - index: 0
+        question: "OAuth 2.0 giải quyết bài toán ủy quyền nào, và vì sao không nên mặc định xem access token là bằng chứng đăng nhập người dùng?"
+        knowledge: "Bản chất Delegation của OAuth 2.0: cấp quyền có giới hạn cho client truy cập tài nguyên thay mặt chủ sở hữu mà không cần chia sẻ mật khẩu; Access Token chỉ dành cho Resource Server (có thể là opaque hoặc do client khác chuyển tiếp), không chứng minh người dùng vừa đăng nhập trực tiếp tại thời điểm đó với client — xác thực phải dùng OIDC ID Token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế Authorization Code Flow với PKCE như thế nào cho public client để giảm nguy cơ interception và code injection?"
+        knowledge: "Cơ chế Authorization Code + PKCE (RFC 7636): trước khi chuyển hướng sang Auth Server, client sinh code_verifier ngẫu nhiên và gửi bản băm SHA-256 (code_challenge) kèm yêu cầu; ở bước đổi token tại token endpoint phải gửi lại code_verifier gốc để chứng minh chính thực thể khởi tạo luồng là bên đổi mã, vô hiệu hóa mã bị chặn trên đường trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi nào nên dùng Client Credentials Flow và làm thế nào để giới hạn quyền của client đại diện cho workload?"
+        knowledge: "Phạm vi dùng Client Credentials Flow: dành riêng cho giao tiếp machine-to-machine không có người dùng tương tác (backend service, cron job) tự hành động nhân danh chính mình; giới hạn quyền bằng cách cấp client_id riêng từng service, gán scope/audience tối thiểu, dùng xác thực mạnh (mTLS/private_key_jwt thay vì secret tĩnh) và token TTL ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Device Authorization Grant phù hợp với loại thiết bị nào và bạn kiểm soát rủi ro phishing hoặc nhập sai user code ra sao?"
+        knowledge: "Đặc thù OAuth 2.0 Device Authorization Grant (RFC 8628): dùng cho thiết bị không có trình duyệt hoặc nhập liệu hạn chế (Smart TV, CLI, IoT); phòng ngừa device-code phishing bằng cách hiển thị rõ tên ứng dụng, phạm vi quyền và cảnh báo chỉ xác nhận khi chính người dùng chủ động mở luồng trên thiết bị, kèm TTL user_code ngắn và rate limit polling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong OpenID Connect, ID token khác access token ở mục đích sử dụng và đối tượng nhận như thế nào?"
+        knowledge: "Phân biệt hai loại Token trong OIDC: ID Token luôn là JWT có chữ ký gửi riêng cho Client/Relying Party (aud = client_id) để xác nhận danh tính và ngữ cảnh xác thực người dùng (sub, auth_time, amr, nonce); Access Token dành cho Resource Server (aud = API) để ủy quyền truy cập tài nguyên và client không nên tự giải mã để thay ID Token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng state và nonce để bảo vệ các luồng OAuth/OIDC trước CSRF, login injection và replay như thế nào?"
+        knowledge: "Hai tham số bảo vệ luồng OIDC/OAuth: state là giá trị ngẫu nhiên CSPRNG gắn với phiên trình duyệt trước khi redirect để kiểm chứng callback (chống CSRF và ép đăng nhập tài khoản của attacker); nonce là giá trị ngẫu nhiên gửi kèm request và được IdP ký nhúng vào ID Token để gắn chặt ID Token với phiên hiện tại, chống replay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát redirect URI trong OAuth/OIDC ra sao để ngăn open redirect và authorization code bị gửi tới địa chỉ không tin cậy?"
+        knowledge: "Quy tắc Strict Redirect URI Matching: đăng ký trước danh sách redirect URI chính xác tuyệt đối tại Auth Server (exact string match kể cả scheme, host, port và path — cấm wildcard domain hoặc khớp tiền tố lỏng lẻo), luôn dùng HTTPS (trừ loopback cục bộ đặc thù của native app) và không ghép tham số chuyển hướng mở không kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "SAML assertion chứa những thông tin nào và service provider cần xác minh điều gì trước khi tạo phiên đăng nhập?"
+        knowledge: "Cấu trúc và Xác minh SAML 2.0 Assertion: chứa thông tin Issuer, Subject/NameID, Conditions (thời hạn NotBefore/NotOnOrAfter, AudienceRestriction), AuthnStatement và Attributes; SP bắt buộc kiểm tra chữ ký XML (chống XML Signature Wrapping — XSW), chứng thư ký khớp IdP metadata, Audience khớp SP EntityID, thời hạn, InResponseTo khớp request và lưu Assertion ID đã dùng chống replay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết lập trust giữa identity provider và service provider như thế nào, bao gồm metadata, signing certificate và audience restriction?"
+        knowledge: "Thiết lập Federation Trust (SAML/OIDC): trao đổi metadata qua kênh tin cậy (EntityID/Issuer, endpoint URL, JWKS URI hoặc X.509 signing certificate), khóa cứng phạm vi Audience chỉ chấp nhận token/assertion phát hành cho đúng SP của mình, và chuẩn bị quy trình xoay vòng certificate/key song song (overlapping keys) để không gián đoạn SSO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi một người dùng bị vô hiệu hóa tại identity provider, bạn bảo đảm quyền truy cập liên kết ở các ứng dụng SaaS được thu hồi kịp thời ra sao?"
+        knowledge: "Đồng bộ Thu hồi truy cập Liên kết (Federated Deprovisioning): chỉ chặn đăng nhập mới tại IdP không tự ngắt ngay phiên cục bộ đã tồn tại trên SaaS; cần kết hợp đồng bộ trạng thái active=false qua SCIM, kích hoạt Back-channel Logout / Continuous Access Evaluation (CAE/CAEP) nếu hỗ trợ, và giữ thời hạn phiên/refresh token cục bộ trên SaaS đủ ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng SCIM để tự động provisioning và deprovisioning danh tính giữa hệ thống nguồn và ứng dụng đích như thế nào?"
+        knowledge: "Giao thức SCIM 2.0 (RFC 7643/7644): chuẩn hóa REST API giữa IdP/IGA và SaaS để tự động tạo mới (POST /Users), cập nhật thuộc tính/nhóm (PUT/PATCH), và vô hiệu hóa/xóa (active=false hoặc DELETE) theo vòng đời nhân sự; giúp loại bỏ tạo tài khoản thủ công, đồng bộ thay đổi nhóm quyền và khóa quyền kịp thời khi nghỉ việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý sự cố SCIM khi một lần cập nhật thất bại giữa chừng hoặc retry tạo ra tài khoản trùng như thế nào?"
+        knowledge: "Độ tin cậy và Idempotency trong SCIM Sync: dùng externalId bất biến làm khóa đối chiếu trước khi tạo mới (tránh trùng tài khoản khi retry hoặc đổi email), triển khai hàng đợi retry với exponential backoff và dead-letter queue, ghi nhận trạng thái đồng bộ lỗi để cảnh báo và chạy job reconciliation định kỳ đối chiếu chênh lệch giữa nguồn và đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Mô hình phân quyền (RBAC, ABAC, ReBAC) và Chính sách truy cập"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế RBAC để ánh xạ trách nhiệm công việc thành role và permission mà không tạo quá nhiều role đặc thù ra sao?"
+        knowledge: "Thiết kế RBAC sạch và bền vững: định nghĩa permission chi tiết theo cặp resource:action gắn với chức năng hệ thống, nhóm chúng thành số lượng hữu hạn các vai trò dựa trên chức năng công việc thực tế (functional/job roles), và tách phần điều kiện theo dữ liệu/phạm vi dự án ra khỏi tên role."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi role explosion xuất hiện do nhiều ngoại lệ nghiệp vụ, bạn tái cấu trúc role và xử lý quyền tạm thời như thế nào?"
+        knowledge: "Khắc phục Role Explosion: phân rã vai trò cồng kềnh thành các Core Roles nhỏ ổn định kết hợp với tham số hóa phạm vi (scoped roles trên từng org/project) hoặc điều kiện ABAC/ReBAC thay vì nhân bản role cho từng ngoại lệ; các nhu cầu ngoại lệ ngắn hạn xử lý qua cơ chế cấp quyền tạm thời có thời hạn (JIT) và tự động thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng ABAC với subject, resource, action và environmental attributes để quyết định truy cập theo ngữ cảnh ra sao?"
+        knowledge: "Đánh giá chính sách ABAC: viết rule khai báo so khớp thuộc tính từ nguồn tin cậy của Subject (phòng ban, clearance, trạng thái), Resource (owner, tenant, classification, trạng thái bản ghi), Action (read, approve, export) và Environment (IP nội bộ, device posture, giờ làm việc) để thực thi kiểm soát linh hoạt mà không cần tạo vai trò tĩnh cho mọi tình huống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong trường hợp quyền phụ thuộc quan hệ như chủ sở hữu, thành viên nhóm hoặc người được chia sẻ, bạn áp dụng ReBAC như thế nào?"
+        knowledge: "Mô hình Relationship-Based Access Control (ReBAC — như Zanzibar): mô tả quyền truy cập bằng đồ thị quan hệ có hướng giữa User, Group/Team và Resource hierarchy (owner, editor, viewer, parent_folder); quyết định truy cập được tính bằng cách kiểm tra xem có đường dẫn quan hệ hợp lệ từ chủ thể tới tài nguyên hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tách Policy Enforcement Point và Policy Decision Point trong kiến trúc authorization để các hệ thống thực thi chính sách nhất quán ra sao?"
+        knowledge: "Kiến trúc tách PEP/PDP: PEP nằm tại gateway/API/domain layer để chặn yêu cầu, thu thập ngữ cảnh tin cậy và thực thi quyết định; PDP đánh giá chính sách tập trung (từ PAP/policy bundle) kết hợp thuộc tính từ PIP để trả Allow/Deny nhất quán trên mọi dịch vụ và giao thức (REST, GraphQL, RPC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định quy tắc deny-by-default và xử lý xung đột giữa policy cho phép với policy từ chối như thế nào?"
+        knowledge: "Quy tắc đánh giá chính sách an toàn: áp dụng mặc định từ chối (Deny-by-default) khi không khớp bất kỳ quy tắc Allow nào hoặc khi policy engine lỗi/thiếu thuộc tính (fail-closed); khi nhiều quy tắc cùng khớp thì áp dụng Deny-Overrides để mọi rào cản cấm tường minh luôn thắng quy tắc cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát quyền kế thừa từ group, folder hoặc resource cha để tránh một thay đổi cấu trúc vô tình mở rộng truy cập ra sao?"
+        knowledge: "Kiểm soát Inheritance Blast Radius: đặt giới hạn phạm vi kế thừa rõ ràng theo ranh giới tenant/workspace, tách biệt nhóm quản trị hệ thống khỏi nhóm nghiệp vụ, cung cấp cơ chế break-inheritance hoặc explicit deny cho tài nguyên nhạy cảm, và hiển thị cảnh báo/preview tác động khi di chuyển folder hoặc thêm thành viên vào nhóm cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn áp dụng separation of duties cho các quy trình tạo, phê duyệt và thực hiện giao dịch nhạy cảm như thế nào?"
+        knowledge: "Thực thi Separation of Duties (SoD): áp dụng Static SoD ở tầng gán vai trò để chặn giữ đồng thời các vai trò xung đột (như Đề xuất thanh toán và Phê duyệt thanh toán), kết hợp Dynamic SoD tại thời điểm giao dịch để kiểm tra người phê duyệt/thực thi (approver_id != creator_id) khác với người tạo bản ghi đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản lý Đặc quyền (PAM), Access Review và Danh tính bên ngoài"
+    questions:
+      - index: 0
+        question: "Bạn triển khai just-in-time access để cấp quyền quản trị trong thời gian ngắn, có lý do và có phê duyệt như thế nào?"
+        knowledge: "Mô hình Just-in-Time (JIT) Privileged Access / Zero Standing Privileges: loại bỏ quyền admin thường trực (standing access); khi cần thao tác quản trị, kỹ sư gửi yêu cầu gắn ticket/lý do và phạm vi hẹp, được phê duyệt (hoặc auto-approve theo chính sách rủi ro thấp kèm step-up MFA), cấp quyền trong cửa sổ TTL ngắn rồi tự động thu hồi khi hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức Privileged Access Management để kiểm soát tài khoản admin, credential vault và phiên truy cập đặc quyền ra sao?"
+        knowledge: "Kiến trúc PAM cốt lõi: tách tài khoản quản trị riêng khỏi tài khoản làm việc hàng ngày, đưa mật khẩu/SSH key đặc quyền vào Credential Vault để tự động checkout và xoay vòng sau sử dụng, đi qua Bastion/Privileged Session Proxy (không lộ bí mật gốc ra máy trạm) và bảo vệ bằng MFA kháng phishing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn luân chuyển secret trong vault như thế nào để cập nhật credential ở workload mà không gây gián đoạn dịch vụ?"
+        knowledge: "Kỹ thuật Zero-downtime Secret Rotation: hỗ trợ song song hai credential hợp lệ (dual-credential / overlapping validity window) hoặc cấp dynamic secret ngắn hạn theo từng lease từ vault; workload tự động làm mới secret trước khi hết hạn (hoặc nhận thông báo reload an toàn), xác minh kết nối mới thành công rồi vault mới thu hồi credential cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế tài khoản break-glass cho tình huống khẩn cấp như thế nào để vừa sẵn sàng sử dụng vừa được giám sát nghiêm ngặt?"
+        knowledge: "Thiết kế Break-glass Emergency Accounts: độc lập với SSO/IdP chính (tránh phụ thuộc vòng tròn khi IdP sập), bảo vệ bằng mật khẩu dài chia mảnh hoặc FIDO2 hardware key niêm phong vật lý/vault ngoại tuyến, bị chặn sử dụng thường ngày và phát cảnh báo ưu tiên cao tức thì tới SOC/lãnh đạo kèm kiểm toán bắt buộc ngay khi có lượt đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn ghi nhận và kiểm toán phiên quản trị đặc quyền như thế nào để có thể truy vết hành động mà vẫn bảo vệ dữ liệu nhạy cảm?"
+        knowledge: "Giám sát Privileged Session Recording & Auditing: ghi nhật ký lệnh CLI, truy vấn DB và lịch sử phiên qua bastion/proxy gắn chặt với danh tính gốc trước khi nâng quyền và ticket lý do; áp dụng che mờ (redaction) hoặc tách quyền xem bản ghi phiên chứa PII/bí mật khách hàng và bảo vệ log trong kho chống sửa đổi (WORM)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức access review định kỳ theo chủ sở hữu tài nguyên, mức độ rủi ro và thay đổi vai trò như thế nào?"
+        knowledge: "Quy trình Access Certification / Review hiệu quả: phân nhịp rà soát theo mức rủi ro (hàng quý cho quyền admin/dữ liệu nhạy cảm, 6–12 tháng cho quyền thường), giao đúng Resource Owner hoặc Line Manager đánh giá kèm bối cảnh sử dụng thực tế (last used, thay đổi vai trò) để tránh duyệt mù (rubber-stamping), và tự động thu hồi các quyền không được xác nhận gia hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý danh tính của nhà thầu, đối tác và người dùng bên ngoài như thế nào để giới hạn phạm vi, thời hạn và sponsor chịu trách nhiệm?"
+        knowledge: "Quản trị External / Contractor Identities: tách biệt phân vùng hoặc gắn nhãn rõ danh tính ngoài trong directory, bắt buộc gán Internal Sponsor chịu trách nhiệm gia hạn định kỳ và ngày hết hạn hợp đồng mặc định (auto-expire), chỉ cấp quyền theo mô hình least privilege vào đúng tài nguyên dự án liên kết (B2B federation) và bắt buộc MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Danh tính Workload và Non-Human Identities"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế workload identity cho service, job và agent tự động như thế nào để tránh phụ thuộc vào tài khoản người dùng cá nhân?"
+        knowledge: "Tách bạch Workload Identity khỏi Human Account: cấp định danh máy riêng (service account, IAM role, SPIFFE ID) gắn với đơn vị triển khai cụ thể thay vì dùng tài khoản nhân viên (dễ gãy khi nghỉ việc và né MFA); phân định rõ khi nào workload hành động bằng quyền của chính nó và khi nào ủy quyền theo ngữ cảnh người dùng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những rủi ro nào phát sinh khi workload dùng API key hoặc client secret tĩnh, và bạn thay thế chúng bằng cơ chế nào?"
+        knowledge: "Điểm yếu của Static Long-lived Secrets: dễ rò rỉ qua Git repo, log, biến môi trường hoặc ảnh container, khó xác định ai thực sự đang giữ bản sao và gây gián đoạn khi xoay vòng; thay thế bằng thông tin xác thực ngắn hạn tự động xoay vòng như mTLS với chứng chỉ ephemeral, OIDC Workload Identity Federation hoặc short-lived IAM token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết lập workload identity federation giữa môi trường triển khai và cloud provider như thế nào để tránh lưu credential dài hạn?"
+        knowledge: "Cơ chế Workload Identity Federation (OIDC/Token Exchange): nền tảng chạy workload (CI/CD runner, Kubernetes pod) phát hành một JWT/OIDC token ngắn hạn đã ký chứng minh danh tính workload; Cloud Provider xác minh chữ ký qua OIDC trust relationship và kiểm tra claim điều kiện (repo, branch, namespace, service account) trước khi đổi lấy cloud access token tạm thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý machine identity và chứng thư số cho thiết bị, service hoặc workload như thế nào, bao gồm cấp phát, gia hạn và thu hồi?"
+        knowledge: "Vòng đời Machine Identity / Certificate Management: tự động hóa hoàn toàn việc cấp phát qua cơ chế chứng thực nền tảng (node attestation, ACME, SPIFFE/SPIRE, cert-manager), dùng chứng thư thời hạn ngắn (vài giờ đến vài ngày) để tự động gia hạn mượt trước khi hết hạn và giảm nhu cầu kiểm tra CRL phức tạp, kèm quy trình thu hồi khẩn cấp khi workload/node bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm kê non-human identities ra sao để phát hiện service account không còn chủ sở hữu, quyền dư thừa hoặc credential quá hạn?"
+        knowledge: "Quản trị Non-Human Identity (NHI) Inventory: xây dựng danh mục tập trung cho toàn bộ service account, OAuth app, API key, token và certificate kèm metadata owner bắt buộc, mục đích và ngày tạo/sử dụng gần nhất; tự động cảnh báo hoặc khóa các NHI mồ côi chủ sở hữu, không hoạt động quá ngưỡng, còn dùng static secret cũ hoặc nắm quyền quá rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giới hạn quyền và phạm vi token cho giao tiếp machine-to-machine như thế nào để một workload bị xâm nhập không thể truy cập lan rộng?"
+        knowledge: "Thu hẹp Blast Radius trong Machine-to-Machine Access: áp dụng nguyên tắc mỗi workload một định danh riêng (không dùng chung service account), giới hạn chặt audience và scope tối thiểu ở token, kết hợp sender-constrained token (mTLS-bound/DPoP) để token đánh cắp không dùng được từ host khác và ràng buộc chính sách mạng/mTLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm toán, Zero Trust, Multi-tenancy và Đo lường IAM"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế audit trail cho thay đổi role, group membership, policy, MFA và đặc quyền như thế nào để điều tra được ai đã làm gì và khi nào?"
+        knowledge: "Thiết kế IAM Audit Trail chuẩn điều tra: ghi nhật ký có cấu trúc mọi sự kiện điều khiển danh tính và quyền (ai thực hiện — actor và delegated principal nếu có, thời điểm UTC, đối tượng chịu tác động, giá trị trước và sau thay đổi, ticket/lý do, IP/thiết bị và correlation_id), đồng thời tách sạch bí mật/token thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tương quan sự kiện đăng nhập, thay đổi quyền và hành động trên tài nguyên trong SIEM như thế nào để phát hiện account takeover?"
+        knowledge: "Phát hiện chuỗi tấn công qua SIEM Correlation: ghép nối chuỗi sự kiện theo danh tính và phiên (ví dụ đăng nhập từ IP/thiết bị bất thường hoặc MFA fatigue thành công -> thêm MFA/email khôi phục mới -> nâng quyền/tạo API key -> truy cập/xuất lượng lớn dữ liệu nhạy cảm) để kích hoạt cảnh báo sớm và tự động cô lập phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo vệ log IAM khỏi bị sửa hoặc xóa bởi chính tài khoản quản trị đang bị điều tra như thế nào?"
+        knowledge: "Bảo vệ tính toàn vẹn của Audit Log (Tamper-Resistance): đẩy log IAM theo thời gian thực ra ngoài hệ thống nguồn sang kho lưu trữ ghi một lần chống sửa xóa (WORM / Object Lock) ở tài khoản bảo mật tách biệt; áp dụng Separation of Duties cấm admin vận hành IAM có quyền xóa/tắt logging hoặc sửa chính sách lưu trữ log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cân bằng yêu cầu giám sát danh tính với quyền riêng tư khi log có IP, vị trí, thiết bị và hành vi người dùng như thế nào?"
+        knowledge: "Cân bằng Security Monitoring và Privacy (Data Minimization trong Logging): chỉ ghi các trường thực sự cần cho phát hiện bất thường và kiểm toán, đặt lịch retention ngắn cho telemetry hành vi chi tiết, áp dụng pseudonymization (token/hash định danh khi phân tích thống kê) và hạn chế quyền truy vấn log thô chỉ cho đội bảo mật có lý do điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Zero Trust thay đổi quyết định cấp quyền theo danh tính, thiết bị, ngữ cảnh và tình trạng rủi ro trong suốt phiên ra sao?"
+        knowledge: "Nguyên lý Continuous Verification trong Zero Trust: loại bỏ giả định tin cậy ngầm dựa trên vị trí mạng nội bộ hay phiên đăng nhập cũ; mọi yêu cầu truy cập đều phải đánh giá động tổ hợp danh tính, mức xác thực, tình trạng tuân thủ thiết bị và tín hiệu rủi ro theo thời gian thực, sẵn sàng thu hồi hoặc buộc step-up giữa phiên nếu rủi ro tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn cô lập danh tính và dữ liệu giữa các tenant trong môi trường SaaS như thế nào để ngăn truy cập chéo do lỗi policy hoặc cấu hình?"
+        knowledge: "Kiến trúc Multi-Tenant IAM Isolation: gắn bất biến tenant_id từ lớp xác thực tin cậy ở server vào mọi quyết định authorization và truy vấn dữ liệu (kèm DB Row-Level Security làm lớp dự phòng); cô lập riêng cấu hình IdP/SSO, role, API key và secret theo từng tenant, và kiểm thử tự động các kịch bản truy cập chéo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế quy trình yêu cầu, phê duyệt, cấp và tự động hết hạn quyền truy cập như thế nào để giảm thao tác thủ công?"
+        knowledge: "Tự động hóa Access Governance Workflow: xây dựng danh mục gói quyền tự phục vụ (catalog) gắn chủ sở hữu phê duyệt rõ ràng, kiểm tra tự động điều kiện SoD trước khi duyệt, tự động provisioning qua API/SCIM/IaC ngay sau phê duyệt và gắn TTL hết hạn bắt buộc cho các quyền đặc thù hoặc dự án ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đo lường hiệu quả chương trình IAM bằng các chỉ số như thời gian thu hồi quyền, quyền dư thừa, MFA coverage và tài khoản mồ côi ra sao?"
+        knowledge: "Hệ thống IAM Metrics & KRIs: đo Time-to-Deprovision (thời gian từ lúc nghỉ việc đến khi khóa xong 100% tài khoản/phiên), tỷ lệ phủ MFA kháng phishing trên user và admin, tỷ lệ tài khoản dùng standing privilege vs JIT, số lượng orphaned accounts/NHI không chủ sở hữu, tỷ lệ hoàn thành access review đúng hạn và mật độ quyền chưa từng sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

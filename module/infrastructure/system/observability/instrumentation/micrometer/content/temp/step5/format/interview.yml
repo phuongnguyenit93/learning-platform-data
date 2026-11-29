@@ -1,0 +1,982 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng đo lường ứng dụng Java và kiến trúc Micrometer"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Micrometer giải quyết nhu cầu đo lường ứng dụng Java khác với việc tự ghi log số liệu như thế nào?"
+        knowledge: "Ưu thế của thư viện đo lường dạng số liệu (Micrometer metrics) so với việc parse log để thống kê: metrics tổng hợp trực tiếp trong bộ nhớ theo thời gian thực với chi phí CPU/I/O cực thấp, không bị mất mẫu khi log bị sampling/drop và cho phép truy vấn toán học nhanh (rate, quantile)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt metrics, logs và traces qua những loại câu hỏi vận hành mà từng loại dữ liệu có thể trả lời ra sao?"
+        knowledge: "Phân tách vai trò ba trụ cột Observability: Metrics trả lời \"hệ thống có đang khỏe không, tỷ lệ lỗi/độ trễ là bao nhiêu\" với chi phí lưu trữ nhỏ; Traces trả lời \"request cụ thể chậm/lỗi ở hop nào trong chuỗi phân tán\"; Logs trả lời \"chi tiết ngữ cảnh, payload hoặc stacktrace tại thời điểm xảy ra sự kiện\"."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định các tín hiệu quan trọng cần đo cho một dịch vụ Java trước khi lựa chọn loại meter như thế nào?"
+        knowledge: "Phương pháp xác định tín hiệu đo cốt lõi trước khi chọn loại meter: áp dụng khung RED (Rate, Errors, Duration) cho các điểm tiếp nhận request/job và USE (Utilization, Saturation, Errors) cho tài nguyên bên trong (thread pool, DB pool, queue, JVM), rồi mới ánh xạ sang Counter, Gauge hay Timer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng mục tiêu instrumentation từ SLI và SLO thay vì đo mọi biến có sẵn trong ứng dụng ra sao?"
+        knowledge: "Thiết kế instrumentation theo định hướng SLI/SLO (Goal-driven instrumentation): xuất phát từ các hành trình người dùng và cam kết chất lượng (availability, latency threshold) để quyết định phép đo nào mang lại giá trị vận hành, tránh đo tràn lan mọi getter/biến nội bộ gây nhiễu và tốn TSDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt dữ liệu về hành vi người dùng, hiệu năng ứng dụng và mức sử dụng tài nguyên khi thiết kế metric như thế nào?"
+        knowledge: "Phân loại ba nhóm số đo bổ trợ nhau: Business/User metrics (số đơn hàng, thanh toán thành công/thất bại), Application performance metrics (thời gian xử lý API, tỷ lệ 5xx, cache hit) và Resource/Runtime metrics (JVM heap, GC pause, CPU, thread/connection pool)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá lợi ích của một facade đo lường như Micrometer khi hệ thống dùng nhiều backend giám sát ra sao?"
+        knowledge: "Vai trò Abstraction Facade của Micrometer (tương tự SLF4J cho logging): mã ứng dụng chỉ phụ thuộc vào một bộ API duy nhất (`io.micrometer.core.instrument`), nhờ đó dễ dàng chuyển đổi hoặc xuất song song sang Prometheus, Datadog, OTLP/OpenTelemetry, Graphite hay CloudWatch qua cấu hình registry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích vai trò của MeterRegistry trong việc tạo, quản lý và xuất metrics như thế nào?"
+        knowledge: "Chức năng trung tâm của `MeterRegistry`: chịu trách nhiệm khởi tạo, lưu giữ tham chiếu nội bộ tới tất cả các `Meter` (đảm bảo tính duy nhất theo `Meter.Id`), quản lý `MeterFilter` và chuyển đổi định kỳ hoặc theo yêu cầu scrape thành định dạng dữ liệu của backend giám sát tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả mối quan hệ giữa meter name, meter type, tags, giá trị và time series khi dữ liệu được xuất ra backend ra sao?"
+        knowledge: "Mô hình dữ liệu Micrometer tới backend TSDB: `Meter.Id` gồm `name` + tập `Tags` (key-value); cùng một meter có thể sinh ra một hoặc nhiều time series (ví dụ Timer sinh `_count`, `_sum`, `_max` và nhiều chuỗi `_bucket{le=...}`), trong đó mỗi tổ hợp tag khác nhau tạo thành một chuỗi thời gian riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt số liệu đo tại thời điểm hiện tại với số liệu tích lũy theo thời gian khi thiết kế dashboard như thế nào?"
+        knowledge: "Phân biệt phép đo tức thời (point-in-time snapshot như Gauge cho kết nối đang mở/RAM đang dùng) với phép đo tích lũy tăng dần (cumulative/monotonic counter như tổng request, tổng thời gian xử lý) để chọn đúng hàm vẽ biểu đồ (giá trị trực tiếp vs `rate`/`increase`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định những phép đo nào phải thực hiện ở client, server hoặc cả hai đầu để không bỏ sót thời gian chờ ra sao?"
+        knowledge: "Xác định ranh giới điểm đo giữa Client và Server: đo phía Server phản ánh thời gian xử lý nội tại sau khi request đã vào tới app; đo phía Client bao gồm cả độ trễ mạng, TLS handshake, xếp hàng ở load balancer và các lần retry—cần cả hai đầu để khoanh vùng điểm nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ cân nhắc chi phí CPU, bộ nhớ và số chuỗi thời gian trước khi thêm một metric mới bằng cách nào?"
+        knowledge: "Đánh giá chi phí của một metric mới trước khi thêm vào code: chi phí bộ nhớ Heap của các đối tượng `Meter` trong JVM, chi phí lock/atomic hoặc ghi histogram trên đường nóng (hot path), và đặc biệt là số lượng active time series nhân theo số instance và số tổ hợp tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ chọn cách đặt tên metric sao cho nhất quán về đơn vị, phạm vi và ý nghĩa nghiệp vụ như thế nào?"
+        knowledge: "Quy ước đặt tên metric chuẩn Micrometer (dot-separated lowercase như `http.server.requests`, `order.checkout.duration`): Micrometer tự động chuyển đổi sang quy ước của từng backend (như snake_case kèm hậu tố đơn vị `_seconds_total` ở Prometheus) nên giữ tên gốc nhất quán và có base unit rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt metric có hậu tố biểu thị đơn vị với tag biểu thị thuộc tính ngữ cảnh khi thiết kế tên ra sao?"
+        knowledge: "Phân tách tên metric và tag ngữ cảnh: tên metric mô tả bản chất phép đo và đơn vị vật lý (thường có hậu tố như `.size`, `.duration`), còn các chiều phân loại cố định (status, outcome, channel, region) đặt vào `Tags` để dễ nhóm, lọc và cộng gộp ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xây dựng quy ước tên và mô tả metric để các nhóm có thể dùng chung dashboard mà không nhầm ý nghĩa như thế nào?"
+        knowledge: "Chuẩn hóa tài liệu hóa metric dùng chung liên nhóm: sử dụng `.description(...)` và `.baseUnit(...)` khi đăng ký meter, thống nhất từ điển tên tag chuẩn (`service`, `outcome`, `uri`, `error.code`) để nhiều đội dùng chung dashboard mà không hiểu nhầm ngữ nghĩa hay đơn vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ dựa trên tiêu chí nào để quyết định tái sử dụng metric chuẩn từ framework hay thêm metric tùy chỉnh?"
+        knowledge: "Tiêu chí dùng Auto-configured metrics vs Custom metrics: tận dụng các `MeterBinder` có sẵn của Spring Boot/Micrometer (HTTP, JVM, HikariCP, Kafka) cho chỉ số hạ tầng/kỹ thuật chuẩn; chỉ viết custom meter cho chỉ số nghiệp vụ đặc thù hoặc ranh giới logic nội bộ mà framework không nhìn thấy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Counter và Gauge trong Micrometer"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích counter dùng cho dữ liệu nào và vì sao không nên coi giá trị counter tích lũy là tốc độ sự kiện hiện tại?"
+        knowledge: "Bản chất của `Counter`: bộ đếm tăng đơn điệu (monotonically increasing, chỉ cộng thêm số dương, không bao giờ giảm trừ khi app restart); giá trị thô phụ thuộc thời gian chạy của tiến trình nên luôn phải dùng hàm đạo hàm tốc độ (`rate`/`increase`) để biết lưu lượng hiện tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn Counter để đo số yêu cầu thành công hoặc số lỗi nghiệp vụ và xác định nơi tăng counter ra sao?"
+        knowledge: "Đặt điểm tăng `Counter` chính xác theo kết quả nghiệp vụ: ghi nhận ngay tại ranh giới quyết định cuối cùng của luồng xử lý (thành công hay rơi vào nhánh lỗi nghiệp vụ cụ thể), kèm tag kết quả/mã lỗi đã chuẩn hóa để tránh bỏ sót hoặc tăng sớm trước khi giao dịch hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế phép đo số lần retry để phân biệt request gốc với các lần thử lại như thế nào?"
+        knowledge: "Phân tách đếm Request gốc và các lần Retry: tách riêng counter cho lượt gọi logic ở tầng ngoài với counter của từng attempt ở tầng client/retry interceptor (hoặc gắn tag `attempt`/`retried` có kiểm soát giá trị như `1`, `2`, `3+`) để đo chính xác tỷ lệ khuếch đại tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tránh đếm trùng một sự kiện khi cùng request đi qua controller, service và interceptor như thế nào?"
+        knowledge: "Ngăn chặn đếm trùng (Double Counting) qua nhiều lớp kiến trúc: quy định rõ một tầng chịu trách nhiệm sở hữu metric (ví dụ HTTP metrics ở filter/dispatcher, business outcome metrics ở đúng use case service) hoặc truyền cờ/observation context để không đếm lại cùng một sự kiện ở cả controller lẫn service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt tăng counter khi một tác vụ được nhận, được bắt đầu và hoàn thành bằng cách đặt metric nào?"
+        knowledge: "Theo dõi trạng thái vòng đời tác vụ bằng cặp Counter hoặc Timer: tăng `tasks.submitted` khi nhận vào hàng đợi, tăng `tasks.started` khi worker lấy ra, và tăng `tasks.completed` (kèm tag `outcome=success|failure`) khi xong; hiệu số giữa chúng giúp đối chiếu với gauge backlog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao counter có thể trở về giá trị nhỏ sau khi ứng dụng restart và backend nên tính rate ra sao?"
+        knowledge: "Xử lý Counter Reset khi ứng dụng restart hoặc redeploy: trong bộ nhớ JVM counter bắt đầu lại từ 0; các backend như Prometheus tự phát hiện mẫu sau nhỏ hơn mẫu trước trong cửa sổ `rate()`/`increase()` để cộng bù phần tăng trước khi reset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý một dashboard hiển thị tổng counter giảm đột ngột khi một instance được thay thế như thế nào?"
+        knowledge: "Giải thích hiện tượng biểu đồ tổng Counter thô tụt giảm khi thay thế Pod/Instance: biểu đồ vẽ trực tiếp `sum(counter)` sẽ sụt xuống khi instance cũ biến mất và instance mới bắt đầu từ 0; cách đúng là chuyển truy vấn sang `sum(rate(counter[5m]))` (tính tốc độ từng instance trước rồi mới cộng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định khi nào sử dụng function counter thay cho counter được tăng chủ động dựa trên dữ liệu nguồn nào?"
+        knowledge: "Sử dụng `FunctionCounter` (thay cho `Counter.increment()` chủ động): phù hợp khi số đếm tăng dần đã được duy trì sẵn trong một thư viện bên thứ ba (như thống kê nội bộ của cache/pool hoặc `AtomicLong` bên ngoài) mà ta chỉ cần Micrometer đọc giá trị đơn điệu hiện tại mỗi lần thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt counter sự kiện với gauge trạng thái hiện tại bằng trường hợp queue backlog như thế nào?"
+        knowledge: "Phân biệt Counter và Gauge qua bài toán Queue Backlog: tổng số thông điệp đã đẩy vào (`enqueued`) và đã xử lý (`processed`) là hai `Counter` tăng mãi; còn số thông điệp ĐANG nằm chờ trong hàng đợi tại thời điểm hiện tại có thể tăng rồi giảm về 0 nên bắt buộc phải dùng `Gauge`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô tả cách Gauge theo dõi số phần tử trong hàng đợi hoặc số tác vụ đang thực hiện ra sao?"
+        knowledge: "Cách thức hoạt động của `Gauge`: Micrometer không lưu giá trị khi code gọi hàm, mà đăng ký một hàm cung cấp trạng thái (`Supplier<Number>` hoặc `ToDoubleFunction<T>`) trỏ tới kích thước collection (`BlockingQueue::size`), `AtomicInteger` hoặc pool để chỉ đọc giá trị tức thời mỗi khi registry scrape/publish."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chứng minh bằng ví dụ nào rằng gauge không thay thế được counter khi cần đếm sự kiện theo thời gian?"
+        knowledge: "Lý do Gauge không thể thay thế Counter để đếm sự kiện theo thời gian: nếu dùng Gauge tăng/giảm hay reset theo chu kỳ, các sự kiện xảy ra nhanh giữa hai lần scrape sẽ bị mất dấu hoàn toàn hoặc không tính được tốc độ `rate()` chính xác qua reset khi restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế gauge theo dõi số kết nối đang sử dụng trong connection pool và kiểm tra tính nhất quán của số liệu ra sao?"
+        knowledge: "Thiết kế Gauge giám sát Connection Pool: đọc trực tiếp trạng thái từ đối tượng pool (active, idle, pending threads, max size) thay vì tự cộng trừ tay ở code gọi DB; kiểm tra tính nhất quán bằng nguyên tắc `active + idle <= max` và đối chiếu với latency truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lựa chọn cách đọc gauge từ một đối tượng hoặc hàm cung cấp trạng thái thay vì cập nhật tay trong mọi nhánh code như thế nào?"
+        knowledge: "Ưu điểm của Pull-based Gauge (gắn trực tiếp với nguồn trạng thái thực tế như `AtomicInteger` hay `queue.size()`) so với cập nhật tay ở mọi nhánh `if/catch`: tránh tuyệt đối lỗi lệch số đếm (drift/leak) khi có exception bất ngờ khiến nhánh giảm không được thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra vòng đời và tham chiếu đối tượng được gauge quan sát để tránh meter mất dữ liệu ngoài ý muốn ra sao?"
+        knowledge: "Cơ chế `WeakReference` mặc định của `Gauge` trong Micrometer: Micrometer giữ tham chiếu yếu tới đối tượng được quan sát để không gây memory leak; nếu ứng dụng truyền vào một đối tượng tạm thời (local variable/wrapper mới tạo) không có strong reference giữ lại, Garbage Collector sẽ thu hồi đối tượng đó và Gauge biến mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ diễn giải tình huống gauge hiển thị NaN, bằng không hoặc không còn được xuất sau một thay đổi mã nguồn như thế nào?"
+        knowledge: "Chẩn đoán Gauge trả về `NaN` hoặc biến mất sau refactor: nguyên nhân phổ biến nhất là đối tượng target bị GC do `WeakReference` (dùng `strongReference(true)` hoặc giữ bean/field tham chiếu mạnh), hàm đọc trạng thái ném exception khi lấy giá trị, hoặc phép chia 0 bên trong `ToDoubleFunction` trả về `Double.NaN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt gauge ở từng instance với tổng số tác vụ đang xử lý của toàn hệ thống khi tổng hợp dashboard ra sao?"
+        knowledge: "Tổng hợp Gauge đa instance trên Dashboard: không dùng `rate()` lên Gauge; tùy câu hỏi vận hành mà chọn `sum(...)` (tổng số tác vụ đang chạy/backlog trên toàn cụm), `avg(...)` hoặc `max(...)` (phát hiện một instance đơn lẻ đang bị nghẽn pool dù trung bình cụm vẫn thấp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ đánh giá các giới hạn của gauge khi giá trị biến động nhanh hơn chu kỳ scrape như thế nào?"
+        knowledge: "Giới hạn lấy mẫu (Nyquist/Sampling Blindness) của Gauge: Gauge chỉ nhìn thấy giá trị tại đúng khoảnh khắc Prometheus scrape (ví dụ mỗi 15s-30s); các gai đột biến (microburst) làm đầy rồi vơi queue chỉ trong vài trăm mili-giây có thể lọt qua hoàn toàn—muốn bắt đỉnh phải đo kèm `DistributionSummary` hoặc `Timer`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Timer, LongTaskTimer, DistributionSummary và quản lý MeterRegistry"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn Timer để đo thời gian xử lý request hoặc nghiệp vụ thay vì chỉ ghi thời điểm bắt đầu và kết thúc trong log ra sao?"
+        knowledge: "Lợi ích của `Timer` so với ghi log thời gian thủ công: một `Timer` tự động duy trì đồng bộ bộ ba chỉ số (`count` số lần chạy, `totalTime` tổng thời gian, `max` đỉnh trong cửa sổ) và có thể sinh thêm histogram buckets để tính p95/p99 mà không tốn chi phí I/O ghi và parse hàng triệu dòng log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích sự khác nhau giữa count, total time và max time mà một timer có thể cung cấp như thế nào?"
+        knowledge: "Ba chuỗi thời gian mặc định của `Timer`: `count` (counter số lượt thực thi, dùng tính RPS), `sum`/`totalTime` (tổng thời gian tiêu tốn, chia `rate(sum)/rate(count)` ra độ trễ trung bình) và `max` (giá trị cực đại suy giảm theo thời gian trong cửa sổ quay vòng trên từng instance)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định phạm vi bắt đầu và kết thúc timer để đo đúng độ trễ người dùng quan sát được ra sao?"
+        knowledge: "Xác định điểm bắt đầu và kết thúc của `Timer`: đặt đồng hồ bao trọn cả quá trình mà người dùng/client chờ đợi (bao gồm cả giải mã đầu vào, chờ hàng đợi, xử lý nghiệp vụ và ghi phản hồi), chứ không chỉ đo mỗi câu lệnh cốt lõi bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng Timer.Sample để đo thời gian của một luồng xử lý có kết quả và nhãn chỉ xác định được lúc kết thúc như thế nào?"
+        knowledge: "Mẫu sử dụng `Timer.Sample`: gọi `Timer.Sample sample = Timer.start(registry)` ở đầu luồng khi chưa biết kết quả cuối, và chỉ gọi `sample.stop(timerWithDynamicTags)` trong khối `finally` hoặc callback hoàn tất sau khi đã xác định được tag `status`, `outcome` hay `exception`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt thời gian xử lý thành công với thời gian bị timeout hoặc ném exception khi instrument timer ra sao?"
+        knowledge: "Ghi nhận Timer cho cả nhánh thành công và nhánh lỗi/timeout: luôn dừng `Timer.Sample` trong khối `finally` hoặc `try-with-resources`/callback lỗi, đồng thời gắn tag phân biệt `outcome` (`SUCCESS`, `ERROR`, `TIMEOUT`) để tránh bỏ sót các request thất bại chậm làm đẹp giả tạo biểu đồ latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn cách đo thời gian bất đồng bộ khi phương thức trả Future hoặc kết quả reactive bằng tiêu chí nào?"
+        knowledge: "Đo lường tác vụ bất đồng bộ (`CompletableFuture`, Project Reactor `Mono`/`Flux`, async callback): khởi tạo `Timer.Sample` trước khi kích hoạt luồng bất đồng bộ và gọi `sample.stop(...)` bên trong `whenComplete` / `doFinally` / `SignalListener` khi tác vụ thực sự kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá nguy cơ timer chỉ đo thời gian tạo tác vụ mà bỏ qua thời gian thực thi bất đồng bộ như thế nào?"
+        knowledge: "Lỗi phổ biến khi đặt `Timer.record()` bọc quanh một hàm trả về `CompletableFuture` hoặc `Mono`: timer chỉ đo vài micro-giây thời gian khởi tạo/đăng ký tác vụ trên thread gọi thay vì thời gian thực thi thật sự ở thread pool hay I/O bên dưới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra sai lệch giữa độ trễ timer ở controller và độ trễ HTTP mà client đo được bằng cách nào?"
+        knowledge: "Lý giải chênh lệch giữa Timer tại Controller và Latency đo từ Client: phần chênh lệch nằm ở thời gian DNS/TCP/TLS, đi qua CDN/Load Balancer/Proxy, thời gian xếp hàng ở web server (Tomcat/Netty accept/worker queue), filter bảo mật trước controller và thời gian truyền tải response body."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt Timer và LongTaskTimer khi muốn quan sát các tác vụ chạy hàng phút hoặc hàng giờ ra sao?"
+        knowledge: "Phân biệt `Timer` và `LongTaskTimer`: `Timer` chỉ ghi nhận giá trị SAU KHI tác vụ kết thúc (nên một job chạy 2 tiếng bị treo sẽ hoàn toàn vô hình trên biểu đồ cho đến lúc xong); `LongTaskTimer` cung cấp liên tục số tác vụ ĐANG chạy (`activeTasks`) và tổng thời gian đã chạy (`duration`) ngay trong lúc tác vụ chưa hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế phép đo số tác vụ dài đang hoạt động và thời gian đã chạy mà không chờ chúng hoàn tất như thế nào?"
+        knowledge: "Ứng dụng `LongTaskTimer` cho batch job, ETL hoặc kết nối/xử lý dài: gọi `LongTaskTimer.Sample sample = longTaskTimer.start()` khi bắt đầu và `sample.stop()` khi kết thúc; dùng kết hợp `activeTasks` và `duration`/`max` để đặt cảnh báo sớm khi một job chạy vượt quá ngưỡng thời gian kỳ vọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định khi nào dùng DistributionSummary để đo kích thước payload hoặc số lượng phần tử trong mỗi batch?"
+        knowledge: "Vai trò của `DistributionSummary`: đo phân phối các đại lượng số không phải thời gian (như kích thước request/response tính bằng bytes, số item trong một đơn hàng, số bản ghi trong mỗi lô batch hoặc số tiền giao dịch), cung cấp `count`, `totalAmount`, `max` và histogram buckets."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt DistributionSummary với Timer khi cùng có thống kê count, sum và phân phối giá trị ra sao?"
+        knowledge: "So sánh `DistributionSummary` và `Timer`: cả hai đều theo dõi `count`, `sum`, `max` và hỗ trợ percentile/histogram, nhưng `Timer` chuyên biệt cho đại lượng thời gian (nhận `Duration`/`TimeUnit` và tự quy đổi sang base unit của backend như giây) còn `DistributionSummary` nhận giá trị `double` cho mọi đơn vị khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lựa chọn base unit phù hợp cho DistributionSummary đo byte, item hoặc bản ghi như thế nào?"
+        knowledge: "Chọn `baseUnit` cho `DistributionSummary`: khai báo đơn vị cơ sở tường minh (ví dụ `bytes`, `items`, `messages`) khi tạo builder; nếu metric là kích thước dữ liệu nên quy về đơn vị chuẩn (`bytes` thay vì KB/MB) để tương thích quy ước Prometheus và tránh nhầm lẫn khi nhân chia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra việc chuyển đổi đơn vị ở meter và backend để tránh hiểu nhầm millisecond, second và nanosecond ra sao?"
+        knowledge: "Kiểm soát quy đổi đơn vị thời gian giữa Java và Backend: trong Java dùng `TimeUnit`/`Duration` truyền vào `Timer.record()`, Micrometer tự động chuẩn hóa về base unit của từng `MeterRegistry` (Prometheus dùng seconds, một số backend khác dùng milliseconds)—không bao giờ tự nhân/chia lại ở backend nếu chưa kiểm tra hậu tố đơn vị xuất ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ mô tả cách MeterRegistry xử lý việc đăng ký lại meter cùng tên, loại và tập tag như thế nào?"
+        knowledge: "Cơ chế định danh và tái sử dụng của `MeterRegistry`: khi gọi `Counter.builder(\"name\").tags(...).register(registry)` nhiều lần với CÙNG tên, loại meter và tập tag, registry trả về đúng instance meter đã lưu trong bản đồ nội bộ (idempotent lookup) chứ không tạo meter trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định những hậu quả nào có thể xảy ra khi cùng tên metric được tạo với các loại meter hoặc nhãn không tương thích?"
+        knowledge: "Xung đột đăng ký meter (Meter Collision): nếu cùng một `name` và `Tags` nhưng đăng ký hai loại meter khác nhau (ví dụ Counter và Gauge) hoặc số lượng tag key không đồng nhất trong một backend chặt chẽ như Prometheus (vốn yêu cầu cùng tên metric phải có cùng tập nhãn), hệ thống sẽ ném lỗi hoặc làm rơi metric khi scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế lớp instrumentation dùng chung để tránh nhiều nơi trong code tạo meter với tên và tag khác nhau như thế nào?"
+        knowledge: "Tổ chức tầng Metrics Abstraction / Factory tập trung trong dự án: gom định nghĩa tên metric, tên tag và `MeterRegistry` wrapper vào các class chuyên biệt theo domain thay vì viết rải rác string literal khắp codebase, giúp kiểm soát schema nhất quán và dễ viết unit test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ lựa chọn lúc khởi tạo meter một lần so với tìm meter mỗi khi xử lý request dựa trên chi phí nào?"
+        knowledge: "Tối ưu hiệu năng lookup vs pre-registration: với meter có tập tag cố định, khởi tạo và giữ tham chiếu field (`private final Counter ordersCreated`) một lần trong constructor giúp tránh tốn chi phí tra cứu `ConcurrentHashMap` mỗi request; với tag động hữu hạn (như `status`), dùng builder tái sử dụng hoặc `MeterProvider`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ hạn chế việc tạo meter động theo dữ liệu từng request để tránh tăng bộ nhớ và cardinality như thế nào?"
+        knowledge: "Phòng tránh tạo meter động theo dữ liệu biến thiên vô hạn trong hot path: tuyệt đối không ghép ID người dùng, mã đơn hàng hay URL thô vào tên metric hoặc tag; vì mọi tổ hợp mới đều được lưu vĩnh viễn trong `MeterRegistry` của JVM gây rò rỉ bộ nhớ (memory leak) cho đến khi restart."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ phân biệt registry dùng trong môi trường test với registry xuất dữ liệu thật trong môi trường production ra sao?"
+        knowledge: "Phân tách loại `MeterRegistry` theo môi trường: dùng `SimpleMeterRegistry` (lưu gọn trong bộ nhớ, dễ assert trong JUnit) cho unit test; dùng `PrometheusMeterRegistry` hoặc `OtlpMeterRegistry` cho staging/production; tránh để `SimpleMeterRegistry` hoặc `LoggingMeterRegistry` chạy thừa ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ giải thích composite registry giúp gửi cùng bộ meter đến nhiều backend nhưng tạo ra những rủi ro nào?"
+        knowledge: "Cơ chế và rủi ro của `CompositeMeterRegistry`: Spring Boot mặc định gom các registry có trong classpath vào một `CompositeMeterRegistry` để phát cùng metric tới nhiều backend; rủi ro gồm nhân đôi chi phí CPU/RAM, khác biệt quy tắc đặt tên/hỗ trợ bucket giữa hai backend và lỗi một registry có thể ảnh hưởng cấu hình chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ xác định những trường hợp nên tắt hoặc giới hạn metric mặc định để giảm chi phí thu thập như thế nào?"
+        knowledge: "Tinh giản default metrics để giảm chi phí: tắt bớt các binder hoặc URI/metric không dùng đến qua `MeterFilter.deny(...)` hoặc cấu hình Spring Boot `management.metrics.enable.*=false` khi các thư viện mặc định (như hàng trăm Tomcat/Netty/Executor/Hibernate series) tạo quá nhiều time series không phục vụ cảnh báo hay dashboard nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Histogram, percentile và phân tích phân phối độ trễ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt histogram, percentile và average khi diễn giải độ trễ request theo thời gian ra sao?"
+        knowledge: "So sánh ba cách nhìn về độ trễ: Average (tổng thời gian chia số lượt—dễ bị giá trị nhanh kéo xuống), Percentile như p95/p99 (ngưỡng mà 95%/99% request nhanh hơn—nhìn thấy phần đuôi chậm) và Histogram (đếm số request rơi vào từng khoảng bucket—cơ sở toán học để cộng gộp đa instance và tính tỷ lệ đạt SLO)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao trung bình thấp không bảo đảm p95 hoặc p99 latency của ứng dụng tốt như thế nào?"
+        knowledge: "Hạn chế của giá trị trung bình (Average Latency): nếu 99% request chạy trong 10ms (nhờ cache) và 1% còn lại mất 10 giây (timeout DB), độ trễ trung bình chỉ là ~110ms trông rất ổn, nhưng thực tế 1% người dùng đang bị treo trải nghiệm hoàn toàn—chỉ p99 mới phơi bày vấn đề này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn phân phối bucket cho histogram thời gian xử lý dựa trên SLO và mức độ phân giải cần thiết ra sao?"
+        knowledge: "Cấu hình Bucket Distribution trong Micrometer: bật `publishPercentileHistogram(true)` để sinh histogram buckets tương thích backend (như Prometheus HDR/exponential buckets), và có thể giới hạn khoảng `minimumExpectedValue` / `maximumExpectedValue` để tập trung độ phân giải bucket vào vùng độ trễ thực sự quan tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cấu hình service-level objective boundaries cho timer theo các ngưỡng độ trễ nghiệp vụ như thế nào?"
+        knowledge: "Sử dụng `serviceLevelObjectives(Duration...)` (trước đây là `sla(...)`) trên `Timer.Builder`: chỉ định chính xác các mốc ngưỡng SLO nghiệp vụ (ví dụ 100ms, 300ms, 1s) để Micrometer sinh ra đúng các bucket `le` tương ứng mà không cần tạo hàng chục bucket mặc định dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá rủi ro tạo quá nhiều bucket histogram đối với số chuỗi thời gian trong hệ thống giám sát ra sao?"
+        knowledge: "Chi phí Cardinality của Histogram: bật `publishPercentileHistogram()` mặc định sinh khoảng 20-30 bucket (tức 20-30 chuỗi `_bucket` riêng biệt) cho MỖI tổ hợp tag của Timer; nếu Timer đó lại gắn nhiều tag (như 50 URI x 5 status x 10 pod), tổng số time series sẽ nhân lên hàng chục nghìn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt percentile tính tại client với percentile tính từ histogram trên backend về khả năng tổng hợp ra sao?"
+        knowledge: "So sánh Client-side Percentiles (`publishPercentiles(0.95, 0.99)`) với Server-side Histogram (`publishPercentileHistogram()`): client-side tính sẵn chính xác trên từng JVM bằng HDRHistogram nhưng KHÔNG THỂ cộng hay lấy trung bình giữa nhiều Pod; muốn tính p99 cho cả dịch vụ bắt buộc dùng Histogram buckets cộng gộp ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích giới hạn của việc lấy trung bình p99 giữa các instance qua một ví dụ phân phối độ trễ như thế nào?"
+        knowledge: "Sai lầm toán học khi lấy `avg(p99)` giữa các instance: ví dụ 9 instance nhận ít tải có p99 = 20ms, còn 1 instance gánh 90% tải bị lỗi có p99 = 2000ms; `avg` cho kết quả ~218ms sai lệch hoàn toàn so với p99 thực tế của người dùng là gần 2000ms."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tổng hợp histogram từ nhiều instance để xem phân phối độ trễ toàn dịch vụ bằng cách nào?"
+        knowledge: "Công thức tổng hợp Histogram đa instance đúng chuẩn trong PromQL: `histogram_quantile(0.99, sum by (le, service) (rate(http_server_requests_seconds_bucket[5m])))`; bắt buộc tính `rate()` trước để xử lý reset, cộng tổng từng bucket `le` trên tất cả instance rồi mới giải nội suy phân vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ chọn truy vấn rate, increase hoặc hàm lượng tử histogram phù hợp để tính tốc độ và phân vị từ metrics xuất ra ra sao?"
+        knowledge: "Lựa chọn truy vấn phù hợp trên dữ liệu Timer/Histogram: dùng `rate(..._count[5m])` cho RPS, dùng `rate(..._sum[5m]) / rate(..._count[5m])` cho độ trễ trung bình, dùng `histogram_quantile` cho p95/p99 và dùng tỷ lệ `_bucket{le=\"SLO\"} / _count` cho Latency SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ nhận biết sự khác nhau giữa số request được đo bởi timer và số request được ghi bởi counter riêng như thế nào?"
+        knowledge: "Giải thích sự lệch số liệu giữa `timer.count` và một `Counter` riêng biệt: có thể do một nhánh code trả về sớm (validation fail, security filter chặn trước controller) hoặc exception xảy ra trước khi dừng `Timer.Sample` (quên đặt trong `finally`), hoặc hai meter dùng cửa sổ scrape/tập tag lọc khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xử lý timer có ít sample khiến giá trị p99 biến động lớn hoặc không đủ ý nghĩa thống kê ra sao?"
+        knowledge: "Xử lý biến động phân vị khi số lượng mẫu ít (Low Sample Size): với chỉ vài request trong cửa sổ 5 phút, một request chậm duy nhất đủ làm p99 nhảy tới trần bucket; khắc phục bằng cách nới rộng cửa sổ `rate`, đặt ngưỡng traffic tối thiểu cho cảnh báo hoặc dùng tỷ lệ đạt ngưỡng SLO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ quyết định có nên bật histogram cho mọi endpoint hay chỉ những endpoint quan trọng bằng tiêu chí nào?"
+        knowledge: "Chiến lược bật Histogram có chọn lọc theo `MeterFilter`: tránh bật `publishPercentileHistogram` toàn cục cho mọi metric/endpoint gây bùng nổ cardinality; chỉ bật cho các endpoint/client quan trọng có SLO độ trễ rõ ràng hoặc gắn `serviceLevelObjectives` với 2-3 mốc cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá ảnh hưởng của minimum expected value và maximum expected value đến số bucket và độ chính xác như thế nào?"
+        knowledge: "Tác động của `minimumExpectedValue` và `maximumExpectedValue`: mặc định khoảng từ 1ms đến 30s sinh rất nhiều bucket không dùng tới (như dưới 1ms hoặc trên 10s); thu hẹp khoảng này vừa giúp cắt giảm mạnh số chuỗi `_bucket`, vừa loại bỏ các khoảng thô không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt giá trị max trong cửa sổ đo của meter với giá trị lớn nhất từng xuất hiện trong lịch sử hệ thống ra sao?"
+        knowledge: "Ý nghĩa của `max` trong Micrometer (`TimeWindowMax`): không phải giá trị lớn nhất từ lúc app khởi động (all-time max), mà là giá trị lớn nhất trong một cửa sổ vòng quay (ring buffer theo step/expiry, mặc định khoảng 1-2 phút) rồi tự reset dần để phản ánh các đỉnh trễ gần nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra trường hợp timer báo count tăng nhưng các series histogram không xuất hiện như mong đợi ra sao?"
+        knowledge: "Chẩn đoán khi Timer có `_count` và `_sum` nhưng thiếu chuỗi `_bucket`: kiểm tra `publishPercentileHistogram(true)` hoặc `serviceLevelObjectives(...)` đã được bật cho đúng tên meter đó chưa (qua code hoặc `management.metrics.distribution.percentiles-histogram.*`), kiểm tra `MeterFilter` có vô tình ghi đè `DistributionStatisticConfig` không, và kiểm tra xem đã có request nào chạy qua chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thiết kế nhãn (Tags) và kiểm soát cardinality"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn tag nào mô tả service, endpoint, HTTP method và status mà vẫn hỗ trợ truy vấn khoanh vùng như thế nào?"
+        knowledge: "Thiết kế bộ tag chuẩn cho dịch vụ HTTP: giữ các nhãn phân tích cốt lõi có miền giá trị hữu hạn gồm `service`, `uri` (dạng template), `method`, `status` (hoặc `outcome`: SUCCESS, CLIENT_ERROR, SERVER_ERROR) để lọc và nhóm linh hoạt trên dashboard mà không làm phình chuỗi thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt tag có cardinality thấp và cao bằng ví dụ HTTP status, user ID và request ID ra sao?"
+        knowledge: "Phân loại Cardinality của Tag: `method` (~5 giá trị) và `status`/`outcome` (~5-20 giá trị) là low cardinality rất an toàn; `user_id` (hàng triệu), `request_id` / `trace_id` (vô hạn—mỗi request một giá trị) là unbounded high cardinality tuyệt đối cấm đưa vào metric tags."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh số chuỗi thời gian khi gắn nhãn bằng URL chứa ID động và bằng route template ra sao?"
+        knowledge: "So sánh trực quan tác động của URL thô (`/users/123/orders/456`) vs Route Template (`/users/{userId}/orders/{orderId}`): URL thô tạo ra một time series mới cho mỗi bản ghi dữ liệu trong DB làm sập Prometheus; Route Template giữ số lượng chuỗi cố định bằng đúng số lượng endpoint API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chuẩn hóa đường dẫn có tham số thành route template trước khi gắn tag cho metric HTTP như thế nào?"
+        knowledge: "Cơ chế chuẩn hóa URI thành Route Template: trong Spring MVC/WebFlux, Micrometer tận dụng thông tin `HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE`; khi tự đo hoặc dùng HTTP client (RestClient/WebClient), cần cấu hình `uriTemplate` hoặc dùng `ClientRequestObservationConvention` chuẩn hóa tham số thay vì ghép chuỗi URL động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế bộ tag riêng cho lỗi nghiệp vụ mà không đưa nội dung exception message vào nhãn ra sao?"
+        knowledge: "Thiết kế Tag cho lỗi nghiệp vụ: phân loại lỗi qua một tập enum/mã lỗi hữu hạn (`error.code = INSUFFICIENT_BALANCE | INVALID_COUPON`) hoặc `exception` (tên class ngắn); tuyệt đối không gắn `e.getMessage()` vốn thường nhúng ID đơn hàng, số tiền hoặc thông tin nhạy cảm vào metric tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ ước lượng tổng số chuỗi thời gian theo tích số lượng giá trị của các tag trên một meter như thế nào?"
+        knowledge: "Công thức ước lượng Cardinality tối đa (Combinatorial Explosion): số time series = `N_endpoints x N_methods x N_statuses x N_instances x N_buckets`; chỉ cần thêm một tag có 10 giá trị vào một metric vốn đã có 1.000 series sẽ lập tức nhân tổng chi phí lưu trữ lên 10.000 series."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng giới hạn cardinality theo service hoặc meter và xác định cách giám sát khi vượt ngưỡng ra sao?"
+        knowledge: "Thiết lập ngân sách và giám sát Cardinality: đặt hạn mức series tối đa cho mỗi service/meter, theo dõi số lượng `Meter` đã đăng ký trong JVM (`registry.getMeters().size()` hoặc cảnh báo trên TSDB Prometheus khi số series của một job tăng đột biến bất thường)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ dùng MeterFilter để chặn, đổi tên hoặc chuẩn hóa meter không mong muốn như thế nào?"
+        knowledge: "Sức mạnh của `MeterFilter`: cho phép can thiệp tập trung ở cấu hình `MeterRegistry` trước khi dữ liệu xuất ra ngoài—như `deny()` để chặn meter/tag thừa, `ignoreTags()` để bỏ bớt tag chi tiết cao, `replaceTagValues()` để gom nhóm giá trị, hoặc `maximumAllowableTags()` để chặn trần cardinality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ áp dụng giới hạn số giá trị tag được phép cho một meter và thiết kế hành vi khi vượt giới hạn ra sao?"
+        knowledge: "Sử dụng `MeterFilter.maximumAllowableTags(prefix, tagKey, maxValues, onMaxReached)`: đặt ngưỡng trần số lượng giá trị duy nhất cho một tag key có nguy cơ tăng cao; khi vượt ngưỡng, có thể chọn drop các giá trị mới hoặc thay thế bằng một giá trị gom chung (như `other`) để bảo vệ TSDB khỏi OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Những tiêu chí nào giúp bạn quyết định gộp các giá trị tag hiếm thành nhãn chung thay vì tạo time series mới?"
+        knowledge: "Chiến lược gom nhóm các giá trị hiếm (Long-tail Tag Aggregation): nếu 99% lưu lượng thuộc về 20 đối tác lớn và 1% còn lại rải trên 5.000 đối tác nhỏ hoặc các URL 404 do bot quét, nên ánh xạ nhóm nhỏ/404 thành `other` hoặc `UNKNOWN` để giữ chi tiết cho nhóm chính mà không tốn 5.000 series."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xử lý tag tenant hoặc customer khi nhu cầu chẩn đoán theo khách hàng xung đột với ngân sách cardinality ra sao?"
+        knowledge: "Giải quyết xung đột giữa nhu cầu chẩn đoán theo Tenant/Customer và ngân sách Cardinality: nếu số tenant lớn (hàng nghìn+), không gắn `tenant_id` vào mọi metric; thay vào đó chỉ gắn `tier` (Enterprise/Free) vào metrics, hoặc chỉ gắn `tenant_id` cho nhóm top VIP giới hạn, còn chi tiết mọi tenant đưa vào Structured Logs / Traces."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế cơ chế đo lỗi theo exception class mà không gắn thông điệp hoặc dữ liệu nhạy cảm làm tag như thế nào?"
+        knowledge: "Đo lỗi theo Exception an toàn: Spring Boot/Micrometer mặc định dùng tên class đơn giản của exception (`e.getClass().getSimpleName()` hoặc `none`) cho tag `exception`; cần kiểm tra để không tạo vô số class exception động và không bao giờ đưa message hoặc stacktrace vào tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định các common tags nào cần thống nhất giữa các service và cách tránh lặp giá trị ra sao?"
+        knowledge: "Cấu hình `commonTags` thống nhất (`registry.config().commonTags(...)` hoặc `management.metrics.tags.*`): gắn các thẻ ngữ cảnh toàn ứng dụng như `application`, `env`, `region`, `version`; chú ý tránh đặt các tag thay đổi liên tục ở tầng app nếu bộ thu thập scrape (Prometheus relabeling) đã tự gắn nhãn đó (tránh xung đột hoặc trùng lặp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt tag instance, pod, environment và region theo nhu cầu nhóm hoặc tổng hợp metrics như thế nào?"
+        knowledge: "Phân định nhãn tại App vs nhãn tại Scraper/Infrastructure: thông tin tĩnh của ứng dụng (`application`, `domain`) có thể đặt ở app; thông tin hạ tầng triển khai (`instance`, `pod`, `node`, `namespace`, `region`, `cluster`) nên để Prometheus Service Discovery / Relabeling tự gắn để tránh coupling code với hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm soát metric tags được lấy từ input người dùng để tránh bùng nổ chuỗi thời gian hoặc lộ dữ liệu cá nhân ra sao?"
+        knowledge: "Ngăn chặn tấn công bùng nổ Cardinality và rò rỉ PII từ input người dùng: không bao giờ lấy giá trị trực tiếp từ HTTP header, query param, User-Agent hay path chưa khớp route (chẳng hạn 404 scanner gửi `/wp-login.php`, `/admin123`) đưa vào tag metric; luôn chuẩn hóa path không khớp thành `NOT_FOUND` hoặc `/**`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ đánh giá chi phí lưu trữ và truy vấn khi thêm một tag mới vào metric đã có lưu lượng lớn như thế nào?"
+        knowledge: "Đánh giá chi phí trước khi thêm tag mới vào metric high-throughput: tính số lượng giá trị mới nhân với toàn bộ tổ hợp tag hiện có và số pod/histogram buckets; nếu thêm tag làm tăng gấp 5-10 lần series trên một metric gọi hàng nghìn RPS, cân nhắc tách thành một Counter riêng nhẹ hơn chỉ có 2 nhãn thay vì nhồi vào Timer có histogram."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế quy trình review instrumentation để phát hiện tên meter trùng, tag động và đơn vị không nhất quán ra sao?"
+        knowledge: "Quy trình Review Instrumentation trong PR: kiểm tra mọi `Counter`/`Timer`/`Gauge` mới thêm về quy ước đặt tên, đơn vị, danh sách tag (không có dynamic ID/message), không đăng ký lặp bằng string khác nhau, và có test xác minh cardinality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ lựa chọn cách thu hồi một metric dư thừa và cập nhật dashboard hoặc alert đang phụ thuộc vào nó như thế nào?"
+        knowledge: "Quy trình thu hồi (Deprecate & Remove) metric dư thừa: quét toàn bộ code Grafana dashboard JSON và file Prometheus rules xem metric còn được tham chiếu không; chuyển dashboard/alert sang metric mới (nếu thay thế), theo dõi không còn query sử dụng rồi mới dùng `MeterFilter.deny` hoặc xóa khỏi code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tích hợp Micrometer với Spring Boot Actuator và hệ sinh thái Java"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Micrometer tích hợp với Spring Boot Actuator để cung cấp metrics tự động và tùy chỉnh như thế nào?"
+        knowledge: "Kiến trúc Auto-configuration của Spring Boot Actuator + Micrometer: Actuator tự động tạo `MeterRegistry` theo dependency trên classpath, đăng ký hàng loạt `MeterBinder` (JVM, Tomcat, Logback, DataSource, HTTP, Executor) và cho phép inject trực tiếp `MeterRegistry` hoặc `ObservationRegistry` vào mọi Spring bean."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định dependency và cấu hình cần có để Spring Boot xuất metrics cho một backend giám sát dự kiến ra sao?"
+        knowledge: "Cấu hình tích hợp backend xuất dữ liệu trong Spring Boot: thêm dependency `spring-boot-starter-actuator` kèm registry adapter tương ứng (như `micrometer-registry-prometheus` hoặc `micrometer-registry-otlp`), và cấu hình thuộc tính `management.metrics.export.*` hoặc endpoint scrape trong `application.yml`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra endpoint Actuator cung cấp metrics có được bật và được phân quyền phù hợp như thế nào?"
+        knowledge: "Cấu hình phơi bày và bảo mật endpoint Actuator: trong Spring Boot cần kiểm tra `management.endpoints.web.exposure.include` có chứa `prometheus` / `metrics` không, cổng management (`management.server.port`), và quy tắc Spring Security cho phép hệ giám sát truy cập đúng cách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt endpoint liệt kê metrics với endpoint scrape dành cho Prometheus trong ứng dụng Spring Boot ra sao?"
+        knowledge: "Phân biệt `/actuator/metrics` (API JSON nội bộ của Spring Boot liệt kê tên meter và tra cứu từng meter lẻ theo query param—dùng cho debug thủ công) và `/actuator/prometheus` (endpoint xuất toàn bộ time series theo định dạng text/OpenMetrics chuẩn để Prometheus scrape định kỳ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn các endpoint quản trị nào được công khai và endpoint nào chỉ cho phép truy cập nội bộ dựa trên chính sách nào?"
+        knowledge: "Nguyên tắc bảo mật Management Endpoints: chỉ mở public các endpoint tối thiểu cần thiết (thường chỉ `/actuator/health/liveness`, `/readiness` qua ingress nếu cần), còn `/actuator/prometheus`, `/metrics`, `/env`, `/heapdump` bắt buộc tách lên management port riêng chỉ mở trong mạng nội bộ hoặc yêu cầu xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định cách Micrometer tự đo HTTP server requests trong Spring Boot và các nhãn cần theo dõi ra sao?"
+        knowledge: "Cơ chế tự động đo HTTP Server Requests (`http.server.requests`): Spring Boot tự gắn `Observation`/`Filter` đo mọi request qua `DispatcherServlet`/WebFlux, gắn sẵn các tag chuẩn gồm `method`, `uri` (route pattern), `status`, `outcome` và `exception`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra phiên bản Spring Boot và Micrometer khi tên metric HTTP mặc định khác với dashboard cũ như thế nào?"
+        knowledge: "Lưu ý nâng cấp Spring Boot / Micrometer về tên metric: ví dụ khi chuyển từ Spring Boot 2 sang Spring Boot 3 (Micrometer 1.10+ với Observation API), một số tên metric hoặc nhãn mặc định (như `http.client.requests`, Spring Integration, `uri` trên 404/redirect) có thể thay đổi; cần kiểm tra release notes và đối chiếu với dashboard/alert cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ bổ sung observation hoặc instrumentation cho một đoạn business logic mà không đo trùng với HTTP metric mặc định ra sao?"
+        knowledge: "Bổ sung instrumentation cho nghiệp vụ mà không chồng lấn với HTTP metrics: đặt tên riêng mang ngữ nghĩa domain (như `order.payment.process`), đo các bước xử lý cốt lõi hoặc nhánh rẽ nghiệp vụ bên trong (mà HTTP status 200 không phân biệt được) thay vì tạo lại một bộ đếm tổng HTTP request thứ hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt tự động đo request tại web framework với đo thao tác trong service layer như thế nào?"
+        knowledge: "Phân tầng đo đạc giữa Web layer và Service layer: Web framework tự động đo toàn bộ vòng đời HTTP (kể cả serialization, validation, status code); Service layer chỉ nên đo khi một HTTP request gọi nhiều nghiệp vụ con cần tách chi phí, hoặc khi hàm service được gọi từ nhiều nguồn khác nhau (HTTP, Kafka consumer, Cron)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ sử dụng annotation đo thời gian trong trường hợp nào và kiểm tra các điều kiện để annotation có hiệu lực ra sao?"
+        knowledge: "Sử dụng annotation `@Timed` hoặc `@Observed` (của Micrometer AOP): tiện lợi để đo thời gian phương thức mà ít làm rối code nghiệp vụ; bắt buộc phải đăng ký `TimedAspect` / `ObservedAspect` bean trong Spring Context và lưu ý giới hạn của Spring Proxy AOP (không có hiệu lực khi tự gọi nội bộ `this.method()` hoặc trên phương thức `private`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ cân nhắc instrumentation thủ công và cơ chế interceptor hoặc AOP khi số phương thức cần đo tăng như thế nào?"
+        knowledge: "Đánh đổi giữa Manual Instrumentation (`Timer.Sample`, `Counter`), AOP (`@Timed`/`@Observed`) và Interceptor/Observation Convention: manual linh hoạt tối đa cho nhãn động theo kết quả nghiệp vụ; AOP gọn cho đo thời gian phương thức thuần; Interceptor/Convention lý tưởng để chuẩn hóa đo hàng loạt client/message handler."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế metric cho Scheduled task để phân biệt số lần chạy, thời gian chạy và số lần thất bại ra sao?"
+        knowledge: "Thiết kế đo lường cho `@Scheduled` task: Spring Boot 3 hỗ trợ tự động observe/metric cho scheduled tasks, hoặc tự bọc bằng `Timer`/`Counter` kèm `LongTaskTimer` với tag `task.name` và `outcome` (`success`/`error`) cộng thêm `Gauge` ghi timestamp lần chạy thành công cuối cùng để bắt job bị treo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế metric cho message consumer để theo dõi tốc độ xử lý, độ trễ và backlog nhưng không đếm trùng sự kiện như thế nào?"
+        knowledge: "Thiết kế metric cho Message Consumer (Kafka/RabbitMQ): tách rõ counter `consumed` (với tag kết quả `processed`, `retried`, `dlq`), `Timer` đo thời gian xử lý một message/batch, và `Gauge` (hoặc metric từ broker/consumer lag) theo dõi backlog; chỉ tăng counter hoàn tất sau khi commit offset/ack."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ instrument HTTP client hoặc RestClient trong Spring Boot để phân biệt độ trễ kết nối và thời gian upstream phản hồi ra sao?"
+        knowledge: "Instrumentation cho HTTP Client (`RestTemplate`, `WebClient`, `RestClient`): sử dụng auto-configured builder do Spring tiêm vào (không dùng `new RestTemplate()` thủ công) để tự động nhận metric `http.client.requests`; nếu cần tách thời gian chờ connection pool với thời gian TTFB của upstream, gắn thêm hook ở tầng HTTP client engine (Netty/Apache HttpClient)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định cách gắn tên route hoặc remote service cho metric outbound mà không đưa URL động vào tag như thế nào?"
+        knowledge: "Gắn tên `uri` template hoặc `client.name` cho Outbound HTTP metrics: khi gọi `WebClient`/`RestClient`, luôn dùng dạng truyền tham số `.uri(\"/users/{id}\", userId)` thay vì nối chuỗi string `\"/users/\" + userId`, nhờ đó Micrometer nhận diện được `uri` template sạch và tránh nổ cardinality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ đo khả năng sử dụng thread pool, executor queue và active threads khi ứng dụng chạy tác vụ bất đồng bộ ra sao?"
+        knowledge: "Giám sát Async Executor và Thread Pool: dùng `ExecutorServiceMetrics.monitor(...)` hoặc để Spring Boot tự bind `ThreadPoolTaskExecutor`, theo dõi bốn tín hiệu cốt lõi: `executor.active` (thread đang bận), `executor.pool.size`, `executor.queued` (hàng đợi chờ) và `executor.completed`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ sử dụng metrics JVM về heap, GC và thread để giải thích hiện tượng API latency tăng như thế nào?"
+        knowledge: "Liên hệ JVM Metrics với API Latency tăng: kiểm tra `jvm.gc.pause` (tần suất và độ dài pause Stop-The-World), `jvm.memory.used` (tiệm cận `max` gây GC liên tục/thrashing), và `jvm.threads.states` (số thread `BLOCKED` hoặc `WAITING` tăng vọt do tranh chấp khóa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ phân biệt số liệu memory từ JVM binder với RSS hoặc container memory metric khi tìm nguy cơ OOMKilled ra sao?"
+        knowledge: "Phân biệt JVM Heap Metrics với Container Memory (RSS / Working Set) khi điều tra OOMKilled: `jvm.memory.used` chỉ phản ánh heap/non-heap được JVM binder nhìn thấy, không bao gồm toàn bộ native memory (off-heap DirectByteBuffer, metaspace mở rộng, thread stacks, JNI); Kubernetes OOMKiller dựa trên tổng `container_memory_working_set_bytes`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ kiểm tra metric garbage collection khi nghi ngờ pause time tăng gây spike p99 latency như thế nào?"
+        knowledge: "Phân tích tác động của GC Pause lên p99 Latency: dùng `jvm.gc.pause` (là một `Timer` hoặc `LongTaskTimer` tùy collector) để xem `max` và tổng thời gian pause mỗi phút (`rate(jvm_gc_pause_seconds_sum[1m])`); nếu thời điểm p99 API tăng khớp đúng lúc GC pause spike hoặc allocation rate (`jvm.gc.memory.allocated`) tăng vọt, nguyên nhân gốc nằm ở áp lực cấp phát bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ đánh giá kết hợp metrics về connection pool và thời gian request để chẩn đoán pool exhaustion ra sao?"
+        knowledge: "Chẩn đoán Connection Pool Exhaustion bằng metric kết hợp: đối chiếu `hikaricp.connections.active` chạm ngưỡng `hikaricp.connections.max`, `hikaricp.connections.pending` (số thread đang xếp hàng chờ mượn kết nối) > 0, `hikaricp.connections.acquire` tăng cao và `hikaricp.connections.timeout` tăng kèm theo API latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ quyết định mức độ instrumentation cho truy vấn cơ sở dữ liệu để tránh dùng SQL raw hoặc ID làm metric tags như thế nào?"
+        knowledge: "Instrumentation truy vấn Database an toàn: dùng metric của DataSource/pool và JPA/repository theo tên phương thức/tên bảng/tên thao tác (`repository`, `method`, `operation=SELECT|INSERT`), tuyệt đối không gắn câu SQL thô chưa tham số hóa hay giá trị tham số vào tag metric (hãy để SQL chi tiết cho Slow Query Log hoặc Distributed Tracing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ tạo metric cho cache hit, cache miss hoặc cache eviction và đánh giá hiệu quả cache bằng cách nào?"
+        knowledge: "Đo lường hiệu quả Cache với `CacheMeterBinder` (Caffeine, Redis, Guava): theo dõi `cache.gets` phân tách theo tag `result=hit|miss`, `cache.evictions` và `cache.size`; tính Hit Ratio = `rate(hit) / (rate(hit) + rate(miss))` để phát hiện tình trạng cache miss storm hoặc kích thước cache quá nhỏ gây đẩy dữ liệu liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ xác định các meter mặc định của framework khác gì với meter nghiệp vụ tự tạo khi giải thích số liệu vận hành ra sao?"
+        knowledge: "Phối hợp Framework Meters và Business Meters khi phân tích sự cố: Framework meters cho biết hệ thống có đang lỗi kỹ thuật/hạ tầng không (HTTP 5xx, timeout, pool đầy, GC cao); Business meters phát hiện những lỗi âm thầm mà hạ tầng vẫn xanh (HTTP 200 nhưng tỷ lệ thanh toán thành công tụt về 0 do lỗi tích hợp đối tác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Xuất metrics đến hệ giám sát và diễn giải số liệu vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích sự khác nhau giữa cách xuất metrics theo mô hình pull và push khi chọn backend phù hợp như thế nào?"
+        knowledge: "So sánh mô hình Pull (Prometheus định kỳ HTTP GET `/actuator/prometheus`—giúp app không cần biết địa chỉ backend, dễ phát hiện target down qua `up == 0`, tự nhiên có backpressure) với mô hình Push (app chủ động gửi metric định kỳ qua HTTP/UDP tới Datadog/OTLP/StatsD—phù hợp với batch job ngắn hạn hoặc mạng không cho phép kết nối inbound)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế luồng Prometheus scrape từ ứng dụng qua endpoint metrics đến hệ thống lưu trữ và dashboard ra sao?"
+        knowledge: "Kiến trúc luồng Prometheus Scrape hoàn chỉnh: ứng dụng Spring Boot cập nhật state trong `PrometheusMeterRegistry` -> `/actuator/prometheus` render định dạng OpenMetrics/Prometheus text -> Prometheus phát hiện danh sách Pod/Instance qua Service Discovery -> scrape định kỳ lưu vào TSDB -> Grafana/Alertmanager truy vấn PromQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định cấu hình scrape interval và scrape timeout phù hợp với số lượng instance và độ nhạy phát hiện sự cố như thế nào?"
+        knowledge: "Thiết kế `scrape_interval` và `scrape_timeout`: `scrape_timeout` phải luôn nhỏ hơn `scrape_interval` (ví dụ interval 15s, timeout 10s); interval ngắn (10s-15s) phát hiện sự cố nhanh và tăng độ chính xác nhưng tăng tải TSDB/mạng khi số instance lớn; cần đặt khoảng cửa sổ `rate()` >= 4x `scrape_interval`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh MeterRegistry cho Prometheus với một registry xuất theo bước thời gian sang backend khác ra sao?"
+        knowledge: "Khác biệt giữa `PrometheusMeterRegistry` và `StepMeterRegistry` (như Datadog, New Relic, Influx): Prometheus giữ giá trị tích lũy liên tục trong bộ nhớ và chờ bị kéo theo chu kỳ scrape; `StepMeterRegistry` tính giá trị chênh lệch trong từng bước `step` (ví dụ mỗi 1 phút) rồi reset bộ đếm step nội bộ để chủ động đẩy sang backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt temporality và cách backend xử lý counter tích lũy, delta hoặc histogram khi chuyển hệ xuất metrics như thế nào?"
+        knowledge: "Khái niệm Temporality (Cumulative vs Delta) khi chuyển đổi hệ giám sát: Prometheus dùng Cumulative (tăng dần từ lúc khởi động, backend tự tính hiệu số qua `rate`), trong khi nhiều hệ Push/StatsD/Cloud dùng Delta (chỉ gửi lượng tăng trong 1 kỳ); cấu hình sai temporality trên OTLP exporter sẽ làm sai lệch hoàn toàn biểu đồ tốc độ và histogram."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đối chiếu tên metric và đơn vị trong mã Java với dữ liệu backend nhận được để phát hiện khác biệt do quy ước xuất ra sao?"
+        knowledge: "Quy trình chuyển đổi tên và đơn vị của `PrometheusNamingConvention`: Micrometer chuyển dấu chấm thành gạch dưới (`http.server.requests` -> `http_server_requests_seconds_*`), tự thêm hậu tố `_total` cho Counter và `_seconds` cho Timer; cần đối chiếu đầu ra thực tế tại `/actuator/prometheus` khi viết PromQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lần theo đường xuất metrics từ endpoint Actuator đến backend để tìm nguyên nhân thiếu dữ liệu như thế nào?"
+        knowledge: "Truy vết mất dữ liệu từ đầu cuối tới backend: kiểm tra metric có xuất hiện trong `/actuator/prometheus` trên chính Pod không -> kiểm tra Prometheus Targets UI (`up`, lỗi timeout/TLS/parse) -> kiểm tra `metric_relabel_configs` có drop chuỗi không -> kiểm tra thời gian đồng bộ/remote_write của TSDB và bộ lọc trên query dashboard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt scrape failure, target down và meter chưa phát sinh dữ liệu khi dashboard trống như thế nào?"
+        knowledge: "Phân biệt ba nguyên nhân Dashboard trống: (1) `Target Down` (`up == 0`—không kết nối được app); (2) `Scrape Failure` (lỗi timeout, 401/403, vượt sample limit); (3) `Lazy Initialization` (app khỏe `up == 1` nhưng luồng code chứa meter đó chưa từng chạy nên Micrometer chưa xuất dòng nào)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra firewall, Kubernetes Service và quyền truy cập khi Prometheus không scrape được endpoint metrics ra sao?"
+        knowledge: "Gỡ lỗi kết nối Scrape trong môi trường Kubernetes/Cloud: kiểm tra `NetworkPolicy` hoặc Security Group cho phép Prometheus Pod gọi tới cổng management của app, kiểm tra annotation/ServiceMonitor/PodMonitor khớp label và tên port (`port: metrics` thay vì số port cứng nếu khác), và kiểm tra TLS/mTLS/auth header nếu endpoint có bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế nhãn phân biệt application, environment, instance và version trong quá trình scrape mà không bị xung đột nhãn như thế nào?"
+        knowledge: "Quản lý nhãn nguồn gốc trong quá trình Scrape: giữ phân tách rõ nhãn do Prometheus gắn lúc scrape (`job`, `instance`, `pod`, `namespace`, `cluster`) với nhãn do app gắn (`application`, `version`); hiểu tham số `honor_labels` để tránh bị Prometheus đổi tên nhãn trùng thành `exported_*`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá ảnh hưởng của việc restart Pod đến các series counter và biểu đồ rate trên dashboard như thế nào?"
+        knowledge: "Ảnh hưởng của Pod Restart lên Dashboard: khi Pod A tắt và Pod B lên, nhãn `pod`/`instance` thay đổi; nếu dashboard truy vấn trực tiếp counter hoặc vẽ theo từng pod riêng sẽ thấy đường cũ đứt và đường mới từ 0; phải dùng `sum by (service) (rate(metric[5m]))` để đường biểu diễn liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn một cửa sổ tính rate phù hợp để tránh kết quả quá nhiễu khi lưu lượng ít hoặc scrape gián đoạn như thế nào?"
+        knowledge: "Chọn cửa sổ thời gian cho `rate()` trên Dashboard: tối thiểu 4 lần `scrape_interval` (hoặc dùng biến `$__rate_interval` trong Grafana); cửa sổ quá nhỏ (< 2x interval) dễ trả về rỗng khi mất một mẫu scrape, cửa sổ quá lớn (30m) làm trơn quá mức che mất các đợt spike ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt metric missing với metric bằng không trong Prometheus khi phát hiện lỗi instrumentation ra sao?"
+        knowledge: "Phân biệt Metric Missing vs Giá trị 0 để bắt lỗi instrumentation: trong Prometheus giá trị 0 vẫn là một sample hợp lệ chứng minh meter đã đăng ký và hoạt động; nếu chuỗi biến mất hoàn toàn trên instance đang `up == 1`, cần kiểm tra xem đường code đăng ký meter có bị bỏ qua, đổi tên hoặc bị `MeterFilter` chặn không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế dashboard theo request rate, error rate, latency và saturation cho một ứng dụng Java như thế nào?"
+        knowledge: "Thiết kế Dashboard 4 tín hiệu vàng cho dịch vụ Java: (1) Rate (`sum(rate(http_server_requests_seconds_count[5m]))`), (2) Error Rate (tỷ lệ % status 5xx trên tổng), (3) Duration (p50/p95/p99 từ `histogram_quantile` và average), và (4) Saturation (JVM heap, GC pause, Hikari pending, executor queue)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ dùng histogram thời gian xử lý để xây dựng cảnh báo số request vượt ngưỡng SLO như thế nào?"
+        knowledge: "Xây dựng cảnh báo Latency SLO từ Histogram Micrometer: thay vì cảnh báo khi p99 nhảy lên một giá trị ước lượng, tính tỷ lệ request vượt ngưỡng SLO `le=\"0.3\"` (`1 - sum(rate(..._bucket{le=\"0.3\"}[5m])) / sum(rate(..._count[5m]))`) để liên kết trực tiếp với Error Budget."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định ngưỡng cảnh báo dựa trên tỷ lệ request lỗi thay vì số lỗi tuyệt đối trong một hệ thống có tải biến đổi ra sao?"
+        knowledge: "Ưu thế của Error Ratio (tỷ lệ % lỗi) so với số lỗi tuyệt đối khi tải biến thiên ngày/đêm: 10 lỗi/giây ở giờ cao điểm 10.000 RPS chỉ là 0.1%, nhưng 10 lỗi/giây ở ban đêm 20 RPS là 50% hệ thống hỏng; cần kết hợp tỷ lệ lỗi với một ngưỡng lưu lượng tối thiểu tránh nhiễu khi tải quá nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ kiểm tra timestamp, nhãn và target khi dashboard hiển thị số liệu từ phiên bản ứng dụng không mong đợi như thế nào?"
+        knowledge: "Điều tra số liệu hiển thị từ phiên bản ứng dụng cũ/không mong muốn: kiểm tra trạng thái Pod cũ đang bị kẹt Terminating hoặc chưa deregister khỏi Service Discovery, kiểm tra nhãn `version`/`image` trên target trong Prometheus, và kiểm tra đồng bộ đồng hồ (NTP clock skew) nếu timestamp mẫu bị lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ đối chiếu dashboard với log hoặc trace để tìm nguồn gốc của một đợt tăng thời gian xử lý như thế nào?"
+        knowledge: "Quy trình Correlation Dashboard -> Trace/Log khi Latency tăng: từ biểu đồ phân tách theo `uri` và `status` xác định đúng endpoint và khung thời gian bị chậm -> đối chiếu panel downstream (`http.client.requests`, DB pool, GC pause) để khoanh vùng lớp chậm -> lọc Trace/Log chậm trong đúng khung giờ đó bằng trace ID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử instrumentation và đánh giá hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng SimpleMeterRegistry trong unit test để xác minh số lần tăng counter của một luồng nghiệp vụ như thế nào?"
+        knowledge: "Unit test Counter với `SimpleMeterRegistry`: khởi tạo `SimpleMeterRegistry` trong test (không cần Spring Context hay backend ngoài), tiêm vào class cần test, thực thi luồng nghiệp vụ rồi truy vấn `registry.get(\"metric.name\").tags(...).counter().count()` để assert giá trị chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ viết kiểm thử cho timer để xác nhận thao tác thành công và thất bại đều được ghi nhận thời gian ra sao?"
+        knowledge: "Unit test Timer cho cả Success và Failure path: kiểm tra `timer.count()` tăng lên sau lời gọi bình thường lẫn khi dependency ném exception; đồng thời assert đúng tag `outcome` hoặc `exception` được gắn trên từng trường hợp thay vì chỉ đo đường đi thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng clock có thể điều khiển trong test để kiểm chứng logic tính thời gian mà không phải chờ thời gian thực như thế nào?"
+        knowledge: "Sử dụng `MockClock` trong Micrometer Unit Test: truyền `new SimpleMeterRegistry(SimpleConfig.DEFAULT, mockClock)` vào hệ thống; trong test chủ động tua thời gian bằng `mockClock.add(Duration.ofMillis(250))` để kiểm chứng `Timer.totalTime()` và step/expiry window một cách tất định (deterministic) mà không dùng `Thread.sleep()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra gauge đọc đúng giá trị trạng thái sau khi đối tượng bị thay đổi trong test như thế nào?"
+        knowledge: "Kiểm thử `Gauge` và vòng đời tham chiếu: thay đổi trạng thái đối tượng (thêm/xóa phần tử queue, đổi giá trị `AtomicInteger`), gọi `registry.get(...).gauge().value()` để kiểm tra phản ánh tức thì; có thể gọi `System.gc()` trong test chuyên biệt để chắc chắn Gauge không bị mất dữ liệu do lỗi `WeakReference`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh metric đăng ký có tên, base unit, description và tập tag mong đợi bằng cách nào?"
+        knowledge: "Xác minh Metadata của Meter trong Test: kiểm tra `meter.getId().getName()`, `meter.getId().getBaseUnit()`, `meter.getId().getDescription()` và tập hợp `meter.getId().getTags()` khớp đúng quy chuẩn thiết kế chung nhằm ngăn lỗi sai đơn vị hoặc thiếu tag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm thử số lần retry để chứng minh counter chỉ tăng theo định nghĩa nghiệp vụ đã thống nhất ra sao?"
+        knowledge: "Kiểm thử nghiệp vụ Retry Counting: mô phỏng dependency lỗi 2 lần rồi thành công ở lần thứ 3; assert `attempt_counter` tăng 3 lần, `retry_counter` tăng 2 lần, còn counter kết quả cuối cùng của giao dịch chỉ tăng đúng 1 lần thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ viết kiểm thử bảo đảm exception được phát ra đúng nhưng timer vẫn ghi nhận duration như thế nào?"
+        knowledge: "Kiểm thử bảo toàn Exception Behavior khi gắn Timer: dùng `assertThrows(...)` xác nhận exception gốc vẫn được ném ra nguyên vẹn với đúng kiểu/thông điệp (không bị code instrumentation nuốt mất hay bọc sai), đồng thời `Timer` vẫn ghi nhận đúng `count` và `totalTime`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra meter không tăng cardinality khi đầu vào request chứa nhiều path ID ngẫu nhiên ra sao?"
+        knowledge: "Automated Guard Test chống bùng nổ Cardinality: trong test tích hợp hoặc unit test, lặp gọi endpoint/hàm với 100 giá trị ID/UUID ngẫu nhiên khác nhau; sau đó assert `registry.find(\"http.server.requests\").meters().size()` giữ nguyên hằng số (chỉ sinh 1 chuỗi theo route template) thay vì tăng lên 100."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác minh MeterFilter chặn nhãn vượt ngưỡng hoặc metric bị cấm trong bài kiểm thử như thế nào?"
+        knowledge: "Unit test cấu hình `MeterFilter`: đăng ký các `MeterFilter` cấu hình của ứng dụng vào `SimpleMeterRegistry` (hoặc test context), thử tạo meter bị cấm (`deny`), meter vượt `maximumAllowableTags` hoặc meter cần đổi tag, rồi xác nhận `registry.find(...)` trả về rỗng hoặc đã bị chặn/gom đúng quy tắc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ dùng integration test Spring Boot để xác nhận endpoint metrics thực sự xuất dữ liệu sau khi gọi một API ra sao?"
+        knowledge: "Integration Test với `@SpringBootTest` + `MockMvc` / `TestRestTemplate`: gọi các API nghiệp vụ thực tế, sau đó gọi `GET /actuator/prometheus` (hoặc `/actuator/metrics/...`) và assert chuỗi text Prometheus đầu ra chứa đúng tên metric, tag và giá trị mong muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xây dựng kiểm thử phát hiện một sự kiện bị đếm trùng bởi metric chuẩn của framework và metric tùy chỉnh như thế nào?"
+        knowledge: "Kiểm thử phát hiện Double Counting giữa Framework và Custom Metric: gửi N request qua `MockMvc`, đối chiếu `http.server.requests` count với các custom business/service counter để đảm bảo không bị nhân đôi số đếm do gọi qua interceptor/AOP chồng chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn điều kiện kiểm thử về histogram và bucket sao cho ít phụ thuộc chi tiết backend như thế nào?"
+        knowledge: "Viết Test ổn định cho Histogram và SLO Buckets: tránh assert các giá trị percentile nội suy nhạy cảm với chi tiết implementation của từng backend; thay vào đó kiểm tra `timer.takeSnapshot().histogramCounts()` (các `CountAtBucket` tại đúng ngưỡng SLO cấu hình) hoặc kiểm tra chuỗi `_bucket{le=\"...\"}` ở output Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế thử nghiệm tải để đo overhead CPU, RAM và thời gian xử lý do instrumentation mới gây ra ra sao?"
+        knowledge: "Đo Overhead hiệu năng của Instrumentation (Benchmark / Load Test): dùng JMH hoặc load test so sánh CPU, throughput, p99 latency và GC allocation rate giữa bản trước và sau khi thêm instrumentation (đặc biệt khi bật `publishPercentileHistogram` hoặc tạo mới tag/builder trong hot path)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định nguy cơ meter registration trong mỗi request tạo áp lực bộ nhớ bằng profiler hoặc metric nào?"
+        knowledge: "Phát hiện rò rỉ bộ nhớ do đăng ký Meter động theo request: sử dụng JVM profiler (JFR, VisualVM, heap dump xem `MeterRegistry` `meterMap` giữ lượng lớn `Meter.Id`), hoặc theo dõi kích thước tập meter tăng tuyến tính không ngừng theo thời gian chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra hành vi của instrumentation khi registry tạm không xuất được dữ liệu nhưng ứng dụng vẫn phải xử lý request như thế nào?"
+        knowledge: "Kiểm thử khả năng chịu lỗi của hệ thống xuất Metric (Fault Isolation): mô phỏng tình huống hệ thống giám sát đích ngừng phản hồi hoặc lỗi mạng khi đẩy metric (đối với push registry); xác nhận luồng xử lý request nghiệp vụ chính không bị block thread, không tăng độ trễ và không ném lỗi ra người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Quản trị vòng đời metric và chẩn đoán sự cố thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quy trình phát hành một metric mới gồm review, test, dashboard, alert và kế hoạch rollback như thế nào?"
+        knowledge: "Quy trình chuẩn đưa một metric mới lên Production: thiết kế theo SLI/SLO và ngân sách cardinality -> code review kiểm tra tên/tag/tầng đo -> viết unit/integration test -> cập nhật dashboard và alert rule (hoặc shadow alert) -> theo dõi tải TSDB sau release và sẵn sàng tắt nhanh bằng `MeterFilter.deny` hoặc feature flag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm soát việc thay đổi tên hoặc nhãn metric giữa hai phiên bản ứng dụng để không làm dashboard bị đứt dữ liệu ra sao?"
+        knowledge: "Chiến lược thay đổi tên hoặc nhãn metric không gây đứt gãy Dashboard/Alert (Expand-Contract): không đổi tên ngay trong một lần deploy; xuất song song metric mới và cũ (hoặc dùng recording rule làm cầu nối), chuyển toàn bộ dashboard và alert sang tên mới rồi mới xóa metric cũ ở phiên bản sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá nhu cầu tách metric kỹ thuật và metric nghiệp vụ để phân quyền truy cập và thời gian lưu trữ như thế nào?"
+        knowledge: "Phân tách Metric Kỹ thuật và Metric Nghiệp vụ: cân nhắc nhu cầu bảo mật/phân quyền (doanh thu/lượng giao dịch cần hạn chế quyền xem hoặc ẩn khỏi môi trường chung) và chính sách lưu trữ (retention dài hạn hơn cho chỉ số kinh doanh/SLO so với metric pod chi tiết ngắn hạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế kiểm tra tự động để phát hiện metric không còn người dùng hoặc meter có cardinality tăng bất thường ra sao?"
+        knowledge: "Tự động hóa giám sát chất lượng tập Metric (Metric Governance): chạy cảnh báo tự động trên Prometheus phát hiện job có tổng số series vượt ngưỡng cardinality cho phép; kết hợp rà soát định kỳ dữ liệu sử dụng dashboard/alert query (như Grafana/Prometheus metadata) để dọn bỏ các metric không còn ai đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt tác động của instrumentation lên latency với tác động của exporter hoặc backend giám sát lên hệ thống như thế nào?"
+        knowledge: "Tách biệt tác động của Instrumentation (code đo đạc trong luồng xử lý request) với tác động của Exporter/Scrape (CPU serialize định dạng text tại `/actuator/prometheus` và băng thông gửi đi): đo riêng thời gian xử lý API vs thời gian đáp ứng và CPU khi endpoint `/actuator/prometheus` bị gọi ở tần suất cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn những metric nào để chứng minh CPU thấp nhưng độ trễ request cao do connection pool hoặc hàng đợi?"
+        knowledge: "Bộ bằng chứng chứng minh nghẽn do Pool/Queue khi CPU thấp: kết hợp biểu đồ CPU usage thấp (< 40%) với `hikaricp.connections.pending > 0`, `hikaricp.connections.acquire` tăng cao, `executor.queued` tăng dài và `http.server.requests` latency tăng vọt cùng tỷ lệ lỗi timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ điều tra khi metric HTTP 5xx tăng nhưng log ứng dụng không có exception bằng cách đối chiếu những nguồn dữ liệu nào?"
+        knowledge: "Điều tra `http.server.requests` ghi nhận 5xx tăng nhưng Application Log sạch bóng Exception: kiểm tra lỗi 5xx phát sinh ở lớp ngoài trước ứng dụng (Ingress/API Gateway/Load Balancer trả 502/503/504 khi app quá tải hoặc đóng kết nối), lỗi OutOfMemoryError không kịp ghi log, hoặc lỗi trả HTTP 500 chủ động trong controller/handler mà không log error."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý trường hợp gauge số tác vụ đang chạy trở thành NaN sau khi thay đổi vòng đời đối tượng như thế nào?"
+        knowledge: "Khắc phục Gauge trả về `NaN` sau thay đổi vòng đời đối tượng: xác định đối tượng được truyền vào `Gauge.builder(..., obj, fn)` có bị tái tạo mới mỗi chu kỳ hay không (khiến bản cũ bị GC và weak reference về null -> NaN); sửa bằng cách giữ tham chiếu mạnh tới đối tượng ổn định (như bean singleton/`AtomicInteger`) hoặc bật `.strongReference(true)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu Prometheus chỉ thấy một phần meter sau khi tăng lưu lượng, bạn sẽ kiểm tra cache meter, endpoint scrape và cardinality ra sao?"
+        knowledge: "Chẩn đoán khi Prometheus chỉ thấy một phần meter sau tăng tải: kiểm tra `/actuator/prometheus` trực tiếp trên Pod xem có bị scrape timeout do payload quá lớn không, kiểm tra cấu hình `sample_limit` của Prometheus scrape config (nếu vượt giới hạn cardinality sẽ drop toàn bộ scrape!), và kiểm tra `MeterFilter.maximumAllowableTags`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Nếu một endpoint mới làm số time series tăng đột biến, bạn sẽ xác định tag gây bùng nổ và sửa cách instrument như thế nào?"
+        knowledge: "Khoanh vùng và sửa lỗi bùng nổ series sau khi thêm Endpoint mới: truy vấn top `count by (__name__, job) ({job=\"...\"})` và đếm số giá trị duy nhất trên từng tag key của endpoint mới; thường do `uri` không khớp template (lẫn path param/query string) hoặc gắn tag lỗi động; sửa bằng cách chuẩn hóa template URI và thêm `MeterFilter` bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Nếu p99 latency cao ở một instance nhưng p99 tổng dịch vụ vẫn bình thường, bạn sẽ lựa chọn cách phân nhóm metric để khoanh vùng ra sao?"
+        knowledge: "Khoanh vùng một Instance có p99 xấu bị che mờ bởi p99 toàn dịch vụ: tách biểu đồ trên dashboard theo nhãn `instance`/`pod` hoặc `availability_zone` (`histogram_quantile(0.99, sum by (le, instance) (rate(..._bucket[5m])))`), giúp lộ rõ đúng instance đang bị nghẽn phần cứng, kẹt pool hoặc GC bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Nếu metric counter hiển thị giá trị thấp hơn hôm qua sau khi Pod restart, bạn sẽ giải thích và thiết kế truy vấn rate phù hợp như thế nào?"
+        knowledge: "Xử lý thắc mắc \"Counter giảm sau khi Pod restart\": giải thích tính chất đặt lại về 0 trong bộ nhớ tiến trình của Counter là bình thường; sửa các panel dashboard đang vẽ giá trị tích lũy thô sang dùng `rate()` hoặc `increase()` (tính trên từng instance trước khi `sum()`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Nếu thời gian đo bởi timer trong Java thấp hơn đáng kể so với thời gian phản hồi client quan sát, bạn sẽ xác định các đoạn chưa được đo ra sao?"
+        knowledge: "Truy tìm khoảng mù khi Timer Java nhỏ hơn nhiều so với Latency Client: đối chiếu vị trí đặt timer (ví dụ bên trong controller) với toàn bộ đường đi request—kiểm tra thời gian chờ trong queue kết nối của web server (Tomcat/Netty), thời gian xử lý filter/interceptor đứng trước timer, thời gian serialize response lớn và độ trễ mạng/proxy bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Nếu cảnh báo lỗi nghiệp vụ tăng nhưng throughput HTTP không thay đổi, bạn sẽ dùng counter và tag nào để kiểm chứng loại lỗi phát sinh?"
+        knowledge: "Phân tích khi lỗi nghiệp vụ tăng nhưng HTTP traffic không đổi: đối chiếu các counter/tag lỗi nghiệp vụ chi tiết (`outcome`, `error.code`, `channel`) với tỷ lệ từng loại HTTP status (thường lỗi nghiệp vụ vẫn trả HTTP 200 kèm mã lỗi JSON hoặc HTTP 422/400), kết hợp kiểm tra metric phụ thuộc ngoài (`http.client.requests`) để tìm thay đổi từ đối tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Nếu kết quả integration test cho thấy Timer count cao gấp đôi số request, bạn sẽ kiểm tra các lớp instrumentation trùng nhau theo thứ tự nào?"
+        knowledge: "Kiểm tra lỗi Timer đếm gấp đôi trong Integration Test: rà soát theo thứ tự: (1) có vừa dùng auto-configured `http.server.requests` vừa gắn thêm custom filter/AOP đo cùng tên metric không; (2) có gọi forward/dispatch nội bộ trong servlet (ErrorController / async dispatch) kích hoạt filter hai lần không; (3) có đăng ký trùng bean filter hoặc `CompositeMeterRegistry` đọc nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế bộ metrics Micrometer cho một dịch vụ Spring Boot xử lý đơn hàng với HTTP API, database, queue và tác vụ nền, kèm chiến lược tag, test và dashboard như thế nào?"
+        knowledge: "Thiết kế kiến trúc Micrometer hoàn chỉnh cho dịch vụ Order Spring Boot: chuẩn hóa bộ meter (HTTP server/client `Timer` + SLO buckets, `order.created`/`order.failed` `Counter`, HikariCP + Kafka lag + executor queue `Gauge`/`LongTaskTimer`), bộ tag cardinality thấp có `MeterFilter` bảo vệ, unit/integration test với `SimpleMeterRegistry`/`MockClock`, và dashboard RED + USE."
+        answer: ""
+        readmeRelated:
+          anchorList: []

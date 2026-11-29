@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý GitOps, đối soát và trạng thái ứng dụng"
+    questions:
+      - index: 0
+        question: "Mô tả nào phản ánh đúng nguyên lý điều phối trạng thái mong muốn trong GitOps?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pipeline CI trực tiếp cập nhật workload khi hoàn tất kiểm thử bản dựng."
+            explanation: "Sai vì để pipeline CI đẩy trực tiếp (push-based) lên cluster không tạo thành vòng lặp đối soát liên tục giữ trạng thái thực tế khớp với Git."
+          - id: B
+            answer: "Bản cấu hình đang chạy trên cluster được coi là nguồn sự thật duy nhất."
+            explanation: "Sai vì trong GitOps, Git mới là nguồn sự thật duy nhất (single source of truth); trạng thái trên cluster chỉ là trạng thái thực tế cần được đối soát."
+          - id: C
+            answer: "Người vận hành sửa tài nguyên trước rồi ghi lại thay đổi vào Git."
+            explanation: "Sai vì sửa trực tiếp trên cluster trước khi đưa vào Git tạo ra drift và phá vỡ tính khai báo kiểm duyệt được của quy trình GitOps."
+          - id: D
+            answer: "Git lưu khai báo; controller liên tục đối soát cluster để hội tụ theo Git."
+            explanation: "Đúng vì GitOps dựa trên khai báo bất biến trong Git làm nguồn sự thật, kết hợp phần mềm agent/controller (như Argo CD hoặc Flux) liên tục đối soát (reconcile) để đưa cluster hội tụ về trạng thái mong muốn."
+        correctAnswerId: D
+      - index: 1
+        question: "Nếu webhook từ Git không được gửi đến controller, cơ chế nào vẫn cho phép GitOps nhận ra trạng thái sai lệch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Controller chỉ đối soát khi có commit mới được webhook gửi về cluster."
+            explanation: "Sai vì webhook chỉ giúp tăng tốc kích hoạt đồng bộ ngay lập tức; GitOps controller không chỉ dựa vào webhook mà còn có vòng lặp kiểm tra định kỳ."
+          - id: B
+            answer: "Controller chờ pipeline CI triển khai rồi đọc trạng thái đã được cập nhật."
+            explanation: "Sai vì trong GitOps pull-based, controller tự kéo trạng thái từ Git chứ không phụ thuộc pipeline CI thực hiện triển khai."
+          - id: C
+            answer: "Controller tiếp tục kiểm tra nguồn và trạng thái thực theo chu kỳ đã cấu hình."
+            explanation: "Đúng vì cả Argo CD và Flux đều chạy vòng lặp polling/reconciliation theo chu kỳ định sẵn để kéo revision mới từ Git và đối chiếu với trạng thái live trên cluster ngay cả khi webhook bị mất."
+          - id: D
+            answer: "Cluster tự ghi mọi thay đổi thực tế về Git trước khi controller so sánh."
+            explanation: "Sai vì Kubernetes cluster không tự commit cấu hình ngược về Git; chiều đồng bộ trong GitOps đi từ Git vào cluster."
+        correctAnswerId: C
+      - index: 2
+        question: "Vì sao một Application có thể hiển thị trạng thái Synced nhưng đồng thời có sức khỏe Degraded?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Synced báo container còn sống, Degraded báo Git revision chưa được cập nhật."
+            explanation: "Sai vì định nghĩa này đảo ngược hai khái niệm: `Synced` đo mức khớp manifest với Git, còn `Degraded` phản ánh tình trạng lỗi của workload đang chạy."
+          - id: B
+            answer: "Synced báo image kéo về xong, Degraded báo lượng replica chưa được tăng."
+            explanation: "Sai vì `Synced` không chỉ kiểm tra kéo image mà so sánh toàn bộ manifest đã apply, còn `Degraded` xảy ra khi Pod/Deployment không khỏe (ví dụ CrashLoopBackOff, ImagePullBackOff hoặc probe lỗi)."
+          - id: C
+            answer: "Synced báo cấu hình khớp Git, còn health phản ánh tình trạng workload."
+            explanation: "Đúng vì Sync Status cho biết tài nguyên đã khai báo khớp với revision trong Git, trong khi Health Status đánh giá trạng thái vận hành thực tế của tài nguyên trên cluster (như Pod lỗi crash hoặc chưa sẵn sàng)."
+          - id: D
+            answer: "Synced do CI xác nhận, Degraded là cảnh báo không đọc được registry image."
+            explanation: "Sai vì trạng thái `Synced` do GitOps controller đánh giá trên cluster chứ không phải CI, còn `Degraded` bao gồm nhiều lỗi runtime chứ không chỉ lỗi đọc registry."
+        correctAnswerId: C
+      - index: 3
+        question: "Nếu repository Git tạm thời không truy cập được, tác động nào là kỳ vọng hợp lý đối với ứng dụng đã triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các Pod phải dừng vì Git không còn cung cấp trạng thái mong muốn."
+            explanation: "Sai vì các Pod và tài nguyên Kubernetes đã được tạo trên cluster vẫn tiếp tục chạy bình thường theo API server của cluster, không phụ thuộc kết nối thời gian thực tới Git."
+          - id: B
+            answer: "Controller tự triển khai lại revision cuối từ nhánh đang mở của CI."
+            explanation: "Sai vì controller đối soát theo nhánh/tag cấu hình trong Git chứ không lấy revision từ nhánh đang mở của CI khi Git mất kết nối."
+          - id: C
+            answer: "Cluster bắt buộc rollback tất cả Deployment về image ban đầu."
+            explanation: "Sai vì sự cố kết nối Git không kích hoạt rollback các Deployment đang vận hành ổn định trên cluster."
+          - id: D
+            answer: "Workload vẫn có thể chạy; nhận cập nhật mới từ Git bị trì hoãn."
+            explanation: "Đúng vì tách rời control plane triển khai khỏi runtime của ứng dụng giúp các workload đang chạy không bị gián đoạn khi Git tạm thời mất kết nối; chỉ quá trình lấy thay đổi mới từ Git bị tạm dừng cho đến khi kết nối phục hồi."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Tổ chức manifest, thăng cấp môi trường và kiểm soát drift"
+    questions:
+      - index: 0
+        question: "Cách tổ chức manifest nào phù hợp khi hai môi trường staging và production chia sẻ phần lớn cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một bộ manifest và sửa tham số trực tiếp trên cluster theo môi trường."
+            explanation: "Sai vì sửa trực tiếp trên cluster phá vỡ tính khai báo trong Git và khiến controller đối soát ghi đè lại thay đổi."
+          - id: B
+            answer: "Tái sử dụng manifest cơ sở và review phần ghi đè riêng trong Git."
+            explanation: "Đúng vì mô hình base + overlay (như Kustomize hoặc Helm chart + values theo môi trường) giúp tránh lặp cấu hình chung, đồng thời giữ mọi khác biệt riêng của staging và production được review minh bạch trong Git."
+          - id: C
+            answer: "Sao chép mọi manifest rồi dùng dashboard để khắc phục từng điểm sai khác."
+            explanation: "Sai vì nhân bản toàn bộ manifest gây trùng lặp khó bảo trì, còn chỉnh tay qua dashboard tạo ra drift ngoài kiểm soát."
+          - id: D
+            answer: "Đưa cấu hình production vào image để staging không cần manifest riêng."
+            explanation: "Sai vì nhúng cứng cấu hình theo môi trường vào container image khiến không thể tái sử dụng cùng một image bất biến qua các môi trường."
+        correctAnswerId: B
+      - index: 1
+        question: "Sau khi kiểm thử một image ở staging, cách thăng cấp sang production nào giúp truy vết chính xác phiên bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Duyệt thay đổi Git của production trỏ tới đúng image digest đã kiểm thử."
+            explanation: "Đúng vì thăng cấp bằng Pull Request cập nhật image digest trong cấu hình production vừa bảo đảm chạy đúng các byte đã thử ở staging vừa lưu lại lịch sử duyệt và tác giả trong Git."
+          - id: B
+            answer: "Rebuild image từ nhánh chính trên máy production để có bản dựng mới."
+            explanation: "Sai vì build lại có thể tạo ra artifact khác với bản đã kiểm thử trên staging do thay đổi dependency hoặc môi trường build."
+          - id: C
+            answer: "Triển khai tag latest ở production sau khi tag này chạy được ở staging."
+            explanation: "Sai vì tag `latest` có thể bị ghi đè bởi bản build mới bất kỳ lúc nào, làm mất khả năng truy vết chính xác phiên bản đã kiểm chứng."
+          - id: D
+            answer: "Sửa image bằng lệnh trực tiếp rồi cập nhật Git vào cuối kỳ phát hành."
+            explanation: "Sai vì chỉnh tay trực tiếp trên cluster gây configuration drift và phá vỡ quy trình kiểm soát thay đổi qua Git."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao tham chiếu image bằng digest giúp kiểm chứng việc thăng cấp ứng dụng tốt hơn chỉ dùng tag?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tag luôn trỏ tới một nội dung duy nhất nên thay đổi tag cũng an toàn."
+            explanation: "Sai vì tag container là tham chiếu có thể thay đổi (mutable) trên registry; cùng một tên tag có thể bị push đè sang image khác."
+          - id: B
+            answer: "Digest nhận diện nội dung image cụ thể, tránh tag bị trỏ sang bản khác."
+            explanation: "Đúng vì digest là hàm băm mật mã của manifest (`sha256:...`), gắn bất biến với một nội dung image duy nhất nên loại bỏ rủi ro tráo hoặc ghi đè tag."
+          - id: C
+            answer: "Chỉ cần trùng tên repository là Kubernetes sẽ lấy đúng image đã kiểm thử."
+            explanation: "Sai vì tên repository chỉ xác định vị trí kho chứa chứ không xác định phiên bản hay nội dung cụ thể của image."
+          - id: D
+            answer: "Thời điểm pipeline kết thúc đủ để chứng minh hai môi trường dùng một image."
+            explanation: "Sai vì hai lần kéo image cùng tag ở hai thời điểm khác nhau vẫn có thể nhận hai bản build khác nhau nếu tag vừa bị cập nhật."
+        correctAnswerId: B
+      - index: 3
+        question: "Một kỹ sư sửa cấu hình production trực tiếp qua console khiến controller báo drift; hướng xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên thay đổi trên cluster và để controller tự cập nhật ngược Git."
+            explanation: "Sai vì GitOps controller không tự ý ghi nhận thay đổi thủ công từ cluster vào Git; mọi thay đổi hợp lệ phải đi qua quy trình review trên Git."
+          - id: B
+            answer: "Tắt toàn bộ đối soát để tránh sửa lại các tài nguyên vừa được hotfix."
+            explanation: "Sai vì tắt hoàn toàn đối soát làm mất tác dụng bảo vệ trạng thái nhất quán và phát hiện thay đổi trái phép của GitOps."
+          - id: C
+            answer: "Bỏ qua mọi khác biệt của resource để controller không hiện lỗi trạng thái."
+            explanation: "Sai vì ẩn toàn bộ khác biệt sẽ che giấu cấu hình lệch thực tế trên production và gây bất ngờ trong lần đồng bộ tiếp theo."
+          - id: D
+            answer: "Đánh giá hotfix, cập nhật Git nếu hợp lệ hoặc khôi phục cluster theo Git."
+            explanation: "Đúng vì cần kiểm tra tính hợp lệ và an toàn của thay đổi thủ công: nếu cần giữ thì đưa vào Git qua PR được duyệt, nếu không hợp lệ thì sync/khôi phục cluster về đúng khai báo trong Git."
+        correctAnswerId: D
+      - index: 4
+        question: "Một admission webhook tự thêm trường vào tài nguyên khiến ứng dụng liên tục OutOfSync; cách xử lý nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt webhook trên toàn cluster để tài nguyên không còn bị thay đổi sau apply."
+            explanation: "Sai vì admission webhook thường thực thi các chính sách bảo mật, inject sidecar hoặc mặc định bắt buộc trên toàn cluster; tắt bỏ sẽ phá vỡ các yêu cầu nền tảng này."
+          - id: B
+            answer: "Cho phép bỏ qua toàn bộ khác biệt của kind đó để giảm cảnh báo."
+            explanation: "Sai vì bỏ qua toàn bộ khác biệt của một resource kind sẽ làm mất khả năng phát hiện các thay đổi cấu hình quan trọng khác trên cùng loại tài nguyên."
+          - id: C
+            answer: "Xác minh trường được thêm rồi bỏ qua đúng phần khác biệt không nguy hại."
+            explanation: "Đúng vì cần kiểm tra trường bị thay đổi có thực sự do mutating webhook hợp lệ sinh ra không, sau đó cấu hình bỏ qua đúng đường dẫn trường (như `ignoreDifferences` theo JSONPath hoặc manager) mà vẫn giám sát các trường còn lại."
+          - id: D
+            answer: "Xuất toàn bộ cấu hình đang chạy về Git sau mỗi lần webhook can thiệp."
+            explanation: "Sai vì đưa các trường runtime/webhook sinh tự động vào Git khiến manifest cồng kềnh, lẫn lộn giữa ý định khai báo và trạng thái hệ thống tự bổ sung."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Khôi phục thay đổi và bảo vệ tài nguyên"
+    questions:
+      - index: 0
+        question: "Một commit thay đổi cấu hình gây lỗi sau khi automated sync đã bật; cách rollback bền vững theo GitOps là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng lệnh sửa Deployment trên cluster và giữ nguyên commit lỗi trong Git."
+            explanation: "Sai vì khi automated sync/self-heal đang bật, controller sẽ coi thao tác sửa tay là drift và ghi đè lại cấu hình lỗi từ Git."
+          - id: B
+            answer: "Giảm số replica của bản mới để controller ngừng đối soát cấu hình lỗi."
+            explanation: "Sai vì giảm replica trực tiếp cũng bị controller đồng bộ lại theo số lượng trong Git và không loại bỏ cấu hình lỗi khỏi nguồn sự thật."
+          - id: C
+            answer: "Hoàn tác commit gây lỗi trên Git rồi để controller đồng bộ trạng thái cũ."
+            explanation: "Đúng vì `git revert` tạo commit hoàn tác trên Git giữ nguyên lịch sử kiểm toán, đồng thời để controller tự động đồng bộ cluster quay về cấu hình ổn định trước đó một cách nhất quán."
+          - id: D
+            answer: "Tắt hệ thống GitOps và cập nhật workload thủ công tới lần phát hành sau."
+            explanation: "Sai vì tắt GitOps làm mất đối soát tự động và tạo độ lệch kéo dài giữa mã khai báo và hạ tầng chạy thật."
+        correctAnswerId: C
+      - index: 1
+        question: "Đội vận hành muốn giảm rủi ro xóa nhầm volume khi manifest bị bỏ khỏi Git; cách kiểm soát nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Review diff, bảo vệ tài nguyên dữ liệu khỏi prune không được phê duyệt."
+            explanation: "Đúng vì cần rà soát kỹ diff trước khi merge và bật bảo vệ chống xóa cho tài nguyên lưu trạng thái (như annotation `Prune=false` trong Argo CD hoặc `prune: false` trong Flux cho PVC/PV) để tránh mất dữ liệu ngoài ý muốn."
+          - id: B
+            answer: "Rút ngắn sync interval để các tài nguyên bị loại khỏi Git được xóa sớm."
+            explanation: "Sai vì rút ngắn chu kỳ đồng bộ chỉ làm tài nguyên bị xóa nhanh hơn khi có sai sót trong Git, chứ không ngăn được rủi ro xóa nhầm."
+          - id: C
+            answer: "Bật tự động prune toàn bộ workload nhằm tránh sót tài nguyên không quản lý."
+            explanation: "Sai vì bật prune tự động không phân biệt cho cả tài nguyên dữ liệu khiến một thao tác xóa nhầm trong Git có thể xóa sạch volume ngay lập tức."
+          - id: D
+            answer: "Đánh dấu ignoreDifferences cho volume để tắt bước xóa tài nguyên."
+            explanation: "Sai vì `ignoreDifferences` chỉ bỏ qua so sánh khác biệt trường thuộc tính trên tài nguyên còn tồn tại, không ngăn hành vi prune khi manifest bị gỡ khỏi Git."
+        correctAnswerId: A
+      - index: 2
+        question: "Sau khi controller GitOps bị mất cấu hình và quyền truy cập, phương án khôi phục nào giữ được nguồn sự thật đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục controller và quyền giới hạn, nối lại Git rồi đối soát có kiểm soát."
+            explanation: "Đúng vì cài lại hoặc khôi phục controller từ cấu hình khai báo, cấp lại quyền tối thiểu cần thiết, kết nối về repository Git làm nguồn sự thật và kiểm tra diff cẩn thận (hoặc bật dry-run/manual sync trước) trước khi đối soát lại."
+          - id: B
+            answer: "Xóa workload đang chạy để cluster tạo lại toàn bộ trạng thái từ đầu."
+            explanation: "Sai vì xóa workload đang chạy gây downtime toàn hệ thống không cần thiết trong khi ứng dụng trên cluster vẫn hoạt động bình thường."
+          - id: C
+            answer: "Sao chép trạng thái cluster vào Git trước khi biết tài nguyên nào đã drift."
+            explanation: "Sai vì ghi đè Git bằng trạng thái live chưa kiểm chứng có thể đưa cả các thay đổi tạm thời hoặc sai lệch trở thành cấu hình chuẩn."
+          - id: D
+            answer: "Triển khai bằng lệnh thủ công lâu dài để tránh phụ thuộc controller mới."
+            explanation: "Sai vì quay về triển khai thủ công đánh mất toàn bộ lợi ích tự động đối soát, truy vết và nhất quán của GitOps."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Kiểm soát bảo mật và phân quyền đa môi trường"
+    questions:
+      - index: 0
+        question: "Trong mô hình GitOps pull-based, lợi ích bảo mật nào có được khi tách CI khỏi quyền triển khai cluster?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CI có thể dùng chung kubeconfig quản trị với controller để giảm số danh tính."
+            explanation: "Sai vì cấp kubeconfig quản trị cho CI đi ngược lại mô hình pull-based và khiến kẻ tấn công có quyền điều khiển cluster nếu hệ thống CI bị xâm nhập."
+          - id: B
+            answer: "CI không giữ quyền quản trị cluster; controller sử dụng quyền đã giới hạn."
+            explanation: "Đúng vì CI chỉ cần quyền build, đẩy image và tạo commit/PR vào repo cấu hình, không nắm credentials truy cập production cluster; controller chạy bên trong cluster chủ động kéo về với RBAC giới hạn, giảm mạnh bề mặt tấn công."
+          - id: C
+            answer: "Quyền triển khai được chuyển cho mọi người có quyền đọc repository Git."
+            explanation: "Sai vì triển khai đòi hỏi thay đổi trạng thái nhánh được bảo vệ trong Git (thông qua PR và review), không cấp cho bất kỳ ai chỉ có quyền đọc."
+          - id: D
+            answer: "Git webhook cấp trực tiếp quyền truy cập Kubernetes cho từng job CI mới."
+            explanation: "Sai vì webhook chỉ gửi thông báo sự kiện commit tới controller, hoàn toàn không cấp quyền truy cập Kubernetes cho job CI."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi ứng dụng cần mật khẩu từ một kho secrets, cách tích hợp GitOps nào tránh lưu plaintext vào Git?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ tham chiếu tới kho secrets và cấp quyền lấy bí mật tại môi trường đích."
+            explanation: "Đúng vì Git chỉ lưu manifest tham chiếu (như `ExternalSecret` của External Secrets Operator hoặc secret đã mã hóa như SealedSecrets/SOPS), còn giá trị bí mật thật được đồng bộ hoặc giải mã tại cluster đích theo quyền hạn riêng."
+          - id: B
+            answer: "Commit Kubernetes Secret ở dạng base64 vì dữ liệu đó đã được mã hóa."
+            explanation: "Sai vì base64 chỉ là mã hóa định dạng biểu diễn (encoding), bất kỳ ai đọc được repository đều giải mã ra mật khẩu gốc ngay lập tức."
+          - id: C
+            answer: "Đặt mật khẩu trong values file nhưng hạn chế quyền merge vào nhánh chính."
+            explanation: "Sai vì dữ liệu trong Git vẫn tồn tại ở dạng văn bản rõ trong lịch sử commit và bất kỳ ai có quyền đọc hoặc sao chép repo đều thấy bí mật."
+          - id: D
+            answer: "Lưu manifest có mật khẩu do pipeline kết xuất để controller đồng bộ nhanh."
+            explanation: "Sai vì kết xuất plaintext secret ra manifest rồi lưu lại vẫn làm lộ thông tin nhạy cảm ngay trong kho mã nguồn hoặc artifact."
+        correctAnswerId: A
+      - index: 2
+        question: "Cách cấp quyền nào phù hợp khi controller GitOps quản lý nhiều namespace do các nhóm khác nhau sở hữu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp cluster-admin cho mọi controller và tách nhóm theo tên repository."
+            explanation: "Sai vì dùng chung quyền `cluster-admin` khiến một nhóm có thể khai báo manifest ghi sang namespace của nhóm khác hoặc tác động lên tài nguyên cấp cluster."
+          - id: B
+            answer: "Giới hạn danh tính controller, namespace và đích triển khai được phép."
+            explanation: "Đúng vì cần cô lập multi-tenant bằng cách giới hạn phạm vi nguồn repo, đích cluster/namespace và danh sách resource được phép (như Argo CD `AppProject` hoặc Flux multi-tenancy service account impersonation theo từng namespace)."
+          - id: C
+            answer: "Cho mọi controller ghi mọi namespace và dựa vào review để tránh nhầm lẫn."
+            explanation: "Sai vì chỉ dựa vào review thủ công không ngăn chặn được leo thang đặc quyền hay cấu hình nhầm ở tầng thực thi Kubernetes RBAC."
+          - id: D
+            answer: "Dùng kubeconfig của quản trị viên cho mọi đồng bộ để nhất quán quyền."
+            explanation: "Sai vì chia sẻ kubeconfig quản trị viên phá vỡ nguyên tắc đặc quyền tối thiểu và làm mất ranh giới cô lập giữa các nhóm."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong GitOps đa cluster, biện pháp nào giảm nguy cơ đồng bộ nhầm workload production vào cluster thử nghiệm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép controller tự chọn cluster theo context kubectl được dùng gần nhất."
+            explanation: "Sai vì phụ thuộc vào context cục bộ thay đổi theo phiên làm việc rất dễ đẩy nhầm cấu hình giữa các môi trường."
+          - id: B
+            answer: "Tạo namespace cùng tên trên các cluster để hệ thống suy ra đích triển khai."
+            explanation: "Sai vì trùng tên namespace ở nhiều cluster không phân biệt được cluster đích, thậm chí làm tăng rủi ro nhầm lẫn nếu thiếu ràng buộc địa chỉ cluster."
+          - id: C
+            answer: "Chọn đích theo nhãn image của phiên bản mới nhất trong registry."
+            explanation: "Sai vì image là artifact dùng chung qua nhiều môi trường và không phải cơ chế xác định ranh giới đích triển khai an toàn."
+          - id: D
+            answer: "Gắn rõ destination vào ứng dụng và giới hạn cluster/namespace theo quyền."
+            explanation: "Đúng vì khai báo tường minh cluster/namespace đích trong định nghĩa ứng dụng (như trường `destination` và danh sách cluster cho phép trong Project/RBAC) giúp ngăn triệt để việc đồng bộ sai môi trường."
+        correctAnswerId: D

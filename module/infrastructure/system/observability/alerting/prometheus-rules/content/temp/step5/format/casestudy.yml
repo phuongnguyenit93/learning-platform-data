@@ -1,0 +1,1245 @@
+caseStudy:
+- groupID: 1
+  groupName: Thiết kế truy vấn Counter, Tỷ lệ lỗi và Chuẩn hóa nhãn PromQL
+  cases:
+  - index: 0
+    situation: Một hệ thống thanh toán thu thập bộ đếm tổng số request trên từng instance và muốn cảnh báo khi tỷ lệ lỗi 5xx tăng, nhưng instance thường khởi động lại làm counter về không; nhóm SRE cần xác định cách tính tốc độ lỗi không nhầm reset thành sự cố.
+    resolve: "Sử dụng hàm `rate()` (hoặc `increase()`) trên counter thay vì trừ trực tiếp hai giá trị thô: tính `sum by (service) (rate(http_requests_total{status=~\"5..\"}[5m])) / sum by (service) (rate(http_requests_total[5m]))`. Hàm `rate()` tự động phát hiện thời điểm giá trị mẫu sau nhỏ hơn mẫu trước khi instance restart để bù phần reset chính xác."
+    knowledge: "Counter trong Prometheus là bộ đếm đơn điệu tăng và chỉ về 0 khi tiến trình khởi động lại. Các hàm `rate()` và `increase()` được thiết kế nội tại để nhận diện counter reset và ngoại suy chính xác tốc độ tăng qua mỗi lần restart."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nền tảng bán hàng có traffic biến động theo giờ, một alert đặt ngưỡng số lỗi tuyệt đối gây báo động vào giờ cao điểm dù tỷ lệ lỗi vẫn thấp; nhóm vận hành phải chọn chỉ số phù hợp với mức độ ảnh hưởng tới người dùng.
+    resolve: "Chuyển điều kiện cảnh báo từ số lượng lỗi tuyệt đối sang tỷ lệ lỗi (`error_rate / total_rate`), kết hợp thêm ngưỡng lưu lượng tối thiểu để tránh nhiễu lúc traffic thấp hoặc dùng cảnh báo burn-rate gắn với error budget. Cách này phản ánh đúng tỷ lệ người dùng thực sự bị ảnh hưởng bất kể giờ cao điểm hay thấp điểm."
+    knowledge: "Số lỗi tuyệt đối tăng tỷ lệ thuận với tổng lượng truy cập: một hệ thống ổn định ở 0,1% lỗi sẽ có số lỗi gấp 10 lần khi traffic tăng 10 lần. Tỷ lệ lỗi chuẩn hóa theo tổng lưu lượng mới thể hiện chính xác mức suy giảm chất lượng dịch vụ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một API chỉ nhận vài yêu cầu mỗi giờ, cảnh báo tỷ lệ lỗi bằng 100% khi một request thất bại làm đội trực liên tục bị gọi; người học cần cân nhắc mẫu tối thiểu và cửa sổ quan sát khi đánh giá tỷ lệ.
+    resolve: "Bổ sung điều kiện chặn dưới cho tổng lượng request bằng toán tử `and` (ví dụ `... and sum by (service) (increase(http_requests_total[1h])) >= 100`), đồng thời mở rộng cửa sổ quan sát (1h–6h) hoặc dùng cảnh báo đa cửa sổ (multi-window burn-rate) cho các API lưu lượng rất thấp."
+    knowledge: "Với cỡ mẫu cực nhỏ ($N=1$), độ bất định thống kê của tỷ lệ đạt 100% chỉ từ một sự kiện đơn lẻ (small-sample variance). Kết hợp ngưỡng mẫu tối thiểu hoặc cửa sổ rộng giúp phân biệt lỗi mang tính hệ thống với lỗi ngẫu nhiên đơn lẻ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Ứng dụng theo dõi kho ghi số request bằng counter với nhãn status_code, nhưng query tỷ lệ lỗi dùng tập mẫu số thiếu các mã phản hồi mới; nhóm kỹ thuật cần xác định cách tổng hợp để kết quả không lệch khi xuất hiện mã khác.
+    resolve: "Không liệt kê cứng danh sách `status_code` ở mẫu số; thay vào đó lấy tổng trên toàn bộ giá trị `status_code` (`sum by (service) (rate(http_requests_total[5m]))`) và chỉ lọc danh sách mã lỗi ở tử số (`status_code=~\"5..\"`), hoặc chuẩn hóa nhóm mã trạng thái (`2xx`, `4xx`, `5xx`) trước khi ghi nhận."
+    knowledge: "Liệt kê thủ công các giá trị cho phép ở mẫu số làm biểu thức dễ lỗi thời khi ứng dụng phát sinh mã trạng thái mới, dẫn đến mẫu số nhỏ hơn thực tế và làm phình sai tỷ lệ lỗi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một đội vận hành tính tỷ lệ thành công của dịch vụ từ nhiều pod, nhưng lấy trung bình tỷ lệ của từng pod có số request chênh lệch lớn; cần xác định mức tổng hợp đúng trước khi áp ngưỡng cảnh báo.
+    resolve: "Tổng hợp (sum) cả tử số và mẫu số theo đơn vị `service` *trước* rồi mới thực hiện phép chia: `sum by (service) (rate(ok[5m])) / sum by (service) (rate(total[5m]))`, tuyệt đối không lấy `avg()` trên tỷ lệ đã chia sẵn của từng pod."
+    knowledge: "Trung bình của các tỷ lệ (`avg(a_i / b_i)`) đánh đồng trọng số của pod nhận 5 request/giây với pod nhận 5.000 request/giây (nghịch lý Simpson / unweighted mean of ratios). Phải tính tỷ lệ của tổng (`sum(a_i) / sum(b_i)`) để phản ánh đúng tỷ lệ trọng số theo lưu lượng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Hệ thống giao dịch dùng PromQL trên counter có khoảng lấy mẫu 30 giây, nhưng alert tính rate bằng cửa sổ quá ngắn khiến kết quả mất ổn định; nhóm SRE cần đánh giá cửa sổ đo, scrape interval và số mẫu có sẵn.
+    resolve: "Đặt cửa sổ cho `rate()` lớn hơn tối thiểu 4 lần `scrape_interval` (với chu kỳ scrape 30s, dùng tối thiểu `[2m]`, khuyến nghị `[3m]`–`[5m]`) để luôn bảo đảm có ít nhất 4 mẫu hợp lệ trong cửa sổ ngay cả khi một lần scrape bị trễ hoặc rớt."
+    knowledge: "Hàm `rate()` cần tối thiểu 2 mẫu nằm hoàn toàn bên trong cửa sổ thời gian để tính độ dốc. Khi cửa sổ quá sát hoặc bằng 1–2 lần `scrape_interval`, chỉ cần lệch jitter nhỏ hoặc mất một lần scrape sẽ khiến `rate()` trả về rỗng hoặc dao động mạnh."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một dịch vụ thanh toán ghi metrics theo route chứa mã đơn hàng duy nhất, làm số chuỗi tăng mạnh và mỗi lần chạy rule trở nên chậm; đội nền tảng phải xem xét nhãn nào cần giữ khi đo tỷ lệ lỗi theo endpoint.
+    resolve: "Chuẩn hóa nhãn `route` ở tầng instrumentation hoặc `metric_relabel_configs` thành mẫu đường dẫn trừu tượng (ví dụ `/orders/{orderId}` thay vì `/orders/123456`), loại bỏ các nhãn có độ phân giải cao (high cardinality) như `order_id`/`user_id` khỏi metrics Prometheus và đưa dữ liệu chi tiết từng đơn hàng sang hệ thống log/trace."
+    knowledge: "Mỗi tổ hợp giá trị nhãn duy nhất tạo ra một chuỗi thời gian (time series) riêng trong TSDB. Nhãn chứa ID định danh duy nhất gây bùng nổ cardinality (cardinality explosion), làm cạn RAM, chậm truy vấn rule và làm phình chỉ mục TSDB."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Nền tảng thương mại thay tên nhãn từ service sang app ở một nhóm exporter, khiến rule tổng hợp chỉ tính một nửa instance dù truy vấn không báo lỗi; nhóm vận hành cần phát hiện sai lệch schema và bảo đảm kết quả đầy đủ.
+    resolve: "Chuẩn hóa tên nhãn ngay tại khâu thu thập bằng `metric_relabel_configs` (ánh xạ `app` và `service` về một khóa chuẩn duy nhất), hoặc trong giai đoạn chuyển tiếp sử dụng `label_replace` / kiểm tra đối chiếu số lượng instance đóng góp (`count by (job) (up)`) kèm cảnh báo phát hiện sụt giảm độ phủ chuỗi."
+    knowledge: "PromQL không tự động coi hai nhãn khác tên (`service` và `app`) là tương đương; bộ lọc `{service=\"...\"}` sẽ âm thầm bỏ qua toàn bộ series mang nhãn `app` mà không báo lỗi cú pháp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một ứng dụng triển khai ở hai vùng cloud dùng cùng tên job, rule gộp tất cả instance nhưng cảnh báo cần chỉ rõ vùng mất khả dụng; đội SRE phải xác định những nhãn cần giữ khi tính chỉ số và sinh alert.
+    resolve: "Giữ lại nhãn `region` (và các nhãn phân vùng hạ tầng trọng yếu như `env`, `cluster`) trong mệnh đề `by (...)` khi thực hiện `sum` ở cả recording rule và alerting rule (ví dụ `sum by (job, region) (...)`), và sử dụng `{{ $labels.region }}` trong annotation cảnh báo để chỉ rõ vùng bị ảnh hưởng."
+    knowledge: "Mọi phép tổng hợp (`sum`, `avg`) mặc định loại bỏ các nhãn không nằm trong `by (...)`. Bỏ mất nhãn `region` sẽ hòa lẫn lưu lượng giữa các vùng, khiến sự cố cô lập tại một vùng bị pha loãng bởi vùng còn lại hoặc mất thông tin định vị khi paged."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một hệ thống đa tenant tạo alert từ tỷ lệ lỗi theo khách hàng, nhưng rule bỏ nhãn tenant khi sum khiến chỉ một khách gặp lỗi cũng xuất hiện như lỗi toàn hệ thống; nhóm kiến trúc cần xác định phạm vi đo và định tuyến.
+    resolve: "Giữ lại nhãn `tenant` khi tổng hợp tỷ lệ lỗi theo khách hàng (`sum by (service, tenant)`), tách riêng hai tầng cảnh báo: cảnh báo từng tenant riêng biệt (gửi kênh CS/hỗ trợ hoặc ngưỡng riêng có điều kiện traffic tối thiểu) và cảnh báo hệ thống toàn cục (dùng tỷ lệ lỗi tổng hợp hoặc điều kiện nhiều tenant cùng lỗi đồng thời)."
+    knowledge: "Tổng hợp bỏ qua nhãn phân khúc (`tenant`) biến sự cố cục bộ của một khách hàng lớn hoặc một tenant gửi request sai thành tín hiệu lỗi toàn hệ thống, gây nhiễu cho nhóm trực hạ tầng và định tuyến sai trách nhiệm xử lý."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Nhà cung cấp video sử dụng nhiều HTTP status code thể hiện lỗi người dùng và lỗi máy chủ, nhưng dashboard gom cả lỗi 4xx vào SLO backend; nhóm sản phẩm cần thống nhất phân loại sự kiện nào tính vào chất lượng dịch vụ.
+    resolve: "Tách biệt rõ nhóm mã trạng thái: mặc định chỉ tính lỗi phía máy chủ (`5xx`) vào error rate và SLO của backend, loại bỏ lỗi do người dùng (`4xx` như 400, 401, 403, 404); chỉ tính riêng hoặc đưa một số mã đặc biệt (như 429 do quá tải hệ thống hoặc 408) vào SLO nếu đã được thống nhất rõ trong hợp đồng SLI."
+    knowledge: "Mã 4xx phần lớn phản ánh lỗi đầu vào hoặc quyền truy cập từ phía client chứ không phải lỗi khả dụng của dịch vụ. Đưa toàn bộ 4xx vào SLO backend sẽ khiến chiến dịch quét URL lỗi hoặc client cấu hình sai làm cạn giả tạo error budget."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một endpoint API có retry tự động tại proxy, metrics backend đếm cả request thử lại còn metrics edge chỉ đếm yêu cầu ban đầu; đội SRE cần xác định nguồn đo nhất quán cho alert tỷ lệ lỗi.
+    resolve: "Chọn một điểm đo chuẩn hóa thống nhất theo đúng mục đích cảnh báo: dùng metrics tại edge/proxy cho SLO trải nghiệm người dùng (nơi retry nội bộ đã che giấu lỗi tạm thời thành công), và dùng metrics tại backend riêng cho cảnh báo sức khỏe từng service (kèm phân biệt request gốc với request retry nếu có thể)."
+    knowledge: "Retry tại proxy tạo ra sự chênh lệch tự nhiên giữa số request người dùng thấy ở biên và số lượt thực thi ở backend. Gộp số liệu từ hai lớp hoặc đổi nguồn đo không nhất quán sẽ làm sai lệch tỷ lệ lỗi và error budget."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Hệ thống bán vé có metric tổng số giao dịch thành công và thất bại, nhưng cả hai tăng theo hai pipeline khác thời điểm nên tỷ lệ lỗi nhảy lên khi job cập nhật chậm; nhóm dữ liệu cần nhận diện độ trễ và tính đồng bộ mẫu đo.
+    resolve: "Ghi nhận cả bộ đếm tổng và bộ đếm lỗi từ cùng một tiến trình/pipeline tại cùng thời điểm scrape, hoặc nếu bắt buộc dùng hai pipeline lệch trễ nhau thì dùng cửa sổ `rate()` rộng hơn hẳn độ trễ tối đa kèm `offset` lùi về điểm dữ liệu đã hoàn chỉnh thay vì đọc tại thời điểm tức thời vừa phát sinh."
+    knowledge: "Phép chia hai vector cập nhật bất đồng bộ tạo ra sai số giả (skew spike) khi tử số đã nhận mẫu mới còn mẫu số vẫn giữ mẫu cũ (hoặc ngược lại) trong cùng thời điểm đánh giá."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một ứng dụng có metric counter theo trạng thái đơn hàng thay đổi, đội phát triển lại dùng kết quả như số đơn đang chờ hiện tại; nhóm vận hành cần xác định ý nghĩa loại metric trước khi đặt cảnh báo.
+    resolve: "Chuyển sang dùng metric kiểu `Gauge` cho số đơn đang chờ hiện tại (tăng khi tạo đơn, giảm khi hoàn tất/hủy), hoặc chỉ dùng `Counter` theo trạng thái để tính tốc độ chuyển trạng thái (`rate`/`increase`) chứ không đọc giá trị cộng dồn tuyệt đối của counter như số lượng tồn đọng tức thời."
+    knowledge: "Counter chỉ tăng tích lũy từ lúc khởi động tiến trình nên giá trị tuyệt đối của nó phản ánh tổng lịch sử chứ không phản ánh trạng thái hiện tại. Gauge mới là loại metric biểu diễn giá trị tức thời có thể tăng và giảm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 2
+  groupName: Giám sát tài nguyên hệ thống và chỉ số dạng Gauge
+  cases:
+  - index: 0
+    situation: Đội hạ tầng muốn cảnh báo CPU của server trên 90%, nhưng metric CPU từ node exporter biểu diễn thời gian sử dụng tích lũy theo mode và core; cần xác định cách chuyển dữ liệu đo sang mức sử dụng có thể so ngưỡng.
+    resolve: "Tính mức sử dụng CPU theo phần trăm bằng công thức chuẩn: `100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode=\"idle\"}[5m])))`, tức lấy phần bù của thời gian nhàn rỗi (`idle`) đã được `rate()` chuẩn hóa theo thời gian và trung bình qua tất cả các core thay vì đọc giá trị thô tích lũy."
+    knowledge: "`node_cpu_seconds_total` là counter đếm tổng số giây CPU ở từng `mode` trên mỗi core. Tính tốc độ tăng trên giây bằng `rate()` biến đơn vị tích lũy thành tỷ lệ phần thời gian sử dụng trong khoảng 0..1 trên mỗi core."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một cụm container có giới hạn CPU khác nhau theo pod, alert dùng cùng ngưỡng CPU tuyệt đối nên bỏ sót pod nhỏ sắp bị throttle; nhóm SRE cần xác định đơn vị đo và mức tham chiếu tài nguyên.
+    resolve: "Chuẩn hóa mức sử dụng CPU so với giới hạn tài nguyên riêng của từng pod (`rate(container_cpu_usage_seconds_total[5m]) / on (pod, namespace) group_left() kube_pod_container_resource_limits{resource=\"cpu\"}`) và kết hợp cảnh báo trực tiếp tỷ lệ bị CPU throttling (`rate(container_cpu_cfs_throttled_periods_total[5m]) / rate(container_cpu_cfs_periods_total[5m])`)."
+    knowledge: "Trong Kubernetes, một pod giới hạn 0.2 vCPU sẽ bị CFS throttle nghiêm trọng ngay ở mức dùng 0.18 vCPU, trong khi pod 4 vCPU vẫn rất nhàn ở mức 1 vCPU. So sánh ngưỡng CPU tuyệt đối trên các container có quota khác nhau bỏ sót các pod nhỏ bị nghẽn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Ứng dụng Java cần cảnh báo khi heap sử dụng cao trong nhiều phút, nhưng bộ thu thập rác làm giá trị lên xuống rất nhanh; đội vận hành cần xác định phép đo và điều kiện tránh gọi trực vì dao động bình thường.
+    resolve: "Đo tỷ lệ heap sử dụng so với giới hạn tối đa (`jvm_memory_used_bytes{area=\"heap\"} / jvm_memory_max_bytes{area=\"heap\"}`), áp dụng hàm làm mượt theo thời gian như `min_over_time(...[5m])` hoặc `avg_over_time(...[5m])` (hoặc theo dõi dung lượng Old Gen sau Full GC) kết hợp `for: 5m–10m` để bỏ qua các đỉnh tạm thời trước khi GC dọn rác."
+    knowledge: "Bộ nhớ heap JVM biến thiên hình răng cưa tự nhiên giữa các chu kỳ Garbage Collection. Chỉ khi mức sàn sau GC (`min_over_time`) duy trì cao liên tục mới phản ánh nguy cơ rò rỉ bộ nhớ hoặc thiếu heap thực sự."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một máy chủ còn 100 GB dung lượng trống nhưng phân vùng chứa database chỉ còn vài trăm MB, rule tổng hợp toàn bộ filesystem nên báo xanh; nhóm hạ tầng phải xác định đúng nhãn thiết bị và mountpoint khi giám sát.
+    resolve: "Tính tỷ lệ trống hoặc dung lượng còn lại riêng cho từng tổ hợp `(instance, mountpoint, device)` mà không gộp chung các filesystem khác nhau, đồng thời đặt ngưỡng chặt hơn (hoặc cảnh báo riêng kèm `predict_linear`) cho các mountpoint trọng yếu như phân vùng dữ liệu database."
+    knowledge: "Tổng hợp không gian đĩa qua nhiều mountpoint che giấu tình trạng đầy cục bộ của một phân vùng quan trọng. Database sẽ ngừng ghi ngay khi phân vùng dữ liệu của nó đạt 100% bất kể phân vùng `/home` hay `/tmp` còn hàng trăm GB."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Hệ thống storage thu thập dung lượng theo device, nhiều thiết bị ảo và mountpoint tạm xuất hiện trong metrics khiến cảnh báo dung lượng quá nhiều; nhóm SRE cần xác định phạm vi filesystem có ý nghĩa vận hành.
+    resolve: "Lọc loại trừ các loại hệ thống tệp ảo và mountpoint tạm thời ngay trong biểu thức rule hoặc ở bước `metric_relabel_configs` (ví dụ `fstype!~\"tmpfs|overlay|squashfs|devtmpfs|fuse.*\"` và `mountpoint!~\"^/(sys|proc|dev|run|var/lib/kubelet).*\"`), chỉ giữ lại các filesystem lưu trữ bền vững cần giám sát vận hành."
+    knowledge: "Linux và container runtime tạo ra rất nhiều mountpoint ảo/chỉ đọc (như `squashfs` luôn đầy 100%, `tmpfs`, `overlay`) không đại diện cho dung lượng đĩa vật lý vận hành. Bỏ lọc các `fstype` này là nguyên nhân phổ biến gây cảnh báo rác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Nền tảng thương mại muốn cảnh báo lượng hàng trong queue tăng liên tục dù queue thường tăng cao vào thời điểm đồng bộ định kỳ; nhóm vận hành phải xác định xu hướng đáng lo so với biến động theo lịch.
+    resolve: "Sử dụng cửa sổ đánh giá và thời gian `for` dài hơn khoảng thời gian chạy tác vụ đồng bộ định kỳ, hoặc dùng `min_over_time(queue_depth[30m]) > threshold` / hàm xu hướng `deriv(queue_depth[1h]) > 0` kết hợp loại trừ khung giờ đồng bộ đã biết. Điều này đảm bảo chỉ cảnh báo khi queue tăng tích lũy kéo dài không tự xả hết."
+    knowledge: "Biến động có chu kỳ (seasonal/periodic spikes) tự giảm về mức nền sau khi tác vụ kết thúc, khác với hiện tượng consumer mất khả năng theo kịp tốc độ producer khiến đường đáy (baseline) của queue liên tục dâng cao."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Ứng dụng đặt xe theo dõi backlog xử lý job bằng gauge, nhưng khi pod bị xóa một số chuỗi không còn được scrape và biểu đồ tổng backlog giảm giả tạo; đội SRE cần đánh giá tính đầy đủ của nguồn dữ liệu.
+    resolve: "Thu thập metric backlog trực tiếp từ broker hoặc kho hàng đợi trung tâm (Kafka consumer lag, RabbitMQ/SQS/Redis queue length) thay vì cộng dồn gauge cục bộ từ các worker pod nhất thời; nếu bắt buộc đo từ ứng dụng, bổ sung cảnh báo mất target/giảm đột ngột số pod đang chạy song song."
+    knowledge: "Khi một pod bị xóa, chuỗi thời gian gauge gắn với nhãn `pod` đó chuyển sang trạng thái stale và biến mất khỏi kết quả `sum()`. Do đó cộng gauge trên các thực thể có vòng đời ngắn sẽ tạo biểu đồ sụt giảm giả tạo khi pod biến mất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Nhà máy thu thập nhiệt độ thiết bị bằng gauge, lỗi cảm biến làm xuất hiện giá trị cực cao trong một lần đo và rule phát cảnh báo ngay; nhóm kỹ thuật cần xác định cách phân biệt spike với điều kiện nóng kéo dài.
+    resolve: "Thiết lập tham số `for` đủ dài để yêu cầu điều kiện vượt ngưỡng tồn tại qua nhiều chu kỳ scrape liên tiếp (ví dụ `for: 3m` với scrape 30s), hoặc dùng hàm tổng hợp chống nhiễu như `min_over_time(sensor_temp[3m]) > threshold` hay `quantile_over_time(0.5, sensor_temp[5m]) > threshold` để lọc bỏ giá trị lỗi đơn lẻ."
+    knowledge: "Cảnh báo tức thời không có `for` (`for: 0m`) và không làm mượt chuỗi thời gian sẽ kích hoạt ngay chỉ từ một mẫu nhiễu (single-sample outlier) do lỗi đọc cảm biến hoặc gián đoạn truyền dẫn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Hệ thống giao hàng muốn cảnh báo khi mức pin thiết bị giảm nhanh bất thường, nhưng một số thiết bị không gửi mẫu đều; nhóm vận hành cần xác định ý nghĩa biến thiên theo thời gian trong dữ liệu thưa.
+    resolve: "Mở rộng cửa sổ tính độ biến thiên (`deriv(battery_level[1h])` hoặc `delta`) lớn hơn nhiều lần khoảng cách gửi mẫu tối đa của thiết bị, đồng thời kiểm tra điều kiện số mẫu tối thiểu trong cửa sổ (`count_over_time(battery_level[1h]) >= 4`) để tránh ngoại suy sai từ 2 mẫu sát nhau hoặc bị stale trên dữ liệu thưa."
+    knowledge: "Hàm `deriv()` ước lượng tốc độ thay đổi trên giây bằng hồi quy tuyến tính trên các mẫu có sẵn trong range vector. Với dữ liệu thưa và không đều, cửa sổ hẹp có ít mẫu khiến độ dốc bị nhiễu mạnh bởi sai số lượng tử hoặc khoảng trống thời gian."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 3
+  groupName: Khớp vector, Cửa sổ nhìn lại và So sánh chuỗi thời gian
+  cases:
+  - index: 0
+    situation: Một doanh nghiệp tính tỷ lệ lỗi theo từng vùng bằng phép nối hai tập PromQL có nhãn job, instance và region khác nhau, kết quả trả rỗng dù metrics đều có; đội SRE phải phân tích quy tắc vector matching.
+    resolve: "Chỉ định tường minh tập nhãn ghép nối bằng mệnh đề `on (...)` hoặc `ignoring (...)` (ví dụ `sum by (region) (...) / on (region) sum by (region) (...)`) sau khi tổng hợp hai vế về cùng tập nhãn chung. Trước đó cần kiểm tra nhãn trên cả hai metric bằng `group by` để tránh nhãn dư thừa như `job` hay `instance` làm phép nối không tìm thấy cặp khớp."
+    knowledge: "Phép toán nhị phân giữa hai instant vector trong PromQL mặc định yêu cầu tập tên nhãn và giá trị nhãn hai vế khớp chính xác 100% (trừ tên metric `__name__`). Nếu hai vế có bộ nhãn khác nhau mà thiếu `on()`/`ignoring()`, kết quả giao sẽ là tập rỗng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một rule kết hợp dung lượng cache theo cluster với số node đang hoạt động, nhưng hai vector có nhiều series cho cùng nhãn cluster khiến Prometheus báo lỗi matching; nhóm phát triển cần xác định cardinality của các phía phép nối.
+    resolve: "Tổng hợp ít nhất một vế về mức duy nhất cho mỗi giá trị khóa nối (ví dụ `sum by (cluster)` ở vế mẫu số) để bảo đảm quan hệ `many-to-one` hoặc `one-to-one`, sau đó bổ sung bổ từ `group_left(...)` (hoặc `group_right(...)`) về phía có nhiều series để PromQL thực hiện ghép nối hợp lệ."
+    knowledge: "PromQL mặc định chỉ cho phép ghép nối `one-to-one`. Quan hệ `many-to-one` bắt buộc phải khai báo tường minh `group_left` (hoặc `group_right`), còn `many-to-many` bị cấm vì không xác định được cặp phép tính."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Dịch vụ báo cáo có hai metric cùng tên nhãn instance nhưng instance ở các cluster khác nhau dùng địa chỉ trùng, phép gộp làm kết quả đè lên nhau; người học phải xác định khóa nhận diện duy nhất của chuỗi.
+    resolve: "Bổ sung khóa phân biệt nguồn cấp cụm (như `cluster`, `env`, `region`) thông qua `relabel_configs` hoặc `external_labels` khi thu thập, và luôn đưa cặp nhãn khóa duy nhất đầy đủ vào mệnh đề `by (cluster, instance)` khi tổng hợp để không gộp đè các máy chủ trùng tên/IP ở hai cluster khác nhau."
+    knowledge: "Tính duy nhất của một time series phụ thuộc vào toàn bộ tập nhãn nhận dạng. Nếu `instance` chỉ là IP private có thể trùng giữa các VPC/cluster mà không giữ nhãn `cluster`, phép gộp `by (instance)` sẽ trộn lẫn dữ liệu từ hai hạ tầng độc lập."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một dashboard PromQL dùng phép so sánh để tạo alert, nhưng sau khi lọc điều kiện nhãn thì vector không còn series nào và alert im lặng; nhóm vận hành cần phân biệt kết quả rỗng với trạng thái khỏe.
+    resolve: "Kết hợp kiểm tra mất chuỗi bằng `absent(...)` / `absent_over_time(...)` cho các metric thiết yếu, hoặc dùng toán tử `unless` / `or` đối chiếu với danh sách target kỳ vọng (`up`) để phân biệt rõ giữa 'giá trị không vượt ngưỡng' (khỏe) và 'không còn series nào tồn tại' (lỗi lọc hoặc mất dữ liệu)."
+    knowledge: "Trong PromQL, một biểu thức so sánh (như `metric > 0.9`) hoạt động như bộ lọc giữ lại các phần tử thỏa mãn; khi không có phần tử thỏa mãn hoặc khi input ban đầu rỗng, kết quả đều là empty vector nên alert không firing."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Nền tảng IoT cần cảnh báo tỷ lệ thiết bị không gửi dữ liệu theo vùng, nhưng một số vùng mới chưa có bất kỳ series nào để tính mẫu số; đội SRE cần xác định nguồn kiểm kê thiết bị làm cơ sở đối chiếu.
+    resolve: "Bổ sung nguồn dữ liệu kiểm kê thiết bị/vùng độc lập (ví dụ `iot_expected_devices_by_region` xuất từ hệ thống quản lý tài sản/CMDB hoặc registry) làm mẫu số chuẩn, rồi dùng `unless` hoặc phép trừ với số thiết bị đang gửi telemetry thực tế để phát hiện cả vùng mới chưa từng gửi bất kỳ mẫu nào."
+    knowledge: "Không thể suy ra cái gì đang bị thiếu hoàn toàn chỉ từ chính luồng dữ liệu đang thiếu (absence blindness). Cần một nguồn chân lý khai báo (declarative inventory) làm mốc tham chiếu mẫu số."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một nhóm phân tích sử dụng phép cộng hai vector với timestamp scrape lệch nhau, series biến mất khi dữ liệu tới trễ hoặc không có mẫu trong phạm vi lookback; cần xác định ảnh hưởng của cơ chế chọn mẫu thời gian.
+    resolve: "Đảm bảo chu kỳ scrape đủ ngắn hơn giới hạn mặc định `lookback-delta` (5 phút) của Prometheus, hoặc sử dụng `last_over_time(metric[15m])` cho các metric cập nhật chậm; đồng thời chuẩn hóa đánh giá thông qua recording rule cùng group để các thành phần của phép cộng được đồng bộ hóa về cùng timestamp lưới đánh giá."
+    knowledge: "Khi đánh giá instant vector tại thời điểm `t`, Prometheus nhìn lùi lại tối đa `lookback-delta` (mặc định 5m) để lấy mẫu gần nhất trước `t`. Nếu dữ liệu đến trễ quá cửa sổ lookback hoặc chuỗi bị đánh dấu stale, vector sẽ khuyết phần tử tại `t` và làm phép cộng trả về rỗng cho series đó."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Hệ thống trực tuyến muốn so sánh lỗi hiện tại với cùng khung giờ tuần trước, nhưng tải hai thời điểm khác nhau rất lớn; nhóm SRE cần chọn cách so sánh có ý nghĩa trước khi phát cảnh báo bất thường.
+    resolve: "Chuẩn hóa cả hai mốc thời gian về dạng tỷ lệ (như `error_ratio / (error_ratio offset 7d)`) kết hợp điều kiện lưu lượng tối thiểu và mức sàn error rate tuyệt đối (ví dụ `error_ratio > 0.01 and error_ratio > 2 * (error_ratio offset 7d)`) thay vì so sánh số đếm thô giữa hai tuần có tải lệch nhau."
+    knowledge: "So sánh giá trị tuyệt đối qua `offset 7d` chỉ hợp lệ khi quy mô traffic giữ nguyên. Khi lượng truy cập tăng trưởng hoặc thay đổi lịch sự kiện, tỷ lệ chuẩn hóa (error ratio) và ngưỡng sàn mới phản ánh đúng bất thường tương đối."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 4
+  groupName: Đo lường độ trễ với Histogram, Summary và Chuẩn hóa đơn vị
+  cases:
+  - index: 0
+    situation: Ứng dụng giám sát lưu metrics dạng histogram truyền thống cho thời gian phản hồi, nhưng nhóm phát triển tính P99 bằng trung bình các percentile ở từng pod; đội SRE cần xem xét cách tổng hợp thông tin phân phối trước khi lấy phân vị.
+    resolve: "Tổng hợp các counter `_bucket` trên tất cả các pod theo nhãn `le` và `service` trước rồi mới tính phân vị ở bước cuối: `histogram_quantile(0.99, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m])))`. Tuyệt đối không tính `histogram_quantile` trên từng pod rồi lấy `avg()`."
+    knowledge: "Phân vị (percentile/quantile) là phép thống kê phi tuyến không có tính cộng (non-additive): trung bình của các P99 riêng lẻ không bằng P99 của tập dữ liệu gộp. Trong classic histogram, chỉ các bộ đếm tích lũy `_bucket` mới cộng gộp hợp lệ qua các instance."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một API ghi các bucket thời gian đáp ứng theo nhãn le, khi tổng hợp toàn cụm rule bỏ mất nhãn ranh giới bucket khiến kết quả lượng tử không còn hợp lệ; nhóm vận hành cần xác định nhãn bắt buộc của histogram.
+    resolve: "Luôn giữ lại nhãn `le` (less than or equal) trong mệnh đề `by (le, ...)` khi dùng `sum` hoặc `rate` trên các series `_bucket` của classic histogram trước khi truyền vào hàm `histogram_quantile()`."
+    knowledge: "Nhãn `le` lưu ranh giới trên của từng bucket phân phối tích lũy. Nếu loại bỏ `le` trong phép `sum`, `histogram_quantile()` mất toàn bộ cấu trúc phân phối bucket và trả về `NaN` hoặc kết quả vô nghĩa."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Nền tảng thương mại thay đổi tập bucket latency trong phiên bản mới, một rule ghi kết quả dùng chung cho các pod cũ và mới khiến P95 thay đổi bất thường; đội SRE cần đánh giá tương thích của dữ liệu phân phối.
+    resolve: "Không trộn lẫn dữ liệu từ hai tập ranh giới bucket `le` khác nhau trong cùng một phép `sum by (le)` trực tiếp; trong giai đoạn nâng cấp, tách biểu thức theo nhãn phiên bản hoặc tính tỷ lệ đạt ngưỡng theo bucket chung duy nhất, và về dài hạn cân nhắc chuyển sang Native Histograms có cấu trúc bucket hàm mũ tương thích khi gộp."
+    knowledge: "Classic histogram giả định mọi instance tham gia phép `sum by (le)` có cùng tập giá trị `le`. Khi tập bucket thay đổi giữa hai phiên bản pod, một số giá trị `le` chỉ tồn tại ở một nhóm pod, làm đường phân phối tích lũy không đơn điệu và khiến nội suy `histogram_quantile` sai lệch nặng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một ứng dụng sử dụng native histogram sau khi nâng cấp thư viện đo đạc, nhưng rule cũ được viết cho chuỗi bucket của classic histogram; nhóm kỹ thuật phải xác định loại metric hiện có và khả năng chuyển tiếp.
+    resolve: "Cập nhật recording và alerting rule sang cú pháp Native Histogram: bỏ hậu tố `_bucket` và nhãn `le`, truyền trực tiếp tên metric gốc vào hàm lượng tử: `histogram_quantile(0.99, sum by (service) (rate(http_request_duration_seconds[5m])))`; trong thời gian chạy song song cũ-mới, tách rule hoặc bật chế độ xuất đồng thời cả classic và native histogram ở client SDK."
+    knowledge: "Native Histogram (từ Prometheus 2.40+) lưu toàn bộ phân phối bucket hàm mũ gọn trong một chuỗi thời gian duy nhất thay vì tách thành nhiều series `_bucket` với nhãn `le`. Vì vậy biểu thức `sum by (le)` kiểu cũ sẽ không khớp dữ liệu native histogram."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Hệ thống đặt vé muốn phát cảnh báo P99 phản hồi trên một giây, nhưng dịch vụ có rất ít request vào ban đêm khiến phân vị biến động mạnh; nhóm vận hành phải đánh giá cỡ mẫu và điều kiện kích hoạt.
+    resolve: "Bổ sung điều kiện chặn dưới cho tổng số request trong cửa sổ đánh giá (`and sum by (service) (increase(http_request_duration_seconds_count[15m])) >= 50`), mở rộng cửa sổ trượt vào ban đêm hoặc đánh giá SLO độ trễ bằng tỷ lệ request vượt ngưỡng (`1 - sum(rate(..._bucket{le=\"1.0\"}[30m])) / sum(rate(..._count[30m]))`) thay cho P99 thuần trên cỡ mẫu nhỏ."
+    knowledge: "Với lưu lượng thấp (ví dụ 5 request), chỉ cần 1 request chậm sẽ đẩy P99 vượt ngưỡng ngay lập tức. Đánh giá tỷ lệ vi phạm theo ngưỡng cố định (good/total events) kết hợp cỡ mẫu tối thiểu ổn định hơn nhiều so với ước lượng P99 khi traffic thưa."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một nhóm API có cả tác vụ streaming kéo dài nhiều phút và request ngắn, cùng được tính vào latency SLO nên alert thường xuyên báo đỏ; nhóm kiến trúc cần thống nhất sự kiện và mục tiêu độ trễ của từng loại request.
+    resolve: "Tách riêng metric hoặc phân đoạn theo nhãn `endpoint_type` / `route` để phân lập các tác vụ streaming dài khỏi nhóm request API ngắn thông thường, áp dụng hai SLO và tập bucket latency riêng biệt cho từng loại lưu lượng thay vì ép chung một ngưỡng trễ."
+    knowledge: "Trộn lẫn hai quần thể phân phối khác bản chất (bimodal distribution: API ms vs streaming nhiều phút) vào cùng một histogram SLO khiến phân vị P95/P99 bị chi phối bởi nhóm streaming và làm mất tín hiệu phát hiện suy giảm của API tương tác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một dịch vụ thu thập metrics duration bằng mili giây trong khi metric khác dùng giây, recording rule gộp chúng làm ngưỡng latency sai; đội SRE cần kiểm tra tên metric, đơn vị và cách chuẩn hóa.
+    resolve: "Chuẩn hóa lại đơn vị về giây (SI base unit của Prometheus) ngay tại exporter hoặc trong phép biến đổi trước khi tổng hợp (chia 1000 cho metric mili-giây) và đặt tên metric tuân thủ quy ước kết thúc bằng `_seconds` hoặc `_milliseconds` rõ ràng để không bao giờ gộp nhầm hai metric khác đơn vị."
+    knowledge: "Prometheus khuyến nghị chuẩn hóa mọi đơn vị đo về đơn vị cơ sở (seconds, bytes) và gắn hậu tố đơn vị vào tên metric. Cộng hoặc so sánh trực tiếp hai chuỗi khác thang đo sẽ tạo ra sai lệch gấp 1000 lần."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Nhà cung cấp SaaS muốn tính Apdex từ histogram thời gian phản hồi, nhưng dữ liệu bucket hiện tại không phản ánh các ngưỡng hài lòng đã chọn; nhóm vận hành cần đánh giá cấu hình đo đạc trước khi viết alert.
+    resolve: "Cấu hình lại danh sách ranh giới bucket trong instrumentation sao cho khớp chính xác hai mốc $T$ (ngưỡng hài lòng) và $4T$ (ngưỡng chấp nhận được) của chỉ số Apdex trước khi tính bằng PromQL; tránh nội suy tuyến tính Apdex từ các bucket lệch xa mốc $T$ và $4T$."
+    knowledge: "Công thức Apdex dựa trên số đếm chính xác của các request $\\le T$ và $\\le 4T$. Nếu histogram thiếu đúng các ranh giới `le=\"T\"` và `le=\"4T\"`, phép tính phải dùng nội suy tuyến tính hoặc xấp xỉ thô dẫn đến sai số đáng kể."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Ứng dụng có metric thời gian xử lý dưới dạng summary trên từng instance, đội SRE muốn lấy P95 toàn cụm bằng cách cộng các quantile đã xuất; cần đánh giá giới hạn của loại dữ liệu khi gộp nhiều instance.
+    resolve: "Không cộng hay lấy trung bình các quantile được xuất sẵn từ metric kiểu `Summary`; thay vào đó chuyển sang dùng `Histogram` (`_bucket`) tại ứng dụng để tổng hợp toàn cụm chính xác bằng `histogram_quantile()`, và chỉ sử dụng phần `_sum / _count` của Summary nếu mục tiêu là tính độ trễ trung bình."
+    knowledge: "Summary tính sẵn các quantile cục bộ trên bộ nhớ của từng instance nên thông tin phân phối gốc bị mất, không thể gộp toán học qua nhiều instance (quantiles are not mergeable). Chỉ có Histogram buckets hoặc trung bình cộng có trọng số mới cộng gộp được."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một hệ thống ghi histogram theo endpoint động chứa ID khách hàng, recording rule tổng hợp phân vị theo tất cả nhãn khiến số series và chi phí tính toán tăng mạnh; nhóm vận hành cần thiết kế mức phân đoạn phục vụ mục tiêu.
+    resolve: "Loại bỏ `customer_id` và các tham số động khỏi nhãn của histogram ngay từ khâu instrumentation (dùng route template như `/v1/customers/{id}`), chỉ giữ các nhãn phân đoạn thực sự cần cho routing/alerting như `service`, `method`, `route_template`, và thực hiện pre-aggregation trong recording rule ở mức `service`."
+    knowledge: "Mỗi metric classic histogram nhân số lượng time series lên theo số bucket `le` (thường 12–20 lần). Kết hợp histogram với nhãn độ phân giải cao như `customer_id` gây bùng nổ cardinality nghiêm trọng nhất trong Prometheus."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Hệ thống thanh toán dùng histogram để theo dõi độ trễ nhưng một nhóm instance mất bucket cao nhất sau lần deploy, khiến quantile được ghi thấp bất thường; đội SRE phải phát hiện thiếu chuỗi trước khi coi hiệu năng cải thiện.
+    resolve: "Kiểm tra tính đầy đủ và đồng nhất của các nhãn `le` giữa mọi instance trước khi tính quantile (ví dụ kiểm tra số lượng chuỗi ở từng `le` hoặc phát hiện missing `le=\"+Inf\"` bằng cảnh báo giám sát schema), đồng thời sửa cấu hình histogram trên nhóm instance mới deploy để xuất đủ toàn bộ các bucket chuẩn."
+    knowledge: "Nếu một nhóm instance bị mất bucket cao nhất (hoặc bị drop `le=\"+Inf\"` do rule `relabel`), các request chậm trên nhóm đó không được tính đúng vào phân phối tổng hợp hoặc khiến `histogram_quantile` nội suy thấp giả tạo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Nền tảng truyền video muốn cảnh báo tỷ lệ frame đến muộn dựa trên bộ đếm, nhưng restart một số exporter làm dữ liệu theo cửa sổ đột ngột thay đổi; nhóm kỹ thuật cần phân biệt reset counter với giảm chất lượng thực.
+    resolve: "Sử dụng hàm `rate()` hoặc `increase()` trên các bộ đếm frame đến muộn và tổng số frame với cửa sổ đủ rộng (ví dụ `[5m]`) trước khi chia lấy tỷ lệ, tránh dùng phép trừ trực tiếp hai thời điểm hay đọc giá trị counter tích lũy để không bị ảnh hưởng khi exporter restart."
+    knowledge: "Các hàm tính tốc độ/tăng trưởng của PromQL (`rate`, `increase`) tự động xử lý điểm gãy giảm về 0 khi exporter khởi động lại, giúp tỷ lệ chất lượng phản ánh đúng biến động thực của luồng video."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một hệ thống có metric độ trễ theo mã lỗi, rule lọc chỉ status thành công khi đo chất lượng nhưng báo cáo cấp sản phẩm muốn tính mọi request; đội SRE cần xác định định nghĩa chỉ số trước khi ghi series dùng lại.
+    resolve: "Tạo hai recording rule tách biệt với tên và mục đích rõ ràng (ví dụ `service:http_request_duration_seconds:p95_2xx` cho chỉ số chất lượng trải nghiệm thành công và `service:http_request_duration_seconds:p95_all` cho báo cáo sản phẩm), đồng thời ghi rõ quy ước bộ lọc trong mô tả và tên rule để tránh dùng nhầm chéo."
+    knowledge: "Dữ liệu độ trễ của request lỗi (như 500 fail-fast trong 2 ms hoặc 504 timeout 30 giây) làm lệch phân phối độ trễ của request thành công. Hợp đồng dữ liệu của recording rule phải phản ánh minh bạch tập mẫu đã lọc."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 5
+  groupName: Thiết kế Recording Rules, Rule Groups và Tối ưu hiệu năng đánh giá
+  cases:
+  - index: 0
+    situation: Một đội vận hành cần tạo recording rule cho tốc độ request theo service để nhiều dashboard dùng chung, nhưng mỗi dashboard hiện tự tính một biểu thức khác nhau; nhóm nền tảng cần thống nhất tên, nhãn và ý nghĩa series được ghi.
+    resolve: "Chuẩn hóa tên recording rule theo quy ước ba phần của Prometheus `level:metric:operations` (ví dụ `service:http_requests:rate5m`), định nghĩa một schema nhãn thống nhất (như `service`, `env`, `region`) và lưu trữ tại một vị trí nguồn duy nhất để mọi dashboard cùng tham chiếu thay cho biểu thức rời rạc."
+    knowledge: "Recording rule cho phép tính trước các truy vấn PromQL tốn kém hoặc phức tạp một lần ở chu kỳ nền để nhiều dashboard và alert dùng lại. Quy ước đặt tên `level:metric:operations` thể hiện rõ mức tổng hợp, metric gốc và phép toán đã áp dụng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Nền tảng thương mại ghi recording rule cho error ratio theo từng API, nhưng biểu thức lấy tổng rate lỗi chia cho tổng rate request mà không xử lý vùng không có traffic; nhóm SRE cần quyết định ngữ nghĩa kết quả thiếu.
+    resolve: "Xác định rõ ngữ nghĩa cho vùng không có traffic: thông thường giữ nguyên kết quả rỗng (không dùng `or vector(0)` bên trong recording rule tỷ lệ lỗi) để tránh che giấu trạng thái 'không có dữ liệu' như '0% lỗi'; thay vào đó xử lý điều kiện mặc định hoặc kiểm tra mất traffic riêng ở lớp alert/dashboard tiêu thụ."
+    knowledge: "Trong PromQL, phép chia `0 / 0` hoặc chia cho chuỗi rỗng trả về `NaN` hoặc không sinh series. Việc ép mặc định giá trị `0` quá sớm ở recording rule có thể đánh lừa dashboard và alert khi dịch vụ thực chất đã ngừng nhận traffic."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Hệ thống giám sát có hai recording rule tạo cùng một metric name nhưng khác biểu thức, gây khó xác định kết quả nào đang được cảnh báo sử dụng; nhóm vận hành cần đặt quy tắc tên và quyền sở hữu rõ ràng.
+    resolve: "Thiết lập quy tắc kiểm tra trùng lặp tên recording rule (`record:`) và tập nhãn đầu ra trong CI pipeline, đồng thời phân chia thư mục/namespace rule theo quyền sở hữu rõ ràng từng team hoặc domain dịch vụ để đảm bảo mỗi chuỗi đầu ra chỉ có duy nhất một biểu thức định nghĩa."
+    knowledge: "Nếu hai recording rule sinh cùng tên metric và trùng tập nhãn nhưng khác công thức, TSDB sẽ ghi xen kẽ các mẫu xung đột nhau trên cùng một series hoặc báo lỗi trùng timestamp (`duplicate sample for timestamp`), làm sai lệch hoàn toàn cảnh báo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một công ty tổ chức recording rule thành nhiều rule group, mỗi group có chu kỳ evaluation khác nhau, nhưng dashboard kết hợp các kết quả với thời điểm làm mới lệch nhau; đội SRE cần xác định yêu cầu đồng bộ dữ liệu.
+    resolve: "Đặt các recording rule liên quan hoặc được kết hợp trên cùng một dashboard vào chung một `interval` đánh giá đồng nhất (hoặc cùng một rule group) để lưới timestamp và độ mới dữ liệu đồng bộ, tránh hiện tượng lệch pha giữa các đường đồ thị hoặc khi thực hiện phép toán giữa hai chuỗi ghi sẵn."
+    knowledge: "Mỗi rule group trong Prometheus có chu kỳ `interval` độc lập và thời điểm đánh giá lệch nhau (staggered). Kết hợp dữ liệu từ các group có chu kỳ khác xa nhau tạo ra sự không đồng bộ thời gian trên biểu đồ và phép nối vector."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một recording rule dùng kết quả của rule khác trong cùng nhóm, sau khi sắp lại thứ tự rule thì chuỗi đầu ra không còn giá trị như kỳ vọng; nhóm kỹ thuật phải đánh giá sự phụ thuộc và thứ tự thực thi.
+    resolve: "Sắp xếp thứ tự các rule bên trong cùng một `rule_group` đúng theo đồ thị phụ thuộc từ trên xuống dưới (rule tạo dữ liệu nguồn đứng trước, rule tiêu thụ đứng sau), và bổ sung kiểm thử tự động xác nhận chuỗi đầu ra không bị rỗng hoặc trễ một chu kỳ sau khi tái cấu trúc file YAML."
+    knowledge: "Prometheus thực thi các rule *bên trong cùng một rule group* một cách tuần tự theo thứ tự khai báo từ trên xuống dưới ở mỗi chu kỳ. Đảo ngược thứ tự khiến rule tiêu thụ đọc giá trị cũ từ chu kỳ trước (hoặc chưa tồn tại) thay vì giá trị mới vừa tính."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Nền tảng giám sát đặt rule phụ thuộc vào một recording rule thuộc nhóm khác, hai nhóm chạy lịch riêng nên kết quả có thể cũ tại thời điểm tính; nhóm vận hành cần xem xét cách tổ chức phụ thuộc giữa nhóm.
+    resolve: "Đưa rule tiêu thụ và rule nguồn phụ thuộc vào cùng một `rule_group` (theo đúng thứ tự tuần tự) khi cần đảm bảo kết quả tức thì trong cùng chu kỳ đánh giá; nếu bắt buộc phải tách group để song song hóa tải, chấp nhận và tính toán thêm độ trễ tối đa bằng một `interval` vào ngưỡng thời gian phát hiện."
+    knowledge: "Các `rule_group` khác nhau được Prometheus lập lịch thực thi độc lập và song song với nhau, không có cơ chế đồng bộ rào chắn (barrier) giữa các group. Vì vậy phụ thuộc chéo group luôn tồn tại nguy cơ đọc dữ liệu trễ một chu kỳ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Hệ thống có hàng nghìn recording rule đánh giá cùng một thời điểm, máy Prometheus bị tăng CPU và evaluation duration vượt interval; đội nền tảng cần xác định chi phí truy vấn và cách phân bổ rule groups.
+    resolve: "Tách hàng nghìn recording rule thành nhiều `rule_group` hợp lý theo domain dịch vụ để Prometheus đánh giá song song qua các group, dùng recording rule trung gian tính sẵn bước tổng hợp nặng dùng chung, tối ưu regex/giảm cardinality truy vấn, và giám sát `prometheus_rule_group_duration_seconds` so với `interval`."
+    knowledge: "Trong Prometheus, các rule *cùng một group* chạy tuần tự, còn *các group khác nhau* chạy song song và tự động rải đều thời điểm bắt đầu (offset jitter). Dồn quá nhiều rule nặng vào một group khiến thời gian chạy vượt `interval` và bỏ qua chu kỳ đánh giá."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Đội SRE muốn giảm tải dashboard bằng cách ghi sẵn kết quả theo service, nhưng recording rule giữ cả label path và user_id khiến số series mới còn lớn hơn dữ liệu gốc; nhóm kiến trúc cần đánh giá cardinality đầu ra.
+    resolve: "Loại bỏ các nhãn có độ phân giải cao như `path` chi tiết và `user_id` trong mệnh đề `by (...)` của recording rule (chỉ giữ `by (service, env, region)`), đảm bảo cardinality đầu ra của recording rule nhỏ hơn nhiều lần so với số lượng raw series ban đầu."
+    knowledge: "Mục đích của recording rule là tổng hợp giảm chiều dữ liệu (roll-up/pre-aggregation) để tăng tốc truy vấn. Giữ nguyên các nhãn high-cardinality biến recording rule thành tác nhân nhân đôi dung lượng TSDB và kéo chậm thêm toàn bộ hệ thống."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một recording rule thay thế nhãn cluster bằng nhãn region trong kết quả, nhưng alert cũ vẫn chọn cluster và không tìm thấy series nào; đội triển khai cần quản lý tương thích giữa rule và consumer.
+    resolve: "Áp dụng lộ trình chuyển đổi tương thích ngược (expand-and-contract): tạm thời giữ cả nhãn cũ (`cluster`) lẫn nhãn mới (`region`) trong recording rule chuyển tiếp hoặc xuất song song tên rule mới, cập nhật toàn bộ alerting rule và dashboard sang schema mới trước khi xóa bỏ nhãn cũ."
+    knowledge: "Thay đổi tập nhãn đầu ra của một recording rule tương đương thay đổi hợp đồng giao diện (breaking schema change) đối với mọi alert và dashboard phụ thuộc; selector tìm nhãn cũ sẽ lập tức trả về rỗng mà không phát lỗi cú pháp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Ứng dụng đang dùng recording rule phản ánh giá trị tổng hợp từng phút, nhưng nhóm vận hành đổi evaluation interval sang năm phút mà không đổi kỳ vọng báo cáo; cần xác định tác động tới độ mới và độ phân giải dữ liệu.
+    resolve: "Giữ `evaluation_interval` của recording rule ngắn hơn hoặc bằng độ phân giải dữ liệu mà báo cáo/dashboard yêu cầu (thường 15s–1m cho chỉ số thời gian thực), hoặc cập nhật lại kỳ vọng báo cáo và cửa sổ `rate()` tương ứng nếu chủ đích giảm tần suất đánh giá xuống 5 phút để tiết kiệm tài nguyên."
+    knowledge: "Chu kỳ đánh giá (`interval`) quyết định mật độ mẫu được ghi vào TSDB cho chuỗi recording rule. Tăng interval từ 1 phút lên 5 phút làm giảm độ phân giải thời gian 5 lần và làm trễ tương ứng thời điểm phát hiện ở các alert dùng chuỗi đó."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Nền tảng giám sát ghi recording rule trong file YAML và dùng lại ở hai Prometheus instance, nhưng cả hai remote-write cùng tên series không phân biệt nguồn; nhóm hạ tầng cần xác định nhãn nhận diện và tránh dữ liệu trùng.
+    resolve: "Cấu hình nhãn `external_labels` duy nhất cho từng Prometheus instance (ví dụ `prometheus_replica: prom-a` và `prom-b`, hoặc `cluster`) hoặc chỉ cho một instance thực hiện remote-write (hay bật cơ chế khử trùng lặp HA ở backend nhận như Thanos/Mimir/Cortex dựa trên nhãn replica)."
+    knowledge: "Recording rule tạo ra chuỗi mới bên trong TSDB cục bộ của mỗi Prometheus và chỉ tự động gắn `external_labels` khi gửi ra ngoài qua remote-write/federation. Hai instance không có nhãn phân biệt gửi chung vào một kho lưu trữ sẽ tạo dữ liệu xung đột/trùng lặp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một đội phát triển đặt nhãn tĩnh trong recording rule trùng tên nhãn kết quả từ biểu thức nguồn, khiến phân loại môi trường bị thay đổi ngoài ý muốn; cần kiểm tra chính sách ghi đè nhãn và tác động đến truy vấn.
+    resolve: "Rà soát và tránh đặt tên khóa trong phần `labels:` tĩnh của recording rule trùng với bất kỳ nhãn nào trả về từ biểu thức `expr` (hoặc chủ động loại bỏ nhãn nguồn trước khi gán giá trị tĩnh nếu muốn ghi đè có chủ đích), đồng thời bổ sung kiểm tra xung đột nhãn trong bước review/lint CI."
+    knowledge: "Theo đặc tả của Prometheus, các nhãn tĩnh khai báo trong mục `labels:` của rule sẽ ghi đè lên các nhãn cùng tên có trong kết quả tính toán của `expr`. Nếu không kiểm soát, khai báo tĩnh vô tình sẽ xóa sạch nhãn phân biệt môi trường từ dữ liệu gốc."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Nhóm SRE tính error ratio trong recording rule rồi dùng trực tiếp để cảnh báo, nhưng series không xuất hiện cho service có zero request; đội vận hành cần xác định cách xử lý điều kiện không có mẫu đo.
+    resolve: "Xử lý rõ ràng trường hợp `zero request`: kiểm tra đồng thời `absent(...)` hoặc giữ ngưỡng lưu lượng tối thiểu trước khi kết luận khỏe; không điền `0` một cách mù quáng vào error ratio của mọi dịch vụ nếu điều đó làm che mất sự cố dịch vụ hoàn toàn không nhận được traffic nào do lỗi định tuyến."
+    knowledge: "Trạng thái 'không có request' (0/0 -> không có series) khác căn bản với trạng thái 'có traffic và 0% lỗi'. Quy trình thiết kế rule cần tách biệt kiểm tra tính sống của lưu lượng với kiểm tra chất lượng xử lý lưu lượng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một công ty đổi tên metric gốc nhưng chỉ cập nhật dashboard, các recording rule vẫn trả rỗng và alert phụ thuộc cũng im lặng; nhóm nền tảng cần xác định cách giám sát sức khỏe của chính pipeline rule.
+    resolve: "Thiết lập giám sát sức khỏe cho chính pipeline rule: theo dõi metric `prometheus_rule_evaluation_failures_total`, tạo meta-alert `absent(critical_recording_rule)` cho các recording rule cốt lõi và tích hợp bước kiểm tra đối chiếu tên metric trong CI trước khi đổi tên instrumentation ở ứng dụng."
+    knowledge: "Biểu thức PromQL tham chiếu tới tên metric không còn tồn tại sẽ trả về empty vector hợp lệ chứ không báo lỗi evaluation. Thiếu giám sát vòng đời rule (dead-man/meta-monitoring) khiến toàn bộ chuỗi cảnh báo phụ thuộc im lặng hoàn toàn sau thay đổi schema."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một hệ thống Prometheus chứa nhiều recording rule chỉ khác label team, nhưng nhóm trực muốn có quy tắc thống nhất tránh ghi đè series do labels không đủ duy nhất; đội SRE phải xác định schema nhãn đầu ra.
+    resolve: "Quy định schema nhãn đầu ra bắt buộc cho nhóm recording rule chia sẻ (ví dụ luôn giữ hoặc gắn nhãn phân tách duy nhất như `team`, `service`, `env`) và thiết lập kiểm tra tự động trong CI để phát hiện các rule có cùng `record` nhưng không phân biệt được bộ nhãn đầu ra."
+    knowledge: "Hai rule cùng tên metric đầu ra chỉ an toàn khi tập giá trị nhãn của chúng hoàn toàn tách rời nhau (disjoint label sets). Nếu có bất kỳ khả năng giao nhau nào, TSDB sẽ gặp lỗi ghi trùng mẫu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Đội vận hành phát hiện rule evaluation chậm vào đúng lúc khởi động backup, nhưng tổng số query HTTP không tăng; cần đối chiếu thời lượng và độ trễ đánh giá rule nội bộ với tài nguyên TSDB.
+    resolve: "Đối chiếu thời điểm chậm rule với các metric nội bộ của Prometheus (`prometheus_rule_group_last_duration_seconds`, `prometheus_tsdb_compaction_duration_seconds`) và chỉ số I/O đĩa (disk await/IOPS) trong lúc backup; khắc phục bằng cách cô lập I/O backup (dùng snapshot LVM/ZFS/cloud volume hoặc giới hạn băng thông I/O `ionice`) khỏi ổ đĩa TSDB của Prometheus."
+    knowledge: "Rule evaluation truy vấn trực tiếp dữ liệu trên TSDB cục bộ (mmap/block chunks trên đĩa và page cache). Khi tác vụ backup đọc toàn bộ đĩa, nó tranh chấp IOPS và đẩy các trang bộ nhớ nóng của TSDB ra khỏi OS page cache, làm chậm đáng kể đánh giá rule dù HTTP QPS không đổi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một nhóm chuyển recording rules sang hệ thống đánh giá từ xa, nhưng kết quả ghi lại đến trễ hơn các raw metrics gây sai lệch trên dashboard; nhóm kiến trúc phải xác định độ mới và kỳ vọng thời gian đánh giá.
+    resolve: "Cấu hình `evaluation_offset` (trên hệ thống ruler hỗ trợ như Mimir/Thanos Ruler) hoặc thêm `offset 1m–2m` vào biểu thức query trong rule để đánh giá trên cửa sổ thời gian mà toàn bộ dữ liệu remote-write đã kịp về đầy đủ; đồng thời giảm độ trễ remote-write bằng cách tinh chỉnh `queue_config` và giám sát độ trễ truyền mẫu."
+    knowledge: "Remote-write có độ trễ hàng đợi mạng và batching trước khi dữ liệu sẵn sàng truy vấn tại ruler tập trung. Đánh giá rule tại đúng thời điểm hiện tại (`now`) khiến cửa sổ vừa kết thúc bị thiếu mẫu ở phần đuôi, gây dao động hoặc sai kết quả."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 6
+  groupName: Thiết kế Alerting Rules, Ngưỡng, Thời gian kích hoạt và Giảm nhiễu
+  cases:
+  - index: 0
+    situation: Một dịch vụ thanh toán có error ratio tăng chỉ trong một scrape rồi trở lại bình thường, alert hiện tại lập tức gửi pager; nhóm SRE cần lựa chọn điều kiện và thời gian duy trì trước khi thông báo.
+    resolve: "Bổ sung tham số `for: 3m`–`5m` vào alerting rule để yêu cầu điều kiện tỷ lệ lỗi cao phải duy trì liên tục qua nhiều chu kỳ đánh giá trước khi chuyển từ `pending` sang `firing`, đồng thời kiểm tra cửa sổ `rate()` đủ rộng (như `[5m]`) để làm mượt các dao động nhất thời."
+    knowledge: "Trong vòng đời alert của Prometheus (`inactive` -> `pending` -> `firing`), khoảng thời gian `for` đóng vai trò bộ lọc bền vững (debounce), ngăn các nhiễu đơn lẻ hoặc spike một lần scrape gửi pager làm phiền đội trực."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Hệ thống đặt vé phát alert khi CPU vượt ngưỡng trong năm phút, nhưng trong đợt deploy rule thường xuyên chuyển từ pending về inactive do metric chập chờn; đội vận hành cần đánh giá vòng đời alert và chất lượng scrape.
+    resolve: "Kiểm tra nguyên nhân metric chập chờn trong lúc deploy (khoảng trống scrape hoặc target thay tên/IP mới làm chuỗi cũ kết thúc và chuỗi mới bắt đầu), kết hợp làm mượt biểu thức bằng `avg_over_time(...[5m])` hoặc tổng hợp ở mức `deployment`/`service` ổn định thay vì từng `pod` ngắn hạn, và sử dụng `keep_firing_for` nếu cần chống ngắt quãng sau khi đã firing."
+    knowledge: "Alert chỉ giữ trạng thái `pending` nếu biểu thức tiếp tục trả về mẫu thỏa điều kiện liên tục ở mọi chu kỳ đánh giá. Chỉ một lần đánh giá rỗng hoặc tụt nhẹ xuống dưới ngưỡng sẽ reset bộ đếm `for` về trạng thái `inactive`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một API có vấn đề thực kéo dài bảy phút, nhưng alert đặt for quá lâu nên người dùng đã chịu lỗi trước khi đội trực được báo; nhóm SRE phải cân đối thời gian xác nhận với mục tiêu phản ứng sự cố.
+    resolve: "Cân đối lại tham số `for` theo mức độ nghiêm trọng và mục tiêu phản ứng sự cố (MTTD): giảm `for` xuống 1–2 phút cho các alert critical đốt error budget nhanh hoặc ảnh hưởng trực tiếp người dùng, và giữ `for` dài hơn (5–15 phút) cho các alert cảnh báo sớm mức warning."
+    knowledge: "Tổng thời gian từ lúc sự cố xảy ra đến lúc phát cảnh báo là tổng của độ trễ scrape/cửa sổ PromQL, thời gian `for`, chu kỳ `evaluation_interval` và `group_wait` của Alertmanager. Đặt `for` quá dài trực tiếp làm giảm khả năng đáp ứng SLA."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Nhà máy có cảnh báo nhiệt độ vượt ngưỡng kéo dài, một lần scrape lỗi khiến trạng thái alert không ổn định dù nhiệt độ thực vẫn cao; đội giám sát cần phân tích thiếu mẫu và cách tránh nhiễu do mất dữ liệu ngắn.
+    resolve: "Dùng hàm làm mượt qua cửa sổ nhỏ như `avg_over_time(temperature[3m])` hoặc `last_over_time(temperature[3m])` để che qua một lần scrape lỗi ngắn mà không làm mất giá trị tức thời, kết hợp `keep_firing_for: 2m` cho trạng thái đã firing và tạo cảnh báo riêng cho lỗi scrape target (`up == 0`)."
+    knowledge: "Khi một lần scrape thất bại tạm thời không vượt quá `lookback-delta` hay bị rớt chuỗi, việc đọc thẳng mẫu tức thời có thể làm gián đoạn điều kiện đánh giá. Dùng `last_over_time` hoặc `avg_over_time` trên cửa sổ ngắn giúp tín hiệu ổn định qua 1–2 lần mất mẫu."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một hệ thống dùng keep_firing_for để giữ alert hoạt động trong thời gian ngắn sau khi điều kiện không còn đúng, nhưng đội trực hiểu đây là độ trễ phát hiện sự cố; nhóm vận hành cần phân biệt hành vi duy trì sau firing với for trước firing.
+    resolve: "Giải thích và tài liệu hóa rõ hai tham số trong rule chuẩn: `for` là khoảng thời gian điều kiện phải liên tục đúng *trước khi* chuyển sang `firing` (giảm báo giả khi mới khởi phát), còn `keep_firing_for` là khoảng thời gian giữ alert tiếp tục `firing` *sau khi* điều kiện đã hết đúng (giảm flapping và tránh gửi resolved quá sớm)."
+    knowledge: "Trong Prometheus, `for` kiểm soát độ trễ kích hoạt (activation delay), trong khi `keep_firing_for` kiểm soát độ trễ kết thúc (resolution hysteresis). Nhầm lẫn hai khái niệm này dẫn đến ước lượng sai hoàn toàn thời gian phát hiện sự cố."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Đội SRE thiết kế cảnh báo CPU gần 90%, chỉ số dao động quanh ngưỡng làm trạng thái firing và resolved thay đổi nhiều lần mỗi giờ; cần đánh giá cách chọn điều kiện, thời gian và vùng hồi phục.
+    resolve: "Áp dụng cơ chế trễ hồi phục (hysteresis): dùng ngưỡng kích hoạt cao (ví dụ CPU > 90% trong `for: 5m`) và ngưỡng duy trì thấp hơn khi alert đang firing (ví dụ `or (ALERTS{alertname=\"HighCPU\",alertstate=\"firing\"} and on(...) cpu > 80)` hoặc kết hợp `keep_firing_for: 10m`) để ngăn trạng thái nhảy qua lại quanh mốc 90%."
+    knowledge: "Khi một chỉ số dao động quanh sát một ngưỡng đơn (threshold oscillation), alert liên tục chuyển đổi giữa `firing` và `resolved`. Hysteresis tạo một dải đệm giữa ngưỡng bật và ngưỡng tắt để ổn định vòng đời thông báo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Nền tảng SaaS có burst traffic ngắn nhưng rất lớn gây lỗi người dùng thật, rule for năm phút bỏ qua toàn bộ đợt; nhóm vận hành cần phân biệt sự cố ngắn có tác động lớn với dao động không đáng chú ý.
+    resolve: "Bổ sung song song một alert phản ứng nhanh cho các sự cố đột biến lớn (dùng cửa sổ ngắn 2–5 phút với ngưỡng tỷ lệ lỗi cao hoặc fast burn-rate và `for: 1m`) bên cạnh alert cửa sổ dài hơn dành cho lỗi rỉ rả kéo dài, bảo đảm bắt kịp burst ngắn gây thiệt hại lớn mà không gây nhiễu toàn thời gian."
+    knowledge: "Một ngưỡng tĩnh với `for` dài có sự đánh đổi cố hữu giữa độ nhạy ngắn hạn và chống nhiễu dài hạn. Mô hình cảnh báo đa cửa sổ (tương tự multi-window burn-rate) giải quyết được cả sự cố cường độ cao ngắn lẫn sự cố cường độ thấp kéo dài."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Ứng dụng báo cáo chạy batch mỗi đêm, độ trễ tăng theo lịch nhưng alert P95 gửi thông báo liên tục dù không vi phạm cam kết với người dùng; đội SRE cần xem xét phân loại workload và thời gian đánh giá.
+    resolve: "Tách riêng các route/workload chạy batch ban đêm ra khỏi metric SLO tương tác bằng nhãn phân loại (`workload_type!=\"batch\"`), hoặc áp đặt điều kiện phụ thuộc khung giờ/lưu lượng người dùng thực trong biểu thức alert để không gọi trực cho các dao động trễ dự kiến của tác vụ nền ban đêm."
+    knowledge: "Cảnh báo có giá trị vận hành (actionable alerting) phải gắn liền với tác động thực tế tới người dùng hoặc cam kết SLA. Trộn chung batch định kỳ và API tương tác vào cùng một ngưỡng P95 tạo cảnh báo giả mang tính chu kỳ (alert fatigue)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một hệ thống dùng ngưỡng cảnh báo độ trễ theo service, nhưng một service quan trọng có ngân sách trễ 100 ms còn service khác cho phép một giây; nhóm vận hành cần thiết kế điều kiện theo mục tiêu riêng.
+    resolve: "Tham số hóa ngưỡng độ trễ riêng cho từng service bằng cách dùng một metric thông tin ngưỡng (`slo:latency_threshold_seconds{service=\"...\"}`) nối qua `on(service)` trong biểu thức alert (ví dụ `service:latency:p95 > on(service) slo:latency_threshold_seconds`), hoặc tách thành các rule độc lập theo từng nhóm service có cùng SLO."
+    knowledge: "Áp đặt một hằng số ngưỡng cứng cho toàn bộ hệ thống microservice có đặc tính nghiệp vụ khác nhau (100 ms vs 1 giây) sẽ tạo ra cảnh báo quá nhạy ở dịch vụ nặng và quá chậm ở dịch vụ yêu cầu độ trễ cực thấp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một đội giám sát cấu hình hai ngưỡng warning và critical cho bộ nhớ, nhưng cả hai cùng firing và Alertmanager gửi hai thông báo pager; nhóm SRE cần xác định quan hệ cảnh báo và chính sách giảm trùng.
+    resolve: "Thiết lập quy tắc ức chế (`inhibit_rules`) trong Alertmanager: khi alert `severity=\"critical\"` đang firing cho cùng `(service, instance/cluster)`, tự động ức chế thông báo của alert `severity=\"warning\"` tương ứng; đồng thời chỉ định kênh nhận khác nhau (pager chỉ nhận `critical`, chat/ticket nhận `warning`)."
+    knowledge: "Hệ thống phân tầng warning/critical thường thỏa mãn đồng thời điều kiện của cả hai ngưỡng khi sự cố nghiêm trọng xảy ra. Thiếu inhibition và phân tuyến theo severity sẽ nhân đôi thông báo pager cho cùng một vấn đề."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một dịch vụ database dùng alert khi tỷ lệ sử dụng disk cao, nhưng dữ liệu backup khiến disk tăng chậm ổn định và chỉ có rất ít dung lượng trống theo thời gian; đội vận hành muốn đánh giá thêm xu hướng cạn tài nguyên.
+    resolve: "Kết hợp cảnh báo phần trăm dung lượng hiện tại với cảnh báo dự báo cạn kiệt theo xu hướng bằng `predict_linear(node_filesystem_avail_bytes[6h], 24 * 3600) < 0` (hoặc cửa sổ phù hợp chu kỳ backup) để phát hiện sớm tình trạng tăng ổn định sắp đầy đĩa trong vài giờ hoặc vài ngày tới trước khi cạn hẳn."
+    knowledge: "`predict_linear()` dùng hồi quy tuyến tính trên range vector để ngoại suy giá trị tương lai sau khoảng thời gian `t` giây. Với tài nguyên tăng đơn điệu có xu hướng như dung lượng đĩa hoặc rò rỉ bộ nhớ, dự báo xu hướng cho thời gian phản ứng chủ động trước ngưỡng khẩn cấp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Hệ thống hàng đợi có độ sâu trên ngưỡng nhưng worker vẫn xử lý đủ nhanh theo SLA, trong khi backlog nhỏ hơn lại chờ nhiều giờ; nhóm SRE cần lựa chọn tín hiệu cảnh báo phản ánh thời gian chờ của công việc.
+    resolve: "Chuyển tín hiệu cảnh báo từ độ sâu hàng đợi thô sang chỉ số tuổi của thông điệp cũ nhất chưa xử lý (`time() - queue_oldest_message_timestamp_seconds > sla_seconds`) hoặc thời gian ước tính để xả hết tồn đọng (`queue_depth / clamp_min(consume_rate, 0.001) > sla_seconds`)."
+    knowledge: "Độ sâu hàng đợi (queue depth) không phản ánh trực tiếp thời gian chờ nếu tốc độ tiêu thụ của worker thay đổi mạnh. Tuổi công việc lâu nhất (queue age / latency) mới đo đúng mức độ vi phạm cam kết xử lý kịp thời với người dùng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một ứng dụng quản lý phiếu hỗ trợ có nhiều job thất bại nhưng được tự thử lại thành công trong vài giây, alert đếm mọi lần lỗi khiến đội trực bị gọi quá nhiều; nhóm vận hành phải phân biệt lỗi tạm và tác động cuối cùng.
+    resolve: "Đo lường và đặt cảnh báo dựa trên số lượng job thất bại vĩnh viễn sau khi hết số lần thử lại (dead-letter queue / `jobs_failed_final_total`) hoặc dựa trên độ trễ hoàn tất đầu-cuối vượt SLA nghiệp vụ, thay vì đếm mỗi lần retry tạm thời vốn đã được cơ chế phục hồi tự động xử lý êm."
+    knowledge: "Cảnh báo mọi lần lỗi tạm thời đã được cơ chế retry tự chữa lành vi phạm nguyên tắc cảnh báo theo triệu chứng ảnh hưởng cuối cùng (symptom-based alerting), gây mệt mỏi cảnh báo không cần thiết cho đội trực."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một cụm Kubernetes có pod restart liên tục trong quá trình scale-out dự kiến, rule cảnh báo số lần restart không phân biệt pod mới với pod lỗi kéo dài; nhóm SRE cần xác định phạm vi theo workload và thời gian.
+    resolve: "Dùng tốc độ gia tăng số lần restart trong một cửa sổ trượt đủ rộng kèm `for` (ví dụ `increase(kube_pod_container_status_restarts_total[15m]) > 2` với `for: 5m`) và lọc theo trạng thái pod đang gặp lỗi lặp (`CrashLoopBackOff`) hoặc tổng hợp theo `deployment`/`namespace` thay vì bắt mọi biến động nhỏ lúc pod mới tạo/scale."
+    knowledge: "Trong Kubernetes, một pod mới khởi tạo khi scale-out có thể có 1 lần restart nhẹ lúc chờ phụ thuộc khởi động mà không phải sự cố kéo dài. Đánh giá tần suất restart lặp lại theo cửa sổ trượt phản ánh đúng lỗi ổn định của workload."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Ứng dụng thương mại dùng biểu thức PromQL có điều kiện so sánh nhưng team nhầm kết quả boolean với giá trị chỉ số gốc, khiến annotation báo mức vi phạm sai; nhóm kỹ thuật cần kiểm tra ý nghĩa mẫu trả về.
+    resolve: "Không dùng từ khóa `bool` trong biểu thức của alerting rule (chỉ dùng biểu thức so sánh lọc trực tiếp như `metric > 0.05` để giá trị trả về là con số thực của `metric`, cho phép dùng `{{ $value }}` chính xác trong annotation); nếu biểu thức có phép logic phức tạp nhiều vế, đặt vế chứa giá trị thực cần hiển thị ở phía bên trái toán tử `and`."
+    knowledge: "Toán tử so sánh có bổ từ `bool` luôn trả về `0` hoặc `1` cho mọi series đầu vào, vừa làm mất giá trị gốc cho `{{ $value }}` trong annotation vừa khiến alert kích hoạt cả trên kết quả `0` nếu không lọc lại `== 1`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một rule tính tốc độ lỗi theo nhãn service bị thiếu nhãn namespace ở một số series, sau khi tổng hợp alert ghép chung hai môi trường; đội trực cần thiết kế bộ nhãn phân biệt nguồn và hạn chế va chạm.
+    resolve: "Bảo đảm mọi target đều có nhãn `namespace` (hoặc `env`) được gắn bắt buộc từ service discovery / `relabel_configs`, luôn đưa `namespace` vào mệnh đề `sum by (namespace, service)` của biểu thức alert, và kiểm tra trước tính đầy đủ của nhãn phân tách môi trường trước khi cho phép rule vào production."
+    knowledge: "Tổng hợp không giữ nhãn ranh giới môi trường (`namespace`/`env`) làm trộn lẫn số liệu staging và production vào cùng một vector, tạo ra cảnh báo sai lệch cả về mức độ nghiêm trọng lẫn nhóm chịu trách nhiệm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một doanh nghiệp có hàng trăm alert chia theo từng instance, khi một load balancer lỗi mọi instance đều mất kết nối và mỗi alert gửi một trang riêng; nhóm SRE cần xác định mức tổng hợp phát hiện nguyên nhân chung.
+    resolve: "Tổng hợp alert ở mức `service` / `load_balancer` thay vì phát pager cho từng `instance` đơn lẻ (chỉ phát cảnh báo khi tỷ lệ instance khỏe hoặc lỗi tổng hợp của dịch vụ vượt ngưỡng), đồng thời thiết lập `inhibit_rules` trên Alertmanager để cảnh báo gốc ở tầng load balancer tự động ức chế các cảnh báo triệu chứng từ từng instance bên dưới."
+    knowledge: "Cảnh báo theo từng instance khi có lỗi điểm chung (common-mode failure như hỏng load balancer hoặc mạng) gây bão hàng trăm thông báo cho cùng một sự cố gốc. Tổng hợp mức dịch vụ và inhibition theo topo giúp triage nhanh nguyên nhân gốc."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Hệ thống giám sát báo từng node hết dung lượng, nhưng node được tạo ngắn hạn trong autoscaling và bị xóa trước khi đội trực xử lý; nhóm vận hành cần xác định cảnh báo nào thực sự cần hành động của con người.
+    resolve: "Loại bỏ việc phát pager cho đĩa cục bộ của từng node ngắn hạn trong nhóm autoscaling; thay vào đó tập trung cảnh báo vào các kho lưu trữ bền vững (PersistentVolume), tỷ lệ tổng dung lượng còn trống của cả node pool, hoặc chỉ bật cảnh báo node khi tình trạng đầy kéo dài qua `for` dài hơn vòng đời thay thế tự động của node."
+    knowledge: "Cảnh báo vận hành cần thỏa mãn tính 'actionable' — người trực có thể và cần can thiệp trước khi sự cố tự giải quyết. Gửi pager cho tài nguyên nhất thời tự hủy trong vòng vài phút chỉ tạo nhiễu vô ích."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 7
+  groupName: Xử lý thiếu dữ liệu, Staleness, Watchdog và Đánh giá HA
+  cases:
+  - index: 0
+    situation: Ứng dụng thu thập metrics cho service không có traffic ban đêm, rule tỷ lệ lỗi trả no data và không firing dù đội trực diễn giải là khỏe; nhóm SRE cần quy định rõ trạng thái không có request và trạng thái thiếu quan sát.
+    resolve: "Quy ước rõ sự khác biệt giữa 'không có traffic hợp lệ' và 'mất khả năng quan sát': giữ biểu thức error-ratio im lặng khi không có request vào ban đêm (không dùng `or vector(1)` cho tỷ lệ lỗi), đồng thời tách riêng các alert giám sát sức khỏe pipeline scrape (`up == 0`, `absent(up)`) và probe chủ động (Blackbox Exporter) để phát hiện dịch vụ thực sự chết."
+    knowledge: "Khi một dịch vụ hoàn toàn không nhận request nào trong khung giờ thấp điểm, mẫu số bằng 0 khiến phép chia tỷ lệ lỗi không tạo mẫu (no data). Coi no-data của error ratio là khỏe chỉ hợp lệ nếu đã có lớp giám sát target sống và endpoint health độc lập."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một Prometheus ngừng scrape target do lỗi DNS, nhưng rule lỗi 5xx không còn series và trở về inactive dù API đã không phục vụ; nhóm vận hành cần xây dựng chiến lược nhận biết mất telemetry độc lập với lỗi ứng dụng.
+    resolve: "Triển khai giám sát mất telemetry độc lập với metric ứng dụng: (1) alert trên `up == 0` và `absent(up{job=\"...\"})` cho target scrape, (2) dùng Blackbox Exporter probe thẳng vào URL dịch vụ từ bên ngoài để phát hiện lỗi DNS/mạng/API, và (3) cấu hình Watchdog (DeadMan's Switch) gửi tín hiệu liên tục qua Alertmanager để phát hiện toàn bộ chuỗi giám sát bị câm."
+    knowledge: "Nếu chỉ đặt cảnh báo dựa trên metric do chính dịch vụ xuất ra (như tỷ lệ 5xx), khi Prometheus mất kết nối scrape do lỗi DNS hoặc mạng thì chuỗi lỗi cũng biến mất theo (silent failure). Tách lớp kiểm tra scrape (`up`) và blackbox probing khắc phục điểm mù này."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Đội SRE tạo cảnh báo up bằng không cho database, nhưng khi exporter bị xóa khỏi service discovery thì chuỗi up biến mất hoàn toàn và alert không còn phát; cần phân biệt target xuống và target không được khám phá.
+    resolve: "Kết hợp cảnh báo `up{job=\"db-exporter\"} == 0` với hàm `absent(up{job=\"db-exporter\"})` (hoặc so sánh `count by (job) (up{job=\"db-exporter\"}) < expected_count` đối với cụm có nhiều exporter), nhằm phát hiện cả hai trường hợp: target còn trong service discovery nhưng scrape lỗi, và target biến mất hoàn toàn khỏi service discovery."
+    knowledge: "`up == 0` chỉ tồn tại khi Prometheus vẫn biết target đó từ service discovery và cố scrape thất bại. Nếu target bị xóa khỏi service discovery (ví dụ lỗi cấu hình SD hoặc mất label khám phá), Prometheus lập tức đánh dấu chuỗi `up` là stale và không kích hoạt `up == 0`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một nhóm ứng dụng dùng absent để phát hiện metric biến mất, nhưng có nhiều instance và chỉ một instance ngừng xuất metric nên truy vấn vẫn trả dữ liệu của các instance khác; đội vận hành phải xác định phạm vi thiếu dữ liệu theo nhãn.
+    resolve: "Không dùng `absent(metric{service=\"x\"})` đơn lẻ cho dịch vụ nhiều instance vì các instance khỏe còn lại vẫn trả về dữ liệu; thay vào đó đối chiếu từng instance đang được scrape với metric mục tiêu (`up{service=\"x\"} == 1 unless on (instance) metric{service=\"x\"}`) hoặc so sánh `count by (service) (metric) < count by (service) (up{service=\"x\"} == 1)`."
+    knowledge: "Hàm `absent(vector)` chỉ trả về 1 khi *toàn bộ* vector truyền vào hoàn toàn rỗng (0 series). Trong cụm N instance, `absent` sẽ mù trước việc 1 tới N-1 instance ngừng xuất metric."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Hệ thống đa vùng có một vùng ngừng gửi metrics sau sự cố mạng, nhưng alert dùng tổng số request toàn cụm nên các vùng còn lại che mất sự cố; nhóm SRE cần nhận biết vùng không có số liệu mà không tạo cảnh báo giả lúc chưa triển khai.
+    resolve: "Tạo một metric kiểm kê các vùng đang vận hành chính thức (hoặc giữ rule `absent(up{region=\"...\"})` / `count by (region) (up)` cho từng vùng đã kích hoạt production qua tham số triển khai riêng theo từng region), tránh gộp tổng toàn cầu che mất việc một vùng biến mất và tránh cảnh báo giả cho vùng chưa triển khai."
+    knowledge: "Tổng hợp toàn cục (`sum`) che khuất sự cố mất hẳn một phân vùng nếu không có bước kiểm tra hiện diện theo từng chiều (`region`). Đồng thời kiểm tra vắng mặt cần danh sách vùng kỳ vọng rõ ràng để không báo lỗi cho vùng chưa onboard."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một job Prometheus scrape theo chu kỳ 15 giây, target mất kết nối vài lần ngắn khiến chuỗi bị staleness và nhiều alert phụ thuộc reset; đội giám sát cần đánh giá cơ chế hết hiệu lực mẫu và sự ổn định của tín hiệu.
+    resolve: "Khắc phục nguyên nhân mất kết nối scrape hoặc tăng nhẹ `scrape_timeout` hợp lý dưới `scrape_interval`, và ở lớp biểu thức PromQL sử dụng hàm cửa sổ như `avg_over_time(...[3m])` hoặc `last_over_time(...[3m])` (kết hợp `keep_firing_for` sau khi đã firing) để tín hiệu cảnh báo không bị ngắt quãng ngay bởi vài lần scrape hụt ngắn."
+    knowledge: "Cơ chế staleness của Prometheus đánh dấu một chuỗi kết thúc ngay khi target biến mất khỏi SD hoặc sau 5 phút (`lookback-delta`) không có mẫu hợp lệ mới. Dùng range function qua cửa sổ vài phút giúp chống rung tín hiệu khi có nhiễu scrape ngắn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Ứng dụng gửi metric quá thưa, chỉ phát mẫu khi có sự kiện, nhưng alert xem không có series là lỗi dịch vụ dù trạng thái bình thường chỉ là không phát sinh sự kiện; nhóm kỹ thuật cần thiết kế cách đo trạng thái liên tục.
+    resolve: "Khởi tạo trước các chuỗi counter/gauge quan trọng về giá trị `0` ngay khi ứng dụng khởi động (hoặc xuất một metric heartbeat liên tục như `app_heartbeat_timestamp_seconds` / `up`) để biểu diễn trạng thái sống của dịch vụ, tuyệt đối không dùng `absent()` trên metric chỉ phát sinh khi có sự kiện thưa."
+    knowledge: "Metric chỉ xuất hiện khi có sự kiện không phù hợp để làm tín hiệu kiểm tra sống còn (liveness) bằng `absent()`, vì trạng thái bình thường không có sự kiện sẽ bị nhầm thành mất kết nối dịch vụ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một exporter hoạt động nhưng không còn thu thập metric quan trọng sau khi đổi quyền API, rule up vẫn khỏe và chỉ metric này biến mất; đội SRE cần xây dựng cách phát hiện thiếu phép đo cụ thể.
+    resolve: "Bổ sung cảnh báo `absent_over_time(critical_metric_name[15m])` cho từng metric nghiệp vụ cốt lõi không thể thiếu và giám sát metric tự báo lỗi của chính exporter (ví dụ `exporter_collector_success == 0` hoặc `scrape_errors_total`), để phát hiện ngay khi exporter vẫn sống (`up == 1`) nhưng một collector con bên trong bị lỗi quyền API."
+    knowledge: "Metric `up == 1` chỉ chứng minh endpoint `/metrics` của exporter phản hồi HTTP 200 cho Prometheus, không bảo đảm mọi collector con bên trong exporter đều thu thập thành công dữ liệu từ API đích."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một hệ thống gửi dữ liệu qua remote-write đến backend tập trung, metrics hiển thị trễ vài phút trong khi rule chạy mỗi 30 giây; nhóm vận hành cần xác định ngưỡng trễ chấp nhận và ảnh hưởng tới điều kiện firing.
+    resolve: "Đặt ngưỡng trễ chấp nhận cho luồng remote-write (alert khi độ trễ ingestion vượt ngưỡng SLA) và cấu hình `offset` (hoặc `evaluation_offset` trên ruler) lớn hơn độ trễ bình thường của pipeline remote-write để các rule đánh giá trên cửa sổ dữ liệu đã hoàn chỉnh, đồng thời tinh chỉnh batch/queue remote-write để thu hẹp độ trễ đồng bộ."
+    knowledge: "Nếu rule chạy mỗi 30 giây tại thời điểm `now` trên hệ thống nhận dữ liệu trễ 2–3 phút qua remote-write, mọi truy vấn tức thời đều thấy thiếu mẫu ở cuối cửa sổ, làm tỷ lệ lỗi hoặc trạng thái `absent` kích hoạt sai lệch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Nhóm trực dùng rule absent trên một tập service được autoscale về zero theo lịch, mỗi tối đều phát cảnh báo không tồn tại endpoint; đội SRE cần xác định danh sách kỳ vọng và tình huống chủ động tắt dịch vụ.
+    resolve: "Ràng buộc điều kiện `absent` với trạng thái kỳ vọng thực tế của workload (ví dụ trong Kubernetes chỉ báo thiếu endpoint khi `kube_deployment_spec_replicas > 0`), hoặc quản lý khung giờ tắt chủ động bằng lịch bảo trì/nhãn trạng thái để không báo lỗi vắng mặt khi dịch vụ được autoscale về 0 theo thiết kế."
+    knowledge: "Cảnh báo vắng mặt (`absent`) chỉ hợp lệ khi số lượng thực thể kỳ vọng lớn hơn 0. Với hệ thống scale-to-zero có chủ đích, rule phải đối chiếu giữa 'trạng thái mong muốn' (desired state) và 'trạng thái quan sát' (observed state)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một ứng dụng mới chưa phát sinh traffic nên counter request chưa được khởi tạo, rule phân chia các counter trả rỗng khi kiểm thử; nhóm phát triển cần xác định cách hiểu trường hợp khởi đầu chưa có series.
+    resolve: "Áp dụng best practice của Prometheus client SDK: khởi tạo trước tất cả các tổ hợp nhãn hữu hạn đã biết của counter về `0` ngay lúc khởi động ứng dụng (đặc biệt cho các mã trạng thái chính như `200`, `500`), hoặc chạy smoke-test sinh traffic khởi tạo trong lúc rollout; khi viết test hoặc rule chia, hiểu rõ hành vi empty vector lúc chưa có mẫu."
+    knowledge: "Trong mô hình dữ liệu Prometheus, một counter mang nhãn động chỉ bắt đầu tồn tại thành time series sau lần đầu tiên được gọi `.inc()` với tổ hợp nhãn đó. Trước thời điểm đó, truy vấn tỷ lệ sẽ trả về empty vector."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một tập metric có giá trị NaN do phép tính tại exporter bị lỗi, recording rule tiếp tục lan truyền kết quả khó hiểu vào dashboard; nhóm kỹ thuật cần phân biệt dữ liệu không hợp lệ với dữ liệu bằng không.
+    resolve: "Sửa lỗi tính toán chia cho 0 tại exporter để không xuất `NaN` (hoặc lọc bỏ `NaN` trong PromQL bằng điều kiện `metric == metric` vì theo chuẩn IEEE-754 phép `NaN == NaN` trả về false), và thiết lập cảnh báo riêng phát hiện dữ liệu hỏng (`metric != metric`) để xử lý nguồn thu thập bị lỗi thay vì để `NaN` lan truyền vào recording rule."
+    knowledge: "Trong PromQL và IEEE-754, `NaN` hoàn toàn khác với `0`: `NaN` không kích hoạt so sánh `> threshold` hay `< threshold`, nhưng khi đi vào các phép tính số học tổng hợp lại làm lan truyền giá trị `NaN` sang các chuỗi dẫn xuất."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Hệ thống thu thập HTTP metrics từ nhiều tầng proxy, một tầng bị tắt giám sát nên tổng request nhìn thấy giảm mạnh mà không có alert; nhóm vận hành cần đối chiếu lưu lượng với nguồn quan sát khác.
+    resolve: "Cài đặt cảnh báo kiểm tra độ phủ target cho từng tầng proxy (`count by (proxy_layer) (up == 1) < expected_proxy_count`) và cảnh báo `absent` riêng theo từng `job` proxy, kết hợp đối chiếu chéo lưu lượng giữa tầng biên và tầng ứng dụng để phát hiện ngay khi một tầng bị tắt giám sát làm tổng traffic sụt giảm bất thường."
+    knowledge: "Tổng hợp cộng gộp từ nhiều tầng đồng cấp ẩn đi sự biến mất của một tầng nếu không giám sát số lượng nguồn đóng góp (`count(up)`) ở từng lớp độc lập."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một alert sử dụng mốc 30 phút liên tục nhưng Prometheus bị restart trong khoảng đó, sau khởi động trạng thái pending không như mong đợi của đội trực; nhóm SRE phải kiểm chứng hành vi phục hồi trạng thái đánh giá rule.
+    resolve: "Kiểm tra cấu hình lưu trữ bền vững TSDB (nơi Prometheus lưu chuỗi nội bộ `ALERTS_FOR_STATE` để phục hồi trạng thái `pending`/`firing` qua restart) và rà soát hai cờ `--rules.alert.for-outage-tolerance` (mặc định 1h) và `--rules.alert.for-grace-period` (mặc định 10m); chạy cụm HA hai Prometheus độc lập để bảo đảm không mất khả năng đánh giá trong lúc bảo trì từng node."
+    knowledge: "Prometheus có cơ chế khôi phục trạng thái `for` sau restart thông qua `ALERTS_FOR_STATE` trong TSDB, nhưng chỉ khôi phục được nếu thời gian tắt nhỏ hơn `for-outage-tolerance`, còn thời gian `for` còn lại sau khi lên ít nhất bằng `for-grace-period` (hoặc dùng đĩa lưu TSDB bền vững)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một cluster giám sát có hai Prometheus độc lập cùng đánh giá bộ rule, mỗi máy nhận dữ liệu khác nhau ngắn hạn và alert firing ở thời điểm lệch; đội vận hành cần kiểm soát trùng thông báo và hiểu khác biệt hai nguồn.
+    resolve: "Kết nối cả hai máy Prometheus HA vào cùng một cụm Alertmanager chung (đã bật gossip cluster) và bảo đảm nhãn nhận dạng của alert gửi tới Alertmanager hoàn toàn giống nhau giữa hai máy (bằng cách loại bỏ nhãn phân biệt replica như `prometheus_replica` trong `alerting.alert_relabel_configs` trước khi đẩy sang Alertmanager) để Alertmanager khử trùng lặp thành một thông báo duy nhất."
+    knowledge: "Hai Prometheus HA scrape độc lập sẽ lệch nhau vài giây về mẫu và thời điểm kích hoạt alert. Alertmanager khử trùng lặp dựa trên fingerprint của toàn bộ tập nhãn alert; nếu hai Prometheus gắn nhãn `replica` khác nhau vào alert, Alertmanager sẽ coi là hai alert riêng biệt."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một dịch vụ quan sát sử dụng nhiều replica để scrape cùng targets, nhưng external labels bị đặt giống nhau khiến hệ thống tập trung khó phân biệt cảnh báo từ hai Prometheus; nhóm nền tảng cần xác định danh tính nguồn và cơ chế chống trùng.
+    resolve: "Gắn `external_labels` có giá trị `prometheus_replica` duy nhất cho mỗi Prometheus (ví dụ `prom-0`, `prom-1`) để hệ thống tập trung (Thanos/Mimir/remote-write) phân biệt và khử trùng lặp chuỗi chính xác, đồng thời cấu hình `alerting.alert_relabel_configs` xóa bỏ nhãn `prometheus_replica` trước khi gửi tới Alertmanager để vẫn giữ khả năng chống trùng lặp notification."
+    knowledge: "`external_labels` phân biệt danh tính nguồn dữ liệu khi đẩy ra hệ thống lưu trữ ngoài và Alertmanager. Tách biệt hai yêu cầu: cần nhãn replica khác nhau cho TSDB tập trung, nhưng cần bỏ nhãn replica trước Alertmanager để tránh gửi 2 thông báo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 8
+  groupName: Thiết kế Labels, Annotations và Ngữ cảnh điều tra sự cố
+  cases:
+  - index: 0
+    situation: Một công ty đặt nhãn severity là critical cho mọi alert về CPU, đội trực không biết mức nào thực sự ảnh hưởng người dùng; nhóm SRE cần thiết kế cấp độ phản ứng dựa trên hậu quả và mức khẩn cấp.
+    resolve: "Chuẩn hóa phân loại `severity` dựa trên tác động người dùng và mức độ khẩn cấp hành động: chỉ gán `critical` (gửi pager 24/7) cho sự cố đang ảnh hưởng khách hàng hoặc đốt nhanh error budget; hạ các cảnh báo bão hòa tài nguyên thuần túy như CPU cao chưa gây suy giảm dịch vụ xuống `warning` hoặc `info` (gửi chat/ticket)."
+    knowledge: "Mức `severity` là hợp đồng điều phối phản ứng con người chứ không phải tên gọi của chỉ số kỹ thuật. Đánh nhãn `critical` tràn lan cho nguyên nhân nội bộ làm tê liệt khả năng phân biệt khẩn cấp của đội trực."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Hệ thống nhiều nhóm phát triển muốn Alertmanager gửi thông báo theo nhãn team, nhưng một rule mới quên gắn nhãn này và thông báo rơi vào route mặc định; nhóm vận hành cần kiểm tra bắt buộc metadata sở hữu cảnh báo.
+    resolve: "Đưa kiểm tra bắt buộc các nhãn định danh và sở hữu (như `team`, `severity`, `service`, `env`) vào CI pipeline bằng công cụ lint rule (như `pint` hoặc script kiểm schema YAML) trước khi merge, đồng thời thiết lập giám sát và cảnh báo riêng cho các thông báo rơi vào receiver mặc định (catch-all route) của Alertmanager."
+    knowledge: "Alertmanager định tuyến theo cây nhãn; khi một rule thiếu nhãn định tuyến bắt buộc như `team`, cảnh báo sẽ trôi về nhánh mặc định dễ bị bỏ sót hoặc làm phiền sai nhóm."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một cảnh báo database có nhãn instance chứa địa chỉ IP thay đổi liên tục khi pod tạo mới, khiến Alertmanager coi mỗi lần thay là một alert khác; nhóm SRE cần xác định nhãn ổn định dùng cho nhận diện sự cố.
+    resolve: "Loại bỏ địa chỉ IP biến thiên của pod khỏi bộ nhãn định danh cảnh báo database bằng cách tổng hợp hoặc chuẩn hóa nhãn về định danh logic ổn định (như `db_cluster`, `service`, `role`, `pod_name` của StatefulSet hoặc `deployment`) trong biểu thức PromQL hoặc `relabel_configs`."
+    knowledge: "Alertmanager tính fingerprint (định danh duy nhất của một alert) từ toàn bộ tập nhãn của alert đó. Nếu nhãn chứa IP động thay đổi sau mỗi lần pod khởi tạo lại, Alertmanager sẽ đóng alert cũ và mở một sự cố hoàn toàn mới gây lặp thông báo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Đội phát triển đưa giá trị CPU hiện tại vào label của alert để tiện tìm kiếm, nhưng giá trị đổi mỗi lần evaluation khiến hệ thống liên tục tạo danh tính cảnh báo mới; cần xác định thông tin nào phù hợp label và annotation.
+    resolve: "Chuyển toàn bộ thông tin biến thiên liên tục như giá trị CPU hiện tại (`{{ printf \"%.1f\" $value }}`), số lượng hay thông điệp mô tả sang phần `annotations:` của alerting rule; phần `labels:` chỉ giữ các thuộc tính phân loại ổn định có cardinality thấp phục vụ định tuyến và gom nhóm."
+    knowledge: "Trong Prometheus, `labels` quyết định danh tính (fingerprint) và cách định tuyến/grouping của cảnh báo, còn `annotations` chứa dữ liệu mô tả bổ sung gắn với cảnh báo đó. Đưa giá trị số biến động vào `labels` làm tạo ra hàng loạt alert mới ở mỗi chu kỳ đánh giá."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một alert thiếu annotation mô tả tác động, người trực chỉ thấy tên metric và không biết nên liên hệ nhóm nào; nhóm SRE cần xác định thông tin tối thiểu hỗ trợ phân loại và điều tra.
+    resolve: "Chuẩn hóa mẫu `annotations` tối thiểu bắt buộc cho mọi alerting rule gồm: `summary` (tóm tắt ngắn gọn sự cố), `description` (nêu rõ tác động người dùng, giá trị đo `{{ $value }}` và ngữ cảnh `$labels`), `runbook_url` (liên kết quy trình xử lý), `dashboard_url`, cùng nhãn `team` chịu trách nhiệm."
+    knowledge: "Cảnh báo tốt phải cung cấp đủ ngữ cảnh để người trực hiểu chuyện gì đang hỏng, mức độ ảnh hưởng và bước đầu tiên cần làm ngay trong nội dung thông báo mà không phải dò lại biểu thức rule."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Nền tảng SaaS muốn annotation nêu cụ thể service, region và giá trị ngưỡng vi phạm, nhưng một số nhãn đã bị mất ở bước tổng hợp PromQL; đội triển khai cần đối chiếu output series với nội dung thông báo.
+    resolve: "Kiểm tra lại mệnh đề `by (...)` trong các phép tổng hợp PromQL của rule và recording rule để bảo đảm giữ lại đầy đủ những nhãn được template `annotations` tham chiếu (như `service`, `region`), hoặc nối thêm nhãn từ metric thông tin (`group_left`) trước khi sinh cảnh báo; viết unit test kiểm tra giá trị render thực tế của annotation."
+    knowledge: "Template Go trong `annotations` (`{{ $labels.region }}`) chỉ đọc được các nhãn còn tồn tại trong vector kết quả cuối cùng của biểu thức `expr`. Nhãn đã bị loại bỏ ở bước `sum` sẽ render thành chuỗi rỗng trong thông báo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một rule có annotation chứa liên kết dashboard cố định tới region production, khi alert staging firing người trực truy cập sai dữ liệu; nhóm vận hành phải thiết kế liên kết điều tra theo ngữ cảnh nhãn.
+    resolve: "Thay thế URL cứng trong annotation bằng URL động nội suy từ chính các nhãn ngữ cảnh của alert (ví dụ `https://grafana.example.com/d/api-overview?var-env={{ $labels.env }}&var-region={{ $labels.region }}&var-service={{ $labels.service }}`), đảm bảo link tự động trỏ đúng môi trường và khu vực phát sinh sự cố."
+    knowledge: "Sử dụng Go templating trên `$labels` bên trong `annotations` cho phép cùng một định nghĩa rule dùng chung ở nhiều môi trường/vùng vẫn sinh liên kết điều tra khớp chính xác ngữ cảnh sự cố."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Nhóm SRE sử dụng cùng alertname cho lỗi 5xx của nhiều dịch vụ nhưng không giữ nhãn service, khiến các cảnh báo bị gộp thành một sự kiện; đội vận hành cần xác định nhãn nhận diện đúng mức độ.
+    resolve: "Giữ nhãn `service` (cùng `env`) trong kết quả biểu thức và tập nhãn đầu ra của alerting rule lỗi 5xx để mỗi dịch vụ có fingerprint độc lập, không bị gộp mất ranh giới khi nhiều service cùng xảy ra lỗi 5xx; nếu muốn gom chung vào một tin nhắn cho dễ đọc nhưng vẫn thấy đủ từng service, thực hiện ở bước `group_by` của Alertmanager."
+    knowledge: "Phân biệt hai khái niệm: fingerprint (xác định bởi tất cả nhãn của alert, nên giữ `service` để phân tách sự cố từng dịch vụ) và grouping trong Alertmanager (gom các alert riêng biệt có liên quan vào cùng một thông báo gửi đi)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Ứng dụng đa tenant tạo alert theo cả user_id và request_id, hàng nghìn alert riêng lẻ bùng lên từ một sự cố chung; nhóm kiến trúc cần xác định mức phân đoạn đủ để hành động và chi phí cardinality.
+    resolve: "Loại bỏ `user_id` và `request_id` khỏi biểu thức sinh cảnh báo Prometheus; chỉ cảnh báo ở mức tổng hợp có thể hành động như `service`, `endpoint_group` hoặc `tenant_tier` (ví dụ đếm số user bị ảnh hưởng trong annotation nếu cần), và dùng liên kết tới dashboard log/trace để điều tra chi tiết từng `request_id`."
+    knowledge: "Alerting trên các nhãn siêu phân giải (unbounded cardinality) không chỉ làm quá tải Prometheus và Alertmanager (hàng nghìn alert đồng thời) mà còn làm người trực ngập trong thông báo trùng lặp từ cùng một nguyên nhân gốc."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một rule khai báo severity là warning ở label tĩnh nhưng metric nguồn cũng có nhãn severity với giá trị khác, khiến route tới nhóm trực không như dự tính; đội kỹ thuật cần kiểm tra chính sách ưu tiên và nguồn nhãn.
+    resolve: "Kiểm tra các nhãn có sẵn trên metric nguồn và tránh đặt trùng tên với nhãn định tuyến của rule (`severity`), hoặc dùng `label_replace` / `without (severity)` / tổng hợp bỏ nhãn `severity` nguồn trong `expr` trước khi khai báo tĩnh `severity: warning` ở phần `labels:` của rule; lưu ý rằng cấu hình tĩnh `labels:` của Prometheus ghi đè nhãn từ `expr`, nên cần kiểm tra lại toàn bộ chuỗi relabel của Alertmanager."
+    knowledge: "Xung đột tên nhãn giữa dữ liệu metric nguồn (ví dụ metric log exporter tự gắn `severity`) và nhãn điều phối cảnh báo (`severity` của rule) dễ gây định tuyến sai hoặc nhầm lẫn ý nghĩa khi lọc ở Alertmanager."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Hệ thống triển khai một recording rule chung nhưng đặt nhãn team theo nhóm sở hữu metric, alert khác dùng nhãn team theo nhóm vận hành; đội SRE cần phân biệt trách nhiệm sở hữu metric và trách nhiệm ứng cứu.
+    resolve: "Tách rõ tên nhãn cho hai vai trò khác nhau: giữ nhãn mô tả nguồn dữ liệu ở dạng `owner_team` (hoặc `metric_owner`) trên recording rule, còn nhãn định tuyến trực chiến ở alerting rule đặt riêng là `team` (hoặc `responder_team`) khớp với cây route của Alertmanager, tránh dùng chung một tên nhãn `team` cho hai ngữ nghĩa."
+    knowledge: "Đội xây dựng/xuất metric nền tảng không phải lúc nào cũng là đội trực xử lý sự cố ứng dụng tiêu thụ metric đó. Phân tách rành mạch nhãn sở hữu dữ liệu và nhãn điều phối on-call tránh chuyển nhầm người trực."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một công ty chạy nhiều môi trường cùng gửi cảnh báo về Alertmanager chung, các alert thiếu nhãn environment dẫn đến tình trạng staging làm phiền trực production; nhóm giám sát phải xác định quy tắc phân tách.
+    resolve: "Gắn nhãn bắt buộc `env` (như `production`, `staging`) ngay tại tầng thu thập (`external_labels` trên từng Prometheus theo môi trường) và cấu hình nhánh định tuyến cấp cao nhất trong Alertmanager tách biệt luồng `env=\"production\"` tới kênh trực pager, còn `env!=\"production\"` chỉ gửi về kênh chat/dev của nhóm phát triển (hoặc tách Alertmanager riêng theo môi trường)."
+    knowledge: "Gửi chung cảnh báo nhiều môi trường vào cùng Alertmanager mà thiếu nhãn phân tách bắt buộc `env` sẽ tạo nguy cơ nhiễu nghiêm trọng cho đội trực production mỗi khi môi trường thử nghiệm thực hiện test tải hoặc phá hỏng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Đội hỗ trợ nhận alert có annotation giải thích chung chung là hệ thống lỗi, nhưng thiếu quy trình xử lý hoặc dashboard phù hợp; nhóm SRE cần thiết kế thông báo mang đủ bằng chứng để hành động.
+    resolve: "Chuẩn hóa mẫu annotation mang đủ bằng chứng hành động: nêu rõ triệu chứng ảnh hưởng người dùng là gì, giá trị đo thực tế so với ngưỡng (`{{ printf \"%.2f\" $value }}`), ngữ cảnh thành phần lỗi (`$labels`), đường dẫn tới bảng đồ thị liên quan (`dashboard_url`) và liên kết trực tiếp tới runbook hướng dẫn các bước kiểm tra, giảm thiểu cụ thể (`runbook_url`)."
+    knowledge: "Một cảnh báo chất lượng cao giúp rút ngắn thời gian chẩn đoán ban đầu (MTTD/MTTA) bằng cách trả lời ngay ba câu hỏi trong tin nhắn: Cái gì đang hỏng? Ảnh hưởng tới đâu? Bước kiểm tra tiếp theo ở đâu?"
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một team quản lý microservice muốn alert theo endpoint, nhưng thay route URL sau release làm dashboard và rule khớp nhãn khác nhau; đội vận hành cần thiết kế nhãn ổn định với vòng đời API.
+    resolve: "Tách nhãn định danh logic ổn định (`operation` hoặc `api_name` như `checkout_submit`) khỏi đường dẫn URL cụ thể dễ thay đổi qua mỗi lần refactor, ánh xạ thông tin này tại tầng code hoặc gateway/instrumentation, và đưa quy tắc cập nhật đồng bộ rule/dashboard vào cùng pull request mỗi khi bắt buộc đổi tên operation."
+    knowledge: "Gắn chặt quy tắc cảnh báo và dashboard vào chuỗi URL vật lý biến mọi thay đổi định tuyến API thành nguyên nhân làm gãy liên kết giám sát (monitoring drift)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 9
+  groupName: Tích hợp Alertmanager, Định tuyến, Grouping, Inhibition và Silence
+  cases:
+  - index: 0
+    situation: Một Prometheus gửi alert tới Alertmanager nhưng endpoint Alertmanager mất kết nối, các biểu thức vẫn chuyển firing mà người trực không được thông báo; nhóm SRE cần thiết kế giám sát đường gửi cảnh báo.
+    resolve: "Giám sát trực tiếp đường gửi cảnh báo từ Prometheus tới Alertmanager bằng các alert trên `prometheus_notifications_errors_total`, `prometheus_notifications_dropped_total` và `up{job=\"alertmanager\"}`; kết hợp triển khai cảnh báo `Watchdog` (DeadMan's Switch với `vector(1)`) gửi nhịp tim liên tục qua Alertmanager tới dịch vụ kiểm tra ngoài để phát hiện ngay nếu toàn bộ đường truyền thông báo bị đứt."
+    knowledge: "Prometheus đánh giá rule và gửi alert tới Alertmanager qua HTTP bất đồng bộ. Nếu kết nối tới Alertmanager đứt, Prometheus vẫn đánh dấu trạng thái `firing` nội bộ nhưng người trực hoàn toàn không nhận được thông báo nếu thiếu giám sát kênh giao tiếp và Watchdog ngoài."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một cụm Alertmanager nhận cùng alert từ hai Prometheus HA, nhưng nhãn replica không được xử lý phù hợp khiến đội trực nhận hai tin nhắn; nhóm hạ tầng cần xác định cấu hình nhãn và cơ chế dedup.
+    resolve: "Liên kết hai instance Alertmanager thành một cụm HA (`--cluster.peer`) để đồng bộ trạng thái thông báo và silence qua giao thức gossip, đồng thời cấu hình `alert_relabel_configs` trong Prometheus xóa bỏ nhãn phân biệt `replica`/`prometheus_replica` trước khi gửi tới Alertmanager nhằm bảo đảm cả hai Prometheus tạo ra cùng một fingerprint cảnh báo để Alertmanager khử trùng lặp."
+    knowledge: "Trong mô hình HA, hai Prometheus độc lập cùng gửi alert về cụm Alertmanager. Alertmanager chỉ khử trùng lặp (deduplicate) khi nhận diện tập nhãn của hai alert giống hệt nhau; giữ lại nhãn `replica` khác nhau sẽ khiến Alertmanager coi là hai cảnh báo độc lập."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Ứng dụng điện toán đám mây có 300 instance cùng phát alert CPU, Alertmanager group theo instance nên gửi hàng trăm notification thay vì một nhóm service; đội SRE cần xác định group labels phục vụ triage.
+    resolve: "Cấu hình `group_by: ['alertname', 'cluster', 'service', 'env']` (loại bỏ `instance` khỏi danh sách `group_by`) trong route của Alertmanager và đặt `group_wait` phù hợp (ví dụ 30s) để gom toàn bộ cảnh báo CPU của 300 instance thuộc cùng dịch vụ thành một thông báo tổng hợp duy nhất phục vụ triage."
+    knowledge: "Tham số `group_by` quyết định tiêu chí gom các alert riêng lẻ đang firing vào chung một notification batch. Đưa nhãn có độ phân giải cao như `instance` vào `group_by` vô hiệu hóa lợi ích giảm nhiễu của grouping."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một đội vận hành gộp alert theo service quá rộng, khi hai region cùng lỗi vào thời điểm khác nhau thì người trực khó nhận ra phạm vi mới; cần đánh giá mức grouping và thời gian chờ thông báo.
+    resolve: "Đưa nhãn `region` vào `group_by` (như `['alertname', 'service', 'region']`) để tách thông báo rõ ràng khi một vùng mới gặp sự cố, hoặc giữ nhóm chung theo `service` nhưng thiết lập `group_interval` đủ ngắn (ví dụ 5 phút) và mẫu notification liệt kê rõ danh sách các `region` mới gia nhập nhóm."
+    knowledge: "Trong Alertmanager, một nhóm đang mở chỉ gửi lại bản cập nhật khi có thay đổi tập alert trong nhóm sau mỗi `group_interval`. Nếu `group_by` quá rộng và `group_interval` quá dài, sự cố lan sang vùng mới sẽ bị chậm thông báo hoặc chìm vào tin nhắn cũ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Nền tảng bán hàng có nhãn severity và team, nhưng route của Alertmanager chỉ dùng team nên cả cảnh báo mức thấp lẫn critical đều gửi vào kênh không trực đêm; nhóm SRE cần thiết kế phân tuyến theo mức phản ứng.
+    resolve: "Xây dựng cây phân tuyến lồng nhau (nested routes) trong Alertmanager theo cả `team` và `severity`: nhánh khớp `severity=\"critical\"` định tuyến tới kênh pager 24/7, còn nhánh `severity=\"warning\"` định tuyến tới Slack/ticket trong giờ hành chính mà không đánh thức đội trực ban đêm."
+    knowledge: "Cây route của Alertmanager hỗ trợ phân nhánh phân cấp theo tập matcher bất kỳ. Phân tuyến tách biệt theo `severity` bảo vệ giấc ngủ và sự tập trung của đội trực khỏi các cảnh báo chưa tới mức khẩn cấp."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Một sự cố mất đường Internet làm nhiều service báo không truy cập database, nhưng Alertmanager vẫn gửi mọi cảnh báo triệu chứng; đội vận hành cần xem xét quan hệ inhibit khi nguyên nhân gốc đã rõ.
+    resolve: "Khai báo `inhibit_rules` trong cấu hình Alertmanager: đặt `source_matchers` là cảnh báo nguyên nhân gốc (`alertname=\"InternetLinkDown\"`), `target_matchers` là các cảnh báo triệu chứng phụ thuộc (`alertname=~\"DatabaseUnreachable|APITimeout\"`), kèm `equal: ['site', 'env']` để tự động im lặng thông báo triệu chứng khi sự cố gốc đang firing."
+    knowledge: "Inhibition trong Alertmanager ngăn chặn bão cảnh báo thứ cấp (symptom storm) bằng cách tạm ẩn thông báo của tập alert đích (target) chừng nào có ít nhất một alert nguồn (source) khớp điều kiện đang hoạt động."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Đội SRE đặt inhibition quá rộng cho tất cả alert cùng cluster, một cảnh báo hạ tầng critical làm im lặng cả sự cố ứng dụng độc lập; cần đánh giá điều kiện đồng nhất nhãn khi ức chế thông báo.
+    resolve: "Thu hẹp phạm vi của `inhibit_rules` bằng cách chỉ định chính xác tên các alert triệu chứng trong `target_matchers` (không dùng wildcard rỗng) và bổ sung đầy đủ nhãn đồng nhất trong `equal:` (ví dụ `['cluster', 'namespace', 'node']` hoặc `['cluster', 'service']`) để một cảnh báo hạ tầng không ức chế nhầm lỗi logic ứng dụng độc lập."
+    knowledge: "Nếu `equal:` chỉ giữ nhãn rộng như `cluster` và `target_matchers` khớp quá thoáng, cơ chế inhibition sẽ tạo điểm mù nghiêm trọng khi che khuất hoàn toàn các sự cố độc lập xảy ra đồng thời trong cùng cluster."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Một doanh nghiệp tạo silence trong cửa sổ bảo trì database, nhưng mẫu nhãn quá rộng khiến alert của những database khác cũng bị tắt; nhóm trực phải xác định phạm vi và thời hạn silence.
+    resolve: "Tạo silence với các matcher chính xác tối thiểu cần thiết cho đúng đối tượng bảo trì (ví dụ `cluster=\"prod-vn\"`, `db_instance=\"pg-orders-01\"`, `env=\"production\"`), tuyệt đối tránh regex rộng như `service=~\".*\"`, đặt thời hạn kết thúc (`endsAt`) khớp đúng cửa sổ bảo trì và luôn kiểm tra danh sách alert khớp preview trước khi lưu silence."
+    knowledge: "Silence trong Alertmanager khớp nhãn theo logic AND trên mọi matcher được khai báo. Thiếu nhãn thu hẹp phạm vi (như tên instance hoặc cluster cụ thể) sẽ tắt nhầm cảnh báo của nhiều hệ thống đang chạy bình thường khác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Hệ thống sắp bảo trì theo lịch, team muốn không gửi notification nhưng vẫn giữ kết quả đánh giá alert để xem sau; nhóm SRE cần phân biệt hành vi silence ở Alertmanager và trạng thái rule tại Prometheus.
+    resolve: "Sử dụng tính năng Silence của Alertmanager cho cửa sổ bảo trì thay vì tắt rule trong Prometheus: Prometheus vẫn tiếp tục đánh giá biểu thức, chuyển trạng thái `firing` và ghi lại dữ liệu lịch sử (`ALERTS`), trong khi Alertmanager chỉ tạm chặn việc gửi notification ra các receiver trong khoảng thời gian silence có hiệu lực."
+    knowledge: "Phân biệt rõ hai lớp: Prometheus chịu trách nhiệm đánh giá điều kiện và ghi nhận trạng thái sự kiện, còn Alertmanager chịu trách nhiệm định tuyến và phát thông báo. Silence hoạt động thuần túy ở lớp phát thông báo của Alertmanager nên bảo toàn dữ liệu quan sát."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Đội vận hành tạo silence không có thời điểm kết thúc hợp lý, khiến một lỗi dịch vụ xuất hiện ba ngày sau không được gửi cảnh báo; nhóm hạ tầng cần quản trị vòng đời và kiểm toán silence.
+    resolve: "Cấm tạo silence không có thời điểm hết hạn hoặc quá dài hạn: thiết lập chính sách TTL tối đa cho mỗi silence (ví dụ tối đa 4–8 giờ cho bảo trì chuẩn), bắt buộc điền `comment` kèm mã ticket và người tạo, và cấu hình kiểm toán/cảnh báo nhắc nhở định kỳ đối với mọi silence đang hoạt động vượt quá ngưỡng thời gian quy định."
+    knowledge: "Silence tồn tại quá lâu trở thành điểm mù vận hành nguy hiểm tương đương việc xóa cảnh báo. Quản trị vòng đời silence (có người chịu trách nhiệm, gắn ticket và hết hạn tự động) ngăn tình trạng bỏ sót sự cố thật sau bảo trì."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một alert hết trạng thái firing chỉ một phút rồi tái phát, Alertmanager gửi thông báo đã khôi phục và lỗi mới liên tục làm đội trực mất tập trung; nhóm vận hành cần đánh giá thời gian lặp và quy tắc thông báo.
+    resolve: "Xử lý ở cả hai lớp: tăng `keep_firing_for` (ví dụ 5m) hoặc thêm hysteresis trong alerting rule Prometheus để alert không tắt chỉ vì tụt ngưỡng 1 phút, đồng thời tinh chỉnh `group_interval` / `repeat_interval` trong Alertmanager và cân nhắc đặt `send_resolved: false` đối với các kênh hay bị nhiễu flapping."
+    knowledge: "Thông báo `Resolved` liên tiếp xen kẽ `Firing` tạo ra nhiễu tâm lý lớn hơn cả cảnh báo liên tục. Giữ ổn định trạng thái ở Prometheus (`keep_firing_for`) hiệu quả hơn việc chỉ kéo dài thời gian ở Alertmanager."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một dịch vụ nhận hàng loạt alert mới sau khi mất mạng rồi hồi phục, các notification dồn tới cùng kênh Slack và bị giới hạn tốc độ; nhóm SRE phải xem xét grouping, thời điểm gửi và khả năng tiếp nhận thông báo.
+    resolve: "Thiết lập `group_by` hợp lý theo `cluster`/`service`, tăng `group_wait` (30s–1m) và `group_interval` (5m) để gộp các cảnh báo ập tới lúc phục hồi thành một bản tin tổng hợp thay vì hàng trăm API call Slack rời rạc; kết hợp `inhibit_rules` để cắt bớt thông báo phụ thuộc và dùng kênh dự phòng khi Slack giới hạn tốc độ."
+    knowledge: "Các nền tảng chat như Slack áp đặt rate limit nghiêm ngặt theo webhook/channel (thường ~1 tin nhắn/giây). Khi hàng trăm alert phục hồi đồng loạt thiếu grouping, Alertmanager sẽ bị HTTP 429 làm trễ hoặc rơi thông báo quan trọng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Trong một sự cố, Alertmanager route nhầm alert của team thanh toán sang nhóm hạ tầng do rule label không nhất quán, làm chậm phản ứng; đội vận hành cần kiểm thử ánh xạ route và nhãn đầu vào.
+    resolve: "Tích hợp kiểm thử định tuyến Alertmanager vào CI bằng công cụ `amtool config routes test --config.file=alertmanager.yml --verify.receivers=...` với bộ nhãn mẫu của từng team (bao gồm nhóm thanh toán và hạ tầng), đồng thời chuẩn hóa từ điển nhãn `team` hợp lệ dùng chung giữa repo rule Prometheus và cấu hình Alertmanager."
+    knowledge: "Độ chính xác của cây định tuyến Alertmanager phụ thuộc hoàn toàn vào sự khớp chuỗi giữa nhãn trong rule Prometheus và matcher trong `route`. Kiểm thử đơn vị cây route qua `amtool` phát hiện ngay lỗi chính tả hoặc sai thứ tự nhánh trước khi deploy."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một công ty gửi cảnh báo critical đồng thời tới pager và chat, nhưng cảnh báo warning cũng kích hoạt pager vì thứ tự các nhánh định tuyến; nhóm hạ tầng cần xác định chính sách route và sự tiếp tục đánh giá nhánh.
+    resolve: "Rà soát lại thứ tự các nhánh con và tham số `continue` trong cấu hình `route` của Alertmanager: đảm bảo nhánh khớp `severity=\"critical\"` không đặt `continue: true` rơi xuống nhánh mặc định nếu không chủ đích, hoặc đặt nhánh `severity=\"warning\"` tách biệt trước/sau với matcher chặt chẽ (`severity=\"critical\"` tới pager, `severity=\"warning\"` tới chat) và kiểm chứng lại bằng `amtool config routes test`."
+    knowledge: "Alertmanager duyệt cây route từ trên xuống dưới và mặc định dừng tại nhánh con đầu tiên khớp (`continue: false`). Nếu đặt nhánh chat/pager với `continue: true` hoặc matcher thiếu điều kiện loại trừ, cảnh báo warning sẽ lọt vào nhánh pager."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Hệ thống có hai Alertmanager instance để tăng khả dụng, nhưng cấu hình receiver khác nhau dẫn đến cùng alert gửi sang hai nhóm khác nhau; đội SRE cần thiết kế phân phối cấu hình và kiểm chứng đồng bộ.
+    resolve: "Quản lý cấu hình Alertmanager từ một nguồn GitOps/ConfigMap duy nhất và phân phối đồng bộ tới tất cả các peer trong cụm HA, sau đó giám sát sự đồng nhất cấu hình bằng metric `alertmanager_config_hash` (cảnh báo ngay nếu hash giữa các replica khác nhau) vì cụm Alertmanager chỉ đồng bộ trạng thái silence/notification log chứ không tự sao chép file cấu hình."
+    knowledge: "Giao thức gossip của cụm Alertmanager HA đồng bộ trạng thái đã gửi (nflog) và silences, *không* đồng bộ tệp `alertmanager.yml`. Nếu cấu hình receiver giữa các peer bị lệch, thông báo sẽ đi sai đích tùy thuộc vào peer nào thắng lượt gửi."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một kênh gửi email cảnh báo tạm thời thất bại, Alertmanager tiếp tục cố gửi trong khi Prometheus không có lỗi rule; nhóm vận hành cần theo dõi chất lượng delivery từ Alertmanager tới receiver.
+    resolve: "Theo dõi và đặt cảnh báo cho các metric giao nhận nội bộ của Alertmanager như `rate(alertmanager_notifications_failed_total[5m]) > 0` theo từng `integration` (`email`, `slack`, `pagerduty`), kết hợp cấu hình nhiều kênh nhận dự phòng cho cảnh báo critical để lỗi SMTP tạm thời không làm mất khả năng gọi trực."
+    knowledge: "Prometheus chỉ chịu trách nhiệm đẩy alert tới API của Alertmanager thành công (`200 OK`). Mọi lỗi gửi tiếp từ Alertmanager ra SMTP/webhook ngoài chỉ thể hiện trong metric và log của chính Alertmanager."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một doanh nghiệp muốn leo thang cảnh báo nếu không có người xác nhận sau mười phút, nhưng hiện hệ thống chỉ gửi notification theo lịch lặp cố định; nhóm SRE cần xác định ranh giới giữa Alertmanager và quy trình on-call.
+    resolve: "Tách rõ ranh giới trách nhiệm: Alertmanager chỉ thực hiện gom nhóm, khử trùng lặp và gửi lại nhắc nhở theo `repeat_interval` cố định chứ không quản lý trạng thái xác nhận (ACK) hay lịch trực xoay tua của con người. Tích hợp Alertmanager với hệ thống quản lý sự cố chuyên dụng (PagerDuty, Opsgenie, Grafana OnCall/GoAlert) để thực thi quy tắc leo thang (escalation policy) sau 10 phút chưa ACK."
+    knowledge: "Alertmanager là bộ định tuyến cảnh báo phi trạng thái người dùng (stateless wrt human ACK); nếu tiếp tục dùng `repeat_interval` của Alertmanager để mô phỏng leo thang, thông báo sẽ lặp vô ích ngay cả khi kỹ sư đã nhận xử lý sự cố."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Đội sản phẩm muốn dùng các cảnh báo warning để tạo ticket và critical để gọi trực, nhưng nhãn severity đang được suy diễn từ tên metric chứ không từ hậu quả; nhóm vận hành cần thống nhất hợp đồng phân tuyến.
+    resolve: "Loại bỏ logic suy diễn `severity` từ tên metric ở Alertmanager; chuẩn hóa hợp đồng nhãn sao cho chính tác giả rule quyết định và gán tường minh `severity: critical` (gọi trực pager) hoặc `severity: warning` (tạo ticket) dựa trên tác động người dùng, và kiểm tra hợp đồng này ở CI trước khi hợp nhất rule."
+    knowledge: "Cùng một tên metric (ví dụ độ trễ hoặc lỗi 5xx) có thể mang mức độ nghiêm trọng khác nhau tùy dịch vụ và ngưỡng vi phạm. Nhãn `severity` phải do rule định nghĩa rõ ràng làm giao diện chuẩn hóa cho Alertmanager phân tuyến."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 10
+  groupName: Thiết kế SLI/SLO, Error Budget và Cảnh báo Burn-Rate
+  cases:
+  - index: 0
+    situation: Nền tảng API cam kết 99,9% request thành công theo chu kỳ 30 ngày, nhưng alert hiện chỉ so tỷ lệ lỗi năm phút với một ngưỡng cứng; đội SRE cần xác định cách phản ánh mức tiêu thụ error budget thực.
+    resolve: "Chuyển từ cảnh báo ngưỡng cứng 5 phút sang cảnh báo tốc độ tiêu thụ Error Budget (Error Budget Burn-Rate): với SLO 99,9% (ngân sách lỗi $0,001$ trong 30 ngày), cảnh báo kích hoạt dựa trên hệ số `burn_rate = error_ratio / (1 - SLO)`, ví dụ burn rate $\\ge 14,4\\times$ (tức 1,44% lỗi) trong 1h tương đương đốt 2% ngân sách tháng trong 1 giờ sẽ phát pager."
+    knowledge: "Cảnh báo burn-rate chuẩn hóa tỷ lệ lỗi theo ngân sách lỗi cho phép ($1 - \\text{SLO}$) và quy đổi trực tiếp sang thời gian cạn kiệt ngân sách 30 ngày, giúp phản ánh chính xác mức độ đe dọa cam kết dịch vụ hơn ngưỡng phần trăm tĩnh."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một SLO của dịch vụ đọc cho phép lỗi thấp, nhưng traffic cao đột biến trong vài phút làm tiêu thụ phần lớn ngân sách tháng; nhóm trực phải xác định kiểu cảnh báo nhận ra tốc độ đốt ngân sách nhanh.
+    resolve: "Triển khai bộ cảnh báo đa mức độ burn-rate (Multi-burn-rate alerting) gồm mức nhanh (`fast burn`: đốt 2% ngân sách trong 1h -> burn rate $14,4\\times$, gửi pager khẩn cấp) để bắt kịp các đột biến lớn lúc cao điểm chỉ kéo dài vài phút, song song với mức vừa/chậm (`6h` burning 5%, `3d` burning 10% -> ticket) cho sự cố rỉ rả."
+    knowledge: "Trong mô hình error budget, tổng lượng lỗi tiêu thụ tỷ lệ với cả tỷ lệ lỗi lẫn tổng lượng traffic. Một sự cố ngắn trong đợt traffic cực cao có thể đốt sạch phần lớn error budget cả tháng nếu không có cảnh báo fast-burn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Một đội giám sát đặt burn-rate alert trên cửa sổ ngắn để phát hiện sớm, nhưng traffic thưa làm số lỗi đơn lẻ liên tục kích hoạt; nhóm SRE cần phối hợp cửa sổ quan sát để giữ độ nhạy và giảm nhiễu.
+    resolve: "Áp dụng kỹ thuật cảnh báo đa cửa sổ (Multi-window burn-rate: yêu cầu *cả* cửa sổ ngắn 5 phút *và* cửa sổ dài 1 giờ cùng vượt ngưỡng burn-rate tương ứng bằng toán tử `and`), kết hợp điều kiện lưu lượng tối thiểu cho các dịch vụ quá thưa để ngăn một vài lỗi đơn lẻ kích hoạt nhầm cảnh báo fast-burn."
+    knowledge: "Kiểm tra điều kiện trên hai cửa sổ lồng nhau (short + long window) vừa giúp reset nhanh khi sự cố chấm dứt (nhờ cửa sổ ngắn), vừa chống nhiễu từ các đỉnh lỗi đơn lẻ trên lưu lượng thấp (nhờ cửa sổ dài xác nhận đủ mẫu)."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Hệ thống thanh toán có SLO 99,95% trong 28 ngày, nhưng rule dùng tỷ lệ lỗi tính theo request của toàn tổ chức gồm cả môi trường staging; nhóm kiến trúc phải xác định tập sự kiện hợp lệ cho SLI.
+    resolve: "Lọc chặt tập sự kiện hợp lệ trong biểu thức SLI và recording rule theo đúng môi trường và phạm vi hợp đồng (ví dụ `{env=\"production\", job=\"payment-api\"}`), tách riêng pipeline/Prometheus hoặc bộ nhãn để dữ liệu kiểm thử từ staging không bao giờ lọt vào phép tính error budget production."
+    knowledge: "Độ chính xác của SLO phụ thuộc vào định nghĩa rõ ràng của SLI (Specification + Implementation). Trộn lẫn request kiểm thử nội bộ hoặc môi trường staging vào mẫu số/tử số sẽ làm méo mó hoàn toàn mức tiêu thụ error budget thực tế của khách hàng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một nhóm API ghi số request thành công tại edge và số request thất bại tại backend, tỷ lệ lỗi SLO bị lệch vì retry và cache; đội SRE cần xác định nơi đo nhất quán trên hành trình người dùng.
+    resolve: "Thống nhất đo cả tập sự kiện tốt (good events) và tổng sự kiện hợp lệ (total events) tại cùng một điểm quan sát nhất quán gần trải nghiệm người dùng nhất (thường là API gateway / edge load balancer) để các bước retry nội bộ hoặc cache hit phản ánh trung thực kết quả cuối cùng mà khách hàng nhận được."
+    knowledge: "Nếu tử số và mẫu số của một SLI lấy từ hai lớp kiến trúc khác nhau (edge vs backend), tỷ lệ tính ra có thể vượt quá 100% hoặc âm do khác biệt về cache và số lần retry nội bộ."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Nền tảng tìm kiếm có SLO độ trễ 200 ms cho 95% request, nhưng rule dùng P95 của từng pod thay vì số request đạt ngưỡng toàn dịch vụ; nhóm kỹ thuật cần lựa chọn SLI tương thích mục tiêu.
+    resolve: "Đo SLI độ trễ theo tỷ lệ số request đạt ngưỡng từ bucket histogram toàn dịch vụ: `sum(rate(search_request_duration_seconds_bucket{le=\"0.2\"}[...])) / sum(rate(search_request_duration_seconds_count[...])) >= 0.95` (tương ứng bad events là phần bù `> 0.2s`), tuyệt đối không dùng trung bình P95 của từng pod."
+    knowledge: "Mục tiêu SLO '95% request dưới 200 ms' là một ratio SLI dạng event-based (tổng hợp số sự kiện tốt chia tổng số sự kiện), không phải trung bình các phân vị cục bộ. Cách đo dựa trên bucket `le=\"0.2\"` cộng gộp chính xác qua mọi pod và tương thích trực tiếp với công thức burn-rate."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một ứng dụng có SLO tính theo request nhưng vào giờ ít traffic không có mẫu, recording rule burn rate trả rỗng; nhóm vận hành phải xác định xử lý khoảng không có request và chất lượng dữ liệu quan sát.
+    resolve: "Hiểu rằng khoảng thời gian có 0 request không làm tiêu thụ error budget dựa trên request (vì 0 lỗi / 0 request không sinh bad event); giữ recording rule burn-rate trả rỗng khi không có traffic (kèm kiểm tra riêng trạng thái target sống hoặc synthetic probe nếu cần cam kết khả dụng ban đêm) và dùng phép cộng tích lũy trên cửa sổ dài cho báo cáo ngân sách còn lại."
+    knowledge: "Với Request-based SLI, khoảng trống không có request đồng nghĩa không có giao dịch người dùng thất bại nên không trừ error budget. Tuy nhiên nếu dịch vụ chết làm người dùng không vào được dẫn đến 0 request, phải có Synthetic/Blackbox probe bổ sung."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Đội SRE lập cảnh báo burn rate theo hai cửa sổ ngắn và dài, nhưng mỗi cửa sổ được đánh giá từ metric có nhãn khác nhau nên không thể ghép đúng service; cần xác định ràng buộc nhãn và độ thống nhất biểu thức.
+    resolve: "Tạo toàn bộ các recording rule burn-rate nhiều cửa sổ (`5m`, `30m`, `1h`, `6h`, `3d`) từ cùng một metric SLI gốc và giữ chung một tập nhãn `by (service, env)` đồng nhất, đảm bảo biểu thức kết hợp hai cửa sổ bằng toán tử `and` luôn khớp cặp 1-1 chính xác cho từng dịch vụ."
+    knowledge: "Nếu hai cửa sổ ngắn và dài trong biểu thức burn-rate có tập nhãn lệch nhau (ví dụ một bên còn nhãn `instance` hay `pod`), phép toán `and` trong PromQL sẽ không khớp và khiến cảnh báo burn-rate im lặng hoàn toàn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một dịch vụ muốn cảnh báo khi error budget của tháng gần cạn, nhưng biểu đồ chỉ thể hiện tỷ lệ lỗi của một giờ gần nhất; nhóm sản phẩm cần phân biệt trạng thái ngân sách còn lại với tốc độ tiêu thụ hiện tại.
+    resolve: "Tạo recording rule tính phần ngân sách lỗi còn lại tích lũy trên toàn chu kỳ SLO (ví dụ 30 ngày: `1 - (sum(increase(errors[30d])) / (sum(increase(total[30d])) * (1 - slo_target)))`) hiển thị cạnh burn-rate hiện tại, và đặt cảnh báo nhắc nhở/đóng băng phát hành (release freeze) khi error budget còn lại giảm về 0 hoặc dưới 10%."
+    knowledge: "Burn-rate đo *tốc độ* đốt ngân sách tại thời điểm hiện tại (đạo hàm), còn error budget remaining đo *tổng lượng ngân sách còn lại* trong cả chu kỳ 30 ngày (tích phân). Đội sản phẩm cần cả hai góc nhìn để vừa phản ứng sự cố tức thời vừa quyết định tốc độ phát hành tính năng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Nhà cung cấp SaaS muốn báo sự cố theo tenant có cam kết SLA riêng, nhưng rule hiện tổng hợp lỗi giữa các tenant làm che khuất một khách hàng lớn; nhóm kiến trúc phải xác định granularity và tác động của số series.
+    resolve: "Giữ nhãn `tenant` (hoặc `tier`) cho các khách hàng có cam kết SLA riêng trong SLI recording rule (`sum by (service, tenant)`), đồng thời gom các khách hàng nhỏ/miễn phí vào một nhãn nhóm chung (`tenant_tier=\"standard\"`) để tránh bùng nổ cardinality và tạo alert burn-rate riêng cho phân khúc VIP/Enterprise."
+    knowledge: "Tổng hợp toàn bộ khách hàng vào một SLO duy nhất sẽ khiến traffic khổng lồ của khối miễn phí che lấp hoàn toàn sự cố nghiêm trọng ảnh hưởng 100% tới một khách hàng trả phí lớn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Một doanh nghiệp dùng SLO uptime dựa trên metric up của exporter, trong khi API trả 500 liên tục nhưng exporter vẫn được scrape; nhóm SRE cần đánh giá độ phù hợp của SLI với trải nghiệm người dùng.
+    resolve: "Thay thế SLI uptime dựa trên metric scrape `up` của exporter bằng SLI khả dụng phản ánh đúng trải nghiệm người dùng: tỷ lệ request thành công (`1 - 5xx / total`) kết hợp với Blackbox Exporter thực hiện HTTP probe kiểm tra mã phản hồi `200` và nội dung hợp lệ định kỳ từ phía ngoài."
+    knowledge: "Metric `up == 1` chỉ cho biết tiến trình exporter đang trả metrics chứ không chứng minh API phục vụ thành công yêu cầu nghiệp vụ. SLI phải đo sát hành trình người dùng nhất có thể."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một hệ thống multi-region có region dự phòng không nhận request trong ngày thường, rule uptime theo target lại coi region dự phòng bị lỗi vì chưa có traffic; nhóm vận hành phải xác định mục tiêu chức năng và mô hình dự phòng.
+    resolve: "Loại trừ region dự phòng (passive/standby) khỏi SLI dựa trên traffic người dùng thật khi chưa tiếp nhận lưu lượng, và giám sát tính sẵn sàng dự phòng của nó bằng SLI tổng hợp từ synthetic canary probe + độ trễ đồng bộ dữ liệu (replication lag) để đảm bảo region sẵn sàng tiếp nhận failover bất cứ lúc nào."
+    knowledge: "Region standby không nhận lưu lượng sản xuất là bình thường theo kiến trúc active-passive. Đánh giá nhầm trạng thái thiếu traffic là downtime sẽ tạo số liệu SLO giả và gây nhiễu báo cáo sẵn sàng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Nền tảng giao dịch đang loại lỗi do client gửi request sai khỏi SLI, nhưng một đợt lỗi xác thực do backend gây ra cũng trả 4xx và bị bỏ qua; nhóm sản phẩm cần thống nhất ngữ nghĩa lỗi trước khi tính ngân sách.
+    resolve: "Rà soát và phân tách rõ nguồn gốc lỗi 4xx trong đặc tả SLI: giữ các mã `400/404` thuần lỗi client ngoài error budget, nhưng phân loại các lỗi `401/403` phát sinh do hệ thống xác thực nội bộ hỏng (hoặc bổ sung SLI riêng cho dịch vụ Auth bằng synthetic login/token verification) để không bỏ lọt lỗi backend ngụy trang dưới mã 4xx."
+    knowledge: "Quy ước chung coi 4xx là lỗi client không phải luôn đúng tuyệt đối; nếu dịch vụ xác thực phía sau gặp sự cố làm token hợp lệ bị từ chối 401/403 hàng loạt, khách hàng hoàn toàn không dùng được hệ thống."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Một đội triển khai thay bucket latency histogram rồi thấy burn rate SLO độ trễ giảm mạnh dù số người dùng phàn nàn không đổi; nhóm SRE phải xác minh tính liên tục của phương pháp đo qua phiên bản.
+    resolve: "Đóng băng ranh giới bucket `le` tương ứng với ngưỡng SLO độ trễ qua mọi phiên bản phát hành (nếu cần đổi bucket khác, vẫn phải giữ nguyên mốc bucket SLO cũ hoặc tính song song trên bộ bucket mới trong một chu kỳ SLO trước khi chuyển đổi), và gắn nhãn phiên bản hợp đồng đo lường để kiểm chứng tính liên tục trước khi deploy."
+    knowledge: "Thay đổi tập bucket histogram làm thay đổi điểm nội suy hoặc giá trị trực tiếp tại ngưỡng SLO, tạo ra bước nhảy giả tạo trên biểu đồ burn-rate mà không phản ánh sự thay đổi trải nghiệm thực của người dùng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Ứng dụng đặt phòng có ba SLO cho availability, latency và độ chính xác giao dịch, nhưng đội trực chỉ nhận alert về error ratio HTTP; nhóm vận hành phải xác định cách bổ sung cảnh báo cho các mục tiêu chất lượng khác.
+    resolve: "Xây dựng đầy đủ ba bộ SLI recording rule và cảnh báo burn-rate độc lập cho cả ba chiều chất lượng: Availability (tỷ lệ lỗi HTTP), Latency (tỷ lệ request dưới ngưỡng trễ mục tiêu) và Correctness (tỷ lệ giao dịch khớp đối soát/không lỗi nghiệp vụ), tránh phụ thuộc duy nhất vào mã lỗi HTTP vốn bỏ sót lỗi trả 200 OK nhưng sai dữ liệu."
+    knowledge: "Một hệ thống có thể trả HTTP 200 nhanh chóng nhưng vẫn vi phạm cam kết nếu dữ liệu đặt phòng bị sai lệch hoặc trễ đồng bộ. Độ tin cậy toàn diện đòi hỏi đo lường đủ cả tính sẵn sàng, độ trễ và tính đúng đắn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Một hệ thống mới chưa đủ 30 ngày dữ liệu nhưng rule tính SLO rolling 30 ngày được đưa vào production, kết quả ngân sách còn lại gây hiểu nhầm; đội SRE cần xác định trạng thái khởi tạo và độ tin cậy số liệu.
+    resolve: "Hiển thị rõ tỷ lệ độ phủ thời gian dữ liệu (data completeness / số ngày quan sát thực tế) trên dashboard SLO, hoặc sử dụng cửa sổ động `min(tuổi_dịch_vụ, 30d)` (tính ngân sách trên khoảng thời gian đã vận hành thực tế) cho đến khi dịch vụ tích lũy đủ trọn vẹn 30 ngày lịch sử trước khi bật báo cáo/cảnh báo rolling 30 ngày chính thức."
+    knowledge: "Khi dữ liệu lịch sử mới có vài ngày, mẫu số tích lũy 30 ngày chưa đầy đủ hoặc tỷ lệ lỗi trong ngày đầu tiên sẽ chi phối bất cân xứng kết quả rolling window, dẫn đến đánh giá sai mức tiêu thụ ngân sách."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Đội SRE đã thiết lập burn-rate alert, nhưng sau khi nâng tỷ lệ lỗi cho một endpoint đang bảo trì theo kế hoạch thì cảnh báo toàn sản phẩm vẫn kích hoạt; cần xác định chính sách loại trừ được phê duyệt và bằng chứng ảnh hưởng.
+    resolve: "Thống nhất quy tắc quản trị error budget rõ ràng: theo nguyên tắc SRE chuẩn, downtime có kế hoạch gây ảnh hưởng người dùng vẫn tiêu thụ error budget bình thường để phản ánh đúng trải nghiệm khách hàng; nếu ban lãnh đạo phê duyệt miễn trừ cho endpoint bảo trì đặc biệt, phải tách biệt hoặc gắn nhãn thời gian bảo trì đã duyệt kèm biên bản đánh giá tác động thay vì sửa âm thầm con số SLO."
+    knowledge: "Người dùng cuối không phân biệt lỗi do bảo trì kế hoạch với lỗi bất ngờ. Lạm dụng loại trừ khỏi SLO làm mất ý nghĩa trung thực của error budget như thước đo niềm tin khách hàng."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Một doanh nghiệp muốn dùng rule SLO theo hai mục tiêu khác nhau của gói miễn phí và doanh nghiệp, nhưng cùng tên recording metric chứa dữ liệu đã gộp hai gói; nhóm kiến trúc cần xác định nhãn và ranh giới đo.
+    resolve: "Giữ nhãn `tier` (hoặc `plan`: `free`, `enterprise`) trong bộ nhãn đầu ra của SLI recording rule (`sum by (service, tier)`), sau đó xây dựng bảng mục tiêu SLO và ngưỡng burn-rate riêng cho từng `tier` (ví dụ `0.9999` cho enterprise vs `0.99` cho free) để đánh giá và định tuyến cảnh báo độc lập."
+    knowledge: "Gộp chung lưu lượng của nhiều gói dịch vụ có cam kết SLA khác nhau vào một recording rule làm mất dữ liệu phân tách cần thiết để đo lường từng hợp đồng SLO riêng biệt."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Nhóm vận hành thay SLO từ 99,5% lên 99,9% nhưng không cập nhật các ngưỡng burn-rate và chú thích cảnh báo, khiến thông báo nói sai mức tiêu thụ ngân sách; cần quản lý phụ thuộc giữa mục tiêu và rule.
+    resolve: "Lưu trữ mục tiêu SLO dưới dạng metric thông tin hoặc biến cấu hình trung tâm (ví dụ recording rule `slo:objective:ratio{service=\"...\"}` = `0.999`) để cả biểu thức burn-rate (`error_ratio / (1 - slo_target)`) lẫn template annotation đều tự động tham chiếu cùng một nguồn chân lý duy nhất khi mục tiêu SLO thay đổi."
+    knowledge: "Hardcode hằng số mục tiêu SLO (như `0.005`) rải rác ở nhiều biểu thức PromQL và chuỗi văn bản annotation dễ gây lệch cấu hình (configuration drift) khi cam kết chất lượng được siết chặt hơn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Một nền tảng thương mại phát hiện nhiều alert về CPU và queue nhưng không alert nào liên quan tiêu thụ error budget khi khách không thể thanh toán; nhóm SRE cần đánh giá mức hữu ích của tín hiệu và ưu tiên cảnh báo.
+    resolve: "Tái cấu trúc hệ thống cảnh báo lấy triệu chứng SLO/error-budget làm trung tâm: bổ sung ngay SLI khả dụng và độ chính xác trực tiếp trên luồng thanh toán (tỷ lệ lỗi giao dịch, tỷ lệ thành công thanh toán, blackbox checkout check) để gửi pager khi người dùng không trả tiền được, đồng thời hạ cấp các alert nguyên nhân như CPU/queue sang warning/thông tin hỗ trợ điều tra."
+    knowledge: "Cảnh báo dựa trên tài nguyên hạ tầng (cause-based) thường vừa nhiều nhiễu vừa có thể bỏ lọt lỗi logic/cấu hình khiến người dùng thất bại trong khi CPU và queue vẫn ở mức bình thường. Symptom-based alerting gắn với SLO bảo đảm mọi sự cố ảnh hưởng khách hàng đều được báo động."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+- groupID: 11
+  groupName: Kiểm thử Rule, Quản lý CI/CD GitOps và Đánh giá chất lượng cảnh báo
+  cases:
+  - index: 0
+    situation: Đội phát triển sửa recording rule trong một pull request, nhưng không chạy kiểm tra cú pháp YAML và PromQL, khiến bộ rule không được nạp sau triển khai; nhóm nền tảng cần thiết kế các bước xác minh tự động trước merge.
+    resolve: "Thiết lập bước kiểm tra tự động bắt buộc (status check) trên mọi pull request trước khi merge bằng `promtool check rules <files...>` để xác thực cú pháp YAML, cấu trúc nhóm rule và tính hợp lệ PromQL, kết hợp công cụ lint chuyên sâu như `pint` để kiểm tra logic biểu thức và nhãn bắt buộc."
+    knowledge: "Lỗi cú pháp YAML hoặc PromQL trong một file rule có thể làm Prometheus từ chối nạp lại toàn bộ bộ cấu hình khi reload. Kiểm tra tĩnh qua `promtool check rules` trong CI chặn lỗi ngay từ bước phát triển."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    situation: Một nhóm tạo alert về 5xx với các bộ mẫu counter reset, zero traffic và một spike ngắn, nhưng test hiện chỉ kiểm tra một giá trị tĩnh; đội SRE phải thiết kế tình huống kiểm thử biểu thức qua nhiều bước thời gian.
+    resolve: "Viết unit test đa bước thời gian bằng `promtool test rules` sử dụng chuỗi `input_series` mô phỏng đủ các tình huống biên: counter reset (ví dụ `0+10x3 0+5x3`), khoảng trống không có traffic (`_x5` hoặc chuỗi 0), và đột biến ngắn 1–2 bước rồi hồi phục (`0+10x4 100 100 0+10x4`) để kiểm chứng alert không báo nhầm."
+    knowledge: "Kiểm thử một giá trị tĩnh không kiểm chứng được các hàm phụ thuộc lịch sử chuỗi thời gian như `rate()`, `increase()` hay cơ chế chống reset counter và staleness của Prometheus."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    situation: Hệ thống thanh toán có alert for năm phút, bộ test chỉ xác nhận biểu thức vượt ngưỡng tại phút đầu nên không phát hiện lỗi thời điểm firing; nhóm phát triển cần kiểm thử chuỗi đánh giá và vòng đời pending.
+    resolve: "Trong tệp test của `promtool test rules`, thiết lập các mốc `eval_time` kiểm chứng xuyên suốt vòng đời `pending` -> `firing`: khẳng định `exp_alerts: []` (chưa firing) ở các mốc `1m`, `4m` trước ngưỡng `for: 5m`, khẳng định firing chính xác tại mốc `5m` (hoặc `5m + interval`), và kiểm tra hồi phục về rỗng sau khi điều kiện hết vi phạm."
+    knowledge: "Hành vi của tham số `for` phụ thuộc vào số lần đánh giá liên tiếp thỏa điều kiện qua chuỗi thời gian. Kiểm thử ở nhiều mốc `eval_time` xác nhận chính xác độ trễ phát hiện và khả năng tự hủy khi điều kiện không kéo dài đủ `for`."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    situation: Một rule group được thay đổi interval để giảm tải, các phép thử alert hiện không mô phỏng chu kỳ đánh giá mới nên kết quả trong production khác dự kiến; đội SRE cần kiểm tra thời điểm mẫu và evaluation.
+    resolve: "Khai báo tham số `evaluation_interval` trong tệp test `promtool` khớp chính xác với `interval` mới của `rule_group` trong production, đồng thời đặt `interval` của `input_series` khớp với `scrape_interval` thực tế để kiểm chứng sự tương tác giữa mật độ mẫu và chu kỳ đánh giá."
+    knowledge: "Thay đổi `evaluation_interval` làm thay đổi số lần đánh giá diễn ra trong khoảng `for` và làm dịch chuyển lưới timestamp tính toán `rate()`. Môi trường test phải phản ánh đúng hai chu kỳ này mới dự báo chuẩn kết quả production."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    situation: Một doanh nghiệp chạy kiểm thử rule với promtool trên CI nhưng một số recording rule phụ thuộc metric names chỉ tồn tại ở môi trường production, khiến test pass nhưng query thực trả rỗng; nhóm nền tảng cần xây dựng dữ liệu mô phỏng đại diện.
+    resolve: "Đồng bộ định kỳ danh mục tên metric và nhãn thực tế từ production/staging (qua API `/api/v1/label/__name__/values` hoặc kết nối công cụ `pint` kiểm tra trực tiếp vào Prometheus staging/prod trong CI) để xác thực các metric nguồn được tham chiếu trong recording/alerting rule thực sự tồn tại và khớp schema."
+    knowledge: "`promtool test rules` chỉ kiểm tra logic dựa trên dữ liệu giả lập do người viết test cung cấp. Nếu tên metric giả lập lệch với tên metric thật xuất ra ở production, test vẫn xanh nhưng rule ngoài thực tế sẽ trả rỗng hoàn toàn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    situation: Đội hạ tầng quản lý hàng trăm rule file trong Git, một rule mới trùng alertname với rule của nhóm khác nhưng khác nhãn không rõ ràng; nhóm vận hành cần kiểm tra quy ước định danh và quyền sở hữu.
+    resolve: "Quy định quy ước đặt tên `alertname` kèm tiền tố domain/service (ví dụ `PaymentAPIHighErrorRate`) và kiểm tra tính duy nhất toàn cục hoặc theo cặp `(alertname, team)` trong CI linter, đồng thời quy định quyền sở hữu file rule rõ ràng theo từng thư mục của mỗi nhóm."
+    knowledge: "Trùng `alertname` giữa hai nhóm độc lập gây nhầm lẫn trên Alertmanager UI, lịch sử `ALERTS`, và dễ khiến các quy tắc route/inhibition/silence khớp nhầm vào cảnh báo của nhóm khác."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    situation: Một nền tảng nâng cấp Prometheus và một số hàm PromQL đổi hành vi hoặc cần cấu hình tính năng, nhưng pipeline chỉ kiểm tra YAML có parse được; nhóm SRE cần xác minh khả năng tương thích đúng phiên bản mục tiêu.
+    resolve: "Ghim phiên bản image chứa `promtool` trong CI pipeline khớp chính xác với phiên bản Prometheus sẽ triển khai ở production (bao gồm các cờ tính năng tương ứng như `--enable-feature=native-histograms` nếu dùng) và chạy cả `promtool check rules` lẫn `promtool test rules` trên image phiên bản mục tiêu đó trước khi nâng cấp."
+    knowledge: "Các phiên bản Prometheus mới có thể thay đổi ngữ nghĩa hàm PromQL, thêm cảnh báo cú pháp hoặc yêu cầu feature flag riêng. Chỉ parse YAML thuần không kiểm chứng được tính tương thích với bộ thực thi PromQL của phiên bản đích."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    situation: Hệ thống sử dụng template annotation chứa tên nhãn bị đổi sau thay đổi recording rule, khiến notification gửi đi thiếu tên service dù alert firing đúng; nhóm kỹ thuật cần kiểm thử cả dữ liệu nhãn đầu ra.
+    resolve: "Kiểm thử đầy đủ cả `exp_labels` và `exp_annotations` (sau khi render Go template) bên trong khối `exp_alerts` của `promtool test rules`, bảo đảm mọi biến `{{ $labels.service }}`, `{{ $value }}` đều render ra đúng tên dịch vụ và giá trị hợp lệ sau khi sửa recording rule."
+    knowledge: "`promtool test rules` thực thi toàn bộ quá trình render Go template của `labels` và `annotations`. Khai báo kỳ vọng cụ thể trong `exp_alerts` giúp bắt ngay lỗi mất nhãn hoặc sai tên khóa template trong annotation."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    situation: Một nhóm quản lý alerting rules bằng Helm values, nhưng kết quả render tại staging khác production do biến cấu hình môi trường, làm severity bị ghi sai; đội DevOps cần đánh giá manifest cuối trước khi rollout.
+    resolve: "Trong CI pipeline, chạy `helm template` riêng cho từng file `values` của mọi môi trường (staging, production), sau đó chạy `promtool check rules`, kiểm tra chính sách nhãn bắt buộc (`severity`, `env`, `team`) và xem xét diff trên manifest YAML *cuối cùng đã render* thay vì chỉ review file Helm values thô."
+    knowledge: "Template Helm có thể biến đổi cấu trúc, nội suy sai biến môi trường hoặc ghi đè mặc định ngoài ý muốn khi render. Đối tượng thực sự nạp vào Prometheus là manifest đã render, nên bước kiểm chứng bắt buộc phải thực thi trên kết quả render theo từng môi trường."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    situation: Một doanh nghiệp muốn áp dụng rule ở nhiều cluster qua GitOps, nhưng một cluster chậm đồng bộ nhiều ngày và vẫn dùng ngưỡng cũ; nhóm vận hành cần theo dõi phiên bản cấu hình thực đang chạy ở từng nơi.
+    resolve: "Giám sát trạng thái đồng bộ của công cụ GitOps trên mọi cluster (cảnh báo khi ArgoCD/Flux out-of-sync quá ngưỡng thời gian), đồng thời xuất và đối chiếu phiên bản commit/hash cấu hình đang thực sự chạy trên từng Prometheus cluster để phát hiện ngay cluster bị tụt hậu không cập nhật ngưỡng mới."
+    knowledge: "Triển khai đa cụm qua GitOps có thể gặp lỗi cục bộ (xung đột CRD, lỗi admission webhook, hết quyền) khiến một cluster vẫn chạy bộ rule cũ âm thầm trong nhiều ngày."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    situation: Đội nền tảng nạp thay đổi rule qua hot reload, lần reload thất bại nhưng pipeline vẫn báo thành công vì tiến trình Prometheus còn chạy; nhóm SRE phải xác định tín hiệu chứng minh rule mới đã có hiệu lực.
+    resolve: "Kiểm tra mã HTTP phản hồi của endpoint `/-/reload` (fail pipeline ngay nếu khác 200) và bật cảnh báo trực tiếp trên các metric nội bộ `prometheus_config_last_reload_successful == 0` cũng như kiểm tra `prometheus_config_last_reload_success_timestamp_seconds` có tăng lên sau mỗi đợt triển khai rule hay không."
+    knowledge: "Khi `/-/reload` thất bại do lỗi cú pháp hoặc quyền đọc file, tiến trình Prometheus vẫn tiếp tục chạy bình thường với bộ cấu hình cũ để bảo vệ khả dụng. Do đó kiểm tra mỗi trạng thái container/process `up` sẽ bỏ sót hoàn toàn lỗi reload cấu hình."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    situation: Một bộ rule mới làm evaluation duration gần bằng interval ở production, nhưng CI chỉ kiểm tra tính đúng của biểu thức trên dữ liệu nhỏ; đội vận hành cần thêm tiêu chí chi phí và hiệu năng khi phát hành.
+    resolve: "Bổ sung bước kiểm tra hiệu năng truy vấn trong CI (cấm regex neo mở rộng tốn kém `=~\".*...\"`, phép nối `many-to-many` nặng hoặc truy vấn dải dài không dùng recording rule), thử nghiệm bộ rule mới trên Prometheus staging/shadow có cardinality tương đương production và đặt cảnh báo `prometheus_rule_group_last_duration_seconds / interval > 0.7`."
+    knowledge: "Chi phí thực thi PromQL tăng theo số lượng series đang hoạt động (cardinality). Bộ test unit nhỏ không phát hiện được vấn đề hiệu năng khi evaluation duration vượt quá interval dẫn đến bỏ lỡ chu kỳ đánh giá (missed iterations) trên production."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    situation: Một nhóm đặt tên recording rule thiếu quy tắc đơn vị và tập nhãn, dashboard dùng metric mới như tỷ lệ nhưng nó thực tế là số sự kiện; nhóm SRE cần xây dựng quy ước tên và tài liệu hợp đồng dữ liệu.
+    resolve: "Áp dụng quy ước đặt tên chuẩn bắt buộc cho mọi recording rule dạng `level:metric_unit:operations` (ghi rõ hậu tố như `_ratio`, `_rate5m`, `_total`, `_seconds`), kèm kiểm tra regex tên trong CI và yêu cầu mô tả rõ tập nhãn đầu ra, đơn vị tính trong tài liệu/comment của rule."
+    knowledge: "Tên recording rule không phản ánh đúng đơn vị và phép toán dễ khiến người dùng dashboard hiểu nhầm số đếm thô thành tỷ lệ hoặc nhầm đơn vị thời gian, tạo ra biểu đồ và ngưỡng cảnh báo sai lệch."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    situation: Ứng dụng chuyển từ classic sang native histogram, các test alert cũ không còn đại diện khi dữ liệu histogram mới được scrape; đội kỹ thuật cần kiểm tra phương pháp tính và dữ liệu mẫu qua giai đoạn chuyển đổi.
+    resolve: "Cập nhật bộ test để hỗ trợ kiểm thử biểu thức Native Histogram (tách test cho dữ liệu native histogram trên phiên bản Prometheus hỗ trợ và chạy xác minh song song trên dữ liệu thực tế ở staging khi bật scrape native histogram), giữ song song bộ test classic và native trong suốt giai đoạn di cư chuyển đổi."
+    knowledge: "Classic histogram (`_bucket`) và Native Histogram có cấu trúc dữ liệu TSDB và cú pháp PromQL khác nhau. Bộ test cũ chỉ mô phỏng các chuỗi `_bucket` rời rạc sẽ không xác minh được rule mới chạy trên dữ liệu native histogram."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    situation: Một team sửa ngưỡng alert critical trong Git mà không được nhóm trực xác nhận, đến ngày triển khai thì pager báo tăng đột biến; tổ chức cần thiết kế quyền phê duyệt cho thay đổi ảnh hưởng vận hành.
+    resolve: "Thiết lập tệp `CODEOWNERS` và nhánh bảo vệ trên Git yêu cầu chữ ký phê duyệt bắt buộc của đại diện nhóm SRE / on-call đối với mọi thay đổi chạm tới alerting rule mức `severity: critical` (hoặc thay đổi ngưỡng gây paging), kết hợp kiểm tra tác động lịch sử trước khi áp dụng."
+    knowledge: "Thay đổi ngưỡng cảnh báo gọi trực có tác động trực tiếp đến tải vận hành và sức khỏe đội trực (on-call load). Quyền sở hữu phê duyệt cần gắn với nhóm chịu trách nhiệm trực chiến cho các alert đó."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    situation: Đội SRE muốn canary một bộ alert rules mới mà không làm tăng cuộc gọi trực, nhưng alert mới và cũ có tên giống nhau trong cùng Alertmanager; nhóm vận hành cần tổ chức thử nghiệm và so sánh kết quả an toàn.
+    resolve: "Triển khai bộ rule canary song song với nhãn phân biệt rõ (như `canary: \"true\"` hoặc tên `alertname` có tiền tố `Canary...`), cấu hình route riêng trong Alertmanager đẩy nhóm canary về kênh chat kiểm thử/audit im lặng thay vì pager, rồi đối chiếu độ chính xác và tỷ lệ nhiễu giữa canary và rule cũ trước khi chuyển giao."
+    knowledge: "Dùng chung `alertname` và tập nhãn với rule cũ sẽ làm Alertmanager trộn lẫn, khử trùng lặp hoặc gọi trực nhầm. Cô lập danh tính canary ở nhãn + route riêng cho phép xác minh trên dữ liệu thật hoàn toàn không rủi ro."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 16
+    situation: Một công ty cần rollback bộ rule sau khi phát hiện hàng nghìn cảnh báo giả, nhưng các thay đổi được sửa trực tiếp trên máy chủ mà không lưu phiên bản; nhóm DevOps phải xác định quy trình phục hồi cấu hình.
+    resolve: "Khóa quyền chỉnh sửa file rule trực tiếp trên máy chủ production (read-only mount từ ConfigMap/GitOps), quản lý toàn bộ rule và cấu hình Alertmanager trong kho Git có lịch sử commit/tag bất biến; khi có bão cảnh báo giả, thực hiện rollback chuẩn xác trong vài giây bằng `git revert` và kích hoạt pipeline đồng bộ lại."
+    knowledge: "Chỉnh sửa nóng trực tiếp trên server (hot-patching ngoài Git) phá vỡ khả năng tái lập và khôi phục nhanh khi sự cố cấu hình xảy ra. GitOps bảo đảm mọi trạng thái rule đều có phiên bản chuẩn để quay lui tức thì."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 17
+    situation: Nền tảng giám sát có hàng nghìn rule chạy đúng cú pháp nhưng mỗi tháng chỉ có vài cảnh báo thực sự dẫn đến hành động; đội SRE cần đánh giá chất lượng danh mục alert dựa trên lịch sử incident.
+    resolve: "Thực hiện kiểm toán danh mục cảnh báo định kỳ (hàng tháng/quý) bằng cách đối chiếu lịch sử alert firing với hệ thống incident ticket: tính tỷ lệ actionable trên từng `alertname`, kiên quyết xóa bỏ các rule không bao giờ kích hoạt hoặc không cần hành động con người, và hạ cấp sang warning/dashboard các rule chỉ mang tính tham khảo."
+    knowledge: "Danh mục rule phình to theo thời gian tích tụ nhiều cảnh báo chết hoặc vô ích (alert rot), làm tăng chi phí đánh giá Prometheus và che mờ các cảnh báo quan trọng thực sự."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 18
+    situation: Một hệ thống gửi pager hơn 200 lần trong một ca trực, phần lớn do cùng cảnh báo flapping sau một lần deploy; nhóm vận hành cần xác định tín hiệu đo mức nhiễu và ưu tiên cải tiến rule.
+    resolve: "Đo lường các chỉ số chất lượng cảnh báo như số lần chuyển trạng thái firing (`changes(ALERTS{alertstate=\"firing\"}[24h])`), tổng số pager mỗi ca trực và tỷ lệ flapping theo từng `alertname`; xếp hạng top các alert ồn ào nhất sau mỗi đợt trực để ưu tiên chỉnh `for`, `keep_firing_for`, hysteresis hoặc sửa nguyên nhân gốc sau deploy."
+    knowledge: "Không đo lường mức độ nhiễu của từng alert thì không thể cải tiến có trọng tâm. Theo quy luật Pareto, phần lớn lượng pager gây mệt mỏi thường bắt nguồn từ một số ít rule cấu hình kém hoặc flapping."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 19
+    situation: Một nhóm trực ghi nhận sự cố nghiêm trọng mà không có alert nào firing, trong khi dashboard có metric bất thường; đội SRE cần xây dựng quy trình đánh giá khoảng trống phát hiện sau sự cố.
+    resolve: "Đưa mục phân tích 'Khoảng trống phát hiện' (Detection Gap Analysis) thành bước bắt buộc trong mọi báo cáo post-mortem sau sự cố: xác định vì sao alert không firing (thiếu SLI, ngưỡng quá cao, `for` quá dài, thiếu nhãn hay mất dữ liệu), bổ sung/sửa rule và viết thêm một test case hồi quy trong `promtool test rules` mô phỏng lại đúng chuỗi metric của sự cố đó."
+    knowledge: "Sự cố nghiêm trọng xảy ra mà không có cảnh báo (false negative) là thất bại trực tiếp của hệ thống quan sát. Biến dữ liệu sự cố thực thành bài test hồi quy tự động giúp ngăn khoảng trống tương tự lặp lại."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 20
+    situation: Doanh nghiệp muốn đo thời gian từ lúc lỗi bắt đầu đến lúc alert firing và notification được nhận, nhưng hiện chỉ ghi timestamp sự cố trong ticket; nhóm SRE cần xác định các mốc đo dọc pipeline cảnh báo.
+    resolve: "Ghi nhận và liên kết các mốc thời gian dọc toàn bộ pipeline cảnh báo: thời điểm metric bắt đầu bất thường (so sánh timestamp mẫu vi phạm đầu tiên), thời điểm chuỗi `ALERTS` chuyển sang `pending` rồi `firing`, thời điểm Alertmanager tiếp nhận/gửi đi thành công (log/metric), và timestamp nhận/ACK trên công cụ on-call (PagerDuty/Opsgenie)."
+    knowledge: "Thời gian phát hiện sự cố (MTTD) không chỉ gồm độ trễ của PromQL mà là tổng độ trễ nối tiếp qua bước scrape, đánh giá rule (`for` + `interval`), gom nhóm Alertmanager (`group_wait`) và truyền tải tới kênh nhận."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 21
+    situation: Một cảnh báo về mức dùng đĩa thường phát lúc người trực không có quyền mở rộng dung lượng, khiến phản ứng chỉ là chuyển ticket; nhóm vận hành cần xác định người nhận và điều kiện thực sự hành động được.
+    resolve: "Áp dụng nguyên tắc 'mọi pager phải có khả năng hành động bởi đúng người nhận': hoặc định tuyến cảnh báo đĩa này tới đúng nhóm hạ tầng có quyền mở rộng dung lượng/tự động dọn dẹp, hoặc tự động hóa mở rộng/nén log trước khi đạt ngưỡng khẩn cấp, và bổ sung hướng dẫn cấp quyền/thao tác cụ thể trong runbook."
+    knowledge: "Gửi cảnh báo khẩn cấp cho người không có quyền hạn lẫn công cụ khắc phục chỉ tạo độ trễ chuyển tiếp và mệt mỏi trực chiến vô ích."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 22
+    situation: Nhóm SRE áp dụng SLO cho tỷ lệ false positive của cảnh báo, nhưng hiện không có cơ chế phân loại thông báo nào được xác nhận là nhiễu; đội vận hành cần thiết kế cách ghi phản hồi triage.
+    resolve: "Tích hợp cơ chế gắn nhãn phản hồi triage ngay tại kênh nhận thông báo (nút bấm hoặc tag phân loại trên Slack/PagerDuty: `True Positive - Actionable`, `False Positive - Noise`, `Duplicate`, `Auto-resolved`), đẩy dữ liệu phản hồi về dashboard theo dõi SLO tỷ lệ cảnh báo chính xác (Alert Precision SLO) để liên tục loại bỏ nhiễu."
+    knowledge: "Không thể tối ưu tỷ lệ false positive của cảnh báo nếu thiếu vòng phản hồi có cấu trúc từ người trực sau mỗi lần nhận thông báo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 23
+    situation: Hệ thống chạy nhiều Prometheus instance trên các cluster, chỉ một instance có rule bị lỗi evaluation nhưng bảng tổng trạng thái vẫn xanh; nhóm nền tảng cần giám sát sức khỏe rule engine theo nguồn.
+    resolve: "Đặt cảnh báo sức khỏe rule engine tách riêng theo từng Prometheus instance/cluster: theo dõi `increase(prometheus_rule_evaluation_failures_total[5m]) > 0` và `increase(prometheus_rule_group_iterations_missed_total[5m]) > 0` giữ nguyên nhãn `(cluster, prometheus_replica, rule_group)` thay vì nhìn trạng thái tổng hợp chung."
+    knowledge: "Lỗi đánh giá một biểu thức PromQL (ví dụ lỗi many-to-many bất ngờ phát sinh khi dữ liệu thay đổi) làm cả rule ngừng sinh kết quả tại đúng instance đó. Giám sát chỉ số nội bộ theo từng instance giúp phát hiện sự cố âm thầm ở tầng giám sát."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 24
+    situation: Một nền tảng nhận cảnh báo đầy đủ ở staging nhưng production không gửi notification khi Alertmanager thay đổi receiver, dù alert firing trong Prometheus; nhóm QA cần kiểm thử toàn tuyến từ biểu thức tới đích nhận.
+    resolve: "Xây dựng kiểm thử đầu-cuối (E2E pipeline check) định kỳ trên môi trường thật: duy trì `Watchdog` alert đi qua toàn tuyến Prometheus -> Alertmanager production -> receiver thật (kiểm tra xác nhận tại điểm nhận cuối cùng), kết hợp chạy `amtool check-config` và `amtool config routes test` trong CI mỗi khi sửa cấu hình receiver của Alertmanager."
+    knowledge: "Kiểm tra biểu thức firing trong Prometheus không chứng minh được Alertmanager định tuyến đúng và tích hợp webhook/email/pager tại đầu cuối đang thông suốt. Cần xác minh toàn tuyến đến tận đích nhận thông báo."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 25
+    situation: Ứng dụng ngân hàng muốn chứng minh một bộ rule SLO vẫn hoạt động sau thay đổi nhãn metrics, nhưng các lần kiểm thử chỉ đọc trạng thái cấu hình; nhóm vận hành phải thiết kế dữ liệu kiểm chứng phát hiện điều kiện vi phạm.
+    resolve: "Xây dựng bộ kiểm thử phát hiện vi phạm SLO chủ động: viết `promtool test rules` mô phỏng các mẫu metric mang tập nhãn mới (vượt ngưỡng fast-burn và slow-burn) để khẳng định rule SLO vẫn chuyển sang `firing`, kết hợp diễn tập tiêm lỗi giả lập (synthetic error injection) trên staging để xác nhận notification mang đúng nhãn mới đi tới đúng đích."
+    knowledge: "Chỉ đọc cấu hình YAML tĩnh không chứng minh được chuỗi SLI -> Recording Rule -> Burn-Rate Alert -> Alertmanager vẫn hoạt động xuyên suốt sau khi thay đổi nhãn metric nguồn."
+    answer: ''
+    readmeRelated:
+      anchorList: []
+  - index: 26
+    situation: Một bộ alert phục vụ quy trình ứng cứu thảm họa phải phát khi mất toàn bộ vùng cloud, nhưng mọi nguồn metrics của vùng đó cũng biến mất; nhóm SRE cần kiểm thử kịch bản mất tín hiệu và đường giám sát độc lập.
+    resolve: "Đặt bộ đánh giá cảnh báo phát hiện mất toàn bộ vùng cloud (regional outage) ở một *vùng độc lập bên ngoài* vùng đang giám sát (tại control-plane trung tâm hoặc vùng dự phòng kết nối đa vùng), sử dụng kết hợp `absent(up{region=\"target\"})` và Blackbox synthetic probe từ nhiều vùng ngoài gọi vào vùng mục tiêu, đồng thời diễn tập định kỳ kịch bản cắt liên kết/mất tín hiệu để kiểm chứng."
+    knowledge: "Hệ thống giám sát đặt bên trong vùng bị sự cố sẽ mất mạng và im lặng cùng với chính vùng đó (fate sharing). Cảnh báo thảm họa cấp vùng bắt buộc phải chạy trên hạ tầng quan sát độc lập về miền lỗi (failure-domain independent) và được kiểm thử bằng kịch bản mất toàn bộ tín hiệu."
+    answer: ''
+    readmeRelated:
+      anchorList: []

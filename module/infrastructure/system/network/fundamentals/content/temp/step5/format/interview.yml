@@ -1,0 +1,826 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng mạng, mô hình OSI/TCP-IP và đường đi gói tin"
+    questions:
+      - index: 0
+        question: "Mạng máy tính là gì, và những nhu cầu trao đổi dữ liệu nào khiến các thiết bị cần kết nối với nhau?"
+        knowledge: "Khái niệm mạng máy tính (tập hợp các nút thiết bị kết nối qua môi trường truyền dẫn để trao đổi dữ liệu theo giao thức chung) và các động lực kết nối: chia sẻ tài nguyên tập trung (tệp tin, máy in, cơ sở dữ liệu), giao tiếp phân tán giữa ứng dụng/dịch vụ, đồng bộ trạng thái và nâng cao khả năng dự phòng/chịu lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt mạng LAN, WAN và Internet theo phạm vi kết nối, quản trị và cách các thiết bị liên lạc như thế nào?"
+        knowledge: "Phân loại mạng theo quy mô địa lý và quyền sở hữu: LAN (mạng cục bộ phạm vi tòa nhà/văn phòng do một tổ chức tự quản trị, độ trễ thấp và băng thông cao qua Ethernet/Wi-Fi), WAN (kết nối nhiều LAN ở khoảng cách địa lý rộng qua hạ tầng nhà mạng/MPLS/VPN) và Internet (mạng của các mạng toàn cầu liên kết các hệ thống tự trị AS qua giao thức IP/BGP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vì sao mạng dùng mô hình phân tầng thay vì một giao thức duy nhất cho mọi chức năng?"
+        knowledge: "Nguyên lý tách biệt mối quan tâm (Separation of Concerns) trong kiến trúc mạng phân tầng: mỗi tầng chỉ đảm nhận một nhiệm vụ rõ ràng và giao tiếp qua biên chuẩn với tầng kề trên/dưới, cho phép thay thế độc lập công nghệ ở một tầng (ví dụ đổi cáp đồng sang Wi-Fi hay IPv4 sang IPv6) mà không làm gãy tầng ứng dụng phía trên, đồng thời đơn giản hóa kiểm thử và chẩn đoán lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ánh xạ các tầng của mô hình OSI sang mô hình TCP/IP khi phân tích một yêu cầu truy cập website như thế nào?"
+        knowledge: "Đối chiếu hai mô hình tham chiếu: tầng Application, Presentation, Session của OSI (7 tầng) gộp vào tầng Application của TCP/IP (HTTP/TLS/DNS); tầng Transport giữ nguyên vai trò (TCP/UDP); tầng Network tương ứng tầng Internet (IP/ICMP); còn tầng Data Link và Physical gộp thành tầng Network Access / Link (Ethernet/Wi-Fi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả nhiệm vụ của tầng vật lý, liên kết dữ liệu, mạng, giao vận và ứng dụng trong quá trình gửi dữ liệu ra sao?"
+        knowledge: "Trách nhiệm từng tầng trong mô hình 5 tầng: Application (tạo thông điệp nghiệp vụ như HTTP), Transport (phân đoạn, định danh tiến trình qua port, độ tin cậy/điều khiển luồng), Network (định địa chỉ logic IP và chọn đường đi end-to-end qua nhiều mạng), Data Link (đóng khung frame, định danh MAC và truyền hop-by-hop trong cùng LAN) và Physical (biến đổi bit thành tín hiệu điện/quang/vô tuyến)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt frame, packet, segment và dữ liệu ứng dụng bằng một ví dụ truyền thông điệp như thế nào?"
+        knowledge: "Khái niệm Protocol Data Unit (PDU) theo từng tầng: tầng Application tạo Data/Message (ví dụ HTTP GET), tầng Transport bọc thêm header port/sequence thành Segment (TCP) hoặc Datagram (UDP), tầng Network bọc header IP thành Packet, và tầng Data Link bọc header MAC + đuôi kiểm lỗi FCS thành Frame trước khi đẩy lên đường truyền vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ diễn giải quá trình đóng gói và tháo gói dữ liệu khi thông tin đi từ trình duyệt đến máy chủ ra sao?"
+        knowledge: "Chu trình Encapsulation (phía gửi đi từ trên xuống dưới, mỗi tầng gắn thêm header và đôi khi trailer riêng vào PDU tầng trên) và Decapsulation (phía nhận bóc tách từng lớp header từ dưới lên theo đúng giao thức định danh như EtherType, IP Protocol và Port đích để giao payload cho đúng tiến trình ứng dụng); ở các router trung gian chỉ bóc tới tầng Network rồi đóng lại header Data Link mới cho chặng kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích ý nghĩa của địa chỉ MAC, địa chỉ IP và cổng dịch vụ trong cùng một luồng kết nối như thế nào?"
+        knowledge: "Phân tách phạm vi định danh ba lớp: địa chỉ MAC (tầng 2, phạm vi từng chặng hop trong cùng LAN/broadcast domain, thay đổi qua mỗi router), địa chỉ IP (tầng 3, định danh logic thiết bị đầu-cuối xuyên suốt mạng, trừ khi có NAT) và Port (tầng 4, phân biệt nhiều tiến trình/ứng dụng và nhiều phiên kết nối song song trên cùng một địa chỉ IP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định switch, router, access point và modem thường đảm nhận những chức năng khác nhau nào?"
+        knowledge: "Phân biệt vai trò các thiết bị mạng phổ biến: Switch (chuyển tiếp frame ở tầng 2 dựa trên bảng địa chỉ MAC trong LAN), Access Point (cầu nối tầng 2 chuyển đổi giữa sóng vô tuyến Wi-Fi 802.11 và Ethernet có dây), Router (định tuyến packet ở tầng 3 giữa các mạng IP khác nhau dựa trên bảng định tuyến) và Modem (điều chế/giải điều chế tín hiệu vật lý sang hạ tầng nhà cung cấp như quang GPON/DSL/cáp đồng trục)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt băng thông, thông lượng thực tế, độ trễ, jitter và tỷ lệ mất gói khi đánh giá chất lượng mạng ra sao?"
+        knowledge: "Năm chỉ số đo chất lượng đường truyền: Bandwidth (tốc độ tối đa lý thuyết của liên kết), Throughput (lượng dữ liệu hữu ích thực tế truyền được mỗi giây — luôn nhỏ hơn bandwidth do overhead/tắc nghẽn), Latency/RTT (thời gian gói tin đi và về), Jitter (độ biến thiên của độ trễ giữa các gói liên tiếp) và Packet Loss (tỷ lệ phần trăm gói bị rơi do nghẽn hàng đợi hoặc lỗi vật lý)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ dự đoán sự thay đổi về độ trễ và thông lượng khi một đường truyền bị chia sẻ bởi nhiều thiết bị như thế nào?"
+        knowledge: "Hiện tượng tranh chấp và xếp hàng (Queueing Delay & Bandwidth Sharing): khi tổng lưu lượng vượt dung lượng liên kết cổ chai, băng thông khả dụng mỗi phiên bị chia nhỏ (hoặc cạnh tranh theo TCP congestion control), bộ đệm thiết bị đầy dần làm tăng đột biến độ trễ (bufferbloat) và dẫn tới rơi gói (tail drop) buộc phải truyền lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ mô tả các điểm mà một gói tin có thể bị chặn, sửa thông tin header hoặc bị loại bỏ trong hành trình qua mạng như thế nào?"
+        knowledge: "Các điểm biến đổi và loại bỏ gói tin dọc đường đi: Switch có thể lọc theo ACL/VLAN hoặc loại frame lỗi CRC; Router giảm TTL (rơi gói nếu TTL=0) hoặc rơi khi không có route/hàng đợi đầy; NAT thay đổi IP/Port nguồn hoặc đích; Firewall có thể chặn (DROP/REJECT) theo quy tắc cổng/trạng thái; và Load Balancer/Proxy có thể kết thúc hoặc chuyển tiếp phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ethernet, Switching, VLAN và giao thức ARP"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Ethernet tổ chức dữ liệu thành frame và dùng địa chỉ MAC để chuyển dữ liệu trong LAN ra sao?"
+        knowledge: "Cấu trúc Ethernet Frame (IEEE 802.3): gồm địa chỉ MAC đích (6 byte), MAC nguồn (6 byte), thẻ VLAN 802.1Q tùy chọn, EtherType (xác định giao thức tầng trên như IPv4 0x0800, ARP 0x0806, IPv6 0x86DD), Payload (46-1500 byte) và trường FCS (CRC-32) kiểm tra toàn vẹn bit; sử dụng địa chỉ MAC duy nhất phần cứng để chuyển tiếp chính xác giữa các cổng trong LAN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt unicast, broadcast và multicast ở tầng liên kết dữ liệu bằng những tình huống sử dụng nào?"
+        knowledge: "Ba phương thức gửi frame tầng 2: Unicast (đến một MAC cụ thể — trao đổi thông thường giữa hai máy), Broadcast (MAC đích FF:FF:FF:FF:FF:FF gửi tới mọi thiết bị trong cùng broadcast domain — dùng cho ARP Request và DHCP Discover) và Multicast (gửi tới nhóm thiết bị đăng ký địa chỉ multicast như mDNS, IGMP hoặc giao thức định tuyến)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả cách switch học địa chỉ MAC và cập nhật bảng chuyển tiếp sau khi nhận frame như thế nào?"
+        knowledge: "Cơ chế MAC Address Learning của Switch: khi nhận một frame ở cổng P, switch đọc địa chỉ MAC NGUỒN (source MAC) và ghi nhận ánh xạ (MAC nguồn -> cổng P, kèm VLAN và bộ đếm aging time) vào bảng MAC/CAM table; nếu thiết bị đổi cổng cắm hoặc chuyển mạch, mục nhập được cập nhật ngay theo frame mới nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi switch chưa biết cổng nối với địa chỉ MAC đích, nó xử lý frame ra sao và có hệ quả gì?"
+        knowledge: "Hành vi Unknown Unicast Flooding: nếu MAC đích chưa có trong bảng chuyển tiếp, switch buộc phải nhân bản và đẩy frame đó ra tất cả các cổng trong cùng VLAN (trừ cổng vừa nhận vào); hành vi này cần thiết để gói tin tìm được đích nhưng nếu xảy ra liên tục (do tràn bảng MAC hoặc thiết bị im lặng quá aging time) sẽ tiêu tốn băng thông không cần thiết và lộ lưu lượng ra các cổng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định trường hợp nào thiết bị có thể trao đổi frame trong cùng VLAN và trường hợp nào cần định tuyến?"
+        knowledge: "Ranh giới Layer 2 Switching vs Layer 3 Routing: các thiết bị nằm trong cùng VLAN và cùng subnet IP giao tiếp trực tiếp với nhau ở tầng 2 qua switch; khi gửi dữ liệu sang VLAN khác hoặc subnet IP khác (dù cắm trên cùng một switch vật lý), gói tin bắt buộc phải đi qua thiết bị định tuyến (Router hoặc Layer 3 Switch SVI) để chuyển mạch giữa các broadcast domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao một broadcast domain lớn có thể ảnh hưởng tới hiệu năng và khả năng cách ly thiết bị?"
+        knowledge: "Tác hại của Broadcast Domain quá lớn: mọi gói broadcast (ARP, DHCP, NetBIOS) đều phải được switch nhân bản tới hàng nghìn thiết bị khiến băng thông và CPU xử lý ngắt trên từng máy trạm bị tiêu hao, tăng nguy cơ bão broadcast (broadcast storm) làm tê liệt toàn mạng và không cô lập được bề mặt tấn công ngang (ARP spoofing) giữa các nhóm người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt cổng access và trunk trên switch khi các VLAN cần dùng chung liên kết vật lý như thế nào?"
+        knowledge: "Hai chế độ cổng Switch theo chuẩn IEEE 802.1Q: Access Port thuộc về đúng một VLAN duy nhất dùng để nối tới thiết bị đầu cuối (gửi/nhận frame không gắn thẻ tag); Trunk Port truyền đồng thời lưu lượng của nhiều VLAN qua cùng một sợi cáp nối giữa các switch hoặc tới router/hypervisor bằng cách chèn thẻ 4-byte 802.1Q chứa VLAN ID (trừ Native VLAN không gắn thẻ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế chia VLAN cho nhân viên, khách và thiết bị IoT dựa trên nhu cầu giao tiếp và quản trị ra sao?"
+        knowledge: "Thiết kế phân đoạn mạng (Network Segmentation) bằng VLAN: tách mỗi nhóm có mức tin cậy và chính sách khác nhau (Nhân viên nội bộ, Wi-Fi Khách, Camera/IoT, Quản trị hạ tầng) vào các VLAN và subnet IP riêng biệt; nhờ đó dễ áp đặt tường lửa kiểm soát luồng đi giữa các VLAN (ví dụ chặn Khách và IoT truy cập vào mạng nội bộ) và giới hạn phạm vi broadcast."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích tác động của kết nối vòng giữa các switch và vai trò của cơ chế ngăn loop như thế nào?"
+        knowledge: "Nguy cơ Layer 2 Loop và vai trò của Spanning Tree Protocol (STP/RSTP): do Ethernet Frame không có trường TTL như gói IP, một vòng lặp vật lý giữa các switch sẽ khiến frame broadcast/unknown unicast xoay vòng và nhân bản theo cấp số nhân thành Broadcast Storm làm sập mạng trong vài giây; STP tính toán cây không chu trình bằng cách chủ động khóa (block) các cổng dự phòng và chỉ mở lại khi liên kết chính đứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra các thông số tốc độ liên kết và chế độ song công khi hai thiết bị Ethernet truyền dữ liệu chập chờn ra sao?"
+        knowledge: "Lỗi Speed/Duplex Mismatch và Auto-Negotiation: nếu một đầu ép cứng Full-Duplex còn đầu kia chạy Auto-Negotiation (thường rơi về Half-Duplex), đầu Half-Duplex báo va chạm giả (late collisions) và đẩy mất gói rất cao khi tải tăng; cần kiểm tra tốc độ đàm phán (100M/1G/10G), chế độ song công và bộ đếm lỗi giao diện (`ethtool` / `show interface`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định nguyên nhân tăng CRC error hoặc frame bị hỏng từ cáp, cổng và nhiễu đường truyền như thế nào?"
+        knowledge: "Chẩn đoán lỗi tầng vật lý qua bộ đếm giao diện: trường FCS kiểm tra CRC cuối mỗi frame; khi chỉ số `CRC errors` / `RX errors` / `frame errors` tăng dần thường chỉ ra lỗi vật lý cục bộ (cáp mạng bấm sai/gãy gập vượt quá 100m, đầu nối lỏng/bẩn SFP quang, nhiễu điện từ EMI hoặc cổng switch/card mạng hỏng) chứ không phải lỗi cấu hình IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt hub và switch khi nhiều máy cùng truyền dữ liệu và xảy ra tranh chấp môi trường truyền ra sao?"
+        knowledge: "Khác biệt Collision Domain giữa Hub (tầng 1) và Switch (tầng 2): Hub khuếch đại và phát lại tín hiệu ra mọi cổng nên tất cả các máy dùng chung một collision domain (chạy half-duplex với CSMA/CD, càng nhiều máy càng đụng độ); Switch chia mỗi cổng thành một collision domain riêng biệt hỗ trợ full-duplex gửi và nhận đồng thời không va chạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích vai trò của ARP khi máy tính biết địa chỉ IPv4 nhưng cần gửi frame trong mạng cục bộ như thế nào?"
+        knowledge: "Cơ chế hoạt động của Address Resolution Protocol (ARP): khi có IPv4 đích cùng subnet nhưng chưa biết MAC đích để đóng khung Ethernet, máy gửi phát gói ARP Request dạng broadcast ('Ai có IP X hãy trả lời cho MAC của tôi'); máy sở hữu IP X phản hồi ARP Reply dạng unicast chứa MAC của nó, và máy gửi lưu vào bảng ARP cache cục bộ để dùng cho các gói tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ mô tả quá trình phân giải ARP cho default gateway khi máy tính liên hệ máy chủ ngoài subnet ra sao?"
+        knowledge: "Phân tách đích logic IP và đích vật lý MAC khi ra ngoài subnet: máy trạm kiểm tra subnet mask thấy IP đích (ví dụ 8.8.8.8) nằm ngoài mạng cục bộ, nên tra bảng định tuyến lấy IP của Default Gateway, sau đó dùng ARP để phân giải địa chỉ MAC của chính Default Gateway (không phải ARP cho 8.8.8.8) và đóng gói frame gửi thẳng tới router."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ nhận biết hậu quả của bảng ARP sai hoặc địa chỉ IP trùng trong cùng mạng nội bộ như thế nào?"
+        knowledge: "Tác động của IP Conflict và ARP Spoofing/Poisoning: hai thiết bị dùng chung một IPv4 khiến các gói ARP Reply liên tục ghi đè qua lại làm bảng ARP và bảng MAC nhảy cổng chập chờn gây mất kết nối ngắt quãng; kẻ tấn công phát ARP giả mạo gán IP gateway vào MAC của mình để nghe lén Man-in-the-Middle hoặc đánh sập mạng (phòng chống bằng Dynamic ARP Inspection)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mạng không dây Wi-Fi và tối ưu vùng phủ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh cơ chế truyền dữ liệu qua Ethernet có dây với Wi-Fi về môi trường chia sẻ và nhiễu như thế nào?"
+        knowledge: "Khác biệt môi trường truyền dẫn: Ethernet dùng dây dẫn riêng biệt điểm-tới-switch (full-duplex không va chạm, ít nhiễu ngoại lai, băng thông ổn định); Wi-Fi truyền qua sóng vô tuyến dùng chung (half-duplex theo từng kênh tần số, dễ bị suy hao qua tường/vật cản và nhiễu từ mạng lân cận hay thiết bị điện tử, buộc mọi thiết bị trong vùng phủ tranh chấp thời gian phát sóng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt SSID, BSSID và địa chỉ MAC của thiết bị khi phân tích một mạng Wi-Fi như thế nào?"
+        knowledge: "Ba định danh trong 802.11 Wi-Fi: SSID (tên mạng logic dễ đọc quảng bá cho người dùng chọn — nhiều AP trong văn phòng dùng chung một SSID), BSSID (địa chỉ MAC vô tuyến của từng radio trên một Access Point cụ thể giúp biết máy đang bám vào AP nào) và Client MAC (địa chỉ MAC card Wi-Fi của thiết bị người dùng, hiện đại thường có tính năng xoay ngẫu nhiên MAC)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả quá trình thiết bị phát hiện, xác thực và kết nối với access point trong mạng Wi-Fi ra sao?"
+        knowledge: "Chuỗi gia nhập mạng Wi-Fi: (1) Scanning (lắng nghe gói Beacon định kỳ của AP hoặc phát Probe Request tìm SSID); (2) Authentication & Association (trao đổi khung 802.11 và bắt tay bảo mật WPA2/WPA3 4-way handshake hoặc 802.1X EAP để xác thực và sinh khóa mã hóa); (3) Chỉ sau khi liên kết tầng 2 thành công mới chạy DHCP xin IP để truyền dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao tín hiệu Wi-Fi mạnh chưa đủ bảo đảm thông lượng tốt khi môi trường có nhiều thiết bị?"
+        knowledge: "Khác biệt giữa cường độ tín hiệu (RSSI) và thông lượng thực tế: sóng mạnh chỉ cho biết biên độ thu tốt nhưng không phản ánh nhiễu nền (Signal-to-Noise Ratio - SNR), độ chiếm dụng kênh (Channel Utilization / Airtime contention khi hàng chục thiết bị tranh phát hoặc một vài thiết bị ở xa phát tốc độ thấp kéo tụt thời gian sóng chung) hay nghẽn đường truyền uplink phía sau AP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích ảnh hưởng của kênh vô tuyến, băng tần, vật cản và nhiễu lên chất lượng Wi-Fi như thế nào?"
+        knowledge: "Các yếu tố vật lý chi phối Wi-Fi: độ rộng kênh (20/40/80/160 MHz — kênh càng rộng tốc độ đỉnh càng cao nhưng ít kênh không chồng lấn và nhạy nhiễu hơn), nhiễu đồng kênh (Co-channel interference) và nhiễu kênh kề (Adjacent-channel interference), cùng sự suy giảm tín hiệu (dBm) qua bê tông, kính kim loại và nước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt các đặc điểm sử dụng băng tần 2,4 GHz, 5 GHz và 6 GHz khi bố trí Wi-Fi cho văn phòng ra sao?"
+        knowledge: "So sánh ba băng tần Wi-Fi: 2,4 GHz (xuyên tường tốt, tầm phủ xa nhưng chỉ có 3 kênh không chồng lấn 1-6-11 và nhiễu nặng từ Bluetooth/lò vi sóng — phù hợp IoT/phạm vi rộng tốc độ thấp); 5 GHz (nhiều kênh hơn, tốc độ cao, ít nhiễu nhưng xuyên vật cản kém hơn — trụ cột văn phòng); 6 GHz / Wi-Fi 6E-7 (kênh siêu rộng sạch nhiễu cho mật độ rất cao nhưng vùng phủ hẹp nhất)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích cơ chế tránh va chạm của Wi-Fi và tác động của thiết bị ẩn đối với đường truyền như thế nào?"
+        knowledge: "Cơ chế CSMA/CA (Carrier Sense Multiple Access with Collision Avoidance) và bài toán Hidden Node: vì card Wi-Fi không thể vừa phát vừa nghe va chạm như dây đồng, thiết bị phải lắng nghe kênh rảnh + chờ backoff ngẫu nhiên và đợi ACK sau mỗi frame; khi hai máy A và B ở hai phía AP không nghe thấy sóng của nhau (hidden nodes) sẽ phát trùng thời điểm gây đụng độ liên tục (giảm bằng RTS/CTS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn vị trí access point và kênh phát dựa trên bản đồ vùng phủ cùng mật độ thiết bị như thế nào?"
+        knowledge: "Nguyên tắc thiết kế phủ sóng Wi-Fi doanh nghiệp (Site Survey & Capacity Planning): đặt AP theo mật độ thiết bị đồng thời (không chỉ theo diện tích phủ sóng), điều chỉnh công suất phát (TX power) vừa phải thay vì vặn tối đa (vì AP phát quá xa nhưng điện thoại yếu không phát ngược về được và gây sticky client), và quy hoạch kênh không chồng lấn xen kẽ giữa các AP lân cận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích hiện tượng thiết bị chuyển giữa các access point khi di chuyển và nguyên nhân cuộc gọi bị ngắt quãng ra sao?"
+        knowledge: "Cơ chế Roaming (chuyển vùng giữa các BSSID): quyết định chuyển AP do phía thiết bị client tự đưa ra khi RSSI xuống dưới ngưỡng, dễ gây hiện tượng 'sticky client' (bám AP cũ yếu không chịu chuyển) hoặc mất gói gián đoạn vài trăm ms khi phải bắt tay lại xác thực đầy đủ 802.1X; tối ưu bằng chuẩn chuyển vùng nhanh 802.11k/v/r và thiết kế vùng giao thoa phủ sóng hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ so sánh xác thực mạng Wi-Fi gia đình với cơ chế xác thực doanh nghiệp về cách quản lý người dùng như thế nào?"
+        knowledge: "Phân biệt WPA2/WPA3-Personal (PSK — dùng chung một mật khẩu cho tất cả mọi người, khi nhân viên nghỉ việc phải đổi mật khẩu toàn bộ thiết bị và khó truy vết cá nhân) với Enterprise (WPA2/WPA3-Enterprise dùng 802.1X + RADIUS cấp tài khoản/chứng chỉ riêng cho từng người dùng, hỗ trợ thu hồi quyền tức thì và gán VLAN động theo vai trò)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra tình huống thiết bị vào được Wi-Fi nhưng không truy cập được Internet theo những lớp nào?"
+        knowledge: "Cô lập sự cố 'Connected without Internet' theo từng tầng: kiểm tra tầng 2 đã liên kết đúng SSID/VLAN chưa; tầng 3 đã nhận được IP từ DHCP (tránh tự gán APIPA 169.254.x.x), đúng subnet mask và default gateway chưa; kiểm tra ping tới gateway -> ping tới IP công cộng (như 1.1.1.1 để loại trừ lỗi định tuyến/NAT/Captive Portal) -> kiểm tra phân giải tên miền DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Địa chỉ IPv4, Subnetting và Default Gateway"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt địa chỉ IPv4, subnet mask và prefix length trong việc xác định phạm vi một mạng như thế nào?"
+        knowledge: "Cấu trúc địa chỉ IPv4 32-bit: gồm phần Network ID và Host ID; Subnet Mask (ví dụ 255.255.255.0) và Prefix Length ký hiệu CIDR (`/24`) là hai cách biểu diễn tương đương chỉ định chính xác bao nhiêu bit đầu làm phần mạng (thực hiện phép AND nhị phân giữa IP và Subnet Mask để xác định địa chỉ mạng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tính địa chỉ mạng, địa chỉ broadcast và dải địa chỉ host của subnet 192.168.10.32/27 như thế nào?"
+        knowledge: "Phương pháp tính Subnet `/27`: còn lại 32 - 27 = 5 bit phần host -> kích thước khối (block size) là 2^5 = 32 địa chỉ (subnet mask `255.255.255.224`); với octet cuối bắt đầu tại 32 (bội số của 32), Network Address là `192.168.10.32`, Broadcast Address là `192.168.10.63` (32 + 32 - 1), và 30 địa chỉ host khả dụng nằm từ `.33` đến `.62`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định hai địa chỉ IPv4 có cùng subnet và có thể liên lạc trực tiếp qua LAN dựa trên những thông tin nào?"
+        knowledge: "Điều kiện cùng Subnet: bắt buộc phải có cả địa chỉ IP VÀ subnet mask/prefix length của máy gửi; thực hiện phép AND nhị phân giữa subnet mask của mình với IP của mình và với IP đích — nếu cho ra cùng Network ID thì coi là cùng LAN (chạy ARP gửi trực tiếp), nếu khác thì bắt buộc phải gửi qua Default Gateway (chú ý nếu hai máy cấu hình sai lệch subnet mask với nhau sẽ gây lỗi giao tiếp bất đối xứng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chia một dải địa chỉ IPv4 thành các subnet cho nhiều phòng ban có quy mô khác nhau như thế nào?"
+        knowledge: "Kỹ thuật VLSM (Variable Length Subnet Masking): sắp xếp các yêu cầu phòng ban theo số lượng host cần thiết (kèm biên dự phòng tăng trưởng) từ LỚN NHẤT đến NHỎ NHẤT; cấp phát khối lũy tiến của 2 (2^n - 2 >= số host cần) liên tiếp nhau đúng ranh giới chia hết của từng khối để tối ưu không gian địa chỉ mà không bị chồng lấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định số địa chỉ sử dụng được trong một subnet IPv4 và lưu ý các trường hợp đặc biệt ra sao?"
+        knowledge: "Công thức số host khả dụng thông thường 2^h - 2 (trừ địa chỉ mạng toàn bit 0 và địa chỉ broadcast toàn bit 1 — nhớ tính thêm các IP dành cho gateway/dự phòng VRRP); các trường hợp ngoại lệ quan trọng gồm liên kết điểm-điểm `/31` (RFC 3021 cho phép dùng cả 2 IP không cần broadcast) và định tuyến host đơn lẻ `/32`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt địa chỉ IPv4 private, public, loopback và link-local qua mục đích sử dụng như thế nào?"
+        knowledge: "Bốn dải địa chỉ IPv4 đặc thù: Private (RFC 1918: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` — dùng nội bộ, không định tuyến trực tiếp trên Internet công cộng), Public (định tuyến toàn cầu trên Internet), Loopback (`127.0.0.0/8` thường `127.0.0.1` — tự giao tiếp nội bộ trên cùng máy không ra card mạng vật lý) và Link-Local / APIPA (`169.254.0.0/16` — tự gán khi DHCP thất bại hoặc dùng cho metadata cloud `169.254.169.254`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích lỗi xảy ra khi một máy có subnet mask không đúng dù địa chỉ IP nhìn có vẻ hợp lệ ra sao?"
+        knowledge: "Hệ quả của sai Subnet Mask: nếu đặt mask quá hẹp (như `/26` thay vì `/24`), máy sẽ tưởng các máy hàng xóm thật sự cùng LAN nằm ngoài subnet và đẩy nhầm lưu lượng sang gateway; ngược lại nếu đặt mask quá rộng (như `/16` thay vì `/24`), máy sẽ tưởng các subnet khác nằm ngay trong LAN và phát ARP tìm chúng mãi mà không gửi ra gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích vai trò của default gateway đối với kết nối từ máy trạm đến mạng khác như thế nào?"
+        knowledge: "Chức năng Default Gateway (tuyến mặc định `0.0.0.0/0`): đóng vai trò cổng ra cho mọi gói tin có địa chỉ IP đích không thuộc bất kỳ subnet kết nối trực tiếp hay tuyến tĩnh cụ thể nào trên máy trạm; địa chỉ IP của gateway bắt buộc phải nằm trong cùng subnet IPv4 với máy trạm để máy trạm có thể phân giải MAC và chuyển gói tới được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ mô tả những bước máy trạm thực hiện khi gửi gói tin đến địa chỉ nằm ngoài subnet cục bộ ra sao?"
+        knowledge: "Chuỗi xử lý tầng 3 -> tầng 2 tại máy nguồn: (1) dùng subnet mask phát hiện IP đích khác subnet; (2) tra bảng định tuyến chọn default gateway làm next-hop; (3) kiểm tra bảng ARP tìm MAC của gateway (nếu chưa có thì phát ARP Request); (4) đóng gói Packet giữ nguyên IP nguồn = máy trạm, IP đích = máy chủ xa, nhưng đặt MAC đích = MAC của gateway và MAC nguồn = MAC máy trạm rồi đẩy lên LAN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cấp phát IP động (DHCP) và biên dịch địa chỉ (NAT/PAT)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt việc gán địa chỉ IP tĩnh với cấp phát tự động bằng DHCP trong hệ thống nhiều thiết bị như thế nào?"
+        knowledge: "Đánh đổi Static IP vs DHCP: Static IP bảo đảm địa chỉ cố định cho máy chủ, router, máy in, nhưng tốn công quản lý và dễ sai sót/trùng lặp khi mở rộng hàng trăm máy; DHCP tự động cấp phát IP, subnet mask, gateway và DNS tập trung (có thể kết hợp DHCP Reservation gắn cố định IP theo MAC cho máy chủ quan trọng) giúp giảm lỗi cấu hình thủ công và tái sử dụng IP hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả chuỗi trao đổi DHCP để thiết bị nhận IP, subnet mask, gateway và DNS ra sao?"
+        knowledge: "Quy trình 4 bước DHCP DORA (chạy trên UDP port 67/68): Discover (client chưa có IP gửi broadcast tìm DHCP server) -> Offer (server đề xuất một IP rảnh kèm subnet mask, gateway, DNS, lease time) -> Request (client gửi xác nhận chọn đề xuất đó — broadcast để báo các server khác biết) -> Acknowledge (server xác nhận cấp quyền thuê IP và hoàn tất cấu hình)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra những nguyên nhân nào khi thiết bị không nhận được địa chỉ từ DHCP server?"
+        knowledge: "Checklist lỗi DHCP (máy rơi về `169.254.x.x` hoặc không có IP): cạn pool địa chỉ cấp phát trên DHCP server (lease exhaustion), thiếu cấu hình DHCP Relay / IP Helper trên router/L3 switch khi DHCP server nằm khác VLAN/subnet (vì gói Discover là broadcast tầng 2), dịch vụ DHCP server dừng, sai VLAN ở cổng switch hoặc bị tính năng DHCP Snooping chặn nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế thời gian thuê địa chỉ DHCP phù hợp cho mạng có thiết bị ra vào thường xuyên như thế nào?"
+        knowledge: "Cân chỉnh DHCP Lease Time theo đặc thù mạng: mạng Wi-Fi khách/quán cà phê/sự kiện có hàng trăm thiết bị ra vào nhanh cần lease time ngắn (30 phút - 2 giờ) để sớm thu hồi IP tránh cạn pool; mạng văn phòng/máy bàn ổn định nên đặt lease time dài hơn (8-24 giờ hoặc vài ngày) nhằm giảm lưu lượng gia hạn DHCP định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao địa chỉ IP riêng thường cần NAT khi truy cập Internet IPv4?"
+        knowledge: "Bối cảnh ra đời của NAT (Network Address Translation): sự cạn kiệt không gian IPv4 công cộng và quy ước các dải Private IP (RFC 1918) không được phép định tuyến trên Internet công cộng (gói tin mang nguồn private bị ISP loại bỏ hoặc không biết đường quay về); NAT tại router biên giúp hàng nghìn máy nội bộ dùng chung một hoặc ít IP công cộng để ra Internet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả cách NAT/PAT ánh xạ nhiều kết nối nội bộ ra một địa chỉ công cộng bằng các cổng như thế nào?"
+        knowledge: "Cơ chế PAT / NAPT (Port Address Translation / NAT Overload): router ghi lại bảng trạng thái phiên (NAT translation table) ánh xạ cặp `(Private_IP, Private_Port)` sang `(Public_IP, Translated_Unique_Port)` khi gói tin đi ra ngoài; khi gói phản hồi từ Internet quay về đúng cổng public đã cấp, router tra bảng để đổi ngược lại IP/Port nội bộ ban đầu và chuyển tiếp vào đúng máy trạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ nhận biết tác động của NAT đối với kết nối từ bên ngoài vào dịch vụ đặt trong mạng nội bộ ra sao?"
+        knowledge: "Tính bất đối xứng của NAT cho lưu lượng chiều vào (Inbound): các kết nối mới khởi tạo từ Internet hướng vào địa chỉ public của router mặc định sẽ bị từ chối vì bảng NAT chưa có mục ánh xạ sẵn; để máy chủ nội bộ nhận kết nối từ ngoài phải cấu hình Port Forwarding (Static NAT/DNAT), Reverse Proxy hoặc VPN/tạo đường hầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt NAT với firewall về nhiệm vụ biến đổi địa chỉ và kiểm soát lưu lượng như thế nào?"
+        knowledge: "Tách bạch chức năng NAT và Firewall (dù thường nằm chung trên cùng thiết bị biên): NAT chỉ làm nhiệm vụ viết lại địa chỉ IP/Port trong header gói tin (chỉ vô tình chặn lưu lượng vào chưa có trạng thái phiên); Firewall mới là thành phần thực thi chính sách an ninh cho phép hay chặn gói tin dựa trên danh sách quy tắc IP, cổng, giao thức và trạng thái kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Địa chỉ IPv6 và Neighbor Discovery"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích khác biệt quan trọng giữa IPv4 và IPv6 về độ dài địa chỉ, cách biểu diễn và phát hiện mạng lân cận như thế nào?"
+        knowledge: "Những thay đổi nền tảng từ IPv4 sang IPv6: không gian địa chỉ tăng từ 32-bit (thập phân chấm) lên 128-bit (8 nhóm thập lục phân cách bởi dấu hai chấm `:`), cấu trúc header đơn giản hơn loại bỏ checksum và NAT truyền thống, bỏ hoàn toàn broadcast (thay bằng multicast/anycast), và thay giao thức ARP bằng Neighbor Discovery Protocol (NDP chạy trên ICMPv6)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đọc và rút gọn một địa chỉ IPv6, đồng thời xác định phần prefix mạng như thế nào?"
+        knowledge: "Hai quy tắc rút gọn chuẩn IPv6 (RFC 5952): (1) bỏ các số `0` đứng đầu trong mỗi nhóm 16-bit (ví dụ `0db8` -> `db8`, `0000` -> `0`); (2) nén một chuỗi các nhóm toàn `0` liên tiếp dài nhất thành `::` (chỉ được dùng `::` duy nhất một lần trong một địa chỉ để tránh nhập nhằng); phần prefix mạng được xác định theo độ dài tiền tố chuẩn (thường `/64` cho một subnet LAN)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt địa chỉ IPv6 link-local, global unicast và multicast theo khả năng định tuyến ra sao?"
+        knowledge: "Ba loại địa chỉ IPv6 phổ biến: Link-Local (`fe80::/10` — tự sinh trên mọi giao diện bật IPv6, chỉ liên lạc trong phạm vi một liên kết LAN và KHÔNG bao giờ được router chuyển tiếp ra ngoài, thường làm next-hop gateway); Global Unicast (`2000::/3` — địa chỉ công cộng định tuyến toàn cầu trên Internet không cần NAT); và Multicast (`ff00::/8` — gửi nhóm thay thế cho broadcast)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả cách thiết bị IPv6 nhận thông tin mạng qua router advertisement, SLAAC hoặc DHCPv6 như thế nào?"
+        knowledge: "Ba cơ chế cấu hình địa chỉ tự động trong IPv6: Router định kỳ (hoặc theo Router Solicitation) gửi gói ICMPv6 Router Advertisement (RA) công bố prefix mạng và gateway mặc định; tùy cờ trong RA (M/O flags), thiết bị có thể tự ghép prefix với định danh giao diện qua SLAAC (Stateless Address Autoconfiguration), lấy thêm DNS qua RDNSS/Stateless DHCPv6, hoặc nhận địa chỉ tập trung từ Stateful DHCPv6."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích Neighbor Discovery thay thế các công việc liên quan ARP trong IPv6 như thế nào?"
+        knowledge: "Chức năng của Neighbor Discovery Protocol (NDP trên ICMPv6): thay thế ARP bằng cặp thông điệp Neighbor Solicitation (NS gửi tới địa chỉ solicited-node multicast gọn hơn nhiều so với broadcast toàn LAN) và Neighbor Advertisement (NA) để phân giải IPv6 -> MAC, đồng thời kiêm nhiệm phát hiện trùng địa chỉ (DAD), tìm router (RS/RA) và kiểm tra tính khả đạt lân cận (NUD)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định những sự cố nào phát sinh khi máy trạm ưu tiên IPv6 nhưng tuyến IPv6 của mạng chưa hoạt động tốt?"
+        knowledge: "Hiện tượng Broken Dual-Stack / IPv6 Blackhole: khi DNS trả về cả bản ghi AAAA lẫn A, máy trạm ưu tiên thử IPv6 trước; nếu mạng LAN cấp địa chỉ hoặc DNS có IPv6 nhưng định tuyến/firewall IPv6 ra ngoài bị đứt, ứng dụng gặp độ trễ chờ timeout trước khi fallback sang IPv4 (hoặc thất bại hẳn nếu ứng dụng không triển khai thuật toán Happy Eyeballs)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Định tuyến IP, MTU và phân mảnh gói tin"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt địa chỉ nguồn và đích ở header IP với địa chỉ MAC thay đổi trên từng chặng truyền như thế nào?"
+        knowledge: "Nguyên lý bất biến đầu-cuối của IP vs hop-by-hop của MAC: xuyên suốt hành trình qua nhiều router từ client đến server (nếu không qua NAT), địa chỉ IP nguồn và IP đích trong Packet giữ nguyên không đổi để định vị điểm cuối; ngược lại ở mỗi chặng router, frame tầng 2 cũ bị bóc bỏ và đóng lại frame mới với MAC nguồn là cổng ra của router hiện tại và MAC đích là cổng vào của router tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của TTL hoặc Hop Limit đối với việc ngăn gói tin lưu thông vô hạn trong mạng ra sao?"
+        knowledge: "Cơ chế Time To Live (IPv4) / Hop Limit (IPv6): giá trị nguyên (thường 64 hoặc 128) được giảm đi 1 đơn vị tại mỗi router đi qua; khi giảm về 0, router lập tức hủy gói tin và gửi thông điệp ICMP Time Exceeded về nguồn — vừa ngăn gói tin chạy vòng lặp vĩnh viễn làm nghẽn mạng khi có routing loop, vừa là nguyên lý hoạt động của công cụ `traceroute`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả cách router sử dụng bảng định tuyến để chọn next hop cho một địa chỉ IP đích như thế nào?"
+        knowledge: "Cơ chế tra cứu Forwarding/Routing Table: router đối chiếu IP đích của gói tin với danh sách tiền tố mạng (destination prefix/netmask) trong bảng định tuyến để xác định giao diện ra (egress interface) và địa chỉ IP trạm kế tiếp (next-hop), rồi phân giải MAC của next-hop đó để chuyển tiếp gói tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng longest-prefix match để xác định tuyến được chọn khi một địa chỉ đích khớp nhiều mục trong bảng ra sao?"
+        knowledge: "Quy tắc Longest-Prefix Match (Khớp tiền tố dài nhất): khi một IP đích thỏa mãn nhiều dòng định tuyến cùng lúc (ví dụ khớp cả tuyến mặc định `0.0.0.0/0`, tuyến tổng hợp `10.20.0.0/16` và tuyến cụ thể `10.20.30.0/24`), router luôn ưu tiên chọn mục có độ dài prefix lớn nhất (mask cụ thể nhất — `/24`) bất kể metric hay thứ tự dòng trong bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt tuyến connected, static route và default route khi đọc cấu hình của router như thế nào?"
+        knowledge: "Ba nguồn tuyến cơ bản trong bảng định tuyến: Connected/Direct Route (tự động sinh ra cho các subnet gắn trực tiếp trên giao diện mạng đang bật của router), Static Route (tuyến tĩnh do quản trị viên cấu hình thủ công trỏ một mạng đích cụ thể qua next-hop cố định) và Default Route (`0.0.0.0/0` hoặc `::/0` — tuyến bắt mọi địa chỉ chưa có tuyến cụ thể hơn, thường hướng ra Internet)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích khác biệt giữa route dùng để đến subnet trực tiếp và route qua gateway trung gian ra sao?"
+        knowledge: "So sánh Direct Delivery vs Indirect Delivery: đối với subnet trực tiếp (Connected), router chính là thành viên của mạng đích nên dùng trực tiếp ARP để gửi tới MAC của máy đích; đối với mạng ở xa qua gateway trung gian (Next-Hop), router phải đóng gói frame gửi tới MAC của router kế tiếp chứ không ARP cho IP đích cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định vì sao một máy liên lạc được trong subnet nhưng không đến được mạng khác dù DNS hoạt động như thế nào?"
+        knowledge: "Khoanh vùng lỗi liên thông liên mạng (Inter-subnet failure): kết nối nội subnet bình thường chứng tỏ card mạng, cáp/Wi-Fi và IP/mask cơ bản ổn; DNS hoạt động chứng tỏ kết nối tới DNS server ổn (có thể DNS nằm cùng LAN); lỗi không ra mạng khác thường nằm ở thiếu/sai Default Gateway trên máy trạm, thiếu route chiều đi hoặc chiều về trên router trung gian, lỗi NAT hoặc firewall chặn chiều ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích hiện tượng routing loop và cách nhận biết bằng TTL hoặc đường đi qua nhiều hop ra sao?"
+        knowledge: "Dấu hiệu Routing Loop (Router A trỏ đích X về B, còn B lại trỏ X về A): lưu lượng giữa hai router bị dội qua lại tới khi hết TTL, làm tăng đột biến CPU/băng thông đường trục; khi chạy `traceroute` sẽ thấy cùng một cặp hoặc chuỗi IP router lặp đi lặp lại liên tục ở các hop nối tiếp cho đến giới hạn hop tối đa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ so sánh định tuyến tĩnh với giao thức định tuyến động khi mạng có nhiều nhánh và liên kết dự phòng như thế nào?"
+        knowledge: "Đánh đổi Static Routing vs Dynamic Routing (OSPF, BGP): định tuyến tĩnh đơn giản, ít tốn CPU/băng thông điều khiển nhưng không tự chuyển hướng khi đứt cáp trừ phi kết hợp SLA probe và khó bảo trì khi có hàng chục chi nhánh; định tuyến động tự động học cấu trúc mạng, hội tụ tìm đường dự phòng khi có sự cố đường truyền và mở rộng tốt cho mạng lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích ở mức khái niệm cách router học tuyến từ láng giềng và chọn đường đi phù hợp ra sao?"
+        knowledge: "Nguyên lý chọn đường của giao thức định tuyến động: các router trao đổi thông tin về mạng đích với láng giềng theo hai họ chính — Distance-Vector / Path-Vector (như BGP chọn đường theo AS-Path và chính sách) và Link-State (như OSPF xây bản đồ toàn cục rồi chạy Dijkstra tìm đường ngắn nhất theo chi phí băng thông); khi cùng biết nhiều nguồn tuyến tới một đích, router chọn nguồn tin cậy hơn theo Administrative Distance trước rồi mới xét Metric."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá tác động của tuyến bất đối xứng đến firewall trạng thái và chẩn đoán kết nối như thế nào?"
+        knowledge: "Vấn đề Asymmetric Routing với Stateful Firewall: chiều đi qua Firewall A (ghi nhận trạng thái SYN) nhưng chiều về lại rẽ qua đường/Firewall B vốn chưa từng thấy gói SYN ban đầu -> Firewall B coi gói SYN-ACK/ACK chiều về là bất hợp lệ và DROP ngay lập tức; đồng thời gây khó hiểu khi chạy traceroute một chiều hoặc bắt gói chỉ thấy nửa lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định khi nào một liên kết gặp vấn đề MTU làm các gói lớn thất bại nhưng gói nhỏ vẫn đi qua ra sao?"
+        knowledge: "Triệu chứng đặc trưng của MTU Blackhole (hay gặp qua VPN, PPPoE, GRE/VXLAN tunnel vốn tốn thêm header làm giảm MTU hiệu dụng dưới 1500 byte): kết nối ping gói nhỏ, bắt tay TCP SYN/SYN-ACK và các câu lệnh ngắn đều thành công, nhưng ngay khi truyền payload lớn (như tải trang web, gửi chứng chỉ TLS hoặc SSH output dài) thì kết nối treo đứng; kiểm chứng bằng `ping -M do -s <size>` (DF bit) giảm dần kích thước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ mô tả quá trình Path MTU Discovery và vai trò của thông điệp ICMP liên quan như thế nào?"
+        knowledge: "Cơ chế Path MTU Discovery (PMTUD): phía gửi đặt cờ Don't Fragment (DF=1) trên gói IPv4 (hoặc mặc định không phân mảnh ở router trong IPv6); khi gặp chặng có MTU nhỏ hơn gói tin, router hủy gói và gửi thông điệp ICMP 'Fragmentation Needed' (Type 3 Code 4 ở IPv4) / 'Packet Too Big' (ICMPv6 Type 2) kèm giá trị MTU chặng đó về nguồn để nguồn hạ kích thước MSS/gói tin; nếu firewall chặn nhầm ICMP này sẽ gây ra PMTUD Blackhole."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt fragmentation của IPv4 với cách xử lý gói quá lớn trong đường đi IPv6 ra sao?"
+        knowledge: "Khác biệt xử lý phân mảnh gói tin: ở IPv4, cả máy gửi lẫn các router trung gian trên đường đi đều có thể cắt nhỏ gói tin nếu cờ DF=0 (tốn CPU router và giảm độ tin cậy nếu rơi 1 mảnh); ở IPv6, router trung gian TUYỆT ĐỐI không phân mảnh mà chỉ trả về ICMPv6 Packet Too Big bắt buộc máy gửi tự chia nhỏ gói ngay từ đầu qua PMTUD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ dùng ping và traceroute để nhận diện vị trí có thể gặp lỗi mà không kết luận quá mức từ một hop không phản hồi như thế nào?"
+        knowledge: "Diễn giải đúng kết quả Traceroute: một hop hiện `* * *` (request timed out) hoặc có độ trễ cao ở chặng giữa KHÔNG đồng nghĩa chắc chắn router đó đang lỗi hay mất gói nếu các hop phía sau vẫn tiếp tục đi qua bình thường và đạt độ trễ thấp — nhiều router mạng lõi đặt mức ưu tiên thấp (rate-limit) hoặc tắt trả lời ICMP Time Exceeded từ control plane trong khi chuyển tiếp data plane vẫn hoàn hảo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Giao thức TCP: Kết nối, điều khiển luồng và vòng đời"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả nhiệm vụ của tầng giao vận và cách port giúp nhiều ứng dụng cùng sử dụng một địa chỉ IP ra sao?"
+        knowledge: "Cơ chế Multiplexing và Demultiplexing ở tầng 4: sử dụng số hiệu cổng (16-bit port: well-known 0-1023, registered, ephemeral) để định danh từng tiến trình/dịch vụ; một kết nối TCP được xác định duy nhất bởi bộ 5-tuple `(Protocol, Source IP, Source Port, Dest IP, Dest Port)` cho phép hàng nghìn phiên client đồng thời chia sẻ một địa chỉ IP máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt TCP và UDP theo yêu cầu độ tin cậy, trạng thái kết nối và độ trễ như thế nào?"
+        knowledge: "So sánh hai giao thức tầng Transport: TCP hướng kết nối (connection-oriented), duy trì trạng thái hai đầu, bảo đảm truyền đủ theo đúng thứ tự (ACK, retransmission, sequence number) kèm điều khiển luồng và tắc nghẽn nhưng chịu chi phí bắt tay và Head-of-Line Blocking; UDP phi kết nối (connectionless), header chỉ 8 byte, không đảm bảo thứ tự hay gửi lại nhưng tối ưu độ trễ cho DNS, VoIP, game và nền tảng cho QUIC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả quá trình three-way handshake của TCP và ý nghĩa của các gói SYN, SYN-ACK, ACK ra sao?"
+        knowledge: "Quy trình bắt tay 3 bước thiết lập kết nối hai chiều và đồng bộ Initial Sequence Number (ISN): (1) Client gửi `SYN` kèm ISN_c và tùy chọn MSS/Window Scale; (2) Server phản hồi `SYN-ACK` xác nhận `ack = ISN_c + 1` và gửi kèm ISN_s của mình; (3) Client gửi `ACK` với `ack = ISN_s + 1` hoàn tất thiết lập và có thể mang dữ liệu ngay sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích nguyên nhân nào khiến kết nối TCP thất bại ở bước bắt tay dù máy chủ có địa chỉ IP hợp lệ?"
+        knowledge: "Chẩn đoán lỗi TCP Handshake: nếu nhận về `RST` ngay lập tức (Connection Refused) thường do không có tiến trình nào lắng nghe đúng port đó hoặc firewall chủ động từ chối; nếu treo chờ tới hết thời gian (Connection Timed Out) thường do firewall âm thầm DROP gói SYN (hoặc SYN-ACK chiều về), sai tuyến định tuyến chiều về, hoặc hàng đợi SYN/Accept backlog trên server đã tràn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích cách số thứ tự và số xác nhận trong TCP giúp phát hiện dữ liệu thiếu hoặc trùng như thế nào?"
+        knowledge: "Cơ chế byte-stream có đánh số: Sequence Number đánh dấu vị trí byte đầu tiên của segment hiện tại trong luồng dữ liệu, còn Acknowledgment Number báo cho bên gửi biết byte tiếp theo đang mong đợi (tích lũy — cumulative ACK). Nếu phía nhận nhận được segment có sequence nhảy vọt so với kỳ vọng thì phát hiện thiếu gói và phát Duplicate ACK (hoặc SACK), còn nếu nhận sequence nhỏ hơn đã ack thì bỏ qua bản trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả việc retransmission diễn ra khi gói tin hoặc ACK bị mất và ảnh hưởng tới độ trễ ra sao?"
+        knowledge: "Hai cơ chế phát hiện và truyền lại của TCP: Fast Retransmit (khi nhận 3 Duplicate ACK liên tiếp báo mất một gói ở giữa trong khi các gói sau vẫn đến — truyền lại nhanh không cần chờ hết timer) và Retransmission Timeout - RTO (khi mất hết gói hoặc mất gói cuối phải chờ hết đồng hồ RTO tính theo SRTT, tăng gấp đôi theo exponential backoff và làm tụt mạnh cửa sổ tắc nghẽn gây khựng độ trễ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt điều khiển luồng bằng receive window với điều khiển tắc nghẽn của TCP như thế nào?"
+        knowledge: "Hai cơ chế kiểm soát tốc độ độc lập của TCP: Flow Control (dùng trường `rwnd` — Receive Window do bên nhận quảng bá để ngăn bên gửi bơm dữ liệu nhanh hơn tốc độ ứng dụng bên nhận kịp đọc khỏi buffer); Congestion Control (dùng `cwnd` — Congestion Window tự ước lượng phía bên gửi qua Slow Start, Congestion Avoidance, CUBIC/BBR để tránh làm quá tải bộ đệm các router trên đường mạng). Tốc độ gửi thực tế bị giới hạn bởi `min(rwnd, cwnd)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích tác động của round-trip time và packet loss lên thông lượng của một phiên TCP như thế nào?"
+        knowledge: "Giới hạn vật lý của thông lượng TCP: theo công thức Mathis và Bandwidth-Delay Product (BDP = Bandwidth × RTT), RTT lớn làm tăng thời gian mở rộng cửa sổ ở pha Slow Start và thu hẹp tốc độ tối đa mỗi cửa sổ; ngay cả tỷ lệ packet loss rất nhỏ (0,5-1%) cũng kích hoạt giảm cửa sổ tắc nghẽn liên tục làm thông lượng rớt mạnh ở các đường truyền liên lục địa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tìm nguyên nhân thông lượng TCP thấp trên liên kết băng thông cao nhưng độ trễ lớn bằng cách nào?"
+        knowledge: "Bài toán Long Fat Network (LFN — đường truyền băng thông lớn nhưng RTT cao): nếu kích thước Receive Window / TCP socket buffer (`rmem`/`wmem`) quá nhỏ (ví dụ mặc định 64KB không đủ chứa BDP) hoặc bị tắt tùy chọn TCP Window Scaling (RFC 7323), bên gửi sẽ phải dừng chờ ACK sau mỗi 64KB dù đường mạng còn trống; kiểm tra bằng `ss -ti`, bắt gói kiểm tra `rwnd` và kích thước BDP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô tả cách TCP kết thúc kết nối và ý nghĩa của các trạng thái FIN_WAIT, CLOSE_WAIT hoặc TIME_WAIT như thế nào?"
+        knowledge: "Quy trình đóng kết nối song công 4 bước (4-way tear-down): bên chủ động đóng gửi `FIN` sang trạng thái `FIN_WAIT_1` -> nhận ACK sang `FIN_WAIT_2` -> nhận `FIN` từ đối phương, trả `ACK` cuối và giữ `TIME_WAIT` (thường 2*MSL ~ 60-120s để đảm bảo ACK cuối tới nơi và tránh gói tin trễ cũ lẫn vào kết nối mới); bên bị động nhận `FIN` chuyển sang `CLOSE_WAIT` chờ ứng dụng cục bộ gọi `close()` mới gửi `FIN` tiếp (`LAST_ACK`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định nguyên nhân nhiều kết nối TCP ở trạng thái CLOSE_WAIT hoặc TIME_WAIT trên máy chủ ra sao?"
+        knowledge: "Phân biệt hai triệu chứng socket: tích tụ hàng nghìn `CLOSE_WAIT` là lỗi rò rỉ tài nguyên (socket/connection leak) ở mã ứng dụng cục bộ (OS đã nhận FIN từ phía kia nhưng code quên gọi `close()` trong `finally`/try-with-resources); tích tụ nhiều `TIME_WAIT` xảy ra ở phía chủ động đóng kết nối liên tục với tần suất cao (thiếu HTTP Keep-Alive hoặc thiếu connection pooling khiến mở-đóng kết nối mới liên tục có thể gây cạn ephemeral port)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích vai trò của TCP keepalive, timeout và cơ chế phát hiện kết nối đã hỏng như thế nào?"
+        knowledge: "Phát hiện kết nối chết nửa vời (Half-open connection khi một đầu rút dây mạng hoặc firewall âm thầm xóa bảng NAT): TCP bình thường không gửi gói gì khi nhàn rỗi; TCP Keepalive ở tầng OS (mặc định chờ 2 giờ rất lâu trừ khi chỉnh ngắn lại) hoặc Application-level Heartbeat (ping/pong định kỳ kèm Read Timeout) giúp phát hiện kịp thời đối tác đã biến mất để thu hồi socket và connection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt cổng nguồn tạm thời và cổng đích dịch vụ khi nhiều client kết nối cùng một máy chủ ra sao?"
+        knowledge: "Vai trò Ephemeral Port vs Listening Port: máy chủ chỉ mở một cổng lắng nghe cố định (ví dụ 443), trong khi mỗi kết nối mới từ client được hệ điều hành cấp một cổng nguồn tạm thời riêng (thường trong dải `32768-60999` trên Linux); nhờ bộ 4-tuple `(src_ip, src_port, dst_ip, dst_port)` khác nhau ở `src_ip`/`src_port`, một máy chủ dễ dàng phục vụ hàng chục nghìn kết nối đồng thời trên cùng cổng 443."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Giao thức UDP, thời gian thực và hiệu năng tầng giao vận"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn UDP cho trao đổi nào và thiết kế cơ chế xử lý mất gói hoặc sai thứ tự ở tầng ứng dụng như thế nào?"
+        knowledge: "Tiêu chí chọn UDP: truy vấn hỏi-đáp đơn gọn (DNS), luồng đa phương tiện thời gian thực (VoIP/WebRTC/livestream) nơi dữ liệu trễ không còn giá trị bằng dữ liệu mới, hoặc giao thức tự chủ độ tin cậy (QUIC/HTTP3). Tầng ứng dụng trên UDP tự bổ sung số thứ tự (sequence), timestamp, jitter buffer, mã sửa lỗi FEC hoặc truyền lại chọn lọc tùy theo yêu cầu từng loại dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích ảnh hưởng của jitter và packet loss đối với cuộc gọi âm thanh hoặc video thời gian thực ra sao?"
+        knowledge: "Tác động lên trải nghiệm thời gian thực: mất gói làm đứt tiếng/vỡ hình; jitter cao làm các gói đến không đều, buộc đầu thu phải nới rộng Jitter Buffer để gom phát mượt (gây tăng độ trễ thoại tổng thể làm hai người nói đè lên nhau), còn nếu buffer quá nhỏ thì các gói đến muộn bị vứt bỏ chẳng khác gì mất gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vì sao một ứng dụng dùng UDP vẫn có thể xây dựng cơ chế tin cậy hoặc bảo mật ở lớp trên như thế nào?"
+        knowledge: "Mô hình phân lớp giao thức trên UDP (điển hình là QUIC / HTTP/3 và DTLS): các chức năng bắt tay mã hóa (TLS 1.3), đánh số gói, xác nhận chọn lọc (ACK), truyền lại gói mất và kiểm soát tắc nghẽn hoàn toàn có thể thực hiện trong không gian người dùng (user space) phía trên gói UDP thô — giúp loại bỏ Head-of-Line Blocking giữa nhiều stream độc lập và dễ nâng cấp giao thức mà không cần sửa nhân OS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh cách xử lý mất kết nối của giao thức TCP với một giao thức ứng dụng chạy trên UDP như thế nào?"
+        knowledge: "Khác biệt nhận biết mất kết nối: TCP duy trì máy trạng thái kết nối nên có thể phát hiện lỗi qua `RST`, `FIN` hoặc hết số lần truyền lại `RTO` và trả lỗi trực tiếp cho socket; UDP vốn phi kết nối (stateless) nên tự thân không biết máy kia còn sống hay không (chỉ đôi khi nhận được `ICMP Port Unreachable` nếu tiến trình đích đã đóng), buộc giao thức lớp trên phải tự thiết kế heartbeat và session timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những chỉ số nào giúp phân biệt tắc nghẽn mạng với ứng dụng đọc dữ liệu quá chậm trên TCP?"
+        knowledge: "Khoanh vùng nghẽn mạng vs Slow Receiver Application: khi mạng nghẽn, bản bắt gói/chỉ số `ss -ti` ghi nhận tỷ lệ retransmission và duplicate ACK tăng cao kèm RTT dao động trong khi `rwnd` bên nhận vẫn rộng; ngược lại khi ứng dụng đích bị treo GC hoặc xử lý chậm không đọc socket kịp, bộ đệm nhận `Recv-Q` trên máy chủ đầy lên, phía nhận quảng bá `TCP Zero Window` (`rwnd=0`) ép bên gửi ngừng truyền dù không hề mất gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Hệ thống phân giải tên miền (DNS)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của DNS trong việc ánh xạ tên miền thành địa chỉ IP phục vụ kết nối ứng dụng ra sao?"
+        knowledge: "Chức năng cốt lõi của Domain Name System (DNS): hệ thống danh bạ phân cấp phân tán ánh xạ tên miền dễ nhớ cho con người (như `api.example.com`) thành địa chỉ IPv4/IPv6 mà tầng mạng cần để định tuyến gói tin, đồng thời hỗ trợ đổi hạ tầng/IP máy chủ linh hoạt mà không cần sửa tên cấu hình ở phía người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt stub resolver, recursive resolver và authoritative DNS server theo trách nhiệm mỗi thành phần như thế nào?"
+        knowledge: "Ba vai trò trong chuỗi phân giải DNS: Stub Resolver (thành phần nhẹ tích hợp trong OS/trình duyệt chỉ biết đọc cache cục bộ và gửi truy vấn nhờ phân giải hộ tới resolver cấu hình sẵn); Recursive Resolver (do ISP/công ty hoặc 8.8.8.8/1.1.1.1 vận hành — chịu trách nhiệm đi hỏi tuần tự hệ thống phân cấp DNS thay cho client và cache kết quả); và Authoritative DNS Server (nơi lưu giữ bản ghi gốc chính thức của tên miền)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ trình bày quá trình phân giải tên miền chưa có trong cache từ máy người dùng đến bản ghi DNS cuối cùng ra sao?"
+        knowledge: "Quy trình phân giải đệ quy và lặp (Cache Miss): Stub Resolver kiểm tra file `hosts`/cache OS rồi gửi truy vấn tới Recursive Resolver -> nếu chưa có trong cache, Recursive Resolver hỏi lặp tuần tự từ Root Server (`.` trả về địa chỉ TLD `.com`) -> hỏi TLD Server (trả về bản ghi `NS` của Authoritative Server quản lý tên miền) -> hỏi Authoritative Server để lấy bản ghi `A`/`AAAA` cuối cùng, lưu cache theo TTL và trả về client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích mục đích của các bản ghi A, AAAA, CNAME, MX và NS thông qua những ví dụ nào?"
+        knowledge: "Ý nghĩa các DNS Resource Record phổ biến: `A` (ánh xạ tên miền sang địa chỉ IPv4 32-bit), `AAAA` (ánh xạ sang địa chỉ IPv6 128-bit), `CNAME` (bí danh trỏ từ tên miền này sang tên miền chuẩn khác — không đặt chung với bản ghi khác tại đỉnh domain apex), `MX` (chỉ định máy chủ nhận email của tên miền kèm độ ưu tiên) và `NS` (ủy quyền chỉ định Authoritative Name Server quản lý vùng tên miền)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả DNS cache và TTL ảnh hưởng đến thời gian chuyển dịch vụ sang IP mới như thế nào?"
+        knowledge: "Cơ chế TTL (Time To Live) trong DNS Caching: giá trị TTL (tính bằng giây) quy định thời gian tối đa Recursive Resolver và Stub Resolver được giữ bản ghi trước khi buộc phải hỏi lại Authoritative Server; khi chuẩn bị đổi IP máy chủ (cutover), cần hạ TTL xuống thấp (ví dụ 60s) trước ít nhất bằng khoảng TTL cũ (ví dụ 24 giờ trước) để tránh một bộ phận người dùng vẫn truy cập nhầm IP cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt các lỗi DNS không có tên miền, không có bản ghi phù hợp và resolver không phản hồi như thế nào?"
+        knowledge: "Diễn giải các mã phản hồi DNS chính: `NXDOMAIN` (tên miền hoàn toàn không tồn tại trên authoritative server), `NOERROR` kèm mảng `ANSWER: 0` / NODATA (tên miền có tồn tại nhưng không có đúng loại bản ghi vừa hỏi, ví dụ hỏi AAAA cho miền chỉ có A), `SERVFAIL` (lỗi từ phía resolver hoặc lỗi xác thực DNSSEC/authoritative sập), và `Timeout` (không liên lạc được với máy chủ DNS hoặc gói UDP 53 bị chặn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra vì sao trình duyệt truy cập bằng IP được nhưng thất bại khi sử dụng tên miền theo trình tự nào?"
+        knowledge: "Quy trình cô lập lỗi DNS: (1) xác nhận cấu hình DNS server trên máy trạm và file `/etc/hosts`; (2) chạy `dig`/`nslookup` hỏi thẳng resolver mặc định xem có trả đúng IP không; (3) hỏi chéo sang public resolver khác (như `8.8.8.8` / `1.1.1.1`) để phân biệt lỗi resolver cục bộ hay lỗi cấu hình bản ghi authoritative/DNSSEC của chính tên miền; (4) kiểm tra cache DNS của trình duyệt/OS hoặc vấn đề IPv6 AAAA trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích nguyên nhân hai thiết bị trong cùng mạng nhận được kết quả phân giải DNS khác nhau như thế nào?"
+        knowledge: "Các nguyên nhân lệch kết quả DNS trên cùng mạng: cấu hình `hosts` file cục bộ khác nhau, trình duyệt một máy bật DNS-over-HTTPS (DoH) vòng qua DNS nội bộ, một máy vẫn giữ cache TTL cũ chưa hết hạn, Split-Horizon DNS trả IP nội bộ vs IP công cộng tùy resolver, hoặc cơ chế GeoDNS/Round-Robin load balancing trả danh sách IP xoay vòng theo từng lượt hỏi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Những điều kiện nào khiến hoạt động trao đổi DNS sử dụng UDP hoặc TCP, và bạn sẽ quan sát sự khác biệt ra sao?"
+        knowledge: "Vai trò UDP 53 vs TCP 53 trong DNS: mặc định DNS dùng UDP cổng 53 cho tốc độ nhanh chỉ mất 1 gói hỏi-đáp; chuyển sang TCP cổng 53 khi phản hồi DNS vượt kích thước tối đa UDP (512 byte chuẩn cũ hoặc kích thước EDNS0, lúc đó gói UDP trả về gắn cờ `TC=1` Truncated yêu cầu client hỏi lại qua TCP), khi thực hiện đồng bộ vùng `AXFR/IXFR` giữa các DNS server, hoặc khi dùng DNS-over-TLS/HTTPS. Quan sát cờ `TC` và giao thức qua `dig` hoặc Wireshark."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ nhận diện ảnh hưởng của cấu hình DNS nội bộ và công cộng đến việc truy cập dịch vụ trong doanh nghiệp như thế nào?"
+        knowledge: "Quản trị Split-Horizon DNS và Search Domain trong doanh nghiệp: tách vùng phân giải nội bộ (trả IP private qua VPN/LAN) khỏi vùng công cộng (trả IP public cho người dùng ngoài); nếu máy trạm cấu hình nhầm sang Public DNS (hoặc trình duyệt tự bật DoH) sẽ không phân giải được tên miền nội bộ `*.internal` hoặc đi vòng ra ngoài công cộng bị firewall chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Bảo mật tầng truyền tải (TLS) và HTTPS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích TLS bảo vệ những thuộc tính nào của kết nối và TLS không giải quyết những loại sự cố nào?"
+        knowledge: "Ba bảo đảm an toàn của TLS (Transport Layer Security): Confidentiality (mã hóa nội dung chống nghe lén trên đường truyền), Integrity (mã xác thực AEAD chống sửa đổi gói tin giữa đường) và Authentication (xác thực danh tính máy chủ qua chứng chỉ số X.509). TLS KHÔNG chống được lỗ hổng ở chính ứng dụng/máy chủ (SQLi, XSS), tấn công DDoS tầng mạng, lừa đảo tên miền giả mạo hợp lệ (phishing có chứng chỉ hợp lệ) hay lộ khóa trên thiết bị đầu cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả trình tự khái quát của TLS handshake khi trình duyệt thiết lập HTTPS tới máy chủ như thế nào?"
+        knowledge: "Các pha chính của TLS Handshake (TLS 1.2 mất 2-RTT, TLS 1.3 rút xuống 1-RTT): ClientHello (gửi phiên bản TLS hỗ trợ, danh sách cipher suites, số ngẫu nhiên và tên miền đích SNI; ở TLS 1.3 kèm luôn key share trao đổi khóa) -> ServerHello (chọn tham số mã hóa, gửi chuỗi chứng chỉ X.509 của server và chữ ký xác thực sở hữu khóa bí mật) -> Client kiểm chứng chứng chỉ và hai bên cùng dẫn xuất khóa phiên đối xứng (session keys) để mã hóa dữ liệu ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định chứng chỉ máy chủ, chuỗi tin cậy và tên miền được kiểm tra ra sao khi thiết lập TLS?"
+        knowledge: "Quy trình xác minh X.509 Certificate phía Client: (1) kiểm tra thời hạn hiệu lực (`Not Before` - `Not After`) và trạng thái thu hồi (OCSP/CRL); (2) kiểm tra trường Subject Alternative Name (SAN) khớp chính xác với tên miền đích (SNI); (3) lần theo chuỗi chữ ký số từ Leaf Cert -> Intermediate CA(s) -> Root CA nằm trong Trust Store của OS/trình duyệt; và (4) kiểm tra chữ ký `CertificateVerify` chứng minh server thực sự nắm khóa riêng (private key)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt mã hóa khi truyền dữ liệu với xác thực danh tính máy chủ trong phiên TLS như thế nào?"
+        knowledge: "Tách bạch Encryption và Authentication trong TLS: dữ liệu vẫn có thể được mã hóa bằng mật mã đối xứng sau trao đổi khóa Diffie-Hellman (ECDHE), nhưng nếu không xác thực chứng chỉ danh tính máy chủ (ví dụ client tắt kiểm tra chứng chỉ `verify=false` hoặc chấp nhận self-signed bất kỳ), kẻ tấn công Man-in-the-Middle vẫn dễ dàng chèn chứng chỉ giả vào giữa để giải mã và đọc trọn vẹn lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích lỗi chứng chỉ hết hạn, không đúng tên miền hoặc không được tin cậy ảnh hưởng đến kết nối HTTPS ra sao?"
+        knowledge: "Ba lỗi TLS Certificate phổ biến và cách chẩn đoán (`openssl s_client -connect host:443 -servername host`): Expired Cert (quá hạn chưa gia hạn hoặc sai đồng hồ hệ thống phía client), Hostname Mismatch (tên miền truy cập không nằm trong SAN của chứng chỉ, hoặc thiếu SNI dẫn tới trả nhầm chứng chỉ mặc định) và Untrusted Chain (self-signed cert hoặc server cấu hình thiếu Intermediate CA trong chuỗi gửi về)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích sự khác biệt giữa HTTP, HTTPS, TCP và TLS trong ngăn xếp giao thức như thế nào?"
+        knowledge: "Xếp lớp giao thức của Web hiện đại: TCP đảm bảo luồng byte tin cậy tầng 4; TLS (hoặc QUIC tích hợp TLS 1.3 trên UDP cho HTTP/3) bọc phía trên TCP để tạo kênh truyền mã hóa và xác thực; HTTP là giao thức ứng dụng định nghĩa request/response ở tầng 7; và HTTPS chính là việc chạy giao thức HTTP bên trong đường hầm bảo mật TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá tác động của việc bắt tay TCP và TLS lên thời gian phản hồi của những kết nối ngắn như thế nào?"
+        knowledge: "Chi phí độ trễ khởi tạo kết nối (Connection Setup Overhead): trên kết nối HTTPS mới tinh dùng TLS 1.2, client mất 1 RTT cho TCP handshake + 2 RTT cho TLS handshake (tổng 3 RTT trước khi gửi được byte HTTP đầu tiên); với kết nối ngắn hoặc RTT liên vùng lớn (200ms), riêng thời gian bắt tay đã chiếm hơn nửa giây. Khắc phục bằng HTTP Keep-Alive / Connection Pooling, TLS 1.3 (1-RTT), TLS Session Resumption (0-RTT/tickets) hoặc HTTP/2-HTTP/3 multiplexing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt việc DNS trả đúng IP với việc máy chủ trên IP đó có thể hoàn tất bắt tay TLS như thế nào?"
+        knowledge: "Phân tách các mốc thất bại từ tên miền tới HTTPS: DNS trả đúng IP chứng tỏ tầng phân giải tên miền ổn; kết nối TCP tới cổng 443 thành công chứng tỏ định tuyến/firewall tầng 4 thông suốt; nhưng quá trình có thể vẫn gãy ở bước TLS Handshake (do sai phiên bản TLS/cipher, thiếu SNI, lỗi chuỗi chứng chỉ, hết hạn chứng chỉ hoặc proxy chặn giải mã SSL ở giữa) — công cụ `curl -v` tách bạch rõ từng pha này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Công cụ kiểm tra kết nối và phân tích gói tin (Wireshark/tcpdump)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định thứ tự kiểm tra kết nối từ cáp hoặc Wi-Fi, IP, gateway, DNS đến cổng ứng dụng khi người dùng báo mất mạng ra sao?"
+        knowledge: "Phương pháp Bottom-Up Troubleshooting (từ tầng thấp lên cao): (1) Tầng vật lý/liên kết (trạng thái link/Wi-Fi, đèn cổng); (2) Cấu hình IP/mask/gateway và bảng ARP cục bộ; (3) Khả năng tới Default Gateway rồi tới IP ngoài (loại trừ lỗi routing/NAT); (4) Phân giải DNS; (5) Kết nối TCP đến đúng IP:Port đích; (6) TLS Handshake và phản hồi tầng ứng dụng HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng lệnh xem cấu hình địa chỉ, route và DNS trên máy trạm để kiểm tra những giả thuyết lỗi nào?"
+        knowledge: "Bộ lệnh kiểm tra cấu hình cục bộ (`ip addr` / `ifconfig`, `ip route` / `route print`, `ip neigh` / `arp -a`, `resolvectl status` / `/etc/resolv.conf` / `ipconfig /all`): xác nhận giao diện có nhận IP đúng subnet hay rơi về APIPA 169.254.x.x, có tồn tại default route đúng gateway hay không, có xung đột tuyến VPN hay VPN split-tunnel sai lệch, và đang trỏ tới DNS server nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ diễn giải kết quả ping thành công, timeout hoặc unreachable mà vẫn xét đến khả năng ICMP bị chặn như thế nào?"
+        knowledge: "Ý nghĩa thực tiễn của ICMP Ping: Ping thành công chứng minh tuyến hai chiều IP và tầng vật lý thông suốt kèm đo RTT/loss cơ bản (nhưng chưa bảo đảm cổng TCP ứng dụng mở); `Destination Host/Net Unreachable` thường do router hoặc chính máy gửi báo không có route/ARP; `Request Timed Out` có thể do mất gói/rớt tuyến chiều về NHƯNG cũng rất hay gặp khi firewall cố tình chặn gói ICMP Echo dù dịch vụ TCP/HTTPS vẫn hoạt động bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng traceroute để so sánh đường đi giữa hai thời điểm và nhận diện thay đổi định tuyến như thế nào?"
+        knowledge: "Phân tích đường đi từng chặng bằng `traceroute` / `mtr`: tận dụng giá trị TTL tăng dần (1, 2, 3...) để ghi nhận địa chỉ IP và RTT tại mỗi router trên đường đi; khi so sánh bản ghi lúc mạng bình thường với lúc chậm/lỗi sẽ phát hiện tuyến bị đổi vòng sang vùng địa lý xa hơn (route flap/suboptimal BGP), tăng vọt độ trễ/mất gói bắt đầu từ một hop nhất định duy trì tới cuối (khác với hop giữa bị rate-limit ICMP), hoặc chu trình lặp routing loop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra dịch vụ đang lắng nghe đúng địa chỉ và port trên máy chủ qua những thông tin nào?"
+        knowledge: "Kiểm tra Socket Listening phía máy chủ (`ss -tulnp` / `netstat -tulnp`): xác nhận tiến trình dịch vụ đang chạy và trạng thái `LISTEN` trên đúng cổng đích, đặc biệt chú ý cột Local Address (`127.0.0.1:8080` chỉ cho phép kết nối cục bộ nội máy chứ không nhận kết nối từ mạng ngoài như `0.0.0.0:8080` hoặc IP giao diện cụ thể)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt kết nối bị từ chối ngay lập tức với kết nối bị timeout khi kiểm tra TCP port ra sao?"
+        knowledge: "Hai phản hồi TCP kiểm tra bằng `nc -vz`, `curl -v` hoặc `telnet`: Connection Refused (nhận gói `TCP RST` tức thì — chứng tỏ gói tin ĐÃ tới được máy chủ đích hoặc firewall có phản hồi chủ động nhưng không có ứng dụng nào lắng nghe ở cổng đó); Connection Timeout (gửi lại gói `SYN` nhiều lần không có phản hồi — thường do firewall DROP âm thầm gói tin, sai tuyến định tuyến hoặc mất tuyến chiều về)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dùng công cụ truy vấn DNS như dig hoặc nslookup để so sánh kết quả từ nhiều resolver như thế nào?"
+        knowledge: "Chẩn đoán DNS bằng `dig`: chạy `dig example.com` (qua resolver mặc định), `dig @1.1.1.1 example.com` và `dig @8.8.8.8 example.com` (hỏi trực tiếp các resolver công cộng), hoặc `dig +trace example.com` (theo vết từ Root -> TLD -> Authoritative); đối chiếu mục `ANSWER SECTION`, giá trị `TTL` còn lại, cờ trạng thái (`NXDOMAIN`/`SERVFAIL`) và `Query time` để tách lỗi cục bộ khỏi lỗi tên miền gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lọc và đọc gói tin trong Wireshark hoặc tcpdump để theo dõi một phiên TCP từ SYN đến phản hồi ứng dụng ra sao?"
+        knowledge: "Kỹ năng lọc và theo vết luồng Packet Capture: dùng capture filter trong `tcpdump` (như `host <ip> and port 443`) để giảm tải đĩa; trong Wireshark dùng display filter (`ip.addr == ... && tcp.port == ...` hoặc `tcp.stream eq N`, `Follow TCP Stream`) để quan sát trọn vẹn: TCP 3-way handshake (`SYN`/`SYN-ACK`/`ACK`), TLS handshake (`ClientHello`/`ServerHello`), dữ liệu ứng dụng và gói `FIN`/`RST` đóng phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định những dấu hiệu retransmission, duplicate ACK hoặc zero window trong packet capture như thế nào?"
+        knowledge: "Đọc cảnh báo chẩn đoán TCP Expert Info trong Wireshark: `TCP Retransmission` / `Fast Retransmission` (cùng Sequence Number gửi lại báo hiệu mất gói trên đường truyền); `TCP Dup ACK` (phía nhận báo thiếu phân đoạn trước đó); `TCP ZeroWindow` (phía nhận báo kích thước buffer nhận còn 0 do ứng dụng không đọc kịp); và `TCP RST` bất thường giữa phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ liên hệ thời điểm gói tin trong bản bắt lưu lượng với log ứng dụng để khoanh vùng độ trễ ra sao?"
+        knowledge: "Đo Delta Time (khoảng thời gian giữa các gói) để phân tách độ trễ mạng vs độ trễ xử lý ứng dụng: đồng bộ đồng hồ (NTP/UTC) giữa log ứng dụng và PCAP; đo thời gian từ `SYN` đến `SYN-ACK` (RTT mạng thuần túy), từ khi client gửi xong request cuối đến khi server gửi byte phản hồi đầu tiên (TTFB — phản ánh thời gian xử lý code/DB ở backend nếu client-server RTT nhỏ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt mất gói thật trên đường truyền với việc công cụ bắt gói tại máy chủ bị rơi gói do quá tải như thế nào?"
+        knowledge: "Nhận diện Packet Capture Drop (ảo giác mất gói do chính công cụ sniff): khi dừng `tcpdump`, luôn kiểm tra dòng thống kê `packets dropped by kernel` hoặc `dropped by interface`; nếu chỉ số drop tăng trong khi phiên TCP vẫn có thể giải mã trọn vẹn hoặc thiếu hẳn các gói giữa hai bên đồng thời, đó là do buffer ring của libpcap bị tràn dưới tải cao chứ không phải mạng thật làm rơi gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Chẩn đoán sự cố mạng thực tế, Firewall và nghiệm thu vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế phép thử so sánh kết nối có dây và Wi-Fi để loại trừ nguyên nhân nhiễu không dây như thế nào?"
+        knowledge: "Kiểm thử cô lập theo phương pháp A/B vật lý: giữ nguyên cùng thiết bị đích, cùng tài khoản, cùng VLAN/subnet đích nhưng cắm dây Ethernet trực tiếp vào switch/router rồi đo lại ping liên tục (`mtr`), jitter, packet loss và thông lượng (`iperf3`) để đối chiếu với kết quả qua Wi-Fi; nếu có dây ổn định hoàn toàn thì vấn đề nằm ở nhiễu sóng, kênh Wi-Fi hoặc AP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích tình huống chỉ một nhóm website không truy cập được dựa trên DNS, MTU, proxy và firewall ra sao?"
+        knowledge: "Cô lập lỗi chọn lọc theo đích đến (Partial Connectivity Failure): kiểm tra xem nhóm trang web lỗi có chung dải IP/CDN/nhà cung cấp (chứng tỏ lỗi routing BGP hoặc firewall/geo-blocking), có sử dụng chung bản ghi AAAA IPv6 bị hỏng không, có bị cấu hình PAC/HTTP Proxy hoặc DNS filtering chặn tên miền không, hoặc có phải kích thước gói/chứng chỉ vượt ngưỡng MTU tunnel (PMTUD blackhole) không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra chính sách firewall ở máy trạm, máy chủ và thiết bị mạng khi chỉ một cổng dịch vụ bị chặn như thế nào?"
+        knowledge: "Rà soát chuỗi tường lửa dọc đường đi gói tin: bắt đầu từ host-based firewall trên máy chủ (`iptables`/`nftables`/`ufw`/Windows Firewall) và máy trạm, tiếp đến Security Group / Network ACL trên hạ tầng cloud, rồi tường lửa biên/VLAN ACL giữa các phân đoạn mạng; kết hợp chạy `tcpdump` đồng thời trên máy nguồn và máy đích để xác định gói `SYN` dừng ở điểm nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá tác động của firewall trạng thái, NAT và timeout đến kết nối ứng dụng tồn tại lâu như thế nào?"
+        knowledge: "Quản trị Idle Connection Timeout trên Stateful Firewall và NAT Gateway: các thiết bị trạng thái đều duy trì bảng phiên với bộ đếm thời gian nhàn rỗi (thường 5-15 phút hoặc vài chục giây cho NAT UDP); nếu kết nối DB pool, gRPC hoặc WebSocket giữ mở nhưng im lặng vượt quá idle timeout, firewall/NAT âm thầm xóa phiên mà không báo hai đầu — khiến lần gửi kế tiếp treo chờ retransmission timeout; cần cấu hình TCP keepalive/heartbeat ứng dụng ngắn hơn idle timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thu thập những số liệu nào về throughput, latency, packet loss, jitter và lỗi giao diện để xác định xu hướng sự cố mạng?"
+        knowledge: "Thu thập chuỗi thời gian mạng phục vụ chẩn đoán xu hướng (Network Telemetry): đo RTT phân vị p50/p95/p99 và tỷ lệ packet loss/jitter định kỳ tới gateway/dịch vụ trọng yếu, tốc độ băng thông (RX/TX bytes/pps), bộ đếm lỗi tầng 1/2 trên cổng switch/NIC (`drops`, `CRC errors`, `retransmits`) và mức chiếm dụng NAT/conntrack table để đối chiếu tương quan theo giờ cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xây dựng quy trình chẩn đoán khi kết nối chập chờn chỉ xuất hiện dưới tải cao bằng những thử nghiệm nào?"
+        knowledge: "Điều tra lỗi mạng phụ thuộc tải (Load-Induced Intermittent Failure): tái lập thử nghiệm tăng tải dần (`iperf3` / HTTP load test) trong khi giám sát đồng thời queue drops (`tc`/`ethtool -S`), tỷ lệ TCP retransmits (`ss -s`), mức sử dụng bảng `nf_conntrack` trên firewall/NAT, cạn ephemeral ports / accept backlog (`ListenOverflows`) và CPU xử lý softirq/ngắt mạng trên NIC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý tình huống có thể ping gateway nhưng không truy cập được ứng dụng bằng IP và port cụ thể ra sao?"
+        knowledge: "Thu hẹp phạm vi từ lỗi liên lạc LAN sang dịch vụ đích: ping được gateway xác nhận tầng 1-3 từ máy trạm tới router đã thông; tiếp theo dùng `traceroute` xem gói đi tới đúng mạng đích chưa, kiểm tra trên máy chủ đích xem dịch vụ có đang `LISTEN` trên đúng IP (không phải `127.0.0.1`) và đúng port không, rồi dùng `tcpdump` tại máy chủ đích + kiểm tra firewall/Security Group/route chiều về để xác định gói bị chặn ở đâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đặt những tiêu chí nghiệm thu nào cho khả năng kết nối, an toàn TLS và chất lượng đường truyền trước khi đưa dịch vụ mạng vào vận hành?"
+        knowledge: "Checklist nghiệm thu Go-Live hạ tầng mạng dịch vụ: thông suốt đúng cổng/DNS nội bộ và công cộng qua mọi phân đoạn mạng được phép (và chặn đúng cổng không được phép theo nguyên tắc tối thiểu), cấu hình TLS chuẩn (TLS 1.2/1.3, chuỗi chứng chỉ đầy đủ, tự động gia hạn, không lỗi SNI), chỉ số RTT/loss/jitter đạt ngưỡng SLA dưới tải đỉnh có liên kết dự phòng failover, và đầy đủ giám sát/cảnh báo lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

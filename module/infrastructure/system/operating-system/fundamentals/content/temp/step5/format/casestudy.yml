@@ -1,0 +1,411 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kernel, User/Kernel Mode và System Calls"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng xử lý ảnh chạy trong user mode nhưng cần truy cập thiết bị camera; nhóm phát triển cố đọc trực tiếp thanh ghi phần cứng và gặp lỗi quyền, chưa hiểu vai trò kernel và system call trong việc cung cấp giao diện an toàn."
+        resolve: "Chuyển toàn bộ thao tác giao tiếp camera sang sử dụng driver và giao diện thiết bị chuẩn của hệ điều hành (như mở `/dev/video*` qua các system call `open`/`ioctl`/`mmap` của V4L2 hoặc thư viện user-space được phân quyền nhóm `video`), tuyệt đối không đọc/ghi trực tiếp địa chỉ thanh ghi phần cứng từ ứng dụng user mode."
+        knowledge: "CPU thực thi ranh giới đặc quyền phần cứng giữa User Mode (đặc quyền thấp) và Kernel Mode (đặc quyền cao). Chỉ kernel và device driver mới được phép truy cập trực tiếp thanh ghi I/O phần cứng; ứng dụng user mode phải thông qua system call để kernel kiểm tra quyền, cô lập lỗi và điều phối truy cập thiết bị an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chương trình gọi open() thành công nhưng read() trả lỗi Permission denied; nhóm chỉ kiểm tra quyền của tiến trình mà chưa phân biệt kiểm tra quyền ở user space với quyết định truy cập của kernel."
+        resolve: "Kiểm tra lại cờ chế độ mở file trong `open()` (như mở bằng `O_WRONLY` rồi gọi `read()`), kiểm tra chính sách kiểm soát truy cập bắt buộc của kernel (SELinux/AppArmor audit log qua `dmesg`/`ausearch`), cơ chế khóa tệp hoặc phân quyền đặc thù của thiết bị/FUSE mount mà tiến trình đang đọc."
+        knowledge: "Kiểm tra quyền sở hữu tệp truyền thống (DAC) diễn ra tại thời điểm `open()`, nhưng kernel vẫn tiếp tục kiểm tra cờ chế độ của file description và các hook bảo mật mở rộng (LSM như SELinux/AppArmor hoặc ràng buộc driver thiết bị) ngay lúc thực thi từng system call `read()`/`write()` chứ không tin tưởng kiểm tra ở user space."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API của ứng dụng phản hồi chậm sau khi tăng số lần gọi stat() và gettimeofday(); profiler cho thấy thời gian chuyển sang kernel mode tăng, đội phát triển cần xác định chi phí system call và cơ hội gom thao tác."
+        resolve: "Giảm tần suất gọi syscall bằng cách lưu đệm (cache) kết quả `stat()` trong khoảng thời gian hợp lý hoặc gom thao tác đọc/ghi thành batch (`readv`/`writev`), và sử dụng cơ chế `vDSO` (như `clock_gettime()` chuẩn trên Linux hiện đại) để đọc thời gian ngay trong user space mà không chuyển ngữ cảnh vào kernel."
+        knowledge: "Mỗi system call truyền thống buộc CPU chuyển từ User Mode sang Kernel Mode (trap), lưu/phục hồi ngữ cảnh thanh ghi và làm suy giảm hiệu quả CPU cache/TLB. Khi gọi hàng trăm nghìn lần trên mỗi yêu cầu API, tổng chi phí chuyển chế độ (mode switching overhead) trở thành nút thắt hiệu năng chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tiến trình ghi file bằng write() rồi báo hoàn tất, nhưng sau khi máy mất điện dữ liệu cuối cùng không có trên đĩa; nhóm nhầm lẫn giữa dữ liệu đã vào page cache và dữ liệu đã được đồng bộ bền vững."
+        resolve: "Gọi tường minh `fsync()` (hoặc `fdatasync()`, hay mở tệp với cờ `O_SYNC`/`O_DSYNC`) ngay sau khi ghi các bản ghi yêu cầu độ bền vững cao và `fsync()` cả thư mục cha sau khi tạo/đổi tên tệp, đồng thời bảo đảm ổ đĩa và filesystem không tắt cơ chế write barrier."
+        knowledge: "Lời gọi `write()` thông thường chỉ sao chép dữ liệu từ bộ đệm user-space vào **page cache** trong RAM của kernel rồi trả về ngay (write-back caching). Kernel đẩy các trang bẩn (dirty pages) xuống thiết bị lưu trữ vật lý bất đồng bộ theo chu kỳ sau đó, nên dữ liệu chưa `fsync()` sẽ mất khi mất điện đột ngột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Chương trình gọi một system call với con trỏ không hợp lệ; kernel trả lỗi thay vì để tiến trình đọc tùy ý bộ nhớ kernel, minh họa ranh giới bảo vệ giữa user mode và kernel mode."
+        resolve: "Khắc phục lỗi quản lý bộ nhớ trong ứng dụng user-space (tránh truyền con trỏ NULL, con trỏ đã giải phóng hoặc vượt ngoài vùng cấp phát, sử dụng công cụ như AddressSanitizer và `strace` để truy vết vị trí truyền sai địa chỉ) và luôn kiểm tra mã lỗi `EFAULT` trả về từ system call."
+        knowledge: "Trước khi sao chép dữ liệu giữa hai không gian địa chỉ, kernel kiểm tra nghiêm ngặt mọi con trỏ do tiến trình user truyền vào qua các hàm chuyên dụng (`copy_from_user`/`copy_to_user`) để bảo đảm địa chỉ nằm trong không gian ảo hợp lệ của tiến trình đó. Cơ chế này ngăn tiến trình user đọc trộm hoặc ghi đè bộ nhớ kernel và chỉ trả về lỗi `EFAULT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tiến trình bị treo trong trạng thái uninterruptible sleep khi thiết bị lưu trữ không phản hồi; lệnh kill thông thường chưa kết thúc tiến trình và đội vận hành cần xác định nó đang chờ I/O trong kernel."
+        resolve: "Kiểm tra dấu vết ngăn xếp kernel của tiến trình (`/proc/<pid>/stack`, `dmesg`, `iostat`) để xác nhận thiết bị lưu trữ hoặc mount mạng (như NFS hard mount) đang bị treo, sau đó khôi phục phần cứng/kết nối lưu trữ hoặc xử lý ngắt kết nối thiết bị lỗi (`umount -f -l` cho mount mạng treo) thay vì gửi lặp `kill -9` vốn vô hiệu khi tiến trình ở trạng thái `D`."
+        knowledge: "Tiến trình ở trạng thái `D` (Uninterruptible Sleep / `TASK_UNINTERRUPTIBLE`) đang chờ hoàn tất một tác vụ phần cứng sâu trong kernel và không phản ứng với bất kỳ tín hiệu nào (kể cả `SIGKILL`) nhằm tránh làm hỏng cấu trúc dữ liệu nội bộ của driver/kernel. Signal chỉ được xử lý sau khi lời gọi kernel trả về hoặc hết timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tiến trình, Luồng, Đồng bộ hóa và Lập lịch CPU"
+    cases:
+      - index: 0
+        situation: "Ứng dụng tạo tiến trình con bằng fork() rồi gọi exec(); nhóm kỳ vọng exec tạo PID mới nhưng thấy PID giữ nguyên và không hiểu sự khác nhau giữa tạo tiến trình và thay image chương trình."
+        resolve: "Thiết kế luồng chạy chuẩn UNIX: gọi `fork()` để tạo bản sao tiến trình con (mang PID mới), sau đó gọi `execve()`/`exec*()` bên trong nhánh tiến trình con (`pid == 0`) để thay thế chương trình thực thi, còn tiến trình cha giữ nguyên PID cũ gọi `waitpid()` theo dõi và thu hồi tiến trình con."
+        knowledge: "`fork()` là system call duy nhất tạo ra tiến trình mới (cấp phát PCB mới, không gian địa chỉ mới và PID mới), trong khi `exec()` không tạo tiến trình mới mà thay thế toàn bộ mã lệnh, heap và stack của tiến trình hiện tại bằng tệp thực thi mới nhưng vẫn giữ nguyên PID và các file descriptor chưa đánh dấu `FD_CLOEXEC`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tiến trình cha tạo nhiều worker nhưng không thu hồi trạng thái tiến trình con đã kết thúc; danh sách process xuất hiện nhiều zombie dù các worker không còn chạy."
+        resolve: "Bổ sung lời gọi `wait()` hoặc vòng lặp `waitpid(-1, &status, WNOHANG)` trong tiến trình cha (thường đặt trong bộ xử lý tín hiệu `SIGCHLD` hoặc vòng lặp sự kiện chính), hoặc cấu hình `SIGCHLD` với hành động `SIG_IGN` / cờ `SA_NOCLDWAIT` nếu tiến trình cha không cần đọc mã thoát của con."
+        knowledge: "Khi tiến trình con kết thúc, kernel giải phóng bộ nhớ và file descriptor của nó nhưng giữ lại mục nhập trong bảng tiến trình (chứa PID và exit code) ở trạng thái Zombie (`Z`) để chờ tiến trình cha thu hồi qua `wait()`. Zombie không tốn RAM dữ liệu nhưng tích tụ nhiều sẽ làm cạn bảng PID toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một daemon cha thoát trước khi tiến trình con kết thúc; tiến trình con được nhận bởi tiến trình init hoặc subreaper và nhóm cần giải thích vòng đời orphan process."
+        resolve: "Nếu tiến trình con được thiết kế chạy nền độc lập, chủ động tách phiên (`setsid()`) để `init`/PID 1 (hoặc systemd subreaper) quản lý và tự động thu hồi trạng thái khi con thoát; ngược lại, nếu tiến trình con bắt buộc phải kết thúc theo cha, bật `prctl(PR_SET_PDEATHSIG, SIGTERM)` hoặc dùng pipe giám sát để con tự thoát sạch sẽ khi cha chết."
+        knowledge: "Hệ điều hành không cho phép tiến trình tồn tại thiếu cha; khi tiến trình cha kết thúc trước, mọi tiến trình con trở thành orphan process và được kernel gán lại cha mới là PID 1 (`init`/`systemd`) hoặc tiến trình `subreaper` gần nhất (`PR_SET_CHILD_SUBREAPER`), bảo đảm luôn có tiến trình gọi `wait()` khi các tiến trình con kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một chương trình dùng fork() trước khi tạo nhiều thread rồi thực hiện thao tác khóa ở tiến trình con; tiến trình con bị deadlock vì trạng thái mutex của các thread không còn tồn tại sau fork."
+        resolve: "Thay đổi trình tự khởi tạo để gọi `fork()` **trước** khi sinh các luồng phụ; nếu buộc phải `fork()` trong tiến trình đang đa luồng, chỉ thực thi các hàm async-signal-safe rồi gọi ngay `exec()`, hoặc đăng ký xử lý qua `pthread_atfork()` để đồng bộ và khởi tạo lại mutex an toàn ở tiến trình con."
+        knowledge: "Theo chuẩn POSIX, `fork()` trong tiến trình đa luồng chỉ sao chép duy nhất luồng đang gọi `fork()` sang tiến trình con; toàn bộ các luồng khác biến mất tức thì nhưng vùng nhớ (cùng trạng thái mutex đang bị các luồng đó khóa) vẫn giữ nguyên trong tiến trình con, khiến bất kỳ lời gọi `lock()` nào vào mutex đó bị deadlock vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng tạo hàng nghìn process ngắn hạn cho từng tác vụ; chi phí tạo process và chuyển ngữ cảnh cao hơn mô hình thread pool, làm throughput giảm khi tải tăng."
+        resolve: "Chuyển sang mô hình **Thread Pool** hoặc **Worker Process Pool** khởi tạo sẵn một số lượng worker cố định tái sử dụng qua hàng đợi công việc, kết hợp mô hình event-driven/non-blocking I/O cho tác vụ mạng để tránh chi phí tạo lập và hủy bỏ tiến trình liên tục theo từng request."
+        knowledge: "Khởi tạo một tiến trình mới đòi hỏi kernel cấp phát bảng trang bộ nhớ ảo, cấu trúc PCB và bảng file descriptor mới, đồng thời chuyển ngữ cảnh giữa các tiến trình làm mất dữ liệu TLB và CPU cache nhiều hơn so với các luồng chia sẻ chung không gian địa chỉ trong một thread pool."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ dùng thread pool cố định nhưng một số thread chờ I/O bên ngoài quá lâu; hàng đợi tác vụ tăng dù CPU còn nhàn, vì số worker sẵn sàng xử lý bị cạn."
+        resolve: "Tách riêng thread pool cho tác vụ I/O-bound và CPU-bound, đặt timeout mạng/đọc nghiêm ngặt cho mọi lời gọi I/O đồng bộ, hoặc chuyển sang kiến trúc **Non-blocking / Asynchronous I/O** (dùng `epoll`/`kqueue`/`io_uring` hay coroutine) để một số lượng nhỏ luồng xử lý hàng loạt kết nối chờ I/O đồng thời."
+        knowledge: "Trong mô hình thread pool đồng bộ, khi một luồng thực hiện I/O chặn (blocking I/O), kernel chuyển luồng đó sang trạng thái ngủ (`SLEEP`) để chờ dữ liệu về. Khi toàn bộ worker trong pool cùng ngủ chờ I/O chậm, CPU hoàn toàn nhàn rỗi nhưng không còn luồng nào ở trạng thái sẵn sàng rút tác vụ mới từ hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hai thread cùng tăng biến đếm dùng chung mà không đồng bộ; tổng số tác vụ hoàn tất thấp hơn số request thực tế do race condition trong vùng dữ liệu chia sẻ."
+        resolve: "Thay thế thao tác tăng biến đếm thông thường bằng phép toán nguyên tử phần cứng (`atomic` increment như `std::atomic` / `AtomicLong`), bọc vùng găng bằng `mutex` nếu cần cập nhật đồng bộ nhiều biến, hoặc dùng biến đếm cục bộ theo từng thread (`thread-local`) rồi tổng hợp lại."
+        knowledge: "Phép tăng biến đếm gồm ba bước tách biệt ở mức lệnh máy (đọc giá trị từ RAM, cộng 1 ở thanh ghi, ghi lại RAM). Khi hai luồng chạy song song hoặc xen kẽ không đồng bộ trên cùng địa chỉ nhớ, cả hai có thể đọc cùng một giá trị cũ và ghi đè kết quả của nhau (race condition / lost update)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hai thread giữ hai mutex theo thứ tự ngược nhau; mỗi thread chờ khóa mà thread kia đang giữ, khiến ứng dụng deadlock dù CPU gần như không hoạt động."
+        resolve: "Áp đặt quy tắc **thứ tự khóa nhất quán toàn cục (lock ordering)** buộc tất cả các luồng luôn lấy khóa theo cùng thứ tự cố định (ví dụ luôn khóa `Mutex A` trước `Mutex B`), hoặc dùng `pthread_mutex_trylock()` kèm nhả khóa và chờ backoff khi không lấy đủ bộ khóa cần thiết."
+        knowledge: "Deadlock hình thành khi hội đủ 4 điều kiện (loại trừ lẫn nhau, giữ và chờ, không tước đoạt, chờ đợi vòng tròn). Việc hai luồng lấy hai khóa theo thứ tự ngược chiều tạo thành chu trình chờ đợi vòng tròn (Circular Wait), đưa cả hai luồng vào trạng thái ngủ chờ vô tận nên CPU giảm về gần 0%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một thread ưu tiên thấp giữ mutex trong khi thread ưu tiên cao cần mutex đó và thread ưu tiên trung bình liên tục chạy; hệ thống gặp priority inversion và tác vụ thời gian thực trễ deadline."
+        resolve: "Bật cơ chế **Priority Inheritance** (`PTHREAD_PRIO_INHERIT`) hoặc **Priority Ceiling** trên mutex (trên hệ thống hỗ trợ lập lịch thời gian thực), đồng thời rút ngắn tối đa đoạn mã găng giữ khóa và tránh thực hiện lời gọi chặn hoặc I/O bên trong vùng khóa."
+        knowledge: "Priority Inversion xảy ra khi một luồng ưu tiên trung bình chen ngang chiếm CPU của luồng ưu tiên thấp đang giữ mutex, làm luồng ưu tiên cao phải chờ gián tiếp không xác định. Priority Inheritance khắc phục bằng cách tạm nâng mức ưu tiên của luồng giữ khóa lên ngang bằng luồng ưu tiên cao đang chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một worker có mức ưu tiên thấp liên tục bị các tác vụ ưu tiên cao chiếm CPU; worker gần như không tiến triển và nhóm cần phân biệt starvation với deadlock."
+        resolve: "Áp dụng chính sách lập lịch công bằng (`SCHED_OTHER`/CFS với giá trị `nice` cân đối thay vì dùng lịch thời gian thực cứng `SCHED_FIFO` cho mọi tác vụ nặng), bật cơ chế **aging** tăng dần độ ưu tiên theo thời gian chờ, hoặc giới hạn băng thông CPU (`sched_rt_runtime_us` / cgroup quota) cho các tác vụ ưu tiên cao."
+        knowledge: "Khác với Deadlock (luồng bị chặn ngủ chờ khóa không bao giờ mở), **Starvation** xảy ra khi luồng vẫn ở trạng thái sẵn sàng chạy (`RUNNABLE`) nhưng liên tục bị bộ lập lịch gạt lại vì luôn có các tác vụ ưu tiên cao hơn đứng trước trong hàng đợi CPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một ứng dụng đa luồng tạo quá nhiều thread so với số lõi CPU; context switching tăng và cache locality giảm khiến thời gian hoàn tất công việc dài hơn khi tăng concurrency."
+        resolve: "Giới hạn số lượng luồng xử lý CPU-bound gần với số lõi CPU vật lý (`N` hoặc `N + 1`), gom các tác vụ nhỏ vào hàng đợi của thread pool kích thước cố định, và dùng mô hình bất đồng bộ (async/event-driven) cho các tác vụ chờ mạng thay vì nhân bản số luồng vượt quá số core."
+        knowledge: "Khi số lượng luồng runnable vượt xa số nhân CPU, bộ lập lịch phải liên tục chuyển ngữ cảnh (lưu/tải thanh ghi, chuyển ngăn xếp, đẩy dữ liệu nóng khỏi CPU L1/L2 cache và gây TLB miss), làm chi phí điều phối và suy giảm cache locality triệt tiêu lợi ích song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Máy chủ có CPU nhiều lõi nhưng một thread xử lý request nóng bị giới hạn trên một lõi; tổng CPU toàn máy thấp trong khi một core bão hòa và latency tăng."
+        resolve: "Phân tách tác vụ nóng ra nhiều worker chạy song song qua các nhân CPU (dùng multi-threading/sharding dữ liệu theo khóa hoặc bật `SO_REUSEPORT` cho nhiều worker cùng xử lý socket), loại bỏ nút thắt khóa toàn cục (global lock) và kiểm tra `taskset`/CPU affinity không trói ứng dụng vào một lõi duy nhất."
+        knowledge: "Một luồng thực thi đơn lẻ tại một thời điểm chỉ chạy được trên tối đa một lõi CPU logic. Do đó trên máy chủ nhiều nhân, mức sử dụng CPU tổng toàn máy hiển thị thấp trong khi luồng đơn đó đã bão hòa 100% một lõi và tạo hàng đợi tăng độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một tác vụ batch chạy lâu làm tương tác desktop giật; nhóm điều tra cần hiểu scheduler chia CPU giữa process runnable và tác động của time slice, priority cùng tải hệ thống."
+        resolve: "Hạ mức độ ưu tiên của tiến trình batch bằng `nice` (`nice -n 19` hoặc chính sách `SCHED_BATCH`/`SCHED_IDLE`), kết hợp `ionice` giảm ưu tiên I/O đĩa và giới hạn tài nguyên cgroup nếu cần, giúp các tiến trình tương tác UI nhận thời lượng CPU ngay lập tức với độ trễ đánh thức thấp."
+        knowledge: "Bộ lập lịch chia CPU (như Linux CFS/EEVDF) phân phối time slice cho mọi tiến trình `RUNNABLE` dựa trên trọng số ưu tiên (`nice`) và thời gian chạy tích lũy. Khi số lượng tiến trình batch `RUNNABLE` tăng cao ở cùng mức ưu tiên hoặc gây tranh chấp I/O/bộ nhớ, độ trễ chờ đến lượt CPU của các tác vụ tương tác tăng lên gây giật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Tiến trình sử dụng CPU cao nhưng không có request mới; vòng lặp retry không có backoff liên tục giữ trạng thái runnable và chiếm thời gian CPU của các dịch vụ khác."
+        resolve: "Bổ sung khoảng nghỉ có giới hạn tăng dần (**exponential backoff với jitter**) vào vòng lặp retry khi gặp lỗi, hoặc chuyển sang cơ chế chờ chặn hướng sự kiện (condition variable, `epoll`, timerfd) để tiến trình chuyển sang trạng thái ngủ (`SLEEP`) nhường CPU khi chưa có dữ liệu mới."
+        knowledge: "Vòng lặp retry liên tục không có lời gọi chặn (busy-waiting) giữ cho luồng luôn nằm trong hàng đợi `RUNNABLE`, khiến bộ lập lịch cấp phát liên tục hết time slice CPU cho các vòng lặp rỗng đó và tranh chấp tài nguyên tính toán với các dịch vụ khác trên cùng host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý Bộ nhớ Ảo, Page Fault, Swap và Shared Memory"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng cấp phát vùng bộ nhớ ảo (virtual memory) lớn nhưng chỉ chạm vào một phần nhỏ; nhóm thấy virtual size cao và kết luận máy sắp hết RAM dù resident set size còn thấp."
+        resolve: "Sử dụng đúng chỉ số đo bộ nhớ vật lý thực tế gồm **RSS** (Resident Set Size), **PSS** (Proportional Set Size) và `cgroup memory.current` để đánh giá mức tiêu thụ RAM thay vì chỉ số **VSZ** (Virtual Size), đồng thời kiểm tra cấu hình `vm.overcommit_memory` khi ứng dụng có nhu cầu dự trữ vùng địa chỉ ảo lớn."
+        knowledge: "Hệ điều hành cấp phát bộ nhớ theo cơ chế **demand paging** (cấp phát lười): lời gọi `malloc()` hoặc `mmap()` chỉ đăng ký dải địa chỉ ảo trong bảng trang (làm tăng VSZ) và chỉ cấp phát khung trang RAM vật lý thật (làm tăng RSS) ở thời điểm ứng dụng chạm tới trang nhớ đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Tiến trình tăng RSS dần sau mỗi yêu cầu và không giảm khi tải hạ; nhóm cần phân biệt memory leak với allocator giữ lại heap đã cấp phát để tái sử dụng."
+        resolve: "Dùng công cụ profiling heap (`jemalloc`/`tcmalloc` profiler, `valgrind`, `pprof` hoặc theo dõi live heap sau Full GC) để kiểm tra xem tổng bộ nhớ còn đang giữ tham chiếu tăng liên tục (memory leak thật) hay đã được giải phóng về allocator ở dạng vùng rảnh (free arenas); nếu do allocator giữ đệm quá lớn, cấu hình `malloc_trim()` hoặc hạ `dirty_decay_ms`."
+        knowledge: "Các allocator user-space (`glibc malloc`, `jemalloc`) thường giữ lại các trang bộ nhớ đã `free()` trong heap cục bộ để phục vụ nhanh các yêu cầu cấp phát kế tiếp thay vì gọi ngay `munmap`/`brk` trả về kernel. Do đó RSS tăng đến mức đỉnh rồi đi ngang là bình thường, khác với memory leak làm lượng cấp phát sống tăng vô hạn dẫn tới OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Máy Linux còn nhiều bộ nhớ khả dụng theo cách nhìn ứng dụng nhưng một tiến trình bị OOM-kill; đội vận hành chưa xem xét cgroup memory limit và tổng mức tiêu thụ trong container."
+        resolve: "Kiểm tra giới hạn bộ nhớ cgroup của container (`/sys/fs/cgroup/memory.max`, `memory.events` mục `oom_kill` và `dmesg`), cấu hình runtime ứng dụng (như JVM `-Xmx`, Go `GOMEMLIMIT`) bám theo giới hạn cgroup thay vì RAM máy chủ vật lý, và cấp thêm khoảng dự phòng cho bộ nhớ off-heap/page cache."
+        knowledge: "Kernel Linux thực thi hạn mức cgroup độc lập cho từng container: khi tổng RAM sử dụng (anonymous memory cộng page cache thuộc cgroup) chạm trần `memory.max`, **cgroup OOM killer** kích hoạt chấm dứt tiến trình bên trong container dù tổng RAM trống trên host vẫn còn nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng truy cập vùng nhớ vừa được mmap nhưng gặp page fault lần đầu; nhóm tưởng page fault luôn là lỗi, chưa phân biệt minor fault với major fault cần đọc dữ liệu từ storage."
+        resolve: "Theo dõi tách biệt hai chỉ số `minflt` (minor fault) và `majflt` (major fault) trên `ps`/`pidstat` để đánh giá đúng tải I/O đĩa; đối với ứng dụng cực nhạy độ trễ cần tránh ngay cả minor fault trong pha xử lý nóng, sử dụng `MAP_POPULATE` hoặc chạm trước các trang kết hợp `mlockall()` lúc khởi động."
+        knowledge: "**Minor page fault** chỉ đơn giản cập nhật ánh xạ bảng trang tới khung RAM đã có sẵn trong bộ nhớ (hoặc trang zero mới từ kernel) nên rất nhanh và không chạm đĩa; ngược lại **Major page fault** xảy ra khi trang chưa có trong RAM, buộc kernel phải dừng luồng đọc dữ liệu từ ổ đĩa hoặc vùng swap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Chương trình truy cập mảng lớn theo thứ tự ngẫu nhiên và phát sinh nhiều major page fault; hiệu năng giảm mạnh do working set vượt bộ nhớ vật lý và hệ thống phải đọc trang từ swap."
+        resolve: "Mở rộng RAM vật lý đủ chứa working set hoặc tái cấu trúc thuật toán chia nhỏ xử lý theo khối tuần tự (cache/locality-friendly, tránh quét ngẫu nhiên mảng lớn hơn RAM), dùng HugePages để giảm áp lực TLB và hạn chế tối đa để dữ liệu nóng bị đẩy ra swap."
+        knowledge: "Khi tập trang dữ liệu truy cập thường xuyên (working set) vượt quá dung lượng RAM khả dụng, thuật toán thay thế trang liên tục đẩy các trang vừa dùng ra đĩa swap rồi ngay sau đó lại gặp major page fault phải đọc lại (thrashing), kéo hiệu năng truy cập bộ nhớ xuống tốc độ I/O đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Máy chủ bắt đầu swap mạnh khi nhiều tiến trình hoạt động đồng thời; CPU không cao nhưng latency tăng vì hệ thống liên tục đưa trang ra vào bộ nhớ."
+        resolve: "Phân tích bằng `vmstat` (`si`/`so`), `sar -W` và `/proc/pressure/memory` (PSI) để định vị tiến trình ngốn RAM, giảm số worker chạy đồng thời hoặc bổ sung RAM, hạ `vm.swappiness` cho máy chủ ứng dụng độ trễ thấp và thiết lập cgroup memory limit để cô lập tiến trình ngốn bộ nhớ bất thường."
+        knowledge: "Trong trạng thái swap thrashing, các tiến trình liên tục bị chặn ở trạng thái chờ I/O để hoàn tất major page fault đọc trang từ swap vào RAM, nên CPU ở trạng thái idle cao nhưng độ trễ phản hồi toàn hệ thống tăng vọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hai tiến trình fork() từ cùng một tiến trình lớn; ban đầu bộ nhớ không nhân đôi do copy-on-write, nhưng khi cả hai ghi vào nhiều trang, mức sử dụng RAM tăng nhanh."
+        resolve: "Hạn chế các thao tác ghi sửa đổi lên vùng bộ nhớ heap lớn dùng chung sau khi `fork()` (ví dụ tắt/trì hoãn thu gom rác chạm vào mọi trang heap ở tiến trình con, tránh cập nhật metadata trên trang chia sẻ), cân nhắc tắt Transparent HugePages (THP) với workload fork-heavy (một lần ghi nhân bản trang 2MB thay vì 4KB) và dự trù đủ RAM cho trường hợp phân tách trang."
+        knowledge: "Kỹ thuật **Copy-on-Write (COW)** cho phép tiến trình cha và con chia sẻ các khung trang vật lý ở chế độ chỉ đọc ngay sau `fork()`. Mỗi lần một bên thực hiện lệnh ghi vào bất kỳ vị trí nào trên trang dùng chung, kernel kích hoạt page fault cấp phát trang vật lý mới và sao chép toàn bộ trang đó cho tiến trình ghi, làm RAM tăng dần theo số trang bị sửa đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng dùng mmap để đọc file lớn nhưng giữ mapping lâu sau khi file bị truncate; truy cập vùng mapping vượt kích thước file gây SIGBUS và tiến trình kết thúc bất ngờ."
+        resolve: "Không thực hiện `truncate()` tại chỗ lên tệp đang có tiến trình khác giữ `mmap` (thay bằng cơ chế ghi ra tệp tạm rồi `rename()` nguyên tử để tiến trình cũ giữ nguyên inode gốc cho tới khi đóng mapping), hoặc dùng khóa tệp và kiểm tra kích thước tệp, hoặc chuyển sang đọc bằng `pread()`/`read()` chuẩn vốn trả về EOF an toàn thay vì crash."
+        knowledge: "`mmap` ánh xạ trực tiếp nội dung đĩa của tệp vào không gian địa chỉ ảo; khi tệp bị thu nhỏ bởi `truncate()`, các trang ảo vượt quá kích thước tệp mới mất vùng lưu trữ hậu thuẫn (backing store). Truy cập vào phần địa chỉ không hợp lệ này khiến kernel gửi tín hiệu **`SIGBUS`** làm tiến trình sập ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng ghi dữ liệu qua nhiều buffer nhưng không flush đúng thời điểm; khi crash, dữ liệu ở user-space buffer mất dù nhóm tin rằng write đã được gọi."
+        resolve: "Gọi tường minh `fflush()` (hoặc phương thức `.flush()` của thư viện I/O) ngay sau mỗi bản ghi quan trọng để đẩy dữ liệu từ vùng đệm user-space xuống kernel qua syscall `write()`, dùng chế độ unbuffered/line-buffered cho log sự cố, và gọi thêm `fsync()` nếu cần bảo đảm an toàn qua sự cố mất điện máy chủ."
+        knowledge: "Các thư viện I/O chuẩn (`stdio`, buffered streams) giữ một bộ đệm ở vùng nhớ user-space nhằm gom nhiều lệnh ghi nhỏ thành một system call `write()` lớn để tối ưu hiệu năng. Nếu tiến trình crash trước khi bộ đệm đầy hoặc được `fflush()`, dữ liệu chưa chuyển sang kernel sẽ mất cùng không gian bộ nhớ tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm dùng shared memory để trao đổi dữ liệu giữa các process nhưng không có cơ chế đồng bộ; reader quan sát cấu trúc đang được writer cập nhật và nhận trạng thái không nhất quán."
+        resolve: "Bổ sung cơ chế đồng bộ hóa liên tiến trình đi kèm vùng nhớ chia sẻ `shm`: dùng POSIX semaphore, mutex chia sẻ liên tiến trình (`PTHREAD_PROCESS_SHARED` đặt trong chính vùng shared memory), `futex`, hoặc triển khai cấu trúc lock-free ring buffer sử dụng phép toán `atomic` với thứ tự bộ nhớ acquire-release."
+        knowledge: "Shared memory chỉ ánh xạ chung các khung trang RAM vật lý vào không gian địa chỉ ảo của nhiều tiến trình mà không cung cấp cơ chế khóa hay thứ tự thực thi. Nếu thiếu đồng bộ hóa và memory barriers, reader có thể đọc trúng cấu trúc dữ liệu đang được writer cập nhật dở dang (torn read / race condition)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Hệ thống tệp, Inodes, File Descriptors và Phân quyền"
+    cases:
+      - index: 0
+        situation: "Một tiến trình mở file liên tục nhưng không đóng descriptor; sau nhiều giờ, open() thất bại với Too many open files dù dung lượng đĩa còn nhiều."
+        resolve: "Kiểm tra số lượng và danh sách file descriptor đang mở bằng `lsof -p <pid>` hoặc `/proc/<pid>/fd`, sửa mã nguồn dùng cơ chế tự động đóng tài nguyên (`try-with-resources`, `with`, `defer close()`, RAII) ở mọi nhánh ngoại lệ để không rò rỉ FD, sau đó mới cấu hình tăng `LimitNOFILE`/`ulimit -n` phù hợp với tải đồng thời."
+        knowledge: "Mỗi tiến trình có hạn mức file descriptor mở tối đa (`RLIMIT_NOFILE`) trong bảng quản lý của kernel. Khi ứng dụng liên tục gọi `open()` hoặc nhận socket mà quên gọi `close()`, các FD rò rỉ làm cạn bảng descriptor và kernel trả lỗi `EMFILE` (`Too many open files`) bất kể dung lượng đĩa còn trống nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng xóa một file log lớn nhưng dung lượng filesystem không giảm; process khác vẫn giữ file descriptor mở tới inode đã unlink và dữ liệu chỉ được giải phóng khi descriptor cuối đóng."
+        resolve: "Xác định tiến trình vẫn đang giữ tệp đã xóa bằng lệnh `lsof +L1` (liệt kê các tệp có trạng thái `(deleted)`), gửi tín hiệu yêu cầu tiến trình đóng và mở lại tệp log (`SIGHUP`/`SIGUSR1`) hoặc khởi động lại tiến trình đó để giải phóng dung lượng; trong tình huống khẩn cấp không thể dừng dịch vụ ngay, có thể tạm làm rỗng tệp qua `/proc/<pid>/fd/<fd>`."
+        knowledge: "Thao tác `rm` chỉ gọi `unlink()` xóa mục ánh xạ tên tệp trong thư mục và giảm bộ đếm liên kết (`nlink`) của inode. Filesystem chỉ thực sự thu hồi inode và giải phóng các block dữ liệu trên đĩa khi đồng thời cả `nlink == 0` lẫn số file descriptor đang mở tới inode đó bằng 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quản trị viên tạo hard link rồi xóa tên file gốc; dữ liệu vẫn tồn tại vì inode còn được tham chiếu bởi tên khác, gây nhầm lẫn khi dọn dẹp dung lượng."
+        resolve: "Kiểm tra số liên kết và mã inode bằng `ls -li` hoặc `stat`, sau đó dùng `find <mount_point> -inum <inode>` (hoặc `-samefile`) để xác định toàn bộ các tên tệp đang trỏ cùng vào inode đó và xóa hết nếu muốn giải phóng dung lượng đĩa; sử dụng symbolic link khi chỉ muốn tạo tham chiếu phụ dễ nhận biết nguồn gốc."
+        knowledge: "Trên hệ thống tệp POSIX, tên tệp chỉ là con trỏ gắn với một **inode** (chứa siêu dữ liệu và vị trí data blocks). Hard link tạo thêm một đường dẫn ngang hàng trỏ tới cùng inode (tăng `nlink`), nên việc xóa tên gốc chỉ giảm bộ đếm tham chiếu chứ không xóa dữ liệu chừng nào còn ít nhất một hard link tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng symlink trỏ tới thư mục cấu hình mới; sau khi đường dẫn đích bị đổi, service không khởi động được dù symlink vẫn tồn tại."
+        resolve: "Kiểm tra đích thực tế của liên kết bằng `readlink -f <symlink>` hoặc `ls -l` để phát hiện liên kết gãy (dangling symlink), cập nhật symlink trỏ lại đúng thư mục đích mới bằng `ln -sfn <new_target> <symlink>` (ưu tiên dùng đường dẫn tuyệt đối ổn định), và xác minh lại quyền truy cập trên thư mục đích."
+        knowledge: "Symbolic link (soft link) chỉ lưu trữ một chuỗi đường dẫn văn bản trỏ tới mục tiêu chứ không gắn trực tiếp vào inode đích. Khi tệp hoặc thư mục đích bị di chuyển, đổi tên hoặc xóa, symlink vẫn nằm nguyên ở chỗ cũ nhưng trở thành liên kết gãy, khiến mọi lời gọi `open()` đi qua symlink trả lỗi `ENOENT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Tiến trình có quyền đọc file nhưng không thể mở file vì thiếu quyền execute trên một thư mục cha; nhóm chỉ kiểm tra permission của file đích mà bỏ qua quyền traverse trên đường dẫn."
+        resolve: "Kiểm tra phân quyền trên toàn bộ chuỗi thư mục từ gốc đến tệp đích bằng `namei -l <full_path>`, sau đó bổ sung quyền duyệt/thực thi (`chmod +x`) trên các thư mục cha bị thiếu cho user hoặc group của tiến trình (có thể giữ nguyên không cấp quyền `r` nếu không muốn liệt kê danh sách tệp bên trong thư mục)."
+        knowledge: "Trên thư mục UNIX/POSIX, bit quyền **`x` (execute)** mang ý nghĩa quyền duyệt tìm kiếm (traverse/search) để giải mã tên tệp con và truy cập inode của nó, trong khi bit `r` chỉ cho phép đọc danh sách tên tệp. Thiếu quyền `x` ở bất kỳ thư mục cha nào dọc đường dẫn đều làm `open()` thất bại với `EACCES` dù quyền trên tệp đích là `r--` hay `rwx`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "File được tạo bởi service có mode rộng hơn dự kiến do umask không được cấu hình trong systemd unit; thông tin nội bộ bị đọc bởi tài khoản người dùng khác."
+        resolve: "Khai báo tường minh `UMask=0027` (hoặc `0077` nếu chỉ riêng chủ sở hữu được đọc) trong khối `[Service]` của systemd unit file, chạy `systemctl daemon-reload` và khởi động lại dịch vụ, đồng thời chạy `chmod` siết lại quyền cho các tệp nhạy cảm đã tạo trước đó."
+        knowledge: "Khi tiến trình gọi `open(..., O_CREAT, mode)` hoặc `mkdir()`, quyền thực tế gán cho tệp mới bằng `mode & ~umask`. Nếu không đặt `UMask` chặt chẽ cho service, giá trị mặc định thông thường (`0022`) sẽ giữ lại quyền đọc cho group và other (`0644`), làm lộ tệp cấu hình hoặc dữ liệu nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng chạy với quyền root để ghi một file nhưng sau đó xử lý dữ liệu do người dùng kiểm soát; lỗi path traversal cho phép ghi đè file ngoài thư mục dự kiến."
+        resolve: "Loại bỏ quyền `root` khỏi ứng dụng (chạy dưới user chuyên biệt không đặc quyền, hoặc hạ đặc quyền sau khởi tạo kèm `NoNewPrivileges=yes`), chuẩn hóa và kiểm tra tiền tố đường dẫn (`realpath` phải nằm trong thư mục gốc hợp lệ), hoặc sử dụng `openat2()` với cờ `RESOLVE_BENEATH`/`RESOLVE_IN_ROOT` để chặn hoàn toàn `..` và symlink trỏ ra ngoài."
+        knowledge: "Tiến trình chạy với UID 0 (`root`) vượt qua mọi kiểm tra quyền truy cập tệp truyền thống (DAC) trên toàn hệ thống. Khi kết hợp với lỗ hổng path traversal (`../`) hoặc symlink trong dữ liệu đầu vào từ người dùng, kẻ tấn công có thể ghi đè bất kỳ tệp cấu hình hệ thống quan trọng nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một thư mục có ACL cho phép nhóm hỗ trợ đọc log nhưng mode bits không thể hiện đầy đủ quyền thực tế; đội vận hành kết luận sai khi chỉ xem ls -l."
+        resolve: "Kiểm tra dấu `+` ở cuối chuỗi phân quyền trong `ls -l` và dùng lệnh `getfacl <path>` để đọc toàn bộ danh sách quyền POSIX ACL chi tiết (gồm các mục `user:`, `group:`, `mask:` và `default:`), đồng thời quản trị thay đổi bằng `setfacl` thay vì chỉ dựa vào `chmod`/`ls -l`."
+        knowledge: "Chín bit quyền POSIX cơ bản (`rwxr-xr-x`) trong `ls -l` không đủ để biểu diễn các quy tắc phân quyền mở rộng theo nhiều user/group của POSIX ACL (hơn nữa khi có ACL, cột quyền group của `ls -l` hiển thị ACL `mask` chứ không phải quyền group gốc). Dấu `+` báo hiệu cần dùng `getfacl` để thấy quyền hiệu lực thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Dịch vụ mở file cấu hình lúc khởi động rồi giữ descriptor; quản trị viên thay file và restart một phần hệ thống nhưng tiến trình cũ tiếp tục đọc inode cũ cho tới khi reload."
+        resolve: "Gửi tín hiệu reload (`SIGHUP` hoặc gọi endpoint reload) tới tiến trình để nó đóng file descriptor cũ và mở lại tệp theo đường dẫn mới; về mặt thiết kế, không giữ descriptor mở liên tục cho tệp cấu hình tĩnh mà đọc xong rồi `close()`, hoặc theo dõi sự kiện `inotify` trên thư mục cha để tự động nạp lại khi tệp bị thay thế."
+        knowledge: "File descriptor gắn chặt với **inode** tại thời điểm `open()` thành công chứ không theo tên đường dẫn. Khi công cụ chỉnh sửa hoặc triển khai thay tệp bằng `rename()` nguyên tử (tạo inode mới gắn vào tên cũ), các tiến trình chưa reload vẫn giữ FD trỏ về inode cũ cho đến khi đóng và mở lại tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng tạo nhiều file nhỏ trong một filesystem có nhiều inode nhưng còn dung lượng byte; tạo file mới thất bại vì hết inode dù df vẫn hiển thị còn nhiều GB."
+        resolve: "Kiểm tra tỷ lệ sử dụng inode bằng `df -i`, xác định thư mục chứa hàng triệu tệp nhỏ rác (như session, cache, queue tạm) để dọn dẹp và thiết lập cơ chế xoay vòng/gộp lưu trữ (dùng database/archive thay cho mỗi bản ghi một tệp nhỏ); nếu nhu cầu lưu nhiều tệp nhỏ là cố hữu, định dạng lại filesystem với mật độ inode cao hơn (`mkfs.ext4 -i`) hoặc dùng filesystem cấp phát inode động như XFS."
+        knowledge: "Nhiều filesystem truyền thống (như ext4) cố định tổng số lượng **inode** ngay lúc định dạng phân vùng. Mỗi tệp hoặc thư mục bất kể rỗng hay lớn đều tiêu tốn 1 inode, nên hàng triệu tệp 0–1 KB có thể dùng cạn 100% bảng inode và gây lỗi `ENOSPC` dù dung lượng block dữ liệu vẫn còn trống rất nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một filesystem đầy do file log tăng liên tục; ứng dụng không thể ghi log và bắt đầu lỗi nghiệp vụ, trong khi đội trực chỉ theo dõi dung lượng CPU và RAM."
+        resolve: "Giải phóng dung lượng tức thời (nén, chuyển hoặc truncate đúng cách tệp log đang mở thay vì xóa mù nếu tiến trình vẫn giữ FD), cấu hình `logrotate` giới hạn dung lượng và số tệp lưu giữ, tách riêng phân vùng `/var/log` khỏi phân vùng dữ liệu ứng dụng/root, và thiết lập cảnh báo giám sát dung lượng đĩa cùng inode (`>80%`)."
+        knowledge: "Khi phân vùng đạt 100% dung lượng, các system call `write()` và tạo tệp mới trả lỗi `ENOSPC`, khiến ứng dụng thất bại khi ghi log đồng bộ, ghi tệp tạm hoặc ghi giao dịch cơ sở dữ liệu ngay cả khi CPU và RAM hệ thống vẫn dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hiệu năng I/O, Interrupts, Signals và IPC"
+    cases:
+      - index: 0
+        situation: "Máy chủ ghi tuần tự vào ổ đĩa nhanh nhưng truy vấn nhiều file nhỏ ngẫu nhiên bị chậm; nhóm cần phân biệt throughput tuần tự với IOPS và độ trễ I/O."
+        resolve: "Đo kiểm độc lập băng thông tuần tự và IOPS/độ trễ ngẫu nhiên bằng `fio` và `iostat -xz`, tối ưu hóa kiến trúc bằng cách gộp các tệp nhỏ vào cơ sở dữ liệu/lưu trữ tuần tự hoặc tăng kích thước page cache trong RAM để hấp thụ đọc lặp, và nâng cấp sang SSD NVMe có IOPS ngẫu nhiên cao nếu lưu lượng random read/write lớn."
+        knowledge: "Throughput tuần tự (MB/s) phản ánh tốc độ truyền khối byte liên tiếp lớn, trong khi truy vấn nhiều tệp nhỏ ngẫu nhiên bị giới hạn bởi **IOPS** (số thao tác I/O mỗi giây) và độ trễ tra cứu metadata/seek (đặc biệt chậm trên HDD hoặc ổ mạng cloud có mức IOPS thấp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng ghi dữ liệu quan trọng rồi gọi fsync() cho từng record; độ bền tăng nhưng I/O latency và số lần flush làm throughput giảm mạnh."
+        resolve: "Áp dụng chiến lược **Group Commit** (tập hợp nhiều bản ghi phát sinh trong một cửa sổ ngắn vài mili-giây vào một lô ghi tuần tự rồi gọi `fsync()` một lần cho cả nhóm trước khi phản hồi thành công), hoặc chuyển sang ổ đĩa NVMe/enterprise SSD có bộ đệm tụ điện chống mất điện (PLP) với độ trễ flush thấp."
+        knowledge: "Lệnh `fsync()` buộc kernel và bộ điều khiển ổ đĩa đẩy toàn bộ dữ liệu sửa đổi cùng siêu dữ liệu xuống phương tiện lưu trữ bền vững, tốn chi phí độ trễ phần cứng cố định cho mỗi lần gọi. Thực hiện `fsync()` riêng lẻ cho từng bản ghi giới hạn chặt thông lượng tối đa ở `1 / độ_trễ_fsync`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng ghi log với buffered I/O; khi process bị kill -9, dữ liệu chưa flush từ user-space buffer mất dù file đã tồn tại trên filesystem."
+        resolve: "Tránh sử dụng `kill -9` (`SIGKILL`) trong vận hành thường nhật (dùng `SIGTERM` kèm graceful shutdown để tiến trình gọi `fflush()`/`close()` trước khi thoát), và cấu hình luồng ghi log quan trọng ở chế độ line-buffered (`_IOLBF`) hoặc unbuffered (`write()` trực tiếp vào kernel page cache) để không giữ dữ liệu lâu trong vùng nhớ user-space."
+        knowledge: "Tín hiệu `SIGKILL` (`kill -9`) kết thúc tiến trình ngay lập tức ở cấp kernel mà không chạy bất kỳ signal handler hay bộ dọn dẹp thư viện nào. Mọi dữ liệu còn nằm trong user-space buffer (`stdio` / `BufferedWriter`) chưa kịp `write()` sang kernel đều biến mất vĩnh viễn cùng tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Thiết bị block có hàng đợi I/O sâu và nhiều request đồng thời; latency tăng khi queueing vượt khả năng xử lý của storage dù throughput vẫn đạt mức cao."
+        resolve: "Giám sát `iostat -xz` (`aqu-sz`, `await`, `%util`), điều chỉnh giảm số lượng I/O đồng thời (in-flight concurrency limit) từ tầng ứng dụng để không dội tràn hàng đợi thiết bị, và cấu hình I/O scheduler phù hợp (`kyber` hoặc `mq-deadline` cho thiết bị khối thay vì hàng đợi không kiểm soát) nhằm bảo vệ độ trễ đuôi (tail latency)."
+        knowledge: "Khi số lượng yêu cầu I/O gửi đồng thời vượt quá khả năng xử lý song song tối ưu của ổ đĩa/controller, thông lượng đạt trần bão hòa nhưng mỗi yêu cầu mới phải nằm chờ lâu hơn trong hàng đợi block layer, làm **latency** tăng tỷ lệ thuận với độ sâu hàng đợi (định luật Little)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Driver thiết bị không phản hồi interrupt đúng cách sau một bản cập nhật kernel; tiến trình chờ I/O kéo dài và kernel log ghi nhận timeout từ thiết bị."
+        resolve: "Kiểm tra `dmesg` và `/proc/interrupts` để xác định lỗi mất ngắt phần cứng (IRQ/MSI-X) trên thiết bị lưu trữ/mạng sau nâng cấp kernel, tạm thời khởi động lại với phiên bản kernel ổn định trước đó để khôi phục dịch vụ, và cập nhật đồng bộ firmware phần cứng cùng driver tương thích trước khi nâng cấp lại."
+        knowledge: "Hệ điều hành dựa vào ngắt phần cứng (hardware interrupt) do thiết bị phát ra để báo hiệu hoàn tất DMA/I/O và đánh thức tiến trình đang chờ. Lỗi tương thích giữa driver trong bản kernel mới và firmware thiết bị làm mất tín hiệu ngắt, khiến tiến trình chờ kẹt tới khi kích hoạt timeout ở tầng driver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tiến trình nhận SIGTERM nhưng không xử lý graceful shutdown; supervisor chờ hết thời gian rồi gửi SIGKILL, khiến tác vụ chưa flush dữ liệu và file tạm còn dang dở."
+        resolve: "Đăng ký bộ xử lý tín hiệu `SIGTERM` trong ứng dụng (đặt cờ nguyên tử `volatile sig_atomic_t` hoặc ghi `self-pipe`/`eventfd` để vòng lặp chính ngừng nhận request mới, hoàn tất tác vụ đang chạy, `fflush()`/`fsync()` dữ liệu và xóa tệp tạm sạch sẽ rồi mới thoát), đồng thời thiết lập thời gian chờ dừng `TimeoutStopSec`/`terminationGracePeriodSeconds` đủ cho quá trình tắt êm."
+        knowledge: "`SIGTERM` là tín hiệu chuẩn cho phép tiến trình chủ động bắt và thực hiện dọn dẹp tài nguyên trước khi thoát, trái ngược với `SIGKILL` cưỡng bức không thể bắt. Khi ứng dụng bỏ qua `SIGTERM` hoặc dọn dẹp quá thời hạn chờ, supervisor sẽ phát `SIGKILL` làm mất dữ liệu chưa kịp flush."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng dùng pipe giữa hai process nhưng reader thoát sớm; writer nhận SIGPIPE hoặc lỗi EPIPE và nhóm cần xử lý vòng đời hai đầu của IPC."
+        resolve: "Trong tiến trình writer, cấu hình bỏ qua tín hiệu `SIGPIPE` (`signal(SIGPIPE, SIG_IGN)` hoặc `sigaction`) để tránh bị hệ điều hành kết thúc đột ngột khi đầu đọc đóng sớm, và luôn kiểm tra giá trị trả về `-1` kèm `errno == EPIPE` ở hàm `write()` để đóng đầu ghi gọn gàng và xử lý lỗi sạch sẽ."
+        knowledge: "Trên cơ chế IPC dùng pipe hoặc UNIX/TCP socket, khi toàn bộ file descriptor đầu đọc đã đóng, lệnh `write()` từ đầu ghi khiến kernel gửi tín hiệu **`SIGPIPE`** (mặc định làm tiến trình writer chết ngay lập tức). Nếu ứng dụng chặn/bỏ qua `SIGPIPE`, kernel trả mã lỗi **`EPIPE`** để ứng dụng chủ động xử lý ngắt kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Cô lập tài nguyên, Container Namespaces, Ảo hóa và Kernel"
+    cases:
+      - index: 0
+        situation: "Container giới hạn CPU bằng cgroup quota; ứng dụng có nhiều thread runnable nhưng bị throttling theo chu kỳ dù host còn CPU rảnh."
+        resolve: "Kiểm tra số liệu throttling trong `/sys/fs/cgroup/cpu.stat` (`nr_throttled`, `throttled_time`), điều chỉnh số lượng thread worker của runtime (như `GOMAXPROCS`, JVM thread pool) khớp với giới hạn CPU cgroup thay vì số lõi toàn host để tránh tiêu cạn quota ngay đầu chu kỳ, hoặc nâng/nới CPU limit nếu workload cần burst."
+        knowledge: "Cgroup CPU quota áp dụng giới hạn theo cửa sổ chu kỳ ngắn (mặc định 100ms, ví dụ limit 2 CPU cho phép chạy tổng cộng 200ms thời gian CPU trong mỗi 100ms). Nếu ứng dụng bung nhiều luồng chạy song song tiêu hết toàn bộ quota trong vài chục mili-giây đầu, các luồng bị kernel tạm ngưng (**throttled**) đến hết chu kỳ 100ms dù host còn nhiều nhân rảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Container nhìn thấy toàn bộ RAM của host qua một metric cũ nhưng cgroup giới hạn bộ nhớ thấp hơn; ứng dụng bị OOM-kill khi vượt limit của container."
+        resolve: "Nâng cấp runtime hoặc cấu hình ứng dụng đọc giới hạn bộ nhớ trực tiếp từ cgroup (`/sys/fs/cgroup/memory.max` hoặc `UseContainerSupport` trên JVM, `GOMEMLIMIT` trên Go) thay vì đọc `/proc/meminfo` của host, hoặc sử dụng LXCFS ánh xạ thông tin cgroup vào `/proc` đối với phần mềm cũ không sửa được mã nguồn."
+        knowledge: "Linux namespaces không ảo hóa `/proc/meminfo` và `sysinfo()`, nên các công cụ cũ bên trong container vẫn thấy tổng RAM vật lý của máy chủ host trong khi **cgroup** lại ép giới hạn `memory.max` riêng cho container. Dựa vào thông số RAM host để tính kích thước cache/heap sẽ dẫn đến vượt limit và bị cgroup OOM-kill."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng trong container dùng PID namespace nên PID hiển thị khác với PID trên host; đội trực gửi signal nhầm process khi không phân biệt namespace."
+        resolve: "Khi thao tác chẩn đoán hoặc gửi signal từ máy chủ host, đối chiếu chính xác PID toàn cục trên host với PID trong container thông qua trường `NSpid` trong `/proc/<host_pid>/status` (hoặc dùng `crictl`/`docker top` và `nsenter -t <host_pid> -p`), tuyệt đối không lấy PID bên trong container để chạy trực tiếp `kill` ở shell của host."
+        knowledge: "**PID Namespace** cô lập không gian đánh số PID sao cho tiến trình chính bên trong container mang PID 1, nhưng trong bảng tiến trình của kernel/host thì tiến trình đó có một PID toàn cục hoàn toàn khác. Dùng nhầm PID nội bộ trên host sẽ gửi tín hiệu tới một tiến trình vô tội khác đang giữ số PID đó trên host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Container chia sẻ kernel host nhưng cô lập mount, PID và network namespaces; nhóm nhầm container là một máy ảo có kernel riêng và dự đoán sai ranh giới bảo mật."
+        resolve: "Thiết lập phòng vệ chiều sâu cho container: chạy ở chế độ non-root, gỡ bỏ toàn bộ Linux capabilities không cần thiết (`drop: ALL`), bật profile **seccomp** chặn syscall nguy hiểm kết hợp **AppArmor/SELinux**, tránh chia sẻ socket Docker/host namespace nhạy cảm; với workload đa khách hàng không tin cậy, chuyển sang dùng sandbox có kernel riêng như Kata Containers, gVisor hoặc MicroVM."
+        knowledge: "Khác với máy ảo (có guest kernel độc lập trên hypervisor), container chỉ là các tiến trình Linux chạy trực tiếp trên **cùng một kernel host**, cô lập góc nhìn qua Namespaces và giới hạn tài nguyên qua cgroups. Do dùng chung bề mặt system call của kernel host, một lỗ hổng leo thang đặc quyền trong kernel cho phép thoát khỏi ranh giới container chiếm máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Máy chủ chạy nhiều virtual machine; một VM bị CPU steal time cao khi hypervisor tranh chấp CPU vật lý, dù bên trong guest hệ điều hành chỉ thấy CPU không được cấp đủ thời gian."
+        resolve: "Kiểm tra chỉ số `%st` (`steal`) bằng `mpstat`/`top` trong guest; khi `%st` tăng cao kéo dài (>5–10%), giảm tỷ lệ quá tải phân bổ vCPU (CPU overcommit) trên host vật lý, di chuyển VM sang host khác ít tải hơn, hoặc cấu hình CPU pinning / dedicated host cho các VM nhạy cảm độ trễ."
+        knowledge: "**CPU Steal Time** thể hiện tỷ lệ thời gian mà vCPU của guest VM ở trạng thái sẵn sàng chạy nhưng phải chờ đợi do hypervisor đang điều phối nhân CPU vật lý cho VM khác hoặc tiến trình host. Đây là tín hiệu điển hình của tranh chấp tài nguyên ở tầng hypervisor mà các metric nội bộ thông thường của ứng dụng bên trong guest không giải thích được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng trong VM báo thời gian hệ thống nhảy bất thường sau khi host thay đổi clock source; timer và scheduler trong guest bị ảnh hưởng bởi đồng bộ thời gian ảo hóa."
+        resolve: "Cấu hình guest VM dùng nguồn đồng hồ ảo hóa ổn định chuẩn hóa cho hypervisor (như `kvm-clock` trên KVM, kiểm tra tại `/sys/devices/system/clocksource/clocksource0/current_clocksource`), đồng bộ hóa bằng `chrony` ở chế độ điều chỉnh mượt tần số (slew thay vì step nhảy lùi thời gian), và tránh thay đổi trực tiếp clock source trên host khi đang chạy workload sản xuất."
+        knowledge: "Trong môi trường ảo hóa, timer và bộ đếm thời gian của guest OS phụ thuộc vào nguồn thời gian ảo hóa do hypervisor cung cấp (paravirtualized clock / invariant TSC). Sự bất ổn ở nguồn đồng hồ phía host gây ra nhảy bước hoặc trôi thời gian trong guest, làm sai lệch timer timeout, lịch chạy tác vụ và thứ tự log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một VM được cấp RAM lớn nhưng hypervisor ballooning thu hồi một phần bộ nhớ; guest bắt đầu swap và latency tăng dù cấu hình RAM danh nghĩa không thay đổi."
+        resolve: "Kiểm tra thống kê cấp phát thực của hypervisor và driver `virtio_balloon` bên trong guest, cấu hình đặt mức bộ nhớ bảo đảm tối thiểu (memory reservation / disable ballooning) cho các VM production nhạy cảm độ trễ trên hypervisor, và hạn chế memory overcommit trên cụm máy chủ ảo hóa."
+        knowledge: "**Memory Ballooning** cho phép hypervisor yêu cầu driver balloon trong guest cấp phát các trang nhớ rồi thu hồi RAM vật lý tương ứng về lại cho host cấp cho VM khác. Khi thu hồi quá ngưỡng RAM trống thực sự, guest OS vẫn thấy dung lượng danh nghĩa cũ nhưng bị thu hẹp RAM khả dụng thật, buộc phải đẩy trang nhớ ứng dụng ra swap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Kernel module mới gây panic sau khi tải vào hệ thống; đội vận hành cần phân biệt lỗi ở user process với lỗi trong không gian kernel có thể làm dừng toàn máy."
+        resolve: "Kiểm thử chặt chẽ mọi kernel module trên môi trường staging giống hệt phần cứng/kernel production kèm cấu hình `kdump` thu thập `vmcore` chẩn đoán lỗi trước khi đưa vào sử dụng; ưu tiên thay thế việc viết custom kernel module bằng công nghệ an toàn hơn như **eBPF** (có verifier kiểm chứng an toàn bộ nhớ) hoặc giữ logic xử lý trong user space."
+        knowledge: "Lỗi trong user process (như `SIGSEGV` hay vượt RAM) bị kernel cô lập và chỉ chấm dứt riêng tiến trình đó nhờ bảo vệ của MMU và chế độ đặc quyền. Ngược lại, **kernel module** chạy trực tiếp ở không gian Kernel Mode dùng chung toàn bộ địa chỉ bộ nhớ hệ điều hành, nên một lỗi truy cập con trỏ hay hỏng dữ liệu sẽ kích hoạt **Kernel Panic** làm treo/sập toàn bộ máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

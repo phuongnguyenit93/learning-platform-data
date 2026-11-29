@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Hawtio và Kiến trúc JMX Cơ bản"
+    questions:
+      - index: 0
+        question: "Vai trò chính của Hawtio trong hệ sinh thái ứng dụng Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan sát và quản trị ứng dụng Java qua JMX trên web console."
+            explanation: "Đúng vì Hawtio là một web console dạng mô-đun kết nối tới các MBean của JVM thông qua Jolokia/JMX để hiển thị thông số runtime, sơ đồ, nhật ký và gọi thao tác quản trị."
+          - id: "B"
+            answer: "Thay thế JVM bằng một tiến trình quản lý chạy ngoài máy chủ."
+            explanation: "Sai vì Hawtio là giao diện web quản trị gắn kèm hoặc kết nối từ xa tới các JVM đang chạy, không phải máy ảo chạy mã Java."
+          - id: "C"
+            answer: "Tạo dashboard nghiệp vụ mà không cần ứng dụng phát dữ liệu."
+            explanation: "Sai vì Hawtio hiển thị các thông số và tài nguyên do ứng dụng Java và JVM công bố qua MBean/JMX, không tự bịa số liệu nghiệp vụ."
+          - id: "D"
+            answer: "Tự cân bằng tải và điều phối request giữa các service."
+            explanation: "Sai vì Hawtio là console quản trị và quan sát JVM, không phải reverse proxy hay bộ cân bằng tải lưu lượng mạng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong JMX, một MBean thường cung cấp loại giao diện nào cho công cụ quản trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ các HTTP endpoint và JSON schema của ứng dụng."
+            explanation: "Sai vì HTTP/JSON là lớp bọc do Jolokia cung cấp khi truyền qua mạng, còn bản thân đặc tả MBean trong JMX định nghĩa các thuộc tính, phương thức và thông báo."
+          - id: "B"
+            answer: "Attributes, operations và có thể cả notifications."
+            explanation: "Đúng vì theo chuẩn JMX, một Managed Bean (MBean) phơi bày trạng thái đọc/ghi qua `attributes`, các hành động quản trị qua `operations` và sự kiện bất đồng bộ qua `notifications`."
+          - id: "C"
+            answer: "Các bảng dữ liệu quan hệ cùng câu lệnh SQL được hỗ trợ."
+            explanation: "Sai vì JMX mô hình hóa đối tượng quản trị theo hướng Java/MBean, không dùng bảng quan hệ hay truy vấn SQL."
+          - id: "D"
+            answer: "Các route mạng và chính sách firewall của máy chủ."
+            explanation: "Sai vì định tuyến mạng và firewall thuộc hạ tầng hệ điều hành/mạng chứ không phải giao diện chuẩn của JMX MBean."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Thành phần JMX nào đăng ký và quản lý các MBean trong một JVM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Jolokia agent lưu toàn bộ MBean vào cơ sở dữ liệu riêng."
+            explanation: "Sai vì Jolokia là lớp cầu nối HTTP/JSON truy vấn JMX theo thời gian thực chứ không lưu MBean vào cơ sở dữ liệu riêng."
+          - id: "B"
+            answer: "Hawtio browser trực tiếp tạo MBean trong JVM từ xa."
+            explanation: "Sai vì trình duyệt Hawtio chỉ gửi yêu cầu đọc/gọi tới các MBean đã tồn tại trong JVM chứ không tự tạo MBean trong bộ nhớ JVM."
+          - id: "C"
+            answer: "JVM garbage collector quản lý tên và vòng đời mọi MBean."
+            explanation: "Sai vì bộ thu gom rác (GC) chỉ quản lý bộ nhớ đối tượng Java nói chung và tự cung cấp một số Platform MBean, không làm registry JMX."
+          - id: "D"
+            answer: "MBeanServer giữ registry và cung cấp quyền truy cập MBean."
+            explanation: "Đúng vì `MBeanServer` (như `ManagementFactory.getPlatformMBeanServer()`) là trung tâm đăng ký định danh `ObjectName` của mọi MBean và điều phối mọi thao tác đọc/ghi/gọi hàm."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một JMX ObjectName thường có cấu trúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Domain kèm tập thuộc tính dạng key=value."
+            explanation: "Đúng vì chuẩn `javax.management.ObjectName` có dạng `domain:key1=value1,key2=value2` (ví dụ `java.lang:type=Threading`), dùng để định danh duy nhất mỗi MBean trong `MBeanServer`."
+          - id: "B"
+            answer: "URL HTTP gồm scheme, host, path và query string."
+            explanation: "Sai vì cấu trúc URL HTTP là địa chỉ mạng để gọi Jolokia endpoint, không phải cú pháp định danh `ObjectName` trong JMX."
+          - id: "C"
+            answer: "Tên Java package kèm method và kiểu tham số."
+            explanation: "Sai vì chữ ký method và kiểu tham số mô tả operation của Java/JMX, không phải cấu trúc của `ObjectName`."
+          - id: "D"
+            answer: "Đường dẫn filesystem kèm tên process và PID."
+            explanation: "Sai vì `ObjectName` là định danh logic trong registry JMX, không phụ thuộc đường dẫn hệ thống tệp hay PID."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong ObjectName `java.lang:type=Memory`, phần `type=Memory` biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên operation mà Hawtio sẽ gọi trên MBean đó."
+            explanation: "Sai vì tên operation (như `gc`) không nằm trong chuỗi `ObjectName` mà được truyền riêng khi gọi `exec`/`invoke`."
+          - id: "B"
+            answer: "Địa chỉ HTTP mà Jolokia dùng để đọc memory."
+            explanation: "Sai vì phần sau dấu `:` là danh sách key property của JMX chứ không phải đường dẫn HTTP."
+          - id: "C"
+            answer: "Tên class Java dùng để khởi chạy ứng dụng."
+            explanation: "Sai vì phần `java.lang` trước dấu `:` là domain JMX và `type=Memory` là cặp thuộc tính phân loại MBean, không phải tên class main."
+          - id: "D"
+            answer: "Key property xác định loại MBean thuộc domain."
+            explanation: "Đúng vì phần sau dấu hai chấm trong `ObjectName` là danh sách `key=value` properties; ở đây `type=Memory` phân loại MBean quản lý bộ nhớ trong domain `java.lang`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi xem một MBean trong Hawtio, thao tác đọc Attribute thường có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc trạng thái hoặc cấu hình do MBean công bố."
+            explanation: "Đúng vì đọc Attribute tương ứng với việc gọi `getAttribute` trên `MBeanServer` để lấy giá trị chỉ số hoặc tham số cấu hình hiện tại mà MBean phơi bày."
+          - id: "B"
+            answer: "Gọi một method làm thay đổi trạng thái của ứng dụng."
+            explanation: "Sai vì gọi hàm thực thi hành động thuộc về thao tác `Operation` (Jolokia `exec`), không phải đọc `Attribute`."
+          - id: "C"
+            answer: "Tạo mới một MBean trong MBeanServer của JVM."
+            explanation: "Sai vì đọc attribute chỉ truy vấn thông tin từ MBean đã đăng ký sẵn, không tạo mới MBean."
+          - id: "D"
+            answer: "Gửi notification tới mọi listener đang đăng ký."
+            explanation: "Sai vì JMX notification do MBean chủ động phát ra khi có sự kiện xảy ra, không phải kết quả của thao tác đọc Attribute."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi người vận hành gọi một operation trên MBean, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MBean thực thi operation với các tham số đã nhận."
+            explanation: "Đúng vì yêu cầu được chuyển qua Jolokia tới `MBeanServer.invoke(...)`, kích hoạt phương thức quản trị tương ứng trên MBean trong JVM cùng bộ tham số đã truyền."
+          - id: "B"
+            answer: "Jolokia tự tạo một bản sao MBean trong trình duyệt."
+            explanation: "Sai vì Jolokia không sao chép đối tượng Java sang trình duyệt mà thực thi trực tiếp trên MBean đang sống trong JVM đích."
+          - id: "C"
+            answer: "Hawtio chỉ đọc cache của attribute và không gọi JVM."
+            explanation: "Sai vì gọi operation là hành động thực thi từ xa tới JVM chứ không thể chỉ đọc từ cache trình duyệt."
+          - id: "D"
+            answer: "MBeanServer tự đổi tên ObjectName theo tên operation."
+            explanation: "Sai vì `ObjectName` là định danh cố định của MBean khi đăng ký, không bị đổi tên khi gọi operation."
+        correctAnswerId: "A"
+      - index: 7
+        question: "JMX notification thường được dùng để biểu diễn loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị cấu hình tĩnh được đọc từ mọi MBean mỗi giây."
+            explanation: "Sai vì cấu hình tĩnh đọc định kỳ là hành vi polling trên `Attributes`, không phải cơ chế đẩy sự kiện `Notification`."
+          - id: "B"
+            answer: "Sự kiện bất đồng bộ do MBean phát tới listener đăng ký."
+            explanation: "Đúng vì theo mô hình publish-subscribe của JMX (`NotificationBroadcaster`), MBean phát sự kiện bất đồng bộ (như vượt ngưỡng memory threshold hoặc thay đổi trạng thái) tới các listener đã đăng ký."
+          - id: "C"
+            answer: "Kết quả truy vấn SQL do Hawtio chạy trên database."
+            explanation: "Sai vì JMX notification thuộc kiến trúc sự kiện nội bộ JVM/MBean, không liên quan truy vấn SQL."
+          - id: "D"
+            answer: "Bản sao đầy đủ của heap dump gửi tới browser console."
+            explanation: "Sai vì heap dump có kích thước lớn được xuất qua thao tác chuyên biệt (như `HotSpotDiagnostic` MBean) xuống đĩa chứ không gửi nguyên khối trong JMX notification."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Jolokia Protocol và Loại MBean"
+    questions:
+      - index: 0
+        question: "Jolokia đóng vai trò gì khi Hawtio truy cập JMX qua HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế MBeanServer bằng giao thức quản trị dựa trên SQL."
+            explanation: "Sai vì Jolokia vẫn dựa hoàn toàn vào `MBeanServer` bên trong JVM và không dùng giao thức SQL."
+          - id: "B"
+            answer: "Mã hóa mọi attribute bằng TLS trước khi lưu vào JVM."
+            explanation: "Sai vì Jolokia không lưu trữ lại attribute vào JVM; TLS nếu dùng là để mã hóa kênh truyền HTTP giữa client và endpoint."
+          - id: "C"
+            answer: "Cung cấp cầu nối HTTP/JSON tới các thao tác JMX."
+            explanation: "Đúng vì trình duyệt web không nói chuyện trực tiếp được bằng giao thức nhị phân JMX/RMI; Jolokia đóng vai trò JMX-HTTP bridge chuyển đổi yêu cầu HTTP/JSON sang thao tác `read`, `write`, `exec`, `search`, `list` trên `MBeanServer`."
+          - id: "D"
+            answer: "Tạo dashboard và lưu trữ metric time series cho Hawtio."
+            explanation: "Sai vì Jolokia là agent/servlet giao tiếp JMX thời gian thực chứ không phải TSDB lưu trữ metric lịch sử."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một Jolokia read request thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi operation thay đổi trạng thái của một MBean."
+            explanation: "Sai vì gọi operation thuộc về loại request `exec` trong giao thức Jolokia."
+          - id: "B"
+            answer: "Đăng ký MBean mới vào JVM đang được giám sát."
+            explanation: "Sai vì Jolokia read request chỉ dùng để truy xuất dữ liệu từ MBean đã tồn tại."
+          - id: "C"
+            answer: "Đọc attribute của một MBean được chỉ định."
+            explanation: "Đúng vì loại request `read` trong Jolokia (ví dụ `POST /jolokia` với `type: \"read\"` hoặc `GET /jolokia/read/<mbean>/<attr>`) trả về giá trị một hoặc nhiều attribute của MBean dưới dạng JSON."
+          - id: "D"
+            answer: "Xóa toàn bộ notification listener của MBeanServer."
+            explanation: "Sai vì `read` là thao tác chỉ đọc trên thuộc tính MBean, không gỡ bỏ listener."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một Jolokia exec request thường thực hiện tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ truy vấn attribute mà không gọi method quản trị."
+            explanation: "Sai vì chỉ truy vấn thuộc tính mà không gọi hàm là nhiệm vụ của request `read`, còn ghi thuộc tính là `write`."
+          - id: "B"
+            answer: "Gọi operation của MBean với các tham số tương ứng."
+            explanation: "Đúng vì `exec` trong giao thức Jolokia thực thi một phương thức (operation) được MBean phơi bày, truyền danh sách đối số JSON đã ánh xạ sang kiểu Java và trả về kết quả thực thi."
+          - id: "C"
+            answer: "Tạo mới một kết nối TCP tới cổng ứng dụng Java."
+            explanation: "Sai vì `exec` là lệnh HTTP/JSON ở tầng ứng dụng Jolokia gửi tới MBean, không phải lệnh mở socket TCP mới."
+          - id: "D"
+            answer: "Xuất toàn bộ log file của JVM sang định dạng JSON."
+            explanation: "Sai vì `exec` gọi bất kỳ operation JMX nào được phép trên MBean chứ không phải công cụ xuất toàn bộ file log hệ thống."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi cần tìm các MBean theo mẫu ObjectName, loại thao tác Jolokia nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Search theo ObjectName pattern để liệt kê MBean phù hợp."
+            explanation: "Đúng vì thao tác `search` của Jolokia chấp nhận mẫu `ObjectName` có ký tự đại diện (như `java.lang:type=*`) và trả về danh sách các MBean khớp trong `MBeanServer`."
+          - id: "B"
+            answer: "Exec theo operation name để liệt kê mọi MBean phù hợp."
+            explanation: "Sai vì `exec` dùng để gọi một hàm trên một MBean cụ thể đã biết trước chứ không dùng để tìm kiếm theo mẫu `ObjectName`."
+          - id: "C"
+            answer: "Write theo attribute value để liệt kê mọi MBean phù hợp."
+            explanation: "Sai vì `write` dùng để gán giá trị mới cho một attribute có quyền ghi trên MBean."
+          - id: "D"
+            answer: "Version theo JVM PID để liệt kê mọi MBean phù hợp."
+            explanation: "Sai vì thao tác `version` của Jolokia chỉ trả về phiên bản agent và giao thức Jolokia chứ không tìm kiếm danh sách MBean."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao không nên xem Jolokia endpoint như một API công khai thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó chỉ trả về nội dung tĩnh và không thể tác động ứng dụng."
+            explanation: "Sai vì Jolokia cho phép gọi `write` và `exec` trực tiếp lên các MBean đang điều khiển hoạt động của JVM và framework bên trong."
+          - id: "B"
+            answer: "Nó chỉ phục vụ health check và không truy cập JMX MBean."
+            explanation: "Sai vì mục đích chính của Jolokia là phơi bày toàn bộ quyền truy cập JMX MBean qua HTTP/JSON."
+          - id: "C"
+            answer: "Nó có thể phơi bày dữ liệu runtime và thao tác quản trị JVM."
+            explanation: "Đúng vì qua Jolokia kẻ tấn công không chỉ đọc được biến môi trường, thông số bộ nhớ, cấu hình nội bộ mà còn có thể gọi các operation nguy hiểm (như dừng route, đổi log level, xuất heap dump hoặc thậm chí RCE qua một số MBean)."
+          - id: "D"
+            answer: "Nó tự động giới hạn mọi request vào các phép đọc an toàn."
+            explanation: "Sai vì nếu không cấu hình `jolokia-access.xml` hoặc bảo mật tầng web, Jolokia mặc định có thể cho phép cả `write` và `exec`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Hawtio hiển thị cây MBean và thuộc tính chủ yếu dựa vào nguồn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Metadata JMX mà MBeanServer công bố qua Jolokia."
+            explanation: "Đúng vì Hawtio sử dụng lệnh `list` và `read` của Jolokia để lấy cây `MBeanInfo` (domain, key properties, mô tả attributes, operations, kiểu dữ liệu) từ `MBeanServer` rồi dựng giao diện cây quản trị động."
+          - id: "B"
+            answer: "Danh sách Java class được quét từ source repository."
+            explanation: "Sai vì Hawtio giao tiếp trực tiếp với JVM đang chạy qua mạng, không truy cập mã nguồn hay source repository."
+          - id: "C"
+            answer: "OpenAPI schema do controller REST của ứng dụng cung cấp."
+            explanation: "Sai vì OpenAPI mô tả REST API nghiệp vụ của ứng dụng, không mô tả cây MBean của JMX."
+          - id: "D"
+            answer: "Bản ghi DNS SRV mà JVM đăng ký khi khởi động."
+            explanation: "Sai vì DNS SRV dùng để phát hiện dịch vụ mạng chứ không chứa thông tin thuộc tính hay cấu trúc MBean."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Standard MBean trong JMX thường tuân theo quy ước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Implementation phải kế thừa `JolokiaMBean` trong mọi trường hợp."
+            explanation: "Sai vì JMX là chuẩn Java SE độc lập hoàn toàn với Jolokia, không tồn tại yêu cầu kế thừa `JolokiaMBean`."
+          - id: "B"
+            answer: "Interface phải được sinh từ OpenAPI trước khi đăng ký."
+            explanation: "Sai vì Standard MBean được định nghĩa trực tiếp bằng interface Java thuần, không liên quan OpenAPI."
+          - id: "C"
+            answer: "Interface kết thúc bằng `MBean` đi với implementation."
+            explanation: "Đúng vì theo quy ước thiết kế Standard MBean của JMX, lớp triển khai tên `<Name>` phải cài đặt interface cùng package có tên chính xác là `<Name>MBean` (ví dụ `CacheManager` implements `CacheManagerMBean`)."
+          - id: "D"
+            answer: "Class phải được đánh dấu `@RestController` để JMX nhận diện."
+            explanation: "Sai vì `@RestController` là annotation của Spring MVC cho HTTP endpoint, không dùng để đăng ký Standard MBean trong JMX."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Dynamic MBean khác Standard MBean ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó chỉ có thể đăng ký trước khi JVM khởi động."
+            explanation: "Sai vì mọi MBean (bao gồm cả Dynamic MBean) đều có thể đăng ký vào `MBeanServer` trong lúc JVM đang chạy."
+          - id: "B"
+            answer: "Nó không thể công bố operation hoặc attribute cho client."
+            explanation: "Sai vì Dynamic MBean vẫn công bố đầy đủ attributes, operations và constructors thông qua `getMBeanInfo()`."
+          - id: "C"
+            answer: "Metadata MBean có thể được cung cấp động lúc chạy."
+            explanation: "Đúng vì thay vì dùng reflection tĩnh trên interface `<Name>MBean`, Dynamic MBean cài đặt interface `javax.management.DynamicMBean` để tự trả về `MBeanInfo` và xử lý `getAttribute`/`invoke` linh hoạt tại runtime."
+          - id: "D"
+            answer: "Nó bắt buộc dùng HTTP endpoint thay cho MBeanServer."
+            explanation: "Sai vì Dynamic MBean vẫn đăng ký và hoạt động bên trong `MBeanServer` chuẩn của JMX."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Theo dõi JVM Runtime với Platform MBeans và Dumps"
+    questions:
+      - index: 0
+        question: "Platform MBeans của JVM hữu ích để quan sát nhóm thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DNS resolver, routing table, TCP sockets và TLS certificates."
+            explanation: "Sai vì các thành phần hạ tầng mạng và chứng chỉ của hệ điều hành không phải đối tượng giám sát mặc định của JVM Platform MBeans."
+          - id: "B"
+            answer: "Database schema, SQL plans, replication lag và row locks."
+            explanation: "Sai vì đây là thông số nội bộ của hệ quản trị cơ sở dữ liệu chứ không phải trạng thái máy ảo JVM."
+          - id: "C"
+            answer: "HTTP routes, user sessions, browser cache và cookies."
+            explanation: "Sai vì các khái niệm này thuộc tầng web framework/trình duyệt chứ không thuộc Platform MBeans chuẩn trong `java.lang`."
+          - id: "D"
+            answer: "Memory, threads, class loading và garbage collection."
+            explanation: "Đúng vì gói `java.lang.management` đăng ký sẵn các Platform MBean (`Memory`, `MemoryPool`, `Threading`, `ClassLoading`, `GarbageCollector`, `Runtime`, `OperatingSystem`) giúp theo dõi toàn diện sức khỏe JVM."
+        correctAnswerId: "D"
+      - index: 1
+        question: "MBean `java.lang:type=Memory` cung cấp thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng request HTTP đang chờ trong reverse proxy."
+            explanation: "Sai vì `java.lang:type=Memory` chỉ theo dõi bộ nhớ của tiến trình JVM, không thấy hàng đợi của reverse proxy bên ngoài."
+          - id: "B"
+            answer: "Dung lượng đĩa còn trống trên host chạy ứng dụng Java."
+            explanation: "Sai vì dung lượng ổ đĩa là tài nguyên filesystem của hệ điều hành chứ không nằm trong `MemoryMXBean`."
+          - id: "C"
+            answer: "Heap và non-heap memory usage của JVM."
+            explanation: "Đúng vì `MemoryMXBean` (`java.lang:type=Memory`) công bố hai thuộc tính chính là `HeapMemoryUsage` và `NonHeapMemoryUsage` (gồm `init`, `used`, `committed`, `max`), cùng operation `gc()`."
+          - id: "D"
+            answer: "Thời gian phản hồi của mọi endpoint REST trong service."
+            explanation: "Sai vì độ trễ endpoint REST do các thư viện metrics/HTTP server đo chứ không thuộc `Memory` Platform MBean."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi thread count tăng liên tục, MBean nào nên được xem cùng thread dump?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MemoryPool MBean để đọc kích thước từng vùng heap."
+            explanation: "Sai vì `MemoryPool` chỉ cho biết dung lượng các vùng như Eden, Old Gen, Metaspace, không theo dõi số lượng hay trạng thái thread."
+          - id: "B"
+            answer: "Compilation MBean để xem số lượng class đã nạp."
+            explanation: "Sai vì `Compilation` MBean theo dõi thời gian biên dịch JIT (và `ClassLoading` theo dõi số class đã nạp), không giúp chẩn đoán rò rỉ thread."
+          - id: "C"
+            answer: "Threading MBean theo dõi số lượng và trạng thái thread."
+            explanation: "Đúng vì `java.lang:type=Threading` (`ThreadMXBean`) cung cấp `ThreadCount`, `PeakThreadCount`, `DaemonThreadCount` và các operation như `findDeadlockedThreads()` hoặc `dumpAllThreads()` để phát hiện rò rỉ hoặc tắc nghẽn thread."
+          - id: "D"
+            answer: "OperatingSystem MBean để đọc địa chỉ IP của từng thread."
+            explanation: "Sai vì thread bên trong một tiến trình JVM không có địa chỉ IP riêng và `OperatingSystemMXBean` chỉ báo CPU/RAM mức tiến trình/hệ thống."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Thread dump hữu ích nhất khi điều tra loại vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cardinality cao của Prometheus label theo từng request."
+            explanation: "Sai vì cardinality cao là vấn đề thiết kế nhãn trong hệ thống giám sát Prometheus, không thể nhìn thấy từ stack trace của các Java thread."
+          - id: "B"
+            answer: "DNS cache cũ trên recursive resolver của mạng nội bộ."
+            explanation: "Sai vì cấu hình cache của DNS resolver nằm ngoài ngăn xếp thực thi thread trong JVM (dù thread có thể đang chờ kết nối mạng)."
+          - id: "C"
+            answer: "Chứng chỉ TLS thiếu SAN trong reverse proxy phía trước."
+            explanation: "Sai vì lỗi chứng chỉ TLS trên reverse proxy cần kiểm tra cấu hình proxy và chứng chỉ X.509 chứ không dùng thread dump."
+          - id: "D"
+            answer: "Deadlock, thread bị block hoặc pool cạn worker."
+            explanation: "Đúng vì thread dump chụp lại trạng thái (`RUNNABLE`, `BLOCKED`, `WAITING`, `TIMED_WAITING`), lock đang giữ/chờ và call stack của mọi thread trong JVM tại một thời điểm, giúp phát hiện chính xác deadlock hay cạn thread pool."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Heap dump nên được tạo khi nào và cần cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi khi request latency tăng nhẹ để kiểm tra network route."
+            explanation: "Sai vì heap dump không chứa thông tin định tuyến mạng và quá nặng để chụp chỉ vì độ trễ tăng nhẹ."
+          - id: "B"
+            answer: "Trước mọi lần deploy vì dump luôn không ảnh hưởng runtime."
+            explanation: "Sai vì tạo heap dump thường gây tạm dừng JVM (Stop-The-World) trong thời gian ghi toàn bộ bộ nhớ heap xuống đĩa, có thể làm gián đoạn dịch vụ đang chạy."
+          - id: "C"
+            answer: "Khi muốn xem nội dung HTTP header của client đang kết nối."
+            explanation: "Sai vì muốn xem HTTP header của kết nối nên dùng access log, tracing hoặc packet capture thay vì trích xuất toàn bộ heap JVM."
+          - id: "D"
+            answer: "Khi phân tích memory leak, do dump có thể lớn và nhạy cảm."
+            explanation: "Đúng vì heap dump ghi lại toàn bộ đối tượng đang sống trong heap để tìm rò rỉ bộ nhớ (như với MAT), nhưng file rất lớn dễ gây treo ngắn hoặc đầy đĩa và chứa cả mật khẩu/token/dữ liệu người dùng đang nằm trong RAM."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Kết nối JVM và Khắc phục Lỗi Hiển thị MBean"
+    questions:
+      - index: 0
+        question: "Khi kết nối Hawtio tới JVM từ xa bằng JMX/RMI, điều gì cần cấu hình đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Địa chỉ trang chủ Hawtio trên trình duyệt mà không cần connector phía JVM."
+            explanation: "Sai vì nếu JVM đích không bật JMX remote connector (`com.sun.management.jmxremote.*`) thì không công cụ từ xa nào kết nối vào được qua JMX/RMI."
+          - id: "B"
+            answer: "Tên một MBean domain bất kỳ và đường dẫn HTTP mặc định của ứng dụng."
+            explanation: "Sai vì giao thức JMX/RMI không kết nối bằng tên MBean domain hay đường dẫn HTTP ứng dụng."
+          - id: "C"
+            answer: "JMX service URL, cổng và hostname RMI có thể truy cập."
+            explanation: "Đúng vì để kết nối JMX/RMI từ xa thành công qua container/NAT/firewall, cần cấu hình đúng địa chỉ `service:jmx:rmi:///jndi/rmi://<host>:<port>/jmxrmi`, mở cổng và đặt `-Djava.rmi.server.hostname` về IP/hostname mà máy Hawtio định tuyến tới được."
+          - id: "D"
+            answer: "Cổng JDWP debug của JVM mà không cần cấu hình JMX connector."
+            explanation: "Sai vì cổng JDWP dành cho IDE remote debugging bytecode, không phải giao thức JMX/RMI của Hawtio."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao kết nối JMX/RMI từ xa đôi khi cần mở thêm cổng ngoài registry port?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JMX luôn chuyển tiếp HTTP qua cổng ngẫu nhiên của browser."
+            explanation: "Sai vì giao thức JMX/RMI chạy giữa máy chủ Hawtio (hoặc JConsole) và JVM đích, không phải trình duyệt mở cổng ngẫu nhiên."
+          - id: "B"
+            answer: "Jolokia bắt buộc mở thêm cổng UDP cho từng MBean."
+            explanation: "Sai vì Jolokia dùng giao thức HTTP/TCP đơn cổng chứ không mở cổng UDP cho từng MBean."
+          - id: "C"
+            answer: "Java agent tự tạo một cổng SQL để đọc attribute."
+            explanation: "Sai vì JMX/RMI không sử dụng cổng SQL nào."
+          - id: "D"
+            answer: "RMI có thể trả về cổng server riêng cho phiên kết nối."
+            explanation: "Đúng vì JMX/RMI dùng một cổng cho RMI registry (ví dụ `jmxremote.port`) và một cổng thứ hai cho đối tượng RMI server thực tế (mặc định chọn ngẫu nhiên nếu không cố định bằng `-Dcom.sun.management.jmxremote.rmi.port`), dễ bị firewall chặn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi dùng Jolokia agent gắn trong ứng dụng, Hawtio thường truy cập JMX theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết nối trực tiếp vào heap memory qua giao thức TCP thô."
+            explanation: "Sai vì trình duyệt và Hawtio không đọc trực tiếp vùng nhớ heap của JVM qua TCP thô."
+          - id: "B"
+            answer: "Đọc file `.class` của MBean từ thư mục triển khai."
+            explanation: "Sai vì đọc file `.class` tĩnh không lấy được giá trị runtime trong `MBeanServer`."
+          - id: "C"
+            answer: "Truy vấn trực tiếp database mà ứng dụng đang sử dụng."
+            explanation: "Sai vì Jolokia kết nối tới JMX `MBeanServer` trong JVM chứ không truy vấn cơ sở dữ liệu."
+          - id: "D"
+            answer: "Gọi HTTP endpoint của agent để đọc và gọi MBean."
+            explanation: "Đúng vì Jolokia JVM agent (hoặc servlet tích hợp trong Spring Boot/Quarkus/Servlet container) mở một HTTP endpoint (thường `/jolokia` hoặc `/actuator/jolokia`), nhận request JSON từ Hawtio và thực thi trực tiếp trên `MBeanServer` cục bộ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nếu Hawtio không hiển thị MBean mong đợi, bước kiểm tra nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi động lại browser nhiều lần để tạo lại MBean tự động."
+            explanation: "Sai vì trình duyệt chỉ hiển thị dữ liệu từ Jolokia trả về, khởi động lại trình duyệt không thể tự đăng ký MBean bên trong JVM."
+          - id: "B"
+            answer: "Xác minh MBean đã đăng ký và Jolokia được phép truy cập."
+            explanation: "Đúng vì nguyên nhân phổ biến là ứng dụng chưa kích hoạt/đăng ký MBean đó vào `MBeanServer` (ví dụ chưa bật JMX trên framework) hoặc bị chính sách `jolokia-access.xml`/RBAC lọc ẩn khỏi danh sách trả về."
+          - id: "C"
+            answer: "Đổi tên domain của tất cả MBean trước khi xem lại."
+            explanation: "Sai vì đổi tên domain MBean không giúp sửa lỗi thiếu đăng ký hay lỗi quyền truy cập, thậm chí còn làm plugin Hawtio không nhận diện được."
+          - id: "D"
+            answer: "Tăng heap JVM vì MBean không xuất hiện do thiếu RAM."
+            explanation: "Sai vì nếu JVM thiếu RAM nghiêm trọng sẽ gây `OutOfMemoryError` chứ không âm thầm ẩn một MBean cụ thể khỏi cây Hawtio."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Bảo vệ Truy cập và Kiểm soát Quyền Quản trị"
+    questions:
+      - index: 0
+        question: "Phân biệt authentication và authorization khi bảo vệ Hawtio như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Authentication quyết định quyền; authorization xác minh danh tính."
+            explanation: "Sai vì hai khái niệm này bị đảo ngược hoàn toàn vai trò."
+          - id: "B"
+            answer: "Authentication xác minh danh tính; authorization quyết định quyền."
+            explanation: "Đúng vì `Authentication` kiểm tra người dùng là ai (qua đăng nhập form, JAAS, OIDC/OAuth2 hay client cert), còn `Authorization` quyết định người dùng đó được phép đọc MBean nào hoặc gọi operation nào (RBAC/ACL)."
+          - id: "C"
+            answer: "Cả hai chỉ mã hóa kết nối giữa browser và Jolokia agent."
+            explanation: "Sai vì mã hóa đường truyền là nhiệm vụ của TLS/HTTPS chứ không phải chức năng phân biệt của authentication và authorization."
+          - id: "D"
+            answer: "Authentication chỉ áp dụng JMX; authorization chỉ áp dụng HTTP."
+            explanation: "Sai vì cả authentication và authorization đều có thể áp dụng ở cả tầng HTTP lẫn tầng JMX/Jolokia."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao Hawtio console cần được giới hạn truy cập theo least privilege?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quyền quản trị có thể làm đổi trạng thái runtime."
+            explanation: "Đúng vì JMX MBean thường cho phép sửa cấu hình động, dừng/khởi động lại route, xóa cache, buộc GC hoặc kích hoạt shutdown; áp dụng đặc quyền tối thiểu giúp ngăn thao tác nhầm hoặc lạm dụng quyền."
+          - id: "B"
+            answer: "Console chỉ đọc thông tin tĩnh nên không có rủi ro quản trị."
+            explanation: "Sai vì Hawtio là công cụ quản trị hai chiều có thể thực thi `write` và `exec` làm thay đổi hành vi ứng dụng đang chạy."
+          - id: "C"
+            answer: "Jolokia tự chặn mọi operation có thể thay đổi ứng dụng."
+            explanation: "Sai vì Jolokia không tự biết operation nào là thay đổi trạng thái nguy hiểm nếu người vận hành không cấu hình policy giới hạn."
+          - id: "D"
+            answer: "JMX chỉ cho phép tài khoản hệ điều hành root xem MBean."
+            explanation: "Sai vì JMX sử dụng cơ chế xác thực riêng (JAAS/password file/HTTP auth), không yêu cầu tài khoản OS `root`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi triển khai Hawtio qua mạng, biện pháp nào bảo vệ dữ liệu quản trị khi truyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi cổng lắng nghe mặc định sang một số ngẫu nhiên khác."
+            explanation: "Sai vì bảo mật bằng cách giấu cổng (security through obscurity) không mã hóa dữ liệu, vẫn dễ bị dò quét và nghe lén mật khẩu/session trên mạng."
+          - id: "B"
+            answer: "Dùng HTTPS/TLS và xác thực client hoặc người dùng phù hợp."
+            explanation: "Đúng vì mã hóa HTTPS/TLS bảo vệ toàn bộ thông tin đăng nhập, token và dữ liệu MBean nhạy cảm khỏi nghe lén/chỉnh sửa trên đường truyền, kết hợp xác thực mạnh."
+          - id: "C"
+            answer: "Ẩn liên kết tới console khỏi menu điều hướng của website."
+            explanation: "Sai vì ẩn liên kết giao diện không ngăn được truy cập trực tiếp qua URL và không mã hóa lưu lượng mạng."
+          - id: "D"
+            answer: "Bật CORS wildcard cho mọi domain để tránh lỗi kết nối."
+            explanation: "Sai vì cấu hình CORS `*` cho phép mọi trang web độc hại từ trình duyệt gửi yêu cầu chéo nguồn tới endpoint quản trị, làm suy yếu bảo mật."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Jolokia access policy nên được cấu hình theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cho phép origin, MBean và command thực sự cần thiết."
+            explanation: "Đúng vì trong `jolokia-access.xml`, áp dụng whitelist (allowlist) chặt chẽ cho `cors`/`strict-checking`, danh sách `commands` (`read`, `list`, `search`) và các mẫu MBean/operation được phép sẽ thu hẹp tối đa bề mặt tấn công."
+          - id: "B"
+            answer: "Cho phép mọi origin và mọi command để tránh lỗi plugin."
+            explanation: "Sai vì mở toàn bộ origin và mọi command khiến bất kỳ website hay người dùng nào tiếp cận được endpoint đều có thể thực thi `exec`/`write` tùy ý."
+          - id: "C"
+            answer: "Chặn mọi lệnh read nhưng cho phép exec không giới hạn."
+            explanation: "Sai hoàn toàn vì `exec` có khả năng thay đổi trạng thái hoặc gây gián đoạn hệ thống nghiêm trọng hơn nhiều so với `read`."
+          - id: "D"
+            answer: "Chỉ kiểm tra tên browser mà không xác thực người dùng."
+            explanation: "Sai vì header `User-Agent` của trình duyệt rất dễ bị giả mạo và không thay thế được cơ chế xác thực người dùng."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao nên phân biệt quyền read với write/exec trong JMX console?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Read luôn xóa attribute cũ còn exec chỉ xem metadata."
+            explanation: "Sai vì `read` không làm thay đổi hay xóa attribute, còn `exec` trực tiếp gọi phương thức trên MBean."
+          - id: "B"
+            answer: "Write chỉ đọc trạng thái còn read luôn gọi operation."
+            explanation: "Sai vì hai vai trò này bị mô tả ngược: `read` chỉ đọc attribute còn `write` ghi đè giá trị attribute."
+          - id: "C"
+            answer: "Write/exec có thể đổi cấu hình hoặc trạng thái runtime."
+            explanation: "Đúng vì cấp quyền `read` cho nhóm giám sát/dev để xem số liệu an toàn mà không sợ sửa nhầm, trong khi chỉ cấp `write`/`exec` cho tài khoản vận hành được phê duyệt để thay đổi cấu hình hoặc gọi thao tác điều khiển."
+          - id: "D"
+            answer: "Ba loại quyền có tác động giống nhau trên mọi MBean."
+            explanation: "Sai vì đọc (`read`) là thao tác thụ động không biến đổi trạng thái, khác hẳn với ghi (`write`) và thực thi (`exec`)."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trước khi gọi operation có thể restart hoặc stop service, người vận hành nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác nhận đúng MBean, tác động và quyền phê duyệt thao tác."
+            explanation: "Đúng vì thao tác qua JMX tác động tức thời lên tiến trình đang chạy mà không qua GitOps/CI review; cần kiểm tra kỹ đúng instance/MBean đích, đánh giá ảnh hưởng lưu lượng đang xử lý và đảm bảo đã được phê duyệt thay đổi."
+          - id: "B"
+            answer: "Chạy operation trên mọi instance để xem instance nào phản hồi."
+            explanation: "Sai vì chạy thử lệnh dừng/khởi động lại trên toàn bộ các instance cùng lúc có thể đánh sập hoàn toàn dịch vụ production."
+          - id: "C"
+            answer: "Ẩn notification để thao tác không xuất hiện trong audit."
+            explanation: "Sai về quy trình vận hành an toàn: mọi thay đổi trên production đều phải được ghi nhận minh bạch vào audit log."
+          - id: "D"
+            answer: "Thử với tham số bất kỳ rồi hoàn tác nếu có lỗi."
+            explanation: "Sai vì nhiều operation quản trị (như `stop`, xóa cache, đóng kết nối) có tác dụng phụ tức thời không thể tự động hoàn tác đơn giản."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Plugin Camel, Kiến trúc Mở rộng và Vận hành Production"
+    questions:
+      - index: 0
+        question: "Hawtio Camel plugin thường giúp quan sát thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spring Security users, OAuth scopes và JWT signing keys."
+            explanation: "Sai vì quản lý người dùng, OAuth scopes và khóa JWT thuộc về thư viện bảo mật chứ không phải chức năng của Apache Camel plugin."
+          - id: "B"
+            answer: "Camel contexts, routes, endpoints và trạng thái xử lý."
+            explanation: "Đúng vì Camel plugin đọc các Camel MBean (`org.apache.camel`) để hiển thị sơ đồ trực quan các `CamelContext`, danh sách `route`, `endpoint`, thông lượng, số exchange lỗi/inflight và cho phép start/stop/suspend route."
+          - id: "C"
+            answer: "Kubernetes nodes, persistent volumes và pod scheduling."
+            explanation: "Sai vì giám sát node, PV và lập lịch Pod là chức năng của công cụ quản trị Kubernetes, không phải Camel plugin trong Hawtio."
+          - id: "D"
+            answer: "Database tables, indexes, replication slots và SQL locks."
+            explanation: "Sai vì các đối tượng này thuộc về công cụ quản trị cơ sở dữ liệu chứ không phải Apache Camel."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi một Camel route bị dừng ngoài dự kiến, thông tin nào hữu ích để kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Heap size tổng của JVM mà không xem nhật ký thực thi của route."
+            explanation: "Sai vì chỉ nhìn tổng kích thước heap không cho biết vì sao một Camel route cụ thể chuyển sang trạng thái `Stopped`."
+          - id: "B"
+            answer: "Trạng thái route, thông tin exception gần nhất và log của Camel context."
+            explanation: "Đúng vì đối chiếu trạng thái trên ManagedRoute MBean (`State`, `ExchangesFailed`), chi tiết exception cuối cùng hoặc route policy cùng log của `CamelContext` giúp xác định route dừng do lỗi khởi động, lỗi xử lý hay bị can thiệp chủ động."
+          - id: "C"
+            answer: "Cổng RMI của tiến trình JVM mà không kiểm tra metadata của route."
+            explanation: "Sai vì cổng RMI chỉ là kênh kết nối quản trị JMX chứ không giải thích nguyên nhân route bị dừng."
+          - id: "D"
+            answer: "Tổng số class Java đã nạp kể từ thời điểm process khởi động."
+            explanation: "Sai vì bộ đếm tổng số class đã nạp không chứa thông tin lỗi hay vòng đời của một Camel route."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Thao tác suspend một Camel route khác stop route ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Suspend tạm ngừng tiếp nhận exchange mới nhưng vẫn giữ cấu hình route sẵn sàng để resume."
+            explanation: "Đúng vì `suspend` giữ cho route ở trạng thái sẵn sàng (ví dụ giữ lại consumer/endpoint đang mở tùy cấu hình nhưng ngừng nhận message mới và chờ hoàn tất graceful), cho phép `resume` nhanh hơn so với `stop` vốn đóng hoàn toàn các service và consumer của route."
+          - id: "B"
+            answer: "Stop chỉ tạm ngừng nhận xử lý mới nhưng vẫn giữ trạng thái chạy."
+            explanation: "Sai vì `stop` dừng hoàn toàn route và đóng các consumer/endpoint liên quan chứ không giữ trạng thái đang chạy."
+          - id: "C"
+            answer: "Suspend xóa route khỏi CamelContext và đăng ký lại sau."
+            explanation: "Sai vì `suspend` không xóa định nghĩa route khỏi `CamelContext`; xóa khỏi context là thao tác `remove`."
+          - id: "D"
+            answer: "Stop chỉ tắt plugin Hawtio mà không tác động route."
+            explanation: "Sai vì gọi `stop` trên route trong Hawtio thực thi lệnh dừng trực tiếp trên Camel MBean bên trong ứng dụng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Thông tin inflight exchanges của Camel route giúp trả lời câu hỏi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có bao nhiêu MBean đã đăng ký trong toàn bộ JVM."
+            explanation: "Sai vì tổng số MBean trong `MBeanServer` không phản ánh số message đang chạy trong một Camel route."
+          - id: "B"
+            answer: "Có bao nhiêu exchange đang được route xử lý dở dang."
+            explanation: "Đúng vì chỉ số `InflightExchanges` cho biết số lượng message/exchange đã đi vào route nhưng chưa hoàn tất xử lý—rất quan trọng để phát hiện route bị treo ở endpoint chậm hoặc theo dõi quá trình graceful shutdown."
+          - id: "C"
+            answer: "Có bao nhiêu user đang đăng nhập vào Hawtio console."
+            explanation: "Sai vì inflight exchanges đo lưu lượng xử lý bên trong Apache Camel, không đếm phiên đăng nhập của Hawtio."
+          - id: "D"
+            answer: "Có bao nhiêu class Java được garbage collector thu hồi."
+            explanation: "Sai vì thông tin thu hồi class thuộc về `ClassLoading` và `GarbageCollector` MBean chứ không phải Camel inflight exchanges."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi Hawtio Camel plugin không hiển thị route, nên kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JMX memory pool đã được đặt giới hạn heap lớn hơn."
+            explanation: "Sai vì giới hạn heap của JVM không quyết định việc Hawtio có phát hiện được tab/route của Camel hay không."
+          - id: "B"
+            answer: "Trình duyệt đã bật cache cho toàn bộ file JavaScript."
+            explanation: "Sai vì dữ liệu Camel route được nạp động qua Jolokia MBean query chứ không do cache file tĩnh quyết định (trừ khi vừa nâng cấp phiên bản console)."
+          - id: "C"
+            answer: "JVM đã mở cổng debug và cho phép remote attach."
+            explanation: "Sai vì Hawtio Camel plugin lấy dữ liệu qua JMX/Jolokia chứ không dùng cổng debug JDWP."
+          - id: "D"
+            answer: "Plugin Camel tương thích và các Camel MBeans đã được expose."
+            explanation: "Đúng vì nếu thiếu `camel-management` trong classpath (khiến Camel không đăng ký `org.apache.camel` MBeans) hoặc phiên bản plugin Hawtio-Camel không tương thích (ví dụ Hawtio 2 vs 3/4 với Camel 3/4), tab Camel sẽ không xuất hiện hoặc không thấy route."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Hawtio plugin architecture chủ yếu mang lại khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi bytecode mọi ứng dụng Java ngay khi đang chạy."
+            explanation: "Sai vì Hawtio plugin mở rộng giao diện web và thao tác dựa trên JMX/HTTP API, không phải công cụ instrumentation sửa bytecode runtime."
+          - id: "B"
+            answer: "Mở rộng console bằng các màn hình quản trị theo công nghệ."
+            explanation: "Đúng vì kiến trúc plugin của Hawtio tự động kích hoạt các tab giao diện chuyên biệt (như Camel, Spring Boot, ActiveMQ/Artemis, Quartz) khi phát hiện bộ MBean hoặc endpoint tương ứng tồn tại trong JVM."
+          - id: "C"
+            answer: "Thay thế JMX bằng một database schema dùng chung."
+            explanation: "Sai vì các plugin của Hawtio vẫn dựa trên nền tảng dữ liệu JMX/Jolokia chứ không thay thế JMX bằng database."
+          - id: "D"
+            answer: "Biến mọi MBean thành REST controller mà không cần adapter."
+            explanation: "Sai vì lớp chuyển đổi từ JMX sang HTTP/JSON do Jolokia thực hiện, còn plugin Hawtio là thành phần giao diện phía console."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi vận hành console, log/audit trail của thao tác quản trị có ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo operation luôn thành công và không thể rollback."
+            explanation: "Sai vì nhật ký kiểm toán chỉ ghi nhận lại hành động đã thực hiện chứ không bảo đảm thành công hay ngăn rollback."
+          - id: "B"
+            answer: "Thay thế việc phân quyền bằng cách lưu lịch sử đầy đủ."
+            explanation: "Sai vì audit trail chỉ phục vụ truy vết hậu kiểm, không thay thế được cơ chế ngăn chặn truy cập trái phép (authorization)."
+          - id: "C"
+            answer: "Truy lại ai đã thao tác, lúc nào và trên đối tượng nào."
+            explanation: "Đúng vì tính năng audit logging ghi nhận người thực hiện, thời điểm, MBean/operation cùng tham số đã gọi, giúp điều tra nguyên nhân sự cố do thay đổi cấu hình runtime và đáp ứng yêu cầu tuân thủ."
+          - id: "D"
+            answer: "Ngăn mọi MBean phát notification trong thời gian quản trị."
+            explanation: "Sai vì audit trail ghi lại hành vi của người quản trị chứ không chặn cơ chế phát notification của MBean."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Một trang Hawtio tải được nhưng thao tác JMX bị lỗi 403; nên xem gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dung lượng heap đã cấp cho JVM và số GC cycle."
+            explanation: "Sai vì thiếu bộ nhớ heap hay GC cycle không trả về mã lỗi HTTP 403 Forbidden trên yêu cầu Jolokia."
+          - id: "B"
+            answer: "Phiên bản Camel route và số lượng inflight exchange."
+            explanation: "Sai vì thông số hoạt động của Camel route không gây từ chối phân quyền HTTP 403."
+          - id: "C"
+            answer: "DNS TTL của hostname được ghi trong ObjectName."
+            explanation: "Sai vì chuỗi `ObjectName` không chứa DNS TTL và lỗi 403 là lỗi bị từ chối quyền truy cập."
+          - id: "D"
+            answer: "Quyền người dùng và policy Jolokia cho request đó."
+            explanation: "Đúng vì HTTP 403 Forbidden cho thấy đã qua bước tải giao diện nhưng yêu cầu tới Jolokia bị chặn bởi RBAC (vai trò người dùng không đủ quyền) hoặc cấu hình `jolokia-access.xml` (CORS/origin, HTTP method hoặc danh sách MBean/operation bị cấm)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Khi dùng console quản trị trên production, cách sử dụng nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phơi console ra Internet công khai để tiện hỗ trợ từ xa."
+            explanation: "Sai nghiêm trọng vì mở trực tiếp console quản trị JMX ra Internet làm tăng tối đa nguy cơ bị dò quét mật khẩu và khai thác operation quản trị JVM."
+          - id: "B"
+            answer: "Dùng chung tài khoản admin không hết hạn cho cả nhóm."
+            explanation: "Sai vì dùng chung tài khoản khiến không thể quy trách nhiệm trên audit log và khó thu hồi quyền khi có nhân sự thay đổi."
+          - id: "C"
+            answer: "Tắt TLS và audit để giảm độ trễ khi mở trang MBean."
+            explanation: "Sai vì tắt mã hóa đường truyền và nhật ký kiểm toán phá vỡ toàn bộ hàng rào bảo vệ vận hành trên production."
+          - id: "D"
+            answer: "Dùng mạng quản trị, quyền tối thiểu và thao tác kiểm soát."
+            explanation: "Đúng vì trên môi trường thật cần cô lập console trong mạng nội bộ/VPN/bastion qua HTTPS, xác thực định danh cá nhân theo nguyên tắc least privilege (mặc định chỉ đọc) và ghi audit log mọi thao tác."
+        correctAnswerId: "D"

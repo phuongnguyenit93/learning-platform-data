@@ -1,0 +1,482 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Vòng đời danh tính Joiner–Mover–Leaver, sở hữu tài khoản và shadow IT"
+    cases:
+      - index: 0
+        situation: "Một nhân viên mới được tạo tài khoản trong directory trước ngày bắt đầu làm việc; quy trình provisioning tự động cấp quyền production ngay khi tài khoản xuất hiện, khiến người chưa nhận việc có thể truy cập dữ liệu nội bộ, hãy phân tích cách đồng bộ ngày hiệu lực và trạng thái nhân sự với việc cấp quyền."
+        resolve: "Tách bước tạo danh tính chuẩn bị (pre-hire staged account ở trạng thái disabled/blocked) khỏi bước kích hoạt đăng nhập và cấp quyền ứng dụng; ràng buộc quy trình provisioning với hai điều kiện từ hệ thống HR: `employment_status == active` và `current_time >= start_date`, chỉ mở quyền mặc định (birthright access) và gửi thông tin kích hoạt vào đúng ngày nhận việc."
+        knowledge: "Trong quy trình Joiner của quản trị danh tính (IGA), tài khoản thường được tạo sớm để chuẩn bị thiết bị và email, nhưng ranh giới hiệu lực truy cập phải gắn chặt với trạng thái nhân sự nguồn tin cậy (HR-driven provisioning) để không cấp quyền trước thời điểm bắt đầu hợp đồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống HR và directory dùng email làm khóa liên kết; nhân viên đổi họ tên và email, sau đó một người mới được cấp lại địa chỉ cũ nhưng các ứng dụng vẫn gộp hai hồ sơ, hãy đánh giá việc dùng định danh bất biến và xử lý identity correlation."
+        resolve: "Sử dụng định danh bất biến (immutable identifier như `employee_uuid` hoặc `externalId` duy nhất không bao giờ tái cấp phát) làm khóa chính tương quan (correlation key) giữa HR, IdP và mọi ứng dụng hạ nguồn; cấu hình chính sách directory không tái sử dụng địa chỉ email cũ (hoặc giữ thời gian cách ly dài kèm chặn gộp tự động theo email)."
+        knowledge: "Email và username là thuộc tính có thể thay đổi hoặc tái cấp phát khi nhân sự đổi tên hay nghỉ việc; dùng thuộc tính biến đổi làm khóa liên kết danh tính gây lỗi gộp nhầm hồ sơ (identity collision) và làm rò rỉ dữ liệu, quyền hạn của nhân viên cũ sang người mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhân viên chuyển từ bộ phận tài chính sang vận hành nhưng hệ thống chỉ thêm role mới mà không gỡ role cũ; sau vài lần luân chuyển, người này giữ quyền truy cập cả hai vùng dữ liệu, hãy phân tích quy trình mover và kiểm soát privilege accumulation."
+        resolve: "Tự động hóa luồng Mover kích hoạt theo sự kiện thay đổi bộ phận/chức danh từ HR: tính toán lại tập quyền chuẩn theo vị trí mới (reconciliation), thu hồi mặc định toàn bộ quyền gắn với bộ phận cũ (chỉ giữ lại nếu được quản lý bộ phận cũ phê duyệt lại có thời hạn bàn giao ngắn), và chạy đợt access certification bất thường ngay sau khi chuyển nhóm."
+        knowledge: "Tích lũy đặc quyền (privilege creep) là lỗ hổng phổ biến nhất trong vòng đời IAM khi quy trình Mover chỉ thực hiện phép cộng quyền mà thiếu phép trừ hoặc tái xác nhận quyền cũ, dẫn đến vi phạm nguyên tắc ít quyền nhất và phân tách nhiệm vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhân viên nghỉ việc được vô hiệu hóa ở IdP nhưng SCIM provisioning tới một ứng dụng SaaS bị lỗi; session và API token cũ vẫn hoạt động nhiều ngày, hãy xác định các bước deprovision cần phối hợp giữa IdP, ứng dụng và token issuer."
+        resolve: "Thiết lập hàng đợi retry kèm cảnh báo lỗi SLA cho sự kiện deprovision SCIM và thực hiện kiểm tra đối soát định kỳ phát hiện tài khoản lệch trạng thái; đồng thời tại thời điểm Leaver phải đồng bộ thực thi ba lớp cắt quyền: vô hiệu hóa tài khoản ở IdP, thu hồi toàn bộ refresh token/session đang hoạt động (qua back-channel logout / CAEP / short token TTL) và thu hồi API key/PAT gắn với người dùng trên ứng dụng."
+        knowledge: "Khóa tài khoản tại IdP chỉ ngăn tạo phiên đăng nhập mới; nếu ứng dụng không nhận được lệnh deprovision hoặc tiếp tục tin vào session cookie/access token/PAT còn hạn, cựu nhân viên vẫn duy trì quyền truy cập cho tới khi các chứng chỉ đó hết hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tài khoản nhà thầu có ngày kết thúc hợp đồng nhưng sponsor không được yêu cầu xác nhận gia hạn; tài khoản tiếp tục truy cập VPN và kho mã sau ngày hết hạn, hãy phân tích ownership, expiry và access review cho external identity."
+        resolve: "Bắt buộc mọi danh tính bên ngoài (contractor/partner) phải gắn với một sponsor nội bộ chịu trách nhiệm (`sponsor_id`) và ngày hết hạn tự động (`expires_at`); tự động khóa tài khoản, thu hồi VPN và quyền kho mã đúng mốc hết hạn trừ khi sponsor hoàn tất quy trình gia hạn có thời hạn mới trước khi hết hạn, và chuyển giao/đình chỉ ngay nếu sponsor nghỉ việc."
+        knowledge: "Danh tính bên ngoài thiếu sự theo dõi trực tiếp của hệ thống nhân sự nội bộ nên dễ trở thành tài khoản mồ côi giữ đặc quyền dài hạn; mô hình quản trị đòi hỏi cơ chế tài trợ có thời hạn (sponsored time-bound lifecycle) và rà soát chu kỳ ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tổ chức sáp nhập hai directory có cùng username cho hai nhân viên khác nhau; quá trình đồng bộ tự động ghép nhầm group membership và quyền quản trị, hãy đánh giá cách giải quyết collision và giữ audit history."
+        resolve: "Tạm dừng đồng bộ tự động ở chế độ dry-run để phát hiện toàn bộ bản ghi trùng khóa trước khi hợp nhất; chuyển sang dùng định danh bất biến có tiền tố/nguồn gốc (`source_org_id + immutable_id`) làm khóa đối chiếu thay cho username, thực hiện phân giải xung đột thủ công cho các trường hợp trùng tên đăng nhập và bảo toàn toàn bộ lịch sử nhật ký gán quyền cũ theo định danh bất biến trước hợp nhất."
+        knowledge: "Hợp nhất nhiều kho danh tính (directory consolidation / M&A) không được phép khớp nối dựa trên tên hiển thị hoặc username ngắn vốn chỉ duy nhất cục bộ; thiếu phân tách namespace tạo rủi ro trộn quyền quản trị giữa hai cá nhân khác nhau và làm đứt gãy chuỗi kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tài khoản không có owner rõ ràng vẫn có quyền truy cập hệ thống thanh toán; nhóm vận hành không dám xóa vì sợ ảnh hưởng batch job, hãy phân tích cách kiểm kê orphaned account và xác minh chủ sở hữu trước khi thu hồi."
+        resolve: "Thực hiện kiểm kê và phân loại tài khoản mồ côi theo nhật ký sử dụng thực tế (lần đăng nhập cuối, IP nguồn, API/batch job đang gọi, chứng chỉ liên kết); áp dụng quy trình 'tìm chủ sở hữu có thời hạn' (quarantine/disable thử trong cửa sổ bảo trì có giám sát sau khi thông báo rộng rãi), chuyển đổi các tác vụ batch hợp lệ sang service account có owner rõ ràng rồi xóa vĩnh viễn tài khoản vô chủ."
+        knowledge: "Tài khoản không chủ sở hữu (orphaned accounts) trong hệ thống trọng yếu tạo điểm mù kiểm soát vì không có ai chịu trách nhiệm xác nhận trong đợt access review; cô lập theo giai đoạn (disable-before-delete) giúp giảm rủi ro gián đoạn vận hành khi thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhân viên dùng tài khoản cá nhân để đăng ký ứng dụng SaaS phục vụ công việc rồi chia sẻ quyền quản trị với nhóm; khi nhân viên nghỉ việc, tổ chức mất quyền kiểm soát tenant và dữ liệu, hãy phân tích shadow IT và quy trình chuyển quyền sở hữu."
+        resolve: "Phát hiện sớm các ứng dụng Shadow IT thông qua telemetry SSO/CASB/chi phí thẻ doanh nghiệp, ban hành chính sách cấm đăng ký dịch vụ công việc bằng email cá nhân; đối với ứng dụng cần giữ lại, đàm phán với nhà cung cấp chuyển tenant sang domain tổ chức (domain verification), bật SSO/SCIM tập trung, chuyển quyền owner sang tài khoản quản trị tổ chức và xuất/khóa dữ liệu trước khi nhân viên rời đi."
+        knowledge: "Shadow IT đưa dữ liệu doanh nghiệp ra ngoài phạm vi điều khiển của hệ thống IAM (không áp dụng được MFA tổ chức, DLP hay quy trình Leaver), khiến quyền sở hữu hợp pháp và kỹ thuật của tenant gắn nhầm vào cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Liên kết tài khoản, xác minh danh tính, MFA và xác thực theo rủi ro"
+    cases:
+      - index: 0
+        situation: "Một người dùng đăng nhập qua hai identity provider bằng cùng địa chỉ email; ứng dụng tự động liên kết hai danh tính mà không xác minh issuer hoặc subject, khiến tài khoản ngoài tổ chức truy cập hồ sơ nội bộ, hãy đánh giá quy tắc account linking."
+        resolve: "Lưu định danh người dùng liên kết theo cặp bất biến `(issuer, sub)` chứ không gộp tự động chỉ theo claim `email`; chỉ cho phép liên kết khi `issuer` nằm trong danh sách tin cậy đã xác minh quyền sở hữu domain và `email_verified == true`, hoặc yêu cầu người dùng đăng nhập vào tài khoản hiện hữu (kèm MFA) để chủ động gắn kết phương thức đăng nhập mới."
+        knowledge: "Các IdP khác nhau có mức kiểm soát xác minh email và quản lý domain hoàn toàn khác nhau; tự động gộp tài khoản xuyên issuer theo email tạo lỗ hổng account takeover hoặc leo thang ranh giới tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một quy trình identity proofing từ xa chỉ yêu cầu tải ảnh giấy tờ và ảnh selfie nhưng không kiểm tra tính sống hoặc giả mạo tài liệu; kẻ tấn công dùng deepfake để mở tài khoản, hãy phân tích mức đảm bảo và kiểm soát xác minh phù hợp."
+        resolve: "Nâng cấp quy trình xác minh danh tính từ xa lên đạt chuẩn mức đảm bảo cao (như NIST SP 800-63A IAL2): kiểm tra tính toàn vẹn phôi giấy tờ/chip NFC (MRZ/PKI chữ ký số trên eID nếu hỗ trợ), tích hợp liveness detection chủ động và thụ động chống ảnh/video phát lại hoặc deepfake, đối chiếu nguồn cơ sở dữ liệu phát hành đáng tin cậy và chuyển các trường hợp điểm rủi ro cao sang chuyên viên rà soát."
+        knowledge: "Xác minh ảnh tĩnh một chiều không chống được tấn công trình chiếu (presentation attack) bằng ảnh in, màn hình phát lại hoặc video tổng hợp deepfake; độ tin cậy danh tính đòi hỏi kiểm tra cả tính xác thực vật lý/mật mã của tài liệu lẫn sự hiện diện sống thực của chủ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống cho phép help desk thay đổi email và số điện thoại recovery sau khi người gọi cung cấp thông tin cá nhân công khai; attacker chiếm tài khoản quản trị qua social engineering, hãy đánh giá xác minh danh tính và separation of duties trong hỗ trợ."
+        resolve: "Cấm hoàn toàn nhân viên help desk đặt lại yếu tố recovery hoặc MFA cho tài khoản quản trị chỉ dựa vào thông tin cá nhân dễ tra cứu; bắt buộc xác minh danh tính đa tầng độ tin cậy cao (mã khôi phục một lần ngoại tuyến hoặc xác nhận trực tiếp từ hai quản trị viên/quản lý độc lập theo SoD), áp dụng khoảng thời gian chờ cảnh báo về kênh cũ và tách quyền hỗ trợ người dùng thường khỏi tài khoản đặc quyền."
+        knowledge: "Quy trình hỗ trợ thủ công không được siết chặt biến thành đường vòng (recovery bypass) yếu hơn nhiều so với MFA và mật khẩu kỹ thuật; tách nhiệm vụ và kiểm soát chéo ngăn chặn kẻ tấn công khai thác một nhân viên hỗ trợ qua social engineering."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một người dùng tự đăng ký MFA bằng cách quét QR trên màn hình dùng chung; seed TOTP bị camera của người khác ghi lại và dùng để tạo OTP hợp lệ, hãy phân tích quy trình enrollment, hiển thị secret và xác minh thiết bị."
+        resolve: "Yêu cầu người dùng thực hiện đăng ký TOTP trên thiết bị cá nhân trong phiên riêng tư (hoặc ưu tiên chuyển sang WebAuthn/passkey vốn không chia sẻ secret trên màn hình), chỉ hiển thị mã QR/seed đúng một lần trong bước thiết lập và ẩn ngay sau khi xác nhận thành công một mã OTP đầu tiên, đồng thời gửi thông báo xác nhận tới kênh tin cậy khi có thiết bị MFA mới được thêm vào."
+        knowledge: "Mã QR TOTP chứa nguyên văn khóa bí mật đối xứng chia sẻ (shared secret); bất kỳ ai chụp hoặc nhìn thấy mã QR đều có thể sao chép bộ sinh mã OTP vĩnh viễn mà không bị hệ thống phát hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức yêu cầu MFA nhưng cho phép người dùng bỏ qua yếu tố thứ hai khi đăng nhập từ mạng văn phòng; attacker chiếm một máy nội bộ và truy cập tài khoản không cần MFA, hãy đánh giá ngoại lệ dựa trên network location."
+        resolve: "Loại bỏ chính sách miễn MFA dựa trên dải IP mạng văn phòng theo tư duy Zero Trust; bắt buộc xác thực MFA cho mọi yêu cầu truy cập tài nguyên nhạy cảm và đặc quyền bất kể xuất phát từ mạng nội bộ hay Internet, tối đa chỉ kéo dài nhẹ thời hạn phiên trên thiết bị do tổ chức quản lý và đạt chuẩn posture (managed compliant device)."
+        knowledge: "Tin cậy mặc định theo vị trí mạng (perimeter trust) phá sản khi thiết bị nội bộ bị mã độc xâm nhập hoặc kẻ tấn công di chuyển ngang (lateral movement) bên trong mạng văn phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhân viên liên tục nhận push MFA dù không đăng nhập; cuối cùng bấm Approve để dừng thông báo và attacker chiếm tài khoản, hãy phân tích MFA fatigue và cách thiết kế number matching hoặc rate limit."
+        resolve: "Nâng cấp push MFA sang chế độ number matching (hiển thị mã số trên màn hình đăng nhập buộc người dùng nhập/chọn lại trên điện thoại) kèm thông tin ngữ cảnh (tên ứng dụng, địa điểm, IP/thiết bị); giới hạn tần suất gửi push và tự động tạm khóa/báo động khi có nhiều lần từ chối hoặc quá hạn liên tiếp, đồng thời ưu tiên chuyển sang passkey/FIDO2."
+        knowledge: "Tấn công MFA fatigue (push bombing) khai thác thói quen phê duyệt một chạm thụ động của con người khi attacker đã có mật khẩu; number matching buộc người dùng xác nhận sự hiện diện thực tế trước phiên đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tài khoản đặc quyền chỉ dùng mật khẩu và OTP SMS; SIM swap cho phép attacker vượt qua MFA rồi tạo API credential mới, hãy đánh giá mức đảm bảo của yếu tố xác thực và yêu cầu phishing-resistant MFA."
+        resolve: "Cấm dùng SMS OTP cho tài khoản đặc quyền và thao tác nhạy cảm như tạo API credential/đổi yếu tố bảo mật; bắt buộc triển khai MFA chống phishing theo chuẩn FIDO2/WebAuthn (khóa phần cứng hoặc passkey thiết bị được quản lý, tương đương NIST AAL3 cho quản trị), đồng thời yêu cầu step-up auth trước khi tạo API key mới."
+        knowledge: "SMS OTP dựa trên quy trình chuyển mạch viễn thông ngoài tầm kiểm soát của ứng dụng nên dễ bị tấn công SIM swap, port-out và phishing proxy (AiTM); chỉ các cơ chế ràng buộc nguồn gốc mật mã (origin-bound cryptography như FIDO2) mới chống được phishing và đánh chặn kênh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một người dùng đổi thiết bị nhưng passkey cũ vẫn được đăng ký; thiết bị cũ bị bán lại và người mua có thể sử dụng credential còn hoạt động, hãy phân tích quy trình thu hồi authenticator và kiểm kê thiết bị."
+        resolve: "Cung cấp trang quản lý danh sách authenticator đã đăng ký hiển thị tên thiết bị, loại passkey (synced vs device-bound), thời điểm đăng ký và lần dùng cuối; cho phép người dùng tự xóa hoặc buộc nhân viên thu hồi credential trên máy cũ khi đổi thiết bị (kết hợp quy trình wipe thiết bị MDM trước khi thanh lý) và gửi cảnh báo khi có thao tác gỡ/thêm authenticator."
+        knowledge: "Authenticator gắn thiết bị (device-bound credential) nằm ngay trên phần cứng vật lý; nếu người dùng bán hoặc bàn giao thiết bị mà không xóa khóa và thu hồi public key ở phía Relying Party, người sở hữu vật lý mới kết hợp mã PIN yếu hoặc thiết bị chưa xóa sạch có thể tiếp tục xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống risk-based authentication đánh dấu mọi request từ VPN doanh nghiệp là rủi ro thấp; attacker dùng credential bị đánh cắp qua cùng VPN để bỏ qua step-up, hãy đánh giá độ tin cậy của tín hiệu và cách kết hợp nhiều yếu tố."
+        resolve: "Không dùng IP exit của VPN doanh nghiệp làm tín hiệu đơn lẻ để miễn kiểm tra rủi ro; kết hợp nhiều tín hiệu độc lập trong bộ chấm điểm rủi ro gồm định danh thiết bị được quản lý (mTLS/device certificate), trạng thái tuân thủ thiết bị (EDR/MDM posture), fingerprint trình duyệt, bất thường hành vi truy cập và tần suất bất thường theo tài khoản để kích hoạt step-up MFA."
+        knowledge: "Một IP VPN dùng chung cho hàng nghìn người dùng hoặc có thể bị truy cập bởi tài khoản bị lộ khác không chứng minh được tính chính danh của phiên hiện tại; tín hiệu rủi ro mạnh phải gắn với thiết bị cụ thể và ngữ cảnh hành vi đa chiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý phiên, SSO và an toàn luồng OAuth/OIDC"
+    cases:
+      - index: 0
+        situation: "Một phiên đăng nhập bị đánh cắp vẫn hoạt động sau khi tài khoản bị khóa ở directory vì các ứng dụng chỉ kiểm tra trạng thái user lúc tạo session; hãy phân tích cơ chế session revocation và đồng bộ trạng thái danh tính."
+        resolve: "Triển khai cơ chế thu hồi phiên chủ động giữa IdP và các ứng dụng: sử dụng giao thức thông báo sự kiện bảo mật thời gian thực (Shared Signals / CAEP hoặc OIDC Back-Channel Logout) kết hợp kho lưu trạng thái phiên/revocation tập trung, giữ TTL access token ngắn (vài phút) và bắt buộc ứng dụng xóa phiên cục bộ ngay khi nhận tín hiệu khóa tài khoản."
+        knowledge: "Khoảng trống giữa thời điểm vô hiệu hóa tài khoản ở IdP và lúc phiên hết hạn ở ứng dụng (revocation gap) cho phép kẻ chiếm phiên hoặc nhân viên vừa nghỉ việc tiếp tục khai thác hệ thống sau khi bị khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cổng SSO cho phép người dùng truy cập ứng dụng mới sau khi IdP xác thực nhưng không kiểm tra người dùng còn thuộc nhóm được phép của ứng dụng; mọi nhân viên có tài khoản đều vào được hệ thống nhạy cảm, hãy đánh giá entitlement mapping."
+        resolve: "Tách biệt bước xác thực SSO toàn tổ chức với bước phân quyền truy cập từng ứng dụng (Application Assignment): cấu hình IdP chỉ phát hành assertion/token tới ứng dụng khi người dùng nằm trong nhóm được gán (allowlist assignment) VÀ phía ứng dụng cũng kiểm tra lại danh sách nhóm/vai trò hợp lệ trong claim hoặc kho phân quyền nội bộ (deny-by-default nếu không có entitlement)."
+        knowledge: "Xác thực SSO thành công tại IdP chỉ chứng minh người dùng thuộc tổ chức (Authentication), không đồng nghĩa được phép truy cập mọi ứng dụng tích hợp vào cổng SSO đó (Authorization/Entitlement)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng dùng access token OAuth như bằng chứng đăng nhập và lấy subject từ claim tùy ý mà không xác minh issuer hoặc audience; token phát hành cho API khác bị dùng để đăng nhập, hãy phân tích ranh giới OAuth và OIDC."
+        resolve: "Chuyển sang dùng luồng OpenID Connect (OIDC) chuẩn và chỉ dùng `id_token` để xác thực đăng nhập tại ứng dụng client (kiểm tra đầy đủ chữ ký JWKS, `iss`, `aud == client_id`, `nonce`, `exp`), không bao giờ lấy access token gửi lên như thông tin nhận diện người dùng trực tiếp."
+        knowledge: "OAuth 2.0 là giao thức ủy quyền cấp `access_token` để gọi API chứ không phải giao thức xác thực; dùng `access_token` thay cho `id_token` dễ dẫn tới lỗ hổng Confused Deputy khi attacker mang token cấp cho một ứng dụng khác đến đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một public client triển khai Authorization Code Flow nhưng không dùng PKCE; attacker chặn được authorization code trên thiết bị dùng chung và đổi code lấy token, hãy đánh giá nguy cơ interception và biện pháp bảo vệ."
+        resolve: "Bắt buộc bật PKCE với phương thức `S256` (`code_challenge` và `code_verifier` ngẫu nhiên độ dài >= 43 ký tự từ CSPRNG) trên mọi public client (SPA, mobile, desktop) lẫn confidential client theo chuẩn OAuth 2.1, và cấu hình authorization server từ chối mọi yêu cầu thiếu `code_challenge` hoặc dùng phương thức `plain`."
+        knowledge: "Public client không thể bảo mật `client_secret`, nên nếu authorization code bị đánh cắp qua custom URI scheme hoặc lịch sử trình duyệt trên máy dùng chung, kẻ tấn công có thể đổi trực tiếp lấy token; PKCE ràng buộc người đổi mã ở token endpoint phải sở hữu `code_verifier` bí mật đã sinh trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng OAuth đăng ký redirect URI dạng wildcard cho mọi subdomain; subdomain thử nghiệm bị chiếm quyền và nhận authorization code của người dùng, hãy phân tích kiểm soát redirect URI và vòng đời domain."
+        resolve: "Cấm sử dụng wildcard (`*.example.com`) trong cấu hình `redirect_uri` ở Authorization Server; chỉ đăng ký và so khớp tuyệt đối từng URI đầy đủ (exact string match với scheme HTTPS), đồng thời thiết lập quy trình dọn dẹp DNS/subdomain và thu hồi OAuth client config ngay khi ngừng môi trường thử nghiệm."
+        knowledge: "Redirect URI dạng wildcard hoặc so khớp tiền tố lỏng lẻo cho phép kẻ tấn công lợi dụng một subdomain bị bỏ quên (subdomain takeover) hoặc lỗ hổng open redirect trên bất kỳ subdomain nào để đánh cắp authorization code và token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một OIDC relying party không kiểm tra nonce trong ID token; một ID token cũ bị phát lại trong luồng đăng nhập mới và được chấp nhận, hãy phân tích liên kết request-response và chống replay."
+        resolve: "Sinh `nonce` ngẫu nhiên từ CSPRNG (tối thiểu 128 bit) cho mỗi lần khởi tạo đăng nhập OIDC, lưu ràng buộc vào cookie phiên `HttpOnly`/`Secure` hoặc session server, gửi kèm trong authorization request và xác minh giá trị `nonce` trong ID token trả về khớp tuyệt đối rồi hủy bỏ ngay sau một lần sử dụng."
+        knowledge: "Claim `nonce` trong OIDC liên kết mật mã phiên trình duyệt khởi tạo yêu cầu với `id_token` trả về từ IdP, giúp phát hiện và chặn đứng tấn công phát lại hoặc đánh tráo ID token giữa các phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật token JWT, refresh token, client secret và liên kết SAML"
+    cases:
+      - index: 0
+        situation: "Một hệ thống xác minh chữ ký JWT nhưng chấp nhận thuật toán do token tự khai báo; attacker gửi token với thuật toán hoặc key type không phù hợp để vượt qua xác minh, hãy đánh giá algorithm allowlist và key selection."
+        resolve: "Cấu hình bộ verify JWT chỉ cho phép danh sách thuật toán tường minh (algorithm allowlist như `RS256` hoặc `EdDSA`), từ chối `alg: none`, gắn cố định loại khóa xác minh công khai phù hợp với thuật toán đó (không bao giờ dùng public key RSA làm secret HMAC), và chỉ chọn khóa theo `kid` từ JWKS tin cậy đã cấu hình sẵn."
+        knowledge: "Header JWT chưa được xác thực trước khi kiểm tra chữ ký; tin mù quáng vào trường `alg` hoặc `jku` do client gửi dẫn tới lỗ hổng `alg=none` hoặc key confusion attack (ép server dùng public key làm khóa đối xứng HS256)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một access token có audience chung cho toàn bộ nền tảng và scope rộng; token lấy từ ứng dụng báo cáo được dùng gọi API quản trị người dùng, hãy phân tích audience restriction và least-privilege scope."
+        resolve: "Cấu hình `aud` (audience) tách biệt theo từng resource server hoặc dịch vụ đích và thu hẹp `scope` chỉ cấp đúng quyền tối thiểu ứng dụng báo cáo cần (ví dụ `reports:read`), đồng thời bắt buộc mọi API downstream kiểm tra đồng thời `aud` khớp chính xác định danh của dịch vụ đó và `scope` hợp lệ trước khi phục vụ."
+        knowledge: "Access token có `aud` chung toàn nền tảng và `scope` rộng biến mỗi dịch vụ tiêu thụ thành mắt xích có thể đánh cắp token để gọi chéo sang các API nhạy cảm hơn (token replay across resource servers)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống refresh token rotation phát hiện token cũ bị sử dụng lại nhưng chỉ từ chối request đó mà không thu hồi token family; attacker tiếp tục dùng refresh token mới đã đánh cắp, hãy đánh giá reuse detection và containment."
+        resolve: "Khi phát hiện một refresh token đã xoay vòng (đã tiêu thụ) được gửi lại lần thứ hai, Authorization Server phải lập tức đánh dấu toàn bộ họ token (token family / session lineage) là đã bị xâm phạm, thu hồi ngay cả refresh token mới nhất lẫn phiên liên quan và yêu cầu người dùng xác thực lại từ đầu."
+        knowledge: "Chỉ từ chối token cũ không ngăn được kẻ tấn công đang giữ bản sao refresh token mới nhất (hoặc ngược lại); giá trị bảo vệ của Refresh Token Rotation nằm ở cơ chế reuse detection kích hoạt cô lập toàn bộ chuỗi phiên (containment)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng Client Credentials Flow với client secret không hết hạn được lưu trong file cấu hình; secret xuất hiện trong bản backup và được dùng từ môi trường lạ, hãy phân tích credential rotation và thay thế bằng workload identity."
+        resolve: "Loại bỏ `client_secret` tĩnh dài hạn khỏi file cấu hình: chuyển sang Workload Identity Federation (OIDC/SPIFFE token ngắn hạn cấp tự động cho workload) hoặc xác thực client bằng khóa bất đối xứng `private_key_jwt` / mTLS với chứng chỉ xoay vòng tự động ngắn hạn; nếu tạm phải dùng secret thì lưu trong Secret Manager, bật xoay vòng định kỳ hai phiên bản gối đầu và giới hạn IP/mTLS."
+        knowledge: "Client secret tĩnh không hết hạn dễ rò rỉ qua mã nguồn, log, biến môi trường hoặc backup và khó thu hồi không gián đoạn; cơ chế xác thực workload ngắn hạn loại bỏ bí mật tĩnh lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một service provider nhận SAML assertion đã ký nhưng không kiểm tra audience restriction và recipient; assertion dành cho ứng dụng khác được replay để tạo phiên, hãy đánh giá toàn bộ điều kiện xác minh assertion."
+        resolve: "Khi xử lý SAML Response/Assertion ở SP, ngoài xác minh chữ ký XML (và chống XML Signature Wrapping bằng cách xác thực đúng phần tử assertion đã ký), bắt buộc kiểm tra đầy đủ `AudienceRestriction` khớp đúng EntityID của SP, `SubjectConfirmationData/@Recipient` khớp đúng ACS URL, `InResponseTo` khớp AuthnRequest đang chờ (nếu SP-initiated), `NotBefore`/`NotOnOrAfter` còn hạn và lưu `AssertionID` chống replay."
+        knowledge: "Chữ ký số trên SAML assertion chỉ bảo đảm tài liệu do IdP tạo ra chứ không giới hạn ứng dụng nhận; bỏ qua kiểm tra `Audience` và `Recipient` cho phép kẻ tấn công lấy assertion từ một SP ít bảo mật hơn để đăng nhập vào SP khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một IdP thay signing certificate nhưng một số service provider chưa cập nhật metadata; các phiên SSO thất bại hoặc nhóm vận hành tạm tắt xác minh chữ ký để khôi phục dịch vụ, hãy phân tích kế hoạch certificate rollover an toàn."
+        resolve: "Thực hiện key/certificate rollover theo quy trình gối đầu nhiều pha: công bố chứng chỉ mới cùng chứng chỉ cũ trong metadata/JWKS trước nhiều tuần (dual-key publication), hỗ trợ SP cấu hình tự động cập nhật metadata tin cậy (có xác minh toàn vẹn), xác nhận toàn bộ SP đã nhận chứng chỉ mới rồi mới chuyển IdP sang ký bằng khóa mới và tắt chứng chỉ cũ; tuyệt đối cấm tắt xác minh chữ ký để chữa cháy."
+        knowledge: "Tắt kiểm tra chữ ký SSO dù chỉ tạm thời biến hệ thống thành mở hoàn toàn cho bất kỳ ai tự tạo assertion giả mạo bất kỳ tài khoản nào; chứng chỉ phải được xoay vòng theo mô hình overlap (add-new -> switch-signing -> remove-old)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đồng bộ và cấp phát danh tính qua SCIM"
+    cases:
+      - index: 0
+        situation: "Một SCIM connector gửi lặp yêu cầu tạo user sau timeout; ứng dụng đích tạo nhiều tài khoản cho cùng một nhân viên vì không xử lý idempotency, hãy đánh giá retry semantics và external ID."
+        resolve: "Cài đặt tạo người dùng SCIM theo hướng idempotent dựa trên `externalId` bất biến (hoặc `userName` duy nhất trong tenant) với ràng buộc unique constraint ở cơ sở dữ liệu; trước khi tạo mới, ứng dụng đích phải tra cứu theo `externalId` (hoặc SCIM filter tương ứng) để trả về bản ghi hiện có (hoặc cập nhật an toàn) thay vì sinh bản ghi trùng khi connector retry sau timeout."
+        knowledge: "Trong giao thức SCIM 2.0 (RFC 7643/7644), `externalId` là định danh ổn định do phía IdP/provisioning client quản lý; xử lý retry không idempotent gây phân mảnh tài khoản và sai lệch kiểm soát quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một yêu cầu SCIM deprovision bị lỗi giữa chừng sau khi disable user nhưng trước khi thu hồi group membership; tài khoản không đăng nhập được nhưng API token và quyền chia sẻ vẫn còn, hãy phân tích trạng thái không nhất quán và reconciliation."
+        resolve: "Thiết kế luồng deprovision theo thứ tự ưu tiên hoặc giao dịch bù trừ có khả năng chạy lại (idempotent retry queue): vừa đặt `active=false`, vừa thu hồi toàn bộ group membership, session và API token; đồng thời triển khai job reconciliation định kỳ đối chiếu trạng thái từ IdP sang ứng dụng đích để tự động dọn dẹp các tài khoản ở trạng thái `active=false` vẫn còn nhóm hoặc token."
+        knowledge: "Trạng thái vô hiệu hóa bán phần (partial deprovisioning) tạo ra lỗ hổng quyền dai dẳng vì ứng dụng thường kiểm tra cờ `active` chỉ tại màn hình đăng nhập mà không kiểm tra lại ở lớp token/chia sẻ tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng nhận SCIM PATCH xóa một group membership nhưng connector chỉ gửi danh sách group mới theo dạng replace; quyền của người dùng ở các nhóm khác vô tình bị xóa, hãy đánh giá semantics cập nhật và kiểm thử tương thích."
+        resolve: "Tuân thủ đúng ngữ nghĩa SCIM PATCH (RFC 7644): dùng `op: remove` với `path` chọn phần tử cụ thể (`members[value eq \"...\"]`) để gỡ đúng thành viên hoặc nhóm, thay vì ghi đè toàn bộ mảng bằng `replace`; kiểm tra tương thích connector với server trong môi trường staging (bao gồm trường hợp xóa 1 nhóm, thêm 1 nhóm và cập nhật danh sách lớn) trước khi bật đồng bộ thật."
+        knowledge: "Khác biệt giữa thao tác từng phần (`add`/`remove`) và ghi đè toàn bộ (`replace`) trong SCIM PATCH có thể phá hủy các phân quyền cục bộ hoặc nhóm do hệ thống khác quản lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một SCIM bearer token có quyền quản trị toàn bộ tenant được lưu trong pipeline CI; người có quyền sửa pipeline có thể tạo hoặc vô hiệu hóa mọi tài khoản, hãy phân tích phạm vi quyền, secret handling và audit."
+        resolve: "Loại bỏ SCIM token khỏi pipeline CI thông thường và chỉ cấp riêng cho hệ thống IdP/IGA chính thức qua Secret Manager; giới hạn phạm vi quyền (scope) của token chỉ cho phép thao tác provisioning trong đúng OU/nhóm được ủy quyền (không cấp quyền tạo admin toàn tenant), áp dụng OAuth token ngắn hạn hoặc mTLS + IP allowlist và cảnh báo ngay khi có thay đổi tài khoản đặc quyền qua SCIM."
+        knowledge: "SCIM endpoint nắm quyền tạo, sửa và nâng quyền người dùng nên tương đương đặc quyền quản trị danh tính; lưu token này trong môi trường có nhiều nhà phát triển tiếp cận như CI pipeline làm mở rộng bề mặt leo thang đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Mô hình RBAC, quyền kế thừa và phân tách nhiệm vụ (SoD)"
+    cases:
+      - index: 0
+        situation: "Một RBAC model tạo role riêng cho từng ngoại lệ người dùng; sau nhiều năm có hàng nghìn role gần giống nhau và không ai biết role nào còn cần thiết, hãy phân tích role explosion và cách tái cấu trúc permission."
+        resolve: "Thực hiện khai phá vai trò (role mining) để hợp nhất các role trùng lặp thành bộ role chức năng cốt lõi gọn nhẹ (functional roles), tách các ngoại lệ đơn lẻ thành quyền cấp có thời hạn (time-bound JIT entitlements) hoặc chuyển các chiều ngữ cảnh (dự án, khu vực, bộ phận) sang điều kiện ABAC/scoped roles, và thiết lập chính sách cấm tạo role mới nếu không qua rà soát kiến trúc IAM."
+        knowledge: "Bùng nổ vai trò (Role Explosion) làm suy sụp khả năng rà soát và kiểm toán quyền vì người quản lý không thể hiểu ý nghĩa thực tế của hàng nghìn role vụn vặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một role Viewer được kế thừa từ group cha nhưng group cha vô tình được thêm vào role Administrator; nhiều người dùng nhận quyền quản trị mà không có yêu cầu cấp quyền trực tiếp, hãy đánh giá quyền kế thừa và kiểm soát thay đổi group."
+        resolve: "Thiết lập kiểm soát thay đổi nghiêm ngặt đối với mọi group có liên kết tới role đặc quyền (yêu cầu phê duyệt kép và tách biệt nhóm dùng cho phân quyền bảo mật khỏi nhóm phân phối email/tổ chức thông thường); chạy kiểm tra tự động phát hiện bất thường kế thừa (privilege escalation graph check) và hiển thị cảnh báo danh sách thành viên gián tiếp trước khi lưu thay đổi group."
+        knowledge: "Trong mô hình gán quyền qua nhóm lồng nhau, một thay đổi nhỏ ở nút cha cấp thấp có thể tạo đường dẫn leo thang đặc quyền bắc cầu cho hàng loạt người dùng mà không kích hoạt quy trình phê duyệt role admin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhân viên có thể vừa tạo nhà cung cấp mới vừa phê duyệt thanh toán cho chính nhà cung cấp đó; các giao dịch gian lận không bị phát hiện vì hệ thống chỉ kiểm tra từng permission riêng, hãy phân tích separation of duties."
+        resolve: "Triển khai kiểm tra Phân tách nhiệm vụ (SoD) ở cả tầng IGA lẫn tầng nghiệp vụ: định nghĩa ma trận xung đột vai trò/quyền (Static SoD ngăn cùng một người giữ hai quyền `vendor:create` và `payment:approve`) và kiểm tra động theo ngữ cảnh giao dịch (Dynamic SoD từ chối phê duyệt thanh toán nếu `approver_id == vendor_creator_id` hoặc `approver_id == requester_id`)."
+        knowledge: "Kiểm tra quyền đơn lẻ ở mức API chỉ bảo đảm người dùng có khả năng thực hiện từng bước hợp lệ, không ngăn được gian lận khép kín quy trình khi một chủ thể kiểm soát nhiều bước đối trọng nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chính sách ABAC/ReBAC, thực thi PDP/PEP và cache phân quyền"
+    cases:
+      - index: 0
+        situation: "Một chính sách ABAC quyết định quyền dựa trên department attribute đồng bộ từ HR mỗi đêm; nhân viên đã chuyển bộ phận nhưng vẫn giữ quyền cũ trong gần 24 giờ, hãy đánh giá freshness của thuộc tính và thời điểm đánh giá policy."
+        resolve: "Chuyển cơ chế đồng bộ thuộc tính dùng cho phân quyền (PIP) từ batch hàng đêm sang đồng bộ hướng sự kiện gần thời gian thực (webhook/CDC từ hệ thống HR) đối với các thay đổi nhạy cảm như đổi bộ phận, cấp bậc hoặc trạng thái nhân sự; đồng thời kết hợp kiểm tra định kỳ để bảo đảm tính nhất quán cuối cùng."
+        knowledge: "Độ chính xác của quyết định ABAC phụ thuộc vào độ tươi mới (attribute freshness) của Policy Information Point; độ trễ 24 giờ tạo cửa sổ tiếp tục truy cập trái thẩm quyền sau khi nhân sự chuyển vai trò."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API cho phép client gửi department và clearance level trong request context; policy engine tin các thuộc tính này để quyết định truy cập tài liệu mật, hãy phân tích nguồn gốc thuộc tính và ranh giới dữ liệu tin cậy."
+        resolve: "Cấm hoàn toàn việc lấy thuộc tính danh tính/quyền hạn (`department`, `clearance_level`, `role`) từ payload, query hoặc header do client gửi; bắt buộc PEP/PDP tra cứu trực tiếp các thuộc tính chủ thể từ nguồn tin cậy phía server (claim đã ký trong token do IdP phát hành hoặc PIP nội bộ được bảo vệ) trước khi đánh giá policy."
+        knowledge: "Mọi dữ liệu đến từ client đều không đáng tin cậy; tin vào thuộc tính chủ thể tự khai báo làm sụp đổ hoàn toàn ranh giới tin cậy của kiến trúc ABAC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chính sách ReBAC cho phép thành viên nhóm xem tài liệu được chia sẻ với nhóm; một người đã bị xóa khỏi nhóm nhưng graph cache chưa cập nhật và vẫn truy cập được, hãy đánh giá propagation của relationship revocation."
+        resolve: "Thiết kế luồng phát sự kiện thu hồi quan hệ thời gian thực để invalidate graph cache ReBAC ngay khi xóa cạnh `member` khỏi nhóm, sử dụng cơ chế đánh dấu phiên bản đồ thị tối thiểu (như consistency token / Zookie sau các thay đổi membership) và rút ngắn TTL cache cho các đối tượng nhạy cảm."
+        knowledge: "Trong ReBAC, quyền truy cập là một đường đi hợp lệ trên đồ thị quan hệ; nếu cache lưu kết quả duyệt đồ thị hoặc danh sách thành viên cũ, việc cắt cạnh ở kho gốc chưa có hiệu lực tức thời tại điểm thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một policy engine có quy tắc allow theo project membership và deny theo classification nhưng thứ tự đánh giá không rõ; một tài liệu mật vẫn được trả về khi hai quy tắc xung đột, hãy phân tích precedence và default-deny."
+        resolve: "Cấu hình rõ ràng thuật toán kết hợp quy tắc theo thứ tự ưu tiên `Explicit Deny Overrides` (mọi điều kiện `Deny` khớp đều thắng tuyệt đối mọi `Allow`) kết hợp mặc định `Deny-by-Default` khi không có `Allow` nào khớp; bổ sung bộ test đơn vị cho các tình huống xung đột rule trong CI."
+        knowledge: "Nếu thiếu quy tắc ưu tiên tường minh (precedence) giữa Allow và Deny, policy engine có thể trả về kết quả phụ thuộc thứ tự khai báo file, tạo lỗ hổng cho dữ liệu phân loại cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một Policy Decision Point tạm ngừng hoạt động; một số Policy Enforcement Point tự động cho phép request để duy trì availability, khiến endpoint nhạy cảm mở truy cập trong thời gian outage, hãy đánh giá fail-open và fail-closed theo loại tài nguyên."
+        resolve: "Đặt mặc định `fail-closed` (từ chối truy cập khi PDP lỗi hoặc timeout) cho toàn bộ endpoint xử lý dữ liệu cá nhân, tài chính và quản trị; chỉ cho phép `fail-open` có kiểm soát ở tài nguyên hoàn toàn công khai không nhạy cảm, đồng thời tăng độ sẵn sàng bằng cách chạy PDP cục bộ dạng sidecar/local policy bundle kèm cache ngắn hạn cho trường hợp khẩn cấp."
+        knowledge: "Fail-open tại PEP biến sự cố gián đoạn của PDP thành cơ hội vượt quyền toàn diện (và khuyến khích kẻ tấn công gây DoS vào PDP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một policy cache giữ quyết định allow trong 30 phút; quyền của nhân viên bị thu hồi nhưng các request tiếp tục được chấp nhận cho đến khi cache hết hạn, hãy phân tích cache invalidation và giới hạn thời gian stale authorization."
+        resolve: "Giảm TTL của decision cache xuống mức ngắn (ví dụ 30-60 giây cho thao tác đọc thường, hoặc tắt cache cho thao tác thay đổi/nhạy cảm), gắn `permission_epoch`/`policy_version` vào khóa cache và đẩy sự kiện thu hồi qua pub/sub để xóa tức thì các mục cache liên quan tới user/role vừa bị thu hồi."
+        knowledge: "Thời gian sống của cache quyết định độ dài cửa sổ bất nhất quyền hạn (stale authorization window); không thể dựa thuần vào TTL dài mà cần cơ chế invalidation chủ động khi có sự kiện thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Cách ly multi-tenant, ủy quyền quản trị và nhóm lồng nhau"
+    cases:
+      - index: 0
+        situation: "Một người dùng thuộc nhiều tenant và gửi tenant ID trong header để chọn ngữ cảnh; API gateway xác thực user nhưng backend không kiểm tra membership của tenant được yêu cầu, hãy đánh giá tenant context propagation."
+        resolve: "Tại cả tầng gateway lẫn backend service đích, xác minh rằng `subject_id` từ token đã xác thực thực sự có tư cách thành viên và vai trò hợp lệ trong `tenant_id` được chọn ở header (hoặc tốt hơn là phát hành access token gắn phạm vi một `tenant_id` duy nhất cho phiên làm việc hiện tại), và lọc mọi truy vấn dữ liệu theo `tenant_id` đã xác minh đó."
+        knowledge: "Trong hệ thống multi-tenant, người dùng chọn tenant đích qua header chỉ là 'ý định yêu cầu' (requested context), chưa phải bằng chứng quyền; thiếu bước xác minh tư cách thành viên trong tenant đích tạo ra lỗ hổng truy cập chéo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một quản trị viên tenant có thể tự thêm mình vào group chứa quyền quản trị toàn cục vì hệ thống chỉ kiểm tra vai trò admin tại tenant hiện tại; hãy phân tích ranh giới delegated administration và quyền cross-tenant."
+        resolve: "Tách biệt rành mạch không gian quản trị của từng tenant khỏi vai trò quản trị nền tảng toàn cục (platform/root admin): thực thi quy tắc delegation scope (người quản trị trong tenant A chỉ được phép gán các role/group thuộc phạm vi tenant A và có mức quyền nhỏ hơn hoặc bằng chính họ, cấm chỉnh sửa group hệ thống dùng chung hoặc xuyên tenant)."
+        knowledge: "Ủy quyền quản trị (Delegated Administration) đòi hỏi ràng buộc phạm vi cả đối tượng quản trị (ai được quản lý) lẫn tập quyền được phép cấp (không được cấp quyền cao hơn phạm vi ủy quyền của chính quản trị viên đó)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một group lồng nhau được thêm vào group đặc quyền mà không có cảnh báo về thành viên gián tiếp; hàng trăm tài khoản nhận quyền production thông qua nhiều cấp membership, hãy đánh giá cách tính effective access và giới hạn nesting."
+        resolve: "Giới hạn độ sâu lồng nhóm hoặc cấm thêm nhóm không được kiểm soát vào nhóm đặc quyền (chỉ cho phép thành viên trực tiếp hoặc nhóm đã được phê duyệt mức bảo mật tương đương cho các vai trò production/admin); xây dựng công cụ tính toán quyền hiệu dụng bắc cầu (transitive effective access graph) để hiển thị tổng số tài khoản bị ảnh hưởng trước khi phê duyệt thay đổi membership."
+        knowledge: "Nested groups che giấu phạm vi tiếp cận thực tế (blast radius) của một phân quyền; đánh giá hiệu quả IAM phải dựa trên tập quyền hiệu dụng cuối cùng (effective permissions) sau khi mở rộng toàn bộ đồ thị lồng nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Truy cập đặc quyền (PAM), JIT access, rà soát quyền và break-glass"
+    cases:
+      - index: 0
+        situation: "Một quyền tạm thời được cấp để xử lý sự cố nhưng expiration job bị dừng sau khi nâng cấp hệ thống; quyền admin tồn tại nhiều tháng và không có cảnh báo, hãy phân tích time-bound access và cơ chế fail-safe."
+        resolve: "Thiết kế cấp quyền JIT tự hết hạn theo hai lớp fail-safe: thay vì chỉ dựa vào cronjob thu hồi sau, bắt buộc ghi thời hạn `expires_at` ngay trong policy/token/session (PDP tự động từ chối nếu `now > expires_at` dù job dọn dẹp bị lỗi), đồng thời chạy giám sát cảnh báo ngay khi job hết hạn ngừng hoạt động hoặc phát hiện quyền tạm vượt ngưỡng TTL tối đa."
+        knowledge: "Mô hình quyền theo thời gian (time-bound access) không được phụ thuộc hoàn toàn vào tác vụ xóa bất đồng bộ bên ngoài; kiểm tra hạn hiệu lực ngay tại thời điểm đánh giá quyết định bảo đảm tính an toàn fail-closed."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đợt access review yêu cầu manager phê duyệt hàng trăm quyền trong một màn hình và mặc định chọn approve all; các quyền không còn phù hợp được giữ lại, hãy đánh giá chất lượng chứng cứ và thiết kế review theo rủi ro."
+        resolve: "Loại bỏ nút `Approve All` mặc định và thiết lập quy tắc hết hạn tự thu hồi nếu người đánh giá không xác nhận (revoke-on-no-action cho quyền đặc quyền); phân tầng tần suất review theo rủi ro (hàng tháng/quý cho đặc quyền cao, hàng năm cho quyền thấp), chỉ đưa các quyền bất thường/lâu không sử dụng (unused entitlements) kèm ngữ cảnh sử dụng thực tế vào trọng tâm đánh giá."
+        knowledge: "Hiện tượng mỏi khi rà soát (rubber-stamping / reviewer fatigue) xảy ra khi giao diện dồn quá nhiều mục ít ngữ cảnh trong một lần; review chất lượng cao phải dựa trên rủi ro và bằng chứng sử dụng thực tế (usage telemetry)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống JIT access yêu cầu phê duyệt của manager nhưng người yêu cầu cũng là manager duy nhất của nhóm; họ tự phê duyệt quyền admin của mình, hãy phân tích kiểm soát approver độc lập và escalation."
+        resolve: "Cài đặt quy tắc cứng trong quy trình phê duyệt JIT cấm `approver_id == requester_id` (self-approval prohibition); khi người yêu cầu là quản lý trực tiếp hoặc không có đồng cấp hợp lệ, tự động chuyển tiếp yêu cầu (escalation) lên quản lý cấp trên hoặc đội bảo mật trực thay thế (peer/security on-call) kèm nhật ký lý do."
+        knowledge: "Phê duyệt đặc quyền phải tuân thủ nguyên tắc bốn mắt (four-eyes principle / dual control); cho phép tự phê duyệt biến cơ chế kiểm duyệt JIT thành thủ tục hình thức dễ bị lạm dụng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một PAM vault xoay mật khẩu tài khoản quản trị nhưng không cập nhật credential ở job tự động; batch job thất bại và nhóm vận hành tạo lại tài khoản dùng chung với mật khẩu tĩnh, hãy đánh giá đồng bộ rotation và quản lý dependency."
+        resolve: "Kiểm kê toàn bộ phụ thuộc (service/job dependency discovery) trước khi đưa tài khoản vào PAM vault; chuyển các batch job sang dùng danh tính dịch vụ riêng lấy credential động từ secret manager hoặc workload identity thay vì dùng chung tài khoản quản trị của con người, còn với tài khoản buộc phải giữ thì tích hợp hook tự động cập nhật cấu hình/restart dịch vụ hoặc cấp phát hai phiên bản credential gối đầu."
+        knowledge: "Xoay vòng mật khẩu trong PAM nếu bỏ qua chuỗi phụ thuộc vận hành sẽ gây gián đoạn sản xuất và tạo phản tác dụng khiến kỹ sư lách luật bằng cách tạo tài khoản ngầm (backdoor static accounts)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một phiên truy cập đặc quyền qua bastion không ghi lại lệnh hoặc hoạt động màn hình; sau sự cố không thể xác định quản trị viên đã thay đổi cấu hình nào, hãy phân tích session recording và bảo vệ audit evidence."
+        resolve: "Bắt buộc mọi kết nối quản trị vào hệ thống sản xuất phải đi qua PAM/Bastion proxy có bật ghi hình phiên SSH/RDP/Web và nhật ký câu lệnh chi tiết (session recording & keystroke logging), đồng thời đẩy luồng dữ liệu ghi hình theo thời gian thực sang kho lưu trữ bất biến (WORM/append-only) nằm ngoài quyền xóa sửa của chính quản trị viên hệ thống."
+        knowledge: "Bằng chứng kiểm toán phiên đặc quyền (privileged session evidence) chỉ đáng tin cậy khi được ghi lại độc lập ở lớp trung gian và bảo vệ tách biệt khỏi phạm vi quyền của người đang thao tác phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tài khoản break-glass được miễn MFA để dùng khi IdP ngừng hoạt động; credential được lưu trong wiki nội bộ và không có cảnh báo khi đăng nhập, hãy đánh giá cách bảo vệ, kiểm tra định kỳ và giám sát tài khoản khẩn cấp."
+        resolve: "Xóa credential break-glass khỏi wiki nội bộ; tách mật khẩu dài ngẫu nhiên và khóa bảo mật FIDO2 vật lý dự phòng (không phụ thuộc IdP đám mây hoặc lưu trong két vật lý/PAM phân tách mảnh khóa giữa hai người giữ), cấu hình cảnh báo mức độ khẩn cấp ngay lập tức tới SOC và lãnh đạo khi tài khoản này đăng nhập, và diễn tập kiểm tra định kỳ hàng quý rồi xoay vòng khóa ngay sau mỗi lần dùng."
+        knowledge: "Tài khoản break-glass nắm quyền cao nhất khi hạ tầng định danh chính gặp sự cố nên phải được bảo vệ bằng cơ chế lưu giữ phân tách ngoại tuyến, giám sát thời gian thực (high-severity alerting) và diễn tập kiểm chứng định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Danh tính workload, service account và bí mật máy-với-máy"
+    cases:
+      - index: 0
+        situation: "Một service account không có owner cá nhân hoặc team chịu trách nhiệm nhưng vẫn có quyền đọc và ghi nhiều database; không ai dám thu hồi vì sợ làm hỏng hệ thống, hãy phân tích inventory, ownership và least privilege cho non-human identity."
+        resolve: "Yêu cầu mọi non-human identity (service account, bot, API client) phải gắn metadata `owner_team`, `service_name` và `purpose` ngay lúc tạo mới; với các service account vô chủ hiện có, theo dõi telemetry truy cập thực tế (DB/API nào đang gọi, từ workload nào) để thu hẹp quyền về mức sử dụng thực (right-sizing), gán team chủ sở hữu chính thức và vô hiệu hóa thử nghiệm trước khi xóa các tài khoản không còn lưu lượng."
+        knowledge: "Số lượng danh tính phi nhân (NHI) thường vượt xa số lượng nhân viên nhưng hay thiếu vòng đời quản trị; thiếu ownership khiến quyền dư thừa tồn tại vĩnh viễn và trở thành mục tiêu ưa thích của kẻ tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một workload trên cloud lấy access token từ metadata endpoint nhưng instance có thể truy cập metadata từ nhiều process không liên quan; SSRF trong ứng dụng cho phép attacker lấy token của workload, hãy đánh giá bảo vệ metadata và giới hạn credential."
+        resolve: "Bắt buộc bật IMDSv2 (yêu cầu session token qua HTTP `PUT` và giới hạn hop limit = 1 để chặn proxy/container trung gian), cô lập tiến trình ứng dụng không cần quyền cloud khỏi metadata endpoint bằng network policy/iptables cục bộ, thu hẹp IAM role gắn cho instance xuống đúng tài nguyên ứng dụng cần và vá lỗ hổng SSRF."
+        knowledge: "Instance Metadata Service (IMDSv1) cho phép bất kỳ tiến trình hoặc lỗ hổng SSRF nào gửi HTTP `GET` đơn giản để đánh cắp temporary credentials của cả máy chủ; bảo vệ đa lớp yêu cầu khóa giao thức metadata, giới hạn hop và thu nhỏ đặc quyền của role."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một workload identity federation tin mọi token từ issuer CI chung mà không giới hạn repository, branch hoặc environment; pipeline fork từ bên ngoài có thể nhận cloud role production, hãy phân tích subject claim conditions và trust policy."
+        resolve: "Siết chặt điều kiện `Trust Policy` trong cấu hình OIDC Workload Identity Federation để đối chiếu khớp chính xác các claim bắt buộc: tổ chức/repository cụ thể, nhánh được bảo vệ (ví dụ `refs/heads/main`) hoặc environment `production` có phê duyệt, và chặn tuyệt đối việc cấp quyền cho sự kiện `pull_request` từ repository fork bên ngoài."
+        knowledge: "Trong liên kết danh tính CI/CD không dùng khóa tĩnh (secretless OIDC federation), tin cậy chỉ ở cấp `issuer` nghĩa là tin mọi người dùng trên nền tảng CI đó; ranh giới bảo mật thực sự nằm ở điều kiện kiểm tra `sub` và các custom claims về repo/branch/environment."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một Kubernetes workload dùng service account token có audience quá rộng và thời hạn dài; token bị sao chép từ pod có thể truy cập nhiều API ngoài mục đích, hãy đánh giá audience, expiry và projected token."
+        resolve: "Tắt tự động mount default service account token (`automountServiceAccountToken: false`) cho các pod không cần gọi Kubernetes API; khi cần xác thực tới dịch vụ khác, cấu hình Projected Service Account Token với `audience` chỉ định hẹp đúng dịch vụ đích và `expirationSeconds` ngắn (ví dụ 300-3600 giây) thay cho secret token tĩnh không hết hạn."
+        knowledge: "Token tĩnh thời hạn vô hạn gắn mặc định vào pod là rủi ro leo thang lớn khi container bị xâm nhập; Projected Volume Token ràng buộc đúng `audience` đích và tự động xoay vòng ngắn hạn giúp thu hẹp cửa sổ lạm dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ dùng chung certificate hoặc API key cho nhiều workload; khi một workload bị xâm nhập, tổ chức không thể thu hồi riêng danh tính của nó mà không gián đoạn các dịch vụ khác, hãy phân tích identity granularity và rotation."
+        resolve: "Cấp phát danh tính mật mã độc lập (mỗi workload/service một SPIFFE ID, mTLS certificate hoặc OAuth client riêng biệt với chu kỳ xoay vòng tự động ngắn hạn), không chia sẻ chứng chỉ hay API key giữa nhiều dịch vụ khác nhau để khi một thành phần bị lộ có thể thu hồi tức thì mà không ảnh hưởng các dịch vụ còn lại."
+        knowledge: "Độ mịn của danh tính (identity granularity) quyết định khả năng cô lập sự cố (blast radius containment) và độ chính xác của nhật ký kiểm toán giữa các dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API key cũ vẫn hoạt động sau khi ứng dụng chuyển sang OAuth client credentials; key bị lộ trong repository công khai và được dùng truy cập dữ liệu, hãy đánh giá credential inventory và decommission."
+        resolve: "Thu hồi ngay lập tức API key bị lộ, kiểm kê toàn bộ credential di sản đang hoạt động theo nhật ký truy cập để xác định còn hệ thống nào gọi bằng khóa cũ không, chuyển nốt sang OAuth/workload identity và đưa bước xóa/vô hiệu hóa credential cũ (decommissioning gate) thành yêu cầu bắt buộc để đóng task nâng cấp xác thực."
+        knowledge: "Nợ kỹ thuật xác thực (authentication debt) xảy ra khi hệ thống triển khai phương thức hiện đại nhưng vẫn mở song song khóa cũ để tương thích ngược, biến khóa cũ ít được giám sát thành cửa hậu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một workload được cấp quyền cloud admin để triển khai hạ tầng dù chỉ cần tạo một loại tài nguyên; khi pipeline bị chiếm, attacker có thể sửa IAM policy và tạo principal mới, hãy phân tích scope và permission boundary."
+        resolve: "Thu hẹp vai trò triển khai (CI/CD role) theo danh sách hành động và tài nguyên tối thiểu chỉ đủ tạo đúng loại tài nguyên cần thiết (cấm tuyệt đối quyền `iam:*` rộng hoặc chỉ cho phép `iam:PassRole` với điều kiện chặt), đồng thời áp dụng Permission Boundary hoặc Service Control Policy (SCP) ở cấp tổ chức để đặt mức trần cứng ngăn mọi pipeline tự tạo principal mới hoặc mở rộng đặc quyền cho chính mình."
+        knowledge: "Cấp quyền chỉnh sửa IAM tương đương cấp quyền toàn trị vì chủ thể có thể tự nâng cấp đặc quyền; Permission Boundary thiết lập rào chắn giới hạn quyền tối đa bất kể policy gắn trực tiếp cho phép gì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm toán IAM, tương quan telemetry, Zero Trust và đo lường quản trị"
+    cases:
+      - index: 0
+        situation: "Một hệ thống audit IAM lưu sự kiện thay đổi role trong cùng database mà administrator có thể sửa hoặc xóa; người điều tra không thể tin lịch sử quyền sau khi xảy ra sự cố, hãy đánh giá immutable logging và phân tách quyền quản trị."
+        resolve: "Đẩy đồng bộ nhật ký kiểm toán IAM ra ngoài cơ sở dữ liệu vận hành tới kho lưu trữ log tập trung bất biến (WORM / append-only object lock trong tài khoản bảo mật riêng), áp dụng tách quyền (SoD) để quản trị viên IAM/DB không có quyền sửa, xóa hoặc tắt luồng ghi audit log, và bảo vệ tính toàn vẹn chuỗi log bằng chữ ký số hoặc hash chaining."
+        knowledge: "Tính toàn vẹn của nhật ký kiểm toán (audit trail integrity) bị mất nếu chính chủ thể bị điều tra có quyền chỉnh sửa bản ghi hành vi của mình; log phải nằm ngoài ranh giới kiểm soát của quản trị viên hệ thống đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một SIEM phát hiện đăng nhập thành công từ vị trí bất thường nhưng không liên kết với sự kiện tạo MFA factor và cấp role admin vài phút sau; hành vi account takeover bị bỏ qua vì telemetry nằm ở các nguồn khác nhau, hãy phân tích tương quan sự kiện IAM."
+        resolve: "Chuẩn hóa định danh `user_id`/`session_id`/`correlation_id` xuyên suốt từ IdP, hệ thống quản lý MFA, PAM và ứng dụng đích để đưa về một SIEM duy nhất; xây dựng quy tắc tương quan chuỗi sự kiện (multi-stage correlation rule) phát cảnh báo mức cao khi phát hiện chuỗi: đăng nhập từ ngữ cảnh mới -> thêm thiết bị MFA/đổi recovery -> nâng đặc quyền trong cửa sổ thời gian ngắn."
+        knowledge: "Tấn công chiếm đoạt danh tính thường gồm nhiều bước rời rạc ở các lớp khác nhau; từng sự kiện đơn lẻ có thể trông hợp lệ nhưng chuỗi tương quan theo thời gian và chủ thể lại bộc lộ rõ hành vi account takeover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng IAM ghi IP, vị trí, thiết bị và toàn bộ claim của token vào log; log được giữ lâu và chia sẻ với nhiều nhóm, hãy đánh giá data minimization, masking và quyền truy cập audit."
+        resolve: "Áp dụng tối thiểu hóa và che giấu dữ liệu trong audit log IAM: tuyệt đối loại bỏ secret/raw token/bearer/cookie và các claim PII nhạy cảm không cần cho điều tra bảo mật (chỉ giữ `subject_id`, `jti`/`session_id`, `acr`/`amr`, IP/vị trí ở mức độ cần thiết theo chính sách), đặt lịch lưu giữ hữu hạn cho log chi tiết và phân quyền xem audit log theo nguyên tắc cần biết (need-to-know)."
+        knowledge: "Nhật ký kiểm toán vẫn phải tuân thủ quyền riêng tư và tối thiểu hóa dữ liệu; log chứa raw token còn tạo rủi ro phát lại phiên nếu nhân sự kỹ thuật đọc log bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tổ chức áp dụng Zero Trust nhưng chỉ đánh giá danh tính và thiết bị lúc đăng nhập; posture thiết bị suy giảm và rủi ro tài khoản tăng trong phiên nhưng token cũ vẫn cho phép truy cập, hãy phân tích continuous evaluation và thu hồi quyền."
+        resolve: "Triển khai Đánh giá truy cập liên tục (Continuous Access Evaluation / CAEP): rút ngắn thời hạn access token, kết nối tín hiệu từ EDR/MDM và hệ thống phát hiện rủi ro tới IdP/PDP để tự động thu hồi phiên, hạ cấp quyền hoặc ép step-up re-authentication ngay giữa phiên khi thiết bị mất tuân thủ hoặc tài khoản phát sinh rủi ro cao."
+        knowledge: "Kiến trúc Zero Trust yêu cầu xác minh liên tục (verify explicitly & continuously) chứ không 'xác thực một lần tin cậy mãi tới hết ngày'; độ tin cậy của thiết bị và phiên thay đổi động theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng nội bộ cho phép người dùng tự yêu cầu role mới và người quản lý phê duyệt bằng một nút mà không thấy quyền hiệu lực hoặc tài nguyên bị ảnh hưởng; người phê duyệt cấp nhầm quyền quá rộng, hãy đánh giá access request UX và policy preview."
+        resolve: "Cải thiện giao diện yêu cầu và phê duyệt quyền theo hướng minh bạch rủi ro: hiển thị rõ mô tả dễ hiểu về tập quyền hiệu lực tăng thêm (policy diff / affected resources & data sensitivity), cảnh báo xung đột SoD hoặc đặc quyền cao ngay tại màn hình phê duyệt, yêu cầu người xin nêu lý do nghiệp vụ cụ thể và đặt mặc định thời hạn hết hạn cho quyền nhạy cảm."
+        knowledge: "Chất lượng quyết định phê duyệt phụ thuộc trực tiếp vào mức độ rõ ràng của thông tin hiển thị; tên role kỹ thuật mơ hồ khiến người quản lý phê duyệt nhầm đặc quyền vượt xa nhu cầu công việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đợt rà soát IAM phát hiện hàng nghìn service account, token và role không có owner; tổ chức muốn đo tiến độ giảm quyền dư thừa nhưng chỉ theo dõi số tài khoản bị vô hiệu hóa, hãy đề xuất các chỉ số phản ánh rủi ro và hiệu quả thực chất."
+        resolve: "Chuyển sang bộ chỉ số đo lường IAM gắn với rủi ro (Risk-based IAM Metrics): tỷ lệ danh tính đặc quyền và NHI có owner xác định; tỷ lệ quyền cấp qua JIT time-bound so với quyền tĩnh thường trực; số lượng đường leo thang đặc quyền (privilege escalation paths) còn tồn tại; tỷ lệ tài khoản/token không sử dụng quá 30-90 ngày (stale/unused entitlements); thời gian thu hồi trung bình khi nhân sự nghỉ việc (Leaver SLA); và tỷ lệ phủ phishing-resistant MFA cho nhóm đặc quyền."
+        knowledge: "Đếm số tài khoản đã xóa chỉ phản ánh khối lượng dọn dẹp bề mặt chứ không đo được rủi ro tồn đọng thực sự từ quyền dư thừa, đặc quyền đứng yên hay các chuỗi ủy quyền phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []

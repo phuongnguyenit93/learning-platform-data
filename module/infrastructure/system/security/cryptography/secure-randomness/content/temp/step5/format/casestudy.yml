@@ -1,0 +1,489 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Dùng PRNG yếu, đầu vào dễ đoán và fallback không an toàn"
+    cases:
+      - index: 0
+        situation: "Một API dùng PRNG phục vụ mô phỏng để sinh session token; chuỗi đầu ra có thể dự đoán từ trạng thái generator nên attacker có thể giả mạo phiên đăng nhập."
+        resolve: "Thay thế ngay PRNG phi mật mã (non-cryptographic PRNG như LCG, Mersenne Twister, Xorshift) bằng CSPRNG chuẩn của hệ điều hành hoặc thư viện mật mã (như `getrandom`/`/dev/urandom`, `crypto.randomBytes`, `secrets`, `SecureRandom`) với tối thiểu 128-256 bit entropy cho mỗi session token, đồng thời thu hồi toàn bộ phiên từng cấp bằng generator cũ."
+        knowledge: "PRNG phục vụ mô phỏng hoặc tính toán thống kê chỉ tối ưu tính phân phối đều và tốc độ, không có tính chất không thể dự đoán (forward/backward secrecy); chỉ cần quan sát vài đầu ra liên tiếp, kẻ tấn công có thể khôi phục trạng thái nội bộ và suy đoán các token tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng Math.random hoặc hàm random tổng quát để tạo reset token; generator không có bảo đảm mật mã và token có thể bị dò từ các đầu ra quan sát được."
+        resolve: "Cấm sử dụng `Math.random()` hoặc các hàm random mặc định không chuyên dụng cho bất kỳ giá trị nhạy cảm nào bằng quy tắc linter trong CI; chuyển sang CSPRNG chuẩn (ví dụ Web Crypto `getRandomValues`, `crypto.randomBytes` hoặc CSPRNG tương đương) sinh ít nhất 128-256 bit ngẫu nhiên và lưu bản băm một chiều của reset token trong DB."
+        knowledge: "Hàm random tổng quát (như `Math.random` thường dựa trên Xorshift128+) không chống phân tích mật mã; trạng thái hạt giống nội bộ có thể bị giải ngược bằng bộ giải SMT chỉ sau vài mẫu đầu ra thu thập từ bất kỳ tính năng công khai nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Backend tạo API secret bằng cách hash timestamp với user ID; SHA-256 không biến đầu vào dễ đoán thành bí mật có entropy cao."
+        resolve: "Loại bỏ hoàn toàn việc sinh secret bằng cách băm các trường dữ liệu công khai/dễ đoán; sinh API secret trực tiếp từ CSPRNG (tối thiểu 256 bit), lưu bản băm hoặc HMAC có khóa trong cơ sở dữ liệu để đối chiếu, và cấp lại secret mới cho toàn bộ API key từng tạo bằng cách cũ."
+        knowledge: "Hàm băm mật mã như SHA-256 là phép biến đổi tất định (deterministic), chỉ trộn bit chứ không tự tạo thêm entropy; đầu vào có không gian tìm kiếm nhỏ (timestamp + user ID) dẫn tới đầu ra có thể bị thử đoán lại với chi phí rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống dùng UUID phiên bản dựa trên timestamp và địa chỉ node làm bearer credential; cấu trúc ID để lộ thời gian tạo và có thể suy đoán các giá trị lân cận."
+        resolve: "Không dùng UUIDv1/UUIDv6/UUIDv7 hay bất kỳ định danh dựa trên thời gian nào làm bearer credential hoặc secret token; dùng chuỗi ngẫu nhiên sinh trực tiếp từ CSPRNG có ít nhất 128-256 bit entropy (hoặc tách riêng `token_id` công khai khỏi phần `secret` ngẫu nhiên dùng để xác thực)."
+        knowledge: "UUID dựa trên timestamp (như UUIDv1) lộ thời điểm tạo, địa chỉ MAC/node và bộ đếm tuần tự, nên không đáp ứng yêu cầu khó đoán; ngay cả UUIDv4 chuẩn cũng chỉ có 122 bit ngẫu nhiên chứ không phải 128 bit vì 6 bit dành cho version và variant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "ID bản ghi tuần tự được dùng trực tiếp làm password-reset token; attacker chỉ cần tăng hoặc giảm ID để thử truy cập tài khoản khác."
+        resolve: "Sinh token khôi phục hoàn toàn độc lập từ CSPRNG (tối thiểu 128-256 bit entropy), tách rời khỏi khóa chính tự tăng trong cơ sở dữ liệu; chỉ lưu hash của token gắn với `user_id`, mục đích sử dụng và thời hạn ngắn, đồng thời tiêu thụ một lần."
+        knowledge: "Định danh tuần tự (sequential ID) có entropy bằng không về mặt dự đoán khi kẻ tấn công đã biết một giá trị mẫu; dùng ID thay cho secret token biến bài toán dò token thành lỗi IDOR/enumeration trực diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Service khởi động trong môi trường thiếu entropy nhưng vẫn phát hành khóa trước khi nguồn ngẫu nhiên sẵn sàng; key material có thể lặp hoặc dễ dự đoán giữa các lần boot."
+        resolve: "Cấu hình dịch vụ chờ nguồn entropy của hệ điều hành khởi tạo xong (dùng API CSPRNG an toàn tự chặn tới khi kernel seeded như `getrandom(0)` hoặc đọc seed phần cứng/KMS khi khởi động), không bắt đầu phát hành khóa/chứng chỉ hoặc nhận traffic bảo mật trước khi trạng thái RNG sẵn sàng."
+        knowledge: "Ở giai đoạn khởi động sớm (đặc biệt trên thiết bị nhúng, VM mới hoặc container vừa tạo), entropy pool của hệ điều hành có thể chưa đủ; sinh khóa trong giai đoạn này dễ tạo ra các cặp khóa yếu hoặc trùng nhau giữa nhiều máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Khi secure random source trả lỗi, ứng dụng tự fallback sang PRNG thường để giữ availability; token và key vẫn được phát hành dù không còn bảo đảm an toàn."
+        resolve: "Áp dụng nguyên tắc fail-closed cho tầng sinh ngẫu nhiên mật mã: tuyệt đối không fallback sang PRNG thường, timestamp hay giá trị mặc định khi CSPRNG báo lỗi; trả lỗi dịch vụ (503/abort) và cảnh báo vận hành để xử lý nguyên nhân gốc rễ ở OS/hạ tầng entropy."
+        knowledge: "Hạ cấp âm thầm từ CSPRNG sang PRNG không an toàn đánh đổi hoàn toàn tính bảo mật lấy tính sẵn sàng giả tạo, khiến các khóa và token phát hành trong thời gian lỗi trở nên dễ đoán mà hệ thống không hề hay biết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm tự viết generator bằng cách trộn timestamp, process ID và counter; các giá trị này có thể khác nhau nhưng không cung cấp entropy bí mật trước attacker."
+        resolve: "Xóa bỏ bộ sinh ngẫu nhiên tự chế (custom entropy mixer) và ủy thác hoàn toàn việc thu thập entropy cùng trộn trạng thái DRBG cho CSPRNG đã được kiểm chứng của hệ điều hành hoặc thư viện mật mã chuẩn."
+        knowledge: "Tính duy nhất (uniqueness) khác với tính không thể dự đoán (unpredictability): timestamp, PID và counter tuy ít trùng nhau nhưng đều nằm trong khoảng nhỏ mà kẻ tấn công bên ngoài có thể ước lượng hoặc vét cạn dễ dàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý seed, trạng thái DRBG, reseed và nguồn entropy"
+    cases:
+      - index: 0
+        situation: "Tất cả replica được cấu hình cùng một seed cố định để kết quả test nhất quán; cấu hình test bị đưa vào production khiến các node sinh cùng chuỗi token và nonce."
+        resolve: "Tách biệt hoàn toàn cấu hình test khỏi production: cấm nạp seed tĩnh từ biến môi trường hoặc file cấu hình trong build sản xuất, mặc định luôn khởi tạo CSPRNG từ nguồn entropy hệ thống, và thêm kiểm tra khởi động (startup guard) từ chối chạy ở môi trường production nếu phát hiện chế độ deterministic/fixed-seed."
+        knowledge: "Mọi DRBG đều là hàm tất định từ seed ban đầu; nếu các replica dùng chung một seed tĩnh thì toàn bộ chuỗi giá trị sinh ra sẽ trùng khớp hoàn toàn, dẫn tới trùng lặp session token và phá hủy AEAD nonce/key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Process fork sau khi khởi tạo trạng thái DRBG; tiến trình cha và con tiếp tục từ cùng state và có thể sinh ra các chuỗi ngẫu nhiên trùng nhau."
+        resolve: "Không tạo hoặc dùng chung đối tượng CSPRNG userspace khởi tạo trước `fork()`; cài đặt hook hậu fork (`pthread_atfork` / kiểm tra PID hiện tại trước mỗi lần lấy số ngẫu nhiên hoặc dùng thẳng syscall `getrandom()` của kernel vốn tự phân tách theo tiến trình) để reseed hoặc khởi tạo lại hoàn toàn DRBG ở tiến trình con."
+        knowledge: "Khi gọi `fork()`, tiến trình con sao chép nguyên trạng vùng nhớ của tiến trình cha bao gồm cả trạng thái nội bộ của DRBG trong userspace; nếu không phát hiện thay đổi PID để reseed, hai tiến trình sẽ xuất ra chuỗi bit ngẫu nhiên giống hệt nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "VM được snapshot sau khi CSPRNG đã khởi tạo rồi clone thành nhiều instance; bản sao tiếp tục từ cùng trạng thái RNG và có nguy cơ phát hành token hoặc nonce giống nhau."
+        resolve: "Không tạo golden VM snapshot từ máy đang chạy đã khởi tạo sẵn trạng thái ứng dụng; nếu dùng VM cloning/live restore, tích hợp cơ chế phát hiện VM generation ID (`vmgenid` của hypervisor) hoặc bắt buộc reseed toàn bộ CSPRNG ứng dụng/OS từ nguồn entropy ngoài (như `virtio-rng` / HSM / KMS seed) ngay sau khi clone và trước khi phục vụ request."
+        knowledge: "Snapshot và clone VM sao chép cả trạng thái bộ nhớ RAM lẫn seed disk của hệ điều hành và userspace DRBG; nếu thiếu thông báo đổi định danh máy ảo (`vmgenid`) để xóa/reseed pool, các bản sao khởi chạy song song sẽ đi theo cùng nhánh ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Container image chứa file seed được tạo lúc build; mọi container khởi chạy từ image dùng chung material khởi tạo và không có reseed độc lập phù hợp."
+        resolve: "Xóa bỏ mọi tệp seed tĩnh khỏi Dockerfile và quá trình build container image; cấu hình runtime lấy entropy trực tiếp từ kernel host (`/dev/urandom` / `getrandom()`) và cấp khóa/bí mật riêng theo từng container instance lúc khởi chạy thông qua KMS hoặc orchestrator secret injection."
+        knowledge: "Container image là tạo tác bất biến (immutable artifact) dùng chung cho hàng trăm hoặc hàng nghìn instance; nhúng file seed vào image biến tính riêng tư khởi tạo thành bí mật dùng chung toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Attacker đọc được trạng thái nội bộ của generator nhưng hệ thống không reseed hoặc phục hồi trạng thái; các giá trị tương lai tiếp tục có thể bị dự đoán."
+        resolve: "Áp dụng DRBG chuẩn (như NIST SP 800-90A hoặc ChaCha20-based CSPRNG) hỗ trợ prediction resistance bằng cách reseed định kỳ từ nguồn entropy OS chất lượng cao sau một số lượng byte/thời gian nhất định và ngay lập tức mỗi khi có nghi ngờ rò rỉ bộ nhớ, kết hợp xoay vòng toàn bộ khóa và token đã sinh trước đó."
+        knowledge: "Một CSPRNG tốt phải đảm bảo cả backtracking resistance (không suy ngược được giá trị cũ) lẫn prediction resistance (khôi phục tính khó đoán cho giá trị tương lai sau khi được reseed bằng entropy thật mới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "DRBG được reseed từ nguồn entropy chất lượng thấp nhưng hệ thống đánh dấu đã reseed thành công; thao tác reseed không khôi phục được tính khó đoán nếu entropy mới không đủ."
+        resolve: "Chỉ chấp nhận reseed DRBG từ nguồn entropy vật lý hoặc OS CSPRNG đã được kiểm tra sức khỏe và đạt tối thiểu bằng mức security strength của DRBG (ví dụ >= 256 bit full entropy); từ chối trạng thái reseed thành công và ghi cảnh báo nếu nguồn entropy không đủ chuẩn."
+        knowledge: "Nếu dữ liệu đưa vào bước reseed có min-entropy thấp hoặc dự đoán được, kẻ tấn công đã biết trạng thái cũ của DRBG chỉ cần vét cạn tập dữ liệu reseed nhỏ đó để tiếp tục theo dõi chính xác trạng thái mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng gọi hàm seed bằng timestamp sau khi CSPRNG đã được khởi tạo và giả định việc đó làm generator mạnh hơn; seed bổ sung có entropy thấp không thay thế nguồn entropy an toàn."
+        resolve: "Không tự gọi `setSeed(timestamp)` hoặc truyền dữ liệu ít entropy để ghi đè hay trộn thủ công nếu thư viện có nguy cơ thay thế seed gốc; chỉ tin cậy cơ chế tự seed từ hệ điều hành và nếu bổ sung seed phụ thì dùng đúng API trộn thêm (add-entropy) với dữ liệu thực sự ngẫu nhiên từ OS/HSM."
+        knowledge: "Một số triển khai cũ thay thế hoàn toàn seed nội bộ khi gọi `setSeed`, vô tình phá hủy entropy tốt đã thu trước đó; ngay cả khi chỉ trộn thêm, việc trộn dữ liệu công khai như timestamp không bổ sung thêm bất kỳ bit bất định thực tế nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm thu thập thời gian gõ phím và chuyển động chuột làm nguồn entropy duy nhất cho server headless; nguồn sự kiện thiếu hoặc có thể bị điều khiển khiến seed không đáng tin."
+        resolve: "Không dựa vào sự kiện giao diện người dùng cho máy chủ không màn hình (headless server); sử dụng nguồn entropy cấp hệ thống của nhân Linux/OS (`getrandom`, interrupt jitter, hardware RNG như RDRAND/TPM/virtio-rng được trộn qua KDF) hoặc phần cứng HSM chuyên dụng."
+        knowledge: "Server headless không có người dùng tương tác bàn phím/chuột nên nguồn sự kiện HID gần như trống rỗng; ngoài ra dữ liệu ngắt mạng hay đầu vào bên ngoài có thể bị tác động từ xa nên không thể làm nguồn entropy đơn lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Dashboard báo entropy pool có số bit cao nên đội vận hành kết luận mọi token đầu ra đều an toàn; entropy estimate không thay thế đánh giá CSPRNG, seed và trạng thái generator."
+        resolve: "Đánh giá an toàn sinh số ngẫu nhiên theo toàn chuỗi: xác minh thuật toán CSPRNG đúng chuẩn, kiểm tra hành vi khởi tạo/fork/clone ở tầng ứng dụng, đảm bảo không có fallback hay modulo bias, và coi chỉ số entropy pool của OS chỉ là một tín hiệu giám sát hạ tầng chứ không phải chứng chỉ an toàn đầu cuối."
+        knowledge: "Chỉ số ước lượng entropy của hệ điều hành (như `entropy_avail`) không phản ánh liệu ứng dụng có thực sự gọi CSPRNG, có dùng seed tĩnh hay có bị lỗi cắt bit/modulo bias ở tầng nghiệp vụ hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Hardware random number generator bắt đầu trả dữ liệu lặp nhưng không có kiểm tra sức khỏe nguồn; lỗi phần cứng âm thầm ảnh hưởng chất lượng seed."
+        resolve: "Bật các kiểm tra sức khỏe liên tục (continuous health tests theo chuẩn NIST SP 800-90B như Repetition Count Test và Adaptive Proportion Test) ngay tại lớp thu nhận TRNG/HWRNG, trộn kết quả phần cứng qua hàm KDF cùng với nhiều nguồn entropy độc lập khác của OS chứ không dùng thẳng đầu ra thô từ một chip phần cứng duy nhất."
+        knowledge: "Bộ sinh ngẫu nhiên phần cứng (TRNG) có thể hỏng vật lý, kẹt bit hoặc bị nhiễu môi trường dẫn tới xuất chuỗi hằng số lặp lại; kiểm tra sức khỏe liên tục và trộn đa nguồn (entropy conditioning) giúp phát hiện lỗi và ngăn đầu ra yếu đi thẳng vào khóa mật mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cấu hình SecureRandom và ảnh hưởng blocking"
+    cases:
+      - index: 0
+        situation: "Ứng dụng chờ nguồn random blocking trong giai đoạn khởi động và readiness probe hết hạn; nhóm cần xác định provider và trạng thái entropy thay vì chuyển sang random yếu."
+        resolve: "Cấu hình OS và runtime dùng nguồn CSPRNG không chặn sau khi kernel đã seed ban đầu (ví dụ dùng `getrandom()` / `/dev/urandom` trên Linux hiện đại hoặc provider non-blocking đúng chuẩn như `NativePRNGNonBlocking` / DRBG từ `/dev/urandom`), đồng thời cấp `virtio-rng`/entropy sớm cho VM/container để kernel hoàn tất seeding trong vài mili-giây lúc boot."
+        knowledge: "Cơ chế blocking cũ (như đọc `/dev/random` trên nhân Linux cũ hoặc provider gắn với `/dev/random`) có thể bị treo kéo dài do ước lượng cạn kiệt pool dù pool 256-bit đã được seed an toàn; ngược lại trên Linux hiện đại (từ 5.6+), `/dev/urandom` và `getrandom()` dùng chung một CSPRNG ChaCha20 bảo đảm an toàn sau lần seed đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "SecureRandom được khởi tạo với provider khác nhau giữa các hệ điều hành; cấu hình production vô tình chọn implementation không tương thích với giả định về blocking, reseeding hoặc hiệu năng."
+        resolve: "Chuẩn hóa và khóa tường minh cấu hình CSPRNG/provider phù hợp cho môi trường mục tiêu (và kiểm thử trực tiếp trên OS image giống production thay vì chỉ trên máy dev khác HĐH), đồng thời xác minh tính chất non-blocking sau khi seeded, cơ chế tự reseed và an toàn đa luồng của provider được chọn."
+        knowledge: "Hành vi mặc định của `SecureRandom` thay đổi đáng kể theo hệ điều hành và phiên bản runtime (ví dụ Linux vs Windows vs macOS hay `NativePRNG` vs `DRBG` vs `SHA1PRNG`); giả định sai về provider có thể dẫn tới nghẽn I/O hoặc dùng thuật toán cũ như SHA1PRNG."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng dùng deterministic random provider trong test để snapshot kết quả nhưng profile test bị bật trong production; khóa và token được sinh từ chuỗi có thể tái tạo."
+        resolve: "Không đóng gói hoặc vô hiệu hóa hoàn toàn deterministic test provider trong artifact sản xuất (chỉ đưa vào scope `test`), tách factory sinh ngẫu nhiên qua dependency injection và đặt cơ chế kiểm tra lúc khởi động từ chối chạy nếu `env == production` mà RNG là loại deterministic."
+        knowledge: "Deterministic RNG chỉ phục vụ tái hiện unit test; nếu lọt vào môi trường chạy thật, mọi khóa, IV và token sinh ra đều trở thành hằng số lặp lại theo thứ tự gọi, xóa bỏ hoàn toàn tính bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Mỗi request tạo SecureRandom mới và tự seed từ đồng hồ hệ thống; chi phí khởi tạo tăng nhưng entropy thực tế vẫn không được cải thiện bởi seed dễ đoán."
+        resolve: "Tái sử dụng một instance CSPRNG an toàn luồng (hoặc thread-local CSPRNG được khởi tạo đúng chuẩn từ OS entropy) cho toàn vòng đời ứng dụng và tuyệt đối không truyền timestamp làm seed khởi tạo cho mỗi request."
+        knowledge: "Khởi tạo lại generator mỗi request vừa gây tốn tài nguyên cấp phát/mở file descriptor vừa tạo rủi ro làm giảm chất lượng ngẫu nhiên nếu nhà phát triển tự truyền giá trị seed có entropy thấp như thời gian mili-giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Service gọi nguồn secure-random có thể blocking trong đường xử lý request; khi nguồn entropy hoặc provider chậm, latency tăng và worker pool bị chiếm dụng."
+        resolve: "Dùng CSPRNG dựa trên DRBG/ChaCha20 trong bộ nhớ đã được seed từ OS lúc khởi động (non-blocking khi phục vụ request), tách các tác vụ sinh khóa/token nặng hoặc đọc HSM/TRNG ra ngoài đường đồng bộ nếu có độ trễ phần cứng, và giám sát độ trễ sinh token theo từng percentile."
+        knowledge: "Một CSPRNG chuẩn đã được seed đủ entropy ban đầu có thể sinh ra hàng gigabyte dữ liệu an toàn theo tốc độ CPU mà không cần chặn để chờ từng bit entropy vật lý cho mỗi request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Sai lệch phân phối khi ánh xạ số ngẫu nhiên"
+    cases:
+      - index: 0
+        situation: "Ứng dụng lấy random integer bằng cách lấy số ngẫu nhiên modulo N; khi miền nguồn không chia hết cho N, một số kết quả xuất hiện thường xuyên hơn và tạo modulo bias."
+        resolve: "Loại bỏ phép chia lấy dư trực tiếp `% N` khi ánh xạ vào tập kích thước `N` (ví dụ chọn ký tự trong bảng chữ cái dài 62 từ byte `0..255` hay sinh mã OTP 6 chữ số); thay bằng phương pháp loại bỏ có điều kiện (rejection sampling / `nextInt(N)` chuẩn của thư viện CSPRNG) hoặc chọn kích thước bảng ký tự là lũy thừa của 2 (như Base64/Hex/Base32)."
+        knowledge: "Khi miền giá trị nguồn `M` không chia hết cho `N` (`M = q*N + r` với `r > 0`), các giá trị từ `0` đến `r-1` có xác suất xuất hiện cao hơn `(q+1)/M` so với `q/M` của các giá trị còn lại; modulo bias làm giảm entropy thực tế và giúp tấn công thống kê ưu tiên đoán các giá trị xác suất cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Chức năng rút thăm dùng Fisher-Yates nhưng chọn chỉ số bằng phép modulo trên random integer; phân phối kết quả không đều dù thuật toán shuffle đúng."
+        resolve: "Khi cài đặt Fisher-Yates shuffle cho các tác vụ nhạy cảm hoặc công bằng (xổ số, chia bài, chọn mẫu kiểm toán), dùng hàm sinh số nguyên đều trong đoạn `[0, i]` có cài đặt rejection sampling (như Lemire's method hoặc `SecureRandom.nextInt(i + 1)` / `secrets.randbelow(i + 1)`), và viết kiểm thử thống kê chi-square xác minh phân phối đồng đều."
+        knowledge: "Tính đúng đắn của thuật toán hoán vị Fisher-Yates phụ thuộc vào giả thiết mỗi chỉ số `j` trong `[0, i]` được chọn với xác suất đồng đều `1/(i+1)`; dùng phép `% (i+1)` đưa modulo bias vào từng bước hoán vị khiến một số hoán vị đầu ra xuất hiện nhiều hơn đáng kể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Độ dài entropy, vòng đời và ràng buộc ngữ cảnh của token, OTP, challenge"
+    cases:
+      - index: 0
+        situation: "Token reset chỉ có 32 bit entropy vì nhóm giới hạn độ dài URL; attacker có thể brute-force hoặc dò online nếu rate limit không đủ chặt."
+        resolve: "Tăng độ dài ngẫu nhiên của token reset lên tối thiểu 128 bit (22 ký tự Base64URL) hoặc 256 bit (43 ký tự Base64URL) sinh từ CSPRNG; nếu cần mã ngắn dễ nhập tay thì chuyển sang cơ chế OTP gắn với phiên đã khởi tạo, đặt TTL rất ngắn (5-10 phút) và khóa sau vài lần thử sai."
+        knowledge: "Không gian 32 bit chỉ có khoảng 4,29 tỷ giá trị nên hoàn toàn có thể bị dò online trong thời gian ngắn nếu thiếu rate limit nghiêm ngặt hoặc bị va chạm sinh nhật (~65.536 token đang mở); token độc lập trên URL đòi hỏi tối thiểu 128 bit entropy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng tạo token 256 bit rồi Base64URL encode và tin rằng encoding làm tăng entropy; độ khó đoán vẫn chỉ phụ thuộc số bit ngẫu nhiên ban đầu."
+        resolve: "Luôn đo độ an toàn theo số bit ngẫu nhiên thô trước khi encode (tối thiểu 128-256 bit từ CSPRNG), chọn bảng mã truyền tải phù hợp với ngữ cảnh (Base64URL không padding hoặc Hex) mà không đánh đồng độ dài chuỗi ký tự sau encode với mức entropy thực."
+        knowledge: "Các phép mã hóa biểu diễn như Hex, Base32 hay Base64URL là ánh xạ 1-1 khả nghịch không bổ sung thêm bất kỳ thông tin ngẫu nhiên nào; chuỗi Base64 dài 43 ký tự chỉ mang đúng 256 bit entropy như 32 byte thô ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Random identifier được dùng vừa làm ID công khai vừa làm bằng chứng ủy quyền; tính khó đoán của ID bị nhầm với kiểm tra quyền truy cập tài nguyên."
+        resolve: "Tách bạch định danh tài nguyên (có thể dùng UUIDv4/ULID) khỏi cơ chế kiểm soát truy cập: luôn thực thi kiểm tra phân quyền rõ ràng trên `subject` và `tenant_id` phía server cho mọi thao tác đọc/ghi tài nguyên, còn đối với link chia sẻ không cần đăng nhập (capability URL) thì phải tách trường secret riêng biệt, gắn thời hạn ngắn và hỗ trợ thu hồi."
+        knowledge: "Phân quyền dựa vào độ khó đoán của URL/ID (security by obscurity / capability-only without controls) dễ bị lộ qua log truy cập, lịch sử trình duyệt, header `Referer` hoặc chia sẻ nhầm và không thể thay thế authorization check."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Token bearer được tạo đủ dài nhưng lưu plaintext trong database và log; database dump hoặc log access cho phép replay token cho tới khi hết hạn."
+        resolve: "Chỉ gửi raw token một lần tới người dùng và chỉ lưu bản băm một chiều (như SHA-256 hoặc HMAC-SHA256 dùng khóa bí mật server) trong DB để đối chiếu khi xác thực; đồng thời cấu hình bộ lọc che giấu token trong mọi access log, error log và header `Authorization`."
+        knowledge: "Bearer token có giá trị tương đương mật khẩu tạm thời; nếu lưu plaintext trong cơ sở dữ liệu hoặc xuất ra nhật ký hệ thống, bất kỳ bản sao lưu DB hay nhân sự có quyền đọc log đều có thể sử dụng lại token ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Reset token có entropy cao nhưng không gắn với user, mục đích và thời hạn; một token hợp lệ có thể bị dùng nhầm cho luồng xác thực khác."
+        resolve: "Lưu trữ metadata ràng buộc chặt với mỗi token: `user_id`, `purpose` (ví dụ `password_reset` tách khỏi `email_verify` hay `mfa_recovery`), `expires_at` ngắn hạn và trạng thái đã tiêu thụ; tại bước xác minh phải kiểm tra đầy đủ tất cả điều kiện ngữ cảnh này chứ không chỉ tra khớp giá trị token."
+        knowledge: "Domain separation của token ngăn ngừa lỗi nhầm lẫn mục đích (token confusion): một chuỗi ngẫu nhiên có entropy cao vẫn có thể bị lạm dụng chéo chức năng nếu thiếu ràng buộc chủ thể và mục đích sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "One-time token không được đánh dấu đã dùng sau lần xác minh đầu tiên; attacker phát lại cùng token trong thời gian hiệu lực để lặp thao tác nhạy cảm."
+        resolve: "Cập nhật trạng thái token thành đã tiêu thụ một cách nguyên tử ngay tại thời điểm sử dụng (ví dụ `UPDATE tokens SET used_at = NOW() WHERE token_hash = :h AND used_at IS NULL AND expires_at > NOW() RETURNING ...`), từ chối giao dịch nếu không có dòng nào được cập nhật để chống cả replay lẫn race condition."
+        knowledge: "Nếu thiếu tiêu thụ nguyên tử một lần (atomic single-use consumption), một one-time token có thể bị phát lại nhiều lần trong cửa sổ TTL hoặc bị khai thác qua các request gửi song song đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "OTP sáu chữ số được tạo từ CSPRNG nhưng endpoint không giới hạn số lần thử; không gian chỉ một triệu giá trị vẫn có thể bị brute-force online."
+        resolve: "Áp dụng giới hạn nghiêm ngặt số lần thử sai tối đa (ví dụ 3-5 lần) cho mỗi OTP/challenge rồi hủy ngay challenge đó, kết hợp làm chậm/rate limit theo tài khoản và IP và đặt thời hạn sống ngắn (3-5 phút) cho mã OTP."
+        knowledge: "CSPRNG bảo đảm phân phối đều trên 10^6 giá trị nhưng không làm tăng kích thước không gian OTP; với 6 chữ số, kẻ tấn công chỉ cần gửi tối đa vài trăm nghìn request là chắc chắn đoán trúng nếu thiếu giới hạn số lần thử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Challenge xác thực được sinh ngẫu nhiên nhưng không gắn với phiên hoặc giao dịch đang chờ; response hợp lệ của một luồng có thể bị ghép vào luồng khác."
+        resolve: "Lưu `challenge` ở phía server gắn trực tiếp với `session_id` hoặc `transaction_id` cụ thể kèm TTL ngắn, đối chiếu chính xác `challenge` nằm trong response đã ký với bản ghi phiên đang chờ (constant-time comparison) và xóa bỏ challenge ngay sau khi xác minh."
+        knowledge: "Challenge-response chống phát lại dựa trên liên kết 1-1 giữa thử thách ngẫu nhiên và ngữ cảnh phiên khởi tạo; challenge không ràng buộc phiên cho phép tấn công ghép chéo (cross-session splicing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản lý nonce và IV trong mã hóa đối xứng"
+    cases:
+      - index: 0
+        situation: "Ứng dụng tạo nonce cho AES-GCM bằng random 32-bit; ở lưu lượng lớn, xác suất collision tăng và nonce reuse có thể phá vỡ bảo đảm AEAD."
+        resolve: "Dùng đúng độ dài nonce chuẩn 96 bit (12 byte) cho AES-GCM; kết hợp giới hạn số bản tin mã hóa dưới một khóa (hoặc dùng nonce 96-bit dạng bộ đếm xác định an toàn / phân vùng theo node), và nếu cần sinh nonce hoàn toàn ngẫu nhiên không giới hạn chặt thì chuyển sang XChaCha20-Poly1305 (192-bit nonce) hoặc AES-GCM-SIV."
+        knowledge: "Với nonce 32-bit, theo nghịch lý sinh nhật (birthday bound), xác suất trùng lặp đạt mức nguy hiểm chỉ sau khoảng 2^16 (~65.536) bản tin; ngay cả với nonce ngẫu nhiên 96-bit, NIST khuyến nghị tối đa 2^32 lần gọi dưới cùng khóa để giữ xác suất trùng dưới 2^(-32)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhiều node sinh nonce GCM bằng counter bắt đầu cùng giá trị trong khi chia sẻ một key; nonce bị trùng giữa replica dù từng counter cục bộ tăng đúng."
+        resolve: "Không dùng chung một data key với counter độc lập khởi đầu giống nhau; cấp DEK riêng cho từng bản ghi/từng node qua KMS, hoặc chia nonce 96-bit thành `node_id` duy nhất (ví dụ 32 bit) ghép với bộ đếm cục bộ 64 bit bền vững và xoay khóa trước khi bộ đếm tràn."
+        knowledge: "Yêu cầu bất biến của AES-GCM là cặp `(key, nonce)` phải duy nhất trên toàn bộ hệ thống sử dụng chung key đó, không chỉ cục bộ trong phạm vi một tiến trình hay một máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Counter nonce được lưu trong bộ nhớ và quay về zero sau restart hoặc restore backup; cùng key tiếp tục được dùng với nonce đã phát hành trước đó."
+        resolve: "Không lưu counter thuần túy trong RAM nếu tái sử dụng key dài hạn qua các lần restart; thay vào đó sinh DEK mới sau mỗi lần khởi động/xoay vòng hoặc dùng nonce ngẫu nhiên 192-bit với XChaCha20-Poly1305 (hoặc sinh khóa phiên mới khi restore snapshot để không bao giờ dùng lại `(key, counter)` cũ)."
+        knowledge: "Khởi động lại tiến trình hoặc khôi phục snapshot ổ đĩa làm bộ đếm quay lùi về giá trị cũ trong quá khứ (state rollback), gây tái sử dụng keystream và phá vỡ hoàn toàn tính bí mật lẫn xác thực của GCM/CTR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng dùng nonce cố định cho AES-CTR để giảm metadata; hai plaintext dưới cùng key tạo keystream giống nhau và làm lộ quan hệ giữa dữ liệu."
+        resolve: "Luôn cấp một nonce duy nhất cho mỗi thông điệp/bản ghi trong AES-CTR (hoặc tốt hơn là chuyển sang AEAD như AES-GCM / ChaCha20-Poly1305) và lưu nonce công khai đi kèm ciphertext; nếu muốn tránh trùng lặp do cố định ở tầng lưu trữ, tạo DEK mới cho từng đối tượng."
+        knowledge: "AES-CTR chuyển phép mã hóa khối thành phép XOR với dòng khóa (stream cipher); dùng lại cùng `(key, nonce)` làm hai ciphertext chia sẻ đúng một keystream, khiến phép XOR hai ciphertext bằng đúng phép XOR hai plaintext."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "ChaCha20-Poly1305 được triển khai với nonce ngẫu nhiên nhưng key được dùng qua thời gian dài và volume rất lớn mà không đánh giá xác suất collision hoặc giới hạn sử dụng."
+        resolve: "Áp dụng chính sách xoay vòng khóa tự động (key rotation) theo ngưỡng số lượng bản ghi (dưới ~2^32 thông điệp cho nonce ngẫu nhiên 96-bit) và thời gian tối đa; nếu không thể theo dõi hoặc xoay khóa thường xuyên ở lưu lượng cực lớn, chuyển sang biến thể XChaCha20-Poly1305 dùng nonce 192-bit (24 byte)."
+        knowledge: "ChaCha20-Poly1305 chuẩn RFC 8439 cũng dùng nonce 96-bit nên chịu cùng giới hạn sinh nhật nếu sinh nonce ngẫu nhiên dưới một khóa duy nhất; XChaCha20-Poly1305 mở rộng nonce lên 192-bit giúp loại bỏ thực tế rủi ro va chạm ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "AES-CBC dùng IV cố định cho mọi bản ghi; plaintext có cùng block đầu tạo ra ciphertext có thể so sánh và làm lộ mẫu dữ liệu."
+        resolve: "Sinh IV 128-bit hoàn toàn ngẫu nhiên và không đoán được từ CSPRNG cho mỗi lần mã hóa CBC và lưu IV đó cùng ciphertext (kèm HMAC theo Encrypt-then-MAC), hoặc ưu tiên nâng cấp lên chế độ AEAD chuẩn như AES-GCM / ChaCha20-Poly1305."
+        knowledge: "IV trong CBC đóng vai trò ngẫu nhiên hóa khối dữ liệu đầu tiên để đảm bảo cùng một plaintext khi mã hóa nhiều lần cho ra các ciphertext khác hẳn nhau (tính chất IND-CPA)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "IV CBC được tạo từ counter có thể dự đoán trước khi gửi plaintext; CBC cần IV khó đoán tại thời điểm mã hóa, nên tính duy nhất đơn thuần chưa đủ."
+        resolve: "Với AES-CBC, bắt buộc sinh IV bằng CSPRNG (128-bit unpredictable random) chứ không dùng counter tuần tự tăng dần, hoặc chuyển sang chế độ AEAD (AES-GCM / ChaCha20-Poly1305) vốn chỉ yêu cầu nonce duy nhất thay vì tính khó đoán."
+        knowledge: "Khác với CTR hay GCM chỉ cần tính duy nhất của nonce, CBC dễ bị tấn công Chosen-Plaintext Attack (như BEAST) nếu kẻ tấn công đoán trước được IV của lần mã hóa kế tiếp và chọn plaintext để triệt tiêu XOR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm dùng password salt làm nonce AEAD vì cả hai đều là chuỗi ngẫu nhiên; salt không được thiết kế để đáp ứng quy tắc duy nhất theo key của nonce."
+        resolve: "Tách riêng hoàn toàn mục đích và cơ chế quản lý: dùng salt ngẫu nhiên 128-bit cho hàm KDF băm/dẫn xuất khóa, còn nonce AEAD phải được sinh và quản lý độc lập theo đúng quy tắc duy nhất cho từng lần mã hóa dưới khóa đã dẫn xuất (mỗi lần tái mã hóa cùng mật khẩu phải sinh cặp salt/nonce hoặc khóa mới)."
+        knowledge: "Dù cùng là chuỗi byte ngẫu nhiên, salt và nonce phục vụ hai vai trò khác nhau: salt làm đầu vào đa dạng hóa KDF, còn cặp `(key, nonce)` trong AEAD bị cấm tuyệt đối trùng lặp dù chỉ một lần trên mọi lần ghi mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Salt, pepper, dẫn xuất khóa và sinh khóa đối xứng"
+    cases:
+      - index: 0
+        situation: "Mọi password hash dùng chung một salt cấu hình; mật khẩu giống nhau tạo digest giống nhau và precomputation có thể tái sử dụng giữa các tài khoản."
+        resolve: "Sinh salt ngẫu nhiên riêng biệt từ CSPRNG (tối thiểu 16 byte) cho từng tài khoản mỗi khi đặt hoặc đổi mật khẩu, lưu salt cùng chuỗi hash trong DB và nâng cấp dần các tài khoản cũ qua rehash-on-login."
+        knowledge: "Salt dùng chung toàn hệ thống không tạo sự khác biệt giữa các tài khoản; kẻ tấn công có thể lập một bảng tra cứu duy nhất cho đúng giá trị salt đó hoặc nhận biết ngay hai người dùng đặt cùng mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Password salt được sinh bằng CSPRNG nhưng chỉ có vài byte; không gian salt nhỏ làm tăng khả năng trùng lặp khi hệ thống có nhiều tài khoản, kể cả khi dùng KDF như Argon2id."
+        resolve: "Cấu hình độ dài password salt tối thiểu 128 bit (16 byte) sinh từ CSPRNG theo khuyến nghị của NIST SP 800-63B và OWASP cho mọi thuật toán băm mật khẩu (Argon2id, scrypt, bcrypt, PBKDF2)."
+        knowledge: "Theo nghịch lý sinh nhật, salt quá ngắn (ví dụ 16-32 bit) sẽ nhanh chóng phát sinh va chạm giữa hàng triệu tài khoản, cho phép kẻ tấn công tái sử dụng kết quả tính toán KDF cho nhiều tài khoản trùng salt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm dùng salt như một bí mật và lưu nó trong KMS, trong khi bỏ qua việc dùng salt riêng cho từng password; mô hình lưu trữ và KDF bị thiết kế sai mục đích."
+        resolve: "Phân tách đúng hai khái niệm: dùng salt ngẫu nhiên 128-bit riêng cho từng bản ghi mật khẩu (lưu công khai cùng hash trong DB), và nếu muốn tăng thêm lớp phòng vệ khi lộ DB thì bổ sung riêng một pepper bí mật cấp ứng dụng lưu trong KMS/HSM."
+        knowledge: "Salt là tham số công khai nhằm đảm bảo tính duy nhất cho từng người dùng để chống tấn công tiền tính toán và bẻ khóa song song, còn pepper mới là khóa bí mật dùng chung lưu tách khỏi cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Pepper được tạo từ timestamp và đặt tên là random secret; attacker có thể đoán pepper sau khi lấy được password hashes và metadata thời gian."
+        resolve: "Sinh pepper trực tiếp từ CSPRNG (hoặc trực tiếp trong KMS/HSM) với độ dài tối thiểu 256 bit, lưu trữ an toàn ngoài cơ sở dữ liệu và gắn mã phiên bản khóa (`pepper_version`) để hỗ trợ xoay vòng định kỳ."
+        knowledge: "Pepper có tác dụng như khóa đối xứng trong HMAC; nếu được tạo từ timestamp hoặc giá trị có entropy thấp, không gian tìm kiếm quá nhỏ khiến kẻ tấn công có thể vét cạn tìm ra pepper chỉ từ một bản hash bị lộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Encryption key được tạo bằng cách lấy một chuỗi cấu hình dễ nhớ rồi hash SHA-256; entropy của key không vượt quá entropy của passphrase ban đầu."
+        resolve: "Với khóa mã hóa hệ thống, sinh trực tiếp 128/256 bit ngẫu nhiên từ CSPRNG hoặc KMS thay vì từ chuỗi dễ nhớ; chỉ trong trường hợp bắt buộc dẫn xuất khóa từ passphrase con người mới dùng KDF memory-hard như Argon2id với salt ngẫu nhiên riêng."
+        knowledge: "SHA-256 mở rộng độ dài đầu ra thành 256 bit nhưng không tăng lượng entropy đầu vào; mật khẩu/chuỗi cấu hình có 40 bit entropy sau khi qua SHA-256 vẫn chỉ mất tối đa 2^40 phép thử để tìm ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng yêu cầu 256-bit AES key nhưng chỉ sinh 128 bit rồi nối hai lần; độ dài biểu diễn tăng nhưng entropy không tăng và key space vẫn chỉ có 128 bit."
+        resolve: "Sinh đủ toàn bộ 32 byte (256 bit) độc lập trực tiếp từ CSPRNG (hoặc nếu thực sự chỉ có 128 bit gốc và cần khóa 256-bit thì dùng đúng chuẩn AES-128 thay vì lặp byte, tuyệt đối không nhân đôi nửa khóa để giả lập 256 bit)."
+        knowledge: "Nối lặp lại một chuỗi 128 bit (`K || K`) không tạo thêm bất kỳ bit bất định nào; độ mạnh mật mã bị giới hạn bởi phần entropy gốc 128 bit và tạo ra lớp khóa có cấu trúc đối xứng bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "HKDF dùng một input key material cho nhiều mục đích nhưng bỏ qua context label trong info; derived keys không được tách biệt theo protocol hoặc chức năng."
+        resolve: "Bắt buộc truyền chuỗi `info` mang định danh duy nhất cho từng giao thức, phiên bản và chức năng (ví dụ `service-auth-v1|hmac`, `service-data-v1|aes-gcm`) vào `HKDF-Expand` để đảm bảo mỗi mục đích nhận được một khóa con độc lập về mặt mật mã."
+        knowledge: "Tham số `info` trong HKDF thực hiện phân tách miền (domain separation); bỏ qua `info` khiến các chức năng khác nhau nhận cùng một derived key từ cùng input key material, dẫn tới nguy cơ tấn công chéo giao thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Sinh khóa bất đối xứng và nonce trong chữ ký số"
+    cases:
+      - index: 0
+        situation: "RSA key pair được tạo trên máy ảo có trạng thái RNG bị clone; hai máy có thể sinh prime trùng nhau và tạo khóa riêng dễ bị phân tích."
+        resolve: "Không sinh cặp khóa RSA trên VM vừa clone mà chưa reseed pool entropy; kích hoạt `vmgenid` và `virtio-rng` để reseed OS CSPRNG ngay sau khi clone, hoặc tốt nhất là sinh khóa trực tiếp trên HSM/KMS tập trung thay vì trên các máy ảo nhân bản; thu hồi mọi chứng chỉ/khóa từng sinh từ image clone."
+        knowledge: "Nếu hai khóa công khai RSA `N1 = p*q1` và `N2 = p*q2` chia sẻ chung một thừa số nguyên tố `p` do trạng thái RNG trùng lặp lúc sinh prime, kẻ tấn công chỉ cần tính `gcd(N1, N2) = p` trong tích tắc để phân tích nhân tử và khôi phục hoàn toàn khóa riêng của cả hai máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "ECDSA signer tái sử dụng cùng nonce k cho hai message; từ các chữ ký có thể suy ra private signing key."
+        resolve: "Thay thế ngay bộ ký ECDSA dùng nonce ngẫu nhiên dễ lỗi bằng Deterministic ECDSA chuẩn RFC 6979 hoặc chuyển sang Ed25519 (vốn xác định nonce nội bộ an toàn theo chuẩn), thu hồi lập tức khóa ký có chữ ký bị lặp `r` và phát hành cặp khóa mới."
+        knowledge: "Trong ECDSA, giá trị `r` phụ thuộc vào nonce `k` và `s = k^(-1) * (H(m) + r*d) mod n`; nếu hai chữ ký khác nhau có cùng `k` (tức cùng `r`), hai phương trình tuyến tính đủ để giải trực tiếp khóa bí mật `d = (s2*H(m1) - s1*H(m2)) / (r*(s1 - s2)) mod n`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "ECDSA dùng nonce sinh từ generator yếu; attacker quan sát nhiều chữ ký và khai thác nonce bias để khôi phục khóa riêng."
+        resolve: "Chuyển sang Ed25519 hoặc ECDSA theo chuẩn RFC 6979 từ thư viện mật mã uy tín đã được kiểm toán, bảo đảm nonce `k` phân phối đều tuyệt đối không lệch bit (không modulo bias, không thiếu bit MSB), và xoay vòng ngay các khóa ký từng dùng bộ sinh `k` yếu."
+        knowledge: "Ngay cả khi nonce `k` không trùng lặp hoàn toàn nhưng bị lệch phân phối hoặc rò rỉ vài bit (như cố định bit cao hoặc bias theo modulo), các thuật toán tấn công dàn (lattice attack / Hidden Number Problem) chỉ cần vài chục đến vài trăm chữ ký để khôi phục toàn bộ private key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Thư viện chữ ký hỗ trợ deterministic ECDSA nhưng nhóm tự triển khai thuật toán nonce; lỗi xử lý hash hoặc scalar khiến kết quả không tuân chuẩn và có nguy cơ lộ khóa."
+        resolve: "Xóa bỏ mã tự cài đặt thuật toán sinh nonce/scalar và sử dụng trực tiếp hàm ký chuẩn của thư viện mật mã đã qua kiểm toán (hỗ trợ sẵn RFC 6979 với hedged nonce hoặc Ed25519), đồng thời chạy bộ test vector chuẩn (NIST CAVP / Wycheproof) để xác minh đầu ra."
+        knowledge: "Tự viết toán học đường cong elliptic hoặc bộ sinh nonce RFC 6979 rất dễ mắc lỗi tinh vi như cắt sai bit hash, sai endianness, lỗi modular reduction tạo bias hoặc lộ nhánh rẽ theo thời gian (side-channel leakage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Khóa HMAC, chống phát lại và xác thực tag"
+    cases:
+      - index: 0
+        situation: "HMAC key được sinh từ chuỗi cố định trong file cấu hình; attacker biết cấu hình hoặc dò được secret và có thể tạo message authentication code giả."
+        resolve: "Sinh HMAC signing secret ngẫu nhiên tối thiểu 256 bit từ CSPRNG (hoặc từ KMS/secret manager), nạp qua cơ chế quản lý bí mật lúc runtime thay vì lưu cứng trong repo/file cấu hình, và hỗ trợ xoay vòng khóa theo `key_id`."
+        knowledge: "An toàn của HMAC dựa hoàn toàn vào tính bí mật và entropy của khóa đối xứng `K`; nếu `K` nằm trong chuỗi cấu hình dễ đoán hoặc bị lộ trong mã nguồn, bất kỳ ai cũng có thể tính lại tag HMAC hợp lệ cho mọi thông điệp giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống dùng chung một random secret cho HMAC webhook, token session và key derivation; lộ một mục đích làm ảnh hưởng tất cả miền bảo mật."
+        resolve: "Cấp phát các khóa bí mật riêng biệt cho từng miền chức năng (hoặc dẫn xuất khóa con riêng từ master secret qua HKDF với `info` phân tách rõ như `webhook-hmac`, `session-sign`, `enc-kdf`), đảm bảo xoay vòng hay thu hồi một khóa không tác động đến các hệ thống khác."
+        knowledge: "Tái sử dụng một khóa bí mật cho nhiều ngữ cảnh và giao thức khác nhau làm mở rộng bán kính thiệt hại khi xảy ra rò rỉ ở một nơi và có thể tạo tương tác chéo giữa các định dạng thông điệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Webhook signature có HMAC hợp lệ nhưng không kèm timestamp hoặc nonce duy nhất; request bị ghi lại có thể phát lại mà không bị phát hiện."
+        resolve: "Đưa `timestamp` (và `event_id`/`nonce` duy nhất) vào phần dữ liệu được ký HMAC (`HMAC(K, timestamp + '.' + nonce + '.' + body)`), phía nhận phải kiểm tra timestamp nằm trong cửa sổ cho phép (ví dụ ±5 phút) và lưu `event_id`/`nonce` đã xử lý trong cache TTL bằng cửa sổ thời gian đó để chặn phát lại."
+        knowledge: "HMAC thuần túy chỉ chứng minh tính toàn vẹn và nguồn gốc tại thời điểm tạo thông điệp chứ không có trạng thái thời gian; thiếu timestamp và anti-replay cache khiến kẻ trung gian có thể gửi lại nguyên bản webhook hợp lệ nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng so sánh HMAC tag bằng phép so sánh dừng tại byte sai đầu tiên; thời gian phản hồi có thể tiết lộ độ dài prefix khớp."
+        resolve: "Luôn sử dụng hàm so sánh thời gian hằng số (`constant-time comparison` như `hmac.compare_digest`, `crypto.timingSafeEqual`, `MessageDigest.isEqual`) khi kiểm tra HMAC tag, authentication tag, API secret hoặc token hash."
+        knowledge: "Phép so sánh chuỗi/mảng thông thường (`==` hoặc `memcmp`) thoát sớm ngay tại byte đầu tiên không khớp; độ trễ chênh lệch cỡ nano/micro-giây tích lũy qua thống kê nhiều request tạo thành timing side-channel cho phép dò từng byte tag hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "AES-GCM tag bị cắt ngắn quá mức để giảm kích thước message; xác suất giả mạo tag tăng và không còn phù hợp với yêu cầu an toàn."
+        resolve: "Khôi phục độ dài authentication tag chuẩn 128 bit (16 byte) cho AES-GCM; nếu thực sự bị giới hạn khung truyền tải đặc thù khiến buộc phải dùng tag 96 bit hoặc 64 bit theo chuẩn NIST SP 800-38D, phải giới hạn rất chặt tổng số lần giải mã thất bại và chu kỳ xoay khóa."
+        knowledge: "Xác suất giả mạo thành công ngẫu nhiên tỷ lệ nghịch với `2^tag_len`; đặc biệt trong AES-GCM, cắt ngắn tag quá mức (dưới 96 bit) làm giảm nhanh giới hạn an toàn trước tấn công dò tag lặp và lộ khóa GHASH."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "PKI, TLS, envelope encryption và vòng đời khóa"
+    cases:
+      - index: 0
+        situation: "Private key TLS được sinh từ entropy yếu trên một nhóm thiết bị cùng firmware; nhiều thiết bị có thể tạo key trùng hoặc dễ dự đoán và làm suy yếu PKI."
+        resolve: "Thu hồi ngay toàn bộ chứng chỉ TLS từng cấp cho lô thiết bị bị ảnh hưởng, cập nhật firmware để chờ nguồn entropy phần cứng/CSPRNG đạt chuẩn (hoặc nạp khóa riêng duy nhất trong môi trường nhà máy an toàn vào TPM/Secure Element) trước khi tạo CSR, và kiểm tra chống trùng khóa công khai phía CA khi cấp phát."
+        knowledge: "Trong PKI, nếu nhiều thiết bị dùng chung yếu tố ngẫu nhiên lúc tạo cặp khóa (ví dụ lỗi entropy yếu diện rộng trên thiết bị mạng/IoT), cặp khóa mất tính duy nhất và khóa riêng dễ bị suy ra từ khóa trùng hoặc nhân tử chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Certificate serial number được tạo bằng bộ đếm cục bộ không phối hợp giữa các CA replica; cùng issuer có thể phát hành serial trùng và gây vấn đề nhận diện hoặc thu hồi."
+        resolve: "Thay bộ đếm cục bộ bằng cơ chế sinh `serialNumber` theo chuẩn CA/Browser Forum: sử dụng CSPRNG tạo số nguyên dương chứa ít nhất 64 bit entropy thực (thường dùng 128-bit hoặc 160-bit random serial có bit cao nhất phù hợp chuẩn X.509 ASN.1) từ mỗi CA replica, bảo đảm xác suất trùng dưới cùng một issuer gần như bằng không."
+        knowledge: "Cặp `(Issuer DN, Serial Number)` phải là định danh duy nhất toàn cục cho mọi chứng chỉ để CRL/OCSP và cơ chế lưu trữ chứng chỉ hoạt động chính xác; bộ đếm không đồng bộ giữa các replica hoặc serial dễ đoán gây va chạm thu hồi và rủi ro tấn công chọn tiền tố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "TLS ephemeral key exchange tái sử dụng private ephemeral key qua nhiều phiên; lộ khóa làm suy giảm forward secrecy so với việc tạo khóa tạm thời mới."
+        resolve: "Cấu hình máy chủ TLS tạo cặp khóa ECDHE tạm thời hoàn toàn mới cho từng phiên TLS handshake (tắt mọi tùy chọn tái sử dụng tham số ephemeral DH/ECDHE qua nhiều kết nối), đồng thời bật TLS 1.3 vốn mặc định bắt buộc trao đổi khóa tạm thời mới cho mỗi bắt tay đầy đủ."
+        knowledge: "Mục tiêu của Perfect Forward Secrecy (PFS) là bảo đảm khóa phiên của mỗi kết nối độc lập hoàn toàn với các kết nối khác và khóa dài hạn; tái sử dụng khóa tạm thời làm lộ đồng loạt mọi phiên dùng chung khóa tạm thời đó nếu khóa bị trích xuất từ RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "TLS session ticket key được tạo một lần rồi dùng vô thời hạn trên toàn cluster; compromise một node ảnh hưởng các ticket và phiên được bảo vệ bằng cùng key."
+        resolve: "Triển khai cơ chế xoay vòng tự động TLS Session Ticket Encryption Key (STEK) theo chu kỳ ngắn (ví dụ mỗi 1-4 giờ) từ CSPRNG qua kênh đồng bộ bảo mật (chỉ lưu trong RAM, không ghi đĩa dài hạn) và xóa khóa cũ khỏi bộ nhớ ngay khi hết thời hạn khôi phục phiên để duy trì Forward Secrecy cho session resumption."
+        knowledge: "TLS Session Ticket (RFC 5077 / TLS 1.3 PSK ticket) mã hóa trạng thái phiên bằng khóa STEK dùng chung; nếu STEK tồn tại vĩnh viễn không xoay vòng, nó trở thành khóa dài hạn phá vỡ tính Forward Secrecy của các phiên từng sử dụng ticket đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "KMS tạo data encryption key nhưng ứng dụng tự sinh wrapping key bằng PRNG thường; bảo vệ envelope encryption bị suy yếu ở lớp khóa bọc."
+        resolve: "Ủy quyền hoàn toàn việc sinh, lưu giữ và bọc/mở khóa (wrap/unwrap) KEK cho KMS hoặc HSM đạt chuẩn FIPS 140-2/3; nếu ứng dụng buộc phải tự sinh khóa bọc cục bộ trong kiến trúc client-side wrapping thì bắt buộc dùng CSPRNG chuẩn hệ điều hành/HSM thay vì PRNG thường."
+        knowledge: "Độ bảo mật của Envelope Encryption bị chặn dưới bởi mắt xích yếu nhất giữa DEK và KEK; một DEK 256-bit mạnh được bọc bằng KEK sinh từ PRNG yếu hoàn toàn có thể bị giải bọc bằng cách đoán KEK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Key rotation sinh master key mới nhưng không ghi key ID/version cạnh ciphertext; hệ thống không biết dùng khóa nào để giải mã dữ liệu cũ."
+        resolve: "Đưa `key_id` và `key_version` vào header metadata đi kèm mỗi ciphertext (và đưa vào AAD khi dùng AEAD để đảm bảo toàn vẹn metadata), đồng thời giữ danh sách khóa lịch sử ở trạng thái chỉ giải mã trong KMS cho tới khi hoàn tất re-encrypt/re-wrap toàn bộ dữ liệu cũ."
+        knowledge: "Quản lý vòng đời khóa (Key Lifecycle Management) đòi hỏi khả năng định danh rõ ràng phiên bản khóa gắn với từng bản mã; thiếu `key_version` khiến mọi thao tác xoay vòng khóa bị tắc nghẽn hoặc gây lỗi giải mã dữ liệu lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm thử và đánh giá chất lượng ngẫu nhiên"
+    cases:
+      - index: 0
+        situation: "Nhóm kiểm tra RNG bằng cách xác nhận output không có chuỗi lặp ngắn; kiểm tra thống kê đơn giản bị hiểu nhầm là chứng minh CSPRNG an toàn trước tấn công."
+        resolve: "Kết hợp kiểm tra thiết kế và mã nguồn (code/dependency audit xác nhận dùng đúng CSPRNG chuẩn OS/NIST SP 800-90A, đủ độ dài bit, không modulo bias, không `Math.random`/seed tĩnh) cùng bộ kiểm thử thống kê chuẩn (NIST SP 800-22 / TestU01 cho nguồn entropy thô) thay vì tự viết kiểm tra trùng lặp đơn giản."
+        knowledge: "Các bộ kiểm tra thống kê thuần túy (như đếm lặp ngắn hay tần suất bit) chỉ phát hiện được lỗi hiển nhiên ở đầu ra chứ không phân biệt được một PRNG phi mật mã tốt (như Mersenne Twister) với một CSPRNG thực sự an toàn trước tấn công suy ngược trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Quy trình kiểm thử randomness chỉ chạy trên máy phát triển và không kiểm tra fork, VM snapshot, restart, entropy starvation hoặc nhiều replica; lỗi triển khai chỉ xuất hiện trong production."
+        resolve: "Bổ sung kịch bản kiểm thử vận hành thực tế trong CI/staging giống hệt production: kiểm tra sinh token/nonce đồng thời qua nhiều replica, sau sự kiện `fork()`/worker respawn, sau khôi phục VM snapshot, khi khởi động trong container tối giản không có HID entropy, và kiểm tra không có giá trị trùng lặp hay cấu hình test profile rò rỉ."
+        knowledge: "Phần lớn lỗ hổng ngẫu nhiên trong thực tế không đến từ sai thuật toán toán học mà từ ngữ cảnh triển khai hệ thống (trùng seed khi clone VM, mất đồng bộ state sau fork, thiếu entropy lúc boot container hoặc sai cấu hình profile)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

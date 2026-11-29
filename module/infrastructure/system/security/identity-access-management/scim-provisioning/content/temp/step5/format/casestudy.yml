@@ -1,0 +1,350 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Vòng đời Joiner–Mover–Leaver và ánh xạ định danh"
+    cases:
+      - index: 0
+        situation: "Hệ thống nhân sự tạo hồ sơ cho nhân viên mới có ngày bắt đầu trong tương lai; ứng dụng đích cần nhận tài khoản trước ngày nhận việc nhưng không được cho phép đăng nhập sớm."
+        resolve: "Thực hiện pre-provisioning (cấp phát sớm) qua SCIM bằng cách tạo User với `active: false` (hoặc trì hoãn gán nhóm/quyền truy cập đến ngày hiệu lực) để ứng dụng đích khởi tạo hồ sơ, hộp thư hay không gian làm việc trước; sau đó tự động gửi `PATCH` đặt `active: true` khi đến ngày nhận việc. Áp dụng khi ứng dụng đích tôn trọng thuộc tính `active` để chặn xác thực và cho phép tạo tài khoản ở trạng thái chưa kích hoạt."
+        knowledge: "Trong vòng đời Joiner–Mover–Leaver, pre-provisioning tách thời điểm khởi tạo tài nguyên tài khoản khỏi thời điểm cho phép đăng nhập. Theo RFC 7643, thuộc tính lõi `active` (boolean) của User biểu thị trạng thái hoạt động của tài khoản tại ứng dụng đích, giúp đảm bảo không tồn tại quyền truy cập sớm trước ngày nhận việc (zero-standing access) trong khi vẫn chuẩn bị sẵn hạ tầng cho nhân sự mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một nhân viên nghỉ việc được cập nhật trạng thái inactive trong nguồn danh tính, nhưng phiên đăng nhập và refresh token của họ tại ứng dụng đích vẫn hoạt động sau khi SCIM đã phản hồi thành công."
+        resolve: "Cấu hình ứng dụng đích thực thi thu hồi toàn bộ phiên đang mở, access/refresh token và API key ngay trong luồng xử lý SCIM khi nhận `active: false` hoặc `DELETE`, đồng thời kết hợp cơ chế hủy phiên phía IdP (như Back-Channel Logout hoặc token revocation endpoint) cùng access token có TTL ngắn. Áp dụng khi ứng dụng đích có cơ chế kiểm tra trạng thái tài khoản lúc làm mới token hoặc hỗ trợ API thu hồi phiên nội bộ."
+        knowledge: "Chuẩn SCIM (RFC 7644) chỉ chuẩn hóa việc đồng bộ trạng thái tài khoản (`active: false` hoặc xóa User) chứ không quy định cơ chế hủy phiên hay thu hồi OAuth refresh token đang lưu hành. Độ trễ giữa thao tác deprovisioning và thời điểm hết hạn token tạo ra lỗ hổng truy cập hậu nghỉ việc, đòi hỏi phối hợp giữa đồng bộ danh tính và quản lý vòng đời phiên/token."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Nhân viên chuyển từ phòng kinh doanh sang tài chính; đồng bộ thuộc tính department đã thành công nhưng các nhóm và quyền cũ vẫn còn trong ứng dụng đích."
+        resolve: "Áp dụng mô hình cấp quyền dựa trên thuộc tính (rule-driven RBAC/ABAC) tại IdP hoặc công cụ quản trị truy cập để khi `department` đổi, hệ thống tự động tính lại tập nhóm hợp lệ và gửi `PATCH` xóa khỏi `Group` cũ trước khi thêm vào `Group` mới; với các quyền ngoại lệ không suy xuất tự động, kích hoạt quy trình tái xác nhận quyền theo sự kiện (event-driven access review). Áp dụng khi quyền tại ứng dụng đích được ánh xạ qua SCIM Group."
+        knowledge: "Trong kịch bản Mover, cập nhật thuộc tính hồ sơ (`department` thuộc Enterprise User extension) và thay đổi tư cách thành viên (`Group.members`) là hai tác vụ tách biệt trong giao thức SCIM. Nếu chỉ đồng bộ thuộc tính mà không tái đánh giá hoặc thu hồi nhóm cũ, quyền hạn sẽ tích tụ dần qua các lần chuyển bộ phận (privilege creep)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một ứng dụng đích tạo SCIM id riêng cho mỗi User, trong khi hệ thống danh tính dùng mã nhân sự làm externalId; sau lần đồng bộ đầu, connector lại dùng externalId như SCIM id để gọi PATCH."
+        resolve: "Lưu trữ bảng ánh xạ tương quan giữa khóa nguồn (`externalId`) và khóa chính do đích sinh (`id` lấy từ response `POST /Users` 201 Created), sau đó luôn sử dụng `id` này làm tham số đường dẫn cho `GET/PATCH/PUT/DELETE /Users/{id}`; nếu mất ánh xạ cục bộ, truy vấn `GET /Users?filter=externalId eq \"...\"` để lấy lại `id` chuẩn trước khi cập nhật. Áp dụng bắt buộc cho mọi connector SCIM 2.0."
+        knowledge: "Theo RFC 7643, `id` là định danh duy nhất do SCIM Service Provider sinh và quản lý (`mutability: readOnly`), dùng để định tuyến tài nguyên trên REST endpoint. Ngược lại, `externalId` là định danh do phía Client (hệ thống danh tính nguồn) cung cấp nhằm neo liên kết logic giữa hai hệ thống và không thay thế được `id` trong URL thao tác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Nhân viên đổi địa chỉ email và userName sau khi kết hôn; hệ thống nguồn cần cập nhật định danh đăng nhập mà vẫn liên kết đúng hồ sơ SCIM hiện hữu."
+        resolve: "Sử dụng khóa tương quan bất biến là `externalId` (mã nhân sự/UUID nguồn) hoặc SCIM `id` đã lưu để định vị bản ghi đích, tuyệt đối không lấy `userName` hay `email` làm khóa nối duy nhất; sau đó gửi `PATCH /Users/{id}` cập nhật `userName` và phần tử `emails` mới. Áp dụng khi ứng dụng đích cho phép sửa `userName` (`readWrite`) và tách biệt định danh nội bộ khỏi thông tin đăng nhập hiển thị."
+        knowledge: "Nguyên lý ánh xạ định danh (identity correlation) yêu cầu khóa liên kết phải bất biến theo thời gian và độc lập với dữ liệu dễ thay đổi như họ tên hay email. Trong SCIM, `externalId` và `id` đóng vai trò neo ổn định giúp đổi `userName` và `emails` an toàn mà không làm đứt liên kết hoặc tạo nhầm tài khoản thứ hai."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một nhân viên quay lại công ty sau khi tài khoản cũ đã bị deprovision; hệ thống nhân sự cấp lại mã nhân viên cũ nhưng ứng dụng đích vẫn giữ bản ghi inactive có externalId đó."
+        resolve: "Trước khi tạo mới, connector cần truy vấn `GET /Users?filter=externalId eq \"...\"` bao gồm cả tài khoản `inactive`; nếu xác minh đúng cùng một cá nhân quay lại (Rehire) và chính sách tổ chức cho phép dùng lại hồ sơ cũ, gửi `PATCH` đặt `active: true`, cập nhật thuộc tính mới và dọn sạch các nhóm cũ trước khi cấp quyền mới. Nếu chính sách yêu cầu cách ly hoàn toàn lịch sử cũ, cần cấp mã `externalId` mới hoặc lưu trữ/xóa bản ghi cũ theo quy trình."
+        knowledge: "Trong quy trình Rehire, việc tái sử dụng `externalId` có thể gây lỗi xung đột duy nhất (HTTP 409) khi tạo mới hoặc làm hồi phục nhầm các quyền hạn tồn đọng từ giai đoạn làm việc trước. Thiết kế IAM phải quy định rõ chính sách tái kích hoạt (reactivate) hay tạo mới (recreate) và kiểm tra cả bản ghi đã vô hiệu hóa khi đối chiếu định danh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Hai công ty con trong cùng tập đoàn có nhân viên dùng chung địa chỉ email liên hệ; ứng dụng đích yêu cầu userName duy nhất trong tenant nhưng connector chỉ dùng email làm khóa đối chiếu."
+        resolve: "Tách biệt thuộc tính đăng nhập duy nhất và khóa đối chiếu khỏi email liên hệ: dùng định danh duy nhất toàn tenant làm `userName` (như định danh gắn tên miền/mã công ty con) và dùng khóa kết hợp mã công ty con + mã nhân sự làm `externalId`; cấu hình quy tắc đối chiếu của connector ưu tiên `externalId` thay cho `emails.value`. Áp dụng khi nhiều đơn vị dùng chung một tenant ứng dụng đích."
+        knowledge: "Theo RFC 7643, `userName` là thuộc tính bắt buộc phải duy nhất trong phạm vi Service Provider để nhận diện người dùng, trong khi `emails` là thuộc tính đa trị phục vụ liên hệ và không được đảm bảo tính duy nhất toàn hệ thống. Dùng email liên hệ làm khóa đối chiếu trong môi trường đa đơn vị sẽ gây xung đột hoặc ghi đè chéo tài khoản giữa các nhân sự khác nhau."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Một tài khoản đã tồn tại từ trước trong ứng dụng đích được ghép với hồ sơ nhân sự mới chỉ dựa trên email; email đó từng được cấp cho một nhân viên khác đã rời tổ chức."
+        resolve: "Không cho phép tự động ghép nối (auto-matching) tài khoản có sẵn chỉ bằng `email` khi thiếu `externalId` hoặc thuộc tính xác minh bất biến; áp dụng chính sách cấm tái sử dụng địa chỉ email cũ (hoặc thời gian đóng băng dài kèm dọn dẹp tài khoản cũ) và yêu cầu bước rà soát thủ công trước khi gắn `externalId` cho tài khoản tồn tại từ trước. Áp dụng khi chuyển đổi từ quản lý thủ công sang đồng bộ SCIM tự động."
+        knowledge: "Rủi ro tái sử dụng định danh (identifier recycling) dẫn đến chiếm quyền hoặc lộ dữ liệu khi hệ thống nối nhầm hồ sơ mới vào tài khoản cũ từng sở hữu cùng địa chỉ email. Nhân sự mới có thể vô tình thừa hưởng lịch sử dữ liệu, phiên cũ hoặc quyền hạn đặc biệt của người đã nghỉ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 2
+    groupName: "Schema SCIM, Discovery và chuẩn hóa thuộc tính"
+    cases:
+      - index: 0
+        situation: "Hệ thống danh tính là nguồn chuẩn của tên và phòng ban, nhưng quản trị viên ứng dụng đích sửa thủ công department; lần đồng bộ tiếp theo ghi đè thay đổi và gây sai lệch báo cáo."
+        resolve: "Xác lập mô hình Source of Truth (SoT) rõ ràng cho từng thuộc tính: khóa quyền chỉnh sửa thủ công đối với `department` và tên tại ứng dụng đích, bắt buộc mọi thay đổi tổ chức phải phát sinh từ hệ thống nhân sự/IdP; nếu ứng dụng đích buộc phải quản lý cục bộ một số thuộc tính khác, loại trừ các thuộc tính đó khỏi ánh xạ SCIM đi ra. Áp dụng trong mọi hệ thống có đồng bộ một chiều từ nguồn danh tính."
+        knowledge: "Quản trị danh tính chuẩn yêu cầu phân định chủ quyền dữ liệu ở cấp thuộc tính (attribute-level Source of Truth) để tránh hiện tượng split-brain và ghi đè ngầm. Khi SCIM đẩy dữ liệu theo mô hình một chiều, các chỉnh sửa ngoài luồng (out-of-band) tại ứng dụng đích sẽ bị trạng thái từ nguồn ghi đè lại ở chu kỳ đồng bộ kế tiếp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một nhân viên được đổi quản lý trực tiếp; connector gửi manager dưới dạng chuỗi tên hiển thị thay vì tham chiếu đến định danh User mà ứng dụng đích yêu cầu."
+        resolve: "Tra cứu hồ sơ SCIM của người quản lý trên ứng dụng đích để lấy SCIM `id` (và URI tài nguyên nếu cần), sau đó gửi đúng cấu trúc đối tượng phức hợp `manager` thuộc Enterprise User extension gồm `value` (chứa `id` của quản lý) và tùy chọn `$ref` hoặc `displayName`; đảm bảo quản lý được đồng bộ tồn tại ở đích trước khi gán tham chiếu. Áp dụng khi ánh xạ quan hệ quản lý qua SCIM."
+        knowledge: "Theo RFC 7643 mục 4.3, `manager` trong `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User` là thuộc tính phức hợp (complex attribute), không phải chuỗi đơn thuần: `value` lưu SCIM `id` của tài nguyên User quản lý, `$ref` chứa URI tham chiếu tới User đó và `displayName` là trường chỉ đọc (`readOnly`) để hỗ trợ hiển thị."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Ứng dụng đích hỗ trợ Enterprise User extension với department, division, costCenter và manager; connector chỉ gửi các thuộc tính lõi nên dữ liệu tổ chức không được cập nhật đầy đủ."
+        resolve: "Kiểm tra `/Schemas` và `/ResourceTypes` của ứng dụng đích để xác nhận URN `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User`, sau đó bổ sung URN này vào mảng `schemas` của payload và ánh xạ `department`, `division`, `costCenter`, `manager` vào đối tượng con mang khóa URN tương ứng. Áp dụng khi connector hỗ trợ mở rộng schema mapping và ứng dụng đích khai báo Enterprise extension."
+        knowledge: "SCIM 2.0 tách Core User Schema (`urn:ietf:params:scim:schemas:core:2.0:User`) khỏi các schema mở rộng như Enterprise User. Service Provider chỉ phân tích và lưu trữ các thuộc tính tổ chức khi URN của extension được liệt kê trong mảng `schemas` và dữ liệu đặt đúng dưới không gian tên URN đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Nhà cung cấp ứng dụng thay đổi URN của custom schema extension sau một lần nâng cấp; các request cũ vẫn gửi URN trước đây và bị từ chối."
+        resolve: "Cập nhật lại ánh xạ URN của connector dựa trên kết quả mới nhất từ endpoint `/Schemas` và `/ResourceTypes` (`schemaExtensions`), đồng thời kiểm thử hợp đồng tại môi trường sandbox trước khi nhà cung cấp nâng cấp phiên bản chính thức; thiết kế cấu hình URN tách rời khỏi mã xử lý lõi để cập nhật linh hoạt khi có thông báo thay đổi. Áp dụng khi tích hợp các custom extension do nhà cung cấp quản lý."
+        knowledge: "Trong SCIM, URN là định danh không gian tên (namespace) duy nhất cho schema và extension. Giao thức cung cấp các Discovery endpoint (`/Schemas`, `/ResourceTypes`) giúp client phát hiện tự động URN hợp lệ, danh sách thuộc tính và extension bắt buộc/tùy chọn mà không phải phụ thuộc cứng vào chuỗi URN lỗi thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Connector gửi thuộc tính id hoặc meta.version trong request cập nhật User dù schema đánh dấu các thuộc tính này là readOnly; ứng dụng đích trả lỗi validation."
+        resolve: "Lọc bỏ toàn bộ các thuộc tính có `mutability: \"readOnly\"` (như `id`, `meta.created`, `meta.lastModified`, `meta.location`, `meta.version`) khỏi JSON body của các lệnh `POST`, `PUT` và `PATCH`; nếu muốn gửi `meta.version` để kiểm soát xung đột đồng thời, đặt giá trị ETag đó vào HTTP header `If-Match` thay vì trong payload. Áp dụng cho mọi connector tuân thủ RFC 7643/7644."
+        knowledge: "RFC 7643 phân loại thuộc tính khả biến (`mutability`) gồm `readOnly`, `readWrite`, `immutable` và `writeOnly`. Các trường `readOnly` do Service Provider toàn quyền khởi tạo và quản lý; khi client cố tình gửi giá trị cho các trường này trong request ghi, server có thể từ chối bằng HTTP 400 (`scimType: \"mutability\"`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một tích hợp SCIM mới cần xác định thuộc tính bắt buộc, khả năng lọc và hỗ trợ PATCH của ứng dụng đích trước khi bắt đầu đồng bộ dữ liệu thật."
+        resolve: "Gọi lần lượt bộ ba Discovery endpoints trước khi cấu hình đồng bộ: `GET /ServiceProviderConfig` (kiểm tra `patch.supported`, `filter`, `bulk`, `etag`, `sort`), `GET /ResourceTypes` (xác định tài nguyên và extension áp dụng) và `GET /Schemas` (đọc `required`, `type`, `mutability`, `caseExact`, `uniqueness` của từng trường), sau đó chạy bài kiểm thử hợp đồng trên tài khoản thử nghiệm. Áp dụng ở bước onboarding mọi ứng dụng đích SCIM mới."
+        knowledge: "RFC 7644 chuẩn hóa cơ chế tự khám phá năng lực máy-đọc-được qua `/ServiceProviderConfig`, `/ResourceTypes` và `/Schemas`. Đọc các endpoint này trước khi đồng bộ giúp điều chỉnh hành vi connector khớp với năng lực thực tế của Service Provider thay vì giả định ngầm về giao thức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Ứng dụng đích công bố nhiều ResourceType ngoài User và Group; nhóm tích hợp nhầm một resource tùy chỉnh với User vì chỉ dựa vào endpoint có tên gần giống."
+        resolve: "Đọc `GET /ResourceTypes` để đối chiếu chính xác tài nguyên có `schema` là `urn:ietf:params:scim:schemas:core:2.0:User` (và `id`/`name` chuẩn), sau đó lấy đúng đường dẫn `endpoint` khai báo trong `ResourceType` đó để cấu hình cho connector thay vì đoán URL theo quy ước đặt tên. Áp dụng khi tích hợp với Service Provider cung cấp nhiều loại tài nguyên tùy biến."
+        knowledge: "Theo RFC 7643 mục 6, `ResourceType` đóng vai trò bản đồ liên kết giữa đường dẫn REST (`endpoint`), `schema` chính và danh sách `schemaExtensions`. Chỉ dựa vào tên endpoint mà bỏ qua `schema` URN dễ dẫn đến gửi nhầm payload `User` vào một tài nguyên nghiệp vụ khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "ServiceProviderConfig của ứng dụng đích cho biết PATCH không được hỗ trợ; connector vẫn gửi PATCH để cập nhật một thuộc tính đơn lẻ và nhận lỗi method không được phép."
+        resolve: "Kiểm tra cờ `patch.supported` từ `/ServiceProviderConfig` khi khởi tạo kết nối; khi giá trị là `false`, chuyển chiến lược cập nhật của connector sang luồng đọc-hợp-nhất-ghi (`GET /Users/{id}` → trộn thuộc tính mới vào dữ liệu hiện có, bỏ các trường `readOnly` → gửi `PUT /Users/{id}` kèm `If-Match` nếu có). Áp dụng khi Service Provider chỉ hỗ trợ cập nhật toàn phần qua `PUT`."
+        knowledge: "Trong SCIM 2.0, `PATCH` là tính năng tùy chọn được khai báo qua `ServiceProviderConfig.patch.supported`. Khi server không hỗ trợ `PATCH` (thường trả HTTP 405 Method Not Allowed hoặc 501 Not Implemented), client bắt buộc phải dùng `PUT` với tài nguyên đầy đủ; bước `GET` trước `PUT` là cần thiết để không làm mất các thuộc tính hiện hữu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        situation: "Một thuộc tính custom được gửi với kiểu dữ liệu không khớp schema, chẳng hạn số nguyên thay cho chuỗi; request bị từ chối và hàng đợi đồng bộ liên tục thử lại cùng payload."
+        resolve: "Phân loại HTTP 400 (`invalidSyntax`, `invalidValue`) là lỗi dữ liệu vĩnh viễn không tự hết (non-retryable) để đưa sự kiện vào Dead-Letter Queue (DLQ) và phát cảnh báo ngay sau lần lỗi đầu; đồng thời đối chiếu `type` trong `/Schemas` (`string`, `integer`, `boolean`, `decimal`, `dateTime`, `reference`) để chuẩn hóa và kiểm tra kiểu dữ liệu ở tầng biến đổi trước khi gửi. Áp dụng cho mọi hàng đợi đồng bộ bất đồng bộ."
+        knowledge: "Trong xử lý lỗi đồng bộ phân tán, cần tách bạch lỗi tạm thời có thể thử lại (429, 502, 503, timeout) với lỗi sai hợp đồng dữ liệu phía client (400 Bad Request theo RFC 7644). Retry liên tục cùng payload sai schema sẽ gây nghẽn hàng đợi (head-of-line blocking) và tiêu tốn hạn mức API vô ích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 3
+    groupName: "Thao tác User/Group API, PATCH, PUT, Filter, Phân trang và Bulk"
+    cases:
+      - index: 0
+        situation: "Nhân viên xóa giá trị số điện thoại phụ trong nguồn nhân sự; connector bỏ qua thuộc tính rỗng nên số điện thoại cũ tiếp tục tồn tại tại ứng dụng đích."
+        resolve: "Phân biệt rõ trường hợp 'không đổi' và 'đã xóa giá trị' ở hệ thống nguồn; khi thuộc tính bị xóa, connector phải phát sinh thao tác `PATCH` với `op: \"remove\"` nhắm chính xác `path` (ví dụ `phoneNumbers[type eq \"mobile\"]`), hoặc nếu dùng `PUT` thì loại bỏ hẳn phần tử/thuộc tính đó khỏi body thay thế. Áp dụng cho cả thuộc tính đơn trị và phần tử trong mảng đa trị."
+        knowledge: "Theo RFC 7644 mục 3.5.2, giao thức SCIM `PATCH` hỗ trợ ba phép toán `add`, `replace` và `remove`; việc lược bỏ trường rỗng khỏi payload không làm mất giá trị đang lưu ở đích (còn truyền chuỗi rỗng có thể bị từ chối hoặc lưu sai định dạng). Muốn xóa dữ liệu hiện hữu trong cập nhật từng phần, client buộc phải gửi lệnh `remove` tường minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một thay đổi chỉ cập nhật active và department; connector dùng PATCH với path không hợp lệ cho thuộc tính lồng nhau và ứng dụng đích trả lỗi invalidPath."
+        resolve: "Dựng `path` trong `PATCH` tuân thủ đúng cú pháp RFC 7644: dùng dấu chấm cho thuộc tính con của core schema (`name.givenName`), dùng URN đầy đủ kết hợp dấu hai chấm cho thuộc tính extension (`urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department`), hoặc bỏ `path` khi dùng `op: \"replace\"` với `value` là đối tượng JSON lồng đúng cấu trúc schema. Kiểm chứng tên thuộc tính theo `/Schemas`. Áp dụng khi cập nhật thuộc tính phức hợp hoặc extension."
+        knowledge: "RFC 7644 quy định nghiêm ngặt ngữ pháp của `path` trong `PATCH`: phần mở rộng schema phải phân cách với tên thuộc tính bằng dấu `:` (không dùng dấu `.` như thuộc tính con thông thường). Mọi đường dẫn sai cú pháp hoặc không khớp schema sẽ bị server từ chối với HTTP 400 và `scimType: \"invalidPath\"`."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Nhân viên rời một nhóm dự án; connector cần xóa đúng phần tử thành viên trong Group mà không thay thế toàn bộ danh sách members của nhóm."
+        resolve: "Gửi yêu cầu `PATCH /Groups/{groupId}` với phép toán `op: \"remove\"` và `path` sử dụng bộ lọc giá trị theo SCIM `id` của thành viên: `members[value eq \"<userId>\"]`, thay vì gửi `op: \"replace\"` cho cả mảng `members`. Chỉ sử dụng `PUT` hoặc thay thế toàn bộ mảng trong quy trình đối soát toàn phần khi nắm chắc danh sách đầy đủ. Áp dụng cho mọi cập nhật thành viên gia tăng."
+        knowledge: "Theo RFC 7644 mục 3.5.2.2, `PATCH` trên thuộc tính đa trị như `Group.members` cho phép gắn biểu thức lọc `attr[filter]` trong `path` để thêm hoặc xóa đúng phần tử mục tiêu. Cơ chế này tránh phải tải và gửi lại hàng nghìn thành viên, đồng thời giảm xung đột ghi đè đồng thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Connector dùng PUT để cập nhật một User nhưng chỉ gửi các thuộc tính vừa thay đổi; những thuộc tính tùy chọn khác bị mất khỏi bản ghi tại ứng dụng đích."
+        resolve: "Ưu tiên chuyển sang `PATCH` nếu ứng dụng đích hỗ trợ (`ServiceProviderConfig.patch.supported = true`); nếu bắt buộc dùng `PUT`, connector phải gọi `GET /Users/{id}` trước mỗi lần cập nhật, trộn các thuộc tính mới vào đối tượng đầy đủ nhận được (loại bỏ các trường `readOnly`) rồi mới gửi `PUT` kèm `If-Match` ETag để bảo toàn dữ liệu hiện có. Áp dụng khi tích hợp qua phương thức PUT."
+        knowledge: "Trong đặc tả REST và RFC 7644 mục 3.5.1, `PUT` mang ngữ nghĩa thay thế toàn phần (full resource replacement): bất kỳ thuộc tính `readWrite` nào vắng mặt trong payload `PUT` đều được hiểu là bị xóa bỏ khỏi tài nguyên. Ngược lại, `PATCH` chỉ tác động lên các đường dẫn được chỉ định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Filter userName eq được gửi với giá trị chứa dấu cách và ký tự đặc biệt; connector không URL-encode filter nên ứng dụng đích phân tích sai hoặc trả lỗi cú pháp."
+        resolve: "Sử dụng trình dựng URL/query parameter chuẩn để percent-encode (RFC 3986) toàn bộ chuỗi giá trị của tham số `filter` trên query string, đồng thời escape đúng các ký tự đặc biệt trong chuỗi literal của biểu thức SCIM (như `\"` thành `\\\"` và `\\` thành `\\\\`), tránh nối chuỗi URL thủ công. Áp dụng cho mọi truy vấn `GET` có tham số `filter`."
+        knowledge: "Biểu thức `filter` trong RFC 7644 mục 3.4.2.2 chứa khoảng trắng phân tách toán tử và dấu ngoặc kép bao quanh giá trị (`userName eq \"...\"`). Nếu không URL-encode trước khi truyền qua HTTP query string, các ký tự như khoảng trắng, `&`, `+`, `#` hoặc `\"` sẽ làm sai lệch cấu trúc URL hoặc gây lỗi phân tích cú pháp tại server."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Hệ thống nguồn tìm User theo externalId nhưng ứng dụng đích áp dụng quy tắc caseExact khác với connector; cùng một giá trị định danh bị xem là hai bản ghi khác nhau."
+        resolve: "Kiểm tra thuộc tính `caseExact` của `externalId` và `userName` tại endpoint `/Schemas` để nắm quy tắc so khớp của từng ứng dụng đích; chuẩn hóa đồng nhất chữ hoa/chữ thường (ví dụ chuyển về chữ thường hoàn toàn tại nguồn và trong bảng correlation của connector) trước khi tạo hoặc lọc, đồng thời không dùng sự khác biệt hoa-thường để phân biệt hai người dùng. Áp dụng khi đồng bộ tới nhiều hệ thống đích không đồng nhất."
+        knowledge: "RFC 7643 định nghĩa siêu dữ liệu `caseExact` cho từng thuộc tính chuỗi (mặc định `false` với hầu hết chuỗi so sánh như `userName`, nhưng có thể khác nhau theo cài đặt thực tế của nhà cung cấp với `externalId`). Sự không nhất quán về độ nhạy chữ hoa/thường giữa nguồn và đích sẽ dẫn đến truy vấn không tìm thấy hồ sơ hoặc phát sinh tài khoản trùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Connector lấy danh sách User theo startIndex và count; trong lúc phân trang, nhiều tài khoản mới được tạo khiến một số bản ghi bị lặp hoặc bỏ sót giữa các trang."
+        resolve: "Kiểm tra `ServiceProviderConfig.sort.supported` để luôn đính kèm `sortBy` và `sortOrder=ascending` theo trường bất biến/đơn điệu (như `id` hoặc `meta.created`) nhằm ổn định thứ tự, kết hợp khử trùng lặp theo `id` ở phía client khi tổng hợp các trang; nếu ứng dụng hỗ trợ cursor-based pagination (extension) hoặc lọc theo cửa sổ thời gian `meta.lastModified`, ưu tiên dùng cho tác vụ đọc danh sách lớn. Áp dụng khi quét phân trang trong lúc dữ liệu đang biến động."
+        knowledge: "Phân trang theo vị trí (`startIndex` và `count` trong RFC 7644 mục 3.4.2.4) không cô lập snapshot dữ liệu giữa các trang. Khi có thao tác chèn hoặc xóa xen giữa quá trình duyệt trang, vị trí các phần tử bị xê dịch làm kết quả ở các trang kế tiếp bị lặp hoặc sót bản ghi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        situation: "Một yêu cầu Bulk chứa nhiều thao tác tạo User và thêm Group membership; một thao tác lỗi giữa chừng nhưng connector giả định toàn bộ batch đã rollback."
+        resolve: "Phân tích chi tiết từng phần tử trong mảng `Operations` của phản hồi `POST /Bulk`: kiểm tra mã HTTP `status` riêng cho mỗi thao tác, ánh xạ theo `bulkId` để phân biệt mục thành công và mục thất bại; chỉ đưa các thao tác lỗi (và các bước phụ thuộc vào `bulkId` bị lỗi) vào hàng đợi bù trừ hoặc retry có chọn lọc, tuyệt đối không phát lại toàn bộ batch. Áp dụng cho mọi tích hợp sử dụng SCIM Bulk API."
+        knowledge: "Theo RFC 7644 mục 3.7, endpoint `/Bulk` không cung cấp ngữ nghĩa giao dịch nguyên tử (non-atomic / không rollback tự động). Các thao tác con chạy tuần tự độc lập và vẫn giữ nguyên hiệu lực của những bước đã thành công trước khi gặp lỗi, buộc client phải xử lý trạng thái thành công từng phần (partial success)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 4
+    groupName: "Xung đột đồng thời, Idempotency và Giới hạn tốc độ"
+    cases:
+      - index: 0
+        situation: "Quản trị viên và connector cùng sửa một User gần như đồng thời; request dùng ETag cũ và nhận HTTP 412 do điều kiện If-Match không còn khớp."
+        resolve: "Khi gặp HTTP 412 Precondition Failed, connector phải đọc lại trạng thái và `ETag` (`meta.version`) mới nhất qua `GET /Users/{id}`, trộn lại các thuộc tính thuộc quyền quản lý của nguồn danh tính (giữ nguyên các trường thuộc quyền quản trị cục bộ nếu có) rồi gửi lại `PATCH`/`PUT` kèm `If-Match` mới; giới hạn số lần retry xung đột để tránh vòng lặp vô hạn nếu tài nguyên đang bị sửa liên tục. Áp dụng khi kích hoạt kiểm soát đồng thời lạc quan bằng ETag."
+        knowledge: "SCIM 2.0 hỗ trợ kiểm soát đồng thời lạc quan (Optimistic Concurrency Control) thông qua `ETag` (`meta.version`) và HTTP header `If-Match` theo RFC 7644 mục 3.14. Cơ chế này phát hiện kịp thời việc dữ liệu đã bị tác nhân khác sửa đổi kể từ lần đọc gần nhất, ngăn chặn ghi đè mất dữ liệu (lost update)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Connector gửi POST tạo User nhưng mất kết nối trước khi nhận response; lần retry tạo thêm một bản ghi trùng vì connector không tra cứu theo externalId trước khi thử lại."
+        resolve: "Triển khai mẫu 'tra cứu trước khi retry tạo mới' (lookup-before-retry): khi lệnh `POST /Users` gặp timeout hoặc đứt kết nối (kết quả không xác định), connector phải gọi `GET /Users?filter=externalId eq \"...\"` (hoặc `userName`) trước khi thử lại `POST`; nếu tài khoản đã tồn tại từ lần gửi đầu, lấy SCIM `id` và chuyển sang `PATCH`/`PUT` để hoàn tất đồng bộ thuộc tính. Áp dụng cho mọi thao tác POST không có khóa idempotency ở tầng giao thức."
+        knowledge: "Trong HTTP và chuẩn SCIM 2.0, `POST` tạo tài nguyên mới không có tính lũy đẳng (non-idempotent) và giao thức không chuẩn hóa header `Idempotency-Key`. Khi lỗi mạng xảy ra sau lúc server đã ghi dữ liệu nhưng trước khi client nhận response, việc tra cứu lại bằng định danh duy nhất là điều kiện bắt buộc để tránh tạo bản ghi trùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Ứng dụng đích trả HTTP 409 khi tạo User do userName đã tồn tại; connector lặp lại POST cùng payload thay vì tìm bản ghi hiện có và đối chiếu định danh."
+        resolve: "Xử lý HTTP 409 Conflict (`scimType: \"uniqueness\"`) bằng nhánh đối soát thay vì retry `POST`: truy vấn `GET /Users?filter=userName eq \"...\"` để lấy hồ sơ đang tồn tại, kiểm chứng xem hồ sơ đó có khớp đúng nhân sự (qua `externalId` nếu đã có hoặc các thuộc tính xác nhận tin cậy theo chính sách); nếu đúng cùng người và được phép tiếp quản, liên kết `id` rồi `PATCH` bổ sung `externalId`, ngược lại đẩy ra cảnh báo xung đột định danh cho vận hành xử lý. Áp dụng khi đồng bộ vào ứng dụng đã có tài khoản tạo trước."
+        knowledge: "HTTP 409 (`uniqueness`) báo hiệu vi phạm ràng buộc duy nhất phía Service Provider đối với `userName` hoặc thuộc tính duy nhất khác. Gửi lại cùng lệnh `POST` sẽ luôn thất bại; chỉ có bước truy vấn đối chiếu và kiểm chứng chủ sở hữu mới giải quyết được xung đột mà không chiếm nhầm tài khoản người khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "SCIM endpoint trả HTTP 429 khi đồng bộ số lượng lớn; connector bỏ qua Retry-After và tiếp tục gửi request khiến thời gian throttling kéo dài."
+        resolve: "Đọc và tuân thủ tuyệt đối header `Retry-After` (hỗ trợ cả định dạng số giây lẫn HTTP-date) từ phản hồi HTTP 429 bằng cách tạm dừng toàn bộ luồng gửi tới tenant/endpoint đó ít nhất bằng thời gian chỉ định cộng thêm jitter nhỏ; kết hợp giới hạn tốc độ chủ động phía client (token bucket/concurrency cap) và gom thao tác qua `/Bulk` nếu server hỗ trợ. Áp dụng cho mọi đợt đồng bộ khối lượng lớn."
+        knowledge: "HTTP 429 Too Many Requests là cơ chế bảo vệ chống quá tải của Service Provider; nhiều hệ thống áp dụng cửa sổ trượt hoặc tăng mức phạt nếu client tiếp tục gọi API trong thời gian bị giới hạn. Tuân thủ `Retry-After` kết hợp điều tiết lưu lượng chủ động giúp tối ưu thông lượng bền vững và rút ngắn thời gian phục hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Ứng dụng đích tạm thời trả HTTP 503; connector retry liên tục với tần suất cố định làm tăng tải trong lúc dịch vụ đang phục hồi."
+        resolve: "Áp dụng chiến lược Exponential Backoff kết hợp Full Jitter cho các lỗi tạm thời (HTTP 502, 503, 504, lỗi mạng) với giới hạn số lần thử tối đa, đồng thời tích hợp mẫu Circuit Breaker để tạm ngừng gửi lưu lượng mới khi tỷ lệ lỗi vượt ngưỡng và chỉ thăm dò lại theo chu kỳ; các mục quá số lần thử được chuyển về hàng đợi trễ hoặc DLQ. Áp dụng cho mọi connector giao tiếp qua mạng bất ổn."
+        knowledge: "Retry với chu kỳ cố định đồng thời từ nhiều luồng xử lý gây hiệu ứng bão truy cập (thundering herd), làm dịch vụ đích đang quá tải càng khó phục hồi. Exponential backoff giảm dần tần suất gửi theo lũy thừa, jitter phân tán thời điểm thử lại, còn circuit breaker giúp cắt tải nhanh (fail-fast) để bảo vệ cả hệ thống nguồn và đích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 5
+    groupName: "Đồng bộ Group, nhóm kích thước lớn và ánh xạ quyền"
+    cases:
+      - index: 0
+        situation: "Nhóm có hàng nghìn thành viên cần đồng bộ; ứng dụng đích giới hạn kích thước response Group hoặc số thành viên có thể xử lý, nhưng connector vẫn gửi và nhận danh sách như thể không có giới hạn."
+        resolve: "Chia nhỏ thao tác cập nhật thành viên qua `PATCH /Groups/{id}` thành các lô vừa phải (ví dụ 50–200 phần tử `add`/`remove` mỗi request tùy giới hạn payload của server) thay vì gửi cả mảng lớn trong `PUT`/`POST`; khi đọc thông tin Group để đối soát, sử dụng `excludedAttributes=members` nếu chỉ cần metadata nhóm hoặc dùng các cơ chế phân trang thành viên/đọc ngược từ danh sách User nếu ứng dụng đích hỗ trợ. Áp dụng khi đồng bộ nhóm quy mô lớn."
+        knowledge: "Chuẩn SCIM 2.0 không định nghĩa phân trang cho mảng thuộc tính lồng nhau như `Group.members` (khác với phân trang tập tài nguyên `/Groups` hoặc `/Users`). Truyền toàn bộ danh sách hàng nghìn thành viên trong một request/response dễ vượt giới hạn kích thước HTTP body, gây timeout hoặc bị server cắt cụt dữ liệu trả về."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một Group response chứa members với value, type và $ref; connector chỉ lưu display nên không thể xác định chính xác User cần xóa khỏi nhóm ở lần đồng bộ sau."
+        resolve: "Cập nhật mô hình lưu trữ trạng thái nhóm của connector để lưu `value` (chính là SCIM `id` của thành viên) cùng `type` (`\"User\"` hoặc `\"Group\"`), chỉ giữ `display` cho mục đích hiển thị log; khi xóa thành viên, luôn dựng lệnh `PATCH /Groups/{id}` với `path: \"members[value eq \\\"<id>\\\"]\"` dựa trên `value`. Áp dụng cho mọi connector theo dõi và đồng bộ thành viên Group."
+        knowledge: "Theo RFC 7643 mục 4.2, mỗi phần tử trong `Group.members` gồm `value` (SCIM `id` duy nhất của thành viên), `$ref` (URI tài nguyên), `type` và `display` (`readOnly`). Vì `display` có thể trùng lặp giữa các người dùng hoặc thay đổi theo thời gian, chỉ `value` mới đảm bảo định danh chính xác phần tử cần thêm hay xóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Ứng dụng đích không hỗ trợ nested Group membership nhưng nguồn danh tính có nhóm lồng nhau; việc flatten nhóm làm phát sinh quyền vượt quá phạm vi dự kiến."
+        resolve: "Trước khi kích hoạt trải phẳng (group flattening), rà soát toàn bộ cây phân cấp nhóm nguồn để phát hiện các liên kết kế thừa chéo hoặc vòng lặp; áp dụng bộ lọc phạm vi chặt chẽ (chỉ đồng bộ và flatten các nhóm chuyên dụng được chỉ định cho ứng dụng đích theo nguyên tắc đặc quyền tối thiểu) và tách nhóm phân quyền khỏi nhóm cơ cấu tổ chức phức tạp. Áp dụng khi chuyển đổi từ thư mục phân cấp sang ứng dụng chỉ hỗ trợ nhóm phẳng."
+        knowledge: "Nested group (nhóm chứa nhóm qua `type: \"Group\"`) phổ biến trong hệ thống danh tính nguồn nhưng thường không được các ứng dụng SaaS xử lý ở lớp phân quyền SCIM. Trải phẳng mù quáng biến toàn bộ thành viên gián tiếp ở các nhóm con thành thành viên trực tiếp của nhóm cha, dễ gây leo thang đặc quyền ngoài tầm kiểm soát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một nhóm nguồn được ánh xạ thành role quản trị trong ứng dụng đích; thành viên được thêm vào nhóm chỉ để nhận thông báo lại vô tình nhận quyền quản trị."
+        resolve: "Tách biệt hoàn toàn nhóm phân phối thông báo/giao tiếp khỏi nhóm cấp quyền bảo mật (role-mapped security group) trong IdP; chỉ liên kết role quản trị tại ứng dụng đích với một nhóm bảo mật chuyên biệt có quy trình phê duyệt chặt chẽ (access request approval) và rà soát quyền định kỳ, đồng thời kiểm tra lịch sử những thành viên bị gán nhầm để thu hồi ngay. Áp dụng cho mọi quy tắc ánh xạ SCIM Group sang quyền/role nhạy cảm."
+        knowledge: "Việc dùng chung một nhóm cho nhiều mục đích khác nhau (group overloading) phá vỡ nguyên tắc đặc quyền tối thiểu (Least Privilege) và phân tách trách nhiệm. Mọi thay đổi thành viên vì mục đích hành chính hoặc truyền thông trên nhóm đó đều vô tình trở thành hành động cấp đặc quyền quản trị thông qua SCIM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Connector chỉ gửi danh sách thành viên Group khi tạo nhóm lần đầu; các lần thêm hoặc xóa thành viên sau đó không được phát hiện vì không có cơ chế delta hoặc reconciliation."
+        resolve: "Triển khai luồng đồng bộ sự kiện thay đổi thành viên (delta sync gửi `PATCH add/remove` ngay khi nhóm nguồn thêm/xóa thành viên) kết hợp lịch chạy đối soát định kỳ (group reconciliation) so sánh tập `value` của `members` giữa nguồn và đích để sửa các sai lệch bị bỏ lỡ. Áp dụng bắt buộc cho các hệ thống phân quyền dựa trên nhóm SCIM."
+        knowledge: "Chiến lược cấp phát nhóm chỉ tại thời điểm khởi tạo (create-only) khiến trạng thái quyền ở ứng dụng đích nhanh chóng lệch khỏi thực tế tổ chức (entitlement drift). Kết hợp giữa xử lý sự kiện gia tăng (incremental PATCH) và đối soát trạng thái định kỳ là mô hình chuẩn để đảm bảo hội tụ quyền hạn chính xác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Ứng dụng đích xóa một Group nhưng vẫn giữ liên kết membership ở các bản ghi User; những quyền kế thừa từ nhóm cũ tiếp tục có hiệu lực."
+        resolve: "Trước khi gọi `DELETE /Groups/{id}` đối với ứng dụng đích có lỗi xóa treo liên kết, connector nên thực hiện `PATCH` gỡ toàn bộ thành viên khỏi nhóm trước; ở phía ứng dụng đích, đảm bảo thao tác xóa `Group` chạy trong một giao dịch dọn sạch đồng bộ toàn bộ tham chiếu `groups` trên User và bảng phân quyền liên quan, kèm kiểm tra liên kết mồ côi định kỳ. Áp dụng khi ứng dụng đích lưu cache hoặc quan hệ hai chiều tách rời."
+        knowledge: "Theo RFC 7643, thuộc tính `groups` trên User là trường `readOnly` phản ánh tư cách thành viên được tính từ các tài nguyên `Group`. Khi Service Provider không đảm bảo tính toàn vẹn tham chiếu (referential integrity) lúc xóa `Group`, các liên kết ma (ghost entitlements) còn sót lại trên User sẽ duy trì quyền truy cập trái phép."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 6
+    groupName: "Bảo mật tích hợp SCIM, phân tách tenant và kiểm toán log"
+    cases:
+      - index: 0
+        situation: "Một tổ chức vận hành nhiều tenant trên cùng nền tảng; connector dùng nhầm SCIM base URL hoặc bearer token của tenant khác và cập nhật tài khoản sai phạm vi."
+        resolve: "Cô lập cấu hình kết nối `(tenantId, baseUrl, credential)` độc lập theo từng tenant trong kho quản lý bí mật và không dùng chung biến cấu hình hay connection pool xuyên tenant; ở phía SCIM server, luôn giải xuất `tenantId` từ chính token đã xác thực và trả lỗi từ chối (HTTP 403/404) nếu URL đích hoặc tài nguyên mục tiêu không khớp tenant của token. Áp dụng bắt buộc cho kiến trúc multi-tenant và tập đoàn nhiều tổ chức độc lập."
+        knowledge: "Sự cố cấp phát chéo tenant (cross-tenant provisioning) phát sinh khi danh tính xác thực của token không được đối chiếu cứng với phạm vi tenant trên endpoint hoặc cấu hình connector thiếu phân tách. Cả tầng client lẫn tầng server phải thực thi tenant isolation độc lập trên mỗi yêu cầu SCIM."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Bearer token của connector hết hạn trong lúc một batch đang chạy; một số request đã thành công, số còn lại trả 401 và lần chạy lại không phân biệt được thao tác đã hoàn tất."
+        resolve: "Thay thế static bearer token dài hạn bằng cơ chế OAuth 2.0 Client Credentials tự động làm mới token chủ động trước khi hết hạn (và tự động refresh-retry một lần khi nhận HTTP 401); đồng thời lưu checkpoint trạng thái hoàn tất cho từng item trong batch và đảm bảo quy trình chạy lại mang tính idempotent (kiểm tra `externalId` trước `POST`, dùng `PATCH` cập nhật). Áp dụng cho các đợt đồng bộ lớn và token ngắn hạn."
+        knowledge: "Sử dụng bearer token tĩnh dễ gặp tình trạng hết hạn đột ngột giữa chu kỳ chạy hoặc rủi ro rò rỉ kéo dài, trong khi RFC 7644 khuyến nghị tích hợp OAuth 2.0 với vòng đời token ngắn. Kết hợp quản lý token tự động với checkpoint theo từng item và thao tác idempotent giúp khôi phục an toàn sau lỗi 401."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Token SCIM được cấp quyền đọc User nhưng không có quyền tạo Group; connector nhận 403 khi provision nhóm và ghi nhận nhầm đây là lỗi dữ liệu không thể sửa."
+        resolve: "Phân loại HTTP 403 Forbidden (thiếu quyền/scope) thành lỗi phân quyền cấu hình hệ thống chứ không phải lỗi dữ liệu bản ghi: dừng đẩy sự kiện nhóm tới kết nối đó, không đẩy bản ghi vào nhánh hỏng dữ liệu vĩnh viễn và phát cảnh báo cho quản trị viên kiểm tra OAuth scope (`scim:groups`, `scim:users`) của token; đảm bảo chỉ cấp đúng tập scope tối thiểu mà tích hợp cần. Áp dụng trong xử lý lỗi chuẩn của connector."
+        knowledge: "Trong HTTP và OAuth 2.0, HTTP 401 phản ánh lỗi xác thực (token không hợp lệ hoặc hết hạn), còn HTTP 403 phản ánh token hợp lệ nhưng không đủ quyền hạn (insufficient scope) đối với tài nguyên hoặc phương thức yêu cầu. Nhầm lẫn 403 thành lỗi dữ liệu sẽ che lấp sự cố thiếu quyền cấu hình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "SCIM endpoint dùng chứng chỉ TLS sắp hết hạn; connector tắt kiểm tra chứng chỉ để tiếp tục đồng bộ, tạo nguy cơ lộ bearer token và dữ liệu nhân sự."
+        resolve: "Cấm tuyệt đối việc tắt xác thực chứng chỉ TLS (bỏ qua kiểm tra chữ ký CA hay hostname) ở mọi môi trường; phối hợp nhà cung cấp gia hạn chứng chỉ hợp lệ hoặc cấu hình trust store chứa đúng CA root hợp pháp nếu dùng PKI nội bộ, đồng thời thiết lập cảnh báo tự động trước ngày hết hạn chứng chỉ tối thiểu 30 ngày. Áp dụng cho toàn bộ kết nối HTTPS của SCIM."
+        knowledge: "RFC 7644 bắt buộc sử dụng TLS (HTTPS) cho giao tiếp SCIM vì lưu lượng chứa cả thông tin định danh cá nhân (PII) lẫn bearer token có đặc quyền quản trị tài khoản toàn tenant. Vô hiệu hóa xác minh chứng chỉ khiến kết nối dễ bị tấn công Man-in-the-Middle (MitM), dẫn đến đánh cắp token và thao túng danh tính."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Log của connector lưu toàn bộ Authorization header và thuộc tính nhạy cảm trong request body; nhóm vận hành chia sẻ log để điều tra sự cố mà không che dữ liệu."
+        resolve: "Áp dụng bộ lọc che/ẩn dữ liệu (log redaction/masking) trước khi ghi log: loại bỏ hoàn toàn header `Authorization`, bearer token, thuộc tính `password` (`writeOnly`) và che các trường PII nhạy cảm không phục vụ chẩn đoán; chỉ giữ `correlationId`, SCIM `id`, `externalId`, tên trường thay đổi và mã trạng thái HTTP, đồng thời giới hạn quyền truy cập hệ thống log. Áp dụng cho mọi thành phần ghi log và proxy trung gian."
+        knowledge: "Việc ghi nguyên văn thông tin xác thực và PII vào nhật ký ứng dụng biến hệ thống log tập trung thành nguồn rò rỉ dữ liệu nghiêm trọng và vi phạm nguyên tắc bảo vệ bí mật. Trong SCIM, thuộc tính như `password` được đánh dấu `writeOnly` nhằm ngăn lộ giá trị qua giao thức, do đó lớp vận hành cũng phải bảo vệ tương tự trong nhật ký."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Kiểm toán viên cần biết ai đã kích hoạt thay đổi, thuộc tính nào đổi, nguồn nào gửi và request nào thực hiện; log hiện chỉ lưu trạng thái HTTP cuối cùng."
+        resolve: "Xây dựng nhật ký kiểm toán có cấu trúc (structured audit log) tách biệt với debug log kỹ thuật, ghi nhận đầy đủ: dấu thời gian UTC, tác nhân khởi tạo (`actor`/quy tắc nguồn), `sourceSystem`, `correlationId`/`requestId`, phạm vi tenant, đối tượng (`scimId`, `externalId`), phương thức và danh sách thuộc tính hoặc nhóm đã thay đổi (ở mức an toàn không lộ bí mật) cùng kết quả HTTP; lưu vào kho bất biến (append-only) theo thời hạn tuân thủ. Áp dụng cho hệ thống kiểm toán IAM doanh nghiệp."
+        knowledge: "Audit Trail trong quản trị danh tính phải chứng minh được tính giải trình (accountability) theo bốn trục: Ai thực hiện (Actor), Thay đổi gì (Target & Attributes), Khi nào/Từ đâu (Timestamp & Source Correlation) và Kết quả (Outcome). Chỉ ghi mã trạng thái HTTP cuối không đủ bằng chứng phục vụ điều tra sự cố hay kiểm toán tuân thủ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 7
+    groupName: "Thứ tự sự kiện, đồng bộ đa nguồn và đối soát trạng thái"
+    cases:
+      - index: 0
+        situation: "Một connector ngừng hoạt động nhiều giờ; sự kiện Joiner, Mover và Leaver tích tụ trong hàng đợi và cần được xử lý theo thứ tự để tránh cấp lại quyền cũ."
+        resolve: "Phân vùng hàng đợi theo khóa định danh bất biến của từng nhân sự (`externalId`) để đảm bảo các sự kiện của cùng một người luôn xử lý tuần tự FIFO; kết hợp cơ chế gộp sự kiện (coalescing) hoặc chuyển sang đọc trạng thái hiện tại mới nhất trực tiếp từ nguồn danh tính (desired-state fetch) khi xả backlog, rồi chạy một lượt đối soát toàn phần sau khi khôi phục. Áp dụng khi vận hành pipeline sự kiện có khả năng gián đoạn."
+        knowledge: "Khi các sự kiện Joiner–Mover–Leaver tích tụ trong hàng đợi, xử lý song song không giữ thứ tự theo từng thực thể dễ làm sự kiện cũ ghi đè trạng thái mới (ví dụ kích hoạt lại tài khoản người đã nghỉ). Đảm bảo thứ tự theo khóa thực thể (per-entity ordering) hoặc đồng bộ dựa trên trạng thái đích mong muốn (desired-state convergence) ngăn ngừa sai lệch vòng đời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "HR gửi hai sự kiện cập nhật liên tiếp nhưng mạng đảo thứ tự; payload cũ đến sau và ghi đè department mới nhất của nhân viên tại ứng dụng đích."
+        resolve: "Đính kèm số phiên bản tăng dần đơn điệu (`sequenceNumber`) hoặc dấu thời gian cập nhật từ nguồn vào mỗi sự kiện để connector lưu vết phiên bản mới nhất đã áp dụng và bỏ qua thông điệp cũ hơn (stale event); cách triệt để hơn là chỉ dùng sự kiện như tín hiệu thông báo để connector truy vấn trạng thái mới nhất trực tiếp từ nguồn trước khi gọi SCIM `PATCH`, kết hợp `If-Match` ETag ở đích. Áp dụng cho kiến trúc đồng bộ hướng sự kiện."
+        knowledge: "Mạng phân tán và cơ chế thử lại không tự bảo đảm thứ tự giao nhận thông điệp. Áp dụng kiểm tra phiên bản đơn điệu hoặc mẫu thiết kế truy vấn lại trạng thái hiện hành (fetch-latest-state / thin-event) giúp loại bỏ rủi ro ghi đè ngược (out-of-order overwrite) trong đồng bộ bất đồng bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Hai nguồn danh tính cùng provision một tài khoản vào một ứng dụng; mỗi nguồn có quy tắc quản lý active và manager khác nhau nên trạng thái User thay đổi qua lại."
+        resolve: "Hợp nhất dữ liệu từ nhiều nguồn danh tính (nhân viên chính thức, nhà thầu, đối tác) vào một kho danh tính trung tâm (Identity Hub / IdP) có quy tắc ưu tiên nguồn rõ ràng để phát ra một luồng SCIM duy nhất tới ứng dụng đích; nếu buộc phải giữ hai luồng độc lập, phân tách rạch ròi tập người dùng theo phân đoạn không giao nhau hoặc tách quyền sở hữu từng thuộc tính. Áp dụng trong môi trường doanh nghiệp đa nguồn HR/danh tính."
+        knowledge: "Khi hai hệ thống nguồn độc lập cùng ghi vào một tài nguyên SCIM mà thiếu tầng trọng tài hợp nhất, xung đột quy tắc nghiệp vụ sẽ gây dao động trạng thái liên tục (flapping/ping-pong). Tập trung hóa hợp nhất danh tính (authoritative source precedence) là nguyên lý nền để đảm bảo trạng thái cuối xác định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một đợt tái cấu trúc tổ chức thay đổi hàng nghìn phòng ban và nhóm; nhóm vận hành cần đối chiếu toàn bộ tài khoản và membership để phát hiện bản ghi mồ côi hoặc sai lệch."
+        resolve: "Thực thi quy trình Full Reconciliation định kỳ ngoài giờ cao điểm: trích xuất trạng thái chuẩn từ nguồn danh tính và quét toàn bộ `Users`/`Groups` qua SCIM (phân trang có sắp xếp ổn định, tối ưu payload bằng `attributes`/`excludedAttributes`), sinh báo cáo sai lệch (diff report) và áp dụng sửa lỗi theo lô tuân thủ rate limit; bắt buộc cài ngưỡng an toàn (safety threshold) dừng tự động vô hiệu hóa nếu tỷ lệ thay đổi vượt mức bất thường do lỗi dữ liệu nguồn. Áp dụng sau tái cấu trúc lớn hoặc định kỳ."
+        knowledge: "Đồng bộ gia tăng theo sự kiện khó tránh khỏi trôi dạt trạng thái (state drift) qua thời gian hoặc khi có biến động hàng loạt. Full Reconciliation đảm bảo tính hội tụ cuối cùng giữa nguồn và đích, nhưng phải đi kèm ngưỡng bảo vệ (deletion threshold) để ngăn xóa nhầm hàng loạt khi hệ thống nguồn gặp sự cố trả tập rỗng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Ứng dụng đích đã có tài khoản không còn tồn tại ở nguồn danh tính; quy trình reconciliation cần quyết định cách xử lý tài khoản mồ côi mà không vô hiệu nhầm tài khoản dịch vụ."
+        resolve: "Đánh dấu và tách riêng các tài khoản phi nhân sự hoặc khẩn cấp (service account, bot tích hợp, break-glass admin) bằng quy ước đặt tên, `userType`, nhóm riêng hoặc danh sách ngoại lệ được phê duyệt định kỳ; với các tài khoản còn lại không tìm thấy đối ứng ở nguồn, thực hiện quy trình cách ly theo giai đoạn (đặt `active: false` và gửi cảnh báo rà soát trong khoảng thời gian chờ trước khi xóa). Áp dụng cho quy trình kiểm soát tài khoản mồ côi."
+        knowledge: "Tài khoản mồ côi (orphan account) tạo ra kẽ hở truy cập không được thu hồi khi nhân sự nghỉ việc, nhưng tài khoản dịch vụ lại thường không nằm trong hệ thống HR. Phân loại rạch ròi định danh phi nhân sự (non-human identities) và cách ly mềm trước khi xóa giúp giảm thiểu rủi ro gián đoạn hệ thống vận hành."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một nhân viên chuyển sang bộ phận đang bị điều tra; sự kiện rời nhóm cũ và thêm vào nhóm mới đến gần như đồng thời, trong khi ứng dụng đích xử lý bất đồng bộ."
+        resolve: "Đối với chuyển đổi nhóm có ràng buộc phân tách nhiệm vụ (Segregation of Duties - SoD), cưỡng chế thứ tự tuần tự tường minh: gửi `PATCH` xóa khỏi nhóm cũ trước và chờ xác nhận hoàn tất (qua phản hồi thành công hoặc đọc lại xác minh) rồi mới gửi `PATCH` thêm vào nhóm mới; hoặc đóng gói phép `remove` trước `add` trong một request `PATCH` duy nhất nếu đích thực thi đồng bộ theo thứ tự mảng `Operations`, kèm luật kiểm tra SoD ngăn giữ song song hai nhóm xung đột. Áp dụng cho các chuyển đổi quyền nhạy cảm."
+        knowledge: "Gửi song song hai yêu cầu độc lập tới endpoint xử lý bất đồng bộ không đảm bảo thứ tự thực thi, có thể tạo ra khoảng thời gian giao thoa mà người dùng nắm đồng thời quyền cũ và quyền mới (vi phạm Segregation of Duties) hoặc bị mất quyền tạm thời. Sắp xếp tuần tự có xác nhận là bắt buộc trong các kịch bản kiểm soát tuân thủ nghiêm ngặt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+
+  - groupID: 8
+    groupName: "Tối thiểu hóa dữ liệu, lưu trú khu vực, giám sát và lưu giữ hồ sơ"
+    cases:
+      - index: 0
+        situation: "Thuộc tính địa chỉ nhà và số định danh cá nhân không cần thiết cho mục đích cấp tài khoản; connector vẫn đồng bộ toàn bộ hồ sơ nhân sự sang ứng dụng đích."
+        resolve: "Áp dụng danh sách thuộc tính được phép (attribute allowlist) riêng cho từng ứng dụng đích: chỉ ánh xạ và đồng bộ các trường thực sự phục vụ định danh và phân quyền (như `userName`, `externalId`, `name`, email công việc, `department`, `active`), loại bỏ hoàn toàn địa chỉ nhà và số định danh cá nhân khỏi payload; nếu dữ liệu dư thừa đã lỡ lưu ở đích, chạy chiến dịch `PATCH remove` để dọn sạch. Áp dụng bắt buộc theo quy định bảo vệ dữ liệu cá nhân."
+        knowledge: "Nguyên tắc Tối thiểu hóa dữ liệu (Data Minimization) yêu cầu chỉ truyền tải và lưu trữ đúng phần thông tin cá nhân cần thiết cho mục đích sử dụng của từng hệ thống. Đồng bộ toàn bộ hồ sơ HR qua SCIM sang mọi ứng dụng vệ tinh làm gia tăng không cần thiết bề mặt rủi ro lộ lọt PII."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng đích yêu cầu lưu dữ liệu người dùng trong khu vực địa lý cụ thể; connector trung tâm đang gửi cùng payload đến endpoint ở khu vực khác mà không xét thuộc tính residency."
+        resolve: "Đưa thuộc tính vùng lưu trú dữ liệu (residency/country code từ nguồn danh tính) vào bộ định tuyến của connector để ánh xạ chính xác từng nhóm người dùng tới SCIM base URL và tenant ở khu vực địa lý tương ứng (như cụm EU, US, APAC), chặn đồng bộ nếu thiếu thông tin residency hợp lệ; khi nhân sự chuyển vùng địa lý, thực hiện quy trình di chuyển hoặc deprovision vùng cũ trước khi provision tại vùng mới. Áp dụng cho doanh nghiệp đa quốc gia."
+        knowledge: "Quy định lưu trú dữ liệu (Data Residency / Data Sovereignty) giới hạn nơi lưu trữ và xử lý thông tin định danh cá nhân theo phạm vi pháp lý địa lý. Giao thức SCIM chỉ chuẩn hóa trao đổi trên một endpoint xác định, nên việc phân luồng theo khu vực phải do tầng điều phối của IdP và connector đảm nhiệm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Nhóm bảo mật cần phát hiện tài khoản chưa bị vô hiệu sau khi nhân viên nghỉ việc; dashboard hiện chỉ theo dõi số request SCIM thành công chứ không đối chiếu thời gian hoàn tất deprovision."
+        resolve: "Bổ sung chỉ số SLA đầu-cuối (end-to-end deprovisioning latency) tính từ thời điểm hiệu lực nghỉ việc trên hệ thống HR đến khi đích xác nhận `active: false`, đồng thời thiết lập job kiểm tra chéo định kỳ so sánh tập nhân sự đã nghỉ trong HR với danh sách tài khoản đang hoạt động (`GET /Users?filter=active eq true`) tại ứng dụng đích để cảnh báo ngay khi có sai lệch vượt SLA. Áp dụng cho giám sát tuân thủ kiểm soát truy cập."
+        knowledge: "Số lượng HTTP 2xx trên connector chỉ phản ánh các request đã gửi thành công chứ không phát hiện được sự kiện bị rớt trước hàng đợi, bị kẹt trong DLQ hoặc tài khoản tồn tại ngoài luồng đồng bộ. Giám sát hiệu quả vòng đời Leaver đòi hỏi đối chiếu trạng thái đầu-cuối giữa nguồn HR và đích kèm ngưỡng thời gian SLA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Nhà cung cấp ứng dụng thay đổi giới hạn kích thước request và số thao tác Bulk; connector không cập nhật cấu hình nên các batch lớn thất bại trong khi batch nhỏ vẫn thành công."
+        resolve: "Đọc tự động các giá trị `bulk.maxOperations` và `bulk.maxPayloadSize` từ `GET /ServiceProviderConfig` định kỳ (hoặc ngay khi gặp lỗi HTTP 413 Payload Too Large) để tự động điều chỉnh kích thước gói Bulk dưới ngưỡng cho phép; kết hợp cơ chế tự động chia nhỏ lô (adaptive batch splitting) khi nhận 413 để giữ luồng đồng bộ thông suốt không cần can thiệp thủ công. Áp dụng cho mọi connector dùng endpoint `/Bulk`."
+        knowledge: "Theo RFC 7643 mục 5, `ServiceProviderConfig.bulk` công bố các giới hạn vận hành gồm `supported`, `maxOperations` và `maxPayloadSize`. Gán cứng kích thước batch ở phía client khiến tích hợp dễ lỗi hàng loạt khi nhà cung cấp thay đổi hạn mức bảo vệ hạ tầng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Chính sách lưu trữ yêu cầu giữ hồ sơ nhân viên đã nghỉ để phục vụ kiểm toán; ứng dụng đích hỗ trợ cả active=false và DELETE nhưng connector luôn xóa vật lý User khi nhận sự kiện Leaver."
+        resolve: "Cấu hình connector thực hiện vô hiệu hóa mềm (soft-deprovision) bằng `PATCH` đặt `active: false` kèm gỡ nhóm/quyền và thu hồi phiên đăng nhập khi nhận sự kiện Leaver, chỉ gọi `DELETE /Users/{id}` ở giai đoạn sau khi hết thời hạn lưu giữ kiểm toán (retention period) hoặc theo yêu cầu xóa dữ liệu hợp pháp; đồng thời xác nhận ứng dụng đích vẫn chặn tuyệt đối đăng nhập và giải phóng license với tài khoản `active: false`. Áp dụng khi có yêu cầu lưu vết kiểm toán lịch sử."
+        knowledge: "Trong SCIM, `active: false` khóa quyền truy cập nhưng bảo toàn SCIM `id`, nhật ký sở hữu dữ liệu và lịch sử hành động của nhân sự, trong khi `DELETE` xóa bỏ tài nguyên User và có thể làm gãy tham chiếu kiểm toán. Tách biệt thời điểm thu hồi truy cập (Leaver) khỏi thời điểm tiêu hủy hồ sơ (Retention Expiry) đáp ứng song song cả an ninh và tuân thủ lưu trữ."
+        answer: ""
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,492 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Quản lý phiên bản Schema, Baseline và Checksum (Flyway & Liquibase)"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển thêm cột trực tiếp bằng công cụ quản trị trên production, nhưng không ghi migration; khi dựng lại staging từ mã nguồn, ứng dụng lỗi vì cấu trúc bảng khác production."
+        resolve: "Thu hồi quyền DDL thủ công trên môi trường dùng chung và đưa mọi thay đổi lược đồ vào luồng migration có phiên bản trong Git; đối với cột đã lỡ thêm trực tiếp trên production, tạo một file migration mới viết theo dạng phòng vệ (như `ALTER TABLE ... ADD COLUMN IF NOT EXISTS ...` hoặc kiểm tra `information_schema`) để staging và các môi trường mới nhận đủ cột, còn trên production sau khi kiểm chứng khớp hoàn toàn thì đồng bộ lại lịch sử migration (hoặc chạy với `IF NOT EXISTS`) rồi bật kiểm tra phát hiện schema drift trong CI."
+        knowledge: "Chỉnh sửa lược đồ bằng tay tạo ra hiện tượng **schema drift** khiến mã nguồn migration trong Git không còn là nguồn chân lý duy nhất (Single Source of Truth), làm các môi trường dựng lại từ đầu bị lệch cấu trúc so với production và gây lỗi runtime khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống có các môi trường dev, staging và production được chỉnh sửa thủ công theo thời điểm khác nhau; một bản phát hành mới chạy được ở dev nhưng gặp lỗi thiếu cột trên staging."
+        resolve: "Thực hiện đối soát schema (schema diff) giữa production, staging và dev để chốt chuẩn cấu trúc đang hoạt động đúng trên production làm mốc gốc (baseline), chuẩn hóa lại toàn bộ cấu trúc khác biệt thông qua các migration đồng bộ có điều kiện tồn tại, sau đó chuyển toàn bộ các môi trường sang chạy migration tự động từ một nhánh Git duy nhất trong CI/CD (dựng lại dev và staging định kỳ từ bản backup/migration sạch để bảo đảm 100% đồng nhất với production)."
+        knowledge: "Khi từng môi trường bị sửa tay rời rạc, mỗi môi trường mang một biến thể schema riêng khiến kết quả kiểm thử ở dev/staging không còn đại diện cho production; quản lý migration có phiên bản theo một chuỗi tuyến tính duy nhất bảo đảm mọi môi trường đều đi qua cùng một lịch sử biến đổi tất định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển đưa Flyway vào một cơ sở dữ liệu đã tồn tại nhiều năm với hàng trăm bảng; lịch sử migration mới bắt đầu từ bản đầu tiên khiến quá trình khởi tạo trên production không thể tiếp tục theo cách giống cơ sở dữ liệu trống."
+        resolve: "Trích xuất lược đồ hiện hành của production (từ cấu trúc bảng, index, constraint thực tế) thành bản migration khởi tạo `V1__baseline.sql`, đồng thời trên môi trường đã tồn tại bảng (production và staging đang chạy) kích hoạt `flyway baseline` (hoặc cấu hình `baselineOnMigrate = true` với `baselineVersion = 1`) để Flyway ghi nhận mốc `V1` vào bảng `flyway_schema_history` mà không chạy lại câu lệnh tạo bảng cũ, còn với cơ sở dữ liệu trống (dev/CI mới) thì Flyway vẫn chạy `V1__baseline.sql` bình thường; mọi thay đổi mới bắt đầu từ `V2` trở đi."
+        knowledge: "Flyway từ chối chạy migration trên một cơ sở dữ liệu đã chứa bảng nhưng chưa có bảng `flyway_schema_history` để tránh chạy đè các lệnh `CREATE TABLE` lên dữ liệu sống; cơ chế **Baseline** đánh dấu một điểm khởi đầu tương đương với cấu trúc sẵn có để kết nối lịch sử cũ với các bản migration phiên bản mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai nhánh tính năng cùng tạo migration Flyway mang cùng số phiên bản; sau khi merge vào nhánh phát hành, pipeline không thể xác định chuỗi phiên bản hợp lệ."
+        resolve: "Đổi số phiên bản của migration ở nhánh merge sau sang số tiếp theo (hoặc áp dụng quy ước đặt tên phiên bản theo **timestamp `VyyyyMMddHHmmss__...`** thay vì số nguyên tăng dần `V1, V2, V3` để giảm tối đa trùng lặp khi nhiều nhánh làm song song); nếu đã merge nhầm trên nhánh chính nhưng chưa chạy production, sửa lại tên file cho nhánh sau và cập nhật CI kiểm tra phát hiện trùng số phiên bản ngay ở bước Pull Request (kết hợp `outOfOrder = false` để giữ chuỗi tuyến tính rõ ràng khi môi trường chưa chạy)."
+        knowledge: "Flyway yêu cầu mỗi versioned migration trong chuỗi phải có số phiên bản duy nhất (mặc định không cho phép trùng `V10` và không cho phép chạy chèn phiên bản cũ hơn mốc đã áp dụng nếu `outOfOrder = false`); xung đột số phiên bản là lỗi kinh điển khi các nhánh Git tạo số tuần tự độc lập mà không kiểm tra lúc merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một migration đã chạy thành công ở staging được sửa nội dung SQL để bổ sung cột mới; khi triển khai lại, Flyway báo checksum của phiên bản đã áp dụng không khớp."
+        resolve: "Khôi phục lại nguyên trạng file migration cũ đã chạy trên staging/production về đúng nội dung gốc ban đầu (để giữ nguyên checksum khớp với `flyway_schema_history`), rồi tạo một **file migration phiên bản mới** (`V(n+1)__add_new_column.sql`) để bổ sung cột mới; tuyệt đối không dùng `flyway repair` trên production để che đậy việc sửa đổi file migration đã phát hành vì các môi trường khác đã chạy bản cũ sẽ không nhận được cột mới. Chỉ cân nhắc `repair` khi sửa lỗi cú pháp của một migration thất bại chưa áp dụng hoặc dọn bản ghi lỗi."
+        knowledge: "Mọi versioned migration đã thực thi xong đều phải **bất biến (immutable)**: Flyway lưu mã băm CRC32 (checksum) của nội dung file vào `flyway_schema_history` và kiểm tra đối chiếu ở mọi lần chạy sau; nếu sửa file đã chạy, hệ thống sẽ từ chối khởi động để bảo vệ bạn khỏi trạng thái lệch schema giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội phát triển đổi tên và di chuyển các file versioned migration trong repository; môi trường được dựng mới hoạt động nhưng một số môi trường cũ báo lịch sử migration không nhất quán."
+        resolve: "Kiểm tra nguyên nhân báo lỗi trong `flyway_schema_history`: (1) nếu đổi tên phần **mô tả (description)** hoặc thay đổi số phiên bản của file đã áp dụng trên môi trường cũ, Flyway sẽ coi file cũ biến mất và file mới là chưa chạy hoặc sai tên script; do đó **không đổi phiên bản hay description của các migration đã triển khai** — hãy giữ nguyên tên file cũ hoặc chỉ di chuyển thư mục trong `locations` (nếu đổi đường dẫn tương đối không làm thay đổi cột `script` tính theo tên file và checksum nội dung); (2) nếu bắt buộc tái cấu trúc tên/phiên bản trên các file đã chạy khắp mọi môi trường, dùng có kiểm soát quy trình `repair` kèm kiểm chứng cấu trúc schema thực tế khớp hoàn toàn."
+        knowledge: "Bảng lịch sử `flyway_schema_history` lưu cả `version`, `description`, `script` và `checksum` của từng migration đã chạy; đổi tên file đã áp dụng phá vỡ ánh xạ giữa tệp trong Git với bản ghi lịch sử đã lưu trong DB ở các môi trường tồn tại lâu năm dù DB dựng mới từ đầu không thấy lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một changeset Liquibase đã được áp dụng ở production bị sửa điều kiện lọc dữ liệu; lần triển khai tiếp theo xuất hiện lỗi kiểm tra checksum dù người viết nghĩ đây chỉ là chỉnh sửa nhỏ."
+        resolve: "Giữ nguyên changeset đã áp dụng ở production về đúng nội dung cũ (không sửa thẳng changeset lịch sử), và tạo một **changeset mới** với `id` mới thực hiện câu lệnh bổ sung/điều chỉnh dữ liệu cần thiết; không lạm dụng thuộc tính `runOnChange=\"true\"` (nếu dùng trong YAML qua backtick `` `runOnChange='true'` ``) hoặc `<validCheckSum>` cho các changeset biến đổi dữ liệu một lần (chỉ dùng `runOnChange` cho đối tượng mang tính idempotent hoàn toàn như `CREATE OR REPLACE VIEW`), và không xóa bản ghi trong `DATABASECHANGELOG` một cách tùy tiện."
+        knowledge: "Liquibase tính mã băm `MD5SUM` cho cấu trúc chuẩn hóa của từng changeset (bao gồm cả câu lệnh SQL và điều kiện `WHERE`) rồi lưu vào bảng `DATABASECHANGELOG`; bất kỳ thay đổi logic nhỏ nào trong changeset đã chạy đều làm lệch `MD5SUM` và khiến Liquibase chặn triển khai nhằm ngăn sai lệch dữ liệu giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tương thích ngược và Mở rộng–Thu gọn (Expand-Contract) khi triển khai"
+    cases:
+      - index: 0
+        situation: "Trong quá trình triển khai rolling deployment, phiên bản ứng dụng mới bắt đầu đọc cột địa chỉ mới nhưng vẫn còn nhiều pod phiên bản cũ chỉ ghi vào cột địa chỉ trước đây."
+        resolve: "Áp dụng đầy đủ 3 pha của mô hình **Expand-and-Contract** thay vì đọc thẳng cột mới ngay trong một lần deploy: (1) pha Expand tạo cột `new_address` (nullable) và phát hành code phiên bản trung gian **ghi kép (dual-write)** vào cả cột cũ và cột mới (hoặc dùng trigger đồng bộ 2 chiều tạm thời), sau đó backfill dữ liệu lịch sử trong khi ứng dụng vẫn đọc cột cũ (hoặc fallback từ mới về cũ nếu mới rỗng); (2) chỉ sau khi 100% pod cũ đã tắt và backfill hoàn tất 100% mới chuyển hoàn toàn sang đọc/ghi cột mới; (3) pha Contract xóa bỏ logic ghi cột cũ rồi mới xóa cột cũ."
+        knowledge: "Trong rolling deployment, hai phiên bản ứng dụng cùng hoạt động đồng thời trên một schema duy nhất: mọi thay đổi schema và mã nguồn phải giữ được **tính tương thích xuôi và ngược giữa hai bản liên tiếp (N và N-1)** để pod mới không đọc phải giá trị trống do pod cũ vừa ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm đổi tên cột customer_name trong một migration rồi phát hành ứng dụng mới; các instance phiên bản cũ vẫn đang nhận request và bắt đầu lỗi SQL trong giai đoạn triển khai song song."
+        resolve: "Tuyệt đối không dùng lệnh `ALTER TABLE ... RENAME COLUMN` trực tiếp khi phiên bản ứng dụng cũ và mới đang chạy song song; chia việc đổi tên thành chuỗi bước tương thích ngược: (1) thêm cột mới `full_name` (giữ nguyên `customer_name`), đồng bộ dữ liệu bằng **dual-write** ở ứng dụng mới (hoặc DB trigger đồng bộ giữa `customer_name` và `full_name` trong thời gian chuyển tiếp) và backfill dòng cũ; (2) triển khai toàn bộ ứng dụng chuyển sang đọc và ghi ở `full_name`; (3) chỉ sau khi xác nhận không còn pod/dịch vụ nào truy vấn `customer_name`, chạy migration tách biệt để xóa `customer_name`."
+        knowledge: "Đổi tên cột trực tiếp là một **breaking change** tức thời vì câu lệnh SQL của các instance phiên bản cũ đang chạy đồng thời lập tức gặp lỗi `column does not exist` ngay tại thời điểm migration hoàn tất trước khi rolling update hoàn thành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi giao diện chuyển sang đọc bảng đơn hàng mới, một job chạy nền thuộc phiên bản cũ tiếp tục ghi vào bảng cũ; dữ liệu hai bảng lệch nhau qua nhiều giờ."
+        resolve: "Trước khi chuyển luồng đọc của giao diện sang bảng mới, phải kiểm kê toàn bộ các thành phần ghi (API, background workers, cron jobs, webhook consumers) và bảo đảm **mọi điểm ghi đều đã đồng bộ ghi kép hoặc đồng bộ tự động (trigger/CDC)** vào cả bảng cũ lẫn bảng mới cho tới khi 100% worker cũ được nâng cấp tắt hẳn; ngay khi phát hiện lệch dữ liệu qua nhiều giờ, tạm giữ đọc an toàn/đồng bộ bù phần chênh lệch từ bảng cũ sang bảng mới theo mốc thời gian cập nhật, nâng cấp dứt điểm job nền rồi mới cắt kết nối với bảng cũ."
+        knowledge: "Trong một hệ thống gồm nhiều tiến trình (web API + async worker + scheduled job), chỉ cần một thành phần ghi vẫn chạy phiên bản cũ là dữ liệu giữa hai cấu trúc sẽ phân kỳ (split data); giai đoạn chuyển tiếp chỉ kết thúc khi mọi writer đã chuyển sang cấu trúc mới và không còn dữ liệu phát sinh ở cấu trúc cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phát triển muốn bỏ một cột cũ ngay trong lần phát hành có mã nguồn ngừng sử dụng cột đó; một dịch vụ báo cáo độc lập chưa được nâng cấp vẫn truy vấn cột này mỗi đêm."
+        resolve: "Trì hoãn bước xóa cột (Contract phase) sang một lần phát hành độc lập về sau: kiểm kê toàn bộ **downstream consumers** (dịch vụ báo cáo ban đêm, pipeline ETL, BI tools, microservice khác) thay vì chỉ kiểm tra mã nguồn của một ứng dụng chính; giữ cột cũ ở trạng thái ngừng ghi (hoặc duy trì qua một View tương thích tạm thời), theo dõi `audit log` / `pg_stat_statements` / slow log xem còn truy vấn nào chạm vào cột đó không, phối hợp nâng cấp dịch vụ báo cáo ban đêm trước rồi mới chạy migration `DROP COLUMN` ở chu kỳ phát hành kế tiếp."
+        knowledge: "Cơ sở dữ liệu thường đóng vai trò điểm tích hợp dùng chung cho nhiều hệ thống (ứng dụng chính, ETL, báo cáo định kỳ); kiểm chứng tương thích ngược phải bao gồm cả các consumer không nằm chung repository mã nguồn và chạy theo chu kỳ thưa như job ban đêm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Áp dụng ràng buộc (NOT NULL, UNIQUE, FK, CHECK) trên dữ liệu cũ"
+    cases:
+      - index: 0
+        situation: "Một bảng giao dịch có hàng trăm triệu dòng được bổ sung cột bắt buộc, nhưng phần lớn bản ghi lịch sử chưa có giá trị tương ứng; thao tác áp dụng ràng buộc mới không hoàn tất như dự kiến."
+        resolve: "Tách quy trình thêm ràng buộc `NOT NULL` trên bảng hàng trăm triệu dòng thành các bước an toàn không khóa lâu: (1) thêm cột ở trạng thái cho phép `NULL` (hoặc trên PostgreSQL 11+/MySQL 8.0 thêm `NOT NULL DEFAULT ...` chỉ khi giá trị mặc định tĩnh phù hợp cho toàn bộ dữ liệu cũ và được DB hỗ trợ `INSTANT`/metadata-only); (2) nếu giá trị cần tính toán theo logic từ dữ liệu cũ, **backfill theo từng lô nhỏ** song song với cập nhật code ứng dụng luôn ghi cột mới; (3) trên PostgreSQL, tạo ràng buộc `ALTER TABLE ... ADD CONSTRAINT chk_col_nn CHECK (col IS NOT NULL) NOT VALID` (chỉ kiểm tra dòng mới, không quét bảng) -> chạy `VALIDATE CONSTRAINT chk_col_nn` (chỉ giữ `ShareUpdateExclusiveLock`, cho phép đọc/ghi bình thường) -> từ PostgreSQL 12+ khi đã có constraint `CHECK (col IS NOT NULL)` đã validate thì chuyển sang `SET NOT NULL` hoàn tất tức thì không cần khóa quét lại toàn bảng."
+        knowledge: "Chạy thẳng `ALTER TABLE ... ALTER COLUMN ... SET NOT NULL` trên bảng hàng trăm triệu dòng buộc DB phải giữ khóa độc quyền (`AccessExclusiveLock`) trong suốt thời gian quét toàn bảng để kiểm tra từng dòng, làm treo toàn bộ giao dịch ghi; mẫu **`NOT VALID` -> `VALIDATE CONSTRAINT`** trên PostgreSQL cho phép kiểm tra dữ liệu lịch sử trực tuyến mà không chặn đọc ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng quản lý tài khoản muốn áp dụng ràng buộc duy nhất cho email sau khi chuẩn hóa chữ hoa và khoảng trắng; dữ liệu cũ có nhiều tài khoản cùng email chuẩn hóa nên migration thất bại khi tạo ràng buộc."
+        resolve: "Thực hiện quy trình làm sạch trước khi siết ràng buộc: (1) deploy bản cập nhật ứng dụng chuẩn hóa (`trim` + `lowercase`) mọi email mới nhập vào trước; (2) viết truy vấn kiểm tra phát hiện toàn bộ các nhóm email sau chuẩn hóa bị trùng trong dữ liệu lịch sử (`GROUP BY LOWER(TRIM(email)) HAVING COUNT(*) > 1`) và phối hợp nghiệp vụ xử lý dứt điểm (hợp nhất tài khoản, đánh dấu tài khoản phụ hoặc gắn hậu tố phân biệt cho bản ghi đã vô hiệu hóa); (3) thực thi backfill chuẩn hóa email cũ theo lô nhỏ, rồi mới tạo `UNIQUE INDEX` (dùng `CONCURRENTLY` trên PostgreSQL hoặc tạo trên cột chuẩn hóa/biểu thức `LOWER(TRIM(email))`) ở bước migration tiếp theo."
+        knowledge: "Ràng buộc `UNIQUE` áp đặt tức thì lên toàn bộ dữ liệu hiện có trong bảng và thất bại ngay khi gặp dù chỉ một cặp bản ghi trùng; việc chuẩn hóa trước tầng nhập liệu mới -> dọn sạch dữ liệu lịch sử -> mới tạo `UNIQUE INDEX` bảo đảm migration chạy thông suốt trên mọi môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng bổ sung khóa ngoại từ hóa đơn sang khách hàng; dữ liệu lịch sử có hóa đơn tham chiếu mã khách đã bị xóa, khiến bước kiểm tra toàn vẹn không vượt qua."
+        resolve: "Trước khi thêm khóa ngoại, chạy kiểm tra đối soát tìm các hóa đơn mồ côi (`LEFT JOIN customers` hoặc `NOT EXISTS`) và xử lý theo quy tắc kiểm toán tài chính (khôi phục bản ghi khách hàng dạng archived/placeholder nếu hóa đơn vẫn hợp lệ pháp lý, hoặc gán về khách vãng lai/đóng băng nếu là dữ liệu rác); đồng thời phát hành code kiểm tra sự tồn tại hợp lệ trước khi ghi hóa đơn mới. Trên PostgreSQL, có thể bảo vệ dữ liệu mới ngay lập tức mà không bị dữ liệu cũ chặn và không khóa bảng lâu bằng cách tạo `ADD CONSTRAINT fk_customer FOREIGN KEY (...) REFERENCES customers(id) NOT VALID;` trước, làm sạch hết hóa đơn mồ côi rồi mới chạy `ALTER TABLE ... VALIDATE CONSTRAINT fk_customer;`."
+        knowledge: "Lệnh `ADD FOREIGN KEY` tiêu chuẩn phải quét toàn bộ bảng con để xác minh mọi bản ghi lịch sử đều có bản ghi cha tương ứng, vừa thất bại khi có dữ liệu mồ côi vừa giữ khóa lâu trên hai bảng; tách thành `NOT VALID` (áp dụng tức thì cho giao dịch mới) rồi dọn dữ liệu cũ và `VALIDATE CONSTRAINT` giải quyết được cả hai vấn đề."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm triển khai thêm ràng buộc kiểm tra số dư không âm cho bảng ví điện tử; một số bản ghi cũ có giá trị âm vì lỗi nhập liệu trước đây, nên việc thay đổi schema bị chặn."
+        resolve: "Không xóa dữ liệu lịch sử ví điện tử một cách tùy tiện; lập báo cáo danh sách các bản ghi có `balance < 0` gửi đội nghiệp vụ/tài chính đối soát và tạo bút toán điều chỉnh hợp lệ để đưa số dư về trạng thái đúng; trong thời gian chờ đối soát tài chính, nếu dùng PostgreSQL có thể chặn phát sinh mới ngay lập tức bằng `ADD CONSTRAINT chk_balance_nonneg CHECK (balance >= 0) NOT VALID;`, sau khi mọi ví âm lịch sử đã được xử lý xong mới chạy migration kế tiếp `VALIDATE CONSTRAINT chk_balance_nonneg;`."
+        knowledge: "Ràng buộc `CHECK` mặc định kiểm tra toàn bộ các dòng hiện hữu tại thời điểm tạo; với hệ thống tài chính không thể tùy tiện sửa số dư cũ trong script migration tự động, tùy chọn `NOT VALID` cho phép khóa chặt an toàn cho các giao dịch mới ngay lập tức trong khi vẫn tách riêng tiến độ xử lý đối soát nợ cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Khóa bảng, Tạo Index đồng thời và Chuyển đổi kiểu dữ liệu"
+    cases:
+      - index: 0
+        situation: "Đội phát triển thêm index cho bảng đơn hàng cực lớn ngay giữa giờ cao điểm; giao dịch ghi xếp hàng chờ khóa và thời gian phản hồi ứng dụng tăng mạnh cho đến khi thao tác kết thúc."
+        resolve: "Tuyệt đối không dùng `CREATE INDEX` thông thường giữa giờ cao điểm trên bảng lớn: trên PostgreSQL bắt buộc sử dụng **`CREATE INDEX CONCURRENTLY`** (cho phép đọc/ghi bình thường trong lúc dựng index), trên MySQL kiểm tra sử dụng `ALGORITHM=INPLACE, LOCK=NONE`; đồng thời chạy thao tác tạo index nặng ngoài khung giờ cao điểm với `lock_timeout` ngắn (như 2–5 giây) để nếu bị kẹt xin khóa metadata ban đầu thì tự hủy an toàn thay vì làm tắc hàng đợi truy vấn phía sau, và theo dõi I/O đĩa + replica lag suốt quá trình dựng index."
+        knowledge: "`CREATE INDEX` mặc định trong PostgreSQL giữ `SHARE` lock chặn toàn bộ lệnh `INSERT`, `UPDATE`, `DELETE` cho tới khi quét và sắp xếp xong hàng trăm triệu dòng; `CREATE INDEX CONCURRENTLY` chỉ dùng `SHARE UPDATE EXCLUSIVE` lock giúp ứng dụng tiếp tục ghi bình thường dù thời gian chạy tổng cộng lâu hơn và tốn thêm một lượt quét bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong môi trường dùng PostgreSQL, nhóm đóng gói thao tác tạo chỉ mục theo chế độ đồng thời vào một migration chạy bên trong transaction mặc định; lệnh DDL bị từ chối ở bước triển khai."
+        resolve: "Tách `CREATE INDEX CONCURRENTLY` ra một file migration độc lập và **tắt chế độ bọc transaction** cho riêng file đó: trong Liquibase đặt thuộc tính `runInTransaction=\"false\"` (viết bằng `` `runInTransaction=false` ``) trên changeset; trong Flyway (từ bản hỗ trợ hoặc dùng cấu hình tương ứng như file `.sql` kèm cấu hình `executeInTransaction=false` / comment config hoặc chạy bằng cơ chế ngoài transaction của Flyway `PostgreSQL` non-transactional statement detection), đồng thời kiểm tra không gộp chung thêm câu lệnh DDL/DML khác vào cùng file migration đó và xử lý xóa index `INVALID` trước nếu lần chạy bị ngắt giữa chừng."
+        knowledge: "PostgreSQL nghiêm cấm chạy `CREATE INDEX CONCURRENTLY` (hoặc `DROP INDEX CONCURRENTLY`) bên trong một khối `BEGIN ... COMMIT` transaction block vì quá trình dựng index đồng thời tự quản lý nhiều snapshot và nhiều pha giao dịch độc lập; các công cụ migration như Flyway/Liquibase mặc định bọc mỗi file/changeset trong một transaction nên cần cấu hình tắt transaction cho file này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một migration thay kiểu dữ liệu của cột mã khách trên bảng lớn; quá trình chuyển đổi kéo dài, sử dụng nhiều I/O và khiến các truy vấn nghiệp vụ chậm bất thường."
+        resolve: "Tránh dùng lệnh `ALTER TABLE ... ALTER COLUMN TYPE` viết lại toàn bộ bảng lớn trực tiếp (chỉ an toàn khi là thao tác metadata-only không viết lại bảng như mở rộng `VARCHAR(50)` lên `VARCHAR(100)` trên PostgreSQL); khi bắt buộc đổi kiểu dữ liệu không tương thích nhị phân (ví dụ `INT` sang `BIGINT` hoặc `VARCHAR` sang `UUID`), thực hiện theo mô hình **Expand-Backfill-Swap**: thêm cột mới `customer_id_v2`, đồng bộ dual-write qua trigger/code, backfill dữ liệu cũ theo lô nhỏ điều tiết I/O (có `SLEEP` giữa các lô), tạo index `CONCURRENTLY` trên cột mới, rồi mới đổi tên cột nguyên tử trong cửa sổ thấp tải (hoặc dùng `gh-ost`/`pt-osc` trên MySQL)."
+        knowledge: "Thay đổi kiểu dữ liệu vật lý trên bảng lớn buộc cơ sở dữ liệu phải giữ khóa độc quyền toàn bảng trong lúc đọc, chuyển đổi và viết lại 100% các trang dữ liệu cùng toàn bộ các chỉ mục phụ thuộc, tạo lượng I/O và replication WAL khổng lồ làm tê liệt hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phát triển đổi mã định danh từ chuỗi số sang UUID, nhưng dữ liệu cũ chứa các giá trị không thể chuyển đổi; migration dừng giữa quy trình phát hành."
+        resolve: "Không chạy ép kiểu trực tiếp trên production khi chưa kiểm định 100% dữ liệu nguồn: (1) giữ nguyên cột chuỗi cũ và tạo thêm cột `uuid` mới (ban đầu nullable) để không làm gián đoạn quá trình phát hành; (2) trước khi backfill, chạy truy vấn kiểm tra định dạng hợp lệ (regex/validation) trên bản sao production để phát hiện toàn bộ giá trị dị biệt không chuyển được thành UUID, từ đó lập quy tắc xử lý rõ ràng (ánh xạ UUID mới tất định bằng `UUIDv5` hoặc sinh UUID v4 mới cho các bản ghi không hợp lệ và lưu ánh xạ mã cũ); (3) hoàn tất backfill theo lô và kiểm tra 0 dòng lỗi trước khi ràng buộc `NOT NULL`."
+        knowledge: "Dữ liệu lịch sử trong hệ thống thực tế thường chứa khoảng trắng, ký tự thừa hoặc mã cũ từ các hệ thống kế thừa không khớp định dạng mục tiêu; thực hiện pre-flight data validation trước khi ép kiểu và dùng cột song song giúp tránh làm gãy migration giữa quy trình phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống chuyển cột số tiền từ kiểu số thực sang kiểu thập phân cố định; sau khi backfill, một số báo cáo đối soát phát hiện giá trị bị làm tròn khác với dữ liệu nguồn."
+        resolve: "Kiểm tra lại định nghĩa độ chính xác `(precision, scale)` của kiểu `DECIMAL`/`NUMERIC` đích (ví dụ nguồn có tối đa 4 chữ số thập phân nhưng đích chỉ đặt `DECIMAL(18, 2)` nên bị cắt/làm tròn), đồng thời kiểm tra quy tắc làm tròn (round half-up vs half-even/banker's rounding) và sai số biểu diễn nhị phân có sẵn trong cột `FLOAT`/`DOUBLE` cũ (`19.99` lưu thành `19.989999771118164`); trong bước backfill, sử dụng hàm làm tròn tường minh khớp đúng quy ước kế toán của hệ thống nguồn (hoặc đối chiếu lại giá trị gốc từ chứng từ/sổ cái đối với các dòng bị lệch ở `FLOAT`) và chạy kiểm tra đối soát tổng `SUM` theo từng nhóm trước khi cắt chuyển đọc cột mới."
+        knowledge: "Chuyển đổi từ số thực nhị phân (`FLOAT`/`DOUBLE`) sang thập phân cố định (`DECIMAL(P, S)`) có thể phơi bày sai số biểu diễn IEEE 754 tiềm ẩn từ dữ liệu cũ hoặc bị mất độ chính xác nếu `scale` (S) mới nhỏ hơn phần thập phân thực tế của nguồn; đối chiếu sổ cái và quy ước làm tròn là bắt buộc đối với dữ liệu tiền tệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng đặt lịch chuyển timestamp không có múi giờ sang kiểu dữ liệu có múi giờ; dữ liệu lịch sử được ghi bởi nhiều chi nhánh ở các múi giờ khác nhau nên kết quả hiển thị lệch sau triển khai."
+        resolve: "Không chuyển đổi mù toàn bộ cột `TIMESTAMP WITHOUT TIME ZONE` sang `TIMESTAMPTZ` bằng một phép ép kiểu mặc định theo múi giờ của server DB (vì như vậy sẽ gán sai cùng một múi giờ cho mọi chi nhánh); thay vào đó tạo cột mới `scheduled_at_utc TIMESTAMPTZ`, sử dụng thông tin chi nhánh (`branch_id` -> `branch_timezone` theo chuẩn IANA) trong bước backfill để chuyển đổi từng dòng đúng theo múi giờ gốc nơi bản ghi được tạo (`scheduled_at AT TIME ZONE branch_timezone`), đối chiếu mẫu kiểm tra tại từng chi nhánh ở nhiều múi giờ trước khi chuyển ứng dụng sang đọc/ghi cột mới."
+        knowledge: "Khi đổi `TIMESTAMP` (không múi giờ) sang `TIMESTAMPTZ`, PostgreSQL diễn giải toàn bộ giá trị cũ theo tham số `TimeZone` hiện hành của phiên chạy migration; nếu dữ liệu lịch sử được ghi theo giờ địa phương của nhiều chi nhánh khác nhau, việc ép kiểu đồng loạt sẽ làm dịch chuyển sai hàng loạt lịch hẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tái cấu trúc cột, Bảng liên kết và Chuyển đổi dữ liệu lịch sử"
+    cases:
+      - index: 0
+        situation: "Nhóm tách trường họ tên thành hai cột riêng; dữ liệu cũ chứa họ tên nhiều thành phần và cả tài khoản chỉ có một từ, khiến kết quả chuyển đổi không thống nhất."
+        resolve: "Xác định quy tắc tách dữ liệu tất định (deterministic) cho mọi trường hợp biên trước khi chạy backfill (ví dụ với tên chỉ có 1 từ thì gán vào `first_name` còn `last_name` để chuỗi rỗng/NULL tùy nghiệp vụ, với tên nhiều từ thì quy ước theo chuẩn địa phương hoặc tách phần đầu/phần cuối), giữ lại cột `full_name` gốc trong thời gian chuyển tiếp (hoặc chuyển thành cột tính toán/hiển thị dự phòng) để không mất thông tin gốc, và đánh dấu các bản ghi ngoại lệ có cấu trúc đặc biệt để cho phép người dùng tự cập nhật lại ở lần đăng nhập tiếp theo."
+        knowledge: "Tên người thực tế không tuân theo một quy tắc chia hai từ cố định giữa các nền văn hóa và thường chứa tên đệm, họ kép hoặc chỉ một danh xưng; tách cột không giữ dữ liệu gốc hoặc thiếu quy tắc cho trường hợp một từ sẽ gây mất dữ liệu không thể khôi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội sản phẩm tách địa chỉ giao hàng từ một cột văn bản thành nhiều cột tỉnh, quận và mã bưu điện; hàng triệu bản ghi thiếu định dạng chuẩn làm tiến trình backfill có tỷ lệ lỗi cao."
+        resolve: "Không để job backfill cố ép tách hoàn hảo 100% hàng triệu chuỗi địa chỉ tự do trong một lệnh SQL cứng rồi báo lỗi dừng giữa chừng: (1) giữ nguyên cột `raw_address` cho dữ liệu lịch sử làm fallback hiển thị; (2) chạy bộ phân tích địa chỉ (address parser) ở worker ứng dụng ngoài DB, ghi kèm trạng thái phân giải (`parse_status = 'PARSED' | 'PARTIAL' | 'UNPARSABLE'`) và đưa các địa chỉ chưa tách được vào hàng đợi chuẩn hóa dần hoặc giữ nguyên hiển thị `raw_address` cho đơn cũ; (3) chỉ áp dụng các cột tỉnh/quận/mã bưu điện bắt buộc đối với địa chỉ mới tạo từ giao diện chuẩn hóa mới."
+        knowledge: "Dữ liệu văn bản tự do tích lũy nhiều năm luôn chứa viết tắt, sai chính tả và thiếu thành phần; cố gắng ép buộc cấu trúc chặt (strict schema) lên toàn bộ dữ liệu thô lịch sử trong một migration sẽ thất bại hoặc tạo ra dữ liệu tách sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng thay cột danh sách sản phẩm bằng bảng liên kết đơn hàng và sản phẩm; trong thời gian chuyển đổi, một số đơn mới chỉ có dữ liệu ở cấu trúc cũ nên báo cáo theo bảng mới thiếu đơn."
+        resolve: "Triển khai chuyển đổi theo đúng trình tự Expand-Contract: (1) tạo bảng liên kết `order_items` trước; (2) phát hành cập nhật ứng dụng thực hiện **dual-write** (mỗi đơn tạo/sửa mới ghi đồng thời vào cả cột cũ lẫn bảng `order_items`) cho tới khi 100% instance ứng dụng cũ đã tắt; (3) chạy job backfill idempotent cho mọi đơn hàng lịch sử trước thời điểm dual-write ổn định; (4) thực hiện truy vấn đối soát kiểm chứng 100% đơn hàng đều khớp giữa cấu trúc cũ và bảng `order_items` rồi mới chuyển luồng báo cáo sang đọc từ bảng `order_items` và cuối cùng mới dọn cấu trúc cũ."
+        knowledge: "Bất kỳ khoảng trống thời gian nào mà ứng dụng phiên bản cũ vẫn ghi vào cấu trúc cũ sau khi backfill đã chạy xong (mà chưa có dual-write hoặc trigger đồng bộ) sẽ tạo ra các bản ghi mồ côi chỉ tồn tại ở cấu trúc cũ, khiến báo cáo chuyển sang bảng mới bị thiếu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm tách một bảng người dùng lớn thành bảng hồ sơ và bảng thông tin xác thực; trong giai đoạn dữ liệu chưa được chuyển hết, một số phiên đăng nhập không tìm thấy bản ghi xác thực tương ứng."
+        resolve: "Không chuyển luồng đọc xác thực sang bảng `user_credentials` mới khi tỷ lệ đồng bộ chưa đạt 100%: (1) bật **dual-write** vào cả bảng cũ và bảng `user_credentials` cho mọi thao tác đăng ký/đổi mật khẩu mới; (2) hoàn tất backfill 100% dữ liệu từ bảng cũ sang `user_credentials` và chạy kiểm tra đối soát `LEFT JOIN` xác nhận bằng 0 người dùng bị thiếu; (3) trong giai đoạn đọc chuyển tiếp, cài cơ chế **fallback read** (đọc `user_credentials` trước, nếu chưa thấy thì đọc bảng cũ và đồng bộ lấp bù ngay) để bảo đảm không một phiên đăng nhập hợp lệ nào bị từ chối trước khi cắt hoàn toàn."
+        knowledge: "Tách một thực thể đang chạy thành hai bảng là một phép biến đổi có trạng thái (stateful migration): chuyển nguồn chân lý đọc (source of truth for reads) chỉ được phép thực hiện sau khi **tất cả các nguồn ghi đã dual-write + backfill hoàn tất 100% + đối soát xác nhận không sót bản ghi**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống bắt đầu lưu lịch sử trạng thái đơn hàng trong bảng riêng thay vì một cột hiện tại; API và worker cũ cập nhật trạng thái theo hai cách khác nhau khiến trình tự lịch sử không đầy đủ."
+        resolve: "Gom cơ chế ghi nhận lịch sử trạng thái về một **điểm duy nhất đáng tin cậy** trong thời gian chuyển đổi: nếu có nhiều dịch vụ/worker khác nhau cùng cập nhật cột `status` trên bảng `orders`, có thể dùng tạm **database trigger (`AFTER INSERT OR UPDATE OF status ON orders`)** tự động chèn bản ghi vào `order_status_history` ngay trong cùng transaction (bảo đảm mọi worker cũ lẫn API mới đều tự động sinh lịch sử đầy đủ không sót chuyển trạng thái nào), hoặc nâng cấp toàn bộ API và worker cùng sử dụng một service/hàm ghi chung kèm lịch sử trước khi bỏ trigger."
+        knowledge: "Khi nhiều tiến trình/codebase cũ và mới cùng cập nhật một bảng nhưng chỉ một số nơi được sửa code để ghi thêm vào bảng audit/history mới, chuỗi sự kiện lịch sử sẽ bị đứt đoạn; cơ chế ghi tại một điểm chung (hoặc trigger đồng bộ tạm thời ở tầng DB) bảo đảm tính đầy đủ tuyệt đối trong pha chuyển đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một migration backfill ngày tạo đơn từ dữ liệu lịch sử; quá trình lấy thời gian hiện tại để điền các bản ghi thiếu làm báo cáo theo ngày không còn khớp với hồ sơ ban đầu."
+        resolve: "Tuyệt đối không dùng `NOW()` / `CURRENT_TIMESTAMP` làm giá trị mặc định điền lấp dữ liệu thời gian nghiệp vụ lịch sử đã mất trong quá khứ: kiểm tra và trích xuất mốc thời gian gần đúng nhất từ nguồn đáng tin cậy (như cột `updated_at`, timestamp giao dịch thanh toán liên kết, `created_at` của mục đơn hàng đầu tiên, hoặc từ nhật ký hệ thống/audit log); nếu hoàn toàn không truy tìm được ngày tạo gốc, giữ `NULL` (hoặc tách cờ `created_at_estimated` / lưu mốc `1970-01-01` không lẫn vào ngày báo cáo hiện tại) để không làm phình ảo doanh số/số đơn của đúng ngày chạy migration."
+        knowledge: "Điền `NOW()` vào các bản ghi lịch sử bị thiếu ngày tạo là lỗi phổ biến khiến hàng trăm nghìn đơn hàng từ nhiều năm trước bị dồn toàn bộ vào ngày chạy migration, phá hủy hoàn toàn các biểu đồ chuỗi thời gian và đối soát doanh số theo ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chiến lược Backfill: Chia lô, Idempotency, Dual-Write và Feature Flag"
+    cases:
+      - index: 0
+        situation: "Đội kỹ thuật chạy chuyển đổi dữ liệu theo lô 100 nghìn dòng mỗi transaction; trong lúc batch chạy, số lượng bản ghi bị khóa và dung lượng log giao dịch tăng mạnh."
+        resolve: "Giảm mạnh kích thước mỗi lô xuống mức nhỏ và an toàn cho OLTP (ví dụ **1.000 đến 5.000 dòng mỗi transaction**), chạy ngoài giờ cao điểm với vòng lặp có khoảng nghỉ ngắn (`sleep 50–200ms`) giữa các lô và **tự động điều tiết (throttling)** theo số liệu thực tế (tạm dừng/giảm tốc nếu `replication lag`, `CPU` hoặc `lock waits` vượt ngưỡng). Trên PostgreSQL, bổ sung chạy `VACUUM` định kỳ giữa tiến trình backfill lớn để dọn dead tuples kịp thời tránh phình bảng."
+        knowledge: "Một transaction cập nhật 100.000 dòng giữ khóa đồng thời 100.000 bản ghi trong suốt thời gian chạy lô, tạo ra lượng undo/WAL khổng lồ và gây lag replication đột biến; chia nhỏ thành micro-batches giúp giải phóng khóa liên tục trong vài chục mili-giây và giữ tải I/O ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một job backfill dữ liệu mất nhiều giờ và bị ngắt khi đã xử lý khoảng một nửa bảng; lần chạy tiếp theo không phân biệt bản ghi đã chuyển đổi với bản ghi chưa chuyển đổi."
+        resolve: "Thiết kế job backfill theo hai nguyên tắc bắt buộc: **Idempotent** (chạy lại nhiều lần cho cùng dòng vẫn ra kết quả đúng không trùng lặp) và **Resumable (có checkpoint/con trỏ tiến độ)**: (1) duyệt bảng tuần tự theo khóa chính tăng dần (`WHERE id > last_processed_id ORDER BY id LIMIT batch_size`) và lưu lại `last_processed_id` vào bảng checkpoint sau mỗi lô commit thành công để khi ngắt giữa chừng chỉ cần tiếp tục đúng từ vị trí đó; (2) kết hợp điều kiện lọc chỉ cập nhật bản ghi chưa chuyển (`AND target_col IS NULL` hoặc `AND migrated_at IS NULL`) giúp tránh quét lại vô ích nửa bảng đầu."
+        knowledge: "Các job backfill chạy hàng giờ trên production luôn có xác suất bị ngắt bởi deploy, restart pod hay sự cố mạng; thiếu cơ chế lưu checkpoint theo `keyset` và tính chất idempotent buộc phải chạy lại từ đầu và có nguy cơ nhân đôi hoặc làm hỏng dữ liệu đã xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm viết migration cập nhật giá trị dựa trên các bảng liên quan; một số khách hàng có nhiều quan hệ phù hợp, khiến cùng bản ghi bị cập nhật theo kết quả ghép dữ liệu không xác định."
+        resolve: "Trước khi viết câu lệnh `UPDATE ... FROM` / `JOIN`, phải kiểm tra tính duy nhất của quan hệ 1-N bằng truy vấn `GROUP BY key HAVING COUNT(*) > 1` trên bản sao dữ liệu thực; xác định rõ quy tắc nghiệp vụ chọn một bản ghi đại diện tất định (deterministic — ví dụ chọn bản ghi hoạt động mới nhất theo `ORDER BY updated_at DESC, id DESC LIMIT 1` qua CTE/`LATERAL`/`ROW_NUMBER()`) để mỗi khách hàng luôn ánh xạ tới đúng 1 giá trị duy nhất không phụ thuộc thứ tự quét vật lý trên đĩa."
+        knowledge: "Trong SQL (`UPDATE ... FROM` của PostgreSQL hoặc multi-table `UPDATE` của MySQL), khi một dòng bảng đích khớp với nhiều dòng ở bảng nguồn, hệ quản trị không báo lỗi mà thực hiện cập nhật theo dòng ngẫu nhiên gặp đầu/cuối tùy kế hoạch thực thi, dẫn tới kết quả không lặp lại được giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong thời gian backfill, ứng dụng vẫn nhận yêu cầu thay đổi địa chỉ; job chuyển dữ liệu đọc trạng thái cũ rồi ghi đè giá trị mới của người dùng ở cột đích."
+        resolve: "Tránh mô hình đọc-rồi-ghi tách rời không kiểm soát đồng thời (read-then-write race condition) giữa job backfill và luồng người dùng đang sửa: (1) bật **dual-write** (hoặc trigger đồng bộ) ở luồng ứng dụng sao cho mọi cập nhật mới của người dùng đều ghi cả hai cột trước khi bắt đầu backfill; (2) trong job backfill, thực hiện cập nhật nguyên tử có điều kiện giữ ưu tiên dữ liệu mới (`UPDATE ... SET new_addr = old_addr WHERE id BETWEEN ... AND new_addr IS NULL` nếu dual-write đã điền `new_addr`, hoặc dùng khóa bi quan/so sánh `updated_at` / phiên bản `version` trong `WHERE` để backfill **không bao giờ ghi đè** bản ghi vừa được người dùng cập nhật gần đây)."
+        knowledge: "Khi job backfill đọc giá trị cũ ở thời điểm T1, người dùng sửa địa chỉ mới ở T2, rồi job backfill ghi giá trị T1 vào cột đích ở T3, hệ thống xảy ra lỗi **Lost Update**; bảo vệ bằng `WHERE target IS NULL` (khi app đã dual-write) hoặc kiểm tra `version`/`updated_at` trong cùng câu `UPDATE` loại bỏ triệt để xung đột này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển triển khai cơ chế ghi đồng thời vào cột cũ và cột mới; một nhánh xử lý lỗi chỉ cập nhật một cột nên hai giá trị bắt đầu lệch sau vài ngày."
+        resolve: "Gom logic dual-write vào **một điểm duy nhất ở tầng dữ liệu/ORM (repository/model hook hoặc database trigger trong pha chuyển tiếp)** thay vì rải rác ở nhiều controller/service khác nhau dễ bị sót ở các nhánh lỗi hoặc script phụ; đồng thời triển khai **tác vụ đối soát liên tục (Shadow/Consistency Checker)** chạy định kỳ so sánh cột cũ và cột mới để phát hiện và cảnh báo ngay lập tức bất kỳ sai lệch nào trước khi cắt chuyển sang đọc cột mới."
+        knowledge: "Dual-write phân tán ở tầng ứng dụng rất dễ phát sinh bất đồng bộ âm thầm (silent drift) ở các nhánh ngoại lệ, batch job ít chạy hoặc thao tác cập nhật trực tiếp; kiểm chứng đối soát tự động là cổng bắt buộc trước khi tin cậy hoàn toàn cột dữ liệu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm bật tính năng mới cho 10% người dùng để đọc cấu trúc bảng mới, nhưng migration chuyển dữ liệu chỉ chạy xong 70% bản ghi; nhóm người dùng được bật tính năng thấy nhiều giá trị trống."
+        resolve: "Tắt ngay feature flag đọc cấu trúc mới về 0% (hoặc bật chế độ fallback đọc từ cấu trúc cũ nếu cấu trúc mới còn trống trong thời gian chuyển tiếp); tuân thủ kỷ luật **thứ tự cổng chuyển pha**: tuyệt đối không bật feature flag đọc cấu trúc mới (dù chỉ 1% canary) khi job backfill chưa hoàn tất **100%** và chưa vượt qua kiểm tra đối soát không còn bản ghi thiếu. Chỉ sử dụng feature flag để chuyển dần lưu lượng đọc sau khi toàn bộ dữ liệu quá khứ lẫn dual-write hiện tại đã đồng bộ hoàn chỉnh."
+        knowledge: "Feature flag điều khiển hành vi đọc ở tầng ứng dụng phải phụ thuộc vào điều kiện tiên quyết là tính đầy đủ 100% của dữ liệu ở tầng database; bật canary đọc sớm khi backfill mới đạt 70% chắc chắn phơi bày dữ liệu rỗng cho nhóm người dùng thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Timeout, Tranh chấp khóa và Điều phối với truy vấn chạy lâu"
+    cases:
+      - index: 0
+        situation: "Một migration dữ liệu chạy thành công trên bản sao nhỏ nhưng vượt thời gian triển khai trong production có vài trăm triệu bản ghi; pipeline bị timeout trong lúc cơ sở dữ liệu vẫn đang thực hiện thao tác."
+        resolve: "Tách **migration cấu trúc DDL nhẹ (Schema Migration)** khỏi **migration biến đổi/backfill dữ liệu lớn (Data Backfill)**: bước migration trong CI/CD trước khi deploy chỉ chạy các thay đổi metadata nhanh trong vài giây (tạo cột nullable, tạo bảng mới); còn phần xử lý hàng trăm triệu dòng dữ liệu phải tách thành **job bất đồng bộ chạy nền ngoài pipeline deploy** (worker chia lô nhỏ, lưu checkpoint và tự điều tiết tải) để không bao giờ bị giới hạn timeout của bước CI/CD ngắt ngang giữa chừng."
+        knowledge: "Các pipeline CI/CD thường có timeout cố định (5–15 phút) và khi bị ngắt ở client, một số câu lệnh nặng vẫn có thể tiếp tục chạy ngầm trên DB server hoặc để lại trạng thái lock/dữ liệu dở dang; giữ các bước migration deploy-time ở mức O(1) metadata là nguyên tắc cốt lõi cho bảng hàng trăm triệu dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một giao dịch báo cáo kéo dài giữ khóa hoặc snapshot khi migration cố thay đổi cấu trúc bảng; tiến trình triển khai đứng chờ trong khi các request mới tiếp tục tích lũy."
+        resolve: "Không để lệnh `ALTER TABLE` đứng chờ vô thời hạn trong hàng đợi khóa (`Waiting for table metadata lock` / `AccessExclusiveLock`): luôn cấu hình **`lock_timeout` ngắn** (ví dụ 2–5 giây) cho phiên chạy migration và kết hợp vòng lặp thử lại (retry với backoff vài lần) hoặc chủ động kiểm tra `pg_stat_activity`/`innodb_trx` xử lý các giao dịch báo cáo chạy lâu trước khi chạy DDL. Nếu thất bại sau vài lần thử ngắn, migration dừng lại sạch sẽ để không làm nghẽn dây chuyền các request sản xuất phía sau."
+        knowledge: "Cơ chế xếp hàng khóa của DBMS quy định khi một lệnh `ALTER TABLE` đang đứng chờ khóa độc quyền sau một báo cáo đọc kéo dài, mọi truy vấn `SELECT`/`INSERT` mới đến sau lệnh `ALTER` đều buộc phải xếp hàng phía sau nó, gây sập toàn bộ lưu lượng bảng dù lệnh DDL chưa hề bắt đầu chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội vận hành đặt giới hạn thời gian chờ khóa cho migration, nhưng lúc phát hành một giao dịch nền giữ khóa lâu hơn dự kiến; migration bị hủy và ứng dụng mới chuẩn bị khởi động."
+        resolve: "Thiết lập cổng kiểm tra phụ thuộc chặt chẽ trong pipeline triển khai: khi bước migration thất bại vì vượt `lock_timeout` (để bảo vệ hệ thống không bị treo), pipeline **bắt buộc phải dừng (abort/fail fast) bước triển khai ứng dụng mới**, giữ nguyên phiên bản ứng dụng cũ đang chạy ổn định; sau đó đội vận hành xử lý/dời lịch giao dịch nền giữ khóa (hoặc chuyển giao dịch báo cáo sang replica) rồi kích hoạt chạy lại pipeline migration thành công trước khi cho phép rollout ứng dụng mới."
+        knowledge: "`lock_timeout` giúp bảo vệ tính sẵn sàng của cơ sở dữ liệu khi gặp xung đột khóa bằng cách chủ động hủy migration, nhưng điều kiện bắt buộc đi kèm là hệ thống orchestration/CD phải coi thất bại của migration là điều kiện chặn tuyệt đối không được khởi động code mới phụ thuộc schema chưa áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Điều phối Migration trong CI/CD, Kubernetes, Replica Lag và Multi-Tenant"
+    cases:
+      - index: 0
+        situation: "Ba replica ứng dụng Spring Boot cùng khởi động và tự chạy migration Flyway; các instance cạnh tranh quyền thực thi schema change trong lúc hệ thống đang autoscale."
+        resolve: "Tắt cơ chế tự động chạy migration khi ứng dụng khởi động (`spring.flyway.enabled=false` trên các pod ứng dụng chính) và tách việc chạy migration thành **một bước chuyên biệt duy nhất (pre-deploy CI/CD step hoặc Kubernetes Job / Helm pre-upgrade hook)** chạy một lần trước khi rolling update các replica ứng dụng. Tuy Flyway/Liquibase có dùng khóa bảng lịch sử để tránh hai node chạy đồng thời, việc tách khỏi startup ứng dụng giúp rút ngắn thời gian autoscale pod mới, tránh timeout readiness probe khi migration chạy lâu và phân tách rõ quyền DDL của migration runner khỏi quyền runtime của ứng dụng."
+        knowledge: "Chạy migration ngay lúc khởi động trên nhiều replica vừa gây tranh chấp khóa khởi tạo/lịch sử khi autoscale đồng loạt, vừa buộc mọi pod ứng dụng phải mang tài khoản có đặc quyền DDL và dễ bị Kubernetes giết nhầm vì vượt thời gian readiness/startup probe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm tách migration thành một Kubernetes Job trước bước khởi động ứng dụng; job báo lỗi nhưng bước triển khai pod mới vẫn tiếp tục, khiến mã nguồn mới truy vấn bảng chưa được tạo."
+        resolve: "Cấu hình cơ chế điều phối đồng bộ có kiểm tra trạng thái thành công bắt buộc: nếu dùng **Helm hook (`pre-upgrade`)** hoặc **ArgoCD `PreSync` hook**, đặt `backoffLimit` hợp lý và cấu hình pipeline/GitOps chỉ tiến tới pha nâng cấp Deployment khi Job kết thúc ở trạng thái `Succeeded`; hoặc đặt kiểm tra phiên bản schema tối thiểu trong **InitContainer** của pod ứng dụng (InitContainer chỉ kiểm tra bảng lịch sử đã đạt phiên bản yêu cầu mới cho container chính khởi động, nếu chưa đạt thì chờ hoặc fail mà không tự chạy DDL), đồng thời đảm bảo `restartPolicy` và exit code của Job phản ánh chính xác lỗi."
+        knowledge: "Việc kích hoạt một Kubernetes Job chạy song song dạng fire-and-forget mà không chờ exit code `0` phá vỡ hoàn toàn thứ tự phụ thuộc giữa lược đồ và mã nguồn; InitContainer xác minh phiên bản hoặc Sync Wave / Pre-upgrade Hook là cơ chế chuẩn để cưỡng chế thứ tự này trên Kubernetes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng mới phụ thuộc vào một index và cột mới; pipeline CI/CD triển khai ứng dụng trước khi quá trình cập nhật schema hoàn tất trên cơ sở dữ liệu chung."
+        resolve: "Sửa lại đồ thị phụ thuộc (DAG) của pipeline CI/CD thành hai giai đoạn nối tiếp chặt chẽ có kiểm soát tương thích: luôn chạy **Migration pha Expand (tạo cột mới tương thích ngược + index `CONCURRENTLY`) hoàn tất thành công 100%** như một bước chặn bắt buộc trước khi kích hoạt job triển khai container/binary ứng dụng mới; còn với các thay đổi mang tính thu gọn (`DROP COLUMN`), luôn đặt thành bước riêng chạy **sau** khi rollout ứng dụng mới thành công 100%."
+        knowledge: "Thứ tự triển khai sai (Application trước Schema Expand) lập tức gây lỗi `column not found` hoặc truy vấn cực chậm thiếu index ngay khi lưu lượng đổ vào phiên bản mới; quy tắc chuẩn là **Schema Expand -> App Deploy -> Schema Contract**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thay đổi schema được áp dụng đúng lên primary nhưng các bản sao đọc vẫn đang trễ; request từ ứng dụng mới đọc qua replica và gặp trạng thái dữ liệu chưa theo kịp."
+        resolve: "Đối với các thay đổi schema đi kèm bước chuyển dữ liệu hoặc bảng mới trên cụm có replica đọc bất đồng bộ: (1) sau khi migration chạy xong trên primary, bước kiểm tra sau migration trong pipeline cần **chờ xác nhận vị trí LSN/GTID của primary đã được áp dụng xong trên toàn bộ các read replica** trước khi mở lưu lượng cho phiên bản ứng dụng mới đọc từ replica; (2) ngoài ra trong pha Expand-Contract, luôn viết code ứng dụng mới có khả năng chịu đựng độ trễ nhẹ hoặc đọc dữ liệu mới trực tiếp từ primary ngay sau khi ghi (read-your-own-writes)."
+        knowledge: "Trong mô hình replication bất đồng bộ, việc câu lệnh migration báo thành công trên primary không đồng nghĩa ngay lập tức với việc mọi read replica đã áp dụng xong thay đổi cấu trúc/dữ liệu đó; chuyển lưu lượng ứng dụng mới sang đọc replica trong cửa sổ replica lag sẽ gây lỗi thiếu cột hoặc thiếu dữ liệu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một khách hàng doanh nghiệp dùng database riêng với chuỗi migration bị chậm hơn các khách hàng khác; khi triển khai bản ứng dụng mới đồng loạt, chỉ nhóm khách hàng đó gặp lỗi thiếu bảng."
+        resolve: "Quản lý trạng thái migration riêng cho từng database khách hàng (per-tenant migration registry) và tách biệt nhịp phát hành giữa khách hàng dùng chung với khách hàng doanh nghiệp riêng: trước khi chuyển hoặc nâng cấp ứng dụng cho một tenant, hệ thống điều phối phải **kiểm tra tất cả database đích trong nhóm phát hành đó đã đạt đúng phiên bản schema mục tiêu**; nếu tenant doanh nghiệp chạy chậm hoặc bảo trì cửa sổ riêng, giữ tenant đó ở phiên bản ứng dụng tương thích cũ (hoặc dùng routing theo tenant version) thay vì nâng cấp code đồng loạt bất chấp trạng thái schema."
+        knowledge: "Trong kiến trúc **Database-per-Tenant**, hàng trăm database có thể có tốc độ nâng cấp khác nhau hoặc một số tenant tạm lỗi giữa chừng; một ứng dụng dùng chung nâng cấp đồng loạt mà không kiểm tra schema version của từng tenant sẽ phá vỡ hoạt động của những tenant chưa nâng cấp xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống nhiều tenant dùng chung cơ sở dữ liệu nhưng tách schema theo tenant; migration chạy thành công cho schema mặc định nhưng bỏ sót nhiều schema không nằm trong cấu hình tìm kiếm."
+        resolve: "Không để câu lệnh migration phụ thuộc vào `search_path` / schema mặc định ngầm định cho một tenant đơn lẻ: xây dựng trình điều phối migration (hoặc vòng lặp cấu hình `flyway.schemas` / multi-schema runner) **truy vấn danh sách động toàn bộ các tenant schema hợp lệ** từ bảng quản lý tenant/metadata hệ thống rồi thực thi migration lần lượt qua từng schema với tên schema được gán tường minh (`SET search_path` hoặc tham số schema mỗi lần chạy), kèm theo bảng theo dõi trạng thái thành công/thất bại riêng cho từng tenant schema và kiểm thử trong CI trên ít nhất 2–3 tenant schema khác tên mặc định."
+        knowledge: "Trong kiến trúc **Schema-per-Tenant**, các công cụ migration mặc định chỉ kết nối và cập nhật một schema duy nhất được khai báo trong URL/`defaultSchema`; nếu không có cơ chế lặp động qua toàn bộ danh sách tenant schema (kể cả tenant mới tạo), các schema còn lại sẽ âm thầm bị bỏ lại ở phiên bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Cấu hình Flyway/Liquibase, Contexts/Labels, Repeatable View và Dialect"
+    cases:
+      - index: 0
+        situation: "Pipeline của nhóm sử dụng Flyway với đường dẫn thư mục migration khác nhau giữa dev và production; một số migration có trong repository nhưng không được phát hiện khi phát hành."
+        resolve: "Chuẩn hóa thống nhất **một cấu hình `locations` duy nhất** (ví dụ `classpath:db/migration` hoặc `filesystem:/migrations`) dùng chung cho mọi môi trường trong mã nguồn/artifact đóng gói, chỉ tách thư mục phụ cho dữ liệu seed dev/test ở một cấu hình override riêng biệt cho profile `dev`/`test`; kiểm tra nhật ký xuất ra danh sách file dự kiến (`flyway info`) trong bước CI build để phát hiện ngay nếu có file nằm sai thư mục hoặc sai quy tắc đặt tên (`V1__...`, hai dấu gạch dưới `__`) bị Flyway bỏ qua im lặng."
+        knowledge: "Flyway chỉ quét các file nằm trong danh sách `locations` được cấu hình và khớp đúng quy ước tiền tố/phân tách tên file (như `V<version>__<desc>.sql` với hai dấu gạch dưới); chỉ cần một môi trường trỏ thiếu đường dẫn hoặc đặt nhầm một dấu gạch dưới là file migration bị bỏ qua hoàn toàn mà không báo lỗi cú pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phát triển dùng Liquibase contexts để phân biệt dữ liệu thử nghiệm và cấu trúc chung; một changeset chỉ dành cho staging lại được chọn khi chạy trên production."
+        resolve: "Kiểm tra ngay cấu hình `contexts` lúc chạy Liquibase trên production và nguyên tắc đặt `context` trong changeset: trong Liquibase, **một changeset không khai báo `context` sẽ chạy trên MỌI môi trường**, còn khi chạy trên production nếu vô tình truyền thiếu tham số `--contexts=prod` (bỏ trống) thì **tất cả các changeset kể cả `context=\"staging\"` đều có thể được thực thi**! Do đó bắt buộc phải luôn chỉ định tường minh `--contexts=prod` (hoặc `prod,common`) trong pipeline production, tách dữ liệu seed/test sang file hoặc thư mục riêng ngoài đường dẫn đóng gói production, và thêm bước chạy `liquibase update-sql` dry-run kiểm tra trước trong CI."
+        knowledge: "Hành vi mặc định của Liquibase khi tham số runtime `contexts` không được truyền (null/rỗng) là **chạy tất cả changeset bất kể chúng khai báo context gì**; hiểu sai quy tắc này là nguyên nhân hàng đầu khiến dữ liệu thử nghiệm hoặc cấu trúc staging tràn vào production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một changeset Liquibase được đánh dấu bằng label cho module báo cáo; pipeline production không truyền bộ lọc label như dự kiến nên schema báo cáo bị thiếu đối tượng phụ thuộc."
+        resolve: "Rà soát sự khác biệt giữa `contexts` (thuộc tính gắn với **môi trường** triển khai) và `labels` (thuộc tính mô tả **tính năng/module/phiên bản** để pipeline lọc chọn bằng biểu thức boolean lúc chạy): nếu module báo cáo là thành phần bắt buộc của production thì không gắn label loại trừ hoặc phải bổ sung đúng biểu thức `--label-filter` vào cấu hình pipeline production, đồng thời chạy `liquibase status --verbose` và `update-sql` trong CI để kiểm kê danh sách changeset sẽ được áp dụng trước mỗi đợt phát hành."
+        knowledge: "Trong Liquibase, nếu pipeline truyền vào một `--label-filter` (ví dụ `core`) thì bất kỳ changeset nào mang label khác không khớp điều kiện lọc (như `reporting`) sẽ bị bỏ qua hoàn toàn; cần phân định rõ `contexts` cho môi trường và kiểm tra `label-filter` đồng bộ giữa các job CI/CD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm sử dụng repeatable migration Flyway để định nghĩa lại một database view; sau thay đổi logic, một dịch vụ đang sử dụng tên cột cũ của view gặp lỗi lúc truy vấn."
+        resolve: "Tuân thủ nguyên tắc tương thích ngược ngay cả với `R__` repeatable view migration: không xóa hoặc đổi tên cột đang có người dùng trong câu `CREATE OR REPLACE VIEW`; nếu cần đổi tên/kiểu dữ liệu cột view, hãy **giữ lại cột cũ song song với cột mới** trong view (hoặc tạo view phiên bản mới `v_report_v2`) cho tới khi tất cả các dịch vụ phụ thuộc chuyển xong sang tên cột/view mới rồi mới dọn bỏ ở chu kỳ sau. Đồng thời kiểm tra hợp đồng schema của view bằng integration test trong CI."
+        knowledge: "Repeatable migration (`R__`) chạy lại mỗi khi checksum nội dung thay đổi nên rất tiện quản lý `VIEW`/`FUNCTION`; tuy nhiên lệnh `CREATE OR REPLACE VIEW` trong một số hệ quản trị (như PostgreSQL) còn không cho phép xóa/đổi thứ tự/đổi kiểu cột hiện hữu của view nếu giữ nguyên tên, và việc bỏ cột cũ lập tức làm hỏng các dịch vụ vẫn đọc tên cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đợt cập nhật stored procedure có nhiều phụ thuộc vào bảng mới; thứ tự changeset trong changelog khiến procedure được tạo trước khi cột cần thiết xuất hiện."
+        resolve: "Tổ chức thứ tự thực thi tường minh trong file master changelog (`db.changelog-master.yaml`/`xml`): luôn đặt tất cả các thay đổi cấu trúc bảng và cột (`versioned schema changes`) chạy **trước** nhóm thay đổi đối tượng phụ thuộc (`views`, `stored procedures`, `functions`, `triggers` — vốn thường chạy cuối cùng hoặc trong pha repeatable `runOnChange` sau toàn bộ versioned migration). Bổ sung bước chạy kiểm thử migration trên một database sạch từ đầu trong CI để phát hiện ngay lập tức mọi lỗi thứ tự phụ thuộc trước khi merge."
+        knowledge: "Flyway tự động chạy toàn bộ `V*` (versioned) xong rồi mới chạy tới `R*` (repeatable), giúp tránh lỗi thứ tự giữa bảng và view/procedure; còn trong Liquibase, thứ tự thực thi phụ thuộc hoàn toàn vào thứ tự khai báo `<include>` trong changelog tổng, nên đặt nhầm procedure lên trước bảng sẽ làm lỗi biên dịch đối tượng khi dựng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Migration chứa cú pháp chỉ được hệ quản trị thử nghiệm hỗ trợ; kiểm thử với database nhúng vượt qua nhưng triển khai lên hệ quản trị production thất bại."
+        resolve: "Loại bỏ hoàn toàn việc dùng cơ sở dữ liệu nhúng khác chủng loại (như H2 in-memory ở chế độ giả lập) làm cổng kiểm chứng cuối cùng cho SQL migration của PostgreSQL/MySQL/Oracle; thay vào đó sử dụng **Testcontainers** hoặc container Docker chạy **đúng chủng loại và đúng phiên bản engine của production** (cùng cấu hình collation/SQL mode như `ONLY_FULL_GROUP_BY`, `STRICT_TRANS_TABLES`) ngay trong pipeline CI để chạy kiểm thử toàn bộ chuỗi migration và bộ test truy vấn ứng dụng."
+        knowledge: "Các cơ sở dữ liệu nhúng như H2 dù bật compatibility mode vẫn có vô số khác biệt về cú pháp DDL (`CONCURRENTLY`, `JSONB`, `ON CONFLICT`, `AUTO_INCREMENT`), hàm hệ thống và cơ chế transaction/locking so với PostgreSQL hay MySQL thật, tạo ra cảm giác an toàn giả (false confidence) trước khi đẩy lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử Migration, Dữ liệu thực tế, Drift, Quyền DDL và ORM"
+    cases:
+      - index: 0
+        situation: "Quy trình CI chỉ tạo cơ sở dữ liệu sạch rồi chạy toàn bộ migration; hệ thống production có dữ liệu không chuẩn và cấu trúc đã đổi qua nhiều năm nên nâng cấp từ phiên bản cũ gặp lỗi."
+        resolve: "Bổ sung hai bài kiểm thử song song trong CI/CD: (1) **Fresh Install Test** (chạy từ V1 đến mới nhất trên DB trống để kiểm tra dựng môi trường mới); và (2) **Upgrade Path Test** (khôi phục định kỳ một ảnh chụp cấu trúc + dữ liệu đã ẩn danh hóa từ production, chạy các migration mới lên đúng trạng thái nâng cấp từ bản đang chạy ở production). Kết hợp định kỳ kiểm tra schema diff giữa DB dựng mới từ Git với DB production để xử lý triệt để các sai lệch tích tụ từ nhiều năm trước."
+        knowledge: "Kiểm thử trên DB trống chỉ chứng minh tập lệnh chạy đúng khi không có dữ liệu cũ và đi qua đường lịch sử lý tưởng; rất nhiều lỗi thực tế (lỗi ràng buộc trên dữ liệu cũ, tên index tự sinh khác nhau qua các đời nâng cấp, bảng lịch sử khác biệt) chỉ xuất hiện khi chạy thử nâng cấp trên đúng ảnh chụp trạng thái của production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm triển khai kiểm thử migration với dữ liệu mẫu vài trăm dòng, nhưng cơ sở dữ liệu thật có giá trị NULL, khóa ngoại mồ côi và mã định danh trùng từ các lần nhập cũ."
+        resolve: "Mở rộng tập dữ liệu kiểm thử migration (seed/test fixtures) với **các ca dữ liệu bẩn đại diện cho thực tế sản xuất** (giá trị `NULL`, chuỗi rỗng/khoảng trắng, bản ghi trùng lặp, bản ghi mồ côi từ lịch sử cũ, ký tự Unicode/emoji và kích thước đủ lớn để phát hiện lỗi khóa/hiệu năng), tốt nhất lấy bản sao đã ẩn danh hóa từ production cho môi trường staging; đồng thời viết các truy vấn **pre-check (data assertion)** kiểm tra tính sẵn sàng của dữ liệu trước khi chạy migration tạo ràng buộc."
+        knowledge: "Dữ liệu mẫu sạch do lập trình viên tự tạo thường tuân thủ lý tưởng các giả định mới, bỏ sót các ngoại lệ lịch sử tích tụ qua nhiều phiên bản phần mềm; dữ liệu bẩn là nguyên nhân hàng đầu khiến migration tạo `NOT NULL`, `UNIQUE`, `FOREIGN KEY` thất bại đột ngột trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pull request thêm migration hợp lệ khi đứng riêng nhưng xung đột với migration từ nhánh khác đã merge trước; kiểm thử CI chưa áp dụng chuỗi migration mới nhất trên cùng một database."
+        resolve: "Cấu hình pipeline CI của Pull Request luôn thực hiện bước **rebase/merge tạm với nhánh đích mới nhất (`main`/`release`)** trước khi chạy kiểm thử migration trên một instance sạch, đồng thời bật kiểm tra tự động phát hiện trùng số phiên bản, trùng tên đối tượng DDL (hai PR cùng tạo cột/bảng trùng tên) và chạy kiểm thử tích hợp nối tiếp trên bản DB đang ở trạng thái trước PR cộng thêm tất cả PR đã merge; thiết lập **Merge Queue** cho nhánh chính để mọi PR được kiểm chứng tuần tự trước khi vào `main`."
+        knowledge: "Nếu CI chạy kiểm tra trên trạng thái nhánh cũ chưa cập nhật các commit vừa merge vào `main`, hai migration hoàn toàn hợp lệ khi đứng riêng sẽ tạo ra lỗi trùng version, trùng bảng/cột hoặc xung đột phụ thuộc ngay sau khi cùng được merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một kỹ sư sửa cấu trúc bảng trực tiếp để xử lý sự cố production rồi quên bổ sung migration tương ứng; vài ngày sau pipeline báo đối tượng đã tồn tại khi chạy bản phát hành chính thức."
+        resolve: "Xử lý tức thời bằng cách đồng bộ lại trạng thái lịch sử và mã nguồn: kiểm tra đối tượng kỹ sư đã tạo tay trên production so với migration sắp phát hành — nếu trùng khít thiết kế mong muốn, có thể chạy migration sử dụng cú pháp an toàn `IF NOT EXISTS` (hoặc điều chỉnh migration kiểm tra sự tồn tại trước khi tạo) cho lần phát hành này để đồng bộ lại dev/staging/prod; về quy trình ngăn tái diễn, thiết lập **Automated Schema Drift Detection** chạy hằng ngày so sánh cấu trúc thực của production với cấu trúc sinh ra từ Git migrations và cảnh báo ngay khi có sai khác, kèm quy định mọi hotfix DDL phải có PR migration bù ngay trong ngày."
+        knowledge: "Sửa nóng thủ công trên production làm phá vỡ đồng bộ giữa trạng thái thực tế của DB với lịch sử ghi trong `flyway_schema_history`/`DATABASECHANGELOG`; các câu lệnh DDL không có kiểm tra `IF NOT EXISTS` sẽ lập tức thất bại khi pipeline chạy tới đối tượng đã tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phát triển thực hiện thao tác sửa thủ công bảng lịch sử migration của Flyway để vượt qua lỗi checksum; lần kiểm thử khôi phục không giải thích được thứ tự thay đổi thực tế."
+        resolve: "Cấm tuyệt đối việc chỉnh sửa trực tiếp các dòng trong bảng `flyway_schema_history` hay `DATABASECHANGELOG` bằng tay để qua mặt lỗi checksum: khi xảy ra lỗi checksum, phải điều tra xem file bị sửa sau khi chạy hay môi trường bị lệch gì rồi khắc phục từ mã nguồn migration (hoặc dùng lệnh chính thống `flyway repair` có ghi ticket lý do rõ ràng nếu chỉ là trường hợp hợp lệ như sửa file lỗi chưa chạy xong). Để khôi phục tính minh bạch hiện tại, thực hiện đối chiếu schema thực tế của production với từng file migration trong Git để lập lại một bản baseline sạch có kiểm chứng."
+        knowledge: "Bảng lịch sử migration (`flyway_schema_history`) là biên bản kiểm toán xác nhận chính xác phiên bản và checksum đã chạy trên cơ sở dữ liệu; sửa tay bảng này làm mất hoàn toàn bằng chứng truy vết, khiến quá trình kiểm thử khôi phục hoặc nhân bản môi trường không thể tái tạo chính xác trạng thái thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Pipeline cho phép tài khoản ứng dụng thực hiện cả truy vấn nghiệp vụ và migration DDL; khi triển khai môi trường mới với quyền hạn chế hơn, bước tạo bảng bị từ chối."
+        resolve: "Áp dụng **phân tách tài khoản chạy Migration và tài khoản Runtime của ứng dụng (Separation of Privileges)** ngay từ môi trường dev/staging chứ không đợi tới môi trường mới: (1) tài khoản `app_user` chạy ứng dụng chỉ có quyền `SELECT, INSERT, UPDATE, DELETE` (DML) — nhờ đó phát hiện sớm nếu code ứng dụng cố tình chạy DDL; (2) tài khoản `migration_user` riêng chỉ được pipeline CI/CD/Job migration sử dụng để thực thi các thay đổi DDL có phiên bản; đảm bảo quyền tối thiểu của cả hai tài khoản được kiểm chứng đồng nhất ở mọi môi trường qua IaC."
+        knowledge: "Khi dùng chung một tài khoản quyền cao ở dev/staging nhưng siết quyền ở production/môi trường mới, các vấn đề về quyền tạo bảng/extension/trigger và quyền sở hữu đối tượng (`OWNER`) bị ẩn giấu suốt quá trình phát triển và chỉ bùng phát lúc triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng tự khởi tạo schema bằng cơ chế ORM trong khi Flyway cũng quản lý các bảng đó; sau một lần đổi phiên bản thư viện, cấu trúc thực tế khác với nội dung migration được lưu trong Git."
+        resolve: "Loại bỏ chế độ tự động thay đổi schema của ORM trên mọi môi trường dùng migration tool (ví dụ tắt `spring.jpa.hibernate.ddl-auto=update` hoặc `create`, chỉ giữ `validate` hoặc `none` trong Hibernate/JPA, và tắt `synchronize: true` trong TypeORM/Sequelize); giao 100% quyền tạo và thay đổi cấu trúc schema cho Flyway/Liquibase để Git migration là nguồn duy nhất, còn cấu hình `ddl-auto=validate` chỉ đóng vai trò lớp kiểm tra đối chiếu lúc khởi động ứng dụng xem mapping ORM có khớp với schema thật hay không."
+        knowledge: "Để ORM tự sửa schema (`ddl-auto=update`) song song với công cụ migration tạo ra hai nguồn điều khiển xung đột: ORM tự thêm cột/đổi tên constraint ngầm khi nâng cấp thư viện khiến cấu trúc thực tế lệch khỏi Git migration và không kiểm soát được khóa bảng hay thứ tự triển khai tương thích ngược."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Rollback dữ liệu, Kịch bản hoàn tác và Đặc tính Transaction của DDL"
+    cases:
+      - index: 0
+        situation: "Đội phát triển tạo migration để xóa cột chứa dữ liệu nhạy cảm rồi dự định rollback bản phát hành nếu có lỗi; sau khi cột bị xóa, phiên bản ứng dụng cũ không còn dữ liệu để hoạt động như trước."
+        resolve: "Không dựa vào `rollback` để khôi phục dữ liệu sau một thao tác phá hủy (`DROP COLUMN`, `DROP TABLE`, `TRUNCATE`): thay vào đó tách thành hai đợt phát hành độc lập — đợt 1 chỉ phát hành code mới ngừng đọc/ghi cột nhạy cảm (vẫn giữ nguyên cột trên DB để ứng dụng cũ có thể quay lui an toàn 100% nếu có lỗi); chỉ sau một khoảng thời gian ổn định (soak time) xác nhận không còn nhu cầu quay lui và đã chụp backup đầy đủ thì mới chạy đợt 2 xóa cột vĩnh viễn. Nếu cột đã bị xóa nhầm và buộc phải phục hồi, phải khôi phục dữ liệu từ bản sao lưu PITR trước thời điểm chạy `DROP COLUMN` lên bản tạm rồi vá lại."
+        knowledge: "Thao tác `DROP COLUMN` là **thao tác phá hủy không thể đảo ngược (irreversible DDL)**: chạy `ADD COLUMN` trong script rollback chỉ tạo ra một cột rỗng mới chứ không thể phục hồi lại dữ liệu đã bị xóa trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một migration gộp và xóa nhiều bản ghi lịch sử thành dữ liệu tổng hợp; khi yêu cầu quay về phiên bản trước, nhóm phát hiện dữ liệu chi tiết không thể khôi phục bằng cách đảo chiều câu lệnh."
+        resolve: "Áp dụng nguyên tắc **bảo toàn dữ liệu chi tiết trong pha chuyển đổi (Non-destructive Migration)**: khi tổng hợp hoặc tái cấu trúc dữ liệu, ghi kết quả tổng hợp sang một **bảng mới** (hoặc đánh dấu lưu trữ) thay vì xóa bỏ các bản ghi chi tiết gốc trong cùng một đợt phát hành; luôn chụp **snapshot/backup trước migration** cho mọi thao tác biến đổi dữ liệu lớn và chỉ xóa bảng chi tiết cũ ở một đợt phát hành sau khi xác nhận hoàn toàn ổn định. Khi đã lỡ xóa mà phải quay về bản cũ, khôi phục từ bản backup/PITR trước migration."
+        knowledge: "Phép tổng hợp (aggregation) làm mất thông tin chi tiết ở mức từng bản ghi (lossy transformation), nên không tồn tại câu lệnh SQL nghịch đảo nào tái tạo lại được các dòng gốc đã `DELETE`; chiến lược an toàn là **forward-only không phá hủy dữ liệu nguồn** kết hợp sao lưu trước khi thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quy trình phát hành dùng rollback script được viết trước nhưng chưa từng chạy với dữ liệu production; khi thử trên bản sao, một ràng buộc cũ không thể tạo lại do bản ghi mới không còn phù hợp."
+        resolve: "Không đặt niềm tin vào các rollback script viết lý thuyết trên giấy mà chưa bao giờ kiểm thử thực tế: (1) trong CI/CD, bổ sung bước **kiểm thử vòng tròn (Migrate -> Insert New Data -> Rollback -> Migrate)** hoặc ưu tiên chiến lược **Roll-Forward (sửa lỗi bằng một migration mới tiến tới kèm ứng dụng tương thích ngược)** thay cho chạy rollback DDL tự động trên production; (2) nếu bắt buộc phải duy trì kịch bản rollback cho trường hợp đặc biệt, phải kiểm thử nó trên dữ liệu thực tế có phát sinh bản ghi mới sau nâng cấp và xác định rõ cách xử lý dữ liệu mới phát sinh trước khi tạo lại ràng buộc cũ."
+        knowledge: "Sau khi migration tiến chạy xong và người dùng bắt đầu ghi dữ liệu theo luật mới (ví dụ cho phép giá trị `NULL` hoặc giá trị mới nằm ngoài ràng buộc cũ), câu lệnh rollback cố tạo lại `NOT NULL` hoặc `CHECK` cũ sẽ thất bại ngay lập tức; vì vậy trong vận hành hiện đại, **rollback code ứng dụng trên schema tương thích ngược** đáng tin cậy hơn nhiều so với rollback schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ quản trị hỗ trợ giao dịch cho nhiều thao tác DDL, nhưng môi trường khác trong tổ chức lại có DDL tự commit; migration bị lỗi giữa chừng và các môi trường giữ trạng thái thay đổi khác nhau."
+        resolve: "Thiết kế mỗi file migration/changeset tuân thủ quy tắc **một thay đổi DDL nhỏ hoặc kiểm tra rõ đặc tính DDL của từng DBMS**: đối với các hệ quản trị có **implicit commit trên DDL** (như MySQL, Oracle), **chỉ đặt một câu lệnh DDL duy nhất trong mỗi migration/changeset** (tránh gộp 3–4 lệnh `ALTER`/`CREATE` vào cùng một file) để nếu lỗi xảy ra thì xác định chính xác bước nào đã chạy và dễ xử lý tiếp, đồng thời không dựa vào transaction rollback của DBMS để dọn DDL; luôn kiểm thử migration trên đúng engine của từng môi trường đích."
+        knowledge: "PostgreSQL hỗ trợ **Transactional DDL** (hầu hết lệnh `CREATE`/`ALTER`/`DROP` đều rollback sạch sẽ nếu lệnh sau trong cùng transaction bị lỗi), trong khi MySQL và Oracle thực hiện **ngầm định commit (implicit commit)** trước và sau mỗi lệnh DDL nên các thay đổi đã chạy trước điểm lỗi không tự hoàn tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một changeset Liquibase gồm nhiều bước cập nhật dữ liệu và thay đổi bảng; thao tác cuối thất bại trên một môi trường, để lại một số bước đã áp dụng vì đặc tính transaction của hệ quản trị đó."
+        resolve: "Tách riêng các bước cập nhật dữ liệu (DML) và từng bước thay đổi cấu trúc bảng (DDL) thành **các changeset độc lập nhỏ gọn (atomic changesets)** thay vì nhồi cả DML và nhiều DDL vào một changeset lớn; bổ sung các điều kiện kiểm tra tiên quyết (`<preConditions>` trong Liquibase hoặc `IF NOT EXISTS`) để khi một changeset bị lỗi dở dang trên engine không hỗ trợ transactional DDL (như MySQL), kỹ sư có thể kiểm tra và khắc phục đúng bước hỏng rồi chạy lại an toàn mà không bị lỗi đã tồn tại ở bước đầu."
+        knowledge: "Liquibase chạy mỗi changeset trong một transaction, nhưng trên hệ quản trị mà DDL gây implicit commit, một changeset gộp cả `UPDATE` lẫn `ALTER TABLE` sẽ phá vỡ ranh giới transaction của changeset đó và để lại trạng thái nửa vời (`partially applied`) không có bản ghi đánh dấu trong `DATABASECHANGELOG` khi thất bại ở bước cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Quay lui ứng dụng an toàn, Giám sát Lock Wait, Backup và Multi-Region"
+    cases:
+      - index: 0
+        situation: "Trong đợt phát hành khẩn cấp, migration thành công nhưng ứng dụng mới lỗi nghiệp vụ; đội vận hành phải quyết định cách đưa ứng dụng cũ trở lại khi schema đã được mở rộng và dữ liệu mới vẫn tiếp tục phát sinh."
+        resolve: "Thực hiện **Rollback ứng dụng mà KHÔNG rollback schema DB** (giữ nguyên schema đã mở rộng ở pha Expand): vì schema được thiết kế tương thích ngược (chỉ thêm cột nullable/bảng mới, không xóa hay đổi tên cột cũ, và ứng dụng mới vẫn giữ dual-write vào cấu trúc cũ nếu có thay đổi cột), hãy lập tức rollback bản triển khai ứng dụng (quay về image/pod phiên bản N-1) để khôi phục dịch vụ trong vài phút mà vẫn bảo toàn 100% dữ liệu mới vừa phát sinh; sau đó sửa lỗi code nghiệp vụ và đồng bộ lại dữ liệu chênh lệch của vài phút vừa qua nếu cần trước khi phát hành lại."
+        knowledge: "Trong quy trình triển khai tương thích ngược (Expand-Contract), pha Expand bảo đảm phiên bản ứng dụng cũ `N-1` vẫn hoạt động bình thường trên schema mới `N`; điều này biến việc ứng cứu sự cố phần mềm thành thao tác **chỉ rollback ứng dụng cực nhanh** mà không chạm vào DDL hay làm mất dữ liệu giao dịch mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm đặt tiêu chí phát hành dựa trên tỷ lệ lỗi HTTP nhưng không giám sát lock wait và thời gian truy vấn khi chạy migration; người dùng báo hệ thống chậm dù số lỗi ứng dụng chưa tăng."
+        resolve: "Bổ sung bộ chỉ số **Database-aware Deployment Observability** trực tiếp vào bảng điều khiển theo dõi phát hành và tiêu chí Go/No-Go: theo dõi thời gian thực **số phiên đang chờ khóa (`lock waits` / `blocked queries`)**, độ trễ truy vấn P95/P99 của DB, số lượng kết nối active trong pool và replication lag trong suốt lúc migration và backfill chạy; đặt tự động `lock_timeout` ngắn cho migration và kích hoạt tạm dừng/hủy backfill ngay khi P95 độ trễ hoặc số phiên chờ khóa vượt ngưỡng cảnh báo, trước khi hàng đợi tắc nghẽn chuyển thành lỗi HTTP 5xx."
+        knowledge: "Tỷ lệ lỗi HTTP là chỉ số trễ (lagging indicator): khi migration giữ khóa lâu hoặc gây nghẽn I/O, các request người dùng ban đầu chỉ xếp hàng chờ làm P95/P99 tăng vọt (người dùng đã thấy chậm đơ) và chỉ bùng phát thành lỗi HTTP 504/500 khi connection pool cạn sạch hoặc timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pipeline đã kiểm thử migration chạy trơn tru nhưng không kiểm tra khả năng ứng dụng phiên bản trước tiếp tục đọc và ghi sau khi schema mới được áp dụng; rollback ứng dụng trở nên rủi ro."
+        resolve: "Bổ sung **Backward Compatibility Test (N-1 App against N Schema)** làm cổng kiểm tra bắt buộc trong CI/CD: sau khi chạy các migration mới của PR lên database thử nghiệm, chạy toàn bộ bộ integration test của **phiên bản ứng dụng đang chạy ở production (commit/tag N-1)** chống lại schema mới `N` đó (kiểm tra cả đọc, ghi, ràng buộc mới như `NOT NULL` thiếu default hoặc enum mới); chỉ cho phép hợp nhất vào nhánh phát hành khi cả phiên bản `N-1` lẫn phiên bản `N` đều hoạt động không lỗi trên schema `N`."
+        knowledge: "Kiểm thử ứng dụng mới trên schema mới chỉ xác nhận khả năng tiến tới, hoàn toàn không bảo chứng cho giai đoạn rolling deploy (khi `N-1` và `N` chạy song song) hay tình huống phải rollback ứng dụng về `N-1`; kiểm chứng tự động `App(N-1) + Schema(N)` biến khả năng quay lui an toàn thành thuộc tính được đo đếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong lần khôi phục dữ liệu từ backup vào staging, bảng ứng dụng được khôi phục ở thời điểm cũ nhưng bảng lưu lịch sử migration lại thuộc snapshot khác; công cụ báo đã áp dụng những phiên bản mà cấu trúc thật chưa có."
+        resolve: "Bảo đảm sao lưu và phục hồi **toàn bộ cơ sở dữ liệu trong một snapshot nhất quán nguyên tử (atomic full-database backup/restore)** bao gồm cả bảng nghiệp vụ lẫn bảng lịch sử `flyway_schema_history` / `DATABASECHANGELOG` ở **cùng một thời điểm** (không bao giờ chạy `pg_dump`/`mysqldump` chọn lọc từng bảng ở hai thời điểm khác nhau hoặc bỏ quên bảng lịch sử khi khôi phục); với môi trường staging hiện tại đã bị lệch, xóa và khôi phục lại sạch toàn bộ DB từ cùng một bản snapshot nhất quán thay vì sửa tay bảng lịch sử."
+        knowledge: "Bảng lịch sử migration (`flyway_schema_history`/`DATABASECHANGELOG`) gắn chặt trạng thái phiên bản với cấu trúc các bảng nghiệp vụ tại cùng một thời điểm; nếu khôi phục hai phần từ hai snapshot khác nhau, công cụ migration sẽ bị mù hoàn toàn về trạng thái cấu trúc thực tế của bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành chuẩn bị triển khai migration sang vùng dự phòng, nhưng thứ tự phát hành ứng dụng và thay đổi schema ở hai vùng khác nhau; khi chuyển lưu lượng, một vùng trả lỗi thiếu cột."
+        resolve: "Chuẩn hóa điều phối triển khai đa vùng (Multi-Region) theo đúng kỷ luật tương thích ngược và thứ tự toàn cục: (1) mọi vùng sử dụng cơ sở dữ liệu độc lập hoặc replica đa vùng đều phải chạy **Schema Expand** hoàn tất đồng bộ ở tất cả các vùng trước khi bất kỳ vùng nào bắt đầu nâng cấp ứng dụng sang phiên bản đọc cột mới; (2) nếu dùng replication đa vùng (vùng phụ đọc từ vùng chính), xác nhận vùng phụ đã nhân bản xong DDL/dữ liệu mở rộng trước khi điều hướng lưu lượng ứng dụng mới vào vùng đó; (3) tự động hóa một pipeline điều phối chung kiểm soát trạng thái schema của mọi vùng trước khi cho phép bật tính năng hoặc chuyển tải."
+        knowledge: "Trong hệ thống đa vùng (active-active hoặc active-passive), điều hướng lưu lượng có thể chuyển sang vùng dự phòng bất cứ lúc nào; nếu hai vùng lệch nhau về thứ tự áp dụng schema và phiên bản ứng dụng, người dùng bị chuyển vùng sẽ lập tức gặp lỗi thiếu cột hoặc sai lệch dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []

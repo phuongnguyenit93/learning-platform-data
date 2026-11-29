@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "BSON, _id và Mô hình hóa dữ liệu Document"
+    questions:
+      - index: 0
+        question: "BSON khác JSON thông thường ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hỗ trợ kiểu dữ liệu riêng như ObjectId, Date và Decimal128."
+            explanation: "Đúng vì BSON là định dạng nhị phân mở rộng từ JSON, bổ sung các kiểu như ObjectId, Date (UTC datetime), BinData, Int32/Int64 và Decimal128 cùng tiền tố độ dài để duyệt nhanh."
+          - id: B
+            answer: "Chỉ nhận chuỗi và số nguyên dưới dạng văn bản UTF-8."
+            explanation: "Sai vì BSON lưu trữ ở dạng nhị phân và hỗ trợ nhiều kiểu như số thực dấu phẩy động, boolean, mảng, tài liệu lồng nhau và dữ liệu nhị phân chứ không chỉ văn bản."
+          - id: C
+            answer: "Chỉ lưu giá trị number, string, boolean và null thuần túy."
+            explanation: "Sai vì đó là tập kiểu cơ bản của JSON thuần; BSON mở rộng thêm nhiều kiểu chuyên biệt cho cơ sở dữ liệu như Date, ObjectId hay Decimal128."
+          - id: D
+            answer: "Luôn chuyển mọi giá trị nhị phân thành chuỗi Base64."
+            explanation: "Sai vì BSON có kiểu BinData lưu byte nhị phân trực tiếp ở dạng nhị phân mà không cần mã hóa sang Base64."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong collection chưa sharding, thuộc tính nào của trường _id là chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị _id được phép trùng nếu thuộc hai nhóm shard khác nhau."
+            explanation: "Sai vì trong collection chưa sharding không có khái niệm phân mảnh theo shard và chỉ mục _id mặc định luôn ép tính duy nhất trong toàn collection."
+          - id: B
+            answer: "Giá trị _id duy nhất trong collection và được lập chỉ mục."
+            explanation: "Đúng vì MongoDB tự động tạo unique index trên trường _id cho mỗi collection (trừ một số trường hợp đặc biệt như capped hoặc clustered theo cấu hình), bảo đảm không trùng _id trong cùng collection."
+          - id: C
+            answer: "Giá trị _id duy nhất cho mọi collection cùng một database."
+            explanation: "Sai vì tính duy nhất của _id chỉ được kiểm tra trong phạm vi từng collection; hai collection khác nhau trong cùng database hoàn toàn có thể chứa cùng một giá trị _id."
+          - id: D
+            answer: "Giá trị _id bắt buộc là số nguyên tăng liên tiếp từng bản ghi."
+            explanation: "Sai vì _id mặc định thường là ObjectId (12 byte) và có thể mang bất kỳ kiểu BSON hợp lệ nào (trừ array), không bắt buộc phải là số nguyên tự tăng."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi insertOne() không truyền trường _id, hành vi thường gặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MongoDB lấy giá trị của trường đầu tiên làm _id mặc định."
+            explanation: "Sai vì MongoDB không lấy giá trị của trường khác thay cho _id; mỗi document cần một định danh _id riêng."
+          - id: B
+            answer: "Driver hoặc máy chủ bổ sung một giá trị _id cho tài liệu."
+            explanation: "Đúng vì nếu tài liệu chèn chưa có trường _id, driver (hoặc mongod khi nhận thao tác trực tiếp) sẽ tự sinh một ObjectId mới làm giá trị _id."
+          - id: C
+            answer: "Driver chỉ thêm _id khi bật tuỳ chọn upsert cho thao tác."
+            explanation: "Sai vì insertOne() không có tùy chọn upsert và việc tự sinh _id áp dụng cho thao tác chèn thông thường khi thiếu _id."
+          - id: D
+            answer: "MongoDB từ chối thao tác vì mỗi client phải cấp sẵn _id."
+            explanation: "Sai vì client không bắt buộc phải tự gán _id trước khi gọi insertOne()."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi nào nên nhúng dữ liệu con vào một document MongoDB?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi dữ liệu con tăng vô hạn nhưng luôn muốn ghi vào một mảng."
+            explanation: "Sai vì mảng tăng vô hạn sẽ làm document phình to, chạm ngưỡng 16 MiB và gây tốn kém dịch chuyển dữ liệu trên đĩa khi cập nhật."
+          - id: B
+            answer: "Khi dữ liệu con được nhiều chủ thể độc lập chỉnh sửa đồng thời."
+            explanation: "Sai vì nhiều luồng chỉnh sửa độc lập trên cùng document cha làm tăng xung đột khóa mức document và dễ gây tắc nghẽn ghi."
+          - id: C
+            answer: "Khi dữ liệu con hữu hạn và thường được đọc cùng tài liệu cha."
+            explanation: "Đúng vì nhúng dữ liệu con có kích thước giới hạn và đi cùng vòng đời đọc/ghi của document cha giúp lấy đủ dữ liệu chỉ bằng một thao tác đọc và cập nhật nguyên tử trong một document."
+          - id: D
+            answer: "Khi dữ liệu con cần được tìm riêng trên nhiều collection khác."
+            explanation: "Sai vì nếu thực thể con cần truy vấn độc lập và tái sử dụng cho nhiều bản ghi ở nhiều collection, mô hình tham chiếu (referencing) phù hợp hơn."
+        correctAnswerId: C
+      - index: 4
+        question: "Với danh sách hoạt động của người dùng tăng không giới hạn, thiết kế nào bền vững hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng giới hạn dung lượng document để chứa mọi hoạt động."
+            explanation: "Sai vì giới hạn 16 MiB mỗi document BSON là giới hạn cứng của MongoDB, không thể cấu hình tăng lên tùy ý."
+          - id: B
+            answer: "Dồn hoạt động vào một mảng trên document người dùng mãi."
+            explanation: "Sai vì mảng tăng mãi sẽ sớm vượt quá giới hạn 16 MiB của document và làm chậm thao tác đọc ghi hồ sơ người dùng."
+          - id: C
+            answer: "Chuyển toàn bộ hoạt động thành một trường chuỗi JSON lớn."
+            explanation: "Sai vì gom vào một chuỗi JSON lớn vẫn bị chặn bởi giới hạn 16 MiB và còn mất khả năng đánh index, lọc hoặc phân trang trên từng hoạt động."
+          - id: D
+            answer: "Tách hoạt động thành collection riêng và liên kết qua khóa."
+            explanation: "Đúng vì lưu mỗi hoạt động (hoặc bucket theo khoảng thời gian) ở collection riêng tham chiếu tới userId giúp tập dữ liệu mở rộng không giới hạn, dễ đánh index và phân trang."
+        correctAnswerId: D
+      - index: 5
+        question: "Giới hạn kích thước 16 MiB trong MongoDB áp dụng trực tiếp cho gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dung lượng của toàn bộ dữ liệu trên một phân vùng shard."
+            explanation: "Sai vì một shard có thể lưu trữ hàng trăm GB đến nhiều TB dữ liệu tùy hạ tầng lưu trữ."
+          - id: B
+            answer: "Kích thước của mọi kết quả trả về từ một truy vấn find()."
+            explanation: "Sai vì find() trả về cursor phân lô (batch); tổng kết quả của một truy vấn có thể lớn hơn rất nhiều so với 16 MiB."
+          - id: C
+            answer: "Dung lượng tổng của một collection sau khi tạo các chỉ mục."
+            explanation: "Sai vì một collection không bị giới hạn ở mức 16 MiB mà có thể chứa hàng triệu hoặc hàng tỷ document."
+          - id: D
+            answer: "Kích thước của một document BSON được lưu vào collection."
+            explanation: "Đúng vì MongoDB quy định kích thước tối đa của mỗi document BSON đơn lẻ là 16 MiB để tránh một tài liệu chiếm dụng quá nhiều RAM và băng thông mạng."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Truy vấn Find và Thao tác CRUD"
+    questions:
+      - index: 0
+        question: "Cách nào lọc document theo trường city bên trong object profile?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng khóa điều kiện \"profile->city\" trong truy vấn find()."
+            explanation: "Sai vì MongoDB Query Language không dùng toán tử mũi tên -> để truy cập trường của subdocument."
+          - id: B
+            answer: "Dùng khóa điều kiện \"profile.city\" trong truy vấn find()."
+            explanation: "Đúng vì MongoDB sử dụng cú pháp dấu chấm (dot notation) 'profile.city' để tham chiếu tới trường lồng bên trong embedded document hoặc phần tử mảng."
+          - id: C
+            answer: "Dùng khóa điều kiện \"profile:city\" trong truy vấn find()."
+            explanation: "Sai vì dấu hai chấm dùng để phân tách cặp khóa-giá trị trong cú pháp document chứ không dùng để truy cập đường dẫn trường con."
+          - id: D
+            answer: "Dùng khóa điều kiện \"profile/city\" trong truy vấn find()."
+            explanation: "Sai vì dấu gạch chéo / không phải ký hiệu điều hướng trường lồng nhau trong truy vấn MongoDB."
+        correctAnswerId: B
+      - index: 1
+        question: "Muốn nhiều điều kiện khớp trên cùng một phần tử của mảng object, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt các điều kiện riêng lẻ với dot notation trên mảng."
+            explanation: "Sai vì nếu đặt điều kiện rời rạc bằng dot notation, phần tử A trong mảng có thể thỏa điều kiện 1 trong khi phần tử B thỏa điều kiện 2, dẫn tới khớp sai."
+          - id: B
+            answer: "Đặt từng điều kiện với $in trên các trường con của mảng."
+            explanation: "Sai vì $in chỉ kiểm tra giá trị thuộc tập danh sách cho từng trường độc lập, không ràng buộc nhiều trường phải nằm trên cùng một phần tử mảng."
+          - id: C
+            answer: "Đặt các điều kiện trong toán tử $elemMatch của trường mảng."
+            explanation: "Đúng vì $elemMatch yêu cầu tồn tại ít nhất một phần tử trong mảng thỏa mãn đồng thời toàn bộ các tiêu chí được liệt kê bên trong nó."
+          - id: D
+            answer: "Đặt mỗi điều kiện vào một phép $or trên các trường của mảng."
+            explanation: "Sai vì $or chỉ đòi hỏi một trong các điều kiện đúng, không bảo đảm mọi điều kiện cùng khớp trên một phần tử."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong projection chỉ bao gồm các trường muốn lấy, _id được xử lý như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trường _id được chuyển thành chuỗi nếu projection có field."
+            explanation: "Sai vì projection chỉ chọn hoặc loại bỏ trường, không tự ép kiểu giá trị _id sang chuỗi."
+          - id: B
+            answer: "Trường _id vẫn được trả về trừ khi loại trừ tường minh."
+            explanation: "Đúng vì trong inclusion projection (ví dụ {name: 1}), MongoDB luôn mặc định kèm theo _id trừ khi bạn chỉ định rõ {_id: 0}."
+          - id: C
+            answer: "Trường _id chỉ xuất hiện nếu truy vấn sử dụng chỉ mục _id."
+            explanation: "Sai vì việc có trả về _id hay không phụ thuộc vào biểu thức projection chứ không phụ thuộc vào việc query plan có dùng index _id hay không."
+          - id: D
+            answer: "Trường _id bị ẩn khi có bất kỳ field nào được chọn để trả."
+            explanation: "Sai vì ngược lại với các trường thông thường, _id là trường duy nhất mặc định vẫn xuất hiện trong inclusion projection."
+        correctAnswerId: B
+      - index: 3
+        question: "Với insertMany() và ordered=true, nếu một thao tác chèn bị lỗi thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi thao tác chèn còn lại vẫn tiếp tục theo thứ tự bất kỳ."
+            explanation: "Sai vì hành vi tiếp tục xử lý các phần tử còn lại khi có lỗi chỉ xảy ra khi đặt ordered=false."
+          - id: B
+            answer: "Các thao tác chèn thành công trước đó tự rollback toàn bộ."
+            explanation: "Sai vì ngoài phạm vi multi-document transaction, insertMany() không có tính chất rollback các document đã chèn thành công trước thời điểm lỗi."
+          - id: C
+            answer: "MongoDB tự bỏ tài liệu lỗi và ghi tiếp trong cùng transaction."
+            explanation: "Sai vì với ordered=true, MongoDB dừng ngay tại document gặp lỗi đầu tiên chứ không bỏ qua để chèn tiếp các document đứng sau."
+          - id: D
+            answer: "Các thao tác chèn sau lỗi sẽ không tiếp tục được thực hiện."
+            explanation: "Đúng vì với chế độ mặc định ordered=true, insertMany() chèn tuần tự từng document và dừng ngay khi gặp lỗi (như trùng khóa), giữ nguyên những document đã chèn trước đó và bỏ qua phần còn lại."
+        correctAnswerId: D
+      - index: 4
+        question: "Ý nghĩa của $set trong updateOne() là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng các trường kiểu số thêm một đơn vị cho mỗi lần cập nhật."
+            explanation: "Sai vì toán tử tăng/giảm giá trị số là $inc, không phải $set."
+          - id: B
+            answer: "Đặt giá trị cho trường chỉ định và giữ các trường còn lại."
+            explanation: "Đúng vì $set cập nhật (hoặc thêm mới nếu chưa có) giá trị cho các trường được liệt kê mà không làm mất các trường khác trong document."
+          - id: C
+            answer: "Thay toàn bộ nội dung document bằng object truyền vào $set."
+            explanation: "Sai vì thay thế toàn bộ nội dung document là hành vi của replaceOne(), còn $set chỉ sửa cục bộ các trường được chỉ định."
+          - id: D
+            answer: "Chỉ cập nhật nếu trường được đặt chưa tồn tại trong tài liệu."
+            explanation: "Sai vì toán tử chỉ gán giá trị khi insert mới (upsert) là $setOnInsert; còn $set ghi đè bất kể trường đó đã tồn tại hay chưa."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi dùng $inc trên trường số trong updateOne(), tác dụng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cộng thêm một lượng chỉ định vào giá trị số hiện tại."
+            explanation: "Đúng vì $inc thực hiện cộng nguyên tử giá trị truyền vào (có thể dương hoặc âm) vào giá trị số hiện có của trường (hoặc khởi tạo trường bằng giá trị đó nếu chưa tồn tại)."
+          - id: B
+            answer: "Đổi kiểu trường số thành chuỗi trước khi ghi dữ liệu."
+            explanation: "Sai vì $inc chỉ thao tác trên các kiểu số hợp lệ và giữ nguyên bản chất giá trị số, sẽ báo lỗi nếu trường mục tiêu không phải kiểu số."
+          - id: C
+            answer: "Tăng giá trị số lên một đơn vị dù tham số truyền là bao nhiêu."
+            explanation: "Sai vì mức thay đổi phụ thuộc đúng vào con số truyền cho $inc (ví dụ 5, -2, 1.5), không cố định ở mức 1."
+          - id: D
+            answer: "Gán giá trị số bằng hằng số được truyền trong biểu thức."
+            explanation: "Sai vì gán trực tiếp hằng số là tác dụng của $set, còn $inc cộng dồn vào giá trị đang có."
+        correctAnswerId: A
+      - index: 6
+        question: "Khác biệt chính giữa replaceOne() và cập nhật bằng $set là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "replaceOne chỉ thay các trường có trong object và giữ mọi field."
+            explanation: "Sai vì đó là cơ chế của toán tử $set; replaceOne() sẽ loại bỏ các trường cũ không có mặt trong document thay thế."
+          - id: B
+            answer: "replaceOne thay trường _id mới khi tài liệu cũ đã được tìm thấy."
+            explanation: "Sai vì MongoDB không cho phép đổi giá trị _id của document đã tồn tại; nếu document thay thế truyền _id khác sẽ bị báo lỗi."
+          - id: C
+            answer: "replaceOne thêm một bản ghi khác khi bộ lọc đã khớp tài liệu."
+            explanation: "Sai vì khi filter khớp tài liệu, replaceOne() ghi đè trực tiếp lên tài liệu khớp đầu tiên chứ không chèn bản ghi thứ hai."
+          - id: D
+            answer: "replaceOne thay tài liệu khớp bằng document thay thế trừ _id."
+            explanation: "Đúng vì replaceOne() thay thế toàn bộ cấu trúc và các trường của document khớp (giữ nguyên _id không đổi), trong khi $set chỉ cập nhật chọn lọc các trường được nêu."
+        correctAnswerId: D
+      - index: 7
+        question: "Tuỳ chọn upsert=true trong updateOne() có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể bỏ qua lỗi unique index khi cập nhật trường trùng."
+            explanation: "Sai vì upsert=true không tắt ràng buộc unique index; nếu document mới tạo ra bị trùng unique key, DB vẫn báo lỗi duplicate key."
+          - id: B
+            answer: "Có thể xóa mọi document cũ khi điều kiện tìm kiếm bị sai."
+            explanation: "Sai vì upsert không thực hiện hành vi xóa tài liệu."
+          - id: C
+            answer: "Có thể cập nhật đồng thời mọi document khớp cùng điều kiện."
+            explanation: "Sai vì updateOne() vẫn chỉ cập nhật tối đa một document khớp; muốn sửa nhiều document phải dùng updateMany()."
+          - id: D
+            answer: "Có thể thêm document mới khi không có document nào khớp."
+            explanation: "Đúng vì khi bật upsert=true và filter không khớp bản ghi nào, MongoDB kết hợp điều kiện lọc với biểu thức cập nhật để tạo và chèn một document mới."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi thực thi deleteMany({}) trên collection, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi document trong collection đều phù hợp để bị xoá."
+            explanation: "Đúng vì bộ lọc rỗng {} khớp với tất cả document hiện có trong collection, nên deleteMany({}) sẽ xóa toàn bộ các bản ghi đó nhưng vẫn giữ lại collection và các index."
+          - id: B
+            answer: "Toàn bộ collection và chỉ mục kèm theo đều bị xóa."
+            explanation: "Sai vì xóa hẳn collection cùng metadata và các index là hành vi của lệnh drop(), không phải deleteMany({})."
+          - id: C
+            answer: "MongoDB từ chối vì filter không chứa bất kỳ khóa nào."
+            explanation: "Sai vì {} là bộ lọc hợp lệ trong MongoDB và khớp mọi document."
+          - id: D
+            answer: "Chỉ document đầu tiên tìm thấy phù hợp để bị xoá."
+            explanation: "Sai vì xóa duy nhất một document khớp là hành vi của deleteOne({}), không phải deleteMany({})."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Aggregation Pipeline"
+    questions:
+      - index: 0
+        question: "Vì sao thường đưa $match lên sớm trong aggregation nếu kết quả vẫn tương đương?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt mọi stage phía sau sử dụng duy nhất index trên trường _id."
+            explanation: "Sai vì đưa $match lên đầu giúp $match có thể tận dụng các index phù hợp (không chỉ _id), chứ không ép mọi stage sau dùng index _id."
+          - id: B
+            answer: "Giảm số document đi qua những stage phía sau của pipeline."
+            explanation: "Đúng vì lọc sớm bằng $match giúp thu nhỏ tập dữ liệu đầu vào cho $unwind, $lookup hay $group phía sau, đồng thời tạo điều kiện cho pipeline tận dụng index của collection."
+          - id: C
+            answer: "Làm $group luôn chạy trên một luồng riêng và không giữ RAM."
+            explanation: "Sai vì $group vẫn phải dùng bộ nhớ để giữ trạng thái tích lũy theo từng khóa nhóm."
+          - id: D
+            answer: "Bắt MongoDB tự thay đổi shard key cho các document phù hợp."
+            explanation: "Sai vì $match chỉ lọc dữ liệu đọc trong pipeline, không làm thay đổi cấu trúc shard key của collection."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong aggregation, stage $group dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gom document theo khóa và tính toán các giá trị tổng hợp."
+            explanation: "Đúng vì $group phân nhóm các document theo biểu thức _id và dùng các accumulator (như $sum, $avg, $min, $max, $push) để tính toán kết quả cho từng nhóm."
+          - id: B
+            answer: "Lựa chọn các field sẽ hiển thị theo từng document đầu vào."
+            explanation: "Sai vì việc chọn, ẩn hoặc biến đổi trường trên từng document là nhiệm vụ của $project hoặc $addFields/$set."
+          - id: C
+            answer: "Mở từng phần tử mảng thành một document của pipeline."
+            explanation: "Sai vì tách phần tử mảng thành từng document riêng là tác dụng của stage $unwind."
+          - id: D
+            answer: "Kết hợp document với dữ liệu của collection nước ngoài."
+            explanation: "Sai vì nối dữ liệu với một collection khác trong cùng database là chức năng của stage $lookup."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong aggregation, tác dụng chính của $unwind là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt lại cấu trúc trường đầu ra mà không thay số document."
+            explanation: "Sai vì $unwind làm tăng số lượng document đầu ra tương ứng với số phần tử trong mảng (hoặc loại bỏ document nếu mảng rỗng/thiếu khi không bật preserveNullAndEmptyArrays)."
+          - id: B
+            answer: "Loại mọi giá trị trùng nhau khỏi mảng trước khi truy vấn."
+            explanation: "Sai vì $unwind không khử trùng phần tử mảng; nó mở từng phần tử trong mảng thành các bản ghi riêng."
+          - id: C
+            answer: "Tách mỗi phần tử mảng thành một document ở pipeline."
+            explanation: "Đúng vì $unwind phân rã một trường mảng sao cho mỗi phần tử trong mảng tạo ra một document đầu ra giữ nguyên các trường khác và thay trường mảng bằng phần tử đó."
+          - id: D
+            answer: "Gộp nhiều document thành một bản ghi dựa trên khóa nhóm."
+            explanation: "Sai vì gộp nhiều document theo khóa nhóm là chức năng của stage $group."
+        correctAnswerId: C
+      - index: 3
+        question: "Stage $lookup thường dùng cho thao tác nào trong aggregation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sao chép dữ liệu hiện tại sang toàn bộ shard khác trong cụm."
+            explanation: "Sai vì $lookup là stage truy vấn đọc/nối dữ liệu trong pipeline chứ không phải cơ chế đồng bộ shard."
+          - id: B
+            answer: "Nối dữ liệu với collection khác theo kiểu left outer join."
+            explanation: "Đúng vì $lookup thực hiện phép nối dạng left outer join với một collection khác trong cùng database và gắn các document khớp vào một trường mảng."
+          - id: C
+            answer: "Chạy full-text search trên tất cả các trường của document."
+            explanation: "Sai vì tìm kiếm toàn văn dựa trên text index ($text) hoặc Atlas Search ($search), không phải $lookup."
+          - id: D
+            answer: "Xây dựng index phụ theo trường chỉ định ngay trong pipeline."
+            explanation: "Sai vì index được tạo trên collection qua lệnh createIndex(), không được tạo ra bởi stage $lookup."
+        correctAnswerId: B
+      - index: 4
+        question: "Stage $project trong aggregation thích hợp cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc dữ liệu từ secondary mà không cần thiết lập read concern."
+            explanation: "Sai vì lựa chọn node đọc và mức nhất quán thuộc readPreference và readConcern, không liên quan tới $project."
+          - id: B
+            answer: "Nhóm tất cả document rồi đếm từng nhóm theo một khóa."
+            explanation: "Sai vì gom nhóm và đếm theo khóa là nhiệm vụ của stage $group (hoặc $sortByCount)."
+          - id: C
+            answer: "Chọn, loại bỏ hoặc tính toán trường trong kết quả đầu ra."
+            explanation: "Đúng vì $project định hình lại document đi qua pipeline bằng cách giữ lại, loại bỏ, đổi tên hoặc tạo trường mới từ các biểu thức tính toán."
+          - id: D
+            answer: "Di chuyển tài liệu giữa các shard theo giá trị khóa shard."
+            explanation: "Sai vì di chuyển chunk giữa các shard do balancer của cụm sharded thực hiện dựa trên shard key."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Index và Tối ưu hiệu năng truy vấn"
+    questions:
+      - index: 0
+        question: "Khi bộ lọc trên field có độ chọn lọc tốt, index phù hợp giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số document phải đọc để tìm các bản ghi thỏa điều kiện."
+            explanation: "Đúng vì thay vì quét toàn bộ collection (COLLSCAN), MongoDB tra cứu cấu trúc B-tree của index (IXSCAN) để định vị trực tiếp ít khóa/document thỏa điều kiện."
+          - id: B
+            answer: "Giảm kích thước BSON của từng document được lưu trữ."
+            explanation: "Sai vì index là cấu trúc dữ liệu phụ tách biệt giúp tìm kiếm nhanh hơn, không nén hay làm nhỏ kích thước BSON của document gốc."
+          - id: C
+            answer: "Bỏ qua việc kiểm tra điều kiện lọc sau khi đã chạy truy vấn."
+            explanation: "Sai vì điều kiện lọc vẫn quyết định kết quả trả về (được thỏa mãn thông qua phạm vi quét index hoặc bước FETCH kiểm tra thêm)."
+          - id: D
+            answer: "Loại bỏ mọi thao tác đọc document khỏi bộ nhớ và ổ đĩa."
+            explanation: "Sai vì trừ trường hợp covered query, MongoDB vẫn cần bước FETCH đọc các document khớp từ storage/cache để trả đầy đủ dữ liệu."
+        correctAnswerId: A
+      - index: 1
+        question: "Với compound index {a:1,b:1}, dạng lọc nào thường tận dụng được tiền tố chỉ mục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy vấn chỉ lọc theo b và bỏ qua hoàn toàn trường a."
+            explanation: "Sai vì cấu trúc B-tree của {a:1, b:1} được sắp xếp theo a trước rồi mới đến b; bỏ qua tiền tố a khiến truy vấn không thể tìm theo tiền tố index."
+          - id: B
+            answer: "Truy vấn lọc theo c mà không xuất hiện trường a hoặc b."
+            explanation: "Sai vì trường c không nằm trong định nghĩa compound index {a:1, b:1}."
+          - id: C
+            answer: "Truy vấn chỉ lọc theo tên collection chứa document."
+            explanation: "Sai vì điều kiện truy vấn áp dụng trên các trường bên trong document chứ không lọc bằng tên collection thông qua index."
+          - id: D
+            answer: "Truy vấn lọc theo a hoặc lọc theo cả a và b cùng lúc."
+            explanation: "Đúng vì theo quy tắc tiền tố chỉ mục (index prefix), compound index {a:1, b:1} hỗ trợ hiệu quả các truy vấn có trường dẫn đầu là a (chỉ a, hoặc cả a và b)."
+        correctAnswerId: D
+      - index: 2
+        question: "Một index được tạo trên trường chứa mảng thường trở thành loại gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Geospatial index tự hiểu mọi phần tử mảng là tọa độ."
+            explanation: "Sai vì geospatial index (2dsphere/2d) chỉ hình thành khi bạn khai báo rõ loại index không gian khi tạo chứ không tự suy từ mảng thông thường."
+          - id: B
+            answer: "Hashed index chỉ lưu một mã băm cho toàn bộ mảng."
+            explanation: "Sai vì hashed index cần khai báo kiểu 'hashed' và thực tế MongoDB không hỗ trợ tạo hashed index trên trường mảng."
+          - id: C
+            answer: "Text index tự phân tích từng từ trong các phần tử mảng."
+            explanation: "Sai vì text index chỉ được tạo khi bạn chỉ định loại index là 'text', không tự động áp dụng cho index thường trên mảng."
+          - id: D
+            answer: "Multikey index với các khóa chỉ mục cho phần tử mảng."
+            explanation: "Đúng vì khi tạo index thông thường trên trường có giá trị mảng, MongoDB tự động biến nó thành multikey index và lập một mục chỉ mục cho từng phần tử trong mảng."
+        correctAnswerId: D
+      - index: 3
+        question: "Điều kiện cơ bản của covered query trong MongoDB là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Index đáp ứng được điều kiện lọc và toàn bộ trường cần trả."
+            explanation: "Đúng vì trong covered query, mọi trường trong bộ lọc lẫn mọi trường cần chiếu trả về (kể cả việc loại trừ _id: 0 nếu _id không nằm trong index) đều có sẵn trong index, nên DB không cần FETCH document gốc."
+          - id: B
+            answer: "Mọi trường được truy vấn phải là kiểu dữ liệu số nguyên."
+            explanation: "Sai vì covered query áp dụng cho nhiều kiểu dữ liệu BSON hợp lệ trong index chứ không giới hạn ở số nguyên."
+          - id: C
+            answer: "Chỉ cần có index _id ngay cả khi chiếu các trường ngoài index."
+            explanation: "Sai vì nếu chiếu các trường không có mặt trong index, MongoDB buộc phải đọc document gốc (totalDocsExamined > 0) nên không còn là covered query."
+          - id: D
+            answer: "Truy vấn luôn lấy đủ document nhưng kết quả đã vào cache."
+            explanation: "Sai vì bản chất covered query là tránh hẳn bước đọc document gốc (totalDocsExamined = 0), không phải là đọc document từ cache."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong explain(\"executionStats\"), totalDocsExamined biểu thị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số document được kiểm tra trong quá trình thực thi."
+            explanation: "Đúng vì totalDocsExamined cho biết số lượng document thực tế mà MongoDB đã phải đọc và kiểm tra (qua COLLSCAN hoặc bước FETCH sau IXSCAN) để hoàn tất truy vấn."
+          - id: B
+            answer: "Tổng số document hiện đang nằm trong collection được hỏi."
+            explanation: "Sai vì tổng số document của cả collection chỉ trùng với totalDocsExamined khi truy vấn phải quét toàn bộ collection (COLLSCAN không giới hạn)."
+          - id: C
+            answer: "Tổng số index entry được sinh ra khi tạo collection mới."
+            explanation: "Sai vì số lượng khóa chỉ mục được kiểm tra trong lúc chạy truy vấn được báo ở trường totalKeysExamined, còn totalDocsExamined đếm document."
+          - id: D
+            answer: "Tổng số document đã trả cho client ở trang kết quả cuối."
+            explanation: "Sai vì tổng số document khớp trả về cho truy vấn được ghi nhận ở trường nReturned, thường nhỏ hơn hoặc bằng totalDocsExamined."
+        correctAnswerId: A
+      - index: 5
+        question: "Một TTL index được dùng để xử lý document hết hạn như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MongoDB tự chuyển document sang collection lưu trữ vĩnh viễn."
+            explanation: "Sai vì TTL index xóa bỏ các document đã hết hạn chứ không di chuyển chúng sang collection khác."
+          - id: B
+            answer: "MongoDB luôn xoá đúng tại thời điểm hết hạn tới mili giây."
+            explanation: "Sai vì tiến trình nền của TTL chạy theo chu kỳ (mặc định khoảng mỗi 60 giây), nên thời điểm xóa thực tế có thể trễ hơn thời điểm hết hạn vài chục giây hoặc hơn khi hệ thống bận."
+          - id: C
+            answer: "Tiến trình nền xoá các document đã hết hạn theo lịch kiểm tra."
+            explanation: "Đúng vì TTL index là single-field index trên trường kiểu Date; một background thread định kỳ quét và xóa các document có mốc thời gian cộng expireAfterSeconds đã qua."
+          - id: D
+            answer: "MongoDB chỉ xoá document khi client thực thi truy vấn tìm."
+            explanation: "Sai vì việc xóa TTL do background thread định kỳ đảm nhiệm độc lập với truy vấn đọc của client."
+        correctAnswerId: C
+      - index: 6
+        question: "Partial index khác index thường ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ áp dụng cho document nằm ở một shard được chỉ định sẵn."
+            explanation: "Sai vì partial index tồn tại trên mọi shard chứa dữ liệu khớp biểu thức lọc chứ không gắn cố định với một shard đơn lẻ."
+          - id: B
+            answer: "Chỉ lập chỉ mục document khớp điều kiện partialFilterExpression."
+            explanation: "Đúng vì partial index chỉ lưu entry cho tập con các document thỏa mãn partialFilterExpression, giúp giảm đáng kể kích thước index và chi phí cập nhật khi ghi."
+          - id: C
+            answer: "Chỉ giữ index entry mới nhất khi nhiều document trùng field."
+            explanation: "Sai vì partial index không tự loại bỏ entry của các document có cùng giá trị nếu chúng đều thỏa điều kiện lọc."
+          - id: D
+            answer: "Chỉ lập chỉ mục một phần byte đầu tiên của từng field chuỗi."
+            explanation: "Sai vì MongoDB lập chỉ mục theo toàn bộ giá trị trường của các document thỏa điều kiện chứ không cắt bớt chuỗi theo số byte đầu."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi tạo unique index trên một trường, mục tiêu chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt MongoDB lưu trường được đánh index thành kiểu ObjectId."
+            explanation: "Sai vì unique index áp dụng cho mọi kiểu dữ liệu hợp lệ (như chuỗi email, mã đơn hàng, số) chứ không ép chuyển kiểu sang ObjectId."
+          - id: B
+            answer: "Ngăn các giá trị khoá chỉ mục trùng theo quy tắc unique."
+            explanation: "Đúng vì khi bật unique: true, MongoDB từ chối các thao tác chèn hoặc cập nhật tạo ra khóa chỉ mục trùng lặp với bản ghi đã tồn tại (kết hợp partialFilterExpression nếu cần bỏ qua null/missing)."
+          - id: C
+            answer: "Bảo đảm mọi truy vấn lọc theo field chạy nhanh hơn O(1)."
+            explanation: "Sai vì index mặc định của MongoDB dùng cấu trúc B-tree có độ phức tạp tìm kiếm O(log N) chứ không phải nhanh hơn O(1)."
+          - id: D
+            answer: "Tự động thay document cũ khi chèn tài liệu có field trùng."
+            explanation: "Sai vì thao tác chèn trùng khóa trên unique index sẽ ném lỗi DuplicateKey chứ không tự động ghi đè document cũ."
+        correctAnswerId: B
+      - index: 8
+        question: "Tại sao tạo quá nhiều index có thể làm thao tác ghi chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Driver luôn phải duyệt mọi index trước khi gửi bản ghi lên DB."
+            explanation: "Sai vì driver phía ứng dụng không lưu hay tự duyệt cấu trúc index; việc cập nhật index diễn ra hoàn toàn ở máy chủ MongoDB."
+          - id: B
+            answer: "Mọi index mới đều khiến server phải ghi thêm một bản sao DB."
+            explanation: "Sai vì index chỉ lưu khóa và con trỏ tham chiếu tới bản ghi, không nhân bản toàn bộ cơ sở dữ liệu."
+          - id: C
+            answer: "Các index liên quan phải được cập nhật khi dữ liệu thay đổi."
+            explanation: "Đúng vì mỗi khi insert, delete hoặc update làm đổi giá trị trường được đánh index, máy chủ phải cập nhật đồng thời mọi cấu trúc B-tree liên quan và ghi vào journal/oplog, làm tăng I/O và CPU cho thao tác ghi."
+          - id: D
+            answer: "Mọi câu lệnh ghi đều bị chuyển thành transaction nhiều shard."
+            explanation: "Sai vì số lượng index trên collection không biến một thao tác ghi đơn lẻ thành distributed transaction giữa các shard."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Replica Set, Sharding, Giao dịch, Bảo mật và Tích hợp Java"
+    questions:
+      - index: 0
+        question: "Trong replica set thông thường, node nào nhận các thao tác ghi mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Node arbiter được bầu để tiếp nhận mọi thao tác ghi."
+            explanation: "Sai vì arbiter chỉ tham gia bỏ phiếu bầu primary khi cần, hoàn toàn không lưu dữ liệu và không nhận thao tác đọc/ghi."
+          - id: B
+            answer: "Mọi node tự ghi độc lập và đồng bộ bằng cách chia shard."
+            explanation: "Sai vì replica set hoạt động theo mô hình một primary duy nhất tiếp nhận ghi để giữ nhất quán thứ tự thay đổi, không phải multi-primary tự ghi độc lập."
+          - id: C
+            answer: "Node secondary có mức độ trễ thấp nhất luôn phục vụ ghi."
+            explanation: "Sai vì các node secondary ở chế độ chỉ đọc (sao chép dữ liệu từ primary qua oplog), không tiếp nhận lệnh ghi trực tiếp từ client."
+          - id: D
+            answer: "Node primary hiện tại của replica set phục vụ ghi dữ liệu."
+            explanation: "Đúng vì trong kiến trúc replica set của MongoDB, chỉ có một node primary tại mỗi thời điểm nhận toàn bộ thao tác ghi và ghi nhận vào oplog để các secondary sao chép."
+        correctAnswerId: D
+      - index: 1
+        question: "Replica set sao chép thay đổi từ primary sang secondary theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Secondary áp dụng thay đổi bất đồng bộ nên có thể trễ hơn."
+            explanation: "Đúng vì primary ghi các biến đổi vào collection đặc biệt là oplog, còn các node secondary kéo (pull) và áp dụng các mục oplog đó một cách bất đồng bộ nên có thể tồn tại độ trễ (replication lag)."
+          - id: B
+            answer: "Secondary luôn nhận commit đồng bộ trước mọi phản hồi client."
+            explanation: "Sai vì theo mặc định việc sao chép diễn ra bất đồng bộ; mức độ đợi xác nhận của các node phụ thuộc cấu hình writeConcern (ví dụ w:1 so với w:'majority')."
+          - id: C
+            answer: "Secondary chỉ đồng bộ sau khi primary mất kết nối hoàn toàn."
+            explanation: "Sai vì secondary liên tục đồng bộ dữ liệu theo thời gian thực khi primary đang hoạt động bình thường, không chờ tới lúc primary sập."
+          - id: D
+            answer: "Secondary chuyển từng truy vấn đọc thành thao tác ghi mới."
+            explanation: "Sai vì secondary chỉ phát lại (replay) các bản ghi thay đổi từ oplog của primary, không biến truy vấn đọc thành thao tác ghi."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi cấu hình readPreference=secondary, cần lưu ý rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bất kỳ document nào ở secondary đều không có trường _id."
+            explanation: "Sai vì secondary sao chép nguyên vẹn bản ghi từ primary nên mọi document vẫn có đầy đủ trường _id."
+          - id: B
+            answer: "Mọi yêu cầu đọc phải đi qua primary trước khi tới secondary."
+            explanation: "Sai vì với readPreference=secondary, driver gửi trực tiếp truy vấn đọc tới một node secondary phù hợp mà không đi qua primary."
+          - id: C
+            answer: "Dữ liệu đọc có thể lạc hậu do replication lag ở secondary."
+            explanation: "Đúng vì secondary sao chép bất đồng bộ từ primary, nên đọc từ secondary có thể nhận dữ liệu cũ hơn thay đổi vừa commit trên primary (stale read) hoặc thấy dữ liệu chưa đủ chắc chắn nếu readConcern thấp."
+          - id: D
+            answer: "Mọi truy vấn đọc tự trở thành ghi có thể lặp lại khi lỗi mạng."
+            explanation: "Sai vì readPreference=secondary chỉ điều hướng các lệnh đọc (find, aggregate chỉ đọc) chứ không biến chúng thành thao tác ghi."
+        correctAnswerId: C
+      - index: 3
+        question: "Với writeConcern w:\"majority\", xác nhận ghi yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi secondary phải áp dụng dữ liệu trước khi primary ghi."
+            explanation: "Sai vì primary luôn là node đầu tiên thực hiện ghi dữ liệu và phát sinh oplog, sau đó các secondary mới sao chép theo."
+          - id: B
+            answer: "Client phải tự mở transaction riêng cho mọi thao tác insert."
+            explanation: "Sai vì writeConcern áp dụng cho cả thao tác ghi đơn lẻ thông thường lẫn khi commit transaction, không bắt buộc mở transaction cho mọi insert."
+          - id: C
+            answer: "Đủ số thành viên có dữ liệu của replica set xác nhận ghi."
+            explanation: "Đúng vì w:'majority' yêu cầu phần lớn (quá bán) các thành viên có dữ liệu và có quyền bỏ phiếu (voting data-bearing members) trong replica set xác nhận đã ghi dữ liệu trước khi trả thành công cho client."
+          - id: D
+            answer: "Tất cả node cùng cụm sharding phải xác nhận dữ liệu đã ghi."
+            explanation: "Sai vì xác nhận majority chỉ tính trong phạm vi replica set lưu dữ liệu đó (không phải mọi node trên toàn bộ các shard khác nhau) và không đòi hỏi 100% thành viên."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi chọn shard key, đặc điểm nào giúp giảm nguy cơ hotspot?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa tăng tuần tự ở mọi lần insert để mọi ghi tới một shard."
+            explanation: "Sai vì shard key tăng đơn điệu (như timestamp hoặc ObjectId với range-based sharding) dồn toàn bộ lượt chèn mới vào chunk cuối trên một shard duy nhất, tạo ra write hotspot nghiêm trọng."
+          - id: B
+            answer: "Khóa có ít giá trị phân biệt để mỗi nhóm dữ liệu thật lớn."
+            explanation: "Sai vì shard key có độ phân biệt (cardinality) quá thấp tạo ra các jumbo chunk không thể chia nhỏ, gây lệch tải và nghẽn cục bộ."
+          - id: C
+            answer: "Khóa chỉ được sử dụng khi truy vấn toàn collection không lọc."
+            explanation: "Sai vì shard key tốt cần thường xuyên xuất hiện trong các truy vấn lọc để mongos định tuyến chính xác tới ít shard (targeted query) thay vì quét toàn cụm (scatter-gather)."
+          - id: D
+            answer: "Khóa phân bố thao tác ghi hợp lý giữa nhiều phân vùng shard."
+            explanation: "Đúng vì shard key có độ phân biệt cao và tần suất phân tán đều (hoặc dùng hashed shard key khi cần) giúp dàn trải các chunk và tải ghi qua nhiều shard, tránh dồn nghẽn vào một shard."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong cụm sharded MongoDB, mongos có vai trò chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự thay giá trị shard key trên mọi document trước mỗi truy vấn."
+            explanation: "Sai vì mongos không tự ý sửa đổi dữ liệu hay giá trị shard key của document."
+          - id: B
+            answer: "Lưu một bản sao đầy đủ của toàn bộ document thuộc mọi shard."
+            explanation: "Sai vì mongos là tiến trình định tuyến phi trạng thái (chỉ cache metadata định tuyến từ config servers), không lưu trữ dữ liệu document."
+          - id: C
+            answer: "Định tuyến truy vấn tới shard phù hợp theo thông tin định tuyến."
+            explanation: "Đúng vì mongos đóng vai trò query router làm cổng giao tiếp duy nhất cho ứng dụng, đọc metadata phân vùng từ config servers để chuyển truy vấn tới đúng shard mục tiêu và gộp kết quả trả về."
+          - id: D
+            answer: "Thực hiện election để chọn primary mới cho mọi replica set."
+            explanation: "Sai vì quá trình election diễn ra nội bộ giữa các thành viên của từng replica set, không do mongos chủ trì."
+        correctAnswerId: C
+      - index: 6
+        question: "Balancer trong sharded cluster hỗ trợ mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dồn mọi ghi mới về primary của một replica set duy nhất."
+            explanation: "Sai vì mục tiêu của sharding và balancer là phân tán dữ liệu đều ra nhiều shard chứ không dồn về một replica set."
+          - id: B
+            answer: "Loại bỏ mọi index phụ để tăng tốc thao tác chia shard."
+            explanation: "Sai vì balancer không xóa index phụ của người dùng; mỗi shard vẫn duy trì các index cần thiết cho dữ liệu của mình."
+          - id: C
+            answer: "Sao chép liên tục tất cả collection lên mọi máy mongos."
+            explanation: "Sai vì mongos không chứa dữ liệu collection; dữ liệu vẫn nằm trên các shard replica set."
+          - id: D
+            answer: "Phân phối các range dữ liệu giữa các shard bằng di chuyển."
+            explanation: "Đúng vì balancer theo dõi sự chênh lệch phân bố các range/chunk dữ liệu giữa các shard và điều phối việc di chuyển (migration) chunk nền để cân bằng tải lưu trữ."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi cần cập nhật atomically nhiều document cùng giao dịch, MongoDB hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng multi-document transaction trong phiên hỗ trợ giao dịch."
+            explanation: "Đúng vì trên replica set và sharded cluster, MongoDB hỗ trợ multi-document ACID transaction gắn với ClientSession (startTransaction / commitTransaction / abortTransaction) bảo đảm toàn bộ thao tác thành công hoặc hủy cùng lúc."
+          - id: B
+            answer: "Dùng insertMany() mặc định để tất cả insert đều atomic chung."
+            explanation: "Sai vì ngoài transaction, mỗi thao tác ghi trong insertMany() chỉ nguyên tử ở mức từng document riêng lẻ; lỗi ở document sau không hoàn tác document trước."
+          - id: C
+            answer: "Dùng một câu updateMany() để các document cùng commit nguyên tử."
+            explanation: "Sai vì ngoài transaction, updateMany() chỉ nguyên tử trên từng document một chứ không bảo đảm tính nguyên tử gộp tất cả document như một giao dịch."
+          - id: D
+            answer: "Dùng writeConcern=majority để nhiều thao tác tự thành giao dịch."
+            explanation: "Sai vì writeConcern chỉ quy định mức độ xác nhận bền vững (durability) của thao tác ghi, không gom nhiều lệnh rời rạc thành một transaction."
+        correctAnswerId: A
+      - index: 8
+        question: "Cách phân quyền tài khoản ứng dụng MongoDB nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chung role quản trị cụm cho các ứng dụng không liên quan."
+            explanation: "Sai vì dùng chung quyền quản trị khiến một ứng dụng bị xâm nhập có thể truy cập hoặc phá hủy dữ liệu của mọi hệ thống khác trên cụm."
+          - id: B
+            answer: "Gán role chỉ có những quyền cần cho công việc của ứng dụng."
+            explanation: "Đúng vì tuân theo nguyên tắc đặc quyền tối thiểu (least privilege), mỗi ứng dụng nên có tài khoản riêng với role giới hạn đúng database, collection và hành động cần thiết (như readWrite trên một DB cụ thể)."
+          - id: C
+            answer: "Gán role root cho mọi tài khoản để tránh lỗi cấp quyền."
+            explanation: "Sai vì role root trao toàn quyền hệ thống, vi phạm nghiêm trọng an toàn bảo mật và khả năng cô lập rủi ro."
+          - id: D
+            answer: "Tắt authentication trên cụm nội bộ để bỏ qua quá trình xác thực."
+            explanation: "Sai vì tắt xác thực tạo điều kiện cho bất kỳ dịch vụ hoặc người dùng nào truy cập được mạng nội bộ đều có thể đọc xóa dữ liệu tự do."
+        correctAnswerId: B
+      - index: 9
+        question: "Để bảo vệ dữ liệu trên đường truyền giữa ứng dụng và MongoDB, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xác nhận địa chỉ IP máy chủ rồi tắt mọi kiểm tra chứng chỉ."
+            explanation: "Sai vì bỏ qua kiểm tra chứng chỉ TLS khiến kết nối dễ bị tấn công giả mạo máy chủ (MITM) ngay cả khi luồng dữ liệu được mã hóa."
+          - id: B
+            answer: "Bật cơ chế nén BSON và xem kết nối đã được mã hóa đường truyền."
+            explanation: "Sai vì nén mạng (như snappy hoặc zstd) chỉ giảm dung lượng truyền tải chứ không cung cấp tính năng bảo mật hay mã hóa dữ liệu."
+          - id: C
+            answer: "Bật TLS và kiểm tra danh tính máy chủ qua chứng chỉ hợp lệ."
+            explanation: "Đúng vì cấu hình TLS (tls=true) kết hợp xác minh chứng chỉ CA/hostname bảo đảm dữ liệu truyền qua mạng được mã hóa và ứng dụng kết nối đúng cụm MongoDB tin cậy."
+          - id: D
+            answer: "Chỉ mã hóa thông tin kết nối trong file cấu hình ứng dụng."
+            explanation: "Sai vì mã hóa file cấu hình chỉ bảo vệ thông tin tĩnh trên đĩa (at rest), không mã hóa các gói tin truy vấn và dữ liệu truyền qua mạng."
+        correctAnswerId: C
+      - index: 10
+        question: "Khi tích hợp Java MongoDB driver, nên quản lý MongoClient như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái sử dụng MongoClient an toàn đa luồng cho vòng đời ứng dụng."
+            explanation: "Đúng vì MongoClient trong Java driver được thiết kế thread-safe và quản lý sẵn connection pool nội bộ cùng cơ chế giám sát topology (SDAM), nên chỉ cần tạo một thực thể dùng chung suốt vòng đời ứng dụng (hoặc mỗi cấu hình cụm)."
+          - id: B
+            answer: "Khởi tạo MongoClient mới trong mỗi lần truy vấn để tránh cache."
+            explanation: "Sai vì tạo mới MongoClient mỗi truy vấn sẽ khởi tạo lại connection pool, bắt tay TCP/TLS, xác thực và khám phá replica set liên tục, gây rò rỉ tài nguyên và sụt giảm hiệu năng nghiêm trọng."
+          - id: C
+            answer: "Chia một ClientSession dùng chung cho toàn bộ luồng xử lý."
+            explanation: "Sai vì khác với MongoClient, ClientSession không an toàn cho nhiều luồng dùng đồng thời (not thread-safe) và gắn với ngữ cảnh giao dịch/phiên cụ thể."
+          - id: D
+            answer: "Đóng MongoClient sau từng thao tác insert hoặc find trong service."
+            explanation: "Sai vì đóng MongoClient sẽ hủy toàn bộ connection pool nội bộ, khiến các thao tác sau thất bại hoặc buộc phải tạo lại client tốn kém."
+        correctAnswerId: A

@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Trạng thái mong muốn, scheduling, vòng đời Pod và Service discovery"
+    questions:
+      - index: 0
+        question: "Deployment khai báo năm replica nhưng sau khi một node lỗi chỉ còn ba Pod hoạt động. Cơ chế nào đưa workload về trạng thái mong muốn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Scheduler trực tiếp tạo một Deployment mới mỗi khi số replica đang chạy bị giảm."
+            explanation: "Sai vì `kube-scheduler` chỉ gán Pod đang Pending vào node phù hợp, không tự tạo Deployment hay đối tượng Pod mới."
+          - id: "B"
+            answer: "Kubelet tự sửa trường replicas của Deployment theo số Pod hiện còn trên node."
+            explanation: "Sai vì `kubelet` chỉ báo cáo trạng thái Pod và node về API server, không tự giảm trường `spec.replicas` của Deployment khi mất node."
+          - id: "C"
+            answer: "ReplicaSet tạo Pod thay thế, còn scheduler chọn node phù hợp cho những Pod mới."
+            explanation: "Đúng vì vòng lặp đối soát (reconciliation loop) của ReplicaSet controller phát hiện số Pod thực tế (3) thấp hơn số mong muốn (5) nên tạo 2 Pod mới, sau đó scheduler chọn node còn đủ tài nguyên để đặt các Pod đó."
+          - id: "D"
+            answer: "Service tạo các Pod thay thế từ EndpointSlice khi một endpoint không còn sẵn sàng."
+            explanation: "Sai vì `Service` và `EndpointSlice` chỉ định tuyến lưu lượng tới các Pod đang sẵn sàng theo label selector, không quản lý hay tạo Pod thay thế."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một Pod Pending dù mức CPU thực dùng của node thấp; sự kiện cho biết không node nào đủ memory request. Cách giải thích nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Scheduler so resource requests với allocatable còn lại, không chỉ mức dùng thực tế."
+            explanation: "Đúng vì khi lập lịch, `kube-scheduler` kiểm tra tổng `requests` đã đặt trước trên node so với dung lượng `allocatable` còn lại để bảo đảm cam kết tài nguyên, chứ không dựa vào mức sử dụng tức thời đang thấp."
+          - id: "B"
+            answer: "Scheduler xét resource limits so với CPU dùng trung bình trong vài phút gần nhất."
+            explanation: "Sai vì `limits` là trần tiêu thụ tối đa khi container chạy trên node; quá trình lọc node (filtering) của scheduler tính theo `requests`, không dùng `limits` hay CPU trung bình."
+          - id: "C"
+            answer: "Kubelet dùng readiness probe để chọn node thích hợp trước khi tạo đối tượng Pod."
+            explanation: "Sai vì `kubelet` chỉ thực thi readiness probe sau khi Pod đã được gán vào node và container đã khởi chạy, không tham gia chọn node."
+          - id: "D"
+            answer: "Service chọn node dựa trên số endpoint Ready trước khi scheduler đưa ra quyết định."
+            explanation: "Sai vì `Service` không tham gia quy trình lập lịch (scheduling) của Pod."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Pod của API bị xóa thủ công, trong khi Deployment vẫn khai báo ba replica. Điều gì thường xảy ra tiếp theo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "API server phục hồi đúng đối tượng Pod đã xóa và giữ nguyên UID cũ của Pod."
+            explanation: "Sai vì Pod là đối tượng phù du (ephemeral); một khi bị xóa, API server không khôi phục lại Pod cũ hay giữ nguyên UID cũ."
+          - id: "B"
+            answer: "Scheduler khôi phục container cũ vào cùng node mà không tạo một đối tượng Pod mới."
+            explanation: "Sai vì scheduler không khôi phục container cũ; việc tạo lại hoàn toàn một Pod mới do controller (ReplicaSet) đảm nhiệm."
+          - id: "C"
+            answer: "Service sinh một Pod mới để duy trì số endpoint theo cấu hình của Service."
+            explanation: "Sai vì `Service` chỉ theo dõi danh sách endpoint phù hợp selector, không có chức năng tạo mới Pod."
+          - id: "D"
+            answer: "ReplicaSet tạo Pod thay thế có danh tính mới để đáp ứng số replica mong muốn."
+            explanation: "Đúng vì ReplicaSet phát hiện thiếu replica so với khai báo `replicas: 3` của Deployment nên tạo một Pod mới hoàn toàn với tên và UID mới."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Service dùng selector app=orders nhưng các Pod mới được đổi nhãn thành app=checkout. Hệ quả nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Service không chọn được Pod mới làm endpoint dù địa chỉ ClusterIP vẫn còn tồn tại."
+            explanation: "Đúng vì `Service` giữ địa chỉ `ClusterIP` ổn định dựa trên định nghĩa Service, nhưng tập endpoint được lọc động theo `selector: app=orders`; khi Pod mới đổi nhãn sang `app=checkout`, chúng không còn khớp selector nên bị loại khỏi endpoint."
+          - id: "B"
+            answer: "Kubernetes tự đổi selector của Service theo nhãn mới nhất trên các Deployment."
+            explanation: "Sai vì Kubernetes không bao giờ tự động sửa `spec.selector` của Service theo nhãn thay đổi trên Deployment."
+          - id: "C"
+            answer: "ClusterIP sẽ tự chuyển thành địa chỉ IP của Pod đầu tiên thuộc Deployment mới."
+            explanation: "Sai vì `ClusterIP` là IP ảo của Service do control plane cấp phát, không tự biến thành IP của một Pod cụ thể."
+          - id: "D"
+            answer: "Kubelet sẽ chuyển lưu lượng tới mọi Pod Ready mà không cần xét selector của Service."
+            explanation: "Sai vì lưu lượng qua Service chỉ được `kube-proxy` (hoặc CNI/eBPF) định tuyến tới các endpoint khớp selector và đạt trạng thái Ready."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Probes, lưu trữ bền vững, Rolling Update và NetworkPolicy"
+    questions:
+      - index: 0
+        question: "Ứng dụng còn chạy nhưng tạm mất kết nối database, có thể phục hồi mà không cần khởi động lại. Probe nào phù hợp để ngừng nhận lưu lượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liveness thất bại để bắt container khởi động lại cho tới khi database sẵn sàng."
+            explanation: "Sai vì nếu `livenessProbe` thất bại, `kubelet` sẽ khởi động lại container; trong khi ứng dụng chỉ mất kết nối DB tạm thời và không bị treo tiến trình, việc restart liên tục chỉ làm mất trạng thái và chậm phục hồi."
+          - id: "B"
+            answer: "Readiness thất bại để Pod tạm ngừng nhận lưu lượng qua endpoint của Service."
+            explanation: "Đúng vì `readinessProbe` kiểm soát việc Pod có được đưa vào danh sách endpoint của Service hay không; khi mất kết nối DB tạm thời, readiness fail giúp Service ngừng gửi traffic tới Pod đó cho tới khi kết nối hồi phục."
+          - id: "C"
+            answer: "Startup thất bại liên tục để ngăn Pod nhận request trong suốt vòng đời ứng dụng."
+            explanation: "Sai vì `startupProbe` chỉ chạy trong giai đoạn khởi động ban đầu để bảo vệ container khởi động chậm khỏi bị `livenessProbe` giết sớm, sau khi thành công sẽ ngừng chạy."
+          - id: "D"
+            answer: "Heartbeat của node thất bại để chuyển mọi Pod sang node khác khi database lỗi."
+            explanation: "Sai vì node heartbeat phản ánh tình trạng kết nối của cả worker node với control plane, không dùng cho lỗi phụ thuộc DB của từng ứng dụng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một Pod xử lý báo cáo cần giữ dữ liệu qua các lần tạo lại Pod. Nhận định nào đúng về PersistentVolumeClaim?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PVC lưu bản sao image trên node để các Pod mới không cần tải lại từ registry."
+            explanation: "Sai vì container image được kubelet/container runtime quản lý trong image cache cục bộ trên node, không phải chức năng của PersistentVolumeClaim (PVC)."
+          - id: "B"
+            answer: "PVC đồng bộ tệp ứng dụng vào ConfigMap và phục hồi chúng mỗi khi Pod khởi chạy."
+            explanation: "Sai vì ConfigMap dùng để chứa cấu hình tĩnh kích thước nhỏ dưới dạng cặp key-value, không phải nơi PVC đồng bộ tệp dữ liệu lớn của Pod."
+          - id: "C"
+            answer: "PVC yêu cầu tài nguyên lưu trữ để Pod gắn volume có vòng đời độc lập với Pod."
+            explanation: "Đúng vì PVC đóng vai trò yêu cầu lưu trữ được gắn vào PersistentVolume (PV) tách rời khỏi vòng đời của Pod, nhờ đó dữ liệu báo cáo vẫn được giữ lại khi Pod bị xóa hoặc lập lịch sang phiên bản mới."
+          - id: "D"
+            answer: "PVC tự sao chép dữ liệu tới mọi availability zone nhờ định danh Pod ổn định."
+            explanation: "Sai vì PVC không tự nhân bản dữ liệu đa availability zone; khả năng đa vùng phụ thuộc vào loại StorageClass/backend lưu trữ bên dưới, không tự có nhờ tên Pod."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Deployment có 10 replica, maxSurge=2 và maxUnavailable=1. Bỏ qua Pod đang chấm dứt, cặp giới hạn nào đúng khi rolling update?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tối đa 11 Pod trong rollout và tối thiểu 8 Pod phải ở trạng thái Available."
+            explanation: "Sai vì `maxSurge=2` cho phép tối đa 10 + 2 = 12 Pod, còn `maxUnavailable=1` yêu cầu tối thiểu 10 - 1 = 9 Pod Available."
+          - id: "B"
+            answer: "Tối đa 10 Pod trong rollout và tối thiểu 9 Pod phải ở trạng thái Available."
+            explanation: "Sai vì với `maxSurge=2`, tổng số Pod (bỏ qua Pod đang terminating) được phép lên tới 12 chứ không bị giới hạn ở 10."
+          - id: "C"
+            answer: "Tối đa 12 Pod trong rollout và tối thiểu 8 Pod phải ở trạng thái Available."
+            explanation: "Sai vì `maxUnavailable=1` trên Deployment 10 replica bảo đảm ít nhất 10 - 1 = 9 Pod luôn ở trạng thái Available, không phải 8."
+          - id: "D"
+            answer: "Tối đa 12 Pod khi rollout, với ít nhất 9 Pod vẫn ở trạng thái Available."
+            explanation: "Đúng vì tổng số Pod tối đa khi rolling update là `replicas + maxSurge = 10 + 2 = 12`, và số Pod Available tối thiểu phải duy trì là `replicas - maxUnavailable = 10 - 1 = 9`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Namespace có NetworkPolicy chặn egress mặc định. Pod vẫn Ready nhưng không phân giải được tên miền qua DNS. Giải thích nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Readiness không thể thành công nếu DNS bị chặn, kể cả probe không truy cập DNS."
+            explanation: "Sai vì `readinessProbe` thường kiểm tra nội bộ (ví dụ HTTP `/healthz` trên localhost hoặc TCP socket của chính Pod) nên vẫn thành công bình thường dù egress ra DNS bị chặn."
+          - id: "B"
+            answer: "Egress tới DNS có thể bị chặn; Pod Ready không chứng minh DNS đang thông suốt."
+            explanation: "Đúng vì NetworkPolicy mặc định chặn egress có thể chặn luôn kết nối UDP/TCP cổng 53 tới CoreDNS nếu chưa có rule cho phép, trong khi readiness probe không phụ thuộc DNS vẫn báo Pod Ready."
+          - id: "C"
+            answer: "Các gói DNS luôn vượt qua NetworkPolicy nếu máy chủ DNS nằm trong kube-system."
+            explanation: "Sai vì gói tin DNS đi tới CoreDNS trong `kube-system` vẫn chịu sự kiểm soát của NetworkPolicy egress gắn trên Pod nguồn; cần mở rule egress tới cổng 53 (và namespace/pod của CoreDNS)."
+          - id: "D"
+            answer: "Pod bị chặn egress sẽ mất IP nên readiness probe không thể chạy thành công."
+            explanation: "Sai vì NetworkPolicy chỉ lọc lưu lượng mạng ra/vào Pod ở mức tầng 3/4, không làm mất địa chỉ IP của Pod hay chặn kubelet gọi readiness probe."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Autoscaling (HPA), ResourceQuota, RBAC và PodDisruptionBudget"
+    questions:
+      - index: 0
+        question: "HPA theo CPU utilization của các Pod có một container. CPU request tăng gấp đôi, CPU thực dùng giữ nguyên. Điều gì xảy ra với utilization?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Utilization tăng gấp đôi vì scheduler dự phòng nhiều CPU hơn trước khi đặt Pod."
+            explanation: "Sai vì CPU utilization của HPA được tính bằng tỷ lệ phần trăm giữa mức sử dụng thực tế và `requests.cpu`; khi mẫu số (`requests`) tăng gấp đôi còn tử số giữ nguyên thì tỷ lệ giảm một nửa chứ không tăng gấp đôi."
+          - id: "B"
+            answer: "Utilization giữ nguyên vì HPA chỉ so CPU đang dùng với CPU limit của container."
+            explanation: "Sai vì HPA tính phần trăm utilization dựa trên `resources.requests.cpu`, không phải `resources.limits.cpu`."
+          - id: "C"
+            answer: "Utilization không thể đo vì HPA loại mọi Pod vừa thay đổi resource requests."
+            explanation: "Sai vì HPA vẫn đọc metric sử dụng từ Metrics Server và chia cho giá trị `requests.cpu` mới của các Pod hiện hành."
+          - id: "D"
+            answer: "Utilization có xu hướng giảm một nửa vì CPU sử dụng được so với CPU request."
+            explanation: "Đúng vì công thức CPU utilization của HPA là `CPU thực dùng / CPU request`; khi CPU thực dùng không đổi mà `CPU request` tăng gấp đôi, tỷ lệ utilization giảm còn một nửa và có thể khiến HPA scale in nếu dưới ngưỡng mục tiêu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "API server từ chối tạo thêm Pod với lỗi exceeded quota dù cluster còn node rảnh. Nhận định nào là chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ResourceQuota giới hạn tổng requests hoặc số lượng đối tượng trong namespace."
+            explanation: "Đúng vì `ResourceQuota` áp đặt giới hạn tổng `requests`/`limits` hoặc số lượng đối tượng (như số Pod) ở phạm vi từng namespace; dù cluster còn node rảnh, API server vẫn từ chối tạo Pod mới nếu namespace vượt quota."
+          - id: "B"
+            answer: "HPA tự chuyển các Pod mới sang namespace khác khi namespace cũ đã hết quota."
+            explanation: "Sai vì HPA chỉ điều chỉnh số replica của workload trong chính namespace đó, không có cơ chế tự di chuyển Pod sang namespace khác."
+          - id: "C"
+            answer: "Kubelet tăng quota tự động khi tổng allocatable trên các node còn đủ tài nguyên."
+            explanation: "Sai vì `kubelet` chỉ quản lý tài nguyên trên từng node, không có quyền hay chức năng tự nới rộng `ResourceQuota` của namespace."
+          - id: "D"
+            answer: "ServiceAccount được phép tạo Pod có thể bỏ qua ResourceQuota của namespace."
+            explanation: "Sai vì `ResourceQuota` là chính sách kiểm soát ở admission control áp dụng cho mọi yêu cầu tạo đối tượng trong namespace, ServiceAccount có quyền tạo Pod vẫn bị chặn khi hết quota."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Controller dùng ServiceAccount ops-bot tại namespace dev và chỉ cần quyền đọc Pod ở dev. Cách cấp RBAC nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn ClusterRoleBinding cho ops-bot để đọc mọi Pod trong toàn bộ các namespace."
+            explanation: "Sai vì `ClusterRoleBinding` cấp quyền ở phạm vi toàn cụm (mọi namespace), vi phạm nguyên tắc đặc quyền tối thiểu khi `ops-bot` chỉ cần đọc Pod trong `dev`."
+          - id: "B"
+            answer: "Gắn RoleBinding cho ops-bot với quyền cập nhật Deployment thay vì đọc Pod."
+            explanation: "Sai vì gán quyền cập nhật Deployment cấp thừa quyền ghi không cần thiết và lại thiếu quyền đọc Pod mà controller cần."
+          - id: "C"
+            answer: "Role cho get/list/watch Pod ở dev, cùng RoleBinding liên kết Role với ops-bot."
+            explanation: "Đúng vì tạo `Role` giới hạn các động từ `get`, `list`, `watch` trên tài nguyên `pods` trong namespace `dev` rồi gắn qua `RoleBinding` cho `ServiceAccount` `ops-bot` bảo đảm đúng phạm vi quyền tối thiểu."
+          - id: "D"
+            answer: "Tạo Role đọc Pod ở dev để quyền tự động mở rộng sang mọi namespace khác."
+            explanation: "Sai vì `Role` và `RoleBinding` chỉ có hiệu lực trong đúng namespace nơi chúng được tạo (`dev`), không tự động mở rộng sang namespace khác."
+        correctAnswerId: "C"
+      - index: 3
+        question: "PodDisruptionBudget đặt minAvailable=3 và dịch vụ hiện đúng ba Pod Ready. Điều gì có thể xảy ra khi drain node chứa một Pod đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Drain chắc chắn thành công vì Pod thay thế luôn được lập lịch trước khi eviction."
+            explanation: "Sai vì khi chỉ còn đúng 3 Pod Ready bằng với `minAvailable=3`, mọi yêu cầu eviction trong quá trình `kubectl drain` sẽ làm số Pod Available giảm xuống 2 (vi phạm PDB) nên bị API server từ chối."
+          - id: "B"
+            answer: "PDB chỉ bảo vệ trước node chết đột ngột nên không ảnh hưởng bảo trì chủ động."
+            explanation: "Sai vì `PodDisruptionBudget` được thiết kế đặc biệt để bảo vệ workload trước các gián đoạn tự nguyện (voluntary disruptions) như drain node bảo trì hoặc nâng cấp, chứ không cản được sự cố phần cứng đột ngột."
+          - id: "C"
+            answer: "Scheduler tự giảm minAvailable trong lúc drain rồi đặt lại khi bảo trì hoàn tất."
+            explanation: "Sai vì `kube-scheduler` hay quá trình drain không bao giờ tự ý sửa giảm giá trị `minAvailable` trong PDB của người dùng."
+          - id: "D"
+            answer: "Eviction tự nguyện có thể bị từ chối đến khi đáp ứng được số Pod Available."
+            explanation: "Đúng vì API Eviction kiểm tra PDB trước khi cho phép đuổi Pod; khi số Pod Available đang bằng đúng `minAvailable=3`, eviction bị chặn cho tới khi có thêm Pod thay thế đạt Ready hoặc trạng thái PDB được đáp ứng."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "StatefulSet, Cluster Autoscaler, chẩn đoán rollout và bảo vệ cấu hình"
+    questions:
+      - index: 0
+        question: "Một cơ sở dữ liệu ba replica cần tên mạng ổn định và lưu trữ riêng cho từng replica. Workload controller nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Deployment kết hợp volume dùng chung và một hostname duy nhất cho toàn bộ replica."
+            explanation: "Sai vì các Pod trong Deployment chia sẻ template giống hệt nhau, có tên ngẫu nhiên và không tự cấp PVC riêng biệt ổn định theo từng replica."
+          - id: "B"
+            answer: "StatefulSet với định danh Pod ổn định và mỗi replica có volume claim riêng."
+            explanation: "Đúng vì `StatefulSet` cấp định danh mạng ổn định theo thứ tự (`pod-0`, `pod-1`, `pod-2` kết hợp headless Service) và tạo `PersistentVolumeClaim` riêng cho từng replica qua `volumeClaimTemplates`, phù hợp cho cụm cơ sở dữ liệu."
+          - id: "C"
+            answer: "DaemonSet tạo một Pod database trên mỗi node cho dù chỉ cần ba replica."
+            explanation: "Sai vì `DaemonSet` chạy đúng một Pod trên mỗi node phù hợp điều kiện, không dùng để duy trì cố định ba replica có lưu trữ theo danh tính."
+          - id: "D"
+            answer: "Job tạo lần lượt ba Pod rồi kết thúc sau khi các Pod bắt đầu chạy database."
+            explanation: "Sai vì `Job` dành cho tác vụ chạy hữu hạn tới khi hoàn thành (completion) rồi dừng, không dùng cho dịch vụ cơ sở dữ liệu chạy liên tục."
+        correctAnswerId: "B"
+      - index: 1
+        question: "HPA muốn tăng từ sáu lên mười hai replica nhưng Pod mới Pending vì không còn node đủ requests. Thành phần nào có thể mở rộng số node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cluster Autoscaler hoặc bộ tự cấp node tương đương, nếu hạ tầng có đủ quota."
+            explanation: "Đúng vì `Cluster Autoscaler` (hoặc Karpenter/node autoscaler tương đương) theo dõi các Pod ở trạng thái `Pending` do thiếu tài nguyên và tự động yêu cầu cloud/hạ tầng cấp thêm node mới nếu nhóm node còn hạn mức quota."
+          - id: "B"
+            answer: "CoreDNS khi số endpoint của Service vượt quá số địa chỉ mà DNS có thể trả về."
+            explanation: "Sai vì `CoreDNS` chỉ đảm nhiệm phân giải tên miền nội bộ trong cluster, không có khả năng cấp phát node hạ tầng."
+          - id: "C"
+            answer: "NetworkPolicy controller khi phát hiện Pod Pending chưa có địa chỉ IP để kết nối."
+            explanation: "Sai vì `NetworkPolicy controller` chỉ cấu hình luật mạng cho Pod trên các node hiện có, không xử lý cấp phát node mới."
+          - id: "D"
+            answer: "Deployment controller trực tiếp cấp máy ảo mới mỗi khi chưa đặt được Pod lên node."
+            explanation: "Sai vì `Deployment controller` chỉ quản lý ReplicaSet và khai báo số lượng Pod, không giao tiếp trực tiếp với API cloud để tạo máy ảo/node."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Rollout của Deployment kẹt vì Pod mới không qua readiness, trong khi Pod cũ vẫn Ready. Dữ liệu nào giúp chẩn đoán đúng tiến độ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ trạng thái ClusterIP và lượng truy vấn DNS đã gửi tới namespace trong kỳ."
+            explanation: "Sai vì trạng thái `ClusterIP` và lưu lượng DNS không cho biết tiến độ tạo Pod mới hay lý do container không vượt qua readiness probe."
+          - id: "B"
+            answer: "Chỉ số image được cache tại node cùng thời gian tải từ registry của từng Pod."
+            explanation: "Sai vì khi image đã kéo xong và container đã chạy nhưng fail readiness, dữ liệu cache image không giải thích được nguyên nhân lỗi sức khỏe bên trong Pod."
+          - id: "C"
+            answer: "Replica mong muốn, đã cập nhật, khả dụng, kèm events và tình trạng probe Pod."
+            explanation: "Đúng vì kiểm tra bộ ba số liệu trạng thái Deployment (`desired`, `updated`, `available` replicas) cho thấy rollout đang kẹt ở đâu, kết hợp `kubectl describe` xem `Events` và kết quả `readinessProbe` của Pod mới sẽ xác định chính xác nguyên nhân thất bại."
+          - id: "D"
+            answer: "Số lượng Secret của namespace cùng tuổi PVC đang được workload sử dụng."
+            explanation: "Sai vì số lượng Secret hay tuổi của PVC không phản ánh tiến trình rollout hay trạng thái probe hiện tại của Pod mới."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nhóm lưu khóa truy cập đối tác trong ConfigMap vì chỉ có Pod nội bộ sử dụng. Nhận định nào đúng về bảo vệ dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ConfigMap tự mã hóa dữ liệu và chỉ giải mã khi tiến trình bên trong Pod đọc tệp."
+            explanation: "Sai vì `ConfigMap` lưu dữ liệu cấu hình dạng văn bản thuần (plaintext) trong API object, không tự mã hóa theo từng tiến trình Pod."
+          - id: "B"
+            answer: "ConfigMap không dành cho bí mật; phải kiểm soát quyền đọc và dữ liệu lưu trữ."
+            explanation: "Đúng vì `ConfigMap` không được thiết kế để chứa thông tin nhạy cảm như khóa truy cập đối tác; cần dùng `Secret` (hoặc secret manager ngoài) đi kèm phân quyền RBAC chặt chẽ và mã hóa dữ liệu lưu trữ (`etcd` encryption at rest)."
+          - id: "C"
+            answer: "ConfigMap chỉ nằm trong bộ nhớ Pod nên không thể truy cập thông qua API server."
+            explanation: "Sai vì `ConfigMap` được lưu trữ trong `etcd` và truy xuất qua API server, bất kỳ tài khoản nào có quyền đọc ConfigMap trong namespace đều có thể xem nội dung."
+          - id: "D"
+            answer: "ConfigMap tự cấp quyền riêng cho từng khóa mà không cần kiểm soát quyền RBAC."
+            explanation: "Sai vì `ConfigMap` không có cơ chế phân quyền theo từng khóa riêng lẻ; mọi quyền truy cập đều kiểm soát ở mức đối tượng thông qua RBAC."
+        correctAnswerId: "B"

@@ -1,0 +1,892 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế Counter và ý nghĩa vận hành của bộ đếm"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ đặt hàng vẫn báo tiến trình khỏe và CPU thấp nhưng khách hàng liên tục phản ánh không tạo được đơn; dashboard chỉ có metric hạ tầng mà không có tín hiệu về thành công của thao tác nghiệp vụ."
+        resolve: "Bổ sung metric nghiệp vụ như Counter đếm đơn hàng theo trạng thái kết quả (thành công, thất bại, từ chối hợp lệ) và đặt cảnh báo trên tỷ lệ tạo đơn thành công thay vì chỉ dựa vào CPU hoặc liveness probe. Cách này áp dụng bắt buộc cho mọi luồng nghiệp vụ quan trọng vì tiến trình còn sống không đồng nghĩa chức năng đang phục vụ đúng."
+        knowledge: "Metric hạ tầng (CPU, RAM, HTTP healthcheck) chỉ đo trạng thái sống của tiến trình, trong khi khả năng tạo giá trị cho người dùng nằm ở metric nghiệp vụ (business/functional metrics) gắn kết quả đầu ra thực tế của quy trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm triển khai metrics cho một ứng dụng Java nhưng mỗi đội đo request theo cách riêng; khi ghép dashboard giữa gateway và backend, số lượng giao dịch hoàn tất cao hơn số yêu cầu người dùng thực sự gửi."
+        resolve: "Thống nhất định nghĩa điểm đo và quy ước đặt tên theo từng tầng: tách riêng metric tại API gateway và metric hoàn tất nghiệp vụ ở backend thay vì cộng chung thành một con số giao dịch. Khi đối soát luồng end-to-end, chọn một nguồn chuẩn (single source of truth) gắn với trạng thái cam kết cuối cùng."
+        knowledge: "Đo cùng một giao dịch ở nhiều tầng rồi cộng gộp sẽ gây đếm lặp (double counting) do mỗi request đi qua cả gateway lẫn backend, thậm chí phát sinh nhiều call nội bộ hoặc retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng Spring Boot ghi số request HTTP thành Counter nhưng dashboard vẽ trực tiếp giá trị tích lũy; biểu đồ luôn tăng ngay cả khi traffic đã giảm gần về không."
+        resolve: "Không vẽ trực tiếp giá trị thô của Counter lên dashboard; thay bằng hàm tính tốc độ biến thiên như rate() hoặc increase() theo cửa sổ thời gian phù hợp (ví dụ 1m hoặc 5m). Áp dụng quy tắc này cho mọi Counter đơn điệu để nhìn rõ lưu lượng thực tế tăng hay giảm theo thời gian."
+        knowledge: "Counter là bộ đếm tích lũy đơn điệu chỉ tăng hoặc đặt lại về 0 khi tiến trình khởi động lại, nên giá trị tuyệt đối luôn tăng theo thời gian và chỉ phản ánh lưu lượng khi lấy đạo hàm theo thời gian bằng rate() hoặc irate()."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Counter tổng số đơn thành công trong một pod trở về không khi pod khởi động lại; dashboard lấy hiệu giữa hai điểm liền nhau nên xuất hiện số đơn được xử lý âm."
+        resolve: "Thay phép trừ hiệu số trực tiếp giữa hai mẫu liên tiếp bằng hàm rate() hoặc increase() của hệ thống TSDB vốn có cơ chế phát hiện và bù counter reset. Khi cần đối chiếu tổng lũy kế dài hạn bất chấp pod restart, giữ bản ghi từ nguồn bền vững hoặc dùng recording rule cộng dồn hợp lệ."
+        knowledge: "Khi pod khởi động lại, Counter trong bộ nhớ bị reset về 0 làm phép trừ thuần túy tạo giá trị âm giả; các hàm chuyên dụng như rate()/increase() nhận diện lần giảm giữa hai scrape để coi là reset và tiếp tục tính đúng phần tăng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành muốn biểu diễn số công việc đang chờ nhưng lại dùng Counter chỉ tăng mỗi khi có job mới; khi worker xử lý xong backlog, chỉ số vẫn tiếp tục tăng."
+        resolve: "Chuyển chỉ số số lượng công việc đang chờ sang kiểu Gauge thay vì Counter, tăng khi job vào hàng đợi và giảm khi worker lấy hoặc xử lý xong (hoặc đọc trực tiếp độ sâu queue từ broker). Counter chỉ nên giữ để đo riêng hai luồng tốc độ: số job đã đẩy vào và số job đã xử lý."
+        knowledge: "Counter chỉ biểu diễn đại lượng tích lũy theo thời gian, còn số item hiện hữu tại một thời điểm (như backlog đang chờ) là trạng thái tức thời có thể tăng lẫn giảm nên bắt buộc dùng Gauge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng cập nhật Counter thành công ở bước nhận yêu cầu lẫn bước hoàn thành giao dịch; sau đợt mở bán, metric ghi nhận gấp đôi lượng đơn được tạo trong cơ sở dữ liệu."
+        resolve: "Tách rạch ròi hai Counter cho hai sự kiện khác nhau: một Counter đếm lượt tiếp nhận request và một Counter chỉ tăng đúng một lần tại điểm giao dịch được xác nhận thành công (hoặc dùng một Counter chung kèm label stage/outcome). Áp dụng chặt trong các luồng tạo đơn có bước trung gian để tránh báo cáo phồng dữ liệu."
+        knowledge: "Cập nhật cùng một Counter thành công ở nhiều giai đoạn của một giao dịch sẽ phá vỡ tính nhất quán 1-1 giữa số lần tăng và số thực thể nghiệp vụ thực tế được tạo ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm đặt tên một Counter là orders_failed_total nhưng chỉ tăng ở nhánh exception; những trường hợp trả lỗi nghiệp vụ có xử lý không được ghi nhận nên số thất bại thấp hơn thực tế."
+        resolve: "Đặt lệnh tăng Counter thất bại tại một điểm thoát thống nhất của tầng xử lý kết quả hoặc ở mọi nhánh trả lỗi (bao gồm cả ngoại lệ kỹ thuật lẫn lỗi nghiệp vụ được xử lý êm), phân biệt nguyên nhân bằng label error_type có tập giá trị kiểm soát. Chỉ loại trừ khi đội ngũ chủ động định nghĩa metric riêng cho lỗi hệ thống và lỗi nghiệp vụ."
+        knowledge: "Nếu Counter lỗi chỉ nằm trong khối catch exception, các trường hợp từ chối nghiệp vụ trả về bình thường qua return/response sẽ bị bỏ sót, làm đánh giá sai mức độ thất bại thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng tính tổng byte gửi đi bằng Counter nhưng nhánh retry cộng lại cả payload cũ; trong giờ mạng chập chờn, mức sử dụng băng thông ước tính từ metric cao hơn số byte thực trên đường truyền."
+        resolve: "Phân tách rõ ý định đo: nếu muốn đo băng thông mạng thực tiêu thụ, tính cả byte của lần gửi đầu và các lần retry nhưng gắn nhãn attempt_type=initial|retry; nếu muốn đo dữ liệu nghiệp vụ hữu ích, chỉ cộng payload khi truyền thành công lần cuối. Khi điều tra mạng chập chờn, giữ nhãn phân biệt để thấy tỷ lệ băng thông lãng phí do retry."
+        knowledge: "Retry làm tổng lưu lượng truyền thực trên đường dây lớn hơn khối lượng dữ liệu nghiệp vụ thuần túy (goodput); gộp chung không phân biệt sẽ làm sai lệch cả ước lượng băng thông mạng lẫn sản lượng dữ liệu hữu ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong hệ thống xử lý thanh toán, nhiều thread cập nhật một biến đếm tự viết không đồng bộ; tổng số giao dịch metric thấp hơn số bản ghi thanh toán ở cuối ngày."
+        resolve: "Thay biến đếm tự viết không đồng bộ bằng Counter thread-safe của thư viện metrics chuẩn (như AtomicLong/LongAdder trong Micrometer hoặc OpenTelemetry) để đảm bảo tăng nguyên tử dưới tải đa luồng. Tránh tự đồng bộ bằng lock nặng trên đường hot path vì sẽ gây contention và giảm thông lượng."
+        knowledge: "Cập nhật biến đếm dùng chung không nguyên tử trong môi trường đa luồng gây race condition (lost update), khiến giá trị metric luôn có xu hướng thấp hơn số giao dịch thực tế đã hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm làm mới một Counter theo từng ngày bằng cách đặt về không lúc nửa đêm; đồ thị tốc độ request của hệ thống có các đột biến bất thường ngay thời điểm chuyển ngày."
+        resolve: "Loại bỏ hoàn toàn logic tự reset Counter về 0 theo lịch nửa đêm trong mã nguồn ứng dụng, để Counter tăng liên tục suốt vòng đời tiến trình và tính sản lượng theo ngày bằng hàm increase(...[24h]) hoặc truy vấn tổng hợp theo múi giờ ở lớp query. Việc reset thủ công chỉ làm nhiễu đồ thị rate khi hệ thống phân biệt nhầm với restart."
+        knowledge: "Trong mô hình TSDB như Prometheus, Counter chỉ được phép về 0 khi tiến trình khởi động lại; reset định kỳ bằng code ứng dụng tạo ra điểm nhảy nhân tạo tại ranh giới ngày, làm sai lệch phép tính rate()/increase() nếu khoảng thời gian cắt qua thời điểm reset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một dịch vụ ghi hai Counter cho tổng request và tổng lỗi từ các hook khác nhau; khi timeout xảy ra tại proxy trước khi vào ứng dụng, error rate được tính thấp hơn số lỗi mà client nhìn thấy."
+        resolve: "Đo cả hai Counter (tổng request và tổng lỗi) ở cùng một điểm quan sát ngoài cùng mà khách hàng chạm tới (như API gateway hoặc ingress proxy) hoặc bổ sung metric lỗi từ tầng proxy vào công thức error rate tổng. Chỉ số chỉ ở tầng ứng dụng phù hợp để debug nội bộ, không đủ đại diện góc nhìn người dùng."
+        knowledge: "Lỗi xảy ra ở tầng trước ứng dụng (timeout tại proxy, TLS handshake fail, rate limit ở gateway) không bao giờ chạm tới hook trong code dịch vụ, nên tử số và mẫu số đặt lệch tầng sẽ làm sai lệch error rate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Counter sự kiện nghiệp vụ được phát chỉ sau khi ghi vào Kafka, trong khi hệ thống báo cáo đối chiếu số sự kiện đã được worker tiêu thụ; hai nguồn dữ liệu liên tục chênh lệch trong giờ cao điểm."
+        resolve: "Đặt tên và ngữ nghĩa rõ ràng cho Counter ở phía producer (events_published_total) tách biệt với Counter ở phía consumer (events_consumed_total), đồng thời bổ sung metric consumer lag để theo dõi độ trễ tiêu thụ trong giờ cao điểm. Không dùng trực tiếp số sự kiện vừa publish để đối chiếu với số bản ghi đã xử lý xong."
+        knowledge: "Trong kiến trúc bất đồng bộ qua message broker như Kafka, thời điểm ghi vào hàng đợi và thời điểm worker xử lý xong luôn có độ trễ; hai Counter ở hai đầu đo hai giai đoạn khác nhau của đường ống dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Ứng dụng trả HTTP 202 ngay sau khi nhận tác vụ bất đồng bộ; Counter response 2xx vẫn tăng khi worker sau đó không xử lý được đơn, khiến báo cáo thành công theo HTTP khác kết quả nghiệp vụ."
+        resolve: "Tách hai chỉ số riêng biệt: Counter tiếp nhận HTTP 202 (requests_accepted_total) để theo dõi cửa ngõ API, và Counter kết quả xử lý bất đồng bộ (orders_finalized_total theo trạng thái succeeded/failed) tại worker để báo cáo tỷ lệ thành công nghiệp vụ. Điều này bắt buộc với mọi API bất đồng bộ để tránh ảo giác thành công từ mã 202."
+        knowledge: "HTTP 202 Accepted chỉ xác nhận hệ thống đã nhận yêu cầu vào hàng đợi, không bảo đảm giao dịch nghiệp vụ phía sau sẽ thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Gauge, đơn vị và tổng hợp trạng thái tức thời"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ phát Gauge cho số kết nối database đang mở nhưng tiến trình chỉ cập nhật khi kết nối được tạo; sau khi kết nối đóng, Gauge vẫn giữ giá trị cao."
+        resolve: "Bổ sung thao tác giảm Gauge tại đúng callback/hook đóng kết nối (kể cả khi đóng do timeout hoặc lỗi), hoặc chuyển sang ObservableGauge đọc trực tiếp kích thước pool kết nối từ connection pool manager mỗi kỳ thu thập. Cách dùng ObservableGauge bền vững hơn vì tự động khớp trạng thái thực và không bị rò rỉ giá trị."
+        knowledge: "Gauge biểu diễn trạng thái hiện thời nên mọi đường đi thay đổi trạng thái (tạo mới và giải phóng) đều phải phản ánh đối xứng, hoặc giá trị phải được lấy trực tiếp từ nguồn chân lý tại thời điểm scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống quản lý kho dùng Gauge biểu diễn lượng hàng tồn; hai pod phục vụ cùng một kho đều xuất Gauge giống nhau và dashboard cộng chúng thành tồn kho gấp đôi."
+        resolve: "Không lấy metric mức tồn kho chung từ từng pod web rồi sum lại; chuyển sang một exporter chuyên trách (single collector) truy vấn kho trung tâm một lần, hoặc gán nhãn warehouse_id và trên dashboard dùng phép tổng hợp max/avg theo cụm thay vì sum qua các pod. Cách single exporter sạch hơn vì tránh thu thập trùng lặp trên mọi replica."
+        knowledge: "Trạng thái của tài nguyên dùng chung toàn cục (shared state) khi được nhiều pod báo cáo giống hệt nhau sẽ bị nhân bội theo số replica nếu dùng phép tổng hợp sum() theo chiều instance/pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một worker đo số tác vụ đang chạy bằng Gauge nhưng không giảm khi một tác vụ kết thúc bằng exception; số việc đang chạy tăng qua từng ngày dù thread pool đã rảnh."
+        resolve: "Đặt lời gọi giảm Gauge trong khối try/finally (hoặc cơ chế tương đương như Defer/Scope guard) bao quanh toàn bộ vòng đời thực thi tác vụ để bảo đảm luôn giảm dù tác vụ ném exception. Song song đó, ưu tiên dùng ObservableGauge gắn trực tiếp với active count của executor/thread pool nếu runtime hỗ trợ."
+        knowledge: "Nếu Gauge tăng trước khi chạy tác vụ nhưng chỉ giảm ở nhánh thành công, mỗi ngoại lệ xảy ra sẽ để lại một đơn vị trôi dạt (gauge drift) khiến metric sai lệch tích lũy theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm dùng Gauge để thể hiện độ sâu hàng đợi trên từng pod, nhưng hàng đợi được chia sẻ ở Redis; dashboard sum các Gauge cho tất cả pod khiến backlog bị nhân lên theo số replica."
+        resolve: "Gỡ bỏ việc xuất metric độ sâu hàng đợi Redis từ bên trong các pod ứng dụng và chuyển sang một Redis exporter tập trung duy nhất, hoặc giữ ở ứng dụng với cơ chế leader election để chỉ một bản ghi phát ra. Nếu tạm thời vẫn xuất từ nhiều pod, truy vấn phải chọn max thay vì sum theo pod."
+        knowledge: "Độ sâu của một hàng đợi chia sẻ như Redis là thuộc tính của hàng đợi đó chứ không thuộc từng pod consumer; cộng giá trị quan sát từ nhiều pod chỉ đo nhầm số replica nhân với độ dài hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng xuất nhiệt độ thiết bị từ Gauge theo độ C còn dịch vụ khác sử dụng độ F; dashboard tổng hợp hiển thị mức nhiệt trung bình không có ý nghĩa."
+        resolve: "Chuẩn hóa toàn bộ dịch vụ về một đơn vị SI thống nhất trước khi xuất metric (ví dụ độ C, thể hiện rõ trong tên metric hoặc thuộc tính unit), hoặc thực hiện quy đổi đơn vị riêng từng nguồn trước khi kết hợp ở lớp truy vấn. Không bao giờ tổng hợp trực tiếp các chuỗi thời gian khác đơn vị đo."
+        knowledge: "Metrics TSDB lưu giá trị số thuần không tự chuyển đổi đơn vị khi chạy phép toán; trộn lẫn các thang đo khác nhau (độ C và độ F) tạo ra kết quả vô nghĩa về mặt vật lý và vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống cập nhật Gauge dung lượng cache theo chu kỳ năm phút; cache đầy nhanh trong các đợt traffic ngắn nhưng biểu đồ thường chỉ hiển thị mức trung bình thấp."
+        resolve: "Giảm chu kỳ cập nhật Gauge cache xuống nhỏ hơn hoặc bằng scrape interval (hoặc dùng callback đọc tức thời ngay lúc scrape), kết hợp theo dõi thêm peak gauge hoặc counter sự kiện cache eviction trong kỳ. Nhờ đó các đợt cache chạm trần trong vài chục giây không bị lọt qua kẽ hở cập nhật 5 phút."
+        knowledge: "Lấy mẫu thưa hơn tốc độ biến động của hệ thống gây hiệu ứng mất đỉnh (aliasing/undersampling): các đợt bão hòa ngắn giữa hai lần cập nhật hoàn toàn biến mất khỏi dữ liệu quan sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội phát triển dùng callback ObservableGauge để lấy số phần tử trong bảng database; khi kết nối database chậm, lần collect metrics cũng kéo dài vượt timeout của scraper."
+        resolve: "Loại bỏ truy vấn đồng bộ trực tiếp vào bảng database lớn bên trong callback ObservableGauge của đường /metrics; thay bằng đọc ước lượng từ cache cập nhật nền bất đồng bộ (với timeout riêng và giá trị fallback/timestamp) hoặc dùng database exporter chuyên dụng tách biệt chu kỳ thu thập. Điều này bảo vệ endpoint scrape luôn phản hồi nhanh dưới vài trăm mili giây."
+        knowledge: "Callback thu thập metrics chạy đồng bộ ngay trong lúc scrape HTTP; phụ thuộc vào I/O chậm sẽ làm tắc toàn bộ quá trình scrape, khiến hệ thống giám sát đánh mất tất cả các metrics khác của cùng target."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Gauge theo dõi số phiên đăng nhập đã hết hạn nhưng một tác vụ dọn dẹp chạy trễ; dashboard vẫn hiển thị nhiều phiên đang hoạt động dù backend đã coi chúng không còn hợp lệ."
+        resolve: "Thay vì đếm số bản ghi chưa bị job dọn dẹp xóa, hãy đo Gauge dựa trên điều kiện nghiệp vụ thực tế (số phiên có expires_at > now) hoặc cập nhật trạng thái phiên ngay thời điểm hết hạn/truy cập. Nếu giữ cơ chế đếm theo cleanup job, cần ghi rõ tên metric là unpurged_sessions và giám sát thêm độ trễ của job dọn dẹp."
+        knowledge: "Độ trễ giữa thời điểm thay đổi trạng thái logic và thời điểm tác vụ nền cập nhật dữ liệu sẽ khiến Gauge phản ánh trạng thái quá khứ chứ không phải hiện trạng vận hành thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm đặt một Gauge bằng chênh lệch số job đến và rời hàng đợi; khi hai worker ghi cập nhật sai thứ tự, giá trị tạm thời trở nên âm mặc dù độ sâu hàng đợi không thể âm."
+        resolve: "Không tự suy diễn trạng thái hàng đợi bằng phép trừ tích lũy dễ lệch thứ tự giữa nhiều worker; thay vào đó đọc trực tiếp độ dài hiện tại từ hàng đợi (như LLEN/queue size) hoặc dùng bộ đếm nguyên tử đồng bộ hai chiều trên cùng cấu trúc dữ liệu. Nếu phải nhận từ sự kiện phân tán, dùng hệ thống tổng hợp trạng thái theo sequence hoặc chấp nhận Gauge đọc trực tiếp nguồn gốc."
+        knowledge: "Trạng thái tức thời suy từ hai sự kiện không đồng bộ thứ tự (out-of-order updates) dễ vi phạm bất biến miền giá trị (như độ sâu hàng đợi âm) khi tín hiệu giảm đến trước tín hiệu tăng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Máy chủ có bộ nhớ JVM heap sử dụng 70% nhưng memory RSS gần đầy; dashboard chỉ nhìn Gauge heap nên không phản ánh phần bộ nhớ native và buffer đang chiếm dụng."
+        resolve: "Theo dõi đồng thời cả hai lớp bộ nhớ trên dashboard: JVM heap metrics (used/committed/max) cùng với resident set size (RSS) của container/process và các vùng non-heap (Metaspace, Direct Buffer, thread stack). Thiết lập cảnh báo cạn bộ nhớ dựa trên tỷ lệ RSS so với container memory limit thay vì chỉ nhìn phần trăm heap."
+        knowledge: "JVM heap chỉ chiếm một phần tổng bộ nhớ tiến trình; rò rỉ native memory, direct ByteBuffer, JNI hoặc số lượng thread lớn làm RSS chạm giới hạn cgroup và bị OOMKilled dù heap vẫn còn nhiều chỗ trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội vận hành cộng Gauge phần trăm CPU từ bốn máy để hiển thị mức sử dụng chung; kết quả vượt 100% dù mỗi máy riêng lẻ đều hoạt động dưới giới hạn."
+        resolve: "Thay phép cộng các phần trăm CPU bằng giá trị trung bình theo trọng số công suất, hoặc tốt hơn là tổng hợp theo đơn vị tuyệt đối (tổng core CPU đang dùng chia cho tổng core cấp phát của cụm) để giữ tỷ lệ luôn nằm trong khoảng 0–100%. Khi cần soi nóng cục bộ, xem từng node riêng biệt hoặc dùng giá trị max trên các node."
+        knowledge: "Phần trăm là tỷ lệ đã chuẩn hóa theo từng thực thể; cộng trực tiếp các giá trị phần trăm từ nhiều máy khác nhau phá vỡ thang đo 100% và không thể hiện mức bão hòa thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một node có 64 lõi CPU và một node có 4 lõi, dashboard lấy trung bình đơn giản CPU usage của hai máy; kết quả tổng thể che khuất độ bão hòa thực sự theo năng lực từng node."
+        resolve: "Không lấy trung bình cộng (avg) trực tiếp trên phần trăm CPU của các node không đồng nhất cấu hình; thay vào đó tính tổng CPU cores đang tiêu thụ trên tổng số CPU cores toàn cụm (tức trung bình gia quyền theo số lõi) và giữ biểu đồ riêng hoặc chỉ số max theo từng node. Cách này vừa cho tỷ lệ tổng đúng thực tế vừa không che lấp node 4 lõi đang nghẽn 100%."
+        knowledge: "Trung bình cộng đơn giản gán trọng số bằng nhau cho mọi thực thể bất kể kích thước (Simpson-style distortion/weighting error), khiến một node nhỏ bị quá tải hoàn toàn bị hòa tan vào node lớn còn rỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Histogram, Summary, thiết kế Bucket và phép tính Quantile"
+    cases:
+      - index: 0
+        situation: "Một API ghi nhận thời gian xử lý bằng Histogram nhưng toàn bộ bucket được thiết kế cho thao tác dưới 100 ms; các request 1 giây và 30 giây đều rơi vào bucket vô hạn."
+        resolve: "Thiết kế lại mảng bucket của Histogram theo phân bố thực tế và mục tiêu SLO của API (ví dụ trải từ vài chục mili giây đến vài chục giây theo cấp số nhân), bảo đảm có các ranh giới nằm quanh ngưỡng chậm 1s, 5s, 10s, 30s. Lưu ý việc đổi bucket cần phối hợp phát hành để tránh trộn dữ liệu cũ và mới trong cùng cửa sổ thời gian."
+        knowledge: "Histogram chỉ ước lượng phân vị trong phạm vi các bucket hữu hạn đã khai báo; mọi giá trị vượt ngưỡng bucket lớn nhất đều rơi vào +Inf, khiến hệ thống mất khả năng phân biệt độ lớn của các request rất chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm định nghĩa bucket độ trễ 0,1; 0,5; 1; 5 nhưng code ghi giá trị theo mili giây còn bộ đo mặc định dùng giây; phân bố Histogram bị dồn vào các bucket cao nhất."
+        resolve: "Đồng bộ đơn vị giữa giá trị ghi vào Histogram và danh sách bucket khai báo (chuẩn Prometheus/OpenTelemetry thường dùng giây cho duration, ví dụ 0.1s, 0.5s, 1s, 5s, và chuyển giá trị mili giây sang giây trước khi record). Nếu dùng thư viện như Micrometer, tận dụng Timer chuẩn của API để thư viện tự chuẩn hóa đơn vị khi export."
+        knowledge: "Histogram so sánh trực tiếp số thô được ghi với ranh giới bucket mà không tự chuyển đổi đơn vị; lệch bậc 1000 lần (ms vs s) khiến hầu hết mẫu nhảy vượt bucket tối đa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ thanh toán có Histogram request_duration_seconds nhưng dashboard đặt tiêu đề 'thời gian theo mili giây'; người trực báo p95 lệch gấp nghìn lần so với log ứng dụng."
+        resolve: "Sửa đơn vị hiển thị và tiêu đề panel trên dashboard về đúng đơn vị giây (seconds) khớp với hậu tố tên metric _seconds, hoặc giữ đơn vị gốc là giây và nhân 1000 một cách tường minh trong câu truy vấn nếu đội trực quen đọc theo mili giây. Bắt buộc kiểm tra đối chiếu giữa hậu tố tên metric và unit config của panel."
+        knowledge: "Tên metric theo chuẩn đặt tên chuẩn hóa luôn mã hóa đơn vị cơ bản (ví dụ _seconds, _bytes); chênh lệch giữa unit thực của dữ liệu và unit hiển thị trên giao diện dẫn đến sai số nhận thức theo bội số của đơn vị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai phiên bản ứng dụng có cùng tên Histogram nhưng dùng tập bucket khác nhau; sau rolling deployment, việc tổng hợp histogram theo toàn Service cho ra phân vị khó giải thích."
+        resolve: "Đảm bảo tất cả phiên bản của cùng một service chia sẻ cùng một cấu hình bucket cố định (quản lý qua cấu hình dùng chung/starter), và khi buộc phải thay đổi bucket, cân nhắc đặt tên metric mới hoặc tách lọc theo label version trong giai đoạn chuyển tiếp rolling deploy. Sau khi rollout hoàn tất mới tổng hợp chung toàn service."
+        knowledge: "Phép hàm histogram_quantile() trên dữ liệu tổng hợp từ nhiều pod đòi hỏi mọi chuỗi tham gia phải có tập hợp nhãn ranh giới le giống hệt nhau; trộn hai tập bucket khác nhau làm công thức nội suy cho ra phân vị sai lệch hoặc NaN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một Histogram ghi nhận tổng duration và số lần quan sát nhưng dashboard chia tổng thời gian cho tổng số request của một metric khác; giá trị trung bình sai khi một số request không được instrument."
+        resolve: "Luôn tính độ trễ trung bình bằng chính hai sub-metric đồng bộ do cùng một Histogram sinh ra: rate(<metric>_sum[5m]) / rate(<metric>_count[5m]). Không bao giờ ghép tử số _sum của Histogram với mẫu số từ một Counter request tách rời có phạm vi lọc khác."
+        knowledge: "Một Histogram luôn tự động duy trì cặp _sum và _count từ đúng cùng tập hợp các lần gọi observe(); tách cặp này sang metric khác sẽ vi phạm điều kiện đồng nhất tập mẫu khi có nhánh chưa được instrument hoặc bị lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm sử dụng Histogram để đo kích thước response nhưng bucket được xây theo KB còn code ghi byte; biểu đồ cho rằng hầu hết response có kích thước cực lớn."
+        resolve: "Quy đổi ranh giới bucket sang đúng đơn vị byte (ví dụ 1024, 10240, 102400...) hoặc đổi code sang truyền kilobyte nhất quán với tên metric có hậu tố _bytes hay _kilobytes; theo chuẩn chung, nên giữ đơn vị cơ bản là bytes cho cả giá trị ghi và bucket. Kiểm thử lại một response mẫu xem rơi vào đúng bucket kỳ vọng hay không."
+        knowledge: "Việc không nhất quán đơn vị giữa hàm ghi mẫu (bytes) và cấu hình ranh giới bucket (kilobytes) làm sai lệch toàn bộ phân bố tích lũy, tương tự lỗi lệch đơn vị thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng tạo Histogram cho duration của job từ vài giây đến hai giờ nhưng bucket chỉ dừng ở 60 giây; p99 từ dashboard không phân biệt job chậm vài phút với job kéo dài nhiều giờ."
+        resolve: "Mở rộng dải bucket cho job dài hạn bằng chuỗi tăng theo hàm mũ phủ tới quá ngưỡng tối đa thực tế (ví dụ tới 3600s, 7200s, 14400s), hoặc dùng native/exponential histogram nếu backend hỗ trợ để giữ độ chi tiết trên dải rộng hàng nghìn lần mà không tốn quá nhiều bucket tĩnh. Tách job theo loại short/long bằng label job_type nếu cần tối ưu số bucket."
+        knowledge: "Các tiến trình batch có khoảng thời gian biến thiên rất rộng đòi hỏi ranh giới bucket kéo dài quá phần đuôi phân bố hoặc dùng histogram hàm mũ; bucket dừng sớm sẽ làm p99 bị kẹt ở giá trị trần bucket cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội SRE dùng percentile p99 ước tính từ Histogram có bucket 1–10 giây rất rộng; thao tác thực tế tăng từ 2 lên 8 giây nhưng biểu đồ percentile không phản ánh rõ mức thay đổi."
+        resolve: "Thu hẹp độ rộng các bucket tại vùng quan trọng quanh ngưỡng cảnh báo và SLO (ví dụ thêm các mốc 1s, 2s, 3s, 5s, 7s, 10s thay vì một khoảng 1–10s), đồng thời dùng SLO compliance ratio (tỷ lệ đạt ngưỡng) trực tiếp trên ranh giới bucket đó. Cần cân bằng số lượng bucket với chi phí cardinality."
+        knowledge: "Histogram ước lượng phân vị bằng nội suy tuyến tính bên trong bucket chứa phân vị đó; bucket càng rộng thì sai số nội suy càng lớn và độ nhạy với dịch chuyển thực tế bên trong bucket càng kém."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trên dashboard, p95 được tính cho từng pod rồi lấy trung bình số học để thành p95 toàn cụm; pod xử lý mười request được đặt trọng số ngang pod xử lý một triệu request."
+        resolve: "Thay đổi trình tự tính toán: cộng các bucket thô của Histogram từ mọi pod lại trước (sum by (le) (rate(<metric>_bucket[5m]))), rồi mới truyền kết quả tổng hợp vào hàm tính quantile toàn cụm. Tuyệt đối không tính quantile riêng trên từng pod rồi lấy trung bình cộng."
+        knowledge: "Phân vị (percentile/quantile) là đại lượng phi tuyến không có tính chất cộng hay lấy trung bình được (non-aggregatable); mọi thao tác tổng hợp đa thực thể phải thực hiện trên phân bố tần suất (bucket histogram) trước khi suy ra quantile."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một service tính p99 trên Histogram của từng region rồi cộng các p99 để báo cáo độ trễ toàn quốc; giá trị công bố cao hơn tất cả số đo thực tế của request riêng lẻ."
+        resolve: "Cộng gộp các histogram bucket trên tất cả region (hoặc tính toán tại tầng global query/federation trên raw buckets với sum by (le)) trước khi chạy hàm tính p99 toàn quốc, kết hợp giữ panel riêng theo từng region để tránh vùng lớn che khuất vùng nhỏ. Không bao giờ cộng các giá trị p99 của nhiều khu vực với nhau."
+        knowledge: "Cộng các phân vị p99 của từng vùng là phép toán sai về mặt thống kê, vì độ trễ toàn cục của hợp các tập mẫu luôn nằm giữa min và max của các phân vị thành phần chứ không thể lớn hơn giá trị lớn nhất của mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm sử dụng Summary có sẵn p95 và p99 ở mỗi instance nhưng muốn tổng hợp quantile của nhiều pod bằng phép sum; kết quả trên dashboard không đại diện phân bố của toàn hệ thống."
+        resolve: "Không dùng hàm sum hay avg lên các giá trị quantile xuất sẵn từ Summary khi muốn gộp nhiều pod; nếu bắt buộc phải tính phân vị cấp cụm trên nhiều replica, chuyển metric đó từ Summary sang Histogram (hoặc chọn Summary chỉ để xem riêng từng instance). Chỉ có Summary_sum và Summary_count mới có thể cộng hợp để tính trung bình toàn cụm."
+        knowledge: "Client-side Summary tính toán quantile cục bộ trên từng tiến trình dưới dạng các con số đã mất thông tin phân phối thô, nên không thể hợp nhất toán học qua nhiều instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một Summary được cấu hình cửa sổ quan sát 10 phút; sau khi hiệu năng đã phục hồi, quantile vẫn bị ảnh hưởng bởi nhiều request chậm từ giai đoạn trước và đội trực tưởng sự cố còn tiếp diễn."
+        resolve: "Giảm cửa sổ trượt (maxAge) của Summary xuống mức ngắn hơn (ví dụ 1–2 phút) hoặc chuyển sang Histogram kết hợp hàm rate() với cửa sổ linh hoạt ở lớp truy vấn để tách bạch trạng thái hiện tại với sự cố cũ. Đối với Summary trong ứng dụng, thời gian giữ mẫu dài làm độ trễ phục hồi trên đồ thị bị trễ theo đúng độ dài cửa sổ."
+        knowledge: "Summary dùng cửa sổ thời gian cố định phía client để duy trì phân vị trượt; khi cửa sổ quá dài, lượng mẫu lỗi từ giai đoạn trước vẫn còn hiệu lực thống kê khiến tín hiệu phản ánh chậm sự hồi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Ứng dụng Java phát Summary latency cho một endpoint rất ít request; khi không có quan sát trong khoảng thời gian liên quan, các giá trị quantile không sẵn sàng và dashboard có những khoảng trống."
+        resolve: "Chuyển sang Histogram kết hợp cửa sổ truy vấn rộng hơn khi xem endpoint ít traffic, hoặc xử lý hiển thị giá trị NaN/null có chủ đích (không nối giả, ghi chú số lượng request rate đi kèm panel p95/p99). Với Summary trên endpoint quá thưa mẫu, dữ liệu từng khoảng trượt dễ rơi về trạng thái không xác định khi số mẫu bằng 0."
+        knowledge: "Quantile không được định nghĩa khi tập mẫu trong cửa sổ thời gian rỗng; ngoài ra, tính phân vị (như p99) trên chỉ vài ba request không có ý nghĩa thống kê đáng tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm thay đổi cấu hình quantile của Summary từ 0,95 sang 0,99 nhưng dashboard tiếp tục truy vấn chuỗi cũ; một số panel không còn dữ liệu sau đợt phát hành."
+        resolve: "Đồng bộ cập nhật câu truy vấn trên dashboard và alert rule (từ label quantile='0.95' sang '0.99') cùng đợt phát hành thay đổi cấu hình Summary, hoặc dùng Histogram để có thể chọn tính bất kỳ phân vị nào ngay ở lớp truy vấn mà không lệ thuộc cấu hình cố định lúc build app."
+        knowledge: "Các quantile của Summary được xuất thành các time series cố định mang label quantile cụ thể từ phía ứng dụng; thay đổi danh sách quantile ở app sẽ làm các time series cũ ngừng phát sinh ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Đội muốn so sánh độ trễ giữa Histogram và Summary của cùng API nhưng một bộ đo xuất duration theo giây, bộ còn lại ghi nhận theo mili giây; hai biểu đồ có hình dạng giống nhau với thang đo khác nhau."
+        resolve: "Quy đổi một trong hai chuỗi về cùng đơn vị (ví dụ nhân 1000 ở truy vấn của Histogram giây hoặc chia 1000 ở Summary mili giây) trước khi đặt chung trên một biểu đồ đối chiếu, đồng thời kiểm tra lại cấu hình unit để thống nhất chuẩn đầu ra về lâu dài. Ngoài ra, lưu ý sai khác thuật toán giữa nội suy bucket của Histogram và giá trị trượt của Summary."
+        knowledge: "So sánh trực tiếp hai metric có cùng hình thái biến thiên nhưng lệch đơn vị đo (giây vs mili giây) gây hiểu lầm về biên độ độ trễ thực, đồng thời cần nhớ Summary đo chính xác theo cửa sổ trượt client còn Histogram phụ thuộc độ mịn bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Một ứng dụng tạo Summary để theo dõi số bytes theo mỗi lần upload, nhưng dashboard dùng quantile trong cùng metric như thể đó là thời gian xử lý; nhóm vận hành diễn giải sai ý nghĩa đại lượng."
+        resolve: "Đổi tên metric phản ánh đúng bản chất kích thước payload (ví dụ upload_payload_bytes thay vì tên mơ hồ) kèm đơn vị bytes rõ ràng, sửa tiêu đề, trục Y và unit của panel dashboard sang bytes/KB, và tách biệt rõ với metric độ trễ thời gian (duration). Đưa vào quy ước đặt tên metric có hậu tố đơn vị bắt buộc."
+        knowledge: "Summary và Histogram không chỉ đo thời gian mà đo mọi phân bố giá trị số liên tục (kích thước request, số item mỗi batch...); thiếu chuẩn đặt tên đơn vị khiến người vận hành mặc định nhầm thành độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát Cardinality và nhãn định danh có độ phân giải cao"
+    cases:
+      - index: 0
+        situation: "Trong hệ thống 200 pod, nhóm đặt Histogram đo duration của mọi SQL statement với label chứa nguyên câu truy vấn và tham số; số time series tăng mạnh sau mỗi đợt traffic."
+        resolve: "Xóa câu SQL thô và tham số khỏi label Histogram, thay bằng tên thao tác chuẩn hóa có tập giá trị hữu hạn (như operation_name, table_name hoặc query_template đã che tham số). Các câu truy vấn chậm cụ thể kèm bind variables nên đẩy sang traces hoặc slow query log."
+        knowledge: "Số lượng time series bằng tích Đề-các của mọi giá trị nhãn nhân với số bucket của Histogram; đưa dữ liệu không giới hạn miền giá trị (unbounded) vào label làm bùng nổ cardinality cực nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API tra cứu đơn hàng gắn order_id vào label của Counter request; một triệu mã đơn khiến hệ thống lưu metrics phải xử lý hàng triệu tổ hợp nhãn."
+        resolve: "Loại bỏ hoàn toàn order_id khỏi nhãn metric ngay lập tức; giữ lại các chiều tổng hợp hữu hạn như order_type, payment_method, status và chuyển nhu cầu truy vết từng mã đơn cụ thể sang hệ thống structured logging hoặc distributed tracing (có thể gắn exemplar link tới trace nếu cần)."
+        knowledge: "Định danh duy nhất theo thực thể (order_id, request_id) có cardinality tăng tuyến tính không giới hạn theo traffic, phá vỡ mô hình lưu trữ TSDB vốn được tối ưu cho các chiều phân nhóm hữu hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm gắn user_id làm label cho Histogram độ trễ đăng nhập; khi có nhiều người dùng mới, bộ nhớ ứng dụng và backend metrics tăng theo số tài khoản."
+        resolve: "Gỡ bỏ label user_id khỏi Histogram đăng nhập; nếu cần phân tích theo phân khúc khách hàng, thay bằng nhóm có cardinality thấp như user_tier, auth_provider hoặc tenant_segment với số giá trị được kiểm soát chặt. Thông tin định danh từng người dùng chỉ thuộc về log/trace có chính sách kiểm soát PII."
+        knowledge: "Mỗi giá trị user_id riêng kết hợp cùng nhiều bucket của một Histogram sẽ tạo ra hàng chục time series mới trong RAM tiến trình và backend TSDB, gây cạn kiệt bộ nhớ và OOM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng dùng nhãn path bằng URL thực tế có số đơn, thay vì route template, khiến mỗi yêu cầu tạo thêm chuỗi metric dù các URL cùng một endpoint."
+        resolve: "Sử dụng route template chuẩn từ framework web (như /orders/{id} thay vì /orders/12345) để gán cho label http.route hoặc path; với các URL lạ gây 404 không khớp route nào, quy về một giá trị cố định như 'unmatched' hoặc 'not_found' để chặn kẻ quét URL ngẫu nhiên làm phình cardinality."
+        knowledge: "Raw URL path chứa ID tài nguyên hoặc query string ngẫu nhiên tạo ra vô số chuỗi time series chỉ cho cùng một endpoint logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Metric lỗi chứa label exception_message với giá trị có mã đơn và thời điểm phát sinh; số series tăng trong suốt ngày dù số kiểu lỗi thực tế rất ít."
+        resolve: "Không bao giờ đưa chuỗi thông điệp exception tự do (exception_message) vào label metric; thay vào đó dùng tên lớp ngoại lệ hoặc mã lỗi chuẩn hóa (exception_type / error_code), còn thông điệp chi tiết kèm mã đơn và timestamp ghi vào error log có gắn trace_id."
+        knowledge: "Thông điệp ngoại lệ động thường nhúng ID, timestamp hoặc dữ liệu đầu vào biến thiên, biến một loại lỗi duy nhất thành hàng trăm nghìn time series rời rạc trong ngày."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm gắn trace_id vào nhãn metric để liên kết request với trace; sau khi tăng tỷ lệ tracing, cardinality metrics tăng đột biến và dashboard không còn phản hồi nhanh."
+        resolve: "Xóa trace_id khỏi nhãn metric ngay lập tức và sử dụng cơ chế Exemplars (chuẩn OpenMetrics/OTel) để đính kèm trace_id như siêu dữ liệu mẫu trên các bucket Histogram thay vì biến nó thành chiều phân nhóm của time series. Nhờ đó vẫn nhảy từ biểu đồ sang trace mà cardinality metric không tăng chút nào."
+        knowledge: "Label là khóa định danh cố định tạo ra một chuỗi thời gian mới cho mỗi tổ hợp giá trị khác nhau; trong khi trace_id là duy nhất cho từng request nên tuyệt đối không được dùng làm label."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng ghi nhãn status_code theo các giá trị 200, 201, 400 và 500, nhưng một nhóm khác dùng '2xx', '4xx', '5xx'; dashboard toàn hệ thống gộp hoặc bỏ sót những chuỗi khác định dạng."
+        resolve: "Thống nhất chuẩn schema nhãn HTTP chung cho toàn bộ các dịch vụ: phát status_code theo mã HTTP chuẩn (hoặc dùng status_class '2xx'/'4xx'/'5xx' nếu cần giảm cardinality) tại mọi service và gateway, đồng thời cập nhật bộ lọc dashboard dùng chung một quy chuẩn. Trong giai đoạn chuyển đổi, có thể chuẩn hóa tạm ở tầng collector bằng relabeling."
+        knowledge: "Sự không đồng nhất định dạng giá trị cùng một label (200 vs 2xx) làm chia mảnh chuỗi thời gian và khiến các truy vấn lọc hoặc tổng hợp toàn hệ thống cho kết quả thiếu chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Metric HTTP server có label method dùng chữ thường ở service này và chữ hoa ở service khác; filter GET trên dashboard không hiển thị các yêu cầu get từ hệ thống thứ hai."
+        resolve: "Chuẩn hóa giá trị label method theo một quy ước duy nhất (ví dụ chữ hoa chuẩn HTTP GET, POST theo semantic conventions của OpenTelemetry) ngay tại lớp instrumentation hoặc dùng quy tắc relabel ở collector. Tránh để truy vấn dashboard phải dùng biểu thức chính quy phân biệt hoa/thường vừa chậm vừa dễ sót."
+        knowledge: "Các hệ thống TSDB coi giá trị label phân biệt chữ hoa chữ thường (case-sensitive), nên 'GET' và 'get' tạo thành hai chuỗi hoàn toàn tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm sử dụng label environment với các giá trị prod, production và live; cùng một nhóm workload bị chia thành nhiều tập metrics khi tính SLO production."
+        resolve: "Thiết lập bộ quy tắc enum cố định cho nhãn environment (như chỉ dùng prod, staging, dev) trong thư viện instrumentation và chính sách cấu hình triển khai, đồng thời relabel dữ liệu cũ về cùng một giá trị 'prod' khi tính SLO. Kiểm tra bằng linter hoặc CI rule đối với manifest cấu hình exporter."
+        knowledge: "Nhiều từ đồng nghĩa cho cùng một môi trường làm phân mảnh tập mẫu metric của hệ thống production, dẫn đến tính sai SLO và dễ bỏ lọt sự cố khi đặt cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Trong một ứng dụng đa tenant, tất cả metric đều gắn tenant_id; chi phí lưu time series tăng mạnh sau khi tích hợp hàng nghìn khách hàng mới, dù các chỉ số vận hành chung không cần chia theo tenant."
+        resolve: "Áp dụng phân tầng chi tiết nhãn: chỉ gắn tenant_id cho một tập hợp nhỏ các metric nghiệp vụ hoặc SLI/quota thực sự cần báo cáo theo khách hàng, còn các metric hạ tầng/JVM/hệ thống chi tiết giữ không chia theo tenant (hoặc chỉ tách riêng nhóm top/enterprise tenant và gom phần còn lại vào nhóm 'other'). Cách này giữ chi phí TSDB tăng có kiểm soát."
+        knowledge: "Gắn nhãn đa chiều lên toàn bộ hệ thống metric tạo ra hiệu ứng nhân chéo cardinality không cần thiết; chi phí lưu trữ và truy vấn phải tỷ lệ thuận với giá trị vận hành thực thu được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Hệ thống ghi label Kubernetes pod UID vào mọi Counter; sau nhiều đợt rollout, lượng chuỗi không còn active tăng và thời gian truy vấn lịch sử kéo dài."
+        resolve: "Loại bỏ pod UID khỏi nhãn Counter ứng dụng và chỉ giữ các nhãn ít biến động hơn như service, namespace, deployment hoặc pod_name chuẩn hóa khi thật sự cần debug theo instance; đồng thời hạn chế giữ nhãn định danh ngắn hạn ở những metric có vòng đời dài. Điều chỉnh chính sách compaction/retention hoặc drop label pod ở recording rules dài hạn."
+        knowledge: "Các thực thể phù du (ephemeral) như Kubernetes pod UID hay container ID liên tục sinh mới sau mỗi lần rollout hoặc autoscaling, tạo lượng lớn chuỗi đã chết (churn/stale series) làm phình index và chậm truy vấn lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chuẩn hóa Schema Label, tên Metric và ranh giới phân loại"
+    cases:
+      - index: 0
+        situation: "Một cluster dùng label instance kết hợp hostname và cổng, nhưng một số exporter đổi cổng động sau mỗi lần khởi động; cùng một workload được coi là nhiều chuỗi thời gian kế tiếp."
+        resolve: "Tách riêng địa chỉ kỹ thuật tạm thời với định danh logic của workload bằng cách dùng relabeling giữ instance theo hostname cố định hoặc dùng nhãn service/pod/workload ổn định để tổng hợp xuyên qua các lần restart. Chỉ giữ cổng động ở metadata khám phá mục tiêu nếu thực sự cần phân biệt nhiều tiến trình trên cùng host."
+        knowledge: "Thay đổi một thành phần của tập nhãn định danh (như cổng ngẫu nhiên trong instance) sẽ cắt đứt tính liên tục của time series, biến một chuỗi đơn lẻ thành nhiều chuỗi rời rạc mỗi lần khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phát triển thêm label feature_flag với mọi tổ hợp cờ tính năng trên từng request; số chuỗi Histogram tăng theo số kết hợp chứ không chỉ số flag riêng lẻ."
+        resolve: "Không gắn nhãn tổ hợp toàn bộ feature flags lên các Histogram nhiều bucket hoặc metric tần suất cao; thay vào đó theo dõi trạng thái bật/tắt của từng flag bằng một Gauge riêng hoặc chỉ gắn một nhãn flag đơn lẻ trên một Counter chuyên biệt đánh giá thí nghiệm cụ thể. Nhờ đó số chuỗi tăng theo tổng cộng thay vì tích nhân tổ hợp."
+        knowledge: "Đưa nhiều cờ tính năng vào cùng tập label gây bùng nổ tổ hợp (2^N nhân với số bucket và các nhãn khác), làm vượt ngưỡng cardinality ngay cả khi mỗi flag chỉ có hai giá trị boolean."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm chuẩn hóa label thành các giá trị giới hạn nhưng trong quá trình đổi schema hai tên nhãn cũ và mới cùng tồn tại; truy vấn dashboard chỉ nhìn một phần lượng traffic."
+        resolve: "Lập kế hoạch migration hai bước có kiểm soát: trong giai đoạn chuyển tiếp, giữ cả rule ánh xạ sang tên nhãn mới tại collector/relabeling hoặc viết truy vấn dashboard hỗ trợ gộp tạm hai nhãn (hoặc xuất song song có thời hạn rồi cắt dần), và chỉ xóa nhãn cũ khi toàn bộ workload và dashboard đã chuyển xong. Tránh vừa đổi nửa chừng vừa truy vấn chỉ theo một tên nhãn."
+        knowledge: "Đổi tên label hoặc tên metric không đồng bộ giữa các dịch vụ và dashboard tạo ra điểm mù dữ liệu (data split) trong suốt thời gian tồn tại song song cả schema cũ và mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng tạo metric lỗi có label result=success hoặc failure rồi lại tạo tên metric riêng cho từng kết quả; hai dashboard dùng hai cách đếm khiến báo cáo không khớp."
+        resolve: "Chọn thống nhất một mô hình duy nhất: ưu tiên dùng một tên metric chuẩn (ví dụ requests_total) với nhãn phân loại result=success|failure thay vì đẻ nhiều tên metric riêng cho từng kết quả, vì cách dùng nhãn giúp dễ tính tỷ lệ thành công và tổng traffic từ cùng một họ metric. Cập nhật lại toàn bộ dashboard để đọc chung nguồn chuẩn mới."
+        knowledge: "Phân loại cùng một sự kiện bằng cả hai cơ chế (vừa tách tên metric vừa tách label) phá vỡ tính nhất quán schema, làm sai lệch báo cáo tổng hợp giữa các đội dùng truy vấn khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm đặt service_name trong label của một số exporter, nhưng resource attribute ở nguồn khác lại dùng service.name; dữ liệu cùng ứng dụng không được gom đúng khi vẽ biểu đồ."
+        resolve: "Áp dụng quy chuẩn đặt tên thống nhất (như OpenTelemetry Semantic Conventions) và cấu hình bộ chuyển đổi tên thuộc tính tại collector/pipeline (chẳng hạn ánh xạ resource attribute service.name thành nhãn service_name nhất quán trong Prometheus hoặc ngược lại) để mọi nguồn dữ liệu về cùng một tên trường chung trước khi lưu và vẽ biểu đồ."
+        knowledge: "Sự khác biệt quy ước đặt tên giữa các công cụ và chuẩn telemetry (dấu chấm service.name trong OTel vs dấu gạch dưới service_name trong Prometheus) ngăn cản việc gom nhóm dữ liệu theo ứng dụng nếu thiếu bước chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội quan sát lưu lượng theo HTTP route nhưng một endpoint không tìm được route template và phát giá trị nhãn rỗng; request của nhiều đường dẫn không liên quan bị gộp chung một chuỗi."
+        resolve: "Không để nhãn route nhận giá trị rỗng khi thiếu match; gán một giá trị tường minh và ổn định như 'unknown' hoặc 'unmatched' ở lớp middleware/instrumentation, đồng thời rà soát bổ sung định tuyến cho các endpoint bị sót. Điều này giúp tách bạch traffic hợp lệ với traffic bất thường hay lỗi cấu hình."
+        knowledge: "Giá trị nhãn rỗng hoặc thiếu nhãn làm gộp tất cả các đường dẫn không khớp vào chung một bucket vô danh, che mất lưu lượng thực của từng endpoint hoặc làm nhầm với trạng thái chưa phân loại khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm muốn biết latency của người dùng ở từng tỉnh thành và thêm label tỉnh vào mọi metric; một phần request không có vị trí chính xác còn chuỗi theo tỉnh gần như không có mẫu."
+        resolve: "Gỡ bỏ label địa lý chi tiết như tỉnh/thành khỏi toàn bộ tập metrics hệ thống, chỉ giữ phân chia ở mức vùng lớn (region) khi thực sự cần cho routing hạ tầng; nếu cần phân tích chi tiết trải nghiệm theo địa phương ít mẫu, chuyển sang log phân tích hoặc tracing có tổng hợp phía warehouse. Với request thiếu vị trí chính xác, gán giá trị chuẩn 'unknown' thay vì null."
+        knowledge: "Thêm nhãn độ phân giải cao lên toàn bộ metric làm phát sinh hàng loạt chuỗi thưa mẫu (sparse time series) gần như không đủ mật độ dữ liệu để tính rate hay percentile đáng tin cậy, đồng thời lãng phí tài nguyên lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Metric số đơn lỗi chỉ ghi mức severity từ error log thay vì loại lỗi nghiệp vụ; số lượng loại lỗi tăng nhưng phần lớn bị gom vào một label ERROR không giúp phân tích."
+        resolve: "Thiết kế tập giá trị nhãn có ý nghĩa phân loại nguyên nhân nghiệp vụ/kỹ thuật (như payment_declined, validation_failed, downstream_timeout) trên Counter lỗi thay vì bê nguyên mức severity của log. Tập giá trị vẫn cần giới hạn chặt dưới dạng enum để phục vụ điều tra nhanh mà không tăng cardinality."
+        knowledge: "Mức severity của log (INFO, WARN, ERROR) quá thô để phân biệt bản chất sự cố trên metric; mục tiêu của nhãn metric là nhóm sự kiện theo các chiều có thể hành động được (actionable dimensions)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thu thập Metrics (Scraping), Stale Data, Dedup và cửa sổ thời gian"
+    cases:
+      - index: 0
+        situation: "Một cụm Prometheus scrape ứng dụng mỗi 15 giây nhưng exporter chỉ cập nhật Gauge độ sâu hàng đợi mỗi hai phút; đồ thị nhiều điểm giống nhau khiến người trực tưởng hàng đợi không thay đổi."
+        resolve: "Điều chỉnh chu kỳ cập nhật Gauge độ sâu hàng đợi ngắn hơn hoặc bằng một nửa scrape interval (hoặc chuyển sang đọc trực tiếp từ queue/exporter ngay khi Prometheus scrape) để mỗi lần thu thập đều nhận được số đo mới nhất. Ngược lại, nếu nguồn dữ liệu thực sự chỉ cập nhật mỗi hai phút, đồng bộ chu kỳ scrape phù hợp hoặc ghi chú độ trễ cập nhật trên dashboard."
+        knowledge: "Scrape nhanh hơn tốc độ làm mới nguồn dữ liệu gây ra hiện tượng lặp mẫu phẳng (step-like flatline), làm người vận hành nhầm tưởng trạng thái hệ thống đứng yên trong khoảng giữa hai lần cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội đổi scrape interval từ 15 giây sang 60 giây để giảm chi phí; những đợt tăng CPU kéo dài 10 giây trong mỗi phút không hiện rõ trên biểu đồ."
+        resolve: "Rút ngắn scrape interval về 10–15 giây cho các service nhạy cảm cần phát hiện spike ngắn hạn, hoặc bổ sung thêm metric đo mức đỉnh/bộ đếm sự kiện (như Counter thời gian vượt ngưỡng CPU hoặc Gauge max trong kỳ) nếu bắt buộc phải giữ scrape 60 giây để tiết kiệm chi phí lưu trữ."
+        knowledge: "Theo nguyên lý lấy mẫu Nyquist, để quan sát đáng tin cậy một xung biến động kéo dài T giây, chu kỳ lấy mẫu phải nhỏ hơn T/2; scrape 60 giây chắc chắn bỏ lọt hoặc làm bẹt các đợt tăng tải chỉ kéo dài 10 giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một endpoint /metrics của ứng dụng thỉnh thoảng mất 20 giây để trả lời vì collect một metric gọi database; Prometheus scrape timeout sau 10 giây và nhiều chuỗi biến mất cùng lúc."
+        resolve: "Tách truy vấn database nặng ra khỏi luồng xử lý request /metrics đồng bộ (chuyển sang job nền cập nhật cache kèm timestamp cập nhật hoặc đẩy sang database exporter độc lập), và thiết lập timeout nội bộ ngắn hơn hẳn scrape_timeout (ví dụ 2–3 giây so với 10 giây). Bằng cách này endpoint /metrics luôn ổn định và không làm mất cả tập metrics của pod."
+        knowledge: "Prometheus áp dụng scrape timeout cho toàn bộ quá trình thu thập một target; chỉ một collector bị treo vượt quá scrape_timeout sẽ khiến toàn bộ lần scrape đó thất bại và mất sạch mọi chuỗi của target ở thời điểm đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống exporter báo lỗi HTTP 500 khi đang tải cao; dashboard ứng dụng đang coi thiếu dữ liệu như 0 nên hiển thị throughput rơi về không dù người dùng vẫn truy cập được dịch vụ."
+        resolve: "Sửa truy vấn dashboard không ép dữ liệu thiếu (null/missing) thành số 0 cho các metric throughput/trạng thái, sử dụng kết hợp hàm kiểm tra trạng thái thu thập up == 1 để phân biệt rõ dịch vụ đang không có lưu lượng với tình trạng lỗi scrape /metrics. Đồng thời khắc phục nguyên nhân exporter trả HTTP 500 khi tải cao (tối ưu bộ nhớ, tránh lock khi collect)."
+        knowledge: "Thiếu dữ liệu do lỗi thu thập (absent/scrape error) hoàn toàn khác với giá trị 0 thực tế; dùng fallback về 0 một cách mù quáng biến sự cố của đường ống telemetry thành báo động giả dịch vụ ngừng hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một container bị OOMKilled rồi khởi động lại; Counter quay về không nhưng biểu đồ tốc độ request dựa trên phép trừ trực tiếp xuất hiện đỉnh âm khó giải thích."
+        resolve: "Thay mọi công thức tính tốc độ bằng phép trừ trực tiếp trên Counter bằng hàm rate() hoặc increase() vốn tự xử lý khi Counter tụt về 0 sau OOMKilled restart. Kèm theo đó, hiển thị thêm biểu đồ số lần pod restart hoặc cảnh báo OOMKilled để giải thích ngữ cảnh biến động nếu có khoảng trống ngắn lúc container khởi động lại."
+        knowledge: "Khi container bị OOMKilled và khởi động lại, Counter bắt đầu lại từ 0; mọi phép tính hiệu số thô giữa mẫu mới và mẫu cũ trước crash sẽ sinh ra giá trị âm vô lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Exporter Prometheus của một node tạm mất kết nối trong 20 phút; khi kết nối trở lại, biểu đồ có khoảng trống và người trực không biết sự cố nằm ở ứng dụng hay đường thu thập telemetry."
+        resolve: "Hiển thị đồng thời trạng thái scrape (up metric và scrape_duration_seconds) cùng với metric của ứng dụng, và đặt cảnh báo riêng cho tình trạng target down/scrape failure (up == 0). Cách này giúp phân biệt nhanh giữa việc ứng dụng sập hẳn với sự cố mạng/exporter mất kết nối trong 20 phút."
+        knowledge: "Một khoảng trống trên biểu đồ chỉ cho biết không có mẫu nào được lưu trong khoảng thời gian đó, không tự nói rõ nguyên nhân do ứng dụng chết, quá tải timeout hay đứt đường truyền thu thập telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm so sánh số request trong hai giờ nhưng một khoảng bị mất scrape; tổng được ngoại suy từ các rate đo được không khớp số giao dịch lưu trong database."
+        resolve: "Không dùng hàm increase()/rate() của TSDB làm sổ cái đối soát tài chính chính xác tuyệt đối khi quá trình scrape có khoảng hở (gap), vì TSDB ước lượng bằng nội suy và ngoại suy hai đầu cửa sổ; thay vào đó đối chiếu bằng dữ liệu sự kiện bền vững (database/audit log) và giám sát chặt tỷ lệ mất scrape để xử lý nguyên nhân gốc."
+        knowledge: "Các hàm increase() trong Prometheus ngoại suy từ các điểm mẫu quan sát được trong cửa sổ; nếu mất scrape hoặc pod restart trong khoảng trống giữa các lần thu thập, tổng ước lượng từ metric sẽ lệch so với số lượng bản ghi thực tế trong CSDL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội đặt scrape interval 30 giây nhưng một dashboard query ở bước 5 giây; biểu đồ lặp nhiều điểm gần giống nhau và người xem nghĩ hệ thống đã đo ở độ phân giải cao hơn."
+        resolve: "Đặt bước truy vấn (query step / min step) trên dashboard tối thiểu bằng hoặc lớn hơn scrape interval (ví dụ >= 30s, hoặc tối thiểu 2x scrape interval cho rate), và thiết lập rõ cấu hình scrape interval chuẩn trên data source để công cụ tự tính bước hợp lý. Điều này tránh tạo cảm giác độ phân giải cao giả tạo và giảm tải cho TSDB."
+        knowledge: "Truy vấn với step nhỏ hơn scrape interval chỉ lặp lại phép lookback vào cùng một mẫu dữ liệu gần nhất (staleness lookback), không thể tạo ra thông tin đo mới nào ở giữa hai lần scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một workload vừa ngừng chạy nhưng dữ liệu ở khoảng gần nhất vẫn hiển thị trên dashboard; người trực không phân biệt được giá trị đang sống với series stale sau khi target biến mất."
+        resolve: "Cấu hình quy tắc kết thúc chuỗi (staleness handling) chuẩn cho cơ chế scrape để TSDB đánh dấu NaN ngay khi target biến mất khỏi service discovery, đồng thời giới hạn cửa sổ lookback hợp lý và hiển thị metric up == 1 trên dashboard. Khi workload dừng có chủ đích, bảo đảm target được gỡ khỏi danh sách scrape kịp thời."
+        knowledge: "Trong cơ chế scrape, giá trị gần nhất của một chuỗi còn hiệu lực trong khoảng lookback delta trước khi bị coi là stale; nếu cơ chế đánh dấu stale không hoạt động hoặc dùng push không có TTL, dữ liệu cũ vẫn tồn tại giả như target còn chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng mới đăng ký metric nhưng chưa có request nào; dashboard không thấy time series tương ứng và nhóm diễn giải như instrumentation chưa hoạt động."
+        resolve: "Khởi tạo trước các chuỗi Counter có tập nhãn hữu hạn quan trọng với giá trị 0 ngay lúc khởi động ứng dụng (zero-initialization), hoặc dùng truy vấn có kèm giá trị dự phòng thích hợp khi chỉ muốn kiểm chứng instrumentation (ví dụ kiểm tra các metric mặc định của runtime/process ở /metrics). Không khởi tạo trước nếu tập nhãn quá lớn gây tăng cardinality vô ích."
+        knowledge: "Nhiều thư viện metrics tạo time series gắn label một cách lười biếng (lazy initialization) chỉ khi sự kiện xảy ra lần đầu; chưa có request với cặp label đó thì hoàn toàn chưa tồn tại chuỗi tương ứng để scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một Counter được tạo nhãn ngay lần request đầu tiên; các cặp label chưa từng xuất hiện không có chuỗi với giá trị bằng không, làm tổng các loại response thiếu cột."
+        resolve: "Với các trạng thái quan trọng có miền giá trị nhỏ và cố định (ví dụ nhóm mã lỗi chính hay trạng thái success/failure), chủ động đăng ký trước bộ nhãn với giá trị 0 lúc startup; còn với nhãn nhiều giá trị hơn, xử lý ở lớp hiển thị/truy vấn (như dùng toán tử or vector(0) có kiểm soát khi vẽ cột so sánh). Tránh init trước mọi tổ hợp nhãn lớn."
+        knowledge: "Sự vắng mặt của một tổ hợp nhãn chưa phát sinh khiến các truy vấn phụ thuộc vào việc chuỗi tồn tại (như chia tử cho mẫu hoặc đếm cột) thiếu dữ liệu ban đầu cho đến khi sự kiện đầu tiên xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Hai Prometheus replica cùng scrape một pod rồi gửi metrics về kho trung tâm mà không có quy tắc dedup phù hợp; tổng request của toàn cluster gần gấp đôi thực tế."
+        resolve: "Cấu hình nhãn phân biệt replica (như prometheus_replica) cho mỗi Prometheus HA và bật cơ chế deduplication tại lớp lưu trữ trung tâm (như Thanos/Cortex/Mimir deduplication theo cluster label) trước khi tổng hợp query. Kiểm tra xác minh lại tổng request so với số replica đang scrape để bảo đảm không bị đếm đúp."
+        knowledge: "Hai bản sao Prometheus thu thập cùng một target tạo ra hai luồng mẫu gần giống hệt nhau nhưng lệch vài giây theo dấu thời gian; nếu ghi chung vào kho trung tâm không có dedup, mọi phép sum() sẽ nhân đôi thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm bật recording rules để tổng hợp metric theo service nhưng vẫn tính tổng cả chuỗi raw và chuỗi đã được tổng hợp; biểu đồ request rate cao gấp hai lần sau thay đổi."
+        resolve: "Đặt quy ước đặt tên rõ ràng cho recording rules (ví dụ dạng level:metric:operations như job:http_requests_total:rate5m) tách hẳn tên metric gốc, và viết truy vấn dashboard chỉ chọn đúng một mức tổng hợp hoặc lọc cụ thể nhãn không trùng lặp. Kiểm tra định kỳ các regex query rộng tránh vô tình match cả raw series lẫn pre-aggregated series."
+        knowledge: "Tính tổng một biểu thức quét rộng hoặc dùng cùng tên metric cho cả dữ liệu thô và dữ liệu đã tổng hợp qua recording rule sẽ cộng lặp chính dữ liệu đó nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một hệ thống truy vấn tốc độ request bằng cửa sổ rate 30 giây trong khi scrape mỗi 60 giây; nhiều điểm không đủ mẫu để ước lượng tốc độ và dashboard xuất hiện NaN."
+        resolve: "Đặt cửa sổ của hàm rate() tối thiểu lớn hơn từ 2 đến 4 lần scrape interval (ví dụ với scrape 60s thì dùng rate(...[2m]) đến [5m]) để bảo đảm trong mỗi cửa sổ luôn có ít nhất hai mẫu dữ liệu hợp lệ. Khi muốn phản ứng nhanh hơn, cần giảm scrape interval xuống tương ứng chứ không thu nhỏ cửa sổ rate nhỏ hơn chu kỳ scrape."
+        knowledge: "Hàm tính tốc độ rate() cần tối thiểu hai điểm mẫu trong khoảng thời gian cửa sổ để tính được độ dốc tăng trưởng; cửa sổ nhỏ hơn chu kỳ scrape sẽ thường xuyên chỉ bắt được 0 hoặc 1 mẫu và trả về rỗng/NaN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phép tính tổng hợp, tỷ lệ (Ratio), trọng số và đơn vị đo"
+    cases:
+      - index: 0
+        situation: "Đội tính tốc độ lỗi bằng cửa sổ một giờ khi sự cố 500 chỉ kéo dài ba phút; đỉnh lỗi bị làm phẳng và cảnh báo đến muộn so với thời điểm khách hàng bị ảnh hưởng."
+        resolve: "Thu nhỏ cửa sổ tính rate cảnh báo xuống mức tương xứng với mức độ nhạy mong muốn (ví dụ 5m hoặc kết hợp mô hình multi-window burn rate như 5m + 1h) để vừa bắt kịp đợt lỗi 3 phút vừa tránh rung lắc quá mức. Cửa sổ 1 giờ chỉ nên giữ cho cảnh báo tiêu hao chậm hoặc báo cáo xu hướng dài hạn."
+        knowledge: "Cửa sổ tính toán quá dài đóng vai trò như bộ lọc thông thấp làm phẳng các đỉnh lỗi ngắn và kéo trễ thời gian phát hiện (detection time), ảnh hưởng trực tiếp đến MTTR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API ít người dùng có đúng một request thất bại trong năm phút, khiến tỷ lệ lỗi đạt 100%; người trực bị đánh thức dù chỉ một khách bị ảnh hưởng."
+        resolve: "Áp dụng điều kiện lưu lượng tối thiểu (như sample count hoặc tổng request rate > ngưỡng tối thiểu trong cửa sổ) trước khi kích hoạt cảnh báo phân trang on-call, hoặc chuyển sang cảnh báo theo error budget burn rate vốn kết hợp cả tỷ lệ lẫn tác động tổng thể trong cửa sổ phù hợp. Với API ít người dùng, có thể gom cảnh báo vào ticket hoặc kênh ít khẩn hơn."
+        knowledge: "Khi mẫu số (tổng request) quá nhỏ, chỉ một biến cố đơn lẻ cũng đẩy tỷ lệ phần trăm lên 100%; điều này gây nhiễu cảnh báo nghiêm trọng nếu không xét độ lớn mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng nhận hơn một triệu request mỗi phút với error rate chỉ 0,1%; dashboard nhìn phần trăm nhỏ nên đánh giá mức độ ảnh hưởng thấp dù số lỗi tuyệt đối rất lớn."
+        resolve: "Theo dõi đồng thời cả error rate (tỷ lệ phần trăm) lẫn số lượng lỗi tuyệt đối mỗi phút (absolute error count) và số lượng người dùng bị ảnh hưởng trên dashboard và trong chính sách cảnh báo. Với dịch vụ siêu lớn (1 triệu req/phút), điều chỉnh SLO khắt khe hơn (ví dụ 99.99% thay vì 99%) hoặc đặt ngưỡng cảnh báo kép trên số lỗi tuyệt đối."
+        knowledge: "Một tỷ lệ phần trăm nhỏ trên lưu lượng khổng lồ vẫn đại diện cho hàng nghìn giao dịch thất bại mỗi phút; chỉ nhìn phần trăm mà bỏ qua khối lượng tuyệt đối sẽ đánh giá thấp tác động kinh doanh thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm tính error ratio bằng tổng lỗi theo mọi môi trường chia tổng request production; tỷ lệ lớn hơn 100% trong một số thời điểm do tử số và mẫu số không cùng tập traffic."
+        resolve: "Ràng buộc chặt chẽ tử số và mẫu số trong phép chia ratio phải chia sẻ cùng một bộ label định danh (như environment='production', service='checkout') bằng cách áp dụng cùng bộ lọc và phép khớp nhãn matching (ví dụ on(service, environment)) khi chia. Kiểm tra lại quy tắc tổng hợp để chắc chắn tử số luôn là tập con của mẫu số."
+        knowledge: "Tỷ lệ hợp lệ đòi hỏi tử số phải được đo từ đúng tập phần tử của mẫu số; lệch phạm vi lọc giữa hai vế phép chia dẫn đến kết quả phi logic như error ratio vượt quá 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một gateway chia request theo hai status group, trong khi backend ghi từng mã HTTP cụ thể; phép tổng hợp giữa hai tầng vừa đếm lặp vừa sử dụng tiêu chí thành công khác nhau."
+        resolve: "Tách dashboard và công thức tính theo từng tầng (một tầng của gateway, một tầng của backend) với quy tắc đếm thành công tường minh cho mỗi tầng, không tổng hợp gộp hai nguồn khác định nghĩa vào một ratio chung. Khi muốn chuẩn hóa phân loại mã HTTP từ các tầng, ánh xạ về cùng tập status_class thống nhất trước."
+        knowledge: "Cộng gộp metric từ hai tầng có phạm vi định nghĩa và nhãn phân loại khác nhau vừa gây đếm trùng lặp cùng một luồng request vừa trộn lẫn ngữ nghĩa thành công/thất bại khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội tính latency trung bình của một endpoint bằng cách cộng giá trị trung bình của từng pod rồi chia cho số pod; pod có traffic thấp ảnh hưởng ngang pod nhiều traffic."
+        resolve: "Tính độ trễ trung bình toàn endpoint bằng tổng lượng thời gian xử lý của mọi pod chia cho tổng số request của mọi pod: sum(rate(<metric>_sum[5m])) / sum(rate(<metric>_count[5m])). Không bao giờ lấy trung bình cộng trực tiếp trên các giá trị trung bình đã tính riêng cho từng pod."
+        knowledge: "Trung bình cộng của các giá trị trung bình (average of averages) đánh đồng trọng số các pod bất kể lưu lượng xử lý ít hay nhiều; phép tính đúng phải là trung bình có trọng số theo tổng số mẫu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm lấy tổng số request Counter từ mọi instance rồi áp rate lên dữ liệu đã bị gộp sau khi pod restart; các biến động reset bị che lẫn khiến throughput tính ra bất thường."
+        resolve: "Luôn áp dụng hàm rate() hoặc increase() trên từng chuỗi Counter gốc của từng instance trước, rồi mới cộng kết quả các tốc độ lại bằng phép sum() ở lớp ngoài: sum(rate(requests_total[5m])). Tuyệt đối không đặt sum() vào trong hàm rate() hay increase()."
+        knowledge: "Hàm rate() hoạt động chính xác trên tính đơn điệu của một chuỗi đơn lẻ để bù counter reset; nếu cộng sum() trước, thông tin reset riêng lẻ của từng pod bị hòa trộn vào tổng làm hỏng thuật toán phát hiện reset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Doanh nghiệp chạy ứng dụng ở hai vùng có mức traffic rất khác nhau; dashboard chỉ hiển thị trung bình latency toàn quốc nên sự cố riêng vùng nhỏ bị che khuất."
+        resolve: "Bổ sung các biểu đồ phân tách theo chiều region (ví dụ by (region)) và cảnh báo độc lập cho từng vùng thay vì chỉ nhìn một đường trung bình toàn quốc duy nhất. Có thể giữ một bảng tổng quan chung nhưng luôn đặt panel theo region ngay bên cạnh khi lưu lượng giữa các vùng chênh lệch lớn."
+        knowledge: "Chỉ số tổng hợp toàn cục theo lưu lượng tự động nghiêng trọng số về vùng có traffic lớn, dễ dàng che khuất tình trạng suy giảm nghiêm trọng đang diễn ra tại vùng có lượng người dùng ít hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một báo cáo tính p95 theo từng endpoint rồi lấy p95 lớn nhất làm chỉ số toàn hệ thống; cùng lượng traffic nhưng tỷ lệ endpoint thay đổi khiến kết quả diễn giải lệch mục tiêu."
+        resolve: "Không lấy max của các p95 từng endpoint làm đại diện cho độ trễ toàn hệ thống; thay vào đó giữ p95 tách riêng theo từng endpoint trọng yếu hoặc tính p95 tổng hợp trên phân phối bucket có trọng số traffic thực tế cho những nhóm endpoint tương đương nhau. Thiết lập SLO riêng cho từng nhóm endpoint có tính chất khác nhau."
+        knowledge: "Lấy giá trị lớn nhất trong các p95 không phản ánh trải nghiệm chung và nhạy cảm bất thường với biến động nhỏ ở endpoint ít traffic nhất; khi so sánh qua thời gian, sự dịch chuyển tỷ trọng traffic dễ bị hiểu sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Dashboard đo thời gian phản hồi bằng p50 nhưng đội phát triển muốn đánh giá trải nghiệm của nhóm người dùng chậm nhất; các đợt p99 tăng mạnh không xuất hiện trong chỉ số chính."
+        resolve: "Bổ sung các đường p90, p95 và p99 (tail latency) đặt cạnh p50 trên cùng biểu đồ độ trễ chính và gắn mục tiêu SLO cũng như cảnh báo theo p95/p99 thay vì p50 hay giá trị trung bình. Lưu ý sử dụng Histogram đủ mịn ở vùng đuôi để đo p99 đáng tin cậy."
+        knowledge: "p50 (trung vị) chỉ mô tả điểm giữa của phân phối nên hoàn toàn bỏ qua 50% yêu cầu chậm hơn; phần trải nghiệm tệ nhất quyết định sự hài lòng của người dùng luôn nằm ở phần đuôi phân phối (tail latency p95/p99)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm lập biểu đồ thời gian xử lý API theo unit seconds nhưng frontend hiển thị milliseconds; mức trễ thực tế vài trăm mili giây được thông báo thành hàng trăm giây."
+        resolve: "Kiểm tra khớp đơn vị giữa công thức truy vấn (hiện đang xuất giây) với cấu hình đơn vị hiển thị của biểu đồ trên frontend (đặt lại thành seconds hoặc nhân 1000 trong truy vấn nếu muốn hiển thị milliseconds). Tạo thói quen luôn hiển thị rõ đơn vị ở tên metric, trục biểu đồ và chú thích panel."
+        knowledge: "Sai lệch cấu hình đơn vị giữa tầng backend metric và tầng trình bày giao diện tạo ra lỗi bội số 1000 lần, dễ dẫn tới đánh giá sai mức độ khẩn cấp trong xử lý sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một dịch vụ công bố metric kích thước hàng đợi bằng 'jobs' nhưng dashboard ghi 'requests/sec'; đội vận hành nhìn đường đi lên và hiểu nhầm năng lực xử lý tăng."
+        resolve: "Đổi cấu hình đơn vị và tiêu đề biểu đồ kích thước hàng đợi về đúng bản chất đại lượng (số phần tử / jobs, không có '/sec'), và nếu muốn theo dõi tốc độ thông lượng, bổ sung một biểu đồ riêng tính rate() từ Counter số job đã xử lý. Rà soát định kỳ tên và unit của mọi panel mới tạo."
+        knowledge: "Gauge kích thước hàng đợi biểu thị lượng tồn đọng tức thời (queue depth), hoàn toàn trái ngược về ý nghĩa vận hành với Counter/rate thông lượng (throughput); nhầm đơn vị dẫn đến đọc ngược trạng thái quá tải thành tăng năng lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm đổi đơn vị đo và tên metric từ request_duration_ms sang request_duration_seconds trong mã nguồn nhưng không đổi các phép tính dashboard; báo cáo hiệu năng bị lệch sau triển khai."
+        resolve: "Áp dụng quy trình quản lý thay đổi schema metric: khi đổi tên và đơn vị sang request_duration_seconds, cập nhật đồng thời mọi truy vấn dashboard, recording rule và ngưỡng alert sang công thức giây (hoặc viết biểu thức chuyển đổi có phiên bản tương thích trong giai đoạn rollout). Sau khi hoàn tất triển khai mới xóa tham chiếu metric cũ."
+        knowledge: "Thay đổi ngữ nghĩa và đơn vị metric trong mã nguồn mà không đồng bộ hóa các công thức tiêu thụ phía sau làm gãy ngưỡng cảnh báo và sai lệch toàn bộ chuỗi báo cáo so sánh trước/sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Diễn giải biểu đồ, múi giờ, làm mượt dữ liệu và tương quan sự cố"
+    cases:
+      - index: 0
+        situation: "Một hệ thống dùng thời điểm UTC ở metrics còn bảng đối soát nghiệp vụ theo múi giờ địa phương; tổng giao dịch theo ngày khác nhau dù không có sự kiện bị mất."
+        resolve: "Thống nhất giữ thời gian lưu trữ gốc ở UTC trên mọi tầng telemetry, nhưng khi tính báo cáo tổng hợp theo ngày phục vụ đối soát nghiệp vụ, cấu hình chính xác múi giờ địa phương ở lớp truy vấn/panel dashboard (ví dụ timezone offset trong hàm hoặc cài đặt khung ngày theo giờ địa phương). Ghi chú rõ múi giờ chuẩn trên tiêu đề báo cáo để tránh đối chiếu lệch 7–24 giờ."
+        knowledge: "Cửa sổ tổng hợp 'một ngày' sẽ bao gồm hai tập dữ liệu dịch pha nhau nếu một bên cắt ranh giới 00:00 UTC còn bên kia cắt tại 00:00 giờ địa phương."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dashboard tự động chọn khoảng tổng hợp một giờ khi xem dữ liệu cả tháng; sự cố timeout dài bốn phút bị pha loãng trong đồ thị và người trực không nhận ra."
+        resolve: "Khi xem phạm vi thời gian dài (nhiều ngày/tuần), cấu hình hiển thị thêm biểu đồ giá trị đỉnh trong kỳ (ví dụ max_over_time trên recording rule rate 1m/5m) hoặc dựa vào chuỗi đếm số phút vi phạm burn rate thay vì chỉ vẽ giá trị trung bình của cửa sổ 1 giờ. Khi phát hiện điểm bất thường nhẹ, chủ động zoom vào khung 15–30 phút quanh thời điểm đó."
+        knowledge: "Downsampling hoặc nới rộng khoảng tổng hợp theo kích thước khung nhìn (auto-interval) làm pha loãng biên độ các sự cố ngắn hạn theo tỷ lệ thời lượng sự cố trên độ dài bước gộp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Biểu đồ tỷ lệ lỗi theo ngày được làm mượt bằng trung bình trượt; một đợt lỗi ngắn nghiêm trọng bị kéo dài trên đồ thị sau khi ứng dụng đã phục hồi."
+        resolve: "Tách hai góc nhìn: không dùng trung bình trượt dài để theo dõi trạng thái tức thời khi trực sự cố; giữ biểu đồ tỷ lệ lỗi thô theo bước ngắn (1m/5m) ở đầu dashboard để xác nhận phục hồi ngay lập tức, chỉ dùng đường trung bình trượt làm đường phụ trợ tham khảo xu hướng dài hạn và phải ghi chú rõ chu kỳ làm mượt."
+        knowledge: "Các phép làm mượt dữ liệu (moving average, exponential smoothing) tạo ra độ trễ pha (phase lag) và hiệu ứng đuôi kéo dài sau khi nguồn gây lỗi đã chấm dứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành chỉ xem số request trung bình mỗi giây; một endpoint nhận burst hàng nghìn request trong vài giây khiến connection pool cạn nhưng mức trung bình mỗi phút vẫn thấp."
+        resolve: "Bổ sung các metric phản ánh micro-burst và độ bão hòa tức thời: đo thêm tốc độ đỉnh trong cửa sổ ngắn (hoặc irate với bước thu thập dày), cùng Gauge theo dõi hàng đợi chờ kết nối (connection pool pending/rejected) và số lần chạm trần pool. Không dựa vào trung bình phút duy nhất để đánh giá nhu cầu cấp phát tài nguyên kết nối."
+        knowledge: "Tải thực tế thường đến theo cụm ngắn (bursty traffic); tốc độ trung bình trong một phút hoàn toàn có thể thấp dưới ngưỡng trong khi lưu lượng tức thời trong 1–2 giây đã làm cạn kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ batch chạy đúng mỗi 30 phút, nên biểu đồ CPU có các đỉnh đều đặn; ngưỡng cảnh báo tĩnh được đặt mà không đối chiếu lịch vận hành khiến on-call nhận cảnh báo nhiễu."
+        resolve: "Đối chiếu biểu đồ với lịch chạy tác vụ định kỳ (batch/cron) bằng cách gắn annotation đánh dấu các đợt chạy dự kiến hoặc tách workload batch ra pool/service riêng để không nhiễu metric phục vụ user trực tiếp. Tinh chỉnh cảnh báo sử dụng điều kiện kéo dài lâu hơn thời gian chạy batch bình thường, ngưỡng theo xu hướng hoặc ức chế theo lịch định kỳ đã biết."
+        knowledge: "Các đỉnh tài nguyên định kỳ theo chu kỳ tác vụ nền (seasonal/periodic patterns) là hành vi bình thường của hệ thống chứ không phải bất thường; cảnh báo tĩnh thiếu ngữ cảnh thời gian dễ tạo false positive lặp đi lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Người trực xem biểu đồ hai đường latency và CPU tăng cùng lúc rồi khẳng định CPU là nguyên nhân; dữ liệu queue wait và I/O chưa được thu thập để kiểm chứng quan hệ nhân quả."
+        resolve: "Áp dụng quy trình khoanh vùng bằng các tín hiệu độc lập thay vì kết luận ngay từ hai đường đồng biến: kiểm tra phân rã độ trễ (thời gian chờ queue, CPU time, thời gian chờ I/O/DB/network) và đối chiếu thread dump hoặc distributed trace ở đúng khung giờ sự cố để xác minh điểm nghẽn thực sự."
+        knowledge: "Hai metric cùng tăng song song theo thời gian chỉ chứng tỏ mối tương quan (correlation), không chứng minh quan hệ nhân quả (causation); cả hai có thể cùng là hệ quả của một yếu tố thứ ba như tăng lưu lượng hoặc nghẽn I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm so sánh hiệu năng trước và sau khi thay SQL nhưng giai đoạn sau có số người dùng đồng thời cao hơn; biểu đồ p95 không có nhãn deployment hoặc traffic tương ứng."
+        resolve: "Luôn đặt biểu đồ p95 cạnh biểu đồ lưu lượng (RPS, concurrency) và gắn đường đánh dấu thời điểm deployment (annotations) hoặc nhãn version trực tiếp trên dashboard so sánh. Để đánh giá thay đổi hiệu năng SQL công bằng, so sánh các khung giờ có mức concurrency/RPS tương đồng hoặc chuẩn hóa theo tải và tỷ lệ lỗi."
+        knowledge: "Độ trễ hệ thống phụ thuộc phi tuyến vào mức độ đồng thời (theo lý thuyết hàng đợi khi tiến gần bão hòa); so sánh hai giai đoạn khác tải mà bỏ qua biến số workload dẫn đến kết luận sai về tác động của code mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dashboard có 50 panel với nhiều công thức không chú thích; khi xảy ra lỗi, đội trực không biết panel nào phản ánh triệu chứng người dùng và panel nào chỉ là tài nguyên nội bộ."
+        resolve: "Tổ chức lại dashboard theo tầng phân cấp (như phương pháp USE/RED hoặc Golden Signals): đặt 4 tín hiệu chính hướng tới trải nghiệm người dùng (Traffic, Errors, Latency, Saturation) lên hàng đầu, nhóm các metric tài nguyên nội bộ xuống dưới có thu gọn, và thêm mô tả ngắn bằng chú thích/runbook link cho các panel dùng công thức phức tạp."
+        knowledge: "Dashboard nhồi nhét quá nhiều panel thiếu cấu trúc và chú thích làm tăng tải nhận thức (cognitive load) của người trực sự cố, kéo dài thời gian khoanh vùng triệu chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm tạo metric số request theo service nhưng dashboard không có biến lọc region, environment và version; người trực không thể cô lập lỗi chỉ xảy ra ở bản canary."
+        resolve: "Thêm các biến lọc (template variables) chuẩn theo region, environment và version/canary lên đầu dashboard, gắn bộ lọc tương ứng vào mọi câu truy vấn panel và đặt một biểu đồ so sánh trực diện giữa canary và stable. Bảo đảm mọi metric phục vụ dashboard này đều mang nhất quán các nhãn phân loại đó (ở mức cardinality hợp lý)."
+        knowledge: "Không có khả năng chia lát (slice and dice) theo các chiều triển khai cốt lõi như region, environment và version khiến việc điều tra các lỗi cục bộ hoặc hồi quy ở bản phát hành mới bị mù thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Liên kết Metrics với SLI/SLO, Error Budget và trải nghiệm người dùng"
+    cases:
+      - index: 0
+        situation: "Một team đặt SLI availability bằng tỷ lệ HTTP 2xx của gateway, nhưng API trả 200 cho đơn hàng bị từ chối vì lỗi nghiệp vụ; SLO báo đạt trong khi khách không đặt được hàng."
+        resolve: "Định nghĩa lại SLI availability dựa trên kết quả nghiệp vụ thực tế thay vì chỉ dựa vào HTTP 2xx: sửa API trả về mã trạng thái đúng chuẩn hoặc xuất thêm metric kết quả nghiệp vụ (order_outcome=success|system_error|business_rejected) để tách lỗi kỹ thuật/hệ thống ra khỏi từ chối hợp lệ của người dùng. Cập nhật SLO đo trên phần giao dịch hợp lệ thực sự được phục vụ đúng."
+        knowledge: "SLI tốt phải đo lường trực tiếp độ hài lòng của người dùng cuối; nếu hệ thống ẩn lỗi thất bại bên trong HTTP 200 OK, các chỉ số cấp giao thức trở nên vô nghĩa đối với cam kết chất lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ đặt hàng trả HTTP 202 khi nhận đơn vào queue, nhưng worker có thể thất bại sau vài phút; SLI theo status HTTP không thể hiện kết quả hoàn thành giao dịch."
+        resolve: "Mở rộng định nghĩa SLI end-to-end cho quy trình đặt hàng gồm hai thành phần hoặc đo trực tiếp ở kết quả hoàn tất: SLI tiếp nhận ở API (HTTP 202 không lỗi) kết hợp với SLI xử lý thành công của worker (tỷ lệ đơn hoàn thành thành công và thời gian hoàn tất trong ngưỡng cam kết). Điều này bảo đảm đơn bị rớt ngầm ở worker vẫn trừ vào error budget."
+        knowledge: "Với luồng bất đồng bộ, phản hồi HTTP 202 chỉ đại diện cho lớp tiếp nhận đầu vào, chưa phải thời điểm kết thúc giao dịch hoàn chỉnh theo góc nhìn của khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm đặt SLO 99,9% request có latency dưới 300 ms; histogram được thiết kế không có bucket tại hoặc gần 300 ms, khiến việc ước tính tỷ lệ request đạt mục tiêu có sai số lớn."
+        resolve: "Chỉnh lại tập bucket của Histogram sao cho chứa chính xác ranh giới 300 ms (0.3s) làm một mốc le riêng biệt (ví dụ ... 0.1, 0.2, 0.3, 0.5, 1.0 ...) để truy vấn SLI đếm chính xác tỷ lệ bucket `le=\"0.3\"` chia cho tổng mẫu `_count` mà không cần nội suy. Nếu không đổi được bucket ngay, cân nhắc điều chỉnh ngưỡng đánh giá về mốc bucket gần nhất hoặc dùng native histogram."
+        knowledge: "Khi ranh giới SLO trùng khớp với một ranh giới bucket thực của Histogram, tỷ lệ request đạt ngưỡng được tính chính xác tuyệt đối bằng phép đếm trực tiếp thay vì ước lượng nội suy đầy sai số."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một endpoint trả dữ liệu lớn có thời gian phản hồi thường 2 giây, nhưng được đưa vào SLO latency 300 ms chung với API đăng nhập; dashboard báo vi phạm dù nhu cầu người dùng khác nhau."
+        resolve: "Tách các endpoint có đặc tính và kỳ vọng người dùng khác nhau thành từng lớp SLI/SLO riêng (ví dụ nhóm Interactive API < 300ms cho đăng nhập, nhóm Bulk Data/Export < 3s cho tải dữ liệu lớn) thay vì ép chung một ngưỡng duy nhất. Việc gắn label endpoint_tier hoặc service_class giúp quản lý dashboard và error budget rành mạch."
+        knowledge: "Mỗi loại tác vụ có bản chất xử lý và ngưỡng chấp nhận độ trễ của người dùng khác nhau; gộp chung các thao tác nặng và nhẹ dưới một ngưỡng SLO đơn nhất luôn gây báo động sai lệch hoặc làm lỏng lẻo cam kết cho đường dẫn quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội xây SLI success bằng số request không phải 5xx chia tổng request nhưng lại không tính timeout ở gateway; trải nghiệm client kém hơn tỷ lệ thành công được công bố."
+        resolve: "Đo SLI success tại rìa ngoài cùng gần người dùng nhất có thể (API gateway/load balancer hoặc synthetic client probe) để bao gồm cả các lỗi 5xx, timeout và đứt kết nối tại gateway, hoặc cộng thêm Counter gateway_timeout_total vào nhóm request thất bại khi tính SLI. Chỉ dùng metric nội bộ backend làm tín hiệu chẩn đoán phụ trợ."
+        knowledge: "Định nghĩa SLI từ bên trong ứng dụng sẽ bỏ sót toàn bộ các sự cố chặn ở mạng, cân bằng tải hay gateway timeout—những lỗi mà người dùng thực sự gánh chịu đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống có error budget gần cạn sau ba outage, nhưng dashboard chỉ hiện SLO rolling 30 ngày mà không thể hiện tốc độ tiêu hao ngân sách trong các giờ gần đây."
+        resolve: "Bổ sung các panel và cảnh báo theo mô hình Multi-window Multi-burn-rate (tốc độ tiêu hao error budget trên các cửa sổ như 5m/1h và 30m/6h), đồng thời hiển thị biểu đồ lượng error budget còn lại theo thời gian. Cách này cảnh báo ngay khi hệ thống bắt đầu đốt ngân sách nhanh bất thường thay vì đợi cửa sổ rolling 30 ngày tụt dưới ngưỡng."
+        knowledge: "SLO rolling 30 ngày phản ánh bức tranh tổng thể theo tháng nhưng phản ứng quá chậm trước sự cố cấp tính; burn rate đo tốc độ tiêu hao ngân sách lỗi tức thời để quyết định kịp thời việc kích hoạt cảnh báo hoặc đóng băng phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm cấu hình alert dựa trên error rate một phút; khi traffic rất thấp, một lỗi làm cảnh báo firing, còn khi traffic tăng từ từ trong nhiều phút thì tín hiệu cảnh báo đến không ổn định."
+        resolve: "Chuyển từ cảnh báo error rate thô 1 phút sang cảnh báo Multi-window Multi-burn-rate kết hợp ngưỡng lưu lượng tối thiểu hoặc tổng số lỗi tối thiểu, đảm bảo chỉ đánh thức người trực khi tốc độ tiêu hao ngân sách lỗi đe dọa thực sự tới SLO tháng. Với các giai đoạn traffic thấp, cửa sổ dài hơn như 1h/6h hoặc điều kiện lượng request tối thiểu giúp triệt tiêu báo động giả."
+        knowledge: "Alert trên một cửa sổ quá ngắn (1 phút) vừa nhạy cảm quá mức với nhiễu ở lưu lượng nhỏ vừa dễ bị lỡ nếu lỗi tăng chậm kéo dài; mô hình multi-window burn rate giải quyết cân bằng cả tốc độ phát hiện lẫn độ chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một SLO có tổng số giao dịch theo ngày rất nhỏ; tỷ lệ thành công biến động lớn theo một hoặc hai request, khiến chỉ số phần trăm khó đánh giá nếu không nhìn thêm số lượng mẫu."
+        resolve: "Với dịch vụ có lưu lượng ngày quá thấp, mở rộng cửa sổ đánh giá SLI/SLO (ví dụ rolling 28 hoặc 30 ngày, hoặc kết hợp synthetic probing kiểm tra định kỳ) và luôn hiển thị số lượng lỗi tuyệt đối cùng tổng giao dịch bên cạnh tỷ lệ phần trăm trên dashboard. Tránh đặt quyết định tự động hay pager cứng dựa chỉ trên phần trăm biến động theo ngày."
+        knowledge: "Tính toán tỷ lệ phần trăm trên cỡ mẫu quá nhỏ có phương sai thống kê rất lớn, làm dao động mạnh SLI mà không phản ánh sự thay đổi ổn định về chất lượng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm theo dõi metric lỗi nội bộ của service nhưng bỏ qua request thất bại ở tầng cân bằng tải trước khi đến ứng dụng; SLI theo góc nhìn người dùng cao hơn thực tế."
+        resolve: "Đưa metric lỗi của tầng load balancer/ingress (như 502/503/504 và lỗi kết nối bị drop) vào tập metric nguồn tính SLI availability của dịch vụ, hoặc kết hợp metric đo ở client/gateway vào cùng phép tính tổng mẫu số và tử số. Metric lỗi nội bộ chỉ nên dùng cho bước xác định nguyên nhân gốc sau khi SLI bên ngoài báo động."
+        knowledge: "Người dùng đánh giá độ khả dụng của dịch vụ qua toàn bộ chuỗi hạ tầng từ điểm tiếp nhận đầu vào; mọi lỗi ở lớp load balancer phía trước đều là downtime thực tế trong trải nghiệm khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tổ chức có SLO latency cho thao tác thanh toán nhưng không phân biệt yêu cầu thành công với yêu cầu lỗi 4xx/5xx; những response lỗi nhanh kéo thấp phân vị latency tổng."
+        resolve: "Lọc tách riêng metric độ trễ của các request thành công (ví dụ `status_class='2xx'` hoặc `outcome='success'`) để làm SLI latency thanh toán, đồng thời theo dõi song song SLI availability cho tỷ lệ lỗi 4xx/5xx. Cách này ngăn lỗi fail-fast (như từ chối nhanh do DB sập) làm đẹp giả tạo biểu đồ độ trễ."
+        knowledge: "Các request lỗi (như 400 validation fail hoặc 503 circuit open) thường trả về cực nhanh trước khi chạm logic nặng; gộp chung chúng vào phân bố latency sẽ kéo tụt các phân vị và che lấp sự chậm đi của các giao dịch thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội định nghĩa SLI độ trễ cho request HTTP trong khi trải nghiệm người dùng bao gồm công việc bất đồng bộ kéo dài sau response; dashboard báo nhanh nhưng khách nhận hàng chậm."
+        resolve: "Tách riêng hoặc mở rộng ranh giới đo SLI độ trễ tới đúng thời điểm kết quả hoàn tất được giao cho người dùng (ví dụ đo thời gian từ lúc nhận yêu cầu đến khi worker hoàn thành tác vụ gửi thông báo/cập nhật đơn hàng), kết hợp giữ chỉ số phản hồi HTTP ban đầu như một metric phụ. Bảo đảm định nghĩa độ trễ phản ánh trung thực cảm nhận chờ đợi của khách hàng."
+        knowledge: "Nếu giá trị nghiệp vụ chỉ hoàn thành sau tác vụ bất đồng bộ phía hậu trường, thì độ trễ của HTTP response ban đầu không đo đúng thời gian hoàn thành (end-to-end latency) mà người dùng quan tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một nhóm dùng giá trị trung bình latency để đánh giá thỏa SLO percentile; nhiều request cực chậm bị che bởi lượng lớn request nhanh và đánh giá mức dịch vụ không phù hợp cam kết."
+        resolve: "Thay thế việc dùng trung bình cộng latency bằng các phân vị đuôi (p95 hoặc p99) hoặc tỷ lệ request thỏa ngưỡng (good events / valid events dựa trên Histogram bucket) để đánh giá trực tiếp so với cam kết SLO. Chỉ dùng giá trị trung bình để tham khảo tổng tải thời gian xử lý chứ không dùng để nghiệm thu trải nghiệm người dùng."
+        knowledge: "Phân bố độ trễ thường lệch phải rất mạnh (long-tailed), nên giá trị trung bình dễ dàng bị chi phối bởi số đông request nhanh và hoàn toàn không khớp với cam kết dạng percentile."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Đội vận hành thêm exemplar vào Histogram để tìm trace của request chậm, nhưng chỉ một phần trace được sampling; khi mở một điểm p99 trên dashboard không có trace tương ứng."
+        resolve: "Bật chính sách tail-based sampling (lưu giữ ưu tiên các trace chậm/lỗi) hoặc cấu hình ứng dụng bảo đảm các span/trace có gắn exemplar cho Histogram bucket cao vẫn được exporter giữ lại khi vượt ngưỡng chậm (sampling bypass/force-keep khi có lỗi hoặc latency cao). Đồng thời đặt fallback link sang log truy vấn theo thời gian để người trực luôn có ngữ cảnh điều tra."
+        knowledge: "Head-based sampling ngẫu nhiên với tỷ lệ thấp thường vứt bỏ phần lớn trace thông thường, khiến exemplar trỏ tới một trace_id hợp lệ lúc phát sinh nhưng bản thân trace đó đã không được lưu ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Ứng dụng thêm nhãn phiên bản vào metric để so sánh canary với ổn định, nhưng nhãn phát hành được gắn khác nhau ở exporter; dashboard chỉ thấy một phiên bản dù cả hai đang có traffic."
+        resolve: "Chuẩn hóa cùng một tên nhãn phiên bản (ví dụ thống nhất dùng service_version hoặc version) trên toàn bộ cấu hình triển khai và exporter cho cả bản ổn định lẫn bản canary, đồng thời dùng quy tắc relabel tại tầng thu thập để vá tạm nếu cần. Kiểm tra metric phân bố theo version ngay trong pipeline kiểm thử canary trước khi đổ traffic thật."
+        knowledge: "So sánh canary đòi hỏi tập nhãn phân tách phải đồng nhất và xuất hiện đầy đủ ở mọi replica thuộc cả hai nhóm phát hành; thiếu hoặc lệch tên nhãn làm biểu đồ đánh mất khả năng đối chiếu A/B."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một dịch vụ đo tỉ lệ cache hit bằng hai Counter hit/miss nhưng nhánh request trả lỗi trước cache không được tính vào mẫu số; nhóm báo hiệu quả cache cao hơn traffic đầu vào thực tế."
+        resolve: "Thống nhất công thức mẫu số phản ánh đúng tổng traffic đầu vào bằng cách cộng đầy đủ cả nhánh hit, miss và lỗi trước cache (hoặc dùng tổng request đầu vào làm mẫu số chung và ghi rõ loại bỏ hay giữ request không hợp lệ như 4xx tùy mục tiêu). Mọi nhánh rẽ trong luồng xử lý phải được hạch toán rõ ràng trước khi tính tỷ lệ hiệu quả cache."
+        knowledge: "Tỷ lệ hit rate chỉ phản ánh đúng tác động giảm tải và hiệu quả bộ nhớ đệm khi tử số là hit và mẫu số bao trùm toàn bộ lượng yêu cầu có thể hoặc cần đi qua cơ chế cache theo cùng một phạm vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Hệ thống ghi số lần retry thành công như các request thành công mới; khi upstream chập chờn, request rate tăng và SLI availability tính theo attempt khác với trải nghiệm của từng yêu cầu người dùng."
+        resolve: "Phân tách hai lớp metric rõ ràng: giữ metric đếm nỗ lực ở tầng client/SDK kèm nhãn attempt (initial vs retry) để đo độ ổn định kết nối hạ tầng, còn ở tầng tính SLI availability chỉ đếm một kết quả cuối cùng cho mỗi yêu cầu logic của người dùng (hoặc đo ở entrypoint nơi retry được ẩn bên trong). Tránh để nhiều lần retry làm phồng mẫu số hoặc che giấu tỷ lệ lỗi ban đầu."
+        knowledge: "Một yêu cầu của người dùng có thể sinh ra nhiều attempt ở tầng dưới; tính SLI trên từng attempt sẽ làm loãng error rate và tạo ảo giác tăng traffic giả tạo khi hệ thống gặp sự cố chập chờn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản trị vận hành Metrics, Push/Pull, Bảo mật, Chi phí và Tương quan đa tín hiệu"
+    cases:
+      - index: 0
+        situation: "Đội phát triển instrument số byte nhận vào bằng Counter có nhãn content_type chứa cả tham số boundary ngẫu nhiên của multipart; cardinality tăng theo từng lần upload."
+        resolve: "Chuẩn hóa giá trị gán cho nhãn content_type bằng cách chỉ lấy phần media type chuẩn (như `multipart/form-data`, `application/json`), cắt bỏ toàn bộ phần tham số sau dấu chấm phẩy (`; boundary=...`) trước khi ghi metric. Kiểm tra tất cả các nhãn lấy từ HTTP header để chắc chắn không đưa phần biến thiên tự do vào metric."
+        knowledge: "HTTP header từ client như Content-Type của multipart chứa chuỗi boundary ngẫu nhiên theo từng phiên upload; dùng nguyên chuỗi làm label biến một giá trị phân loại hữu hạn thành nguồn bùng nổ cardinality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người vận hành theo dõi mức sử dụng connection pool bằng một Gauge active connections nhưng không có Gauge pending requests; khi queue chờ phình to, dashboard vẫn báo chưa chạm ngưỡng kết nối."
+        resolve: "Bổ sung đầy đủ bộ metric cho connection pool theo chuẩn saturation: không chỉ đo active connections mà phải thu thập cả idle, max pool size, pending/waiting threads và Counter acquire timeouts/errors, cùng Histogram thời gian chờ mượn kết nối. Đặt cảnh báo sớm trên pending threads và thời gian chờ tăng cao."
+        knowledge: "Chỉ đo tài nguyên đang cấp phát (active) không thể phát hiện tình trạng hàng chờ phía sau đã tắc nghẽn; độ bão hòa thực sự được nhận diện sớm nhất qua độ dài hàng đợi chờ (queue/pending) và thời gian chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm muốn biết backlog của Kafka và dùng Counter số message đã đọc làm chỉ số duy nhất; khi producer gửi nhanh hơn consumer, throughput vẫn tăng trong khi hàng đợi cũng tăng."
+        resolve: "Theo dõi đồng thời cả hai phía producer/consumer offset và xuất metric consumer lag chuyên biệt (như hiệu số giữa high-watermark offset và committed consumer offset trên từng topic/consumer group, đo theo số message và ước lượng theo thời gian trễ). Dùng metric lag này để kích hoạt cảnh báo và autoscaling thay vì chỉ nhìn throughput đọc được."
+        knowledge: "Tốc độ tiêu thụ (consumer throughput) vẫn có thể tăng tối đa khi consumer đã chạm giới hạn năng lực, nhưng nếu tốc độ sinh (producer rate) lớn hơn thì độ trễ tích tụ (backlog/lag) vẫn phình to không kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng gửi một số metric qua cơ chế push trong khi phần còn lại được scrape; các tín hiệu có độ trễ và chu kỳ cập nhật khác nhau nên dashboard hiển thị những trạng thái không cùng thời điểm."
+        resolve: "Chuẩn hóa kiến trúc thu thập: ưu tiên dùng một cơ chế thống nhất cho các service chạy liên tục (thường là pull/scrape để tận dụng freshness và phát hiện up/down), chỉ giữ push cho short-lived batch jobs. Nếu bắt buộc kết hợp trên một dashboard, đồng bộ độ trễ đẩy/thu thập và tách các panel nguồn push với ghi chú về thời điểm cập nhật cuối (last_success_timestamp) để tránh so sánh chéo thời điểm."
+        knowledge: "Dữ liệu từ mô hình push và pull có đặc tính đồng bộ thời gian, chu kỳ làm mới và cơ chế xử lý độ trễ hoàn toàn khác nhau; đặt cạnh nhau không căn chỉnh thời gian tạo ra sai lệch trạng thái khi đối chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm ngừng một batch job đã hoàn tất nhưng metric của lần chạy cũ vẫn tồn tại trong nơi lưu dữ liệu; dashboard tưởng còn một job đang chạy do không có ngữ cảnh về vòng đời."
+        resolve: "Áp dụng cơ chế vòng đời phù hợp cho metric từ batch job (như thêm nhãn run_timestamp/status kết hợp job_completion_timestamp, dùng bộ nhận push có TTL hoặc tự xóa metric nhóm job hoàn tất sau khi đã được scrape xong, hoặc dùng metric kiểu state Gauge chuyển về 0 khi job kết thúc). Khi truy vấn trạng thái đang chạy, dựa vào tín hiệu heartbeat/trạng thái rõ ràng thay vì chỉ sự hiện diện của metric cũ."
+        knowledge: "Pushgateway hay kho lưu trữ giữ nguyên giá trị cuối cùng được đẩy lên vô thời hạn cho đến khi bị xóa tường minh hoặc hết TTL, nên metric của batch job đã kết thúc dễ bị hiểu nhầm là job vẫn đang chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội thu thập metrics từ môi trường production có giới hạn quyền truy cập, nhưng endpoint /metrics mới vô tình phơi thông tin tên máy, phiên bản thư viện và đường dẫn nhạy cảm cho các client không được phép."
+        resolve: "Áp đặt kiểm soát truy cập chặt chẽ cho endpoint /metrics: không mở public qua ingress, tách cổng management/metrics nội bộ dùng network policy, mTLS hoặc xác thực dành riêng cho Prometheus/collector, đồng thời tắt hoặc lọc bớt các metric phát lộ thông tin nhạy cảm (như version chi tiết, route thô hay biến môi trường) ở môi trường production."
+        knowledge: "Endpoint /metrics thường chứa nhiều siêu dữ liệu hạ tầng, cấu trúc ứng dụng và phiên bản thư viện; lộ endpoint này ra ngoài tạo bề mặt trinh sát giá trị cao cho kẻ tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một service dùng label customer_email để phân tích độ trễ nhưng endpoint metrics bị nhiều nhóm đọc; cùng một thay đổi instrumentation vừa tăng cardinality vừa làm lộ dữ liệu cá nhân."
+        resolve: "Xóa ngay nhãn customer_email khỏi mọi metric, thiết lập quy trình review instrumentation chặn đưa dữ liệu định danh cá nhân (PII) vào label và thu hồi/xóa chuỗi cũ đang lưu ở TSDB nếu chính sách bảo mật yêu cầu. Nếu cần chẩn đoán độ trễ cho một khách hàng cụ thể, sử dụng log có kiểm soát quyền đọc/ẩn dữ liệu hoặc distributed tracing với chính sách bảo mật PII phù hợp."
+        knowledge: "Nhãn metric là thành phần có khả năng truy cập rộng rãi trong hệ thống giám sát và thường không được mã hóa/phân quyền mức dòng; đưa PII như email vào label vừa vi phạm an toàn bảo mật dữ liệu vừa gây nổ cardinality."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm tăng số bucket của hàng chục Histogram theo từng method, route và status để tăng độ chính xác; chi phí lưu trữ và CPU thu thập metrics tăng vọt sau khi triển khai."
+        resolve: "Tối ưu thiết kế Histogram theo mức độ quan trọng: giảm số bucket chỉ giữ các mốc thực sự phục vụ SLO và khoảng phân tích chính, cắt bớt các nhãn có độ phân tán cao trên Histogram nhiều bucket (chỉ giữ method/route/status ở Counter đơn giản, hoặc chỉ áp Histogram chi tiết cho các route trọng yếu). Cân nhắc chuyển sang Native/Exponential Histogram nếu backend hỗ trợ để tối ưu chi phí theo độ chính xác."
+        knowledge: "Mỗi bucket của Histogram là một chuỗi Counter độc lập, nên tổng số chuỗi tăng theo công thức (số bucket + 2) nhân tích các giá trị nhãn; thêm vài bucket trên metric nhiều nhãn sẽ nhân chi phí CPU scrape, băng thông và lưu trữ lên gấp nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội giảm retention metrics từ 90 xuống 7 ngày để tiết kiệm dung lượng; khi cần phân tích chu kỳ trả lương hàng tháng, dữ liệu đối chiếu cùng kỳ không còn."
+        resolve: "Triển khai chiến lược lưu trữ phân tầng (tiered retention và downsampling): giữ dữ liệu thô độ phân giải cao (ví dụ 15s) trong 7–15 ngày để xử lý sự cố tức thời, đồng thời dùng recording rules tổng hợp theo bước thô hơn (5m, 1h) hoặc đẩy sang kho dữ liệu dài hạn (long-term storage như Thanos/Mimir/object storage) với retention 90 ngày–1 năm cho phân tích chu kỳ kinh doanh. Nhờ đó giảm mạnh chi phí mà vẫn giữ lịch sử đối chiếu."
+        knowledge: "Retention ngắn hạn không cần phải xóa sạch toàn bộ khả năng đối chiếu dài hạn nếu áp dụng downsampling—lưu giữ chuỗi đã tổng hợp ở độ phân giải thấp tiêu tốn ít dung lượng hơn nhiều so với giữ dữ liệu thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một dịch vụ triển khai instrumentation mới và p99 tăng, nhưng nhóm không giữ baseline CPU, memory, throughput và mức overhead của exporter; thay đổi hiệu năng chưa được quy cho nguyên nhân đáng tin cậy."
+        resolve: "Thiết lập quy trình đo chuẩn hiệu năng (benchmark/baseline) trước và sau khi bật instrumentation mới trong môi trường staging tương đồng tải production, theo dõi đồng thời CPU, memory, GC pause, throughput và metric tự giám sát của chính bộ thu thập (collector overhead). Khi p99 tăng sau rollout, bật/tắt feature flag instrumentation hoặc profiling trên canary để tách bạch chi phí đo lường với lỗi ứng dụng."
+        knowledge: "Quá trình ghi nhận metrics, đặc biệt khi phát sinh phân bổ bộ nhớ hoặc tạo quá nhiều chuỗi mới hay khóa đồng bộ trên hot path, bản thân nó tiêu tốn tài nguyên và có thể làm tăng tail latency (observer effect)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Đội trực muốn giải thích vì sao CPU tăng cùng số đơn bị lỗi; metrics có thể chỉ ra thời điểm và mức độ bất thường nhưng không có nhãn liên kết đến logs hoặc traces để xác định thao tác gây lỗi."
+        resolve: "Kết nối ba trụ cột observability (Metrics – Traces – Logs): bổ sung Exemplars gắn trace_id vào các Histogram và metric lỗi để nhảy thẳng từ đỉnh bất thường trên biểu đồ sang trace cụ thể, đồng thời truyền nhất quán các nhãn ngữ cảnh chung (service, environment, version, trace_id/span_id trong log) và đồng bộ đồng hồ NTP giữa các máy. Cách này giữ metric gọn nhẹ mà vẫn điều tra sâu tới từng dòng log/thao tác gây lỗi."
+        knowledge: "Metrics tối ưu cho phát hiện nhanh xu hướng và mức độ bất thường trên tập hợp lớn nhưng thiếu chi tiết từng sự kiện; để lý giải nguyên nhân gốc cần liên kết chuyển tiếp sang traces (luồng thực thi) và logs (chi tiết ngữ cảnh lỗi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []

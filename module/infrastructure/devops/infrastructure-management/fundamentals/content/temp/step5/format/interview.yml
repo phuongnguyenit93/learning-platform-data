@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiểm kê tài nguyên, phân tách môi trường và nguyên lý IaC"
+    questions:
+      - index: 0
+        question: "Một doanh nghiệp có máy ảo, cơ sở dữ liệu và tài nguyên mạng được tạo thủ công trên nhiều môi trường; bạn sẽ xây dựng kiểm kê hạ tầng, xác định chủ sở hữu, quan hệ phụ thuộc và phát hiện tài nguyên không được quản lý như thế nào?"
+        knowledge: "Cần nắm nguyên tắc lập danh mục tài nguyên hạ tầng kết hợp API discovery đa tài khoản/vùng, chuẩn hóa hệ thống gắn nhãn (tagging taxonomy gồm chủ sở hữu, môi trường, chi phí và vòng đời), lập bản đồ quan hệ phụ thuộc mạng và dữ liệu (VPC, security group, cơ sở dữ liệu, DNS), cùng cơ chế đối chiếu tài nguyên thực tế với nguồn sự thật IaC để nhận diện tài nguyên ngoài quản lý (unmanaged/shadow resources) trước khi chuẩn hóa hoặc thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi cùng một ứng dụng cần các môi trường development, staging và production có quy mô khác nhau, bạn sẽ tổ chức mã Infrastructure as Code, biến cấu hình, quyền truy cập và trạng thái hạ tầng ra sao để triển khai nhất quán mà vẫn cô lập từng môi trường?"
+        knowledge: "Cần hiểu nguyên tắc tái sử dụng cấu trúc hạ tầng qua module IaC dùng chung thay vì nhân bản mã, tham số hóa quy mô và cấu hình đặc thù theo từng môi trường qua biến đầu vào, cô lập hoàn toàn tệp state và backend lưu trữ theo môi trường để giới hạn phạm vi ảnh hưởng (blast radius), đồng thời tách biệt tài khoản/project và biên quyền truy cập IAM giữa development, staging và production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích sự khác nhau giữa khai báo trạng thái mong muốn và thực thi một chuỗi lệnh cấu hình, đồng thời đánh giá tính idempotent, khả năng hội tụ và giới hạn của từng cách tiếp cận như thế nào?"
+        knowledge: "Cần phân biệt mô hình khai báo (declarative — mô tả trạng thái đích để công cụ tự tính đồ thị phụ thuộc và sai lệch) với mô hình mệnh lệnh (imperative — chỉ định trình tự thao tác thực thi). Trọng tâm là đánh giá tính lũy đẳng (idempotency khi chạy lặp lại không tạo sai lệch), khả năng hội tụ về trạng thái mong muốn từ nhiều trạng thái đầu khác nhau, cũng như giới hạn của mô hình khai báo khi xử lý các tác vụ chuyển đổi tuần tự phức tạp hoặc thao tác cần kiểm soát thứ tự chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý state, module hóa IaC, kiểm soát thay đổi và drift"
+    questions:
+      - index: 0
+        question: "Một nhóm dùng Terraform để quản lý hạ tầng và nhiều kỹ sư có thể chạy triển khai cùng lúc; bạn sẽ thiết kế lưu trữ state từ xa, khóa đồng thời, bảo vệ dữ liệu nhạy cảm trong state và quy trình phục hồi khi state bị hỏng ra sao?"
+        knowledge: "Cần nắm kiến trúc remote state backend tập trung có hỗ trợ cơ chế khóa đồng thời (state locking) để ngăn xung đột khi nhiều kỹ sư hoặc pipeline cùng triển khai, bật phiên bản hóa (versioning) và sao lưu định kỳ tệp state. Đồng thời cần nhận thức rủi ro dữ liệu nhạy cảm (secret, mật khẩu, token) tồn tại dạng rõ trong state để áp dụng mã hóa at-rest/in-transit và kiểm soát quyền truy cập tối thiểu, cùng nguyên tắc khôi phục state hỏng từ phiên bản hợp lệ hoặc đối chiếu lại với hạ tầng thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi xây dựng module IaC dùng chung cho nhiều dịch vụ, bạn sẽ xác định ranh giới module, phiên bản provider, hợp đồng đầu vào/đầu ra và chiến lược kiểm thử như thế nào để thay đổi module không gây ảnh hưởng ngoài dự kiến?"
+        knowledge: "Cần vận dụng nguyên tắc thiết kế module IaC có tính gắn kết cao và ghép nối lỏng: xác định ranh giới tài nguyên theo vòng đời và tần suất thay đổi chung, ghim dải phiên bản provider và phát hành module theo semantic versioning, định nghĩa hợp đồng biến đầu vào/đầu ra ổn định kèm kiểm tra ràng buộc (validation) để đảm bảo tương thích ngược, và áp dụng kiểm thử phân tầng (lint, validate, plan check và integration test trên môi trường tạm) trước khi nâng cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một bản kế hoạch IaC cho production cho thấy việc thay thế tài nguyên cơ sở dữ liệu đang hoạt động; bạn sẽ đánh giá phạm vi ảnh hưởng, kiểm tra chính sách, tổ chức phê duyệt và chuẩn bị phương án khôi phục trước khi áp dụng thay đổi như thế nào?"
+        knowledge: "Cần hiểu cách đọc và nhận diện thao tác phá hủy/thay thế (destroy/replace) trong bản kế hoạch thực thi đối với tài nguyên có trạng thái (stateful) như cơ sở dữ liệu, đánh giá phạm vi phụ thuộc dịch vụ và nguy cơ gián đoạn hoặc mất dữ liệu. Đồng thời cần nắm vai trò của các rào chắn bảo vệ như Policy as Code, thuộc tính bảo vệ vòng đời (lifecycle protection), quy trình phê duyệt đa bên trên production, và phương án giảm thiểu rủi ro gồm sao lưu snapshot trước thay đổi, chuyển đổi an toàn hoặc rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong một sự cố khẩn cấp, nhân viên vận hành sửa quy tắc firewall trực tiếp trên giao diện cloud khiến cấu hình thực tế khác mã IaC; bạn sẽ phát hiện drift, xác minh lý do thay đổi và hòa giải hai trạng thái như thế nào để tránh gây gián đoạn dịch vụ?"
+        knowledge: "Cần nắm khái niệm sai lệch cấu hình (configuration drift) giữa hạ tầng thực tế, state và mã nguồn IaC, cơ chế phát hiện drift định kỳ thông qua kiểm tra kế hoạch không thay đổi thực tế (refresh/plan) kết hợp nhật ký kiểm toán cloud. Trọng tâm là quy trình đối chiếu ngữ cảnh sự cố để xác định tính hợp lệ của thay đổi khẩn cấp và nguyên tắc hòa giải an toàn (reconciliation): cập nhật mã IaC đồng bộ với cấu hình cần giữ hoặc đưa về trạng thái chuẩn có kiểm soát thay vì ghi đè mù quáng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân quyền, quản lý cấu hình và giám sát hạ tầng"
+    questions:
+      - index: 0
+        question: "Pipeline tự động cấp phát máy chủ và cấu hình mạng ở nhiều tài khoản cloud cần có quyền quản trị nhất định; bạn sẽ áp dụng nguyên tắc quyền tối thiểu, danh tính ngắn hạn, quản lý secret và ghi nhật ký kiểm toán ra sao để giảm rủi ro lộ thông tin xác thực?"
+        knowledge: "Cần vận dụng nguyên tắc phân quyền tối thiểu (least privilege) tách bạch vai trò chỉ đọc (plan/audit) với vai trò thay đổi hạ tầng (apply) theo từng phạm vi tài khoản. Thay vì lưu khóa truy cập tĩnh dài hạn, cần hiểu cơ chế liên kết danh tính ngắn hạn (short-lived credentials/OIDC assume role), quản lý và xoay vòng secret tập trung qua secret manager, cùng yêu cầu ghi nhật ký kiểm toán bất biến để truy vết mọi thao tác cấp phát theo ngữ cảnh danh tính thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Sau khi cấp phát máy ảo bằng IaC, ứng dụng vẫn phụ thuộc vào cài đặt gói, cấu hình hệ điều hành và lịch vá lỗi; bạn sẽ phân chia trách nhiệm giữa provisioning, quản lý cấu hình theo trạng thái mong muốn và image chuẩn như thế nào để máy mới có thể tái tạo đáng tin cậy?"
+        knowledge: "Cần phân định ranh giới trách nhiệm giữa cấp phát hạ tầng (provisioning tài nguyên nền tảng như VM, mạng, đĩa), đóng gói golden image (immutable infrastructure chứa hệ điều hành và phụ thuộc đã chuẩn hóa, kiểm tra bảo mật sẵn), và quản lý cấu hình theo trạng thái mong muốn (configuration management để duy trì thiết lập động và lịch vá lỗi). Việc đánh giá đánh đổi giữa mô hình bất biến và khả biến giúp giảm drift và bảo đảm khả năng tái tạo đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một cụm dịch vụ vừa mở rộng tài nguyên nhưng độ trễ vẫn tăng và đôi khi mất kết nối; bạn sẽ thiết kế metrics, logs, kiểm tra tình trạng hạ tầng, ngưỡng cảnh báo và quy trình điều tra như thế nào để phân biệt thiếu năng lực với lỗi cấu hình hoặc mạng?"
+        knowledge: "Cần nắm phương pháp quan sát hạ tầng theo mô hình Golden Signals và USE (Utilization, Saturation, Errors), kết hợp thu thập metrics tài nguyên, đo lường mạng (packet drop, TCP retransmission, độ trễ DNS, bão hòa bảng kết nối), health check đa tầng và tương quan log tập trung theo mốc thời gian. Trọng tâm là thiết lập ngưỡng cảnh báo gắn với độ bão hòa và triệu chứng dịch vụ, cùng quy trình khoanh vùng có hệ thống để tách biệt nút thắt năng lực với lỗi định tuyến, firewall hoặc giới hạn cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Sao lưu, phục hồi thảm họa và quản lý vòng đời hệ thống"
+    questions:
+      - index: 0
+        question: "Nếu một availability zone gặp sự cố và dữ liệu production bị xóa nhầm, bạn sẽ kết hợp tái dựng hạ tầng từ IaC, sao lưu dữ liệu, quản lý khóa và diễn tập khôi phục như thế nào để kiểm chứng mục tiêu RTO và RPO đã cam kết?"
+        knowledge: "Cần hiểu cách phối hợp giữa khả năng tái dựng hạ tầng nhanh sang vùng khả dụng khác bằng IaC với chiến lược sao lưu dữ liệu độc lập (cross-AZ/cross-region backup, immutable snapshot, point-in-time recovery) để xử lý cả lỗi vùng lẫn lỗi xóa nhầm dữ liệu. Đồng thời cần nắm vai trò của quản lý khóa mã hóa (KMS key availability/replication) trong chuỗi giải mã bản sao lưu, và nguyên tắc diễn tập khôi phục định kỳ nhằm đo lường thực tế hai chỉ số RTO và RPO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một dự án ngừng hoạt động nhưng còn máy ảo, địa chỉ IP, snapshot và quyền truy cập dùng chung với hệ thống khác; bạn sẽ quản lý quy trình ngừng cấp phát, xác minh phụ thuộc, lưu giữ dữ liệu, thu hồi quyền và kiểm soát chi phí tài nguyên còn sót ra sao?"
+        knowledge: "Cần nắm quy trình quản lý giai đoạn cuối vòng đời hệ thống (decommissioning): kiểm kê toàn diện và xác minh phụ thuộc liên hệ thống trước khi hủy để tránh ảnh hưởng tới tài nguyên dùng chung (IP, kết nối mạng, vai trò truy cập), tách yêu cầu lưu giữ dữ liệu tuân thủ (retention policy) khỏi tài nguyên tính toán đang chạy, thu hồi danh tính và quyền truy cập liên quan, cùng cơ chế phát hiện và dọn dẹp tài nguyên mồ côi (orphan volumes, snapshots, static IPs) để kiểm soát chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []

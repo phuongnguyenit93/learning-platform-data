@@ -1,0 +1,1114 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Shell, Bash vs PowerShell và Môi trường thực thi"
+    questions:
+      - index: 0
+        question: "Shell là gì và shell đảm nhiệm vai trò nào giữa người dùng, chương trình và hệ điều hành?"
+        knowledge: "Vai trò bộ thông dịch lệnh (command-line interpreter) của Shell: đóng vai trò cầu nối ở user space tiếp nhận câu lệnh tương tác hoặc từ script, phân tích cú pháp/mở rộng biến và wildcard, thiết lập chuyển hướng I/O và pipeline, rồi gọi system call (`fork`/`execve` hoặc `CreateProcess`) để yêu cầu kernel khởi chạy tiến trình và thu nhận mã thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt shell tương tác, shell đăng nhập và shell chạy script theo vòng đời và môi trường thực thi như thế nào?"
+        knowledge: "Ba trục phân loại chế độ chạy shell: Login shell khởi tạo khi đăng nhập phiên mới (đọc cấu hình toàn cục và profile như `~/.bash_profile`), Non-login interactive shell mở từ terminal đồ họa có TTY, đọc prompt/alias người dùng (`~/.bashrc`); còn Non-interactive non-login shell (khi chạy script hoặc CI) bỏ qua file cấu hình tương tác và thoát ngay khi lệnh cuối cùng kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả các bước shell phân tích một dòng lệnh trước khi khởi chạy chương trình ra sao?"
+        knowledge: "Thứ tự phân giải câu lệnh cố định trong Bash/POSIX shell: tách token theo metacharacter và tôn trọng quoting -> mở rộng alias (nếu ở chế độ tương tác) -> mở rộng theo thứ tự brace expansion, tilde, parameter/variable, command substitution và arithmetic expansion -> word splitting theo `IFS` (chỉ trên kết quả không đặt trong ngoặc kép) -> pathname/glob expansion -> loại bỏ dấu nháy (quote removal) và thiết lập redirection trước khi tìm lệnh thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt shell builtin, executable bên ngoài và function khi cùng tên lệnh xuất hiện như thế nào?"
+        knowledge: "Thứ tự ưu tiên phân giải lệnh (Command Lookup Precedence) trong Bash: alias (nếu bật) -> từ khóa shell -> shell function -> shell builtin (chạy trực tiếp bên trong tiến trình shell hiện tại như `cd`, `export`, `echo`, không sinh process mới) -> cuối cùng mới tìm tệp thực thi ngoài qua `PATH` (và hash table). Có thể ép gọi builtin bằng `builtin` hoặc bỏ qua alias/function bằng `command`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra shell hiện tại và xác định chương trình nào thực sự được gọi khi nhập một tên lệnh bằng cách nào?"
+        knowledge: "Công cụ kiểm tra ngữ cảnh và phân giải lệnh: phân biệt biến môi trường `$SHELL` (shell đăng nhập mặc định) với shell thực sự đang thực thi (`$BASH_VERSION`, `$PSVersionTable`, hoặc `ps -p $$`); dùng `type -a <cmd>` / `command -v <cmd>` trong Bash (hoặc `Get-Command -All <cmd>` trong PowerShell) để thấy đầy đủ định nghĩa alias, function, builtin hoặc đường dẫn executable sẽ được kích hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh Bash với PowerShell về cú pháp, kiểu dữ liệu và mô hình pipeline như thế nào?"
+        knowledge: "Khác biệt triết lý thiết kế cốt lõi: Bash theo truyền thống Unix, truyền luồng byte/văn bản thuần qua pipe nên phụ thuộc nhiều vào cắt tách chuỗi (`awk`, `sed`, `grep`) và dễ vỡ khi dữ liệu chứa dấu cách/newline; PowerShell xây dựng trên .NET, truyền các đối tượng có kiểu dữ liệu và thuộc tính/phương thức rõ ràng (`PSObject`) qua pipeline (kèm cú pháp động từ-danh từ chuẩn hóa), loại bỏ phần lớn nhu cầu parse text thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn Bash hay PowerShell cho một tác vụ tự động hóa dựa trên hệ điều hành đích và công cụ phụ thuộc ra sao?"
+        knowledge: "Tiêu chí chọn ngôn ngữ shell theo môi trường vận hành: chọn POSIX sh / Bash khi chạy trên container Linux tối giản, server Unix hoặc pipeline CI Linux dùng các công cụ CLI chuẩn Unix (`curl`, `jq`, `tar`); chọn PowerShell (7+ đa nền tảng hoặc Windows PowerShell) khi tự động hóa hệ sinh thái Windows (WMI/CIM, Registry, Active Directory, IIS), thao tác API JSON/XML phức tạp hoặc cần script nhất quán giữa Windows và Linux có sẵn `pwsh`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích vì sao một script chạy được trong terminal tương tác có thể thất bại khi chạy qua scheduler hoặc CI như thế nào?"
+        knowledge: "Sự khác biệt giữa phiên tương tác của người dùng và môi trường thực thi phi tương tác (`cron`, `systemd`, Task Scheduler, CI runner): scheduler thường khởi chạy với `PATH` tối giản, thiếu các biến môi trường và alias nạp từ `~/.bashrc` / `$PROFILE`, thư mục làm việc hiện tại (CWD) khác biệt (ví dụ `/` hoặc `$HOME`), không có TTY cho lệnh hỏi mật khẩu/nhập stdin, và chạy dưới user/quyền khác với phiên tay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt cấu hình shell theo người dùng với cấu hình dành riêng cho một lần chạy script ra sao?"
+        knowledge: "Tách biệt cấu hình cá nhân lâu dài với cấu hình cô lập theo lần chạy: cấu hình người dùng (`~/.bashrc`, `~/.profile`, PowerShell `$PROFILE`) phục vụ tiện ích tương tác (prompt, alias, màu sắc); ngược lại script tự động phải tự chủ, không giả định profile cá nhân tồn tại, tự nạp biến cần thiết hoặc truyền biến cục bộ cho riêng tiến trình chạy (như `VAR=val ./script.sh` hoặc chạy PowerShell với `-NoProfile`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế môi trường dòng lệnh nhất quán cho nhóm phát triển sử dụng cả Windows và Linux như thế nào?"
+        knowledge: "Chuẩn hóa môi trường phát triển đa nền tảng: thống nhất dùng công cụ lõi đa nền tảng (PowerShell 7 `pwsh` hoặc chạy trên WSL2/Dev Containers để dùng chung Bash/Linux toolchain), quản lý phiên bản runtime/CLI qua công cụ khai báo (Docker/DevContainer, `asdf`/`mise`), chuẩn hóa line ending LF qua `.gitattributes` và `.editorconfig`, và lưu script thiết lập môi trường dùng chung trong repository."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định những khác biệt của môi trường login và non-login ảnh hưởng đến PATH và biến môi trường ra sao?"
+        knowledge: "Chuỗi nạp biến môi trường theo loại phiên: trên Linux/Bash, login shell đọc `/etc/profile` và `~/.bash_profile` (hoặc `~/.profile`) nên các thay đổi `PATH` cho SDK thường đặt ở đây; non-login interactive shell chỉ đọc `~/.bashrc`, còn non-interactive shell thường không đọc file nào trừ `$BASH_ENV`. Do đó nếu đặt `PATH` sai tệp cấu hình, SSH login, terminal GUI và cron/CI sẽ nhìn thấy tập lệnh khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích vai trò của startup files trong Bash và profile scripts trong PowerShell như thế nào?"
+        knowledge: "Cơ chế khởi tạo tự động của hai shell: Bash phân nhánh tệp khởi động tùy thuộc vào việc nó là login vs non-login và interactive vs non-interactive (`/etc/profile`, `~/.bash_profile`, `~/.bashrc`, `~/.bash_logout`); PowerShell sử dụng 4 cấp tệp `$PROFILE` (`AllUsersAllHosts`, `AllUsersCurrentHost`, `CurrentUserAllHosts`, `CurrentUserCurrentHost`) được thực thi mỗi khi mở host tương tác (trừ khi truyền cờ `-NoProfile`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm soát cấu hình shell cá nhân để không làm script tự động hóa phụ thuộc vào alias hoặc function riêng ra sao?"
+        knowledge: "Nguyên tắc tách rời tự động hóa khỏi thói quen cá nhân: trong Bash non-interactive, alias mặc định bị tắt và script nên dùng đường dẫn chuẩn hoặc `command` để tránh function ghi đè; trong PowerShell chạy tự động luôn thêm cờ `-NoProfile` (`pwsh -NoProfile -File ...`), gọi tên đầy đủ của cmdlet thay vì alias (như `Get-ChildItem` thay `ls`/`gci`) và kiểm thử script trong môi trường sạch (clean container/env)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định shell nào đang được dùng khi script được khởi chạy từ cron, service hoặc CI runner như thế nào?"
+        knowledge: "Kiểm soát trình thông dịch thực thi trong ngữ cảnh tự động: `cron` mặc định dùng `/bin/sh` (trên Ubuntu/Debian là `dash`, không phải `bash`) nếu không khai báo biến `SHELL=` hay shebang tường minh; `systemd` `ExecStart` chạy trực tiếp binary không qua shell trừ khi bọc rõ `/bin/bash -c`; CI runner dùng shell mặc định tùy hệ điều hành/YAML (`sh`/`bash`/`pwsh`). Luôn đặt shebang rõ ràng hoặc chỉ định `shell:` tường minh trong pipeline CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá khi nào nên dùng shell script và khi nào nên chọn ngôn ngữ lập trình tổng quát cho tác vụ tự động hóa ra sao?"
+        knowledge: "Ngưỡng chuyển đổi từ shell sang ngôn ngữ tổng quát (Python/Go): shell script vượt trội khi điều phối ngắn gọn các lệnh CLI hệ thống, chuyển hướng I/O và pipeline xử lý file/tiến trình; nhưng khi logic vượt vài trăm dòng, đòi hỏi cấu trúc dữ liệu lồng nhau phức tạp (map/nested JSON), xử lý lỗi tinh vi, đa luồng an toàn, tính toán nặng hoặc tương thích chéo Windows/Linux nghiêm ngặt, ngôn ngữ tổng quát sẽ dễ bảo trì và kiểm thử hơn nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đường dẫn, Glob Expansion, Symlink và Path Traversal"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt đường dẫn tuyệt đối và tương đối khi script được chạy từ thư mục làm việc khác nhau như thế nào?"
+        knowledge: "Phụ thuộc vào Current Working Directory (CWD): đường dẫn tuyệt đối bắt đầu từ gốc cây thư mục (`/` trên POSIX hoặc `C:\\` / UNC trên Windows) nên luôn trỏ cùng một vị trí bất kể gọi script từ đâu; đường dẫn tương đối (`./config.yml`, `../data`) được phân giải từ CWD của tiến trình cha gọi script, nên dễ gây lỗi tìm sai tệp hoặc xóa nhầm tệp nếu script không tự neo lại thư mục làm việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định thư mục hiện tại của process và thư mục chứa file script bằng những cách nào?"
+        knowledge: "Phân biệt CWD với vị trí tệp script: lấy CWD của tiến trình qua `pwd` (`$PWD` trong Bash, `Get-Location` trong PowerShell); lấy thư mục chứa chính script đang chạy trong PowerShell qua biến tự động `$PSScriptRoot`, còn trong Bash dựa vào `${BASH_SOURCE[0]}` kết hợp `dirname` và chuẩn hóa đường dẫn thực (`cd -P` hoặc `realpath`/`readlink -f`) để tránh bị đánh lừa khi script được gọi qua đường dẫn tương đối hoặc symlink."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế script tham chiếu file cấu hình tương đối với vị trí script thay vì phụ thuộc current working directory ra sao?"
+        knowledge: "Kỹ thuật neo đường dẫn theo vị trí script (Script-Relative Resolution): tính `SCRIPT_DIR` từ `${BASH_SOURCE[0]}` (hoặc dùng `$PSScriptRoot` trong PowerShell) ngay đầu script, rồi ghép mọi đường dẫn tài nguyên đi kèm (`$SCRIPT_DIR/config/...`); tránh lạm dụng `cd \"$SCRIPT_DIR\"` toàn cục nếu script còn cần nhận đường dẫn file đầu vào tương đối từ thư mục mà người dùng đang đứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý đường dẫn có dấu cách, dấu ngoặc hoặc ký tự Unicode trong Bash và PowerShell như thế nào?"
+        knowledge: "Bảo toàn ranh giới chuỗi và mã hóa ký tự: trong Bash luôn đặt mọi tham chiếu đường dẫn trong ngoặc kép (`\"$path\"`), truyền mảng đối số và dùng kết thúc tùy chọn `--` trước đường dẫn phòng trường hợp tên file bắt đầu bằng `-`; trong PowerShell dùng `-LiteralPath` để dấu `[ ]` không bị hiểu nhầm là wildcard glob, và đảm bảo thiết lập encoding UTF-8 nhất quán cho console và file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt dấu gạch chéo đường dẫn trên POSIX với Windows và xử lý đường dẫn đa nền tảng ra sao?"
+        knowledge: "Khác biệt dấu phân cách và gốc ổ đĩa: POSIX dùng `/` và một cây gốc `/` duy nhất (case-sensitive); Windows truyền thống dùng `\\` kèm ký tự ổ đĩa `C:` hoặc đường dẫn mạng UNC `\\\\server\\share` (case-insensitive), dù nhiều API Windows và PowerShell hiện đại chấp nhận cả `/`. Khi viết script đa nền tảng trên PowerShell nên dùng `[IO.Path]::DirectorySeparatorChar` hoặc `Join-Path` thay vì hardcode dấu gạch chéo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn cách ghép đường dẫn an toàn trong Bash và PowerShell thay vì nối chuỗi thủ công như thế nào?"
+        knowledge: "Tránh lỗi dư/thiếu dấu phân cách khi nối chuỗi thô (`$dir/$file` dễ thành `//` hoặc dính liền): trong PowerShell sử dụng `Join-Path -Path $base -ChildPath $sub` (hỗ trợ ghép nhiều phần từ PowerShell 6+) hoặc `[System.IO.Path]::Combine()`; trong Bash chuẩn hóa bỏ dấu `/` ở cuối biến gốc (`${dir%/}/$file`) hoặc dùng công cụ chuẩn hóa như `realpath -m` để gộp dấu `/` thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích glob pattern và wildcard được shell mở rộng trước khi chương trình nhận đối số như thế nào?"
+        knowledge: "Cơ chế Pathname Expansion ở tầng shell (trên POSIX): các ký tự `*`, `?`, `[abc]` khi không đặt trong dấu nháy được chính shell quét trên filesystem và thay thế thành danh sách tên tệp khớp theo thứ tự từ điển TRƯỚC khi tiến trình con (`ls`, `rm`, `cp`) được gọi — nên chương trình nhận mảng nhiều đối số chứ không thấy chuỗi wildcard (ngược với truyền thống Windows nơi một số chương trình tự mở rộng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt glob expansion với regular expression khi tìm file theo mẫu ra sao?"
+        knowledge: "Hai cú pháp khớp mẫu hoàn toàn khác nhau: Glob dùng cho tên tệp với `*` khớp 0 hoặc nhiều ký tự bất kỳ (trừ `/`), `?` khớp đúng 1 ký tự, `[...]` khớp tập ký tự (thường mặc định bỏ qua file ẩn bắt đầu bằng `.`); Regular Expression là ngôn ngữ biểu thức mạnh hơn nhiều dùng khớp văn bản (`*` là lặp 0+ lần ký tự đứng trước, `.` là 1 ký tự bất kỳ). Nhầm lẫn giữa `*.log` (glob) và `.*\\.log` (regex) là lỗi rất phổ biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý trường hợp pattern không khớp file nào trong Bash để tránh lệnh nhận chuỗi wildcard nguyên dạng như thế nào?"
+        knowledge: "Hành vi mặc định nguy hiểm của Bash khi glob không khớp: nếu không có file nào khớp `*.tmp`, Bash giữ nguyên chuỗi ký tự `*.tmp` làm đối số truyền cho lệnh (có thể gây lỗi `No such file` hoặc tạo file tên `*.tmp`). Khắc phục bằng `shopt -s nullglob` (biến chuỗi không khớp thành rỗng — lưu ý một số lệnh như `ls` không có đối số sẽ liệt kê thư mục hiện tại nên cần kiểm tra mảng rỗng) hoặc `shopt -s failglob` để báo lỗi ngay, kèm vòng lặp kiểm tra `[ -e \"$f\" ] || continue`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định khi nào cần dùng find, glob hoặc công cụ tìm kiếm nội dung để xử lý cây thư mục lớn ra sao?"
+        knowledge: "Giới hạn của glob trên cây thư mục lớn: glob mở rộng toàn bộ kết quả thành danh sách đối số trên dòng lệnh nên dễ chạm giới hạn `ARG_MAX` (`Argument list too long`) và tiêu tốn nhiều RAM; với cây thư mục sâu hoặc hàng chục nghìn tệp, nên dùng `find` (hỗ trợ lọc theo loại, thời gian, kích thước, kết hợp `-print0 | xargs -0` hoặc `-exec ... +`) cho thuộc tính tệp, hoặc `rg`/`grep` cho tìm kiếm nội dung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra symbolic link, junction và đường dẫn thực tế trước khi script xóa hoặc di chuyển file như thế nào?"
+        knowledge: "Rủi ro đi xuyên symlink khi dọn dẹp: `rm -rf` trên một symlink không có dấu `/` cuối chỉ xóa bản thân symlink, nhưng nếu thêm `/` cuối hoặc đi đệ quy vào symlink/Windows junction trỏ ra ngoài (như `/etc` hay thư mục cha), script có thể xóa nhầm dữ liệu hệ thống. Cần kiểm tra loại đối tượng trước (`[ -L \"$p\" ]` trong Bash hoặc thuộc tính `LinkType` trong PowerShell) và giải mã đường dẫn thực bằng `realpath` / `Resolve-Path` trước khi thao tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định nguy cơ path traversal khi đường dẫn đầu vào đến từ người dùng hoặc hệ thống bên ngoài ra sao?"
+        knowledge: "Lỗ hổng vượt phạm vi thư mục (Directory/Path Traversal): khi đầu vào chứa các chuỗi điều hướng `../`, `..\\`, symlink trỏ ra ngoài, null byte hoặc đường dẫn tuyệt đối bất ngờ (như `/etc/passwd`), thao tác ghép chuỗi đơn thuần `$base_dir/$user_input` sẽ khiến script đọc, ghi đè hoặc xóa tệp nằm ngoài thư mục gốc dự kiến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế kiểm tra để script chỉ thao tác trong thư mục được phép ngay cả khi đầu vào chứa đường dẫn tương đối độc hại như thế nào?"
+        knowledge: "Quy tắc chuẩn hóa và xác thực tiền tố an toàn: không chỉ lọc chuỗi `../` bằng regex (dễ bị lách qua encoding hoặc symlink), mà phải chuẩn hóa cả thư mục gốc cho phép (`BASE_REAL`) và đường dẫn đích (`TARGET_REAL`) về dạng tuyệt đối không còn symlink hay `.`/`..` (dùng `realpath -m` hoặc `[IO.Path]::GetFullPath()` kết hợp kiểm tra phân giải symlink), rồi kiểm tra `TARGET_REAL` bắt buộc nằm dưới `BASE_REAL/` (kèm dấu phân cách cuối để tránh khớp nhầm `/var/app` với `/var/app2`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quoting, Escaping, Expansion và Phòng chống Command Injection"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt quoting, escaping và expansion trong quá trình shell xử lý đối số ra sao?"
+        knowledge: "Ba cơ chế kiểm soát diễn giải ký tự đặc biệt: Expansion là quá trình shell thay thế biểu thức (`$var`, `$(cmd)`, `*`, `~`) bằng giá trị thực; Escaping là dùng ký tự thoát (`\\` trong Bash, backtick `` ` `` trong PowerShell) để vô hiệu hóa ý nghĩa đặc biệt của đúng một ký tự kế tiếp; Quoting dùng cặp dấu nháy (`'...'` hoặc `\"...\"`) để bảo vệ cả một khối chuỗi khỏi word splitting, globbing và (tùy loại nháy) một phần hoặc toàn bộ expansion."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích khác biệt giữa single quotes và double quotes trong Bash bằng ví dụ biến và command substitution như thế nào?"
+        knowledge: "Hai mức bảo vệ chuỗi trong Bash: Single quotes (`'...'`) giữ nguyên mọi ký tự bên trong đúng theo nghĩa đen — kể cả `$VAR`, `$(date)`, `\\n` hay dấu nháy kép (và không thể chứa single quote trực tiếp bên trong); Double quotes (`\"...\"`) vẫn cho phép parameter expansion (`$VAR`), command substitution (`$(cmd)`) và arithmetic expansion (`$((1+1))`), nhưng chặn word splitting và pathname globbing trên kết quả mở rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích cách PowerShell xử lý chuỗi trong single-quoted và double-quoted strings khác nhau ra sao?"
+        knowledge: "Quy tắc chuỗi trong PowerShell: Single-quoted string (`'...'`) là chuỗi nguyên văn (literal) không mở rộng biến `$var`, subexpression `$()` hay ký tự escape backtick (để viết dấu nháy đơn bên trong phải gõ hai lần `''`); Double-quoted string (`\"...\"`) là chuỗi có thể mở rộng biến (`$var`, `${var}`), subexpression (`$($obj.Prop)`) và xử lý chuỗi thoát bằng dấu backtick (như `` `n ``, `` `t ``, `` `$ ``)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định khi nào cần escape ký tự đặc biệt trong đường dẫn, chuỗi lệnh hoặc biểu thức như thế nào?"
+        knowledge: "Nguyên tắc sử dụng escape có chọn lọc: ưu tiên dùng single quotes cho chuỗi hằng nguyên văn và double quotes cho biến để hạn chế phải escape thủ công; chỉ dùng ký tự escape (`\\` trong Bash, `` ` `` trong PowerShell) khi cần giữ lại ký tự đặc biệt ngay bên trong chuỗi mở rộng (ví dụ muốn in ký tự `$` trong chuỗi `\"...\"` hoặc dấu nháy kép bên trong `\"...\"`), hoặc khi truyền ký tự đặc biệt vào biểu thức regex/glob."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao unquoted variable expansion trong Bash có thể dẫn đến word splitting và glob expansion ra sao?"
+        knowledge: "Cạm bẫy kinh điển của Bash khi viết `$var` không có ngoặc kép: sau khi thay thế giá trị của `$var`, Bash tự động thực hiện hai bước tiếp theo — (1) Word splitting cắt chuỗi theo các ký tự trong `$IFS` (mặc định space, tab, newline) biến một tên file có khoảng trắng thành nhiều đối số rời rạc; (2) Glob expansion diễn giải `*`, `?`, `[...]` nếu giá trị biến chứa ký tự wildcard, có thể làm lộ hoặc xóa nhầm nhiều tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng mảng trong Bash để truyền nhiều đối số mà không làm mất ranh giới từng đối số như thế nào?"
+        knowledge: "Kỹ thuật lưu danh sách đối số an toàn trong Bash: thay vì ghép cờ lệnh vào một chuỗi `OPTS=\"--name 'a b' -v\"` (dễ vỡ khi mở rộng), hãy khai báo mảng `args=(--name \"a b\" -v)` và mở rộng bằng `\"${args[@]}\"` (phải có `@` và nằm trong ngoặc kép). Cú pháp `\"${args[@]}\"` giữ nguyên chính xác từng phần tử thành một đối số riêng biệt kể cả khi phần tử chứa khoảng trắng hay ký tự đặc biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt truyền một chuỗi chứa nhiều tham số với truyền một danh sách đối số thực sự trong PowerShell ra sao?"
+        knowledge: "Truyền tham số có cấu trúc trong PowerShell: ghép nhiều tham số vào một chuỗi đơn rồi truyền cho lệnh sẽ bị coi là một giá trị chuỗi duy nhất (hoặc buộc phải dùng `Invoke-Expression` rất nguy hiểm); cách chuẩn xác cho cmdlet là dùng Hash Table Splatting (`@params`) để ánh xạ tên tham số và giá trị, còn đối với native executable là dùng mảng (`$argsList = @('--flag', 'value with space')`) rồi truyền trực tiếp `& tool @argsList`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý tên file chứa dấu cách, dấu nháy hoặc newline trong script mà không làm tách sai đối số như thế nào?"
+        knowledge: "Xử lý tên file tùy ý (arbitrary filenames) an toàn: trên POSIX, tên file có thể chứa bất kỳ byte nào trừ `/` và NUL (`\\0`), nên không được phân tách danh sách file bằng newline (`for f in $(find ...)` hay `xargs` mặc định); phải dùng phân tách bằng byte NUL (`find ... -print0 | while IFS= read -r -d '' f` hoặc `xargs -0` hoặc mảng thu thập trực tiếp bằng glob), và luôn dùng `\"$f\"` khi truyền cho lệnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích rủi ro command injection khi ghép dữ liệu đầu vào vào chuỗi lệnh rồi thực thi như thế nào?"
+        knowledge: "Cơ chế tấn công chèn lệnh qua shell parser: khi script nối biến đầu vào không tin cậy vào chuỗi rồi đưa cho `eval`, `bash -c \"... $input ...\"`, `sh -c` hoặc `Invoke-Expression`, kẻ tấn công chỉ cần chèn metacharacter (`;`, `&&`, `|`, `$(...)`, backtick hoặc dấu nháy đóng sớm) để thoát khỏi ngữ cảnh dữ liệu và thực thi mã lệnh tùy ý với quyền của tiến trình chạy script."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ truyền đối số cho chương trình ngoài bằng cấu trúc dữ liệu hoặc argument array thay vì dựng chuỗi lệnh như thế nào?"
+        knowledge: "Nguyên tắc tách biệt dữ liệu và lệnh (Data vs Code Separation): tuyệt đối tránh `eval` / `Invoke-Expression` / `sh -c`; trong Bash đặt lệnh và từng tham số vào mảng rồi gọi thẳng `\"${cmd[@]}\"` (shell truyền trực tiếp mảng `argv[]` qua `execve` mà không phân tích lại nội dung dữ liệu); trong PowerShell dùng toán tử gọi `& $exe @argArray` hoặc `Start-Process -ArgumentList` (ưu tiên `ArgumentList` dạng mảng trong PowerShell 7+ hoặc các API ProcessStartInfo tránh nối chuỗi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt parse-time expansion với runtime evaluation khi dùng command substitution hoặc subexpression ra sao?"
+        knowledge: "Thời điểm shell phân tích cú pháp so với thời điểm tính giá trị: trong Bash, lệnh `$(...)` được phân tích cú pháp lúc shell đọc khối mã/hàm nhưng biểu thức bên trong chỉ chạy mỗi khi luồng điều khiển thực sự đi qua dòng lệnh đó; tuy nhiên nếu đặt lệnh vào biến chuỗi hoặc dùng `eval` thì lại kích hoạt vòng phân tích cú pháp thứ hai ở runtime (dễ gây lỗi injection/double expansion). Cần hiểu rõ vòng đời này đặc biệt trong `trap`, `alias` hay chuỗi định nghĩa động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích command substitution trong Bash và subexpression trong PowerShell khác nhau về kiểu kết quả như thế nào?"
+        knowledge: "Sự khác biệt đầu ra giữ lại sau đánh giá: Command substitution `$(cmd)` trong Bash bắt toàn bộ stdout dưới dạng văn bản thuần, tự động cắt bỏ các ký tự newline ở cuối (`trailing newlines`) và không bảo toàn cấu trúc kiểu; Subexpression `$(...)` trong PowerShell giữ nguyên tập hợp các đối tượng .NET thực sự được xuất ra luồng Success (có thể là `$null`, một đối tượng đơn hoặc một mảng đối tượng giữ nguyên property)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lựa chọn here-document trong Bash hoặc here-string trong PowerShell để truyền nội dung nhiều dòng ra sao?"
+        knowledge: "Truyền khối văn bản đa dòng sạch sẽ không cần escape hàng loạt: Bash dùng here-document (`<<'EOF'` để khóa expansion giữ nguyên văn bản như single quote, hoặc `<<EOF` để cho phép nội suy biến, lưu ý dấu đóng `EOF` phải nằm đầu dòng); PowerShell dùng here-string (`@' ... '@` cho literal hoặc `@\" ... \"@` cho expandable, với dấu mở ở cuối dòng và dấu đóng `@'`/`@\"` ở đầu dòng riêng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xử lý ký tự newline, tab và encoding trong file được tạo bởi script như thế nào?"
+        knowledge: "Kiểm soát định dạng tệp sinh tự động để tránh hỏng parser đích: trong Bash dùng `printf '%s\\n' ...` (ổn định và di động hơn `echo -e`) để kiểm soát chính xác ký tự xuống dòng LF và tab; trong PowerShell chú ý Windows PowerShell 5.1 mặc định xuất UTF-16LE khi dùng `>` hoặc `Out-File` và có BOM với `UTF8`, nên phải chỉ định rõ `-Encoding utf8NoBOM` (trên PS7+) hoặc dùng `[System.IO.File]::WriteAllText` với `UTF8Encoding($false)` khi cần UTF-8 không BOM và LF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định khi nào cần dùng literal path để ngăn wildcard hoặc ký tự đặc biệt bị diễn giải trong PowerShell ra sao?"
+        knowledge: "Cạm bẫy dấu ngoặc vuông `[` `]` trong PowerShell: các cmdlet thao tác file (`Get-Item`, `Test-Path`, `Remove-Item`, `Copy-Item`) mặc định coi tham số `-Path` là wildcard pattern nên tên file kiểu `report[2026].txt` sẽ khớp sai hoặc không tìm thấy; bất cứ khi nào thao tác với đường dẫn cụ thể (đặc biệt đầu vào từ biến hoặc người dùng) phải dùng `-LiteralPath` để tắt hoàn toàn việc diễn giải wildcard."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Biến môi trường, Phạm vi biến và Quản lý Secrets"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt biến shell, biến môi trường và tham số script về phạm vi tồn tại như thế nào?"
+        knowledge: "Ba phạm vi vòng đời biến trong phiên thực thi: Biến shell (`FOO=bar` trong Bash hoặc `$foo = 'bar'` trong PowerShell) chỉ tồn tại cục bộ bên trong tiến trình shell hiện tại; Biến môi trường là cặp key-value thuộc bảng môi trường của OS được sao chép kế thừa sang mọi tiến trình con khi khởi tạo; Tham số script (`$1`, `$2`, `$@` trong Bash hoặc `param(...)` trong PowerShell) là dữ liệu đầu vào truyền lúc gọi script/hàm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả cách export biến trong Bash để tiến trình con có thể nhận được giá trị như thế nào?"
+        knowledge: "Cơ chế đánh dấu xuất khẩu biến (`export VAR` hoặc `declare -x VAR`): khi một biến Bash được gắn thuộc tính export, Bash đưa nó vào mảng `environ` truyền cho mọi tiến trình con được tạo ra sau đó qua `fork`/`execve`. Lưu ý tiến trình con chỉ nhận bản sao giá trị tại thời điểm khởi chạy — mọi thay đổi biến môi trường bên trong tiến trình con không thể truyền ngược lên shell cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích cách PowerShell tạo, đọc và thay đổi biến môi trường qua Env provider ra sao?"
+        knowledge: "Truy cập bảng môi trường như ổ đĩa ảo trong PowerShell: `Env:` PSDrive ánh xạ trực tiếp tới biến môi trường của tiến trình hiện tại, cho phép đọc/gán nhanh qua cú pháp `$env:MY_VAR = 'value'`, xóa bằng `Remove-Item Env:MY_VAR`, hoặc liệt kê toàn bộ bằng `Get-ChildItem Env:`. Vì nằm trong tiến trình PowerShell hiện tại, mọi lệnh/chương trình con gọi tiếp theo đều nhìn thấy giá trị mới này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt biến chỉ tồn tại trong process với biến cấu hình ở cấp user hoặc machine trên Windows như thế nào?"
+        knowledge: "Ba phạm vi lưu trữ `EnvironmentVariableTarget` trên Windows: `Process` (mặc định của `$env:`) chỉ sống trong RAM của tiến trình hiện tại và mất khi thoát; `User` lưu trong Registry `HKCU\\Environment` theo tài khoản người dùng; `Machine` lưu trong `HKLM\\...\\Environment` (cần quyền Admin) cho toàn hệ thống. Dùng `[Environment]::SetEnvironmentVariable($k, $v, 'User'|'Machine')` để ghi bền vững vào Registry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định vì sao thay đổi biến môi trường trong một tiến trình không tự động cập nhật terminal hoặc service đang chạy khác ra sao?"
+        knowledge: "Mô hình kế thừa một chiều khi khởi tạo tiến trình: mỗi process giữ một bản sao độc lập bảng môi trường trong không gian địa chỉ riêng tại lúc được tạo (`fork`/`CreateProcess`). Do đó sửa `$env:` hoặc `export` chỉ ảnh hưởng tiến trình hiện tại và con tương lai của nó; ngay cả khi sửa cấu hình User/Machine trên Windows hoặc `/etc/environment` trên Linux, các terminal hay service đang chạy sẵn vẫn giữ bản sao cũ cho tới khi khởi động lại (hoặc nhận lại từ tiến trình cha mới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế cách truyền cấu hình cho script qua tham số, environment variable và file cấu hình theo thứ tự ưu tiên nào?"
+        knowledge: "Phân cấp ghi đè cấu hình chuẩn (Configuration Precedence Hierarchy): giá trị mặc định an toàn trong code (thấp nhất) -> file cấu hình (`.env`/YAML/JSON) -> biến môi trường (thuận tiện cho container/CI) -> tham số dòng lệnh CLI tường minh khi gọi (cao nhất, giúp người vận hành ghi đè nhanh cho một lần chạy). Thiết kế nhất quán thứ tự này giúp script dễ dự đoán và thân thiện với cả chạy tay lẫn tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý biến môi trường không được khai báo hoặc có giá trị rỗng để tránh dùng nhầm cấu hình mặc định như thế nào?"
+        knowledge: "Phòng vệ thiếu biến bắt buộc trước khi chạy thao tác nguy hiểm: trong Bash bật `set -u` (`nounset`) để lỗi ngay khi truy cập biến chưa khai báo và dùng parameter expansion kiểm tra tường minh (`: \"${VAR:?Missing required VAR}\"` bắt cả trường hợp chưa đặt lẫn chuỗi rỗng); trong PowerShell bật `Set-StrictMode -Version Latest` và kiểm tra `[string]::IsNullOrWhiteSpace($env:VAR)` trước khi tiếp tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt chuỗi rỗng, biến chưa được đặt và giá trị null trong Bash với PowerShell ra sao?"
+        knowledge: "Cách biểu diễn giá trị vắng mặt ở hai shell: Bash không có kiểu `null` riêng mà chỉ có hai trạng thái `unset` (chưa tồn tại) và `empty string` (`\"\"`), phân biệt qua `${VAR+set}` (có giá trị kể cả rỗng) vs `${VAR:+nonempty}` (tồn tại và khác rỗng); PowerShell phân biệt rõ `$null` (thiếu đối tượng), chuỗi rỗng `\"\"` và biến chưa khai báo (khi bật `Set-StrictMode`), nhưng lưu ý biến môi trường trong `$env:` khi gán rỗng hoặc `$null` sẽ xóa luôn mục đó khỏi môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ quản lý secret như token hoặc mật khẩu khi script cần sử dụng mà không ghi chúng vào log hoặc command history như thế nào?"
+        knowledge: "Ngăn lộ bí mật qua lịch sử lệnh và danh sách tiến trình: tránh truyền mật khẩu trực tiếp qua tham số dòng lệnh (`--password xxx` sẽ bị lộ trong `ps aux`, `/proc/<pid>/cmdline` và `.bash_history`/PSReadLine); thay vào đó nạp secret từ biến môi trường được cấp riêng cho tiến trình, đọc qua `stdin`/pipe hoặc tệp tạm quyền `600`, dùng `read -s` / `Read-Host -AsSecureString` khi nhập tay, và tắt trace (`set +x`) quanh đoạn xử lý secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích vì sao không nên lưu secret trực tiếp trong script hoặc repository như thế nào?"
+        knowledge: "Rủi ro rò rỉ vĩnh viễn khi hardcode bí mật: mọi commit trong Git lưu giữ toàn bộ lịch sử mãi mãi kể cả sau khi xóa ở phiên bản mới, dễ bị lộ qua quyền đọc repo rộng, bản sao local, bản build/artifact CI hoặc sao lưu máy chủ; ngoài ra trộn secret vào code buộc phải sửa mã nguồn khi xoay vòng khóa và làm mất khả năng tách quyền giữa người viết script và hệ thống quản lý bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn cơ chế secret store hoặc credential provider phù hợp cho script chạy trên máy cá nhân và CI như thế nào?"
+        knowledge: "Phân bổ công cụ lưu bí mật theo ngữ cảnh vận hành: trên máy cá nhân dùng OS keyring/credential manager (macOS Keychain, Linux Secret Service/`pass`, Windows Credential Manager / `Microsoft.PowerShell.SecretManagement` module); trên CI/CD và server dùng trình quản lý secret tập trung của nền tảng (GitHub Actions Secrets, Vault, AWS Secrets Manager, Azure Key Vault) hoặc OIDC short-lived token để không lưu static secret dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm soát quyền truy cập file chứa biến môi trường nhạy cảm ra sao?"
+        knowledge: "Bảo vệ tệp cấu hình/`.env` chứa secret trên filesystem: đặt bên ngoài thư mục webroot hoặc repo Git (thêm vào `.gitignore`), giới hạn quyền sở hữu cho đúng service account chạy script và đặt permission tối thiểu (`chmod 600` trên POSIX, chỉ chủ sở hữu được đọc/ghi; hoặc ACL chặt chẽ trên Windows chỉ cấp quyền Read cho tài khoản dịch vụ và Administrators), kết hợp mã hóa khi lưu trữ (như SOPS/DPAPI) nếu cần lưu lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định cách truyền biến môi trường cho một process con mà không làm thay đổi môi trường của shell cha như thế nào?"
+        knowledge: "Cô lập phạm vi biến môi trường ở cấp một lần gọi lệnh: trong Bash dùng cú pháp tiền tố nội tuyến (`API_KEY=xxx ./tool.sh`, chỉ áp dụng cho tiến trình `tool.sh` đó) hoặc chạy qua lệnh `env` (`env -i PATH=... VAR=val cmd` để làm sạch hoàn toàn môi trường kế thừa) hoặc bọc trong subshell `(...)`; trong PowerShell bọc thay đổi `$env:` trong block tạm (lưu giá trị cũ để khôi phục ở `finally`) hoặc dùng `Start-Process` với `EnvironmentVariables` trên ProcessStartInfo / chạy scriptblock qua job riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích ảnh hưởng của biến môi trường được kế thừa đến hành vi của chương trình con ra sao?"
+        knowledge: "Tác động ngầm của môi trường kế thừa lên các công cụ CLI: các biến như `LANG`/`LC_ALL` thay đổi thứ tự sắp xếp và định dạng số/UTF-8 của `sort`/`awk`; `HTTP_PROXY`/`HTTPS_PROXY` và `NO_PROXY` điều hướng lưu lượng mạng; `AWS_PROFILE`/`KUBECONFIG`/`DOCKER_HOST` đổi ngữ cảnh đích; `LD_PRELOAD` hoặc `IFS` thậm chí gây rủi ro bảo mật nếu không kiểm soát. Script quan trọng cần kiểm tra hoặc chuẩn hóa các biến ảnh hưởng hành vi (ví dụ đặt `LC_ALL=C.UTF-8`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cấu hình PATH, Phân giải lệnh và Bảo mật Executable"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả PATH được dùng để tìm executable khi người dùng nhập lệnh như thế nào?"
+        knowledge: "Cơ chế tra cứu lệnh qua biến môi trường `PATH`: khi người dùng nhập tên lệnh không chứa dấu phân cách đường dẫn (`/` hoặc `\\`), shell duyệt tuần tự từng thư mục trong danh sách `PATH` (ngăn cách bởi `:` trên POSIX và `;` trên Windows) từ trái sang phải, kiểm tra sự tồn tại của tệp có quyền thực thi (trên Windows còn kết hợp danh sách đuôi mở rộng trong `PATHEXT` như `.EXE`, `.CMD`, `.PS1`), và dừng ngay ở bản khớp đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra thứ tự các thư mục trong PATH và xác định executable nào được ưu tiên bằng cách nào?"
+        knowledge: "Kiểm tra thứ tự ưu tiên thực tế: in từng dòng danh sách `PATH` (`tr ':' '\\n' <<< \"$PATH\"` trong Bash hoặc `$env:PATH -split ';'` trong PowerShell) để rà soát thứ tự từ trên xuống; sau đó dùng `which -a <cmd>` / `type -a <cmd>` (Bash) hoặc `Get-Command -All <cmd>` (PowerShell) để liệt kê toàn bộ ứng viên theo đúng thứ tự ưu tiên mà shell sẽ chọn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt command resolution trong Bash với Get-Command và precedence trong PowerShell như thế nào?"
+        knowledge: "So sánh bảng thứ tự ưu tiên hai shell: Bash phân giải theo Alias -> Keyword -> Function -> Builtin -> PATH executable (kèm bộ nhớ đệm đường dẫn `hash` trong phiên chạy); PowerShell phân giải theo Alias -> Function -> Cmdlet -> External Script/Executable (trong `PATH` theo `PATHEXT`), và không tự động chạy tệp trong thư mục hiện tại (`.`) nếu không gõ rõ `./script` (tương tự tính năng an toàn mặc định của POSIX)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý khi lệnh gọi đúng trong một terminal nhưng không tìm thấy trong terminal khác do PATH khác nhau ra sao?"
+        knowledge: "Chẩn đoán sự lệch pha `PATH` giữa các phiên: so sánh nguồn khởi tạo của hai terminal (login vs non-login shell, terminal thường vs elevated Admin, Windows vs WSL, hoặc biến `PATH` bị ghi đè trong tệp startup như `~/.bashrc` vs `~/.profile`, hoặc chưa khởi động lại terminal sau khi cài phần mềm); kiểm tra nơi cài đặt thực tế của binary rồi bổ sung vào đúng tệp cấu hình chung hoặc gọi bằng đường dẫn tuyệt đối trong script tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thêm một thư mục vào PATH tạm thời cho phiên hiện tại mà không ghi đè giá trị cũ như thế nào?"
+        knowledge: "Nguyên tắc nối thêm (prepend/append) vào `PATH` hiện có: tuyệt đối không gán cứng `PATH=/my/bin` làm mất toàn bộ lệnh hệ thống; trong Bash dùng `export PATH=\"/my/bin:$PATH\"` (prepend để ưu tiên) hoặc `\"$PATH:/my/bin\"` (append làm dự phòng); trong PowerShell dùng `$env:PATH = \"C:\\my\\bin$([IO.Path]::PathSeparator)$env:PATH\"`, và nếu viết trong profile nên kiểm tra tránh chèn lặp lại nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cập nhật PATH lâu dài ở cấp user hoặc machine trên Windows và xác minh thay đổi ra sao?"
+        knowledge: "Cập nhật bền vững Registry trên Windows mà không phá hỏng độ dài hay giá trị cũ: đọc đúng giá trị hiện có của mục tiêu (`User` hoặc `Machine` — lưu ý dùng `[Environment]::GetEnvironmentVariable('Path', 'User')` thay vì lấy `$env:PATH` đã gộp cả hai tránh nhân đôi mục nhập), kiểm tra tránh trùng lặp, ghi lại qua `[Environment]::SetEnvironmentVariable(...)` hoặc giao diện System Properties, rồi mở một tiến trình terminal mới hoàn toàn để xác minh bằng `Get-Command`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định rủi ro bảo mật khi thư mục có quyền ghi rộng được đặt trước thư mục chứa executable tin cậy trong PATH như thế nào?"
+        knowledge: "Lỗ hổng PATH Hijacking / Binary Planting: nếu một thư mục có quyền ghi mở rộng (như `.` thư mục hiện tại, `/tmp`, hoặc thư mục chia sẻ) đứng trước `/usr/bin` hoặc `C:\\Windows\\System32` trong `PATH`, bất kỳ người dùng hoặc tiến trình kém đặc quyền nào đặt tệp giả mạo trùng tên lệnh phổ biến (`ls`, `git`, `python`) vào đó đều có thể đánh lừa người dùng khác hoặc script đặc quyền thực thi mã độc thay vì binary chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt executable cùng tên được tìm thấy ở nhiều thư mục và xác định phiên bản đang chạy ra sao?"
+        knowledge: "Giải quyết xung đột nhiều phiên bản cài song song (như `python`, `node`, `java`, `curl`): liệt kê tất cả vị trí bằng `type -a` / `which -a` (Bash) hoặc `Get-Command -All` (PowerShell), lần theo symlink (`readlink -f` đối với shim của `pyenv`/`nvm`/`update-alternatives`), chạy `<cmd> --version` trên đường dẫn thực tế được gọi và kiểm tra bộ nhớ đệm `hash -t <cmd>` trong Bash nếu vừa cài lại bản mới mà shell vẫn gọi bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế script kiểm tra dependency và phiên bản công cụ cần thiết trước khi thực hiện công việc như thế nào?"
+        knowledge: "Mẫu Fail-Fast Dependency Preflight trong script: đặt một hàm kiểm tra ngay đầu script trước khi chạm tài nguyên: duyệt danh sách lệnh bắt buộc dùng `command -v <tool> >/dev/null 2>&1` (Bash) hoặc `Get-Command <tool> -ErrorAction SilentlyContinue` (PowerShell); nếu cần kiểm tra phiên bản tối thiểu thì trích xuất version string và so sánh theo thành phần số (như `sort -V` hoặc `[version]`) để thoát sớm với thông báo rõ ràng ra stderr."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý đường dẫn có khoảng trắng trong PATH và trong lệnh gọi executable ra sao?"
+        knowledge: "Xử lý khoảng trắng tại vị trí định vị và gọi lệnh: bản thân biến `PATH` cho phép chứa tên thư mục có dấu cách (như `C:\\Program Files\\...`) không cần nháy bao quanh phần tử trong chuỗi `PATH`; nhưng khi lưu đường dẫn đầy đủ của executable vào biến rồi thực thi, trong Bash bắt buộc phải gọi `\"$EXEC_PATH\" arg1` (đặt trong ngoặc kép), còn trong PowerShell phải dùng call operator `& $execPath arg1` thay vì gõ trực tiếp biến chuỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Luồng vào ra chuẩn (stdin/stdout/stderr), Redirection và Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích stdin, stdout và stderr là những luồng chuẩn nào của một process như thế nào?"
+        knowledge: "Ba luồng I/O mặc định mà hệ điều hành cấp sẵn cho mọi tiến trình lúc khởi tạo: Standard Input (`stdin`) là kênh nhận dữ liệu đầu vào (từ bàn phím, file hoặc pipe trước); Standard Output (`stdout`) dành riêng cho kết quả dữ liệu chính của chương trình; Standard Error (`stderr`) dành cho thông báo lỗi, cảnh báo và chẩn đoán nhằm giữ cho kênh dữ liệu `stdout` sạch sẽ khi đưa vào pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt output hiển thị trên terminal với dữ liệu thực sự được ghi vào stdout hoặc stderr ra sao?"
+        knowledge: "Sự đánh lừa của TTY dùng chung: khi chạy tương tác, cả `stdout` và `stderr` mặc định đều trỏ tới cùng màn hình terminal nên trông giống hệt nhau; nhưng khi nối pipe (`|`) hoặc redirect `>`, chỉ `stdout` đi vào ống dẫn/tệp còn `stderr` vẫn hiện lên màn hình (và ngoài ra một số chương trình tương tác như `sudo`/`ssh` mở trực tiếp `/dev/tty` bỏ qua cả `stdout` lẫn `stderr`). Có thể kiểm chứng bằng cách tách riêng `1>out.txt 2>err.txt`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chuyển hướng stdout, stderr hoặc cả hai vào file trong Bash bằng cách nào?"
+        knowledge: "Các toán tử chuyển hướng file descriptor trong Bash: `> out.log` (viết tắt `1>`) ghi đè stdout, `>> out.log` ghi nối tiếp stdout; `2> err.log` chuyển hướng riêng stderr; hợp nhất cả hai vào một file bằng `> all.log 2>&1` (hoặc cú pháp rút gọn Bash `&> all.log`, `>> all.log 2>&1`); và hủy bỏ đầu ra không mong muốn bằng chuyển về `/dev/null`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích ý nghĩa của file descriptor 0, 1 và 2 trong một process như thế nào?"
+        knowledge: "Quy ước ba số hiệu đầu bảng File Descriptor Table của mỗi tiến trình POSIX: `0` là `stdin`, `1` là `stdout`, `2` là `stderr`. Khi shell thực hiện redirection hay pipe, nó thao tác trên các số FD này (bằng syscall `open`, `pipe`, `dup2`) sau khi `fork()` và trước khi `execve()`, nhờ đó chương trình con chỉ việc đọc/ghi vào FD 0/1/2 như bình thường mà không cần biết đích thực tế là màn hình, tệp hay tiến trình khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kết hợp redirect và pipe để lưu lỗi riêng nhưng tiếp tục xử lý dữ liệu đầu ra như thế nào?"
+        knowledge: "Cơ chế phân luồng trước khi vào pipe: vì toán tử pipe (`|`) chỉ nối `stdout` (FD 1) của lệnh bên trái sang `stdin` (FD 0) của lệnh bên phải trong khi `stderr` (FD 2) vẫn giữ nguyên đích cũ, chỉ cần đặt `2> errors.log` ngay tại lệnh phát sinh trước dấu `|` (ví dụ `cmd 2> errors.log | jq ...`) để tách riêng toàn bộ thông báo lỗi vào file mà không làm bẩn luồng JSON/dữ liệu đi qua pipe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt toán tử ghi đè với toán tử append và đánh giá nguy cơ ghi đè dữ liệu khi chạy script như thế nào?"
+        knowledge: "Cơ chế mở tệp của `>` vs `>>` và cạm bẫy truncate sớm: toán tử `>` mở tệp với cờ `O_TRUNC` xóa trắng nội dung cũ NGAY TRƯỚC KHI lệnh bên trái bắt đầu chạy (do đó viết `sort file.txt > file.txt` sẽ xóa rỗng `file.txt` trước khi `sort` kịp đọc); toán tử `>>` mở với `O_APPEND` ghi nối vào cuối file. Trong Bash có thể bật `set -o noclobber` để ngăn vô tình ghi đè file đã tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích vì sao thứ tự redirect trong Bash có thể làm stdout và stderr đi đến các đích khác nhau ra sao?"
+        knowledge: "Nguyên lý thực thi từ trái sang phải như phép gán con trỏ: trong `cmd > file 2>&1`, đầu tiên FD 1 được trỏ tới `file`, sau đó FD 2 sao chép đích hiện tại của FD 1 nên CẢ HAI cùng vào `file`; ngược lại trong `cmd 2>&1 > file`, đầu tiên FD 2 sao chép đích ban đầu của FD 1 (tức terminal), rồi sau đó FD 1 mới đổi sang `file` — kết quả là stdout vào `file` còn stderr vẫn in ra terminal (hoặc đi vào pipe nếu viết `cmd 2>&1 > file | ...`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ sử dụng cú pháp nhân bản file descriptor để hợp nhất luồng lỗi và luồng kết quả trong trường hợp nào?"
+        knowledge: "Ứng dụng của `2>&1` (hoặc `|&` trong Bash): khi muốn ghi lại toàn bộ nhật ký thực thi của một tác vụ theo đúng trình tự thời gian vào cùng một tệp log (ví dụ cron job), khi cần dùng `grep`/`tee` lọc cả thông báo từ `stderr` của một công cụ CLI (như `java -version` hoặc `curl -v` vốn in thông tin ra stderr), hoặc khi cần chuyển hướng thông báo lỗi của hàm trong script ra stderr bằng `echo \"err\" >&2`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt redirection của PowerShell với redirection của native executable theo phiên bản và kiểu dữ liệu như thế nào?"
+        knowledge: "Cơ chế 6+ stream và xử lý dữ liệu trong PowerShell: PowerShell hỗ trợ redirect theo số stream (`>` hoặc `1>`, `2>`, `3>`, `4>`, `5>`, `6>`, `*>`); khi redirect đầu ra PowerShell cmdlet sang file (`>`), nó tự động định dạng object thành chuỗi text (và trên PS 5.1 mặc định UTF-16LE); khi redirect từ native executable, cần lưu ý các phiên bản PS 5.1/cũ có thể bọc `stderr` thành `ErrorRecord` khi dùng `2>&1` (có thể kích hoạt `$ErrorActionPreference = 'Stop'` ngoài ý muốn), còn PS 7+ xử lý byte/encoding và native redirect sạch hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích các stream Success, Error, Warning, Verbose, Debug, Information và Progress trong PowerShell như thế nào?"
+        knowledge: "Hệ thống 7 luồng có mục đích riêng của PowerShell: `1 Success` (đầu ra dữ liệu/object đi qua pipeline); `2 Error` (lỗi không dừng/dừng); `3 Warning` (cảnh báo bật mặc định); `4 Verbose` (log chi tiết bật qua `-Verbose`); `5 Debug` (chẩn đoán bật qua `-Debug`); `6 Information` (`Write-Information`/`Write-Host` từ PS 5+, thay thế việc trộn UI vào pipeline); và `Progress` (thanh tiến độ không đi qua file redirection)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn stream phù hợp cho thông tin vận hành, cảnh báo và lỗi trong một PowerShell script ra sao?"
+        knowledge: "Nguyên tắc giữ sạch pipeline Success Stream: chỉ để dữ liệu kết quả có cấu trúc đi ra Success stream (qua `Write-Output` hoặc đặt biểu thức cuối); thông báo tiến trình/vận hành dùng `Write-Verbose` (cho chi tiết gỡ lỗi) hoặc `Write-Information` (`-InformationAction Continue`); cảnh báo không làm gián đoạn dùng `Write-Warning`; lỗi dùng `Write-Error` hoặc `throw` tùy mức độ nghiêm trọng — tránh dùng `Write-Output` để in log làm hỏng cấu trúc dữ liệu của người gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý output của native command trong PowerShell để phân biệt stdout, stderr và exit code như thế nào?"
+        knowledge: "Tương tác giữa PowerShell và ứng dụng ngoài: lưu output chuẩn vào biến (`$out = & git status`) tách riêng từng dòng trong stdout; nếu cần tách riêng `stderr` mà không bị lẫn hay kích hoạt `ErrorRecord` dừng script khi đặt `ErrorActionPreference = 'Stop'`, giữ `stderr` tách khỏi `2>&1` (hoặc chuyển hướng `2> err.log` / dùng `System.Diagnostics.Process`), và luôn kiểm tra biến tự động `$LASTEXITCODE` ngay sau lệnh để xác nhận thành công hay thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt pipe truyền byte hoặc text của Bash với pipeline truyền object của PowerShell ra sao?"
+        knowledge: "So sánh mô hình dữ liệu qua pipe: Unix/Bash pipe (`|`) là bộ đệm byte một chiều của kernel nối `stdout` tiến trình trước vào `stdin` tiến trình sau chạy đồng thời, đòi hỏi mỗi lệnh tự parse cột/chuỗi văn bản; PowerShell pipeline truyền trực tiếp từng object .NET sống qua bộ nhớ trong cùng tiến trình PowerShell (qua các khối `begin/process/end`), cho phép lệnh sau truy cập thẳng thuộc tính như `$_.CPU` hay `$_.Length` mà không cần cắt cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ giải thích cách PowerShell truyền object có property qua pipeline và vì sao không cần parse lại chuỗi như thế nào?"
+        knowledge: "Cơ chế Parameter Binding & Type Preservation trong PowerShell: các cmdlet đầu nguồn xuất ra đối tượng mang sẵn schema rõ ràng (tên thuộc tính, kiểu số, ngày tháng, boolean); cmdlet kế tiếp (`Where-Object`, `Sort-Object`, `Select-Object`, `Group-Object`) nhận từng object thông qua khối `process {}` hoặc tự động ánh xạ thuộc tính qua `ValueFromPipelineByPropertyName`, tránh hoàn toàn lỗi vỡ định dạng khi giá trị chứa khoảng trắng, đơn vị `KB/MB` hay thay đổi độ rộng cột hiển thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế pipeline để lọc, sắp xếp và tổng hợp process object trong PowerShell như thế nào?"
+        knowledge: "Thứ tự tối ưu trong pipeline xử lý object PowerShell (Filter Left, Format Right): bắt đầu từ nguồn (`Get-Process`), lọc sớm bằng `Where-Object` (hoặc tham số lọc của chính cmdlet nguồn) để giảm số lượng object đi qua các bước sau -> sắp xếp bằng `Sort-Object` hoặc gom nhóm/thống kê bằng `Group-Object` / `Measure-Object` -> chọn thuộc tính cần thiết bằng `Select-Object`; chỉ dùng các lệnh `Format-*` ở bước hiển thị cuối cùng vì `Format-*` biến object thành đối tượng định dạng không thể xử lý tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xử lý dữ liệu có newline hoặc delimiter bên trong field khi nối nhiều lệnh qua text pipeline ra sao?"
+        knowledge: "Tránh hỏng ranh giới bản ghi trong text pipeline: không dùng phân tách theo dòng (`awk`/`cut` mặc định) khi bản thân giá trị cột (như tên file, log stack trace, mô tả CSV) có thể chứa dấu cách, dấu phẩy hoặc newline; trên filesystem dùng phân tách ký tự NUL (`\\0` với `-print0`/`-0`/`-z`), còn với dữ liệu có cấu trúc thì tuần tự hóa sang định dạng tự thoát như JSON Lines (NDJSON) xử lý bằng `jq` hoặc CSV đúng chuẩn thay vì regex thô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ lựa chọn định dạng JSON, CSV hoặc line-delimited text khi chuyển dữ liệu giữa các chương trình như thế nào?"
+        knowledge: "Chọn định dạng trao đổi theo cấu trúc và quy mô: Line-delimited text phù hợp danh sách chuỗi đơn giản không chứa newline; CSV/TSV hiệu quả cho dữ liệu dạng bảng phẳng kích thước lớn; JSON (đặc biệt JSON Lines / NDJSON cho streaming) phù hợp dữ liệu phân cấp lồng nhau, đa kiểu dữ liệu và chứa ký tự đặc biệt — dễ xử lý an toàn bằng `jq` trong Bash hoặc `ConvertFrom-Json`/`ConvertTo-Json` trong PowerShell."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ kiểm soát encoding và code page khi pipe output giữa PowerShell, Bash và chương trình native ra sao?"
+        knowledge: "Đồng bộ bảng mã ký tự tránh lỗi mojibake trên Windows/đa nền tảng: khi PowerShell giao tiếp qua pipe với chương trình native (như `python`, `jq`, `git`), kiểm tra đồng thời `[Console]::OutputEncoding`, `[Console]::InputEncoding` và `$OutputEncoding` (trên Windows PowerShell 5.1 mặc định dùng code page cũ của hệ thống / ASCII nên dễ làm hỏng tiếng Việt/UTF-8, cần đặt về `[System.Text.UTF8Encoding]::new($false)` và `chcp 65001` khi cần); trên POSIX đồng bộ `LANG` và `LC_ALL` sang `C.UTF-8` hoặc `en_US.UTF-8`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ giải thích pipeline buffering và hành vi streaming ảnh hưởng đến bộ nhớ và độ trễ như thế nào?"
+        knowledge: "Cơ chế đệm của stdio và pipe trong OS: pipe kernel có bộ đệm hữu hạn (thường ~64 KB trên Linux) tạo backpressure tự nhiên; tuy nhiên thư viện C (`stdio`) phía lệnh phát sinh tự động chuyển sang line-buffered khi xuất ra TTY nhưng lại chuyển sang block-buffered (4–8 KB) khi xuất vào pipe/file, khiến người xem thấy log bị khựng từng cục (khắc phục bằng `stdbuf -oL` hoặc flush tường minh); trong PowerShell, pipeline cũng xử lý từng item streaming trừ khi gặp cmdlet chặn dòng (blocking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định khi nào một pipeline giữ toàn bộ kết quả trong bộ nhớ thay vì xử lý từng phần như thế nào?"
+        knowledge: "Nhận diện các điểm chặn luồng (pipeline-blocking operations): các thao tác đòi hỏi nhìn thấy toàn bộ tập dữ liệu trước khi xuất phần tử đầu tiên buộc phải nạp hết vào RAM — ví dụ `sort`, `tac`, `jq -s` (slurp) trong Bash hay `Sort-Object`, `Group-Object`, `Measure-Object`, `ConvertTo-Json` (khi gom mảng), hoặc bọc toàn bộ pipeline trong ngoặc `$(...)` / gán vào biến `$list = ...` thay vì đẩy trực tiếp qua `ForEach-Object`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ thiết kế xử lý pipeline lớn để tránh giữ toàn bộ dữ liệu trong RAM ra sao?"
+        knowledge: "Kỹ thuật xử lý dòng chảy (Streaming Processing) tiết kiệm bộ nhớ: tránh đọc toàn bộ file vào biến hay mảng; trong Bash dùng `while IFS= read -r line` hoặc chuỗi lọc streaming (`grep`, `sed`, `awk`, `jq -c` xử lý từng dòng NDJSON); trong PowerShell dùng pipeline trực tiếp với `ForEach-Object` (thay vì vòng lặp `foreach ($x in ...)` vốn nạp toàn bộ mảng trước), dùng `Get-Content -ReadCount` hoặc `.NET StreamReader` cho tệp hàng GB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ phân biệt pipeline thành công với việc tất cả các lệnh bên trong pipeline đều thành công như thế nào?"
+        knowledge: "Cạm bẫy trạng thái mặc định của pipeline: trong Bash/POSIX sh mặc định, mã thoát của cả pipeline `cmd1 | cmd2 | cmd3` CHỈ phản ánh mã thoát của lệnh cuối cùng (`cmd3`), nên `cmd1` chết giữa chừng vẫn bị coi là pipeline thành công nếu `cmd3` thoát 0; tương tự trong PowerShell, lỗi từ native command nằm giữa hoặc đầu pipeline có thể không làm dừng pipeline nếu không kiểm tra trạng thái riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Exit Code, Pipefail và Xử lý lỗi Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích exit code của process và ý nghĩa thông thường của giá trị 0 khác 0 như thế nào?"
+        knowledge: "Quy ước giao tiếp trạng thái kết thúc của tiến trình với tiến trình cha (một số nguyên không dấu 8-bit `0..255` trên POSIX, 32-bit trên Windows): giá trị `0` biểu thị thực thi thành công hoàn toàn; mọi giá trị khác `0` biểu thị thất bại hoặc trạng thái đặc biệt (ví dụ `1` lỗi chung, `2` sai cú pháp sử dụng, `126` không có quyền thực thi, `127` không tìm thấy lệnh, `128+N` bị kết thúc bởi signal N)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đọc exit status của lệnh cuối trong Bash và xác định kết quả của từng lệnh trong pipeline ra sao?"
+        knowledge: "Cơ chế kiểm tra trạng thái trả về trong Bash: biến đặc biệt `$?` giữ exit code của lệnh thực thi gần nhất (hoặc lệnh cuối cùng của pipeline vừa xong); để kiểm tra trạng thái của từng thành phần riêng lẻ trong pipeline vừa chạy, Bash cung cấp mảng `${PIPESTATUS[@]}` với chỉ số 0, 1, 2... tương ứng từng lệnh từ trái sang phải (lưu ý phải đọc hoặc lưu `${PIPESTATUS[@]}` ngay lập tức vì bất kỳ lệnh nào sau đó sẽ ghi đè nó)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích pipefail thay đổi kết quả pipeline trong Bash như thế nào?"
+        knowledge: "Tác dụng của `set -o pipefail`: thay đổi quy tắc tính exit status của một pipeline từ việc chỉ lấy mã của lệnh cuối sang lấy mã của lệnh BÊN PHẢI NHẤT trong pipeline trả về giá trị khác 0 (hoặc trả về 0 chỉ khi TẤT CẢ các lệnh trong pipeline đều trả về 0). Tuy nhiên cần lưu ý trường hợp `SIGPIPE` (ví dụ `yes | head -n 1` hoặc `grep -q` đóng sớm đường ống làm lệnh trái nhận signal 141) sẽ bị `pipefail` báo là lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng PIPESTATUS để xác định lệnh nào trong pipeline bị lỗi ra sao?"
+        knowledge: "Truy vết lỗi chính xác theo từng công đoạn pipeline: ngay sau dòng `cmd1 | cmd2 | cmd3`, sao chép mảng `statuses=(\"${PIPESTATUS[@]}\")` vào biến tạm trước khi chạy bất kỳ lệnh kiểm tra hay ghi log nào; sau đó đối chiếu từng phần tử `${statuses[0]}`, `${statuses[1]}`, `${statuses[2]}` để phân biệt lỗi nguồn đầu vào, lỗi bước biến đổi hay lỗi ghi đích (ví dụ chấp nhận mã 141 SIGPIPE ở bước đầu nhưng báo lỗi nếu bước giữa thất bại)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt biến trạng thái thành công gần nhất, LASTEXITCODE và Error trong PowerShell như thế nào?"
+        knowledge: "Ba cơ chế theo dõi lỗi riêng biệt trong PowerShell: `$?` là biến boolean (`True`/`False`) phản ánh lệnh gần nhất (cả cmdlet lẫn native command) có thành công không — nhưng dễ bị đặt về `False` nếu có bất kỳ stderr nào hoặc bị ghi đè ngay sau 1 câu lệnh; `$LASTEXITCODE` là số nguyên lưu mã thoát của tiến trình native/Windows cuối cùng vừa chạy (không tự cập nhật khi chạy PowerShell cmdlet); `$Error` là mảng danh sách các đối tượng `ErrorRecord` phát sinh trong phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định vì sao native command có thể trả exit code khác 0 nhưng PowerShell vẫn tiếp tục chạy như thế nào?"
+        knowledge: "Cơ chế tách biệt lỗi PowerShell và mã thoát hệ điều hành: theo thiết kế truyền thống của PowerShell, `$ErrorActionPreference = 'Stop'` và khối `try/catch` CHỈ bắt các terminating error từ PowerShell/cmdlet/.NET, còn một tiến trình native ngoài (như `git`, `robocopy`, `docker`, `curl`) trả về `$LASTEXITCODE != 0` chỉ đặt `$? = $false` mà KHÔNG tự động ném exception dừng script (trừ khi bật tính năng `$PSNativeCommandUseErrorActionPreference = $true` từ PowerShell 7.4+)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế script PowerShell xử lý riêng terminating error, non-terminating error và native exit code ra sao?"
+        knowledge: "Chiến lược kiểm soát lỗi toàn diện trong PowerShell: đặt `$ErrorActionPreference = 'Stop'` (hoặc truyền `-ErrorAction Stop` trên từng cmdlet quan trọng) để biến non-terminating error thành terminating error bắt được bằng `try/catch`; còn sau mỗi lời gọi native executable phải kiểm tra tường minh `if ($LASTEXITCODE -ne 0) { throw ... }` (hoặc bật `$PSNativeCommandUseErrorActionPreference = $true` trên PS 7.4+, lưu ý ngoại lệ như `robocopy` dùng mã 0–7 là thành công)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn set -e, set -u và set -o pipefail trong Bash, đồng thời nhận diện những trường hợp chúng không hoạt động như kỳ vọng như thế nào?"
+        knowledge: "Bộ tùy chọn phòng thủ phổ biến (`set -euo pipefail`) và những giới hạn cần biết: `set -e` (`errexit`) thoát khi lệnh đơn giản thất bại, `set -u` (`nounset`) báo lỗi khi truy cập biến chưa gán, `set -o pipefail` bắt lỗi giữa pipeline. Tuy nhiên `set -e` bị VÔ HIỆU HÓA một cách bất ngờ bên trong biểu thức điều kiện của `if`/`while`, toán tử `&&`/`||`, phía trái của `!`, và bên trong hàm nếu lời gọi hàm đó nằm trong `if` hoặc `||`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích vì sao set -e không thay thế được việc kiểm tra lỗi tường minh trong mọi cấu trúc điều kiện và pipeline như thế nào?"
+        knowledge: "Bẫy ngữ nghĩa của `errexit` (`set -e`): không chỉ bị tắt trong hàm khi gọi với `my_func || handle_error` (khiến các lệnh thất bại ở đầu hàm vẫn cho hàm chạy tiếp tới cuối), `set -e` còn không chạy khi khai báo và gán trong cùng dòng `local res=$(failing_cmd)` (vì mã thoát lấy từ builtin `local` thành công chứ không phải `$(...)`), và không phân biệt được mã thoát có ý nghĩa nghiệp vụ (như `grep` trả 1 khi không tìm thấy). Vì vậy các bước trọng yếu vẫn cần `||` hoặc kiểm tra `if ! cmd` tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế quy ước exit code riêng để phân biệt lỗi đầu vào, lỗi dependency và lỗi thực thi trong script ra sao?"
+        knowledge: "Thiết kế bảng mã thoát có cấu trúc (theo chuẩn `sysexits.h` hoặc quy ước nội bộ rõ ràng): dành `0` cho thành công, tránh dùng dải `126–255` vốn trùng với mã hệ thống/signal của shell; ánh xạ các mã cụ thể (ví dụ `2` hoặc `64` cho sai tham số/đầu vào, `3`/`69` cho thiếu dependency hoặc dịch vụ ngoài không khả dụng, `4` cho lỗi quyền/tài nguyên, `1` cho lỗi thực thi chung) và ghi tài liệu rõ trong `--help` để CI hoặc caller xử lý rẽ nhánh chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ quyết định khi nào script nên dừng ngay và khi nào có thể tiếp tục xử lý các mục độc lập sau một lỗi như thế nào?"
+        knowledge: "Phân định chiến lược Fail-Fast vs Best-Effort Batching: dừng ngay lập tức (fail-fast) khi lỗi thuộc về tiền điều kiện toàn cục (thiếu dependency, sai cấu hình, lỗi xác thực) hoặc khi các bước sau phụ thuộc vào kết quả bước trước (migrate DB rồi mới deploy); cho phép tiếp tục qua các mục độc lập (ví dụ xóa cache trên 10 máy chủ) bằng cách bắt lỗi cục bộ từng mục, đếm số mục thất bại và tổng hợp trả về exit code khác 0 ở cuối để báo động không bỏ sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ bảo toàn exit code của chương trình con khi script thực hiện cleanup hoặc ghi log trước khi kết thúc như thế nào?"
+        knowledge: "Cạm bẫy mất mã lỗi gốc khi dọn dẹp: nếu viết `cmd; log_msg; exit $?`, biến `$?` lúc `exit` thực chất là mã thoát thành công `0` của `log_msg`, che mất lỗi của `cmd`. Phải lưu ngay `rc=$?` ngay dòng kế tiếp sau lệnh mục tiêu (hoặc ở đầu hàm `trap cleanup EXIT`), chạy toàn bộ thao tác logging/dọn dẹp (và ngăn lỗi trong cleanup che lấp `rc` nếu không cần), rồi mới kết thúc bằng `exit \"$rc\"`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt lỗi phát sinh trong shell với lỗi do executable được gọi trả về ra sao?"
+        knowledge: "Giải mã dải mã thoát đặc biệt của shell POSIX: mã `127` nghĩa là chính shell không tìm thấy tên lệnh trong `PATH` (hoặc thiếu interpreter trong shebang); mã `126` nghĩa là tìm thấy tệp nhưng không có quyền thực thi hoặc không phải định dạng thực thi hợp lệ; mã `> 128` (`128 + signal`) nghĩa là tiến trình bị kernel/OS bắn signal (như `137` bị `SIGKILL`/OOM, `139` bị `SIGSEGV`); còn các mã khác (như 1..125) thường do chính executable tự trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm thử một script để xác nhận lỗi ở giữa pipeline không bị che bởi lệnh cuối trả về thành công như thế nào?"
+        knowledge: "Bài test chủ động cho lỗi ẩn trong pipeline: dựng kịch bản thử nghiệm với lệnh đầu/giữa cố ý trả về mã khác 0 (như `false | cat` hoặc một mock command trả lỗi 2 kèm thông báo) nối với lệnh cuối luôn thành công (`cat`, `true`, `tee`); chạy script và xác nhận tổng thể script phải trả về exit code khác 0, dừng đúng chỗ (nếu fail-fast) và không thực hiện bước hậu kỳ sau pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định khi nào nên trả lỗi qua stderr và khi nào nên trả trạng thái qua exit code như thế nào?"
+        knowledge: "Vai trò bổ trợ của hai kênh báo lỗi: Exit code là tín hiệu máy đọc được (machine-readable) dùng để báo kết quả nhị phân/phân loại ngắn gọn cho shell, CI và caller quyết định luồng điều khiển; `stderr` là kênh mô tả chi tiết cho con người hoặc hệ thống thu thập log (nguyên nhân gốc, tệp nào lỗi, giá trị nào sai). Một script chuẩn luôn trả cả exit code khác 0 LẪN thông điệp rõ ràng ra `stderr` khi thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm soát Tiến trình, Job, Background Process và Signal"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích process foreground và background khác nhau về cách terminal quản lý chúng như thế nào?"
+        knowledge: "Cơ chế phân bổ quyền kiểm soát TTY (Controlling Terminal): tại một thời điểm trên một terminal chỉ có tối đa một process group ở foreground — shell tạm dừng đợi nó kết thúc trước khi hiện lại prompt, tiến trình này được phép đọc `stdin` từ bàn phím và nhận các tín hiệu bàn phím (`Ctrl+C` -> `SIGINT`, `Ctrl+Z` -> `SIGTSTP`); các process group ở background chạy song song không giữ prompt và sẽ bị kernel gửi `SIGTTIN` (tạm dừng) nếu cố đọc từ terminal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ khởi chạy process nền trong Bash và thu nhận kết quả khi process kết thúc bằng cách nào?"
+        knowledge: "Quản lý bất đồng bộ bằng `&` và `wait`: thêm `&` cuối lệnh để chạy song song ở background và lưu ngay PID của nó qua `$!` (`pids+=($!)`); sau khi khởi chạy hết các tác vụ nền, gọi `wait \"$pid\"` cho từng PID cụ thể (chỉ `wait` không tham số sẽ trả luôn 0 mất mã lỗi từng tác vụ) để đồng bộ chờ tiến trình kết thúc và thu nhận đúng exit code của từng tiến trình con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt job, process ID và process group trong quản lý tác vụ shell như thế nào?"
+        knowledge: "Ba cấp độ định danh tác vụ trên POSIX: PID là mã định danh duy nhất của một tiến trình đơn lẻ trong toàn kernel; Process Group (PGID) nhóm nhiều tiến trình liên quan lại với nhau (điển hình là toàn bộ các lệnh trong một pipeline `a | b | c` cùng chung một PGID) để nhận chung tín hiệu từ terminal hoặc `kill -- -$pgid`; Job là khái niệm cục bộ bên trong một phiên shell (đánh số `[1]`, `[2]`) đại diện cho một pipeline/lệnh nền do job control của shell theo dõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng jobs, fg, bg và wait để điều khiển các job trong Bash ra sao?"
+        knowledge: "Bộ lệnh Job Control trong phiên shell tương tác: `jobs -l` liệt kê các job đang chạy hoặc bị tạm dừng (`Stopped`) kèm PID; khi vừa nhấn `Ctrl+Z` (`SIGTSTP`) để tạm dừng tác vụ đang chiếm màn hình, dùng `bg %1` để cho nó tiếp tục chạy ở background hoặc `fg %1` để kéo một job nền lên foreground tương tác; trong script (nơi job control mặc định tắt), dùng `wait` để chờ một hoặc toàn bộ child process hoàn tất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích signal như SIGINT, SIGTERM và SIGHUP tác động đến process như thế nào?"
+        knowledge: "Ý nghĩa các tín hiệu vòng đời phổ biến: `SIGINT` (2, thường từ `Ctrl+C`) yêu cầu ngắt thao tác tương tác hiện tại; `SIGTERM` (15, mặc định của `kill`) là yêu cầu dừng lịch sự mà tiến trình có thể bắt (`trap`) để đóng kết nối và dọn dẹp sạch trước khi thoát; `SIGHUP` (1) ban đầu báo đứt kết nối terminal (shell gửi cho job con khi đóng phiên) và nhiều daemon cũng tận dụng nó làm tín hiệu reload cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế xử lý signal để script có thể cleanup file tạm và giải phóng tài nguyên trước khi thoát ra sao?"
+        knowledge: "Kết hợp `trap` trên `EXIT` và các tín hiệu dừng (`INT`, `TERM`, `HUP`): đăng ký hàm `cleanup` ngay khi tạo tệp/thư mục tạm (`mktemp`) để xóa tệp tạm, trả khóa hoặc dừng tiến trình con; trong Bash hiện đại chú ý rằng nếu bắt cả `INT`/`TERM` lẫn `EXIT`, cần đảm bảo `cleanup` có tính idempotent (chỉ chạy một lần) và kết thúc đúng mã `128+signal` hoặc exit code gốc thay vì trả 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt yêu cầu dừng mềm bằng SIGTERM với kết thúc cưỡng bức bằng SIGKILL như thế nào?"
+        knowledge: "Hai cấp độ chấm dứt tiến trình: `SIGTERM` (15) được giao tới ứng dụng để tự dọn dẹp (flush buffer, commit/rollback, xóa PID/lock file, dừng worker con) — nhưng tiến trình có thể bỏ qua hoặc bị treo không thoát; `SIGKILL` (9) do kernel xử lý trực tiếp, lập tức hủy tiến trình ở trạng thái runnable mà KHÔNG cho chạy bất kỳ signal handler hay khối `finally`/`trap` nào, dễ để lại file rác hoặc dữ liệu ghi dở — chỉ dùng như phương án cuối sau timeout của `SIGTERM`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định khi nào process con có thể tiếp tục chạy sau khi terminal hoặc shell cha đóng như thế nào?"
+        knowledge: "Cơ chế sống sót qua SIGHUP của phiên tương tác: khi đóng terminal đăng nhập, shell thường gửi `SIGHUP` tới các job đang quản lý; để tiến trình con tiếp tục chạy, cần tách nó khỏi sự theo dõi của shell bằng `nohup cmd >/dev/null 2>&1 &` (chặn `SIGHUP` và chuyển hướng I/O khỏi TTY), dùng `disown` (gỡ khỏi bảng job của shell), tạo session mới bằng `setsid`, hoặc tốt nhất là chạy qua trình quản lý dịch vụ (`systemd`, `tmux`/`screen`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ quản lý process nền trong PowerShell bằng Start-Process, job hoặc cơ chế phù hợp khác theo tình huống nào?"
+        knowledge: "Chọn công cụ song song trong PowerShell tùy bản chất tác vụ: dùng `Start-Process` (không `-Wait`) khi cần khởi chạy một tiến trình hệ điều hành độc lập (GUI hoặc CLI riêng) và tùy chọn tách cửa sổ/redirect file; dùng `Start-Job` (hoặc `Start-ThreadJob` nhẹ hơn trong cùng tiến trình / `ForEach-Object -Parallel` ở PS 7+) khi cần chạy song song các đoạn mã PowerShell/cmdlet và thu thập lại các đối tượng kết quả có cấu trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thu nhận output, lỗi và exit code của process được khởi chạy bằng Start-Process như thế nào?"
+        knowledge: "Giới hạn và tham số chuẩn của `Start-Process`: mặc định `Start-Process` trả về `$null` và không xuất stdout/stderr vào pipeline PowerShell; để lấy exit code phải truyền `-PassThru` (giữ đối tượng `Process`) kết hợp `-Wait` (hoặc gọi `$p.WaitForExit()`), rồi đọc `$p.ExitCode`; để thu thập dữ liệu đầu ra phải truyền `-RedirectStandardOutput` và `-RedirectStandardError` vào các file tạm (hoặc dùng lớp `.NET System.Diagnostics.Process` để đọc stream trực tiếp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt PowerShell background job với process độc lập về vòng đời và không gian thực thi ra sao?"
+        knowledge: "Phân biệt vòng đời và chi phí cách ly: PowerShell Background Job (`Start-Job`) sinh một tiến trình PowerShell con ngầm gắn chặt vào phiên cha (khi đóng shell cha, toàn bộ job con bị hủy và kết quả bị mất nếu chưa `Receive-Job`), tự động tuần tự hóa/giải tuần tự hóa đối tượng qua XML; còn một process độc lập (`Start-Process` không gắn quản lý job) tiếp tục sống độc lập sau khi shell cha kết thúc nhưng không tích hợp sẵn kênh nhận object từ PowerShell."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định cách chờ process kết thúc có timeout và xử lý trường hợp quá hạn như thế nào?"
+        knowledge: "Kiểm soát thời gian chờ tối đa chống treo pipeline CI: trong Bash dùng lệnh `timeout` (ví dụ `timeout --preserve-status 30s cmd` hoặc gửi `SIGTERM` rồi sau `--kill-after` gửi `SIGKILL`, nhận mã thoát 124 khi hết giờ); trong PowerShell dùng `$p = Start-Process ... -PassThru` rồi gọi `$p.WaitForExit($ms)` (hoặc `Wait-Process -Timeout` / `Wait-Job -Timeout`), nếu trả về quá hạn thì chủ động thu hồi/kill tiến trình và ném lỗi timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế cơ chế dừng cả cây process khi script bị hủy để không để lại tiến trình mồ côi ra sao?"
+        knowledge: "Dọn dẹp toàn bộ cây tiến trình con (process tree termination): `kill $pid` thông thường chỉ giết tiến trình cha mà để lại các tiến trình cháu thành orphan chạy ngầm; trên Linux/Bash có thể khởi chạy nhánh con trong một process group riêng hoặc dùng `pkill -P $$` / `kill -- -$pgid` trong `trap` (hoặc bọc trong systemd scope/cgroup của container); trên Windows/PowerShell dùng `taskkill /T /F /PID $pid` hoặc `$p.Kill($true)` (.NET Core/PS 7+ `entireProcessTree`) để diệt trọn cả cây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra một process bị treo do chờ stdin, lock hoặc child process bằng những dấu hiệu nào?"
+        knowledge: "Chẩn đoán ba nguyên nhân treo phổ biến trong script: (1) Chờ stdin tương tác khi thiếu terminal (kiểm tra FD 0 trỏ về pipe/TTY, log dừng ngay tại lệnh như `read`/`unzip`/`ssh`/`rm -i` mà CPU = 0%); (2) Chờ lock hoặc syscall trong kernel (kiểm tra `wchan`/`/proc/<pid>/stack` thấy `futex`/`flock`); (3) Treo chờ tiến trình con hoặc nền vẫn đang giữ mở `stdout`/`stderr` của pipe khiến pipeline/CI chưa chịu đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt daemon hoặc service với một process chạy nền do người dùng khởi tạo như thế nào?"
+        knowledge: "Khác biệt về quản trị vòng đời và môi trường: process chạy nền thủ công (`&` hoặc `nohup`) phụ thuộc phiên khởi tạo, không tự khởi động lại khi crash hoặc reboot, dễ bị ảnh hưởng bởi biến môi trường cá nhân và thiếu cơ chế xoay vòng log; Daemon/Service được quản lý bởi service manager (như `systemd` hoặc Windows Service Control Manager), tách khỏi TTY, chạy với user/cgroup riêng, có restart policy, dependency ordering và tích hợp logging tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Thiết kế Script Bash & PowerShell: Tham số, Scope, Cleanup và An toàn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cấu trúc cơ bản của một Bash script có shebang, tham số, kiểm tra lỗi và cleanup như thế nào?"
+        knowledge: "Khung chuẩn của một Bash script tin cậy (production-ready): dòng đầu là shebang (`#!/usr/bin/env bash`); ngay sau đó bật chế độ an toàn (`set -Eeuo pipefail`); khai báo hàm `usage()` và `cleanup()` gắn `trap cleanup EXIT`; phân tích và xác thực tham số đầu vào + kiểm tra dependency; phần hàm `main \"$@\"` thực thi logic chính ở cuối nhằm bảo đảm toàn bộ script đã được parse trước khi chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của shebang và cách hệ điều hành chọn interpreter để chạy script ra sao?"
+        knowledge: "Cơ chế kernel đọc hai byte `#!` ở đầu tệp thực thi: khi gọi `./myscript.sh` qua `execve()`, kernel đọc đường dẫn chương trình sau `#!` (cùng tối đa một tùy chọn đối số trên Linux) rồi tự động khởi chạy `<interpreter> [arg] ./myscript.sh`. Dùng `#!/usr/bin/env bash` linh hoạt tìm `bash` qua `PATH` trên nhiều distro (như macOS/NixOS/FreeBSD), trong khi `#!/bin/bash` khóa cứng đường dẫn nhưng không phụ thuộc `PATH`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định quyền executable cần thiết và ảnh hưởng của CRLF đến việc chạy Bash script trên Linux như thế nào?"
+        knowledge: "Hai lỗi khởi chạy đầu tiên trên Linux: (1) Gọi trực tiếp `./script.sh` bắt buộc tệp phải có bit quyền thực thi (`chmod +x`) và quyền đọc cho user chạy (còn truyền `bash script.sh` chỉ cần quyền đọc); (2) Nếu tệp được sửa trên Windows lưu dạng CRLF (`\\r\\n`), ký tự `\\r` dính vào cuối dòng shebang khiến kernel tìm trình thông dịch tên `bash\\r` và báo lỗi khó hiểu `no such file or directory` — phải chuyển về LF (`.gitattributes`, `dos2unix`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế tham số positional và named options cho Bash script để người dùng gọi rõ ràng như thế nào?"
+        knowledge: "Chuẩn hóa giao diện CLI cho Bash script: hỗ trợ cờ dài dễ đọc (`--env`, `--dry-run`, `--help`) và cờ ngắn phổ biến (`-e`, `-h`) bằng vòng lặp `while [[ $# -gt 0 ]]; do case \"$1\" in ...` kết hợp tách `--` (end of options) trước khi nhận các positional arguments còn lại; hỗ trợ cả dạng `--key=value` lẫn `--key value` và in hướng dẫn rõ ràng kèm ví dụ khi nhận `-h`/`--help`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tham số thiếu, tham số không hợp lệ và giá trị mặc định trong Bash bằng cách nào?"
+        knowledge: "Kiểm soát đầu vào chặt chẽ ở phần khởi đầu script: gán mặc định an toàn qua parameter expansion (`env=\"${env:-staging}\"`); kiểm tra ngay khi phân tích option nếu cờ yêu cầu đối số nhưng `[[ $# -lt 2 ]]` hoặc giá trị bắt đầu bằng `-`; xác thực tập giá trị hợp lệ bằng `case` hoặc regex; kiểm tra đủ tham số bắt buộc sau vòng lặp parse và thoát với exit code lỗi (như 2) kèm thông báo lỗi cụ thể ra `stderr`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng getopts để phân tích các option ngắn trong Bash script như thế nào?"
+        knowledge: "Cơ chế và giới hạn của builtin `getopts`: `while getopts \":e:vh\" opt; do case $opt in ...` tự động hỗ trợ gộp nhiều cờ ngắn (như `-vh`), phân tách đối số gắn liền (`-eprod`) và cập nhật chỉ số `OPTIND`; đặt dấu `:` ở đầu optstring bật chế độ im lặng giúp script tự xử lý lỗi cờ lạ (`\\?`) hoặc thiếu giá trị (`:`); sau vòng lặp luôn dùng `shift $((OPTIND - 1))` để lấy positional arguments. Lưu ý `getopts` POSIX không hỗ trợ long options `--foo`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế tham số script PowerShell bằng param block, kiểu dữ liệu và validation ra sao?"
+        knowledge: "Khai báo giao diện tham số chuẩn PowerShell với `[CmdletBinding()]` và khối `param(...)` ở đầu script/hàm: gắn kiểu dữ liệu tường minh (`[string]`, `[int]`, `[switch]`, `[IO.FileInfo]`) để PowerShell tự ép kiểu và báo lỗi sớm nếu sai định dạng, kết hợp các attribute kiểm tra như `[ValidateNotNullOrEmpty()]`, `[ValidatePattern()]`, `[ValidateRange()]`, `[ValidateScript()]` thay vì viết hàng loạt `if` thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ sử dụng mandatory parameter, default value và ValidateSet trong PowerShell để kiểm soát đầu vào như thế nào?"
+        knowledge: "Ba công cụ kiểm soát đầu vào trực tiếp trên `param`: `[Parameter(Mandatory = $true)]` bắt buộc người gọi truyền giá trị (lưu ý nếu chạy tự động không có stdin, thiếu mandatory parameter trên PS có thể treo đợi prompt trừ khi chạy với `-NonInteractive`); tham số tùy chọn gán giá trị mặc định (`[string]$Env = 'staging'`); `[ValidateSet('dev', 'staging', 'prod')]` giới hạn đúng tập giá trị cho phép và đồng thời bật tự động gợi ý Tab-completion."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt positional parameter, named parameter và parameter binding qua pipeline trong PowerShell ra sao?"
+        knowledge: "Ba cách truyền dữ liệu vào tham số PowerShell: Named parameter (`-Environment prod`) rõ ràng và an toàn nhất cho script; Positional parameter (`[Parameter(Position = 0)]`) cho phép bỏ tên tham số theo thứ tự nhưng dễ gây nhầm khi mở rộng script sau này; Pipeline binding dùng `ValueFromPipeline = $true` (nhận trọn object) hoặc `ValueFromPipelineByPropertyName = $true` (khớp theo tên thuộc tính object đầu vào) đi kèm các khối `begin`/`process`/`end`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức hàm trong script để tái sử dụng logic và giữ phạm vi biến có thể dự đoán như thế nào?"
+        knowledge: "Nguyên tắc cô lập hàm không tác dụng phụ ngầm (pure/scoped functions): khai báo toàn bộ biến nội bộ trong hàm Bash bằng từ khóa `local` (cẩn thận khi dùng chung với command substitution và `set -e`); trong PowerShell truyền đầu vào qua `param(...)`, tránh đọc/ghi biến toàn cục từ bên trong hàm, trả kết quả qua stdout/Success stream hoặc exit code rõ ràng thay vì sửa đổi biến trạng thái ẩn của người gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích local scope, script scope và global scope trong PowerShell ảnh hưởng đến biến như thế nào?"
+        knowledge: "Cơ chế thừa kế phạm vi động (Dynamic Scoping) của PowerShell: mặc định đọc một biến trong hàm sẽ tìm ở `Local` -> nếu không thấy sẽ trồi lên đọc từ scope cha (`Script` hoặc `Global`); nhưng khi GÁN một biến không tiền tố trong hàm sẽ luôn tạo một bản sao MỚI trong `Local` scope chứ không sửa biến cùng tên ở `Script` scope (trừ khi chỉ định tường minh `$script:var` hoặc `$global:var`, thường nên tránh để giữ tính đóng gói)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt biến cục bộ, biến toàn cục và biến được export trong Bash khi gọi hàm hoặc script con ra sao?"
+        knowledge: "Ba cấp hiển thị biến trong Bash: biến gán bình thường (`VAR=1`) mặc định có phạm vi toàn cục trong toàn bộ tiến trình Bash đó (kể cả trong các hàm cùng file), NHƯNG không đi sang script/tiến trình con; biến `local var=1` trong hàm chỉ tồn tại trong hàm đó và các hàm mà nó gọi tiếp (dynamic scoping); biến có `export VAR` mới được đưa vào môi trường của script/tiến trình con sinh ra sau đó (và thay đổi ở con không ảnh hưởng cha)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xử lý lỗi bằng trap trong Bash và try/catch/finally trong PowerShell theo những trường hợp nào?"
+        knowledge: "Bắt lỗi và dọn dẹp theo đặc thù từng shell: Bash dùng `trap '...' ERR` (kèm `set -E`/`errtrace` để kế thừa vào hàm và subshell) để ghi lại số dòng/lệnh lỗi (`$LINENO`, `$BASH_COMMAND`) và `trap cleanup EXIT` để luôn dọn tài nguyên; PowerShell dùng cấu trúc `try { ... } catch [ExceptionType] { ... } finally { ... }` (kết hợp `-ErrorAction Stop` để cmdlet lỗi thực sự nhảy vào `catch`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế cleanup để luôn chạy khi script thành công, gặp exception hoặc nhận tín hiệu dừng như thế nào?"
+        knowledge: "Bảo đảm dọn dẹp mọi đường thoát (Guaranteed Cleanup): trong Bash đặt logic dọn dẹp vào hàm gắn `trap cleanup EXIT` (trong Bash, khi bắt `INT`/`TERM` mà exit, `EXIT` cũng được kích hoạt; dùng biến cờ hoặc chỉ xóa file tạm nếu biến đường dẫn khác rỗng); trong PowerShell đặt giải phóng file tạm/lock/kết nối vào khối `finally { ... }` (vốn luôn chạy ngay cả khi có `throw` hoặc người dùng nhấn `Ctrl+C` trong phiên tương tác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ sử dụng trap trong Bash để ghi nhận lỗi và dọn file tạm mà không che mất lỗi ban đầu ra sao?"
+        knowledge: "Bảo toàn mã lỗi và vị trí lỗi trong `trap`: ở dòng đầu tiên của handler `trap`, lập tức lưu `local rc=$?` trước khi thực thi bất kỳ lệnh `echo` hay `rm` nào; chạy các thao tác dọn dẹp an toàn (ví dụ `rm -rf -- \"$TMP_DIR\"` chỉ khi `TMP_DIR` tồn tại); và cuối handler kết thúc bằng `exit \"$rc\"` (hoặc trên `EXIT` trap của Bash 4+, tự động giữ nguyên exit code trước trap miễn là không gọi `exit` với giá trị khác bên trong handler)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt return, exit và trạng thái của hàm trong Bash với PowerShell như thế nào?"
+        knowledge: "Cạm bẫy nhầm lẫn giữa `return` và `exit`: trong Bash, `return N` thoát khỏi HÀM với mã trạng thái số `0..255` (KHÔNG trả về dữ liệu chuỗi — muốn trả chuỗi phải ghi ra stdout rồi bắt bằng `$(...)`), còn `exit N` kết thúc toàn bộ tiến trình shell; trong PowerShell, `return $val` xuất `$val` ra Success pipeline rồi thoát khỏi phạm vi hàm/script hiện tại (với script gọi trực tiếp), còn `exit N` đặt mã thoát tiến trình cho PowerShell host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xử lý output không mong muốn từ một hàm PowerShell để không làm sai dữ liệu pipeline như thế nào?"
+        knowledge: "Phòng ngừa ô nhiễm Success Stream trong PowerShell: mọi biểu thức hoặc lệnh trả về đối tượng không được gán biến bên trong hàm PowerShell (như `[System.Collections.ArrayList].Add(...)` trả về index, `mkdir`/`New-Item` trả về DirectoryInfo, hay `Write-Output` log) đều tự động bị đẩy vào luồng kết quả trả về của hàm. Cần triệt tiêu đầu ra thừa bằng gán `[void](...)`, `| Out-Null` hoặc `$null = ...`, và tách log sang `Write-Verbose`/`Write-Information`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế script idempotent để chạy lại sau gián đoạn mà không tạo tác dụng phụ hoặc dữ liệu trùng ra sao?"
+        knowledge: "Nguyên lý Lũy đẳng (Idempotency — `f(f(x)) == f(x)`): kiểm tra trạng thái đích trước khi hành động (ví dụ `mkdir -p`, `ln -sfn`, kiểm tra dòng cấu hình đã tồn tại trước khi chèn thay vì `>>` mù quáng, dùng `rsync`/UPSERT thay vì append lặp); tránh tạo trạng thái bán phần bằng thao tác nguyên tử và đặt mã nhận diện duy nhất để khi chạy lại sau sự cố kết quả cuối vẫn đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ sử dụng file tạm và thao tác rename nguyên tử để tránh file đích bị ghi dở khi script thất bại như thế nào?"
+        knowledge: "Mẫu Atomic Write-and-Rename: không bao giờ ghi trực tiếp vào tệp cấu hình/dữ liệu đích đang được dịch vụ khác đọc; thay vào đó tạo tệp tạm trong CÙNG filesystem/thư mục với tệp đích (dùng `mktemp` ở cùng mount point để đảm bảo `rename`/`mv` là thao tác cập nhật metadata nguyên tử tức thì ở cấp kernel chứ không phải copy+delete), ghi đủ nội dung và đặt quyền xong mới `mv -f \"$tmp\" \"$target\"` (hoặc `Move-Item -Force`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ kiểm soát chạy đồng thời hai bản script có thể cùng sửa một tài nguyên bằng lock hoặc cơ chế khác ra sao?"
+        knowledge: "Khóa độc quyền liên tiến trình (Mutual Exclusion cho cron/automation): trên Linux/Bash dùng `flock` gắn với một file descriptor (`exec 9>\"$LOCKFILE\"; flock -n 9 || exit ...`) — ưu điểm vượt trội so với tự tạo file PID thủ công vì kernel tự giải phóng khóa ngay cả khi tiến trình bị `kill -9`; trên Windows/PowerShell dùng Named Mutex (`System.Threading.Mutex`) hoặc file lock mở độc quyền (`FileShare.None`) có giải phóng sạch ở khối `finally`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ thiết kế script có chế độ dry-run để người vận hành xem trước các thay đổi trước khi thực thi như thế nào?"
+        knowledge: "Cơ chế mô phỏng an toàn trước khi thực thi: trong Bash cung cấp cờ `--dry-run` / `-n` bọc mọi thao tác thay đổi trạng thái (xóa, ghi, gọi API thay đổi) qua hàm helper kiểm tra biến `DRY_RUN=true` để chỉ in lệnh dự kiến thực thi (thay vì xóa thật); trong PowerShell chuẩn hóa bằng `[CmdletBinding(SupportsShouldProcess = $true)]` và gọi `$PSCmdlet.ShouldProcess($target, $action)`, giúp tự động hỗ trợ cả `-WhatIf` và `-Confirm` theo chuẩn hệ sinh thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ phân biệt xác nhận đầu vào với xác nhận quyền thực hiện thao tác phá hủy trong script ra sao?"
+        knowledge: "Hai lớp kiểm tra khác nhau trước thao tác nguy hiểm (xóa dữ liệu, drop schema, dừng prod): (1) Xác nhận tính hợp lệ đầu vào (Input validation: đường dẫn khác rỗng, đúng định dạng, không phải `/` hay thư mục hệ thống); (2) Xác nhận quyền và chủ đích thực thi (Authorization & Confirmation: kiểm tra danh tính user/môi trường mục tiêu, yêu cầu cờ tường minh như `--yes-delete-prod` hoặc đối chiếu xác nhận ở môi trường tương tác) để tránh chạy nhầm trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ bảo vệ lệnh xóa file khỏi wildcard quá rộng, biến rỗng hoặc đường dẫn không hợp lệ như thế nào?"
+        knowledge: "Phòng ngừa thảm họa `rm -rf \"${TARGET_DIR}/*\"` khi `$TARGET_DIR` rỗng biến thành `rm -rf /*`: bật `set -u` và kiểm tra bắt buộc biến khác rỗng (`: \"${TARGET_DIR:?}\"`), dùng `\"${TARGET_DIR:?}/*\"`, xác thực đường dẫn đã chuẩn hóa nằm trong thư mục cha hợp lệ (không phải `/`, `$HOME`, `C:\\`), đặt giới hạn đối chiếu (dùng `find ... -delete` có độ sâu/tuổi tệp cụ thể thay vì wildcard thô) và kiểm thử bằng dry-run."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ thiết kế script sao lưu và phục hồi để kiểm tra kết quả thay vì chỉ dựa vào exit code của lệnh sao chép ra sao?"
+        knowledge: "Xác minh toàn vẹn dữ liệu backup (Backup Verification): exit code 0 của lệnh copy/archive chưa bảo đảm bản sao đọc được và đầy đủ khi dùng khôi phục; cần kiểm tra kích thước khác 0, tính và đối chiếu mã băm (`sha256sum` / `Get-FileHash`), kiểm tra giải nén thử archive (`tar -tzf`), kiểm thử định kỳ khôi phục trên môi trường tách biệt (restore drill) và đảm bảo ghi bền vững trước khi xóa dữ liệu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ tổ chức logging cho script để ghi tiến trình, cảnh báo và lỗi mà không làm lẫn dữ liệu đầu ra dành cho pipeline như thế nào?"
+        knowledge: "Nguyên tắc tách biệt Data Plane và Diagnostic Plane: trong Bash mọi thông điệp tiến trình, cảnh báo, lỗi phải viết hàm `log()` ghi ra `stderr` (`>&2`), giữ `stdout` hoàn toàn sạch sẽ chỉ dành cho kết quả có cấu trúc (như danh sách file hoặc JSON để script khác pipe vào); trong PowerShell giữ nguyên Success stream cho dữ liệu và dùng `Write-Information`/`Write-Verbose`/`Write-Warning`/`Write-Error` cho nhật ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ lựa chọn giữa ghi log ra file, stderr hoặc hệ thống logging của nền tảng theo mục tiêu vận hành nào?"
+        knowledge: "Định tuyến log theo hạ tầng chạy script: chạy trong container/Kubernetes/CI runner ưu tiên ghi `stderr`/`stdout` có cấu trúc để agent nền tảng (Docker/Fluent Bit/CI UI) tự động thu thập mà không làm đầy đĩa container; chạy cron/daemon truyền thống trên VM có thể gửi thẳng vào `systemd-journald` (`logger` / `Write-EventLog`) hoặc ghi ra thư mục `/var/log/...` đã cấu hình `logrotate` chống tràn đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn sẽ thêm timestamp, mức độ và mã bước vào log script để hỗ trợ điều tra khi chạy tự động như thế nào?"
+        knowledge: "Cấu trúc hóa nhật ký chuẩn cho điều tra sự cố: viết một hàm logging tập trung tự động chèn dấu thời gian chuẩn ISO-8601 UTC (`date -u +\"%Y-%m-%dT%H:%M:%SZ\"` hoặc `Get-Date -Format 'o'`), mức độ (`INFO`, `WARN`, `ERROR`), tên bước/hàm hiện tại và correlation ID/PID (tùy chọn xuất JSON line nếu đưa vào hệ thống tập trung), giúp dễ lọc theo thời gian và đối chiếu đúng bước bị nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 27
+        question: "Bạn sẽ tránh ghi secret hoặc dữ liệu nhạy cảm vào command line, transcript và log của script bằng cách nào?"
+        knowledge: "Các điểm rò rỉ nhật ký thường bị bỏ sót: trong Bash, bật `set -x` (`xtrace`) sẽ tự động in toàn bộ lệnh ĐÃ MỞ RỘNG BIẾN (kể cả `$TOKEN`) ra stderr — phải tắt `set +x` trước khi xử lý secret; trong PowerShell, `Start-Transcript` hoặc Script Block Logging có thể ghi lại nội dung chạy nếu đặt mật khẩu dạng chuỗi thuần trong mã hoặc lệnh, nên phải dùng `SecureString`/`PSCredential`/env/file bảo mật và áp dụng masking trước khi in log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Bảo mật Script, Portability đa nền tảng và Kiểm thử tự động"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm soát quyền file và quyền thực thi khi triển khai script tự động trên máy chủ như thế nào?"
+        knowledge: "Bảo vệ toàn vẹn mã thực thi trước leo thang đặc quyền: script chạy bởi `root` hoặc service account đặc quyền phải thuộc quyền sở hữu của user đó (hoặc `root`), chỉ cấp quyền ghi cho chủ sở hữu (`chmod 750` hoặc `700` trên POSIX, ACL khóa quyền Write đối với người dùng thường trên Windows); không đặt script trong thư mục `/tmp` hay thư mục có quyền ghi rộng tránh bị thay đổi nội dung trước lúc cron/service thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt execution policy của PowerShell với cơ chế sandbox hoặc ranh giới bảo mật thực sự như thế nào?"
+        knowledge: "Bản chất thực sự của PowerShell Execution Policy: Execution Policy (`Restricted`, `RemoteSigned`, `AllSigned`, `Bypass`) CHỈ là lớp rào cản an toàn chống người dùng chạy nhầm script (tương tự nút xác nhận); nó KHÔNG phải ranh giới bảo mật hay sandbox cô lập vì người dùng hoàn toàn có thể vượt qua bằng `-ExecutionPolicy Bypass`, dán mã vào phiên tương tác hoặc chạy `powershell -Command`. Bảo mật thực sự phải dựa vào phân quyền OS, AppLocker/WDAC và Constrained Language Mode."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn execution policy và cách ký script phù hợp với quy trình quản trị trong tổ chức ra sao?"
+        knowledge: "Triển khai quản trị thực thi PowerShell trong doanh nghiệp: đặt `AllSigned` (bắt buộc chữ ký số tin cậy) hoặc `RemoteSigned` (chặn script tải từ Internet không có chữ ký) qua Group Policy (không tự nới lỏng trên máy trạm); tích hợp bước ký mã tự động (Code Signing `Set-AuthenticodeSignature` với chứng chỉ nội bộ từ Enterprise CA lưu an toàn trong CI/HSM) cho các script phát hành chính thức, kết hợp WDAC/AppLocker để khóa cứng thực thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cách import module PowerShell theo phiên bản và kiểm soát module path để tránh nạp nhầm mã như thế nào?"
+        knowledge: "Phòng chống Module Hijacking và lệch phiên bản: kiểm tra thứ tự thư mục trong `$env:PSModulePath` (tránh để thư mục người dùng có quyền ghi lỏng lẻo đứng ưu tiên hoặc cẩn trọng với auto-loading); khai báo phụ thuộc tường minh bằng `#Requires -Modules @{ ModuleName='...'; RequiredVersion='...' }` hoặc `Import-Module -Name ... -RequiredVersion ...`, và xác minh nguồn tải/chữ ký của module trong nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quản lý dependency Bash hoặc PowerShell để script chạy nhất quán trên máy mới và CI như thế nào?"
+        knowledge: "Đóng gói môi trường thực thi tái lập được: khai báo tường minh danh sách công cụ và phiên bản yêu cầu (như `jq`, `curl`, phiên bản `pwsh` và PowerShell modules trong file manifest `requirements`/`PSDepend`/Containerfile); kiểm tra sự có mặt ở bước preflight; với hệ thống CI hoặc production phức tạp, đóng gói script cùng toàn bộ phụ thuộc vào một Docker/OCI image cố định tag/digest để loại bỏ hoàn toàn sai khác theo máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra tính tương thích của script với phiên bản Bash hoặc PowerShell được cài trên môi trường đích như thế nào?"
+        knowledge: "Xử lý khác biệt phiên bản interpreter giữa máy phát triển và máy đích: macOS mặc định cài Bash 3.2 (không có associative array `declare -A`, `mapfile`, hay `&>>`), trong khi Linux dùng Bash 4/5; Windows mặc định có PowerShell 5.1 còn Linux/CI dùng PowerShell 7+. Cần khai báo phiên bản tối thiểu (`#Requires -Version 7.0` hoặc kiểm tra `BASH_VERSINFO[0]`), tránh tính năng quá mới nếu phải chạy rộng, và test trực tiếp trên container chạy đúng phiên bản đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt cú pháp PowerShell Windows với PowerShell đa nền tảng khi thao tác file, service và process ra sao?"
+        knowledge: "Di chuyển từ Windows PowerShell 5.1 sang PowerShell 7+ đa nền tảng (Windows/Linux/macOS): trên Linux không tồn tại các module/cmdlet đặc thù Windows như `Get-Service`, `Get-EventLog`, `Get-WmiObject` (thay bằng `Get-CimInstance` trên Windows), hay Registry provider `HKLM:`; thao tác đường dẫn phải tránh giả định `\\` hay phân biệt chữ hoa/thường (Linux case-sensitive); cần kiểm tra biến `$IsWindows`, `$IsLinux`, `$IsMacOS` trước khi gọi logic đặc thù OS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế script chạy trên Windows và Linux mà không giả định một đường dẫn hoặc executable cố định như thế nào?"
+        knowledge: "Thiết kế Portable Automation: sử dụng biến môi trường chuẩn đa nền tảng (`[IO.Path]::GetTempPath()` hoặc `$env:TMPDIR` fallback `/tmp` thay vì hardcode `C:\\Temp`), ghép đường dẫn bằng `Join-Path`, dò công cụ qua `PATH` (`Get-Command` / `command -v`) thay vì `/usr/local/bin/...` hay `C:\\Program Files\\...`, và chuẩn hóa line ending LF + UTF-8 không BOM cho mọi tệp sinh ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn lệnh native hay cmdlet PowerShell khi cần thao tác hệ thống và muốn kết quả có kiểu dữ liệu rõ ràng ra sao?"
+        knowledge: "Ưu tiên cmdlet PowerShell cho thao tác dữ liệu có cấu trúc và quản trị hệ thống: cmdlet (`Get-Process`, `Get-ChildItem`, `Invoke-RestMethod`) trả về đối tượng .NET nhất quán, hỗ trợ `-WhatIf`, `-ErrorAction Stop` và tích hợp mượt vào pipeline object mà không phụ thuộc ngôn ngữ hiển thị (locale) hay độ rộng terminal; chỉ gọi lệnh native khi cần công cụ chuyên biệt chưa có cmdlet tương đương (như `git`, `kubectl`, `tar`) hoặc xử lý luồng byte lớn tốc độ cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý khác biệt giữa alias, function và executable khi script chạy trên máy có profile tùy chỉnh như thế nào?"
+        knowledge: "Loại trừ nhiễm bẩn từ môi trường người dùng: trong PowerShell luôn dùng tên cmdlet đầy đủ (không viết `ls`, `curl`, `wget` — vốn là alias trỏ tới `Get-ChildItem`/`Invoke-WebRequest` trên Windows PowerShell và gây xung đột trên Linux) và chạy script với `-NoProfile`; trong Bash không dựa vào alias (như `ll`, `grep='grep --color=auto'`), và dùng `command <cmd>` hoặc đường dẫn rõ khi cần đảm bảo gọi đúng binary thay vì function trùng tên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm thử script bằng dữ liệu hợp lệ, dữ liệu thiếu, ký tự đặc biệt và trường hợp dependency không khả dụng như thế nào?"
+        knowledge: "Ma trận kiểm thử toàn diện cho shell script: ngoài luồng chuẩn (happy path), phải kiểm thử các kịch bản: thiếu tham số bắt buộc / biến môi trường rỗng; đầu vào chứa dấu cách, dấu nháy đơn/kép, `$`, `*`, newline, tiếng Việt Unicode; đường dẫn có `../`; giả lập lệnh phụ thuộc trả lỗi hoặc không có trong `PATH`; và xác nhận exit code, nội dung `stderr` lẫn trạng thái sạch sẽ sau lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế unit test cho hàm shell mà không cần thực hiện thao tác thật lên filesystem hoặc process production ra sao?"
+        knowledge: "Kỹ thuật cô lập và giả lập (Mocking) trong kiểm thử shell: tách phần khai báo hàm khỏi khối thực thi chính (trong Bash dùng `[[ \"${BASH_SOURCE[0]}\" == \"${0}\" ]] && main \"$@\"` để file test có thể `source` các hàm mà không chạy `main`); dùng framework như `bats-core` (Bash) hoặc `Pester` (PowerShell) để mock cmdlet (`Mock Invoke-RestMethod`) hoặc tiêm `PATH` chứa mock script giả lập CLI ngoài và trỏ đường dẫn thao tác vào thư mục tạm cô lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ sử dụng shellcheck hoặc công cụ phân tích tương đương để phát hiện lỗi phổ biến trong Bash script như thế nào?"
+        knowledge: "Phân tích tĩnh (Static Analysis) với `ShellCheck`: chạy `shellcheck` trong IDE và pipeline CI để phát hiện tự động các lỗi tinh vi mà người viết hay bỏ qua như unquoted variable expansion (SC2086), mất exit code khi dùng `local x=$(...)` (SC2155), sai cú pháp ngoặc `[` vs `[[`, glob trên biến, biến chưa dùng, và vấn đề tương thích POSIX `sh` vs `bash` (chỉ tắt cảnh báo bằng `# shellcheck disable=SC...` khi có lý do rõ ràng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm tra cú pháp PowerShell và dùng PSScriptAnalyzer để phát hiện vấn đề chất lượng mã ra sao?"
+        knowledge: "Kiểm tra tĩnh hai tầng cho PowerShell: tầng cú pháp dùng `[System.Management.Automation.Language.Parser]::ParseFile(...)` (hoặc kiểm tra AST) để bắt lỗi parse mà không thực thi script; tầng chất lượng và bảo mật dùng `Invoke-ScriptAnalyzer` (`PSScriptAnalyzer`) trong CI để phát hiện dùng alias (PSAvoidUsingCmdletAliases), biến toàn cục, `Invoke-Expression`, mật khẩu plaintext (`PSAvoidUsingPlainTextForPassword`), biến không sử dụng và lỗi tương thích phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ tạo fixture hoặc thư mục tạm để kiểm thử hành vi file và đường dẫn một cách có thể lặp lại như thế nào?"
+        knowledge: "Cô lập trạng thái filesystem cho từng test case: không bao giờ kiểm thử trên thư mục cố định dễ dính rác từ lần chạy trước; trong Bash dùng `tmpdir=$(mktemp -d)` (hoặc `$BATS_TEST_TMPDIR` của bats) kết hợp `trap 'rm -rf \"$tmpdir\"' EXIT` để tạo cây thư mục mẫu sạch cho mỗi test; trong PowerShell dùng `TestDrive:\\` tích hợp sẵn trong Pester (tự động tạo thư mục tạm và dọn sạch sau khối `Describe`/`It`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ kiểm thử exit code và nội dung stderr của script trong pipeline CI ra sao?"
+        knowledge: "Xác nhận hợp đồng đầu ra ở cả kênh dữ liệu lẫn lỗi: trong bài test tích hợp (như `bats` `run` hoặc gọi tiến trình từ `Pester`), tách riêng luồng `stdout`, `stderr` và mã thoát `$status`/`$LASTEXITCODE`; khẳng định mã thoát khớp chính xác với kịch bản (0 khi thành công, đúng mã lỗi khi đầu vào sai), `stdout` không bị trộn log lỗi, và `stderr` chứa thông báo có ngữ cảnh rõ ràng (không lộ secret)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác minh script không để lại process nền hoặc file tạm sau khi test thất bại bằng cách nào?"
+        knowledge: "Kiểm tra rò rỉ tài nguyên hậu kiểm thử (Post-Test Leak Check): ghi nhận danh sách tệp trong thư mục tạm (`/tmp` hoặc fixture root) và tập tiến trình con đang chạy trước và sau khi ép script thất bại (cả khi trả lỗi logic lẫn khi gửi `SIGTERM`); xác nhận khối `trap`/`finally` dọn sạch mọi lock file, thư mục `mktemp` và không còn background process mồ côi nào thuộc nhóm tiến trình của test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ mô phỏng lệnh dependency bị thiếu, timeout hoặc trả mã lỗi khác 0 để kiểm tra khả năng phục hồi như thế nào?"
+        knowledge: "Kiểm thử hỗn loạn nhẹ (Fault Injection) cho shell automation: tạo một thư mục `mock-bin` đặt lên đầu `PATH` (hoặc dùng `PATH` rỗng chỉ chứa đường dẫn tối thiểu) để giả lập thiếu dependency, tạo stub executable ngủ vượt ngưỡng timeout hoặc trả exit code lỗi kèm stderr bất ngờ; trong PowerShell dùng `Mock` của Pester ném exception hoặc đặt `$global:LASTEXITCODE = 1` để kiểm chứng nhánh bắt lỗi và cleanup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ thiết kế test cho tên file chứa dấu cách, dấu nháy, Unicode và ký tự wildcard như thế nào?"
+        knowledge: "Bộ dữ liệu test biên cho đường dẫn (Adversarial Filename Suite): trong thư mục tạm test, chủ động tạo các file mẫu mang tên kiểu `\"my file.txt\"`, `\"quote'and\\\"double.log\"`, `\"tệp_tiếng_Việt.csv\"`, `\"glob*[1]?.dat\"`, thậm chí tên bắt đầu bằng dấu gạch ngang `-rf` (và tên có newline trên POSIX); chạy script qua toàn bộ tập này để phát hiện ngay mọi lỗi thiếu ngoặc kép, thiếu `--` hay thiếu `-LiteralPath`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định tiêu chí để một script được coi là an toàn khi chạy tự động không có người giám sát ra sao?"
+        knowledge: "Tiêu chuẩn Unattended Execution Safety: không bao giờ treo chờ nhập `stdin` (đóng/redirect stdin hoặc dùng cờ non-interactive), kiểm soát đồng thời bằng lock (`flock`/Mutex), idempotent khi chạy lại, thao tác ghi nguyên tử, có timeout cho mọi lời gọi mạng/con, thoát ngay với exit code chuẩn khi lỗi nghiêm trọng, không chứa secret plaintext/log lộ bí mật và có kiểm tra phân tích tĩnh + test tự động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Chẩn đoán sự cố Script/Environment, Runbook và Nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích nguyên nhân script chạy bằng tay thành công nhưng thất bại trong scheduled task hoặc service như thế nào?"
+        knowledge: "So sánh chênh lệch ngữ cảnh giữa hai lần chạy: ghi lại một dòng chẩn đoán tạm (hoặc kiểm tra unit/task definition) cho thấy `whoami`, `pwd`, `env` (`PATH`, biến cấu hình), shell thực thi (`/bin/sh` vs `/bin/bash`) và tình trạng TTY; các thủ phạm thường gặp nhất là `PATH` bị thu hẹp trong cron/service, đường dẫn tương đối dựa vào `$HOME`, chạy dưới user khác thiếu quyền/SSH key, hoặc lệnh treo vì chờ nhập stdin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ điều tra tình huống PATH khác nhau giữa phiên đăng nhập và CI runner bằng những bước nào?"
+        knowledge: "Quy trình cô lập lệch `PATH`: in giá trị `$PATH` thực tế ngay bên trong bước CI job và đối chiếu với `PATH` trên máy local/phiên SSH; kiểm tra xem công cụ bị thiếu được cài vào vị trí user-local (`~/.local/bin`, `~/.cargo/bin`) hay qua trình quản lý phiên bản (`nvm`, `pyenv`) vốn chỉ được nạp trong `~/.bashrc` (vốn bị CI non-login/non-interactive bỏ qua); khắc phục bằng cài vào đường dẫn hệ thống hoặc xuất `PATH` tường minh trong cấu hình job/step."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định nguyên nhân một lệnh pipeline trả kết quả rỗng dù lệnh đầu vào đã phát dữ liệu như thế nào?"
+        knowledge: "Các nguyên nhân làm mất dữ liệu giữa ống dẫn pipeline: (1) Lệnh đầu ghi dữ liệu ra `stderr` thay vì `stdout` nên lệnh sau nối với `stdout` nhận 0 byte (ví dụ `java -version`, `curl -v`); (2) Trong Bash, một biến được gán bên trong vòng lặp sau pipe (`cmd | while read ...; do count=$((count+1)); done`) chạy trong SUBSHELL nên biến ngoài vẫn rỗng/0 sau khi pipe kết thúc (khắc phục bằng process substitution `< <(cmd)` hoặc `lastpipe`); (3) Trong PowerShell, lệnh không trả về Success stream hoặc bị lọc nhầm bởi `Where-Object`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chẩn đoán lỗi quoting khi tên file có dấu cách khiến script xử lý nhầm thành nhiều đối số ra sao?"
+        knowledge: "Truy vết lỗi Word Splitting trên Bash và PowerShell: trong Bash chạy thử với `bash -x` (xtrace) để nhìn rõ các đối số sau khi shell tách từ — nếu thấy một tên file bị tách thành `'--flag' 'my' 'file.txt'` nghĩa là biến thiếu ngoặc kép `\"$file\"`, vòng lặp `for f in $(...)` sai cách, hoặc ghép tham số vào chuỗi thay vì mảng; trong PowerShell kiểm tra xem có truyền chuỗi đơn thay vì mảng đối số hoặc thiếu ngoặc quanh đường dẫn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt lỗi encoding, lỗi newline và lỗi shell interpreter khi script không chạy trên môi trường khác như thế nào?"
+        knowledge: "Nhận diện ba lỗi di chuyển môi trường qua thông báo lỗi đặc trưng: Lỗi newline CRLF trên Linux thường báo `^M: bad interpreter` hoặc `syntax error near unexpected token $'\\r'` (kiểm tra bằng `file script.sh` hoặc `cat -A`); Lỗi UTF-8 BOM ở đầu file Bash khiến dòng đầu tiên không khớp `#!` (`\\xef\\xbb\\xbf#!/bin/bash: not found`), còn PowerShell 5.1 đọc tệp UTF-8 không BOM chứa tiếng Việt bị lỗi ký tự; Lỗi interpreter xảy ra khi viết cú pháp Bash (`[[`, mảng) nhưng bị `/bin/sh` (`dash`) chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định process nào giữ một file đang cần đổi tên hoặc xóa trên Windows và Linux bằng cách nào?"
+        knowledge: "Khác biệt hành vi khóa tệp của hai hệ điều hành và công cụ chẩn đoán: trên Linux, có thể đổi tên/xóa tên file đang mở nhưng dung lượng chỉ giải phóng khi tiến trình đóng FD — dùng `lsof <path>` hoặc `fuser -v <path>` để tìm PID đang giữ file (hoặc `lsof +L1` cho file đã xóa tên); trên Windows, khóa chia sẻ tệp mặc định chặn thao tác xóa/ghi đè với lỗi Access Denied/Used by another process — dùng Sysinternals `handle.exe`, Process Explorer, Resource Monitor hoặc PowerShell kiểm tra tiến trình giữ handle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích vì sao một child process vẫn chạy sau khi script cha đã kết thúc và cách quản lý vòng đời ra sao?"
+        knowledge: "Cơ chế tiến trình mồ côi (Orphan Process) và giữ mở ống dẫn: khi script chạy một tác vụ bằng `&` (hoặc `Start-Process`) nhưng script cha thoát (hoặc bị `kill`) mà không `wait` và không dừng nhóm tiến trình con, kernel chuyển con về cho PID 1 (`init`/`systemd`) tiếp tục chạy ngầm; ngoài ra trong CI runner nếu child process kế thừa và giữ mở FD `stdout`/`stderr`, CI step có thể bị treo chờ EOF dù script cha đã thoát. Quản lý bằng `trap` giết cả process group/tree hoặc dùng systemd/cgroup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ điều tra tình huống native command trả exit code khác 0 nhưng script PowerShell vẫn báo thành công như thế nào?"
+        knowledge: "Kiểm tra các nguyên nhân bỏ lọt lỗi native command trong PowerShell: (1) Script chỉ dùng `try/catch` với `$ErrorActionPreference = 'Stop'` mà không kiểm tra `$LASTEXITCODE` (và chưa bật `$PSNativeCommandUseErrorActionPreference = $true`); (2) Có một lệnh PowerShell khác (như `Write-Host` hoặc gán biến) chạy chen giữa lệnh native và bước kiểm tra `$?`, làm đặt lại `$? = $true`; (3) Lệnh được bọc trong `Start-Process` thiếu `-Wait -PassThru` nên luôn bỏ qua `$p.ExitCode`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra một pipeline Bash có lệnh đầu thất bại nhưng lệnh cuối thành công để tìm nguyên nhân exit status bị che ra sao?"
+        knowledge: "Rà soát các điểm che lấp mã lỗi trong pipeline Bash: kiểm tra xem script có quên bật `set -o pipefail` hay không; kiểm tra xem `pipefail` có vô tình bị vô hiệu hóa ở phạm vi điều kiện (`if cmd1 | cmd2; then ...` — trong Bash khi pipeline nằm trong `if`, `||`, `&&`, hoặc `!`, `set -e` không thoát ngay dù có `pipefail`, vẫn phải đọc `$?` hoặc `${PIPESTATUS[@]}`); và kiểm tra xem biến `$?` có bị ghi đè bởi lệnh logging trước khi kiểm tra không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định vì sao script bị treo do đọc stdin khi chạy trong CI không có terminal tương tác như thế nào?"
+        knowledge: "Chẩn đoán treo chờ nhập liệu (Interactive Prompt Hang): kiểm tra các công cụ hay hỏi xác nhận ẩn danh khi file đích đã tồn tại, thiếu tham số hoặc cần xác thực (`unzip`, `cp -i`, `rm -i`, `ssh`, `sudo`, `apt-get`, `Read-Host`); xác minh bằng cách chạy lại kịch bản với stdin đóng/trống (`< /dev/null` trong Bash hoặc `pwsh -NonInteractive` trong PowerShell) để ép lỗi lộ ra ngay thay vì treo vô hạn tới lúc chạm timeout của CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá nguy cơ command injection khi script nhận tham số từ webhook, file CSV hoặc biến môi trường như thế nào?"
+        knowledge: "Kiểm toán dòng chảy dữ liệu không tin cậy (Taint Analysis) trong script: rà soát toàn bộ điểm nhập từ bên ngoài (payload webhook, tiêu đề/nội dung file CSV, tên branch Git trong CI, biến môi trường người dùng điều khiển); kiểm tra xem các biến đó có đi vào `eval`, `sh -c`, `Invoke-Expression`, chuỗi `ssh host \"cmd $arg\"`, hoặc vị trí tên lệnh/cờ tùy chọn (option injection khi thiếu `--`) hay không; bắt buộc chuyển sang truyền mảng đối số thuần và xác thực chặt theo allowlist."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xây dựng runbook xử lý script tự động thất bại gồm thông tin môi trường, command, exit code và log cần thu thập ra sao?"
+        knowledge: "Cấu trúc Runbook chẩn đoán nhanh cho Automation Failure: quy định rõ bộ dữ liệu ngữ cảnh bắt buộc thu thập (tên host/runner, OS, phiên bản Bash/PowerShell, user chạy, `pwd`, `PATH` đã ẩn secret, tham số dòng lệnh an toàn, exit code chính xác / `PIPESTATUS` / `$LASTEXITCODE`, toàn bộ `stderr` kèm timestamp bước lỗi, trạng thái lock/disk/FD); kèm cây quyết định phân loại lỗi hạ tầng (tạm thời/retry được) với lỗi dữ liệu/logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế tiêu chí nghiệm thu về tính đúng đắn, an toàn, khả năng lặp lại, portability và khả năng kiểm thử cho shell automation như thế nào?"
+        knowledge: "Bộ tiêu chí nghiệm thu Production-Grade Shell Automation: (1) Tính đúng đắn: xử lý chuẩn exit code, `pipefail`/`$LASTEXITCODE`, tách bạch `stdout`/`stderr`; (2) An toàn: quoting/mảng đầy đủ chống injection và path traversal, kiểm soát quyền tệp và không lộ secret qua CLI/log/history, có lock và atomic rename; (3) Lặp lại & Bền vững: idempotent, cleanup qua `trap`/`finally`, timeout chống treo; (4) Portability: LF UTF-8 không BOM, tránh phụ thuộc profile/alias cá nhân, kiểm tra phiên bản interpreter; (5) Kiểm thử: vượt qua `ShellCheck`/`PSScriptAnalyzer` không cảnh báo nghiêm trọng và pass bộ unit/integration test gồm cả dữ liệu biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []

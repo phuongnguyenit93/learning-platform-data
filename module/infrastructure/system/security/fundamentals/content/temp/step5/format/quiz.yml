@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, rủi ro và phòng vệ nhiều lớp"
+    questions:
+      - index: 0
+        question: "Một dịch vụ đặt hàng ngừng hoạt động khiến khách hàng không thể tạo giao dịch dù dữ liệu không bị lộ hoặc sửa. Thuộc tính CIA nào bị ảnh hưởng trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Confidentiality vì người dùng không xem được thông tin."
+            explanation: "Confidentiality liên quan tới việc ngăn truy cập trái phép làm lộ thông tin bí mật; tình huống này dữ liệu không bị rò rỉ."
+          - id: B
+            answer: "Integrity vì trạng thái giao dịch không được cập nhật."
+            explanation: "Integrity bảo đảm dữ liệu không bị sửa đổi hay làm sai lệch trái phép; ở đây dữ liệu không bị thay đổi mà do hệ thống ngừng phục vụ."
+          - id: C
+            answer: "Availability vì dịch vụ không sẵn sàng sử dụng."
+            explanation: "Availability bảo đảm hệ thống và dữ liệu luôn sẵn sàng cho người dùng hợp lệ khi cần; việc dịch vụ gián đoạn làm khách hàng không đặt hàng được chính là mất tính sẵn sàng."
+          - id: D
+            answer: "Authenticity vì hệ thống không xác minh người dùng."
+            explanation: "Authenticity xác nhận danh tính thực của chủ thể hoặc thông điệp, không mô tả sự cố sập dịch vụ."
+        correctAnswerId: C
+      - index: 1
+        question: "Đánh giá rủi ro an toàn thông tin thường kết hợp những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng tài sản và số lượng chính sách đã ban hành."
+            explanation: "Đếm số tài sản hay số văn bản chính sách không đo lường được mức độ nguy hiểm của một kịch bản sự cố cụ thể."
+          - id: B
+            answer: "Khả năng xảy ra của kịch bản và mức tác động."
+            explanation: "Rủi ro (risk) được ước lượng dựa trên xác suất hoặc khả năng xảy ra (likelihood) của mối đe dọa khai thác lỗ hổng kết hợp với mức độ thiệt hại/tác động (impact) tới nghiệp vụ."
+          - id: C
+            answer: "Tuổi hệ thống và số lượng nhân viên vận hành."
+            explanation: "Tuổi hệ thống hay quy mô nhân sự không phải hai thành phần cốt lõi trong công thức đánh giá rủi ro bảo mật."
+          - id: D
+            answer: "Số phát hiện scanner và số lượng cảnh báo SIEM."
+            explanation: "Số lượng phát hiện thô từ công cụ không phản ánh đầy đủ mức rủi ro nếu chưa xét khả năng khai thác thực tế và tác động kinh doanh."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong mô hình threat-vulnerability-risk, vulnerability là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tác nhân có thể gây hại cho tài sản."
+            explanation: "Tác nhân hoặc kịch bản có khả năng gây hại cho tài sản là threat (mối đe dọa) hoặc threat actor, không phải vulnerability."
+          - id: B
+            answer: "Tổn thất khi một kịch bản xảy ra."
+            explanation: "Mức tổn thất khi sự cố xảy ra là impact (tác động), kết hợp với khả năng xảy ra để tạo nên risk."
+          - id: C
+            answer: "Điểm yếu có thể bị khai thác."
+            explanation: "Vulnerability (lỗ hổng) là điểm yếu trong thiết kế, cài đặt, cấu hình hoặc quy trình mà mối đe dọa (threat) có thể khai thác để xâm phạm tài sản."
+          - id: D
+            answer: "Biện pháp giảm khả năng hoặc tác động."
+            explanation: "Biện pháp giúp giảm xác suất xảy ra hoặc giảm thiệt hại là security control (biện pháp kiểm soát/giảm thiểu)."
+        correctAnswerId: C
+      - index: 3
+        question: "Defense in depth nhằm đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một kiểm soát mạnh duy nhất để bảo vệ toàn hệ thống."
+            explanation: "Phụ thuộc một lớp kiểm soát duy nhất tạo điểm lỗi đơn (single point of failure): nếu lớp đó bị vượt qua thì toàn hệ thống thất thủ."
+          - id: B
+            answer: "Đặt mọi kiểm soát ở mạng biên để đơn giản hóa vận hành."
+            explanation: "Chỉ phòng thủ ở mạng biên bất lực khi kẻ tấn công đi qua đường nội bộ, lừa đảo người dùng hoặc vượt qua cổng biên."
+          - id: C
+            answer: "Tin dịch vụ nội bộ sau khi xác thực tại gateway."
+            explanation: "Tin mặc nhiên bên trong sau gateway làm mất lớp bảo vệ nội bộ nếu một dịch vụ bị thỏa hiệp."
+          - id: D
+            answer: "Kết hợp nhiều lớp bảo vệ để tránh phụ thuộc một lớp."
+            explanation: "Defense in depth (phòng vệ theo chiều sâu) xếp chồng nhiều lớp kiểm soát độc lập (mạng, danh tính, ứng dụng, dữ liệu, giám sát) để khi một lớp bị xuyên thủng thì các lớp sau vẫn ngăn chặn hoặc phát hiện được."
+        correctAnswerId: D
+      - index: 4
+        question: "Nguyên tắc least privilege yêu cầu cấp quyền như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền quản trị cho nhân viên để tránh gián đoạn."
+            explanation: "Cấp thừa quyền quản trị làm tăng mạnh mức thiệt hại nếu tài khoản bị chiếm đoạt hoặc thao tác nhầm."
+          - id: B
+            answer: "Chỉ cấp quyền tối thiểu cần cho nhiệm vụ được giao."
+            explanation: "Nguyên tắc quyền tối thiểu (least privilege) quy định mỗi người dùng, tiến trình hay dịch vụ chỉ được nhận đúng phạm vi quyền và thời hạn tối thiểu để hoàn thành công việc."
+          - id: C
+            answer: "Cấp cùng một nhóm quyền cho mọi người trong phòng ban."
+            explanation: "Cấp đồng loạt theo phòng ban thường dẫn đến thừa quyền cho các vai trò không cần thao tác nhạy cảm."
+          - id: D
+            answer: "Giữ quyền cũ để phòng trường hợp người dùng đổi nhiệm vụ."
+            explanation: "Tích lũy quyền cũ khi chuyển vị trí (privilege creep) tạo dư thừa đặc quyền và vi phạm nguyên tắc quyền tối thiểu."
+        correctAnswerId: B
+      - index: 5
+        question: "Zero Trust khác mô hình tin cậy theo mạng nội bộ ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép mọi thiết bị trong subnet truy cập dịch vụ nội bộ."
+            explanation: "Tin cậy ngầm định theo subnet nội bộ là đặc trưng của mô hình mạng biên truyền thống, không phải Zero Trust."
+          - id: B
+            answer: "Xác minh rõ danh tính và ngữ cảnh cho từng lần truy cập."
+            explanation: "Zero Trust loại bỏ sự tin cậy ngầm dựa trên vị trí mạng; mọi yêu cầu truy cập đều phải xác thực danh tính, kiểm tra trạng thái thiết bị/ngữ cảnh và cấp quyền tối thiểu."
+          - id: C
+            answer: "Chỉ yêu cầu MFA khi request đến từ Internet công cộng."
+            explanation: "Zero Trust áp dụng xác minh nghiêm ngặt cả với truy cập từ bên trong mạng nội bộ chứ không chỉ lưu lượng ngoài Internet."
+          - id: D
+            answer: "Bỏ kiểm soát nội bộ nếu kết nối đã dùng VPN."
+            explanation: "VPN chỉ tạo đường hầm mã hóa vào mạng, không thay thế kiểm soát xác thực và phân quyền chi tiết tới từng tài nguyên đích."
+        correctAnswerId: B
+      - index: 6
+        question: "Một ứng dụng cũ không thể vá và chứa dữ liệu nhạy cảm. Biện pháp nào là xử lý rủi ro phù hợp khi chưa thể thay thế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi nhận lỗ hổng và giữ nguyên kết nối hiện tại."
+            explanation: "Chỉ ghi nhận mà giữ nguyên phơi lộ trên mạng sẽ để hệ thống chứa dữ liệu nhạy cảm đối mặt nguy cơ bị khai thác trực tiếp."
+          - id: B
+            answer: "Chấp nhận rủi ro vô thời hạn vì ứng dụng đã ổn định."
+            explanation: "Chấp nhận rủi ro vô thời hạn đối với hệ thống chứa dữ liệu nhạy cảm không vá được mà thiếu biện pháp giảm thiểu là không an toàn."
+          - id: C
+            answer: "Tắt giám sát để tránh phát sinh cảnh báo từ hệ thống cũ."
+            explanation: "Tắt giám sát làm mù khả năng phát hiện dấu hiệu xâm nhập trên hệ thống đang mang lỗ hổng."
+          - id: D
+            answer: "Cô lập mạng, hạn chế quyền và bổ sung giám sát bù trừ."
+            explanation: "Khi chưa thể vá hoặc thay thế ngay, cần áp dụng kiểm soát bù trừ (compensating controls): phân tách cô lập mạng, siết quyền truy cập tối thiểu, đặt tường lửa ứng dụng/proxy chắn trước và tăng cường giám sát cảnh báo."
+        correctAnswerId: D
+      - index: 7
+        question: "Kiểm soát nào là ví dụ điển hình của biện pháp phát hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "IDS phát hiện mẫu lưu lượng có dấu hiệu tấn công."
+            explanation: "IDS (Intrusion Detection System) theo dõi lưu lượng/hệ thống để nhận diện và cảnh báo hành vi tấn công đang diễn ra hoặc vừa xảy ra, đúng bản chất biện pháp phát hiện (detective control)."
+          - id: B
+            answer: "MFA thêm yếu tố xác minh trước khi cấp quyền truy cập."
+            explanation: "MFA ngăn chặn đăng nhập trái phép ngay từ đầu nên thuộc nhóm biện pháp phòng ngừa (preventive control)."
+          - id: C
+            answer: "Bản vá loại bỏ điểm yếu đã được nhà cung cấp xác nhận."
+            explanation: "Vá lỗi loại bỏ lỗ hổng trước khi bị khai thác thuộc biện pháp phòng ngừa/khắc phục (preventive/corrective control)."
+          - id: D
+            answer: "Mã hóa ổ đĩa bảo vệ dữ liệu khi thiết bị bị mất."
+            explanation: "Mã hóa ổ đĩa ngăn đọc trộm dữ liệu khi mất thiết bị nên là biện pháp phòng ngừa (preventive control)."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Xác thực, quản lý phiên và phân quyền"
+    questions:
+      - index: 0
+        question: "Khác biệt giữa authentication và authorization là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Authentication ghi log; authorization bảo vệ thông tin đăng nhập."
+            explanation: "Ghi log thuộc kiểm toán/giám sát, không phải định nghĩa của authentication hay authorization."
+          - id: B
+            answer: "Authentication xác minh danh tính; authorization xác định quyền."
+            explanation: "Authentication (xác thực) trả lời câu hỏi bạn là ai, còn authorization (phân quyền/ủy quyền) xác định chủ thể đã xác thực được phép làm gì trên tài nguyên nào."
+          - id: C
+            answer: "Authentication cấp role; authorization xác minh mật khẩu."
+            explanation: "Mô tả này đảo ngược vai trò: xác minh mật khẩu thuộc authentication, còn kiểm tra/cấp quyền theo role thuộc authorization."
+          - id: D
+            answer: "Authentication giới hạn tốc độ; authorization phát hiện mã độc."
+            explanation: "Giới hạn tốc độ (rate limiting) và phát hiện mã độc là các kiểm soát riêng, không định nghĩa authentication và authorization."
+        correctAnswerId: B
+      - index: 1
+        question: "MFA được xem là mạnh hơn khi kết hợp những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mật khẩu dài và câu hỏi bảo mật do người dùng tự đặt."
+            explanation: "Cả mật khẩu và câu hỏi bảo mật đều thuộc cùng nhóm yếu tố biết (knowledge), nên không tạo thành xác thực đa yếu tố thực sự."
+          - id: B
+            answer: "Các yếu tố thuộc những nhóm khác nhau như biết, có và là."
+            explanation: "Xác thực đa yếu tố thực sự kết hợp ít nhất hai yếu tố độc lập từ các nhóm khác nhau: thứ bạn biết (knowledge), thứ bạn có (possession) và đặc điểm của bạn (inherence)."
+          - id: C
+            answer: "Hai mật khẩu khác nhau được gửi qua cùng một thiết bị."
+            explanation: "Hai mật khẩu vẫn thuộc cùng nhóm knowledge; hơn nữa gửi qua cùng một thiết bị không tạo thêm tính độc lập giữa hai nhóm yếu tố."
+          - id: D
+            answer: "Username và email phụ cùng được kiểm soát bởi một hộp thư."
+            explanation: "Username là định danh công khai chứ không phải yếu tố bí mật, và phụ thuộc chung một hộp thư không tạo yếu tố độc lập."
+        correctAnswerId: B
+      - index: 2
+        question: "Vì sao passkey/WebAuthn có khả năng chống phishing tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Credential gắn với RP ID/origin khi ký challenge."
+            explanation: "Trong WebAuthn, trình duyệt và authenticator ràng buộc cặp khóa với Relying Party ID/origin của website thật, nên credential sẽ không ký assertion cho tên miền giả mạo."
+          - id: B
+            answer: "Mã bí mật được gửi qua SMS và chỉ có hiệu lực một lần."
+            explanation: "SMS OTP là cơ chế khác và vẫn có thể bị lừa người dùng nhập vào trang phishing trung gian."
+          - id: C
+            answer: "Người dùng xác nhận mọi domain qua hộp thoại của trình duyệt."
+            explanation: "WebAuthn chống phishing bằng ràng buộc mật mã tự động ở trình duyệt và authenticator thay vì dựa vào việc người dùng tự đọc tên miền trên hộp thoại."
+          - id: D
+            answer: "Website nhận được mật khẩu dùng chung để so sánh với bản lưu."
+            explanation: "WebAuthn dùng chữ ký khóa công khai (private key giữ cục bộ trên thiết bị), không gửi mật khẩu hay private key tới website."
+        correctAnswerId: A
+      - index: 3
+        question: "Cách lưu mật khẩu người dùng nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa AES rồi lưu khóa giải mã trong cùng database."
+            explanation: "Mật khẩu nên được băm một chiều chứ không phải mã hóa hai chiều; hơn nữa đặt khóa cạnh dữ liệu bị lộ sẽ làm mất hết tác dụng."
+          - id: B
+            answer: "Tính SHA-256 nhanh nhiều lần với một salt dùng chung."
+            explanation: "SHA-256 tính quá nhanh trên GPU và dùng chung một salt khiến kẻ tấn công dễ bẻ khóa hàng loạt hoặc dùng bảng tra cứu."
+          - id: C
+            answer: "Dùng Argon2id với salt riêng và work factor phù hợp."
+            explanation: "Argon2id là thuật toán password hashing chống GPU/ASIC (memory-hard), kết hợp salt ngẫu nhiên riêng cho từng mật khẩu giúp chống rainbow table và làm chậm đáng kể brute-force ngoại tuyến."
+          - id: D
+            answer: "Lưu mật khẩu đã mã hóa Base64 để có thể khôi phục."
+            explanation: "Base64 chỉ là mã hóa biểu diễn giải mã ngược được tức thì, hoàn toàn không bảo vệ mật khẩu nếu dữ liệu bị lộ."
+        correctAnswerId: C
+      - index: 4
+        question: "Cách giảm brute force mà hạn chế nguy cơ attacker khóa tài khoản nạn nhân là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết hợp rate limit, backoff và tín hiệu rủi ro."
+            explanation: "Áp dụng giới hạn tốc độ đa chiều, tăng độ trễ lũy tiến (backoff) và thử thách thích ứng theo tín hiệu rủi ro giúp cản trở thử mật khẩu hàng loạt mà không dễ dàng khóa cứng tài khoản người dùng thật."
+          - id: B
+            answer: "Khóa vĩnh viễn tài khoản ngay khi nhập sai một lần."
+            explanation: "Khóa vĩnh viễn ngay lần sai đầu tiên khiến attacker dễ dàng gây từ chối dịch vụ (lockout DoS) cho mọi người dùng và làm gián đoạn trải nghiệm hợp lệ."
+          - id: C
+            answer: "Chỉ giới hạn số request theo một địa chỉ IP nguồn."
+            explanation: "Kẻ tấn công có thể phân tán qua nhiều IP, trong khi giới hạn cứng theo IP có thể chặn nhầm nhiều người dùng hợp lệ sau cùng NAT/proxy."
+          - id: D
+            answer: "Tắt xác thực khi hệ thống nhận quá nhiều request đăng nhập."
+            explanation: "Tắt xác thực khi bị tấn công (fail-open) sẽ cho phép mọi kẻ tấn công đăng nhập mà không cần mật khẩu."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi thiết kế RBAC, quyền truy cập thường được gán theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán từng quyền trực tiếp cho từng request runtime."
+            explanation: "Quyền không được gán thủ công theo từng request lúc chạy; đó không phải cấu trúc quản trị của RBAC."
+          - id: B
+            answer: "So sánh vị trí mạng với nhãn phân loại của tài nguyên."
+            explanation: "So sánh nhãn phân loại và ngữ cảnh thuộc mô hình ABAC/MAC chứ không phải định nghĩa RBAC."
+          - id: C
+            answer: "Dựa trên quan hệ giữa người dùng và đối tượng dữ liệu."
+            explanation: "Kiểm soát dựa trên đồ thị quan hệ người dùng - tài nguyên là đặc trưng của ReBAC (Relationship-Based Access Control)."
+          - id: D
+            answer: "Gán permission cho role rồi gán role cho chủ thể."
+            explanation: "Trong RBAC (Role-Based Access Control), quyền (permissions) được tập hợp vào các vai trò (roles) theo chức năng nghiệp vụ, sau đó gán các role này cho người dùng hoặc dịch vụ."
+        correctAnswerId: D
+      - index: 6
+        question: "Separation of duties giúp giảm rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một cá nhân tự yêu cầu và tự phê duyệt thao tác nhạy cảm."
+            explanation: "Separation of duties (tách bạch nhiệm vụ) chia các bước nhạy cảm (như tạo và duyệt thanh toán, hoặc viết code và duyệt triển khai) cho các chủ thể độc lập để ngăn gian lận hoặc sai sót đơn lẻ không được kiểm soát."
+          - id: B
+            answer: "Một dịch vụ dùng nhiều instance để tăng khả năng sẵn sàng."
+            explanation: "Chạy nhiều instance phục vụ tính sẵn sàng và chịu lỗi, không liên quan đến nguyên tắc tách bạch nhiệm vụ phân quyền."
+          - id: C
+            answer: "Một người dùng có nhiều thiết bị đăng nhập trong ngày."
+            explanation: "Đăng nhập từ nhiều thiết bị liên quan tới quản lý phiên và đánh giá rủi ro thiết bị, không phải bài toán separation of duties."
+          - id: D
+            answer: "Một hệ thống ghi log tại nhiều vùng lưu trữ khác nhau."
+            explanation: "Lưu log phân tán phục vụ dự phòng và kiểm toán, không phải rủi ro tập trung quyền hạn vào một người."
+        correctAnswerId: A
+      - index: 7
+        question: "Biện pháp nào giúp giảm session fixation sau khi xác thực thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên session ID để bảo toàn trạng thái trước đăng nhập."
+            explanation: "Giữ nguyên session ID từ trước lúc đăng nhập chính là nguyên nhân gây session fixation: kẻ tấn công đặt sẵn session ID đó cho nạn nhân rồi dùng lại sau khi nạn nhân đăng nhập."
+          - id: B
+            answer: "Đưa session ID vào URL để ứng dụng dễ đồng bộ."
+            explanation: "Đưa session ID lên URL làm tăng nguy cơ lộ ID qua lịch sử trình duyệt, log máy chủ và header Referer."
+          - id: C
+            answer: "Tạo session ID mới sau đăng nhập và thay đổi đặc quyền."
+            explanation: "Cấp mới (rotate) session ID và vô hiệu hóa ID cũ ngay khi đăng nhập thành công hoặc nâng cấp đặc quyền ngăn kẻ tấn công tiếp quản phiên bằng session ID cài đặt trước."
+          - id: D
+            answer: "Kéo dài thời hạn session cũ để tránh người dùng bị ngắt."
+            explanation: "Kéo dài thời hạn session cũ càng kéo dài cửa sổ rủi ro nếu session ID đã bị cố định hoặc rò rỉ."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Mật mã học và quản lý khóa"
+    questions:
+      - index: 0
+        question: "Khi nào nên chọn mã hóa đối xứng thay vì bất đối xứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi cần xác minh chữ ký độc lập bằng public key."
+            explanation: "Xác minh chữ ký độc lập bằng public key đòi hỏi mật mã bất đối xứng (như RSA-PSS, ECDSA, Ed25519)."
+          - id: B
+            answer: "Khi cần thiết lập danh tính signer bằng certificate."
+            explanation: "Certificate dựa trên cặp khóa bất đối xứng do CA ký, không dùng thuật toán đối xứng thuần túy."
+          - id: C
+            answer: "Khi nhiều bên cần xác minh chữ ký mà không giữ secret."
+            explanation: "Khi verifier không giữ khóa bí mật thì bắt buộc phải dùng chữ ký số bất đối xứng."
+          - id: D
+            answer: "Khi cần mã hóa lượng dữ liệu lớn với hiệu năng tốt."
+            explanation: "Mã hóa đối xứng (như AES-GCM, ChaCha20-Poly1305) nhanh hơn rất nhiều và không bị giới hạn kích thước khối dữ liệu như mật mã bất đối xứng, nên luôn được dùng để mã hóa payload lớn."
+        correctAnswerId: D
+      - index: 1
+        question: "Phát biểu nào phân biệt đúng hashing và encryption?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hashing có thể giải mã bằng khóa; encryption không thể khôi phục."
+            explanation: "Phát biểu này đảo ngược hoàn toàn bản chất hai khái niệm."
+          - id: B
+            answer: "Hashing bảo đảm bí mật; encryption chỉ phát hiện thay đổi."
+            explanation: "Chính encryption mới bảo đảm tính bí mật dữ liệu, còn hashing tạo giá trị tóm tắt cố định chứ không mã hóa để giải mã lại."
+          - id: C
+            answer: "Hashing một chiều; encryption có thể giải mã bằng khóa phù hợp."
+            explanation: "Hàm băm mật mã là phép biến đổi một chiều tạo digest cố định để kiểm tra toàn vẹn/đối chiếu, còn mã hóa là quá trình có thể đảo ngược (giải mã) khi có đúng khóa bí mật hoặc khóa riêng."
+          - id: D
+            answer: "Hashing và encoding đều dùng secret key để bảo vệ dữ liệu."
+            explanation: "Cả hàm băm thông thường và encoding (như Base64) đều không sử dụng secret key."
+        correctAnswerId: C
+      - index: 2
+        question: "Client xác minh chứng chỉ TLS của server cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra chứng chỉ còn hạn và có public key."
+            explanation: "Bất kỳ kẻ tấn công nào cũng có thể tự tạo một chứng chỉ còn hạn chứa public key của chính họ nếu client không kiểm tra chữ ký từ CA tin cậy và hostname."
+          - id: B
+            answer: "Chỉ so sánh tên tổ chức trong subject với tên ứng dụng."
+            explanation: "Kiểm tra tên tổ chức không thay thế được việc xác minh chuỗi chữ ký PKI hay tên miền trong Subject Alternative Name (SAN)."
+          - id: C
+            answer: "Chỉ xác minh chữ ký của server trên response đầu tiên."
+            explanation: "TLS cần xác minh đầy đủ chứng chỉ của server trước khi tin cậy khóa công khai và tiếp tục phiên, chứ không chỉ kiểm tra sơ sài chữ ký đơn lẻ."
+          - id: D
+            answer: "Chain tin cậy, hostname, thời hạn và mục đích sử dụng."
+            explanation: "Xác minh TLS đúng chuẩn phải dựng chuỗi chứng chỉ tới trust anchor hợp lệ, đối chiếu đúng hostname (SAN), kiểm tra thời hạn hiệu lực, kiểm tra trạng thái thu hồi và key usage phù hợp."
+        correctAnswerId: D
+      - index: 3
+        question: "Vai trò phù hợp của KMS hoặc HSM trong quản lý khóa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu mật khẩu người dùng dạng rõ để hỗ trợ khôi phục."
+            explanation: "Không bao giờ được lưu mật khẩu người dùng ở dạng rõ ở bất kỳ hệ thống nào; KMS/HSM dùng để bảo vệ khóa mật mã chứ không làm kho lưu mật khẩu người dùng."
+          - id: B
+            answer: "Thay thế hoàn toàn phân quyền cho ứng dụng sử dụng khóa."
+            explanation: "KMS/HSM kiểm soát quyền dùng khóa, nhưng ứng dụng vẫn cần logic xác thực và phân quyền nghiệp vụ riêng (như ngăn confused deputy)."
+          - id: C
+            answer: "Quản lý vòng đời khóa và giới hạn quyền sử dụng."
+            explanation: "KMS/HSM sinh, lưu trữ an toàn (nhất là non-exportable), xoay vòng, thu hồi khóa và áp đặt chính sách phân quyền cùng nhật ký audit cho mọi thao tác mật mã."
+          - id: D
+            answer: "Tự động bảo đảm mọi dữ liệu được mã hóa đúng mục đích."
+            explanation: "KMS chỉ quản lý khóa và thao tác trên khóa; việc chọn đúng thuật toán AEAD, nonce và mã hóa đủ các dữ liệu cần thiết vẫn thuộc trách nhiệm thiết kế ứng dụng."
+        correctAnswerId: C
+      - index: 4
+        question: "Nguồn nào phù hợp để tạo khóa, nonce và token cần tính không đoán được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng CSPRNG với entropy và seed được quản lý an toàn."
+            explanation: "Cryptographically Secure Pseudo-Random Number Generator (CSPRNG) do hệ điều hành/nền tảng cung cấp được thiết kế để đầu ra không thể đoán trước ngay cả khi biết các giá trị trước đó."
+          - id: B
+            answer: "Timestamp hiện tại ghép với process ID của ứng dụng."
+            explanation: "Timestamp và process ID có không gian giá trị nhỏ và dễ bị đoán chính xác bởi kẻ tấn công."
+          - id: C
+            answer: "Bộ đếm tăng dần được khởi tạo lại sau mỗi lần reboot."
+            explanation: "Bộ đếm tuần tự dễ bị đoán trước và còn lặp lại giá trị sau khi khởi động lại hệ thống."
+          - id: D
+            answer: "Hàm random tổng quát không bảo đảm tính ngẫu nhiên mật mã."
+            explanation: "PRNG thông thường (như thuật toán thống kê hoặc mô phỏng) có thể dự đoán trạng thái nội bộ sau vài lần quan sát, tuyệt đối không dùng cho khóa hoặc token bảo mật."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Bảo mật mạng, ứng dụng, cloud và chuỗi cung ứng"
+    questions:
+      - index: 0
+        question: "Network segmentation giúp giảm tác động của sự cố bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa mọi gói tin và loại bỏ nhu cầu kiểm soát truy cập."
+            explanation: "Phân tách mạng (segmentation) không thay thế mã hóa hay kiểm soát truy cập ở tầng ứng dụng/danh tính."
+          - id: B
+            answer: "Giới hạn luồng giữa các vùng để chặn lateral movement."
+            explanation: "Chia hệ thống thành các vùng mạng cô lập và chỉ cho phép các luồng cần thiết giúp ngăn kẻ tấn công di chuyển ngang (lateral movement) từ một máy bị xâm phạm sang database hoặc vùng trọng yếu khác."
+          - id: C
+            answer: "Cho phép mọi máy cùng subnet truy cập các dịch vụ nội bộ."
+            explanation: "Cho phép truy cập tự do trong cùng vùng trái ngược với mục tiêu cô lập và hạn chế phạm vi lây lan."
+          - id: D
+            answer: "Thay thế endpoint protection bằng một firewall ở biên."
+            explanation: "Chỉ đặt một firewall ở biên không ngăn được tấn công bên trong nội bộ và không thay thế được bảo vệ trên từng endpoint."
+        correctAnswerId: B
+      - index: 1
+        question: "Firewall policy theo deny-by-default nên được triển khai thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn mặc định và chỉ mở luồng đã có nhu cầu, chủ sở hữu."
+            explanation: "Nguyên tắc deny-by-default từ chối mọi lưu lượng không khớp quy tắc cho phép rõ ràng, và mỗi quy tắc mở cổng phải gắn với nhu cầu nghiệp vụ, chủ sở hữu và phạm vi tối thiểu (nguồn, đích, port, protocol)."
+          - id: B
+            answer: "Cho phép mặc định rồi chặn các cổng có cảnh báo."
+            explanation: "Đây là mô hình allow-by-default (blacklist), dễ bỏ lọt các dịch vụ hoặc cổng mở ngoài ý muốn."
+          - id: C
+            answer: "Mở mọi outbound traffic để ứng dụng dễ tích hợp."
+            explanation: "Mở toàn bộ chiều ra (egress) tạo điều kiện thuận lợi cho mã độc tải thêm payload hoặc tuồn dữ liệu (exfiltration) ra ngoài."
+          - id: D
+            answer: "Chỉ lọc theo địa chỉ IP, không cần xét port hoặc protocol."
+            explanation: "Không giới hạn port và giao thức khiến kẻ tấn công vẫn có thể tiếp cận các dịch vụ quản trị hoặc cổng nhạy cảm trên cùng địa chỉ IP."
+        correctAnswerId: A
+      - index: 2
+        question: "Phòng vệ DDoS cho dịch vụ công khai nên kết hợp biện pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng CPU của server khi lưu lượng tăng đột biến."
+            explanation: "Tăng CPU không ngăn được nghẽn băng thông mạng hay cạn kiệt tài nguyên do hàng loạt request độc hại."
+          - id: B
+            answer: "Chỉ chặn IP nguồn có số request lớn trong một phút."
+            explanation: "Các cuộc tấn công DDoS phân tán từ hàng nghìn IP khác nhau hoặc giả mạo IP dễ dàng vượt qua quy tắc chặn đơn giản theo từng IP."
+          - id: C
+            answer: "Tắt TLS để giảm chi phí xử lý ở tầng ứng dụng."
+            explanation: "Tắt TLS làm lộ toàn bộ dữ liệu và thông tin xác thực trên đường truyền Internet."
+          - id: D
+            answer: "Kết hợp scrubbing upstream, rate limit và WAF."
+            explanation: "Phòng vệ DDoS nhiều lớp kết hợp lọc lưu lượng lớn ở tuyến trên (upstream scrubbing/CDN), giới hạn tốc độ, tường lửa ứng dụng (WAF) và tự động mở rộng hợp lý để bảo vệ cả tầng mạng lẫn tầng ứng dụng."
+        correctAnswerId: D
+      - index: 3
+        question: "Ưu tiên xử lý lỗ hổng nên dựa trên cơ sở nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dựa vào điểm CVSS cao nhất trong danh sách."
+            explanation: "CVSS phản ánh mức nghiêm trọng cơ bản nhưng chưa tính đủ ngữ cảnh phơi lộ thực tế, dữ liệu trên tài sản hay lỗ hổng đang bị khai thác ngoài thực tế."
+          - id: B
+            answer: "Chỉ vá hệ thống có số lượng người dùng đông nhất."
+            explanation: "Một hệ thống ít người dùng hơn nhưng kết nối Internet hoặc giữ khóa/dữ liệu cốt lõi vẫn có thể gây rủi ro nghiêm trọng hơn."
+          - id: C
+            answer: "Ưu tiên máy chủ cũ trước các tài sản mới."
+            explanation: "Tuổi máy chủ không quyết định mức độ phơi lộ hay khả năng bị khai thác của lỗ hổng."
+          - id: D
+            answer: "Xét khai thác, phơi lộ, tác động và biện pháp bù trừ."
+            explanation: "Quản trị lỗ hổng dựa trên rủi ro (risk-based prioritization) đánh giá đồng thời khả năng đang bị khai thác thực tế (EPSS/KEV), mức độ phơi lộ ra ngoài, độ quan trọng tài sản và các lớp kiểm soát bù trừ hiện có."
+        correctAnswerId: D
+      - index: 4
+        question: "Cách nào giảm nguy cơ SQL injection trong truy vấn database?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa dấu nháy đơn khỏi chuỗi do người dùng gửi."
+            explanation: "Lọc ký tự đơn lẻ dễ bị vượt qua ở các ngữ cảnh số, tên cột, hoặc qua các kỹ thuật encoding/escape khác."
+          - id: B
+            answer: "Mã hóa toàn bộ input bằng Base64 trước khi ghép SQL."
+            explanation: "Base64 làm sai lệch giá trị nghiệp vụ nếu DB cần truy vấn trên dữ liệu thật và không phải cơ chế chuẩn chống SQL injection."
+          - id: C
+            answer: "Dùng parameterized query, giới hạn quyền database."
+            explanation: "Parameterized query (prepared statement) tách biệt hoàn toàn cấu trúc câu lệnh SQL với dữ liệu tham số, kết hợp tài khoản DB có quyền tối thiểu giúp chặn triệt để SQL injection và giảm tác động nếu có lỗi."
+          - id: D
+            answer: "Chặn từ khóa SELECT trong giao diện nhập liệu."
+            explanation: "Kiểm tra ở giao diện client dễ bị bỏ qua bằng cách gọi thẳng API và lọc từ khóa theo blacklist rất dễ bị lách."
+        correctAnswerId: C
+      - index: 5
+        question: "Biện pháp nào giảm nguy cơ XSS khi hiển thị dữ liệu người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra độ dài chuỗi trước khi lưu vào database."
+            explanation: "Một payload XSS độc hại có thể rất ngắn nên kiểm tra độ dài không ngăn được việc thực thi script."
+          - id: B
+            answer: "Encode output theo đúng ngữ cảnh hiển thị."
+            explanation: "Output encoding đúng ngữ cảnh (HTML body, attribute, URL, JS) kết hợp chính sách như CSP giúp trình duyệt hiểu dữ liệu người dùng là văn bản thuần chứ không thực thi thành mã kịch bản."
+          - id: C
+            answer: "Dùng TLS để trình duyệt tự loại bỏ script độc hại."
+            explanation: "TLS chỉ mã hóa đường truyền từ server tới trình duyệt chứ không vô hiệu hóa script độc hại nằm trong nội dung phản hồi."
+          - id: D
+            answer: "Mã hóa database để nội dung HTML không thể thực thi."
+            explanation: "Khi ứng dụng giải mã dữ liệu từ DB để hiển thị ra trình duyệt thì payload XSS chưa được encode vẫn thực thi bình thường."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong mô hình shared responsibility của cloud, khách hàng thường vẫn chịu trách nhiệm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo vệ mọi thành phần vật lý của trung tâm dữ liệu cloud."
+            explanation: "An ninh vật lý của trung tâm dữ liệu, phần cứng máy chủ và hạ tầng nền thuộc trách nhiệm của nhà cung cấp cloud."
+          - id: B
+            answer: "Thay thế hệ thống kiểm soát truy cập do nhà cung cấp quản lý."
+            explanation: "Khách hàng cấu hình và sử dụng IAM của cloud chứ không tự thay thế hệ thống lõi của nhà cung cấp."
+          - id: C
+            answer: "Cấu hình danh tính, quyền, dữ liệu và workload của mình."
+            explanation: "Trong mô hình trách nhiệm chia sẻ (security IN the cloud), khách hàng chịu trách nhiệm quản lý danh tính/IAM, chính sách truy cập, mã hóa/phân loại dữ liệu, cấu hình mạng ảo và bảo mật ứng dụng của mình."
+          - id: D
+            answer: "Tự vận hành nguồn điện và kiểm soát vật lý của vùng cloud."
+            explanation: "Nguồn điện, làm mát và kiểm soát ra vào trung tâm dữ liệu là phần hạ tầng do nhà cung cấp cloud phụ trách."
+        correctAnswerId: C
+      - index: 7
+        question: "Kiểm soát nào giúp giảm rủi ro từ container image?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quét image, chọn nguồn tin cậy, chạy ít quyền."
+            explanation: "Sử dụng base image tối giản từ nguồn xác thực/đã ký, quét lỗ hổng định kỳ và chạy container với user không phải root cùng quyền hạn tối thiểu (drop capabilities) giúp giảm đáng kể bề mặt tấn công."
+          - id: B
+            answer: "Chạy container bằng root để tránh lỗi quyền truy cập."
+            explanation: "Chạy bằng root làm tăng nguy cơ leo thang và thoát container (container escape) tác động tới máy chủ host."
+          - id: C
+            answer: "Dùng tag latest để luôn nhận image mới nhất tự động."
+            explanation: "Tag latest có thể thay đổi ngoài kiểm soát, thiếu tính tái lập và dễ kéo về phiên bản có lỗi hoặc bị sửa đổi; nên pin theo digest bất biến."
+          - id: D
+            answer: "Nhúng secret vào image để runtime không cần truy xuất."
+            explanation: "Nhúng secret vào layer của image khiến bất kỳ ai pull được image đều đọc được bí mật trong lịch sử build."
+        correctAnswerId: A
+      - index: 8
+        question: "Chữ ký artifact và provenance trong software supply chain giúp xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Artifact đến từ quy trình build và signer được tin cậy."
+            explanation: "Chữ ký số và bằng chứng nguồn gốc (provenance như SLSA) giúp xác nhận artifact không bị chỉnh sửa sau khi xuất bản và thực sự được tạo bởi hệ thống build/nhà phát hành tin cậy."
+          - id: B
+            answer: "Artifact không chứa lỗ hổng hoặc lỗi logic nghiệp vụ."
+            explanation: "Chữ ký chứng minh nguồn gốc và tính toàn vẹn chứ không chứng minh mã nguồn bên trong không có bug hay lỗ hổng."
+          - id: C
+            answer: "Artifact luôn tương thích với mọi môi trường triển khai."
+            explanation: "Tính tương thích môi trường thuộc kiểm thử tích hợp/phát hành, không phải chức năng của chữ ký số hay provenance."
+          - id: D
+            answer: "Artifact được mã hóa nên không thể bị đọc hoặc sao chép."
+            explanation: "Ký artifact tạo chữ ký kiểm chứng toàn vẹn chứ không mã hóa để giấu nội dung artifact."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Giám sát, ứng phó sự cố, quyền riêng tư và quản trị"
+    questions:
+      - index: 0
+        question: "Khi ghi log để điều tra sự cố, cần xử lý secret như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đầy đủ password và token để có thể tái hiện request."
+            explanation: "Ghi password hay bearer token thô vào log khiến kho log trở thành điểm rò rỉ thông tin xác thực cực kỳ nguy hiểm."
+          - id: B
+            answer: "Chỉ xóa log khi phát hiện có người dùng trái phép."
+            explanation: "Xóa log khi có sự cố vừa quá muộn (dữ liệu đã rò/đồng bộ trước đó) vừa làm mất bằng chứng điều tra."
+          - id: C
+            answer: "Gửi nguyên header và body tới mọi hệ thống giám sát."
+            explanation: "Chuyển nguyên Authorization header, cookie hay body chứa bí mật sẽ phát tán secret sang nhiều hệ thống lưu trữ phụ."
+          - id: D
+            answer: "Loại bỏ hoặc che credential, token và dữ liệu nhạy cảm."
+            explanation: "Cần lọc, che (mask/redact) hoặc loại bỏ hoàn toàn mật khẩu, secret, token và dữ liệu cá nhân nhạy cảm trước khi ghi log, chỉ giữ correlation ID hoặc định danh an toàn để điều tra."
+        correctAnswerId: D
+      - index: 1
+        question: "SIEM phát hiện chuỗi tấn công tốt hơn khi làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tương quan log identity, endpoint, network và app."
+            explanation: "Một cuộc tấn công thường trải qua nhiều bước qua nhiều lớp; tương quan (correlate) dữ liệu đã chuẩn hóa từ đăng nhập danh tính, thiết bị đầu cuối, mạng và ứng dụng giúp nối ghép thành chuỗi sự cố hoàn chỉnh."
+          - id: B
+            answer: "Chỉ đếm tổng số log nhận được từ firewall mỗi ngày."
+            explanation: "Tổng số log firewall không phản ánh hành vi đăng nhập bất thường, leo thang quyền hay hành động độc hại trên ứng dụng."
+          - id: C
+            answer: "Chỉ cảnh báo khi một máy chủ gửi lượng log bất thường."
+            explanation: "Nhiều cuộc tấn công diễn ra âm thầm với lưu lượng log thấp, không tạo ra đột biến số lượng dòng log."
+          - id: D
+            answer: "Lưu riêng từng nguồn log và không chuẩn hóa timestamp."
+            explanation: "Nếu không chuẩn hóa định dạng và đồng bộ mốc thời gian UTC thì không thể đối chiếu chính xác trình tự sự kiện giữa các hệ thống."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi phát hiện máy chủ có dấu hiệu xâm nhập, hành động nào phù hợp cho ứng phó sự cố?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa file đáng ngờ ngay trước khi ghi nhận trạng thái máy."
+            explanation: "Xóa vội vàng làm mất bằng chứng pháp chứng và khiến đội ứng phó không biết kẻ tấn công vào bằng đường nào hoặc đã chạm tới đâu."
+          - id: B
+            answer: "Khởi động lại máy để loại bỏ mọi tiến trình lạ."
+            explanation: "Khởi động lại làm mất sạch dữ liệu volatile trong RAM (tiến trình, kết nối mạng, khóa/payload trên bộ nhớ) mà vẫn có thể chưa loại bỏ được cơ chế bám trụ trên đĩa."
+          - id: C
+            answer: "Chờ có kết luận pháp chứng rồi mới hạn chế kết nối."
+            explanation: "Chờ điều tra hoàn tất mới cô lập sẽ để kẻ tấn công tiếp tục di chuyển ngang và đánh cắp thêm dữ liệu."
+          - id: D
+            answer: "Bảo toàn bằng chứng rồi khoanh vùng theo kế hoạch."
+            explanation: "Quy trình ứng phó sự cố chuẩn ưu tiên khoanh vùng/cô lập (containment) để chặn lây lan song song với việc thu thập, bảo toàn bằng chứng (snapshot bộ nhớ/đĩa) trước khi tiêu diệt và phục hồi."
+        correctAnswerId: D
+      - index: 3
+        question: "Biện pháp nào giúp backup chống ransomware hiệu quả hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chung tài khoản quản trị backup với production."
+            explanation: "Nếu dùng chung tài khoản quản trị, kẻ tấn công chiếm được quyền admin production sẽ xóa hoặc mã hóa luôn toàn bộ bản backup."
+          - id: B
+            answer: "Lưu backup bất biến, tách biệt và thử restore định kỳ."
+            explanation: "Bản sao lưu bất biến (immutable/WORM), tách biệt tài khoản và miền quản trị (air-gap logic) giúp chống bị ransomware xóa/mã hóa, còn diễn tập restore định kỳ bảo đảm dữ liệu thực sự khôi phục được."
+          - id: C
+            answer: "Chỉ giữ một bản sao trực tuyến để khôi phục nhanh."
+            explanation: "Chỉ có một bản sao kết nối trực tuyến dễ bị ransomware tấn công phá hủy cùng lúc với dữ liệu chính."
+          - id: D
+            answer: "Cho phép mọi admin production xóa backup khi cần dung lượng."
+            explanation: "Cho phép xóa backup dễ dàng tạo rủi ro mất bản phục hồi khi tài khoản admin bị chiếm quyền."
+        correctAnswerId: B
+      - index: 4
+        question: "Data minimization trong bảo vệ quyền riêng tư có nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa tất cả dữ liệu rồi thu thập không giới hạn."
+            explanation: "Mã hóa chỉ bảo vệ cách lưu trữ, không giải quyết rủi ro quyền riêng tư nếu thu thập và tích trữ quá nhiều dữ liệu không cần thiết."
+          - id: B
+            answer: "Giữ dữ liệu lâu dài để tránh phải thu thập lại."
+            explanation: "Lưu giữ dữ liệu vô thời hạn đi ngược lại nguyên tắc tối thiểu hóa và giới hạn thời gian lưu trữ (retention)."
+          - id: C
+            answer: "Chỉ thu thập dữ liệu cần thiết cho mục đích đã xác định."
+            explanation: "Data minimization yêu cầu chỉ thu thập, xử lý và lưu trữ đúng lượng dữ liệu tối thiểu cần thiết cho mục đích hợp lệ đã thông báo, qua đó giảm thiểu tác động nếu xảy ra rò rỉ."
+          - id: D
+            answer: "Chia sẻ dữ liệu định danh cho nhiều nhóm để tiện phân tích."
+            explanation: "Phát tán dữ liệu định danh cá nhân cho nhiều nhóm không có nhu cầu làm tăng nguy cơ lộ thông tin cá nhân."
+        correctAnswerId: C
+      - index: 5
+        question: "Chỉ số nào phản ánh hiệu quả chương trình quản trị bảo mật tốt hơn số policy đã ban hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số tài liệu và số trang quy trình được phê duyệt."
+            explanation: "Số lượng văn bản hay độ dài tài liệu chỉ đo đầu ra giấy tờ, không cho biết các kiểm soát có hoạt động thực tế hay không."
+          - id: B
+            answer: "Đo hiệu lực kiểm soát và tiến độ xử lý rủi ro."
+            explanation: "Quản trị bảo mật hiệu quả được đo qua kết quả thực chất như tỷ lệ kiểm soát vận hành đúng (MFA, mã hóa, quét lỗ hổng), thời gian phát hiện/ứng phó và tốc độ đóng các rủi ro tồn đọng."
+          - id: C
+            answer: "Số lượng nhân viên đã nhận email nhắc nhở bảo mật."
+            explanation: "Số lượng email đã gửi không chứng minh nhân viên hiểu đúng hay hệ thống an toàn hơn."
+          - id: D
+            answer: "Số công cụ bảo mật được mua và số dashboard được tạo."
+            explanation: "Mua nhiều công cụ hay tạo nhiều dashboard không đồng nghĩa công cụ được cấu hình đúng và rủi ro được giảm thiểu."
+        correctAnswerId: B

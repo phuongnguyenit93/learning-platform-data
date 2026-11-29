@@ -1,0 +1,550 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mô hình đe dọa, phân loại dữ liệu và phạm vi mã hóa lưu trữ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng threat model cho dữ liệu lưu trữ bằng cách xác định tài sản, đối thủ, ranh giới tin cậy và kịch bản mất thiết bị như thế nào?"
+        knowledge: "Phương pháp mô hình hóa mối đe dọa cho dữ liệu lưu trữ: xác định tài sản dữ liệu và vật liệu khóa, phân loại đối thủ (kẻ trộm ổ đĩa vật lý, quản trị hạ tầng, kẻ chiếm quyền ứng dụng hoặc đọc snapshot rò rỉ), vẽ ranh giới tin cậy giữa lớp lưu trữ-ứng dụng-KMS và đánh giá đường truy cập hợp lệ/trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt encryption at rest với encryption in transit và access control về mục tiêu bảo vệ cùng giới hạn của từng lớp ra sao?"
+        knowledge: "Phân tách ba lớp phòng thủ dữ liệu: encryption in transit bảo vệ dữ liệu đang di chuyển trên mạng; encryption at rest bảo vệ dữ liệu tĩnh trên phương tiện lưu trữ khi bị tiếp cận trực tiếp ngoài luồng ứng dụng; access control quyết định chủ thể nào được phép đọc/ghi plaintext khi hệ thống đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định những bản sao dữ liệu nào thuộc phạm vi at rest gồm dữ liệu chính, replica, snapshot, log, cache, file tạm và backup như thế nào?"
+        knowledge: "Nguyên tắc lập bản đồ bản sao dữ liệu (data sprawl mapping): mọi vị trí dữ liệu được ghi xuống bộ nhớ bền vững hoặc bán bền vững (DB chính, read replica, WAL/transaction log, snapshot ổ đĩa, backup ngoại tuyến, cache đĩa, hàng đợi, tệp tạm và log ứng dụng) đều phải nằm trong phạm vi kiểm soát mã hóa đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn mức mã hóa phù hợp theo độ nhạy cảm, thời gian lưu giữ, yêu cầu pháp lý và hậu quả khi khóa bị lộ ra sao?"
+        knowledge: "Phân tầng chiến lược mã hóa theo rủi ro và tuân thủ: đối chiếu mức độ nhạy cảm dữ liệu (PII, tài chính, bí mật thương mại), chu kỳ lưu trữ dài hạn, yêu cầu quy chuẩn/luật bảo vệ dữ liệu và bán kính thiệt hại nếu khóa bị lộ để chọn tầng mã hóa (disk, DB hay application/field-level) và độ cô lập khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt bảo vệ trước mất cắp thiết bị hoặc media với bảo vệ trước tài khoản quản trị hay ứng dụng đã bị xâm nhập như thế nào?"
+        knowledge: "Ranh giới hiệu lực của từng tầng mã hóa: mã hóa ổ đĩa/storage bảo vệ khi thiết bị ngoại tuyến hoặc hủy bỏ phần cứng; để chống quản trị viên hạ tầng đọc lén hoặc lỗ hổng vượt quyền ứng dụng phải tách biệt quyền giải mã sang tầng cao hơn (application/client-side encryption) và cô lập khóa khỏi quản trị storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định trường hợp mã hóa toàn bộ ổ đĩa là đủ và trường hợp cần mã hóa ở tầng database hoặc ứng dụng ra sao?"
+        knowledge: "Tiêu chí chọn tầng mã hóa: full-disk/volume encryption đủ cho mối đe dọa mất cắp vật lý thiết bị; TDE bổ sung bảo vệ tệp DB/backup khi quản trị storage tách khỏi DBA; application/column-level encryption cần thiết khi dữ liệu cực nhạy cảm cần cô lập theo tenant hoặc che giấu cả với DBA và lớp vận hành nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá những rủi ro còn lại khi storage đã mã hóa nhưng dữ liệu đang được ứng dụng đọc ở dạng plaintext như thế nào?"
+        knowledge: "Khoảng trống bảo vệ khi hệ thống đang chạy (data in use / active plaintext): một khi volume được mở khóa hoặc ứng dụng có quyền giải mã tự động, các lỗi SQL injection, BOLA/IDOR, chiếm phiên, lộ bộ nhớ hoặc quản trị viên máy chủ vẫn đọc được toàn bộ plaintext bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế data classification và mapping mỗi loại dữ liệu với thuật toán, phạm vi mã hóa, thời hạn khóa và quyền truy cập ra sao?"
+        knowledge: "Khung phân loại dữ liệu (Công khai, Nội bộ, Nhạy cảm, Hạn chế nghiêm ngặt) gắn với ma trận chính sách mật mã: quy định rõ loại nào chỉ cần storage encryption, loại nào bắt buộc AEAD tầng ứng dụng với khóa riêng theo tenant, chu kỳ xoay vòng khóa và nguyên tắc truy cập tối thiểu tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định nơi cần mã hóa theo vòng đời dữ liệu từ ingest, xử lý, lưu trữ, replication, export đến xóa bỏ như thế nào?"
+        knowledge: "Kiểm soát dữ liệu theo toàn bộ vòng đời (data lifecycle security): bảo đảm dữ liệu đi qua bước tiếp nhận (staging), hàng đợi trung gian, kho chính, luồng nhân bản, báo cáo xuất ra và giai đoạn lưu trữ lạnh đều duy trì mã hóa liên tục, không tạo điểm rơi plaintext trung gian trước khi hủy bỏ an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mã hóa ổ đĩa, phân vùng và hệ thống tệp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích full-disk encryption bảo vệ dữ liệu khi thiết bị tắt hoặc media bị tháo nhưng không ngăn người dùng đã đăng nhập truy cập ra sao?"
+        knowledge: "Cơ chế hoạt động của Full-Disk Encryption (FDE): giải mã trong suốt ở tầng block khi hệ điều hành khởi động và khóa được nạp vào RAM; khi máy tắt hoặc ổ cứng bị tháo sang máy khác thì dữ liệu bất khả đọc, nhưng lúc hệ điều hành đang mở khóa thì mọi tiến trình/người dùng có quyền filesystem đều đọc được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh full-disk encryption, partition encryption và file-level encryption theo phạm vi bảo vệ cùng khả năng vận hành như thế nào?"
+        knowledge: "So sánh ba cấp mã hóa lưu trữ cục bộ: FDE bao phủ toàn bộ hệ điều hành kể cả swap/temp nhưng chỉ dùng một ranh giới khóa; partition encryption tách riêng phân vùng dữ liệu; file-level encryption bảo vệ từng tệp/thư mục với khóa riêng theo người dùng nhưng có thể để lộ siêu dữ liệu (tên tệp, kích thước, cây thư mục)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế quản lý khóa cho volume encryption để hỗ trợ boot, unlock tự động và phục hồi khi mất thiết bị ra sao?"
+        knowledge: "Cơ chế mở khóa và khôi phục volume: kết hợp TPM/Secure Boot hoặc KMS mạng (NBDE) để giải phóng khóa an toàn lúc khởi động tự động (chống sửa đổi chuỗi boot), tách biệt recovery key độc lập lưu tập trung có kiểm soát cho trường hợp thiết bị lỗi phần cứng hoặc mất mật khẩu khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá rủi ro khi khóa giải mã volume được lưu trên cùng thiết bị hoặc trong cấu hình có thể truy cập cùng dữ liệu như thế nào?"
+        knowledge: "Lỗi điểm tin cậy đơn khi đặt khóa cạnh dữ liệu: nếu keyfile hoặc mật khẩu mở volume nằm trên phân vùng không mã hóa của cùng ổ đĩa hay trong tệp cấu hình sao lưu chung với snapshot dữ liệu, kẻ tấn công lấy được bản sao hệ thống sẽ tự động giải mã được toàn bộ volume."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn mã hóa filesystem hoặc volume cho máy chủ, laptop, thiết bị biên và môi trường cloud theo yêu cầu nào?"
+        knowledge: "Lựa chọn giải pháp theo ngữ cảnh triển khai: laptop/thiết bị biên ưu tiên FDE gắn TPM + xác thực người dùng khi mở máy chống trộm vật lý; máy chủ vật lý cần kết hợp TPM/KMS mạng cho reboot tự động; môi trường cloud cần xem xét thêm ranh giới chia sẻ hạ tầng và chính sách khóa khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt mã hóa block storage ở tầng cloud provider với mã hóa trong guest operating system về ranh giới trách nhiệm ra sao?"
+        knowledge: "Mô hình trách nhiệm chia sẻ trong cloud storage: mã hóa tầng hypervisor/cloud provider bảo vệ vật lý đĩa và snapshot bằng khóa trong KMS nhưng giải mã trước khi đưa vào VM; mã hóa bên trong guest OS giữ khóa tách khỏi lớp lưu trữ nhà cung cấp nhưng vẫn phụ thuộc tính toàn vẹn bộ nhớ RAM của VM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mã hóa cơ sở dữ liệu, bản sao lưu và rò rỉ siêu dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích transparent database encryption bảo vệ data file và transaction log ở tầng lưu trữ như thế nào?"
+        knowledge: "Cơ chế Transparent Data Encryption (TDE): engine cơ sở dữ liệu tự động mã hóa trang dữ liệu (data pages) trước khi ghi xuống đĩa và giải mã khi nạp vào buffer pool, đồng thời mã hóa cả transaction log/redo log và tệp tạm mà không đòi hỏi thay đổi câu truy vấn ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt TDE với mã hóa cột, mã hóa trường ở tầng ứng dụng và mã hóa toàn bộ database về phạm vi plaintext ra sao?"
+        knowledge: "So sánh phạm vi tồn tại plaintext: ở TDE và mã hóa toàn bộ DB, dữ liệu nằm ở dạng rõ trong RAM buffer pool, cache truy vấn và trả plaintext trực tiếp cho bất kỳ phiên DB nào có quyền SELECT; ở mã hóa cột/ứng dụng, DBA hoặc người đọc DB dump/bảng thông thường chỉ thấy ciphertext."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định khi nào cần mã hóa một số cột nhạy cảm thay vì dựa hoàn toàn vào TDE như thế nào?"
+        knowledge: "Tiêu chí nâng cấp lên column/application-level encryption: khi cần bảo vệ dữ liệu đặc biệt nhạy cảm (số thẻ, căn cước, bí mật xác thực, dữ liệu y tế) khỏi quyền truy cập của chính DBA, quản trị hạ tầng DB, lỗ hổng đọc lén bảng hoặc khi muốn áp dụng khóa tách biệt theo từng tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá ảnh hưởng của application-level encryption đến tìm kiếm, indexing, join, sorting và truy vấn dữ liệu ra sao?"
+        knowledge: "Hệ quả vận hành của mã hóa tầng ứng dụng: ciphertext chuẩn (ngẫu nhiên hóa qua nonce) phá vỡ khả năng đánh index B-tree, so sánh bằng/khoảng, sắp xếp và join trực tiếp trong DB; buộc phải dùng blind index (keyed hash/HMAC riêng cho tìm kiếm chính xác), giữ siêu dữ liệu không nhạy cảm tách riêng hoặc chấp nhận truy vấn hạn chế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế mã hóa cho database backup, transaction log, dump và snapshot để tránh bản sao lưu trở thành điểm yếu như thế nào?"
+        knowledge: "Bảo vệ toàn diện bản sao lưu DB: mọi tệp logical dump, physical backup, WAL archive và volume snapshot phải được mã hóa bằng AEAD hoặc chính sách KMS riêng biệt (tốt nhất tách khóa sao lưu khỏi khóa vận hành thông thường hoặc kiểm soát chặt quyền phục hồi) trước khi đưa ra vùng lưu trữ ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý replica hoặc read replica để bảo đảm dữ liệu sao chép luôn được bảo vệ bằng chính sách khóa phù hợp ra sao?"
+        knowledge: "An toàn cho luồng sao chép DB: bảo đảm kênh truyền replication được mã hóa TLS/mTLS, đĩa và snapshot trên toàn bộ read replica/standby ở vùng khác đều bật mã hóa tương đương bản chính, và cấu hình quyền KMS nhất quán để replica không bị hạ cấp bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định metadata nào vẫn có thể bị lộ qua kích thước bản ghi, thời điểm truy cập, index hoặc pattern truy vấn dù payload đã mã hóa như thế nào?"
+        knowledge: "Kênh rò rỉ siêu dữ liệu (metadata & side-channel leakage): dù nội dung đã mã hóa, kẻ quan sát DB hoặc storage vẫn có thể suy luận thông tin qua độ dài bản mã (chiều dài tên/giá trị), tần suất và thời điểm ghi/đọc, sự trùng lặp giá trị của mã hóa tất định/blind index, và phân bố kích thước trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mã hóa object storage, dữ liệu tạm và hủy dữ liệu an toàn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế mã hóa object storage theo bucket, object hoặc tenant và xác định phạm vi áp dụng default encryption ra sao?"
+        knowledge: "Cấu trúc chính sách mã hóa object storage: bật mã hóa mặc định (default encryption) ở cấp bucket như lưới an toàn tối thiểu, kết hợp chính sách từ chối ghi (bucket policy) nếu thiếu header mã hóa mong muốn, và phân tách khóa theo prefix/tenant đối với mô hình lưu trữ đa thuê bao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh server-side encryption với customer-managed key và client-side encryption trong object storage như thế nào?"
+        knowledge: "So sánh mô hình thực thi mã hóa object: server-side encryption (SSE) chuyển giao việc mã hóa dữ liệu cho hạ tầng storage dùng khóa do khách hàng quản lý (CMK), giúp giữ tính năng phía server (lifecycle, quét dữ liệu); client-side encryption (CSE) mã hóa trước khi tải lên nên nhà cung cấp lưu trữ hoàn toàn không thấy plaintext hay khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá SSE-S3, SSE-KMS và client-side encryption theo quyền kiểm soát khóa, khả năng kiểm toán và mô hình tin cậy ra sao?"
+        knowledge: "Đối chiếu ba cấp độ bảo vệ object storage: khóa mặc định do nhà cung cấp quản lý (SSE-S3) tiện lợi nhưng thiếu kiểm soát thu hồi và audit dùng khóa chi tiết; SSE-KMS cho phép áp đặt IAM/key policy, xoay vòng chủ động và ghi audit log từng lượt giải mã; CSE loại bỏ hoàn toàn sự tin cậy vào storage server nhưng tăng gánh nặng quản lý khóa phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ bảo vệ object version, replica, lifecycle transition và archived object để không có bản sao nào bị bỏ sót khỏi chính sách mã hóa như thế nào?"
+        knowledge: "Kiểm soát toàn vòng đời object: bảo đảm phiên bản cũ (object versioning), dữ liệu sao chép liên vùng (cross-region replication) và lớp lưu trữ lạnh/lưu trữ dài hạn (glacier/archive) đều giữ nguyên cấu hình mã hóa đích, đồng thời đảm bảo khóa KEK liên quan vẫn tồn tại hoặc được sao chép hợp lệ cho bản lưu trữ dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế mã hóa cho file upload và file export khi dữ liệu đi qua staging bucket, processing worker và vùng lưu trữ cuối ra sao?"
+        knowledge: "Bảo vệ pipeline xử lý tệp đầu-cuối: ép buộc mã hóa ngay tại vùng staging upload, truyền nội dung qua kênh TLS tới worker xử lý trong bộ nhớ hoặc đĩa tạm đã mã hóa (tránh để tệp rõ tồn đọng), mã hóa lại bằng khóa đích của tenant trước khi lưu kết quả cuối và xóa ngay dữ liệu staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý dữ liệu tạm trong /tmp, swap, pagefile, crash dump và scratch volume để giảm rò rỉ plaintext như thế nào?"
+        knowledge: "Kiểm soát dấu vết plaintext trên hệ điều hành: đặt thư mục `/tmp` và scratch volume trên phân vùng mã hóa hoặc RAM-backed tmpfs với giới hạn quyền chặt; mã hóa hoặc vô hiệu hóa swap/pagefile chứa khóa và dữ liệu nhạy cảm; hạn chế hoặc mã hóa core/crash dump và dọn dẹp tệp tạm theo vòng đời xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định cách mã hóa cache, message spool và queue persistence khi chúng có thể chứa dữ liệu nhạy cảm ra sao?"
+        knowledge: "Bảo vệ lớp đệm và hàng đợi trung gian: bật mã hóa đĩa lưu trữ (persistence/AOF/RDB/disk spool) cho cache và message broker, áp dụng thêm mã hóa payload ở tầng ứng dụng (envelope encryption theo tenant/message) nếu hạ tầng cache/queue dùng chung nhiều dịch vụ hoặc không hoàn toàn tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn secure deletion, crypto-erasure hoặc xóa vật lý khi cần chấm dứt khả năng truy cập dữ liệu đã mã hóa như thế nào?"
+        knowledge: "Ba phương thức hủy dữ liệu an toàn theo môi trường lưu trữ: xóa ghi đè (secure deletion) kém hiệu quả trên SSD/cloud do wear-leveling và replication; hủy vật lý (physical destruction) áp dụng khi thanh lý thiết bị nội bộ; crypto-erasure (hủy vĩnh viễn khóa KEK/DEK duy nhất của tập dữ liệu) là giải pháp tối ưu cho cloud, object storage và backup phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích vì sao xóa ciphertext mà vẫn giữ khóa có ý nghĩa khác với xóa hoặc hủy khóa giải mã ra sao?"
+        knowledge: "Hệ quả của bản sao ẩn đối với việc hủy dữ liệu: chỉ xóa tệp ciphertext hiện tại vẫn có thể để sót bản sao trong snapshot, replica hay backup cũ mà kẻ tấn công giải mã được nếu khóa vẫn còn; ngược lại, hủy triệt để khóa giải mã duy nhất khiến mọi bản sao ciphertext (kể cả bản lưu trữ phân tán không kiểm soát hết) trở nên vô dụng vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Mã hóa xác thực AEAD, quản lý nonce và định dạng bản mã"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn authenticated encryption như AES-GCM hoặc ChaCha20-Poly1305 để bảo đảm cả bí mật và tính toàn vẹn dữ liệu lưu trữ như thế nào?"
+        knowledge: "Tiêu chí chọn thuật toán AEAD chuẩn: AES-GCM tận dụng tăng tốc phần cứng AES-NI cho thông lượng rất cao trên máy chủ hiện đại; ChaCha20-Poly1305 đạt tốc độ tốt và hằng số thời gian tự nhiên trên CPU/thiết bị không có tăng tốc AES; XChaCha20-Poly1305 mở rộng nonce 192-bit phù hợp hơn cho tạo nonce ngẫu nhiên số lượng lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt encryption có xác thực với encryption không xác thực và giải thích rủi ro khi ciphertext bị sửa đổi ra sao?"
+        knowledge: "Rủi ro của mã hóa thuần túy (CBC/CTR không kèm MAC): kẻ tấn công có thể chỉnh sửa bit trên ciphertext (bit-flipping ở CTR hoặc padding oracle ở CBC) để thay đổi có chủ đích nội dung plaintext sau khi giải mã mà không bị phát hiện; AEAD gắn authentication tag bảo vệ toàn vẹn cả ciphertext và AAD, từ chối mọi sửa đổi trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định cách lưu nonce hoặc IV cùng ciphertext và bảo đảm nonce đáp ứng yêu cầu riêng của chế độ AEAD như thế nào?"
+        knowledge: "Quy tắc quản lý nonce/IV công khai: nonce không cần giữ bí mật nên được lưu kèm ngay trong tiền tố/header của bản mã, nhưng bắt buộc tuân thủ kích thước chuẩn (ví dụ 96-bit cho AES-GCM) và tính duy nhất tuyệt đối (never repeat) dưới cùng một khóa mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ngăn nonce reuse trong AES-GCM khi nhiều process hoặc region mã hóa đồng thời bằng cùng một khóa ra sao?"
+        knowledge: "Hậu quả nghiêm trọng và cách ngăn lặp nonce ở AES-GCM: dùng lại một cặp (key, nonce) trong AES-GCM làm lộ luồng keystream XOR hai plaintext và cho phép khôi phục khóa xác thực GHASH để giả mạo bản mã tùy ý; khi nhiều node/region cùng ghi, phải dùng DEK riêng cho từng đối tượng/tiến trình, hoặc phân vùng không gian nonce/xoay khóa trước giới hạn sinh nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn cách tạo nonce ngẫu nhiên hoặc bộ đếm có phân vùng để bảo đảm uniqueness trong hệ thống phân tán như thế nào?"
+        knowledge: "Hai chiến lược sinh nonce an toàn trong môi trường phân tán: dùng nonce ngẫu nhiên chỉ an toàn với xác suất va chạm rất thấp khi tổng số bản mã trên cùng khóa còn nhỏ (ví dụ <= 2^32 bản mã với GCM 96-bit, hoặc dùng XChaCha20-Poly1305 192-bit); với lưu lượng lớn hoặc đa node, dùng bộ đếm đơn điệu kết hợp node/shard ID hoặc sinh DEK mới cho mỗi bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng associated data để ràng buộc ciphertext với tenant ID, object ID, schema version hoặc loại bản ghi mà không mã hóa metadata đó ra sao?"
+        knowledge: "Cơ chế Additional Authenticated Data (AAD) trong AEAD: đưa các siêu dữ liệu công khai nhưng bất biến (như `tenant_id`, `object_id`, tên cột, `key_version`) vào đầu vào AAD khi mã hóa và giải mã; nhờ đó authentication tag bảo vệ toàn vẹn metadata này, ngăn kẻ tấn công tráo bản mã hợp lệ từ tenant/cột này sang tenant/cột khác (ciphertext substitution)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý lỗi xác thực AEAD khi giải mã để không trả plaintext một phần hoặc tiết lộ chi tiết giúp attacker phân biệt lỗi như thế nào?"
+        knowledge: "Nguyên tắc giải mã nguyên tử và che giấu lỗi (all-or-nothing decryption): bắt buộc kiểm tra và xác thực thành công authentication tag trước khi xuất bất kỳ byte plaintext nào ra bộ nhớ ứng dụng; mọi lỗi xác thực tag hay sai định dạng phải ném ra một lỗi chung duy nhất nhằm tránh tạo decryption/padding oracle."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế định dạng ciphertext có version, algorithm identifier, key identifier, nonce, tag và payload để hỗ trợ nâng cấp ra sao?"
+        knowledge: "Cấu trúc self-describing ciphertext envelope: đóng gói rõ ràng `format_version`, `alg_id`, `key_id`/`key_version`, `encrypted_dek` (nếu dùng envelope), `nonce`, `payload_ciphertext` và `auth_tag` theo định dạng nhị phân hoặc cấu trúc phiên bản hóa để hỗ trợ xoay vòng khóa, chuyển đổi thuật toán (crypto-agility) và kiểm tra tính tương thích lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Envelope encryption, phân cấp khóa và xoay vòng khóa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích envelope encryption dùng DEK mã hóa dữ liệu và KEK bảo vệ DEK như thế nào?"
+        knowledge: "Cơ chế hai tầng của Envelope Encryption: dữ liệu thực tế được mã hóa cục bộ bằng Data Encryption Key (DEK) tốc độ cao, sau đó DEK đó được mã hóa (wrap) bằng Key Encryption Key (KEK) nằm trong KMS/HSM và lưu `wrapped_dek` ngay cạnh ciphertext; khi đọc, ứng dụng gửi `wrapped_dek` lên KMS giải mã lấy plaintext DEK rồi tự giải mã dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt data encryption key, key-encryption key, wrapping key và root key trong hệ thống phân cấp khóa ra sao?"
+        knowledge: "Phân tầng chức năng trong key hierarchy: Root Key (neo tin cậy tối cao trong HSM bảo vệ khóa cấp dưới), Key-Encryption Key / Wrapping Key (KEK dùng để mã hóa bảo vệ các khóa khác thay vì dữ liệu trực tiếp), và Data Encryption Key (DEK trực tiếp mã hóa/giải mã dữ liệu ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế key hierarchy nhiều tầng để giới hạn phạm vi ảnh hưởng khi một DEK hoặc KEK bị compromise như thế nào?"
+        knowledge: "Cô lập bán kính ảnh hưởng theo phân tầng khóa: dùng KEK riêng theo từng môi trường, khu vực hoặc nhóm tenant, và dùng DEK riêng cho từng đối tượng/phân vùng dữ liệu; nếu một DEK lộ chỉ ảnh hưởng một object/lô nhỏ, còn nếu một KEK bị nghi ngờ chỉ ảnh hưởng tập DEK thuộc nhánh đó và thu hồi được ở tầng KMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn một DEK cho mỗi object, mỗi file, mỗi tenant hoặc mỗi data set dựa trên yêu cầu cô lập và chi phí nào?"
+        knowledge: "Đánh đổi độ mịn của DEK (key granularity): một DEK cho mỗi object/file đạt mức cô lập tối đa, loại bỏ rủi ro vượt giới hạn nonce trên một khóa nhưng tăng chi phí gọi KMS và dung lượng lưu `wrapped_dek`; một DEK cho mỗi tenant hoặc dataset giảm số lượt gọi KMS/chi phí và hỗ trợ crypto-erasure theo tenant nhưng đòi hỏi quản lý nonce nghiêm ngặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vì sao không nên dùng trực tiếp master key KMS để mã hóa toàn bộ dữ liệu lớn thay vì dùng envelope encryption như thế nào?"
+        knowledge: "Giới hạn vật lý và chi phí khi mã hóa trực tiếp qua KMS: dịch vụ KMS/HSM bị giới hạn kích thước payload (thường vài KB), độ trễ mạng cao và giới hạn băng thông/API quota; envelope encryption giữ dữ liệu lớn ở lại ứng dụng, chỉ gửi vài chục byte DEK lên KMS để vừa nhanh vừa giảm chi phí truyền dữ liệu nhạy cảm qua mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế quy trình generate, wrap, unwrap và cache DEK để vừa giảm số lần gọi KMS vừa giới hạn plaintext key exposure ra sao?"
+        knowledge: "Tối ưu vòng đời DEK an toàn: sinh DEK bằng CSPRNG (trực tiếp qua KMS GenerateDataKey hoặc cục bộ rồi wrap bằng KEK), lưu bản `wrapped_dek` kèm metadata; nếu cần cache plaintext DEK trong RAM để giảm lượt gọi unwrap KMS, phải giới hạn TTL ngắn, giới hạn số lượt mã hóa tối đa trên một khóa (key usage limit) và cô lập cache theo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ bảo vệ DEK trong bộ nhớ ứng dụng và giảm thời gian tồn tại của plaintext key sau khi mã hóa hoặc giải mã như thế nào?"
+        knowledge: "Giảm thiểu phơi nhiễm khóa trong RAM: chỉ unwrap plaintext DEK ngay trước lúc thao tác và xóa sạch vùng nhớ (zeroization) ngay khi hoàn tất đối với khóa dùng một lần; tránh ghi DEK vào biến toàn cục, ngoại lệ log, heap snapshot hoặc vùng nhớ có thể bị swap xuống đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt key rotation với data re-encryption và giải thích việc xoay khóa KMS không tự động mã hóa lại mọi ciphertext cũ như thế nào?"
+        knowledge: "Sự khác biệt giữa xoay khóa KEK và mã hóa lại dữ liệu: xoay khóa trên KMS tạo phiên bản khóa mới để bảo vệ các DEK mới sinh, nhưng hàng triệu bản mã cũ vẫn giữ nguyên ciphertext và `wrapped_dek` gắn với phiên bản khóa cũ (do đó KMS phải giữ các phiên bản KEK cũ để giải mã); muốn đổi khóa thực sự của payload phải thực hiện bước re-encryption hoặc re-wrapping chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế lazy re-encryption khi dữ liệu được đọc hoặc cập nhật để chuyển dần sang DEK/KEK mới ra sao?"
+        knowledge: "Chiến lược chuyển đổi khóa lười (lazy re-encryption): khi ứng dụng đọc bản ghi cũ dùng `key_version` lỗi thời, nó giải mã bằng phiên bản cũ rồi âm thầm bọc lại DEK hoặc mã hóa lại payload bằng phiên bản mới trước khi ghi cập nhật; kết hợp tiến trình quét nền (background backfill) cho dữ liệu lạnh ít truy cập để hoàn tất di chuyển theo SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn rotation theo lịch, theo số lượng dữ liệu mã hóa hoặc theo sự kiện nghi ngờ compromise như thế nào?"
+        knowledge: "Ba cơ chế kích hoạt xoay vòng khóa: theo định kỳ (scheduled rotation - tuân thủ chính sách và giảm tuổi thọ khóa), theo khối lượng sử dụng (cryptoperiod/data volume limit - tránh vượt ngưỡng an toàn nonce/lượng dữ liệu trên cùng DEK/KEK), và khẩn cấp theo sự kiện (event-driven rotation ngay khi nghi ngờ rò rỉ nhân sự/hạ tầng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ quản lý key version và key identifier để ciphertext cũ vẫn giải mã được sau nhiều lần rotation ra sao?"
+        knowledge: "Định danh đa phiên bản khóa: nhúng rõ `kek_id` và `key_version` (hoặc cấu trúc KMS ciphertext blob tự chứa key metadata) vào phần header/AAD của bản mã, bảo đảm dịch vụ giải mã tra cứu đúng phiên bản KEK lịch sử tương ứng trong KMS thay vì mặc định dùng phiên bản hiện hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý rewrapping DEK khi thay KEK mà không cần giải mã rồi mã hóa lại toàn bộ payload như thế nào?"
+        knowledge: "Tối ưu chuyển đổi KEK bằng Key Rewrap: gọi thao tác `ReEncrypt` trên KMS để giải mã `wrapped_dek` bằng KEK cũ và bọc lại ngay bằng KEK mới ngay trong ranh giới KMS mà không chạm tới dữ liệu payload lớn trên storage và không để lộ plaintext DEK ra ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định khi nào phải re-encrypt dữ liệu bằng DEK mới thay vì chỉ rewrap DEK cũ như thế nào?"
+        knowledge: "Điều kiện bắt buộc mã hóa lại toàn bộ payload với DEK mới: khi chính plaintext DEK bị nghi ngờ đã rò rỉ (rewrap KEK không làm mất hiệu lực bản sao DEK cũ kẻ tấn công đã có), khi nâng cấp thuật toán mã hóa dữ liệu (ví dụ chuyển mode/algorithm), hoặc khi DEK đã đạt ngưỡng giới hạn số lượng bản mã an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quản lý khóa KMS/HSM, phân quyền và tính sẵn sàng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế KMS policy để workload chỉ được phép encrypt hoặc decrypt các key thuộc đúng tenant và mục đích được giao ra sao?"
+        knowledge: "Kiểm soát truy cập hạt mịn trên KMS: áp dụng nguyên tắc đặc quyền tối thiểu trong key policy và IAM policy, tách riêng quyền `Encrypt`/`GenerateDataKey` và `Decrypt` theo từng `key_id`, đồng thời dùng điều kiện ngữ cảnh (như Encryption Context / AAD matching `tenant_id`, `environment`, `service`) để khóa chặt phạm vi giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt quyền quản lý key, quyền sử dụng key và quyền quản trị dữ liệu để áp dụng separation of duties như thế nào?"
+        knowledge: "Phân tách nhiệm vụ ba vai trò độc lập: Key Administrator chỉ được tạo, gắn nhãn, xoay vòng, thiết lập chính sách khóa nhưng không có quyền gọi `Decrypt` dữ liệu; Workload/Key User chỉ được gọi thao tác mật mã trong phạm vi ứng dụng; Storage/DB Admin quản lý tệp ciphertext nhưng không có quyền truy cập KMS để giải mã."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn cloud KMS, on-premises HSM hoặc phần cứng bảo vệ khóa theo yêu cầu chủ quyền dữ liệu, độ sẵn sàng và vận hành ra sao?"
+        knowledge: "Đánh đổi mô hình hạ tầng khóa: Cloud KMS cung cấp độ sẵn sàng cao, tự động mở rộng và tích hợp sẵn dịch vụ cloud; Cloud HSM/Dedicated HSM bổ sung phần cứng đơn thuê bao tuân thủ chuẩn FIPS; On-premises HSM/BYOK giữ chủ quyền kiểm soát vật lý khóa gốc tại chỗ nhưng đòi hỏi đội ngũ tự vận hành HA, dự phòng và bảo trì phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích HSM bảo vệ key material và thực thi thao tác mật mã trong boundary phần cứng như thế nào?"
+        knowledge: "Cơ chế bảo mật vật lý và logic của Hardware Security Module (HSM): khóa gốc được sinh từ bộ tạo ngẫu nhiên phần cứng và lưu trong bộ nhớ chống xâm nhập vật lý (tamper-evident/tamper-responsive); mọi phép toán ký/mã hóa/wrap diễn ra bên trong bộ xử lý của HSM mà khóa bí mật không bao giờ xuất ra RAM máy chủ ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá giới hạn của non-exportable key trong HSM khi ứng dụng vẫn có thể yêu cầu dịch vụ giải mã dữ liệu tùy ý ra sao?"
+        knowledge: "Giới hạn bảo vệ của HSM trước lỗ hổng tầng ứng dụng: thuộc tính không thể trích xuất khóa ngăn kẻ tấn công copy khóa mang ra ngoài, nhưng nếu máy chủ ứng dụng bị chiếm quyền hoặc API thiếu phân quyền chặt, kẻ tấn công vẫn có thể lợi dụng chính ứng dụng làm công cụ gọi HSM/KMS giải mã hàng loạt (decryption oracle)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế key provisioning và bootstrap trust giữa workload với KMS mà không lưu master credential dài hạn trong image như thế nào?"
+        knowledge: "Xác thực không bí mật tĩnh (secretless bootstrap): dựa trên danh tính nền tảng do hạ tầng cấp động ngắn hạn (workload identity / OIDC / instance identity document / SPIFFE chứng chỉ ngắn hạn) để trao đổi chứng thực với KMS, tuyệt đối không nhúng access key hay khóa gốc vào container image, mã nguồn hay biến môi trường tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát quyền decrypt theo workload identity, environment, tenant và context của request ra sao?"
+        knowledge: "Chính sách giải mã đa chiều theo ngữ cảnh: gắn chặt quyền giải mã với danh tính workload đã xác thực, tách biệt hoàn toàn khóa giữa môi trường dev/staging/prod, và bắt buộc truyền `encryption_context` (chứa `tenant_id`, `purpose`) khớp chính xác với giá trị đã khóa vào `wrapped_dek` lúc mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ ngăn confused deputy khi một service có quyền KMS rộng thực hiện decrypt thay cho caller không đủ quyền như thế nào?"
+        knowledge: "Phòng chống bài toán confused deputy ở tầng KMS: dịch vụ trung gian không được tự giải mã mù quáng mọi bản mã do caller gửi tới; phải xác thực quyền sở hữu của caller đối với tài nguyên/tenant trước, truyền `tenant_id` đã xác thực từ token của caller vào `encryption_context` khi gọi KMS, hoặc cô lập khóa theo từng dịch vụ/tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định cách tách quyền backup, restore, key administration và data access để một cá nhân không thể tự ý đọc hoặc hủy toàn bộ dữ liệu ra sao?"
+        knowledge: "Kiểm soát chống lạm quyền nội bộ (insider threat mitigation): tách biệt quyền tạo/xóa bản sao lưu khỏi quyền đọc khóa giải mã và quyền xóa khóa KMS; áp dụng phê duyệt đa người (multi-party approval / quorum) cho các hành động phá hủy như xóa khóa, thay đổi key policy hoặc phục hồi dữ liệu nhạy cảm ra môi trường ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý KMS outage hoặc giới hạn quota khi ứng dụng cần giải mã dữ liệu để phục vụ request quan trọng như thế nào?"
+        knowledge: "Kiến trúc chịu lỗi cho KMS: dùng envelope encryption kèm cache DEK giới hạn thời gian trong bộ nhớ để duy trì phục vụ khi KMS gián đoạn ngắn hoặc chạm rate limit; áp dụng retry với exponential backoff và jitter, phân bổ quota riêng cho luồng đọc quan trọng, kết hợp khóa dự phòng đa vùng nếu yêu cầu SLA cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn cache plaintext DEK và thời gian cache dựa trên trade-off giữa latency, khả năng thu hồi và mức độ lộ khóa ra sao?"
+        knowledge: "Đánh đổi khi dùng Data Key Caching: cache plaintext DEK giúp giảm mạnh độ trễ và chi phí API KMS trên các luồng đọc/ghi tần suất cao, nhưng kéo dài thời gian khóa tồn tại trong RAM và làm chậm hiệu lực khi thu hồi quyền KMS; cần giới hạn TTL ngắn, giới hạn số bản ghi tối đa trên một khóa cached và tắt cache với dữ liệu tối mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế multi-region key strategy để dữ liệu có thể phục hồi ở vùng dự phòng mà không mở rộng quyền giải mã quá mức như thế nào?"
+        knowledge: "Chiến lược khóa đa vùng (Multi-Region Keys & Re-wrapping): sử dụng cơ chế multi-region key đồng bộ vật liệu khóa một cách kiểm soát giữa vùng chính và vùng DR (chỉ kích hoạt policy cho workload tại vùng DR khi cần), hoặc mã hóa lại/rewrap DEK sang khóa của vùng đích trong quá trình replication để giữ chặt ranh giới địa lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Sao lưu, khôi phục khóa và vận hành liên tục"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lập kế hoạch backup và recovery cho cả ciphertext lẫn key material, key metadata và policy cần thiết ra sao?"
+        knowledge: "Kế hoạch sao lưu đồng bộ khóa và dữ liệu: bảo đảm ngoài bản sao lưu ciphertext còn lưu trữ an toàn siêu dữ liệu khóa (`key_id`, `version`, `encryption_context`), cấu hình key policy/IAM liên quan và bản sao dự phòng của key material (đối với BYOK/on-prem HSM) tại nơi tách biệt về miền lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá rủi ro khi backup dữ liệu thành công nhưng key hoặc quyền truy cập KMS không được backup hoặc phục hồi tương ứng như thế nào?"
+        knowledge: "Nghịch lý mất dữ liệu dù còn backup (orphaned encrypted backups): nếu bản sao lưu DB/object còn nguyên vẹn nhưng KEK tương ứng bị xóa nhầm, hết hạn hoặc tài khoản phục hồi thiếu quyền gọi KMS, toàn bộ bản sao lưu sẽ vĩnh viễn không thể giải mã và trở nên vô giá trị trong sự cố DR."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế quy trình khôi phục khi KMS key bị disable, scheduled deletion hoặc mất quyền truy cập ngoài dự kiến ra sao?"
+        knowledge: "Lớp bảo vệ chống mất khóa ngoài ý muốn: bật thời gian chờ bắt buộc trước khi xóa khóa (scheduled deletion window đủ dài, kèm cảnh báo giám sát tức thời), thiết lập chính sách khóa chống tự khóa quyền quản trị (lockout prevention) và quy trình break-glass có phê duyệt kép để kích hoạt lại khóa bị disable hoặc hủy lệnh xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt key deletion, key revocation, key disable và crypto-erasure về tác động đến dữ liệu đã mã hóa như thế nào?"
+        knowledge: "Bốn trạng thái xử lý khóa và mức độ đảo ngược: `Disable` tạm thời chặn mọi thao tác mã hóa/giải mã nhưng khôi phục lại được ngay; `Revocation` chấm dứt niềm tin/trạng thái hợp lệ của khóa theo chính sách; `Key Deletion` xóa vĩnh viễn vật liệu khóa sau thời gian chờ; `Crypto-erasure` là việc chủ động hủy khóa nhằm tiêu hủy không thể phục hồi toàn bộ dữ liệu gắn với khóa đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm chứng khả năng restore backup trong môi trường cô lập mà không làm lộ dữ liệu hoặc thay đổi khóa production ra sao?"
+        knowledge: "Diễn tập phục hồi trong sandbox cô lập: thiết lập môi trường DR/kiểm thử tách biệt hoàn toàn mạng và tài khoản với production, sử dụng bản sao khóa phục hồi hoặc rewrap bản sao lưu bằng khóa kiểm thử chuyên biệt (hoặc dùng dữ liệu tổng hợp/ẩn danh sau bước xác minh giải mã) để đo thời gian phục hồi mà không phá vỡ ranh giới production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế escrow hoặc dual control cho khóa phục hồi quan trọng để giảm nguy cơ một cá nhân làm mất hoặc lạm dụng khóa như thế nào?"
+        knowledge: "Cơ chế ký quỹ và kiểm soát kép (Key Escrow & Split-Knowledge / M-of-N Quorum): chia tách vật liệu khóa gốc/khóa khôi phục (như Shamir's Secret Sharing hoặc thẻ thông minh HSM nhiều người giữ) sao cho không một cá nhân đơn lẻ nào tự tái tạo được khóa, vừa chống mất mát khi nhân sự nghỉ việc vừa chống lạm dụng đơn phương."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định RPO và RTO cho key management service và kiểm tra chúng cùng quy trình khôi phục dữ liệu ra sao?"
+        knowledge: "Đồng bộ mục tiêu phục hồi KMS với mục tiêu dữ liệu: RTO và RPO của hệ thống quản lý khóa phải nhỏ hơn hoặc bằng RTO/RPO của dịch vụ dữ liệu phụ thuộc vào nó; cần đo lường tổng thời gian từ khi khôi phục hạ tầng KMS/HSM, nạp lại khóa, khôi phục quyền truy cập đến khi ứng dụng giải mã thành công bản sao lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Bảo vệ khóa trong bộ nhớ, kiểm toán và giám sát bất thường"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo vệ khóa trong memory dump, swap, crash report, debug log và công cụ hỗ trợ vận hành như thế nào?"
+        knowledge: "Chống rò rỉ khóa và plaintext qua kênh chẩn đoán vận hành: vô hiệu hóa hoặc mã hóa swap/core dump trên máy chủ xử lý khóa, cấu hình công cụ thu thập crash/APM không chụp biến chứa key/plaintext, áp dụng redaction tự động trong log và giới hạn quyền truy cập công cụ debug bộ nhớ ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế audit log cho key creation, encrypt, decrypt, unwrap, rotation, policy change và deletion mà không ghi lộ key material ra sao?"
+        knowledge: "Chuẩn hóa nhật ký kiểm toán KMS an toàn: ghi lại đầy đủ sự kiện vòng đời và thao tác mật mã (`timestamp`, `principal`, `source_ip`, `key_id`, `key_version`, `operation`, `encryption_context`, `status`), đẩy sang kho log bất biến (append-only/WORM) và bảo đảm tuyệt đối không ghi plaintext DEK, wrapping material hay dữ liệu cần giải mã vào log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ liên kết sự kiện KMS audit với danh tính workload, tenant, object và hoạt động nghiệp vụ để điều tra truy cập dữ liệu như thế nào?"
+        knowledge: "Truy vết tương quan đầu-cuối (end-to-end audit correlation): truyền `correlation_id`/`trace_id`, `tenant_id` và định danh đối tượng qua `encryption_context` hoặc metadata yêu cầu khi gọi KMS, nhờ đó có thể ghép nối trực tiếp sự kiện giải mã ở lớp KMS với yêu cầu API và hành động người dùng ở tầng ứng dụng khi điều tra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phát hiện bất thường khi một workload đột ngột decrypt số lượng lớn object hoặc gọi KMS từ vùng triển khai lạ ra sao?"
+        knowledge: "Phát hiện hành vi trích xuất dữ liệu (data exfiltration detection) qua tín hiệu KMS: thiết lập đường cơ sở (baseline) tần suất gọi `Decrypt`/`Unwrap` theo từng workload và khung giờ; phát cảnh báo khi lưu lượng giải mã tăng đột biến, tỷ lệ lỗi `AccessDenied` tăng cao (dò khóa) hoặc xuất hiện truy vấn KMS từ IP/region ngoài vùng triển khai chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng cảnh báo cho key policy thay đổi, key bị disable, quyền decrypt mở rộng hoặc rotation thất bại như thế nào?"
+        knowledge: "Cảnh báo ưu tiên cao cho sự kiện thay đổi mặt phẳng điều khiển khóa: mọi thay đổi trên key policy, cấp mới quyền `Decrypt`/`Admin`, lệnh `Disable`/`ScheduleDeletion`, tắt xoay vòng tự động hoặc tác vụ `Rotate`/re-encryption thất bại đều phải phát cảnh báo thời gian thực tới đội bảo mật và vận hành để xử lý ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Hiệu năng và tối ưu hóa mã hóa dữ liệu lưu trữ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá tác động hiệu năng của mã hóa at rest qua throughput, latency, CPU, IOPS và chi phí gọi KMS ra sao?"
+        knowledge: "Khung đo lường chi phí mã hóa lưu trữ: phân tách chi phí tính toán mật mã cục bộ (CPU overhead của AES-NI/ChaCha20 trên băng thông đọc ghi và IOPS đĩa) với chi phí độ trễ mạng/hạn ngạch API của thao tác unwrap KMS và overhead mở rộng kích thước lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tối ưu mã hóa cho dữ liệu lớn bằng streaming, chunking hoặc data key reuse mà vẫn kiểm soát nonce và key exposure như thế nào?"
+        knowledge: "Kỹ thuật mã hóa luồng dữ liệu lớn an toàn (streaming AEAD / chunked encryption): chia tệp lớn thành các đoạn kích thước cố định, mã hóa từng đoạn độc lập bằng một DEK kèm nonce tăng tuần tự theo chỉ số chunk (và gắn số thứ tự chunk cùng cờ kết thúc luồng vào AAD) để vừa giới hạn RAM vừa chống cắt xén, đảo thứ tự chunk."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá overhead của AEAD tag, nonce, metadata và key wrapping đối với kích thước object nhỏ và số lượng object rất lớn ra sao?"
+        knowledge: "Bài toán khuếch đại lưu trữ trên đối tượng nhỏ (small-object overhead): với hàng tỷ bản ghi hoặc cột ngắn vài chục byte, việc lưu kèm header định dạng, nonce (12-24 byte), AEAD tag (16 byte) và `wrapped_dek` riêng cho mỗi bản ghi làm tăng mạnh dung lượng và IOPS; cần cân nhắc dùng chung DEK theo lô/tenant kèm nonce duy nhất và header gọn nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đo hiệu năng full-disk, database TDE và application-level encryption bằng workload đại diện như thế nào?"
+        knowledge: "Phương pháp benchmark sát thực tế sản xuất: tái hiện phân bố kích thước bản ghi, tỷ lệ đọc/ghi, mức độ đồng thời và tỷ lệ cache hit/miss DEK của workload thật để so sánh độ trễ p95/p99, thông lượng và tải CPU giữa các cấu hình không mã hóa, FDE, TDE và mã hóa tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm thử, diễn tập khôi phục và kiến trúc đầu cuối"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế kiểm thử để xác minh ciphertext không thể đọc trực tiếp, tampering bị phát hiện và plaintext không rò vào log hoặc file tạm ra sao?"
+        knowledge: "Bộ kiểm thử bảo mật triển khai mã hóa: kiểm tra trực tiếp byte thô trên storage/DB dump không chứa chuỗi plaintext; thực hiện bit-flipping trên ciphertext, nonce, tag và AAD để xác minh giải mã từ chối tuyệt đối; quét log, tệp tạm và bộ nhớ xử lý lỗi để bảo đảm không rò rỉ dữ liệu rõ hay khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm thử phân quyền KMS bằng các trường hợp đúng tenant, sai tenant, sai workload identity và policy bị thu hồi như thế nào?"
+        knowledge: "Kiểm thử kiểm soát truy cập KMS theo cả hướng thuận và phủ định: xác nhận workload hợp lệ giải mã được khi khớp `encryption_context` đúng tenant, bị từ chối khi tráo `tenant_id` khác trong AAD/context, bị chặn khi dùng danh tính dịch vụ khác và mất quyền ngay sau khi thu hồi policy (tính cả thời gian hết hạn cache DEK)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng kiểm thử rotation để bảo đảm dữ liệu mới dùng key version mới và dữ liệu cũ vẫn giải mã được trong thời gian chuyển đổi ra sao?"
+        knowledge: "Kiểm thử vòng đời xoay vòng khóa: tạo bản mã ở `v1`, kích hoạt xoay vòng sang `v2`, xác nhận bản ghi mới gắn `v2` trong khi bản ghi `v1` vẫn đọc/giải mã thông suốt, kiểm tra quá trình rewrap/re-encryption chuyển `v1` sang `v2` toàn vẹn và xác minh dữ liệu cũ chỉ ngừng đọc được sau khi phiên bản cũ bị vô hiệu hóa có chủ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ diễn tập backup restore, key recovery và crypto-erasure để chứng minh quy trình bảo vệ dữ liệu hoạt động thực tế như thế nào?"
+        knowledge: "Diễn tập vận hành định kỳ (DR & Security GameDays): thực hành phục hồi bản sao lưu thực tế ở sandbox cùng quy trình mở khóa/phục hồi quyền KMS để đo RTO/RPO thật; đồng thời diễn tập crypto-erasure trên dữ liệu thử nghiệm để xác minh sau khi hủy khóa thì cả bản chính lẫn bản sao lưu không thể giải mã lại được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá phạm vi bảo vệ thực tế của encryption at rest khi attacker lấy được database dump, snapshot, storage media hoặc quyền quản trị ứng dụng như thế nào?"
+        knowledge: "Đánh giá khoảng cách bảo vệ theo kịch bản tấn công thực tế: chứng minh encryption at rest chặn thành công khi kẻ tấn công chỉ có ổ đĩa/snapshot/DB dump tách rời khỏi KMS; ngược lại chỉ ra rõ rủi ro còn lại nếu kẻ tấn công chiếm quyền máy chủ ứng dụng hoặc vai trò có quyền gọi KMS `Decrypt`, từ đó bổ sung kiểm soát truy cập và giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế kiến trúc encryption at rest đầu cuối cho nền tảng nhiều tenant gồm phân loại dữ liệu, AEAD, envelope encryption, KMS/HSM, rotation, recovery, audit và kiểm chứng như thế nào?"
+        knowledge: "Tổng hợp kiến trúc phòng thủ chiều sâu cho nền tảng multi-tenant: kết hợp mã hóa hạ tầng (disk/DB/object) làm nền tảng với AEAD envelope encryption theo tenant ở tầng ứng dụng cho dữ liệu nhạy cảm, dùng AAD ràng buộc ngữ cảnh tenant/object, quản lý KEK trên KMS/HSM áp dụng separation of duties, tự động xoay vòng và backup đồng bộ khóa-dữ liệu, kèm audit tương quan và kiểm thử diễn tập định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

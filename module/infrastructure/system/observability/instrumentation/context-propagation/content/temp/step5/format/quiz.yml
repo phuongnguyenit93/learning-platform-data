@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm Context Propagation và chuẩn W3C Trace Context"
+    questions:
+      - index: 0
+        question: "Khi một request đi qua nhiều microservice, context propagation giúp ích chính ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dồn mọi span vào một process để tránh cần gửi dữ liệu mạng."
+            explanation: "Sai. Các microservice vẫn chạy trên các tiến trình/máy chủ tách biệt; context propagation chỉ truyền siêu dữ liệu định danh qua ranh giới mạng để ghép nối các span."
+          - id: "B"
+            answer: "Tự đồng bộ clock của mọi server để không lệch timestamp."
+            explanation: "Sai. Đồng bộ đồng hồ giữa các máy chủ là nhiệm vụ của NTP/PTP, không phải chức năng của context propagation."
+          - id: "C"
+            answer: "Bỏ yêu cầu gắn ID khi gọi service qua giao thức HTTP."
+            explanation: "Sai. Context propagation thực chất dựa vào việc gắn và đọc các ID định danh (như traceparent) trong header của các giao thức như HTTP."
+          - id: "D"
+            answer: "Giữ trace và log liên kết giữa nhiều dịch vụ khi gọi nhau."
+            explanation: "Đúng. Context propagation mang trace_id, span_id và metadata (như baggage) xuyên suốt các luồng xử lý và lời gọi liên dịch vụ để toàn bộ span và log cùng một request liên kết được với nhau."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong một trace gồm nhiều span, cặp trace ID và span ID được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Span ID dùng chung cả trace; trace ID đổi ở mỗi bước gọi."
+            explanation: "Sai. Ngược lại hoàn toàn: trace ID giữ nguyên cho toàn bộ hành trình request, còn span ID thay đổi cho từng thao tác riêng lẻ."
+          - id: "B"
+            answer: "Cả hai ID đều đổi khi span gọi đến một hàm nội bộ."
+            explanation: "Sai. Khi tạo child span trong cùng request, span ID mới được sinh ra nhưng trace ID phải giữ nguyên để thuộc về cùng một trace."
+          - id: "C"
+            answer: "Trace ID dùng chung; span ID là riêng cho mỗi span."
+            explanation: "Đúng. Tất cả các span thuộc cùng một giao dịch phân tán dùng chung một trace ID, trong khi mỗi span có span ID duy nhất (và tham chiếu parent_span_id nếu có)."
+          - id: "D"
+            answer: "Cả hai ID chỉ đại diện cho tên service nhận request."
+            explanation: "Sai. Trace ID và span ID là định danh ngẫu nhiên dạng hex cho từng request và từng đoạn công việc, không phải tên của service."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Header traceparent phiên bản 00 của W3C gồm nhóm trường nào theo thứ tự?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace-id, service-name, session-id và sampling-priority."
+            explanation: "Sai. Chuẩn W3C traceparent không chứa tên service hay session-id và trường đầu tiên phải là version."
+          - id: "B"
+            answer: "Baggage, span-name, parent-service và timestamp của máy."
+            explanation: "Sai. Baggage truyền ở header riêng (baggage), còn traceparent không mang span-name, parent-service hay timestamp."
+          - id: "C"
+            answer: "Version, trace-id, parent-id rồi trace-flags trong W3C."
+            explanation: "Đúng. Định dạng chuẩn W3C traceparent phiên bản 00 là version-trace_id-parent_id-trace_flags (ví dụ 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01)."
+          - id: "D"
+            answer: "Version, tracestate, correlation-id và latency của request."
+            explanation: "Sai. tracestate là một HTTP header tách biệt đi kèm traceparent, còn traceparent không chứa correlation-id hay latency."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong traceparent W3C phiên bản 00, độ dài trace-id hợp lệ là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "16 ký tự hex để biểu diễn định danh trace 8 byte."
+            explanation: "Sai. 16 ký tự hex (8 byte) là độ dài của trường parent-id (span ID), không phải trace-id trong W3C Trace Context."
+          - id: "B"
+            answer: "32 ký tự hex để biểu diễn định danh trace 16 byte."
+            explanation: "Đúng. Theo đặc tả W3C Trace Context, trace-id là mảng 16 byte được mã hóa bằng đúng 32 ký tự hex chữ thường (không được toàn số 0)."
+          - id: "C"
+            answer: "64 ký tự hex để biểu diễn định danh trace 32 byte."
+            explanation: "Sai. Chuẩn W3C quy định trace-id 16 byte (32 ký tự hex), không dùng 32 byte."
+          - id: "D"
+            answer: "8 ký tự hex để biểu diễn định danh trace 4 byte."
+            explanation: "Sai. 4 byte (32-bit) có xác suất đụng độ rất cao và không đạt chuẩn 16 byte của W3C trace-id."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong traceparent phiên bản 00, parent-id có định dạng độ dài nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "32 ký tự hex, đại diện trace ID dài 16 byte."
+            explanation: "Sai. 32 ký tự hex (16 byte) là độ dài của trường trace-id, không phải parent-id."
+          - id: "B"
+            answer: "8 ký tự hex, đại diện flags dài 4 byte."
+            explanation: "Sai. Trường trace-flags chỉ có 2 ký tự hex (1 byte), còn parent-id không phải flags."
+          - id: "C"
+            answer: "64 ký tự hex, đại diện span ID dài 32 byte."
+            explanation: "Sai. Span ID trong W3C và OpenTelemetry chỉ dài 8 byte (16 ký tự hex), không phải 32 byte."
+          - id: "D"
+            answer: "16 ký tự hex, đại diện span ID dài 8 byte."
+            explanation: "Đúng. Trường parent-id (chứa span ID của caller) dài 8 byte, được biểu diễn bằng 16 ký tự hex chữ thường (không được toàn số 0)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Bit sampled của trace-flags trong traceparent cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho biết gợi ý sampling upstream, không bảo đảm export."
+            explanation: "Đúng. Bit thấp nhất (01) trong trace-flags biểu thị quyết định/gợi ý ghi nhận từ caller (recorded/sampled flag), còn dịch vụ nhận vẫn có thể áp dụng chính sách sampler hoặc tail-sampling riêng."
+          - id: "B"
+            answer: "Xác nhận toàn bộ downstream span chắc chắn đã được gửi đi."
+            explanation: "Sai. Bit sampled được truyền khi gọi đi, không thể xác nhận trước rằng mọi downstream sau đó đều export thành công hoặc không bị drop."
+          - id: "C"
+            answer: "Thể hiện HTTP response luôn có trạng thái thành công."
+            explanation: "Sai. Bit sampled chỉ liên quan đến chính sách lấy mẫu trace, hoàn toàn không phản ánh mã trạng thái HTTP response."
+          - id: "D"
+            answer: "Quy định baggage phải được ghi đầy đủ vào access log."
+            explanation: "Sai. trace-flags không điều khiển việc ghi baggage vào access log."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Header tracestate theo W3C được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứa danh sách quyền truy cập của tài khoản ứng dụng."
+            explanation: "Sai. Quyền truy cập hay thông tin xác thực không bao giờ được đặt trong tracestate."
+          - id: "B"
+            answer: "Thay trace-id để định danh mọi span trong một request."
+            explanation: "Sai. Định danh chung của trace luôn nằm trong header traceparent; tracestate chỉ bổ sung dữ liệu phụ trợ theo vendor."
+          - id: "C"
+            answer: "Mang payload JSON của thông điệp giữa hai microservice."
+            explanation: "Sai. tracestate là danh sách cặp key=value ngắn gọn dạng text theo chuẩn W3C, không dùng để chứa payload nghiệp vụ JSON."
+          - id: "D"
+            answer: "Metadata riêng của vendor trong cùng trace khi truyền."
+            explanation: "Đúng. Header tracestate lưu các cặp key=value đặc thù của từng hệ thống/vendor tracing (ví dụ vị trí ưu tiên sampling hoặc tenant nội bộ của vendor) đi kèm traceparent."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Header baggage của W3C thường mang loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa riêng dùng để ký traceparent ở mọi service trong mesh."
+            explanation: "Sai. Không bao giờ truyền private key trong HTTP header baggage; traceparent cũng không có chữ ký dùng khóa này."
+          - id: "B"
+            answer: "Các cặp key-value được mang qua dịch vụ cùng trace."
+            explanation: "Đúng. W3C Baggage truyền tải các cặp key-value ngữ cảnh ứng dụng (như correlation metadata, feature flag, region) xuyên suốt các dịch vụ trong cùng luồng yêu cầu."
+          - id: "C"
+            answer: "Danh sách toàn bộ span đã xuất và duration từng span."
+            explanation: "Sai. Dữ liệu span hoàn chỉnh và duration được gửi out-of-band tới tracing backend/collector, không nhồi vào header baggage."
+          - id: "D"
+            answer: "Chứng thư TLS của gateway nhận request từ client."
+            explanation: "Sai. Chứng thư TLS được trao đổi ở tầng TLS handshake chứ không nằm trong header W3C baggage."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Một nhóm muốn đưa email khách hàng vào baggage để thuận tiện tìm trace. Đánh giá nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa email vào baggage an toàn như lưu trong kho bí mật nội bộ."
+            explanation: "Sai. Baggage được truyền trong HTTP/message headers qua nhiều dịch vụ và dễ bị ghi lại ở proxy, log hoặc telemetry."
+          - id: "B"
+            answer: "Chỉ cần đổi tên key thành user để không còn lộ dữ liệu."
+            explanation: "Sai. Đổi tên key không che giấu giá trị email thực tế bên trong header; dữ liệu cá nhân (PII) vẫn bị phát tán."
+          - id: "C"
+            answer: "Baggage được TLS của mọi hệ thống lưu log tự động ẩn đi."
+            explanation: "Sai. TLS chỉ mã hóa đường truyền giữa hai điểm cuối; khi proxy/dịch vụ giải mã để đọc header thì baggage hiển thị dạng plaintext và không tự động bị mask."
+          - id: "D"
+            answer: "Cần tránh thông tin nhạy cảm vì baggage có thể lan qua dịch vụ."
+            explanation: "Đúng. Baggage lan truyền tự động qua nhiều hop và có nguy cơ lọt sang dịch vụ bên thứ ba hoặc log; không nên đưa PII/bí mật (như email, token) vào baggage."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Một request có traceparent hợp lệ nhưng không có baggage header. Điều gì vẫn khả thi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không thể tạo child span vì baggage là bắt buộc của W3C."
+            explanation: "Sai. Baggage là tùy chọn hoàn toàn độc lập với W3C Trace Context; thiếu baggage không ảnh hưởng tới việc nối trace."
+          - id: "B"
+            answer: "Trace ID phải đổi khi request không kèm theo baggage."
+            explanation: "Sai. Trace ID lấy từ traceparent hợp lệ, hoàn toàn không cần đổi chỉ vì vắng mặt header baggage."
+          - id: "C"
+            answer: "Trace vẫn nối theo parent dù không có baggage header."
+            explanation: "Đúng. Chỉ cần traceparent hợp lệ, hệ thống extract được SpanContext cha để giữ nguyên trace ID và tạo child span nối đúng cây trace."
+          - id: "D"
+            answer: "Server phải hủy request HTTP vì thiếu metadata của client."
+            explanation: "Sai. Không có baggage header là tình huống bình thường khi không cần truyền cặp key-value bổ sung; request vẫn xử lý bình thường."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Một message có baggage business-region nhưng traceparent bị thiếu. Kết luận hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Baggage tự cung cấp trace-id hợp lệ cho mọi consumer."
+            explanation: "Sai. Header baggage chỉ mang các cặp key-value tùy ý của ứng dụng, không chứa trace-id hay parent-id theo cấu trúc traceparent."
+          - id: "B"
+            answer: "Consumer phải giả định span-id bằng giá trị business-region."
+            explanation: "Sai. Span ID bắt buộc phải là 16 ký tự hex (8 byte); không thể lấy chuỗi tùy ý như business-region làm span ID."
+          - id: "C"
+            answer: "Message broker luôn tạo lại traceparent từ baggage."
+            explanation: "Sai. Message broker không tự suy diễn ra traceparent từ nội dung baggage."
+          - id: "D"
+            answer: "Có thể đọc baggage nhưng không có remote parent span."
+            explanation: "Đúng. Vì W3CTraceContextPropagator và W3CBaggagePropagator tách biệt dữ liệu, consumer vẫn extract được Baggage vào Context nhưng SpanContext cha không hợp lệ nên sẽ bắt đầu root span mới."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Khi nhận traceparent chứa toàn số 0 cho trace-id, xử lý hợp lệ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ remote parent không hợp lệ; áp chính sách tạo trace."
+            explanation: "Đúng. Theo chuẩn W3C Trace Context, trace-id hoặc parent-id toàn số 0 là không hợp lệ; propagator phải bỏ qua giá trị lỗi này và tạo trace mới theo sampler."
+          - id: "B"
+            answer: "Tiếp tục dùng trace-id bằng không như một trace ID hợp lệ."
+            explanation: "Sai. Đặc tả W3C quy định rõ giá trị 32 số 0 (00000000000000000000000000000000) là invalid trace-id, không được sử dụng."
+          - id: "C"
+            answer: "Gộp request vào trace gần nhất tìm thấy trong bộ nhớ đệm."
+            explanation: "Sai. Tuyệt đối không gắn nhầm request hiện tại vào một trace ngẫu nhiên khác trước đó trong bộ nhớ."
+          - id: "D"
+            answer: "Suy ra trace ID từ địa chỉ IP nguồn của HTTP request."
+            explanation: "Sai. Trace ID phải là định danh ngẫu nhiên 16 byte tách biệt cho từng trace mới, không suy ra từ IP nguồn."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "OpenTelemetry Java Context, Thread Pool và MDC"
+    questions:
+      - index: 0
+        question: "Trong OpenTelemetry Java, Context.current() thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tập mọi span từng được exporter gửi đi trong tiến trình."
+            explanation: "Sai. Context.current() không lưu lịch sử các span đã export; nó chỉ giữ ngữ cảnh đang hoạt động hiện tại."
+          - id: "B"
+            answer: "Context đang gắn với luồng thực thi tại thời điểm gọi."
+            explanation: "Đúng. Context.current() truy xuất từ ContextStorage (mặc định dựa trên ThreadLocal) đối tượng Context đang được gắn vào thread hiện hành."
+          - id: "C"
+            answer: "Context mặc định được đồng bộ toàn cục giữa mọi thread."
+            explanation: "Sai. Ngữ cảnh gắn theo từng luồng thực thi độc lập, không dùng chung toàn cục cho mọi thread đồng thời."
+          - id: "D"
+            answer: "Danh sách HTTP header do server lưu cho request cuối."
+            explanation: "Sai. Context lưu các khóa bất biến như Span hiện tại hoặc Baggage trong bộ nhớ JVM, không phải danh sách HTTP header thô của request cuối."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi Java gọi span.makeCurrent() và nhận một Scope, thao tác nào cần thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ Scope mở đến khi JVM kết thúc để trace không bị mất."
+            explanation: "Sai. Giữ Scope mở mãi sẽ gây rò rỉ context (context leak) cho các công việc sau chạy trên cùng thread đó."
+          - id: "B"
+            answer: "Chỉ gọi span.end() và để Scope tự đóng trong thread pool."
+            explanation: "Sai. span.end() chỉ ghi nhận thời điểm kết thúc span chứ không đóng Scope hay khôi phục lại Context trước đó."
+          - id: "C"
+            answer: "Đóng Context toàn cục thay vì Scope của vùng xử lý."
+            explanation: "Sai. Context là đối tượng bất biến (immutable) không có phương thức close(); chỉ có Scope (AutoCloseable) mới đóng được."
+          - id: "D"
+            answer: "Đóng Scope khi ra khỏi khối để phục hồi Context trước."
+            explanation: "Đúng. Dùng try (Scope scope = span.makeCurrent()) đảm bảo scope.close() được gọi trong mọi trường hợp để trả thread về đúng Context trước khi gắn span."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Tạo Span mới và muốn Span.current() trả về nó trong khối code. Cách nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi startSpan là đủ cho mọi thread nhận span hiện hành."
+            explanation: "Sai. startSpan() chỉ khởi tạo và bắt đầu đo span; nó chưa gắn span đó vào ContextStorage của thread hiện tại."
+          - id: "B"
+            answer: "Dùng makeCurrent trong Scope bao quanh khối cần trace."
+            explanation: "Đúng. Cần gọi span.makeCurrent() trong khối try-with-resources để Span.current() trả về span mới trong phạm vi thực thi đó rồi tự khôi phục khi thoát."
+          - id: "C"
+            answer: "Chỉ đổi tên span bằng setAttribute trước khi ghi log."
+            explanation: "Sai. setAttribute() chỉ thêm thuộc tính mô tả vào span, không làm span trở thành current span trên thread."
+          - id: "D"
+            answer: "Gọi export ngay để thay đổi span hiện hành của thread."
+            explanation: "Sai. Exporter chạy ở khâu xuất dữ liệu khi span kết thúc, không phải API gắn span vào Context hiện hành."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong Java, muốn child span có parent đã biết nhưng không tự gắn parent làm current. Dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn setNoParent để mọi child vẫn dùng trace ID cũ."
+            explanation: "Sai. setNoParent() cắt đứt quan hệ cha-con và bắt đầu một root trace ID hoàn toàn mới."
+          - id: "B"
+            answer: "Đổi span name thành traceparent trước khi startSpan."
+            explanation: "Sai. Đặt tên span không thiết lập được quan hệ parent-child trong cây trace."
+          - id: "C"
+            answer: "Ghi parent span ID vào MDC thay cho Context của OTel."
+            explanation: "Sai. MDC chỉ phục vụ logging framework (SLF4J/Logback), SpanBuilder của OpenTelemetry không đọc MDC để dựng quan hệ parent."
+          - id: "D"
+            answer: "Dùng SpanBuilder.setParent với Context chứa span cha."
+            explanation: "Đúng. tracer.spanBuilder(...).setParent(parentContext).startSpan() cho phép chỉ định tường minh Context chứa span cha mà không cần gắn parent đó làm current trên thread."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Đưa Runnable vào Executor từ thread request, điều gì xảy ra với Context của OpenTelemetry theo mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Context luôn tự đi theo Runnable nhờ Executor của JDK."
+            explanation: "Sai. Executor chuẩn của JDK không nhận biết OpenTelemetry Context để tự sao chép qua ranh giới thread."
+          - id: "B"
+            answer: "Mọi worker thread cùng nhìn Context.current của thread gửi."
+            explanation: "Sai. Vì Context.current() lưu theo thread (ThreadLocal), worker thread khác không tự nhìn thấy Context của thread gọi submit."
+          - id: "C"
+            answer: "Executor không tự giữ Context; cần tự capture/restore."
+            explanation: "Đúng. Khi chuyển sang thread khác trong Executor (nếu chưa bọc Executor hoặc chưa dùng Java agent tự động instrument), Context sẽ bị mất trừ khi dùng Context.taskWrapping(executor) hoặc Context.current().wrap(runnable)."
+          - id: "D"
+            answer: "Context tự được lưu bền vào queue khi submit Runnable."
+            explanation: "Sai. Hàng đợi tác vụ của Executor chỉ giữ tham chiếu Runnable/Callable thông thường, không tự đính kèm OpenTelemetry Context."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Để giữ trace parent của một Runnable qua Executor, cách xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy Context.current lần đầu trong worker rồi coi là parent."
+            explanation: "Sai. Khi worker bắt đầu chạy task mà chưa wrap, Context.current() của worker thường là rỗng (Context.root()) hoặc chứa ngữ cảnh sót lại từ task khác."
+          - id: "B"
+            answer: "Gắn cùng một static Scope cho toàn bộ thread của Executor."
+            explanation: "Sai. Dùng chung một static Scope sẽ làm mọi request chạy đồng thời bị trộn lẫn vào cùng một trace ID."
+          - id: "C"
+            answer: "Chờ job hoàn tất mới đọc span hiện hành ở thread gọi."
+            explanation: "Sai. Việc đợi job xong mới đọc span ở thread gọi không giúp tạo child span hoặc ghi log đúng trace ID bên trong quá trình chạy bất đồng bộ."
+          - id: "D"
+            answer: "Capture Context lúc submit rồi attach khi worker chạy."
+            explanation: "Đúng. Bọc tác vụ (như Context.current().wrap(runnable)) chụp Context tại thời điểm submit, sau đó gọi makeCurrent() lúc worker thực thi và đóng Scope trong finally."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Một pool thread tái sử dụng thread giữa hai request. Quên đóng Scope có hậu quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Executor lập tức tạo thread mới nên Context không thể rò."
+            explanation: "Sai. Thread pool tái sử dụng chính các worker thread đang rảnh chứ không tự hủy và tạo mới thread vì quên đóng Scope."
+          - id: "B"
+            answer: "Trace ID của mọi request vẫn tách biệt nhờ HTTP port."
+            explanation: "Sai. ThreadLocal lưu trong bộ nhớ thread JVM hoàn toàn không phân tách theo cổng mạng HTTP."
+          - id: "C"
+            answer: "Task sau có thể dùng nhầm Context còn lại từ task trước."
+            explanation: "Đúng. Nếu Scope không được đóng, Context cũ vẫn dính lại trên worker thread; task kế tiếp chạy trên thread đó sẽ kế thừa nhầm parent span/trace ID hoặc baggage của request trước."
+          - id: "D"
+            answer: "MDC tự loại bỏ Context OpenTelemetry còn mở trong thread."
+            explanation: "Sai. MDC không quản lý vòng đời hay dọn dẹp ContextStorage của OpenTelemetry."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Vì sao InheritableThreadLocal không giải quyết đáng tin cậy truyền trace context trong thread pool?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thread pool tái sử dụng thread, không inherit mỗi lần submit."
+            explanation: "Đúng. InheritableThreadLocal chỉ sao chép giá trị một lần tại thời điểm new Thread(); các worker trong pool đã được tạo từ trước và dùng lại cho nhiều task khác nhau."
+          - id: "B"
+            answer: "Mọi task đều tạo thread con mới sau khi nhận parent context."
+            explanation: "Sai. Đặc trưng của thread pool là tránh chi phí tạo thread mới cho từng task."
+          - id: "C"
+            answer: "Thread pool bảo đảm inherit lại giá trị ở mỗi lần submit."
+            explanation: "Sai. Cơ chế submit task vào queue của ExecutorService không kích hoạt lại sự kế thừa của InheritableThreadLocal."
+          - id: "D"
+            answer: "Context OpenTelemetry được lưu trong DNS thay vì thread."
+            explanation: "Sai. Context được lưu trong bộ nhớ tiến trình theo luồng thực thi (ContextStorage), không liên quan gì đến DNS."
+        correctAnswerId: "A"
+      - index: 8
+        question: "MDC trong ứng dụng Java thường phục vụ nhu cầu nào về observability?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn metadata như trace_id vào log của thread xử lý."
+            explanation: "Đúng. Mapped Diagnostic Context (MDC) của SLF4J/Logback/Log4j2 lưu cặp key-value theo thread để appender tự động chèn trace_id, span_id hay request_id vào mỗi dòng log."
+          - id: "B"
+            answer: "Lưu cây span đầy đủ để collector xây lại trace sau lỗi."
+            explanation: "Sai. Cây span và dữ liệu timing được SDK tracing lưu và gửi qua SpanExporter, không dùng MDC để lưu cấu trúc span."
+          - id: "C"
+            answer: "Truyền baggage trực tiếp thành HTTP header cho client."
+            explanation: "Sai. MDC chỉ là ngữ cảnh logging cục bộ trong tiến trình Java, không đóng vai trò HTTP propagator ra ngoài mạng."
+          - id: "D"
+            answer: "Tự thực thi sampling trên mọi span trước khi exporter gửi."
+            explanation: "Sai. Quyết định sampling do Sampler của TracerProvider thực hiện, không liên quan đến MDC."
+        correctAnswerId: "A"
+      - index: 9
+        question: "MDC có tự động tương đương OpenTelemetry Context không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; mọi thay đổi Context.current lập tức sửa MDC ở mọi JVM."
+            explanation: "Sai. OpenTelemetry Context và SLF4J MDC là hai cơ chế ThreadLocal độc lập nếu không cài instrumentation hoặc bridge đồng bộ."
+          - id: "B"
+            answer: "Cần bridge/instrumentation để map trace IDs vào MDC."
+            explanation: "Đúng. Để dòng log đọc được trace_id/span_id từ OpenTelemetry, cần dùng OpenTelemetry Java agent/logging instrumentation (hoặc wrapper ContextStorage) để đồng bộ hai bên."
+          - id: "C"
+            answer: "Có; MDC tự inject traceparent ra mọi HTTP request."
+            explanation: "Sai. MDC không có cơ chế tự inject header traceparent vào các HTTP client."
+          - id: "D"
+            answer: "Không; MDC chỉ hoạt động khi đã bật một distributed tracer."
+            explanation: "Sai. MDC là tính năng có sẵn của thư viện logging Java (SLF4J/Logback/Log4j2), dùng được hoàn toàn độc lập ngay cả khi không bật distributed tracer."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Worker đặt MDC trace_id từ request A rồi xử lý request B trên cùng thread. Biện pháp nào tránh lẫn log?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khôi phục MDC trong finally sau khi xử lý request."
+            explanation: "Đúng. Lưu trạng thái MDC ban đầu (hoặc xóa các khóa đã đặt) trong khối finally hoặc dùng MDC.MDCCloseable bảo đảm thread sạch sẽ trước khi quay về pool phục vụ request B."
+          - id: "B"
+            answer: "Giữ MDC từ A để mọi request dùng cùng correlation ID."
+            explanation: "Sai. Dùng chung ID của request A cho request B sẽ làm log của hai khách hàng khác nhau bị gán sai cùng một trace."
+          - id: "C"
+            answer: "Thay tên thread bằng trace ID nhưng không dọn MDC."
+            explanation: "Sai. Đổi tên thread không xóa các cặp key-value đang nằm trong MDC map, nên log vẫn in ra trace_id cũ của request A."
+          - id: "D"
+            answer: "Tắt ghi log trong B thay cho phục hồi context."
+            explanation: "Sai. Tắt log sẽ làm mất toàn bộ khả năng theo dõi và debug cho request B."
+        correctAnswerId: "A"
+      - index: 11
+        question: "Trong một hàm lồng nhau tạm đặt thêm trường MDC, cách cleanup nào ít gây hỏng context cha?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MDC.clear vô điều kiện rồi mất hết field đang dùng của cha."
+            explanation: "Sai. Gọi MDC.clear() sẽ xóa sạch cả trace_id, user_id hay các trường khác mà hàm cha bên ngoài vẫn đang cần dùng sau khi hàm con trả về."
+          - id: "B"
+            answer: "Tăng log level lên DEBUG để tự xóa các khóa dư thừa."
+            explanation: "Sai. Mức log level chỉ lọc độ chi tiết thông điệp ghi ra chứ không chỉnh sửa hay dọn dẹp dữ liệu trong MDC."
+          - id: "C"
+            answer: "Thay toàn bộ context cha bằng map rỗng sau hàm lồng."
+            explanation: "Sai. Gán map rỗng gây hiệu ứng tương tự MDC.clear(), làm mất toàn bộ ngữ cảnh log của hàm cha."
+          - id: "D"
+            answer: "Lưu giá trị trước đó và khôi phục khi rời phạm vi lồng."
+            explanation: "Đúng. Lưu giá trị cũ của key (hoặc snapshot MDC.getCopyOfContextMap()) trước khi ghi đè, rồi khôi phục lại giá trị cũ (hoặc remove nếu trước đó null) trong khối finally."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Bất đồng bộ với CompletableFuture và Project Reactor"
+    questions:
+      - index: 0
+        question: "CompletableFuture.supplyAsync dùng executor khác. Muốn span trong lambda liên kết request gốc, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Capture Context trước submit, attach vào lambda khi chạy."
+            explanation: "Đúng. Cần chụp Context (hoặc dùng Context.taskWrapping(executor)) ở luồng gọi trước khi gọi supplyAsync, sau đó makeCurrent() bên trong lambda và đóng Scope khi kết thúc."
+          - id: "B"
+            answer: "Lấy Span.current bên trong worker mà không truyền thêm gì."
+            explanation: "Sai. Worker thread của ForkJoinPool hoặc Executor tùy chỉnh không tự mang Span.current() của luồng request gốc."
+          - id: "C"
+            answer: "Đợi Future hoàn thành rồi đổi parent của span đã export."
+            explanation: "Sai. Parent của span phải được xác định trước lúc startSpan(); sau khi span kết thúc và export thì không thể sửa parent."
+          - id: "D"
+            answer: "Ghi traceparent vào tên CompletableFuture để JDK tự đọc."
+            explanation: "Sai. CompletableFuture của JDK không có thuộc tính tên để tự động phân tích hay lan truyền header traceparent."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với thenApplyAsync trong chuỗi CompletableFuture, điều gì cần chú ý về context?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Callback luôn chạy trong thread tạo future và giữ Scope gốc."
+            explanation: "Sai. Các phương thức *Async (như thenApplyAsync) lập lịch thực thi callback trên ForkJoinPool.commonPool() hoặc executor chỉ định, tách khỏi thread ban đầu."
+          - id: "B"
+            answer: "CompletionStage sẽ tự gửi W3C header cho mọi callback."
+            explanation: "Sai. CompletionStage là API xử lý bất đồng bộ trong bộ nhớ JVM, không dùng W3C HTTP headers để truyền context."
+          - id: "C"
+            answer: "Callback có thể đổi thread, cần propagate Context vào nó."
+            explanation: "Đúng. Vì thenApplyAsync có thể chạy trên một thread khác (và chạy muộn hơn sau khi Scope ở thread chính đã đóng), cần wrap executor hoặc capture/restore Context cho từng stage bất đồng bộ."
+          - id: "D"
+            answer: "thenApplyAsync chỉ chạy sau khi parent span được exporter nhận."
+            explanation: "Sai. Thời điểm chạy của thenApplyAsync phụ thuộc vào việc stage trước hoàn tất chứ không chờ exporter gửi span."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi wrapper Runnable capture Context, thời điểm nào thường đúng để chụp Context?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lúc worker bắt đầu chạy và chưa attach bất kỳ parent nào."
+            explanation: "Sai. Lúc worker bắt đầu chạy thì ngữ cảnh của thread gọi đã không còn ở đó; chụp lúc này chỉ lấy được Context rỗng hoặc Context rác."
+          - id: "B"
+            answer: "Lúc đăng ký hoặc submit task ở luồng có parent hợp lệ."
+            explanation: "Đúng. Phải gọi Context.current() ngay tại thời điểm khởi tạo wrapper/submit task trên luồng gốc đang giữ parent hợp lệ, lưu tham chiếu vào closure rồi mới attach khi task chạy."
+          - id: "C"
+            answer: "Sau khi callback trả kết quả và Scope đã đóng hoàn toàn."
+            explanation: "Sai. Sau khi callback chạy xong và đóng Scope thì việc chụp Context không còn tác dụng gì cho thân tác vụ."
+          - id: "D"
+            answer: "Khi ứng dụng shutdown rồi mới gắn trace-id vào Runnable."
+            explanation: "Sai. Lúc ứng dụng tắt thì tác vụ đã kết thúc hoặc bị hủy, không còn ý nghĩa theo dõi ngữ cảnh."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong Project Reactor, Reactor Context khác ThreadLocal chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó luôn là một biến static chung giữa tất cả subscriber."
+            explanation: "Sai. Mỗi luồng đăng ký (Subscription) mang một bản sao Reactor Context bất biến riêng biệt, không dùng chung static giữa các request."
+          - id: "B"
+            answer: "Nó tự lưu trong HTTP cookie của từng request đi qua WebFlux."
+            explanation: "Sai. Reactor Context là cấu trúc dữ liệu nội bộ đi cùng chuỗi reactive trong bộ nhớ JVM, không tự ghi vào HTTP cookie."
+          - id: "C"
+            answer: "Context đi theo subscriber qua các operator Reactor."
+            explanation: "Đúng. Reactor Context gắn liền với từng Subscription và truyền ngược từ downstream lên upstream khi subscribe, nên không bị mất khi tín hiệu nhảy giữa các thread."
+          - id: "D"
+            answer: "Nó chỉ hoạt động với Mono và không hỗ trợ Flux."
+            explanation: "Sai. Reactor Context là tính năng cốt lõi của CoreSubscriber nên hỗ trợ đầy đủ cho cả Mono và Flux."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Operator contextWrite của Reactor dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi biến môi trường JVM cho toàn bộ worker thread của pool."
+            explanation: "Sai. contextWrite chỉ tạo bản sao Context mới cho chuỗi reactive tương ứng, không tác động tới biến môi trường hay toàn bộ worker pool."
+          - id: "B"
+            answer: "Cập nhật Context mà upstream operators có thể thấy."
+            explanation: "Đúng. Trong Reactor, dữ liệu đi từ trên xuống nhưng Context được truyền từ dưới (subscriber) lên trên; do đó contextWrite cập nhật Context để các operator nằm phía trên (upstream) đọc được."
+          - id: "C"
+            answer: "Tự export mọi Span ở mỗi lần onNext không cần instrument."
+            explanation: "Sai. contextWrite chỉ ghi cặp key-value vào Reactor Context, không tự tạo hay export OpenTelemetry Span."
+          - id: "D"
+            answer: "Thay tên topic Kafka cho tất cả publisher liên quan."
+            explanation: "Sai. contextWrite không sửa cấu hình topic Kafka hay tham số kết nối của publisher."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một luồng Reactor đổi scheduler qua publishOn. Vì sao dựa riêng vào ThreadLocal dễ sai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "publishOn luôn khóa toàn bộ chuỗi vào thread request gốc."
+            explanation: "Sai. Ngược lại, publishOn chuyển các tín hiệu downstream (onNext, onError, onComplete) sang thực thi trên thread của Scheduler mới."
+          - id: "B"
+            answer: "Scheduler khác thread khiến ThreadLocal không theo signal."
+            explanation: "Đúng. Sau publishOn, các operator phía sau chạy trên một worker thread khác; biến ThreadLocal gắn ở thread trước đó không tự đi theo luồng reactive."
+          - id: "C"
+            answer: "ThreadLocal tự di chuyển cùng tín hiệu onNext qua mọi thread."
+            explanation: "Sai. ThreadLocal của JDK gắn chặt với một Thread cụ thể, không tự di chuyển theo tín hiệu Reactor trừ khi có cơ chế hook/propagation như Micrometer Context Propagation."
+          - id: "D"
+            answer: "Reactor Context bị xóa ngay khi publisher chuyển scheduler."
+            explanation: "Sai. Chính Reactor Context (khác với ThreadLocal) mới giữ nguyên được qua các lần chuyển đổi Scheduler."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Dùng Reactor với OpenTelemetry Java mà không cấu hình bridge/hook. Nhận định nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reactor luôn đồng bộ MDC và Scope cho mọi onNext tự động."
+            explanation: "Sai. Bản thân Project Reactor không tự động hiểu OpenTelemetry Context hay đồng bộ SLF4J MDC nếu thiếu thư viện bridge (như context-propagation / Hooks.enableAutomaticContextPropagation hoặc OTel Reactor instrumentation)."
+          - id: "B"
+            answer: "Mọi span trở thành root span ngay khi gặp contextWrite."
+            explanation: "Sai. contextWrite không biến các span thành root span; span chỉ trở thành root span khi không có parent context được truyền và attach."
+          - id: "C"
+            answer: "Không mặc định lan truyền OTel Context qua mọi operator."
+            explanation: "Đúng. Nếu không cấu hình OTel Reactor instrumentation hoặc Micrometer Context Propagation hooks, OTel Context (dựa trên ThreadLocal) sẽ không tự lan truyền khi chuỗi Reactor chuyển thread."
+          - id: "D"
+            answer: "Gọi block() một lần đủ để mọi callback khôi phục Context."
+            explanation: "Sai. block() chỉ chặn thread gọi chờ kết quả và không khôi phục ThreadLocal Context cho các operator bất đồng bộ chạy trên scheduler khác (chưa kể không được gọi trong luồng non-blocking)."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Truyền ngữ cảnh qua HTTP, gRPC và Messaging"
+    questions:
+      - index: 0
+        question: "Client Java gọi HTTP service B từ span hiện hành. Khi nào cần inject trace context?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trước khi gửi HTTP request, ghi context vào outgoing headers."
+            explanation: "Đúng. Client phải dùng TextMapPropagator.inject() (chứa Context của client span hiện tại) để ghi traceparent/baggage vào outgoing HTTP headers trước khi gửi request đi."
+          - id: "B"
+            answer: "Sau khi nhận HTTP response, ghi traceparent vào body."
+            explanation: "Sai. Khi đã nhận response thì service B đã xử lý xong; B cần nhận traceparent ngay lúc request được gửi tới."
+          - id: "C"
+            answer: "Trước khi mở TCP socket, ghi span-id vào DNS cache."
+            explanation: "Sai. DNS cache chỉ phân giải tên miền thành IP, không mang thông tin trace context của từng request."
+          - id: "D"
+            answer: "Sau khi exporter xác nhận span đã lưu tại collector."
+            explanation: "Sai. Quá trình export diễn ra bất đồng bộ sau khi span kết thúc, không phải thời điểm truyền context cho downstream."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Service B nhận HTTP headers có traceparent. Bước nào cho child/server span đúng parent?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo root span mới và chỉ copy header vào MDC để đối chiếu."
+            explanation: "Sai. Tạo root span mới sẽ sinh trace ID khác với service A, làm đứt đoạn cây distributed trace."
+          - id: "B"
+            answer: "Xóa traceparent để sampling của B luôn độc lập với A."
+            explanation: "Sai. Xóa traceparent sẽ phá hủy hoàn toàn mối liên kết giữa hai dịch vụ trong cùng trace."
+          - id: "C"
+            answer: "Dùng HTTP method làm trace ID của server span mới."
+            explanation: "Sai. Trace ID phải là định danh 16-byte từ traceparent đã extract, không phải chuỗi HTTP method."
+          - id: "D"
+            answer: "Extract headers rồi dùng Context ấy làm parent span."
+            explanation: "Đúng. Service B dùng TextMapPropagator.extract() để lấy remote SpanContext và Baggage từ incoming headers, sau đó truyền Context đó vào setParent(...) khi tạo server span."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong OpenTelemetry Java, TextMapPropagator dùng chung với thành phần nào để inject qua HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một carrier headers cùng setter ghi giá trị vào carrier."
+            explanation: "Đúng. Phương thức propagator.inject(context, carrier, setter) nhận một carrier (như HttpHeaders/RequestBuilder) và TextMapSetter biết cách đặt cặp key-value header vào carrier đó."
+          - id: "B"
+            answer: "Một SpanExporter và processor để sửa header sau khi gửi."
+            explanation: "Sai. SpanExporter và SpanProcessor xử lý dữ liệu span nội bộ gửi về collector, không sửa HTTP header của request."
+          - id: "C"
+            answer: "Một tracer provider để thay toàn bộ giá trị trên DNS."
+            explanation: "Sai. TracerProvider quản lý Tracer và xuất span, không liên quan đến DNS."
+          - id: "D"
+            answer: "Một reader của log file để chụp span trước mỗi request."
+            explanation: "Sai. Propagator thao tác trực tiếp trên Context và carrier trong bộ nhớ trước khi gửi request, không đọc file log."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu phía B không nhận traceparent hợp lệ từ A, cách tạo trace phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo child span với parent ID bằng toàn số 0 để nối trace."
+            explanation: "Sai. Không được gắn parent ID toàn số 0 làm remote parent; khi không có parent hợp lệ thì đây là một root span."
+          - id: "B"
+            answer: "Khởi tạo root span cho request theo chính sách instrumentation."
+            explanation: "Đúng. Khi extract() không tìm thấy remote parent hợp lệ, B sẽ bắt đầu một trace mới (tạo root server span với trace ID mới) theo cấu hình Sampler hiện hành."
+          - id: "C"
+            answer: "Lấy trace ID của request B trước đó từ MDC trong worker."
+            explanation: "Sai. Lấy trace ID còn sót của request trước là lỗi context leak nghiêm trọng, làm trộn dữ liệu giữa hai request."
+          - id: "D"
+            answer: "Bỏ ghi span vì không thể dựng trace mới khi thiếu header."
+            explanation: "Sai. Dịch vụ ở biên (như API gateway hoặc khi client ngoài không gửi traceparent) vẫn phải khởi tạo trace mới bình thường."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Hai dịch vụ có trace ID khác nhau dù gọi HTTP liên tiếp. Đầu tiên nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra inject/extract header và propagator cả hai bên."
+            explanation: "Đúng. Nguyên nhân phổ biến nhất khiến trace bị tách làm đôi là một bên quên inject/extract, proxy trung gian lọc mất header, hoặc hai bên cấu hình sai chuẩn propagator (ví dụ W3C vs B3)."
+          - id: "B"
+            answer: "Đổi sampling rate trước khi kiểm tra các HTTP header."
+            explanation: "Sai. Sampling rate quyết định có xuất span hay không, chứ không làm hai dịch vụ sinh ra hai trace ID khác nhau khi header truyền đúng."
+          - id: "C"
+            answer: "Tăng retention collector để đồng nhất ID ở hai dịch vụ."
+            explanation: "Sai. Thời gian lưu trữ trên collector không làm thay đổi giá trị trace ID đã được sinh ra ở từng dịch vụ."
+          - id: "D"
+            answer: "Đổi hostname của B để OpenTelemetry cấp lại trace ID cũ."
+            explanation: "Sai. Trace ID được truyền qua HTTP header (traceparent), không phụ thuộc vào hostname của máy đích."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi tạo OpenTelemetry SDK Java muốn hỗ trợ W3C Trace Context cùng Baggage. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép W3CTraceContext với W3CBaggage qua composite."
+            explanation: "Đúng. Dùng ContextPropagators.create(TextMapPropagator.composite(W3CTraceContextPropagator.getInstance(), W3CBaggagePropagator.getInstance())) giúp inject/extract đồng thời cả traceparent/tracestate và baggage."
+          - id: "B"
+            answer: "Khai báo logger MDC rồi bỏ cấu hình propagator."
+            explanation: "Sai. Logger MDC không tự truyền header traceparent hay baggage qua ranh giới mạng."
+          - id: "C"
+            answer: "Bật SpanExporter rồi giả định nó inject mọi HTTP call."
+            explanation: "Sai. SpanExporter chỉ gửi span về collector; nếu không cấu hình TextMapPropagator thì mặc định SDK là noop propagator (không truyền header)."
+          - id: "D"
+            answer: "Dùng một sampler ParentBased thay cho các propagator."
+            explanation: "Sai. Sampler chỉ quyết định có ghi nhận span hay không dựa trên parent đã extract được, không thay thế nhiệm vụ inject/extract của propagator."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Ứng dụng gRPC qua HTTP/2 cần truyền trace context qua đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Qua tên file .proto mà hai phía đã biên dịch từ schema."
+            explanation: "Sai. File .proto là định nghĩa schema tĩnh khi biên dịch, không mang context động theo từng lời gọi RPC."
+          - id: "B"
+            answer: "Qua cấu hình thread pool của server mà không kèm headers."
+            explanation: "Sai. Thread pool là cấu trúc cục bộ bên phía server, không truyền dữ liệu qua kết nối mạng từ client tới server."
+          - id: "C"
+            answer: "Qua DNS TXT record dùng chung cho toàn bộ lời gọi gRPC."
+            explanation: "Sai. Bản ghi DNS TXT không mang thông tin trace ID riêng của từng RPC request."
+          - id: "D"
+            answer: "Qua metadata của lời gọi theo cơ chế propagator tương ứng."
+            explanation: "Đúng. Trong gRPC (trên HTTP/2), trace context được inject/extract qua gRPC Metadata (tương ứng HTTP/2 headers) thông qua ClientInterceptor và ServerInterceptor."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Producer đẩy message vào broker; muốn consumer tiếp tục trace. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi trace ID vào log của producer rồi bỏ metadata."
+            explanation: "Sai. Consumer không đọc file log của producer để tiếp nối trace; thông tin phải đi theo từng message."
+          - id: "B"
+            answer: "Chờ consumer tự đọc Span.current của thread producer."
+            explanation: "Sai. Producer và consumer chạy ở hai tiến trình khác nhau (hoặc tách biệt hoàn toàn qua broker), không dùng chung JVM hay Span.current()."
+          - id: "C"
+            answer: "Inject trace context vào message headers/properties."
+            explanation: "Đúng. Producer dùng TextMapPropagator.inject() để ghi traceparent/baggage vào headers hoặc properties của message (như Kafka RecordHeaders, AMQP headers) trước khi gửi."
+          - id: "D"
+            answer: "Gắn span-id vào tên topic để tất cả message cùng dùng."
+            explanation: "Sai. Tên topic dùng để định tuyến luồng sự kiện chung, không thể tạo mới theo từng span-id của mỗi message."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Consumer nhận message có trace headers. Muốn dựng context phù hợp, thao tác nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc HTTP response header của broker để lấy traceparent."
+            explanation: "Sai. Metadata của từng bản tin nằm trong headers/properties của chính message nhận được, không nằm trong HTTP response của broker."
+          - id: "B"
+            answer: "Extract metadata của message trước khi tạo processing span."
+            explanation: "Đúng. Consumer dùng TextMapPropagator.extract() đọc từ message headers với TextMapGetter, rồi dùng Context thu được làm parent (hoặc span link) khi khởi tạo processing span."
+          - id: "C"
+            answer: "Tạo server root span rồi thay nó bằng trace của message sau."
+            explanation: "Sai. Sau khi span đã start thì không thể thay thế trace ID hoặc parent của nó."
+          - id: "D"
+            answer: "Ghi trace ID vào MDC nhưng bỏ qua parent của processing span."
+            explanation: "Sai. Chỉ ghi MDC sẽ giúp log có ID nhưng cây span trên tracing backend vẫn bị đứt kết nối với producer."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Một consumer xử lý batch từ nhiều message thuộc các trace nguồn khác nhau. Cách biểu diễn quan hệ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn một trace ID rồi ép mọi nguồn vào cùng trace đó."
+            explanation: "Sai. Mỗi span chỉ có thể thuộc về một trace ID và tối đa một parent duy nhất; ép mọi nguồn vào một trace làm mất liên kết với các trace gốc còn lại."
+          - id: "B"
+            answer: "Dùng một parent span giả cho các message từ mọi tenant."
+            explanation: "Sai. Tạo parent span giả không nối được batch consumer với từng producer span nguồn thực tế."
+          - id: "C"
+            answer: "Liên kết xử lý batch bằng span links tới từng nguồn."
+            explanation: "Đúng. Theo chuẩn OpenTelemetry, khi một batch processing span xử lý đồng thời nhiều message từ các trace khác nhau, dùng SpanBuilder.addLink(producerSpanContext) để liên kết tới từng nguồn."
+          - id: "D"
+            answer: "Bỏ liên kết tới message vì batch không thể có tracing."
+            explanation: "Sai. Hệ thống batch hoàn toàn hỗ trợ tracing thông qua cơ chế Span Links."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Trong hệ thống queue có thời gian chờ dài, vì sao span links có thể hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liên kết nguồn bất đồng bộ nhưng không ép quan hệ parent."
+            explanation: "Đúng. Khi thông điệp nằm trong hàng đợi rất lâu hoặc tách hẳn vòng đời xử lý, dùng Span Link giữ được mối liên hệ nhân quả với producer mà không làm cây trace gốc bị kéo dài bất thường hay lệch cấu trúc parent-child."
+          - id: "B"
+            answer: "Đảm bảo message luôn được xử lý đúng một lần ở broker."
+            explanation: "Sai. Span links là cơ chế mô hình hóa dữ liệu quan sát, không cung cấp ngữ nghĩa giao nhận exactly-once cho message broker."
+          - id: "C"
+            answer: "Thay access control giữa consumer và queue theo trace ID."
+            explanation: "Sai. Tracing và span links không có chức năng xác thực hay kiểm soát quyền truy cập vào queue."
+          - id: "D"
+            answer: "Bỏ yêu cầu gửi context qua headers khi trace bị sampling."
+            explanation: "Sai. Consumer vẫn phải extract được SpanContext từ message headers thì mới có thông tin để tạo Span Link trỏ về producer."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Log Correlation, bảo mật Baggage và kiểm thử rò rỉ"
+    questions:
+      - index: 0
+        question: "Trong distributed trace, log correlation tốt nhất dựa vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Log chỉ cần timestamp vì mọi server có cùng múi giờ."
+            explanation: "Sai. Khi hệ thống có hàng nghìn request đồng thời và clock có thể lệch nhẹ, timestamp không đủ để tách riêng các dòng log thuộc cùng một giao dịch."
+          - id: "B"
+            answer: "Log dùng tên thread làm định danh duy nhất toàn hệ thống."
+            explanation: "Sai. Tên thread chỉ có ý nghĩa cục bộ trong một JVM và một thread lại phục vụ nhiều request khác nhau qua thread pool."
+          - id: "C"
+            answer: "Log ghi trace_id và span_id từ context đang hoạt động."
+            explanation: "Đúng. Khi mỗi dòng log mang trace_id và span_id trích xuất từ Context/MDC đang gắn với luồng xử lý, công cụ observability có thể lọc toàn bộ log theo trace và nhảy thẳng từ span sang log."
+          - id: "D"
+            answer: "Log gắn IP server thay cho mọi thông tin về span."
+            explanation: "Sai. IP server chỉ xác định máy chạy tiến trình chứ không phân biệt được các request đồng thời trên máy đó."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Nếu parent span không được sample, kết luận nào về traceparent là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Traceparent không thể truyền khi sampled bit bằng số 0."
+            explanation: "Sai. Khi unsampled (sampled bit = 00), traceparent vẫn hợp lệ và vẫn được truyền bình thường để duy trì trace ID và thông báo quyết định sampling của upstream."
+          - id: "B"
+            answer: "Mọi downstream span chắc chắn sẽ được exporter gửi đi."
+            explanation: "Sai. Với sampler mặc định như ParentBased, khi parent có bit sampled=0 thì các downstream span cũng thường không được sample để export."
+          - id: "C"
+            answer: "Context có thể vẫn được truyền dù span không được export."
+            explanation: "Đúng. Ngay cả với non-recording/unsampled span, SpanContext (gồm trace_id, span_id, flags=00) vẫn được inject và truyền qua traceparent, giúp log correlation và tail-sampling/override phía dưới vẫn hoạt động."
+          - id: "D"
+            answer: "Trace ID phải lập tức đổi khi một child span không sample."
+            explanation: "Sai. Quyết định không sample không làm thay đổi trace ID của giao dịch."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Baggage chứa tenant_id được nhận từ request công cộng. Tại sao không nên dùng nó trực tiếp để phân quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Baggage tự được CA ký nên phù hợp để xác định toàn bộ quyền."
+            explanation: "Sai. Header W3C baggage chỉ là văn bản thuần key-value, không có chữ ký số hay chứng thực từ CA."
+          - id: "B"
+            answer: "Đổi tên baggage key có thể bảo đảm danh tính tenant hợp lệ."
+            explanation: "Sai. Dù dùng tên khóa nào, giá trị từ HTTP header bên ngoài vẫn có thể bị client giả mạo nếu không bị strip ở biên."
+          - id: "C"
+            answer: "Có trace ID hợp lệ thì tenant trong baggage đã được xác minh."
+            explanation: "Sai. traceparent hợp lệ không chứng minh độ tin cậy hay tính xác thực của các cặp giá trị trong baggage."
+          - id: "D"
+            answer: "Baggage không được xác thực, cần kiểm quyền từ nguồn tin cậy."
+            explanation: "Đúng. Client bên ngoài có thể tự chèn hoặc sửa đổi header baggage; phân quyền luôn phải dựa vào token đã xác thực (như JWT đã verify chữ ký) hoặc ngữ cảnh bảo mật nội bộ đáng tin cậy."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi chuyển tiếp request sang đối tác ngoài tổ chức, xử lý baggage nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mọi baggage nhận được để giữ đầy đủ log của người dùng."
+            explanation: "Sai. Gửi toàn bộ baggage nội bộ sang bên thứ ba có thể làm rò rỉ dữ liệu nội bộ, cấu trúc hệ thống hoặc thông tin người dùng ra ngoài ranh giới tin cậy."
+          - id: "B"
+            answer: "Lọc baggage theo khóa cho phép trước khi qua đối tác."
+            explanation: "Đúng. Áp dụng allow-list (hoặc dùng propagator lọc bỏ baggage nội bộ ở egress gateway/client) chỉ cho phép các khóa được phép đi qua ranh giới tổ chức."
+          - id: "C"
+            answer: "Đưa JWT bearer token vào baggage để thuận tiện debug ở đối tác."
+            explanation: "Sai. Tuyệt đối không đưa thông tin xác thực như JWT token vào baggage vì nó sẽ lan tràn và có thể bị log ở mọi hệ thống trung gian."
+          - id: "D"
+            answer: "Copy cả MDC chứa mật khẩu để giữ quan hệ trace qua HTTP."
+            explanation: "Sai. Không được lưu mật khẩu vào MDC cũng như không gửi dữ liệu bí mật qua HTTP baggage."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong phép thử song song hai request A/B chạy chung thread pool, kết quả nào chứng tỏ propagation đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi tác vụ có cùng trace ID vì dùng chung executor và logger."
+            explanation: "Sai. Nếu tác vụ của A và B lại có cùng trace ID thì đang xảy ra lỗi rò rỉ context nghiêm trọng."
+          - id: "B"
+            answer: "Log và child span của mỗi task giữ đúng trace ID, không lẫn A/B."
+            explanation: "Đúng. Khi chạy đồng thời nhiều lần trên cùng thread pool, mọi log (MDC) và child span của A chỉ mang trace ID của A, của B chỉ mang trace ID của B, và sau khi hoàn tất thì thread trở về Context rỗng."
+          - id: "C"
+            answer: "Cả A/B đều tạo root span mới khi chạy trong thread pool."
+            explanation: "Sai. Nếu các tác vụ con đều tạo root span mới nghĩa là context từ request ban đầu đã bị đứt khi qua thread pool."
+          - id: "D"
+            answer: "Các task có log timestamp gần nhau mà không cần trace ID."
+            explanation: "Sai. Log thiếu trace ID chứng tỏ MDC propagation hoặc log correlation chưa hoạt động."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Ở OpenTelemetry Java, Span.end() khác với Scope.close() ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Span.end kết thúc span; Scope.close khôi phục Context."
+            explanation: "Đúng. span.end() đánh dấu thời điểm kết thúc và đưa span vào pipeline processor/exporter; còn scope.close() gỡ span khỏi ContextStorage của thread hiện hành để trả về Context trước đó."
+          - id: "B"
+            answer: "Span.end tự đóng mọi Scope của tất cả thread trong JVM."
+            explanation: "Sai. Span.end() không biết và không tự động đóng các Scope đang mở trên bất kỳ thread nào."
+          - id: "C"
+            answer: "Scope.close tự export và kết thúc mọi span đã tạo."
+            explanation: "Sai. Nếu chỉ gọi scope.close() mà quên span.end(), span đó sẽ không bao giờ kết thúc và không được export."
+          - id: "D"
+            answer: "Hai phương thức đều xóa traceparent khỏi HTTP của client."
+            explanation: "Sai. Cả hai phương thức quản lý vòng đời span và thread context cục bộ trong JVM, không thao tác trực tiếp lên HTTP header đã gửi."
+        correctAnswerId: "A"

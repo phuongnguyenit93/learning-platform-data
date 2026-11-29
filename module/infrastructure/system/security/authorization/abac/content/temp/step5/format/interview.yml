@@ -1,0 +1,461 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan mô hình ABAC và thiết kế thuộc tính"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mô hình ABAC quyết định quyền truy cập dựa trên thuộc tính của chủ thể, tài nguyên, hành động và môi trường như thế nào?"
+        knowledge: "Cơ chế đánh giá quyền động trong ABAC (Attribute-Based Access Control): thay vì gắn quyền tĩnh trực tiếp vào tài khoản hay vai trò, bộ máy chính sách đánh giá các biểu thức logic trên bốn nhóm thuộc tính tại thời điểm yêu cầu: Chủ thể (Subject - ai đang gọi), Tài nguyên (Resource - truy cập vào đối tượng nào), Hành động (Action - thực hiện thao tác gì) và Môi trường/Ngữ cảnh (Environment - thời điểm, mạng, thiết bị, mức rủi ro). Quyết định Permit hoặc Deny chỉ được đưa ra khi toàn bộ điều kiện thuộc tính trong chính sách đều thỏa mãn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt ABAC với RBAC và ReBAC về cách biểu diễn quyền, khả năng mở rộng và độ phức tạp vận hành ra sao?"
+        knowledge: "So sánh ba mô hình kiểm soát truy cập: RBAC gom quyền theo vai trò tĩnh (`Role -> Permission`), dễ quản trị ban đầu nhưng nhanh chóng bùng nổ vai trò (role explosion) khi thêm điều kiện chi nhánh/dự án/phân loại dữ liệu; ABAC biểu diễn quyền bằng luật logic trên thuộc tính (`Subject/Resource/Action/Environment`), tách biệt logic chính sách khỏi cấu trúc vai trò nhưng đòi hỏi hạ tầng nguồn thuộc tính tin cậy và kiểm thử tổ hợp; ReBAC (Relationship-Based) mô hình hóa quyền qua đồ thị quan hệ (`user -> group -> folder -> doc`), tối ưu cho phân quyền chia sẻ phân cấp sâu nhưng cần lưu trữ và duyệt đồ thị phân tán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định khi nào chính sách dựa trên vai trò không đủ linh hoạt và cần bổ sung thuộc tính ngữ cảnh như thế nào?"
+        knowledge: "Dấu hiệu giới hạn của RBAC thuần túy đòi hỏi chuyển sang ABAC/Hybrid: khi quy tắc nghiệp vụ phụ thuộc vào mối quan hệ dữ liệu giữa chủ thể và từng bản ghi cụ thể (như chỉ xem hồ sơ cùng phòng ban/tenant hoặc do mình tạo), phụ thuộc ngưỡng giá trị động (hạn mức duyệt giao dịch theo cấp bậc), trạng thái vòng đời tài nguyên (chỉ sửa khi `status == DRAFT`), hoặc điều kiện ngữ cảnh thời gian thực (chỉ xuất dữ liệu trong giờ làm việc từ thiết bị quản lý), những thứ nếu ép vào RBAC sẽ tạo ra hàng nghìn vai trò nhân tạo khó kiểm soát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xây dựng mô hình thuộc tính cho subject, resource, action và environment phù hợp với miền nghiệp vụ ra sao?"
+        knowledge: "Phương pháp thiết kế Attribute Taxonomy theo miền nghiệp vụ: bắt đầu từ các yêu cầu bảo mật và quy định tuân thủ của nghiệp vụ để liệt kê đúng tập thuộc tính tối thiểu cần thiết cho quyết định (avoid attribute bloat), gắn mỗi thuộc tính với một nguồn có thẩm quyền (System of Record), phân tách rạch ròi bốn trục: Subject (định danh, vai trò, phòng ban, clearance, tenant), Resource (loại, phân loại mật, owner, tenant, trạng thái), Action (động từ nghiệp vụ chuẩn hóa) và Environment (thời gian UTC, IP/vùng mạng, mức độ tin cậy thiết bị, điểm rủi ro)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt thuộc tính chủ thể như phòng ban, cấp độ truy cập và trạng thái tuyển dụng với thuộc tính tài nguyên như phân loại dữ liệu và chủ sở hữu như thế nào?"
+        knowledge: "Phân tách ngữ nghĩa giữa Subject Attributes và Resource Attributes: thuộc tính chủ thể (`subject.department`, `subject.clearance_level`, `subject.employment_status`) mô tả đặc điểm và thẩm quyền gắn với người hoặc workload thực hiện yêu cầu (thường lấy từ IdP/HRIS); còn thuộc tính tài nguyên (`resource.classification`, `resource.owner_id`, `resource.tenant_id`) mô tả độ nhạy cảm, phạm vi sở hữu và ranh giới cô lập của bản ghi đích (lấy từ metadata dịch vụ dữ liệu). Các quy tắc ABAC mạnh thường đối chiếu chéo hai bên (ví dụ `subject.tenant == resource.tenant` và `subject.clearance >= resource.classification`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ mô hình hóa thuộc tính hành động để phân biệt đọc, tạo, sửa, xóa, phê duyệt và xuất dữ liệu ra sao?"
+        knowledge: "Chuẩn hóa mô hình hóa Action Attributes theo ngữ nghĩa nghiệp vụ thay vì chỉ dựa vào HTTP method thô: phân biệt các thao tác có mức rủi ro khác nhau như `read` (xem thông thường), `export`/`download` (trích xuất hàng loạt tiềm ẩn rò rỉ dữ liệu), `create`, `update`, `delete`, và `approve` (phê duyệt tài chính đòi hỏi phân tách nhiệm vụ). Ngoài tên hành động, có thể bổ sung siêu thuộc tính của hành động như `action.is_destructive`, `action.is_bulk`, hoặc `action.impact_level` để viết policy tổng quát mà không phải liệt kê lặp lại từng endpoint."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn thuộc tính môi trường như thời gian, vị trí mạng, thiết bị và mức rủi ro để đưa vào quyết định truy cập như thế nào?"
+        knowledge: "Tiêu chí chọn lọc Environment/Context Attributes đáng tin cậy: chỉ đưa vào policy những tín hiệu môi trường có thể xác minh độc lập và có độ ổn định phù hợp (như thời gian chuẩn UTC tại server, kết quả xác thực thiết bị được quản lý từ MDM/device certificate, phân vùng mạng nội bộ/VPN đã xác thực, hoặc `auth_strength`/`risk_score` từ hệ thống xác thực). Tránh phụ thuộc mù quáng vào các giá trị dễ giả mạo như header `User-Agent`, `X-Forwarded-For` chưa lọc ở biên hoặc múi giờ do client tự khai báo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định thuộc tính nào là tĩnh, thuộc tính nào thay đổi theo request và cách cập nhật chúng để tránh quyết định dựa trên dữ liệu cũ ra sao?"
+        knowledge: "Phân loại vòng đời biến thiên của thuộc tính (Static/Slow-changing vs Dynamic/Per-request): thuộc tính ít thay đổi (`user_id`, `tenant_id`, `employee_id`) có thể gắn trong token hoặc cache ngắn hạn; thuộc tính nhạy cảm biến động trung bình (`employment_status`, `clearance`, `resource.owner`) cần cơ chế cập nhật hướng sự kiện (event-driven invalidation) hoặc TTL ngắn; thuộc tính tức thời theo request (`device_posture`, `risk_score`, `transaction_amount`, `current_time`) bắt buộc đánh giá trực tiếp tại thời điểm gọi để tránh dùng trạng thái cũ cấp nhầm quyền cho tài khoản vừa bị khóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế schema và kiểu dữ liệu thuộc tính thống nhất giữa nhiều service và nguồn danh tính như thế nào?"
+        knowledge: "Quản trị Attribute Schema tập trung cho hệ thống đa dịch vụ: định nghĩa một hợp đồng dữ liệu (Attribute Dictionary / Schema Registry) quy định rõ kiểu dữ liệu nghiêm ngặt (string, enum, integer, ISO-8601 timestamp, set/array), định dạng chuẩn (lowercase, múi giờ UTC), tính bắt buộc hay tùy chọn, và quy tắc ánh xạ từ nhiều IdP/CSDL nguồn (SCIM, OIDC claims, DB nghiệp vụ) về cùng một mô hình chuẩn trước khi đưa vào PDP đánh giá."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ kiểm soát namespace, tên, kiểu và ý nghĩa thuộc tính để tránh hai hệ thống diễn giải cùng một giá trị khác nhau ra sao?"
+        knowledge: "Chống xung đột ngữ nghĩa thuộc tính (Semantic Collision) bằng Namespace & Versioning: đặt tên thuộc tính phân cấp có namespace rõ ràng (ví dụ `subject.hr.clearance_level`, `resource.doc.classification`, `env.net.zone`) kèm danh mục giá trị chuẩn hóa (như `PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED` ánh xạ sang thứ tự so sánh rõ ràng). Tránh dùng tên mơ hồ như `level` hay `status` không có đơn vị/enum chung, kiểm tra schema hợp lệ ngay tại bước biên dịch policy (PAP) và áp dụng chuyển đổi phiên bản có kiểm soát khi thay đổi ý nghĩa trường dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Kiến trúc PEP, PDP, PIP, PAP và luồng quyết định truy cập"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích kiến trúc XACML hoặc mô hình ABAC tương đương gồm Policy Enforcement Point, Policy Decision Point, Policy Information Point và Policy Administration Point như thế nào?"
+        knowledge: "Mô hình kiến trúc tham chiếu ABAC tách biệt trách nhiệm (Separation of Concerns): PEP (Policy Enforcement Point) chặn request ở đường đi thực thi để hỏi quyền và thi hành kết quả; PDP (Policy Decision Point) là bộ máy suy luận đối chiếu tập policy với thuộc tính để ra quyết định Permit/Deny; PIP (Policy Information Point) cung cấp bổ sung các thuộc tính còn thiếu từ IdP, DB hay hệ thống ngữ cảnh; và PAP (Policy Administration Point) quản lý việc biên soạn, kiểm duyệt, lưu trữ phiên bản và phân phối chính sách tới PDP."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt PEP, PDP, PIP và PAP về trách nhiệm trong một luồng kiểm soát truy cập ra sao?"
+        knowledge: "Ranh giới trách nhiệm giữa 4 thành phần: PEP không chứa logic quy tắc nghiệp vụ phức tạp mà chỉ chuẩn hóa yêu cầu đầu vào, gọi PDP và chặn/cho phép (kèm thực thi obligations); PDP thuần túy đánh giá logic chính sách mà không trực tiếp thực thi nghiệp vụ dữ liệu; PIP đóng vai trò bộ điều hợp (adapter) đọc dữ liệu thuộc tính tin cậy từ các kho nguồn; còn PAP hoạt động ở mặt phẳng quản trị (control plane), không tham gia xử lý từng request người dùng mà đảm bảo policy hợp lệ trước khi phát hành xuống mặt phẳng dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ mô tả request truy cập đi từ PEP đến PDP, lấy thuộc tính qua PIP và nhận quyết định trở lại như thế nào?"
+        knowledge: "Luồng tương tác đồng bộ trong một Authorization Request: (1) Client gửi request tới dịch vụ đích; (2) PEP chặn request, trích xuất thông tin đã xác thực ban đầu (`subject`, `action`, `resource_id`, ngữ cảnh mạng) đóng gói thành Authorization Decision Request gửi sang PDP; (3) Nếu tập policy cần thêm thuộc tính chưa có sẵn (như `resource.classification` hoặc `subject.clearance`), PDP truy vấn PIP (hoặc PEP thu thập trước) để lấy từ nguồn thẩm quyền; (4) PDP đánh giá các rule/policy phù hợp, áp dụng thuật toán kết hợp (combining) và trả quyết định (`Permit`/`Deny`/`Indeterminate` kèm `obligations`/`advice`) về PEP để thi hành."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định PEP nên đặt tại API gateway, service, data layer hay nhiều lớp dựa trên ranh giới tin cậy nào?"
+        knowledge: "Chiến lược bố trí PEP đa tầng (Defense-in-Depth): PEP tại API Gateway phù hợp cho kiểm tra thô ở biên (xác thực token, tenant routing, IP/geo, rate limit) nhưng thường thiếu thuộc tính chi tiết cấp bản ghi; PEP tại tầng Service/Application nắm rõ nghiệp vụ và thực thể mục tiêu nên là nơi chính để kiểm tra ABAC cấp tài nguyên và hành động; PEP tại Data Layer (như Row-Level Security hoặc query predicate filtering) bảo vệ lớp cuối cùng cho truy vấn danh sách/báo cáo hàng loạt. Bắt buộc phải đặt PEP ở mỗi service tin cậy thay vì chỉ đặt ở gateway để chống truy cập vòng nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế PDP tập trung cho nhiều ứng dụng mà không tạo thành điểm nghẽn hoặc điểm lỗi đơn như thế nào?"
+        knowledge: "Kiến trúc PDP có tính sẵn sàng cao (HA) và mở rộng ngang: triển khai PDP dạng stateless phân tán nhiều replica sau load balancer đa vùng (multi-AZ), tách biệt mặt phẳng điều khiển (PAP đồng bộ bundle policy bất đồng bộ) khỏi mặt phẳng quyết định (PDP đọc từ bộ nhớ nội bộ cực nhanh). Kết hợp sidecar/local PDP replica chạy cạnh service để loại bỏ bước nhảy mạng liên vùng, giới hạn thời gian đánh giá policy (tránh regex/vòng lặp tốn CPU), và áp dụng cache thuộc tính có kiểm soát cùng circuit breaker ở PEP."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lựa chọn PDP nhúng tại service hoặc PDP từ xa theo yêu cầu độ trễ, tính nhất quán và khả năng quản trị ra sao?"
+        knowledge: "Trade-off giữa Embedded/Sidecar PDP và Remote Centralized PDP: PDP nhúng (in-process hoặc sidecar đồng bộ policy bundle) cho độ trễ cực thấp (sub-millisecond), không phụ thuộc mạng tới máy chủ PDP ngoài và chịu lỗi tốt, phù hợp hệ thống QPS cao nhưng cần cơ chế phân phối/đồng bộ phiên bản policy đều đặn và PIP cục bộ. Ngược lại, Remote PDP tập trung giúp quản trị phiên bản, tập trung PIP và ghi audit đồng nhất dễ dàng hơn, nhưng tăng độ trễ mạng (RTT), chi phí serialization và đòi hỏi hạ tầng HA/failover nghiêm ngặt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giải thích vai trò của PAP trong soạn thảo, phê duyệt, versioning và phát hành policy như thế nào?"
+        knowledge: "Quản trị vòng đời chính sách tại PAP (Policy-as-Code & Governance): PAP đóng vai trò nguồn chân lý cho policy, cung cấp quy trình soạn thảo có kiểm tra cú pháp/kiểu thuộc tính (schema validation), kiểm thử tự động trên bộ test vector, quy trình phê duyệt hai người (peer review / four-eyes principle qua GitOps hoặc UI quản trị), gắn phiên bản bất biến (`policy_version`/`bundle_sha`), và ký số gói policy trước khi phát hành từng bước (canary/blue-green) xuống các PDP kèm khả năng rollback tức thời."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định PIP cần truy vấn nguồn nào để lấy thuộc tính người dùng, tài nguyên, thiết bị và ngữ cảnh ra sao?"
+        knowledge: "Ánh xạ PIP tới các System of Record (nguồn thẩm quyền) tương ứng từng nhóm thuộc tính: thuộc tính chủ thể lấy từ IdP/Directory/HRIS (`department`, `clearance`, `active_status`); thuộc tính tài nguyên lấy từ cơ sở dữ liệu nghiệp vụ hoặc metadata service (`owner_id`, `tenant_id`, `classification`, `workflow_state`); thuộc tính thiết bị và phiên từ hệ thống MDM/EDR/Authentication session (`managed_device`, `auth_method`, `amr`); và thuộc tính ngữ cảnh từ hạ tầng tin cậy (đồng hồ server, vị trí mạng đã xác minh, risk engine)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế luồng truyền attribute bag giữa PEP và PDP để có đủ ngữ cảnh nhưng không gửi dư dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Nguyên tắc Data Minimization trong Attribute Bag giữa PEP và PDP: chỉ đóng gói các thuộc tính tối thiểu mà tập policy thực sự tham chiếu (attribute projection) thay vì gửi toàn bộ payload bản ghi, hồ sơ PII chi tiết hay toàn bộ đối tượng request; ưu tiên truyền định danh tham chiếu/mã phân loại (`classification: CONFIDENTIAL`, `tenant_id`) thay vì nội dung tài liệu thô; và ẩn/băm các định danh nhạy cảm khi không cần so khớp giá trị gốc, đồng thời lọc bỏ thuộc tính nhạy cảm trước khi ghi vào log quyết định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Quyết định chính sách, Deny-by-Default và xử lý xung đột (Combining)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt quyết định Permit, Deny, NotApplicable và Indeterminate trong mô hình policy như thế nào?"
+        knowledge: "Ngữ nghĩa bốn trạng thái quyết định chuẩn (như trong XACML): `Permit` là có policy khớp thỏa mãn cho phép truy cập; `Deny` là có quy tắc cấm rõ ràng khớp điều kiện từ chối; `NotApplicable` nghĩa là không có rule/policy nào có Target hoặc điều kiện khớp với ngữ cảnh request hiện tại; còn `Indeterminate` xảy ra khi quá trình đánh giá gặp lỗi (thiếu thuộc tính bắt buộc từ PIP, sai kiểu dữ liệu, lỗi chia 0 hoặc xung đột không giải quyết được trong `only-one-applicable`)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế nguyên tắc deny by default khi PDP không tìm được policy phù hợp hoặc không thể đưa ra quyết định ra sao?"
+        knowledge: "Thực thi Deny-by-Default (Fail-Closed Authorization) ở cả PDP và PEP: tại PDP, bất kỳ kết quả `NotApplicable` (chưa khai báo luật cho tài nguyên/hành động mới) hoặc `Indeterminate` (lỗi đánh giá/thiếu dữ liệu) đều không được phép chuyển thành `Permit` mặc định; tại PEP, chỉ cho phép request đi qua khi nhận được quyết định tường minh `Permit` (và thực thi thành công mọi `obligations` đi kèm), mọi kết quả khác (`Deny`, `NotApplicable`, `Indeterminate`, timeout hoặc lỗi kết nối PDP) đều phải quy về từ chối truy cập (HTTP 403/503 tùy ngữ cảnh an toàn)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân tích cách xử lý nhiều policy cùng áp dụng nhưng cho kết quả trái ngược bằng thuật toán combining nào?"
+        knowledge: "Cơ chế Combining Algorithms giải quyết xung đột đa luật/đa chính sách: trong hệ thống ABAC lớn, một request thường khớp đồng thời nhiều rule hoặc nhiều tầng policy (tổ chức, tenant, tài nguyên) với kết quả khác nhau (`Permit`, `Deny`, `NotApplicable`, `Indeterminate`). Thuật toán kết hợp (Rule Combining trong một policy và Policy Combining trong một policy set) quy định hàm tổng hợp tất định để biến tập kết quả thành một quyết định cuối cùng duy nhất, tránh phụ thuộc vào thứ tự ngẫu nhiên trong bộ nhớ hay file cấu hình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt deny-overrides, permit-overrides, first-applicable và only-one-applicable về kết quả khi policy xung đột ra sao?"
+        knowledge: "So sánh bốn thuật toán kết hợp phổ biến: `deny-overrides` trả `Deny` ngay nếu bất kỳ nhánh nào trả `Deny` (ưu tiên an toàn tuyệt đối); `permit-overrides` trả `Permit` nếu có ít nhất một nhánh `Permit` (dùng khi nhiều điều kiện cho phép độc lập, nhưng rất nguy hiểm nếu có rule cấm tường minh); `first-applicable` lấy kết quả của nhánh khớp đầu tiên theo thứ tự khai báo (dễ bị lỗi nếu người sửa đổi thứ tự file); và `only-one-applicable` yêu cầu tối đa chỉ một nhánh được khớp, nếu từ hai nhánh trở lên cùng áp dụng sẽ trả `Indeterminate` để phát hiện trùng lặp ngoài ý muốn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn policy combining algorithm để bảo đảm quy tắc cấm rõ ràng không bị một policy cho phép khác ghi đè như thế nào?"
+        knowledge: "Bảo vệ bất biến Explicit Deny Wins: để các quy tắc bảo vệ nền tảng (như cấm truy cập cross-tenant, cấm người dùng bị đình chỉ hoặc cấm tự phê duyệt) không bao giờ bị một policy mở quyền ở nhóm/dự án ghi đè, phải chọn `deny-overrides` (hoặc mô hình `forbid` ưu tiên tuyệt đối trên `permit` như trong Cedar/OPA) làm thuật toán kết hợp ở tầng Policy Set cao nhất. Lưu ý thêm với `ordered-deny-overrides` / `deny-unless-permit`: mọi trường hợp `Indeterminate` của một rule `Deny` cũng phải được xử lý thận trọng (extended indeterminate) để lỗi PIP không làm mất tác dụng của lệnh cấm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý xung đột giữa policy cấp tổ chức, policy theo tenant và policy do chủ sở hữu tài nguyên định nghĩa ra sao?"
+        knowledge: "Phân cấp ưu tiên trong kiến trúc Policy đa tầng (Hierarchical Policy Governance): tổ chức theo mô hình bất biến thu hẹp dần: Policy cấp Tổ chức/Nền tảng đặt ra các rào chắn cứng (Guardrails/SCPs—ví dụ cô lập tenant, chặn khu vực cấm) dùng `deny-overrides`; Policy cấp Tenant hoặc Ứng dụng định nghĩa quyền theo nghiệp vụ; Policy cấp Tài nguyên/Chủ sở hữu cho phép chia sẻ trong phạm vi được tổ chức/tenant cho phép. Chủ sở hữu tài nguyên có thể cấp hoặc thu hẹp quyền cho đối tượng hợp lệ trong tenant, nhưng không thể tạo ngoại lệ vượt qua lệnh `Deny` của tầng tổ chức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế policy composition để tái sử dụng điều kiện chung mà không tạo ra kết quả khó dự đoán khi kế thừa nhiều cấp như thế nào?"
+        knowledge: "Thiết kế Policy Composition dễ hiểu và kiểm soát được: thay vì tạo cây kế thừa sâu nhiều tầng chồng chéo `permit-overrides` và `deny-overrides` gây khó suy đoán, nên tách điều kiện dùng chung thành các hàm vị từ thuần khiết (helper predicates như `is_same_tenant()`, `is_managed_device()`) hoặc thành phần Policy Set phẳng gồm tối đa 2–3 tầng rõ ràng (Global Guardrails -> Domain/Feature Permits -> Resource Exceptions). Mỗi Policy Set phải khai báo rõ ràng một combining algorithm duy nhất và dùng target thu hẹp phạm vi áp dụng để tránh xung đột chéo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Biểu diễn Policy, Điều kiện ngữ cảnh và kết hợp RBAC/ReBAC"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt policy, rule, target, condition, obligation và advice trong một ngôn ngữ ABAC như thế nào?"
+        knowledge: "Cấu trúc phân cấp chuẩn của ngôn ngữ chính sách ABAC: `Policy` là tập hợp các `Rule` kèm một thuật toán kết hợp (rule-combining); `Target` là bộ lọc sơ bộ gọn nhẹ trên vài thuộc tính cơ bản (`resource.type`, `action`) để xác định nhanh xem policy/rule có áp dụng cho request hay không; `Rule` chứa hiệu lực (`Permit`/`Deny`) và `Condition` (biểu thức logic phức tạp hơn trên nhiều thuộc tính); còn `Obligation` (bắt buộc PEP thi hành mới có hiệu lực) và `Advice` (khuyến nghị tùy chọn) là các chỉ thị đính kèm theo quyết định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ biểu diễn điều kiện kết hợp AND, OR, NOT và so sánh tập hợp thuộc tính sao cho policy dễ đọc và kiểm toán ra sao?"
+        knowledge: "Nguyên tắc viết biểu thức logic ABAC dễ đọc và dễ kiểm toán (Auditable Policy Authoring): ưu tiên cấu trúc khẳng định tích cực (positive assertions) tách thành các mệnh đề nhỏ có tên gợi nghĩa thay vì lồng nhiều lớp `NOT` và `OR` phức tạp (tránh lỗi định luật De Morgan); sử dụng các phép toán tập hợp tường minh như `in`, `subset_of`, `any_intersection` khi đối chiếu danh sách (như `subject.projects` giao với `resource.allowed_projects`); và giữ mỗi rule tập trung vào một kịch bản nghiệp vụ đơn nhất để người kiểm toán đọc hiểu ngay ý định bảo mật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế policy cho quy tắc người dùng chỉ được đọc tài liệu cùng tenant có classification không vượt clearance của họ như thế nào?"
+        knowledge: "Mô hình hóa kiểm soát truy cập đa cấp (Multi-Tenancy + Bell-LaPadula Clearance) bằng ABAC: biểu diễn `resource.classification` và `subject.clearance` dưới dạng kiểu thứ tự xác định (enum ánh xạ sang bậc số học `0..N`, không so sánh theo thứ tự chữ cái chuỗi). Điều kiện đọc tài liệu phải kết hợp `AND` đồng thời cả ranh giới cô lập tenant (`subject.tenant_id == resource.tenant_id`), quyền đọc (`action == \"read\"`), trạng thái tài khoản hợp lệ (`subject.status == \"ACTIVE\"`) và bất đẳng thức phân cấp (`subject.clearance_rank >= resource.classification_rank`), bảo đảm thiếu bất kỳ thuộc tính nào đều trả về Deny."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ mô hình hóa phân tách nhiệm vụ để người tạo giao dịch không thể tự phê duyệt chính giao dịch đó bằng ABAC ra sao?"
+        knowledge: "Áp dụng Separation of Duties (SoD) động cấp bản ghi (Dynamic SoD) bằng ABAC: RBAC thông thường gán vai trò `Approver` nhưng không ngăn được trường hợp một người vừa là `Creator` vừa là `Approver` tự duyệt giao dịch của chính mình. Với ABAC, quy tắc phê duyệt (`action == \"approve\"`) bắt buộc kiểm tra đối chiếu thuộc tính chủ thể với lịch sử bản ghi tài nguyên (`subject.user_id != resource.created_by_id` và `subject.user_id not in resource.previous_editors`), kết hợp quy tắc `forbid`/`deny` tường minh khi hai định danh trùng nhau để không chính sách nào ghi đè được."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ biểu diễn giới hạn truy cập theo thời gian, địa điểm hoặc thiết bị được quản lý trong policy như thế nào?"
+        knowledge: "Mô hình hóa điều kiện ngữ cảnh động (Context-Aware Policy): dùng đồng hồ chuẩn hóa UTC ở phía server (`env.timestamp_utc`, quy đổi sang múi giờ văn phòng cấu hình nếu cần kiểm tra giờ hành chính), đối chiếu dải IP/vùng mạng tin cậy đã xác thực ở biên (`env.network_zone in [\"CORP_VPN\", \"OFFICE\"]`), và kiểm tra tư thế thiết bị từ MDM/EDR (`subject.device.is_managed == true` và `subject.device.compliance == \"PASS\"`). Nên đặt các ràng buộc này dưới dạng rule `Deny` hoặc điều kiện `AND` bắt buộc đối với các hành động nhạy cảm như tải xuống hoặc truy cập dữ liệu mật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm soát truy cập theo quan hệ chủ sở hữu, người quản lý hoặc thành viên dự án khi những quan hệ này thay đổi thường xuyên ra sao?"
+        knowledge: "Xử lý thuộc tính quan hệ biến động cao trong ABAC: thay vì nhồi danh sách hàng trăm dự án hay nhân viên cấp dưới vào token JWT tĩnh (dễ cũ và phình kích thước token), cần giữ token gọn nhẹ chỉ chứa định danh chủ thể và để PIP truy vấn trạng thái quan hệ mới nhất từ kho dữ liệu/bộ nhớ đệm có invalidation theo sự kiện (như bảng phân công dự án, sơ đồ tổ chức hoặc trường `resource.owner_id` và `resource.team_members` đọc trực tiếp cùng bản ghi tài nguyên) ngay tại thời điểm đánh giá."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định cách xử lý thuộc tính bị thiếu, null, sai kiểu hoặc không thể truy xuất trong một policy quan trọng như thế nào?"
+        knowledge: "Xử lý lỗi dữ liệu thuộc tính theo nguyên tắc Fail-Safe: trước khi đánh giá, PIP/PDP phải kiểm tra sự tồn tại và đúng kiểu dữ liệu của các thuộc tính theo schema. Trong biểu thức điều kiện, mọi thuộc tính bị thiếu (`undefined`/`null`), sai kiểu hoặc lỗi truy xuất từ PIP đều phải khiến điều kiện đánh giá thành `Indeterminate` (hoặc không thỏa mãn điều kiện Permit), tuyệt đối không ép kiểu ngầm (coercion) kiểu `null == null` thành `true` hay dùng giá trị mặc định rộng rãi như `clearance = 0` hoặc `is_restricted = false` gây hổng bảo mật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt giá trị false với thuộc tính không xác định để tránh vô tình cho phép khi dữ liệu ngữ cảnh bị thiếu ra sao?"
+        knowledge: "Ngăn bẫy logic Three-Valued Logic khi phủ định (`NOT`) gặp dữ liệu thiếu: nếu một rule cấm viết dạng `deny if resource.is_archived == true`, khi thuộc tính `is_archived` bị thiếu thì không kích hoạt lệnh cấm; tệ hơn, nếu viết rule cho phép `permit if NOT (subject.is_suspended == true)` mà PIP không lấy được `is_suspended` (giá trị null/unknown), phép phủ định có thể vô tình trả về `true` và cho phép người bị khóa truy cập! Giải pháp là luôn kiểm tra tường minh `exists(attr) && attr == false` trong các điều kiện Permit và dùng logic ba giá trị chuẩn (`Indeterminate` lan truyền an toàn)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế policy cho truy cập khẩn cấp break-glass với lý do, thời hạn, phê duyệt và audit bổ sung như thế nào?"
+        knowledge: "Thiết kế quy trình Break-Glass Access trong ABAC có kiểm soát: thay vì tắt bộ kiểm tra quyền, định nghĩa chính sách chuyên biệt chỉ kích hoạt khi tồn tại bản ghi/vé khẩn cấp hợp lệ do PIP cung cấp (`subject.break_glass.active == true && env.now < subject.break_glass.expires_at`), bắt buộc kèm trường lý do (`ticket_id`), giới hạn phạm vi tài nguyên/hành động tối thiểu, gắn `Obligation` bắt buộc ghi audit log mức khẩn cấp kèm cảnh báo thời gian thực cho đội ngũ bảo mật/quản lý, và tự động thu hồi khi hết TTL ngắn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ kết hợp RBAC làm lớp nền với ABAC làm điều kiện bổ sung mà vẫn giữ policy dễ hiểu ra sao?"
+        knowledge: "Kiến trúc Hybrid RBAC + ABAC thực tiễn: dùng RBAC làm lớp lọc thô đầu tiên (coarse-grained baseline) để xác định tập hành động tiềm năng theo chức năng nghề nghiệp (ví dụ chỉ `Finance_Staff` mới có quyền gọi thao tác `invoice:read/approve`), sau đó dùng ABAC làm lớp tinh chỉnh ngữ cảnh (fine-grained guardrails) kiểm tra ranh giới dữ liệu (`tenant_id`, `department`, `amount_limit`, `SoD`, `managed_device`). Cách phân tầng này giảm đáng kể số lượng rule ABAC cần viết và giúp kiểm toán viên dễ trả lời cả hai câu hỏi 'ai có chức năng gì' lẫn 'với điều kiện nào'."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xác định khi nào quan hệ giữa các đối tượng phù hợp hơn thuộc tính phẳng và cách kết hợp ReBAC với ABAC như thế nào?"
+        knowledge: "Ranh giới và kết hợp ReBAC + ABAC: ReBAC vượt trội khi quyền phụ thuộc vào cấu trúc đồ thị phân cấp bắc cầu nhiều bước (như `User -> Team -> Folder -> Subfolder -> Document` hoặc chia sẻ lồng nhau) mà thuộc tính phẳng không biểu diễn gọn được; trong khi ABAC mạnh ở các điều kiện định lượng, trạng thái và ngữ cảnh (`time`, `risk_score`, `classification`, `IP`). Khi kết hợp, ReBAC đóng vai trò PIP/hàm vị từ xác định mối quan hệ (`has_relation(subject, \"editor\", resource)`), còn PDP ABAC kết hợp kết quả quan hệ đó với các ràng buộc ngữ cảnh môi trường để ra quyết định cuối cùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Tin cậy nguồn thuộc tính, Freshness và Identity Propagation"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá rủi ro khi policy phụ thuộc vào thuộc tính do chính client gửi lên mà không được xác minh từ nguồn đáng tin cậy ra sao?"
+        knowledge: "Lỗ hổng Untrusted Attribute Injection: trong mô hình client-server, mọi dữ liệu thô do client gửi (query params, JSON body, HTTP headers như `X-Role`, `X-Tenant-Id`, `X-Department`) đều nằm ngoài ranh giới tin cậy và có thể bị kẻ tấn công chỉnh sửa tự do. Nếu PEP hoặc PDP lấy trực tiếp các trường này đưa vào điều kiện đánh giá ABAC mà không đối chiếu với nguồn có thẩm quyền (IdP token đã ký, DB backend, PIP nội bộ), toàn bộ chính sách phân quyền sẽ bị vượt qua hoàn toàn dẫn đến leo thang đặc quyền ngang/dọc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân loại nguồn thuộc tính theo mức tin cậy và xác định nguồn có thẩm quyền cho từng trường dữ liệu như thế nào?"
+        knowledge: "Xác định Authoritative Source (System of Record) cho từng thuộc tính: phân loại nguồn theo ba cấp tin cậy: (1) Nguồn thẩm quyền cao (IdP/IAM đã ký, DB nghiệp vụ nội bộ, MDM/EDR backend) dùng làm căn cứ quyết định bảo mật; (2) Nguồn hạ tầng biên tin cậy (API Gateway đã lột bỏ header giả từ ngoài và gắn chứng thực mTLS/IP thực); (3) Đầu vào người dùng chưa xác minh (request payload) chỉ dùng để chỉ định mục tiêu (`resource_id`, `action` muốn thực hiện) chứ tuyệt đối không dùng làm thuộc tính chứng minh quyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ ngăn người dùng tự nâng quyền bằng cách sửa department, clearance, tenant hoặc ownership trong request ra sao?"
+        knowledge: "Phòng chống Parameter Tampering & Mass Assignment trên thuộc tính phân quyền: khi nhận request từ client, PEP chỉ trích xuất định danh tài nguyên mục tiêu (`resource_id`) và hành động yêu cầu, còn toàn bộ thuộc tính chủ thể (`user_id`, `tenant_id`, `department`, `clearance`) phải lấy từ credential đã xác thực ở server/PIP, và toàn bộ thuộc tính tài nguyên (`owner_id`, `tenant_id`, `classification`) phải được PIP truy vấn lại từ bản ghi gốc trong kho dữ liệu backend. Với thao tác tạo/sửa tài nguyên, chặn cập nhật các trường nhạy cảm như `owner_id`/`tenant_id` từ payload client trừ khi chính sách cho phép rõ ràng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ bảo vệ đường truyền thuộc tính giữa PIP, PDP và PEP bằng xác thực workload, integrity và kiểm soát quyền truy cập như thế nào?"
+        knowledge: "Bảo mật kênh giao tiếp nội bộ trong mặt phẳng phân quyền (Control & Decision Plane Security): mọi kết nối giữa PEP <-> PDP <-> PIP phải dùng kênh mã hóa và xác thực hai chiều (mTLS với workload identity như SPIFFE/SPIRE) để chống nghe lén, giả mạo quyết định `Permit` hoặc tiêm thuộc tính giả giữa đường. Đồng thời áp dụng nguyên tắc tối thiểu đặc quyền cho chính PIP/PDP: chỉ workload PEP hợp lệ mới được gọi API quyết định của PDP, và PIP chỉ được cấp quyền đọc (read-only) đúng các bảng/trường thuộc tính cần thiết từ hệ thống nguồn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định cách ký hoặc xác minh context assertion khi thuộc tính được chuyển qua nhiều service và trust boundary ra sao?"
+        knowledge: "Bảo toàn tính toàn vẹn ngữ cảnh qua nhiều bước nhảy (Signed Context Assertions): khi thuộc tính chủ thể hoặc thiết bị cần truyền xuyên nhiều microservice (tránh mỗi service đều gọi lại IdP/MDM), thành phần có thẩm quyền phát hành một token/assertion ngắn hạn có chữ ký mật mã bất đối xứng (như JWT/JWS nội bộ gắn `iss`, `aud`, `exp`, `jti` và các claim thuộc tính chuẩn hóa) ở tầng biên hoặc STS. Mỗi PEP/PDP hạ nguồn bắt buộc xác minh chữ ký, thời hạn và `aud` của token trước khi tin tưởng các thuộc tính bên trong, đồng thời tách biệt hoàn toàn với header thô từ bên ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý thuộc tính đã hết hạn hoặc thay đổi sau khi được cache để tránh cấp quyền dựa trên trạng thái cũ như thế nào?"
+        knowledge: "Kiểm soát rủi ro Stale Attributes trong hệ thống phân tán: khi tài khoản bị đình chỉ, hạ cấp `clearance` hoặc chuyển dự án mà cache/token vẫn giữ giá trị cũ, kẻ tấn công có thể tiếp tục truy cập trong cửa sổ trễ (revocation window). Cần kết hợp: giữ TTL ngắn cho token/cache nhạy cảm, đánh dấu mốc `updated_at`/`attr_version` và dùng cơ chế sự kiện bất đồng bộ (event bus/pub-sub invalidation) để xóa cache hoặc ghi danh sách thu hồi ngay khi có sự kiện đổi quyền, cùng với kiểm tra trực tiếp nguồn gốc (bypass cache) cho các hành động rủi ro cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn TTL và invalidation cho cache thuộc tính theo mức độ nhạy cảm và tốc độ thay đổi của từng loại dữ liệu ra sao?"
+        knowledge: "Chiến lược TTL phân tầng theo đặc tính biến thiên và mức độ rủi ro của thuộc tính: các thuộc tính có tác động cắt quyền tức thời (`account_locked`, `employment_status`, `device_compromised`, `resource.acl`) yêu cầu TTL cực ngắn (vài giây) hoặc event-driven invalidation / truy vấn trực tiếp; các thuộc tính thay đổi theo chu kỳ vừa (`department`, `project_membership`) dùng TTL trung bình (vài phút) kèm push invalidation; các thuộc tính bất biến (`user_id`, `created_at`, `tenant_id` cố định) có thể cache dài hơn để giảm tải cho PIP."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt freshness của thuộc tính với freshness của policy khi đánh giá một quyết định truy cập như thế nào?"
+        knowledge: "Tách biệt hai chiều Freshness trong hệ thống ABAC: Attribute Freshness là độ tươi của dữ liệu trạng thái về chủ thể/tài nguyên/môi trường (do PIP và cache thuộc tính quyết định, thay đổi liên tục theo nghiệp vụ); Policy Freshness là độ trễ đồng bộ phiên bản logic luật từ PAP xuống các PDP replica (thay đổi ít thường xuyên hơn nhưng ảnh hưởng diện rộng). Một quyết định truy cập có thể sai dù policy mới nhất nhưng thuộc tính bị cũ (ví dụ user vừa bị khóa), hoặc ngược lại thuộc tính mới nhưng PDP chưa nhận bản vá lỗ hổng policy—do đó cần giám sát SLA đồng bộ riêng cho cả hai."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ ngăn confused deputy khi service có quyền rộng thực hiện hành động thay cho caller nhưng PDP không nhận đủ danh tính gốc ra sao?"
+        knowledge: "Chống lỗi Confused Deputy trong chuỗi gọi Microservice: nếu Service A có quyền hệ thống rộng gọi sang Service B bằng service-account của riêng A mà không truyền danh tính người dùng gốc, Service B/PDP chỉ thấy caller là A và vô tình cho phép thực hiện thao tác vượt quá quyền của người dùng cuối. Phải phân biệt rõ `actor` (service trung gian đang gọi) và `subject` (người dùng gốc khởi tạo, thông qua OAuth Token Exchange / Delegation Chain `act` claim trong JWT), để PDP đánh giá đồng thời quyền của người dùng gốc lẫn phạm vi được phép ủy quyền của service trung gian."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ thiết kế propagation danh tính và context xuyên microservice để quyết định ABAC vẫn phản ánh đúng chủ thể khởi tạo như thế nào?"
+        knowledge: "Kiến trúc Context & Identity Propagation đầu-cuối: khi request đi qua chuỗi dịch vụ A -> B -> C, sử dụng chuẩn trao đổi token có xác thực (như OAuth 2.0 Token Exchange RFC 8693 hoặc assertion nội bộ có chữ ký kèm `sub`, `act`, `tenant_id`, `auth_time`, `device_posture`, `correlation_id`) thay vì tin vào header không ký hoặc tự hạ cấp về danh tính service. Tại biên mạng ngoài, gateway phải tước bỏ mọi header ngữ cảnh nội bộ do client giả mạo gửi lên trước khi khởi tạo ngữ cảnh tin cậy cho chuỗi gọi bên trong."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xác định thuộc tính nào cần được lấy đồng bộ trong request và thuộc tính nào có thể dùng snapshot hoặc token đã ký ra sao?"
+        knowledge: "Phân bổ cơ chế cung cấp thuộc tính (Push qua Signed Token vs Pull đồng bộ qua PIP): các thuộc tính chủ thể/phiên ổn định trong một phiên ngắn (`user_id`, `tenant_id`, `auth_method`, `clearance`) phù hợp đóng gói dạng snapshot trong token đã ký để giảm RTT; các thuộc tính tài nguyên (`owner_id`, `classification`, `workflow_state`) thường gắn sẵn trong dịch vụ sở hữu dữ liệu nên đọc đồng bộ ngay lúc xử lý; còn các tín hiệu rủi ro cao hoặc hay thay đổi tức thì (`revocation_status`, `SoD`, `break_glass`, `device_compliance`) cần kéo đồng bộ (hoặc cache TTL rất ngắn kèm invalidation) để bảo đảm tính đúng đắn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Độ sẵn sàng, Cache, Đồng bộ Policy và Hiệu năng hệ thống phân tán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý PDP hoặc PIP không khả dụng theo nguyên tắc fail-closed và đánh giá ảnh hưởng đến tính sẵn sàng như thế nào?"
+        knowledge: "Nguyên tắc Fail-Closed và Trade-off Availability: khi PDP không phản hồi hoặc PIP thiếu thuộc tính bắt buộc, hệ thống bảo mật bắt buộc phải từ chối truy cập (fail-closed) thay vì tự động cho qua (fail-open) để tránh sự cố mạng biến thành lỗ hổng leo thang quyền hàng loạt. Tuy nhiên, fail-closed biến độ sẵn sàng của PDP/PIP thành ranh giới ảnh hưởng trực tiếp tới uptime toàn hệ thống; do đó phải khắc phục bằng kiến trúc không phụ thuộc điểm đơn (sidecar/embedded PDP có policy cục bộ, cache có bounded staleness và multi-region failover) thay vì đánh đổi bằng fail-open."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế chế độ hoạt động khi nguồn thuộc tính tạm lỗi mà vẫn tránh dùng dữ liệu cũ vượt quá mức rủi ro cho phép ra sao?"
+        knowledge: "Chiến lược Bounded Staleness / Stale-While-Error có phân cấp rủi ro: khi nguồn PIP tạm thời gặp sự cố, có thể áp dụng cấu hình giới hạn tuổi dữ liệu cũ tối đa (`max_stale_age`) cho từng thuộc tính và từng loại hành động. Với thao tác đọc thông thường dữ liệu ít nhạy cảm, có thể chấp nhận bản ghi cache trong ngưỡng `max_stale_age` ngắn (ví dụ 30–60 giây) kèm đánh dấu log cảnh báo; ngược lại, với thao tác ghi, phê duyệt, xuất dữ liệu hoặc tài nguyên phân loại mật (`RESTRICTED`), bắt buộc từ chối ngay (`Indeterminate -> Deny`) nếu PIP lỗi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm soát timeout, retry và circuit breaker giữa PEP, PDP và PIP để tránh một request kéo dài hoặc gây quá tải dây chuyền như thế nào?"
+        knowledge: "Kiểm soát Resilience cho đường gọi PEP -> PDP -> PIP: đặt timeout chặt chẽ theo ngân sách độ trễ (ví dụ vài chục mili-giây cho PDP/PIP) và lan truyền deadline (deadline propagation) để không chờ đợi vô hạn; áp dụng retry có giới hạn với exponential backoff + jitter nhưng CHỈ thử lại với lỗi mạng tạm thời/an toàn và tuân thủ tổng thời gian ngân sách; kết hợp Circuit Breaker tại PEP/PDP để ngắt nhanh khi PIP sập nhằm tránh cạn kiệt thread/connection pool và kích hoạt chế độ fail-closed tức thì kèm fallback được phép (nếu có)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn nơi cache quyết định truy cập và những thuộc tính nào phải nằm trong cache key để không dùng nhầm kết quả cho request khác ra sao?"
+        knowledge: "Thiết kế Decision Caching an toàn (không Cache Poisoning/Cross-Request Leakage): có thể cache quyết định tại PEP hoặc PDP nhưng chỉ phù hợp cho quyết định không phụ thuộc thuộc tính biến thiên tức thời (như `env.timestamp` chính xác từng giây hoặc `SoD` giao dịch mới). Cache key bắt buộc phải chứa đầy đủ mọi thành phần ảnh hưởng tới kết quả gồm: `policy_version`, toàn bộ giá trị thuộc tính đầu vào thực tế được policy sử dụng (canonicalized `subject`, `resource`, `action`, `environment` attributes — không chỉ `user_id` + `url`), và TTL đủ ngắn kèm cơ chế xóa cache khi `policy_version` hoặc thuộc tính đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý policy update và cache invalidation trên nhiều PDP replica để các node không đưa ra quyết định khác nhau như thế nào?"
+        knowledge: "Đảm bảo hội tụ nhất quán chính sách trên cụm PDP phân tán: sử dụng cơ chế phân phối gói policy bất biến có số phiên bản đơn điệu (`bundle_revision` / content hash) từ PAP qua luồng push thông báo kết hợp polling định kỳ dự phòng. Mỗi PDP replica áp dụng cập nhật nguyên tử (atomic swap con trỏ bộ nhớ từ bundle cũ sang bundle mới) và lập tức xóa sạch toàn bộ decision cache cục bộ gắn với phiên bản cũ khi chuyển sang `policy_version` mới; đồng thời giám sát độ lệch phiên bản giữa các node để phát hiện sớm node bị kẹt phiên bản cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ bảo đảm version policy được đồng bộ giữa các vùng triển khai và có thể truy nguyên quyết định theo đúng phiên bản như thế nào?"
+        knowledge: "Quản trị Multi-Region Policy Versioning & Traceability: lưu trữ và ký số các gói policy bundle bất biến tại một registry tập trung có phân phối đa vùng (CDN/object replication). Mỗi PDP khi trả quyết định cho PEP và ghi vào audit decision log bắt buộc phải đính kèm `policy_bundle_version` (hoặc Git commit SHA / digest) và danh sách các rule ID đã khớp. Nhờ vậy, khi kiểm toán hoặc điều tra sự cố đa vùng, đội ngũ vận hành biết chính xác quyết định tại thời điểm T được đưa ra bởi phiên bản luật nào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế rollout policy theo canary hoặc shadow evaluation để phát hiện thay đổi quyền ngoài dự kiến trước khi áp dụng toàn hệ thống ra sao?"
+        knowledge: "Quy trình triển khai Policy an toàn bằng Shadow Evaluation & Canary Rollout: trước khi bật enforce phiên bản policy mới, chạy ở chế độ Shadow Mode (PDP đánh giá song song cả policy hiện hành lẫn policy mới trên lưu lượng thật, chỉ dùng kết quả cũ để thi hành và ghi nhận mọi sự khác biệt `Permit <-> Deny` giữa hai bản vào log phân tích). Sau khi rà soát không có hồi quy ngoài ý muốn, triển khai Canary từng phần nhỏ theo tenant/vùng/tỷ lệ lưu lượng với ngưỡng cảnh báo tự động rollback nếu tỷ lệ `Deny` hoặc `Indeterminate` tăng đột biến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ đánh giá tác động hiệu năng của policy phức tạp, truy vấn thuộc tính từ xa và nhiều vòng đánh giá như thế nào?"
+        knowledge: "Phân tích nút thắt hiệu năng trong hệ thống ABAC: chi phí đánh giá logic CPU trong PDP thường nhỏ hơn rất nhiều so với chi phí I/O mạng để PIP truy vấn thuộc tính từ xa (nhất là bài toán N+1 query khi lọc danh sách 1000 tài nguyên mà gọi PDP/PIP rời rạc từng item) hoặc các rule có độ phức tạp cao (quét vòng lặp lồng nhau trên tập lớn, regex phức tạp). Cần đo lường tách biệt thời gian đánh giá thuần túy của PDP, thời gian lấy thuộc tính của PIP (p50/p95/p99), và tỷ lệ cache hit để định vị đúng điểm nghẽn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ tối ưu PDP bằng cách tiền tính thuộc tính, gom truy vấn hoặc sắp xếp điều kiện mà không thay đổi ngữ nghĩa policy ra sao?"
+        knowledge: "Kỹ thuật tối ưu hiệu năng ABAC bảo toàn ngữ nghĩa (Semantics-Preserving Optimization): (1) Lập chỉ mục `Target` (policy indexing theo `resource.type` và `action`) để PDP bỏ qua ngay hàng trăm policy không liên quan; (2) Lazy/Short-circuit evaluation—kiểm tra các thuộc tính sẵn có trong bộ nhớ trước khi gọi PIP từ xa cho thuộc tính đắt đỏ; (3) Batch Authorization & Partial Evaluation—gom nhiều tài nguyên vào một truy vấn hoặc biên dịch điều kiện ABAC thành mệnh đề lọc SQL/index (push-down predicate) khi liệt kê danh sách; (4) Tiền tính các tập thuộc tính tổng hợp ít biến đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác định các thuộc tính có cardinality lớn hoặc dữ liệu nhạy cảm không nên đưa vào log quyết định như thế nào?"
+        knowledge: "Kiểm soát Log Privacy & Storage Cardinality cho Decision Logs: không ghi toàn bộ attribute bag thô vào log nếu chứa PII (email, SĐT, số CCCD, địa chỉ nhà), bí mật xác thực (token, session ID) hoặc mảng dữ liệu khổng lồ (danh sách hàng nghìn ID dự án có cardinality cao gây bùng nổ chi phí lưu trữ và chỉ mục). Thay vào đó, định nghĩa danh sách trường được phép log (allowlist) hoặc đánh dấu metadata phân loại ngay trong Attribute Schema (`loggable: true/false`, `redact: hash/mask`), chỉ giữ các định danh ẩn danh/hash, kiểu phân loại và kết quả đánh giá."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Obligation, Advice và kiểm soát truy cập theo ngữ cảnh nâng cao"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế obligation để PEP thực hiện thêm hành động như masking trường dữ liệu, ghi audit hoặc giới hạn tải xuống sau khi Permit ra sao?"
+        knowledge: "Cơ chế Enforced Obligations trong ABAC: thay vì chỉ trả về nhị phân có/không, PDP có thể trả về `Permit` kèm danh sách chỉ thị `obligations` có cấu trúc (ví dụ `{type: \"mask_fields\", fields: [\"ssn\", \"salary\"]}`, `{type: \"audit_level\", level: \"HIGH\"}`, hoặc `{type: \"watermark\", text: subject.email}`). PEP ở tầng ứng dụng/dữ liệu đọc các chỉ thị này và thi hành biến đổi dữ liệu hoặc ghi nhận bắt buộc trước khi trả kết quả cuối cùng ra cho người dùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt obligation bắt buộc với advice tùy chọn và xử lý khi PEP không thể thực hiện obligation như thế nào?"
+        knowledge: "Ranh giới nghiêm ngặt giữa `Obligation` và `Advice`: `Advice` là gợi ý tùy chọn (ví dụ hiển thị thông báo nhắc nhở gia hạn mật khẩu), PEP có thể bỏ qua nếu không hỗ trợ mà vẫn cho phép truy cập. Ngược lại, `Obligation` là điều kiện ràng buộc pháp lý/bảo mật đi kèm `Permit`; nếu PEP không hiểu loại obligation được yêu cầu hoặc thực thi thất bại (ví dụ lỗi dịch vụ watermarking hay lỗi ghi audit bắt buộc), PEP bắt buộc phải hủy bỏ quyết định `Permit` và chuyển thành từ chối truy cập (Deny/500 fail-closed) chứ không được trả dữ liệu thô ra ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm soát quyết định Permit có điều kiện để không bỏ qua yêu cầu bổ sung như watermark, redaction hoặc xác thực tăng cường ra sao?"
+        knowledge: "Đảm bảo không bỏ sót Conditional Permit (Obligation Enforcement Integrity): định nghĩa bộ hợp đồng cố định giữa PDP và PEP về danh mục obligation được hỗ trợ, kiểm thử tích hợp bảo đảm PEP từ chối mọi unknown obligation (`must-understand` semantics). Đối với obligation yêu cầu xác thực tăng cường (`step_up_mfa`), PEP trả về mã thử thách yêu cầu hoàn tất xác thực lại trong giới hạn độ tươi phiên ngắn (`auth_age <= 5m`) trước khi thực hiện thao tác; đối với redaction/watermark, thi hành trực tiếp trên đường dẫn trả dữ liệu trước khi serialize response."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế policy cho phép xem tài liệu nhưng chỉ cho tải xuống khi thiết bị được quản lý và mạng ở vùng tin cậy như thế nào?"
+        knowledge: "Phân tách chính sách theo hành động chi tiết (`view` vs `download`/`export`): mô hình hóa hai hành động riêng biệt trong policy: với `action == \"view\"`, cho phép khi thỏa mãn điều kiện cơ bản (cùng tenant, đúng clearance) nhưng có thể đính kèm `Obligation` hiển thị trình xem web có watermark và chặn copy; còn với `action == \"download\"` hoặc `\"export\"`, áp dụng rule bổ sung yêu cầu đồng thời `subject.device.is_managed == true` VÀ `env.network_zone in [\"CORP_NETWORK\", \"APPROVED_VPN\"]` (và từ chối tường minh nếu thiếu một trong hai)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ áp dụng ABAC cho API multi-tenant để quyền truy cập phụ thuộc vào tenant, classification, ownership và mục đích sử dụng ra sao?"
+        knowledge: "Thiết kế ABAC cho kiến trúc Multi-Tenant API: đặt bất biến cô lập tenant (`subject.tenant_id == resource.tenant_id`, trừ vai trò hỗ trợ nội bộ có vé ủy quyền rõ ràng) làm rule cấp cao nhất dùng `deny-overrides`. Kết hợp thêm các lớp thuộc tính: phân loại dữ liệu (`resource.classification` vs `subject.clearance`), quyền sở hữu/chia sẻ (`resource.owner_id` hoặc nhóm dự án), và mục đích sử dụng (`env.access_purpose` / `token.scope` như `support`, `billing`, `analytics`) để đảm bảo ngay cả dịch vụ nội bộ hoặc người dùng hợp lệ cũng chỉ chạm tới đúng dữ liệu phục vụ đúng mục đích."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định cách bảo vệ dữ liệu cá nhân khi policy engine cần thuộc tính nhạy cảm để ra quyết định nhưng không cần lưu giá trị thô như thế nào?"
+        knowledge: "Nguyên tắc Privacy-Preserving Attribute Evaluation: hạn chế đưa dữ liệu PII thô (họ tên, ngày sinh, số giấy tờ, lương cụ thể) vào PDP hoặc lưu lại trong decision log. Thay bằng thuộc tính trừu tượng hóa/boolean hoặc bậc phân nhóm do PIP tính sẵn ở nguồn (ví dụ truyền `subject.is_adult: true`, `subject.age_tier: \"18+\"`, `subject.salary_band: \"BAND_3\"` hoặc `is_same_region: true` thay vì ngày sinh, mức lương hay địa chỉ nhà cụ thể), và áp dụng hashing/redaction trong log kiểm toán."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Audit Log, Decision Explanation, Giám sát và Quản trị Policy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế audit decision log gồm subject, resource, action, policy version, outcome và lý do mà không làm lộ dữ liệu không cần thiết ra sao?"
+        knowledge: "Thiết kế Authorization Decision Audit Log chuẩn hóa: mỗi lượt đánh giá PDP tạo một bản ghi có cấu trúc gồm `timestamp` (UTC), `decision_id`/`trace_id`, định danh ẩn danh/ID của `subject`, `resource_type`/`resource_id`, `action`, `policy_bundle_version`, `outcome` (`Permit`/`Deny`/`NotApplicable`/`Indeterminate`), danh sách `matched_rule_ids` làm lý do kỹ thuật, `obligations` đã phát hành và nguồn ngữ cảnh đã ẩn/mask PII. Áp dụng redaction theo schema ngay trước khi ghi log để tuyệt đối không lưu token, bí mật xác thực hay nội dung tài liệu nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ bảo đảm audit log không thể bị sửa bởi PEP, PDP hoặc người dùng có quyền quản trị policy như thế nào?"
+        knowledge: "Bảo toàn tính toàn vẹn và chống chối bỏ cho Audit Log (Tamper-Evident & Separation of Duties): tách biệt quyền hạn giữa nhóm quản trị PAP/PDP với hạ tầng lưu trữ log; đẩy decision logs bất đồng bộ qua kênh bảo mật sang kho lưu trữ chỉ ghi thêm (append-only / WORM storage hoặc SIEM ở tài khoản/hệ thống cô lập) mà cả PEP, PDP lẫn policy admin đều chỉ có quyền `write-only` (hoặc truyền qua log collector) chứ không có quyền xóa/sửa. Kết hợp ký số hoặc chuỗi băm (hash chaining) theo lô để phát hiện mọi dấu hiệu can thiệp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích cách cung cấp decision explanation để người vận hành biết rule nào dẫn đến Permit hoặc Deny mà không tiết lộ chi tiết policy nhạy cảm ra sao?"
+        knowledge: "Phân tách lớp Decision Explanation giữa người dùng cuối và đội ngũ vận hành (Internal Observability vs External Response): trả về cho client thông báo từ chối chung chung (`403 Forbidden` kèm mã tham chiếu `decision_id` vô nghĩa với người ngoài) để không làm lộ cấu trúc quy tắc nội bộ hay rò rỉ thông tin tài nguyên tồn tại. Trong khi đó, đối với đội vận hành/kiểm toán đã xác thực quyền xem log nội bộ, cung cấp trace đánh giá chi tiết (`matched_policy_id`, `matched_rule_id`, `combining_reason`, danh sách điều kiện true/false hoặc thuộc tính bị thiếu) dựa trên `decision_id` (đã redaction PII)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ theo dõi tỷ lệ Permit, Deny, Indeterminate, độ trễ PDP và lỗi truy xuất thuộc tính để phát hiện sự cố như thế nào?"
+        knowledge: "Hệ thống Telemetry & Health Monitoring cho ABAC: xây dựng time-series metrics theo dõi phân bố kết quả (`permit_rate`, `deny_rate`, `not_applicable_rate`, `indeterminate_rate`) phân tách theo dịch vụ, hành động và phiên bản policy; giám sát độ trễ đánh giá p50/p95/p99 của PDP, tỷ lệ lỗi timeout/connection từ PIP, tỷ lệ cache hit/miss thuộc tính và độ tuổi đồng bộ policy (`policy_sync_lag`). Sự tăng vọt của `Indeterminate` hay `PIP_error` cảnh báo sớm sự cố nguồn thuộc tính khiến người dùng bị fail-closed hàng loạt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xây dựng cảnh báo khi một thay đổi policy làm tỷ lệ Deny hoặc Permit tăng bất thường trên một nhóm tài nguyên ra sao?"
+        knowledge: "Cảnh báo phát hiện hồi quy chính sách (Policy Regression & Anomaly Alerting): thiết lập baseline theo từng nhóm tài nguyên/endpoint/tenant và kích hoạt cảnh báo tự động dựa trên tốc độ thay đổi (anomaly detection / delta theo `policy_version`) ngay sau khi triển khai bundle mới. Tỷ lệ `Deny` tăng đột biến cảnh báo nguy cơ policy mới quá chặt gây gián đoạn dịch vụ hợp lệ (outage); ngược lại tỷ lệ `Permit` tăng bất thường trên tài nguyên nhạy cảm hoặc xuất hiện `Permit` từ rule ngoại lệ cảnh báo nguy cơ mở nhầm quyền (privilege leak) cần kiểm tra và rollback ngay."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm tra và phát hiện policy drift giữa các môi trường development, staging và production bằng cách nào?"
+        knowledge: "Phòng chống và phát hiện Policy Drift đa môi trường: quản lý toàn bộ policy dưới dạng mã nguồn (Policy-as-Code trong Git) làm nguồn chân lý duy nhất và cấm sửa trực tiếp trên UI runtime ở staging/production. Tính toán định danh băm mật mã (SHA-256 digest) cho gói policy đang chạy tại mỗi PDP replica của từng môi trường và so sánh liên tục với digest đã phê duyệt trong CI/CD registry; bất kỳ sự sai lệch cấu hình, biến môi trường hay danh sách thuộc tính giữa các cụm đều phát cảnh báo drift ngay lập tức."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ quản lý policy version, phê duyệt thay đổi và rollback để tránh sửa trực tiếp policy đang chạy mà không có kiểm soát như thế nào?"
+        knowledge: "Quy trình Change Management & Safe Rollback cho ABAC Policy: áp dụng quy trình GitOps qua Pull Request yêu cầu bắt buộc kiểm tra tĩnh (linting, schema check), chạy toàn bộ bộ test vector và differential testing, sau đó phải được ít nhất hai người phê duyệt độc lập (security + domain owner) trước khi merge. Mỗi bản phát hành tạo một bundle bất biến có gắn tag phiên bản; khi xảy ra sự cố, thao tác rollback đơn giản là trỏ con trỏ phát hành về digest phiên bản ổn định trước đó để mọi PDP tự động nạp lại nguyên tử trong vài giây."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Kiểm thử Policy và xác minh hệ thống ABAC"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng bộ kiểm thử policy với ma trận subject-resource-action-environment bao phủ cả trường hợp cho phép và từ chối như thế nào?"
+        knowledge: "Thiết kế Policy Unit Test Matrix đa chiều: với mỗi quy tắc nghiệp vụ quan trọng, xây dựng các ca kiểm thử (test cases) biến thiên theo bốn trục `(Subject, Resource, Action, Environment)` để xác minh cả trường hợp hợp lệ (`Permit`) lẫn các kịch bản biên và vi phạm (`Deny`): khác tenant, cấp clearance thấp hơn classification một bậc, sai trạng thái tài nguyên, ngoài giờ/vùng mạng cho phép, thiết bị không được quản lý, và xung đột phân tách nhiệm vụ (SoD). Bảo đảm mọi thay đổi policy đều phải chạy pass 100% bộ test này trong CI."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ dùng test vector hoặc decision table để kiểm tra policy combining và các trường hợp nhiều rule cùng khớp ra sao?"
+        knowledge: "Kiểm chứng Logic Kết hợp (Combining Verification) bằng Decision Table & Test Vectors: liệt kê bảng quyết định gồm các tổ hợp đầu vào kích hoạt đồng thời cả rule `Permit` và rule `Deny` (cùng rule trả `NotApplicable` và `Indeterminate`) giữa các tầng Tổ chức, Tenant và Tài nguyên. Dùng tập test vector chuẩn hóa (JSON input -> expected decision + expected obligations) chạy trực tiếp qua PDP engine để khẳng định `deny-overrides` luôn thắng, `obligations` chỉ đính kèm khi kết quả cuối là `Permit`, và không có hiệu ứng phụ do thứ tự khai báo rule."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm thử thuộc tính thiếu, sai kiểu, stale, bị giả mạo hoặc không thể truy xuất để xác minh hành vi deny-safe như thế nào?"
+        knowledge: "Kiểm thử Negative & Fault Tolerance cho Thuộc tính: tạo bộ test cố tình bỏ trống (`null`/omitted) từng thuộc tính nhạy cảm (`tenant_id`, `clearance`, `is_suspended`, `device.is_managed`), truyền sai kiểu dữ liệu (chuỗi thay vì số), mô phỏng PIP trả lỗi timeout/500, và giả lập client chèn header/body chứa `clearance` cao hơn. Xác minh PDP trả về `Indeterminate`/`Deny` (tuyệt đối không `Permit` do lỗi logic phủ định `NOT`) và PEP thực thi fail-closed đồng thời chỉ tin dữ liệu từ nguồn có thẩm quyền."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế property-based testing để tìm tổ hợp thuộc tính làm policy đưa ra Permit ngoài dự kiến ra sao?"
+        knowledge: "Xác minh hình thức và Property-Based Testing (Fuzzing thuộc tính) cho Policy: thay vì chỉ kiểm thử vài ví dụ viết tay, định nghĩa các bất biến bảo mật toàn cục (Security Invariants)—ví dụ 'với mọi đầu vào ngẫu nhiên, nếu `subject.tenant_id != resource.tenant_id` thì quyết định KHÔNG BAO GIỜ được là `Permit`' hoặc 'nếu `subject.user_id == resource.created_by_id` và `action == approve` thì luôn `Deny`'. Bộ sinh dữ liệu ngẫu nhiên/bộ giải SMT (như kiểm chứng tĩnh trên tập chính sách) sẽ tự động sinh hàng nghìn tổ hợp thuộc tính biên để săn tìm lỗ hổng ngoài dự kiến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thực hiện differential testing giữa policy version mới và cũ để phát hiện thay đổi quyết định truy cập không mong muốn như thế nào?"
+        knowledge: "Kỹ thuật Differential Testing (So sánh hồi quy hành vi) trước khi phát hành Policy: chạy đồng thời `policy_v_old` và `policy_v_new` trên cùng một tập dữ liệu lớn gồm các request lịch sử đã ẩn danh (replayed production traffic) và bộ test vector tổng hợp. Hệ thống tự động thống kê và xuất báo cáo mọi trường hợp bị lật quyết định (`Permit -> Deny` có nguy cơ gây gián đoạn người dùng thật, và đặc biệt `Deny -> Permit` có nguy cơ rò rỉ quyền), yêu cầu người duyệt xác nhận từng nhóm thay đổi hợp lệ trước khi cho phép rollout."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm thử tích hợp PEP-PDP-PIP trong môi trường phân tán gồm timeout, network partition, cache và policy rollout ra sao?"
+        knowledge: "Kiểm thử tích hợp phân tán và Chaos Testing cho chuỗi PEP-PDP-PIP: triển khai cụm thử nghiệm gồm nhiều PDP replica, cache phân tán và PIP giả lập, sau đó chủ động tiêm lỗi: ngắt kết nối hoặc tăng độ trễ PIP/PDP vượt timeout (xác minh circuit breaker và fail-closed hoạt động đúng không làm treo hệ thống), thu hồi quyền người dùng trong khi cache còn hiệu lực (xác minh invalidation kịp SLA), và đẩy bản cập nhật policy giữa lúc có tải cao (xác minh các replica hội tụ đồng bộ và xóa cache cũ)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác minh policy không thể bị bypass bằng cách gọi trực tiếp backend bỏ qua PEP tại gateway như thế nào?"
+        knowledge: "Kiểm thử chống Enforcement Bypass (Direct-to-Backend Access Testing): từ bên trong mạng nội bộ hoặc một workload khác, gửi request trực tiếp tới địa chỉ IP/port của service backend và lớp dữ liệu mà không đi qua API Gateway, kèm cả request không có token lẫn token của người dùng khác không đủ thuộc tính. Xác minh rằng service backend từ chối mọi request thiếu xác thực workload mTLS hợp lệ, và PEP đặt ngay tại chính service đó vẫn kích hoạt kiểm tra đầy đủ PDP/PIP chứ không tin mù quáng vào việc gateway đã kiểm tra."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ đánh giá hiệu quả ABAC bằng coverage của endpoint, tài nguyên, hành động và các tổ hợp thuộc tính quan trọng như thế nào?"
+        knowledge: "Đo lường độ phủ kiểm soát và kiểm thử (Authorization & Policy Coverage Metrics): theo dõi hai lớp độ phủ: (1) Enforcement Coverage—tỷ lệ API endpoint, sự kiện bất đồng bộ và luồng truy vấn dữ liệu trong hệ thống thực sự đi qua PEP và được ánh xạ vào ít nhất một policy thay vì rơi vào `NotApplicable` hay bỏ sót không bảo vệ; (2) Policy Test Coverage—tỷ lệ rule, nhánh điều kiện `Permit`/`Deny`, thuật toán combining và cặp thuộc tính nhạy cảm đã được bao phủ bởi bộ kiểm thử tự động và shadow audit."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Tình huống sự cố thực tế và thiết kế kiến trúc ABAC đầu cuối"
+    questions:
+      - index: 0
+        question: "Nếu người dùng tự sửa thuộc tính clearance trong request để đọc tài liệu mật, bạn sẽ xác định và sửa trust boundary của thuộc tính ở đâu?"
+        knowledge: "Xử lý sự cố Untrusted Attribute Spoofing: nguyên nhân gốc rễ nằm ở việc PEP/gateway hoặc PDP đã tin tưởng thuộc tính `clearance` lấy từ dữ liệu do client kiểm soát (HTTP header/query/body) thay vì ranh giới tin cậy phía server. Cách khắc phục dứt điểm là thiết lập lại Trust Boundary: tước bỏ toàn bộ header ngữ cảnh nội bộ do client gửi ở lớp biên; buộc PEP chỉ lấy định danh chủ thể từ token xác thực đã ký và giao cho PIP truy vấn `clearance` trực tiếp từ nguồn có thẩm quyền (IdP/HRIS/IAM store); đồng thời bổ sung test hồi quy chứng minh header giả mạo bị bỏ qua."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu hai policy một policy cho phép và một policy từ chối cùng khớp, bạn sẽ xác định kết quả theo combining algorithm và kiểm chứng bằng test nào?"
+        knowledge: "Giải quyết xung đột chính sách thực tế: kết quả phụ thuộc hoàn toàn vào Policy Combining Algorithm của Policy Set bao ngoài; trong hệ thống bảo mật chuẩn, phải cấu hình `deny-overrides` (hoặc mô hình `forbid > permit`) để mọi lệnh từ chối tường minh luôn thắng bất kể thứ tự khai báo. Để kiểm chứng, cần viết test vector đưa đúng bộ thuộc tính kích hoạt đồng thời cả hai rule/policy, xác nhận quyết định trả về là `Deny` kèm `matched_rule_id` của rule từ chối trong explanation trace, và thử đảo thứ tự hai policy để bảo đảm tính bất biến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu PDP replica vẫn Permit sau khi tài khoản bị khóa do cache thuộc tính cũ, bạn sẽ thiết kế invalidation và giới hạn freshness ra sao?"
+        knowledge: "Khắc phục lỗ hổng Revocation Lag do Cache Stale: cần kết hợp cơ chế đẩy sự kiện thu hồi tức thời (Event-Driven Cache Invalidation qua message broker tới mọi PDP/PIP khi có sự kiện `user_locked`/`role_revoked`) với giới hạn độ tươi tối đa (TTL ngắn vài giây đến vài chục giây cho thuộc tính trạng thái tài khoản, làm dự phòng nếu mất sự kiện pub/sub). Với các thao tác nhạy cảm cao hoặc tài khoản vừa đổi trạng thái, cấu hình PIP đọc trực tiếp danh sách thu hồi tập trung tốc độ cao (như Redis với TTL ngắn) thay vì dựa vào cache cục bộ trong RAM từng replica."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Nếu PIP không truy xuất được thuộc tính thiết bị trong lúc request nhạy cảm, bạn sẽ chọn kết quả an toàn và xử lý khả năng sẵn sàng như thế nào?"
+        knowledge: "Xử lý sự cố PIP đứt gãy theo nguyên tắc An toàn trước Sẵn sàng (Fail-Closed for Sensitive Actions): khi PIP không lấy được `device_posture` trong lúc người dùng thực hiện hành động nhạy cảm (như tải dữ liệu mật, phê duyệt giao dịch), điều kiện thiết bị quản lý phải đánh giá thành `Indeterminate` và PDP/PEP bắt buộc trả `Deny` (tuyệt đối không mặc định coi thiết bị là hợp lệ). Để giảm thiểu tác động availability tổng thể, áp dụng circuit breaker tách biệt lỗi theo từng nhóm thuộc tính (chỉ chặn các hành động phụ thuộc `device_posture`, không làm sập luồng công khai khác) kèm thông báo lỗi rõ ràng và dự phòng PIP đa vùng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu service backend được gọi trực tiếp mà không qua gateway PEP, bạn sẽ bố trí enforcement và xác thực caller ra sao?"
+        knowledge: "Vá lỗ hổng Gateway-Only Enforcement Bypass: nguyên tắc Zero Trust yêu cầu không bao giờ chỉ đặt PEP ở API Gateway làm điểm kiểm soát duy nhất. Cần triển khai PEP ngay tại từng microservice backend (dưới dạng middleware/interceptor hoặc sidecar proxy) để mọi request đều phải qua xác minh PDP/PIP trước khi chạm nghiệp vụ dữ liệu; đồng thời thiết lập xác thực kênh nội bộ bắt buộc (mTLS với workload identity và signed context token chứa cả danh tính người dùng gốc `sub` lẫn service gọi `act`), từ chối toàn bộ kết nối trực tiếp không đi qua luồng xác thực hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Nếu policy mới làm tăng đột biến số quyết định Deny sau rollout, bạn sẽ dùng shadow evaluation, audit và rollback để tìm nguyên nhân như thế nào?"
+        knowledge: "Quy trình điều tra và khôi phục sự cố Policy Regression: (1) Ngay khi cảnh báo tỷ lệ `Deny` tăng vọt hoặc `Indeterminate` bùng phát, kích hoạt rollback ngay bản `policy_bundle_version` về phiên bản ổn định trước đó để khôi phục dịch vụ cho người dùng; (2) Truy vấn audit decision log lọc theo `policy_bundle_version` lỗi, nhóm theo `matched_rule_id` và `failure_reason` để xác định chính xác rule nào gây từ chối hàng loạt (do lỗi logic điều kiện, thiếu thuộc tính từ PIP mới thêm hay sai tên namespace); (3) Sửa lỗi, bổ sung test vector tái hiện sự cố và chạy lại differential/shadow evaluation trước khi phát hành lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế kiến trúc ABAC đầu cuối cho nền tảng phân tán gồm mô hình thuộc tính, PDP/PEP/PIP/PAP, policy lifecycle, nguồn dữ liệu tin cậy, kiểm thử và audit như thế nào?"
+        knowledge: "Bản thiết kế kiến trúc ABAC đầu cuối (End-to-End Reference Architecture) cho hệ thống phân tán: (1) Mô hình hóa Attribute Dictionary thống nhất có namespace trên 4 trục `Subject/Resource/Action/Environment` tách biệt theo mức độ tin cậy và độ tươi; (2) Bố trí PEP đa tầng tại Gateway (lọc biên) và tại từng Service/Data Layer (enforcement thực sự, fail-closed); (3) Triển khai PDP dạng sidecar/stateless HA dùng `deny-overrides` kết hợp PIP truy vấn nguồn thẩm quyền qua mTLS + cache có event invalidation; (4) Quản trị Policy-as-Code tại PAP (GitOps, peer review, signed bundles, shadow & canary rollout); và (5) Hệ thống kiểm thử tự động (test matrix, property-based, differential testing) cùng audit log bất biến (append-only, redacted PII, gắn `policy_version`)."
+        answer: ""
+        readmeRelated: {anchorList: []}

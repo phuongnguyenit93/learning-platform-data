@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Tomcat và Connector"
+    questions:
+      - index: 0
+        question: "Tomcat đảm nhiệm vai trò nào trong kiến trúc ứng dụng web Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cung cấp reverse proxy HTTP cho ứng dụng"
+            explanation: "Sai vì reverse proxy HTTP là vai trò của máy chủ web như Nginx hoặc Apache HTTP Server; Tomcat là servlet container trực tiếp nạp và thực thi mã Java web."
+          - id: B
+            answer: "Chạy web application và quản lý servlet lifecycle"
+            explanation: "Đúng vì Apache Tomcat là một Servlet/JSP container chịu trách nhiệm tiếp nhận HTTP request qua Coyote, nạp ứng dụng WAR vào Catalina container và quản lý vòng đời `init`, `service`, `destroy` của các servlet."
+          - id: C
+            answer: "Quản lý database transaction và persistence của ứng dụng"
+            explanation: "Sai vì Tomcat không phải là một full Jakarta EE application server hỗ trợ EJB/JTA transaction manager hay JPA persistence container tích hợp sẵn như WildFly hay GlassFish."
+          - id: D
+            answer: "Biên dịch mã Java thành native executable cho máy chủ"
+            explanation: "Sai vì Tomcat chạy trên JVM để thực thi bytecode `.class`/WAR (kèm biên dịch JSP thành servlet), không biên dịch Ahead-of-Time thành native executable."
+        correctAnswerId: B
+      - index: 1
+        question: "Thành phần Coyote trong kiến trúc Tomcat chịu trách nhiệm chính về điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiếp nhận kết nối và chuyển HTTP request vào container"
+            explanation: "Đúng vì Coyote là tầng Connector của Tomcat, đảm nhiệm lắng nghe cổng TCP, xử lý giao thức HTTP/1.1, HTTP/2 hoặc AJP (kèm TLS) rồi chuyển đổi dữ liệu mạng thành đối tượng Request/Response đưa vào Catalina."
+          - id: B
+            answer: "Quản lý context path và cấu hình triển khai WAR"
+            explanation: "Sai vì việc quản lý `Context`, đường dẫn triển khai và nạp ứng dụng WAR do Catalina container đảm nhiệm."
+          - id: C
+            answer: "Quản lý vòng đời servlet và ánh xạ URL tới servlet"
+            explanation: "Sai vì ánh xạ URL tới servlet và quản lý vòng đời servlet là nhiệm vụ của Catalina (Mapper, Host, Context, Wrapper)."
+          - id: D
+            answer: "Biên dịch và cache trang JSP thành servlet trước khi chạy"
+            explanation: "Sai vì công cụ biên dịch JSP thành mã nguồn Java và bytecode servlet là Jasper, không phải Coyote."
+        correctAnswerId: A
+      - index: 2
+        question: "Catalina đảm nhiệm chức năng nào trong Tomcat?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biên dịch JSP và tạo class đã biên dịch trong thư mục work"
+            explanation: "Sai vì engine xử lý và biên dịch JSP là Jasper; Catalina chỉ gọi tới servlet đã biên dịch thông qua cấu trúc container của nó."
+          - id: B
+            answer: "Quản lý cấu trúc container và vòng đời web application"
+            explanation: "Đúng vì Catalina là lõi Servlet container của Tomcat, tổ chức theo hệ phân cấp `Server -> Service -> Engine -> Host -> Context -> Wrapper`, quản lý triển khai WAR, classloader, session, filter và vòng đời servlet."
+          - id: C
+            answer: "Quản lý pool JDBC và transaction của database"
+            explanation: "Sai vì connection pool (Tomcat JDBC/DBCP) được cung cấp dưới dạng JNDI resource phụ trợ, không phải chức năng cốt lõi định nghĩa Catalina, và Tomcat không quản lý distributed JTA transaction."
+          - id: D
+            answer: "Quản lý socket và giao thức HTTP trên connector"
+            explanation: "Sai vì tầng xử lý socket và giao thức mạng HTTP/AJP thuộc về thành phần Coyote."
+        correctAnswerId: B
+      - index: 3
+        question: "Connector của Tomcat đóng vai trò gì trong luồng request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quản lý JNDI resource cho các web application"
+            explanation: "Sai vì JNDI Naming Context được quản lý ở mức Server/GlobalNamingResources và từng `Context` của Catalina chứ không nằm ở Connector."
+          - id: B
+            answer: "Thực thi servlet logic và tạo response theo business rule"
+            explanation: "Sai vì logic nghiệp vụ của servlet được thực thi bên trong Catalina container (`Context`/`Wrapper`), không phải trong Connector."
+          - id: C
+            answer: "Lưu và đồng bộ session giữa các node trong cluster"
+            explanation: "Sai vì quản lý và nhân bản session thuộc về `Manager` và `Cluster` của Catalina."
+          - id: D
+            answer: "Nhận giao thức mạng và chuyển request vào container"
+            explanation: "Đúng vì mỗi Connector gắn với một `Service` để mở cổng mạng, giải mã giao thức (HTTP/1.1, HTTP/2, AJP), giao việc cho thread pool/Executor và đưa request vào `Engine` của Catalina xử lý."
+        correctAnswerId: D
+      - index: 4
+        question: "NIO connector khác cách xử lý I/O kiểu blocking ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một thread riêng cho từng socket đang mở"
+            explanation: "Sai vì mô hình giữ cứng một worker thread riêng cho mỗi kết nối đang mở (kể cả khi chờ keep-alive) là nhược điểm của BIO (blocking I/O) cũ."
+          - id: B
+            answer: "Đọc toàn bộ request vào file trước khi chuyển cho servlet"
+            explanation: "Sai vì NIO connector đọc dữ liệu qua Java NIO ByteBuffer và kênh bất đồng bộ theo sự kiện Selector chứ không ghi toàn bộ request ra tệp đĩa trước."
+          - id: C
+            answer: "Chỉ xử lý HTTP/2 qua TLS và không hỗ trợ HTTP/1.1"
+            explanation: "Sai vì NIO connector (`Http11NioProtocol`) hỗ trợ mặc định HTTP/1.1 và có thể nâng cấp sang HTTP/2 khi bật `UpgradeProtocol`."
+          - id: D
+            answer: "Dùng non-blocking I/O để quản lý nhiều socket"
+            explanation: "Đúng vì NIO connector dùng các Poller thread kết hợp Java NIO Selector để theo dõi hàng loạt socket nhàn rỗi hoặc keep-alive, chỉ mượn worker thread từ pool khi socket thực sự có dữ liệu request cần xử lý."
+        correctAnswerId: D
+      - index: 5
+        question: "maxThreads của HTTP connector chủ yếu giới hạn tài nguyên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thread xử lý request đồng thời"
+            explanation: "Đúng vì `maxThreads` (mặc định thường là 200) quy định số lượng tối đa worker thread trong pool có thể thực thi đồng thời các request từ Connector vào servlet container."
+          - id: B
+            answer: "Giới hạn connection JDBC trong JNDI DataSource pool"
+            explanation: "Sai vì số kết nối tới cơ sở dữ liệu được cấu hình riêng trên từng DataSource (như `maxTotal`/`maxActive`), độc lập với `maxThreads` của HTTP connector."
+          - id: C
+            answer: "Giới hạn số servlet được load khi WAR khởi động"
+            explanation: "Sai vì số servlet khởi tạo lúc deploy phụ thuộc vào khai báo `loadOnStartup` trong ứng dụng chứ không bị giới hạn bởi `maxThreads`."
+          - id: D
+            answer: "Giới hạn số socket connector nhận và giữ mở cùng lúc"
+            explanation: "Sai vì tổng số kết nối TCP đồng thời (bao gồm cả kết nối keep-alive chưa có request mới) do thuộc tính `maxConnections` kiểm soát."
+        correctAnswerId: A
+      - index: 6
+        question: "maxConnections của connector biểu thị giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn request được ghi vào access log mỗi phút"
+            explanation: "Sai vì `AccessLogValve` ghi nhận toàn bộ request đã xử lý mà không bị giới hạn theo phút bởi `maxConnections`."
+          - id: B
+            answer: "Giới hạn connection JDBC của JNDI DataSource"
+            explanation: "Sai vì `maxConnections` là thuộc tính của HTTP/AJP Connector dành cho kết nối client từ mạng, không phải kết nối DB."
+          - id: C
+            answer: "Giới hạn thread đang xử lý servlet trong container"
+            explanation: "Sai vì số thread xử lý request đồng thời được kiểm soát bởi `maxThreads` (thường nhỏ hơn nhiều so với `maxConnections`, nhất là với NIO mặc định 8192)."
+          - id: D
+            answer: "Giới hạn số kết nối đồng thời trên connector"
+            explanation: "Đúng vì `maxConnections` xác định tổng số kết nối TCP tối đa mà Tomcat chấp nhận giữ mở cùng lúc (kể cả các kết nối keep-alive đang chờ request kế tiếp); khi chạm ngưỡng này, kết nối mới phải nằm chờ ở hàng đợi OS (`acceptCount`)."
+        correctAnswerId: D
+      - index: 7
+        question: "acceptCount có ý nghĩa gì khi connector đã đạt maxConnections?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số session nhàn rỗi trong web application"
+            explanation: "Sai vì giới hạn số session hoạt động tối đa được cấu hình qua `maxActiveSessions` trên `Manager` chứ không phải `acceptCount`."
+          - id: B
+            answer: "Giới hạn hàng đợi kết nối TCP chờ được tiếp nhận"
+            explanation: "Đúng vì `acceptCount` truyền xuống tham số backlog của socket lắng nghe ở hệ điều hành; khi đạt `maxConnections`, Tomcat tạm ngừng `accept()` nên các kết nối mới xếp hàng tối đa theo `acceptCount` trước khi bị từ chối (`connection refused` hoặc drop)."
+          - id: C
+            answer: "Giới hạn thread đang thực thi servlet trong container"
+            explanation: "Sai vì giới hạn worker thread thực thi servlet là `maxThreads`."
+          - id: D
+            answer: "Giới hạn request tối đa trên một kết nối keep-alive"
+            explanation: "Sai vì số request tối đa trên một kết nối HTTP keep-alive được kiểm soát bởi thuộc tính `maxKeepAliveRequests`."
+        correctAnswerId: B
+      - index: 8
+        question: "keepAliveTimeout kiểm soát khoảng thời gian nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ TLS certificate được gia hạn tự động"
+            explanation: "Sai vì `keepAliveTimeout` không liên quan tới việc gia hạn chứng chỉ TLS."
+          - id: B
+            answer: "Chờ request kế tiếp trên kết nối keep-alive"
+            explanation: "Đúng vì sau khi xử lý xong một HTTP request trên kết nối persistent (keep-alive), `keepAliveTimeout` quy định Tomcat giữ kết nối mở chờ request tiếp theo từ client trong bao lâu trước khi chủ động đóng kết nối để giải phóng slot `maxConnections`."
+          - id: C
+            answer: "Chờ servlet hoàn tất nghiệp vụ trước khi trả response"
+            explanation: "Sai vì thời gian thực thi servlet không bị cắt bởi `keepAliveTimeout` (xử lý async có `asyncTimeout` riêng)."
+          - id: D
+            answer: "Chờ connection JDBC được trả lại về pool"
+            explanation: "Sai vì thời gian chờ mượn kết nối JDBC trong pool được cấu hình ở thuộc tính của DataSource (như `maxWaitMillis`), không phải ở HTTP connector."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Vòng đời Servlet, ClassLoader và triển khai WAR"
+    questions:
+      - index: 0
+        question: "Trong vòng đời servlet, phương thức service thường được gọi khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chạy khi servlet khai báo loadOnStartup trong cấu hình"
+            explanation: "Sai vì `loadOnStartup` chỉ kích hoạt sớm `init()` lúc khởi động ứng dụng; còn `service()` chỉ được gọi khi có HTTP request đi vào."
+          - id: B
+            answer: "Chỉ chạy khi WAR được deploy lần đầu tiên"
+            explanation: "Sai vì khi deploy hoặc khi servlet được nạp lần đầu, container chỉ gọi phương thức `init(ServletConfig)` một lần duy nhất."
+          - id: C
+            answer: "Mỗi request được container dispatch tới servlet"
+            explanation: "Đúng vì sau khi servlet đã khởi tạo qua `init()`, container sẽ gọi `service(ServletRequest, ServletResponse)` (từ đó `HttpServlet` định tuyến sang `doGet`, `doPost`...) cho mỗi request khớp URL mapping của servlet đó."
+          - id: D
+            answer: "Chạy một lần trước khi container dừng toàn bộ server process"
+            explanation: "Sai vì phương thức dọn dẹp chạy một lần trước khi servlet bị gỡ khỏi container là `destroy()`, không phải `service()`."
+        correctAnswerId: C
+      - index: 1
+        question: "Ý nghĩa của loadOnStartup trong khai báo servlet là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số request xử lý đồng thời"
+            explanation: "Sai vì đặc tả Servlet dùng một servlet instance duy nhất phục vụ đa luồng cho mọi request, và `loadOnStartup` không giới hạn số request đồng thời."
+          - id: B
+            answer: "Đặt thời hạn cho servlet instance"
+            explanation: "Sai vì servlet instance tồn tại suốt vòng đời của `Context` cho tới khi undeploy hoặc dừng Tomcat chứ không hết hạn theo bộ đếm `loadOnStartup`."
+          - id: C
+            answer: "Khởi tạo servlet khi web application khởi động"
+            explanation: "Đúng vì giá trị số nguyên không âm (`>= 0`) của `loadOnStartup` yêu cầu container nạp class và gọi `init()` cho servlet ngay khi context khởi động (theo thứ tự số nhỏ trước), tránh độ trễ khởi tạo cho request đầu tiên (ví dụ `DispatcherServlet`)."
+          - id: D
+            answer: "Bật hot reload khi WAR có thay đổi"
+            explanation: "Sai vì tính năng tự nạp lại ứng dụng khi thay đổi class/WAR do thuộc tính `reloadable` của `Context` hoặc `autoDeploy` của `Host` kiểm soát."
+        correctAnswerId: C
+      - index: 2
+        question: "Filter trong Servlet API thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ nhận socket TCP trực tiếp từ connector của Tomcat"
+            explanation: "Sai vì Servlet `Filter` nhận `ServletRequest`/`ServletResponse` ở tầng ứng dụng sau khi Connector và Catalina đã phân tích HTTP request."
+          - id: B
+            answer: "Tạo classloader riêng và quản lý việc nạp thư viện cho WAR"
+            explanation: "Sai vì việc tạo `WebappClassLoader` và nạp thư viện trong `WEB-INF/lib` do Catalina `Context` thực hiện trước khi chạy các filter."
+          - id: C
+            answer: "Lưu session bền vững sau mỗi request hoàn tất"
+            explanation: "Sai vì lưu trữ và duy trì trạng thái `HttpSession` là trách nhiệm của Tomcat Session `Manager`."
+          - id: D
+            answer: "Bao quanh request và response trước hoặc sau servlet"
+            explanation: "Đúng vì các Filter xếp thành `FilterChain` chặn ở trước và sau lời gọi servlet (nhờ gọi `chain.doFilter()`), rất phù hợp cho xác thực, logging, nén, CORS, encoding và đo thời gian xử lý."
+        correctAnswerId: D
+      - index: 3
+        question: "Servlet asynchronous processing giúp ích gì khi request phải chờ tác vụ lâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo thêm một thread container cho mỗi lần chờ"
+            explanation: "Sai vì mục tiêu của async servlet (`request.startAsync()`) là tiết kiệm thread pool của Tomcat container chứ không tạo thêm container thread mới cho mỗi yêu cầu chờ."
+          - id: B
+            answer: "Bỏ timeout và giữ connection mở tới khi client ngắt"
+            explanation: "Sai vì `AsyncContext` vẫn có cơ chế `setTimeout` mặc định/tùy chỉnh để tránh rò rỉ tài nguyên nếu tác vụ nền bị treo vĩnh viễn."
+          - id: C
+            answer: "Giải phóng thread ban đầu trong lúc request chờ"
+            explanation: "Đúng vì khi gọi `startAsync()`, worker thread của HTTP connector có thể thoát khỏi `service()` để quay về pool phục vụ các request khác trong khi tác vụ bất đồng bộ (hoặc I/O callback) hoàn thành và gọi `asyncContext.complete()`."
+          - id: D
+            answer: "Chuyển mọi tác vụ sang event loop dùng chung của server"
+            explanation: "Sai vì Servlet Async vẫn cần executor/luồng nền hoặc cơ chế non-blocking callback riêng của ứng dụng gọi `dispatch()`/`complete()`, chứ Tomcat không tự chuyển mã blocking sang một event loop duy nhất."
+        correctAnswerId: C
+      - index: 4
+        question: "Ứng dụng web có WEB-INF/classes và WEB-INF/lib dùng các thư mục này để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứa class và thư viện riêng của web application"
+            explanation: "Đúng vì theo chuẩn WAR/Servlet, `WEB-INF/classes` chứa bytecode `.class` và file tài nguyên biên dịch của ứng dụng, còn `WEB-INF/lib` chứa các tệp JAR dependency riêng của ứng dụng đó (và được bảo vệ không cho truy cập HTTP trực tiếp)."
+          - id: B
+            answer: "Chứa cấu hình toàn cục dùng chung cho mọi virtual host"
+            explanation: "Sai vì cấu hình toàn cục của Tomcat nằm ở `$CATALINA_BASE/conf/` (như `server.xml`) và thư viện dùng chung nằm ở `$CATALINA_BASE/lib`."
+          - id: C
+            answer: "Chứa log truy cập và thread dump của JVM server"
+            explanation: "Sai vì log của Tomcat (như `catalina.out`, `localhost_access_log`) thường được ghi vào `$CATALINA_BASE/logs/`."
+          - id: D
+            answer: "Chứa cấu hình connector, keystore và server-wide resources"
+            explanation: "Sai vì các thành phần cấp server này nằm trong thư mục `conf/` và cấu hình của Tomcat server, không đóng gói bên trong `WEB-INF/` của ứng dụng."
+        correctAnswerId: A
+      - index: 5
+        question: "Cơ chế classloader riêng cho từng web application chủ yếu mang lại lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm tất cả ứng dụng dùng cùng phiên bản thư viện"
+            explanation: "Sai vì ngược lại: cơ chế này cho phép mỗi WAR tự mang và sử dụng phiên bản thư viện khác nhau (ví dụ Jackson hay Guava khác version) mà không ép dùng chung."
+          - id: B
+            answer: "Tự cập nhật class khi JAR bên ngoài thay đổi nội dung"
+            explanation: "Sai vì tách classloader không tự động tạo cơ chế hot-reload JAR bên ngoài (hot-reload phụ thuộc cấu hình `reloadable` hoặc undeploy/redeploy context)."
+          - id: C
+            answer: "Cô lập phiên bản thư viện giữa các web application"
+            explanation: "Đúng vì mỗi `Context` được cấp một `WebappClassLoader` riêng biệt; các lớp trong `WEB-INF/classes` và `WEB-INF/lib` của WAR này hoàn toàn tách biệt với WAR khác và tránh xung đột phiên bản thư viện."
+          - id: D
+            answer: "Chia sẻ static state giữa mọi WAR đang chạy trên server"
+            explanation: "Sai vì mỗi `WebappClassLoader` tạo không gian lớp riêng nên các biến static trong thư viện đóng ở `WEB-INF/lib` được cô lập giữa các WAR thay vì chia sẻ."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi bật delegate cho web application classloader, điều gì thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua hoàn toàn class nằm trong WEB-INF/classes"
+            explanation: "Sai vì nếu parent classloader không tìm thấy class thì `WebappClassLoader` vẫn nạp class từ `WEB-INF/classes` và `WEB-INF/lib` bình thường."
+          - id: B
+            answer: "Cho phép nạp class từ mọi thư mục trên máy chủ"
+            explanation: "Sai vì `delegate=\"true\"` chỉ thay đổi thứ tự ưu tiên giữa parent classloader (Common/Shared) và `WebappClassLoader` chứ không mở quyền đọc tùy ý mọi thư mục trên OS."
+          - id: C
+            answer: "Dùng chung classloader cho mọi WAR đang chạy"
+            explanation: "Sai vì mỗi ứng dụng vẫn có `WebappClassLoader` riêng, chỉ khác ở việc nó ủy quyền hỏi parent trước khi tự tìm trong `WEB-INF`."
+          - id: D
+            answer: "Ưu tiên parent classloader trước thư viện của ứng dụng"
+            explanation: "Đúng vì mặc định Tomcat đảo ngược mô hình delegation (tìm trong `WEB-INF` trước trừ các lớp lõi Java/Servlet); khi bật `<Loader delegate=\"true\"/>`, Tomcat quay về chuẩn parent-first delegation của Java nên các lớp trong `Common` (`$CATALINA_BASE/lib`) được ưu tiên nạp trước."
+        correctAnswerId: D
+      - index: 7
+        question: "WAR tên orders.war không có context descriptor ghi đè, context path mặc định là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Context path mặc định là /orders theo tên WAR"
+            explanation: "Đúng vì theo quy ước đặt tên của Tomcat trong `appBase` (`webapps/`), tệp `orders.war` sẽ tự động được ánh xạ tới context path `/orders` (chỉ riêng `ROOT.war` mới ánh xạ tới `/`)."
+          - id: B
+            answer: "Context path mặc định là /ROOT/orders trên Tomcat"
+            explanation: "Sai vì `ROOT` đại diện cho context gốc `/` chứ không làm tiền tố thư mục cho các WAR khác."
+          - id: C
+            answer: "Context path mặc định giữ nguyên phần mở rộng .war"
+            explanation: "Sai vì Tomcat tự động bỏ phần mở rộng `.war` khi suy ra context path."
+          - id: D
+            answer: "Context path mặc định là /webapps/orders theo thư mục"
+            explanation: "Sai vì `webapps` là tên thư mục `appBase` lưu trữ tệp WAR trên đĩa chứ không xuất hiện trong URL context path."
+        correctAnswerId: A
+      - index: 8
+        question: "Tomcat 10 chuyển Servlet API từ namespace javax sang namespace nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Servlet API chuyển sang namespace org.apache.servlet"
+            explanation: "Sai vì chuẩn Servlet API mới thuộc hệ sinh thái Eclipse Jakarta EE chứ không dùng package `org.apache.servlet`."
+          - id: B
+            answer: "Servlet API chuyển sang namespace jakarta.servlet"
+            explanation: "Đúng vì từ Tomcat 10 trở lên (triển khai Jakarta EE 9/10+), toàn bộ gói API đặc tả đã đổi từ `javax.servlet.*` sang `jakarta.servlet.*`; ứng dụng WAR cũ dùng `javax` cần nâng cấp hoặc chuyển đổi bytecode."
+          - id: C
+            answer: "Servlet API tiếp tục dùng namespace javax.servlet cũ"
+            explanation: "Sai vì `javax.servlet` chỉ còn dùng đến Tomcat 9 (Java EE 8); triển khai trực tiếp WAR `javax` lên Tomcat 10 sẽ gặp lỗi không tìm thấy lớp hoặc không nhận diện servlet trừ khi bật bộ chuyển đổi migration."
+          - id: D
+            answer: "Servlet API chuyển sang namespace java.servlet chuẩn"
+            explanation: "Sai vì Java không dùng tên gói `java.servlet`; tên gói chuẩn mới là `jakarta.servlet`."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Session, JNDI và cấu hình TLS"
+    questions:
+      - index: 0
+        question: "Sau khi người dùng đăng nhập thành công, cách nào giúp giảm nguy cơ session fixation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa session ID vào URL của mọi liên kết sau đăng nhập"
+            explanation: "Sai vì đưa session ID lên URL càng làm tăng nguy cơ rò rỉ hoặc cài cắm session ID qua đường dẫn chia sẻ, không chống lại session fixation."
+          - id: B
+            answer: "Tăng thời hạn session trước khi cấp quyền truy cập"
+            explanation: "Sai vì kéo dài thời hạn session chỉ làm kẻ tấn công có thêm thời gian lợi dụng session ID bị cố định trước đó."
+          - id: C
+            answer: "Đổi session ID sau khi xác thực thành công"
+            explanation: "Đúng vì đổi mới session ID (như `request.changeSessionId()` trong Servlet 3.1+ hoặc hủy session cũ tạo mới; Tomcat cũng tự hỗ trợ `changeSessionIdOnAuthentication`) làm vô hiệu hóa mọi session ID mà kẻ tấn công cố tình gài vào trình duyệt nạn nhân trước khi đăng nhập."
+          - id: D
+            answer: "Giữ session ID hiện tại để bảo toàn trạng thái đăng nhập"
+            explanation: "Sai vì giữ nguyên session ID có từ trước lúc đăng nhập chính là lỗ hổng cho phép tấn công session fixation thành công."
+        correctAnswerId: C
+      - index: 1
+        question: "JSESSIONID mặc định thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận diện session phía server qua cookie client"
+            explanation: "Đúng vì Tomcat mặc định tạo cookie tên `JSESSIONID` chứa mã định danh ngẫu nhiên để trình duyệt gửi kèm ở các request sau, giúp container tra cứu đúng đối tượng `HttpSession` đang lưu phía server."
+          - id: B
+            answer: "Lưu session attribute dưới dạng JSON trong cookie"
+            explanation: "Sai vì `JSESSIONID` chỉ là một khóa định danh opaque; toàn bộ session attribute vẫn nằm trong `Manager` phía server chứ không tuần tự hóa vào cookie."
+          - id: C
+            answer: "Chọn connector xử lý request kế tiếp theo routing table"
+            explanation: "Sai vì `JSESSIONID` gắn với trạng thái phiên ứng dụng (có thể kèm hậu tố `jvmRoute` cho sticky session ở load balancer ngoài) chứ không chọn HTTP/AJP Connector bên trong Tomcat."
+          - id: D
+            answer: "Xác minh chữ ký file WAR trước khi ứng dụng được deploy"
+            explanation: "Sai vì `JSESSIONID` là cơ chế theo dõi phiên HTTP runtime của người dùng, không liên quan đến chữ ký tệp WAR."
+        correctAnswerId: A
+      - index: 2
+        question: "Nếu ứng dụng dùng URL rewriting để truyền session ID, rủi ro nào cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cookie session luôn tự bật thuộc tính Secure"
+            explanation: "Sai vì URL rewriting (`;jsessionid=...` trên URL) là cơ chế thay thế khi không dùng cookie, hoàn toàn không liên quan đến cờ `Secure` của cookie."
+          - id: B
+            answer: "Session ID có thể lộ qua URL, log hoặc Referer"
+            explanation: "Đúng vì khi session ID nằm trong URL, nó dễ bị ghi vào access log của proxy/server, lịch sử trình duyệt, bookmark người dùng copy chia sẻ hoặc rò rỉ qua header `Referer` sang trang ngoài, dẫn tới chiếm đoạt phiên (session hijacking)."
+          - id: C
+            answer: "Trình duyệt sẽ không gửi lại session ID ở request tiếp theo"
+            explanation: "Sai vì nếu link được encode đúng (`encodeURL`), trình duyệt vẫn gửi URL chứa `;jsessionid=...` lên server ở request tiếp theo; rủi ro chính là lộ mã phiên."
+          - id: D
+            answer: "Tomcat tạo session mới cho mỗi tài nguyên tĩnh được tải"
+            explanation: "Sai vì nếu URL có gắn `jsessionid` hợp lệ hoặc không gọi `getSession(true)` trên static resource thì Tomcat không tự sinh session mới cho từng ảnh/CSS."
+        correctAnswerId: B
+      - index: 3
+        question: "session-timeout trong cấu hình web application thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian cache class của web application trong JVM"
+            explanation: "Sai vì các class đã nạp được giữ trong Metaspace theo vòng đời ClassLoader của `Context`, không hết hạn theo `session-timeout`."
+          - id: B
+            answer: "Thời gian nhàn rỗi trước khi session hết hạn"
+            explanation: "Đúng vì `<session-timeout>` (đơn vị phút trong `web.xml`, mặc định 30 phút trong `conf/web.xml`) quy định khoảng thời gian không có request truy cập tối đa trước khi Tomcat hủy `HttpSession` để giải phóng bộ nhớ."
+          - id: C
+            answer: "Thời gian xử lý tối đa cho mỗi request của servlet"
+            explanation: "Sai vì thời gian thực thi tối đa một request không bị giới hạn bởi `session-timeout` (mà liên quan đến các timeout của connector/proxy hoặc `asyncTimeout`)."
+          - id: D
+            answer: "Thời gian chờ socket TCP trong connector sau khi accept"
+            explanation: "Sai vì thời gian chờ dữ liệu trên socket TCP thuộc thuộc tính `connectionTimeout` của Connector."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi triển khai Tomcat sau reverse proxy TLS termination, điều gì cần cấu hình để ứng dụng nhận đúng scheme gốc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa private key của proxy vào cookie session người dùng"
+            explanation: "Sai vì không bao giờ được đưa private key TLS vào cookie hay chuyển ra phía client."
+          - id: B
+            answer: "Ép mọi URL HTTPS thành HTTP cố định trong ứng dụng"
+            explanation: "Sai vì ép sang HTTP sẽ khiến redirect, link tạo ra và cờ `Secure` trên cookie bị sai khi người dùng thực tế đang truy cập qua HTTPS."
+          - id: C
+            answer: "Tắt xác minh TLS trên connector nội bộ của Tomcat"
+            explanation: "Sai vì kết nối giữa proxy và Tomcat thường dùng HTTP nội bộ hoặc TLS nội bộ; việc tắt xác minh không giúp Tomcat biết client bên ngoài dùng `https` hay IP thực là gì."
+          - id: D
+            answer: "Xử lý forwarded headers từ proxy đáng tin cậy"
+            explanation: "Đúng vì cần cấu hình `RemoteIpValve` (hoặc `RemoteIpFilter`) kèm dải IP `internalProxies` đáng tin cậy để Tomcat đọc `X-Forwarded-Proto`/`X-Forwarded-For`, cập nhật `request.getScheme()` thành `https` và `isSecure()` thành `true`."
+        correctAnswerId: D
+      - index: 5
+        question: "Một Tomcat JNDI DataSource thường được ứng dụng tra cứu qua namespace nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng namespace server:resources của hệ điều hành"
+            explanation: "Sai vì hệ điều hành không cung cấp namespace `server:resources` cho JNDI của Java."
+          - id: B
+            answer: "Tra cứu trực tiếp trong namespace global của operating system"
+            explanation: "Sai vì JNDI là cơ chế đặt tên và tra cứu đối tượng Java trong runtime JVM/container, không phải namespace của hệ điều hành."
+          - id: C
+            answer: "Tra cứu qua namespace java:comp/env của web application"
+            explanation: "Đúng vì theo chuẩn Java EE/Jakarta EE và Tomcat JNDI, tài nguyên khai báo cho ứng dụng được gắn vào ngữ cảnh môi trường thành phần nên code thực hiện `InitialContext.lookup(\"java:comp/env/jdbc/MyDB\")`."
+          - id: D
+            answer: "Dùng namespace catalina:jdbc cho mọi web application"
+            explanation: "Sai vì tiền tố JNDI chuẩn cho tài nguyên của web application là `java:comp/env`, không phải `catalina:jdbc`."
+        correctAnswerId: C
+      - index: 6
+        question: "ResourceLink trong cấu hình Tomcat thường phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho web application tham chiếu global resource đã khai báo"
+            explanation: "Đúng vì khi bạn định nghĩa một tài nguyên dùng chung (như DataSource) trong `<GlobalNamingResources>` của `server.xml`, mỗi `Context` cần khai báo `<ResourceLink>` trong `context.xml` để ánh xạ tài nguyên toàn cục đó vào namespace `java:comp/env` riêng của ứng dụng."
+          - id: B
+            answer: "Tạo HTTP connector riêng cho từng ứng dụng triển khai"
+            explanation: "Sai vì Connector được khai báo trong `<Service>` của `server.xml` và chia sẻ cho `Engine`/`Host`, không tạo bởi `ResourceLink`."
+          - id: C
+            answer: "Liên kết session cookie với chứng thư TLS của client"
+            explanation: "Sai vì `ResourceLink` thuộc hệ thống JNDI Naming của Tomcat, không quản lý liên kết session với TLS client cert."
+          - id: D
+            answer: "Chuyển access log của servlet sang hệ thống metrics"
+            explanation: "Sai vì access log do `AccessLogValve` xử lý và không liên quan đến `ResourceLink`."
+        correctAnswerId: A
+      - index: 7
+        question: "Ứng dụng không đóng Connection lấy từ JNDI DataSource sau khi dùng có thể gây ra vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "maxThreads tự tăng để thay thế connection JDBC bị giữ"
+            explanation: "Sai vì `maxThreads` của HTTP connector cố định theo cấu hình và không tự tăng để bù cho connection JDBC bị rò rỉ."
+          - id: B
+            answer: "Pool cạn dần vì connection không được trả lại"
+            explanation: "Đúng vì `Connection` lấy từ DataSource pool là wrapper; gọi `close()` thực chất là trả connection về lại pool. Nếu quên đóng (ví dụ thiếu `try-with-resources`), số kết nối khả dụng giảm dần tới khi chạm `maxTotal` và mọi request sau bị treo chờ hoặc lỗi timeout."
+          - id: C
+            answer: "Tăng thời gian session vì connection còn được giữ"
+            explanation: "Sai vì giữ kết nối DB bị rò rỉ không làm tăng `session-timeout` của người dùng."
+          - id: D
+            answer: "Tomcat tự tạo thêm database instance khi pool đầy"
+            explanation: "Sai vì Tomcat không có quyền hay khả năng tự dựng thêm máy chủ cơ sở dữ liệu khi connection pool cạn kiệt."
+        correctAnswerId: B
+      - index: 8
+        question: "TLS connector của Tomcat cần cấu hình thông tin nào để trình chứng thư máy chủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JNDI name và giới hạn connection pool của ứng dụng"
+            explanation: "Sai vì đây là thông số cấu hình cơ sở dữ liệu qua JNDI, không phục vụ bắt tay TLS."
+          - id: B
+            answer: "Access log pattern và tên virtual host đang phục vụ"
+            explanation: "Sai vì access log pattern và tên Host không cung cấp khóa riêng hay chứng chỉ X.509 để thiết lập phiên TLS."
+          - id: C
+            answer: "Keystore hoặc nguồn khóa cùng certificate máy chủ"
+            explanation: "Đúng vì trong `<SSLHostConfig>`/`<Certificate>` của TLS connector, Tomcat cần khóa riêng và chuỗi chứng chỉ máy chủ (qua file PKCS12/JKS keystore kèm mật khẩu hoặc cặp PEM `certificateFile` + `certificateKeyFile`) để thực hiện TLS handshake."
+          - id: D
+            answer: "Thư mục WAR và context path của web application"
+            explanation: "Sai vì đường dẫn WAR và context path thuộc phần triển khai ứng dụng của Catalina, còn cấu hình TLS nằm ở Connector."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi bật HTTPS, vì sao cần giữ hostname verification ở phía client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gia hạn certificate tự động trước khi hết hạn"
+            explanation: "Sai vì hostname verification là kiểm tra lúc bắt tay kết nối chứ không thực hiện gia hạn chứng chỉ."
+          - id: B
+            answer: "Cho phép self-signed certificate mà không cần trust store"
+            explanation: "Sai vì trust store kiểm tra chuỗi ký CA tin cậy, còn hostname verification kiểm tra tên miền (SAN/CN) trong chứng chỉ có khớp đích gọi tới hay không."
+          - id: C
+            answer: "Xác minh certificate thuộc đúng hostname đích"
+            explanation: "Đúng vì dù một chứng chỉ được CA tin cậy ký hợp lệ, nếu không kiểm tra hostname (SAN/CN), kẻ tấn công có thể dùng chứng chỉ hợp lệ của một tên miền khác để thực hiện tấn công giả mạo (MITM)."
+          - id: D
+            answer: "Tăng số thread xử lý TLS handshake trên connector"
+            explanation: "Sai vì hostname verification là kiểm tra bảo mật ở phía client kết nối ra ngoài, không làm tăng số thread xử lý trên server connector."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Logging, Valve, bảo mật và phân cụm"
+    questions:
+      - index: 0
+        question: "AccessLogValve thường được dùng để ghi loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi method, path, status và thời lượng request"
+            explanation: "Đúng vì `AccessLogValve` (cấu hình theo pattern như `combined` hoặc thêm `%D`/`%T` thời gian xử lý) ghi lại từng HTTP request đi qua Engine/Host/Context gồm IP client, method, URI, HTTP status, kích thước response và latency."
+          - id: B
+            answer: "Ghi biến cục bộ và stack frame trong servlet"
+            explanation: "Sai vì `AccessLogValve` hoạt động ở mức HTTP request/response của Tomcat pipeline, không đọc biến cục bộ hay stack frame bên trong mã Java."
+          - id: C
+            answer: "Ghi database transaction và session attribute của ứng dụng"
+            explanation: "Sai vì truy vấn DB và dữ liệu trong `HttpSession` thuộc tầng ứng dụng chứ không tự động xuất hiện trong access log chuẩn của `AccessLogValve`."
+          - id: D
+            answer: "Ghi stack trace của từng request vào access log"
+            explanation: "Sai vì stack trace ngoại lệ của ứng dụng được ghi ra log ứng dụng hoặc `localhost.*.log`/`catalina.out`, không đổ nguyên stack trace vào từng dòng của access log."
+        correctAnswerId: A
+      - index: 1
+        question: "Valve khác servlet Filter ở phạm vi hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Filter chỉ chạy sau khi response đã gửi xong cho client"
+            explanation: "Sai vì Filter chạy bao quanh quá trình xử lý servlet (cả trước khi vào servlet lẫn sau khi servlet trả về trong cùng chuỗi `FilterChain`)."
+          - id: B
+            answer: "Valve gắn ở pipeline Engine, Host, Context hoặc Wrapper"
+            explanation: "Đúng vì Valve là thành phần đặc thù của Tomcat (cài đặt interface `org.apache.catalina.Valve`) có thể gắn ở mọi cấp container của Catalina (`Engine`, `Host`, `Context`, `Wrapper`), trong khi Servlet `Filter` chuẩn chỉ chạy bên trong phạm vi một web application (`Context`)."
+          - id: C
+            answer: "Filter chỉ xử lý TCP socket trước khi HTTP được phân tích"
+            explanation: "Sai vì Filter làm việc với `ServletRequest`/`ServletResponse` sau khi HTTP đã được phân tích xong và định tuyến vào đúng `Context`."
+          - id: D
+            answer: "Valve chỉ chạy bên trong một servlet instance cụ thể"
+            explanation: "Sai vì Valve không chạy bên trong mã servlet mà đứng trong Pipeline của container (Engine/Host/Context/Wrapper) trước khi request tới đích."
+        correctAnswerId: B
+      - index: 2
+        question: "autoDeploy của Host trong Tomcat thường ảnh hưởng đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tăng maxThreads khi CPU vượt ngưỡng tải cao"
+            explanation: "Sai vì `autoDeploy` không điều chỉnh tham số hiệu năng hay số thread của HTTP connector."
+          - id: B
+            answer: "Tự tạo session khi client gửi cookie mới đến server"
+            explanation: "Sai vì việc tạo `HttpSession` do ứng dụng web gọi `request.getSession()` quyết định, không liên quan đến `autoDeploy`."
+          - id: C
+            answer: "Tự tạo TLS certificate cho mỗi context đang hoạt động"
+            explanation: "Sai vì `autoDeploy` không sinh chứng chỉ TLS; việc cấu hình chứng chỉ nằm ở Connector."
+          - id: D
+            answer: "Phát hiện và deploy ứng dụng thay đổi trong appBase"
+            explanation: "Đúng vì khi `autoDeploy=\"true\"`, background thread của `Host` định kỳ quét thư mục `appBase` (như `webapps/`) để tự động deploy WAR mới, redeploy khi WAR/context.xml cập nhật hoặc undeploy khi bị xóa mà không cần restart Tomcat."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao không nên để Manager application mở công khai trong production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó làm mất access log của connector đang phục vụ"
+            explanation: "Sai vì ứng dụng Manager là một web context riêng (`/manager`), không làm tắt hay xóa `AccessLogValve`."
+          - id: B
+            answer: "Nó vô hiệu hóa cô lập classloader giữa các WAR"
+            explanation: "Sai vì Manager app không tắt cơ chế `WebappClassLoader` của các ứng dụng khác."
+          - id: C
+            answer: "Có thể lộ chức năng quản trị và triển khai ứng dụng"
+            explanation: "Đúng vì Tomcat Manager cho phép tải lên/triển khai WAR tùy ý (đồng nghĩa có thể chạy mã Java từ xa trên máy chủ), xem thông số runtime và dừng/khởi động ứng dụng; nếu lộ tài khoản hoặc cấu hình yếu ra Internet sẽ dẫn tới chiếm quyền máy chủ."
+          - id: D
+            answer: "Nó buộc connector chuyển sang blocking I/O"
+            explanation: "Sai vì Manager app không thay đổi giao thức I/O của Connector."
+        correctAnswerId: C
+      - index: 4
+        question: "Một web application tạo thread nền riêng và không dừng thread khi undeploy có thể gây ra lỗi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa session của mọi ứng dụng khác trên cùng server"
+            explanation: "Sai vì một thread nền bị rò rỉ trong ứng dụng không tự xóa dữ liệu session của các WAR khác."
+          - id: B
+            answer: "Tự động chuyển connector sang HTTP/2 sau khi undeploy"
+            explanation: "Sai vì thread nền không làm thay đổi cấu hình giao thức của Connector."
+          - id: C
+            answer: "Tạo JNDI global resource mới mỗi lần deploy"
+            explanation: "Sai vì global resource được khai báo tĩnh trong `server.xml`, không tự sinh mới bởi thread nền bị rò rỉ."
+          - id: D
+            answer: "Giữ tham chiếu classloader cũ và gây memory leak"
+            explanation: "Đúng vì thread còn sống là một GC root và thường giữ tham chiếu tới `WebappClassLoader` qua `contextClassLoader` hoặc lớp mà nó đang chạy; kết quả là `WebappClassLoader` cùng toàn bộ class metadata trong Metaspace của các lần deploy cũ không thể GC được, dẫn tới `OutOfMemoryError: Metaspace`."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi nhiều Tomcat instance phục vụ cùng ứng dụng, sticky session chủ yếu giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua session timeout của web application"
+            explanation: "Sai vì `session-timeout` vẫn được Tomcat áp dụng bình thường trên instance đang giữ session đó."
+          - id: B
+            answer: "Định tuyến session về cùng một Tomcat instance"
+            explanation: "Đúng vì load balancer đọc `JSESSIONID` (thường kết hợp hậu tố `jvmRoute` gắn với từng node Tomcat) hoặc cookie affinity để chuyển các request tiếp theo của cùng người dùng về đúng instance đang giữ session trong bộ nhớ."
+          - id: C
+            answer: "Mã hóa cookie bằng khóa riêng của load balancer"
+            explanation: "Sai vì sticky session là cơ chế định tuyến lưu lượng dựa trên session ID hoặc cookie định tuyến chứ không phải cơ chế mã hóa nội dung session."
+          - id: D
+            answer: "Sao chép session attribute giữa tất cả instance tự động"
+            explanation: "Sai vì sao chép thuộc tính session giữa các node là cơ chế session replication hoặc external session store (như Redis), còn sticky session chỉ giữ client bám vào một node."
+        correctAnswerId: B
+      - index: 6
+        question: "Tomcat clustering có thể dùng cơ chế nào để đồng bộ session giữa các node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Session replication qua cấu hình cluster phù hợp"
+            explanation: "Đúng vì Tomcat cung cấp `SimpleTcpCluster` kết hợp `DeltaManager` (nhân bản delta cho cụm nhỏ) hoặc `BackupManager` (sao lưu sang một node dự phòng) kèm thẻ `<distributable/>` trong `web.xml` để đồng bộ trạng thái session qua mạng giữa các node."
+          - id: B
+            answer: "Dùng chung một servlet instance trên mọi node trong cluster"
+            explanation: "Sai vì mỗi node Tomcat chạy trên một tiến trình JVM độc lập nên không thể chia sẻ cùng một đối tượng servlet instance trong bộ nhớ."
+          - id: C
+            answer: "Đưa session ID vào DNS record của service"
+            explanation: "Sai vì DNS chỉ phân giải tên miền sang địa chỉ IP với thời gian cache TTL, không thể dùng để đồng bộ dữ liệu session động của từng người dùng."
+          - id: D
+            answer: "Chia sẻ trực tiếp heap JVM giữa các máy chủ độc lập"
+            explanation: "Sai vì mỗi JVM trên các máy chủ khác nhau có không gian bộ nhớ heap hoàn toàn tách biệt."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "HTTP/2, hiệu năng và xử lý sự cố production"
+    questions:
+      - index: 0
+        question: "HTTP/2 qua TLS thường cần cơ chế nào để thương lượng giao thức ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thương lượng HTTP/2 qua ALPN trong TLS handshake"
+            explanation: "Đúng vì chuẩn HTTP/2 qua HTTPS (`h2`) sử dụng phần mở rộng ALPN (Application-Layer Protocol Negotiation) ngay trong quá trình bắt tay TLS để client và Tomcat thống nhất dùng `h2` hay `http/1.1` mà không tốn thêm round-trip."
+          - id: B
+            answer: "Tra cứu JNDI trước khi bind connector nhận kết nối"
+            explanation: "Sai vì JNDI là nơi tra cứu tài nguyên nội bộ ứng dụng như DataSource, không liên quan tới đàm phán giao thức HTTP/2 trên mạng."
+          - id: C
+            answer: "Replication session trong lúc khởi tạo socket TCP"
+            explanation: "Sai vì nhân bản session diễn ra sau khi có thay đổi session giữa các node cluster, không tham gia đàm phán giao thức TLS/HTTP."
+          - id: D
+            answer: "URL rewriting trong servlet filter trước khi gửi response"
+            explanation: "Sai vì URL rewriting chỉ gắn `;jsessionid` vào đường dẫn khi thiếu cookie, không thương lượng giao thức HTTP/2."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi connector hết thread xử lý request, dấu hiệu nào có thể xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "WAR tự động rollback về phiên bản đã triển khai trước"
+            explanation: "Sai vì cạn thread xử lý request là hiện tượng nghẽn tải runtime, Tomcat không tự rollback ứng dụng WAR."
+          - id: B
+            answer: "Tomcat chuyển toàn bộ session sang chế độ stateless"
+            explanation: "Sai vì Tomcat không tự động thay đổi cơ chế quản lý `HttpSession` của ứng dụng khi thread pool đầy."
+          - id: C
+            answer: "JNDI xóa các connection đang được ứng dụng mượn"
+            explanation: "Sai vì cạn thread HTTP connector không kích hoạt JNDI xóa kết nối JDBC đang dùng (trừ phi cấu hình removeAbandoned theo timeout riêng)."
+          - id: D
+            answer: "Request chờ lâu hoặc bị từ chối khi queue đầy"
+            explanation: "Đúng vì khi toàn bộ `maxThreads` đều đang bận (ví dụ bị chặn chờ DB hoặc downstream chậm), các request mới phải chờ trong hàng đợi của Executor/Poller rồi tràn ra backlog `acceptCount` và gặp timeout hoặc bị từ chối kết nối."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi điều tra lỗi 503 dưới tải cao, nhóm chỉ số nào nên kiểm tra đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thread pool, active connections và connector queue"
+            explanation: "Đúng vì HTTP 503 (Service Unavailable) dưới tải cao thường xuất hiện khi reverse proxy/load balancer không kết nối được hoặc timeout trước Tomcat đang bão hòa `maxThreads`, `maxConnections` hay đầy hàng đợi queue, nên cần xem JMX ThreadPool/GlobalRequestProcessor, `ss` và thread dump."
+          - id: B
+            answer: "Số resource JNDI được khai báo trong web.xml"
+            explanation: "Sai vì số lượng khai báo tĩnh trong `web.xml` không phản ánh tình trạng quá tải kết nối và luồng tại thời điểm phát sinh 503."
+          - id: C
+            answer: "Số file JSP đã biên dịch và kích thước file WAR"
+            explanation: "Sai vì số trang JSP đã biên dịch hay kích thước tệp WAR không giải thích được tình trạng cạn worker thread hoặc nghẽn kết nối dưới tải cao."
+          - id: D
+            answer: "Số session cookie được tạo ra trong trình duyệt client"
+            explanation: "Sai vì số cookie phía trình duyệt client không giúp xác định nút thắt tài nguyên bên trong connector/thread pool của Tomcat."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi triển khai bản WAR mới gây lỗi, cách giảm rủi ro phục hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa work và temp trên mọi node ngay lập tức"
+            explanation: "Sai vì xóa thư mục `work` và `temp` khi Tomcat đang chạy có thể gây lỗi runtime cho JSP/tệp tạm đang mở mà không khôi phục được mã ứng dụng bị lỗi."
+          - id: B
+            answer: "Tắt access log để giảm tải trong lúc điều tra"
+            explanation: "Sai vì tắt access log làm mất bằng chứng quan trọng về mã lỗi 5xx, đường dẫn gây lỗi và tần suất request trong sự cố."
+          - id: C
+            answer: "Giữ artifact cũ và rollback có kiểm soát"
+            explanation: "Đúng vì luôn lưu trữ phiên bản WAR ổn định trước đó kèm cấu hình tương ứng (hoặc dùng parallel deployment/blue-green) để có thể nhanh chóng undeploy bản lỗi và khôi phục bản cũ đã kiểm chứng."
+          - id: D
+            answer: "Tăng acceptCount để giữ bản triển khai mới hoạt động"
+            explanation: "Sai vì tăng `acceptCount` chỉ làm hàng đợi kết nối chờ lâu hơn chứ không sửa được lỗi logic hoặc lỗi khởi động bên trong bản WAR mới."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi graceful shutdown một Tomcat instance phía sau load balancer, nên thực hiện bước nào trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa mọi session cookie của người dùng ngay lập tức"
+            explanation: "Sai vì cookie lưu trên trình duyệt người dùng và xóa cookie không ngăn load balancer tiếp tục đẩy request mới tới Tomcat đang chuẩn bị tắt."
+          - id: B
+            answer: "Dừng JVM trước khi cập nhật trạng thái load balancer"
+            explanation: "Sai vì nếu tắt JVM trước khi load balancer rút node khỏi pool, các request mới vẫn được điều hướng tới cổng đã đóng gây lỗi 502/503 cho người dùng."
+          - id: C
+            answer: "Tắt TLS connector và giữ HTTP công khai cho client"
+            explanation: "Sai vì tắt TLS và mở HTTP trơn vừa làm hỏng kết nối HTTPS của load balancer vừa gây rủi ro bảo mật nghiêm trọng."
+          - id: D
+            answer: "Ngừng nhận request mới rồi drain request đang chạy"
+            explanation: "Đúng vì trình tự chuẩn là đánh dấu health/readiness fail (hoặc rút node khỏi target group của load balancer), ngừng tiếp nhận kết nối mới và chờ các request đang xử lý dở hoàn tất trong thời gian `unloadDelay`/grace period trước khi dừng hoàn toàn Tomcat."
+        correctAnswerId: D

@@ -1,0 +1,489 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tạo khóa và phân tách khóa đối xứng"
+    cases:
+      - index: 0
+        situation: "Một nền tảng thương mại điện tử lưu thông tin thanh toán đã mã hóa nhưng nhiều nhóm phát triển dùng chung một khóa AES tĩnh trong cấu hình ứng dụng; khi một dịch vụ bị xâm nhập, tổ chức cần đánh giá phạm vi dữ liệu bị ảnh hưởng và thiết kế lại phân tách khóa theo mục đích, môi trường và tenant."
+        resolve: "Thu hồi và ngừng sử dụng ngay khóa AES tĩnh dùng chung trên phạm vi toàn hệ thống sau khi xác định tất cả dịch vụ và bản ghi thanh toán đã dùng khóa đó, thực hiện đánh giá phạm vi lộ dữ liệu từ nhật ký của dịch vụ bị xâm nhập. Thiết kế lại hệ phân cấp khóa tách biệt rõ theo môi trường (dev/staging/prod), theo dịch vụ/mục đích nghiệp vụ và theo tenant (hoặc dùng envelope encryption với KMS/HSM riêng cho từng môi trường), sau đó tái mã hóa toàn bộ dữ liệu thanh toán bằng khóa mới."
+        knowledge: "Phân tách khóa (Key Segregation) giới hạn bán kính ảnh hưởng (blast radius) khi một dịch vụ hoặc môi trường bị xâm nhập. Dùng chung một khóa tĩnh xuyên suốt nhiều ứng dụng và môi trường biến sự cố cục bộ ở một thành phần thành rủi ro giải mã toàn bộ dữ liệu nhạy cảm của nền tảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống tạo khóa mã hóa bằng cách lấy UUID và băm SHA-256 để tạo đủ 256 bit; nhóm bảo mật phát hiện entropy đầu vào không được bảo đảm và cần thay quy trình tạo khóa bằng nguồn ngẫu nhiên mật mã đáng tin cậy."
+        resolve: "Ngừng ngay việc dẫn xuất khóa từ UUID hoặc các định danh có cấu trúc cố định/dự đoán được; thay bằng bộ sinh số ngẫu nhiên mật mã học chuẩn (CSPRNG của hệ điều hành hoặc DRBG đạt chuẩn FIPS/NIST trên HSM/KMS) để sinh trực tiếp đủ 256 bit entropy cho khóa mới. Thực hiện xoay vòng và tái mã hóa toàn bộ dữ liệu đã được bảo vệ bằng khóa yếu trước đó để loại bỏ nguy cơ tấn công vét cạn không gian UUID."
+        knowledge: "Độ dài đầu ra của hàm băm (256 bit của SHA-256) không làm tăng entropy thực tế của dữ liệu đầu vào; ví dụ UUIDv4 chỉ chứa tối đa 122 bit ngẫu nhiên (hoặc ít hơn nhiều với UUIDv1/v7 dựa trên thời gian), thậm chí có thể dự đoán được. Khóa đối xứng an toàn bắt buộc phải sinh từ CSPRNG có đủ entropy thực ngay từ nguồn gốc (theo chuẩn NIST SP 800-90A/B/C)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm dùng cùng một khóa đối xứng cho mã hóa dữ liệu, ký token và tạo MAC vì muốn giảm số lượng secret; khi một chức năng bị lộ khóa, toàn bộ mục đích sử dụng bị ảnh hưởng và cần tách khóa theo thuật toán cùng mục đích."
+        resolve: "Áp dụng nguyên tắc một khóa một mục đích (single-purpose key): tách riêng khóa mã hóa dữ liệu (encryption key), khóa tạo MAC (HMAC key) và khóa ký token (ưu tiên ký bất đối xứng hoặc khóa HMAC riêng biệt). Nếu cần quản lý tập trung từ một gốc bí mật, sử dụng hàm dẫn xuất khóa chuẩn như HKDF (với `info`/label khác nhau theo từng thuật toán và ngữ cảnh) để sinh các khóa con độc lập, rồi xoay vòng tách rời từng chức năng."
+        knowledge: "Theo nguyên tắc Key Separation (NIST SP 800-57), sử dụng cùng một key material cho nhiều phép toán mật mã khác nhau (mã hóa và xác thực/MAC) có thể tạo ra tương tác thuật toán nguy hiểm hoặc cho phép tấn công chéo giao thức, đồng thời làm tăng mức độ thiệt hại khi một kênh sử dụng bị lộ. Mỗi mục đích mật mã phải có cặp/khóa tách biệt về mặt toán học và chính sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ dùng khóa mã hóa AES cho cả tenant A và tenant B, chỉ thêm tenant ID vào tên file; khi một workload bị xâm nhập, nhóm cần xác định cách cách ly khóa và ràng buộc ciphertext với đúng tenant."
+        resolve: "Tách cách ly theo hai lớp: sử dụng KEK hoặc DEK riêng theo từng tenant (ít nhất là phân tách KMS policy/key hoặc dẫn xuất khóa theo tenant) cho dữ liệu nhạy cảm cao, đồng thời dùng chế độ AEAD (như AES-GCM) truyền tenant ID làm Additional Authenticated Data (AAD) hoặc encryption context của KMS. Nhờ đó ciphertext của tenant A không thể giải mã hợp lệ trong ngữ cảnh tenant B ngay cả khi file bị tráo tên."
+        knowledge: "Tên file hay metadata bên ngoài không được bảo vệ toàn vẹn về mặt mật mã học, nên kẻ tấn công có thể đổi tên hoặc tráo bản ghi giữa các tenant (confused deputy / ciphertext swapping). Ràng buộc định danh tenant vào cả phân tách khóa (key isolation) lẫn AAD/encryption context của phép toán AEAD bảo đảm tính toàn vẹn ngữ cảnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tin cậy khóa công khai và bảo vệ private key ký số"
+    cases:
+      - index: 0
+        situation: "Một hệ thống dùng khóa công khai để mã hóa dữ liệu nhưng không có quy trình xác minh danh tính của public key nhận; kẻ tấn công thay public key bằng khóa của mình và có thể giải mã dữ liệu được gửi đi, khiến nhóm cần thiết lập trust và xác thực nguồn khóa."
+        resolve: "Thiết lập cơ chế xác thực nguồn gốc và tính toàn vẹn cho public key trước khi sử dụng: dùng chứng thư X.509 do CA nội bộ/công cộng tin cậy ký, xác minh đầy đủ chuỗi tin cậy, thời hạn, mục đích sử dụng (Key Usage) và danh tính Subject/SAN, hoặc ghim (pin) fingerprint khóa công khai qua kênh phân phối ngoài băng tần được ký xác thực. Kiểm tra định kỳ trạng thái thu hồi (CRL/OCSP) đối với chứng thư đối tác."
+        knowledge: "Trong mật mã bất đối xứng, public key không tự chứng minh nó thuộc về ai; nếu thiếu neo tin cậy (trust anchor như PKI/CA hoặc xác minh fingerprint out-of-band), hệ thống dễ bị tấn công xen giữa (Man-in-the-Middle / Key Substitution). Kẻ tấn công chỉ cần tráo public key để nhận ciphertext do người gửi mã hóa bằng khóa giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ ký số tài liệu bằng private key dùng chung trong nhiều ứng dụng; một máy chủ ứng dụng bị chiếm quyền có thể tạo chữ ký giả có giá trị pháp lý và nhóm cần giới hạn quyền ký tại một dịch vụ hoặc thiết bị được kiểm soát."
+        resolve: "Thu hồi ngay private key bị dùng chung trên các máy chủ ứng dụng và chuyển toàn bộ chức năng ký số vào một dịch vụ ký tập trung (Signing Service) kết hợp HSM/KMS nơi private key không thể xuất ra ngoài. Tách khóa ký riêng cho từng nghiệp vụ/ứng dụng, bắt buộc xác thực workload gọi dịch vụ ký, kiểm tra chính sách tài liệu được phép ký, áp dụng giới hạn tần suất và ghi nhật ký kiểm toán kèm hàm băm tài liệu cho mọi thao tác ký."
+        knowledge: "Private key ký số phải được giữ trong ranh giới bảo vệ hẹp nhất có thể (non-exportable key trong HSM/KMS), bởi bất kỳ thực thể nào sở hữu bản sao private key đều tạo được chữ ký không thể phân biệt về mặt mật mã. Tập trung thao tác ký vào dịch vụ/thiết bị kiểm soát chặt bảo đảm tính chống chối bỏ (non-repudiation) và khả năng kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức lưu private key ký số dưới dạng file PEM không mã hóa trên máy chủ và chỉ dựa vào quyền filesystem; khi tài khoản vận hành bị chiếm, khóa bị sao chép và cần chuyển sang HSM hoặc kho khóa được bảo vệ phù hợp."
+        resolve: "Chuyển khóa ký số mới tạo trực tiếp bên trong HSM hoặc KMS chuẩn (khóa không cho phép export plaintext), thu hồi khóa cũ lưu trong file PEM và kiểm tra nhật ký xem khóa cũ có bị sử dụng trái phép hay không. Nếu bắt buộc phải lưu khóa phần mềm trong giai đoạn chuyển tiếp cho hệ thống legacy, mã hóa tệp khóa bằng passphrase mạnh quản lý tách biệt trong secret manager và chỉ cho phép truy cập qua service account chuyên biệt, tắt quyền truy cập từ tài khoản vận hành cá nhân."
+        knowledge: "File PEM không mã hóa lưu trên đĩa chỉ dựa vào phân quyền hệ điều hành (DAC) nên rất dễ bị trích xuất qua bản sao lưu hệ thống tệp, snapshot đĩa, lỗ hổng đọc tệp hoặc tài khoản quản trị bị chiếm. HSM và KMS bảo vệ khóa trong mô-đun phần cứng chống giả mạo (FIPS 140-2/3), thực hiện phép toán ký ngay bên trong thiết bị mà không bao giờ lộ raw private key ra bộ nhớ máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Lưu giữ khóa, Envelope Encryption và AEAD"
+    cases:
+      - index: 0
+        situation: "Một nhóm lưu khóa mã hóa trong cùng database với ciphertext để dễ triển khai backup; khi database dump bị đánh cắp, attacker có cả dữ liệu lẫn khóa và nhóm cần thiết kế phân tách key custody."
+        resolve: "Tách rời hoàn toàn nơi lưu trữ khóa khỏi nơi lưu trữ dữ liệu (Separation of Key Custody): di chuyển KEK vào KMS/HSM độc lập, chỉ lưu ciphertext và wrapped DEK (đã mã hóa bằng KEK) trong database, sau đó xoay vòng toàn bộ khóa và tái mã hóa dữ liệu. Bảo đảm tài khoản sao lưu database chỉ có quyền đọc dữ liệu/wrapped DEK mà không có quyền gọi KMS decrypt để bản dump không thể tự giải mã."
+        knowledge: "Mã hóa dữ liệu sẽ mất tác dụng bảo vệ khi khóa giải mã nằm cùng một vùng tin cậy và kho lưu trữ vật lý/logic với ciphertext (như cùng DB dump hoặc cùng snapshot). Nguyên tắc tách biệt quyền lưu giữ khóa (Key Custody Separation) bảo đảm kẻ chiếm được lớp lưu trữ dữ liệu vẫn không thể giải mã nếu không đồng thời vượt qua kiểm soát truy cập của KMS/HSM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ dùng envelope encryption nhưng lưu DEK plaintext trong database cùng với ciphertext và KEK identifier; nhóm cần đánh giá việc lưu wrapped DEK và chỉ giải mã DEK khi cần bằng quyền KMS hạn chế."
+        resolve: "Sửa quy trình mã hóa để xóa bỏ ngay DEK plaintext sau khi dùng xong trong bộ nhớ và chỉ lưu wrapped DEK (encrypted DEK) cùng KEK ID/version cạnh ciphertext trong database. Khi cần giải mã dữ liệu, ứng dụng gọi KMS với quyền `Decrypt` bị giới hạn theo workload identity và encryption context để unwrap DEK tạm thời trong RAM rồi xóa khỏi bộ nhớ sau khi hoàn tất; thực hiện chuyển đổi dữ liệu hiện có bằng cách tạo DEK mới và tái mã hóa dữ liệu bị lộ DEK plaintext."
+        knowledge: "Mô hình Envelope Encryption dùng DEK (Data Encryption Key) để mã hóa dữ liệu cục bộ nhanh chóng và dùng KEK (Key Encryption Key) trong KMS để bọc (wrap) DEK đó trước khi lưu trữ. Nếu lưu DEK dạng plaintext cạnh ciphertext, KEK hoàn toàn bị bỏ qua và toàn bộ lớp bảo vệ của KMS trở nên vô nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống mã hóa mỗi file bằng DEK ngẫu nhiên nhưng không lưu key ID hay wrapped DEK tương ứng; sau khi triển khai rotation, dữ liệu cũ không thể được giải mã và cần xác định metadata tối thiểu cần lưu cùng ciphertext."
+        resolve: "Thiết kế định dạng envelope/header chuẩn lưu kèm mỗi đối tượng mã hóa tối thiểu gồm: phiên bản định dạng (format version), thuật toán và tham số (cipher suite/nonce/IV/auth tag), định danh KEK/key version (hoặc KMS key ARN), wrapped DEK, và encryption context/AAD (hoặc tham chiếu tới ngữ cảnh xác thực). Xây dựng cơ chế khôi phục hoặc đối chiếu dữ liệu cũ nếu còn bản lưu tạm DEK, và áp dụng kiểm thử giải mã xuyên phiên bản (cross-version decryption test) trong CI/CD trước khi triển khai rotation."
+        knowledge: "Trong envelope encryption, ciphertext không thể tự giải mã nếu thiếu thông tin xác định khóa và tham số thuật toán đã tạo ra nó. Lưu trữ metadata tự mô tả (self-describing ciphertext header) bảo đảm hệ thống luôn tìm đúng phiên bản KEK và giải bọc đúng DEK bất kể quá trình xoay vòng khóa đã đi qua bao nhiêu thế hệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ dùng chung KEK để wrap DEK của nhiều ứng dụng nhưng không ràng buộc encryption context; một ứng dụng có quyền decrypt có thể unwrap DEK thuộc workload khác và nhóm cần thiết kế context cùng policy chống truy cập chéo."
+        resolve: "Bắt buộc mọi thao tác GenerateDataKey/Encrypt/Decrypt đối với KEK phải truyền `EncryptionContext` chứa định danh ứng dụng/workload, môi trường và tenant (ví dụ `{\"app\":\"billing\",\"env\":\"prod\"}`). Cập nhật KMS Key Policy / IAM Policy để gắn điều kiện `kms:EncryptionContext:<key>` khớp chính xác với danh tính workload gọi API (tốt hơn nữa là tách KEK riêng cho các ứng dụng có ranh giới tin cậy khác nhau), đồng thời dùng encryption context làm AAD khi kiểm thử chống giải mã chéo."
+        knowledge: "Encryption Context trong KMS đóng vai trò như Additional Authenticated Data (AAD) cho thao tác bọc/mở khóa DEK và là điều kiện ràng buộc trong chính sách phân quyền KMS. Nếu không bắt buộc encryption context cả lúc gọi API lẫn trong key policy, bất kỳ chủ thể nào có quyền `kms:Decrypt` trên KEK dùng chung đều có thể giải bọc DEK của workload khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng gửi ciphertext sang dịch vụ khác nhưng bỏ qua associated data chứa tenant ID và loại bản ghi; dữ liệu bị hoán đổi giữa hai khách hàng vẫn giải mã thành công và nhóm cần xác định cách ràng buộc ngữ cảnh vào authenticated encryption."
+        resolve: "Chuyển sang dùng thuật toán AEAD (Authenticated Encryption with Associated Data như AES-GCM hoặc ChaCha20-Poly1305) và truyền chuỗi chuẩn hóa chứa `tenant_id`, `record_type`, `record_id` và `key_version` vào tham số Associated Data (AAD) khi mã hóa lẫn giải mã. Tại dịch vụ nhận, tái tạo AAD từ ngữ cảnh đã xác thực (như tenant ID từ token/session, không lấy từ trường có thể bị giả mạo trong payload chưa kiểm chứng) để mọi nỗ lực hoán đổi ciphertext đều thất bại ở bước xác minh tag."
+        knowledge: "AEAD bảo vệ đồng thời tính bí mật cho plaintext và tính toàn vẹn/xác thực cho cả ciphertext lẫn phần Associated Data không mã hóa (AAD). Khi thiếu ràng buộc ngữ cảnh nghiệp vụ vào AAD, ciphertext hợp lệ của đối tượng A có thể bị kẻ tấn công cấy sang vị trí của đối tượng B (ciphertext transplantation / confused deputy attack) mà thuật toán giải mã vẫn trả kết quả hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống dùng AES-GCM nhưng tạo nonce từ bộ đếm riêng trong từng replica; sau khi scale out, hai instance có thể tái sử dụng nonce dưới cùng khóa và cần thay cách cấp phát nonce hoặc phân vùng khóa an toàn."
+        resolve: "Chấm dứt ngay việc dùng chung một khóa AES-GCM với bộ đếm cục bộ trên nhiều replica; khắc phục theo một trong các hướng an toàn: (1) cấp DEK ngẫu nhiên 256-bit riêng cho mỗi bản ghi/file qua envelope encryption (mỗi DEK chỉ dùng một lần nên nonce cố định hoặc bộ đếm 0 không bao giờ trùng), (2) ghép ID duy nhất của từng replica/shard vào một phần nonce hoặc cấp subkey riêng cho từng replica qua KDF, hoặc (3) dùng AES-GCM-SIV / XChaCha20-Poly1305 (nonce 192-bit ngẫu nhiên) nếu phù hợp chuẩn tương thích và xoay vòng khóa trước ngưỡng giới hạn an toàn."
+        knowledge: "Trong AES-GCM, việc tái sử dụng cùng một cặp `(key, nonce)` cho hai thông điệp khác nhau dẫn tới thảm họa mật mã: kẻ tấn công có thể XOR hai bản mã để khôi phục hiệu hai plaintext và thậm chí suy ra khóa xác thực GHASH (H) để giả mạo ciphertext tùy ý. Nonce 96-bit ngẫu nhiên thuần túy cũng có xác suất đụng độ (birthday bound) sau khoảng $2^{32}$ bản ghi trên cùng một khóa, nên phân tách DEK hoặc phân vùng nonce theo replica là bắt buộc khi scale ngang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát truy cập, phân tách nhiệm vụ và Quorum"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển cấp quyền decrypt cho toàn bộ service account vì thao tác encrypt và decrypt dùng chung API role; một lỗ hổng trong dịch vụ đọc dữ liệu công khai có thể dẫn tới giải mã dữ liệu nhạy cảm và cần tách quyền theo thao tác."
+        resolve: "Áp dụng phân quyền chi tiết theo từng thao tác KMS (action-level least privilege): chỉ cấp quyền `Encrypt` / `GenerateDataKeyWithoutPlaintext` cho các dịch vụ thu thập/ghi dữ liệu, và chỉ cấp quyền `Decrypt` cho đúng những dịch vụ có nghiệp vụ đọc và xử lý dữ liệu nhạy cảm. Tách riêng role của dịch vụ đọc dữ liệu công khai và bổ sung điều kiện encryption context để ngăn gọi giải mã ngoài phạm vi."
+        knowledge: "Trong thiết kế kiểm soát truy cập KMS, quyền tạo dữ liệu mã hóa (`Encrypt`/`GenerateDataKey`) và quyền đọc dữ liệu gốc (`Decrypt`) là hai mức rủi ro khác nhau hoàn toàn. Gom chung vào một role duy nhất làm vi phạm nguyên tắc đặc quyền tối thiểu, mở rộng bề mặt lộ dữ liệu nếu các dịch vụ ingest hoặc dịch vụ biên bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một workload bị xâm nhập sử dụng quyền KMS hợp lệ để giải mã hàng triệu bản ghi ngoài nghiệp vụ; nhóm cần phát hiện bất thường qua context, volume, principal, thời gian và áp dụng giới hạn quyền sử dụng khóa."
+        resolve: "Thu thập nhật ký gọi KMS (audit logs ghi rõ `principal`, `key_id`, `key_version`, `encryption_context`, `source_ip`, `timestamp`) về SIEM để thiết lập phát hiện bất thường theo baseline lưu lượng (volume spike, gọi ngoài giờ/IP lạ, context không khớp). Đồng thời giới hạn quyền sử dụng khóa bằng cách đặt rate limit/quota theo workload, thu hẹp `EncryptionContext` trong policy, rút ngắn TTL cache DEK phù hợp để không né audit hoặc ngược lại kiểm soát chặt nguồn gọi và tự động cô lập principal khi vượt ngưỡng bất thường."
+        knowledge: "Kiểm soát truy cập (IAM policy) chỉ chặn các chủ thể không được phép, nhưng không ngăn được kẻ tấn công lạm dụng danh tính hợp lệ đã bị chiếm (compromised authorized principal) để trích xuất dữ liệu hàng loạt. Lớp phòng thủ phát hiện và giới hạn lưu lượng theo hành vi (behavioral monitoring, quota, context binding) là bắt buộc để phát hiện và chặn đứng rò rỉ dữ liệu sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một quản trị viên có thể tự tạo khóa, sửa policy, export key và xóa audit log trong cùng một vai trò; tổ chức cần thiết kế separation of duties, dual control và audit trail độc lập."
+        resolve: "Tách quyền thành các vai trò độc lập không giao nhau (Separation of Duties): Key Administrator (quản lý vòng đời khóa, không có quyền `Decrypt` dữ liệu và không được sửa log), Policy/Security Approver (phê duyệt thay đổi key policy theo cơ chế Dual Control / M-of-N), Data User/Workload (chỉ được phép sử dụng khóa qua API, không quản trị khóa) và Audit/Logging Admin (quản lý kho log bất biến ở tài khoản/hệ thống độc lập, không ai có quyền xóa log kể cả Key Admin). Tắt hoàn toàn khả năng export key plaintext đối với khóa quản lý tập trung."
+        knowledge: "Khi một cá nhân nắm trọn quyền quản trị khóa, chỉnh sửa chính sách và xóa nhật ký kiểm toán, tổ chức mất hoàn toàn khả năng phát hiện gian lận nội bộ (insider threat) hoặc tài khoản admin bị chiếm đoạt. Separation of Duties kết hợp Dual Control và Audit Trail bất biến độc lập (write-once/cross-account logging) là nền tảng quản trị KMS/HSM an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một quy trình khôi phục khóa yêu cầu ba người giữ các phần bí mật nhưng một người quản trị có thể tự thay đổi ngưỡng quorum; nhóm cần bảo vệ cấu hình quorum và xác minh mọi thay đổi có phê duyệt độc lập."
+        resolve: "Cấu hình ngưỡng quorum (M-of-N) ở lớp bảo vệ bất biến hoặc gắn chính sách yêu cầu chính mức quorum hiện tại (hoặc chữ ký số đa bên của Security Officers / Cryptographic Officers trên HSM) mới được phép thay đổi cấu hình quorum hoặc chính sách khôi phục. Đẩy mọi sự kiện thay đổi cấu hình quorum/policy vào kênh cảnh báo khẩn cấp gửi tới bộ phận an toàn thông tin và hội đồng bảo mật để xác minh độc lập ngoài băng tần."
+        knowledge: "Một cơ chế kiểm soát đa bên (M-of-N quorum / Shamir's Secret Sharing / HSM PED/Smartcard quorum) sẽ trở nên vô hiệu nếu một quản trị viên đơn lẻ có thể hạ ngưỡng N xuống 1 trước khi thực hiện thao tác nhạy cảm. Chính sách thay đổi ngưỡng kiểm soát phải chịu ràng buộc bảo mật tối thiểu ngang bằng thao tác được nó bảo vệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Mô hình sở hữu khóa BYOK, HYOK và tách môi trường"
+    cases:
+      - index: 0
+        situation: "Một tổ chức chọn BYOK để kiểm soát nguồn gốc khóa nhưng không có quy trình bảo vệ key material trong quá trình import; nhóm cần xác định cách wrapping, xác thực integrity và lưu bằng chứng chuỗi bàn giao."
+        resolve: "Thực hiện quy trình BYOK chuẩn hóa: sinh key material gốc trong HSM on-premises có nguồn ngẫu nhiên chuẩn, lấy wrapping public key (và import token có thời hạn) trực tiếp từ KMS đích, sau đó thực hiện bọc khóa (Key Wrapping, thường dùng RSA-OAEP + AES Key Wrap theo đặc tả của KMS) ngay bên trong HSM để key material không xuất hiện plaintext ra ngoài bộ nhớ máy trạm. Ghi nhận đầy đủ chuỗi bằng chứng bàn giao (key ceremony log, video/dual-control sign-off, SHA-256 fingerprint của khóa, timestamp và import token audit log) và giữ bản backup gốc an toàn trong HSM nội bộ để có thể re-import khi cần."
+        knowledge: "BYOK (Bring Your Own Key) giúp tổ chức kiểm soát nguồn gốc sinh khóa và khả năng thu hồi bản sao khóa trên cloud bằng cách xóa key material đã import. Tuy nhiên, nếu để key material lộ ở dạng plaintext trong lúc xuất, vận chuyển hoặc import, toàn bộ lợi ích bảo mật của BYOK và HSM đều bị phá vỡ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một khách hàng yêu cầu HYOK để khóa không rời hạ tầng của họ nhưng dịch vụ SaaS cần decrypt dữ liệu liên tục; nhóm cần đánh giá độ trễ, khả năng sẵn sàng, trách nhiệm vận hành và ranh giới tin cậy của mô hình này."
+        resolve: "Đánh giá kỹ trade-off trước khi cam kết HYOK (Hold Your Own Key / External Key Store): chỉ áp dụng cho tập dữ liệu tuân thủ đặc biệt nhạy cảm nơi khách hàng chấp nhận rủi ro gián đoạn dịch vụ SaaS nếu kết nối về HSM/KMS của khách hàng bị mất hoặc trễ cao. Nếu triển khai HYOK, thiết lập kết nối riêng độ trễ thấp có dự phòng (mTLS + private link), cụm HSM HA đa vùng phía khách hàng, hợp đồng SLA rõ ràng về trách nhiệm vận hành/xoay khóa/backup của khách hàng và cache DEK ngắn hạn có kiểm soát nếu dữ liệu không đòi hỏi thu hồi tức thì từng mili-giây; nếu SaaS bắt buộc xử lý dữ liệu liên tục mà khách hàng không vận hành được 24/7, tư vấn chuyển sang BYOK hoặc Customer-Managed Keys (CMK)."
+        knowledge: "HYOK giữ KEK hoàn toàn ngoài hạ tầng nhà cung cấp SaaS/cloud nên mọi thao tác wrap/unwrap đều phải gọi qua mạng về KMS/HSM do khách hàng tự vận hành. Điều này tăng độ trễ mạng, phụ thuộc trực tiếp vào độ sẵn sàng hạ tầng khách hàng và chuyển phần lớn trách nhiệm HA/backup/key-loss sang khách hàng, đồng thời lưu ý rằng plaintext vẫn tồn tại tạm thời trong bộ nhớ ứng dụng SaaS khi xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một khóa được tạo cho môi trường staging nhưng policy cho phép workload production sử dụng; khi dữ liệu thử nghiệm chứa bản sao dữ liệu thật, tổ chức cần phân tách account, key hierarchy và quyền truy cập giữa môi trường."
+        resolve: "Tách biệt hoàn toàn tài khoản/project giữa staging và production, không cho phép chính sách cross-account từ workload production trỏ vào khóa của staging hoặc ngược lại. Chặn sử dụng dữ liệu thật (production PII/payment data) trên staging bằng quy trình masking/synthetic data; đồng thời rà soát và thay thế mọi cấu hình production đang tham chiếu khóa staging sang khóa production riêng biệt rồi tái mã hóa dữ liệu bị ảnh hưởng."
+        knowledge: "Môi trường staging thường có mức kiểm soát truy cập rộng hơn, ít giám sát hơn và đôi khi có quyền quản trị cho đội phát triển. Nếu staging và production dùng chung khóa hoặc có thể truy cập chéo khóa của nhau, dữ liệu thật sẽ bị giải mã trong môi trường kém an toàn hơn, làm vô hiệu hóa ranh giới cô lập môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phiên bản khóa, xoay vòng và tái mã hóa"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ tạo khóa mới mỗi lần deploy nhưng không cập nhật metadata của ciphertext; một số bản ghi tham chiếu key version không còn được nhận diện và nhóm cần thiết kế versioning ổn định."
+        resolve: "Ngừng gắn việc tạo khóa mới vào chu kỳ deploy ứng dụng; quản lý khóa độc lập trong KMS/HSM với định danh logic ổn định (Key ID/Alias) và Key Version tăng tuần tự được giữ lại trong KMS để giải mã dữ liệu cũ. Cập nhật cấu trúc lưu trữ ciphertext luôn đính kèm `key_id` và `key_version` (hoặc dùng cấu trúc blob chuẩn của KMS vốn đã nhúng metadata key version bên trong) để bất kỳ phiên bản ứng dụng nào cũng tra cứu đúng khóa giải mã."
+        knowledge: "Vòng đời khóa mật mã phải tách biệt hoàn toàn khỏi vòng đời triển khai mã nguồn (CI/CD deployment). Một hệ thống mã hóa bền vững cần cơ chế quản lý phiên bản khóa (Key Versioning) ổn định, trong đó khóa mới nhất dùng cho mã hóa (Encrypt) còn các phiên bản cũ hợp lệ vẫn được giữ ở trạng thái chỉ giải mã (Decrypt-only) cho đến khi dữ liệu cũ được tái mã hóa hoặc hết hạn lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức đặt rotation mỗi 30 ngày cho mọi khóa mà không phân biệt loại khóa, mức độ phơi nhiễm và cách sử dụng; chi phí vận hành tăng trong khi một số khóa vẫn cần giữ lâu để xác minh chữ ký lịch sử."
+        resolve: "Xây dựng chính sách xoay vòng khóa phân tầng theo loại khóa, độ nhạy cảm và mức độ sử dụng (cryptoperiod matrix): ví dụ khóa phiên/DEK/TLS ngắn hạn xoay vòng nhanh (giờ/ngày), KEK trong KMS xoay vòng tự động theo năm (hoặc theo khối lượng dữ liệu mã hóa tối đa theo chuẩn thuật toán), và khóa ký số dài hạn được giữ nguyên phần public key/certificate để xác minh chữ ký lịch sử ngay cả sau khi ngừng dùng private key cho chữ ký mới. Tách rõ thời hạn sử dụng để tạo mới (originator usage period) với thời hạn còn dùng để giải mã/xác minh (recipient usage period)."
+        knowledge: "Theo NIST SP 800-57, Cryptoperiod của một khóa phụ thuộc vào thuật toán, khối lượng dữ liệu xử lý, môi trường lưu giữ (HSM so với phần mềm) và rủi ro lộ khóa. Xoay vòng quá dày một cách cứng nhắc không những tăng chi phí quản lý phiên bản mà còn có thể làm mất vật liệu xác minh đối với chữ ký lịch sử nếu không phân biệt giai đoạn ký và giai đoạn xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một kho dữ liệu lớn cần chuyển từ KEK cũ sang KEK mới; nhóm cân nhắc rewrap các DEK thay vì decrypt và encrypt lại toàn bộ dữ liệu, đồng thời cần đánh giá trường hợp nào phải re-encrypt dữ liệu thực tế."
+        resolve: "Trong điều kiện KEK cũ chỉ cần xoay vòng định kỳ (không bị lộ) và các DEK vẫn đủ mạnh, chọn phương án `ReEncrypt` (rewrap) chỉ phần wrapped DEK sang KEK mới ngay trong KMS mà không cần đọc hay mã hóa lại hàng terabyte ciphertext. Tuy nhiên, bắt buộc phải giải mã và mã hóa lại toàn bộ dữ liệu thực tế (full data re-encryption bằng DEK mới) nếu xảy ra một trong các trường hợp: DEK bị nghi ngờ lộ, thuật toán mã hóa dữ liệu/độ dài khóa đã suy yếu cần nâng cấp, dữ liệu đang dùng chung một DEK cho nhiều bản ghi, hoặc nonce của DEK sắp chạm ngưỡng giới hạn an toàn."
+        knowledge: "Lợi thế lớn nhất của Envelope Encryption là tách chi phí xoay vòng KEK khỏi kích thước kho dữ liệu thông qua thao tác Rewrap DEK (O(1) trên từng DEK thay vì O(size of data)). Tuy nhiên, Rewrap chỉ bảo vệ DEK dưới lớp KEK mới chứ không thay đổi DEK hay ciphertext gốc, nên không khắc phục được sự cố lộ DEK hoặc thuật toán mã hóa dữ liệu yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một batch re-encryption bị dừng giữa chừng sau khi một phần dữ liệu đã chuyển khóa mới; nhóm cần quản lý trạng thái theo từng object và bảo đảm cả dữ liệu đã chuyển lẫn chưa chuyển vẫn giải mã được."
+        resolve: "Thiết kế quy trình tái mã hóa theo từng đối tượng có tính lũy đẳng (idempotent per-object migration): giữ cả KEK/key version cũ và mới ở trạng thái cho phép giải mã trong suốt quá trình chuyển đổi, lưu `key_version` (và `migration_state`) ngay trong metadata của từng bản ghi/object, và chỉ ghi đè ciphertext/wrapped DEK mới theo giao dịch nguyên tử (atomic update/CAS). Khi batch bị gián đoạn, tiến trình tiếp tục quét các bản ghi còn `key_version` cũ mà không chạm vào bản ghi đã chuyển sang bản mới."
+        knowledge: "Tái mã hóa dữ liệu quy mô lớn luôn kéo dài và có nguy cơ gián đoạn giữa chừng. Lưu phiên bản khóa trực tiếp trên từng đơn vị dữ liệu (per-record key versioning) giúp hệ thống đọc/ghi hoạt động liên tục trong trạng thái hỗn hợp (mixed-key state) và cho phép nối lại (resumable migration) an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm muốn xóa khóa cũ ngay sau khi rotation hoàn tất nhưng backup, snapshot và archive vẫn chứa ciphertext được mã hóa bằng khóa đó; cần xác định inventory dữ liệu phụ thuộc khóa trước khi hủy."
+        resolve: "Cấm xóa khóa cũ ngay sau khi rotation; chuyển khóa cũ sang trạng thái chỉ cho phép `Decrypt` (hoặc Disabled nếu chưa cần đọc ngay nhưng giữ tồn tại) và đối chiếu toàn bộ inventory dữ liệu phụ thuộc bao gồm live database, backup, snapshot, replica và cold archive theo đúng chính sách lưu giữ dữ liệu (retention policy). Chỉ lên lịch hủy khóa sau khi tất cả các bản sao lưu cũ đã hết hạn lưu trữ hoặc đã được tái mã hóa sang khóa mới và xác minh không còn lượt giải mã nào trong thời gian theo dõi."
+        knowledge: "Xoay vòng khóa (Key Rotation) chỉ đổi khóa mặc định cho các thao tác mã hóa mới, không tự động tái mã hóa dữ liệu lịch sử nằm trong backup và archive. Hủy khóa trước khi hết vòng đời của toàn bộ bản sao lưu sẽ dẫn tới mất dữ liệu vĩnh viễn không thể khôi phục (cryptographic data loss)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một khóa ký số đã được thay thế nhưng tổ chức xóa private key cũ và chứng thư ngay lập tức; tài liệu đã ký trong quá khứ không thể được xác minh theo chính sách lưu trữ và cần giữ vật liệu công khai cùng bằng chứng trạng thái thích hợp."
+        resolve: "Khi thay thế khóa ký số không bị lộ, chỉ thu hồi hoặc ngừng sử dụng private key để không ký thêm tài liệu mới, nhưng bắt buộc lưu trữ lâu dài public key, chứng thư X.509 cũ, chuỗi CA và bằng chứng trạng thái chứng thư tại thời điểm ký (CRL/OCSP response kèm Trusted Timestamp token - RFC 3161). Đối với các tài liệu đã ký trước đây nhưng còn nằm trong kho lưu trữ hiện hành đã mất hoàn toàn thông tin xác minh, đánh giá tái ký xác thực lại (archive timestamping / re-signing) theo quy trình kiểm soát chất lượng dữ liệu."
+        knowledge: "Khác với khóa mã hóa (cần giữ private/symmetric key để giải mã dữ liệu cũ), việc xác minh chữ ký số lịch sử chỉ cần public key/certificate và bằng chứng chứng thư đó hợp lệ tại thời điểm ký. Private key cũ nên được hủy hoặc vô hiệu hóa sau khi ngừng ký để chống ký lùi ngày, nhưng vật liệu công khai và dấu thời gian (timestamp) phải tồn tại bằng hoặc dài hơn thời hạn lưu giữ tài liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Ứng phó lộ khóa, thu hồi và hủy khóa"
+    cases:
+      - index: 0
+        situation: "Một private key bị nghi ngờ lộ nhưng nhóm chỉ tạo khóa mới và tiếp tục sử dụng khóa cũ cho đến cuối tuần; tổ chức cần đánh giá khi nào phải disable hoặc revoke ngay và cách giới hạn thiệt hại trong lúc chuyển đổi."
+        resolve: "Khi có dấu hiệu hoặc nghi ngờ hợp lý private key đã bị lộ, phải vô hiệu hóa (disable) hoặc thu hồi (revoke) khóa bị nghi ngờ ngay lập tức chứ không chờ cuối tuần để tránh kẻ tấn công tiếp tục ký giả mạo hoặc giải mã trong cửa sổ trì hoãn. Nếu hệ thống production chưa kịp chuyển sang khóa mới trên tất cả client, thực hiện cắt quyền tạm thời theo phạm vi hẹp (emergency containment: thu hồi certificate, bật kiểm tra danh sách thu hồi khẩn cấp, giới hạn IP/principal được phép gọi và đẩy nhanh triển khai khóa thay thế khẩn cấp)."
+        knowledge: "Khác với xoay vòng định kỳ (có thời gian overlap), ứng phó lộ khóa (Key Compromise) ưu tiên chấm dứt ngay khả năng tin cậy vào khóa đã mất an toàn. Duy trì khóa bị nghi lộ hoạt động thêm nhiều ngày đồng nghĩa cho phép kẻ tấn công tự do giả mạo danh tính, ký chứng thư/token hoặc giải mã dữ liệu với toàn bộ quyền hợp pháp của hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một khóa mã hóa bị lộ trong một log debug nhưng không rõ thời điểm bắt đầu; nhóm cần xác định phạm vi dữ liệu có thể đã bị truy cập, chủ thể liên quan, thời gian phơi nhiễm và phương án re-encryption hoặc thông báo sự cố."
+        resolve: "Khoanh vùng sự cố ngay: xóa khóa khỏi log và hệ thống lưu trữ log (kể cả log shipper/SIEM cache), thu hồi/disable khóa bị lộ và tạo khóa mới. Điều tra audit logs truy cập log store và hệ thống chứa ciphertext để xác định những chủ thể nào đã đọc được log debug và phạm vi dữ liệu đã mã hóa bằng khóa đó trong khoảng thời gian ước tính phơi nhiễm (từ lúc khóa được tạo hoặc lần bật debug logging sớm nhất), tiến hành tái mã hóa toàn bộ dữ liệu bằng khóa mới và kích hoạt quy trình thông báo vi phạm dữ liệu theo luật/hợp đồng nếu không thể loại trừ khả năng đã bị truy cập."
+        knowledge: "Khi không xác định được chính xác thời điểm bắt đầu lộ bí mật (time of exposure), nguyên tắc điều tra sự cố bắt buộc phải giả định toàn bộ dữ liệu từng được bảo vệ bởi khóa đó và có thể tiếp cận qua kho log đều nằm trong phạm vi rủi ro. Khả năng truy vết tuổi đời khóa, lịch sử cấu hình logging và nhật ký đọc log quyết định độ chính xác của đánh giá tác động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chứng thư của khóa ký bị thu hồi nhưng các hệ thống downstream vẫn chấp nhận chữ ký mới từ khóa đó do cache trạng thái; nhóm cần thiết kế phân phối trạng thái thu hồi và thời gian hiệu lực của chính sách."
+        resolve: "Rút ngắn thời gian sống của OCSP/CRL cache và JWT/JWKS cache trên các hệ thống downstream xuống mức phù hợp với mục tiêu thời gian thu hồi (revocation SLA), bật OCSP Stapling hoặc cơ chế đẩy sự kiện thu hồi chủ động (push revocation / event-driven cache invalidation) tới các API gateway và verifier. Đối với chữ ký mới, luôn kiểm tra trạng thái thu hồi trước khi chấp nhận; còn với chữ ký lịch sử phát hành trước thời điểm `InvalidityDate` được ghi nhận cùng timestamp tin cậy, vẫn có thể xác minh hợp lệ theo chính sách."
+        knowledge: "Thu hồi chứng thư (Certificate Revocation) chỉ có hiệu lực bảo vệ thực tế khi các bên xác minh (relying parties) nhận được cập nhật trạng thái thu hồi đủ nhanh. Khoảng trễ do CRL/OCSP hoặc JWKS cache quá lâu tạo thành cửa sổ tin cậy giả (stale trust window) cho phép chữ ký từ khóa đã thu hồi tiếp tục qua mặt kiểm tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tổ chức disable khóa trong KMS khi phát hiện nghi vấn xâm nhập nhưng quên kiểm tra job batch và ứng dụng phụ thuộc; dịch vụ nghiệp vụ dừng diện rộng và cần xây dựng quy trình đánh giá phụ thuộc trước và sau thao tác khẩn cấp."
+        resolve: "Xây dựng bản đồ phụ thuộc khóa (Key Dependency Map) tự động từ audit log KMS (thống kê theo `key_id`, `principal`, `source_ip`, `encryption_context` theo chu kỳ 30–90 ngày) và gắn danh sách dịch vụ/job phụ thuộc vào metadata của từng khóa. Trong runbook khẩn cấp, thực hiện rà soát nhanh danh sách phụ thuộc trước khi disable (hoặc tạm chặn riêng `principal` bị xâm nhập thay vì disable toàn bộ khóa nếu chỉ một workload bị lộ), đồng thời thông báo tới các chủ sở hữu ứng dụng liên quan ngay khi kích hoạt vô hiệu hóa khóa."
+        knowledge: "Sự cố mất sẵn sàng diện rộng thường xảy ra khi đội ứng cứu vô hiệu hóa một khóa dùng chung để chặn một chủ thể bị xâm nhập mà không biết các thành phần phụ thuộc khác. Phân tách khóa theo workload kết hợp bản đồ phụ thuộc cập nhật liên tục giúp cô lập chính xác điểm sự cố (surgical containment) mà không đánh sập toàn bộ hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một quản trị viên lên lịch xóa khóa production do nhầm alias với khóa staging; quy trình hiện tại không có phê duyệt thứ hai và cần thiết kế thời gian chờ, xác nhận định danh khóa cùng cơ chế hủy lịch xóa."
+        resolve: "Bắt buộc áp dụng chính sách bảo vệ xóa khóa nhiều lớp: thiết lập thời gian chờ xóa tối thiểu (Scheduled Key Deletion waiting period, ví dụ 7–30 ngày) trước khi hủy vĩnh viễn, chặn quyền `ScheduleKeyDeletion` đơn lẻ bằng Dual Control (phê duyệt thứ hai) và yêu cầu nhập xác nhận bằng Key ID/ARN đầy đủ thay vì chỉ dựa vào alias ngắn gọn. Kết hợp bật cảnh báo mức độ khẩn cấp ngay khi có lệnh lên lịch xóa khóa để kịp thời hủy lịch (Cancel Key Deletion) và gắn cờ khóa production bằng tag/SCP bảo vệ chống xóa."
+        knowledge: "Xóa vĩnh viễn khóa mật mã là hành động hủy hoại không thể đảo ngược (irreversible destruction) tương đương mất toàn bộ dữ liệu đã mã hóa bởi khóa đó. Thời gian chờ (grace period), xác nhận định danh bất biến và phê duyệt kép (dual control) là các lớp chốt an toàn bắt buộc để chống lỗi con người lẫn hành vi phá hoại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một khóa đã bị destroy trong KMS nhưng bản backup HSM và bản export được wrap vẫn tồn tại ở một kho khác; nhóm cần xác định thế nào là hoàn tất hủy khóa trên toàn bộ bản sao và bằng chứng cần thu thập."
+        resolve: "Xác định quy trình Key Destruction toàn diện (Crypto-Shredding / Complete Key Destruction): lập danh mục tất cả vị trí chứa bản sao khóa (KMS active, HSM replica, HSM offline backup, wrapped export trên archive, escrow), tiến hành xóa/ghi đè an toàn hoặc hủy khóa bọc (wrapping key) bảo vệ bản sao ngoại tuyến theo đúng quy chuẩn (như NIST SP 800-88 / quy trình zeroize của HSM). Thu thập đầy đủ bằng chứng hủy gồm biên bản ký kép (dual-control certificate of destruction), audit log `DestroyKey` từ mọi hệ thống và kết quả xác minh không thể khôi phục hoặc giải mã."
+        knowledge: "Hủy khóa tại hệ thống chính (KMS primary) chưa đồng nghĩa khóa đã biến mất hoàn toàn nếu bản sao được lưu trong backup HSM hoặc gói export đã wrap vẫn tồn tại và có thể nạp lại. Hoàn tất hủy khóa đòi hỏi xử lý đồng bộ mọi bản sao (hoặc hủy vĩnh viễn KEK bọc các bản sao đó) kèm chuỗi bằng chứng kiểm toán đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Sao lưu HSM, tính sẵn sàng cao và khả năng chịu lỗi KMS"
+    cases:
+      - index: 0
+        situation: "Một tổ chức backup HSM bằng cách export toàn bộ key material vào file để lưu ở NAS; nhóm cần thay bằng backup được bảo vệ, kiểm soát quorum và thử khôi phục mà không để khóa xuất hiện plaintext."
+        resolve: "Chấm dứt ngay việc export plaintext key material ra NAS và thay thế toàn bộ các khóa đã từng bị export bằng khóa mới tạo trong HSM. Áp dụng cơ chế sao lưu chuẩn của nhà sản xuất HSM (HSM-to-HSM encrypted backup hoặc backup token/smartcard được mã hóa trực tiếp bằng khóa phần cứng của Security Domain), bắt buộc xác thực M-of-N quorum để thực hiện backup/restore, lưu giữ phương tiện backup tại két an toàn tách biệt địa lý và diễn tập khôi phục định kỳ lên thiết bị dự phòng để kiểm chứng mà không bao giờ giải mã khóa ra plaintext bên ngoài HSM."
+        knowledge: "Nguyên tắc cốt lõi của HSM là khóa bí mật chỉ tồn tại ở dạng bảo vệ bên trong ranh giới phần cứng (cryptographic boundary). Việc xuất khóa dạng file plaintext để lưu trên NAS phá vỡ toàn bộ chứng nhận an toàn (FIPS 140-2/3) của HSM và đưa rủi ro bảo vệ khóa xuống mức bảo mật tệp mạng thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một HSM bị hỏng phần cứng và tổ chức chưa diễn tập restore partition hoặc security domain; dịch vụ ký số ngừng hoạt động dù có thiết bị dự phòng và cần xây dựng kế hoạch recovery được kiểm chứng."
+        resolve: "Xây dựng runbook khôi phục thảm họa HSM chi tiết theo đúng kiến trúc Security Domain, Partition và Quorum Smartcard/PED keys: định nghĩa rõ vai trò người giữ từng thẻ quorum (có bản dự phòng phân tán địa lý), chuẩn bị thiết bị HSM dự phòng đã đồng bộ phiên bản firmware tương thích, và tổ chức diễn tập khôi phục định kỳ (tối thiểu 6–12 tháng/lần hoặc sau thay đổi phần cứng) lên môi trường lab cô lập. Xác minh thành công bằng cách chạy thực tế thao tác ký/giải mã kiểm chứng sau khi restore partition."
+        knowledge: "Khôi phục HSM không đơn giản như phục hồi file ứng dụng vì đòi hỏi tái tạo đúng Security Domain, khóa bọc nội bộ và ngưỡng quorum phần cứng. Một bản backup HSM chưa từng được diễn tập khôi phục thực tế có thể thất bại do thiếu thẻ quorum, sai phiên bản firmware hoặc lệch cấu hình partition khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cụm HSM HA có nhiều node nhưng các node không đồng bộ đầy đủ key version và policy; failover chuyển traffic sang node thiếu khóa cần thiết và nhóm cần kiểm tra replication cùng quy trình đồng bộ."
+        resolve: "Thiết lập cơ chế HA synchronization/replication chuẩn của cụm HSM (hoặc đồng bộ thông qua control plane tạo khóa trên toàn bộ node thành viên trước khi công bố khóa mới sẵn sàng dùng), đồng thời xây dựng health check định kỳ đối chiếu danh sách key version, thuộc tính khóa và policy giữa các node trong cụm HA. Chỉ đánh dấu node sẵn sàng nhận traffic failover (readiness) khi kiểm tra đồng bộ khóa và Security Domain hoàn tất."
+        knowledge: "Trong cụm HSM High Availability (active-active hoặc active-passive), việc sinh khóa hoặc xoay vòng khóa mới chỉ trên một node mà thiếu cơ chế replication tin cậy sẽ gây ra trạng thái bất đồng bộ (split-state). Khi failover xảy ra, các request ký hoặc giải mã chuyển sang node phụ sẽ thất bại với lỗi không tìm thấy khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ KMS multi-region bị mất kết nối liên vùng trong khi ứng dụng tại vùng phụ vẫn nhận request; nhóm cần xác định vùng phụ được phép encrypt/decrypt bằng khóa replica nào và xử lý nhất quán phiên bản ra sao."
+        resolve: "Triển khai KMS Multi-Region Keys có cùng key material và Key ID nhất quán xuyên vùng cho các workload cần chịu lỗi cấp vùng (regional failover): ở trạng thái bình thường chỉ định một Primary Region thực hiện tạo phiên bản khóa mới (rotation) và đồng bộ xuống các Replica Regions; khi mất kết nối liên vùng, vùng phụ tiếp tục dùng bản replica cục bộ để encrypt/decrypt nhằm duy trì tính sẵn sàng, đồng thời tạm hoãn thao tác xoay vòng/thay đổi policy ở vùng phụ (hoặc áp dụng chế độ read/crypto-only) cho đến khi đồng bộ trạng thái được khôi phục."
+        knowledge: "Khả năng chịu lỗi đa vùng (multi-region resilience) yêu cầu khóa mã hóa khả dụng cục bộ tại từng vùng mà không phụ thuộc gọi mạng liên vùng thời gian thực. Kiến trúc Primary–Replica đảm bảo tính nhất quán phiên bản khóa và chính sách theo một chiều kiểm soát (single source of key rotation), tránh xung đột phiên bản (split-brain) khi phân vùng mạng xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng tự chuyển sang khóa dự phòng khi KMS không khả dụng nhưng khóa dự phòng có policy yếu hơn và không được audit tập trung; nhóm cần xác định hành vi fail closed hoặc degraded mode phù hợp với độ nhạy cảm dữ liệu."
+        resolve: "Phân loại dữ liệu theo mức độ rủi ro để thiết kế chế độ chịu lỗi chuẩn: đối với dữ liệu nhạy cảm cao (thanh toán, PII lõi, khóa ký pháp lý), bắt buộc áp dụng chế độ `fail-closed` (từ chối thao tác mã hóa/giải mã mới khi KMS không khả dụng thay vì hạ cấp sang khóa cục bộ yếu hơn). Nếu nghiệp vụ bắt buộc phải có degraded mode cho dữ liệu mức trung bình, khóa dự phòng phải nằm trong HSM/KMS phụ ở vùng khác có cùng chuẩn policy, kiểm soát truy cập và audit logging tập trung tương đương khóa chính."
+        knowledge: "Cơ chế fallback bảo mật (Security Fallback) sang một khóa yếu hơn hoặc thiếu kiểm toán tạo ra lỗ hổng hạ cấp (downgrade attack): kẻ tấn công chỉ cần gây nghẽn kết nối tới KMS chính (DoS) để ép ứng dụng chuyển sang dùng khóa dự phòng không được giám sát. Nguyên tắc thiết kế an toàn đòi hỏi mọi phương án dự phòng phải giữ nguyên mức bảo đảm (security parity) hoặc fail-closed."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một client KMS retry liên tục khi nhận throttling và tạo thêm tải lên dịch vụ đang suy giảm; nhóm cần áp dụng backoff, jitter, circuit breaker và giới hạn concurrency để tránh khuếch đại sự cố."
+        resolve: "Cấu hình lại client KMS chuẩn hóa chiến lược phục hồi tải: áp dụng Exponential Backoff kèm Full Jitter để giãn thời gian thử lại ngẫu nhiên, giới hạn số lần retry tối đa và tổng timeout cho mỗi request, triển khai Circuit Breaker ngắt nhanh khi tỷ lệ lỗi/throttling vượt ngưỡng và đặt giới hạn concurrency (semaphore/bulkhead) cho số cuộc gọi KMS song song. Kết hợp tối ưu dùng Envelope Encryption với DEK cục bộ cho nhiều bản ghi nhỏ để giảm mạnh số lượng lời gọi KMS trên mỗi giây."
+        knowledge: "Hành vi retry đồng bộ không có độ trễ giãn cách (naive retry) gây ra hiệu ứng thundering herd, nhân bản lưu lượng vào đúng thời điểm KMS/HSM đang quá tải và kéo dài thời gian phục hồi. Giảm tần suất gọi KMS bằng envelope encryption kết hợp backoff, jitter và circuit breaker là nền tảng vận hành hệ thống mật mã ổn định ở quy mô lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một hệ thống cache DEK để giảm số lần gọi KMS nhưng không có TTL hoặc cơ chế invalidate khi khóa bị thu hồi; nhóm cần thiết kế cache policy gắn với key status và mức độ rủi ro chấp nhận được."
+        resolve: "Thiết kế chính sách Data Key Caching có giới hạn rõ ràng: đặt TTL tối đa ngắn phù hợp mức độ rủi ro (ví dụ vài phút), giới hạn số lượng thông điệp tối đa (max messages encrypted) và tổng dung lượng byte tối đa được mã hóa trên mỗi DEK trong cache (để chống cạn giới hạn nonce AEAD), khóa cache theo đầy đủ `(key_id, key_version, encryption_context, tenant_id)`. Khi nhận sự kiện thu hồi hoặc disable KEK từ hệ thống giám sát, đẩy lệnh xóa cache chủ động (active invalidation) hoặc chấp nhận cửa sổ rủi ro bằng đúng TTL ngắn đã được phê duyệt."
+        knowledge: "Caching DEK giúp giảm độ trễ và chi phí gọi KMS nhưng đánh đổi trực tiếp với thời gian phản ứng khi thu hồi quyền truy cập hoặc disable khóa (revocation latency). Ngoài yếu tố kiểm soát truy cập, tái sử dụng DEK quá lâu trong cache còn làm tăng xác suất đụng độ nonce nếu thuật toán dùng nonce ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Ngữ cảnh mã hóa, Crypto-Agility và quản trị vòng đời"
+    cases:
+      - index: 0
+        situation: "Một tổ chức triển khai encryption context chứa thông tin cá nhân trực tiếp; các giá trị này xuất hiện trong audit log và metadata dịch vụ KMS, khiến nhóm cần dùng định danh giả danh hoặc context không nhạy cảm."
+        resolve: "Loại bỏ toàn bộ dữ liệu cá nhân trực tiếp (email, số CMND/CCCD, họ tên, số điện thoại) khỏi `EncryptionContext` và AAD truyền lên KMS; thay bằng các định danh nội bộ ẩn danh hoặc giả danh (như `tenant_uuid`, `record_uuid`, `entity_type`, `environment`). Rà soát lại chính sách lưu giữ và phân quyền truy cập audit log KMS hiện có để che hoặc xử lý dữ liệu PII đã trót ghi nhận trước đó theo quy định bảo vệ dữ liệu."
+        knowledge: "Encryption Context và Associated Data (AAD) không được mã hóa mà được truyền dạng rõ và thường bị ghi nguyên văn vào audit log của KMS để phục vụ truy vết. Đưa PII vào encryption context làm rò rỉ dữ liệu nhạy cảm sang hạ tầng logging/monitoring vốn có đối tượng truy cập và vòng đời lưu giữ khác với dữ liệu nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tenant có thể gọi API KMS với encryption context do chính họ tự chọn; nếu policy không ràng buộc tenant ID đáng tin cậy, họ có thể yêu cầu giải mã ciphertext của tenant khác và cần xác minh context từ danh tính workload."
+        resolve: "Không bao giờ truyền trực tiếp chuỗi encryption context do người dùng hoặc tenant bên ngoài gửi lên làm đầu vào tin cậy cho KMS. Phía backend hoặc policy phải tự trích xuất `tenant_id` đã xác thực từ token/session hoặc workload identity, tự dựng `EncryptionContext` ở phía máy chủ và kết hợp điều kiện IAM/KMS Policy ràng buộc `kms:EncryptionContext:tenant_id` khớp với thuộc tính danh tính của caller (ABAC) để chặn tuyệt đối giải mã chéo tenant."
+        knowledge: "Encryption Context chỉ bảo vệ chống giải mã chéo nếu nguồn cấp context là đáng tin cậy (trusted source) và chính sách KMS xác thực mối liên kết giữa caller với context đó. Nếu cho phép caller tự chọn giá trị context tự do mà policy không kiểm tra, attacker thuộc tenant A có thể truyền context của tenant B để giải mã dữ liệu đánh cắp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức cần xác minh chữ ký số trong nhiều thập kỷ nhưng thuật toán ký hiện tại có thể bị suy yếu; nhóm cần thiết kế lưu trữ timestamp, certificate chain, revocation evidence và kế hoạch tái ký hoặc bảo toàn bằng chứng."
+        resolve: "Áp dụng mô hình lưu trữ xác thực dài hạn (Long-Term Validation / LTV, tương tự chuẩn PAdES/XAdES/CAdES hoặc RFC 4998 ERS): lưu trọn bộ gói bằng chứng gồm tài liệu gốc, chữ ký, toàn bộ certificate chain đến Root CA, phản hồi CRL/OCSP tại thời điểm ký và Trusted Timestamp (TSA) do tổ chức cấp dấu thời gian ký xác nhận. Trước khi thuật toán băm/ký hiện tại hoặc thuật toán của TSA suy yếu, thực hiện gia hạn bằng chứng (archive re-timestamping) bằng thuật toán mạnh hơn bao bọc toàn bộ gói chữ ký và bằng chứng cũ."
+        knowledge: "Chữ ký số thông thường sẽ không thể xác minh đáng tin cậy sau nhiều năm khi chứng thư hết hạn, CA ngừng hoạt động hoặc thuật toán ký cũ bị phá vỡ, vì không chứng minh được chữ ký được tạo trước thời điểm suy yếu/thu hồi. Archive Timestamping lồng lớp giúp neo tính toàn vẹn của bằng chứng lịch sử vào thuật toán mật mã mới qua nhiều thập kỷ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà cung cấp KMS thay đổi API và ngừng hỗ trợ thuật toán đang dùng; tổ chức không có lớp trừu tượng hoặc bản xuất metadata cần thiết và phải lập kế hoạch crypto-agility, migration và khả năng giải mã dữ liệu cũ."
+        resolve: "Thiết kế lớp trừu tượng mật mã nội bộ (Crypto Abstraction Layer) tách logic nghiệp vụ của ứng dụng khỏi SDK đặc thù của một nhà cung cấp KMS, đồng thời chuẩn hóa định dạng envelope tự mô tả ghi rõ `provider`, `key_id`, `algorithm`, `version` trên từng bản ghi. Lập kế hoạch chuyển đổi theo pha: giữ quyền giải mã dữ liệu cũ (hoặc xuất/chuyển hóa dữ liệu sang KMS/thuật toán mới trước mốc ngừng hỗ trợ), chạy dual-read/single-write bằng thuật toán mới và kiểm thử giải mã dữ liệu lịch sử trước khi ngắt hoàn toàn KMS/thuật toán cũ."
+        knowledge: "Crypto-Agility là khả năng thay thế thuật toán mật mã, độ dài khóa hoặc nhà cung cấp KMS với ít thay đổi mã nguồn và không làm gián đoạn khả năng đọc dữ liệu cũ. Hệ thống thiếu trừu tượng hóa và metadata định dạng sẽ bị khóa chặt (vendor/algorithm lock-in) và đối mặt nguy cơ mất quyền truy cập dữ liệu khi thuật toán bị khai tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức sử dụng KMS của bên thứ ba nhưng hợp đồng không quy định rõ vị trí xử lý khóa, quyền truy cập nhân viên nhà cung cấp, thông báo sự cố và hủy dữ liệu; nhóm cần xác định yêu cầu governance và bằng chứng cần có."
+        resolve: "Bổ sung phụ lục bảo mật và SLA vào hợp đồng với nhà cung cấp KMS: quy định rõ vùng địa lý lưu trữ và xử lý khóa (data/key residency), cam kết kỹ thuật ngăn nhân viên nhà cung cấp truy cập plaintext key (HSM FIPS 140-2/3 Level 3, zero-knowledge/attestation), thời hạn thông báo sự cố (incident notification SLA), quyền kiểm toán độc lập (SOC 2 Type II, ISO 27001, báo cáo kiểm định HSM) và quy trình hủy khóa kèm chứng nhận hủy dữ liệu khi chấm dứt hợp đồng. Đánh giá chuyển sang BYOK hoặc HYOK nếu yêu cầu tuân thủ không cho phép phụ thuộc hoàn toàn vào nhà cung cấp."
+        knowledge: "Thuê ngoài hạ tầng KMS không đồng nghĩa chuyển giao trách nhiệm pháp lý và quản trị rủi ro (shared responsibility model). Kiểm soát hợp đồng (contractual governance) kết hợp với bằng chứng kỹ thuật độc lập là điều kiện bắt buộc để bảo đảm chủ quyền khóa và tuân thủ quy định ngành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một audit phát hiện nhiều khóa không có owner, không có ngày rà soát và không có lý do tồn tại; nhóm cần thiết lập quy trình recertification, ngoại lệ có thời hạn và thu hồi tài nguyên không còn sử dụng."
+        resolve: "Tạo quy định kiểm soát vòng đời khóa bắt buộc: mọi khóa phải gắn thẻ `owner`, `purpose`, `data_classification`, `environment` và `next_review_date` ngay lúc khởi tạo (chặn tạo khóa thiếu metadata qua Policy-as-Code). Triển khai quy trình recertification định kỳ (hàng quý/năm) gửi yêu cầu xác nhận tới `owner`; đối với khóa chưa kịp xử lý hoặc giữ cho mục đích đặc biệt phải cấp ngoại lệ có thời hạn (time-bound exception), còn khóa không ai xác nhận và không có lượt dùng sẽ đưa qua quy trình disable tạm thời kèm theo dõi phụ thuộc trước khi lên lịch hủy."
+        knowledge: "Khóa mật mã không có chủ sở hữu (orphaned keys) và thiếu rà soát định kỳ làm tăng chi phí lưu giữ, mở rộng bề mặt phân quyền thừa và gây rủi ro lớn khi ứng phó sự cố vì không ai dám xóa hay xoay vòng. Recertification định kỳ biến quản lý khóa từ trạng thái tĩnh sang kiểm soát liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ lưu key ID trong database nhưng không kiểm tra tính toàn vẹn của metadata; attacker sửa key ID để ứng dụng chọn khóa khác và nhóm cần xác định cách ràng buộc metadata với ciphertext và policy."
+        resolve: "Ràng buộc toàn bộ metadata quan trọng (`key_id`, `key_version`, `algorithm`, `tenant_id`) vào Additional Authenticated Data (AAD) / `EncryptionContext` khi mã hóa dữ liệu, đồng thời áp dụng chữ ký số hoặc HMAC trên header envelope nếu cần xác minh trước bước gọi KMS. Nhờ đó nếu kẻ tấn công sửa `key_id` trong database để ép ứng dụng giải mã bằng khóa khác (nhằm gây nhầm lẫn dữ liệu hoặc lợi dụng khóa ít kiểm soát hơn), phép giải mã AEAD hoặc kiểm tra context ở KMS sẽ từ chối ngay lập tức; kết hợp khóa chính sách KMS sao cho mỗi dịch vụ chỉ dùng được đúng tập khóa được phê duyệt."
+        knowledge: "Metadata định danh khóa lưu trong DB nếu không được bảo vệ toàn vẹn về mặt mật mã học có thể bị thao túng (Key Substitution / Metadata Tampering Attack). Gắn metadata khóa vào lớp xác thực toàn vẹn (AAD/EncryptionContext) bảo đảm mối liên kết bất biến giữa bản mã, khóa tạo ra nó và ngữ cảnh sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Danh tính truy cập, kiểm toán, chuyển đổi thuật toán và Break-Glass"
+    cases:
+      - index: 0
+        situation: "Một nhóm vận hành có thể gọi decrypt từ laptop cá nhân bằng credential tĩnh; tổ chức cần chuyển sang workload identity hoặc privileged access có MFA, thiết bị được quản lý và audit phiên thao tác."
+        resolve: "Thu hồi ngay các credential tĩnh có quyền decrypt đang lưu trên laptop cá nhân và chặn quyền gọi `Decrypt` trực tiếp từ tài khoản người dùng thông thường trong môi trường production. Chuyển mọi thao tác giải mã phục vụ vận hành tự động sang workload identity chạy trong môi trường kiểm soát chặt; nếu con người bắt buộc phải truy cập phục vụ xử lý sự cố, dùng hệ thống Privileged Access Management (PAM) cấp phiên ngắn hạn (just-in-time) yêu cầu MFA chống lừa đảo (FIDO2), kiểm tra thiết bị đạt chuẩn (managed device compliance), phê duyệt theo ticket và ghi nhật ký phiên đầy đủ."
+        knowledge: "Cho phép giải mã dữ liệu sản xuất trực tiếp từ máy trạm cá nhân bằng khóa tĩnh khiến điểm cuối của nhân viên trở thành mục tiêu tấn công trực tiếp để rút dữ liệu mà bỏ qua mọi hàng rào kiểm soát của hệ thống production. Phân tách truy cập máy qua workload identity và truy cập người qua PAM có kiểm soát ngữ cảnh giảm thiểu triệt để rủi ro này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống có nhiều tài khoản cloud nhưng quyền quản trị KMS được cấp theo wildcard; khi một tài khoản phát triển bị xâm nhập, attacker có thể thay policy của khóa production và cần thiết kế ranh giới account cùng quyền cross-account chặt chẽ."
+        resolve: "Áp dụng ranh giới bảo mật nhiều tầng trong kiến trúc đa tài khoản: loại bỏ hoàn toàn wildcard (`*`) ở phần `Resource` và `Principal` trong các chính sách quản trị KMS (`PutKeyPolicy`, `ScheduleKeyDeletion`, `CreateGrant`), sử dụng Service Control Policies (SCP) ở cấp tổ chức để chặn các tài khoản non-prod truy cập hoặc sửa đổi khóa thuộc tài khoản prod. Trên từng khóa production, cấu hình Key Policy chỉ tin cậy các role quản trị cụ thể nằm trong chính tài khoản production hoặc tài khoản Security Admin cô lập đã bật MFA và kiểm soát chặt."
+        knowledge: "Trong môi trường multi-account, chính sách khóa (resource-based key policy) và chính sách danh tính (identity-based policy) giao thoa với nhau; một wildcard ở quyền quản trị hoặc trust cross-account lỏng lẻo sẽ xóa nhòa ranh giới cô lập tài khoản. Guardrails ở cấp tổ chức (SCP/Org Policies) tạo lớp chặn cứng không thể bị ghi đè ngay cả khi một tài khoản thành viên bị chiếm quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cuộc diễn tập phát hiện không thể giải mã backup vì khóa phụ thuộc vào KMS region đã bị xóa; tổ chức cần chứng minh backup, escrow, replica và quy trình restore còn khả dụng trước khi hủy tài nguyên cũ."
+        resolve: "Thiết lập cổng kiểm tra bắt buộc (decommission gate) trước khi xóa bất kỳ KMS key hay region nào: đối chiếu toàn bộ backup/snapshot còn hạn lưu trữ để xác nhận khóa giải mã còn tồn tại hoặc đã được chuyển đổi sang khóa tại vùng đích mới. Đối với dữ liệu sao lưu dài hạn hoặc đa vùng, triển khai khóa multi-region replica hoặc quy trình re-encrypt bản backup bằng khóa độc lập của vùng lưu trữ DR, đồng thời đưa bài kiểm tra giải mã backup từ bản sao độc lập (clean-room restore test) vào quy trình diễn tập DR định kỳ."
+        knowledge: "Backup chỉ có giá trị khi cả ciphertext lẫn khóa giải mã tương ứng đều khả dụng tại thời điểm khôi phục. Nếu khóa nằm cục bộ trong một region đã bị hủy hoặc bị phụ thuộc vào tài nguyên sắp xóa, bản sao lưu dù nguyên vẹn về mặt vật lý vẫn trở thành dữ liệu rác không thể đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một quy trình incident response phát hiện hàng nghìn thao tác decrypt bất thường nhưng audit log không lưu principal, encryption context và key version; nhóm cần thiết kế audit đủ chi tiết để điều tra mà không ghi plaintext hoặc key material."
+        resolve: "Cấu hình KMS và lớp dịch vụ mật mã xuất nhật ký kiểm toán có cấu trúc chuẩn về kho log bất biến, bắt buộc ghi nhận đầy đủ các trường: `timestamp`, `request_id`, `caller_principal` (kèm session/workload ID), `source_ip`, `operation` (Encrypt/Decrypt/Sign/PolicyChange), `key_id`, `key_version`, `encryption_context`, `status/error_code` và `latency`. Tuyệt đối không bao giờ ghi plaintext, wrapped/unwrapped key material hay dữ liệu PII nhạy cảm vào log, và kiểm tra tính đầy đủ của các trường này trong quy trình nghiệm thu hệ thống."
+        knowledge: "Khả năng điều tra sự cố mật mã (cryptographic forensics) dựa vào mối liên kết giữa danh tính gọi, phiên bản khóa, ngữ cảnh thao tác và kết quả thành công/thất bại. Thiếu chi tiết ngữ cảnh khiến SOC không thể phân định tác vụ hợp lệ với hành vi lạm dụng, ngược lại ghi quá mức (plaintext/key material) tự biến hệ thống log thành nguồn lộ bí mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức muốn chứng minh tuân thủ key management nhưng chỉ lưu tài liệu chính sách và ảnh chụp màn hình cấu hình; nhóm cần xác định bằng chứng vận hành liên tục cho generation, access review, rotation, backup restore, revocation và destruction."
+        resolve: "Chuyển từ thu thập bằng chứng thủ công sang thu thập bằng chứng tự động liên tục (Continuous Compliance Evidence): xuất và lưu trữ bất biến log sinh khóa/key ceremony, kết quả chạy Policy-as-Code kiểm tra cấu hình KMS/HSM, biên bản phê duyệt access review định kỳ kèm thay đổi thực tế, lịch sử và log thực thi key rotation, báo cáo kết quả diễn tập backup restore HSM/KMS định kỳ, nhật ký thu hồi khẩn cấp và chứng nhận hủy khóa có chữ ký kép. Liên kết các bằng chứng này theo từng Key ID vào hệ thống quản trị tuân thủ (GRC)."
+        knowledge: "Ảnh chụp màn hình và văn bản chính sách chỉ chứng minh ý định hoặc trạng thái tại một thời điểm duy nhất (point-in-time), không chứng minh được khóa được quản lý an toàn xuyên suốt vòng đời. Kiểm toán chuẩn mực (PCI-DSS, ISO 27001, SOC 2) đòi hỏi bằng chứng vận hành có thể truy vết liên tục cho mọi giai đoạn từ sinh khóa đến hủy khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống đang thay đổi từ RSA sang elliptic-curve cryptography nhưng một số đối tác chỉ hỗ trợ thuật toán cũ; nhóm cần thiết kế giai đoạn tương thích, giới hạn thời gian và tiêu chí loại bỏ thuật toán yếu."
+        resolve: "Triển khai chiến lược chuyển đổi song song có thời hạn (phased algorithm migration): duy trì hai bộ khóa/endpoint hoặc cơ chế thương lượng thuật toán (ưu tiên ECC như ECDSA P-256/Ed25519 cho đối tác đã sẵn sàng, tạm giữ RSA-2048 trở lên cho đối tác chưa nâng cấp), gắn ngày hết hạn (sunset date) rõ ràng và theo dõi tỷ lệ lưu lượng còn dùng thuật toán cũ qua telemetry. Cấm hoàn toàn các thuật toán đã gãy hoặc quá yếu (RSA < 2048, SHA-1, 3DES), hỗ trợ kỹ thuật để đối tác nâng cấp và cắt dứt điểm thuật toán cũ khi đạt ngưỡng tiêu chí hoặc hết hạn gia hạn."
+        knowledge: "Chuyển đổi thuật toán mật mã trong hệ sinh thái nhiều đối tác đòi hỏi cân bằng giữa tính tương thích ngược (backward compatibility) và phòng chống hạ cấp thuật toán (downgrade attack). Không có mốc thời gian loại bỏ (deprecation deadline) và tiêu chí cắt bỏ rõ ràng, hệ thống sẽ vĩnh viễn kẹt lại ở mức bảo mật của đối tác chậm nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nền tảng chuẩn bị dữ liệu lưu trữ dài hạn trước rủi ro máy tính lượng tử; nhóm cần inventory các thuật toán bất đối xứng, đánh giá thời gian bảo mật cần thiết và xây dựng lộ trình crypto-agility hoặc hậu lượng tử."
+        resolve: "Thực hiện kiểm kê mật mã (Cryptographic Inventory / CBOM - Cryptography Bill of Materials) để xác định toàn bộ vị trí dùng thuật toán bất đối xứng dễ bị ảnh hưởng bởi lượng tử (RSA, ECC/ECDH/ECDSA) trong trao đổi khóa TLS, bọc khóa KMS/BYOK và chữ ký số cho dữ liệu có vòng đời bí mật dài (nguy cơ 'Harvest Now, Decrypt Later'). Tăng cường lớp bảo vệ hiện tại bằng khóa đối xứng 256-bit (AES-256 kháng lượng tử tốt theo thuật toán Grover), áp dụng crypto-agility và lập lộ trình thử nghiệm tích hợp các chuẩn mật mã hậu lượng tử đã chuẩn hóa (như ML-KEM/FIPS 203 cho trao đổi/bọc khóa và ML-DSA/SLH-DSA cho chữ ký số) theo hướng dẫn của NIST."
+        knowledge: "Mối đe dọa lượng tử cấp bách nhất đối với dữ liệu lưu trữ dài hạn là mô hình tấn công 'thu thập trước, giải mã sau' (Harvest Now, Decrypt Later): kẻ tấn công ghi lại dữ liệu mã hóa/trao đổi khóa bất đối xứng hiện nay để giải mã khi máy tính lượng tử đủ mạnh xuất hiện. Chuẩn bị CBOM và kiến trúc crypto-agility giúp tổ chức chuyển đổi sang PQC (Post-Quantum Cryptography) một cách có hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một thao tác quản trị KMS thay đổi key policy để cấp quyền decrypt rộng hơn nhưng không tạo ticket hoặc phê duyệt; nhóm cần phát hiện drift, truy vết người thực hiện và khôi phục policy chuẩn một cách có kiểm soát."
+        resolve: "Quản lý toàn bộ Key Policy dưới dạng mã (Infrastructure as Code / GitOps) làm nguồn chân lý chuẩn, kết hợp bật cảnh báo drift thời gian thực khi sự kiện `PutKeyPolicy` hoặc `CreateGrant` phát sinh ngoài pipeline được phê duyệt. Ngay khi phát hiện thay đổi trái phép, truy vết `caller_principal`, `source_ip` và bản diff policy trong audit log, đánh giá xem có thao tác `Decrypt` bất thường nào diễn ra trong khoảng thời gian policy bị mở rộng hay không, rồi thực thi khôi phục tự động (remediation) về policy chuẩn từ Git sau khi xác nhận không làm đứt nghiệp vụ hợp lệ."
+        knowledge: "Thay đổi Key Policy ngoài luồng phê duyệt (policy drift) là thủ thuật phổ biến để mở cửa hậu truy cập dữ liệu mã hóa mà không cần đánh cắp khóa vật lý. Kết hợp Policy-as-Code, phát hiện sai lệch (drift detection) và đối chiếu audit log sử dụng khóa giúp khép kín vòng kiểm soát thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một tổ chức cần cấp quyền khẩn cấp cho kỹ sư trực ca để giải mã dữ liệu phục vụ khắc phục production; quy trình break-glass cần giới hạn thời gian, yêu cầu phê duyệt, ghi nhận lý do và rà soát sau sự kiện."
+        resolve: "Thiết kế quy trình Break-Glass chuyên biệt cho KMS: cấu hình tài khoản/role khẩn cấp tách biệt không có quyền sử dụng thường xuyên, chỉ kích hoạt thông qua cơ chế Just-In-Time (PAM/IAM) yêu cầu nhập mã sự cố (incident ticket) và lý do, phê duyệt bởi ít nhất một quản lý trực ca hoặc quorum khẩn cấp, và tự động thu hồi quyền sau thời gian ngắn (ví dụ 1–4 giờ). Mọi thao tác trong phiên break-glass phải được ghi log chi tiết, gửi cảnh báo thời gian thực cho đội Security/SOC và bắt buộc tổ chức hậu kiểm (post-incident review) để xác nhận phạm vi dữ liệu đã chạm tới."
+        knowledge: "Quy trình Break-Glass bảo đảm tính sẵn sàng khi xảy ra sự cố nghiêm trọng mà vẫn duy trì tính giải trình và kiểm soát rủi ro. Chìa khóa an toàn của break-glass là tính tạm thời (time-bound), cách ly ngoài luồng hàng ngày, giám sát tức thời và hậu kiểm bắt buộc (mandatory post-hoc audit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Phân tách hạ tầng, vận hành HSM, Crypto-Erasure và giám sát SLO"
+    cases:
+      - index: 0
+        situation: "Một hệ thống dùng khóa HMAC chung giữa nhiều dịch vụ để xác thực message; một dịch vụ bị xâm nhập có thể giả mạo message cho tất cả consumer và nhóm cần cân nhắc tách khóa, chữ ký bất đối xứng hoặc trust domain."
+        resolve: "Loại bỏ khóa HMAC dùng chung xuyên nhiều dịch vụ: nếu giao tiếp là điểm-với-điểm (1-to-1), cấp khóa HMAC riêng cho từng cặp producer–consumer; nếu một producer phát thông điệp tới nhiều consumer (1-to-many) và các consumer không nên có khả năng giả mạo thông điệp của producer, chuyển sang sử dụng chữ ký số bất đối xứng (như Ed25519/ECDSA, nơi chỉ producer giữ private key để ký còn các consumer chỉ dùng public key để xác minh). Chia ranh giới các nhóm dịch vụ theo trust domain rõ ràng."
+        knowledge: "HMAC sử dụng khóa đối xứng nên bất kỳ bên nào có khả năng xác minh MAC đều nắm giữ chính khóa bí mật dùng để tạo MAC (symmetric trust). Do đó HMAC chỉ phù hợp cho xác thực song phương tin cậy lẫn nhau; khi có nhiều consumer không tin cậy ngang hàng hoặc cần tách biệt quyền phát hành với quyền xác minh, chữ ký số bất đối xứng là lựa chọn bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức dùng chung HSM partition cho nhiều nhóm nhưng không phân tách role và audit theo ứng dụng; nhóm cần thiết kế security domain, partition, quyền quản trị và kiểm soát sử dụng khóa rõ ràng."
+        resolve: "Tái cấu trúc kiến trúc HSM theo mô hình đa phân vùng cô lập (multi-partition isolation): cấp các HSM Partition (và Security Domain tương ứng) riêng cho từng môi trường và từng ứng dụng/nhóm nghiệp vụ quan trọng thay vì dùng chung một partition. Bên trong mỗi partition, phân tách vai trò Crypto Officer (quản lý khóa/policy) với Crypto User (chỉ sử dụng khóa qua PKCS#11/API), bật audit logging riêng theo từng partition và cấp chứng thư client (NTL/mTLS) riêng cho từng ứng dụng kết nối vào đúng partition của nó."
+        knowledge: "HSM Partition đóng vai trò như một HSM ảo độc lập về mặt logic với không gian khóa, Security Domain, vai trò quản trị và đường truyền xác thực riêng biệt. Dùng chung một partition cho nhiều ứng dụng xóa bỏ ranh giới cô lập ở tầng phần cứng và làm lẫn lộn nhật ký sử dụng khóa giữa các nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một HSM cần cập nhật firmware để khắc phục lỗ hổng nhưng quá trình update có nguy cơ ảnh hưởng khả năng truy cập key material; nhóm cần xác minh nguồn firmware, compatibility, backup và quy trình bảo trì có kiểm soát."
+        resolve: "Thực hiện quy trình nâng cấp firmware HSM có kiểm soát chặt chẽ: xác minh chữ ký số và checksum của gói firmware tải từ nguồn chính thức của nhà sản xuất, kiểm tra ma trận tương thích (compatibility matrix) với driver/PKCS#11 client, OS và các node khác trong cụm HA. Trước khi nâng cấp, thực hiện backup toàn bộ partition/Security Domain có kiểm chứng và kiểm thử bản nâng cấp trên HSM staging/lab trước; trên production, nâng cấp luân phiên từng node (rolling maintenance) ngoài giờ cao điểm sau khi rút node khỏi pool HA và xác minh trạng thái khóa, khả năng ký/giải mã trước khi đưa node vào lại."
+        knowledge: "Cập nhật firmware HSM tác động trực tiếp tới nhân bảo mật phần cứng và đôi khi yêu cầu khởi tạo lại hoặc thay đổi giao thức đồng bộ cụm HA. Nếu thiếu xác minh tính toàn vẹn firmware (nguy cơ supply-chain tampering) hoặc thiếu backup đã kiểm chứng, lỗi nâng cấp có thể làm thiết bị tự zeroize bảo vệ và mất khả năng truy cập khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà vận hành vận chuyển HSM giữa hai trung tâm dữ liệu mà không có chain of custody hoặc kiểm tra tamper seal; tổ chức cần đánh giá rủi ro vật lý và thiết lập quy trình bàn giao, niêm phong và xác nhận thiết bị."
+        resolve: "Áp dụng ngay biện pháp xử lý thiết bị nghi mất kiểm soát vật lý: tạm ngừng tin cậy và không đưa thiết bị vào phục vụ production trước khi kiểm định kỹ thuật (kiểm tra tamper-response log, trạng thái zeroize, serial/attestation phần cứng và firmware hash so với nhà sản xuất); nếu không loại trừ được nguy cơ can thiệp vật lý, hủy hoặc thay thế toàn bộ khóa từng nằm trên thiết bị đó. Thiết lập quy trình vận chuyển chuẩn với niêm phong chống giả mạo có đánh số (tamper-evident seals), zeroize hoặc đặt ở chế độ vận chuyển an toàn trước khi di dời, biên bản bàn giao ký nhận từng chặng (chain of custody) bởi hai nhân sự độc lập và đối chiếu mã seal khi nhận hàng."
+        knowledge: "An ninh phần cứng của HSM phụ thuộc vào bảo vệ vật lý và chuỗi cung ứng (physical security & chain of custody); nếu kẻ tấn công tiếp cận vật lý thiết bị không được niêm phong trên đường vận chuyển, chúng có thể cài thiết bị cấy ghép phần cứng hoặc thay thế thiết bị giả mạo. Do đó kiểm tra tamper seal, chứng thực thiết bị (device attestation) và không vận chuyển khóa live ở trạng thái thiếu bảo vệ là bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống KMS vượt quota trong đợt xử lý batch cuối tháng và các request encrypt bị lỗi; nhóm cần lập kế hoạch capacity, quota monitoring, phân bổ theo workload và cơ chế xử lý hàng đợi an toàn."
+        resolve: "Giảm mạnh số lượng request KMS bằng cách chuyển các tác vụ batch sang Envelope Encryption với DEK dùng lại theo lô có giới hạn (data key caching ngắn hạn hoặc mỗi batch/tệp một DEK) thay vì gọi KMS cho từng bản ghi nhỏ lẻ. Thiết lập giám sát mức sử dụng quota (Requests Per Second) theo từng workload, xin nâng hạn mức trước chu kỳ cao điểm cuối tháng hoặc tách quota/tài khoản theo dịch vụ quan trọng để job batch không làm nghẽn luồng giao dịch thời gian thực, đồng thời thêm hàng đợi điều tiết (rate-limited queue) kèm backoff ở phía batch worker."
+        knowledge: "KMS và HSM đều có giới hạn thông lượng mật mã và API rate limit (RPS) hữu hạn. Gọi KMS trực tiếp cho từng dòng dữ liệu trong batch job (thay vì tạo DEK cục bộ và gọi KMS theo lô) vừa gây lãng phí chi phí/băng thông vừa dễ làm cạn quota chung, ảnh hưởng sang các dịch vụ online thiết yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng dùng key cache chung cho nhiều tenant và không kiểm tra tenant context khi lấy DEK; lỗi logic có thể trả nhầm DEK giữa các tenant và nhóm cần kiểm thử isolation ở cả cache key lẫn policy KMS."
+        resolve: "Khắc phục ngay ở cả hai tầng: trong cache ứng dụng, bắt buộc cấu thành cache key từ đầy đủ `(tenant_id, key_id, key_version, encryption_context_hash)` hoặc tách riêng không gian cache theo từng tenant để không thể tra cứu chéo; ở tầng KMS, sử dụng KEK riêng theo tenant (hoặc policy ràng buộc `EncryptionContext: tenant_id`) kết hợp truyền `tenant_id` làm AAD trong mọi thao tác mã hóa/giải mã. Bổ sung kiểm thử tự động (integration/security test) mô phỏng truy cập chéo tenant ở cả trạng thái cache hit và cache miss."
+        knowledge: "Lớp key cache nằm trong bộ nhớ ứng dụng thường bỏ qua bước gọi kiểm tra phân quyền lên KMS mỗi lần truy xuất (cache hit). Nếu cache key thiếu định danh tenant hoặc ngữ cảnh, bộ nhớ đệm dùng chung sẽ trở thành lỗ hổng rò rỉ dữ liệu chéo tenant nghiêm trọng ngay cả khi KMS Policy phía sau được cấu hình đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức phát hiện nhân viên đã rời công ty nhưng credential quản trị HSM vẫn hoạt động; nhóm cần xây dựng quy trình offboarding, thu hồi quyền, rà soát phiên truy cập và xác nhận không còn credential dùng chung."
+        resolve: "Thu hồi ngay toàn bộ tài khoản, chứng thư client, PIN/smartcard và quyền truy cập mạng VPN/bastion vào HSM của nhân viên đã nghỉ việc, đồng thời xoay vòng mọi mật khẩu hoặc khóa dùng chung (nếu trước đây từng chia sẻ) và rà soát audit log của HSM từ thời điểm nhân viên nghỉ để kiểm tra thao tác bất thường. Tích hợp danh mục tài khoản quản trị HSM/KMS vào quy trình offboarding tự động của HR/IAM, chấm dứt hoàn toàn việc dùng credential quản trị chung giữa nhiều người và áp dụng xác thực cá nhân định danh gắn với MFA/thẻ phần cứng riêng."
+        knowledge: "Quyền quản trị HSM nắm giữ cấp kiểm soát cao nhất đối với hạ tầng mật mã của tổ chức; việc sót tài khoản sau nghỉ việc (incomplete offboarding) hoặc dùng chung tài khoản quản trị tạo lỗ hổng nội gián nghiêm trọng và làm mất khả năng quy trách nhiệm cá nhân trong audit log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ mã hóa dữ liệu theo tenant nhưng key inventory không liên kết khóa với data owner và retention schedule; khi khách hàng yêu cầu xóa dữ liệu, tổ chức không xác định được khóa nào cần disable hoặc destroy."
+        resolve: "Bổ sung liên kết dữ liệu bắt buộc vào Key Inventory (CMDB/Key Registry) ánh xạ rõ `key_id` <-> `tenant_id` <-> `data_owner` <-> `storage_locations` <-> `retention_schedule`. Chuẩn hóa quy trình xử lý yêu cầu xóa dữ liệu khách hàng (Right to Erasure): tra cứu chính xác các khóa riêng của tenant đó trong danh mục, xác minh khóa không dùng chung với tenant nào khác, sau đó tiến hành xóa dữ liệu kết hợp vô hiệu hóa và lên lịch hủy khóa theo đúng quy trình kiểm soát."
+        knowledge: "Để thực hiện xóa dữ liệu bằng mật mã học (crypto-shredding) một cách an toàn và chính xác, tổ chức phải có ánh xạ 1-1 rõ ràng giữa khóa và phạm vi dữ liệu/tenant sở hữu. Thiếu liên kết giữa key inventory và danh mục dữ liệu khiến việc hủy khóa dễ rơi vào hai thái cực: hoặc không dám xóa vì sợ mất dữ liệu khách hàng khác, hoặc xóa nhầm gây sập dịch vụ diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống cần xóa dữ liệu theo yêu cầu nhưng nhiều bản backup immutable vẫn chứa ciphertext; nhóm cần phân biệt xóa bản ghi, crypto-erasure, retention backup và việc hủy khóa có thể ảnh hưởng các dữ liệu khác."
+        resolve: "Thiết kế chiến lược xóa dữ liệu phù hợp với đặc tính bất biến của backup: nếu muốn xóa dữ liệu một khách hàng trên các bản backup immutable trước khi hết hạn lưu giữ, bắt buộc từ thiết kế ban đầu phải mã hóa dữ liệu bằng khóa riêng theo từng khách hàng/đối tượng (per-tenant/per-subject key) để có thể áp dụng Crypto-Erasure (hủy vĩnh viễn khóa riêng của khách hàng đó làm toàn bộ ciphertext trong backup bất biến trở nên không thể đọc được) mà không ảnh hưởng đến khách hàng khác. Nếu dữ liệu đang dùng chung khóa với nhiều khách hàng khác, tuyệt đối không được hủy khóa dùng chung mà phải thực hiện xóa ở dữ liệu live, lưu bản ghi ngoại lệ (suppression list) để không khôi phục nhầm từ backup trong giai đoạn chuyển tiếp và chờ các bản backup cũ hết vòng đời retention tự nhiên."
+        knowledge: "Crypto-Erasure (Cryptographic Erasure) biến bài toán xóa bản ghi vật lý trên hạ tầng phân tán hoặc backup bất biến (WORM/immutable snapshots) thành bài toán hủy khóa giải mã tương ứng. Tuy nhiên, kỹ thuật này chỉ khả thi khi ranh giới khóa khớp với đơn vị dữ liệu cần xóa (key-to-data granularity); nếu dùng chung khóa cho nhiều đối tượng, việc hủy khóa để xóa một phần dữ liệu sẽ phá hủy toàn bộ dữ liệu còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một hệ thống không có SLO cho KMS và chỉ phát hiện sự cố khi ứng dụng báo lỗi giải mã; nhóm cần xác định chỉ số availability, latency, throttling, error rate, key age và tình trạng rotation để giám sát chủ động."
+        resolve: "Thiết lập bộ chỉ số SLO/SLI và cảnh báo chủ động cho hệ thống KMS/HSM gồm: tỷ lệ sẵn sàng API (availability > 99.99%), độ trễ p95/p99 của thao tác `Encrypt`/`Decrypt`/`Sign`, tỷ lệ lỗi xác thực/ủy quyền (4xx) và lỗi hệ thống (5xx), tỷ lệ request bị throttling so với quota, trạng thái đồng bộ node HA/multi-region, tuổi đời khóa (key age) so với cryptoperiod, trạng thái rotation sắp đến hạn hoặc bị lỗi, và các khóa đang ở trạng thái chờ xóa (`PendingDeletion`). Kết nối các chỉ số này vào dashboard vận hành và hệ thống cảnh báo trực ca để xử lý trước khi ứng dụng bị gián đoạn."
+        knowledge: "KMS/HSM là thành phần phụ thuộc lõi (tier-0 dependency) mà sự suy giảm hiệu năng hoặc hết hạn khóa sẽ gây gián đoạn dây chuyền toàn bộ ứng dụng phía trên. Giám sát chủ động cả chỉ số hạ tầng/hiệu năng (SLI/SLO) lẫn chỉ số vòng đời mật mã (key age, rotation, pending deletion) giúp phát hiện sớm nút thắt cổ chai và ngăn ngừa sự cố ngừng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

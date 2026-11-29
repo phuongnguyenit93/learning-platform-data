@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Phụ thuộc bắc cầu, Maven/Gradle và đồ thị phụ thuộc"
+    questions:
+      - index: 0
+        question: "Ứng dụng chỉ khai báo trực tiếp `web-starter` nhưng SCA phát hiện CVE ở `http-core`. Nguyên nhân nào hợp lý nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`http-core` chỉ có thể nằm trong plugin khi chạy build."
+            explanation: "Sai. Các thư viện runtime như `http-core` thường là phụ thuộc ứng dụng kéo theo từ starter chứ không chỉ giới hạn ở build plugin."
+          - id: B
+            answer: "`http-core` là dependency của JDK nên không nằm trong POM."
+            explanation: "Sai. `http-core` là thư viện ngoài thuộc hệ sinh thái Apache/web, không phải thành phần chuẩn tích hợp sẵn của JDK."
+          - id: C
+            answer: "`http-core` có thể được kéo vào qua phụ thuộc bắc cầu."
+            explanation: "Đúng. Khi khai báo trực tiếp `web-starter`, Maven/Gradle tự động giải quyết đồ thị phụ thuộc và kéo thêm các thư viện mà `web-starter` cần (transitive dependency), chẳng hạn `http-core`."
+          - id: D
+            answer: "`http-core` chỉ được tạo ra trong cache của CI runner."
+            explanation: "Sai. Cache của CI runner chỉ lưu bản tải về từ repository, không tự sinh ra một thư viện nếu nó không có trong đồ thị phụ thuộc được resolve."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong Maven, cách nào giúp lần ra chuỗi phụ thuộc dẫn tới thư viện đang có CVE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy `mvn dependency:tree` để xem cây phụ thuộc."
+            explanation: "Đúng. Lệnh `mvn dependency:tree` (có thể kết hợp `-Dincludes=...`) hiển thị đầy đủ cây phụ thuộc phân cấp, giúp truy vết chính xác dependency trực tiếp nào đã kéo thư viện chứa CVE vào dự án."
+          - id: B
+            answer: "Chạy `mvn dependency:analyze` để kiểm tra khai báo."
+            explanation: "Sai. `mvn dependency:analyze` kiểm tra phụ thuộc đã dùng nhưng chưa khai báo hoặc đã khai báo nhưng không dùng trực tiếp trong bytecode, không in ra chuỗi cây phụ thuộc bắc cầu."
+          - id: C
+            answer: "Chạy `mvn dependency:resolve` để tải các artifact."
+            explanation: "Sai. `mvn dependency:resolve` liệt kê và tải danh sách phẳng các artifact đã resolve, không thể hiện rõ đường dẫn phân cấp cha-con nào kéo vào."
+          - id: D
+            answer: "Chạy `mvn help:effective-pom` để xem cấu hình."
+            explanation: "Sai. `mvn help:effective-pom` kết xuất tệp POM hợp nhất sau kế thừa parent/profile, không phân giải cây phụ thuộc bắc cầu của các thư viện."
+        correctAnswerId: A
+      - index: 2
+        question: "Gradle nhận hai yêu cầu phiên bản khác nhau của cùng module. Cần biết bản được resolve và lý do chọn. Làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc phiên bản khai báo trực tiếp trong `build.gradle` là đủ."
+            explanation: "Sai. Phiên bản khai báo trong `build.gradle` có thể bị ghi đè bởi phụ thuộc bắc cầu mới hơn, BOM hoặc quy tắc ép phiên bản trong Gradle."
+          - id: B
+            answer: "Xem tên module trong bản ghi publish của thư viện."
+            explanation: "Sai. Metadata publish của từng thư viện riêng lẻ không cho biết cách Gradle giải quyết xung đột khi kết hợp với các thư viện khác trong dự án."
+          - id: C
+            answer: "Chạy unit test rồi suy ra phiên bản từ kết quả."
+            explanation: "Sai. Kết quả unit test không in ra thông tin giải quyết xung đột phiên bản hay lý do Gradle chọn một phiên bản cụ thể."
+          - id: D
+            answer: "Dùng `dependencyInsight` theo module và configuration."
+            explanation: "Đúng. Lệnh `./gradlew dependencyInsight --dependency <module> --configuration <config>` hiển thị phiên bản cuối cùng được chọn, tất cả nhánh yêu cầu nó và lý do (conflict resolution, constraint, BOM)."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Advisory, EPSS, SBOM và đánh giá khai thác"
+    questions:
+      - index: 0
+        question: "Hai lỗ hổng có CVSS gần nhau nhưng EPSS khác biệt. EPSS chủ yếu cho biết gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mức tác động kỹ thuật của lỗ hổng nếu bị khai thác."
+            explanation: "Sai. Mức độ nghiêm trọng kỹ thuật và tác động (CIA) khi bị khai thác được thể hiện bởi điểm CVSS, không phải EPSS."
+          - id: B
+            answer: "Tỷ lệ sử dụng thư viện trên các kho package công khai."
+            explanation: "Sai. EPSS không đo mức độ phổ biến tải về của gói thư viện trên registry công khai."
+          - id: C
+            answer: "Xác suất lỗ hổng bị khai thác theo mô hình dự báo."
+            explanation: "Đúng. EPSS (Exploit Prediction Scoring System) ước tính xác suất (từ 0 đến 1) một CVE sẽ bị khai thác ngoài thực tế trong 30 ngày tới, hỗ trợ ưu tiên vá lỗ hổng hiệu quả hơn khi kết hợp với CVSS và ngữ cảnh hệ thống."
+          - id: D
+            answer: "Mức độ tương thích của bản sửa lỗi với ứng dụng cũ."
+            explanation: "Sai. Tính tương thích khi nâng cấp thư viện phụ thuộc vào API/changelog của gói đó, không liên quan đến điểm EPSS."
+        correctAnswerId: C
+      - index: 1
+        question: "Một CVE mới xuất hiện sau khi ứng dụng đã phát hành. SBOM của bản phát hành giúp đội xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác nhận mọi thư viện đều an toàn tại lúc phát hành."
+            explanation: "Sai. SBOM chỉ liệt kê danh mục thành phần phần mềm (inventory), không tự khẳng định các thư viện đó an toàn trước lỗ hổng chưa được phát hiện."
+          - id: B
+            answer: "Tra thành phần và phiên bản để tìm release bị ảnh hưởng."
+            explanation: "Đúng. Nhờ lưu trữ SBOM (CycloneDX/SPDX) gắn với từng bản phát hành, đội ngũ có thể truy vấn nhanh theo tên gói/PURL và phiên bản để xác định chính xác release nào đang chạy chứa thư viện bị ảnh hưởng bởi CVE mới."
+          - id: C
+            answer: "Chứng minh ứng dụng không gọi hàm chứa mã dễ lỗi."
+            explanation: "Sai. SBOM tiêu chuẩn liệt kê thành phần và quan hệ phụ thuộc ở cấp gói/tệp, không tự phân tích luồng gọi (reachability) ở cấp hàm trong mã nguồn."
+          - id: D
+            answer: "Thay thế bước phân tích lỗ hổng trong pipeline CI."
+            explanation: "Sai. SBOM là đầu vào dữ liệu thành phần để công cụ đối chiếu với advisory (hoặc VEX), không thay thế hoàn toàn quy trình phân tích rủi ro trong CI."
+        correctAnswerId: B
+      - index: 2
+        question: "SCA báo CVE trong hàm parser nhưng nhóm chưa thấy ứng dụng gọi hàm này. Đánh giá nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm reachability, dữ liệu đầu vào và kiểm soát giảm thiểu."
+            explanation: "Đúng. Cần kiểm tra xem đường gọi (bao gồm gọi gián tiếp qua reflection, framework hoặc dependency khác) có chạm tới hàm parser không, dữ liệu không tin cậy có đi vào được không và có biện pháp giảm thiểu (mitigation) nào hay không trước khi hạ ưu tiên hoặc ghi VEX."
+          - id: B
+            answer: "Tự đóng cảnh báo vì thư viện không được gọi trực tiếp trong mã."
+            explanation: "Sai. Mã ứng dụng có thể không gọi trực tiếp nhưng vẫn gọi gián tiếp thông qua một thư viện hoặc framework trung gian; tự đóng cảnh báo mà không kiểm tra reachability rất dễ bỏ lọt rủi ro."
+          - id: C
+            answer: "Chỉ ưu tiên theo độ dài thông báo của advisory."
+            explanation: "Sai. Độ dài văn bản mô tả advisory không phản ánh khả năng bị khai thác hay mức độ rủi ro thực tế của ứng dụng."
+          - id: D
+            answer: "Loại dependency khỏi SBOM để không bị cảnh báo lại."
+            explanation: "Sai. Sửa xóa dependency khỏi SBOM làm sai lệch danh mục thành phần thực tế của bản phát hành và mất khả năng truy vết kiểm toán."
+        correctAnswerId: A
+      - index: 3
+        question: "Lỗ hổng nằm ở dependency bắc cầu của thư viện Maven. Hướng khắc phục nào có cơ sở?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa thư viện khỏi cache Maven rồi build lại nguyên trạng."
+            explanation: "Sai. Xóa cache cục bộ và build nguyên trạng sẽ chỉ khiến Maven tải lại đúng phiên bản đang chứa lỗ hổng từ repository."
+          - id: B
+            answer: "Nâng thư viện cha hoặc ép bản đã vá, kiểm thử resolve."
+            explanation: "Đúng. Cách xử lý chuẩn là nâng phiên bản thư viện cha (hoặc BOM) lên bản đã cập nhật dependency con, hoặc khai báo ép phiên bản đã vá trong `dependencyManagement`/exclusion, sau đó kiểm tra lại cây resolve và chạy test tương thích."
+          - id: C
+            answer: "Đổi tên artifact phát hành mà giữ dependency hiện tại."
+            explanation: "Sai. Đổi tên artifact của ứng dụng không thay đổi mã thư viện lỗi đang được đóng gói bên trong."
+          - id: D
+            answer: "Loại cảnh báo vì dependency không khai báo trực tiếp."
+            explanation: "Sai. Phụ thuộc bắc cầu vẫn được nạp và thực thi trong runtime của ứng dụng nên lỗ hổng ở đó hoàn toàn có thể bị khai thác."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Khóa phiên bản, chính sách pipeline và xác minh kết quả"
+    questions:
+      - index: 0
+        question: "Nhóm dùng Gradle dependency locking cho release. Giá trị chính của cơ chế này với SCA là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép kéo bản mới nhất ở mỗi lần build CI."
+            explanation: "Sai. Dependency locking làm điều ngược lại: cố định chính xác bộ phiên bản đã giải quyết trong lockfile thay vì kéo bản mới trôi nổi ở mỗi lần build."
+          - id: B
+            answer: "Thay thế kiểm thử hồi quy khi nâng dependency trên CI."
+            explanation: "Sai. Lockfile chỉ đảm bảo tính lặp lại của phiên bản phụ thuộc; khi cập nhật lockfile vẫn phải chạy kiểm thử hồi quy như bình thường."
+          - id: C
+            answer: "Tự đảm bảo tất cả package có chữ ký hợp lệ."
+            explanation: "Sai. Chức năng dependency locking cố định phiên bản giải quyết; việc xác minh chữ ký/checksum artifact là cơ chế dependency verification riêng."
+          - id: D
+            answer: "Giữ ổn định phiên bản đã resolve giữa các lần quét."
+            explanation: "Đúng. Gradle dependency locking ghi lại toàn bộ phiên bản trực tiếp và bắc cầu vào lockfile, đảm bảo bản build được quét SCA trên CI khớp hoàn toàn với bản được đóng gói phát hành, tránh trôi phiên bản bất ngờ."
+        correctAnswerId: D
+      - index: 1
+        question: "Đội muốn pipeline chặn rủi ro mới nhưng vẫn tôn trọng ngoại lệ được phê duyệt. Policy nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn mọi phát hiện cũ dù còn ngoại lệ hiệu lực."
+            explanation: "Sai. Chặn cả những phát hiện đã được thẩm định và cấp ngoại lệ còn hạn sẽ làm tắc nghẽn pipeline và mất ý nghĩa quy trình quản trị ngoại lệ."
+          - id: B
+            answer: "Chỉ cảnh báo và luôn cho phép phát hành tiếp."
+            explanation: "Sai. Luôn cho phép phát hành dù phát sinh lỗ hổng mới vượt ngưỡng rủi ro khiến policy bảo mật không có hiệu lực ngăn chặn."
+          - id: C
+            answer: "Chỉ chặn nếu phát hiện làm thay đổi version ứng dụng."
+            explanation: "Sai. Lỗ hổng mới thường phát sinh khi thêm/nâng thư viện hoặc khi có advisory mới mà không nhất thiết gắn với việc đổi số phiên bản ứng dụng."
+          - id: D
+            answer: "Chặn rủi ro mới vượt ngưỡng, xét ngoại lệ còn hạn."
+            explanation: "Đúng. Chính sách hợp lý sẽ fail pipeline khi phát hiện CVE mới vượt ngưỡng nghiêm trọng quy định, đồng thời tự động loại trừ các trường hợp có bản ghi ngoại lệ hợp lệ và tự kích hoạt chặn lại khi ngoại lệ hết hạn."
+        correctAnswerId: D
+      - index: 2
+        question: "SCA ghép advisory cho package tên giống nhau ở hệ sinh thái khác. Nên làm gì trước khi kết luận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng mức nghiêm trọng để tránh bỏ sót các cảnh báo."
+            explanation: "Sai. Tăng mức nghiêm trọng đối với cảnh báo ghép nhầm hệ sinh thái (false positive) chỉ gây nhiễu và lãng phí công sức xử lý."
+          - id: B
+            answer: "Chỉ kiểm tra tên file artifact trong registry nội bộ."
+            explanation: "Sai. Tên file artifact có thể trùng hoặc bị đổi tên, không đủ chuẩn xác bằng định danh hệ sinh thái và tọa độ gói (như PURL hoặc groupId:artifactId)."
+          - id: C
+            answer: "Đối chiếu hệ sinh thái, định danh gói và bản đã resolve."
+            explanation: "Đúng. Cần kiểm tra đúng hệ sinh thái (Maven, npm, PyPI...), định danh đầy đủ (PURL, groupId/namespace) và phiên bản thực tế đã resolve để loại bỏ cảnh báo giả do trùng tên gói."
+          - id: D
+            answer: "Xóa kết quả scan vì tên thư viện đã trùng với advisory."
+            explanation: "Sai. Không thể xóa toàn bộ kết quả scan mà chưa kiểm chứng chi tiết định danh và phiên bản xem có thực sự là cảnh báo giả hay không."
+        correctAnswerId: C
+      - index: 3
+        question: "Artifact vẫn cùng digest nhưng báo cáo SCA tuần này có thêm CVE. Giải thích nào đúng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thư viện trong JAR tự đổi phiên bản sau khi publish."
+            explanation: "Sai. Nội dung artifact đã phát hành cùng digest SHA-256 là bất biến, các thư viện bên trong JAR không thể tự thay đổi."
+          - id: B
+            answer: "Checksum của artifact biến đổi khi CSDL CVE cập nhật."
+            explanation: "Sai. Digest/checksum chỉ phụ thuộc vào chuỗi byte của artifact chứ không bị biến đổi khi cơ sở dữ liệu lỗ hổng cập nhật."
+          - id: C
+            answer: "Advisory mới xuất hiện dù nội dung artifact không đổi."
+            explanation: "Đúng. Cơ sở dữ liệu lỗ hổng (NVD, OSV, GitHub Advisory...) liên tục bổ sung các CVE mới cho phiên bản thư viện cũ, nên cùng một artifact bất biến vẫn có thể phát sinh cảnh báo mới khi quét lại sau đó."
+          - id: D
+            answer: "Registry tự cài bản vá cho dependency trong image đã push."
+            explanation: "Sai. Registry lưu trữ artifact bất biến theo digest, không tự chỉnh sửa hoặc vá thư viện bên trong image đã push."
+        correctAnswerId: C
+      - index: 4
+        question: "Maven báo lỗ hổng trong dependency dùng cho test. Muốn đánh giá tác động production, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mặc định coi mọi thư viện test đều chạy trong production."
+            explanation: "Sai. Trong Maven, dependency khai báo `test` scope thường chỉ dùng khi biên dịch và chạy unit test, không được đóng gói vào JAR/WAR mặc định nếu cấu hình chuẩn."
+          - id: B
+            answer: "Kiểm tra phạm vi runtime, artifact thực tế và đường gọi."
+            explanation: "Đúng. Cần xác minh xem thư viện đó có thực sự chỉ nằm ở `test` scope hay bị kéo vào `compile`/`runtime` qua nhánh khác, kiểm tra nội dung gói artifact phát hành (như fat JAR/image) và đường gọi thực tế trên production."
+          - id: C
+            answer: "Bỏ qua mọi CVE ở test scope bất kể môi trường CI."
+            explanation: "Sai. Bỏ qua mù quáng mọi CVE ở test scope có thể bỏ sót trường hợp thư viện bị kéo nhầm vào runtime hoặc trường hợp lỗ hổng ảnh hưởng trực tiếp tới môi trường CI runner khi chạy test."
+          - id: D
+            answer: "Chỉ căn cứ điểm CVSS mà không cần phân tích scope."
+            explanation: "Sai. Nếu không kiểm tra scope và artifact thực tế, đội ngũ sẽ ưu tiên sai vào các thư viện không hề tồn tại trên môi trường production."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Quản lý ngoại lệ, ưu tiên KEV và xác nhận bản vá"
+    questions:
+      - index: 0
+        question: "CVE chưa có bản vá, nhóm muốn xin ngoại lệ có thời hạn. Hồ sơ nào cần được lưu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CVE, package, căn cứ rủi ro, owner và hạn xem xét lại."
+            explanation: "Đúng. Một hồ sơ ngoại lệ có kiểm toán phải ghi rõ mã CVE, gói bị ảnh hưởng, đánh giá rủi ro kèm biện pháp giảm thiểu (compensating controls), người chịu trách nhiệm (owner), người phê duyệt và ngày hết hạn để rà soát lại."
+          - id: B
+            answer: "CVE, số lượt chạy pipeline, nhánh chính và thời gian build."
+            explanation: "Sai. Số lượt chạy pipeline hay thời gian build không cung cấp cơ sở kỹ thuật, chủ sở hữu hay thời hạn để quản trị ngoại lệ bảo mật."
+          - id: C
+            answer: "CVE, tên tác giả, số commit và tag release mới nhất."
+            explanation: "Sai. Chỉ ghi mã commit hay tag phát hành mới nhất mà thiếu căn cứ đánh giá rủi ro, owner và ngày hết hạn sẽ khiến ngoại lệ tồn tại vĩnh viễn không ai theo dõi."
+          - id: D
+            answer: "CVE, tên mirror, cấu hình runner và lịch xóa cache."
+            explanation: "Sai. Thông tin hạ tầng mirror hay cache runner không liên quan đến trách nhiệm và cơ sở chấp nhận rủi ro của ngoại lệ CVE."
+        correctAnswerId: A
+      - index: 1
+        question: "Hai CVE có CVSS tương tự. Trường hợp nào cần được ưu tiên xử lý dựa trên nguy cơ thực tế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi chỉ nằm trong dependency test không có trên prod."
+            explanation: "Sai. Thư viện chỉ dùng cho test và không được đóng gói lên production có khả năng bị khai thác bởi người dùng ngoài rất thấp."
+          - id: B
+            answer: "Lỗi có ngoại lệ được duyệt và vẫn còn thời hạn."
+            explanation: "Sai. Lỗi đã được thẩm định có kiểm soát bù đắp và nằm trong thời hạn ngoại lệ được duyệt có mức ưu tiên thấp hơn so với lỗ hổng đang bị khai thác thực tế ngoài môi trường công khai."
+          - id: C
+            answer: "Lỗi nằm trong gói không có ở artifact đã triển khai."
+            explanation: "Sai. Nếu gói không tồn tại trong artifact đang chạy trên môi trường thì nguy cơ khai thác thực tế trên dịch vụ đó gần như bằng không."
+          - id: D
+            answer: "Lỗi nằm trong KEV và có đường vào bị phơi lộ công khai."
+            explanation: "Đúng. Lỗ hổng nằm trong danh mục KEV (Known Exploited Vulnerabilities - đã ghi nhận bị khai thác ngoài thực tế) kết hợp bề mặt phơi lộ công khai có nguy cơ bị tấn công ngay lập tức nên phải ưu tiên vá hàng đầu."
+        correctAnswerId: D
+      - index: 2
+        question: "Muốn truy vết SBOM tới đúng bản đang chạy khi xuất hiện advisory mới, nên liên kết với gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Digest của artifact phát hành cùng danh sách thành phần."
+            explanation: "Đúng. Gắn kết SBOM trực tiếp với digest bất biến của artifact đang chạy trên môi trường giúp đối chiếu chính xác danh sách thành phần mà không bị nhầm bởi các nhãn thay đổi."
+          - id: B
+            answer: "Tên nhánh phát triển và giờ scan trên runner gần nhất."
+            explanation: "Sai. Tên nhánh và giờ scan runner không định danh duy nhất bản artifact hiện đang triển khai trên production."
+          - id: C
+            answer: "Tag `latest` cùng tên job CI xây dựng bản hiện hành."
+            explanation: "Sai. Tag `latest` thay đổi qua mỗi lần đẩy mới, không bảo đảm SBOM khớp với đúng phiên bản đang chạy trên cụm production."
+          - id: D
+            answer: "Người tạo pull request cùng ngày bắt đầu sprint."
+            explanation: "Sai. Thông tin nhân sự và ngày sprint không xác định được phiên bản artifact hay bảng kê thành phần phần mềm của bản đang chạy."
+        correctAnswerId: A
+      - index: 3
+        question: "Sau khi nâng dependency để vá CVE, bước xác nhận nào tốt nhất trước khi merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đổi khai báo version rồi giữ nguyên kết quả scan trước đó."
+            explanation: "Sai. Không quét lại và không kiểm thử sau khi nâng phiên bản có thể bỏ sót việc dependency vẫn bị ghim phiên bản cũ hoặc gây lỗi tương thích ứng dụng."
+          - id: B
+            answer: "Quét đồ thị đã resolve, build và chạy kiểm thử hồi quy."
+            explanation: "Đúng. Cần chạy lại phân tích SCA trên đồ thị phụ thuộc thực tế đã resolve (để xác nhận bản vá đã có hiệu lực và không phát sinh CVE mới), đồng thời build và chạy kiểm thử hồi quy nhằm đảm bảo ứng dụng không bị vỡ API."
+          - id: C
+            answer: "Chỉ đổi mã release và cập nhật biên bản ngoại lệ."
+            explanation: "Sai. Khi đã nâng cấp lên bản vá thì cần kiểm chứng sửa lỗi và hoạt động của mã, không chỉ cập nhật số release hay biên bản ngoại lệ."
+          - id: D
+            answer: "Xóa log scanner rồi dùng lại artifact chưa vá."
+            explanation: "Sai. Dùng lại artifact cũ chưa vá đồng nghĩa lỗ hổng vẫn còn nguyên trong sản phẩm phát hành."
+        correctAnswerId: B

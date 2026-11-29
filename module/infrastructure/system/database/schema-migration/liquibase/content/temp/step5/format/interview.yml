@@ -1,0 +1,538 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Liquibase, Changelog, Changeset và Mô hình hóa thay đổi"
+    questions:
+      - index: 0
+        question: "Liquibase giải quyết những vấn đề nào của việc thay đổi schema bằng các câu lệnh SQL chạy thủ công?"
+        knowledge: "Chạy SQL thủ công dễ gây thiếu kiểm soát thứ tự, bỏ sót hoặc chạy lặp script, lệch schema giữa dev/staging/prod, thiếu dấu vết ai chạy lúc nào và không có cơ chế khóa tránh xung đột đồng thời; Liquibase giải quyết bằng quản lý thay đổi theo phiên bản trong Git, theo dõi trạng thái qua DATABASECHANGELOG, kiểm tra checksum toàn vẹn, khóa đồng thời và hỗ trợ rollback hoặc kiểm chứng trước khi chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trạng thái schema mong muốn với lịch sử changeset đã thực thi trong cơ chế quản lý migration như thế nào?"
+        knowledge: "Thay vì chỉ khai báo trạng thái đích (state-based) khiến khó kiểm soát chuyển đổi dữ liệu phức tạp, Liquibase theo mô hình migration-based: lưu chuỗi thay đổi tuần tự (changeset) trong repository và đối chiếu với lịch sử những changeset đã thực thi trong bảng DATABASECHANGELOG của từng database đích để chỉ chạy phần còn thiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Changelog và changeset có vai trò khác nhau như thế nào trong một dự án Liquibase?"
+        knowledge: "Changelog (master/root hoặc file con) là tệp tổng hợp danh sách và thứ tự các thay đổi schema/dữ liệu, còn Changeset là đơn vị thay đổi nhỏ nhất, độc lập và có định danh duy nhất (id, author, filepath) được theo dõi, kiểm tra checksum và thực thi hoặc rollback như một bước riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức cấu trúc thư mục và changelog gốc của ứng dụng để dễ mở rộng và kiểm soát thứ tự migration ra sao?"
+        knowledge: "Dùng một root changelog (ví dụ db.changelog-master.yaml/xml) làm điểm vào duy nhất, phân chia các changelog con theo phiên bản phát hành, sprint hoặc tiền tố thời gian/số thứ tự tăng dần rõ ràng, và tham chiếu tường minh từ root changelog để kiểm soát chính xác trình tự áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những yếu tố nào xác định danh tính duy nhất của một changeset trong Liquibase?"
+        knowledge: "Danh tính duy nhất của một changeset được xác định bởi bộ ba (id, author, filename/filepath - bao gồm giá trị logicalFilePath nếu được chỉ định); bộ ba này lưu trong bảng DATABASECHANGELOG làm khóa nhận diện xem changeset đó đã từng chạy trên database hay chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cách đặt id và author cho changeset để nhóm phát triển dễ truy vết lịch sử như thế nào?"
+        knowledge: "Đặt id theo quy ước tăng dần có ngữ nghĩa hoặc gắn mã ticket/ngày-giờ-mục đích (ví dụ 20261128-01-create-orders-table) thay vì số 1, 2 dễ đụng độ khi merge; đặt author theo định danh thành viên hoặc nhóm ổn định để truy vết nhanh tác giả và ngữ cảnh PR trong Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cân nhắc sử dụng XML, YAML, JSON hoặc formatted SQL changelog theo đặc điểm dự án như thế nào?"
+        knowledge: "XML/YAML/JSON (dạng có cấu trúc) cho phép viết các change type trừu tượng hóa đa hệ quản trị, tự sinh rollback cho nhiều thao tác chuẩn và xác thực lược đồ chặt chẽ; Formatted SQL (--liquibase formatted sql) gần gũi với DBA và dễ tận dụng cú pháp đặc thù của từng DB nhưng thường cần viết rollback tường minh và ít độc lập đa DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra cú pháp và cấu trúc của một formatted SQL changelog để Liquibase nhận diện đúng changeset bằng cách nào?"
+        knowledge: "Formatted SQL bắt buộc dòng đầu tiên chính xác là '--liquibase formatted sql', mỗi khối thay đổi mở đầu bằng '--changeset author:id [thuộc tính]' và có thể kèm '--rollback ...', '--preconditions ...', '--comment ...'; kiểm chứng bằng lệnh liquibase validate hoặc updateSQL để đảm bảo Liquibase tách đúng từng changeset thay vì bỏ qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt include và includeAll khi chia changelog thành nhiều file và kiểm soát thứ tự thực thi như thế nào?"
+        knowledge: "include liệt kê tường minh từng file theo thứ tự chính xác (an toàn, kiểm soát chặt thứ tự phụ thuộc và tránh vô tình nạp file nháp); includeAll tự động quét toàn bộ thư mục và sắp xếp theo thứ tự bảng chữ cái đường dẫn (tiện khi nhiều người thêm file nhưng đòi hỏi quy ước đặt tên chuẩn xác theo thứ tự thời gian/số)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Việc đổi đường dẫn file changelog hoặc dùng logicalFilePath ảnh hưởng thế nào đến nhận diện changeset đã chạy?"
+        knowledge: "Vì đường dẫn file mặc định là một phần của định danh changeset (FILENAME trong DATABASECHANGELOG), việc di chuyển thư mục hoặc đổi tên file sẽ khiến Liquibase coi changeset cũ là changeset hoàn toàn mới và chạy lại gây lỗi; cần gán thuộc tính logicalFilePath giữ nguyên giá trị đường dẫn logic cũ khi tái cấu trúc thư mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn quyết định phạm vi một changeset khi cần tạo bảng, thêm khóa ngoại và tạo index liên quan như thế nào?"
+        knowledge: "Chia changeset theo mức độ nguyên tử và khả năng hỗ trợ rollback/transaction của DB: có thể gom tạo bảng cùng PK/FK/index liên quan vào một changeset nếu DB hỗ trợ transactional DDL và mọi bước cùng thành công/hủy, hoặc tách riêng khi tạo index đồng thời (runInTransaction='false') hay thay đổi cấu trúc/backfill có vòng đời và rủi ro khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn chọn change type khai báo sẵn hay câu lệnh SQL riêng theo mức độ tương thích và khả năng kiểm chứng ra sao?"
+        knowledge: "Ưu tiên change type khai báo sẵn (createTable, addColumn, createIndex...) khi thao tác phổ biến để Liquibase sinh SQL chuẩn theo từng loại DB, tự động hỗ trợ rollback cho nhiều lệnh và giữ changelog sạch sẽ; dùng thẻ sql hoặc sqlFile khi cần tính năng đặc thù của DB (partitioning, concurrent index, trigger, PL/SQL) mà change type không biểu diễn đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn mô hình hóa việc tạo bảng, thay đổi cột và thêm constraint trong Liquibase sao cho dễ review như thế nào?"
+        knowledge: "Mỗi changeset nên nhỏ gọn, tập trung một mục đích rõ ràng, đặt tên constraint và index tường minh (thay vì để DB tự sinh tên ngẫu nhiên khó tham chiếu/drop sau này), tách rõ DDL tạo cấu trúc khỏi dữ liệu lớn, kèm comment mô tả ngắn lý do nghiệp vụ để người review đánh giá nhanh tác động khóa bảng và rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xử lý khác biệt về kiểu dữ liệu giữa các hệ quản trị khi cùng một changelog chạy trên nhiều database như thế nào?"
+        knowledge: "Sử dụng kiểu dữ liệu trừu tượng chuẩn của Liquibase hoặc khai báo các property ánh xạ kiểu theo từng hệ quản trị (kết hợp thuộc tính dbms trên property), hoặc dùng thuộc tính dbms trên từng changeset khi cú pháp DDL hoặc kiểu dữ liệu (như serial/identity, clob/text, timezone) khác biệt không thể dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân biệt thay đổi schema với seed data và dữ liệu nghiệp vụ cần backfill trong một đợt migration như thế nào?"
+        knowledge: "Tách biệt DDL thay đổi schema khỏi dữ liệu khởi tạo (seed/reference data dùng context riêng nếu cần hoặc đảm bảo idempotent) và dữ liệu nghiệp vụ cần backfill; tránh nhồi backfill hàng triệu dòng vào chung changeset DDL để không giữ transaction/lock kéo dài và dễ tách chu kỳ xử lý an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn tổ chức loadData hoặc loadUpdateData để nạp dữ liệu tham chiếu và kiểm tra chạy lặp lại an toàn ra sao?"
+        knowledge: "loadData nạp dữ liệu từ file CSV vào bảng mới; loadUpdateData kiểm tra theo primaryKey để chèn mới hoặc cập nhật nếu đã tồn tại (upsert), giúp an toàn hơn khi cần cập nhật dữ liệu tham chiếu kết hợp runOnChange; cần kiểm soát định dạng kiểu dữ liệu CSV, encoding UTF-8 và tránh dùng cho bảng dữ liệu nghiệp vụ quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Những tiêu chí nào khiến bạn tách các câu lệnh SQL phức tạp sang sqlFile thay vì viết trực tiếp trong changeset?"
+        knowledge: "Tách sang sqlFile khi câu lệnh dài hoặc phức tạp (stored procedure, function, view lớn, script backfill nhiều bước), khi cần tận dụng syntax highlighting và linter SQL riêng trong IDE, hoặc khi DBA cần review/chạy thử trực tiếp file SQL độc lập; chú ý cấu hình encoding, splitStatements và endDelimiter phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn đánh giá rủi ro khi dùng custom change hoặc mã nguồn tùy biến trong một migration như thế nào?"
+        knowledge: "CustomChange (customTaskChange) viết bằng Java chạy mã tùy biến trong tiến trình Liquibase làm mất tính khai báo thuần SQL (updateSQL không xuất ra được câu lệnh SQL thực tế để DBA review trước), khó kiểm chứng trên CI/CD nếu thiếu môi trường DB giống thật, phụ thuộc classpath/phiên bản ứng dụng và khó tự sinh rollback; chỉ dùng khi SQL thuần không thể xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Checksum, Lịch sử DATABASECHANGELOG, Lock và Tính an toàn Transaction"
+    questions:
+      - index: 0
+        question: "Vì sao việc sửa trực tiếp changeset đã chạy trên môi trường dùng chung có thể gây sai lệch lịch sử và checksum?"
+        knowledge: "Liquibase tính mã băm MD5SUM của nội dung changeset lúc chạy lần đầu và lưu vào bảng DATABASECHANGELOG; nếu chỉnh sửa trực tiếp changeset đã từng chạy trên môi trường dùng chung (như dev chung, staging, prod), checksum mới sẽ khác checksum đã lưu làm Liquibase báo lỗi Checksum Validation Failed và chặn toàn bộ các lần triển khai tiếp theo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đề xuất cách sửa lỗi nghiệp vụ của một migration đã được triển khai mà vẫn giữ lịch sử rõ ràng ra sao?"
+        knowledge: "Không bao giờ sửa lại changeset đã phát hành lên môi trường dùng chung; thay vào đó giữ nguyên changeset cũ và tạo một changeset mới nối tiếp phía sau để sửa cấu trúc hoặc bù trừ dữ liệu lỗi, bảo đảm mọi môi trường (kể cả môi trường mới chạy từ đầu lẫn môi trường đã chạy bản cũ) đều hội tụ về cùng trạng thái đúng và giữ dấu vết kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Checksum của changeset được Liquibase sử dụng để kiểm chứng điều gì?"
+        knowledge: "Checksum (MD5SUM) kiểm chứng tính toàn vẹn và bất biến của một changeset đã thực thi: đảm bảo nội dung changeset trong mã nguồn hiện tại khớp chính xác với những gì đã thực sự chạy trên database đó, phát hiện kịp thời các chỉnh sửa trái phép hoặc vô tình làm lệch lịch sử giữa các môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi Liquibase báo checksum mismatch, bạn điều tra thay đổi nào trong repository và database trước khi xử lý?"
+        knowledge: "Khi gặp checksum mismatch: (1) kiểm tra lịch sử Git xem ai đã sửa file changeset đó sau khi đã chạy, (2) đối chiếu cột MD5SUM, DATEEXECUTED, AUTHOR, ID, FILENAME trong DATABASECHANGELOG của DB đích với thay đổi trong repo, (3) xác minh xem thay đổi mới đã được áp dụng thực tế lên DB chưa hay chỉ mới sửa trên Git để quyết định revert thay đổi hoặc dùng cơ chế xử lý phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chọn runOnChange cho những loại thay đổi nào và đánh giá tác động của việc chạy lại ra sao?"
+        knowledge: "runOnChange='true' phù hợp cho các đối tượng mang tính định nghĩa thay thế được (rerunnable/idempotent) như View (CREATE OR REPLACE VIEW), Stored Procedure, Function, Trigger hoặc dữ liệu tham chiếu dùng loadUpdateData; khi file thay đổi, Liquibase chạy lại changeset đó và cập nhật checksum mới thay vì báo lỗi mismatch, nhưng không được dùng cho DDL như CREATE TABLE/ADD COLUMN không idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng runAlways trong tình huống nào và làm thế nào để việc chạy lại không gây tác dụng phụ ngoài ý muốn?"
+        knowledge: "runAlways='true' khiến changeset chạy ở MỌI lần Liquibase update dù nội dung không đổi (thường dùng cho đồng bộ quyền, cập nhật view phụ thuộc hoặc ghi dấu phiên bản ứng dụng); bắt buộc mọi câu lệnh bên trong phải hoàn toàn idempotent, nhanh gọn, không khóa bảng lâu và không làm sai lệch dữ liệu nghiệp vụ khi lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá khi nào validCheckSum phù hợp và khi nào nên tạo changeset mới để bảo đảm khả năng kiểm toán?"
+        knowledge: "validCheckSum cho phép khai báo thêm giá trị checksum cũ hoặc mới được chấp nhận khi thay đổi chỉ mang tính định dạng không ảnh hưởng ngữ nghĩa (sửa khoảng trắng, comment hoặc nâng cấp thuật toán checksum Liquibase); với bất kỳ thay đổi nào làm thay đổi cấu trúc bảng hoặc dữ liệu thực tế, bắt buộc phải tạo changeset mới để đảm bảo kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý lệnh clearCheckSums theo quy trình kiểm chứng nào để không che khuất thay đổi lịch sử ngoài ý muốn?"
+        knowledge: "clearCheckSums xóa toàn bộ giá trị MD5SUM trong DATABASECHANGELOG để Liquibase tính lại ở lần update kế tiếp; chỉ được thực hiện sau khi đã điều tra kỹ nguyên nhân sai lệch, xác nhận DB thực tế khớp hoàn toàn với repo (không bỏ sót thay đổi) và không dùng như thói quen che giấu lỗi sửa changeset đã triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn mô tả mục đích của bảng DATABASECHANGELOG và những thông tin lịch sử có thể dùng để điều tra deployment như thế nào?"
+        knowledge: "Bảng DATABASECHANGELOG lưu toàn bộ lịch sử changeset đã xử lý trên DB gồm ID, AUTHOR, FILENAME, DATEEXECUTED, ORDEREXECUTED, EXECTYPE (EXECUTED, MARK_RAN, RERAN...), MD5SUM, DESCRIPTION, TAG và DEPLOYMENT_ID; dùng để truy vết thời điểm triển khai, xác định bản phát hành nào đã chạy, đối chiếu chênh lệch giữa các môi trường và phục vụ rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bảng DATABASECHANGELOGLOCK được dùng để phối hợp thực thi migration đồng thời ra sao?"
+        knowledge: "Bảng DATABASECHANGELOGLOCK chứa cờ LOCKED, LOCKGRANTED và LOCKEDBY; trước khi chạy migration, mỗi tiến trình Liquibase phải chiếm khóa này một cách nguyên tử (chỉ một writer được giữ lock tại một thời điểm) để ngăn hai tiến trình chạy đè lên nhau làm hỏng schema hoặc trùng lặp lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt một migration thực sự đang chạy với lock bị bỏ lại sau sự cố bằng những bằng chứng nào?"
+        knowledge: "Kiểm tra đồng thời từ nhiều nguồn: xem LOCKEDBY và thời gian LOCKGRANTED trong DATABASECHANGELOGLOCK, đối chiếu với trạng thái tiến trình/pod/job CI thực tế xem tiến trình giữ lock còn sống không, và kiểm tra các phiên đang hoạt động (active sessions/queries) trên DB xem có câu DDL/DML từ Liquibase đang chạy hay bị treo chờ khóa bảng hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn xử lý một lock chưa được giải phóng theo quy trình nào trước khi cân nhắc lệnh releaseLocks?"
+        knowledge: "Quy trình xử lý lock kẹt: (1) xác minh chắc chắn không còn pod hoặc job CI nào đang thực sự chạy migration, (2) kiểm tra xem tiến trình cũ có đang bị kẹt chờ lock trên DB hay đã chết đột ngột (OOM/kill), (3) kiểm tra trạng thái schema xem changeset dang dở có để lại thay đổi nửa chừng không nếu DB không có transactional DDL, (4) sau khi chắc chắn an toàn mới chạy lệnh liquibase releaseLocks."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm soát nguy cơ hai instance ứng dụng cùng kích hoạt Liquibase trong lúc scale-out như thế nào?"
+        knowledge: "Khi scale-out nhiều instance cùng khởi động, DATABASECHANGELOGLOCK ngăn chạy song song nhưng các instance chờ lock vẫn có thể chạm timeout khởi động ứng dụng (health check fail/restart loop); giải pháp tốt hơn ở production là tắt Liquibase auto-run khi app khởi động và chạy migration như một bước tách biệt trước deploy (CI/CD job hoặc Kubernetes initContainer/Pre-deploy hook)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định thứ tự áp dụng các changeset mới khi nhiều nhóm cùng bổ sung file changelog như thế nào?"
+        knowledge: "Khi nhiều nhóm cùng phát triển, tránh đặt mọi người sửa chung một file hoặc đánh số thứ tự thủ công dễ xung đột: phân chia file theo tính năng hoặc ticket kèm timestamp (YYYYMMDDHHMM), dùng file changelog kiểm soát thứ tự merge, đặt quy tắc review trong PR và giữ các thay đổi độc lập nhau tối đa để thứ tự tương đối ít gây lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn nhận diện các thay đổi có thể khiến migration không an toàn khi chạy lại hoặc khi bị gián đoạn giữa chừng ra sao?"
+        knowledge: "Các thay đổi rủi ro cao khi chạy lại hoặc ngắt giữa chừng gồm: nhiều lệnh DDL trong một changeset trên DB không hỗ trợ transactional DDL (MySQL/Oracle), gộp DDL với DML backfill lớn, thao tác không có IF EXISTS/IF NOT EXISTS khi có nguy cơ re-run, hoặc câu lệnh tạo index/alter bảng khóa lâu dễ bị timeout giữa đường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá tính hỗ trợ transactional DDL của database đích trước khi thiết kế nhiều thao tác trong một changeset như thế nào?"
+        knowledge: "Phân biệt rõ: PostgreSQL và SQL Server hỗ trợ transactional DDL (có thể rollback cả CREATE/ALTER TABLE nếu lỗi ở lệnh sau trong cùng changeset), trong khi MySQL và Oracle thực hiện implicit commit cho mỗi lệnh DDL; do đó trên MySQL/Oracle, nếu một changeset có 3 lệnh DDL mà lệnh thứ 3 lỗi, 2 lệnh đầu vẫn đã áp dụng xong dù DATABASECHANGELOG chưa ghi nhận, nên mỗi changeset chỉ nên chứa một lệnh DDL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn cân nhắc thuộc tính runInTransaction khi database không hỗ trợ rollback DDL hoặc khi chạy thao tác đặc biệt như thế nào?"
+        knowledge: "Thuộc tính runInTransaction='false' bắt buộc dùng khi câu lệnh không thể chạy bên trong một transaction block (như CREATE INDEX CONCURRENTLY trên PostgreSQL, VACUUM hoặc một số lệnh DB đặc thù); khi tắt transaction, cần tách changeset đó đứng độc lập một thao tác duy nhất để nếu thất bại dễ chẩn đoán và xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Precondition, Context/Label, Kiểm chứng và Baseline / Drift"
+    questions:
+      - index: 0
+        question: "Precondition giúp kiểm soát điều kiện thực thi một changeset hoặc toàn bộ changelog như thế nào?"
+        knowledge: "Precondition cho phép kiểm tra trạng thái thực tế của database (sự tồn tại bảng/cột, loại DBMS, kết quả truy vấn SQL) trước khi chạy toàn bộ changelog hoặc một changeset cụ thể, giúp ngăn lỗi chạy nhầm môi trường hoặc xác minh điều kiện an toàn dữ liệu trước khi thay đổi cấu trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng tableExists, columnExists, dbms hoặc sqlCheck để kiểm tra tiền điều kiện trong các kịch bản nào?"
+        knowledge: "tableExists và columnExists kiểm tra cấu trúc hiện có (ví dụ khi hợp nhất baseline hoặc tránh trùng trên DB cũ); dbms kiểm tra loại hệ quản trị đích trước khi chạy lệnh đặc thù; sqlCheck chạy truy vấn trả về giá trị kỳ vọng để xác nhận bất biến dữ liệu (như số dòng NULL bằng 0 trước khi đặt NOT NULL hoặc không có bản ghi trùng trước khi thêm UNIQUE)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kết hợp các điều kiện AND, OR và NOT trong precondition để biểu đạt quy tắc triển khai phức tạp như thế nào?"
+        knowledge: "Dùng các thẻ logic lồng nhau <and>, <or>, <not> bên trong khối <preConditions> để biểu diễn điều kiện phức tạp (ví dụ bảng tồn tại VÀ cột mới chưa tồn tại, HOẶC chỉ chạy trên PostgreSQL hoặc Oracle ở phiên bản tối thiểu); chú ý giữ điều kiện đơn giản, tường minh để dễ đọc khi review."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt onFail và onError trong precondition dựa trên nguyên nhân và cách xử lý migration như thế nào?"
+        knowledge: "onFail xử lý trường hợp precondition được đánh giá hợp lệ nhưng kết quả là FALSE (điều kiện thực tế không thỏa mãn); onError xử lý trường hợp bản thân việc kiểm tra precondition gặp ngoại lệ kỹ thuật (lỗi cú pháp SQL trong sqlCheck, mất kết nối, thiếu quyền truy vấn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cân nhắc HALT, WARN, CONTINUE hoặc MARK_RAN cho một precondition không đạt dựa trên rủi ro nào?"
+        knowledge: "HALT (mặc định, dừng toàn bộ migration và báo lỗi) an toàn nhất khi điều kiện bắt buộc chưa đạt; WARN chỉ ghi cảnh báo nhưng vẫn chạy changeset (dễ gây lỗi nếu precondition thực sự cần thiết); CONTINUE bỏ qua changeset lần này và kiểm tra lại ở lần sau; MARK_RAN bỏ qua thực thi và ghi nhận đã chạy vào DATABASECHANGELOG (chỉ dùng khi chắc chắn mục tiêu của changeset đã đạt sẵn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện nguy cơ dùng MARK_RAN che giấu sự khác biệt schema giữa các môi trường như thế nào?"
+        knowledge: "Lạm dụng onFail='MARK_RAN' khiến Liquibase đánh dấu changeset đã xong trong DATABASECHANGELOG dù nội dung thực tế không chạy (ví dụ chỉ kiểm tra tableExists rồi bỏ qua cả changeset thêm cột mới), dẫn đến schema âm thầm thiếu cột hoặc index giữa các môi trường mà không có cảnh báo lỗi ở các lần chạy sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế precondition như thế nào để tránh bỏ qua việc cập nhật dữ liệu khi trạng thái chỉ đúng một phần?"
+        knowledge: "Thiết kế precondition đủ chặt và khớp chính xác với toàn bộ thay đổi của changeset (ví dụ không chỉ kiểm tra tableExists khi changeset tạo bảng lẫn dữ liệu hoặc nhiều cột, mà kiểm tra đúng cột/ràng buộc/dữ liệu đích hoặc tách nhỏ changeset); tránh gom hai thao tác khác điều kiện vào cùng một changeset có MARK_RAN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Context và label trong Liquibase giúp chọn lọc changeset theo môi trường hoặc mục đích triển khai như thế nào?"
+        knowledge: "Context được khai báo trên changeset và lọc theo biểu thức logic (AND, OR, NOT) truyền lúc chạy (như dev, test, prod, seed) để quyết định môi trường nào chạy changeset nào; Label là tập nhãn gắn trên changeset (như feature-x, v2.1, hotfix) để chọn lọc tập thay đổi theo đợt phát hành hoặc tính năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đặt quy tắc sử dụng context và label như thế nào để migration bắt buộc không vô tình bị loại khỏi production?"
+        knowledge: "Quy ước mọi changeset schema lõi cho production KHÔNG gắn context chỉ dành cho dev/test (hoặc không gắn context để chạy mặc định ở mọi môi trường); chỉ gắn context cho dữ liệu mẫu/test (context='dev or test'), đồng thời kiểm tra trong CI bằng lệnh status/updateSQL với đúng context production để bảo đảm không bỏ sót changeset bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quản lý giá trị changelog parameter khác nhau giữa môi trường phát triển, staging và production như thế nào?"
+        knowledge: "Khai báo placeholder ${param_name} trong changelog kèm giá trị mặc định trong changelog hoặc cấu hình theo từng môi trường qua liquibase.properties, biến môi trường CI/CD hoặc Spring Boot properties (spring.liquibase.parameters.*); lưu ý kiểm soát tính ổn định giá trị parameter giữa các lần chạy và tránh đưa secret vào lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng thuộc tính dbms để xử lý các đoạn migration dành riêng cho từng hệ quản trị ra sao?"
+        knowledge: "Thuộc tính dbms='postgresql,oracle' trên changeset giới hạn changeset đó chỉ thực thi trên các loại DB được liệt kê và tự động bỏ qua ở loại DB khác; hữu ích khi dự án hỗ trợ nhiều engine hoặc cần cú pháp index/trigger khác nhau (dù khi kiểm thử CI vẫn nên chạy trên đúng loại DB của production)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt lệnh validate, status và history của Liquibase khi kiểm tra trước và sau deployment như thế nào?"
+        knowledge: "validate kiểm tra cú pháp changelog, đường dẫn file, trùng ID và kiểm tra kết nối/cấu trúc hợp lệ trước khi chạy; status liệt kê các changeset đang chờ chưa được chạy trên DB đích; history hiển thị danh sách toàn bộ các đợt triển khai và changeset đã được áp dụng trong DATABASECHANGELOG."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn dùng updateSQL để review SQL dự kiến được sinh ra trước khi chạy migration thật như thế nào?"
+        knowledge: "Chạy liquibase updateSQL để xuất toàn bộ câu lệnh SQL thực tế (kèm câu lệnh INSERT vào DATABASECHANGELOG) ra file mà không thay đổi DB; DBA và developer dùng output này để review tác động khóa bảng, kiểm tra index/constraint và ước lượng thời gian trước khi phê duyệt chạy thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm chứng một changelog mới có thể chạy từ database trống và từ schema phiên bản trước bằng cách nào?"
+        knowledge: "Kiểm thử hai chiều trên CI bằng database/container sạch: (1) chạy toàn bộ master changelog từ đầu trên DB hoàn toàn trống để đảm bảo không lỗi phụ thuộc; (2) nạp snapshot schema phiên bản production hiện tại (hoặc chạy tới tag cũ) rồi áp dụng các changeset mới lên trên để xác minh đường nâng cấp thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sử dụng snapshot và diff để tìm khác biệt schema nhưng vẫn tránh tự động áp dụng thay đổi ngoài ý muốn ra sao?"
+        knowledge: "snapshot lưu lại ảnh cấu trúc schema tại một thời điểm (dạng JSON/YAML) để làm mốc đối chiếu; diff / diffChangeLog so sánh cấu trúc hai DB hoặc giữa DB với snapshot để phát hiện sai lệch. Tuy nhiên không tự động chạy output của diffChangeLog lên production mà chưa review kỹ vì diff không hiểu ý đồ đổi tên cột (thường sinh DROP + ADD làm mất dữ liệu) hay dữ liệu nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn đánh giá kết quả generateChangeLog trước khi tạo baseline cho một database hiện hữu như thế nào?"
+        knowledge: "generateChangeLog xuất toàn bộ cấu trúc DB hiện có thành file changelog baseline, nhưng kết quả tự sinh thường chứa tên constraint/index mặc định, thiếu thứ tự tối ưu cho view/function/trigger, đôi khi có kiểu dữ liệu đặc thù hoặc thiếu logic dữ liệu; cần rà soát, làm sạch, đặt tên chuẩn và chạy thử trên DB trống để đối chiếu diff bằng 0 trước khi chốt baseline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn xây dựng quy trình baseline khi database đã có bảng và dữ liệu nhưng chưa được quản lý bằng Liquibase như thế nào?"
+        knowledge: "Quy trình đưa DB hiện hữu vào Liquibase: (1) dùng generateChangeLog và rà soát kỹ để tạo changelog baseline khớp chính xác schema production hiện tại, (2) kiểm chứng chạy baseline trên DB trống khớp 100%, (3) chạy lệnh changelogSync (hoặc changelogSyncSQL để review trước) trên DB production để đánh dấu các changeset baseline là đã chạy vào DATABASECHANGELOG mà không thực thi lại DDL, rồi mọi thay đổi mới viết nối tiếp sau mốc đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn phát hiện schema drift do thay đổi thủ công ngoài Liquibase và lựa chọn cách hòa giải như thế nào?"
+        knowledge: "Phát hiện schema drift bằng cách chạy định kỳ liquibase diff giữa schema production thực tế và một DB tham chiếu được dựng mới từ Git changelog; khi phát hiện drift (sửa tay trực tiếp trên prod), điều tra người và lý do thay đổi, rồi hòa giải bằng cách bổ sung changeset tương ứng kèm precondition/MARK_RAN (hoặc changelogSync) nếu thay đổi hợp lệ, hoặc tạo changeset hoàn tác thay đổi sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Rollback, Thay đổi Schema không gián đoạn và Expand-and-Contract"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt migration có rollback tự sinh được với migration cần viết rollback tường minh như thế nào?"
+        knowledge: "Các change type khai báo chuẩn mang tính thuận nghịch rõ ràng (createTable, addColumn, createIndex, addForeignKeyConstraint, renameColumn...) được Liquibase tự động sinh câu lệnh rollback (dropTable, dropColumn); các thay đổi mang tính phá hủy dữ liệu (dropTable, dropColumn, delete, update) hoặc thẻ <sql>, <sqlFile>, <customChange> bắt buộc phải viết khối <rollback> tường minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn viết và kiểm thử rollback của một changeset có SQL tùy chỉnh theo tiêu chí nào?"
+        knowledge: "Khi viết rollback cho SQL tùy chỉnh: đảm bảo hoàn tác đúng cấu trúc và dữ liệu phụ thuộc (không xóa nhầm dữ liệu phát sinh mới nếu không kiểm soát), kiểm chứng bằng cách chạy cặp tuần tự up -> verify -> rollback -> verify lại trên DB test (kể cả kiểm tra chạy lại up lần hai sau rollback để xác nhận sạch hoàn toàn không để lại đối tượng thừa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng tag và các cơ chế rollback theo tag, số lượng changeset hoặc thời điểm theo những tình huống nào?"
+        knowledge: "tagDatabase đánh dấu một cột mốc phát hành trong DATABASECHANGELOG (ví dụ v1.2.0); rollback <tag> quay lui mọi changeset chạy sau mốc tag đó (phổ biến nhất cho phát hành); rollbackCount <N> quay lui N changeset gần nhất (dùng khi xử lý nhanh vừa chạy nhầm); rollbackToDate quay lui các changeset chạy sau một mốc thời gian cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng rollbackSQL để review tác động của phương án quay lui trước khi thực thi như thế nào?"
+        knowledge: "Chạy liquibase rollbackSQL hoặc rollbackCountSQL trước khi thực thi rollback thật để xem chính xác từng câu lệnh DROP/ALTER/DELETE sẽ chạy, đánh giá nguy cơ mất dữ liệu hoặc khóa bảng lâu, và gửi DBA phê duyệt trong tình huống sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá khả năng phục hồi dữ liệu khi một changeset đã xóa cột, xóa bảng hoặc ghi đè dữ liệu như thế nào?"
+        knowledge: "Rollback DDL thuần túy như khôi phục lại cột hoặc bảng đã DROP chỉ tạo lại cấu trúc rỗng chứ KHÔNG thể tự khôi phục dữ liệu đã bị xóa hoặc bị ghi đè trước đó; nếu changeset có thao tác phá hủy dữ liệu, cần có bản sao lưu trước đó (backup, snapshot hoặc bảng lưu trữ tạm) mới phục hồi được dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kết hợp backup, restore và rollback của Liquibase để xử lý migration phá hủy dữ liệu ra sao?"
+        knowledge: "Với migration có tính phá hủy hoặc rủi ro cao, luôn chụp backup/snapshot DB (hoặc bảng liên quan) ngay trước bước migrate; nếu có thể xử lý an toàn chỉ bằng quay lui schema chưa mất dữ liệu thì dùng Liquibase rollback, còn nếu dữ liệu đã bị xóa hoặc sửa hỏng nghiêm trọng trên diện rộng thì ưu tiên khôi phục từ backup/PITR kết hợp phân tích log giao dịch phát sinh sau thời điểm lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt rollback schema với việc khôi phục dữ liệu nghiệp vụ đã thay đổi sau deployment như thế nào?"
+        knowledge: "Rollback schema chỉ đưa cấu trúc bảng, cột, index về phiên bản trước; trong khi đó dữ liệu nghiệp vụ mới được người dùng ghi vào sau thời điểm deployment có thể không tương thích với schema cũ hoặc bị mất nếu chỉ drop cột mới. Do đó cần tách biệt pha triển khai schema tương thích ngược và chỉ xóa cấu trúc cũ ở đợt sau khi không cần rollback code nữa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế thay đổi từ cột nullable sang NOT NULL cho bảng đang có dữ liệu như thế nào?"
+        knowledge: "Không đặt trực tiếp NOT NULL khóa toàn bảng ngay trên bảng lớn đang chạy nếu dữ liệu có thể còn NULL: bước 1 thêm giá trị mặc định cho các bản ghi mới (app + DEFAULT), bước 2 backfill toàn bộ dòng NULL theo từng lô nhỏ, bước 3 kiểm tra không còn NULL (hoặc dùng CHECK NOT VALID rồi VALIDATE CONSTRAINT trên PostgreSQL để giảm thời gian khóa độc quyền), cuối cùng mới bật NOT NULL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thêm unique constraint hoặc foreign key cho bảng lớn mà vẫn kiểm tra được dữ liệu vi phạm trước khi áp dụng ra sao?"
+        knowledge: "Trước khi thêm UNIQUE hoặc FOREIGN KEY trên bảng lớn: chạy truy vấn kiểm tra dữ liệu vi phạm (bản ghi trùng lặp hoặc khóa ngoại mồ côi) và làm sạch trước, có thể dùng precondition sqlCheck để chặn nếu vẫn còn vi phạm; trên các DB hỗ trợ (như PostgreSQL), tạo trước unique index CONCURRENTLY rồi gắn constraint USING INDEX hoặc dùng NOT VALID + VALIDATE để tránh khóa ghi bảng kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá chiến lược tạo index trên bảng lớn để giảm thời gian khóa ghi và ảnh hưởng production như thế nào?"
+        knowledge: "Lệnh CREATE INDEX thông thường thường khóa toàn bộ thao tác ghi (INSERT/UPDATE/DELETE) lên bảng lớn trong suốt thời gian xây index; cần dùng cơ chế tạo index trực tuyến/không khóa ghi của hệ quản trị (như CREATE INDEX CONCURRENTLY trong PostgreSQL, ALGORITHM=INPLACE LOCK=NONE trong MySQL, ONLINE trong Oracle) kết hợp runInTransaction='false' trong changeset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thực hiện đổi tên cột hoặc tách bảng trong lúc vẫn phải hỗ trợ các phiên bản ứng dụng đang chạy như thế nào?"
+        knowledge: "Không dùng RENAME COLUMN trực tiếp hoặc tách bảng đột ngột khi phiên bản ứng dụng cũ đang chạy vẫn truy vấn tên cột/bảng cũ vì sẽ gây lỗi SQL tức thì; giữ song song cột hoặc bảng cũ và mới trong giai đoạn chuyển tiếp, đồng bộ ghi kép (hoặc trigger/view tương thích), nâng cấp toàn bộ ứng dụng sang cấu trúc mới rồi mới dọn cấu trúc cũ ở bản phát hành sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn áp dụng chiến lược expand-and-contract để thay đổi schema mà tránh gián đoạn dịch vụ ra sao?"
+        knowledge: "Chiến lược Expand-and-Contract gồm 4 bước qua nhiều đợt phát hành: (1) Expand: thêm cột/bảng mới dạng nullable (tương thích ngược với app cũ); (2) Dual-write & Backfill: app mới ghi cả cũ lẫn mới và backfill dữ liệu lịch sử theo lô; (3) Switch read: chuyển toàn bộ đọc/ghi sang cấu trúc mới; (4) Contract: xóa cột/bảng cũ khi chắc chắn không còn phiên bản app cũ chạy hay cần rollback."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế quy trình backfill theo lô để hạn chế transaction dài và áp lực I/O như thế nào?"
+        knowledge: "Tránh chạy một câu UPDATE toàn bảng hàng triệu dòng trong Liquibase vì gây khóa hàng loạt, phình WAL/undo và nghẽn replication; thực hiện backfill theo từng lô nhỏ (batch theo khoảng khóa chính ID, vài nghìn dòng mỗi lần kèm khoảng nghỉ ngắn), tách khỏi bước DDL chính hoặc giao cho job ứng dụng có khả năng tiếp tục lại (resumable/idempotent)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn kiểm tra tính đầy đủ và đúng đắn của dữ liệu sau một đợt backfill trước khi xóa schema cũ như thế nào?"
+        knowledge: "Trước khi chuyển sang bước Contract xóa cột hoặc bảng cũ: chạy các truy vấn đối chiếu kiểm tra tổng số dòng, số dòng còn NULL hoặc khác biệt giá trị (so sánh mẫu và toàn bộ) giữa cấu trúc cũ và mới, xác nhận dual-write không bỏ sót nguồn ghi nào (kể cả batch, cron, dịch vụ khác) và theo dõi không còn truy vấn nào đọc cột cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn lựa chọn thứ tự phát hành ứng dụng và database khi một tính năng yêu cầu đồng thời đổi schema và logic xử lý như thế nào?"
+        knowledge: "Quy tắc thứ tự phát hành an toàn: luôn triển khai thay đổi DB mang tính mở rộng (backward-compatible) TRƯỚC khi deploy phiên bản ứng dụng mới sử dụng schema đó; chỉ triển khai changeset thu gọn/xóa (contract) SAU KHI toàn bộ instance ứng dụng cũ đã được thay thế hoàn toàn và qua thời gian theo dõi ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xử lý tình huống ứng dụng cũ và ứng dụng mới cùng ghi dữ liệu trong giai đoạn rolling deployment ra sao?"
+        knowledge: "Trong rolling deployment, hai phiên bản app (cũ chỉ biết schema cũ, mới ghi schema mới) cùng hoạt động song song: phải đảm bảo mọi cột mới thêm vào đều nullable hoặc có DEFAULT để app cũ INSERT không lỗi, app mới vẫn cập nhật hoặc đọc tương thích với dữ liệu do app cũ ghi (dual-write vào cột cũ hoặc xử lý fallback khi đọc), tránh xung đột dữ liệu giữa hai bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Những yêu cầu phân quyền và kiểm toán nào khiến bạn triển khai migration bằng tài khoản database riêng với tài khoản ứng dụng?"
+        knowledge: "Tách riêng tài khoản DB chạy migration (có quyền DDL như CREATE/ALTER/DROP bảng trên schema đích) khỏi tài khoản runtime của ứng dụng (chỉ có quyền DML SELECT/INSERT/UPDATE/DELETE tối thiểu): giúp hạn chế thiệt hại nghiêm trọng nếu ứng dụng bị lỗ hổng SQL Injection, đồng thời ghi nhận rõ ràng trong audit log DB rằng mọi thay đổi cấu trúc chỉ đến từ quy trình migration được phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tích hợp Spring Boot, CI/CD, Giám sát và Xử lý sự cố triển khai"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình Liquibase với Spring Boot để tìm changelog và kết nối đúng DataSource như thế nào?"
+        knowledge: "Spring Boot tự động cấu hình SpringLiquibase khi có dependency liquibase-core: cấu hình đường dẫn root changelog qua spring.liquibase.change-log (ví dụ classpath:db/changelog/db.changelog-master.yaml), chỉ định context/default-schema/parameters, và cấu hình spring.liquibase.url/user/password riêng nếu muốn Liquibase dùng tài khoản có quyền DDL khác với DataSource của ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm soát việc Spring Boot tự chạy Liquibase lúc khởi động trong hệ thống có nhiều instance như thế nào?"
+        knowledge: "Khi nhiều pod/instance khởi động cùng lúc, DATABASECHANGELOGLOCK buộc các instance khác phải chờ một instance chạy xong; nhưng nếu migration lâu có thể khiến readiness/liveness probe fail gây vòng lặp restart. Trong hệ thống phân tán nhiều instance nên tắt spring.liquibase.enabled=false ở runtime chính của app và chạy Liquibase một lần duy nhất qua CI/CD step, init job hoặc pipeline trước khi rollout app."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý trường hợp migration thất bại khiến Spring Boot không khởi động được theo quy trình khôi phục nào?"
+        knowledge: "Khi Spring Boot khởi động thất bại do lỗi Liquibase (ApplicationContext không tạo được), không bỏ qua lỗi hay sửa tay DATABASECHANGELOG bừa bãi: đọc log lỗi chi tiết (changeset ID, thông điệp SQL/checksum/lock), kiểm tra trạng thái DB và DATABASECHANGELOGLOCK, sửa nguyên nhân (tạo changeset sửa lỗi, giải phóng lock nếu chắc chắn chết, hoặc rollback ứng dụng về bản cũ nếu cần) rồi triển khai lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức các cấu hình Liquibase cho nhiều DataSource hoặc nhiều schema trong cùng ứng dụng như thế nào?"
+        knowledge: "Spring Boot auto-configuration chỉ hỗ trợ mặc định một Liquibase bean cho primary DataSource; với nhiều DataSource hoặc nhiều schema độc lập, cần tắt auto-config mặc định (hoặc cấu hình @LiquibaseDataSource rõ ràng) và khai báo tường minh từng bean SpringLiquibase riêng gắn với từng DataSource, changeLog, defaultSchema và liquibaseSchema tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tích hợp việc kiểm tra changelog và chạy migration trong pipeline CI/CD theo những bước kiểm soát nào?"
+        knowledge: "Quy trình chuẩn trong CI/CD: (1) PR stage: chạy liquibase validate, kiểm tra quy ước đặt tên/cấu trúc và chạy migration thử trên container DB sạch (kèm kiểm tra rollback); (2) Pre-deploy stage: chạy updateSQL xuất script review/phê duyệt cho thay đổi rủi ro trên staging/prod, kiểm tra status các changeset sắp chạy; (3) Deploy stage: thực thi liquibase update bằng tài khoản chuyên biệt trước bước rollout ứng dụng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng kiểm thử migration trên database tạm thời hoặc container để phát hiện lỗi trước khi merge như thế nào?"
+        knowledge: "Tích hợp Testcontainers (với đúng loại và phiên bản DB của production như PostgreSQL/MySQL/Oracle) trong pipeline test: kiểm thử toàn bộ changelog từ DB trắng lẫn nâng cấp từ snapshot schema bản trước, sau đó chạy bộ integration test ORM/Repository (Hibernate validate và query tests) để phát hiện sớm sai lệch mapping entity với schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác minh khả năng rollback trong CI bằng những kiểm thử nào ngoài việc kiểm tra câu lệnh chạy thành công?"
+        knowledge: "Không chỉ kiểm tra lệnh rollback chạy không lỗi, cần kiểm thử theo chu trình: snapshot trạng thái schema và dữ liệu mẫu trước migration -> chạy update -> chèn thêm dữ liệu thử nghiệm -> chạy rollback về tag trước đó -> đối chiếu lại cấu trúc bảng, index, constraint và dữ liệu xem có khớp trạng thái ban đầu hay không, và thử chạy update lại lần hai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý thông tin kết nối, mật khẩu và quyền triển khai trong CI/CD để hạn chế lộ bí mật như thế nào?"
+        knowledge: "Lưu trữ thông tin đăng nhập DB của tài khoản migration trong secret manager hoặc masked CI/CD variables theo từng môi trường (tách riêng quyền chạy prod chỉ kích hoạt trên nhánh release/protected environment), hạn chế truy cập từ mạng ngoài (chạy runner trong VPC/private network) và tránh in connection string hoặc mật khẩu ra console log CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức cơ chế phê duyệt hoặc chặn pipeline khi phát hiện SQL có nguy cơ khóa bảng hoặc xóa dữ liệu như thế nào?"
+        knowledge: "Áp dụng linter và static analysis cho SQL/changelog (như Liquibase Quality Checks, SQLFluff hoặc kiểm tra từ khóa nguy hiểm như DROP TABLE/COLUMN, ALTER NOT NULL, CREATE INDEX thiếu CONCURRENTLY, TRUNCATE) trong pipeline: tự động cảnh báo hoặc fail ở PR nếu thiếu xác nhận, hoặc buộc qua bước manual approval (DBA gate) trên CD trước khi chạy lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm soát xung đột khi hai nhánh tính năng cùng chỉnh changelog và được merge theo thứ tự khác nhau ra sao?"
+        knowledge: "Khi hai nhánh cùng thêm file migration mới, tránh dùng số thứ tự thủ công (001, 002) dễ trùng tên hoặc tạo nút cổ chai sửa chung một dòng cuối của master changelog; dùng quy ước đặt tên theo timestamp hoặc tách nhánh tính năng nhưng bắt buộc rebase và chạy lại kiểm thử migration tuần tự trên nhánh tích hợp trước khi merge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đối chiếu các changeset đã chạy giữa staging và production trước khi phát hành để tránh lệch lịch sử như thế nào?"
+        knowledge: "Trước khi phát hành lên production, chạy liquibase history/status và truy vấn đối chiếu danh sách (ID, AUTHOR, FILENAME, MD5SUM) trong DATABASECHANGELOG giữa staging và production; đảm bảo mọi changeset thử nghiệm chỉ có ở staging không lọt vào changelog production (hoặc dùng context phù hợp) và phát hiện sớm nếu production từng có hotfix riêng chưa đồng bộ về Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn giám sát thời gian chạy, log, số changeset và lỗi phát sinh để đánh giá chất lượng một đợt migration ra sao?"
+        knowledge: "Theo dõi đầy đủ nhật ký của pipeline migration: thời gian thực thi từng changeset (nhận diện câu lệnh bất thường kéo dài), tổng số changeset áp dụng (EXECUTED so với MARK_RAN), mã lỗi DB và trạng thái lock; xuất sự kiện triển khai kèm deployment_id/tag lên hệ thống giám sát để đối chiếu với biểu đồ độ trễ và lock trên DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Khi migration đang chạy lâu hơn dự kiến và giữ khóa bảng, bạn điều tra từ database và Liquibase theo trình tự nào?"
+        knowledge: "Trình tự điều tra khi migration treo lâu: (1) kiểm tra log CI/Liquibase xem đang dừng ở changeset nào; (2) truy vấn bảng tiến trình hoặc phiên của DB (pg_stat_activity, SHOW PROCESSLIST, V$SESSION) tìm câu lệnh DDL/DML của Liquibase đang chạy hay bị chặn (blocked) bởi phiên giao dịch khác của ứng dụng; (3) xử lý phiên chặn nếu bị block, hoặc cân nhắc hủy an toàn nếu bản thân DDL khóa nặng đang quét bảng lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xử lý tình huống changeset đã thay đổi một phần dữ liệu nhưng pipeline báo lỗi giữa chừng như thế nào?"
+        knowledge: "Khi pipeline lỗi giữa chừng trong một changeset không có transactional DDL (ví dụ chạy được một phần lệnh rồi chết): (1) giữ nguyên lock/chặn deploy tiếp theo để kiểm tra thực tế DB đã áp dụng những thay đổi nào; (2) vì changeset chưa ghi vào DATABASECHANGELOG, cần khôi phục thủ công phần dở dang (hoặc hoàn tất phần còn lại kèm precondition/changelogSync nếu an toàn), sửa lại changeset thành đơn vị nhỏ idempotent trước khi chạy lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn đánh giá khi nào nên tiếp tục bằng migration sửa lỗi thay vì chạy rollback trong một sự cố production?"
+        knowledge: "Ưu tiên 'roll-forward' (viết migration mới sửa lỗi) thay cho rollback khi changeset đã chạy xong và đã có dữ liệu mới phát sinh trên schema mới, khi rollback chứa thao tác DROP làm mất dữ liệu, hoặc khi nhiều hệ thống/bản app mới đã phụ thuộc vào thay đổi đó; chỉ dùng rollback nhanh khi sự cố xảy ra ngay lúc deploy, thay đổi hoàn toàn thuận nghịch và chưa có dữ liệu mới bị ảnh hưởng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn xây dựng tiêu chí hoàn thành deployment gồm kiểm tra schema, dữ liệu, checksum và sức khỏe ứng dụng như thế nào?"
+        knowledge: "Checklist hoàn thành deployment: (1) bước migration thoát với mã thành công và DATABASECHANGELOGLOCK đã được giải phóng hoàn toàn; (2) status báo 0 changeset chờ và kiểm tra checksum/history khớp tag phát hành; (3) xác minh cấu trúc bảng, index, constraint và kết quả backfill dữ liệu nếu có; (4) ứng dụng khởi động khỏe mạnh, không lỗi mapping/SQL và các chỉ số error rate, latency, DB lock ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn lập kế hoạch diễn tập triển khai và phục hồi cho một thay đổi Liquibase quan trọng trước ngày phát hành ra sao?"
+        knowledge: "Diễn tập trên môi trường staging có dữ liệu kích thước và phân bố gần giống production (hoặc bản sao restore ẩn danh từ prod): chạy thử đúng quy trình CI/CD với updateSQL review, đo thời gian thực thi và mức giữ khóa dưới tải mô phỏng song song, thực hành đầy đủ kịch bản rollback và phục hồi từ snapshot trước khi cấp phép chạy trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []

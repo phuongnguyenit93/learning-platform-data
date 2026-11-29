@@ -1,0 +1,482 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mã phiên (Session ID), Entropy và thuộc tính bảo mật Cookie"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng phát hành session ID tuần tự dựa trên bộ đếm tăng dần; người dùng có thể thay một chữ số trong cookie để truy cập phiên của tài khoản khác, hãy phân tích khả năng dự đoán và yêu cầu entropy của session identifier."
+        resolve: "Loại bỏ hoàn toàn cơ chế sinh session ID tuần tự hoặc suy diễn từ `userId`/timestamp; thay bằng định danh ngẫu nhiên từ bộ sinh số ngẫu nhiên an toàn mật mã (CSPRNG) của hệ điều hành với tối thiểu 128 bit entropy (khuyến nghị 128–256 bit), mã hóa sang chuỗi an toàn URL như Base64URL hoặc Hex. Đồng thời thu hồi toàn bộ session ID cũ từng phát hành theo bộ đếm."
+        knowledge: "Session ID đóng vai trò như một bearer secret tạm thời: nếu có thể đoán hoặc dò tuần tự, kẻ tấn công chiếm quyền phiên mà không cần mật khẩu (brute-force/enumeration). Theo khuyến nghị OWASP, tối thiểu 64 bit entropy thuần (thực tế dùng >= 128 bit tổng dài để chống va chạm và dự đoán) đảm bảo xác suất đoán trúng trên mạng là bất khả thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống tạo session ID bằng bộ sinh số giả ngẫu nhiên có seed cố định sau mỗi lần khởi động; các phiên mới có thể bị dự đoán khi attacker biết một số ID trước đó, hãy đánh giá nguồn ngẫu nhiên và cách khởi tạo."
+        resolve: "Thay thế PRNG thông thường (như thuật toán đồng dư tuyến tính hay Mersenne Twister tự seed theo thời gian/hằng số) bằng CSPRNG chuẩn của hệ điều hành (như `/dev/urandom`, `getrandom`, hoặc API crypto cấp hệ thống), tuyệt đối không tự khởi tạo seed thủ công bằng giá trị cố định hoặc timestamp. Nếu cần mở rộng phân tán, giữ nguyên sinh từ CSPRNG trên từng node vì không gian 128–256 bit đủ tránh trùng lặp."
+        knowledge: "PRNG phi mật mã có tính tất định theo trạng thái nội bộ: chỉ cần quan sát vài đầu ra liên tiếp hoặc biết thời điểm restart có seed cố định, kẻ tấn công có thể tái tạo toàn bộ chuỗi ID tương lai. CSPRNG lấy entropy từ phần cứng/hệ điều hành và đảm bảo tính không thể dự đoán xuôi lẫn ngược (forward/backward secrecy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một cổng web lưu session ID trong URL để hỗ trợ trình duyệt không nhận cookie; ID xuất hiện trong lịch sử, bookmark, log proxy và header Referer khi người dùng mở liên kết ngoài, hãy phân tích các đường rò rỉ."
+        resolve: "Chấm dứt hoàn toàn việc truyền hoặc chấp nhận session ID qua URL query/path parameter (URL rewriting); chỉ lưu định danh phiên trong HTTP cookie với đầy đủ cờ bảo mật hoặc dùng cơ chế trao đổi mã ngắn hạn một lần khi cần chuyển ngữ cảnh. Kết hợp thêm `Referrer-Policy: strict-origin-when-cross-origin` hoặc `no-referrer` và thông báo rõ yêu cầu bật cookie cho người dùng."
+        knowledge: "URL được thiết kế là định danh tài nguyên công khai chứ không phải kho chứa bí mật: nó bị lưu tự động trong lịch sử trình duyệt, bookmark người dùng chia sẻ, access log của reverse proxy/CDN và rò rỉ qua `Referer` header sang bên thứ ba. Một khi session ID lọt vào các kênh này, mọi bên trung gian đều có thể phát lại để chiếm phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một website chỉ đặt cookie phiên với HttpOnly nhưng thiếu Secure; người dùng truy cập qua mạng công cộng và cookie có thể bị gửi qua kết nối HTTP, hãy đánh giá thuộc tính cookie và nguy cơ session hijacking."
+        resolve: "Bổ sung bắt buộc thuộc tính `Secure` cho mọi cookie phiên và thiết lập chuyển hướng ép buộc HTTPS kết hợp header `Strict-Transport-Security` (HSTS, có `includeSubDomains` nếu phù hợp). Kiểm tra toàn bộ đường dẫn tài nguyên cũ để bảo đảm trình duyệt không tự động gửi cookie phiên qua bất kỳ request HTTP thuần nào."
+        knowledge: "`HttpOnly` chỉ chặn JavaScript phía client đọc cookie (`document.cookie`) chứ không bảo vệ cookie trên đường truyền mạng. Thiếu `Secure` khiến trình duyệt tự động đính kèm cookie phiên ngay cả khi người dùng vô tình gõ `http://` hoặc bị ép hạ cấp kết nối trên Wi-Fi công cộng (MITM/SSL stripping), dẫn tới lộ session ID dạng bản rõ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống đánh dấu cookie phiên là Secure và HttpOnly nhưng đặt SameSite=None mà không kiểm soát CSRF; trình duyệt gửi cookie trong request cross-site và tài khoản bị thực hiện thao tác trái phép, hãy phân tích cấu hình cookie và ranh giới CSRF."
+        resolve: "Chuyển cookie phiên về `SameSite=Lax` (hoặc `SameSite=Strict` nếu không cần giữ phiên khi điều hướng từ site ngoài) thay vì dùng `SameSite=None` bừa bãi; nếu nghiệp vụ bắt buộc phải dùng `SameSite=None` cho ngữ cảnh nhúng liên miền, phải bổ sung cơ chế chống CSRF độc lập như synchronizer CSRF token, kiểm tra `Origin`/`Referer` và các header `Sec-Fetch-Site` cho mọi thao tác thay đổi trạng thái."
+        knowledge: "`Secure` và `HttpOnly` bảo vệ bí mật cookie trước nghe lén mạng và XSS đọc trực tiếp, nhưng không ngăn trình duyệt tự động gắn cookie khi một trang web độc hại khác gửi request tới ứng dụng (ambient authority). `SameSite=None` tắt lớp phòng vệ cross-site mặc định của trình duyệt, nên bắt buộc phải có phòng thủ CSRF ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng dùng cookie Domain=.example.test để chia sẻ session giữa nhiều subdomain; một subdomain cũ bị bên thứ ba chiếm quyền và đặt cookie trùng tên, hãy đánh giá nguy cơ cookie tossing và session fixation."
+        resolve: "Bỏ thuộc tính `Domain` rộng trên cookie phiên để mặc định thành host-only cookie (chỉ gửi cho đúng hostname phát hành) hoặc dùng tiền tố `__Host-`; thu hồi các bản ghi DNS trỏ tới tài nguyên bên ngoài bị bỏ hoang (chống subdomain takeover). Nếu cần đăng nhập dùng chung giữa nhiều subdomain, hãy dùng cơ chế SSO chuẩn như OIDC/OAuth2 hoặc token trao đổi riêng thay vì chia sẻ một cookie domain rộng."
+        knowledge: "Theo mô hình bảo mật cookie của trình duyệt, bất kỳ subdomain nào cũng có thể ghi đè hoặc thả cookie mang `Domain=.example.test` sang các subdomain anh em và domain cha (cookie tossing). Kẻ chiếm được một subdomain ít quan trọng có thể cấy session ID cố định (session fixation) vào ứng dụng chính nếu ứng dụng dùng cookie phạm vi rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một cookie phiên có Path=/portal nhưng ứng dụng còn endpoint quản trị ở /admin; nhóm vận hành cho rằng Path giới hạn quyền truy cập session trên toàn domain, hãy phân tích phạm vi thực tế của thuộc tính Path."
+        resolve: "Không dựa vào thuộc tính `Path` của cookie làm ranh giới cô lập bảo mật; đặt các ứng dụng có mức tin cậy khác nhau trên các origin/hostname tách biệt (ví dụ `admin.example.test` riêng với `portal.example.test`), và sử dụng cookie host-only riêng biệt cho từng ứng dụng kèm kiểm soát phân quyền chặt chẽ phía server."
+        knowledge: "Trong cùng một origin (cùng scheme, host, port), mọi trang thuộc `/portal` và `/admin` đều chia sẻ chung chính sách Same-Origin Policy (SOP): JavaScript hoặc trang ở `/admin` vẫn có thể đọc/ghi vào DOM của `/portal` (ví dụ qua iframe ẩn) hoặc tạo cookie đè `Path`. Do đó `Path` chỉ mang tính tổ chức định tuyến chứ không phải ranh giới cô lập bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng đặt cookie phiên với tiền tố __Host- nhưng lại khai báo Domain và Path khác /; trình duyệt từ chối cookie trên một số phiên bản, hãy xác định điều kiện của cookie prefix và ảnh hưởng triển khai."
+        resolve: "Khi sử dụng tiền tố `__Host-` (như `__Host-session`), bắt buộc cấu hình chính xác cả ba điều kiện: có cờ `Secure`, đặt `Path=/` và tuyệt đối không khai báo thuộc tính `Domain` (để làm host-only cookie), đồng thời chỉ phát hành qua HTTPS. Nếu cần chia sẻ giữa subdomain với yêu cầu bảo mật tối thiểu HTTPS, chuyển sang tiền tố `__Secure-` nhưng lưu ý phạm vi chia sẻ rộng hơn."
+        knowledge: "Cookie Prefixes (RFC 6265bis) là cơ chế trình duyệt ép buộc bất biến bảo mật ngay từ tên cookie: `__Host-` khóa cookie vào đúng một host duy nhất qua HTTPS và ngăn subdomain khác ghi đè (cookie tossing). Nếu cấu hình `Set-Cookie` vi phạm dù chỉ một điều kiện (như có `Domain` hoặc `Path=/app`), trình duyệt tuân thủ chuẩn sẽ âm thầm loại bỏ cookie khiến người dùng không thể duy trì phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một hệ thống phát hành cookie phiên không có Expires hoặc Max-Age và cho rằng phiên sẽ tự mất khi người dùng đóng trình duyệt; người dùng khôi phục session sau khi mở lại browser, hãy phân tích khác biệt giữa session cookie và server-side expiration."
+        resolve: "Luôn thực thi cơ chế hết hạn phía server (idle timeout và absolute lifetime) độc lập với vòng đời cookie trên trình duyệt; không bao giờ tin vào việc đóng trình duyệt để kết thúc phiên, đặc biệt trên thiết bị dùng chung cần cung cấp nút đăng xuất chủ động và thời gian timeout hợp lý."
+        knowledge: "Cookie không có `Expires`/`Max-Age` là non-persistent (session) cookie ở phía client, nhưng nhiều trình duyệt hiện đại có tính năng 'Continue where you left off' hoặc giữ tiến trình nền nên vẫn bảo toàn session cookie qua nhiều lần khởi động lại. Hơn nữa attacker đã sao chép được cookie vẫn có thể gửi lại từ công cụ khác nếu server không tự hủy phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chống Session Fixation và xoay vòng (Rotation) mã phiên"
+    cases:
+      - index: 0
+        situation: "Một trang đăng nhập cho phép attacker chọn trước session ID rồi gửi liên kết chứa ID đó cho nạn nhân; sau khi nạn nhân đăng nhập, attacker sử dụng cùng ID để vào tài khoản, hãy phân tích session fixation."
+        resolve: "Tuyệt đối không chấp nhận session ID chưa từng được server tạo hợp lệ từ query string, body hoặc cookie lạ (strict session mode), và bắt buộc sinh session ID mới hoàn toàn (regenerate) đồng thời xóa ID cũ ngay khi người dùng đăng nhập thành công. Bổ sung kiểm tra bất biến rằng mọi giao dịch xác thực đều cấp phát một định danh phiên mới."
+        knowledge: "Session Fixation xảy ra khi ứng dụng cho phép tái sử dụng định danh phiên tiền-xác thực (pre-auth session ID) cho trạng thái hậu-xác thực (authenticated session). Vì attacker biết trước ID đã gài cho nạn nhân, chỉ cần đợi nạn nhân đăng nhập xong là ID đó tự động gắn liền với quyền tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng đổi session ID sau khi xác thực mật khẩu nhưng giữ nguyên ID sau khi hoàn tất MFA và nâng quyền quản trị; attacker giữ được ID trước bước nâng quyền, hãy đánh giá ranh giới cần rotation."
+        resolve: "Thực hiện xoay vòng (regenerate) session ID và hủy định danh cũ tại mọi mốc chuyển đổi trạng thái tin cậy (trust elevation boundary): hoàn tất yếu tố xác thực đầu tiên, hoàn tất MFA, bật chế độ quản trị (step-up auth) hoặc khi xác nhận lại mật khẩu. Phiên trước MFA chỉ được cấp trạng thái tạm thời hạn chế, tách biệt khỏi phiên đầy đủ sau MFA."
+        knowledge: "Mỗi khi mức độ đặc quyền hoặc độ tin cậy của phiên tăng lên, việc giữ nguyên ID cũ cho phép bất kỳ bên nào vô tình nắm được định danh ở cấp thấp hơn kế thừa quyền ở cấp cao hơn. Xoay vòng phiên tại mọi ranh giới nâng quyền thu hẹp triệt để cửa sổ chiếm phiên trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống cho phép người dùng chuyển từ tài khoản thường sang tài khoản đặc quyền trong cùng session mà không thay ID hoặc cập nhật quyền liên kết; session cũ tiếp tục được dùng ở mức quyền mới, hãy phân tích nguy cơ privilege escalation qua session."
+        resolve: "Khi chuyển đổi danh tính hoặc vai trò đặc quyền (switch account/role escalation), bắt buộc cấp phát session ID mới, thu hồi session ID cũ và tái nạp toàn bộ tập quyền từ nguồn phân quyền chuẩn thay vì cập nhật tại chỗ trên cùng một ID. Ghi nhận rõ sự kiện chuyển đổi danh tính vào nhật ký kiểm toán."
+        knowledge: "Gắn nhiều mức danh tính khác nhau vào cùng một định danh phiên phá vỡ nguyên tắc cô lập phiên theo chủ thể và mức tin cậy. Nếu session ID cũ từng lộ hoặc được lưu ở tab/tiến trình cũ, việc giữ nguyên ID khiến phiên cũ tự động được nâng quyền trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một session ID được xoay vòng sau đăng nhập nhưng session cũ vẫn hợp lệ trong cache phân tán thêm vài giờ; attacker đang giữ ID cũ tiếp tục truy cập được, hãy đánh giá tính nguyên tử và propagation của rotation."
+        resolve: "Khi xoay vòng session ID, phải thực hiện xóa hoặc đánh dấu thu hồi session cũ trên session store chính đồng thời phát tín hiệu vô hiệu hóa cache (cache invalidation) ngay lập tức tới các node; đặt TTL cache cục bộ rất ngắn hoặc chỉ đọc trạng thái hiệu lực từ kho tập trung. Nếu cần xử lý các request song song đang bay của chính trình duyệt hợp lệ, chỉ giữ cửa sổ chuyển tiếp vài giây rồi cắt đứt hoàn toàn."
+        knowledge: "Session rotation chỉ có tác dụng chống fixation và chiếm phiên nếu định danh cũ thực sự mất hiệu lực ngay trên toàn bộ cụm máy chủ. Độ trễ đồng bộ cache phân tán tạo ra khoảng thời gian hai phiên cùng song hành, biến việc xoay ID thành hình thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo vệ trước XSS, CSRF, Clickjacking và cấu hình SameSite"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng lưu session ID trong localStorage để JavaScript có thể thêm vào Authorization header; XSS trên một trang phụ đọc được giá trị và gửi về máy chủ attacker, hãy phân tích tác động của việc đặt session secret trong browser storage."
+        resolve: "Chuyển session credential ra khỏi `localStorage`/`sessionStorage` sang cookie gắn cờ `HttpOnly`, `Secure` và `SameSite`; nếu kiến trúc SPA cần gọi API qua proxy cùng origin (mẫu BFF - Backend for Frontend), để tầng BFF giữ bí mật phiên và gắn cookie `HttpOnly` thay cho việc phơi token trong JavaScript. Đồng thời khắc phục lỗ hổng XSS và áp dụng Content Security Policy (CSP) chặt chẽ."
+        knowledge: "`localStorage` và `sessionStorage` có thể truy cập hoàn toàn bởi mọi đoạn JavaScript chạy trên cùng origin, bao gồm cả mã độc từ lỗ hổng XSS hoặc thư viện bên thứ ba bị xâm nhập. Khi đặt session secret vào web storage, attacker có thể đánh cắp bí mật dài hạn để sử dụng từ bất kỳ máy nào ngoài trình duyệt nạn nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trang dùng cookie HttpOnly nên nhóm phát triển cho rằng XSS không thể lạm dụng session; script độc hại cùng origin vẫn thực hiện các request thay mặt người dùng và đọc dữ liệu trả về, hãy đánh giá giới hạn của HttpOnly."
+        resolve: "Không xem `HttpOnly` là biện pháp thay thế cho phòng chống XSS: áp dụng mã hóa đầu ra theo ngữ cảnh (context-aware output encoding), lọc HTML an toàn khi cần render nội dung người dùng, thiết lập CSP nghiêm ngặt (`script-src` dùng nonce/hash, tắt `unsafe-inline`) và yêu cầu step-up authentication (xác thực lại/MFA) cho các hành động cực kỳ nhạy cảm."
+        knowledge: "`HttpOnly` ngăn JavaScript đọc trực tiếp giá trị cookie (`document.cookie`) nhằm hạn chế việc đánh cắp mang ra ngoài trình duyệt (exfiltration), nhưng trình duyệt vẫn tự động đính kèm cookie đó vào các `fetch`/`XHR` do script XSS cùng origin phát đi. Kẻ tấn công vẫn điều khiển được phiên trực tiếp ngay trong trình duyệt nạn nhân (in-browser session riding)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng cho phép nhúng trang quản trị trong iframe cross-site và dùng cookie SameSite=None; attacker dụ người dùng bấm nút vô hình để thay đổi email, hãy phân tích kết hợp giữa session cookie và clickjacking/CSRF."
+        resolve: "Chặn hoàn toàn việc nhúng trang quản trị trong iframe bên ngoài bằng header `Content-Security-Policy: frame-ancestors 'none'` (hoặc danh sách origin tin cậy cụ thể) kết hợp `X-Frame-Options: DENY`; chuyển cookie quản trị về `SameSite=Lax` hoặc `Strict`, thêm CSRF token và yêu cầu nhập lại mật khẩu/MFA khi đổi email."
+        knowledge: "Khi `SameSite=None` được bật và trang không có bảo vệ chống framing, trình duyệt vẫn gửi cookie phiên trong iframe ẩn đặt trên site độc hại. Kỹ thuật Clickjacking đánh lừa người dùng tự kích hoạt hành động hợp lệ bằng giao diện chồng lớp, vượt qua cả những biện pháp kiểm tra CSRF thông thường nếu thao tác chỉ cần một cú click."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cổng thanh toán dùng SameSite=Lax nhưng nhà cung cấp chuyển người dùng về bằng cross-site POST; cookie phiên không được gửi nên giao dịch bị mất trạng thái, hãy đánh giá ngữ cảnh điều hướng và phương thức request."
+        resolve: "Thay vì hạ cấp cookie phiên chính xuống `SameSite=None`, hãy tách trạng thái callback bằng một cookie giao dịch ngắn hạn riêng hoặc dùng cơ chế chuyển hướng 303/GET mang `state` token ngẫu nhiên gắn với giao dịch (được xác minh ở server sau khi nhận POST callback không cần cookie phiên), hoặc dùng trang trung gian hoàn tất xác nhận theo `state` đã lưu phía server."
+        knowledge: "Theo đặc tả `SameSite=Lax`, trình duyệt chỉ gửi cookie trong điều hướng cấp cao nhất (top-level navigation) sử dụng phương thức an toàn như `GET`, và sẽ chặn gửi cookie ở các `POST` form từ domain ngoài (như callback cổng thanh toán hoặc SSO POST binding). Hiểu rõ quy tắc gửi cookie theo HTTP method và ngữ cảnh điều hướng giúp thiết kế luồng tích hợp mà không đánh đổi bảo mật CSRF của cookie phiên chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống chỉ bảo vệ form HTML bằng CSRF token nhưng API dùng cookie phiên không kiểm tra token hoặc Origin; request từ website khác vẫn thay đổi được dữ liệu, hãy phân tích các endpoint còn thiếu bảo vệ."
+        resolve: "Áp dụng kiểm tra phòng thủ CSRF đồng nhất cho toàn bộ endpoint có tác dụng phụ (POST/PUT/PATCH/DELETE) chấp nhận cookie phiên, kể cả API JSON: kiểm tra đồng bộ `Origin` (hoặc `Referer`) nằm trong allowlist, kiểm tra header `Sec-Fetch-Site` (`same-origin`/`same-site`), kết hợp token chống CSRF (như synchronizer token hoặc custom header bắt buộc CORS preflight nếu phù hợp) và cấu hình CORS chặt chẽ không bật `Access-Control-Allow-Credentials: true` với wildcard/origin lạ."
+        knowledge: "Nhiều đội phát triển lầm tưởng API JSON tự động miễn nhiễm CSRF, trong khi trình duyệt vẫn gửi được `POST` dạng `text/plain` hoặc form đơn giản không qua CORS preflight, hoặc khi CORS cấu hình lỏng lẻo. Bất kỳ endpoint nào dựa vào ambient cookie để xác thực đều chịu rủi ro CSRF nếu thiếu xác minh nguồn gốc hoặc token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một endpoint logout sử dụng GET và bị một trang bên ngoài tự động tải bằng image tag; người dùng bị đăng xuất ngoài ý muốn trong lúc đang thao tác, hãy đánh giá side effect và phương thức HTTP của logout."
+        resolve: "Chuyển endpoint đăng xuất sang phương thức `POST` (không dùng `GET`), yêu cầu CSRF token hợp lệ hoặc kiểm tra `Sec-Fetch-Site` / `Origin`, và đảm bảo cookie phiên có `SameSite=Lax` hoặc `Strict`. Trình duyệt khi tải thẻ `<img>` chỉ gửi `GET` và không thể giả mạo `POST` kèm CSRF token."
+        knowledge: "Theo ngữ nghĩa HTTP (RFC 9110), `GET` phải là phương thức an toàn và không gây tác dụng phụ thay đổi trạng thái (state-changing). Việc đặt hành động logout (hủy phiên) trên `GET` cho phép mọi trang web ngoài kích hoạt logout CSRF dễ dàng qua thẻ `<img>`, `<link>` hoặc prefetch, dẫn tới gián đoạn trải nghiệm và tấn công từ chối dịch vụ lên phiên người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đăng xuất, thu hồi Credential phụ và giới hạn phiên đồng thời"
+    cases:
+      - index: 0
+        situation: "Một người dùng nhấn logout trên một tab nhưng các tab khác vẫn gửi request thành công vì server chỉ xóa cookie ở response mà không vô hiệu hóa session phía máy chủ, hãy phân tích khác biệt giữa xóa cookie và thu hồi session."
+        resolve: "Khi xử lý yêu cầu logout, server phải xóa/đánh dấu thu hồi ngay bản ghi phiên trong session store phía máy chủ trước khi trả về `Set-Cookie` xóa cookie hết hạn phía trình duyệt, đồng thời các request từ tab khác mang cùng session ID sẽ bị từ chối ngay ở lần kiểm tra kế tiếp. Phía frontend có thể lắng nghe sự kiện qua `BroadcastChannel` để đồng bộ chuyển các tab còn lại về màn hình đăng nhập."
+        knowledge: "Xóa cookie ở response chỉ là chỉ thị cho trình duyệt ngừng gửi cookie đó về sau, không hề hủy bỏ hiệu lực của session ID đã tồn tại trên server hoặc đã bị sao chép ra ngoài. Nếu thiếu server-side revocation, kẻ tấn công từng lấy được giá trị cookie trước lúc logout vẫn tiếp tục sử dụng được phiên bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một người dùng đăng xuất khỏi ứng dụng nhưng refresh session token và remember-me credential vẫn còn hiệu lực; attacker dùng credential phụ để tạo phiên mới, hãy đánh giá phạm vi credential cần thu hồi khi logout."
+        resolve: "Thiết kế luồng logout thu hồi đồng bộ toàn bộ chuỗi credential liên kết với phiên hiện tại: xóa session record chính, vô hiệu hóa refresh token family tương ứng và xóa bản ghi remember-me token của thiết bị đó trong kho lưu trữ, kèm xóa tất cả các cookie liên quan ở response. Khi người dùng đổi mật khẩu hoặc nghi lộ tài khoản, cung cấp tùy chọn thu hồi toàn bộ credential phụ trên mọi thiết bị."
+        knowledge: "Phiên chính, refresh token và remember-me token là các hình thức khác nhau của cùng một trạng thái đăng nhập kéo dài; chỉ hủy session chính sẽ để hở cánh cửa tái cấp phát phiên mới tự động. Nguyên tắc thu hồi hoàn chỉnh đòi hỏi xóa bỏ mọi bí mật có khả năng tạo lại phiên thuộc ngữ cảnh đang đăng xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống hỗ trợ đăng nhập đồng thời trên nhiều thiết bị nhưng giao diện chỉ hiển thị một session; khi người dùng chọn logout all, một số phiên trên mobile vẫn tiếp tục hoạt động, hãy phân tích quản lý session theo thiết bị và thu hồi toàn cục."
+        resolve: "Lưu trữ chỉ mục danh sách mọi session đang hoạt động theo `userId` (bao gồm cả web session lẫn mobile refresh/device token với metadata thiết bị, IP, thời gian hoạt động cuối) để hiển thị đầy đủ trên giao diện quản lý; khi thực hiện 'logout all', thực hiện xóa toàn bộ tập session/token gắn với `userId` đó hoặc tăng bộ đếm `sessionVersion` toàn cục của tài khoản để vô hiệu hóa đồng loạt mọi phiên cũ."
+        knowledge: "Hệ thống đa kênh (web + mobile) thường lưu phiên ở nhiều bảng hoặc kho tách biệt dẫn đến việc giao diện và cơ chế thu hồi bỏ sót thiết bị phụ. Quản lý tập trung vòng đời phiên theo `userId` và hỗ trợ global revocation signal đảm bảo người dùng kiểm soát được mọi điểm truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một chính sách chỉ cho phép một session hoạt động tại một thời điểm nhưng hai request đăng nhập đồng thời cùng vượt qua bước kiểm tra rồi tạo hai phiên; hãy phân tích race condition và tính nguyên tử của kiểm soát concurrent session."
+        resolve: "Thực thi giới hạn số phiên đồng thời bằng thao tác nguyên tử ở tầng dữ liệu: sử dụng giao dịch cơ sở dữ liệu với mức cô lập phù hợp/khóa hàng theo `userId`, hoặc dùng script nguyên tử trên session store (như Lua script trong Redis / atomic Compare-And-Swap) để đếm, thu hồi phiên cũ nhất và chèn phiên mới trong một bước không thể xen ngang."
+        knowledge: "Mô hình kiểm tra số phiên rồi mới tạo (check-then-insert) bị lỗi TOCTOU race condition khi hai yêu cầu đăng nhập chạy song song trên các worker khác nhau. Chỉ tính nguyên tử (atomicity) hoặc cơ chế khóa phân tán theo danh tính người dùng mới đảm bảo chính sách giới hạn phiên đồng thời luôn đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thời hạn phiên (Idle/Absolute Timeout), đồng bộ thời gian và thu hồi theo trạng thái"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng có idle timeout 30 phút nhưng background polling liên tục cập nhật last-access time dù người dùng đã rời máy; phiên nhạy cảm vẫn sống nhiều ngày, hãy đánh giá định nghĩa hoạt động và cơ chế timeout."
+        resolve: "Phân tách các request tương tác thực của người dùng (user-initiated actions) khỏi polling/heartbeat nền; chỉ cập nhật `lastActiveAt` cho các request tương tác chủ động hoặc gắn route/cờ riêng để yêu cầu nền chỉ đọc trạng thái mà không gia hạn idle timeout, đồng thời kết hợp `absoluteTimeout` cứng và cảnh báo đếm ngược trên UI."
+        knowledge: "Idle timeout đo khoảng thời gian người dùng ngừng thao tác thực sự; nếu các yêu cầu tự động chạy ngầm (auto-refresh, telemetry, keep-alive polling) vẫn reset bộ đếm idle thì cơ chế tự ngắt khi bỏ quên máy bị vô hiệu hóa hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống chỉ đặt idle timeout mà không có absolute lifetime; thiết bị dùng chung giữ phiên hoạt động qua các request tự động trong nhiều tuần, hãy phân tích giới hạn của idle timeout và thời hạn tối đa."
+        resolve: "Luôn cấu hình đồng thời cả `idleTimeout` (ví dụ 15–30 phút tùy mức nhạy cảm) và `absoluteTimeout` tối đa (ví dụ 8–12 giờ hoặc ngắn hơn với tài khoản đặc quyền), buộc người dùng tái xác thực ngay khi chạm bất kỳ ngưỡng nào xảy ra trước."
+        knowledge: "Idle timeout đơn lẻ không giới hạn được tổng tuổi thọ phiên khi có lưu lượng đều đặn hoặc script tự động giữ kết nối; absolute lifetime đóng vai trò trần thời gian cứng để giới hạn cửa sổ khai thác nếu session ID từng bị rò rỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng có absolute timeout 12 giờ nhưng không thu hồi phiên khi tài khoản bị khóa; session đã cấp trước đó tiếp tục được sử dụng đến hết hạn, hãy đánh giá liên kết trạng thái tài khoản với session validity."
+        resolve: "Gắn vòng đời phiên với trạng thái tài khoản (`ACTIVE`, `LOCKED`, `DISABLED`): khi tài khoản bị khóa hoặc vô hiệu hóa, thu hồi ngay toàn bộ phiên đang hoạt động trên session store và kiểm tra trạng thái tài khoản (hoặc `accountStatusVersion` cache ngắn) trong luồng xác thực mỗi request."
+        knowledge: "Tính hợp lệ của phiên không chỉ phụ thuộc vào thời hạn khi cấp phát mà phải liên kết liên tục với trạng thái sống của danh tính gốc. Chỉ kiểm tra trạng thái khóa tại thời điểm đăng nhập sẽ để phiên cũ tiếp tục hoạt động suốt phần `absoluteTimeout` còn lại sau khi tài khoản đã bị vô hiệu hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một session store ghi nhận thời gian truy cập cuối trên nhiều node nhưng đồng hồ các node lệch nhau; một số phiên hết hạn sớm còn một số tồn tại lâu hơn chính sách, hãy phân tích đồng bộ thời gian và nguồn thời gian chuẩn."
+        resolve: "Đồng bộ đồng hồ trên mọi node ứng dụng bằng NTP tin cậy kèm cảnh báo độ lệch (clock drift alerting), đồng thời ủy thác tính toán thời gian hết hạn cho một nguồn thời gian chuẩn thống nhất tại chính tầng session store (như cơ chế TTL của kho lưu trữ hoặc `CURRENT_TIMESTAMP` của cơ sở dữ liệu trung tâm) thay vì dùng đồng hồ cục bộ của từng node web."
+        knowledge: "Trong kiến trúc đa node, đồng hồ hệ thống giữa các máy chủ có thể trôi lệch không đều, làm phép so sánh `now - lastAccessed > idleTimeout` cho kết quả sai lệch. Tập trung mốc thời gian vào một nguồn chuẩn (single source of truth) loại bỏ sự bất nhất quán về thời hạn giữa các node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng xóa session khi người dùng đổi mật khẩu nhưng không xử lý các phiên đang lưu ở replica chậm; attacker tiếp tục dùng một phiên cũ tại vùng khác, hãy đánh giá tính nhất quán và độ trễ thu hồi."
+        resolve: "Sử dụng đọc nhất quán mạnh (strong consistency read từ primary hoặc kho trạng thái tập trung) cho bước kiểm tra hiệu lực phiên, phát tín hiệu xóa/vô hiệu hóa tới mọi vùng (multi-region invalidation) ngay khi đổi mật khẩu, và bổ sung kiểm tra `sessionVersion` hoặc mốc `passwordChangedAt` để từ chối mọi phiên cũ nếu dữ liệu replica chưa kịp đồng bộ."
+        knowledge: "Mô hình sao chép bất đồng bộ (eventual consistency) giữa primary và read replica tạo ra khoảng trễ thu hồi (revocation lag): trong cửa sổ trễ đó, yêu cầu định tuyến vào replica chậm vẫn thấy phiên chưa bị xóa và cho phép attacker tiếp tục truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Lưu trữ phiên phân tán, bảo mật Session Store và Cookie tự chứa"
+    cases:
+      - index: 0
+        situation: "Một cụm web dùng sticky session để giữ người dùng ở cùng node; node bị lỗi và người dùng được chuyển sang node khác nhưng session không được chia sẻ hoặc phục hồi, hãy phân tích trade-off giữa affinity và availability."
+        resolve: "Chuyển trạng thái phiên từ bộ nhớ cục bộ của từng node sang session store phân tán có độ sẵn sàng cao (shared session store) để mọi node đều phục vụ được request mà không phụ thuộc node cũ; nếu vẫn bật session affinity để tận dụng cache cục bộ, vẫn phải đồng bộ trạng thái phiên ra kho chung làm nguồn chuẩn để chuyển mạch không mất phiên."
+        knowledge: "Sticky session gắn chặt tính liên tục phiên vào một thực thể máy chủ đơn lẻ: khi node gặp sự cố, nâng cấp hoặc thu hẹp cụm, toàn bộ phiên trên node đó bị mất, làm giảm tính sẵn sàng và gây lệch tải. Tách trạng thái ra khỏi tầng xử lý (stateless app tier + shared store) giải quyết đồng thời khả năng mở rộng và chịu lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống lưu session trong Redis nhưng các dịch vụ dùng chung key prefix và không tách namespace; một job nền ghi đè key trùng với session ID, hãy đánh giá cô lập namespace và quyền truy cập session store."
+        resolve: "Cô lập session store bằng database/cluster riêng hoặc bắt buộc prefix namespace tách biệt hoàn toàn (ví dụ `auth:sess:<id>`), áp dụng kiểm soát truy cập theo tài khoản dịch vụ/ACL để chỉ dịch vụ xác thực mới có quyền đọc/ghi vào vùng key phiên, và nghiêm cấm job nền hay dịch vụ nghiệp vụ truy cập trực tiếp không gian key của session."
+        knowledge: "Dùng chung không gian khóa phẳng không có phân tách namespace và ACL dễ gây xung đột ghi đè dữ liệu (key collision) hoặc cho phép một dịch vụ ít tin cậy tự ý sửa đổi, giả mạo trạng thái phiên của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một session store phân tán không bật mã hóa đường truyền và kiểm soát truy cập theo workload; một workload nội bộ bị xâm nhập có thể đọc session của nhiều người dùng, hãy phân tích bảo vệ dữ liệu session ở trạng thái lưu trữ và truyền tải."
+        resolve: "Bật bắt buộc TLS/mTLS cho toàn bộ kết nối tới session store, cấu hình xác thực theo từng workload với quyền tối thiểu (least privilege), bật mã hóa lúc lưu (encryption at rest) và cô lập phân vùng mạng. Đồng thời chỉ lưu định danh tối thiểu cần thiết trong session store và tránh chứa bí mật dư thừa."
+        knowledge: "Trong mô hình Zero Trust, mạng nội bộ hoặc cụm container dùng chung không phải vùng an toàn mặc định: một workload phụ bị xâm nhập có thể thực hiện di chuyển ngang (lateral movement) để đọc toàn bộ dữ liệu phiên nếu kho lưu trữ thiếu mã hóa đường truyền và xác thực truy cập theo dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm vận hành ghi nguyên cookie session vào access log để tiện debug; log được chuyển tới nền tảng phân tích có nhiều người truy cập, hãy đánh giá nguy cơ lộ session secret và yêu cầu redaction."
+        resolve: "Cấu hình log redaction/masking tại reverse proxy, API gateway và tầng ứng dụng để cắt bỏ hoặc che hoàn toàn giá trị header `Cookie`, `Set-Cookie` và `Authorization` trước khi ghi ra log; chỉ ghi một mã tham chiếu an toàn hoặc hash một chiều rút gọn của phiên để đối chiếu lỗi, và dọn sạch các bản log cũ đã chứa dữ liệu nhạy cảm."
+        knowledge: "Hệ thống log tập trung thường có phạm vi truy cập rộng và thời gian lưu trữ dài hơn vòng đời phiên. Ghi nguyên văn cookie phiên vào log biến hạ tầng giám sát thành kênh rò rỉ bearer secret cho người xem log hoặc kẻ tấn công xâm nhập kho log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống dùng cookie chứa toàn bộ session state đã ký nhưng không mã hóa; thông tin cá nhân và quyền người dùng có thể đọc được dù không sửa được, hãy phân tích khác biệt giữa integrity protection và confidentiality."
+        resolve: "Không đưa dữ liệu cá nhân (PII) hay thông tin phân quyền nhạy cảm vào cookie tự chứa nếu chỉ áp dụng chữ ký số/MAC; chuyển sang mã hóa xác thực (authenticated encryption như AEAD/JWE) để bảo vệ cả tính bí mật lẫn toàn vẹn, hoặc tối ưu hơn là chuyển sang opaque session ID chỉ làm khóa tra cứu dữ liệu lưu trên server."
+        knowledge: "Chữ ký hoặc HMAC chỉ bảo đảm tính toàn vẹn và nguồn gốc (integrity & authenticity — ngăn sửa đổi trái phép) chứ không bảo đảm tính bí mật (confidentiality — bất kỳ ai có cookie đều giải mã Base64 đọc được nội dung). Nhầm lẫn hai thuộc tính mật mã này dẫn đến rò rỉ dữ liệu người dùng và cấu trúc quyền qua client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một cookie session tự chứa được mã hóa và ký bằng khóa dùng chung; một node vẫn dùng khóa cũ sau rotation và chấp nhận cookie đã bị thu hồi, hãy đánh giá key versioning, rotation và revocation."
+        resolve: "Gắn trường định danh phiên bản khóa (`kid`) vào cookie tự chứa, triển khai quy trình xoay khóa có giai đoạn chuyển tiếp ngắn rồi gỡ bỏ khóa cũ đồng loạt trên mọi node có kiểm tra đồng bộ, và kết hợp một danh sách thu hồi nhẹ hoặc `sessionVersion` phía server để có thể hủy ngay các cookie tự chứa khi logout hoặc nghi lộ trước hạn."
+        knowledge: "Cookie tự chứa (stateless) vốn đánh đổi khả năng thu hồi tức thì lấy việc không cần tra cứu DB ở mỗi request; nếu thiếu quản lý `kid` đồng bộ và cơ chế revocation bổ trợ, khóa cũ còn tồn tại trên một node sẽ khiến cookie đã thu hồi hoặc bị lộ tiếp tục hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giới hạn cấp phát, Refresh Concurrency, Step-Up Auth và Device Trust"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dùng session ID ngắn hạn nhưng không giới hạn số session được tạo từ một tài khoản; bot liên tục đăng nhập và làm đầy session store, hãy phân tích nguy cơ resource exhaustion và giới hạn cấp phát."
+        resolve: "Áp dụng rate limiting trên endpoint đăng nhập và cấp phiên theo tài khoản lẫn nguồn IP, đặt trần số phiên hoạt động tối đa cho mỗi tài khoản (kèm tự động hủy phiên cũ nhất hoặc từ chối khi vượt ngưỡng), không tạo bản ghi trong session store cho truy cập ẩn danh chưa xác thực và áp đặt TTL tự dọn dẹp cho mọi phiên."
+        knowledge: "Nếu việc cấp phát bản ghi session không bị giới hạn theo tài khoản và tốc độ gọi, kẻ tấn công có thể tự động hóa tạo hàng loạt phiên hợp lệ để làm cạn kiệt bộ nhớ hoặc dung lượng lưu trữ của session store (resource exhaustion DoS), ảnh hưởng tới toàn bộ người dùng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint session refresh chấp nhận cookie cũ sau khi đã phát hành cookie mới; hai request song song tạo ra hai session chain khác nhau và một chain không thể thu hồi, hãy phân tích rotation concurrency và token family tracking."
+        resolve: "Áp dụng token family tracking kết hợp thao tác rotation một lần nguyên tử: gắn mọi refresh cookie cùng một chuỗi đăng nhập vào chung `familyId`, đánh dấu cookie cũ đã dùng ngay khi xoay sang cookie mới; nếu cookie cũ bị gửi lại ngoài một cửa sổ ân hạn rất ngắn (chỉ vài giây để dung thứ race hợp lệ của cùng tab nếu cần), coi là dấu hiệu tái sử dụng (reuse detection) và thu hồi toàn bộ `familyId`."
+        knowledge: "Khi hai request refresh chạy song song hoặc attacker gửi lại cookie cũ sau khi người dùng đã xoay vòng, việc không theo dõi chuỗi họ token sẽ tạo ra nhiều nhánh phiên sống độc lập khiến thao tác logout trên nhánh này không tắt được nhánh kia. Reuse detection trên toàn bộ token family chặn đứng hành vi nhân bản phiên ngầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống tự động gia hạn session mỗi khi người dùng mở trang nhưng không yêu cầu xác thực lại trước khi đổi email hoặc thông tin thanh toán; attacker chiếm phiên có thể thực hiện thao tác nhạy cảm, hãy đánh giá step-up authentication."
+        resolve: "Áp dụng step-up authentication cho mọi thao tác có mức độ rủi ro cao (đổi email, đổi mật khẩu, thay đổi MFA, cập nhật thông tin thanh toán): kiểm tra dấu thời gian xác thực gốc gần nhất (`authTime`) và buộc người dùng nhập lại mật khẩu/MFA/passkey nếu `authTime` vượt ngưỡng ngắn (ví dụ 5–10 phút), bất kể phiên vẫn đang được gia hạn trượt."
+        knowledge: "Cơ chế tự gia hạn phiên (sliding expiration) cho phép một phiên bị đánh cắp tiếp tục kéo dài miễn là có tương tác. Step-up authentication ràng buộc thao tác nhạy cảm với bằng chứng xác thực mới (fresh authentication) thay vì chỉ dựa vào trạng thái đăng nhập kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tài khoản quản trị có session kéo dài 24 giờ và không yêu cầu xác minh lại khi thay đổi quyền người dùng; hãy phân tích chính sách session lifetime và re-authentication theo độ nhạy thao tác."
+        resolve: "Thiết lập chính sách thời hạn phiên phân tầng theo mức đặc quyền: giảm đáng kể `idleTimeout` (10–15 phút) và `absoluteTimeout` (1–4 giờ) cho tài khoản quản trị, vô hiệu hóa remember-me cho vai trò quản trị, và bắt buộc re-authentication/MFA trước khi thực hiện thao tác thay đổi quyền, cấu hình bảo mật hoặc xóa dữ liệu trọng yếu."
+        knowledge: "Thiệt hại tiềm tàng nếu một phiên quản trị bị chiếm quyền lớn hơn nhiều so với tài khoản người dùng phổ thông. Kết hợp rút ngắn vòng đời phiên đặc quyền và yêu cầu xác thực lại theo độ nhạy thao tác tuân thủ nguyên tắc kiểm soát rủi ro tương xứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một thiết bị được đánh dấu trusted sau lần đăng nhập đầu tiên bằng cookie dài hạn; cookie bị sao chép sang máy khác và bỏ qua MFA ở lần đăng nhập sau, hãy đánh giá device trust token và khả năng ràng buộc thiết bị."
+        resolve: "Không dựa hoàn toàn vào một cookie dài hạn thuần túy để miễn MFA vĩnh viễn: giới hạn thời hạn hiệu lực của trạng thái thiết bị tin cậy, gắn device token với đánh giá ngữ cảnh/bất thường (IP/ASN, đặc tính môi trường) để tự động kích hoạt lại MFA khi thay đổi đáng kể, cho phép người dùng xem và thu hồi các thiết bị tin cậy, và ưu tiên nâng cấp lên ràng buộc khóa phần cứng không thể sao chép (như passkey/WebAuthn hoặc device-bound credentials)."
+        knowledge: "Một cookie đánh dấu 'trusted device' bản chất vẫn là bearer token dạng tệp có thể sao chép sang máy khác. Ràng buộc thiết bị thực sự chỉ đạt được khi bí mật xác thực gắn với khóa riêng không thể xuất khỏi phần cứng thiết bị, còn ở mức cookie trình duyệt thì chỉ nên xem là tín hiệu giảm ma sát có kiểm soát rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Ràng buộc phiên (Binding), Proxy/TLS nội bộ và cô lập Cache"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dùng fingerprint trình duyệt và địa chỉ IP để ràng buộc session; người dùng di chuyển qua mạng di động thường xuyên bị logout, trong khi attacker cùng NAT vẫn giữ được phiên, hãy đánh giá độ tin cậy của tín hiệu binding."
+        resolve: "Tránh ràng buộc cứng tuyệt đối theo IP đầy đủ gây ngắt phiên oan cho người dùng di động; thay vào đó sử dụng các tín hiệu này trong mô hình chấm điểm rủi ro (risk-based authentication): chỉ yêu cầu step-up MFA khi có thay đổi bất thường (ví dụ đổi đồng thời ASN/quốc gia và đặc điểm trình duyệt) thay vì cắt phiên ngay khi đổi IP. Không coi việc trùng IP cùng mạng NAT là bằng chứng cùng một thiết bị."
+        knowledge: "Địa chỉ IP và fingerprint trình duyệt có độ ổn định thấp và không có tính duy nhất tuyệt đối: mạng 4G/5G đổi IP liên tục khi chuyển trạm, trong khi hàng trăm người dùng sau cùng một cổng NAT doanh nghiệp hay Wi-Fi công cộng chia sẻ chung một IP công cộng. Ràng buộc cứng theo tín hiệu yếu vừa làm giảm khả dụng vừa tạo cảm giác an toàn giả tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ phát hiện user-agent thay đổi thì tự động chặn session nhưng không phân biệt cập nhật trình duyệt hợp lệ với hành vi bất thường; người dùng bị khóa phiên liên tục, hãy phân tích session anomaly detection và false positive."
+        resolve: "Khi dùng `User-Agent` cho phát hiện bất thường phiên, không so khớp chuỗi nguyên văn bao gồm số bản vá chi tiết của trình duyệt; chuẩn hóa tách lấy họ trình duyệt và hệ điều hành ở mức thô, kết hợp cùng các tín hiệu bổ trợ khác (IP/ASN, hành vi, thời gian) và phản ứng bằng thách thức xác thực lại (step-up challenge) thay vì tự động khóa cứng phiên."
+        knowledge: "Các trình duyệt hiện đại tự động nâng cấp phiên bản thường xuyên làm thay đổi số version trong chuỗi `User-Agent` ngay giữa phiên làm việc, hoặc ẩn chi tiết qua cơ chế User-Agent reduction. Quy tắc phát hiện thiếu dung sai đối với thay đổi tự nhiên tạo tỷ lệ dương tính giả (false positive) cao và ảnh hưởng nặng tới trải nghiệm người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một reverse proxy kết thúc TLS nhưng gửi cookie phiên qua HTTP tới backend trên mạng dùng chung; nhóm vận hành cho rằng traffic nội bộ luôn an toàn, hãy đánh giá bảo vệ hop nội bộ và trust boundary."
+        resolve: "Bật mã hóa đầu cuối cho hop nội bộ (HTTPS/mTLS) từ reverse proxy/load balancer tới các máy chủ backend, kết hợp chính sách mạng cô lập (network segmentation) và xác thực danh tính proxy qua chứng chỉ mTLS để thiết lập ranh giới tin cậy rõ ràng."
+        knowledge: "Trên hạ tầng đám mây hoặc mạng dùng chung, giả định mạng nội bộ mặc định an toàn trái với nguyên tắc Zero Trust và phòng thủ theo chiều sâu. Khi proxy gỡ TLS và chuyển tiếp HTTP thuần, cookie phiên và dữ liệu nhạy cảm bị phơi bày ở dạng bản rõ trước nguy cơ nghe lén nội bộ hoặc di chuyển ngang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một load balancer không cấu hình đúng forwarded scheme nên ứng dụng phát hành cookie không có Secure dù người dùng truy cập HTTPS; hãy phân tích ảnh hưởng của proxy headers đến cookie security."
+        resolve: "Cấu hình load balancer gửi chính xác header `X-Forwarded-Proto: https` (hoặc `Forwarded: proto=https`) và cấu hình ứng dụng chỉ tin header chuyển tiếp từ dải IP/mTLS của trusted proxy (loại bỏ giá trị giả từ client ngoài). Tốt nhất là ép buộc thuộc tính `Secure` mặc định cho mọi cookie phiên trên môi trường production bất kể giao thức của hop nội bộ."
+        knowledge: "Nhiều ứng dụng tự động quyết định có gắn cờ `Secure` hay không dựa trên giao thức của request đến trực tiếp (vốn là HTTP sau khi proxy terminate TLS). Nếu proxy metadata bị thiếu hoặc sai lệch, ứng dụng phát hành cookie phiên thiếu `Secure`, làm mở cửa sổ nghe lén trên kết nối HTTP ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng chạy sau nhiều domain alias và phát hành cookie cùng tên với Domain không nhất quán; trình duyệt gửi nhiều cookie trùng tên khiến backend chọn nhầm session, hãy phân tích cookie scope và parsing ambiguity."
+        resolve: "Chuẩn hóa về một canonical domain duy nhất (redirect toàn bộ alias về domain chính), chỉ phát hành host-only cookie (tốt nhất dùng tiền tố `__Host-`) với tên nhất quán, phát lệnh xóa các cookie cũ có `Domain` rộng trong lúc chuyển đổi, và kiểm tra tại backend để từ chối hoặc xử lý dứt khoát khi nhận nhiều cookie trùng tên trong cùng header `Cookie`."
+        knowledge: "Khi tồn tại đồng thời nhiều cookie trùng tên nhưng khác `Domain` hoặc `Path`, trình duyệt gửi tất cả các cặp đó trong header `Cookie` mà không kèm metadata scope. Backend khác nhau có thể chọn bản ghi đầu hoặc cuối (cookie parsing ambiguity), tạo lỗ hổng cookie shadowing và session fixation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một trang dùng cache CDN cho response cá nhân nhưng cache key không xét cookie hoặc trạng thái xác thực; nội dung của người dùng trước được trả cho người dùng sau, hãy đánh giá cache-control và cách cô lập response có session."
+        resolve: "Gắn bắt buộc header `Cache-Control: private, no-store` (hoặc `no-cache, no-store, must-revalidate`) cho mọi phản hồi mang dữ liệu gắn với phiên hoặc chứa `Set-Cookie`, cấu hình CDN mặc định bỏ qua cache (bypass cache) khi request có cookie phiên hoặc response không cho phép lưu ở shared cache, và tách biệt rõ đường dẫn tài nguyên tĩnh công khai khỏi endpoint cá nhân hóa."
+        knowledge: "CDN và reverse proxy cache dùng chung phục vụ nhiều người dùng: nếu cache key chỉ dựa theo URL mà thiếu kiểm soát `Cache-Control`, dữ liệu riêng tư (hoặc cookie phiên trong `Set-Cookie`) của một người sẽ bị lưu và trả cho người khác (web cache deception/leakage). Không nên chỉ dựa vào `Vary: Cookie` cho dữ liệu nhạy cảm vì dễ cấu hình sai và làm phân mảnh cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Single Logout (SSO), Cô lập Tenant, đồng bộ quyền và khôi phục dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng SSO đăng xuất khỏi service provider nhưng session tại identity provider vẫn còn; người dùng mở ứng dụng khác và được đăng nhập lại tự động, hãy phân tích khác biệt giữa local logout và single logout."
+        resolve: "Triển khai đầy đủ Single Logout (SLO) theo giao thức SSO (như OIDC RP-Initiated Logout / SAML SLO) để khi người dùng đăng xuất toàn cục, ứng dụng không chỉ hủy phiên cục bộ mà còn chuyển hướng hoặc thông báo chấm dứt phiên tại Identity Provider (IdP) và các ứng dụng liên kết. Nếu hỗ trợ tùy chọn thoát cục bộ riêng, tách rõ nhãn trên UI và truyền `prompt=login` cho lần đăng nhập lại để tránh tự động silent SSO."
+        knowledge: "Trong kiến trúc SSO, phiên tại Service Provider (local session) và phiên tại IdP (global SSO session) tồn tại độc lập. Chỉ thực hiện local logout không chấm dứt trạng thái đã xác thực tại IdP, nên bất kỳ ứng dụng nào gửi yêu cầu xác thực mới đều nhận được phiên mới tự động mà không cần hỏi mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống hỗ trợ SSO qua nhiều ứng dụng nhưng front-channel logout bị chặn bởi chính sách third-party cookie của trình duyệt; một số relying party vẫn giữ session, hãy đánh giá độ tin cậy của cơ chế logout liên miền."
+        resolve: "Sử dụng cơ chế back-channel logout (IdP gửi yêu cầu server-to-server trực tiếp tới từng relying party để thu hồi phiên trong kho lưu trữ) làm kênh chính thay cho front-channel logout qua iframe/image tag; kết hợp đặt thời hạn phiên cục bộ ngắn ở từng ứng dụng để giới hạn rủi ro nếu một node tạm thời mất kết nối lúc nhận thông báo logout."
+        knowledge: "Front-channel logout dựa vào trình duyệt tải các URL logout của ứng dụng vệ tinh trong iframe ẩn kèm cookie bên thứ ba. Khi các trình duyệt hiện đại chặn third-party cookies và áp dụng Storage Partitioning, request logout không mang theo cookie phiên khiến việc đăng xuất liên miền âm thầm thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức triển khai back-channel logout nhưng endpoint nhận thông báo không xác minh issuer, audience hoặc session identifier; attacker gửi thông báo giả để đăng xuất hàng loạt người dùng, hãy phân tích xác thực thông điệp logout."
+        resolve: "Tại endpoint tiếp nhận back-channel logout, bắt buộc xác minh chữ ký mật mã của logout token bằng khóa công khai tin cậy của IdP, kiểm tra khớp đúng `iss` (issuer), `aud` (audience của chính ứng dụng), thời hạn token (`exp`/`iat`), sự kiện logout chuẩn, và chỉ thu hồi đúng phiên khớp `sid`/`sub` hợp lệ; từ chối mọi yêu cầu thiếu hoặc sai bất kỳ trường xác thực nào."
+        knowledge: "Back-channel logout là giao tiếp máy-với-máy không có cookie người dùng đi kèm; nếu endpoint không xác thực chữ ký và ngữ cảnh `iss`/`aud` của thông điệp, kẻ tấn công có thể giả mạo request hoặc tái sử dụng token từ ứng dụng khác để kích hoạt đăng xuất hàng loạt (logout denial-of-service)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một session được tạo tại tenant A nhưng cookie domain dùng chung cho nhiều tenant; người dùng chuyển sang tenant B và backend vô tình nạp session cũ với quyền tenant A, hãy đánh giá tenant binding trong session context."
+        resolve: "Tách biệt các tenant trên các hostname/subdomain riêng với cookie host-only (`__Host-`) thay vì dùng chung cookie domain cha, đồng thời lưu cố định `tenantId` vào dữ liệu session phía server và bắt buộc đối chiếu `session.tenantId == requestTenantId` ở mọi request; nếu lệch tenant thì từ chối ngay và yêu cầu xác thực đúng ngữ cảnh tenant."
+        knowledge: "Trong hệ thống đa khách thuê (multi-tenant), ranh giới cô lập dữ liệu phụ thuộc vào việc gắn chặt phiên với một tenant cụ thể. Dùng chung cookie domain rộng hoặc thiếu kiểm tra tenant binding ở backend dẫn tới lỗi cross-tenant session leakage và lạm dụng quyền giữa các tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng cho phép người dùng đổi mật khẩu nhưng session hiện tại vẫn giữ role và permission cũ đã bị thu hồi; cache session không đồng bộ với nguồn phân quyền, hãy phân tích cập nhật authorization state trong vòng đời phiên."
+        resolve: "Không đóng băng tập quyền trong cache session suốt vòng đời phiên: lưu kèm `authzVersion` (tăng mỗi khi quyền hoặc mật khẩu thay đổi) để phát hiện sai lệch ở mỗi request và nạp lại quyền mới từ nguồn phân quyền chuẩn, hoặc xóa/cập nhật ngay mọi bản ghi session liên quan khi sự kiện đổi mật khẩu/thu hồi quyền xảy ra, đồng thời rút ngắn TTL cache phân quyền."
+        knowledge: "Phiên xác thực (authentication) và trạng thái phân quyền (authorization) thay đổi theo nhịp độ khác nhau: nếu chỉ nạp quyền một lần lúc đăng nhập và giữ nguyên trong session cache, người dùng bị tước quyền hoặc đổi mật khẩu vẫn duy trì đặc quyền cũ đến khi phiên hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một session hết hạn ở backend nhưng trình duyệt vẫn giữ cookie và tiếp tục gửi request; API trả lỗi không nhất quán giữa các node và frontend tự động retry, hãy đánh giá xử lý expired session và phản hồi thống nhất."
+        resolve: "Chuẩn hóa một hợp đồng lỗi duy nhất trên toàn bộ API gateway và các backend node khi phiên hết hạn: trả về đúng mã `401 Unauthorized` kèm mã lỗi ngữ nghĩa rõ ràng (ví dụ `SESSION_EXPIRED`) và header `Set-Cookie` xóa cookie hết hạn; phía frontend bắt mã lỗi này để chuyển hướng đăng nhập hoặc thực hiện tối đa một lần refresh đồng bộ (single-flight) thay vì tự động retry vô hạn."
+        knowledge: "Phản hồi thiếu nhất quán (`401`, `403`, `302` trả về HTML, hoặc `500`) làm tầng client không phân biệt được phiên đã chết với lỗi hạ tầng tạm thời, gây ra vòng lặp retry (retry storm) làm tăng tải vô ích và treo trải nghiệm người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng khôi phục session từ backup sau sự cố database; các session đã logout trước thời điểm backup lại trở nên hợp lệ, hãy phân tích nguy cơ resurrection của session và trạng thái thu hồi."
+        resolve: "Tách dữ liệu phiên ngắn hạn khỏi bản sao lưu cơ sở dữ liệu nghiệp vụ hoặc xóa sạch bảng session sau khi khôi phục snapshot cũ; nếu cần duy trì kiểm soát chặt, lưu mốc `minValidIssuedAt` (hoặc xoay khóa ký phiên) cao hơn thời điểm khôi phục sự cố để từ chối đồng loạt mọi phiên từng cấp trước sự cố và yêu cầu người dùng đăng nhập lại."
+        knowledge: "Khôi phục database từ bản sao lưu quá khứ đưa trạng thái bảng phiên quay ngược thời gian, làm sống lại các phiên đã đăng xuất hoặc đã bị thu hồi sau thời điểm chụp backup (session resurrection). Áp dụng epoch/timestamp tối thiểu toàn cục đảm bảo các phiên cũ không bao giờ được phục sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Giám sát bất thường, Impersonation, Kênh Realtime và tính nhất quán xác thực"
+    cases:
+      - index: 0
+        situation: "Một session ID bị lộ qua screenshot hỗ trợ kỹ thuật và được attacker sử dụng trước khi người dùng đăng xuất; hệ thống không có cơ chế phát hiện cùng session hoạt động từ hai vị trí bất thường, hãy đánh giá detection và response."
+        resolve: "Triển khai cơ chế phát hiện bất thường phiên theo thời gian thực (theo dõi chuyển dịch địa lý bất khả thi — impossible travel, thay đổi ASN đột ngột hoặc cùng `sessionId` xuất hiện đồng thời từ hai ngữ cảnh thiết bị/IP khác biệt), tự động thu hồi phiên hoặc kích hoạt step-up challenge kèm cảnh báo bảo mật tới chủ tài khoản, đồng thời che giấu thông tin cookie/token khỏi công cụ hỗ trợ và ảnh chụp chẩn đoán."
+        knowledge: "Khi bí mật phiên bị lộ qua kênh ngoài băng (screenshot, clipboard, log), phiên hợp lệ và phiên của kẻ tấn công cùng hoạt động song song với một định danh duy nhất. Hệ thống thiếu phát hiện bất thường và phản ứng tự động sẽ không thể ngăn chặn cho đến khi phiên tự hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức cho phép support impersonate người dùng để xử lý ticket; phiên impersonation không hiển thị rõ, không giới hạn thời gian và không ghi audit riêng, hãy phân tích kiểm soát và khả năng truy vết."
+        resolve: "Xây dựng phiên impersonation tách biệt hoàn toàn với phiên thường: yêu cầu gắn mã ticket/phê duyệt trước khi bắt đầu, áp đặt thời hạn sống ngắn cứng (ví dụ 15–30 phút), chặn các thao tác nhạy cảm (đổi mật khẩu, chỉnh sửa MFA, quản lý khóa), hiển thị banner nhận diện rõ trên giao diện và ghi audit log bất biến đầy đủ cặp `(actorId, targetUserId, ticketId, timestamp, actions)`."
+        knowledge: "Impersonation tạo ra rủi ro lạm dụng đặc quyền nội bộ (insider threat) và làm mờ trách nhiệm hành động nếu không tách biệt chủ thể thực thi (`actor`) khỏi tài khoản mục tiêu (`subject`). Giới hạn phạm vi, thời gian và truy vết đầy đủ là điều kiện bắt buộc để bảo đảm accountability."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng sử dụng remember-me cookie có thời hạn nhiều tháng và không xoay token sau mỗi lần sử dụng; cookie bị đánh cắp cho phép attacker tiếp tục tạo session mới, hãy đánh giá persistent login credential và rotation."
+        resolve: "Tách remember-me thành một token ngẫu nhiên dài lưu dạng băm (hash) phía server, bắt buộc xoay vòng dùng một lần (single-use rotation: hủy token cũ và cấp token mới ngay mỗi lần dùng để tái tạo phiên), theo dõi `familyId` để hủy toàn bộ chuỗi nếu phát hiện token cũ bị dùng lại, và giới hạn phiên khôi phục từ remember-me không được thực hiện thao tác nhạy cảm nếu chưa xác thực lại."
+        knowledge: "Persistent login cookie dạng tĩnh có cửa sổ rủi ro kéo dài hàng tháng nếu bị sao chép từ máy người dùng. Single-use rotation kết hợp reuse detection thu hẹp cơ hội khai thác về một lần dùng duy nhất và tự động vô hiệu hóa chuỗi token khi phát hiện xung đột giữa nạn nhân và kẻ trộm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một người dùng mở phiên trên máy tính công cộng rồi chỉ đóng tab thay vì logout; browser giữ cookie và người dùng tiếp theo truy cập lại tài khoản, hãy phân tích hành vi phiên trên thiết bị dùng chung và yêu cầu UX bảo mật."
+        resolve: "Cung cấp tùy chọn 'Thiết bị công cộng/dùng chung' ngay tại màn hình đăng nhập để tắt remember-me, ép thời hạn idle timeout ngắn (ví dụ 5–10 phút) và chỉ phát hành cookie không lưu lâu; đồng thời thiết kế nút đăng xuất dễ thấy, cảnh báo người dùng đóng toàn bộ trình duyệt/xóa phiên sau khi dùng và cung cấp chức năng thu hồi phiên từ xa trên thiết bị khác."
+        knowledge: "Đóng một tab không làm trình duyệt xóa session cookie khi tiến trình hoặc cửa sổ khác của trình duyệt vẫn đang chạy (hoặc khi bật khôi phục phiên trình duyệt). Bảo mật trên máy dùng chung cần kết hợp giới hạn vòng đời ngắn theo ngữ cảnh thiết bị và thiết kế UX khuyến khích đăng xuất chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng đặt session cookie với SameSite=Strict nên luồng đăng nhập từ identity provider quay về không nhận được trạng thái giao dịch ban đầu; nhóm phát triển định bỏ SameSite cho toàn bộ cookie, hãy đánh giá cách giới hạn ngoại lệ theo cookie và luồng."
+        resolve: "Không tắt `SameSite` trên toàn bộ cookie; hạ cookie phiên chính xuống `SameSite=Lax` (vẫn gửi được trong điều hướng `GET` quay về từ IdP trong khi vẫn chặn cross-site `POST`), hoặc nếu cần giữ cookie phiên chính là `SameSite=Strict`, tách riêng một cookie trạng thái giao dịch đăng nhập ngắn hạn (`SameSite=Lax`, TTL vài phút) chỉ dùng để đối chiếu callback rồi thiết lập cookie phiên `Strict` sau khi đăng nhập xong."
+        knowledge: "`SameSite=Strict` chặn gửi cookie ngay cả ở lần chuyển hướng đầu tiên từ domain ngoài (như IdP redirect về callback URL), làm gãy luồng SSO/OAuth. Cô lập ngoại lệ `SameSite` chỉ cho cookie giao dịch tạm thời hoặc dùng `SameSite=Lax` giữ nguyên được lớp bảo vệ CSRF cho phiên chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống chỉ thu hồi session trong database chính nhưng không xóa cache CDN, API gateway và WebSocket connection đã xác thực; người dùng bị logout nhưng kênh realtime vẫn nhận dữ liệu, hãy phân tích phạm vi session revocation."
+        resolve: "Thiết kế kiến trúc thu hồi đồng bộ đa lớp: khi sự kiện logout/revocation xảy ra tại nguồn chính, phát ngay thông điệp qua pub/sub hoặc message bus để xóa cache xác thực tại API gateway, gửi lệnh đóng các kết nối WebSocket/SSE gắn với `sessionId` đó, và đảm bảo CDN không bao giờ cache nội dung gắn phiên."
+        knowledge: "Thu hồi phiên chỉ hoàn chỉnh khi mọi lớp hạ tầng đang giữ trạng thái xác thực hoặc dữ liệu đệm đều hủy bỏ quyền truy cập liên quan. Bỏ sót API gateway cache hoặc kênh đẩy thời gian thực tạo ra 'zombie session' tiếp tục rò rỉ dữ liệu sau khi người dùng đã đăng xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một WebSocket được xác thực bằng session cookie lúc handshake và giữ kết nối nhiều giờ; session hết hạn hoặc bị thu hồi nhưng kết nối vẫn hoạt động, hãy đánh giá kiểm tra quyền và vòng đời kết nối sau handshake."
+        resolve: "Lưu ánh xạ giữa kết nối WebSocket và `sessionId` để chủ động ngắt kết nối ngay khi phiên bị logout/thu hồi, đồng thời thực hiện kiểm tra lại hiệu lực phiên và thời hạn định kỳ trên kết nối đang mở (hoặc trước khi phát sự kiện nhạy cảm), đóng kết nối với mã trạng thái phù hợp khi phiên hết hạn để client tái xác thực."
+        knowledge: "Khác với HTTP ngắn hạn kiểm tra cookie ở từng request, WebSocket duy trì một kết nối trạng thái liên tục sau bước handshake ban đầu. Nếu chỉ xác thực một lần lúc mở kết nối mà không tái kiểm tra vòng đời phiên, kết nối WebSocket sẽ sống vượt quá chính sách hết hạn và thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng sử dụng session ID trong cookie nhưng endpoint upload và endpoint API cũ đọc session từ query parameter để tương thích; log của endpoint cũ làm lộ ID, hãy đánh giá tính nhất quán giữa các đường xác thực."
+        resolve: "Ngừng chấp nhận session ID từ query parameter trên các endpoint upload và API cũ; chuyển các endpoint này sang dùng chung cookie `HttpOnly` chuẩn (hoặc dùng upload ticket ngắn hạn dùng một lần đặt trong header/body thay cho session ID chính), đồng thời rà soát thay thế toàn bộ client cũ và cấu hình web server che tham số nhạy cảm khỏi log trong giai đoạn chuyển tiếp."
+        knowledge: "Mức độ an toàn của xác thực phiên bị giới hạn bởi điểm nhận yếu nhất: nếu bất kỳ endpoint nào vẫn đọc session ID từ URL, định danh phiên sẽ bị rò rỉ vào lịch sử trình duyệt, proxy log và header `Referer` bất chấp các endpoint khác bảo vệ cookie kỹ đến đâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm toán điều tra, Ma trận kiểm thử, Di trú chính sách và Ứng phó sự cố"
+    cases:
+      - index: 0
+        situation: "Một sự cố cho thấy session của tài khoản bị dùng từ nhiều quốc gia trong thời gian ngắn; hệ thống chỉ lưu login event mà không ghi session rotation, refresh, logout hoặc device context, hãy xác định bằng chứng cần có để điều tra."
+        resolve: "Xây dựng nhật ký kiểm toán vòng đời phiên đầy đủ lưu tập trung và bảo vệ toàn vẹn: ghi lại mọi sự kiện tạo mới, xoay vòng ID (kèm mã tham chiếu/hash cũ và mới, tuyệt đối không ghi secret thô), refresh, step-up auth, thay đổi bối cảnh thiết bị/IP, hết hạn, đăng xuất và thu hồi; mỗi sự kiện cần có `timestamp UTC`, `userId`, `sessionHandle`, `IP`, `ASN/geo`, `User-Agent` và kết quả kiểm tra."
+        knowledge: "Chỉ ghi nhận sự kiện đăng nhập ban đầu không đủ dữ liệu để phân biệt phiên bị đánh cắp sau login, phiên nhân bản qua refresh token hay hành vi hợp lệ từ nhiều thiết bị. Chuỗi nhật ký vòng đời đầy đủ gắn với `sessionHandle` là bằng chứng cốt lõi để tái dựng dòng thời gian điều tra sự cố (forensic timeline)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cuộc kiểm thử chỉ xác nhận login và logout cơ bản mà không thử fixation, replay cookie, timeout, concurrent login, cache leakage hoặc revocation trên nhiều node; hãy xây dựng ma trận kiểm thử session security đầy đủ."
+        resolve: "Xây dựng ma trận kiểm thử tự động và kiểm thử xâm nhập bao phủ đủ các chiều: (1) Entropy và thuộc tính cookie (`Secure`, `HttpOnly`, `SameSite`, `__Host-`, không nhận từ URL); (2) Session fixation và rotation qua đăng nhập, MFA, nâng quyền; (3) CSRF trên form, API JSON và logout `POST`; (4) Idle/absolute timeout (gồm polling nền) và giới hạn concurrent login dưới tải song song; (5) Cache isolation trên CDN/proxy; (6) Tốc độ đồng bộ thu hồi phiên trên toàn cụm và kênh WebSocket."
+        knowledge: "Lỗ hổng bảo mật phiên thường ẩn nấp ở các điều kiện biên, race condition đồng thời, tương tác giữa trình duyệt với proxy/CDN và độ trễ đồng bộ phân tán chứ không lộ ra ở luồng happy-path cơ bản. Ma trận kiểm thử đa chiều giúp xác minh liên tục các bất biến an toàn sau mỗi thay đổi hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức thay đổi chính sách session từ 12 giờ xuống 30 phút nhưng các phiên hiện tại và phiên trên thiết bị ngoại tuyến vẫn tiếp tục tồn tại theo cấu hình cũ; hãy phân tích migration, invalidation và truyền bá chính sách mới."
+        resolve: "Áp dụng đánh giá thời hạn động tại thời điểm xác minh (`min(lastActivity + newIdle, createdAt + newAbsolute)`) thay vì chỉ dựa vào mốc hết hạn tĩnh ghi sẵn lúc cấp phiên; đối với phiên hoặc thiết bị ngoại tuyến đang giữ token dài hạn cũ, cập nhật mốc `minPolicyEpoch` hoặc thu hồi hàng loạt theo từng đợt có thông báo trước để ép tái xác thực theo chính sách mới."
+        knowledge: "Nếu thời hạn sống chỉ được tính một lần lúc khởi tạo (static expiration), mọi thay đổi siết chặt chính sách về sau đều không có hiệu lực hồi tố lên các phiên đã phát hành. Kiểm tra chính sách động ở tầng xác minh và cơ chế epoch invalidation bảo đảm chính sách mới được thực thi nhất quán toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tài khoản bị chiếm qua session hijacking và attacker đã thay email, mật khẩu cùng MFA; đội ứng phó chỉ xóa cookie ở trình duyệt của nạn nhân, hãy phân tích các bước containment, thu hồi phiên và khôi phục trạng thái tin cậy."
+        resolve: "Thực thi quy trình ứng phó sự cố chuẩn gồm 4 bước: (1) Containment: khóa tạm tài khoản, thu hồi toàn bộ phiên hoạt động, refresh token, remember-me token, API token và đóng mọi kết nối realtime trên tất cả các node; (2) Chặn/hoàn tác các thay đổi thông tin khôi phục trái phép gần đây; (3) Điều tra audit log để xác định điểm xâm nhập và dữ liệu bị tác động; (4) Khôi phục gốc tin cậy qua xác minh danh tính ngoài băng (out-of-band) rồi mới cấp lại email, mật khẩu và đăng ký lại MFA mới cho chủ tài khoản."
+        knowledge: "Xóa cookie ở trình duyệt nạn nhân không hề ảnh hưởng tới bản sao phiên đang nằm trên máy attacker, cũng như không loại bỏ các cơ chế duy trì quyền truy cập (persistence) mà kẻ tấn công đã thiết lập qua email và MFA mới. Khôi phục an toàn đòi hỏi thu hồi toàn cục phía server và tái lập hoàn toàn chuỗi tin cậy của tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []

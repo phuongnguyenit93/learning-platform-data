@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình trách nhiệm chia sẻ và Quản trị danh tính"
+    questions:
+      - index: 0
+        question: "Doanh nghiệp chạy ứng dụng trên VM thuộc dịch vụ IaaS và phát hiện guest OS chưa được vá. Ai chịu trách nhiệm thực hiện bản vá hệ điều hành này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đội vận hành hạ tầng vật lý của nhà cung cấp cloud."
+            explanation: "Sai. Đội vận hành hạ tầng vật lý của nhà cung cấp cloud chỉ bảo trì phần cứng, nguồn điện và tầng ảo hóa, không truy cập hay vá hệ điều hành khách bên trong VM IaaS."
+          - id: "B"
+            answer: "Đội quản trị workload của doanh nghiệp sử dụng VM."
+            explanation: "Đúng. Theo mô hình trách nhiệm chia sẻ đối với IaaS, đội quản trị workload của doanh nghiệp chịu trách nhiệm toàn phần đối với hệ điều hành khách (guest OS), bản vá bảo mật, runtime và ứng dụng trên VM."
+          - id: "C"
+            answer: "Đội quản lý trung tâm dữ liệu của nhà cung cấp cloud."
+            explanation: "Sai. Đội quản lý trung tâm dữ liệu của nhà cung cấp phụ trách an ninh vật lý, làm mát và thiết bị phần cứng, không quản trị hệ điều hành khách trong máy ảo của khách hàng."
+          - id: "D"
+            answer: "Đội hỗ trợ đường truyền của doanh nghiệp sử dụng VM."
+            explanation: "Sai. Đội hỗ trợ đường truyền chỉ phụ trách kết nối mạng giữa doanh nghiệp và cloud, không chịu trách nhiệm vá lỗi hệ điều hành trên máy ảo."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Doanh nghiệp dùng ứng dụng nhân sự SaaS. Công việc bảo mật nào vẫn cần đội nội bộ trực tiếp quản trị theo mô hình trách nhiệm chia sẻ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý tài khoản người dùng và quyền xem hồ sơ nhân sự."
+            explanation: "Đúng. Với mô hình SaaS, nhà cung cấp quản lý hạ tầng, nền tảng và mã phần mềm, nhưng doanh nghiệp vẫn phải trực tiếp quản trị tài khoản người dùng, phân quyền xem hồ sơ nhân sự và thu hồi khi nhân viên nghỉ việc."
+          - id: "B"
+            answer: "Cập nhật bản vá hypervisor trên hạ tầng chạy dịch vụ SaaS."
+            explanation: "Sai. Cập nhật bản vá hypervisor và tầng ảo hóa hoàn toàn thuộc trách nhiệm vận hành của nhà cung cấp dịch vụ SaaS."
+          - id: "C"
+            answer: "Thay thế các ổ đĩa vật lý bị hỏng ở trung tâm dữ liệu SaaS."
+            explanation: "Sai. Thay thế phần cứng như ổ đĩa vật lý hỏng tại trung tâm dữ liệu là trách nhiệm của nhà cung cấp hạ tầng SaaS."
+          - id: "D"
+            answer: "Cấu hình mạng lưu trữ của máy chủ vật lý cung cấp SaaS."
+            explanation: "Sai. Cấu hình mạng lưu trữ và hạ tầng máy chủ vật lý bên dưới dịch vụ SaaS do nhà cung cấp quản lý, khách hàng không có quyền tiếp cận."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tổ chức dùng IaaS, PaaS và SaaS từ nhiều nhà cung cấp. Cách nào giúp tránh khoảng trống trách nhiệm bảo mật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lập ma trận chủ sở hữu kiểm soát theo dịch vụ và mô hình triển khai."
+            explanation: "Đúng. Lập ma trận phân định chủ sở hữu kiểm soát theo từng dịch vụ và mô hình IaaS, PaaS, SaaS ở mỗi nhà cung cấp giúp làm rõ phần nhà cung cấp phụ trách và phần tổ chức phải tự kiểm soát, tránh bỏ sót."
+          - id: "B"
+            answer: "Giao một nhà cung cấp chịu trách nhiệm dữ liệu trên hạ tầng đối tác."
+            explanation: "Sai. Mỗi nhà cung cấp chỉ chịu trách nhiệm phần hạ tầng thuộc phạm vi hợp đồng của họ, không thể gánh trách nhiệm dữ liệu của doanh nghiệp trên hạ tầng của đối tác khác."
+          - id: "C"
+            answer: "Áp dụng một chính sách IAM cố định giữa các dịch vụ khác nhau."
+            explanation: "Sai. Mô hình phân quyền và ngữ nghĩa chính sách IAM khác nhau đáng kể giữa các dịch vụ và nhà cung cấp, không thể áp dụng máy móc một chính sách cố định."
+          - id: "D"
+            answer: "Phân công riêng SOC xử lý rủi ro bảo mật, tách khỏi nhóm vận hành."
+            explanation: "Sai. Tách biệt SOC khỏi nhóm vận hành hạ tầng làm đứt gãy phối hợp xử lý cấu hình sai và vá lỗi, dễ tạo thêm khoảng trống trách nhiệm."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nhân viên truy cập tài nguyên của hai nhà cung cấp cloud; đội bảo mật cần thu hồi truy cập nhanh khi nhân viên nghỉ việc. Mô hình IAM nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo tài khoản cloud riêng rồi đặt mật khẩu cùng chính sách."
+            explanation: "Sai. Tạo tài khoản rời rạc ở từng cloud khiến đội bảo mật phải vô hiệu hóa thủ công nhiều nơi khi nhân viên nghỉ việc, dễ bỏ sót và chậm trễ."
+          - id: "B"
+            answer: "Dùng một tài khoản quản trị cloud cho mọi thành viên nhóm."
+            explanation: "Sai. Dùng chung một tài khoản quản trị làm mất khả năng truy vết cá nhân và không thể thu hồi quyền riêng của một nhân viên nghỉ việc mà không ảnh hưởng người khác."
+          - id: "C"
+            answer: "Liên kết IAM với IdP tập trung, SSO và quyền theo vai trò."
+            explanation: "Đúng. Liên kết IAM với nhà cung cấp danh tính (IdP) tập trung qua SSO và phân quyền theo vai trò giúp chỉ cần khóa tài khoản tại IdP khi nhân viên nghỉ việc là mọi phiên và quyền truy cập trên nhiều cloud lập tức chấm dứt."
+          - id: "D"
+            answer: "Tạo API key cố định theo nhân viên ở từng tài khoản cloud."
+            explanation: "Sai. API key cố định tồn tại độc lập trên từng tài khoản cloud không tự hết hạn khi nhân viên rời công ty nếu quản trị viên quên thu hồi từng khóa."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Tổ chức cần tài khoản quản trị khẩn cấp khi hệ thống SSO gặp sự cố. Cơ chế quản trị nào phù hợp cho break-glass access?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duy trì tài khoản dự phòng có MFA, giám sát và quy trình sử dụng."
+            explanation: "Đúng. Tài khoản break-glass dự phòng độc lập với luồng SSO, được bảo vệ bằng MFA mạnh, giám sát cảnh báo tức thời khi sử dụng và có quy trình kiểm soát chặt bảo đảm an toàn lẫn khả năng cứu hộ."
+          - id: "B"
+            answer: "Cấp quyền quản trị khẩn cấp thường trực cho mọi kỹ sư của ca trực."
+            explanation: "Sai. Cấp quyền quản trị khẩn cấp thường trực cho mọi kỹ sư ca trực làm phình rộng bề mặt tấn công, trái nguyên tắc ít quyền nhất."
+          - id: "C"
+            answer: "Tắt MFA của toàn bộ nhóm quản trị khi dịch vụ SSO bị lỗi."
+            explanation: "Sai. Tắt hàng loạt MFA cho nhóm quản trị khi SSO lỗi khiến các tài khoản đặc quyền cao nhất mất lớp bảo vệ xác thực đa yếu tố cùng lúc."
+          - id: "D"
+            answer: "Dùng chung tài khoản tác vụ CI/CD làm tài khoản quản trị khẩn."
+            explanation: "Sai. Tài khoản tự động hóa CI/CD phục vụ pipeline với phạm vi quyền khác và không được thiết kế cho thao tác tương tác kiểm toán của con người trong tình huống khẩn cấp."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Pipeline CI/CD chạy ngoài hai nền tảng cloud cần triển khai hạ tầng nhưng không muốn giữ secret dài hạn. Cách cấp quyền nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu API key dài hạn của hai cloud trong kho secret CI/CD và xoay mỗi quý."
+            explanation: "Sai. Lưu API key dài hạn trong kho secret CI/CD vẫn tiềm ẩn nguy cơ lộ khóa tĩnh và kẻ tấn công có thể khai thác trong suốt chu kỳ xoay vòng mỗi quý."
+          - id: "B"
+            answer: "Dùng liên kết danh tính workload để lấy quyền tạm thời theo vai trò."
+            explanation: "Đúng. Liên kết danh tính workload (Workload Identity Federation/OIDC) cho phép pipeline xác thực trực tiếp với từng cloud để nhận token ngắn hạn theo đúng vai trò triển khai mà không cần lưu secret dài hạn."
+          - id: "C"
+            answer: "Tạo mỗi nền tảng một tài khoản quản trị và chia sẻ mật khẩu."
+            explanation: "Sai. Dùng tài khoản quản trị và chia sẻ mật khẩu tĩnh vừa dư thừa đặc quyền vừa vi phạm nguyên tắc không dùng thông tin đăng nhập cố định cho tự động hóa."
+          - id: "D"
+            answer: "Nhúng token cloud của lập trình viên vào bước triển khai."
+            explanation: "Sai. Dùng token cá nhân của lập trình viên gắn chặt pipeline vào một cá nhân, dễ gây gián đoạn khi đổi nhân sự và trộn lẫn hoạt động tự động hóa với thao tác cá nhân."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Bảo vệ dữ liệu, Cấu hình và Chuỗi triển khai"
+    questions:
+      - index: 0
+        question: "Hệ thống cần mã hóa đối tượng lưu trữ và quản trị quyền sử dụng khóa độc lập với dịch vụ lưu dữ liệu. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa TLS cho kết nối nhưng giữ đối tượng ở dạng plaintext."
+            explanation: "Sai. TLS chỉ bảo vệ dữ liệu trên đường truyền, không mã hóa dữ liệu đang nằm yên trên đĩa và không cung cấp cơ chế quản trị khóa độc lập."
+          - id: "B"
+            answer: "Chỉ mã hóa bản sao lưu, không mã hóa dữ liệu đang được lưu."
+            explanation: "Sai. Chỉ mã hóa bản sao lưu để lại toàn bộ dữ liệu sản xuất đang lưu trữ ở dạng bản rõ, không đáp ứng yêu cầu bảo vệ dữ liệu đang lưu."
+          - id: "C"
+            answer: "Dùng KMS quản lý khóa và chính sách truy cập khi mã hóa lưu trữ."
+            explanation: "Đúng. Dịch vụ quản lý khóa (KMS) cho phép tách biệt vòng đời khóa mã hóa và chính sách cấp quyền sử dụng khóa độc lập với quyền quản trị dịch vụ lưu trữ đối tượng."
+          - id: "D"
+            answer: "Thay quyền truy cập bucket bằng whitelist IP ứng dụng."
+            explanation: "Sai. Whitelist IP chỉ kiểm soát nguồn mạng được phép gọi vào bucket, không thực hiện mã hóa dữ liệu hay quản lý khóa mã hóa độc lập."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Quy định yêu cầu dữ liệu định danh khách hàng luôn lưu ở một vùng địa lý được duyệt, kể cả bản sao lưu. Kiểm soát nào giúp thực thi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn tag khu vực cho dữ liệu rồi để nhóm tự chọn nơi lưu."
+            explanation: "Sai. Tag chỉ có tác dụng gắn nhãn phân loại, không tự động cưỡng chế hoặc ngăn chặn việc lưu trữ dữ liệu hay sao lưu ra ngoài vùng địa lý được phê duyệt."
+          - id: "B"
+            answer: "Mã hóa dữ liệu rồi sao chép sang các region nhà cung cấp hỗ trợ."
+            explanation: "Sai. Sao chép sang nhiều region khác nhau làm dữ liệu định danh rời khỏi vùng địa lý được duyệt, dù đã mã hóa vẫn vi phạm yêu cầu lưu trú dữ liệu."
+          - id: "C"
+            answer: "Kiểm tra vị trí máy chủ chính tại thời điểm triển khai ban đầu."
+            explanation: "Sai. Chỉ kiểm tra tại thời điểm triển khai ban đầu không phát hiện được các cấu hình phát sinh sau này như bật sao chép liên vùng hoặc đổi nơi lưu bản sao lưu."
+          - id: "D"
+            answer: "Áp chính sách vùng cho cả lưu trữ chính và backup, kiểm tra liên tục."
+            explanation: "Đúng. Kết hợp chính sách cưỡng chế vùng địa lý cho cả kho lưu trữ chính lẫn đích lưu backup, đi kèm giám sát liên tục giúp bảo đảm dữ liệu không bị di chuyển ra ngoài vùng cho phép."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một bucket bị mở quyền public ngoài ý muốn sau khi quản trị viên chỉnh trên console. Cách nào phát hiện và ngăn tái diễn hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ rà soát bucket trong đợt đánh giá bảo mật hằng quý."
+            explanation: "Sai. Rà soát định kỳ mỗi quý khiến bucket có thể bị phơi bày công khai hàng tuần hoặc hàng tháng trước khi được phát hiện."
+          - id: "B"
+            answer: "Kiểm tra policy khi triển khai và giám sát drift cấu hình liên tục."
+            explanation: "Đúng. Kiểm tra chính sách ngay trong luồng triển khai kết hợp giám sát sai lệch cấu hình liên tục giúp phát hiện gần như tức thời khi có thay đổi thủ công trên console và ngăn tái diễn."
+          - id: "C"
+            answer: "Chỉ quét mã nguồn và image container trước khi đưa ứng dụng lên production."
+            explanation: "Sai. Quét mã nguồn và container image kiểm tra lỗ hổng phần mềm ứng dụng chứ không kiểm tra quyền truy cập hay chính sách của storage bucket trên cloud."
+          - id: "D"
+            answer: "Thêm WAF ở frontend mà không kiểm tra ACL của bucket."
+            explanation: "Sai. WAF bảo vệ lưu lượng HTTP đi qua frontend ứng dụng, không ngăn được người dùng truy cập trực tiếp vào endpoint công khai của storage bucket."
+        correctAnswerId: "B"
+      - index: 3
+        question: "IaC tạo firewall cho phép truy cập quản trị từ mọi địa chỉ IP. Điểm kiểm soát nào nên chặn cấu hình trước khi triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc metric CPU và mạng sau triển khai để nhận ra dấu hiệu cấu hình sai."
+            explanation: "Sai. Đọc metric CPU và mạng sau khi đã triển khai chỉ quan sát gián tiếp sau khi firewall mở rộng đã lên môi trường thật."
+          - id: "B"
+            answer: "Dựa vào cảnh báo chi phí hằng tháng để nhận ra rule mở rộng."
+            explanation: "Sai. Cảnh báo chi phí hằng tháng phản ánh mức tiêu thụ tiền chứ không kiểm tra cấu hình bảo mật firewall và phát hiện quá muộn."
+          - id: "C"
+            answer: "Chạy thử ứng dụng xong rồi sửa firewall nếu có sự cố."
+            explanation: "Sai. Đưa firewall mở cổng quản trị ra mọi IP lên môi trường chạy thử trước rồi mới sửa tạo ra khoảng thời gian phơi nhiễm thực tế cho kẻ tấn công dò quét."
+          - id: "D"
+            answer: "Dùng policy-as-code trong CI để từ chối rule quản trị quá rộng."
+            explanation: "Đúng. Áp dụng policy-as-code ngay trong pipeline CI để phân tích mã IaC trước khi apply giúp chặn sớm các rule cho phép truy cập quản trị từ mọi IP trước khi tài nguyên được tạo."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Pipeline triển khai container phát hiện thư viện trong image có lỗ hổng nghiêm trọng đã có bản vá. Cách quản trị nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thay Security Group để chặn cổng của container đang chạy."
+            explanation: "Sai. Chặn cổng qua Security Group chỉ giảm một phần bề mặt mạng, không khắc phục lỗ hổng trong thư viện nếu ứng dụng xử lý dữ liệu đầu vào độc hại qua các kênh khác."
+          - id: "B"
+            answer: "Chờ kết quả kiểm thử ứng dụng rồi mới cân nhắc vá thư viện có lỗi."
+            explanation: "Sai. Tiếp tục để image chứa lỗ hổng nghiêm trọng đi qua môi trường kiểm thử rồi mới cân nhắc vá làm kéo dài rủi ro bảo mật trong chuỗi triển khai."
+          - id: "C"
+            answer: "Tạm ẩn cảnh báo từ trình quét để pipeline tiếp tục phát hành."
+            explanation: "Sai. Bỏ qua hoặc tắt cảnh báo trình quét để thông qua phát hành biến lỗ hổng nghiêm trọng đã biết thành rủi ro thực tế trên production."
+          - id: "D"
+            answer: "Chặn phát hành, cập nhật thư viện và quét lại image trước triển khai."
+            explanation: "Đúng. Tuân thủ cổng kiểm soát bảo mật trong CI/CD: chặn phát hành bản build chứa lỗ hổng nghiêm trọng đã có bản vá, nâng cấp thư viện lên phiên bản an toàn, build và quét lại image đạt chuẩn rồi mới triển khai."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Quản trị ngoại lệ, Bằng chứng kiểm toán và Ứng phó sự cố"
+    questions:
+      - index: 0
+        question: "Dự án xin ngoại lệ tạm thời cho một chính sách bảo mật vì chưa thể nâng cấp. Cách xử lý nào bảo đảm ngoại lệ được quản trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa policy khỏi phạm vi dự án để không tiếp tục phát hiện vi phạm."
+            explanation: "Sai. Xóa policy khỏi phạm vi dự án làm mất hoàn toàn khả năng theo dõi tình trạng không tuân thủ và khiến ngoại lệ tồn tại vĩnh viễn không dấu vết."
+          - id: "B"
+            answer: "Gia hạn ngoại lệ mặc định mỗi năm nếu dự án chưa báo sự cố."
+            explanation: "Sai. Tự động gia hạn mỗi năm chỉ vì chưa xảy ra sự cố biến ngoại lệ tạm thời thành trạng thái vĩnh viễn mà không đánh giá lại khả năng khắc phục."
+          - id: "C"
+            answer: "Chấp nhận qua chat nhóm và bỏ qua đánh giá tác động bảo mật."
+            explanation: "Sai. Phê duyệt qua tin nhắn chat thiếu dấu vết kiểm toán chuẩn hóa, thiếu đánh giá rủi ro và không có kiểm soát bù đắp."
+          - id: "D"
+            answer: "Ghi rủi ro, người phê duyệt, kiểm soát bù và ngày hết hạn ngoại lệ."
+            explanation: "Đúng. Quản trị ngoại lệ chuẩn mực đòi hỏi lập hồ sơ ghi rõ rủi ro, cấp có thẩm quyền phê duyệt, các biện pháp kiểm soát bù và ngày hết hạn cụ thể để rà soát lại."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Nhóm SOC cần điều tra ai đã thay đổi IAM policy ở nhiều cloud trong 90 ngày qua. Thiết kế lưu bằng chứng nào đáp ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giữ dashboard IAM hiện tại cùng bản xuất cấu hình quyền hằng tuần."
+            explanation: "Sai. Trạng thái hiện tại và bản chụp hằng tuần chỉ cho biết cấu hình tại thời điểm chụp, không ghi nhận ai đã thực hiện thay đổi gì giữa các lần chụp."
+          - id: "B"
+            answer: "Lưu log ứng dụng nhưng bỏ qua các sự kiện quản trị IAM."
+            explanation: "Sai. Log ứng dụng ghi lại hoạt động nghiệp vụ của phần mềm, không ghi nhận sự kiện quản trị thay đổi IAM policy ở tầng điều khiển cloud."
+          - id: "C"
+            answer: "Tập trung audit log có danh tính, thời gian và lưu giữ chống sửa."
+            explanation: "Đúng. Thu thập tập trung audit log từ các nhà cung cấp cloud với đầy đủ danh tính tác nhân, thời điểm và tham số thay đổi, đồng thời lưu ở kho chống sửa xóa trong tối thiểu 90 ngày đáp ứng điều tra SOC."
+          - id: "D"
+            answer: "Chỉ chụp màn hình danh sách quyền khi đến kỳ kiểm toán."
+            explanation: "Sai. Chụp màn hình tại kỳ kiểm toán chỉ phản ánh ảnh tĩnh tức thời, không giúp điều tra lịch sử thay đổi IAM trong 90 ngày qua."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Kiểm toán viên yêu cầu chứng minh chính sách chặn public storage đã được thực thi trong quý vừa qua. Bằng chứng nào thuyết phục nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu bản chính sách, lịch sử đánh giá, ngoại lệ và thời điểm kiểm tra."
+            explanation: "Đúng. Để chứng minh hiệu lực kiểm soát liên tục trong suốt cả quý, kiểm toán viên cần đối chiếu bản chính sách hiệu lực, lịch sử đánh giá tuân thủ liên tục, danh sách ngoại lệ được duyệt và dấu thời gian kiểm tra."
+          - id: "B"
+            answer: "Cung cấp danh sách các bucket ở thời điểm cuối quý, không có lịch sử."
+            explanation: "Sai. Danh sách bucket ở thời điểm cuối quý chỉ chứng minh trạng thái tại một thời điểm duy nhất, không chứng minh chính sách đã được duy trì liên tục suốt cả quý."
+          - id: "C"
+            answer: "Gửi một ảnh màn hình của policy hiện hành mà thiếu mốc hiệu lực."
+            explanation: "Sai. Một ảnh màn hình policy không kèm mốc hiệu lực và log thực thi lịch sử không đủ chứng minh chính sách đã bật và hoạt động suốt quý vừa qua."
+          - id: "D"
+            answer: "Đưa báo cáo chi phí lưu trữ ba tháng làm bằng chứng kiểm soát."
+            explanation: "Sai. Báo cáo chi phí lưu trữ chỉ phản ánh mức tiêu thụ dung lượng và lưu lượng, không chứng minh các cấu hình kiểm soát truy cập công khai."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Phát hiện access key của service account bị lộ trong kho mã nguồn công khai. Bước ứng phó nào giảm nguy cơ ngay và hỗ trợ điều tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên service account rồi theo dõi lỗi của ứng dụng."
+            explanation: "Sai. Đổi tên hiển thị của service account không làm vô hiệu hóa cặp access key đã bị lộ; kẻ tấn công vẫn tiếp tục dùng khóa đó truy cập trái phép."
+          - id: "B"
+            answer: "Xóa commit chứa key và giữ nguyên key để tránh gián đoạn."
+            explanation: "Sai. Xóa commit trên Git không bảo đảm khóa chưa bị sao chép hoặc thu thập tự động từ kho công khai trước đó; giữ nguyên khóa làm rủi ro bị khai thác kéo dài."
+          - id: "C"
+            answer: "Thu hồi key, cấp thay thế an toàn và rà lại log truy cập."
+            explanation: "Đúng. Quy trình ứng phó sự cố lộ khóa gồm: thu hồi ngay lập tức access key bị lộ để cắt đứt truy cập, cấp thông tin xác thực thay thế theo cơ chế an toàn và rà soát audit log để phát hiện dấu hiệu lạm dụng."
+          - id: "D"
+            answer: "Đóng cảnh báo sau khi repository chuyển về chế độ private."
+            explanation: "Sai. Chuyển repository về private không thu hồi được bản sao khóa đã bị bot quét thu thập trong thời gian mã nguồn ở chế độ công khai."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Doanh nghiệp đặt RPO 15 phút và RTO 1 giờ cho hệ thống dữ liệu đa vùng. Hoạt động nào kiểm chứng được hai mục tiêu đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm số snapshot được tạo thành công và tổng kích thước lưu trữ."
+            explanation: "Sai. Đếm số lượng snapshot thành công chỉ xác nhận tác vụ sao lưu có chạy chứ không đo được lượng dữ liệu mất thực tế hay tổng thời gian khôi phục dịch vụ."
+          - id: "B"
+            answer: "Diễn tập phục hồi hoặc failover, đo dữ liệu mất và thời gian khôi phục."
+            explanation: "Đúng. Chỉ có diễn tập khôi phục hoặc chuyển đổi dự phòng thực tế mới đo đạc được khoảng dữ liệu mất (kiểm chứng RPO 15 phút) và thời gian đưa hệ thống hoạt động trở lại (kiểm chứng RTO 1 giờ)."
+          - id: "C"
+            answer: "Kiểm tra quyền của nhóm quản trị backup mà không phục hồi thử."
+            explanation: "Sai. Kiểm tra quyền truy cập của nhóm quản trị backup chỉ là kiểm tra phân quyền, không kiểm chứng khả năng và tốc độ phục hồi dữ liệu."
+          - id: "D"
+            answer: "Chỉ kiểm tra dịch vụ đang có ít nhất hai bản sao ở một vùng."
+            explanation: "Sai. Hai bản sao đặt trong cùng một vùng không đáp ứng kịch bản thảm họa cấp vùng của hệ thống đa vùng và không chứng minh được thời gian khôi phục."
+        correctAnswerId: "B"

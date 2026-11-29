@@ -1,0 +1,850 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Khoanh vùng phạm vi, Thu thập bằng chứng ban đầu và Phân tách lớp lỗi"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng bán hàng báo không kết nối được tới API trong giờ cao điểm, nhưng đội trực nhận thấy chỉ người dùng tại chi nhánh Đà Nẵng bị ảnh hưởng còn Hà Nội và TP.HCM vẫn giao dịch bình thường; dashboard toàn hệ thống chưa được phân tách theo địa điểm."
+        resolve: "Thu thập ngay dữ liệu phân tách theo chi nhánh (IP nguồn, ISP, DNS resolver mà chi nhánh Đà Nẵng sử dụng, kết quả traceroute/mtr và curl tới API từ máy tại Đà Nẵng so với Hà Nội/TP.HCM) để khoanh vùng lỗi nằm ở đường truyền cục bộ, DNS vùng hay chính sách firewall/rate-limit theo IP chi nhánh. Đồng thời bổ sung dimension chi nhánh/vùng vào dashboard giám sát."
+        knowledge: "Bước đầu tiên của quy trình troubleshooting mạng là khoanh vùng phạm vi ảnh hưởng (blast radius): khi lỗi chỉ xảy ra cục bộ ở một vị trí địa lý trong khi các vùng khác bình thường, nguyên nhân nhiều khả năng nằm ở hạ tầng mạng chi nhánh, định tuyến ISP/Peering hoặc DNS theo vùng chứ không phải sự cố toàn cụm backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên báo website nội bộ chậm sau khi thay đổi VPN; cùng máy tính truy cập bằng mạng văn phòng nhanh nhưng qua VPN mất hơn 12 giây và nhóm chưa ghi nhận thời điểm bắt đầu lỗi cùng phạm vi người dùng bị tác động."
+        resolve: "Lập ngay timeline đối chiếu mốc thay đổi cấu hình VPN với thời điểm phát sinh chậm và khảo sát phạm vi nhóm người dùng bị ảnh hưởng (theo gateway VPN, hệ điều hành hoặc split-tunnel); thực hiện đo tách pha bằng curl -w hoặc DevTools trên cùng máy ở hai chế độ có/không VPN (kiểm tra DNS, TCP connect, TLS, MTU) để tìm chặng phát sinh 12 giây."
+        knowledge: "Xác định mốc thời gian khởi phát, thay đổi gần nhất và so sánh cặp môi trường chạy tốt/lỗi (A/B comparison trên cùng thiết bị) giúp loại bỏ biến số ứng dụng và thu hẹp nhanh điểm nghẽn do đường truyền VPN (như MTU tunnel, định tuyến hairpin hoặc DNS resolver qua VPN)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau bản phát hành ứng dụng, các request tới một API tăng tỷ lệ timeout từ 0,1% lên 8%; log backend cho thấy thời gian xử lý trung bình vẫn 40 ms, trong khi thời gian kết nối từ client biến động mạnh."
+        resolve: "Kiểm tra phân rã kết nối ở phía client và lớp biên (thời gian DNS, TCP connect, TLS handshake, queue tại load balancer và trạng thái socket trên máy chủ bằng ss) để xác định request bị nghẽn trước khi vào ứng dụng; đối chiếu thay đổi trong bản phát hành mới (như tắt connection pooling, tăng mở kết nối ngắn hoặc đổi endpoint gọi đi)."
+        knowledge: "Log ứng dụng backend chỉ ghi nhận khoảng thời gian từ lúc tiến trình ứng dụng nhận request đến khi trả xong phản hồi; các vấn đề ở tầng vận chuyển trước đó như đầy hàng đợi accept, mất gói thiết lập TCP hay cạn kiệt cổng/kết nối làm client timeout mà thời gian xử lý nội tại backend vẫn thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà cung cấp thông báo dịch vụ không khả dụng nhưng hệ thống theo dõi của đội vận hành vẫn báo xanh; kiểm tra cho thấy hệ thống giám sát chỉ gọi endpoint /health từ cùng trung tâm dữ liệu với backend."
+        resolve: "Bổ sung các đầu đo tổng hợp (synthetic probes) đặt từ bên ngoài trung tâm dữ liệu (nhiều vùng mạng người dùng thực tế) đi qua đầy đủ chuỗi DNS, CDN, firewall biên và ingress tới một luồng kiểm tra thực chất thay vì chỉ gọi /health nội bộ. Kết hợp đối chiếu ngay kết quả traceroute và HTTP từ mạng ngoài tại thời điểm nhà cung cấp báo lỗi."
+        knowledge: "Giám sát từ bên trong cùng mạng nội bộ bỏ qua toàn bộ lớp DNS công cộng, BGP/WAN, firewall biên và cân bằng tải ngoài; để phát hiện đúng trải nghiệm kết nối thực tế, phép đo phải đi qua đúng đường mạng và phụ thuộc mà người dùng hoặc đối tác sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng không mở được ứng dụng và nhóm hỗ trợ khởi động lại router ngay; sau đó sự cố tự hết nhưng không còn dữ liệu về DNS, đường đi hay tình trạng kết nối tại thời điểm lỗi để xác định nguyên nhân."
+        resolve: "Thiết lập quy trình chuẩn trước khi khởi động lại thiết bị: thu thập nhanh bằng chứng trạng thái hiện tại (bảng định tuyến, trạng thái interface/CPU/NAT session trên router, kết quả dig/traceroute/ss và snapshot log hoặc packet capture ngắn) miễn là hệ thống chưa mất an toàn nghiêm trọng; sau đó mới thực hiện thao tác khôi phục và dùng dữ liệu đã chụp để tìm nguyên nhân gốc."
+        knowledge: "Hành động khởi động lại thiết bị theo phản xạ xóa sạch trạng thái bộ nhớ tạm thời (bảng trạng thái kết nối, cache DNS, bảng ARP/NAT, tiến trình treo), khiến sự cố biến mất tạm thời nhưng lặp lại về sau vì không thu được bằng chứng định danh gốc rễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một lỗi kết nối chỉ xảy ra lúc 9 giờ sáng khi nhân viên đồng loạt đăng nhập; các lần thử từ máy quản trị vào buổi chiều đều thành công và không tái hiện được hiện tượng."
+        resolve: "Thiết lập lịch thu thập tự động (continuous logging, metric độ phân giải cao theo giây/phút, ring-buffer tcpdump hoặc script chạy dig/curl/ss định kỳ) đón đầu trước khung 9 giờ sáng hôm sau để bắt trọn bằng chứng đúng lúc tải đỉnh đăng nhập; đối chiếu các tài nguyên có giới hạn theo đồng thời như DHCP pool, NAT table, accept queue và LDAP/SSO backend."
+        knowledge: "Các lỗi phụ thuộc tải đồng thời (concurrency-dependent faults) chỉ kích hoạt khi tốc độ mở kết nối hoặc số phiên vượt ngưỡng bão hòa trong thời gian ngắn; kiểm thử đơn lẻ ngoài giờ cao điểm không tái hiện được trạng thái cạn kiệt hàng đợi hay tranh chấp tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân rã độ trễ, Cô lập chặng và Tách bạch ICMP với Dịch vụ"
+    cases:
+      - index: 0
+        situation: "Hệ thống thanh toán thỉnh thoảng trả lỗi ở request đầu tiên sau khi pod khởi động; cùng request chạy lại thành công, còn dữ liệu đo latency chỉ thể hiện tổng thời gian chứ không có DNS, TCP và TLS riêng."
+        resolve: "Cấu hình client HTTP hoặc công cụ kiểm thử xuất chi tiết từng pha thời gian (như curl -w với time_namelookup, time_connect, time_appconnect, time_starttransfer hoặc instrumentation HTTP client) kết hợp kiểm tra thứ tự sẵn sàng của sidecar/CNI trong pod lúc khởi động để xác định pha đầu tiên bị lỗi thuộc DNS, TCP hay TLS."
+        knowledge: "Đo tổng thời gian phản hồi gộp chung che lấp sự cố khởi tạo kết nối nguội (cold-start) như độ trễ phân giải DNS lần đầu, CNI/proxy chưa nạp xong bảng định tuyến hoặc bắt tay TLS đầu tiên; phân rã từng pha giao thức giúp xác định chính xác lớp nào gây thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Người dùng báo API trả lỗi ngắt quãng và đổ lỗi cho Internet; đối chiếu theo mã request cho thấy các lỗi đều đi qua một máy gateway trong bốn máy, trong khi ba máy còn lại không có lỗi."
+        resolve: "Cô lập ngay máy gateway lỗi ra khỏi pool cân bằng tải để phục hồi dịch vụ cho người dùng, sau đó kiểm tra sâu trên chính máy đó (log proxy, giới hạn file descriptor, kết nối TIME_WAIT/NAT, tình trạng NIC/CPU và đồng bộ cấu hình so với 3 máy còn lại) trước khi đưa trở lại cụm."
+        knowledge: "Lỗi ngắt quãng theo tỷ lệ phần trăm (ví dụ 25% lỗi với 4 nút cân bằng tải) thường là dấu hiệu của một thành phần đơn lẻ bị suy giảm cục bộ (gray failure) chứ không phải sự cố đường truyền Internet chung; đối chiếu theo request ID và node xử lý là cách nhanh nhất để phát hiện nút bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi mở rộng sang vùng cloud mới, chỉ các kết nối giữa hai vùng gặp timeout; kết nối nội vùng vẫn bình thường và nhóm mới đo ping chứ chưa có dữ liệu về hướng đi hoặc giao thức ứng dụng bị ảnh hưởng."
+        resolve: "Không dừng ở phép đo ping; thực hiện kiểm tra theo từng lớp giao thức giữa hai vùng (traceroute/mtr theo TCP trên cổng dịch vụ thực tế, kiểm tra route table/peering/transit gateway hai chiều, xác minh security group/NACL hai chiều và thử telnet/nc/curl tới cổng đích) để xác định gói bị chặn ở tầng định tuyến, firewall hay cổng dịch vụ cụ thể."
+        knowledge: "Ping chỉ kiểm tra khả năng đi/về của gói ICMP echo ở tầng L3 trên một hướng định tuyến nhất định; kết nối ứng dụng liên vùng còn phụ thuộc vào chính sách tường lửa theo cổng TCP/UDP, bảng định tuyến đối xứng và các quy tắc kiểm soát trên kết nối VPC peering hoặc WAN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống có ba lớp CDN, reverse proxy và ứng dụng; khi xuất hiện mã HTTP 502, mỗi nhóm chỉ có log của lớp mình và không chia sẻ cùng correlation ID nên chưa xác định nơi sinh lỗi."
+        resolve: "Chuẩn hóa việc sinh và truyền tiếp một header định danh yêu cầu thống nhất (như X-Request-ID hoặc W3C traceparent) từ CDN qua reverse proxy xuống tới ứng dụng và ghi vào access log của cả ba lớp; trước mắt khi điều tra sự cố hiện tại, đồng bộ mốc thời gian UTC và đối chiếu trường upstream_status/response_flags tại reverse proxy và CDN để biết lớp nào phát sinh 502."
+        knowledge: "Mã HTTP 502 Bad Gateway luôn do một proxy trung gian trả về khi không đọc được phản hồi hợp lệ từ lớp phía sau; thiếu correlation ID xuyên suốt khiến việc ghép nối các sự kiện giữa nhiều lớp proxy trở nên thủ công và dễ nhầm lẫn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng phản ánh ứng dụng không hoạt động dù ping đến IP máy chủ thành công; kiểm tra TCP trên cổng 443 lại thất bại và nhóm chưa phân biệt tính sẵn sàng ICMP với khả năng phục vụ HTTPS."
+        resolve: "Kiểm tra trực tiếp trạng thái lắng nghe cổng 443 trên máy chủ (bằng ss -tlnp), kiểm tra tiến trình web server/reverse proxy có đang chạy hay treo, và xác minh quy tắc firewall cục bộ (iptables/nftables/security group) xem cổng TCP/443 có bị chặn hoặc trỏ sai địa chỉ lắng nghe (như chỉ bind 127.0.0.1) hay không."
+        knowledge: "ICMP echo (ping) được xử lý ở tầng nhân mạng L3 nên vẫn trả lời bình thường ngay cả khi tiến trình ứng dụng ở tầng L7 đã dừng, cổng TCP chưa mở hoặc firewall chỉ chặn riêng lưu lượng TCP/443; ping thành công chỉ chứng minh đường IP cơ bản thông suốt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một máy chủ không trả lời ping nhưng HTTPS vẫn hoạt động bình thường từ trình duyệt; hệ thống giám sát kết luận máy đã mất mạng chỉ dựa trên ICMP echo, gây cảnh báo sai liên tục."
+        resolve: "Cập nhật cấu hình giám sát để kiểm tra khả năng phục vụ theo đúng giao thức dịch vụ (như TCP handshake trên cổng 443 hoặc HTTP GET healthcheck có xác minh mã trạng thái và chứng chỉ TLS) thay vì dùng ICMP echo làm tiêu chí sống còn duy nhất; kiểm tra lại chính sách firewall nếu muốn mở riêng ICMP cho dải IP của hệ thống giám sát."
+        knowledge: "Nhiều máy chủ, cân bằng tải và firewall cloud chủ động chặn hoặc giới hạn ICMP echo vì lý do bảo mật; dùng ICMP để kết luận tính khả dụng của dịch vụ L4/L7 tạo ra cảnh báo giả (false positive) khi lưu lượng ứng dụng vẫn hoạt động bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chẩn đoán DNS: Ủy quyền, TTL, Split-Horizon, CNAME, IPv6 và Kubernetes"
+    cases:
+      - index: 0
+        situation: "Một API hoạt động qua địa chỉ IP nhưng trả lỗi khi gọi bằng tên miền sau khi chuyển DNS sang nhà cung cấp mới; các máy trong cùng văn phòng cho kết quả truy vấn DNS khác nhau."
+        resolve: "Dùng dig +trace và dig NS trực tiếp tới tên miền gốc để kiểm tra xem bản ghi NS tại registrar đã trỏ đồng bộ sang nameserver của nhà cung cấp mới chưa, đối chiếu serial SOA và bản ghi A/AAAA trên cả nameserver cũ lẫn mới; đồng bộ lại toàn bộ bản ghi trên hai hệ thống trong thời gian chuyển đổi hoặc dứt điểm cập nhật NS tại registrar."
+        knowledge: "Khi chuyển nhà cung cấp DNS mà chưa đồng bộ bản ghi trước hoặc chưa cập nhật hoàn tất bản ghi ủy quyền NS ở tên miền cha, các resolver khác nhau sẽ hỏi ngẫu nhiên nameserver cũ hoặc mới (split delegation), dẫn đến kết quả phân giải không nhất quán giữa các máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm đổi bản ghi A của api.example.test sang IP mới với TTL 3.600 giây; sau 15 phút, một số client vẫn gọi IP cũ còn client khác đã chuyển sang IP mới, khiến tỷ lệ lỗi thay đổi theo mạng truy cập."
+        resolve: "Duy trì song song cả máy chủ IP cũ lẫn IP mới phục vụ lưu lượng trong suốt khoảng thời gian tối thiểu bằng TTL cũ (3.600 giây cộng biên cache ứng dụng) cho đến khi log truy cập vào IP cũ giảm về 0; trong các lần chuyển đổi sau, chủ động hạ TTL xuống mức ngắn (như 60 giây) trước ngày chuyển ít nhất một chu kỳ TTL cũ."
+        knowledge: "Giá trị TTL (Time To Live) quy định thời gian tối đa resolver trung gian và hệ điều hành client được phép lưu cache kết quả DNS; mọi thay đổi trên authoritative DNS không thể ép các bản cache đang còn hiệu lực hết hạn sớm hơn TTL đã cấp trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Khi truy vấn api.example.test bằng dig tới DNS nội bộ nhận địa chỉ 10.0.8.20 nhưng truy vấn resolver công cộng nhận 203.0.113.20; ứng dụng trong VPN hoạt động còn nhân viên vừa ngắt VPN truy cập nhầm nơi."
+        resolve: "Xác nhận đây là hành vi split-horizon DNS và kiểm tra xem IP công cộng 203.0.113.20 có được thiết kế cho truy cập ngoài VPN hay không; nếu dịch vụ chỉ dành cho nội bộ, gỡ bỏ bản ghi công cộng hoặc khóa firewall ngoài; nếu cần dùng cả hai môi trường, xóa cache DNS trên máy client sau khi ngắt VPN và đảm bảo bản ghi ngoài trỏ đúng cổng vào công khai hợp lệ."
+        knowledge: "Split-horizon DNS trả về địa chỉ khác nhau cho cùng một tên miền tùy thuộc vào mạng nguồn hoặc resolver nội bộ/công cộng mà client hỏi tới; khi trạng thái VPN thay đổi, việc chuyển đổi resolver hoặc giữ cache cũ dễ khiến client giữ nhầm IP nội bộ/công cộng không còn phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng đặt hàng có record CNAME trỏ qua ba tên miền; sau khi tên miền trung gian hết hạn, các truy vấn tới đích nhận NXDOMAIN dù bản ghi ở miền ứng dụng ban đầu chưa bị xóa."
+        resolve: "Chạy lệnh dig theo chuỗi phân giải để xác định đúng mắt xích CNAME trung gian đã hết hạn hoặc bị xóa, sau đó khôi phục đăng ký tên miền trung gian hoặc cập nhật thẳng bản ghi tại tên miền gốc của ứng dụng trỏ trực tiếp tới đích cuối cùng (giảm bớt chuỗi CNAME trung gian phụ thuộc)."
+        knowledge: "Cơ chế phân giải CNAME yêu cầu resolver đệ quy đi theo từng bí danh cho đến khi tìm được bản ghi A/AAAA cuối cùng; nếu bất kỳ mắt xích trung gian nào trong chuỗi CNAME trả về NXDOMAIN hoặc mất ủy quyền, toàn bộ phép phân giải của tên miền gốc sẽ thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trình duyệt truy cập trang quản trị thất bại trong khi curl dùng cùng URL trên máy chủ khác thành công; cấu hình hệ điều hành ưu tiên bản ghi AAAA và kết nối IPv6 thất bại còn IPv4 hoạt động."
+        resolve: "Kiểm tra bằng curl -6 và curl -4 tới URL trang quản trị từ máy gặp lỗi để xác nhận kết nối IPv6 bị hỏng ở tầng mạng hoặc web server chưa lắng nghe trên IPv6; sau đó sửa hạ tầng định tuyến/dịch vụ IPv6 tại đích (hoặc gỡ bỏ bản ghi AAAA chưa sẵn sàng phục vụ khỏi DNS) thay vì tắt hoàn toàn IPv6 trên từng máy người dùng."
+        knowledge: "Hệ điều hành hiện đại mặc định ưu tiên IPv6 (theo RFC 6724) khi tên miền có cả bản ghi AAAA và A; nếu bản ghi AAAA tồn tại trong DNS nhưng máy chủ đích hoặc đường mạng client chỉ hoạt động trên IPv4 và không có cơ chế Happy Eyeballs nhanh chóng chuyển sang IPv4, kết nối sẽ bị chậm hoặc lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một số pod Kubernetes trả lỗi tìm tên service trong giờ cao điểm; log resolver cho thấy nhiều lần query bị timeout nhưng không có NXDOMAIN, còn cùng tên DNS được truy vấn lại sau một giây thì thành công."
+        resolve: "Kiểm tra tải CPU, giới hạn tài nguyên và metric lỗi/conntrack của CoreDNS (cùng bảng conntrack trên các worker node để phát hiện nghẽn UDP conntrack race hoặc tràn bảng), mở rộng replica CoreDNS/triển khai NodeLocal DNSCache, và kiểm tra giá trị ndots:5 trong resolv.conf của pod nhằm giảm số lượng truy vấn tên miền thừa lúc cao điểm."
+        knowledge: "Khi DNS bị timeout thay vì trả NXDOMAIN, nguyên nhân không nằm ở thiếu bản ghi mà ở quá tải máy chủ DNS nội cụm hoặc mất gói UDP trên đường truyền (thường gặp do tranh chấp conntrack kernel Linux hoặc hiệu ứng khuếch đại truy vấn vì ndots:5 trong Kubernetes)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chẩn đoán DNS: Namespace, Negative Cache, DNSSEC và UDP/TCP Truncation"
+    cases:
+      - index: 0
+        situation: "Ứng dụng dùng tên ngắn inventory để gọi dịch vụ trong cluster; sau khi chuyển pod sang namespace mới, truy vấn DNS trả một địa chỉ khác hoặc không tìm thấy dù inventory.default.svc.cluster.local vẫn tồn tại."
+        resolve: "Kiểm tra nội dung /etc/resolv.conf trong pod để xem thứ tự search domain, sau đó cập nhật cấu hình ứng dụng gọi bằng tên đầy đủ kèm namespace (như inventory.default.svc.cluster.local hoặc tối thiểu inventory.default) để không phụ thuộc vào namespace nơi pod client đang chạy."
+        knowledge: "Hệ thống DNS của Kubernetes tự động thêm danh sách search domain theo thứ tự bắt đầu bằng namespace hiện tại của Pod (<ns>.svc.cluster.local); do đó tên ngắn chỉ phân giải đúng sang dịch vụ cùng namespace và sẽ thất bại hoặc trỏ nhầm khi pod chuyển sang namespace khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một thiết bị có cache DNS cục bộ giữ kết quả NXDOMAIN trong thời gian dài; sau khi đội DNS tạo bản ghi mới, thiết bị khác truy cập thành công còn thiết bị này vẫn báo không tìm thấy tên miền."
+        resolve: "Xóa cache DNS cục bộ trên thiết bị hoặc resolver trung gian đang giữ kết quả âm, đồng thời kiểm tra giá trị minimum TTL (negative caching TTL) trong bản ghi SOA của zone DNS xem có bị đặt quá cao hay không để điều chỉnh xuống mức hợp lý (ví dụ 60–300 giây) trước khi thực hiện thay đổi tên miền mới."
+        knowledge: "Theo chuẩn DNS (RFC 2308), resolver và cache cục bộ không chỉ lưu kết quả phân giải thành công mà còn lưu cả kết quả không tồn tại (NXDOMAIN/NODATA - negative caching) trong khoảng thời gian lấy từ trường MINIMUM của bản ghi SOA hoặc TTL của SOA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "DNS authoritative đã cập nhật bản ghi nhưng một resolver recursive chưa nhận thay đổi; hai lệnh dig tới hai máy resolver cho câu trả lời khác nhau, trong khi nhóm ứng dụng đang nhìn duy nhất kết quả của máy quản trị."
+        resolve: "Kiểm tra trực tiếp tới từng nameserver authoritative của tên miền (dig @ns1... và dig @ns2...) để xác nhận tất cả authoritative server đã đồng bộ bản ghi mới và serial SOA khớp nhau; sau đó truy vấn từng resolver recursive kèm kiểm tra TTL còn lại để biết resolver bị trễ là do cache TTL cũ chưa hết hạn hoặc do lỗi đồng bộ giữa primary và secondary NS."
+        knowledge: "Truy vấn từ một máy quản trị chỉ phản ánh trạng thái của đúng resolver mà máy đó trỏ tới; muốn kiểm chứng sự thật nguồn gốc (source of truth) của DNS phải hỏi trực tiếp các authoritative nameserver thay vì dựa vào một resolver recursive có bộ đệm riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi bật DNSSEC cho tên miền, một số resolver trả SERVFAIL còn các resolver không xác thực vẫn trả IP; hệ thống bị lỗi theo nhà mạng dù máy chủ HTTPS vẫn hoạt động."
+        resolve: "Dùng công cụ kiểm tra DNSSEC (như dig +dnssec +cd hoặc công cụ phân tích chuỗi tin cậy DNSViz) để đối chiếu bản ghi DS ở tên miền cha với khóa DNSKEY trên authoritative server, kiểm tra thời hạn chữ ký RRSIG và tình trạng đồng bộ giữa các authoritative NS; sửa lại bản ghi DS/RRSIG bị lệch hoặc tạm thu hồi DS nếu cần khôi phục khẩn cấp."
+        knowledge: "Các resolver có bật xác thực DNSSEC (như 1.1.1.1, 8.8.8.8 hoặc ISP hỗ trợ DNSSEC) sẽ chủ động trả SERVFAIL để bảo vệ người dùng khi chuỗi chữ ký DNSSEC từ gốc tới tên miền bị hỏng hoặc hết hạn, trong khi resolver không xác thực bỏ qua chữ ký và vẫn trả IP bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Client trong mạng doanh nghiệp truy vấn tên miền có phản hồi DNS lớn chứa nhiều record; các truy vấn UDP đôi khi timeout, nhưng truy vấn cùng tên qua TCP nhận được đáp án đầy đủ."
+        resolve: "Chạy dig để kiểm tra kích thước gói phản hồi DNS, cờ TC (Truncated) và khả năng hỗ trợ EDNS0 (UDP buffer size); kiểm tra thiết bị mạng/firewall trên đường đi xem có chặn gói UDP phân mảnh lớn (lớn hơn 512 hoặc 1232 byte) hay loại bỏ tùy chọn EDNS0 không, đồng thời thu gọn số lượng bản ghi trả về hoặc cho phép DNS over TCP thông suốt."
+        knowledge: "Phản hồi DNS lớn vượt kích thước gói UDP tối đa (hoặc bị firewall/NAT chặn gói UDP phân mảnh khi dùng EDNS0) khiến client không nhận được gói UDP hoặc cần chuyển sang TCP/53 sau khi thấy cờ TC; khi đường UDP lớn bị rơi gói im lặng trước khi có cờ TC, truy vấn UDP sẽ timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ DNS nội bộ trả CNAME kèm nhiều bản ghi và phản hồi bị cắt khi dùng UDP; ứng dụng chạy sau firewall không cho TCP/53 có lúc không phân giải được tên dù truy vấn tên đơn giản vẫn tốt."
+        resolve: "Mở quy tắc firewall cho phép lưu lượng TCP cổng 53 song song với UDP cổng 53 tới máy chủ DNS nội bộ theo đúng chuẩn giao thức, đồng thời tối ưu giảm bớt chuỗi bản ghi dư thừa trong một truy vấn nếu có thể để hạn chế kích thước phản hồi vượt ngưỡng UDP."
+        knowledge: "Theo chuẩn DNS, khi gói trả lời vượt quá kích thước UDP cho phép, server đặt cờ TC (Truncated) để yêu cầu client kết nối lại bằng TCP/53 lấy toàn bộ dữ liệu; chặn TCP/53 trên firewall khiến mọi truy vấn có phản hồi lớn thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chẩn đoán DNS: Round-Robin, Geo-DNS, Bản ghi Email và Cache Runtime"
+    cases:
+      - index: 0
+        situation: "Client truy cập dịch vụ có DNS cân bằng hai địa chỉ IP; một địa chỉ trỏ tới máy backend đã ngừng phục vụ và lỗi chỉ xuất hiện khi resolver hoặc client chọn địa chỉ đó."
+        resolve: "Kiểm tra toàn bộ danh sách IP trả về từ dig và thử kết nối trực tiếp tới từng IP bằng curl/nc để xác nhận chính xác IP nào đã chết; lập tức gỡ IP ngừng phục vụ khỏi bản ghi DNS (hoặc tích hợp cơ chế DNS health check tự động rút IP lỗi) và kiểm tra thời gian cache TTL để xác định lúc client ngừng gọi IP cũ."
+        knowledge: "DNS round-robin thuần túy chỉ xoay vòng danh sách IP trong bản ghi mà không biết trạng thái sống/chết của từng máy chủ backend; nếu thiếu lớp health check chủ động hoặc load balancer phía trước, client chọn trúng IP hỏng sẽ gặp lỗi kết nối hoặc phải chờ cơ chế fallback ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng đa vùng dùng DNS trả địa chỉ khác theo vị trí resolver; người dùng ở Singapore bị điều hướng sang vùng châu Âu dù truy vấn từ máy trạm tại Singapore bình thường vì DNS resolver thực tế đặt ở địa điểm khác."
+        resolve: "Kiểm tra địa chỉ resolver thực tế mà hệ thống/client đang cấu hình sử dụng (trong /etc/resolv.conf hoặc cấu hình DNS mạng công ty/VPN) và kiểm tra xem resolver đó có hỗ trợ gửi EDNS Client Subnet (ECS) tới Geo-DNS hay không; chuyển sang trỏ DNS resolver tại địa phương Singapore hoặc cấu hình bất kỳ định tuyến Geo-DNS nào theo cơ chế Anycast/ECS phù hợp."
+        knowledge: "Geo-DNS mặc định dựa vào IP nguồn của recursive resolver gửi truy vấn tới authoritative server để suy đoán vị trí người dùng; nếu người dùng ở Singapore nhưng dùng resolver đặt tại châu Âu (hoặc đi qua VPN trung tâm) và không có EDNS Client Subnet, Geo-DNS sẽ trả về cụm máy chủ ở châu Âu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Resolver nội bộ có quy tắc phân giải split-horizon cho tên db.example.test; sau khi nhân viên kết nối VPN, kết quả vẫn là IP công cộng do cache của client chưa thay đổi theo mạng."
+        resolve: "Thực hiện xóa cache DNS cục bộ trên hệ điều hành hoặc trình duyệt ngay sau khi thiết lập VPN, kiểm tra thứ tự ưu tiên DNS interface trên máy trạm VPN xem tunnel VPN đã nhận ưu tiên phân giải tên miền nội bộ hay chưa, và cấu hình client VPN tự động đẩy thông báo làm mới DNS cache khi kết nối/ngắt kết nối."
+        knowledge: "Hệ điều hành và trình duyệt thường duy trì bộ đệm DNS độc lập với trạng thái kết nối VPN; nếu không xả cache hoặc cập nhật giao diện DNS ưu tiên khi giao diện VPN lên, ứng dụng tiếp tục dùng kết quả IP công cộng đã lưu từ trước khi bật VPN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy chủ gửi thư đổi địa chỉ IP nhưng bản ghi PTR của địa chỉ mới vẫn trỏ tới hostname cũ; TCP/25 mở được, song một hệ thống thư nhận từ chối phiên SMTP do chính sách kiểm tra danh tính máy gửi."
+        resolve: "Truy vấn ngược dig -x <IP_mới> để kiểm chứng giá trị PTR hiện tại, liên hệ nhà cung cấp hạ tầng/chủ sở hữu dải IP cập nhật bản ghi PTR (rDNS) của IP mới trỏ khớp về đúng tên miền máy chủ gửi thư (trùng khớp với banner HELO/EHLO và bản ghi A thuận - FCrDNS), đồng thời kiểm tra lại SPF/DKIM cho IP mới."
+        knowledge: "Nhiều máy chủ SMTP áp dụng kiểm tra Reverse DNS thuận-nghịch (FCrDNS: IP phân giải PTR ra hostname, và hostname đó phân giải A ngược về đúng IP) làm tiêu chí chống spam; mở được TCP/25 chỉ chứng minh cổng thông suốt chứ không vượt qua bước xác thực danh tính máy gửi ở tầng SMTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống thư điện tử chậm gửi thư đi sau khi chuyển DNS; tra cứu MX thành công nhưng một số tên máy chủ trong danh sách MX không có địa chỉ A hoặc AAAA phù hợp để mở kết nối."
+        resolve: "Tra cứu từng bản ghi MX bằng dig MX, sau đó tiếp tục dig A và AAAA cho từng mail exchanger trong danh sách ưu tiên; tạo đầy đủ bản ghi A/AAAA tương ứng cho các host MX (đặc biệt đảm bảo không trỏ MX vào CNAME hoặc bản ghi trống), hoặc gỡ bỏ các bản ghi MX trỏ tới máy chủ không tồn tại để MTA không tốn thời gian chờ timeout rồi mới chuyển sang MX dự phòng."
+        knowledge: "Bản ghi MX chỉ trả về tên miền của máy chủ nhận thư cùng độ ưu tiên, sau đó MTA phải phân giải tiếp bản ghi A/AAAA cho tên đó để mở kết nối SMTP; nếu một MX ưu tiên cao thiếu địa chỉ IP hoặc trỏ tới host hỏng, quá trình gửi thư bị trễ nặng do phải thử kết nối và chờ timeout trước khi sang MX kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng Java chạy trong container chỉ thấy lỗi UnknownHostException sau khi DNS nội bộ có sự cố ngắn; các container khác đã phục hồi trong khi tiến trình này vẫn giữ kết quả phân giải cũ theo cấu hình cache riêng."
+        resolve: "Kiểm tra tham số networkaddress.cache.ttl và networkaddress.cache.negative.ttl trong cấu hình bảo mật JVM (java.security hoặc JVM system properties), đặt lại giá trị ngắn phù hợp với môi trường cloud động (ví dụ negative TTL 0–5 giây, positive TTL 10–30 giây) thay vì mặc định cache vô hạn hoặc dài, và khởi động lại tiến trình bị kẹt cache để phục hồi tức thời."
+        knowledge: "JVM duy trì bộ đệm phân giải DNS riêng trong lớp InetAddress độc lập với OS/container resolver, và trong nhiều cấu hình có thể lưu kết quả thành công vô thời hạn (khi bật SecurityManager) hoặc giữ negative cache 10 giây trở lên; do đó các container khác hồi phục vẫn không làm tiến trình Java đang chạy xóa cache cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chẩn đoán lớp L2/L3: DHCP, ARP, VLAN, Subnet Mask và Lỗi vật lý"
+    cases:
+      - index: 0
+        situation: "Một máy tính vừa kết nối Wi-Fi văn phòng nhưng tự nhận địa chỉ 169.254.x.x, không có default gateway và không mở được intranet; các máy cùng điểm phát khác vẫn nhận địa chỉ từ dải cấp phát thông thường."
+        resolve: "Kiểm tra tình trạng cấp phát trên DHCP server xem dải IP (DHCP scope/pool) đã cạn kiệt hay chưa, kiểm tra bắt gói DHCP Discover/Offer/Request/ACK trên máy lỗi hoặc AP/switch để xác định gói DHCP bị rơi ở VLAN tagging, DHCP snooping hoặc card mạng client, sau đó giải phóng IP thuê hết hạn hoặc xin cấp lại DHCP."
+        knowledge: "Dải địa chỉ 169.254.0.0/16 là APIPA (Automatic Private IP Addressing) do hệ điều hành tự gán khi quá trình xin IP từ DHCP server thất bại hoặc hết thời gian chờ; vì không có default gateway, máy nhận APIPA chỉ giao tiếp cục bộ link-local và không thể đi ra mạng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhân viên đặt IP tĩnh 192.168.20.15/24 cho máy kiểm thử, nhưng máy chủ đích 192.168.30.10 nằm ở VLAN khác; ARP hoạt động với host cùng mạng mà ping đến đích liên VLAN không thành công."
+        resolve: "Kiểm tra cấu hình default gateway trên máy kiểm thử (192.168.20.x) xem đã trỏ đúng địa chỉ SVI/router của VLAN 20 chưa, xác minh ARP phân giải được MAC của chính default gateway đó, rồi kiểm tra cấu hình định tuyến liên VLAN (inter-VLAN routing) và ACL giữa VLAN 20 và VLAN 30 trên router/L3 switch."
+        knowledge: "ARP chỉ hoạt động trong phạm vi một broadcast domain (cùng subnet/VLAN) và không đi qua router; muốn giao tiếp từ 192.168.20.0/24 sang 192.168.30.0/24, máy nguồn phải phân giải MAC của default gateway và gửi gói tin qua thiết bị định tuyến L3."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai máy cùng sử dụng IP 10.10.5.21 sau khi một máy được gán thủ công và máy khác nhận DHCP; bảng ARP của gateway thay đổi MAC liên tục và kết nối tới dịch vụ trên địa chỉ đó mất ngắt quãng."
+        resolve: "Truy vết bảng MAC address table trên các switch từ hai địa chỉ MAC xuất hiện trong ARP của gateway để tìm chính xác hai cổng switch đang cắm thiết bị trùng IP, đổi IP tĩnh của máy cấu hình thủ công sang địa chỉ nằm ngoài dải cấp phát động (hoặc dùng DHCP reservation), rồi xóa cache ARP trên gateway để ổn định kết nối."
+        knowledge: "Khi hai thiết bị có MAC khác nhau cùng phản hồi ARP cho một địa chỉ IP (IP conflict), bảng ARP của gateway và các host cùng mạng liên tục ghi đè qua lại giữa hai MAC (ARP flapping), khiến lưu lượng bị gửi luân phiên tới hai máy khác nhau và gây đứt kết nối ngắt quãng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một VLAN được bổ sung vào cấu hình switch access nhưng không có trong danh sách VLAN được phép trên trunk đến router; các máy trong VLAN thấy nhau ở lớp 2 nhưng không liên lạc được sang mạng khác."
+        resolve: "Kiểm tra cấu hình cổng trunk giữa switch access và switch distribution/router (allowed VLAN list), bổ sung VLAN mới vào danh sách cho phép trên toàn bộ các tuyến trunk liên quan và xác minh SVI/sub-interface L3 của VLAN đó đã trạng thái up ở router."
+        knowledge: "Cổng access chỉ phục vụ các thiết bị gắn cục bộ trong cùng switch hoặc các switch có trunk thông suốt VLAN đó; nếu thiếu VLAN ID trong allowed list trên đường trunk tới router/L3 gateway, khung Ethernet gắn thẻ VLAN mới bị chặn ở đầu trunk nên không thể đi qua bước định tuyến L3."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Máy tính được cấu hình subnet mask /16 thay vì /24 trong mạng văn phòng; khi gọi một địa chỉ thuộc dải 10.20.x.x ở VLAN khác, máy gửi ARP trên mạng cục bộ thay vì chuyển tới gateway."
+        resolve: "Sửa lại cấu hình subnet mask trên máy tính cho đúng với thiết kế mạng thực tế (/24 thay vì /16), xóa bảng định tuyến/ARP cũ trên máy và kiểm chứng lại bằng lệnh ip route / route print để chắc chắn lưu lượng sang các dải 10.20.x.x khác được đẩy qua default gateway."
+        knowledge: "Hệ điều hành dùng phép toán AND giữa IP nguồn, IP đích và subnet mask để phân biệt đích cùng mạng hay khác mạng; cấu hình mask quá rộng (/16 thay cho /24) làm máy hiểu nhầm đích thuộc VLAN khác là cùng broadcast domain nên phát ARP trực tiếp và không bao giờ gửi gói tới gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một máy có hai card mạng Wi-Fi và Ethernet cùng hoạt động; sau khi cắm cáp, request tới hệ thống nội bộ đôi khi ra đường Wi-Fi vì độ ưu tiên tuyến đường mặc định không đúng kỳ vọng."
+        resolve: "Kiểm tra bảng định tuyến cục bộ (ip route hoặc route print) để xem chỉ số metric của hai default route qua Wi-Fi và Ethernet, hạ metric của card Ethernet để ưu tiên cáp có dây (hoặc thiết lập static route cụ thể qua Ethernet cho dải mạng nội bộ), và tắt tự động dùng song song Wi-Fi khi đã cắm Ethernet nếu chính sách cho phép."
+        knowledge: "Khi một host có nhiều giao diện mạng cùng nhận default gateway, nhân hệ điều hành chọn đường đi dựa trên tuyến khớp dài nhất (longest prefix match) và chỉ số metric thấp nhất; nếu metric của Wi-Fi thấp hơn hoặc ngang bằng Ethernet, lưu lượng vẫn bị đẩy ra giao diện không dây kém ổn định hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Gateway của một subnet đổi địa chỉ nhưng DHCP option của một số client vẫn cấp default gateway cũ; kết nối đến máy cùng subnet bình thường còn lưu lượng đi ngoài subnet bị timeout."
+        resolve: "Cập nhật option 3 (Router/Default Gateway) trên tất cả các DHCP server (kể cả server dự phòng nếu chạy DHCP failover) về địa chỉ gateway mới, rút ngắn tạm lease time hoặc thực hiện cấp lại IP (ipconfig /renew hoặc dhclient) trên các client bị kẹt gateway cũ, và kiểm tra bảng định tuyến của client xác nhận đã trỏ gateway mới."
+        knowledge: "Giao tiếp nội bộ trong cùng subnet chỉ cần phân giải ARP trực tiếp giữa hai host nên không bị ảnh hưởng bởi cấu hình default gateway; tuy nhiên mọi gói tin đi ra ngoài subnet đều bắt buộc phải đóng gói frame gửi tới MAC của default gateway nên nếu trỏ sai gateway cũ thì kết nối liên mạng sẽ timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong một hệ thống camera, switch báo nhiều CRC errors trên một cổng Ethernet và tốc độ truyền thực tế giảm mạnh; ứng dụng đổ lỗi cho TCP dù chỉ các camera đi qua cổng đó gặp sự cố."
+        resolve: "Kiểm tra bộ đếm lỗi vật lý trên cổng switch (show interfaces counters errors hoặc ethtool -S), thay thế cáp mạng/patch cord bị bấm lỗi hoặc gãy gập, kiểm tra đầu nối RJ45/module SFP và khớp tốc độ/duplex trên cổng; theo dõi sau thay thế xem bộ đếm CRC/FCS errors đã ngừng tăng chưa."
+        knowledge: "Lỗi CRC (Cyclic Redundancy Check) xảy ra ở tầng vật lý/L2 khi khung Ethernet nhận được bị biến dạng tín hiệu (do cáp hỏng, nhiễu điện từ, đầu nối lỏng hoặc lệch duplex); mất khung tầng L2 buộc TCP ở tầng trên phải liên tục truyền lại và bóp nhỏ cửa sổ tắc nghẽn, làm suy giảm mạnh thông lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Link Flap, MTU, Path MTU Discovery, VPN và IPv6 Neighbor"
+    cases:
+      - index: 0
+        situation: "Đường quang giữa hai switch bị chập chờn; log interface ghi link flap đúng lúc API nội bộ gián đoạn nhưng biểu đồ CPU server vẫn ổn định và không có lỗi trong ứng dụng."
+        resolve: "Kiểm tra mức công suất thu/phát quang (DOM/DDM optical power) trên hai đầu SFP của tuyến link bị flap, vệ sinh hoặc thay dây nhảy quang/module SFP suy hao, đồng thời bật cảnh báo link state change và error counters trên hạ tầng switch để phát hiện sớm suy giảm vật lý trước khi ảnh hưởng giao dịch."
+        knowledge: "Link flap (trạng thái cổng lên xuống liên tục) ở tầng vật lý gây rớt gói và kích hoạt tính toán lại cây bao trùm STP hoặc định tuyến OSPF/BGP trong vài giây; vì giao dịch đứt từ tầng truyền dẫn dưới, CPU ứng dụng trên server không tăng cao và log ứng dụng thường chỉ ghi timeout từ phía kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Mạng của nhà máy dùng Jumbo Frame MTU 9000 trên một số máy nhưng switch ở giữa vẫn giới hạn 1500; truyền gói nhỏ thành công còn các phép thử với payload lớn có bật DF thường thất bại."
+        resolve: "Thực hiện phép đo ping với kích thước tăng dần kèm cờ Don't Fragment (ví dụ ping -M do -s 8972 trên Linux hoặc ping -f -l trên Windows) để tìm chính xác ngưỡng MTU lớn nhất qua được đường truyền, sau đó đồng bộ cấu hình MTU 9000 xuyên suốt toàn bộ các cổng switch/router trên tuyến hoặc hạ MTU trên các máy chủ đầu cuối về chuẩn 1500 thống nhất."
+        knowledge: "Jumbo Frame chỉ hoạt động ổn định khi mọi thiết bị L2/L3 trên toàn tuyến đều cấu hình MTU tối thiểu bằng nhau; nếu một switch trung gian giữ MTU 1500 trong khi gói tin gắn cờ DF (Don't Fragment) có kích thước lớn hơn 1500 đi qua, switch/router sẽ hủy gói tin đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một VPN qua Internet mang thêm header tunnel làm MTU hiệu dụng giảm; phiên SSH mở được và lệnh ngắn chạy bình thường, nhưng tải file lớn liên tục treo sau khi gửi một lượng dữ liệu đầu."
+        resolve: "Đo MTU hiệu dụng qua đường hầm VPN bằng ping bật cờ DF ở các kích thước quanh 1300–1450 byte, sau đó cấu hình TCP MSS clamping tại gateway VPN (giảm MSS về giá trị như 1360–1400 tùy overhead đóng gói) hoặc hạ MTU trên giao diện tunnel của client để các gói dữ liệu lớn tự chia nhỏ vừa khung tunnel."
+        knowledge: "Các gói bắt tay TCP và lệnh tương tác ngắn có kích thước nhỏ nên đi lọt qua đường hầm VPN, nhưng truyền tải tệp lớn tạo ra các segment kích thước tối đa (MSS); khi cộng thêm header IPSec/WireGuard/GRE làm gói vượt quá MTU đường Internet mà không phân mảnh được, toàn bộ gói lớn bị drop gây treo phiên truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Thiết bị biên chặn thông báo ICMP cần thiết cho Path MTU Discovery; kết nối TCP bắt tay được nhưng phản hồi HTTP lớn đi qua tunnel không tới đủ, trong khi response JSON nhỏ vẫn hoạt động."
+        resolve: "Mở cho phép các gói ICMP Type 3 Code 4 (Fragmentation Needed / Packet Too Big với IPv6) đi qua thiết bị biên thay vì chặn toàn bộ ICMP, kết hợp bật TCP MSS clamping trên gateway tunnel như biện pháp phòng vệ bổ sung; kiểm chứng lại bằng tải phản hồi HTTP kích thước lớn và packet capture xem gói ICMP báo giảm MTU đã về tới nguồn chưa."
+        knowledge: "Path MTU Discovery (PMTUD) dựa vào gói phản hồi ICMP Fragmentation Needed (IPv4) hoặc Packet Too Big (IPv6) để bên gửi biết kích thước đường truyền hẹp và hạ kích thước gói; chặn sạch ICMP tạo ra hiện tượng MTU blackhole làm các gói phản hồi lớn biến mất im lặng sau khi bắt tay TCP thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một máy IPv6 nhận địa chỉ từ SLAAC nhưng không có default route IPv6 hợp lệ sau thay đổi router advertisement; ping tới địa chỉ link-local được nhưng truy cập dịch vụ IPv6 ngoài subnet không thành công."
+        resolve: "Kiểm tra bản tin Router Advertisement (RA) phát từ router trên VLAN đó (dùng tcpdump icmp6 hoặc radvdump) để xác minh cờ Router Lifetime lớn hơn 0 và thông số default router được quảng bá đúng; sửa lại cấu hình RA trên router và kiểm tra bảng định tuyến IPv6 (ip -6 route) trên máy trạm xác nhận đã xuất hiện tuyến default qua fe80::."
+        knowledge: "Trong IPv6 SLAAC, thiết bị học tiền tố địa chỉ và tuyến đường mặc định thông qua thông điệp Router Advertisement (ICMPv6 Type 134); nếu Router Lifetime bằng 0 hoặc RA bị lọc trên switch/firewall, thiết bị vẫn giữ được địa chỉ link-local/cục bộ nhưng không biết gateway để đi ra ngoài subnet."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai thiết bị IPv6 trong cùng VLAN không kết nối trực tiếp được dù có địa chỉ hợp lệ; log cho thấy Neighbor Solicitation gửi đi nhưng không nhận Neighbor Advertisement ở một cổng switch."
+        resolve: "Kiểm tra cấu hình bảo mật tầng L2 trên cổng switch (như RA Guard, IPv6 Neighbor Discovery Inspection / ND Snooping, hoặc ACL chặn multicast solicited-node ff02::1:ff00:0/104) và kiểm chứng bằng packet capture trên hai đầu xem gói ICMPv6 Type 135/136 có bị chặn tại cổng switch hoặc firewall host hay không."
+        knowledge: "IPv6 không dùng ARP mà sử dụng Neighbor Discovery Protocol (NDP) chạy trên ICMPv6 multicast để phân giải địa chỉ IPv6 sang MAC; nếu firewall host hoặc tính năng lọc multicast/NDP trên switch chặn các gói Neighbor Solicitation hoặc Advertisement, hai máy cùng VLAN không thể tìm thấy địa chỉ MAC của nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng dual-stack mở kết nối bằng IPv6 tới hostname có cả AAAA và A; chỉ một mạng khách hàng bị timeout IPv6, trong khi ép kết nối IPv4 trên chính mạng đó lại thành công."
+        resolve: "Kiểm tra khả năng kết nối IPv6 thực tế từ mạng khách hàng đó bằng ping6, traceroute6 và curl -6 (xem ISP của khách có cấp IPv6 hỏng đường ra, MTU IPv6 lỗi hay firewall chặn IPv6 không), đồng thời kiểm tra ứng dụng có cài đặt cơ chế Happy Eyeballs (RFC 8305) để tự fallback nhanh sang IPv4 khi IPv6 timeout hay đang thử cứng IPv6 tuần tự."
+        knowledge: "Trong mạng dual-stack, nhiều thư viện client cũ thử lần lượt toàn bộ IPv6 trước khi chuyển sang IPv4 khiến kết nối treo chờ timeout lâu khi mạng nguồn có IPv6 bị đứt đường đi; chuẩn Happy Eyeballs giải quyết bằng cách đua song song kết nối IPv6 và IPv4 với độ trễ khởi phát vài trăm mili giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Định tuyến (Routing), Traceroute, Đường đi bất đối xứng và ACL"
+    cases:
+      - index: 0
+        situation: "Một kết nối mạng nội bộ chỉ lỗi khi đi qua router mới: traceroute từ client dừng sau hop thứ hai nhưng kết nối TCP tới đích đôi khi vẫn thành công; nhóm chưa phân biệt việc router không trả ICMP Time Exceeded với việc mất gói chuyển tiếp."
+        resolve: "Chuyển sang dùng traceroute với cờ giao thức TCP (tcptraceroute hoặc traceroute -T -p <port_đích>) và đối chiếu đồng thời bằng capture ở cả hai đầu client và đích; kiểm tra xem hop thứ hai chỉ tắt chức năng sinh ICMP Time Exceeded ở control plane hay thực sự drop lưu lượng chuyển tiếp."
+        knowledge: "Traceroute mặc định dựa vào phản hồi ICMP Time Exceeded (TTL=0) từ từng router trung gian; nhiều router/firewall được cấu hình không trả gói ICMP này hoặc chặn UDP traceroute ở control plane trong khi vẫn chuyển tiếp bình thường gói TCP nghiệp vụ ở data plane."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Client ở subnet 10.1.4.0/24 không truy cập được 10.2.8.0/24 sau thay đổi route; bảng định tuyến của router biên có tuyến tới đích, nhưng đường trả về từ router của subnet đích chưa được kiểm tra."
+        resolve: "Đăng nhập kiểm tra bảng định tuyến trên cả router phía subnet đích 10.2.8.0/24 (xác nhận có route quay về 10.1.4.0/24 qua đúng next-hop) và dùng tcpdump tại máy đích xem gói SYN chiều đi có tới nơi nhưng gói SYN-ACK trả về bị đẩy sang sai gateway hay drop do thiếu return route."
+        knowledge: "Kết nối mạng hai chiều (như TCP handshake) luôn đòi hỏi định tuyến thông suốt cả chiều đi (forward path) lẫn chiều về (return path); chỉ kiểm tra bảng định tuyến một phía nguồn thường bỏ sót lỗi thiếu tuyến trả về ở đầu đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API có lưu lượng đi qua firewall trạng thái; khi request ra ngoài theo đường A và response quay về theo đường B, firewall trên đường B không có state của kết nối và bắt đầu drop gói trả về."
+        resolve: "Điều chỉnh chính sách định tuyến (BGP local preference/MED, OSPF cost hoặc policy-based routing) để ép lưu lượng đi và về của cùng một luồng phải đối xứng qua cùng một cụm firewall, hoặc thiết lập đồng bộ bảng trạng thái (stateful failover / HA state sync) giữa các firewall nếu kiến trúc hỗ trợ chế độ active-active."
+        knowledge: "Stateful firewall lưu giữ bảng trạng thái phiên (từ gói SYN mở kết nối đầu tiên) để quyết định cho phép gói trả về; khi xảy ra định tuyến bất đối xứng (asymmetric routing), gói phản hồi đi qua firewall khác chưa từng thấy gói khởi tạo ban đầu nên bị đánh dấu bất hợp lệ và bị hủy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai nhà cung cấp WAN quảng bá tuyến đến hệ thống thanh toán; sau đợt chuyển hướng BGP, thời gian phản hồi tăng gấp năm lần và mtr hiển thị đường đi qua một quốc gia khác trước khi tới máy chủ."
+        resolve: "Chạy mtr hai chiều (từ client tới máy chủ và ngược lại) cùng looking glass của các nhà cung cấp để xác định hướng bị đi vòng (AS path dài hoặc mất cân đối local preference/prepend giữa hai ISP), sau đó phối hợp nhà mạng điều chỉnh chính sách quảng bá BGP hoặc ưu tiên tuyến trực tiếp qua nhà cung cấp còn lại."
+        knowledge: "BGP lựa chọn đường đi dựa trên thuộc tính chính sách (Local Preference, AS Path length, MED) chứ không đo độ trễ RTT thực tế; sự cố rò rỉ tuyến hoặc thay đổi chính sách ở một ISP có thể làm lưu lượng bị lái vòng qua các điểm trao đổi liên lục địa dù kết nối vẫn thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi kỹ sư xóa nhầm route tĩnh /24, router chi nhánh chỉ còn tuyến tổng hợp /16 đi qua next-hop khác; các đích trong dải /24 trước đó mất kết nối dù những đích khác vẫn truy cập được."
+        resolve: "Kiểm tra bảng định tuyến chi tiết trên router chi nhánh bằng show ip route <IP_đích>, khôi phục ngay route tĩnh /24 bị xóa trỏ về đúng next-hop của dải mạng đó, đồng thời kiểm thử ping/TCP tới các IP trong dải /24 và rà soát lại nhật ký thay đổi cấu hình (config diff) để đảm bảo không sót tuyến liên quan."
+        knowledge: "Router áp dụng nguyên tắc khớp tiền tố dài nhất (longest prefix match): tuyến cụ thể /24 luôn thắng tuyến tổng hợp /16; khi xóa mất tuyến /24, các gói tin rơi xuống tuyến /16 rộng hơn và bị đẩy tới sai next-hop không chứa đích thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng cố truy cập database ở dải private của đối tác qua VPN; hai bên cùng dùng mạng 10.0.0.0/16 nên kết nối đi vào subnet nội bộ thay vì đi qua tunnel như nhóm tích hợp mong đợi."
+        resolve: "Kiểm tra bảng định tuyến cục bộ và cấu hình crypto selector/route VPN: vì dải 10.0.0.0/16 trùng trực tiếp với mạng nội bộ nên tuyến kết nối trực tiếp luôn có độ ưu tiên cao hơn; giải pháp chuẩn là thực hiện NAT hai đầu (Source/Destination NAT sang một dải IP ảo không trùng lặp ở biên VPN) hoặc tái quy hoạch dải IP một bên để tránh chồng lấn."
+        knowledge: "Các mạng trực tiếp gắn với giao diện nội bộ (connected routes) hoặc tuyến cụ thể hơn luôn thắng trong bảng định tuyến; khi hai tổ chức dùng trùng dải RFC 1918 (như 10.0.0.0/16) nối qua VPN mà không ánh xạ NAT, gói tin sẽ không bao giờ định tuyến vào tunnel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một máy chủ cloud có security group cho phép TCP/443 nhưng network ACL của subnet không cho lưu lượng trả về trên dải cổng tạm; TCP handshake không hoàn tất dù port phía server vẫn đang lắng nghe."
+        resolve: "Kiểm tra quy tắc Outbound của Network ACL gắn với subnet máy chủ và Inbound của NACL phía client: mở cho phép lưu lượng TCP trả về trên dải cổng tạm (ephemeral ports như 1024–65535 hoặc theo hệ điều hành client) cho cả chiều cần thiết, rồi kiểm thử lại bắt tay TCP/443."
+        knowledge: "Security Group trên cloud thường là stateful (tự động cho phép chiều trả về của kết nối hợp lệ), còn Network ACL ở cấp subnet là stateless; nếu NACL không mở tường minh chiều đi/về cho dải cổng tạm (ephemeral ports) thì gói SYN-ACK hoặc dữ liệu phản hồi bị chặn dù cổng 443 đã mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Firewall, NAT/SNAT, TIME_WAIT, Thống kê MTR và Bufferbloat"
+    cases:
+      - index: 0
+        situation: "Firewall văn phòng cho phép DNS và HTTPS nhưng chặn OCSP hoặc endpoint xác thực ngoài; website kết nối TLS có lúc bị trình duyệt cảnh báo hoặc chờ lâu trong khi truy vấn DNS và TCP/443 đều bình thường."
+        resolve: "Kiểm tra tab Network/log bảo mật trình duyệt và URL OCSP/CRL ghi trong chứng chỉ máy chủ (qua openssl x509 -noout -ocsp_uri), đối chiếu log chặn trên firewall văn phòng (thường ở HTTP cổng 80 tới OCSP responder), rồi mở cho phép kết nối tới các endpoint kiểm tra thu hồi chứng chỉ tin cậy hoặc bật OCSP stapling ổn định trên phía máy chủ web."
+        knowledge: "Trình duyệt và nhiều client TLS kiểm tra trạng thái thu hồi chứng chỉ qua OCSP hoặc CRL (thường dùng HTTP cổng 80 tới máy chủ của CA) trong lúc thiết lập phiên; nếu firewall chặn các kết nối kiểm tra thu hồi này, client bị treo chờ timeout hoặc phát cảnh báo không xác minh được tính thu hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ chỉ không kết nối được khi máy khách dùng mạng di động; địa chỉ IPv4 công cộng của nhóm người dùng đó nằm trong dải bị firewall ứng dụng chặn theo vùng, còn kết nối từ mạng văn phòng thành công."
+        resolve: "Lấy IP công cộng thực tế mà thiết bị mạng di động đang ra Internet (và trace/log tại WAF/firewall biên), đối chiếu xem dải IP CGNAT của nhà mạng di động có bị gắn nhầm danh sách chặn quốc gia (GeoIP) hoặc danh sách đen tự động do các thuê bao dùng chung IP gây spam hay không; gỡ chặn hợp lý và kết hợp xác thực/rate-limit tinh tế hơn thay vì chặn thô theo dải IP di động."
+        knowledge: "Nhà mạng di động thường dùng Carrier-Grade NAT (CGNAT) khiến hàng nghìn người dùng dùng chung một nhóm IP công cộng và có thể hiển thị thông tin GeoIP lệch khu vực; chặn cứng theo IP hoặc GeoIP tại WAF dễ khóa nhầm toàn bộ khách hàng hợp lệ trên mạng di động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "NAT gateway của hệ thống có nhiều pod tạo hàng nghìn kết nối ra cùng IP:port ngoài; số phiên SNAT và lỗi cấp phát cổng tăng vào giờ cao điểm dù backend đối tác vẫn trả kết quả bình thường cho client khác."
+        resolve: "Kiểm tra số lượng phiên SNAT đang hoạt động và bộ đếm lỗi cạn kiệt cổng (SNAT port exhaustion) trên NAT gateway; tối ưu ứng dụng bật HTTP keep-alive và connection pooling để giảm tạo kết nối mới liên tục, đồng thời cấp thêm nhiều IP public cho NAT gateway để nhân rộng không gian tuple SNAT phục vụ giờ cao điểm."
+        knowledge: "Khi nhiều pod cùng đi qua một IP công cộng của NAT gateway tới cùng một cặp IP:port đích, số kết nối đồng thời tối đa bị giới hạn bởi khoảng 64.000 cổng nguồn khả dụng trên IP NAT đó (cộng thêm thời gian giữ trạng thái đóng); vượt ngưỡng này gây lỗi cấp phát cổng SNAT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng mở nhiều kết nối ngắn từ cùng máy Linux tới một API nhưng không tái sử dụng socket; số kết nối ở TIME_WAIT tăng mạnh và lỗi kết nối chỉ xuất hiện khi số request mỗi giây đạt đỉnh."
+        resolve: "Đo trạng thái socket bằng ss -tan state time-wait và kiểm tra dải cổng tạm net.ipv4.ip_local_port_range; giải pháp căn cơ là cấu hình HTTP keep-alive và connection pool ở ứng dụng để tái sử dụng kết nối TCP dài hạn, hoặc mở rộng dải cổng tạm kết hợp bật net.ipv4.tcp_tw_reuse (chỉ cho kết nối outbound an toàn khi có timestamp) nếu không thể sửa ngay ứng dụng."
+        knowledge: "Bên chủ động đóng kết nối TCP giữ socket ở trạng thái TIME_WAIT trong 2*MSL (thường 60 giây trên Linux) để tránh gói tin trễ làm nhiễu phiên mới cùng tuple; mở đóng liên tục hàng nghìn kết nối ngắn mỗi giây tới cùng một IP:port đích sẽ nhanh chóng làm cạn dải cổng tạm nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống giám sát báo tỷ lệ packet loss 40% ở một hop giữa đường mtr, nhưng các hop sau và máy đích vẫn có mất gói gần bằng 0; nhóm vận hành cân nhắc thay router chỉ dựa trên thống kê hop đó."
+        resolve: "Dừng ngay việc thay thiết bị theo phỏng đoán; giải thích bằng dữ liệu mtr rằng nếu hop giữa thực sự đánh rơi 40% lưu lượng chuyển tiếp thì mọi hop phía sau và đích cuối cũng phải chịu tỷ lệ mất gói tối thiểu 40%. Kiểm tra lại hiệu năng ứng dụng thực tế qua TCP để khẳng định đây chỉ là giới hạn sinh ICMP trên control plane của router trung gian."
+        knowledge: "Router ưu tiên chuyển tiếp gói dữ liệu ở data plane và thường áp đặt rate-limit (CoPP) lên các phản hồi ICMP Time Exceeded tại control plane; do đó mất gói chỉ xuất hiện riêng ở một hop trung gian trong mtr trong khi các hop sau đạt 0% loss không phải lỗi mất gói đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trên một đường kết nối WAN, độ trễ trung bình 20 ms nhưng một số request tăng lên 500 ms đúng khi truyền file lớn; biểu đồ queue tại router tăng mạnh dù không thấy mất kết nối hoàn toàn."
+        resolve: "Đo độ trễ tải (latency under load) bằng cách chạy ping/iperf song song khi truyền file lớn để xác nhận hiện tượng phình hàng đợi (bufferbloat); áp dụng chính sách QoS ưu tiên lưu lượng tương tác/API quan trọng và cấu hình quản lý hàng đợi chủ động (AQM như FQ-CoDel hoặc CAKE, kết hợp traffic shaping vừa dưới băng thông thực tế của đường WAN) trên router biên."
+        knowledge: "Bufferbloat xảy ra khi bộ đệm quá lớn trên thiết bị mạng bị lấp đầy bởi một luồng truyền tải nặng (như tải file lớn), làm cho các gói tin nhỏ của các API tương tác xếp hàng phía sau phải chờ hàng trăm mili giây trước khi được truyền đi dù đường truyền không rớt gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chẩn đoán TCP: Handshake, RST, Accept Queue, Retransmission và Zero Window"
+    cases:
+      - index: 0
+        situation: "Một client gửi TCP SYN tới backend nhưng không nhận SYN-ACK và retry nhiều lần; log ứng dụng backend không có request, còn firewall hiển thị lượt drop tăng trên chính tuple nguồn/đích đó."
+        resolve: "Đối chiếu chính xác rule trên firewall đang khớp với bộ 5-tuple (IP nguồn, IP đích, giao thức, cổng đích) của luồng bị drop trong log firewall, xác minh yêu cầu nghiệp vụ hợp lệ rồi cập nhật rule mở đúng luồng tối thiểu cần thiết; sau khi mở rule, kiểm chứng lại bằng tcpdump/nc từ client xác nhận nhận được SYN-ACK."
+        knowledge: "Khi gói TCP SYN bị firewall đánh rơi im lặng (DROP thay vì REJECT), bên gửi không nhận phản hồi nào nên phải phát lại SYN theo chu kỳ exponential backoff rồi báo timeout, đồng thời tầng ứng dụng ở backend không ghi nhận bất kỳ sự kiện nào vì kết nối chưa hình thành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gói TCP SYN tới server và server trả SYN-ACK theo packet capture, nhưng client tiếp tục gửi lại SYN; hai điểm thu gói ở hai đầu cho thấy chiều trả lời chưa tới được client."
+        resolve: "Truy vết đường đi ngược từ server về client tại các hop trung gian (kiểm tra bảng định tuyến trả về trên server/router đích, ACL/firewall chiều trả về hoặc rule NAT bất đối xứng) để tìm đúng thiết bị đang đánh rơi gói SYN-ACK giữa server và client; chỉnh lại đường định tuyến trả về hoặc mở luật chặn chiều về."
+        knowledge: "Bắt gói đồng thời ở cả hai đầu (dual-ended capture) cho phép phân tách lỗi chiều đi với lỗi chiều về: khi server đã xuất SYN-ACK ra card mạng nhưng client không nhận được và vẫn phát lại SYN, sự cố chắc chắn nằm trên đường trả về giữa hai máy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "TCP handshake hoàn tất và client gửi dữ liệu, sau đó nhận RST ngay lập tức từ một thiết bị trên đường đi; log server ứng dụng không có dấu vết của request tương ứng."
+        resolve: "Kiểm tra packet capture xem giá trị trường IP TTL của gói TCP RST nhận được có khác với TTL của gói SYN-ACK từ server thật hay không (giúp khẳng định RST do thiết bị trung gian như IPS/WAF/firewall L7 giả mạo), rồi kiểm tra log của firewall/IPS trung gian để tìm chữ ký hoặc chính sách ứng dụng (như SNI/HTTP rule) đã kích hoạt ngắt kết nối."
+        knowledge: "Thiết bị kiểm soát L7 (như IPS, DPI hoặc proxy trong suốt) cho phép hoàn tất bắt tay TCP ba bước để đọc gói dữ liệu đầu tiên (như TLS ClientHello hoặc HTTP request), sau đó chủ động chèn gói TCP RST về hai phía nếu nội dung vi phạm chính sách mà tiến trình backend không hề biết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API có nhiều request mất hơn 10 giây nhưng `ss` cho thấy số socket ESTABLISHED rất cao và bảng chờ accept của server bị đầy; CPU ứng dụng không cao như mức độ chậm của client."
+        resolve: "Kiểm tra Recv-Q/Send-Q trên socket lắng nghe bằng lệnh ss -lnt và chỉ số tràn hàng đợi ListenOverflows/ListenDrops trong netstat -s (hoặc /proc/net/netstat); tăng số worker thread/event loop xử lý chấp nhận kết nối, kiểm tra xem ứng dụng có đang bị nghẽn I/O khóa cứng (lock/DB pool cạn) làm chậm vòng lặp accept() không, và điều chỉnh somaxconn/backlog tương xứng."
+        knowledge: "Khi kết nối TCP đã hoàn tất bắt tay 3 bước nhưng tiến trình ứng dụng không kịp gọi accept() để lấy khỏi hàng đợi (Accept Queue / Listen Backlog), nhân hệ điều hành sẽ làm đầy hàng đợi, đánh rơi hoặc bỏ qua gói ACK cuối của các kết nối mới và gây trễ nhiều giây phía client dù CPU thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng tải báo cáo qua TCP và Wireshark ghi nhiều Duplicate ACK cùng Retransmission liên tiếp; các lần tải nhỏ hoàn tất còn tệp lớn thường giảm throughput mạnh."
+        resolve: "Phân tích biểu đồ TCP Stream / Time-Sequence (tcptrace) trong Wireshark để xác định đoạn mạng nào đang mất gói hoặc sai thứ tự gói tin (so sánh điểm bắt gói gần nguồn và gần đích), kiểm tra lỗi interface/SFP, tắc nghẽn liên kết WAN hoặc MTU trên đường truyền; khắc phục điểm rớt gói vật lý hoặc giảm nghẽn hàng đợi."
+        knowledge: "Duplicate ACK liên tiếp là tín hiệu bên nhận báo thiếu một segment giữa luồng dữ liệu, kích hoạt Fast Retransmit và thuật toán kiểm soát tắc nghẽn TCP giảm một nửa cửa sổ truyền (cwnd); mất gói tỷ lệ nhỏ ít ảnh hưởng tệp nhỏ nhưng làm sụp đổ thông lượng của các luồng tải dữ liệu lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một thiết bị tải dữ liệu qua mạng vệ tinh có RTT 400 ms nhưng không mất gói đáng kể; throughput của một kết nối TCP thấp hơn rất nhiều băng thông danh nghĩa và phép đo iperf với nhiều luồng lại cao hơn."
+        resolve: "Tính toán tích Băng thông - Độ trễ (BDP = Bandwidth * RTT) cho đường vệ tinh và kiểm tra kích thước cửa sổ nhận TCP (rwnd/tcp_rmem/tcp_wmem) cũng như tùy chọn TCP Window Scaling trên hai đầu cuối; nới rộng giới hạn buffer TCP của hệ điều hành và ứng dụng đủ lớn cho BDP (hoặc dùng nhiều luồng song song hợp lệ) để lấp đầy đường truyền."
+        knowledge: "Thông lượng tối đa của một kết nối TCP bị giới hạn bởi công thức Window Size / RTT; trên đường truyền độ trễ cao (Long Fat Network như vệ tinh 400 ms), cửa sổ TCP mặc định nhỏ khiến bên gửi liên tục phải dừng chờ ACK trước khi dùng hết băng thông đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Phía client gửi TCP Zero Window trong lúc backend liên tục truyền dữ liệu; máy chủ tưởng đường truyền nghẽn nhưng metric ứng dụng client cho thấy tiến trình đọc socket đang bị chặn."
+        resolve: "Chuyển trọng tâm điều tra sang tiến trình ứng dụng trên máy client: kiểm tra thread dump, bộ nhớ, khóa đồng bộ hoặc tốc độ ghi đĩa/xử lý dữ liệu khiến ứng dụng client không gọi recv() đọc dữ liệu khỏi bộ đệm nhân TCP; sau khi giải phóng nghẽn đọc ở client, cửa sổ nhận sẽ mở lại (TCP Window Update) và luồng truyền tiếp tục bình thường."
+        knowledge: "TCP Zero Window là tín hiệu điều khiển luồng (flow control) do bên nhận phát ra khi bộ đệm nhận trong kernel đã đầy vì ứng dụng phía nhận không đọc dữ liệu kịp; đây là nghẽn ở tầng ứng dụng phía nhận chứ không phải mất gói hay nghẽn đường mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Connection Pool, Keep-Alive, UDP/QUIC và Kỹ thuật bắt gói tin (Capture)"
+    cases:
+      - index: 0
+        situation: "Một microservice dùng connection pool và gặp lỗi socket sau khi idle 15 phút; gói tin cho thấy middlebox đã đóng phiên nhàn rỗi nhưng client vẫn thử tái sử dụng kết nối trước đó."
+        resolve: "Thiết lập thời gian sống tối đa (maxIdleTime / maxLifetime) trong connection pool của client ngắn hơn ngưỡng idle timeout của middlebox/NAT/firewall trên đường truyền, đồng thời bật TCP Keepalive ở mức phù hợp hoặc cấu hình validate-before-borrow/retry an toàn cho lỗi stale connection trên kết nối nhàn rỗi."
+        knowledge: "Firewall trạng thái và NAT gateway xóa bỏ mục trạng thái của các kết nối TCP nhàn rỗi sau một khoảng thời gian (thường 5–15 phút) mà đôi khi không gửi RST về hai đầu; khi client lấy lại kết nối chết từ pool để gửi dữ liệu, gói bị middlebox chặn gây lỗi socket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng tạo nhiều request tới cùng endpoint và dùng keep-alive, nhưng reverse proxy có thời gian idle ngắn hơn client; những request đầu sau quãng nghỉ nhận EOF còn request thử lại thành công."
+        resolve: "Đồng bộ cấu hình idle keep-alive timeout theo nguyên tắc chuẩn: đặt idle timeout của client connection pool ngắn hơn rõ rệt so với keepalive_timeout của reverse proxy phía server (ví dụ proxy 65 giây thì client đặt 50–55 giây) để phía client luôn chủ động đóng kết nối nhàn rỗi trước khi proxy gửi FIN/EOF."
+        knowledge: "Khi idle timeout của proxy ngắn hơn client, dễ xảy ra điều kiện tranh chấp (race condition): đúng khoảnh khắc proxy vừa gửi FIN đóng kết nối nhàn rỗi thì client cũng vừa tái sử dụng kết nối đó để gửi request mới, dẫn tới lỗi EOF/connection reset ngay đầu phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thiết bị IoT gửi datagram UDP telemetry mỗi giây nhưng dashboard thu thập không có dữ liệu; ping tới máy thu thành công, còn packet capture tại máy thu không thấy datagram nào tới cổng UDP được cấu hình."
+        resolve: "Bắt gói UDP ở cả phía đầu ra của thiết bị IoT (hoặc gateway biên mạng IoT) và lần lượt qua các điểm trung gian tới máy thu để xác định chặng nào chặn cổng UDP; kiểm tra rule firewall/security group cho phép đúng cổng UDP mục tiêu (nhớ phân biệt với ICMP ping) và xác minh địa chỉ IP đích cấu hình trên thiết bị IoT có khớp IP lắng nghe của máy thu không."
+        knowledge: "UDP là giao thức không kết nối (connectionless) và không có bắt tay hay gói xác nhận lỗi mặc định ở tầng vận chuyển (trừ khi thiết bị nhận trả ICMP Port Unreachable); nếu một firewall chặn gói UDP giữa đường, bên gửi vẫn tiếp tục đẩy gói ra mà không biết gói đã biến mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng thoại thời gian thực dùng UDP hoạt động tốt trong mạng LAN nhưng mất tiếng khi đi qua NAT của một đối tác; tín hiệu điều khiển qua HTTPS bình thường còn luồng RTP nhận rất ít packet."
+        resolve: "Kiểm tra cơ chế vượt NAT (STUN/TURN/ICE) cho luồng media RTP và cấu hình ALG/NAT timeout UDP trên thiết bị NAT đối tác; mở dải cổng UDP media chuẩn theo yêu cầu đối tác trên firewall hai bên hoặc định tuyến luồng media qua TURN relay server đặt ở vùng DMZ công khai khi hai đầu đều nằm sau Symmetric NAT."
+        knowledge: "Tín hiệu điều khiển qua HTTPS chạy trên TCP một cổng cố định dễ đi qua NAT, trong khi luồng thoại RTP dùng các cổng UDP động mở hai chiều; các thiết bị Symmetric NAT hoặc timeout bảng trạng thái UDP quá ngắn thường làm rơi chiều gói âm thanh quay về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng dùng QUIC qua UDP/443 tải trang nhanh tại nhà nhưng chuyển sang HTTP/2 qua TCP ở mạng công ty; firewall doanh nghiệp chặn UDP/443 và browser phải thử giao thức khác trước khi tải."
+        resolve: "Xác nhận chính sách an ninh mạng doanh nghiệp: nếu mạng công ty chủ đích chặn UDP/443 để kiểm soát qua HTTP proxy truyền thống, cân nhắc tắt quảng bá Alt-Svc h3 trên đường nội bộ hoặc chấp nhận fallback HTTP/2; nếu muốn cho phép QUIC để tăng tốc độ trong doanh nghiệp, mở rule cho UDP/443 kèm giải pháp giám sát hỗ trợ HTTP/3."
+        knowledge: "HTTP/3 chạy trên giao thức QUIC sử dụng UDP cổng 443; nhiều firewall doanh nghiệp mặc định chặn mọi lưu lượng UDP ra Internet (trừ DNS/53), buộc trình duyệt phải chờ hết ngưỡng fallback ngắn rồi chuyển sang TCP/443 (HTTP/2)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm phát hiện nhiều TCP retransmission trong capture tại card mạng client nhưng capture tại server không thấy mất gói tương ứng; việc offload của NIC và vị trí bắt gói chưa được tính đến khi kết luận lỗi mạng."
+        resolve: "Kiểm tra lại kết quả bắt gói kết hợp tính năng offload của card mạng (TSO, GSO, LRO/GRO qua ethtool -k): phân biệt xem bản ghi ở client là gói giả siêu lớn trước phân mảnh hay truyền lại thật, đối chiếu số sequence và timestamp ACK ở cả hai đầu, và tắt tạm TSO/GRO trên môi trường test nếu cần xác minh kích thước gói thật trên dây."
+        knowledge: "Tính năng offload (TSO/GSO/GRO) khiến nhân Linux giao cả khối dữ liệu lớn tới 64 KB cho phần cứng NIC tự cắt trước khi lên dây, làm công cụ bắt gói ngay trên host thấy khung lớn bất thường hoặc hiểu nhầm thứ tự; ngoài ra bắt gói ở hai điểm khác nhau giúp phân biệt gói mất trên dây với hiện tượng xảy ra bên trong stack máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trên một máy chủ có tài nguyên hạn chế, `tcpdump` bật lọc rộng làm tăng dropped packets trong chính công cụ capture; nhóm phân tích nhầm số gói bị mất khi bắt gói với số gói mất trên đường truyền."
+        resolve: "Đọc kỹ dòng tổng kết cuối cùng của tcpdump (packets dropped by kernel/interface) để tách riêng lỗi của công cụ đo, sau đó thu hẹp ngay biểu thức BPF filter (lọc chính xác host, port đích), giới hạn chiều dài bắt gói (-s 96 hoặc -s 128 nếu chỉ cần header), tắt phân giải DNS (-nn) và tăng kích thước ring buffer (-B) khi bắt gói ở lưu lượng cao."
+        knowledge: "Khi lưu lượng qua card mạng vượt tốc độ ghi đĩa hoặc CPU cấp cho bộ lọc của tcpdump, kernel sẽ đánh rơi gói khỏi bộ đệm capture của tiến trình bắt gói chứ không phải đánh rơi gói khỏi đường truyền mạng; hiểu nhầm con số này dẫn tới chẩn đoán sai mất gói mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Chẩn đoán TLS: Phiên bản, Chuỗi chứng chỉ, SNI, Truststore và mTLS"
+    cases:
+      - index: 0
+        situation: "Một API HTTPS chỉ lỗi trên Java 8 cũ sau khi nhà cung cấp nâng mức TLS tối thiểu; TCP/443 vẫn kết nối, nhưng trace TLS hiển thị handshake alert trước khi có bất kỳ HTTP response."
+        resolve: "Kiểm tra bằng openssl s_client -connect <host>:443 -tls1_2 (và -tls1_3) để xác nhận các phiên bản TLS mà server chấp nhận; đối chiếu phiên bản bản vá Java 8 hiện tại trên client rồi nâng cấp Java/runtime hỗ trợ TLS 1.2/1.3 hoặc cấu hình tường minh -Djdk.tls.client.protocols=TLSv1.2 trên các bản Java 8 đã có bản vá TLS 1.2 nhưng mặc định tắt."
+        knowledge: "Lỗi handshake alert ngay sau TCP handshake cho thấy hai bên không tìm được giao thức TLS hoặc cipher suite chung; các bản Java 8 quá cũ mặc định dùng TLS 1.0/1.1 nên bị từ chối khi server nâng chuẩn bảo mật tối thiểu lên TLS 1.2 hoặc TLS 1.3."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhà cung cấp thay chứng chỉ mới và thiếu intermediate CA trong chuỗi chứng chỉ gửi từ server; một số client có cache intermediate truy cập được còn client mới báo certificate path validation failed."
+        resolve: "Kiểm tra chuỗi chứng chỉ đầy đủ do server trả về bằng lệnh openssl s_client -showcerts -connect <host>:443; yêu cầu nhà cung cấp cấu hình gộp đầy đủ chứng chỉ lá kèm các chứng chỉ Intermediate CA (fullchain) trên web server/load balancer theo đúng thứ tự chuỗi tin cậy tới Root CA."
+        knowledge: "Máy chủ TLS có trách nhiệm gửi kèm chứng chỉ Intermediate CA để client nối được chuỗi từ chứng chỉ lá về tới Root CA có sẵn trong máy; trình duyệt desktop đôi khi tự bù đắp nhờ cache AIA hoặc đã lưu sẵn intermediate, trong khi CLI/service mới không tự tải về và thất bại xác thực đường dẫn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API trả chứng chỉ đúng khi gọi bằng tên miền nhưng lỗi hostname mismatch khi batch job kết nối bằng địa chỉ IP; máy chủ dùng virtual host TLS dựa trên SNI để chọn chứng chỉ."
+        resolve: "Cấu hình batch job gọi API bằng tên miền FQDN chuẩn thay vì địa chỉ IP trần (nếu cần phân giải cố định trong môi trường thử có thể dùng tham số --resolve của curl hoặc cấu hình DNS nội bộ); không tắt bước kiểm tra hostname verification trong code để xử lý tạm."
+        knowledge: "Phần mở rộng SNI (Server Name Indication) cho phép một IP máy chủ phục vụ nhiều tên miền HTTPS khác nhau bằng cách gửi tên miền trong bản tin ClientHello; khi kết nối bằng IP trần, client không gửi SNI hợp lệ nên server trả về chứng chỉ mặc định gây lỗi không khớp tên (hostname mismatch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một proxy doanh nghiệp thực hiện HTTPS inspection bằng chứng chỉ do CA nội bộ cấp; trình duyệt trên máy công ty tin cậy CA này nhưng ứng dụng Java trong container dùng truststore riêng và báo handshake failure."
+        resolve: "Xuất chứng chỉ Root/Intermediate CA nội bộ của proxy doanh nghiệp (định dạng PEM/CRT) và nhập (import) vào truststore riêng của ứng dụng Java (cacerts thông qua keytool hoặc mount custom truststore vào container), sau đó kiểm chứng lại kết nối từ trong container. Tránh tắt xác thực TLS toàn cục trong code Java."
+        knowledge: "Proxy kiểm tra HTTPS (TLS interception) giải mã lưu lượng và ký lại chứng chỉ giả lập bằng CA nội bộ của công ty; trong khi trình duyệt đọc kho chứng chỉ tin cậy của hệ điều hành, các runtime độc lập như Java dùng file cacerts riêng trong container nên không tự tin cậy CA doanh nghiệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Client kết nối mTLS tới API đối tác sau khi thay chứng chỉ client; máy chủ yêu cầu chứng chỉ hợp lệ nhưng trace cho thấy bên client không gửi certificate phù hợp với danh sách CA được yêu cầu."
+        resolve: "Kiểm tra bản tin CertificateRequest từ server trong gói trace (hoặc openssl s_client) để xem danh sách DN của các CA mà server chấp nhận, đối chiếu với Issuer của chứng chỉ client mới và kiểm tra cấu hình keystore trên client xem đã nạp đúng cặp chứng chỉ + private key kèm chuỗi intermediate CA được đối tác tin cậy chưa."
+        knowledge: "Trong bắt tay mTLS, máy chủ gửi thông điệp CertificateRequest chứa danh sách các CA được tin cậy; theo chuẩn TLS, nếu bên client không tìm thấy chứng chỉ nào khớp với danh sách CA đó trong keystore của mình, client sẽ gửi danh sách chứng chỉ rỗng dẫn đến lỗi xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Thiết bị IoT chạy đồng hồ chậm nhiều năm và từ chối kết nối HTTPS tới máy chủ có chứng chỉ còn hạn; error log thể hiện certificate not yet valid trên thiết bị trong khi laptop truy cập cùng URL bình thường."
+        resolve: "Kiểm tra thời gian hệ thống hiện tại trên thiết bị IoT, khôi phục dịch vụ đồng bộ thời gian NTP (hoặc cập nhật thời gian qua giao thức tin cậy khởi đầu khi thiết bị mới bật nguồn trước khi mở phiên HTTPS) và đảm bảo pin RTC trên thiết bị phần cứng còn hoạt động nếu cần giữ giờ lúc mất điện."
+        knowledge: "Kiểm tra hiệu lực chứng chỉ X.509 so sánh thời điểm hiện tại của thiết bị xác minh với cặp trường NotBefore và NotAfter; thiết bị IoT mất đồng bộ đồng hồ về năm quá khứ (như 1970 hoặc năm xuất xưởng) sẽ đánh giá các chứng chỉ mới phát hành gần đây là chưa tới ngày có hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tên miền dùng TLS với SNI khác tên được ghi trong URL ở proxy trung gian; các request tới miền A nhận chứng chỉ của miền B chỉ trên một đường kết nối có proxy."
+        resolve: "Kiểm tra cấu hình TLS upstream của proxy trung gian (như nginx proxy_ssl_server_name on và proxy_ssl_name, hoặc cấu hình SNI trên Envoy/HAProxy) để đảm bảo proxy gửi đúng giá trị SNI tương ứng với host của miền A thay vì lấy mặc định tên biến upstream hoặc host của miền B; kiểm tra lại bằng openssl s_client kèm cờ -servername."
+        knowledge: "Khi reverse proxy thiết lập kết nối HTTPS tới backend hoặc tái sử dụng connection pool đa tên miền, nếu proxy không truyền đúng SNI khớp với header Host của request (hoặc gộp chung một kết nối TLS cho nhiều domain trong cùng SAN/cùng IP), máy chủ đích sẽ trả về chứng chỉ của domain khác gây lỗi mismatch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "TLS nâng cao: ALPN, Captive Portal, OCSP Stapling, TLS 1.3 và CONNECT 407"
+    cases:
+      - index: 0
+        situation: "Sau khi chỉnh ALPN trên reverse proxy, kết nối TLS được thương lượng dùng HTTP/2 nhưng một tầng trung gian chuyển dữ liệu thẳng đến backend chỉ hỗ trợ HTTP/1.1; handshake TLS thành công còn trao đổi HTTP đầu tiên thất bại."
+        resolve: "Kiểm tra giao thức thương lượng qua openssl s_client -alpn h2,http/1.1 và cấu hình upstream của tầng trung gian/proxy: nếu backend chỉ hỗ trợ HTTP/1.1, giới hạn ALPN chỉ quảng bá http/1.1 ở phía trước (khi proxy ở chế độ passthrough) hoặc cấu hình proxy chấm dứt HTTP/2 ở mặt trước rồi hạ phiên bản sang HTTP/1.1 ở mặt sau."
+        knowledge: "ALPN (Application-Layer Protocol Negotiation) chọn giao thức lớp ứng dụng ngay trong pha bắt tay TLS; nếu phía client và tầng đầu đồng ý dùng khung nhị phân HTTP/2 nhưng lưu lượng được chuyển thẳng không giải mã sang backend chỉ hiểu văn bản HTTP/1.1, backend sẽ báo lỗi cú pháp ngay khung dữ liệu đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong một mạng có captive portal, client nghĩ đã kết nối Internet vì nhận IP và DNS, nhưng yêu cầu HTTPS tới dịch vụ lại không thể xác thực chứng chỉ còn request HTTP thường bị chuyển tới trang đăng nhập Wi-Fi."
+        resolve: "Hướng dẫn người dùng mở một URL HTTP thuần (hoặc kích hoạt kiểm tra cổng đăng nhập của hệ điều hành) để hoàn tất xác thực trên trang captive portal trước khi mở các ứng dụng dùng HTTPS/API; với thiết bị tự động chạy không có giao diện trình duyệt, whitelist địa chỉ MAC hoặc dải đích dịch vụ của thiết bị qua bước xác thực mạng."
+        knowledge: "Captive portal hoạt động bằng cách chặn và chuyển hướng lưu lượng web (DNS hoặc HTTP/80) tới trang đăng nhập Wi-Fi; đối với kết nối HTTPS (port 443), vì captive portal không sở hữu khóa riêng hợp lệ của tên miền đích nên việc chuyển hướng hay trả trang đăng nhập gây lỗi xác thực chứng chỉ TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API thỉnh thoảng mất ba giây trước khi gửi request đầu; trace từ client cho thấy DNS và TCP nhanh nhưng bước TLS handshake có nhiều lần retransmit từ một mạng chi nhánh."
+        resolve: "Bắt gói trên đường TLS handshake giữa mạng chi nhánh và API để xác định gói nào trong chuỗi ClientHello/ServerHello/Certificate bị rơi (thường xảy ra khi gói ServerHello kèm chuỗi chứng chỉ lớn hơn MTU của đường truyền chi nhánh hoặc gặp MTU blackhole), sau đó tối ưu kích thước chuỗi chứng chỉ (chọn ECDSA ngắn gọn, bỏ chứng chỉ thừa) và kiểm tra MTU/PMTUD ở tuyến chi nhánh."
+        knowledge: "Trong bắt tay TLS, thông điệp chứa chuỗi chứng chỉ máy chủ thường lớn hơn một gói TCP thông thường (vài KB) nên dễ kích hoạt vấn đề MTU hoặc mất gói trên đường truyền suy giảm; mất bất kỳ gói nào trong pha handshake buộc TCP chờ hết RTO (thường 1–3 giây) để phát lại trước khi dữ liệu HTTP được gửi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Gateway có chứng chỉ mới và OCSP stapling bị cấu hình không phù hợp; lỗi xác thực TLS chỉ xuất hiện trên một nhóm thiết bị có chính sách kiểm tra thu hồi nghiêm ngặt."
+        resolve: "Kiểm tra phản hồi OCSP đính kèm từ gateway bằng lệnh openssl s_client -connect <host>:443 -status; bảo đảm gateway tải được phản hồi OCSP hợp lệ còn hạn từ CA (kiểm tra firewall outbound tới OCSP responder của CA) và cấu hình bộ đệm OCSP stapling đúng cách để không gửi phản hồi hết hạn hoặc rỗng."
+        knowledge: "OCSP stapling cho phép máy chủ đính kèm bằng chứng trạng thái chứng chỉ đã ký bởi CA ngay trong bản tin TLS handshake thay vì bắt client tự hỏi CA; khi stapling gửi thông tin lỗi thời hoặc thiếu trong khi client bật chế độ kiểm tra thu hồi bắt buộc (hard-fail / Must-Staple), phiên TLS sẽ bị từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Người dùng báo lỗi SSL trên ứng dụng di động sau khi server kích hoạt TLS 1.3; truy cập bằng trình duyệt desktop vẫn ổn, còn log thiết bị cho thấy cipher suites và protocol version hỗ trợ không giao nhau."
+        resolve: "Kiểm tra danh sách phiên bản TLS và cipher suites được máy chủ bật so với năng lực của thư viện TLS trên thiết bị di động (dùng ssllabs hoặc nmap --script ssl-enum-ciphers); bật hỗ trợ song song TLS 1.2 với các bộ mã hóa an toàn tương thích (như ECDHE-RSA/ECDSA với AES-GCM/ChaCha20) bên cạnh TLS 1.3 trên server, đồng thời lập kế hoạch cập nhật thư viện mạng trên ứng dụng di động."
+        knowledge: "Nếu máy chủ chuyển sang chỉ bật TLS 1.3 hoặc loại bỏ toàn bộ cipher suite mà các thiết bị/SDK di động đời cũ hỗ trợ, bước thương lượng TLS Hello sẽ thất bại do tập giao giữa client và server rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Máy khách truy cập một website qua proxy HTTP với phương thức CONNECT; proxy trả 407 Proxy Authentication Required trước khi kết nối TLS tới đích, nhưng ứng dụng chỉ hiển thị lỗi chứng chỉ chung."
+        resolve: "Chạy kiểm thử tường minh với proxy bằng curl -v -x http://<proxy>:<port> https://<target> hoặc bắt gói đoạn kết nối tới proxy để nhìn rõ phản hồi 407 Proxy Authentication Required trước khi mở đường hầm TLS; bổ sung thông tin xác thực proxy hợp lệ vào cấu hình HTTP client của ứng dụng hoặc cấu hình ngoại lệ bypass proxy (no_proxy) cho tên miền nội bộ phù hợp."
+        knowledge: "Khi đi qua HTTP forward proxy, client phải gửi lệnh CONNECT dạng cleartext và nhận HTTP 200 Connection Established từ proxy trước khi bắt đầu TLS handshake tới máy chủ đích; nhiều thư viện xử lý lỗi kém khi nhận HTTP 407 ở bước mở hầm lại báo nhầm thành lỗi SSL/TLS chung chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Chẩn đoán HTTP qua CDN/Proxy: 404, 504, 413, CORS, 401, Cache và Redirect"
+    cases:
+      - index: 0
+        situation: "Frontend gửi GET tới API và nhận 404 qua CDN, nhưng curl trực tiếp tới origin trả 200; header phản hồi cho thấy CDN đang chuyển đường dẫn với tiền tố khác origin."
+        resolve: "So sánh chính xác request path và header Host thực tế mà origin nhận được khi đi qua CDN (qua access log của origin hoặc response header chẩn đoán) với đường dẫn khi curl trực tiếp; điều chỉnh lại quy tắc URL rewrite / path prefix stripping trên CDN cho khớp cấu trúc route tại origin."
+        knowledge: "CDN và reverse proxy thường sửa đổi đường dẫn URL (như cắt hoặc nối tiền tố /api) trước khi chuyển tiếp về origin; khác biệt giữa path ngoài biên và path origin là nguyên nhân phổ biến gây 404 chỉ xuất hiện khi đi qua proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Backend ghi log đã tạo response HTTP 200, nhưng gateway trả 504 cho cùng request vì hết thời gian chờ đọc phản hồi từ upstream; hai log có cùng request ID song nhóm chưa đối chiếu timestamp và đường truyền giữa hai lớp."
+        resolve: "Đối chiếu chính xác mốc thời gian (đã đồng bộ UTC) giữa timestamp kết thúc ghi log ở backend và timestamp phát sinh 504 tại gateway dựa trên request ID: xác minh xem backend ghi xong 200 sau khi gateway đã ngắt timeout đọc (proxy_read_timeout) hay gói phản hồi bị treo trên đường truyền/bộ đệm giữa backend và gateway, sau đó đồng bộ ngưỡng timeout và tối ưu thời gian xử lý backend."
+        knowledge: "HTTP 504 xảy ra khi gateway không nhận được phản hồi hoàn chỉnh trong cửa sổ chờ đọc upstream; bản thân backend vẫn có thể hoàn tất xử lý sau mốc thời gian đó và ghi log 200 nội bộ dù kết nối tới gateway đã bị đóng do quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API upload trả 413 Request Entity Too Large trước khi log ứng dụng xuất hiện; request cùng nội dung nhỏ hơn 5 MB thành công và nhóm chưa xác định lớp proxy nào giới hạn body."
+        resolve: "Kiểm tra các header định danh máy chủ (như Server, Via, X-Cache hoặc trang lỗi HTML/JSON đặc trưng trong phản hồi 413) và thử gọi tuần tự trực tiếp từng lớp từ trong ra ngoài (backend → ingress/reverse proxy → WAF/CDN) với file lớn hơn 5 MB để xác định chính xác lớp proxy chặn ở ngưỡng thấp, sau đó nâng giới hạn body (như client_max_body_size) ở đúng lớp đó."
+        knowledge: "Mỗi lớp trung gian trên đường truyền (CDN, WAF, Ingress, Reverse Proxy) đều có cấu hình kích thước body tối đa riêng; khi một lớp ở phía trước từ chối bằng mã 413, request bị chặn ngay tại lớp đó và không bao giờ chạm tới nhật ký của ứng dụng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Browser không gửi POST tới API dù backend nhận POST từ curl bình thường; tab Network cho thấy OPTIONS preflight nhận 403 tại reverse proxy vì quy tắc CORS không đầy đủ."
+        resolve: "Kiểm tra response của yêu cầu OPTIONS preflight (bằng tab Network hoặc curl -X OPTIONS kèm Origin và Access-Control-Request-Method) để xác định lớp nào trả 403 (WAF, reverse proxy hay API gateway); bổ sung phương thức OPTIONS vào danh sách method cho phép và cấu hình trả về đầy đủ header CORS hợp lệ tại tầng xử lý biên hoặc chuyển tiếp OPTIONS tới backend."
+        knowledge: "Trình duyệt tự động gửi yêu cầu OPTIONS preflight trước các request POST cross-origin có header tùy chỉnh hoặc content-type khác chuẩn đơn giản; các công cụ dòng lệnh như curl không thực thi chính sách đồng nguồn (Same-Origin Policy) của trình duyệt nên không chạy bước OPTIONS này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng nhận HTTP 401 từ API chỉ trên đường qua gateway; request trực tiếp backend với cùng Bearer token trả 200, và log phía backend không ghi nhận header Authorization trong trường hợp qua gateway."
+        resolve: "Kiểm tra cấu hình chuyển tiếp header tại gateway (hoặc rule bảo mật/CORS/redirect trên gateway làm rơi header Authorization, hoặc gateway đã tiêu thụ và xóa header sau bước xác thực nhưng truyền header khác); kiểm tra trường Authorization trong access log của gateway và điều chỉnh cấu hình giữ nguyên hoặc ánh xạ lại header đúng chuẩn trước khi chuyển vào backend."
+        knowledge: "Reverse proxy và API gateway có thể chủ động lọc bỏ các header nhạy cảm (như Authorization), tự xử lý xác thực trước hoặc làm mất header Authorization khi có bước chuyển hướng (HTTP redirect) cross-origin, khiến backend nhận request thiếu thông tin xác thực và trả 401."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Người dùng ở một văn phòng thấy trang web cập nhật giá cũ còn nơi khác thấy giá mới; response headers cho thấy Age và X-Cache khác nhau dù cùng URL và cùng phiên bản ứng dụng."
+        resolve: "Kiểm tra các header Cache-Control, ETag, Vary, Age và X-Cache từ hai văn phòng để xác định dữ liệu cũ đang nằm ở PoP CDN khác nhau hoặc tại forward proxy cache của văn phòng; thực hiện purge cache trên CDN cho URL cập nhật và điều chỉnh header Cache-Control (như s-maxage, no-cache hoặc must-revalidate) phù hợp với tính chất dữ liệu động."
+        knowledge: "Các nút CDN Edge (PoP) ở từng khu vực địa lý và proxy cache doanh nghiệp lưu bản sao độc lập theo chính sách Cache-Control; sau khi cập nhật nội dung ở origin, những PoP đang giữ bản cache cũ có giá trị Age nhỏ hơn TTL sẽ tiếp tục phục vụ dữ liệu cũ cho đến khi hết hạn hoặc được purge."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Web client liên tục bị redirect HTTP sang HTTPS rồi lại về HTTP sau khi đổi cấu hình load balancer; header Location trong chuỗi phản hồi xen kẽ hai scheme còn backend chỉ nhìn thấy HTTP nội bộ."
+        resolve: "Kiểm tra cấu hình TLS termination tại load balancer và việc truyền các header X-Forwarded-Proto / Forwarded xuống ứng dụng backend; tắt quy tắc tự ép chuyển hướng HTTPS ở một trong hai tầng (hoặc cấu hình backend tin cậy header X-Forwarded-Proto: https từ IP load balancer đáng tin cậy) để chấm dứt vòng lặp redirect vô hạn."
+        knowledge: "Khi load balancer chấm dứt HTTPS (SSL offloading) và gọi backend bằng HTTP nội bộ mà không truyền (hoặc backend không đọc) header X-Forwarded-Proto, backend tưởng người dùng đang truy cập HTTP thường và liên tục trả lệnh chuyển hướng về HTTPS, tạo thành vòng lặp vô tận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Payload HTTP, HTTP/2 GOAWAY, Retry CDN, Gzip và Phân tích DevTools"
+    cases:
+      - index: 0
+        situation: "Một SDK gửi HTTP/1.1 có header Content-Length không phù hợp với số byte payload; reverse proxy đóng kết nối trước khi request tới backend, còn SDK báo lỗi connection reset không có status code."
+        resolve: "Bắt gói hoặc bật debug wire log tại SDK để đối chiếu chính xác giá trị header Content-Length với kích thước byte thực tế của body (thường sai lệch do đếm ký tự Unicode thay vì byte UTF-8 hoặc cắt sửa body); sửa logic tính toán Content-Length theo độ dài mảng byte hoặc chuyển sang dùng Transfer-Encoding: chunked."
+        knowledge: "Theo chuẩn HTTP/1.1, reverse proxy dựa vào Content-Length để xác định ranh giới thông điệp nhằm phòng chống tấn công HTTP Request Smuggling; khi payload thực tế ngắn hoặc dài hơn giá trị khai báo, proxy lập tức ngắt kết nối TCP mà không trả mã lỗi HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "API streaming qua HTTP/2 bị ngắt sau khi proxy gửi GOAWAY trong lúc deploy; các request ngắn qua kết nối mới thành công nhưng stream đang truyền dữ liệu không hoàn tất."
+        resolve: "Cấu hình thời gian drain (graceful shutdown / delayed GOAWAY) ở proxy và backend lớn hơn thời lượng tối đa của luồng streaming hợp lệ, đồng thời thiết lập SDK phía client xử lý khung GOAWAY bằng cách mở kết nối mới và nối tiếp phiên streaming theo cơ chế checkpoint/resume thay vì để gián đoạn toàn phiên."
+        knowledge: "Khung GOAWAY trong HTTP/2 báo hiệu ngừng nhận stream mới trên kết nối TCP hiện tại và thông báo mã stream cuối cùng được xử lý để đóng kết nối có trật tự; nếu proxy ép đóng kết nối ngay sau grace timeout ngắn hơn tuổi thọ luồng stream dài, các stream đang truyền sẽ bị cắt ngang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một CDN trả 429 vào giờ cao điểm và SDK tự retry ngay lập tức; số lần gọi ghi trong client tăng gấp ba nhưng log backend lại thấy rất ít request do các lần bị giới hạn ngay ở CDN."
+        resolve: "Sửa logic retry trong SDK để tôn trọng header Retry-After trả về cùng mã 429 và áp dụng exponential backoff có jitter thay vì bắn lại ngay lập tức (hoặc ngừng retry 429 quá mức); đồng thời rà soát lại ngưỡng rate-limit tại CDN xem có đang đặt quá thấp so với lưu lượng đỉnh hợp lệ không."
+        knowledge: "Mã 429 Too Many Requests từ tầng biên CDN/WAF chặn request trước khi chạm tới origin nên không xuất hiện trong log ứng dụng; tự động retry tức thì mà không giãn cách chỉ làm tăng gấp bội số lần đụng ngưỡng rate-limit ở biên và kéo dài thời gian bị khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Website gọi tài nguyên tĩnh từ origin khác và gặp lỗi CORS chỉ trên trình duyệt; GET thử bằng dòng lệnh trả 200 nhưng header Access-Control-Allow-Origin không tương ứng với origin của trang."
+        resolve: "Kiểm tra header Access-Control-Allow-Origin và Vary: Origin trên phản hồi từ origin/CDN bằng lệnh curl -I -H Origin:...; cập nhật cấu hình máy chủ nguồn hoặc CDN trả về chính xác origin được cấp phép kèm Vary: Origin (nhằm tránh CDN cache nhầm header của một origin này trả cho origin khác)."
+        knowledge: "Chính sách CORS là cơ chế bảo vệ do trình duyệt thực thi chứ không phải lỗi mạng ở máy chủ nên dòng lệnh curl vẫn nhận 200 bình thường; đặc biệt khi qua CDN, thiếu header Vary: Origin dễ khiến CDN lưu cache bản phản hồi dành cho một tên miền khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một endpoint gửi phản hồi HTTP có Content-Encoding gzip, còn client tích hợp tự viết báo JSON parse error; bản capture cho thấy body vẫn ở dạng nén nhưng thư viện client không giải nén trước khi parse."
+        resolve: "Kiểm tra header Accept-Encoding mà client tự viết gửi lên trong request và header Content-Encoding trong response: hoặc bổ sung bước giải nén gzip/deflate dựa trên Content-Encoding trước khi gọi JSON parser trong client, hoặc loại bỏ gzip khỏi header Accept-Encoding gửi lên nếu không muốn nhận dữ liệu nén (cần kiểm tra xem server có ép nén bất chấp hay không)."
+        knowledge: "Dữ liệu HTTP được nén theo header Content-Encoding vẫn giữ nguyên dạng luồng byte nhị phân cho đến khi tầng client giải mã; trình duyệt và HTTP client chuẩn tự động xử lý bước giải nén này, còn client tự viết thường quên kiểm tra Content-Encoding dẫn tới đưa dữ liệu nhị phân vào bộ phân tích JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trang báo cáo có thời gian tải dài nhưng backend tạo JSON trong 60 ms; DevTools cho thấy phần Waiting for server response ngắn, còn thời gian tải nội dung và xử lý tài nguyên phía browser kéo dài."
+        resolve: "Phân tích biểu đồ Waterfall trong tab Network và Performance của DevTools: kiểm tra tổng dung lượng tải (Content Download) có bị quá lớn do chưa bật nén gzip/brotli hoặc thiếu phân trang dữ liệu không, xem có tình trạng tải tuần tự quá nhiều file JS/CSS hoặc tắc nghẽn render DOM phía trình duyệt để tối ưu kích thước payload và caching tài nguyên tĩnh."
+        knowledge: "Thời gian Waiting (TTFB) ngắn chứng minh mạng tới server và truy vấn backend rất nhanh; tổng thời gian tải trang chậm trong bối cảnh này đến từ băng thông truyền tải payload quá lớn (Content Download) hoặc chi phí phân tích thực thi JavaScript/render ở phía trình duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Chẩn đoán mạng Kubernetes và Đường truyền VPN/WAN hỗn hợp"
+    cases:
+      - index: 0
+        situation: "Kubernetes Service có tên và ClusterIP hợp lệ nhưng pod trong namespace B không gọi được pod backend; `kubectl get endpoints` cho thấy danh sách endpoint trống sau khi label selector được thay đổi."
+        resolve: "Đối chiếu chính xác spec.selector của Service với labels trên Pod backend (kubectl get pods --show-labels), kiểm tra cả tên cổng mục tiêu (targetPort) và trạng thái Readiness Probe của các Pod; sửa lại selector của Service (hoặc label trên Pod template) cho khớp hoàn toàn và kiểm tra lại kubectl get endpoints/endpointslices đã có đủ IP sẵn sàng."
+        knowledge: "Kubernetes Service chỉ điều hướng tới tập IP Pod được controller cập nhật vào đối tượng Endpoints/EndpointSlices khi nhãn khớp với selector và Pod đạt trạng thái Ready; danh sách endpoint rỗng làm kết nối vào ClusterIP bị từ chối hoặc timeout dù Service và Pod đều tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pod trong Kubernetes phân giải được tên dịch vụ nhưng kết nối TCP vào ClusterIP timeout; cùng pod gọi trực tiếp IP của backend thành công và log kube-proxy hoặc dataplane của node đang có lỗi đồng bộ."
+        resolve: "Kiểm tra trạng thái và log của kube-proxy (hoặc CNI kube-proxy replacement như Cilium/Calico) trên đúng worker node đang chạy pod nguồn, kiểm tra bảng luật NAT/IPVS trên node xem quy tắc cho ClusterIP đó có tồn tại hay đã lỗi thời, rồi khởi động lại pod kube-proxy/CNI agent trên node lỗi để đồng bộ lại dataplane."
+        knowledge: "ClusterIP là một địa chỉ IP ảo không gắn vào bất kỳ card mạng thực tế nào mà chỉ tồn tại dưới dạng quy tắc dịch địa chỉ (DNAT trong iptables, IPVS hoặc eBPF) trên từng node; khi tiến trình đồng bộ dataplane trên node bị lỗi, gọi thẳng Pod IP vẫn chạy được nhưng gọi qua ClusterIP sẽ thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một Kubernetes NetworkPolicy mới chỉ cho phép namespace A gọi namespace B; DNS vẫn hoạt động nhưng TCP SYN bị timeout với các pod ở namespace khác, còn pod chạy trong namespace A kết nối bình thường."
+        resolve: "Kiểm tra danh sách NetworkPolicy đang áp dụng trên namespace B (kubectl get networkpolicy -n B), xác minh xem yêu cầu nghiệp vụ có cần cho các namespace khác ngoài A truy cập hay không; nếu hợp lệ, bổ sung namespaceSelector hoặc podSelector tương ứng vào quy tắc ingress của NetworkPolicy đó và kiểm thử lại kết nối từ pod đích nguồn."
+        knowledge: "Kubernetes NetworkPolicy hoạt động theo cơ chế danh sách cho phép (allowlist): một khi có bất kỳ policy nào chọn vào nhóm Pod ở chiều Ingress, mọi kết nối từ nguồn không khớp quy tắc sẽ bị chặn im lặng ở tầng CNI bằng DROP gói SYN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng trong container truy cập được Internet qua địa chỉ IP nhưng không tra cứu được tên ngoài; file resolv.conf trỏ tới DNS nội bộ không phản hồi và host node vẫn phân giải bình thường."
+        resolve: "Kiểm tra giá trị nameserver trong /etc/resolv.conf bên trong container và xác minh kết nối UDP/TCP cổng 53 từ network namespace của container tới IP DNS đó (ví dụ tới CoreDNS ClusterIP 10.96.0.10 hoặc DNS nội bộ trên bridge docker); sửa lỗi NetworkPolicy egress chặn cổng 53, khắc phục pod CoreDNS hoặc đồng bộ cấu hình DNS cho container runtime."
+        knowledge: "Container sử dụng tệp /etc/resolv.conf riêng do kubelet hoặc container runtime sinh ra, thường trỏ vào DNS cụm nội bộ thay vì trực tiếp dùng cấu hình của host; khi luồng từ pod tới máy chủ DNS nội bộ bị chặn hoặc dịch vụ DNS nội bộ hỏng, container vẫn ping được IP ngoài nhưng mất hoàn toàn khả năng phân giải tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Pod triển khai trên một node cụ thể không thể gọi dịch vụ ngoài cluster, nhưng khi di chuyển sang node khác thì hoạt động; packet capture cho thấy gói ra khỏi pod nhưng không đi qua interface egress của node lỗi."
+        resolve: "Kiểm tra trên worker node gặp lỗi các thành phần định tuyến và NAT chiều ra: bảng iptables POSTROUTING (luật MASQUERADE/SNAT), trạng thái rp_filter (reverse path filtering), bảng route chính của node và log của CNI plugin/cloud route controller trên node đó; đối chiếu trực tiếp cấu hình mạng của node lỗi với node hoạt động tốt để sửa sai lệch cục bộ."
+        knowledge: "Lưu lượng từ Pod ra ngoài cluster phải đi từ giao diện ảo veth của Pod qua cầu nối/định tuyến của CNI rồi được SNAT/Masquerade ra card mạng vật lý của worker node; sai lệch cấu hình kernel hoặc thiếu luật CNI trên một node đơn lẻ làm kết nối ra ngoài gãy cục bộ chỉ với các pod nằm trên node đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ingress controller trả 503 dù Kubernetes Service vẫn có endpoint; probe backend kiểm tra TCP thành công nhưng endpoint thực tế trả 500 và controller đã đưa toàn bộ pod vào trạng thái không khỏe."
+        resolve: "Kiểm tra sự không đồng bộ giữa cấu hình Readiness Probe của Kubernetes (đang chỉ kiểm tra TCP mở cổng) với active/passive health check HTTP của ingress controller (đang thấy lỗi HTTP 500), đồng thời kiểm tra log ứng dụng trên các pod backend để sửa nguyên nhân trả 500 và nâng cấp Readiness Probe của Kubernetes lên kiểm tra HTTP sâu tới đúng đường dẫn sức khỏe."
+        knowledge: "Probe TCP chỉ xác nhận tiến trình ứng dụng đang lắng nghe cổng chứ không đảm bảo tầng xử lý HTTP bên trong khỏe mạnh; khi ứng dụng gặp lỗi nội bộ trả 500, Kubernetes vẫn giữ Pod trong danh sách Endpoint trong khi ingress controller tự loại toàn bộ endpoint hỏng khỏi pool cân bằng tải và trả 503."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng tại văn phòng gọi API cloud qua proxy nhưng timeout chỉ khi payload lớn; capture cho thấy các gói nhỏ được ACK bình thường và các segment lớn liên tục bị retransmit trên đoạn VPN."
+        resolve: "Chạy kiểm tra MTU bằng ping có cờ DF xuyên qua tuyến VPN văn phòng tới proxy/cloud để xác định ngưỡng MTU hiệu dụng thực tế, sau đó bật TCP MSS clamping trên thiết bị VPN đầu văn phòng/cloud và đảm bảo không chặn gói ICMP Fragmentation Needed để các segment lớn tự phân chia vừa kích thước tunnel."
+        knowledge: "Đóng gói VPN cộng thêm header bảo mật lên mỗi gói IP nên làm giảm MTU hữu dụng; các gói nhỏ (như bắt tay TCP hoặc request ngắn) đi qua bình thường trong khi payload lớn tạo ra segment tối đa bị rơi liên tục trên tunnel VPN, dẫn tới truyền lại vô hạn và timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ báo giá có p99 cao trong khi CPU mạng và backend đều dưới 40%; số liệu TCP RTT tăng mạnh theo từng đợt và kết quả traceroute giữa hai vùng thay đổi trong cùng khoảng thời gian."
+        resolve: "Thu thập lịch sử mtr/traceroute liên tục theo chu kỳ ngắn và đối chiếu với biểu đồ TCP RTT trong thời điểm p99 tăng vọt để xác định chính xác đợt đổi tuyến (route flapping hoặc chuyển đường dự phòng đi vòng xa hơn qua nhà mạng); làm việc với nhà cung cấp hạ tầng mạng để ổn định tuyến đường chính và loại bỏ đường đi có độ trễ cao khỏi chính sách định tuyến."
+        knowledge: "Khi tài nguyên CPU và băng thông máy chủ hoàn toàn nhàn rỗi nhưng p99 nhảy vọt kèm biến động TCP RTT và thay đổi đường đi traceroute, nút thắt nằm ở biến động định tuyến mạng diện rộng (WAN/BGP) làm đường đi vật lý tạm thời bị kéo dài hoặc đi vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Kỷ luật thay đổi, Đối chiếu đa bằng chứng và Đồng bộ Timeline sự cố"
+    cases:
+      - index: 0
+        situation: "Trong giờ bảo trì mạng, một kỹ sư thay đồng thời DNS, firewall và route cho ứng dụng; sau sự cố, không có baseline trước thay đổi hoặc log theo mốc thời gian để xác định yếu tố nào gây mất kết nối."
+        resolve: "Thực hiện rollback khẩn cấp theo thứ tự ngược về cấu hình baseline gần nhất để khôi phục dịch vụ, sau đó áp dụng quy trình thay đổi từng bước có kiểm soát (change isolation): mỗi lần chỉ thay một thành phần (route → firewall → DNS), ghi lại baseline và kiểm chứng các chỉ số ping/dig/curl/TCP sau từng bước trước khi chuyển sang bước kế tiếp."
+        knowledge: "Thay đổi đồng thời nhiều biến số mạng mà không lưu baseline phá vỡ khả năng suy luận nhân quả khi có sự cố; kỷ luật thay đổi từng bước cô lập và ghi dấu mốc thời gian là nguyên tắc cốt lõi để kiểm soát rủi ro vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống chỉ gián đoạn khi chuyển đường truyền dự phòng; trạng thái giao thức định tuyến đã hội tụ nhưng các kết nối TCP đang mở vẫn bị reset, và việc thử kết nối mới cho kết quả khác phiên cũ."
+        resolve: "Kiểm tra cơ chế giữ trạng thái của firewall/NAT trên hai đường truyền (xác nhận có sự thay đổi IP NAT nguồn hoặc mất bảng trạng thái stateful trên thiết bị đường dự phòng hay không); khi chuyển đường truyền khác thiết bị biên, thiết kế cơ chế đồng bộ state HA hoặc chủ động xử lý reconnect có kiểm soát trên tầng ứng dụng cho các kết nối TCP dài."
+        knowledge: "Giao thức định tuyến hội tụ chỉ bảo đảm các gói mới tìm được đường đi tới đích; các kết nối TCP cũ đang mở sẽ bị reset nếu đường truyền dự phòng đi qua thiết bị stateful firewall/NAT khác không có bảng trạng thái của phiên cũ hoặc làm thay đổi IP NAT công cộng của phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm phát triển cho rằng lỗi 504 là do máy chủ chậm và tăng timeout liên tiếp; dữ liệu APM vẫn cho thấy xử lý 30 ms, còn packet capture ghi TCP SYN tới upstream không nhận SYN-ACK."
+        resolve: "Ngừng tăng timeout vì tăng timeout chỉ làm người dùng chờ lâu hơn khi gói SYN không tới đích; dùng packet capture ở cả hai đầu proxy và upstream để tìm nơi chặn gói SYN (thường là security group, firewall cục bộ, sai cổng đích hoặc lỗi định tuyến tới upstream IP mới) và khắc phục khả năng kết nối L4 trước."
+        knowledge: "Tăng cấu hình timeout chỉ hữu ích khi kết nối đã thiết lập và backend cần thêm thời gian xử lý; khi APM ghi nhận xử lý nhanh và gói TCP SYN thậm chí không nhận được SYN-ACK, lỗi nằm ở lớp kết nối mạng/tường lửa chứ không phải hiệu năng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Máy chủ ứng dụng có hai interface và policy routing theo IP nguồn; các reply TCP đi ra interface khác với đường request tới, khiến kết nối thất bại chỉ với một nhóm subnet dù cùng dịch vụ trên localhost hoạt động."
+        resolve: "Kiểm tra bảng định tuyến phụ và luật ip rule show / ip route show table all trên máy chủ Linux kết hợp tcpdump trên cả hai card mạng; cấu hình Source-Based Policy Routing chuẩn xác để gói phản hồi từ mỗi IP giao diện đi ra đúng gateway tương ứng với giao diện đó, đồng thời kiểm tra giá trị sysctl rp_filter phù hợp (chế độ loose mode 2 nếu cần thiết theo kiến trúc mạng)."
+        knowledge: "Trên máy chủ đa giao diện (multi-homed host), bảng định tuyến mặc định chỉ xét IP đích chứ không xét gói tin ban đầu đi vào từ interface nào; thiếu policy routing theo IP nguồn khiến gói trả về đi nhầm qua cổng mặc định của card mạng khác, dễ bị chặn bởi thiết bị kiểm tra định tuyến ngược (uRPF/rp_filter) hoặc firewall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dashboard dựa vào log HTTP kết luận không có request vào máy chủ trong thời gian lỗi, nhưng packet capture ở card mạng cho thấy TCP SYN tới liên tục; tiến trình server không lắng nghe cổng sau khi nâng cấp."
+        resolve: "Kiểm tra ngay danh sách cổng đang mở bằng ss -tlnp, trạng thái systemd/container của tiến trình server và log khởi động ứng dụng sau đợt nâng cấp để sửa lỗi crash hoặc sai cấu hình cổng bind (ví dụ quên mở dịch vụ hoặc bind nhầm cổng/interface); sau khi tiến trình lắng nghe đúng cổng, xác nhận trên tcpdump có SYN-ACK trả ra."
+        knowledge: "Log HTTP ở lớp L7 chỉ tồn tại khi kết nối TCP đã thiết lập thành công và tiến trình ứng dụng đã nhận xử lý request; khi tiến trình không lắng nghe cổng, hệ điều hành trả TCP RST ngay từ tầng nhân nên hoàn toàn không có dấu vết trong log ứng dụng dù lưu lượng mạng vẫn tới card mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Khách hàng báo lỗi gián đoạn tại một ASN cụ thể trong khi kiểm thử từ máy chủ cloud luôn tốt; so sánh traceroute, DNS answer và thời điểm mất gói của nhiều điểm đo cho thấy vấn đề phụ thuộc đường mạng nguồn."
+        resolve: "Thu thập bộ bằng chứng chẩn đoán trực tiếp từ đầu đo thuộc chính ASN bị ảnh hưởng (kết quả dig, mtr tới IP đích, ngày giờ chính xác theo UTC và mẫu HTTP thất bại), đối chiếu với các đầu đo từ ASN khác và gửi gói bằng chứng cụ thể đó tới nhà mạng trung gian hoặc đội hạ tầng WAN/BGP để xử lý định tuyến hoặc lọc gói tại điểm trao đổi của ASN đó."
+        knowledge: "Internet là tập hợp các hệ thống tự trị (ASN) có bảng định tuyến BGP và chất lượng đường truyền khác nhau; kiểm thử từ một điểm cloud có kết nối tốt không đại diện cho đường đi thực tế từ mạng của một nhà cung cấp dịch vụ cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một đội trực tính tỷ lệ packet loss từ ping đến firewall và đánh giá lỗi nặng, nhưng phép thử TCP/443 và giao dịch HTTP end-to-end đến máy chủ vẫn thành công ổn định; mức ưu tiên xử lý ICMP của firewall chưa được xét đến."
+        resolve: "Ngừng dùng kết quả ping trực tiếp vào giao diện quản trị/chính của firewall làm chỉ số đo chất lượng đường truyền; thay bằng phép đo lưu lượng xuyên qua firewall tới máy chủ đích trên đúng giao thức ứng dụng (TCP ping/curl end-to-end hoặc mtr kiểm chứng ở điểm cuối sau firewall) để đánh giá chính xác."
+        knowledge: "Các thiết bị tường lửa và router luôn đặt mức ưu tiên thấp cho lưu lượng gửi tới chính control plane của thiết bị (như trả lời ICMP echo) nhằm bảo vệ CPU trước tấn công làm ngập; các gói đi xuyên qua thiết bị ở data plane (TCP/HTTP tới backend) vẫn được chuyển tiếp ở tốc độ phần cứng mà không bị rớt theo tỷ lệ ICMP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong một cuộc điều tra, các log mạng hiển thị thời gian UTC nhưng log ứng dụng dùng múi giờ địa phương và một máy bị lệch đồng hồ hai phút; cùng một giao dịch xuất hiện như đi ngược thứ tự các sự kiện."
+        resolve: "Chuẩn hóa toàn bộ hệ thống ghi log của thiết bị mạng, máy chủ và ứng dụng sử dụng chung múi giờ UTC (ISO 8601) kèm đồng bộ thời gian NTP/chrony nghiêm ngặt trên toàn bộ hạ tầng; trong cuộc điều tra hiện tại, tính toán độ lệch chính xác (+7h và sai số 2 phút) để quy đổi lại timeline chung trước khi kết luận chuỗi nhân quả."
+        knowledge: "Lệch múi giờ hoặc trôi đồng hồ (clock skew) giữa các thành phần phân tán làm đảo lộn thứ tự thời gian biểu kiến khi ghép log; chuẩn hóa đồng hồ NTP và múi giờ UTC là điều kiện tiên quyết để tái dựng chính xác dòng thời gian sự cố mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

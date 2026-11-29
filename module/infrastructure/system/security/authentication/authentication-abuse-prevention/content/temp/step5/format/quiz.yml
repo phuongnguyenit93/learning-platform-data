@@ -1,0 +1,680 @@
+quiz:
+  - groupID: 1
+    groupName: "Nhận diện Tấn công Xác thực (Brute Force, Credential Stuffing, Spraying)"
+    questions:
+      - index: 0
+        question: "Brute force trong luồng đăng nhập mô tả hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cặp đăng nhập bị lộ để thử trên nhiều dịch vụ."
+            explanation: "Sai; việc dùng lại các cặp username/mật khẩu rò rỉ từ dịch vụ khác để đăng nhập hàng loạt là tấn công credential stuffing."
+          - id: "B"
+            answer: "Thử ít mật khẩu phổ biến trên nhiều tài khoản khác nhau."
+            explanation: "Sai; đây là mô tả của password spraying, nhằm tránh ngưỡng khóa tài khoản trên từng user riêng lẻ."
+          - id: "C"
+            answer: "Dùng session token đánh cắp để vào tài khoản."
+            explanation: "Sai; chiếm dụng phiên qua token hoặc cookie đánh cắp là session hijacking chứ không phải brute force đoán mật khẩu."
+          - id: "D"
+            answer: "Thử nhiều mật khẩu để đoán một tài khoản."
+            explanation: "Đúng; brute force tập trung thử liên tiếp nhiều ứng viên mật khẩu (từ điển hoặc vét cạn) nhắm vào một tài khoản mục tiêu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Credential stuffing khác brute force ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử một mật khẩu phổ biến trên nhiều tài khoản."
+            explanation: "Sai; cách thử một vài mật khẩu phổ biến trên nhiều tài khoản là password spraying chứ không phải credential stuffing."
+          - id: "B"
+            answer: "Chiếm quyền phiên bằng cookie đã bị đánh cắp."
+            explanation: "Sai; dùng cookie bị đánh cắp là session hijacking, bỏ qua bước đăng nhập bằng mật khẩu."
+          - id: "C"
+            answer: "Thử nhiều tổ hợp mật khẩu trên cùng một tài khoản."
+            explanation: "Sai; đây chính là đặc trưng của tấn công brute force nhắm vào một tài khoản đơn lẻ."
+          - id: "D"
+            answer: "Dùng lại cặp thông tin đăng nhập bị lộ."
+            explanation: "Đúng; credential stuffing khai thác thói quen dùng lại mật khẩu bằng cách tự động thử các cặp tài khoản/mật khẩu đã bị rò rỉ từ nơi khác."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Password spraying thường được kẻ tấn công thực hiện như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử ít mật khẩu phổ biến trên nhiều tài khoản."
+            explanation: "Đúng; password spraying rải một số ít mật khẩu hay gặp (như mật khẩu theo mùa, mật khẩu mặc định) qua rất nhiều tài khoản để né ngưỡng đếm lỗi theo từng tài khoản."
+          - id: "B"
+            answer: "Gửi lại mã khôi phục đã hết hạn nhiều lần."
+            explanation: "Sai; gửi lại mã khôi phục đã hết hạn không tạo ra kỹ thuật password spraying trên luồng đăng nhập."
+          - id: "C"
+            answer: "Thử rất nhiều mật khẩu trên cùng một tài khoản."
+            explanation: "Sai; đó là brute force truyền thống và rất dễ kích hoạt khóa tài khoản hoặc rate limit theo user."
+          - id: "D"
+            answer: "Dùng cặp đăng nhập bị lộ để thử ở dịch vụ khác."
+            explanation: "Sai; đây là tấn công credential stuffing dựa trên dữ liệu rò rỉ sẵn có chứ không phải rải mật khẩu phổ biến."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao giới hạn số lần thử chỉ theo địa chỉ IP không đủ chống credential stuffing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân tán request qua nhiều IP để né quota từng nguồn."
+            explanation: "Đúng; kẻ tấn công sử dụng botnet hoặc mạng proxy dân cư để phân bổ mỗi IP chỉ gửi vài request, vượt qua ngưỡng rate limit theo từng IP."
+          - id: "B"
+            answer: "Đổi cổng nguồn TCP nhưng giữ nguyên IP cho mọi request."
+            explanation: "Sai; bộ đếm rate limit theo IP gom tất cả kết nối từ cùng địa chỉ IP bất kể cổng nguồn TCP thay đổi."
+          - id: "C"
+            answer: "Địa chỉ IP tự đổi sau mỗi lần đăng nhập thất bại."
+            explanation: "Sai; giao thức mạng không tự đổi IP của client sau một HTTP response lỗi; việc xoay IP là hành vi chủ động của hạ tầng proxy/botnet."
+          - id: "D"
+            answer: "Rate limit IP chỉ có tác dụng với kết nối HTTP."
+            explanation: "Sai; rate limit theo IP hoạt động với cả HTTPS (vì server vẫn thấy IP nguồn ở tầng mạng hoặc qua header proxy tin cậy), vấn đề là bị phân tán nhiều IP."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Dấu hiệu nào gợi ý credential stuffing hơn lỗi nhập mật khẩu thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhiều nhân viên đổi mật khẩu sau thông báo bảo trì nội bộ."
+            explanation: "Sai; việc nhân viên chủ động đổi mật khẩu theo thông báo nội bộ là hành vi hợp lệ có thể giải thích được."
+          - id: "B"
+            answer: "Các cặp email/mật khẩu đã lộ được thử trên dịch vụ này."
+            explanation: "Đúng; xuất hiện lưu lượng thử đăng nhập hàng loạt bằng các cặp thông tin rò rỉ (thường đi kèm tỷ lệ thất bại cao trên nhiều tài khoản, phân tán IP/thiết bị lạ) là dấu hiệu rõ của credential stuffing."
+          - id: "C"
+            answer: "Tài khoản đăng nhập thành công từ thiết bị đã ghi nhớ lâu ngày."
+            explanation: "Sai; đăng nhập thành công từ thiết bị quen thuộc đáng tin cậy là hành vi bình thường của chủ tài khoản."
+          - id: "D"
+            answer: "Một tài khoản quen thuộc nhập sai vài lần từ thiết bị cũ."
+            explanation: "Sai; người dùng gõ nhầm mật khẩu vài lần trên thiết bị cũ là lỗi thao tác thông thường, không có mẫu phân tán hàng loạt của credential stuffing."
+        correctAnswerId: "B"
+
+  - groupID: 2
+    groupName: "Rate Limiting, Progressive Delay và Phản hồi HTTP"
+    questions:
+      - index: 0
+        question: "Một cơ chế rate limit đăng nhập vững chắc nên kết hợp chiều giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giới hạn số lần đổi mật khẩu của từng người dùng trong ngày."
+            explanation: "Sai; chỉ kiểm soát luồng đổi mật khẩu không ngăn được tấn công dò mật khẩu trực tiếp trên endpoint đăng nhập."
+          - id: "B"
+            answer: "Kết hợp giới hạn theo tài khoản, nguồn và toàn hệ thống."
+            explanation: "Đúng; kết hợp đa chiều (theo định danh tài khoản, theo IP/subnet/thiết bị nguồn và ngưỡng toàn cục) giúp chặn cả brute force tập trung, password spraying lẫn credential stuffing phân tán."
+          - id: "C"
+            answer: "Giới hạn tổng số request của toàn ứng dụng trong từng phút."
+            explanation: "Sai; nếu chỉ đặt ngưỡng toàn cục, kẻ tấn công có thể gây từ chối dịch vụ cho toàn bộ người dùng hợp lệ hoặc vẫn dò thoải mái khi lưu lượng chung thấp."
+          - id: "D"
+            answer: "Chỉ giới hạn request từ một địa chỉ IP cố định theo từng giờ."
+            explanation: "Sai; chỉ đếm theo IP đơn lẻ dễ bị vượt qua bằng mạng proxy xoay IP và cũng dễ chặn nhầm người dùng chung NAT."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Muốn giảm hiệu quả của việc xoay IP khi dò mật khẩu, nên bổ sung giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo tài khoản chuẩn hóa, kết hợp giới hạn theo IP."
+            explanation: "Đúng; đếm số lần thất bại theo tài khoản đã chuẩn hóa (canonicalized) kết hợp giới hạn theo IP khiến việc xoay nhiều IP vẫn bị chặn khi nhắm vào cùng một tài khoản."
+          - id: "B"
+            answer: "Theo số cổng TCP mà mỗi client dùng khi mở kết nối mới."
+            explanation: "Sai; cổng nguồn TCP thay đổi ngẫu nhiên theo từng kết nối và không đại diện cho danh tính người dùng hay nguồn tấn công."
+          - id: "C"
+            answer: "Theo kích thước body của request đăng nhập gửi lên server."
+            explanation: "Sai; kích thước payload đăng nhập gần như giống nhau giữa request hợp lệ và request dò mật khẩu, không có giá trị phân biệt lạm dụng."
+          - id: "D"
+            answer: "Theo số lần tải trang chủ trước khi mở form đăng nhập."
+            explanation: "Sai; bot tấn công thường gọi thẳng API đăng nhập hoặc giả lập tải trang chủ dễ dàng, nên tín hiệu này không chặn được xoay IP."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một dịch vụ xác thực cần ngăn cả tấn công tập trung và tấn công phân tán; cách thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bộ đếm riêng theo IP và bỏ qua các chiều tín hiệu khác."
+            explanation: "Sai; chỉ đếm theo IP không phát hiện được tấn công phân tán qua nhiều proxy/botnet và không thấy được mẫu nhắm vào một tài khoản cụ thể."
+          - id: "B"
+            answer: "Chỉ tăng giới hạn khi số tài khoản đăng nhập đồng thời tăng."
+            explanation: "Sai; nới lỏng giới hạn khi lưu lượng tăng có thể vô tình mở rộng cửa cho chính đợt tấn công phân tán diễn ra trót lọt."
+          - id: "C"
+            answer: "Một bộ đếm toàn cục duy nhất cho mọi tài khoản trong hệ thống."
+            explanation: "Sai; một bộ đếm toàn cục duy nhất dễ khiến một kẻ tấn công làm cạn quota đăng nhập của toàn bộ người dùng hợp lệ khác."
+          - id: "D"
+            answer: "Quota theo tài khoản, nguồn, thiết bị và toàn cục."
+            explanation: "Đúng; phân tầng quota theo nhiều chiều (tài khoản chặn brute force tập trung, nguồn/thiết bị chặn spraying, toàn cục bảo vệ hạ tầng) xử lý đồng thời cả hai loại tấn công."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Progressive delay trong đăng nhập thường mang lại lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự bỏ qua MFA sau một số lần đăng nhập thất bại."
+            explanation: "Sai; giảm bớt lớp xác thực khi có nhiều lần thử sai liên tiếp là lỗ hổng bảo mật nghiêm trọng, không phải mục tiêu của progressive delay."
+          - id: "B"
+            answer: "Cho request tiếp tục không giới hạn nếu mật khẩu sai liên tiếp."
+            explanation: "Sai; progressive delay vẫn cần đi kèm ngưỡng giới hạn cứng hoặc thử thách bổ sung chứ không cho phép thử vô hạn."
+          - id: "C"
+            answer: "Tăng dần chi phí thử sai mà không khóa cứng tài khoản."
+            explanation: "Đúng; tăng dần thời gian chờ/cooldown (exponential backoff) làm chậm đáng kể tốc độ dò của kẻ tấn công trong khi vẫn cho người dùng thật thử lại sau khi chờ."
+          - id: "D"
+            answer: "Khóa tài khoản vĩnh viễn ngay sau lần thử sai đầu tiên."
+            explanation: "Sai; khóa vĩnh viễn ngay từ lần sai đầu tiên phá hỏng trải nghiệm người dùng hợp lệ và biến hệ thống thành công cụ tự gây DoS."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khóa tài khoản cứng sau vài lần nhập sai có thể tạo ra rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Người dùng có thể đọc dữ liệu từ tài khoản khác sau đó."
+            explanation: "Sai; khóa tài khoản là cơ chế chặn đăng nhập, không cấp quyền đọc dữ liệu chéo giữa các tài khoản."
+          - id: "B"
+            answer: "Mật khẩu đã băm có thể khôi phục từ bộ đếm lỗi."
+            explanation: "Sai; bộ đếm số lần thất bại không lưu thông tin để giải ngược mật khẩu đã băm bằng thuật toán một chiều."
+          - id: "C"
+            answer: "Kẻ tấn công cố ý khóa tài khoản của người dùng hợp lệ."
+            explanation: "Đúng; nếu biết username/email nạn nhân, kẻ tấn công có thể gửi vài lần đăng nhập sai để cố tình khóa tài khoản họ hàng loạt (account lockout DoS)."
+          - id: "D"
+            answer: "Hệ thống bỏ qua xác thực khi số tài khoản tăng cao."
+            explanation: "Sai; cơ chế khóa tài khoản khi sai mật khẩu không làm hệ thống tắt bước xác thực."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi API đăng nhập từ chối vì vượt ngưỡng rate limit, phản hồi nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP 401 kèm mật khẩu đúng để client đồng bộ trạng thái."
+            explanation: "Sai; tiết lộ mật khẩu đúng trong bất kỳ phản hồi nào là lỗi rò rỉ thông tin xác thực cực kỳ nghiêm trọng."
+          - id: "B"
+            answer: "HTTP 429 và Retry-After nếu biết lúc thử lại."
+            explanation: "Đúng; mã `429 Too Many Requests` thể hiện đúng việc bị giới hạn tốc độ và header `Retry-After` hướng dẫn client hợp lệ thời điểm nên thử lại mà không làm lộ chi tiết nội bộ."
+          - id: "C"
+            answer: "HTTP 500 buộc client đổi endpoint xác thực ngay lập tức."
+            explanation: "Sai; HTTP 500 báo lỗi nội bộ máy chủ không đúng ngữ nghĩa rate limit và có thể khiến client retry liên tục làm tăng tải."
+          - id: "D"
+            answer: "HTTP 200 cùng thông báo chung để client tiếp tục gửi request."
+            explanation: "Sai; trả HTTP 200 khi từ chối gây sai lệch ngữ nghĩa giao thức API và không báo hiệu cho client/SDK tạm dừng gửi yêu cầu."
+        correctAnswerId: "B"
+
+  - groupID: 3
+    groupName: "Chuẩn hóa Danh tính và Chống Dò tìm Tài khoản"
+    questions:
+      - index: 0
+        question: "Vì sao nên áp dụng cùng quy tắc chuẩn hóa username trước khi đếm rate limit và xác thực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua phân biệt chữ hoa chữ thường ở mọi thành phần hệ thống."
+            explanation: "Sai; không phải mọi hệ thống đều buộc case-insensitive ở mọi nơi (như mật khẩu luôn phân biệt hoa thường); mục tiêu là đồng nhất hóa khóa đếm với khóa tra cứu danh tính."
+          - id: "B"
+            answer: "Buộc mọi username phải chuyển thành email hợp lệ trước khi xử lý."
+            explanation: "Sai; nhiều hệ thống dùng username hoặc số điện thoại thay vì email, không thể ép mọi định danh thành email."
+          - id: "C"
+            answer: "Ngăn kẻ tấn công đổi viết hoa hoặc định dạng để né bộ đếm tài khoản."
+            explanation: "Đúng; nếu bước xác thực xem `User@Mail.com` và `user@mail.com` (hoặc có khoảng trắng/Unicode tương đương) là một nhưng bộ đếm không chuẩn hóa giống vậy, kẻ tấn công có thể đổi biến thể chuỗi để chia nhỏ bộ đếm và né rate limit."
+          - id: "D"
+            answer: "Ẩn username khỏi log bằng cách mã hóa trước khi so sánh."
+            explanation: "Sai; bảo vệ quyền riêng tư trong log dùng kỹ thuật pseudonymization/hashing riêng khi ghi log, không phải lý do đồng bộ quy tắc chuẩn hóa trước khi đếm và xác thực."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Để giảm dò tìm tài khoản hợp lệ qua form đăng nhập, phản hồi lỗi nên được thiết kế ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thông báo riêng khi tài khoản tồn tại nhưng mật khẩu không đúng."
+            explanation: "Sai; thông báo phân biệt rõ sai mật khẩu với không tồn tại tài khoản giúp kẻ tấn công lập danh sách tài khoản hợp lệ (account enumeration)."
+          - id: "B"
+            answer: "Trả HTTP 404 khi username không có trong hệ thống."
+            explanation: "Sai; trả 404 cho user không tồn tại và 401 cho user tồn tại nhưng sai mật khẩu là tín hiệu phân biệt trực tiếp để dò tài khoản."
+          - id: "C"
+            answer: "Dùng thông báo và phản hồi tương đương khi xác thực sai."
+            explanation: "Đúng; sử dụng cùng mã trạng thái, thông báo lỗi chung (như sai thông tin đăng nhập) và thời gian xử lý tương đương (kể cả thực hiện bước băm giả khi user không tồn tại) giúp ngăn account enumeration."
+          - id: "D"
+            answer: "Tăng thời gian phản hồi khi tài khoản đã bị khóa."
+            explanation: "Sai; sự chênh lệch thời gian hoặc nội dung phản hồi rõ rệt giữa các trạng thái tài khoản tạo ra kênh phụ (timing/oracle) để dò thông tin tài khoản."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Form yêu cầu đặt lại mật khẩu có thể bị dùng để dò tài khoản; biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả trạng thái tài khoản trực tiếp trong response cho client."
+            explanation: "Sai; trả trực tiếp trạng thái tồn tại hoặc khóa của tài khoản cho phép kẻ tấn công quét hàng loạt email qua form quên mật khẩu."
+          - id: "B"
+            answer: "Hiển thị lần đăng nhập gần nhất để người gửi đối chiếu."
+            explanation: "Sai; tiết lộ lịch sử đăng nhập của một địa chỉ email chưa xác thực vừa làm lộ sự tồn tại tài khoản vừa rò rỉ dữ liệu hoạt động của người dùng."
+          - id: "C"
+            answer: "Báo ngay lỗi không tìm thấy email để người dùng biết và sửa lại."
+            explanation: "Sai; báo lỗi không tìm thấy email giúp kẻ tấn công dễ dàng xác định chính xác email nào đã đăng ký dịch vụ."
+          - id: "D"
+            answer: "Trả cùng phản hồi cho địa chỉ có hoặc không có tài khoản."
+            explanation: "Đúng; trả về cùng một thông báo và mã phản hồi (ví dụ nếu email tồn tại trong hệ thống, hướng dẫn sẽ được gửi) kèm xử lý gửi mail bất đồng bộ để không lộ email nào đã đăng ký."
+        correctAnswerId: "D"
+
+  - groupID: 4
+    groupName: "CAPTCHA, Distributed Rate Limit, Tín hiệu Bot và Kiểm tra Mật khẩu Lộ"
+    questions:
+      - index: 0
+        question: "CAPTCHA nên được áp dụng theo cách nào để hỗ trợ chống bot mà giảm ma sát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ hiện CAPTCHA sau khi tài khoản bị khóa cứng."
+            explanation: "Sai; nếu tài khoản đã bị khóa cứng trước đó thì người dùng hợp lệ đã bị gián đoạn truy cập và kẻ tấn công cũng đã đạt mục tiêu gây DoS."
+          - id: "B"
+            answer: "Dùng CAPTCHA làm biện pháp duy nhất cho mọi lần đăng nhập."
+            explanation: "Sai; bắt mọi người dùng giải CAPTCHA mỗi lần đăng nhập gây ma sát UX lớn, ảnh hưởng khả năng tiếp cận và dễ bị dịch vụ giải CAPTCHA vượt qua nếu thiếu rate limit."
+          - id: "C"
+            answer: "Bỏ rate limit sau khi người dùng giải CAPTCHA thành công."
+            explanation: "Sai; kẻ tấn công có thể thuê giải CAPTCHA hoặc tái sử dụng phiên để gửi hàng nghìn request tiếp theo nếu bỏ hẳn rate limit."
+          - id: "D"
+            answer: "Kích hoạt theo rủi ro, kết hợp rate limit và giám sát."
+            explanation: "Đúng; chỉ bật thử thách CAPTCHA khi điểm rủi ro tăng (như vượt ngưỡng thử sai hoặc có dấu hiệu tự động hóa) kết hợp cùng rate limit và theo dõi hành vi giúp vừa chặn bot vừa giữ trải nghiệm mượt cho người dùng thật."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Nhiều người dùng hợp lệ truy cập từ cùng NAT doanh nghiệp; giới hạn theo IP quá thấp gây vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể chặn nhầm nhiều người dùng chung mạng doanh nghiệp."
+            explanation: "Đúng; nhiều nhân viên hoặc khách hàng sau cùng một địa chỉ IP công cộng (NAT/CGNAT) sẽ dùng chung quota IP, nên ngưỡng quá chặt gây chặn nhầm hàng loạt (false positive)."
+          - id: "B"
+            answer: "Mọi request từ NAT được xem là đã xác thực sẵn."
+            explanation: "Sai; cơ chế rate limit theo IP không cấp trạng thái đã xác thực cho các request đi qua NAT."
+          - id: "C"
+            answer: "Một tài khoản dùng chung phiên với toàn bộ mạng doanh nghiệp."
+            explanation: "Sai; phiên đăng nhập gắn với session token/cookie của từng trình duyệt, không bị gộp chung chỉ vì đi qua cùng IP NAT."
+          - id: "D"
+            answer: "Browser không thể gửi cookie qua HTTPS sau khi dùng NAT."
+            explanation: "Sai; NAT biên dịch địa chỉ mạng ở tầng IP/TCP, không cản trở trình duyệt gửi cookie qua kết nối HTTPS."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Token bucket thường phù hợp với mục tiêu rate limiting nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm số tài khoản duy nhất mà một IP đã truy cập."
+            explanation: "Sai; đếm số tài khoản phân biệt trên mỗi IP cần cấu trúc theo dõi tập hợp/cardinality (như set hoặc HyperLogLog), không phải thuật toán token bucket."
+          - id: "B"
+            answer: "Tăng tốc độ request theo số lần đăng nhập thành công."
+            explanation: "Sai; token bucket nạp token theo tốc độ ổn định theo thời gian chứ không tự động tăng hạn mức theo số lần đăng nhập thành công."
+          - id: "C"
+            answer: "Cấm mọi request vượt lịch cố định và không cho phép burst."
+            explanation: "Sai; việc làm phẳng hoàn toàn không cho burst là đặc trưng của leaky bucket dạng định hình lưu lượng chặt, ngược lại token bucket cho phép burst trong dung lượng xô."
+          - id: "D"
+            answer: "Cho phép burst ngắn nhưng giới hạn tốc độ trung bình."
+            explanation: "Đúng; token bucket tích lũy token đến dung lượng tối đa để đáp ứng các đợt request hợp lệ tăng đột biến ngắn (như mở nhiều tab hoặc retry) nhưng vẫn khống chế tốc độ nạp trung bình dài hạn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong hệ thống xác thực chạy nhiều instance, bộ đếm rate limit nên cập nhật thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt bộ đếm trong cookie client để các instance tự cộng."
+            explanation: "Sai; cookie nằm ở phía client nên kẻ tấn công có thể xóa hoặc sửa đổi tự do để đặt lại bộ đếm về 0."
+          - id: "B"
+            answer: "Giữ bộ đếm trong bộ nhớ riêng của từng instance đang chạy."
+            explanation: "Sai; nếu mỗi instance giữ bộ đếm cục bộ, lưu lượng qua load balancer sẽ chia đều ra N instance, giúp kẻ tấn công nhân ngưỡng thử lên N lần."
+          - id: "C"
+            answer: "Dùng cập nhật nguyên tử trên bộ đếm dùng chung."
+            explanation: "Đúng; sử dụng kho lưu trữ tập trung (như Redis) với thao tác nguyên tử (atomic increment/Lua script) bảo đảm mọi instance nhìn cùng một trạng thái quota chính xác và tránh race condition."
+          - id: "D"
+            answer: "Đồng bộ bộ đếm bằng log bất đồng bộ sau khi trả response."
+            explanation: "Sai; đồng bộ trễ qua log bất đồng bộ tạo ra khoảng hở thời gian lớn để bot gửi hàng loạt request đồng thời vượt qua ngưỡng trước khi bộ đếm kịp cập nhật."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Ngoài IP, tín hiệu nào có thể giúp nhận diện tự động hóa đăng nhập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên hiển thị và ảnh đại diện mà người dùng tự chọn trong hồ sơ."
+            explanation: "Sai; thông tin hồ sơ tĩnh của tài khoản đích không phản ánh hành vi tự động hóa của client đang gửi request đăng nhập."
+          - id: "B"
+            answer: "Nhịp request, đặc trưng client và mẫu hành vi theo thời gian."
+            explanation: "Đúng; kết hợp tốc độ và nhịp gửi đều đặn như máy, TLS/HTTP fingerprint, đặc trưng thiết bị và bất thường chuỗi tương tác giúp phân biệt bot với người dùng thật ngay cả khi đổi IP."
+          - id: "C"
+            answer: "Ngôn ngữ giao diện duy nhất được chọn trong trang cài đặt."
+            explanation: "Sai; tùy chọn ngôn ngữ giao diện của một tài khoản không phải tín hiệu nhận diện lưu lượng tự động hóa."
+          - id: "D"
+            answer: "Số lượng bài viết công khai mà tài khoản từng tạo trước đây."
+            explanation: "Sai; số bài viết lịch sử của tài khoản bị nhắm tới không cho biết request đăng nhập hiện tại có phải do script tự động thực hiện hay không."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một dịch vụ muốn kiểm tra mật khẩu mới có nằm trong tập mật khẩu bị lộ; cách nào giảm tiết lộ mật khẩu cho bên tra cứu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu mật khẩu mới vào log để đối chiếu định kỳ với danh sách."
+            explanation: "Sai; ghi mật khẩu dạng rõ vào log tạo ra lỗ hổng rò rỉ thông tin xác thực nội bộ cực kỳ nguy hiểm."
+          - id: "B"
+            answer: "Tra cứu theo prefix hash để giảm lộ mật khẩu."
+            explanation: "Đúng; mô hình k-anonymity (như chỉ gửi 5 ký tự đầu của SHA-1 hash mật khẩu tới API tra cứu và kiểm tra phần đuôi hash ở cục bộ) giúp xác minh mật khẩu lộ mà không gửi mật khẩu thật hay hash đầy đủ ra ngoài."
+          - id: "C"
+            answer: "Gửi username và mật khẩu rõ cho nhà cung cấp chống bot."
+            explanation: "Sai; gửi cặp thông tin đăng nhập dạng rõ cho bên thứ ba làm mở rộng bề mặt lộ bí mật của người dùng."
+          - id: "D"
+            answer: "Gửi mật khẩu rõ đến dịch vụ tra cứu qua query string."
+            explanation: "Sai; truyền mật khẩu qua URL query string làm lộ bí mật trong log proxy, server web và lịch sử định tuyến, đồng thời phơi bày trực tiếp mật khẩu cho bên tra cứu."
+        correctAnswerId: "B"
+
+  - groupID: 5
+    groupName: "Bảo vệ MFA, OTP và TOTP"
+    questions:
+      - index: 0
+        question: "Người dùng liên tục nhận push MFA mà không tự đăng nhập; biện pháp nào trực tiếp giảm MFA fatigue?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn số push và dùng number matching."
+            explanation: "Đúng; giới hạn tần suất gửi push notification kết hợp number matching (yêu cầu người dùng nhập hoặc chọn đúng số hiển thị trên màn hình đăng nhập) ngăn kẻ tấn công spam thông báo để dụ bấm nhầm."
+          - id: "B"
+            answer: "Tắt thông báo MFA trong giờ ngoài hành chính của người dùng."
+            explanation: "Sai; tắt MFA ngoài giờ hành chính sẽ cản trở người dùng hợp lệ khi họ cần đăng nhập ngoài giờ hoặc tạo khe hở nếu bỏ qua bước xác thực."
+          - id: "C"
+            answer: "Tự động chấp thuận push sau vài lần người dùng từ chối."
+            explanation: "Sai; tự động chấp thuận sau khi bị từ chối sẽ trao thẳng quyền đăng nhập cho kẻ tấn công đang spam push."
+          - id: "D"
+            answer: "Tăng thời hạn phiên để người dùng ít phải xác thực lại."
+            explanation: "Sai; kéo dài thời hạn phiên không ngăn được kẻ tấn công đã có mật khẩu gửi yêu cầu đăng nhập mới để spam push MFA."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Endpoint gửi lại OTP có thể bị lạm dụng để gây chi phí SMS; nên kiểm soát thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép gửi lại không giới hạn nếu OTP trước chưa được dùng."
+            explanation: "Sai; kẻ tấn công sẽ cố tình không nhập mã và gọi endpoint gửi lại liên tục để kích hoạt hàng nghìn tin nhắn SMS gây thiệt hại chi phí (SMS pumping/toll fraud)."
+          - id: "B"
+            answer: "Giới hạn theo tài khoản, đích nhận và challenge."
+            explanation: "Đúng; áp dụng cooldown và hạn mức gửi lại OTP theo từng challenge, từng tài khoản, từng số điện thoại/email đích và theo nguồn IP giúp chặn spam SMS hiệu quả."
+          - id: "C"
+            answer: "Chỉ giới hạn số lần nhập OTP, không giới hạn số lần gửi."
+            explanation: "Sai; lỗ hổng gây tốn phí nằm ở thao tác phát sinh tin nhắn gửi đi, nên chỉ chặn lúc nhập mã không ngăn được endpoint gửi lại."
+          - id: "D"
+            answer: "Tạo OTP mới mỗi khi trang đăng nhập được tải lại."
+            explanation: "Sai; tự động phát sinh và gửi OTP mỗi lần reload trang khiến việc spam tin nhắn trở nên cực kỳ dễ dàng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Để giảm thử đoán OTP trong một challenge, hệ thống nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn số lần thử và thời hạn của challenge."
+            explanation: "Đúng; mã OTP thường ngắn (4-8 chữ số) nên phải giới hạn chặt số lần nhập sai tối đa trên mỗi challenge (ví dụ 3-5 lần rồi hủy challenge) và đặt TTL ngắn để ngăn brute force."
+          - id: "B"
+            answer: "Chấp nhận mọi mã trong cùng khoảng thời gian một ngày."
+            explanation: "Sai; TTL quá dài tạo khoảng thời gian rộng để kẻ tấn công thử đoán hoặc tận dụng mã cũ bị lộ."
+          - id: "C"
+            answer: "Chỉ kiểm tra OTP có đúng độ dài ký tự đã quy định."
+            explanation: "Sai; chỉ kiểm tra độ dài mà không giới hạn số lần sai thì kẻ tấn công có thể dò hết không gian 6 chữ số rất nhanh qua API."
+          - id: "D"
+            answer: "Dùng OTP dài hạn cho đến khi người dùng đổi mật khẩu."
+            explanation: "Sai; OTP là mật khẩu dùng một lần ngắn hạn; giữ nguyên giá trị lâu dài làm mất ý nghĩa chống phát lại và tăng nguy cơ bị đoán trúng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một mã TOTP hợp lệ đã được dùng thành công trong cửa sổ thời gian hiện tại; xử lý nào giúp ngăn phát lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận mã lặp nếu người dùng vượt qua CAPTCHA."
+            explanation: "Sai; CAPTCHA không ngăn được kẻ tấn công sử dụng lại đúng mã TOTP vừa nghe lén hoặc đánh cắp trong cùng bước thời gian."
+          - id: "B"
+            answer: "Cho phép mã dùng lại đến khi bước thời gian kế tiếp bắt đầu."
+            explanation: "Sai; cho phép tái sử dụng trong suốt cửa sổ 30 giây (hoặc cửa sổ lệch đồng hồ) tạo điều kiện cho replay attack."
+          - id: "C"
+            answer: "Gia hạn mã hiện tại nếu request đến từ cùng địa chỉ IP."
+            explanation: "Sai; kẻ tấn công đứng sau cùng NAT hoặc cùng mạng proxy vẫn có thể phát lại mã vừa dùng nếu hệ thống gia hạn theo IP."
+          - id: "D"
+            answer: "Ghi nhận time-step đã dùng và từ chối mã lặp."
+            explanation: "Đúng; lưu lại time-step (hoặc giá trị mã vừa xác thực thành công) của tài khoản và từ chối mọi lần dùng lại mã thuộc time-step đó hoặc cũ hơn để chống replay attack theo chuẩn RFC 6238."
+        correctAnswerId: "D"
+      - index: 4
+        question: "SMS OTP có rủi ro nào cần xét khi dùng làm yếu tố xác thực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã SMS luôn bị lộ khi trình duyệt bật JavaScript."
+            explanation: "Sai; JavaScript trên trình duyệt web thông thường không có quyền đọc tin nhắn SMS của điện thoại."
+          - id: "B"
+            answer: "SMS không thể được chuyển qua mạng di động mã hóa."
+            explanation: "Sai; kênh vô tuyến mạng di động có mã hóa nhất định, vấn đề lớn của SMS nằm ở nguy cơ đánh cắp số qua SIM swap, SS7 hoặc lộ thông báo trên màn hình khóa."
+          - id: "C"
+            answer: "Số điện thoại tự xác minh thiết bị vật lý của người dùng."
+            explanation: "Sai; số điện thoại gắn với thuê bao/SIM do nhà mạng cấp phát và có thể bị chuyển sang SIM khác chứ không ràng buộc cứng với phần cứng thiết bị như FIDO2/WebAuthn."
+          - id: "D"
+            answer: "SIM swap có thể chuyển quyền nhận mã sang kẻ khác."
+            explanation: "Đúng; kẻ tấn công có thể lừa đảo hoặc thao túng nhà mạng để chuyển số điện thoại nạn nhân sang SIM của mình (SIM swapping) nhằm chiếm đoạt toàn bộ mã SMS OTP."
+        correctAnswerId: "D"
+
+  - groupID: 6
+    groupName: "Khôi phục Tài khoản và Đặt lại Mật khẩu"
+    questions:
+      - index: 0
+        question: "Recovery code nên được quản lý thế nào để hạn chế lạm dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh ngẫu nhiên, lưu hash và vô hiệu sau một lần dùng."
+            explanation: "Đúng; recovery code có vai trò như bí mật dự phòng thay cho MFA nên cần độ ngẫu nhiên mật mã cao, chỉ lưu dạng hash trong DB và đánh dấu đã dùng ngay sau một lần sử dụng."
+          - id: "B"
+            answer: "Lưu mã rõ để hỗ trợ viên có thể đọc lại khi cần."
+            explanation: "Sai; lưu recovery code dạng rõ khiến mọi truy cập trái phép vào DB hoặc công cụ nội bộ đều có thể lấy trọn mã dự phòng để vượt qua MFA."
+          - id: "C"
+            answer: "Cho phép dùng lại mã đến khi mật khẩu được đổi hai lần."
+            explanation: "Sai; cho phép tái sử dụng một recovery code nhiều lần làm tăng rủi ro nếu mã bị lộ qua lịch sử chụp màn hình hoặc bản in cũ."
+          - id: "D"
+            answer: "Dùng một mã cố định cho mọi lần khôi phục tài khoản."
+            explanation: "Sai; mã cố định dùng nhiều lần dễ bị đoán hoặc phát lại và làm mất tính dùng một lần của cơ chế khôi phục."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Token đặt lại mật khẩu cần có thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng chung cho các tài khoản cùng địa chỉ email."
+            explanation: "Sai; token phải gắn chặt với một yêu cầu và một tài khoản cụ thể để tránh đặt lại nhầm hoặc chiếm quyền chéo."
+          - id: "B"
+            answer: "Dự đoán được từ username và ngày tạo tài khoản."
+            explanation: "Sai; nếu token có thể suy đoán hoặc tính toán lại từ thông tin công khai/bán công khai, kẻ tấn công sẽ tự tạo token hợp lệ để chiếm tài khoản."
+          - id: "C"
+            answer: "Ngẫu nhiên, ngắn hạn, gắn tài khoản và dùng một lần."
+            explanation: "Đúng; token từ CSPRNG có TTL ngắn (chỉ vài phút đến hàng chục phút), ràng buộc với đúng tài khoản yêu cầu, lưu hash ở server và vô hiệu ngay khi sử dụng hoặc khi phát hành token mới."
+          - id: "D"
+            answer: "Không hết hạn để người dùng khôi phục bất cứ lúc nào."
+            explanation: "Sai; token tồn tại vĩnh viễn khiến email cũ bị lộ nhiều tháng sau vẫn có thể bị dùng để đặt lại mật khẩu và chiếm tài khoản."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Sau khi người dùng đặt lại mật khẩu thành công, hành động nào giảm nguy cơ phiên cũ bị chiếm dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên mọi phiên để tránh gián đoạn thiết bị khác."
+            explanation: "Sai; nếu kẻ tấn công đang giữ phiên hoặc refresh token trước khi chủ tài khoản đổi mật khẩu, giữ nguyên mọi phiên sẽ khiến kẻ tấn công tiếp tục truy cập được."
+          - id: "B"
+            answer: "Gia hạn refresh token cũ để đồng bộ trạng thái tài khoản."
+            explanation: "Sai; gia hạn refresh token cũ vô tình kéo dài quyền truy cập cho cả những thiết bị có thể đã bị xâm nhập."
+          - id: "C"
+            answer: "Thu hồi hoặc yêu cầu xác thực lại các phiên đang mở."
+            explanation: "Đúng; thu hồi toàn bộ session, refresh token hiện có (trừ phiên vừa xác thực hoặc buộc đăng nhập lại) ngay sau khi đặt lại mật khẩu giúp cắt đứt quyền truy cập của kẻ chiếm đoạt."
+          - id: "D"
+            answer: "Chỉ xóa cookie của tab vừa thực hiện đặt lại mật khẩu."
+            explanation: "Sai; xóa cookie tại một tab cục bộ không vô hiệu hóa các phiên đang hoạt động của kẻ tấn công trên thiết bị khác."
+        correctAnswerId: "C"
+
+  - groupID: 7
+    groupName: "Bảo vệ Phiên, Session Fixation và Token Rotation"
+    questions:
+      - index: 0
+        question: "Session fixation được giảm thiểu trực tiếp bằng biện pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt session ID theo username đã chuẩn hóa của người dùng."
+            explanation: "Sai; session ID suy đoán được từ username giúp kẻ tấn công tự tạo ra session ID hợp lệ của bất kỳ người dùng nào mà không cần đăng nhập."
+          - id: "B"
+            answer: "Đổi session ID sau khi xác thực hoặc nâng quyền."
+            explanation: "Đúng; sinh mới session ID và hủy ID cũ ngay khi đăng nhập thành công hoặc thay đổi mức đặc quyền khiến session ID mà kẻ tấn công gài sẵn trước đó trở nên vô giá trị."
+          - id: "C"
+            answer: "Mã hóa session ID bằng Base64 trước khi lưu cookie."
+            explanation: "Sai; Base64 chỉ là phép mã hóa biểu diễn đảo ngược được dễ dàng, hoàn toàn không thay thế việc tái tạo session ID mới sau khi xác thực."
+          - id: "D"
+            answer: "Giữ nguyên session ID để không mất dữ liệu trước đăng nhập."
+            explanation: "Sai; giữ nguyên cùng một session ID từ trước lúc đăng nhập sang sau lúc đăng nhập chính là nguyên nhân gốc rễ gây ra lỗ hổng session fixation."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi nghi ngờ session token bị đánh cắp, phản ứng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu hồi phiên bị ảnh hưởng và yêu cầu xác thực lại."
+            explanation: "Đúng; vô hiệu hóa ngay session/refresh token nghi ngờ (hoặc toàn bộ phiên tài khoản nếu cần) và buộc xác thực lại giúp chấm dứt quyền kiểm soát của kẻ đánh cắp."
+          - id: "B"
+            answer: "Chỉ chặn IP hiện tại và giữ nguyên token đang hoạt động."
+            explanation: "Sai; kẻ tấn công có thể dùng token đánh cắp từ nhiều địa chỉ IP hoặc VPN khác nhau nếu token chưa bị thu hồi."
+          - id: "C"
+            answer: "Chỉ đổi giao diện đăng nhập mà không thay đổi phiên hiện tại."
+            explanation: "Sai; thay đổi giao diện không ảnh hưởng gì tới các session token hợp lệ đang lưu hành."
+          - id: "D"
+            answer: "Gia hạn token để người dùng hợp lệ không bị đăng xuất."
+            explanation: "Sai; gia hạn token đang bị lộ chỉ giúp kẻ tấn công duy trì truy cập trái phép lâu hơn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Refresh token rotation có thể phát hiện tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Người dùng đăng nhập thành công từ một trình duyệt mới."
+            explanation: "Sai; đăng nhập mới tạo ra chuỗi phiên/family token mới chứ không gây tái sử dụng refresh token cũ đã xoay vòng."
+          - id: "B"
+            answer: "Access token hết hạn đúng theo thời gian cấu hình ban đầu."
+            explanation: "Sai; việc access token hết hạn theo TTL là vòng đời bình thường trước khi client dùng refresh token hợp lệ hiện tại để đổi token mới."
+          - id: "C"
+            answer: "Token cũ bị dùng lại sau rotation, gợi ý bị sao chép."
+            explanation: "Đúng; vì mỗi lần làm mới đều thu hồi refresh token cũ và cấp token mới, việc token cũ bị gửi lại cho thấy token đã bị đánh cắp/sao chép (reuse detection), giúp hệ thống thu hồi cả token family."
+          - id: "D"
+            answer: "Người dùng đổi mật khẩu nhưng vẫn dùng thiết bị quen thuộc."
+            explanation: "Sai; đổi mật khẩu là hành động quản trị tài khoản, không phải tín hiệu phát hiện tái sử dụng refresh token đã rotate."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một hệ thống dùng access token tự chứa và cần thu hồi nhanh sau sự cố; lựa chọn nào giúp giảm cửa sổ rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xóa cookie client và giữ nguyên token đã phát hành."
+            explanation: "Sai; xóa cookie trên trình duyệt không vô hiệu hóa access token tự chứa (như JWT) nếu kẻ tấn công đã sao chép chuỗi token đó ra ngoài."
+          - id: "B"
+            answer: "Tăng thời gian cache khóa ký để token được xác minh nhanh."
+            explanation: "Sai; tăng cache khóa ký chỉ ảnh hưởng tới tốc độ xoay khóa xác minh chữ ký chứ không làm rút ngắn thời gian sống hay thu hồi token bị lộ."
+          - id: "C"
+            answer: "Token dài hạn để giảm số lần xác thực với máy chủ."
+            explanation: "Sai; token tự chứa có thời hạn dài khiến kẻ tấn công giữ quyền truy cập suốt thời gian đó nếu không có cơ chế thu hồi tập trung."
+          - id: "D"
+            answer: "Token ngắn hạn cùng cơ chế thu hồi hoặc kiểm tra trạng thái."
+            explanation: "Đúng; giữ TTL access token thật ngắn kết hợp thu hồi refresh token hoặc kiểm tra trạng thái phiên/danh sách thu hồi (revocation list/introspection) cho thao tác nhạy cảm giúp giới hạn tối đa cửa sổ rủi ro."
+        correctAnswerId: "D"
+
+  - groupID: 8
+    groupName: "Đánh giá Rủi ro, Logging An toàn và Ứng phó Sự cố"
+    questions:
+      - index: 0
+        question: "Đăng nhập từ vị trí địa lý mới nên được đánh giá như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua tín hiệu khác nếu IP thuộc nhà mạng lớn."
+            explanation: "Sai; kẻ tấn công thường xuyên dùng IP di động hoặc VPN/proxy từ các nhà mạng phổ thông để hòa lẫn với lưu lượng bình thường."
+          - id: "B"
+            answer: "Từ chối mọi lần đăng nhập ngoài quốc gia thường dùng."
+            explanation: "Sai; chặn cứng theo quốc gia gây nhiều phiền toái cho người dùng đi công tác, du lịch hoặc dùng VPN hợp pháp."
+          - id: "C"
+            answer: "Đánh giá cùng thiết bị, thời gian và hành vi."
+            explanation: "Đúng; vị trí mới chỉ là một tín hiệu rủi ro; cần tương quan thêm với độ tin cậy thiết bị, vận tốc di chuyển bất khả thi theo thời gian và mẫu hành vi để quyết định step-up MFA hay chặn."
+          - id: "D"
+            answer: "Coi vị trí mới là bằng chứng chắc chắn tài khoản bị chiếm."
+            explanation: "Sai; người dùng hợp lệ hoàn toàn có thể thay đổi vị trí địa lý hoặc IP khi di chuyển hoặc đổi kết nối mạng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một tài khoản vừa đăng nhập thành công rồi đổi email khôi phục và thêm yếu tố MFA mới; tín hiệu nào đáng quan tâm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi nhạy cảm liên tiếp cần xác minh tăng cường."
+            explanation: "Đúng; chuỗi thay đổi nhạy cảm dồn dập ngay sau đăng nhập là mẫu kinh điển của kẻ chiếm đoạt tài khoản nhằm khóa chủ cũ ra ngoài, đòi hỏi step-up authentication và cảnh báo tức thời."
+          - id: "B"
+            answer: "Người dùng mở trang trợ giúp trước khi đăng nhập thành công."
+            explanation: "Sai; xem trang trợ giúp là thao tác phổ biến khi người dùng quên thông tin hoặc tìm hiểu cách sử dụng, ít liên quan trực tiếp đến chiếm quyền kiểm soát khôi phục."
+          - id: "C"
+            answer: "Phiên đăng nhập có thời lượng ngắn hơn mức trung bình."
+            explanation: "Sai; phiên ngắn đơn lẻ (ví dụ kiểm tra nhanh thông tin rồi thoát) không mang tính chỉ báo chiếm đoạt rõ bằng việc thay đổi đồng loạt kênh khôi phục và MFA."
+          - id: "D"
+            answer: "Tài khoản truy cập từ thiết bị đã ghi nhớ nhiều tháng."
+            explanation: "Sai; thiết bị đã được tin cậy ổn định trong nhiều tháng thường là tín hiệu rủi ro thấp chứ không phải dấu hiệu bất thường."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi ghi log để phát hiện credential stuffing, cách nào cân bằng điều tra và quyền riêng tư?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi request thành công và bỏ qua mọi lần thất bại."
+            explanation: "Sai; bỏ qua các lần đăng nhập thất bại làm mất hoàn toàn tầm nhìn để phát hiện brute force, password spraying và credential stuffing."
+          - id: "B"
+            answer: "Ghi sự kiện với định danh giả danh, không ghi bí mật."
+            explanation: "Đúng; ghi đầy đủ ngữ cảnh sự kiện (thời gian, kết quả, IP/mã thiết bị, định danh tài khoản đã được pseudonymize hoặc hash có muối) nhưng tuyệt đối không ghi mật khẩu, OTP hay session token."
+          - id: "C"
+            answer: "Lưu cookie phiên đầy đủ để có thể tái hiện đăng nhập."
+            explanation: "Sai; lưu nguyên giá trị session cookie vào log cho phép bất kỳ ai đọc log đều có thể dùng cookie đó để chiếm phiên người dùng."
+          - id: "D"
+            answer: "Ghi toàn bộ password và OTP để nhóm điều tra đối chiếu."
+            explanation: "Sai; ghi mật khẩu và OTP dạng rõ vi phạm nghiêm trọng nguyên tắc bảo mật dữ liệu xác thực và làm lộ tài khoản người dùng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Phát hiện một đợt chiếm đoạt tài khoản đang diễn ra, bước ứng phó nào nên được ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng ngưỡng rate limit để giảm số cảnh báo phát sinh trên toàn hệ thống."
+            explanation: "Sai; nới lỏng rate limit chỉ để giảm cảnh báo sẽ giúp cuộc tấn công diễn ra nhanh và rộng hơn."
+          - id: "B"
+            answer: "Chặn mẫu tấn công, thu hồi phiên và bảo vệ tài khoản."
+            explanation: "Đúng; ưu tiên ngăn chặn nguồn/mẫu lưu lượng tấn công đang hoạt động, thu hồi ngay các phiên/token bị ảnh hưởng, buộc đặt lại thông tin xác thực và thông báo cho các tài khoản có dấu hiệu xâm nhập."
+          - id: "C"
+            answer: "Tắt toàn bộ MFA để người dùng có thể đăng nhập trở lại."
+            explanation: "Sai; tắt MFA trong lúc đang có sự cố chiếm đoạt sẽ phá bỏ hàng rào bảo vệ quan trọng nhất cho các tài khoản còn lại."
+          - id: "D"
+            answer: "Xóa log xác thực nhằm tránh lưu dữ liệu nhạy cảm."
+            explanation: "Sai; xóa log trong khi ứng phó sự cố sẽ phá hủy bằng chứng điều tra phạm vi ảnh hưởng và nguyên nhân gốc rễ."
+        correctAnswerId: "B"

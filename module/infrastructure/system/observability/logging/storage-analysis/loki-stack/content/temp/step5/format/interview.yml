@@ -1,0 +1,772 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Grafana Loki Stack và luồng dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn xác định những nhu cầu tìm kiếm và điều tra sự cố nào khiến Grafana Loki phù hợp với hệ thống lưu trữ log?"
+        knowledge: "Hiểu triết lý thiết kế của Loki ('Like Prometheus, but for logs'): phù hợp khi cần gom log tập trung chi phí thấp cho hệ thống Kubernetes/cloud-native, lọc nhanh theo nhãn dịch vụ/môi trường kết hợp tìm kiếm nội dung trong sự cố thay vì phân tích BI toàn văn phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh cách Loki tổ chức dữ liệu log với hệ thống lập chỉ mục toàn văn dựa trên ưu điểm và giới hạn nào?"
+        knowledge: "Phân biệt mô hình chỉ lập index trên metadata/labels và lưu nội dung log nén thành chunk trên object storage (tiết kiệm RAM/đĩa/chi phí ingest của Loki) với hệ thống full-text inverted index (tìm kiếm tự do cực nhanh trên dữ liệu lớn nhưng tốn tài nguyên index và lưu trữ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích vai trò của Grafana Loki, Grafana Alloy và Grafana trong một pipeline logging từ ứng dụng tới dashboard như thế nào?"
+        knowledge: "Nắm vai trò 3 thành phần: Grafana Alloy làm collector thu thập, khám phá metadata, biến đổi/lọc và đẩy log; Grafana Loki tiếp nhận, đánh index labels, nén chunk và phục vụ LogQL; Grafana cung cấp giao diện Explore, dashboard và cảnh báo hợp nhất với metrics/traces."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả đường đi của một dòng log từ container Kubernetes tới lúc người vận hành đọc nó trên Grafana như thế nào?"
+        knowledge: "Hiểu luồng dữ liệu end-to-end: ứng dụng ghi ra stdout/stderr -> container runtime lưu vào `/var/log/pods` trên node -> Alloy DaemonSet tail file, gắn nhãn K8s và push qua HTTP tới Loki Distributor/Ingester -> lưu chunk xuống object storage -> Querier/Query Frontend đọc trả về Grafana."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt log stream với từng log entry trong Loki dựa trên timestamp, labels và nội dung log ra sao?"
+        knowledge: "Nắm cấu trúc dữ liệu lõi của Loki: một `Log Stream` được định danh duy nhất bởi tập cặp key-value labels (cùng tenant); bên trong stream chứa chuỗi các `Log Entry` xếp theo thứ tự thời gian, mỗi entry gồm nanosecond timestamp, dòng nội dung thô (line) và tùy chọn structured metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn thành phần nào để thu thập, xử lý, lưu trữ và truy vấn log khi xây dựng Loki stack cho một ứng dụng mới?"
+        knowledge: "Ánh xạ từng khâu kiến trúc với thành phần stack: chuẩn log JSON từ ứng dụng (SLF4J/Logback), Alloy thu thập và relabel/filter, Loki (Distributor/Ingester/Querier/Compactor + S3/GCS/MinIO object storage) lưu trữ và xử lý LogQL, Grafana hiển thị và tạo alert."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những dạng sự cố nào bạn ưu tiên điều tra qua Loki, và khi nào cần kết hợp công cụ khác để có đủ bằng chứng?"
+        knowledge: "Xác định thế mạnh của Loki trong điều tra lỗi ứng dụng, stack trace Java và lọc log theo service/trace_id, đồng thời nhận biết khi nào cần phối hợp Prometheus (metric SLO/tài nguyên liên tục), distributed tracing (đường găng xuyên dịch vụ) hay profiler/tcpdump (nội bộ JVM/gói tin mạng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn cân nhắc các yêu cầu về độ trễ truy vấn, lượng log và thời gian lưu giữ trước khi chọn kiến trúc Loki ra sao?"
+        knowledge: "Định cỡ kiến trúc dựa trên các tham số tải: lượng GB/ngày (quyết định số ingester và băng thông ghi), thời gian retention và tần suất quét log cũ (quyết định object storage, cache và số lượng querier/query-frontend chạy song song)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt các cách triển khai Loki dạng nhỏ gọn và triển khai nhiều thành phần theo nhu cầu mở rộng như thế nào?"
+        knowledge: "So sánh ba chế độ vận hành của Loki: `Monolithic` (một binary cho dev/quy mô nhỏ), `Simple Scalable` (tách 3 nhóm read/write/backend phù hợp quy mô vừa lên đến vài TB/ngày) và `Microservices` (tách từng thành phần distributor, ingester, querier, compactor để scale độc lập ở tải lớn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định ranh giới trách nhiệm giữa ứng dụng phát log, Alloy xử lý log và Loki lưu trữ log ra sao?"
+        knowledge: "Phân tách trách nhiệm rõ ràng: ứng dụng chịu trách nhiệm phát log cấu trúc chuẩn, gắn `trace_id`/ngữ cảnh và không ghi secret; Alloy chịu trách nhiệm khám phá K8s, chuẩn hóa nhãn/masking và đệm retry; Loki chịu trách nhiệm cô lập tenant, đánh index, nén chunk và thi hành retention/query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế sơ đồ mạng và quyền truy cập giữa ứng dụng, collector, Loki và Grafana để giới hạn bề mặt tấn công như thế nào?"
+        knowledge: "Áp dụng cô lập mạng và quyền tối thiểu: ứng dụng ghi ra stdout nội bộ node (không mở cổng đẩy log ra ngoài); chỉ Alloy gửi tới cổng push nội bộ của Loki qua TLS/NetworkPolicy; tách cổng đọc (Grafana -> Loki Query Frontend) và hạn chế quyền IAM tới object storage chỉ cho các thành phần backend Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn chọn cách triển khai Loki và Alloy trong Kubernetes dựa trên số namespace, node và khối lượng log như thế nào?"
+        knowledge: "Thiết kế topology trên K8s: Alloy chạy dạng DaemonSet trên mọi node để đọc `/var/log/pods` với tài nguyên phù hợp mật độ Pod/node; Loki chọn Simple Scalable hoặc Microservices phân tán qua nhiều AZ, dùng Helm chart quản lý cấu hình và tách tài nguyên theo tốc độ ingest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn chuẩn bị những nguồn lực và phụ thuộc nào trước khi cài đặt một hệ thống Loki có thể sử dụng ở production?"
+        knowledge: "Kiểm kê các điều kiện tiên quyết vận hành: object storage bền vững (S3/GCS/MinIO) kèm quyền lifecycle, volume/PVC nhanh cho ingester WAL và compactor, DNS/TLS nội bộ, cache (Memcached/Redis cho index/chunk results) và hệ thống giám sát chính các metric của Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết kế cấu hình lưu trữ cho Loki dựa trên yêu cầu bền vững dữ liệu, dung lượng và khả năng khôi phục như thế nào?"
+        knowledge: "Hiểu cơ chế bảo vệ dữ liệu ghi của Loki: bật Write-Ahead Log (WAL) trên đĩa bền vững cho ingester và replication factor (thường 3) để tránh mất log đang nằm trên RAM trước khi flush thành TSDB index và chunks xuống object storage có versioning/backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn mô tả vai trò của chunk, index và object storage trong việc ghi và truy vấn log của Loki như thế nào?"
+        knowledge: "Nắm cấu trúc lưu trữ TSDB/chunks: Ingester gom các log entry cùng một stream vào block nén (`chunk`) rồi đẩy lên object storage cùng tệp chỉ mục (`index` ánh xạ label -> chunk ID theo khung thời gian); khi truy vấn, Querier tra index để định vị đúng các chunk cần tải và giải nén lọc dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn kiểm tra một luồng log đã được ingester tiếp nhận và có thể truy vấn từ kho lưu trữ bằng những dấu hiệu nào?"
+        knowledge: "Xác nhận qua ba lớp bằng chứng: mã HTTP 204 từ Loki push API ở Alloy, metric `loki_ingester_bytes_received_total`/`chunks_created_total` tăng lên, và truy vấn thử bằng LogQL theo label stream trên Grafana Explore (bao gồm cả cửa sổ gần nhất trên ingester lẫn log cũ đã flush)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn phân biệt lỗi không có log vì ứng dụng không phát log với lỗi do collector hoặc Loki chưa nhận dữ liệu như thế nào?"
+        knowledge: "Áp dụng kiểm tra theo chặng từ nguồn đến đích: xem trực tiếp `kubectl logs` của Pod để xác nhận ứng dụng có ghi log -> kiểm tra target discovery và metric gửi/drop của Alloy -> kiểm tra metric `discarded_samples`/lỗi đẩy vào Distributor và trạng thái ring Ingester của Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Labels, Structured Metadata và kiểm soát Cardinality"
+    questions:
+      - index: 0
+        question: "Việc lựa chọn labels ảnh hưởng đến tốc độ truy vấn, số lượng stream và khả năng mở rộng Loki theo những cơ chế nào?"
+        knowledge: "Hiểu đánh đổi cốt lõi của Loki index: mỗi tổ hợp giá trị label duy nhất tạo ra một stream riêng và một chunk riêng trong bộ nhớ Ingester; quá nhiều labels cardinality cao làm phình index, tạo hàng triệu chunk nhỏ khó nén và gây OOM hoặc chậm truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn những labels ổn định nào cho log Kubernetes để hỗ trợ lọc theo cluster, namespace, service và environment?"
+        knowledge: "Áp dụng nguyên tắc tập nhãn tĩnh ít biến thiên (low-cardinality static labels): giữ bộ nhãn cốt lõi như `cluster`, `namespace`, `service_name`/`app`, `environment` (và tùy chọn `container`) giúp thu hẹp phạm vi tìm kiếm nhanh mà số lượng stream vẫn ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá khi nào nên thêm tên Pod hoặc container vào labels và khi nào các giá trị đó gây quá nhiều log stream?"
+        knowledge: "Cân nhắc mức độ luân chuyển Pod (churn rate): cụm nhỏ hoặc Pod ổn định có thể giữ `pod` ở structured metadata hoặc label nếu cần, nhưng ở cụm lớn auto-scale/CronJob tạo xóa Pod liên tục, đưa `pod` thành label sẽ nhân gấp nhiều lần số stream; ưu tiên đẩy `pod` vào Structured Metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt label dùng để chọn stream với field được parse lúc truy vấn từ nội dung log như thế nào?"
+        knowledge: "Phân tách hai giai đoạn xử lý của LogQL: `Stream Label` được đánh index để xác định tập chunk cần đọc từ storage (chỉ dùng cho thuộc tính phân nhóm ổn định); `Parsed Field` (từ `| json`, `| logfmt`, `| pattern`) được trích xuất động lúc chạy query trên nội dung log hoặc từ structured metadata."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tích rủi ro đưa request ID, trace ID, user ID hoặc timestamp vào label của Loki ra sao?"
+        knowledge: "Hiểu hiện tượng cardinality explosion (bùng nổ stream không giới hạn): mỗi `request_id`/`trace_id`/`user_id` tạo ra một stream chỉ chứa 1–vài dòng log, làm cạn RAM Ingester, phình kích thước tệp index, làm chậm query và có thể bị Loki từ chối bằng lỗi `max streams limit`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định cardinality của tập labels và số lượng tổ hợp label có thể tăng theo quy mô triển khai như thế nào?"
+        knowledge: "Áp dụng phép tính tích Đề-các (Cartesian product): `tổng stream = số cluster x số namespace x số service x số level x số pod...`; kiểm tra mức tăng theo mỗi lần scale hoặc thêm nhãn mới để dự báo áp lực lên bảng index và bộ nhớ Ingester."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý tình huống một label thay đổi theo mỗi bản ghi khiến số lượng log stream tăng nhanh ra sao?"
+        knowledge: "Thực hiện xử lý khẩn cấp và triệt để: kiểm tra bằng Loki ruler/metrics (`loki_ingester_memory_streams`) để định vị nhãn thủ phạm, dùng cấu hình relabel/stage drop hoặc chuyển nhãn đó sang `structured_metadata` ngay tại Alloy, đồng thời đặt `max_streams_per_user` bảo vệ cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế chiến lược giữ labels ở mức đủ phân tách nguồn log mà không tạo quá nhiều stream như thế nào?"
+        knowledge: "Giữ tập stream labels tối giản (thường dưới 5–7 nhãn ổn định ở tầng hạ tầng/ứng dụng), đẩy các thông tin chi tiết cấp bản ghi hoặc cấp pod/request vào Structured Metadata hoặc JSON body để vừa truy vấn linh hoạt vừa tối ưu kích thước chunk nén."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng structured metadata trong Loki trong những tình huống cần giữ ngữ cảnh chi tiết nhưng không muốn mở rộng tập labels như thế nào?"
+        knowledge: "Hiểu tính năng Structured Metadata (Loki 3.0+): cho phép đính kèm cặp key-value high-cardinality (như `trace_id`, `pod`, `user_id`, `node_name`) đi kèm log entry trong chunk mà KHÔNG đánh index vào stream labels, giúp lọc nhanh hơn parse JSON thuần mà không gây bùng nổ stream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn quyết định trường nào nên để trong nội dung JSON, trường nào dùng structured metadata và trường nào thành label dựa trên truy vấn thực tế ra sao?"
+        knowledge: "Phân bổ theo 3 tầng dữ liệu của Loki: `Labels` cho chiều định tuyến/cô lập thường xuyên ở mức cụm/dịch vụ; `Structured Metadata` cho trường định danh tra cứu hay dùng như `trace_id`, `pod`, `filename` nhưng cardinality cao; `JSON Body` cho thông điệp, stack trace và payload nghiệp vụ chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xác định mức tác động của việc đổi tên hoặc loại bỏ label đến các truy vấn LogQL, dashboard và cảnh báo như thế nào?"
+        knowledge: "Nhận thức label là hợp đồng giao tiếp (query contract) với toàn bộ hệ thống giám sát: đổi tên hoặc xóa label làm đứt truy vấn stream selector `{label=...}`, gãy biến template dashboard và vô hiệu hóa alert rule đang chạy; cần giai đoạn chạy song song hoặc cập nhật đồng bộ qua IaC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn lựa chọn quy ước đặt tên labels để nhiều team có thể tìm log nhất quán mà không phải nhớ cấu trúc riêng từng ứng dụng ra sao?"
+        knowledge: "Chuẩn hóa từ điển nhãn dùng chung (theo quy ước Prometheus/OpenTelemetry như `service_name`, `deployment_environment`, `k8s_namespace_name`, snake_case đồng nhất) được áp đặt tập trung qua relabeling tại Alloy thay vì để mỗi ứng dụng tự đặt tên khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn ngăn giá trị label chứa dữ liệu nhạy cảm hoặc giá trị không giới hạn bằng những kiểm tra nào trước khi ingest?"
+        knowledge: "Áp dụng kiểm soát đầu vào hai tầng: tại Alloy chỉ whitelist một số ít label K8s cho phép (drop các label/annotation tùy ý từ Pod), và trên Loki cấu hình giới hạn `max_label_names_per_series`, `max_label_value_length` và `max_streams_per_user` để chặn các series dị thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thu thập và xử lý Log với Grafana Alloy"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng Grafana Alloy để khám phá các nguồn log trên Kubernetes và xác định metadata kèm theo như thế nào?"
+        knowledge: "Hiểu cơ chế component `discovery.kubernetes` trong Alloy: tự động kết nối Kubernetes API server quan sát Pod trên cùng node để lấy danh sách metadata (`__meta_kubernetes_pod_name`, namespace, labels, container name, log path) làm đầu vào cho bước relabel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt phương án thu thập log từ stdout container với thu thập trực tiếp từ file ứng dụng trong Kubernetes như thế nào?"
+        knowledge: "So sánh hai cách tiếp cận: ghi ra `stdout/stderr` (chuẩn 12-Factor, Kubelet tự quản lý log rotation, Alloy DaemonSet đọc tập trung không cần sửa Pod) với ghi ra file trên volume riêng (cần sidecar Alloy hoặc hostPath mount phức tạp, dễ đầy đĩa nếu tự quản rotation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn triển khai Alloy theo mô hình DaemonSet, Deployment hoặc hình thức khác dựa trên loại nguồn log ra sao?"
+        knowledge: "Chọn đúng topology Alloy: `DaemonSet` chạy trên từng node để thu thập file log container (`/var/log/pods`) và system log cục bộ; `Deployment` cho các nguồn kéo/nhận tập trung qua mạng (OTLP receiver, Syslog, Kubernetes Events API); hoặc `Sidecar` chỉ khi ứng dụng bắt buộc ghi file vào emptyDir riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả cách ghép các thành phần discovery, relabeling, processing và forwarding trong pipeline Alloy như thế nào?"
+        knowledge: "Nắm cú pháp đồ thị luồng dữ liệu (River/Alloy config) nối các block qua `forward_to`/`targets`: `discovery.kubernetes` -> `discovery.relabel` (lọc mục tiêu và tạo nhãn) -> `loki.source.kubernetes` (đọc log) -> `loki.process` (parse/multiline/drop/mask) -> `loki.write` (gửi tới Loki)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế relabeling để chuyển metadata Kubernetes thành tập labels Loki gọn và có ý nghĩa ra sao?"
+        knowledge: "Sử dụng `discovery.relabel` với các action (`keep`, `replace`, `labelmap`) ánh xạ chọn lọc `__meta_kubernetes_namespace`, `__meta_kubernetes_pod_label_app`, `__meta_kubernetes_pod_container_name` sang tên nhãn sạch (`namespace`, `service_name`), đồng thời loại bỏ các metadata nội bộ dư thừa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định dấu hiệu một quy tắc relabeling khiến log bị gắn sai namespace hoặc mất nhãn service như thế nào?"
+        knowledge: "Kiểm tra trực tiếp qua giao diện Alloy UI (xem danh sách targets và nhãn đầu ra sau từng block relabel) hoặc truy vấn log mới nhất trên Loki bằng selector rộng rồi kiểm tra bộ labels thực tế đi kèm entry để tìm rule regex/source_labels bị lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đọc và kiểm tra cấu hình Alloy trước khi đưa vào cụm để phát hiện lỗi kết nối và đường đi của dữ liệu như thế nào?"
+        knowledge: "Kết hợp kiểm tra cú pháp tĩnh (`alloy fmt` / `alloy validate` hoặc dry-run) với kiểm tra đồ thị thành phần trong Alloy live debugging UI, xác minh từng chuỗi `forward_to`, endpoint URL, TLS và trạng thái health của `loki.write` trước khi áp dụng diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn bảo đảm Alloy có thể tiếp tục thu thập log khi Pod được tạo, xóa hoặc chuyển sang node khác như thế nào?"
+        knowledge: "Hiểu vai trò của `discovery.kubernetes` kết hợp lọc theo node cục bộ (`spec.nodeName`): khi Pod mới lên lịch trên node bất kỳ, Alloy DaemonSet trên đúng node đó lập tức phát hiện target và đường dẫn `/var/log/pods/...` mới để tail mà không cần cấu hình lại thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế cách quản lý vòng đời đọc file log để tránh mất dữ liệu khi container restart hoặc file được rotate ra sao?"
+        knowledge: "Nắm cơ chế theo dõi file theo inode và giữ file descriptor đang đọc đến EOF khi `kubelet`/logrotate đổi tên tệp cũ, kết hợp lưu trữ file vị trí (`positions.yaml` trên `hostPath` bền vững) để theo kịp quá trình quay vòng tệp log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra khả năng tiếp tục đọc từ vị trí đã ghi nhận sau khi collector restart bằng kịch bản nào?"
+        knowledge: "Thiết kế phép thử thực tế: cho ứng dụng ghi log liên tục có số thứ tự tăng dần, khởi động lại Pod Alloy giữa chừng, xác nhận file positions được mount từ node vẫn giữ nguyên offset cũ và kiểm tra trên Loki xem chuỗi log thu được có bị mất đoạn hoặc trùng lặp bất thường không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn cấu hình các bước tách trường, chuẩn hóa timestamp và lọc sự kiện tại collector dựa trên nhu cầu tìm kiếm như thế nào?"
+        knowledge: "Sử dụng chuỗi `stage` trong `loki.process`: `stage.cri` tách khung log container runtime, `stage.multiline` gộp stack trace, `stage.json` trích xuất `level`/`timestamp`, `stage.timestamp` gán đúng thời điểm phát sinh log từ app, `stage.drop` bỏ log nhiễu và `stage.structured_metadata` đẩy các trường ID cần tra cứu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá rủi ro loại bỏ dữ liệu quá sớm ở Alloy khiến nhóm vận hành không còn đủ bằng chứng điều tra ra sao?"
+        knowledge: "Cân nhắc chi phí lưu trữ vs khả năng điều tra sự cố: nếu viết rule `stage.drop` quá rộng (ví dụ drop toàn bộ HTTP 4xx hoặc toàn bộ framework log ở tầng collector), nhóm vận hành sẽ mất vết khi điều tra lỗi bảo mật/auth hay cấu hình sai; chỉ nên drop log health check thành công rõ ràng hoặc log DEBUG không dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn giới hạn kích thước hoặc khối lượng log gửi đi khi một ứng dụng tạo đột biến log như thế nào?"
+        knowledge: "Kết hợp `stage.limit` (rate-limit số dòng/s hoặc burst ngay tại Alloy để bảo vệ pipeline khỏi một container bị kẹt vòng lặp in log) với cấu hình `max_line_size` / `truncate` và giới hạn `ingestion_rate_mb` theo tenant trên Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn xác định dấu hiệu Alloy bị backpressure, hàng đợi tăng hoặc không gửi được dữ liệu tới Loki như thế nào?"
+        knowledge: "Theo dõi bộ metric tự giám sát của Alloy (`loki_write_sent_bytes_total`, `loki_write_dropped_bytes_total`, số lần retry 429/5xx, độ đầy buffer hàng đợi `loki_write_queue_*`) cùng log cảnh báo của chính Pod Alloy và kiểm tra tốc độ lag của offset đọc file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn tổ chức cơ chế retry và buffering của pipeline để cân bằng độ bền dữ liệu với mức dùng tài nguyên ra sao?"
+        knowledge: "Cấu hình `backoff` retry (min/max backoff, max retries) và giới hạn bộ đệm trên `loki.write`: buffer đủ lớn để chịu được gián đoạn ngắn khi Loki rolling update nhưng có trần bộ nhớ rõ ràng để Pod Alloy không bị OOMKilled trên node nếu Loki sập kéo dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Xử lý Log Java, bảo mật dữ liệu và chất lượng ingest"
+    questions:
+      - index: 0
+        question: "Bạn thu thập log Java từ SLF4J, Logback hoặc Log4j2 theo định dạng có cấu trúc để sử dụng với Loki như thế nào?"
+        knowledge: "Sử dụng bộ mã hóa JSON chuẩn hóa (như `logstash-logback-encoder` hoặc `JsonTemplateLayout` của Log4j2) in ra `stdout` một dòng JSON duy nhất cho mỗi log event, giúp Alloy và LogQL `| json` trích xuất trực tiếp mà không phụ thuộc regex mong manh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế trường timestamp, level, logger, thread, service và error code trong log JSON của ứng dụng Java như thế nào?"
+        knowledge: "Chuẩn hóa schema trường JSON nhất quán giữa các dịch vụ (`@timestamp` ISO8601 UTC, `level`, `logger`, `thread`, `service`, `error_code`, `message`, `stack_trace`), giúp viết truy vấn LogQL thống nhất và lọc nhanh mức độ hoặc loại lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chuyển các thông tin MDC hoặc trace ID từ luồng xử lý Java vào log mà không làm mất ngữ cảnh khi chạy bất đồng bộ ra sao?"
+        knowledge: "Hiểu cơ chế SLF4J MDC dựa trên `ThreadLocal`: cấu hình encoder tự động xuất toàn bộ khóa MDC (như `trace_id`, `span_id`, `request_id`) vào JSON, đồng thời dùng `TaskDecorator`/Context propagation sao chép MDC sang worker thread của `@Async`/`CompletableFuture` và dọn sạch trong `finally`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý stack trace nhiều dòng của Java sao cho Loki nhìn nhận đúng một sự kiện lỗi thay vì nhiều sự kiện rời rạc như thế nào?"
+        knowledge: "Phân biệt hai giải pháp chuẩn: cách tối ưu nhất là xuất log JSON ở ứng dụng (gói gọn toàn bộ stack trace vào một trường chuỗi duy nhất trên 1 dòng), hoặc dùng `stage.multiline` tại Alloy ghép các dòng nối tiếp không bắt đầu bằng pattern timestamp/level thành một entry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt log do framework Java tạo và log nghiệp vụ khi thiết lập bộ lọc nhằm giảm nhiễu như thế nào?"
+        knowledge: "Khai thác trường `logger` (tên package/class nguồn phát như `org.springframework.*`, `org.hibernate.*` vs `com.company.domain.*`) và `level` để hạ ngưỡng log framework ồn ào ở `logback-spring.xml` hoặc lọc bớt các log kỹ thuật lặp lại ở tầng Alloy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế logging cho request HTTP hoặc tác vụ consumer Java để hỗ trợ tìm nguyên nhân lỗi qua nhiều service ra sao?"
+        knowledge: "Đảm bảo mỗi điểm vào (Servlet filter/ControllerAdvice và Kafka consumer listener) ghi nhận đầy đủ `trace_id`, `span_id`, `request_id`, mã định danh nghiệp vụ (như `order_id`), phương thức/route và thời gian xử lý để nối liền chuỗi điều tra xuyên dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tránh ghi request body, mật khẩu, cookie và Authorization header vào hệ thống Loki theo quy trình kiểm tra nào?"
+        knowledge: "Kết hợp phòng vệ 3 lớp: quy ước code không log raw DTO/headers nhạy cảm, cấu hình masking/redaction converter tại Logback/Log4j2, và bổ sung `stage.replace` ở Alloy quét xóa các mẫu token/mật khẩu/PII trước khi đẩy vào Loki, kèm kiểm thử tự động trên log đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn nhận diện trường hợp ứng dụng Java phát log thành công nhưng định dạng JSON bị lỗi và không parse được như thế nào?"
+        knowledge: "Phát hiện qua nhãn lỗi tự động của LogQL (`__error__=\"JSONParserErr\"`): thường do log startup/library in plain-text chen vào stdout, dòng log quá dài bị container runtime cắt ngang giữa chừng (CRI partial split) hoặc chuỗi chưa escape ký tự đặc biệt; cần `stage.cri` ghép mảnh và xử lý ngoại lệ parse."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn cân nhắc việc parse log tại Alloy hay lúc truy vấn LogQL dựa trên khối lượng và tính ổn định của schema như thế nào?"
+        knowledge: "Cân bằng tài nguyên giữa `ingest-time` (Alloy trích xuất trường cố định thành label/structured metadata hoặc lọc drop giảm dung lượng, tốn CPU ở node DaemonSet) với `query-time` (LogQL `| json` giữ nguyên dòng thô và linh hoạt phân tích trường ít dùng mà không tăng tải thu thập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xử lý các định dạng log khác nhau giữa Java, reverse proxy và Kubernetes system components trong cùng một pipeline ra sao?"
+        knowledge: "Dùng điều kiện định tuyến `stage.match` trong `loki.process` của Alloy dựa trên label (`service_name`, `namespace`, `container`): áp dụng `stage.json` cho Java app, `stage.logfmt`/`stage.regex` cho Nginx/Envoy hoặc kubelet, tránh ép một parser duy nhất cho toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra timestamp của log được ứng dụng phát ra so với timestamp thu thập khi có sai lệch múi giờ hoặc đồng hồ như thế nào?"
+        knowledge: "Phân biệt `app_timestamp` trong JSON (cần luôn ở UTC kèm offset/Z) với `timestamp` của container runtime/Alloy lúc tail: kiểm tra `stage.timestamp` cấu hình đúng `format`/`location`, đối chiếu đồng bộ NTP trên các node và tránh để lệch múi giờ cục bộ (UTC+7 vs UTC) làm log trôi sai giờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá cách hệ thống xử lý log đến trễ, sai thứ tự thời gian hoặc nằm ngoài phạm vi ingest được phép như thế nào?"
+        knowledge: "Hiểu các tham số giới hạn thời gian trong `limits_config` của Loki (`reject_old_samples`, `reject_old_samples_max_age`, `creation_grace_period`): nếu log bị đệm lâu ở Alloy khi mạng đứt hoặc đồng hồ ứng dụng chạy lệch quá xa so với hiện tại, Distributor sẽ từ chối với lỗi out-of-order/too-old."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn lựa chọn phương án xử lý log quá dài hoặc quá nhiều trường để giảm rủi ro lỗi ingest mà không làm mất dữ liệu quan trọng ra sao?"
+        knowledge: "Kiểm soát `max_line_size` (của Loki và cấu hình `stage.truncate` ở Alloy) kết hợp giới hạn độ dài `stack_trace` ngay từ Logback/Log4j2 (ví dụ giữ 30–50 dòng stack frame đầu chứa `Caused by` thay vì in hàng trăm frame hoặc dump toàn bộ object payload) để không vượt trần entry bị từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đa Tenant, phân tách truy cập và bảo mật hệ thống"
+    questions:
+      - index: 0
+        question: "Bạn xác định ranh giới đa tenant giữa các nhóm hoặc môi trường khi cùng sử dụng một cụm Loki như thế nào?"
+        knowledge: "Hiểu cơ chế Multi-tenancy (`auth_enabled: true`) của Loki: mỗi tenant được định danh qua header `X-Scope-OrgID`, tách biệt hoàn toàn không gian index, chunks, ruler rules và giới hạn quota độc lập ngay trên cùng hạ tầng chia sẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn truyền và xác minh thông tin tenant khi các nguồn log của nhiều đơn vị gửi về Loki như thế nào?"
+        knowledge: "Thiết lập `tenant_id` trong block `loki.write` của Alloy (hoặc gán động theo namespace/cluster qua `stage.tenant`) để tự động gắn header `X-Scope-OrgID`, đồng thời xác minh ở phía Loki qua metric theo nhãn `tenant` và truy vấn cô lập bằng Grafana datasource cấu hình đúng OrgID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình cách giới hạn quyền truy vấn theo tenant để một nhóm không xem được log của nhóm khác ra sao?"
+        knowledge: "Phối hợp nhiều lớp cô lập truy cập: tách riêng các Loki Datasource trên từng Grafana Organization/Folder với header `X-Scope-OrgID` cố định, áp đặt RBAC của Grafana không cho user tùy chỉnh header/datasource, và đứng trước Loki bằng reverse proxy/gateway kiểm tra định danh token khớp tenant được phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá rủi ro từ việc tin tenant header do client bên ngoài tự gửi và chọn lớp xác thực nào để bảo vệ?"
+        knowledge: "Nhận thức Loki mặc định tin tuyệt đối giá trị `X-Scope-OrgID` trong HTTP header mà không tự xác thực JWT/user: nếu lộ cổng Loki ra mạng ngoài/nhiều nhóm, kẻ tấn công có thể giả mạo header đọc/ghi chéo tenant; bắt buộc đặt reverse proxy xác thực (OIDC/mTLS/API key) ghi đè hoặc kiểm tra `X-Scope-OrgID`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt phân tách log bằng labels với cách ly tenant trong Loki theo yêu cầu bảo mật và vận hành như thế nào?"
+        knowledge: "So sánh mức độ cô lập: phân tách bằng `label` (`team=a`, `env=prod`) chỉ mang tính logic khi truy vấn (dễ xem chéo trên chung datasource, chia sẻ chung limit/retention mặc định); cô lập bằng `Tenant` (`X-Scope-OrgID`) tách cứng ở tầng lưu trữ/truy vấn, áp quota/retention riêng và bảo vệ chống noisy neighbor tốt hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết lập giới hạn ingest, truy vấn và retention khác nhau cho các tenant có mức sử dụng không đồng đều như thế nào?"
+        knowledge: "Khai thác cấu hình `per_tenant_override` (runtime overrides trong Loki): đặt mức trần riêng cho từng tenant đối với `ingestion_rate_mb`, `ingestion_burst_size_mb`, `max_streams_per_user`, `max_query_parallelism` và `retention_period` thay vì dùng chung một ngưỡng cứng cho mọi nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra tình huống một tenant phát log quá mức làm ảnh hưởng latency hoặc tài nguyên của các tenant khác ra sao?"
+        knowledge: "Theo dõi bộ metric theo nhãn `tenant`/`user` tại Distributor và Ingester (`loki_distributor_bytes_received_total`, `loki_discarded_bytes_total`, `loki_ingester_memory_streams`): xác định tenant gây bão tải, kiểm chứng cơ chế rate limiting trả HTTP 429 cho đúng tenant đó mà không làm chậm Ingester của tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn cơ chế quản lý secrets, TLS và quyền truy cập object storage cho các thành phần Loki stack như thế nào?"
+        knowledge: "Áp dụng bảo mật hạ tầng cloud-native: dùng IAM Role for Service Accounts (IRSA/Workload Identity) cấp quyền tối thiểu tới bucket object storage thay vì access key tĩnh, bật mã hóa TLS nội bộ giữa Alloy -> Loki -> Grafana và quản lý credentials/TLS cert qua Kubernetes Secrets/External Secrets."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Truy vấn LogQL: Stream Selector, Parser và Metric Query"
+    questions:
+      - index: 0
+        question: "Bạn dùng LogQL để chọn log stream theo labels và thu hẹp phạm vi tìm kiếm từ một cụm có nhiều service như thế nào?"
+        knowledge: "Nắm cú pháp Stream Selector `{label1=\"val1\", label2=~\"val2|val3\"}` với bốn toán tử khớp (`=`, `!=`, `=~`, `!~`): luôn bắt đầu truy vấn bằng các nhãn có độ chọn lọc cao (`cluster`, `namespace`, `service_name`, `environment`) để Loki chỉ quét đúng các chunk liên quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt log stream selector với bộ lọc dòng chứa chuỗi hoặc biểu thức chính quy trong LogQL ra sao?"
+        knowledge: "Phân tách hai giai đoạn thực thi: `Stream Selector` `{...}` tra bảng index để lọc ở cấp tệp chunk trước khi tải dữ liệu; `Line Filter` (`|=`, `!=`, `|~`, `!~`) chạy sau khi đã tải và giải nén chunk để tìm khớp văn bản bên trong từng dòng log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích tác động của việc dùng selector quá rộng so với selector có labels chọn lọc đến hiệu năng truy vấn như thế nào?"
+        knowledge: "Hiểu chi phí đọc storage của selector rộng (như chỉ lọc `{cluster=\"prod\"}`): buộc Querier tải và giải nén hàng trăm GB chunks của mọi service vô can trong khoảng thời gian truy vấn, dễ chạm ngưỡng timeout hoặc quá tải bộ nhớ Querier; selector hẹp giúp thu nhỏ lượng byte đọc lên hàng chục lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng parser JSON trong LogQL để trích xuất một field error code hoặc request ID từ log có cấu trúc như thế nào?"
+        knowledge: "Sử dụng toán tử pipeline `| json` (có thể chỉ định rõ tên field cần lấy như `| json error_code=\"error.code\", trace_id=\"trace_id\"`) để chuyển các thuộc tính JSON thành nhãn tạm thời lúc truy vấn phục vụ lọc tiếp (`| error_code=\"E500\"`) hoặc tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng parser logfmt hoặc pattern trong LogQL khi dữ liệu không phải JSON theo tiêu chí nào?"
+        knowledge: "Chọn đúng parser theo cấu trúc log: dùng `| logfmt` khi dòng log theo chuẩn `key=value`; dùng `| pattern \"<ip> - <method> <path> <status>\"` khi log có bố cục cố định (như access log Nginx/Apache) vì `pattern` nhanh và ít tốn CPU hơn `| regexp` rất nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định nguyên nhân LogQL không trích xuất được một field khi log chứa dữ liệu lỗi định dạng ra sao?"
+        knowledge: "Kiểm tra nhãn hệ thống `__error__` được Loki tự động gán khi parse thất bại (như `JSONParserErr`, `LogfmtParserErr`): lọc bằng `| __error__ != \"\"` để xem các dòng log thô bị hỏng JSON hoặc sai mẫu pattern, đồng thời chú ý tên key JSON có ký tự đặc biệt (dấu `.` hay `-`) tự động đổi sang `_` nếu không alias."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kết hợp bộ lọc nội dung log trước và sau bước parsing để giảm khối lượng dữ liệu phải xử lý như thế nào?"
+        knowledge: "Áp dụng quy tắc tối ưu pipeline 'Filter before Parse': đặt line filter nhanh (`|= \"ERROR\" != \"healthcheck\"`) ngay sau stream selector để loại bỏ 90%+ dòng log không liên quan trước khi gọi `| json` hoặc `| regexp` tốn CPU, sau đó mới đặt label filter chính xác (`| level=\"ERROR\"`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý field JSON lồng nhau hoặc kiểu dữ liệu không đồng nhất để tạo truy vấn LogQL dễ bảo trì ra sao?"
+        knowledge: "Sử dụng biểu thức trích xuất chọn lọc trong `| json` (chỉ giải nén đúng các đường dẫn lồng nhau cần dùng như `err_msg=\"error.details[0].message\"` thay vì bung toàn bộ JSON lớn) và kiểm soát kiểu/giá trị khuyết để tránh tạo nhiễu hoặc lỗi ép kiểu ở bước tính toán sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn điều kiện lọc theo giá trị field đã parse thay vì tìm chuỗi thô để tránh kết quả sai như thế nào?"
+        knowledge: "Nhận diện dương tính giả (false positives) khi dùng `|= \"500\"` hoặc `|= \"ERROR\"` (dễ khớp nhầm số tiền, ID đơn hàng hoặc nội dung message): kết hợp lọc chuỗi thô sơ bộ để tăng tốc rồi xác nhận chính xác bằng label filter sau parse (`| status_code == 500`, `| level == \"ERROR\"`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sử dụng line_format để hiển thị một dòng log gọn hơn mà vẫn giữ đủ ngữ cảnh cần điều tra ra sao?"
+        knowledge: "Dùng Go template trong `| line_format \"{{.level}} [{{.trace_id}}] {{.msg}}\"` sau bước parser để loại bỏ các field JSON thừa thãi, chuẩn hóa cách trình bày trên panel Logs/Explore giúp người vận hành quét mắt đọc thông tin cốt lõi nhanh hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sử dụng label_format trong LogQL để biến đổi nhãn phục vụ hiển thị hoặc nhóm kết quả theo cách nào?"
+        knowledge: "Áp dụng `| label_format` để đổi tên nhãn, nối chuỗi hoặc chuẩn hóa giá trị giữa các dịch vụ khác schema (ví dụ gộp `status` và `http_status` thành một nhãn thống nhất trước khi dùng `sum by (...)` trong metric query)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế truy vấn tìm lỗi Java theo service, namespace, mức log và khoảng thời gian triển khai như thế nào?"
+        knowledge: "Xây dựng truy vấn LogQL có cấu trúc từng bước: chọn `{namespace=\"prod\", service_name=\"order-api\"}` -> lọc sơ bộ `|= \"ERROR\"` -> `| json` -> lọc chuẩn `| level=\"ERROR\"` (hoặc lọc theo `version` vừa deploy nếu có trong structured metadata/JSON) trong đúng cửa sổ thời gian rollout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn dùng count_over_time hoặc rate trên log stream để đo xu hướng sự kiện thay vì chỉ liệt kê các dòng log như thế nào?"
+        knowledge: "Chuyển từ Log Query sang Metric Query của LogQL bằng range aggregations: dùng `count_over_time({...}[5m])` đếm tổng số sự kiện trong cửa sổ hoặc `rate({...}[1m])` tính số dòng/giây để vẽ biểu đồ xu hướng và phát hiện đột biến theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn nhóm các kết quả metric query từ log theo service hoặc error code để phát hiện dịch vụ có tỷ lệ lỗi tăng ra sao?"
+        knowledge: "Kết hợp aggregation vector (`sum by (service_name, error_code) (rate({...} |= \"ERROR\" | json | level=\"ERROR\" [5m]))`) và `topk(10, ...)` để xếp hạng nhanh dịch vụ hay mã lỗi nào đang tăng đột biến trên toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn xác định tác động của nhóm theo một field có cardinality cao đến tài nguyên truy vấn LogQL như thế nào?"
+        knowledge: "Hiểu giới hạn bộ nhớ và `max_query_series` của Querier: thực hiện `sum by (user_id)` hoặc `count_over_time` trên hàng trăm nghìn giá trị độc nhất trong cửa sổ truy vấn sẽ tạo quá nhiều time series tạm thời trong RAM Querier gây chậm hoặc bị hủy truy vấn; cần loại bỏ nhãn high-cardinality trước khi group."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn dùng unwrap để chuyển một field số trong log thành dữ liệu phục vụ phép tính trên cửa sổ thời gian như thế nào?"
+        knowledge: "Hiểu cơ chế `| unwrap <field>` trong LogQL metric query: trích xuất giá trị số (hoặc duration như `120ms` với `| unwrap duration_ms`) làm sample value cho các hàm `rate`, `sum_over_time`, `avg_over_time` thay vì chỉ đếm số lượng dòng log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sử dụng quantile_over_time hoặc các hàm tổng hợp phù hợp để phân tích độ trễ lấy từ log như thế nào?"
+        knowledge: "Kết hợp `unwrap` với thống kê phân vị trên cửa sổ trượt (`quantile_over_time(0.99, {...} | json | unwrap latency_ms [5m]) by (service_name)`), kèm lọc bỏ các bản ghi lỗi parser `| __error__=\"\"` để đo p95/p99 latency từ access log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn so sánh metric tạo từ log với metric ứng dụng xuất trực tiếp khi cần đo thông lượng hoặc tỷ lệ lỗi ra sao?"
+        knowledge: "Đánh giá chi phí và độ tin cậy: metric xuất trực tiếp qua Prometheus/OTLP nhẹ hơn rất nhiều, không bỏ sót khi log bị sampling/drop và chính xác cho SLO liên tục; metric query từ log phù hợp khi cần thống kê linh hoạt theo trường nghiệp vụ mới phát sinh mà chưa kịp gắn metric trong code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn phân biệt kết quả không có log với truy vấn trả về lỗi hoặc bị giới hạn tài nguyên trong Grafana như thế nào?"
+        knowledge: "Kiểm tra thông báo trạng thái trả về của Grafana/Loki: truy vấn thành công không có dữ liệu trả về 0 dòng sạch; lỗi truy vấn hiển thị cảnh báo timeout (`504`/`context deadline exceeded`), `max entries limit exceeded` hoặc `too many outstanding requests`, cần phân biệt rõ để tránh kết luận nhầm không có lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn áp dụng bộ lọc thời gian, giới hạn số dòng và thứ tự truy vấn khi điều tra một sự cố có lưu lượng log lớn ra sao?"
+        knowledge: "Áp dụng chiến lược thu hẹp phạm vi tăng dần: khóa khung thời gian hẹp quanh mốc sự cố (5–15 phút), dùng metric query (`rate`) tìm chính xác phút bùng phát trước rồi mới truy xuất raw logs với `limit` hợp lý và bộ lọc chuỗi cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn tổ chức truy vấn LogQL thành các bước từ selector hẹp tới parsing và aggregation để việc tối ưu dễ kiểm chứng như thế nào?"
+        knowledge: "Thực hành xây dựng LogQL theo từng tầng kiểm chứng: chạy thử `{selector}` trước -> thêm line filter nhanh (`|=`) -> kiểm tra đầu ra parser (`| json` và lọc `__error__`) -> cuối cùng mới bọc hàm metric aggregation và theo dõi thống kê query stats (bytes processed, exec time) ở mỗi bước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn kiểm tra độ chính xác của một truy vấn LogQL khi dữ liệu có cả log chuẩn và log thiếu trường như thế nào?"
+        knowledge: "Hiểu hành vi mặc định khi field vắng mặt hoặc có `__error__`: các bản ghi thiếu field sẽ có giá trị rỗng (lọt vào nhóm empty nếu không lọc `| field != \"\"`), và lỗi parse làm `unwrap` bỏ qua hoặc trả lỗi query nếu không lọc `| __error__=\"\"`; cần kiểm thử mẫu dữ liệu hỗn hợp để đảm bảo số liệu đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Grafana Explore, Dashboard và Cảnh báo từ Log"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cách sử dụng Grafana Explore để chuyển từ một cảnh báo sang danh sách log liên quan như thế nào?"
+        knowledge: "Tận dụng tính năng Explore và Drilldown trên Grafana: gắn đường dẫn truy vấn chuẩn hóa chứa đúng labels (`cluster`, `namespace`, `service_name`) và khung thời gian xung quanh sự kiện alert (`$__from`/`$__to`) để mở thẳng danh sách log lỗi phục vụ điều tra nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng các biến dashboard theo cluster, namespace, service và environment để người vận hành lọc log nhanh ra sao?"
+        knowledge: "Sử dụng Grafana Template Variables truy vấn giá trị label từ Loki (`label_values(cluster)`, `label_values({cluster=\"$cluster\"}, namespace)`...) theo chuỗi phụ thuộc phân cấp (chained variables), bảo đảm tên nhãn khớp chính xác schema đang ingest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế dashboard theo dõi log volume, số lỗi và xu hướng sự kiện thay vì chỉ hiển thị bảng raw logs như thế nào?"
+        knowledge: "Kết hợp hai loại panel: đặt biểu đồ thời gian từ LogQL metric query (`rate` tổng số dòng theo level, top error codes, bytes/s) ở phía trên để phát hiện đột biến tức thì, còn panel Logs ở phía dưới chỉ tải raw entries đã lọc hẹp để đọc chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kết hợp panel Loki với metric Prometheus để đối chiếu lỗi ứng dụng và tải hệ thống theo cùng cửa sổ thời gian như thế nào?"
+        knowledge: "Đặt chung biến lọc (`namespace`, `service_name`) và bật tính năng đồng bộ con trỏ thời gian (Shared crosshair / Synced time range) giữa panel Prometheus (CPU, RAM, HTTP 5xx, latency) với panel Loki (tốc độ ERROR log) để đối chiếu tương quan thời điểm trực quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn gắn trace ID trong log và cấu hình liên kết đến trace tương ứng trên Grafana để điều tra xuyên nguồn như thế nào?"
+        knowledge: "Cấu hình `Derived Fields` trong Loki Datasource của Grafana: dùng regex hoặc tên trường JSON/Structured Metadata khớp `trace_id`, rồi ánh xạ sang Tempo/Jaeger datasource (`internal link`) để biến mỗi `trace_id` trên dòng log thành nút bấm mở thẳng distributed trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định những thao tác nào giúp đi từ một điểm spike trong dashboard tới các dòng log gốc và request bị ảnh hưởng ra sao?"
+        knowledge: "Thực hành quy trình thu hẹp theo lát cắt: khoanh vùng chuột trực tiếp vào đỉnh spike trên biểu đồ để thu hẹp time range -> lọc theo `service_name`/`error_code` tăng đột biến -> chuyển sang Explore xem raw log và bấm `Derived Field` sang trace hoặc lọc theo `trace_id`/`request_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế dashboard riêng cho on-call và cho nhà phát triển mà không nhân đôi cấu hình hoặc tạo quá nhiều panel như thế nào?"
+        knowledge: "Phân tầng dashboard theo đối tượng sử dụng và dùng Library Panels/Data Links: dashboard tổng quan on-call gọn nhẹ tập trung vào xu hướng lỗi/volume đa dịch vụ kèm link chuyển sâu sang dashboard chi tiết hoặc Grafana Explore có sẵn biến ngữ cảnh cho developer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn ngưỡng alert từ metric query LogQL nhằm phát hiện lỗi nghiêm trọng thay vì cảnh báo cho từng dòng ERROR như thế nào?"
+        knowledge: "Dùng biểu thức tổng hợp theo tốc độ/tỷ lệ trên cửa sổ trượt (`sum by (service_name) (rate({...} | level=\"ERROR\" [5m])) > ngưỡng` kết hợp điều kiện thời gian duy trì `for`) để tránh bão thông báo từ một ngoại lệ lẻ tẻ thoáng qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý trường hợp dữ liệu log đến trễ khiến alert dựa trên cửa sổ ngắn phát hiện thiếu hoặc phát hiện muộn như thế nào?"
+        knowledge: "Hiểu độ trễ truyền dẫn của pipeline (buffering ở Alloy + flush/ingest ở Loki): chọn cửa sổ đánh giá đủ rộng (ví dụ `[5m]` thay vì `[30s]`) hoặc dịch lùi khoảng đánh giá (`offset` hoặc `evaluation_interval`) để không bỏ sót các dòng log cập nhật trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế nhãn và nội dung alert để biết service, môi trường, lỗi và đường dẫn điều tra trong Grafana như thế nào?"
+        knowledge: "Chuẩn hóa labels (`severity`, `service_name`, `environment`) cho alert routing và annotations (`summary`, `description`, `runbook_url`, link trực tiếp tới Grafana Explore đã điền sẵn LogQL query + khoảng thời gian lỗi) giúp kỹ sư on-call hành động ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn nơi đánh giá alert rule giữa Grafana Alerting và Loki Ruler dựa trên yêu cầu vận hành như thế nào?"
+        knowledge: "So sánh hai cơ chế: `Grafana Alerting` tập trung hóa rule đa nguồn (kết hợp Prometheus + Loki trong một alert) và dễ quản lý qua UI/Provisioning; `Loki Ruler` thực thi sát dữ liệu bên trong cụm Loki hỗ trợ tạo Recording Rules trước (pre-aggregated metrics) và tách riêng theo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm thử alert khi log bị mất, collector lỗi hoặc service không phát log để tránh nhầm sự im lặng là hệ thống khỏe ra sao?"
+        knowledge: "Xử lý bài toán `NoData`: cấu hình trạng thái đánh giá khi mất dữ liệu cho các luồng quan trọng (`NoData -> Alerting` hoặc cảnh báo riêng cho `absent_over_time`), kết hợp alert giám sát sức khỏe chính Alloy (`up`, `dropped_bytes`) và Loki Distributor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá độ tin cậy của cảnh báo log khi pipeline ingestion có lỗi hoặc dữ liệu bị sampling như thế nào?"
+        knowledge: "Nhận thức cảnh báo dựa trên log phụ thuộc hoàn toàn vào tính toàn vẹn đường ống thu thập: không dùng log bị drop/sample để làm nguồn cảnh báo SLO chính (ưu tiên Prometheus/OTel metrics), và luôn gắn kèm theo dõi tỷ lệ drop/429 ở Alloy và Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Lưu giữ dữ liệu, vòng đời lưu trữ và tối ưu chi phí"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn retention khác nhau theo tenant, loại log hoặc mức độ nhạy cảm dựa trên yêu cầu vận hành và tuân thủ ra sao?"
+        knowledge: "Áp dụng phân tầng chính sách lưu giữ (`retention_period` và `retention_stream` trong Loki Compactor): giữ lâu hơn (như 90–365 ngày) cho audit/security/prod log theo yêu cầu tuân thủ, và rút ngắn (7–14 ngày) cho log debug hoặc môi trường dev/staging để tối ưu chi phí."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả quy trình vòng đời dữ liệu từ log được ingest, tạo chunk, lưu trong object storage đến khi hết hạn như thế nào?"
+        knowledge: "Nắm chu kỳ sống của chunk: log vào Ingester (ghi WAL và gom vào chunk RAM) -> đạt ngưỡng `chunk_idle_period`/`max_chunk_age`/`chunk_target_size` thì flush thành tệp TSDB index + chunk nén lên object storage -> Compactor định kỳ gộp index và đánh dấu xóa các chunk quá hạn `retention_period`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định các bước cần kiểm tra khi log cũ hơn thời hạn giữ vẫn xuất hiện hoặc log còn trong hạn bị thiếu ra sao?"
+        knowledge: "Kiểm tra đồng bộ cấu hình Compactor (`retention_enabled: true`, `delete_request_store`, `compaction_interval`, `retention_delete_delay`), quyền xóa trên object storage IAM, cũng như trường `table_manager`/`schema_config` `from` date và quy tắc lifecycle xóa nhầm bên phía S3/GCS bucket."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá tác động của nén, chunk size và khối lượng index đến dung lượng lưu trữ và hiệu năng truy vấn như thế nào?"
+        knowledge: "Hiểu mối liên hệ giữa kích thước chunk và nén (`chunk_encoding` như snappy/lz4/zstd): nhiều stream nhỏ làm chunk chưa đầy đã bị flush, giảm tỷ lệ nén và phình index; chunk lớn nén tốt hơn và ít request object storage hơn nhưng làm tăng thời gian tải nếu lọc trên tập hẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế chính sách xóa hoặc che giấu dữ liệu nhạy cảm đã ingest khi có yêu cầu xử lý theo quy định như thế nào?"
+        knowledge: "Nắm cơ chế Log Deletion API của Loki (`POST /loki/api/v1/delete` phối hợp Compactor thực hiện xóa theo selector và khoảng thời gian sau `delete_request_cancel_period`): kết hợp quy trình duyệt quyền nghiêm ngặt vì thao tác này viết lại/cắt chunk trên object storage và kiểm tra lại nguyên nhân lọt dữ liệu ở Alloy/app."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn ước tính chi phí Loki từ lưu lượng log mỗi ngày, tỷ lệ nén, retention, object storage và lưu lượng truy vấn ra sao?"
+        knowledge: "Xây dựng mô hình tính toán chi phí thực tế: dung lượng lưu trữ = `GB_raw/ngày / tỷ_lệ_nén (thường 5–10x) x số_ngày_retention`, cộng chi phí PUT/GET API của object storage (chịu ảnh hưởng mạnh bởi chunk size và số lượng querier scan), cùng chi phí compute/RAM cho Ingester và Querier."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn so sánh chi phí lưu trữ dữ liệu với chi phí CPU, RAM và băng thông khi truy vấn log lịch sử như thế nào?"
+        knowledge: "Nhận thức đặc điểm chi phí của Loki: object storage lưu log lịch sử rất rẻ, nhưng truy vấn quét trên khoảng thời gian dài (7–30 ngày) tốn nhiều CPU giải nén chunk, băng thông tải từ S3/GCS và RAM tổng hợp ở Querier; tối ưu bằng Recording Rules, cache kết quả/chunk và giới hạn độ dài dải thời gian query."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định những khoản chi phí nào tăng nhanh khi số stream hoặc labels có cardinality cao và vì sao?"
+        knowledge: "Phân tích chuỗi tác động chi phí của high cardinality: RAM Ingester tăng vọt để giữ mở hàng triệu head chunks cùng lúc, kích thước tệp TSDB index phình to, số lượng object nhỏ đẩy lên S3 tăng chi phí API PUT/GET, và tốc độ flush/compaction chậm hẳn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn ưu tiên các biện pháp giảm log volume như chỉnh mức log, lọc sự kiện và sampling dựa trên rủi ro mất thông tin ra sao?"
+        knowledge: "Sắp xếp bậc ưu tiên an toàn từ gốc đến ngọn: 1) Chỉnh log level ứng dụng (tắt DEBUG/verbose SQL trong prod), 2) Loại bỏ thông tin thừa trong payload JSON và health-check noise ở Alloy, 3) Tóm tắt/chuyển log access tần suất cao thành metric, và chỉ cân nhắc sampling cho log INFO thành công lặp lại nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Hiệu năng, vận hành cụm Loki, kiểm thử và nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn xác định thời điểm cần tăng tài nguyên ingester, querier hoặc thành phần truy vấn khác từ số liệu thực tế như thế nào?"
+        knowledge: "Dựa vào điểm nghẽn theo vai trò: tăng Ingester (RAM/disk WAL) khi số active streams, tốc độ bytes ingest tăng hoặc bộ nhớ chạm trần flush; tăng Querier/Query-Frontend khi hàng đợi truy vấn dài, tỷ lệ timeout tăng hoặc CPU giải nén bão hòa trong giờ điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đọc các metric của Loki để phân biệt nghẽn ingest, lỗi đẩy log, độ trễ truy vấn và thiếu tài nguyên như thế nào?"
+        knowledge: "Theo dõi bộ metric cốt lõi của Loki: `loki_distributor_bytes_received_total` & `loki_discarded_samples_total` (nghẽn/rate-limit ingest), `loki_ingester_wal_*`/`chunk_flush_failures` (lỗi ghi lưu trữ), `loki_request_duration_seconds` theo route `query_range` (độ trễ truy vấn) và `go_memstats`/`container_cpu_cfs_throttled` (thiếu tài nguyên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá tác động của việc chia query, cache và xử lý truy vấn song song đến tốc độ tìm log theo thời gian như thế nào?"
+        knowledge: "Hiểu cơ chế tăng tốc truy vấn của `Query Frontend` và `Query Scheduler`: tự động chia một `query_range` dài thành nhiều mảnh nhỏ theo `split_queries_by_interval` (ví dụ 15m/1h) để nhiều Querier xử lý song song, kết hợp cache kết quả (`results_cache`), cache index và cache chunk trên Memcached/Redis."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý tình huống truy vấn LogQL tiêu tốn quá nhiều CPU hoặc vượt giới hạn thời gian bằng những bước thu hẹp nào?"
+        knowledge: "Áp dụng các bước tối ưu tức thì: thu hẹp khoảng thời gian truy vấn, bổ sung thêm label chính xác vào stream selector, đặt line filter đơn giản (`|=`) trước các bước `| json` / `| regexp`, tránh `sum by` trên trường cardinality cao và kiểm tra `max_query_length`/`query_timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chẩn đoán tình trạng một số stream quá nóng khiến tài nguyên ingest phân bố không đều như thế nào?"
+        knowledge: "Hiểu nguyên lý Hash Ring phân phối stream trong Loki: toàn bộ log của một stream (cùng tập labels) đi vào đúng `replication_factor` ingester cố định; nếu một dịch vụ phát log khổng lồ trên một bộ labels duy nhất sẽ làm nóng cục bộ vài Ingester. Khắc phục bằng thêm nhãn chia shard hợp lý hoặc dùng `shuffle_sharding`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn giới hạn về số stream, tốc độ ingest và độ song song truy vấn để bảo vệ cụm Loki trước tải bất thường ra sao?"
+        knowledge: "Thiết lập `limits_config` phòng vệ đa lớp: `ingestion_rate_mb` + `ingestion_burst_size_mb` (chống bão ghi), `max_streams_per_user` + `max_global_streams_per_user` (chống bùng nổ cardinality), `max_query_parallelism`, `max_entries_limit_per_query` và `max_query_series` (chống câu query nặng làm treo Querier)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra ảnh hưởng của việc thêm replica Loki hoặc Alloy đến khả năng sẵn sàng và nguy cơ thu thập log trùng lặp như thế nào?"
+        knowledge: "Phân biệt hai thành phần khi scale: tăng replica Loki (Distributor/Querier stateless và Ingester với Hash Ring + `replication_factor=3`) giúp tăng sẵn sàng và phân tán tải; riêng Alloy thu log `/var/log/pods` chạy dạng DaemonSet (1 Pod/node) nên không tăng thành nhiều bản trên cùng node vì sẽ đọc trùng cùng tệp log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xây dựng phương án dự phòng cho object storage và phục hồi cấu hình hệ thống Loki sau sự cố như thế nào?"
+        knowledge: "Quản lý toàn bộ manifest/Helm values, ruler rules và dashboard dưới dạng GitOps; với dữ liệu log trên object storage bật versioning/cross-region replication (cho dữ liệu quan trọng) và kiểm chứng cơ chế replay WAL trên Ingester khi pod khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn diễn tập tình huống một thành phần của Loki stack ngừng hoạt động để kiểm tra dữ liệu có tiếp tục được ingest và truy vấn ra sao?"
+        knowledge: "Thực hành chaos/gameday test có kiểm soát: dừng thử 1 Pod Ingester (xác nhận `replication_factor=3` vẫn ghi và đọc bình thường qua ingester còn lại và WAL phục hồi khi lên lại), dừng 1 Querier (xác nhận Query Frontend điều phối sang Querier khác), và kiểm tra Alloy buffer khi Distributor gián đoạn ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định trình tự điều tra khi log Java xuất hiện ở stdout nhưng không thấy trên Grafana Explore như thế nào?"
+        knowledge: "Lần theo 5 điểm kiểm tra từ gốc tới ngọn: 1) Pod ghi stdout xác nhận qua `kubectl logs`, 2) Alloy UI xem target có được discover và không bị relabel drop, 3) Metric/log Alloy xem `loki.write` có gửi thành công (không bị 400/429/TLS fail), 4) Loki Distributor/Ingester có nhận và đúng tenant `X-Scope-OrgID`, 5) Grafana datasource trỏ đúng tenant/URL và khung thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý trường hợp log có trong Loki nhưng dashboard hoặc truy vấn không tìm thấy do labels hoặc thời gian lọc sai ra sao?"
+        knowledge: "Kiểm tra nhanh bằng truy vấn selector rộng nhất có thể trong khung thời gian lớn hơn (chú ý lệch múi giờ UTC vs local trong `stage.timestamp` hoặc đồng hồ app), dùng giao diện khám phá label (`Label browser`) trong Explore để đối chiếu tên/giá trị label thực tế đã lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt cảnh báo giảm số log do lưu lượng nghiệp vụ thấp với lỗi thu thập bằng cách kết hợp tín hiệu nào?"
+        knowledge: "Đối chiếu chéo hai nguồn độc lập: so sánh tốc độ dòng log nhận ở Loki (`rate(loki_distributor_lines_received_total)`) với lưu lượng request thực tế ở Prometheus/Ingress (`http_requests_total`) và metric đọc/gửi/drop của Alloy trên các node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xây dựng kiểm thử end-to-end từ phát log Java/Kubernetes, thu thập qua Alloy, ingest vào Loki, truy vấn LogQL tới cảnh báo Grafana như thế nào?"
+        knowledge: "Thiết kế luồng smoke/E2E test tự động trên staging: ứng dụng phát bản ghi JSON có dấu hiệu test (kèm `trace_id` và lỗi giả lập) -> kiểm tra Alloy gắn đúng labels & structured metadata -> gọi Loki HTTP query API xác nhận LogQL `| json` parse được -> kiểm chứng alert rule chuyển trạng thái firing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn thiết lập những tiêu chí nghiệm thu nào để chứng minh Loki stack đáp ứng yêu cầu tìm kiếm, bảo mật tenant, khả năng phục hồi và chi phí vận hành?"
+        knowledge: "Tổng hợp bộ tiêu chí nghiệm thu sản xuất: tốc độ truy vấn p95 đạt ngưỡng trên cửa sổ điều tra chuẩn; cardinality stream nằm trong hạn mức; log Java nhiều dòng và MDC không mất; cô lập đa tenant không truy cập chéo; chịu được restart Ingester/Alloy không mất log; và chi phí lưu trữ/compute đúng dự toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []

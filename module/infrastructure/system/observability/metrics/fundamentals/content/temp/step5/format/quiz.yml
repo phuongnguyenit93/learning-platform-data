@@ -1,0 +1,811 @@
+quiz:
+  - groupID: 1
+    groupName: "Các loại Metric: Counter, Gauge, Histogram và Summary"
+    questions:
+      - index: 0
+        question: "Counter phù hợp nhất để đo đại lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số sự kiện đã xảy ra kể từ khi chạy"
+            explanation: "Đúng. Counter là bộ đếm tích lũy tăng đơn điệu dùng để ghi nhận tổng số lần một sự kiện xảy ra (như số request, số lỗi, số byte đã gửi) từ lúc tiến trình khởi chạy."
+          - id: "B"
+            answer: "Số tác vụ hiện đang chờ xử lý"
+            explanation: "Sai. Số tác vụ đang chờ xử lý có thể tăng hoặc giảm theo thời gian nên phải đo bằng Gauge, không dùng Counter."
+          - id: "C"
+            answer: "Thời lượng của từng request được ghi nhận"
+            explanation: "Sai. Thời lượng request là giá trị phân bố đo từng lần quan sát, phù hợp với Histogram (hoặc Summary) thay vì Counter."
+          - id: "D"
+            answer: "Giá trị hiện tại của hàng đợi"
+            explanation: "Sai. Độ dài/giá trị hiện tại của hàng đợi biến động lên xuống liên tục, thuộc loại Gauge."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Tính chất nào đúng với Counter đơn điệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng trong vòng đời tiến trình"
+            explanation: "Đúng. Giá trị của Counter chỉ tăng (hoặc giữ nguyên khi không có sự kiện mới) và chỉ quay về 0 khi tiến trình khởi động lại (counter reset)."
+          - id: "B"
+            answer: "Giá trị luôn bằng số tác vụ đang chạy"
+            explanation: "Sai. Số tác vụ đang chạy đồng thời (in-flight) tăng rồi giảm, là đặc trưng của Gauge chứ không phải Counter."
+          - id: "C"
+            answer: "Giá trị biểu diễn thời gian mỗi thao tác"
+            explanation: "Sai. Thời gian từng thao tác được đo qua Histogram/Timer; Counter chỉ đếm số lượng sự kiện tích lũy (hoặc tổng thời gian tích lũy nếu là _sum)."
+          - id: "D"
+            answer: "Giá trị tăng hoặc giảm theo trạng thái"
+            explanation: "Sai. Đại lượng có thể vừa tăng vừa giảm là Gauge; nếu cố giảm Counter là sai bản chất và làm hỏng phép tính rate()."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Gauge phù hợp với loại đại lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân bố thời lượng qua các bucket tích lũy"
+            explanation: "Sai. Phân bố giá trị theo các ngưỡng bucket tích lũy là chức năng của Histogram."
+          - id: "B"
+            answer: "Tổng số sự kiện chỉ tăng dần theo thời gian"
+            explanation: "Sai. Tổng sự kiện tích lũy chỉ tăng thuộc về Counter."
+          - id: "C"
+            answer: "Tốc độ tăng counter trên một cửa sổ thời gian"
+            explanation: "Sai. Tốc độ tăng trên cửa sổ thời gian được tính bằng hàm truy vấn như rate() trên Counter, không phải định nghĩa của Gauge."
+          - id: "D"
+            answer: "Giá trị thay đổi theo trạng thái hiện tại"
+            explanation: "Đúng. Gauge biểu diễn giá trị tức thời có thể tăng hoặc giảm tùy ý tại thời điểm đo, như mức RAM đang dùng, nhiệt độ hoặc số kết nối đang mở."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Đại lượng nào thường được instrument bằng Gauge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số request hoàn tất kể từ khi chạy"
+            explanation: "Sai. Tổng số request hoàn tất là bộ đếm tăng liên tục nên phải dùng Counter."
+          - id: "B"
+            answer: "Số lỗi tích lũy kể từ lần khởi động"
+            explanation: "Sai. Số lỗi tích lũy chỉ tăng trong vòng đời tiến trình nên dùng Counter."
+          - id: "C"
+            answer: "Tổng thời lượng của các request hoàn tất"
+            explanation: "Sai. Tổng thời lượng tích lũy cũng chỉ tăng (tương tự chuỗi _sum của Histogram/Summary), không phải Gauge."
+          - id: "D"
+            answer: "Số request đang xử lý tại thời điểm đo"
+            explanation: "Đúng. Số request đang xử lý đồng thời (in-flight requests) tăng khi request vào và giảm khi hoàn tất, rất phù hợp để instrument bằng Gauge."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Histogram chủ yếu ghi nhận thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số instance đang được scrape"
+            explanation: "Sai. Số instance được scrape thường kiểm tra thông qua metric `up` của Prometheus chứ không dùng Histogram."
+          - id: "B"
+            answer: "Phân bố các quan sát qua nhiều bucket"
+            explanation: "Đúng. Histogram đếm các giá trị quan sát (như độ trễ hay kích thước payload) vào các khoảng bucket định trước kèm `_sum` và `_count` để tính phân vị và tỷ lệ."
+          - id: "C"
+            answer: "Một quantile duy nhất tại mỗi instance"
+            explanation: "Sai. Tính sẵn quantile phía client là cách làm của Summary; Histogram lưu bộ đếm bucket để backend tự tính các quantile tùy ý."
+          - id: "D"
+            answer: "Từng quan sát dưới dạng nhãn riêng"
+            explanation: "Sai. Gắn từng giá trị quan sát thành nhãn riêng sẽ tạo cardinality vô hạn; Histogram gom chúng vào tập bucket hữu hạn."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trong classic histogram, bucket có nhãn `le=\"0.5\"` biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số quan sát có giá trị lớn hơn hoặc bằng 0.5"
+            explanation: "Sai. Chữ `le` là viết tắt của less than or equal (nhỏ hơn hoặc bằng), không phải lớn hơn hoặc bằng."
+          - id: "B"
+            answer: "Số quan sát có giá trị đúng bằng 0.5"
+            explanation: "Sai. Bucket trong classic Prometheus histogram mang tính tích lũy cho mọi giá trị <= 0.5 chứ không chỉ giá trị bằng đúng 0.5."
+          - id: "C"
+            answer: "Số quan sát không vượt quá ngưỡng 0.5"
+            explanation: "Đúng. Nhãn `le=\"0.5\"` (less than or equal) trong classic histogram đếm tổng tích lũy mọi quan sát có giá trị <= 0.5 (bao gồm cả các bucket nhỏ hơn trước đó)."
+          - id: "D"
+            answer: "Tổng thời gian của các quan sát vượt 0.5"
+            explanation: "Sai. Các bucket đếm số lượng quan sát (count), không chứa tổng thời gian."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Summary thường cung cấp loại kết quả nào bên cạnh count và sum?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị gauge hiện tại của từng instance"
+            explanation: "Sai. Summary không xuất ra giá trị Gauge tức thời mà xuất phân vị trên cửa sổ trượt phía client."
+          - id: "B"
+            answer: "Tỷ lệ tăng counter trên một cửa sổ"
+            explanation: "Sai. Tốc độ tăng counter được tính phía máy chủ truy vấn từ `_count` hoặc `_sum` bằng `rate()`, không phải thành phần xuất sẵn của Summary."
+          - id: "C"
+            answer: "Bucket tích lũy có thể cộng qua mọi instance"
+            explanation: "Sai. Khác với Histogram, Summary không lưu các bucket tích lũy `le`."
+          - id: "D"
+            answer: "Quantile tính tại nơi ghi nhận quan sát"
+            explanation: "Đúng. Summary tính sẵn các quantile (như 0.5, 0.9, 0.99 với nhãn `quantile`) ngay tại bộ nhớ của ứng dụng/exporter trước khi được scrape, đi kèm chuỗi `_count` và `_sum`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Vì sao quantile của Summary khó tổng hợp giữa nhiều instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Summary không ghi nhận số lượng quan sát"
+            explanation: "Sai. Summary vẫn luôn đi kèm chuỗi `_count` ghi nhận tổng số lần quan sát."
+          - id: "B"
+            answer: "Count và sum không thể cộng qua các instance"
+            explanation: "Sai. Ngược lại, `_count` và `_sum` của Summary hoàn toàn cộng được để tính giá trị trung bình toàn cụm, chỉ có các quantile tính sẵn mới không cộng gộp được."
+          - id: "C"
+            answer: "Quantile riêng lẻ không thể cộng gộp chính xác"
+            explanation: "Đúng. Về mặt toán học, trung bình cộng hoặc tổng các phân vị (như p99) từ từng instance không cho ra phân vị p99 thực của toàn cụm, nhất là khi tải và phân bố giữa các instance khác nhau."
+          - id: "D"
+            answer: "Mỗi quantile luôn đại diện toàn bộ cluster"
+            explanation: "Sai. Mỗi Summary chỉ phản ánh các quan sát cục bộ trên chính instance xuất metric đó."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Mô hình Time Series, Label, Sample và Scrape"
+    questions:
+      - index: 0
+        question: "Một time series thường được định danh bởi thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên metric cùng đơn vị đo của ứng dụng"
+            explanation: "Sai. Tên metric (chính là nhãn `__name__`) và đơn vị không phân biệt được các chuỗi khác nhau theo service, endpoint hay status."
+          - id: "B"
+            answer: "Tên metric cùng kiểu dữ liệu gốc của host"
+            explanation: "Sai. Kiểu metric hoặc metadata của host không tạo nên định danh duy nhất của một chuỗi dữ liệu theo chiều phân tích."
+          - id: "C"
+            answer: "Tên metric cùng timestamp của mẫu gần nhất"
+            explanation: "Sai. Timestamp thay đổi ở mỗi lần lấy mẫu trong cùng một time series chứ không dùng để định danh chuỗi đó."
+          - id: "D"
+            answer: "Tên metric cùng toàn bộ tập nhãn của nó"
+            explanation: "Đúng. Trong mô hình dữ liệu dạng Prometheus, mỗi cặp duy nhất giữa tên metric (`__name__`) và tập hợp các cặp label key=value tạo thành một time series riêng biệt."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Label trong mô hình metrics thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt chu kỳ scrape cho từng exporter"
+            explanation: "Sai. Chu kỳ scrape do cấu hình `scrape_interval` của collector/Prometheus quy định chứ không đặt qua label của metric."
+          - id: "B"
+            answer: "Phân chiều dữ liệu thành các chuỗi riêng biệt"
+            explanation: "Đúng. Label tạo ra các chiều dữ liệu (dimensions) như `method`, `status`, `service`, cho phép lọc và tổng hợp linh hoạt trên cùng một tên metric."
+          - id: "C"
+            answer: "Lưu mọi sample lịch sử bên trong một chuỗi"
+            explanation: "Sai. Các sample lịch sử được lưu nối tiếp theo thời gian trong TSDB, không lưu bên trong nhãn (label)."
+          - id: "D"
+            answer: "Thay thế timestamp trên từng điểm dữ liệu"
+            explanation: "Sai. Mỗi điểm dữ liệu vẫn luôn có timestamp riêng gắn kèm giá trị số, không dùng label để thay thế."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Cardinality của metric tăng khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi một metric có nhiều sample theo thời gian"
+            explanation: "Sai. Số lượng sample trên cùng một time series tăng theo thời gian không làm tăng số lượng time series đang hoạt động (cardinality)."
+          - id: "B"
+            answer: "Khi chu kỳ scrape dài hơn giữa các lần lấy mẫu"
+            explanation: "Sai. Giãn chu kỳ scrape chỉ làm giảm tần suất ghi sample chứ không làm tăng số tổ hợp chuỗi."
+          - id: "C"
+            answer: "Khi số tổ hợp tên metric và giá trị nhãn tăng"
+            explanation: "Đúng. Cardinality là tổng số chuỗi time series duy nhất; mỗi tổ hợp mới của tên metric và các giá trị label sẽ sinh thêm một chuỗi mới trong bộ nhớ và TSDB."
+          - id: "D"
+            answer: "Khi một dashboard có thêm nhiều biểu đồ"
+            explanation: "Sai. Thêm panel trên dashboard chỉ tăng số truy vấn đọc chứ không tạo thêm time series mới trong dữ liệu thu thập."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Vì sao `user_id` thường là label rủi ro cho request metric?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị user thay đổi lớn làm tăng số time series"
+            explanation: "Đúng. Tập `user_id` thường lên tới hàng trăm nghìn hoặc hàng triệu giá trị không giới hạn (unbounded), kết hợp với các label khác gây bùng nổ cardinality làm quá tải RAM/TSDB."
+          - id: "B"
+            answer: "Label user làm counter tự giảm sau mỗi scrape"
+            explanation: "Sai. Label chỉ tách thành các time series riêng, không làm giá trị counter tự động giảm đi."
+          - id: "C"
+            answer: "Giá trị user khiến timestamp bị xóa khỏi sample"
+            explanation: "Sai. Tên và giá trị label không làm mất timestamp của sample."
+          - id: "D"
+            answer: "Prometheus chỉ chấp nhận label chứa chữ số"
+            explanation: "Sai. Giá trị label trong Prometheus là chuỗi UTF-8 bất kỳ; rủi ro đến từ số lượng giá trị duy nhất quá lớn."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một sample Prometheus thông thường gồm thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên dashboard và khoảng thời gian truy vấn"
+            explanation: "Sai. Dashboard và khoảng thời gian truy vấn thuộc tầng hiển thị/truy vấn, không nằm trong mẫu dữ liệu thô."
+          - id: "B"
+            answer: "Giá trị số và timestamp gắn với time series"
+            explanation: "Đúng. Mỗi điểm dữ liệu (sample) trong một time series gồm một timestamp (độ chính xác mili giây) và một giá trị số thực (float64)."
+          - id: "C"
+            answer: "Địa chỉ exporter và cổng TCP đang mở"
+            explanation: "Sai. Địa chỉ exporter là thông tin target được ánh xạ vào label `instance`, không phải cấu trúc của một sample."
+          - id: "D"
+            answer: "Trạng thái alert và tên receiver đích"
+            explanation: "Sai. Trạng thái alert và receiver thuộc hệ thống đánh giá cảnh báo và Alertmanager."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Scrape interval quá ngắn thường gây đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ hoàn toàn các đợt spike ngắn"
+            explanation: "Sai. Scrape càng dày (interval ngắn) càng dễ bắt các biến động ngắn chứ không loại bỏ chúng."
+          - id: "B"
+            answer: "Giảm số lần evaluation của alert rule"
+            explanation: "Sai. Chu kỳ đánh giá alert rule phụ thuộc `evaluation_interval`, không tự giảm khi rút ngắn `scrape_interval`."
+          - id: "C"
+            answer: "Giảm cardinality của mọi metric tự động"
+            explanation: "Sai. Scrape interval quyết định mật độ mẫu theo thời gian, không làm giảm số lượng tổ hợp nhãn."
+          - id: "D"
+            answer: "Tăng chi phí thu thập và lưu trữ mẫu"
+            explanation: "Đúng. Lấy mẫu quá dày làm tăng tải CPU/mạng trên cả target lẫn Prometheus server và làm tăng nhanh số lượng sample cần nén, lưu trữ trong TSDB."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Truy vấn PromQL, Cửa sổ thời gian và Phát hiện mất dữ liệu"
+    questions:
+      - index: 0
+        question: "`rate(requests_total[5m])` thường trả về đại lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân vị request trong năm phút vừa qua"
+            explanation: "Sai. Để tính phân vị cần dùng `histogram_quantile()` trên histogram hoặc đọc Summary, không phải dùng `rate()` trên counter."
+          - id: "B"
+            answer: "Tốc độ tăng counter trung bình mỗi giây"
+            explanation: "Đúng. Hàm `rate(requests_total[5m])` tính tốc độ tăng trung bình mỗi giây (requests/sec) của từng chuỗi counter trong cửa sổ 5 phút và tự bù trừ counter reset."
+          - id: "C"
+            answer: "Tổng request tuyệt đối trong toàn bộ vòng đời"
+            explanation: "Sai. Tổng tích lũy từ lúc khởi động là giá trị thô của chính `requests_total`, không qua `rate()`."
+          - id: "D"
+            answer: "Giá trị request hiện tại tại lần scrape cuối"
+            explanation: "Sai. `rate()` nhận một range vector trong 5 phút để tính độ dốc theo giây, không trả về giá trị tức thời của mẫu cuối."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao thường áp dụng `rate()` trước phép `sum()` trên counter?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để cộng timestamp trước khi chuẩn hóa đơn vị"
+            explanation: "Sai. Timestamp không được cộng gộp trong các hàm tổng hợp vector của PromQL."
+          - id: "B"
+            answer: "Để chuyển mọi gauge thành counter tích lũy"
+            explanation: "Sai. `rate()` chỉ áp dụng đúng cho Counter (hoặc chuỗi tăng đơn điệu), không biến Gauge thành Counter."
+          - id: "C"
+            answer: "Để xử lý reset riêng từng chuỗi trước khi cộng"
+            explanation: "Đúng. Nếu `sum()` trước rồi mới `rate()`, việc một pod restart (reset về 0) sẽ làm tổng bị sụt giảm và hàm `rate()` có thể hiểu nhầm toàn bộ tổng bị reset; tính `rate()` trên từng chuỗi trước sẽ bù reset chính xác rồi mới `sum()`."
+          - id: "D"
+            answer: "Để loại bỏ label trước khi tính tốc độ"
+            explanation: "Sai. Chính `sum()` mới là phép toán gom chiều và bỏ nhãn, còn `rate()` giữ nguyên nhãn của từng chuỗi."
+        correctAnswerId: "C"
+      - index: 2
+        question: "`increase(errors_total[1h])` chủ yếu ước lượng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số chuỗi time series mới trong một giờ"
+            explanation: "Sai. `increase()` tính độ tăng giá trị bên trong từng chuỗi, không đếm số chuỗi time series mới sinh ra."
+          - id: "B"
+            answer: "Tốc độ counter tăng tại một giây cuối"
+            explanation: "Sai. Tốc độ theo giây dựa trên hai mẫu cuối là `irate()`, còn `increase()` trả tổng lượng tăng trong cả khoảng thời gian chỉ định."
+          - id: "C"
+            answer: "Giá trị gauge trung bình trong một giờ"
+            explanation: "Sai. Giá trị trung bình của Gauge trong 1 giờ dùng `avg_over_time()`, không dùng `increase()`."
+          - id: "D"
+            answer: "Lượng counter tăng trong một giờ"
+            explanation: "Đúng. `increase(errors_total[1h])` tính tổng số lượng tăng lên của counter trong cửa sổ 1 giờ (tương đương `rate(errors_total[1h]) * 3600`, có xử lý reset và ngoại suy biên cửa sổ)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Hàm `rate()` xử lý counter reset trong cửa sổ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi phần giảm là lượng sự kiện âm thực tế"
+            explanation: "Sai. Counter không có sự kiện âm; nếu coi là âm sẽ ra tốc độ âm sai lệch."
+          - id: "B"
+            answer: "Loại bỏ toàn bộ mẫu sau lần reset đầu"
+            explanation: "Sai. Nếu bỏ mẫu sau khi reset thì dữ liệu mới phát sinh sau khi pod khởi động lại sẽ bị mất."
+          - id: "C"
+            answer: "Điều chỉnh phép tính khi phát hiện counter giảm"
+            explanation: "Đúng. Khi mẫu sau nhỏ hơn mẫu trước trong cửa sổ, `rate()` nhận diện đó là counter reset do tiến trình khởi động lại và tự động cộng bù phần tích lũy trước reset vào kết quả."
+          - id: "D"
+            answer: "Chuyển chuỗi counter thành gauge tạm thời"
+            explanation: "Sai. `rate()` không chuyển đổi kiểu metric thành Gauge mà thực hiện hiệu chỉnh đơn điệu cho Counter."
+        correctAnswerId: "C"
+      - index: 4
+        question: "`irate(counter[5m])` khác `rate(counter[5m])` chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`irate` trả tổng counter từ lúc khởi động"
+            explanation: "Sai. `irate()` trả về tốc độ mỗi giây tức thời chứ không phải tổng tích lũy."
+          - id: "B"
+            answer: "`irate` dùng hai mẫu gần nhất trong cửa sổ"
+            explanation: "Đúng. Trong khi `rate()` tính tốc độ trung bình trên toàn bộ cửa sổ 5 phút, `irate()` chỉ dựa vào hai data point cuối cùng nằm trong cửa sổ để phản ánh biến động tức thời (nhưng không nên dùng cho alert hay ghi tổng hợp dài)."
+          - id: "C"
+            answer: "`irate` tính trung bình của mọi gauge"
+            explanation: "Sai. Cả `irate()` và `rate()` đều dành cho Counter, không phải tính trung bình Gauge."
+          - id: "D"
+            answer: "`irate` cộng toàn bộ mẫu trong cửa sổ"
+            explanation: "Sai. Phép cộng các mẫu theo thời gian trong cửa sổ là `sum_over_time()`, không phải `irate()`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "`avg_over_time(queue_depth[10m])` phù hợp để tính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân vị p95 của histogram trong mười phút"
+            explanation: "Sai. Để tính phân vị p95 của histogram phải dùng `histogram_quantile(0.95, ...)`."
+          - id: "B"
+            answer: "Giá trị trung bình của gauge trong mười phút"
+            explanation: "Đúng. Các hàm `*_over_time()` (như `avg_over_time`, `max_over_time`) dùng để tổng hợp các mẫu của một Gauge trong một cửa sổ thời gian (ở đây là độ sâu hàng đợi trung bình trong 10 phút)."
+          - id: "C"
+            answer: "Lượng tăng của counter trong mười phút"
+            explanation: "Sai. Lượng tăng của Counter trong 10 phút được tính bằng `increase(...[10m])`."
+          - id: "D"
+            answer: "Tốc độ scrape trung bình trong mười phút"
+            explanation: "Sai. Biểu thức này tính giá trị trung bình của metric `queue_depth`, không đo tần suất scrape của Prometheus."
+        correctAnswerId: "B"
+      - index: 6
+        question: "`sum by (service) (rate(requests_total[5m]))` nhóm kết quả theo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ timestamp và cộng các tên metric"
+            explanation: "Sai. Kết quả của `rate()` không còn tên metric và `sum by (service)` gom nhóm theo giá trị nhãn `service` chứ không cộng tên metric."
+          - id: "B"
+            answer: "Giữ mọi nhãn và tách từng chuỗi riêng"
+            explanation: "Sai. Khi chỉ định `by (service)`, mọi nhãn khác (như `instance`, `pod`, `status`) sẽ bị gộp bỏ."
+          - id: "C"
+            answer: "Giữ nhãn service và cộng các chiều còn lại"
+            explanation: "Đúng. Mệnh đề `by (service)` chỉ giữ lại nhãn `service` trong kết quả đầu ra và cộng gộp tất cả các chuỗi có cùng `service` qua mọi nhãn khác."
+          - id: "D"
+            answer: "Giữ nhãn instance và bỏ nhãn service"
+            explanation: "Sai. Hành vi giữ các nhãn còn lại và bỏ nhãn chỉ định thuộc về `without (...)`, ngược lại với `by (service)`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Vì sao phép so sánh `queue_depth == 0` không phát hiện metric bị mất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi không tồn tại vẫn giữ giá trị gần nhất"
+            explanation: "Sai. Sau khoảng staleness (mặc định 5 phút) hoặc khi target biến mất, chuỗi không còn trả về giá trị gần nhất nữa."
+          - id: "B"
+            answer: "Chuỗi không tồn tại tạo kết quả rỗng"
+            explanation: "Đúng. Trong PromQL, toán tử lọc `== 0` chỉ khớp những time series đang tồn tại có giá trị bằng 0; nếu exporter chết khiến chuỗi biến mất hoàn toàn thì biểu thức trả về tập rỗng (không kích hoạt alert)."
+          - id: "C"
+            answer: "Chuỗi không tồn tại luôn được coi là số không"
+            explanation: "Sai. Prometheus không mặc định coi một chuỗi bị mất dữ liệu là có giá trị 0."
+          - id: "D"
+            answer: "Chuỗi không tồn tại tự sinh một sample mới"
+            explanation: "Sai. Phép so sánh chỉ lọc vector đầu vào chứ không tự sinh dữ liệu cho chuỗi đã biến mất."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Hàm `absent(metric_name)` hữu ích trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện chuỗi có giá trị bằng không"
+            explanation: "Sai. Nếu chuỗi vẫn đang được thu thập nhưng có giá trị 0 thì `absent()` trả về vector rỗng (vì chuỗi vẫn tồn tại)."
+          - id: "B"
+            answer: "Phát hiện counter vừa giảm sau reset"
+            explanation: "Sai. `resets()` dùng để đếm số lần counter reset, không phải `absent()`."
+          - id: "C"
+            answer: "Phát hiện gauge vượt ngưỡng cấu hình"
+            explanation: "Sai. So sánh vượt ngưỡng dùng trực tiếp toán tử như `metric_name > ngưỡng`."
+          - id: "D"
+            answer: "Phát hiện không có chuỗi nào khớp biểu thức"
+            explanation: "Đúng. `absent()` trả về một vector 1 phần tử (giá trị 1) khi truy vấn đầu vào trả về rỗng, rất hữu ích để cảnh báo mất dữ liệu (missing series) hoặc target ngừng gửi metric."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Tổng hợp Histogram, Đơn vị đo và Instrumentation"
+    questions:
+      - index: 0
+        question: "Khi dùng `histogram_quantile`, nhãn nào cần giữ để tính classic histogram?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhãn `le` biểu thị ranh giới của bucket"
+            explanation: "Đúng. Khi tổng hợp bằng `sum by (le, ...)`, bắt buộc phải giữ lại nhãn `le` để `histogram_quantile()` biết được phân bố số đếm qua từng ngưỡng bucket."
+          - id: "B"
+            answer: "Nhãn `job` biểu thị tên của exporter"
+            explanation: "Sai. Có thể giữ hoặc gộp `job` tùy nhu cầu nhóm biểu đồ, nó không phải nhãn bắt buộc cho thuật toán của `histogram_quantile()`."
+          - id: "C"
+            answer: "Nhãn `version` biểu thị bản phát hành ứng dụng"
+            explanation: "Sai. `version` là nhãn tùy chọn theo nhu cầu phân tách phiên bản, không tham gia vào công thức nội suy bucket."
+          - id: "D"
+            answer: "Nhãn `instance` biểu thị máy đang scrape"
+            explanation: "Sai. Người ta thường bỏ `instance` khi dùng `sum by (le)` để tính phân vị chung cho toàn bộ service trên cụm."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao bucket histogram có thể tổng hợp qua nhiều instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bucket cùng ranh giới có thể cộng số đếm"
+            explanation: "Đúng. Vì mỗi bucket `le` chỉ là một counter đếm số quan sát <= ngưỡng ranh giới đó trên một tập bucket giống nhau, ta có thể tính `rate()` rồi `sum by (le)` qua mọi instance trước khi tính quantile."
+          - id: "B"
+            answer: "Quantile đã tính sẵn có thể cộng trực tiếp"
+            explanation: "Sai. Các quantile đã tính sẵn (như ở Summary) không thể cộng trực tiếp; chính nhờ lưu bucket thô nên Histogram mới khắc phục được nhược điểm này."
+          - id: "C"
+            answer: "Mỗi bucket luôn chứa đúng một quan sát"
+            explanation: "Sai. Một bucket có thể chứa 0 hoặc hàng triệu quan sát rơi vào khoảng giá trị <= ranh giới `le`."
+          - id: "D"
+            answer: "Bucket lưu danh sách ID của từng instance"
+            explanation: "Sai. Chuỗi bucket chỉ lưu một số đếm tích lũy đơn giản chứ không lưu danh sách ID hay chuỗi văn bản."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Điều nào đúng khi tổng hợp quantile đã xuất từ Summary?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quantile per-instance luôn có cùng phân bố"
+            explanation: "Sai. Các instance khác nhau có thể nhận lượng request và phân bố độ trễ khác nhau, nên giá trị quantile của từng máy không giống nhau."
+          - id: "B"
+            answer: "Quantile per-instance không thể gộp chính xác"
+            explanation: "Đúng. Quantile là thống kê thứ tự phi tuyến tính đã mất thông tin phân bố gốc; không thể cộng hoặc lấy trung bình cộng các quantile per-instance để suy ra quantile toàn cục chính xác."
+          - id: "C"
+            answer: "Quantile per-instance chính là bucket tích lũy"
+            explanation: "Sai. Summary không xuất bucket tích lũy mà xuất giá trị phân vị (ví dụ p95 = 0.24s) gắn nhãn `quantile`."
+          - id: "D"
+            answer: "Quantile per-instance cộng lại thành quantile cụm"
+            explanation: "Sai. Cộng các giá trị quantile sẽ cho ra con số vô nghĩa vượt xa thực tế (ví dụ 3 instance có p95=0.2s cộng lại thành 0.6s)."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Bucket `+Inf` trong classic histogram có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứa tổng thời gian của mọi quan sát"
+            explanation: "Sai. Tổng thời gian của các quan sát nằm ở chuỗi hậu tố `_sum`, không nằm trong bucket `+Inf`."
+          - id: "B"
+            answer: "Đếm mọi quan sát, kể cả giá trị lớn nhất"
+            explanation: "Đúng. Bucket `le=\"+Inf\"` bao phủ mọi giá trị hữu hạn đến dương vô cực, nên nó đếm toàn bộ các quan sát (bằng tổng `_count`), kể cả những giá trị vượt quá ngưỡng bucket hữu hạn lớn nhất."
+          - id: "C"
+            answer: "Đếm riêng quan sát có giá trị vô cực"
+            explanation: "Sai. Trong classic histogram, các bucket là tích lũy (`<=`), nên `+Inf` chứa toàn bộ quan sát của mọi bucket nhỏ hơn cộng thêm phần vượt ngưỡng."
+          - id: "D"
+            answer: "Đánh dấu số quan sát bị loại khỏi histogram"
+            explanation: "Sai. Mọi quan sát hợp lệ đều được ghi nhận vào `+Inf`; không có cơ chế loại bỏ riêng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Hai chuỗi `_count` và `_sum` của histogram lần lượt thể hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số bucket và số instance đang hoạt động"
+            explanation: "Sai. `_count` và `_sum` thuộc về các giá trị đã quan sát của ứng dụng, không đếm cấu hình bucket hay số instance."
+          - id: "B"
+            answer: "Giá trị lớn nhất và nhỏ nhất từng quan sát"
+            explanation: "Sai. Classic histogram của Prometheus không tự động lưu min/max chính xác bằng hai chuỗi `_count` và `_sum`."
+          - id: "C"
+            answer: "Quantile cao nhất và quantile thấp nhất"
+            explanation: "Sai. Hai chuỗi này là các counter tích lũy đơn giản chứ không phải giá trị quantile."
+          - id: "D"
+            answer: "Số quan sát và tổng các giá trị quan sát"
+            explanation: "Đúng. `_count` là tổng số lần quan sát được ghi nhận, còn `_sum` là tổng cộng giá trị của tất cả các lần quan sát đó (giúp tính giá trị trung bình bằng `rate(_sum) / rate(_count)`)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Metric tên `http_request_duration_seconds` thể hiện đơn vị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kích thước request tính bằng byte"
+            explanation: "Sai. Kích thước tính bằng byte theo quy ước đặt tên thường có hậu tố `_bytes`, không phải `_duration_seconds`."
+          - id: "B"
+            answer: "Thời lượng request tính bằng mili giây"
+            explanation: "Sai. Hậu tố chuẩn ghi rõ là `_seconds` (giây) theo khuyến nghị đơn vị cơ sở SI của Prometheus/OpenMetrics."
+          - id: "C"
+            answer: "Số request được xử lý trong một giây"
+            explanation: "Sai. Số request xử lý mỗi giây là tốc độ tính từ counter (`requests_total` qua `rate()`), còn `duration_seconds` đo thời gian xử lý."
+          - id: "D"
+            answer: "Thời lượng request tính bằng giây"
+            explanation: "Đúng. Theo chuẩn đặt tên Prometheus, hậu tố `_seconds` chỉ rõ đại lượng đo khoảng thời gian được ghi nhận bằng đơn vị cơ sở giây (ví dụ 0.025 giây thay vì 25 mili giây)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để đếm request hoàn tất và đo latency, cách instrument nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng counter cho số lần và histogram cho thời lượng"
+            explanation: "Đúng. Counter ghi nhận chính xác tổng số request hoàn tất theo mã trạng thái (hoặc dùng ngay `_count` của histogram nếu chung nhãn), còn Histogram ghi nhận phân bố thời lượng để tính quantile và latency SLI."
+          - id: "B"
+            answer: "Dùng gauge cho số lần và counter cho thời lượng"
+            explanation: "Sai. Tổng số request tích lũy phải dùng Counter (không dùng Gauge), và phân bố độ trễ cần Histogram để tính phân vị."
+          - id: "C"
+            answer: "Dùng summary cho số lần và gauge cho thời lượng"
+            explanation: "Sai. Summary không dùng để đếm đơn thuần và Gauge không lưu được phân bố độ trễ của các request riêng lẻ để tính phân vị."
+          - id: "D"
+            answer: "Dùng histogram cho số lần và counter cho thời lượng"
+            explanation: "Sai. Đảo ngược vai trò: Counter dùng để đếm số lượng sự kiện, còn Histogram dùng để đo phân bố đại lượng liên tục như thời lượng."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Liên hệ Metrics với SLI, SLO, Error Budget và Burn Rate"
+    questions:
+      - index: 0
+        question: "SLI availability dựa trên request thường được tính thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng request chia số phút trong kỳ đo"
+            explanation: "Sai. Tổng request chia số phút cho ra lưu lượng request mỗi phút (throughput), không đo tính sẵn sàng thành công hay thất bại."
+          - id: "B"
+            answer: "Số instance healthy chia số lần scrape"
+            explanation: "Sai. Chia số instance khỏe cho số lần scrape không phản ánh tỷ lệ yêu cầu của người dùng được phục vụ thành công."
+          - id: "C"
+            answer: "Số request lỗi chia số instance đang chạy"
+            explanation: "Sai. Công thức này tính số lỗi trung bình trên mỗi instance chứ không chuẩn hóa thành tỷ lệ thành công SLI."
+          - id: "D"
+            answer: "Số request tốt chia tổng request hợp lệ"
+            explanation: "Đúng. Công thức chuẩn của event-based availability SLI là tỷ lệ `good_events / valid_events` (ví dụ tổng request không trả lỗi 5xx chia tổng request hợp lệ trong kỳ)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một latency SLI theo ngưỡng 300 ms thường đo tỷ lệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Request hoàn tất trong 300 ms chia tổng request"
+            explanation: "Đúng. Có thể tính trực tiếp từ bucket histogram `le=\"0.3\"` chia cho tổng quan sát (`+Inf` hoặc `_count`) để biết tỷ lệ request đạt ngưỡng độ trễ <= 300 ms."
+          - id: "B"
+            answer: "Số request đang chạy chia tổng request hoàn tất"
+            explanation: "Sai. So sánh số request đang in-flight với tổng request đã hoàn tất không đo được thời gian phản hồi."
+          - id: "C"
+            answer: "Request vượt 300 ms chia số instance healthy"
+            explanation: "Sai. Chia cho số instance không tạo thành tỷ lệ phần trăm request đạt chuẩn SLO."
+          - id: "D"
+            answer: "Trung bình latency chia p99 latency của request"
+            explanation: "Sai. Tỷ lệ giữa mean và p99 chỉ mô tả độ lệch phân phối chứ không phải latency SLI theo ngưỡng 300 ms."
+        correctAnswerId: "A"
+      - index: 2
+        question: "SLO 99.9% trong 30 ngày xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chu kỳ scrape bắt buộc là 30 ngày một lần"
+            explanation: "Sai. 30 ngày là cửa sổ đánh giá tuân thủ của SLO (compliance window), không phải chu kỳ scrape metric."
+          - id: "B"
+            answer: "Mục tiêu tỷ lệ SLI đạt chuẩn trong 30 ngày"
+            explanation: "Đúng. SLO đặt ra mục tiêu độ tin cậy (ở đây là SLI phải đạt tối thiểu 99.9% các sự kiện tốt) tính trên toàn bộ cửa sổ lăn hoặc lịch 30 ngày."
+          - id: "C"
+            answer: "Tỷ lệ sample phải lưu đúng bằng 30 ngày"
+            explanation: "Sai. Thời gian lưu trữ dữ liệu TSDB (retention) là cấu hình hạ tầng lưu trữ, có thể dài hơn 30 ngày để đối chiếu nhiều kỳ."
+          - id: "D"
+            answer: "Mức tối đa 99.9 request được phép mỗi ngày"
+            explanation: "Sai. 99.9% là tỷ lệ phần trăm đạt chuẩn của SLI, không phải giới hạn số lượng request tuyệt đối mỗi ngày."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với availability SLO 99.9%, error budget cho phép là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "9.9% tổng cơ hội phục vụ trong kỳ đo"
+            explanation: "Sai. 9.9% tương ứng với SLO 90.1%, lớn hơn rất nhiều so với mức lỗi cho phép của SLO 99.9%."
+          - id: "B"
+            answer: "0.9% tổng cơ hội phục vụ trong kỳ đo"
+            explanation: "Sai. 0.9% cộng với 99.9% sẽ thành 100.8%; mức đúng là 100% - 99.9% = 0.1%."
+          - id: "C"
+            answer: "0.1% tổng cơ hội phục vụ trong kỳ đo"
+            explanation: "Đúng. Error budget bằng `100% - SLO = 100% - 99.9% = 0.1%` tổng số request hợp lệ trong kỳ đánh giá."
+          - id: "D"
+            answer: "1.0% tổng cơ hội phục vụ trong kỳ đo"
+            explanation: "Sai. 1.0% là error budget cho SLO 99.0%, không phải 99.9%."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Burn rate bằng 4 cho một SLO biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Budget bị tiêu nhanh gấp bốn lần mức chuẩn"
+            explanation: "Đúng. Burn rate = 1 là tốc độ tiêu thụ hết đúng 100% error budget vào cuối kỳ SLO; burn rate = 4 nghĩa là tốc độ lỗi hiện tại đang đốt cháy budget nhanh gấp 4 lần (sẽ cạn budget sau 1/4 kỳ)."
+          - id: "B"
+            answer: "Còn lại bốn phần trăm error budget ban đầu"
+            explanation: "Sai. Phần trăm budget còn lại là error budget remaining, khác với tốc độ tiêu hao (burn rate)."
+          - id: "C"
+            answer: "Có đúng bốn request lỗi trong cửa sổ đo"
+            explanation: "Sai. Burn rate là tỷ lệ không thứ nguyên so với tốc độ lỗi cho phép của SLO, không phải số đếm 4 lỗi."
+          - id: "D"
+            answer: "Đạt SLO bốn lần trong một chu kỳ scrape"
+            explanation: "Sai. Burn rate càng lớn hơn 1 chứng tỏ hệ thống đang tiêu hao error budget nhanh hơn mức bền vững."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vì sao SLO alert có thể kết hợp cửa sổ dài và ngắn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo mọi spike ngắn đều tạo page alert"
+            explanation: "Sai. Mục tiêu chính là lọc bỏ các spike quá ngắn chưa gây tiêu hao đáng kể error budget, tránh làm phiền on-call."
+          - id: "B"
+            answer: "Giữ nguyên một ngưỡng cho mọi kỳ lưu trữ"
+            explanation: "Sai. Kết hợp hai cửa sổ nhằm cân bằng tốc độ phát hiện và độ chính xác theo burn rate chứ không liên quan kỳ lưu trữ."
+          - id: "C"
+            answer: "Giảm nhiễu mà vẫn phát hiện sự cố đang tăng"
+            explanation: "Đúng. Cửa sổ dài (như 1h) xác nhận mức tiêu hao budget đủ nghiêm trọng để giảm báo giả, còn cửa sổ ngắn (như 5m) kiểm tra lỗi vẫn đang tiếp diễn và giúp cảnh báo tự tắt nhanh khi sự cố đã hồi phục."
+          - id: "D"
+            answer: "Thay thế nhu cầu xác định SLI có ý nghĩa"
+            explanation: "Sai. Multi-window burn rate alert luôn phải xây dựng trên một SLI/SLO phản ánh đúng trải nghiệm người dùng."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Quản trị Cardinality, Exemplar và Kiểm thử Instrumentation"
+    questions:
+      - index: 0
+        question: "Số chuỗi time series tiềm năng tăng nhanh nhất khi thêm label nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Label có nhiều giá trị độc lập và kết hợp"
+            explanation: "Đúng. Tổng số time series bằng tích Đề-các số giá trị của các label; thêm các label nhiều giá trị độc lập (như tenant_id, request_id, raw_url) làm số tổ hợp tăng theo cấp số nhân."
+          - id: "B"
+            answer: "Label boolean chỉ có hai giá trị ổn định theo thiết kế"
+            explanation: "Sai. Label chỉ nhận true/false nhiều nhất chỉ nhân đôi số lượng chuỗi hiện có, mức tăng rất nhỏ và kiểm soát được."
+          - id: "C"
+            answer: "Label service có danh sách nhỏ cố định"
+            explanation: "Sai. Tập giá trị nhỏ và hữu hạn như tên microservice là chiều phân tích tiêu chuẩn an toàn."
+          - id: "D"
+            answer: "Label region có vài vùng triển khai chuẩn"
+            explanation: "Sai. Số vùng triển khai (vài region) rất ít và ổn định nên không gây bùng nổ cardinality."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với HTTP metrics, label route nên dùng giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Template `/orders/{id}` có tập giá trị hữu hạn"
+            explanation: "Đúng. Sử dụng route template (như `/orders/{id}`) giúp gom toàn bộ request cùng endpoint vào một số lượng chuỗi cố định, tránh bùng nổ cardinality."
+          - id: "B"
+            answer: "Raw query string có token và tham số người dùng"
+            explanation: "Sai. Query string thô vừa có vô số biến thể gây tràn TSDB vừa có nguy cơ làm lộ token hoặc dữ liệu nhạy cảm trong metric."
+          - id: "C"
+            answer: "Request ID ngẫu nhiên tạo riêng cho mỗi lần gọi"
+            explanation: "Sai. Mỗi request tạo một chuỗi time series riêng dùng đúng một lần sẽ nhanh chóng làm sập hệ thống metrics."
+          - id: "D"
+            answer: "URL `/orders/8391` thay đổi theo từng request"
+            explanation: "Sai. Đưa ID động vào đường dẫn trong label sẽ tạo ra hàng triệu chuỗi khác nhau theo số lượng đơn hàng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Chọn ranh giới bucket histogram latency nên dựa vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chu kỳ refresh dashboard mà người dùng chọn"
+            explanation: "Sai. Tốc độ làm mới giao diện dashboard không liên quan tới phân bố thời gian xử lý của API."
+          - id: "B"
+            answer: "Số lượng nhãn instance hiện có trong cluster"
+            explanation: "Sai. Số lượng instance ảnh hưởng đến tổng cardinality theo chiều `instance`, không quyết định ranh giới ngưỡng độ trễ."
+          - id: "C"
+            answer: "Ngưỡng vận hành và mục tiêu SLO cần quan sát"
+            explanation: "Đúng. Ranh giới bucket phải đặt sát quanh ngưỡng latency SLO (ví dụ có đúng bucket 0.3s cho SLO 300 ms) và phân bố thực tế của dịch vụ để tránh sai số nội suy lớn."
+          - id: "D"
+            answer: "Tên package Java tạo ra metric đầu tiên"
+            explanation: "Sai. Tên package mã nguồn không có liên hệ nào đến dải ngưỡng độ trễ cần đo."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Exemplar trong hệ metrics có thể hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm trace ID thành label cho mọi time series"
+            explanation: "Sai. Exemplar là metadata đính kèm ngoài cấu trúc label chính để tránh làm nổ cardinality TSDB."
+          - id: "B"
+            answer: "Thay thế bucket histogram bằng log văn bản"
+            explanation: "Sai. Exemplar gắn kèm vào bucket của histogram hoặc counter chứ không thay thế bucket bằng log."
+          - id: "C"
+            answer: "Giữ toàn bộ payload request trong metric sample"
+            explanation: "Sai. Exemplar chỉ giữ một tập nhỏ thuộc tính định danh (chủ yếu là `trace_id`, `span_id`) có độ dài giới hạn, không chứa payload request."
+          - id: "D"
+            answer: "Liên kết một quan sát với trace mẫu liên quan"
+            explanation: "Đúng. Exemplar đính kèm `trace_id` (cùng giá trị và timestamp mẫu đại diện) vào một bucket histogram/counter, giúp người vận hành từ điểm tăng vọt trên biểu đồ metric bấm nhảy thẳng sang distributed trace cụ thể."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Đơn vị cơ sở thường phù hợp khi ghi thời lượng trong metric là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số tick CPU cho mọi ứng dụng Java"
+            explanation: "Sai. Tick CPU phụ thuộc xung nhịp phần cứng và không phản ánh thời gian phản hồi thực tế đối với người dùng."
+          - id: "B"
+            answer: "Giây để biểu diễn thời lượng đã đo"
+            explanation: "Đúng. Theo quy ước Prometheus/OpenMetrics, luôn ưu tiên đơn vị cơ sở SI là giây (`_seconds`) cho thời lượng để đồng nhất khi cộng, chia và cấu hình bucket."
+          - id: "C"
+            answer: "Mili giây cho mọi backend không ngoại lệ"
+            explanation: "Sai. Prometheus khuyến nghị dùng giây thay vì trộn lẫn mili giây, micro giây giữa các dịch vụ."
+          - id: "D"
+            answer: "Phút để biểu diễn thời lượng đã đo"
+            explanation: "Sai. Phút không phải đơn vị cơ sở SI và bất tiện cho các thao tác API tính bằng phần nghìn giây."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Ước lượng quantile từ histogram classic có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn trả đúng giá trị của từng quan sát gốc"
+            explanation: "Sai. Classic histogram không lưu giá trị riêng lẻ của từng request nên kết quả quantile luôn là ước lượng xấp xỉ."
+          - id: "B"
+            answer: "Không phụ thuộc cách chọn ranh giới bucket"
+            explanation: "Sai. Nếu khoảng giữa hai bucket quá rộng quanh vùng p95/p99, sai số ước lượng của `histogram_quantile()` sẽ rất lớn."
+          - id: "C"
+            answer: "Nội suy giữa các ranh giới bucket đã chọn"
+            explanation: "Đúng. Hàm `histogram_quantile()` giả định phân bố đều trong bucket chứa phân vị mục tiêu rồi thực hiện nội suy tuyến tính giữa cận dưới và cận trên của bucket đó."
+          - id: "D"
+            answer: "Chỉ dùng được khi mỗi bucket có một sample"
+            explanation: "Sai. Histogram được thiết kế để tổng hợp hàng triệu sample vào ít bucket; nó hoạt động tốt khi có nhiều sample phân bổ qua các bucket."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi kiểm thử instrumentation cho counter, điều gì nên được xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Counter đổi tên theo từng request mô phỏng"
+            explanation: "Sai. Tên metric phải cố định theo quy ước, không được thay đổi theo từng request."
+          - id: "B"
+            answer: "Counter sinh label mới theo mỗi payload mô phỏng"
+            explanation: "Sai. Sinh label mới theo từng payload là lỗi thiết kế high cardinality cần tránh."
+          - id: "C"
+            answer: "Counter tăng đúng sau số sự kiện mô phỏng"
+            explanation: "Đúng. Unit/integration test instrumentation (như đọc từ MeterRegistry hoặc CollectorRegistry) cần xác minh bộ đếm tăng đúng số lượng kỳ vọng và gắn đúng bộ nhãn hữu hạn đã thiết kế."
+          - id: "D"
+            answer: "Counter giảm khi số sự kiện mô phỏng tăng"
+            explanation: "Sai. Counter mang tính đơn điệu tăng nên không bao giờ được giảm khi phát sinh thêm sự kiện."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi review metric mới, kiểm tra cardinality nên tập trung vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số tổ hợp nhãn có thể sinh ra ở tải thực"
+            explanation: "Đúng. Cần ước lượng tích số lượng giá trị có thể có của mọi label (và nhân với số pod/instance cũng như số bucket nếu là histogram) ở lưu lượng production thực tế để tránh nổ TSDB."
+          - id: "B"
+            answer: "Số chữ trong tên metric và phần mô tả"
+            explanation: "Sai. Độ dài tên metric hay chuỗi mô tả HELP không quyết định số lượng time series sinh ra."
+          - id: "C"
+            answer: "Số dòng code dùng để đăng ký meter trong app"
+            explanation: "Sai. Một dòng code đăng ký meter nhưng gắn label `user_id` vẫn có thể tạo ra hàng triệu time series."
+          - id: "D"
+            answer: "Số dashboard người dùng có thể mở đồng thời"
+            explanation: "Sai. Cardinality là đặc tính của dữ liệu time series được sinh ra và lưu trữ, không đo bằng số trình duyệt đang mở dashboard."
+        correctAnswerId: "A"

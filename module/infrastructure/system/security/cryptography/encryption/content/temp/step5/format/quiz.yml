@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ sở mã hóa, chế độ AEAD, nonce và IV"
+    questions:
+      - index: 0
+        question: "Mã hóa đối xứng có đặc điểm cốt lõi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cùng một khóa bí mật được dùng để mã hóa và giải mã."
+            explanation: "Trong mã hóa đối xứng (như AES hoặc ChaCha20), cả bên mã hóa và bên giải mã đều sử dụng chung một khóa bí mật được chia sẻ an toàn trước đó."
+          - id: B
+            answer: "Khóa công khai mã hóa còn khóa riêng luôn xác minh ciphertext."
+            explanation: "Cặp khóa công khai và khóa riêng thuộc mô hình mã hóa bất đối xứng hoặc chữ ký số, không phải mã hóa đối xứng."
+          - id: C
+            answer: "Mỗi block dữ liệu cần một cặp khóa công khai riêng."
+            explanation: "Mã hóa đối xứng dùng một khóa bí mật cho thông điệp và xử lý nhiều block bằng các chế độ hoạt động (như GCM hoặc CTR), không tạo cặp khóa công khai cho từng block."
+          - id: D
+            answer: "Người nhận giải mã bằng certificate của bên gửi."
+            explanation: "Certificate chứa khóa công khai dùng để xác thực danh tính hoặc kiểm tra chữ ký, không dùng để giải mã dữ liệu mã hóa đối xứng."
+        correctAnswerId: A
+      - index: 1
+        question: "AEAD như AES-GCM cung cấp những bảo đảm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Che giấu nội dung plaintext nhưng không phát hiện khi ciphertext bị sửa."
+            explanation: "Che giấu nội dung mà không phát hiện sửa đổi là tính chất của chế độ chỉ bảo mật (như CTR hoặc CBC đứng một mình), không phải AEAD."
+          - id: B
+            answer: "Xác minh nguồn gửi và metadata nhưng giữ nguyên plaintext không mã hóa."
+            explanation: "AEAD (Authenticated Encryption with Associated Data) vừa mã hóa plaintext để bảo mật, vừa xác thực toàn vẹn cho cả ciphertext lẫn metadata."
+          - id: C
+            answer: "Kiểm tra hash dữ liệu sau khi đã giải mã và xử lý hoàn tất."
+            explanation: "AEAD dùng authentication tag có khóa (MAC) và phải xác minh tag hợp lệ trước khi sử dụng plaintext, không dùng hash trần sau khi đã xử lý."
+          - id: D
+            answer: "Bảo mật nội dung và xác thực ciphertext cùng metadata."
+            explanation: "AEAD như AES-GCM cung cấp đồng thời tính bảo mật (confidentiality) cho plaintext và tính toàn vẹn/xác thực (authenticity) cho cả ciphertext và Associated Data (AAD)."
+        correctAnswerId: D
+      - index: 2
+        question: "Mô hình hybrid encryption thường kết hợp hai cơ chế ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa toàn bộ file bằng RSA rồi dùng AES kiểm tra kết quả."
+            explanation: "RSA rất chậm và giới hạn kích thước dữ liệu theo modulus nên không dùng để mã hóa trực tiếp toàn bộ file lớn."
+          - id: B
+            answer: "Dùng hash để mã hóa dữ liệu rồi ký digest bằng khóa công khai."
+            explanation: "Hàm băm một chiều không thể giải mã để khôi phục dữ liệu gốc, và ký số dùng khóa riêng chứ không phải khóa công khai."
+          - id: C
+            answer: "Dùng data key đối xứng cho dữ liệu và public key để bọc key."
+            explanation: "Hybrid encryption sinh khóa dữ liệu đối xứng ngẫu nhiên (DEK) để mã hóa dữ liệu lớn nhanh chóng, rồi dùng khóa công khai của người nhận (hoặc KEK) để mã hóa/bọc DEK đó."
+          - id: D
+            answer: "Dùng khóa riêng để mã hóa file và public key để giải mã file."
+            explanation: "Ai có public key cũng đọc được nếu dùng khóa riêng để mã hóa, nên mô hình này không mang lại bảo mật nội dung file."
+        correctAnswerId: C
+      - index: 3
+        question: "Vì sao AES-ECB không phù hợp để mã hóa dữ liệu có cấu trúc lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ECB cần một certificate riêng cho từng block dữ liệu."
+            explanation: "ECB là chế độ mã hóa khối đối xứng nên không sử dụng certificate hay cặp khóa bất đối xứng nào."
+          - id: B
+            answer: "Các block plaintext giống nhau tạo block ciphertext giống nhau."
+            explanation: "Vì ECB mã hóa từng block độc lập bằng cùng một khóa mà không có IV/nonce, các block plaintext trùng nhau sẽ cho ra các block ciphertext giống hệt nhau, làm lộ mẫu dữ liệu."
+          - id: C
+            answer: "ECB chỉ hỗ trợ khóa 128 bit và không hỗ trợ khóa dài hơn."
+            explanation: "AES-ECB vẫn hoạt động với khóa 128, 192 hay 256 bit; điểm yếu của nó nằm ở tính tất định trên từng block."
+          - id: D
+            answer: "ECB luôn thêm nonce ngẫu nhiên trước mỗi block được mã hóa."
+            explanation: "Ngược lại, ECB hoàn toàn không dùng nonce hoặc IV ngẫu nhiên, đó chính là lý do khiến nó lộ cấu trúc lặp."
+        correctAnswerId: B
+      - index: 4
+        question: "Điều kiện quan trọng khi dùng AES-GCM với cùng một key là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không tái sử dụng nonce giữa các lần mã hóa bằng key đó."
+            explanation: "AES-GCM sử dụng chế độ đếm (CTR) bên trong và xác thực GHASH; nếu lặp lại cặp (key, nonce), kẻ tấn công có thể XOR hai ciphertext để khôi phục plaintext và phá vỡ khóa xác thực GHASH để giả mạo tag."
+          - id: B
+            answer: "Dùng lại nonce khi plaintext và associated data giống nhau."
+            explanation: "Ngay cả với cùng plaintext, dùng lại nonce làm lộ sự trùng lặp của thông điệp và dễ dẫn tới sai sót nghiêm trọng trong quản lý bộ đếm/ngẫu nhiên."
+          - id: C
+            answer: "Nonce phải được giữ bí mật giống như khóa mã hóa."
+            explanation: "Nonce trong AEAD không cần bí mật và thường được truyền/lưu công khai cùng ciphertext để bên giải mã sử dụng; yêu cầu bắt buộc là tính duy nhất."
+          - id: D
+            answer: "Tạo nonce từ timestamp mà không cần xét trùng lặp."
+            explanation: "Timestamp dễ bị trùng khi nhiều yêu cầu hoặc nhiều worker mã hóa xảy ra trong cùng đơn vị thời gian hoặc khi đồng hồ lệch."
+        correctAnswerId: A
+      - index: 5
+        question: "Ứng dụng nên làm gì với plaintext do AEAD giải mã trả về?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng ngay plaintext rồi kiểm tra tag sau khi xử lý nghiệp vụ."
+            explanation: "Sử dụng plaintext chưa xác thực có thể khiến ứng dụng xử lý dữ liệu bị kẻ tấn công giả mạo, tạo lỗ hổng thực thi hoặc rò rỉ thông tin."
+          - id: B
+            answer: "Chỉ kiểm tra độ dài plaintext trước khi xác thực tag."
+            explanation: "Độ dài không chứng minh tính toàn vẹn; kẻ tấn công có thể sửa nội dung ciphertext mà giữ nguyên độ dài."
+          - id: C
+            answer: "Ghi plaintext ra log tạm rồi mới xác minh tag nhận được."
+            explanation: "Ghi dữ liệu giải mã chưa xác thực ra log vừa làm lộ plaintext nhạy cảm vừa lưu lại dữ liệu có thể đã bị chỉnh sửa."
+          - id: D
+            answer: "Chỉ dùng plaintext sau khi authentication tag hợp lệ."
+            explanation: "Authentication tag là bằng chứng toàn vẹn của ciphertext và AAD; ứng dụng chỉ được tin cậy và xử lý plaintext sau khi xác minh tag thành công."
+        correctAnswerId: D
+      - index: 6
+        question: "Associated data trong AEAD có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó được mã hóa cùng ciphertext và có thể khôi phục sau giải mã."
+            explanation: "Associated Data (AAD) không được mã hóa thành ciphertext nên bên nhận phải tự có hoặc nhận AAD ở dạng rõ để đưa vào hàm xác minh."
+          - id: B
+            answer: "Nó thay thế nonce và làm cho nonce có thể được tái sử dụng."
+            explanation: "AAD không thay thế vai trò duy nhất của nonce; lặp nonce với cùng khóa vẫn phá vỡ tính bảo mật của AEAD dù AAD có khác nhau."
+          - id: C
+            answer: "Nó được xác thực nhưng không được mã hóa thành ciphertext."
+            explanation: "AAD (như header, key version, record ID hoặc tenant ID) được gắn vào phép tính authentication tag để chống sửa đổi hoặc hoán đổi ngữ cảnh mà vẫn đọc được ở dạng rõ."
+          - id: D
+            answer: "Nó được dùng làm khóa bí mật bổ sung cho mỗi request."
+            explanation: "AAD là dữ liệu ngữ cảnh công khai được bảo vệ toàn vẹn, không phải khóa bí mật."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi dùng AES-GCM, nonce 96-bit thường được chọn vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đây là kích thước nonce được hỗ trợ hiệu quả và phổ biến."
+            explanation: "Chuẩn NIST SP 800-38D tối ưu trực tiếp cho nonce 96-bit (12 byte) bằng cách nối trực tiếp với bộ đếm 32-bit để tạo counter block ban đầu mà không cần bước băm GHASH phụ, giúp nhanh và chuẩn hóa cao."
+          - id: B
+            answer: "Độ dài này làm tăng key AES từ 128 bit lên 224 bit."
+            explanation: "Độ dài nonce hoàn toàn độc lập với độ dài khóa AES (128, 192 hoặc 256 bit)."
+          - id: C
+            answer: "Nonce 96-bit không bao giờ cần quản lý tính duy nhất."
+            explanation: "Nếu sinh ngẫu nhiên 96-bit với cùng một khóa, sau khoảng 2^32 thông điệp xác suất va chạm đã đáng kể theo nghịch lý ngày sinh, nên vẫn cần giới hạn số lần dùng hoặc dùng bộ đếm/rotation khóa."
+          - id: D
+            answer: "Kích thước này cho phép bỏ qua bước xác minh authentication tag."
+            explanation: "Mọi phiên bản AES-GCM đều bắt buộc xác minh authentication tag khi giải mã bất kể độ dài nonce."
+        correctAnswerId: A
+      - index: 8
+        question: "AES-CTR cần bảo đảm điều gì giữa các message dùng chung key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Counter có thể lặp nếu plaintext được padding trước."
+            explanation: "AES-CTR là stream cipher (không cần padding), và lặp counter stream sẽ cho phép XOR hai ciphertext để loại bỏ keystream làm lộ cả hai plaintext."
+          - id: B
+            answer: "Không dùng lại cùng nonce/counter stream dưới cùng một key."
+            explanation: "AES-CTR mã hóa bằng cách XOR plaintext với dòng khóa sinh từ (key, nonce + counter); nếu hai thông điệp dùng trùng khối counter nào dưới cùng khóa, kẻ tấn công có thể XOR hai ciphertext để khôi phục hiệu hai plaintext."
+          - id: C
+            answer: "Counter phải được giữ bí mật và mã hóa bằng public key."
+            explanation: "Nonce/counter ban đầu không cần bí mật và thường gửi kèm ciphertext để bên nhận tái tạo đúng keystream."
+          - id: D
+            answer: "Mỗi message phải dùng một khóa riêng được tạo từ timestamp."
+            explanation: "Không nên tạo khóa AES từ timestamp dễ đoán; có thể dùng chung khóa nếu đảm bảo không bao giờ trùng khoảng nonce/counter."
+        correctAnswerId: B
+      - index: 9
+        question: "Điểm yếu chính của AES-CBC khi dùng riêng lẻ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CBC không thể mã hóa dữ liệu dài hơn một block."
+            explanation: "CBC nối các block lại với nhau nên mã hóa được dữ liệu có độ dài tùy ý sau khi padding."
+          - id: B
+            answer: "CBC không hỗ trợ IV và luôn dùng block đầu làm IV."
+            explanation: "CBC bắt buộc phải dùng IV riêng cho block đầu tiên thay vì lấy dữ liệu plaintext làm IV."
+          - id: C
+            answer: "CBC tự xác thực ciphertext nên không cần kiểm tra integrity."
+            explanation: "CBC chỉ cung cấp bảo mật (nếu IV khó đoán), hoàn toàn không có cơ chế phát hiện sửa đổi ciphertext."
+          - id: D
+            answer: "CBC không cung cấp xác thực toàn vẹn nếu thiếu cơ chế riêng."
+            explanation: "CBC đứng một mình dễ bị tấn công lật bit (bit-flipping) và padding oracle nếu không được bảo vệ toàn vẹn bằng MAC (Encrypt-then-MAC) hoặc thay bằng AEAD."
+        correctAnswerId: D
+      - index: 10
+        question: "ChaCha20-Poly1305 yêu cầu quy tắc nonce nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nonce có thể lặp nếu Poly1305 tag khác nhau."
+            explanation: "Nếu lặp (key, nonce), cả dòng khóa ChaCha20 lẫn khóa dùng một lần của Poly1305 đều bị tái sử dụng, phá vỡ cả bảo mật lẫn xác thực."
+          - id: B
+            answer: "Nonce cần được mã hóa bằng cùng khóa ChaCha20."
+            explanation: "Nonce được truyền công khai cạnh ciphertext để bên nhận giải mã, không phải mã hóa bằng chính khóa ChaCha20."
+          - id: C
+            answer: "Không tái sử dụng nonce với cùng khóa AEAD."
+            explanation: "Giống như AES-GCM, ChaCha20-Poly1305 tuyệt đối cấm tái sử dụng cùng một nonce với cùng khóa bí mật vì sẽ làm lộ XOR hai plaintext và làm rò rỉ khóa xác thực Poly1305."
+          - id: D
+            answer: "Nonce phải được sinh từ password của người dùng cuối."
+            explanation: "Nonce cần đảm bảo tính duy nhất (qua bộ đếm, XChaCha20 nonce ngẫu nhiên 192-bit hoặc CSPRNG có rotation), không phụ thuộc vào mật khẩu người dùng."
+        correctAnswerId: C
+      - index: 11
+        question: "IV của AES-CBC nên có đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể cố định miễn là khóa thay đổi mỗi tháng."
+            explanation: "IV cố định với cùng một khóa biến block đầu của CBC thành mã hóa xác định và dễ bị tấn công đối chiếu plaintext (như BEAST)."
+          - id: B
+            answer: "Khó đoán tại thời điểm mã hóa và được truyền cùng ciphertext."
+            explanation: "AES-CBC yêu cầu IV có độ dài 1 block (16 byte) được sinh ngẫu nhiên mật mã khó đoán cho mỗi lần mã hóa để chống tấn công chosen-plaintext và gửi kèm ciphertext cho bên giải mã."
+          - id: C
+            answer: "Phải được giữ bí mật như key để ngăn người nhận giải mã."
+            explanation: "IV không cần bí mật và bên nhận bắt buộc phải có IV để giải mã chính xác block đầu tiên."
+          - id: D
+            answer: "Được tính từ plaintext bằng hash không khóa để dễ tái tạo."
+            explanation: "Tính IV tất định từ plaintext không khóa sẽ làm lộ khi hai plaintext giống nhau được mã hóa lại."
+        correctAnswerId: B
+      - index: 12
+        question: "Một hệ thống cũ dùng AES-CBC kèm HMAC. Thứ tự xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải mã trước rồi chỉ xác minh HMAC nếu padding hợp lệ."
+            explanation: "Giải mã trước khi kiểm tra MAC để lộ sự khác biệt giữa lỗi padding và lỗi MAC, tạo điều kiện cho tấn công padding oracle."
+          - id: B
+            answer: "Bỏ HMAC nếu ciphertext có độ dài chia hết cho block size."
+            explanation: "Mọi ciphertext hợp lệ của AES-CBC đều chia hết cho block size (16 byte), nên độ dài chia hết không hề chứng minh dữ liệu chưa bị giả mạo."
+          - id: C
+            answer: "Kiểm tra plaintext theo nghiệp vụ trước khi xác minh HMAC."
+            explanation: "Xử lý plaintext chưa qua xác thực MAC trước dễ dẫn tới lỗi bảo mật và rò rỉ oracle qua phản hồi nghiệp vụ."
+          - id: D
+            answer: "Xác minh MAC trước khi giải mã và xử lý plaintext."
+            explanation: "Theo mô hình Encrypt-then-MAC, khi giải mã phải tính và kiểm tra HMAC trên (IV + ciphertext) bằng so sánh hằng thời gian trước; nếu MAC sai thì từ chối ngay không giải mã."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Mã hóa bất đối xứng, hybrid encryption và forward secrecy"
+    questions:
+      - index: 0
+        question: "Điều gì quyết định sức mạnh thực tế của một khóa AES?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ dài chuỗi hex hiển thị trong file cấu hình."
+            explanation: "Biểu diễn hex chỉ là cách mã hóa hiển thị (mỗi byte thành 2 ký tự hex); chuỗi dài nhưng lặp hoặc ít ngẫu nhiên vẫn yếu, chưa kể lưu khóa trong file cấu hình là rủi ro."
+          - id: B
+            answer: "Số lần khóa được sử dụng trước khi rotation."
+            explanation: "Rotation giúp giảm thiểu thiệt hại và giới hạn dữ liệu trên một khóa, nhưng nếu bản thân khóa ban đầu có entropy thấp hoặc lộ ra ngoài thì vẫn yếu ngay từ lần dùng đầu."
+          - id: C
+            answer: "Entropy của key material và độ an toàn của cách quản lý."
+            explanation: "Khóa AES cần được sinh từ nguồn ngẫu nhiên mật mã (CSPRNG) đủ entropy (128/256 bit) và được bảo vệ chặt chẽ trong suốt vòng đời lưu trữ, truyền dẫn và truy cập."
+          - id: D
+            answer: "Tên thuật toán được ghi trong metadata của ciphertext."
+            explanation: "Metadata chỉ mô tả thuật toán đã dùng để bên giải mã biết cách xử lý, không tự tạo ra độ mạnh mật mã cho khóa."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong RSA-OAEP, cặp khóa thường được dùng thế nào khi mã hóa cho người nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa bằng public key người nhận và giải mã bằng private key."
+            explanation: "RSA-OAEP là sơ đồ mã hóa bất đối xứng với padding an toàn: bên gửi dùng khóa công khai (public key) của người nhận để mã hóa, và chỉ người nhận giữ khóa riêng (private key) tương ứng mới giải mã được."
+          - id: B
+            answer: "Mã hóa bằng private key người gửi và giải mã bằng public key."
+            explanation: "Thao tác dùng khóa riêng xử lý và khóa công khai xác minh thuộc về chữ ký số (như RSA-PSS), không dùng để bảo mật dữ liệu gửi cho người nhận."
+          - id: C
+            answer: "Dùng cùng public key ở cả hai phía để khôi phục plaintext."
+            explanation: "Public key là khóa công khai; nếu public key giải mã được thì mọi người đều đọc được ciphertext."
+          - id: D
+            answer: "Dùng certificate để mã hóa và hash để giải mã dữ liệu."
+            explanation: "Hash là hàm một chiều không giải mã được dữ liệu; certificate chỉ là chứng thư mang public key."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao không nên dùng RSA trực tiếp để mã hóa file lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RSA phù hợp bọc khóa nhỏ; dữ liệu lớn dùng mã hóa đối xứng."
+            explanation: "RSA tốn nhiều phép toán lũy thừa số nguyên lớn và giới hạn độ dài thông điệp nhỏ hơn kích thước modulus (sau khi trừ OAEP padding), nên thực tế chỉ dùng RSA để bọc khóa phiên/DEK rồi dùng AES/ChaCha20 mã hóa file."
+          - id: B
+            answer: "RSA không thể dùng public key và private key trong cùng hệ thống."
+            explanation: "RSA hoạt động dựa trên đúng cặp khóa public key và private key trong cùng hệ thống."
+          - id: C
+            answer: "RSA yêu cầu mỗi block plaintext có độ dài đúng bằng modulus."
+            explanation: "Plaintext đầu vào RSA-OAEP phải ngắn hơn độ dài modulus (trừ đi kích thước overhead của OAEP padding), không phải bằng đúng modulus."
+          - id: D
+            answer: "RSA luôn tạo ciphertext ngắn hơn plaintext nên không lưu được file."
+            explanation: "RSA không nén dữ liệu; mỗi khối mã hóa RSA có kích thước bằng độ dài modulus, thậm chí lớn hơn giới hạn plaintext cho phép."
+        correctAnswerId: A
+      - index: 3
+        question: "Hybrid encryption thường truyền data encryption key cho người nhận ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi DEK plaintext qua cùng kênh với ciphertext dữ liệu."
+            explanation: "Gửi DEK ở dạng rõ cùng ciphertext khiến bất kỳ ai chặn được gói tin đều giải mã được dữ liệu ngay lập tức."
+          - id: B
+            answer: "Bọc DEK bằng public key của người nhận hoặc khóa KMS."
+            explanation: "Bên gửi mã hóa DEK thành wrapped/encrypted DEK bằng khóa công khai của người nhận (hoặc qua KEK trong KMS) rồi đính kèm vào gói dữ liệu để chỉ bên có quyền tương ứng mới mở được DEK."
+          - id: C
+            answer: "Hash DEK rồi yêu cầu người nhận tự đoán lại khóa ban đầu."
+            explanation: "Hash một chiều không thể đảo ngược lại DEK, nên người nhận không thể giải mã dữ liệu từ bản hash."
+          - id: D
+            answer: "Ký DEK bằng private key của người gửi thay cho việc bọc khóa."
+            explanation: "Ký số chỉ chứng minh nguồn gốc chứ không mã hóa giữ bí mật cho DEK."
+        correctAnswerId: B
+      - index: 4
+        question: "Forward secrecy trong TLS thường dựa trên cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng lại RSA private key dài hạn để mã hóa mọi phiên."
+            explanation: "Nếu dùng RSA key transport trực tiếp, kẻ tấn công có thể ghi lại lưu lượng TLS hôm nay và giải mã toàn bộ nếu đánh cắp được RSA private key của server trong tương lai."
+          - id: B
+            answer: "Dùng cùng session key cho các kết nối của một client."
+            explanation: "Dùng chung một khóa phiên cho nhiều kết nối làm lộ nhiều phiên cùng lúc khi khóa đó bị xâm phạm."
+          - id: C
+            answer: "Lưu mọi ephemeral secret trong certificate để phục hồi sau này."
+            explanation: "Certificate là thông tin công khai và cố định theo thời gian, hoàn toàn không được chứa bí mật tạm thời."
+          - id: D
+            answer: "Dùng khóa trao đổi tạm thời riêng cho từng phiên kết nối."
+            explanation: "Trao đổi khóa tạm thời như ECDHE tạo khóa phiên riêng cho từng kết nối rồi hủy khóa tạm sau khi xong, nên dù private key dài hạn của server bị lộ về sau thì lưu lượng cũ đã ghi lại vẫn không thể bị giải mã."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Bảo vệ dữ liệu at rest, in transit và quản lý khóa"
+    questions:
+      - index: 0
+        question: "Mã hóa at rest chủ yếu bảo vệ dữ liệu trước tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng đã được cấp quyền đọc plaintext từ database."
+            explanation: "Khi ứng dụng đọc dữ liệu hợp pháp qua kết nối được cấp quyền giải mã, tầng lưu trữ sẽ trả về plaintext cho ứng dụng xử lý."
+          - id: B
+            answer: "Thiết bị hoặc storage bị lấy cắp khi không có quyền giải mã."
+            explanation: "Encryption at rest bảo vệ dữ liệu lưu trên ổ đĩa, snapshot, băng từ hoặc bản sao lưu khi kẻ tấn công lấy được vật tư lưu trữ hoặc file DB thô nhưng không có quyền truy cập khóa giải mã ở KMS/HSM."
+          - id: C
+            answer: "Người dùng có quyền hợp lệ truy vấn dữ liệu qua ứng dụng."
+            explanation: "Truy vấn hợp lệ qua ứng dụng phụ thuộc vào phân quyền (authorization), không bị chặn bởi encryption at rest."
+          - id: D
+            answer: "Service đã giải mã dữ liệu rồi gửi plaintext tới client."
+            explanation: "Dữ liệu đang di chuyển từ service tới client cần được bảo vệ bằng encryption in transit (như TLS), không phải encryption at rest."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi nào mã hóa in transit cần được áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi dữ liệu được lưu trữ lâu dài trên ổ đĩa hoặc database."
+            explanation: "Bảo vệ dữ liệu lưu trữ lâu dài trên ổ đĩa hoặc database thuộc phạm vi của encryption at rest."
+          - id: B
+            answer: "Đối với traffic đi qua mạng internet công cộng bên ngoài biên mạng."
+            explanation: "Chỉ bảo vệ ở ngoài internet công cộng bỏ sót rủi ro nghe lén hoặc tấn công ngang hàng trong mạng nội bộ/cloud VPC."
+          - id: C
+            answer: "Khi dữ liệu truyền giữa client, gateway và dịch vụ liên quan."
+            explanation: "Encryption in transit (như TLS/mTLS) cần được áp dụng xuyên suốt trên đường truyền giữa client, edge gateway và các dịch vụ nội bộ theo ranh giới tin cậy để chống nghe lén và giả mạo."
+          - id: D
+            answer: "Khi payload vượt quá ngưỡng kích thước của tệp cấu hình."
+            explanation: "Kích thước payload không quyết định nhu cầu bảo vệ đường truyền; dữ liệu nhạy cảm nhỏ như token hoặc mật khẩu cũng bắt buộc phải mã hóa in transit."
+        correctAnswerId: C
+      - index: 2
+        question: "Vai trò phù hợp của KMS hoặc HSM trong kiến trúc mã hóa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo vệ và kiểm soát thao tác với key theo quyền được cấp."
+            explanation: "KMS/HSM lưu giữ an toàn khóa chủ (KEK/root key), kiểm soát chặt chẽ ai hoặc service nào được gọi thao tác encrypt/decrypt/generateDataKey qua IAM/policy và ghi nhận audit log đầy đủ."
+          - id: B
+            answer: "Thay thế hoàn toàn authorization trên dữ liệu ứng dụng."
+            explanation: "KMS chỉ quản lý quyền truy cập ở mức khóa; phân quyền từng bản ghi hay nghiệp vụ vẫn do ứng dụng thực thi."
+          - id: C
+            answer: "Tự động mã hóa mọi plaintext mà không cần tích hợp dịch vụ."
+            explanation: "Ứng dụng hoặc hạ tầng lưu trữ vẫn phải tích hợp đúng với API của KMS để bọc/mở khóa dữ liệu."
+          - id: D
+            answer: "Lưu key cạnh ciphertext để việc giải mã luôn có sẵn."
+            explanation: "Lưu khóa bí mật dạng rõ cạnh ciphertext vô hiệu hóa toàn bộ lớp bảo vệ của mã hóa."
+        correctAnswerId: A
+      - index: 3
+        question: "Envelope encryption thường hoạt động theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa ciphertext bằng nhiều password do người dùng chọn."
+            explanation: "Envelope encryption dùng phân cấp khóa DEK/KEK quản lý bằng hệ thống/KMS chứ không lặp mã hóa bằng nhiều mật khẩu người dùng."
+          - id: B
+            answer: "Dùng một master key trực tiếp mã hóa mọi byte của mọi file."
+            explanation: "Gửi toàn bộ dữ liệu lớn qua mạng tới KMS để master key mã hóa trực tiếp vừa chậm vừa chạm giới hạn kích thước payload và làm lộ dữ liệu trên đường gọi."
+          - id: C
+            answer: "Lưu DEK plaintext trong metadata và mã hóa master key riêng."
+            explanation: "Lưu DEK dạng rõ trong metadata khiến bất kỳ ai đọc được metadata đều giải mã được dữ liệu mà không cần KMS."
+          - id: D
+            answer: "Dùng DEK mã hóa dữ liệu; KEK bọc DEK để bảo vệ khóa."
+            explanation: "Dữ liệu được mã hóa cục bộ bằng Data Encryption Key (DEK) tốc độ cao, còn Key Encryption Key (KEK) nằm trong KMS/HSM bọc lại DEK để lưu kèm bản ghi mà không cần xuất KEK ra ngoài."
+        correctAnswerId: D
+      - index: 4
+        question: "Ciphertext cần lưu thông tin nào để hỗ trợ key rotation và giải mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Plaintext gốc để đối chiếu khi giải mã thất bại."
+            explanation: "Lưu plaintext gốc cạnh ciphertext làm mất hoàn toàn ý nghĩa của việc mã hóa."
+          - id: B
+            answer: "Mật khẩu người dùng đã dùng lúc tạo bản ghi."
+            explanation: "Tuyệt đối không lưu mật khẩu người dùng trong metadata của ciphertext."
+          - id: C
+            answer: "Key ID/version cùng nonce, IV và tag cần thiết."
+            explanation: "Lưu key_id/key_version (kèm encrypted DEK nếu dùng envelope encryption), nonce/IV và authentication tag giúp bên giải mã xác định đúng phiên bản khóa và thông số để giải mã thành công sau nhiều lần xoay vòng khóa."
+          - id: D
+            answer: "Danh sách mọi khóa bí mật hiện có trong KMS."
+            explanation: "Ciphertext chỉ cần định danh key version đã mã hóa nó chứ không bao giờ được chứa khóa bí mật."
+        correctAnswerId: C
+      - index: 5
+        question: "Chiến lược rotation khóa mã hóa dữ liệu đang lưu phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa key cũ ngay khi tạo key mới, không cần xét ciphertext cũ."
+            explanation: "Xóa ngay key cũ khi dữ liệu cũ chưa được mã hóa lại sẽ làm mất vĩnh viễn khả năng giải mã dữ liệu đó."
+          - id: B
+            answer: "Dùng key mới để giải mã mọi ciphertext đã tạo bằng key cũ."
+            explanation: "Khóa mới không giải mã được ciphertext đã mã hóa bằng khóa cũ trừ khi dữ liệu hoặc wrapped DEK đã được chuyển đổi sang khóa mới."
+          - id: C
+            answer: "Giữ nguyên key cũ mãi mãi để không phải migrate dữ liệu."
+            explanation: "Không bao giờ xoay vòng khóa làm tăng lượng dữ liệu bị ảnh hưởng nếu khóa bị lộ và không đáp ứng yêu cầu tuân thủ bảo mật."
+          - id: D
+            answer: "Giữ khả năng đọc key version cũ và chuyển đổi có kế hoạch."
+            explanation: "Khi xoay vòng, hệ thống dùng key version mới cho bản ghi mới, vẫn giữ key cũ ở trạng thái chỉ giải mã (decrypt-only) cho dữ liệu cũ và chạy quy trình re-encrypt/re-wrap theo lô có kiểm soát."
+        correctAnswerId: D
+      - index: 6
+        question: "Vì sao nên tách khóa mã hóa dữ liệu khỏi khóa dùng cho mục đích khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để mọi thuật toán dùng cùng một key có định dạng thống nhất."
+            explanation: "Các thuật toán khác nhau (như AES-GCM, HMAC, RSA) yêu cầu định dạng và cơ chế sử dụng khóa hoàn toàn khác nhau."
+          - id: B
+            answer: "Để giới hạn ảnh hưởng khi key bị lộ hoặc dùng sai mục đích."
+            explanation: "Tách biệt khóa theo mục đích (key separation) tuân thủ nguyên tắc cô lập rủi ro: tránh tấn công tương tác giữa các thuật toán khác nhau trên cùng khóa và hạn chế blast radius khi một khóa bị thu hồi hoặc lộ."
+          - id: C
+            answer: "Để có thể công khai key mã hóa mà không cần xác thực người nhận."
+            explanation: "Khóa mã hóa đối xứng và khóa ký bí mật vẫn phải giữ bí mật tuyệt đối dù được tách riêng theo mục đích."
+          - id: D
+            answer: "Để bỏ qua metadata key version khi dữ liệu được lưu trữ."
+            explanation: "Tách khóa theo mục đích vẫn cần lưu metadata key version để phục vụ rotation và giải mã chính xác."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Lỗi mật mã phổ biến, oracle và kiểm soát thuật toán"
+    questions:
+      - index: 0
+        question: "Mã hóa xác định (deterministic encryption) có thể làm lộ thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Private key của hệ thống sau một lần quan sát ciphertext."
+            explanation: "Mã hóa xác định vẫn dùng thuật toán khối an toàn nên không trực tiếp làm lộ khóa bí mật chỉ qua một bản mã."
+          - id: B
+            answer: "Nonce ngẫu nhiên của mọi message được tạo trong tương lai."
+            explanation: "Mã hóa xác định thường không dùng nonce ngẫu nhiên cho từng thông điệp (hoặc dùng nonce dẫn xuất tất định từ plaintext), chứ không làm lộ nonce ngẫu nhiên tương lai."
+          - id: C
+            answer: "Quan hệ bằng nhau và tần suất lặp của các plaintext."
+            explanation: "Vì cùng một plaintext với cùng khóa luôn cho ra đúng một ciphertext, kẻ quan sát có thể nhận ra hai bản ghi có giá trị giống nhau và phân tích tần suất để suy đoán dữ liệu có miền giá trị hẹp."
+          - id: D
+            answer: "Nội dung đầy đủ của plaintext trong mọi trường hợp."
+            explanation: "Nếu plaintext có entropy cao và không trùng lặp, mã hóa xác định không tự động làm lộ ngay toàn bộ nội dung chữ rõ trong mọi trường hợp."
+        correctAnswerId: C
+      - index: 1
+        question: "Một hệ thống dùng AES-CBC kèm HMAC. Điều gì cần tránh khi xác minh dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một IV riêng cho mỗi lần mã hóa theo hợp đồng."
+            explanation: "Dùng một IV ngẫu nhiên riêng cho mỗi lần mã hóa là yêu cầu bắt buộc và đúng đắn của AES-CBC."
+          - id: B
+            answer: "Trả lỗi khác nhau cho padding sai và MAC không hợp lệ."
+            explanation: "Phân biệt lỗi padding sai với lỗi MAC tạo ra padding oracle hoặc làm lộ trạng thái kiểm tra từng bước, giúp kẻ tấn công giải mã từng byte ciphertext mà không cần biết khóa."
+          - id: C
+            answer: "Xác minh MAC trước khi giải mã ciphertext."
+            explanation: "Xác minh MAC trước khi giải mã (Encrypt-then-MAC) là cách triển khai an toàn cần thực hiện để tránh padding oracle."
+          - id: D
+            answer: "Tách khóa MAC khỏi khóa mã hóa bằng KDF phù hợp."
+            explanation: "Dùng KDF tách hai khóa độc lập cho mã hóa và HMAC là thực hành tốt cần duy trì."
+        correctAnswerId: B
+      - index: 2
+        question: "Rút ngắn authentication tag của AEAD quá mức có tác động gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng xác suất giả mạo tag và giảm mức bảo vệ toàn vẹn."
+            explanation: "Tag dài t bit chỉ có không gian 2^t giá trị; rút ngắn tag quá mức (ví dụ xuống 32 bit) khiến kẻ tấn công có thể thử đoán ngẫu nhiên tag hợp lệ và trong AES-GCM còn làm yếu lớp bảo vệ khóa GHASH."
+          - id: B
+            answer: "Làm ciphertext dài hơn nhưng giữ nguyên khả năng xác thực."
+            explanation: "Rút ngắn tag làm gói dữ liệu ngắn đi và trực tiếp làm suy giảm độ an toàn xác thực."
+          - id: C
+            answer: "Làm nonce trở thành duy nhất dù ứng dụng có tái sử dụng."
+            explanation: "Độ dài tag không có bất kỳ tác dụng nào đối với tính duy nhất của nonce."
+          - id: D
+            answer: "Chuyển thuật toán AEAD thành mã hóa bất đối xứng."
+            explanation: "Thay đổi độ dài tag không làm thay đổi bản chất đối xứng của thuật toán AEAD."
+        correctAnswerId: A
+      - index: 3
+        question: "Lỗi giải mã nên được phản hồi ra bên ngoài thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng lỗi tổng quát, tránh tiết lộ padding hay tag sai."
+            explanation: "Trả về mã và thông báo lỗi tổng quát đồng nhất (cùng xử lý thời gian tương đương) giúp ngăn kẻ tấn công lợi dụng thông báo chi tiết làm decryption/padding oracle để dò dữ liệu."
+          - id: B
+            answer: "Trả khác biệt chi tiết giữa padding sai và tag không hợp lệ."
+            explanation: "Tiết lộ chi tiết nguyên nhân thất bại ở tầng mật mã giúp kẻ tấn công thu thập tín hiệu cho tấn công oracle."
+          - id: C
+            answer: "Trả plaintext một phần để client xác định vị trí lỗi."
+            explanation: "Không bao giờ được trả bất kỳ phần plaintext nào khi xác thực giải mã thất bại."
+          - id: D
+            answer: "Ghi key material vào response để hỗ trợ debug."
+            explanation: "Trả thông tin khóa ra phản hồi làm lộ hoàn toàn khóa bí mật cho kẻ tấn công."
+        correctAnswerId: A
+      - index: 4
+        question: "Ứng dụng nhận tên thuật toán từ request header. Cách chọn thuật toán an toàn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận mọi thuật toán client khai báo để tăng tương thích."
+            explanation: "Tin tưởng tên thuật toán do client gửi dễ dẫn đến tấn công hạ cấp (downgrade) sang thuật toán yếu, thuật toán null hoặc nhầm lẫn khóa."
+          - id: B
+            answer: "Thử lần lượt các thuật toán cũ cho tới khi giải mã được."
+            explanation: "Thử lại các thuật toán yếu tự động làm tăng bề mặt tấn công hạ cấp và ảnh hưởng hiệu năng."
+          - id: C
+            answer: "Dùng thuật toán yếu hơn nếu ciphertext không giải mã được."
+            explanation: "Fallback về thuật toán yếu khi thất bại cho phép kẻ tấn công ép hệ thống sử dụng chuẩn lỗi thời."
+          - id: D
+            answer: "Chọn từ allowlist do server cấu hình và gắn với key policy."
+            explanation: "Server phải kiểm tra tên thuật toán nằm trong danh sách cho phép (allowlist) an toàn và đối chiếu đúng với loại khóa/policy gắn với key_id đó."
+        correctAnswerId: D
+      - index: 5
+        question: "TLS bảo vệ dữ liệu truyền tải. Vì sao client vẫn cần xác minh certificate hostname?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để client có thể bỏ qua kiểm tra certificate chain."
+            explanation: "Client phải kiểm tra cả chuỗi tin cậy (certificate chain) lẫn khớp hostname (SAN); thiếu một trong hai đều mất an toàn."
+          - id: B
+            answer: "Để server tự chọn thuật toán mã hóa theo hostname gửi lên."
+            explanation: "Lựa chọn cipher suite do quá trình TLS handshake thỏa thuận và SNI chỉ gợi ý chứng chỉ tương ứng, không phải lý do client kiểm tra hostname."
+          - id: C
+            answer: "Để xác nhận endpoint đang kết nối đúng danh tính mong đợi."
+            explanation: "Nếu không kiểm tra hostname trong chứng chỉ khớp với tên miền đích, kẻ tấn công trung gian (MitM) có thể dùng bất kỳ chứng chỉ hợp lệ nào do CA cấp cho một tên miền khác để giả mạo server."
+          - id: D
+            answer: "Để biến TLS thành cơ chế phân quyền cho từng object."
+            explanation: "Xác minh hostname trong TLS xác thực danh tính máy chủ đầu cuối, không phải phân quyền đối tượng ứng dụng."
+        correctAnswerId: C
+      - index: 6
+        question: "TLS được kết thúc tại load balancer. Dữ liệu từ đó tới backend cần được xem xét thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn an toàn vì request đã đi qua một kết nối TLS trước đó."
+            explanation: "Sau khi TLS termination tại load balancer, dữ liệu trở thành plaintext nếu chặng tới backend không được mã hóa tiếp."
+          - id: B
+            answer: "Có thể chuyển plaintext vì mạng nội bộ mặc định tin cậy."
+            explanation: "Trong kiến trúc hiện đại (nhất là cloud/Kubernetes đa dịch vụ), mạng nội bộ vẫn có thể bị nghe lén hoặc tấn công ngang hàng nếu bị xâm nhập một workload."
+          - id: C
+            answer: "Cần bảo vệ hop nội bộ theo threat model và trust boundary."
+            explanation: "Cần đánh giá ranh giới tin cậy từ load balancer đến backend; với dữ liệu nhạy cảm hoặc môi trường chia sẻ, nên tái mã hóa bằng TLS/mTLS cho hop nội bộ."
+          - id: D
+            answer: "Không cần xác thực backend nếu load balancer có certificate hợp lệ."
+            explanation: "Chứng chỉ của load balancer xác thực với client bên ngoài chứ không chứng minh danh tính backend đối với load balancer."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Vận hành backup, logging, crypto agility và kiểm thử"
+    questions:
+      - index: 0
+        question: "Backup chứa ciphertext nhưng không có key version hoặc đường truy cập KMS khả dụng. Rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Backup tự giải mã được vì ciphertext chứa thông tin khóa đầy đủ."
+            explanation: "Ciphertext không bao giờ chứa khóa giải mã rõ, nên không thể tự giải mã khi thiếu KMS hoặc khóa."
+          - id: B
+            answer: "Không thể khôi phục plaintext dù các file backup còn nguyên."
+            explanation: "Nếu mất khóa cũ, thiếu key version hoặc dịch vụ KMS/backup khóa không sẵn sàng khi khôi phục thảm họa (DR), toàn bộ bản sao lưu mã hóa sẽ trở nên không thể đọc được (crypto-shredding ngoài ý muốn)."
+          - id: C
+            answer: "KMS tự tái tạo key cũ từ checksum của backup."
+            explanation: "Checksum chỉ kiểm tra toàn vẹn tệp tin, không chứa bất kỳ thông tin nào để khôi phục khóa mật mã."
+          - id: D
+            answer: "Ciphertext tự chuyển sang key mới khi backup được restore."
+            explanation: "Không thể chuyển sang key mới nếu không giải mã được bằng key cũ trước đó."
+        correctAnswerId: B
+      - index: 1
+        question: "Vì sao không nên ghi plaintext hoặc key vào log khi lỗi mã hóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Log không thể được lưu trữ bền vững trên hệ thống tập trung."
+            explanation: "Hệ thống log tập trung lưu trữ rất bền vững và sao chép rộng rãi, đó chính là lý do khiến dữ liệu nhạy cảm bị lưu trữ kéo dài ngoài tầm kiểm soát."
+          - id: B
+            answer: "Log làm thay đổi ciphertext đã được lưu trong database."
+            explanation: "Ghi log không làm biến đổi ciphertext trong database."
+          - id: C
+            answer: "Log khiến nonce của AEAD tự động bị tái sử dụng."
+            explanation: "Việc ghi log không tác động đến cơ chế sinh nonce của thuật toán."
+          - id: D
+            answer: "Log mở rộng bề mặt lộ dữ liệu và bí mật vận hành."
+            explanation: "Kho log thường được nhiều người và công cụ giám sát truy cập với vòng đời lưu giữ dài, nên ghi plaintext hoặc key khi debug lỗi sẽ làm rò rỉ trực tiếp dữ liệu mật và khóa bí mật."
+        correctAnswerId: D
+      - index: 2
+        question: "Crypto agility giúp tổ chức xử lý thay đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một thuật toán cố định để mọi client tương thích mãi mãi."
+            explanation: "Gắn cứng vào một thuật toán duy nhất khiến hệ thống không thể phản ứng nhanh khi thuật toán đó bị phát hiện lỗ hổng hoặc lỗi thời."
+          - id: B
+            answer: "Chuyển thuật toán và key version có kiểm soát khi tiêu chuẩn đổi."
+            explanation: "Crypto agility thiết kế lớp trừu tượng và metadata phiên bản rõ ràng để tổ chức có thể nâng cấp thuật toán, độ dài khóa hoặc xoay vòng khóa nhanh chóng mà không làm gián đoạn dữ liệu cũ."
+          - id: C
+            answer: "Bỏ metadata phiên bản vì KMS luôn chọn đúng key tự động."
+            explanation: "Crypto agility đòi hỏi phải lưu metadata thuật toán và key version rõ ràng để phân biệt dữ liệu mã hóa ở các thế hệ khác nhau."
+          - id: D
+            answer: "Tắt thuật toán mới cho tới khi mọi dữ liệu được giải mã."
+            explanation: "Hệ thống cần hỗ trợ song song đọc dữ liệu cũ và mã hóa mới bằng thuật toán mới để chuyển đổi dần không gián đoạn."
+        correctAnswerId: B
+      - index: 3
+        question: "Kiểm thử triển khai AEAD nên bao gồm trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa ciphertext, nonce hoặc tag và xác nhận giải mã thất bại."
+            explanation: "Ngoài kiểm thử luồng thành công (round-trip), bắt buộc phải có negative test thay đổi từng byte ở ciphertext, nonce, authentication tag và AAD để chắc chắn hàm giải mã từ chối triệt để."
+          - id: B
+            answer: "Chỉ kiểm tra ciphertext giải mã đúng với plaintext ban đầu."
+            explanation: "Chỉ test trường hợp đúng (happy path) không phát hiện được lỗi quên kiểm tra authentication tag hoặc xử lý sai AAD."
+          - id: C
+            answer: "Chỉ đo tốc độ mã hóa trên một payload không đổi."
+            explanation: "Đo hiệu năng không kiểm chứng được tính đúng đắn bảo mật của xác thực toàn vẹn hay quản lý nonce."
+          - id: D
+            answer: "Bỏ qua thử nghiệm nonce reuse vì thư viện tự quản lý mọi trường hợp."
+            explanation: "Nhiều thư viện vẫn nhận nonce làm tham số từ ứng dụng, nên đội phát triển vẫn phải kiểm tra và đảm bảo cơ chế sinh/lưu nonce không bị trùng lặp."
+        correctAnswerId: A

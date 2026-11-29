@@ -1,0 +1,498 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Điểm vào tập trung, Độ ưu tiên Route, Phiên bản API và Phương thức HTTP"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng thương mại điện tử có web, mobile và đối tác cùng gọi nhiều microservice; mỗi client đang giữ riêng danh sách địa chỉ backend, nên sau khi dịch vụ đơn hàng đổi địa chỉ thì chỉ một số client gửi request thành công."
+        resolve: "Đặt một **API Gateway làm điểm vào duy nhất (single entry point)** với tên miền ổn định (`api.company.com`) cho toàn bộ web, mobile và đối tác; ánh xạ các route logic (`/orders/**`, `/payments/**`) tại gateway tới địa chỉ nội bộ động lấy từ Service Discovery/Kubernetes DNS của từng microservice, đồng thời cấu hình client chỉ trỏ về endpoint gateway và cắt hoàn toàn kết nối trực tiếp vào địa chỉ backend nội bộ để mọi thay đổi hạ tầng phía sau đều trong suốt với mọi client."
+        knowledge: "API Gateway đóng vai trò lớp trừu tượng hóa cấu trúc liên kết mạng (topology abstraction) giữa client và hệ sinh thái microservice: client chỉ phụ thuộc vào hợp đồng route công khai tại gateway thay vì phải cập nhật đồng loạt mỗi khi dịch vụ nội bộ đổi IP, cổng hoặc tách microservice mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway định tuyến tiền tố /api/orders sang dịch vụ đơn hàng và /api/orders/history sang dịch vụ lịch sử; sau khi thêm route mới, request lịch sử đôi lúc đi vào dịch vụ đơn hàng vì thứ tự và độ ưu tiên quy tắc khớp đường dẫn."
+        resolve: "Kiểm tra luật ưu tiên khớp đường dẫn (route precedence / longest-prefix match) của API Gateway đang dùng: đặt route cụ thể hơn (`/api/orders/history` hoặc `/api/orders/history/**`) có độ ưu tiên cao hơn hoặc xếp **trước** route tổng quát (`/api/orders/**`) nếu gateway khớp theo thứ tự khai báo (order-based như một số cấu hình Spring Cloud Gateway / Express / Regex), hoặc cấu hình tường minh thuộc tính `priority`/`exact` match thay vì phụ thuộc ngẫu nhiên vào thứ tự nạp file cấu hình. Bổ sung unit/integration test kiểm tra route matching cho toàn bộ bảng định tuyến trong CI."
+        knowledge: "Tùy kiến trúc gateway, bộ định tuyến có thể đánh giá theo độ dài tiền tố dài nhất (longest prefix — như Nginx/Envoy), độ dài biểu thức chính quy, hoặc thứ tự ưu tiên/thứ tự khai báo (`order`); khi hai route chia sẻ tiền tố lồng nhau mà không đặt độ ưu tiên tường minh, request con dễ bị bắt nhầm bởi route cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API phiên bản cũ dùng /v1/customers còn phiên bản mới dùng /v2/customers; khi công bố bản mới qua gateway, một số request vẫn đi về backend cũ dù URL có tiền tố phiên bản mới."
+        resolve: "Kiểm tra đồng thời cả cấu hình route ở gateway lẫn tầng CDN/Ingress phía trước: đảm bảo route `/v2/customers/**` khớp chính xác, không bị một rule tổng quát hơn (như `/*/customers` hoặc `/v*` trỏ về upstream cũ) ghi đè, kiểm tra xem gateway có cắt nhầm tiền tố hoặc giữ cache cấu hình cũ ở một vài replica không (kiểm tra hash cấu hình đồng bộ trên tất cả gateway pod), và thêm test xác minh header `X-Upstream-Version` / trace route cho cả `/v1/` và `/v2/` ngay sau khi phát hành."
+        knowledge: "Quản lý vòng đời đa phiên bản API (API versioning) tại gateway đòi hỏi mỗi tiền tố phiên bản (`/v1/`, `/v2/`) phải có quy tắc khớp tách biệt hoàn toàn với upstream tương ứng và đồng bộ cấu hình nhất quán trên mọi node gateway cũng như proxy/CDN đứng trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống cho phép GET và POST trên cùng đường dẫn /orders nhưng chuyển hai phương thức đến backend khác nhau; request tạo đơn bị chuyển nhầm tới dịch vụ chỉ hỗ trợ đọc sau một lần thay đổi chính sách route."
+        resolve: "Khai báo điều kiện khớp **Method + Path** tách bạch rõ ràng trên từng route (`methods: [GET]` -> `order-read-service`, `methods: [POST]` -> `order-write-service`), tuyệt đối không tạo route thiếu thuộc tính `methods` (mặc định khớp mọi phương thức HTTP) có độ ưu tiên cao hơn đứng chắn phía trước; đồng thời đặt dịch vụ đọc ở chế độ chỉ đọc thực sự để chặn từ chối an toàn (`405 Method Not Allowed`) thay vì xử lý nhầm, và viết test tự động kiểm tra đủ cả cặp `(Method, Path)` sau mỗi lần sửa route."
+        knowledge: "Trong chuẩn cấu hình route của nhiều API Gateway, bỏ trống trường `methods` đồng nghĩa với khớp tất cả các phương thức (`GET`, `POST`, `PUT`, `DELETE`); nếu route rộng không ràng buộc phương thức bị xếp ưu tiên cao hơn khi cập nhật chính sách, toàn bộ lưu lượng ghi `POST` sẽ bị hút nhầm về backend đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Định tuyến theo Host, Chuẩn hóa dấu gạch chéo, Tiền tố và Mã hóa URL"
+    cases:
+      - index: 0
+        situation: "Nền tảng dùng cùng địa chỉ gateway cho nhiều tenant dựa vào tên miền; request của khách hàng doanh nghiệp A đôi lúc bị định tuyến sang môi trường của doanh nghiệp B khi cấu hình host matching được cập nhật."
+        resolve: "Siết chặt quy tắc **Host-header matching** tại gateway: dùng khớp chính xác tên miền (`tenant-a.example.com`) thay cho wildcard rộng (`*.example.com`) có nguy cơ nuốt nhầm khi thay đổi thứ tự cấu hình, bảo đảm mỗi hostname chỉ xuất hiện ở đúng một route không chồng lấn, tắt route fallback mặc định trỏ vào một môi trường doanh nghiệp cụ thể (fallback chỉ được trả `404`/`421 Misdirected Request`), và bổ sung bước kiểm tra xung đột cấu hình host trong CI trước khi reload gateway; ở backend cũng cần kiểm chứng lại `Host`/chứng chỉ nội bộ để bảo vệ hai lớp."
+        knowledge: "Định tuyến dựa trên header `Host` dễ xảy ra định tuyến chéo (cross-tenant misrouting) nếu cấu hình wildcard, regex lỏng lẻo hoặc có route mặc định không khớp host rơi nhầm về một tenant cụ thể; đối với hệ thống đa thuê bao, quy tắc host matching phải tường minh, duy nhất và không fallback về dữ liệu khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint nhận cả đường dẫn thường và đường dẫn có dấu gạch chéo cuối; khi chuyển qua gateway mới, một số client nhận 404 chỉ vì cách chuẩn hóa đường dẫn khác với backend."
+        resolve: "Kiểm tra hành vi xử lý `trailing slash` của gateway mới so với gateway cũ và framework backend: cấu hình đồng nhất quy tắc khớp ở gateway để chấp nhận cả `/items` và `/items/` (hoặc cấu hình `merge_slashes` / chuẩn hóa path không tự động redirect 301 làm mất body `POST` hoặc đổi `POST` thành `GET`), đồng thời bảo đảm backend cũng cấu hình khớp nhất quán (tránh strict trailing slash mismatch) và chạy bộ test hợp đồng cho cả hai dạng URL trước khi chuyển tải."
+        knowledge: "Các gateway và web framework có mặc định khác nhau về dấu gạch chéo cuối (`/users` vs `/users/`): có nền tảng coi hai đường dẫn là một, có nền tảng xem là hai route khác nhau hoặc trả về `301/308` redirect (gây lỗi cho các API `POST`/`PUT` hoặc client không tự theo dõi redirect)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Gateway loại bỏ tiền tố /public trước khi chuyển tiếp request, nhưng backend lại mong nhận đầy đủ /public; sau phát hành, nhiều endpoint tạo và tra cứu trả 404 dù kiểm thử gọi thẳng backend vẫn đạt."
+        resolve: "Thống nhất rõ hợp đồng **path rewrite / strip-prefix** giữa cấu hình route gateway và context path của backend: tắt tính năng `strip_path: true` (hoặc bỏ filter `StripPrefix=1` / `RewritePath`) trên route chuyển vào backend mong nhận `/public`, hoặc cập nhật lại route prefix của backend cho khớp với đường dẫn đã cắt ở gateway; đồng thời bổ sung bài kiểm thử đầu-cuối (end-to-end smoke test) đi **xuyên qua gateway** vào pipeline phát hành thay vì chỉ test gọi trực tiếp tới backend."
+        knowledge: "Tùy chọn `strip_path` / `StripPrefix` ở gateway làm thay đổi URI thực tế trước khi gửi sang upstream; nếu chỉ chạy kiểm thử tích hợp gọi thẳng vào cổng backend nội bộ thì lỗi lệch đường dẫn giữa gateway và backend sẽ không bao giờ bị phát hiện trước khi lên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đối tác gửi đường dẫn chứa ký tự được mã hóa phần trăm; gateway và backend giải mã hoặc chuẩn hóa URL theo cách khác nhau, dẫn đến kết quả định tuyến không nhất quán với kiểm tra quyền truy cập."
+        resolve: "Bật chuẩn hóa URL nghiêm ngặt ngay tại lớp gateway trước khi chạy mọi bộ lọc bảo mật và định tuyến (như chuẩn hóa `../`, giải mã `%2e%2e`, chặn ký tự `%00` / double-encoding `%252e`, từ chối request có đường dẫn dị thường với `400 Bad Request` theo RFC 3986), giữ nguyên trạng thái đã chuẩn hóa nhất quán khi chuyển tiếp sang backend (tắt re-encode/decode không đồng bộ ở tầng proxy), và **không bao giờ dựa vào regex thô trên đường dẫn chưa chuẩn hóa ở gateway để quyết định cho phép truy cập (RBAC/allowlist)** mà phải kiểm tra lại quyền ngay tại backend theo đúng dữ liệu cuối cùng nó giải mã."
+        knowledge: "Sự khác biệt khi giải mã phần trăm (`%2F`, `%2e%2e`, double-decoding) giữa proxy/gateway và backend là lỗ hổng kinh điển **Path Confusion / Authorization Bypass**: gateway thấy đường dẫn khớp rule công khai nên cho qua, còn backend giải mã lần nữa và định tuyến vào endpoint quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Biến đổi Request, Header, Client IP và Chính sách CORS"
+    cases:
+      - index: 0
+        situation: "Gateway thêm tham số ngôn ngữ mặc định vào request tìm kiếm, nhưng khi client đã có tham số ngôn ngữ, backend nhận hai giá trị và trả kết quả khác giữa ứng dụng web và mobile."
+        resolve: "Sửa quy tắc biến đổi query parameter ở gateway sang cơ chế **thêm có điều kiện (append if absent / set default only when missing)** thay vì nối thẳng `?lang=vi` hoặc `&lang=vi` vô điều kiện; đồng thời chuẩn hóa ở tầng backend kiểm tra không cho phép trùng lặp tham số `lang` không hợp lệ và áp dụng thứ tự ưu tiên rõ ràng trong lúc chờ triển khai sửa đồng bộ cấu hình gateway."
+        knowledge: "Giao thức HTTP cho phép cùng một tên query parameter xuất hiện nhiều lần (`?lang=en&lang=vi`), nhưng các framework backend xử lý mảng tham số trùng lặp khác nhau (lấy phần tử đầu, phần tử cuối, hoặc nối chuỗi `en,vi`), gây sai lệch hành vi giữa các client nếu gateway chèn tham số mặc định theo kiểu nối thêm vô điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm chuyển đổi tên header phiên bản API ở gateway; một phần request bị mất giá trị định tuyến khi header gốc có cách viết chữ hoa khác nhau."
+        resolve: "Cấu hình bộ đọc/biến đổi header ở gateway ở chế độ **không phân biệt hoa thường (case-insensitive header matching)** theo chuẩn HTTP (tuyệt đối không dùng phép so sánh khóa map phân biệt hoa thường trong script/plugin Lua, JS hay regex thủ công); chuẩn hóa tên header nội bộ về dạng chữ thường toàn bộ khi dùng HTTP/2 hoặc gRPC vì HTTP/2 bắt buộc tên header phải viết thường."
+        knowledge: "Đặc tả HTTP/1.1 (RFC 9110) quy định tên header **không phân biệt hoa thường**, trong khi HTTP/2 bắt buộc chuyển toàn bộ tên header sang **chữ thường**; các plugin viết tay ở gateway nếu tra cứu từ điển phân biệt hoa thường (như `headers['X-Api-Version']`) sẽ đánh rơi giá trị khi proxy phía trước chuyển sang HTTP/2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ báo cáo cần IP gốc của client để kiểm toán, nhưng sau khi đi qua cân bằng tải và gateway, log backend chỉ hiển thị IP của proxy và việc đọc X-Forwarded-For chưa có quy tắc nguồn tin cậy."
+        resolve: "Khai báo danh sách **trusted proxies (dải CIDR của Load Balancer và API Gateway)** ngay trên gateway và backend: gateway chỉ tin cậy và đọc chuỗi `X-Forwarded-For` / `Forwarded` / `PROXY protocol` do đúng LB tin cậy đứng ngay trước nó gửi tới, ghi nối tiếp hoặc thiết lập một header chuẩn xác thực (như `X-Real-IP` được trích từ phần tử tin cậy cuối cùng trong chuỗi `X-Forwarded-For` đi ngược từ phải sang trái bỏ qua các trusted proxy), và cấu hình log/middleware của backend đọc đúng IP client từ quy tắc trusted proxy này thay vì `remote_addr` thô."
+        knowledge: "Mỗi lớp reverse proxy trên đường truyền chỉ nhìn thấy kết nối TCP trực tiếp từ hop đứng ngay trước nó (`remote_addr` là IP của LB/gateway); `X-Forwarded-For` là một danh sách tích lũy các IP mà phần tử đáng tin cậy phải được bóc tách từ phải sang trái dựa trên danh sách **trusted proxy CIDRs** chứ không lấy mù phần tử đầu tiên bên trái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Gateway nhận request từ nhiều lớp proxy; một client tự gửi header X-Forwarded-For giả làm IP nội bộ và chính sách giới hạn truy cập theo dải IP cho kết quả sai."
+        resolve: "Không bao giờ lấy phần tử đầu tiên (trái nhất) của `X-Forwarded-For` để kiểm tra IP allowlist/blocklist; cấu hình gateway **xóa bỏ hoặc ghi đè hoàn toàn các header `X-Forwarded-For` / `X-Real-IP` không xuất phát từ trusted edge proxy** (tại điểm biên ngoài cùng tiếp nhận kết nối trực tiếp từ Internet, luôn loại bỏ `X-Forwarded-For` của client và thay bằng đúng `remote_addr` TCP thực tế), và các lớp proxy phía sau chỉ được phép bóc IP client bằng cách loại bỏ đúng số hop trusted proxy đứng sau nó tính từ phải sang trái."
+        knowledge: "Vì client có thể chèn bất kỳ chuỗi `X-Forwarded-For: 10.0.0.1` nào vào HTTP header gửi từ Internet, mọi lớp proxy sau đó chỉ nối thêm IP mới vào bên phải danh sách; do đó **phần tử bên trái có thể bị client giả mạo hoàn toàn**, chỉ các IP được thêm bởi các trusted proxy ở phía bên phải mới phản ánh đúng nguồn kết nối thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng web gọi API từ miền khác; các request GET hoạt động nhưng request có Authorization header bị trình duyệt chặn từ bước preflight OPTIONS sau khi gateway đổi cấu hình CORS."
+        resolve: "Cập nhật chính sách CORS trên gateway để: (1) cho phép phương thức `OPTIONS` đi qua **không bị chặn bởi plugin xác thực JWT/API Key** (vì trình duyệt không gửi `Authorization` trong request preflight `OPTIONS`); (2) liệt kê tường minh `Authorization` (và các custom header khác) vào `Access-Control-Allow-Headers` cùng các phương thức vào `Access-Control-Allow-Methods`; (3) cấu hình `Access-Control-Max-Age` hợp lý để giảm tần suất gửi preflight và tránh xử lý CORS trùng lặp ở cả gateway lẫn backend gây nhân đôi header."
+        knowledge: "Request có header không đơn giản như `Authorization` kích hoạt trình duyệt gửi trước một **CORS preflight `OPTIONS`** không mang thông tin xác thực; nếu gateway chạy lớp Auth trước lớp CORS hoặc thiếu `Authorization` trong `Access-Control-Allow-Headers`, bước preflight nhận lỗi `401`/`403` khiến trình duyệt chặn luôn request chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Gateway trả Access-Control-Allow-Origin dạng wildcard cho endpoint sử dụng cookie phiên đăng nhập; trình duyệt không cho ứng dụng đọc response dù backend đã xác thực request thành công."
+        resolve: "Bỏ giá trị wildcard `Access-Control-Allow-Origin: *` ở các endpoint có `credentials` (cookie hoặc client TLS): cấu hình gateway kiểm tra header `Origin` của request đối chiếu với một **danh sách trắng các tên miền frontend được phép (strict origin allowlist)**, nếu khớp thì phản chiếu đúng origin đó vào `Access-Control-Allow-Origin: https://app.company.com` kèm `Access-Control-Allow-Credentials: true` và thêm `Vary: Origin` để CDN/proxy không cache nhầm phản hồi CORS giữa các origin khác nhau."
+        knowledge: "Theo đặc tả bảo mật trình duyệt (Fetch Standard), khi request gửi kèm thông tin xác thực (`credentials: 'include'` / `withCredentials = true`), trình duyệt **nghiêm cấm** `Access-Control-Allow-Origin: *` và từ chối cho JavaScript đọc response nhằm ngăn bất kỳ trang web độc hại nào đọc dữ liệu người dùng đang đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giao thức WebSocket/gRPC, Payload lớn và Biến đổi Response"
+    cases:
+      - index: 0
+        situation: "Ứng dụng chat dùng WebSocket qua gateway; phiên kết nối được mở thành công trong môi trường thử nghiệm nhưng production thường bị ngắt khi thời gian không có tin nhắn vượt ngưỡng của proxy."
+        resolve: "Cấu hình đồng bộ cả hai phía cho kết nối dài hạn: (1) trên API Gateway và Load Balancer đứng trước, tăng riêng `read_timeout` / `idle_timeout` cho route WebSocket (hoặc hỗ trợ nâng cấp kết nối `Upgrade: websocket` với timeout phù hợp); (2) quan trọng hơn, bật cơ chế **WebSocket Ping/Pong heartbeat** định kỳ (ví dụ mỗi 20–30 giây) từ phía ứng dụng/server để giữ cho kết nối luôn có lưu lượng qua lại, tránh bị ngắt bởi các proxy trung gian, NAT hay firewall trên mạng Internet vốn có idle timeout ngắn hơn gateway."
+        knowledge: "WebSocket sau khi bắt tay HTTP `101 Switching Protocols` trở thành một kết nối TCP hai chiều dài hạn; các gateway và load balancer mặc định thường áp dụng `idle timeout` ngắn (30–60 giây) cho HTTP thông thường để giải phóng socket, nên kết nối không có dữ liệu qua lại sẽ bị đóng âm thầm nếu thiếu timeout riêng và cơ chế heartbeat Ping/Pong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ nội bộ dùng gRPC streaming qua cùng gateway HTTP; các request ngắn chạy được nhưng luồng truyền dữ liệu kéo dài thường kết thúc sớm do chính sách timeout chưa phù hợp."
+        resolve: "Tách cấu hình route/upstream riêng cho lưu lượng gRPC streaming trên gateway: bật đầy đủ **HTTP/2 đầu-cuối (end-to-end HTTP/2)** ở cả phía client-gateway và gateway-upstream (không hạ cấp về HTTP/1.1), vô hiệu hóa hoặc nới rộng **`request_timeout` / `max_stream_duration`** trên route streaming (chuyển sang kiểm soát bằng `idle_timeout` kết hợp gRPC keepalive `PING` frame hoặc giới hạn timeout ở mức từng message/stream deadline của gRPC), đồng thời tắt cơ chế đệm toàn bộ response/request (disable buffering) để các khung dữ liệu streaming đi xuyên suốt ngay lập tức."
+        knowledge: "gRPC streaming truyền nhiều message trên một HTTP/2 stream kéo dài; nếu gateway dùng chung chính sách `request_timeout` cố định 30–60 giây của REST API thông thường (hoặc ép buffering/hạ xuống HTTP/1.1), stream sẽ bị gateway chủ động cắt `DEADLINE_EXCEEDED`/`RST_STREAM` khi tổng thời gian kết nối vượt ngưỡng dù dữ liệu vẫn đang chảy đều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người dùng tải tệp video dung lượng lớn qua gateway; một số request bị trả 413 dù backend hỗ trợ kích thước tệp đó và nhóm vận hành chưa xác định giới hạn nằm ở lớp nào."
+        resolve: "Kiểm tra tuần tự mã lỗi `413 Content Too Large` (và log/header phản hồi) qua từng lớp trên đường truyền (CDN/WAF -> Load Balancer -> API Gateway -> Backend) để xác định chính xác lớp đang từ chối; nếu kích thước tệp nằm trong phạm vi thiết kế của gateway thì điều chỉnh `client_max_body_size` / max request size riêng cho đúng route upload video (giữ giới hạn nhỏ chặt chẽ cho các route JSON API còn lại). Tuy nhiên với video dung lượng lớn (hàng trăm MB đến GB), giải pháp kiến trúc chuẩn là chuyển sang **tải trực tiếp lên Object Storage (S3/GCS) qua Pre-signed URL** do backend/gateway cấp thay vì đẩy luồng tệp lớn xuyên qua API Gateway."
+        knowledge: "Mọi proxy biên đều đặt trần kích thước body mặc định (thường chỉ 1–10 MB) để chống tấn công làm cạn bộ nhớ/băng thông; đẩy luồng video nhiều GB xuyên qua API Gateway vừa vắt kiệt worker/socket của gateway vừa dễ chạm giới hạn tải của lớp biên, trong khi Pre-signed URL giảm tải gateway xuống gần bằng 0."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống tải tệp theo luồng nhưng gateway đệm toàn bộ body trước khi chuyển tiếp; khi nhiều người dùng tải lên cùng lúc, bộ nhớ gateway tăng mạnh và thời gian backend nhận byte đầu bị kéo dài."
+        resolve: "Tắt cơ chế **request body buffering** trên các route tải lên luồng lớn của gateway (ví dụ `proxy_request_buffering off` trên Nginx/Ingress hoặc bật chế độ streaming passthrough trên Envoy/Spring Cloud Gateway) để các chunk dữ liệu được chuyển thẳng xuống upstream ngay khi nhận được; đồng thời tránh gắn các plugin cần đọc toàn bộ body (như WAF body inspection cỡ lớn, body logging, HMAC ký trên toàn body hoặc JSON transformation) lên các route upload stream này vì các plugin đó bắt buộc gateway phải buffer toàn bộ payload vào RAM hoặc đĩa tạm."
+        knowledge: "Chế độ mặc định **request buffering** của nhiều gateway đọc trọn toàn bộ request body từ client chậm vào RAM/đĩa tạm trước khi mới mở kết nối đẩy nhanh sang backend để tối ưu cho backend đồng bộ; nhưng với upload kích thước lớn theo luồng, buffering làm tăng đột biến bộ nhớ/đĩa tạm gateway và tăng độ trễ Time-To-First-Byte ở backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Gateway chuẩn hóa response lỗi của các dịch vụ thành cùng một cấu trúc JSON; trong đợt sự cố, mã lỗi nghiệp vụ do backend trả về bị thay thế làm client không phân biệt được lỗi nhập liệu và lỗi hạ tầng."
+        resolve: "Phân tách rạch ròi quy tắc xử lý lỗi ở gateway: **chỉ tự tạo response lỗi chuẩn hóa đối với các lỗi do chính gateway sinh ra** (như `401` thiếu token, `429` vượt rate limit, `502`/`504` không kết nối được/timeout upstream) hoặc bổ sung nguồn lỗi qua header/trường `source: 'gateway' | 'upstream'`; đối với các phản hồi lỗi nghiệp vụ do backend trả về (`400`, `404`, `409`, `422` và `500` có body nghiệp vụ), cấu hình gateway **truyền nguyên trạng HTTP status code và payload lỗi chi tiết của backend** (hoặc chỉ bọc thêm `trace_id` mà giữ nguyên `error_code`/`validation_errors`) thay vì ghi đè bằng thông báo chung chung."
+        knowledge: "Ghi đè toàn bộ phản hồi 4xx/5xx từ backend bằng một mẫu lỗi chung ở gateway làm mất thông tin chẩn đoán chi tiết (như trường nào nhập sai, mã lỗi nghiệp vụ nào xảy ra), khiến client và đội trực không phân biệt được lỗi dữ liệu người dùng với lỗi kết nối hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng trả thông tin sản phẩm qua gateway có bước biến đổi response; khi thêm nhiều trường lớn vào payload, CPU gateway tăng và p95 tăng dù thời gian truy vấn ở backend không đổi."
+        resolve: "Loại bỏ các phép biến đổi/parse JSON nặng trên payload lớn ở tầng gateway (hoặc chuyển logic định hình/lọc trường response về chính dịch vụ backend hoặc lớp BFF chuyên trách); trên gateway chỉ giữ các thao tác biên nhẹ (chỉnh sửa header, nén gzip/brotli có ngưỡng kích thước hợp lý hoặc tắt biến đổi body cho danh sách lớn), đồng thời áp dụng phân trang chặt và lọc trường (`fields` projection) ở backend để thu gọn kích thước JSON trước khi đi qua gateway."
+        knowledge: "API Gateway được tối ưu để xử lý hàng chục nghìn request/giây với tác vụ mạng và định tuyến nhẹ; việc giải mã (deserialize), biến đổi cấu trúc và mã hóa lại (re-serialize) các payload JSON lớn ngay trong luồng xử lý của gateway tiêu tốn CPU và cấp phát bộ nhớ rất lớn, làm tăng trực tiếp độ trễ P95 của toàn bộ cụm gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xác thực JWT, Ranh giới phân quyền và Đường vào bắt buộc qua Gateway"
+    cases:
+      - index: 0
+        situation: "Client mang JWT hợp lệ nhưng vừa hết hạn ở thời điểm gateway kiểm tra; nhiều request nhận 401 vào thời điểm chuyển ngày vì đồng hồ giữa thiết bị, gateway và nhà phát hành token lệch nhau."
+        resolve: "Thực hiện đồng bộ thời gian NTP chuẩn trên tất cả các node gateway và nhà phát hành token (Identity Provider), đồng thời cấu hình tham số **clock skew tolerance (leeway)** nhỏ hợp lý (ví dụ 30–60 giây) trên bộ kiểm tra chữ ký/hạn `exp` và `nbf` của gateway để dung sai độ lệch đồng hồ nhỏ giữa các máy chủ; ở phía client mobile/web, không dựa vào đồng hồ thiết bị người dùng để tự đoán token còn hạn mà phải xử lý mã `401` kích hoạt cơ chế làm mới token (refresh token flow) tự động rồi thử lại request."
+        knowledge: "Các mốc `exp` (expiration) và `nbf` (not before) trong JWT được so sánh trực tiếp với đồng hồ hệ thống của node gateway lúc kiểm tra; độ lệch đồng hồ vài giây đến vài chục giây giữa IdP phát hành và gateway (hoặc client tự dùng giờ thiết bị bị sai lệch) sẽ gây ra lỗi `401 Unauthorized` giả dù token thực chất vừa được cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhà cung cấp danh tính xoay khóa ký JWT; một phần instance gateway tiếp tục giữ bộ khóa công khai cũ và từ chối token mới trong khi các instance khác vẫn xác thực thành công."
+        resolve: "Cấu hình gateway tự động lấy và làm mới bộ khóa công khai qua **JWKS endpoint (`/.well-known/jwks.json`)** kết hợp cơ chế **cache-miss reload theo `kid` (Key ID)**: ngoài TTL làm mới định kỳ (ví dụ mỗi 5–15 phút), khi gặp một JWT mang `kid` chưa có trong cache cục bộ, gateway phải tự động truy vấn lại JWKS endpoint ngay (có rate-limit bảo vệ chống DDoS `kid` giả) để nạp khóa mới tức thì; đồng thời quy chuẩn quy trình xoay khóa IdP theo hai bước (công bố khóa mới vào JWKS trước khi bắt đầu dùng khóa mới để ký token, và chỉ gỡ khóa cũ sau khi toàn bộ token cũ đã hết hạn)."
+        knowledge: "Không đồng bộ danh sách khóa JWKS qua `kid` cache-miss hoặc nhúng tĩnh khóa công khai vào file cấu hình gateway khiến các instance giữ cache cũ từ chối token hợp lệ ký bằng khóa mới cho tới khi hết TTL cache hoặc bị restart thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Gateway kiểm tra chữ ký token và cho phép mọi người dùng đã đăng nhập gọi API xóa đơn hàng; backend yêu cầu vai trò quản trị nhưng nhóm phát triển tưởng xác thực tại gateway đã đủ để bảo vệ thao tác."
+        resolve: "Phân định rõ trách nhiệm bảo mật theo nguyên tắc phòng thủ chiều sâu: gateway thực hiện **Authentication** (xác thực chữ ký/hạn token) và có thể kiểm tra **coarse-grained authorization** theo scope/role cơ bản ở đường biên (ví dụ chặn `DELETE /admin/**` nếu thiếu role admin), nhưng **backend microservice vẫn bắt buộc thực hiện fine-grained Authorization** kiểm tra cả vai trò (`ROLE_ADMIN`) lẫn quyền sở hữu tài nguyên cụ thể trước khi xóa đơn hàng; khắc phục ngay cấu hình kiểm tra quyền cho API xóa đơn ở cả gateway lẫn dịch vụ đơn hàng."
+        knowledge: "Xác thực (`Authentication` — chứng minh bạn là ai) không đồng nghĩa với phân quyền (`Authorization` — bạn được phép làm gì với tài nguyên nào); đẩy toàn bộ tin cậy vào bước kiểm tra token ở gateway tạo ra lỗ hổng nâng đặc quyền (Broken Object/Function Level Authorization) nếu backend không tự kiểm tra lại quyền nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một endpoint đăng nhập cần được truy cập công khai nhưng chính sách xác thực mặc định mới áp dụng cho toàn bộ nhóm route; người dùng chưa có token không thể lấy token lần đầu."
+        resolve: "Tách các endpoint công khai bắt buộc không có token (`POST /auth/login`, `POST /auth/refresh`, `POST /auth/register`, `/.well-known/**`, `/healthz`) ra thành nhóm route công khai riêng hoặc khai báo **ngoại lệ xác thực tường minh (auth bypass / allowlist theo exact path + method)** trên gateway thay vì áp plugin JWT toàn cục mù quáng; kiểm tra kỹ chính sách public route đó vẫn giữ các lớp bảo vệ biên khác (WAF, strict rate limiting chống brute-force mật khẩu theo IP/username) và bổ sung integration test kiểm tra đăng nhập không token trong CI."
+        knowledge: "Áp dụng chính sách `global auth plugin` trên toàn bộ gateway mà thiếu phân nhóm route public/protected hoặc viết regex ngoại lệ sai sẽ khóa chính luồng cấp phát token ban đầu; tuy nhiên các route public bỏ qua JWT vẫn phải được siết chặt rate limit hơn các route đã xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ nội bộ từng chỉ nhận request qua gateway, nhưng sau thay đổi mạng một endpoint backend có thể được gọi trực tiếp và bỏ qua giới hạn lưu lượng cũng như kiểm tra token ở gateway."
+        resolve: "Đóng ngay đường truy cập mạng công khai trực tiếp vào backend tại tường lửa/Security Group/Kubernetes NetworkPolicy để **mọi backend microservice chỉ chấp nhận kết nối TCP đến từ dải IP/namespace của API Gateway**; bổ sung lớp phòng vệ thứ hai ở tầng ứng dụng bằng **mTLS giữa gateway và backend** (backend chỉ tin chứng chỉ client của gateway) hoặc xác thực lại token nội bộ tại backend để ngay cả khi mạng nội bộ bị cấu hình sai, không một request nào đi vòng qua gateway (gateway bypass) có thể thực thi thành công."
+        knowledge: "Nếu bảo mật xác thực và rate limiting chỉ đặt tại API Gateway trong khi backend vẫn mở cổng mạng truy cập trực tiếp (hoặc không xác thực chứng chỉ/token của gateway), bất kỳ lỗi cấu hình tường lửa hay Ingress nào cũng cho phép kẻ tấn công gọi thẳng vào backend để vô hiệu hóa toàn bộ chính sách bảo vệ của gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Ánh xạ danh tính, mTLS, Bảo vệ Header nội bộ và Cô lập Tenant"
+    cases:
+      - index: 0
+        situation: "Gateway chấp nhận API key dành cho đối tác và gắn user-id mặc định vào request; backend phân quyền theo người dùng cuối và bắt đầu ghi nhận thao tác không đúng danh tính thực tế."
+        resolve: "Không ánh xạ mù một API Key tổ chức/đối tác thành một `user-id` cá nhân mặc định giả mạo; phân tách rõ hai loại chủ thể danh tính khi gateway chuyển tiếp sang backend bằng cặp header/claim tường minh (`X-Caller-Type: partner_app | end_user`, `X-Partner-Id`, `X-Client-Scopes` và chỉ gắn `X-User-Id` khi thực sự có phiên người dùng cuối qua OAuth2/JWT), đồng thời cập nhật backend phân quyền và ghi nhật ký kiểm toán đúng theo danh tính đối tác thay vì gán nhầm vào một tài khoản cá nhân."
+        knowledge: "API Key đại diện cho một ứng dụng hoặc đối tác (service/machine identity), khác bản chất với JWT đại diện cho người dùng cuối (human user identity); trộn lẫn hai mô hình bằng một `user-id` giả ở gateway làm sai lệch kiểm toán (audit trail) và dễ gây nâng quyền ngoài ý muốn trên backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống B2B sử dụng mTLS từ client tới gateway; sau đợt xoay chứng chỉ của đối tác, một số request bị ngắt ở bước bắt tay TLS trong khi backend không ghi nhận request nào."
+        resolve: "Kiểm tra nhật ký bắt tay TLS (TLS handshake error logs) trực tiếp trên API Gateway (vì mTLS kết thúc tại gateway nên backend sẽ không thấy request nào khi handshake thất bại): kiểm tra đối tác vừa xoay chứng chỉ mới có được ký bởi **Root/Intermediate CA nằm trong truststore của gateway** không, chuỗi chứng chỉ gửi lên có đủ intermediate certificate không, chứng chỉ mới có bị hết hạn hay thuộc tính `Subject/SAN/EKU (clientAuth)` thay đổi làm sai lệch bộ lọc danh tính ở gateway không, và thiết lập quy trình **dual-CA / staged truststore** (nạp sẵn CA/fingerprint chứng chỉ mới của đối tác vào gateway trước khi đối tác cắt chuyển) kèm cảnh báo chứng chỉ sắp hết hạn."
+        knowledge: "Trong kết nối **Mutual TLS (mTLS)** chấm dứt tại API Gateway, xác thực chứng chỉ client diễn ra ở tầng vận chuyển (TLS handshake) trước khi tạo request HTTP; mọi sai lệch về CA trust chain, thiếu chứng chỉ trung gian hoặc đổi DN/SAN sau rotation đều làm kết nối bị ngắt ngay tại gateway mà không bao giờ chạm tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Gateway xác thực JWT rồi chuyển tiếp các header định danh sang backend; một tuyến cấu hình thiếu bước loại bỏ header do client tự cung cấp, khiến backend có nguy cơ tin dữ liệu định danh chưa được gateway xác minh."
+        resolve: "Thiết lập chính sách bảo vệ toàn cục ở gateway: **luôn xóa sạch (strip/sanitize) tất cả các header định danh nội bộ (`X-User-Id`, `X-Roles`, `X-Tenant-Id`, `X-Internal-*`) đến từ client bên ngoài** trước khi chạy plugin xác thực, rồi chỉ ghi lại các header đó từ thông tin đã giải mã và kiểm chữ ký thành công từ JWT (kể cả trên các route public không bật JWT, cũng phải xóa sạch header nội bộ nếu client cố tình gửi kèm); tốt nhất chuyển tiếp định danh bằng một **internal signed JWT / HMAC header** để backend tự kiểm chứng chữ ký của gateway thay vì tin tuyệt đối header văn bản thuần."
+        knowledge: "Lỗi **Header Spoofing** xảy ra khi gateway chỉ gán đè header định danh trên route có auth nhưng quên xóa các header nội bộ do client gửi lên trên route không auth hoặc khi thiếu trường claim; backend tin vào header văn bản thuần sẽ bị đánh lừa chấp nhận danh tính giả mạo từ client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng nhiều tenant gắn tenant-id bằng header của client; gateway chỉ kiểm tra người dùng đã đăng nhập mà không kiểm tra quan hệ giữa tenant-id với token, làm xuất hiện request truy cập sai phạm vi dữ liệu."
+        resolve: "Không tin tưởng `X-Tenant-Id` do client tự truyền mà không kiểm chứng quan hệ sở hữu: (1) lý tưởng nhất là lấy `tenant_id` trực tiếp từ **claim đã ký bên trong JWT/token** của người dùng thay vì cho phép client gửi header chọn tenant tùy ý; (2) nếu một người dùng thuộc nhiều tổ chức và được phép chuyển ngữ cảnh qua header `X-Tenant-Id`, gateway (hoặc dịch vụ auth/backend) bắt buộc phải **đối chiếu `X-Tenant-Id` khớp với danh sách `allowed_tenants` trong token/session** trước khi chuyển tiếp request, và từ chối ngay với `403 Forbidden` nếu không thuộc phạm vi hợp lệ."
+        knowledge: "Kiểm tra token hợp lệ chỉ xác nhận người dùng thuộc hệ thống chứ không bảo vệ **ranh giới giữa các tenant (Cross-Tenant Isolation)**; cho phép client tùy ý đặt `X-Tenant-Id` mà không xác minh tư cách thành viên của người dùng đối với tenant đó tạo ra lỗ hổng IDOR/rò rỉ dữ liệu nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Rate Limiting: Khóa định danh, Burst và Bộ đếm phân tán"
+    cases:
+      - index: 0
+        situation: "Gateway giới hạn 100 request mỗi phút theo IP; hàng nghìn nhân viên ở một văn phòng cùng dùng địa chỉ NAT nên nhiều người bình thường nhận 429 dù mỗi người gửi rất ít request."
+        resolve: "Chuyển khóa đếm (rate-limit key) đối với các API đã đăng nhập từ **IP thuần túy** sang **định danh người dùng / phiên / API Key (`user_id` hoặc `sub` trong JWT)**, chỉ giữ giới hạn theo IP làm lớp bảo vệ thô ở mức cực cao cho endpoint chưa đăng nhập (login/public) hoặc kết hợp khóa kép (`IP + User-Agent`/subnet hợp lý hoặc whitelisting có kiểm soát cho dải IP doanh nghiệp đã ký hợp đồng nếu cần) để hàng nghìn nhân viên sau cùng một NAT văn phòng/mạng di động không bị đếm dồn vào một hạn mức 100 req/phút."
+        knowledge: "Trong mạng doanh nghiệp (NAT) hoặc mạng di động (CGNAT), hàng nghìn người dùng hợp lệ chia sẻ chung một địa chỉ IP công cộng; dùng IP làm khóa rate limit chính cho các API đã xác thực gây chặn nhầm hàng loạt người dùng bình thường (collateral damage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Chính sách rate limiting theo user-id áp dụng cho API tìm kiếm; khi client chưa đăng nhập, hàng loạt request bị gom vào cùng một khóa rỗng và người dùng mới bị chặn lẫn nhau."
+        resolve: "Xử lý rõ trường hợp khuyết khóa định danh (fallback key) trong cấu hình rate limit: nếu request đã xác thực (có `user_id`), dùng khóa `user:<user_id>`; nếu là khách chưa đăng nhập (`user_id` rỗng/`null`), **fallback sang khóa theo client IP (`ip:<client_ip>`) hoặc session ẩn danh** với hạn mức phù hợp thay vì gom toàn bộ khách vãng lai vào một bucket rỗng duy nhất `user:`; đồng thời viết test kiểm tra riêng cho cả hai luồng authenticated và anonymous trên API tìm kiếm."
+        knowledge: "Hầu hết engine rate limit băm giá trị của header/claim được chỉ định để tạo key đếm trong Redis; khi một API cho phép truy cập ẩn danh nhưng vẫn cấu hình khóa đếm theo `X-User-Id` mà không có cơ chế fallback, mọi request thiếu header đều rơi chung vào một khóa rỗng duy nhất và khóa chéo toàn bộ người dùng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng cho phép burst 20 request trong vài giây nhưng cần giới hạn mức trung bình theo phút; hệ thống hiện trả 429 ngay khi người dùng mở màn hình gọi nhiều API đồng thời."
+        resolve: "Thay đổi thuật toán hoặc tham số rate limiting tại gateway từ giới hạn cứng chia nhỏ từng giây (hoặc Leaky Bucket quá chặt) sang **Token Bucket** (hoặc **Sliding Window** kết hợp tách riêng mức `burst` và `sustained rate`): cấu hình tốc độ nạp trung bình (ví dụ 60 tokens/phút = 1 token/giây) với sức chứa xô (`bucket capacity / burst size`) đủ cho kịch bản mở màn hình (ví dụ `burst = 20` hoặc `30`) để 20 request đồng thời lúc khởi tạo màn hình đi qua tức thì trong khi vẫn khống chế được lưu lượng trung bình dài hạn."
+        knowledge: "Các màn hình ứng dụng hiện đại thường bắn đồng loạt 10–20 API song song lúc vừa tải trang (bursty traffic); thuật toán **Token Bucket** cho phép tiêu thụ tức thời tối đa bằng `capacity` (xử lý burst mượt mà) rồi mới giới hạn theo tốc độ nạp token trung bình, khác với giới hạn chia đều theo giây hoặc Leaky Bucket làm rơi/trễ đột biến các cú burst hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Gateway chạy trên 12 replica nhưng bộ đếm rate limit được giữ riêng trong bộ nhớ từng replica; cùng một API key có thể gửi tổng lưu lượng vượt xa hạn mức công bố khi request được phân phối đều."
+        resolve: "Chuyển trạng thái bộ đếm rate limit từ bộ nhớ cục bộ (`local memory`) sang **kho lưu trữ trạng thái dùng chung phân tán (Distributed Rate Limiting dùng Redis/Valkey)** với các kịch bản Lua/atomic counter để cả 12 replica cùng chia sẻ một hạn mức chính xác cho mỗi API Key; nếu lưu lượng quá lớn và cần giảm độ trễ gọi Redis ở mỗi request, dùng mô hình kết hợp (local in-memory token batching đồng bộ bất đồng bộ về Redis hoặc đồng bộ định kỳ ở mức sai số chấp nhận được) kèm rõ chính sách dự phòng."
+        knowledge: "Khi gateway mở rộng ngang lên `N` replica dùng local memory counter, một hạn mức cấu hình `100 req/min` thực chất biến thành `N × 100 req/min` (1.200 req/min với 12 replica) khi Load Balancer chia tải đều round-robin; bộ đếm tập trung qua Redis bảo đảm tính nhất quán hạn mức trên toàn cụm gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Vận hành Rate Limit: Lỗi kho lưu, Quota theo gói, Cô lập tải và Retry-After"
+    cases:
+      - index: 0
+        situation: "Kho lưu bộ đếm rate limit dùng chung không sẵn sàng trong vài phút; các replica gateway xử lý request khác nhau và nhóm vận hành chưa có hành vi thống nhất cho trường hợp không kiểm tra được hạn mức."
+        resolve: "Quy định chính sách **Failure Mode thống nhất theo mức độ rủi ro của từng nhóm route** ngay trong cấu hình gateway và triển khai Redis HA (Sentinel/Cluster): đối với các API cốt lõi phục vụ khách hàng thường (thanh toán, tra cứu đơn) chọn **`fail-open`** kèm fallback sang **rate limit cục bộ tạm thời trong RAM của từng replica** (để dịch vụ không bị sập hoàn toàn chỉ vì Redis chậm/mất kết nối mà vẫn chặn được bão request cực lớn); còn đối với các endpoint cực kỳ nhạy cảm với lạm dụng/chi phí (OTP SMS, reset mật khẩu, API tốn tiền AI) mới cân nhắc **`fail-closed`**, đồng thời giám sát lỗi kết nối Redis chặt chẽ."
+        knowledge: "Nếu không khai báo rõ chính sách `fail-open` (cho phép đi qua/fallback cục bộ) hay `fail-closed` (trả `500`/`503` chặn tất cả) khi Redis không phản hồi, các replica hoặc plugin khác nhau sẽ hành xử thiếu nhất quán và có thể biến sự cố phụ ở bộ đếm rate limit thành downtime toàn bộ API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng có gói miễn phí và trả phí với quota khác nhau; sau khi khách nâng gói, gateway vẫn dùng cấu hình hạn mức cũ và tiếp tục trả 429 cho các thao tác hợp lệ."
+        resolve: "Xử lý hai lớp đồng bộ dữ liệu gói cước giữa hệ thống billing và gateway: (1) khi khách nâng cấp gói thành công, hệ thống billing phải phát sự kiện/gọi Admin API để **làm mới/xóa cache thông tin gói của consumer/API key trên gateway** (hoặc cấp token/JWT mới mang claim `plan_tier` cập nhật kèm hướng dẫn client refresh token ngay sau nâng gói); (2) nếu gateway đọc quota theo bảng ánh xạ tier từ cache cục bộ/Redis, giảm TTL cache xuống hợp lý (hoặc đẩy cập nhật chủ động qua event bus) để hạn mức mới có hiệu lực gần như tức thì."
+        knowledge: "Khi gateway giữ cache thông tin consumer/tier hoặc đọc `tier` nhúng tĩnh bên trong JWT dài hạn, việc nâng cấp gói ở cơ sở dữ liệu billing không tự động làm mới hạn mức tại tầng gateway cho đến khi cache hết hạn/được invalidate hoặc token mới được phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đối tác gửi số lượng request hợp lệ rất cao qua route tạo báo cáo; dù chính sách rate limit tổng còn dư, backend báo cáo bị bão hòa và ảnh hưởng các endpoint giao dịch cùng dùng tài nguyên."
+        resolve: "Phân tách chính sách giới hạn và cô lập tài nguyên theo **chi phí tài nguyên của từng nhóm endpoint (Per-Route / Cost-based Rate Limiting + Bulkhead)**: (1) đặt hạn mức rate limit và **concurrent request limit (giới hạn số yêu cầu xử lý đồng thời)** riêng thật chặt cho các route nặng như tạo báo cáo (`/reports/export`), tách biệt khỏi quota của các route giao dịch nhẹ; (2) áp dụng trọng số chi phí (ví dụ 1 request xuất báo cáo tiêu tốn 20–50 tokens thay vì 1 token); (3) về phía hạ tầng backend, tách dịch vụ/worker xuất báo cáo sang pool kết nối và read replica độc lập để không tranh chấp DB/CPU với luồng giao dịch chính."
+        knowledge: "Không phải mọi API request đều tiêu tốn tài nguyên như nhau: một quota tổng đếm theo số request thô (`10.000 req/giờ`) không thể bảo vệ backend trước vài trăm yêu cầu xuất báo cáo nặng đồng thời; kết hợp per-route concurrency limiting và tách bulkhead ngăn chặn sập dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Gateway trả 429 cho client tự động gửi lại ngay lập tức; trong giờ cao điểm, số request lặp tăng mạnh vì response không truyền đủ thông tin giúp client biết khi nào có thể thử lại."
+        resolve: "Cấu hình gateway đính kèm đầy đủ các **Rate-Limit Response Headers chuẩn** trên cả response `429 Too Many Requests` lẫn response bình thường: bắt buộc trả header **`Retry-After`** (số giây cần chờ hoặc timestamp HTTP-date hợp lệ) cùng bộ header chuẩn `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (hoặc `X-RateLimit-*` tương thích SDK đối tác); đồng thời cập nhật tài liệu hợp đồng API và SDK client tôn trọng `Retry-After` kết hợp exponential backoff + jitter thay vì bắn retry liên tục không chờ đợi."
+        knowledge: "Khi client nhận `429` không kèm `Retry-After`, vòng lặp retry tức thời của hàng nghìn client sẽ tự khuếch đại lưu lượng đánh vào chính gateway đang quá tải (retry storm); cung cấp chính xác `Retry-After` cho phép client chủ động tạm dừng đúng khoảng thời gian chờ nạp token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Cân bằng tải, Service Discovery, Health Check và Kết nối Upstream"
+    cases:
+      - index: 0
+        situation: "Gateway phân phối request đều cho bốn backend nhưng một instance đã báo không sẵn sàng; người dùng thỉnh thoảng nhận 502 vì instance đó vẫn nằm trong danh sách đích."
+        resolve: "Rút ngắn độ trễ loại bỏ instance lỗi khỏi pool của gateway bằng cả hai cơ chế: (1) bật **Active Health Check** chu kỳ ngắn (ví dụ kiểm tra `/health/ready` mỗi 5 giây, đánh dấu unhealthy sau 2 lần lỗi liên tiếp) kết hợp **Passive Health Check (Outlier Detection)** tự động loại tức thì một upstream khỏi pool trong 30 giây ngay khi gặp lỗi kết nối/reset TCP hoặc `502`/`503` liên tiếp; (2) triển khai **graceful shutdown** trên backend (khi nhận `SIGTERM`, chuyển `/health/ready` về `503` trước, đợi vài giây cho LB/gateway rút khỏi danh sách đích rồi mới đóng các request đang chạy)."
+        knowledge: "Nếu gateway chỉ chờ đồng bộ thụ động theo chu kỳ dài của Service Discovery (ví dụ 30–60 giây) hoặc không có Outlier Detection, mọi request định tuyến vào instance vừa tắt/lỗi trong khoảng trễ đó đều bị trả về `502 Bad Gateway` cho người dùng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành dùng weighted routing để chuyển 10% lưu lượng sang phiên bản backend mới; do một số phiên người dùng thực hiện nhiều request hơn hẳn, kết quả theo số người dùng và theo số request chênh lệch đáng kể."
+        resolve: "Chọn đúng đơn vị chia lưu lượng theo mục tiêu thử nghiệm canary: nếu muốn 10% **số người dùng** trải nghiệm nhất quán phiên bản mới (A/B test hoặc theo dõi lỗi theo phiên người dùng) thay vì 10% request ngẫu nhiên, cấu hình gateway định tuyến canary bằng **consistent hashing theo `user_id`/`session_id` hoặc cookie/header phân nhóm** (hoặc định tuyến phần trăm gán cookie dính phiên ở lần gọi đầu tiên); còn nếu chỉ cần kiểm thử tải kỹ thuật không trạng thái ở mức hạ tầng thì giữ weighted routing theo request và lưu ý giải thích rõ hai chỉ số này khi đọc dashboard đối chiếu."
+        knowledge: "Weighted random/round-robin chia đều theo từng **request độc lập** (stateless), nên một người dùng gửi 500 request sẽ thấy xen kẽ cả bản cũ lẫn bản mới (gây lỗi giao diện/trạng thái) và làm tỷ lệ đếm theo request khác hẳn tỷ lệ theo người dùng duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chiến dịch tạo đơn hàng yêu cầu các bước liên tiếp đọc cùng trạng thái phiên lưu trong bộ nhớ của một backend cũ; khi gateway phân phối từng request sang backend khác, giỏ hàng của khách hiển thị không nhất quán."
+        resolve: "Khắc phục triệt để về kiến trúc bằng cách chuyển trạng thái giỏ hàng/phiên từ RAM cục bộ của từng backend ra **kho lưu trữ phiên dùng chung (Redis/Database)** để toàn bộ backend trở thành **stateless** (nhờ đó chịu lỗi tốt khi một pod restart hoặc autoscale); trong thời gian chưa thể sửa backend cũ ngay, cấu hình tạm thời **Sticky Sessions (Session Affinity)** ở API Gateway dựa trên `session_cookie` hoặc consistent hash theo `user_id` (lưu ý chấp nhận nhược điểm mất giỏ hàng nếu đúng backend đó gặp sự cố/restart và lệch tải giữa các node)."
+        knowledge: "Cân bằng tải mặc định (Round Robin / Least Connections) phân phối các request nối tiếp của cùng một người dùng tới các backend khác nhau; lưu trạng thái phiên trong RAM cục bộ của từng instance phá vỡ khả năng mở rộng ngang và tính sẵn sàng cao, chỉ có kho session tập trung mới giải quyết dứt điểm còn Sticky Session chỉ là giải pháp tình thế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Gateway lấy danh sách backend từ service discovery; một instance mới vừa khởi động đã được định tuyến vào dù chưa sẵn sàng kết nối cơ sở dữ liệu, dẫn tới lỗi ngắt quãng sau mỗi lần autoscale."
+        resolve: "Tách bạch **Liveness Probe** (kiểm tra tiến trình còn sống) và **Readiness Probe** (kiểm tra thực sự sẵn sàng nhận tải — chỉ trả `200 OK` sau khi backend đã khởi tạo xong connection pool tới DB, nạp cache cần thiết và mở cổng phục vụ); cấu hình Kubernetes/Service Discovery chỉ đăng ký IP pod vào Endpoints/Upstream pool của gateway khi Readiness Probe đạt `PASS`, đồng thời trên gateway cấu hình Active Health Check xác nhận readiness trước khi đưa node mới vào xoay vòng nhận tải."
+        knowledge: "Thời điểm hệ điều hành mở cổng TCP hoặc Service Discovery ghi nhận container `Running` thường diễn ra trước vài giây đến vài chục giây so với lúc ứng dụng khởi tạo xong kết nối DB/cache; thiếu Readiness Probe chính xác khiến traffic autoscale đổ thẳng vào pod chưa khởi động xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một vùng hạ tầng mất kết nối đến dịch vụ thanh toán nhưng health check của gateway vẫn nhận 200 từ endpoint chỉ kiểm tra tiến trình; request thanh toán tiếp tục được gửi tới vùng lỗi."
+        resolve: "Cần phân biệt hai phạm vi health check để tránh tự gây sập dây chuyền: (1) **Readiness endpoint của một vùng/cụm backend** dành cho gateway/load-balancer định tuyến vùng nên kiểm tra các **phụ thuộc cốt lõi không thể thay thế để phục vụ request đó** (ví dụ kết nối DB nội vùng hoặc đường truyền tới dịch vụ thanh toán bắt buộc, chạy kiểm tra nhẹ có cache 1–2 giây hoặc cập nhật trạng thái nội bộ bất đồng bộ thay vì gọi đồng bộ mỗi probe gây bão tải), để gateway biết vùng đó suy giảm và tự động chuyển hướng sang vùng khỏe mạnh; (2) ngược lại giữ `/health/live` nhẹ chỉ kiểm tra tiến trình để Kubernetes không restart nhầm pod khi phụ thuộc ngoài lỗi."
+        knowledge: "Endpoint health check nông (`return 200 OK` tĩnh) không phát hiện được trạng thái mất kết nối phụ thuộc (grey failure) ở một vùng hạ tầng; tuy nhiên lồng ghép kiểm tra phụ thuộc sâu vào **Liveness** sẽ gây vòng lặp restart thảm họa, nên chỉ đưa kiểm tra phụ thuộc vào **Readiness/Gateway health check** với cơ chế cache/circuit state nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Gateway giữ quá nhiều kết nối nhàn rỗi tới upstream trong khi backend có giới hạn socket thấp; vào giờ cao điểm, kết nối mới bị từ chối dù CPU backend còn thấp."
+        resolve: "Tinh chỉnh **Upstream Connection Pool (Keepalive)** trên mỗi instance gateway phù hợp với tổng năng lực socket của backend: đặt `max_idle_connections` / `keepalive` vừa đủ theo công thức `(backend_max_connections * hệ_số_an_toàn) / số_pod_gateway` (tránh cấu hình mỗi pod gateway giữ hàng nghìn kết nối nhàn rỗi khi có hàng chục pod gateway nhân lên vượt giới hạn socket/file descriptor của backend), đặt `idle_connection_timeout` hợp lý (ví dụ 60 giây, luôn ngắn hơn keepalive timeout của backend để tránh race condition đóng kết nối nửa chừng), và nâng `ulimit -n` / `somaxconn` ở backend cho khớp."
+        knowledge: "Tổng số kết nối mở tới một backend bằng tích của số replica gateway nhân với kích thước pool giữ kết nối của mỗi replica; nếu không tính bài toán nhân bản này, các kết nối nhàn rỗi giữ bởi cụm gateway có thể làm cạn kiệt file descriptor và ephemeral port/worker thread của backend dù tải CPU thực tế rất thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Timeout, Ngân sách Retry và Tính an toàn khi thử lại giao dịch"
+    cases:
+      - index: 0
+        situation: "Gateway đặt thời gian chờ upstream là 3 giây còn API xuất báo cáo thường mất 20 giây; client liên tục nhận 504 dù backend cuối cùng vẫn hoàn tất xử lý."
+        resolve: "Không tăng mù timeout toàn cục của gateway lên 30–60 giây cho mọi route (vì sẽ giữ kết nối mở quá lâu khi sự cố); thay vào đó: (1) nếu xuất báo cáo bắt buộc chạy đồng bộ tạm thời, cấu hình **per-route timeout** riêng (ví dụ `25s`) chỉ cho route `/reports/export`, giữ `3s` cho các route giao dịch nhanh; (2) về kiến trúc chuẩn, chuyển tác vụ xuất báo cáo 20 giây sang mô hình **bất đồng bộ (Async Request-Reply `202 Accepted` + job_id polling/webhook)** để gateway trả phản hồi tức thì dưới 1 giây mà không bao giờ dính lỗi `504 Gateway Timeout`."
+        knowledge: "API Gateway đóng vai trò giữ kết nối HTTP đồng bộ: khi tác vụ xử lý vượt quá `upstream_read_timeout`, gateway chủ động đóng đầu client với `504` dù tiến trình ở backend vẫn tiếp tục chạy tới xong gây lãng phí tài nguyên; các tác vụ dài nhiều chục giây nên thiết kế theo mẫu bất đồng bộ thay vì kéo căng HTTP timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Client chỉ cho phép tổng thời gian 5 giây nhưng gateway có nhiều lần thử lại, mỗi lần chờ upstream tới 4 giây; request thường kết thúc sau khi client đã hủy và gateway vẫn giữ tài nguyên."
+        resolve: "Áp dụng kỷ luật **Timeout & Retry Budget phân tầng (Hierarchical Timeout Budgeting)**: tổng thời gian tối đa tại gateway (`per-try timeout × (1 + max_retries) + backoff`) bắt buộc phải **nhỏ hơn** deadline tổng của client (ví dụ client 5s -> gateway đặt `total_request_timeout = 4.5s`, `per_try_timeout = 1.5s`, tối đa 1–2 lần retry với backoff ngắn, hoặc đọc/truyền header deadline như `Grpc-Timeout`/`X-Request-Deadline`); đồng thời cấu hình gateway **hủy ngay yêu cầu upstream (upstream request cancellation)** ngay khi phát hiện phía client đã đóng kết nối."
+        knowledge: "Nếu `per_try_timeout × số lần thử` lớn hơn timeout của client, mọi lần thử lại sau giây thứ 5 đều vô nghĩa với người dùng nhưng vẫn tiếp tục nhân đôi tải lên backend và giữ socket ở gateway; thiết kế ngân sách thời gian đồng bộ từ ngoài vào trong ngăn chặn công việc thừa (wasted work)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Gateway tự động retry POST tạo giao dịch khi kết nối đứt trước khi nhận response; một khách hàng bị ghi nhận hai giao dịch vì lần gửi đầu đã thành công ở backend."
+        resolve: "Chặn ngay việc **tự động retry các phương thức không lũy đẳng (`POST`, `PATCH`)** tại gateway (chỉ cho phép gateway tự động retry `GET`, `HEAD`, `PUT`, `DELETE` thực sự idempotent, hoặc chỉ retry `POST` khi lỗi xảy ra trước khi gửi byte nào tức `connect-failure` chứ không phải lỗi giữa lúc chờ response); đồng thời bắt buộc mọi API tạo giao dịch tài chính `POST` phải hỗ trợ **`Idempotency-Key` header** được kiểm tra và lưu trong cùng ACID transaction ở backend để mọi yêu cầu retry (từ client hay gateway) đều an toàn tuyệt đối không sinh giao dịch thứ hai."
+        knowledge: "Theo đặc tả HTTP, `POST` không có tính lũy đẳng (non-idempotent); khi kết nối đứt sau khi gateway đã gửi xong request body tới backend (lỗi đọc response/reset/timeout), gateway không thể biết backend đã thực thi giao dịch hay chưa, nên retry mù chắc chắn gây ghi trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong đợt sự cố, backend trả 503 và gateway thử lại cùng request nhiều lần trên các instance khác; tổng số request đi vào cụm backend tăng đúng lúc hệ thống đang quá tải."
+        resolve: "Kiểm soát bão thử lại (Retry Storm) bằng hai cơ chế bảo vệ đồng thời tại gateway: (1) cấu hình **Retry Budget** (ví dụ tổng lượng request retry không được vượt quá 10–20% tổng lượng request bình thường, vượt ngưỡng đó thì không retry nữa) kết hợp **Exponential Backoff + Jitter** thay vì retry ngay lập tức nhiều lần; (2) tích hợp chặt với **Circuit Breaker**: khi backend liên tục trả `503` quá tải, gateway mở mạch ngắt tải sớm và trả lỗi nhanh thay vì tiếp tục khuếch đại tải gấp 3–4 lần vào cụm backend đang hấp hối."
+        knowledge: "Khi mỗi lớp (client -> gateway -> internal service) đều cấu hình `retry = 3`, lưu lượng đổ vào cụm backend đang quá tải bị nhân lên theo cấp số nhân (`3 × 3 = 9` lần), tạo ra **hiệu ứng khuếch đại retry (retry amplification)** ngăn cản hệ thống tự hồi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Gateway ngắt request và trả 504 sau khi chờ thao tác ghi quá lâu; vài giây sau backend vẫn commit thành công, khiến người dùng thử lại và nhìn thấy hai bản ghi."
+        resolve: "Khắc phục ở cả tầng API và trải nghiệm người dùng: (1) bắt buộc client sinh và đính kèm **`Idempotency-Key` duy nhất** cho mỗi thao tác tạo bản ghi của người dùng (giữ nguyên key đó nếu người dùng nhấn \"Thử lại\" trên giao diện sau lỗi `504`); (2) backend kiểm tra `Idempotency-Key` (với `UNIQUE` constraint trong DB) để trả lại đúng bản ghi đã commit thành công của lần trước thay vì tạo bản ghi mới; (3) tối ưu thao tác ghi ở backend (hoặc chuyển sang luồng xử lý bất đồng bộ kèm endpoint tra cứu trạng thái giao dịch) để tránh chạy vượt quá timeout của gateway."
+        knowledge: "Mã lỗi `504 Gateway Timeout` không có nghĩa là giao dịch đã thất bại/rollback tại backend — nó chỉ cho biết gateway đã hết kiên nhẫn chờ phản hồi; nếu thiếu cơ chế Idempotency Key và API kiểm tra trạng thái ở backend, hành vi nhấn thử lại tự nhiên của người dùng sẽ luôn tạo dữ liệu trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Phân loại lỗi Upstream 5xx và Chính sách Circuit Breaker"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ trả 502 ngắt quãng khi một upstream reset kết nối, trong khi một dịch vụ khác chủ động trả 500 khi xử lý lỗi; dashboard hiện gộp tất cả vào cùng một chỉ số lỗi 5xx."
+        resolve: "Tách bạch metric và bảng điều khiển giám sát theo **mã trạng thái chi tiết (`500`, `502`, `503`, `504`)** kết hợp nhãn **nguồn sinh lỗi (`upstream` vs `gateway` — ví dụ `upstream_status` vs `response_flags` trong Envoy/Nginx)**: nhờ vậy đội SRE phân biệt ngay `502`/`504` do đứt kết nối/timeout mạng-khởi động lại pod tại lớp proxy với `500` do bug logic ứng dụng tại backend trả về, gắn đúng runbook và cảnh báo cho từng đội (hạ tầng vs phát triển ứng dụng) thay vì gộp chung một biểu đồ 5xx mờ nhạt."
+        knowledge: "Các mã `5xx` mang ý nghĩa chẩn đoán rất khác nhau: `500` thường do ngoại lệ chưa bắt hoặc lỗi nội tại của mã nguồn backend, `502` phản ánh lỗi giao thức/đứt socket giữa gateway và upstream, `503` báo quá tải/chưa sẵn sàng, còn `504` là hết thời gian chờ; gộp chung làm mất khả năng khoanh vùng tầng lỗi nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong giờ cao điểm, circuit breaker ở gateway mở do tỷ lệ lỗi upstream tăng; một phần tuyến dự phòng cũng trở nên quá tải vì lưu lượng được chuyển dồn mà không có giới hạn bổ sung."
+        resolve: "Thiết kế fallback an toàn đi kèm kiểm soát dung lượng cho tuyến dự phòng: (1) **không chuyển dồn toàn bộ lưu lượng sang một backend phụ nhỏ hơn mà thiếu rate limit / bulkhead / load shedding** riêng trên tuyến dự phòng; (2) ưu tiên phương án fallback nhẹ không gây tải hạ tầng khi mạch mở (trả dữ liệu cache cũ `stale-while-error`, trả danh sách mặc định tĩnh, hoặc **degrade tính năng không thiết yếu** trả lỗi `503` lịch sự có `Retry-After` cho người dùng thay vì làm sập lây sang dịch vụ dự phòng); (3) cấu hình pha **Half-Open** cho phép mở thăm dò từ từ một vài request kiểm chứng trước khi đóng mạch trở lại."
+        knowledge: "Một sai lầm phổ biến của fallback là đổ 100% lưu lượng của cụm chính sang cụm dự phòng vốn có công suất nhỏ hơn hoặc cùng chia sẻ một cơ sở dữ liệu nền, gây ra **hiệu ứng sụp đổ dây chuyền (cascading failure)** đánh sập luôn cả tuyến dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API quản lý kho có thời gian phản hồi ngắn nhưng đôi lúc trả 409 do xung đột nghiệp vụ; cấu hình gateway tính mọi response không phải 2xx là lỗi hạ tầng và liên tục ngắt route này."
+        resolve: "Sửa lại điều kiện đếm lỗi của **Circuit Breaker / Outlier Detection** trên gateway: chỉ tính các lỗi hạ tầng và quá tải thực sự (**`5xx` — đặc biệt `500`, `502`, `503`, `504` và lỗi kết nối TCP/timeout**) vào tỷ lệ kích hoạt mở mạch, loại trừ hoàn toàn toàn bộ mã **`4xx` (`400`, `401`, `403`, `404`, `409 Conflict`, `422`)** khỏi bộ đếm lỗi của circuit breaker vì đây là phản hồi nghiệp vụ hợp lệ chứng tỏ backend vẫn đang sống và xử lý đúng logic."
+        knowledge: "Mã lỗi `4xx` (như `409 Conflict` khi hai người cùng đặt một món hàng cuối hay `404`/`422`) là kết quả hoạt động bình thường của logic nghiệp vụ phía client-server chứ không phải lỗi sức khỏe hạ tầng; cấu hình circuit breaker coi mọi non-2xx là lỗi sẽ tự tay cắt đứt dịch vụ đang khỏe mạnh (self-inflicted outage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Cache tại Gateway, Canary Schema, Quản lý cấu hình và Sẵn sàng cao"
+    cases:
+      - index: 0
+        situation: "Gateway có chính sách cache response GET danh mục sản phẩm; khi thay giá ở backend, một số khách hàng vẫn nhìn thấy giá cũ trên nhiều thiết bị vì thời hạn cache chưa phù hợp."
+        resolve: "Phân loại dữ liệu theo mức độ nhạy cảm với độ trễ cập nhật giá: (1) rút ngắn `TTL` cache ở gateway xuống mức nghiệp vụ chấp nhận được (ví dụ 30–60 giây) hoặc dùng `Cache-Control: max-age=..., stale-while-revalidate=...` do chính backend chủ động trả ra để kiểm soát độ tươi từng loại dữ liệu; (2) bổ sung cơ chế **chủ động xóa cache (cache purge/invalidation)** từ sự kiện cập nhật giá của backend tới gateway/CDN (nếu hệ thống hỗ trợ), đồng thời luôn bắt buộc màn hình giỏ hàng và bước thanh toán đọc giá trực tiếp từ nguồn không qua cache (`Cache-Control: no-store`) để không bao giờ tính sai tiền lúc chốt đơn."
+        knowledge: "Cache tại gateway tăng thông lượng đọc rất tốt nhưng tạo ra sự đánh đổi giữa độ tươi dữ liệu (staleness) và hiệu năng; với dữ liệu có khả năng thay đổi giá đột ngột, không thể dùng TTL dài mà thiếu invalidation chủ động và luôn phải tách luồng đọc tham khảo khỏi luồng đọc kiểm tra giá lúc thanh toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway cache kết quả GET thông tin tài khoản theo đường dẫn nhưng thiếu thành phần danh tính trong cache key; hai người dùng truy cập cùng URL nhận dữ liệu cá nhân không thuộc tài khoản của mình."
+        resolve: "Tắt ngay lập tức cache tại gateway cho toàn bộ các endpoint trả dữ liệu cá nhân/nhạy cảm (`GET /me`, `/account`, `/orders`) và ép header `Cache-Control: private, no-store` từ backend để không bất kỳ lớp gateway hay CDN trung gian nào được phép lưu dùng chung; chỉ áp dụng shared gateway cache cho dữ liệu công khai giống nhau với mọi người dùng, còn nếu thực sự cần cache dữ liệu riêng theo từng người dùng/tenant trên gateway thì bắt buộc phải đưa **`user_id` / `tenant_id` đã xác thực** (hoặc `Vary: Authorization` / cache key tùy biến) vào khóa cache và tách kho lưu an toàn."
+        knowledge: "Mặc định nhiều proxy cache xây dựng `cache key` chỉ từ `(Method, Host, Path, Query)`: nếu kích hoạt shared cache trên một endpoint dùng chung đường dẫn như `/api/profile` (vốn xác định người dùng qua header `Authorization` hay `Cookie`), dữ liệu cá nhân của người gọi đầu tiên sẽ bị phục vụ cho mọi người gọi sau (lỗ hổng **Web Cache Deception / Cross-User Cache Leak**)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Gateway thêm route canary cho phiên bản backend mới; cùng một URL trả hai cấu trúc response khác nhau nên ứng dụng mobile phiên bản cũ có lỗi phân tích dữ liệu với nhóm request được chuyển sang canary."
+        resolve: "Áp dụng đồng thời hai nguyên tắc khi phát hành canary qua cùng một gateway URL: (1) mọi phiên bản backend canary chạy sau cùng một URL phải tuân thủ **tương thích ngược về schema response** (chỉ thêm trường mới tùy chọn, tuyệt đối không xóa, đổi tên hoặc đổi kiểu dữ liệu các trường mà ứng dụng mobile cũ đang parse); (2) nếu bắt buộc thay đổi cấu trúc JSON không tương thích (breaking change), phải phân tách theo **phiên bản API mới (`/v2/...` hoặc header `X-Api-Version`)** hoặc cấu hình canary ở gateway chỉ định tuyến những request mang header `X-App-Version >= new_min_version` vào backend mới."
+        knowledge: "Routing canary theo phần trăm ngẫu nhiên trên cùng một URL buộc mọi phiên bản client hiện hành (đặc biệt ứng dụng mobile người dùng chậm cập nhật) phải đọc được phản hồi của cả bản cũ lẫn bản mới; phá vỡ tương thích schema response ở canary gây crash ứng dụng hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội triển khai thay đổi hàng loạt chính sách route, xác thực và timeout cùng lúc; sau phát hành xuất hiện lỗi 401 và 504 xen kẽ nhưng không có cách đối chiếu phiên bản cấu hình gây thay đổi hành vi."
+        resolve: "Chuyển toàn bộ cấu hình API Gateway sang quy trình **Declarative Configuration + GitOps**: mọi route, plugin xác thực, timeout, rate limit đều được khai báo dưới dạng file YAML/JSON/CRD lưu trong Git, bắt buộc review PR và chạy kiểm thử tự động trong CI trước khi áp dụng; chia nhỏ thay đổi thay vì gộp nhiều chính sách rủi ro vào một lần phát hành, gắn **mã phiên bản cấu hình (`config_version` / Git commit SHA)** vào metric/log của gateway để khi xảy ra lỗi `401` hoặc `504` có thể đối chiếu chính xác diff và rollback tức thì về bản cấu hình trước trong Git."
+        knowledge: "Chỉnh sửa thủ công qua Admin UI hoặc dồn nhiều thay đổi cấu hình gateway cùng lúc làm mất lịch sử kiểm toán và không thể khoanh vùng thay đổi nào gây lỗi; quản lý cấu hình dạng khai báo (GitOps) biến cấu hình gateway thành mã nguồn có phiên bản, kiểm thử được và quay lui nhanh trong vài giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống có gateway ở hai vùng nhưng tập quy tắc CORS và rate limit khác nhau; người dùng chuyển vùng sau failover thấy cùng request lúc thành công lúc nhận 403 hoặc 429."
+        resolve: "Loại bỏ việc quản trị cấu hình rời rạc theo từng vùng bằng tay: dùng một **kho cấu hình khai báo duy nhất (Single Source of Truth in Git)** triển khai đồng bộ tự động xuống cụm gateway của cả hai vùng qua cùng một pipeline CD (chỉ tham số hóa các biến đặc thù vùng như địa chỉ upstream cục bộ nếu cần, còn toàn bộ chính sách CORS, Auth, Rate Limit, Error format phải đồng nhất 100%); bổ sung kiểm tra tự động phát hiện config drift giữa hai vùng định kỳ."
+        knowledge: "Khi cấu hình chính sách biên (CORS, Auth, Rate Limit) bị lệch giữa vùng chính và vùng dự phòng (configuration drift), người dùng sau khi failover vẫn gặp lỗi ứng dụng (`403`/`429`) khiến mục tiêu sẵn sàng cao đa vùng mất tác dụng dù backend dự phòng hoạt động bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Gateway trở thành điểm vào duy nhất của nhiều dịch vụ nhưng chỉ chạy ở một vùng khả dụng; khi hạ tầng vùng đó lỗi, toàn bộ ứng dụng không thể gọi API dù các backend ở vùng khác vẫn hoạt động."
+        resolve: "Không để API Gateway trở thành điểm lỗi đơn (Single Point of Failure): triển khai gateway chạy **active-active trên nhiều Availability Zones (multi-AZ) và nhiều Region** đứng sau **Global Load Balancer / GeoDNS với health check chủ động**; thiết kế gateway theo hướng **stateless** (không lưu trạng thái phiên cục bộ, cấu hình nạp đồng bộ từ kho khai báo và kho rate-limit Redis phân bố cục bộ theo từng vùng để vùng này chết không kéo sập vùng kia) kèm bộ đếm ngưỡng chuyển vùng nhanh khi một vùng gateway mất khả dụng."
+        knowledge: "Khi mọi lưu lượng hệ thống đều đi qua API Gateway, tính sẵn sàng của toàn hệ thống bị chặn trên bởi tính sẵn sàng của chính gateway (`Availability_system <= Availability_gateway`); triển khai gateway đa vùng, phi trạng thái và không phụ thuộc cứng chéo vùng là điều kiện bắt buộc để đạt HA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Bảo mật Log, Metric Cardinality, Phân rã độ trễ và Distributed Tracing"
+    cases:
+      - index: 0
+        situation: "Gateway ghi log request và response body để hỗ trợ debug; sau khi bật theo dõi lỗi đăng nhập, log chứa token và dữ liệu cá nhân mà nhóm vận hành khác cũng có quyền đọc."
+        resolve: "Tắt ngay chế độ ghi full request/response body và header nhạy cảm trên môi trường production (chỉ ghi **access log metadata chuẩn**: timestamp, method, normalized route, status code, latency, `trace_id`, IP ẩn danh/tin cậy); cấu hình bộ lọc **che/lược bỏ dữ liệu nhạy cảm (redaction/masking)** ngay tại gateway và log shipper đối với `Authorization`, `Cookie`, `Set-Cookie`, `password`, `token`, PII, tách luồng log nhạy cảm cần kiểm toán sang kho phân quyền chặt chẽ (RBAC) và xóa/xoay vòng các bản log đã lỡ chứa token lộ (kèm thu hồi token nếu cần)."
+        knowledge: "API Gateway nằm tại điểm hội tụ của toàn bộ thông tin xác thực (`Authorization`, API key, mật khẩu đăng nhập) và dữ liệu nghiệp vụ; ghi thô payload vào log tập trung biến hệ thống giám sát thành nguồn rò rỉ bí mật và vi phạm tiêu chuẩn bảo mật (PCI-DSS/GDPR)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm gắn nguyên đường dẫn chứa mã đơn hàng vào nhãn metric của gateway; số lượng chuỗi thời gian tăng mạnh và dashboard giám sát tiêu thụ nhiều tài nguyên khi lưu lượng lớn."
+        resolve: "Loại bỏ ngay đường dẫn thô chứa tham số động khỏi nhãn (label) của metric trên gateway: cấu hình gateway xuất metric gắn nhãn theo **tên route hoặc mẫu đường dẫn chuẩn hóa (`route_id` / `/api/orders/{id}`)** thay vì `request_uri` thô (`/api/orders/984123`), đồng thời không gắn các giá trị cardinality vô hạn như `user_id`, `ip`, `trace_id` vào nhãn metric Prometheus/Time-Series (chỉ giữ những thông tin chi tiết đó trong **Access Logs và Distributed Traces**)."
+        knowledge: "Hệ thống metric chuỗi thời gian (như Prometheus/InfluxDB) lập chỉ mục mọi tổ hợp giá trị nhãn thành một time-series riêng; đưa `order_id` hay URL thô vào label metric gây bùng nổ **high cardinality**, làm tràn RAM của chính gateway lẫn server giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dashboard cho thấy p99 qua gateway tăng lên 2 giây nhưng p99 tại backend chỉ khoảng 200 ms; hiện chưa có metric tách thời gian nhận request, xử lý chính sách, chờ kết nối và chờ upstream."
+        resolve: "Bật bộ chỉ số **phân rã độ trễ chi tiết (Latency Breakdown Metrics)** trên gateway (như trong Envoy/Kong/Nginx access log & Prometheus histograms): tách riêng (1) `gateway_overhead_ms` / thời gian chạy plugin (xác thực JWKS/Redis rate limit, biến đổi payload, TLS handshake), (2) `upstream_connect_time` (thời gian bắt tay TCP/mTLS hoặc chờ khe trong connection pool tới backend), (3) `upstream_response_time` (thời gian backend xử lý), và (4) `downstream_write_time` (thời gian đẩy response về client mạng chậm); từ đó khoanh vùng chính xác 1,8 giây dư ra nằm ở Redis rate-limit chậm, plugin script nặng, hết worker CPU của gateway hay nghẽn kết nối upstream."
+        knowledge: "Độ trễ tổng đo ở gateway luôn bao gồm độ trễ xử lý của backend cộng với **chi phí xử lý tại gateway, thời gian chờ kết nối upstream và truyền tải mạng client**; thiếu chỉ số phân rã từng chặng khiến nhóm vận hành không biết nút nghẽn nằm ở tầng gateway, mạng nội bộ hay mạng client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một request đi qua gateway rồi tới dịch vụ đơn hàng và thanh toán; khi thanh toán chậm, trace bị đứt ở ranh giới gateway vì correlation-id không được chuyển tiếp nhất quán."
+        resolve: "Chuẩn hóa giao thức truyền ngữ cảnh truy vết phân tán ngay tại API Gateway theo chuẩn mở **W3C Trace Context (`traceparent`, `tracestate`)** (và `X-Request-Id` / `X-Correlation-Id` tương thích): nếu request từ bên ngoài chưa có hoặc đến từ nguồn không tin cậy cần cấp mới, gateway tự sinh mới `traceparent`/`X-Request-Id` duy nhất tại biên, **tiêm vào header gửi tới upstream** và **trả kèm trong response header** gửi về client; đồng thời cấu hình tất cả các microservice backend sử dụng cùng SDK OpenTelemetry để trích xuất và truyền tiếp các header này qua mọi lời gọi HTTP/gRPC/Message Queue tiếp theo và gắn vào log ứng dụng."
+        knowledge: "API Gateway là điểm khởi đầu lý tưởng của **root span** trong Distributed Tracing: chỉ cần gateway không tiếp nhận hoặc quên truyền tiếp header `traceparent`/`correlation-id` sang dịch vụ tiếp theo (hoặc một microservice làm rơi header khi gọi dịch vụ sau), đồ thị trace sẽ bị đứt đoạn và không thể truy tìm được yêu cầu chậm nằm ở dịch vụ thanh toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Hủy kết nối Client, Ranh giới trách nhiệm và Ưu tiên lưu lượng"
+    cases:
+      - index: 0
+        situation: "Gateway ghi nhận nhiều request 499 khi ứng dụng mobile mất mạng, còn backend tiếp tục xử lý các tác vụ tốn tài nguyên; nhóm chưa biết tại thời điểm client hủy thì tiến trình downstream đang ở trạng thái nào."
+        resolve: "Làm rõ hành vi lan truyền hủy (cancellation propagation) theo tính chất từng loại API: (1) đối với các API đọc/tính toán tốn tài nguyên nhưng **chỉ đọc hoặc an toàn hủy ngang** (tìm kiếm nặng, xuất thống kê), cấu hình gateway **chuyển tiếp tín hiệu đóng kết nối/hủy sang upstream** và để backend lắng nghe `Request Context Cancellation` (như `context.Done()` trong Go, `CancellationToken` trong .NET, gRPC cancel) nhằm dừng sớm truy vấn DB/tác vụ nặng ngay khi nhận `499`; (2) ngược lại đối với **giao dịch ghi quan trọng đang giữa chừng (thanh toán/chốt đơn)**, không cắt ngang mù giữa chừng gây dữ liệu nửa vời — dùng transaction nguyên tử hoặc xử lý bất đồng bộ kèm `Idempotency-Key` để mobile gọi lại lấy kết quả khi có mạng."
+        knowledge: "Mã `499` (Client Closed Request) do gateway ghi nhận có nghĩa client đã ngắt kết nối TCP trước khi nhận xong phản hồi; theo mặc định nhiều hệ thống HTTP vẫn để backend chạy tiếp tới xong (lãng phí CPU/DB), trừ khi gateway hỗ trợ đóng kết nối upstream kịp thời và mã nguồn backend có kiểm tra cancellation context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội muốn chuyển toàn bộ kiểm tra tồn kho và tính chiết khấu vào gateway để giảm một lần gọi backend; logic thay đổi thường xuyên và phụ thuộc dữ liệu giao dịch của nhiều dịch vụ."
+        resolve: "Từ chối đưa logic nghiệp vụ lõi (kiểm tra tồn kho, tính chiết khấu động, truy cập trực tiếp DB giao dịch) vào API Gateway; giữ gateway mỏng và tập trung vào các **cross-cutting concerns** (định tuyến, TLS, xác thực token, rate limiting, CORS, observability). Nếu cần gộp nhiều lời gọi backend để tối ưu trải nghiệm cho một màn hình mobile/web, hãy xây dựng một dịch vụ **BFF (Backend-for-Frontend)** hoặc dịch vụ tổng hợp riêng nằm **phía sau gateway**, do đúng đội sản phẩm làm chủ vòng đời phát hành và kiểm thử độc lập với hạ tầng gateway dùng chung."
+        knowledge: "Nhồi nhét nghiệp vụ thay đổi liên tục và phụ thuộc dữ liệu giao dịch vào API Gateway biến gateway thành một **monolith khó bảo trì (Gateway Monolith / Smart Pipes)**: mọi lần sửa chiết khấu đều phải triển khai lại lớp hạ tầng biên dùng chung, làm tăng rủi ro sập toàn hệ thống và phá vỡ ranh giới sở hữu microservice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ đơn hàng trả 422 cho trường nhập không hợp lệ nhưng gateway đổi mọi 4xx thành 400; ứng dụng web không còn phân biệt tình huống nhập sai dữ liệu với không có quyền truy cập."
+        resolve: "Gỡ bỏ quy tắc viết đè đồng loạt toàn bộ mã `4xx` thành `400` tại gateway: cấu hình gateway **chuyển tiếp nguyên trạng (pass-through) mã trạng thái `4xx` và payload chi tiết từ backend** (`400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `409 Conflict`, `422 Unprocessable Entity`), chỉ cho phép gateway tự phát mã lỗi `4xx` trong phạm vi trách nhiệm của chính gateway (như `401`/`403` từ auth plugin tại biên hoặc `429` từ rate limiter). Bổ sung contract test bảo đảm các mã lỗi nghiệp vụ từ backend đi qua gateway không bị biến dạng."
+        knowledge: "Mỗi mã `4xx` trong HTTP mang ngữ nghĩa điều hướng khác nhau cho client (`401` -> làm mới token/đăng nhập lại, `403` -> báo thiếu quyền, `422` -> hiển thị lỗi kiểm tra từng trường biểu mẫu); làm phẳng tất cả thành `400` phá vỡ hợp đồng API và xóa bỏ ranh giới trách nhiệm giữa gateway với dịch vụ nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một khách hàng doanh nghiệp gửi lượng truy cập tăng gấp mười trong giờ khuyến mãi; chính sách giới hạn chung ở gateway chặn cả API thanh toán quan trọng lẫn endpoint tra cứu ít ưu tiên."
+        resolve: "Thiết kế chính sách kiểm soát lưu lượng theo **mức độ ưu tiên nghiệp vụ và cô lập theo tenant (Priority-based Load Shedding & Tiered Rate Limiting)**: (1) tách hạn mức quota/rate limit riêng theo từng nhóm độ quan trọng route — gán mức ưu tiên cao và dự trữ dung lượng riêng cho đường găng thanh toán/tạo đơn (`Tier 1: /payments/**, /orders`), đặt hạn mức chặt hơn và cắt giảm tải sớm (**load shedding**) ở các endpoint tra cứu phụ/gợi ý/báo cáo (`Tier 3`) khi hệ thống chạm ngưỡng bão hòa; (2) áp dụng hạn mức riêng theo `tenant_id` (per-tenant quota) để một khách hàng đột biến không chiếm hết ngân sách tải của toàn sàn."
+        knowledge: "Một hạn mức phẳng duy nhất dùng chung cho mọi endpoint đối xử bình đẳng giữa thao tác tạo doanh thu trực tiếp (thanh toán) với thao tác phụ trợ ít ưu tiên (tra cứu lịch sử, gợi ý), dẫn đến tự chặn doanh thu khi lưu lượng tăng vọt; phân tầng ưu tiên và cô lập theo tenant bảo đảm **graceful degradation** khi cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []

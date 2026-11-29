@@ -1,0 +1,466 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: Phạm vi chương trình, nhận diện tài sản và bản đồ phụ thuộc
+    questions:
+      - index: 0
+        question: "Anh/chị sẽ xác định mục tiêu và phạm vi của chương trình quản trị rủi ro an toàn thông tin như thế nào để gắn với mục tiêu kinh doanh?"
+        knowledge: "Liên kết Quản trị Rủi ro (Risk Management) với Ngữ cảnh Tổ chức (ISO 27005 / NIST RMF): xác định phạm vi (Scope) không xuất phát từ danh sách công nghệ thuần túy mà phải bắt đầu từ chuỗi giá trị kinh doanh cốt lõi, các dịch vụ tạo doanh thu/niềm tin, nghĩa vụ pháp lý/hợp đồng (như PCI-DSS, GDPR, quy định ngành) và kỳ vọng của các bên liên quan. Từ đó định rõ ranh giới hệ thống, đơn vị tổ chức, vị trí địa lý và bên thứ ba nằm trong phạm vi quản lý cùng mục tiêu đo lường rõ ràng (bảo vệ tính khả dụng, toàn vẹn dữ liệu tài chính hay bí mật khách hàng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi bắt đầu đánh giá rủi ro tại một tổ chức chưa có danh mục tài sản đầy đủ, anh/chị sẽ xây dựng bức tranh tài sản ban đầu ra sao?"
+        knowledge: "Kỹ thuật Khám phá Tài sản Thực dụng (Pragmatic Asset Discovery) khi thiếu CMDB chuẩn: kết hợp cách tiếp cận Top-Down (phỏng vấn chủ sở hữu dịch vụ/quy trình kinh doanh trọng yếu để liệt kê hệ thống và kho dữ liệu nuôi sống quy trình đó) với Bottom-Up (quét thụ động hạ tầng từ cloud accounts/IAM, DNS/certificate logs, network flow, SSO/IdP app list và hóa đơn SaaS để phát hiện tài sản bóng - shadow IT). Phân tầng ưu tiên hoàn thiện danh mục cho các 'Crown Jewels' (tài sản trọng yếu nhất) trước thay vì đợi kiểm kê 100% thiết bị mới bắt đầu đánh giá rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những thuộc tính nào cần được ghi nhận cho mỗi tài sản thông tin để có thể đánh giá mức độ quan trọng và trách nhiệm quản lý?"
+        knowledge: "Mô hình Dữ liệu Tối thiểu cho Sổ Tài sản Thông tin (Information Asset Inventory): mỗi tài sản (dữ liệu, ứng dụng, hạ tầng, dịch vụ bên thứ ba) cần ghi nhận đủ các thuộc tính phục vụ phân tích rủi ro gồm: định danh duy nhất; loại và vị trí lưu trữ/vùng triển khai; `Asset Owner` (chủ sở hữu nghiệp vụ chịu trách nhiệm phân loại) và `Custodian/Operator` (bộ phận vận hành kỹ thuật); phân loại bảo mật (CIA: Confidentiality, Integrity, Availability và mức độ PII/tuân thủ); cấp độ trọng yếu kinh doanh (Tier/BIA criticality, RTO/RPO); và các hệ thống phụ thuộc thượng nguồn/hạ nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị sẽ xác định chủ sở hữu rủi ro và chủ sở hữu tài sản như thế nào khi một dịch vụ được nhiều đơn vị cùng vận hành?"
+        knowledge: "Phân định Trách nhiệm trên Tài sản Chia sẻ (Shared Service Accountability / RACI): tránh tình trạng 'cha chung không ai khóc' bằng cách gắn trách nhiệm theo *quyền kiểm soát quyết định và thụ hưởng giá trị kinh doanh*: `Asset Owner` thường là lãnh đạo đơn vị nghiệp vụ sở hữu dữ liệu/sản phẩm chính; `Risk Owner` phải là người có thẩm quyền kinh doanh lẫn ngân sách để quyết định giảm thiểu hay chấp nhận rủi ro cho dịch vụ đó (không đẩy về đội vận hành hạ tầng thuần túy); còn các đội kỹ thuật/nền tảng dùng chung đóng vai trò `Control Owner` cho lớp kiểm soát họ quản lý (ví dụ mạng, IAM) với ranh giới trách nhiệm (Shared Responsibility Matrix) rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị phân loại dữ liệu theo mức độ nhạy cảm và tác động kinh doanh bằng những tiêu chí nào?"
+        knowledge: "Khung Phân loại Dữ liệu (Data Classification Framework): phân cấp dữ liệu (ví dụ 4 mức: Public, Internal, Confidential, Restricted/Secret) dựa trên ba tiêu chí kết hợp: (1) Tác động kinh doanh/cạnh tranh nếu rò rỉ hoặc sai lệch (bí mật thương mại, thuật toán, báo cáo tài chính chưa công bố); (2) Nghĩa vụ pháp lý và hợp đồng (PII, dữ liệu sinh trắc học, y tế, thẻ thanh toán PCI); (3) Tính toàn vẹn và sẵn sàng phục vụ vận hành (dữ liệu cấu hình hệ thống cốt lõi, sổ cái giao dịch). Mỗi cấp phân loại phải đi kèm bộ quy tắc xử lý bắt buộc (mã hóa, kiểm soát truy cập, lưu giữ, hủy bỏ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị sẽ lập bản đồ luồng dữ liệu và các phụ thuộc giữa ứng dụng, hạ tầng, nhà cung cấp để tránh bỏ sót phạm vi rủi ro như thế nào?"
+        knowledge: "Lập Bản đồ Dòng chảy Dữ liệu & Phụ thuộc (Data Flow & Dependency Mapping): truy vết dữ liệu trọng yếu theo toàn bộ vòng đời (thu thập -> truyền tải -> xử lý -> lưu trữ chính -> backup/analytics/log -> chia sẻ ra ngoài/xóa) và vẽ sơ đồ phụ thuộc nhiều tầng (quy trình kinh doanh -> ứng dụng -> API/Identity -> hạ tầng cloud/on-prem -> nhà cung cấp SaaS/bên thứ tư). Bản đồ này giúp phát hiện các điểm tập trung rủi ro (single points of failure), đường dẫn ngầm bỏ qua kiểm soát (như môi trường staging chứa dữ liệu thật, hoặc dịch vụ SSO/DNS làm gián đoạn đồng loạt nhiều ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: Phân tích mối đe dọa, kịch bản rủi ro và đánh giá khả năng, tác động
+    questions:
+      - index: 0
+        question: "Anh/chị phân biệt một rủi ro an toàn thông tin, một mối đe dọa, một điểm yếu và một sự cố đã xảy ra như thế nào?"
+        knowledge: "Phân biệt bốn khái niệm nền tảng trong quản trị rủi ro (ISO 27000 / NIST): `Threat` (Mối đe dọa) là tác nhân hoặc sự kiện tiềm tàng có thể gây hại (nhóm ransomware, lỗi con người, thiên tai); `Vulnerability` (Điểm yếu) là lỗ hổng trong thiết kế, cấu hình, quy trình hay kiểm soát mà mối đe dọa có thể khai thác; `Risk` (Rủi ro) là khả năng một mối đe dọa khai thác điểm yếu gây tác động bất lợi lên tài sản trong tương lai (tính theo xác suất × hậu quả); còn `Incident` (Sự cố) là sự kiện thực tế đã xảy ra và gây tổn hại hoặc vi phạm chính sách bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị xây dựng một kịch bản rủi ro đủ cụ thể để liên kết tài sản, mối đe dọa, điểm yếu và hậu quả ra sao?"
+        knowledge: "Cấu trúc Viết Kịch bản Rủi ro Hành động được (Actionable Risk Scenario Statement): tránh mô tả chung chung kiểu 'rủi ro bị hack DB'. Một kịch bản chuẩn phải liên kết đủ 4 vế theo cấu trúc nguyên nhân–kết quả: `[Tác nhân/Mối đe dọa] + [Khai thác điểm yếu/thiếu hụt kiểm soát nào] + [Trên tài sản/dữ liệu trọng yếu nào] + [Dẫn đến hậu quả kinh doanh/pháp lý cụ thể gì]`. Ví dụ: 'Kẻ tấn công dùng credential stuffing khai thác tài khoản quản trị chưa bật MFA trên cổng CSKH để trích xuất dữ liệu PII của 500.000 khách hàng, gây phạt vi phạm dữ liệu và mất uy tín'."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị lựa chọn nguồn thông tin nào để nhận diện mối đe dọa mới có thể ảnh hưởng đến tài sản trọng yếu của tổ chức?"
+        knowledge: "Thu thập Threat Intelligence đa nguồn phù hợp Ngữ cảnh Ngành: kết hợp nguồn bên ngoài gồm thông báo lỗ hổng (CVE/KEV, advisory của nhà cung cấp cloud/SaaS), báo cáo CTI/ISAC theo ngành nghề (tài chính, y tế, thương mại điện tử), khung chiến thuật tấn công (MITRE ATT&CK) và xu hướng pháp lý mới; cùng nguồn nội bộ gồm nhật ký sự cố, near miss, kết quả pentest/bug bounty, và đánh giá thay đổi kiến trúc/nhà cung cấp. Cần lọc bỏ nhiễu để chỉ tập trung vào các mối đe dọa có liên hệ thực sự với bề mặt tấn công và tài sản trọng yếu của tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị đánh giá khả năng xảy ra của một kịch bản rủi ro khi dữ liệu lịch sử còn ít hoặc không đáng tin cậy như thế nào?"
+        knowledge: "Ước lượng Likelihood trong điều kiện khan hiếm dữ liệu nội bộ (Low-Data Estimation): phân rã khả năng xảy ra thành hai phần theo mô hình FAIR: tần suất tiếp xúc/tấn công (`Threat Event Frequency` - dựa trên độ phơi nhiễm Internet, giá trị tài sản thu hút kẻ tấn công, dữ liệu ngành) và xác suất khai thác thành công (`Vulnerability` - dựa trên năng lực tác nhân so với độ mạnh của kiểm soát hiện có). Kết hợp dữ liệu chuẩn ngành (DBIR, báo cáo ISAC), nhận định chuyên gia có hiệu chỉnh (calibrated estimation theo khoảng tin cậy) và kết quả từ red-team/tabletop thay vì đoán mò một con số cảm tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị ước lượng tác động của một sự cố ngoài thiệt hại tài chính, chẳng hạn gián đoạn dịch vụ, pháp lý, quyền riêng tư và uy tín, ra sao?"
+        knowledge: "Đánh giá Tác động Đa chiều (Multi-Dimensional Impact Assessment): phân tách rõ thiệt hại trực tiếp (chi phí ứng phó sự cố, khắc phục hệ thống, bồi thường SLA, tiền phạt pháp lý/GDPR) và thiệt hại gián tiếp/phi tài chính có thể quy đổi tương đối theo thang chuẩn: (1) `Gián đoạn vận hành`: thời gian downtime nhân với doanh thu/năng suất mất theo giờ; (2) `Pháp lý & Tuân thủ`: mức phạt tối đa theo quy định, điều tra cơ quan chức năng; (3) `Quyền riêng tư`: số lượng bản ghi PII và mức độ nhạy cảm; (4) `Uy tín & Khách hàng`: tỷ lệ rời bỏ khách hàng (churn) và mất hợp đồng lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị phân biệt rủi ro vốn có với rủi ro còn lại và xác định chúng ở những thời điểm nào trong quy trình đánh giá?"
+        knowledge: "Phân biệt `Inherent Risk` (Rủi ro vốn có) và `Residual Risk` (Rủi ro còn lại): `Inherent Risk` là mức độ rủi ro tự nhiên của kịch bản khi giả định chưa có (hoặc chưa tính đến) các kiểm soát bảo vệ chuyên biệt—được xác định ở bước đầu để hiểu tầm quan trọng thực sự của tài sản/quy trình và ưu tiên nguồn lực kiểm soát. `Residual Risk` là phần rủi ro vẫn còn tồn đọng *sau khi* đã áp dụng và xác minh hiệu lực vận hành thực tế của các biện pháp kiểm soát (bởi không có kiểm soát nào giảm rủi ro về 0 tuyệt đối)—được tính sau bước đánh giá kiểm soát làm căn cứ cho quyết định xử lý tiếp hay phê duyệt chấp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị lựa chọn phương pháp định tính, bán định lượng hay định lượng cho từng loại quyết định rủi ro dựa trên những yếu tố nào?"
+        knowledge: "Lựa chọn Phương pháp Đánh giá Rủi ro theo Mục đích Quyết định (Fit-for-Purpose Methodology): `Định tính` (Cao/Trung bình/Thấp) phù hợp sàng lọc nhanh diện rộng hoặc đánh giá dự án giai đoạn sớm khi thiếu dữ liệu; `Bán định lượng` (thang điểm 1–5 có tiêu chí neo rõ ràng) giúp xếp hạng ưu tiên và báo cáo chuẩn hóa toàn tổ chức; `Định lượng` (như FAIR / mô phỏng Monte Carlo quy ra tổn thất tài chính kỳ vọng theo năm ALE) đòi hỏi dữ liệu và chi phí phân tích cao nên ưu tiên cho các quyết định đầu tư kiểm soát đắt tiền, mua bảo hiểm mạng hoặc các rủi ro cấp hội đồng quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị hiệu chỉnh thang điểm khả năng xảy ra và tác động giữa các phòng ban để kết quả đánh giá nhất quán như thế nào?"
+        knowledge: "Chuẩn hóa Tiêu chí Thang điểm (Anchored Rating Scales & Calibration): nguyên nhân gây lệch điểm giữa các nhóm là do định nghĩa mơ hồ như 'tác động lớn' hay 'khả năng cao' tùy cảm nhận từng người. Cần ban hành bảng tham chiếu neo định lượng cụ thể cho toàn tổ chức (ví dụ Tác động cấp 4 = gián đoạn > 8 giờ, hoặc > 100.000 hồ sơ PII, hoặc thiệt hại > X tỷ; Likelihood cấp 3 = dự kiến xảy ra 1 lần trong 1–3 năm), kèm buổi hiệu chỉnh mẫu chung (calibration workshop) giữa các đơn vị trước khi chấm điểm độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi hai nhóm đánh giá cùng một kịch bản nhưng cho điểm rủi ro rất khác nhau, anh/chị sẽ xử lý bất đồng và lưu lại cơ sở quyết định ra sao?"
+        knowledge: "Giải quyết Bất đồng Đánh giá Rủi ro có Căn cứ (Structured Reconciliation): không lấy trung bình cộng một cách máy móc vì sẽ che giấu bất đồng thật. Thay vào đó, bóc tách từng thành phần: hai nhóm đang khác nhau ở giả định về *giá trị tài sản*, *tần suất mối đe dọa* hay *hiệu lực kiểm soát hiện có*? Đối chiếu lại bằng bằng chứng thực tế (log sự cố, kết quả pentest, test kiểm soát). Sau khi thống nhất (hoặc nếu vẫn bất đồng thì bộ phận Rủi ro tuyến 2 / Risk Committee phân xử), ghi nhận đầy đủ cả lập luận hai bên, bằng chứng sử dụng và lý do chọn điểm cuối vào hồ sơ rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Anh/chị thể hiện mức độ tin cậy, giả định và khoảng bất định trong một đánh giá rủi ro như thế nào để người phê duyệt hiểu đúng giới hạn của kết quả?"
+        knowledge: "Minh bạch hóa Độ tin cậy và Bất định (Uncertainty & Assumptions Disclosure): mọi đánh giá rủi ro đều chứa sai số dự báo. Khi trình người phê duyệt, cần đính kèm rõ: (1) Các giả định cốt lõi (ví dụ giả định WAF hiện tại chặn được 90% mẫu tấn công, hoặc chưa có pentest trong 12 tháng qua); (2) Mức độ tin cậy của dữ liệu (High/Medium/Low confidence dựa trên bằng chứng thực nghiệm hay chỉ ước đoán chuyên gia); (3) Khoảng biến thiên tác động/khả năng (best-case / most-likely / worst-case 90% confidence interval) thay vì một điểm số đơn lẻ dễ gây ngộ nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: Khẩu vị rủi ro, sổ đăng ký rủi ro và phân công trách nhiệm
+    questions:
+      - index: 0
+        question: "Anh/chị xác định khẩu vị rủi ro của tổ chức dựa trên chiến lược, nghĩa vụ pháp lý, năng lực tài chính và mức độ chấp nhận gián đoạn như thế nào?"
+        knowledge: "Xây dựng Risk Appetite (Khẩu vị Rủi ro) từ Lãnh đạo Cấp cao: khẩu vị rủi ro do Hội đồng Quản trị/Ban Điều hành xác lập dựa trên 4 trụ cột: (1) Chiến lược tăng trưởng (mức độ chấp nhận thử nghiệm sản phẩm mới so với bảo vệ thương hiệu); (2) Nghĩa vụ pháp lý không thể thương lượng (ví dụ khẩu vị bằng '0' hoặc cực thấp với vi phạm dữ liệu quy định bắt buộc); (3) Sức chịu đựng tài chính trước tổn thất đơn lẻ hoặc tích lũy trong năm; (4) Mức độ chấp nhận gián đoạn dịch vụ trọng yếu của khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị chuyển khẩu vị rủi ro cấp tổ chức thành ngưỡng cụ thể cho từng dịch vụ, loại dữ liệu hoặc đơn vị kinh doanh ra sao?"
+        knowledge: "Chuyển hóa Risk Appetite trừu tượng thành Ngưỡng Định lượng Thực thi (Cascading Appetite to Thresholds): tuyên bố cấp công ty phải được cụ thể hóa thành các quy tắc đo được cho từng tầng: ví dụ SLA vá lỗ hổng Critical trên hệ thống có dữ liệu `Restricted` là 7 ngày (so với 30 ngày cho hệ thống nội bộ), độ sẵn sàng tối thiểu 99.95% cho dịch vụ thanh toán, cấm tuyệt đối ngoại lệ thiếu MFA cho tài khoản đặc quyền, và hạn mức giá trị rủi ro còn lại tối đa mà mỗi cấp quản lý đơn vị được quyền phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị phân biệt khẩu vị rủi ro, mức chịu đựng rủi ro và giới hạn cảnh báo vận hành như thế nào?"
+        knowledge: "Phân biệt ba khái niệm ngưỡng rủi ro (COSO / ISO): `Risk Appetite` (Khẩu vị rủi ro) là mức độ rủi ro tổng thể mà tổ chức *chủ động sẵn sàng chấp nhận* để theo đuổi mục tiêu chiến lược; `Risk Tolerance` (Mức chịu đựng rủi ro) là biên độ sai lệch chấp nhận được xung quanh mục tiêu hoặc ranh giới tối đa không được vượt quá đối với từng loại rủi ro cụ thể (ví dụ downtime tối đa 4 giờ/năm); còn `Operational Trigger / KRI Threshold` là giới hạn cảnh báo sớm trong vận hành (thường đặt thấp hơn Tolerance ở mức 70–80%) để kích hoạt hành động can thiệp trước khi chạm ngưỡng nguy hiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một rủi ro vượt khẩu vị đã được phê duyệt nhưng việc khắc phục cần nhiều tháng, anh/chị sẽ tổ chức quyết định tạm thời và giám sát ra sao?"
+        knowledge: "Quản trị Rủi ro Vượt Khẩu vị trong Thời gian Khắc phục Dài (Interim Risk Governance): không để rủi ro tồn tại ở trạng thái 'đang xử lý' vô thời hạn mà thiếu kiểm soát. Bắt buộc thực hiện: (1) Lập hồ sơ chấp nhận rủi ro *tạm thời* (Time-bound Interim Acceptance) trình đúng cấp có thẩm quyền vượt khẩu vị phê duyệt; (2) Triển khai ngay các biện pháp bù trừ (compensating controls) để hạ tạm mức phơi nhiễm xuống gần ngưỡng an toàn nhất có thể; (3) Gắn lộ trình khắc phục có mốc thời gian cụ thể (milestones), người chịu trách nhiệm và cơ chế giám sát/báo cáo tiến độ hàng tháng lên Ủy ban Rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị thiết kế ma trận rủi ro và ngưỡng ưu tiên xử lý như thế nào để tránh việc điểm số tạo cảm giác chính xác giả?"
+        knowledge: "Tránh 'False Precision' và Lỗi Toán học trên Ma trận Rủi ro (Risk Matrix Pitfalls): ma trận 4x4 hay 5x5 dùng thang thứ tự (ordinal scale)—phép nhân `3 x 4 = 12` không có nghĩa rủi ro đó gấp đúng 3 lần `2 x 2 = 4`, và các rủi ro có xác suất rất thấp nhưng tác động thảm họa (Black Swan) thường bị dìm điểm xuống vùng trung bình nếu nhân tuyến tính. Thiết kế đúng phải: dùng các mức định nghĩa rõ (Critical/High/Medium/Low) thay vì xếp hạng chi li theo số thập phân; gắn quy tắc 'Impact Floor' (tác động thảm họa luôn tự động xếp ưu tiên cao bất kể xác suất); và giữ nguyên thông tin chi tiết về tác động + lý do thay vì chỉ hiển thị một con số tổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị tổng hợp nhiều rủi ro riêng lẻ có chung nguyên nhân hoặc cùng phụ thuộc một nhà cung cấp thành bức tranh rủi ro toàn tổ chức ra sao?"
+        knowledge: "Tổng hợp và Phân cụm Rủi ro (Risk Aggregation & Systemic View): các rủi ro cấp thấp nằm rải rác ở 10 dự án khác nhau (như cùng thiếu quản lý khóa, cùng dùng một thư viện lõi lỗi thời, hoặc cùng phụ thuộc một dịch vụ SaaS) có thể cộng hưởng vượt xa khẩu vị rủi ro của tổ chức. Cần gắn thẻ phân loại nguyên nhân gốc (Root-Cause Taxonomy) và tài sản phụ thuộc chung trong Risk Register để nhóm (rollup) các rủi ro thành các chủ đề rủi ro hệ thống (Thematic/Systemic Risks), giúp ban lãnh đạo đầu tư một giải pháp nền tảng giải quyết đồng loạt nhiều rủi ro con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị nhận diện và đánh giá rủi ro tập trung khi nhiều hệ thống trọng yếu phụ thuộc vào cùng một nền tảng, khu vực hoặc nhà cung cấp như thế nào?"
+        knowledge: "Đánh giá Concentration Risk (Rủi ro Tập trung / Common-Mode Failure): sử dụng bản đồ phụ thuộc (Dependency Graph) để đo tỷ trọng các dịch vụ Tier-1 cùng đi qua một cloud region, một nhà cung cấp IdP/DNS/CDN, một nhà thầu vận hành hoặc một trung tâm dữ liệu duy nhất. Khi một điểm phụ thuộc chung gặp sự cố hoặc bị xâm nhập, tác động không cộng tuyến tính mà bùng nổ đồng thời (correlated failure) làm cạn nguồn lực ứng phó. Cần đưa tiêu chí Concentration Risk vào đánh giá tác động tổng hợp và xem xét phương án đa vùng/multi-vendor hoặc kế hoạch thoát (exit plan)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Những trường thông tin nào cần có trong risk register để hỗ trợ theo dõi, phân công, báo cáo và kiểm toán?"
+        knowledge: "Cấu trúc Dữ liệu Chuẩn của Risk Register (Sổ Đăng ký Rủi ro): một Risk Register phục vụ vận hành và kiểm toán cần các trường bắt buộc gồm: `Risk ID` duy nhất, `Risk Scenario` cụ thể (tài sản + mối đe dọa + điểm yếu + hậu quả), `Category/Root Cause`, `Inherent Risk` (L x I), `Existing Controls` & hiệu lực vận hành, `Residual Risk` (L x I + độ tin cậy), `Appetite Status` (trong/vượt khẩu vị), `Risk Owner`, `Treatment Strategy` (Mitigate/Accept/Avoid/Transfer), `Action Plan` + `Target Date` + `Control Owner`, `Status` + `Review/Expiration Date`, và liên kết tới bằng chứng/quyết định phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị phân định trách nhiệm giữa risk owner, asset owner, control owner và người thực hiện kế hoạch xử lý như thế nào?"
+        knowledge: "Phân vai RACI rõ ràng trong Quản trị Rủi ro: `Asset Owner` là người chịu trách nhiệm về giá trị kinh doanh, phân loại và yêu cầu bảo vệ của tài sản; `Risk Owner` là lãnh đạo có thẩm quyền kinh doanh chịu trách nhiệm tối hậu về việc quyết định phương án ứng phó hoặc ký chấp nhận rủi ro cho kịch bản đó; `Control Owner` chịu trách nhiệm thiết kế, duy trì vận hành và cung cấp bằng chứng cho biện pháp kiểm soát cụ thể; còn `Remediation / Action Owner` là người/nhóm trực tiếp triển khai các đầu việc khắc phục đúng hạn. Một cá nhân có thể kiêm Asset Owner và Risk Owner ở cấp phù hợp, nhưng không để đội kỹ thuật tuyến dưới tự ký chấp nhận rủi ro thay lãnh đạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: Chiến lược ứng phó rủi ro và đánh giá biện pháp kiểm soát
+    questions:
+      - index: 0
+        question: "Anh/chị lựa chọn giữa tránh né, giảm thiểu, chuyển giao và chấp nhận rủi ro dựa trên những tiêu chí nào?"
+        knowledge: "Tiêu chí lựa chọn 4 Phương án Ứng phó Rủi ro (Risk Treatment Options): `Avoid` (Tránh né—ngừng tính năng/từ bỏ loại dữ liệu quá nguy hiểm) khi chi phí bảo vệ lớn hơn lợi ích kinh doanh hoặc rủi ro vi phạm pháp luật không thể giảm; `Mitigate` (Giảm thiểu—bổ sung kiểm soát kỹ thuật/quy trình) khi rủi ro vượt khẩu vị nhưng có giải pháp khả thi về chi phí; `Transfer` (Chuyển giao—bảo hiểm mạng, thuê ngoài dịch vụ chuyên biệt/PCI) cho các rủi ro tổn thất tài chính lớn nhưng xác suất thấp; `Accept` (Chấp nhận) chỉ khi rủi ro nằm trong khẩu vị hoặc chi phí khắc phục vượt quá thiệt hại kỳ vọng và được cấp có thẩm quyền phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị đánh giá mức độ phù hợp của một biện pháp kiểm soát với nguyên nhân gốc và kịch bản rủi ro như thế nào?"
+        knowledge: "Kiểm tra Control-to-Risk Alignment (Khớp đúng Nguyên nhân Gốc): một kiểm soát chỉ có giá trị giảm rủi ro khi nó trực tiếp làm giảm `Likelihood` (chặn vectơ tấn công/vá điểm yếu) hoặc giảm `Impact` (cô lập thiệt hại/khôi phục nhanh) của đúng kịch bản đang xét. Cần phân biệt kiểm soát đánh trúng nguyên nhân gốc (ví dụ chuyển sang MFA chống phishing FIDO2 để triệt tiêu credential phishing) với kiểm soát mang tính hình thức (security theater—như bắt đổi mật khẩu mỗi 30 ngày không giải quyết được phishing)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị kết hợp biện pháp phòng ngừa, phát hiện và khắc phục để xử lý một rủi ro có nhiều giai đoạn phát sinh ra sao?"
+        knowledge: "Chiến lược Phòng vệ Chiều sâu kết hợp ba loại Kiểm soát (Preventive - Detective - Corrective): dựa trên chuỗi tấn công (Kill Chain), không đặt hết niềm tin vào một lớp phòng ngừa duy nhất. `Preventive` (MFA, least privilege, validation, network segmentation) ngăn chặn sự cố xảy ra ngay từ đầu; `Detective` (SIEM alerts, EDR, audit review, anomaly detection) phát hiện sớm khi lớp phòng ngừa bị xuyên thủng để rút ngắn thời gian tồn tại của kẻ tấn công (dwell time); và `Corrective` (immutable backup, incident response playbook, auto-revocation, DR failover) cô lập thiệt hại và khôi phục hoạt động nhanh chóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị đánh giá sự khác biệt giữa một kiểm soát được thiết kế tốt và một kiểm soát thực sự vận hành hiệu quả như thế nào?"
+        knowledge: "Phân biệt Design Effectiveness và Operating Effectiveness trong Kiểm toán Kiểm soát: `Design Effectiveness` (Hiệu lực thiết kế) trả lời câu hỏi 'nếu kiểm soát này chạy đúng như mô tả thì nó có chặn được rủi ro không?' (đánh giá qua đọc kiến trúc, chính sách, cấu hình mẫu). `Operating Effectiveness` (Hiệu lực vận hành) trả lời câu hỏi 'trên thực tế, kiểm soát đó có chạy liên tục, đúng phạm vi 100% tài sản và không bị tắt/bypass trong suốt kỳ đánh giá không?'—điều này đòi hỏi kiểm thử trực tiếp trên dữ liệu thật và lấy mẫu bằng chứng theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xác định bằng chứng nào đủ để chứng minh một kiểm soát đang hoạt động thường xuyên và nhất quán?"
+        knowledge: "Tiêu chuẩn Bằng chứng Kiểm soát Đủ độ Tin cậy (Sufficient & Appropriate Audit Evidence): một file PDF chính sách hay ảnh chụp màn hình cấu hình tại một thời điểm duy nhất là bằng chứng yếu nhất. Bằng chứng tin cậy cao (đặc biệt cho kiểm toán SOC 2 / ISO 27001) phải đến từ dữ liệu hệ thống tự động không dễ chỉnh sửa (system-generated logs, CI/CD gate records, ticket phê duyệt có timestamp, báo cáo quét định kỳ toàn bộ fleet kèm tỷ lệ tuân thủ) thu thập xuyên suốt khoảng thời gian đánh giá (population + sample testing) và cho thấy mọi ngoại lệ đều được xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị so sánh chi phí triển khai, chi phí vận hành và mức giảm rủi ro kỳ vọng của các phương án kiểm soát ra sao?"
+        knowledge: "Phân tích Chi phí–Lợi ích Kiểm soát (Return on Security Investment - ROSI / CBA): đánh giá Tổng chi phí sở hữu (TCO) của một biện pháp kiểm soát gồm cả chi phí mua/triển khai ban đầu (CAPEX), chi phí bảo trì/nhân lực vận hành hằng năm (OPEX) và *chi phí ma sát* (giảm năng suất người dùng hay chậm tốc độ phát triển). So sánh TCO đó với mức giảm tổn thất kỳ vọng hàng năm (`ALE_before - ALE_after`) cùng các lợi ích phụ trợ (đáp ứng nhiều chuẩn tuân thủ cùng lúc) để chọn phương án giảm rủi ro tối ưu trên mỗi đồng ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Trong trường hợp chuyển giao rủi ro qua bảo hiểm hoặc hợp đồng, anh/chị xác định phần trách nhiệm và tổn thất vẫn thuộc về tổ chức như thế nào?"
+        knowledge: "Giới hạn của Risk Transfer (Bảo hiểm mạng & Điều khoản Hợp đồng): chuyển giao rủi ro *không bao giờ* xóa sạch rủi ro cho tổ chức—bạn chỉ có thể chuyển giao một phần gánh nặng tài chính, còn trách nhiệm pháp lý trước cơ quan quản lý/người dùng và thiệt hại uy tín thương hiệu luôn ở lại với tổ chức (non-transferable accountability). Ngoài ra, phải đọc kỹ các phần tổn thất tự giữ lại: mức khấu trừ (deductible), trần bồi thường (coverage cap), các điều khoản loại trừ (exclusions như chiến tranh mạng, lỗi do không duy trì kiểm soát tối thiểu như MFA/backup), và độ trễ giải ngân khi sự cố xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị xác định khi nào nên dừng một hoạt động hoặc thay đổi thiết kế để tránh rủi ro thay vì tiếp tục bổ sung kiểm soát ra sao?"
+        knowledge: "Tiêu chí Quyết định Risk Avoidance / Architectural Redesign: nên dừng hoạt động hoặc thiết kế lại kiến trúc để triệt tiêu gốc rễ rủi ro khi: (1) Chi phí duy trì kiểm soát phòng vệ liên tục (như tuân thủ PCI-DSS cho một cổng thanh toán tự lưu số thẻ) vượt quá giá trị kinh doanh tạo ra so với dùng nhà cung cấp tokenization; (2) Dữ liệu nhạy cảm thu thập không thực sự cần cho nghiệp vụ (loại bỏ bằng data minimization thay vì cố bảo vệ kho dữ liệu thừa); hoặc (3) Hệ thống kế thừa (legacy) không còn vá được lỗ hổng khiến rủi ro còn lại luôn vượt khẩu vị dù đã đắp nhiều kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: Rủi ro còn lại, quy trình ngoại lệ, KRI và đánh giá ngoài chu kỳ
+    questions:
+      - index: 0
+        question: "Ai có thẩm quyền chấp nhận rủi ro còn lại ở từng mức độ và anh/chị thiết kế cơ chế phê duyệt đó như thế nào?"
+        knowledge: "Phân tầng Thẩm quyền Phê duyệt Chấp nhận Rủi ro (Risk Acceptance Authority Matrix): người làm kỹ thuật hay nhóm an toàn thông tin tuyến 2 *không tự ký chấp nhận rủi ro* thay cho kinh doanh. Thẩm quyền phải gắn với cấp lãnh đạo chịu trách nhiệm kinh doanh và tương ứng mức độ rủi ro còn lại: rủi ro Thấp do Service/Product Owner duyệt; rủi ro Trung bình do Giám đốc khối/BU duyệt (có tham vấn An toàn thông tin); rủi ro Cao hoặc vượt khẩu vị bắt buộc phải trình Ủy ban Rủi ro điều hành / CISO + Executive Sponsor / Hội đồng Quản trị phê duyệt bằng văn bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị ước lượng rủi ro còn lại sau khi áp dụng kiểm soát dựa trên hiệu lực thiết kế, bằng chứng vận hành và thay đổi của môi trường ra sao?"
+        knowledge: "Phương pháp Tính Residual Risk Thực tế: không tự động trừ điểm rủi ro chỉ vì trên giấy đã có tên một biện pháp kiểm soát. Mức giảm rủi ro của kiểm soát phải được chiết khấu theo bằng chứng vận hành thực tế (ví dụ kiểm soát chỉ phủ được 80% máy chủ, hoặc quy trình rà soát thủ công thường bị trễ hạn thì hiệu lực giảm xuống tương ứng), đồng thời cập nhật lại theo bối cảnh mối đe dọa bên ngoài (một kiểm soát tốt năm ngoái có thể mất tác dụng trước kỹ thuật tấn công mới năm nay)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị quy định thời hạn, điều kiện xem xét lại và sự kiện kích hoạt đánh giá lại đối với một quyết định chấp nhận rủi ro như thế nào?"
+        knowledge: "Nguyên tắc Không có Chấp nhận Rủi ro Vĩnh viễn (Time-Bound Risk Acceptance): mọi quyết định chấp nhận rủi ro phải có ngày hết hạn cứng (ví dụ 3–6 tháng với rủi ro Cao, tối đa 12 tháng với rủi ro Trung bình/Thấp), tự động quay lại trạng thái cần tái phê duyệt khi hết hạn. Ngoài chu kỳ thời gian, phải gắn các sự kiện kích hoạt đánh giá lại ngay lập tức (re-evaluation triggers): xảy ra sự cố hoặc near miss liên quan, thay đổi kiến trúc/nhà cung cấp, phát hiện lỗ hổng/khai thác thực tế mới, hoặc thay đổi quy định pháp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi chưa thể triển khai kiểm soát mục tiêu, anh/chị đánh giá biện pháp bù trừ và giới hạn áp dụng của nó ra sao?"
+        knowledge: "Tiêu chuẩn Đánh giá Biện pháp Bù trừ (Compensating Controls): khi không thể áp dụng kiểm soát chuẩn (ví dụ hệ thống cũ chưa hỗ trợ MFA hoặc chưa vá được ngay), biện pháp bù trừ chỉ được chấp nhận nếu đáp ứng đủ: (1) Giải quyết đúng mục tiêu bảo mật và mức độ rủi ro tương đương (ví dụ cô lập mạng + giới hạn IP truy cập + giám sát 100% phiên làm việc thay cho thiếu vá lỗi tức thời); (2) Có bằng chứng vận hành thực tế; (3) Chỉ mang tính tạm thời gắn với kế hoạch nâng cấp dứt điểm, không biến thành lý do trì hoãn vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xây dựng quy trình ngoại lệ chính sách như thế nào để mọi ngoại lệ đều có lý do, người phê duyệt, thời hạn và biện pháp giám sát?"
+        knowledge: "Quy trình Policy Exception Management có Kỷ luật: chuẩn hóa một luồng duy nhất (trong GRC/ticketing) cho mọi yêu cầu ngoại lệ chính sách với các trường bắt buộc: điều khoản chính sách xin miễn trừ, phạm vi hệ thống chính xác, lý do kinh doanh không thể tuân thủ ngay, đánh giá rủi ro đi kèm, biện pháp bù trừ tạm thời, ngày hết hạn tự động (expiration date), phê duyệt độc lập từ Policy Owner + Risk Owner, và gắn cờ theo dõi/cảnh báo tăng cường trong thời gian ngoại lệ còn hiệu lực để thu hồi đúng hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị lựa chọn chỉ số rủi ro trọng yếu (KRI) như thế nào để cảnh báo sớm sự thay đổi của mức phơi nhiễm?"
+        knowledge: "Thiết kế Key Risk Indicators (KRI) mang tính Dự báo Sớm (Leading Indicators): phân biệt KRI với chỉ số vận hành thông thường (KPI) hay chỉ số sự cố đã xảy ra (lagging—như số vụ bị hack). KRI tốt phải đo lường sự dịch chuyển của mức độ phơi nhiễm hoặc suy giảm kiểm soát *trước khi* sự cố nổ ra—ví dụ: tỷ lệ tài sản trọng yếu chưa vá lỗ hổng KEV quá SLA, tỷ lệ tài khoản đặc quyền chưa bật MFA/thiếu rà soát, số lượng ngoại lệ chính sách quá hạn chưa đóng, hoặc độ trễ RPO thực tế vượt ngưỡng diễn tập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị đặt ngưỡng KRI, mức cảnh báo và cơ chế leo thang trách nhiệm như thế nào để tín hiệu được xử lý đúng lúc?"
+        knowledge: "Hệ thống Ngưỡng KRI Ba Vùng (Green / Amber / Red) & Escalation Path: thiết lập vùng `Green` (an toàn trong khẩu vị), ngưỡng cảnh báo sớm `Amber` (cách giới hạn chịu đựng 20–30%, giao Control Owner điều tra và lập kế hoạch chỉnh sửa trong SLA), và ngưỡng tới hạn `Red` (chạm/vượt mức chịu đựng rủi ro, bắt buộc kích hoạt leo thang tự động lên Risk Owner, Ủy ban Rủi ro và yêu cầu biện pháp khẩn cấp hoặc kích hoạt ngoại lệ tạm thời). Mọi KRI phải có chủ sở hữu dữ liệu và nguồn đo tự động để tránh báo cáo tô hồng thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị xác định tần suất rà soát rủi ro theo mức độ trọng yếu và tốc độ thay đổi của hệ thống như thế nào?"
+        knowledge: "Nhịp điệu Rà soát Rủi ro theo Phân tầng Trọng yếu (Tiered Review Cadence): thay vì rà soát toàn bộ rủi ro mỗi năm một lần (làm rủi ro biến động nhanh bị lỗi thời), phân tầng theo cấp rủi ro và tốc độ thay đổi: hệ thống trọng yếu Tier-1 / rủi ro Cao hoặc sản phẩm triển khai liên tục (CI/CD hàng ngày) rà soát hàng tháng hoặc hàng quý; hệ thống Trung bình rà soát mỗi 6 tháng; hệ thống Thấp ít thay đổi rà soát hàng năm—kết hợp cơ chế theo dõi liên tục KRI để phát hiện biến động giữa hai kỳ rà soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Những thay đổi nào trong kiến trúc, nhà cung cấp, dữ liệu hoặc mô hình kinh doanh cần kích hoạt đánh giá rủi ro ngoài chu kỳ?"
+        knowledge: "Danh mục Sự kiện Kích hoạt Đánh giá Rủi ro Ngoài Chu kỳ (Event-Driven Risk Assessment Triggers): tích hợp cổng kiểm tra (gate) vào quy trình quản lý thay đổi (Change/Release/Procurement) để tự động kích hoạt đánh giá rủi ro bổ sung khi có: (1) Mở rộng bề mặt tấn công (đưa dịch vụ nội bộ ra Internet, thay đổi mô hình xác thực/phân quyền); (2) Thu thập/chia sẻ loại dữ liệu nhạy cảm mới (PII/tài chính/AI training); (3) Ký mới hoặc thay đổi phạm vi nhà cung cấp bên thứ ba truy cập dữ liệu; (4) Ra mắt mô hình kinh doanh/sản phẩm mới, M&A hoặc thay đổi vùng lưu trữ dữ liệu xuyên biên giới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Anh/chị đánh giá rủi ro mới nổi khi công nghệ, phương thức tấn công hoặc yêu cầu pháp lý thay đổi nhanh như thế nào?"
+        knowledge: "Quy trình Đánh giá Emerging Risks (Rủi ro Mới nổi như GenAI, chuỗi cung ứng mới, luật bảo vệ dữ liệu mới): theo dõi tín hiệu sớm từ cộng đồng nghiên cứu, dự thảo luật và thử nghiệm nội bộ; thực hiện đánh giá nhanh theo kịch bản giả định (horizon scanning + threat modeling sơ bộ) dù chưa đủ dữ liệu lịch sử; thiết lập vùng thử nghiệm cô lập (sandbox/guardrails) với ngưỡng khẩu vị bảo thủ trước khi cho áp dụng đại trà, và theo dõi chặt các giả định rủi ro để điều chỉnh kịp thời khi công nghệ/pháp lý định hình rõ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: Rủi ro bên thứ ba, chuỗi cung ứng, liên tục kinh doanh và vòng đời dữ liệu
+    questions:
+      - index: 0
+        question: "Anh/chị thẩm định rủi ro của nhà cung cấp bên thứ ba trước khi ký hợp đồng và trong suốt thời gian hợp tác ra sao?"
+        knowledge: "Quản trị Rủi ro Bên thứ Ba (TPRM Lifecycle): trước khi ký hợp đồng, phân tầng nhà cung cấp (Tiering) theo mức truy cập dữ liệu và độ trọng yếu vận hành; thực hiện thẩm định tương xứng mức rủi ro (kiểm tra báo cáo độc lập SOC 2 Type II/ISO 27001, bảng câu hỏi SIG/CAIQ, pentest summary và tình hình sự cố lịch sử) và đưa các điều khoản bảo mật/SLA bắt buộc vào hợp đồng (DPA). Trong suốt thời gian hợp tác, giám sát liên tục theo chu kỳ (tái thẩm định hàng năm cho Tier-1, theo dõi thông báo sự cố/vi phạm, và thu hồi quyền truy cập ngay khi chấm dứt hợp đồng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị đánh giá rủi ro chuỗi cung ứng khi một nhà cung cấp phụ hoặc dịch vụ phụ thuộc của nhà cung cấp chính gặp sự cố như thế nào?"
+        knowledge: "Đánh giá Rủi ro Bên thứ Tư & Chuỗi cung ứng (Fourth-Party / Supply Chain Risk): yêu cầu nhà cung cấp chính công khai danh sách sub-processors/thư viện/hạ tầng lõi mà họ phụ thuộc, kèm quy trình thông báo trước khi thay đổi sub-processor. Đánh giá mức độ rủi ro tập trung (ví dụ nhiều nhà cung cấp của tổ chức đều chạy trên cùng một nền tảng hoặc dùng chung một dịch vụ ký số/truyền file), xác nhận nhà cung cấp chính có thực hiện thẩm định và yêu cầu bảo mật chuyển tiếp (flow-down clauses) xuống nhà cung cấp phụ, đồng thời có kịch bản ứng phó/cô lập kết nối nếu mắt xích thứ tư gặp sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị phân định trách nhiệm an toàn thông tin giữa khách hàng và nhà cung cấp trong mô hình dịch vụ đám mây ra sao?"
+        knowledge: "Vận dụng Shared Responsibility Matrix theo Mô hình Cloud (IaaS / PaaS / SaaS): nhà cung cấp cloud chịu trách nhiệm bảo mật *của* hạ tầng đám mây (vật lý, hypervisor, phần cứng mạng, và phần mềm nền tảng tùy mô hình), nhưng khách hàng *luôn* chịu trách nhiệm bảo mật *trên* đám mây—gồm phân loại dữ liệu, quản lý danh tính & phân quyền (IAM), cấu hình bảo mật (chống public bucket/port mở), mã hóa dữ liệu/quản lý khóa, vá lỗi ứng dụng/OS (tùy IaaS/PaaS) và giám sát nhật ký truy cập. Tránh ngộ nhận rằng dùng SaaS/Cloud đạt chuẩn ISO là dữ liệu tự động an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị kiểm tra việc nhà cung cấp thực hiện cam kết về thông báo sự cố, quyền kiểm toán, vị trí dữ liệu và xóa dữ liệu như thế nào?"
+        knowledge: "Xác minh Thực thi Điều khoản Hợp đồng Bảo mật (Contractual Assurance): không chỉ ký điều khoản trên giấy, cần thiết lập cơ chế kiểm chứng định kỳ: (1) `Thông báo sự cố`: kiểm tra SLA thời hạn báo cáo (ví dụ 24–72h) qua diễn tập tabletop chung; (2) `Quyền kiểm toán`: xem xét báo cáo kiểm toán bên thứ ba (SOC 2/ISO) và thực thi quyền kiểm tra bổ sung khi có sự cố; (3) `Vị trí dữ liệu (Data Residency)`: đối chiếu cấu hình region lưu trữ/backup và danh sách sub-processor; (4) `Xóa dữ liệu`: yêu cầu chứng nhận hủy dữ liệu (Certificate of Destruction) hoặc kiểm chứng thu hồi khóa mã hóa khi kết thúc hợp đồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị sử dụng dữ liệu từ sự cố, near miss và kết quả điều tra nguyên nhân gốc để cập nhật hồ sơ rủi ro ra sao?"
+        knowledge: "Vòng lặp Phản hồi Sự cố -> Hồ sơ Rủi ro (Closed-Loop Risk Calibration): mỗi sự cố thực tế hoặc near miss là bằng chứng thực nghiệm quý giá nhất kiểm chứng độ chính xác của đánh giá rủi ro trước đó. Sau điều tra nguyên nhân gốc (Post-Incident RCA), đối chiếu lại Risk Register để: (1) Cập nhật tăng `Likelihood` hoặc giảm điểm hiệu lực kiểm soát cho các kịch bản đã bị xuyên thủng; (2) Bổ sung kịch bản rủi ro mới nếu sự cố lộ ra vectơ hoặc phụ thuộc từng bị bỏ sót; (3) Gắn hành động khắc phục lâu dài vào kế hoạch xử lý rủi ro và kiểm tra rủi ro tương tự trên các hệ thống khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị đưa rủi ro an toàn thông tin vào kế hoạch liên tục kinh doanh và khôi phục thảm họa bằng cách nào?"
+        knowledge: "Tích hợp Cyber Risk vào BCM/DR (Business Continuity & Disaster Recovery): kế hoạch DR truyền thống chỉ giả định mất điện hoặc hỏng phần cứng, trong khi sự cố an toàn thông tin (như ransomware, phá hoại dữ liệu nội gián, mất tài khoản IdP) có thể mã hóa cả bản sao lưu thông thường hoặc làm mất công cụ liên lạc/xác thực nội bộ. Cần bổ sung vào BCM/DR các kịch bản mất tính toàn vẹn/nhiễm độc: sao lưu bất biến cách ly (air-gapped/immutable backups), khôi phục 'clean room' không nhiễm lại mã độc, kênh liên lạc khẩn cấp ngoài băng tần và quy trình phục hồi theo thứ tự phụ thuộc (IdP/DNS trước ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị xác định mức gián đoạn chấp nhận được, RTO và RPO cho dịch vụ trọng yếu dựa trên phân tích tác động kinh doanh ra sao?"
+        knowledge: "Xác định MTD, RTO và RPO từ Business Impact Analysis (BIA): dựa trên khảo sát tốc độ leo thang thiệt hại theo thời gian ngừng hoạt động (tài chính, SLA, pháp lý, an toàn khách hàng) để xác lập `MTD/MTPD` (Maximum Tolerable Downtime—ngưỡng gián đoạn tối đa trước khi tổ chức tổn hại không thể phục hồi). Từ đó đặt `RTO` (Recovery Time Objective—thời gian khôi phục dịch vụ) nhỏ hơn MTD có biên an toàn, và đặt `RPO` (Recovery Point Objective—lượng dữ liệu mất tối đa chấp nhận được tính bằng thời gian) làm chuẩn thiết kế tần suất sao lưu/replication và diễn tập kiểm chứng thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị đánh giá rủi ro về quyền riêng tư và vòng đời dữ liệu khi dữ liệu được thu thập, chia sẻ, lưu trữ và xóa như thế nào?"
+        knowledge: "Đánh giá Rủi ro Vòng đời Dữ liệu & Quyền riêng tư (DPIA / Data Lifecycle Risk): rà soát từng giai đoạn để phát hiện rủi ro tích lũy: (1) `Thu thập`: thu quá mức cần thiết (over-collection) hoặc thiếu cơ sở pháp lý/đồng thuận; (2) `Chia sẻ`: chuyển dữ liệu cho bên thứ ba/AI/phân tích mà chưa khử định danh hoặc sai mục đích ban đầu; (3) `Lưu trữ`: nhân bản mất kiểm soát sang log, staging, laptop cá nhân hoặc lưu giữ quá thời hạn làm tăng thiệt hại khi bị rò rỉ; (4) `Xóa`: không xóa đồng bộ trên backup/index/replica khi hết hạn lưu giữ hoặc có yêu cầu xóa từ chủ thể dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: Hệ thống chính sách, mô hình quản trị ba tuyến và báo cáo lãnh đạo
+    questions:
+      - index: 0
+        question: "Anh/chị xây dựng cấu trúc chính sách an toàn thông tin từ chính sách cấp tổ chức đến tiêu chuẩn, quy trình và hướng dẫn vận hành ra sao?"
+        knowledge: "Kiến trúc Tài liệu Quản trị Phân tầng (Policy Hierarchy): tách rõ 4 tầng để vừa ổn định định hướng vừa linh hoạt kỹ thuật: (1) `Policy` (Chính sách cấp cao—nêu nguyên tắc, ý định quản trị và trách nhiệm bắt buộc, ít thay đổi); (2) `Standard` (Tiêu chuẩn—quy định các yêu cầu kỹ thuật cụ thể có thể đo/kiểm toán, như tối thiểu TLS 1.2+, độ dài khóa, SLA vá lỗi); (3) `Procedure / SOP` (Quy trình—các bước thực hiện tuần tự rõ vai trò để tuân thủ tiêu chuẩn); và (4) `Guideline` (Hướng dẫn—khuyến nghị thực hành tốt không bắt buộc cứng, hỗ trợ đội ngũ áp dụng đúng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị xác định chính sách nào cần được ban lãnh đạo phê duyệt và chính sách nào có thể được quản lý ở cấp chuyên môn như thế nào?"
+        knowledge: "Phân cấp Thẩm quyền Phê duyệt Tài liệu Chính sách: các `Corporate Policies` cấp tổ chức mang tính định hướng khẩu vị rủi ro, phân định trách nhiệm, cam kết pháp lý và ảnh hưởng toàn công ty bắt buộc phải được Ban Điều hành / Ủy ban Rủi ro hoặc Hội đồng Quản trị phê duyệt để có hiệu lực ràng buộc. Ngược lại, `Technical Standards`, `Baselines` cấu hình (ví dụ cấu hình hardening cloud/DB) và `SOP` vận hành thay đổi thường xuyên theo công nghệ nên được ủy quyền phê duyệt ở cấp chuyên môn (CISO / Kiến trúc trưởng / Control Owner) nhằm đảm bảo tốc độ cập nhật kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị quản lý vòng đời chính sách từ soạn thảo, tham vấn, phê duyệt, truyền thông đến rà soát và thu hồi ra sao?"
+        knowledge: "Vòng đời Quản trị Chính sách (Policy Lifecycle Management): (1) `Soạn thảo & Tham vấn`: gắn mỗi tài liệu với một Owner cụ thể, tham vấn chéo các bên chịu ảnh hưởng (Engineering, Legal, HR, Operations) để bảo đảm tính khả thi trước khi ban hành; (2) `Phê duyệt & Lưu trữ phiên bản`: ban hành qua kho văn bản chính thức có số phiên bản và lịch sử thay đổi; (3) `Truyền thông & Đào tạo`: thông báo rõ điểm thay đổi, yêu cầu xác nhận đọc hiểu (attestation) cho nhóm liên quan; (4) `Rà soát định kỳ & Thu hồi`: rà soát tối thiểu hàng năm hoặc khi thay đổi luật/kiến trúc, thu hồi/lưu trữ bản lỗi thời để tránh áp dụng nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị xử lý tình huống yêu cầu kinh doanh xung đột với chính sách hoặc nghĩa vụ tuân thủ như thế nào?"
+        knowledge: "Điều hướng Xung đột Kinh doanh vs Chính sách (Compliance vs Business Friction): đầu tiên tách bạch rạch ròi giữa `Nghĩa vụ pháp lý/hợp đồng bắt buộc` (không thể miễn trừ nếu không chấp nhận rủi ro vi phạm luật/hợp đồng) với `Tiêu chuẩn nội bộ`. Không nói 'Không' cứng nhắc mà làm rõ kịch bản rủi ro cụ thể nếu làm theo yêu cầu kinh doanh; cùng đội kỹ thuật tìm giải pháp thiết kế thay thế đạt cả mục tiêu kinh doanh lẫn mục tiêu kiểm soát (ví dụ tokenization thay vì lưu thô); nếu vẫn còn khoảng cách bất khả kháng với chính sách nội bộ, đưa vào quy trình Ngoại lệ có Thời hạn kèm Biện pháp Bù trừ để lãnh đạo có thẩm quyền quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị phân định vai trò của hội đồng quản trị, lãnh đạo điều hành, bộ phận quản trị rủi ro, an toàn thông tin và kiểm toán nội bộ ra sao?"
+        knowledge: "Phân công Trách nhiệm Quản trị Cấp Tổ chức: `Hội đồng Quản trị` giám sát chiến lược, phê duyệt khẩu vị rủi ro tổng thể và yêu cầu giải trình từ ban điều hành; `Lãnh đạo Điều hành (CEO/Execs)` phân bổ nguồn lực, chịu trách nhiệm triển khai văn hóa rủi ro và duyệt rủi ro lớn vượt khẩu vị; `Bộ phận Quản trị Rủi ro & An toàn Thông tin` xây dựng khung phương pháp, chính sách, cố vấn đánh giá và giám sát tổng thể; `Đơn vị Vận hành/Kỹ thuật` thực thi kiểm soát và sở hữu rủi ro nghiệp vụ; còn `Kiểm toán Nội bộ` cung cấp sự bảo đảm độc lập (independent assurance) về hiệu lực của toàn bộ hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị bảo đảm người đánh giá rủi ro và người phê duyệt chấp nhận rủi ro có mức độc lập phù hợp như thế nào?"
+        knowledge: "Bảo đảm Tính Độc lập giữa Đánh giá và Phê duyệt (No Self-Approval / Segregation of Duties): người trực tiếp xây dựng hệ thống hoặc muốn chạy kịp tiến độ ra mắt sản phẩm có xung đột lợi ích tự nhiên nên dễ đánh giá thấp rủi ro hoặc tự ký bỏ qua kiểm soát. Cần tách biệt: bộ phận chuyên môn An toàn Thông tin/Rủi ro (hoặc người đánh giá độc lập) chịu trách nhiệm phân tích khách quan mức độ rủi ro và hiệu lực kiểm soát dựa trên bằng chứng; lãnh đạo kinh doanh (Risk Owner) giữ quyền quyết định đầu tư hay chấp nhận rủi ro dựa trên phân tích đó, và có cơ chế leo thang lên tuyến 2/Ủy ban Rủi ro nếu kết quả đánh giá bị ép hạ mức vô căn cứ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị tổ chức mô hình ba tuyến trách nhiệm hoặc mô hình quản trị tương đương sao cho không bỏ trống cũng không chồng lấn trách nhiệm ra sao?"
+        knowledge: "Vận hành Mô hình Ba Tuyến (Three Lines Model - IIA): `Tuyến 1` (Business & Engineering/IT Ops) là chủ sở hữu trực tiếp rủi ro và kiểm soát—chịu trách nhiệm thiết kế an toàn, vá lỗi, vận hành hàng ngày; `Tuyến 2` (Information Security Governance / Enterprise Risk / Compliance) thiết lập chính sách chuẩn, cung cấp khung phương pháp, phản biện độc lập (credible challenge) và giám sát KRI/ngoại lệ—tuyệt đối không làm thay hết việc vá lỗi của Tuyến 1 để rồi mất vai trò giám sát; `Tuyến 3` (Internal Audit) báo cáo trực tiếp cho Ủy ban Kiểm toán/HĐQT để đánh giá khách quan cả Tuyến 1 lẫn Tuyến 2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị báo cáo rủi ro cho ban lãnh đạo như thế nào để thể hiện xu hướng, mức vượt khẩu vị, lựa chọn xử lý và quyết định cần đưa ra?"
+        knowledge: "Thiết kế Báo cáo Rủi ro Cấp Điều hành (Executive Risk Reporting): ban lãnh đạo không cần danh sách hàng nghìn CVE kỹ thuật; báo cáo cần cấu trúc theo quyết định gồm: (1) Bức tranh tổng thể Top Risks gắn với mục tiêu kinh doanh và trạng thái so với `Risk Appetite` (trong ngưỡng hay đang vượt khẩu vị); (2) `Xu hướng (Trend)` theo quý qua các chỉ số KRI trọng yếu (tăng/giảm phơi nhiễm, tốc độ đóng phát hiện quá hạn); (3) Các điểm nghẽn hoặc rủi ro mới nổi cần chú ý; và (4) Các `Phương án Lựa chọn` cụ thể (chi phí - lợi ích - thời gian) nêu rõ quyết định/ngân sách nào cần lãnh đạo phê duyệt ngay tại cuộc họp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị chuyển một báo cáo kỹ thuật nhiều lỗ hổng thành thông tin rủi ro có ý nghĩa với người ra quyết định kinh doanh ra sao?"
+        knowledge: "Dịch Ngôn ngữ Kỹ thuật sang Ngôn ngữ Rủi ro Kinh doanh (Technical-to-Business Translation): thay vì liệt kê '50 lỗ hổng Critical/High và 200 cấu hình sai', hãy nhóm chúng theo *kịch bản tấn công và tài sản kinh doanh bị ảnh hưởng*. Ví dụ gom các lỗi thiếu MFA, lỗ hổng phân quyền và cấu hình DB thành một kịch bản: 'Rủi ro gián đoạn hệ thống thanh toán và rò rỉ dữ liệu 1 triệu khách hàng, dẫn tới mức phạt ước tính X tỷ và dừng dịch vụ Y giờ'; sau đó trình bày 2–3 gói phương án xử lý tương ứng với chi phí, thời gian và mức giảm rủi ro còn lại để lãnh đạo ra quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: Quản trị bằng chứng kiểm toán, khắc phục phát hiện và ánh xạ tuân thủ
+    questions:
+      - index: 0
+        question: "Anh/chị xác định bộ bằng chứng tối thiểu cần lưu cho một quyết định chấp nhận rủi ro để có thể tái dựng ai đã quyết định, dựa trên dữ liệu nào và khi nào?"
+        knowledge: "Hồ sơ Truy vết Tối thiểu cho Quyết định Chấp nhận Rủi ro (Defensible Audit Package): để kiểm toán viên hoặc cơ quan quản lý tái dựng đầy đủ ngữ cảnh nhiều năm sau, mỗi hồ sơ phải lưu bất biến: (1) Mô tả kịch bản rủi ro, phạm vi tài sản và mức độ rủi ro vốn có/còn lại tại thời điểm duyệt; (2) Snapshot dữ liệu, giả định và bằng chứng bù trừ làm căn cứ đánh giá; (3) Ý kiến thẩm định độc lập của bộ phận An toàn thông tin/Rủi ro; (4) Danh tính, chức danh `Approver` có thẩm quyền kèm chữ ký số/bản ghi phê duyệt trong hệ thống GRC và dấu thời gian UTC; (5) Ngày hết hạn và điều kiện kích hoạt xem xét lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị bảo đảm tính toàn vẹn, nguồn gốc, thời điểm và khả năng truy xuất của bằng chứng kiểm soát phục vụ kiểm toán như thế nào?"
+        knowledge: "Tiêu chuẩn Độ tin cậy Bằng chứng Kiểm toán (Evidence Integrity & Provenance - IPE): ưu tiên thu thập bằng chứng tự động trực tiếp từ hệ thống gốc (API export/CI logs/cloud config snapshots) thay vì để nhân viên tự gõ bảng tính hoặc cắt ảnh rời rạc không rõ ngày giờ/môi trường. Mỗi tập bằng chứng phải gắn kèm `timestamp` (UTC), `source_system`, `query/script parameters` (chứng minh dữ liệu đầy đủ không bị lọc gian lận—Completeness & Accuracy), `collector identity` và hash toàn vẹn lưu trong kho bằng chứng có phân quyền chống sửa/xóa (immutable evidence vault)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị thiết kế chương trình kiểm tra hiệu lực kiểm soát dựa trên mẫu, tần suất và mức độ trọng yếu ra sao?"
+        knowledge: "Phương pháp Control Testing Sampling theo Tần suất & Trọng yếu: không kiểm tra mọi kiểm soát theo cùng một cách; cỡ mẫu phải tỷ lệ với tần suất vận hành của kiểm soát và mức độ rủi ro của tài sản (ví dụ kiểm soát thực hiện hàng năm kiểm 1/1; hàng quý kiểm 2 mẫu; hàng tuần kiểm 5–10 mẫu; kiểm soát tự động hàng ngày/mỗi thay đổi kiểm chứng logic cấu hình + tập mẫu tiêu biểu hoặc kiểm tra 100% population bằng script tự động). Ưu tiên kiểm tra liên tục (Continuous Controls Monitoring - CCM) cho kiểm soát kỹ thuật cốt lõi thay vì chỉ lấy mẫu thủ công cuối năm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị xử lý phát hiện kiểm toán lặp lại như thế nào để phân biệt lỗi thực thi riêng lẻ với vấn đề quản trị mang tính hệ thống?"
+        knowledge: "Phân tích Nguyên nhân Gốc cho Phát hiện Lặp lại (Repeat Audit Findings Triage): một lỗi đơn lẻ có thể do sơ suất cá nhân (nhưng vẫn cần kiểm tra cơ chế tự động hóa chống lỗi người); ngược lại, nếu cùng một lỗi kiểm soát (như quên thu hồi quyền nghỉ việc hay cấu hình sai) tái diễn ở nhiều đội nhóm hoặc lặp lại qua nhiều kỳ kiểm toán, đó là dấu hiệu của *lỗi hệ thống quản trị*: quy trình thủ công không theo kịp quy mô, thiếu chủ sở hữu rõ ràng, chính sách không khả thi hoặc thiếu cơ chế rào chắn tự động (guardrails) trong CI/CD và HRIS. Bắt buộc giải quyết bằng tái thiết kế quy trình/tự động hóa chứ không chỉ nhắc nhở kỷ luật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị theo dõi kế hoạch khắc phục sau kiểm toán bằng tiêu chí hoàn thành và bằng chứng đóng phát hiện nào?"
+        knowledge: "Quản trị Corrective Action Plan (CAP) & Closure Verification: mỗi phát hiện kiểm toán phải chuyển thành kế hoạch khắc phục có nguyên nhân gốc rõ ràng, hành động cụ thể, `Action Owner`, và mốc hoàn thành theo SLA rủi ro. Tuyệt đối không đóng phát hiện chỉ dựa trên lời hứa 'đã làm xong' hay vừa viết xong tài liệu quy trình; tiêu chí đóng phát hiện phải đòi hỏi `bằng chứng vận hành thực tế` (ví dụ ảnh hưởng trên hệ thống thật đã được cấu hình lại, quét lại toàn bộ fleet cho kết quả tuân thủ 100%, và kiểm thử mẫu qua ít nhất một chu kỳ thực thi mới bởi bên độc lập xác nhận)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị ánh xạ yêu cầu từ nhiều khung tiêu chuẩn và quy định vào một hệ thống kiểm soát chung mà vẫn giữ được khả năng chứng minh tuân thủ ra sao?"
+        knowledge: "Thiết kế Common Controls Framework (CCF / Unified Control Mapping): thay vì vận hành rời rạc nhiều bộ quy trình cho ISO 27001, SOC 2, PCI-DSS, NIST CSF hay luật dữ liệu riêng, xây dựng một bộ *Kiểm soát Chuẩn hóa Nội bộ* duy nhất (Canonical Controls) theo nguyên tắc 'Test Once, Comply Many'. Ánh xạ từng kiểm soát nội bộ tới các điều khoản tương ứng của nhiều khung chuẩn (ví dụ thông qua SCF hoặc ma trận ánh xạ nhiều-nhiều), thu thập một bộ bằng chứng thống nhất đáp ứng đồng thời ngưỡng khắt khe nhất trong các chuẩn đó để vừa giảm tải cho đội kỹ thuật vừa truy xuất được ma trận tuân thủ riêng cho từng kiểm toán viên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: Rủi ro theo thay đổi, diễn tập ứng phó, văn hóa và trưởng thành chương trình
+    questions:
+      - index: 0
+        question: "Anh/chị đánh giá rủi ro của một sản phẩm hoặc dịch vụ mới ngay từ giai đoạn thiết kế để tránh chi phí sửa đổi lớn về sau như thế nào?"
+        knowledge: "Tích hợp Security & Risk by Design vào SDLC (Shift-Left Risk Governance): nhúng đánh giá rủi ro gọn nhẹ ngay từ giai đoạn đề xuất kiến trúc/RFC (trước khi viết code hàng loạt) thông qua bảng câu hỏi sàng lọc nhanh (triage triggers về dữ liệu nhạy cảm, xác thực, phơi nhiễm mạng, bên thứ ba). Với tính năng rủi ro cao, thực hiện Threat Modeling và Privacy Impact Assessment (DPIA) sớm để đưa yêu cầu kiểm soát thành tiêu chí thiết kế kiến trúc ban đầu, tránh phát hiện lỗ hổng thiết kế cận ngày ra mắt gây chậm tiến độ hoặc chi phí đập đi làm lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị cập nhật hồ sơ rủi ro khi tổ chức mua bán, sáp nhập, thuê ngoài hoặc chuyển một chức năng trọng yếu sang nhà cung cấp khác ra sao?"
+        knowledge: "Quản trị Rủi ro trong M&A, Thuê ngoài và Chuyển đổi Chức năng: trong giai đoạn thẩm định (Due Diligence trước ký kết), đánh giá nhanh nợ kỹ thuật bảo mật, lỗ hổng pháp lý dữ liệu và các rủi ro chưa xử lý của đối tượng sáp nhập/nhà cung cấp mới để phản ánh vào định giá và điều khoản chuyển tiếp. Ngay sau khi hợp nhất hoặc chuyển giao vận hành, lập bản đồ tài sản/phụ thuộc mới, nhập các rủi ro kế thừa vào Risk Register tập trung, áp đặt kiểm soát cô lập tạm thời trước khi nối mạng nội bộ và xây dựng lộ trình tích hợp 30-60-90 ngày đạt chuẩn khẩu vị rủi ro của tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị sử dụng diễn tập tình huống và tabletop exercise để kiểm tra giả định về tác động, năng lực ứng phó và quyết định chấp nhận rủi ro như thế nào?"
+        knowledge: "Kiểm chứng Giả định Rủi ro qua Tabletop & Simulation Exercises: một quyết định chấp nhận rủi ro thường dựa trên giả định rằng 'nếu xảy ra thì chúng ta phát hiện trong 1 giờ và khôi phục trong 4 giờ'. Tổ chức diễn tập tình huống thực tế có sự tham gia của cả đội kỹ thuật, pháp lý, truyền thông và lãnh đạo kinh doanh (Risk Owners) để kiểm chứng xem quy trình leo thang có tắc nghẽn không, RPO/RTO có đạt thật không, và tác động thực tế (pháp lý, khách hàng) có vượt xa mức ước lượng ban đầu không—từ đó cập nhật lại Risk Register."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị đo lường mức trưởng thành của chương trình quản trị rủi ro bằng những kết quả và bằng chứng nào thay vì chỉ đếm số chính sách đã ban hành?"
+        knowledge: "Đo lường Program Maturity bằng Outcome Metrics thay cho Vanity Metrics: ban hành đủ 30 file chính sách không chứng minh tổ chức an toàn. Đánh giá trưởng thành (theo mô hình CMMI/NIST CSF) phải nhìn vào kết quả thực chất: độ bao phủ tài sản trọng yếu có bản đồ phụ thuộc và Risk Owner rõ ràng; tỷ lệ rủi ro vượt khẩu vị có kế hoạch xử lý đúng hạn; tỷ lệ kiểm soát cốt lõi có bằng chứng vận hành tự động liên tục; tốc độ thu hẹp thời gian từ phát hiện tới khắc phục (MTTR); số lượng phát hiện kiểm toán lặp lại giảm dần; và kết quả diễn tập ứng phó thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xây dựng văn hóa báo cáo rủi ro và near miss để nhân viên chủ động nêu vấn đề mà không sợ bị quy trách nhiệm như thế nào?"
+        knowledge: "Xây dựng Văn hóa Minh bạch Không Đổ lỗi (Blameless Risk & Near-Miss Reporting): nếu nhân viên sợ bị trừng phạt hoặc phải gánh thêm việc hành chính rườm rà khi báo lỗi, rủi ro sẽ bị giấu nhẹm cho tới khi nổ thành sự cố lớn. Cần tạo kênh báo cáo đơn giản/nhanh chóng, cam kết rõ từ ban lãnh đạo về nguyên tắc *just culture / blameless review* (tập trung sửa lỗ hổng hệ thống và quy trình chứ không quy chụp cá nhân khi báo cáo thiện chí), ghi nhận/khen thưởng người phát hiện sớm rủi ro hoặc near miss, và phản hồi minh bạch kết quả xử lý để người báo cáo thấy đóng góp của họ tạo ra thay đổi thực sự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị bảo đảm ngân sách và nguồn lực xử lý rủi ro được ưu tiên theo mức độ trọng yếu và lợi ích giảm thiểu ra sao?"
+        knowledge: "Phân bổ Ngân sách Bảo mật theo Mức độ Giảm thiểu Rủi ro (Risk-Based Prioritization): tránh chia đều nguồn lực hoặc chạy theo xu hướng công cụ mới đắt đỏ trong khi các kiểm soát nền tảng cho tài sản trọng yếu còn hổng. Xếp hạng các sáng kiến xử lý dựa trên: (1) Khoảng cách so với khẩu vị rủi ro và tác động tới Crown Jewels; (2) Tổng số rủi ro hệ thống được giải quyết đồng thời (leverage của kiểm soát nền tảng như MFA/IAM/Backup); và (3) Mức giảm tổn thất kỳ vọng trên mỗi đơn vị chi phí/nhân lực (ROSI), trình bày rõ cho ban lãnh đạo biết rủi ro nào *vẫn còn lại* nếu cắt giảm ngân sách ở hạng mục nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị ghi nhận bài học sau một sự cố lớn và chuyển chúng thành thay đổi cụ thể trong chính sách, kiểm soát và hồ sơ rủi ro như thế nào?"
+        knowledge: "Chuyển hóa Lessons Learned sau Sự cố thành Cải tiến Quản trị Bền vững: sau buổi hậu kiểm không đổ lỗi (Blameless Postmortem), mọi bài học phải được biến thành hành động có thể kiểm chứng chứ không dừng ở biên bản họp: (1) Cập nhật `Risk Register` (điều chỉnh điểm khả năng/tác động, thêm kịch bản bị bỏ sót); (2) Vá lỗ hổng kiểm soát hệ thống và thiết lập kiểm thử tự động/KRI để ngăn tái diễn trên toàn bộ hệ thống tương tự (không chỉ sửa chỗ vừa hỏng); (3) Cập nhật `Standard/SOP` nếu quy trình cũ mập mờ hoặc lỗi thời; và (4) Theo dõi các hạng mục hành động tới khi đóng hoàn toàn kèm bằng chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

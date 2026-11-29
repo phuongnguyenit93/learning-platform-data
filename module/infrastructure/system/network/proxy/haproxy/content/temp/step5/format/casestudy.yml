@@ -1,0 +1,667 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu hình Frontend, Backend, ACL và định tuyến TCP/HTTP"
+    cases:
+      - index: 0
+        situation: "Một hệ thống triển khai HAProxy trên cổng 80 và 443 để chuyển toàn bộ HTTP sang HTTPS; sau khi thêm một reverse proxy phía trước, trình duyệt liên tục nhận redirect dù URL ban đầu đã là HTTPS."
+        resolve: "Chỉ thực hiện `http-request redirect scheme https` dựa trên kết nối trực tiếp (`!{ ssl_fc }`) khi HAProxy đứng trực tiếp ngoài biên; nếu có reverse proxy kết thúc TLS phía trước, hãy kiểm tra header giao thức gốc tin cậy (như `X-Forwarded-Proto`) sau khi chỉ chấp nhận header này từ dải IP của proxy đó và đặt rule redirect trên frontend cổng 80 hoặc khi giao thức gốc thực sự là HTTP. Lý do là proxy phía trước chuyển tiếp lưu lượng HTTP thuần vào HAProxy nên `!{ ssl_fc }` luôn đúng và tạo vòng lặp redirect vô hạn."
+        knowledge: "Trong HAProxy, fetch `ssl_fc` chỉ kiểm tra phiên TLS kết thúc tại chính frontend của HAProxy chứ không phản ánh giao thức giữa client và lớp reverse proxy phía trước. Khi triển khai nhiều tầng proxy (SSL termination ở tầng ngoài), phải truyền và kiểm tra có kiểm soát header `X-Forwarded-Proto` (hoặc `PROXY protocol`) để tránh vòng lặp chuyển hướng 301/302."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "HAProxy được cấu hình một frontend nhận request trên cổng 443 nhưng một tiến trình cũ vẫn giữ cổng này; dịch vụ không khởi động được sau khi bảo trì dù tệp cấu hình vượt qua kiểm tra cú pháp."
+        resolve: "Tìm tiến trình đang giữ socket cổng 443 (bằng `ss -tulpn` hoặc `ps`), dừng tiến trình chạy ngoài luồng quản lý hoặc thực hiện graceful reload qua systemd/master-worker thay vì khởi chạy thủ công song song. Lý do là bước kiểm tra cú pháp chỉ phân tích nội dung tệp cấu hình chứ không thực hiện `bind()` socket lên hệ điều hành. Kiểm tra lại unit systemd để tránh sót tiến trình mồ côi sau bảo trì."
+        knowledge: "Lệnh kiểm tra cú pháp của HAProxy (`haproxy -c -f`) xác thực từ khóa, ACL và tham chiếu backend nhưng không kiểm tra xung đột cổng đang lắng nghe của kernel. Nếu không cấu hình `SO_REUSEPORT` hoặc chuyển giao socket qua master-worker khi reload, hệ điều hành sẽ từ chối `bind()` với lỗi `Address already in use`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng TCP thuần được đưa vào frontend chạy mode http; các client mở kết nối thành công nhưng dữ liệu nhị phân đầu tiên bị xử lý như HTTP request và phiên giao tiếp bị ngắt."
+        resolve: "Tách ứng dụng TCP thuần sang một cặp `frontend` và `backend` riêng dùng `mode tcp` trên cổng tách biệt, đồng thời thay `option httplog` bằng `option tcplog`. Lý do là `mode http` bắt buộc phân tích các byte đầu tiên theo định dạng HTTP nên mọi giao thức nhị phân khác đều bị từ chối với lỗi parse và đóng kết nối. Điều kiện áp dụng là cổng dịch vụ không dùng chung với HTTP thông thường."
+        knowledge: "HAProxy phân biệt rõ `mode tcp` (chuyển tiếp luồng byte Layer 4) và `mode http` (phân tích, sửa đổi và định tuyến Layer 7). Trong `mode http`, bộ phân tích HTTP yêu cầu request line và header hợp lệ ngay đầu phiên; giao thức nhị phân (như database, MQTT, SSH) sẽ vi phạm cú pháp HTTP và bị ngắt ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một frontend phục vụ nhiều API có default_backend trỏ tới trang giới thiệu; request cho host mới chưa có ACL phù hợp được trả HTML 200 thay vì phản hồi JSON của dịch vụ mong đợi."
+        resolve: "Thay `default_backend` của frontend API bằng một quy tắc từ chối rõ ràng (`http-request return status 404` hoặc `421` trả về JSON chuẩn) hoặc một backend lỗi chuyên dụng thay vì trỏ về trang giới thiệu, đồng thời chuẩn hóa checklist bổ sung ACL/map mỗi khi thêm host mới. Lý do là trang giới thiệu trả HTTP 200 HTML làm che giấu lỗi thiếu định tuyến và gây lỗi parse ở client API."
+        knowledge: "Trong HAProxy, `use_backend` được đánh giá tuần tự và mọi request không khớp ACL nào sẽ rơi vào `default_backend`. Đặt một ứng dụng web HTML làm `default_backend` cho API gateway gây ra lỗi định tuyến ngầm (silent misrouting) khiến client nhận mã 200 OK sai ngữ nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "ACL định tuyến cho api.example.test chỉ so khớp giá trị Host không chứa cổng; một số client gửi Host kèm :443 nên được chuyển sang backend mặc định mặc dù tên miền đúng."
+        resolve: "Chuẩn hóa giá trị header `Host` trước khi so khớp bằng converter `field(1,:)` và `lower` (ví dụ `req.hdr(Host),lower,field(1,:)` đối chiếu chính xác với `api.example.test`), hoặc dùng `hdr_beg` kết hợp kiểm tra phần sau dấu `:` chỉ là số cổng. Lý do là một số HTTP client hợp chuẩn vẫn gửi kèm `:443` hoặc `:80` trong header `Host`. Tránh dùng `hdr_sub` đơn thuần để không khớp nhầm tên miền giả mạo chứa chuỗi con."
+        knowledge: "Header `Host` trong HTTP/1.1 (và `:authority` trong HTTP/2) có thể chứa phần `:port` kèm theo tên miền và không phân biệt hoa thường. Phép so khớp chuỗi chính xác `hdr(host) api.example.test` sẽ trả về sai nếu client gửi `api.example.test:443` khi không tách bỏ phần cổng trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Frontend có quy tắc use_backend cho /api và /api/admin nhưng quy tắc tổng quát được đánh giá trước; một số lệnh quản trị đi vào backend công khai thay vì backend yêu cầu xác thực nội bộ."
+        resolve: "Sắp xếp lại thứ tự `use_backend` đưa các tiền tố cụ thể hơn (`/api/admin`) lên trước quy tắc tổng quát (`/api`), hoặc bổ sung điều kiện phủ định cho quy tắc tổng quát, và xem xét dùng bảng map nếu số lượng route lớn. Lý do là HAProxy chọn ngay backend đầu tiên có điều kiện đúng và bỏ qua các dòng `use_backend` phía sau. Cần kiểm thử cả hai đường dẫn ngay sau khi chỉnh sửa."
+        knowledge: "HAProxy đánh giá danh sách `use_backend` theo thứ tự khai báo từ trên xuống dưới theo nguyên tắc first-match wins. Vì chuỗi `/api/admin` cũng thỏa mãn điều kiện bắt đầu bằng `/api`, việc đặt quy tắc `/api` đứng trước khiến quy tắc `/api/admin` bị vô hiệu hóa hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "HAProxy dùng ACL đường dẫn phân biệt chữ hoa chữ thường cho /Reports; người dùng gọi /reports từ ứng dụng di động nhận 404 trong khi request thử nghiệm với chữ hoa hoạt động."
+        resolve: "Thêm cờ `-i` (case-insensitive) vào ACL đường dẫn (như `path_beg -i /reports` hoặc `path -i /Reports`) nếu ứng dụng backend chấp nhận không phân biệt hoa thường, hoặc dùng `http-request set-path %[path,lower]` chuẩn hóa về dạng thống nhất trước khi chuyển backend. Lý do là mặc định ACL so khớp phân biệt hoa thường. Chỉ dùng `-i` khi chắc chắn hai biến thể đường dẫn không mang nghĩa khác nhau về phân quyền."
+        knowledge: "Theo chuẩn URI, phần path có phân biệt chữ hoa và chữ thường, nên các mẫu ACL như `path`, `path_beg`, `path_reg` trong HAProxy mặc định phân biệt hoa thường trừ khi chỉ định cờ `-i`. Nếu client gửi `/reports` khác chữ hoa với cấu hình `/Reports`, ACL sẽ không khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm thay đổi đường dẫn /v1/orders thành /orders ở backend nhưng không cập nhật quy tắc http-request set-path tại HAProxy; một số endpoint trả 404 dù health check của backend vẫn thành công."
+        resolve: "Cập nhật hoặc gỡ bỏ quy tắc `http-request set-path` / `replace-path` trên HAProxy đồng bộ với đường dẫn mới `/orders` của backend, đồng thời bổ sung kiểm thử tích hợp end-to-end qua HAProxy trong quy trình rollout. Lý do là health check chỉ gọi endpoint sức khỏe riêng nên không phát hiện lỗi lệch đường dẫn nghiệp vụ. Trong giai đoạn chuyển tiếp có thể hỗ trợ định tuyến cả hai phiên bản đường dẫn."
+        knowledge: "Các chỉ thị `http-request set-path` hoặc `replace-path` sửa đổi URI trước khi HAProxy chuyển tiếp sang backend. Khi hợp đồng đường dẫn ở backend thay đổi mà lớp rewrite trên reverse proxy không được cập nhật tương ứng, request nghiệp vụ gặp 404 dù health check vẫn báo UP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội triển khai dùng file map để chọn backend theo hostname; sau khi thêm khách hàng mới, thay đổi chỉ xuất hiện trên một node HAProxy vì các node đang dùng hai phiên bản file map khác nhau."
+        resolve: "Quản lý file map tại một nguồn chân lý duy nhất (Git/CI-CD) và triển khai đồng bộ lên toàn bộ các node HAProxy; nếu cập nhật nóng qua Runtime API (`add map` / `set map`) thì phải đẩy lệnh đồng loạt tới tất cả node và ghi đè file map trên đĩa tương ứng. Lý do là mỗi node HAProxy đọc file cục bộ và giữ bản sao trong bộ nhớ riêng. Thiết lập giám sát so sánh checksum file map giữa các node."
+        knowledge: "Tệp `.map` trong HAProxy được nạp từ hệ thống tệp cục bộ của từng node và không có cơ chế tự động nhân bản qua mạng hay `peers`. Việc cập nhật thiếu đồng bộ giữa các node gây ra phân mảnh định tuyến khiến cùng một khách hàng có thể thành công hoặc lỗi tùy node tiếp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Backend dựa vào header Host để chọn tenant nhưng HAProxy ghi đè Host thành tên máy nội bộ; yêu cầu đi đúng địa chỉ IP backend vẫn hiển thị dữ liệu tenant mặc định."
+        resolve: "Loại bỏ lệnh `http-request set-header Host ...` ghi đè thành hostname nội bộ để giữ nguyên giá trị `Host` ban đầu của client truyền xuống backend, hoặc truyền tên tenant gốc qua một header riêng nếu hạ tầng bắt buộc đổi `Host`. Lý do là ứng dụng multi-tenant dùng header `Host` để tra cứu cấu hình tenant; khi bị thay thành tên máy nội bộ không khớp tenant nào, nó rơi về tenant mặc định."
+        knowledge: "Ở `mode http`, HAProxy mặc định giữ nguyên header `Host` mà client gửi lên khi chuyển tiếp tới backend. Việc cấu hình `http-request set-header Host` làm mất tên miền gốc của người dùng và phá vỡ cơ chế định tuyến theo virtual host hoặc multi-tenant tại ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Gateway đặt HTTP method ACL để chặn DELETE trên API công khai nhưng một số client gửi phương thức không nằm trong quy tắc dự kiến; log cho thấy backend nhận request nguy hiểm qua một frontend dự phòng."
+        resolve: "Chuyển sang mô hình cho phép theo danh sách trắng các HTTP method hợp lệ (`http-request deny unless { method GET POST ... }`), rà soát chặn thêm các header ghi đè method (như `X-HTTP-Method-Override`) nếu backend hỗ trợ, và áp dụng đồng bộ bộ quy tắc bảo vệ này cho toàn bộ mọi frontend (bao gồm cả frontend dự phòng). Lý do là quy tắc chặn đơn lẻ dễ bị sót phương thức khác và cấu hình giữa các frontend dễ lệch nhau theo thời gian."
+        knowledge: "Mô hình chặn theo danh sách đen (`method DELETE`) kém an toàn hơn danh sách trắng vì có thể bỏ sót các phương thức khác (`PUT`, `PATCH`) hoặc biến thể mở rộng. Ngoài ra, các `frontend` độc lập trong HAProxy không tự chia sẻ `http-request deny` nếu không được khai báo thống nhất hoặc nạp chung qua đoạn cấu hình chuẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Dịch vụ kết nối database dùng HAProxy TCP passthrough nhưng nhóm lại đặt quy tắc đọc HTTP header để phân tuyến; kết quả chọn backend không phù hợp vì dữ liệu trên kết nối không có định dạng HTTP."
+        resolve: "Gỡ bỏ toàn bộ ACL đọc HTTP header (`hdr`, `path`, `method`) khỏi cấu hình TCP passthrough và định tuyến dựa trên metadata hợp lệ ở tầng TCP/TLS như cổng nghe riêng (`dst_port`), IP nguồn (`src`) hoặc SNI nếu kết nối được bọc TLS (`req.ssl_sni` kèm `tcp-request inspect-delay`). Lý do là giao thức database sử dụng gói tin nhị phân riêng nên các fetch HTTP không bao giờ trích xuất được dữ liệu. Nếu cần tách đọc/ghi ở mức câu lệnh SQL, phải dùng proxy chuyên dụng hiểu giao thức database đó."
+        knowledge: "Trong `mode tcp`, HAProxy không kích hoạt bộ phân tích HTTP nên các hàm fetch Layer 7 (`req.hdr`, `path`, `http_auth`) trả về không có giá trị hoặc không hợp lệ. Định tuyến trong `mode tcp` chỉ hoạt động dựa trên thông tin tầng vận chuyển hoặc cấu trúc bản tin ClientHello của TLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "TLS termination, SNI, ALPN, mTLS và mã hóa chặng nội bộ"
+    cases:
+      - index: 0
+        situation: "HAProxy định tuyến TLS passthrough theo SNI từ ClientHello nhưng không chờ đủ dữ liệu khi thực hiện TCP content inspection; một số kết nối bị chuyển về backend mặc định chỉ khi mạng có độ trễ."
+        resolve: "Khai báo `tcp-request inspect-delay 5s` (phù hợp độ trễ mạng) cùng điều kiện chờ `tcp-request content accept if { req.ssl_hello_type 1 }` trước khi đánh giá các lệnh `use_backend` kiểm tra `req.ssl_sni`. Lý do là khi kết nối TCP vừa mở trong môi trường có độ trễ, gói TLS ClientHello có thể chưa tới kịp buffer khi HAProxy bắt đầu kiểm tra ACL. Chọn giá trị `inspect-delay` đủ vừa để tránh treo kết nối mở không gửi dữ liệu."
+        knowledge: "Ở `mode tcp`, HAProxy đánh giá quy tắc ngay sau khi bắt tay TCP 3 bước hoàn tất. Chỉ thị `tcp-request inspect-delay` thiết lập thời gian chờ tối đa cho buffer đầu vào, kết hợp `req.ssl_hello_type 1` để đảm bảo HAProxy chỉ tiếp tục phân tuyến sau khi đã nhận trọn bản tin TLS ClientHello chứa SNI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng dùng nhiều hostname trên cùng cổng TLS của HAProxy; sau khi thay bộ chứng chỉ, các trình duyệt truy cập một subdomain nhận chứng chỉ dành cho miền khác trong khi các miền còn lại bình thường."
+        resolve: "Kiểm tra danh sách chứng chỉ khai báo qua `crt` hoặc `crt-list` trên dòng `bind :443 ssl ...`, xác minh lại trường Subject Alternative Name (SAN) trong tệp chứng chỉ mới có bao gồm subdomain bị lỗi hay không và kiểm tra thứ tự nạp tệp chứng chỉ mặc định. Lý do là khi không có chứng chỉ nào khớp với SNI mà client gửi, HAProxy trả về chứng chỉ mặc định đầu tiên. Thay tệp PEM chứa đầy đủ SAN đúng tên miền và reload (hoặc cập nhật nóng qua Runtime API)."
+        knowledge: "HAProxy sử dụng giá trị SNI trong TLS ClientHello để chọn chứng chỉ tương ứng từ tập chứng chỉ đã nạp qua `crt` hoặc `crt-list`. Nếu chứng chỉ cho một subdomain bị thiếu, hỏng hoặc không chứa SAN tương ứng, HAProxy trả về chứng chỉ mặc định (thường là chứng chỉ nạp đầu tiên), gây lỗi mismatch tên miền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "File chứng chỉ TLS được cài vào node HAProxy mới chỉ chứa leaf certificate mà thiếu intermediate chain; thiết bị di động cũ báo lỗi xác thực còn một số trình duyệt máy tính vẫn truy cập được."
+        resolve: "Tạo lại tệp PEM đầy đủ chuỗi cho HAProxy theo đúng thứ tự: chứng chỉ máy chủ (`leaf certificate`), tiếp theo là các `intermediate CA` dẫn về root, cùng `private key` (hoặc tách file `.key` tương ứng theo quy ước HAProxy), rồi kiểm chứng lại bằng `openssl s_client -showcerts`. Lý do là trình duyệt desktop thường tự tải intermediate qua trường AIA hoặc lấy từ bộ nhớ đệm sẵn, trong khi thiết bị di động cũ và client CLI không tự bù phần chuỗi bị thiếu."
+        knowledge: "Trong TLS handshake, server phải gửi kèm toàn bộ các Intermediate CA để client nối chuỗi tin cậy tới Root CA nằm trong trust store cục bộ. HAProxy đọc chứng chỉ theo thứ tự từ tệp PEM; thiếu intermediate certificate dẫn đến lỗi xác thực không đồng nhất giữa các loại thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội vận hành bật HTTP/2 qua ALPN trên frontend TLS nhưng một lớp proxy trung gian ở phía sau vẫn chỉ hỗ trợ HTTP/1.1; sau triển khai, các request streaming và header dài có biểu hiện khác thường."
+        resolve: "Giữ `alpn h2,http/1.1` ở frontend nếu muốn phục vụ HTTP/2 cho client, nhưng cấu hình tường minh giao thức phía backend dùng HTTP/1.1 (`proto h1` hoặc bỏ `alpn h2` trên dòng `server`) phù hợp với proxy trung gian, đồng thời kiểm tra giới hạn kích thước buffer (`tune.bufsize`) và cơ chế đóng luồng streaming khi chuyển đổi giao thức. Lý do là việc chuyển đổi giữa khung HTTP/2 và HTTP/1.1 với header quá lớn hoặc stream kéo dài có thể chạm giới hạn buffer nếu proxy trung gian không tương thích."
+        knowledge: "HAProxy tách biệt đàm phán ALPN ở `frontend` (`bind ... alpn h2,http/1.1`) và giao thức truyền tới `backend`, cho phép làm cầu nối giữa HTTP/2 và HTTP/1.1. Tuy nhiên, sự khác biệt về nén header (HPACK), giới hạn kích thước khung (`tune.bufsize`) và cơ chế truyền tải streaming nửa chừng có thể bộc lộ lỗi tại lớp proxy HTTP/1.1 phía sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một frontend yêu cầu xác thực chứng chỉ client để truy cập API đối tác; một đối tác thay chứng chỉ mTLS và bị từ chối ngay trong TLS handshake dù chứng chỉ server của HAProxy vẫn hợp lệ."
+        resolve: "Bổ sung CA (bao gồm intermediate CA mới) đã ký chứng chỉ mới của đối tác vào tệp `ca-file` trên dòng `bind ... ssl ... ca-file ... verify required` (song song với CA cũ trong giai đoạn chuyển đổi), kiểm tra CRL và xác nhận đối tác gửi chứng chỉ có EKU `clientAuth` cùng CN/SAN khớp với các ACL kiểm tra danh tính (như `ssl_c_s_dn`) nếu có. Lý do là chứng chỉ mới không thể xác minh ngược về `ca-file` hiện tại trên HAProxy nên bị từ chối ở handshake."
+        knowledge: "Với cấu hình mTLS (`verify required`), HAProxy đóng vai trò xác thực chứng chỉ client gửi lên dựa trên tập CA tin cậy trong `ca-file` (và danh sách thu hồi `crl-file` nếu khai báo). Bất kỳ thay đổi CA cấp phát nào phía đối tác mà chưa cập nhật đồng bộ `ca-file` đều làm đứt kết nối ngay trong TLS handshake."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "HAProxy kết thúc TLS ở biên rồi chuyển request HTTP không mã hóa tới backend đặt ở mạng riêng; sau khi luồng xử lý chuyển qua mạng liên vùng, bộ phận bảo mật phát hiện chặng nội bộ không còn đáp ứng yêu cầu mã hóa."
+        resolve: "Chuyển sang mô hình TLS re-encryption: vẫn terminate TLS tại frontend HAProxy để giữ khả năng kiểm soát và định tuyến Layer 7, nhưng bổ sung tham số `ssl verify required ca-file <internal-ca.pem>` trên các dòng `server` của backend để mã hóa toàn bộ chặng đi qua mạng liên vùng. Lý do là mô hình này vừa bảo vệ dữ liệu truyền dẫn liên vùng, vừa cho phép HAProxy đọc/sửa header HTTP và chạy stickiness theo cookie. Cần cấp chứng chỉ nội bộ tin cậy cho các máy backend."
+        knowledge: "TLS termination tại frontend chỉ bảo vệ chặng từ client tới HAProxy; giao tiếp giữa HAProxy và backend mặc định chạy plaintext trừ khi bật từ khóa `ssl` trên khai báo `server`. Khi lưu lượng backend đi qua mạng liên vùng hoặc hạ tầng không tin cậy hoàn toàn, cần bật `ssl` kèm `verify required` để chống nghe lén và giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "HAProxy mở kết nối HTTPS tới backend nhưng đặt tên SNI không khớp hostname trên chứng chỉ máy chủ; API qua proxy báo lỗi TLS trong khi curl gọi backend bằng tên DNS thật thành công."
+        resolve: "Cấu hình tham số `sni str(<hostname-tren-cert>)` (hoặc `sni req.hdr(Host)` nếu backend phục vụ nhiều tên miền) và `verifyhost <hostname>` phù hợp trên dòng `server` của backend, đồng thời kiểm tra chứng chỉ máy chủ bằng `openssl s_client -servername <hostname>`. Lý do là HAProxy có thể kết nối tới backend bằng IP hoặc tên nội bộ nên không tự điền đúng SNI mà chứng chỉ backend yêu cầu như khi `curl` gọi trực tiếp bằng tên DNS thật."
+        knowledge: "Khi cấu hình `server ... ssl`, HAProxy đóng vai trò TLS client và chỉ gửi extension SNI theo đúng chỉ thị `sni` khai báo trên `server` (nếu không cấu hình, SNI có thể bị thiếu hoặc không khớp tên miền công khai). Backend dùng virtual host TLS dựa vào SNI để chọn chứng chỉ và `verifyhost` dùng để đối chiếu tên miền trên chứng chỉ trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một đội nâng cấp chính sách TLS để loại bỏ cipher cũ; một nhóm máy quét kho chỉ hỗ trợ bộ thuật toán lỗi thời không thể kết nối, còn trình duyệt mới truy cập bình thường."
+        resolve: "Không hạ chuẩn bảo mật trên cổng công khai; hãy tách một `frontend` riêng chỉ lắng nghe trong mạng nội bộ/VLAN kho (hoặc giới hạn chặt bằng IP allowlist/VPN) với cấu hình phiên bản TLS và `ciphers` tương thích tạm thời cho các máy quét, trong khi lên lộ trình thay thế hoặc nâng cấp firmware thiết bị. Lý do là cho phép cipher yếu trên frontend chung sẽ làm suy yếu an toàn cho toàn bộ người dùng khác. Theo dõi lưu lượng trên cổng tạm này để thu hồi khi thiết bị được nâng cấp."
+        knowledge: "Các tham số `ssl-min-ver`, `ssl-default-bind-ciphers` và `ciphersuites` quy định giao thức và tập thuật toán mã hóa được phép thương lượng. Nếu giữa thiết bị đầu cuối cũ và HAProxy không có giao điểm nào về phiên bản TLS hoặc cipher suite, quá trình bắt tay TLS bị ngắt ngay trước khi truyền bất kỳ dữ liệu ứng dụng nào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Sau khi bật TLS termination trên HAProxy, CPU của hai node biên tăng mạnh khi có nhiều kết nối mới mỗi giây; thời gian xử lý backend vẫn thấp nhưng người dùng thấy TTFB tăng."
+        resolve: "Bật và tinh chỉnh TLS session resumption (session cache và `tls-ticket-keys` đồng bộ giữa hai node), ưu tiên hỗ trợ HTTP/2 và HTTP keep-alive để giảm số lần full TLS handshake mới, cân nhắc triển khai chứng chỉ ECDSA (hiệu năng ký nhanh hơn RSA) và kiểm tra `nbthread` tận dụng hết số nhân CPU hoặc scale ngang node HAProxy. Lý do là chi phí tính toán chủ yếu của TLS nằm ở khâu mật mã bất đối xứng trong full handshake, vốn cũng kéo tăng RTT của TTFB."
+        knowledge: "Quá trình bắt tay TLS đầy đủ (full handshake) tiêu tốn lượng lớn CPU cho các phép toán trao đổi khóa và chữ ký số, đồng thời tăng số lượt truyền tin mạng trước khi gửi request đầu tiên (TTFB). Tái sử dụng phiên TLS (session resumption) và gom nhiều request trên kết nối giữ sống giúp giảm mạnh áp lực CPU và độ trễ khởi tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Ứng dụng sử dụng cookie Secure để lưu phiên, nhưng backend chỉ nhìn thấy HTTP từ HAProxy và sinh URL chuyển hướng trở lại http; người dùng bị đưa qua lại giữa hai giao thức khi đăng nhập."
+        resolve: "Cấu hình HAProxy gán chính xác header `X-Forwarded-Proto` (`http-request set-header X-Forwarded-Proto https if { ssl_fc }`) và `X-Forwarded-Port`, đồng thời cấu hình ứng dụng/framework backend tin tưởng các header proxy này để nhận biết kết nối gốc là HTTPS khi sinh redirect URL và đặt cookie `Secure`. Nếu không sửa được mã nguồn ứng dụng ngay, dùng `http-response replace-header Location ^http://(.*)$ https://\\1` như biện pháp tạm thời."
+        knowledge: "Khi HAProxy giải mã TLS ở biên và chuyển tiếp HTTP thuần tới backend, ứng dụng chỉ nhìn thấy scheme `http` nên có thể phát sinh redirect `Location: http://...` hoặc xử lý sai thuộc tính cookie `Secure`. Chuẩn truyền đạt giao thức gốc qua `X-Forwarded-Proto` giúp ứng dụng tái tạo đúng URL công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Health check, phát hiện lỗi backend và rút lưu lượng (Drain)"
+    cases:
+      - index: 0
+        situation: "HAProxy dùng TCP health check chỉ xác nhận cổng backend còn mở; dịch vụ ứng dụng đã mất kết nối tới database và trả 500, nhưng Target vẫn được xem là khỏe mạnh."
+        resolve: "Chuyển sang HTTP health check bằng `option httpchk`, cấu hình `http-check send meth GET uri /health/ready` và `http-check expect status 200` trỏ tới endpoint readiness có kiểm tra thực tế kết nối database của ứng dụng. Lý do là TCP check chỉ xác nhận cổng đang lắng nghe mà không phát hiện ứng dụng đã hỏng phụ thuộc nội bộ. Cần giữ logic kiểm tra DB trong `/health/ready` đủ nhẹ và có timeout ngắn để không tạo tải thừa cho database."
+        knowledge: "Mặc định `server ... check` khi không có `option httpchk` chỉ thực hiện bắt tay TCP ở Layer 4. Ngay cả khi luồng xử lý bên trong ứng dụng mất kết nối DB hoặc deadlock và liên tục trả HTTP 500 cho người dùng, cổng TCP vẫn mở nên HAProxy tiếp tục giữ server ở trạng thái UP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Backend có endpoint /health trả 200 nhưng yêu cầu thực tế cần truy cập hệ thống thanh toán; một pod mất kết nối tới dịch vụ thanh toán vẫn được cân bằng tải như những pod khỏe mạnh khác."
+        resolve: "Tách endpoint readiness (`/ready`) khỏi liveness (`/live`), bổ sung kiểm tra khả năng kết nối tới hệ thống thanh toán vào `/ready` (chỉ kiểm tra mức độ sẵn sàng cục bộ của pod mà không thực hiện giao dịch thật) để HAProxy loại riêng pod bị lỗi đường truyền/cấu hình. Lý do là endpoint `/health` trả 200 tĩnh không phát hiện được lỗi phụ thuộc riêng lẻ trên từng pod. Cẩn trọng tránh để readiness đồng loạt đánh sập tất cả pod nếu hệ thống thanh toán tạm bảo trì."
+        knowledge: "Health check dạng nông (shallow check) chỉ chứng minh tiến trình web đang phản hồi chứ không kiểm chứng chuỗi phụ thuộc nghiệp vụ quan trọng của từng instance. Phân biệt rõ liveness (tiến trình còn sống) và readiness (instance đủ điều kiện nhận tải) giúp HAProxy cô lập chính xác pod lỗi cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "HTTP health check của HAProxy gọi /health bằng Host mặc định, trong khi backend dùng virtual host và yêu cầu Host cụ thể; tất cả server bị đánh dấu DOWN mặc dù gọi trực tiếp bằng hostname đúng vẫn trả 200."
+        resolve: "Chỉ định rõ header `Host` trong cấu hình HTTP health check của HAProxy (ví dụ `http-check send meth GET uri /health hdr Host api.example.test` kèm `option httpchk`), sau đó xác minh mã phản hồi thực tế bằng `curl` mô phỏng đúng request mà HAProxy gửi. Lý do là khi thiếu header `Host` khớp tên miền, web server virtual host trả 400 hoặc 404 khiến HAProxy đánh dấu toàn bộ backend DOWN."
+        knowledge: "Nếu cấu hình `option httpchk` không chỉ định header `Host` phù hợp, HAProxy gửi probe HTTP mà không có tên virtual host mong muốn. Các máy chủ backend sử dụng name-based virtual hosting (Nginx, Apache, Ingress) sẽ định tuyến probe vào vhost mặc định và trả lỗi 400/404."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API đổi endpoint kiểm tra sức khỏe từ /ready sang /healthz; sau deploy, HAProxy vẫn gọi /ready và đánh dấu toàn bộ backend DOWN dù dịch vụ chính vẫn nghe trên cổng cũ."
+        resolve: "Cập nhật cấu hình `http-check send` trên HAProxy sang `/healthz` đồng bộ trước hoặc cùng lúc với đợt triển khai API, hoặc duy trì tạm thời cả hai đường dẫn `/ready` và `/healthz` trên ứng dụng trong giai đoạn chuyển tiếp trước khi xóa `/ready`. Lý do là HTTP health check nhận 404 vượt ngưỡng `fall` lần sẽ cắt toàn bộ lưu lượng vào backend. Bổ sung bước kiểm tra health endpoint trong môi trường staging trước khi lên production."
+        knowledge: "HAProxy đánh dấu server DOWN khi endpoint cấu hình trong `option httpchk` / `http-check send` trả về mã lỗi ngoài phạm vi kỳ vọng (như 404 Not Found) quá `fall` chu kỳ liên tiếp. Thay đổi đường dẫn kiểm tra sức khỏe ở backend mà không có cửa sổ tương thích ngược sẽ gây gián đoạn toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Health check phản hồi 302 tới trang đăng nhập vì middleware xác thực áp dụng lên /health; HAProxy dùng điều kiện thành công chỉ chấp nhận 200 nên loại bỏ những máy thực tế vẫn xử lý request được."
+        resolve: "Mở ngoại lệ cho đường dẫn `/health` đi qua không cần xác thực ở tầng ứng dụng (đồng thời giới hạn truy cập `/health` từ dải IP nội bộ/HAProxy nếu cần bảo mật thông tin), giữ nguyên `http-check expect status 200` trên HAProxy. Lý do là tuyệt đối không nên nới `http-check expect` sang chấp nhận 302 vì mọi lỗi cấu hình hoặc redirect trang bảo trì sẽ bị nhận nhầm là khỏe mạnh."
+        knowledge: "Chỉ thị `http-check expect status 200` buộc phản hồi kiểm tra sức khỏe phải chính xác là mã 200 OK thay vì chấp nhận cả nhóm 3xx như mặc định của `option httpchk`. Để probe phản ánh đúng trạng thái sẵn sàng của backend, endpoint sức khỏe phải được loại khỏi luồng chuyển hướng đăng nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một backend có thời gian khởi động kéo dài 40 giây và health check bắt đầu quá sớm; trong rolling deployment, server bị chuyển UP/DOWN liên tục khiến người dùng gặp lỗi ngắt quãng."
+        resolve: "Điều chỉnh quy trình khởi động của backend hoặc orchestrator để chỉ mở cổng lắng nghe / trả 200 trên endpoint readiness sau khi ứng dụng khởi tạo xong hoàn toàn, kết hợp nâng `rise` và `inter` hợp lý trên HAProxy (ví dụ `inter 5s rise 3`) để tránh đưa server vừa chớm mở cổng vào nhận tải ngay. Lý do là `rise` nhỏ khiến server mới khởi động chập chờn dễ bị đánh dấu UP rồi sụt DOWN ngay sau đó khi gặp request thật."
+        knowledge: "Các tham số `inter`, `rise` và `fall` kiểm soát thời gian phản ứng và vùng trễ chống nhiễu (hysteresis) khi chuyển đổi trạng thái UP/DOWN của server. Nếu server chưa hoàn tất khởi tạo tài nguyên trong 40 giây đầu mà probe đã chạy với `rise` thấp, hiện tượng dao động trạng thái (flapping) sẽ liên tục xảy ra trong rolling deploy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hai máy backend ở xa có RTT biến động, còn timeout kiểm tra sức khỏe đặt bằng giá trị dùng trong cùng rack; một máy thường bị đánh dấu lỗi dưới tải dù endpoint vẫn trả kết quả sau đó."
+        resolve: "Tăng `timeout check` riêng cho backend liên vùng (hoặc `inter`/`fall` phù hợp hơn, như `timeout check 3s fall 4`) vượt trên mức P99 độ trễ mạng WAN cộng thời gian xử lý của health endpoint khi có tải, giữ nguyên giá trị chặt chẽ cho các backend cùng rack. Lý do là biến động mạng WAN dưới tải dễ làm probe vượt ngưỡng timeout ngắn và tạo báo động giả (false positive DOWN). Lưu ý cân đối để không kéo dài quá lâu thời gian phát hiện sự cố thật."
+        knowledge: "Chỉ thị `timeout check` giới hạn thời gian tối đa HAProxy chờ nhận trọn phản hồi từ probe kiểm tra sức khỏe (tính từ khi kết nối thiết lập xong hoặc gộp với `timeout connect`). Sử dụng mức `timeout check` cực ngắn của mạng LAN cho các backend đặt ở xa qua WAN sẽ gây ngắt kết nối giả mỗi khi mạng có jitter hoặc tắc nghẽn nhẹ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội vận hành đổi ngưỡng rise và fall để phát hiện lỗi nhanh hơn; khi backend có vài lần timeout ngắn, trạng thái của nhiều server dao động liên tục và số lần chuyển kết nối tăng đột biến."
+        resolve: "Khôi phục ngưỡng chống nhiễu `fall` (ví dụ `fall 3` hoặc `4`) và `rise` (ví dụ `rise 3`) đủ ổn định, đồng thời sử dụng tham số `fastinter` (ví dụ `inter 5s fastinter 1s fall 3`) để HAProxy rút ngắn khoảng cách kiểm tra ngay sau lần lỗi đầu tiên mà không cần hạ `fall` xuống 1 hay 2. Lý do là `fastinter` cho phép phát hiện lỗi thực sự nhanh hơn nhưng vẫn lọc được các cú timeout ngắn đơn lẻ."
+        knowledge: "HAProxy tách biệt chu kỳ kiểm tra `inter` (trạng thái ổn định), `fastinter` (khi server bắt đầu gặp lỗi đầu tiên hoặc đang chuyển trạng thái) và `downinter` (khi đã DOWN). Việc giảm `fall` và `rise` xuống quá thấp làm mất vùng trễ ổn định (hysteresis), gây hiện tượng server flapping và xáo trộn cân bằng tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "HAProxy nhận tín hiệu health check TCP thành công nhưng ứng dụng vừa đóng chế độ tiếp nhận nghiệp vụ khi chuẩn bị bảo trì; request mới vẫn đi vào máy sẽ shutdown và có lúc bị mất giữa chừng."
+        resolve: "Trước khi kích hoạt tắt ứng dụng, chuyển server trên HAProxy sang trạng thái `drain` hoặc `maint` qua Runtime API (`set server <backend>/<server> state drain`), hoặc chuyển sang HTTP readiness check trả mã 503 trước khi ngừng nhận request một khoảng thời gian lớn hơn `inter * fall` (pre-stop sleep). Lý do là TCP check vẫn báo UP chừng nào socket chưa đóng hẳn, khiến HAProxy tiếp tục đẩy request vào máy sắp tắt."
+        knowledge: "Quy trình tắt máy chủ an toàn (graceful shutdown) yêu cầu HAProxy ngừng định tuyến request mới trước khi tiến trình ứng dụng đóng kết nối. Nếu chỉ dựa vào TCP health check hoặc tắt ứng dụng ngay lập tức khi health check chưa kịp trượt đủ `fall` lần, các request đang bay tới vẫn bị rơi giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm cho server rời khỏi backend bằng trạng thái drain khi triển khai phiên bản mới; các kết nối giữ phiên dài chưa kết thúc nên quá trình thu hồi máy vượt cửa sổ triển khai."
+        resolve: "Đặt thời hạn tối đa cho giai đoạn `drain` trong pipeline deploy trước khi chuyển ép sang `maint` và dừng tiến trình, đồng thời bổ sung cơ chế phía ứng dụng gửi tín hiệu yêu cầu client tự động kết nối lại êm dịu (như đóng HTTP keep-alive bằng `Connection: close` hoặc phát thông báo reconnect cho WebSocket) và đặt `timeout tunnel`/`timeout server` hữu hạn. Lý do là trạng thái `drain` bảo vệ kết nối đang mở bằng cách chờ chúng tự kết thúc, nên nếu không có ngưỡng cắt thì máy không bao giờ được giải phóng kịp cửa sổ bảo trì."
+        knowledge: "Trong HAProxy, trạng thái `drain` đưa trọng số hiệu dụng về 0 để không nhận thêm phiên mới (và không nhận request mới không có persistence), nhưng vẫn duy trì các kết nối TCP/WebSocket đang mở và phiên bám dính hiện có cho tới khi kết thúc tự nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thuật toán cân bằng tải, trọng số và làm nóng server"
+    cases:
+      - index: 0
+        situation: "Một backend xử lý upload kéo dài hàng phút được cân bằng bằng roundrobin cùng các API ngắn; hai server bị chiếm bởi nhiều upload còn server khác rảnh, dẫn đến phân bố kết nối đang hoạt động rất không đều."
+        resolve: "Đổi thuật toán cân bằng tải của backend sang `leastconn`, đồng thời tốt hơn là dùng ACL định tuyến tách đường dẫn upload sang một backend riêng (cấu hình `balance leastconn`, `timeout server` dài) khỏi các API ngắn. Lý do là `roundrobin` phân phát lượt mới bất kể kết nối trước đó kéo dài bao lâu, còn `leastconn` luôn ưu tiên máy đang giữ ít kết nối hoạt động nhất. Điều kiện là đảm bảo thông số `maxconn` phù hợp cho từng nhóm tải."
+        knowledge: "`roundrobin` xoay vòng cấp phát theo trọng số mà không quan tâm trạng thái kết nối đang mở trên server, thích hợp cho các request ngắn đồng đều. Ngược lại, `leastconn` định tuyến dựa trên số kết nối hoạt động ít nhất hiện tại, giúp phân bổ cân bằng cho các phiên xử lý dài như upload hoặc streaming."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội đổi thuật toán từ roundrobin sang leastconn để phục vụ request thời gian dài; sau phát hành, thời gian phản hồi thay đổi theo loại request và nhóm chưa kiểm tra mối quan hệ giữa số connection với chi phí CPU mỗi request."
+        resolve: "Đo lường độ trễ P95/P99 và mức sử dụng CPU theo từng loại endpoint; tách riêng nhóm endpoint giữ kết nối lâu nhưng nhẹ (như SSE/polling) sang backend khác với nhóm endpoint tốn nhiều CPU, kết hợp đặt `maxconn` phù hợp trên mỗi server (hoặc dùng `agent-check` điều chỉnh trọng số động theo tải CPU thực tế nếu backend hỗ trợ). Lý do là `leastconn` chỉ đếm số lượng kết nối chứ không biết mức tiêu thụ CPU của từng kết nối khác nhau."
+        knowledge: "Thuật toán `leastconn` dùng số kết nối đang mở làm đại lượng ước lượng tải máy chủ. Khi tập lưu lượng hỗn hợp gồm cả kết nối nhàn rỗi lâu lẫn tác vụ tính toán nặng, việc có ít kết nối không đồng nghĩa với CPU còn rảnh, dẫn đến phân bố tải tính toán bị lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "HAProxy cân bằng tải dựa trên địa chỉ IP nguồn nhưng phần lớn client truy cập qua một NAT của nhà mạng; một máy backend nhận quá nhiều phiên dù tổng số client thực tế phân bố rộng."
+        resolve: "Chuyển thuật toán sang `roundrobin` hoặc `leastconn` và dùng cookie bám phiên ở Layer 7 (`cookie ... insert` hoặc stick theo session ID/token người dùng) nếu ứng dụng cần session affinity, chỉ giữ `balance source` cho giao thức TCP thuần không có định danh ở tầng cao hơn. Lý do là nhiều thuê bao qua CGNAT nhà mạng dùng chung một IP công cộng khiến thuật toán băm IP nguồn dồn toàn bộ vào một backend duy nhất."
+        knowledge: "Thuật toán `balance source` tính giá trị băm từ địa chỉ IP của client (kết hợp `hash-type consistent` để giảm xáo trộn khi đổi số node) để giữ cố định kết nối về cùng server. Tuy nhiên, hạ tầng CGNAT hoặc proxy tập trung khiến hàng nghìn người dùng có chung một IP nguồn, gây mất cân bằng nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm dùng thuật toán hash theo đường dẫn URL để giữ cache locality; endpoint /products phổ biến khiến một backend nhận gần hết tải trong khi các backend khác nhàn rỗi."
+        resolve: "Chuyển bộ nhớ đệm nóng (hot cache) sang kho cache dùng chung (như Redis hoặc reverse proxy cache chuyên dụng) rồi đổi thuật toán HAProxy về `leastconn` hoặc `roundrobin`, hoặc thay khóa hash sang bao gồm thêm query string/tham số phân mảnh cụ thể (bỏ giới hạn `path-only` trên `balance uri` nếu URL có query phân biệt từng sản phẩm) để trải đều các yêu cầu `/products` ra nhiều máy. Lý do là một đường dẫn hot-key sẽ phá vỡ cân bằng tải nếu khóa hash trùng nhau quá nhiều."
+        knowledge: "Thuật toán `balance uri` giúp tăng tỷ lệ cache hit cục bộ trên từng node bằng cách ánh xạ cùng đường dẫn về cùng server. Tuy nhiên, nó rất dễ gặp điểm nóng (hot-spotting) khi phân phối truy cập tập trung mạnh vào một vài URL phổ biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Backend có ba máy cấu hình tài nguyên khác nhau nhưng được khai báo weight bằng nhau; server nhỏ bắt đầu đạt CPU 100% trước server lớn, làm p99 của một phần request tăng."
+        resolve: "Cấu hình tham số `weight` trên mỗi dòng `server` tỷ lệ với năng lực xử lý thực tế đã đo kiểm (ví dụ máy nhỏ `weight 100`, máy lớn gấp đôi `weight 200`), đồng thời chỉnh `maxconn` tương ứng cho từng máy theo phần cứng riêng. Lý do là `weight` mặc định bằng nhau khiến HAProxy chia lượng kết nối ngang nhau cho cả máy yếu và máy mạnh. Về dài hạn nên chuẩn hóa cấu hình phần cứng đồng nhất trong cùng pool backend."
+        knowledge: "Tham số `weight` (từ 0 đến 256) điều chỉnh tỷ trọng lưu lượng mà HAProxy gửi đến từng `server` trong `roundrobin`, `leastconn` cũng như các thuật toán hash hỗ trợ trọng số. Khai báo `weight` bằng nhau trên hạ tầng phần cứng lệch nhau khiến máy yếu bị quá tải sớm và kéo giảm p99 chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm thử nghiệm thay đổi trọng số server qua Runtime API mà không đưa thay đổi vào cấu hình bền vững; sau lần reload, phân bố traffic quay lại như trước và lỗi nghẽn xuất hiện trở lại."
+        resolve: "Cập nhật giá trị `weight` mới vào tệp cấu hình nguồn (`haproxy.cfg` hoặc template GitOps/Ansible) ngay khi xác nhận phương án trên Runtime API, trước mọi thao tác reload/restart tiếp theo, đồng thời kiểm tra drift cấu hình định kỳ giữa trạng thái chạy và file trên đĩa. Lý do là Runtime API chỉ chỉnh sửa dữ liệu trong RAM của tiến trình hiện tại và hoàn toàn bị ghi đè bởi file tĩnh khi tiến trình mới nạp cấu hình."
+        knowledge: "Các lệnh Runtime API trên stats socket (như `set server <be>/<srv> weight ...`) chỉ có hiệu lực tạm thời trong bộ nhớ tiến trình HAProxy đang chạy nhằm hỗ trợ ứng cứu tức thời. Khi HAProxy reload hoặc khởi động lại, toàn bộ cấu hình được đọc mới hoàn toàn từ tệp cấu hình trên đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một server vừa hồi phục sau bảo trì được đưa trở lại nhận đủ lưu lượng ngay lập tức; bộ nhớ cache và connection pool phía backend chưa kịp làm nóng nên độ trễ tăng trong vài phút đầu."
+        resolve: "Thêm tham số `slowstart <thời_gian>` (ví dụ `slowstart 60s`) vào khai báo từng `server` để HAProxy tăng dần trọng số hiệu dụng từ 0 lên mức `weight` đầy đủ khi server vừa lên UP, kết hợp bước pre-warm cache/pool trước khi mở nhận traffic nếu ứng dụng cần khởi tạo nặng. Lý do là việc dồn 100% tải ngay lập tức vào một máy vừa bật gây bùng nổ cache miss và tranh chấp mở mới kết nối DB."
+        knowledge: "Tham số `slowstart` trong khai báo `server` của HAProxy điều tiết trọng số hiệu dụng tăng tuyến tính theo thời gian ngay sau khi server chuyển từ trạng thái DOWN (hoặc MAINT) sang UP, giúp các ứng dụng dùng JVM/JIT, cache cục bộ hoặc connection pool thích nghi dần mà không bị sốc tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Session persistence (sticky session), stick-table và redispatch"
+    cases:
+      - index: 0
+        situation: "Ứng dụng giỏ hàng lưu session trong bộ nhớ tiến trình và HAProxy phân phối request không có persistence; khi khách chuyển trang, phiên bị chuyển sang máy khác và giỏ hàng trở về trống."
+        resolve: "Bật sticky session bằng cơ chế chèn cookie ở backend HAProxy (`cookie SRVID insert indirect nocache` kèm `cookie <id>` trên từng `server`) để giữ các request của cùng trình duyệt về đúng một backend ngay lập tức; song song đó, lập kế hoạch chuyển trạng thái giỏ hàng sang kho lưu trữ dùng chung như Redis hoặc database để ứng dụng trở thành stateless. Lý do là cookie insert chính xác theo từng phiên trình duyệt và không bị ảnh hưởng khi người dùng đổi mạng hoặc đi qua NAT."
+        knowledge: "Chỉ thị `cookie ... insert indirect nocache` cho phép HAProxy tự chèn cookie định danh server vào response trả về cho client, đảm bảo các request sau quay lại đúng node xử lý cũ mà không cần ứng dụng backend tự xử lý cookie đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm bật sticky session bằng cookie của HAProxy để giữ người dùng trên một backend; khi backend đó DOWN, người dùng mất phiên vì trạng thái giỏ hàng không được chia sẻ giữa các máy."
+        resolve: "Di chuyển dữ liệu giỏ hàng và phiên đăng nhập ra khỏi bộ nhớ tiến trình cục bộ sang hệ thống lưu trữ phiên dùng chung có tính sẵn sàng cao (như Redis Cluster hoặc DB) và bật `option redispatch` trên HAProxy để chuyển sang server còn sống khi một máy gặp sự cố. Lý do là sticky session chỉ điều hướng request tới đúng máy khi máy đó còn hoạt động chứ không sao lưu trạng thái khi máy chết."
+        knowledge: "Session persistence tại bộ cân bằng tải giải quyết tính nhất quán định tuyến khi mọi node đều khỏe, nhưng không cung cấp khả năng chịu lỗi (high availability) cho dữ liệu trạng thái lưu trong RAM cục bộ của từng node backend. Chỉ có lưu trữ phiên tập trung hoặc nhân bản trạng thái mới tránh mất giỏ hàng khi node DOWN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng đặt cookie phiên và HAProxy cũng thêm cookie để chọn backend; trình duyệt giới hạn cookie hoặc cookie có Path không phù hợp làm hành vi bám phiên thay đổi giữa hai endpoint."
+        resolve: "Thiết lập rõ thuộc tính `Path=/` (kèm `HttpOnly`, `Secure` khi dùng HTTPS) cho cookie bám phiên của HAProxy thông qua tham số `attr` (ví dụ `cookie SRVID insert indirect nocache attr \"Path=/; HttpOnly\"`), hoặc dùng chế độ `prefix` gắn tiền tố vào chính cookie phiên sẵn có của ứng dụng để giảm số lượng cookie lưu trên trình duyệt. Lý do là cookie có `Path` hẹp hoặc bị trình duyệt loại bỏ do vượt hạn mức sẽ không được gửi kèm ở các endpoint khác."
+        knowledge: "Nếu cookie bám phiên không có `Path=/` bao trùm toàn bộ ứng dụng hoặc bị trình duyệt từ chối lưu do giới hạn số lượng/kích thước cookie trên mỗi domain, các request tới endpoint không nhận được cookie sẽ mất thông tin bám phiên và bị HAProxy điều phối lại ngẫu nhiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống dùng stick-table để duy trì mối liên hệ giữa người dùng và backend trên hai node HAProxy; khi load balancer ngoài chuyển request sang node còn lại, người dùng bất ngờ đổi backend do trạng thái không được đồng bộ."
+        resolve: "Khai báo section `peers` kết nối hai node HAProxy với nhau qua mạng nội bộ riêng và tham chiếu `peers <tên>` trong dòng `stick-table` để đồng bộ bản ghi stickiness theo thời gian thực; hoặc nếu toàn bộ lưu lượng là HTTP, chuyển sang dùng `cookie ... insert` của HAProxy vì cookie nằm ở phía client nên node HAProxy nào nhận request cũng giải mã được đúng server. Lý do là mặc định bảng `stick-table` chỉ nằm trong RAM cục bộ của mỗi node."
+        knowledge: "HAProxy sử dụng `stick-table` cục bộ trong bộ nhớ của từng tiến trình trừ khi cấu hình thêm phần `peers`. Khi nhiều node HAProxy chạy active-active phía sau một lớp cân bằng tải ngoài mà thiếu `peers`, người dùng rơi vào node khác sẽ không có bản ghi ánh xạ và bị định tuyến sang backend khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "HAProxy dùng độ dài thời gian giữ bản ghi stick-table ngắn hơn thời gian phiên đăng nhập; khi khách ngừng thao tác rồi quay lại, request được gửi sang server khác và ứng dụng yêu cầu đăng nhập lại."
+        resolve: "Tăng tham số `expire` trên `stick-table` bằng hoặc lớn hơn thời gian nhàn rỗi tối đa của phiên ứng dụng (ví dụ `expire 30m` hoặc `2h`) và cấp đủ `size` cho số lượng phiên đồng thời cực đại để bản ghi không bị xóa sớm do đầy bảng (LRU). Lý do là ngay khi bản ghi hết hạn hoặc bị đẩy khỏi `stick-table`, HAProxy không còn biết server cũ của người dùng. Về lâu dài nên lưu phiên ở Redis để không phụ thuộc `stick-table`."
+        knowledge: "Trong `stick-table type ... size <n> expire <t>`, HAProxy tự động xóa bản ghi nếu không thấy request mới khớp khóa trong khoảng `expire`, hoặc loại bản ghi ít dùng nhất khi đạt ngưỡng `size`. Nếu `expire` ngắn hơn session timeout của ứng dụng, kết nối quay lại bị chuyển sang backend khác không giữ phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống dùng stickiness theo IP cho khách hàng doanh nghiệp đi qua proxy chia sẻ; hàng nghìn người được ghim vào cùng backend dù cụm còn đủ tài nguyên cho tất cả."
+        resolve: "Thay thế bám phiên theo IP (`stick on src`) bằng cơ chế bám phiên theo định danh cá nhân ở Layer 7 như cookie (`cookie ... insert`), `stick on req.cook(SESSIONID)` hoặc băm theo header/token xác thực của từng người dùng. Lý do là mọi nhân viên trong doanh nghiệp đều xuất phát từ cùng một IP proxy công cộng, khiến khóa theo IP làm mất hoàn toàn tính phân tán tải. Chỉ dùng theo IP khi là giao thức TCP không mang bất kỳ định danh phiên nào."
+        knowledge: "Khóa dính `src` (IP nguồn) gộp toàn bộ người dùng đằng sau cùng một outbound proxy hoặc NAT doanh nghiệp vào duy nhất một bản ghi trong `stick-table`, dẫn đến hiện tượng tắc nghẽn cục bộ trên một server backend duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Backend bị lỗi và HAProxy thực hiện redispatch sang server còn sống; các request tiếp theo của cùng trình duyệt lại tìm về server trước đó theo cookie bám phiên và trải nghiệm người dùng không ổn định."
+        resolve: "Kiểm tra lại ngưỡng health check (`inter`, `fall`) để server hỏng nhanh chóng chuyển sang trạng thái DOWN thực sự (khi đó HAProxy tự bỏ qua cookie của server DOWN và cấp `Set-Cookie` trỏ tới server mới), đồng thời không dùng từ khóa `preserve` trên chỉ thị `cookie` nếu muốn HAProxy được phép ghi đè cookie hỏng bằng server khỏe mạnh. Lý do là `option redispatch` chỉ cứu từng request gặp lỗi kết nối, còn nếu server cũ chập chờn chưa xuống trạng thái DOWN, trình duyệt vẫn giữ cookie cũ và quay lại thử máy lỗi."
+        knowledge: "Chỉ thị `option redispatch` cho phép HAProxy bỏ qua thông tin bám phiên khi kết nối đến server được chọn thất bại sau khi thử lại (`retries`), nhưng mặc định chỉ chuyển hướng cho lần thử đó. Cookie bám phiên trên trình duyệt chỉ được làm mới khi HAProxy nhận biết server đích đã DOWN (hoặc nhận `Set-Cookie` mới từ lần chọn lại không có `preserve`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Giới hạn kết nối (maxconn), hàng đợi và cấu hình timeout"
+    cases:
+      - index: 0
+        situation: "Frontend của HAProxy đạt giới hạn maxconn trong đợt quảng cáo; một phần client bị từ chối hoặc chờ thiết lập kết nối trong khi backend vẫn còn khả năng xử lý request."
+        resolve: "Nâng tham số `maxconn` ở cả mục `global` và `frontend` tương xứng với nhu cầu đỉnh (đảm bảo đủ dung lượng cho tổng kết nối đang xử lý cộng kết nối HTTP keep-alive nhàn rỗi), đồng thời nâng giới hạn file descriptor (`LimitNOFILE` / `ulimit -n`) và tham số kernel (`net.core.somaxconn`) theo lượng RAM hiện có của máy chủ. Lý do là khi chạm `maxconn` ở frontend, HAProxy ngừng `accept()` kết nối mới từ hàng đợi kernel dù backend chưa hề quá tải."
+        knowledge: "HAProxy áp đặt ngưỡng `maxconn` độc lập ở ba tầng (`global`, `frontend`, `server`). Mỗi kết nối đi qua HAProxy tiêu tốn 2 file descriptor và bộ đệm phiên; nếu ngưỡng `maxconn` ở `frontend` hoặc `global` đặt quá thấp so với lượng kết nối keep-alive đồng thời, kết nối mới sẽ bị kẹt hoặc từ chối ngay tại cửa vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một server trong backend có maxconn thấp hơn số connection cần thiết để xử lý peak traffic; HAProxy đưa request vào hàng đợi và thời gian chờ tăng mặc dù CPU của server chưa cao."
+        resolve: "Đo kiểm tải thực tế để xác định mức đồng thời tối ưu (cân bằng giữa CPU, RAM và kích thước thread/DB pool của ứng dụng), sau đó nâng `maxconn` trên dòng `server` tương ứng và đặt `timeout queue` hợp lý để tránh giữ request chờ quá lâu. Lý do là mức `maxconn` quá thấp bóp nghẹt lưu lượng vào backend ngay cả khi máy còn thừa tài nguyên xử lý. Tránh bỏ hẳn giới hạn nếu ứng dụng dễ sập khi số kết nối tăng đột biến."
+        knowledge: "Tham số `maxconn` ở mức `server` tạo một hàng đợi bảo vệ tại HAProxy: khi số kết nối hoạt động đạt ngưỡng, request tiếp theo bị giữ trong hàng đợi (`Tw` tăng) thay vì đẩy xuống server. Nếu ngưỡng này đặt quá bảo thủ so với sức chứa thực, hiệu năng hệ thống bị giới hạn nhân tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống có nhiều API cùng dùng một backend nhưng chỉ một API báo cáo tạo rất nhiều request giữ kết nối lâu; queue của backend tăng khiến API đăng nhập cũng bắt đầu timeout."
+        resolve: "Tách API báo cáo sang một `backend` riêng thông qua ACL `use_backend`, với pool server riêng hoặc cùng server nhưng tách hạn mức `maxconn` và hàng đợi độc lập (mô hình Bulkhead). Lý do là khi dùng chung hàng đợi backend, các request báo cáo chiếm dụng toàn bộ slot `maxconn` làm API đăng nhập nhanh phải xếp hàng chờ theo và vượt `timeout queue`. Khi dùng chung máy vật lý, phải đảm bảo tổng `maxconn` các backend không vượt sức chịu đựng của máy đó."
+        knowledge: "Hàng đợi (queue) trong HAProxy được quản lý theo từng `backend` và `server`. Việc gộp chung lưu lượng chậm tốn slot lâu với lưu lượng nhạy cảm độ trễ vào chung một hàng đợi gây hiệu ứng chặn đầu hàng (head-of-line blocking / noisy neighbor), kéo theo timeout dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "HAProxy cấu hình timeout connect quá thấp so với độ trễ thiết lập TCP qua WAN; những request đi tới backend vùng xa gặp lỗi nối kết rải rác, còn request đến backend trong vùng hoàn toàn bình thường."
+        resolve: "Tăng `timeout connect` riêng trong `backend` trỏ tới vùng xa (ví dụ `3s–5s` tùy P99 RTT thực tế cộng thời gian dự phòng cho tối thiểu 1 lần truyền lại gói SYN bị rớt), giữ nguyên `timeout connect` thấp cho backend cùng vùng LAN. Lý do là nếu một gói SYN mất trên đường WAN, OS thường mất khoảng 1 giây trở lên mới gửi lại (RTO) nên ngưỡng quá thấp sẽ làm rớt kết nối ngay."
+        knowledge: "`timeout connect` giới hạn khoảng thời gian tối đa HAProxy chờ hoàn tất bắt tay TCP 3 bước đến backend. Trên kết nối qua WAN có RTT cao và tỷ lệ rớt gói nhất định, thời gian thiết lập TCP có thể vượt vài trăm millisecond khi xảy ra retransmission SYN, dẫn đến lỗi kết nối rải rác nếu đặt giá trị như mạng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một endpoint xuất dữ liệu mất 30 giây nhưng timeout server ở HAProxy là 10 giây; client nhận lỗi gateway dù backend đã tạo xong file và ghi log thành công."
+        resolve: "Tách endpoint xuất dữ liệu sang `backend` riêng với `timeout server` phù hợp (ví dụ `60s`), hoặc tốt nhất là thiết kế lại luồng xuất dữ liệu theo mô hình bất đồng bộ (backend nhận yêu cầu trả ngay 202 Accepted kèm job ID để client kiểm tra tiến độ và tải file sau). Lý do là nâng `timeout server` lên quá cao cho toàn bộ backend sẽ khiến các lỗi treo thật không được giải phóng sớm. Kiểm tra cả `timeout client` không nhỏ hơn giá trị mới."
+        knowledge: "`timeout server` đo thời gian tối đa HAProxy chờ backend gửi dữ liệu phản hồi hoặc tiến triển truyền tải mới. Khi vượt 10 giây chưa nhận được dữ liệu từ ứng dụng, HAProxy đóng kết nối và trả 504 Gateway Timeout cho client trong khi tiến trình trên backend vẫn chạy tiếp cho đến xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng WebSocket qua HAProxy hoạt động khi có message thường xuyên nhưng bị ngắt khi người dùng không gửi dữ liệu vài phút; cấu hình timeout của tunnel chưa phù hợp với phiên kết nối lâu dài."
+        resolve: "Cấu hình `timeout tunnel` (ví dụ `1h` hoặc khớp thời gian phiên WebSocket tối đa mong muốn) trong `defaults` hoặc `backend` WebSocket, đồng thời cài đặt cơ chế ping/pong heartbeat từ ứng dụng ở chu kỳ ngắn hơn `timeout tunnel` (ví dụ mỗi 30–60 giây) để giữ phiên sống và phát hiện sớm client rớt mạng. Lý do là ngay sau khi HTTP nâng cấp thành WebSocket (`101`), HAProxy dùng `timeout tunnel` thay cho `timeout client`/`server`."
+        knowledge: "Trong HAProxy, `timeout tunnel` quy định thời gian im lặng tối đa trên cả hai chiều kết nối sau khi phiên được nâng cấp qua giao thức WebSocket (hoặc `CONNECT` tunnel), ghi đè lên `timeout client` và `timeout server`. Thiếu `timeout tunnel` hoặc đặt quá ngắn sẽ làm kết nối WebSocket nhàn rỗi bị ngắt sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một client mạng yếu gửi HTTP headers rất chậm; số connection mở tăng mạnh và frontend dành nhiều tài nguyên chờ request chưa hoàn tất vì timeout http-request không phù hợp."
+        resolve: "Đặt `timeout http-request` chặt chẽ hơn nhiều so với `timeout client` (ví dụ `5s–10s`), kết hợp giới hạn số kết nối đồng thời theo IP (`stick-table` với `sc_conn_cur`) để ngăn các kết nối gửi chậm (hoặc tấn công kiểu Slowloris) chiếm dụng toàn bộ slot của frontend. Lý do là `timeout http-request` chỉ áp dụng cho việc nhận trọn phần HTTP request header, giúp giải phóng sớm các kết nối treo ở pha khởi đầu mà không ảnh hưởng các request đã gửi xong header."
+        knowledge: "`timeout http-request` giới hạn riêng thời gian tối đa HAProxy chờ client hoàn thành việc gửi các dòng HTTP header (không tính phần body hay thời gian xử lý backend). Nếu không cấu hình hoặc đặt quá cao, kết nối mạng kém hoặc tấn công Slowloris có thể giữ mở hàng loạt kết nối mà hầu như không tiêu tốn băng thông."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng giữ kết nối HTTP/1.1 keep-alive lâu giữa các request nhưng HAProxy đóng kết nối nhàn rỗi sớm hơn kỳ vọng; một SDK cũ báo lỗi socket khi tái sử dụng kết nối đã bị đóng."
+        resolve: "Điều chỉnh `timeout http-keep-alive` trên HAProxy lớn hơn nhẹ thời gian giữ kết nối nhàn rỗi trong connection pool của client/SDK (hoặc tắt keep-alive phía client nếu SDK quá cũ không xử lý được stale socket), đồng thời kiểm tra tùy chọn retry tự động trên request idempotent hoặc kiểm tra kết nối trước khi mượn từ pool ở phía ứng dụng client. Lý do là trong HTTP/1.1 luôn tồn tại khả năng xung đột thời điểm khi HAProxy vừa gửi gói FIN đóng kết nối đúng lúc SDK gửi request mới lên socket đó."
+        knowledge: "`timeout http-keep-alive` xác định thời gian tối đa HAProxy chờ request HTTP tiếp theo trên một kết nối nhàn rỗi giữa các lượt giao dịch. Khi thời gian giữ idle của client dài hơn proxy, client gửi dữ liệu vào kết nối vừa đóng phía server và gặp lỗi socket reset/EOF."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một client ngắt tải báo cáo giữa chừng trong lúc backend tiếp tục gửi dữ liệu qua HAProxy; biểu đồ request thất bại tăng nhưng log backend không có lỗi ứng dụng tương ứng."
+        resolve: "Phân loại các bản ghi log theo mã termination state của HAProxy (ví dụ `CD--` hoặc `cD--` biểu thị client chủ động đóng/timeout trong khi truyền dữ liệu) để loại trừ hành vi hủy tải của người dùng khỏi chỉ số lỗi hệ thống 5xx, đồng thời cân nhắc bật `option abortonclose` nếu muốn HAProxy ngắt ngay kết nối tới backend khi client đóng sớm (lưu ý chỉ bật khi backend an toàn trước việc hủy giữa chừng). Lý do là người dùng đóng tab hoặc hủy tải không phải lỗi phía backend."
+        knowledge: "Trường termination state 4 ký tự trong log HTTP của HAProxy chỉ rõ bên nào khởi phát đóng kết nối và ở trạng thái nào của phiên (ký tự đầu `C`/`c` là do client đóng hoặc timeout). Nếu thiếu bước lọc termination state, dashboard giám sát dễ đếm nhầm lỗi người dùng hủy kết nối thành lỗi hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Dịch vụ yêu cầu truyền video dạng streaming nhưng proxy có timeout áp cho khoảng im lặng giữa các chunk; trong các đoạn video ít dữ liệu, client bị mất kết nối mặc dù luồng chưa kết thúc."
+        resolve: "Tăng `timeout server` và `timeout client` trên frontend/backend chuyên phục vụ luồng streaming vượt quá khoảng im lặng tối đa giữa hai chunk, hoặc cấu hình server streaming phát gói dữ liệu đệm/keep-alive định kỳ trong lúc chờ khung hình mới. Lý do là HAProxy chỉ thiết lập lại bộ đếm timeout mỗi khi có byte truyền qua socket và ngắt nếu im lặng liên tục vượt ngưỡng. Nên tách riêng backend streaming để không làm nới lỏng timeout của các API khác."
+        knowledge: "`timeout client` và `timeout server` trong HAProxy là bộ đếm thời gian không có hoạt động truyền dữ liệu (inactivity timeout) chứ không giới hạn tổng thời gian sống của cả phản hồi. Với streaming có khoảng nghỉ dài giữa các chunk, nếu khoảng im lặng vượt timeout tương ứng thì kết nối sẽ bị đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cơ chế retry và xử lý lỗi kết nối upstream"
+    cases:
+      - index: 0
+        situation: "HAProxy retry request khi mất kết nối tới backend; với POST tạo hóa đơn không có idempotency key, hệ thống ghi hai hóa đơn sau một đợt sự cố mà client chỉ nhận một response."
+        resolve: "Triển khai `Idempotency-Key` bắt buộc ở tầng ứng dụng cho mọi API tạo hóa đơn/giao dịch tài chính để backend chống ghi trùng, đồng thời trên HAProxy giới hạn chỉ retry ở tầng kết nối chưa gửi dữ liệu (`retry-on conn-failure` hoặc tắt retry tự động trên các endpoint `POST` nhạy cảm thông qua tách backend). Lý do là khi request `POST` đã gửi xong payload sang socket của backend nhưng kết nối gãy trước lúc nhận response, bất kỳ lần retry nào cũng có nguy cơ thực thi lặp lại giao dịch."
+        knowledge: "Mặc định `retries` của HAProxy chỉ thử lại khi mở kết nối TCP tới backend thất bại (trước lúc gửi HTTP request). Nhưng nếu bật `retry-on` cho các tình huống sau khi đã gửi dữ liệu (như `empty-response`, `response-timeout`, `500`, `502`) trên phương thức không lũy đẳng như `POST`, backend có thể nhận và xử lý cùng giao dịch nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một request POST được HAProxy chuyển tới backend vừa kịp ghi dữ liệu rồi mất kết nối trước khi trả response; hệ thống ngoài tự retry qua backend khác và kết quả thanh toán bị áp dụng hai lần."
+        resolve: "Áp dụng khóa lũy đẳng (`Idempotency-Key`) kết hợp ràng buộc duy nhất (unique constraint) trong database ở dịch vụ thanh toán để mọi bản sao retry cùng khóa đều trả về kết quả giao dịch đầu tiên thay vì trừ tiền lại, đồng thời tắt các chính sách retry sau khi đã gửi dữ liệu ở HAProxy và hệ thống ngoài đối với API thanh toán nếu thiếu khóa idempotency. Lý do là khi kết nối đứt sau khi gửi request, không một proxy nào biết backend đã kịp commit giao dịch hay chưa."
+        knowledge: "Trong hệ thống phân tán, khi kết nối bị mất giữa lúc backend đang xử lý và chưa kịp trả phản hồi, proxy và client không thể phân biệt lỗi xảy ra trước hay sau thời điểm ghi dữ liệu. Do vậy, bảo đảm tính an toàn khi retry là trách nhiệm thiết kế lũy đẳng của ứng dụng backend chứ không thể giải quyết bằng cấu hình HAProxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội triển khai đặt retry cho các phản hồi lỗi từ upstream mà không phân biệt 503 do bảo trì với lỗi nghiệp vụ; trong giờ cao điểm, lượng request thực sự tới backend cao hơn nhiều so với lưu lượng người dùng."
+        resolve: "Thu hẹp phạm vi `retry-on` chỉ áp dụng cho lỗi kết nối hạ tầng hoặc node vừa tắt (`conn-failure`, `503` kết hợp `option redispatch` sang máy khác), loại bỏ retry khỏi mã lỗi ứng dụng/quá tải (`500`, `504`), giữ số `retries` thấp (ví dụ `1`–`2`) và bổ sung bảo vệ tải hoặc ngắt mạch khi cụm suy yếu. Lý do là retry trên lỗi quá tải hoặc lỗi logic trong giờ cao điểm gây hiệu ứng bão retry (retry amplification), nhân bội tải lên cụm backend đang nghẽn."
+        knowledge: "Chỉ thị `retry-on` cho phép HAProxy gửi lại request khi gặp mã phản hồi lỗi từ upstream. Khi cấu hình không phân biệt giữa lỗi hạ tầng cục bộ của một node với lỗi quá tải toàn cụm hoặc lỗi ứng dụng, lưu lượng thực tế tới backend có thể tăng gấp `1 + retries` lần và gây sập dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Truyền thông tin client gốc qua Forwarded headers và PROXY protocol"
+    cases:
+      - index: 0
+        situation: "Một API xác thực được bảo vệ bằng ACL chỉ cho phép dải IP văn phòng, nhưng HAProxy đứng sau CDN và chỉ nhìn thấy IP các máy CDN; nhân viên hợp lệ bị chặn trong khi quy tắc không còn phản ánh IP client."
+        resolve: "Cấu hình HAProxy trước hết xác thực nguồn kết nối trực tiếp (`src`) phải nằm trong danh sách IP chính thức của CDN, sau đó trích xuất địa chỉ IP client gốc từ header tin cậy của CDN (như `CF-Connecting-IP` hoặc phần tử chuẩn xác trong `X-Forwarded-For`) vào một biến giao dịch để dùng cho ACL cho phép dải IP văn phòng. Lý do là `src` chỉ phản ánh máy chủ biên của CDN. Không được tin tưởng header này nếu kết nối có thể đi vòng qua CDN trực tiếp vào HAProxy."
+        knowledge: "Khi HAProxy đứng phía sau CDN hoặc reverse proxy ngoài, địa chỉ IP kết nối TCP (`src`) là địa chỉ của máy CDN. Để khôi phục danh tính IP người dùng cuối cho ACL bảo mật, HAProxy phải lấy từ header chuyển tiếp với điều kiện bắt buộc là kết nối TCP trực tiếp chỉ đến từ hạ tầng CDN tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội dùng X-Forwarded-For để kiểm tra địa chỉ IP người dùng nhưng cho phép client tự chèn header này trước HAProxy; log và quyết định giới hạn truy cập đôi khi dùng địa chỉ do client cung cấp."
+        resolve: "Tại `frontend` nhận kết nối trực tiếp từ client không tin cậy, xóa sạch mọi header chuyển tiếp đầu vào (`http-request del-header X-Forwarded-For` và `X-Real-IP` / `Forwarded`) trước khi bật `option forwardfor` để HAProxy ghi địa chỉ IP kết nối thật. Nếu HAProxy đứng sau một proxy tin cậy, chỉ trích xuất IP ở vị trí do proxy tin cậy cuối cùng thêm vào (hoặc xóa header nếu kết nối không đến từ proxy tin cậy). Lý do là mặc định HAProxy nối thêm vào chuỗi sẵn có nên để lọt giá trị giả mạo từ client."
+        knowledge: "Chỉ thị `option forwardfor` của HAProxy mặc định gắn thêm IP kết nối vào cuối header `X-Forwarded-For` hiện có thay vì xóa bỏ giá trị cũ. Khi không xóa header này ở lớp biên tiếp xúc trực tiếp Internet, kẻ tấn công có thể tự đặt `X-Forwarded-For: 127.0.0.1` để qua mặt rate limit hoặc làm sai lệch log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng phía sau HAProxy cần biết scheme gốc để xây dựng callback URL; thiếu hoặc sai X-Forwarded-Proto khiến đăng nhập OAuth trả về URI HTTP dù trình duyệt bắt đầu từ HTTPS."
+        resolve: "Xóa `X-Forwarded-Proto` do client ngoài tự gửi và thiết lập lại giá trị chuẩn tại HAProxy: `http-request set-header X-Forwarded-Proto https if { ssl_fc }` (và `http if !{ ssl_fc }`), đồng thời cấu hình ứng dụng backend nhận diện các header proxy tin cậy khi xây dựng URL callback OAuth. Lý do là backend chỉ nhận kết nối HTTP từ HAProxy nên tự mặc định scheme là `http` nếu thiếu header đúng. Nếu trước HAProxy còn có CDN terminate TLS thì cần kiểm tra và giữ giá trị `X-Forwarded-Proto` xác thực từ CDN."
+        knowledge: "Giao thức OAuth/OIDC đối chiếu chính xác từng ký tự của `redirect_uri` bao gồm cả scheme (`https://`). Do HAProxy giải mã TLS rồi truyền tiếp bằng HTTP nội bộ, thiếu hoặc sai `X-Forwarded-Proto` khiến ứng dụng sinh URI `http://` bị nhà cung cấp định danh (IdP) từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống TCP cần chuyển IP client thực qua PROXY protocol, nhưng backend được bật chế độ nhận PROXY protocol khi frontend chưa gửi dữ liệu này; backend đọc bytes đầu không đúng định dạng phiên."
+        resolve: "Bổ sung tham số `send-proxy` (v1) hoặc `send-proxy-v2` (v2, hoặc `send-proxy-v2-ssl` nếu cần metadata TLS) lên các dòng `server` trong `backend` HAProxy để khớp hoàn toàn với phiên bản PROXY protocol mà dịch vụ backend đang mong đợi. Lý do là backend bật nhận PROXY protocol sẽ diễn giải các byte đầu tiên của luồng TCP làm tiêu đề giao thức PROXY thay vì dữ liệu ứng dụng thật. Kiểm tra tương thích giữa v1 (text) và v2 (binary) trước khi bật."
+        knowledge: "PROXY protocol yêu cầu cấu hình đối xứng giữa bên gửi và bên nhận: bên nhận sẽ đợi phần header PROXY (`PROXY TCP4 ...` ở v1 hoặc chữ ký nhị phân ở v2) ngay đầu kết nối TCP. Nếu HAProxy không bật `send-proxy`/`send-proxy-v2` trên `server`, dữ liệu ứng dụng thật sẽ bị backend đọc nhầm thành tiêu đề lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm bật send-proxy tại HAProxy để truyền địa chỉ client cho dịch vụ TCP; backend cũ chưa hỗ trợ PROXY protocol và bắt đầu trả lỗi ngay khi nhận packet đầu tiên."
+        resolve: "Gỡ bỏ `send-proxy` / `send-proxy-v2` trên khai báo `server` của backend cũ trên HAProxy nếu ứng dụng đích chưa hỗ trợ và không thể nâng cấp; trong trường hợp cần truyền IP gốc cho HTTP thì chuyển sang `mode http` dùng `option forwardfor`, còn với TCP thuần không hỗ trợ PROXY protocol thì cân nhắc nâng cấp backend hoặc dùng giải pháp định tuyến TPROXY/mạng phù hợp. Lý do là backend cũ không hiểu header PROXY nên ngay gói đầu tiên bị xem là sai định dạng."
+        knowledge: "Khác với HTTP header tùy chọn mà ứng dụng có thể bỏ qua, PROXY protocol chèn dữ liệu trực tiếp vào đầu luồng byte TCP ngay sau bắt tay 3 bước. Máy chủ TCP không được lập trình để bóc tách header này sẽ coi các byte đầu là dữ liệu giao thức lỗi và ngắt kết nối ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một frontend TCP chỉ nên nhận PROXY protocol từ thiết bị cân bằng tải tin cậy nhưng được mở ra Internet; request do client tự gửi có thể làm sai thông tin nguồn mà dịch vụ phía sau dùng để ghi audit."
+        resolve: "Giới hạn cổng `bind ... accept-proxy` chỉ lắng nghe trên giao diện mạng nội bộ hoặc chặn bằng tường lửa/Security Group và ACL mạng (`tcp-request connection reject if !{ src -f trusted_lbs.lst }`) để chỉ các thiết bị cân bằng tải tin cậy mới kết nối được tới cổng này. Lý do là giao thức PROXY không có cơ chế xác thực chữ ký nên bất kỳ client nào kết nối được vào cổng `accept-proxy` đều có thể tự khai báo IP giả mạo."
+        knowledge: "Tùy chọn `accept-proxy` trên dòng `bind` khiến HAProxy đọc và tin tưởng hoàn toàn thông tin địa chỉ nguồn từ phần đầu PROXY protocol do bên kết nối gửi sang. Nếu cổng cấu hình `accept-proxy` bị lộ ra mạng công cộng, kẻ tấn công dễ dàng giả mạo bất kỳ IP nguồn nào cho mục đích kiểm toán hoặc vượt ACL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Theo dõi log, chỉ số hiệu năng và truy vết sự cố HAProxy"
+    cases:
+      - index: 0
+        situation: "HAProxy ghi log HTTP nhưng không ghi tên frontend/backend và server đã chọn; khi chỉ một backend trả 502, nhóm trực không xác định được máy đích nào xử lý những request lỗi."
+        resolve: "Bật `option httplog` trong `defaults` hoặc `frontend` (hoặc cập nhật `log-format` tùy chỉnh bảo đảm có đủ `%ft`, `%b`, `%s`, `%ST`, `%tsc` và các bộ đếm thời gian `%TR/%Tw/%Tc/%Tr/%Tt`), đồng thời kiểm tra pipeline thu thập log (rsyslog/vector) để không cắt bỏ các trường này. Lý do là mặc định thiếu `option httplog` thì log chỉ chứa thông tin TCP tối thiểu mà không ghi nhận server đích và mã lỗi HTTP chi tiết."
+        knowledge: "Định dạng `option httplog` của HAProxy ghi nhận ngữ cảnh xử lý của từng giao dịch HTTP gồm tên frontend (`%ft`), backend (`%b`), server đã chọn (`%s`), bộ 5 thời gian xử lý, mã trạng thái (`%ST`) và cờ termination state. Thiếu tên `%b/%s` làm mất khả năng khoanh vùng máy chủ backend gây lỗi cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dashboard chỉ theo dõi tổng tỷ lệ 5xx của HAProxy; trong đợt lỗi, đội vận hành không biết số lỗi phát sinh từ HAProxy khi không có server hay từ backend trả HTTP 500."
+        resolve: "Phân tách các chỉ số và cảnh báo 5xx theo mã trạng thái cụ thể (`500` vs `502`/`503`/`504`), theo trường `server` (`%s == <NOSRV>` khi HAProxy không có server khả dụng) và termination state (`%tsc` như `SC` hay `sQ`) trong log hoặc tách series từ HAProxy Prometheus exporter. Lý do là lỗi do HAProxy tự sinh (hết server/đầy hàng đợi) và lỗi do ứng dụng backend trả 500 có nguyên nhân và quy trình xử lý hoàn toàn khác nhau."
+        knowledge: "Trong log HAProxy, khi proxy tự sinh lỗi 503 vì mọi server đều DOWN hoặc quá tải hàng đợi, tên server hiển thị là `<NOSRV>` cùng cờ termination state tương ứng, trong khi lỗi từ ứng dụng vẫn giữ nguyên tên `server` xử lý. Gộp chung tổng 5xx trên dashboard che khuất ranh giới sự cố giữa hạ tầng proxy và ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Log HAProxy ghi thời gian tổng request tăng đến 20 giây nhưng các chỉ số thời gian kết nối, chờ hàng đợi và phản hồi backend không được tách riêng; nhóm tối ưu nhầm vào CPU của ứng dụng."
+        resolve: "Đảm bảo cấu hình log ghi đầy đủ các trường phân rã thời gian chuẩn của `option httplog` (hoặc `%TR`, `%Tw`, `%Tc`, `%Tr`, `%Ta`, `%Tt` trong `log-format`) và đưa từng thành phần lên dashboard quan sát; kiểm tra xem phần lớn của 20 giây nằm ở `Tw` (chờ hàng đợi `maxconn`), `Tc` (nghẽn mạng/SYN tới backend), `Tr` (backend thực sự xử lý chậm) hay `Ta` (client nhận chậm). Lý do là chỉ số tổng `Tt` không phân biệt được tắc nghẽn do cấu hình hàng đợi proxy hay do CPU ứng dụng."
+        knowledge: "HAProxy đo tách biệt vòng đời HTTP request qua các chỉ số: `TR` (nhận xong header từ client), `Tw` (thời gian nằm trong hàng đợi HAProxy), `Tc` (bắt tay TCP tới backend), `Tr` (chờ backend trả byte đầu tiên) và `Tt` (tổng thời gian). Phân tích từng đoạn giúp định vị chính xác nút thắt cổ chai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong chiến dịch bán hàng, bộ nhận syslog dùng UDP bị quá tải khiến nhiều log truy cập HAProxy không tới nơi; dashboard báo lưu lượng thấp hơn thực tế dù bộ đếm request tại proxy vẫn tăng."
+        resolve: "Chuyển kiến trúc thu thập log sang ghi vào bộ nhận cục bộ trên cùng máy chủ (qua Unix domain socket hoặc localhost với bộ đệm đĩa của rsyslog/Fluent Bit/Vector) rồi mới đẩy bất đồng bộ tới hệ thống lưu trữ tập trung qua TCP/TLS, đồng thời tách việc đo đếm lưu lượng và tỷ lệ lỗi SLI chính sang endpoint metrics trực tiếp của HAProxy (stats/Prometheus) thay vì dựa vào log. Lý do là UDP tự hủy gói khi bộ đệm nhận đầy mà không báo lỗi."
+        knowledge: "Syslog qua UDP hoạt động không kết nối và không đảm bảo truyền tin; khi tốc độ sinh log vượt khả năng đọc của daemon nhận, kernel âm thầm bỏ gói tin tại socket buffer. Do đó, log phục vụ truy vết chi tiết, còn số liệu đếm lưu lượng chính xác phải lấy từ bộ đếm trong bộ nhớ của HAProxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trang thống kê HAProxy cho thấy backend UP nhưng có nhiều hàng đợi và lỗi kết nối; đội vận hành chỉ dựa vào trạng thái xanh của health check để kết luận không có sự cố."
+        resolve: "Bổ sung vào quy trình trực và hệ thống cảnh báo các chỉ số tải thực tế từ trang stats/metrics của HAProxy gồm `qcur` (hàng đợi hiện tại), `qmax`, `econ` (lỗi kết nối), `eresp`, `hrsp_5xx` và thời gian chờ trung bình (`qtime`, `rtime`), thay vì chỉ dựa vào màu trạng thái UP/DOWN. Lý do là một máy chủ có thể vượt qua health check nhẹ định kỳ nhưng vẫn làm nghẽn hoặc đánh rơi các request nghiệp vụ thực tế."
+        knowledge: "Trạng thái xanh (UP) trên giao diện thống kê HAProxy chỉ xác nhận probe health check vừa qua thành công theo chu kỳ `inter`. Các chỉ số như `qcur` tăng cao (đụng trần `server maxconn`) hay `econ` tăng liên tục là dấu hiệu rõ ràng của suy giảm chất lượng dịch vụ ngay cả khi backend vẫn đang UP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một request đi qua CDN, HAProxy và ba microservice; mỗi thành phần tự sinh request ID mới nên đội hỗ trợ không ghép được request lỗi trong log HAProxy với giao dịch thất bại ở backend."
+        resolve: "Cấu hình HAProxy bảo toàn `X-Request-ID` (hoặc header tracing chuẩn `traceparent`) nếu đã có sẵn từ CDN tin cậy và chỉ khởi tạo ID mới bằng `unique-id-format` khi request chưa có ID này (ví dụ `http-request set-header X-Request-ID %[uuid()] unless { req.hdr(X-Request-ID) -m found }`), đồng thời ghi ID này vào `log-format` của HAProxy và yêu cầu mọi microservice chuyển tiếp nguyên vẹn header đó. Lý do là mỗi tầng tự ghi đè ID mới sẽ làm đứt gãy chuỗi truy vết (correlation chain)."
+        knowledge: "HAProxy hỗ trợ sinh và gắn ID duy nhất qua `unique-id-format` và `unique-id-header`, nhưng trong kiến trúc nhiều lớp cần quy tắc 'tái sử dụng nếu hợp lệ, tạo mới nếu thiếu' trên cùng một tên header chuẩn để có thể đối chiếu log từ biên CDN xuống tới tầng microservice."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm bật ghi đầy đủ Authorization và Cookie trong access log HAProxy để truy vết 401; file log được chuyển vào kho dùng chung khiến token và cookie phiên xuất hiện ở nơi nhiều nhóm có quyền đọc."
+        resolve: "Gỡ bỏ ngay các chỉ thị `capture request header Authorization` và `Cookie` trong cấu hình HAProxy, thực hiện thu hồi/xoay vòng các token và session bị lộ, đồng thời lọc xóa dữ liệu nhạy cảm khỏi kho log dùng chung. Khi cần điều tra 401, chỉ ghi lại trạng thái có/không có header, mã định danh người dùng không nhạy cảm hoặc giá trị đã băm/che bớt (masking) và mã lý do lỗi từ ứng dụng. Lý do là kho log tập trung thường có quyền truy cập rộng và thời gian lưu trữ dài."
+        knowledge: "Header `Authorization` và `Cookie` chứa trực tiếp thông tin xác thực phiên (credentials/bearer tokens). Sử dụng `capture request header` để ghi nguyên văn các header này vào access log thông thường tạo ra rủi ro lộ lọt dữ liệu xác thực và chiếm quyền phiên (session hijacking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Giới hạn lưu lượng (Rate Limiting) và bảo vệ ACL đầu vào"
+    cases:
+      - index: 0
+        situation: "API đăng nhập nhận request qua HAProxy nhưng một ACL giới hạn tốc độ chỉ đếm theo IP; hàng trăm người dùng hợp lệ sau NAT của văn phòng bị từ chối khi một người thử sai mật khẩu liên tục."
+        resolve: "Không khóa cứng hoàn toàn lưu lượng đăng nhập chỉ bằng giới hạn thấp theo IP đơn lẻ; hãy kết hợp theo dõi rate limit ở tầng ứng dụng theo tài khoản/username (hoặc trích xuất khóa định danh kết hợp nếu đọc được và bật giới hạn IP ở ngưỡng đủ lớn để chỉ chặn bot cực đoan), đồng thời đặt dải IP văn phòng tin cậy vào nhóm ngoại lệ với ngưỡng riêng hoặc áp dụng CAPTCHA ở tầng ứng dụng khi vượt ngưỡng. Lý do là một IP NAT đại diện cho hàng trăm người dùng hợp pháp."
+        knowledge: "Giới hạn tốc độ qua `stick-table` chỉ dùng khóa `src` (địa chỉ IP nguồn) không phân biệt được từng người dùng riêng biệt đứng sau cùng một cổng NAT doanh nghiệp hay CGNAT. Hành vi lạm dụng của một cá nhân duy nhất sẽ làm toàn bộ tập thể chung IP bị chặn 429/403."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm dùng stick-table đếm số request trong một cửa sổ thời gian để chặn abuse; sau khi scale từ một lên ba node HAProxy, cùng một client có thể gửi vượt ngưỡng tổng vì các bảng đếm không nhất quán giữa node."
+        resolve: "Khai báo section `peers` liên kết ba node HAProxy và gắn `peers <tên>` vào `stick-table` để chia sẻ và đồng bộ bộ đếm request giữa các node (lưu ý hiệu chỉnh ngưỡng phù hợp với độ trễ đồng bộ nhỏ), hoặc chuyển phần rate limit toàn cục lên lớp phía trên/kho dùng chung (như CDN/WAF hoặc API gateway dùng Redis) nếu cụm HAProxy tự động scale số lượng node liên tục. Lý do là `stick-table` mặc định chạy độc lập trên RAM của từng node."
+        knowledge: "Khi không cấu hình `peers`, mỗi instance HAProxy duy trì `stick-table` riêng biệt, khiến tổng hạn mức mà một client nhận được tăng gấp `N` lần theo số lượng node cân bằng tải. Cơ chế `peers` cho phép đồng bộ bộ đếm giữa các node HAProxy nhưng yêu cầu danh sách node thành viên xác định trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một khách tạo tải tăng vọt trong vài giây qua API công khai; giới hạn theo request rate trung bình trong thời gian dài không ngăn backend bị nghẽn khi đợt burst xuất hiện."
+        resolve: "Rút ngắn cửa sổ đo của `http_req_rate` xuống vài giây (hoặc cấu hình kiểm tra đồng thời cả giới hạn ngắn hạn như `http_req_rate(5s)` lẫn dài hạn như `http_req_rate(60s)`), kết hợp giới hạn số kết nối đồng thời theo client (`conn_cur`) và trả về `429 Too Many Requests` kèm header `Retry-After` ngay khi vượt ngưỡng tức thời. Lý do là cửa sổ dài cho phép client dồn toàn bộ hạn mức vào 1–2 giây gây sốc tải cho backend."
+        knowledge: "Bộ đếm `http_req_rate(<period>)` trong `stick-table` đánh giá mật độ request trên cửa sổ trượt `<period>`. Nếu chỉ đặt một cửa sổ dài (như 60s hoặc 5m), kẻ gửi có thể bắn dồn dập hàng trăm request chỉ trong một giây đầu (micro-burst) làm bão hòa CPU hoặc thread pool trước khi chạm ngưỡng tổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một frontend đặt giới hạn số connection đồng thời theo địa chỉ nguồn; các bot sử dụng nhiều địa chỉ IP khác nhau làm tổng số connection đến backend vượt khả năng xử lý dù mỗi IP đều dưới ngưỡng."
+        resolve: "Thiết lập lớp phòng thủ đa tầng: đặt `maxconn` tổng trên `frontend` và từng `server` backend (kèm `timeout queue` ngắn để fail-fast bảo vệ ứng dụng không sập), chặn hoặc lọc tải xấu ở lớp biên (CDN/WAF theo chữ ký request, ASN, TLS/HTTP fingerprint) và yêu cầu xác thực/token cho các tác vụ nặng. Lý do là giới hạn theo từng IP (`src`) vô hiệu trước botnet sử dụng hàng nghìn địa chỉ IP khác nhau."
+        knowledge: "Giới hạn theo địa chỉ nguồn (`sc_conn_cur` trên `stick-table` khóa `src`) chỉ chặn được lưu lượng từ một hoặc vài IP tấn công. Đối với tấn công phân tán nhiều IP, hệ thống bắt buộc phải kết hợp giới hạn năng lực tổng ở backend (`maxconn`) và cơ chế phát hiện lưu lượng bất thường không phụ thuộc IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm chặn request nếu header Host không nằm trong danh sách hợp lệ nhưng bỏ sót hostname có chữ hoa hoặc cổng; một số khách hàng hợp lệ nhận 403 chỉ trên một loại HTTP client."
+        resolve: "Chuẩn hóa giá trị `Host` bằng `lower` và `field(1,:)` trước khi đối chiếu danh sách whitelist (ví dụ `req.hdr(Host),lower,field(1,:)` kiểm tra qua file map hoặc ACL `-i`), đồng thời chặn các request gửi nhiều hơn một header `Host` (`req.hdr_cnt(Host) gt 1`) để tránh mơ hồ. Lý do là một số HTTP client/SDK gửi kèm `:443` hoặc chữ hoa hợp lệ theo chuẩn HTTP. Cần kiểm thử đa dạng client trước khi bật luật chặn `403`."
+        knowledge: "Tên miền trong header `Host` không phân biệt chữ hoa chữ thường và được phép đính kèm `:port` theo RFC HTTP. Luật ACL kiểm tra danh sách trắng không loại bỏ phần cổng và không hạ chữ thường sẽ tạo ra lỗi chặn nhầm (false positive 403) trên các client gửi `Host` đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API cho phép tải tệp lớn nhưng HAProxy thêm kiểm tra kích thước request mà không phân biệt đường dẫn; khách hàng không thể upload dù các request JSON nhỏ vẫn chạy bình thường."
+        resolve: "Phạm vi hóa điều kiện kiểm tra kích thước (`Content-Length`) theo từng nhóm đường dẫn bằng ACL: áp dụng ngưỡng chặt (ví dụ 1MB) cho các API JSON thông thường và nới rộng hoặc chuyển luồng `/upload` sang backend/rule riêng có ngưỡng dung lượng lớn hơn và cơ chế xác thực chặt. Lý do là một ngưỡng giới hạn thân request duy nhất không phù hợp cho cả API metadata nhỏ lẫn chức năng truyền tệp."
+        knowledge: "Các ACL kiểm tra `req.hdr(Content-Length)` hoặc kích thước payload đặt ở mức frontend toàn cục nếu không kết hợp điều kiện loại trừ đường dẫn (`!is_upload`) sẽ từ chối (413/403) mọi thao tác tải tệp hợp pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "HAProxy dùng ACL kiểm tra URL bắt đầu bằng /admin để giới hạn quyền; một số biến thể path có dấu gạch chéo hoặc ký tự mã hóa được backend chuẩn hóa khác cách proxy so khớp và đi đến endpoint không như mong đợi."
+        resolve: "Bật chuẩn hóa URI ngay đầu xử lý trên HAProxy (như `http-request normalize-uri path-merge-slashes` và `path-strip-dots` trên các bản HAProxy hỗ trợ, hoặc từ chối thẳng các path chứa `//`, `..`, `%2f` bất thường), đồng thời luôn thực thi lại bước kiểm soát quyền truy cập ở tầng ứng dụng backend thay vì chỉ dựa vào ACL proxy. Lý do là sai lệch cách chuẩn hóa đường dẫn giữa proxy và ứng dụng tạo lỗ hổng vượt rào phân quyền."
+        knowledge: "Lỗ hổng lệch chuẩn hóa đường dẫn (path confusion) xảy ra khi proxy kiểm tra ACL trên chuỗi URI thô (ví dụ `path_beg /admin` bỏ qua `//admin`, `/./admin` hoặc `/%61dmin`), trong khi máy chủ backend giải mã phần trăm và rút gọn đường dẫn trước khi định tuyến tới trang quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Cấu hình động, reload, cập nhật DNS backend và VIP failover"
+    cases:
+      - index: 0
+        situation: "Một bản phát hành thay map định tuyến tại Runtime API trong khi file cấu hình trên đĩa vẫn giữ phiên bản cũ; sau khi HAProxy reload, đường dẫn khách hàng mới lại trỏ về backend trước đó."
+        resolve: "Cập nhật tệp `.map` trên đĩa trước hoặc đồng thời với thao tác cập nhật nóng qua Runtime API (`set map`/`add map`), tốt nhất thông qua một script/pipeline tự động duy nhất để trạng thái trong RAM và trên hệ thống tệp luôn nhất quán. Lý do là mọi thay đổi trên Runtime API chỉ nằm trong bộ nhớ tiến trình hiện hành và bị ghi đè hoàn toàn bởi tệp trên đĩa khi reload. Có thể chạy so sánh `show map` với tệp trên đĩa trước khi reload."
+        knowledge: "HAProxy đọc nội dung file `.map` từ đĩa khi khởi động hoặc reload và duy trì bảng tra cứu trong bộ nhớ. Runtime API thao tác trực tiếp trên bộ nhớ của tiến trình đang chạy mà không tự động đồng bộ ngược xuống tệp trên đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội vận hành sửa haproxy.cfg rồi reload trực tiếp mà không chạy kiểm tra cú pháp; một ký tự sai trong quy tắc ACL khiến cấu hình mới không được áp dụng và thay đổi khẩn cấp thất bại."
+        resolve: "Luôn chạy `haproxy -c -f /etc/haproxy/haproxy.cfg` để kiểm tra cú pháp và tham chiếu trước mỗi lần `reload` hoặc `restart` (và cấu hình sẵn lệnh kiểm tra này vào `ExecStartPre` của systemd unit cũng như pipeline triển khai). Lý do là lỗi cú pháp làm quá trình reload bị hủy bỏ (hoặc dịch vụ từ chối cấu hình mới) khiến đội trực bỏ lỡ thay đổi khẩn cấp. Nên lưu bản sao lưu trước khi sửa."
+        knowledge: "Chế độ kiểm tra `haproxy -c` xác thực toàn bộ cú pháp tệp cấu hình, ACL, tên backend và khả năng đọc các file chứng chỉ/map liên quan trước khi động đến tiến trình đang chạy, là chốt chặn bắt buộc để tránh thất bại khi reload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đợt rolling reload HAProxy để thay chứng chỉ TLS diễn ra khi nhiều kết nối WebSocket và TCP lâu dài còn mở; số tiến trình cũ tồn tại lâu hơn dự kiến, khiến kế hoạch giải phóng tài nguyên gặp khó khăn."
+        resolve: "Đặt tham số `hard-stop-after` trong phần `global` (ví dụ `hard-stop-after 5m` theo SLA bảo trì) để buộc các tiến trình cũ chấm dứt sau thời gian ân hạn thay vì chờ vô tận các kết nối WebSocket/TCP tự đóng, đồng thời sử dụng Runtime API (`set ssl cert` và `commit ssl cert`) để thay chứng chỉ TLS nóng mà không cần reload tiến trình khi không có thay đổi cấu hình khác. Kết hợp cơ chế tự động kết nối lại có jitter ở phía client."
+        knowledge: "Khi reload không gián đoạn, tiến trình HAProxy cũ giữ lại ở trạng thái soft-stop để phục vụ nốt các kết nối đã mở từ trước. Với kết nối WebSocket hoặc TCP trường tồn mà không khai báo `hard-stop-after`, nhiều tiến trình cũ có thể tồn tại song song kéo dài và gây tốn RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "HAProxy sử dụng hostname động của các backend, nhưng DNS thay IP pod sau khi triển khai; cấu hình không có cơ chế cập nhật phù hợp làm một phần traffic vẫn gửi tới địa chỉ đã không còn phục vụ."
+        resolve: "Khai báo section `resolvers` trỏ tới DNS nội bộ với thời gian giữ cache ngắn (`hold valid 10s`), sau đó gắn `resolvers <tên> resolve-prefer ipv4 init-addr last,libc,none` vào các dòng `server` hoặc `server-template` sử dụng hostname động. Lý do là mặc định HAProxy chỉ phân giải DNS một lần duy nhất lúc nạp cấu hình và giữ IP tĩnh đó suốt quá trình chạy."
+        knowledge: "Nếu không gắn tham chiếu `resolvers` trên khai báo `server`, HAProxy hoàn toàn không truy vấn lại DNS trong lúc runtime dù TTL của bản ghi DNS đã hết hạn. Khai báo `resolvers` kích hoạt cơ chế phân giải bất đồng bộ định kỳ để cập nhật IP đích mới mà không phải reload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Backend Kubernetes scale số pod liên tục nhưng HAProxy đang cân bằng trên danh sách IP viết cố định; các pod mới không nhận lưu lượng còn pod cũ đã bị xóa vẫn xuất hiện trong danh sách máy đích."
+        resolve: "Thay danh sách IP tĩnh bằng `server-template <prefix> <max_pods> <headless-service-dns>:<port> resolvers <tên> check` dựa trên Kubernetes Headless Service (trả về bản ghi A hoặc SRV động cho các pod), hoặc sử dụng HAProxy Kubernetes Ingress Controller / Data Plane API để đồng bộ cấu hình tự động theo sự kiện Endpoints/EndpointSlice. Lý do là cấu hình IP tĩnh không thể tự thích ứng khi pod được tạo mới hay thu hồi liên tục."
+        knowledge: "Chỉ thị `server-template` khởi tạo sẵn một số lượng slot server dự phòng trong HAProxy và kết hợp với `resolvers` để tự động điền hoặc giải phóng các slot này khi bản ghi DNS của dịch vụ thay đổi theo quá trình autoscale."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai node HAProxy kết hợp VIP failover để tránh điểm lỗi duy nhất; khi node chính mất kết nối tới mạng kiểm tra nhưng vẫn nhận được lưu lượng từ một nhánh khác, hệ thống có lúc quảng bá VIP không nhất quán."
+        resolve: "Cấu hình giao tiếp VRRP/Keepalived đi trên đường truyền đáng tin cậy (hoặc kiểm tra đa tiêu chí gồm cả tiến trình HAProxy và tính thông suốt tới gateway/backend), tăng độ ổn định ngưỡng chuyển đổi (`fall`/`rise`) và cân nhắc thiết lập `nopreempt` để tránh nhảy VIP liên tục khi mạng chập chờn; về kiến trúc, ưu tiên chạy active-active với BGP/ECMP hoặc cloud load balancer phía trước nếu hạ tầng hỗ trợ. Lý do là mất gói VRRP trong khi node chính vẫn sống gây ra tình trạng cả hai node cùng giữ VIP (split-brain)."
+        knowledge: "Hiện tượng split-brain trong cụm HAProxy dùng VIP failover (Keepalived/VRRP) xảy ra khi node dự phòng không nhận được gói quảng bá heartbeat từ node chính nên tự nâng quyền giữ VIP, trong khi node chính vẫn hoạt động ở nhánh mạng khác và tiếp tục phát ARP cho cùng địa chỉ VIP đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Bảo mật giao diện quản trị, kiểm soát truy cập và năng lực tải cụm"
+    cases:
+      - index: 0
+        situation: "Trang thống kê HAProxy được mở trên một port quản trị không có kiểm soát truy cập phù hợp; khi rà soát bảo mật, người ngoài có thể xem tên backend, số phiên và trạng thái hạ tầng."
+        resolve: "Ràng buộc cổng trang thống kê chỉ lắng nghe trên địa chỉ nội bộ/loopback (`bind 127.0.0.1:8404` hoặc VLAN quản trị), bảo vệ bằng tường lửa/ACL dải IP văn phòng/VPN kết hợp xác thực `stats auth` với thông tin mạnh (hoặc đặt sau cổng SSO), và tắt `stats admin` nếu không sử dụng. Lý do là giao diện stats công khai làm lộ tên dịch vụ, số lượng kết nối và tình trạng lỗi nội bộ cho kẻ tấn công. Nên ưu tiên xuất số liệu qua Prometheus exporter ở mạng riêng."
+        knowledge: "Trang thống kê tích hợp (`stats enable`) hiển thị chi tiết cấu trúc frontend, backend, tên server, tình trạng UP/DOWN và thống kê lưu lượng. Để lộ giao diện này ra mạng không tin cậy gây rò rỉ thông tin kiến trúc hệ thống (information disclosure), thậm chí cho phép thao tác bật/tắt server nếu bật `stats admin`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Socket Runtime API của HAProxy được cấp quyền quá rộng trên máy chủ dùng chung; một tiến trình không thuộc nhóm vận hành có thể thay trạng thái server hoặc weight mà không đi qua quy trình phê duyệt."
+        resolve: "Giới hạn quyền tệp Unix socket chỉ cho phép chủ sở hữu và nhóm vận hành chuyên biệt truy cập (`mode 660 user haproxy group haproxy-ops`), đặt mức quyền socket mặc định ở `level user` hoặc `operator` cho nhu cầu giám sát, và chỉ mở một socket `level admin` riêng biệt với kiểm soát truy cập chặt chẽ cũng như ghi nhận audit lệnh thực thi. Lý do là `level admin` cho phép thay đổi định tuyến, tắt server hoặc sửa map tức thì."
+        knowledge: "HAProxy chia quyền trên stats socket thành ba cấp: `user` (chỉ đọc số liệu cơ bản), `operator` (xem đầy đủ và thao tác hạn chế) và `admin` (toàn quyền đổi `weight`, đưa server sang `maint`/`drain`, thay chứng chỉ/map). Cấp quyền đọc ghi tệp socket quá rộng trên máy dùng chung tương đương giao quyền kiểm soát lưu lượng cho tiến trình lạ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "HAProxy dùng ACL xác thực Basic cho trang nội bộ nhưng thông tin đăng nhập được chia sẻ giữa nhiều nhân viên; sau khi một người nghỉ việc, nhóm không truy được ai đã sử dụng tài khoản chung trong log."
+        resolve: "Chuyển sang cấp tài khoản riêng cho từng nhân sự trong `userlist` (kèm ghi nhận tên tài khoản vào `log-format`) để thu hồi độc lập khi có người nghỉ việc, hoặc thay thế xác thực Basic tĩnh trên HAProxy bằng giải pháp tích hợp SSO/OIDC (như oauth2-proxy / auth-request tới nhà cung cấp định danh doanh nghiệp) hỗ trợ MFA và khóa tài khoản tập trung. Lý do là tài khoản dùng chung triệt tiêu khả năng truy vết trách nhiệm cá nhân (audit trail)."
+        knowledge: "Xác thực HTTP Basic qua `userlist` của HAProxy phù hợp cho bảo vệ đơn giản nhưng thiếu quản lý vòng đời nhân sự, MFA và dễ bị chia sẻ mật khẩu. Khi nhiều người dùng chung một tên đăng nhập, nhật ký truy cập không thể phân biệt hành vi của từng cá nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java trả response nhỏ nhưng sử dụng rất nhiều kết nối ngắn; sau khi HAProxy chuyển từ cân bằng TCP sang HTTP với giữ kết nối, các chỉ số kết nối và độ trễ thay đổi nhưng nhóm chưa đo tác động tới pool của backend."
+        resolve: "Kiểm tra và tinh chỉnh chính sách `http-reuse` (`safe` hoặc `aggressive` nếu backend tương thích), đặt giới hạn `pool-max-conn` và đồng bộ thời gian keep-alive của ứng dụng Java với `timeout http-keep-alive` của HAProxy; đồng thời đo kiểm thực tế thread pool / event-loop của máy chủ Java (như Tomcat/Netty) và số lượng socket ở trạng thái mở/TIME_WAIT. Lý do là tái sử dụng kết nối giảm chi phí mở TCP mới nhưng giữ kết nối mở lâu hơn về phía backend, có thể gây cạn thread nếu ứng dụng dùng mô hình thread-per-connection cũ."
+        knowledge: "Ở `mode http`, HAProxy tách biệt kết nối client và backend, cho phép tái sử dụng các kết nối TCP tới backend qua `http-reuse` (mặc định `safe`). Điều này giúp giảm chi phí bắt tay TCP/TLS và áp lực TIME_WAIT, nhưng làm thay đổi mô hình giữ socket và yêu cầu pool xử lý của backend phải tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong đợt mất một rack, một nửa server backend cùng xuống trạng thái DOWN; HAProxy dồn toàn bộ lưu lượng vào các server còn lại, khiến chúng chạm giới hạn connection dù health check của từng server vẫn trả thành công."
+        resolve: "Đảm bảo hoạch định dư tải (capacity headroom) ít nhất đủ gánh khi mất một vùng lỗi (như mất 1 rack hoặc 1 AZ), cấu hình bảo vệ trên từng `server` bằng `maxconn` kết hợp `timeout queue` ngắn và thực hiện giảm tải có chọn lọc (load shedding theo ACL ưu tiên API thiết yếu, trả 503 nhẹ cho tác vụ phụ) thay vì để hàng đợi phình to làm sập toàn cụm còn lại. Lý do là khi mất 50% máy chủ, tải trên mỗi máy còn sống lập tức tăng gấp đôi."
+        knowledge: "HAProxy tự động chuyển 100% lưu lượng sang các server còn lại ở trạng thái UP khi một nhóm server bị DOWN. Nếu cụm không có đủ biên độ công suất dự phòng hoặc thiếu ngưỡng bảo vệ `maxconn` kết hợp cơ chế cắt tải, sự cố mất một phần hạ tầng dễ leo thang thành quá tải dây chuyền (cascading failure) đánh sập phần còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []

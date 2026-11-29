@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Danh tính tài khoản, UID/GID và supplementary group trên Linux"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Linux chạy dưới tài khoản service riêng nhưng file cấu hình do root tạo với mode 0600; service không đọc được file và trả lỗi Permission denied dù thư mục chứa file có quyền đọc cho mọi người."
+        resolve: "Chuyển ownership hoặc group của tệp cấu hình sang nhóm của service (`chown root:<service_group> config && chmod 0640 config`), hoặc cấp quyền đọc riêng cho service account qua POSIX ACL (`setfacl -m u:<service_user>:r config`) để giữ nguyên `root` làm chủ sở hữu mà chỉ service đọc được. Áp dụng cho tệp cấu hình nhạy cảm trên Linux."
+        knowledge: "Kernel kiểm tra quyền trên chính inode của tệp khi gọi `open()`; quyền đọc trên thư mục cha chỉ cho phép liệt kê tên tệp chứ không vượt qua được mode `0600` của tệp thuộc sở hữu `root`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Quản trị viên thêm tài khoản kỹ thuật vào group deploy nhưng tiến trình đang chạy chưa nhận supplementary group mới; lệnh id trong shell mới cho thấy quyền đã cập nhật còn service cũ vẫn bị từ chối truy cập."
+        resolve: "Khởi động lại tiến trình service (`systemctl restart ...`) để tiến trình mới nạp lại danh sách supplementary groups từ `/etc/group` (hoặc NSS/SSSD) lúc khởi tạo credential; đối với người dùng tương tác cần đăng xuất và đăng nhập lại. Áp dụng mỗi khi thay đổi thành viên group trên Linux."
+        knowledge: "Danh sách supplementary groups được kernel gắn vào cấu trúc credential của tiến trình tại thời điểm đăng nhập hoặc khởi chạy dịch vụ; các tiến trình đang chạy không tự động nạp thay đổi từ `/etc/group`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một user có UID 1001 trên máy chủ mới nhưng thư mục dữ liệu được khôi phục từ máy cũ với owner UID 1002; tên tài khoản hiển thị gần giống nhau nhưng kernel kiểm tra UID số và chặn ghi file."
+        resolve: "Chạy `chown -R <new_uid>:<new_gid> <data_dir>` để cập nhật UID/GID số trên toàn bộ dữ liệu vừa khôi phục khớp với tài khoản hiện tại trên máy mới, và về dài hạn dùng hệ thống định danh tập trung (LDAP/FreeIPA/SSSD) để cố định UID/GID giữa các máy chủ. Áp dụng khi di chuyển dữ liệu giữa các hệ thống Linux độc lập."
+        knowledge: "Kernel và filesystem POSIX kiểm tra quyền truy cập hoàn toàn dựa trên UID/GID dạng số lưu trong inode; tên user hiển thị chỉ là kết quả tra cứu hiển thị từ `/etc/passwd`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai tài khoản Linux có cùng tên ở hai máy nhưng UID/GID khác nhau trên NFS; file tạo từ máy này hiện owner là một user khác ở máy kia và quyền truy cập không nhất quán."
+        resolve: "Đồng bộ nhất quán UID và GID số của cùng một tài khoản trên tất cả các máy client và server NFS thông qua dịch vụ danh bạ tập trung (LDAP, FreeIPA, Active Directory/SSSD), hoặc cấu hình đồng bộ `idmapd` domain chuẩn trên NFSv4 khi kiến trúc hỗ trợ. Áp dụng cho hệ thống chia sẻ tệp mạng NFS."
+        knowledge: "Giao thức NFS (đặc biệt NFSv3) truyền trực tiếp UID/GID số; sự bất nhất UID giữa hai máy khiến tệp tạo từ máy này bị ánh xạ sang một người dùng hoàn toàn khác trên máy kia."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quyền POSIX, thư mục, umask và các bit đặc biệt"
+    cases:
+      - index: 0
+        situation: "Ứng dụng cần đọc file qua nhiều thư mục cha; file có mode 0644 nhưng một thư mục cha thiếu quyền execute cho service account nên open() vẫn trả Permission denied."
+        resolve: "Kiểm tra toàn bộ chuỗi thư mục cha bằng `namei -l /path/to/file` để tìm thư mục thiếu quyền execute (`x`), sau đó cấp quyền traverse tối thiểu (`chmod o+x` hoặc `chmod g+x` theo group của service, ví dụ `0751` hoặc `0750`) trên thư mục cha đó mà không cần cấp quyền `r` nếu muốn ẩn danh sách file. Áp dụng khi mở file trong đường dẫn sâu."
+        knowledge: "Trên Linux/POSIX, quyền `x` (execute/traverse) trên thư mục cho phép tiến trình đi xuyên qua thư mục để truy cập các inode con theo tên đường dẫn; thiếu `x` ở bất kỳ thư mục cha nào đều gây `Permission denied` dù file đích là `0644`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một thư mục cho phép group đọc nhưng không có quyền execute; thành viên group nhìn thấy tên file bằng một số công cụ nhưng không thể traverse hoặc mở file bên trong."
+        resolve: "Bổ sung quyền execute (`x`) cho group trên thư mục (`chmod g+rx <dir>`, như `0750`), hoặc chỉ cấp `--x` nếu chỉ cho phép mở file biết trước tên mà không cho phép liệt kê nội dung thư mục. Áp dụng để khôi phục quyền truy cập cho thành viên group."
+        knowledge: "Quyền đọc `r` trên thư mục chỉ cho phép đọc danh sách tên mục nhập (`readdir`), còn quyền `x` mới cho phép tra cứu metadata inode (`stat`) và mở các tệp nằm bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quản trị viên cấp chmod 777 để xử lý lỗi ghi log; dịch vụ hoạt động trở lại nhưng mọi user cục bộ đều có thể sửa hoặc thay thế log, tạo rủi ro giả mạo dữ liệu kiểm toán."
+        resolve: "Gỡ bỏ ngay `chmod 777`; đặt quyền tối thiểu theo sở hữu của dịch vụ ghi log (ví dụ `0750` cho thư mục và `0640` cho tệp log thuộc `<app_user>:<log_group>`), chỉ cấp quyền đọc có chọn lọc cho tài khoản thu thập log qua group chuyên biệt hoặc POSIX ACL chỉ đọc. Áp dụng để bảo toàn tính xác thực của log kiểm toán."
+        knowledge: "`chmod 777` mở quyền đọc, ghi và xóa/thay thế cho tất cả người dùng cục bộ (`other`), cho phép bất kỳ tài khoản nào sửa đổi dữ liệu log hoặc chèn tệp giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng tạo file bí mật với mode 0666; umask của systemd service không được đặt nên file có quyền đọc rộng hơn dự kiến dù shell tương tác tạo file an toàn."
+        resolve: "Khai báo `UMask=0077` (hoặc `0027` nếu cần group đọc) trong phần `[Service]` của systemd unit file, đồng thời sửa ứng dụng truyền mode hạn chế `0600` khi gọi `open(..., O_CREAT, 0600)` và chạy `chmod` khắc phục các tệp bí mật cũ đã tạo. Áp dụng cho bảo vệ tệp nhạy cảm do service tạo ra."
+        knowledge: "Quyền tạo tệp mới được tính bằng `mode_yêu_cầu & ~umask`; `systemd` mặc định áp dụng `UMask=0022` (khác với shell tương tác đã cấu hình chặt hơn), khiến mode `0666` trở thành `0644` cho mọi user đọc được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm vận hành thay umask trong profile người dùng nhưng service khởi chạy bằng systemd không đọc profile đó; file mới vẫn được tạo với quyền cũ."
+        resolve: "Đặt tham số `UMask=...` trực tiếp bên trong cấu hình `[Service]` của systemd unit file (sau đó chạy `systemctl daemon-reload` và restart service) thay vì chỉnh sửa file shell profile người dùng. Áp dụng cho mọi dịch vụ quản lý bởi `systemd`."
+        knowledge: "`systemd` khởi chạy trực tiếp tệp thực thi dịch vụ mà không gọi shell đăng nhập tương tác, do đó các cấu hình trong `/etc/profile`, `~/.bash_profile` hoặc `~/.bashrc` không có hiệu lực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một thư mục chia sẻ có setgid bit nhưng nhóm tạo file qua ứng dụng không nhận group kế thừa như kỳ vọng do thư mục được mount với hành vi hoặc quyền khác trên filesystem."
+        resolve: "Kiểm tra xem ứng dụng có tạo file ở thư mục tạm (như `/tmp`) rồi dùng `rename`/`mv` vào thư mục chia sẻ hay tự gọi `chown`/`chmod` sau khi tạo không; cấu hình ứng dụng tạo tệp tạm ngay trong cùng thư mục đích trước khi rename, kiểm tra tùy chọn mount của filesystem và kết hợp **default ACL** (`setfacl -d -m g:<group>:rwX`). Áp dụng cho thư mục chia sẻ giữa nhiều tiến trình."
+        knowledge: "Bit `setgid` trên thư mục chỉ gán group của thư mục cho các tệp được tạo mới trực tiếp bên trong thư mục đó; một tệp được tạo ở `/tmp` rồi di chuyển (`mv`) sang sẽ mang nguyên GID cũ từ `/tmp`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Thư mục upload có sticky bit nhưng đội phát triển tưởng mọi thành viên group đều có thể xóa file của nhau; thao tác xóa thất bại vì chỉ owner file, owner thư mục hoặc root được phép."
+        resolve: "Giữ nguyên sticky bit (`+t`) nếu cần bảo vệ tệp của từng người dùng không bị người khác xóa nhầm; nếu quy trình nghiệp vụ yêu cầu mọi thành viên trong group phải xóa được tệp của nhau thì gỡ bỏ sticky bit (`chmod -t <dir>`) trên thư mục upload đó hoặc giao việc dọn tệp cho một tiến trình service chung. Áp dụng khi thiết kế quyền thư mục upload dùng chung."
+        knowledge: "Khi thư mục có sticky bit (`t`), quyền ghi `w` của group chỉ cho phép tạo tệp mới chứ không cho phép xóa hoặc đổi tên tệp của người khác; chỉ owner tệp, owner thư mục hoặc `root` mới được xóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một binary cần quyền setuid để thực hiện thao tác đặc quyền nhưng file nằm trên filesystem mount với tùy chọn nosuid; chương trình chạy dưới UID thường và không có quyền cần thiết."
+        resolve: "Chuyển binary sang phân vùng chuẩn cho phép thực thi đặc quyền (như `/usr/local/bin`), hoặc tốt nhất là thay thế cơ chế `setuid` toàn phần bằng Linux capabilities tối thiểu hoặc một dịch vụ systemd tách biệt (chỉ bỏ tùy chọn `nosuid` nếu phân vùng được kiểm soát chặt và thực sự bắt buộc). Áp dụng để khắc phục lỗi không nâng đặc quyền trên phân vùng `nosuid`."
+        knowledge: "Tùy chọn mount `nosuid` khiến kernel vô hiệu hóa hoàn toàn các bit `setuid`, `setgid` và file capabilities đối với mọi tệp thực thi nằm trên phân vùng đó để ngăn leo thang đặc quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng gọi script có setuid bit trên Linux nhưng kernel bỏ qua setuid cho script thông thường; nhóm nhầm rằng quyền owner của script sẽ tự nâng đặc quyền cho interpreter."
+        resolve: "Không dùng `setuid` trên script; thay bằng cấu hình **`sudoers`** cho phép chạy đúng đường dẫn tuyệt đối của script (kèm `env_reset` và kiểm tra tham số chặt), hoặc chuyển tác vụ đặc quyền sang một daemon nhỏ giao tiếp qua socket được phân quyền / wrapper binary tối giản. Áp dụng khi cần ủy quyền tác vụ đặc quyền cho script."
+        knowledge: "Kernel Linux cố tình bỏ qua bit `setuid` trên các script văn bản có shebang (`#!`) để tránh lỗ hổng race condition (TOCTOU) và các rủi ro thao túng biến môi trường của trình thông dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ủy quyền sudo và Linux capabilities"
+    cases:
+      - index: 0
+        situation: "Quản trị viên cấp sudo ALL cho tài khoản hỗ trợ để họ restart một service; tài khoản có thể chạy shell root và đọc mọi file thay vì chỉ được phép thao tác dịch vụ cần thiết."
+        resolve: "Thu hồi `ALL` trong `/etc/sudoers.d/support`, chỉ cấp quyền chính xác cho câu lệnh cần thiết như `support ALL=(root) NOPASSWD: /bin/systemctl restart app.service, /bin/systemctl status app.service` (tránh các lệnh thoát shell như `systemctl edit` hay `less`) hoặc dùng Polkit rule giới hạn theo unit. Áp dụng theo nguyên tắc đặc quyền tối thiểu."
+        knowledge: "Cấu hình `sudo ALL` trao quyền tương đương `root` toàn hệ thống, cho phép mở root shell (`sudo -i`) và truy cập mọi dữ liệu nhạy cảm vượt quá nhu cầu khởi động lại một dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "File sudoers được chỉnh sửa sai cú pháp; sudo từ chối nạp cấu hình và đội vận hành có nguy cơ mất đường truy cập quản trị qua tài khoản được ủy quyền."
+        resolve: "Luôn dùng lệnh **`visudo`** (hoặc `visudo -f /etc/sudoers.d/<tệp>`) để kiểm tra cú pháp tự động trước khi lưu; nếu file đã hỏng cú pháp, dùng phiên root shell đang mở sẵn, `pkexec` (Polkit) hoặc boot vào recovery/single-user mode để sửa và xác minh lại bằng `visudo -c`. Áp dụng để tránh tự khóa quyền quản trị."
+        knowledge: "`sudo` xác thực cú pháp toàn bộ `/etc/sudoers` và thư mục `/etc/sudoers.d/` trước khi thực thi; một lỗi cú pháp đơn lẻ khiến `sudo` từ chối hoạt động cho toàn bộ người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm cấu hình sudo command allowlist cho phép chạy một script root; script nhận tham số tùy ý và có thể ghi file ngoài thư mục dự kiến, làm quyền giới hạn trở thành đường nâng đặc quyền."
+        resolve: "Không cho phép truyền đường dẫn hoặc tham số tự do cho script chạy bằng `sudo` dưới quyền root; xác thực chặt tham số trong script theo allowlist (chuẩn hóa `realpath`, chặn `..` và symlink, cố định `PATH`) hoặc khai báo từng lệnh cố định tham số rõ ràng trong `sudoers`. Áp dụng để bịt lỗ hổng leo thang đặc quyền qua command allowlist."
+        knowledge: "Script chạy với quyền `root` mà nhận tham số tệp không kiểm tra có thể bị lợi dụng để ghi đè tệp hệ thống như `/etc/sudoers`, `/etc/passwd` hoặc khóa SSH của `root`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tài khoản có quyền sudo chạy lệnh qua shell script có biến môi trường do người dùng kiểm soát; môi trường không được làm sạch khiến lệnh đặc quyền nạp binary hoặc cấu hình ngoài ý muốn."
+        resolve: "Bật `Defaults env_reset` và thiết lập `Defaults secure_path` chuẩn trong `/etc/sudoers`, không đưa `PATH`, `LD_PRELOAD` hay biến nguy hiểm vào `env_keep` và bỏ cờ `SETENV`; bên trong script đặc quyền luôn gọi lệnh bằng đường dẫn tuyệt đối (`/usr/bin/...`) và dọn sạch biến môi trường đầu vào. Áp dụng cho bảo mật script chạy qua `sudo`."
+        knowledge: "Nếu giữ lại các biến môi trường do người dùng kiểm soát (như `PATH`, `LD_PRELOAD`, `PYTHONPATH`) khi chuyển sang quyền `root`, tiến trình đặc quyền có thể nạp binary hoặc thư viện giả mạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Quản trị viên thêm user vào group wheel nhưng PAM hoặc sudoers trên máy đó chỉ cho phép group sudo; user đăng nhập được nhưng không thể thực hiện lệnh quản trị."
+        resolve: "Kiểm tra cấu hình `/etc/sudoers` và `/etc/sudoers.d/*` để xác định nhóm quản trị thực sự của bản phân phối Linux đang chạy (`%sudo` trên Debian/Ubuntu vs `%wheel` trên RHEL/Rocky/Alma), thêm người dùng vào đúng nhóm tương ứng rồi đăng nhập lại để cập nhật token nhóm. Áp dụng khi phân quyền `sudo` theo group."
+        knowledge: "Tên nhóm quản trị mặc định khác nhau giữa các hệ sinh thái Linux; thêm người dùng vào nhóm không được khai báo trong `sudoers` hoặc PAM sẽ không cấp quyền thực thi lệnh quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng cần bind cổng thấp nhưng nhóm chạy toàn bộ process bằng root; Linux capability CAP_NET_BIND_SERVICE có thể giới hạn đặc quyền cần cấp mà không cần UID 0."
+        resolve: "Chạy tiến trình ứng dụng dưới user thường không đặc quyền và chỉ cấp duy nhất capability `CAP_NET_BIND_SERVICE` (`setcap 'cap_net_bind_service=+ep' /path/to/binary` hoặc `AmbientCapabilities=CAP_NET_BIND_SERVICE` trong systemd unit), hoặc đặt sau reverse proxy / chỉnh `net.ipv4.ip_unprivileged_port_start=80`. Áp dụng để bỏ chạy ứng dụng với UID 0."
+        knowledge: "Linux capabilities tách nhỏ quyền lực của `root`; `CAP_NET_BIND_SERVICE` cấp đúng quyền bind cổng < 1024 mà không trao các đặc quyền nguy hiểm khác của tài khoản root."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một service chạy root chỉ để đọc một thiết bị; sau khi chuyển sang user riêng, thiết bị vẫn thuộc group khác và service bị Permission denied vì thiếu quyền thiết bị hoặc capability phù hợp."
+        resolve: "Thêm tài khoản service riêng vào nhóm sở hữu tệp thiết bị `/dev/...` (hoặc tạo quy tắc `udev` gán `GROUP=\"<service_group>\", MODE=\"0660\"` riêng cho đúng thiết bị đó), và trong systemd/container cấu hình `DeviceAllow=` chỉ mở đúng đường dẫn thiết bị cần đọc thay vì chạy bằng `root`. Áp dụng khi tách quyền dịch vụ truy cập phần cứng."
+        knowledge: "Các thiết bị trong `/dev` mang quyền sở hữu và mode POSIX riêng; chuyển dịch vụ từ `root` sang user thường yêu cầu cấp quyền rõ ràng trên tệp thiết bị hoặc qua `udev`/device group tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân quyền chi tiết với POSIX ACL"
+    cases:
+      - index: 0
+        situation: "File được cấp quyền ACL cho nhóm support nhưng ACL mask chỉ cho phép đọc; lệnh getfacl hiển thị rwx ở entry nhóm khiến người vận hành tưởng quyền ghi đã có hiệu lực."
+        resolve: "Cập nhật nâng ACL `mask` lên đủ quyền cần thiết (`setfacl -m m::rwx <file>` hoặc chạy lại `setfacl -m g:support:rwx <file>` để tự động tính lại mask), đồng thời kiểm tra cột chú thích `#effective:` trong kết quả `getfacl` để biết quyền thực sự có hiệu lực. Áp dụng khi ACL có entry rộng nhưng bị mask chặn."
+        knowledge: "Trong POSIX ACL, `mask` quy định ngưỡng quyền tối đa đối với mọi named user, owning group và named group; quyền hiệu lực thực tế là phép giao (`AND`) giữa entry ACL và `mask`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Quản trị viên thêm named user ACL cho một thư mục nhưng quên default ACL; file mới do ứng dụng tạo không kế thừa quyền dự kiến và nhóm hỗ trợ không đọc được."
+        resolve: "Bổ sung **default ACL** lên thư mục bằng tham số `-d` (`setfacl -d -m u:<user>:rwX,g:support:rX <dir>`) bên cạnh ACL truy cập hiện tại, giúp mọi tệp và thư mục con tạo mới tự động kế thừa quyền dự kiến. Áp dụng cho thư mục chia sẻ cần cấp quyền chi tiết liên tục cho tệp mới."
+        knowledge: "ACL thông thường chỉ áp dụng cho chính thư mục hoặc các tệp hiện hữu tại thời điểm chạy lệnh; chỉ `default:` ACL mới quy định bộ quyền tự động gắn cho các đối tượng tạo mới bên trong thư mục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Mode bits của file thay đổi sau khi setfacl; người vận hành không nhận ra group mode hiển thị thực tế phản ánh ACL mask và kết luận sai về quyền của group owner."
+        resolve: "Dùng lệnh `getfacl <file>` để đọc riêng biệt quyền thực sự của `group::` (group owner) và `mask::` thay vì suy đoán từ 3 bit giữa của `ls -l`, và tránh dùng `chmod` sửa bit group trên tệp đã gắn ACL vì sẽ làm thay đổi `ACL mask`. Áp dụng khi quản trị tệp có dấu `+` trên `ls -l`."
+        knowledge: "Khi tệp sử dụng POSIX ACL, vị trí 3 bit quyền group trên `ls -l` được kernel dùng để hiển thị giá trị của **`ACL mask`** chứ không còn phản ánh riêng quyền của `owning group`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ACL entry cho phép user đọc file nhưng một ACL entry khác bị mask loại bỏ quyền; getfacl có chú thích effective khác với quyền mà nhóm tưởng đã cấp."
+        resolve: "Nâng lại `ACL mask` bằng `setfacl -m m::rX <file>` (hoặc re-apply `setfacl`), đồng thời kiểm tra không có bước `chmod` nào phía sau ghi đè làm hẹp `mask`, và luôn đối chiếu cột `#effective:` trên `getfacl` sau mỗi thay đổi quyền. Áp dụng để kiểm chứng quyền thực thi thực tế của từng entry ACL."
+        knowledge: "`#effective:` trong `getfacl` chỉ ra quyền hiệu lực còn lại sau khi giao với `mask`; bất kỳ lệnh `chmod` nào hạ bit group xuống thấp hơn cũng kéo tụt `mask` và vô hiệu hóa phần quyền vượt ngưỡng của các ACL entry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phân quyền trong Container và Kubernetes"
+    cases:
+      - index: 0
+        situation: "Ứng dụng chạy trong container với UID 10001 nhưng bind mount trên host thuộc root:root mode 0750; process trong container không thể ghi dữ liệu dù bên trong image thư mục có quyền ghi."
+        resolve: "Điều chỉnh quyền sở hữu hoặc ACL trên thư mục host khớp với UID 10001 của tiến trình trong container (`chown -R 10001:10001 /host/dir` hoặc gán group dùng chung mode `0770` với `supplementalGroups`), hoặc dùng `initContainer` chuẩn bị quyền trên volume riêng thay vì nâng container chính lên chạy `root`. Áp dụng cho bind mount trên Docker/Kubernetes."
+        knowledge: "Bind mount gắn trực tiếp inode của host vào container; kernel đánh giá quyền ghi dựa trên UID/GID số thực của tiến trình container đối chiếu với ownership/mode của thư mục trên host, không phụ thuộc quyền bên trong image gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Container rootless dùng user namespace mapping UID; file tạo trong container có owner UID đã ánh xạ khác trên host và thao tác backup/restore bằng user host gặp Permission denied."
+        resolve: "Thực hiện thao tác backup/restore từ trong đúng ngữ cảnh user namespace đó (ví dụ dùng `podman unshare` hoặc sidecar/agent chạy cùng mapping UID), hoặc cấu hình group/ACL chia sẻ phù hợp hay sử dụng ID-mapped mounts trên kernel Linux mới để ánh xạ thống nhất giữa user host và container rootless."
+        knowledge: "User namespace trong rootless container ánh xạ UID trong container sang dải UID phụ trên host (theo `/etc/subuid`); tệp tạo ra trên đĩa host mang UID ánh xạ cao hơn nên tài khoản thường khác trên host sẽ bị từ chối quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Pod Kubernetes đặt runAsUser và runAsGroup nhưng volume được mount với group ownership khác; container process không ghi được dữ liệu dù securityContext đã cấu hình UID."
+        resolve: "Bổ sung `securityContext.fsGroup` khớp với `runAsGroup` (hoặc giá trị GID nhóm hợp lệ) vào Pod spec trên Kubernetes để kubelet tự động đổi group ownership của volume thành `fsGroup`, bật quyền ghi nhóm (`g+rw`) và thêm `fsGroup` vào supplementary groups của tiến trình container. Áp dụng cho PersistentVolume của Pod."
+        knowledge: "`runAsUser` và `runAsGroup` chỉ quy định danh tính cho tiến trình đang chạy; `fsGroup` mới là cơ chế để Kubernetes thiết lập quyền sở hữu nhóm trên hệ thống tệp của volume được gắn vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm bật fsGroup cho pod để cấp quyền volume nhưng storage driver không áp dụng ownership change như mong đợi; ứng dụng vẫn bị từ chối ghi khi mount persistent volume."
+        resolve: "Kiểm tra `fsGroupChangePolicy` và hỗ trợ `fsGroup` của CSI driver / loại volume đích (như NFS có `root_squash` hoặc `hostPath` vốn không được kubelet tự `chgrp`), chuẩn bị sẵn quyền sở hữu/ACL trên máy chủ lưu trữ hoặc dùng `initContainer` / cấu hình CSI `fsGroupPolicy` phù hợp để cấp quyền ghi đúng cho UID/GID của pod."
+        knowledge: "Kubelet chỉ đổi quyền nhóm theo `fsGroup` đối với các volume và CSI driver hỗ trợ thao tác này; với `hostPath` hoặc NFS bật `root_squash`, kubelet không tự sửa ownership trên storage đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một container chạy privileged để khắc phục lỗi đọc thiết bị; thay đổi này cấp quyền rộng trên host và vượt quá nhu cầu truy cập một device cụ thể."
+        resolve: "Tắt `privileged: true`; chỉ định quyền truy cập tối thiểu cho đúng thiết bị cần thiết bằng `--device=/dev/<dev>` (Docker) hoặc dùng Kubernetes Device Plugin / `hostPath` cụ thể kết hợp đúng `supplementalGroups` hoặc capability tối thiểu thay vì mở toàn quyền host. Áp dụng theo nguyên tắc bảo mật container."
+        knowledge: "Cờ `privileged: true` gỡ bỏ hầu hết cơ chế cô lập namespace, cgroup device whitelist, Seccomp và AppArmor, trao cho container quyền kiểm soát phần cứng và kernel gần tương đương `root` trên host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Systemd, chính sách bảo mật (SELinux, AppArmor) và hệ thống tệp mạng trên Linux"
+    cases:
+      - index: 0
+        situation: "Service systemd chạy với User=app nhưng thư mục StateDirectory hoặc RuntimeDirectory có owner không khớp; service khởi động được rồi thất bại khi tạo socket hoặc file trạng thái."
+        resolve: "Khai báo đúng các chỉ thị `StateDirectory=app` và `RuntimeDirectory=app` trong phần `[Service]` của systemd unit file để `systemd` tự động tạo và gán chủ sở hữu về `User=`/`Group=` của service, đồng thời dọn hoặc `chown` lại các thư mục cũ từng do `root` tạo thủ công trước đó. Áp dụng cho quản trị thư mục trạng thái dịch vụ systemd."
+        knowledge: "Nếu thư mục trong `/var/lib` hoặc `/run` đã tồn tại từ trước dưới quyền sở hữu `root`, dịch vụ chạy với `User=app` sẽ thất bại khi tạo socket hoặc tệp trạng thái bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một systemd unit dùng ProtectSystem=strict và ReadWritePaths chưa khai báo thư mục upload; ứng dụng có quyền POSIX ghi trên host nhưng sandbox của systemd vẫn chặn thao tác."
+        resolve: "Bổ sung đường dẫn thư mục upload vào chỉ thị `ReadWritePaths=/var/lib/app/uploads` (hoặc tạo drop-in override bằng `systemctl edit <service>`) bên trong `[Service]` rồi `daemon-reload` và khởi động lại dịch vụ. Áp dụng khi kích hoạt hardening `ProtectSystem=strict`."
+        knowledge: "`ProtectSystem=strict` dựng mount namespace riêng cho tiến trình ở chế độ chỉ đọc (read-only) trên toàn hệ thống tệp ngoại trừ các thư mục được mở tường minh qua `ReadWritePaths=` hoặc `StateDirectory=`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Service bị lỗi khi đọc secret sau khi bật DynamicUser; UID được cấp động và file secret có ownership tĩnh nên không tương thích với danh tính runtime."
+        resolve: "Sử dụng cơ chế **`LoadCredential=`** hoặc `LoadCredentialEncrypted=` của `systemd` để `systemd` đọc tệp secret bằng quyền `root` và gắn bản sao chỉ đọc an toàn vào `$CREDENTIALS_DIRECTORY` cho tiến trình `DynamicUser` đọc; hoặc dùng user hệ thống tĩnh nếu ứng dụng/hệ thống cũ không hỗ trợ `LoadCredential`. Áp dụng khi kết hợp `DynamicUser=yes` với secret."
+        knowledge: "`DynamicUser=yes` cấp phát UID/GID động tạm thời tại thời điểm chạy unit (không tồn tại cố định trong `/etc/passwd`), khiến mọi tệp secret gắn ownership tĩnh mode `0600` không thể đọc được trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quản trị viên đổi owner thư mục bằng chown nhưng service vẫn không ghi được vì ACL, SELinux policy hoặc mount option bổ sung đang giới hạn truy cập."
+        resolve: "Kiểm tra lần lượt theo các lớp kiểm soát truy cập trên Linux: (1) tùy chọn mount `mount | grep ...` (có `ro` hoặc `nosuid`), (2) `getfacl` kiểm tra `ACL mask` và entry phủ định, (3) log từ chối MAC của SELinux (`ausearch -m avc`) hoặc AppArmor (`dmesg`), và (4) giới hạn sandbox của systemd/container. Áp dụng khi `chown`/`chmod` đúng nhưng vẫn lỗi."
+        knowledge: "Quyền truy cập trên Linux phải vượt qua đồng thời nhiều lớp: cờ mount của filesystem, DAC (`chmod`/`chown`/POSIX ACL), MAC (SELinux/AppArmor) và namespace sandbox; `chown` chỉ xử lý được một phần ở lớp DAC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trên Linux, ls -l cho thấy quyền file hợp lệ nhưng SELinux audit log ghi AVC denial; đội trực chỉ chạy chmod mà không xem security context và policy."
+        resolve: "Truy vết chi tiết bằng `ausearch -m AVC,USER_AVC -ts recent` hoặc `sealert -a /var/log/audit/audit.log`, đối chiếu security context qua `ls -Z` và `ps -eZ`, rồi sửa đúng nhãn bằng `restorecon -Rv <path>` (hoặc khai báo `semanage fcontext -a -t ...` trước `restorecon`) hay bật boolean tương ứng (`setsebool -P ...`) thay vì tắt SELinux. Áp dụng khi gặp `AVC denial`."
+        knowledge: "SELinux áp đặt kiểm soát truy cập bắt buộc (**MAC**) dựa trên đối chiếu nhãn `type` giữa domain tiến trình và context tệp sau bước kiểm tra DAC; thay đổi `chmod` không giải quyết được từ chối do sai context."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng bị AppArmor chặn đọc đường dẫn mới sau khi chuyển thư mục dữ liệu; Unix mode bits vẫn cho phép nhưng profile confinement từ chối truy cập."
+        resolve: "Kiểm tra nhật ký `apparmor=\"DENIED\"` trong `dmesg` / `/var/log/syslog`, cập nhật bổ sung đường dẫn thư mục dữ liệu mới vào profile AppArmor (hoặc tệp `/etc/apparmor.d/local/<profile>`) rồi nạp lại cấu hình bằng `apparmor_parser -r /etc/apparmor.d/<profile>`. Áp dụng khi di chuyển thư mục dữ liệu của dịch vụ được AppArmor bảo vệ."
+        knowledge: "AppArmor giới hạn quyền truy cập của tiến trình theo **đường dẫn tệp (path-based confinement)** khai báo trong profile; chuyển dữ liệu sang đường dẫn mới chưa khai báo sẽ bị kernel từ chối dù mode POSIX cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một NFS export bật root_squash; process root trên client tạo file nhưng server ánh xạ root thành anonymous UID, khiến owner và quyền sau đó khác kỳ vọng."
+        resolve: "Không chạy tiến trình ứng dụng bằng `root` để ghi qua NFS; thay vào đó chạy ứng dụng bằng user/UID thường thống nhất giữa client và NFS server để thao tác dưới đúng UID không bị squash (chỉ dùng `no_root_squash` trong trường hợp đặc biệt cho một IP tin cậy được kiểm soát chặt). Áp dụng khi triển khai NFS export."
+        knowledge: "Tùy chọn mặc định `root_squash` của NFS ánh xạ UID `0` (root) từ máy client sang `anonuid` (thường là `nobody`/`65534`) để ngăn client root chiếm toàn quyền hệ thống tệp trên server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng truy cập CIFS/SMB share từ Linux với UID/GID mapping không nhất quán; quyền hiển thị cục bộ khác ACL trên Windows server và thao tác ghi bị từ chối."
+        resolve: "Cấu hình mount CIFS/SMB sử dụng đúng tài khoản xác thực trên Windows server (ưu tiên xác thực Kerberos `sec=krb5` / multiuser mount hoặc `credentials=` khớp tài khoản được cấp quyền trên Share/NTFS đích), tránh suy đoán quyền thực thi trên mạng chỉ từ giá trị hiển thị `uid=`/`gid=` giả lập ở phía Linux client. Áp dụng khi mount SMB share từ Linux."
+        knowledge: "Tùy chọn `uid=`/`gid=`/`file_mode` trên lệnh mount CIFS chỉ quyết định cách hiển thị cục bộ trên VFS Linux, còn quyết định cho phép hay từ chối truy cập thực tế do máy chủ SMB thực thi theo credential phiên đối chiếu với Share và NTFS ACL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tài khoản dịch vụ Windows, UAC và ngữ cảnh bảo mật mạng"
+    cases:
+      - index: 0
+        situation: "Windows service chạy dưới LocalSystem nhưng cần truy cập file share trên máy khác; danh tính LocalSystem không có credential mạng phù hợp và SMB trả Access Denied."
+        resolve: "Đổi tài khoản chạy Windows service sang **Domain Service Account** hoặc **gMSA (Group Managed Service Account)** được cấp quyền trên SMB share và NTFS đích (hoặc cấp quyền trên share đích cho đối tượng tài khoản máy tính `<DOMAIN>\\<HOSTNAME>$` nếu bắt buộc giữ `LocalSystem`/`NetworkService`). Áp dụng khi service cần truy cập tài nguyên mạng trong domain."
+        knowledge: "`LocalSystem` là danh tính đặc quyền cục bộ trên máy chủ hiện tại; khi kết nối SMB ra máy khác trong domain, nó xác thực bằng tài khoản máy (`MACHINE$`) hoặc ẩn danh trong workgroup chứ không mang credential mạng phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một Windows service chạy dưới tài khoản domain đã bị đổi mật khẩu; service vẫn dùng credential cũ và không khởi động được sau lần restart kế tiếp."
+        resolve: "Cập nhật mật khẩu mới vào cấu hình `Log On` của Windows service trên toàn bộ máy chủ liên quan (`sc.exe config ... password=...`), và chuyển dịch sang sử dụng **gMSA (Group Managed Service Account)** để Active Directory tự động quản lý và xoay vòng mật khẩu mà không cần cập nhật thủ công từng máy chủ. Áp dụng để tránh gián đoạn khi đổi mật khẩu service account."
+        knowledge: "Service Control Manager (SCM) lưu trữ bản sao mật khẩu tĩnh của tài khoản dịch vụ trong LSA Secrets để đăng nhập lúc khởi động service; đổi mật khẩu trong AD không tự cập nhật xuống các máy chạy service."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm tạo Windows service bằng tài khoản người dùng thường nhưng không cấp Log on as a service; Service Control Manager từ chối khởi động dù tài khoản có quyền đọc file cấu hình."
+        resolve: "Cấp quyền **`Log on as a service`** (`SeServiceLogonRight`) cho tài khoản dịch vụ thông qua Local Security Policy (`secpol.msc` -> Local Policies -> User Rights Assignment) hoặc qua Group Policy Object (GPO) áp dụng cho nhóm máy chủ đích. Áp dụng mỗi khi cấu hình Windows service chạy bằng user account tùy chỉnh."
+        knowledge: "Windows yêu cầu tài khoản dùng để khởi chạy tiến trình nền thông qua Service Control Manager phải sở hữu đặc quyền hệ thống `SeServiceLogonRight`, độc lập với quyền đọc tệp trên NTFS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Windows UAC khiến tiến trình chạy trong phiên đăng nhập của administrator nhưng token chỉ có quyền lọc; thao tác ghi vào thư mục hệ thống bị từ chối cho tới khi chạy với elevation phù hợp."
+        resolve: "Chạy tác vụ quản trị cần ghi vào thư mục hệ thống bằng ngữ cảnh nâng cao thực sự (**Run as administrator** hoặc manifest `requireAdministrator`), đồng thời thiết kế ứng dụng thông thường ghi dữ liệu trạng thái vào `ProgramData` hoặc `AppData` thay vì `Program Files` hay `Windows`. Áp dụng khi gặp lỗi `Access Denied` do UAC."
+        knowledge: "Khi bật User Account Control (UAC), tài khoản thuộc nhóm Administrators mặc định nhận một **filtered token** đã tước bỏ quyền admin cho mọi tiến trình thường cho tới khi người dùng kích hoạt elevation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng Windows được khởi chạy bằng Run as administrator nhưng vẫn không truy cập được file share; elevated token cục bộ không tự cấp quyền trên tài nguyên mạng."
+        resolve: "Không dựa vào `Run as administrator` để mở quyền tài nguyên mạng; hãy cấp đúng Share/NTFS permission trên máy chủ lưu trữ cho tài khoản đó, đồng thời sử dụng đường dẫn UNC (`\\\\server\\share`) hoặc bật `EnableLinkedConnections` nếu cần nhìn thấy các ổ đĩa mạng đã map từ phiên không nâng quyền. Áp dụng khi truy cập file share từ tiến trình elevated."
+        knowledge: "`Run as administrator` chỉ kích hoạt đặc quyền cục bộ trên máy trạm và tạo một logon session tách biệt (không thấy các network drive đã map ở token thường), không tự cấp thêm quyền trên SMB server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân quyền NTFS, Share SMB, Active Directory và kế thừa ACL trên Windows"
+    cases:
+      - index: 0
+        situation: "Danh sách DACL của file NTFS cho phép nhóm Developers Modify nhưng một explicit Deny trên user cụ thể được ưu tiên; người dùng thuộc cả hai nhóm vẫn không thể sửa file."
+        resolve: "Kiểm tra bằng `icacls <file>` hoặc tab `Effective Access` để xác định ACE `Deny` tường minh, gỡ bỏ `Explicit Deny` không cần thiết và thiết kế lại mô hình phân quyền chỉ dùng `Allow` cộng dồn qua các Security Group tách biệt để dễ kiểm soát. Áp dụng khi gỡ rối xung đột quyền NTFS."
+        knowledge: "Trong đánh giá DACL của NTFS, mọi mục nhập **`Explicit Deny`** được ưu tiên tuyệt đối trên cả `Explicit Allow` và quyền kế thừa; chỉ một `Deny` khớp với user hoặc nhóm của user sẽ chặn hoàn toàn truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Folder NTFS có quyền kế thừa nhưng file con tắt inheritance và giữ ACL cũ; người dùng mới được thêm vào group cha không truy cập được file con."
+        resolve: "Bật lại **Enable inheritance** trên các file con bị ngắt kế thừa hoặc chạy `icacls <folder>\\* /reset /T` (hoặc dùng tùy chọn thay thế toàn bộ mục nhập quyền con bằng quyền kế thừa từ cha sau khi đã rà soát kỹ các ngoại lệ cần giữ). Áp dụng để đồng bộ lại quyền từ thư mục cha xuống toàn bộ cây tệp con."
+        knowledge: "Khi một tệp con tắt tính năng kế thừa (Disable inheritance), các thay đổi bổ sung nhóm mới ở thư mục cha sau này sẽ không tự động lan truyền xuống tệp con đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quản trị viên cấp quyền trên share SMB nhưng NTFS ACL ở thư mục đích chỉ Read; quyền hiệu lực là phần hạn chế hơn giữa share permission và NTFS permission."
+        resolve: "Mở rộng quyền trên NTFS ACL ở thư mục đích cho nhóm người dùng (ví dụ cấp `Modify` thay vì `Read`), tuân theo thực hành chuẩn là cấu hình Share Permission rộng ở mức `Change` (hoặc `Full Control` cho `Authenticated Users`) và dùng NTFS ACL để kiểm soát chi tiết. Áp dụng khi truy cập qua SMB bị giới hạn dù Share đã mở."
+        knowledge: "Truy cập qua mạng SMB bị chi phối bởi phần giao hạn chế nhất (**most restrictive**) giữa Share Permission và NTFS Permission; Share rộng hơn không vượt qua được NTFS `Read`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Người dùng có quyền NTFS Modify nhưng share permission chỉ Read; truy cập qua mạng không thể ghi dù truy cập trực tiếp trên máy chủ có thể sửa file."
+        resolve: "Nâng Share Permission trên SMB Share của nhóm người dùng từ `Read` lên `Change` (qua Computer Management hoặc PowerShell `Grant-SmbShareAccess`), để quyền ghi từ mạng khớp với quyền NTFS `Modify` đã cấp trên thư mục đích. Áp dụng khi ghi trực tiếp trên máy chủ được nhưng qua mạng bị từ chối."
+        knowledge: "Truy cập trực tiếp cục bộ chỉ kiểm tra NTFS ACL, trong khi truy cập qua mạng phải vượt qua cả Share Permission lẫn NTFS ACL; chỉ cần Share đặt `Read` thì mọi thao tác ghi qua mạng đều bị chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một Windows folder được cấp quyền cho nhóm qua nested Active Directory group; token đăng nhập chưa được làm mới nên người dùng cần logoff/logon để nhận membership mới."
+        resolve: "Yêu cầu người dùng **đăng xuất và đăng nhập lại (logoff/logon)** (hoặc khởi động lại tiến trình service / chạy `klist purge` kèm tái xác thực phiên) sau khi đã chờ Active Directory đồng bộ thay đổi nested group membership giữa các Domain Controller. Áp dụng mỗi khi thay đổi thành viên nhóm AD."
+        knowledge: "Access Token và Kerberos PAC được tạo cố định tại thời điểm đăng nhập chứa danh sách SID của các nhóm (kể cả nested groups); thay đổi nhóm trong AD không tự cập nhật vào phiên đang hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Quản trị viên xóa user khỏi nhóm AD nhưng access token của phiên đăng nhập hiện tại vẫn chứa SID nhóm; quyền cũ còn hiệu lực cho tới khi token hoặc phiên được làm mới."
+        resolve: "Trong quy trình thu hồi quyền khẩn cấp hoặc offboarding, ngoài việc xóa khỏi nhóm AD phải đồng thời thu hồi phiên đăng nhập hiện hành (ép logoff, reset mật khẩu / thu hồi Kerberos TGT hoặc restart dịch vụ/workstation) để vô hiệu hóa Access Token đang chứa SID nhóm cũ. Áp dụng cho xử lý thu hồi quyền tức thời."
+        knowledge: "Access Token đang tồn tại trong phiên làm việc hiện tại tiếp tục giữ nguyên tập SID nhóm từ lúc logon (và Kerberos ticket có hạn nhiều giờ), nên người dùng vẫn giữ quyền cũ tới khi phiên làm mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng Windows chạy impersonation theo người dùng cuối; khi thread quên revert impersonation, các thao tác tiếp theo dùng sai security context và truy cập tài nguyên bị từ chối."
+        resolve: "Luôn đặt lệnh hoàn nguyên danh tính (`RevertToSelf()`, `WindowsImpersonationContext.Undo()`, hoặc dùng `WindowsIdentity.RunImpersonated(...)` trong .NET) bên trong khối `finally`/`using` để bảo đảm luồng worker luôn trở về danh tính tiến trình gốc trước khi quay lại thread pool. Áp dụng cho ứng dụng Windows dùng impersonation."
+        knowledge: "Impersonation gắn tạm thời Access Token của client vào luồng thực thi hiện hành; quên revert trên thread pool làm các yêu cầu sau chạy dưới danh tính sai của người dùng trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Service account được cấp quyền NTFS qua SID cũ sau khi domain account bị tạo lại; tài khoản mới có tên giống nhưng SID khác nên ACL không còn áp dụng."
+        resolve: "Cập nhật thay thế SID cũ không phân giải được (`S-1-5-21-...`) trong các ACL thư mục, registry và share sang SID của tài khoản mới bằng `icacls`; về quy trình quản trị AD hãy cấp quyền qua **Security Group** (thêm tài khoản mới vào nhóm) hoặc disable/đổi tên thay vì xóa tạo lại tài khoản. Áp dụng khi tái tạo tài khoản AD."
+        knowledge: "NTFS DACL lưu định danh đối tượng bằng **SID** duy nhất thay vì tên văn bản; xóa và tạo lại tài khoản cùng tên sinh ra một SID mới hoàn toàn không khớp với ACL cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Windows ACL cho phép đọc file nhưng không cấp quyền traverse trên một thư mục cha; người dùng nhận Access Denied dù quyền file đích nhìn có vẻ đầy đủ."
+        resolve: "Cấp quyền `Traverse folder / List folder` tối thiểu trên các thư mục cha cho người dùng/nhóm (hoặc kiểm tra Local Security Policy / GPO xem đặc quyền `Bypass traverse checking` `SeChangeNotifyPrivilege` có bị gỡ bỏ khỏi nhóm `Authenticated Users` hay không). Áp dụng khi `Access Denied` xảy ra dù ACL tệp đích đã đủ quyền đọc."
+        knowledge: "Mặc định Windows bật `Bypass traverse checking` cho phép đi qua thư mục cha nếu biết đường dẫn tệp; khi đặc quyền này bị tắt trong chính sách bảo mật, người dùng buộc phải có quyền `Traverse` ở mọi thư mục cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Nhóm dùng icacls để thay ACL thư mục đệ quy nhưng tùy chọn inheritance và propagation flags không như dự kiến; một số file con giữ quyền cũ hoặc nhận quyền quá rộng."
+        resolve: "Sử dụng đúng cờ kế thừa và lan truyền của `icacls` như `(OI)(CI)` (Object Inherit cho tệp và Container Inherit cho thư mục con), dùng `/reset /T` hoặc `/inheritance:e` khi cần khôi phục kế thừa từ cha, và luôn kiểm thử trên một thư mục mẫu nhỏ kèm đọc lại bằng `icacls` trước khi chạy `/T` trên toàn cây thư mục. Áp dụng khi sửa ACL hàng loạt."
+        knowledge: "Phạm vi kế thừa trên NTFS được điều khiển bởi tổ hợp cờ `(OI)`, `(CI)`, `(IO)` và `(NP)`; dùng sai cờ hoặc thiếu `(OI)`/`(CI)` khiến tệp/thư mục con không nhận quyền hoặc kế thừa sai phạm vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm toán truy cập và chẩn đoán lỗi từ chối quyền"
+    cases:
+      - index: 0
+        situation: "Đội bật auditing SACL cho thao tác xóa file nhưng không cấu hình audit policy phù hợp; Security log không có sự kiện mong muốn dù ACL SACL đã được thêm."
+        resolve: "Kích hoạt chính sách **Advanced Audit Policy** tương ứng (`Audit File System` trong `Object Access` qua `secpol.msc`, GPO hoặc `auditpol /set /subcategory:\"File System\" /success:enable /failure:enable`) song song với việc gắn SACL trên tệp/thư mục đích, rồi xác minh Event ID `4656`/`4663` trong Windows Security Log. Áp dụng khi thiết lập kiểm toán NTFS."
+        knowledge: "Kiểm toán truy cập tệp trên Windows đòi hỏi cả hai cấu phần: SACL trên đối tượng để khai báo loại truy cập cần theo dõi, và chính sách `Object Access -> File System` ở cấp hệ điều hành để cho phép ghi Security Log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Windows Security log ghi nhiều sự kiện truy cập thất bại nhưng không có Object Access auditing; nhóm không thể xác định tài khoản nào đã thử đọc file nhạy cảm."
+        resolve: "Bật mục con `Audit File System` (cả Success và Failure) thuộc nhóm `Object Access` thông qua GPO/`auditpol` và gắn **SACL** theo dõi quyền đọc (`ReadData`) cho `Everyone`/`Authenticated Users` trên thư mục chứa tệp nhạy cảm, đồng thời chuyển tiếp Security Log (`4656`, `4663`) sang SIEM. Áp dụng để truy vết tài khoản đọc trái phép."
+        knowledge: "Các sự kiện chi tiết ghi nhận ai đã mở hoặc cố đọc một tệp cụ thể (`4656`, `4663`) chỉ được sinh ra khi bật `Object Access` auditing kết hợp SACL trên tệp đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trên Linux, auditd không theo dõi đường dẫn chứa file cấu hình quan trọng; khi file bị đọc bởi tài khoản lạ, đội an ninh không có bằng chứng trong audit log."
+        resolve: "Cấu hình rule `auditd` trong `/etc/audit/rules.d/` (ví dụ `-w /etc/app/secrets.conf -p rwa -k secret_access`), nạp lại bằng `augenrules --load`, truy vấn bằng `ausearch -k secret_access` và đẩy `audit.log` về kho SIEM tập trung tách biệt. Áp dụng để có bằng chứng khi tệp nhạy cảm trên Linux bị đọc."
+        knowledge: "`auditd` theo dõi syscall truy cập tệp ở tầng kernel qua các watch rule (`-w ... -p rwa`) và ghi nhận đầy đủ `auid` (UID đăng nhập gốc trước `sudo`), `uid`, tên tiến trình và kết quả thành công/thất bại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service bị Permission denied khi mở file nhưng nhóm chỉ xem log ứng dụng; strace cho thấy syscall openat trả EACCES và đường dẫn thực tế khác với cấu hình mà nhóm kiểm tra."
+        resolve: "Sử dụng `strace -f -e trace=file,process -p <pid>` (hoặc `opensnoop` eBPF) để bắt chính xác tham số đường dẫn thực tế truyền vào `openat` khi trả về `EACCES` (phát hiện sai lệch do biến môi trường, symlink hoặc fallback path), sau đó dùng `namei -l <đường_dẫn_thực>` để tìm nút thắt quyền trên từng cấp thư mục. Áp dụng khi log app che khuất đường dẫn thật."
+        knowledge: "Log ứng dụng thường không in đầy đủ đường dẫn tuyệt đối hoặc in đường dẫn cấu hình mặc định; `strace` ghi nhận trực tiếp tham số và errno tại ranh giới syscall giữa user-space và kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Windows service trả Access Denied khi mở registry key; nhóm kiểm tra NTFS ACL của thư mục cài đặt mà không xem quyền trên registry object."
+        resolve: "Kiểm tra và cấp quyền đọc/ghi phù hợp trên chính **Registry Key ACL** (`regedit` -> Permissions hoặc PowerShell `Get-Acl`/`Set-Acl` trên `HKLM:\\SOFTWARE\\...`) cho tài khoản chạy service, kết hợp dùng Process Monitor (`Procmon.exe`) lọc `Result == ACCESS DENIED` để xác định chính xác khóa registry bị từ chối. Áp dụng khi Windows service lỗi mở registry."
+        knowledge: "Windows Registry có hệ thống Security Descriptor (DACL/SACL) riêng cho từng khóa, hoàn toàn độc lập với quyền NTFS ACL của thư mục cài đặt ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng không thể tạo named pipe trên Windows vì ACL của pipe chỉ cho phép SYSTEM; service client chạy bằng domain service account và không có quyền kết nối."
+        resolve: "Cập nhật mã nguồn phía server tạo named pipe (`CreateNamedPipe` / `NamedPipeServerStream` với `PipeSecurity`) cấp rõ quyền đọc/ghi cho đúng domain service account hoặc Security Group của client (thay vì mặc định chỉ `SYSTEM`), và dùng Process Explorer hoặc AccessChk kiểm tra DACL của pipe trong `\\\\.\\pipe\\`. Áp dụng cho IPC named pipe trên Windows."
+        knowledge: "Named pipe là một đối tượng kernel Windows mang Security Descriptor riêng; tạo pipe từ dịch vụ `LocalSystem` mặc định có thể chỉ cấp quyền cho `SYSTEM` và `Administrators`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Tiến trình Linux không thể gửi signal tới process khác dù biết PID; UID của tiến trình gửi không khớp owner và không có capability phù hợp để vượt kiểm tra quyền."
+        resolve: "Gửi tín hiệu thông qua đúng tài khoản sở hữu tiến trình đích (`sudo -u <owner_user> kill ...`) hoặc thông qua cơ chế quản lý dịch vụ được ủy quyền rõ ràng (`sudo /bin/systemctl reload/kill <service>`), tránh cấp bừa bãi capability `CAP_KILL` cho tiến trình thường. Áp dụng khi cần điều khiển/dừng tiến trình trên Linux."
+        knowledge: "Kernel Linux kiểm tra quyền gửi signal yêu cầu UID/EUID của tiến trình gửi phải khớp với UID/SUID của tiến trình nhận, hoặc tiến trình gửi phải có đặc quyền `CAP_KILL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng Java chạy với user riêng cần đọc log do sidecar tạo; file log có group đúng nhưng mode không cho group read và thư mục cha không cho traverse."
+        resolve: "Cấu hình sidecar tạo thư mục log với mode `0750` (có bit `x` cho group và cân nhắc `setgid` `2750` hoặc `default ACL`) và tệp log với mode `0640` (`umask 0027` hoặc tham số `file_permission` trong logger/collector), đồng thời đưa user chạy ứng dụng Java vào đúng group chia sẻ đó. Áp dụng cho chia sẻ tệp giữa sidecar và app container."
+        knowledge: "Để user khác đọc được tệp thông qua group dùng chung, mọi thư mục cha trên đường dẫn phải cấp quyền `x` (traverse) cho group và bản thân tệp log phải cấp quyền `r` (read) cho group."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Thực hành đặc quyền tối thiểu và quản trị phân quyền vận hành"
+    cases:
+      - index: 0
+        situation: "Đội vận hành sửa permission trên thư mục hiện tại nhưng file mới tiếp tục sai quyền do default ACL, umask hoặc ứng dụng tạo file với mode riêng; lỗi tái diễn sau mỗi lần deploy."
+        resolve: "Sửa tận gốc cơ chế sinh quyền cho tệp mới: cấu hình `UMask=` trong systemd/entrypoint ứng dụng, gắn **default ACL** (`setfacl -d -m ...`) trên thư mục (hoặc NTFS inheritance trên Windows) và thiết lập mode tạo tệp chuẩn ngay trong cấu hình ứng dụng/pipeline deploy trước khi phát hành. Áp dụng để lỗi sai quyền không tái diễn sau mỗi lần deploy."
+        knowledge: "`chmod`/`chown` thủ công chỉ sửa các tệp đang tồn tại; quyền của tệp tạo mới sau deploy bị quyết định bởi mode yêu cầu của ứng dụng, `umask` tiến trình và `default ACL` của thư mục cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm áp dụng least privilege cho tài khoản triển khai nhưng pipeline cần restart service và đọc log; quyền được chia nhỏ không đầy đủ khiến deploy thất bại, trong khi cấp sudo toàn quyền lại quá rộng."
+        resolve: "Tách quyền theo nhu cầu thực tế: cấp quyền đọc log qua group chuyên biệt (`adm` hoặc POSIX ACL chỉ đọc đúng thư mục log dịch vụ), kết hợp quy tắc `sudoers` (hoặc Polkit) chỉ cho phép đúng lệnh quản lý dịch vụ cụ thể không tham số tự do như `/bin/systemctl restart app.service` và `/bin/systemctl status app.service`. Áp dụng cho tài khoản CI/CD deploy."
+        knowledge: "Nguyên tắc đặc quyền tối thiểu thay thế `sudo ALL` bằng việc cấp quyền đọc tệp tối thiểu qua group/ACL và giới hạn `sudoers` đúng từng câu lệnh cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tài khoản quản trị dùng chung cho nhiều kỹ sư; audit log chỉ ghi cùng một UID/SID nên không thể quy trách nhiệm cá nhân khi có thay đổi quyền hoặc truy cập dữ liệu."
+        resolve: "Xóa bỏ tài khoản quản trị dùng chung; cấp tài khoản cá nhân riêng cho mỗi kỹ sư (liên kết SSO/AD hoặc SSH key riêng) và bắt buộc thực hiện tác vụ đặc quyền qua `sudo` hoặc cơ chế nâng quyền tạm (JIT/PAM) từ tài khoản cá nhân để `auditd` / Security Log luôn ghi nhận chính xác danh tính cá nhân gốc. Áp dụng để bảo đảm truy vết trách nhiệm cá nhân."
+        knowledge: "Khi nhiều người đăng nhập chung một tài khoản quản trị, `auid`/`SubjectUserName` trong nhật ký kiểm toán giống hệt nhau, làm mất khả năng quy trách nhiệm cá nhân (non-repudiation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quyền đọc một thư mục production được cấp tạm cho nhân viên xử lý sự cố nhưng không có ngày hết hạn; nhiều tháng sau tài khoản vẫn truy cập dữ liệu ngoài phạm vi công việc."
+        resolve: "Áp dụng quy trình cấp quyền tạm thời có **thời hạn hết hiệu lực tự động** (Just-In-Time access / `AccountExpirationDate` trên AD / PIM hoặc PR Terraform hẹn giờ thu hồi), kết hợp rà soát định kỳ quyền truy cập (Access Review hàng tháng/quý) để phát hiện và thu hồi các quyền sự cố quá hạn. Áp dụng để chống tích tụ đặc quyền."
+        knowledge: "Cấp quyền thủ công không đặt ngày hết hạn gây ra hiện tượng tích tụ đặc quyền (privilege creep), để lại quyền truy cập dữ liệu nhạy cảm ngoài phạm vi công việc nhiều tháng sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội bảo mật rà soát thành viên group nhưng không kiểm tra nested groups, ACL và sudoers; tài khoản tưởng không có quyền vẫn truy cập được tài nguyên thông qua đường cấp quyền gián tiếp."
+        resolve: "Thực hiện kiểm toán quyền hiệu lực toàn diện (Effective Access Audit) thay vì chỉ kiểm tra thành viên group trực tiếp: trên Linux rà soát đồng thời `/etc/group`, `getfacl -R`, `/etc/sudoers*` và `getcap`; trên Windows duyệt đệ quy nested AD groups (`Get-ADPrincipalGroupMembership` / BloodHound) kết hợp kiểm tra `Effective Access` trên NTFS/Share. Áp dụng trong đánh giá bảo mật định kỳ."
+        knowledge: "Quyền truy cập thực tế của một tài khoản là tổng hợp của thành viên nhóm trực tiếp, nhóm lồng nhau (nested groups), ACL gán trực tiếp, quyền kế thừa và quy tắc nâng quyền `sudoers`/capabilities."
+        answer: ""
+        readmeRelated:
+          anchorList: []

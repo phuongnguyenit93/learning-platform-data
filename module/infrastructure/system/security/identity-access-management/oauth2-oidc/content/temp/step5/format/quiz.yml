@@ -1,0 +1,679 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng OAuth 2.0, OIDC, Authorization Code, PKCE và Bảo vệ Redirect"
+    questions:
+      - index: 0
+        question: "Một ứng dụng muốn truy cập lịch của người dùng trên dịch vụ khác sau khi được người dùng cho phép. OAuth 2.0 chủ yếu giải quyết vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp quyền truy cập giới hạn tới tài nguyên thay mặt resource owner."
+            explanation: "Đúng. OAuth 2.0 là giao thức ủy quyền cho phép resource owner cấp cho client quyền truy cập giới hạn tới tài nguyên thay mặt mình mà không cần chia sẻ mật khẩu."
+          - id: "B"
+            answer: "Xác minh danh tính người dùng và thiết lập phiên đăng nhập cho client."
+            explanation: "Sai. Xác minh danh tính người dùng và thiết lập phiên đăng nhập là vai trò của giao thức xác thực như OpenID Connect, không phải mục tiêu chính của OAuth 2.0."
+          - id: "C"
+            answer: "Bảo vệ bí mật ứng dụng bằng cách mã hóa request gửi tới resource server."
+            explanation: "Sai. Bảo mật truyền tải và mã hóa request giữa client và resource server do TLS đảm nhiệm, không phải vấn đề cốt lõi mà OAuth 2.0 giải quyết."
+          - id: "D"
+            answer: "Định nghĩa cấu trúc claim chuẩn để chia sẻ hồ sơ người dùng giữa các client."
+            explanation: "Sai. Cấu trúc claim chuẩn để trao đổi hồ sơ người dùng thuộc phạm vi OpenID Connect (như ID token và UserInfo), không phải mục tiêu chính của OAuth 2.0."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một ứng dụng cần biết người dùng vừa đăng nhập là ai, ngoài việc xin quyền gọi API. Lớp giao thức nào bổ sung chức năng xác thực trên OAuth 2.0?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "OAuth 2.0 tự xác thực người dùng khi request có scope openid."
+            explanation: "Sai. OAuth 2.0 chỉ là khung ủy quyền; bản thân nó không chuẩn hóa lớp xác thực nếu không áp dụng OpenID Connect chạy phía trên."
+          - id: "B"
+            answer: "JWT access token thay thế ID token để client nhận diện người đăng nhập."
+            explanation: "Sai. Access token dùng để gọi API tại resource server; client không được dựa vào cấu trúc access token để xác thực danh tính người đăng nhập thay cho ID token."
+          - id: "C"
+            answer: "OpenID Connect bổ sung lớp xác thực và ID token cho client."
+            explanation: "Đúng. OpenID Connect xây dựng trên OAuth 2.0, bổ sung lớp xác thực người dùng và phát hành ID token để client xác minh danh tính người vừa đăng nhập."
+          - id: "D"
+            answer: "UserInfo endpoint thay thế bước xác minh ID token trong mọi OIDC flow."
+            explanation: "Sai. UserInfo endpoint chỉ cung cấp thêm claim hồ sơ thông qua access token và không thể thay thế bước xác minh chữ ký cùng các claim bắt buộc của ID token."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong authorization code flow, resource owner, client và authorization server có quan hệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Resource server nhận authorization request và phát code cho client sau khi xác thực."
+            explanation: "Sai. Resource server chỉ lưu trữ và bảo vệ tài nguyên bằng access token; nơi nhận authorization request và cấp authorization code là authorization server."
+          - id: "B"
+            answer: "Client xác thực resource owner bằng mật khẩu rồi gửi credential tới authorization server."
+            explanation: "Sai. Trong authorization code flow, người dùng xác thực trực tiếp tại authorization server chứ không giao mật khẩu cho client."
+          - id: "C"
+            answer: "Client yêu cầu quyền thay resource owner và nhận code từ authorization server."
+            explanation: "Đúng. Client xin ủy quyền thay mặt resource owner thông qua authorization server và nhận authorization code sau khi người dùng xác thực và đồng ý."
+          - id: "D"
+            answer: "Authorization server trả access token qua redirect thay cho authorization code."
+            explanation: "Sai. Authorization code flow chỉ trả authorization code qua redirect URI rồi mới đổi lấy access token qua kênh back-channel tại token endpoint."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một web client dùng authorization code flow. Trình tự nào mô tả đúng luồng trao đổi cơ bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client chuyển hướng người dùng, nhận code tại redirect URI rồi đổi code lấy token."
+            explanation: "Đúng. Client chuyển hướng trình duyệt tới authorization endpoint, nhận authorization code tại redirect URI rồi gửi code tới token endpoint để đổi lấy token."
+          - id: "B"
+            answer: "Client nhận code tại token endpoint rồi gửi code về redirect URI để đổi token."
+            explanation: "Sai. Authorization code được trả về redirect URI từ authorization endpoint, còn token endpoint là nơi nhận code để trả về token."
+          - id: "C"
+            answer: "Client gửi authorization code tới authorization endpoint để nhận access token."
+            explanation: "Sai. Authorization endpoint chỉ phục vụ tương tác người dùng và phát hành code; client phải gửi authorization code tới token endpoint mới nhận được token."
+          - id: "D"
+            answer: "Authorization server chuyển access token qua redirect URI để client đổi lấy code."
+            explanation: "Sai. Authorization server không gửi access token để đổi lấy code; trình tự chuẩn là nhận code qua redirect rồi đổi code lấy access token."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một ứng dụng mobile là public client và authorization code có thể bị chặn trên redirect. PKCE giúp bảo vệ bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ràng buộc ID token với nonce để phát hiện phản hồi đăng nhập bị phát lại."
+            explanation: "Sai. Ràng buộc ID token để chống replay là nhiệm vụ của tham số nonce trong OIDC, không phải cơ chế bảo vệ của PKCE."
+          - id: "B"
+            answer: "Xác thực client bằng shared secret khi gửi code tới token endpoint."
+            explanation: "Sai. Public client như ứng dụng mobile không thể giữ bí mật shared secret, nên PKCE không dùng client secret để xác thực client."
+          - id: "C"
+            answer: "Ràng buộc việc đổi authorization code với verifier do client ban đầu giữ."
+            explanation: "Đúng. PKCE ràng buộc quá trình đổi authorization code tại token endpoint với code_verifier bí mật do chính client tạo ra trước đó, ngăn kẻ chặn được code sử dụng lại."
+          - id: "D"
+            answer: "Kiểm tra chữ ký ID token để bảo đảm authorization code chưa bị sửa."
+            explanation: "Sai. Chữ ký ID token chỉ chứng minh tính toàn vẹn của ID token sau khi phát hành, không bảo vệ bước đổi authorization code tại token endpoint."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trong PKCE với phương thức S256, client tạo code challenge theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo challenge ngẫu nhiên rồi gửi SHA-256(challenge) làm verifier khi đổi code."
+            explanation: "Sai. Giá trị ngẫu nhiên ban đầu là code_verifier do client giữ bí mật, còn giá trị băm mới là code_challenge được gửi đi trước."
+          - id: "B"
+            answer: "Dùng SHA-256(verifier) trực tiếp làm challenge mà không Base64URL encode."
+            explanation: "Sai. Chuẩn PKCE S256 yêu cầu mã hóa Base64URL không padding trên giá trị băm SHA-256 chứ không gửi dạng byte thô."
+          - id: "C"
+            answer: "Tạo verifier từ authorization code rồi gửi hash của code làm challenge."
+            explanation: "Sai. Code_verifier và code_challenge phải được tạo trước khi chuyển hướng đi xin authorization code, không phải suy ra từ code trả về."
+          - id: "D"
+            answer: "Tạo verifier ngẫu nhiên rồi gửi Base64URL(SHA-256(verifier)) làm challenge."
+            explanation: "Đúng. Với S256, client sinh code_verifier ngẫu nhiên đủ entropy rồi tính code_challenge bằng Base64URL(SHA-256(code_verifier)) để gửi trong authorization request."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Một ứng dụng dùng redirect về callback sau khi người dùng đăng nhập. Tham số state nên được dùng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh giá trị khó đoán, lưu theo phiên và so khớp tại callback để chống CSRF."
+            explanation: "Đúng. Giá trị state ngẫu nhiên, khó đoán được gắn với phiên trình duyệt của người dùng và đối chiếu khi nhận callback giúp phát hiện và chặn tấn công CSRF."
+          - id: "B"
+            answer: "Dùng state cố định để authorization server nhận biết client qua các phiên."
+            explanation: "Sai. Dùng state cố định làm kẻ tấn công dễ đoán hoặc tái sử dụng trong đường dẫn callback, làm mất tác dụng chống CSRF."
+          - id: "C"
+            answer: "Dùng nonce để liên kết callback OAuth, còn state để ràng buộc ID token."
+            explanation: "Sai. Ngược lại, state dùng để gắn kết trạng thái callback OAuth với phiên hiện tại nhằm chống CSRF, còn nonce dùng để ràng buộc ID token trong OIDC."
+          - id: "D"
+            answer: "Đưa redirect URI vào state để authorization server tự xác minh callback."
+            explanation: "Sai. Redirect URI được gửi qua tham số redirect_uri riêng và đối chiếu với danh sách đăng ký sẵn tại authorization server, không dùng state để thay thế."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Một client OIDC muốn ràng buộc ID token nhận được với yêu cầu đăng nhập ban đầu. Claim nào hỗ trợ mục đích này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "State được gửi trong authorization request và phải khớp claim trong ID token."
+            explanation: "Sai. Tham số state dùng để bảo vệ callback khỏi CSRF và không được quy định trở thành claim bắt buộc bên trong ID token."
+          - id: "B"
+            answer: "Nonce được dùng làm access token tạm thời để API nhận diện phiên."
+            explanation: "Sai. Nonce là chuỗi ngẫu nhiên chống phát lại ID token, không phải access token và cũng không gửi tới API để nhận diện phiên."
+          - id: "C"
+            answer: "Nonce được gửi trong authentication request và phải khớp claim trong ID token."
+            explanation: "Đúng. Client gửi nonce ngẫu nhiên trong OIDC authentication request và đối chiếu claim nonce trong ID token trả về để bảo đảm token thuộc đúng yêu cầu đăng nhập đó."
+          - id: "D"
+            answer: "PKCE verifier được gửi trong ID token để xác minh yêu cầu đăng nhập."
+            explanation: "Sai. PKCE verifier chỉ gửi tới token endpoint để đổi authorization code, không được nhúng vào claim của ID token."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Một authorization server cho phép redirect URI theo prefix, ví dụ mọi địa chỉ bắt đầu bằng https://app.example. Rủi ro chính của cách kiểm tra này là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Attacker có thể lợi dụng URI ngoài ý muốn để nhận authorization response."
+            explanation: "Đúng. Kiểm tra theo prefix dễ bị lợi dụng qua subdomain giả mạo (như app.example.attacker) hoặc đường dẫn ngoài ý muốn cùng tiền tố để hứng authorization code hoặc token."
+          - id: "B"
+            answer: "Access token được cấp scope rộng hơn vì redirect URI có nhiều path prefix."
+            explanation: "Sai. Lỗi prefix redirect URI không làm authorization server tự động mở rộng scope đã cấp mà tạo rủi ro rò rỉ authorization response."
+          - id: "C"
+            answer: "Authorization server sẽ phát hành token với audience của subdomain thay vì client."
+            explanation: "Sai. Redirect URI không quyết định claim audience của token; rủi ro nằm ở việc phản hồi chứa code hoặc token bị chuyển tới đích không an toàn."
+          - id: "D"
+            answer: "Client không cần xác minh state vì redirect URI đã được kiểm tra theo prefix."
+            explanation: "Sai. Xác minh redirect URI và kiểm tra state là hai lớp phòng vệ khác nhau; ngay cả khi so khớp chính xác URI, client vẫn cần state để chống CSRF."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Một client dùng redirect URI trỏ tới endpoint có open redirect. Tác động nào cần được xem xét trong OAuth flow?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Open redirect khiến authorization server tự chấp nhận callback chưa đăng ký."
+            explanation: "Sai. Authorization server vẫn chỉ chuyển hướng về URI đã đăng ký, nhưng chính endpoint có open redirect sẽ tự động đẩy tiếp người dùng ra ngoài."
+          - id: "B"
+            answer: "Authorization response có thể bị chuyển tiếp tới đích do attacker kiểm soát."
+            explanation: "Đúng. Nếu redirect URI hợp lệ có lỗ hổng open redirect, attacker có thể gài tham số chuyển hướng để đưa authorization code hoặc token sang miền do mình kiểm soát."
+          - id: "C"
+            answer: "Authorization server có thể chấp nhận URI không thuộc danh sách callback đã đăng ký."
+            explanation: "Sai. Open redirect xảy ra tại ứng dụng client sau khi authorization server đã chấp nhận callback hợp lệ, không làm thay đổi danh sách URI đã đăng ký."
+          - id: "D"
+            answer: "PKCE verifier có thể bị lộ nếu client đưa verifier vào URL redirect."
+            explanation: "Sai. Trong quy trình chuẩn, PKCE code_verifier không bao giờ được đặt trên URL redirect mà chỉ gửi qua kênh POST tới token endpoint."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Mô hình Client (Native, SPA, BFF), Scope và Token"
+    questions:
+      - index: 0
+        question: "Một ứng dụng native được phân loại là public client. Điều gì đúng về client secret được nhúng trong binary?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Binary được ký số nên secret nhúng bên trong được bảo vệ khỏi việc trích xuất."
+            explanation: "Sai. Ký số binary chỉ xác minh nguồn gốc và tính toàn vẹn gói ứng dụng, không ngăn được người dùng hoặc kẻ tấn công dịch ngược để đọc chuỗi secret bên trong."
+          - id: "B"
+            answer: "Secret dùng chung có thể giữ kín nếu ứng dụng được obfuscate và rotate thường xuyên."
+            explanation: "Sai. Obfuscation chỉ làm chậm quá trình phân tích tĩnh và mọi bản cài đặt đều giữ bản sao tương tự, nên vẫn không đạt mức bảo mật của confidential client."
+          - id: "C"
+            answer: "Secret trong ứng dụng phân phối cho người dùng không thể được giữ bí mật đáng tin cậy."
+            explanation: "Đúng. Ứng dụng native chạy trên thiết bị người dùng kiểm soát nên mọi secret nhúng trong binary đều có thể bị trích xuất qua dịch ngược hoặc theo dõi bộ nhớ."
+          - id: "D"
+            answer: "Secret chỉ lộ khi người dùng có quyền root hoặc jailbreak thiết bị."
+            explanation: "Sai. Ngay cả trên thiết bị không root hay jailbreak, kẻ tấn công vẫn có thể giải nén hoặc phân tích tĩnh file cài đặt trên máy trạm để lấy secret."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Một ứng dụng mobile cần đăng nhập bằng authorization code flow. Cách mở trang xác thực nào được khuyến nghị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng embedded user-agent để client giữ session cookie và kiểm soát điều hướng."
+            explanation: "Sai. Embedded user-agent cho phép ứng dụng truy cập trực tiếp form và cookie của trang đăng nhập, phá vỡ ranh giới tin cậy và không tận dụng được phiên SSO hệ thống."
+          - id: "B"
+            answer: "Dùng external user-agent như trình duyệt hệ thống và redirect đã đăng ký."
+            explanation: "Đúng. Theo thực hành tốt cho native app, cần dùng external user-agent (trình duyệt hệ thống hoặc system web authentication session) cùng redirect URI đã đăng ký và PKCE."
+          - id: "C"
+            answer: "Dùng webview nhúng để ứng dụng quan sát form đăng nhập và xử lý MFA."
+            explanation: "Sai. Việc ứng dụng tự đọc thao tác nhập mật khẩu hay MFA trong webview nhúng làm tăng nguy cơ đánh cắp thông tin xác thực và dễ bị lạm dụng như phishing."
+          - id: "D"
+            answer: "Mở form đăng nhập trong webview để ứng dụng quản lý cookie của authorization server."
+            explanation: "Sai. Ứng dụng client không được phép quản lý trực tiếp cookie xác thực của authorization server; cookie đó cần nằm cô lập trong trình duyệt hệ thống."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một SPA chạy hoàn toàn trong trình duyệt cần OAuth 2.0. Cấu hình client nào phù hợp với môi trường public?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng authorization code với PKCE và không dựa vào client secret nhúng trong mã."
+            explanation: "Đúng. SPA là public client chạy trên trình duyệt nên cần dùng authorization code flow kết hợp PKCE và không được nhúng client secret vào mã nguồn client."
+          - id: "B"
+            answer: "Dùng implicit flow và lưu access token lâu dài trong URL fragment của trang."
+            explanation: "Sai. Implicit flow lộ access token trực tiếp trên URL fragment và lịch sử trình duyệt, hiện không còn được khuyến nghị cho SPA."
+          - id: "C"
+            answer: "Dùng client credentials flow với secret được đóng gói trong JavaScript bundle."
+            explanation: "Sai. Client credentials flow đòi hỏi client giữ secret an toàn và không có ngữ cảnh người dùng; nhúng secret vào JavaScript bundle sẽ làm lộ hoàn toàn bí mật."
+          - id: "D"
+            answer: "Dùng resource owner password credentials để trình duyệt gửi mật khẩu cho client."
+            explanation: "Sai. Resource owner password credentials flow buộc client thu thập trực tiếp mật khẩu người dùng, làm mất lợi ích ủy quyền an toàn và hiện bị loại bỏ trong khuyến nghị mới."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một ứng dụng web dùng Backend-for-Frontend để giảm lộ token cho trình duyệt. Token nên được quản lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "BFF giữ token phía server và trình duyệt dùng session cookie được bảo vệ."
+            explanation: "Đúng. Mô hình BFF lưu giữ access token và refresh token hoàn toàn phía server tin cậy, còn trình duyệt chỉ dùng session cookie bảo vệ bằng HttpOnly, Secure và SameSite."
+          - id: "B"
+            answer: "BFF trả access token cho JavaScript nhưng giữ refresh token ở server."
+            explanation: "Sai. Trả access token ra JavaScript vẫn khiến token dễ bị đánh cắp qua lỗ hổng XSS hoặc tiện ích mở rộng độc hại trên trình duyệt."
+          - id: "C"
+            answer: "BFF mã hóa token rồi trả về browser để JavaScript tự gắn vào request API."
+            explanation: "Sai. Dù mã hóa token trước khi đưa cho JavaScript, mã phía trình duyệt vẫn phải dùng hoặc giải mã để gắn vào header nên vẫn chịu rủi ro bị XSS khai thác."
+          - id: "D"
+            answer: "BFF proxy request nhưng đính kèm access token vào URL khi gọi API downstream."
+            explanation: "Sai. Đặt access token vào query URL làm token bị ghi vào log proxy, log máy chủ và header Referer; phía server cần truyền token qua Authorization header."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một client yêu cầu scope calendar.read và calendar.write. Scope trong OAuth 2.0 thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách thuộc tính hồ sơ người dùng được authorization server xác minh."
+            explanation: "Sai. Thuộc tính hồ sơ người dùng được biểu diễn qua claims; một số scope trong OIDC chỉ giúp yêu cầu nhóm claim tương ứng chứ không bản thân là danh sách thuộc tính đã xác minh."
+          - id: "B"
+            answer: "Định danh client và loại ứng dụng đang xin quyền truy cập."
+            explanation: "Sai. Định danh và loại ứng dụng thuộc về client_id và cấu hình đăng ký client, không phải ý nghĩa của tham số scope."
+          - id: "C"
+            answer: "Audience hoặc resource server mà access token được phát hành để gửi tới."
+            explanation: "Sai. Resource server dự kiến nhận token được xác định qua audience (aud) hoặc tham số resource, còn scope chỉ mô tả quyền truy cập trong phạm vi đó."
+          - id: "D"
+            answer: "Phạm vi quyền mà client yêu cầu hoặc được cấp trên tài nguyên."
+            explanation: "Đúng. Scope trong OAuth 2.0 biểu thị phạm vi quyền mà client xin cấp hoặc được người dùng/authorization server chấp thuận trên tài nguyên."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một access token được cấp cho API lịch nhưng bị gửi nhầm tới API thanh toán. Claim hoặc thuộc tính nào giúp API xác định token có dành cho mình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nonce xác định người dùng đã đăng nhập vào client nào trong phiên trước."
+            explanation: "Sai. Nonce chỉ dùng trong OIDC để ràng buộc ID token với yêu cầu đăng nhập của client, không dùng để API kiểm tra đích nhận access token."
+          - id: "B"
+            answer: "Audience xác định resource server hoặc nhóm người nhận dự kiến của token."
+            explanation: "Đúng. Audience (aud) chỉ định resource server hoặc nhóm dịch vụ đích được phép chấp nhận token, giúp API thanh toán từ chối token chỉ cấp cho API lịch."
+          - id: "C"
+            answer: "State xác định redirect URI đã được người dùng chấp thuận trong consent."
+            explanation: "Sai. State là tham số phiên chống CSRF tại callback của client, không mang thông tin phân định resource server đích."
+          - id: "D"
+            answer: "Azp xác định scope mà mọi resource server trong hệ thống đều phải chấp nhận."
+            explanation: "Sai. Claim azp (authorized party) xác định client được ủy quyền sử dụng token trong ngữ cảnh nhiều audience, không bắt buộc mọi resource server phải chấp nhận."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một API nhận access token từ authorization server. Nhận định nào đúng về định dạng access token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Access token luôn là JWT và mọi API có thể giải mã payload để tin các claim."
+            explanation: "Sai. OAuth 2.0 không bắt buộc access token phải là JWT; token có thể ở dạng chuỗi mờ (opaque) mà API không thể tự giải mã."
+          - id: "B"
+            answer: "Access token có thể opaque hoặc self-contained; API phải theo cơ chế phát hành đã thống nhất."
+            explanation: "Đúng. Access token có thể là opaque token hoặc self-contained token như JWT; resource server phải xác minh theo đúng cơ chế đã thống nhất với authorization server."
+          - id: "C"
+            answer: "Access token luôn opaque nên API bắt buộc gọi introspection trong mọi cấu hình."
+            explanation: "Sai. Nếu authorization server phát hành JWT có chữ ký và audience rõ ràng, API có thể tự xác minh chữ ký cục bộ bằng khóa công khai thay vì gọi introspection mỗi lần."
+          - id: "D"
+            answer: "Access token luôn là JWT và không cần kiểm tra issuer nếu client đã xác minh."
+            explanation: "Sai. Khi xác minh JWT access token, resource server bắt buộc phải tự kiểm tra chữ ký, issuer, audience và thời hạn chứ không được tin cậy gián tiếp từ client."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một API nhận ID token từ ứng dụng web và định dùng nó làm bearer token để đọc dữ liệu. Vì sao cách này sai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ID token mang danh tính đã xác thực nên API có thể dùng làm bearer token nếu có chữ ký."
+            explanation: "Sai. Dù có chữ ký hợp lệ, ID token được phát hành với audience là client_id để client xác thực người dùng chứ không mang ủy quyền gọi API."
+          - id: "B"
+            answer: "ID token có audience là client, nhưng resource server vẫn có thể chấp nhận nếu chữ ký hợp lệ."
+            explanation: "Sai. Resource server phải từ chối token nếu claim aud không khớp với định danh của chính API đó; chấp nhận ID token sẽ phá vỡ ranh giới audience."
+          - id: "C"
+            answer: "ID token dành cho client xác nhận đăng nhập, không phải quyền truy cập API."
+            explanation: "Đúng. ID token chỉ chứng minh kết quả đăng nhập cho client, không chứa ngữ cảnh ủy quyền và audience dành cho resource server như access token."
+          - id: "D"
+            answer: "ID token có thể thay access token khi scope được ghi trong claim của token."
+            explanation: "Sai. ID token không thể thay thế access token để gọi API ngay cả khi có thêm thông tin phụ, vì vai trò giao thức và audience của hai loại token hoàn toàn khác nhau."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Xác minh Token, JWKS, UserInfo và Các Grant chuyên biệt"
+    questions:
+      - index: 0
+        question: "Một resource server tự xác minh JWT access token. Tập kiểm tra nào cần được thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giải mã payload, kiểm tra subject tồn tại và tin các claim còn lại."
+            explanation: "Sai. Chỉ giải mã Base64 payload mà không xác minh chữ ký cho phép kẻ tấn công tự giả mạo mọi claim trong JWT."
+          - id: "B"
+            answer: "Xác minh chữ ký, thuật toán cho phép, issuer, audience và thời hạn token."
+            explanation: "Đúng. Resource server phải xác minh chữ ký số theo danh sách thuật toán cho phép, kiểm tra issuer (iss), audience (aud) và thời hạn hiệu lực (exp, nbf)."
+          - id: "C"
+            answer: "Kiểm tra client ID trong query, rồi chấp nhận token nếu chữ ký có mặt."
+            explanation: "Sai. Kiểm tra tham số query không bảo đảm nguồn gốc token, và chỉ thấy có chữ ký mà không đối chiếu khóa tin cậy cùng alg/iss/aud là không an toàn."
+          - id: "D"
+            answer: "Chỉ kiểm tra issuer và thời hạn vì audience được client tự lựa chọn."
+            explanation: "Sai. Audience không do client tự chọn tùy ý; API bắt buộc phải kiểm tra aud để tránh chấp nhận token vốn được cấp cho một dịch vụ khác."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một JWT hợp lệ về chữ ký nhưng có claim aud trỏ tới một API khác. Resource server hiện tại nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận token nếu scope phù hợp dù aud trỏ tới API khác."
+            explanation: "Sai. Scope trùng tên không đủ vì nhiều API khác nhau có thể dùng tên quyền tương tự; thiếu kiểm tra aud sẽ dẫn tới lỗi token confusion giữa các dịch vụ."
+          - id: "B"
+            answer: "Chấp nhận token nếu issuer và chữ ký hợp lệ vì aud chỉ dành cho client."
+            explanation: "Sai. Với access token gửi tới API, aud xác định các resource server được phép nhận token; chỉ kiểm tra chữ ký và issuer sẽ khiến API nhận nhầm token của API khác."
+          - id: "C"
+            answer: "Chuyển token tới API có audience phù hợp rồi dùng kết quả thay thế."
+            explanation: "Sai. Một resource server không được tự ý chuyển tiếp token không dành cho mình để gọi API khác thay mặt client nhằm lách kiểm tra audience."
+          - id: "D"
+            answer: "Từ chối token vì audience không bao gồm resource server hiện tại."
+            explanation: "Đúng. Resource server phải từ chối ngay vì claim aud không bao gồm định danh của mình, ngăn chặn việc tái sử dụng token sai dịch vụ đích."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một issuer xoay khóa ký JWT và JWKS hiện có key mới với kid khác. Resource server nên xử lý key selection thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin jku hoặc x5u trong token header để tải khóa từ URL do token chỉ định."
+            explanation: "Sai. Tải khóa trực tiếp theo URL jku hoặc x5u do header token chỉ định tạo lỗ hổng cho phép attacker trỏ sang JWKS giả mạo hoặc tấn công SSRF."
+          - id: "B"
+            answer: "Dùng khóa đã cache bất kể kid rồi chỉ kiểm tra chữ ký có hợp lệ."
+            explanation: "Sai. Chỉ dùng mãi khóa cũ trong cache sẽ làm từ chối các token hợp lệ được ký bằng khóa mới sau khi issuer xoay khóa."
+          - id: "C"
+            answer: "Lấy khóa từ JWKS của issuer tin cậy, chọn theo kid và refresh khi cần."
+            explanation: "Đúng. Resource server cần lấy JWKS từ địa chỉ cấu hình tin cậy của issuer, chọn khóa khớp với kid (và thuật toán phù hợp) và làm mới cache có kiểm soát khi gặp kid mới."
+          - id: "D"
+            answer: "Chọn khóa chỉ theo thuật toán, không ràng buộc với issuer và kid."
+            explanation: "Sai. Không ràng buộc khóa theo issuer tin cậy và kid sẽ dẫn tới nhầm lẫn khóa hoặc chọn sai khóa khi có nhiều khóa đang hoạt động song song."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một authorization server phát hành opaque access token. API cần kiểm tra trạng thái token và metadata quyền hiện tại. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giải mã opaque token bằng Base64 để đọc claim mà không cần gọi server."
+            explanation: "Sai. Opaque token là chuỗi tham chiếu ngẫu nhiên không mang payload JWT bên trong nên không thể giải mã Base64 để đọc claim."
+          - id: "B"
+            answer: "Gọi UserInfo vì endpoint đó xác nhận token còn hiệu lực cho mọi API."
+            explanation: "Sai. UserInfo là endpoint của OIDC dành cho client lấy hồ sơ người dùng, không phải giao diện kiểm tra trạng thái hiệu lực và quyền của access token cho mọi API."
+          - id: "C"
+            answer: "Gọi introspection endpoint qua kênh được xác thực theo cấu hình tin cậy."
+            explanation: "Đúng. Với opaque token, resource server gọi OAuth 2.0 Token Introspection endpoint của authorization server qua kênh được xác thực để lấy trạng thái active và metadata quyền hiện tại."
+          - id: "D"
+            answer: "Tải JWKS của issuer rồi xác minh chữ ký dù token ở dạng opaque."
+            explanation: "Sai. Token dạng opaque không phải JWT có chữ ký JWS nên không thể xác minh cục bộ bằng JWKS của issuer."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một client OIDC gọi UserInfo endpoint sau khi xác thực. Kiểm tra nào giúp liên kết phản hồi với ID token?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So khớp sub của UserInfo với client_id trong ID token."
+            explanation: "Sai. Claim sub biểu thị định danh người dùng (subject), còn client_id là định danh của ứng dụng nên hai giá trị này không thể so khớp với nhau."
+          - id: "B"
+            answer: "So khớp issuer của UserInfo nhưng không cần kiểm tra sub."
+            explanation: "Sai. Nếu không đối chiếu sub, phản hồi UserInfo của một người dùng khác có thể bị đánh tráo vào phiên đăng nhập hiện tại của ID token."
+          - id: "C"
+            answer: "So khớp nonce trong authorization request với sub của UserInfo."
+            explanation: "Sai. Nonce gắn kết ID token với yêu cầu xác thực ban đầu và không phải giá trị thay thế cho định danh subject trong UserInfo."
+          - id: "D"
+            answer: "So khớp claim sub của UserInfo với sub đã xác minh trong ID token."
+            explanation: "Đúng. Theo chuẩn OIDC, client phải kiểm tra claim sub trong phản hồi UserInfo khớp chính xác với sub trong ID token đã xác minh để phòng tránh tấn công thay thế danh tính."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một daemon cần gọi API đối tác bằng danh tính của chính nó, không có người dùng tương tác. Grant nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client credentials cấp token cho confidential client theo quyền của chính client."
+            explanation: "Đúng. Client credentials grant dành cho confidential client (như daemon hoặc dịch vụ nền) xác thực trực tiếp với authorization server để nhận token theo quyền của chính dịch vụ đó."
+          - id: "B"
+            answer: "Authorization code yêu cầu người dùng đăng nhập mỗi khi daemon chạy tác vụ."
+            explanation: "Sai. Authorization code flow đòi hỏi tương tác trình duyệt của người dùng, không phù hợp cho daemon chạy nền tự động không có người dùng."
+          - id: "C"
+            answer: "Device authorization yêu cầu người vận hành nhập user code cho từng request."
+            explanation: "Sai. Device authorization flow vẫn phục vụ xác thực một người dùng cụ thể qua thiết bị thứ hai, không phải mô hình machine-to-machine thuần túy."
+          - id: "D"
+            answer: "Implicit flow cấp token trực tiếp cho daemon thông qua redirect của trình duyệt."
+            explanation: "Sai. Implicit flow là luồng trình duyệt cũ dành cho public client phía front-end và đã lỗi thời, không dùng cho daemon chạy phía server."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một thiết bị giới hạn nhập liệu cần đăng nhập người dùng mà không có trình duyệt đầy đủ. Device authorization flow hoạt động ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết bị hiển thị user code để người dùng xác thực ở thiết bị khác."
+            explanation: "Đúng. Trong device authorization flow, thiết bị hiển thị user_code và verification URI để người dùng mở trình duyệt trên thiết bị khác (như điện thoại) đăng nhập và chấp thuận."
+          - id: "B"
+            answer: "Thiết bị gửi user_code trực tiếp tới token endpoint thay cho device_code."
+            explanation: "Sai. Thiết bị phải gửi device_code (cùng thông tin xác thực client nếu có) khi polling token endpoint, còn user_code chỉ để người dùng nhập trên trình duyệt."
+          - id: "C"
+            answer: "Authorization server gửi device_code qua SMS để thiết bị nhập tại verification URI."
+            explanation: "Sai. Device_code được trả trực tiếp cho thiết bị qua phản hồi JSON của device authorization endpoint để thiết bị dùng cho việc polling, không gửi qua SMS cho người dùng."
+          - id: "D"
+            answer: "Thiết bị polling authorization endpoint bằng client credentials đến khi có ID token."
+            explanation: "Sai. Thiết bị polling token endpoint với grant_type device_code chứ không polling authorization endpoint bằng client credentials."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Quản lý Phiên, Consent, Thu hồi và Phòng vệ nâng cao"
+    questions:
+      - index: 0
+        question: "Một ứng dụng dùng refresh token rotation. Server phát hiện refresh token cũ đã được dùng lại sau khi token mới được cấp. Phản ứng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp thêm một refresh token mới để cả hai thiết bị tiếp tục hoạt động."
+            explanation: "Sai. Cấp thêm refresh token mới khi phát hiện token cũ bị dùng lại sẽ hợp thức hóa kẻ tấn công đang giữ bản sao token bị đánh cắp."
+          - id: "B"
+            answer: "Coi đây là dấu hiệu replay và thu hồi token family hoặc phiên liên quan."
+            explanation: "Đúng. Với refresh token rotation, mỗi token chỉ dùng một lần; việc gửi lại token đã quay vòng là dấu hiệu replay hoặc đánh cắp, cần thu hồi toàn bộ chuỗi token (token family) hoặc phiên liên quan."
+          - id: "C"
+            answer: "Chấp nhận token cũ nếu client ID giống với lần refresh trước đó."
+            explanation: "Sai. Kẻ tấn công thường sử dụng đúng client_id của ứng dụng hợp pháp khi phát lại refresh token bị rò rỉ, nên kiểm tra client_id là không đủ."
+          - id: "D"
+            answer: "Gia hạn token cũ và bỏ qua sự kiện vì refresh token có thể dùng nhiều lần."
+            explanation: "Sai. Trong cơ chế rotation, refresh token không được phép dùng nhiều lần; bỏ qua cảnh báo sẽ để phiên bị chiếm đoạt tiếp tục duy trì."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một hệ thống gọi revocation endpoint để thu hồi access token nhưng API vẫn chấp nhận token JWT đã cache. Nguyên nhân nào có thể giải thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu hồi tại authorization server làm mọi resource server từ chối JWT ngay lập tức."
+            explanation: "Sai. Thu hồi ở authorization server chỉ cập nhật trạng thái tại trung tâm phát hành; bản thân JWT tự chứa (stateless) không tự mất hiệu lực tức thì tại mọi resource server."
+          - id: "B"
+            answer: "JWT có exp nên API phải gọi revocation endpoint trước mỗi request."
+            explanation: "Sai. Kiểm tra JWT cục bộ dựa trên chữ ký và exp nên API không mặc định gọi revocation endpoint ở mỗi request trừ khi chủ động thiết kế introspection hoặc danh sách thu hồi."
+          - id: "C"
+            answer: "Audience còn khớp với API nên việc thu hồi không làm token mất hiệu lực."
+            explanation: "Sai. Khi token bị thu hồi hợp lệ, nó không còn giá trị ủy quyền bất kể claim aud có khớp với API hay không."
+          - id: "D"
+            answer: "Resource server chưa nhận trạng thái thu hồi hoặc vẫn tin JWT đến khi hết hạn."
+            explanation: "Đúng. Nếu resource server chỉ xác minh JWT cục bộ mà chưa đồng bộ danh sách thu hồi hoặc chuyển sang introspection, API vẫn chấp nhận JWT đã cache cho tới khi hết hạn (exp)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một người dùng chọn Sign out trong ứng dụng OIDC. Phân biệt nào giữa logout cục bộ và logout tại OpenID Provider là chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa session cookie của ứng dụng luôn thu hồi mọi refresh token tại OP."
+            explanation: "Sai. Xóa session cookie cục bộ của ứng dụng chỉ làm mất phiên trên ứng dụng đó, không tự động gửi yêu cầu thu hồi refresh token hay xóa phiên SSO tại OP."
+          - id: "B"
+            answer: "Xóa phiên ứng dụng không nhất thiết kết thúc phiên đăng nhập tại OP."
+            explanation: "Đúng. Đăng xuất cục bộ chỉ xóa phiên của riêng ứng dụng (relying party), trong khi phiên SSO tại OpenID Provider vẫn có thể còn hiệu lực nếu không thực hiện quy trình logout với OP."
+          - id: "C"
+            answer: "Logout tại OP tự động xóa mọi phiên cục bộ của tất cả relying party."
+            explanation: "Sai. Đăng xuất tại OP chỉ chấm dứt phiên trên các relying party khác khi hệ thống có triển khai cơ chế thông báo như front-channel hoặc back-channel logout."
+          - id: "D"
+            answer: "Thu hồi access token đồng nghĩa mọi phiên đăng nhập trên trình duyệt đã kết thúc."
+            explanation: "Sai. Thu hồi access token chỉ vô hiệu hóa token gọi API, không đồng nghĩa với việc hủy session cookie đăng nhập trên trình duyệt tại ứng dụng hoặc OP."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một ứng dụng yêu cầu quyền đọc danh bạ và vị trí dù chỉ cần lịch hẹn. Nguyên tắc consent nào nên áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu mọi scope có thể có để tránh phải xin consent khi thêm tính năng."
+            explanation: "Sai. Xin trước mọi scope không cần thiết vi phạm nguyên tắc đặc quyền tối thiểu (least privilege) và làm tăng thiệt hại nếu token bị lộ."
+          - id: "B"
+            answer: "Gộp tất cả quyền vào một scope rộng và chỉ giải thích sau khi cấp token."
+            explanation: "Sai. Gộp nhiều quyền vào một scope rộng tước mất quyền kiểm soát chi tiết của người dùng và giải thích sau khi cấp token không đáp ứng yêu cầu minh bạch của consent."
+          - id: "C"
+            answer: "Tự động bỏ qua consent nếu người dùng đã xác thực bằng một identity provider."
+            explanation: "Sai. Xác thực danh tính thành công không đồng nghĩa người dùng tự động đồng ý chia sẻ dữ liệu nhạy cảm như danh bạ hay vị trí cho ứng dụng bên thứ ba."
+          - id: "D"
+            answer: "Chỉ yêu cầu scope cần thiết, giải thích mục đích và tôn trọng lựa chọn người dùng."
+            explanation: "Đúng. Nguyên tắc consent an toàn là áp dụng quyền tối thiểu (chỉ xin scope thực sự cần), nêu rõ mục đích sử dụng và tôn trọng quyền từ chối hoặc thu hồi của người dùng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một client hỗ trợ nhiều authorization server nhưng callback không xác định rõ issuer đã bắt đầu luồng đăng nhập. Rủi ro nào cần phòng vệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Authorization server mix-up có thể khiến code hoặc token gửi nhầm issuer."
+            explanation: "Đúng. Khi không gắn kết issuer của yêu cầu ban đầu với callback, attacker có thể đánh lừa client gửi authorization code hoặc access token từ authorization server uy tín nhầm sang issuer độc hại (AS mix-up)."
+          - id: "B"
+            answer: "Login CSRF có thể khiến nạn nhân đăng nhập vào tài khoản do attacker kiểm soát."
+            explanation: "Sai. Login CSRF là việc ép nạn nhân đăng nhập vào tài khoản của attacker thông qua callback giả mạo và được phòng vệ chính bằng tham số state/PKCE."
+          - id: "C"
+            answer: "Open redirect có thể chuyển authorization code tới endpoint do attacker kiểm soát."
+            explanation: "Sai. Open redirect là lỗ hổng chuyển hướng nằm trên endpoint callback của client, không phải vấn đề phát sinh từ việc client không phân biệt được issuer nào bắt đầu luồng."
+          - id: "D"
+            answer: "Nonce không được kiểm tra có thể cho phép phát lại ID token cũ."
+            explanation: "Sai. Thiếu kiểm tra nonce gây rủi ro replay ID token trong một phiên OIDC, khác với kịch bản nhầm lẫn giữa nhiều authorization server."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một client nhận authorization code qua redirect và muốn đổi code tại token endpoint. Kiểm soát nào ngăn code bị dùng lại hoặc chuyển client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Code có thể dùng nhiều lần nếu access token trước đó đã hết hạn hoàn toàn."
+            explanation: "Sai. Theo chuẩn OAuth 2.0, authorization code chỉ được dùng một lần duy nhất; nếu bị dùng lại, server nên từ chối và có thể thu hồi luôn các token đã phát hành từ code đó."
+          - id: "B"
+            answer: "Chỉ cần code còn hạn và client gửi cùng scope như authorization request."
+            explanation: "Sai. Chỉ kiểm tra hạn dùng và scope không ngăn được kẻ khác đánh cắp code rồi đổi token tại token endpoint bằng một client hoặc verifier khác."
+          - id: "C"
+            answer: "Code được ràng buộc với user session nhưng không cần kiểm tra client hoặc redirect URI."
+            explanation: "Sai. Token endpoint bắt buộc phải đối chiếu client_id và redirect_uri; bỏ qua các kiểm tra này cho phép chuyển hướng hoặc đánh cắp code giữa các client."
+          - id: "D"
+            answer: "Code dùng một lần, ràng buộc client và kiểm tra redirect URI cùng PKCE verifier."
+            explanation: "Đúng. Authorization code phải có thời hạn ngắn, chỉ dùng một lần, ràng buộc chặt với client_id, đối chiếu khớp redirect_uri và kiểm tra PKCE code_verifier khi trao đổi."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Một client OIDC nhận ID token và cần xác minh token thuộc đúng issuer, client và lần đăng nhập. Tập kiểm tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra chữ ký và sub vì issuer đã được chọn trong authorization request."
+            explanation: "Sai. Không kiểm tra iss, aud, exp và nonce khiến client có thể chấp nhận ID token hết hạn, token phát hành cho ứng dụng khác hoặc token bị phát lại."
+          - id: "B"
+            answer: "Kiểm tra chữ ký, iss, aud, exp và nonce; kiểm tra azp khi áp dụng."
+            explanation: "Đúng. Client OIDC phải xác minh chữ ký bằng khóa tin cậy, kiểm tra đúng iss, aud chứa client_id, exp chưa hết hạn, khớp nonce và kiểm tra azp khi aud có nhiều giá trị theo quy định."
+          - id: "C"
+            answer: "Kiểm tra aud bằng resource API identifier và dùng scope thay cho nonce."
+            explanation: "Sai. Claim aud của ID token phải chứa client_id của ứng dụng đăng nhập chứ không phải định danh API tài nguyên, và scope không thay thế được nonce."
+          - id: "D"
+            answer: "Chỉ kiểm tra nonce vì chữ ký và thời hạn do authorization server bảo đảm."
+            explanation: "Sai. Nếu client không tự kiểm tra chữ ký, iss, aud và thời hạn, kẻ tấn công có thể chèn ID token giả mạo hoặc hết hạn vào luồng phản hồi."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một API muốn giảm nguy cơ access token bị dùng lại khi bị đánh cắp khỏi thiết bị. DPoP bổ sung cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa token bằng khóa đối xứng chung của mọi resource server trong hệ thống."
+            explanation: "Sai. Mã hóa đối xứng chung cho mọi resource server không ngăn được kẻ đánh cắp mang chính token đó đi gọi lại API như một bearer token thông thường."
+          - id: "B"
+            answer: "Ràng buộc token với địa chỉ IP công cộng được ghi khi cấp authorization code."
+            explanation: "Sai. Ràng buộc theo địa chỉ IP dễ gây gián đoạn hợp pháp khi thiết bị đổi mạng (Wi-Fi sang di động) hoặc đi qua NAT, không bền vững như bằng chứng mật mã."
+          - id: "C"
+            answer: "Đưa client secret vào header để API xác thực ứng dụng ở mỗi request."
+            explanation: "Sai. Public client không có client secret an toàn, và gửi client secret không chứng minh được người gọi thực sự sở hữu khóa gắn với access token."
+          - id: "D"
+            answer: "Ràng buộc token với khóa của client và yêu cầu proof cho từng request."
+            explanation: "Đúng. DPoP (Demonstrating Proof-of-Possession) gắn access token với khóa công khai của client và buộc mỗi request API phải kèm chữ ký DPoP proof chứng minh quyền sở hữu khóa riêng."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Một tổ chức dùng mutual TLS cho machine-to-machine API. Sender-constrained token được liên kết với yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client ID được gửi trong authorization request của ứng dụng native."
+            explanation: "Sai. Client ID chỉ là định danh đăng ký ứng dụng, không phải yếu tố mật mã gắn với kết nối TLS để tạo sender-constrained token cho mTLS."
+          - id: "B"
+            answer: "Dấu vân tay khóa DPoP được dùng để tạo proof cho từng request."
+            explanation: "Sai. Dấu vân tay khóa DPoP (jkt) thuộc cơ chế DPoP ở tầng ứng dụng HTTP, tách biệt với cơ chế ràng buộc chứng thư của mutual TLS."
+          - id: "C"
+            answer: "Mã định danh phiên TLS được ghi trong metadata của refresh token."
+            explanation: "Sai. Mã định danh phiên TLS không bền vững qua các kết nối mới và không phải cơ chế chuẩn của OAuth 2.0 mTLS; chuẩn gắn token với hàm băm chứng thư X.509."
+          - id: "D"
+            answer: "Chứng thư client đã được xác thực trong kết nối TLS tương ứng."
+            explanation: "Đúng. Với mTLS sender-constrained token, authorization server gắn dấu vân tay (thumbprint) của chứng thư client đã xác thực vào token (qua claim cnf.x5t#S256) để resource server đối chiếu trên kết nối TLS."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Một dịch vụ trung gian cần gọi API phía sau thay mặt người dùng nhưng với audience và scope hẹp hơn. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng ID token gốc làm access token cho mọi API phía sau trong chuỗi gọi."
+            explanation: "Sai. ID token không dùng để ủy quyền truy cập API và càng không hợp lệ làm access token cho chuỗi dịch vụ phía sau."
+          - id: "B"
+            answer: "Chia sẻ refresh token của người dùng cho tất cả dịch vụ để tự xin token."
+            explanation: "Sai. Chia sẻ refresh token cho các dịch vụ downstream làm phình to bề mặt tấn công và phá vỡ nguyên tắc đặc quyền tối thiểu."
+          - id: "C"
+            answer: "Token exchange có thể phát hành token mới với audience hoặc quyền được thu hẹp."
+            explanation: "Đúng. OAuth 2.0 Token Exchange cho phép dịch vụ trung gian đổi token đầu vào lấy một access token mới có audience đúng với API phía sau và scope được thu hẹp theo nguyên tắc tối thiểu."
+          - id: "D"
+            answer: "Sao chép access token ban đầu vào header mới mà không thay đổi audience."
+            explanation: "Sai. Dùng nguyên access token ban đầu mà không đổi audience hoặc thu hẹp scope làm API phía sau phải chấp nhận token không dành cho nó hoặc giữ quyền quá rộng."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Một access token chứa scope orders.read hợp lệ nhưng người dùng yêu cầu đọc đơn hàng thuộc tenant khác. API cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận vì scope orders.read đã chứng minh quyền đọc mọi đơn hàng."
+            explanation: "Sai. Scope orders.read chỉ thể hiện client được ủy quyền thực hiện thao tác đọc đơn hàng nói chung, không chứng minh người dùng có quyền xem dữ liệu của tenant khác."
+          - id: "B"
+            answer: "Kiểm tra thêm quyền trên đối tượng và ranh giới tenant trước khi trả dữ liệu."
+            explanation: "Đúng. Scope OAuth chỉ là kiểm tra quyền thô ở mức năng lực; API vẫn phải thực thi kiểm soát truy cập ở mức đối tượng và cô lập tenant dựa trên danh tính người dùng/subject."
+          - id: "C"
+            answer: "Chỉ kiểm tra chữ ký token vì resource authorization nằm ngoài OAuth."
+            explanation: "Sai. Dù chi tiết phân quyền nghiệp vụ nằm ở tầng ứng dụng ngoài OAuth, chính API vẫn có trách nhiệm kiểm tra quyền sở hữu tài nguyên trước khi trả dữ liệu."
+          - id: "D"
+            answer: "Tin tenant ID do client gửi kèm nếu subject trong token hợp lệ."
+            explanation: "Sai. Không bao giờ được tin tenant ID do client gửi lên nếu không đối chiếu với quyền thực tế của subject trên server, vì attacker có thể sửa tham số để leo thang truy cập chéo tenant."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Một access token bị lộ trong log của client production. Nhóm ứng cứu nên ưu tiên xử lý theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xoay client secret và giữ access token đã phát hành đến khi hết TTL."
+            explanation: "Sai. Chỉ xoay client secret không vô hiệu hóa access token đã bị lộ, để mặc kẻ tấn công tiếp tục gọi API trong suốt thời gian sống còn lại của token."
+          - id: "B"
+            answer: "Thu hồi token hoặc phiên liên quan, hạn chế credential mới và điều tra phạm vi sử dụng."
+            explanation: "Đúng. Nhóm ứng cứu cần lập tức thu hồi token hoặc phiên liên quan (nếu hỗ trợ), siết lại hoặc thay thế credential bị ảnh hưởng, đồng thời rà soát log để đánh giá phạm vi truy cập trái phép và vá điểm ghi log."
+          - id: "C"
+            answer: "Yêu cầu người dùng đăng nhập lại nhưng không xử lý token đã lộ."
+            explanation: "Sai. Bắt người dùng đăng nhập lại không tự hủy các token đã phát hành trước đó nếu không thực hiện thu hồi token hoặc vô hiệu hóa phiên phía server."
+          - id: "D"
+            answer: "Đổi redirect URI của client để access token cũ không còn được chấp nhận."
+            explanation: "Sai. Redirect URI chỉ được kiểm tra tại bước cấp authorization code và đổi token, không ảnh hưởng gì tới việc API chấp nhận một access token đã được phát hành."
+        correctAnswerId: "B"

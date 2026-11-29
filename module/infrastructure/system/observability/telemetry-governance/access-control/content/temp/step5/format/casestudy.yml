@@ -1,0 +1,904 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Xác thực đường nạp Telemetry (Ingest Authentication) tại Collector, Gateway và Exporter"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp đưa metrics, logs và traces về cùng OpenTelemetry Collector, nhưng OTLP receiver được mở cho mọi pod trong cụm; một workload không thuộc đội vận hành vẫn có thể gửi telemetry mang tên dịch vụ khác vào hệ thống."
+        resolve: "Bật xác thực và ủy quyền bắt buộc trên **OTLP receiver của Collector** (ví dụ `bearertokenauth` / `oidc` extension hoặc **mTLS kết hợp `k8sattributes` + processor kiểm tra khớp danh tính nguồn với `service.name`**) và áp đặt **Kubernetes `NetworkPolicy`** chỉ cho phép các namespace/workload hợp lệ kết nối tới cổng `4317`/`4318` của Collector; khi phát hiện workload tự khai báo `service.name` không khớp danh tính chứng chỉ hoặc ServiceAccount đã xác thực thì từ chối (`403`) hoặc ghi đè nhãn nguồn xác thực thật. Lý do là mở OTLP receiver vô danh cho phép bất kỳ pod nào trong cụm đầu độc dữ liệu quan sát hoặc giả mạo dịch vụ khác."
+        knowledge: "OTLP receiver không xác thực hoàn toàn tin cậy vào `resource.attributes` (như `service.name`) do client tự gửi lên (self-asserted metadata); cần kết hợp **xác thực mật mã (mTLS/OIDC)** và đối chiếu danh tính xác thực với nhãn nguồn cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm triển khai Collector gateway trên địa chỉ có thể truy cập từ Internet để hỗ trợ chi nhánh; endpoint ingest chưa yêu cầu xác thực nên lượng dữ liệu lạ tăng đột ngột mà không có danh tính nguồn gửi."
+        resolve: "Khóa ngay quyền truy cập ẩn danh tại tầng **Collector Gateway / Ingress**: kích hoạt xác thực mạnh cho kết nối từ ngoài Internet (ưu tiên **mTLS** với chứng chỉ cấp riêng cho từng chi nhánh/agent hoặc **OAuth2 Client Credentials / Bearer Token** qua HTTPS), kết hợp **Rate Limiting & Quota theo danh tính nguồn đã xác thực** và kiểm tra kích thước payload tối đa (hoặc chuyển luồng chi nhánh đi qua VPN Site-to-Site / Private Link thay vì mở OTLP trần ra Internet). Lý do là endpoint ingest công khai không xác thực luôn bị quét và gửi rác gây cạn kiệt dung lượng lưu trữ và tạo chi phí ingest đột biến."
+        knowledge: "Bất kỳ telemetry ingest endpoint nào tiếp xúc với mạng công cộng (Internet) đều phải áp dụng nguyên tắc **Zero Trust Ingest**: xác thực mạnh ở lớp biên, mã hóa TLS trên đường truyền và giới hạn tốc độ (rate-limit) theo từng client đã xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java gửi OTLP qua reverse proxy nhưng proxy chỉ kiểm tra đường dẫn, không kiểm tra API key; các tenant dùng chung endpoint có thể ghi sự kiện vào cùng pipeline mà không chứng minh được nguồn gốc."
+        resolve: "Cấu hình reverse proxy (Envoy/Nginx/API Gateway) hoặc lớp `auth` extension trên Collector bắt buộc xác thực **`Authorization: Bearer <token>` / API key hoặc chứng chỉ mTLS** cho mọi request tới `/v1/traces`, `/v1/metrics`, `/v1/logs`, ánh xạ định danh tenant xác thực từ token/cert đó vào header nội bộ tin cậy (`X-Scope-OrgID` hoặc thuộc tính đã xác minh) và xóa bỏ mọi header tenant do client tự gửi trước khi chuyển tiếp vào Collector downstream. Lý do là chỉ định tuyến theo URL path không chứng minh được danh tính người gửi hay quyền ghi vào tenant mục tiêu."
+        knowledge: "Reverse proxy đứng trước OpenTelemetry Collector phải thực hiện **xác thực danh tính đầu vào (AuthN)** và **chèn ngữ cảnh nguồn tin cậy**, thay vì chỉ làm nhiệm vụ proxy theo đường dẫn URL khiến các tenant có thể ghi đè lên dữ liệu của nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Collector nhận telemetry từ ứng dụng sản xuất và thử nghiệm qua một receiver; một request thiếu metadata environment được xử lý như production và xuất hiện trên dashboard của đội trực."
+        resolve: "Áp dụng chiến lược **Fail-Closed & Tách biệt điểm nhận theo môi trường**: (1) tách riêng endpoint/gateway và credential cho `production` với `staging`/`dev` sao cho token của môi trường thử nghiệm không thể ghi vào receiver production; (2) nếu vẫn đi qua gateway chung, buộc chính sách pipeline kiểm tra thuộc tính `deployment.environment` phải nằm trong danh sách cho phép khớp với danh tính credential đã xác thực, **từ chối hoặc định tuyến vào kênh cách ly (`quarantine`/`unclassified`)** đối với các sự kiện thiếu `environment` thay vì mặc định gán thành `production`. Lý do là cơ chế fallback ngầm thành production gây nhiễm bẩn dữ liệu cảnh báo và dashboard vận hành."
+        knowledge: "Nguyên tắc **Fail-Closed** trong phân loại dữ liệu telemetry: không bao giờ mặc định coi dữ liệu thiếu nhãn môi trường hay thiếu danh tính là `production`; phải tách biệt receiver/credential giữa non-prod và prod hoặc cách ly bản ghi thiếu metadata bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội vận hành cấu hình xác thực ở Collector gateway nhưng các pod được phép truy cập trực tiếp Collector nội bộ qua Kubernetes Service khác; một phần dữ liệu đi vòng qua chính sách mới."
+        resolve: "Đóng hoàn toàn các đường đi tắt (bypass paths) vòng qua Collector gateway: dùng **Kubernetes `NetworkPolicy`** (hoặc Service Mesh `AuthorizationPolicy` với mTLS Strict) trên Collector nội bộ/aggregator để chỉ cho phép nhận kết nối từ chính namespace/ServiceAccount của **Telemetry Gateway**, đồng thời bật xác thực trực tiếp ngay trên Collector nội bộ (Defense in Depth) thay vì chỉ tin cậy cổng gateway ngoài. Lý do là kiểm soát truy cập ở lớp gateway trở nên vô hiệu nếu một pod vẫn gọi thẳng được ClusterIP Service của collector tầng sau."
+        knowledge: "Mô hình phòng vệ nhiều lớp (**Defense in Depth**) trong pipeline telemetry đòi hỏi vừa dùng `NetworkPolicy`/Service Mesh khóa chặt luồng mạng chỉ đi qua Gateway, vừa duy trì xác thực tại tầng Collector phía sau để chống đường vòng nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một OpenTelemetry SDK gửi trace tới Collector bằng token nằm trong biến môi trường; bản sao cấu hình kiểm thử bị chia sẻ với bên ngoài trong khi token vẫn có quyền ghi vào production."
+        resolve: "Thu hồi ngay lập tức token bị lộ và cấp lại danh tính riêng biệt theo từng môi trường; loại bỏ việc nhúng token dài hạn của production vào file cấu hình chia sẻ hoặc `OTEL_EXPORTER_OTLP_HEADERS` tĩnh (thay bằng mô hình **Local Agent / DaemonSet sidecar** không cần ứng dụng giữ secret production: ứng dụng gửi OTLP nội bộ trên loopback tới agent cùng pod/node, rồi chính agent đã gắn Workload Identity/mTLS mới xác thực với Gateway production). Lý do là chia sẻ biến môi trường SDK giữa các cấu hình thử nghiệm rất dễ làm lộ secret ghi dữ liệu thật."
+        knowledge: "Tách khóa xác thực hạ tầng ra khỏi mã và cấu hình ứng dụng bằng mô hình **Sidecar/Node Agent** hoặc **Short-lived Workload Identity** giúp ứng dụng không nắm giữ trực tiếp credential ghi vào hệ thống production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội phát triển dùng cùng một API key OTLP cho hàng trăm ứng dụng; khi một service bị xâm nhập, nhóm không xác định được ứng dụng nào đang dùng khóa bị lộ và phạm vi cần thu hồi."
+        resolve: "Chuyển từ một khóa dùng chung sang **cấp danh tính và khóa riêng biệt cho từng ứng dụng/service (Per-Service Identity)** gắn với metadata quản lý rõ ràng (`key_id`, `service_name`, `owner_team`, `environment`, `created_at`); khi xảy ra sự cố xâm nhập ở một service, có thể tra cứu chính xác dấu vết sử dụng theo `key_id` và **thu hồi cô lập duy nhất khóa của service đó** mà không làm gián đoạn telemetry của hàng trăm ứng dụng còn lại. Lý do là khóa chia sẻ chung (shared secret) triệt tiêu khả năng quy vết và buộc phải xoay khóa hàng loạt lúc khủng hoảng."
+        knowledge: "Dùng chung một API key ingest cho nhiều dịch vụ vi phạm nguyên tắc tách danh tính (**Per-Workload Credentialing**): không thể định danh nguồn gửi trong audit log và không thể thu hồi cục bộ khi chỉ một ứng dụng bị lộ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống xoay API key ingest hằng tháng nhưng một batch job chỉ chạy vào cuối quý; job mất khả năng gửi audit log ở lần chạy tiếp theo vì thông tin xác thực đã hết hạn."
+        resolve: "Thay thế API key tĩnh xoay theo tháng mà batch job không tự đồng bộ bằng hai giải pháp căn bản: (1) dùng **Short-lived Dynamic Identity** (Workload Identity / Kubernetes OIDC token / Vault dynamic secret) được job tự động lấy mới ngay tại thời điểm khởi chạy mỗi quý; hoặc (2) nếu bắt buộc dùng khóa quản lý qua Secret Manager, tách chu kỳ nạp secret tự động từ Vault/KMS lúc job bắt đầu chạy kèm áp dụng **cửa sổ chuyển tiếp (grace period / dual-active keys)** và kiểm tra thử nghiệm kết nối cho các tác vụ chạy thưa theo quý trước kỳ chạy thật. Lý do là các cronjob chạy chu kỳ dài không nhận được đợt cập nhật khóa hàng tháng nếu lưu khóa tĩnh cục bộ."
+        knowledge: "Cơ chế **Rotation & Overlap Window** cho khóa tĩnh phải tính đến chu kỳ thực thi dài nhất của các batch job không chạy thường xuyên; mô hình bền vững nhất là cấp phát **token động theo phiên chạy (Just-in-Time Workload Identity)** từ Vault/OIDC mỗi khi job khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng chuyển sang cơ chế xác thực mới của telemetry gateway nhưng một số pod trong rolling deployment vẫn dùng token cũ; tỷ lệ log bị thiếu thay đổi theo pod tiếp nhận request."
+        resolve: "Thiết lập **giai đoạn hỗ trợ song song (Dual-Auth Overlap Period)** ở Telemetry Gateway khi chuyển đổi cơ chế xác thực: cấu hình gateway chấp nhận đồng thời cả **token cũ lẫn cơ chế xác thực mới** trong suốt thời gian rolling update toàn bộ workload (kèm metric đếm số request còn dùng token cũ tách theo `service`/`pod` để theo dõi quá trình di chuyển đạt 100%), và chỉ tắt hỗ trợ token cũ khi xác nhận metric sử dụng token cũ về 0 trên mọi pod. Lý do là cắt chuyển cứng (big-bang cutover) làm mọi pod chưa restart hoặc chưa nhận secret mới bị từ chối 401 ngay lập tức."
+        knowledge: "Chuyển đổi cơ chế xác thực hoặc xoay vòng khóa trong hệ thống phân tán bắt buộc phải trải qua pha **chấp nhận song song (Dual-Support / Overlapping Validity)** và theo dõi telemetry xác thực trước khi thu hồi cơ chế cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một sidecar Collector đính kèm Authorization header vào yêu cầu OTLP; khi exporter retry qua proxy trung gian, header không được chuyển tiếp đồng nhất và một phần batch nhận 401."
+        resolve: "Kiểm tra đồng thời cấu hình của **OTLP Exporter và Reverse Proxy trung gian**: đảm bảo trong OpenTelemetry Collector, header xác thực được cấu hình qua **`headers` tĩnh hoặc `auth` extension (`bearertokenauth`/`oauth2client`)** áp nhất quán lên mọi request kể cả retry (tránh mutator header động theo từng request bị bỏ sót khi retry batch), đồng thời kiểm tra cấu hình proxy trung gian (như Envoy/Nginx `proxy_pass_request_headers`, HTTP/2 gRPC header normalization) không lược bỏ header `Authorization` khi chuyển kết nối hay khi cân bằng tải lại giữa các upstream trong lúc retry. Lý do là mất header `Authorization` trên một chặng proxy hoặc khi tạo request retry mới gây ra lỗi 401 không liên tục."
+        knowledge: "Khi cấu hình `retry_on_failure` ở OTLP exporter đi qua proxy trung gian, cơ chế đính kèm credential (Collector `auth` extension) và chính sách bảo toàn `Authorization` header trên mọi nhánh upstream của proxy phải hoạt động nhất quán cho cả lượt thử đầu lẫn các lượt retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm bật xác thực cho metrics scrape endpoint nhưng Prometheus chưa được cấp danh tính máy riêng; các target vẫn báo Running trong Kubernetes còn biểu đồ metrics mất dữ liệu."
+        resolve: "Cấp danh tính máy và thông tin xác thực chuẩn cho **Prometheus / OpenTelemetry Prometheus Receiver** trong cấu hình `scrape_configs` (`authorization` Bearer token, `basic_auth` đọc từ Kubernetes Secret, hoặc cấu hình **`tls_config` với client certificate mTLS** gắn trên Prometheus ServiceAccount/Volume), đồng thời tạo cảnh báo ngay khi metric hệ thống **`up == 0`** hoặc kiểm tra trang `/targets` (`Last Scrape Error: HTTP 401/403`) vì trạng thái `Pod Running` trong Kubernetes không phản ánh việc Prometheus bị từ chối truy cập `/metrics`. Lý do là bật auth ở endpoint ứng dụng mà quên cập nhật scrape config của Prometheus làm toàn bộ quá trình thu thập thất bại với mã 401/403."
+        knowledge: "Trong mô hình thu thập dạng Pull (Prometheus scraping `/metrics`), chính máy chủ scraper (Prometheus/OTel Collector) đóng vai trò client phải trình danh tính máy (mTLS hoặc Bearer Token/ServiceAccount token) và cần giám sát metric `up == 0` để phát hiện lỗi 401/403 ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Một exporter host-level công bố /metrics trên tất cả giao diện mạng và không yêu cầu xác thực; người dùng trong mạng khách đọc được tên máy, đường dẫn dịch vụ và thông tin tài nguyên nội bộ."
+        resolve: "Thu hẹp ngay phạm vi lắng nghe và bảo vệ exporter cấp host (như `node_exporter`): thay đổi cờ lắng nghe từ `0.0.0.0:9100` sang chỉ bind địa chỉ nội bộ/management (`--web.listen-address=127.0.0.1:9100` kết hợp **TLS + Basic Auth / mTLS qua `--web.config.file`** hoặc sidecar auth proxy), cấu hình tường lửa host/Security Group chặn hoàn toàn truy cập từ mạng khách/public vào cổng exporter và chỉ mở cho IP/dải mạng của Prometheus server. Lý do là `/metrics` của node exporter phơi bày cấu trúc filesystem, tiến trình systemd, phiên bản kernel và thông số phần cứng phục vụ trinh sát tấn công."
+        knowledge: "Endpoint `/metrics` của host-level exporter chứa nhiều thông tin nhận dạng hạ tầng (reconnaissance metadata); nguyên tắc bảo vệ là **bind loopback/management interface + kích hoạt TLS/mTLS hoặc Auth (`web.config.file`) + chặn firewall từ mạng không tin cậy**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Đội cấu hình Collector nhận logs qua cổng Syslog nội bộ với giả định mạng là vùng tin cậy; một máy thử nghiệm gửi bản ghi giả mạo tên host production và các cảnh báo vận hành bị nhiễu."
+        resolve: "Xóa bỏ giả định mạng nội bộ là an toàn tuyệt đối: chuyển kênh thu nhận Syslog từ UDP/TCP văn bản rõ sang **Syslog over TLS (RFC 5425) có xác thực hai chiều mTLS** (mỗi máy chủ/nguồn được cấp chứng chỉ riêng), cấu hình tường lửa/ACL tách biệt cổng nhận của môi trường thử nghiệm khỏi production, và gắn thêm trường xác thực từ lớp vận chuyển (như `tls_peer_cn` / IP kết nối thật đã xác minh) để đối chiếu với `hostname` tự khai báo bên trong thông điệp Syslog trước khi cho phép kích hoạt cảnh báo production. Lý do là giao thức Syslog truyền thống tin hoàn toàn vào trường `HOSTNAME` trong payload văn bản nên rất dễ bị giả mạo (log spoofing)."
+        knowledge: "Chuẩn Syslog cổ điển qua UDP/TCP thuần không có xác thực danh tính nguồn phát, cho phép bất kỳ máy nào trên mạng gửi gói tin giả mạo `hostname` production; cần nâng cấp lên **RFC 5425 Syslog over mTLS** và tách phân đoạn mạng giữa test và production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một ứng dụng gửi log trực tiếp đến kho lưu trữ ngoài Collector để giảm độ trễ; luồng này bỏ qua bước kiểm tra danh tính và chính sách loại bỏ trường nhạy cảm đã áp dụng ở gateway."
+        resolve: "Thu hồi quyền ghi trực tiếp của ứng dụng vào kho lưu trữ (khóa credential/NetworkPolicy sao cho chỉ cụm Collector trung tâm mới được phép ghi vào Elasticsearch/Loki/ClickHouse), đồng thời bắt buộc toàn bộ ứng dụng đẩy dữ liệu thông qua **Centralized Collector / Agent chuẩn hóa** nơi tập trung đầy đủ bước xác thực nguồn, kiểm tra tenant và redaction PII/secrets; nếu lo ngại độ trễ khi ghi, hãy tối ưu bằng agent chạy ngay trên node (DaemonSet/sidecar cục bộ) thu qua loopback/file rồi đẩy bất đồng bộ qua Collector gateway. Lý do là cho phép ứng dụng đi thẳng vào kho đích tạo lỗ hổng vượt mặt chính sách bảo mật (policy bypass)."
+        knowledge: "Áp dụng **Choke Point Architecture (điểm kiểm soát bắt buộc)**: mọi luồng telemetry phải đi qua Collector/Gateway trung tâm có thực thi xác thực, gán nhãn tin cậy và lọc PII; không cấp quyền cho từng ứng dụng ghi thẳng xuống kho lưu trữ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Trung tâm dữ liệu có hai telemetry gateway độc lập nhưng chỉ một gateway bật xác thực; sau khi cân bằng tải tự chuyển hướng, hành vi từ chối request phụ thuộc vào điểm nhận dữ liệu."
+        resolve: "Đồng bộ hóa cấu hình bảo mật đồng nhất trên toàn bộ các instance Telemetry Gateway thông qua **Infrastructure-as-Code / GitOps** (chung một Helm chart/config template không cho phép bật tắt thủ công trên từng nút riêng lẻ), chạy bài kiểm tra tự động sau deploy (smoke check gửi request vô danh tới **từng node/VIP gateway** xác nhận mọi node đều trả `401/403`), và thiết lập cảnh báo configuration drift giữa các gateway cùng cụm. Lý do là sự bất đối xứng cấu hình sau bộ cân bằng tải tạo ra lỗ hổng bảo mật ngẫu nhiên theo thuật toán round-robin."
+        knowledge: "Các node phía sau cùng một Load Balancer phải sở hữu **chính sách xác thực và cấu hình bảo mật đồng nhất 100%** được quản lý qua GitOps và kiểm chứng định kỳ trên từng thành viên cụm để tránh rò rỉ truy cập trái phép khi chuyển hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "mTLS, Kubernetes ServiceAccount và Quản lý Danh tính máy (Workload Identity)"
+    cases:
+      - index: 0
+        situation: "Collector dùng mTLS giữa ứng dụng và gateway, nhưng chứng chỉ client của nhiều pod được cấp chung tên danh tính; chính sách chỉ cho phép service thanh toán gửi log không phân biệt được pod của các nhóm khác."
+        resolve: "Cấp **chứng chỉ X.509 riêng biệt cho từng dịch vụ/workload (Per-Service Identity)** thông qua PKI tự động như **cert-manager, SPIFFE/SPIRE hoặc Istio SDS** với Subject Alternative Name (`SAN` URI kiểu `spiffe://cluster.local/ns/<namespace>/sa/<service-account>` hoặc DNS/CN riêng theo từng `service`), rồi cấu hình chính sách ủy quyền trên gateway đọc chính xác danh tính `SAN` để chỉ cho phép `payment-service` ghi vào luồng thanh toán. Lý do là cấp một chứng chỉ mTLS dùng chung cho nhiều pod của các nhóm khác nhau khiến tầng kiểm tra quyền không thể phân biệt chủ thể thực sự."
+        knowledge: "Trong mô hình **Workload Identity qua mTLS (như SPIFFE/X.509 SAN)**, chứng chỉ không chỉ chứng minh thiết bị thuộc cùng tổ chức mà phải mang **định danh duy nhất của từng dịch vụ (`namespace` + `serviceAccount`)** để làm căn cứ phân quyền chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội triển khai mTLS cho Collector nhưng chỉ kiểm tra CA ký chứng chỉ, không ánh xạ danh tính chứng chỉ vào quyền ingest của dịch vụ; một workload nội bộ được CA tin cậy có thể tự khai báo service.name khác."
+        resolve: "Kích hoạt đầy đủ cả **Authentication (xác minh chữ ký CA)** lẫn **Authorization binding (ánh xạ danh tính SAN/CN từ chứng chỉ client sang danh sách `service.name` và `namespace` được phép phát)** tại Gateway hoặc Policy Engine (OPA/Envoy RBAC); cấu hình Collector trích xuất `client.cert.san` làm trường nguồn xác thực (`authenticated_principal`) và từ chối hoặc ghi đè nếu `resource.attributes[\"service.name\"]` tự khai báo không nằm trong phạm vi của chứng chỉ đó. Lý do là kiểm tra CA chỉ xác nhận workload thuộc cùng công ty (AuthN) chứ chưa ngăn được workload A mạo danh telemetry của workload B (AuthZ)."
+        knowledge: "Xác thực chứng chỉ bằng CA (`client_ca_file`) mới giải quyết câu hỏi *'bạn có thuộc cụm tin cậy không?'*; chống mạo danh dịch vụ đòi hỏi bước **Identity-to-Resource Binding** đối chiếu SAN/CN của chứng chỉ với nhãn `service.name`/`tenant` được phép ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một certificate client của telemetry agent vừa hết hạn; backend ứng dụng vẫn khỏe nhưng metric về chính agent đột ngột biến mất và người trực không biết có phải lỗi dữ liệu hay lỗi xác thực."
+        resolve: "Triển khai hai biện pháp đồng thời: (1) tự động hóa gia hạn chứng chỉ trước hạn (ví dụ cert-manager / SPIRE xoay chứng chỉ khi đạt 2/3 tuổi đời, kèm hỗ trợ hot-reload chứng chỉ ở Collector agent); (2) tách riêng **giám sát sức khỏe và hạn chứng chỉ của tầng telemetry** (giám sát metric hạn chứng chỉ `cert_exporter` / `otelcol_receiver_refused_*`, TLS handshake failure counters trên Gateway và cảnh báo `absent()`/`up == 0` với ghi chú lỗi TLS certificate expired) để đội trực phân biệt ngay lỗi hết hạn cert agent với lỗi sập ứng dụng. Lý do là khi chứng chỉ agent hết hạn, chính kênh gửi metric tự giám sát của agent cũng bị gateway từ chối TLS."
+        knowledge: "Khi client certificate của telemetry agent hết hạn, mất dữ liệu xảy ra ở ranh giới TLS handshake chứ không phải trong logic ứng dụng; cần **tự động gia hạn (auto-rotation)** và theo dõi **TLS handshake errors + certificate expiry metrics tại phía Gateway/CA** để phát hiện sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhà vận hành xoay CA dành cho mTLS Collector; trong rolling update, một số node chưa nhận trust bundle mới nên log từ các node đó không được gửi sau khi agent kết nối lại."
+        resolve: "Thực hiện quy trình xoay CA an toàn theo **3 giai đoạn chuẩn (Multi-Phase CA Rotation)**: (1) cập nhật **Trust Bundle chứa đồng thời cả CA cũ lẫn CA mới** lên tất cả các node, agent và gateway trước khi phát hành chứng chỉ mới; (2) xác minh 100% node/pod đã nạp đủ bundle kết hợp rồi mới bắt đầu cấp chứng chỉ ký bằng CA mới và chuyển đổi chứng chỉ server gateway; (3) chỉ sau khi tất cả node đã ngừng dùng chứng chỉ ký bởi CA cũ mới loại bỏ CA cũ khỏi Trust Bundle. Lý do là thay thế trực tiếp CA mới trước khi mọi client/node đồng bộ bundle sẽ làm đứt kết nối ngay khi TLS reconnect."
+        knowledge: "Xoay vòng Root/Intermediate CA cho mTLS bắt buộc phải trải qua bước **phân phối Trust Bundle kép (Old CA + New CA)** tới toàn bộ client và server trước khi cắt chuyển chứng chỉ lá (leaf certificates) để tránh gián đoạn đường truyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm dùng chứng chỉ X.509 có SAN cho môi trường staging ở một ứng dụng production; gateway từ chối mTLS dù chứng chỉ còn hạn và được ký bởi CA nội bộ."
+        resolve: "Sửa quy trình cấp chứng chỉ trên production để cấp phát chứng chỉ mới có **SAN khớp chính xác với tên miền/URI định danh và môi trường production** của dịch vụ (chứ không copy secret/cert của staging sang), đồng thời thiết lập chính sách **tách biệt CA trung gian (Intermediate CA) giữa `staging` và `production`** sao cho gateway production chỉ tin cậy Intermediate CA của production và kiểm tra SAN nghiêm ngặt; đưa bước kiểm chứng SAN & Issuer vào pipeline kiểm tra cấu hình trước khi triển khai. Lý do là gateway cấu hình kiểm tra SAN/Issuer đúng thiết kế bảo mật đã chặn chứng chỉ khác môi trường."
+        knowledge: "Xác thực mTLS chuẩn không chỉ kiểm tra chữ ký CA gốc mà còn kiểm tra **Subject Alternative Name (SAN)** khớp với định danh dịch vụ/môi trường mục tiêu; tách Intermediate CA riêng cho non-prod và prod giúp ngăn tuyệt đối việc dùng chéo chứng chỉ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội phát triển sử dụng Kubernetes ServiceAccount mặc định cho nhiều ứng dụng; chính sách OTLP gateway phân quyền theo ServiceAccount nên không thể tách quyền gửi telemetry giữa các nhóm."
+        resolve: "Áp đặt quy tắc bắt buộc trong Helm chart/Kubernetes Admission Policy (**Kyverno/OPA**): cấm mọi workload chạy với **`default` ServiceAccount** (và đặt `automountServiceAccountToken: false` cho `default`), đồng thời tạo **ServiceAccount chuyên biệt cho từng microservice/ứng dụng** (ví dụ `sa-payment-api`, `sa-order-worker`) để gắn đúng định danh `system:serviceaccount:<namespace>:<service>` khi cấp chứng chỉ mTLS hoặc OIDC projected token xác thực với OTLP gateway. Lý do là chia sẻ `default` ServiceAccount làm mất hoàn toàn tính định danh riêng lẻ của từng dịch vụ."
+        knowledge: "Trong Kubernetes, **`ServiceAccount` chuyên biệt cho từng workload** là đơn vị danh tính máy cơ bản (Workload Identity); sử dụng chung `default` ServiceAccount triệt tiêu khả năng áp dụng RBAC và phân quyền OTLP theo từng dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một pod Collector được cấp Kubernetes RBAC cho phép liệt kê toàn bộ Secrets chỉ để làm giàu metadata pod; trong đợt rà soát bảo mật, quyền này vượt xa nhu cầu thu thập namespace và node."
+        resolve: "Thu hồi ngay quyền `get`/`list`/`watch` đối với tài nguyên `secrets` (cũng như `configmaps` nếu không dùng) khỏi `ClusterRole` của Collector; rà soát lại bộ thuộc tính cần cho **`k8sattributes` processor** và cấp chính xác **Least-Privilege ClusterRole** chỉ gồm quyền `get`, `list`, `watch` ở mức chỉ đọc đối với `pods`, `namespaces`, `nodes` và `deployments`/`replicasets` (nếu cần owner metadata). Lý do là quyền đọc toàn bộ `secrets` toàn cluster biến một pod Collector bị xâm nhập thành điểm đánh cắp toàn bộ bí mật của cả cụm Kubernetes."
+        knowledge: "Quyền `ClusterRole` của OpenTelemetry Collector dùng cho `k8sattributes` enrichment tuyệt đối không bao giờ cần truy cập tài nguyên **`secrets`**; áp dụng Least Privilege chỉ giới hạn quyền đọc tối thiểu trên `pods`, `namespaces` và `nodes`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Collector dùng k8sattributes processor để thêm namespace và pod vào resource metadata nhưng token ServiceAccount thiếu quyền đọc pod; các bản ghi không được gắn danh tính nguồn như chính sách truy cập dự kiến."
+        resolve: "Cấp chính xác `ClusterRole` (hoặc `Role` theo namespace đối với collector cấp namespace) chứa quyền `get`, `list`, `watch` cho tài nguyên **`pods`, `namespaces`, `nodes`** gắn với `ServiceAccount` của Collector qua `ClusterRoleBinding`, xác minh trong log khởi động Collector không còn lỗi `pods is forbidden: User \"system:serviceaccount:...\" cannot list resource \"pods\"`, và bật cảnh báo trên Collector nếu tỷ lệ bản ghi thiếu `k8s.namespace.name` tăng. Lý do là `k8sattributes` cần gọi Kubernetes API để ánh xạ Pod IP sang metadata chính thức trước khi các bước phân quyền phía sau lọc dữ liệu."
+        knowledge: "`k8sattributes` processor hoạt động bằng cách đồng bộ metadata từ Kubernetes API Server theo địa chỉ IP của pod gửi dữ liệu; thiếu quyền RBAC `get/list/watch` trên `pods` làm gãy chuỗi làm giàu danh tính nguồn tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhóm cấp một token Kubernetes ServiceAccount dài hạn cho Collector chạy ngoài cụm; khi token được tìm thấy trong log debug, không ai biết các hệ thống nào còn giữ bản sao."
+        resolve: "Thu hồi ngay Secret chứa token dài hạn tĩnh (`kubernetes.io/service-account-token`) đó khỏi cụm; đối với Collector chạy trên hạ tầng ngoài cụm (VM/On-prem/Cloud khác), thay bằng **Workload Identity Federation / OIDC Token Exchange hoặc Vault Agent / SPIRE** cấp chứng chỉ/token **ngắn hạn có TTL (ví dụ 1 giờ)** riêng cho từng host định danh, đồng thời bật redaction header `Authorization` trong log debug của Collector. Lý do là static long-lived token không gắn ràng buộc máy chủ cụ thể, không có ngày hết hạn và không truy vết được phạm vi sao chép khi bị rò rỉ."
+        knowledge: "Static long-lived Kubernetes ServiceAccount token (dạng Secret vĩnh viễn) bị coi là phản mẫu bảo mật trên các phiên bản K8s hiện đại; ngoài cụm nên dùng **Token ngắn hạn tự động gia hạn / SPIFFE / OIDC Federation** để thu hẹp bán kính ảnh hưởng khi lộ lọt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Telemetry gateway xác minh token ServiceAccount theo tên nhưng không kiểm tra audience dự kiến; một token dành cho API khác được trình tới gateway và hành vi kiểm tra quyền không đúng thiết kế."
+        resolve: "Sử dụng **Kubernetes Bound ServiceAccount Token (`TokenRequest` API / projected volume)** với trường **`audience` chuyên biệt** dành riêng cho telemetry gateway (ví dụ `aud: \"otel-telemetry-gateway\"`) thay vì token mặc định dùng chung cho Kubernetes API server, và cấu hình bước xác minh JWT/OIDC tại Gateway bắt buộc kiểm tra **chữ ký + hạn dùng `exp` + `iss` + khớp chính xác claim `aud`** (từ chối bất kỳ token nào mang audience khác). Lý do là không kiểm tra `aud` cho phép tấn công chuyển tiếp token (token confusion / confused deputy) từ một dịch vụ khác."
+        knowledge: "Kiểm tra claim **`aud` (Audience)** khi xác minh JWT/OIDC ServiceAccount token là yêu cầu bắt buộc trong RFC 7519/8725 để ngăn chặn token cấp cho mục đích này bị mang đi giả mạo truy cập trái phép vào Telemetry Gateway."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một collector chạy trên máy ảo đăng nhập bằng tài khoản người dùng của kỹ sư thay vì danh tính máy; khi kỹ sư nghỉ việc, toàn bộ logs của máy ảo ngừng được gửi."
+        resolve: "Tách biệt hoàn toàn **Human Identity (tài khoản cá nhân)** khỏi **Machine/Workload Identity**: tạo tài khoản máy chuyên biệt (IAM Role gắn vào VM Instance Profile / Managed Identity / Service Principal hoặc Client Certificate cấp theo host trên PKI) cho agent collector chạy trên máy ảo, chuyển toàn bộ dịch vụ nền sang danh tính máy này với quyền tối thiểu chỉ ghi telemetry, và thêm bước kiểm kê tự động đảm bảo không có daemon/collector nào dùng token hay tài khoản cá nhân. Lý do là vòng đời tài khoản nhân sự gắn với ngày nghỉ việc hoặc đổi mật khẩu cá nhân, khác hẳn vòng đời dịch vụ hạ tầng."
+        knowledge: "Không bao giờ dùng thông tin đăng nhập của con người (user credentials) cho các tiến trình chạy nền và collector; tiến trình máy phải sử dụng **Machine/Workload Identity độc lập** gắn với vòng đời hạ tầng và chỉ mang quyền tối thiểu cho tác vụ gửi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Ứng dụng gửi telemetry đến dịch vụ đám mây bằng access key tĩnh trong image Docker; khi image được dùng để chạy môi trường đào tạo, khóa production cũng bị mang sang môi trường mới."
+        resolve: "Thu hồi ngay access key đang nhúng trong Docker image, xóa bỏ hoàn toàn mọi secret khỏi Dockerfile/image layer và cấu hình quét secret tự động trong CI/CD (như gitleaks/trivy trước khi push registry); chuyển sang mô hình **tiêm danh tính lúc khởi chạy (runtime injection)**: trên cloud/Kubernetes dùng **IAM Roles for Service Accounts (IRSA / Workload Identity)** hoặc gắn secret từ Secret Manager riêng biệt theo từng namespace/môi trường lúc runtime. Lý do là Docker image là artifact bất biến dùng chung qua nhiều môi trường nên mọi bí mật đóng gói bên trong sẽ rò rỉ sang môi trường thấp hơn và lưu vĩnh viễn trong registry."
+        knowledge: "Container image là artifact dùng lại giữa dev, training và production nên không bao giờ được chứa access key hay secret tĩnh; danh tính và quyền hạn phải được **gắn động lúc runtime theo môi trường triển khai (Workload Identity / External Secrets)**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Đội nền tảng muốn cấp quyền ingest ngắn hạn bằng workload identity nhưng một service phụ thuộc file credential cố định; sau đợt thay cơ chế xác thực, chỉ service đó mất telemetry."
+        resolve: "Triển khai giải pháp bắc cầu không gián đoạn mà vẫn bảo đảm an toàn ngắn hạn: (1) nếu service chạy trong pod Kubernetes, cấu hình ứng dụng gửi OTLP nội bộ tới **Sidecar/DaemonSet OTel Collector** (chính Collector mới dùng cơ chế Workload Identity/OIDC auth extension đọc token ngắn hạn do kubelet/Vault tự xoay); hoặc (2) sử dụng **Vault Agent / SPIFFE Helper / AWS IAM Roles Anywhere helper** chạy sidecar để tự động ghi mới token/cert ngắn hạn vào file tạm `emptyDir` đúng định dạng mà ứng dụng cũ đọc được kèm hỗ trợ reload file, đồng thời mở lộ trình nâng cấp SDK ứng dụng. Lý do là các ứng dụng cũ thường đọc file cấu hình một lần lúc startup chứ không tự gọi OIDC exchange."
+        knowledge: "Khi ứng dụng legacy phụ thuộc file credential cố định chưa hỗ trợ giao thức Workload Identity ngắn hạn, mẫu kiến trúc **Sidecar Proxy/Collector hoặc Secret-Sync Agent (Vault Agent/SPIRE Helper)** giúp chuyển tiếp token ngắn hạn tự động xoay vòng mà không phải sửa ngay mã nguồn ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Một Collector vừa có quyền đọc metadata Kubernetes vừa có quyền ghi vào nhiều kho lưu trữ; một lỗi cấu hình output khiến telemetry môi trường thử nghiệm được xuất vào nơi lưu dữ liệu sản xuất."
+        resolve: "Áp dụng cô lập hai chiều ở cả hạ tầng lẫn credential: (1) **tách riêng Collector deployment và credential ghi** cho `non-prod` và `production` sao cho credential của Collector staging/test hoàn toàn **không có quyền IAM/RBAC ghi vào kho dữ liệu production**; (2) áp dụng CI/CD policy validation (`policy-as-code`) kiểm tra cấu hình YAML Collector cấm pipeline chứa nguồn test xuất ra exporter đích production. Lý do là nếu một Collector nắm giữ quyền ghi vào cả kho test và kho prod thì chỉ một lỗi gõ nhầm tên exporter hoặc endpoint trong YAML sẽ gây nhiễm bẩn dữ liệu sản xuất."
+        knowledge: "Tách biệt môi trường không thể chỉ trông chờ vào cấu hình đúng của Collector YAML: phải phân tách **credential và phạm vi quyền ghi (scoped write identity)** giữa non-prod và prod để lỗi cấu hình xuất dữ liệu cũng bị kho đích từ chối ở tầng IAM/RBAC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Chứng chỉ mTLS cho máy gửi telemetry còn hạn nhưng máy chủ của gateway không trình đủ chuỗi chứng chỉ tin cậy; tất cả agent trên một phiên bản hệ điều hành báo lỗi kết nối còn các máy khác bình thường."
+        resolve: "Kiểm tra chuỗi chứng chỉ TLS mà Telemetry Gateway gửi trong TLS Handshake (`openssl s_client -connect <gateway>:<port> -showcerts`): khắc phục bằng cách cấu hình trên Gateway tệp **fullchain certificate (`leaf.crt` + tất cả các `intermediate.crt`)** theo đúng thứ tự chứ không chỉ nạp mỗi leaf certificate, để cả các hệ điều hành/OpenSSL/Java TrustStore cũ không tự tải AIA/không cache sẵn Intermediate CA đều xác minh được chuỗi về Root CA tin cậy. Lý do là một số phiên bản OS mới cache sẵn Intermediate CA nên vẫn kết nối được, trong khi OS khác báo lỗi `unable to verify the first certificate`."
+        knowledge: "Máy chủ TLS/mTLS Gateway bắt buộc phải trình **đầy đủ chuỗi chứng chỉ trung gian (full certificate chain: Leaf + Intermediate CAs)** trong bước handshake; thiếu Intermediate CA gây ra lỗi xác thực phụ thuộc vào trạng thái cache TrustStore của từng phiên bản OS client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân quyền tối thiểu (Least Privilege) và RBAC tại Kho lưu trữ và API"
+    cases:
+      - index: 0
+        situation: "Một nhóm dùng cùng credential cho quyền ghi logs và quyền đọc logs; khi credential của collector bị lộ, đối tượng ngoài ý muốn còn có thể truy vấn dữ liệu vận hành đã lưu."
+        resolve: "Tách bạch hoàn toàn **Ingest Identity (Write-Only)** và **Query Identity (Read-Only)**: tạo role chuyên biệt cho Collector/Log Shipper chỉ có quyền `write`/`create_doc`/`append` trên đúng luồng/index cần nạp, tuyệt đối **không cấp quyền `read`/`search`/`delete`/`manage`**; các công cụ dashboard/người dùng cuối sử dụng bộ credential hoặc SSO role đọc riêng biệt. Lý do là collector chạy phân tán trên hàng trăm node/VM có bề mặt lộ lọt lớn hơn nhiều so với hệ thống truy vấn trung tâm."
+        knowledge: "Nguyên tắc **Tách quyền Đọc và Ghi (Read/Write Credential Separation)**: thành phần thu thập (Collector/Agent) chỉ cần quyền `append/write-only`, không bao giờ được cấp quyền `read/query` kho dữ liệu lịch sử để hạn chế tối đa rò rỉ dữ liệu nếu agent bị xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội cấu hình quyền Elasticsearch cho Logstash bằng tài khoản quản trị toàn cụm; một pipeline ghi log chỉ cần quyền tạo tài liệu nhưng đang có thể sửa chính sách lưu trữ và vai trò người dùng."
+        resolve: "Loại bỏ ngay tài khoản `elastic` / `superuser` khỏi cấu hình output của Logstash; tạo một **dedicated service role** trong Elasticsearch tuân thủ chặt chẽ Least Privilege cho pipeline ingest (chỉ cấp quyền cluster `monitor` + `manage_index_templates` có giới hạn hoặc tốt nhất tách tạo template/ILM sang bước GitOps riêng, còn tài khoản ghi của Logstash chỉ giữ `create_doc`, `create`, `auto_configure` trên đúng pattern index mục tiêu `logs-app-*` và **cấm hoàn toàn `manage_security`, `delete_index`, `manage_ilm`, `read`**). Lý do là nếu cấu hình hoặc plugin Logstash bị khai thác, tài khoản superuser cho phép chiếm quyền toàn bộ cụm Elastic."
+        knowledge: "Pipeline ingest (Logstash/Fluent Bit/OTel Elasticsearch exporter) không bao giờ được chạy bằng tài khoản `superuser`/`admin` của kho tìm kiếm; tách riêng quyền quản trị cluster/ILM/security khỏi quyền ghi tài liệu (`create_doc`) của đường ống dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Kho metrics cho phép remote_write và query API bằng cùng token; một ứng dụng chỉ cần ghi metric lại có khả năng đọc chuỗi của các dịch vụ không liên quan."
+        resolve: "Phân tách quyền truy cập API của kho metrics (như Prometheus/Mimir/VictoriaMetrics) theo **đường dẫn API và Scope chức năng**: cấp cho pipeline/ứng dụng ghi metric một token chỉ mang scope `metrics:write` bị khóa chỉ cho phép gọi `/api/v1/write` (`remote_write`) của đúng tenant đó và trả `403` với mọi yêu cầu tới `/api/v1/query`, `/api/v1/query_range` hay `/api/v1/labels`; đồng thời cấp cho Grafana/người xem token hoặc OIDC role chỉ có `metrics:read`. Lý do là một token dùng chung cho cả endpoint ghi và đọc cho phép kẻ nắm khóa ghi thăm dò dữ liệu metrics của các dịch vụ khác."
+        knowledge: "Trong hệ sinh thái TSDB metrics, API nạp dữ liệu (`remote_write`) và API truy vấn (`/api/v1/query*`, `/api/v1/series`) là hai mặt phẳng chức năng khác nhau; phân quyền theo **scope (`metrics:write` vs `metrics:read`) và endpoint** ngăn chặn đọc chéo dữ liệu từ thành phần chỉ được phép ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Kho traces chấp nhận token có quyền truy vấn và xóa dữ liệu trong khi dashboard chỉ cần quyền xem; nhóm phát hiện sự kiện xóa trace không rõ nguồn khi rà soát."
+        resolve: "Thu hồi ngay quyền `delete`/`purge`/`admin` khỏi credential mà Grafana hoặc dịch vụ dashboard sử dụng để kết nối kho traces (như Tempo/Jaeger/Elastic APM), chỉ giữ duy nhất quyền `traces:read` cho tài khoản query của dashboard; việc xóa dữ liệu theo hạn sử dụng chỉ thực hiện tự động thông qua chính sách Retention/Compactor hệ thống, còn thao tác xóa thủ công khẩn cấp (ví dụ xóa dữ liệu PII lọt vào trace) phải tách sang một tài khoản admin riêng yêu cầu xác thực cá nhân, phê duyệt và ghi Audit Log đầy đủ. Lý do là cấp quyền xóa cho token đọc của dashboard vừa vi phạm Least Privilege vừa không thể quy trách nhiệm khi có dữ liệu bị xóa."
+        knowledge: "Tài khoản kết nối từ lớp hiển thị (Dashboard/BI) tới kho lưu trữ traces/logs bắt buộc phải ở chế độ **Strictly Read-Only**; mọi quyền đột biến hay hủy dữ liệu (`delete`/`retention override`) phải tách riêng sang quy trình quản trị có kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ nền chạy báo cáo SLO được cấp quyền đọc toàn bộ log và trace để lấy vài metric tổng hợp; nhóm pháp chế đặt câu hỏi về việc dịch vụ đọc được dữ liệu cá nhân không cần thiết."
+        resolve: "Áp dụng nguyên tắc tối thiểu hóa tiếp cận dữ liệu (**Data Minimization**): thay đổi kiến trúc tính toán báo cáo SLO để dịch vụ nền đọc từ **Prometheus Metrics / Recording Rules hoặc bảng tổng hợp đã loại bỏ PII** (tính sẵn SLI thành công/thất bại và latency bucket mà không chứa dữ liệu cá nhân), thay vì cấp quyền đọc thẳng vào kho raw logs/traces; nếu bắt buộc phải trích từ pipeline log/trace, hãy tạo một stream/view tổng hợp đã qua redaction trước ở tầng Collector rồi chỉ cấp quyền đọc stream tổng hợp đó cho job SLO. Lý do là báo cáo tỷ lệ phần trăm SLO không cần đọc nội dung payload hay thông tin cá nhân của người dùng."
+        knowledge: "Áp dụng **Least Privilege ở tầng nội dung (Content-level Least Privilege)**: tác vụ tổng hợp thống kê (như tính SLO) chỉ nên đọc dữ liệu metric tổng hợp hoặc bản ghi đã ẩn danh hóa, tuyệt đối không cấp quyền đọc nguyên kho log/trace thô chứa PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm hỗ trợ chỉ được phép xem dashboard lỗi ứng dụng nhưng tài khoản Grafana còn có quyền sửa nguồn dữ liệu và thông tin truy cập backend; một thay đổi nhầm làm gián đoạn quan sát của đội khác."
+        resolve: "Điều chỉnh cấu hình RBAC trong Grafana: chuyển tài khoản nhóm hỗ trợ xuống vai trò **`Viewer`** (hoặc tạo Custom Role chỉ cho phép xem dashboard trong thư mục của đội mình và **tắt hoàn toàn quyền `datasources:write`, `datasources:read` credentials, `org:admin`**); tách riêng việc tạo/cấu hình Data Sources (chứa token/password truy cập Prometheus/Loki/Elastic) cho nhóm Platform Admin thông qua GitOps/Terraform provisioning (`provisioning/datasources`) ở chế độ không cho chỉnh sửa từ UI. Lý do là quyền sửa Data Source cho phép người dùng vừa làm hỏng kết nối chung của toàn công ty vừa có nguy cơ lạm dụng query thẳng vào backend."
+        knowledge: "Trong công cụ dashboard như Grafana, cần tách rạch ròi vai trò **Organization/Platform Admin** (quản lý Data Sources, SSO, plugin) khỏi **Folder Editor** và **Viewer**; cấu hình Data Source nên được khóa chỉ đọc bằng GitOps provisioning."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong Elasticsearch, vai trò read-only với index logs-* bao gồm cả log kiểm toán bảo mật; nhân viên hỗ trợ sản phẩm nhìn được bản ghi không thuộc phạm vi công việc."
+        resolve: "Thu hẹp phạm vi pattern và áp dụng phân tách index kết hợp **Document-Level Security (DLS) / Field-Level Security (FLS)**: (1) tách log kiểm toán bảo mật ra khỏi tiền tố `logs-*` chung sang index riêng biệt như `audit-security-*` (hoặc `logs-security-audit-*` nằm ngoài pattern được cấp cho vai trò CSKH); (2) với vai trò hỗ trợ sản phẩm, chỉ cấp quyền đọc các index cụ thể thuộc phạm vi ứng dụng hỗ trợ (ví dụ `logs-app-support-*`, loại trừ `audit-*`) và kiểm thử lại quyền bằng API `_security/user/_has_privileges` hoặc test truy vấn thực tế. Lý do là cấp quyền theo wildcard quá rộng `logs-*` vô tình gộp chung cả dữ liệu nhạy cảm lẫn log vận hành thông thường."
+        knowledge: "Phân quyền theo wildcard rộng (`logs-*`) là lỗi cấu hình RBAC phổ biến làm rò rỉ dữ liệu nhạy cảm như audit log; cần phân tách index theo mức phân loại bảo mật (Data Classification) và cấp quyền theo danh sách index tường minh hoặc kết hợp DLS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một tổ chức áp role-based access control (RBAC) theo phòng ban cho kho telemetry, nhưng người trực liên nhóm cần xem dữ liệu một sự cố cụ thể; quyền toàn cục được cấp tạm rồi bị quên thu hồi."
+        resolve: "Thay thế việc cấp vĩnh viễn vai trò toàn cục thủ công bằng quy trình **Just-In-Time (JIT) Privileged Access Management**: khi có sự cố liên nhóm, kỹ sư trực gửi yêu cầu cấp quyền theo mã incident (gắn tự động TTL, ví dụ 4–8 giờ và giới hạn phạm vi dịch vụ liên quan nếu hệ thống hỗ trợ ABAC), sau đó hệ thống tự động thu hồi quyền (auto-revoke) ngay khi hết TTL hoặc ngay khi incident đóng mà không phụ thuộc vào trí nhớ con người; kết hợp đồng bộ nhóm on-call hiện hành vào vai trò trực sự cố. Lý do là cấp quyền khẩn cấp thủ công nhưng quên thu hồi lâu dần biến tất cả kỹ sư thành admin toàn cục (privilege creep)."
+        knowledge: "Để giải quyết nhu cầu điều tra sự cố xuyên nhóm mà không gây phình quyền vĩnh viễn (**Privilege Creep**), cần áp dụng cơ chế **Just-In-Time (JIT) time-bound access** có phê duyệt theo incident và tự động thu hồi khi hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Nhân viên mới được thêm vào nhóm người dùng SSO dành cho đọc dashboard nhưng group mapping vô tình gắn vai trò admin; tài khoản có thể sửa các quy tắc cảnh báo của toàn doanh nghiệp."
+        resolve: "Sửa ngay ánh xạ nhóm SSO (`role_attribute_path` / OIDC group mapping) để đưa nhóm người dùng mặc định về vai trò thấp nhất **`Viewer`** (hoặc `NoAccess` nếu chưa được phân đội), bật tùy chọn cấu hình an toàn không tự gán quyền cao khi thiếu mapping (`role_attribute_strict=true` / `allow_assign_grafana_admin=false` đối với nhóm thường), rà soát toàn bộ danh sách tài khoản hiện có quyền `Admin` và viết kiểm thử tự động trong CI cho file cấu hình mapping OIDC/SSO để xác minh nhóm nhân viên mới luôn ánh xạ ra `Viewer`. Lý do là sai sót một dòng biểu thức JMESPath/group mapping ở lớp tích hợp SSO cấp quyền Admin hàng loạt cho toàn bộ người đăng nhập."
+        knowledge: "Cấu hình ánh xạ vai trò từ SSO/IdP (`role_attribute_path` trong Grafana/Kibana) là điểm cấu hình nhạy cảm bậc nhất: luôn phải đặt **mặc định là vai trò tối thiểu (`Viewer`/deny)**, tách nhóm `Admin` sang IdP group riêng có quy trình phê duyệt chặt và kiểm thử tự động mapping."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Đội nền tảng tạo vai trò chỉ đọc cho dashboard, nhưng một plugin hoặc data source cho phép chạy truy vấn backend qua tài khoản dịch vụ có quyền rộng hơn vai trò người dùng."
+        resolve: "Kiểm tra lại mô hình ủy quyền của Data Source và Plugin: thay vì để mọi người dùng dùng chung một **tài khoản dịch vụ (shared service account)** có quyền rộng toàn cục ở Data Source, hãy kích hoạt cơ chế **User Identity Passthrough / Forward OAuth Identity (hoặc OIDC On-Behalf-Of)** sao cho kho backend đánh giá quyền dựa trên chính danh tính và vai trò của người dùng đang đăng nhập chứ không phải quyền của service account trung gian; đồng thời giới hạn/vô hiệu hóa tab Explore hoặc plugin truy vấn tự do (ad-hoc query) đối với vai trò chỉ xem dashboard cố định nếu backend chưa lọc theo người dùng. Lý do là mô hình shared service credential biến mọi plugin Explore thành lỗ hổng leo thang đặc quyền (Confused Deputy)."
+        knowledge: "Nếu Data Source trong công cụ dashboard dùng chung một service account cấp cao để truy vấn backend thay mặt mọi người dùng mà không truyền tiếp danh tính người dùng (OAuth passthrough / RBAC enforcement), người dùng có thể tự viết query đọc vượt phạm vi vai trò của mình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Trong kỳ nghỉ, một nhân viên được phân quyền tạm thời xem trace hệ thống thanh toán; sau kỳ trực, quyền vẫn tồn tại vì không có ngày hết hạn và quy trình thu hồi rõ ràng."
+        resolve: "Áp dụng **Time-Bound Entitlements (quyền có thời hạn hết hiệu lực bắt buộc)**: mọi cấp quyền tạm thời phục vụ trực thay hay kỳ nghỉ đều phải đi qua hệ thống IAM/IdP/Terraform có trường **`expires_at`** bắt buộc (ví dụ tự động hết hạn ngay sau ngày kết thúc kỳ trực), gửi thông báo cho quản lý và đội bảo mật khi sắp/đã hết hạn, đồng thời chạy job đối soát hàng tuần kiểm tra các tài khoản có quyền truy cập dữ liệu thanh toán nhạy cảm đối chiếu với lịch on-call hiện hành để thu hồi tự động mọi ngoại lệ quá hạn. Lý do là quy trình cấp tay không gắn TTL chắc chắn để sót quyền dư thừa sau kỳ trực."
+        knowledge: "Mọi ngoại lệ phân quyền tạm thời (temporary access) phải gắn kèm **hạn hết hiệu lực tự động (`TTL` / `expires_at`)** ngay lúc cấp phát thay vì dựa vào thao tác nhớ để thu hồi thủ công sau này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Kho observability có ba vai trò viewer, editor và admin nhưng không phân biệt môi trường dev và production; kỹ sư có quyền editor trong dự án thử nghiệm cũng sửa được dashboard production."
+        resolve: "Phân tách phạm vi quyền theo trục **Role × Environment**: triển khai hai tổ chức/instance tách biệt (hoặc phân tách rõ ràng `Folder`/`Tenant`/`Organization` gắn quyền theo môi trường `dev-editor`, `prod-viewer`, `prod-editor`), bảo đảm kỹ sư giữ quyền `Editor` ở `dev/staging` nhưng mặc định chỉ có quyền `Viewer` ở `production`; mọi thay đổi dashboard và rule cảnh báo production nên được quản lý qua **Dashboard-as-Code (Git PR + CI review)** rồi đẩy tự động thay vì cho phép chỉnh sửa tự do trực tiếp trên UI production. Lý do là gộp chung vai trò không gắn phạm vi môi trường khiến quyền thử nghiệm ở dev lan sang phá hỏng hệ thống giám sát production."
+        knowledge: "Phân quyền RBAC hoàn chỉnh cho observability phải tính đến chiều **Môi trường (`Environment scope`)**: quyền chỉnh sửa trên `dev/staging` không bao giờ tự động đồng nghĩa với quyền chỉnh sửa dashboard hay alert rules trên `production`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một bảng phân quyền ghi nhóm Finance chỉ được đọc metric tổng hợp, nhưng API truy vấn phía dưới vẫn cho phép lấy log giao dịch thô; dashboard che thông tin không thực sự hạn chế dữ liệu."
+        resolve: "Di chuyển việc thực thi phân quyền từ giao diện dashboard xuống **lớp backend API và kho dữ liệu (API & Storage Enforcement)**: chặn hoàn toàn quyền truy cập của nhóm Finance tại endpoint/index kho log giao dịch thô (`403 Forbidden` khi gọi API truy vấn log trực tiếp), chỉ cấp quyền đọc cho nhóm Finance trên các endpoint/recording metrics tổng hợp đã loại bỏ thông tin chi tiết; không bao giờ coi việc ẩn menu hay giấu panel trên giao diện web là hàng rào bảo mật. Lý do là bất kỳ người dùng có token/cookie đăng nhập nào đều có thể gọi trực tiếp REST API phía dưới."
+        knowledge: "Ẩn dữ liệu ở lớp giao diện (UI-level hiding) không phải là kiểm soát truy cập: phân quyền thực sự bắt buộc phải được **thực thi ở tầng API và kho lưu trữ phía backend** sao cho truy vấn trực tiếp ngoài dashboard cũng bị từ chối hoặc lọc đúng phạm vi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Trên một hệ thống tracing, người dùng chỉ được phép tìm theo service của mình nhưng endpoint truy vấn trực tiếp không thực hiện cùng bộ lọc; họ có thể mở trace ID được nhóm khác gửi cho."
+        resolve: "Áp đặt cơ chế kiểm tra quyền **bắt buộc trên cả endpoint tìm kiếm lẫn endpoint lấy chi tiết theo ID (`GET /api/traces/{traceId}`)** (chặn lỗ hổng **IDOR / Broken Object Level Authorization**): khi nhận yêu cầu mở trực tiếp một `traceId`, backend/AuthZ proxy phải kiểm tra xem toàn bộ (hoặc phần được phép xem) các span/root service và `tenant_id` trong trace đó có nằm trong danh sách dịch vụ mà chủ thể hiện tại được cấp quyền đọc hay không; nếu trace chứa dữ liệu của dịch vụ nhạy cảm mà người dùng không có quyền thì từ chối `403` hoặc lọc bỏ các span thuộc dịch vụ bị hạn chế trước khi trả về. Lý do là phân quyền chỉ ở màn hình danh sách tìm kiếm sẽ bị qua mặt ngay khi người dùng nhập thẳng `traceId` vào API."
+        knowledge: "Bảo vệ truy cập dữ liệu theo đối tượng (**BOLA/IDOR prevention**) đòi hỏi endpoint tra cứu trực tiếp theo định danh (`/traces/{id}`, `/logs/{doc_id}`) phải áp đặt cùng chính sách kiểm tra quyền sở hữu `service`/`tenant` giống như endpoint tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Team marketing được phép xem metric doanh thu theo giờ, nhưng tài khoản đọc có thể truy vấn labels chứa ID khách hàng trong series gốc; cơ chế phân quyền chưa tách dữ liệu tổng hợp và dữ liệu chi tiết."
+        resolve: "Thực hiện hai biện pháp ở tầng thu thập và tầng truy vấn: (1) về thiết kế metric, **loại bỏ ngay nhãn cardinality cao mang thông tin định danh khách hàng (`customer_id`, `user_id`) khỏi series Prometheus** (giữ trong log/trace có kiểm soát thay vì đưa vào metric); (2) tách dữ liệu tổng hợp cho Marketing qua **Prometheus Recording Rules** (hoặc bảng tổng hợp định kỳ chỉ giữ các chiều an toàn như `product_category`, `region`, `hour`) đẩy vào không gian/kho metrics riêng và chỉ cấp cho tài khoản Marketing quyền đọc các series tổng hợp đã tách, khóa không cho đọc raw metrics hoặc `/api/v1/labels`/`label_values`. Lý do là người dùng có quyền PromQL và `/api/v1/labels` sẽ đọc được mọi nhãn thô trên series gốc."
+        knowledge: "Quyền truy vấn PromQL mặc định cho phép khám phá toàn bộ tên nhãn và giá trị nhãn trên series được cấp phép; để cấp quyền xem số liệu tổng hợp mà không lộ nhãn chi tiết cần **tổng hợp trước (Recording Rules / aggregated namespace)** và chỉ cấp quyền đọc trên tập dữ liệu đã tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cô lập Tenant (Multi-Tenant Isolation) trên đường Ingest, Lưu trữ và Truy vấn"
+    cases:
+      - index: 0
+        situation: "Một công ty nhiều tenant lưu logs vào cùng cluster Elasticsearch và dựa vào tên Kibana Space để tách khách hàng; người dùng truy cập API tìm kiếm ngoài Kibana vẫn thấy tài liệu tenant khác."
+        resolve: "Thực thi cô lập dữ liệu trực tiếp ở tầng **lưu trữ và tìm kiếm Elasticsearch** thay vì dựa vào Kibana Space: sử dụng **index riêng cho từng tenant (`logs-tenant-<id>-*`)** hoặc kích hoạt **Document-Level Security (DLS)** bắt buộc điều kiện `{\"term\": {\"tenant_id\": \"${user.metadata.tenant_id}\"}}` trên role truy vấn, kết hợp đóng/lọc qua AuthZ proxy mọi API `_search`, `_msearch`, `_cat` và Dev Tools ngoài giao diện Kibana. Lý do là Kibana Space chỉ phân nhóm giao diện hiển thị trong Kibana, hoàn toàn không cô lập dữ liệu bên dưới khi gọi Elasticsearch API trực tiếp."
+        knowledge: "Kibana Space là cơ chế phân tách giao diện người dùng (UI tenancy), không phải hàng rào bảo mật dữ liệu; cô lập đa tenant thực sự trên kho log phải thực thi ở **tầng index hoặc Document-Level Security (DLS)** của search engine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway nhận header X-Tenant-ID từ client và dùng nó để định tuyến OTLP; một ứng dụng tenant A gửi header tenant B và ghi trace vào kho của khách hàng khác."
+        resolve: "Cấm tuyệt đối việc tin cậy mù quáng header `X-Tenant-ID` do client tự gửi để định tuyến hay phân vùng dữ liệu: Telemetry Gateway phải **xác định `tenant_id` từ nguồn đã được xác thực mật mã** (từ claim trong JWT/OIDC token, chủ thể chứng chỉ mTLS `SAN`, hoặc ánh xạ API key -> `tenant_id` trong hệ thống định danh), sau đó **ghi đè hoặc từ chối (`403 Forbidden`)** nếu client tự chèn header `X-Tenant-ID` không khớp với danh tính đã xác thực. Lý do là HTTP header do người gửi tự đặt hoàn toàn có thể bị giả mạo (tenant spoofing)."
+        knowledge: "Header `X-Tenant-ID` hay metadata payload từ client là dữ liệu **không đáng tin cậy (untrusted input)**; định danh tenant dùng để định tuyến ingest bắt buộc phải suy xuất từ **credential đã xác thực (token claim / mTLS SAN / key mapping)**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Collector gắn tenant.id từ resource attributes do ứng dụng tự cung cấp; một service bị cấu hình nhầm phát tenant.id khác, khiến logs xuất hiện trong dashboard của khách hàng không liên quan."
+        resolve: "Loại bỏ quyền tự ấn định `tenant.id` của ứng dụng ở tầng Collector nhận: cấu hình Collector/Gateway **ghi đè (overwrite) trường `tenant.id` dựa trên siêu dữ liệu hạ tầng tin cậy** (như Kubernetes `namespace` labels qua `k8sattributes` kết hợp RBAC/mTLS hoặc claim xác thực của kết nối `headerssetter`/`routing` connector) và thiết lập quy tắc đối chiếu: nếu `resource.attributes[\"tenant.id\"]` khác với danh tính tenant của namespace/credential kết nối thì loại bỏ hoặc sửa lại về đúng tenant thật, kèm phát cảnh báo cấu hình sai. Lý do là ứng dụng cấu hình nhầm biến môi trường `OTEL_RESOURCE_ATTRIBUTES` rất dễ làm rò dữ liệu sang dashboard của khách hàng khác."
+        knowledge: "Trong kiến trúc multi-tenant, **Collector Gateway / Infrastructure Identity** là nguồn sự thật về `tenant.id`; thuộc tính tự khai báo trong `resource.attributes` của SDK ứng dụng không được phép vượt quyền danh tính xác thực từ hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm dùng mTLS để xác thực máy gửi nhưng không ràng buộc chứng chỉ với tenant.id khai báo trong payload; dữ liệu của hai tenant bị lẫn khi một agent dùng chung chứng chỉ."
+        resolve: "Tách riêng **chứng chỉ mTLS và Collector/Agent theo từng tenant** (cấp chứng chỉ có SAN chứa rõ `tenant_id`, ví dụ `spiffe://.../tenant/acme/sa/agent`) đối với mô hình tách biệt theo tenant, đồng thời cấu hình kiểm tra ràng buộc (**Certificate-to-Tenant Binding**): chỉ chấp nhận payload có `tenant.id` khớp chứng chỉ trình ra; nếu bắt buộc dùng chung một Collector agent trên node đa tenant (như Kubernetes DaemonSet node), cấu hình agent trích xuất `tenant_id` theo từng Pod/Namespace thông qua `k8sattributes` đáng tin cậy và tách luồng exporter theo từng tenant (`routingconnector`) với token/header riêng cho mỗi tenant chứ không gộp chung một danh tính gửi duy nhất. Lý do là chia sẻ một chứng chỉ agent cho nhiều tenant làm mất ranh giới xác thực ở tầng mạng."
+        knowledge: "mTLS xác thực kết nối ở tầng vận chuyển; muốn dùng mTLS để cô lập tenant thì chứng chỉ phải mang định danh tenant gắn với luồng gửi hoặc tầng collector đa tenant phải tách đường xuất dữ liệu dựa trên nguồn hạ tầng tin cậy (như K8s namespace)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai khách hàng dùng cùng tên service checkout và cùng mã trace ID do lỗi thư viện; khi kho trace không phân vùng theo tenant, kết quả tìm kiếm bị ghép hoặc hiển thị dữ liệu sai nguồn."
+        resolve: "Bật **phân vùng lưu trữ và khóa truy vấn bắt buộc theo `tenant_id`** ngay trong backend tracing (như chế độ multi-tenancy `X-Scope-OrgID` của Grafana Tempo/Jaeger multi-tenant backend hoặc tách key prefix `(tenant_id, trace_id)` làm khóa chính duy nhất trên mọi bảng/object lưu trữ và chỉ mục), đồng thời sửa cấu hình sinh `trace_id` của thư viện dùng bộ sinh ngẫu nhiên 128-bit chuẩn W3C để tránh trùng lặp xác suất. Lý do là `trace_id` không phải khóa cô lập bảo mật nếu kho trace gộp chung bảng index cho mọi tenant mà không gắn `tenant_id` vào khóa phân vùng."
+        knowledge: "Tên dịch vụ (`checkout`) và thậm chí `trace_id` có thể trùng giữa các khách hàng; kho lưu trữ trace đa tenant bắt buộc phải dùng **cặp `(tenant_id, trace_id)`** làm ranh giới phân vùng dữ liệu và khóa tìm kiếm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống lấy tenant từ JWT tại telemetry gateway nhưng Collector downstream lại ưu tiên header tenant do ứng dụng gửi; hai điểm áp dụng chính sách không thống nhất khiến log bị định tuyến sai."
+        resolve: "Áp đặt nguyên tắc **Single Point of Truth & Header Sanitization** dọc đường ống: tại Telemetry Gateway ngoài biên, sau khi xác minh JWT hợp lệ và trích xuất `tenant_id` từ claim, gateway **xóa sạch mọi header/attribute tenant cũ từ client (`strip`)** và chỉ tiêm một header nội bộ tin cậy duy nhất (như `X-Verified-Tenant-ID`) qua kênh mTLS tới Collector downstream; đồng thời cấu hình Collector downstream chỉ đọc duy nhất trường tin cậy từ gateway đó (từ chối hoặc bỏ qua trường do ứng dụng tự đặt). Lý do là chính sách không đồng nhất giữa gateway và collector downstream gây ra lỗi ghi sai luồng và lỗ hổng leo thang tenant."
+        knowledge: "Trên đường ống nhiều hop (`Client -> Gateway -> Collector -> Storage`), tầng Gateway sau khi xác thực phải **chuẩn hóa và loại bỏ các header/attribute tenant do client tự gắn**, bảo đảm mọi hop phía sau tin cậy cùng một trường `tenant_id` đã được xác minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ SaaS dùng chung process Java để phục vụ hàng nghìn tenant; nhóm gán tenant.id làm resource attribute toàn tiến trình nên request của nhiều khách hàng có thể mang nhãn cùng một tenant."
+        resolve: "Chuyển thuộc tính định danh khách hàng từ **Resource Attributes toàn tiến trình JVM** sang **Ngữ cảnh thực thi từng Request (Span Attributes / Log Record Attributes / Baggage theo yêu cầu)**: cấu hình `tenant_id` là thuộc tính mức sự kiện/span (`span.setAttribute(\"tenant.id\", ctxTenantId)`, MDC log theo từng request và dọn sạch ở khối `finally`), giữ `Resource` chỉ cho thông tin hạ tầng dùng chung (`service.name=\"saas-core\"`, `deployment.environment`); sau đó Collector routing tách sự kiện ra đúng kho của từng tenant dựa trên thuộc tính ở cấp Span/Log hoặc tách sang luồng metrics tổng hợp không làm bùng nổ cardinality. Lý do là `OTel Resource` là bất biến cho cả tiến trình nên không đại diện cho từng khách hàng riêng lẻ trong kiến trúc shared-process SaaS."
+        knowledge: "Trong SaaS đa tenant dùng chung một tiến trình (pooled compute), `Resource Attributes` đại diện cho bản thân ứng dụng nền tảng (shared service), còn **`tenant.id` thuộc về ngữ cảnh từng request (`Span`/`LogRecord Attributes`)** truyền theo thread/context an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Nhóm tách metrics theo tenant bằng nhãn tenant_id nhưng giữ chúng trong một backend dùng token truy vấn chung; dashboard có bộ lọc tenant song API query vẫn có thể bỏ bộ lọc đó."
+        resolve: "Triển khai **lớp Proxy thực thi nhãn tenant bắt buộc (Query Enforcement Proxy như `prom-label-proxy` / Grafana Mimir native multi-tenancy)** giữa lớp dashboard/client và kho metrics: mọi truy vấn PromQL gửi tới `/api/v1/query*`, `/api/v1/series`, `/api/v1/labels` phải được AST parser tiêm bắt buộc điều kiện `{tenant_id=\"<authenticated_tenant>\"}` (hoặc định tuyến sang partition riêng theo `X-Scope-OrgID`) ngay tại server phía backend, bất kể tham số query do client gửi lên có hay không có bộ lọc. Lý do là chỉ thêm biến `$tenant_id` trong Grafana dashboard không ngăn được người dùng xóa bộ lọc qua API trực tiếp hoặc sửa URL."
+        knowledge: "Cô lập metrics bằng nhãn (`tenant_id`) chỉ có giá trị bảo mật khi sử dụng **Query Enforcement Proxy (AST label injection)** hoặc **Native Multi-Tenant TSDB (`X-Scope-OrgID`)** ở phía server, khiến mọi truy vấn PromQL không thể vượt ra ngoài tập dữ liệu của tenant đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một công ty dùng cùng bucket lưu object cho log của nhiều tenant và đặt prefix theo tên khách hàng; tài khoản truy xuất của một tenant được cấp quyền đọc cả bucket thay vì prefix của mình."
+        resolve: "Thu hẹp chính sách IAM của từng tenant xuống chính xác **prefix tài nguyên riêng của tenant đó** (`arn:aws:s3:::central-logs-bucket/tenants/<tenant_id>/*` kèm điều kiện `s3:prefix` cho lệnh `s3:ListBucket`), hoặc cấp quyền thông qua **STS Session Policy / IAM Role riêng cho mỗi tenant** và tốt hơn nữa là sử dụng **mã hóa SSE-KMS với khóa riêng cho từng tenant** (Customer-Managed Key per tenant) sao cho ngay cả khi chính sách bucket lỡ cấu hình rộng, tài khoản của tenant A vẫn không có quyền `kms:Decrypt` dữ liệu ở prefix của tenant B. Lý do là cấp quyền `s3:GetObject` ở cấp `bucket/*` cho phép đọc mọi thư mục của khách hàng khác."
+        knowledge: "Khi lưu trữ log đa tenant trong cùng Object Storage bucket theo phân cấp prefix, phải kết hợp **IAM Prefix Scoping (`bucket/tenant-a/*`)**, điều kiện `s3:prefix` cho `ListBucket`, và **khóa mã hóa KMS tách biệt theo tenant** để phòng thủ theo chiều sâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Dữ liệu của tenant A được nhân bản sang vùng dự phòng, nhưng chính sách truy cập ở vùng đó chỉ kiểm tra environment chứ không xét tenant; khi failover, quyền đọc thay đổi."
+        resolve: "Đồng bộ hóa **bộ chính sách phân quyền và cô lập tenant giống hệt nhau (Policy Parity)** giữa vùng chính (Primary) và vùng dự phòng (DR) thông qua cùng một pipeline GitOps/Terraform triển khai cho mọi region; chạy bài kiểm thử tự động kiểm tra cô lập tenant trên **cả vùng chính lẫn vùng DR** trước khi nghiệm thu DR, bảo đảm bản sao dữ liệu của tenant A ở vùng dự phòng vẫn giữ nguyên nhãn `tenant_id`, khóa mã hóa và chính sách lọc truy vấn theo tenant. Lý do là cấu hình DR thường chỉ tập trung sao chép hạ tầng dữ liệu mà bỏ sót đồng bộ cấu hình bảo mật và RBAC."
+        knowledge: "Mọi bản sao dữ liệu phục vụ dự phòng thảm họa (DR replication) bắt buộc phải kế thừa **nguyên vẹn chính sách phân quyền, cô lập tenant và mã hóa** từ vùng chính (Security Policy Parity across Regions)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một khách hàng được xóa khỏi hệ thống nhưng API key telemetry của họ vẫn còn hợp lệ; sau ngày chấm dứt hợp đồng, log và metric mới vẫn được chấp nhận."
+        resolve: "Tích hợp **vòng đời hủy kích hoạt khách hàng (Tenant Offboarding Workflow)** trực tiếp với hệ thống quản lý danh tính và khóa telemetry: ngay khi tenant bị xóa hoặc chấm dứt hợp đồng trong Control Plane, tự động kích hoạt sự kiện thu hồi **tất cả API key, OAuth client, mTLS cert và token truy vấn** thuộc `tenant_id` đó (hoặc đánh dấu trạng thái `tenant_status=SUSPENDED/TERMINATED` trong cache xác thực của Telemetry Gateway để từ chối ingest tức thì trong vài phút), kèm quy trình dọn dẹp dữ liệu theo đúng cam kết retention khi thanh lý hợp đồng. Lý do là quy trình offboarding ứng dụng thường quên thu hồi các credential của đường ống observability đi kèm."
+        knowledge: "Vòng đời khách hàng (**Tenant Lifecycle Management**: Provisioning -> Suspension -> Offboarding) phải gắn liền với vòng đời credential và quyền truy cập trên hệ thống telemetry để chặn cả luồng ghi lẫn luồng đọc ngay khi hợp đồng chấm dứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Khi tenant được đổi tên miền và chuyển tài khoản quản trị, collector lưu thông tin tenant cũ trong cấu hình tĩnh; một phần traces tiếp tục gửi về tổ chức trước đây."
+        resolve: "Không dùng các chuỗi dễ thay đổi như tên miền công ty, tên hiển thị hay email quản trị làm khóa phân vùng dữ liệu telemetry; sử dụng một **`tenant_uuid` bất biến (immutable internal ID)** từ hệ thống định danh làm khóa cô lập trong Collector, storage và policy, chỉ tra cứu tên miền/tên tổ chức cho lớp hiển thị UI, và đồng bộ cấu hình Collector thông qua hệ thống phân phối cấu hình động hoặc lấy từ credential xác thực thay vì cấu hình tĩnh thủ công. Lý do là tên miền hay thông tin hành chính của tenant thay đổi khi sáp nhập/đổi thương hiệu dễ gây rò rỉ hoặc lạc hướng dữ liệu."
+        knowledge: "Định danh phân vùng dữ liệu đa tenant bắt buộc phải là **mã bất biến (`immutable tenant_id / UUID`)**, không phải tên miền, slug hay tên hiển thị có thể thay đổi theo thương hiệu hoặc chuyển nhượng quản trị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Nhóm chạy backfill logs từ kho lưu trữ cũ nhưng quên gắn tenant_id sau biến đổi định dạng; sự kiện được đưa vào vùng dữ liệu chung và được nhiều người dùng tìm thấy."
+        resolve: "Áp đặt cơ chế **Schema Gate & Quarantine trước khi nạp backfill**: cấu hình Collector/pipeline ingest bắt buộc kiểm tra trường `tenant_id` phải tồn tại và thuộc tập hợp hợp lệ trước khi đánh chỉ mục; mọi bản ghi thiếu `tenant_id` (từ sự kiện live lẫn job backfill lịch sử) phải bị **từ chối hoặc đẩy sang vùng cách ly chỉ admin xem được (`dead-letter-unassigned`)** chứ tuyệt đối không được rơi vào `default` index dùng chung cho người dùng khác; thu hồi và tái nạp bản ghi vừa backfill sai với đầy đủ ánh xạ `tenant_id` từ nguồn gốc. Lý do là dữ liệu rơi vào vùng chung mặc định sẽ bị các truy vấn không gắn nhãn đọc được."
+        knowledge: "Quy tắc **No-Tenant-No-Ingest (Fail-Closed Default Partition)**: không bao giờ cho phép bản ghi thiếu `tenant_id` rơi vào index/bucket chung truy cập được bởi người dùng thường; mọi quá trình backfill phải đi qua bước kiểm tra hợp lệ `tenant_id` giống dữ liệu thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Tenant B có lưu lượng telemetry tăng đột ngột làm backend quá tải; quyền và quota ingest chưa được tách nên telemetry của tenant A cũng bị bỏ trong cùng hàng đợi."
+        resolve: "Thiết lập cơ chế **Cô lập tài nguyên và Hạn mức theo Tenant (Per-Tenant Rate Limiting & Bulkhead Queues)**: cấu hình phân tách hàng đợi/partition theo `tenant_id` (như per-tenant Kafka partitions / OTel Collector routing theo tenant / Mimir-Loki per-tenant ingestion rate limit `ingestion_rate_mb`), áp đặt cơ chế **Priority Shedding / Throttling cục bộ** tại Gateway ngay khi Tenant B vượt quota đăng ký (trả `429 Too Many Requests` cho riêng Tenant B hoặc đệm riêng) để bảo toàn hoàn toàn thông lượng và SLA cho Tenant A. Lý do là một hàng đợi FIFO dùng chung không phân quota cho phép một tenant ồn ào gây từ chối dịch vụ dây chuyền cho toàn bộ khách hàng khác (Noisy Neighbor)."
+        knowledge: "Kiểm soát truy cập đường ingest đa tenant bao gồm cả **cô lập tài nguyên thực thi (Resource & Quota Isolation)** để chống tấn công hoặc lỗi bão lưu lượng từ một tenant làm sập khả năng quan sát của các tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một nhà cung cấp SaaS cho mỗi tenant một quota lưu metrics nhưng chỉ kiểm soát tổng request của gateway; tenant gửi nhiều time series với cardinality lớn làm chi phí chung tăng bất thường."
+        resolve: "Bổ sung **hạn mức đa chiều đặc thù cho TSDB theo từng tenant (`max_global_series_per_user`, `max_label_names_per_series`, `max_samples_per_query`)** ngay tại cấu hình ingestion của backend metrics (Prometheus/Mimir/VictoriaMetrics) và kiểm tra cardinality ở Collector (`metricstransform`/drop high-cardinality labels), tách biệt với bộ đếm request HTTP/s ở gateway; đồng thời cảnh báo chủ động khi một tenant tiệm cận trần active series thay vì chỉ đo số request HTTP. Lý do là một vài request `remote_write` có thể nhồi hàng trăm nghìn cặp nhãn mới tạo nổ active time series tốn cực nhiều RAM/Index của cụm TSDB."
+        knowledge: "Trong kho metrics, chi phí bộ nhớ và lưu trữ phụ thuộc chính vào **số lượng Active Time Series (cardinality)** chứ không chỉ số lượng HTTP request; quản trị quota theo tenant phải giới hạn cả **số series tối đa (`max_series_per_tenant`)** lẫn số lượng nhãn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Nhóm áp quyền xem trace theo tenant tại truy vấn đầu tiên, nhưng tính năng mở các span liên quan sử dụng endpoint khác không lọc tenant; người dùng nhìn thấy metadata của dịch vụ khách hàng khác."
+        resolve: "Kiểm tra toàn bộ **bản đồ các API endpoints của hệ thống tracing** (search traces, get trace by ID, get service dependencies graph, tag/attribute autocomplete `/api/v1/tag-values`, trace comparison) và bắt buộc mọi endpoint phụ trợ phải thực thi **cùng một tầng kiểm tra `tenant_id` (shared authorization middleware / native tenant storage segregation)**; đặc biệt với trường hợp trace liên thông đa tenant ở ranh giới chia sẻ, lọc ẩn mọi span và dependency edge không thuộc `tenant_id` của người truy vấn. Lý do là các API phụ như autocomplete tag hay service dependency map thường bị bỏ quên khi viết rule lọc ban đầu."
+        knowledge: "Cô lập quyền truy cập phải nhất quán trên **mọi bề mặt API (API Parity)**: cả truy vấn tìm kiếm chính, mở chi tiết theo ID, lẫn các API phụ trợ như liệt kê tên dịch vụ, gợi ý giá trị nhãn và đồ thị phụ thuộc (service map)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một người quản trị tạo dashboard dùng chung với biến tenant_id mặc định; link chia sẻ mang giá trị tenant cũ và người khác nhìn thấy các panel không thuộc tài khoản của mình."
+        resolve: "Không dùng biến template lựa chọn tự do `$tenant_id` trên một Data Source dùng chung quyền rộng: thay bằng cấu hình **Data Source tự động gắn danh tính tenant từ phiên đăng nhập (`X-Scope-OrgID` qua OAuth passthrough hoặc Grafana Org riêng cho mỗi tenant)** hoặc biến hệ thống bị khóa dựa trên ngữ cảnh người dùng (`${__user.orgId}` / claim server-side) mà tham số URL query string không thể ghi đè; đồng thời ép buộc backend query luôn kiểm tra `user.tenant_id` bất chấp URL chia sẻ mang biến gì. Lý do là URL dashboard Grafana mặc định đính kèm giá trị biến `&var-tenant_id=...` khi sao chép link chia sẻ."
+        knowledge: "Không bao giờ dựa vào biến dashboard client-side (`$tenant_id` trên URL) để kiểm soát phạm vi dữ liệu giữa các tenant; ranh giới tenant phải gắn với **Data Source phân tách hoặc danh tính phiên ở server** để mọi đường link chia sẻ đều an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Nhóm tách các namespace Kubernetes theo tenant nhưng Collector được chạy toàn cụm với cấu hình xuất về một index duy nhất; tài liệu không giữ nhãn tenant đủ tin cậy để lọc quyền."
+        resolve: "Cấu hình chuỗi làm giàu và định tuyến tin cậy trên Collector toàn cụm: dùng **`k8sattributes` processor** ánh xạ từ nhãn bất biến trên đối tượng Namespace Kubernetes (ví dụ `namespace.metadata.labels[\"platform.company.com/tenant-id\"]` — nhãn này do team nền tảng cấp, tenant không có quyền sửa RBAC trên chính Namespace object của mình) vào metadata của log/metric/trace, sau đó dùng **`routing` connector/exporter** tách thẳng dữ liệu vào index/tenant bucket riêng (`logs-${tenant_id}-*`) hoặc giữ nhãn tin cậy `tenant_id` đã khóa chống ứng dụng tự ghi đè. Lý do là chỉ chạy Collector chung xuất vào một index không gắn nhãn namespace tin cậy làm mất ranh giới cô lập ở kho lưu trữ."
+        knowledge: "Trong cụm Kubernetes đa tenant dùng Collector cấp node (DaemonSet), ranh giới tin cậy để gán `tenant_id` nằm ở **`Namespace` metadata do Platform quản lý** (thu qua `k8sattributes` với RBAC khóa quyền sửa label Namespace của tenant) kết hợp định tuyến sang index/stream riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Trong lúc chuyển dữ liệu metrics sang backend mới, pipeline sao chép bỏ nhãn tenant do quy tắc relabel; những chuỗi được ghi vào khu vực mặc định thay vì vùng dữ liệu tương ứng."
+        resolve: "Cấu hình bộ quy tắc kiểm tra an toàn cho quá trình di chuyển/relabel metrics: kiểm tra toàn bộ `metric_relabel_configs` / Collector `transform` processor để bảo tồn nguyên vẹn nhãn `tenant_id` (hoặc header `X-Scope-OrgID`), **chặn tính năng fallback về tenant `default`/`anonymous`** ở backend metrics mới bằng cách từ chối mọi request thiếu định danh tenant hợp lệ (`400/403`), và chạy đối chiếu xác minh trên mẫu canary trước khi chuyển lưu lượng chính thức để sửa dữ liệu bị đổ nhầm vào khu vực mặc định. Lý do là một regex `labeldrop` quá rộng hoặc cấu hình backend bật `auth_enabled: false` âm thầm gom mọi dữ liệu mất nhãn vào một tenant chung."
+        knowledge: "Trong pipeline relabeling và di chuyển backend, phải cấu hình backend ở chế độ **bắt buộc định danh tenant (`auth_enabled: true`, vô hiệu hóa tenant `anonymous`/`default`)** để bất kỳ lỗi rơi nhãn `tenant_id` nào cũng bị từ chối ngay thay vì trộn lẫn vào kho mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Truy vấn dashboard theo nhiều tenant sử dụng quyền hệ thống có thể đọc hết dữ liệu; một tham số tenant rỗng làm API trả toàn bộ kết quả thay vì một tập không có quyền."
+        resolve: "Sửa logic phân giải quyền trong API truy vấn theo nguyên tắc **Fail-Closed & Strict Input Validation**: khi nhận tham số `tenants` rỗng, thiếu, hoặc chứa wildcard `*`, API phải **từ chối `400 Bad Request` / `403 Forbidden` hoặc trả về tập rỗng** chứ tuyệt đối không bỏ qua mệnh đề `WHERE tenant_id IN (...)` để quét toàn bộ dữ liệu; đồng thời giao quyền truy cập thực thi cho danh sách `allowed_tenants` tính từ **token của người dùng ở phía server** (giao của danh sách yêu cầu và `user.allowed_tenants`, nếu giao rỗng thì chặn ngay trước khi chạm vào database). Lý do là lỗi kinh điển `if (tenantParam != null)` vô hiệu hóa hoàn toàn bộ lọc phân quyền khi tham số đầu vào rỗng."
+        knowledge: "Lỗi lập trình bỏ qua mệnh đề lọc bảo mật khi tham số đầu vào rỗng (`if (tenants) filter(...)`) làm đảo ngược hoàn toàn cơ chế kiểm soát quyền; luôn phải **Fail-Closed (trả lỗi hoặc rỗng khi thiếu tenant)** và luôn giao với tập `authorized_tenants` từ phiên server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        situation: "Một nhóm cấp quyền đọc log bằng label environment=prod nhưng quên ràng buộc region; kỹ sư chi nhánh có thể xem log khách hàng thuộc vùng có chính sách dữ liệu riêng."
+        resolve: "Mở rộng mô hình phân quyền từ một chiều sang **kiểm soát đa thuộc tính ABAC (`environment` + `data_residency_region` + `tenant_id`)**: tách kho lưu trữ/index và cổng truy vấn theo từng vùng pháp lý (ví dụ `eu-central`, `ap-southeast`), ép buộc điều kiện **`region IN user.authorized_regions`** bên cạnh `environment=prod` ngay tại lớp Policy Engine (OPA/DLS), và kiểm tra ràng buộc vị trí người dùng/nhóm hỗ trợ được phép truy cập từng vùng dữ liệu trước khi cấp quyền `prod-viewer`. Lý do là luật bảo vệ dữ liệu theo khu vực (như GDPR) cấm kỹ sư ở vùng khác đọc log chứa dữ liệu khách hàng thuộc vùng được bảo hộ dù đều nằm ở môi trường `prod`."
+        knowledge: "Kiểm soát truy cập cho dữ liệu tuân thủ cư trú dữ liệu (**Data Residency Access Control**) bắt buộc phải kết hợp thuộc tính **`region` / `jurisdiction`** trong cả vị trí lưu trữ lẫn chính sách phân quyền đọc (ABAC), không chỉ dựa vào nhãn `environment`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo vệ Dashboard, API Truy vấn và Phân loại Dữ liệu nhạy cảm"
+    cases:
+      - index: 0
+        situation: "Đội phát triển bật SSO cho Grafana nhưng một số tài khoản local admin được tạo trước đó vẫn dùng mật khẩu cũ; nhóm bảo mật không đối soát được mọi con đường đăng nhập."
+        resolve: "Khóa toàn bộ con đường đăng nhập cục bộ dư thừa sau khi bật SSO/OIDC: vô hiệu hóa form đăng nhập mật khẩu cục bộ trên giao diện (`disable_login_form = true` trong `grafana.ini` khi đã ổn định SSO), thực hiện rà soát và **xóa/vô hiệu hóa toàn bộ các tài khoản local admin cũ** (chỉ giữ tối đa một tài khoản break-glass duy nhất có mật khẩu dài ngẫu nhiên cất trong Vault/PAM có kiểm toán mở khóa), đồng thời ép buộc mọi người dùng quản trị đăng nhập qua SSO + MFA tập trung để mọi truy cập đều tập trung qua một IdP duy nhất. Lý do là để sót tài khoản local tạo thành cửa hậu (backdoor) bỏ qua hoàn toàn quy trình offboarding và MFA của SSO."
+        knowledge: "Khi tích hợp **SSO/OIDC** cho nền tảng dashboard (Grafana/Kibana), bắt buộc phải **vô hiệu hóa các tài khoản local dư thừa và khóa form đăng nhập cục bộ** (trừ quy trình break-glass được kiểm soát chặt) để tránh điểm mù xác thực ngoài IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhân viên bị thu hồi tài khoản SSO nhưng phiên dashboard đã đăng nhập từ trước còn hiệu lực dài ngày; người đó vẫn mở được log một thời gian sau khi bị khóa danh tính."
+        resolve: "Giảm mạnh thời hạn phiên làm việc cục bộ của dashboard và triển khai **Cơ chế Thu hồi Phiên tức thì (Backchannel Logout / Short Session TTL + Token Introspection)**: rút ngắn `login_maximum_lifetime_duration` và `login_maximum_inactive_lifetime_duration` (ví dụ 8–12 giờ tối đa, 1 giờ không hoạt động), cấu hình Grafana/Kibana/Proxy thực hiện **OIDC Back-Channel Logout** hoặc kiểm tra định kỳ tính hợp lệ của Refresh Token/Session với IdP (nếu user bị disable ở IdP thì phiên dashboard bị hủy ngay trong vài phút), và cấp công cụ thu hồi toàn bộ active sessions của user khi có sự kiện offboarding khẩn cấp. Lý do là session cookie dài ngày của ứng dụng không tự biết tài khoản bên IdP vừa bị khóa."
+        knowledge: "Thu hồi tài khoản ở IdP không tự động cắt ngay các session cookie dài hạn đã phát hành trước đó trừ khi áp dụng **Short Session TTL**, **OIDC Back-Channel Logout** hoặc kiểm tra trạng thái phiên/token liên tục với IdP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dashboard được chia sẻ qua public link để giúp đối tác xem chỉ số sự cố; link được chuyển tiếp ngoài nhóm dự kiến và vẫn truy cập được sau khi sự cố kết thúc."
+        resolve: "Tắt tính năng **Public Dashboards không xác thực (`[public_dashboards] enabled = false`)** cho mọi môi trường chứa dữ liệu vận hành nội bộ; nếu cần chia sẻ số liệu sự cố cho đối tác bên ngoài, cấp **tài khoản khách (Guest/External Tenant role) có xác thực + MFA qua IdP với thời hạn tự hủy ngắn hạn**, chỉ cấp quyền đọc duy nhất một bản sao dashboard đã lọc sạch thông tin nội bộ trong một Org/Tenant cách ly riêng biệt, và thu hồi ngay khi sự cố kết thúc. Lý do là liên kết công khai ẩn danh (`anonymous public link`) không kiểm soát được việc chuyển tiếp link và khó rà soát phạm vi truy cập."
+        knowledge: "Public share links (unauthenticated URLs) đánh mất hoàn toàn kiểm soát người nhận, không hỗ trợ audit danh tính người xem và dễ rò rỉ dữ liệu kéo dài sau sự cố; chia sẻ bên ngoài phải qua **định danh xác thực gắn hạn dùng và không gian cô lập**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một báo cáo KPI dùng snapshot dashboard chứa dữ liệu hạ tầng nội bộ được gửi bằng email; dù tài khoản người nhận không có quyền vào hệ thống, bản sao hình ảnh vẫn lộ thông tin."
+        resolve: "Ngăn chặn việc xuất ảnh/snapshot từ các dashboard kỹ thuật nội bộ chứa hostname, IP, tên pod, kiến trúc cụm: cấu hình **tắt tính năng external/public Snapshot** của Grafana, tách riêng **Dashboard Báo cáo KPI cho Kinh doanh/Lãnh đạo** (chỉ hiển thị chỉ số nghiệp vụ/SLI sạch hoàn toàn không có nhãn hạ tầng nội bộ) để phục vụ gửi báo cáo định kỳ, và quy định chính sách DLP/phân loại thông tin đối với ảnh chụp màn hình hoặc tệp PDF xuất ra từ hệ thống observability. Lý do là snapshot tĩnh hoặc ảnh chụp xuất ra email mang dữ liệu thoát khỏi mọi hàng rào RBAC của hệ thống."
+        knowledge: "Dữ liệu observability khi được xuất thành **Snapshot tĩnh, ảnh PNG/PDF hoặc báo cáo email** sẽ mất hoàn toàn sự bảo vệ của RBAC động; do đó báo cáo gửi rộng phải được xây dựng từ lớp dữ liệu đã lọc sạch chi tiết hạ tầng nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm cấp quyền chỉnh sửa dashboard theo folder nhưng một panel sử dụng data source chứa thông tin tài chính; người chỉnh sửa có thể thay query để đọc thêm dữ liệu chưa dự định hiển thị."
+        resolve: "Áp dụng **Phân quyền ở mức Data Source (`Data Source Permissions`)** thay vì chỉ phân quyền theo Folder chứa Dashboard: trên các Data Source chứa dữ liệu tài chính/nhạy cảm, chỉ cấp quyền **`Query`** cho đúng các nhóm/vai trò được phép đọc loại dữ liệu đó (loại bỏ quyền của nhóm kỹ thuật/vận hành chung), tách biệt Data Source tài chính khỏi Data Source vận hành thông thường, và khóa quyền chỉnh sửa dashboard production bằng GitOps provisioning (`Viewer` mặc định cho mọi người dùng UI). Lý do là bất kỳ ai có quyền `Editor` trên một dashboard dùng Data Source đó đều có thể sửa biểu thức query để rút trích toàn bộ bảng/series nằm trong Data Source."
+        knowledge: "Trong mô hình bảo mật Grafana, quyền `Editor` trên dashboard cho phép tùy biến truy vấn tới bất kỳ Data Source nào mà người dùng có quyền đọc; do đó bắt buộc phải **bật Data Source Permissions** và phân tách Data Source theo mức độ nhạy cảm của dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng API truy vấn log dùng OAuth access token của người dùng, nhưng một endpoint nội bộ bỏ kiểm tra scope; cùng token chỉ có quyền metrics vẫn lấy được logs."
+        resolve: "Thực thi kiểm tra **OAuth2 Scope & Audience chặt chẽ trên từng Endpoint** tại API Gateway lẫn bản thân từng microservice truy vấn dữ liệu (như `/api/logs/*` bắt buộc `logs:read`, `/api/metrics/*` bắt buộc `metrics:read`, `/api/traces/*` bắt buộc `traces:read`), từ chối `403 Forbidden` (Insufficient Scope) với mọi token thiếu đúng scope cần thiết; bổ sung integration test bảo mật tự động chạy trên CI kiểm chứng thử gọi từng endpoint nhạy cảm bằng token mang scope sai (`metrics:read` gọi endpoint logs). Lý do là chỉ xác minh chữ ký JWT hợp lệ ở middleware dùng chung mà quên kiểm tra `scope` riêng ở từng route dẫn đến leo thang quyền theo chiều ngang."
+        knowledge: "Xác thực chữ ký OAuth token (AuthN) chỉ xác nhận token hợp lệ, chưa kiểm tra phạm vi được phép (AuthZ); mọi API truy vấn phải ép buộc kiểm tra **OAuth Scope chuyên biệt theo từng loại tín hiệu (`metrics:read`, `logs:read`, `traces:read`)**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội xây proxy query metrics theo nhóm khách hàng nhưng cache key chỉ chứa câu truy vấn và thời gian, không có danh tính tenant; response được lưu từ khách hàng trước có thể được trả cho người khác."
+        resolve: "Cập nhật ngay cấu trúc **Cache Key của Query Proxy** để bắt buộc đưa thêm **`tenant_id` (và tập quyền/role scope của người dùng)** vào khóa cache (`hash(tenant_id + auth_scope + query + step + start + end)`), đồng thời xóa sạch toàn bộ dữ liệu đang lưu trong Redis/proxy cache hiện tại và gắn HTTP header `Vary: Authorization, X-Scope-OrgID` / `Cache-Control: private` cho phản hồi đi ra; bổ sung unit/integration test hai tenant chạy cùng một câu PromQL liên tiếp để xác minh không bị cache poisoning chéo tenant. Lý do là các câu PromQL phổ biến (như `up` hay `sum(rate(http_requests_total[5m]))`) giống hệt nhau giữa mọi khách hàng."
+        knowledge: "Trong các hệ thống cache đa tenant, bỏ sót **`tenant_id` (và `security_context`)** khỏi **Cache Key** tạo ra lỗ hổng rò rỉ dữ liệu chéo tenant nghiêm trọng (Cross-Tenant Cache Leak) vì nhiều khách hàng chạy cùng biểu thức truy vấn giống hệt nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một dịch vụ hỗ trợ khách hàng sử dụng service account để truy vấn trace thay người dùng; không có cách truy vết yêu cầu truy cập tới nhân viên đã thực hiện thao tác."
+        resolve: "Áp dụng cơ chế **User Context Propagation / OAuth2 Token Exchange (RFC 8693 On-Behalf-Of)** thay cho việc dịch vụ hỗ trợ tự gọi kho trace chỉ với danh tính máy dùng chung: khi nhân viên CSKH tra cứu một giao dịch từ cổng hỗ trợ, cổng hỗ trợ truyền tiếp danh tính nhân viên đó (qua JWT OBO token chứa cả `act` là service account lẫn `sub` là nhân viên hỗ trợ, hoặc tối thiểu bắt buộc truyền kèm `X-End-User-ID` và `X-Ticket-ID` đã xác thực qua mTLS tin cậy giữa cổng hỗ trợ và kho trace) để kho trace vừa kiểm tra quyền của nhân viên vừa ghi đủ danh tính người thật vào Audit Log. Lý do là service account trung gian che khuất hoàn toàn người dùng cuối thực sự khởi phát yêu cầu."
+        knowledge: "Khi dịch vụ trung gian truy vấn dữ liệu thay mặt con người (impersonation / delegation), cần dùng chuẩn **Token Exchange (`sub` + `act` claim)** hoặc truyền ngữ cảnh người dùng tin cậy để vừa thực thi đúng quyền cá nhân vừa bảo toàn Audit Log tới tận nhân viên thực hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Hệ thống dùng cơ chế xác thực Basic Auth cho API traces cũ, trong khi dashboard đã dùng OIDC; nhóm chưa xác định cách quản lý vòng đời thông tin đăng nhập giữa hai con đường truy cập."
+        resolve: "Lên lộ trình loại bỏ hoàn toàn **Basic Auth tĩnh** trên API traces cũ và hợp nhất toàn bộ các đường truy cập về **OIDC / OAuth2 Bearer Token** (thông qua API Gateway đứng trước làm lớp chuyển đổi/thống nhất xác thực trong giai đoạn chuyển tiếp); trong thời gian ngắn trước khi tắt hẳn Basic Auth, chuyển mật khẩu Basic Auth sang quản lý tập trung qua Vault với chính sách xoay vòng ngắn hạn, tách riêng danh tính theo từng client, giới hạn chặt bằng IP allowlist và theo dõi metric đếm lượt sử dụng Basic Auth để cắt bỏ ngay khi không còn client cũ gọi tới. Lý do là duy trì hai cơ chế xác thực song song làm phát sinh điểm yếu ở đường Basic Auth thiếu MFA và khó thu hồi khi nhân sự nghỉ việc."
+        knowledge: "Tồn tại song song xác thực tĩnh cũ (Basic Auth) bên cạnh hệ thống hiện đại (OIDC) tạo ra mắt xích yếu nhất cho kẻ tấn công nhắm vào; chiến lược chuẩn là **hợp nhất điểm xác thực qua OIDC/OAuth2 Gateway** và giám sát cắt bỏ hoàn toàn đường cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một API backend hỗ trợ điều tra chỉ cần đọc logs theo service, nhưng credential của API còn quyền sửa index template; một lần triển khai lỗi làm thay đổi mapping của dữ liệu thu thập mới."
+        resolve: "Thu hồi ngay quyền `manage_index_templates`, `manage_ilm` và mọi quyền ghi/admin khỏi credential của API backend điều tra; chỉ giữ duy nhất quyền **chỉ đọc (`read`, `view_index_metadata`)** trên danh sách các index cho phép của API đó, đồng thời tách hoàn toàn quyền quản lý **Index Template / Schema Mapping** sang duy nhất pipeline Terraform/GitOps bảo vệ bởi code review để ngăn bất kỳ dịch vụ ứng dụng hay API điều tra nào vô tình sửa đổi cấu trúc lưu trữ lúc chạy. Lý do là cấp quyền quản trị schema cho một API chỉ dùng để đọc khiến lỗi code triển khai phá vỡ luôn luồng ingest mới."
+        knowledge: "Tách biệt **Read/Query Credentials** khỏi **Schema/Cluster Administration Credentials** là quy tắc cốt lõi: API tra cứu chỉ cần quyền đọc dữ liệu, tuyệt đối không được phép mang quyền thay đổi index template hay cấu trúc lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Grafana được truy cập qua reverse proxy thêm header định danh người dùng; một đường mạng cho phép gọi thẳng vào Grafana và tự gửi header, khiến danh tính truy cập không còn đáng tin cậy."
+        resolve: "Khóa triệt để lỗ hổng **Auth Proxy Header Spoofing** theo hai lớp đồng thời: (1) ở tầng mạng/Kubernetes, thiết lập **`NetworkPolicy` / Firewall / Bind loopback** sao cho chỉ duy nhất Reverse Proxy tin cậy mới được phép kết nối vào cổng của Grafana (chặn mọi truy cập trực tiếp từ pod khác hoặc mạng nội bộ vào Grafana); (2) ở cấu hình `grafana.ini` (`[auth.proxy]`), chỉ bật khi đã cấu hình **`whitelist` IP chính xác của reverse proxy** (hoặc dùng **mTLS giữa Proxy và Grafana** kèm proxy strip/xóa mọi header `X-WEBAUTH-USER` đến từ phía client trước khi tự chèn giá trị đã xác thực). Lý do là nếu ai cũng gọi thẳng được cổng Grafana và tự gán header `X-WEBAUTH-USER: admin` thì cơ chế auth proxy sụp đổ hoàn toàn."
+        knowledge: "Xác thực qua Auth Proxy Header (`X-WEBAUTH-USER`) chỉ an toàn khi bảo đảm **3 điều kiện đồng thời**: (1) proxy ngoài xóa header giả từ client, (2) khóa mạng/mTLS không cho gọi thẳng vào backend bỏ qua proxy, và (3) backend cấu hình `whitelist` chỉ tin cậy đúng IP của proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội bật xác thực mTLS giữa dashboard và truy vấn backend nhưng dùng cùng một certificate cho tất cả ứng dụng nội bộ; log truy cập backend không phân biệt được ứng dụng nào đã đọc dữ liệu."
+        resolve: "Cấp **chứng chỉ mTLS riêng biệt cho từng dịch vụ/ứng dụng nội bộ** thay vì chia sẻ một client certificate chung (mỗi chứng chỉ có CN/SAN định danh duy nhất như `spiffe://.../sa/grafana-query`, `spiffe://.../sa/slo-reporter`, `spiffe://.../sa/alert-evaluator`), và cấu hình backend trích xuất trường **SAN/CN từ chứng chỉ client mTLS** đưa trực tiếp vào cả quy tắc phân quyền lẫn trường `client_identity` trong **Access Audit Log**. Lý do là dùng chung một chứng chỉ làm cho log truy cập của backend gom tất cả ứng dụng thành một chủ thể vô danh giống hệt nhau."
+        knowledge: "mTLS chỉ phát huy đầy đủ giá trị kiểm toán và phân quyền tối thiểu khi mỗi dịch vụ client sở hữu **chứng chỉ định danh riêng (Unique SAN per Workload)** và backend ghi nhận định danh chứng chỉ đó vào Access Log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một chương trình tạo báo cáo tự động dùng token dịch vụ có hạn sử dụng một ngày nhưng chỉ chạy mỗi tháng; lần thực thi tiếp theo không lấy được số liệu và bộ phận quản trị nghĩ dữ liệu đã mất."
+        resolve: "Thay thế token tĩnh cấp sẵn có TTL 24 giờ bằng luồng **xác thực động mỗi khi khởi chạy (Runtime Token Acquisition)**: khi cronjob hàng tháng bắt đầu chạy, chương trình tự dùng **Workload Identity / OAuth2 Client Credentials flow hoặc Kubernetes projected ServiceAccount token** để xin một access token mới (có TTL ngắn 15–60 phút) từ IdP/Vault ngay tại thời điểm thực thi rồi gọi API truy vấn; đồng thời bổ sung giám sát lỗi HTTP `401/403` của cronjob báo cáo để phân biệt lỗi hết hạn token với lỗi mất dữ liệu nguồn. Lý do là token TTL 1 ngày hết hạn sau 24 giờ trong khi job 30 ngày mới chạy một lần."
+        knowledge: "Token truy cập ngắn hạn (short-lived token) đòi hỏi client hoặc wrapper (như Vault Agent / OAuth2 client) **tự xin cấp lại token mới ngay lúc bắt đầu phiên chạy**, không bao giờ lưu cố định một token có TTL ngắn hơn chu kỳ chạy của cronjob."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Trong một môi trường air-gapped, dịch vụ xác minh JWT cần tải khóa công khai từ hệ thống danh tính bên ngoài; khi mạng không khả dụng, API truy vấn telemetry từ chối cả những request còn hợp lệ."
+        resolve: "Cấu hình hệ thống xác minh JWT phù hợp kiến trúc cô lập (**Air-Gapped / Resilient JWKS**): (1) triển khai cụm **IdP nội bộ hoặc JWKS Mirror/Cache** nằm ngay bên trong vùng air-gapped thay vì phụ thuộc kết nối ra Internet; (2) cấu hình bộ xác minh JWT của API truy vấn sử dụng **bộ nhớ đệm khóa công khai JWKS cục bộ kèm stale-while-revalidate** (chấp nhận tiếp tục dùng bộ khóa JWKS đã cache trong thời gian quy định khi endpoint JWKS tạm thời gián đoạn, chỉ làm mới khi gặp `kid` mới hoặc theo chu kỳ nền, đồng thời vẫn kiểm tra nghiêm ngặt chữ ký và `exp`). Lý do là gọi HTTP đồng bộ ra ngoài lấy JWKS ở mỗi request vừa chậm vừa tạo điểm chết phụ thuộc mạng."
+        knowledge: "Xác minh JWT ngoại tuyến trong môi trường **Air-Gapped** cần sử dụng **JWKS caching nội bộ có cơ chế phục hồi (background refresh + stale-cache tolerance cho khóa hợp lệ)** hoặc triển khai dịch vụ danh tính/mirror ngay trong vùng mạng cô lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một tenant được phép xem metric tổng quan nhưng không được phép xem trace chứa URL có tham số cá nhân; cùng một account vẫn có thể mở exemplars dẫn thẳng tới trace chi tiết."
+        resolve: "Thực thi kiểm soát truy cập nhất quán trên cả **lớp Exemplars và Backend Traces**: (1) tại kho traces (Tempo/Jaeger) và API chi tiết trace, từ chối `403 Forbidden` khi tài khoản chỉ có role `metrics-only` click vào `traceID` từ Exemplar; (2) cấu hình proxy metrics **lọc bỏ hoàn toàn trường `exemplars` (hoặc vô hiệu hóa Data Links sang traces)** đối với nhóm quyền không mang scope `traces:read`; (3) ở nguồn phát ứng dụng/Collector, loại bỏ tham số truy vấn nhạy cảm (PII) khỏi thuộc tính `http.url`/`url.query` trên các span trước khi lưu trace. Lý do là Exemplars bắc cầu trực tiếp từ điểm dữ liệu metric sang ID của trace chi tiết."
+        knowledge: "**Metrics Exemplars** chứa `trace_id` liên kết trực tiếp từ biểu đồ metric sang bản ghi trace chi tiết; do đó việc chặn xem trace phải được thực thi ở cả API kho trace lẫn lược bỏ liên kết exemplar/scrub PII trong span attributes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Đội xây dashboard từ query có tham số service lấy trực tiếp từ URL; người dùng đổi giá trị thành service nhạy cảm và nhận dữ liệu dù giao diện không cho chọn service đó."
+        resolve: "Cấm hoàn toàn việc tin cậy giá trị tham số biến template `$service` từ URL query string làm cơ chế giới hạn quyền: di chuyển kiểm tra quyền theo danh sách dịch vụ (`service IN user.authorized_services`) xuống **tầng Backend Query Proxy / Data Source RBAC** sao cho mọi câu truy vấn (kể cả khi người dùng sửa tay URL `&var-service=payroll-core` hoặc gọi API `/api/ds/query` trực tiếp) đều bị backend đối chiếu với danh sách dịch vụ được phép của tài khoản và trả về `403` hoặc tập rỗng nếu vượt quyền. Lý do là biến template dashboard và dropdown UI chỉ mang tính hỗ trợ lọc hiển thị, hoàn toàn không chặn được việc sửa tham số URL."
+        knowledge: "Tham số URL và biến template của dashboard là **dữ liệu đầu vào do client kiểm soát (tamperable input)**; phân quyền theo `service` bắt buộc phải thực thi bằng cách **đối chiếu trên server/proxy với tập dịch vụ hợp lệ của người dùng**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Một nguồn metrics lưu label user_email từ bản phát hành cũ; vai trò viewer bị giới hạn quyền xem logs nhưng vẫn có thể đọc email thông qua API labels của metrics."
+        resolve: "Xử lý triệt để cả dữ liệu mới và dữ liệu lịch sử tồn đọng chứa PII trong TSDB metrics: (1) cấu hình Collector `metricstransform` / Prometheus `metric_relabel_configs` (`action: labeldrop`, regex `user_email|email|phone`) để **chặn đứng nhãn PII từ đường nạp** trước khi ghi vào kho metrics, đồng thời sửa ứng dụng loại bỏ nhãn PII khỏi metric code; (2) chạy tác vụ **xóa series lịch sử chứa nhãn `user_email`** bằng Admin TSDB Delete Series API + tombstones compaction (hoặc ẩn/chặn API `/api/v1/label/user_email/values` ở proxy cho đến khi dữ liệu cũ hết retention). Lý do là không chỉ gây nổ cardinality mà nhãn PII còn phơi bày trực tiếp qua API metadata nhãn của Prometheus/Mimir."
+        knowledge: "Dữ liệu PII (như `user_email`) lọt vào **metric labels** không chỉ phá hủy hiệu năng TSDB do bùng nổ cardinality mà còn tạo kênh rò rỉ dữ liệu qua endpoint `/api/v1/labels` và `/api/v1/series`, đòi hỏi phải drop ngay tại relabel/collector và dọn sạch series lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Kho traces có span attributes chứa customer_id và payload lỗi; quyền tìm kiếm service được cấp rộng khiến người dùng có thể truy vấn thông tin không liên quan tới công việc."
+        resolve: "Kết hợp hai lớp bảo vệ cho hệ thống distributed tracing: (1) ở tầng **Collector trước khi lưu (`attributes` / `redaction` processor)**, cấu hình danh sách trắng các thuộc tính span được phép lưu và **che lọc hoặc băm HMAC/loại bỏ payload lỗi nhạy cảm và `customer_id`** nếu không thiết yếu cho chẩn đoán kỹ thuật; (2) ở tầng **truy cập kho traces**, thu hẹp quyền RBAC/ABAC theo đúng phạm vi `team` / `service` sở hữu và tách riêng vai trò được xem thuộc tính nhạy cảm nếu cần cho điều tra chuyên sâu. Lý do là một span đầu vào từ gateway có thể chứa thuộc tính nhạy cảm hiển thị cho mọi nhóm đọc trace."
+        knowledge: "Bảo vệ dữ liệu trong distributed tracing gồm 2 trụ cột: **Scrub/Redact span attributes nhạy cảm tại Collector** trước khi lưu trữ và **giới hạn quyền tìm kiếm trace theo đúng phạm vi sở hữu dịch vụ/tenant**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Một hệ thống logging che email khi hiển thị trong dashboard, nhưng API export dữ liệu gốc không áp cùng chính sách ẩn trường; nhân viên có quyền tải CSV đọc được thông tin cá nhân."
+        resolve: "Áp đặt cơ chế **Redaction & Field-Level Security (FLS) tại tầng nguồn dữ liệu/backend API** thay vì định dạng che chữ ở giao diện hiển thị: cấu hình chính sách FLS ngay trên kho log (hoặc API Gateway trả dữ liệu cho cả UI xem trực tiếp lẫn endpoint `/export` CSV/JSON), bảo đảm mọi trường PII được mask/loại bỏ ngay khi truy xuất bản ghi hoặc tốt hơn là **che sạch PII ngay tại Collector trước lúc lưu**; đồng thời hạn chế hoặc tắt quyền `export` hàng loạt cho vai trò xem thông thường và ghi Audit Log cho mọi lượt export. Lý do là chỉ che ở lớp frontend widget giúp người dùng tải file export thô lấy nguyên dữ liệu gốc."
+        knowledge: "Chính sách che giấu dữ liệu nhạy cảm (**PII Masking/FLS**) phải được thực thi thống nhất ở tầng **Collector ingest hoặc Backend Data Engine**, bảo đảm cả giao diện UI, API JSON lẫn chức năng Export CSV đều nhận cùng một dữ liệu đã che lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Đội bảo mật cấm lưu token trong logs nhưng trong Collector chỉ kiểm tra trường Authorization ở cấp cao; token xuất hiện trong message dạng text và được ghi nguyên vào kho tập trung."
+        resolve: "Nâng cấp cơ chế lọc bí mật trên Collector từ kiểm tra tên khóa cấp một sang **Content-Based Deep Redaction**: cấu hình `redaction` / `transform` processor của OpenTelemetry Collector (hoặc regex filter ở Fluent Bit/Vector) để quét đệ quy **mọi cấp trường JSON lẫn nội dung văn bản tự do `body`/`message`/`stack_trace`** bằng biểu thức regex nhận diện mẫu token (`Bearer\\s+[A-Za-z0-9\\-._~+/]+=*`, JWT `eyJ...`, API key prefix `sk_live_`, `ghp_`, `AKIA...`), kết hợp sửa mã nguồn ứng dụng không ghi chuỗi header hay URL query thô vào log và kiểm thử định kỳ bằng test case mẫu trong CI. Lý do là thư viện HTTP client/SDK thường dump token vào chuỗi thông báo ngoại lệ tự do."
+        knowledge: "Lọc theo tên trường cấp cao (`allow/block key`) dễ bị bỏ lọt khi bí mật nằm lồng trong JSON sâu hoặc nhúng trong văn bản `message`/`stack_trace`; cần kết hợp **quét đệ quy mọi cấp** và **regex nhận diện mẫu bí mật (pattern-based scrubbing)**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        situation: "Một công cụ profiling lưu tên file và đường dẫn mã nguồn nhạy cảm; phân quyền truy cập profiler được dùng chung với quyền xem CPU metric và nhiều nhóm thấy thông tin không cần thiết."
+        resolve: "Tách biệt **quyền truy cập Continuous Profiling (Flame Graphs / Heap Profiles)** ra khỏi quyền `metrics:read` cơ bản: tạo vai trò và chính sách phân quyền riêng (ví dụ `profiling:read` chỉ cấp cho các nhóm kỹ sư phát triển/SRE sở hữu đúng `service` đó theo phạm vi namespace/service), bật làm sạch/ẩn các biến môi trường hay chuỗi tham số nhạy cảm trong cấu hình profiler agent và giữ việc xem tổng quan CPU/Memory ở Grafana Metrics dùng chung. Lý do là Flame Graph và Heap Profile tiết lộ tên hàm nội bộ, đường dẫn file, cấu trúc thuật toán nghiệp vụ và có thể cả giá trị đối tượng trên heap."
+        knowledge: "Dữ liệu **Continuous Profiling** mang độ nhạy cảm cao hơn nhiều so với CPU/RAM metrics vì tiết lộ cấu trúc mã nguồn, tên hàm nghiệp vụ và ngữ cảnh thực thi chi tiết; cần tách quyền truy cập profiler riêng theo phạm vi sở hữu dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        situation: "Một đơn vị giữ log audit hoạt động người dùng dài hơn application logs, nhưng cả hai cùng vào một index và cùng chính sách xóa; người quản trị không thể áp retention theo phân loại bảo mật."
+        resolve: "Tách biệt hoàn toàn luồng lưu trữ giữa **Audit Logs** và **Application Logs** dựa trên phân loại bảo mật (`event.category` / pipeline routing): định tuyến Audit Logs tại Collector sang một **index/bucket riêng biệt** (ví dụ `audit-events-*` trên kho WORM/immutable có mã hóa KMS riêng) áp dụng chính sách vòng đời ILM dài hạn (ví dụ 1–7 năm) và phân quyền đọc hẹp chỉ cho đội Bảo mật/Kiểm toán, trong khi giữ `app-logs-*` ở index ngắn hạn (14–30 ngày) phục vụ vận hành. Lý do là không thể cấu hình hai thời hạn xóa khác nhau hay hai chính sách phân quyền đối nghịch trên cùng một index có chung TTL."
+        knowledge: "Định tuyến theo phân loại dữ liệu (**Classification-Based Routing**) đòi hỏi tách riêng `Audit Logs` (yêu cầu lưu lâu, bất biến WORM, quyền đọc cực hẹp) khỏi `Application Logs` (lưu ngắn ngày, phục vụ debug vận hành) ngay từ tầng Collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        situation: "Nhóm đặt quy tắc giới hạn quyền ở dashboard, nhưng dữ liệu log chưa được đánh dấu mức độ nhạy cảm; API không phân biệt bản ghi vận hành thông thường và bản ghi chứa dữ liệu được bảo vệ."
+        resolve: "Xây dựng **hợp đồng phân loại dữ liệu bắt buộc (`Data Classification Schema`)** ngay trong pipeline thu thập: gắn trường phân loại chuẩn như **`data.sensitivity` (`public`, `internal`, `confidential`, `restricted`)** và **`data.domain` (`security`, `payment`, `diagnostic`)** tại ứng dụng hoặc bằng quy tắc phân loại xác định tại Collector dựa trên nguồn/event type (và gán mặc định an toàn nếu chưa phân loại), sau đó cấu hình DLS/Policy Engine ở API truy vấn và kho lưu trữ lọc bắt buộc theo cấp độ nhạy cảm tương ứng với vai trò người dùng. Lý do là chính sách ABAC ở API không thể bảo vệ dữ liệu nếu bản thân bản ghi log thiếu nhãn phân loại tin cậy."
+        knowledge: "Phân quyền dựa trên thuộc tính (ABAC) và bảo vệ dữ liệu nhạy cảm chỉ khả thi khi bản ghi telemetry được gắn **siêu dữ liệu phân loại bảo mật (`sensitivity`, `domain`) tin cậy** ngay trong pipeline trước lúc lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        situation: "Đội xây ABAC dựa trên nhãn sensitivity và owner_team nhưng nhiều sự kiện từ dịch vụ cũ không có hai nhãn này; các policy engine khác nhau cho phép hoặc chặn dữ liệu thiếu thuộc tính theo cách không thống nhất."
+        resolve: "Thống nhất quy tắc **Default-Deny cho dữ liệu thiếu thuộc tính ABAC (Fail-Closed Missing-Attribute Rule)** trên mọi Policy Engine (OPA/Cedar/DLS) để dữ liệu chưa phân loại không bao giờ bị lộ cho người dùng thường (chỉ vai trò quản trị phân loại mới thấy để xử lý); đồng thời bổ sung lớp **Normalization/Defaulting ở Collector Gateway** gán nhãn `owner_team` và `sensitivity` tin cậy cho các dịch vụ cũ dựa trên bảng tra cứu nguồn hạ tầng (`k8sattributes` namespace/workload registry) trước khi lưu trữ. Lý do là hành vi cho phép ngầm khi thuộc tính vắng mặt giữa các engine tạo ra lỗ hổng bất nhất trên những dịch vụ legacy."
+        knowledge: "Chính sách ABAC bắt buộc phải tuân thủ **Fail-Closed khi thiếu thuộc tính phân loại** (thiếu `owner_team` hoặc `sensitivity` -> mặc định từ chối truy cập với người dùng thường) và kết hợp Collector enrichment để gắn bù nhãn cho nguồn legacy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Policy-as-Code, GitOps và Đồng bộ Chính sách phân quyền"
+    cases:
+      - index: 0
+        situation: "Một policy-as-code cho Collector chỉ cho phép gửi logs đến một số endpoint, nhưng pipeline khai báo exporter mới bằng tên khác vẫn vượt qua kiểm tra cấu hình hiện có."
+        resolve: "Chuyển từ kiểm tra dựa trên **tên khóa định danh exporter** sang kiểm tra **thuộc tính đích thực tế (`endpoint`/`url`/`brokers`/`index` và loại exporter)** trong Rego/Conftest/Kyverno policy-as-code, kết hợp quy tắc **Default-Deny allowlist**: mọi exporter trong cấu hình `service.pipelines.*.exporters` và `exporters` đều phải có `endpoint` khớp danh sách miền đích đã phê duyệt (bất kể đặt tên alias là `otlp/custom_2`), đồng thời kết hợp **Egress NetworkPolicy** ở tầng mạng chặn kết nối ra ngoài tập endpoint cho phép. Lý do là tên exporter trong OpenTelemetry Collector YAML (`otlp/backup`) chỉ là nhãn tùy đặt nên quy tắc kiểm tra theo tên luôn bị vượt qua bằng việc đổi tên alias."
+        knowledge: "Trong Policy-as-Code cho telemetry config, không bao giờ kiểm tra theo tên định danh (identifier name) vốn dễ đặt alias tùy ý; phải viết rule Rego/OPA phân tích sâu thuộc tính thực thi (`endpoint`, `url`, `tls`) kèm nguyên tắc Allowlist mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm quản lý phân quyền observability bằng Terraform nhưng một quản trị viên sửa role trực tiếp trên giao diện; lần chạy GitOps sau ghi đè quyền và sự cố trực ca tái diễn."
+        resolve: "Thực thi kỷ luật **GitOps Single Source of Truth**: tắt quyền sửa role/mapping thủ công trên giao diện web (ClickOps) đối với mọi tài nguyên do Terraform quản lý (hoặc bật chế độ provisioning read-only trên UI như Grafana Provisioning), bật kiểm tra **Drift Detection** chạy tự động định kỳ (`terraform plan` cảnh báo tức thì khi phát hiện cấu hình thực tế lệch với trạng thái Git), và đào tạo quy trình mọi thay đổi khẩn cấp đều phải tạo PR kèm chính sách auto-merge hoặc hotfix trực tiếp trên repository Terraform. Lý do là sửa tay trên UI tạo trôi cấu hình (configuration drift) khiến lần apply GitOps kế tiếp âm thầm đảo ngược sửa đổi tạm."
+        knowledge: "Quản lý phân quyền bằng **Infrastructure-as-Code (Terraform/GitOps)** không cho phép chỉnh sửa thủ công song song trên UI (**ClickOps**); mọi thay đổi quyền phải đi qua Git để tránh configuration drift và hồi quy quyền khi pipeline tái chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pull request thay đổi policy-as-code để cho nhóm vận hành xem traces production; CI chỉ kiểm tra cú pháp YAML, không mô phỏng trường hợp người dùng khác team truy vấn dữ liệu nhạy cảm."
+        resolve: "Bổ sung bộ **Automated Policy Unit & Regression Tests** bắt buộc chạy trong CI (như `opa test` với bảng ma trận test cases `allow` và `deny` cho từng tổ hợp `(role, team, tenant, sensitivity, action)`): không chỉ kiểm tra hợp lệ cú pháp YAML/Rego mà phải chạy các bài **negative test cases** mô phỏng rõ trường hợp một kỹ sư team A cố truy vấn trace của team B hoặc span mang nhãn nhạy cảm sau khi áp dụng thay đổi PR, đồng thời chặn merge nếu thiếu test cho rule mới. Lý do là kiểm tra cú pháp không phát hiện được lỗi logic làm nới lỏng phạm vi bảo mật của policy."
+        knowledge: "Kiểm thử Policy-as-Code đòi hỏi kiểm chứng **hành vi ngữ nghĩa (Positive & Negative Policy Tests)** thông qua `opa test`/Cedar validator mô phỏng truy cập đa team/đa tenant chứ không chỉ kiểm tra cú pháp (syntax linting)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội cấp quyền rộng hơn cho một service qua chính sách Rego của OPA để xử lý sự cố tạm thời; sau khi incident kết thúc, thay đổi vẫn nằm trong repository vì không có thời hạn hiệu lực."
+        resolve: "Thiết kế hỗ trợ **Time-Bounded Exceptions ngay trong chính sách Rego/GitOps** và kiểm tra tự động trong CI: yêu cầu mọi ngoại lệ tạm thời thêm vào policy phải nằm ở tệp/mục `temporary_exceptions` có trường bắt buộc **`expires_at` (RFC 3339 timestamp)** và **`incident_ticket`**, sao cho engine OPA tự động từ chối quy tắc ngoại lệ ngay khi `time.now_ns() > time.parse_rfc3339_ns(exc.expires_at)`, kết hợp job CI/bot hàng ngày tự mở PR dọn dẹp hoặc cảnh báo ngoại lệ quá hạn. Lý do là ngoại lệ khẩn cấp không gắn mốc tự hết hạn về mặt kỹ thuật sẽ trở thành lỗ hổng thường trực trong repository."
+        knowledge: "Ngoại lệ chính sách tạm thời trong Policy-as-Code phải được mã hóa kèm **hạn hết hiệu lực tự động (`expires_at` enforcement trong Rego)** và mã incident để tự vô hiệu hóa ngay khi qua cửa sổ xử lý sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một chính sách Cedar hoặc Rego lọc tenant theo user.claims.tenant_id nhưng token của vài tài khoản cũ không mang claim này; kết quả phân quyền không đồng nhất giữa dashboard và API."
+        resolve: "Chuẩn hóa hợp đồng Claims tại nguồn cấp danh tính (IdP Token Enrichment) kết hợp thực thi kiểm tra **Fail-Closed đồng bộ trên cả Dashboard lẫn API**: sửa IdP/OIDC mapper để đảm bảo 100% tài khoản hợp lệ đều được cấp `tenant_id` claim nhất quán (hoặc ánh xạ từ `user_id`/group chuẩn trên server nếu là tài khoản máy hợp lệ), và trong chính sách Cedar/OPA viết rõ điều kiện bắt buộc `has(user.claims.tenant_id) && user.claims.tenant_id != \"\"` — nếu thiếu claim thì **từ chối `Deny` dứt khoát tại cả hai nơi** thay vì để một nơi cho qua ngầm. Lý do là thiếu claim bắt buộc khiến các hệ thống dùng ngôn ngữ policy khác nhau suy diễn mặc định khác nhau."
+        knowledge: "Tính nhất quán của phân quyền đa lớp phụ thuộc vào **Token Claims Contract** chuẩn hóa từ IdP và quy tắc **Fail-Closed khi vắng claim** đồng nhất tại mọi điểm thực thi (PEP)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Chính sách đặt mặc định cho phép khi dịch vụ PDP không phản hồi; trong outage hệ thống phân quyền, API truy vấn dữ liệu vận hành tiếp tục phục vụ mà không xác nhận quyền."
+        resolve: "Chuyển cấu hình Policy Enforcement Point (Envoy/API Gateway/AuthZ middleware) sang chế độ **Fail-Closed (`failure_mode_allow: false`)** cho mọi API truy vấn và ghi dữ liệu observability nhạy cảm; để đảm bảo tính sẵn sàng cao mà không phải đánh đổi bằng fail-open, triển khai **Policy Decision Point (OPA/Cedar) chạy dạng sidecar cục bộ hoặc cụm HA đa node trong chính cluster** với bundle đồng bộ sẵn trong bộ nhớ RAM (nhờ đó PDP xử lý nội bộ cực nhanh không phụ thuộc mạng ngoài và không sập toàn cục). Lý do là đặt fail-open biến một đợt nghẽn mạng hay lỗi OOM của PDP thành lỗ hổng mở cửa tự do toàn bộ kho dữ liệu."
+        knowledge: "Kiến trúc phân quyền an toàn luôn áp dụng **Fail-Closed (`failure_mode_allow: false`)** ở PEP, đồng thời đạt độ sẵn sàng cao bằng cách **chạy PDP (OPA sidecar / local cache)** ngay cạnh ứng dụng thay vì đánh đổi bằng fail-open."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm đổi chính sách từ allowlist sang denylist để dễ vận hành; một vai trò mới không nằm trong danh sách cấm có thể đọc toàn bộ traces sản xuất."
+        resolve: "Khôi phục lại mô hình **Default-Deny Allowlist** ở gốc chính sách Rego/RBAC (`default allow := false`): mọi vai trò mới tạo mặc định **không có bất kỳ quyền đọc/ghi nào** cho tới khi được cấp quyền tường minh tới từng `service`/`tenant`/`environment` thông qua PR được phê duyệt; rà soát thu hồi quyền thừa của vai trò mới vừa phát sinh và thêm invariant test trong CI đảm bảo một vai trò lạ ngẫu nhiên (`role=\"unknown_new_role\"`) luôn nhận quyết định `allow == false`. Lý do là mô hình denylist mặc định cho phép toàn bộ hệ thống cho bất kỳ vai trò mới nào chưa kịp thêm vào danh sách cấm."
+        knowledge: "Mọi hệ thống kiểm soát truy cập bảo mật đều phải xây trên nền tảng **Default-Deny (Allowlist)**: chỉ cho phép rõ ràng những gì đã liệt kê; mô hình **Denylist** luôn thất bại trước các vai trò, endpoint hoặc tài nguyên mới phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội dùng regex trong policy-as-code để cho phép namespace dev-* nhưng biểu thức khớp cả một namespace production đặt tên tương tự; quyền đọc log rộng hơn chủ đích."
+        resolve: "Sửa lại các biểu thức khớp chuỗi trong policy-as-code theo nguyên tắc **neo ranh giới chặt và ưu tiên khớp chính xác/thuộc tính có cấu trúc**: dùng biểu thức neo đầu-cuối rõ ràng (`^dev-[a-z0-9-]+$`) hoặc **tốt hơn là dựa vào nhãn môi trường xác thực của Namespace object** (`namespace.labels[\"env\"] == \"dev\"`) chứ không suy đoán môi trường từ tên chuỗi chứa tiền tố/chuỗi con `dev-` (như `dev-portal-prod`), đồng thời bổ sung test case kiểm tra các tên gây nhiễu (`dev-portal-prod`, `my-dev-app`) trong bộ test Rego CI. Lý do là regex thiếu neo `^...$` hoặc quy ước đặt tên tự do làm `dev-` khớp nhầm vào workload production."
+        knowledge: "Dùng biểu thức regex thiếu neo ranh giới (`^`, `$`) hoặc phân quyền dựa trên quy ước tên chuỗi dễ dẫn tới khớp nhầm tài nguyên nhạy cảm; nên ưu tiên **khớp chính xác, danh sách enum hoặc thuộc tính `env` chuẩn hóa có kiểm thử đối chứng**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Trong một đợt nâng cấp, dashboard áp phiên bản policy mới còn proxy API đang dùng bản cũ; cùng người dùng có thể xem panel nhưng truy vấn API trực tiếp bị từ chối hoặc ngược lại."
+        resolve: "Hợp nhất nguồn phân phối chính sách (**Centralized Policy Bundle Server** có gắn `policy_version` đồng bộ cho mọi điểm thực thi PEP) hoặc tối ưu kiến trúc để **mọi truy vấn từ cả Dashboard lẫn API trực tiếp đều đi qua cùng một Authorization Proxy / PDP thống nhất**; bổ sung giám sát metric **`policy_bundle_version` / `policy_revision` trên từng PEP/PDP** để phát hiện tức thì khi các thành phần chạy lệch phiên bản policy sau triển khai và thực hiện rolling rollout nguyên tử cho cả bộ chính sách. Lý do là duy trì hai bản sao chính sách tách rời giữa frontend dashboard và API gateway dễ gây bất đồng bộ phiên bản khi nâng cấp."
+        knowledge: "Tránh lệch hành vi phân quyền giữa UI và API bằng cách áp dụng **Single Policy Bundle Distribution** (theo dõi chung `policy_bundle_version`) và đảm bảo cả dashboard lẫn truy vấn trực tiếp đều qua một lớp thực thi/PDP nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một tổ chức có nhiều cluster và đồng bộ policy bằng GitOps; một cluster mất kết nối kho cấu hình và tiếp tục dùng quyền cũ sau khi một nhân viên đã bị thu hồi."
+        resolve: "Thiết lập cơ chế **Tách biệt Xác thực Danh tính Tức thời với Đồng bộ Chính sách GitOps** kèm giám sát độ tươi của policy (**Policy Freshness SLA**): (1) việc thu hồi danh tính nhân viên khi nghỉ việc phải khóa ngay ở tầng **IdP/SSO + thu hồi token/session** (nhờ đó ngay cả cluster mất đồng bộ GitOps cũng từ chối token của người dùng đó ở lớp AuthN); (2) giám sát chặt trạng thái **ArgoCD/Flux Sync & OPA Bundle `last_successful_activation_timestamp`** trên tất cả các cụm để cảnh báo tức thì nếu một cụm mất đồng bộ cấu hình vượt quá 15 phút; (3) thiết lập hạn dùng tối đa cho bundle cache ngoại tuyến. Lý do là phụ thuộc mỗi GitOps để thu hồi quyền từng cá nhân sẽ có độ trễ lớn khi cụm mất kết nối."
+        knowledge: "Thu hồi quyền cá nhân phải thực hiện ở tầng **IdP/Token Revocation** để có hiệu lực tức thì đa cụm; đồng thời tầng **GitOps / OPA Bundle Sync** phải có giám sát độ trễ đồng bộ và cảnh báo `OutOfSync` trên mọi cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Nhóm viết kiểm thử chính sách với vài người dùng mẫu nhưng không bao phủ người dùng thuộc nhiều team và tenant; một quy tắc ưu tiên matcher mở rộng quyền ngoài trường hợp dự kiến."
+        resolve: "Mở rộng bộ kiểm thử Rego/Policy-as-Code bao gồm các **kịch bản phức hợp đa chiều (Multi-Team / Multi-Tenant Combinatorial Matrix Tests)**: kiểm tra kỹ trường hợp một kỹ sư vừa là thành viên `Team A` (chỉ được xem `Tenant X` ở `prod`) vừa tham gia dự án ở `Team B` (`staging` của `Tenant Y`) để bảo đảm điều kiện lọc không thực hiện phép tích Đề-các sai lệch (ví dụ gán nhầm quyền `prod` của `Team A` sang `Tenant Y` của `Team B` — lỗi **privilege cross-product**); mô hình hóa cấu trúc quyền thành các cặp ràng buộc `(tenant, environment, service, role)` gắn chặt nhau thay vì tập hợp phẳng rời rạc. Lý do là tách riêng mảng `allowed_teams` và `allowed_tenants` độc lập làm matcher nối chéo tạo ra quyền không hề tồn tại."
+        knowledge: "Lỗi phân quyền đa thuộc tính (**Authorization Cross-Product Bug**) xảy ra khi tách rời danh sách `tenants` và `roles`/`environments` của người dùng thay vì ràng buộc theo từng bộ quyền gắn kết `(tenant_id, env, role)` và kiểm thử người dùng thuộc nhiều nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Đội vận hành không biết policy nào đã cho phép một request đọc log; response API chỉ trả dữ liệu hoặc 403, còn nhật ký quyết định phân quyền thiếu phiên bản policy và danh tính chủ thể."
+        resolve: "Bật và chuẩn hóa **Decision Logging** trên tầng Policy Decision Point (như OPA Decision Logs hoặc AuthZ Proxy audit): mỗi lần đánh giá quyết định `allow`/`deny`, ghi lại có cấu trúc gồm **`decision_id`**, **`policy_bundle_version` / `git_commit`**, **`matched_rule_ids`**, **`subject` (`user_id`/`service_account`, `roles`/`claims`)**, **`resource` (`signal_type`, `tenant_id`, `service`)**, **`action`** và **`result`** (đồng thời gắn `decision_id` vào HTTP response header nội bộ `X-AuthZ-Decision-ID` để dễ truy vết khi cần điều tra `403` hay audit truy cập). Lý do là không có decision log chi tiết thì không thể giải thích tại sao một request được phép hay bị chặn."
+        knowledge: "Hệ thống phân quyền hiện đại cần **Decision Logging có cấu trúc** ghi rõ *chủ thể nào, yêu cầu tài nguyên gì, do rule/phiên bản policy nào quyết định*, hỗ trợ cả gỡ lỗi `403` hợp lệ lẫn điều tra rò rỉ quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một tài khoản service có quyền ghi metrics và đọc traces được tái sử dụng trong nhiều pipeline; khi cần khóa quyền một pipeline, nhóm không thể thu hồi riêng mà không ảnh hưởng pipeline khác."
+        resolve: "Áp dụng nguyên tắc **One Identity, One Purpose / One Pipeline**: phân rã tài khoản service đa năng thành các danh tính máy riêng biệt cho từng pipeline và từng chức năng (`sa-metrics-ingester`, `sa-trace-exporter`, `sa-slo-reader`), mỗi danh tính chỉ gắn đúng quyền tối thiểu của pipeline đó; kiểm tra và thu hồi khóa cũ theo từng bước chuyển đổi có overlap để khi một pipeline gặp sự cố hoặc ngừng hoạt động có thể vô hiệu hóa riêng biệt trong vài giây mà không làm gián đoạn các pipeline còn lại. Lý do là gộp nhiều pipeline dùng chung một service account vi phạm cả Least Privilege lẫn Blast Radius Containment."
+        knowledge: "Tái sử dụng một service account cho nhiều pipeline và nhiều quyền trái ngược (vừa ghi metrics vừa đọc traces) tạo rủi ro mất khả năng thu hồi cục bộ; chuẩn thiết kế là **một danh tính máy riêng cho từng pipeline/vai trò**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Nhóm dự định chấm dứt quyền truy cập cho một khách hàng, nhưng bản sao dữ liệu telemetry đã được đồng bộ sang một backend dự phòng với bộ role mapping cũ; quyền đọc vẫn tồn tại trên đường dự phòng."
+        resolve: "Mở rộng quy trình **Policy Parity & Offboarding Verification** bao phủ toàn bộ hệ thống thứ cấp (DR cluster, read replicas, cold archive object storage, analytics warehouse): quản lý danh sách tenant và role mapping của cả backend chính lẫn backend dự phòng từ một **Control Plane / GitOps repository duy nhất**, khi thu hồi quyền của khách hàng thực hiện đẩy cập nhật đồng thời tới cả hai nơi và chạy bước kiểm tra xác minh truy vấn trả về `403` trên **cả endpoint chính lẫn endpoint dự phòng/archive** trước khi đóng ticket chấm dứt hợp đồng. Lý do là dữ liệu sao lưu/DR thường nằm ngoài luồng quản trị hằng ngày của đội sản phẩm."
+        knowledge: "Thu hồi quyền truy cập của tenant hoặc nhân sự chỉ hoàn tất khi được đồng bộ và kiểm chứng trên **mọi bản sao dữ liệu (Primary, DR Replica, Backup & Cold Archive)**, không bỏ sót các hệ thống dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm toán truy cập (Audit), Break-glass và Vận hành Kiểm soát truy cập"
+    cases:
+      - index: 0
+        situation: "Đội theo dõi chỉ số số lần đăng nhập dashboard nhưng không ghi lại từng truy vấn dữ liệu nhạy cảm; sau sự cố rò rỉ thông tin, không biết ai đã đọc trace nào và vào thời điểm nào."
+        resolve: "Bật **Data-Plane Query Audit Logging** tại tầng API truy vấn của kho logs, traces và metrics (hoặc AuthZ proxy đứng trước backend): ngoài sự kiện đăng nhập, ghi nhận chi tiết mọi yêu cầu tìm kiếm, xem chi tiết `trace_id`, đọc log và tải dữ liệu gồm `timestamp_utc`, `actor_user_id`, `tenant_id`, `endpoint`, `query_expression` (hoặc `trace_id`/`target_services`), `result_count` và `source_ip`, đồng thời áp dụng che PII có thể xuất hiện trong chính chuỗi tìm kiếm nếu cần. Lý do là nhật ký đăng nhập chỉ cho biết ai đã mở cửa vào tòa nhà, không cho biết họ đã đọc hồ sơ nào bên trong."
+        knowledge: "Kiểm toán an ninh observability đòi hỏi cả **Authentication Logs** (ai đăng nhập) lẫn **Data-Access Query Audit Logs** (ai truy vấn/mở `trace_id`/tìm log của dịch vụ hay tenant nào vào lúc nào)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API audit log ghi actor là 'system' cho mọi truy vấn do backend thay mặt người dùng; nhóm điều tra không phân biệt được hành động của ứng dụng với hành động do một kỹ sư yêu cầu."
+        resolve: "Cập nhật chuẩn Audit Log để phân tách rõ **Chủ thể trực tiếp (`service_principal`)** và **Chủ thể khởi phát gốc (`on_behalf_of_user` / `effective_actor`)** thông qua truyền ngữ cảnh danh tính người dùng (`OAuth Token Exchange` hoặc header tin cậy xác thực `X-Actor-ID` kèm `correlation_id` từ API gateway tới backend): nếu backend tự chạy tác vụ định kỳ không có người gọi thì ghi `actor_type=\"system\"` + `job_name`, còn nếu backend thực thi truy vấn thay cho một kỹ sư/CSKH thì bắt buộc ghi đầy đủ cả tên kỹ sư (`initiator_user`) lẫn `ticket_id`/`session_id`. Lý do là gán chung mọi thứ dưới cái tên `'system'` làm đứt mạch truy vết trách nhiệm trong điều tra rò rỉ."
+        knowledge: "Audit log đúng chuẩn phải ghi nhận được chuỗi ủy quyền đầy đủ (**`actor` gốc là con người + `impersonator`/`delegated_service`**) thay vì chỉ ghi tài khoản kỹ thuật `'system'` của lớp backend trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Người quản trị xuất hàng nghìn log từ production sang máy cá nhân để điều tra; hệ thống chỉ lưu dấu hiệu đăng nhập thành công và không ghi sự kiện export dữ liệu."
+        resolve: "Bổ sung **Bulk Export Audit Logging & Controls** nghiêm ngặt: (1) ghi nhận sự kiện audit riêng ở mức độ ưu tiên cao cho mọi hành động tải xuống CSV/JSON, gọi API scroll/search khối lượng lớn hoặc tạo snapshot (kèm `actor`, `rows_exported`, `bytes_exported`, `query_filter`, `ticket_id`); (2) áp đặt giới hạn số dòng export tối đa (hoặc tắt export hàng loạt về máy cá nhân, thay bằng điều tra trực tiếp trong không gian phân tích bảo mật có watermark/redaction PII) và bật cảnh báo DLP khi khối lượng export bất thường. Lý do là xuất hàng loạt dữ liệu ra máy trạm cá nhân là con đường rò rỉ dữ liệu lớn nhất khó kiểm soát sau khi tải về."
+        knowledge: "Mọi thao tác trích xuất dữ liệu hàng loạt (**Export / Download / Scroll / Snapshot**) phải có **sự kiện Audit Log chuyên biệt kèm số lượng bản ghi đã xuất** và chính sách giới hạn dung lượng/quyền export."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thành viên thay đổi role viewer thành editor trong dashboard; sau vài ngày một rule cảnh báo bị sửa nhầm nhưng không có lịch sử ai đã cấp quyền và ai đã thay đổi rule."
+        resolve: "Kích hoạt **Control-Plane Configuration Audit Logging** cho cả thao tác quản trị phân quyền (`IAM/RBAC role assignment changes`) lẫn thao tác thay đổi cấu hình cảnh báo (`Alert Rule CRUD`): ghi rõ `actor`, `target_user`, `old_role -> new_role` và `alert_rule_diff`, đẩy ngay về kho Audit Log bất biến; kết hợp quản lý cả RBAC lẫn Alerting Rules dưới dạng **Alerting-as-Code / Terraform trong Git** để mọi thay đổi quyền và rule cảnh báo đều có lịch sử `git blame`, người phê duyệt PR và khả năng rollback nhanh. Lý do là thay đổi quyền và thay đổi cảnh báo trên UI thiếu lịch sử diff khiến không thể quy kết trách nhiệm và khắc phục nhanh."
+        knowledge: "Cả **thay đổi phân quyền (Control-Plane AuthZ changes)** lẫn **thay đổi quy tắc cảnh báo/dashboard** đều là thay đổi có rủi ro vận hành cao; cần ghi đầy đủ Control-Plane Audit Log (`old -> new`) và ưu tiên quản lý qua GitOps để có dấu vết phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm muốn kiểm tra quyền của credential truy vấn traces nhưng API key không có owner, mục đích sử dụng hoặc hạn hết hiệu lực; không ai biết có thể thu hồi khóa an toàn hay không."
+        resolve: "Thiết lập **Credential Inventory & Ownership Policy**: (1) thực hiện kiểm kê toàn bộ API key hiện hữu dựa vào log truy cập thực tế (xác định nguồn IP/dịch vụ nào đang gọi từng `key_id` trong 30 ngày qua để tìm lại chủ sở hữu hoặc gắn thẻ vô chủ); (2) cấm tạo mới mọi API key thiếu metadata bắt buộc (`owner_team`, `service_name`, `purpose`, `created_by`, `expires_at` tối đa 90–180 ngày); (3) lên lịch thông báo trước khi khóa vô chủ hết hạn rồi vô hiệu hóa an toàn nếu không có đội nào nhận trách nhiệm (brownout/disable test trước khi xóa hẳn). Lý do là các khóa \"mồ côi\" không rõ chủ sở hữu tồn tại vĩnh viễn trở thành nợ bảo mật lớn."
+        knowledge: "Mọi danh tính máy và API key đều phải gắn chặt **Metadata sở hữu và vòng đời (`owner`, `purpose`, `expires_at`)** ngay lúc khởi tạo; không bao giờ cho phép tồn tại credential vô chủ không rõ hạn dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội vận hành bật audit logging chi tiết mọi query trên kho metrics; khối lượng audit event quá lớn khiến log kiểm toán bị bỏ trong giờ cao điểm và hệ thống thiếu bằng chứng đúng lúc cần."
+        resolve: "Tối ưu hóa kiến trúc và phân tầng cho **Audit Logging Pipeline**: (1) **tách riêng đường ống Collector, hàng đợi đệm và kho lưu trữ cho Audit Log** khỏi luồng log ứng dụng thông thường để tránh quá tải chéo và không bao giờ áp dụng drop/sampling mù quáng với sự kiện bảo mật quan trọng; (2) phân loại mức độ chi tiết của Query Audit: ghi đủ **100% không mất** các sự kiện thay đổi quyền, export, đăng nhập, lỗi `403`, và các truy vấn vào **dữ liệu nhạy cảm (logs/traces/PII)**, còn với truy vấn `metrics` tự động tần suất cao của chính màn hình dashboard đang tự refresh mỗi 10s thì chuẩn hóa tóm tắt gọn (chỉ lưu metadata `actor`, `dashboard_id`, `query_hash`, `tenant`, bỏ phần body response lớn) để giảm mạnh dung lượng. Lý do là lưu nguyên payload truy vấn lặp lại của dashboard tự động làm nghẽn cả kho audit."
+        knowledge: "Đường ống Audit Log cần **cô lập tài nguyên** và **thiết kế sự kiện kiểm toán cô đọng** (lưu metadata truy vấn và kết quả thay vì nhồi payload dữ liệu trả về), ưu tiên tuyệt đối bảo toàn các thao tác nhạy cảm (RBAC changes, export, trace/log queries, 403 denied)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Log kiểm toán quyền truy cập được gửi về cùng Collector và kho lưu trữ mà tài khoản admin bị điều tra có quyền chỉnh sửa; tính toàn vẹn của bằng chứng bị đặt nghi vấn."
+        resolve: "Thiết lập nguyên tắc **Phân tách nhiệm vụ & Kho Audit Bất biến (Separation of Duties & Tamper-Proof Audit Storage)**: chuyển trực tiếp Audit Log qua một đường ống độc lập tới tài khoản/kho lưu trữ bảo mật tách biệt (chế độ **WORM / Object Lock Compliance** như S3 Object Lock hoặc tài khoản AWS Security/Audit riêng biệt kèm mã hóa KMS và ký toàn vẹn), trong đó **admin vận hành hệ thống observability hoàn toàn không có quyền sửa, xóa hay tắt log** trên kho audit này (chỉ có nhóm Kiểm toán/Bảo mật độc lập mới được cấp quyền đọc). Lý do là nếu đối tượng bị điều tra nắm quyền admin trên cùng kho lưu trữ audit thì bằng chứng kiểm toán mất giá trị pháp lý."
+        knowledge: "Để bảo đảm tính toàn vẹn bằng chứng (**Tamper-Evidence & Non-Repudiation**), Audit Log phải được đẩy tới **kho lưu trữ WORM độc lập** nằm ngoài phạm vi quyền quản trị/xóa sửa của chính đội vận hành hệ thống đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nhân viên được cấp quyền xem log production theo yêu cầu hỗ trợ khẩn, nhưng ticket phê duyệt và thời điểm thu hồi không được liên kết với nhật ký truy cập thực tế."
+        resolve: "Tích hợp quy trình **Approval-to-Audit Correlation** trong hệ thống PAM/JIT: khi nhân viên kích hoạt quyền khẩn cấp qua ticket (`INC-12345`), hệ thống cấp phát một **JIT Session ID / Token mang claim `ticket_id` và `grant_id`**, sau đó mọi truy vấn log/trace phát sinh trong phiên đó đều tự động gắn `ticket_id` và `jit_grant_id` vào bản ghi Audit Log cùng mốc `granted_at` và `revoked_at`, giúp kiểm toán viên đối chiếu tự động rằng 100% truy vấn diễn ra đúng trong khung thời gian và phạm vi được phê duyệt. Lý do là tách rời hệ thống ticket khỏi Access Audit Log buộc người kiểm toán phải khớp tay thủ công đầy sai sót."
+        knowledge: "Liên kết chặt chẽ giữa **Ticket phê duyệt (`ticket_id`/`grant_id`)** với **Data-Access Audit Log** cho phép kiểm toán tự động xác minh mọi truy cập nhạy cảm đều có căn cứ phê duyệt hợp lệ và nằm đúng khoảng thời gian được cấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Đội bảo mật rà soát quyền mỗi quý nhưng nhóm SRE thường thay người trực hằng tuần; hàng chục tài khoản cũ tiếp tục có quyền truy vấn dữ liệu sau khi đổi lịch on-call."
+        resolve: "Tự động hóa **Đồng bộ quyền động theo Lịch trực On-Call (Dynamic On-Call Group Sync)**: tích hợp công cụ quản lý trực ca (PagerDuty/Opsgenie/Grafana OnCall) với Identity Provider hoặc công cụ PAM/OPA sao cho **chỉ kỹ sư đang giữ ca trực hiện tại** (Primary/Secondary on-call trong tuần đó) mới tự động được gán vào nhóm quyền nâng cao `oncall-telemetry-elevated`, và quyền đó tự động rút về mức `viewer` thông thường ngay khi bàn giao ca trực cuối tuần mà không cần chờ kỳ rà soát hàng quý. Lý do là chu kỳ rà soát 90 ngày quá chậm so với nhịp xoay ca trực 7 ngày."
+        knowledge: "Đối với các vai trò có nhịp luân chuyển cao như On-Call SRE, phân quyền theo lịch trực động (**On-Call-Driven Dynamic Entitlements**) đảm bảo quyền cao chỉ thuộc về người đang trực thực tế thay vì tích tụ qua các ca trực cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Hệ thống chỉ phát cảnh báo khi có nhiều lần đăng nhập sai vào dashboard; một token đọc log hợp lệ bị lạm dụng để truy vấn hàng triệu bản ghi mà không có dấu hiệu bất thường nào được theo dõi."
+        resolve: "Bổ sung **Giám sát Hành vi Truy cập Bất thường trên Data-Plane (Anomaly & Exfiltration Detection)** đối với các token và phiên hợp lệ: tạo metrics và alert từ Audit Log khi một tài khoản/token vượt ngưỡng bất thường về **tốc độ truy vấn/phút, số lượng bản ghi log/trace quét ra (volume spike), truy vấn vào nhiều tenant/dịch vụ ngoài phạm vi thường lệ**, hoặc truy cập vào khung giờ bất thường ngoài ca trực, kèm áp dụng **Rate Limiting & Pagination Caps** ngay tại API truy vấn để kìm hãm việc rút trích hàng loạt. Lý do là kẻ tấn công nắm được token hợp lệ không bao giờ kích hoạt cảnh báo đăng nhập sai."
+        knowledge: "Cảnh báo xác thực thất bại (`failed logins`) chỉ bắt được dò mật khẩu, không phát hiện được **lạm dụng token hợp lệ (Valid Credential Abuse / Data Exfiltration)**; cần phân tích hành vi truy cập và rate-limit khối lượng dữ liệu đọc từ Audit Log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Người trực chia sẻ credential admin để khắc phục lỗi lúc đêm khuya; sau sự cố, log cho biết tài khoản admin đã thay đổi policy nhưng không xác định được cá nhân thực hiện."
+        resolve: "Áp dụng chính sách **Zero Shared Admin Accounts**: thu hồi và cấm sử dụng mọi tài khoản admin dùng chung giữa các kỹ sư; trang bị cho mỗi kỹ sư một tài khoản cá nhân SSO gắn MFA và cơ chế **Break-glass / Elevation cá nhân** (mỗi kỹ sư tự nâng quyền có ghi danh tính cá nhân thực sự trong Audit Log kể cả lúc đêm khuya), kết hợp hỗ trợ quyền dự phòng cho Secondary On-Call để không bao giờ cần hỏi mượn mật khẩu đồng nghiệp; xoay ngay mật khẩu các tài khoản admin cũ vừa bị chia sẻ. Lý do là tài khoản dùng chung phá hủy toàn bộ tính quy trách nhiệm cá nhân (Accountability) khi điều tra sự cố an ninh."
+        knowledge: "Chia sẻ credential dùng chung dù trong tình huống khẩn cấp ban đêm cũng làm mất **Non-Repudiation**; hệ thống phải chuẩn bị sẵn cơ chế nâng quyền cá nhân dự phòng (individual elevation / secondary on-call) để luôn định danh tới từng con người."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Nhóm kích hoạt quyền break-glass để khôi phục khả năng điều tra khi dịch vụ danh tính ngừng hoạt động; tài khoản khẩn cấp không có giới hạn thời gian và có thể được dùng tiếp sau khi hệ thống phục hồi."
+        resolve: "Thiết kế quy trình **Break-Glass Lifecycle Management nghiêm ngặt**: (1) lưu credential break-glass trong két bí mật vật lý/Vault tách biệt (hoặc chia khóa Shamir/dual-custody) và thiết lập cảnh báo mức khẩn cấp tức thì tới đội Bảo mật + Ban lãnh đạo ngay khi tài khoản này được mở khóa hoặc đăng nhập; (2) áp đặt **TTL ngắn hạn tự hết hiệu lực** (ví dụ 2–4 giờ) và thực thi bước **bắt buộc xoay mật khẩu/thu hồi chứng chỉ mới** ngay sau khi IdP phục hồi như một điều kiện đóng sự cố (post-incident mandatory rotation checklist). Lý do là tài khoản break-glass bỏ qua IdP/MFA nên nếu không tự hết hạn và xoay khóa ngay sau sự cố thì trở thành lỗ hổng backdoor lâu dài."
+        knowledge: "Tài khoản **Break-Glass** chỉ phục vụ tình huống khẩn cấp khi hệ thống định danh sập; bắt buộc phải đi kèm **cảnh báo sử dụng tức thì, giới hạn thời gian ngắn và quy trình xoay vòng/thu hồi credential bắt buộc ngay sau khi khôi phục IdP**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        situation: "Một yêu cầu hỗ trợ từ đối tác cần truy vấn trace thuộc tenant riêng trong một giờ; kỹ sư được cấp quyền toàn bộ cluster vì không có role tạm hạn chế theo tenant và thời gian."
+        resolve: "Thiết kế sẵn mẫu **Scoped Temporary Role (Tenant-Bound & Time-Bound JIT Role)** trong hệ thống phân quyền ABAC/RBAC: thay vì cấp vai trò toàn cục `cluster-admin`, hệ thống tạo ra một phiên/token tạm thời chỉ mang phạm vi ràng buộc cứng `tenant_id == \"partner-x\"`, chỉ đọc `traces:read` và có thời hạn `exp = now + 1h` gắn với mã ticket hỗ trợ, đồng thời ghi Audit Log toàn bộ trace đã mở trong phiên 1 giờ đó. Lý do là thiếu cơ chế cấp quyền hẹp theo tenant và thời gian ép đội ngũ phải lựa chọn sai lầm giữa từ chối hỗ trợ hoặc mở toang dữ liệu mọi khách hàng khác."
+        knowledge: "Mô hình **Scoped JIT Access** kết hợp ba ràng buộc đồng thời (**Who + Which Tenant/Service + Duration**) giúp đáp ứng nhu cầu hỗ trợ khẩn cấp cho một khách hàng cụ thể mà vẫn tuân thủ tuyệt đối Least Privilege."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        situation: "Trong đợt diễn tập ứng phó sự cố, API metrics từ chối truy vấn của người trực dù dashboard vẫn mở được; quyền đọc chưa được kiểm thử end-to-end với tài khoản on-call thực tế."
+        resolve: "Đưa bài kiểm tra **On-Call End-to-End Access Verification** vào quy trình diễn tập GameDay định kỳ và kiểm tra tự động sau mỗi đợt thay đổi chính sách phân quyền: sử dụng đúng tài khoản on-call tiêu chuẩn (không dùng tài khoản admin của platform engineer) để thực hiện toàn bộ thao tác trực ca thật từ **mở dashboard -> nhấn Explore -> truy vấn trực tiếp API metrics/logs/traces -> kích hoạt đường break-glass**, xác minh mọi đường cần thiết đều thông suốt và các đường ngoài phạm vi vẫn bị chặn đúng thiết kế. Lý do là admin thường vô tình thử nghiệm quyền bằng chính tài khoản toàn quyền của mình nên không phát hiện lỗi chặn nhầm của tài khoản trực ca."
+        knowledge: "Kiểm thử phân quyền chỉ phản ánh đúng thực tế vận hành khi được thử **end-to-end bằng đúng tài khoản và persona của người trực On-Call** qua cả UI lẫn API trực tiếp trong diễn tập GameDay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        situation: "Một nhóm kiểm thử khả năng cô lập tenant chỉ trên giao diện, nhưng chưa thử API labels, search, export và mở trace trực tiếp; kiểm toán sau phát hiện các đường truy cập chưa áp cùng policy."
+        resolve: "Xây dựng **Bộ Kiểm thử Cô lập Đa Tenant Toàn Bề Mặt (Cross-Tenant Security Test Suite)** chạy tự động trong CI/staging trước mỗi bản phát hành: sử dụng token của Tenant A thử thực hiện mọi hành động trái phép nhắm vào Tenant B trên **tất cả các endpoint** (`/api/v1/query`, `/api/v1/labels`, `/api/v1/label/*/values`, `/logs/_search`, `/logs/export`, `/api/traces/{tenantB_traceId}`, `/api/dependencies`) và khẳng định tất cả đều trả về `403` hoặc tập rỗng không chứa bất kỳ metadata nào của Tenant B. Lý do là các lỗ hổng cô lập tenant thường ẩn nấp ở các endpoint phụ trợ như gợi ý nhãn hoặc export."
+        knowledge: "Kiểm thử cô lập Multi-Tenant phải quét **100% bề mặt API và chức năng (Search, Direct ID lookup, Label/Tag Autocomplete, Dependencies Map, Export, Cache)** bằng truy vấn giả lập tấn công chéo tenant (cross-tenant probe tests)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        situation: "Đội triển khai kiểm thử policy-as-code trên staging với dữ liệu giả không có trường nhạy cảm; production dùng logs và traces có thuộc tính khác, gây ra quyết định phân quyền ngoài dự kiến."
+        resolve: "Làm giàu bộ dữ liệu kiểm thử chính sách trên staging bằng **mẫu schema và thuộc tính đại diện sát thực tế production** (dùng dữ liệu tổng hợp synthetic mang đầy đủ các biến thể trường PII, nhãn `sensitivity`, `tenant_id`, dịch vụ thiếu thuộc tính và cấu trúc lồng nhau giống production nhưng thay giá trị nhạy cảm bằng dữ liệu giả), kết hợp chạy chính sách mới ở chế độ **Shadow / Dry-Run Audit** trên bản sao lưu lượng production thật để đo lường tỷ lệ `allow`/`deny` chênh lệch trước khi bật cưỡng chế chính thức. Lý do là dữ liệu thử nghiệm quá đơn giản làm lộ các điểm mù khi chính sách gặp thuộc tính phức tạp ở production."
+        knowledge: "Chính sách phân quyền (đặc biệt ABAC và PII redaction) phải được kiểm thử với **Synthetic Schema-Accurate Test Fixtures** và chế độ **Shadow/Dry-run Evaluation** trước khi thực thi cưỡng chế trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        situation: "Trong lúc khôi phục Elasticsearch từ snapshot, role mappings và quyền trên index mới không được đồng bộ đầy đủ; một số người dùng mất quyền hợp lệ còn nhóm khác đọc được dữ liệu nhiều hơn trước."
+        resolve: "Chuẩn hóa **Security-Aware Backup & Restore Runbook**: (1) đảm bảo quy trình sao lưu bao gồm cả metadata bảo mật hoặc quản lý toàn bộ **Roles, Role Mappings, DLS/FLS và Index Templates dưới dạng mã nguồn Terraform/GitOps** thay vì phụ thuộc hoàn toàn vào trạng thái nội bộ trong cụm; (2) ngay sau khi khôi phục snapshot lên cụm mới và **TRƯỚC KHI mở lại truy cập cho người dùng**, chạy pipeline GitOps tái áp đặt đồng bộ toàn bộ role/mapping và chạy bộ kiểm tra tự động xác minh quyền đọc của từng nhóm vai trò và cô lập tenant trên các index vừa khôi phục. Lý do là khôi phục dữ liệu có thể khôi phục index tên mới hoặc bỏ qua cụm `.security` dẫn đến lệch toàn bộ quyền truy cập."
+        knowledge: "Quy trình **Disaster Recovery & Snapshot Restore** cho kho telemetry không chỉ là khôi phục dữ liệu thô: phải tái áp đặt và kiểm chứng toàn bộ **RBAC/DLS/FLS Role Mappings từ GitOps** trước khi mở lại cổng truy vấn cho người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        situation: "Một dịch vụ observability thay backend lưu trữ metrics nhưng giữ nguyên dashboard và token cũ; backend mới diễn giải quyền ghi/đọc khác dẫn đến chênh lệch quyền sau chuyển đổi."
+        resolve: "Thực hiện **Authorization Compatibility Mapping & Parity Testing** trước khi di chuyển backend lưu trữ: lập bảng đối chiếu ngữ nghĩa phân quyền giữa backend cũ và backend mới (ví dụ cách xử lý tenant header `X-Scope-OrgID`, phạm vi scope `write` vs `read`, định dạng wildcard nhãn và hành vi mặc định khi thiếu header), viết bộ test chuyển đổi chạy song song qua proxy chuyển tiếp tới cả hai backend để so sánh kết quả `200`/`403` cho mọi loại token, và cập nhật cấu hình adapter/proxy đồng nhất ngữ nghĩa trước khi cắt chuyển chính thức. Lý do là mỗi TSDB backend (Prometheus, Mimir, VictoriaMetrics, Thanos) có quy ước định danh tenant và API auth khác nhau."
+        knowledge: "Khi thay thế backend lưu trữ telemetry, không được giả định token và mô hình quyền cũ sẽ được diễn giải giống hệt ở hệ thống mới; cần **kiểm tra tương thích ngữ nghĩa phân quyền (AuthZ Parity Check)** trên mọi loại token trước lúc cutover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        situation: "Doanh nghiệp mở thêm vùng dữ liệu theo yêu cầu cư trú dữ liệu; một Collector gateway vẫn xuất traces của khách hàng vùng A sang kho ở vùng B vì policy egress chỉ xét service, không xét region."
+        resolve: "Cập nhật chính sách định tuyến và policy-as-code ở tầng Collector Gateway để xét **ràng buộc bắt buộc `(tenant_region, destination_storage_region)`**: gắn thuộc tính tin cậy `data_residency_region` theo tenant/cluster tại gateway nguồn, viết rule OPA/Collector routing sao cho dữ liệu gắn nhãn vùng A **chỉ được phép đi tới exporter đặt trong vùng A** (từ chối hoặc drop kèm cảnh báo nghiêm trọng nếu cấu hình pipeline vô tình trỏ exporter sang vùng B), kết hợp tường lửa VPC/egress ở cấp mạng chặn Collector ở vùng A kết nối ra endpoint lưu trữ của vùng B. Lý do là chính sách egress chỉ kiểm tra tên dịch vụ bỏ qua ranh giới địa lý vi phạm quy định cư trú dữ liệu."
+        knowledge: "Kiểm soát **Data Residency** ở đường ống telemetry yêu cầu đồng bộ cả 3 lớp: **nhãn phân vùng dữ liệu (`residency_region`), quy tắc định tuyến/Policy-as-Code ở Collector, và ràng buộc mạng Egress giữa các vùng**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        situation: "Đội ứng cứu nhận một loạt lỗi 403 từ Collector sau đợt thay quyền, nhưng ứng dụng nghiệp vụ vẫn khỏe; thiếu metric và alert cho chính tầng access control khiến họ không biết telemetry bị gián đoạn."
+        resolve: "Triển khai **Observability cho chính Tầng Kiểm soát Truy cập (Access Control Telemetry)**: xuất và theo dõi liên tục các chỉ số ở Gateway, Collector và PDP gồm tỷ lệ phản hồi **`401`/`403` khi ingest và khi query**, `otelcol_exporter_send_failed_*`, độ trễ quyết định OPA/PDP và trạng thái chứng chỉ/token hết hạn; thiết lập cảnh báo ưu tiên cao ngay khi tỷ lệ `401`/`403` từ các nguồn workload hợp lệ tăng đột biến sau thay đổi cấu hình để đội vận hành phát hiện sự cố mất telemetry trong vài phút thay vì bị mù khi ứng dụng vẫn chạy tốt. Lý do là ứng dụng nghiệp vụ thường bỏ qua lỗi gửi telemetry ở chế độ bất đồng bộ nên không tự báo lỗi."
+        knowledge: "Chính hệ thống **Access Control & AuthZ của Telemetry** cũng cần được giám sát liên tục (**Monitor the Monitors**): đột biến lỗi `401`/`403` ở Gateway/Collector là tín hiệu sớm cảnh báo đứt gãy đường truyền telemetry sau mỗi đợt thay đổi quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        situation: "Trong một sự cố nghi ngờ lộ API key ingest, đội cần thu hồi và cấp lại danh tính máy cho hàng trăm agent mà không làm mất logs điều tra; hiện chưa có bản đồ credential tới pipeline và owner."
+        resolve: "Xây dựng **Credential-to-Pipeline Registry (Sổ đăng ký danh tính máy)** liên kết mỗi `key_id`/Client Cert/ServiceAccount với `owner_team`, `service`, `environment`, `pipeline_endpoint` và mức độ quan trọng; đồng thời triển khai cơ chế xoay khóa **Zero-Downtime Rolling Rotation (Dual-Key Overlap)** để khi xảy ra nghi ngờ lộ khóa ở phạm vi hẹp có thể tra bản đồ thu hồi đúng nhóm bị ảnh hưởng, còn với thay thế hàng loạt thì tự động đẩy secret mới qua Secret Manager/Workload Identity song hành với khóa cũ trong cửa sổ chuyển tiếp ngắn (để agent nạp khóa mới mà không rớt log điều tra do 401 đột ngột) rồi mới hủy khóa bị nghi lộ. Lý do là vừa mất bản đồ sở hữu vừa xoay cứng đồng loạt sẽ làm mất trắng log ngay lúc đang điều tra sự cố bảo mật."
+        knowledge: "Ứng phó sự cố lộ credential ingest hiệu quả đòi hỏi hai nền tảng chuẩn bị trước: **Bản đồ sở hữu danh tính máy (Machine Identity Registry)** để khoanh vùng bán kính thu hồi và **cơ chế xoay vòng có giai đoạn song song (Dual-Key Overlap / Automated Secret Rollout)** để không làm đứt log điều tra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        situation: "Một tổ chức gom metrics, logs và traces trong một cổng truy vấn thống nhất nhưng mỗi backend dùng bộ danh tính và quyền khác nhau; người dùng được cấp quyền vừa đủ ở backend này lại bị cấp quá rộng ở backend khác."
+        resolve: "Kiến trúc lại hệ thống phân quyền theo mô hình **Unified Identity & Centralized Policy Plane**: chuẩn hóa việc xác thực toàn bộ cổng truy vấn thống nhất qua **một Identity Provider OIDC duy nhất** với bộ chuẩn chung về vai trò và thuộc tính (`groups`, `tenant_id`, `authorized_services`, `environment`), đồng bộ phân quyền xuống từng backend (Metrics/Logs/Traces) từ **một nguồn Policy-as-Code duy nhất** (thông qua Terraform/GitOps hoặc một AuthZ Proxy/OPA thống nhất phía trước cả 3 backend) để bảo đảm cùng một người dùng có ranh giới quyền nhất quán tuyệt đối trên cả ba trụ cột metrics, logs và traces; thực hiện rà soát chéo quyền (Cross-Backend Access Audit) để thu hồi các quyền dư thừa lệch pha. Lý do là quản trị RBAC rời rạc ở ba backend khác nhau chắc chắn dẫn tới sai lệch và leo thang quyền."
+        knowledge: "Khi hợp nhất Metrics, Logs và Traces qua một cổng observability chung, **Danh tính (OIDC/IdP) và Chính sách phân quyền (Centralized Policy-as-Code / Unified AuthZ Proxy)** phải được thống nhất làm một nguồn sự thật duy nhất để loại bỏ hiện tượng lệch quyền giữa các backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []

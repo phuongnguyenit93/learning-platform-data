@@ -1,0 +1,440 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc khôi phục tài khoản, mức bảo đảm danh tính và trạng thái Workflow"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các bước trong một quy trình khôi phục tài khoản an toàn từ lúc người dùng báo mất quyền truy cập đến khi đăng nhập lại như thế nào?"
+        knowledge: "Kiến trúc luồng khôi phục đầu-cuối: tiếp nhận yêu cầu chống lộ tồn tại tài khoản, đánh giá rủi ro ngữ cảnh, xác minh bằng chứng danh tính độc lập tương xứng mức bảo đảm, phát hành và tiêu thụ token dùng một lần, cập nhật/thay thế credential nguyên tử, thu hồi phiên cũ, thông báo cảnh báo và ghi audit."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt khôi phục mật khẩu, khôi phục yếu tố MFA, khôi phục passkey và khôi phục thiết bị tin cậy theo rủi ro nào?"
+        knowledge: "Đánh giá mức độ rủi ro theo vai trò của từng yếu tố trong mô hình xác thực: mật khẩu chỉ là yếu tố tri thức đơn lẻ, còn khôi phục MFA/passkey/thiết bị tin cậy trực tiếp làm suy yếu hoặc thay thế lớp bảo vệ chống chiếm đoạt (bypass second factor), đòi hỏi ngưỡng xác minh và kiểm soát chống hạ cấp cao hơn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định mức độ bảo đảm danh tính cần thiết trước khi cho phép thay đổi thông tin xác thực ra sao?"
+        knowledge: "Nguyên tắc tương xứng mức bảo đảm (Identity Assurance / IAL-AAL theo NIST SP 800-63): yêu cầu bằng chứng khôi phục phải có độ mạnh tương đương hoặc không làm suy yếu mức xác thực của tài khoản (ví dụ không cho dùng email đơn lẻ để gỡ bỏ MFA mạnh hoặc passkey phần cứng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế các trạng thái của recovery workflow để yêu cầu có thể tiếp tục, hết hạn, bị hủy hoặc bị từ chối như thế nào?"
+        knowledge: "Thiết kế state machine cho giao dịch recovery (initiated, pending_verification, challenge_required, cooling_off/delayed, completed, expired, cancelled, rejected), quy định chuyển trạng thái hợp lệ một chiều, TTL cho từng bước và khả năng chủ tài khoản chủ động hủy yêu cầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định những điều kiện nào khiến một yêu cầu khôi phục cần chuyển sang xác minh tăng cường hoặc kiểm tra thủ công ra sao?"
+        knowledge: "Ngưỡng kích hoạt step-up verification hoặc manual review: mất đồng thời nhiều yếu tố độc lập, thay đổi kênh liên hệ khôi phục, tài khoản đặc quyền/giá trị cao, điểm rủi ro bất thường từ thiết bị/hành vi hoặc xung đột tín hiệu sở hữu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ cân bằng khả năng người dùng tự khôi phục với nguy cơ kẻ tấn công chiếm đoạt tài khoản như thế nào?"
+        knowledge: "Đánh đổi giữa khả năng tự phục hồi (tránh khóa vĩnh viễn người dùng hợp lệ và giảm tải hỗ trợ) với độ rộng bề mặt tấn công; áp dụng ma sát thích ứng theo rủi ro (risk-based friction), phân tách yếu tố dự phòng ngay từ lúc đăng ký và khóa thời gian đối với thay đổi nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt quy trình phục hồi tài khoản cá nhân với tài khoản quản trị hoặc tài khoản có quyền nhạy cảm ra sao?"
+        knowledge: "Yêu cầu nâng bậc cho tài khoản đặc quyền/admin: cấm tự khôi phục chỉ qua email, bắt buộc xác minh đa người (dual control / break-glass procedure), kiểm tra out-of-band trong tổ chức, giới hạn phạm vi quyền tạm thời và bắt buộc kiểm toán chặt chẽ hơn tài khoản thường."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ đánh giá tác động của việc mất đồng thời mật khẩu, email khôi phục và thiết bị MFA đến mức độ tin cậy của quy trình như thế nào?"
+        knowledge: "Khi mọi kênh tự phục vụ đều mất hoặc không thể chứng minh độc lập, độ tin cậy của quy trình tự động giảm về 0; bắt buộc chuyển sang bằng chứng ngoại tuyến/tổ chức (admin reset, giấy tờ định danh mức cao, xác minh giao dịch/hợp đồng) kèm thời gian chờ bảo vệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định các yếu tố bằng chứng độc lập cần có khi người dùng không còn truy cập được yếu tố xác thực chính ra sao?"
+        knowledge: "Nguyên tắc độc lập kênh (channel independence) của bằng chứng khôi phục: recovery codes ngoại tuyến, thiết bị MFA dự phòng thứ hai, email/số điện thoại dự phòng đã xác minh từ trước, hoặc xác nhận từ quản trị viên tổ chức thay vì tái sử dụng cùng một kênh đang bị nghi ngờ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ thiết kế recovery policy theo mức độ nhạy cảm của dữ liệu và quyền mà tài khoản đang sở hữu như thế nào?"
+        knowledge: "Phân loại chính sách khôi phục theo cấp độ rủi ro tài khoản (tiered recovery policy): gắn quyền hạn tài chính, dữ liệu nhạy cảm hay quản trị hệ thống với tập recovery factor được phép, độ dài thời gian trì hoãn, yêu cầu thu hồi toàn bộ phiên và mức kiểm duyệt."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xử lý trường hợp người dùng quên mật khẩu nhưng vẫn còn một phiên đăng nhập hợp lệ bằng cách nào?"
+        knowledge: "Phân biệt trạng thái sở hữu phiên hiện hành với quyền đổi mật khẩu: không coi session cookie đang sống là đủ để đặt lại mật khẩu trực tiếp (tránh biến XSS/session hijacking thành chiếm đoạt vĩnh viễn); vẫn cần xác minh yếu tố bổ sung (MFA/email/passkey) hoặc tách luồng xác thực lại."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ xác minh yêu cầu đổi mật khẩu từ một phiên đã đăng nhập mà không cho phép phiên bị chiếm quyền tự khôi phục vô điều kiện như thế nào?"
+        knowledge: "Cơ chế re-authentication và step-up challenge cho thao tác nhạy cảm trong phiên đang hoạt động: yêu cầu mật khẩu cũ, MFA hoặc xác nhận out-of-band, kèm kiểm tra tuổi phiên (auth_time) và tín hiệu thiết bị để chặn phiên bị đánh cắp tự khóa chủ thật."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ lựa chọn khi nào yêu cầu xác thực lại bằng mật khẩu, passkey hoặc MFA trước khi bắt đầu recovery ra sao?"
+        knowledge: "Phân biệt tình huống người dùng còn một yếu tố mạnh (ví dụ còn passkey/MFA để khôi phục mật khẩu hoặc còn mật khẩu + email để thay thế MFA mất trong ngưỡng chính sách) với tình huống mất hoàn toàn quyền đăng nhập cần đi qua luồng khôi phục độc lập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Chống dò tìm tài khoản, Rate Limiting và đánh giá Rủi ro"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ngăn quy trình quên mật khẩu tiết lộ tài khoản có tồn tại hay không bằng cách nào?"
+        knowledge: "Nguyên tắc chống Account Enumeration: thông báo phản hồi chung tính trung lập (generic response), mã trạng thái HTTP đồng nhất, và không để lộ qua lỗi validation, chuyển hướng URL hay sự khác biệt trạng thái (như báo tài khoản bị khóa hoặc chưa kích hoạt) khi nhận diện danh tính đầu vào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế nội dung phản hồi và thời gian xử lý tương đương cho tài khoản tồn tại và không tồn tại như thế nào?"
+        knowledge: "Chống kênh kề thời gian (timing side-channel) và sai lệch nội dung: tách tác vụ gửi email/SMS sang hàng đợi bất đồng bộ để phản hồi API không chờ SMTP, cân bằng nhánh xử lý (constant-time hoặc thực hiện công việc giả tương đương) và giữ nguyên cấu trúc payload trả về."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giới hạn số yêu cầu khôi phục theo tài khoản, địa chỉ mạng, thiết bị và khoảng thời gian ra sao?"
+        knowledge: "Kiểm soát tốc độ đa chiều (multi-dimensional rate limiting): giới hạn trượt theo identifier đích (email/username), IP/subnet, device fingerprint và cửa sổ thời gian (burst vs. daily cap), kết hợp cooldown giữa các lần gửi lại mã hoặc liên kết."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ cân bằng rate limiting với nguy cơ kẻ tấn công cố tình khóa người dùng thật khỏi quy trình recovery như thế nào?"
+        knowledge: "Phòng chống lạm dụng khóa tài khoản tự động (account lockout DoS): ưu tiên phạt theo nguồn gửi (IP/ASN/fingerprint) và áp dụng progressive friction (CAPTCHA/step-up) thay vì khóa cứng hoàn toàn tài khoản mục tiêu, hoặc giới hạn theo kênh gửi mà vẫn giữ kênh dự phòng cho chủ tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phát hiện dấu hiệu lạm dụng recovery như nhiều yêu cầu từ thiết bị mới hoặc nhiều tài khoản dùng chung nguồn gửi ra sao?"
+        knowledge: "Tương quan tín hiệu bất thường (anomaly correlation) chống credential stuffing và recovery spraying: phát hiện fan-out từ một IP/thiết bị tới nhiều tài khoản, fan-in nhiều nguồn tới một tài khoản, tỷ lệ thành công thấp bất thường và mẫu truy cập tự động hóa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đánh giá tín hiệu rủi ro từ IP, vị trí bất thường, thiết bị, lịch sử đăng nhập và hành vi trước khi chấp thuận recovery như thế nào?"
+        knowledge: "Mô hình chấm điểm rủi ro theo ngữ cảnh (contextual risk scoring): so sánh thiết bị/browser với lịch sử đã biết, khoảng cách/vận tốc di chuyển bất thường (impossible travel), danh tiếng mạng (Tor/proxy/datacenter) và hành vi phiên để quyết định cho phép, nâng mức xác minh hay trì hoãn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ tránh dựa quá mức vào địa chỉ IP hoặc vị trí địa lý khi xác minh danh tính người dùng như thế nào?"
+        knowledge: "Hạn chế của tín hiệu mạng thuần túy (CGNAT, IPv6 luân chuyển, mạng di động, VPN hợp pháp của người dùng): chỉ dùng IP/vị trí như tín hiệu phụ trợ trong mô hình rủi ro đa yếu tố, tuyệt đối không coi IP quen thuộc là bằng chứng xác thực thay thế cho mật mã/MFA."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Thiết kế Token dùng một lần, liên kết khôi phục và đặt lại mật khẩu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế token khôi phục mật khẩu có entropy cao, phạm vi sử dụng giới hạn và thời hạn ngắn ra sao?"
+        knowledge: "Yêu cầu mật mã cho recovery token: sinh từ CSPRNG với tối thiểu 128-256 bit entropy (không dùng timestamp, user ID hay UUIDv1 dự đoán được), gắn scope hẹp chỉ cho đúng hành động khôi phục và đặt TTL ngắn phù hợp kênh phân phối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lưu trữ token recovery ở dạng nào để việc rò rỉ cơ sở dữ liệu không trực tiếp cho phép sử dụng token như thế nào?"
+        knowledge: "Nguyên tắc không lưu plaintext token trong DB: chỉ lưu bản băm mật mã một chiều (SHA-256/HMAC) của token; khi người dùng gửi token, hệ thống băm lại rồi so sánh dạng constant-time, khiến bản dump DB/backup bị lộ không thể dùng để redeem trực tiếp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ ràng buộc token với đúng tài khoản, mục đích, phiên bản credential và giao dịch recovery bằng cách nào?"
+        knowledge: "Ngữ cảnh hóa (context binding) token: gắn bản ghi token với user_id, purpose/action cụ thể (password_reset vs. email_verify), credential_version/epoch hiện tại và recovery_request_id để chặn cross-purpose token reuse hoặc dùng lại token sau khi trạng thái tài khoản đã đổi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ bảo đảm token chỉ được sử dụng một lần ngay cả khi hai request redeem đến đồng thời như thế nào?"
+        knowledge: "Chống race condition khi tiêu thụ token (one-time use): sử dụng thao tác cập nhật có điều kiện nguyên tử trong DB (atomic conditional update kiểm tra chưa sử dụng và còn hạn) hoặc transaction khóa hàng để bảo đảm chỉ một request thành công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý token đã hết hạn, đã sử dụng, bị thu hồi hoặc không đúng mục đích ra sao?"
+        knowledge: "Xử lý thất bại an toàn (fail-closed) khi kiểm tra token: từ chối mọi token không hợp lệ với thông báo lỗi chung không tiết lộ trạng thái chi tiết của token hay tài khoản, ghi nhận sự kiện audit và không tự động gia hạn token đã hết hạn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ ngăn token recovery bị lộ qua URL referrer, access log, analytics hoặc lịch sử trình duyệt như thế nào?"
+        knowledge: "Giảm thiểu rò rỉ token trên URL: sử dụng URL fragment (#token) hoặc đổi ngay token trên query sang HTTP-only cookie ngắn hạn kèm redirect xóa tham số khỏi thanh địa chỉ, đặt Referrer-Policy: no-referrer, Cache-Control: no-store và không nhúng analytics/script ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn cách truyền token trong liên kết email để giảm nguy cơ bị scanner hoặc hệ thống preview tiêu thụ trước người dùng ra sao?"
+        knowledge: "Phòng chống mail scanner/link-prefetcher tiêu thụ nhầm token một lần: tách bước mở liên kết (GET chỉ hiển thị trang xác nhận hoặc form nhập mật khẩu mới) khỏi bước tiêu thụ token thực sự (POST có xác nhận tương tác người dùng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế trang đặt lại mật khẩu để không làm lộ token qua tài nguyên bên thứ ba hoặc script không cần thiết như thế nào?"
+        knowledge: "Cô lập bề mặt trang đặt lại mật khẩu: áp dụng Content-Security-Policy (CSP) nghiêm ngặt, loại bỏ widget/tracker/CDN script bên thứ ba có thể đọc URL hoặc DOM, đặt Referrer-Policy: no-referrer và cấm nhúng trong iframe (frame-ancestors 'none')."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định thời hạn token dựa trên độ nhạy cảm, kênh phân phối và trải nghiệm người dùng ra sao?"
+        knowledge: "Cân chỉnh TTL theo kênh và rủi ro: OTP nhập trực tiếp có TTL rất ngắn (vài phút), liên kết email thường giới hạn ngắn (15-60 phút để tính đến độ trễ mail server), trong khi tài khoản đặc quyền dùng ngưỡng ngắn hơn và hết hạn ngay sau lần dùng đầu tiên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ thu hồi các token recovery đang còn hiệu lực khi người dùng đổi mật khẩu hoặc thông tin liên hệ như thế nào?"
+        knowledge: "Vô hiệu hóa chủ động toàn bộ recovery token đang chờ của tài khoản ngay khi có sự kiện đổi mật khẩu, đổi email/số điện thoại, kích hoạt/xóa MFA hoặc hủy yêu cầu, thông qua đánh dấu revoked hàng loạt hoặc tăng credential_epoch."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xử lý trường hợp người dùng yêu cầu nhiều email khôi phục liên tiếp và chỉ muốn liên kết mới nhất còn hiệu lực ra sao?"
+        knowledge: "Chính sách phát hành token kế tiếp: thu hồi ngay các token chưa dùng trước đó khi tạo token mới (tránh nhiều liên kết hợp lệ tồn tại song song), đồng thời thông báo rõ cho người dùng biết liên kết cũ đã bị thay thế và áp dụng cooldown tránh spam."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ kiểm soát việc đổi mật khẩu sau recovery để đáp ứng chính sách độ dài, mật khẩu bị lộ và lịch sử mật khẩu như thế nào?"
+        knowledge: "Áp đặt đầy đủ chính sách mật khẩu mạnh ở bước reset: độ dài tối thiểu, kiểm tra danh sách mật khẩu yếu/bị rò rỉ (breached password list), cấm tái sử dụng mật khẩu cũ gần đây và sử dụng hàm băm mật khẩu kháng brute-force (Argon2id/bcrypt) khi lưu mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ tránh ép người dùng thay đổi mật khẩu định kỳ không cần thiết trong khi vẫn phản ứng với dấu hiệu credential compromise ra sao?"
+        knowledge: "Nguyên tắc quản lý vòng đời mật khẩu hiện đại (NIST SP 800-63B): không bắt đổi mật khẩu theo chu kỳ cố định gây yếu mật khẩu, chỉ kích hoạt bắt buộc đặt lại khi có bằng chứng lộ lọt (breach intelligence, rò rỉ phiên, đăng nhập bất thường) và yêu cầu mật khẩu không nằm trong tập đã lộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Khôi phục qua Email, SMS, Authenticator và Recovery Codes"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế xác minh email khôi phục mà không xem việc kiểm soát hộp thư là bằng chứng tuyệt đối về danh tính như thế nào?"
+        knowledge: "Nhận thức giới hạn của email-only recovery (rủi ro chiếm đoạt hộp thư, chuyển tiếp email hoặc phiên webmail bị mở sẵn): chỉ coi email là một yếu tố xác minh kênh liên hệ, kết hợp tín hiệu thiết bị/rủi ro, thách thức MFA còn lại hoặc thời gian trì hoãn cho thay đổi nhạy cảm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xử lý yêu cầu khôi phục khi email đăng ký đã mất quyền truy cập hoặc có dấu hiệu bị chiếm đoạt ra sao?"
+        knowledge: "Chặn dùng chính email đang nghi bị xâm nhập để tự phê duyệt đổi email mới; chuyển luồng sang kênh dự phòng đã đăng ký trước (secondary email, MFA, recovery codes) hoặc quy trình xác minh thủ công kèm đóng băng thay đổi nhạy cảm và cảnh báo đa kênh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ đánh giá SMS OTP như một kênh recovery trong bối cảnh SIM swap, chuyển số và chiếm quyền nhà mạng như thế nào?"
+        knowledge: "Rủi ro cấu trúc của mạng viễn thông (SIM swapping, SS7/Diameter interception, port-out fraud, số điện thoại tái cấp phát): không dùng SMS làm kênh duy nhất để đặt lại MFA/passkey hoặc khôi phục tài khoản rủi ro cao; nếu buộc dùng, cần giới hạn phạm vi và gắn cờ rủi ro."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn phương án xác minh thay thế khi người dùng mất điện thoại chứa ứng dụng authenticator ra sao?"
+        knowledge: "Các phương án dự phòng an toàn cho TOTP authenticator bị mất: sử dụng bộ recovery codes dùng một lần đã cấp khi đăng ký, yếu tố MFA thứ hai (security key/passkey khác thiết bị), hoặc fallback qua xác minh danh tính đa bước kết hợp thời gian chờ trước khi hủy liên kết TOTP cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế recovery codes cho MFA với entropy, số lượng, cách hiển thị và cách lưu trữ phù hợp như thế nào?"
+        knowledge: "Đặc tả thiết kế recovery codes (backup codes): sinh từ CSPRNG với entropy đủ lớn (ví dụ 8-10 mã mỗi mã 64-80+ bit định dạng dễ đọc), chỉ hiển thị một lần ngay lúc tạo để người dùng tải/in/lưu ngoại tuyến và hướng dẫn bảo quản an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ bảo đảm mỗi recovery code chỉ dùng một lần và không thể khôi phục nguyên văn từ cơ sở dữ liệu bằng cách nào?"
+        knowledge: "Lưu trữ từng recovery code dưới dạng hàm băm mật mã một chiều (hash có salt hoặc HMAC với khóa riêng) thay vì plaintext/mã hóa hai chiều, kèm trạng thái đã tiêu thụ cập nhật nguyên tử (atomic mark-as-used) để chống replay."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý việc phát hành bộ recovery codes mới để vô hiệu hóa an toàn các mã cũ như thế nào?"
+        knowledge: "Cơ chế xoay vòng recovery codes nguyên tử (atomic regeneration): yêu cầu xác thực mạnh trước khi tạo bộ mã mới, vô hiệu hóa toàn bộ mã còn lại của bộ cũ trong cùng transaction DB, ghi audit và gửi thông báo bảo mật tới chủ tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ quyết định khi nào cho phép dùng một yếu tố MFA còn lại để thay thế yếu tố đã mất và khi nào cần bằng chứng bổ sung ra sao?"
+        knowledge: "Nguyên tắc phân cấp độ mạnh yếu tố (factor strength hierarchy): chỉ cho phép yếu tố có mức bảo đảm tương đương hoặc mạnh hơn (ví dụ passkey/FIDO2 còn lại hoặc recovery code) tự thay thế yếu tố mất trong ngưỡng rủi ro thấp; nếu yếu tố còn lại yếu hơn hoặc rủi ro cao thì phải bổ sung xác minh và delay."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Khôi phục Passkey, Security Key, thiết bị tin cậy và chống hạ cấp MFA"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt TOTP, push approval, security key và passkey về khả năng phục hồi khi thiết bị bị mất như thế nào?"
+        knowledge: "Đặc tính gắn thiết bị (device-bound vs. synced) của các yếu tố: TOTP và push approval thường gắn với một thiết bị nếu không bật cloud backup; security key vật lý (hardware-bound FIDO2) không thể trích xuất khóa khi mất nên cần key dự phòng; synced passkey có thể phục hồi qua tài khoản nền tảng nếu còn quyền truy cập hệ sinh thái."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ khôi phục passkey khi người dùng mất thiết bị nhưng credential có thể đã được đồng bộ qua hệ sinh thái thiết bị ra sao?"
+        knowledge: "Hiểu cơ chế synced passkeys (đa thiết bị qua trình quản lý khóa của hệ sinh thái): người dùng có thể đăng nhập lại từ thiết bị mới cùng hệ sinh thái sau khi khôi phục tài khoản nền tảng, nhưng hệ thống đích vẫn cần đánh giá rủi ro (backup flags) và hỗ trợ đăng ký passkey dự phòng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác minh người dùng có thực sự kiểm soát passkey đồng bộ hay thiết bị mới trước khi cho đăng ký credential thay thế như thế nào?"
+        knowledge: "Yêu cầu thực hiện nghi thức WebAuthn authentication thực thụ (ký challenge mới từ server) bằng passkey đồng bộ còn hoạt động hoặc yếu tố khôi phục độc lập, đồng thời áp dụng step-up verification và kiểm tra thông báo thiết bị trước khi cho phép gắn thêm credential mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý trường hợp mất security key vật lý duy nhất mà tài khoản không còn yếu tố xác thực dự phòng ra sao?"
+        knowledge: "Phòng ngừa và xử lý kịch bản khóa chết (lockout) với FIDO2 hardware key: khuyến khích đăng ký ít nhất hai security key hoặc bộ recovery codes ngay từ đầu; khi mất khóa duy nhất, bắt buộc đi qua luồng khôi phục mức bảo đảm cao (xác minh thủ công/tổ chức + thời gian chờ) và thu hồi public key cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế quy trình đăng ký passkey mới sau recovery để ngăn kẻ tấn công vừa chiếm tài khoản vừa thêm credential của họ như thế nào?"
+        knowledge: "Kiểm soát sau khôi phục (post-recovery enrollment guard): không cho thêm passkey/MFA mới ngay lập tức chỉ từ một kênh yếu; yêu cầu xác minh bổ sung, kích hoạt thời gian chờ hoặc thông báo tức thời kèm liên kết hủy bỏ, và thu hồi các phiên cũ trước khi hoàn tất đăng ký."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ yêu cầu xác nhận hoặc thông báo đến các kênh đã đăng ký trước khi xóa MFA hoặc thêm yếu tố xác thực mới ra sao?"
+        knowledge: "Cơ chế phát hiện và cản trở chiếm đoạt âm thầm: gửi thông báo out-of-band đến tất cả kênh tin cậy đã đăng ký trước đó (email, thiết bị đang hoạt động, số dự phòng), và khi có yếu tố còn khả dụng thì yêu cầu xác nhận hoặc cho phép chủ tài khoản đảo ngược thao tác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt recovery factor với authentication factor thường dùng để đăng nhập và quản lý vòng đời của chúng như thế nào?"
+        knowledge: "Tách biệt vai trò: authentication factor (passkey, TOTP) phục vụ xác thực hàng ngày với yêu cầu chống phishing/replay cao, còn recovery factor (backup codes, email/kênh khôi phục, quy trình tổ chức) dùng ít khi nhưng có quyền lực đặt lại tài khoản nên phải được bảo vệ riêng, kiểm toán và rà soát định kỳ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định cách xử lý thiết bị tin cậy bị mất, bị bán hoặc không còn thuộc quyền kiểm soát của người dùng ra sao?"
+        knowledge: "Quản lý vòng đời trusted device: cho phép người dùng xem danh sách và thu hồi từng thiết bị/push token từ xa, vô hiệu hóa trust token phía máy chủ khi thiết bị báo mất hoặc quá hạn không hoạt động, và loại bỏ quyền bỏ qua MFA của thiết bị đã thu hồi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ ngăn kẻ tấn công dùng quy trình recovery để hạ cấp tài khoản từ MFA mạnh sang phương thức yếu hơn như thế nào?"
+        knowledge: "Nguyên tắc chống hạ cấp xác thực (anti-downgrade policy): không cho phép luồng recovery tự động chuyển tài khoản đang bật FIDO2/MFA mạnh về xác thực chỉ bằng mật khẩu hoặc SMS; nếu gỡ yếu tố mạnh, phải giữ mức bảo đảm tương đương, bật cooling-off hoặc yêu cầu xác minh nâng cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Xác minh thủ công, trì hoãn thay đổi và chống Social Engineering"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quy trình xác minh danh tính thủ công khi người dùng mất mọi yếu tố tự phục vụ bằng tiêu chí nào?"
+        knowledge: "Khung tiêu chí cho manual identity proofing: kết hợp nhiều bằng chứng độc lập khó giả mạo (giấy tờ định danh, xác thực trực tuyến/video hoặc xác nhận từ quản trị viên tổ chức), áp dụng ma trận điểm tin cậy tối thiểu theo mức rủi ro tài khoản và quy định rõ điều kiện từ chối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ đánh giá độ tin cậy của giấy tờ tùy thân, dữ liệu hồ sơ, thông tin thanh toán hoặc lịch sử tài khoản trong manual review như thế nào?"
+        knowledge: "Phân bậc độ tin cậy của bằng chứng (evidence strength): dữ liệu công khai hoặc dễ rò rỉ (ngày sinh, địa chỉ, số điện thoại) có độ tin cậy rất thấp; thông tin giao dịch đặc thù gần đây có giá trị bổ trợ; giấy tờ định danh chỉ đáng tin khi có bước kiểm tra tính xác thực và đối khớp trực tiếp chống ảnh giả."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ hạn chế việc dùng câu hỏi bảo mật dựa trên thông tin cá nhân dễ đoán hoặc dễ tìm kiếm ra sao?"
+        knowledge: "Điểm yếu cố hữu của Knowledge-Based Authentication (KBA) truyền thống: thông tin tĩnh (tên thú cưng, trường học, quê quán) có entropy thấp, dễ bị tìm qua mạng xã hội hoặc lộ từ vụ rò rỉ dữ liệu khác; cần loại bỏ hoặc thay thế bằng recovery codes, thiết bị dự phòng hoặc bằng chứng mật mã."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định khi nào cần trì hoãn thay đổi nhạy cảm sau recovery để người dùng có cơ hội phản đối yêu cầu chiếm đoạt như thế nào?"
+        knowledge: "Cơ chế time-delay / cooling-off period: áp dụng khoảng chờ bắt buộc (ví dụ 24-72 giờ) trước khi thay đổi email/MFA có hiệu lực hoặc trước khi thực hiện thao tác giá trị cao khi phát hiện rủi ro cao hoặc mất kênh chính, kèm cảnh báo liên tục để chủ thật kịp hủy yêu cầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ bảo vệ quy trình hỗ trợ khách hàng trước social engineering và giả mạo nhân viên hoặc chủ tài khoản ra sao?"
+        knowledge: "Phòng thủ lớp vận hành hỗ trợ (support desk hardening): chuẩn hóa playbook xác minh bắt buộc (cấm ngoại lệ qua cảm tính/khẩn cấp giả tạo), không chấp nhận ảnh chụp màn hình đơn lẻ, xác thực ngược cuộc gọi/ticket nội bộ, giới hạn quyền công cụ agent (không đọc plaintext secret) và đào tạo chống pretexting."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế phân tách nhiệm vụ và phê duyệt kép cho việc khôi phục tài khoản đặc quyền như thế nào?"
+        knowledge: "Nguyên tắc Separation of Duties và Four-Eyes Principle (dual approval): một nhân viên hỗ trợ không thể tự mình duyệt và thực thi mở khóa hoặc reset MFA cho tài khoản admin/đặc quyền; tách người xác minh danh tính, người phê duyệt thứ hai và hệ thống thực thi có ghi log bất biến."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ ghi nhận bằng chứng và lý do của quyết định manual recovery mà không thu thập quá mức dữ liệu cá nhân ra sao?"
+        knowledge: "Nguyên tắc tối thiểu hóa dữ liệu (data minimization) trong audit manual review: lưu mã tham chiếu xác minh, loại bằng chứng đã kiểm tra, kết quả đối chiếu, người duyệt và lý do quyết định thay vì lưu bản sao giấy tờ nhạy cảm lâu dài, hoặc áp dụng mã hóa kèm TTL tự động xóa ảnh KYC."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xử lý yêu cầu recovery khi thông tin người dùng cung cấp mâu thuẫn với hồ sơ đã xác minh như thế nào?"
+        knowledge: "Xử lý xung đột tín hiệu sở hữu: tuyệt đối không tiết lộ chi tiết hồ sơ nào đang khớp hoặc không khớp (tránh oracle dò thông tin), tạm dừng cấp quyền truy cập, nâng cấp mức bằng chứng độc lập cần thiết hoặc từ chối khôi phục khi mâu thuẫn trọng yếu không thể giải trình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ quyết định khi nào từ chối recovery hoặc chuyển sang quy trình tranh chấp quyền sở hữu tài khoản theo tiêu chí nào?"
+        knowledge: "Tiêu chí phân luồng sang tranh chấp sở hữu (ownership dispute): xuất hiện hai bên cùng chứng minh được một phần yếu tố hợp lệ, có báo cáo chiếm đoạt ngược từ chủ cũ trong thời gian chờ, hoặc phát hiện giả mạo bằng chứng; tạm đóng băng tài khoản (account freeze) để bảo toàn dữ liệu cho tới khi phân xử xong."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Thu hồi Session sau khôi phục, kiểm soát kênh liên hệ và thông báo bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định các session hiện có cần được xử lý thế nào sau khi mật khẩu hoặc MFA được khôi phục ra sao?"
+        knowledge: "Nguyên tắc mặc định sau sự kiện thay đổi bảo mật trọng yếu: giả định mọi phiên đang hoạt động có thể đã bị kẻ tấn công nắm giữ nên cần thu hồi toàn bộ phiên cũ trên máy chủ, buộc xác thực lại bằng credential mới vừa khôi phục."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thu hồi refresh token, remember-me token và các session khác sau một recovery có rủi ro cao như thế nào?"
+        knowledge: "Phạm vi thu hồi toàn diện: không chỉ xóa session web hiện tại mà phải vô hiệu hóa mọi refresh token, remember-me persistent cookie, OAuth grant rủi ro cao và đẩy sự kiện thu hồi cho access token ngắn hạn (qua revocation list hoặc tăng token_version)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt thu hồi session phía máy chủ với xóa cookie trên trình duyệt trong việc ngăn phiên bị đánh cắp tiếp tục hoạt động ra sao?"
+        knowledge: "Lý do xóa cookie chỉ có tác dụng cục bộ trên một trình duyệt: bản sao cookie/token đã bị đánh cắp ở thiết bị khác vẫn hợp lệ nếu backend không kiểm tra trạng thái phiên phía máy chủ (server-side session store / token version / revocation check)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ bảo đảm thay đổi credential có hiệu lực trên tất cả thiết bị và replica đang phục vụ tài khoản bằng cách nào?"
+        knowledge: "Tính nhất quán phân tán khi thu hồi (distributed revocation consistency): tránh độ trễ cache/read-replica làm phiên cũ sống sót sau khi đổi mật khẩu bằng cách phát sự kiện invalidation tức thời, định tuyến kiểm tra nhạy cảm về primary store hoặc ép TTL cache cực ngắn kết hợp version check."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ quyết định có cần đăng xuất toàn bộ thiết bị sau recovery hay cho phép giữ lại một phiên đã xác minh như thế nào?"
+        knowledge: "Chính sách thu hồi theo mức rủi ro: bắt buộc đăng xuất toàn bộ thiết bị khi khôi phục do nghi ngờ lộ tài khoản hoặc mất yếu tố xác thực; chỉ cân nhắc giữ phiên hiện tại vừa thực hiện xác thực bước lên (step-up) thành công trong trường hợp người dùng chủ động đổi mật khẩu thông thường và không có dấu hiệu xâm nhập."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ vô hiệu hóa API key, app password hoặc token truy cập có thể đã bị lộ trong cùng sự cố recovery ra sao?"
+        knowledge: "Kiểm soát non-interactive credentials sau recovery: phân biệt phiên đăng nhập người dùng với long-lived API key, PAT, app password; mặc định thu hồi hoặc gắn cờ bắt buộc xoay vòng (rotate) các khóa cấp quyền cao nếu recovery xuất phát từ nghi ngờ chiếm đoạt tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định khi nào cần yêu cầu xác thực lại cho các thao tác nhạy cảm sau khi tài khoản vừa được khôi phục như thế nào?"
+        knowledge: "Kiểm soát hậu khôi phục (post-recovery step-up): yêu cầu xác thực lại và kiểm tra độ mới của yếu tố vừa thiết lập đối với các hành động rủi ro cao (rút tiền, xuất khóa API, thay đổi quyền quản trị, tắt MFA) nhằm ngăn lợi dụng phiên vừa được tạo."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thông báo cho người dùng qua những kênh nào khi mật khẩu, email, số điện thoại hoặc MFA bị thay đổi ra sao?"
+        knowledge: "Nguyên tắc cảnh báo đa kênh và thông báo tới kênh cũ: luôn gửi thông báo bảo mật tới cả địa chỉ email/số điện thoại trước khi bị thay đổi lẫn kênh mới và ứng dụng/thiết bị tin cậy, giúp chủ tài khoản thật phát hiện kịp thời dù kẻ tấn công đã thay đổi thông tin liên hệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế thông báo bảo mật để người dùng có thể báo cáo recovery trái phép mà không vô tình gửi lại secret như thế nào?"
+        knowledge: "Thiết kế email/thông báo cảnh báo an toàn: không bao gồm mật khẩu, recovery code hay token mới trong thông báo; cung cấp liên kết/hành động khẩn cấp một chiều có xác thực riêng để khóa/đảo ngược thao tác (report unauthorized activity) và không lộ dữ liệu nhạy cảm qua tiêu đề hoặc preview."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ kiểm soát thay đổi email hoặc số điện thoại khôi phục để kẻ tấn công không thể thay kênh liên hệ trước khi chủ tài khoản nhận cảnh báo ra sao?"
+        knowledge: "Bảo vệ kênh liên hệ khôi phục (contact change protection): yêu cầu xác thực lại bằng MFA/mật khẩu, gửi xác nhận tới kênh mới VÀ cảnh báo kèm cơ chế hủy/đóng băng tới kênh cũ, kết hợp thời gian chờ trước khi kênh mới có quyền dùng để khôi phục tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ áp dụng thời gian chờ hoặc giới hạn tạm thời cho giao dịch nhạy cảm sau recovery dựa trên tín hiệu rủi ro nào?"
+        knowledge: "Cơ chế hậu kiểm an toàn (post-recovery quarantine/cooldown): hạn chế tạm thời các giao dịch giá trị cao, thay đổi người thụ hưởng hoặc thêm phương thức thanh toán/xác thực mới trong một khoảng thời gian sau recovery, tỷ lệ thuận với điểm rủi ro của phiên khôi phục."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Audit Log, giám sát chiếm đoạt, kiểm thử và nghiệm thu Production"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ghi audit event cho yêu cầu, xác minh, phát hành token, redeem, đổi yếu tố và thu hồi session với những trường nào?"
+        knowledge: "Cấu trúc audit event đầy đủ cho recovery: timestamp UTC, correlation/request_id, actor và target account_id, loại hành động/trạng thái, kênh và phương thức xác minh đã dùng, kết quả/mã lý do, thông tin ngữ cảnh mạng/thiết bị, và tuyệt đối không ghi token plaintext, OTP hay mật khẩu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ bảo vệ audit log recovery khỏi bị sửa hoặc xóa bởi chính tài khoản đang được khôi phục như thế nào?"
+        knowledge: "Tính toàn vẹn và tách biệt quyền của audit log: ghi về hệ thống lưu trữ log độc lập dạng append-only/WORM với quyền ghi một chiều từ backend bảo mật; tài khoản người dùng cuối (kể cả admin đang bị khôi phục) không có quyền sửa, ẩn hay xóa nhật ký bảo mật của chính mình."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế chỉ số theo dõi tỷ lệ thành công, tỷ lệ từ chối, thời gian xử lý và dấu hiệu gian lận mà không làm lộ danh tính ra sao?"
+        knowledge: "Thiết kế observability và KPI bảo mật tôn trọng quyền riêng tư: tổng hợp metrics theo bucket/nhãn không chứa PII (tỷ lệ bắt đầu vs. hoàn tất recovery, tỷ lệ từ chối theo rule, phân vị thời gian xử lý, tỷ lệ kích hoạt manual review/lockout) để phát hiện bất thường ở cấp hệ thống."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phát hiện một chiến dịch account takeover đang lợi dụng recovery qua sự kết hợp của telemetry và báo cáo người dùng như thế nào?"
+        knowledge: "Tương quan đa nguồn phát hiện chiến dịch ATO: kết hợp đột biến telemetry (tăng yêu cầu recovery theo cụm IP/ASN, tỷ lệ hết hạn/thất bại cao, thay đổi email/MFA ngay sau reset) với tín hiệu báo cáo từ liên kết 'không phải tôi' và ticket hỗ trợ khách hàng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xây dựng kiểm thử để xác nhận token hết hạn, token dùng lại và redeem đồng thời đều bị xử lý đúng như thế nào?"
+        knowledge: "Chiến lược kiểm thử bảo mật vòng đời token: viết test tự động cho token quá TTL, token sai mục đích/sai tài khoản, replay sau khi đã sử dụng, và race-condition test bắn đồng thời nhiều request redeem cùng một token để chứng minh chỉ đúng một request thành công."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm thử chống account enumeration và timing discrepancy trên endpoint recovery bằng phương pháp nào?"
+        knowledge: "Phương pháp kiểm chứng chống rò rỉ tồn tại tài khoản: so sánh HTTP status, headers, cấu trúc/độ dài body của tài khoản hợp lệ, chưa kích hoạt, bị khóa và không tồn tại; đo phân phối thời gian phản hồi thống kê (p50/p95) qua nhiều mẫu để phát hiện độ lệch thời gian do gửi mail đồng bộ hay truy vấn khác nhánh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ tạo test case cho mất từng yếu tố MFA, mất nhiều thiết bị và thay đổi email khôi phục để kiểm tra mọi nhánh workflow ra sao?"
+        knowledge: "Thiết kế ma trận kiểm thử trạng thái (state & factor matrix testing): phủ đủ các tổ hợp mất mật khẩu, mất TOTP, mất passkey/security key duy nhất, mất đồng thời email + MFA, thay đổi email trong cooling-off và kịch bản hạ cấp MFA bị chặn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ kiểm tra rằng session, refresh token và recovery token cũ bị vô hiệu hóa sau khi thông tin xác thực thay đổi như thế nào?"
+        knowledge: "Kiểm thử tích hợp hậu đổi credential: nắm giữ sẵn session cookie, refresh token, API token và một recovery token khác trước khi hoàn tất đặt lại mật khẩu/MFA; sau recovery xác minh toàn bộ các token cũ đều bị từ chối nhất quán trên mọi endpoint và replica."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thực hiện kiểm thử tải và rate limit để bảo đảm recovery vẫn khả dụng khi có đợt yêu cầu bất thường ra sao?"
+        knowledge: "Kiểm thử khả năng chịu tải và bảo vệ chống DoS: mô phỏng burst yêu cầu recovery và gửi email hàng loạt để xác minh rate limiter, hàng đợi bất đồng bộ và circuit breaker chặn lưu lượng xấu mà không làm sập cơ sở dữ liệu hay chặn oan luồng xác minh hợp lệ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ kiểm thử các tình huống lỗi giữa chừng như gửi email thất bại, cập nhật mật khẩu thành công nhưng thu hồi session chưa hoàn tất như thế nào?"
+        knowledge: "Kiểm thử chịu lỗi bán phần (fault injection / partial failure): giả lập lỗi SMTP/SMS provider, lỗi DB hoặc timeout cache ở bước revoke session để xác minh hệ thống không rơi vào trạng thái bất nhất (fail-closed, cơ chế bù trừ/outbox hoặc retry thu hồi session an toàn)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ thiết kế cơ chế idempotency và transaction để tránh trạng thái recovery nửa chừng hoặc tạo nhiều credential thay thế ra sao?"
+        knowledge: "Áp dụng tính toàn vẹn giao dịch (ACID transaction, outbox pattern) và idempotency key cho các bước đổi mật khẩu/MFA/thu hồi phiên: bảo đảm thao tác lặp lại do retry mạng không tạo dư thừa credential/recovery codes hoặc bỏ sót bước vô hiệu hóa phiên cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ diễn tập sự cố khi phát hiện quy trình recovery bị khai thác để chiếm đoạt tài khoản và xác định phạm vi ảnh hưởng như thế nào?"
+        knowledge: "Quy trình diễn tập và ứng phó sự cố recovery (IR playbook): cô lập lỗ hổng/vô hiệu hóa kênh bị lợi dụng, truy vấn audit log theo cửa sổ thời gian để khoanh vùng tài khoản có thay đổi credential/liên hệ bất thường, buộc đặt lại/thu hồi phiên hàng loạt cho tập bị ảnh hưởng và thông báo chủ tài khoản."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ xác định tiêu chí nghiệm thu về xác minh danh tính, token một lần, chống lạm dụng, session revocation, thông báo và audit trước khi đưa account recovery vào production như thế nào?"
+        knowledge: "Bộ cổng nghiệm thu production (release gates): kiểm chứng bằng chứng chống enumeration, rate limit đa chiều, token CSPRNG băm một chiều và atomic one-time redeem, chống hạ cấp MFA, thu hồi phiên phân tán, cảnh báo đa kênh kèm thời gian chờ, log bất biến và kết quả test lỗi bán phần đạt chuẩn."
+        answer: ""
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,684 @@
+quiz:
+  - groupID: 1
+    groupName: "EventLoop, EventLoopGroup và ChannelFuture"
+    questions:
+      - index: 0
+        question: "Netty thường gắn một Channel với EventLoop nào trong suốt vòng đời đăng ký?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "EventLoop được chọn lại sau mỗi lần channelRead để cân bằng tải."
+            explanation: "Sai, nếu đổi EventLoop giữa các sự kiện của cùng một Channel sẽ phá vỡ đảm bảo single-threaded execution và gây race condition trên handler state."
+          - id: "B"
+            answer: "Channel chuyển EventLoop theo từng callback khi hàng đợi tăng."
+            explanation: "Sai, Netty không tự di chuyển Channel sang EventLoop khác khi hàng đợi bận; mỗi Channel gắn cố định với một EventLoop duy nhất."
+          - id: "C"
+            answer: "Mỗi Channel tạo một EventLoop riêng khi kết nối được chấp nhận."
+            explanation: "Sai, một `EventLoop` (một thread) có thể phục vụ hàng nghìn `Channel` bằng cơ chế I/O multiplexing (selector/epoll/kqueue), không tạo thread riêng cho từng kết nối."
+          - id: "D"
+            answer: "Channel giữ EventLoop đã gán trong suốt thời gian hoạt động."
+            explanation: "Đúng, khi `Channel` đăng ký vào một `EventLoop` trong `EventLoopGroup`, toàn bộ sự kiện I/O và tác vụ trên Channel đó đều chạy tuần tự trên chính thread của `EventLoop` ấy (trừ khi gọi `deregister` rồi `register` lại tường minh)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong Netty server, boss và worker EventLoopGroup thường chia trách nhiệm ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Worker nhận socket mới còn boss xử lý toàn bộ I/O."
+            explanation: "Sai, vai trò bị đảo ngược: `bossGroup` gắn với `ServerChannel` để `accept()` kết nối đến, còn `workerGroup` xử lý I/O đọc/ghi trên các kết nối đã được chấp nhận."
+          - id: "B"
+            answer: "Boss xử lý nghiệp vụ còn worker chỉ tạo listening socket."
+            explanation: "Sai, `bossGroup` không xử lý logic nghiệp vụ ứng dụng và không phải `workerGroup` mở listening socket; listening `ServerChannel` được đăng ký vào `bossGroup`."
+          - id: "C"
+            answer: "Mỗi child Channel dùng boss loop cho đọc ghi và worker để đóng."
+            explanation: "Sai, toàn bộ vòng đời đọc, ghi và đóng của `child Channel` đều được thực thi trên cùng một `EventLoop` thuộc `workerGroup`."
+          - id: "D"
+            answer: "Boss nhận kết nối mới rồi đăng ký child Channel vào worker."
+            explanation: "Đúng, `bossGroup` lắng nghe trên cổng server để chấp nhận kết nối TCP mới, sau đó bàn giao `child Channel` vừa tạo cho một `EventLoop` trong `workerGroup` xử lý I/O và pipeline."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Cách nào xử lý ChannelFuture mà không chặn thread đang gọi thao tác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "sync tự chuyển thao tác sang thread pool chung khi cần."
+            explanation: "Sai, `ChannelFuture.sync()` chặn (block) thread hiện tại cho tới khi thao tác I/O hoàn tất (và ném exception nếu thất bại) chứ không chuyển sang thread pool khác."
+          - id: "B"
+            answer: "Listener chạy khi Future hoàn tất mà không chặn."
+            explanation: "Đúng, gọi `future.addListener((ChannelFutureListener) f -> ...)` đăng ký callback bất đồng bộ để chạy ngay trên `EventLoop` khi tác vụ xong mà không làm block thread gọi."
+          - id: "C"
+            answer: "await chỉ đăng ký callback và luôn trả về ngay lập tức."
+            explanation: "Sai, `await()` là phương thức đồng bộ sẽ block thread đang gọi cho tới khi Future hoàn thành."
+          - id: "D"
+            answer: "isSuccess báo thao tác đã xếp hàng dù chưa hoàn tất."
+            explanation: "Sai, `isSuccess()` chỉ trả về `true` sau khi Future đã hoàn tất thành công (khi đang chờ thì trả về `false`), không phải cơ chế lắng nghe bất đồng bộ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Quy trình nào phù hợp để graceful shutdown một EventLoopGroup?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng EventLoopGroup ngay lập tức rồi bỏ các Channel còn mở."
+            explanation: "Sai, dừng cưỡng bức ngay lập tức sẽ làm rơi các gói tin đang flush dở và cắt ngang các kết nối đang xử lý."
+          - id: "B"
+            answer: "Giữ group hoạt động để các callback còn lại tự thoát."
+            explanation: "Sai, vì `EventLoop` chạy vòng lặp sự kiện liên tục với các non-daemon thread nên nếu không gọi shutdown thì tiến trình JVM sẽ không bao giờ kết thúc sạch sẽ."
+          - id: "C"
+            answer: "Xóa handler khỏi pipeline trước khi đóng listening socket."
+            explanation: "Sai, xóa handler khỏi pipeline khi socket vẫn mở khiến các kết nối đang đến hoặc đang hoạt động không còn xử lý được dữ liệu và không tắt được executor threads."
+          - id: "D"
+            answer: "Ngừng nhận kết nối mới, đóng Channel rồi chờ group dừng."
+            explanation: "Đúng, đóng `ServerChannel` (và các `Channel` đang mở theo chính sách drain) rồi gọi `shutdownGracefully()` trên `workerGroup`/`bossGroup` kèm `.sync()` để chờ quiet period và tác vụ còn lại hoàn tất."
+        correctAnswerId: "D"
+
+  - groupID: 2
+    groupName: "ChannelPipeline và Handler"
+    questions:
+      - index: 0
+        question: "Thứ tự duyệt handler trong ChannelPipeline của Netty được mô tả đúng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Inbound đi từ tail về head, outbound đi từ head tới tail."
+            explanation: "Sai, chiều đi bị đảo ngược: dữ liệu từ socket vào đi từ `head` về `tail`, còn dữ liệu ghi ra socket đi từ `tail` ngược về `head`."
+          - id: "B"
+            answer: "Cả hai chiều đều đi từ head tới tail theo thứ tự thêm."
+            explanation: "Sai, inbound đi từ `head` tới `tail` nhưng outbound phải đi ngược từ `tail` về `head` để bộ mã hóa (encoder) bọc lớp ngoài cùng trước khi chạm socket ở `head`."
+          - id: "C"
+            answer: "Cả hai chiều đều đi từ tail về head theo thứ tự thêm."
+            explanation: "Sai, nếu inbound đi từ `tail` về `head` thì decoder đặt ở đầu pipeline sẽ chạy cuối cùng thay vì giải mã byte trước khi handler nghiệp vụ nhận message."
+          - id: "D"
+            answer: "Inbound đi head đến tail; outbound đi tail đến head."
+            explanation: "Đúng, sự kiện inbound (đọc từ mạng) truyền từ `HeadContext` qua các `ChannelInboundHandler` tới `TailContext`, còn sự kiện outbound (ghi ra mạng) truyền ngược từ `TailContext` (hoặc `ctx` hiện tại) qua các `ChannelOutboundHandler` về `HeadContext`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi nào một handler có thể được đánh dấu @Sharable một cách an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi handler đều cần trạng thái riêng nên không thể chia sẻ."
+            explanation: "Sai, nhiều handler stateless (như handler dùng lại `StringEncoder` hay metric counter dùng `LongAdder`/atomic) hoàn toàn có thể gắn `@Sharable` để tiết kiệm bộ nhớ."
+          - id: "B"
+            answer: "Handler không giữ state riêng và phải thread-safe khi chia sẻ."
+            explanation: "Đúng, cùng một instance `@Sharable` được gắn vào nhiều `ChannelPipeline` chạy trên nhiều `EventLoop` thread khác nhau, nên nó phải stateless hoặc dùng cấu trúc dữ liệu hoàn toàn thread-safe."
+          - id: "C"
+            answer: "Annotation @Sharable tự đồng bộ mọi trường mutable trong handler."
+            explanation: "Sai, `@Sharable` chỉ là marker báo cho Netty bỏ qua kiểm tra trùng instance khi thêm vào nhiều pipeline, hoàn toàn không tự thêm khóa đồng bộ hóa."
+          - id: "D"
+            answer: "Chỉ handler outbound mới được chia sẻ giữa các Channel."
+            explanation: "Sai, cả inbound handler lẫn outbound handler (hoặc duplex handler) đều có thể chia sẻ giữa nhiều Channel nếu đảm bảo stateless hoặc thread-safe."
+        correctAnswerId: "B"
+      - index: 2
+        question: "ctx.write khác channel.write ở điểm bắt đầu duyệt outbound pipeline nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ctx.write chạy outbound từ head, channel.write chạy inbound từ tail."
+            explanation: "Sai, cả `ctx.write()` và `channel.write()` đều phát sự kiện outbound đi về phía `head`, không đi theo chiều inbound."
+          - id: "B"
+            answer: "Hai cách write luôn bắt đầu tại cùng handler trong pipeline."
+            explanation: "Sai, vị trí bắt đầu khác nhau: một bên xuất phát từ vị trí handler hiện tại, bên còn lại luôn bắt đầu từ cuối pipeline (`tail`)."
+          - id: "C"
+            answer: "ctx.write bắt đầu tại context; channel.write bắt đầu từ tail."
+            explanation: "Đúng, `ctx.write()` truyền thông điệp outbound từ chính `ChannelHandlerContext` hiện tại đi ngược về `head` (bỏ qua các outbound handler nằm sau nó), còn `channel.write()` luôn xuất phát từ `tail` đi qua mọi outbound handler."
+          - id: "D"
+            answer: "channel.write bỏ qua outbound handler còn ctx.write gọi tất cả."
+            explanation: "Sai, ngược lại: `channel.write()` đi từ `tail` nên qua toàn bộ outbound handler trong pipeline, còn `ctx.write()` chỉ đi qua các outbound handler đứng trước `ctx` về phía `head`."
+        correctAnswerId: "C"
+
+  - groupID: 3
+    groupName: "Frame Decoder và TCP Stream"
+    questions:
+      - index: 0
+        question: "Vì sao ứng dụng TCP dùng Netty thường cần frame decoder?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "TCP giữ nguyên ranh giới từng message trong mỗi lần đọc."
+            explanation: "Sai, TCP không lưu ranh giới message của tầng ứng dụng; nhiều thông điệp có thể bị gộp lại hoặc một thông điệp bị cắt qua nhiều gói."
+          - id: "B"
+            answer: "TCP cung cấp byte stream nên ứng dụng phải tự đóng khung."
+            explanation: "Đúng, TCP truyền dữ liệu dưới dạng dòng byte liên tục (byte stream), vì vậy cần frame decoder (như `LengthFieldBasedFrameDecoder`, `DelimiterBasedFrameDecoder`) để tách đúng từng thông điệp."
+          - id: "C"
+            answer: "Một lần read luôn chứa đúng một message hoàn chỉnh."
+            explanation: "Sai, mỗi lần gọi `channelRead` có thể nhận chỉ một phần nhỏ của message hoặc nhiều message nối tiếp nhau tùy thuộc vào MTU mạng và bộ đệm TCP."
+          - id: "D"
+            answer: "TCP gom các lần write của sender thành từng message riêng khi nhận."
+            explanation: "Sai, tầng TCP có thể gộp hoặc phân mảnh dữ liệu theo MSS/Nagle chứ không bảo toàn số lần gọi `write()` của phía gửi thành từng message ở phía nhận."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Decoder nên xử lý thế nào khi mới nhận được một phần frame?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ các byte chưa đủ và chờ lần đọc tiếp theo từ đầu."
+            explanation: "Sai, vứt bỏ phần byte đã nhận sẽ làm hỏng dữ liệu của frame đang truyền dở và mất đồng bộ toàn bộ stream phía sau."
+          - id: "B"
+            answer: "Phát phần payload hiện có như một message tạm thời."
+            explanation: "Sai, đẩy frame chưa hoàn chỉnh sang handler tiếp theo sẽ gây lỗi parse hoặc xử lý dữ liệu sai lệch."
+          - id: "C"
+            answer: "Tạo decoder mới cho mỗi lần read để giữ trạng thái."
+            explanation: "Sai, tạo decoder mới mỗi lần đọc sẽ làm mất vùng đệm tích lũy (cumulation buffer) chứa các byte của frame trước đó."
+          - id: "D"
+            answer: "Giữ byte trong cumulation đến khi đủ frame."
+            explanation: "Đúng, khi chưa đủ độ dài frame, decoder cần giữ nguyên `readerIndex` (hoặc dùng `ByteToMessageDecoder` tự giữ trong cumulation buffer) và quay về chờ dữ liệu tiếp theo."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vai trò chính của ByteToMessageDecoder trong xử lý TCP stream là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Decoder chỉ chạy một lần cho mỗi socket khi channelActive."
+            explanation: "Sai, `ByteToMessageDecoder` chạy lặp lại mỗi khi có dữ liệu inbound đến trong suốt vòng đời kết nối chứ không chỉ lúc `channelActive`."
+          - id: "B"
+            answer: "Mỗi lần read tạo một instance mới và bỏ decoder cũ."
+            explanation: "Sai, một instance `ByteToMessageDecoder` gắn với `ChannelPipeline` của kết nối đó (không `@Sharable`) để duy trì bộ đệm tích lũy xuyên suốt các lần `channelRead`."
+          - id: "C"
+            answer: "Decoder yêu cầu transport gửi sẵn đúng một frame mỗi lần."
+            explanation: "Sai, tầng transport TCP không thể biết trước cấu trúc frame của tầng ứng dụng để gửi sẵn từng frame riêng biệt."
+          - id: "D"
+            answer: "Giữ cumulation, gọi decode khi có thêm byte."
+            explanation: "Đúng, `ByteToMessageDecoder` tự động gộp `ByteBuf` đến vào vùng đệm `cumulation`, gọi phương thức `decode(ctx, in, out)` và chuyển các message đã tách trong `out` đi tiếp xuống pipeline."
+        correctAnswerId: "D"
+
+  - groupID: 4
+    groupName: "ByteBuf, Reference Counting và Memory Management"
+    questions:
+      - index: 0
+        question: "SimpleChannelInboundHandler thường xử lý reference count của message ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mặc định auto-release message sau channelRead0."
+            explanation: "Đúng, với `autoRelease = true` mặc định, sau khi `channelRead0()` trả về, `SimpleChannelInboundHandler` tự động gọi `ReferenceCountUtil.release(msg)`, nên nếu cần giữ message xử lý bất đồng bộ sau đó phải gọi `retain()`."
+          - id: "B"
+            answer: "Tự release message chỉ khi channelInactive xảy ra."
+            explanation: "Sai, đợi đến lúc đóng kết nối `channelInactive` mới release sẽ gây rò rỉ lượng lớn `ByteBuf` trong suốt thời gian kết nối còn sống."
+          - id: "C"
+            answer: "Không release message vì quyền sở hữu chuyển cho pipeline."
+            explanation: "Sai, `SimpleChannelInboundHandler` thường là handler cuối tiêu thụ message nên nó chủ động giải phóng message sau `channelRead0()` trừ khi truyền `autoRelease=false`."
+          - id: "D"
+            answer: "Tăng refCnt trước mỗi lần gọi channelRead0 rồi tự cân bằng."
+            explanation: "Sai, `SimpleChannelInboundHandler` không tăng `refCnt` trước khi gọi `channelRead0()`, mà chỉ giảm (`release`) trong khối `finally` nếu `autoRelease` bật."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Quy tắc nào đúng khi quản lý ByteBuf bằng reference counting?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần retain cần một lần release tương ứng."
+            explanation: "Đúng, `ByteBuf` bắt đầu với `refCnt = 1`; bên giữ hoặc tăng tham chiếu bằng `retain()` có trách nhiệm gọi `release()` tương ứng để khi `refCnt == 0` bộ nhớ được trả về pool hoặc giải phóng."
+          - id: "B"
+            answer: "retain giải phóng bộ nhớ còn release tăng reference count."
+            explanation: "Sai, hai thao tác bị đảo ngược: `retain()` tăng `refCnt` lên, còn `release()` giảm `refCnt` xuống và giải phóng khi về 0."
+          - id: "C"
+            answer: "release chỉ đánh dấu buffer không còn writable."
+            explanation: "Sai, `release()` giảm bộ đếm tham chiếu; khi `refCnt` về 0 thì buffer bị deallocate hoàn toàn và không còn truy cập hợp lệ (ném `IllegalReferenceCountException` nếu dùng tiếp)."
+          - id: "D"
+            answer: "Buffer được giải phóng khi readerIndex bằng writerIndex."
+            explanation: "Sai, `readerIndex == writerIndex` chỉ nghĩa là không còn byte chưa đọc; đối tượng `ByteBuf` chỉ được giải phóng khi `refCnt` giảm xuống 0."
+        correctAnswerId: "A"
+      - index: 2
+        question: "slice và retainedSlice khác nhau thế nào về reference count?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "slice sao chép dữ liệu còn retainedSlice tạo vùng nhớ độc lập."
+            explanation: "Sai, cả `slice()` và `retainedSlice()` đều tạo derived view dùng chung vùng nhớ nền với buffer gốc (zero-copy), khác với `copy()`."
+          - id: "B"
+            answer: "Cả hai đều tăng refCnt và cần release riêng sau khi dùng."
+            explanation: "Sai, chỉ `retainedSlice()` mới gọi `retain()` tăng `refCnt`, còn `slice()` không tăng `refCnt` của buffer gốc."
+          - id: "C"
+            answer: "slice không tăng refCnt; retainedSlice tăng refCnt."
+            explanation: "Đúng, `slice()` chia sẻ chung `refCnt` với buffer gốc mà không tăng đếm (nếu gốc bị release thì slice cũng mất hiệu lực), trong khi `retainedSlice()` tự tăng `refCnt` thêm 1 nên cần gọi `release()` riêng trên slice."
+          - id: "D"
+            answer: "retainedSlice sao chép dữ liệu còn slice giữ nguyên buffer gốc."
+            explanation: "Sai, `retainedSlice()` không sao chép mảng byte mà chỉ trả về một view chia sẻ vùng nhớ và có thêm một reference count."
+        correctAnswerId: "C"
+      - index: 3
+        question: "ResourceLeakDetector của Netty chủ yếu giúp phát hiện vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn ghi lại mọi allocation và giải phóng mà không sampling."
+            explanation: "Sai, ở mức `SIMPLE` mặc định `ResourceLeakDetector` chỉ lấy mẫu (sampling) để giảm overhead; chỉ mức `PARANOID` mới theo dõi mọi allocation."
+          - id: "B"
+            answer: "Tự release ByteBuf bị rò rỉ ngay khi phát hiện trong production."
+            explanation: "Sai, `ResourceLeakDetector` chỉ ghi log cảnh báo `LEAK: ByteBuf.release() was not called before it's garbage-collected` để lập trình viên sửa lỗi chứ không sửa thay code ứng dụng."
+          - id: "C"
+            answer: "Theo dõi allocation để cảnh báo ByteBuf có thể bị leak."
+            explanation: "Đúng, khi một `ByteBuf` (hoặc đối tượng `ReferenceCounted`) bị GC thu gom mà `refCnt > 0`, `ResourceLeakDetector` ghi nhận và xuất cảnh báo kèm stack trace truy vết (tùy mức `SIMPLE`, `ADVANCED`, `PARANOID`)."
+          - id: "D"
+            answer: "Đo dung lượng heap và báo mọi đối tượng chưa được GC."
+            explanation: "Sai, công cụ này chỉ theo dõi các đối tượng `ReferenceCounted` như `ByteBuf`, không giám sát mọi đối tượng Java thông thường trên heap."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Đặc điểm nào mô tả đúng pooled ByteBuf allocator?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pooling tái sử dụng vùng nhớ, nhưng lợi ích tùy workload."
+            explanation: "Đúng, `PooledByteBufAllocator` (mặc định từ Netty 4.1) tái sử dụng vùng nhớ qua thread-local cache và arena để giảm áp lực GC/cấp phát direct memory, nhưng hiệu quả thực tế phụ thuộc vào kích thước thông điệp, mức giữ buffer dài hạn và mô hình thread."
+          - id: "B"
+            answer: "Direct buffer luôn nhanh hơn và không cần quản lý vòng đời."
+            explanation: "Sai, direct buffer nằm ngoài JVM heap, chi phí cấp phát mới đắt hơn và đặc biệt bắt buộc quản lý vòng đời `release()` chặt chẽ để tránh tràn `MaxDirectMemorySize`."
+          - id: "C"
+            answer: "Pooled allocator loại bỏ reference counting để giảm chi phí."
+            explanation: "Sai, chính cơ chế pooling dựa hoàn toàn vào `refCnt` để biết khi nào `ByteBuf` được trả về pool tái sử dụng."
+          - id: "D"
+            answer: "Heap buffer bắt buộc được dùng cho mọi thao tác socket."
+            explanation: "Sai, I/O socket của Java NIO/Netty thường ưu tiên direct buffer nhằm tránh bước sao chép trung gian từ JVM heap sang bộ nhớ native trước khi gọi syscall."
+        correctAnswerId: "A"
+
+  - groupID: 5
+    groupName: "Backpressure và EventLoop Offloading"
+    questions:
+      - index: 0
+        question: "Channel.isWritable và write buffer watermarks phối hợp thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "isWritable chỉ phản ánh socket còn kết nối hay đã đóng."
+            explanation: "Sai, trạng thái kết nối mở/đóng được kiểm tra bằng `channel.isActive()` hoặc `isOpen()`, còn `isWritable()` phản ánh mức độ đầy của hàng đợi outbound write buffer."
+          - id: "B"
+            answer: "High watermark dừng đọc đầu vào, low watermark đóng Channel."
+            explanation: "Sai, watermark không tự động đóng Channel hay bắt buộc dừng đọc socket nếu handler không chủ động lắng nghe `channelWritabilityChanged`."
+          - id: "C"
+            answer: "isWritable false trên high, true dưới low watermark."
+            explanation: "Đúng, khi tổng byte chờ trong `ChannelOutboundBuffer` vượt `writeBufferHighWaterMark`, `isWritable()` chuyển sang `false` (kèm event `channelWritabilityChanged`); nó chỉ quay lại `true` khi hàng đợi xả xuống dưới `writeBufferLowWaterMark` (hysteresis)."
+          - id: "D"
+            answer: "Hai watermark quyết định kích thước tối đa của mỗi ByteBuf."
+            explanation: "Sai, `WriteBufferWaterMark` đặt ngưỡng tổng byte đang xếp hàng chờ flush ở cấp Channel chứ không giới hạn kích thước từng `ByteBuf` đơn lẻ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Cách nào triển khai backpressure khi producer ghi nhanh hơn consumer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng queue vô hạn để producer không cần chờ consumer."
+            explanation: "Sai, hàng đợi không giới hạn khiến bộ nhớ tăng vọt dẫn đến OOM khi consumer chậm kéo dài."
+          - id: "B"
+            answer: "Bỏ mọi message khi tốc độ ghi của consumer giảm."
+            explanation: "Sai, tự ý vứt bỏ toàn bộ message sẽ gây mất dữ liệu nghiêm trọng thay vì điều tiết nhịp sản xuất (backpressure)."
+          - id: "C"
+            answer: "Tắt TCP_NODELAY để bảo đảm producer gửi ít dữ liệu hơn."
+            explanation: "Sai, tắt `TCP_NODELAY` chỉ bật thuật toán Nagle gom gói nhỏ trên TCP chứ không giải quyết bài toán producer sinh dữ liệu nhanh hơn khả năng tiêu thụ của consumer."
+          - id: "D"
+            answer: "Tạm dừng ghi khi buffer đầy, tiếp tục khi giảm."
+            explanation: "Đúng, kiểm tra `channel.isWritable()` kết hợp `channelWritabilityChanged()` (hoặc tắt `autoRead` ở upstream) để tạm ngưng đẩy dữ liệu khi outbound buffer chạm high watermark và nối lại khi xuống dưới low watermark."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi autoRead được đặt false, hành vi đọc inbound của Channel thay đổi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "autoRead=false dừng đọc tự động; gọi read để tiếp tục."
+            explanation: "Đúng, khi `channel.config().setAutoRead(false)`, Netty không tự đăng ký đọc thêm dữ liệu từ socket sau mỗi `channelReadComplete`; ứng dụng chủ động gọi `channel.read()` / `ctx.read()` khi sẵn sàng nhận thêm để thực hiện backpressure inbound."
+          - id: "B"
+            answer: "autoRead false đóng socket sau khi đọc xong một frame."
+            explanation: "Sai, đặt `autoRead=false` giữ kết nối mở bình thường và chỉ tạm ngừng kích hoạt thao tác đọc tiếp từ OS socket."
+          - id: "C"
+            answer: "autoRead false chỉ có tác dụng với UDP datagram."
+            explanation: "Sai, cơ chế `autoRead` áp dụng cho cả TCP `SocketChannel` và UDP `DatagramChannel` (cũng như `ServerChannel` để điều tiết accept)."
+          - id: "D"
+            answer: "autoRead false chuyển việc đọc sang một EventLoop khác."
+            explanation: "Sai, `autoRead=false` không thay đổi `EventLoop` gắn với Channel mà chỉ ngừng gọi `read()` tự động trên chính EventLoop đó."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Cách nào phù hợp khi handler cần thực hiện blocking I/O?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi blocking API trên EventLoop nhưng đặt timeout thật ngắn."
+            explanation: "Sai, dù đặt timeout ngắn, gọi blocking API ngay trên `EventLoop` vẫn chặn hàng trăm/nghìn Channel khác đang dùng chung EventLoop đó."
+          - id: "B"
+            answer: "Dùng sync để chờ I/O hoàn tất trước khi xử lý tiếp."
+            explanation: "Sai, gọi `.sync()` trên `EventLoop` còn làm kẹt trực tiếp luồng I/O và có thể gây deadlock nếu tác vụ được chờ cũng cần chính EventLoop đó hoàn tất."
+          - id: "C"
+            answer: "Tạo một EventLoop mới cho từng truy vấn database đồng bộ."
+            explanation: "Sai, `EventLoop` được thiết kế để chạy vòng lặp sự kiện non-blocking cho I/O mạng; không tạo `EventLoop` mới cho mỗi truy vấn blocking."
+          - id: "D"
+            answer: "Chuyển I/O chặn sang executor, trả kết quả về EventLoop."
+            explanation: "Đúng, cần offload công việc blocking (JDBC truyền thống, đọc file nặng, HTTP client đồng bộ) sang một worker `ExecutorService` / `EventExecutorGroup` giới hạn tải, sau đó gọi `ctx.writeAndFlush()` để đưa kết quả về `EventLoop`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Làm sao giữ thứ tự xử lý khi offload tác vụ của cùng một Channel?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tuần tự hóa theo Channel, cập nhật state trên EventLoop."
+            explanation: "Đúng, dùng hàng đợi/partitioned executor theo khóa Channel (ví dụ hash `channel.id()` về một single-thread executor hoặc serializing queue) để các tác vụ cùng kết nối chạy tuần tự, rồi đẩy phần cập nhật state và ghi response về `EventLoop`."
+          - id: "B"
+            answer: "Cho mọi callback chạy trên common pool không cần thứ tự."
+            explanation: "Sai, đẩy tự do vào common `ForkJoinPool` sẽ khiến các thông điệp cùng một Channel chạy song song lệch thứ tự đến."
+          - id: "C"
+            answer: "Dùng nhiều executor tùy ý để giảm hàng đợi từng Channel."
+            explanation: "Sai, phân tán các request của cùng một Channel lên nhiều thread tùy ý không có hàng đợi tuần tự sẽ làm đảo lộn thứ tự response."
+          - id: "D"
+            answer: "Để worker thread sửa trực tiếp trạng thái Channel cùng lúc."
+            explanation: "Sai, sửa trực tiếp state không thread-safe của handler từ nhiều worker thread khác nhau sẽ gây race condition và sai dữ liệu."
+        correctAnswerId: "A"
+
+  - groupID: 6
+    groupName: "Cấu hình TCP và UDP DatagramChannel"
+    questions:
+      - index: 0
+        question: "TCP_NODELAY thường được bật nhằm đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi probe định kỳ để phát hiện kết nối TCP bị ngắt bất ngờ."
+            explanation: "Sai, gửi probe định kỳ để kiểm tra kết nối sống là chức năng của `SO_KEEPALIVE` (hoặc `IdleStateHandler` ở tầng ứng dụng), không phải `TCP_NODELAY`."
+          - id: "B"
+            answer: "Tăng kích thước hàng đợi kết nối đang chờ accept của socket."
+            explanation: "Sai, kích thước hàng đợi SYN/accept được cấu hình bằng `ChannelOption.SO_BACKLOG`, không liên quan tới `TCP_NODELAY`."
+          - id: "C"
+            answer: "Gom nhiều gói nhỏ lại lâu hơn để tối đa hóa kích thước mỗi gói."
+            explanation: "Sai, gom gói nhỏ và chờ ACK là hành vi mặc định của thuật toán Nagle khi `TCP_NODELAY` đang tắt (`false`)."
+          - id: "D"
+            answer: "Tắt thuật toán Nagle để gửi các gói dữ liệu nhỏ sớm hơn."
+            explanation: "Đúng, đặt `ChannelOption.TCP_NODELAY = true` tắt thuật toán Nagle trong TCP stack, giúp các gói tin nhỏ (như RPC/interactive request) được gửi ngay thay vì chờ ACK trước đó, giảm độ trễ đuôi."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Đặc điểm nào đúng với UDP DatagramChannel trong Netty?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "UDP bảo đảm giao nhận một lần nhưng không giữ thứ tự."
+            explanation: "Sai, UDP là giao thức không kết nối (unreliable) nên gói tin có thể bị mất, đến trễ hoặc thậm chí trùng lặp trên mạng mà tầng giao vận không tự bù."
+          - id: "B"
+            answer: "UDP giữ ranh giới gói, không bảo đảm giao nhận hoặc thứ tự."
+            explanation: "Đúng, mỗi `DatagramPacket` tương ứng một message độc lập được giữ nguyên ranh giới khi nhận (nên không bị dính stream như TCP), nhưng ứng dụng phải tự xử lý mất gói, trùng gói và sai thứ tự nếu cần."
+          - id: "C"
+            answer: "DatagramChannel ghép nhiều datagram nhận được thành một byte stream liên tục."
+            explanation: "Sai, tạo byte stream liên tục là đặc trưng của TCP `SocketChannel`, còn `DatagramChannel` phát từng `DatagramPacket` rời rạc lên pipeline."
+          - id: "D"
+            answer: "UDP tự truyền lại gói mất khi nhận thấy checksum sai."
+            explanation: "Sai, khi checksum UDP sai, hệ điều hành âm thầm loại bỏ gói tin đó và không tự động yêu cầu gửi lại."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Thiết kế payload UDP nào giúp giảm nguy cơ IP fragmentation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia payload thành nhiều datagram nhưng không cần sequence."
+            explanation: "Sai, nếu chia ứng dụng thành nhiều datagram mà thiếu sequence/offset thì bên nhận không thể ghép lại đúng khi gói tới lệch thứ tự."
+          - id: "B"
+            answer: "Trừ header IP/UDP và giao thức khỏi PMTU."
+            explanation: "Đúng, giữ tổng kích thước payload ứng dụng nhỏ hơn Path MTU (thường an toàn quanh ~1200–1400 byte trên Internet sau khi trừ IPv4/IPv6 header, UDP header và các header hầm/mã hóa nếu có) để tránh bị phân mảnh IP."
+          - id: "C"
+            answer: "Dựa vào TCP_NODELAY để ngăn IP fragmentation trên UDP."
+            explanation: "Sai, `TCP_NODELAY` là tùy chọn riêng của TCP socket, hoàn toàn không áp dụng cho UDP `DatagramChannel`."
+          - id: "D"
+            answer: "Tăng datagram tới giới hạn 64 KB để tránh fragmentation."
+            explanation: "Sai, gửi datagram kích thước lớn vượt MTU (như gần 64 KB) chắc chắn buộc lớp IP phải phân mảnh thành hàng chục mảnh nhỏ, tăng mạnh nguy cơ mất cả gói."
+        correctAnswerId: "B"
+
+  - groupID: 7
+    groupName: "Bảo mật TLS và Mutual TLS"
+    questions:
+      - index: 0
+        question: "SslHandler nên được đặt ở đâu so với frame decoder trong pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt SslHandler trước frame decoder để giải mã trước."
+            explanation: "Đúng, dữ liệu đến từ mạng đang ở dạng TLS ciphertext nên `SslHandler` phải nằm đầu pipeline (phía `head`) để giải mã thành plaintext trước khi frame decoder tách khung và giải mã bản tin ứng dụng (và mã hóa lại ở chiều outbound)."
+          - id: "B"
+            answer: "Đặt frame decoder trước SslHandler để giải mã TLS thành frame."
+            explanation: "Sai, frame decoder ứng dụng không thể đọc được cấu trúc độ dài hay ký tự phân tách trên dữ liệu đang bị mã hóa TLS."
+          - id: "C"
+            answer: "Đặt codec trước SslHandler theo cả hai chiều pipeline."
+            explanation: "Sai, `SslHandler` xử lý đồng thời cả hai chiều (duplex): nó phải đứng gần socket nhất, tức trước mọi frame decoder (inbound) và sau mọi encoder khi đi ra (outbound)."
+          - id: "D"
+            answer: "Đặt SslHandler sau outbound socket handler để xử lý plaintext."
+            explanation: "Sai, nếu đặt `SslHandler` ở cuối pipeline (phía `tail`), toàn bộ dữ liệu đi vào socket chưa được mã hóa thành bản tin TLS và dữ liệu vào cũng không được giải mã kịp thời."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Client xác minh máy chủ TLS đúng cách cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra certificate còn hạn, không cần kiểm tra hostname."
+            explanation: "Sai, nếu bỏ qua kiểm tra hostname, kẻ tấn công có thể dùng một chứng thư hợp lệ cấp cho tên miền khác để thực hiện tấn công MITM."
+          - id: "B"
+            answer: "Xác minh chain tới trust anchor và hostname theo SAN."
+            explanation: "Đúng, client phải cấu hình `trustManager` xác thực chuỗi chứng thư tới CA tin cậy (trust anchor) và bật `endpointIdentificationAlgorithm = \"HTTPS\"` trên `SSLEngine` để đối chiếu tên máy chủ với Subject Alternative Name (SAN)."
+          - id: "C"
+            answer: "Chấp nhận mọi certificate nếu TLS handshake hoàn tất thành công."
+            explanation: "Sai, tắt xác minh chứng thư (như dùng `InsecureTrustManagerFactory`) khiến kết nối vẫn hoàn tất TLS handshake nhưng dễ bị giả mạo máy chủ."
+          - id: "D"
+            answer: "Tắt hostname verification khi kết nối bằng DNS name."
+            explanation: "Sai, hostname verification bắt buộc phải bật khi kết nối bằng DNS name để bảo đảm chứng thư khớp đúng tên miền đích."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong mutual TLS, server cần làm gì để xác thực client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client chỉ gửi username trong header sau TLS handshake."
+            explanation: "Sai, gửi username trần trong header không phải xác thực bằng chứng thư số của mutual TLS (mTLS)."
+          - id: "B"
+            answer: "Server dùng certificate của mình để suy ra danh tính client."
+            explanation: "Sai, certificate của server chỉ chứng minh danh tính phía server cho client, không dùng để xác định client là ai."
+          - id: "C"
+            answer: "Server xác minh client certificate rồi ánh xạ danh tính."
+            explanation: "Đúng, trong mTLS server bật `ClientAuth.REQUIRE`, kiểm tra chuỗi client certificate với truststore và đọc danh tính đã xác thực (từ Subject/SAN của peer certificate trong `SSLSession`) để ánh xạ quyền."
+          - id: "D"
+            answer: "Client certificate hợp lệ tự động cấp quyền mọi endpoint."
+            explanation: "Sai, chứng thư hợp lệ chỉ giải quyết bước xác thực (authentication); phân quyền (authorization) vào từng endpoint vẫn cần kiểm tra theo danh tính đã ánh xạ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Ứng dụng Netty nên theo dõi TLS handshake như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra channelActive vì TLS handshake luôn hoàn tất trước callback."
+            explanation: "Sai, `channelActive` được gọi ngay khi kết nối TCP vừa thiết lập xong, trước khi TLS handshake hoàn tất trao đổi khóa và xác minh chứng thư."
+          - id: "B"
+            answer: "Gọi sync trên EventLoop để chờ TLS handshake hoàn tất."
+            explanation: "Sai, gọi `.sync()` ngay trên `EventLoop` sẽ chặn chính luồng thực hiện các bước đọc ghi gói TLS handshake, gây deadlock ngay lập tức."
+          - id: "C"
+            answer: "Dùng listener của handshakeFuture để xử lý thành công hoặc lỗi."
+            explanation: "Đúng, đăng ký listener trên `sslHandler.handshakeFuture()` (hoặc bắt `SslHandshakeCompletionEvent` trong `userEventTriggered`) giúp xử lý bất đồng bộ kết quả handshake mà không chặn EventLoop."
+          - id: "D"
+            answer: "Bỏ handshake event và kiểm tra certificate khi channelInactive."
+            explanation: "Sai, `channelInactive` chỉ xảy ra khi kết nối đã đóng; kiểm tra chứng thư tại thời điểm đó quá muộn để từ chối kết nối hoặc xử lý phiên giao tiếp."
+        correctAnswerId: "C"
+
+  - groupID: 8
+    groupName: "Kiểm thử với EmbeddedChannel"
+    questions:
+      - index: 0
+        question: "Có thể kiểm thử decoder nhận frame bị chia nhỏ bằng EmbeddedChannel ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng socket thật để buộc decoder nhận một frame mỗi lần."
+            explanation: "Sai, mục đích của `EmbeddedChannel` là kiểm thử đơn vị pipeline trong bộ nhớ mà không cần mở socket mạng thật, và socket thật cũng không đảm bảo chia mảnh theo ý muốn."
+          - id: "B"
+            answer: "Ghi từng mảnh vào EmbeddedChannel; chỉ phát frame đủ."
+            explanation: "Đúng, gọi lần lượt `channel.writeInbound(chunk1)`, `channel.writeInbound(chunk2)` với các phần `ByteBuf` cắt lẻ; ở những mảnh chưa đủ, `readInbound()` trả về `null` và chỉ trả message hoàn chỉnh khi mảnh cuối tạo thành frame đầy đủ."
+          - id: "C"
+            answer: "Ghi toàn bộ frame một lần và chỉ kiểm tra số byte cuối."
+            explanation: "Sai, ghi nguyên một frame đầy đủ không kiểm tra được hành vi tích lũy byte (cumulation) khi TCP phân mảnh gói tin."
+          - id: "D"
+            answer: "Tạo decoder mới cho từng đoạn để không cần cumulation."
+            explanation: "Sai, tái tạo decoder mới cho mỗi đoạn làm hỏng logic ghép mảnh của chính `ByteToMessageDecoder` cần kiểm thử."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Cách nào giúp dọn message còn tồn đọng sau bài test EmbeddedChannel?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "finish chỉ đóng channel, còn message queue tự được GC."
+            explanation: "Sai, `finish()` đóng Channel nhưng vẫn giữ lại các message trong inbound/outbound queue để test đọc; nếu các message đó là `ByteBuf` pooled thì không được release bởi GC sạch sẽ mà sẽ báo leak."
+          - id: "B"
+            answer: "finishAndReleaseAll giữ buffer để test khác dùng tiếp."
+            explanation: "Sai, `finishAndReleaseAll()` đóng channel và giải phóng (release) toàn bộ các message đang còn lại trong queue, không giữ lại cho test khác."
+          - id: "C"
+            answer: "finishAndReleaseAll giải phóng message còn chờ."
+            explanation: "Đúng, gọi `channel.finishAndReleaseAll()` ở cuối test (thường trong khối `finally`) vừa đóng `EmbeddedChannel` vừa gọi `ReferenceCountUtil.release()` lên mọi inbound/outbound message còn sót để tránh leak."
+          - id: "D"
+            answer: "runPendingTasks tự release mọi inbound và outbound message."
+            explanation: "Sai, `runPendingTasks()` chỉ chạy các tác vụ đã được schedule trên `EmbeddedEventLoop`, không giải phóng các message đã nằm sẵn trong inbound/outbound queue."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Giới hạn quan trọng nào của EmbeddedChannel cần nhớ khi kiểm thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "EmbeddedChannel kiểm thử handler; socket/TLS cần integration test."
+            explanation: "Đúng, `EmbeddedChannel` chỉ mô phỏng pipeline trên một luồng trong bộ nhớ nên rất tốt để unit test codec/handler, còn hành vi I/O socket thật, đa luồng EventLoop, backpressure TCP kernel và TLS handshake thực tế cần integration test."
+          - id: "B"
+            answer: "EmbeddedChannel mô phỏng đầy đủ kernel TCP và mọi network failure."
+            explanation: "Sai, `EmbeddedChannel` không chạy qua OS socket, TCP congestion control hay kernel buffer thật."
+          - id: "C"
+            answer: "EmbeddedChannel xác minh certificate qua trust store hệ điều hành."
+            explanation: "Sai, `EmbeddedChannel` không tự mở kết nối mạng hay kiểm tra trust store hệ điều hành trừ khi bạn tự gắn và điều khiển thủ công `SslHandler` giữa hai kênh giả lập."
+          - id: "D"
+            answer: "EmbeddedChannel đo chính xác throughput của nhiều kết nối thật."
+            explanation: "Sai, chạy đồng bộ một luồng trong bộ nhớ không phản ánh thông lượng mạng, syscall epoll/kqueue hay tranh chấp đa kết nối trên hệ thống thật."
+        correctAnswerId: "A"
+
+  - groupID: 9
+    groupName: "Xử lý lỗi, Quan sát và Vận hành"
+    questions:
+      - index: 0
+        question: "Cách xử lý exceptionCaught nào phù hợp khi lỗi giao thức khiến Channel không thể tiếp tục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nuốt mọi exception để giữ channel luôn hoạt động."
+            explanation: "Sai, nuốt ngoại lệ giao thức khiến kết nối lỗi tiếp tục kẹt ở trạng thái sai lệch frame và có thể rò rỉ tài nguyên hoặc gây lỗi dây chuyền."
+          - id: "B"
+            answer: "Ghi nhận lỗi, đóng Channel nếu không thể tiếp tục."
+            explanation: "Đúng, trong `exceptionCaught(ctx, cause)`, cần log lỗi kèm ngữ cảnh Channel, gửi thông báo lỗi giao thức (nếu phù hợp) rồi gọi `ctx.close()` để giải phóng tài nguyên kết nối hỏng."
+          - id: "C"
+            answer: "Chỉ ghi exception rồi tiếp tục pipeline như không có lỗi."
+            explanation: "Sai, với lỗi giao thức không thể phục hồi (như corrupt frame hay sai chữ ký), để Channel tiếp tục đọc dữ liệu sau đó sẽ không thể đồng bộ lại frame."
+          - id: "D"
+            answer: "Chuyển exception thành inbound message rồi bỏ qua pipeline."
+            explanation: "Sai, biến exception thành inbound message thông thường không giải quyết việc đóng kết nối bị hỏng trạng thái giao thức."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Metric nào phản ánh trực tiếp EventLoop bị chậm xử lý task?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm tổng số Channel đã từng mở từ khi process khởi động."
+            explanation: "Sai, tổng số Channel tích lũy từ lúc khởi động không cho biết mức độ trễ hay quá tải hiện thời của từng vòng lặp EventLoop."
+          - id: "B"
+            answer: "Theo dõi heap used một lần mỗi giờ là đủ để đo lag."
+            explanation: "Sai, lấy mẫu dung lượng heap theo giờ quá thưa và không đo được độ trễ hàng đợi task trên các thread EventLoop."
+          - id: "C"
+            answer: "Đo EventLoop lag và thời gian xử lý handler."
+            explanation: "Đúng, theo dõi `pendingTasks`, thời gian trễ thực thi tác vụ định kỳ (EventLoop lag) và latency bên trong từng handler giúp phát hiện ngay EventLoop đang bị chặn hoặc quá tải."
+          - id: "D"
+            answer: "Đếm số message đã decode mà không theo dõi thời gian xử lý."
+            explanation: "Sai, chỉ đếm throughput message không chỉ ra được hàng đợi task đang bị ứ đọng hay thời gian phản hồi mỗi vòng lặp bị kéo dài."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nhận định nào đúng khi lựa chọn native transport như epoll hoặc kqueue?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Native transport luôn chạy trên mọi hệ điều hành và JVM."
+            explanation: "Sai, `EpollEventLoopGroup` chỉ hỗ trợ Linux và `KQueueEventLoopGroup` chỉ hỗ trợ macOS/BSD, nên cần fallback về `NioEventLoopGroup` trên Windows hoặc kiến trúc chưa có native binary."
+          - id: "B"
+            answer: "Epoll hoặc kqueue cải thiện hiệu quả trên hệ điều hành hỗ trợ."
+            explanation: "Đúng, native transport dùng JNI gọi trực tiếp `epoll` (Linux) hoặc `kqueue` (macOS/BSD) với edge-triggered I/O, ít tạo garbage hơn NIO selector của JDK và hỗ trợ thêm các socket option đặc thù của OS."
+          - id: "C"
+            answer: "NIO chỉ hoạt động khi có epoll hoặc kqueue được cài đặt."
+            explanation: "Sai, Java NIO (`NioEventLoopGroup`) hoạt động đa nền tảng dựa trên thư viện chuẩn của JDK mà không cần thư viện native JNI của Netty."
+          - id: "D"
+            answer: "Native transport làm thay đổi ngữ nghĩa xử lý của ChannelPipeline."
+            explanation: "Sai, mô hình lập trình của `ChannelPipeline`, `Handler` và `EventLoop` hoàn toàn nhất quán bất kể dùng NIO, epoll hay kqueue."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Cách nào phù hợp để offload tác vụ blocking khỏi EventLoop?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Executor giới hạn tác vụ; callback về EventLoop."
+            explanation: "Đúng, dùng một `ExecutorService` / `EventExecutorGroup` có giới hạn thread và queue (bounded) để thực thi tác vụ blocking, áp dụng từ chối/backpressure khi đầy và đẩy kết quả ghi lại `Channel` qua `EventLoop`."
+          - id: "B"
+            answer: "Tạo thread mới cho mỗi request và không giới hạn số thread."
+            explanation: "Sai, tạo thread không giới hạn dưới tải cao sẽ nhanh chóng làm cạn bộ nhớ stack/OS thread limit và gây context-switch quá tải."
+          - id: "C"
+            answer: "Chạy blocking task trong EventLoop nhưng chia nhỏ bằng sleep."
+            explanation: "Sai, gọi `Thread.sleep()` ngay trên `EventLoop` vẫn chặn cứng luồng I/O đó và làm toàn bộ kết nối gắn với nó bị khựng theo."
+          - id: "D"
+            answer: "Đưa tác vụ vào queue không giới hạn để tránh từ chối request."
+            explanation: "Sai, queue không giới hạn khiến độ trễ tăng vô cực và gây lỗi OutOfMemoryError khi tốc độ đến vượt quá tốc độ xử lý của worker."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Điều gì có thể xảy ra nếu gọi sync trên Future ngay trong EventLoop?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ Future trên EventLoop có thể chặn loop hoặc gây deadlock."
+            explanation: "Đúng, nếu Future đó cần chính `EventLoop` hiện tại thực thi thao tác I/O hoặc hoàn tất callback, việc gọi `.sync()`/`.await()` trên chính thread EventLoop sẽ tự chặn đường hoàn thành của chính nó và Netty sẽ ném `BlockingOperationException`."
+          - id: "B"
+            answer: "sync luôn chạy callback trên thread hiện tại nên không thể block."
+            explanation: "Sai, `.sync()` không chạy tác vụ thay thế mà đưa thread hiện tại vào trạng thái ngủ chờ điều kiện hoàn tất, do đó chắc chắn gây block."
+          - id: "C"
+            answer: "await tự phát hiện EventLoop và chuyển việc chờ sang worker."
+            explanation: "Sai, `await()`/`sync()` của Netty không chuyển công việc sang worker mà gọi `checkDeadLock()` và ném `BlockingOperationException` nếu phát hiện đang chạy trên đúng `EventLoop`."
+          - id: "D"
+            answer: "sync chỉ hợp lệ trước khi Channel được đăng ký EventLoop."
+            explanation: "Sai, `.sync()` hoàn toàn hợp lệ khi gọi từ một thread bên ngoài EventLoop (ví dụ luồng `main` chờ `bootstrap.bind().sync()`), chỉ cấm gọi từ bên trong `EventLoop` thread."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Cách nào bảo vệ decoder trước frame có độ dài do peer khai báo quá lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra length sau khi cấp phát buffer theo độ dài nhận được."
+            explanation: "Sai, nếu cấp phát trước một mảng hay `ByteBuf` theo trường length giả mạo (ví dụ 2 GB), kẻ tấn công có thể đánh sập server bằng OOM chỉ với vài byte header."
+          - id: "B"
+            answer: "Cho phép frame lớn rồi dựa vào idle timeout để giải phóng."
+            explanation: "Sai, chờ đến khi hết idle timeout vẫn khiến attacker làm cạn bộ nhớ trực tiếp hoặc băng thông trong suốt thời gian kết nối còn mở."
+          - id: "C"
+            answer: "Đặt max frame length và từ chối frame vượt giới hạn."
+            explanation: "Đúng, cấu hình tham số `maxFrameLength` (trên `LengthFieldBasedFrameDecoder`, `LineBasedFrameDecoder`...) để kiểm tra trường độ dài ngay từ header và ném `TooLongFrameException` rồi đóng kết nối trước khi tích lũy hay cấp phát bộ nhớ lớn."
+          - id: "D"
+            answer: "Giảm readerIndex khi vượt giới hạn để tiếp tục decode."
+            explanation: "Sai, lùi `readerIndex` khi nhận độ dài không hợp lệ chỉ khiến decoder lặp lại vô hạn trên cùng một header sai mà không chặn được frame quá khổ."
+        correctAnswerId: "C"

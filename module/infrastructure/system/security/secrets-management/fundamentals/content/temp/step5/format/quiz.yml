@@ -1,0 +1,670 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm Secret, Sinh Secret và Lưu trữ Bảo mật"
+    questions:
+      - index: 0
+        question: "Trong ứng dụng, dấu hiệu nào giúp phân biệt secret với cấu hình thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Secret là mọi giá trị cấu hình được lưu trong file có phần mở rộng riêng."
+            explanation: "Sai: Phần mở rộng hay định dạng tệp không quyết định tính chất bảo mật; nhiều cấu hình thông thường cũng nằm trong YAML, JSON hoặc tệp .env."
+          - id: "B"
+            answer: "Secret chỉ là dữ liệu được mã hóa; token và password không thuộc nhóm này."
+            explanation: "Sai: Mật khẩu, API key, access token và private key chính là các dạng secret cốt lõi cần bảo vệ nhất."
+          - id: "C"
+            answer: "Secret có thể cấp quyền truy cập hoặc ký; cần bảo vệ và kiểm soát chặt."
+            explanation: "Đúng: Secret là dữ liệu nhạy cảm dùng để xác thực, ủy quyền hoặc thực hiện thao tác mật mã (ký, giải mã); nếu lộ sẽ dẫn tới truy cập trái phép hoặc giả mạo danh tính."
+          - id: "D"
+            answer: "Secret là thông tin không thay đổi trong suốt vòng đời của ứng dụng."
+            explanation: "Sai: Ngược lại, secret phải có vòng đời xoay vòng (rotation) và thu hồi định kỳ hoặc khi có sự cố, chứ không phải hằng số bất biến."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi tạo API key hoặc mật khẩu ngẫu nhiên cho service, nguồn nào nên được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Timestamp kết hợp tên service và mã môi trường để tránh trùng lặp."
+            explanation: "Sai: Thời gian tạo, tên service và môi trường đều dễ đoán hoặc dò vét (brute-force), không có tính không thể dự đoán của mật mã."
+          - id: "B"
+            answer: "UUID thông thường được tạo từ thời gian và địa chỉ mạng của máy."
+            explanation: "Sai: UUID phiên bản dựa trên thời gian và MAC address (như UUIDv1) có cấu trúc dự đoán được, không phù hợp làm bí mật xác thực."
+          - id: "C"
+            answer: "Hàm băm tên ứng dụng cùng chuỗi cố định để tạo giá trị dễ tái lập."
+            explanation: "Sai: Băm các thông tin tĩnh mang tính tất định, bất kỳ ai biết hoặc đoán được đầu vào và thuật toán đều có thể tái tạo lại chính xác bí mật đó."
+          - id: "D"
+            answer: "Bộ sinh số ngẫu nhiên mật mã với entropy phù hợp mục đích sử dụng."
+            explanation: "Đúng: Secret phải được sinh bằng Cryptographically Secure Pseudorandom Number Generator (CSPRNG) với độ dài/entropy đủ lớn (thường tối thiểu 128–256 bit) để chống đoán và vét cạn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Secret manager tập trung giảm rủi ro nào so với secret nằm rải rác trong file cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ hoàn toàn nhu cầu xác thực workload khi ứng dụng khởi động."
+            explanation: "Sai: Workload vẫn bắt buộc phải xác thực danh tính với secret manager trước khi được cấp quyền đọc bí mật."
+          - id: "B"
+            answer: "Quản lý truy cập, version, audit và rotation theo chính sách thống nhất."
+            explanation: "Đúng: Secret manager gom bí mật về một kho mã hóa tập trung có phân quyền least privilege, quản lý phiên bản, nhật ký truy cập chi tiết và tự động hóa xoay vòng."
+          - id: "C"
+            answer: "Đảm bảo secret không bao giờ xuất hiện trong bộ nhớ của tiến trình."
+            explanation: "Sai: Khi ứng dụng tiêu thụ bí mật để kết nối dịch vụ đích, giá trị secret vẫn phải đi vào bộ nhớ tiến trình ở thời điểm sử dụng."
+          - id: "D"
+            answer: "Tự động ngăn mọi credential bị lộ từ mã nguồn hoặc log ứng dụng."
+            explanation: "Sai: Secret manager không thay thế được việc quét mã nguồn và làm sạch log trong bản thân ứng dụng nếu lập trình viên tự ghi nhầm bí mật ra log."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong envelope encryption, cặp khóa nào thường được dùng để bảo vệ một secret?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "KEK mã hóa từng byte secret; DEK xác thực người gọi secret manager."
+            explanation: "Sai: KEK dùng để bảo vệ khóa, còn việc xác thực người gọi thuộc về cơ chế IAM/auth của secret manager."
+          - id: "B"
+            answer: "DEK ký audit log; KEK tạo nonce mới cho mỗi lần đọc secret."
+            explanation: "Sai: Đây không phải vai trò của Data Encryption Key (DEK) và Key Encryption Key (KEK) trong mô hình mã hóa phong bì."
+          - id: "C"
+            answer: "DEK lưu danh tính workload; KEK quyết định quyền truy cập secret."
+            explanation: "Sai: Định danh workload và chính sách truy cập do policy engine quản lý, không phải do cặp khóa mật mã DEK/KEK."
+          - id: "D"
+            answer: "DEK mã hóa secret; KEK wrap DEK để bảo vệ khóa."
+            explanation: "Đúng: Mô hình envelope encryption dùng DEK để mã hóa trực tiếp nội dung secret (thường kèm AEAD), rồi dùng KEK (nằm trong KMS/HSM) để wrap và bảo vệ DEK đó."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao API key thường tách public identifier khỏi secret value?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Identifier giúp tra cứu key; secret value dùng chứng minh quyền sở hữu."
+            explanation: "Đúng: Tách key ID (public identifier) cho phép hệ thống định vị bản ghi khóa, ghi log và kiểm toán mà không lộ phần secret value dùng để xác thực (thường chỉ lưu hash ở phía server)."
+          - id: "B"
+            answer: "Identifier được dùng để mã hóa secret value trước khi gửi qua mạng."
+            explanation: "Sai: Public identifier không phải khóa mã hóa và bảo vệ đường truyền là nhiệm vụ của TLS."
+          - id: "C"
+            answer: "Secret value có thể công khai; identifier mới là phần cần giữ bí mật."
+            explanation: "Sai: Vai trò bị đảo ngược; chính secret value mới là phần nhạy cảm cần bảo mật, còn identifier có thể hiển thị trong log hoặc dashboard quản lý."
+          - id: "D"
+            answer: "Hai phần phải giống nhau để hệ thống xác minh credential nhanh hơn."
+            explanation: "Sai: Nếu hai phần giống nhau thì identifier công khai sẽ làm lộ luôn phần bí mật xác thực."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Workload Identity, Phân quyền và Bootstrap"
+    questions:
+      - index: 0
+        question: "Một workload cần truy cập secret mà không nhúng credential dài hạn; hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng workload identity để đổi danh tính lấy credential ngắn hạn."
+            explanation: "Đúng: Workload sử dụng danh tính do nền tảng cấp (như IAM role, OIDC token hoặc SPIFFE/mTLS) để xác thực với secret manager và nhận token/secret có thời hạn ngắn."
+          - id: "B"
+            answer: "Lưu một service account key cố định trong image của workload."
+            explanation: "Sai: Nhúng khóa tĩnh vào container/VM image khiến bất kỳ ai tải được image từ registry đều trích xuất được credential dài hạn."
+          - id: "C"
+            answer: "Dùng chung API key của nhóm vận hành cho mọi workload trong môi trường."
+            explanation: "Sai: Dùng chung key giữa nhiều workload và con người làm mất tính định danh truy vết và mở rộng thiệt hại khi một điểm bị xâm phạm."
+          - id: "D"
+            answer: "Đọc mật khẩu từ biến môi trường được commit trong manifest triển khai."
+            explanation: "Sai: Commit mật khẩu rõ vào manifest trong Git biến kho mã nguồn thành nơi lưu giữ credential dài hạn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Policy secret manager nên giới hạn quyền đọc secret theo những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ địa chỉ IP nguồn vì mọi workload trong mạng đều đáng tin."
+            explanation: "Sai: Chỉ tin vào IP nguồn dễ bị qua mặt khi một dịch vụ khác trong cùng mạng nội bộ bị chiếm quyền hoặc dùng chung IP NAT."
+          - id: "B"
+            answer: "Tên ứng dụng trong request mà không xác minh danh tính gọi."
+            explanation: "Sai: Tên ứng dụng tự khai báo có thể bị giả mạo tùy ý nếu thiếu xác thực mật mã hoặc danh tính nền tảng."
+          - id: "C"
+            answer: "Principal, secret path, action và môi trường theo nhu cầu công việc."
+            explanation: "Đúng: Chính sách least privilege cần kiểm tra danh tính đã xác thực (principal), giới hạn đúng đường dẫn/tài nguyên secret, chỉ cấp hành động cần thiết (như read) trong đúng môi trường."
+          - id: "D"
+            answer: "Quyền admin chung để tránh lỗi khi workload cần rotate credential."
+            explanation: "Sai: Cấp quyền admin cho workload khiến một dịch vụ bình thường có thể đọc hoặc sửa đổi toàn bộ secret của các hệ thống khác."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao nên tách namespace hoặc path secret theo ứng dụng và môi trường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp mọi ứng dụng dùng chung một secret để giảm số lượng bản sao."
+            explanation: "Sai: Dùng chung secret giữa nhiều ứng dụng và môi trường làm tăng mạnh mức độ lây lan khi xảy ra rò rỉ hoặc thay đổi cấu hình."
+          - id: "B"
+            answer: "Giảm truy cập chéo và giới hạn phạm vi ảnh hưởng khi credential bị lộ."
+            explanation: "Đúng: Phân tách path/namespace theo từng ứng dụng và từng môi trường (dev/staging/prod) giúp viết policy phân quyền rành mạch, tránh môi trường thử nghiệm đọc nhầm secret production và khoanh vùng bán kính nổ."
+          - id: "C"
+            answer: "Cho phép kế thừa quyền production sang staging mà không cần phê duyệt."
+            explanation: "Sai: Ngược lại, ranh giới môi trường được thiết kế để chặn hoàn toàn việc thừa hưởng quyền chéo giữa staging và production."
+          - id: "D"
+            answer: "Tránh phải gắn owner vì tên namespace đã thể hiện người quản lý."
+            explanation: "Sai: Tên path chỉ giúp phân nhóm logic; mọi secret vẫn cần metadata owner cụ thể để phục vụ kiểm kê và xử lý sự cố."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi bootstrap workload mới cần lấy secret từ secret manager, cách nào tránh vòng phụ thuộc credential?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhúng root token của secret manager vào image để lấy credential đầu tiên."
+            explanation: "Sai: Đưa root token vào image vừa gây rủi ro lộ toàn bộ kho bí mật, vừa không giải quyết được bài toán bảo vệ secret gốc."
+          - id: "B"
+            answer: "Dùng danh tính nền tảng được cấp sẵn để xác thực lần đầu."
+            explanation: "Đúng: Khai thác cơ chế tin cậy gốc của hạ tầng (như cloud instance identity, Kubernetes projected service account token, OIDC CI token hoặc SPIFFE workload API) để xác thực bước đầu mà không cần secret tĩnh ban đầu (secret zero)."
+          - id: "C"
+            answer: "Dùng secret của chính workload để xác minh trước khi workload tồn tại."
+            explanation: "Sai: Đây chính là vòng luẩn quẩn secret zero vì bản thân workload chưa thể nắm giữ một bí mật riêng trước khi được cấp phát."
+          - id: "D"
+            answer: "Yêu cầu người vận hành gửi mật khẩu qua console mỗi lần khởi động."
+            explanation: "Sai: Nhập thủ công mỗi khi pod/instance auto-scale hoặc khởi động lại làm mất khả năng tự động hóa và không khả thi ở quy mô production."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Dynamic Secrets, Caching, Injection và Telemetry"
+    questions:
+      - index: 0
+        question: "Dynamic secret cho database khác credential dùng chung lâu dài ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được tạo một lần rồi dùng chung cho mọi ứng dụng trong cùng tenant."
+            explanation: "Sai: Đặc trưng của dynamic secret là được cấp phát riêng theo từng phiên bản/lần yêu cầu của workload chứ không chia sẻ chung lâu dài."
+          - id: "B"
+            answer: "Không cần quyền database vì secret manager tự thực thi mọi truy vấn."
+            explanation: "Sai: Secret manager tạo tài khoản và cấp quyền tạm thời trên database, sau đó ứng dụng tự kết nối trực tiếp tới database bằng credential đó."
+          - id: "C"
+            answer: "Được cấp theo yêu cầu với TTL và thường có thể thu hồi riêng."
+            explanation: "Đúng: Mỗi workload nhận cặp username/password phát sinh động có giới hạn thời gian sống (lease/TTL), gắn với thực thể gọi cụ thể nên dễ truy vết và thu hồi độc lập mà không làm gián đoạn workload khác."
+          - id: "D"
+            answer: "Không có thời hạn và chỉ thay đổi khi quản trị viên xóa database."
+            explanation: "Sai: Không có thời hạn là đặc điểm của static credential dài hạn, trái ngược với bản chất ngắn hạn của dynamic secret."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Lease của dynamic credential hết hạn; secret manager nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ credential hoạt động đến khi workload tự xóa bản sao trong bộ nhớ."
+            explanation: "Sai: Việc xóa phía bộ nhớ ứng dụng không thể bảo đảm nếu tiến trình bị treo hoặc credential đã bị đánh cắp ra ngoài; thu hồi phải được thực thi ở hệ thống đích."
+          - id: "B"
+            answer: "Tự động gia hạn vô hạn nếu workload còn gửi health check định kỳ."
+            explanation: "Sai: Gia hạn vô hạn dựa trên health check sẽ biến credential động thành tồn tại vĩnh viễn vượt quá thời hạn tối đa (max TTL)."
+          - id: "C"
+            answer: "Xóa metadata lease nhưng giữ tài khoản database để tránh gián đoạn."
+            explanation: "Sai: Để lại tài khoản mồ côi trên database làm tích tụ credential thừa có hiệu lực ngoài sự quản lý của secret manager."
+          - id: "D"
+            answer: "Thu hồi credential theo lease hoặc gia hạn khi có yêu cầu hợp lệ."
+            explanation: "Đúng: Khi lease hết hạn (hoặc bị revoke sớm), secret manager chủ động xóa/thu hồi tài khoản trên hệ thống đích trừ khi workload gửi yêu cầu renew hợp lệ trong giới hạn max TTL cho phép."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Ứng dụng cache secret để giảm độ trễ; kiểm soát nào cần được thiết kế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cache vô thời hạn vì secret manager đã kiểm soát quyền ở lần đọc đầu."
+            explanation: "Sai: Cache vĩnh viễn khiến ứng dụng không nhận được giá trị mới sau rotation và vẫn giữ secret cũ khi quyền đã bị thu hồi."
+          - id: "B"
+            answer: "Dùng cache dùng chung cho mọi tenant để giảm số lần gọi secret manager."
+            explanation: "Sai: Dùng chung cache giữa các tenant dễ gây rò rỉ dữ liệu chéo nếu khóa cache hoặc phân quyền bị cấu hình sai."
+          - id: "C"
+            answer: "Ghi secret vào file cache lâu dài để phục hồi sau khi tiến trình dừng."
+            explanation: "Sai: Lưu bản rõ secret xuống đĩa để làm cache lâu dài tạo thêm bề mặt lộ lọt ngoài bộ nhớ tiến trình."
+          - id: "D"
+            answer: "TTL ngắn phù hợp, giới hạn phạm vi cache và xử lý revoke."
+            explanation: "Đúng: Cache trong bộ nhớ phải đặt TTL ngắn hơn chu kỳ xoay/lease, cô lập theo danh tính/tenant và có cơ chế làm mới hoặc xóa cache khi gặp lỗi xác thực hay thông báo thu hồi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi chọn inject secret qua environment variable hay file mount, đánh giá nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh lộ qua process, quyền file, vòng đời và cách tiêu thụ."
+            explanation: "Đúng: Cần đánh giá toàn diện: env var dễ lộ qua /proc, crash dump, lệnh inspect hoặc tiến trình con kế thừa và khó cập nhật nóng không restart; trong khi file mount (như tmpfs/RAM-backed) dễ xoay nóng và phân quyền POSIX nhưng cần kiểm soát quyền đọc file và dọn dẹp."
+          - id: "B"
+            answer: "Environment variable luôn an toàn hơn vì không tạo file trên filesystem."
+            explanation: "Sai: Biến môi trường thường bị phơi bày qua thông tin tiến trình, báo cáo lỗi, biến kế thừa cho subprocess và không hỗ trợ cập nhật khi secret xoay mà không khởi động lại."
+          - id: "C"
+            answer: "File mount luôn an toàn hơn vì secret không thể đọc từ tiến trình khác."
+            explanation: "Sai: Nếu cấu hình quyền truy cập tệp quá rộng hoặc mount trên ổ đĩa thường không mã hóa, các tiến trình hoặc người dùng khác trên host vẫn có thể đọc được."
+          - id: "D"
+            answer: "Hai cách có rủi ro giống nhau nên chỉ cần chọn cách dễ triển khai."
+            explanation: "Sai: Hai phương thức có bề mặt phơi nhiễm, cơ chế cập nhật khi rotation và kiểm soát quyền truy cập rất khác nhau."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Làm thế nào giảm nguy cơ secret xuất hiện trong log, trace hoặc metric label?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa toàn bộ log bằng cùng secret đang được ứng dụng sử dụng."
+            explanation: "Sai: Không được đưa secret ra log ngay từ đầu; dùng chính secret nghiệp vụ để mã hóa log cũng vi phạm nguyên tắc tách biệt khóa và làm lộ dữ liệu nếu ai có secret."
+          - id: "B"
+            answer: "Redact tại điểm ghi và tránh đưa giá trị secret vào telemetry."
+            explanation: "Đúng: Cấu hình lọc/che (redaction) ngay tại thư viện ghi log, header HTTP, stack trace và tuyệt đối không gắn giá trị bí mật vào span attribute hay metric label (chỉ ghi identifier an toàn nếu cần)."
+          - id: "C"
+            answer: "Chỉ ẩn tên trường nhạy cảm nhưng vẫn ghi giá trị để phục vụ điều tra."
+            explanation: "Sai: Che tên trường nhưng giữ nguyên giá trị bí mật vẫn làm lộ trực tiếp credential vào hệ thống thu thập log."
+          - id: "D"
+            answer: "Chuyển secret sang metric label để có thể lọc theo từng credential."
+            explanation: "Sai: Hệ thống metrics thường mở rộng quyền xem cho nhiều nhóm kỹ sư/dashboard và lưu trữ dài hạn, đưa secret vào metric label là làm lộ công khai nội bộ."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "CI/CD, IaC và Bảo mật Secrets trong Kubernetes"
+    questions:
+      - index: 0
+        question: "Một CI job chạy từ pull request của fork không đáng tin; chính sách secret nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cấp secret production cho workflow chưa được tin cậy hoặc phê duyệt."
+            explanation: "Đúng: Mã nguồn từ fork PR có thể sửa đổi script build để in hoặc tuồn secret ra ngoài; hệ thống CI phải chặn tiêm secret nhạy cảm và không cấp OIDC/deploy token tới môi trường production khi chưa có rà soát phê duyệt."
+          - id: "B"
+            answer: "Cấp mọi secret nhưng chỉ cho phép job chạy trên runner dùng chung."
+            explanation: "Sai: Runner dùng chung thậm chí còn tạo thêm nguy cơ lộ dữ liệu sót lại từ job trước hoặc nhiễm bẩn giữa các build nếu không cô lập ephemeral."
+          - id: "C"
+            answer: "Đưa secret vào artifact để maintainer tải xuống sau khi merge."
+            explanation: "Sai: Đóng gói secret vào build artifact khiến bất kỳ ai có quyền tải artifact CI đều đọc được bí mật."
+          - id: "D"
+            answer: "Cho phép fork đọc secret nếu pull request chỉ thay đổi file kiểm thử."
+            explanation: "Sai: Kẻ tấn công hoàn toàn có thể chèn mã đánh cắp secret ngay trong chính mã kiểm thử (test file) được runner thực thi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Build container cần credential tải dependency riêng tư; cách nào giảm rò rỉ vào image layer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truyền credential qua build argument rồi xóa trong lệnh cuối cùng."
+            explanation: "Sai: Giá trị build-arg bị lưu trong lịch sử metadata của image (image history) và các layer trung gian, việc xóa ở lệnh sau không xóa khỏi layer trước."
+          - id: "B"
+            answer: "Copy file credential vào image và xóa ở stage runtime sau khi build."
+            explanation: "Sai: Tệp đã COPY vào một layer vẫn tồn tại vĩnh viễn trong layer đó nếu dùng chung stage; thậm chí ở multi-stage build, stage trung gian vẫn có thể bị đẩy cache."
+          - id: "C"
+            answer: "Dùng cơ chế build secret mount tạm thời và không ghi vào layer."
+            explanation: "Đúng: Cơ chế build-time secret mount (như mount secret tạm vào bộ nhớ chỉ trong bước RUN) cung cấp credential lúc cài dependency mà không lưu lại trong filesystem hay metadata của bất kỳ image layer nào."
+          - id: "D"
+            answer: "Đặt credential trong URL dependency để cache build tự quản lý."
+            explanation: "Sai: Đưa token/password vào URL dễ bị ghi lại trong log quá trình build, tệp lock/config và cache layer."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Terraform state có thể chứa secret; biện pháp nào phù hợp để bảo vệ state?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa backend, giới hạn quyền đọc và tránh lưu state ở nơi công khai."
+            explanation: "Đúng: Vì Terraform state thường lưu giá trị plaintext của các tài nguyên nhạy cảm, cần lưu tại remote backend có mã hóa at-rest/in-transit, khóa truy cập theo least privilege, bật audit và tuyệt đối không commit lên Git."
+          - id: "B"
+            answer: "Chỉ bật version control vì lịch sử Git giúp khôi phục mọi thay đổi state."
+            explanation: "Sai: Đẩy tệp state lên kho Git đồng nghĩa nhân bản và lưu trữ lâu dài toàn bộ secret nằm trong state cho mọi người có quyền clone repo."
+          - id: "C"
+            answer: "Đổi tên thuộc tính secret thành output để Terraform không lưu giá trị."
+            explanation: "Sai: Các giá trị output cũng được ghi trực tiếp vào tệp Terraform state bất kể có đánh dấu sensitive hay không."
+          - id: "D"
+            answer: "Bật lifecycle ignore_changes để loại secret khỏi toàn bộ state."
+            explanation: "Sai: ignore_changes chỉ bỏ qua sai lệch thuộc tính khi lập kế hoạch thay đổi, không xóa giá trị secret đã được lưu trong state."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Kubernetes Secret được encode Base64; điều đó bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Base64 mã hóa nội dung bằng khóa cluster và chỉ pod mới giải mã được."
+            explanation: "Sai: Base64 không sử dụng khóa mật mã nào; bất kỳ ai đọc được chuỗi đều có thể decode về bản rõ tức thì."
+          - id: "B"
+            answer: "Chỉ là biểu diễn dữ liệu; không cung cấp tính bí mật hay mã hóa."
+            explanation: "Đúng: Base64 chỉ là phép mã hóa biểu diễn (encoding) để truyền dữ liệu nhị phân an toàn trong YAML/JSON, hoàn toàn không có tính năng bảo mật hay mật mã."
+          - id: "C"
+            answer: "Base64 bảo đảm tính toàn vẹn nên không cần kiểm soát quyền truy cập."
+            explanation: "Sai: Base64 không kiểm tra toàn vẹn (MAC/chữ ký) và bắt buộc phải kết hợp RBAC cùng encryption at rest."
+          - id: "D"
+            answer: "Base64 che nội dung khỏi người có quyền đọc object trong API server."
+            explanation: "Sai: Người dùng có quyền get/list Secret trên API server có thể decode Base64 dễ dàng chỉ bằng một lệnh cơ bản."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Để bảo vệ Kubernetes Secret lưu trong etcd, lớp kiểm soát nào cần cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ bật TLS giữa pod và service vì etcd tự mã hóa mọi object."
+            explanation: "Sai: Mặc định etcd lưu dữ liệu object dạng chưa mã hóa trên đĩa nếu quản trị viên không bật EncryptionConfiguration của API server; TLS chỉ bảo vệ lúc truyền."
+          - id: "B"
+            answer: "Dùng Base64 thêm một lần trước khi ghi Secret vào etcd."
+            explanation: "Sai: Mã hóa Base64 nhiều lớp vẫn chỉ là encoding công khai, không tạo ra bất kỳ lớp bảo mật mật mã nào."
+          - id: "C"
+            answer: "Encryption at rest cho dữ liệu Secret và quản lý khóa mã hóa an toàn."
+            explanation: "Đúng: Bật Encryption at Rest trên kube-apiserver (ưu tiên tích hợp KMS provider thay vì khóa tĩnh lưu trên tệp cấu hình control plane) giúp dữ liệu Secret trong etcd và bản backup etcd được mã hóa an toàn."
+          - id: "D"
+            answer: "Đổi tên namespace định kỳ để ciphertext cũ không thể được đọc lại."
+            explanation: "Sai: Đổi namespace không mã hóa dữ liệu trong etcd và gây gián đoạn vận hành ứng dụng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "RBAC Kubernetes nên được cấu hình thế nào để pod chỉ đọc secret cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán cluster-admin cho service account để tránh lỗi quyền khi deploy."
+            explanation: "Sai: Quyền cluster-admin cho phép một pod bị xâm nhập chiếm đoạt toàn bộ cluster và đọc mọi secret ở tất cả các namespace."
+          - id: "B"
+            answer: "Cấp get theo resourceNames cho Secret cần thiết trong namespace."
+            explanation: "Đúng: Áp dụng Role trong đúng namespace, chỉ cấp verb `get` (tránh `list`/`watch` nếu không bắt buộc) và giới hạn cụ thể danh sách `resourceNames` cho đúng Secret mà workload cần."
+          - id: "C"
+            answer: "Cho mọi pod cùng namespace quyền đọc tất cả Secret trong cluster."
+            explanation: "Sai: Quyền đọc toàn cluster vượt quá ranh giới namespace và phá vỡ nguyên tắc đặc quyền tối thiểu."
+          - id: "D"
+            answer: "Cấp quyền secrets/* toàn cluster rồi dựa vào tên pod để phân biệt."
+            explanation: "Sai: RBAC phải thực thi phân quyền cứng trên API server; không thể dựa vào quy ước đặt tên pod để thay thế kiểm soát truy cập."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi dùng external secret controller hoặc CSI driver, rủi ro nào vẫn cần quản lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cần xác thực tới secret manager vì controller đã cài trong cluster."
+            explanation: "Sai: Controller/CSI driver vẫn phải xác thực rõ ràng với secret manager bên ngoài (tốt nhất qua workload identity) và giới hạn phạm vi đường dẫn được phép lấy."
+          - id: "B"
+            answer: "Secret được mount sẽ tự động biến mất khỏi mọi bộ nhớ khi unmount."
+            explanation: "Sai: Tiến trình ứng dụng đã đọc secret vào RAM vẫn có thể giữ lại bản sao trong bộ nhớ hoặc biến nội bộ ngay cả khi volume unmount."
+          - id: "C"
+            answer: "RBAC Kubernetes không còn cần thiết vì secret được lưu bên ngoài."
+            explanation: "Sai: Nhiều external secret controller đồng bộ dữ liệu thành Kubernetes Secret object hoặc dùng ServiceAccount token của pod, nên RBAC trên Kubernetes vẫn tối quan trọng."
+          - id: "D"
+            answer: "Quyền workload, đồng bộ, cache, mount và vòng đời secret tại node."
+            explanation: "Đúng: Phải kiểm soát cả quyền xác thực từ cluster/pod ra secret manager (tránh confused deputy giữa các namespace), cơ chế lưu tạm tại node (tmpfs vs disk), đồng bộ khi xoay và dọn dẹp khi pod kết thúc."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Projected service account token trong Kubernetes nên được giới hạn thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng token không hết hạn để mọi pod có thể tái sử dụng sau restart."
+            explanation: "Sai: Token vô thời hạn không thể tự hết hiệu lực nếu bị trích xuất từ một pod đã bị xâm nhập."
+          - id: "B"
+            answer: "Đặt audience là mọi dịch vụ trong cluster để tránh lỗi xác thực."
+            explanation: "Sai: Audience quá rộng cho phép một dịch vụ nhận token của pod rồi đem phát lại sang dịch vụ khác hoặc API server."
+          - id: "C"
+            answer: "Đặt audience phù hợp và thời hạn ngắn theo nhu cầu workload."
+            explanation: "Đúng: Projected ServiceAccount token nên giới hạn đúng `audience` (ví dụ chỉ định riêng cho Vault hoặc cloud STS), đặt `expirationSeconds` ngắn và gắn vòng đời với pod để tự xoay định kỳ."
+          - id: "D"
+            answer: "Lưu token trong image để pod mới có thể dùng lại cùng danh tính."
+            explanation: "Sai: Token định danh được kubelet cấp động lúc chạy pod; không bao giờ được đóng gói sẵn token vào container image."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Vòng đời Rotation, Thu hồi và Inventory"
+    questions:
+      - index: 0
+        question: "Lịch rotation secret nên dựa trên tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một chu kỳ cố định cho mọi secret bất kể loại credential hay mức rủi ro."
+            explanation: "Sai: Áp cùng một chu kỳ cứng nhắc không phù hợp vì token ngắn hạn, khóa production nhạy cảm và secret tích hợp đối tác có mức rủi ro và ràng buộc kỹ thuật rất khác nhau."
+          - id: "B"
+            answer: "Chỉ số lần đăng nhập thành công vì credential ít dùng ít cần đổi."
+            explanation: "Sai: Secret ít sử dụng vẫn có thể bị rò rỉ âm thầm qua backup hoặc mã nguồn cũ mà không tăng số lần đăng nhập hợp lệ."
+          - id: "C"
+            answer: "Ngày tạo repository vì secret trong mã nguồn thường ít thay đổi."
+            explanation: "Sai: Secret không được phép nằm trong mã nguồn, và lịch xoay không thể phụ thuộc vào ngày khởi tạo repo."
+          - id: "D"
+            answer: "Mức nhạy cảm, thời hạn, mức phơi nhiễm và yêu cầu vận hành."
+            explanation: "Đúng: Thiết kế chu kỳ rotation theo phân loại rủi ro (độ nhạy tài nguyên đích, bề mặt phơi nhiễm, tuổi thọ tự nhiên/dynamic lease và khả năng tự động cập nhật của consumer mà không gây gián đoạn)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Làm thế nào rotate database credential mà hạn chế downtime cho ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo credential mới, cập nhật consumer, xác nhận rồi thu hồi credential cũ."
+            explanation: "Đúng: Quy trình dual-credential (expand-and-contract) cho phép hai bộ credential cùng hợp lệ trong thời gian chuyển tiếp: phát hành bộ mới, chuyển dần các instance/pool sang dùng bộ mới, xác minh kết nối ổn định rồi mới thu hồi bộ cũ."
+          - id: "B"
+            answer: "Thu hồi credential cũ trước rồi mới tạo credential mới cho ứng dụng."
+            explanation: "Sai: Xóa credential đang hoạt động trước khi cấp và cập nhật bộ mới sẽ khiến toàn bộ ứng dụng mất kết nối database ngay lập tức."
+          - id: "C"
+            answer: "Đổi mật khẩu tại database và chờ mọi connection pool tự cập nhật."
+            explanation: "Sai: Đổi trực tiếp mật khẩu của cùng một user sẽ làm các kết nối mới từ pool thất bại cho tới khi cấu hình được nạp lại."
+          - id: "D"
+            answer: "Tạo credential mới nhưng giữ credential cũ không thời hạn để dự phòng."
+            explanation: "Sai: Không thu hồi credential cũ sau giai đoạn chuyển tiếp làm triệt tiêu hoàn toàn ý nghĩa giảm rủi ro của việc rotation."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi nào nên revoke secret ngay thay vì đợi kỳ rotation định kỳ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi secret đã qua một nửa thời hạn dù chưa có dấu hiệu rủi ro."
+            explanation: "Sai: Secret bình thường vẫn vận hành đến kỳ rotation dự kiến nếu không có dấu hiệu bất thường."
+          - id: "B"
+            answer: "Khi workload có lần khởi động lại nhưng danh tính vẫn được xác minh."
+            explanation: "Sai: Khởi động lại bình thường với danh tính hợp lệ không phải sự cố lộ lọt cần thu hồi khẩn cấp."
+          - id: "C"
+            answer: "Khi có bằng chứng lộ, lạm dụng hoặc mất kiểm soát credential."
+            explanation: "Đúng: Bất cứ khi nào phát hiện secret xuất hiện trong repo/log, nhân sự/thiết bị nắm giữ bị xâm phạm, hoặc có dấu hiệu truy cập trái phép phải kích hoạt revoke khẩn cấp ngay lập tức."
+          - id: "D"
+            answer: "Khi log ghi nhận một lần đọc secret hợp lệ từ service đã đăng ký."
+            explanation: "Sai: Hành vi đọc hợp lệ từ đúng service được ủy quyền là hoạt động bình thường của hệ thống."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Inventory secret cần những thông tin nào để hỗ trợ rotation và thu hồi an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tên secret và giá trị hiện tại để quản trị viên có thể tìm nhanh."
+            explanation: "Sai: Inventory không nên lưu giá trị bí mật thô và nếu thiếu thông tin nơi tiêu thụ thì không thể xoay hay thu hồi an toàn."
+          - id: "B"
+            answer: "Chỉ ngày tạo và số lần đọc mà không cần xác định workload sử dụng."
+            explanation: "Sai: Không biết danh sách workload tiêu thụ khiến thao tác thu hồi hoặc xoay có nguy cơ làm sập dịch vụ phụ thuộc."
+          - id: "C"
+            answer: "Tên người tạo cùng vị trí file cấu hình ban đầu của credential."
+            explanation: "Sai: Người tạo ban đầu có thể đã chuyển việc và cấu hình tiêu thụ thường thay đổi qua nhiều lần triển khai."
+          - id: "D"
+            answer: "Owner, consumer, mục đích, môi trường, hạn dùng và dependency."
+            explanation: "Đúng: Bản ghi inventory đầy đủ giúp xác định rõ chủ sở hữu chịu trách nhiệm, tất cả ứng dụng/pipeline đang tiêu thụ (consumers), phạm vi quyền, môi trường, TTL/lịch rotation và mức độ phụ thuộc trước khi tác động."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Phát hiện Rò rỉ và Ứng phó Lộ Secret"
+    questions:
+      - index: 0
+        question: "Secret scanning ở pre-commit, CI và repository server-side có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện sớm credential trong các điểm ghi mã và lưu trữ."
+            explanation: "Đúng: Phòng vệ nhiều lớp (pre-commit chặn trên máy dev, CI/server-side push protection chặn đẩy lên kho trung tâm, và quét toàn bộ repo) giúp phát hiện sớm secret trước khi lan rộng."
+          - id: "B"
+            answer: "Thay thế việc revoke credential vì scanner tự làm secret mất hiệu lực."
+            explanation: "Sai: Công cụ quét chỉ phát hiện và cảnh báo (hoặc chặn push); một khi secret đã từng bị đẩy hoặc lộ, vẫn bắt buộc phải thu hồi tại hệ thống cấp phát."
+          - id: "C"
+            answer: "Chỉ kiểm tra file mới, không cần quét lịch sử hoặc artifact phát hành."
+            explanation: "Sai: Secret thường nằm sót trong các commit lịch sử, nhánh cũ hoặc gói build phát hành, nên cần quét cả lịch sử và artifact."
+          - id: "D"
+            answer: "Tự động cấp quyền cho secret hợp lệ nếu nhận diện được mẫu key."
+            explanation: "Sai: Scanner tìm dấu hiệu rò rỉ để ngăn chặn và thu hồi, không có chức năng cấp phát quyền cho secret."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Entropy-based detection và pattern-based detection khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Entropy tìm chuỗi ngẫu nhiên cao; pattern nhận diện định dạng đã biết."
+            explanation: "Đúng: Pattern matching (regex/prefix) nhận diện chính xác định dạng đặc trưng của nhà cung cấp (như tiền tố API token), còn entropy scanning đo độ ngẫu nhiên (Shannon entropy) để phát hiện các chuỗi bí mật tùy biến không có prefix chuẩn."
+          - id: "B"
+            answer: "Entropy xác minh quyền key; pattern kiểm tra chữ ký của secret manager."
+            explanation: "Sai: Cả hai kỹ thuật đều phân tích văn bản/mã nguồn để phát hiện chuỗi nghi ngờ là secret, không gọi hệ thống để kiểm tra quyền hay chữ ký."
+          - id: "C"
+            answer: "Entropy chỉ tìm password ngắn; pattern chỉ tìm khóa mã hóa nhị phân."
+            explanation: "Sai: Ngược lại, mật khẩu ngắn thường có entropy thấp nên dễ bị entropy detection bỏ sót, còn pattern chủ yếu quét định dạng chuỗi ký tự phổ biến."
+          - id: "D"
+            answer: "Hai cách luôn phát hiện mọi secret mà không có false positive."
+            explanation: "Sai: Entropy detection dễ sinh false positive với hash commit hoặc chuỗi base64 vô hại, còn pattern có thể bỏ sót secret nội bộ tự đặt định dạng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một API key đã bị commit rồi xóa ở commit sau; vì sao việc xóa file chưa đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Git tự động vô hiệu key khi phát hiện file bị xóa khỏi nhánh chính."
+            explanation: "Sai: Git chỉ quản lý lịch sử mã nguồn, không có quyền kết nối hay vô hiệu hóa credential trên hệ thống đích."
+          - id: "B"
+            answer: "Credential vẫn có thể nằm trong Git history, clone và artifact đã phát hành."
+            explanation: "Đúng: Xóa ở commit mới chỉ ẩn tệp ở HEAD hiện tại; giá trị key vẫn tồn tại nguyên vẹn trong các commit cũ, bản clone/fork trước đó, cache CI hoặc image đã build, nên bắt buộc phải thu hồi key."
+          - id: "C"
+            answer: "Xóa commit mới sẽ làm mất mọi bản sao của repository trên máy khác."
+            explanation: "Sai: Các bản sao đã clone hoặc bot quét công khai trên Internet vẫn giữ nguyên dữ liệu đã tải về."
+          - id: "D"
+            answer: "Secret chỉ tồn tại trong working tree nên không thể còn trong lịch sử."
+            explanation: "Sai: Một khi đã được commit, đối tượng blob chứa secret đã nằm trong cơ sở dữ liệu lịch sử của Git."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Phát hiện API key production bị công khai; hành động ưu tiên nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xóa bài đăng chứa key rồi tiếp tục dùng credential hiện tại."
+            explanation: "Sai: Dữ liệu từng công khai thường bị crawler/bot thu thập chỉ trong vài giây; xóa bài đăng không thu hồi được giá trị key đã bị sao chép."
+          - id: "B"
+            answer: "Chờ scanner xác nhận lần sử dụng trái phép trước khi vô hiệu key."
+            explanation: "Sai: Chờ có thiệt hại mới thu hồi sẽ để kẻ tấn công khai thác xong dữ liệu hoặc tài nguyên production."
+          - id: "C"
+            answer: "Revoke hoặc disable key, đánh giá phạm vi và cấp credential thay thế an toàn."
+            explanation: "Đúng: Phải ngay lập tức vô hiệu hóa/thu hồi API key bị lộ, kiểm tra audit log để xác định các lệnh gọi bất thường trong khoảng thời gian lộ, sau đó cấp phát khóa mới qua kênh bảo mật cho các consumer hợp lệ."
+          - id: "D"
+            answer: "Đổi tên biến chứa key trong mã nguồn để ngăn truy cập tiếp theo."
+            explanation: "Sai: Đổi tên biến không làm thay đổi giá trị chuỗi bí mật đã bị lộ ra bên ngoài."
+        correctAnswerId: "C"
+  - groupID: 7
+    groupName: "Giám sát, Audit, Break-glass và Phục hồi Sự cố"
+    questions:
+      - index: 0
+        question: "Secret manager ghi nhận workload đọc secret tăng đột biến ngoài giờ; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng quota đọc secret để workload hoàn tất các request đang chờ."
+            explanation: "Sai: Nới quota khi chưa rõ nguyên nhân có thể tiếp tay cho tiến trình bị chiếm quyền hoặc vòng lặp lỗi hút cạn secret nhanh hơn."
+          - id: "B"
+            answer: "Tắt audit trong thời gian cao điểm để tránh tạo thêm cảnh báo."
+            explanation: "Sai: Tắt audit ngay lúc có dấu hiệu bất thường sẽ làm mất toàn bộ bằng chứng điều tra sự cố."
+          - id: "C"
+            answer: "Đối chiếu principal, workload, thời điểm và baseline rồi điều tra bất thường."
+            explanation: "Đúng: Cần kiểm tra ngay danh tính gọi (principal), IP/pod nguồn, so sánh với lưu lượng nền (baseline) và lịch deploy/autoscale hợp lệ để phân biệt lỗi cấu hình cache với hành vi đánh cắp secret."
+          - id: "D"
+            answer: "Xóa toàn bộ secret của workload trước khi xác định nguyên nhân."
+            explanation: "Sai: Xóa mù quáng toàn bộ secret trước khi xác minh nguyên nhân có thể gây sập diện rộng nếu đó chỉ là đợt autoscale hợp lệ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Tài khoản quản trị secret manager bị chiếm quyền; bước containment nào nên được ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên phiên để thu thập thêm dữ liệu mà không hạn chế truy cập."
+            explanation: "Sai: Tài khoản quản trị secret manager có thể đọc, sửa policy hoặc xóa hàng loạt bí mật nhạy cảm; trì hoãn cô lập sẽ dẫn tới thiệt hại không thể cứu vãn."
+          - id: "B"
+            answer: "Xóa audit log có thể chứa thông tin quản trị trước khi điều tra."
+            explanation: "Sai: Audit log là bằng chứng sống còn để biết kẻ tấn công đã đọc hoặc sửa đổi những secret nào nhằm khoanh vùng xoay vòng."
+          - id: "C"
+            answer: "Chỉ đổi mật khẩu một người dùng và giữ nguyên token cùng API key."
+            explanation: "Sai: Phiên đang mở, API token hoặc chính sách/credential phụ do kẻ tấn công tạo thêm vẫn tiếp tục có hiệu lực nếu không thu hồi toàn diện."
+          - id: "D"
+            answer: "Cô lập hoặc thu hồi phiên, credential và quyền quản trị bị xâm phạm."
+            explanation: "Đúng: Phải thu hồi ngay mọi phiên, token và quyền của tài khoản quản trị bị chiếm, rà soát các thay đổi policy/token phát sinh trong khoảng thời gian xâm nhập rồi lập kế hoạch xoay toàn bộ secret đã có thể bị đọc."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Audit log của secret manager nên ghi dữ liệu nào để điều tra mà không lộ secret?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị secret đầy đủ cùng token để điều tra có thể phát lại request."
+            explanation: "Sai: Ghi giá trị bí mật hoặc token vào log biến kho nhật ký thành điểm rò rỉ toàn bộ thông tin mật của hệ thống."
+          - id: "B"
+            answer: "Principal, secret ID, action, thời điểm, kết quả và request context."
+            explanation: "Đúng: Nhật ký kiểm toán an toàn cần ghi rõ chủ thể (principal), định danh/path secret và phiên bản, hành động thực hiện, timestamp, kết quả (allow/deny) và ngữ cảnh nguồn gọi (IP, request ID) mà không lưu giá trị secret."
+          - id: "C"
+            answer: "Chỉ số lượng lần đọc theo ngày mà không lưu danh tính principal."
+            explanation: "Sai: Số liệu tổng hợp không danh tính không thể trả lời được ai đã truy cập trái phép một bí mật cụ thể."
+          - id: "D"
+            answer: "Mật khẩu cũ và mới để đối chiếu mọi lần rotate credential."
+            explanation: "Sai: Tuyệt đối không ghi mật khẩu cũ hay mới vào audit log; chỉ ghi sự kiện xoay khóa và số phiên bản mới."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Break-glass access cho secret manager nên có kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tài khoản admin dùng chung luôn bật để xử lý mọi lỗi tức thời."
+            explanation: "Sai: Tài khoản dùng chung luôn bật không xác định được trách nhiệm cá nhân và là mục tiêu tấn công hàng đầu."
+          - id: "B"
+            answer: "Quyền khẩn cấp giới hạn, phê duyệt hoặc giám sát và audit đầy đủ."
+            explanation: "Đúng: Cơ chế break-glass phải được cách ly ngoài quy trình thường ngày, bảo vệ bằng kiểm soát kép/quorum hoặc phê duyệt khẩn cấp, phát cảnh báo tức thời, ghi audit đầy đủ và thu hồi/xoay ngay sau sự cố."
+          - id: "C"
+            answer: "Lưu root token trong wiki nội bộ để mọi kỹ sư có thể truy cập."
+            explanation: "Sai: Lưu root token ở nơi chia sẻ rộng rãi phá vỡ mọi ranh giới kiểm soát truy cập của secret manager."
+          - id: "D"
+            answer: "Bỏ audit khi break-glass được kích hoạt để tránh chậm xử lý sự cố."
+            explanation: "Sai: Thao tác đặc quyền khẩn cấp là thời điểm rủi ro cao nhất, càng bắt buộc phải có nhật ký kiểm toán đầy đủ và bất biến."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi phục hồi secret manager từ backup sau sự cố, điều kiện nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khôi phục cả dữ liệu và khả năng truy cập khóa KMS cần thiết."
+            explanation: "Đúng: Bản sao lưu secret manager thường được mã hóa (seal/wrap) bởi khóa chủ KMS/HSM; nếu không khôi phục được cả dữ liệu lẫn quyền/khóa giải mã tương ứng (cùng kiểm tra tính toàn vẹn), hệ thống không thể mở khóa dữ liệu."
+          - id: "B"
+            answer: "Chỉ khôi phục database vì khóa có thể suy ra từ ciphertext backup."
+            explanation: "Sai: Về mặt mật mã, không thể suy ra khóa giải mã từ dữ liệu đã mã hóa trong bản backup."
+          - id: "C"
+            answer: "Dùng một master key plaintext chung để giải mã mọi bản backup."
+            explanation: "Sai: Lưu trữ một khóa chủ plaintext dùng chung cho mọi bản sao lưu làm mất bảo vệ phần cứng và tạo điểm rủi ro tập trung."
+          - id: "D"
+            answer: "Bỏ kiểm tra integrity nếu backup được tạo bởi lịch chạy tự động."
+            explanation: "Sai: Bản backup tự động vẫn có thể bị hỏng dữ liệu hoặc bị giả mạo; kiểm tra tính toàn vẹn và diễn tập restore định kỳ là bắt buộc."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Secret manager tạm thời không truy cập được; quyết định fail-closed hay dùng cache nên dựa trên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cache vô thời hạn để mọi ứng dụng duy trì hoạt động."
+            explanation: "Sai: Giữ cache vô thời hạn làm các secret đã bị thu hồi hoặc hết hạn vẫn tiếp tục được sử dụng vô hạn định."
+          - id: "B"
+            answer: "Trả secret cũ cho mọi caller kể cả khi credential đã bị revoke."
+            explanation: "Sai: Cố tình phục vụ credential đã bị thu hồi vi phạm nghiêm trọng yêu cầu containment khi có sự cố bảo mật."
+          - id: "C"
+            answer: "Áp dụng fail-open mặc định vì gián đoạn truy cập ảnh hưởng workload."
+            explanation: "Sai: Fail-open mặc định với các thao tác nhạy cảm có thể bỏ qua bước kiểm tra thu hồi hoặc cấp quyền truy cập không an toàn."
+          - id: "D"
+            answer: "Mức rủi ro, TTL còn lại, tính sẵn sàng và chính sách cho từng secret."
+            explanation: "Đúng: Chính sách xử lý sự cố (degraded mode vs fail-closed) phải phân loại theo độ nhạy của từng secret, chỉ cho phép dùng cache trong giới hạn TTL hợp lệ chưa bị đánh dấu revoke nếu yêu cầu SLA cho phép, còn tài nguyên rủi ro cao phải fail-closed."
+        correctAnswerId: "D"

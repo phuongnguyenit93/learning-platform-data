@@ -1,0 +1,477 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Đường dẫn, Quoting, Escaping và Wildcard Expansion"
+    cases:
+      - index: 0
+        situation: "Một script Bash chạy trong thư mục dự án có khoảng trắng ở tên nhưng biến PROJECT_DIR không được quote khi truyền cho cd; shell tách đường dẫn thành nhiều đối số và script chuyển nhầm thư mục hoặc dừng giữa chừng."
+        resolve: "Luôn bọc dấu nháy kép quanh mọi biến mở rộng trong Bash (`cd -- \"$PROJECT_DIR\" || exit 1`) để giữ nguyên đường dẫn có khoảng trắng thành một đối số duy nhất, đồng thời tích hợp `shellcheck` vào CI để phát hiện tự động các biến chưa quote."
+        knowledge: "Trong Bash, biến mở rộng ngoài dấu nháy kép (`$PROJECT_DIR`) trải qua giai đoạn **word splitting** (tách theo ký tự trong `IFS` gồm khoảng trắng, tab, newline) và pathname expansion. Chuỗi có khoảng trắng bị tách thành nhiều tham số khiến `cd` nhận sai đường dẫn hoặc thoát lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lệnh PowerShell dùng đường dẫn chứa dấu ngoặc vuông trong tham số -Path; wildcard expansion coi phần tên thư mục là pattern và thao tác nhắm tới nhiều mục hơn dự kiến."
+        resolve: "Sử dụng tham số **`-LiteralPath`** thay cho `-Path` trên các cmdlet filesystem (`Get-Item`, `Get-ChildItem`, `Remove-Item`, `Test-Path`) bất cứ khi nào thao tác với đường dẫn cụ thể có thể chứa `[` hoặc `]`, hoặc thoát ký tự bằng `[WildcardPattern]::Escape($path)` nếu lệnh không hỗ trợ `-LiteralPath`."
+        knowledge: "Tham số `-Path` của PowerShell diễn giải các ký tự `*`, `?`, `[` và `]` như mẫu đại diện wildcard (matching range). Một đường dẫn thực tế chứa ngoặc vuông (như `Log [Prod]`) khi truyền qua `-Path` sẽ bị coi là pattern và khớp nhầm tệp hoặc không tìm thấy mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Script Bash dùng dấu nháy đơn quanh biến HOME nên chuyển nguyên văn chuỗi $HOME thay vì thư mục người dùng; file đầu ra được tạo sai vị trí mà không báo lỗi."
+        resolve: "Chuyển sang dùng dấu nháy kép (`\"$HOME/output.log\"`) tại phần chuỗi cần nội suy giá trị biến môi trường, chỉ dùng nháy đơn cho đoạn chuỗi tĩnh cần giữ nguyên văn, và kiểm tra đường dẫn mở rộng thực tế bằng `printf '%s\\n'` khi chạy kiểm thử."
+        knowledge: "Trong Bash, dấu nháy đơn (`'...'`) ngăn hoàn toàn mọi cơ chế mở rộng biến (`$VAR`), command substitution và ký tự escape, bảo toàn nguyên văn từng ký tự bên trong. Chỉ dấu nháy kép (`\"...\"`) mới cho phép nội suy biến trong khi vẫn ngăn word splitting và globbing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Script PowerShell dùng dấu nháy đơn cho chuỗi cần nội suy $env:TEMP; chương trình nhận literal '$env:TEMP' và không tìm thấy thư mục tạm."
+        resolve: "Thay bằng chuỗi nháy kép (`\"$env:TEMP\\app.log\"`) hoặc dùng `Join-Path $env:TEMP 'app.log'` để PowerShell mở rộng đúng biến môi trường và ghép dấu phân tách thư mục chuẩn theo hệ điều hành (dùng `${env:TEMP}` nếu ký tự nối liền sau dễ gây nhầm tên biến)."
+        knowledge: "PowerShell phân biệt hai loại chuỗi: chuỗi nháy đơn (`'...'`) giữ nguyên từng ký tự không nội suy, còn chuỗi nháy kép (`\"...\"`) tự động mở rộng `$biến`, biểu thức con `$(...)` và ký tự thoát backtick."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một lệnh Bash chứa dấu nháy kép nhưng tên file có ký tự $ và backtick; shell nội suy command substitution ngoài ý muốn và lệnh xử lý nhầm tên file."
+        resolve: "Dùng dấu nháy đơn (`'...'`) khi viết tên tệp tĩnh chứa `$` hoặc backtick, hoặc truyền tên tệp từ mảng/glob đã escape an toàn (như `printf '%q'`), và luôn dùng cú pháp `$(...)` thay cho backtick `` `...` `` khi cần command substitution để tránh nhầm lẫn."
+        knowledge: "Bên trong dấu nháy kép (`\"...\"`) của Bash, shell vẫn thực hiện mở rộng biến (`$`), command substitution (`$(...)` và `` `...` ``) và mở rộng số học. Nếu một chuỗi tên tệp chứa ký tự `$` hoặc backtick nằm trực tiếp trong nháy kép, shell sẽ cố thực thi hoặc nội suy chúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Script PowerShell cần truyền ký tự backtick cho chương trình native nhưng backtick bị PowerShell dùng làm escape; đối số tới executable khác với chuỗi người viết dự định."
+        resolve: "Bọc chuỗi đối số chứa backtick bằng dấu nháy đơn (`'...'`) để vô hiệu hóa escape của PowerShell, hoặc nhân đôi ký tự backtick (`` `` ``) nếu buộc phải nằm trong chuỗi nháy kép."
+        knowledge: "Trong PowerShell, **backtick (`` ` ``)** là ký tự thoát (escape character) dùng để biểu diễn ký tự điều khiển như `` `n `` (newline), `` `t `` (tab) hoặc triệt tiêu ý nghĩa đặc biệt của ký tự kế tiếp bên trong nháy kép hay ngoài chuỗi nháy đơn. Một backtick đơn lẻ sẽ bị bộ phân tích PowerShell tiêu thụ trước khi truyền cho tiến trình con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một script Bash nhận danh sách file qua biến rồi dùng for f in $FILES; tên file có dấu cách hoặc newline bị tách thành nhiều phần do word splitting và glob expansion."
+        resolve: "Không lưu danh sách tệp vào một biến chuỗi phẳng rồi duyệt không quote: hãy dùng **mảng Bash** (`files=( *.log )` hoặc `mapfile -d '' files < <(find . -name '*.log' -print0)`) và lặp bằng `for f in \"${files[@]}\"; do ...; done` (hoặc dùng `while IFS= read -r -d '' f` / `find ... -exec ... {} +`)."
+        knowledge: "Mở rộng `$FILES` không có nháy kép kích hoạt đồng thời **word splitting** theo `IFS` (cắt tên tệp tại khoảng trắng/newline) và **glob expansion** (bung các ký tự `*`, `?`, `[`). Cách duy nhất giữ nguyên ranh giới từng phần tử trong Bash là dùng mảng kết hợp `\"${array[@]}\"` hoặc luồng phân tách bằng byte NULL (`\\0`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Script PowerShell dùng chuỗi đường dẫn có dấu nháy kép lồng nhau để gọi executable native; cách ghép chuỗi làm đối số bị tách sai và tên file chứa dấu cách không còn nguyên vẹn."
+        resolve: "Truyền trực tiếp đường dẫn qua biến độc lập hoặc mảng đối số splatting (`$args = @('--file', $filePath); & $exe @args`) để PowerShell tự động trích dẫn và escape đối số chính xác cho tầng native, thay vì tự cộng chuỗi có dấu nháy kép lồng nhau."
+        knowledge: "Khi gọi chương trình native, PowerShell phân tích các token theo cú pháp PowerShell trước rồi mới tuần tự hóa (serialize) lại thành chuỗi lệnh Windows cho tiến trình mới. Việc tự ghép chuỗi nháy kép lồng nhau thường làm rớt hoặc lệch cặp dấu nháy khi đi qua hai lớp phân tích cú pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Script PowerShell xây lệnh dưới dạng chuỗi rồi gọi Invoke-Expression; tên file do người dùng nhập chứa dấu chấm phẩy và thực thi thêm biểu thức ngoài ý muốn."
+        resolve: "Xóa bỏ hoàn toàn `Invoke-Expression` (`iex`); gọi trực tiếp lệnh với toán tử call `& $tool @params` hoặc cmdlet chuẩn (`Get-Content -LiteralPath $userFile`) để tên tệp được truyền thuần túy dưới dạng giá trị dữ liệu thay vì mã nguồn thực thi."
+        knowledge: "`Invoke-Expression` đánh giá toàn bộ chuỗi đầu vào như mã kịch bản PowerShell động. Khi chuỗi chứa dữ liệu người dùng không được kiểm soát có dấu chấm phẩy (`;`), pipe (`|`) hoặc `$(...)`, dữ liệu biến thành mã thực thi tạo ra lỗ hổng Command Injection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một script dùng relative path và được chạy từ thư mục Downloads thay vì thư mục script; các file cấu hình được tìm tương đối theo current working directory nên script không tìm thấy tài nguyên."
+        resolve: "Xác định đường dẫn tuyệt đối của chính thư mục chứa script ngay đầu file (`SCRIPT_DIR=\"$(cd -- \"$(dirname -- \"${BASH_SOURCE[0]}\")\" && pwd)\"` trong Bash, hoặc dùng biến dựng sẵn `$PSScriptRoot` + `Join-Path` trong PowerShell) để ghép mọi đường dẫn cấu hình tài nguyên nội bộ thay vì phụ thuộc CWD."
+        knowledge: "Hệ điều hành phân giải mọi đường dẫn tương đối (`./config.yml`) dựa theo **Current Working Directory (CWD)** của tiến trình gọi chứ không phải thư mục chứa tệp script. Vì vậy chạy cùng một script từ các vị trí làm việc khác nhau sẽ khiến đường dẫn tương đối trỏ sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một lệnh Bash chạy trong thư mục có hàng nghìn file và glob *.log không khớp file nào; tùy cấu hình shell, pattern được truyền nguyên văn cho chương trình và tạo lỗi khó hiểu."
+        resolve: "Bật `shopt -s nullglob` trước đoạn xử lý glob (nhớ đặt lại `shopt -u nullglob` nếu cần) hoặc kiểm tra sự tồn tại thực tế `[ -e \"$f\" ] || continue` ngay đầu vòng lặp `for f in *.log`, hay dùng `shopt -s failglob` nếu muốn shell báo lỗi dừng ngay khi không có tệp nào khớp mẫu."
+        knowledge: "Mặc định trong Bash, khi mẫu glob (`*.log`) không khớp bất kỳ tệp nào trên đĩa, shell giữ nguyên văn chuỗi `'*.log'` làm đối số truyền cho lệnh đích thay vì danh sách rỗng. Lệnh đích sẽ hiểu nhầm có tệp tên theo nghĩa đen là `*.log` và báo lỗi khó hiểu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        situation: "Script PowerShell dùng Get-ChildItem -Path *.log trong khi tên file có dấu ngoặc vuông; wildcard path coi tên file là pattern, còn -LiteralPath mới biểu diễn đúng tên thực."
+        resolve: "Tách rõ hai trường hợp: khi tìm kiếm bằng mẫu đại diện thì dùng `-Path` hoặc `-Filter`; khi đã cầm một tên/đường dẫn tệp cụ thể (nhất là tên tệp đầu vào từ bên ngoài có thể chứa `[` và `]`) thì luôn truyền qua `-LiteralPath` (ví dụ `Get-ChildItem -LiteralPath $fileName`)."
+        knowledge: "Trên PowerShell provider, `-Path` luôn chạy bộ phân tích wildcard (coi `[abc]` là dải ký tự tương tự regex), trong khi **`-LiteralPath`** vô hiệu hóa hoàn toàn cơ chế wildcard và truy cập chính xác từng ký tự nguyên văn của tên tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Biến môi trường, PATH, Alias và Kế thừa tiến trình"
+    cases:
+      - index: 0
+        situation: "Script PowerShell chạy trên Windows thành công nhưng khi chuyển sang PowerShell trên Linux, đường dẫn và tên biến môi trường có phân biệt hoa thường; cấu hình tham chiếu PATH thay vì Path không được phân giải như kỳ vọng."
+        resolve: "Chuẩn hóa việc đọc biến môi trường phù hợp đa nền tảng: trên Linux dùng đúng tên chữ hoa `$env:PATH`, kết hợp kiểm tra `$IsLinux`/`$IsWindows` và dùng `[IO.Path]::PathSeparator` (`:` vs `;`) cùng `Join-Path` khi xử lý đường dẫn, hoặc tra cứu không phân biệt hoa thường qua `[Environment]::GetEnvironmentVariables()` khi cần tương thích chéo."
+        knowledge: "Windows quản lý biến môi trường và hệ thống tệp không phân biệt chữ hoa/thường (`Path` == `PATH`), nhưng nhân Linux/macOS phân biệt tuyệt đối (`Path` != `PATH`). PowerShell Core chạy trên Linux kế thừa quy tắc phân biệt hoa/thường của hệ điều hành sở tại cho cả biến `$env:` lẫn đường dẫn tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng chạy trên Linux không tìm thấy biến API_KEY dù file cấu hình đã export api_key; tên biến môi trường phân biệt hoa thường trên Unix và hai tên không tương đương."
+        resolve: "Sửa file cấu hình/systemd/container xuất đúng tên biến chữ hoa `export API_KEY=...` khớp hoàn toàn với tên biến ứng dụng đọc, và thêm bước kiểm tra biến môi trường bắt buộc ngay đầu script khởi chạy (`: \"${API_KEY:?API_KEY is required}\"`) để báo lỗi tức thì nếu sai tên."
+        knowledge: "Bảng biến môi trường của tiến trình UNIX/Linux (`environ`) đối chiếu khóa chuỗi theo từng byte có phân biệt hoa thường. Vì vậy `api_key` và `API_KEY` là hai biến hoàn toàn khác nhau trong bộ nhớ tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Script Bash gán biến bằng VAR = value có khoảng trắng quanh dấu bằng; shell diễn giải VAR thành command và value thành đối số thay vì gán biến."
+        resolve: "Viết liền không có khoảng trắng hai bên dấu bằng khi gán biến trong Bash (`VAR=\"value\"` hoặc `export VAR=\"value\"`), và bật `shellcheck` trong quy trình kiểm tra tĩnh để phát hiện tức thì lỗi khoảng trắng quanh dấu `=`."
+        knowledge: "Trong cú pháp shell POSIX/Bash, khoảng trắng phân tách tên lệnh và đối số: `VAR = value` yêu cầu chạy chương trình tên `VAR` với hai tham số `=` và `value`. Phép gán biến hợp lệ bắt buộc viết ở dạng `VAR=value` không có khoảng trắng quanh dấu `=`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một script PowerShell gán biến $env:MODE trong process hiện tại rồi khởi chạy một shell độc lập; biến chỉ tồn tại ở process cha và tiến trình con không nhận được cấu hình như mong muốn."
+        resolve: "Nếu tiến trình con được khởi chạy trực tiếp từ chính script hiện tại (`& pwsh ...` hoặc `Start-Process`), biến `$env:MODE` ở `Process` scope sẽ tự động được kế thừa; nếu shell độc lập được mở từ ngoài cây tiến trình cha hoặc cần giữ bền vững cho mọi phiên mới, lưu biến ở cấp `User` hoặc `Machine` (`[Environment]::SetEnvironmentVariable('MODE', $val, 'User')`) hoặc truyền qua tham số/file env."
+        knowledge: "Biến môi trường được truyền theo cơ chế sao chép một chiều từ tiến trình cha sang tiến trình con tại thời điểm khởi tạo tiến trình (`CreateProcess`/`fork`). Biến gán vào `$env:` thuộc phạm vi tiến trình hiện tại (`Process` scope) sẽ biến mất khi tiến trình kết thúc và không tự lan sang các tiến trình mở độc lập bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm thêm thư mục công cụ vào PATH trong file .bashrc nhưng tác vụ cron chạy non-interactive shell không đọc file này; lệnh có sẵn trong terminal nhưng không tìm thấy khi chạy lịch."
+        resolve: "Khai báo tường minh biến `PATH=...` ngay ở dòng đầu trong crontab hoặc bên trong chính script được cron gọi, và ưu tiên sử dụng đường dẫn tuyệt đối tới tệp thực thi (`/usr/local/bin/tool`) trong các tác vụ tự động chạy nền thay vì dựa vào `.bashrc`."
+        knowledge: "Tệp `~/.bashrc` chỉ được nạp khi mở interactive non-login shell (và thường có lệnh thoát sớm nếu không phải interactive). Các tiến trình nền như `cron` hoặc `systemd` chạy **non-interactive shell** với bộ biến môi trường tối giản mặc định nên bỏ qua `.bashrc`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Script Windows thêm thư mục mới vào PATH nhưng ghi đè toàn bộ PATH hiện tại; các lệnh hệ thống và công cụ build khác đột nhiên không được tìm thấy."
+        resolve: "Luôn nối thêm vào giá trị `PATH` hiện hành thay vì gán đè (`$env:Path += \";C:\\tools\"` cho phiên hiện tại, hoặc khi ghi bền vững vào Registry phải lấy đúng giá trị gốc của scope đích bằng `[Environment]::GetEnvironmentVariable('Path', 'User')` rồi mới nối thêm để tránh ghi đè lẫn lộn giữa `Process`, `User` và `Machine`)."
+        knowledge: "`PATH` chứa danh sách các thư mục hệ thống cốt lõi (như `C:\\Windows\\System32`) ngăn cách bởi dấu `;`. Ghi đè trực tiếp biến `PATH` mà không nối giữ lại giá trị cũ sẽ cắt đứt khả năng tìm kiếm mọi lệnh chuẩn của hệ điều hành và công cụ build."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Thư mục hiện tại chứa executable tên curl và nằm trước thư mục hệ thống trong PATH; script gọi curl không có đường dẫn đầy đủ nên chạy nhầm chương trình không đáng tin cậy."
+        resolve: "Gỡ bỏ thư mục hiện tại (`.`) khỏi biến `PATH` (không bao giờ đặt `.` ở đầu `PATH`), đặt lại `PATH` sạch ở đầu các script nhạy cảm (`PATH=/usr/local/bin:/usr/bin:/bin`), hoặc gọi trực tiếp đường dẫn tuyệt đối đáng tin cậy (`/usr/bin/curl`) và kiểm tra nguồn thực thi bằng `command -v curl` / `Get-Command curl`."
+        knowledge: "Shell duyệt danh sách thư mục trong `PATH` theo thứ tự từ trái sang phải và chạy tệp thực thi khớp đầu tiên. Nếu thư mục hiện tại `.` đứng trước thư mục hệ thống trong `PATH`, bất kỳ tệp giả mạo trùng tên lệnh nào đặt trong thư mục làm việc đều sẽ bị thực thi thay cho chương trình hệ thống (PATH hijacking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "PowerShell tìm thấy alias ls trỏ tới Get-ChildItem, nhưng script cần gọi executable ls native; alias resolution khiến tham số Unix được hiểu theo cú pháp PowerShell và lệnh thất bại."
+        resolve: "Gọi rõ ràng tên tệp thực thi hoặc đường dẫn đầy đủ (như `ls.exe`, `/bin/ls`, hoặc `& (Get-Command -CommandType Application ls).Source`) khi thực sự cần binary native, hoặc chuyển hẳn sang dùng cmdlet PowerShell chuẩn (`Get-ChildItem`) cùng các tham số tương ứng của PowerShell trong script."
+        knowledge: "Thứ tự phân giải tên lệnh (Command Precedence) trong PowerShell là: **Alias -> Function -> Cmdlet -> External Executable**. Vì `ls`, `cat`, `curl` (trên PS 5.1), `sort` là alias tích hợp sẵn cho các cmdlet PowerShell, gọi tên trần sẽ chạy cmdlet PowerShell và báo lỗi trước các cờ tham số kiểu UNIX."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một script Bash gọi python nhưng máy có cả python2 và python3; PATH ưu tiên môi trường cũ nên script dùng cú pháp hoặc thư viện không tương thích."
+        resolve: "Gọi tường minh trình thông dịch `python3` (hoặc khai báo `#!/usr/bin/env python3`) và tốt nhất trỏ đường dẫn tuyệt đối tới Python bên trong môi trường ảo cô lập (`/opt/app/.venv/bin/python`) để hoàn toàn độc lập với thứ tự `PATH` và symlink toàn cục của hệ thống."
+        knowledge: "Lệnh `python` không chỉ định phiên bản phụ thuộc vào liên kết mặc định và thứ tự thư mục trong `PATH` tại từng ngữ cảnh chạy (terminal tương tác, cron, CI runner). Dùng phiên bản tường minh (`python3`) và đường dẫn `venv` cố định loại bỏ rủi ro chạy nhầm môi trường cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mã thoát (Exit Code), Pipeline và Xử lý lỗi"
+    cases:
+      - index: 0
+        situation: "Một pipeline Bash dùng command1 | command2; command1 thất bại nhưng command2 trả exit code 0, khiến script coi cả pipeline thành công nếu không bật pipefail hoặc kiểm tra PIPESTATUS."
+        resolve: "Bật `set -o pipefail` ngay đầu script Bash để pipeline trả về mã lỗi của lệnh thất bại cuối cùng trong chuỗi, hoặc kiểm tra từng phần tử trong mảng `${PIPESTATUS[@]}` ngay sau pipeline khi cần phân biệt lệnh nào thất bại (ví dụ xử lý riêng trường hợp `grep` trả mã 1 khi không tìm thấy kết quả)."
+        knowledge: "Mặc định trong POSIX shell và Bash, mã thoát (`$?`) của toàn bộ pipeline `cmd1 | cmd2` chỉ bằng mã thoát của lệnh cuối cùng (`cmd2`). Do đó lỗi ở các bước phía trước bị che khuất hoàn toàn nếu `cmd2` xử lý dữ liệu rỗng và kết thúc với mã `0`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Script Bash bật set -e và mong mọi lỗi command substitution làm script dừng; một số ngữ cảnh như điều kiện if, danh sách &&/|| hoặc pipeline làm hành vi errexit khác kỳ vọng."
+        resolve: "Không phụ thuộc mù quáng vào `set -e`: kết hợp `set -euo pipefail`, tách riêng khai báo và gán (`local out; out=$(cmd)` thay vì `local out=$(cmd)` vốn che mất mã thoát của `cmd`), và kiểm tra lỗi tường minh bằng `if ! cmd; then ...; fi` tại các bước quan trọng (cùng `set -E` và `trap ... ERR` nếu cần)."
+        knowledge: "Cơ chế `set -e` (`errexit`) trong Bash chủ động bị vô hiệu hóa bên trong điều kiện `if`/`while`, các biểu thức nối bằng `&&`/`||`, toán tử `!`, và bị che lấp khi dùng chung với lệnh `local`/`export`/`declare` vì shell lấy exit code của chính từ khóa `local` (luôn là 0)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "PowerShell chạy nhiều lệnh trong pipeline và kiểm tra $? sau một lệnh ghi log; giá trị phản ánh trạng thái của lệnh gần nhất, không còn phản ánh lệnh native trước đó."
+        resolve: "Kiểm tra và lưu ngay `$LASTEXITCODE` (hoặc `$?`) vào một biến cục bộ ngay dòng liền sau lệnh cần kiểm tra trước khi gọi bất kỳ lệnh ghi log hay lệnh phụ nào khác, hoặc dùng `$ErrorActionPreference = 'Stop'` kết hợp `try { ... } catch { ... }` để bắt lỗi cmdlet tức thời."
+        knowledge: "Biến tự động `$?` trong PowerShell luôn được cập nhật lại sau mỗi câu lệnh thực thi; bất kỳ lệnh ghi log như `Write-Output` hay `Write-Host` chạy chen vào sau đó đều ghi đè `$?` thành `True` và xóa mất dấu vết lỗi của lệnh trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Script PowerShell gọi chương trình native trả exit code 7 nhưng chỉ kiểm tra $?; cần đọc $LASTEXITCODE để phân biệt tiến trình native thất bại với lỗi PowerShell."
+        resolve: "Kiểm tra tường minh biến **`$LASTEXITCODE`** (`if ($LASTEXITCODE -ne 0) { throw \"Failed with exit code $LASTEXITCODE\" }`) ngay sau khi chạy bất kỳ chương trình native nào, hoặc trên PowerShell 7.4+ bật `$PSNativeCommandUseErrorActionPreference = $true` kèm `$ErrorActionPreference = 'Stop'` để tự động chuyển mã thoát khác 0 thành ngoại lệ."
+        knowledge: "Trong PowerShell, `$LASTEXITCODE` giữ mã thoát số nguyên từ tiến trình native gần nhất, trong khi `$?` chỉ biểu thị trạng thái boolean của lệnh cuối và việc một executable native trả mã khác 0 mặc định không ném ngoại lệ dừng khối `try/catch` trên PowerShell cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một script Bash gọi nhiều lệnh rồi cuối cùng chạy echo 'done'; exit code cuối cùng bằng 0 che mất lỗi ở lệnh build trước đó vì script không kiểm tra trạng thái từng bước."
+        resolve: "Đặt `set -euo pipefail` ngay đầu script, kiểm tra tường minh kết quả từng bước quan trọng (`build_step || exit 1`), hoặc lưu biến mã lỗi tổng hợp (`rc`) nếu cần chạy thêm thông báo dọn dẹp rồi kết thúc bằng `exit \"$rc\"` thay vì để `echo 'done'` quyết định mã thoát."
+        knowledge: "Khi một shell script chạy hết tệp mà không gặp lệnh `exit <n>` tường minh, mã thoát của toàn script chính là exit code của **lệnh cuối cùng** được thực thi. Vì `echo 'done'` luôn trả về `0`, mọi lỗi xảy ra ở các lệnh phía trên đều bị che mất trước CI/cron."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "PowerShell dùng pipeline object để lọc process theo thuộc tính Id, còn script Bash chuyển output ps thành chuỗi rồi grep; khi locale hoặc định dạng ps thay đổi, phép lọc theo cột bị sai."
+        resolve: "Trong Bash, không cắt cột từ bảng hiển thị mặc định của `ps`: dùng định dạng đầu ra cố định cho máy đọc (`ps -eo pid=,comm=`, `pgrep`) và đặt `LC_ALL=C` để cố định locale xử lý văn bản; còn trong PowerShell tận dụng trực tiếp pipeline object chuẩn (`Get-Process | Where-Object Id -eq ...`)."
+        knowledge: "PowerShell truyền đối tượng .NET có cấu trúc qua pipeline nên thuộc tính `.Id` không phụ thuộc cách căn lề hay ngôn ngữ hiển thị; ngược lại UNIX pipeline truyền văn bản thuần, rất dễ gãy nếu cắt cột dựa vào tiêu đề hoặc khoảng trắng nhạy cảm với locale và độ rộng terminal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm nối output của lệnh native vào cmdlet PowerShell và giả định dữ liệu vẫn là object có thuộc tính; PowerShell chuyển output native thành text nên Where-Object không tìm được trường dự kiến."
+        resolve: "Yêu cầu lệnh native xuất dữ liệu có cấu trúc (như JSON/CSV) rồi chuyển đổi thành object PowerShell qua `ConvertFrom-Json` / `ConvertFrom-Csv` trước khi đưa vào `Where-Object`, hoặc dùng `Select-String` / regex phân tích các dòng văn bản thành `[pscustomobject]` có thuộc tính rõ ràng."
+        knowledge: "Các chương trình native bên ngoài xuất ra dòng văn bản thuần qua stdout nên PowerShell nhận chúng thành mảng các chuỗi `[string]` (chỉ có thuộc tính như `.Length` chứ không có trường dữ liệu cấu trúc). Do đó `Where-Object` lọc theo tên thuộc tính nghiệp vụ sẽ luôn trả về rỗng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Luồng vào ra (Streams), Redirect, Encoding và Dữ liệu"
+    cases:
+      - index: 0
+        situation: "Script Bash dùng 2>&1 > build.log nhưng người viết mong stdout và stderr cùng vào file; thứ tự redirect khiến stderr vẫn đi tới nơi stdout ban đầu trỏ tới."
+        resolve: "Đổi thứ tự chuyển hướng trong Bash thành `> build.log 2>&1` (hoặc dùng cú pháp Bash `&> build.log`) để trỏ stdout (FD 1) vào tệp `build.log` trước rồi mới sao chép FD 1 sang stderr (FD 2)."
+        knowledge: "Shell xử lý các toán tử chuyển hướng từ trái sang phải theo trạng thái descriptor tại thời điểm gặp toán tử. Với `2>&1 > build.log`, `2>&1` gắn FD 2 vào nơi FD 1 đang trỏ (terminal), sau đó `> build.log` mới chuyển FD 1 sang tệp nên stderr vẫn đi ra terminal."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Script dùng > output.log 2>&1 để gom stdout và stderr, nhưng trong PowerShell 5.1 redirect stream khác với Bash và một số native output được xử lý khác; log thu được không đúng định dạng mong đợi."
+        resolve: "Trong PowerShell, dùng `Out-File -FilePath output.log -Encoding utf8` (hoặc `*> output.log` để gom tất cả 6 stream, hay chuyển đổi `ErrorRecord` bằng `ForEach-Object { $_.ToString() }` khi dùng `2>&1` với lệnh native trên PowerShell 5.1 để tránh in định dạng khung lỗi đỏ của PowerShell và mã hóa UTF-16LE)."
+        knowledge: "PowerShell có 6 stream đối tượng tách biệt thay vì hai luồng byte đơn giản như Bash; trên Windows PowerShell 5.1, toán tử `>` mặc định ghi mã hóa UTF-16LE và `2>&1` bọc các dòng stderr của tiến trình native thành đối tượng `System.Management.Automation.ErrorRecord`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pipeline Bash dùng tee để lưu log và chuyển tiếp dữ liệu; nếu không kiểm tra trạng thái pipeline, lỗi của lệnh đầu có thể bị che bởi tee thành công."
+        resolve: "Bật `set -o pipefail` ở đầu script Bash hoặc kiểm tra trực tiếp phần tử `${PIPESTATUS[0]}` ngay sau lệnh `cmd | tee run.log` để bắt đúng mã lỗi của lệnh nguồn bất kể `tee` kết thúc thành công."
+        knowledge: "Lệnh `tee` đọc stdin để ghi đồng thời ra tệp và stdout rồi luôn thoát với mã `0` nếu ghi tệp không lỗi. Khi không có `pipefail`, `$?` của pipeline chỉ mang mã thoát `0` của `tee`, làm script bỏ sót lỗi của tiến trình đứng trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Script PowerShell ghi thông báo ra Write-Host và mong pipeline phía sau nhận được; Write-Host phục vụ hiển thị còn dữ liệu cần chuyển qua pipeline phải được emit bằng output object."
+        resolve: "Thay `Write-Host` bằng `Write-Output` (hoặc xuất trực tiếp giá trị/object ra luồng chính mà không gọi `Write-Host`) đối với bất kỳ dữ liệu nào cần chuyển tiếp qua dấu `|`, và chỉ dùng `Write-Host` / `Write-Information` cho thông điệp trang trí hoặc log hiển thị trực tiếp tới người dùng."
+        knowledge: "Trong kiến trúc 6 stream của PowerShell, `Write-Host` gửi dữ liệu tới **Information stream (stream 6) / Host UI**, tách biệt hoàn toàn với **Output/Success stream (stream 1)** truyền dữ liệu giữa các lệnh trong pipeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Script PowerShell đọc file UTF-8 có BOM rồi ghi lại bằng encoding mặc định của Windows PowerShell 5.1; file đầu ra có thể thành UTF-16LE và chương trình Linux downstream không đọc như mong đợi."
+        resolve: "Chỉ định rõ `-Encoding utf8` (trên PowerShell 7 mặc định là UTF-8 không BOM; trên PowerShell 5.1 dùng `[System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))` nếu công cụ Linux yêu cầu UTF-8 không BOM), tuyệt đối không dùng `>` hay `Out-File` mặc định trên PowerShell 5.1 khi trao đổi tệp với Linux."
+        knowledge: "Windows PowerShell 5.1 mặc định ghi tệp bằng **UTF-16LE** có BOM cho toán tử `>`/`Out-File` (và ANSI codepage cho `Set-Content`), trong khi PowerShell 7+ mặc định là UTF-8 không BOM. Các công cụ Unix/Linux kỳ vọng UTF-8 nên sẽ đọc sai hoặc hỏng ký tự từ tệp UTF-16LE."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một file script Bash được lưu CRLF trên Windows và chạy trong Linux; ký tự carriage return ở cuối dòng shebang khiến hệ thống không tìm thấy interpreter dù đường dẫn /bin/bash tồn tại."
+        resolve: "Chuyển định dạng xuống dòng của tệp script về **LF (`\\n`)** bằng `dos2unix script.sh` (hoặc `sed -i 's/\\r$//' script.sh`), đồng thời thêm quy tắc `*.sh text eol=lf` vào `.gitattributes` để Git không tự chuyển đổi thành CRLF khi checkout trên Windows."
+        knowledge: "Kernel Linux phân tích dòng shebang `#!/bin/bash\\r\\n` bằng cách cắt bỏ duy nhất byte `\\n`, giữ lại byte `\\r` như một ký tự thuộc tên tệp trình thông dịch (`\"/bin/bash\\r\"`). Vì không có binary nào mang ký tự `\\r` ở cuối tên, hệ điều hành báo lỗi không tìm thấy interpreter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Script PowerShell gọi native executable và truyền một mảng đối số; cách serialize đối số thay đổi theo phiên bản PowerShell, làm chuỗi có dấu cách hoặc dấu nháy bị tách khác nhau trên PowerShell 5.1 và 7."
+        resolve: "Nâng cấp chạy script trên PowerShell 7.3+ (nơi biến `$PSNativeCommandArgumentPassing` mặc định ở chế độ `Standard` truyền chính xác chuỗi có dấu cách và nháy kép lồng nhau tới tiến trình native), hoặc tự xử lý escape dấu nháy kép `\\\"` cẩn thận / dùng `ProcessStartInfo.ArgumentList` khi phải chạy trên phiên bản cũ."
+        knowledge: "Trên Windows PowerShell 5.1 và PowerShell <= 7.2 (chế độ `Legacy`), PowerShell ghép lại các đối số thành một chuỗi dòng lệnh Windows với cơ chế xử lý nháy kép rỗng hoặc khoảng trắng chưa chuẩn, dẫn đến sự khác biệt khi tách `argv` giữa các phiên bản PowerShell."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một Bash script xử lý file bằng vòng while read chạy ở phía sau pipeline; vòng lặp chạy trong subshell nên biến đếm thay đổi bên trong không tồn tại ở shell cha sau khi kết thúc."
+        resolve: "Thay pipeline bằng **Process Substitution** (`while IFS= read -r line; do ((count++)); done < <(producer_cmd)`) hoặc đọc trực tiếp từ tệp (`done < input.txt`) để vòng `while` thực thi ngay trong shell chính, hoặc bật `shopt -s lastpipe` (kèm `set +m` trong script non-interactive) trên Bash 4.2+."
+        knowledge: "Mỗi lệnh nằm trong một pipeline Bash (`cmd | while ...`) mặc định chạy bên trong một tiến trình con (**subshell**) riêng biệt. Bất kỳ biến nào được tạo hoặc cập nhật trong subshell chỉ tồn tại trong bộ nhớ tiến trình con và bị hủy ngay khi pipeline kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một script Bash nhận input có dấu gạch ngang đầu tên file; chương trình downstream hiểu tên đó là option vì không dùng -- để kết thúc danh sách option."
+        resolve: "Luôn đặt dấu phân cách kết thúc tùy chọn **`--`** ngay trước các biến tên tệp hoặc mẫu tìm kiếm trong lệnh (`rm -- \"$file\"`, `grep -- \"$pattern\" \"$file\"`, `mv -- \"$src\" \"$dst\"`), hoặc chuẩn hóa tên tệp tương đối thêm tiền tố `./` (`\"./$file\"`)."
+        knowledge: "Hầu hết công cụ CLI chuẩn POSIX/GNU dùng `getopt` coi mọi đối số bắt đầu bằng `-` là một option flag. Ký hiệu `--` thông báo cho trình phân tích đối số ngừng nhận diện option và xử lý toàn bộ các đối số phía sau như giá trị dữ liệu thuần túy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Script Bash dùng read để đọc dòng cuối file không có newline; vòng lặp chỉ kiểm tra read exit status nên bỏ mất dòng cuối dù dữ liệu vẫn có."
+        resolve: "Viết điều kiện vòng lặp kiểm tra bổ sung nội dung biến đọc: `while IFS= read -r line || [[ -n \"$line\" ]]; do ...; done` để vẫn xử lý dòng cuối cùng ngay cả khi `read` trả về mã thoát khác 0 do chạm EOF trước khi gặp `\\n`."
+        knowledge: "Trong Bash, `read` đọc dữ liệu đến khi gặp ký tự xuống dòng `\\n` hoặc hết tệp (EOF); nếu chạm EOF mà chưa thấy `\\n`, `read` vẫn nạp nội dung còn lại vào biến nhưng trả về mã thoát `1` (thất bại), khiến vòng lặp `while read` thông thường dừng lại và bỏ qua dòng cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một script PowerShell đọc CSV bằng Get-Content rồi split dấu phẩy thủ công; trường có dấu phẩy được quote hợp lệ bị tách sai thay vì dùng Import-Csv."
+        resolve: "Thay thế `Get-Content` + `.Split(',')` bằng cmdlet chuẩn **`Import-Csv -Path $csvFile -Encoding utf8`** (hoặc `ConvertFrom-Csv` khi đầu vào là chuỗi), truyền thêm `-Delimiter` nếu dùng dấu phân cách khác dấu phẩy."
+        knowledge: "Theo chuẩn RFC 4180, một trường CSV được bao bởi dấu nháy kép có thể chứa dấu phẩy và dấu xuống dòng hợp lệ bên trong. Tách chuỗi đơn giản bằng `.Split(',')` phá vỡ ranh giới cột trên các trường quoted, trong khi `Import-Csv` phân tích đầy đủ ngữ pháp CSV và tạo các object theo tên cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm soát tiến trình, Cleanup (Trap/Finally) và Lệnh động"
+    cases:
+      - index: 0
+        situation: "Script Bash khởi chạy tiến trình nền bằng & rồi thoát ngay; tiến trình con bị đóng stdin hoặc nhận SIGHUP tùy môi trường, nên job dài không tiếp tục như người viết mong đợi."
+        resolve: "Tách tiến trình nền khỏi terminal và tín hiệu ngắt phiên bằng `nohup long_job </dev/null >job.log 2>&1 &` (kèm `disown` nếu chạy trong interactive shell), hoặc triển khai tiến trình dài hạn thông qua service manager thực thụ như `systemd` (`systemd-run`), `tmux`/`screen` hay container supervisor."
+        knowledge: "Tiến trình con chạy bằng `&` vẫn thuộc cùng session/process group với shell cha và giữ liên kết tới terminal đầu vào/ra. Khi shell cha thoát, hệ thống có thể gửi **`SIGHUP`** hoặc đóng pipe/PTY khiến tiến trình con đang chạy dở bị chấm dứt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một script PowerShell dùng Start-Process -PassThru nhưng không chờ WaitForExit trước khi đọc ExitCode; thuộc tính chưa có giá trị cuối cùng và bước kiểm tra kết quả chạy quá sớm."
+        resolve: "Sử dụng trực tiếp tham số `-Wait` (`$p = Start-Process -FilePath $exe -ArgumentList $args -Wait -PassThru`) hoặc gọi tường minh `$p.WaitForExit()` trước khi đọc `$p.ExitCode` (trên .NET Framework/PS 5.1 truy cập nhẹ `$null = $p.Handle` trước khi chờ để bảo đảm PowerShell nạp được `ExitCode` sau khi thoát)."
+        knowledge: "`Start-Process` mặc định chỉ khởi tạo tiến trình con và trả quyền điều khiển về ngay lập tức mà không chờ tiến trình hoàn tất. Khi tiến trình vẫn đang chạy, thuộc tính `ExitCode` chưa có giá trị xác định (`$null`), làm logic kiểm tra kết quả đánh giá sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm dừng tiến trình bằng kill PID đã lưu từ nhiều giờ trước; PID đã được hệ điều hành tái sử dụng cho process khác và script kết thúc nhầm ứng dụng không liên quan."
+        resolve: "Quản lý vòng đời tiến trình thông qua `systemd`/`supervisord` (theo dõi theo cgroup và tiến trình cha-con thay vì PID file rời rạc); nếu bắt buộc dùng PID file, phải xác minh thêm tên lệnh/command line (`/proc/<pid>/cmdline`) và thời điểm khởi tạo tiến trình (`/proc/<pid>/stat`) khớp trước khi gọi `kill`, kết hợp khóa tệp `flock`."
+        knowledge: "Hệ điều hành tái sử dụng số PID đã giải phóng sau khi tiến trình cũ kết thúc và bộ đếm PID quay vòng. Một PID lưu lại từ nhiều giờ trước khi tiến trình đích đã chết có thể đã được gán cho một dịch vụ hoàn toàn khác, dẫn tới việc `kill` nhầm tiến trình vô tội."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Script Bash dùng trap để cleanup file tạm khi nhận SIGINT nhưng không xử lý EXIT; khi một lệnh lỗi khiến shell thoát bình thường, file tạm và lock file vẫn còn."
+        resolve: "Đăng ký hàm dọn dẹp vào sự kiện **`EXIT`** (`trap cleanup EXIT`) để bảo đảm thực thi trong mọi kịch bản thoát (thoát thành công, thoát do `set -e` hay thoát sau tín hiệu), kết hợp `trap 'exit 130' INT; trap 'exit 143' TERM` để tín hiệu ngắt dẫn tới thoát gọn và kích hoạt `EXIT` đúng một lần, đồng thời tạo file tạm bằng `mktemp`."
+        knowledge: "`trap ... SIGINT` chỉ được gọi khi tiến trình nhận tín hiệu `SIGINT` (Ctrl+C), hoàn toàn bỏ qua các trường hợp script kết thúc bình thường hoặc thoát sớm do lỗi lệnh (`set -e`). Tín hiệu giả `EXIT` của Bash bảo đảm hàm dọn dẹp luôn chạy trước khi shell đóng (ngoại trừ `SIGKILL`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "PowerShell script chạy trong CI bị Ctrl+C nhưng không có finally block hoặc trap phù hợp; file tạm và process con còn tồn tại sau khi job bị hủy."
+        resolve: "Đặt toàn bộ logic xóa tệp tạm và dừng tiến trình con vào khối **`finally`** của cấu trúc `try { ... } finally { ... }` (khối `finally` luôn chạy kể cả khi pipeline bị hủy bằng Ctrl+C hoặc lỗi), và theo dõi dọn sạch workspace ở bước `post`/`always` trong cấu hình pipeline CI."
+        knowledge: "Khối `finally` trong PowerShell được thiết kế để luôn thực thi bất kể khối `try` kết thúc thành công, ném ngoại lệ hay bị ngắt giữa chừng bởi yêu cầu dừng pipeline (`PipelineStoppedException` khi nhấn Ctrl+C)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một script xóa file theo pattern do người dùng nhập; biến rỗng hoặc sai thư mục khiến lệnh rm -rf nhắm vào đường dẫn rộng hơn dự định vì không kiểm tra giá trị và thư mục gốc."
+        resolve: "Bật `set -u` (`nounset`), kiểm tra biến bắt buộc khác rỗng (`: \"${TARGET:?Missing TARGET}\"` và dùng `\"${TARGET:?}/${SUB:?}\"`), xác thực đường dẫn chuẩn hóa qua `realpath` nằm đúng trong thư mục gốc cho phép (từ chối `/`, `$HOME`), và ưu tiên `find \"$safe_dir\" -maxdepth 1 -name \"$pattern\" -delete` thay cho `rm -rf` ghép chuỗi."
+        knowledge: "Nếu biến `$DIR` rỗng, lệnh `rm -rf \"$DIR/*\"` bị shell mở rộng thành `rm -rf \"/*\"` và xóa toàn bộ hệ thống tệp! Kết hợp kiểm tra biến rỗng với xác minh tiền tố đường dẫn chuẩn hóa loại bỏ rủi ro xóa nhầm diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "PowerShell script dùng Remove-Item -Recurse trên đường dẫn được ghép từ biến chưa kiểm tra; biến rỗng khiến thao tác nhắm tới nội dung thư mục hiện tại thay vì thư mục build dự kiến."
+        resolve: "Bật `Set-StrictMode -Version Latest`, kiểm tra `! [string]::IsNullOrWhiteSpace($BuildSubDir)` trước khi ghép bằng `Join-Path`, xác minh đường dẫn đích tồn tại (`Test-Path -LiteralPath`) và thuộc đúng tiền tố thư mục dự án trước khi gọi `Remove-Item -LiteralPath $target -Recurse -Force` (kiểm thử trước với `-WhatIf`)."
+        knowledge: "Khi biến cấu thành đường dẫn bị `$null` hoặc rỗng, phép ghép chuỗi có thể cho kết quả là thư mục gốc `\\` hoặc thư mục hiện tại tương đối (`$PWD`). Lệnh `Remove-Item -Recurse -Force` không hỏi lại sẽ xóa sạch mã nguồn hiện tại thay vì thư mục build."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Script Bash chạy lệnh có input từ người dùng bằng eval; chuỗi chứa shell metacharacters được diễn giải thành cú pháp shell và thực thi lệnh ngoài ý định."
+        resolve: "Loại bỏ hoàn toàn `eval`; xây dựng câu lệnh và đối số bằng **mảng Bash** (`cmd=(mytool --name \"$user_input\"); \"${cmd[@]}\"`) để đối số chứa dữ liệu người dùng được truyền thẳng tới tiến trình đích mà không bị shell diễn giải lại cú pháp, kèm xác thực whitelist đầu vào."
+        knowledge: "`eval` buộc Bash chạy lại toàn bộ các bước phân tích từ vựng và mở rộng chuỗi một lần nữa. Mọi ký tự điều khiển shell (`;`, `|`, `&&`, `$(...)`, `` `...` ``) trong biến người dùng nhập sẽ bị diễn giải thành lệnh thực thi tùy ý (Command Injection)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một script PowerShell dùng Invoke-Expression với tham số lấy từ file cấu hình; ký tự pipe và dấu chấm phẩy trong giá trị bị thực thi như cú pháp PowerShell thay vì dữ liệu."
+        resolve: "Gỡ bỏ `Invoke-Expression`; dùng toán tử gọi `&` kết hợp **Hash Table Splatting** (`$params = @{ Path = $cfg.Path }; & $tool @params`) hoặc mảng đối số, và nạp tệp cấu hình bằng parser dữ liệu an toàn như `ConvertFrom-Json` hoặc `Import-PowerShellDataFile` (chặn thực thi lệnh trong `.psd1`)."
+        knowledge: "`Invoke-Expression` chuyển chuỗi văn bản thành mã PowerShell thực thi động, nên mọi ký tự cấu trúc như `;`, `|`, `$()` trong tệp cấu hình đều biến thành câu lệnh thực thi. Truyền tham số qua biến hoặc splatting giữ ranh giới nghiêm ngặt giữa dữ liệu và mã lệnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật Secret, Phân quyền, Locale và Chuẩn hóa dữ liệu"
+    cases:
+      - index: 0
+        situation: "Script Bash ghi secret vào command-line argument của tiến trình con; người dùng khác có quyền xem process list có thể đọc credential trong danh sách đối số."
+        resolve: "Truyền thông tin bí mật qua **biến môi trường** giới hạn cho riêng tiến trình con, qua **stdin** (`printf '%s' \"$SECRET\" | tool --password-stdin`), hoặc qua **file descriptor / tệp tạm quyền `0600`** (xóa ngay sau khi đọc qua `trap cleanup EXIT`), tuyệt đối không truyền mật khẩu hoặc token qua tham số dòng lệnh."
+        knowledge: "Mảng đối số dòng lệnh (`argv`) của tiến trình được kernel hiển thị công khai qua `/proc/<pid>/cmdline`, các lệnh như `ps aux`/`top` và log kiểm toán hệ thống. Bất kỳ người dùng cục bộ nào xem được danh sách tiến trình đều có thể đọc trọn vẹn credential đặt trên command-line argument."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "PowerShell script đặt API token trực tiếp trong file .ps1 được commit vào Git; xóa dòng secret ở commit mới không loại bỏ credential khỏi lịch sử repository."
+        resolve: "Thu hồi và tạo mới (rotate) ngay API token đã bị lộ trên hệ thống cung cấp dịch vụ, gỡ bỏ secret khỏi mã nguồn và nạp động lúc chạy từ biến môi trường, CI Secret Store hoặc Vault (`$env:API_TOKEN`), đồng thời làm sạch lịch sử Git (bằng `git filter-repo`) nếu cần dọn dấu vết cũ."
+        knowledge: "Git lưu trữ toàn bộ ảnh chụp các phiên bản trước đây trong lịch sử commit; xóa dòng chứa token ở commit mới chỉ ẩn nó khỏi nhánh hiện tại chứ không xóa khỏi kho đối tượng Git lịch sử. Vì vậy mọi secret từng commit đều phải được xem là đã lộ và bắt buộc xoay vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một script dùng set -x để debug trong CI; shell in lệnh đã mở rộng biến và vô tình ghi token hoặc mật khẩu ra log build."
+        resolve: "Tắt tracing tạm thời (`{ set +x; } 2>/dev/null`) ngay trước các câu lệnh có tham chiếu biến bí mật rồi mới bật lại `set -x` ở phần không nhạy cảm (hoặc truyền secret qua stdin/file thay vì biến inline trong lệnh), kết hợp bật cơ chế che secret tự động của hệ thống CI."
+        knowledge: "Chế độ gỡ lỗi `xtrace` (`set -x`) trong Bash ghi ra stderr từng câu lệnh **sau khi** shell đã thực hiện mở rộng biến và command substitution. Do đó mọi lệnh chứa `$SECRET` hay `$API_KEY` trong lúc bật `set -x` sẽ in nguyên giá trị bí mật ra log CI công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "PowerShell transcript được bật để chẩn đoán script và ghi cả giá trị biến bí mật ra file; file transcript có ACL rộng hơn kho secret ban đầu."
+        resolve: "Ngừng ghi transcript (`Stop-Transcript`) trước đoạn mã xử lý secret (hoặc sử dụng kiểu `SecureString`/`PSCredential` không in giá trị thô ra stream), lưu tệp transcript chẩn đoán vào thư mục riêng có ACL chỉ cho phép chính chủ sở hữu/nhóm bảo mật đọc và xóa ngay tệp sau khi hoàn tất điều tra."
+        knowledge: "`Start-Transcript` ghi chép toàn bộ nội dung dòng lệnh, kết quả xuất và thông báo lỗi trong phiên PowerShell ra tệp văn bản thuần trên đĩa. Nếu tệp transcript kế thừa quyền đọc rộng của thư mục tạm hoặc thư mục dùng chung, thông tin bí mật in ra phiên sẽ bị rò rỉ lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Script Bash dùng sudo cho toàn bộ pipeline dù chỉ một lệnh cần quyền cao; các lệnh xử lý dữ liệu khác cũng chạy với quyền root và có phạm vi ảnh hưởng lớn hơn dự định."
+        resolve: "Thu hẹp phạm vi đặc quyền theo nguyên tắc đặc quyền tối thiểu: thực thi các bước tải, phân tích và biến đổi dữ liệu dưới tài khoản người dùng thường, chỉ bọc `sudo` quanh đúng câu lệnh duy nhất cần quyền ghi/cấu hình hệ thống (ví dụ `render_conf | sudo tee /etc/app/app.conf >/dev/null`) kèm cấu hình `sudoers` chỉ định chính xác lệnh được phép."
+        knowledge: "Chạy cả script hoặc toàn bộ chuỗi xử lý dữ liệu bằng `sudo` trao quyền `root` cho cả phần mã phân tích input chưa đáng tin cậy, mở rộng bán kính thiệt hại nếu có lỗi logic, path traversal hay command injection ở các bước chuẩn bị dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một script PowerShell cần ghi vào thư mục hệ thống nhưng chạy không elevated; lệnh thất bại do access denied và script tiếp tục vì không bật xử lý lỗi thích hợp."
+        resolve: "Khai báo `#Requires -RunAsAdministrator` ngay dòng đầu script (hoặc kiểm tra quyền Admin tường minh khi khởi chạy để thoát sớm kèm thông báo rõ), đồng thời đặt `$ErrorActionPreference = 'Stop'` (hoặc `-ErrorAction Stop` trên cmdlet ghi tệp) để dừng ngay lập tức khi gặp lỗi `AccessDenied`."
+        knowledge: "Trong PowerShell, đa số lỗi từ cmdlet như `UnauthorizedAccessException` mặc định là **non-terminating errors** (`ErrorAction = Continue`), khiến script chỉ báo lỗi rồi tiếp tục chạy các bước phía sau trong trạng thái hỏng. `#Requires -RunAsAdministrator` chặn chạy ngay từ đầu nếu thiếu quyền nâng cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm chạy script bằng tài khoản dịch vụ không có home directory hợp lệ; công cụ tìm config theo $HOME hoặc $env:USERPROFILE và dùng cấu hình mặc định ngoài dự kiến."
+        resolve: "Truyền tường minh đường dẫn tệp cấu hình qua tham số dòng lệnh (`--config /etc/mytool/config.yml`), hoặc thiết lập rõ biến môi trường đường dẫn (`HOME`, `XDG_CONFIG_HOME` trong systemd unit/container spec; hoặc nạp profile đúng của service account) trỏ tới thư mục thực có quyền sở hữu hợp lệ cho tài khoản dịch vụ."
+        knowledge: "Nhiều công cụ CLI tự động tìm tệp cấu hình và thư mục cache theo `$HOME` (Unix) hoặc `$env:USERPROFILE`/`$env:APPDATA` (Windows). Các tài khoản dịch vụ hệ thống thường trỏ `$HOME` về `/` hoặc `/nonexistent`, khiến công cụ không đọc được tệp cấu hình mong muốn và âm thầm dùng thiết lập mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một script dựa vào locale để parse ngày tháng nhưng máy CI dùng en-US còn máy người dùng dùng vi-VN; cùng chuỗi ngày được hiểu thành hai ngày khác nhau."
+        resolve: "Cố định locale độc lập môi trường ngay đầu script (`export LC_ALL=C` / `LC_TIME=C.UTF-8` trong Bash; dùng `[Globalization.CultureInfo]::InvariantCulture` với `[datetime]::ParseExact` trong PowerShell) và chuẩn hóa trao đổi ngày giờ theo chuẩn quốc tế **ISO 8601 (`YYYY-MM-DD`)** thay cho định dạng `DD/MM/YYYY` hay `MM/DD/YYYY`."
+        knowledge: "Các hàm phân tích và hiển thị ngày giờ mặc định phụ thuộc vào thiết lập vùng (locale) của hệ điều hành tại thời điểm chạy, khiến chuỗi như `04/07/2026` bị hiểu thành ngày 7 tháng 4 trên máy `en-US` và ngày 4 tháng 7 trên máy `vi-VN`. Dùng chuẩn ISO 8601 kết hợp `InvariantCulture`/`LC_ALL=C` loại bỏ hoàn toàn sự nhập nhằng này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "PowerShell script dùng Sort-Object trên chuỗi số '2', '10' và kỳ vọng thứ tự số; so sánh chuỗi đặt '10' trước '2' và chọn sai phiên bản mới nhất."
+        resolve: "Ép kiểu giá trị sang kiểu số (`$nums | Sort-Object { [int]$_ }`) hoặc kiểu phiên bản (`$vers | Sort-Object { [version]$_ }` hay `[semver]::Parse($_)` cho SemVer) trước khi sắp xếp và chọn phần tử lớn nhất, thay vì sắp xếp trực tiếp trên mảng chuỗi văn bản."
+        knowledge: "Cmdlet `Sort-Object` mặc định sắp xếp dựa trên phép so sánh của kiểu dữ liệu đầu vào: với kiểu `[string]`, nó so sánh theo thứ tự từ điển (lexicographical) từng ký tự từ trái sang phải (`'1'` nhỏ hơn `'2'`), nên `'10'` luôn đứng trước `'2'`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một script dùng đường dẫn chứa ký tự Unicode trên Windows rồi chuyển file sang Linux; một công cụ normalize tên file khác dạng NFC/NFD nên lệnh tìm kiếm chính xác không thấy file."
+        resolve: "Chuẩn hóa tên tệp về cùng một dạng Unicode **NFC** (trong PowerShell dùng `$name.Normalize([Text.NormalizationForm]::FormC)` hoặc công cụ `convmv` trên Linux) khi đồng bộ dữ liệu đa nền tảng, và khuyến nghị dùng tên tệp ASCII chuẩn không dấu cho các tệp tài nguyên tự động hóa trong CI/CD."
+        knowledge: "Cùng một ký tự có dấu Unicode có thể được mã hóa dưới dạng dựng sẵn (**NFC**) hoặc tổ hợp ký tự gốc cộng dấu rời (**NFD**). Hệ thống tệp Linux lưu tên tệp như chuỗi byte nguyên thủy không tự chuẩn hóa, nên phép so khớp chính xác chuỗi byte sẽ thất bại giữa hai tệp có hai dạng chuẩn hóa Unicode khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phiên bản Shell, Subshell, Source và Cô lập phạm vi"
+    cases:
+      - index: 0
+        situation: "Script Bash được chạy qua sh thay vì bash; cú pháp array và [[ ... ]] không được POSIX sh hỗ trợ nên script lỗi dù chạy trực tiếp bằng Bash thành công."
+        resolve: "Chạy script bằng đúng trình thông dịch `bash` (`bash script.sh` hoặc cấp quyền `+x` rồi chạy `./script.sh` với shebang `#!/usr/bin/env bash`), hoặc nếu môi trường tối giản chỉ có POSIX `sh` (như Alpine/BusyBox) thì chuyển đổi bỏ toàn bộ Bashisms (thay `[[ ... ]]` bằng `[ ... ]`, thay array bằng positional params/tệp) và kiểm tra bằng `shellcheck -s sh`."
+        knowledge: "Trên nhiều bản phân phối Linux, `/bin/sh` là shell POSIX thuần túy (như `dash` hoặc `ash`), không hỗ trợ các mở rộng của Bash như mảng, `[[ ... ]]`, `<<<` hay `source`. Khi gọi tường minh `sh script.sh`, dòng shebang `#!/bin/bash` bị coi là comment bình thường và script chạy dưới bộ phân tích POSIX nên báo lỗi cú pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "PowerShell script sử dụng cú pháp mới của PowerShell 7 nhưng được gọi bởi Windows PowerShell 5.1 từ Task Scheduler; parser dừng trước khi script bắt đầu xử lý."
+        resolve: "Cập nhật cấu hình Task Scheduler / CI runner gọi tường minh binary **`pwsh.exe`** (PowerShell 7+) thay cho `powershell.exe` (Windows PowerShell 5.1), và thêm chỉ thị `#Requires -Version 7.0` ở đầu tệp script để báo thông điệp phiên bản rõ ràng nếu bị gọi nhầm từ PS 5.1."
+        knowledge: "Trên Windows tồn tại song song hai phiên bản: `powershell.exe` (Windows PowerShell 5.1 cũ) và `pwsh.exe` (PowerShell 7+ đa nền tảng). Vì PowerShell kiểm tra cú pháp toàn tệp ở pha phân tích (parse time) trước khi chạy dòng đầu tiên, các cú pháp mới của PS 7 (như `?:`, `&&`, `||`) làm `powershell.exe` 5.1 lỗi ngay tức thì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm dùng biến môi trường để cấu hình proxy nhưng chỉ đặt HTTP_PROXY; một công cụ chỉ đọc http_proxy chữ thường hoặc HTTPS_PROXY nên các request đi theo đường mạng khác nhau giữa môi trường."
+        resolve: "Khai báo đồng bộ đầy đủ cả biến chữ thường và chữ hoa cho từng giao thức (`http_proxy`, `https_proxy`, `no_proxy`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) trong cấu hình môi trường của hệ thống/CI/container, và kiểm tra hành vi định tuyến thực tế của từng công cụ CLI trước khi triển khai."
+        knowledge: "Do không có chuẩn duy nhất bắt buộc hoa/thường cho biến cấu hình proxy trên UNIX/Linux, các thư viện và công cụ khác nhau đọc biến khác nhau (một số đọc `http_proxy` chữ thường, số khác ưu tiên `HTTP_PROXY` hoặc tách riêng `HTTPS_PROXY` cho lưu lượng TLS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Script Bash thay đổi PATH trong subshell để chạy một công cụ cục bộ; lệnh sau pipeline ở shell cha không thấy PATH mới và không tìm được executable."
+        resolve: "Cập nhật và `export PATH=...` trực tiếp tại shell cha trước khi thực thi các lệnh cần dùng, hoặc đóng gói câu lệnh cần `PATH` riêng vào một hàm/tiến trình tự thiết lập môi trường của riêng nó mà không kỳ vọng thay đổi từ subshell `( ... )` hay pipeline truyền ngược ra ngoài."
+        knowledge: "Biến môi trường và `PATH` trong hệ điều hành chỉ kế thừa một chiều từ tiến trình cha xuống tiến trình con/subshell. Bất kỳ thay đổi `PATH` nào thực hiện bên trong subshell `( ... )`, command substitution `$(...)` hay một nhánh pipeline đều bị hủy bỏ khi subshell đó kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "PowerShell dùng Set-Location trong script dot-sourced; current directory của session tương tác thay đổi ngoài ý muốn sau khi script hoàn tất."
+        resolve: "Chạy script độc lập bằng toán tử gọi `& .\\script.ps1` thay vì dot-source (`. .\\script.ps1`); nếu buộc phải dot-source hoặc viết hàm chia sẻ có chuyển thư mục, bọc thao tác bằng `try { Push-Location -LiteralPath $dir; ... } finally { Pop-Location }` để luôn khôi phục thư mục làm việc ban đầu cho session."
+        knowledge: "Toán tử dot-source (`. `) thực thi toàn bộ mã lệnh của script ngay trong phạm vi (scope) của session gọi thay vì tạo scope riêng. Vì vậy mọi lệnh thay đổi trạng thái phiên như `Set-Location`, gán biến hay sửa alias đều giữ nguyên hiệu lực trên phiên tương tác sau khi script kết thúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một script Bash được source thay vì execute; lệnh exit trong file kết thúc luôn shell tương tác của người dùng thay vì chỉ dừng script con."
+        resolve: "Chạy script như một tiến trình độc lập (`chmod +x script.sh && ./script.sh` hoặc `bash script.sh`) thay vì `source`; đối với tệp hàm thư viện được thiết kế để `source`, dùng **`return`** thay cho `exit` (hoặc kiểm tra `[[ \"${BASH_SOURCE[0]}\" != \"${0}\" ]] && return 1 || exit 1` để an toàn với cả hai cách gọi)."
+        knowledge: "Lệnh `source` (hoặc `.`) nạp và thực thi nội dung tệp trực tiếp bên trong tiến trình shell hiện tại mà không tạo tiến trình con. Khi gặp câu lệnh `exit`, chính shell tương tác của người dùng thực hiện thoát và đóng luôn phiên làm việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Script PowerShell được dot-source để dùng function nhưng cũng thay đổi global preference variables và location; các thay đổi rò ra session gọi script và ảnh hưởng lệnh tiếp theo."
+        resolve: "Chuyển đổi tập hàm tái sử dụng thành **PowerShell Module (`.psm1` kèm `.psd1`)** nạp bằng `Import-Module` để các biến nội bộ và hàm phụ được cô lập trong module scope (chỉ export hàm cần thiết qua `Export-ModuleMember`), đồng thời tránh sửa các preference variable toàn cục (`$ErrorActionPreference`) hay thư mục hiện hành ở cấp module."
+        knowledge: "Dot-sourcing làm toàn bộ biến cục bộ, cấu hình preference variables (`$ErrorActionPreference`, `$VerbosePreference`) và thay đổi vị trí thư mục rò rỉ trực tiếp vào session hiện tại. Mô hình PowerShell Module cung cấp phạm vi đóng gói độc lập giúp bảo toàn trạng thái sạch sẽ cho phiên làm việc gọi hàm."
+        answer: ""
+        readmeRelated:
+          anchorList: []

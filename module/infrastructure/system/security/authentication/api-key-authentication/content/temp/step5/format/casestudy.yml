@@ -1,0 +1,492 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Giới hạn của API Key với Client công khai và xác thực người dùng"
+    cases:
+      - index: 0
+        situation: "Một API key được cấp cho ứng dụng đối tác nhưng nhóm dùng nó như bằng chứng người dùng cuối đã đăng nhập; đối tác có thể gọi API thay mặt nhiều người mà hệ thống không xác định được danh tính và quyền riêng của từng người."
+        resolve: "Tách bạch hai lớp: giữ API key ở vai trò nhận diện và giới hạn hạn mức của ứng dụng đối tác, đồng thời yêu cầu giao thức ủy quyền người dùng (như OAuth 2.0 / OpenID Connect) để cấp access token gắn với danh tính và phạm vi quyền riêng của từng người dùng cuối. Chỉ dùng API key đơn thuần cho tác vụ server-to-server không gắn ngữ cảnh người dùng."
+        knowledge: "API key là định danh cấp ứng dụng/client (project/service identity), không phải bằng chứng xác thực danh tính hay sự đồng thuận của từng cá nhân người dùng cuối. Nếu đồng nhất API key với phiên đăng nhập người dùng, hệ thống không thể kiểm soát quyền hạn mức bản ghi (object-level authorization) hay truy vết trách nhiệm theo từng user."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một mobile app nhúng API key dùng chung trong binary để gọi backend; người dùng có thể trích xuất khóa từ gói cài đặt và dùng lại ngoài ứng dụng, khiến khóa không còn là bí mật của server."
+        resolve: "Không dựa vào API key nhúng trong ứng dụng di động làm cơ chế bảo mật bí mật; chuyển các thao tác nhạy cảm sang luồng xác thực người dùng (OAuth 2.0 PKCE) và đẩy các API key bí mật gọi dịch vụ thứ ba về phía backend proxy do mình kiểm soát. Nếu cần nhận diện ứng dụng di động trên các endpoint công khai, kết hợp cơ chế app attestation (Play Integrity/App Attest) và rate limit theo user/thiết bị."
+        knowledge: "Mọi ứng dụng phân phối tới thiết bị người dùng cuối (mobile app, desktop client) đều là public client vì kẻ tấn công có toàn quyền dịch ngược gói cài đặt, kiểm tra bộ nhớ hoặc chặn lưu lượng. Bất kỳ chuỗi tĩnh nào nhúng trong binary chỉ có thể xem là định danh công khai để thống kê/quota sơ bộ chứ không có giá trị bảo mật như secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Frontend JavaScript gọi API bằng key đặt trong biến môi trường lúc build; giá trị được bundle vào file tĩnh tải xuống trình duyệt và bất kỳ người dùng nào cũng có thể xem."
+        resolve: "Loại bỏ hoàn toàn API key bí mật khỏi mã nguồn và biến môi trường build của frontend; thay bằng một Backend-for-Frontend (BFF) hoặc API proxy trên server để giữ key an toàn và xác thực người dùng qua cookie HttpOnly/OAuth session trước khi chuyển tiếp yêu cầu. Trường hợp dùng public key bắt buộc phía trình duyệt (như key dịch vụ bản đồ), phải khóa chặt HTTP Referrer/Origin restriction và đặt hạn mức chi phí."
+        knowledge: "Biến môi trường lúc build của SPA/frontend (như VITE_*, REACT_APP_*) được nhúng trực tiếp thành chuỗi văn bản thuần vào bundle JavaScript tải về trình duyệt. Do người dùng có thể mở DevTools hoặc đọc mã nguồn tĩnh, mọi khóa đặt ở tầng trình duyệt đều bị coi là công khai ngay từ lúc phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Sinh khóa mật mã, Entropy và lưu trữ bảo mật API Key"
+    cases:
+      - index: 0
+        situation: "Nhóm tạo API key bằng chuỗi ngắn hoặc tuần tự thay vì giá trị ngẫu nhiên mật mã đủ dài; kẻ tấn công có thể dò đoán khóa hợp lệ vì entropy không đủ cao."
+        resolve: "Sinh lại toàn bộ API key bằng bộ tạo số ngẫu nhiên đạt chuẩn mật mã (CSPRNG) với độ dài tối thiểu 128 bit đến 256 bit entropy (ví dụ 32 byte ngẫu nhiên mã hóa Base64URL/Hex), kết hợp tiền tố định danh không bí mật để tra cứu nhanh. Lên kế hoạch rotate và thu hồi dần các khóa ngắn hoặc tuần tự hiện hữu."
+        knowledge: "Độ an toàn của API key phụ thuộc vào không gian tìm kiếm (entropy); chuỗi ngắn hoặc sinh tuần tự (như UUIDv1, timestamp, auto-increment) làm giảm mạnh số lượng khả năng cần thử, khiến kẻ tấn công dễ dàng thực hiện brute-force hoặc đoán được khóa kế tiếp qua mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ tạo khóa bằng pseudo-random generator không phù hợp cho bí mật; khi seed có thể dự đoán, các khóa phát hành trong cùng khoảng thời gian có nguy cơ suy đoán được."
+        resolve: "Thay thế hàm sinh ngẫu nhiên thông thường (như Math.random(), random.Random, java.util.Random) bằng API ngẫu nhiên mật mã do hệ điều hành cung cấp (như crypto.randomBytes, secrets.token_urlsafe, java.security.SecureRandom). Rà soát và tái cấp phát toàn bộ các khóa đã sinh ra bằng PRNG cũ trong khoảng thời gian bị ảnh hưởng."
+        knowledge: "Các bộ sinh số giả ngẫu nhiên phi mật mã (non-cryptographic PRNG) tối ưu cho tốc độ mô phỏng và sử dụng trạng thái nội bộ nhỏ hoặc seed theo đồng hồ hệ thống. Nếu kẻ tấn công quan sát được một số đầu ra hoặc ước lượng thời điểm phát hành khóa, họ có thể khôi phục seed và dự đoán toàn bộ các API key khác được tạo cùng thời điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API key chỉ được hiển thị một lần lúc tạo nhưng backend lưu plaintext để có thể gửi lại khi người dùng quên; database dump vì thế chứa trực tiếp credential đang hoạt động."
+        resolve: "Áp dụng mô hình show-once thực thụ: chỉ trả về khóa gốc một lần duy nhất ngay tại thời điểm cấp phát và chỉ lưu giá trị băm mật mã (hash/HMAC digest) vào cơ sở dữ liệu; khi người dùng quên khóa, cung cấp chức năng tạo mới hoặc rotate thay vì khôi phục khóa cũ. Tiến hành xoay vòng toàn bộ khóa đang lưu plaintext sau khi nâng cấp schema."
+        knowledge: "Lưu trữ API key ở dạng plaintext khiến mọi bản sao lưu, bản dump cơ sở dữ liệu hoặc lỗ hổng SQL injection/đọc trộm bảng đều dẫn tới lộ trực tiếp toàn bộ credential đang hoạt động. Vì API key không cần giải mã ngược để hiển thị lại, lưu bản băm một chiều là yêu cầu chuẩn để bảo vệ ở trạng thái nghỉ (at-rest)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm lưu API key có entropy thấp bằng hash nhanh không có secret; sau khi database bị lộ, attacker có thể thử dò offline các giá trị ứng viên với chi phí thấp."
+        resolve: "Nâng cấp ngay nguồn sinh khóa lên chuẩn mật mã có entropy cao (>= 128-256 bit) và sử dụng HMAC-SHA256 với secret pepper quản lý tách biệt trong KMS/Secrets Manager (hoặc dùng hàm dẫn xuất khóa chậm như Argon2id/scrypt nếu bắt buộc phải dùng secret ngắn). Nếu xảy ra lộ database, buộc phải thu hồi và phát hành lại toàn bộ khóa có entropy thấp."
+        knowledge: "Hàm băm nhanh thuần túy (SHA-256/SHA-512 không salt hay secret) cho phép GPU thử hàng tỷ ứng viên mỗi giây khi tấn công offline trên bản dump DB. Do đó hash nhanh chỉ an toàn khi đầu vào có entropy đủ lớn để không thể brute-force hoặc được bảo vệ thêm bằng secret key (HMAC) nằm ngoài cơ sở dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API key có entropy cao được lưu bằng SHA-256 hoặc HMAC digest kèm key ID/prefix để tra cứu; nhóm cần bảo đảm quy trình xác minh so sánh an toàn và secret HMAC được quản lý riêng."
+        resolve: "Tách cấu trúc khóa thành phần tra cứu công khai (prefix/key_id) và phần bí mật ngẫu nhiên cao; dùng key_id truy vấn bản ghi tương ứng trong DB/cache, tính HMAC-SHA256 trên phần bí mật rồi so sánh bằng hàm constant-time (như crypto.timingSafeEqual hoặc MessageDigest.isEqual). Lưu secret HMAC trong KMS/vault tách biệt hoàn toàn khỏi database và hỗ trợ nhiều phiên bản secret để xoay vòng không gián đoạn."
+        knowledge: "Tra cứu bằng key_id trước giúp giảm truy vấn toàn bảng và tránh lộ thông tin qua tốc độ tra cứu index, trong khi so sánh constant-time ngăn tấn công kênh kề theo thời gian (timing attack) đối với digest. Quản lý secret HMAC ngoài DB bảo đảm ngay cả khi kẻ tấn công có bản dump DB cũng không tự tính được digest để thử khớp ngoại tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân tách môi trường, định danh chủ sở hữu và cấp phát API Key"
+    cases:
+      - index: 0
+        situation: "Một tổ chức dùng cùng API key cho staging và production để giảm công sức quản lý; khóa bị lộ trong môi trường thử nghiệm có thể truy cập dữ liệu production."
+        resolve: "Phân tách hoàn toàn kho lưu trữ, quy trình cấp phát và không gian khóa giữa các môi trường (dev, staging, production), gắn tiền tố môi trường tường minh (ví dụ sk_test_ vs sk_live_) và kiểm tra chữ ký môi trường ngay tại gateway. Không đồng bộ hay chia sẻ credential từ production sang bất kỳ môi trường thử nghiệm nào."
+        knowledge: "Môi trường staging và dev thường có hàng rào kiểm soát lỏng lẻo hơn, nhiều người truy cập hơn và bật log gỡ lỗi chi tiết hơn production. Dùng chung API key xóa bỏ ranh giới cách ly giữa các môi trường, khiến sự cố rò rỉ ở tầng thử nghiệm leo thang trực tiếp thành xâm nhập dữ liệu production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Khóa API của nhiều đối tác được dùng chung một credential; khi một đối tác rời hệ thống, nhóm không thể thu hồi riêng mà không làm gián đoạn các đối tác còn lại."
+        resolve: "Áp dụng nguyên tắc mỗi đối tác/ứng dụng tích hợp được cấp một hoặc nhiều API key định danh riêng biệt gắn với partner_id độc lập, tuyệt đối không chia sẻ credential dùng chung giữa các bên ngoài khác nhau. Để chuyển đổi từ khóa dùng chung hiện tại, phát hành khóa riêng cho từng đối tác trước và đặt hạn ngắt khóa cũ."
+        knowledge: "Định danh riêng rẽ (per-client credential) là điều kiện tiên quyết để thực hiện thu hồi chọn lọc (selective revocation), kiểm toán truy cập chính xác theo từng đối tác và áp dụng quota/SLA độc lập. Chia sẻ một khóa chung khiến hệ thống mất khả năng cô lập sự cố khi chỉ một bên bị lộ khóa hoặc chấm dứt hợp đồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API key không có owner hoặc metadata về ứng dụng sử dụng; khi phát hiện khóa lạ, đội bảo mật không xác định được người chịu trách nhiệm và phạm vi ảnh hưởng."
+        resolve: "Bắt buộc lưu kèm metadata đầy đủ khi tạo bất kỳ API key nào: owner_id, nhóm vận hành/liên hệ khẩn cấp, tên ứng dụng, mục đích sử dụng, môi trường, ngày tạo, ngày hết hạn và danh sách scope được cấp. Triển khai rà soát định kỳ để đánh dấu và vô hiệu hóa các khóa không có chủ sở hữu rõ ràng (orphan keys)."
+        knowledge: "Không có metadata chủ sở hữu biến vòng đời quản lý khóa thành điểm mù vận hành: đội bảo mật không thể liên hệ xác minh hành vi bất thường, đánh giá mức độ ảnh hưởng khi khóa rò rỉ hay lên kế hoạch xoay vòng an toàn. Quản trị danh tính máy (non-human identity governance) đòi hỏi mọi credential đều phải gắn trách nhiệm với một chủ thể cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quy trình cấp phát API key không xác minh danh tính hoặc quyền của người yêu cầu; người dùng có quyền thấp có thể tự tạo key với phạm vi truy cập rộng."
+        resolve: "Bảo vệ endpoint cấp phát API key bằng xác thực người dùng mạnh và kiểm tra phân quyền chặt chẽ phía server: người yêu cầu chỉ được phép tạo khóa trong phạm vi quyền (scope) và tài nguyên mà chính họ đang sở hữu, đồng thời yêu cầu phê duyệt quản trị viên hoặc xác thực bước hai (MFA) cho các khóa có scope nhạy cảm. Ghi audit log mọi sự kiện tạo khóa."
+        knowledge: "Lỗ hổng trong luồng cấp phát credential cho phép leo thang đặc quyền gián tiếp (privilege escalation): thay vì khai thác trực tiếp endpoint nghiệp vụ, kẻ tấn công dùng quyền thấp tự đúc ra một API key mang đặc quyền cao hơn để sử dụng lâu dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát Scope, Principal và phân quyền tại API/Gateway"
+    cases:
+      - index: 0
+        situation: "API key được cấp với quyền mặc định admin để tránh lỗi thiếu quyền khi tích hợp; một credential dành cho đọc dữ liệu lại có thể thực hiện thao tác thay đổi hoặc xóa."
+        resolve: "Áp dụng mặc định quyền tối thiểu (least privilege / deny-by-default): khi cấp phát API key phải bắt buộc chọn cụ thể từng scope nhỏ nhất cần cho tác vụ (ví dụ chỉ read:reports), không có lựa chọn mặc định admin hoặc wildcard *. Tiến hành kiểm toán các khóa hiện có để hạ scope các khóa tích hợp chỉ dùng đọc nhưng đang giữ quyền ghi/xóa."
+        knowledge: "Cấp thừa đặc quyền ngay từ lúc tạo khóa làm khuếch đại thiệt hại khi credential bị lộ hoặc bị lạm dụng. Nếu một khóa đọc bị rò rỉ mà lại mang quyền admin, kẻ tấn công có thể sửa đổi hoặc phá hủy toàn bộ dữ liệu hệ thống thay vì chỉ giới hạn ở phạm vi đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Gateway chỉ kiểm tra API key hợp lệ mà không ánh xạ key sang client principal và scope; mọi khách hàng hợp lệ đều có thể gọi cùng toàn bộ endpoint."
+        resolve: "Cấu hình gateway hoặc tầng xác thực chuyển đổi API key hợp lệ thành một security context chuẩn (chứa client_id, tenant_id, danh sách scopes đã xác minh) rồi truyền thông tin đã xác thực an toàn tới backend và thực thi kiểm tra authorization theo từng route/action. Tách biệt rạch ròi bước Authentication (key hợp lệ) và Authorization (key được phép làm gì)."
+        knowledge: "Chỉ kiểm tra xem khóa có tồn tại trong hệ thống hay không mới giải quyết được bước nhận diện hợp lệ (authentication), hoàn toàn chưa thực hiện phân quyền (authorization). Khi mọi khóa hợp lệ có quyền ngang nhau, bất kỳ đối tác cấp thấp nào cũng có thể gọi các API dành riêng cho đối tác khác hoặc API nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng kiểm tra scope ở controller nhưng quên kiểm tra trong một endpoint export dữ liệu; API key chỉ có quyền đọc thông thường vẫn tải được dữ liệu nhạy cảm."
+        resolve: "Áp dụng cơ chế kiểm tra scope tập trung theo chính sách deny-by-default (như annotation/middleware bắt buộc khai báo scope trên mọi route và từ chối nếu thiếu cấu hình) kết hợp kiểm tra quyền ngay tại tầng service/domain của chức năng export. Bổ sung kiểm thử tích hợp tự động cho từng endpoint xác nhận HTTP 403 khi gọi bằng khóa thiếu scope tương ứng."
+        knowledge: "Kiểm tra phân quyền thủ công rải rác ở từng controller rất dễ bị bỏ sót khi thêm endpoint mới như chức năng export/báo cáo hàng loạt. Nguyên tắc bảo mật thiết kế an toàn đòi hỏi mọi điểm truy cập tài nguyên nhạy cảm đều phải nằm dưới lớp thực thi chính sách thống nhất và kiểm tra lại ở tầng dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API key được dùng để nhận diện ứng dụng nhưng backend suy ra user_id từ một header do client tự gửi; client có thể thay user ID và truy cập dữ liệu người khác nếu không có bước ủy quyền độc lập."
+        resolve: "Không bao giờ tin tưởng header user_id thô do client gửi kèm API key trừ khi có chữ ký xác thực người dùng độc lập (như JWT đã xác minh chữ ký từ IdP) hoặc mối quan hệ ủy thác được kiểm chứng chặt (service-to-service trust kèm kiểm tra ứng dụng đó có quyền mạo danh đúng user thuộc tenant đó hay không). Trong kịch bản gọi thay mặt user, chuyển sang OAuth 2.0 access token chứa claim sub."
+        knowledge: "Header HTTP thông thường do client tự điền là dữ liệu không tin cậy và dễ bị giả mạo (IDOR qua header spoofing). API key chỉ chứng minh danh tính của ứng dụng đang gọi, không chứng minh ứng dụng đó đang đại diện hợp pháp cho một user_id tùy ý trừ khi có cơ chế ủy quyền và xác minh danh tính người dùng đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API key có scope read:orders được dùng ở endpoint quản trị chấp nhận mọi scope bắt đầu bằng chuỗi read; kiểm tra prefix làm quyền đọc thông thường bị hiểu nhầm thành quyền đọc quản trị."
+        resolve: "Thay thế phép so khớp chuỗi tiền tố lỏng lẻo (startsWith) bằng kiểm tra khớp chính xác toàn bộ tên scope (exact match) trong tập hợp scope đã chuẩn hóa, phân tách rõ không gian tên theo miền tài nguyên và vai trò (như orders:read vs admin:orders:read). Viết unit test bao phủ các trường hợp tên scope gần giống nhau để chặn lỗi phân tích chuỗi."
+        knowledge: "So khớp scope theo tiền tố hoặc substring biến cấu trúc phân quyền chi tiết thành lỗ hổng leo thang đặc quyền (scope confusion). Các bộ phân tích quyền phải xem mỗi scope là một token rời rạc có định danh đầy đủ, chỉ hỗ trợ wildcard có cấu trúc rõ ràng ở phía định nghĩa chính sách chứ không so khớp chuỗi tự do."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm thay đổi tên scope nhưng gateway cache policy cũ; một số node tiếp tục chấp nhận quyền đã bị thu hẹp cho tới khi cache hết hạn."
+        resolve: "Triển khai cơ chế vô hiệu hóa cache chủ động (cache invalidation qua pub/sub event hoặc webhook quản trị) mỗi khi cập nhật scope của API key, kết hợp giảm TTL cache xuống mức ngắn phù hợp hoặc gắn số phiên bản policy (policy_version) vào metadata tra cứu. Khi đổi tên scope trên toàn hệ thống, hỗ trợ giai đoạn chuyển tiếp có kiểm soát và đồng bộ cấu hình gateway trước khi áp dụng tên mới."
+        knowledge: "Cache dữ liệu xác thực/phân quyền giúp giảm tải cho database nhưng tạo ra khoảng trễ đồng bộ (eventual consistency window). Trong khoảng thời gian cache chưa hết hạn hoặc các node cập nhật không đồng đều, người giữ khóa vẫn giữ lại đặc quyền cũ dù bản ghi gốc đã bị thu hẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quota, Rate Limiting và cô lập Cache theo API Key"
+    cases:
+      - index: 0
+        situation: "API key chỉ được giới hạn theo quota tổng ngày; một client bị lộ khóa có thể gửi burst hàng nghìn request trong vài giây và làm cạn tài nguyên trước khi chạm quota ngày."
+        resolve: "Kết hợp đa tầng giới hạn tốc độ theo từng API key: áp dụng rate limit ngắn hạn (theo giây/phút bằng thuật toán Token Bucket hoặc Sliding Window) để chặn burst đột biến song song với quota dài hạn (ngày/tháng). Bổ sung thêm ngưỡng concurrency limit và cảnh báo bất thường khi lưu lượng tăng vọt đột ngột."
+        knowledge: "Quota tổng theo ngày chỉ bảo vệ khỏi lạm dụng tích lũy dài hạn hoặc kiểm soát thanh toán, không bảo vệ hạ tầng khỏi các đợt tấn công burst tốc độ cao làm nghẽn CPU, connection pool hoặc băng thông chỉ trong vài giây. Bảo vệ tính sẵn sàng (availability) luôn đòi hỏi rate limit ở cửa sổ thời gian ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Rate limit áp dụng theo IP thay vì theo key; nhiều client hợp lệ dùng chung NAT bị giới hạn cùng nhau, trong khi attacker phân tán request qua nhiều IP để né hạn mức."
+        resolve: "Chuyển khóa định danh chính của bộ đếm rate limit sang client_id/key_id sau bước xác thực API key, đồng thời giữ lại một ngưỡng rate limit theo IP riêng ở mức cao hơn tại lớp biên để chống tấn công brute-force khóa chưa xác thực. Cách làm này vừa bảo vệ người dùng hợp lệ sau NAT công ty vừa ngăn attacker dùng proxy xoay vòng IP để vượt hạn mức."
+        knowledge: "Địa chỉ IP không đại diện duy nhất cho một client API: nhiều người dùng hoặc dịch vụ hợp lệ có thể chia sẻ cùng một IP NAT ra ngoài, trong khi kẻ tấn công dễ dàng xoay vòng hàng nghìn địa chỉ IP từ botnet hoặc cloud proxy. Định danh rate limit theo API key gắn hạn mức đúng với chủ thể tiêu thụ tài nguyên đã xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Quota được lưu trong memory của từng gateway replica; client phân phối request qua nhiều node và vượt quota toàn cục vì mỗi node đếm riêng."
+        resolve: "Di chuyển bộ đếm rate limit và quota sang kho lưu trữ trạng thái phân tán dùng chung tốc độ cao (như Redis Cluster với script Lua atomic hoặc thuật toán Sliding Window/Token Bucket tập trung) để mọi gateway replica cập nhật trên cùng một hạn mức toàn cục. Thiết kế chế độ fallback hợp lý (như local cap tạm thời) nếu kết nối tới Redis bị gián đoạn."
+        knowledge: "Khi hệ thống mở rộng theo chiều ngang với nhiều gateway replica phía sau load balancer, trạng thái bộ nhớ cục bộ (in-memory) khiến tổng hạn mức thực tế bị nhân lên theo số lượng node. Muốn thực thi quota chính xác trên kiến trúc phân tán, bộ đếm phải được đồng bộ tập trung bằng thao tác nguyên tử (atomic)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API key có quota theo request count nhưng endpoint tạo báo cáo nặng và endpoint health nhẹ được tính như nhau; một client có thể tiêu tốn tài nguyên lớn trong quota nhỏ."
+        resolve: "Áp dụng hệ thống quota có trọng số chi phí (weighted/cost-based rate limiting), gán điểm chi phí cao cho các endpoint tốn CPU/I/O như tạo báo cáo, xuất dữ liệu hoặc tìm kiếm phức tạp và tách riêng hạn mức cho các nhóm endpoint nặng. Đồng thời loại bỏ endpoint health check nội bộ khỏi quota nghiệp vụ hoặc giới hạn riêng."
+        knowledge: "Đếm số lượng request đồng nhất giả định sai lầm rằng mọi API call tiêu tốn tài nguyên như nhau. Kẻ tấn công hoặc client cấu hình lỗi có thể dồn toàn bộ quota vào các endpoint đắt đỏ nhất để gây từ chối dịch vụ ứng dụng (application-layer DoS) dù tổng số request vẫn nằm trong ngưỡng cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Gateway cache response chỉ theo URL mà không đưa client identity hoặc scope vào cache key; dữ liệu của một client có thể được trả cho client khác có API key hợp lệ nhưng quyền khác."
+        resolve: "Đưa đầy đủ các yếu tố ngữ cảnh phân quyền (client_id/tenant_id và tập scope hoặc role liên quan) vào khóa định danh cache (cache key) cho mọi response riêng tư, hoặc đánh dấu Cache-Control: private/no-store cho dữ liệu nhạy cảm theo client và chỉ bật cache công khai cho tài nguyên thực sự dùng chung. Kiểm tra kỹ cấu hình CDN/reverse proxy để tránh cache nhầm header xác thực."
+        knowledge: "Lỗi cache poisoning/cross-tenant data leak xảy ra khi tầng cache coi hai yêu cầu có cùng URL nhưng thuộc về hai client/quyền hạn khác nhau là giống hệt nhau. Bất kỳ dữ liệu nào phụ thuộc vào danh tính người gọi hoặc phạm vi quyền của API key đều phải được cô lập trong khóa cache hoặc không được cache dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo vệ khi truyền tải, Logging và lưu trữ phía Client"
+    cases:
+      - index: 0
+        situation: "API key được truyền trong query string để dễ tích hợp với công cụ cũ; URL xuất hiện trong access log, browser history, proxy log và hệ thống analytics."
+        resolve: "Ngừng hỗ trợ truyền API key qua query string (URL parameter) và chuyển sang truyền qua HTTP header chuẩn (như Authorization: Bearer hoặc X-API-Key). Đối với các công cụ cũ cần thời gian nâng cấp, đặt thời hạn ngừng hỗ trợ (deprecation deadline), lọc che tham số nhạy cảm khỏi URL trước khi ghi log/analytics và ưu tiên xoay vòng khóa sau khi chuyển đổi."
+        knowledge: "URL và query string được mặc định xem là thông tin định tuyến công khai nên bị lưu vết tự động ở khắp mọi nơi: access log của web server, proxy trung gian, lịch sử trình duyệt, HTTP Referer header và các nền tảng giám sát/analytics bên thứ ba. Truyền secret trong URL gần như chắc chắn dẫn đến rò rỉ thụ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Client gửi API key trong header qua HTTP không mã hóa trong mạng nội bộ; người có khả năng quan sát traffic có thể lấy credential và phát lại request."
+        resolve: "Bắt buộc sử dụng HTTPS/TLS (tối thiểu TLS 1.2/1.3) cho toàn bộ kênh truyền API key kể cả trong mạng nội bộ (zero-trust networking / mTLS giữa các service), đồng thời tắt HTTP thuần hoặc từ chối xử lý credential nếu request đến qua kết nối không mã hóa thay vì tự động redirect kèm header cũ. Bổ sung HSTS ở lớp biên công khai."
+        knowledge: "API key là một bearer token: bất kỳ ai thu được giá trị khóa trên đường truyền đều có thể giả mạo client thực hiện lại yêu cầu. Việc cho rằng mạng nội bộ hoàn toàn an toàn bỏ qua nguy cơ nghe lén nội bộ, compromise một node cùng VLAN hoặc các cấu hình định tuyến sai lệch làm lộ credential dạng rõ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API key được đặt trong header Authorization nhưng reverse proxy ghi toàn bộ request headers vào access log; khóa bị lộ dù ứng dụng không log nó."
+        resolve: "Cấu hình lại định dạng log của reverse proxy/load balancer để loại trừ hoàn toàn hoặc che (mask/redact) giá trị của các header chứa thông tin xác thực (Authorization, X-API-Key, Cookie) trước khi xuất ra đĩa hoặc gửi về hệ thống log tập trung. Kiểm tra lại tệp log hiện tại để xóa/thu hồi các khóa đã trót bị ghi lại."
+        knowledge: "An toàn truyền tải không chỉ nằm trong mã nguồn ứng dụng mà bao gồm cả hạ tầng đi qua trên đường dẫn request. Reverse proxy, API gateway hay sidecar proxy thường bật ghi log debug toàn bộ header khi xử lý sự cố và vô tình trở thành nguồn rò rỉ secret ra hệ thống lưu trữ log ít được bảo vệ hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một middleware che header X-API-Key trong application log nhưng gateway ghi lại header Authorization ở tầng trước; credential vẫn xuất hiện trong log tập trung."
+        resolve: "Thống nhất chuẩn hóa danh sách các header nhạy cảm cần che giấu (redaction policy) trên toàn bộ các tầng từ edge proxy, API gateway, service mesh đến application logging middleware, kết hợp cơ chế quét regex/secret-pattern tự động trên pipeline thu thập log trước khi lưu vào SIEM/Log store. Thu hồi các khóa từng lọt vào log tập trung."
+        knowledge: "Bảo vệ log cục bộ tại một tầng không ngăn được rò rỉ nếu tầng trước đó hỗ trợ bí danh header khác (ví dụ cả X-API-Key và Authorization) hoặc ghi log trước khi lọc. Bảo mật log đòi hỏi chính sách che thông tin nhất quán xuyên suốt toàn bộ chuỗi đường đi dữ liệu (end-to-end log sanitization)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trang tài liệu API cho phép thử request và lưu key trong localStorage của trình duyệt dùng chung; script độc hại cùng origin hoặc người dùng sau có thể lấy lại khóa."
+        resolve: "Không lưu API key dài hạn vào localStorage hay sessionStorage trên trang tài liệu API; chỉ giữ khóa tạm thời trong bộ nhớ RAM (JavaScript variable) trong suốt phiên thao tác và tự xóa khi đóng tab, hoặc dùng sandbox token ngắn hạn chỉ cấp cho môi trường thử nghiệm không chứa dữ liệu thật. Khuyến khích dùng OAuth session phía server với HttpOnly cookie nếu cần tích hợp tài khoản."
+        knowledge: "Dữ liệu trong localStorage tồn tại dai dẳng qua các phiên trình duyệt (gây lộ cho người dùng tiếp theo trên máy dùng chung) và có thể bị đọc trực tiếp bởi bất kỳ mã JavaScript nào chạy trên cùng origin (bao gồm script bên thứ ba hoặc lỗ hổng XSS). Trình duyệt không phải là nơi lưu trữ an toàn cho bí mật dài hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phát hiện rò rỉ Secret (Git/CI/Log) và xử lý khóa bị lộ"
+    cases:
+      - index: 0
+        situation: "API key được lưu trong file cấu hình nằm trong repository; nhóm xóa key ở commit mới nhưng credential vẫn còn trong lịch sử Git và các fork."
+        resolve: "Xem khóa đó đã bị lộ hoàn toàn: ngay lập tức thu hồi (revoke) và phát hành khóa mới từ hệ thống Secrets Manager/biến môi trường runtime, đồng thời dọn lịch sử Git bằng công cụ chuyên dụng (như git-filter-repo) nếu repository nội bộ, kèm thiết lập pre-commit hook/secret scanning để chặn tái diễn. Không bao giờ coi việc tạo commit xóa dòng là đã khắc phục xong."
+        knowledge: "Hệ thống quản lý phiên bản như Git lưu toàn bộ lịch sử thay đổi; một commit mới chỉ che giấu khóa ở nhánh hiện tại còn dữ liệu gốc vẫn truy cập được ở các commit cũ, reflog, bản clone cục bộ hoặc fork bên ngoài. Vì vậy cách xử lý duy nhất bảo đảm an toàn sau khi commit secret là vô hiệu hóa chính credential đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Pipeline CI in toàn bộ environment khi job thất bại; biến API key xuất hiện trong log build và người có quyền đọc pipeline có thể sử dụng."
+        resolve: "Tắt ngay các lệnh debug in toàn bộ biến môi trường (env, printenv, set -x) trong script CI/CD, đánh dấu các biến API key ở chế độ masked/secret trong cấu hình CI để hệ thống tự động thay thế giá trị khi xuất log, và thu hồi khóa vừa xuất hiện trong log build. Chỉ cấp secret cho đúng step cần dùng với quyền đọc log hạn chế."
+        knowledge: "Log của hệ thống CI/CD thường được chia sẻ rộng rãi hơn quyền truy cập vào kho secret nhằm phục vụ kiểm tra lỗi biên dịch/triển khai. Khi câu lệnh debug hoặc stack trace vô tình đổ biến môi trường ra stdout/stderr, secret được lưu trữ vĩnh viễn dưới dạng văn bản thuần trong build artifacts và lịch sử job."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Secret scanning phát hiện API key trong pull request nhưng quy trình chỉ xóa dòng code; khóa cũ vẫn hoạt động và chưa được rotate hoặc revoke."
+        resolve: "Cập nhật quy trình ứng phó cảnh báo secret scanning thành quy trình bắt buộc gồm: (1) tạm vô hiệu hóa hoặc rotate/revoke ngay khóa vừa xuất hiện trong PR (dù PR chưa merge), (2) rà soát audit log sử dụng khóa đó trong khoảng thời gian lộ để phát hiện truy cập trái phép, và (3) đưa cấu hình lấy secret từ vault vào thay thế trước khi cho phép merge."
+        knowledge: "Ngay khi pull request được đẩy lên remote repository (đặc biệt trên nền tảng công cộng hoặc hệ thống có webhook/fork), các bot quét tự động có thể thu thập khóa chỉ trong vài giây. Chỉ xóa khóa khỏi mã nguồn PR chỉ giải quyết phần nhìn thấy trên nhánh code chứ không vô hiệu hóa credential đang sống trên máy chủ API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API key bị lộ nhưng đội chỉ xóa khỏi log và không vô hiệu hóa credential; attacker tiếp tục gọi API bằng khóa đã sao chép."
+        resolve: "Thực hiện ngay quy trình thu hồi khẩn cấp (emergency revoke) đối với khóa bị lộ, phát hành khóa thay thế qua kênh an toàn cho client hợp lệ và phân tích dấu vết truy cập (access log/audit log) bằng key_id để đánh giá dữ liệu nào đã bị truy xuất kể từ thời điểm rò rỉ. Chỉ xóa log sau khi đã đảm bảo bằng chứng điều tra được lưu trữ an toàn ở nơi hạn chế quyền."
+        knowledge: "Xóa hoặc ẩn secret khỏi tệp log chỉ ngăn người mới đọc lại bản log về sau, hoàn toàn không thu hồi bản sao mà kẻ tấn công đã trích xuất trước đó. Với cơ chế bearer credential như API key, vòng đời rủi ro chỉ chấm dứt khi chính khóa đó bị vô hiệu hóa tại tầng xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Xoay vòng (Rotation), hết hạn và thu hồi (Revocation) API Key"
+    cases:
+      - index: 0
+        situation: "Quy trình xoay vòng chỉ tạo key mới rồi cập nhật một số service; các worker còn dùng key cũ bị lỗi khi key cũ bị thu hồi ngay lập tức."
+        resolve: "Áp dụng quy trình xoay vòng không gián đoạn (zero-downtime dual-key rotation): (1) tạo khóa mới song song với khóa cũ trong một cửa sổ chuyển tiếp xác định, (2) triển khai khóa mới tới toàn bộ service và worker dựa trên danh mục dependency, (3) xác minh lượng request từ khóa cũ giảm về 0 qua telemetry, rồi (4) mới thu hồi hoàn toàn khóa cũ."
+        knowledge: "Việc thay thế cứng một khóa duy nhất khiến mọi hệ thống phụ thuộc không thể cập nhật nguyên tử (atomic) cùng một thời điểm, chắc chắn gây gián đoạn dịch vụ. Cơ chế hỗ trợ nhiều khóa active đồng thời trong khoảng thời gian ngắn là nền tảng để xoay vòng an toàn trong hệ thống phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Rotation cho phép key cũ và mới cùng hoạt động trong thời gian chuyển tiếp nhưng không đặt thời hạn kết thúc; khóa cũ bị lộ vẫn có thể được dùng vô thời hạn."
+        resolve: "Bắt buộc gắn mốc hết hạn tự động (grace_period / expires_at, ví dụ 24 giờ đến 7 ngày tùy mức độ nhạy cảm) cho khóa cũ ngay tại thời điểm khởi tạo bước rotation, và cấu hình tác vụ tự động chuyển trạng thái khóa cũ sang revoked khi hết hạn. Theo dõi dashboard các khóa đang ở trạng thái deprecating để nhắc nhở client chưa chuyển đổi."
+        knowledge: "Khoảng thời gian chuyển tiếp (grace period) không có hạn kết thúc làm mất hoàn toàn mục đích giảm tuổi thọ credential của việc xoay vòng khóa. Theo thời gian, hệ thống tích tụ hàng loạt khóa cũ không được dọn dẹp (key sprawl), mở rộng diện tích tấn công nếu bất kỳ khóa cũ nào bị rò rỉ trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng hỗ trợ hai key active cùng lúc nhưng gateway chỉ cache trạng thái của key đầu tiên; sau rotation, một số replica chấp nhận key cũ và từ chối key mới."
+        resolve: "Thiết kế cấu trúc lưu trữ và cache tại gateway theo khóa định danh từng key riêng biệt (cache theo key_id/key_digest thay vì cache theo client_id đơn lẻ), cho phép một client sở hữu danh sách nhiều key hợp lệ song song. Đồng bộ cơ chế làm mới cache ngay khi phát hành khóa mới hoặc dùng cache miss fallback truy vấn kho dữ liệu chính đối với key mới chưa có trong cache."
+        knowledge: "Nếu cache xác thực lưu ánh xạ 1-1 từ client_id sang một khóa duy nhất, quá trình rotation hai khóa sẽ bị phá vỡ ở lớp gateway khi các node nắm giữ trạng thái không đồng nhất. Hỗ trợ ánh xạ N-key cho mỗi client tại cả DB và tầng cache là yêu cầu kiến trúc bắt buộc cho rotation tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "API key hết hạn theo thời gian nhưng gateway kiểm tra expiry từ cache dài hơn thời gian hiệu lực; khóa hết hạn vẫn được chấp nhận trong cửa sổ cache."
+        resolve: "Lưu trực tiếp mốc thời gian hết hạn (expires_at) vào đối tượng giá trị trong cache và luôn so sánh expires_at với thời gian hiện tại của hệ thống ở mỗi request thay vì chỉ dựa vào TTL hết hạn của bản ghi cache. Đặt TTL cache ngắn hơn hoặc ngang bằng mức dung sai nghiệp vụ cho phép và sử dụng đồng hồ đồng bộ (NTP) trên mọi node gateway."
+        knowledge: "Tin tưởng hoàn toàn vào TTL của cache đồng nghĩa với việc vô tình kéo dài tuổi thọ hiệu lực của API key thêm đúng một chu kỳ TTL sau khi khóa đã hết hạn trên thực tế. Kiểm tra điều kiện thời gian thực trên dữ liệu đã cache giúp đảm bảo ranh giới hết hạn chính xác ngay cả khi entry vẫn còn nằm trong bộ nhớ đệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Khóa bị revoke trong database nhưng trạng thái revoke không được truyền tới gateway replicas; request tiếp tục được chấp nhận ở node có cache cũ."
+        resolve: "Xây dựng cơ chế phát sự kiện thu hồi tức thời (active revocation push) từ dịch vụ quản lý khóa tới toàn bộ gateway replicas thông qua pub/sub (Redis Pub/Sub, Kafka) để xóa/đánh dấu revoked ngay trong cache cục bộ, kết hợp giảm TTL cache xác thực và có đường dẫn bypass cache cho thao tác kiểm tra khẩn cấp."
+        knowledge: "Thu hồi khóa bị động chỉ dựa vào hết hạn cache TTL tạo ra cửa sổ rủi ro (revocation lag) mà kẻ tấn công vẫn tiếp tục khai thác được sau khi hệ thống đã bấm nút thu hồi. Trong các sự cố rò rỉ nghiêm trọng, cơ chế đẩy tín hiệu thu hồi chủ động giữa các node là bắt buộc để thu hẹp thời gian vô hiệu hóa xuống mức giây hoặc dưới giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Emergency revoke vô hiệu hóa key nhưng không kết thúc các request đã xác thực và đang chạy; một tác vụ export dài vẫn tiếp tục trả dữ liệu sau thời điểm thu hồi."
+        resolve: "Truyền key_id và ngữ cảnh phiên làm việc xuống các tác vụ chạy dài (streaming, export lớn, background job) và thiết lập điểm kiểm tra định kỳ trạng thái hợp lệ của khóa (hoặc đăng ký nhận sự kiện thu hồi) để chủ động ngắt luồng xử lý và đóng kết nối ngay khi khóa bị thu hồi khẩn cấp. Giới hạn thời gian chạy tối đa và kích thước từng lô của các tác vụ đồng bộ."
+        knowledge: "Kiểm tra API key một lần tại thời điểm mở kết nối HTTP không ngăn được tác vụ kéo dài tiếp tục trích xuất và trả dữ liệu sau khi credential đã bị thu hồi. Khả năng ngắt phiên đang chạy (in-flight request termination) là cần thiết khi xử lý các endpoint có thời gian thực thi dài hoặc kết nối streaming."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API key được sao chép giữa nhiều service để giảm số lần cấp phát; khi cần thu hồi một service, không thể xác định nơi nào còn dùng credential đó."
+        resolve: "Cấm sao chép dùng chung một API key giữa các microservice hay job khác nhau; cấp mỗi service một khóa riêng gắn với định danh service rõ ràng và theo dõi chỉ số last_used_at cùng nguồn gọi theo từng key_id. Khi dọn dẹp khóa dùng chung hiện tại, lần lượt cấp khóa mới cho từng service dựa trên log gọi thực tế trước khi thu hồi khóa chung."
+        knowledge: "Dùng chung một API key cho nhiều service phá vỡ khả năng truy vết nguồn gốc yêu cầu và tạo hiệu ứng dây chuyền mỗi khi cần thay thế hoặc thu hồi. Nguyên tắc mỗi workload một danh tính (one credential per service/workload) giúp cô lập bán kính ảnh hưởng và quản lý vòng đời độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Bảo vệ API Gateway, Routing và kiểm tra nhất quán giữa các tầng"
+    cases:
+      - index: 0
+        situation: "Gateway có plugin API key trên route /v1 nhưng route /internal/export được cấu hình ở upstream riêng và bỏ qua plugin; endpoint nhạy cảm vẫn truy cập không cần key."
+        resolve: "Áp đặt chính sách xác thực mặc định ở cấp toàn cục trên API gateway (global default-deny policy) thay vì gắn thủ công theo từng route, chỉ cho phép ngoại lệ công khai rõ ràng đối với các endpoint thực sự cần mở (như health check công khai) qua quy trình phê duyệt bảo mật. Rà soát toàn bộ bảng định tuyến và tách các route nội bộ ra cổng/mạng riêng không tiếp nhận lưu lượng bên ngoài."
+        knowledge: "Cấu hình plugin xác thực rời rạc theo từng route hoặc upstream dễ tạo ra lỗ hổng đường vòng (authentication bypass) khi các route nội bộ hoặc legacy không được gắn chính sách bảo vệ tương ứng. Mô hình bảo mật mặc định an toàn yêu cầu lớp xác thực nằm ở tuyến phòng thủ mặc định trước mọi route."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một endpoint mới được thêm vào gateway nhưng quên gắn policy xác thực; các endpoint cũ được bảo vệ đúng còn route mới bị truy cập ẩn danh."
+        resolve: "Tích hợp kiểm tra tự động trong pipeline CI/CD (policy-as-code / OpenAPI security linter) để từ chối triển khai bất kỳ cấu hình gateway hay route mới nào thiếu khai báo security policy xác thực, đồng thời bật chế độ mặc định chặn truy cập ẩn danh ở gateway nếu route chưa gắn nhãn công khai tường minh."
+        knowledge: "Sai sót cấu hình thủ công khi phát triển tính năng mới là nguyên nhân hàng đầu dẫn đến lộ API không xác thực. Đảm bảo an toàn bền vững đòi hỏi kết hợp cơ chế fail-closed mặc định ở runtime với kiểm chứng tự động cấu hình định tuyến trước khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng xác minh API key ở gateway nhưng backend vẫn có thể truy cập trực tiếp từ mạng nội bộ; attacker bỏ qua gateway và gọi thẳng service không có middleware xác thực."
+        resolve: "Khóa chặt đường mạng bằng Network Policy/Firewall để backend service chỉ nhận kết nối đến từ API gateway (kết hợp xác thực hai chiều mTLS hoặc token nội bộ ký bởi gateway), đồng thời bổ sung lớp kiểm tra security context/header đã ký tại chính backend service theo nguyên tắc zero-trust. Không để các service nội bộ lắng nghe trực tiếp không xác thực từ vùng mạng rộng."
+        knowledge: "Mô hình chỉ xác thực tại gateway (perimeter-only security) sụp đổ hoàn toàn nếu kẻ tấn công xâm nhập được vào một thành phần trong mạng nội bộ hoặc khai thác lỗi SSRF để gọi thẳng vào cổng backend. Phòng vệ chiều sâu yêu cầu xác thực nguồn gốc tin cậy từ gateway và kiểm tra lại ngữ cảnh quyền tại từng dịch vụ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Gateway nhận API key trong header X-API-Key nhưng upstream app đọc Authorization; adapter giữa hai tầng không chuyển đổi header đúng và một số request bị xem là anonymous."
+        resolve: "Thống nhất một chuẩn giao tiếp bảo mật giữa gateway và upstream: gateway sau khi xác minh API key nên tách và chuẩn hóa header nội bộ tin cậy (ví dụ X-Client-ID, X-Client-Scopes đã ký hoặc JWT nội bộ) đồng thời xóa bỏ các header xác thực thô ngoài biên để tránh xung đột ngữ nghĩa giữa các tầng. Viết integration test đầu-cuối kiểm tra chuyển tiếp header từ gateway qua upstream."
+        knowledge: "Sự không nhất quán về tên header hoặc định dạng truyền credential giữa gateway và ứng dụng phía sau có thể gây từ chối dịch vụ nhầm (false negative authentication) hoặc nguy hiểm hơn là dẫn đến xử lý sai ở chế độ fallback anonymous nếu ứng dụng có nhánh cho phép truy cập không xác thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Reverse proxy chuẩn hóa hoặc xóa header trùng lặp khác nhau với application server; attacker gửi hai API key header và gateway với backend chọn giá trị khác nhau."
+        resolve: "Cấu hình reverse proxy/gateway từ chối ngay lập tức với lỗi 400 Bad Request mọi yêu cầu chứa nhiều hơn một header xác thực trùng tên (như gửi hai header X-API-Key hoặc hai Authorization), đồng thời xóa toàn bộ header xác thực thô của client trước khi chuyển tiếp yêu cầu đã xác thực tới backend bằng ngữ cảnh nội bộ riêng."
+        knowledge: "Khi reverse proxy và application server áp dụng quy tắc giải quyết header trùng lặp khác nhau (ví dụ proxy lấy giá trị đầu tiên để kiểm tra còn backend lấy giá trị cuối cùng hoặc gộp bằng dấu phẩy), kẻ tấn công có thể thực hiện header smuggling để vượt qua kiểm tra hạn mức hoặc mạo danh client khác ở tầng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API key hợp lệ được kiểm tra trước khi đọc body nhưng authorization scope chỉ được kiểm tra sau khi backend đã bắt đầu stream dữ liệu; một số dữ liệu đã được xử lý trước khi từ chối."
+        resolve: "Đưa bước kiểm tra đầy đủ cả authentication (key hợp lệ, còn hạn, chưa revoke) lẫn route/action authorization (đúng scope cần thiết) lên thực thi hoàn chỉnh trước khi mở luồng đọc body, cấp phát tài nguyên nặng hoặc bắt đầu xử lý nghiệp vụ trên backend. Đối với kiểm tra quyền ở mức đối tượng (resource-level), xác minh quyền sở hữu trước khi thực hiện thay đổi trạng thái hoặc trả dữ liệu."
+        knowledge: "Thực hiện authorization quá muộn sau khi dữ liệu đã bắt đầu được stream hoặc xử lý tạo ra khoảng hở thực thi bán phần (partial execution / TOCTOU), vừa gây tiêu tốn tài nguyên cho các request không hợp lệ vừa có nguy cơ rò rỉ dữ liệu từng phần hoặc làm thay đổi trạng thái hệ thống trước khi lỗi 403 được trả về."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Gateway chỉ kiểm tra key có tồn tại mà không kiểm tra trạng thái disabled, expiry hoặc scope; khóa đã thu hồi vẫn qua được bước xác thực cơ bản."
+        resolve: "Chuẩn hóa hàm xác minh API key tại gateway thành một quy trình kiểm tra toàn diện bắt buộc qua đủ các điều kiện: tồn tại bản ghi khớp digest constant-time, trạng thái phải là active (loại trừ disabled/revoked), thời gian hiện tại nhỏ hơn expires_at, và danh sách scope đáp ứng chính sách của endpoint. Thêm bộ unit/integration test cho từng trạng thái không hợp lệ để đảm bảo không bị bỏ sót."
+        knowledge: "Kiểm tra sự tồn tại của bản ghi khóa mà bỏ qua cờ trạng thái vòng đời khiến cơ chế vô hiệu hóa, hết hạn và thu hồi mất hoàn toàn tác dụng bảo mật. Mọi bước xác thực credential phải kiểm chứng đồng thời tính hợp lệ mật mã và tính hợp lệ trạng thái vòng đời trước khi cho phép đi tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kết hợp OAuth/OIDC, Ràng buộc kênh (mTLS/IP) và Chữ ký Request (HMAC)"
+    cases:
+      - index: 0
+        situation: "API key được dùng như cơ chế duy nhất để bảo vệ API có thao tác thay đổi tài khoản; khóa nhận diện client nhưng không chứng minh người dùng cụ thể đã đồng ý thao tác."
+        resolve: "Áp dụng mô hình xác thực kết hợp: yêu cầu user access token (OAuth 2.0 / OIDC kèm scope hành động nhạy cảm và xác thực lại/MFA nếu cần) để chứng minh danh tính và sự đồng thuận của người dùng thực hiện thay đổi tài khoản, trong khi API key chỉ đóng vai trò nhận diện ứng dụng gọi API. Tách các API thay đổi thông tin tài khoản người dùng ra khỏi phạm vi chỉ dùng API key."
+        knowledge: "API key là static credential đại diện cho phần mềm tích hợp, không mang thông tin phiên làm việc hay ý chí xác nhận của từng người dùng tại thời điểm thao tác. Dùng mỗi API key cho các hành động cấp người dùng nhạy cảm vi phạm nguyên tắc ủy quyền cá nhân và xóa nhòa trách nhiệm giải trình (non-repudiation) theo user."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ bên thứ ba yêu cầu API key nhưng nghiệp vụ cần quyền theo từng người dùng; hệ thống cần kết hợp client authentication với OAuth/OIDC user delegation thay vì gán quyền user cho key."
+        resolve: "Triển khai kiến trúc hai lớp xác thực tách biệt: lớp nhận diện ứng dụng đối tác qua API key (hoặc OAuth client credentials/mTLS) để áp dụng quota và kiểm soát quyền truy cập API đối tác, kết hợp với OAuth 2.0 Authorization Code flow để người dùng cấp quyền ủy thác (user delegation token) mang danh tính user và scope giới hạn cho đúng thao tác được phép."
+        knowledge: "Việc cố gắng gán trực tiếp quyền của từng người dùng vào một API key tạo ra bài toán quản lý khóa bùng nổ và rủi ro bảo mật lớn nếu khóa đối tác bị lộ. Mô hình chuẩn là dùng OAuth/OIDC cho user delegation (ai đang cho phép làm gì) và API key/client credentials cho client authentication (ứng dụng nào đang kết nối)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API key bị gửi trong request tới API qua TLS nhưng certificate validation bị tắt ở client; attacker trung gian có thể giả mạo server và thu thập khóa."
+        resolve: "Bật lại bắt buộc quy trình xác minh chứng chỉ TLS đầy đủ (kiểm tra chuỗi tin cậy CA, ngày hiệu lực, hostname match và thu hồi chứng chỉ) trên mọi HTTP client ở cả môi trường staging lẫn production; tuyệt đối cấm cờ bỏ qua chứng chỉ (như verify=False hoặc InsecureSkipVerify) trong mã nguồn. Có thể bổ sung certificate pinning cho các kết nối server-to-server cực kỳ nhạy cảm."
+        knowledge: "TLS chỉ bảo vệ bí mật dữ liệu truyền tải khi client xác minh đúng danh tính của server qua chứng chỉ số. Tắt certificate validation làm TLS dễ bị tấn công Man-in-the-Middle (MitM), cho phép kẻ tấn công dựng chứng chỉ giả mạo ở giữa để giải mã và thu thập toàn bộ API key gửi đi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Client dùng API key lâu dài mà không có ràng buộc IP, mTLS hoặc chữ ký request; khi credential bị sao chép, attacker có thể dùng từ môi trường khác cho tới khi phát hiện."
+        resolve: "Nâng cấp cơ chế ràng buộc bằng chứng sở hữu (proof-of-possession / sender-constrained): áp dụng mutual TLS (mTLS) yêu cầu client trình chứng chỉ riêng khớp với key_id, hoặc bổ sung IP allowlist chặt cho server cố định và kết hợp xoay vòng khóa định kỳ ngắn hạn. Điều này đảm bảo bản sao khóa bị đánh cắp không thể dùng đơn lẻ từ máy khác."
+        knowledge: "API key thuần túy là bearer secret: ai cầm chuỗi khóa đều dùng được từ bất kỳ đâu nếu không có lớp ràng buộc ngữ cảnh. Ràng buộc khóa với mTLS hoặc danh tính mạng tin cậy chuyển từ mô hình chỉ biết bí mật sang mô hình đa yếu tố cho máy (biết key + sở hữu private key chứng chỉ/đúng nguồn mạng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "API key được dùng để xác thực webhook callback nhưng không có timestamp hoặc nonce; một request hợp lệ bị ghi lại có thể được phát lại nhiều lần."
+        resolve: "Thay thế gửi API key tĩnh trong webhook bằng cơ chế chữ ký request kèm timestamp và nonce/delivery_id duy nhất: server từ chối mọi request có timestamp lệch quá cửa sổ thời gian ngắn (ví dụ 5 phút) và lưu vết nonce trong Redis trong suốt cửa sổ đó để chặn mọi nỗ lực phát lại (replay). Đồng thời xử lý webhook theo cơ chế idempotent ở tầng nghiệp vụ."
+        knowledge: "Nếu một request webhook hợp lệ chỉ mang API key hoặc chữ ký không gắn thời gian, kẻ tấn công quan sát hoặc thu được request cũ có thể gửi lại nhiều lần (replay attack) để kích hoạt lặp lại các tác vụ nhạy cảm như xác nhận thanh toán hay cập nhật đơn hàng. Timestamp giới hạn cửa sổ hợp lệ còn nonce bảo đảm tính duy nhất trong cửa sổ đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống dùng API key để ký request bằng HMAC nhưng không ràng buộc method, path, body hash và timestamp; chữ ký hợp lệ có thể bị tái sử dụng cho request khác."
+        resolve: "Xây dựng chuỗi chuẩn hóa để ký (canonical string to sign) bao gồm đầy đủ HTTP method, request path kèm query string đã sắp xếp, SHA-256 hash của request body, timestamp và nonce; phía server dựng lại đúng chuỗi chuẩn hóa từ request nhận được, kiểm tra timestamp trong ngưỡng cho phép và đối chiếu chữ ký HMAC bằng hàm constant-time."
+        knowledge: "Chữ ký HMAC chỉ bảo vệ tính toàn vẹn của đúng tập dữ liệu được đưa vào đầu vào hàm ký. Nếu bỏ sót method, URI hay body hash khỏi nội dung ký, kẻ tấn công có thể lấy chữ ký hợp lệ của một request GET vô hại để gắn vào một request DELETE/POST hoặc sửa đổi tham số giao dịch mà chữ ký vẫn được server chấp nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "API key được gắn với IP allowlist nhưng client chạy sau NAT có IP thay đổi; nhóm mở rộng allowlist quá rộng để khắc phục lỗi và giảm hiệu quả kiểm soát."
+        resolve: "Khi client không có IP tĩnh tin cậy (do NAT động hoặc hạ tầng serverless biến thiên), tránh nới lỏng allowlist thành dải CIDR rộng của nhà mạng đám mây; thay vào đó chuyển sang dùng mTLS với chứng chỉ client riêng hoặc yêu cầu client định tuyến lưu lượng đi ra qua NAT Gateway có IP tĩnh chuyên dụng. Vẫn duy trì kiểm tra scope và rate limit chặt theo khóa."
+        knowledge: "Mở rộng IP allowlist sang cả dải IP công cộng lớn của nhà cung cấp cloud làm mất giá trị cô lập vì bất kỳ khách hàng nào thuê máy ảo trên cùng dải hạ tầng đó đều vượt qua được bước kiểm tra IP. Biện pháp ràng buộc kênh phải thích ứng với kiến trúc mạng thực tế bằng danh tính mật mã (mTLS) thay vì đánh đổi độ rộng IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "API key có quyền truy cập nhiều API nhưng không có quota riêng cho từng scope; một chức năng tốn tài nguyên có thể chiếm toàn bộ hạn mức của client."
+        resolve: "Thiết kế chính sách quota đa chiều phân tách theo cặp (key_id, scope/nhóm endpoint): áp dụng hạn mức riêng cho các scope tốn tài nguyên (như search, export, AI inference) tách biệt khỏi các scope thiết yếu nhẹ nhàng hơn, đồng thời cân nhắc cấp riêng các API key độc lập cho từng phân hệ có nhu cầu tải khác nhau."
+        knowledge: "Gộp chung một bể quota cho toàn bộ scope của cùng một khóa khiến một tác vụ hoặc sự cố lặp vô hạn ở chức năng phụ tiêu thụ cạn hạn mức, gây gián đoạn dây chuyền tới các chức năng nghiệp vụ cốt lõi dùng chung khóa đó (noisy neighbor nội bộ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Giám sát, Audit Log và nhận diện vòng đời khóa"
+    cases:
+      - index: 0
+        situation: "Dashboard chỉ đếm request thành công theo API key; không theo dõi invalid-key, revoked-key, scope-denied và quota-exceeded nên hành vi dò khóa khó bị phát hiện."
+        resolve: "Bổ sung telemetry và cảnh báo bảo mật theo thời gian thực cho các sự kiện từ chối tại gateway/backend: invalid-key (401), revoked/expired-key, scope-denied (403) và quota-exceeded (429) gắn kèm key_id (nếu nhận diện được), IP nguồn, User-Agent và endpoint đích. Thiết lập ngưỡng phát hiện bất thường để cảnh báo sớm hoạt động brute-force khóa hoặc lạm dụng quyền."
+        knowledge: "Chỉ theo dõi lưu lượng thành công che khuất hoàn toàn giai đoạn trinh sát và thử sai của kẻ tấn công. Các tín hiệu thất bại như tỷ lệ 401/403 tăng đột biến hoặc các request tiếp tục gọi bằng khóa đã thu hồi là chỉ báo quan trọng nhất để phát hiện sớm rò rỉ khóa và tấn công dò quét API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Audit log lưu key ID, owner, scope, thời điểm cấp phát, rotation và revoke nhưng vô tình ghi cả secret; đội điều tra có metadata cần thiết nhưng đồng thời tạo thêm nơi rò rỉ."
+        resolve: "Thiết kế cấu trúc đối tượng audit log theo nguyên tắc chỉ ghi định danh không bí mật (key_id, prefix nhận diện, actor_id, hành động, thay đổi scope, IP thực hiện), tuyệt đối loại bỏ trường secret/raw_key trước khi serialize log và áp dụng lớp sanitizer chặn mẫu tiền tố khóa ở đường ống ghi audit. Thu hồi mọi khóa đã bị ghi nhầm vào audit log cũ."
+        knowledge: "Audit log cần tính toàn vẹn và khả năng đọc kiểm toán rộng hơn để phục vụ điều tra và tuân thủ quy định, vì vậy không bao giờ được phép chứa bí mật xác thực thô. Lưu secret vào audit log biến chính công cụ bảo mật giám sát thành một kho chứa credential kém an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API key không có prefix nhận diện loại môi trường hoặc client; secret scanning và đội ứng cứu khó phân loại credential bị lộ để xác định nơi cần revoke."
+        resolve: "Áp dụng định dạng API key có cấu trúc chuẩn gồm tiền tố phân loại cố định (ví dụ app_live_ hoặc app_stg_), phần key_id ngắn và phần ngẫu nhiên entropy cao (kèm checksum cuối chuỗi nếu cần giảm cảnh báo giả). Đăng ký mẫu regex tiền tố này vào công cụ secret scanning của tổ chức để tự động phát hiện, phân loại mức độ nghiêm trọng và định tuyến ứng cứu nhanh."
+        knowledge: "Chuỗi ngẫu nhiên hoàn toàn không có cấu trúc rất khó phân biệt với các chuỗi Base64/Hex thông thường trong mã nguồn hay log, làm giảm độ chính xác của secret scanning và kéo dài thời gian điều tra khi xảy ra sự cố. Prefix có cấu trúc không làm giảm entropy phần bí mật nhưng giúp tự động hóa nhận diện môi trường và hệ thống phát hành khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Quy trình revoke không có danh sách dependency hoặc last-used timestamp; nhóm tắt key đang được một batch job cũ sử dụng và gây gián đoạn xử lý định kỳ."
+        resolve: "Bổ sung theo dõi last_used_at, top source IP/User-Agent và liên kết danh sách dịch vụ phụ thuộc cho mỗi key_id trên cổng quản trị khóa. Trước khi thu hồi khóa không khẩn cấp, thực hiện quy trình tắt mềm (soft-disable hoặc cảnh báo cho owner khi khóa vẫn phát sinh lưu lượng gần đây) hoặc chuyển sang rotation có thời gian chuyển tiếp thay vì xóa cứng đột ngột."
+        knowledge: "Các batch job hoặc tích hợp định kỳ chạy theo tuần/tháng thường không xuất hiện trong lưu lượng hàng ngày nên dễ bị bỏ sót khi dọn dẹp khóa thủ công. Metadata về lần sử dụng cuối và bản đồ phụ thuộc giúp cân bằng giữa vệ sinh bảo mật (loại bỏ khóa thừa) và độ tin cậy vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Cô lập Tenant, An toàn tra cứu và kiểm soát phát hành khóa"
+    cases:
+      - index: 0
+        situation: "Khóa API không được giới hạn theo endpoint hoặc resource; client chỉ cần một key hợp lệ là có thể liệt kê mọi tài nguyên thuộc tenant khác do backend thiếu tenant authorization."
+        resolve: "Gắn cố định tenant_id vào bản ghi định danh của API key tại server, truyền tenant_id đã xác thực vào tầng backend và bắt buộc đưa điều kiện lọc tenant_id vào mọi truy vấn/thao tác đọc ghi tài nguyên ở tầng dữ liệu (hoặc dùng Row-Level Security). Không tin tưởng tham số tenant_id do client truyền trong query hay body nếu nó khác với tenant sở hữu API key."
+        knowledge: "Xác thực API key chỉ trả lời câu hỏi khóa có hợp lệ hay không, không thay thế được kiểm soát truy cập đa thuê bao (multi-tenant isolation / BOLA-IDOR prevention). Khi thiếu ràng buộc tenant ở tầng truy vấn dữ liệu, bất kỳ khách hàng nào có khóa hợp lệ đều có thể truy cập chéo dữ liệu của các khách hàng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Backend lấy tenant ID từ metadata gắn với key nhưng cache ánh xạ key-to-tenant bị stale sau khi chuyển quyền sở hữu; request mới được gắn tenant cũ và trả dữ liệu sai phạm vi."
+        resolve: "Không cho phép chuyển đổi trực tiếp tenant_id trên một API key đang hoạt động; khi chuyển quyền sở hữu ứng dụng sang tenant khác, bắt buộc thu hồi khóa cũ (kèm phát sự kiện xóa cache tức thì tới mọi node) và cấp API key mới cho tenant mới. Đồng thời đối chiếu chéo quyền truy cập tài nguyên ở tầng nghiệp vụ để tránh lộ dữ liệu do cache trễ."
+        knowledge: "Gắn lại sở hữu trên cùng một credential kết hợp với cơ chế cache cục bộ tạo ra lỗ hổng rò rỉ dữ liệu liên tenant nghiêm trọng do dữ liệu cache bị cũ (stale cache). Về mặt kiến trúc, vòng đời của một API key phải gắn bất biến với một chủ thể/tenant duy nhất từ lúc sinh ra đến lúc hủy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "API key được đặt trong URL của callback để đối tác dễ tích hợp; hệ thống referrer hoặc công cụ giám sát lưu URL đầy đủ và làm lộ khóa sang dịch vụ thứ ba."
+        resolve: "Loại bỏ API key khỏi URL callback; thay bằng cơ chế xác thực webhook ở tầng header (như gửi chữ ký HMAC-SHA256 trong header kèm timestamp/nonce dùng secret riêng chia sẻ cho webhook) hoặc cấp token ngắn hạn không truyền qua query string. Tiến hành xoay vòng khóa đã từng xuất hiện trong URL callback."
+        knowledge: "URL đầy đủ kèm query string dễ bị rò rỉ qua HTTP Referer header khi trang web điều hướng sang tài nguyên ngoài, cũng như bị ghi tự động bởi các trình giám sát APM, webhook debugger hoặc proxy của bên thứ ba. Mọi thông tin bí mật dùng trong callback phải nằm trong header chuẩn hoặc chứng minh bằng chữ ký số của payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Client library tự động retry khi nhận 401 bằng cách gửi lại cùng API key; sau khi key bị revoke, retry storm tạo thêm tải và che khuất lỗi cấu hình thực sự."
+        resolve: "Cấu hình chính sách retry của HTTP client library chỉ tự động thử lại đối với lỗi tạm thời (như 502, 503, 504, lỗi kết nối mạng hoặc 429 có tôn trọng Retry-After), tuyệt đối không retry lặp lại khi nhận 401 Unauthorized hoặc 403 Forbidden với cùng một API key tĩnh. Thay vào đó kích hoạt ngay cảnh báo lỗi cấu hình credential hoặc gọi luồng làm mới khóa tự động nếu có."
+        knowledge: "Lỗi 401/403 đối với API key tĩnh là lỗi xác thực/ủy quyền mang tính tất định, không tự khỏi khi gửi lại cùng credential. Tự động retry mù quáng khi khóa đã bị thu hồi tạo ra bão yêu cầu (retry storm) làm tăng tải gateway, làm nhiễu nhật ký cảnh báo và trì hoãn việc phát hiện lỗi cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Key lookup trả lỗi khác nhau giữa unknown key, disabled key và sai scope; phản hồi giúp người ngoài dò danh sách key ID hoặc trạng thái credential."
+        resolve: "Chuẩn hóa phản hồi HTTP trả về cho mọi lỗi xác thực credential (không tồn tại, sai secret, đã disabled, hết hạn hoặc bị revoke) thành cùng một mã lỗi 401 Unauthorized với thông báo chung chung đồng nhất, chỉ trả 403 Forbidden cho trường hợp khóa đã xác thực hợp lệ nhưng thiếu scope trên endpoint đích. Ghi nguyên nhân chi tiết vào log nội bộ phía server để phục vụ gỡ lỗi và điều tra."
+        knowledge: "Phân biệt thông báo lỗi chi tiết ở phản hồi công khai (như phân biệt khóa không tồn tại với khóa bị khóa) tạo ra kênh rò rỉ thông tin (enumeration oracle), giúp kẻ tấn công xác nhận được các key_id hợp lệ hoặc biết thời điểm hệ thống phát hiện thu hồi khóa. Cần tách bạch thông tin chẩn đoán nội bộ với thông báo lỗi an toàn gửi ra client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "API key được phát hành không giới hạn số lượng cho cùng một client; khi một tài khoản bị chiếm quyền, attacker tạo nhiều key và làm quy trình thu hồi từng khóa trở nên khó kiểm soát."
+        resolve: "Đặt hạn mức số lượng API key tối đa đang hoạt động (active key cap, ví dụ 2 đến 5 khóa) cho mỗi ứng dụng hoặc người dùng, kèm yêu cầu xác thực bước hai khi tạo khóa mới và cung cấp nút thu hồi hàng loạt toàn bộ khóa theo tài khoản/client khi phát hiện xâm nhập. Gắn thời hạn tối đa (default expiry) cho mọi khóa phát hành mới."
+        knowledge: "Không giới hạn số lượng khóa cho phép kẻ tấn công thiết lập nhiều cửa hậu duy trì truy cập (persistence) ngay cả khi mật khẩu tài khoản gốc đã được đổi. Kết hợp giới hạn số lượng khóa, cơ chế thu hồi hàng loạt (revoke-all) và thời hạn sống hữu hạn giúp kiểm soát phạm vi và tốc độ ứng phó sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Request tạo API key bị timeout sau khi backend đã lưu credential nhưng client không nhận được secret; người dùng bấm tạo lại nhiều lần và sinh nhiều key active không được ghi nhận trong hệ thống quản lý phía client."
+        resolve: "Hỗ trợ khóa chống trùng lặp (Idempotency-Key) ở API tạo khóa đối với cấu hình phía server hoặc trả về danh sách các key_id đang active (ẩn phần secret) ngay trong giao diện quản trị kèm tên mô tả/thời gian tạo để người dùng nhận diện và thu hồi các khóa mồ côi do timeout. Áp dụng kèm hạn mức số lượng khóa tối đa để ngăn phình to số khóa active ngoài ý muốn."
+        knowledge: "Trong thao tác cấp phát show-once, secret gốc không thể gửi lại sau khi response bị mất do lỗi mạng hay timeout. Nếu thiếu cơ chế quản trị hiển thị danh sách key_id đã tạo và công cụ thu hồi nhanh các khóa chưa được client xác nhận sử dụng, các khóa mồ côi (orphan active keys) sẽ tồn tại âm thầm trên hệ thống mà không được giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []

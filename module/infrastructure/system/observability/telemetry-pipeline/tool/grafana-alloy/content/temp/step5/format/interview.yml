@@ -1,0 +1,1180 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Grafana Alloy và chiến lược thu thập telemetry đa tín hiệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Grafana Alloy giải quyết những nhu cầu nào trong một hệ thống thu thập telemetry đa tín hiệu?"
+        knowledge: "Nắm bài toán phân mảnh agent (mỗi tín hiệu một agent riêng cho metrics, logs, traces, profiles) gây tốn tài nguyên, khó đồng bộ cấu hình và tương quan dữ liệu. Hiểu vai trò của Alloy như bộ thu thập hợp nhất dựa trên mô hình component graph, giúp tái sử dụng service discovery, chuẩn hóa metadata/label và đơn giản hóa vận hành đa tín hiệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt chức năng collector, processor, exporter và backend quan sát khi thiết kế kiến trúc với Grafana Alloy ra sao?"
+        knowledge: "Phân biệt 4 lớp trách nhiệm trong pipeline telemetry: collector/receiver thu nhận dữ liệu (pull hoặc push), processor lọc/biến đổi/làm giàu/gom batch/che dữ liệu nhạy cảm, exporter/writer đóng gói và gửi kèm retry/queue, còn backend quan sát (Prometheus/Mimir, Loki, Tempo, Pyroscope) chịu trách nhiệm lưu trữ dài hạn, lập chỉ mục và truy vấn. Xác định rõ ranh giới giúp tránh đẩy việc lưu trữ vào Alloy hoặc xử lý nặng ở ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh vận hành một Alloy thu thập nhiều loại telemetry với nhiều agent chuyên biệt theo những tiêu chí nào?"
+        knowledge: "Vận dụng các tiêu chí vận hành thực tế: footprint CPU/RAM trên mỗi node, độ phức tạp triển khai và nâng cấp (một binary và một cấu hình thống nhất so với nhiều DaemonSet/ConfigMap), khả năng dùng chung service discovery/RBAC, mức độ cô lập lỗi (blast radius khi một tín hiệu tăng đột biến) và khả năng hỗ trợ giao thức chuyên biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định những trường hợp nào nên chọn Alloy thay vì chỉ dùng Prometheus server hoặc OpenTelemetry Collector riêng lẻ?"
+        knowledge: "Đối chiếu thế mạnh từng công cụ: Prometheus server mạnh về scrape kèm TSDB cục bộ và đánh giá rule; OpenTelemetry Collector chuẩn hóa OTLP nhưng hệ sinh thái Loki, Pyroscope và Prometheus clustering tích hợp không sâu bằng; Alloy phù hợp khi cần kết hợp Prometheus scrape/remote_write, thu thập log Loki, profile Pyroscope và pipeline OTLP trong cùng kiến trúc hợp nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả đường đi của metrics, logs, traces và profiles từ ứng dụng đến hệ lưu trữ tương ứng như thế nào?"
+        knowledge: "Nắm luồng end-to-end cho từng tín hiệu qua Alloy: metrics đi từ endpoint `/metrics` qua `prometheus.scrape` -> `prometheus.relabel` -> `prometheus.remote_write` tới Prometheus/Mimir; logs từ stdout/file/journal qua `loki.source.*` -> `loki.process` -> `loki.write` tới Loki; traces qua `otelcol.receiver.otlp` -> `otelcol.processor.*` -> `otelcol.exporter.*` tới Tempo; profiles qua `pyroscope.*` -> `pyroscope.write` tới Pyroscope."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định ranh giới trách nhiệm giữa instrumentation tại ứng dụng và xử lý telemetry trong Alloy ra sao?"
+        knowledge: "Phân tách theo ngữ cảnh và chi phí: ứng dụng chịu trách nhiệm phát sinh ngữ nghĩa nghiệp vụ chuẩn (tạo span, gắn `service.name`, giữ route template thay vì URL thô, propagate trace context, tránh tạo label cardinality cao); Alloy đảm nhiệm thu thập, gắn metadata hạ tầng (node, pod, namespace, cluster), lọc/che dữ liệu nhạy cảm, batching, sampling tập trung và định tuyến tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn Alloy chạy cạnh ứng dụng, trên từng node hoặc như gateway tập trung dựa trên đặc điểm tải nào?"
+        knowledge: "Đánh giá theo mô hình triển khai: sidecar phù hợp khi cần cô lập tuyệt đối theo từng workload hoặc thu thập log/metrics gắn chặt vòng đời Pod không qua hostPath; DaemonSet trên node tối ưu để đọc log container cục bộ và thu thập tài nguyên node; gateway Deployment tập trung phù hợp cho nhận OTLP, tail sampling cần gom toàn bộ span của một trace, giảm kết nối ra backend và tiết kiệm tài nguyên tại ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích ưu và nhược điểm của kiến trúc agent và gateway khi cần giảm lưu lượng mạng ra sao?"
+        knowledge: "Cân nhắc giữa xử lý tại biên (agent trên node) và tập trung (gateway): agent giảm băng thông ra ngoài cluster/AZ nhờ lọc, drop, nén và batch sớm trước khi truyền đi nhưng tiêu tốn tài nguyên phân tán trên mọi node; gateway tập trung dễ nén, aggregate/tail-sample toàn cục và tái sử dụng kết nối tới backend nhưng phát sinh thêm một hop mạng nội bộ và rủi ro nghẽn cổ chai nếu scale chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế đường đi dự phòng cho telemetry khi gateway Alloy gặp sự cố mà không làm ảnh hưởng ứng dụng như thế nào?"
+        knowledge: "Nắm nguyên tắc không để observability gây backpressure làm chết ứng dụng (fail-open hoặc bounded queue ở SDK): triển khai gateway nhiều replica sau Service/LoadBalancer kèm health check, đặt timeout và buffer giới hạn ở tầng ứng dụng/agent, tận dụng WAL/queue tại node agent để đệm tạm khi gateway gián đoạn hoặc cấu hình tuyến dự phòng có kiểm soát tránh nhân đôi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt tín hiệu được scrape theo cơ chế pull với tín hiệu được nhận theo cơ chế push trong Alloy ra sao?"
+        knowledge: "Hiểu sự khác biệt về chiều kết nối, discovery và xử lý lỗi: mô hình pull (Prometheus scrape, Pyroscope scrape) yêu cầu Alloy chủ động khám phá target, mở kết nối tới endpoint theo chu kỳ và tự quản lý trạng thái `up`/timeout; mô hình push (OTLP gRPC/HTTP, Loki push API) đòi hỏi Alloy mở cổng lắng nghe, kiểm soát backpressure/rate limit, TLS/xác thực đầu vào và dựa vào cơ chế retry của client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định mục tiêu độ trễ, độ đầy đủ và chi phí thu thập trước khi triển khai Alloy như thế nào?"
+        knowledge: "Xác lập yêu cầu phi chức năng trước khi chỉnh tham số: phân tầng tín hiệu theo mức độ quan trọng (metrics SLO cần độ đầy đủ cao và độ trễ thấp, debug logs hoặc trace chi tiết có thể sample/drop khi quá tải), tính toán ngân sách active series và ingestion bytes để chọn scrape interval, batch timeout, retention và mức độ chi tiết label phù hợp chi phí hạ tầng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân chia đường xử lý telemetry theo nhóm ứng dụng hoặc môi trường để tránh ảnh hưởng lẫn nhau ra sao?"
+        knowledge: "Vận dụng nguyên tắc cô lập (bulkhead): tách riêng pipeline component, hàng đợi hoặc tách hẳn deployment/DaemonSet Alloy cho workload quan trọng (production so với staging, hoặc nhóm app sinh log đột biến tách khỏi metrics SLO), áp dụng giới hạn bộ nhớ/tốc độ riêng và phân biệt tenant/credentials đầu ra để tránh noisy neighbor làm nghẽn toàn bộ telemetry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá chi phí CPU, RAM, lưu trữ tạm và băng thông của Alloy theo lượng telemetry như thế nào?"
+        knowledge: "Định lượng tài nguyên dựa trên các yếu tố chi phối chính: RAM phụ thuộc số active time series, kích thước batch/queue trong bộ nhớ và trạng thái regex/tail-sampling; CPU phụ thuộc tần suất scrape, số rule relabeling, parse JSON/log và nén dữ liệu; disk IOPS/dung lượng phụ thuộc WAL của `prometheus.remote_write` và `loki.write`; băng thông phụ thuộc kích thước payload trước và sau batching/nén."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ so sánh các cách quản lý cấu hình Alloy bằng file, template và GitOps ở khả năng kiểm toán và rollback ra sao?"
+        knowledge: "Đối chiếu theo tính tái lập và quản trị thay đổi: chỉnh file thủ công trên host thiếu lịch sử và dễ trôi cấu hình; templating (Helm/Jsonnet/Kustomize) giúp tái sử dụng tham số theo môi trường nhưng cần kiểm soát output sau render; GitOps (Git làm nguồn sự thật kết hợp `alloy fmt`/`alloy validate` trong CI và ArgoCD/Flux) đảm bảo review, audit trail đầy đủ và rollback nhanh theo commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xây dựng lộ trình chuyển một hệ thu thập telemetry hiện có sang Alloy mà vẫn giữ giám sát liên tục như thế nào?"
+        knowledge: "Áp dụng chiến lược di chuyển từng bước an toàn: kiểm kê toàn bộ nguồn thu thập và quy tắc relabel/processing cũ, chuyển đổi sang component graph Alloy, chạy song song (dual-run) trên tập canary/staging để đối chiếu số series, log line, trace count và nhãn với hệ cũ, chuyển từng signal hoặc namespace rồi mới tắt agent cũ sau khi xác nhận alert và dashboard hoạt động đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cú pháp cấu hình dạng Component Graph và quản lý module Alloy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cú pháp cấu hình dạng component của Alloy khác với danh sách bước xử lý tuyến tính như thế nào?"
+        knowledge: "Phân biệt mô hình khai báo hướng thành phần (declarative component blocks) của Alloy với pipeline tuyến tính truyền thống (YAML list tuần tự): mỗi block trong Alloy khai báo một thực thể có trạng thái, nhận đầu vào qua thuộc tính và xuất đầu ra (`export`), cho phép phân nhánh, gộp nhiều nguồn hoặc tái sử dụng trực tiếp mà không bị bó buộc theo thứ tự khai báo trong file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả component graph và cách một component nhận tham chiếu tới output của component khác ra sao?"
+        knowledge: "Hiểu cơ chế liên kết trong đồ thị thành phần (DAG): mỗi component có kiểu và label duy nhất (vd `prometheus.scrape` kèm label), cung cấp các trường output (như `.targets` hoặc `.receiver`) để component khác tham chiếu trực tiếp trong tham số (`targets`, `forward_to`). Alloy tự động suy diễn thứ tự phụ thuộc và cập nhật luồng dữ liệu khi target hoặc cấu hình thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định đâu là nguồn dữ liệu, bước xử lý và đích xuất trong một component graph có nhiều nhánh như thế nào?"
+        knowledge: "Đọc đồ thị theo chiều luồng dữ liệu từ đầu vào đến đầu ra: xác định các component sinh/nhận dữ liệu (như `discovery.*`, `*.source.*`, `otelcol.receiver.*`), lần theo thuộc tính `targets` hoặc `forward_to` qua các bước trung gian (`*.relabel`, `loki.process`, `otelcol.processor.*`) cho tới các sink cuối (`prometheus.remote_write`, `loki.write`, `otelcol.exporter.*`, `pyroscope.write`), tránh nhầm chiều tham chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vai trò của tên component và label định danh trong cấu hình Alloy như thế nào?"
+        knowledge: "Nắm quy tắc định danh: tên component xác định loại chức năng/giao thức (vd `prometheus.relabel`), còn label định danh phân biệt nhiều instance cùng loại trong cùng cấu hình. Cặp `tên_component.label` phải là duy nhất trong cùng phạm vi module để tạo tham chiếu không nhập nhằng và hiển thị rõ trong metric/UI tự giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức các component dùng chung để nhiều pipeline tái sử dụng danh sách target hoặc cấu hình mà không trùng lặp ra sao?"
+        knowledge: "Vận dụng khả năng fan-out và module hóa của Alloy: dùng một component discovery/relabel trung tâm để cung cấp `.output` hoặc `.targets` cho nhiều component scrape/collect phía sau, hoặc tách khối cấu hình lặp lại thành custom component bằng `declare` rồi gọi lại nhiều lần với tham số đầu vào khác nhau (`argument` và `export`), giúp giảm lỗi copy-paste."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra một tham chiếu output sai tên hoặc không tương thích giữa hai component bằng cách nào?"
+        knowledge: "Hiểu cơ chế kiểm tra kiểu tĩnh và kiểm chứng cấu hình của Alloy: mỗi component định nghĩa rõ kiểu dữ liệu đầu vào/đầu ra (ví dụ `Targets`, `MetricsReceiver`, `LogsReceiver`, `otelcol.Consumer`). Sử dụng `alloy validate` hoặc kiểm tra log khởi động để phát hiện lỗi tham chiếu không tồn tại, sai tên label hoặc không khớp kiểu dữ liệu giữa nguồn xuất và đích nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích tác động của việc thay đổi một component được nhiều nhánh downstream sử dụng ra sao?"
+        knowledge: "Áp dụng tư duy đánh giá blast radius trên DAG: xác định tất cả nhánh đang tiêu thụ output của component nguồn (vd `discovery.kubernetes` hoặc `prometheus.relabel` dùng chung), kiểm tra thay đổi về tập target, tên/giá trị label, bộ lọc drop hay định dạng dữ liệu có phá vỡ điều kiện lọc hoặc làm bùng nổ cardinality ở các nhánh downstream khác hay không trước khi áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế component graph cho phép cùng một nguồn metrics đi đến hai đích khác nhau mà vẫn kiểm soát dữ liệu trùng như thế nào?"
+        knowledge: "Hiểu cách cấu hình `forward_to` chứa danh sách nhiều đích nhận từ một `prometheus.scrape` hoặc qua hai nhánh `prometheus.relabel` tách biệt trước khi vào hai `prometheus.remote_write` khác nhau. Để kiểm soát dữ liệu trùng hoặc chỉ gửi tập con cần thiết, cần lọc/drop có chọn lọc trên từng nhánh và gắn `external_labels` phân biệt đích hoặc tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt luồng dữ liệu được fan-out sang nhiều exporter với luồng dữ liệu được lọc theo điều kiện ra sao?"
+        knowledge: "Phân biệt sao chép dữ liệu (fan-out: `forward_to` liệt kê nhiều đích nhận để gửi cùng bản sao tới mọi exporter) với định tuyến hoặc lọc có điều kiện (đặt các component relabel hoặc processor lọc `keep`/`drop`/routing phía trước từng nhánh đích để mỗi exporter chỉ nhận đúng tập tín hiệu thuộc phạm vi của mình)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ dựa trên tiêu chí nào để chia component graph thành các module cấu hình nhỏ, dễ kiểm thử và bảo trì?"
+        knowledge: "Tổ chức cấu trúc theo ranh giới trách nhiệm rõ ràng: tách theo loại tín hiệu (metrics, logs, traces, profiles), theo tầng dùng chung (discovery, auth/TLS, exporters) hoặc theo nhóm workload/môi trường. Kết hợp thư mục nhiều file `.alloy` hoặc custom component (`declare` + `import.file`/`import.git`) với giao diện `argument`/`export` gọn nhẹ để dễ kiểm tra và tái sử dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xem xét khả năng tái sử dụng module hoặc cấu hình import theo phiên bản Alloy đang chạy bằng những bước nào?"
+        knowledge: "Kiểm tra tính tương thích giữa phiên bản Alloy runtime và module import: rà soát release notes về các block/thuộc tính mới hoặc deprecated, kiểm tra mức độ ổn định của component (tính năng experimental yêu cầu cờ `--stability.level` tương ứng), cố định phiên bản/tag rõ ràng khi dùng `import.git` hoặc Helm, và chạy `alloy validate` trên đúng binary phiên bản đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phát hiện vòng phụ thuộc hoặc kết nối component không hợp lệ trước khi triển khai cấu hình vào production ra sao?"
+        knowledge: "Hiểu yêu cầu đồ thị component phải là DAG (không có chu trình tham chiếu A -> B -> A): dùng `alloy fmt` và `alloy validate` ở local/CI để phát hiện lỗi cú pháp, tham chiếu thiếu và vòng lặp phụ thuộc, đồng thời kết hợp môi trường staging hoặc kiểm tra UI đồ thị component để xác nhận mọi node kết nối đúng hướng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định cách kiểm tra tính hợp lệ của cú pháp cấu hình và tham chiếu component trong pipeline CI như thế nào?"
+        knowledge: "Tích hợp kiểm tra tự động trước khi merge/deploy: chạy kiểm tra chuẩn hóa định dạng (`alloy fmt`), chạy `alloy validate` với đúng cờ stability level đang dùng ở production trên toàn bộ file cấu hình hoàn chỉnh đã render (từ Helm/template), kết hợp kiểm tra policy (không chứa secret hardcode, đúng tenant) trước khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ lựa chọn phương pháp nạp lại cấu hình và xác minh graph mới đã được áp dụng mà không gián đoạn thu thập ra sao?"
+        knowledge: "Phân biệt cơ chế dynamic reload của Alloy (gửi HTTP POST tới `/-/reload` hoặc tín hiệu `SIGHUP`) với restart Pod/process: reload giúp áp dụng graph mới mà giữ nguyên tiến trình và hạn chế gián đoạn scrape/buffer, tuy nhiên nếu config mới lỗi thì Alloy giữ config cũ. Cần kiểm tra mã HTTP/log reload, metric thời điểm reload thành công và trạng thái component trên UI/API `/metrics`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ tổ chức đặt tên các component để phân biệt nguồn, môi trường, chức năng và đích dữ liệu như thế nào?"
+        knowledge: "Xây dựng quy ước đặt label nhất quán, tự mô tả theo cấu trúc `<môi_trường>_<nguồn/ứng_dụng>_<vai_trò/đích>` (ví dụ `prod_k8s_pods`, `prod_java_metrics_to_mimir`), tránh tên chung chung như `default` hay `main`. Đặt tên rõ giúp đọc nhanh component graph, truy vết lỗi trong log nội bộ và lọc metric tự giám sát theo từng component chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ kiểm tra một nhánh graph không phát ra dữ liệu do thiếu kết nối downstream bằng những phép đo nào?"
+        knowledge: "Kiểm tra nối mạch từng điểm trên nhánh graph: rà soát tham số `forward_to`/`targets` trong cấu hình, xem UI component graph của Alloy để kiểm tra component nguồn có đang ở trạng thái healthy/active và có output không rỗng không, đối chiếu metric đếm số bản ghi đầu vào ở component nguồn với số bản ghi nhận được ở component kế tiếp/exporter để tìm chỗ đứt nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ đánh giá ảnh hưởng của component có cấu hình hợp lệ nhưng backend nhận dữ liệu không đúng định dạng ra sao?"
+        knowledge: "Phân biệt hợp lệ về mặt cú pháp/kiểu trong Alloy (vượt qua `alloy validate`) với hợp lệ ngữ nghĩa tại backend: ví dụ nhãn Loki có ký tự không hợp lệ, metric name/label sai quy chuẩn Prometheus, timestamp quá cũ bị từ chối hoặc OTLP thiếu attribute bắt buộc. Hậu quả là backend trả lỗi 4xx (không retry được) gây mất dữ liệu âm thầm nếu không giám sát metric lỗi và log exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế bộ cấu hình thử nghiệm tối thiểu để cô lập lỗi một component mà không thay đổi toàn bộ graph như thế nào?"
+        knowledge: "Áp dụng kỹ thuật cô lập (minimal reproducible config): tách riêng component nghi vấn cùng một nguồn đầu vào giả lập/nhỏ (như `discovery.file` hoặc một endpoint test) và một đích xuất an toàn hoặc bật `livedebugging` cho đúng component đó trên môi trường test/local, giữ nguyên cấu hình production nhằm xác định lỗi thuộc đầu vào, logic biến đổi hay kết nối đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ phân biệt thông tin trạng thái component, log nội bộ và metric tự giám sát khi debug graph ra sao?"
+        knowledge: "Kết hợp đúng 3 kênh quan sát nội bộ của Alloy: trạng thái component (UI/API web components) cho biết sức khỏe hiện tại (`healthy`/`unhealthy`) và output debug tức thời; log nội bộ (`logging {}`) ghi lại chi tiết thông báo lỗi cụ thể (TLS, parse, HTTP status); metric tự giám sát phản ánh xu hướng định lượng theo thời gian (throughput, queue depth, tỷ lệ drop/retry)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định các rủi ro khi đưa secrets trực tiếp vào file cấu hình và cách tách chúng khỏi mã nguồn như thế nào?"
+        knowledge: "Nhận diện rủi ro lộ credentials qua Git, ConfigMap, UI debug hoặc log khi hardcode token/password trong file `.alloy`. Áp dụng nguyên tắc tách biệt secret: truyền qua biến môi trường (`sys.env()`), đọc từ file mount từ Kubernetes Secret/Vault bằng `local.file` với đánh dấu `is_secret = true` (hoặc `remote.vault`), giúp Alloy tự động che giá trị secret khi hiển thị trên UI/debug."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Service Discovery và quy tắc Relabeling trong Grafana Alloy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của service discovery trong việc cập nhật target khi workload có địa chỉ IP thay đổi liên tục ra sao?"
+        knowledge: "Hiểu bản chất ephemeral của container/Pod trên cloud và Kubernetes: IP và số lượng instance thay đổi liên tục khi scale, restart hoặc reschedule. Service discovery (như `discovery.kubernetes`) theo dõi API nền tảng theo thời gian thực để tự động cập nhật danh sách target kèm metadata mới nhất cho component scrape mà không cần sửa cấu hình hay reload thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt discovery dựa trên cấu hình tĩnh với discovery từ Kubernetes hoặc nền tảng đám mây như thế nào?"
+        knowledge: "So sánh static/file discovery (danh sách host/IP cố định, phù hợp thiết bị vật lý/VM ít biến động, ít phụ thuộc API bên ngoài) với dynamic discovery (`discovery.kubernetes`, cloud provider discovery như EC2/GCE/Consul): dynamic discovery tự đồng bộ vòng đời workload và cung cấp hệ thống metadata label phong phú (`__meta_*`), đổi lại đòi hỏi quyền truy cập API (RBAC/IAM) và bộ lọc chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế discovery cho nhiều namespace Kubernetes mà không vô tình scrape workload ngoài phạm vi được phép ra sao?"
+        knowledge: "Kết hợp hai lớp kiểm soát trong `discovery.kubernetes`: giới hạn phạm vi ngay ở nguồn bằng block `namespaces` liệt kê danh sách namespace hợp lệ (kèm Role/RoleBinding theo đúng namespace thay vì ClusterRole toàn cluster khi có thể), kết hợp `discovery.relabel` kiểm tra nhãn/annotation opt-in để loại bỏ sớm mọi Pod không thuộc phạm vi giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn những metadata nào của Pod, Service hoặc Endpoint để tạo danh sách target phục vụ giám sát?"
+        knowledge: "Nắm rõ vai trò từng role trong `discovery.kubernetes`: `pod` cho thông tin container, port, node và annotation từng Pod; `endpoints`/`endpointslice` liên kết trực tiếp Pod IP với Service và port định danh; `service` phù hợp cho blackbox probing qua ClusterIP. Chọn các nhãn `__meta_kubernetes_*` (namespace, pod_name, service_name, container_name, node_name, labels/annotations) tùy mục đích gắn nhãn và loại trừ target."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích giai đoạn áp dụng relabeling trước scrape khác với giai đoạn đổi nhãn metrics sau scrape ra sao?"
+        knowledge: "Phân biệt rõ hai pha xử lý trong hệ sinh thái Prometheus/Alloy: `discovery.relabel` (trước scrape) thao tác trên danh sách target và metadata `__meta_*`, quyết định target nào được scrape (`keep`/`drop`) và scrape bằng địa chỉ/port/path nào (`__address__`, `__metrics_path__`); `prometheus.relabel` (sau scrape) thao tác trên từng time series thu về để lọc metric không cần thiết hoặc chỉnh sửa/xóa label trước khi remote write."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng quy tắc relabeling để chuyển metadata discovery thành nhãn job, service và namespace như thế nào?"
+        knowledge: "Hiểu cơ chế mapping từ các nhãn ẩn `__meta_kubernetes_*` (vốn bị xóa sau khi scrape nếu không giữ lại) sang các nhãn chuẩn hóa như `namespace`, `service`, `app`, `job` bằng action `replace` hoặc `labelmap` trong `discovery.relabel`. Cần chú ý thứ tự rule và giá trị dự phòng (fallback từ annotation/label Pod sang tên controller/Service) để nhãn nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng điều kiện keep hoặc drop target dựa trên nhãn ứng dụng và môi trường như thế nào?"
+        knowledge: "Nắm cách dùng `rule` với `source_labels`, `regex` và action `keep` hoặc `drop` trong `discovery.relabel`: ví dụ chỉ giữ Pod có annotation cho phép scrape, đang ở trạng thái chạy hợp lệ hoặc khớp giá trị nhãn `env`/`app` mong muốn; đồng thời loại bỏ sớm các init/completed Pod hoặc container phụ không phát sinh metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra một target biến mất sau khi thêm relabeling rule bằng dữ liệu discovery trước và sau biến đổi ra sao?"
+        knowledge: "Vận dụng phương pháp so sánh output từng bước trên UI/API của Alloy: kiểm tra danh sách target ở output của component `discovery.*` gốc để xác nhận target có tồn tại và mang đúng nhãn `__meta_*` hay không, sau đó đối chiếu với output của `discovery.relabel` (hoặc bật `livedebugging`) để tìm đúng rule nào đã đánh dấu `drop` hoặc ghi đè sai nhãn `__address__`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định cách thay đổi địa chỉ scrape, metrics path hoặc port từ metadata discovery theo yêu cầu nào?"
+        knowledge: "Hiểu ý nghĩa các nhãn điều khiển đặc biệt (reserved labels) trong Prometheus/Alloy: `__address__` quyết định host:port kết nối (có thể ghép từ Pod IP và annotation port), `__metrics_path__` đổi đường dẫn endpoint (mặc định `/metrics`), `__scheme__` chọn `http`/`https`, và `__param_<name>` truyền query string. Các nhãn này được cập nhật qua `replace` trong `discovery.relabel` theo annotation của workload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt relabeling làm giảm số target với relabeling làm giảm số time series sau scrape về hiệu quả tài nguyên ra sao?"
+        knowledge: "So sánh chi phí xử lý tại hai giai đoạn: lọc ở `discovery.relabel` loại bỏ hẳn việc kết nối mạng, HTTP scrape và parse payload của target dư thừa nên tiết kiệm CPU, RAM và băng thông ngay từ gốc; lọc ở `prometheus.relabel` vẫn tốn tài nguyên scrape toàn bộ payload từ ứng dụng nhưng giảm số series đưa vào bộ nhớ/WAL remote write và chi phí lưu trữ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế chính sách loại bỏ nhãn Kubernetes có cardinality cao mà vẫn giữ khả năng xác định Pod gặp lỗi như thế nào?"
+        knowledge: "Cân bằng giữa chi phí active series và khả năng điều tra sự cố: tránh giữ các nhãn biến động mạnh theo từng lần deploy hoặc thông tin phụ như `pod_template_hash`, UID, hay copy toàn bộ Kubernetes labels qua `labelmap` không kiểm soát; thay vào đó giữ tập nhãn định danh vừa đủ (`cluster`, `namespace`, `service`/`workload`, và `pod` hoặc `instance` khi cần debug cấp Pod) kết hợp lưu metadata chi tiết hơn ở logs/traces."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định hậu quả khi hai target khác nhau bị chuẩn hóa về cùng tập nhãn trong Prometheus pipeline ra sao?"
+        knowledge: "Hiểu cơ chế định danh duy nhất của time series trong Prometheus (tên metric kèm toàn bộ tập nhãn): nếu hai target khác nhau có cùng `job`, `instance` và mọi nhãn khác sau relabeling, các sample sẽ va chạm (duplicate hoặc out-of-order timestamp) khiến remote write báo lỗi `duplicate sample for timestamp` hoặc làm sai lệch hoàn toàn số liệu tổng hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra lỗi cấu hình regex hoặc thứ tự relabeling khiến dữ liệu bị chuyển sai đích như thế nào?"
+        knowledge: "Nắm nguyên tắc thực thi tuần tự từ trên xuống của các `rule` relabeling và cú pháp regex RE2 (khớp toàn bộ chuỗi ngầm định trong Prometheus relabeling): kiểm tra thứ tự các rule có ghi đè nhãn trước khi rule sau kịp đọc không, chú ý separator khi nối nhiều `source_labels`, và kiểm chứng bằng dữ liệu discovery/`livedebugging` thực tế trước khi đẩy production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế quy tắc nhãn dùng chung cho các cluster để tránh nhầm target giữa môi trường staging và production ra sao?"
+        knowledge: "Áp dụng chiến lược chuẩn hóa nhãn hạ tầng bắt buộc ngay từ tầng thu thập: gắn cứng hoặc chèn qua relabeling/`external_labels` các nhãn phân định ranh giới như `cluster`, `env`, `region` cho mọi target và remote write của từng cluster, kết hợp tách cấu hình định danh theo từng môi trường trong GitOps để tránh dữ liệu staging trộn vào dashboard và cảnh báo production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá tác động của discovery cập nhật chậm đến khả năng phát hiện instance mới hoặc đã bị xóa như thế nào?"
+        knowledge: "Hiểu mối liên hệ giữa độ trễ đồng bộ API discovery (`refresh_interval` hoặc watch latency của Kubernetes API server) và chất lượng dữ liệu: cập nhật chậm làm bỏ sót metrics ở các Pod sống ngắn (như Job/autoscaling burst), hoặc khiến Alloy tiếp tục scrape IP cũ của Pod đã tắt gây tăng giả lỗi scrape `up == 0` và nguy cơ scrape nhầm Pod mới vừa tái sử dụng IP đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ kiểm tra quyền RBAC cần cho Alloy thực hiện Kubernetes discovery mà không cấp thừa quyền ra sao?"
+        knowledge: "Vận dụng nguyên tắc least privilege trong Kubernetes RBAC: đối chiếu đúng `role` trong `discovery.kubernetes` (`pod`, `service`, `endpoints`, `endpointslice`, `node`, `ingress`) để chỉ cấp các verb chỉ đọc (`get`, `list`, `watch`) trên đúng resource đó; tránh cấp wildcard `*`, tránh quyền đọc `secrets`/`configmaps` nếu không dùng và kiểm chứng bằng `kubectl auth can-i` với ServiceAccount của Alloy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Pipeline Prometheus Metrics, Scrape và Remote Write"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả luồng metrics từ exporter qua Prometheus scrape trong Alloy đến hệ lưu trữ remote write như thế nào?"
+        knowledge: "Nắm mạch dữ liệu metrics chuẩn trong Alloy: `discovery.*` cung cấp danh sách target (qua `discovery.relabel` để lọc và chuẩn hóa địa chỉ) -> `prometheus.scrape` định kỳ gọi HTTP endpoint `/metrics`, parse OpenMetrics/Prometheus text format -> (tùy chọn) `prometheus.relabel` lọc hoặc chỉnh sửa series -> `prometheus.remote_write` gom batch, lưu WAL và đẩy qua HTTP protobuf nén Snappy về TSDB/Mimir/Prometheus."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cấu hình ý tưởng thu thập metrics từ node exporter, ứng dụng Java và service trong Kubernetes ra sao?"
+        knowledge: "Phân biệt từng nguồn metrics: node metrics có thể thu thập bằng `prometheus.exporter.unix` tích hợp sẵn trong Alloy DaemonSet hoặc scrape Node Exporter; ứng dụng Java (Spring Boot/Micrometer hoặc JMX exporter) và service trong Kubernetes được phát hiện qua `discovery.kubernetes` (Pod/Endpoints), lọc qua `discovery.relabel` theo annotation/port/path (vd `/actuator/prometheus`) rồi đưa vào `prometheus.scrape`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn scrape interval, timeout và số lượng target theo yêu cầu độ phân giải và giới hạn tài nguyên như thế nào?"
+        knowledge: "Cân đối các tham số scrape theo nguyên tắc: `scrape_timeout` phải luôn nhỏ hơn `scrape_interval` để tránh chồng chéo chu kỳ; interval ngắn (vd 10-15s) cho độ phân giải alert nhanh nhưng tăng tỷ lệ thuận CPU, băng thông và lượng sample ghi backend; số lượng target trên một instance Alloy cần phù hợp CPU/RAM và cân nhắc sharding/clustering khi danh sách target lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định vì sao endpoint metrics phản hồi trực tiếp thành công nhưng Alloy không scrape được như thế nào?"
+        knowledge: "Cô lập khác biệt giữa môi trường kiểm thử thủ công và ngữ cảnh chạy thực tế của Alloy: kiểm tra kết quả `discovery.relabel` (địa chỉ `__address__`, `__scheme__`, `__metrics_path__` có bị sai hoặc bị drop không), NetworkPolicy/firewall từ Pod Alloy tới target, cấu hình DNS nội bộ, TLS/header xác thực, hoặc `scrape_timeout`/`sample_limit` bị vượt khi payload quá lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt lỗi DNS, TLS, HTTP authentication và endpoint timeout khi một scrape target thất bại ra sao?"
+        knowledge: "Đọc thông điệp lỗi scrape cụ thể trên UI/API của `prometheus.scrape` (hoặc metric/log nội bộ): lỗi DNS thể hiện `no such host`/`lookup failed`; lỗi TLS thể hiện qua handshake/x509 certificate unknown hoặc hostname mismatch; lỗi auth trả mã HTTP 401/403; còn timeout (`context deadline exceeded`) cho thấy gói tin bị chặn hoặc endpoint ứng dụng phản hồi `/metrics` chậm hơn `scrape_timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng chỉ số tình trạng target để phát hiện scrape lỗi mà không nhầm với ứng dụng không có lưu lượng như thế nào?"
+        knowledge: "Phân biệt trạng thái hạ tầng thu thập với trạng thái nghiệp vụ ứng dụng: dựa vào metric tự động sinh khi scrape là `up` (`up == 1` là scrape thành công, `up == 0` là thu thập thất bại), kết hợp `scrape_duration_seconds` và `scrape_samples_scraped`. Nếu `up == 1` và `scrape_samples_scraped > 0` nhưng counter request không tăng, nguyên nhân là không có traffic chứ không phải lỗi scrape."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá ảnh hưởng của một target trả quá nhiều series đến bộ nhớ và thông lượng Alloy ra sao?"
+        knowledge: "Hiểu cơ chế tích trữ trạng thái theo từng series: mỗi active series mới khiến Alloy cấp phát bộ nhớ cho bảng ánh xạ nhãn/metadata, WAL và bộ đệm remote write, đồng thời kéo dài thời gian parse trên mỗi chu kỳ scrape. Một target bùng nổ series có thể gây OOMKill toàn Alloy nếu không đặt `sample_limit` (hoặc lọc series sớm) để ngắt target vi phạm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định loại metric và label nào cần loại bỏ trước remote write khi ngân sách time series bị vượt như thế nào?"
+        knowledge: "Phân tích phân bố cardinality theo tên metric và tên nhãn (tổng số series theo `__name__` hoặc metric có nhiều bucket/label nhất), ưu tiên dùng `prometheus.relabel` loại bỏ các metric debug/SDK không dùng trong dashboard hay cảnh báo (như một số JVM/Go runtime chi tiết hoặc histogram ít giá trị), và xóa hoặc chuẩn hóa các nhãn biến thiên tự do trước khi gửi vào `prometheus.remote_write`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích sự khác nhau giữa counter, gauge, histogram và summary khi Alloy chuyển tiếp metrics mà không sửa ngữ nghĩa ra sao?"
+        knowledge: "Hiểu đặc tính toán học của 4 kiểu metric Prometheus: counter tăng đơn điệu (chỉ reset khi restart, dùng với `rate`/`increase`); gauge biến động tăng giảm tùy ý (RAM, queue); histogram đếm phân bố qua các bucket tích lũy `_bucket`, `_sum`, `_count` (cộng gộp được qua nhiều instance bằng `histogram_quantile`); summary tính quantile sẵn ở client (không cộng gộp chính xác qua nhiều instance). Alloy giữ nguyên ngữ nghĩa này khi scrape và remote write."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân tích trường hợp counter reset sau Pod restart và cách tránh kết luận sai về lưu lượng từ dashboard như thế nào?"
+        knowledge: "Hiểu cách Prometheus xử lý counter reset: khi Pod restart, giá trị counter quay về 0; các hàm `rate()` và `increase()` tự phát hiện mẫu sau nhỏ hơn mẫu trước để bù phần tăng trưởng thay vì tính ra số âm. Tuy nhiên nếu lấy hiệu trực tiếp hoặc thay đổi tập nhãn định danh (ví dụ giữ nhãn `pod` làm series cũ ngắt và series mới bắt đầu) mà không aggregate đúng cách, biểu đồ sẽ hiểu nhầm sụt giảm hoặc mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn nhãn route template thay cho URL chứa ID để tránh bùng nổ cardinality như thế nào?"
+        knowledge: "Nắm nguyên tắc giữ tập giá trị nhãn hữu hạn (bounded cardinality): URL thô chứa UUID, user ID hoặc query string tạo ra hàng triệu tổ hợp series làm cạn RAM Alloy và TSDB. Cần chuẩn hóa tại lớp instrumentation (framework gắn pattern như `/users/{id}`) làm lựa chọn ưu tiên, hoặc dùng rule `replace` trong `prometheus.relabel` để khử/gom nhóm tham số động nếu chưa thể sửa code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế metric relabeling để loại một nhóm metric không dùng mà vẫn giữ metric quan trọng cho cảnh báo ra sao?"
+        knowledge: "Vận dụng `prometheus.relabel` với danh sách rule rõ ràng dựa trên `__name__`: kiểm kê toàn bộ metric đang dùng trong alert rules, SLO và dashboard quan trọng (allowlist `keep` cho các nhóm cần thiết hoặc blocklist `drop` có regex chính xác cho nhóm dư thừa đã xác minh), kết hợp kiểm thử trên staging để chắc chắn không drop nhầm metric cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra metric bị mất do scrape, relabeling hoặc backend remote write bằng cách đo tại những điểm nào?"
+        knowledge: "Kiểm tra dọc theo 3 chặng của pipeline metrics: (1) tại `prometheus.scrape`: kiểm tra target health, `up`, `scrape_samples_scraped` và lỗi vượt `sample_limit`; (2) tại `prometheus.relabel`: so sánh số sample trước và sau relabel (qua `livedebugging` hoặc metric giữa `prometheus.scrape` và `prometheus.remote_write`); (3) tại `prometheus.remote_write`: theo dõi số sample gửi thành công, số sample bị drop, backlog và HTTP error từ backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt tải scrape thành công với tải remote write thành công qua trạng thái và metric của từng component ra sao?"
+        knowledge: "Tách bạch trách nhiệm thu thập và đẩy dữ liệu: component `prometheus.scrape` phản ánh việc kéo dữ liệu từ target (metric `up`, số target active, số sample scraped); còn `prometheus.remote_write` phản ánh việc gửi dữ liệu đi (tỷ lệ samples sent, samples failed/dropped, queue pending và độ trễ gửi). Scrape vẫn xanh nhưng remote write có backlog/lỗi nghĩa là nghẽn nằm ở chặng xuất hoặc backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ giải thích cơ chế gom batch, queue và retry trong đường remote write tác động đến độ trễ dữ liệu như thế nào?"
+        knowledge: "Hiểu cơ chế hoạt động của `prometheus.remote_write`: các sample đọc từ WAL được gom theo `max_samples_per_send` hoặc `batch_send_deadline` vào các shard song song; khi backend chậm hoặc lỗi tạm thời (5xx/429), cơ chế exponential backoff retry sẽ giữ dữ liệu trong queue và làm chậm tốc độ rút WAL, khiến độ trễ dữ liệu xuất hiện trên dashboard tăng lên tỷ lệ thuận với backlog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định điều kiện nào khiến remote write backlog tăng liên tục dù scrape vẫn hoạt động bình thường?"
+        knowledge: "Phân tích mất cân bằng giữa tốc độ nạp (ingestion rate từ scrape) và tốc độ xả (egress rate của remote write): nguyên nhân thường gặp là backend quá tải phản hồi chậm/429, băng thông mạng nghẽn, số shard tối đa (`max_shards`) hoặc `max_samples_per_send` quá nhỏ không theo kịp lưu lượng scrape tăng, hoặc lỗi xác thực/cấu hình khiến request liên tục retry không thoát queue."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ kiểm tra phản hồi 429, lỗi xác thực hoặc HTTP 5xx từ remote backend để khoanh vùng nguyên nhân ghi thất bại ra sao?"
+        knowledge: "Phân loại theo nhóm mã trạng thái HTTP mà `prometheus.remote_write` nhận về: 401/403 chỉ lỗi credentials, tenant header hoặc phân quyền sai; 400 thường là dữ liệu không hợp lệ (out-of-order, sai nhãn) không thể retry; 429 là vượt rate/ingestion limit tại backend (cần kiểm tra quota hoặc giảm lưu lượng); 5xx/timeout là sự cố hoặc quá tải phía máy chủ lưu trữ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ chọn cấu hình queue, số luồng gửi và batch size để cân bằng thông lượng với bộ nhớ như thế nào?"
+        knowledge: "Điều chỉnh hợp lý các tham số trong `queue_config` của `prometheus.remote_write`: tăng `max_samples_per_send` giúp giảm overhead HTTP request nhưng tăng bộ nhớ đệm; tăng `max_shards` cho phép gửi song song nhiều luồng hơn khi độ trễ mạng cao nhưng tăng CPU/RAM và áp lực kết nối lên backend; đặt `capacity` đủ hấp thụ burst ngắn mà không vượt giới hạn RAM container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ ước tính lượng dữ liệu có nguy cơ thất thoát khi remote backend không sẵn sàng lâu hơn khả năng lưu đệm ra sao?"
+        knowledge: "Tính toán thời gian chịu lỗi tối đa dựa trên tốc độ sinh sample (samples/s và bytes/s sau nén), dung lượng đĩa dành cho WAL (kết hợp `truncate_frequency` và giới hạn volume) và cửa sổ thời gian dữ liệu cũ backend còn chấp nhận. Khi mất kết nối vượt dung lượng đĩa hoặc ngưỡng cắt WAL cũ, dữ liệu cũ nhất chưa gửi sẽ bị loại bỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ thiết kế phương án gửi metrics đến backend dự phòng mà không tạo các chuỗi thời gian trùng ngoài ý muốn ra sao?"
+        knowledge: "Phân biệt gửi song song active-active với failover: nếu fan-out tới hai backend độc lập cần tách biệt quyền truy vấn hoặc gắn `external_labels` khác nhau; nếu hai luồng cùng ghi vào một hệ thống chung hoặc cụm HA, cần gắn nhãn `replica` nhất quán để tầng query (như Mimir/Thanos) thực hiện deduplication, hoặc chỉ kích hoạt tuyến dự phòng khi tuyến chính ngưng nhằm tránh nhân đôi chi phí lưu trữ và sai lệch `sum()`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ tổ chức nhãn cluster, region và replica để phân biệt nguồn metrics trong hệ thống nhiều Alloy ra sao?"
+        knowledge: "Áp dụng `external_labels` trong `prometheus.remote_write` (hoặc relabeling thống nhất): `region` và `cluster` định danh vị trí hạ tầng vật lý/logic để không trộn lẫn tên service trùng nhau giữa các cụm; `replica` (lấy từ tên Pod/hostname của Alloy) phân biệt các instance Alloy chạy HA cùng scrape một target, phục vụ deduplication và truy vết sự cố từ đúng collector."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ cân nhắc thêm bước aggregation hoặc recording tại nơi phù hợp thay vì để Alloy lưu giữ toàn bộ lịch sử metric ra sao?"
+        knowledge: "Hiểu rõ vai trò stateless/short-buffer của Alloy (chỉ giữ WAL tạm để chuyển tiếp, không phải TSDB truy vấn lịch sử): các tác vụ tính toán tổng hợp dài hạn (recording rules, downsampling) nên đặt ở backend (Prometheus/Mimir ruler) hoặc chỉ dùng bước tổng hợp nhẹ trước khi xuất nếu mục tiêu là giảm cardinality (ví dụ loại bỏ nhãn instance trước khi gửi đi xa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ kiểm chứng histogram buckets và đơn vị đo vẫn đúng sau các bước relabeling và xuất metrics như thế nào?"
+        knowledge: "Nắm cấu trúc bất biến của Prometheus histogram: metric phải giữ nguyên bộ ba `_bucket` (kèm nhãn `le` không bị sửa hay xóa), `_sum`, `_count` và đơn vị chuẩn (giây, bytes) để `histogram_quantile()` hoạt động chính xác. Khi áp dụng `prometheus.relabel`, cần kiểm tra không vô tình drop một số bucket hoặc xóa nhãn `le`, đồng thời đối chiếu truy vấn quantile trước và sau thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ xác định nhu cầu dùng cơ chế nhận metrics theo giao thức khác Prometheus scrape và kiểm tra tính tương thích theo phiên bản ra sao?"
+        knowledge: "Nhận diện khi ứng dụng chỉ hỗ trợ push hoặc giao thức riêng (OTLP metrics, StatsD, Influx, Graphite, Prometheus Remote Write receiver): lựa chọn component receiver tương ứng trong Alloy (như `otelcol.receiver.otlp` + `otelcol.exporter.prometheus` hoặc `prometheus.receive_metrics`), đồng thời kiểm tra quy tắc chuyển đổi ngữ nghĩa metric (ví dụ exponential histogram/OTLP resource attributes sang Prometheus labels) và mức độ ổn định theo phiên bản Alloy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thu thập, xử lý và chuyển tiếp Logs sang Loki"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao logs thường cần pipeline riêng thay vì xử lý như một chuỗi thời gian metrics như thế nào?"
+        knowledge: "Phân biệt bản chất dữ liệu và chi phí lưu trữ: metrics là dữ liệu số học định kỳ có tập nhãn cố định, tối ưu cho nén chuỗi thời gian; logs là văn bản phi cấu trúc hoặc bán cấu trúc mang nhiều biến số tự do (message, stack trace, ID), phát sinh theo sự kiện không đều. Đưa log vào pipeline metrics sẽ gây bùng nổ cardinality; logs cần pipeline parse, lọc nội dung, che PII và gắn index tối giản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế đường thu thập logs từ file ứng dụng hoặc stdout container qua Alloy đến Loki ra sao?"
+        knowledge: "Nắm hai mô hình thu thập log phổ biến trong Alloy: đọc file cục bộ trên node bằng `local.file_match` kết hợp `loki.source.file` (hoặc dùng `loki.source.kubernetes` lấy log Pod qua Kubernetes API nếu không mount hostPath), sau đó đẩy qua `loki.process` (parse container format CRI/Docker, trích xuất nhãn, che secrets) rồi chuyển tới `loki.write` gửi về Loki kèm WAL và retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định những nguồn log nào nên được thu thập theo file, journal hoặc Kubernetes API dựa trên độ bền và chi phí nào?"
+        knowledge: "So sánh 3 nguồn thu thập: đọc file trực tiếp trên node (`loki.source.file`) hiệu năng cao, chịu tải lớn và lưu vị trí đọc (positions) trên đĩa nên bền vững khi restart agent; `loki.source.journal` phù hợp riêng cho systemd/kernel log của OS; `loki.source.kubernetes` đọc qua API server tránh cần quyền hostPath nhưng tạo tải lên Kubernetes API server khi log nhiều và dễ mất log nếu Pod biến mất nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra một file log mới có được discovery và bắt đầu đọc ở vị trí mong đợi hay không như thế nào?"
+        knowledge: "Hiểu cơ chế `local.file_match` và theo dõi vị trí đọc file trong `loki.source.file`: kiểm tra glob pattern đường dẫn và quyền đọc file của tiến trình Alloy, kiểm tra file positions (lưu offset đang đọc của từng file theo đường dẫn/inode) và cấu hình `tail_from_end` (chỉ đọc từ cuối với file mới nếu muốn tránh đẩy lại lịch sử cũ), sau đó đối chiếu output discovery và log nội bộ/Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích tác động của log rotation, rename và truncate lên khả năng đọc liên tục của agent ra sao?"
+        knowledge: "Hiểu cách tailer theo dõi file descriptor/inode và byte offset: với chiến lược rename-and-create, agent giữ file cũ tới khi đọc hết rồi chuyển sang inode mới; với copy-truncate, nếu file bị cắt ngắn đột ngột về kích thước nhỏ hơn offset đã ghi, agent phải phát hiện file shrink để reset offset về 0, nếu không sẽ bỏ sót dòng mới hoặc mất các dòng ghi trong khoảng trễ trước khi truncate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý stack trace Java nhiều dòng để một exception được lưu thành một sự kiện có ngữ cảnh như thế nào?"
+        knowledge: "Vận dụng stage `stage.multiline` trong `loki.process`: cấu hình biểu thức chính quy `firstline` nhận diện đúng dòng bắt đầu của một log entry mới (ví dụ timestamp hoặc log level ở đầu dòng), đặt `max_wait_time` và `max_lines` hợp lý để các dòng `at ...` hoặc `Caused by:` phía sau được gom vào cùng một bản ghi trước khi parse level hay trích xuất `trace_id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định vị trí parse JSON, trích xuất field và gắn timestamp trong log pipeline ra sao?"
+        knowledge: "Nắm thứ tự thực thi tuần tự các `stage.*` trong `loki.process`: bước giải mã định dạng container wrapper (như `stage.cri` hoặc `stage.docker`) và gộp multiline phải chạy trước; tiếp theo mới chạy `stage.json`/`stage.logfmt`/`stage.regex` để trích xuất `level`, `timestamp`, `trace_id`; sau đó dùng `stage.timestamp` gắn lại thời gian chuẩn của ứng dụng và `stage.labels` hoặc `stage.structured_metadata` trước khi xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt nhãn chỉ mục của Loki với nội dung log hoặc structured metadata theo chi phí và cách truy vấn như thế nào?"
+        knowledge: "Hiểu kiến trúc lưu trữ và đánh chỉ mục của Loki: Loki chỉ đánh index cho tập stream labels (giữ cực nhỏ và ổn định để định vị stream chunk nhanh); nội dung log được nén thành chunk và lọc lúc truy vấn (LogQL); `structured_metadata` (từ Loki 3.x) lưu cặp key-value kèm từng dòng log mà không tạo index stream mới, giúp lọc nhanh theo `trace_id` hoặc `user_id` mà không làm nổ số lượng stream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn nhãn service, namespace, container và severity để tra cứu log mà không tăng cardinality quá mức ra sao?"
+        knowledge: "Áp dụng nguyên tắc chọn stream labels của Loki: ưu tiên các nhãn có tập giá trị thấp, ổn định và đặc trưng cho ranh giới vận hành như `cluster`, `namespace`, `service`/`app`, `container`; cân nhắc hợp lý với `level`/`severity` (chỉ vài giá trị cố định như info/warn/error nên an toàn) và tránh gắn `pod` nếu Pod scale liên tục hàng nghìn lần hoặc đặt `trace_id` vào stream label."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích vì sao đưa request ID, user ID hoặc URL đầy đủ vào Loki labels gây vấn đề như thế nào?"
+        knowledge: "Hiểu cơ chế chunk và index của Loki: mỗi tổ hợp giá trị nhãn duy nhất tạo ra một log stream riêng biệt. Đưa trường giá trị vô hạn (request ID, user ID, URL động) vào Loki labels khiến hàng triệu stream siêu nhỏ được mở đồng thời, làm phình bộ nhớ Alloy và Loki ingester, phân mảnh chunk trên object storage, giảm tỷ lệ nén và làm chậm truy vấn LogQL nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế bước lọc bỏ hoặc che thông tin nhạy cảm trong log trước khi gửi đến Loki như thế nào?"
+        knowledge: "Sử dụng `stage.replace` trong `loki.process` (đặt càng sớm càng tốt sau bước parse container format và multiline) với regex nhận diện các mẫu nhạy cảm (Authorization header, JWT, API key, email, thẻ tín dụng) để thay thế bằng chuỗi che như `[REDACTED]` trước khi log đi qua các bước trích xuất metadata hay vào hàng đợi gửi sang Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý log không parse được theo nguyên tắc giữ khả năng điều tra nhưng không lộ secrets ra sao?"
+        knowledge: "Thiết kế pipeline phòng thủ theo 2 lớp: chạy các rule masking theo pattern (`stage.replace`) trực tiếp trên raw log line trước hoặc độc lập với bước parse cấu trúc (JSON/logfmt), nhờ vậy kể cả khi ứng dụng in plain text bị lỗi parse vẫn được che secrets; đồng thời không vứt bỏ bản ghi lỗi parse để giữ dấu vết điều tra sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt việc loại bỏ log DEBUG tại nguồn với lọc trong Alloy về băng thông, tài nguyên và rủi ro ra sao?"
+        knowledge: "So sánh hai điểm cắt giảm: giảm mức log DEBUG tại ứng dụng tiết kiệm toàn bộ CPU serialize log, disk I/O trên node và CPU đọc/parse của Alloy; lọc `stage.drop` trong Alloy linh hoạt khi chưa thể sửa cấu hình ứng dụng ngay hoặc muốn giữ log cục bộ ngắn hạn trên node nhưng không tốn phí gửi và lưu trữ ở Loki. Rủi ro là bỏ sót ngữ cảnh nếu sự cố xảy ra mà chưa kịp bật lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định khi nào nên chuyển timestamp của log theo nguồn thay vì dùng thời điểm Alloy đọc sự kiện như thế nào?"
+        knowledge: "Cân nhắc tính chính xác thứ tự thời gian và quy định out-of-order của Loki: khi Alloy bị trễ đọc (do backlog, restart hoặc batch multiline), dùng thời điểm đọc sẽ làm lệch thời gian thực của sự kiện; dùng `stage.timestamp` lấy timestamp từ log ứng dụng đảm bảo đối chiếu chính xác với traces/metrics, nhưng cần đồng bộ NTP tốt và kiểm tra cấu hình chấp nhận out-of-order của Loki để tránh log quá cũ bị từ chối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra log đến Loki chậm do nguồn đọc, pipeline xử lý, hàng đợi hay mạng bằng phương pháp nào?"
+        knowledge: "Khoanh vùng độ trễ theo từng chặng từ trái sang phải: kiểm tra offset đọc file có bám sát kích thước file thực tế không (nguồn đọc); đo tải CPU và hiệu năng regex của `loki.process` (pipeline xử lý); kiểm tra queue pending, số batch đang chờ và retry/backoff trên `loki.write` (hàng đợi/mạng/Loki ingester); đối chiếu timestamp sinh log với thời điểm xuất hiện trên Loki."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ đánh giá tác động của một nguồn log phát sinh lưu lượng đột biến lên các pipeline khác của Alloy ra sao?"
+        knowledge: "Đánh giá rủi ro chia sẻ tài nguyên trong cùng một tiến trình Alloy (CPU, RAM, disk I/O và file descriptor): một nguồn log spam có thể chiếm toàn bộ CPU vào regex `loki.process`, làm đầy memory buffer hoặc băng thông mạng, dẫn đến gián đoạn scrape Prometheus hoặc làm trễ OTLP traces chạy chung process nếu không có tách biệt pipeline hoặc giới hạn tại nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế chính sách giảm tải log khi backend Loki không thể nhận dữ liệu đúng tốc độ như thế nào?"
+        knowledge: "Xây dựng cơ chế bảo vệ đa tầng: tận dụng WAL/disk buffer giới hạn dung lượng trên `loki.write` để hấp thụ gián đoạn ngắn; thiết lập `stage.drop` hoặc rate limiting có chọn lọc (ưu tiên giữ `error`/`warn` hoặc namespace production, cắt giảm `debug`/`info` và healthcheck access logs) khi hàng đợi tiệm cận ngưỡng, tránh OOMKill làm mất toàn bộ log quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ kiểm tra log bị thiếu vì file permission, relabeling drop hoặc lỗi gửi đến Loki như thế nào?"
+        knowledge: "Kiểm tra loại trừ theo 3 tầng: (1) quyền hệ thống (UID/GID của container Alloy, SELinux/AppArmor, mount path trong Pod) và log lỗi mở file; (2) điều kiện `keep`/`drop` trong `discovery.relabel` hoặc `loki.relabel` và `stage.drop` trong `loki.process`; (3) metric và log gửi lỗi ở `loki.write` (400 out-of-order, 429 rate limit tenant, lỗi TLS/auth)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ liên kết trường trace ID trong logs với traces tại hệ thống quan sát để điều tra một request như thế nào?"
+        knowledge: "Áp dụng cơ chế correlation không làm nổ cardinality: ứng dụng ghi `trace_id` (và `span_id`) vào log JSON/structured log; Alloy giữ `trace_id` trong nội dung dòng log hoặc đẩy vào `structured_metadata` (không đưa vào stream label của Loki). Tại Grafana, cấu hình Derived Fields trong Loki datasource để trích xuất `trace_id` bằng regex/JSON và nhảy thẳng sang trace tương ứng trên Tempo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xác định điểm cần khử trùng lặp khi cùng một container bị hai Alloy instance đọc cùng log ra sao?"
+        knowledge: "Xác định nguyên nhân gây đọc trùng log trên cùng node/cluster (hai DaemonSet chạy song song khi nâng cấp, thu thập trùng cả file hostPath lẫn `loki.source.kubernetes`, hoặc mount nhầm thư mục log chứa symlink trùng lặp). Cách xử lý chuẩn là loại bỏ cấu hình thu thập trùng ngay tại nguồn (chỉ giữ một collector duy nhất đọc mỗi file/container và tách positions file riêng biệt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ lựa chọn cách triển khai Alloy để tránh đọc file log của workload nhiều lần khi node được scale hoặc rolling update ra sao?"
+        knowledge: "Đảm bảo tính liên tục của file positions khi DaemonSet rolling update: gắn thư mục lưu positions của `loki.source.file` vào một `hostPath` bền vững trên node thay vì `emptyDir`, và cấu hình chiến lược update hợp lý (`maxUnavailable: 1` với RollingUpdate tuần tự kết hợp kiểm soát `tail_from_end`) để Pod Alloy mới kế thừa đúng byte offset đã đọc trước đó mà không quét lại toàn bộ file cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ kiểm tra cấu hình credentials và tenant của Loki để tránh đẩy log sang sai môi trường như thế nào?"
+        knowledge: "Kiểm tra tính cô lập đa môi trường trên `loki.write`: rà soát `endpoint.url`, `tenant_id` (`X-Scope-OrgID`), thông tin xác thực (`basic_auth`/`bearer_token` lấy từ Secret riêng từng môi trường) và nhãn `env`/`cluster` gắn qua `external_labels`. Xác minh trên staging/CI bằng cách kiểm tra Secret mapping và truy vấn thử trên đúng tenant đích trước khi triển khai production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Pipeline OpenTelemetry Traces (OTLP) và lấy mẫu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phác thảo pipeline nhận OpenTelemetry traces qua giao thức OTLP và xuất đến backend tracing như thế nào?"
+        knowledge: "Nắm luồng OTLP chuẩn trong Alloy dùng họ component `otelcol.*`: `otelcol.receiver.otlp` mở cổng gRPC (4317) / HTTP (4318) nhận span -> `otelcol.processor.memory_limiter` bảo vệ RAM -> các processor xử lý, làm giàu hoặc lấy mẫu (`attributes`, `transform`, `tail_sampling`) -> `otelcol.processor.batch` gom gói -> `otelcol.exporter.otlp` (hoặc `otlphttp`) xuất tới backend như Tempo/Jaeger."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt vai trò OpenTelemetry receiver, processor và exporter khi các thành phần chạy trong Alloy ra sao?"
+        knowledge: "Phân biệt chức năng trong pipeline `otelcol`: receiver giải mã giao thức mạng (OTLP gRPC/HTTP) thành dữ liệu trace nội bộ; processor biến đổi, lọc, che thuộc tính, giới hạn bộ nhớ hoặc gom batch trước khi chuyển tiếp qua `output.traces`; exporter đóng gói dữ liệu thành request gửi ra ngoài kèm cấu hình TLS, auth, retry và sending queue tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra một ứng dụng có gửi span đến đúng địa chỉ, cổng và giao thức của OTLP receiver hay không như thế nào?"
+        knowledge: "Đối chiếu cấu hình SDK ở ứng dụng (`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL` là `grpc` hay `http/protobuf`, port 4317 vs 4318, đường dẫn `/v1/traces` cho HTTP) với phần `grpc`/`http` trong `otelcol.receiver.otlp` của Alloy. Kiểm tra DNS/Service, NetworkPolicy, log lỗi kết nối tại SDK và metric `accepted_spans`/`refused_spans` của receiver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt truyền OTLP qua gRPC và HTTP khi gặp lỗi kết nối hoặc cấu hình transport như thế nào?"
+        knowledge: "Hiểu đặc điểm transport của hai giao thức OTLP: gRPC (mặc định port 4317) chạy trên HTTP/2 với kết nối dài hạn, nhạy cảm với load balancer L4/L7 không hỗ trợ HTTP/2 gRPC hoặc idle timeout khiến cân bằng tải lệch giữa các gateway; HTTP/protobuf (port 4318) dùng request/response thông thường qua đường dẫn `/v1/traces`, dễ đi qua proxy/ingress chuẩn nhưng có overhead kết nối cao hơn nếu thiếu keep-alive."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn giao thức và cơ chế bảo mật OTLP cho ứng dụng chạy ngoài cluster gọi vào Alloy gateway ra sao?"
+        knowledge: "Vận dụng nguyên tắc bảo vệ lưu lượng telemetry đi qua mạng không tin cậy: ưu tiên OTLP qua TLS (HTTPS hoặc gRPC+TLS) thông qua Ingress/Gateway hỗ trợ chuẩn tương ứng, kết hợp xác thực mạnh ở tầng transport hoặc header (mTLS bằng client certificate hoặc Bearer token/API key kiểm tra qua `otelcol.auth.*` hoặc proxy phía trước), kèm rate limiting tránh lạm dụng endpoint công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế pipeline trace giữ nguyên context và các thuộc tính hữu ích trong khi che dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Nắm cấu trúc span (`trace_id`, `span_id`, `parent_span_id`, status, resource/span attributes): dùng `otelcol.processor.attributes` hoặc `otelcol.processor.transform` (OTTL) để xóa, hash hoặc regex-mask các attribute nhạy cảm (như `http.request.header.authorization`, `db.statement` chứa PII, query params chứa token) ngay trước bước batch/export mà tuyệt đối không chạm vào các trường định danh context và service metadata cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích vai trò của batch processor trong luồng traces và tác động đến độ trễ gửi dữ liệu ra sao?"
+        knowledge: "Hiểu cơ chế cân bằng hiệu năng mạng và độ trễ của `otelcol.processor.batch`: gom nhiều span thành một batch theo ngưỡng kích thước (`send_batch_size`, `send_batch_max_size`) hoặc thời gian chờ tối đa (`timeout`). Điều này giảm đáng kể số lượng RPC/HTTP overhead và tăng tỷ lệ nén, nhưng đổi lại tăng nhẹ độ trễ hiển thị span tại backend tối đa bằng giá trị `timeout` và cần thêm RAM đệm batch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn giới hạn bộ nhớ hoặc bước điều tiết để ngăn pipeline OTLP làm Alloy cạn RAM như thế nào?"
+        knowledge: "Sử dụng `otelcol.processor.memory_limiter` làm processor đầu tiên ngay sau receiver: cấu hình ngưỡng mềm (`limit_mib`/`limit_percentage`) và ngưỡng tăng đột biến (`spike_limit_mib`) thấp hơn memory limit của container Kubernetes. Khi RAM vượt ngưỡng, Alloy chủ động từ chối nhận batch mới (trả backpressure cho client) và kích hoạt GC trước khi bị hệ điều hành OOMKill."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích những tình huống nào khiến sampling tại SDK và tại collector cho kết quả quan sát khác nhau?"
+        knowledge: "Phân biệt head-based sampling (quyết định ở SDK ngay khi root span bắt đầu, chỉ biết thông tin đầu vào nên có thể bỏ lỡ lỗi hoặc slow request phát sinh ở downstream) với tail-based sampling tại collector (`otelcol.processor.tail_sampling` chờ đủ các span của một trace trong bộ nhớ rồi mới quyết định giữ dựa trên HTTP 5xx, error status hoặc latency). SDK sampling giảm lưu lượng ngay từ app còn collector sampling tốn tài nguyên nhận toàn bộ span trước khi lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt việc giữ lại trace lỗi với việc giữ ngẫu nhiên một tỷ lệ trace trong hệ thống tải cao ra sao?"
+        knowledge: "Kết hợp mục tiêu điều tra sự cố và đo lường phân bố nền: giữ lại 100% trace lỗi/latency cao (policy `status_code`, `latency` trong tail sampling) đảm bảo không bỏ sót bất thường hiếm gặp để debug; giữ ngẫu nhiên một tỷ lệ nhỏ (`probabilistic`) giúp có mẫu tham chiếu cho traffic bình thường và tiết kiệm chi phí lưu trữ khi tải rất lớn, đồng thời cần giới hạn tốc độ để tránh ngập nếu lỗi xảy ra diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích giới hạn của tail sampling khi trace phân tán qua nhiều collector và thiếu đầy đủ span như thế nào?"
+        knowledge: "Hiểu điều kiện tiên quyết của tail sampling: mọi span có cùng `trace_id` bắt buộc phải đi vào cùng một instance collector trong cửa sổ thời gian `decision_wait`. Nếu có nhiều replica gateway sau LoadBalancer round-robin thông thường, các span của cùng một trace bị chia rẽ sang các instance khác nhau dẫn đến quyết định sai hoặc thiếu span; cần tầng load-balancing định tuyến theo `trace_id` (`otelcol.exporter.loadbalancing`) phía trước tầng tail sampling và cấp đủ RAM giữ trạng thái chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá rủi ro khi quy tắc lọc attributes xóa nhầm trace ID hoặc thông tin định tuyến cần cho điều tra ra sao?"
+        knowledge: "Phân biệt trường định danh giao thức (`trace_id`, `span_id`, `parent_span_id` là cấu trúc lõi của span) với resource/span attributes (`service.name`, `deployment.environment`, `tenant`, thông tin routing): nếu regex hoặc danh sách allow/deny trong `attributes`/`transform` xóa nhầm attribute định danh service, tenant hoặc correlation key (`http.route`, `messaging.destination`), backend sẽ mất khả năng phân nhóm, gãy service graph hoặc từ chối ghi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra nguyên nhân backend hiển thị trace thiếu span dù ứng dụng đã tạo đầy đủ như thế nào?"
+        knowledge: "Lần theo các nguyên nhân phổ biến gây mất span từng phần: ứng dụng con quên propagate W3C `traceparent` header (tạo thành trace rời rạc chứ không mất span); head/tail sampling không đồng nhất hoặc `decision_wait` quá ngắn làm span đến muộn bị rớt; `memory_limiter` từ chối nhận một phần batch; exporter hết retry/timeout do payload lớn; hoặc giới hạn số span/trace tại backend (Tempo)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định dấu hiệu mất span do exporter timeout, retry exhaustion hoặc collector bị quá tải ra sao?"
+        knowledge: "Dựa vào metric tự giám sát của pipeline `otelcol`: theo dõi số span bị từ chối ở `memory_limiter`/receiver (`refused_spans`), kích thước hàng đợi `sending_queue` tiến sát dung lượng tối đa, tỷ lệ `send_failed_spans` tăng cao và thông báo `retry exhausted`/`context deadline exceeded` trong log nội bộ của `otelcol.exporter.*`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ giải thích cách resource attributes như service.name và deployment.environment giúp nhận diện nguồn traces như thế nào?"
+        knowledge: "Hiểu vai trò của Resource trong mô hình dữ liệu OpenTelemetry: resource attributes mô tả thực thể sinh ra telemetry (bất biến trong suốt vòng đời process như `service.name`, `service.version`, `deployment.environment`, `k8s.pod.name`). Các backend tracing dùng trực tiếp `service.name` để vẽ service dependency map, phân tách chỉ số RED (Rate, Errors, Duration) và lọc theo môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế quy tắc chuẩn hóa tên service để tránh cùng một ứng dụng xuất hiện thành nhiều service trong tracing backend ra sao?"
+        knowledge: "Áp dụng quy ước đặt tên chuẩn từ cả hai phía: thống nhất thiết lập `OTEL_SERVICE_NAME` / `service.name` theo format nhất quán trong template triển khai ứng dụng, kết hợp `otelcol.processor.k8sattributes` hoặc `otelcol.processor.transform` trong Alloy để ánh xạ và chuẩn hóa các biến thể không đồng bộ (viết hoa/thường, tên mặc định `unknown_service`, hậu tố pod/version lẫn vào `service.name`) về một tên logic duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ kiểm tra lỗi certificate, authentication hoặc tenant khi gửi traces sang backend như thế nào?"
+        knowledge: "Kiểm tra cấu hình `tls`, `auth` và `headers` trên `otelcol.exporter.*`: xác minh CA cert/client cert có khớp chứng chỉ của backend và còn hạn hay không (lỗi x509), kiểm tra token/credentials và header phân định tenant (như `X-Scope-OrgID` cho Tempo) có được đính kèm qua `otelcol.auth.headers` hoặc `headers` block không, đối chiếu mã lỗi gRPC (`Unauthenticated`, `PermissionDenied`) hoặc HTTP 401/403 trong log Alloy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ chọn mức độ chi tiết của attributes và span events để tránh chi phí cao mà vẫn nhận ra nút thắt như thế nào?"
+        knowledge: "Cân bằng giá trị chẩn đoán với dung lượng lưu trữ/băng thông: giữ các semantic conventions thiết yếu xác định nguyên nhân chậm (như `db.system`, `db.operation`, `http.route`, `http.status_code`, lỗi exception event), loại bỏ hoặc cắt ngắn (truncate) các payload lớn (toàn bộ request/response body, câu SQL quá dài, danh sách header dư thừa) bằng `transform`/`attributes` processor trước khi batch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ kiểm chứng việc đổi processor order có ảnh hưởng đến tỷ lệ traces được giữ lại và tính chính xác của dữ liệu ra sao?"
+        knowledge: "Hiểu rõ sự phụ thuộc thứ tự trong chuỗi `otelcol.processor.*`: `memory_limiter` luôn phải đứng đầu để bảo vệ RAM; nếu đặt `tail_sampling` trước `attributes`/`transform` làm giàu nhãn hoặc che dữ liệu thì điều kiện sampling không thấy được trường vừa sửa; nếu đặt `batch` trước `tail_sampling` sẽ phá vỡ cơ chế gom theo `trace_id`. Cần kiểm thử trên staging với tập trace mẫu để so sánh tỷ lệ giữ trace và thuộc tính đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ thiết kế đường chuyển tiếp OTLP sang nhiều backend nhưng tránh chia sẻ trường không được phép ra sao?"
+        knowledge: "Áp dụng mô hình tách nhánh (fan-out có xử lý riêng) trong component graph: `otelcol.receiver.otlp` (hoặc processor chung phía đầu) chuyển tiếp đồng thời tới hai nhánh processor riêng biệt (ví dụ nhánh A giữ đầy đủ cho backend nội bộ bảo mật cao, nhánh B chạy `attributes`/`transform` xóa hoặc che các trường nhạy cảm/PII trước khi đi vào `otelcol.exporter` gửi tới hệ thống phân tích thứ ba)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ so sánh kiểm tra độ trễ theo metric với điều tra theo trace khi một API tăng p99 latency như thế nào?"
+        knowledge: "Phối hợp hai tín hiệu bổ trợ lẫn nhau: metrics (histogram `http_server_request_duration_seconds`) nhanh chóng phát hiện xu hướng tăng p99 latency trên toàn bộ traffic với chi phí thấp nhưng không chỉ rõ request nào chậm và chậm ở hàm/service con nào; trace (đặc biệt liên kết qua Exemplars từ histogram sang trace mẫu có latency cao) cung cấp waterfall chi tiết từng span qua các microservice và truy vấn DB để tìm đúng nút thắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Thu thập và chuyển tiếp Continuous Profiling"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt continuous profiling với trace sampling theo loại thông tin hiệu năng mà mỗi tín hiệu cung cấp ra sao?"
+        knowledge: "Phân biệt góc nhìn theo trục request và trục tài nguyên hệ thống: trace sampling ghi lại hành trình một request cụ thể qua các service (thời gian chờ I/O, RPC, status từng span) nhưng không nhìn sâu vào từng hàm nội bộ tiêu tốn CPU; continuous profiling lấy mẫu call stack/heap định kỳ ở mức process/code để chỉ ra chính xác hàm/method nào chiếm nhiều CPU, RAM allocation hoặc lock contention theo thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích profiles bổ sung những thông tin nào về CPU, allocation và call stack mà metrics hoặc traces chưa thể hiện rõ?"
+        knowledge: "Hiểu giá trị độc nhất của flame graph từ profiles: metrics tổng hợp chỉ cho biết CPU/RAM Pod tăng cao nhưng không biết hàm nào gây ra; traces cho biết một span xử lý nội bộ kéo dài nhưng không giải thích thời gian đó do vòng lặp tính toán CPU, GC pause, cấp phát object quá mức (`alloc_space`/`inuse_space`) hay chờ mutex/goroutine. Profiles giải phẫu tới tận stack trace mức hàm/dòng code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định cách thu thập profiling từ ứng dụng hoặc exporter phù hợp với phiên bản Alloy và backend đang dùng ra sao?"
+        knowledge: "Nắm các phương thức thu thập profile mà Alloy hỗ trợ cho Pyroscope: pull từ HTTP pprof/profiling endpoint của ứng dụng (`pyroscope.scrape`), thu thập không cần sửa code ở mức kernel cho các ứng dụng trên node (`pyroscope.ebpf` dùng eBPF), hoặc thu thập chuyên biệt cho JVM (`pyroscope.java`), đồng thời kiểm tra tính tương thích định dạng và cờ stability trong phiên bản Alloy đang triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế đường chuyển tiếp profiles từ nguồn đến hệ thống như Pyroscope mà vẫn bảo vệ thông tin stack ra sao?"
+        knowledge: "Thiết kế pipeline `discovery.kubernetes` -> `discovery.relabel` -> `pyroscope.scrape`/`pyroscope.ebpf` -> `pyroscope.write`: bảo vệ dữ liệu nhạy cảm trên đường truyền bằng TLS/mTLS và xác thực (`bearer_token`/`basic_auth`/tenant header) ở `pyroscope.write`; giới hạn endpoint profiling chỉ lắng nghe trên mạng nội bộ hoặc qua NetworkPolicy, và kiểm soát chặt phạm vi Pod/namespace được phép profile."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn sampling interval và cấu hình profiler dựa trên độ chính xác cần thiết và overhead như thế nào?"
+        knowledge: "Cân bằng giữa độ mịn dữ liệu và chi phí hiệu năng: tần suất lấy mẫu stack quá cao hoặc kéo profile quá dày đặc với `scrape_interval` quá ngắn làm tăng CPU overhead, tốn dung lượng mạng và lưu trữ; tần suất hợp lý (thường ~15s scrape interval hoặc sample rate mặc định cho CPU eBPF, kích hoạt heap/mutex profile có chọn lọc) giữ overhead ở mức rất thấp mà vẫn đủ dữ liệu hội tụ thành flame graph tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra một ứng dụng có profiling endpoint nhưng Alloy chưa ghi nhận profile do discovery hoặc auth bằng những bước nào?"
+        knowledge: "Kiểm tra theo trình tự kết nối và khám phá: xác nhận target có xuất hiện trong output của `discovery.kubernetes`/`discovery.relabel` với đúng `__address__`, scheme và đường dẫn profiling (vd `/debug/pprof/...`) hay không; kiểm tra log nội bộ và trạng thái component `pyroscope.scrape` để phát hiện lỗi DNS, connection refused, TLS hoặc HTTP 401/403 nếu endpoint yêu cầu xác thực; kiểm tra `pyroscope.write` có lỗi đẩy dữ liệu không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt lỗi không thu được profile với profile rỗng vì ứng dụng không có tải như thế nào?"
+        knowledge: "Dựa vào trạng thái HTTP, kích thước phản hồi và metric/log của component profiling: nếu thu thập thất bại (connection refused, timeout, 404, 401, lỗi write), Alloy ghi nhận lỗi scrape/gửi và không có dữ liệu mẫu hợp lệ; nếu scrape thành công (HTTP 200) nhưng ứng dụng đang nhàn rỗi (idle), CPU profiler không ghi nhận được stack sample đang chạy (profile rỗng hoặc rất ít mẫu), trong khi các profile dạng heap snapshot vẫn có dữ liệu nền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá nguy cơ profile để lộ tên hàm, đường dẫn mã nguồn hoặc thông tin bộ nhớ nhạy cảm ra sao?"
+        knowledge: "Nhận diện bề mặt rủi ro bảo mật đặc thù của profiling: call stack tiết lộ kiến trúc nội bộ, tên class/method nghiệp vụ, đường dẫn thư mục build và thư viện phụ thuộc (hữu ích cho kẻ tấn công tìm lỗ hổng); một số cấu hình hoặc memory dump không an toàn có thể gián tiếp phản ánh hành vi xử lý dữ liệu. Do đó profile phải được coi là dữ liệu nội bộ nhạy cảm cao, không phơi bày công khai và cần kiểm soát truy cập chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ gắn nhãn service và môi trường cho profiles mà không dùng các định danh người dùng có cardinality cao như thế nào?"
+        knowledge: "Áp dụng quy tắc giữ cardinality thấp tương tự metrics/Loki trên `discovery.relabel`: chỉ giữ và chuẩn hóa các nhãn phục vụ nhóm dữ liệu hiệu năng như `service_name`, `cluster`, `namespace`, `env` (và `pod`/`node` ở mức kiểm soát), tránh tuyệt đối việc gán các tag biến thiên theo từng request, user ID hay session ID vào profile labels gây phình chỉ mục Pyroscope."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đối chiếu CPU profile và trace của cùng giai đoạn để xác định phần thời gian thực sự dùng CPU ra sao?"
+        knowledge: "Kết hợp Span Profiles (hoặc đối chiếu theo khoảng thời gian + nhãn `service_name`/`pod` giữa Tempo và Pyroscope): trace cho biết tổng wall-clock time của span (bao gồm cả thời gian chờ I/O, network, DB lock), còn CPU profile trong đúng khung thời gian đó cho thấy phân bổ thời gian thực thi trên CPU. Nếu span dài nhưng CPU profile thấp chứng tỏ bottleneck nằm ở I/O hoặc chờ khóa; nếu cả hai cùng cao chứng tỏ nút thắt là CPU-bound."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế quyền truy cập và retention riêng cho profiles so với metrics tổng hợp dựa trên mức nhạy cảm nào?"
+        knowledge: "Phân tầng chính sách quản trị dữ liệu: metrics tổng hợp chứa số liệu thống kê trừu tượng nên có thể lưu dài hạn (nhiều tháng/năm) cho phân tích xu hướng và mở rộng quyền xem dashboard; profiles chi tiết tới tên hàm và cấu trúc code nên cần RBAC chặt hơn (chỉ đội phát triển/SRE sở hữu service xem đúng tenant/service) và thời gian retention ngắn hơn (vài ngày tới vài tuần) để tối ưu lưu trữ và giảm rủi ro lộ thông tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra tính tương thích của định dạng profiles và cơ chế export trước khi thay đổi pipeline như thế nào?"
+        knowledge: "Kiểm tra sự khớp nối định dạng đầu vào và đầu ra theo phiên bản: xác định ứng dụng xuất định dạng gì (Go pprof, JFR/async-profiler, eBPF symbols), component thu thập của Alloy (`pyroscope.scrape`, `pyroscope.ebpf`, `pyroscope.java`) có hỗ trợ profile type đó (`cpu`, `memory`, `goroutine`, `mutex`, `block`) và có tương thích với phiên bản Pyroscope server đích (giao thức push, tenant header) trên môi trường staging trước khi cắt chuyển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Triển khai Grafana Alloy trên Kubernetes, HA và GitOps"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn triển khai Alloy dạng DaemonSet, Deployment hoặc thành phần sidecar trong Kubernetes dựa trên nhu cầu nào?"
+        knowledge: "Căn cứ vào vị trí nguồn dữ liệu và mô hình mở rộng: DaemonSet bắt buộc khi cần đọc log file container trên từng node (`/var/log/pods`), node metrics (`unix` exporter) hoặc eBPF profiling (`pyroscope.ebpf`); Deployment phù hợp cho Alloy gateway nhận OTLP, chạy tail sampling hoặc thực hiện scrape tập trung với clustering; sidecar dùng khi cần cô lập tuyệt đối theo Pod, chia sẻ volume file nội bộ không qua hostPath hoặc tách biệt hoàn toàn giữa các tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định quyền RBAC tối thiểu cho Alloy để discovery Pod, Service và node mà không cấp quyền thay đổi workload ra sao?"
+        knowledge: "Áp dụng nguyên tắc least privilege trong `ClusterRole`/`Role`: chỉ cấp các verb chỉ đọc (`get`, `list`, `watch`) trên đúng tập tài nguyên cần cho `discovery.kubernetes` hoặc `otelcol.processor.k8sattributes` (`pods`, `services`, `endpoints`, `endpointslices`, `nodes`, `namespaces`, và `ingresses` nếu dùng); tuyệt đối không cấp `create`/`update`/`delete` hay quyền đọc `secrets` trên toàn cluster nếu không thực sự cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế cách gắn metadata namespace, workload và cluster từ Kubernetes vào các signal mà không lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Dùng `discovery.kubernetes` + `discovery.relabel` (cho Prometheus/Loki/Pyroscope) và `otelcol.processor.k8sattributes` (cho OTLP) để tự động trích xuất metadata an toàn (`k8s.cluster.name`, `k8s.namespace.name`, `k8s.deployment.name`, `k8s.pod.name`, `k8s.node.name`), đồng thời áp dụng allowlist các nhãn/annotation thay vì sao chép toàn bộ `labels`/`annotations` hoặc biến môi trường của Pod vốn có thể vô tình chứa token hay thông tin nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích ảnh hưởng của hostPath hoặc volume mount khi Alloy cần đọc log container ở cấp node ra sao?"
+        knowledge: "Đánh giá cả rủi ro bảo mật và ổn định vận hành khi mount `hostPath`: để đọc log trên node, DaemonSet Alloy cần mount `/var/log/pods` (và `/var/log/containers` hoặc thư mục runtime thực tế) ở chế độ `readOnly: true`, còn thư mục lưu positions nên tách riêng một `hostPath` ghi được; cần chú ý chính sách Pod Security Standards, quyền sở hữu file trên node (SELinux/AppArmor/UID) và tránh mount rộng cả `/` hay `/var/lib` không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tình huống quyền đọc log trên node thay đổi sau nâng cấp runtime hoặc Kubernetes như thế nào?"
+        knowledge: "Hiểu sự thay đổi đường dẫn thực tế (symlink `/var/log/containers` trỏ tới `/var/log/pods/...` hoặc `/var/lib/docker/containers`), định dạng log (Docker JSON sang CRI format) và quyền file (UID/GID/SELinux context) khi nâng cấp containerd/CRI-O/OS. Cần kiểm thử trên node canary trước, cập nhật volume mount đúng đích thực của symlink, điều chỉnh `securityContext` và chuyển `stage.docker` sang `stage.cri` trong `loki.process` nếu định dạng dòng log đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cấu hình requests, limits và tài nguyên lưu trữ tạm cho Alloy dựa trên mức metrics và logs dự kiến như thế nào?"
+        knowledge: "Định cỡ tài nguyên Kubernetes dựa trên đặc tính tải thực tế: đặt CPU `requests` đủ xử lý lưu lượng scrape/parse bình thường (tránh CPU throttling làm tăng độ trễ pipeline) và đặt CPU `limits` hợp lý; đặt memory `requests`/`limits` lớn hơn tổng mức RAM của active series, batch/queue và `memory_limiter` để tránh OOMKill; cấp đủ dung lượng `emptyDir` hoặc PVC/`hostPath` cho WAL (`prometheus.remote_write`, `loki.write`) và file positions."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá tác động của node autoscaling và Pod rescheduling đến việc thu thập logs theo vị trí trên node ra sao?"
+        knowledge: "Phân tích vòng đời log trên node tạm thời (ephemeral node): khi cluster scale-in node hoặc Pod bị reschedule, node cũ có thể bị xóa trước khi DaemonSet Alloy kịp đẩy hết backlog log qua `loki.write`, dẫn tới mất những dòng log cuối cùng; khi Pod Alloy bị reschedule sang node mới sẽ không thể đọc file log ở node cũ. Cần thiết lập `terminationGracePeriodSeconds` đủ để flush buffer khi drain node và gửi log nhanh với batch timeout ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt việc dùng Alloy DaemonSet cho telemetry cục bộ với gateway Deployment để tập trung xử lý OTLP ra sao?"
+        knowledge: "Hiểu kiến trúc hai tầng (Agent + Gateway): DaemonSet trên từng node tối ưu để thu thập mọi tín hiệu gắn với phần cứng/file cục bộ (node metrics, container logs, eBPF profiles) và nhận OTLP cục bộ qua node IP để giảm chi phí liên mạng (cross-AZ); còn Gateway Deployment tập trung nhận luồng OTLP từ DaemonSet hoặc trực tiếp từ ứng dụng để thực hiện các tác vụ cần ngữ cảnh toàn cục như tail sampling, lọc/che PII tập trung và gộp kết nối xuất ra backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn cơ chế service discovery cho Alloy gateway để nhận telemetry khi nhiều replica được scale như thế nào?"
+        knowledge: "Nắm vấn đề cân bằng tải của giao thức dài hạn (nhất là OTLP gRPC trên HTTP/2): Kubernetes Service `ClusterIP` mặc định cân bằng tải ở tầng L4 theo kết nối TCP, khiến client giữ một kết nối tới mãi một Pod Alloy cũ khi gateway scale-out. Cần dùng Headless Service kết hợp client-side load balancing (ở OTel SDK hoặc tầng DaemonSet Alloy dùng `otelcol.exporter.loadbalancing` giải quyết endpoint), hoặc đặt L7 gRPC-aware proxy phía trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế phân phối tải giữa các Alloy replicas để tránh xử lý trùng target scrape hoặc đọc trùng log ra sao?"
+        knowledge: "Phân biệt theo cơ chế thu thập: với Prometheus scrape trên Deployment nhiều replica, kích hoạt tính năng clustering tích hợp của Alloy (`--cluster.enabled` + `clustering { enabled = true }` trong `prometheus.scrape`) để các replica tự dùng consistent hashing chia đều danh sách target và tránh scrape trùng; với log node, chạy dạng DaemonSet (mỗi node đúng 1 Pod Alloy) để mỗi file chỉ được đọc một lần; với OTLP, phân tải qua Service/loadbalancing exporter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn chiến lược sharding hoặc phân phối trách nhiệm scrape theo phiên bản Alloy và khối lượng target ra sao?"
+        knowledge: "Đối chiếu hai phương pháp chia tải scrape: sử dụng Alloy clustering tích hợp (tự động phân chia target động dựa trên gossip/ring giữa các replica và tự tái phân bổ khi scale/restart, rất tiện cho Deployment lớn); hoặc sharding tĩnh/tách theo namespace/domain (tách nhiều StatefulSet/Deployment Alloy với `discovery.relabel` theo hash hoặc theo từng nhóm namespace) khi muốn cô lập hoàn toàn blast radius hoặc kiểm soát tải dự đoán được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra readiness và liveness của Alloy để tránh restart do tải telemetry tăng ngắn hạn ra sao?"
+        knowledge: "Cấu hình probe tách biệt sức khỏe tiến trình với tải xử lý tức thời: dùng endpoint HTTP sẵn có của Alloy (`/-/ready` cho readinessProbe và `/-/healthy` cho livenessProbe), đặt `timeoutSeconds` và `failureThreshold` đủ lớn để tránh Kubernetes kill Pod oan khi Alloy đang nạp cấu hình nặng hoặc GC dưới tải burst; lưu ý không để livenessProbe phụ thuộc trạng thái kết nối tới backend bên ngoài vì khi backend sập sẽ gây vòng lặp restart toàn bộ Alloy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xây dựng quy trình rolling update Alloy sao cho không làm đứt luồng OTLP hoặc bỏ sót log ra sao?"
+        knowledge: "Thiết kế chiến lược cập nhật không gián đoạn: đối với Gateway Deployment, đảm bảo `PodDisruptionBudget`, `maxUnavailable: 0` / `maxSurge: 1` (hoặc tỷ lệ an toàn), cấu hình `preStop` sleep ngắn kèm `terminationGracePeriodSeconds` đủ để Kubernetes gỡ endpoint khỏi Service và Alloy drain xong các span/batch đang nằm trong `sending_queue` trước khi tắt; đối với DaemonSet log, dùng `hostPath` lưu file positions và cập nhật tuần tự từng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ quản lý ConfigMap, Secret và phiên bản Helm chart hoặc manifest theo cơ chế GitOps như thế nào?"
+        knowledge: "Thiết lập quy trình khai báo hoàn toàn trên Git: ghim cố định phiên bản Helm chart và image tag của Alloy trong Git repository; lưu cấu hình `.alloy` qua Helm values/ConfigMap và đồng bộ qua ArgoCD/Flux (kèm kiểm tra `alloy validate` trong CI trước khi merge); quản lý thông tin nhạy cảm tách riêng qua External Secrets Operator hoặc Sealed Secrets thay vì lưu plain secret trong ConfigMap hoặc Git."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra cấu hình thay đổi có được áp dụng vào đúng replica, node và namespace hay không như thế nào?"
+        knowledge: "Xác minh end-to-end sau khi triển khai thay đổi: kiểm tra ConfigMap/Secret trên cluster đã cập nhật đúng nội dung và được gắn vào đúng Pod/namespace chưa; kiểm tra cơ chế config-reloader (hoặc annotation checksum trigger rollout) đã kích hoạt reload/restart trên toàn bộ các replica/DaemonSet Pod chưa; đối chiếu log reload thành công và metric/trạng thái component trên từng Pod thay vì chỉ kiểm tra một Pod đại diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt rủi ro dùng một pipeline chung cho staging và production với tách hẳn backend và thông tin xác thực ra sao?"
+        knowledge: "Đánh giá rủi ro vận hành và bảo mật khi dùng chung pipeline: lỗi cấu hình hoặc thử nghiệm tải cao/cardinality explosion ở staging có thể làm tràn RAM/queue gây mất dữ liệu production, hoặc nhầm lẫn nhãn làm dữ liệu giả kích hoạt cảnh báo thật. Tách riêng instance/pipeline hoặc ít nhất tách hẳn credential, tenant, endpoint backend và quy trình triển khai độc lập giúp bảo vệ SLA của production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế đường tiếp nhận telemetry từ workload ngoài Kubernetes mà vẫn xác thực nguồn và gắn nhãn đúng cluster ra sao?"
+        knowledge: "Thiết lập điểm nhập an toàn cho workload ngoài cluster (VM, bare-metal, serverless): phơi bày Alloy Gateway qua Ingress/LoadBalancer dùng TLS/mTLS và xác thực token/API key rõ ràng; sử dụng `otelcol.receiver.otlp` (hoặc receiver tương ứng) kết hợp processor kiểm tra/gắn cứng nhãn định danh nguồn (`environment`, `source_cluster` hoặc `host`) để không bị giả mạo nhãn lẫn với workload trong cluster Kubernetes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tự giám sát Alloy, tối ưu hiệu năng và khả năng chịu lỗi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những metric tự giám sát nào của Alloy phản ánh số lượng target, sample, record và span được xử lý?"
+        knowledge: "Nắm hệ thống metric nội bộ do Alloy phát hành tại `/metrics` (hoặc qua `prometheus.exporter.self`): nhóm metric về discovery/scrape (số target active, `up`, `scrape_samples_scraped`), nhóm `prometheus.remote_write` (samples pending, sent, dropped, failed), nhóm Loki (số dòng log đọc, gửi, drop) và nhóm OpenTelemetry Collector (`otelcol_receiver_accepted_*`, `otelcol_receiver_refused_*`, `otelcol_exporter_sent_*`, `otelcol_exporter_send_failed_*` cho spans, metric points và log records)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế dashboard tự giám sát Alloy theo CPU, RAM, độ trễ gửi, retry, dropped records và queue depth như thế nào?"
+        knowledge: "Tổ chức dashboard theo 4 góc nhìn sức khỏe collector: (1) Tài nguyên hệ thống (CPU usage so với limit, Resident/Heap RAM, Goroutines, GC pause, dung lượng disk WAL); (2) Thông lượng đầu vào so với đầu ra theo từng tín hiệu (samples, log lines, spans vào và xuất thành công); (3) Chỉ số nghẽn và độ trễ (queue depth/capacity ratio, thời gian gửi batch, số lần retry); (4) Chỉ số mất dữ liệu (dropped, refused, failed records ở mỗi component)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt sự cố không thu thập được ở nguồn với sự cố không xuất được về backend bằng metric tại các thành phần nào?"
+        knowledge: "So sánh tỷ lệ thông lượng giữa các component đầu chuỗi và cuối chuỗi: nếu số target discovered bằng 0, `up == 0`, số dòng đọc ở `loki.source.*` đứng yên hoặc `otelcol_receiver_accepted_*` bằng 0 nghĩa là đứt gãy ở nguồn thu thập/discovery/network vào; ngược lại nếu đầu vào vẫn tăng bình thường nhưng `sent` giảm về 0 kèm `queue_size`, `retries` hoặc `send_failed`/`dropped` tăng ở exporter/writer nghĩa là lỗi nằm ở chặng xuất hoặc backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra component graph và trạng thái của từng node trong graph để khoanh vùng nơi dữ liệu ngừng chảy ra sao?"
+        knowledge: "Sử dụng giao diện web quản trị của Alloy (và tính năng `livedebugging`): quan sát sơ đồ component graph để xác nhận từng node đang ở trạng thái healthy hay báo lỗi đánh giá cấu hình/runtime, xem chi tiết tham số và output thực tế đang truyền giữa hai node liên tiếp, kết hợp đối chiếu throughput giữa node trước và node sau để chỉ ra chính xác điểm nghẽn hoặc drop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế cảnh báo khi một signal ngừng tới backend dù tiến trình Alloy vẫn còn running như thế nào?"
+        knowledge: "Tránh bẫy chỉ alert theo trạng thái Pod Running: xây dựng bộ alert dựa trên tốc độ dữ liệu đầu ra và tỷ lệ lỗi (ví dụ tốc độ `sent` samples/logs/spans giảm đột ngột về 0 trong khoảng thời gian xác định bằng `rate(...) == 0` hoặc `absent()` từ góc nhìn backend, kết hợp tỷ lệ `send_failed`/`refused`/`dropped > 0` và độ sâu queue vượt ngưỡng cao kéo dài) để phát hiện silent failure kịp thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra log nội bộ Alloy chứa lỗi pipeline nhưng không tạo thêm vòng lặp thu thập log như thế nào?"
+        knowledge: "Hiểu nguy cơ vòng lặp log (log amplification loop): khi Alloy ghi log lỗi gửi đi (ví dụ lỗi `loki.write`) ra stdout của chính nó rồi DaemonSet Alloy lại thu thập chính log stdout đó và gửi lỗi tiếp tạo vòng lặp vô tận. Cần loại trừ chính Pod/container Alloy khỏi `discovery.relabel` của pipeline log gửi về backend (hoặc định tuyến log nội bộ Alloy sang file/kênh kiểm tra riêng với mức info/warn, xem bằng `kubectl logs` hoặc hệ thống giám sát độc lập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định hiện tượng queue tăng liên tục là do burst tạm thời hay backend xử lý chậm kéo dài như thế nào?"
+        knowledge: "Phân tích động thái của đường cong queue depth kết hợp tốc độ nạp và xả: trong burst tạm thời, tốc độ đầu vào tăng vọt trong thời gian ngắn rồi hạ xuống và tốc độ xuất duy trì cao giúp queue rút dần về mức nền; nếu backend chậm kéo dài, tốc độ đầu vào bình thường nhưng tốc độ xuất giảm thấp hoặc liên tục có retry/HTTP 5xx/429 khiến độ dốc queue tăng đều không có dấu hiệu xả xuống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích tỷ lệ bytes đầu vào và đầu ra để đánh giá hiệu quả batch, lọc và nén dữ liệu ra sao?"
+        knowledge: "Đo lường hiệu quả tối ưu băng thông qua tỷ lệ giữa dung lượng thô thu nhận được tại receiver/scraper và dung lượng thực tế gửi ra mạng sau bước xử lý (`drop`, `relabel`, che lọc) và nén (`snappy`/`gzip`/`zstd` trong batch exporter). Tỷ lệ nén và giảm tải thấp bất thường thường chỉ ra kích thước batch quá nhỏ khiến gửi nhiều request lặt vặt, thiếu nén hoặc quy tắc lọc không hiệu quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ dùng load test telemetry để tìm ngưỡng throughput của Alloy mà không làm ảnh hưởng production như thế nào?"
+        knowledge: "Thực hiện benchmark trong môi trường tách biệt (staging/perf test) mô phỏng đúng cấu hình component graph và tài nguyên CPU/RAM tương đương production: sử dụng bộ sinh tải tổng hợp (như `telemetrygen` cho OTLP, công cụ giả lập exporter nhiều series hoặc sinh log tốc độ cao) tăng dần lưu lượng để đo điểm bão hòa CPU, bộ nhớ, latency và thời điểm bắt đầu drop mà không đụng tới cluster hay backend production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn chính sách drop, sample hoặc giảm nhãn khi lưu lượng vượt khả năng xử lý dựa trên mức ưu tiên của signal ra sao?"
+        knowledge: "Thiết lập thứ tự ưu tiên theo giá trị vận hành (tiering): bảo vệ tối đa metrics phục vụ SLO/alert và error logs/error traces; khi quá tải, áp dụng các bước giảm tải có kiểm soát theo thứ tự: cắt bỏ log DEBUG/access log nhiễu, tăng tỷ lệ sampling cho traces thông thường (giữ nguyên trace lỗi), giảm hoặc xóa các metric/nhãn debug không dùng trong alert để giữ sự ổn định cho hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phát hiện regex hoặc transform rule có chi phí CPU cao gây tăng latency toàn pipeline bằng cách nào?"
+        knowledge: "Kết hợp quan sát metric CPU và tự profiling chính Alloy: kiểm tra mức tiêu thụ CPU bất thường của tiến trình Alloy so với lưu lượng dữ liệu; bật pprof endpoint (CPU profile) trên Alloy để xem flame graph hàm nào chiếm CPU nhiều nhất (thường lộ rõ ở các bước chạy regex phức tạp trong `loki.process`, `relabel` hoặc `otelcol.processor.transform`), từ đó đơn giản hóa regex hoặc chuyển sang phép so sánh chuỗi/JSON key trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá nguy cơ pipeline xử lý một signal chiếm hết bộ nhớ làm các signal khác bị mất dữ liệu ra sao?"
+        knowledge: "Hiểu rủi ro chung không gian bộ nhớ (shared memory space) trong một binary Go duy nhất: ví dụ một đợt log burst hoặc tail-sampling lượng trace khổng lồ có thể đẩy mức dùng heap vượt container memory limit khiến Linux OOMKiller giết toàn bộ Pod Alloy, làm mất sạch cả dữ liệu metrics SLO trong bộ đệm chưa kịp ghi. Vì vậy cần `memory_limiter`, giới hạn `capacity` queue cho từng pipeline và theo dõi mức RAM độc lập của mỗi luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định cách tách hàng đợi hoặc tiến trình Alloy để cô lập sự cố giữa metrics, logs, traces và profiles như thế nào?"
+        knowledge: "Vận dụng nguyên tắc bulkhead ở hai mức: ở mức cấu hình, tách riêng các component xử lý và exporter/WAL cho từng signal hoặc từng tenant quan trọng để tránh nghẽn queue chéo; ở mức triển khai Kubernetes, tách riêng Deployment/DaemonSet Alloy chuyên biệt cho nhóm tín hiệu trọng yếu (ví dụ Alloy riêng cho Prometheus metrics SLO tách khỏi Alloy xử lý logs/traces khối lượng biến động mạnh)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ ước tính sức chứa queue và thời gian chịu lỗi backend trước khi telemetry bắt đầu bị loại bỏ ra sao?"
+        knowledge: "Tính toán dung lượng đệm thực tế theo công thức tốc độ vào nhân thời gian chịu lỗi: với queue trong RAM (`sending_queue` nhân kích thước batch trung bình), dung lượng nhỏ và chịu được ngắn (vài giây tới vài phút tùy RAM); với WAL trên đĩa (`prometheus.remote_write`, `loki.write`), thời gian chịu lỗi phụ thuộc vào tốc độ sinh bytes/giây (sau nén), dung lượng đĩa khả dụng và thời hạn tối đa giữ WAL trước khi ghi đè/xóa dữ liệu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra việc retry gây ra bản ghi trùng và chọn điểm chống trùng lặp phù hợp như thế nào?"
+        knowledge: "Hiểu cơ chế gửi at-least-once khi retry (khi backend xử lý xong nhưng timeout phản hồi làm Alloy gửi lại batch): xác minh bằng cách đối chiếu số bản ghi gửi lại và kiểm tra trùng lặp tại backend. Việc chống trùng lặp hiệu quả phụ thuộc đặc tính từng backend: Prometheus/Mimir chống trùng theo cặp (metric+labels, timestamp) hoặc nhãn `replica`; Loki/Tempo cần cấu hình hợp lý backoff và nhận diện qua `trace_id`/`span_id` tại backend thay vì lưu trạng thái phức tạp trên agent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế thử nghiệm khôi phục sau restart Alloy để kiểm tra dữ liệu nào được giữ, được gửi lại hoặc bị mất ra sao?"
+        knowledge: "Thiết kế bài test chaos có kiểm soát trên staging: bơm lượng telemetry có đánh dấu tuần tự (sequence number/timestamp) liên tục trong khi ngắt kết nối backend hoặc gửi tín hiệu `SIGTERM`/restart Pod Alloy giữa chừng, sau đó khôi phục kết nối và đối chiếu tại backend xem dữ liệu từ WAL (`prometheus.remote_write`, `loki.write`), positions file của log và dữ liệu chỉ nằm trong memory queue (như OTLP batch chưa xuất) bị mất hoặc gửi lại ra sao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân biệt giới hạn bộ nhớ thực tế của collector với dung lượng đệm dữ liệu bền vững theo cấu hình như thế nào?"
+        knowledge: "Phân biệt rõ hai tầng lưu trữ: bộ nhớ RAM (container memory limit, `GOMEMLIMIT`, `otelcol.processor.memory_limiter`, kích thước `sending_queue` trên RAM) quyết định khả năng xử lý tức thời và dễ mất trắng khi Pod crash/OOM; còn dung lượng đệm bền vững trên đĩa (PVC/`hostPath` cho WAL của Prometheus/Loki và file positions) lưu dữ liệu qua được lần restart Pod nhưng bị giới hạn bởi dung lượng volume và IOPS đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Bảo mật pipeline, kiểm soát dữ liệu và quản lý thay đổi Alloy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo vệ API receiver, metrics endpoint và giao diện quản trị Alloy bằng ranh giới mạng nào?"
+        knowledge: "Áp dụng nguyên tắc giảm bề mặt tấn công: tách biệt địa chỉ lắng nghe (`--server.http.listen-addr` chỉ bind `127.0.0.1` hoặc mạng quản trị nội bộ thay vì mở công khai), giới hạn quyền truy cập UI/debug endpoint (`livedebugging`, `/metrics`) qua Kubernetes NetworkPolicy chỉ cho phép Prometheus hoặc quản trị viên truy cập, còn các receiver OTLP/push chỉ mở tới đúng namespace/workload nguồn hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn TLS, mTLS hoặc cơ chế xác thực phù hợp cho các luồng telemetry đầu vào và đầu ra như thế nào?"
+        knowledge: "Phân loại theo ranh giới tin cậy (trust boundary): trong nội bộ cluster có mạng tin cậy hoặc service mesh tối thiểu dùng TLS mã hóa đường truyền kèm xác thực nguồn cơ bản; qua ranh giới cluster/internet hoặc môi trường multi-tenant bắt buộc dùng TLS kết hợp xác thực hai chiều (mTLS bằng `client_ca_file`) hoặc token/OAuth2/API key trên từng đầu vào receiver và đầu ra exporter/remote_write."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý vòng đời API key, certificate và secret dùng trong Alloy mà không đưa chúng vào log hay Git như thế nào?"
+        knowledge: "Thực hiện quản trị vòng đời secret an toàn: lưu trữ tập trung trong Secret Manager / Kubernetes Secret (đồng bộ qua External Secrets/Vault, tuyệt đối không commit plain text vào Git); nạp vào Alloy qua `local.file` với `is_secret = true` hoặc `sys.env()` để Alloy tự động che dấu khi xuất cấu hình/UI; thiết lập cơ chế xoay vòng (rotation) tự động bằng cert-manager/Vault kèm reload hoặc file-watch mà không làm gián đoạn kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân loại PII và secrets có thể xuất hiện trong log message, trace attributes hoặc metric labels trước khi gửi ra ngoài ra sao?"
+        knowledge: "Kiểm kê bề mặt rò rỉ dữ liệu trên mọi signal: thông tin định danh cá nhân (email, SĐT, CCCD, địa chỉ IP tùy quy định) và thông tin xác thực (JWT, API key, password, cookie, session token) có thể lọt vào raw log message, URL query string, `http.request.header.*` / `db.statement` trong trace span, hoặc nhãn `path`/`user` của metric. Cần phân loại mức độ nhạy cảm để đặt quy tắc xóa, hash hoặc mask tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định điểm che dữ liệu nhạy cảm sớm nhất trong pipeline để dữ liệu thô không đi tới queue hoặc exporter như thế nào?"
+        knowledge: "Tuân thủ nguyên tắc xử lý tại biên sớm nhất (shift-left sanitization): tốt nhất là không phát sinh/ghi secrets từ ứng dụng; tại Alloy, đặt các bước che/xóa (`loki.process` `stage.replace`, `otelcol.processor.transform`/`attributes`, `prometheus.relabel`) ngay sau nguồn nhận/scrape và trước khi vào bước batching, WAL trên đĩa hay `sending_queue` của exporter để dữ liệu thô không bao giờ bị lưu tạm hoặc rò rỉ qua retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xây dựng quy tắc masking và kiểm thử cho URL, header và thông điệp lỗi trong Alloy như thế nào?"
+        knowledge: "Thiết kế biểu thức regex/OTTL chính xác nhắm vào các trường cụ thể (thay vì regex quá rộng làm hỏng toàn bộ log hoặc tốn CPU) như che giá trị sau `Bearer `, `token=`, `password=`, trường header `Authorization`/`Cookie`, và query parameter nhạy cảm trong URL. Kiểm thử hồi quy trên bộ dữ liệu mẫu chứa cả chuỗi nhạy cảm giả lập lẫn chuỗi bình thường để đảm bảo không sót secret và không che nhầm dữ liệu điều tra hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định cách bảo vệ telemetry khi một backend hoặc tenant yêu cầu chính sách retention và quyền truy cập riêng ra sao?"
+        knowledge: "Áp dụng cô lập đa tenant (multi-tenancy isolation): định tuyến dữ liệu của từng nhóm/tenant qua các exporter riêng biệt gắn định danh `X-Scope-OrgID` (Mimir/Loki/Tempo) và credentials độc lập, kết hợp tách luồng xử lý trong Alloy (hoặc tách instance Alloy cho tenant cực nhạy cảm) để đảm bảo dữ liệu không bị ghi chéo sang tenant khác và tuân thủ đúng retention, RBAC tại backend lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra cấu hình multi-output có vô tình gửi telemetry production sang backend thử nghiệm bằng cách nào?"
+        knowledge: "Thiết lập kiểm soát cấu hình đa tầng: phân tách rõ file/module cấu hình theo môi trường, kiểm tra trong CI bằng script/policy lint đối chiếu endpoint URL và tenant ID của từng exporter/remote_write không được trỏ chéo môi trường; rà soát mảng `forward_to` trong component graph để không có nhánh production nối vào exporter staging/test và xác minh trên UI component graph sau triển khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt lỗi kết nối do TLS với lỗi authorization khi Alloy nhận HTTP 401 hoặc 403 từ backend ra sao?"
+        knowledge: "Phân tích theo tầng giao thức mạng: lỗi TLS xảy ra ở bước handshake trước khi có HTTP response (thông báo `x509: certificate signed by unknown authority`, `bad certificate`, `TLS handshake timeout`, chứng chỉ hết hạn hoặc sai SAN); ngược lại khi nhận được HTTP 401/403 (hoặc gRPC `Unauthenticated`/`PermissionDenied`) nghĩa là tầng kết nối TCP/TLS đã thông qua thành công, vấn đề nằm ở sai username/password, token hết hạn, thiếu header tenant hoặc thiếu quyền ghi tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá rủi ro khi bật debug logging hoặc component xuất dữ liệu thử nghiệm trong production như thế nào?"
+        knowledge: "Nhận diện rủi ro vận hành và bảo mật của chế độ debug: bật mức log debug trong `logging {}` hoặc bật `livedebugging`/exporter xuất raw payload ra stdout/file trên production làm tăng vọt I/O đĩa, CPU và dung lượng log, có thể tạo vòng lặp log hoặc làm lộ dữ liệu telemetry chứa thông tin nhạy cảm chưa kịp che ra log hạ tầng. Chỉ được phép bật có thời hạn ngắn ở phạm vi hẹp có kiểm soát rồi tắt ngay."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế quy trình kiểm tra cấu hình, thử nghiệm canary và rollback an toàn cho thay đổi component graph ra sao?"
+        knowledge: "Xây dựng chu trình triển khai thay đổi an toàn: (1) Kiểm tra tĩnh ở CI (`alloy fmt`, `alloy validate`, kiểm tra policy secret/tenant); (2) Triển khai lên staging hoặc tập canary nhỏ (một vài node/Pod); (3) Theo dõi metric tự giám sát (dropped records, CPU/RAM, error rate) và dữ liệu thực tế tại backend trong cửa sổ quan sát; (4) Sẵn sàng rollback tức thì về revision Git/Helm trước đó nếu có dấu hiệu bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ quản lý nâng cấp Grafana Alloy và kiểm tra các component hoặc tham số cấu hình bị thay đổi giữa các phiên bản như thế nào?"
+        knowledge: "Thực hiện nâng cấp có kiểm soát thay vì dùng tag `latest`: đọc kỹ Release Notes và Changelog về breaking changes, component/attribute bị deprecated hoặc chuyển từ experimental sang GA; chạy `alloy validate` với binary phiên bản mới trên toàn bộ cấu hình hiện có ở CI; nâng cấp trước trên môi trường dev/staging để kiểm tra thay đổi về tên metric tự giám sát hay hành vi mặc định trước khi rollout production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định những phép thử hồi quy cần chạy sau khi đổi relabeling rule hoặc đường xuất OTLP như thế nào?"
+        knowledge: "Định nghĩa bộ kiểm thử hồi quy bám sát mục tiêu nghiệp vụ: xác minh số lượng target active và `up == 1` không sụt giảm bất thường; kiểm tra các nhãn cốt lõi (`cluster`, `namespace`, `service`, `env`) và các metric kích hoạt alert/SLO vẫn tồn tại đầy đủ; với OTLP, gửi trace giả lập kiểm tra span đến đúng backend với đầy đủ thuộc tính chuẩn hóa và không bị lộ dữ liệu nhạy cảm đã cấu hình che."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ đối chiếu metrics nội bộ Alloy với log và metric của backend để xác minh dữ liệu được ghi thành công ra sao?"
+        knowledge: "Áp dụng đối chiếu hai đầu (end-to-end reconciliation): so sánh tổng lượng sample/log line/span mà exporter của Alloy báo đã gửi thành công (`sent` trừ `failed`/`dropped`) với lượng dữ liệu tiếp nhận (ingested) ghi nhận trên metric/log của distributor/ingester ở Mimir, Loki hoặc Tempo, kết hợp truy vấn mẫu thực tế vừa phát sinh để phát hiện tình trạng backend chấp nhận HTTP 200 nhưng âm thầm drop ở bước sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Xử lý sự cố thực tế và thiết kế kiến trúc Grafana Alloy hoàn chỉnh"
+    questions:
+      - index: 0
+        question: "Nếu một target Kubernetes xuất hiện trong discovery nhưng không có metrics ở backend, bạn sẽ lần theo scrape, relabeling và remote write như thế nào?"
+        knowledge: "Lần vết tuần tự qua 4 chốt kiểm soát: (1) Kiểm tra output của `discovery.relabel` xem target có bị rule drop hoặc biến đổi sai `__address__`/`__metrics_path__` không; (2) Kiểm tra `prometheus.scrape` (metric `up`, `scrape_samples_scraped`, log lỗi TLS/timeout/sample_limit); (3) Kiểm tra `prometheus.relabel` sau scrape xem có drop hết metric của target đó không; (4) Kiểm tra `prometheus.remote_write` có lỗi gửi/400/backlog và kiểm tra đúng `external_labels`/tenant tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu log của một Pod bị lặp sau rolling update DaemonSet, bạn sẽ kiểm tra các agent đọc trùng và vị trí theo dõi file ra sao?"
+        knowledge: "Điều tra nguyên nhân đọc trùng theo trạng thái Pod và positions file: kiểm tra trên node xem có tồn tại đồng thời hai Pod Alloy (Pod cũ đang Terminating chậm và Pod mới vừa lên) hoặc có lẫn symlink `/var/log/containers` và `/var/log/pods` cùng khớp glob pattern không; kiểm tra vị trí lưu trữ positions file có được gắn vào `hostPath` bền vững để Pod mới kế thừa offset cũ hay bị đặt trong `emptyDir` khiến đọc lại toàn bộ log từ đầu file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu Loki trả lỗi ingest trong khi metrics vẫn bình thường, bạn sẽ cô lập nhánh log pipeline và xác định nguyên nhân như thế nào?"
+        knowledge: "Cô lập sự cố theo nhánh dữ liệu độc lập: xác nhận metrics vẫn ổn cho thấy mạng nền tảng và tiến trình Alloy chung không chết; đọc log nội bộ và metric của `loki.write` để xem chính xác mã lỗi từ Loki (400 out-of-order/stream limit/line too long, 401/403 sai tenant/auth, 429 vượt rate limit tenant, hay 5xx lỗi ingester Loki), kiểm tra `loki.process` xem gần đây có thay đổi gắn thêm label gây nổ stream hoặc chỉnh sai timestamp không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu trace đến backend nhưng bị thiếu một số span, bạn sẽ kiểm tra sampling, batching, exporter và cấu hình propagation ra sao?"
+        knowledge: "Phân tách 4 khả năng gây thiếu span trên trace: (1) Context propagation ở ứng dụng bị đứt (thiếu `traceparent` qua HTTP/queue khiến span con tách thành trace khác); (2) Sampling không nhất quán hoặc `tail_sampling` chạy trên nhiều collector mà không có định tuyến theo `trace_id`, hoặc `decision_wait` quá ngắn; (3) `memory_limiter` / `batch` / `sending_queue` bị tràn gây drop một phần batch; (4) Exporter timeout hoặc giới hạn số span tối đa tại backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu Alloy đột ngột tăng RAM sau khi thêm một nhãn Pod, bạn sẽ phân tích cardinality và lượng dữ liệu mỗi pipeline như thế nào?"
+        knowledge: "Chẩn đoán bùng nổ cardinality theo tác động đa pipeline: đối chiếu thời điểm deploy thay đổi nhãn với đồ thị RAM và số active series/log streams trên các metric tự giám sát của `prometheus.*` và `loki.*`; kiểm tra nhãn Pod mới thêm có chứa giá trị động hay được gắn hàng loạt qua `labelmap` không; dùng công cụ phân tích phân bố tại backend (Cardinality Explorer) hoặc cô lập từng pipeline để đo mức đóng góp bộ nhớ rồi loại bỏ nhãn đó ngay ở relabeling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu remote write chậm kéo dài khiến queue gần đầy, bạn sẽ ưu tiên bảo vệ các metrics SLO và lựa chọn phương án phục hồi ra sao?"
+        knowledge: "Ứng phó theo nguyên tắc bảo vệ tín hiệu cốt lõi và ngăn sập dây chuyền: xác định nguyên nhân gốc phía backend (rate limit 429, quá tải distributor/ingester, nghẽn mạng); tạm thời cắt giảm lưu lượng không thiết yếu bằng `prometheus.relabel` (drop metrics chi tiết/cardinality cao, chỉ giữ metrics phục vụ SLO và alert); cân nhắc điều chỉnh `max_shards`/`capacity` trong giới hạn RAM cho phép và mở rộng/khôi phục năng lực backend để rút cạn WAL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu cấu hình mới hợp lệ nhưng một nhánh component graph không nhận dữ liệu, bạn sẽ thiết kế phép thử đầu-cuối theo từng hop như thế nào?"
+        knowledge: "Thực hiện kiểm tra thông mạch từng hop dọc theo DAG từ nguồn tới đích: xác nhận dữ liệu có vào component nguồn hay không (output discovery hoặc counter accepted ở receiver); dùng `livedebugging` hoặc giao diện web component của Alloy kiểm tra từng cạnh nối (`targets`/`forward_to`) giữa các bước trung gian xem có bị trỏ nhầm label hoặc bị rule drop toàn bộ dữ liệu tại một bước lọc không; cuối cùng kiểm tra metric xuất ở sink cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu cả logs và profiles đồng thời bị chậm sau thay đổi tài nguyên node, bạn sẽ phân biệt nghẽn CPU, I/O và backend bằng metric nào?"
+        knowledge: "Đối chiếu bộ chỉ số hệ thống với chỉ số nội bộ Alloy: kiểm tra `container_cpu_cfs_throttled_periods_total` và CPU usage chạm limit (nghẽn CPU khiến parse log và nén profile chậm); kiểm tra disk I/O wait / write latency của node và WAL/positions file (nghẽn I/O); kiểm tra queue depth, số retry và request latency ở `loki.write` và `pyroscope.write` (nghẽn tại backend hoặc mạng đầu ra)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu trace có chứa access token trong một attribute, bạn sẽ ngăn phát tán và xử lý bản sao đã gửi đến backend như thế nào?"
+        knowledge: "Xử lý khẩn cấp theo hai hướng ngăn chặn và khắc phục: ngay lập tức chặn nguồn phát sinh bằng cách bổ sung rule xóa/che (`otelcol.processor.transform`/`attributes`) ở vị trí sớm nhất trong Alloy pipeline (và cập nhật instrumentation ứng dụng không ghi token vào span); đồng thời thu hồi/xoá hiệu lực ngay access token bị lộ (revoke/rotate), đánh giá phạm vi truy cập trái phép và phối hợp xử lý dữ liệu đã lưu trên backend (xóa/hết hạn retention sớm theo chính sách bảo mật)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Nếu cùng một service được gắn hai tên khác nhau ở metrics và traces, bạn sẽ chuẩn hóa metadata để tương quan sự cố ra sao?"
+        knowledge: "Đồng bộ danh tính dịch vụ xuyên suốt các tín hiệu: xác định một tên chuẩn thống nhất (canonical `service.name`/`service`) theo danh mục dịch vụ hoặc nhãn chuẩn Kubernetes (`app.kubernetes.io/name`); chuẩn hóa về cùng tên đó ở cả `prometheus.relabel` (cho metrics) và `otelcol.processor.k8sattributes`/`transform` (cho traces) tại Alloy, đồng thời khắc phục tận gốc ở cấu hình SDK để các dashboard, Exemplars và alert liên kết liền mạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Nếu nhiều Alloy replicas cùng scrape một target, bạn sẽ kiểm tra kiến trúc HA và nhãn replica để tránh kết luận nhầm về lưu lượng như thế nào?"
+        knowledge: "Phân biệt mục đích thiết kế HA active-active với lỗi cấu hình trùng: kiểm tra xem hệ thống có chủ đích chạy HA (cần gắn `external_labels` `replica` riêng cho từng instance Alloy và bật deduplication tại tầng nhận/truy vấn của Mimir/Thanos) hay đang bị scrape trùng ngoài ý muốn (thiếu `clustering { enabled = true }` khi muốn shard tải); khi truy vấn trên Prometheus/dashboard, kiểm tra hàm `sum()` có đang cộng gộp hai bản sao giống hệt nhau gây nhân đôi số liệu lưu lượng không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Nếu một backend tạm dừng vài giờ, bạn sẽ chứng minh khả năng buffering và giới hạn mất dữ liệu của từng signal bằng phép thử nào?"
+        knowledge: "Thiết kế kịch bản kiểm chứng năng lực chịu lỗi định lượng trên môi trường staging: chạy tải đại diện cho từng signal (metrics, logs, traces, profiles), chủ động ngắt kết nối tới từng backend trong khoảng thời gian đo lường tương ứng với dung lượng WAL/queue đã cấu hình, theo dõi mức tăng đĩa/RAM, rồi khôi phục backend để đo tỷ lệ dữ liệu được gửi bù thành công so với dữ liệu bị mất (đặc biệt với tín hiệu chỉ đệm trong RAM như OTLP/profiles)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đề xuất kiến trúc Grafana Alloy cho nền tảng microservices trên Kubernetes gồm Prometheus, Loki, OTLP và profiles, kèm graph, khám phá dịch vụ, bảo mật, HA và quan sát sức khỏe như thế nào?"
+        knowledge: "Tổng hợp các lớp kiến trúc hoàn chỉnh thành giải pháp đồng bộ: phân tách tầng DaemonSet trên node (thu thập container logs qua `hostPath`, node metrics, eBPF/local profiles) và tầng Gateway Deployment có HA/sharding (nhận OTLP, tail sampling theo `trace_id`, scrape tập trung với clustering); thiết kế component graph dùng chung `discovery.kubernetes` (RBAC tối thiểu) và `discovery.relabel` chuẩn hóa nhãn/chống cardinality; che PII/secrets sớm, bảo vệ bằng TLS/mTLS và tách secret; quản lý qua GitOps kèm `alloy validate`; và hoàn thiện tự giám sát bằng `/metrics`, dashboard, alert khi mất luồng và cô lập queue/WAL."
+        answer: ""
+        readmeRelated:
+          anchorList: []

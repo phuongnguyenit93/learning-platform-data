@@ -1,0 +1,662 @@
+caseStudy:
+  - groupID: 1
+    groupName: "So sánh và lựa chọn mô hình NoSQL theo bài toán truy vấn"
+    cases:
+      - index: 0
+        situation: "Một sàn thương mại điện tử có 12 triệu sản phẩm với thuộc tính khác nhau theo ngành hàng; nhóm phát triển đang dùng bảng quan hệ có hàng trăm cột trống và cần đánh giá liệu document database có phù hợp hơn cho việc đọc chi tiết sản phẩm và lọc theo thuộc tính hay không."
+        resolve: "Document database (như MongoDB) phù hợp hơn bảng quan hệ thưa hàng trăm cột NULL vì mỗi sản phẩm lưu trọn vẹn thuộc tính đặc thù ngành hàng trong một document linh hoạt, đọc chi tiết sản phẩm chỉ tốn một lần truy xuất không cần JOIN. Tuy nhiên, để lọc nhanh theo thuộc tính đa dạng trên 12 triệu sản phẩm, cần chuẩn hóa các trường lọc cốt lõi hoặc áp dụng Attribute Pattern (mảng `{k, v}` kèm chỉ mục ghép `(k, v)`) thay vì đánh chỉ mục rời rạc hàng trăm trường, và với tìm kiếm toàn văn kèm facet nhiều chiều nên đồng bộ thêm sang search engine như Elasticsearch."
+        knowledge: "Mô hình Document Database cho dữ liệu bán cấu trúc/đa hình (polymorphic schema), mẫu Attribute Pattern tối ưu chỉ mục cho thuộc tính động thay cho bảng thưa nhiều cột NULL, và ranh giới giữa tra cứu thuộc tính có cấu trúc với full-text search."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng đăng nhập phục vụ 20 triệu phiên truy cập mỗi ngày và chỉ cần tra cứu phiên theo mã ngẫu nhiên với thời hạn sống ngắn; nhóm kiến trúc phải so sánh key-value store với document database về độ trễ, khả năng hết hạn và chi phí vận hành."
+        resolve: "Chọn Key-Value Store (như Redis hoặc DynamoDB theo mô hình khóa-giá trị) thay vì Document DB cho bài toán phiên truy cập thuần tra cứu theo `session_id`: cấu trúc truy cập `O(1)` không tốn chi phí phân tích hay lập chỉ mục sâu bên trong JSON, hỗ trợ TTL gốc tự động dọn phiên hết hạn ở cấp từng khóa mà không gây áp lực quét chỉ mục phụ lớn, đạt độ trễ dưới mili-giây (với in-memory) và chi phí vận hành thấp hơn. Chỉ cân nhắc Document DB nếu cần truy vấn tìm kiếm phức tạp theo nhiều thuộc tính bên trong phiên."
+        knowledge: "So sánh Key-Value Store và Document Database theo mô hình truy cập (ID-lookup `O(1)` vs. secondary-index queries), cơ chế TTL gốc (native expiration) và chi phí bộ nhớ/chỉ mục vận hành ở quy mô hàng chục triệu phiên ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Mạng xã hội cần gợi ý bạn chung qua hai đến bốn cấp quan hệ trên hàng trăm triệu tài khoản; cách nối nhiều bảng hiện tại trở nên chậm và nhóm dữ liệu phải đánh giá khi nào mô hình đồ thị có lợi hơn lưu quan hệ dưới dạng danh sách trong document."
+        resolve: "Lưu danh sách bạn bè trong mảng của Document DB buộc phải thực hiện nhiều vòng lặp truy vấn qua mạng (N+1 lookup) hoặc `$graphLookup` rất tốn RAM/I/O khi duyệt 2-4 cấp trên hàng trăm triệu nút. Khi bài toán cốt lõi là duyệt sâu nhiều bước theo quan hệ động và đếm bạn chung, Graph Database (với index-free adjacency lưu con trỏ cạnh trực tiếp theo từng nút) cho độ phức tạp tỷ lệ với số cạnh cục bộ thay vì kích thước toàn bộ bảng. Nếu mạng lưới có siêu nút (supernode hàng chục triệu cạnh), cần kết hợp giới hạn bậc duyệt hoặc tính sẵn gợi ý ngoại tuyến theo lô."
+        knowledge: "Nguyên lý Index-Free Adjacency trong Native Graph Database so với chi phí lặp lookup/$graphLookup trên Document DB hoặc JOIN trên RDBMS khi độ sâu duyệt tăng theo cấp số nhân (2-4 hops)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống đo đạc nhà máy thu thập hàng tỷ chỉ số cảm biến theo thiết bị và ngày; báo cáo chủ yếu truy vấn chuỗi thời gian của một thiết bị, khiến nhóm thiết kế phải so sánh wide-column store với document database và cơ sở dữ liệu quan hệ."
+        resolve: "Wide-Column Store (như Apache Cassandra/ScyllaDB) vượt trội cho tải ghi tuần tự cực cao và phân tán tuyến tính theo `(device_id, day_bucket)` làm partition key và `timestamp` làm clustering key (dữ liệu lưu vật lý liền kề trên đĩa theo thời gian, đọc chuỗi thời gian một thiết bị chỉ cần quét tuần tự một phân vùng). Document DB kém hiệu quả hơn về dung lượng nếu lưu từng điểm đo thành document riêng lẻ (tốn overhead lặp tên trường trừ khi gom bucket), còn RDBMS đơn node dễ nghẽn ghi và phình B-Tree trừ khi phân vùng hoặc dùng chuyên biệt chuỗi thời gian."
+        knowledge: "Kiến trúc Wide-Column Store (LSM-tree tối ưu ghi, Partition Key + Clustering Column sắp xếp vật lý theo thời gian) và kỹ thuật Time-Bucketed Partitioning cho dữ liệu IoT quy mô hàng tỷ điểm đo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội phòng chống gian lận muốn phát hiện các tài khoản dùng chung số điện thoại, địa chỉ giao hàng và thiết bị qua nhiều giao dịch; truy vấn nhiều bước liên kết ngày càng phức tạp và kiến trúc sư cần đánh giá mô hình đồ thị trước khi mở rộng hệ thống."
+        resolve: "Mô hình Đồ thị thuộc tính (Property Graph) rất phù hợp cho phát hiện gian lận đa thực thể vì tài khoản, số điện thoại, địa chỉ, thiết bị là các nút, còn giao dịch/sở hữu là các cạnh mang thuộc tính thời gian, cho phép phát hiện cụm liên đới hoặc chu trình ẩn chỉ qua một truy vấn mẫu đồ thị. Trước khi mở rộng, cần đánh giá hai điểm nghẽn: (1) Tránh các thực thể siêu kết nối giả (như số tổng đài công ty hay địa chỉ kho chung thành supernode nối hàng triệu tài khoản) bằng lọc ngưỡng bậc; (2) Tách luồng OLTP giao dịch chính khỏi đồ thị phân tích đồng bộ qua CDC để không làm chậm bước thanh toán."
+        knowledge: "Ứng dụng Property Graph trong phân tích mạng lưới gian lận (entity resolution & multi-hop pattern matching), rủi ro supernode từ thuộc tính dùng chung phổ biến và kiến trúc đồng bộ CDC từ hệ thống giao dịch sang Graph."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nền tảng thanh toán cần chuyển tiền giữa hai ví với yêu cầu không mất hoặc nhân đôi số dư; nhóm kỹ thuật được đề xuất thay toàn bộ SQL bằng NoSQL để tăng tốc và phải đánh giá mức hỗ trợ giao dịch cùng giới hạn nhất quán trước khi quyết định."
+        resolve: "Không nên thay thế SQL bằng NoSQL phân tán nhất quán cuối cùng (eventual consistency) chỉ vì kỳ vọng tăng tốc cho nghiệp vụ chuyển tiền hai ví, vì thiếu giao dịch ACID đa bản ghi chặt chẽ sẽ dẫn đến rủi ro mất tiền hoặc chi tiêu trùng khi phân mạng hay tranh chấp đồng thời. Nếu vẫn chọn NoSQL, bắt buộc dùng hệ hỗ trợ giao dịch ACID đa tài liệu/nhiều phân vùng có độ cô lập Snapshot/Serializable (như MongoDB multi-document ACID transactions, DynamoDB TransactWriteItems, hoặc NewSQL như CockroachDB) và chấp nhận chi phí phối hợp khóa; với lõi sổ cái ví, RDBMS/NewSQL vẫn an toàn và dễ kiểm toán nhất."
+        knowledge: "Giới hạn của NoSQL BASE / Eventual Consistency trong giao dịch tài chính đa thực thể, đánh đổi giữa hiệu năng mở rộng ngang và tính chất ACID nghiêm ngặt (Isolation & Atomicity across partitions)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng video vừa cần đọc hồ sơ người dùng theo ID, vừa tìm kiếm nội dung toàn văn, vừa đề xuất dựa trên quan hệ theo dõi; nhóm kiến trúc phải chọn cách tổ chức dữ liệu khi không một mô hình NoSQL đơn lẻ tối ưu cho mọi đường truy vấn."
+        resolve: "Áp dụng kiến trúc Polyglot Persistence (đa lưu trữ theo chức năng) thay vì ép một NoSQL duy nhất gánh mọi đường truy vấn: dùng Key-Value hoặc Document Store cho hồ sơ người dùng và metadata video đọc theo ID độ trễ thấp; đồng bộ sang Search Engine (Elasticsearch) để phục vụ tìm kiếm toàn văn và facet; và dùng Graph Database (hoặc pipeline đồ thị chuyên biệt) cho quan hệ theo dõi và đề xuất đa bước. Dùng kiến trúc hướng sự kiện (CDC/Kafka) làm trục đồng bộ từ một nguồn sự thật chính để tránh ghi kép rời rạc."
+        knowledge: "Nguyên lý Polyglot Persistence - chọn đúng mô hình lưu trữ cho từng đường truy cập (Key-Value/Document, Full-Text Search, Graph), kết hợp đồng bộ hướng sự kiện (CDC/Event Bus) giảm chi phí giữ nhất quán đa hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chọn cấu trúc truy cập, nhất quán và đánh đổi khi rời mô hình quan hệ"
+    cases:
+      - index: 0
+        situation: "Dịch vụ giao đồ ăn lưu vị trí tài xế thay đổi vài giây một lần và thường truy vấn tài xế trong bán kính hai kilômét; giải pháp key-value hiện trả lời nhanh theo ID nhưng không đáp ứng tốt truy vấn không gian, khiến nhóm cần đánh giá lại mô hình lưu trữ."
+        resolve: "Key-Value thuần chỉ tra theo khóa chính nên không lọc được theo bán kính tọa độ nếu không quét toàn bộ khóa. Có hai hướng xử lý: (1) Dùng hệ cấu trúc dữ liệu hỗ trợ không gian như Redis Geospatial (`GEOADD`/`GEOSEARCH`) hoặc Document DB/Search Engine có chỉ mục không gian `2dsphere`/BKD-tree; (2) Nếu giữ Key-Value/Wide-Column thuần cho tải ghi cực cao, chia bản đồ thành các ô lưới địa lý cố định (Geohash hoặc Uber H3 cell ID) làm khóa (ví dụ `drivers:h3:{cell_id}`), khi tìm trong bán kính 2km thì tính tập các ô lân cận ở ứng dụng rồi đọc song song các khóa tương ứng."
+        knowledge: "Lập chỉ mục không gian bằng lưới địa lý phân cấp (Geohash / H3 Hexagonal Grid) để biến truy vấn bán kính 2D thành tra cứu khóa 1D trên Key-Value/Wide-Column, so với chỉ mục không gian gốc (`2dsphere`, Redis GEO)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng học tập có bảng tiến độ theo học viên, khóa học và từng bài, đồng thời phải lấy danh sách bài đang học gần nhất; nhóm dữ liệu cần xác định khóa truy cập chính và cân nhắc chi phí nhân bản dữ liệu giữa các mô hình NoSQL."
+        resolve: "Thiết kế dữ liệu theo mẫu truy cập trước (Query-First Modeling) thay vì chuẩn hóa tách bảng: dùng một bảng/collection chính với khóa truy cập `student_id` (partition key) và `(course_id, lesson_id)` để tra tiến độ chi tiết, đồng thời duy trì một cấu trúc gọn nhẹ thứ hai (hoặc bảng `recent_learning` sắp xếp theo `last_accessed_at DESC` theo `student_id`) để lấy ngay danh sách bài đang học gần nhất chỉ trong một truy vấn. Chi phí nhân bản dữ liệu ghi thêm một nhánh là hoàn toàn hợp lý khi tần suất đọc trang chủ cao hơn nhiều so với cập nhật bài học."
+        knowledge: "Nguyên tắc Access-Pattern-Driven Design trong NoSQL, đánh đổi giữa chuẩn hóa không dư thừa với phi chuẩn hóa / nhân bản bảng theo từng truy vấn (table-per-query / materialized view) dựa trên tỷ lệ đọc/ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trang bán hàng có chiến dịch khuyến mãi khiến một sản phẩm được xem hàng triệu lần mỗi phút nhưng tồn kho thay đổi liên tục; nhóm thiết kế cần so sánh cách dùng cache khóa–giá trị, document store và nguồn giao dịch để giữ tốc độ đọc mà tránh hiển thị sai."
+        resolve: "Phân tách dữ liệu theo tần suất thay đổi và yêu cầu nhất quán: (1) Thông tin mô tả tĩnh của sản phẩm (tên, ảnh, thông số) lưu ở Document DB và cache mạnh ở tầng Key-Value (Redis)/CDN để gánh hàng triệu lượt xem/phút; (2) Tồn kho thực tế giữ tại nguồn giao dịch ACID (hoặc giữ chỗ nguyên tử trên Redis Lua kèm chốt cuối tại DB nguồn), chỉ hiển thị trạng thái gần đúng ('còn hàng'/'sắp hết') trên trang xem với TTL rất ngắn hoặc cập nhật theo sự kiện để tránh cache stampede và sai lệch bán vượt tồn kho lúc thanh toán."
+        knowledge: "Phân tầng dữ liệu theo tính nhất quán và tần suất đọc/ghi (Static Read-Heavy Cache vs. Transactional Hot Inventory), bảo vệ nguồn giao dịch khi khuyến mãi tăng tải đột biến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Tổ chức phi lợi nhuận muốn tra cứu quan hệ nhiều cấp giữa nhà tài trợ, dự án, đơn vị nhận và người thụ hưởng; hệ thống hiện lưu các mối quan hệ trong document lồng nhau, gây khó khăn khi cần truy vết các đường liên kết bất kỳ."
+        resolve: "Lưu các mối quan hệ mạng lưới sâu bằng mảng lồng nhau bên trong một Document làm bùng nổ kích thước khi nhánh mở rộng và không hỗ trợ truy vấn đảo chiều linh hoạt (từ người thụ hưởng truy ngược lên mọi nhà tài trợ). Cần tách quan hệ ra khỏi document lồng nhau: chuyển sang Graph Database (mô hình nút `Donor`, `Project`, `Agency`, `Beneficiary` và các cạnh `FUNDED`, `EXECUTED_BY`, `RECEIVED_BY`) cho các truy vấn đường đi nhiều cấp bất kỳ, hoặc dùng bảng cạnh tham chiếu kết hợp Materialized Path nếu cấu trúc gần dạng cây ít đổi."
+        knowledge: "Giới hạn của mô hình Document lồng sâu (deeply nested documents) đối với đồ thị quan hệ nhiều-nhiều đa chiều, chuyển đổi sang Property Graph hoặc mô hình bảng cạnh / Materialized Path."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống cấu hình phân tán lưu cờ bật tính năng cho từng tổ chức và từng người dùng; yêu cầu đọc dưới 10 mili giây kết hợp cập nhật quyền tức thời khiến nhóm phải lựa chọn cách đặt khóa, phân phối dữ liệu và mức nhất quán phù hợp."
+        resolve: "Để vừa đọc dưới 10ms vừa cập nhật tức thời, không thể để mọi microservice gọi qua mạng xuyên vùng tới kho nguồn ở mỗi request. Áp dụng kiến trúc kết hợp: lưu cấu hình chuẩn tại kho tập trung nhất quán mạnh (khóa dạng `ff:org:{org_id}` và `ff:user:{user_id}`), đẩy thay đổi tức thời (push qua Pub/Sub, Streams hoặc Change Stream) xuống Local In-Memory Cache ngay trong bộ nhớ ứng dụng (đạt <1ms khi đọc) hoặc cụm Redis nội vùng đặt gần ứng dụng. Kết hợp polling định kỳ ngắn làm lưới dự phòng nếu mất gói tin push."
+        knowledge: "Kiến trúc phân phối cấu hình độ trễ cực thấp (Local In-Memory Cache + Push Invalidation / Change Stream), cân bằng giữa tốc độ đọc `<10ms` với độ tươi cập nhật quyền tức thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Doanh nghiệp chuyển một hệ thống quản lý khách hàng từ cơ sở dữ liệu quan hệ sang NoSQL nhằm mở rộng ngang; báo cáo cũ sử dụng nhiều phép JOIN và giao dịch nhiều bảng, khiến nhóm kỹ thuật phải xác định những đường truy vấn sẽ trở nên tốn kém sau di chuyển."
+        resolve: "Trước khi di chuyển, kiểm kê toàn bộ truy vấn và nhận diện hai nhóm chi phí tăng vọt trong NoSQL: (1) Mọi báo cáo kết hợp động giữa nhiều thực thể (JOIN tùy ý khách hàng-đơn hàng-khiếu nại-nhân viên) không còn được tối ưu bởi query planner mà biến thành các phép ghép nối ở tầng ứng dụng hoặc quét toàn cụm; (2) Các giao dịch cập nhật đồng thời nhiều thực thể phải thiết kế lại thành cấu trúc gộp (aggregate-oriented) hoặc mẫu Saga bất đồng bộ. Khuyến nghị giữ các báo cáo phân tích/JOIN phức tạp trên một Data Warehouse riêng (hoặc giữ phần lõi ở RDBMS/NewSQL nếu dữ liệu chưa vượt ngưỡng một node lớn) thay vì di chuyển mù quáng."
+        knowledge: "Khác biệt giữa mô hình quan hệ chuẩn hóa (Join-on-Read) và mô hình NoSQL hướng tổng hợp (Aggregate-Oriented / Join-on-Write), nhận diện chi phí truy vấn ad-hoc và giao dịch đa thực thể khi rời RDBMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mô hình Khóa–Giá trị: đồng thời, TTL, điểm nóng và tính nguyên tử"
+    cases:
+      - index: 0
+        situation: "Ứng dụng thương mại lưu giỏ hàng theo khóa người dùng; khách cùng mở giỏ trên điện thoại và máy tính, hai thiết bị cập nhật gần như đồng thời làm một thay đổi bị ghi đè, đặt ra bài toán xử lý xung đột ở key-value store."
+        resolve: "Nguyên nhân là mẫu đọc-sửa-ghi (read-modify-write) ghi đè cả blob giỏ hàng theo Last-Write-Wins. Giải quyết bằng hai cách tùy hệ KV: (1) Tách cấu trúc giỏ hàng thành từng trường con theo `sku_id` (như Redis Hash `HINCRBY`/`HSET` từng món) để hai thiết bị thêm hai sản phẩm khác nhau không đè lên nhau; (2) Nếu lưu cả giỏ trong một giá trị, áp dụng Optimistic Locking (CAS / `WATCH` / `version` token) yêu cầu gửi kèm phiên bản cũ khi ghi và thử lại khi xung đột, hoặc dùng CRDT (LWW-Element-Set theo từng SKU) nếu hỗ trợ sửa ngoại tuyến."
+        knowledge: "Vấn đề Lost Update trong mô hình Read-Modify-Write ở Key-Value Store, cách khắc phục bằng chia nhỏ độ hạt trường cập nhật (sub-key/Hash), Compare-And-Swap (CAS) và cấu trúc CRDT cho đồng bộ đa thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống xác thực lưu phiên đăng nhập với TTL 30 phút; khách đang thao tác liên tục nhưng đôi lúc bị đăng xuất khi một phiên cũ được ghi đè bằng giá trị có thời gian hết hạn không như mong đợi."
+        resolve: "Hiện tượng này xảy ra khi hai luồng xử lý song song hoặc một request chậm đọc bản ghi phiên có TTL cũ rồi thực hiện lệnh ghi đè `SET` mang theo TTL cũ (hoặc làm mất TTL khi ghi lại payload từ bộ nhớ ứng dụng). Khắc phục bằng cách chỉ gia hạn TTL bằng thao tác nguyên tử chuyên biệt (`EXPIRE` hoặc `GETEX`) tách khỏi ghi đè toàn bộ payload, tuyệt đối không lưu lại TTL cũ ở tầng ứng dụng để ghi ngược lại, và dùng kiểm soát phiên bản (`version`/CAS) nếu có cập nhật thuộc tính phiên đồng thời."
+        knowledge: "Tách biệt thao tác gia hạn TTL nguyên tử (`EXPIRE`/`TOUCH`/`GETEX`) với thao tác ghi đè giá trị, tránh race condition giữ trạng thái hết hạn cũ từ ứng dụng trong Key-Value Store."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trận thể thao trực tiếp làm hàng triệu người đồng thời đọc dữ liệu tỷ số vừa hết hạn trong cache; các request cùng tràn về cơ sở dữ liệu nguồn và làm dịch vụ chậm nghiêm trọng, buộc nhóm vận hành phân tích ảnh hưởng của mô hình cache khóa–giá trị."
+        resolve: "Triển khai cơ chế bảo vệ chống Cache Stampede (Thundering Herd): (1) Dùng Single-Flight / Mutex Lock trên khóa tái tạo để tại một thời điểm chỉ một tiến trình truy vấn DB nguồn và nạp lại cache, các request khác đợi dùng chung hoặc đọc tạm giá trị cũ (stale-while-revalidate); (2) Tối ưu nhất cho dữ liệu trận đấu trực tiếp là chủ động đẩy/làm mới nền (push/background refresh) mỗi giây từ luồng cập nhật tỷ số thay vì để khóa cache hết hạn thụ động rồi mới nạp lại."
+        knowledge: "Hiện tượng Cache Stampede / Thundering Herd trên Key-Value Cache, kỹ thuật Singleflight/Mutex, Stale-While-Revalidate và mô hình chủ động làm mới (Write-Through / Push Refresh) cho dữ liệu phát sóng trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trang thanh toán lấy giá sản phẩm từ cache và tồn kho từ hệ thống giao dịch; sau khi nhân viên thay đổi giá, một số khách thấy giá cũ nhiều phút dù sản phẩm đã được cập nhật, khiến nhóm thiết kế phải xác định yêu cầu làm mới dữ liệu và mức độ chấp nhận trễ."
+        resolve: "Xác định rõ giới hạn chấp nhận trễ theo bước nghiệp vụ: tại bước thanh toán và tính tiền đơn hàng, không được tin cậy bản cache có thể cũ nhiều phút; màn hình chốt đơn phải đọc giá trực tiếp từ nguồn giao dịch (hoặc kiểm chứng giá mới nhất trước khi xác nhận). Với trang duyệt danh mục bên ngoài, rút ngắn TTL hoặc bổ sung cơ chế chủ động vô hiệu hóa/cập nhật ngay sau khi commit DB (Event-Driven Cache Invalidation qua CDC/Outbox) thay vì chờ TTL tự hết hạn, giúp độ trễ đồng bộ giảm từ vài phút xuống dưới 1 giây."
+        knowledge: "Phân biệt mức độ nhất quán theo bước nghiệp vụ (Browsing Catalog chịu được trễ ngắn vs. Checkout bắt buộc đọc nguồn chuẩn), chiến lược Cache Invalidation hướng sự kiện sau commit (post-commit invalidation) thay thế TTL thụ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tài khoản người nổi tiếng có 40 triệu người theo dõi và hàng triệu lượt thích trong vài phút; bộ đếm lượt thích được lưu dưới cùng một khóa tạo điểm nóng trên một node, dù cụm key-value còn nhiều tài nguyên trống."
+        resolve: "Áp dụng kỹ thuật Write Sharding (Key Splitting) kết hợp Local Aggregation: thay vì dồn toàn bộ phép `INCR` vào một khóa `likes:{post_id}`, tách bộ đếm thành K khóa con (ví dụ `likes:{post_id}:0` .. `likes:{post_id}:63`, không đặt hash tag cố định để phân bố đều qua nhiều shard/node). Mỗi lượt thích cộng ngẫu nhiên vào một khóa con (hoặc gom trong RAM của server ứng dụng mỗi 500ms rồi đẩy `INCRBY`), còn khi hiển thị cho người xem chỉ đọc tổng K khóa con (kèm cache kết quả tổng đó vài giây ở một khóa đọc riêng)."
+        knowledge: "Bài toán Hot Key / Skewed Partition trên Key-Value phân tán, kỹ thuật Write Sharding (Salted Keys) phân tán tải ghi ra nhiều node và gộp cục bộ (Client-side Batching) giảm áp lực mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ API cần áp giới hạn 100 yêu cầu mỗi phút cho từng khách hàng; nhiều máy ứng dụng cùng đọc rồi tăng bộ đếm làm số yêu cầu thực tế vượt ngưỡng, khiến nhóm phải đánh giá tính nguyên tử của phép cập nhật trong kho khóa–giá trị."
+        resolve: "Thao tác `GET` kiểm tra rồi `INCR` tách làm hai bước qua mạng chắc chắn gây race condition khi nhiều máy ứng dụng chạy song song. Bắt buộc hợp nhất bước kiểm tra ngưỡng, tăng bộ đếm và đặt TTL cửa sổ thời gian thành một thao tác nguyên tử trên phía server lưu trữ (ví dụ Lua script trên Redis cho Sliding Window/Token Bucket, hoặc Conditional Update `count < limit` trên DynamoDB). Nhờ vậy kho khóa-giá trị tuần tự hóa kiểm tra và cập nhật tại chỗ, không thể vượt ngưỡng 100 req/phút."
+        knowledge: "Điều kiện tranh chấp Check-Then-Act trong hệ thống phân tán, tính nguyên tử phía server (Server-Side Atomicity: Lua Script, Conditional Writes `if count < limit`) trong thiết kế Rate Limiter."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng bán vé cần ghi nhận mã yêu cầu thanh toán đã xử lý trong 24 giờ để chống gửi lại; khi nhiều worker nhận cùng mã đồng thời, hệ thống vẫn tạo hai giao dịch do kiểm tra tồn tại và tạo khóa diễn ra ở hai bước tách biệt."
+        resolve: "Thay hai lệnh rời rạc (`EXISTS` -> `SET`) bằng một lệnh nguyên tử Create-If-Not-Exists (`SET idem:{req_id} 'LOCKED' NX EX 86400` trên Redis hoặc `PutItem` với `attribute_not_exists(req_id)` trên DynamoDB). Chỉ worker nào thực thi thành công lệnh tạo khóa duy nhất này mới tiến hành xử lý giao dịch; các worker đến sau nhận thất bại điều kiện sẽ đọc trạng thái hiện tại để chờ hoặc trả kết quả đã xử lý. Kết hợp TTL lease ngắn lúc đang xử lý để thu hồi nếu worker đầu sập giữa chừng và giữ ràng buộc duy nhất ở DB gốc."
+        knowledge: "Phép toán nguyên tử Put-If-Absent / Conditional Put (`SET NX`) loại bỏ cửa sổ race condition trong triển khai Idempotency Key phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mô hình Khóa–Giá trị: namespace, bộ nhớ, độ bền và kích thước giá trị"
+    cases:
+      - index: 0
+        situation: "Một nền tảng SaaS dùng tiền tố khóa giống nhau cho nhiều tenant và phát hiện dữ liệu phiên của khách hàng này có thể bị API khác truy cập; nhóm kỹ thuật phải kiểm tra cách tổ chức namespace, xác thực và phân quyền tại tầng lưu trữ."
+        resolve: "Bắt buộc áp dụng quy ước đặt tên khóa phân tách rõ theo tenant (`tenant:{tenant_id}:session:{session_id}`) kết hợp lớp truy cập dữ liệu tự động gắn `tenant_id` lấy từ ngữ cảnh xác thực đã ký (JWT/session context) chứ không nhận khóa thô từ client. Ở tầng lưu trữ, dùng cơ chế ACL theo tiền tố khóa (như Redis ACL `~tenant:A:*` nếu dịch vụ tách theo tenant) hoặc cô lập hoàn toàn sang các database/cluster vật lý riêng cho những khách hàng có yêu cầu bảo mật nghiêm ngặt."
+        knowledge: "Thiết kế Namespace phân cấp theo tenant trong Key-Value Store, nguyên tắc không tin cậy key từ phía client (server-side tenant prefix binding) và kiểm soát truy cập theo mẫu khóa bằng ACL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng trò chơi tự động hết hạn các vật phẩm thưởng sau bảy ngày; khi lượng vật phẩm tăng đột biến, các đợt hết hạn tập trung khiến độ trễ tăng và đội vận hành cần xem xét phân bố TTL cùng chính sách thu hồi bộ nhớ."
+        resolve: "Tránh tạo hàng loạt khóa có thời điểm hết hạn trùng khít nhau (ví dụ cùng hết hạn vào 00:00 sau 7 ngày) bằng cách thêm TTL Jitter (phân bố lệch ngẫu nhiên vài phút đến vài giờ nếu nghiệp vụ cho phép), vì việc giải phóng hàng triệu khóa cùng lúc có thể kích hoạt sóng xóa chủ động (active expiration spikes) hoặc khuếch đại compaction/tombstone (với KV lưu đĩa). Đồng thời theo dõi độ trễ, tỷ lệ phân mảnh bộ nhớ và tốc độ thu hồi để điều chỉnh tần suất quét hết hạn phù hợp với tải hệ thống."
+        knowledge: "Tác động hiệu năng của hết hạn hàng loạt (mass expiration spikes) lên cơ chế Active Expiration (in-memory KV) hoặc Compaction/Tombstones (disk-backed KV), và kỹ thuật TTL Jitter phân tán tải dọn dẹp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ đề xuất dùng kho khóa–giá trị trên RAM nhưng sau khi thêm bảng xếp hạng kích thước lớn, nhiều khóa hồ sơ người dùng bị loại khỏi bộ nhớ; ứng dụng phải truy cập nguồn chậm thường xuyên và nhóm hạ tầng cần xác định chính sách loại bỏ dữ liệu phù hợp."
+        resolve: "Không chia sẻ cùng một giới hạn bộ nhớ `maxmemory` giữa dữ liệu cần giữ ổn định (bảng xếp hạng) và cache hồ sơ khi bật eviction mù quáng. Giải pháp chuẩn là tách biệt instance/cluster theo đặc tính dữ liệu: đặt bảng xếp hạng vào cụm riêng với chính sách `noeviction` để không mất thành viên, và giữ cụm cache hồ sơ người dùng riêng với chính sách `allkeys-lfu` (ưu tiên giữ hồ sơ người dùng truy cập thường xuyên thay vì bị đẩy ra bởi lần quét bảng lớn)."
+        knowledge: "Phân tách tài nguyên theo workload (Workload Isolation) trong kho RAM, so sánh chính sách LFU vs. LRU vs. noeviction để tránh cấu trúc dữ liệu lớn làm ô nhiễm/đẩy dữ liệu nóng khác (cache pollution)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm kỹ thuật coi cache là nơi lưu duy nhất cho trạng thái đơn đang xử lý; khi node khởi động lại, một số đơn biến mất dù khách đã được xác nhận, buộc kiến trúc sư phải đánh giá yêu cầu độ bền dữ liệu và khả năng khôi phục."
+        resolve: "Sửa ngay sai lầm kiến trúc dùng cache tạm (hoặc KV trên RAM không lưu bền đồng bộ) làm nguồn sự thật duy nhất cho dữ liệu giao dịch đã xác nhận khách hàng. Mọi trạng thái đơn đã xác nhận bắt buộc phải ghi bền vững xuống cơ sở dữ liệu giao dịch ACID (hoặc kho lưu trữ có độ bền đa bản sao/WAL fsync) trước khi trả phản hồi thành công cho khách hàng; kho khóa-giá trị chỉ đóng vai trò cache tăng tốc đọc hoặc lưu trạng thái nháp có thể tái tạo."
+        knowledge: "Phân biệt rạch ròi giữa Ephemeral Cache (có thể mất, tái tạo được) và System of Record (yêu cầu độ bền Durability & Replication đồng bộ); rủi ro mất dữ liệu của cơ chế lưu bền bất đồng bộ (RDB/AOF everysec) khi node sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống quản lý nội dung lưu nguyên hồ sơ người dùng và toàn bộ lịch sử hoạt động trong một giá trị khóa–giá trị duy nhất; mỗi lần cập nhật một thuộc tính nhỏ phải chuyển hàng megabyte dữ liệu giữa ứng dụng và máy chủ."
+        resolve: "Phá vỡ chống mẫu Monolithic Blob Value: tách thực thể chính (`user:profile:{id}` chỉ giữ vài KB thông tin hồ sơ hay đọc) khỏi dữ liệu lịch sử hoạt động vốn tăng trưởng không giới hạn (`user:activity:{id}` chuyển sang lưu ở bảng chuỗi thời gian, Wide-Column hoặc Document collection phân trang). Đối với hồ sơ chính có nhiều trường cần cập nhật độc lập, dùng cấu trúc hỗ trợ sửa cục bộ theo trường (như Redis Hash `HSET` hoặc Document update) để chỉ truyền vài chục byte thay đổi qua mạng thay vì kéo và ghi đè lại cả cục dữ liệu nhiều megabyte."
+        knowledge: "Chống mẫu Large Monolithic Value trong Key-Value Store, chi phí băng thông mạng và serialization khi đọc/ghi toàn bộ blob, kỹ thuật tách dữ liệu nóng/tĩnh khỏi log tăng trưởng vô hạn và cập nhật cục bộ theo trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng thương mại lưu danh sách sản phẩm theo từng danh mục thành một giá trị cache rất lớn; khi một sản phẩm thay đổi, cả danh sách phải được tái tạo và truyền lại, khiến chi phí cập nhật tăng theo số sản phẩm trong danh mục."
+        resolve: "Áp dụng mẫu Indirection / Normalized Cache (ID List + Item Hydration): khóa danh mục (`cat:ids:{cat_id}:page:{p}`) chỉ lưu danh sách gọn các `product_id` (và tổng số trang) với kích thước rất nhỏ, còn chi tiết từng sản phẩm lưu ở các khóa rời `prod:{product_id}` độc lập. Khi một sản phẩm thay đổi giá hoặc tên, chỉ cần cập nhật hoặc xóa duy nhất khóa `prod:{product_id}`; tầng ứng dụng đọc danh sách ID của danh mục rồi gọi một lệnh đọc lô (`MGET` / pipeline) lấy chi tiết các sản phẩm tương ứng, triệt tiêu việc tái tạo toàn bộ danh sách lớn."
+        knowledge: "Mẫu Normalized / Two-Level Cache (Reference List + Individual Entity Cache) kết hợp đọc lô `MGET` để giảm khuếch đại ghi và invalidation khi dữ liệu tập hợp thay đổi từng phần tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Mô hình Tài liệu: schema, nested, nhúng vs tham chiếu và chỉ mục"
+    cases:
+      - index: 0
+        situation: "Sàn tuyển dụng nhận hồ sơ ứng viên dưới dạng document có trường kỹ năng thay đổi theo nguồn; cùng một thuộc tính kinh nghiệm được lưu lúc là chuỗi, lúc là số, làm bộ lọc và báo cáo theo số năm kinh nghiệm trả kết quả không nhất quán."
+        resolve: "Dù Document DB có đặc tính schema-less, ứng dụng sản xuất vẫn phải áp đặt Schema Validation ngay tại tầng dữ liệu (như MongoDB `$jsonSchema` validation) và chuẩn hóa kiểu dữ liệu ở lớp ingest/ETL trước khi ghi (ép `years_of_experience` về kiểu số `int/double`, giữ bản gốc thô ở trường riêng nếu cần đối soát). Đối với dữ liệu lịch sử đã lẫn lộn chuỗi và số, chạy tác vụ di trú chuẩn hóa toàn bộ về kiểu số (dùng `$toDouble`/`$convert` hoặc script batch) để truy vấn `$gte` và aggregation tính toán chính xác."
+        knowledge: "Khái niệm Schema-on-Read vs. Schema-on-Write trong Document Database, hậu quả của đa hình kiểu dữ liệu (type mismatch) lên bộ lọc phạm vi và chỉ mục B-Tree, và giải pháp áp dụng `$jsonSchema` validation ở tầng collection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng quản lý thiết bị cần tìm document có cùng phiên bản firmware và khu vực; dữ liệu phiên bản nằm sâu trong các object lồng nhau, khiến nhóm kỹ thuật phải thiết kế đường truy cập và cấu trúc chỉ mục phù hợp."
+        resolve: "Trong Document DB (như MongoDB), có thể lập chỉ mục trực tiếp theo đường dẫn chấm (dot-notation index như `{'meta.network.firmware': 1, 'meta.region': 1}`) để tăng tốc tìm kiếm mà không cần làm phẳng toàn bộ JSON. Tuy nhiên, nếu cấu trúc lồng nhau quá sâu hoặc khóa tên động thay đổi liên tục theo dòng thiết bị, hãy tái cấu trúc các trường truy vấn cốt lõi thành thuộc tính chuẩn cố định ở tầng trên cùng (hoặc dùng Attribute Pattern mảng `{k, v}`) và đánh Compound Index chuẩn mực để kế hoạch truy vấn ổn định và kích thước index gọn."
+        knowledge: "Lập chỉ mục trên trường lồng nhau (Embedded Field Indexing / Dot-Notation) và hạn chế khi tên trường mang tính động trong Document DB, kết hợp tái cấu trúc các khóa lọc nóng về dạng chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Doanh nghiệp bán lẻ lưu các biến thể màu và kích cỡ thành mảng object bên trong document sản phẩm; bộ lọc màu đỏ và cỡ XL lại trả về mặt hàng chỉ có biến thể đỏ cỡ S và xanh cỡ XL, buộc nhóm thiết kế xem xét ý nghĩa kết hợp điều kiện."
+        resolve: "Lỗi xảy ra khi viết truy vấn `{'variants.color': 'đỏ', 'variants.size': 'XL'}` trên mảng sub-document: bộ tối ưu sẽ kiểm tra độc lập hai điều kiện trên toàn mảng nên chỉ cần một phần tử khớp màu và một phần tử khác khớp cỡ là tài liệu vẫn được chọn. Phải sử dụng toán tử `$elemMatch` (trong MongoDB: `variants: { $elemMatch: { color: 'đỏ', size: 'XL' } }`) hoặc `nested` query (trong Elasticsearch) để ép tất cả điều kiện phải thỏa mãn trên cùng một phần tử mảng, kèm tạo Multikey Compound Index trên `('variants.color', 'variants.size')`."
+        knowledge: "Ngữ nghĩa truy vấn mảng trong Document DB (independent array element matching vs. `$elemMatch` single-element correlation) và cách hoạt động của Multikey Index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một document hồ sơ khách hàng chứa thông tin cơ bản, toàn bộ đơn hàng và lịch sử tương tác; khi khách có hàng chục nghìn đơn, document tăng quá lớn và mỗi lần thêm đơn gây xung đột cập nhật."
+        resolve: "Khắc phục chống mẫu Unbounded Array (mảng tăng trưởng vô hạn) trong Document DB: nhúng toàn bộ đơn hàng khiến document sớm chạm giới hạn kích thước (ví dụ 16 MB ở MongoDB), gây phình RAM Working Set, chậm ghi lại toàn bộ document và tạo xung đột cập nhật khi nhiều luồng thêm đơn cùng lúc. Tách đơn hàng và lịch sử tương tác ra các collection riêng biệt (`orders`, `interactions`) tham chiếu qua `customer_id` (áp dụng Extended Reference chỉ nhúng vài thông tin tóm tắt ít đổi hoặc Subset Pattern giữ N đơn gần nhất ở hồ sơ khách hàng nếu cần hiển thị nhanh)."
+        knowledge: "Chống mẫu Unbounded Array trong thiết kế Document Schema, giới hạn kích thước BSON/Document (16 MB), hiện tượng di dời trang ghi và chuyển từ Embedding sang Referencing / Outlier Pattern / Subset Pattern."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng nội dung sao chép tên tác giả vào hàng triệu document bài viết để tăng tốc đọc; tác giả đổi tên làm các bài viết cũ hiển thị không đồng nhất, khiến nhóm dữ liệu phải cân nhắc giữa nhúng dữ liệu và tham chiếu."
+        resolve: "Đây là đánh đổi kinh điển của mẫu Extended Reference (phi chuẩn hóa có kiểm soát): nhúng `author_name` vào `articles` giúp đọc bài viết không cần `$lookup`/JOIN, đổi lại khi tác giả đổi tên phải cập nhật hàng loạt bài viết. Nếu tác giả hiếm khi đổi tên, tiếp tục nhúng để tối ưu đọc và chạy tác vụ cập nhật bất đồng bộ (`updateMany` theo lô qua hàng đợi) để đồng bộ tên mới vào các bài cũ (hoặc giữ nguyên bút danh lúc xuất bản nếu nghiệp vụ yêu cầu). Nếu thông tin tác giả thay đổi thường xuyên và cần đồng bộ tức thì, chuyển sang lưu `author_id` tham chiếu và đọc gộp/cache thông tin tác giả."
+        knowledge: "Đánh đổi giữa Embedding (Extended Reference) và Normalization (Referencing) trong Document DB dựa trên tỷ lệ đọc/ghi và tần suất thay đổi của dữ liệu được sao chép, cùng chiến lược đồng bộ bất đồng bộ fan-out update."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng đặt phòng cần cùng lúc tạo đặt chỗ, giảm số phòng còn lại và ghi giao dịch thanh toán ở ba document khác nhau; sự cố giữa các thao tác làm trạng thái không nhất quán và nhóm phát triển phải xác định ranh giới giao dịch."
+        resolve: "Nếu thao tác bắt buộc phải toàn vẹn tức thời trên cả 3 document, cần sử dụng Multi-Document ACID Transactions (được hỗ trợ trên MongoDB Replica Set/Sharded Cluster) với chi phí độ trễ và khóa cao hơn, hoặc thiết kế lại mô hình sao cho trạng thái giữ phòng và đặt chỗ quy về một document duy nhất (nhúng bộ đếm/lịch phòng ngày đó với thao tác cập nhật điều kiện nguyên tử `findOneAndUpdate` `available_rooms > 0` để tận dụng ACID mặc định cấp document). Phần ghi giao dịch thanh toán liên hệ cổng ngoài có thể phối hợp qua Outbox/Saga."
+        knowledge: "Ranh giới Single-Document Atomicity (nguyên tử mặc định, hiệu năng cao) so với Multi-Document ACID Transactions (tốn chi phí khóa/tọa độ phân tán) trong Document DB và thiết kế gộp phạm vi thay đổi để tận dụng nguyên tử cấp document."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng bán hàng có 40 triệu document và thường lọc theo tenant, trạng thái cùng khoảng ngày tạo; chỉ mục đơn lẻ không đáp ứng được các mẫu truy vấn chính, khiến nhóm cần thiết kế index ghép theo mức chọn lọc và thứ tự truy vấn."
+        resolve: "Thiết kế Compound Index tuân theo quy tắc ESR (Equality - Sort - Range): đặt các trường lọc bằng (Equality) lên đầu — cụ thể là `(tenant_id: 1, status: 1, created_at: -1)` (nếu sắp xếp theo `created_at` mới nhất thì để `created_at` cuối cùng vừa phục vụ sort vừa phục vụ range mà không phải sort lại trong bộ nhớ). Kiểm tra phân bố thực tế bằng `explain('executionStats')` để đảm bảo `totalKeysExamined` xấp xỉ `nReturned` và tránh đặt trường có độ chọn lọc quá thấp đứng đầu nếu không gắn kèm `tenant_id`."
+        knowledge: "Quy tắc ESR (Equality, Sort, Range) trong thiết kế Compound Index cho Document DB, tác động của thứ tự cột khóa chỉ mục lên mức thu hẹp B-Tree scan và phân tích kế hoạch thực thi qua `explain('executionStats')`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Mô hình Tài liệu: hiệu năng chỉ mục, phân trang, tổng hợp và change stream"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển tạo index cho gần mọi trường trong document nhằm làm tìm kiếm linh hoạt; hiệu năng ghi giảm mạnh sau khi dữ liệu tăng gấp mười và dung lượng chỉ mục vượt nhiều lần dung lượng tài liệu gốc."
+        resolve: "Mỗi chỉ mục B-Tree bổ sung đều buộc engine cập nhật thêm cây B-Tree mỗi khi chèn/sửa/xóa (write amplification) và tranh chấp RAM bộ nhớ đệm (WiredTiger cache) cùng với dữ liệu gốc. Cần kiểm toán toàn bộ index hiện có (dùng `$indexStats` xem số lần thực sự được dùng), xóa bỏ mọi index dư thừa hoặc bị bao trùm bởi tiền tố của một Compound Index khác. Với các document có nhiều thuộc tính lọc linh hoạt ít dùng riêng lẻ, chuyển sang Wildcard Index có giới hạn phạm vi hoặc Attribute Pattern (`{k, v}` với 1 compound index) để giữ số chỉ mục gọn nhẹ."
+        knowledge: "Chi phí Write Amplification và áp lực bộ nhớ đệm (RAM Working Set) của việc lập chỉ mục quá mức (over-indexing), cách dọn chỉ mục dư thừa qua `$indexStats` và dùng tiền tố Compound Index / Attribute Pattern."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống chăm sóc khách hàng phân trang qua hàng triệu ticket bằng cách bỏ qua các bản ghi đầu; trang 1 phản hồi nhanh nhưng trang 20.000 rất chậm và kết quả có thể thay đổi khi ticket mới được tạo."
+        resolve: "Phép `skip(N)` buộc engine vẫn phải duyệt qua và đếm bỏ N bản ghi đầu tiên trên B-Tree (độ phức tạp `O(N)` tăng tuyến tính theo số trang) và dễ bị trùng/sót bản ghi khi có ticket mới chèn vào đầu danh sách. Chuyển sang Keyset Pagination (Cursor Pagination): lưu lại cặp khóa sắp xếp cuối cùng của trang trước như `(last_updated_at, last_ticket_id)` và truy vấn trang tiếp theo bằng điều kiện phạm vi `$lt` kết hợp `limit` (tận dụng trực tiếp index `(updated_at: -1, _id: -1)` để nhảy thẳng tới vị trí kế tiếp với độ phức tạp `O(log N)` ổn định)."
+        knowledge: "Chi phí `O(N)` của Offset Pagination (`skip`/`limit`) và hiện tượng trôi kết quả (pagination drift), giải pháp Keyset / Cursor-based Pagination sử dụng khóa sắp xếp kết hợp tie-breaker duy nhất để đạt hiệu năng ổn định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng đăng bán bất động sản cho phép lọc theo 30 thuộc tính tùy chọn trên document; một số kết hợp điều kiện hiếm khiến truy vấn quét lượng lớn dữ liệu, buộc nhóm dữ liệu đo tải thực tế thay vì chỉ tối ưu mẫu truy vấn phổ biến."
+        resolve: "Việc chỉ tối ưu vài mẫu truy vấn phổ biến bỏ qua đuôi dài (long-tail) các tổ hợp 30 thuộc tính sẽ gây ra các truy vấn Collection Scan bất ngờ làm nghẽn CPU/I/O. Cần áp dụng: (1) Thu thập slow query log thực tế phân tích phân phối các tổ hợp lọc hay gặp; (2) Dùng Attribute Pattern (`specs: [{k, v}]` đánh 1 compound index `('specs.k', 'specs.v')`) kết hợp ép điều kiện lọc bắt buộc có tính chọn lọc cao (như `city_id`, `listing_type`) làm trường dẫn đầu mọi truy vấn; (3) Nếu giao diện cho phép lọc tự do 30 trường cùng tìm kiếm văn bản/khoảng giá, chuyển nhánh tìm kiếm lọc sang Search Engine (Elasticsearch)."
+        knowledge: "Giới hạn của B-Tree index truyền thống trước bài toán tổ hợp thuộc tính tùy ý (combinatorial explosion of indexes), ứng dụng Attribute Pattern và tiêu chuẩn đánh giá chuyển tải lọc đa chiều sang Search Engine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dashboard doanh thu cần tổng hợp tiền đơn theo tháng, địa phương và kênh bán từ hàng trăm triệu document; các pipeline tổng hợp làm nghẽn node phục vụ ứng dụng và nhóm kỹ thuật phải đánh giá ranh giới giữa kho giao dịch và hệ thống phân tích."
+        resolve: "Tuyệt đối không để các pipeline aggregation quét hàng trăm triệu document chạy trực tiếp trên các node chính (Primary/Secondary phục vụ OLTP) vì sẽ làm cạn RAM cache và CPU của ứng dụng bán hàng. Áp dụng hai lớp giải pháp: (1) Định tuyến các truy vấn phân tích nhẹ sang Analytics/Hidden Secondary Node chuyên biệt để cô lập tải phần cứng; (2) Với báo cáo doanh thu định kỳ, sử dụng mẫu Pre-aggregation / Computed Pattern (tính sẵn bảng tổng hợp theo ngày/tháng) hoặc dùng CDC/Change Stream đẩy dữ liệu đơn hàng sang Kho dữ liệu phân tích cột (OLAP/Data Warehouse như ClickHouse, BigQuery) vốn tối ưu cho quét cột quy mô lớn."
+        knowledge: "Cô lập tải phân tích (OLAP) khỏi hệ thống vận hành (OLTP), sử dụng Read Isolation (Dedicated Analytics Node), mẫu Computed Pattern (Materialized Summaries) và kiến trúc đẩy dữ liệu sang kho OLAP lưu trữ cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ đồng bộ hồ sơ qua change stream bị ngắt kết nối trong lúc bảo trì; khi chạy lại, consumer bỏ qua một khoảng thay đổi và dữ liệu ở hệ thống đích không còn khớp nguồn."
+        resolve: "Mỗi sự kiện từ Change Stream đều đi kèm một `resumeToken` định danh vị trí chính xác trên nhật ký sao chép (oplog). Lỗi mất dữ liệu xảy ra do ứng dụng không lưu bền vững `resumeToken` cuối cùng đã xử lý thành công (chỉ giữ trên RAM nên mất khi restart, hoặc mở lại stream từ thời điểm hiện tại). Cần lưu bền `resumeToken` ngay sau khi ghi hệ thống đích thành công và truyền lại qua `resumeAfter` / `startAfter` khi khởi động lại. Nếu thời gian ngắt kết nối quá lâu khiến oplog nguồn quay vòng xóa mất mốc token đó (`ChangeStreamHistoryLost`), hệ thống phải tự kích hoạt quy trình full snapshot resync + stream mới."
+        knowledge: "Cơ chế hoạt động của Change Streams dựa trên Replication Oplog, vai trò của `resumeToken` (lưu bền vững idempotently), và giới hạn cửa sổ lưu giữ oplog (oplog retention window) dẫn đến yêu cầu resync toàn bộ khi mất lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Mô hình Tài liệu: đồng thời, sharding, lưu trữ sự kiện và đồng bộ"
+    cases:
+      - index: 0
+        situation: "Hai nhân viên chăm sóc khách hàng đồng thời chỉnh trạng thái cùng một hồ sơ document; bản cập nhật đến sau ghi đè ghi chú của người trước, buộc nhóm ứng dụng phải xác định quy tắc cập nhật cạnh tranh và phiên bản dữ liệu."
+        resolve: "Áp dụng Optimistic Concurrency Control (OCC) ngay trên document bằng trường phiên bản `_version` (số nguyên tăng dần). Khi nhân viên mở hồ sơ để sửa, ứng dụng đọc kèm `_version = 5`; khi lưu thay đổi, thực hiện cập nhật có điều kiện (`updateOne({ _id: doc_id, _version: 5 }, { $set: { ... }, $inc: { _version: 1 } })`). Nếu nhân viên khác đã lưu trước làm `_version` tăng lên `6`, lệnh cập nhật khớp 0 bản ghi, ứng dụng báo xung đột và tải lại bản mới để hợp nhất thay vì âm thầm ghi đè; ngoài ra với các ghi chú độc lập nên chuyển từ một trường chuỗi sang mảng nhật ký chỉ thêm (`$push` kèm timestamp)."
+        knowledge: "Kiểm soát đồng thời lạc quan (Optimistic Locking với version field) trên Document DB dựa trên tính nguyên tử cấp document, và chuyển trường ghi chú đơn sang mảng append-only (`$push`) để tránh xung đột ghi đè."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng đặt xe phân chia collection chuyến đi theo mã thành phố; thành phố lớn nhất chiếm hơn nửa tổng số chuyến, làm một shard quá tải trong khi các shard khác rảnh và ảnh hưởng đến truy vấn theo tài xế."
+        resolve: "Khóa phân mảnh `city_id` có cardinality thấp và phân bố cực lệch tạo ra Jumbo Chunk / Hot Shard không thể tách nhỏ thêm ở cấp giá trị thành phố đó, đồng thời khiến truy vấn theo `driver_id` bị phát tán tới tất cả các shard (scatter-gather) nếu `driver_id` không nằm trong shard key. Cần chọn Shard Key ghép có độ phân tán cao và gắn với mẫu truy vấn chính, ví dụ Hashed Shard Key trên `driver_id` hoặc khóa ghép `(city_id, driver_id)` / `(city_id, trip_id)` để vừa tách nhỏ chunk đều trong thành phố lớn nhất vừa định tuyến các chuyến đi của cùng tài xế về đúng một shard."
+        knowledge: "Tiêu chí chọn Shard Key tốt trong Document DB phân tán (Cardinality cao, Frequency phân bố đều, Monotonicity tránh hot-write cuối dải), rủi ro Jumbo Chunk và Scatter-Gather Query khi shard key lệch hoặc không khớp truy vấn đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty muốn lưu nhật ký sự kiện bất biến trong document database nhưng quy định xóa dữ liệu cá nhân sau 180 ngày; đội vận hành cần xác định việc hết hạn, xóa dữ liệu và ảnh hưởng đến kiểm toán."
+        resolve: "Không nhúng trực tiếp dữ liệu định danh cá nhân (PII: họ tên, SĐT, email, CCCD) vào bên trong các document nhật ký sự kiện bất biến nếu muốn giữ lại dấu vết sự kiện để kiểm toán lâu dài. Tách PII ra một collection riêng (`user_pii`) có tham chiếu qua `user_id` giả danh (hoặc dùng Crypto-Shredding: mã hóa các trường PII bên trong log bằng khóa riêng của từng người dùng). Khi hết hạn 180 ngày hoặc có yêu cầu xóa, chỉ cần dùng TTL Index cho log hết hạn tự động hoặc xóa/hủy khóa mã hóa trong `user_pii`, giúp nhật ký sự kiện vẫn còn nguyên cấu trúc phục vụ kiểm toán thống kê mà không chứa dữ liệu cá nhân."
+        knowledge: "Thiết kế tuân thủ lưu trữ log bất biến với quyền riêng tư dữ liệu: tách bảng PII (Pseudonymization), kỹ thuật Crypto-Shredding và cơ chế TTL Index tự động xóa nền trong Document Database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống thương mại muốn tìm sản phẩm theo nội dung mô tả và ngữ nghĩa nhưng document database đang tối ưu cho tra cứu chính xác theo mã; nhóm sản phẩm cần đánh giá khả năng tìm kiếm của hệ thống hiện tại và chi phí tích hợp một công cụ chuyên dụng."
+        resolve: "Dù nhiều Document DB có bổ sung chỉ mục text cơ bản (hoặc giải pháp tích hợp như Atlas Search), các chỉ mục text nội tại cơ bản thường thiếu tokenizer chuyên sâu theo ngôn ngữ (như tiếng Việt tách từ ghép), thiếu tùy biến BM25/synonym/facet phức tạp và tốn tài nguyên nếu chạy chung với tải giao dịch. Nếu nhu cầu chỉ tìm từ khóa đơn giản, có thể dùng tính năng tích hợp sẵn; ngược lại nếu cần tìm kiếm ngữ nghĩa vector + Hybrid Search + facet thương mại tốc độ cao, nên giữ Document DB làm kho lưu trữ chính và đồng bộ CDC/Change Stream sang Search Engine chuyên biệt (Elasticsearch/OpenSearch)."
+        knowledge: "Đánh đổi giữa tích hợp tìm kiếm nội tại của Document DB với kiến trúc đồng bộ sang Search Engine chuyên biệt (Elasticsearch), xét trên khả năng phân tích ngôn ngữ, Hybrid Search và tách tải CPU/RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng ngân hàng có quy trình ghi thay đổi thông tin khách hàng và phát sự kiện cho dịch vụ khác; một lần cập nhật được xác nhận nhưng sự kiện không được gửi vì máy ứng dụng lỗi, làm dữ liệu sao chép lệch nhau."
+        resolve: "Đây là lỗi điển hình của mẫu Dual-Write (ghi DB rồi mới gọi gửi sự kiện Kafka/RabbitMQ ngoài transaction). Khắc phục triệt để bằng mẫu Transactional Outbox tận dụng tính nguyên tử của Document DB: ghi thay đổi thông tin khách hàng và chèn một bản ghi sự kiện vào collection `outbox` trong cùng Multi-Document ACID Transaction (hoặc nhúng tạm trường `pending_events` trong chính document khách hàng để nguyên tử cấp single-document), sau đó relay worker/Change Stream đọc từ `outbox` đẩy tới message broker bảo đảm ít nhất một lần và consumer đích xử lý idempotent."
+        knowledge: "Rủi ro không nhất quán của Dual-Write khi ứng dụng sập giữa chừng, giải pháp Transactional Outbox Pattern kết hợp Change Streams (hoặc polling relay) bảo đảm phát sự kiện tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Mô hình Cột rộng: partition key, clustering và tombstone"
+    cases:
+      - index: 0
+        situation: "Hệ thống IoT ghi dữ liệu cảm biến theo thiết bị và khoảng giờ vào wide-column store; truy vấn xem giá trị của một thiết bị trong bảy ngày chạy nhanh, nhưng truy vấn tìm tất cả thiết bị có nhiệt độ trên ngưỡng trong một phút lại rất chậm."
+        resolve: "Wide-Column Store phân vùng dữ liệu theo `partition_key` (`device_id, hour_bucket`); truy vấn đọc một thiết bị đi thẳng tới đúng phân vùng nên cực nhanh, còn truy vấn tìm mọi thiết bị có nhiệt độ > ngưỡng trong 1 phút thiếu `partition_key` buộc phải quét toàn bộ các node (`ALLOW FILTERING` / full cluster scan), làm sập hiệu năng cụm. Nếu nghiệp vụ cần tra cứu cảnh báo theo phút trên toàn bộ thiết bị, áp dụng thiết kế Query-Driven Table Duplication: tạo thêm một bảng chuyên biệt có `partition_key = (minute_bucket)` (hoặc `(alert_level, hour_bucket)`) và `clustering_key = (temperature DESC, device_id)` nhận luồng sự kiện vượt ngưỡng."
+        knowledge: "Nguyên lý thiết kế bảng hướng truy vấn (One Table Per Query) trong Wide-Column Store (Cassandra/ScyllaDB), tác hại của truy vấn không có Partition Key (Scatter-Gather / `ALLOW FILTERING`), và bảng vật liệu hóa theo cửa sổ thời gian/cảnh báo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng game chọn khu vực địa lý làm partition key cho bảng trận đấu; vùng đông người chơi tạo partition cực nóng và một vài node không thể xử lý tốc độ ghi dù cụm còn tài nguyên."
+        resolve: "Chọn `region` (cardinality cực thấp và lưu lượng lệch hẳn về vùng đông dân) làm partition key duy nhất khiến toàn bộ lượt ghi đổ dồn vào một tập replica cố định. Cần tăng độ phân tán của partition key bằng cách kết hợp thêm khóa có cardinality cao hoặc kỹ thuật Bucketing/Salting: ví dụ đổi partition key thành `(region, match_date, bucket_id)` với `bucket_id = hash(match_id) % N` (hoặc dùng thẳng `match_id` làm partition key cho bảng chi tiết trận đấu, còn bảng danh sách trận theo vùng dùng `bucket_id` chia tải ra N phân vùng đều khắp cụm). Khi đọc danh sách trận của vùng, ứng dụng đọc song song N bucket nhỏ."
+        knowledge: "Tác hại của Low-Cardinality Partition Key gây Hot Partition trên vòng băm nhất quán (Consistent Hashing Ring) của Wide-Column Store, và kỹ thuật Bucketing / Composite Partition Key cân bằng tải ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng giám sát ghi sự kiện cho mỗi thiết bị vào cùng một partition suốt nhiều năm; số hàng trong partition tăng không giới hạn, khiến thao tác đọc chuỗi thời gian và nén dữ liệu trở nên nặng nề."
+        resolve: "Khắc phục chống mẫu Unbounded Partition trong Wide-Column Store: một partition tăng trưởng hàng trăm MB hoặc hàng chục triệu dòng suốt nhiều năm sẽ làm phình bộ nhớ khi đọc, chậm tìm kiếm trên SSTable index và tạo gánh nặng lớn cho Compaction. Phải áp dụng Time-Bucketed Partition Key: đưa thêm mốc thời gian vào partition key, ví dụ `PRIMARY KEY ((device_id, month_bucket), recorded_at)` hoặc `(device_id, week_bucket)` tùy tốc độ sinh dữ liệu, nhằm giới hạn kích thước mỗi partition ổn định dưới ngưỡng khuyến nghị (thường < 100 MB và < 100.000 dòng). Khi đọc khoảng dài, truy vấn song song từng bucket."
+        knowledge: "Giới hạn kích thước thực tế của một Partition trên Wide-Column Store (tránh Unbounded Partition Growth), và kỹ thuật Time-Series Bucketing trong khóa chính tổng hợp `((entity_id, time_bucket), clustering_ts)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống đo lường xóa dữ liệu cũ bằng hàng triệu thao tác xóa riêng lẻ trên wide-column store; truy vấn ngày gần nhất chậm bất thường do phải xử lý nhiều tombstone trong các lần đọc."
+        resolve: "Trong kiến trúc LSM-tree của Wide-Column Store, lệnh `DELETE` không xóa ngay dữ liệu trên đĩa mà ghi một dấu đánh dấu xóa (Tombstone); khi đọc dải dữ liệu mới, engine vẫn phải duyệt qua hàng triệu tombstone chưa được compaction dọn sạch (dễ chạm ngưỡng `tombstone_failure_threshold`), làm chậm truy vấn hoặc gây lỗi đọc. Cần ngừng xóa lẻ từng bản ghi dữ liệu cũ; thay vào đó dùng Time-Bucketed Partition + TTL cố định đồng nhất kết hợp chiến lược nén TWCS (Time Window Compaction Strategy): khi toàn bộ dữ liệu trong một cửa sổ thời gian/SSTable hết hạn TTL cùng lúc, hệ thống loại bỏ nguyên cả tệp SSTable đó mà không để lại tombstone."
+        knowledge: "Cơ chế Tombstone trong kiến trúc LSM-tree của Wide-Column Store, tác hại của đọc quét qua nhiều tombstone (tombstone accumulation), và giải pháp TWCS (Time Window Compaction Strategy) kết hợp TTL đồng nhất loại bỏ nguyên SSTable hết hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm BI bổ sung yêu cầu lọc dữ liệu theo loại lỗi trên toàn bộ thiết bị, trong khi bảng wide-column ban đầu chỉ hỗ trợ truy vấn theo mã thiết bị; việc đổi truy vấn tạo quét rộng và nhóm dữ liệu phải xem xét cách mô hình hóa theo mẫu truy cập mới."
+        resolve: "Trong Wide-Column Store, một bảng chỉ hỗ trợ hiệu quả đúng mẫu truy vấn đã thiết kế trong `PRIMARY KEY`. Không nên tạo secondary index toàn cục cho truy vấn phân tích trên bảng khổng lồ vì sẽ sinh quét phân tán khắp các node; cũng không dùng `ALLOW FILTERING`. Cách xử lý chuẩn là: (1) Tạo bảng mới chuyên biệt có `PRIMARY KEY ((error_type, day_bucket), occurred_at, device_id)` đồng bộ ghi hai bảng từ luồng xử lý sự kiện (kèm backfill dữ liệu cũ); (2) Nếu nhóm BI cần lọc kết hợp tùy ý nhiều chiều, đẩy luồng sự kiện sang kho OLAP/Search Engine (ClickHouse/Elasticsearch) thay vì ép Wide-Column đảm nhận truy vấn ad-hoc."
+        knowledge: "Nguyên tắc mô hình hóa Query-Driven Denormalization trong Wide-Column Store khi phát sinh đường truy cập mới, so sánh tạo bảng chuyên biệt (Manual Denormalized Table) với Secondary Index/Materialized View và ranh giới chuyển sang hệ thống OLAP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng phân tích hành vi lưu từng sự kiện với TTL khác nhau vào wide-column store; báo cáo theo khoảng thời gian không còn khớp vì một số cột đã hết hạn trước các cột liên quan trong cùng bản ghi."
+        resolve: "Wide-Column Store gắn TTL ở cấp từng ô dữ liệu (cell/column) chứ không chỉ cấp cả dòng, nên khi chèn hoặc cập nhật các cột của cùng một dòng với TTL khác nhau, một số cột biến mất thành tombstone trước trong khi các cột còn lại vẫn tồn tại, làm bản ghi bị khuyết nửa chừng và sai lệch báo cáo. Giải pháp là áp dụng một giá trị TTL thống nhất cho toàn bộ các cột thuộc cùng một bản ghi sự kiện bất biến (insert-only event), hoặc tách dữ liệu có thời hạn lưu trữ khác nhau (30 ngày vs. 1 năm) vào hai bảng riêng với chính sách TTL/TWCS độc lập."
+        knowledge: "Cơ chế Per-Cell TTL trong Wide-Column Store (khác với Per-Document/Per-Row TTL ở Document/KV Store), hiện tượng bản ghi bị khuyết cột bán phần (partial row expiration) và quy tắc đồng bộ TTL theo vòng đời bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Nhất quán phân tán, Quorum và đánh đổi CAP trong NoSQL"
+    cases:
+      - index: 0
+        situation: "Đội vận hành chọn mức nhất quán đọc thấp để giảm độ trễ trên cụm ba replica; sau khi cập nhật trạng thái đơn, một số người dùng vẫn thấy phiên bản cũ trong thời gian ngắn và bộ phận sản phẩm yêu cầu giải thích khả năng này."
+        resolve: "Khi dùng mức nhất quán đọc thấp (`ONE` / `LOCAL_ONE`) và ghi mức `ONE`, dữ liệu mới có thể mới được xác nhận tại 1 replica trong khi request đọc tiếp theo lại định tuyến tới một trong 2 replica chưa kịp nhận bản sao, dẫn đến đọc dữ liệu cũ (stale read). Giải thích rõ đây là đánh đổi tất yếu của sao chép bất đồng bộ; để bảo đảm nhất quán đọc mạnh cho các màn hình nhạy cảm như trạng thái đơn hàng, áp dụng công thức Quorum `R + W > N` (trên 3 replica `N=3`, cấu hình `QUORUM` (2) cho cả ghi `W=2` và đọc `R=2` để tập đọc và tập ghi luôn giao nhau ít nhất 1 node giữ bản mới nhất)."
+        knowledge: "Công thức Quorum `R + W > N` trong hệ thống sao chép không có leader đơn (Dynamo-style / Cassandra), nguyên nhân gây Stale Read khi `R + W <= N` và đánh đổi độ trễ giữa mức `ONE` và `QUORUM`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong đợt mất kết nối giữa hai trung tâm dữ liệu, dịch vụ cần tiếp tục ghi sự kiện trên cụm NoSQL phân tán; nhóm kiến trúc phải xác định có thể đánh đổi những yêu cầu nhất quán nào để duy trì khả năng nhận ghi."
+        resolve: "Theo định lý CAP / PACELC, khi xảy ra phân mạng giữa hai datacenter (`P`), hệ thống buộc phải chọn giữ tính khả dụng ghi tại cả hai vùng (`AP`) hoặc từ chối ghi ở vùng thiểu số để giữ nhất quán mạnh (`CP`). Với dịch vụ thu thập sự kiện có thể hợp nhất sau, chọn cấu hình `AP` (`LOCAL_QUORUM` hoặc `LOCAL_ONE` ghi nội vùng) để mỗi DC vẫn ghi bình thường không phụ thuộc WAN. Đánh đổi phải chấp nhận là: bản ghi cùng khóa phát sinh đồng thời ở 2 DC sẽ gây xung đột (giải quyết bằng LWW hoặc thiết kế append-only không cập nhật đè), đồng thời tạm mất tính duy nhất toàn cục và đọc xuyên DC bị trễ đến khi mạng thông lại."
+        knowledge: "Định lý CAP và PACELC trong môi trường Multi-Datacenter, cấu hình `LOCAL_QUORUM` ưu tiên Availability nội vùng khi đứt cáp liên vùng, và các bất thường nhất quán phải xử lý (xung đột ghi đồng thời, mất tính duy nhất toàn cục)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống giám sát sử dụng quorum cho cả đọc và ghi nhưng một vùng dữ liệu bị sự cố, làm phần lớn request mới bị từ chối; nhóm kỹ thuật cần đánh giá tác động của mức consistency và số replica đến khả năng phục vụ."
+        resolve: "Khi dùng `QUORUM` toàn cụm (tính trên tổng số replica ở tất cả các vùng dữ liệu) thay vì `LOCAL_QUORUM`, ví dụ cụm có 6 replica chia đều 2 vùng (3+3) thì `QUORUM` cần 4 node sống; chỉ cần 1 vùng (3 node) gặp sự cố là 3 node còn lại không đủ 4 nên toàn bộ yêu cầu đọc/ghi bị từ chối ngay. Khắc phục bằng hai hướng: (1) Trong triển khai đa vùng, chuyển mức nhất quán sang `LOCAL_QUORUM` (chỉ yêu cầu đa số trong cùng DC địa phương, giúp vùng còn sống hoạt động độc lập); (2) Phân bổ cụm qua tối thiểu 3 vùng độc lập (3 AZ/DC) với `RF=3` sao cho mất 1 vùng vẫn còn 2/3 replica đạt Quorum."
+        knowledge: "Phân biệt `QUORUM` toàn cục với `LOCAL_QUORUM` trong kiến trúc đa datacenter, mối quan hệ giữa Replication Factor (RF), số vùng lỗi tối đa (fault tolerance) và tính sẵn sàng (Availability)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng quảng cáo dùng bộ đếm phân tán để thống kê số lần hiển thị; sau đợt mất mạng, kết quả từ các replica lệch nhau và báo cáo tài chính yêu cầu tổng số tuyệt đối chính xác."
+        resolve: "Bộ đếm phân tán bất đồng bộ dễ gặp sai số khi timeout thử lại (retry làm cộng 2 lần vì `INCR` không idempotent) hoặc mất đồng bộ khi đứt mạng dài ngày. Để phục vụ đối soát tài chính chính xác 100%, không được dựa trực tiếp vào bộ đếm cộng dồn phân tán trên NoSQL làm sổ cái thanh toán. Thay vào đó, lưu mọi sự kiện hiển thị hợp lệ dưới dạng bản ghi bất biến có `event_id` duy nhất (append-only event log) và chạy quy trình khử trùng lặp + tổng hợp đối soát chính xác theo lô trên Data Warehouse/Spark để xuất số liệu tài chính chuẩn."
+        knowledge: "Hạn chế tính idempotency và sai số sau phân mạng của Distributed Counters (so với CRDT vs. Append-Only Event Log), nguyên tắc dùng Immutable Event Log + Deduplication làm nguồn sự thật cho đối soát tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng đặt chỗ mong muốn cập nhật đồng thời hai partition trong wide-column store như một transaction duy nhất; khi có lỗi mạng, một phần thay đổi đã được ghi còn phần khác chưa hoàn tất."
+        resolve: "Wide-Column Store truyền thống (như Cassandra) không hỗ trợ giao dịch ACID đa partition (`LOGGED BATCH` trên nhiều partition chỉ bảo đảm cuối cùng các ghi nhận hoàn tất hoặc fail đồng bộ ở mức best-effort sau khi nhận log, không bảo đảm cô lập isolation nên trạng thái nửa vời vẫn lộ ra cho người đọc khác trong lúc thực thi). Để giải quyết: (1) Thiết kế lại khóa để các bản ghi cần cập nhật nguyên tử cùng lúc nằm trong cùng một Partition; (2) Nếu bắt buộc cập nhật nhiều partition độc lập, cài đặt mẫu Saga / Outbox với hành động bù trừ hoặc chuyển phần giao dịch đa thực thể sang hệ thống hỗ trợ ACID phân tán (RDBMS/NewSQL)."
+        knowledge: "Hiểu đúng về `LOGGED BATCH` vs. `UNLOGGED BATCH` trong Wide-Column Store (bảo đảm atomicity nhưng không isolation, gây tải nặng coordinator và không thay thế ACID transaction đa partition), cùng mẫu thiết kế gom cùng Partition hoặc Saga."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ cấp mã khuyến mãi phải bảo đảm một mã chỉ được nhận một lần nhưng lưu dữ liệu trên nhiều replica; kiểm tra rồi ghi tách biệt gây cấp trùng, còn thao tác có điều kiện làm độ trễ tăng khi lượng người dùng lớn."
+        resolve: "Kiểm tra rồi ghi tách rời luôn thất bại dưới tải đồng thời, còn Lightweight Transactions (LWT / Paxos `IF NOT EXISTS`) đòi hỏi nhiều vòng trao đổi mạng giữa các replica (4 round-trips) nên độ trễ tăng vọt khi tranh chấp cao. Tối ưu theo hai hướng: (1) Nếu dùng LWT trên Wide-Column, thiết kế partition key theo từng `(campaign_id, user_id)` hoặc từng mã khuyến mãi riêng để phân tán tranh chấp thay vì dồn vào một partition chung, và dùng `LOCAL_SERIAL` giảm độ trễ xuyên vùng; (2) Với tải rất cao, tách phần cấp phát nhanh sang hệ thống có khóa nguyên tử độ trễ thấp (như Redis Lua phân mảnh theo `user_id` hoặc DynamoDB Conditional Put)."
+        knowledge: "Chi phí đồng thuận phân tán của Lightweight Transactions (Paxos/Raft LWT) trong Wide-Column Store, phân biệt mức nhất quán `SERIAL` vs. `LOCAL_SERIAL`, và chiến lược giảm điểm tranh chấp theo từng khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Vận hành cụm Cột rộng: compaction, mở rộng node và khôi phục"
+    cases:
+      - index: 0
+        situation: "Trong giai đoạn cao điểm, quy trình compaction của wide-column store sử dụng phần lớn I/O và khiến độ trễ đọc p99 tăng từ 20 lên 600 mili giây; nhóm vận hành cần đánh giá đặc điểm ghi, tombstone và chiến lược compaction."
+        resolve: "Compaction hợp nhất các SSTable bất biến và dọn tombstone tiêu tốn nhiều I/O đĩa và CPU; nếu không giới hạn `compaction_throughput` hoặc chọn sai chiến lược compaction sẽ bóp nghẹt luồng đọc giờ cao điểm. Cần xử lý: (1) Kiểm tra khối lượng tombstone tích tụ do xóa hoặc ghi giá trị `null` (không ghi cột `null` khi insert và dùng TWCS cho chuỗi thời gian); (2) Chọn chiến lược Compaction khớp workload — LCS (Leveled) cho tải đọc nhiều cần p99 ổn định, STCS cho tải ghi thuần, TWCS cho time-series; (3) Cấu hình throttling thông lượng compaction hợp lý và nâng cấp ổ NVMe đủ IOPS."
+        knowledge: "Vai trò và chi phí I/O của SSTable Compaction trong LSM-tree, so sánh các chiến lược STCS (Size-Tiered), LCS (Leveled), TWCS (Time-Window) theo tỷ lệ đọc/ghi và ảnh hưởng của tombstone lên độ trễ p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cụm wide-column tăng từ sáu lên mười hai node sau khi lượng thiết bị tăng mạnh; việc phân phối lại token và truyền dữ liệu giữa node chiếm băng thông trong nhiều giờ, ảnh hưởng đến tải ghi thời gian thực."
+        resolve: "Khi thêm node mới (bootstrap) vào cụm Wide-Column, các node cũ phải truyền một lượng lớn dữ liệu SSTable qua mạng (streaming) và chạy compaction lại các dải token mới. Để giảm ảnh hưởng lên tải ghi thời gian thực: (1) Thêm node theo từng bước ngoài giờ cao điểm thay vì nhân đôi đột ngột ngay trong giờ đỉnh; (2) Giới hạn băng thông truyền dữ liệu giữa các node (`stream_throughput_outbound`) để chừa băng thông mạng và I/O đĩa cho lưu lượng ứng dụng đang chạy; (3) Cấu hình vnodes cân đối (`num_tokens` hợp lý) để tránh mất cân bằng dữ liệu khi mở rộng."
+        knowledge: "Cơ chế Consistent Hashing / Virtual Nodes (vnodes) và quy trình Node Bootstrap / Token Rebalancing trong cụm Wide-Column, điều tiết băng thông streaming (`stream_throughput_outbound`) bảo vệ SLA tải ghi sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng có người dùng ở châu Á và châu Âu; ghi tại vùng gần người dùng có độ trễ thấp nhưng đọc từ vùng khác đôi khi thấy dữ liệu cũ, khiến nhóm kiến trúc phải cân đối độ trễ xuyên vùng với yêu cầu đồng bộ."
+        resolve: "Đây là đánh đổi vật lý của định lý PACELC khi chạy Multi-Region Active-Active: ghi nội vùng (`LOCAL_QUORUM`) chỉ mất vài mili-giây nhưng nhân bản sang châu lục khác qua cáp quang biển luôn mất hàng trăm mili-giây, nên đọc `LOCAL_QUORUM` ở vùng kia ngay lập tức có thể thấy bản cũ. Xử lý theo phân loại dữ liệu: (1) Giữ `LOCAL_QUORUM` cho dữ liệu chịu được trễ xuyên vùng ngắn; (2) Với hồ sơ/luồng thay đổi cần nhất quán tức thì sau ghi, định tuyến người dùng gắn chặt với một Home Region (sticky routing) để đọc và ghi cùng vùng, chỉ failover sang vùng kia khi Home Region sập; (3) Chỉ dùng `EACH_QUORUM` cho số ít thao tác cực kỳ quan trọng chấp nhận độ trễ WAN cao."
+        knowledge: "Đánh đổi PACELC trong triển khai Multi-Region NoSQL: so sánh `LOCAL_QUORUM` (độ trễ thấp nội vùng, stale cross-region read) với `EACH_QUORUM`/`ALL` (chịu độ trễ WAN cao và rủi ro mất khả năng ghi khi đứt liên vùng), và mẫu Home-Region Routing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phân tích tạo nhiều secondary index trên các cột tùy ý của bảng wide-column để hỗ trợ tìm kiếm linh hoạt; một số truy vấn gây quét phân tán và trả lời chậm hơn nhiều so với truy vấn theo partition key."
+        resolve: "Trong kiến trúc phân vùng theo Partition Key của Wide-Column Store, Secondary Index truyền thống (2i cục bộ trên từng node) không biết khóa truy vấn nằm ở node nào nên truy vấn thiếu Partition Key sẽ phát tán thành Scatter-Gather qua toàn bộ các node trong cụm (tệ nhất với cột cardinality quá cao hoặc quá thấp). Cần gỡ bỏ secondary index tùy ý trên bảng lớn; thay vào đó mô hình hóa thành các bảng phi chuẩn hóa riêng cho từng truy vấn (với Partition Key khớp điều kiện lọc), hoặc đẩy dữ liệu sang Elasticsearch/Search Engine nếu cần tìm kiếm linh hoạt đa thuộc tính."
+        knowledge: "Cách hoạt động của Local Secondary Index (2i) trong Wide-Column phân tán, nguyên nhân gây Scatter-Gather Across All Nodes (anti-pattern trên cột high/low cardinality không kèm Partition Key) và so sánh với Denormalized Query Tables / Search Engine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau một node mất điện và hoạt động trở lại, dữ liệu trên replica của cụm wide-column không đồng đều dù ứng dụng vẫn ghi bình thường; đội vận hành cần xác định cách phát hiện và khôi phục sai lệch bản sao."
+        resolve: "Khi một node sập quá cửa sổ lưu giữ Hinted Handoff (thường 3 giờ), node điều phối ngừng giữ bản ghi hộ nên các thay đổi phát sinh trong thời gian sập không tự chuyển sang node vừa bật lại, gây sai lệch giữa các replica (đặc biệt nguy hiểm với lệnh xóa nếu vượt `gc_grace_seconds` làm dữ liệu đã xóa hồi sinh). Quy trình khắc phục chuẩn là: (1) Bật Read Repair trên đường đọc để vá dần bản ghi được truy cập; (2) Chạy Anti-Entropy Repair (dùng Merkle Tree) ngay sau khi node phục hồi và duy trì lịch repair định kỳ hoàn tất trước ngưỡng `gc_grace_seconds`."
+        knowledge: "Các cơ chế sửa chữa đồng bộ bản sao trong Wide-Column Store (Hinted Handoff, Read Repair và Anti-Entropy Repair bằng Merkle Tree), vai trò sống còn của `gc_grace_seconds` để ngăn dữ liệu đã xóa hồi sinh (zombie data)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nền tảng giao dịch lưu sự kiện trong wide-column store và muốn khôi phục hệ thống từ bản sao lưu ở vùng khác; bản sao lưu từng node được thực hiện không cùng thời điểm, khiến nhóm phải đánh giá khả năng tái dựng dữ liệu nhất quán."
+        resolve: "Vì các node phân tán không dừng đồng thời để chụp snapshot cùng một tích tắc vật lý, bản backup của các node có thể lệch nhau vài phút (node A có bản ghi mới hơn node B). Sau khi khôi phục các tệp SSTable lên cụm đích (theo đúng token range hoặc qua `sstableloader`), bắt buộc phải thực hiện hai bước: (1) Chạy ngay Full Anti-Entropy Repair trên toàn bộ keyspace để đồng bộ và hội tụ các bản sao về trạng thái mới nhất; (2) Với dữ liệu giao dịch tài chính cần ranh giới cắt nhất quán theo thời điểm, phải đối soát và phát lại các sự kiện từ nguồn sự thật (như Kafka/CDC log) tính từ mốc trước khi bắt đầu backup."
+        knowledge: "Thách thức Point-in-Time Consistency khi sao lưu phân tán từng node không đồng thời (skewed node snapshots), quy trình phục hồi SSTable kèm hậu kiểm Anti-Entropy Repair và phát lại log nguồn (event log replay) cho dữ liệu tài chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Mô hình Đồ thị: truy vấn nhiều bước, supernode và ràng buộc cấu trúc"
+    cases:
+      - index: 0
+        situation: "Mạng xã hội cần tìm bạn của bạn trong ba bước và xếp hạng theo số người quen chung; đội phát triển đang lưu danh sách kết nối trong các document và phải tải nhiều vòng dữ liệu về ứng dụng để tính toán."
+        resolve: "Chuyển sang Graph Database lưu `User` làm nút và `FOLLOWS`/`FRIEND` làm cạnh: truy vấn bạn của bạn trong 2-3 bước kèm đếm số người quen chung thực thi trực tiếp tại tầng CSDL bằng Index-Free Adjacency chỉ trong một truy vấn duy nhất, loại bỏ hoàn toàn hàng chục vòng truyền mạng N+1 về tầng ứng dụng. Để giữ độ trễ ổn định ở quy mô lớn, luôn giới hạn độ sâu duyệt (`1..3`), loại trừ nút đã kết bạn trực tiếp sớm và cắt top-K theo số kết nối chung ngay trong bước duyệt."
+        knowledge: "Lợi thế hiệu năng của Index-Free Adjacency trong duyệt đồ thị đa bước (multi-hop traversal) và bài toán tính bạn chung / gợi ý kết nối (triadic closure / common neighbors) so với N+1 round-trips trên Document DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống chống rửa tiền phải tìm các vòng chuyển tiền qua nhiều tài khoản có chung người thụ hưởng; truy vấn trên tập giao dịch hàng trăm triệu cạnh phát sinh nhiều bước nối và nhóm phân tích cần đánh giá việc mô hình hóa thành đồ thị."
+        resolve: "Mô hình hóa các thực thể (`Account`, `Person`, `Beneficiary`, `Device`) và giao dịch thành đồ thị thuộc tính có hướng (cạnh `TRANSFERRED_TO` mang `amount`, `timestamp`, `tx_id`). Để tìm chu trình rửa tiền (ví dụ `A -> B -> C -> A`) trên hàng trăm triệu cạnh mà không nổ bộ nhớ: luôn thu hẹp cửa sổ thời gian (chỉ duyệt cạnh có thứ tự thời gian tăng dần `t1 <= t2 <= t3` trong N ngày gần nhất), chặn độ sâu tối đa (`3..5` bước), lọc ngưỡng số tiền tối thiểu và chạy phân tích đồ thị theo lô với thuật toán chuyên biệt cho cảnh báo hàng loạt."
+        knowledge: "Thiết kế Property Graph cho phát hiện gian lận tài chính (Cycle Detection / Circular Flow), kỹ thuật Temporal Path Pruning (lọc thứ tự thời gian đơn điệu trên cạnh) và giới hạn độ sâu để kiểm soát không gian tìm kiếm trên hàng trăm triệu cạnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp logistics muốn theo dấu một linh kiện qua nhà cung cấp, lô hàng, kho và sản phẩm cuối cùng; dữ liệu hiện có ở nhiều collection nhưng việc truy vết tác động khi thu hồi sản phẩm đòi hỏi lần theo nhiều cấp liên kết."
+        resolve: "Thay vì nối thủ công qua 4-5 collection rời rạc bằng code ứng dụng mỗi lần thu hồi, mô hình hóa chuỗi cung ứng thành Đồ thị nguồn gốc (Supply Chain Lineage DAG) với các nút `Supplier`, `MaterialLot`, `Warehouse`, `ProductionBatch`, `FinishedProduct` và các cạnh `SUPPLIED`, `CONSUMED_IN`, `STORED_AT`, `PACKED_INTO` mang số lượng và thời gian. Khi phát hiện lô linh kiện lỗi, một phép duyệt đồ thị xuôi lập tức xác định toàn bộ lô thành phẩm và điểm phân phối bị ảnh hưởng, hoặc duyệt ngược tìm nguồn gốc; với quy mô vừa trên Document DB có thể dùng `$graphLookup` trước khi tách sang Graph DB chuyên dụng."
+        knowledge: "Mô hình Provenance / Lineage DAG trong quản trị chuỗi cung ứng và thu hồi sản phẩm (Forward Impact & Backward Root-Cause Traceability), so sánh duyệt đồ thị chuyên dụng với `$graphLookup` trên Document DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống phân quyền nội bộ có người dùng thuộc nhóm, nhóm thuộc phòng ban và phòng ban được gán quyền; khi thay đổi quan hệ kế thừa, một số người vẫn truy cập được tài nguyên cũ do dữ liệu quyền được sao chép sang nhiều document."
+        resolve: "Lỗi phát sinh do phi chuẩn hóa/nhân bản quyền phẳng vào từng document nên dễ sót khi cây phân cấp nhóm/phòng ban thay đổi. Cách khắc phục chuẩn là mô hình hóa cây kế thừa phân quyền (ReBAC/RBAC) bằng Đồ thị có hướng: `User -[:MEMBER_OF]-> Group -[:BELONGS_TO]-> Department -[:HAS_PERMISSION]-> Resource`, mọi thay đổi quan hệ kế thừa chỉ cập nhật đúng một cạnh duy nhất và có hiệu lực ngay lập tức khi duyệt. Nếu yêu cầu độ trễ kiểm tra quyền cực thấp ở mỗi API request, giữ đồ thị làm nguồn sự thật và dựng lớp cache phân quyền có version tự vô hiệu hóa khi cạnh kế thừa thay đổi."
+        knowledge: "Mô hình kiểm soát truy cập dựa trên quan hệ (ReBAC / Hierarchical RBAC Graph), nhược điểm của nhân bản quyền phẳng trước thay đổi cấu trúc tổ chức (fan-out invalidation) và kiến trúc Graph Source-of-Truth + Versioned Permission Cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một mạng xã hội lưu quan hệ người theo dõi dưới dạng đồ thị, nhưng một tài khoản nổi tiếng có hàng chục triệu cạnh; những truy vấn bắt đầu từ tài khoản này gây tiêu thụ bộ nhớ bất thường và làm chậm yêu cầu của người dùng khác."
+        resolve: "Đây là bài toán Supernode (Dense Node) trong đồ thị: một nút có hàng chục triệu cạnh khiến mọi phép duyệt đi qua nó bị phình tập trung gian. Xử lý bằng các chiến lược: (1) Trong truy vấn gợi ý kết nối hay tìm đường ngắn nhất, áp đặt giới hạn bậc (degree cap) hoặc bỏ qua các nút có bậc vượt ngưỡng (vì việc cùng theo dõi một ngôi sao không mang ý nghĩa bạn chung); (2) Sử dụng Bidirectional BFS ưu tiên mở rộng từ phía nút có bậc nhỏ hơn trước; (3) Với danh sách follower khổng lồ của siêu nút, cân nhắc lưu phân mảnh ngoài đồ thị chính hoặc cô lập tài nguyên truy vấn."
+        knowledge: "Bài toán Supernode / Skewed Degree Distribution trong Graph Database, kỹ thuật Bidirectional Search (luôn mở rộng phía bậc nhỏ hơn), Degree Pruning trong gợi ý/tìm đường và cô lập lưu trữ cạnh của siêu nút."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng quản lý dự án cần phát hiện các phụ thuộc công việc tạo thành chu trình trước khi cho phép thêm cạnh mới; hệ thống đồ thị hiện lưu cả quan hệ phụ thuộc trực tiếp và gián tiếp nên việc kiểm tra tính hợp lệ ngày càng phức tạp."
+        resolve: "Việc lưu lẫn cả cạnh phụ thuộc trực tiếp và gián tiếp (transitive closure) khiến mỗi lần thêm/xóa cạnh phải tính lại hàng loạt cạnh gián tiếp dễ sai lệch. Chỉ lưu duy nhất các cạnh phụ thuộc trực tiếp (`Task A -[:DEPENDS_ON]-> Task B`) để giữ tối giản mô hình DAG. Trước khi thêm cạnh mới `A -> B`, thực hiện kiểm tra khả năng tiếp cận (reachability check): tìm xem đã có đường đi từ `B` tới `A` hay chưa (dừng ngay tại đường đi đầu tiên `LIMIT 1`), đồng thời khóa cập nhật trong một giao dịch cấp dự án để ngăn hai người thêm hai cạnh ngược chiều song song tạo chu trình kín."
+        knowledge: "Duy trì bất biến Đồ thị có hướng không chu trình (DAG Invariant) bằng kiểm tra khả năng tiếp cận (Reachability Check trước khi chèn cạnh), tránh dư thừa khi lưu Transitive Closure thủ công và kiểm soát đồng thời tránh chu trình ẩn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Đồ thị nâng cao: bùng nổ đường đi, hợp nhất node và phân vùng đồ thị"
+    cases:
+      - index: 0
+        situation: "Nền tảng đề xuất việc làm xây đồ thị ứng viên, kỹ năng và doanh nghiệp; yêu cầu tìm các ứng viên có kỹ năng liên quan trong tối đa bốn bước khiến số đường đi tăng nhanh và khó kiểm soát thời gian truy vấn."
+        resolve: "Số đường đi trong đồ thị tăng theo hàm mũ theo độ sâu 4 bước, nhất là khi đi qua các nút kỹ năng phổ biến nối hàng trăm nghìn ứng viên. Cần kiểm soát không gian tìm kiếm bằng ba kỹ thuật: (1) Chuyển ngữ nghĩa duyệt từ liệt kê mọi đường đi sang tập nút đạt tới (node-centric BFS / đánh dấu nút đã thăm) để không duyệt lặp lại cùng một nút qua hàng nghìn nhánh trung gian; (2) Cắt tỉa theo trọng số cạnh / lọc bỏ nút kỹ năng quá chung chung trước khi mở rộng; (3) Tính toán trước các cặp tương đồng/gợi ý theo lô ngoại tuyến và chỉ dùng truy vấn đồ thị thời gian thực với độ sâu 1-2 bước có `LIMIT`."
+        knowledge: "Hiện tượng Combinatorial Path Explosion trong duyệt đồ thị đa bước, tối ưu hóa bằng Node-centric BFS (khử trùng nút đã thăm) thay cho liệt kê tất cả đường đi, cắt tỉa theo bậc/trọng số và kết hợp tiền tính toán ngoại tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội dữ liệu nhập quan hệ khách hàng từ nhiều hệ thống vào graph database; cùng một doanh nghiệp có nhiều mã định danh dẫn đến các node trùng và làm sai kết quả phân tích cộng đồng."
+        resolve: "Áp dụng quy trình Entity Resolution (khử trùng thực thể) trước và sau khi nạp vào đồ thị: (1) Chuẩn hóa định danh pháp lý duy nhất (mã số thuế, tên miền chuẩn, số đăng ký kinh doanh) làm khóa thống nhất thay cho ID cục bộ từng nguồn; (2) Khi chưa có khóa chung tuyệt đối, giữ riêng lớp nút nguồn (`SourceRecord`) và nối vào nút thực thể hợp nhất (`CanonicalCompany`) qua cạnh `MATCHES_ENTITY` (kèm điểm tin cậy) để có thể hợp nhất hoặc tách lại an toàn; (3) Chỉ chạy thuật toán phân tích cộng đồng (Louvain/PageRank/WCC) trên lớp đồ thị `CanonicalCompany` đã làm sạch."
+        knowledge: "Bài toán Entity Resolution / Record Linkage trong xây dựng đồ thị tri thức (Knowledge Graph), phân tách nút thực thể chuẩn (Canonical Entity) với nút định danh nguồn (Source Record) giúp hợp nhất và tách lại an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống đồ thị cần thay đổi đồng thời trạng thái hai cạnh thể hiện việc chuyển quyền sở hữu giữa các bộ phận; khi thao tác chỉ hoàn thành một cạnh, báo cáo quyền sở hữu cho kết quả mâu thuẫn."
+        resolve: "Các thao tác cập nhật liên kết nhiều cạnh đại diện cho một chuyển đổi nghiệp vụ bất biến (thu hồi cạnh quyền cũ + kích hoạt cạnh quyền mới) bắt buộc phải bọc trong một giao dịch ACID của Graph Database (như Neo4j ACID transactions bảo toàn Atomicity và Isolation). Nếu dùng hệ đồ thị phân tán không hỗ trợ giao dịch ACID đa cạnh, cần mô hình hóa quyền sở hữu như chuỗi phiên bản bất biến (`valid_from`/`valid_to`) hoặc triển khai cơ chế bù trừ Saga kèm trạng thái chuyển tiếp để có thể đối soát và hoàn tất lại."
+        knowledge: "Vai trò của ACID Transactions đối với tính toàn vẹn đồ thị khi cập nhật đồng thời nhiều nút và cạnh, và phương án mô hình hóa trạng thái chuyển tiếp bất biến khi dùng hệ đồ thị phân tán không có multi-edge ACID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng thương mại phân tán đồ thị người mua và sản phẩm trên nhiều máy; các truy vấn đề xuất đi qua những cạnh nằm ở shard khác nhau làm độ trễ tăng mạnh, khiến nhóm cần đánh giá phân vùng theo cộng đồng liên kết."
+        resolve: "Nếu phân tán ngẫu nhiên theo hash ID nút, phần lớn các cạnh đều cắt ngang qua mạng giữa các máy khác nhau (cross-shard traversal), biến mỗi bước duyệt thành lời gọi RPC chậm. Khắc phục bằng cách phân vùng đồ thị theo cụm cộng đồng liên kết chặt (Community-based Partitioning dùng METIS/Louvain hoặc phân vùng theo thị trường/ngành hàng có mật độ nối nội bộ cao) để đa số bước duyệt nằm gọn trên một máy, kết hợp nhân bản các nút biên phổ biến hoặc chuyển bài toán phân tích đồ thị sâu sang máy đơn RAM lớn / Graph Analytics Engine đọc theo lô."
+        knowledge: "Thách thức Distributed Graph Partitioning (Minimum Edge-Cut) và chi phí RPC xuyên mạng khi duyệt đa bước qua nhiều shard, kỹ thuật phân vùng theo cộng đồng (community clustering) và nhân bản nút biên (ghost vertices)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công ty muốn sử dụng graph database cho lưu lịch sử clickstream chỉ vì hệ thống có quan hệ giữa người dùng và sản phẩm; lượng ghi sự kiện tăng liên tục nhưng phần lớn truy vấn chỉ là đếm lượt theo ngày, buộc kiến trúc sư đánh giá lại sự phù hợp của mô hình."
+        resolve: "Đây là trường hợp chọn sai mô hình (Model Mismatch): dù dữ liệu có thể vẽ thành đồ thị (user -> clicked -> product), nhưng workload clickstream có đặc thù tốc độ ghi cực lớn (append-only) và truy vấn chủ yếu là tổng hợp đếm theo chuỗi thời gian, không cần duyệt nhiều bước. Dùng Graph DB làm phình cạnh khổng lồ, tốn RAM và chậm hơn nhiều. Cần chuyển clickstream sang kho chuỗi thời gian / Wide-Column / hệ thống phân tích cột OLAP (ClickHouse, Druid) để đạt thông lượng ghi và đếm theo ngày tối ưu, chỉ trích xuất đồ thị tương tác tổng hợp sang Graph DB nếu cần thuật toán gợi ý."
+        knowledge: "Nhận diện chống mẫu ép dùng Graph DB cho bài toán thống kê chuỗi thời gian (Time-Series Aggregation), tiêu chí phân biệt bài toán cần duyệt cấu trúc quan hệ sâu với bài toán đếm/lọc sự kiện khối lượng lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng theo dõi hàng hóa cần vừa tra cứu mã vận đơn trong vài mili giây vừa phân tích mạng lưới chặng vận chuyển theo nhiều bước; nhóm kỹ thuật phải so sánh chi phí đồng bộ dữ liệu giữa key-value và graph với việc dùng một hệ quản trị duy nhất."
+        resolve: "So sánh dựa trên SLA và chi phí đồng bộ: nếu hệ thống cần tra cứu mã vận đơn độ trễ vài mili-giây ở tải cực cao đồng thời phân tích mạng lưới chặng vận chuyển sâu (tối ưu tuyến, tìm điểm nghẽn nhiều kho), kiến trúc hai tầng (KV/Document phục vụ tra cứu vận đơn + Graph DB cho phân tích chặng) đồng bộ qua CDC/Event Stream sẽ tối ưu từng mảng và cô lập tải phân tích khỏi đường tra cứu khách hàng. Ngược lại, nếu tải phân tích không lớn hoặc chấp nhận độ trễ tra cứu một chữ số đến vài chục mili-giây trên một hệ hợp nhất (Graph DB đánh index B-Tree trên mã vận đơn), dùng một hệ quản trị duy nhất giúp giảm mạnh chi phí vận hành và đồng bộ lúc khởi đầu."
+        knowledge: "Đánh đổi giữa Polyglot Persistence (tối ưu từng workload bằng KV + Graph, chịu chi phí đồng bộ CDC và vận hành 2 cụm) với Multi-Model / Single-Engine Consolidation (đơn giản vận hành, nhất quán tại chỗ, đánh đổi hiệu năng biên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Đánh đổi phân tán, giải quyết xung đột và di chuyển dữ liệu"
+    cases:
+      - index: 0
+        situation: "Hệ thống đặt vé phục vụ hai vùng địa lý bị chia cắt mạng trong 20 phút; cả hai vùng vẫn cho phép giữ chỗ cho cùng một ghế và khi kết nối trở lại phát sinh đặt trùng, đặt ra yêu cầu lựa chọn giữa khả năng phục vụ và nhất quán."
+        resolve: "Với nghiệp vụ bán vé/đặt ghế có tài nguyên khan hiếm duy nhất (không thể nhân đôi ghế), không được chọn mô hình AP cho phép hai vùng cùng bán một ghế khi chia cắt mạng vì hậu quả đặt trùng gây thiệt hại trực tiếp. Phải thiết kế theo hướng CP (nhất quán mạnh tại bước chốt ghế): neo từng phân vùng sự kiện/ghế vào một Leader Region duy nhất; khi vùng kia mất kết nối tới Leader thì tạm ngưng chốt vé cho các ghế thuộc Leader đó (hoặc chỉ cho nhận yêu cầu chờ xác thực bất đồng bộ sau khi mạng thông lại chứ không xuất vé chính thức)."
+        knowledge: "Áp dụng định lý CAP theo bản chất tài nguyên nghiệp vụ: tài nguyên độc quyền không thể gộp (scarce exclusive inventory) bắt buộc ưu tiên CP (Consistency over Availability) tại bước chốt quyền sở hữu, hoặc chuyển sang quy trình bất đồng bộ chờ xác nhận."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng ghi sở thích người dùng tại nhiều trung tâm dữ liệu; hai thiết bị cập nhật cùng thuộc tính khi mất kết nối và sau đồng bộ hệ thống không biết bản nào cần được ưu tiên, buộc nhóm thiết kế xác định quy tắc xử lý xung đột."
+        resolve: "Xác định chiến lược giải quyết xung đột phù hợp với ngữ nghĩa dữ liệu thay vì ghi đè mù: (1) Nếu dùng Last-Write-Wins (LWW), dùng Hybrid Logical Clocks (HLC) thay cho đồng hồ vật lý thuần của thiết bị vốn dễ lệch giờ làm mất bản mới thật sự; (2) Với tập hợp sở thích (danh sách thẻ yêu thích, sản phẩm đã lưu), dùng CRDT (Observed-Remove Set / LWW-Element-Set) để tự động hợp nhất thay đổi từ cả hai thiết bị mà không mất dữ liệu của bên nào; (3) Với trường hợp xung đột không tự gộp được, lưu giữ các phiên bản xung đột (siblings / vector clocks) để ứng dụng hoặc người dùng chọn bản giữ lại."
+        knowledge: "Các chiến lược giải quyết xung đột phân tán: Last-Write-Wins (LWW) và rủi ro lệch đồng hồ (Clock Skew vs. Hybrid Logical Clocks), Vector Clocks / Siblings và CRDT (Conflict-free Replicated Data Types) cho hợp nhất tự động không mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng thương mại muốn bảo đảm khách vừa đổi địa chỉ sẽ nhìn thấy địa chỉ mới ngay ở mọi màn hình; định tuyến đọc sang replica gần nhất làm trải nghiệm không nhất quán khi khách đổi thiết bị hoặc chuyển vùng."
+        resolve: "Hiện tượng vi phạm tính nhất quán Read-Your-Own-Writes khi đọc từ replica bất đồng bộ hoặc chuyển vùng. Giải pháp thực tế: (1) Đối với luồng đọc hồ sơ cá nhân hoặc màn hình xác nhận địa chỉ vừa sửa, bắt buộc định tuyến đọc về Primary / Home Region (hoặc dùng mức nhất quán đọc mạnh `QUORUM`/linearizable) thay vì replica gần nhất; (2) Áp dụng Session Consistency (Causal Token / Monotonic Read) gắn mốc phiên bản đã ghi gần nhất theo `user_id`: mọi replica nhận yêu cầu đọc phải kiểm tra đã đồng bộ tới mốc đó chưa (nếu chưa thì chờ ngắn hoặc chuyển tiếp về Primary) để nhất quán cả khi khách đổi thiết bị."
+        knowledge: "Các mô hình nhất quán lấy khách hàng làm trung tâm (Client-Centric Consistency: Read-Your-Writes, Monotonic Reads, Causal Consistency), và kỹ thuật Session Token / Causal Versioning định tuyến đọc thông minh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp lưu dữ liệu đơn hàng đồng thời trong document database và hệ thống phân tích; luồng ghi kép có tỷ lệ thất bại rất nhỏ nhưng sau một tháng phát hiện hàng chục nghìn đơn lệch trạng thái giữa hai nơi."
+        resolve: "Chấm dứt ngay mô hình Dual-Write trực tiếp từ ứng dụng (vì không có giao dịch phân tán 2PC giữa Document DB và kho phân tích, mọi lỗi mạng hay sập tiến trình giữa hai lệnh ghi đều tích tụ sai lệch). Thay thế bằng đường ống đồng bộ tin cậy: dùng Change Streams / CDC (Debezium -> Kafka -> Sink) hoặc Transactional Outbox từ Document DB (nguồn sự thật) đẩy sang hệ thống phân tích theo cơ chế at-least-once + idempotent upsert. Đồng thời chạy job đối soát hàng ngày theo checksum để phát hiện và bù lệch sớm."
+        knowledge: "Vì sao Application-Level Dual-Write luôn trôi dữ liệu (data drift) ở quy mô lớn, giải pháp kiến trúc Single Source of Truth + CDC / Transactional Outbox và đối soát định kỳ (continuous reconciliation)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm vận hành thực hiện chuyển đổi từ cơ sở dữ liệu quan hệ sang document database bằng cách chạy song song hai hệ thống; dữ liệu sinh mới liên tục trong thời gian sao chép khiến kết quả kiểm tra đếm bản ghi bằng nhau nhưng giá trị một số bản ghi vẫn khác."
+        resolve: "Kiểm tra chỉ dựa trên `COUNT(*)` là không đủ vì dữ liệu đang cập nhật liên tục trong lúc sao chép (update sau thời điểm snapshot ban đầu, hoặc sai khác chuyển đổi kiểu dữ liệu/múi giờ/làm tròn số giữa SQL và JSON). Cần quy trình Data Parity Verification chặt chẽ: (1) Dùng CDC chuyển mọi thay đổi phát sinh trong lúc chạy song song để không bỏ sót cập nhật mới; (2) Xây công cụ đối soát so sánh từng trường (field-by-field hash/checksum) theo lô ID trên các bản ghi ổn định trước mốc `now - delta`, tự động đồng bộ bù các bản ghi lệch và chạy Shadow Read kiểm chứng trước khi cắt chuyển chính thức."
+        knowledge: "Quy trình kiểm chứng di trú dữ liệu không gián đoạn (Zero-Downtime Migration Verification): giới hạn của kiểm tra đếm số lượng (`COUNT` parity), kỹ thuật Row/Field Checksum Comparison theo cửa sổ ổn định và Shadow Read trước khi Cutover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Bảo mật, cô lập đa thuê bao, tuân thủ và phục hồi thảm họa"
+    cases:
+      - index: 0
+        situation: "Một tổ chức cần xóa dữ liệu cá nhân theo yêu cầu của khách hàng khỏi cache, document store, bản sao ở nhiều vùng và backup; quy trình hiện tại chỉ xóa tại hệ thống chính nên đội bảo mật không chứng minh được phạm vi thực hiện."
+        resolve: "Xây dựng Kiến trúc Tuân thủ Xóa Dữ liệu Toàn Vòng Đời: (1) Tách riêng thông tin định danh cá nhân (PII) trong PII Vault (hoặc mã hóa mọi trường PII bằng khóa riêng của từng người dùng — Crypto-Shredding), còn cache, log và hệ phân tích chỉ lưu `user_id` ẩn danh hoặc bản mã hóa; (2) Triển khai Erasure Orchestrator phát sự kiện xóa tới toàn bộ kho dữ liệu đích (xóa khóa Cache, xóa/ẩn danh hóa trên Document Store tự nhân bản sang các vùng) và thu thập biên bản xác nhận từng hệ thống con để kiểm toán; (3) Với Backup bất biến, việc hủy khóa mã hóa của khách hàng (Crypto-Shredding) khiến dữ liệu trong backup cũ mất khả năng giải mã hoàn toàn."
+        knowledge: "Thiết kế tuân thủ GDPR Right to Erasure trên kiến trúc đa kho dữ liệu phân tán: PII Isolation, kỹ thuật Crypto-Shredding vô hiệu hóa dữ liệu trên backup bất biến, và Erasure Orchestration kèm bằng chứng kiểm toán đa hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Cụm NoSQL nhiều khách hàng dùng chung tài nguyên và mỗi tổ chức có giới hạn truy vấn riêng; một khách gửi truy vấn phân tích lớn khiến độ trễ của tất cả tenant tăng, buộc nhóm hạ tầng đánh giá cách cô lập tải và quyền truy cập."
+        resolve: "Khắc phục hiệu ứng Noisy Neighbor ở ba tầng: (1) Tầng truy cập áp đặt Rate Limiting, giới hạn độ phức tạp truy vấn và `maxTimeMS`/timeout riêng theo gói của từng tenant, chặn truy vấn quét toàn bộ dữ liệu thiếu index (`notablescan`) hoặc định tuyến truy vấn phân tích sang Analytics Replica riêng; (2) Tầng phân vùng thiết kế Shard Key dẫn đầu hoặc cân đối theo `tenant_id`, đồng thời tách các tenant lưu lượng đột biến sang Dedicated Cluster/Pool riêng trong mô hình tiered isolation; (3) Áp đặt hạn mức connection pool và tài nguyên cho từng tenant."
+        knowledge: "Bài toán Noisy Neighbor trong hạ tầng NoSQL Multi-Tenant, chiến lược cô lập đa tầng (Per-Tenant Query Quota & Timeout, Dedicated Analytics Replica, Tiered Pool / Cluster Isolation) và chặn truy vấn quét toàn bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dịch vụ lưu hồ sơ y tế cho phép một nhóm chỉ đọc thông tin đặt lịch và nhóm khác được cập nhật kết quả khám; dữ liệu dạng document chứa nhiều trường nhạy cảm nhưng cơ chế cấp quyền hiện tại chỉ áp dụng cho toàn bộ document."
+        resolve: "Áp dụng đồng thời tái cấu trúc dữ liệu và phân quyền chi tiết: (1) Nếu hệ quản trị NoSQL không hỗ trợ phân quyền cấp trường (Field-Level Security / Redaction), bắt buộc tách dữ liệu nhạy cảm ra khỏi document dùng chung (tách collection `appointments` chứa thông tin lịch hẹn khỏi `medical_records` chứa kết quả khám bệnh án nhạy cảm, liên kết qua mã hồ sơ); (2) Với hệ thống có hỗ trợ bảo mật cấp trường (như Client-Side Field Level Encryption - CSFLE hoặc Database Views/FLS), mã hóa các trường y tế bằng khóa chỉ bác sĩ được giải mã và chỉ cấp quyền qua View giới hạn trường cho nhóm đặt lịch."
+        knowledge: "Cô lập dữ liệu nhạy cảm khi CSDL chỉ có Document-Level Access Control: mô hình tách Collection theo độ nhạy cảm (Vertical Partitioning by Sensitivity), Client-Side Field Level Encryption (CSFLE) và Database Views / Field Redaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một cụm NoSQL đã sao lưu đều đặn suốt sáu tháng nhưng chưa từng thử phục hồi; khi mất một vùng hạ tầng, đội vận hành không biết liệu bản sao mới nhất có đáp ứng mục tiêu mất dữ liệu tối đa năm phút và phục hồi trong hai giờ hay không."
+        resolve: "Bản sao lưu chưa từng diễn tập phục hồi không thể bảo chứng cho SLA thực tế. Đội vận hành cần triển khai ngay: (1) Thiết lập Diễn tập Khôi phục Thảm họa định kỳ (Automated DR & Restore Drills) trên môi trường staging tách biệt để đo chính xác RTO (thời gian tải snapshot, dựng cụm và kiểm tra toàn vẹn có đạt dưới 2 giờ hay không); (2) Kiểm tra cơ chế sao lưu hiện tại: snapshot định kỳ hàng ngày/giờ không thể đạt RPO 5 phút — bắt buộc bật Continuous Point-in-Time Recovery (PITR) từ oplog/WAL hoặc Cross-Region Replication có cảnh báo khi replication lag vượt ngưỡng 5 phút."
+        knowledge: "Quản trị RPO (Recovery Point Objective) và RTO (Recovery Time Objective) trong hệ thống NoSQL phân tán: phân biệt Snapshot định kỳ vs. Continuous PITR / Cross-Region Replication, và tầm quan trọng bắt buộc của DR Restore Testing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Kiểm thử theo tải thực tế và đánh giá hệ quản trị NoSQL"
+    cases:
+      - index: 0
+        situation: "Hệ thống gợi ý sản phẩm được kiểm thử với một triệu khóa phân bố đều và đạt 50.000 request mỗi giây; khi chạy thực tế, 2% sản phẩm thu hút 80% lượt đọc và p99 tăng gấp mười, khiến nhóm phải thiết kế lại phân bố tải thử nghiệm."
+        resolve: "Lỗi kiểm thử kinh điển do dùng phân phối đều (Uniform Distribution) thay vì phân phối lệch thực tế (Zipfian / Pareto 80-20), khiến bài test bỏ qua hoàn toàn hiệu ứng Hot Key / Hot Partition và nghẽn cục bộ trên một shard. Phải thiết kế lại kịch bản kiểm thử tải (bằng YCSB hoặc k6) sử dụng Zipfian distribution tái tạo đúng 2% sản phẩm nóng nhận 80% lượt đọc (kèm khóa nóng ghi đồng thời nếu có), đo riêng p95/p99 tại shard chịu tải cao nhất, từ đó bổ sung Read Replicas / Local Cache hoặc Key Splitting tương ứng."
+        knowledge: "Mô hình phân phối tải thực tế Zipfian Distribution so với Uniform Distribution trong kiểm thử hiệu năng (như chuẩn YCSB), khả năng phát hiện sớm nút thắt Hot Shard và độ trễ đuôi (Tail Latency p99)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án chọn NoSQL dựa trên điểm benchmark trung bình nhưng bỏ qua thời gian nạp dữ liệu, tỷ lệ đọc ghi, độ lớn document và truy vấn nhiều bước; khi vào production, dung lượng bộ nhớ và độ trễ vượt xa dự toán."
+        resolve: "Không chọn CSDL dựa vào benchmark tiếp thị chung chung hay độ trễ trung bình ở tập dữ liệu nhỏ nằm gọn trong RAM. Phải xây dựng Workload Profile phản ánh đầy đủ 5 trục thực tế: (1) Kích thước dữ liệu lớn hơn nhiều lần RAM để đo hiệu năng khi tràn khỏi Page Cache/Working Set; (2) Kích thước và độ sâu lồng nhau thực tế của document; (3) Tỷ lệ đọc/ghi/cập nhật và truy vấn đa bước/aggregation song song; (4) Tốc độ nạp ban đầu cùng tác động của Compaction/Index Build lên I/O; (5) Đánh giá theo độ trễ đuôi p95/p99/p999 và tổng chi phí phần cứng trên mỗi ngưỡng TPS đạt chuẩn SLA."
+        knowledge: "Phương pháp luận đánh giá và Benchmark NoSQL thực tế: phân tích Working Set Size vs. RAM, kiểm thử Mixed Read/Write/Aggregation Workload, đo lường Tail Latency (`p99`) và chi phí lưu trữ/chỉ mục thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng nhắn tin dự kiến mở rộng từ 100.000 lên 15 triệu người dùng; nhóm hạ tầng cần kiểm thử tác động của tăng node, phân bố lại partition và truy vấn đồng thời thay vì suy ra khả năng mở rộng từ kết quả trên một máy."
+        resolve: "Hiệu năng NoSQL phân tán không mở rộng tuyến tính hoàn hảo từ một máy đơn vì phát sinh chi phí điều phối cụm, mạng giữa các replica và cạnh tranh khi tái phân phối dữ liệu. Cần thực hiện Scale-Out & Rebalancing Benchmark trên cụm nhiều node đại diện với dữ liệu tổng hợp đủ lớn: kiểm thử đồng thời hai pha — (1) Đọc/ghi ở mức concurrency cao qua nhiều client để đo giới hạn mạng và thread pool; (2) Kích hoạt kịch bản thêm node mới hoặc mất 1 node ngay trong lúc đang chạy tải cao để đo chính xác độ trễ tăng thêm trong quá trình di chuyển chunk/token rebalance và thời gian hồi phục ổn định."
+        knowledge: "Kiểm thử khả năng mở rộng ngang (Horizontal Scale-Out Testing), tác động của Chunk Migration / Token Rebalancing lên độ trễ khi thêm node dưới tải thực, và khác biệt giữa hiệu năng đơn node với hệ thống phân tán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng trò chơi đánh giá hệ quản trị NoSQL trong phòng thử nghiệm chỉ với mạng ổn định; sau khi triển khai đa vùng, lỗi mạng làm tăng timeout và xuất hiện bản ghi cũ, khiến nhóm phải xây dựng các ca thử chịu lỗi phù hợp với hành vi thực tế."
+        resolve: "Bổ sung bộ kiểm thử hỗn loạn (Chaos & Fault-Injection Testing, như Jepsen/Toxiproxy/Chaos Mesh) vào quy trình nghiệm thu trước khi triển khai đa vùng: giả lập chủ động các sự cố mạng thực tế gồm tăng độ trễ gói tin (100-300ms cross-region), mất gói, đứt kết nối cục bộ (network partition giữa các DC) và tắt đột ngột node Primary/Coordinator dưới tải cao. Qua đó xác minh hành vi timeout/retry/circuit-breaker của driver, thời gian failover tự động, tỷ lệ xuất hiện stale read và tính đúng đắn của logic giải quyết xung đột khi mạng hợp nhất lại."
+        knowledge: "Kỹ thuật Chaos Engineering & Fault-Injection Testing cho cơ sở dữ liệu phân tán (mô phỏng Partition, Packet Loss, Latency Spike, Asymmetric Failure), kiểm chứng hành vi thực tế của driver/retry và bất biến nhất quán sau phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Doanh nghiệp cân nhắc key-value, document, wide-column và graph cho cùng một hệ thống khách hàng 360 độ; báo cáo chọn công nghệ hiện chỉ so tốc độ ghi một bản ghi theo ID mà chưa đánh giá các truy vấn liên kết, thay đổi schema và nhất quán cần thiết."
+        resolve: "Tốc độ ghi 1 bản ghi theo ID quá phiến diện và dễ dẫn tới chọn nhầm công nghệ cho bài toán Khách hàng 360 độ vốn đòi hỏi kết hợp hồ sơ đa dạng, lọc nhiều thuộc tính, lịch sử tương tác dài và mạng lưới quan hệ giữa các tài khoản. Phải lập Ma trận Đánh giá Đa tiêu chí: (1) Độ phủ các truy vấn liên kết & tìm kiếm (Graph mạnh nối quan hệ nhiều cấp, Document mạnh hồ sơ tổng hợp, Wide-Column mạnh lịch sử tương tác lớn, KV chỉ mạnh tra theo ID); (2) Tính linh hoạt khi tiến hóa schema không downtime; (3) Mức độ nhất quán giao dịch cho Golden Record; và (4) Chi phí tích hợp Polyglot nếu một mô hình đơn không gánh trọn vẹn."
+        knowledge: "Khung ra quyết định lựa chọn kiến trúc NoSQL (Technology Selection Matrix): đối chiếu Key-Value, Document, Wide-Column và Graph theo trục Access Patterns, Schema Evolution, Consistency Model, Write/Read Skew và Complexity."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống thương mại dùng nhiều kho NoSQL chuyên biệt cho phiên truy cập, danh mục sản phẩm và gợi ý; chi phí vận hành tăng vì mỗi nơi có cơ chế backup, monitoring và phân quyền riêng, buộc nhóm kiến trúc so sánh lợi ích hiệu năng với tổng chi phí sở hữu."
+        resolve: "Cần cân bằng giữa hiệu năng chuyên biệt và Tổng Chi Phí Sở Hữu (TCO), tránh rơi vào bẫy Over-engineering Polyglot khi quy mô chưa đủ lớn. Thực hiện rà soát hợp nhất: (1) Nếu tải gợi ý hoặc danh mục chưa vượt ngưỡng đòi hỏi engine riêng, hợp nhất về một hoặc hai nền tảng đa năng (ví dụ dùng một kho Document/RDBMS hỗ trợ cả JSON và chỉ mục tìm kiếm cơ bản cho danh mục/nghiệp vụ, giữ lại một kho Key-Value như Redis cho phiên/cache nóng); (2) Chỉ duy trì kho chuyên biệt (Graph DB hoặc Search Engine tách rời) khi hiệu năng/tính năng mang lại giá trị kinh doanh vượt rõ chi phí nhân sự vận hành, sao lưu, giám sát và đồng bộ CDC."
+        knowledge: "Đánh đổi Polyglot Persistence vs. Operational Complexity & TCO (chi phí học tập, giám sát, bảo mật, sao lưu và đồng bộ CDC giữa nhiều engine), nguyên tắc hợp nhất công nghệ hợp lý theo quy mô thực tế của tổ chức."
+        answer: ""
+        readmeRelated:
+          anchorList: []

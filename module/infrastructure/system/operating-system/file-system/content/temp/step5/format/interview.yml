@@ -1,0 +1,1120 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc hệ thống tệp Linux và Virtual File System (VFS)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích hệ thống tệp cung cấp những dịch vụ nào cho ứng dụng và nhân hệ điều hành như thế nào?"
+        knowledge: "Nắm các chức năng cốt lõi của filesystem: trừu tượng hóa không gian block thô thành không gian tên phân cấp (thư mục, tên tệp), ánh xạ dữ liệu sang block vật lý, quản lý metadata (quyền, timestamp, kích thước), bảo đảm chia sẻ truy cập an toàn và toàn vẹn dữ liệu qua cache/journaling cho cả ứng dụng lẫn kernel."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt file thường, thư mục, symbolic link, socket, FIFO và device file theo cách sử dụng ra sao?"
+        knowledge: "Phân loại các loại tệp POSIX/Linux theo mô hình 'everything is a file': regular file chứa dữ liệu byte; directory lưu bảng ánh xạ tên tới inode; symlink chứa đường dẫn văn bản trỏ tới đích; FIFO (named pipe) và Unix domain socket phục vụ IPC giữa các tiến trình; character/block device file là giao diện thiết bị gắn major/minor number tới driver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả đường đi của một thao tác mở file từ lời gọi hệ thống đến thiết bị lưu trữ qua những lớp nào?"
+        knowledge: "Hiểu luồng phân tầng I/O trong nhân Linux: tiến trình gọi syscall `open`/`openat` -> lớp VFS phân giải đường dẫn qua dentry/inode cache và kiểm tra quyền -> filesystem driver (ext4/XFS) ánh xạ khối logic sang khối vật lý nếu cần đọc metadata từ đĩa -> page cache/bio -> block layer (I/O scheduler) -> device driver (NVMe/SCSI/SATA) xuống phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao ứng dụng truy cập nhiều loại filesystem thông qua cùng một giao diện hệ thống như thế nào?"
+        knowledge: "Vận dụng nguyên lý trừu tượng đa hình của Virtual File System (VFS): mọi ứng dụng chỉ làm việc qua một bộ system call POSIX thống nhất (`open`, `read`, `write`, `close`, `stat`), còn VFS định nghĩa các bảng hàm trừu tượng (`file_operations`, `inode_operations`, `super_operations`) để từng filesystem driver cài đặt chi tiết riêng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt filesystem, partition, volume và thiết bị block khi thiết kế lưu trữ Linux ra sao?"
+        knowledge: "Phân tầng rõ ngăn xếp lưu trữ (storage stack): block device là thiết bị đọc ghi theo khối (`/dev/nvme0n1`, `/dev/sda`); partition chia phân vùng vật lý theo bảng GPT/MBR; logical volume (LVM/RAID/dm-crypt) tạo lớp ảo hóa gộp hoặc mã hóa linh hoạt trên nhiều partition/disk; filesystem (ext4/XFS) được định dạng bên trên một partition hoặc volume."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định các thuộc tính cần cân nhắc khi chọn ext4, XFS hoặc Btrfs cho workload cụ thể như thế nào?"
+        knowledge: "Đối chiếu đặc trưng kiến trúc và vận hành của từng filesystem: ext4 cân bằng, ổn định và hỗ trợ thu nhỏ lẫn mở rộng; XFS tối ưu cho ghi song song đa luồng, file/volume cực lớn và dữ liệu tuần tự (nhưng không hỗ trợ shrink); Btrfs cung cấp copy-on-write, checksum phát hiện bit rot, snapshot và subvolume nhưng cần lưu ý overhead fragmentation trên workload ghi ngẫu nhiên nặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá khác biệt giữa filesystem cục bộ và filesystem mạng theo độ trễ, tính nhất quán và khả năng phục hồi ra sao?"
+        knowledge: "So sánh truy cập lưu trữ gắn trực tiếp (local block I/O) với qua mạng (NFS/SMB/CephFS): filesystem mạng chịu độ trễ RTT mạng cao hơn nhiều, áp dụng mô hình nhất quán nới lỏng (như close-to-open consistency thay vì nhất quán tức thời qua page cache cục bộ), dễ gặp treo I/O khi rớt mạng và đòi hỏi chiến lược timeout/mount option phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả vai trò của Virtual File System trong việc tách giao diện file chung khỏi cách lưu trữ riêng của từng filesystem như thế nào?"
+        knowledge: "Hiểu VFS là lớp trung gian chuẩn hóa trong kernel Linux: VFS giữ các cấu trúc dữ liệu chung trên RAM (`super_block`, `inode`, `dentry`, `file`) và điều phối caching (dcache, icache, page cache), đồng thời ủy quyền thao tác đọc ghi khối, quản lý extent hay journal xuống đúng filesystem driver đã đăng ký tại điểm mount."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt VFS với filesystem driver và block layer trong kiến trúc Linux ra sao?"
+        knowledge: "Tách bạch 3 lớp trách nhiệm theo chiều dọc: VFS xử lý giao diện syscall, pathname lookup và cache chung; filesystem driver (ext4, XFS, tmpfs, overlayfs) hiểu cấu trúc định dạng nội bộ của từng hệ tệp và chuyển đổi logic file offset thành yêu cầu block (`bio`); block layer tiếp nhận các `bio`, gộp/sắp xếp yêu cầu qua I/O scheduler và đẩy xuống driver thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích vai trò của superblock, inode, dentry và file object trong VFS như thế nào?"
+        knowledge: "Nắm 4 cấu trúc dữ liệu trụ cột của VFS: `super_block` đại diện cho một filesystem đã mount và thông số toàn cục của nó; `inode` đại diện cho một đối tượng tệp/thư mục duy nhất kèm metadata và con trỏ dữ liệu; `dentry` ánh xạ một thành phần tên đường dẫn tới inode; `file` (`struct file`) đại diện cho một phiên mở tệp của tiến trình kèm file offset và cờ mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định trách nhiệm của các filesystem operations và inode operations khi một tiến trình truy cập file ra sao?"
+        knowledge: "Phân biệt các bảng con trỏ hàm (operations tables) trong VFS: `super_operations` quản lý ở mức filesystem (cấp phát/ghi inode, đồng bộ superblock); `inode_operations` xử lý thao tác trên đối tượng thư mục/tệp chưa mở hoặc cấu trúc (lookup, create, unlink, rename, mkdir); `file_operations` xử lý thao tác trên tệp đã mở (`read`, `write`, `llseek`, `fsync`, `mmap`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ mô tả quan hệ giữa struct file, file descriptor và open file description như thế nào?"
+        knowledge: "Hiểu ánh xạ 3 tầng từ tiến trình xuống kernel: bảng file descriptor (`fd` table) riêng của mỗi tiến trình chứa các số nguyên `fd` (0, 1, 2, ...); mỗi `fd` trỏ tới một open file description (trong Linux chính là `struct file` ở kernel) lưu cờ mở (`O_RDONLY`/`O_APPEND`), con trỏ vị trí hiện tại (`f_pos`); và `struct file` trỏ tới `dentry` + `inode` dùng chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt file descriptor của tiến trình với đối tượng file đang được kernel quản lý ra sao?"
+        knowledge: "Nắm sự khác biệt về phạm vi tồn tại và ý nghĩa: file descriptor (`fd`) chỉ là chỉ số cục bộ trong bảng mô tả của một tiến trình cụ thể (cùng số `fd=3` ở hai tiến trình trỏ tới hai tệp khác nhau), có cờ riêng như `FD_CLOEXEC`; đối tượng file (`struct file`) là thực thể cấp kernel chứa trạng thái đọc ghi dùng chung nếu `fd` được nhân bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ giải thích vì sao hai tiến trình mở cùng một đường dẫn có thể có offset đọc ghi độc lập như thế nào?"
+        knowledge: "Hiểu nguyên tắc mỗi lần gọi `open()` độc lập sẽ cấp phát một `struct file` (open file description) mới trong kernel: tuy hai `struct file` đều tham chiếu cùng một `inode` trên đĩa nhưng mỗi `struct file` giữ biến `f_pos` (file offset) riêng biệt, do đó hai tiến trình gọi `open()` riêng rẽ không làm dịch chuyển con trỏ đọc ghi của nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân tích điều gì xảy ra với file offset khi tiến trình gọi dup hoặc fork trên một file descriptor như thế nào?"
+        knowledge: "Hiểu cơ chế chia sẻ `struct file`: khi gọi `dup`/`dup2` trong cùng tiến trình hoặc `fork` tạo tiến trình con, hệ thống chỉ nhân bản mục trỏ trong bảng `fd` chứ không tạo `struct file` mới. Vì các `fd` dùng chung một `struct file`, mọi thao tác `read`/`write`/`lseek` trên một `fd` sẽ làm thay đổi trực tiếp `f_pos` thấy được ở `fd` còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân giải đường dẫn, Dentry Cache và an toàn mở tệp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả quá trình tra cứu đường dẫn từ thư mục gốc hoặc thư mục làm việc hiện tại qua từng thành phần như thế nào?"
+        knowledge: "Hiểu cơ chế pathname walk từng chặng của VFS: bắt đầu từ gốc `/` (hoặc `pwd` của tiến trình nếu là đường dẫn tương đối), tách chuỗi theo dấu `/` và lần lượt tra cứu từng thành phần tên thư mục/tệp, kiểm tra quyền execute (`x`) trên mỗi thư mục đi qua, xử lý chuyển tiếp qua mount point và theo symbolic link nếu gặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt absolute path và relative path khi tiến trình thay đổi current working directory ra sao?"
+        knowledge: "Phân biệt điểm neo phân giải đường dẫn: absolute path bắt đầu bằng `/` nên luôn đi từ root directory của mount namespace hiện tại của tiến trình, bất biến khi gọi `chdir()`; relative path không có `/` đầu nên phụ thuộc vào `cwd` của tiến trình tại thời điểm gọi syscall (dễ bị ảnh hưởng nếu một luồng khác trong tiến trình gọi `chdir`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vai trò của dentry cache trong việc giảm chi phí tra cứu tên file như thế nào?"
+        knowledge: "Hiểu cách `dcache` (dentry cache) tăng tốc pathname lookup: thay vì mỗi lần mở file đều phải đọc block thư mục từ đĩa và tìm kiếm tuần tự/băm trong cấu trúc on-disk, kernel tra nhanh bảng băm `(parent_dentry, name)` trên RAM (đặc biệt qua đường dẫn RCU lockless path walk) để lấy ngay `dentry` và `inode` tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt dentry cache, inode cache và page cache theo loại thông tin được lưu ra sao?"
+        knowledge: "Phân tách 3 bộ đệm cốt lõi của hệ thống tệp Linux trên RAM: `dentry cache` lưu ánh xạ tên tệp/thư mục trong cây namespace tới inode; `inode cache` lưu thông tin metadata của tệp (quyền, kích thước, timestamp, vị trí block); `page cache` lưu nội dung dữ liệu thực tế của tệp (các trang nhớ 4KB) để phục vụ đọc ghi nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích negative dentry giúp tăng tốc tra cứu đường dẫn không tồn tại như thế nào?"
+        knowledge: "Hiểu khái niệm negative dentry trong `dcache`: là một đối tượng `dentry` có con trỏ `inode` bằng `NULL`, ghi nhận rằng tên tệp đó tại thư mục cha không hề tồn tại. Nhờ lưu cả kết quả 'không tìm thấy' trên RAM, các lần tra cứu lặp lại đường dẫn sai (như tìm thư viện qua `PATH` hoặc `LD_LIBRARY_PATH`) trả về `ENOENT` ngay mà không tốn I/O đọc đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định khi nào cache tên file cần được cập nhật sau thao tác tạo, đổi tên hoặc xóa file như thế nào?"
+        knowledge: "Nắm cơ chế đồng bộ `dcache` với thao tác thay đổi namespace: khi `create`/`mkdir` thành công, negative dentry (nếu có) được chuyển thành positive dentry gắn inode mới; khi `unlink`/`rmdir`, dentry bị xóa hoặc chuyển thành negative; khi `rename`, dentry cũ được di chuyển/gắn sang tên mới; với filesystem mạng (NFS), dentry cache còn phụ thuộc thời gian hết hạn (attribute/lookup cache timeout)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích tác động của đường dẫn có nhiều thành phần và nhiều symbolic link đến chi phí pathname lookup ra sao?"
+        knowledge: "Đánh giá chi phí tỷ lệ thuận với độ sâu cây thư mục và số lần chuyển hướng: mỗi thành phần đường dẫn yêu cầu ít nhất một bước tra `dcache` + kiểm tra quyền `x` thư mục; mỗi symbolic link làm gián đoạn luồng tra cứu tuyến tính, buộc kernel đọc nội dung chuỗi đích của symlink và khởi chạy lại phép phân giải từ `/` hoặc thư mục chứa symlink, làm tăng nguy cơ cache miss."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả cách kernel xử lý symbolic link khi phân giải một đường dẫn lồng nhiều cấp như thế nào?"
+        knowledge: "Hiểu cơ chế đệ quy/ngăn xếp phân giải symlink trong VFS: khi gặp một thành phần là symlink ở giữa hoặc cuối đường dẫn (trừ khi dùng `O_NOFOLLOW` hoặc `lstat`), kernel giữ phần đường dẫn còn lại, đọc target string của symlink, ghép vào ngăn xếp tra cứu (từ root nếu target bắt đầu bằng `/`, hoặc từ thư mục cha của symlink nếu là tương đối) rồi tiếp tục phân giải cho đến khi tới đối tượng thực."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt symbolic link tương đối và tuyệt đối khi di chuyển cây thư mục ra sao?"
+        knowledge: "Hiểu tính phụ thuộc ngữ cảnh của đích symlink: symlink tuyệt đối (`/a/b/c`) luôn trỏ cố định tới đường dẫn bắt đầu từ root nên sẽ trỏ sai hoặc gãy (broken link) nếu di chuyển cả cây thư mục sang vị trí khác hoặc mount vào chroot/container ở prefix khác; symlink tương đối (`../lib/file`) giải quyết theo vị trí tương quan bên trong cây thư mục nên giữ nguyên liên kết khi dời cả thư mục cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định nguyên nhân symlink loop và cách công cụ namei hỗ trợ điều tra như thế nào?"
+        knowledge: "Nhận diện vòng lặp vô hạn khi symlink A trỏ tới B (hoặc thư mục cha của chính nó) và B lại trỏ ngược về A khiến kernel trả lỗi `ELOOP` (`Too many levels of symbolic links`). Công cụ `namei` lần theo từng thành phần của đường dẫn từ gốc tới đích, in ra loại tệp (`d`, `l`, `-`) và mục tiêu từng symlink để chỉ chính xác liên kết nào tạo vòng lặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích giới hạn số lần kernel theo symbolic link để tránh vòng lặp đường dẫn như thế nào?"
+        knowledge: "Hiểu cơ chế bảo vệ chống lặp vô tận và tràn stack trong kernel Linux: VFS duy trì bộ đếm số lần giải symlink liên tiếp (`MAXSYMLINKS` / giới hạn tổng mức lồng, thường là 40 lượt theo symlink trong một phép lookup). Khi vượt quá ngưỡng này, kernel lập tức ngắt thao tác phân giải và trả về mã lỗi `ELOOP` cho userspace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân tích khác biệt giữa thao tác mở file bằng path và mở tương đối với directory file descriptor qua openat như thế nào?"
+        knowledge: "So sánh `open(path)` với `openat(dirfd, relpath, ...)`: `openat` neo gốc tìm kiếm vào một directory file descriptor (`dirfd`) đã mở sẵn thay vì phụ thuộc vào biến toàn cục `cwd` hay chuỗi đường dẫn cha có thể bị đổi tên/tráo bằng symlink giữa chừng, giúp thao tác đa luồng an toàn và là nền tảng cho duyệt cây thư mục chống race condition."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ sử dụng directory file descriptor để giảm rủi ro thay đổi current working directory trong ứng dụng đa luồng ra sao?"
+        knowledge: "Hiểu nhược điểm của `cwd` dùng chung ở cấp tiến trình (mọi thread dùng chung một `cwd`): nếu một thread gọi `chdir()`, các thread khác mở relative path sẽ truy cập nhầm thư mục. Bằng cách mở trước thư mục làm việc của từng tác vụ lấy `dirfd` (với `O_DIRECTORY`) rồi dùng nhóm `*at` (`openat`, `fstatat`, `unlinkat`), mỗi luồng có điểm neo đường dẫn độc lập hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ giải thích nguy cơ TOCTOU khi ứng dụng kiểm tra đường dẫn rồi mới mở file như thế nào?"
+        knowledge: "Nắm lỗ hổng Time-of-Check to Time-of-Use (TOCTOU) trong hệ thống tệp: giữa thời điểm ứng dụng kiểm tra tính hợp lệ của đường dẫn (như `lstat`/`access` kiểm tra không phải symlink hoặc thuộc user) và thời điểm gọi `open(path)`, kẻ tấn công có thể tráo đổi đường dẫn đó thành symlink trỏ tới tệp nhạy cảm (vd `/etc/shadow`), khiến ứng dụng đặc quyền đọc/ghi nhầm đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế thao tác mở file an toàn trước symlink attack bằng các tùy chọn hoặc API phù hợp ra sao?"
+        knowledge: "Vận dụng các cờ và API cấp kernel chống symlink traversal: dùng `openat`/`openat2` đi từng thành phần từ `dirfd` tin cậy; kết hợp cờ `O_NOFOLLOW` (từ chối nếu thành phần cuối là symlink), `O_CREAT | O_EXCL` (tạo mới nguyên tử, thất bại nếu đã tồn tại), `O_PATH` / `RESOLVE_NO_SYMLINKS` / `RESOLVE_BENEATH` (trên `openat2`) để khóa chặt không thoát khỏi thư mục gốc và tránh kiểm tra trước khi mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Inode, liên kết (Hard/Symbolic Link), Metadata và thao tác tệp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt inode với tên file và giải thích vì sao một inode có thể được tham chiếu bởi nhiều tên như thế nào?"
+        knowledge: "Hiểu thiết kế tách rời định danh tệp khỏi tên gọi trong Unix/Linux: `inode` lưu toàn bộ thuộc tính và vị trí dữ liệu của tệp, nhưng không hề chứa tên tệp. Tên tệp nằm trong các mục của thư mục (directory entries) trỏ tới `inode number`; do đó nhiều mục ở cùng hoặc khác thư mục (hard links) có thể cùng trỏ về một inode duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ liệt kê metadata thường được lưu trong inode và ý nghĩa của từng trường ra sao?"
+        knowledge: "Nắm các trường thông tin cốt lõi của cấu trúc inode: loại tệp và quyền truy cập (`mode`), số định danh chủ sở hữu và nhóm (`uid`, `gid`), kích thước tệp (`size`), số lượng block đã cấp phát, bộ đếm liên kết cứng (`link count`), các dấu thời gian (`atime`, `mtime`, `ctime`, tùy hệ tệp có thêm `crtime`/birth time), và bảng con trỏ block hoặc cây extent trỏ tới dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt inode number với file descriptor và xác định phạm vi duy nhất của inode number như thế nào?"
+        knowledge: "Phân biệt định danh lưu trữ với tay cầm truy cập của tiến trình: `inode number` định danh đối tượng tệp trên đĩa và chỉ duy nhất trong phạm vi một filesystem (hai filesystem khác nhau có thể dùng trùng số inode; muốn định danh toàn hệ thống cần cặp `(device_id, inode_number)`); `file descriptor` là số nguyên ngắn hạn trong bảng riêng của một tiến trình đang mở tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích directory entry liên kết tên trong thư mục với inode như thế nào?"
+        knowledge: "Hiểu cấu trúc thư mục thực chất là một tệp đặc biệt chứa danh sách các bản ghi `(tên_tệp, inode_number)` (kèm gợi ý loại tệp tùy filesystem). Khi tìm kiếm trong thư mục, kernel đọc các directory entry để đổi từ chuỗi tên người dùng hiểu được sang `inode_number` phục vụ mở hoặc lấy metadata của tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả hard link tham chiếu cùng inode và những giới hạn của hard link qua filesystem khác nhau ra sao?"
+        knowledge: "Hiểu bản chất hard link chỉ là một directory entry bổ sung trỏ thẳng tới cùng `inode_number` (ngang hàng với tên gốc, không phân biệt chính-phụ). Vì `inode_number` chỉ có nghĩa cục bộ bên trong một filesystem, không thể tạo hard link bắc qua hai filesystem/mount point khác nhau (lỗi `EXDEV`), và thông thường hệ thống cấm tạo hard link cho thư mục để tránh vòng lặp cây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt hard link và symbolic link khi file đích bị đổi tên hoặc xóa như thế nào?"
+        knowledge: "Phân biệt theo cơ chế tham chiếu: hard link trỏ trực tiếp tới `inode` nên khi đổi tên hoặc xóa tên gốc (`unlink`), nội dung và quyền truy cập qua hard link vẫn nguyên vẹn (vì link count chỉ giảm 1 chưa về 0); symbolic link lưu chuỗi đường dẫn văn bản tới tên đích nên khi tên đích bị xóa hoặc đổi tên, symlink vẫn trỏ đường dẫn cũ và trở thành liên kết gãy (dangling symlink)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích link count thay đổi ra sao khi tạo hard link, xóa tên file hoặc xóa thư mục?"
+        knowledge: "Nắm quy tắc đếm tham chiếu (`nlink`) của inode: tệp thường mới tạo có `nlink=1`, mỗi hard link mới tăng `nlink` thêm 1, mỗi lần `unlink` giảm `nlink` đi 1. Đối với thư mục, một thư mục rỗng thường có `nlink=2` (từ mục trong thư mục cha và mục `.` bên trong chính nó), và mỗi thư mục con tạo bên trong sẽ làm tăng `nlink` của thư mục cha thêm 1 (nhờ mục `..` của thư mục con)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích vì sao unlink không giải phóng dữ liệu ngay khi tiến trình vẫn giữ file descriptor đang mở như thế nào?"
+        knowledge: "Hiểu hai bộ đếm giữ sự sống cho tệp trong kernel: bộ đếm `nlink` (số tên tệp trên thư mục) và bộ đếm `i_count` (số tham chiếu mở tệp đang hoạt động từ `struct file`). Lệnh `unlink` chỉ xóa tên khỏi thư mục và giảm `nlink` về 0 (không ai mở mới bằng tên được nữa), nhưng nếu vẫn còn tiến trình giữ `fd` mở (`i_count > 0`) thì kernel giữ nguyên inode và các block dữ liệu để tiến trình đó đọc ghi bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định thời điểm inode và các block dữ liệu có thể được thu hồi sau khi file bị xóa ra sao?"
+        knowledge: "Nắm điều kiện kép để kernel giải phóng hoàn toàn tài nguyên tệp: vùng đĩa dữ liệu và inode chỉ được đánh dấu tự do (reclaimed) khi **đồng thời** số liên kết tên trên đĩa `nlink == 0` VÀ toàn bộ tiến trình đang giữ file descriptor (hoặc vùng `mmap`) đã đóng lại đưa reference count trong bộ nhớ `i_count == 0`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích vì sao dung lượng đĩa chưa giảm sau khi xóa file và cách lsof giúp tìm file đã xóa nhưng còn mở như thế nào?"
+        knowledge: "Giải thích sự lệch giữa `du` (duyệt tên tệp trong cây thư mục) và `df` (đọc bảng thống kê block đã cấp phát từ superblock) khi một file lớn (như log) bị `rm` lúc ứng dụng vẫn mở `fd`: `du` không còn thấy tên tệp nhưng block chưa được thu hồi nên `df` vẫn báo đầy. Dùng `lsof +L1` hoặc `lsof | grep deleted` để tìm PID và `fd` đang giữ tệp có `nlink=0` nhằm reload/restart tiến trình hoặc truncate qua `/proc/<pid>/fd/<n>`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt atime, mtime và ctime cùng các tình huống làm từng timestamp thay đổi ra sao?"
+        knowledge: "Phân biệt chính xác 3 dấu thời gian chuẩn POSIX: `atime` (access time) cập nhật khi đọc nội dung tệp; `mtime` (modification time) cập nhật khi thay đổi nội dung dữ liệu tệp (hoặc danh sách entry trong thư mục); `ctime` (change time) cập nhật khi thay đổi metadata của inode (`chmod`, `chown`, `ln`, `rename`, hay gián tiếp khi `mtime` đổi vì kích thước tệp thay đổi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá tác động của relatime và noatime đến cập nhật metadata và hiệu năng như thế nào?"
+        knowledge: "Đánh giá chi phí khuếch đại ghi (write amplification) của `strictatime` truyền thống (mỗi thao tác đọc tệp lại phát sinh ghi đĩa cập nhật `atime`): `noatime` tắt hoàn toàn cập nhật `atime` khi đọc giúp tối đa hóa IOPS đọc/giảm hao mòn SSD nhưng làm một số công cụ kiểm tra tệp cũ mất dấu thời gian truy cập; `relatime` (mặc định hiện đại) chỉ cập nhật `atime` nếu `atime <= mtime/ctime` hoặc đã quá 24 giờ, cân bằng tương thích và hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giải thích vì sao đổi tên file trong cùng filesystem thường có tính nguyên tử ở mức namespace như thế nào?"
+        knowledge: "Hiểu cơ chế `rename(old, new)` trên cùng một filesystem: kernel giữ khóa đồng bộ trên các thư mục/inode liên quan và chỉ cập nhật con trỏ tên trong directory entry trỏ tới cùng `inode` (nếu `new` đã tồn tại, trỏ nguyên tử sang inode của `old` rồi bỏ liên kết cũ), nhờ đó bất kỳ tiến trình đọc nào hoặc thấy hoàn toàn tệp cũ hoặc thấy hoàn toàn tệp mới mà không bao giờ thấy tệp trống hay biến mất giữa chừng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt rename trong cùng filesystem với thao tác di chuyển file qua hai filesystem về tính nguyên tử và lỗi EXDEV ra sao?"
+        knowledge: "Hiểu giới hạn của syscall `rename()`: vì khác filesystem không dùng chung bảng inode và không thể cập nhật nguyên tử hai superblock độc lập, gọi `rename()` sang mount point khác sẽ thất bại với lỗi `EXDEV` (`Invalid cross-device link`). Công cụ `mv` phải rơi về phương án `copy` dữ liệu sang filesystem đích rồi mới `unlink` bản gốc, thao tác này tốn thời gian và không còn tính nguyên tử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định điều gì xảy ra khi hai tiến trình đồng thời tạo file cùng tên bằng các cờ mở file khác nhau như thế nào?"
+        knowledge: "Phân tích tương tác đồng thời của các cờ `open()`: nếu dùng `O_CREAT` đơn thuần, cả hai tiến trình đều thành công mở chung một tệp (và nếu kèm `O_TRUNC` có thể xóa dữ liệu tiến trình kia vừa ghi gây race condition); nếu dùng `O_CREAT | O_EXCL`, kernel đảm bảo thao tác kiểm tra-và-tạo là nguyên tử nên chỉ đúng một tiến trình tạo thành công, tiến trình còn lại nhận lỗi `EEXIST`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý quyền truy cập, Mode Bits, POSIX ACL và bảo mật gắn kết"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả các bước tạo file mới từ kiểm tra quyền thư mục đến cấp inode và liên kết tên ra sao?"
+        knowledge: "Nắm trình tự thao tác trong VFS khi tạo file mới: phân giải đường dẫn đến thư mục cha -> kiểm tra quyền ghi (`w`) và thực thi (`x`) trên thư mục cha -> cấp phát một inode mới với UID/GID và mode áp dụng `umask` -> tạo directory entry gắn tên tệp vào inode mới và tăng link count."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao quyền tạo hoặc xóa file chủ yếu được kiểm tra trên thư mục chứa nó như thế nào?"
+        knowledge: "Hiểu mối liên hệ giữa directory entry và dữ liệu của thư mục: tạo (`open(O_CREAT)`), đổi tên (`rename`) hay xóa (`unlink`) thực chất là thao tác sửa đổi danh sách ánh xạ tên->inode nằm bên trong dữ liệu của thư mục cha, chứ không sửa nội dung của tệp con. Do đó quyền `w` + `x` trên thư mục quyết định khả năng thêm/xóa tên tệp bên trong nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt quyền đọc, ghi và thực thi trên file thường với quyền trên thư mục như thế nào?"
+        knowledge: "Phân biệt ngữ nghĩa của 3 bit `r`, `w`, `x` theo loại đối tượng: trên file thường, `r` đọc nội dung, `w` sửa nội dung, `x` chạy như chương trình/script; trên thư mục, `r` liệt kê danh sách tên file (`readdir`), `w` tạo/xóa/đổi tên entry (cần đi kèm `x`), còn `x` (traverse/search) cho phép đi xuyên qua thư mục để truy cập inode hoặc tệp con đã biết tên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích cách owner, group và other quyết định quyền truy cập một file Linux ra sao?"
+        knowledge: "Hiểu cơ chế đối khớp thứ bậc (first-match semantics) của DAC truyền thống trên Linux: kernel kiểm tra theo thứ tự ưu tiên: nếu `euid` của tiến trình khớp `uid` chủ sở hữu file thì chỉ áp dụng bộ 3 bit `owner` (không rơi xuống kiểm tra `group` hay `other` dù `owner` ít quyền hơn); nếu không khớp owner nhưng `egid`/supplementary groups khớp `gid` file thì áp dụng bộ bit `group`; cuối cùng mới dùng bộ bit `other`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích umask ảnh hưởng đến mode của file và thư mục mới được tạo như thế nào?"
+        knowledge: "Hiểu `umask` là mặt nạ bit (bitmask) dùng để tước bỏ các quyền không mong muốn mặc định khi tiến trình tạo file (`0666`) hoặc thư mục (`0777`). `umask` là thuộc tính kế thừa theo tiến trình, giúp kiểm soát nhanh quyền mặc định an toàn (ví dụ `0022` chặn quyền ghi của group/other, `0027` chặn cả quyền truy cập của other)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tính quyền thực tế của file mới khi ứng dụng truyền mode vào open hoặc mkdir và hệ thống áp dụng umask ra sao?"
+        knowledge: "Áp dụng công thức phép toán bit chuẩn POSIX: `effective_mode = requested_mode & (~umask)`. Lưu ý `umask` chỉ tắt bit chứ không bao giờ tự bật thêm quyền nếu `requested_mode` của ứng dụng không truyền vào (ví dụ `open(..., 0666)` với `umask=0022` cho `0644`; `mkdir(..., 0777)` với `umask=0027` cho `0750`), đồng thời có thể bị ghi đè nếu thư mục cha đặt `default ACL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt setuid, setgid và sticky bit trên file hoặc thư mục theo tác dụng bảo mật nào?"
+        knowledge: "Nắm tác dụng của 3 bit đặc biệt (special mode bits): `setuid` (`4xxx`) trên file thực thi nâng `euid` tiến trình bằng chủ sở hữu file (thường là `root`, rủi ro leo thang đặc quyền nếu binary có lỗ hổng); `setgid` (`2xxx`) chạy file với `egid` của nhóm hoặc ép file mới trong thư mục kế thừa GID của thư mục; `sticky bit` (`1xxx`) trên thư mục bảo vệ tệp bên trong khỏi bị user khác xóa nhầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích vì sao sticky bit trên thư mục chia sẻ hạn chế việc xóa file của người dùng khác như thế nào?"
+        knowledge: "Hiểu cơ chế bảo vệ của `sticky bit` (restricted deletion flag, biểu diễn bằng `t`/`T`) trên các thư mục dùng chung có quyền ghi mở như `/tmp`: thông thường có quyền `w` trên thư mục sẽ xóa được mọi file bên trong, nhưng khi bật sticky bit, kernel chỉ cho phép thực hiện `unlink`/`rename` nếu tiến trình là chủ sở hữu của chính file đó, chủ sở hữu thư mục cha hoặc là `root`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá tác động của setgid trên thư mục nhóm đến group ownership của file mới ra sao?"
+        knowledge: "Hiểu cơ chế kế thừa nhóm cho cộng tác đa người dùng: mặc định file mới tạo mang `egid` (nhóm chính) của tiến trình tạo ra nó; khi bật `setgid` trên một thư mục dùng chung, mọi file mới tạo bên trong sẽ tự động nhận `GID` của thư mục đó và mọi thư mục con mới tạo cũng tự động kế thừa luôn bit `setgid`, đảm bảo cả nhóm đọc/ghi được file của nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt POSIX ACL với mode bits và extended attributes khi cần quản lý quyền cùng metadata mở rộng như thế nào?"
+        knowledge: "Phân biệt 3 lớp metadata phân quyền và mở rộng: `mode bits` cố định chỉ cho 3 đối tượng (`owner`, `group`, `other`); `POSIX ACL` mở rộng DAC cho phép cấp quyền chi tiết theo từng user/group cụ thể (lưu dưới dạng xattr hệ thống); còn `extended attributes (xattr)` tổng quát lưu cặp key-value gắn vào inode (gồm cả `security.selinux`, capabilities và `user.*` metadata của ứng dụng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ sử dụng getfacl và setfacl để xác định quyền hiệu lực khi ACL mask giới hạn quyền như thế nào?"
+        knowledge: "Hiểu vai trò của `ACL mask`: trong POSIX ACL, `mask` đặt trần quyền tối đa cho mọi named user, owning group và named group (trừ owner và other). Dùng `setfacl` gán/cập nhật rule hoặc chỉnh mask và dùng `getfacl` để kiểm tra giá trị `#effective:` (tính bằng phép `AND` giữa quyền của entry với `mask`) nhằm phát hiện trường hợp quyền bị mask cắt bớt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích default ACL được kế thừa khi tạo file hoặc thư mục con ra sao?"
+        knowledge: "Hiểu cơ chế truyền quyền tự động của `default ACL` (chỉ gắn trên thư mục): khi tạo mới tệp hoặc thư mục con bên trong, kernel lấy danh sách `default ACL` của thư mục cha làm `access ACL` cho đối tượng mới (bỏ qua `umask` nhưng giao với `requested_mode` của `open`/`mkdir`), và nếu đối tượng mới là thư mục con thì nó còn kế thừa luôn cả bộ `default ACL` đó cho các cấp sâu hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định thứ tự kiểm tra owner, group, ACL và quyền root khi kernel quyết định truy cập file như thế nào?"
+        knowledge: "Nắm trình tự đánh giá quyền truy cập (DAC -> Capabilities -> MAC): đầu tiên kernel kiểm tra khả năng vượt qua DAC của tiến trình có capability `CAP_DAC_OVERRIDE`/`CAP_DAC_READ_SEARCH` (như root) không; nếu không, đối chiếu DAC theo thứ tự `owner` -> `named user ACL` (giao với mask) -> `owning group` và `named group ACL` (giao với mask) -> `other`; sau khi qua DAC mới kiểm tra lớp MAC (SELinux/AppArmor)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt quyền root truyền thống với Linux capabilities khi tiến trình cần thao tác đặc quyền trên filesystem ra sao?"
+        knowledge: "Áp dụng nguyên tắc phân rã đặc quyền (least privilege): thay vì chạy tiến trình bằng `UID 0` toàn quyền (vốn vượt qua mọi DAC, mount, đổi ownership mọi file), Linux capabilities chia nhỏ quyền hạt nhân thành từng năng lực riêng biệt như `CAP_DAC_OVERRIDE` (vượt kiểm tra đọc/ghi/thực thi DAC), `CAP_DAC_READ_SEARCH` (chỉ đọc/tìm kiếm), `CAP_FOWNER`, `CAP_CHOWN` để cấp đúng quyền tối thiểu cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân tích tác động của mount options nosuid, nodev và noexec đến bảo mật một filesystem như thế nào?"
+        knowledge: "Nắm tác dụng khóa cứng bề mặt tấn công ở mức điểm gắn (mount point) cho các phân vùng chứa dữ liệu người dùng (`/tmp`, `/var`, `/home`, USB): `nosuid` vô hiệu hóa bit `setuid`/`setgid` ngăn leo thang đặc quyền qua binary lạ; `nodev` chặn diễn giải device file (character/block) ngăn truy cập thô phần cứng; `noexec` cấm `execve()` thực thi trực tiếp binary trên filesystem đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định vì sao chmod không thể khắc phục lỗi truy cập nếu filesystem được mount read-only hoặc chính sách khác đang chặn ra sao?"
+        knowledge: "Nhận diện các rào cản nằm ngoài phạm vi mode bits: (1) filesystem đang mount `ro` (hoặc tự chuyển sang read-only khi gặp lỗi I/O) thì mọi thao tác ghi kể cả thay đổi metadata `chmod` đều trả `EROFS`; (2) cờ bất biến `chattr +i` (immutable attribute) chặn sửa/xóa kể cả root; (3) mount option `noexec`/`nosuid`; (4) chính sách MAC (SELinux/AppArmor) hoặc squash/read-only export trên NFS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ chẩn đoán lỗi Permission denied khi mode bits cho phép nhưng ACL, SELinux hoặc AppArmor có thể từ chối truy cập như thế nào?"
+        knowledge: "Thực hiện kiểm tra phân lớp từ DAC tới MAC: xác nhận từng thành phần đường dẫn bằng `namei -l` (kiểm tra quyền `x` thư mục cha), kiểm tra dấu `+` ở `ls -l` rồi chạy `getfacl` xem có ACL mask hay entry hạn chế không, kiểm tra extended attributes/immutable (`lsattr`), và đọc audit log của nhân (`ausearch`/AVC denials trong `dmesg`/`journalctl`) cùng `ls -Z` để xác định SELinux context hoặc AppArmor profile đang chặn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cơ chế Mount, Mount Namespace, Virtual FS và OverlayFS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mount gắn một filesystem vào cây thư mục thống nhất của Linux như thế nào?"
+        knowledge: "Hiểu mô hình cây thư mục đơn nhất (Single Root Hierarchy) của Linux: khác với ổ đĩa ký tự `C:`/`D:` tách rời, thao tác `mount` gắn root directory của một filesystem mới lên một thư mục đích (mount point) trên cây VFS hiện có, tạo cấu trúc `vfsmount` để khi pathname walk đi tới thư mục đó sẽ tự động chuyển hướng sang superblock của filesystem mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt mount point với thư mục thông thường trước khi mount filesystem lên đó ra sao?"
+        knowledge: "Hiểu bản chất kỹ thuật của mount point: trước khi thực hiện `mount`, mount point chỉ là một thư mục bình thường có inode nằm trên filesystem cha (thường nên để rỗng); khi được gắn filesystem khác lên, nhân đánh dấu dentry của thư mục đó làm điểm chuyển tiếp sang root của filesystem được gắn vào và dùng `mountpoint` hoặc `findmnt` để nhận diện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định điều gì xảy ra với nội dung thư mục mount point trong thời gian filesystem khác được gắn lên như thế nào?"
+        knowledge: "Hiểu hiệu ứng che khuất (shadowing/obscuring) của VFS: mọi tệp và thư mục vốn có sẵn bên trong thư mục mount point trên filesystem cha không bị xóa mà bị ẩn đi hoàn toàn đối với các truy cập đường dẫn mới (ngoại trừ các `fd` đã mở trước khi mount). Khi `umount` được thực hiện, nội dung gốc đó xuất hiện trở lại nguyên vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng findmnt, mount và /proc/mounts để xác định filesystem cùng các tùy chọn đang hoạt động ra sao?"
+        knowledge: "Hiểu nguồn thông tin đáng tin cậy từ kernel: `/proc/mounts` (hoặc `/proc/self/mountinfo`) phản ánh trực tiếp trạng thái bảng mount của nhân theo đúng mount namespace hiện tại (khác với `/etc/mtab` cũ có thể sai lệch); `findmnt` đọc dữ liệu này và hiển thị dưới dạng cây phân cấp rõ ràng gồm TARGET, SOURCE, FSTYPE và OPTIONS thực tế đang áp dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vai trò của /etc/fstab trong quá trình mount tự động khi khởi động như thế nào?"
+        knowledge: "Nắm cấu trúc và cơ chế thực thi `/etc/fstab`: bảng khai báo tĩnh gồm 6 cột (`device/UUID`, `mount point`, `fstype`, `options`, `dump`, `pass` thứ tự `fsck`). Trong quá trình boot hiện đại, `systemd-fstab-generator` đọc file này chuyển thành các `.mount` unit để gắn tự động đúng thứ tự phụ thuộc (và cần `_netdev` hoặc `nofail` cho thiết bị mạng/tùy chọn tránh treo boot)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt mount theo UUID với mount theo tên thiết bị để tránh đổi thứ tự thiết bị sau reboot ra sao?"
+        knowledge: "Hiểu tính bất định của tên thiết bị kernel (`/dev/sda`, `/dev/sdb`, `/dev/nvme0n1`): thứ tự dò tìm thiết bị khi khởi động hoặc thay đổi cổng PCIe/SCSI có thể khiến `/dev/sda` đổi thành `/dev/sdb`, dẫn tới mount nhầm phân vùng. Mount theo `UUID` (định danh duy nhất ghi trong superblock của filesystem) hoặc `PARTUUID` đảm bảo luôn gắn đúng dữ liệu mục tiêu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế mount options cho filesystem chứa log, dữ liệu ứng dụng và dữ liệu tạm theo nhu cầu khác nhau như thế nào?"
+        knowledge: "Lựa chọn mount options tối ưu theo mục đích sử dụng và rủi ro: vùng chứa dữ liệu tạm (`/tmp`, `/var/tmp`) bật `nosuid,nodev,noexec` (hoặc dùng `tmpfs` giới hạn `size=`); vùng chứa log/dữ liệu ứng dụng bật `noatime` hoặc `relatime` để giảm I/O thừa, kèm `nosuid,nodev` nếu không chạy binary đặc quyền, và chọn `data=ordered`/`nofail` phù hợp yêu cầu bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích bind mount tạo thêm một điểm truy cập đến cây thư mục hiện có ra sao?"
+        knowledge: "Hiểu cơ chế `mount --bind`: thay vì gắn một block device mới, bind mount gắn một nhánh thư mục đã tồn tại ở vị trí A vào vị trí B trong cây VFS (tạo một `vfsmount` mới trỏ tới cùng dentry/inode gốc). Cả hai đường dẫn đều truy cập và sửa đổi đồng thời cùng một tập inode và dữ liệu trên cùng filesystem mà không nhân đôi dung lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt bind mount thông thường với recursive bind mount khi cây nguồn chứa các mount con như thế nào?"
+        knowledge: "Phân biệt `mount --bind` và `mount --rbind`: bind mount thông thường chỉ gắn duy nhất filesystem tại thư mục nguồn gốc, khiến các mount point con nằm bên dưới nó xuất hiện như thư mục rỗng ở điểm đích; recursive bind mount (`--rbind`) sao chép cả các submount đang gắn bên trong cây nguồn sang điểm đích (rất quan trọng khi chia sẻ hệ thống tệp chứa `/proc`, `/sys`, `/dev` hoặc volume lồng nhau vào container)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô tả mount namespace giúp mỗi container hoặc tiến trình có góc nhìn cây mount riêng ra sao?"
+        knowledge: "Hiểu cơ chế cô lập bảng mount của Linux (`CLONE_NEWNS`): mỗi mount namespace sở hữu một bản sao cây `vfsmount` độc lập trong kernel. Khi container khởi chạy với `pivot_root` hoặc `chroot` bên trong mount namespace riêng, container chỉ nhìn thấy rootfs của image và các volume được gắn cho nó mà không thể thấy hoặc tác động tới các mount point khác của host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích shared, private và slave mount propagation ảnh hưởng đến việc lan truyền mount event như thế nào?"
+        knowledge: "Nắm 4 chế độ peer group propagation trong Linux VFS: `private` hoàn toàn cô lập, mount/umount không truyền đi đâu; `shared` tạo thành peer group hai chiều, mọi mount/umount mới dưới một mount sẽ lan truyền sang mọi mount cùng nhóm (host và container); `slave` nhận sự kiện một chiều từ master nhưng không truyền ngược lại; `unbindable` vừa private vừa cấm bind mount."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra vì sao một mount được tạo trong container không xuất hiện ở host hoặc container khác như thế nào?"
+        knowledge: "Chẩn đoán sự cô lập mount namespace và chế độ propagation: mặc định container runtime tạo mount namespace riêng với propagation `rprivate` hoặc `rslave`, nên thao tác `mount` bên trong container chỉ tồn tại trong bảng mount của namespace đó (`nsenter` vào PID container kiểm tra `/proc/<pid>/mountinfo`). Muốn mount từ container lan ra host (như CSI storage plugin) cần mount đích trên host là `shared` và container gắn `Bidirectional` (`rshared`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt lazy unmount với unmount thông thường và đánh giá rủi ro của việc dùng lazy unmount ra sao?"
+        knowledge: "So sánh `umount` chuẩn (thất bại với `EBUSY` nếu còn tiến trình mở file hoặc `cwd` nằm trong mount point) với lazy unmount (`umount -l`): `umount -l` tách ngay mount point ra khỏi cây thư mục namespace để không ai mở mới được nữa nhưng giữ filesystem sống ngầm cho tới khi tiến trình cuối cùng đóng tham chiếu. Rủi ro là tạo ảo giác đã gỡ xong khiến người vận hành tháo đĩa/khởi động lại dịch vụ gây hỏng dữ liệu hoặc không thể format lại thiết bị đang giữ ngầm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định nguyên nhân umount báo target is busy bằng lsof, fuser hoặc thông tin mount namespace như thế nào?"
+        knowledge: "Tìm kiếm mọi tham chiếu đang neo giữ mount point (`EBUSY`): dùng `lsof +f -- <mount>` hoặc `fuser -vm <mount>` để phát hiện tiến trình có file đang mở, thư mục làm việc `cwd`, hoặc file đang `mmap` nằm trên filesystem đó; kiểm tra xem còn submount lồng bên trong bằng `findmnt` không; và lưu ý kiểm tra các container/mount namespace khác đang giữ tham chiếu qua `/proc/*/mountinfo` hoặc `lsns -t mnt`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ giải thích tmpfs lưu dữ liệu trong bộ nhớ và swap khác với filesystem trên thiết bị block ra sao?"
+        knowledge: "Hiểu kiến trúc bộ nhớ ảo của `tmpfs`: `tmpfs` không chạy qua block layer hay định dạng đĩa mà lưu trực tiếp tệp vào Linux page cache (RAM) và có thể bị đẩy xuống swap khi áp lực bộ nhớ cao (khác với `ramfs` không giới hạn dung lượng và không swap). Nhờ bỏ qua đĩa, `tmpfs` cực nhanh và tự động cấp phát động theo kích thước thực tế (đến ngưỡng `size=`), nhưng toàn bộ dữ liệu mất sạch khi unmount hoặc mất điện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ phân biệt procfs và sysfs với filesystem lưu dữ liệu bền vững như thế nào?"
+        knowledge: "Hiểu bản chất pseudo-filesystem (virtual memory-backed filesystems) làm giao diện giao tiếp kernel-userspace: `procfs` (`/proc`) phản ánh động thông tin tiến trình, bộ nhớ, bảng mount và tham số `sysctl`; `sysfs` (`/sys`) biểu diễn cây thiết bị, driver và subsystem của kernel. Dữ liệu đọc/ghi trên chúng không lưu trên đĩa mà được kernel sinh tức thời qua các callback khi tiến trình gọi `read`/`write`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ mô tả OverlayFS kết hợp lower, upper và work directory để tạo filesystem hợp nhất cho container ra sao?"
+        knowledge: "Nắm cấu trúc 4 thành phần của OverlayFS: `lowerdir` (một hoặc nhiều layer chỉ đọc xếp chồng đại diện cho image layers), `upperdir` (layer đọc-ghi lưu mọi thay đổi, file mới và whiteout file đánh dấu đã xóa từ lower), `workdir` (thư mục làm việc nội bộ cùng filesystem với upperdir phục vụ thao tác chuẩn bị nguyên tử trước khi gắn vào upper) và `merged` (góc nhìn hợp nhất cung cấp cho container)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ giải thích copy-up của OverlayFS xảy ra khi container sửa một file thuộc lower layer như thế nào?"
+        knowledge: "Hiểu cơ chế copy-on-write ở mức file của OverlayFS: `lowerdir` luôn bất biến; khi container mở một file ở lower với quyền ghi (`O_WRONLY`/`O_RDWR`) hoặc sửa metadata (`chmod`/`chown`), OverlayFS tự động sao chép toàn bộ file đó từ `lowerdir` lên `upperdir` (copy-up) rồi mới thực hiện chỉnh sửa trên bản sao ở upper. Hệ quả là sửa dù chỉ 1 byte trên file lớn ở lower vẫn gây độ trễ và tốn dung lượng bằng cả kích thước file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ xác định vì sao thay đổi trong writable layer của container biến mất khi container bị xóa ra sao?"
+        knowledge: "Hiểu vòng đời gắn kết của `upperdir` với container instance: toàn bộ file tạo mới, chỉnh sửa (sau copy-up) hoặc file xóa (whiteout) trong quá trình container chạy chỉ nằm trong `upperdir` tạm thời được tạo riêng cho container đó trên host. Khi container bị xóa (`docker rm` hoặc Pod bị thu hồi), runtime dọn sạch thư mục `upperdir` và `merged` của container nên mọi trạng thái chưa đẩy ra volume ngoài đều mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ phân biệt bind mount dữ liệu bền vững với ghi dữ liệu vào writable layer của container như thế nào?"
+        knowledge: "So sánh hiệu năng và tính bền vững lưu trữ container: ghi vào writable layer chịu chi phí OverlayFS (copy-up file lớn, overhead tra cứu nhiều layer) và bị xóa khi container bị hủy; bind mount/volume gắn thẳng một thư mục hoặc block volume của host vào đường dẫn trong container (bỏ qua OverlayFS), cho hiệu năng I/O nguyên bản gần như trên host và bảo toàn dữ liệu độc lập với vòng đời container."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Cấp phát khối, cấu trúc hệ thống tệp, Journaling và Copy-on-Write"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả quá trình tạo filesystem trên block device từ phân vùng đến superblock và cấu trúc metadata ra sao?"
+        knowledge: "Hiểu quá trình `mkfs` khởi tạo cấu trúc vật lý trên block device/partition: chia không gian thành các nhóm khối (block groups trong ext4 hoặc allocation groups trong XFS), ghi `superblock` (chứa UUID, block size, tổng số block/inode, trạng thái mount và các bản sao dự phòng), khởi tạo bảng quản lý vùng trống (bitmap/B-tree), bảng inode và thư mục gốc `/`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt logical block, filesystem block và sector của thiết bị lưu trữ như thế nào?"
+        knowledge: "Phân tách đơn vị đo qua 3 tầng: `sector` là đơn vị vật lý nhỏ nhất mà đĩa/controller đọc ghi (truyền thống 512B hoặc 4KB Advanced Format); `filesystem block` là đơn vị cấp phát nhỏ nhất của filesystem (thường 4KB, là bội số nguyên của sector để tránh read-modify-write); `logical block` của file đánh số tương đối từ 0..N bên trong tệp được ánh xạ tới block vật lý trên thiết bị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích filesystem cấp phát block dữ liệu và quản lý vùng trống bằng bitmap hoặc cấu trúc tương đương ra sao?"
+        knowledge: "Nắm cách filesystem theo dõi tài nguyên còn trống: ext4 dùng `block bitmap` và `inode bitmap` trong từng block group (mỗi bit biểu diễn trạng thái rảnh/bận của 1 block hoặc 1 inode) kết hợp `buddy allocator` trên RAM; XFS dùng các cây `B+tree` đánh chỉ mục vùng trống theo vị trí và kích thước (`bno`/`cnt` B-tree) giúp tìm nhanh vùng liên tiếp lớn mà không cần quét bitmap."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt inode exhaustion với hết dung lượng block khi tạo file mới thất bại như thế nào?"
+        knowledge: "Hiểu hai tài nguyên hữu hạn độc lập gây lỗi `ENOSPC` (`No space left on device`): hết block xảy ra khi không còn vùng trống chứa dữ liệu mới; `inode exhaustion` xảy ra khi số lượng tệp/thư mục đạt trần tổng số inode đã cấp (nhất là trên hệ tệp bảng inode tĩnh như ext4 chứa hàng triệu file siêu nhỏ vài byte hoặc rỗng), dù dung lượng đĩa tính theo GB vẫn còn nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng df -h và df -i để xác định filesystem hết dung lượng hay hết inode ra sao?"
+        knowledge: "Phân biệt hai công dụng của lệnh `df`: `df -h` báo cáo không gian block vật lý đã dùng, còn trống (Avail) và phần trăm sử dụng `Use%` (lưu ý phần `reserved blocks` 5% mặc định cho root trên ext4 có thể làm user thường nhận `ENOSPC` khi `Use%` mới ~95%); `df -i` kiểm tra tổng số inode (`Inodes`), đã dùng (`IUsed`), còn lại (`IFree`) và `IUse%`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao một filesystem có thể còn dung lượng nhưng không thể tạo thêm file do hết inode như thế nào?"
+        knowledge: "Hiểu giới hạn cố định của bảng inode trong các filesystem như ext4: mỗi tệp, thư mục hay symlink đều tiêu tốn đúng 1 inode. Khi `mkfs.ext4` định dạng đĩa với tỷ lệ `bytes-per-inode` mặc định (vd 16KB/inode), nếu workload tạo toàn file 1KB thì bảng inode sẽ đầy (`IUse% = 100%`) khi dung lượng block mới dùng chưa tới 10%, làm mọi thao tác `open(O_CREAT)`/`mkdir` thất bại (khác với XFS/Btrfs cấp phát inode động)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả extents giúp quản lý các vùng block liên tiếp thay vì lưu từng block riêng lẻ ra sao?"
+        knowledge: "Hiểu cấu trúc `extent` so với bảng con trỏ block trực tiếp/gián tiếp cũ (ext2/ext3): một extent chỉ cần mô tả bộ 3 gọn nhẹ `(logical_offset, length, physical_start_block)` để đại diện cho hàng nghìn block vật lý liên tiếp. Cấu trúc cây extent (ext4/XFS) giảm mạnh kích thước metadata cho file lớn, tăng tốc ánh xạ địa chỉ và giảm thao tác xóa/truncate file."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích ảnh hưởng của file fragmentation đến số lần truy cập thiết bị và hiệu năng đọc tuần tự như thế nào?"
+        knowledge: "Đánh giá tác động của phân mảnh (khi một file bị chia thành nhiều đoạn rải rác khắp đĩa): trên HDD cơ học, phân mảnh gây tăng mạnh chi phí seek đầu từ làm tụt thảm hại tốc độ đọc tuần tự; trên SSD/NVMe, dù không có độ trễ quay cơ học, quá nhiều mảnh nhỏ vẫn làm phình cây extent, tăng số lượng I/O request nhỏ tách rời (tốn CPU và queue depth) thay vì gộp thành ít request lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giải thích sparse file lưu các vùng chưa ghi mà không cấp phát block vật lý tương ứng ra sao?"
+        knowledge: "Hiểu cơ chế cấp phát lười của sparse file: khi tiến trình gọi `lseek`/`ftruncate` nhảy qua một khoảng lớn hoặc ghi toàn số 0 mà chưa ghi dữ liệu thực vào vùng giữa (hole), filesystem chỉ cập nhật trường kích thước logic (`i_size`) trong inode mà không gán block vật lý nào cho vùng hole; khi đọc vùng hole đó, kernel tự trả về toàn byte `0`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt apparent size với disk usage khi dùng ls, stat và du trên sparse file như thế nào?"
+        knowledge: "Phân biệt hai khái niệm kích thước trên hệ thống tệp: `apparent size` (hiển thị bởi `ls -l`, `du --apparent-size`, trường `Size` trong `stat`) là kích thước logic mà ứng dụng nhìn thấy từ đầu tới cuối file (tính cả hole); `disk usage` (hiển thị bởi `du -h`, `ls -s`, trường `Blocks * 512` trong `stat`) là dung lượng block vật lý thực sự đã cấp phát trên đĩa (nhỏ hơn nhiều trên sparse file)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định vì sao file lớn có thể chiếm ít block thực tế hơn kích thước logic của nó ra sao?"
+        knowledge: "Nhận diện các cơ chế tối ưu lưu trữ khiến `disk usage < apparent size`: phổ biến nhất là sparse file (chứa các vùng hole chưa từng cấp block như disk image VM hoặc DB pre-allocated chưa ghi); ngoài ra còn do cơ chế nén trong suốt ở filesystem (transparent compression trên Btrfs/ZFS) hoặc chia sẻ chung block vật lý qua `reflink`/deduplication."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ mô tả journaling filesystem ghi lại metadata hoặc dữ liệu theo chế độ khác nhau để hỗ trợ phục hồi như thế nào?"
+        knowledge: "Hiểu nguyên lý Write-Ahead Logging (journal) của filesystem: trước khi cập nhật các cấu trúc metadata rải rác tại vị trí chính trên đĩa (rủi ro hỏng cấu trúc nửa chừng khi mất điện), filesystem ghi tuần tự một transaction mô tả thay đổi kèm checksum commit vào vùng `journal` chuyên dụng; sau khi commit xong mới checkpoint dữ liệu xuống vị trí chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân biệt metadata journaling, ordered mode và data journaling về bảo đảm sau crash ra sao?"
+        knowledge: "So sánh 3 mức bảo vệ journal (như trên ext4): `writeback` chỉ journal metadata, cho phép cập nhật metadata trước khi dữ liệu mới xuống đĩa nên sau crash file có thể chứa dữ liệu rác cũ (rủi ro bảo mật); `ordered` (mặc định ext4, tương tự XFS) chỉ journal metadata nhưng ép block dữ liệu mới phải ghi xuống đĩa **trước** khi commit metadata, tránh rác; `journal` ghi cả data lẫn metadata vào journal hai lần (an toàn nhất nhưng chậm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ giải thích journal replay diễn ra khi filesystem được mount lại sau khi hệ thống tắt đột ngột như thế nào?"
+        knowledge: "Hiểu quy trình phục hồi nhanh sau crash không cần quét toàn đĩa (`fsck`): khi mount lại một filesystem chưa unmount sạch (dirty flag), kernel đọc vùng journal, tìm các transaction đã có bản ghi commit hoàn chỉnh và ghi lại (replay) các thay đổi metadata đó xuống vị trí chính, đồng thời bỏ qua các transaction dở dang chưa commit để đưa cấu trúc cây thư mục và bitmap về trạng thái nhất quán chỉ trong vài giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ so sánh ext4 và XFS về cấu trúc cấp phát, khả năng mở rộng và công cụ phục hồi ra sao?"
+        knowledge: "Đối chiếu hai filesystem chủ lực trên Linux server: ext4 dùng block groups + bảng inode cố định tạo lúc `mkfs`, hỗ trợ cả `resize2fs` mở rộng lẫn thu nhỏ (khi offline) và sửa lỗi bằng `e2fsck`/`fsck.ext4`; XFS chia nhiều Allocation Groups độc lập cho phép cấp phát inode động và xử lý I/O đa luồng cực tốt trên file/volume rất lớn, hỗ trợ `xfs_growfs` (không thể shrink) và sửa chữa bằng `xfs_repair`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ đánh giá Btrfs copy-on-write ảnh hưởng đến snapshot, fragmentation và hiệu năng ghi như thế nào?"
+        knowledge: "Phân tích đánh đổi của kiến trúc Copy-on-Write (CoW) trên Btrfs: vì không bao giờ ghi đè tại chỗ mà ghi ra block mới rồi trỏ lại B-tree, Btrfs tạo snapshot/clone (`reflink`) gần như tức thì và không tốn dung lượng ban đầu; tuy nhiên sửa đổi ngẫu nhiên nhiều lần trên file lớn (như database hoặc VM image) dễ gây phân mảnh nặng và khuếch đại ghi nếu không tắt CoW (`nodatacow` / `chattr +C`) hoặc định kỳ defrag/balance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân biệt filesystem copy-on-write với journaling filesystem về cách bảo vệ metadata khi mất điện ra sao?"
+        knowledge: "So sánh hai triết lý bảo toàn tính nhất quán: journaling filesystem (ext4/XFS) ghi đè tại chỗ (in-place update) nên phải ghi nhật ký thay đổi hai bước vào journal để sửa lại nếu mất điện giữa chừng; CoW filesystem (Btrfs/ZFS) luôn ghi dữ liệu và nhánh cây metadata mới vào các block trống hoàn toàn, chỉ cập nhật con trỏ gốc (superblock root) ở bước cuối cùng mang tính nguyên tử nên bản trạng thái cũ trước crash vẫn nguyên vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ giải thích delayed allocation có thể cải thiện hiệu quả cấp phát block nhưng tạo hệ quả gì khi crash như thế nào?"
+        knowledge: "Hiểu cơ chế `delalloc` (delayed allocation) trong ext4/XFS/Btrfs: khi ứng dụng gọi `write()`, kernel chưa gán ngay block vật lý trên đĩa mà chỉ giữ dirty page trong RAM tới lúc writeback mới cấp phát gộp một lần thành các extent liên tiếp lớn (giảm phân mảnh và giảm tải CPU). Hệ quả nếu ứng dụng không gọi `fsync()` và mất điện trước khi writeback, dữ liệu nằm ở page cache biến mất hoặc nếu ứng dụng ghi đè kiểu truncate-then-write không đồng bộ có thể để lại file kích thước 0 byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ xác định vai trò của filesystem UUID, label và superblock khi hệ thống nhận diện một filesystem ra sao?"
+        knowledge: "Hiểu cách nhân và userspace (`blkid`, `udev`, `mount`) nhận diện chính xác thiết bị lưu trữ: `superblock` nằm ở offset chuẩn chứa magic number xác định loại filesystem, thông số hình học và trạng thái sạch/lỗi; `UUID` là định danh duy nhất 128-bit sinh lúc format giúp mount bền vững bất chấp đổi tên thiết bị; `LABEL` là nhãn thân thiện con người đặt (có thể trùng nếu không cẩn thận)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ phân tích tác động của block size và inode size đến file nhỏ, file lớn và chi phí metadata như thế nào?"
+        knowledge: "Đánh giá sự đánh đổi khi chọn tham số lúc `mkfs`: `block size` lớn (vd 4KB vs 1KB) giảm số metadata extent và tăng thông lượng file lớn nhưng gây lãng phí internal fragmentation cho hàng loạt file siêu nhỏ (file 200B vẫn chiếm trọn 1 block 4KB); `inode size` lớn hơn (256B/512B) tốn thêm không gian bảng inode ban đầu nhưng đủ chỗ lưu inline xattr/ACL/timestamps nanosecond ngay trong inode mà không cần cấp block ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ lựa chọn filesystem phù hợp cho thư mục chứa hàng triệu file nhỏ so với kho file lớn theo tiêu chí nào?"
+        knowledge: "Áp dụng tiêu chí workload vào chọn và tinh chỉnh filesystem: với kho hàng triệu file nhỏ cần khả năng cấp phát inode dồi dào/động (XFS hoặc ext4 định dạng `bytes-per-inode` thấp, kèm `dir_index` B-tree cho thư mục lớn và `relatime`/`noatime` giảm write amplification metadata); với kho file lớn tuần tự ưu tiên XFS hoặc ext4 với extent và `largeio`, tối ưu stripe alignment theo RAID/SSD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Page Cache, đồng bộ dữ liệu, các chế độ I/O và hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích page cache giúp giảm truy cập thiết bị khi đọc file lặp lại như thế nào?"
+        knowledge: "Hiểu cơ chế bộ đệm trang bộ nhớ (page cache) của nhân Linux: toàn bộ dung lượng RAM nhàn rỗi có thể được kernel tận dụng làm cache các trang 4KB của tệp vừa đọc hoặc vừa ghi. Các lần đọc lại sau đó phục vụ trực tiếp bằng thao tác copy từ RAM với độ trễ nano/micro-giây, loại bỏ hoàn toàn I/O đĩa vật lý cho tới khi trang bị thu hồi theo áp lực bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả quá trình buffered read sử dụng page cache trước khi lấy dữ liệu từ block device ra sao?"
+        knowledge: "Nắm luồng thực thi `read()` mặc định (buffered I/O): VFS tra cứu `address_space` (XArray/radix tree gắn với `inode`) theo file offset; nếu tìm thấy trang sạch trong page cache (cache hit) thì copy thẳng sang buffer của userspace; nếu thiếu (cache miss), kernel cấp phát page mới, phát lệnh đọc block từ thiết bị (kèm read-ahead nếu đọc tuần tự), đợi I/O xong rồi đánh dấu trang hợp lệ và trả dữ liệu cho tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt cache hit và cache miss khi đo hiệu năng đọc file bằng những phép đo nào?"
+        knowledge: "Kết hợp chỉ số tầng block và tầng bộ nhớ để nhận diện hit/miss: khi cache hit, ứng dụng hoàn tất `read()` cực nhanh và gần như không phát sinh read IOPS trên `iostat`/`sar` hay page fault đĩa (`major page faults` = 0); khi cache miss, độ trễ `read()` tăng vọt đúng bằng latency thiết bị lưu trữ kèm sự gia tăng `r/s`, `rkB/s` trên `iostat` và bộ đếm page cache miss (như `cachestat`/eBPF/perf)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích read-ahead giúp tăng tốc đọc tuần tự và khi nào nó có thể gây đọc thừa như thế nào?"
+        knowledge: "Hiểu thuật toán `read-ahead` (prefetching) của kernel: khi phát hiện mẫu truy cập offset tăng tuần tự, kernel chủ động đọc trước các trang kế tiếp vào page cache để ẩn độ trễ đĩa cho các lệnh `read()` tiếp theo. Tuy nhiên với workload đọc ngẫu nhiên có sải bước nhỏ hoặc chỉ đọc phần đầu file lớn rồi đóng, read-ahead kích thước lớn gây lãng phí băng thông đĩa và đẩy các trang cache hữu ích khác ra ngoài (giảm được bằng `posix_fadvise(POSIX_FADV_RANDOM)`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả dirty page được tạo ra khi ghi dữ liệu qua page cache và được writeback xuống thiết bị ra sao?"
+        knowledge: "Hiểu chu trình ghi bất đồng bộ qua page cache: khi tiến trình gọi `write()`, kernel chép dữ liệu từ userspace vào page cache và đánh dấu trang là `dirty` rồi trả về ngay; các luồng kernel nền (`flusher threads`/`kworker`) định kỳ quét các dirty page vượt tuổi (`dirty_writeback_centisecs`/`dirty_expire_centisecs`) hoặc vượt tỷ lệ RAM (`dirty_background_ratio`) để ghi gom xuống block device."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt thời điểm write system call trả về với thời điểm dữ liệu thực sự bền vững trên thiết bị như thế nào?"
+        knowledge: "Hiểu ranh giới độ bền (durability gap) của buffered write: lệnh `write()` trả về thành công chỉ xác nhận dữ liệu đã được sao chép an toàn vào page cache trên RAM (để các tiến trình khác đọc thấy ngay), chứ chưa hề ghi xuống đĩa vật lý. Dữ liệu chỉ thực sự bền vững sau khi quá trình writeback hoàn tất và disk write cache đã được flush xuống bộ nhớ bất khả biến (non-volatile)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích fsync và fdatasync khác nhau về phạm vi dữ liệu và metadata cần đồng bộ ra sao?"
+        knowledge: "Phân biệt hai lời gọi đồng bộ ở mức tệp: `fsync(fd)` ép ghi toàn bộ dirty page dữ liệu VÀ toàn bộ metadata của inode (gồm kích thước, `mtime`, `atime`, extent) xuống đĩa kèm lệnh flush disk cache; `fdatasync(fd)` bỏ qua việc flush các metadata không thiết yếu cho việc đọc lại dữ liệu (như timestamp `mtime`/`atime`), chỉ đồng bộ dữ liệu và metadata cần thiết (như kích thước file nếu tăng), giúp giảm IOPS cho database WAL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định khi nào cần fsync thư mục sau khi tạo hoặc đổi tên file để bảo đảm tên file bền vững qua crash như thế nào?"
+        knowledge: "Hiểu sự tách biệt giữa nội dung tệp và liên kết tên trong thư mục: gọi `fsync(file_fd)` chỉ đảm bảo dữ liệu và inode của tệp đã xuống đĩa, nhưng directory entry ánh xạ tên mới tới inode đó vẫn có thể chỉ nằm trên cache của thư mục cha! Do đó sau thao tác tạo file mới, `unlink`, hoặc `rename()` nguyên tử, ứng dụng bền vững (như database/config updater) bắt buộc phải `open()` thư mục cha và gọi `fsync(dir_fd)`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt sync toàn hệ thống với fsync trên một file về phạm vi và chi phí ra sao?"
+        knowledge: "So sánh phạm vi tác động: `sync()` (hoặc lệnh `sync`) đẩy toàn bộ dirty metadata, superblock và dirty pages của **mọi** filesystem trên toàn hệ thống xuống đĩa, dễ gây bão I/O làm nghẽn toàn bộ các dịch vụ khác; `fsync(fd)` chỉ nhắm mục tiêu vào một tệp cụ thể (kèm transaction journal liên quan), cho phép ứng dụng kiểm soát điểm bền vững chính xác với chi phí khoanh vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá rủi ro khi ứng dụng giả định write thành công đồng nghĩa dữ liệu đã được ghi bền vững như thế nào?"
+        knowledge: "Phân tích hậu quả khi thiếu `fsync` (hoặc thiếu kiểm tra lỗi trả về từ `fsync`/`close`): ứng dụng có thể báo ACK 'đã lưu giao dịch' cho client trong khi dữ liệu mới nằm ở RAM; nếu mất điện hoặc kernel panic trước chu kỳ writeback (~30 giây), dữ liệu biến mất, tệp mới đổi tên mất tích hoặc tệp bị truncate về 0 byte gây sai lệch trạng thái hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích O_DIRECT bỏ qua hoặc hạn chế page cache và các yêu cầu căn chỉnh I/O như thế nào?"
+        knowledge: "Hiểu cơ chế Direct I/O (`O_DIRECT`) dùng trong các hệ quản trị CSDL tự quản lý buffer pool (như PostgreSQL/MySQL InnoDB): truyền dữ liệu trực tiếp qua DMA giữa buffer userspace và block device để tránh double-caching và CPU copy; đổi lại bắt buộc địa chỉ bộ nhớ buffer, file offset và kích thước I/O phải căn chỉnh (align) theo bội số kích thước sector/block thiết bị (thường 512B hoặc 4KB), nếu sai sẽ lỗi `EINVAL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt buffered I/O, direct I/O và memory-mapped I/O theo cách dữ liệu đi qua kernel ra sao?"
+        knowledge: "So sánh 3 con đường dữ liệu: `buffered I/O` (`read`/`write`) đi qua page cache và tốn một lần copy dữ liệu giữa kernel page cache và userspace buffer; `direct I/O` (`O_DIRECT`) bỏ qua page cache, DMA thẳng từ userspace buffer xuống thiết bị (vẫn cần `fsync` để bền vững metadata/disk cache); `memory-mapped I/O` (`mmap`) ánh xạ trực tiếp các trang của page cache vào bảng trang ảo của tiến trình nên không tốn bước copy syscall."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ mô tả mmap ánh xạ file vào không gian địa chỉ tiến trình và xử lý page fault như thế nào?"
+        knowledge: "Hiểu cơ chế lazy loading của `mmap`: lời gọi `mmap()` chỉ cấp phát vùng nhớ ảo (`VMA`) liên kết với `struct file` mà chưa đọc đĩa ngay; khi tiến trình truy cập địa chỉ lần đầu chưa có ánh xạ PTE, CPU kích hoạt minor/major `page fault`, trình xử lý fault của kernel tìm trang trong page cache (nếu miss thì đọc từ đĩa) rồi gắn thẳng vào page table tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích vì sao SIGBUS có thể phát sinh khi file backing bị truncate trong lúc tiến trình truy cập vùng mmap ra sao?"
+        knowledge: "Hiểu ranh giới hợp lệ giữa vùng nhớ ảo `mmap` và kích thước thực của tệp backing: nếu một tiến trình khác gọi `ftruncate()` thu nhỏ file xuống ngắn hơn offset mà tiến trình đang truy cập qua con trỏ `mmap`, phần trang nhớ vượt quá EOF mới không còn dữ liệu backing trên file nữa; khi CPU truy cập gây page fault, kernel phát tín hiệu `SIGBUS` làm crash tiến trình nếu không bắt hoặc đồng bộ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định các trường hợp mmap phù hợp hơn read/write và những rủi ro đồng bộ dữ liệu như thế nào?"
+        knowledge: "Đánh giá điểm mạnh và cạm bẫy của `mmap`: phù hợp cho đọc chia sẻ giữa nhiều tiến trình (shared libraries, file chỉ đọc tra cứu ngẫu nhiên) tránh syscall overhead; nhưng rủi ro lớn với ghi bền vững vì kernel tự quyết thời điểm flush dirty pages (cần `msync(MS_SYNC)` rõ ràng), khó xử lý lỗi I/O trả về (phát `SIGBUS` thay vì `errno`), tốn TLB shootdown khi map/unmap liên tục và có thể không hợp với file thay đổi kích thước động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ giải thích writeback throttling ảnh hưởng đến độ trễ của tiến trình ghi nhiều dữ liệu như thế nào?"
+        knowledge: "Hiểu cơ chế tự điều tiết bộ nhớ của kernel (`dirty_ratio`/`dirty_bytes`): khi tốc độ ghi của ứng dụng nhanh hơn tốc độ đĩa xả dữ liệu khiến lượng dirty pages chạm ngưỡng `dirty_background_ratio`, flusher chạy nền; nếu vẫn tiếp tục tăng tới ngưỡng trần `dirty_ratio`, kernel chuyển sang chế độ đồng bộ trực tiếp ép chính tiến trình đang gọi `write()` phải ngủ chờ (throttled) cho tới khi đĩa ghi bớt dirty pages, gây tăng vọt tail latency."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân biệt cache của filesystem với cache của thiết bị lưu trữ và controller như thế nào?"
+        knowledge: "Phân tách 2 tầng bộ đệm nằm ở hai phía của giao diện block: `page cache` nằm trên RAM hệ điều hành do kernel Linux quản lý; `device/controller write cache` là bộ nhớ đệm phần cứng (DRAM trên SSD/HDD hoặc RAID controller) nằm dưới block layer. Lệnh `write()` chỉ tới tầng kernel; còn `fsync()` phải gửi lệnh `FLUSH`/`FUA` xuống tận phần cứng để đẩy nốt dữ liệu trong cache thiết bị ra chip flash/mặt đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ đánh giá vai trò của flush hoặc barrier khi cần bảo đảm thứ tự ghi dữ liệu và metadata ra sao?"
+        knowledge: "Hiểu vì sao thiết bị lưu trữ hiện đại tự sắp xếp lại (reorder) hàng đợi lệnh ghi (NCQ/NVMe queues) để tối ưu hiệu năng: nếu không có lệnh `FLUSH`/`FUA` (write barriers) giữa bước ghi journal record và bước ghi journal commit block, ổ đĩa có thể ghi commit block trước dữ liệu thực, làm hỏng journal khi mất điện. Các filesystem journaling mặc định bật barriers để giữ đúng thứ tự nhân quả này."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ giải thích vì sao ổ đĩa hoặc controller báo hoàn tất ghi nhưng dữ liệu vẫn có thể mất nếu cache không được bảo vệ như thế nào?"
+        knowledge: "Nhận diện rủi ro volatile write-back cache trên phần cứng: nhiều ổ đĩa tiêu dùng hoặc RAID controller bật write-back cache trả tín hiệu hoàn tất (ACK) ngay khi dữ liệu mới vào DRAM của ổ/card (thậm chí bỏ qua lệnh FLUSH nếu cấu hình sai) mà không có pin/tụ điện dự phòng (PLP - Power Loss Protection hoặc BBU). Khi mất điện đột ngột, phần dữ liệu chưa kịp nạp xuống NAND/đĩa từ trong DRAM thiết bị sẽ mất vĩnh viễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ đo hiệu năng filesystem bằng throughput, IOPS và latency theo loại workload như thế nào?"
+        knowledge: "Chọn đúng chỉ số phản ánh nút thắt của từng loại tải: `throughput` (MB/s) đánh giá khả năng truyền tải cho workload đọc/ghi tuần tự kích thước lớn (streaming, backup, ETL); `IOPS` (operations/s) đo năng lực xử lý các yêu cầu nhỏ ngẫu nhiên (database OLTP, metadata lookup); `latency` (trung bình và phân vị p99) phản ánh độ phản hồi từng thao tác I/O quyết định trải nghiệm ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ phân biệt đọc tuần tự, đọc ngẫu nhiên, ghi đồng bộ và ghi bất đồng bộ khi thiết kế benchmark filesystem ra sao?"
+        knowledge: "Thiết kế kịch bản `fio` bám sát hành vi ứng dụng thật: đọc/ghi tuần tự dùng block size lớn (`128KB-1MB`) kiểm tra băng thông tối đa; đọc/ghi ngẫu nhiên dùng block size nhỏ (`4KB`) kiểm tra IOPS và seek/queue depth; ghi bất đồng bộ (buffered) chủ yếu đo tốc độ chép vào RAM page cache trước khi đụng writeback throttling; ghi đồng bộ (`O_SYNC`/`fsync`/O_DIRECT) đo đúng chi phí durability thực tế xuống phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ sử dụng iostat hoặc công cụ tương đương để phân biệt filesystem chậm do thiết bị bận với do ứng dụng phát sinh I/O nhỏ như thế nào?"
+        knowledge: "Đọc kết hợp các cột của `iostat -xz`: xem `r_await`/`w_await` (độ trễ phục vụ I/O), `aqu-sz` (độ sâu hàng đợi) và `%util` để biết thiết bị lưu trữ có đang quá tải hay không; đồng thời chia `rkB/s`/`wkB/s` cho `r/s`/`w/s` (hoặc xem `rareq-sz`/`wareq-sz`) để phát hiện ứng dụng đang phát sinh quá nhiều I/O kích thước siêu nhỏ (như 4KB liên tục hoặc gọi `fsync` từng dòng) gây bão IOPS dù băng thông MB/s thấp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ xác định cache nóng làm sai lệch kết quả benchmark đọc file bằng phương pháp kiểm thử nào?"
+        knowledge: "Nhận diện hiện tượng benchmark chỉ đo tốc độ RAM thay vì đĩa khi kích thước tập dữ liệu test nhỏ hơn RAM và chạy lặp lại: để đo đúng hiệu năng thiết bị qua filesystem cần dùng kích thước file test lớn gấp nhiều lần RAM, xóa page/dentry/inode cache trước mỗi lượt (`echo 3 > /proc/sys/vm/drop_caches` ở môi trường test) hoặc bật `direct=1` (`O_DIRECT`) trong `fio` tùy mục tiêu đo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ đánh giá ảnh hưởng của số lượng file trong một thư mục đến tra cứu, liệt kê và xóa file như thế nào?"
+        knowledge: "Hiểu chi phí tăng phi tuyến trên thư mục quá phẳng chứa hàng trăm nghìn đến hàng triệu tệp: thao tác `ls`/liệt kê (`getdents64`) phải đọc toàn bộ các khối directory entries và gọi `stat` từng mục; ngay cả với B-tree (`dir_index`), thao tác tạo/xóa hàng loạt làm phình thư mục và gây tranh chấp khóa thư mục (`i_rwsem`). Giải pháp chuẩn là chia cây thư mục phân cấp (hashing prefix như `ab/cd/...`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ phân tích vì sao tạo hoặc xóa hàng nghìn file nhỏ có thể chậm dù tổng dung lượng dữ liệu thấp ra sao?"
+        knowledge: "Hiểu chi phí cố định theo từng tệp (per-file metadata overhead): mỗi file nhỏ vẫn đòi hỏi chuỗi lời gọi hệ thống (`open`, `write`, `close` hoặc `unlink`), kiểm tra quyền, cập nhật bitmap/B-tree cấp phát inode và block, ghi bổ sung directory entry và cập nhật transaction journal. Khi số lượng file rất lớn, hệ thống bị nghẽn bởi IOPS ngẫu nhiên trên metadata, khóa thư mục và latency journal thay vì băng thông truyền byte."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ lựa chọn kích thước buffer và chiến lược batching để giảm overhead syscall khi ghi nhiều file nhỏ như thế nào?"
+        knowledge: "Giảm số lần chuyển ngữ cảnh userspace-kernel (context switch) và số transaction metadata: khi ghi vào một file, gom dữ liệu vào userspace buffer đủ lớn (vd 64KB-1MB) trước khi gọi `write()` và chỉ gọi `fsync()` theo lô thay vì mỗi bản ghi; khi xử lý hàng loạt payload nhỏ, cân nhắc gom nhiều bản ghi vào cùng file/log segment (như append-only segment) hoặc dùng worker song song chia theo nhiều thư mục con để giảm tranh chấp khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn sẽ phân biệt filesystem latency với block device latency khi điều tra ứng dụng bị chậm do lưu trữ ra sao?"
+        knowledge: "Tách biệt độ trễ tầng phần mềm (VFS/FS/lock) với độ trễ phần cứng (block layer/disk): dùng công cụ tầng khối (`iostat`, `blktrace`/`biolatency` của BCC/bpftrace) đo thời gian từ lúc lệnh xuống driver thiết bị tới khi xong (`await`); đối chiếu với thời gian syscall ứng dụng chờ (`strace -T` hoặc công cụ eBPF cấp VFS như `ext4slower`/`xfsslower`/`fileslower`). Nếu thời gian syscall rất cao mà disk `await` thấp, nghẽn nằm ở tranh chấp lock VFS, throttling writeback hoặc journal contention."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Khóa tệp, theo dõi thay đổi, NFS và giới hạn Quota"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích advisory file locks yêu cầu các tiến trình cùng tuân thủ và giới hạn của chúng trong việc ngăn ghi đè như thế nào?"
+        knowledge: "Hiểu bản chất hợp tác của advisory locks mặc định trên Linux: kernel chỉ duy trì trạng thái khóa và báo xung đột cho các tiến trình tự giác gọi syscall xin khóa (`flock`/`fcntl`) trước khi truy cập; bất kỳ tiến trình nào khác không xin khóa vẫn có thể gọi `open`/`write`/`unlink` ghi đè thẳng lên tệp đó bình thường mà kernel không ngăn cản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt flock và fcntl record locks về phạm vi khóa, quan hệ giữa các tiến trình và vòng đời file descriptor ra sao?"
+        knowledge: "Phân biệt hai cơ chế khóa tệp POSIX/BSD trên Linux: `flock` khóa toàn bộ tệp và gắn với `struct file` (open file description), nên `dup`/`fork` chia sẻ cùng khóa và giữ khóa tới khi tất cả bản sao `fd` đóng hết (không khóa qua NFS cũ); `fcntl` (`F_SETLK`, byte-range lock) khóa từng dải byte và gắn chặt với cặp `(inode, pid)` nên chỉ cần đóng bất kỳ một `fd` nào trỏ tới tệp đó trong tiến trình là toàn bộ khóa `fcntl` bị gỡ bỏ (không kế thừa qua `fork`, khắc phục bằng `F_OFD_SETLK`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế thao tác cập nhật file cấu hình an toàn bằng file tạm, fsync và atomic rename như thế nào?"
+        knowledge: "Áp dụng mẫu ghi tệp bền vững chuẩn POSIX (safe atomic write pattern): tạo tệp tạm trong **cùng** thư mục/filesystem với tệp đích (đặt quyền phù hợp) -> ghi toàn bộ nội dung mới vào tệp tạm -> gọi `fsync(tmp_fd)` và `close(tmp_fd)` -> gọi `rename(tmp_path, target_path)` để tráo đổi nguyên tử trên cùng filesystem -> gọi `fsync(dir_fd)` trên thư mục cha để bền vững tên tệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định nguy cơ lost update khi nhiều tiến trình cùng ghi một file và cách phối hợp khóa ra sao?"
+        knowledge: "Hiểu race condition kiểu read-modify-write khi tiến trình A và B cùng đọc cấu hình cũ, tự sửa trên RAM rồi ghi đè lại làm mất thay đổi của tiến trình ghi trước; hoặc khi ghi không đồng bộ cùng lúc làm nội dung hai luồng trộn lẫn (trừ ghi nối với `O_APPEND` kích thước nhỏ hơn giới hạn nguyên tử). Cách phòng tránh là phối hợp nhất quán bằng lock tệp (`flock`/`fcntl` hoặc lock file dùng `O_CREAT|O_EXCL`) bao trọn cả chu kỳ đọc-sửa-ghi-`fsync`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích inode locking và các cơ chế đồng bộ trong kernel giúp bảo vệ metadata filesystem như thế nào?"
+        knowledge: "Hiểu cơ chế khóa nội bộ trong nhân Linux (khác với user-space file locks): kernel gắn khóa đọc-ghi (`i_rwsem` trên mỗi inode, `s_umount` trên superblock, và RCU/seqlock trên dcache) để tuần tự hóa các thay đổi cấu trúc như `create`, `unlink`, `rename` (tránh hai tiến trình sửa cùng directory block hay cấp trùng block) mà vẫn cho phép nhiều luồng đọc đồng thời an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả inotify theo dõi thay đổi file và những giới hạn khi queue sự kiện bị tràn ra sao?"
+        knowledge: "Nắm cơ chế sự kiện `inotify`: ứng dụng đăng ký watch trên một tệp/thư mục cụ thể (không tự động đệ quy thư mục con) và đọc sự kiện (`IN_CREATE`, `IN_MODIFY`, `IN_MOVED_TO`, `IN_CLOSE_WRITE`, `IN_DELETE`) qua file descriptor. Vì kernel cấp bộ đệm hàng đợi hữu hạn (`max_queued_events`) và giới hạn số watch (`max_user_watches`), nếu tiến trình đọc chậm hơn tốc độ thay đổi tệp, hàng đợi bị tràn và kernel phát sự kiện `IN_Q_OVERFLOW` kèm mất các sự kiện ở giữa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt sự kiện inotify với trạng thái thực tế của filesystem khi nhiều thay đổi xảy ra nhanh như thế nào?"
+        knowledge: "Hiểu bản chất bất đồng bộ giữa thời điểm sự kiện được đẩy vào queue và thời điểm ứng dụng xử lý: khi file được tạo, ghi nhiều lần rồi xóa/đổi tên liên tiếp trong tích tắc, ứng dụng đọc sự kiện `IN_CREATE` có thể thấy file đó đã biến mất hoặc mang nội dung mới hơn lúc sự kiện sinh ra; ngoài ra `IN_MODIFY` bắn ngay lúc ghi dở dang nên thường cần đợi `IN_CLOSE_WRITE` hoặc `IN_MOVED_TO`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế ứng dụng theo dõi thư mục sao cho có thể phục hồi sau khi mất sự kiện inotify như thế nào?"
+        knowledge: "Thiết kế watcher có khả năng tự chữa lành (resilient watcher): tách riêng luồng đọc `inotify fd` càng nhanh càng tốt để giảm rủi ro tràn hàng đợi; luôn bắt cờ `IN_Q_OVERFLOW` (hoặc `IN_IGNORED`/`IN_UNMOUNT`), khi phát hiện tràn thì lập tức kích hoạt cơ chế quét lại toàn bộ trạng thái thư mục (full directory rescan) để đồng bộ lại danh sách tệp, đồng thời tăng `fs.inotify.max_user_watches` và `max_queued_events` phù hợp tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích hành vi cache và close-to-open consistency khi nhiều máy cùng truy cập filesystem NFS ra sao?"
+        knowledge: "Hiểu mô hình nhất quán nới lỏng của NFS để tối ưu hiệu năng mạng: NFS client cache dữ liệu trang (page cache) và thuộc tính/dentry (`acregmin`, `acdirmin`), nên khi máy A đang ghi dở tệp, máy B có thể chưa thấy ngay; theo chuẩn `close-to-open consistency`, máy A chỉ đảm bảo đẩy hết dữ liệu sửa đổi lên server khi gọi `close()`, và máy B chỉ kiểm tra lại với server xem tệp có đổi không tại thời điểm máy B gọi `open()` mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt lỗi permission tại NFS client với quyền và ánh xạ UID/GID ở NFS server như thế nào?"
+        knowledge: "Hiểu hai lớp kiểm tra quyền trên NFS: ở mức client, kernel đối chiếu `UID`/`GID` cục bộ của tiến trình (hoặc ánh xạ tên qua `idmapd` trên NFSv4) với mode bits/ACL nhận về; ở mức server, cấu hình `/etc/exports` áp dụng thêm chính sách như `ro`/`rw`, `root_squash` (biến `UID 0` từ client thành `nobody`/`nfsnobody` khiến root trên client vẫn bị `Permission denied` khi sửa file thuộc root trên server) hoặc `all_squash`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá ảnh hưởng của network partition đến thao tác đọc ghi trên NFS mount theo các tùy chọn mount ra sao?"
+        knowledge: "Phân biệt hai hành vi khi NFS server mất kết nối: với tùy chọn `hard` (mặc định an toàn cho dữ liệu), mọi thao tác I/O NFS bị treo và retry vô hạn cho tới khi server hồi phục, làm tiến trình rơi vào trạng thái `D` (uninterruptible sleep, không `kill -9` được trừ khi có `intr` cũ); với `soft`, RPC hết hạn sau số lần retry (`retrans`) và trả lỗi `EIO`/`ETIMEDOUT` cho ứng dụng (tránh treo hệ thống nhưng có nguy cơ hỏng dữ liệu khi ghi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lựa chọn NFS mount options và timeout phù hợp cho workload cần tính sẵn sàng và độ trễ như thế nào?"
+        knowledge: "Cân bằng giữa toàn vẹn dữ liệu và khả năng phục hồi hệ thống: dữ liệu quan trọng/DB bắt buộc dùng `hard` (kèm phiên bản NFSv4.1+ có session reliability) để không làm im lặng lỗi ghi; chỉ cân nhắc `soft` với `timeo`/`retrans` hợp lý cho dữ liệu chỉ đọc không quan trọng nơi thà lỗi nhanh còn hơn treo tiến trình; tinh chỉnh `rsize`/`wsize`, `nconnect` (đa kết nối TCP) và `noatime`/`actimeo` để tối ưu độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra stale file handle và xác định nguyên nhân từ server export hoặc thay đổi inode như thế nào?"
+        knowledge: "Hiểu bản chất lỗi `ESTALE` (`Stale file handle`): NFS client làm việc với server thông qua `file handle` (định danh bất biến dựa trên `fsid` và số `inode`/generation của tệp trên server) thay vì tên đường dẫn. Khi tệp hoặc thư mục đã mở/mount bị xóa, tạo lại với inode mới ở phía server hoặc server đổi `fsid`/unexport, client giữ handle cũ không còn khớp nữa sẽ nhận `ESTALE`, khắc phục bằng cách đóng mở lại handle hoặc remount."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt quota theo user, group và project với giới hạn dung lượng của toàn filesystem ra sao?"
+        knowledge: "Phân loại các phạm vi kiểm soát tài nguyên đĩa: giới hạn toàn filesystem áp trần chung cho mọi người dùng; `user quota` (`usrquota`) giới hạn tổng block và inode cho từng UID; `group quota` (`grpquota`) giới hạn theo GID; còn `project quota` (`prjquota`, đặc biệt hữu ích trên XFS/ext4 cho container/thư mục dùng chung) áp trần dung lượng và số inode theo từng cây thư mục được gắn `project ID` độc lập với UID/GID."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định tình huống quota block còn nhưng quota inode đã hết khi ứng dụng tạo nhiều file nhỏ như thế nào?"
+        knowledge: "Hiểu cấu trúc hai ngưỡng độc lập trong hệ thống quota (`soft limit`, `hard limit`, `grace period` cho cả `blocks` và `inodes`): khi ứng dụng tạo hàng loạt file kích thước vài chục byte hoặc file rỗng, mức tiêu thụ block tăng rất chậm nhưng bộ đếm inode chạm `hard limit` khiến mọi lệnh tạo file mới bị từ chối với lỗi `EDQUOT` (Disk quota exceeded). Kiểm tra nhanh bằng `repquota` hoặc `quota -u`/`xfs_quota`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế quota để một tenant không thể chiếm hết dung lượng hoặc inode của filesystem dùng chung ra sao?"
+        knowledge: "Áp dụng chiến lược cô lập đa tenant trên lưu trữ dùng chung: sử dụng `project quota` (trên XFS/ext4) gắn `project ID` riêng cho thư mục gốc của từng tenant/container volume và đặt `hard limit` cả cho số block lẫn số inode (dưới tổng dung lượng đĩa với phần dự phòng an toàn), thiết lập `soft limit` + cảnh báo sớm trước khi chạm trần, hoặc tách riêng logical volume (LVM)/dataset cho tenant trọng yếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Công cụ chẩn đoán, kiểm tra nhất quán, sao lưu và phục hồi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng lsblk, blkid và findmnt để lần theo quan hệ giữa thiết bị, partition, filesystem và mount point như thế nào?"
+        knowledge: "Kết hợp đúng bộ 3 công cụ ánh xạ lưu trữ từ phần cứng lên VFS: `lsblk -f` dựng sơ đồ cây phân cấp từ đĩa vật lý -> partition -> LVM/LUKS -> mount point; `blkid` đọc trực tiếp superblock để lấy `UUID`, `PARTUUID`, `TYPE` chính xác kể cả thiết bị chưa mount; `findmnt` hiển thị cây mount hiện hành trong kernel kèm nguồn thiết bị và đầy đủ mount options."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra metadata inode, quyền và timestamp của một file bằng stat ra sao?"
+        knowledge: "Vận dụng lệnh `stat <path>` (hoặc `stat -L` theo symlink) để đọc trực tiếp toàn bộ thông tin `struct stat`: kích thước logic (`Size`) vs số block chiếm giữ (`Blocks`), thiết bị và số `Inode`, `Links` (link count), chế độ quyền bát phân (`Access`), `Uid`/`Gid`, và bộ dấu thời gian chi tiết nanosecond (`Access`, `Modify`, `Change`, `Birth`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng namei để xác định thành phần đường dẫn nào gây Permission denied khi truy cập file như thế nào?"
+        knowledge: "Sử dụng `namei -l <full_path>` (hoặc `namei -mo`) để phân giải từng bậc đường dẫn từ `/` tới tệp đích và in ra quyền sở hữu + mode bits của từng thành phần. Nhờ đó dễ dàng phát hiện nút thắt ở một thư mục trung gian bị thiếu quyền `x` (traverse) hoặc một symlink nhảy sang nhánh thư mục khác có quyền hạn chế mà `ls -l <file>` ở cuối đường dẫn không cho thấy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt df và du đo những gì khi tổng dung lượng sử dụng giữa hai công cụ không khớp nhau ra sao?"
+        knowledge: "Hiểu nguồn dữ liệu khác nhau của hai lệnh: `df` gọi `statfs()` đọc thống kê tổng số block đã cấp phát và còn trống trực tiếp từ superblock của toàn filesystem; `du` đệ quy duyệt các directory entry trong cây thư mục và cộng tổng dung lượng block từng tệp thấy được. Hai số lệch nhau khi có file đã xóa (`unlink`) nhưng vẫn bị tiến trình mở `fd`, có dữ liệu nằm dưới mount point bị che khuất, hoặc có sparse file/subvolume snapshot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ điều tra filesystem báo đầy nhưng du không tìm thấy file lớn bằng cách kiểm tra file đã xóa còn mở như thế nào?"
+        knowledge: "Khoanh vùng không gian đĩa bị giữ ẩn: chạy `lsof +L1` (hoặc `lsof | grep deleted`) để tìm các tệp có link count bằng 0 vẫn đang được tiến trình mở `fd`; kiểm tra xem có thư mục chứa dữ liệu cũ nằm dưới một mount point khác bằng cách bind-mount `/` sang thư mục tạm để `du`; kiểm tra thêm không gian `reserved blocks` (ext4) hoặc snapshot ẩn (Btrfs/LVM)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng lsof và fuser để xác định tiến trình đang giữ file hoặc mount point bận ra sao?"
+        knowledge: "Tìm kiếm PID đang giữ tài nguyên tệp: `lsof <file_or_mount>` (hoặc `lsof +D <dir>`, `lsof +f -- <mount>`) liệt kê chi tiết PID, user, FD và chế độ mở (`r`/`w`/`u`, `cwd`, `mem`, `txt`); `fuser -vm <mount>` hiển thị nhanh danh sách PID kèm ký hiệu loại truy cập (`c` cwd, `f` open file, `m` mmap) giúp xác định đúng dịch vụ cần dừng hoặc reload trước khi `umount`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra filesystem read-only do lỗi thiết bị, lỗi metadata hoặc tùy chọn mount bằng log kernel như thế nào?"
+        knowledge: "Đối chiếu trạng thái mount với nhật ký nhân Linux: kiểm tra `/proc/mounts` hoặc `findmnt` xem cờ `ro` có đang bật không; đọc `dmesg -T` / `journalctl -k` tìm các thông điệp chuyển chế độ bảo vệ tự động của filesystem (`Remounting filesystem read-only`, `EXT4-fs error`, `XFS: metadata I/O error`) để phân biệt mount `ro` chủ đích với phản ứng `errors=remount-ro` khi phát hiện hỏng hóc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt lỗi I/O của block device với lỗi filesystem metadata corruption qua dmesg và công cụ chẩn đoán ra sao?"
+        knowledge: "Phân loại thông điệp lỗi theo lớp trong `dmesg`: lỗi phần cứng/block device thường xuất hiện kèm tên thiết bị (`blk_update_request: I/O error`, `nvme`, `ata`, `sense key`, `Medium Error`, `reset`) và xác nhận bằng `smartctl`/`nvme smart-log`; lỗi logic metadata filesystem thường báo sai checksum/cấu trúc (`EXT4-fs error: bad header/inode`, `XFS: Internal error xfs_dir2_...`, `BTRFS: parent transid verify failed`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định khi nào cần chạy fsck và vì sao kiểm tra hoặc sửa chữa filesystem đang được mount read-write có thể nguy hiểm?"
+        knowledge: "Hiểu nguy cơ xung đột trạng thái RAM và đĩa khi sửa live filesystem: khi filesystem đang mount `rw`, kernel giữ metadata (superblock, bitmap, dirty pages) trong cache RAM và liên tục ghi xuống đĩa; chạy công cụ sửa chữa trực tiếp từ userspace lên block device làm hai bên ghi đè lẫn nhau, dẫn đến phá hủy nghiêm trọng cấu trúc cây thư mục và mất dữ liệu. Chỉ chạy `fsck`/repair khi đã `umount` (hoặc ở rescue/initramfs) và sau khi loại trừ lỗi phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn công cụ kiểm tra và sửa chữa phù hợp giữa ext4, XFS và Btrfs như thế nào?"
+        knowledge: "Sử dụng đúng bộ công cụ chuyên biệt theo kiến trúc từng hệ tệp: `ext4` dùng `e2fsck`/`fsck.ext4` (offline); `XFS` không dùng `fsck.xfs` (chỉ là script no-op) mà dùng `xfs_repair` (sau khi thử mount để replay journal, hoặc `-L` chỉ như giải pháp cuối cùng nếu log hỏng); `Btrfs` ưu tiên sửa tự động bằng `btrfs scrub` (khi online có RAID) và thận trọng tuyệt đối với `btrfs check --repair` vì chỉ dùng khi có hướng dẫn hoặc đã backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt fsck.ext4 với xfs_repair về cách vận hành và điều kiện sử dụng ra sao?"
+        knowledge: "Phân biệt quy trình chuẩn của hai công cụ: `fsck.ext4` có thể tự động replay journal trước rồi quét kiểm tra toàn bộ block groups/inodes/directories, và hỗ trợ chế độ kiểm tra chỉ đọc (`-n`); `xfs_repair` không tự replay journal mà yêu cầu người dùng mount (hoặc mount `-o ro,norecovery` không áp dụng được cho repair) để kernel tự replay log sạch sẽ trước khi `umount` và chạy `xfs_repair` (nếu log bị hỏng nặng mới buộc dùng `-L` xóa log kèm rủi ro mất transaction gần nhất)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế quy trình phục hồi sau filesystem corruption để bảo toàn dữ liệu trước khi chạy công cụ sửa chữa như thế nào?"
+        knowledge: "Tuân thủ nguyên tắc bảo toàn bằng chứng trước khi can thiệp (freeze-and-clone): kiểm tra sức khỏe phần cứng đĩa trước (`smartctl`), nếu đĩa sắp hỏng thì sao chép ảnh thô bit-by-bit (`ddrescue`) sang đĩa lành khác; nếu có thể, tạo bản sao/snapshot của block device hoặc kiểm tra thử ở chế độ chỉ đọc (`-n`) trước khi cho phép `e2fsck`/`xfs_repair` ghi đè sửa lỗi lên phân vùng gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ đánh giá khả năng phục hồi dữ liệu từ snapshot, backup và journal theo từng loại sự cố ra sao?"
+        knowledge: "Ánh xạ đúng công cụ phục hồi cho từng kịch bản lỗi: `journal` chỉ giúp khôi phục tính nhất quán cấu trúc metadata sau mất điện đột ngột (không cứu được dữ liệu chưa `fsync` hoặc lỗi xóa nhầm); `snapshot` (LVM/Btrfs/ZFS) khôi phục cực nhanh trạng thái trước khi xóa nhầm hay nâng cấp lỗi nhưng vẫn nằm chung trên đĩa/pool vật lý; `backup` ngoại tuyến/khác vùng là tuyến phòng thủ duy nhất khi hỏng phần cứng đĩa hoặc mã hóa tống tiền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác minh tính toàn vẹn dữ liệu sau restore bằng checksum và kiểm tra ứng dụng như thế nào?"
+        knowledge: "Xác nhận độ tin cậy dữ liệu qua hai lớp kiểm chứng: ở lớp tệp, đối chiếu mã băm mật mã (`sha256sum`) của các tệp quan trọng hoặc metadata quyền/ownership/xattr so với manifest trước khi sao lưu; ở lớp ứng dụng, chạy kiểm tra nhất quán nội bộ của dịch vụ (như `pg_checksums`/database integrity check, mở thử tệp dữ liệu và kiểm tra ứng dụng khởi động bình thường) trên môi trường tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt snapshot filesystem với backup độc lập về khả năng bảo vệ trước lỗi thiết bị hoặc xóa nhầm ra sao?"
+        knowledge: "Hiểu rõ vì sao snapshot không phải là backup: snapshot chia sẻ chung các block dữ liệu vật lý gốc trên cùng một thiết bị/pool lưu trữ theo cơ chế CoW nên bảo vệ tốt trước thao tác xóa nhầm logic hay lỗi cập nhật phần mềm ở thời điểm gần; nhưng nếu đĩa vật lý cháy, controller hỏng hoặc kẻ tấn công có quyền xóa toàn bộ volume/pool thì cả dữ liệu gốc lẫn snapshot đều mất sạch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế chính sách backup cho file đang được ứng dụng ghi liên tục để tránh bản sao không nhất quán như thế nào?"
+        knowledge: "Giải quyết vấn đề dữ liệu biến đổi nửa chừng trong lúc copy (torn/inconsistent backup): sử dụng điểm đóng băng nguyên tử ở tầng ứng dụng kết hợp filesystem (`fsfreeze` hoặc `FLUSH TABLES WITH READ LOCK` / `pg_backup_start` -> tạo LVM/Btrfs/storage snapshot tức thì -> mở khóa ứng dụng ngay rồi mới sao lưu từ snapshot đó), hoặc dùng công cụ backup chuyên biệt của chính ứng dụng hỗ trợ MVCC/WAL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Mã hóa hệ thống tệp và an toàn truy cập trong Host/Container"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định tác động của filesystem encryption đến hiệu năng, quản lý khóa và khả năng khôi phục dữ liệu ra sao?"
+        knowledge: "Đánh giá trên 3 khía cạnh khi triển khai mã hóa lưu trữ (như LUKS/dm-crypt ở tầng block hoặc fscrypt ở tầng thư mục): chi phí CPU mã hóa/giải mã (giảm đáng kể nhờ tập lệnh phần cứng AES-NI nhưng vẫn tăng nhẹ độ trễ I/O), bài toán lưu trữ/xoay vòng/tự động mở khóa lúc boot (TPM2/KMS/NBDE), và rủi ro mất toàn bộ dữ liệu không thể cứu nếu mất khóa hoặc hỏng LUKS header không có backup."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ bảo vệ dữ liệu trên filesystem bằng encryption at rest, quyền truy cập và mount options như thế nào?"
+        knowledge: "Kết hợp phòng vệ theo chiều sâu cho dữ liệu tĩnh và đang hoạt động: dùng encryption at rest (LUKS/dm-crypt hoặc cloud KMS disk encryption) bảo vệ chống đánh cắp ổ đĩa vật lý/snapshot; thiết lập quyền DAC tối thiểu (`chmod`/`umask`), POSIX ACL hoặc SELinux/AppArmor kiểm soát tiến trình truy cập khi hệ thống đang chạy (vì sau khi mount, encryption không chặn được user hợp pháp đọc dữ liệu); kèm `nosuid,nodev,noexec` ở vùng dữ liệu không tin cậy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích nguy cơ symlink attack trong thư mục tạm dùng chung và lựa chọn cách tạo file an toàn ra sao?"
+        knowledge: "Hiểu cơ chế tấn công trên thư mục ghi chung như `/tmp`: kẻ tấn công đoán trước tên file tạm sẽ được tiến trình đặc quyền tạo và đặt sẵn một symlink trỏ tới file hệ thống nhạy cảm; khi tiến trình đặc quyền mở file ghi đè sẽ ghi nhầm sang file đích (trừ khi bật `fs.protected_symlinks` trên Linux). Cách an toàn là dùng `mkstemp`/`O_TMPFILE` hoặc `open(..., O_CREAT | O_EXCL | O_NOFOLLOW)` và tạo thư mục riêng có quyền `0700`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ngăn path traversal khi ứng dụng nhận đường dẫn file từ người dùng bằng những bước kiểm tra nào?"
+        knowledge: "Áp dụng chuỗi kiểm soát phòng thủ chặt chẽ chống thoát thư mục gốc (`../../etc/passwd` hoặc symlink lén bên trong): tránh ghép chuỗi thô vào đường dẫn; chuẩn hóa đường dẫn bằng `realpath`/canonicalize rồi kiểm tra tiền tố thư mục gốc hợp lệ (sau khi đã phân giải symlink), hoặc tối ưu nhất ở tầng OS là mở `dirfd` của thư mục gốc và dùng syscall `openat2` với cờ `RESOLVE_BENEATH` (hoặc `RESOLVE_IN_ROOT` + `RESOLVE_NO_SYMLINKS`) để kernel chặn mọi đường dẫn vượt ranh giới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá rủi ro hard link attack khi một tiến trình đặc quyền ghi đè file do người dùng khác sở hữu như thế nào?"
+        knowledge: "Hiểu cơ chế hard link attack và bảo vệ `fs.protected_hardlinks` trong nhân Linux: nếu kẻ tấn công tạo một hard link trong thư mục của mình trỏ tới một tệp nhạy cảm (như file cấu hình hệ thống) và lừa một tiến trình đặc quyền thực hiện `chown`/`chmod` hoặc ghi đè theo tên link đó, tệp gốc cùng inode sẽ bị thay đổi quyền hoặc nội dung. Chính sách `fs.protected_hardlinks=1` chặn tạo hard link tới tệp mà người tạo không sở hữu và không có quyền đọc-ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt quyền truy cập file ở host với quyền trong user namespace hoặc container như thế nào?"
+        knowledge: "Hiểu cơ chế ánh xạ UID/GID qua `user namespace` (`/proc/<pid>/uid_map`, `gid_map`): một tiến trình có thể thấy mình là `UID 0` (root) bên trong container, nhưng trong kernel và trên filesystem của host thực tế nó được ánh xạ thành một UID không đặc quyền (vd `100000`). Do đó mọi phép kiểm tra DAC đối với file trên host hoặc volume gắn vào đều dùng UID đã ánh xạ ở host chứ không trao quyền root thật của host."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích bind mount và mount namespace có thể làm lộ hoặc che khuất dữ liệu giữa host và container ra sao?"
+        knowledge: "Phân tích ranh giới cô lập của container volume: mount namespace ẩn toàn bộ cây mount của host, nhưng một bind mount sai cấu hình (như gắn `/` hoặc `/var/run/docker.sock` hoặc thư mục nhạy cảm vào container) mở đường cho tiến trình trong container đọc/ghi thẳng lên dữ liệu host hoặc leo thang đặc quyền; ngược lại, gắn một volume lên một đường dẫn vốn đã có file trong image container sẽ che khuất toàn bộ file gốc của image tại đường dẫn đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra quyền truy cập file trong container khi UID/GID bên trong khác với quyền sở hữu trên host như thế nào?"
+        knowledge: "Chẩn đoán lệch UID/GID giữa container và host volume: kiểm tra UID/GID tiến trình đang chạy trong container (`id`) so với UID/GID số học trên inode thư mục host (`ls -ln` / `stat`), xem container có chạy user namespace remapping (`idmap`) hoặc Kubernetes `securityContext.fsGroup` hay không, và kiểm tra nhãn MAC SELinux (`ls -Z`, tùy chọn mount `:z`/`:Z` trên container) nếu mode bits khớp số học nhưng vẫn báo `Permission denied`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Chẩn đoán sự cố thực tế và quy trình xử lý lỗi filesystem"
+    questions:
+      - index: 0
+        question: "Nếu ứng dụng nhận ENOSPC dù df vẫn báo còn dung lượng, bạn sẽ kiểm tra inode, quota, reserved blocks và filesystem metadata ra sao?"
+        knowledge: "Lần theo 4 nguyên nhân gây `ENOSPC` giả tạo: (1) chạy `df -i` kiểm tra hết bảng inode (100% `IUse%`); (2) chạy `quota`/`repquota`/`xfs_quota` xem user/project có vượt ngưỡng quota block hoặc inode không; (3) kiểm tra `reserved blocks` (mặc định 5% dành riêng cho root trên ext4 qua `tune2fs -l`) khiến user thường nhận `ENOSPC` ở ~95%; (4) trên Btrfs/thin-provisioning kiểm tra metadata chunk chưa balance (`btrfs filesystem df`) hoặc thin pool bên dưới bị đầy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu df báo filesystem đầy nhưng du tổng hợp nhỏ hơn nhiều, bạn sẽ tìm file đã xóa còn mở và các mount bị che khuất như thế nào?"
+        knowledge: "Kiểm tra đồng thời 3 nguồn chiếm chỗ vô hình: (1) chạy `lsof +L1` / `lsof | grep deleted` tìm các file lớn đã `unlink` nhưng tiến trình vẫn giữ `fd` mở nên block chưa được thu hồi; (2) kiểm tra dữ liệu cũ nằm ẩn dưới một mount point đang gắn đè bằng cách bind-mount filesystem cha sang vị trí tạm để chạy `du -shx`; (3) kiểm tra snapshot (Btrfs/LVM) hoặc vùng `reserved blocks`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu file vừa ghi biến mất sau khi máy bị mất điện, bạn sẽ kiểm tra fsync, thứ tự rename và writeback như thế nào?"
+        knowledge: "Phân tích chuỗi bền vững dữ liệu qua mất điện: kiểm tra xem ứng dụng có gọi `fsync(file_fd)` trước khi `close()` không (nếu không, dữ liệu mới nằm trong dirty page của page cache và mất sạch trước khi writeback); nếu có `rename()` thay thế file, kiểm tra xem ứng dụng có gọi `fsync(dir_fd)` trên thư mục cha không (nếu thiếu, tên file mới trong directory entry có thể mất); kiểm tra chế độ journal (`ordered` vs `writeback`) và trạng thái write cache phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu một tiến trình không thể xóa file trong thư mục chia sẻ dù có quyền ghi thư mục, bạn sẽ kiểm tra sticky bit và ACL ra sao?"
+        knowledge: "Kiểm tra các cơ chế hạn chế quyền xóa ngoài `w` bit thông thường: chạy `ls -ld` / `stat` trên thư mục cha xem có bật `sticky bit` (`t` ở cuối, `1xxx`) không (nếu bật, chỉ chủ file, chủ thư mục hoặc root mới được `unlink`); dùng `getfacl` kiểm tra ACL và ACL mask có hạn chế quyền `w`/`x` của user/group hiệu lực trên thư mục không; kiểm tra thêm `lsattr` xem file hoặc thư mục có gắn cờ bất biến (`+i`) hay append-only (`+a`) và audit log SELinux/AppArmor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu một container thấy thư mục rỗng sau khi mount volume, bạn sẽ kiểm tra mount point, namespace và bind mount propagation như thế nào?"
+        knowledge: "Khoanh vùng lỗi cấu hình mount theo thứ tự: (1) kiểm tra trên host xem đường dẫn nguồn có dữ liệu thật hay bản thân nó là mount point con chưa được gắn theo (thiếu `--rbind` hoặc mount xảy ra sau khi container chạy); (2) kiểm tra chế độ `mount propagation` (`rprivate` ngăn không thấy mount mới xuất hiện trên host, cần `rslave`/`rshared`); (3) kiểm tra trong container tại `/proc/self/mountinfo` xem volume gắn đè lên đúng thư mục chứa file của image làm che khuất hay nhầm đường dẫn đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu thao tác đọc file đầu tiên chậm nhưng các lần đọc sau nhanh, bạn sẽ dùng page cache và I/O metrics để kiểm chứng nguyên nhân ra sao?"
+        knowledge: "Chứng minh hiệu ứng cold cache vs warm cache bằng số liệu định lượng: đo thời gian đọc kết hợp theo dõi `iostat -xz` và `/proc/meminfo` (hoặc `free -h`, `cachestat`): ở lần đọc đầu tiên (cold cache), ghi nhận `r/s`, `rkB/s` và `r_await` tăng vọt trên thiết bị block kèm `major page faults` hoặc thời gian syscall chờ I/O; ở các lần sau (warm cache), tốc độ tăng vọt trong khi `r/s` trên `iostat` bằng 0 vì toàn bộ trang đã nằm sẵn trong page cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu NFS mount treo khi server mất kết nối, bạn sẽ phân tích hard hoặc soft mount, timeout và hành vi tiến trình như thế nào?"
+        knowledge: "Chẩn đoán trạng thái treo RPC trên NFS: kiểm tra `findmnt` xem mount point đang dùng `hard` hay `soft`, thông số `timeo`, `retrans` và phiên bản NFS; kiểm tra trạng thái tiến trình qua `ps aux` (nếu là `D` - uninterruptible sleep đang chờ phản hồi NFS RPC trên `hard` mount thì không thể `kill -9` cho tới khi server hồi phục hoặc unmount cưỡng bức/khởi động lại); kiểm tra `dmesg` (`nfs: server ... not responding, still trying`) và kết nối mạng tới cổng 2049."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu số inode tăng nhanh trong khi dung lượng đĩa gần như không đổi, bạn sẽ tìm nguồn tạo nhiều file nhỏ bằng công cụ nào?"
+        knowledge: "Khoanh vùng thư mục phát sinh hàng loạt file nhỏ hoặc file rỗng: xác nhận bằng `df -i` (tỷ lệ `IUse%` tăng vọt so với `Use%`), sau đó dùng `du --inodes -s` (hoặc `find <mount> -xdev -printf '%h\n' | sort | uniq -c | sort -rn`) trên từng cấp thư mục để tìm ra nhánh chứa nhiều inode nhất (thường là thư mục spool mail, PHP/session cache, queue temp, hoặc container overlay layers) mà không bị đánh lừa bởi dung lượng byte nhỏ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu một ứng dụng cập nhật file cấu hình trong lúc nhiều tiến trình đang đọc, bạn sẽ thiết kế atomic replacement và đồng bộ dữ liệu ra sao?"
+        knowledge: "Thiết kế quy trình thay thế nguyên tử kết hợp đồng bộ an toàn: người ghi không bao giờ mở tệp đích với `O_TRUNC` để ghi trực tiếp; thay vào đó ghi vào file tạm trong **cùng** thư mục, gọi `fsync(tmp_fd)`, `close(tmp_fd)` rồi `rename(tmp, target)` + `fsync(dir_fd)`. Các tiến trình đọc mở mới sẽ luôn thấy trọn vẹn bản cũ hoặc bản mới (lưu ý tiến trình đang giữ `fd` cũ mở sẵn vẫn đọc inode cũ cho tới khi mở lại theo thông báo `inotify` `IN_MOVED_TO` hoặc reload signal)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Nếu filesystem chuyển sang read-only sau lỗi I/O, bạn sẽ khoanh vùng thiết bị, kernel log và phương án phục hồi như thế nào?"
+        knowledge: "Thực hiện quy trình xử lý khẩn cấp khi gặp `EROFS` bất thường: kiểm tra `/proc/mounts` xác nhận trạng thái `ro`, đọc `dmesg -T` phân biệt lỗi phần cứng thiết bị (`I/O error`, mất kết nối SAN/NVMe) với lỗi logic metadata filesystem; sao lưu/chụp ảnh đĩa dự phòng nếu đĩa có dấu hiệu hỏng vật lý; dừng dịch vụ và `umount` filesystem (hoặc boot vào rescue nếu là `/` rootfs), chạy đúng công cụ kiểm tra/sửa chữa (`e2fsck`/`xfs_repair`), xác minh lại dữ liệu rồi mới remount `rw`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xây dựng quy trình chẩn đoán filesystem từ đường dẫn, inode, quyền, mount, cache đến thiết bị block và xác minh phục hồi như thế nào?"
+        knowledge: "Hệ thống hóa quy trình điều tra theo ngăn xếp từ trên xuống dưới: (1) Namespace & đường dẫn (`namei -l`, kiểm tra symlink, `realpath`); (2) Inode & quyền (`stat`, `ls -l`, `getfacl`, `lsattr`, `ls -Z`/SELinux); (3) Mount & dung lượng (`findmnt`, `/proc/mounts`, `df -h`, `df -i`, `lsof +L1`); (4) Cache & đồng bộ (`free`, `iostat -xz`, hành vi `fsync`/page cache); (5) Block layer & phần cứng (`lsblk`, `blkid`, `dmesg`, `smartctl`); và (6) Cô lập sao lưu trước khi `fsck`/`xfs_repair` kèm kiểm tra checksum/ứng dụng sau phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,456 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Pipeline xử lý tệp an toàn, ranh giới tin cậy và nhận diện định dạng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vòng đời xử lý một tệp không đáng tin cậy từ lúc upload đến khi lưu trữ và sử dụng như thế nào?"
+        knowledge: "Nguyên lý xử lý theo giai đoạn (intake, staging/quarantine, validation, sanitization/scanning, atomic promotion, isolated storage, safe serving), nguyên tắc không thực thi hay render tệp thô trước khi xác thực, tách biệt định danh lưu trữ khỏi tên gốc và kiểm soát vòng đời dọn dẹp tệp bị từ chối."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định các ranh giới tin cậy trong pipeline upload, giải nén, parse, quét và phân phối tệp ra sao?"
+        knowledge: "Mô hình hóa ranh giới tin cậy (trust boundaries) giữa client, ingress/upload handler, vùng quarantine, worker giải nén/parse trong sandbox, bộ quét malware và kho lưu trữ/phân phối đã phê duyệt; nguyên tắc giảm đặc quyền và xác thực lại dữ liệu mỗi khi đi qua ranh giới mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt kiểm tra dữ liệu đầu vào với kiểm tra an toàn của parser và nội dung tệp như thế nào?"
+        knowledge: "Sự khác biệt giữa kiểm tra lớp ngoài/metadata (kích thước, header HTTP, tên tệp, magic bytes) với kiểm tra cấu trúc ngữ nghĩa và hành vi của parser khi giải mã nội dung (độ sâu cấu trúc, thực thể ngoài, payload nhúng, lỗi bộ nhớ của parser trước dữ liệu malformed)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế quy trình upload theo các trạng thái quarantine, validation, scanning, approved và rejected ra sao?"
+        knowledge: "Thiết kế state machine cho vòng đời tệp (quarantine -> validation -> scanning -> approved/rejected), cô lập quyền đọc ghi theo trạng thái, cơ chế chuyển trạng thái nguyên tử (atomic state transition), ngăn truy cập sớm khi đang xử lý và chính sách giữ/xóa kèm audit cho trạng thái rejected."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định những loại tệp và thao tác nào cần parser riêng hoặc mức cô lập cao hơn như thế nào?"
+        knowledge: "Đánh giá bề mặt tấn công theo độ phức tạp định dạng (văn bản thuần vs. archive, ảnh raster/vector, PDF, Office chứa macro/embedded object), rủi ro parser native dễ gặp memory corruption và nguyên tắc phân tầng cô lập (process riêng, container, sandbox hạn chế syscall/mạng)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ lựa chọn các kiểm soát tối thiểu trước khi một tệp được phép đi vào parser phức tạp ra sao?"
+        knowledge: "Nguyên tắc phòng thủ theo lớp (defense-in-depth) ở tầng pre-parser: giới hạn kích thước byte tối đa, kiểm tra allowlist định dạng bằng magic bytes, loại bỏ tên tệp/header nguy hiểm, áp đặt timeout/quota tài nguyên và tách vùng đệm tạm trước khi gọi parser nặng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt file extension, MIME type do client khai báo và định dạng thực tế được nhận diện từ nội dung như thế nào?"
+        knowledge: "Bản chất không đáng tin cậy của dữ liệu do client cung cấp (extension có thể đổi tùy ý, Content-Type có thể giả mạo) so với nhận diện định dạng dựa trên cấu trúc byte thực tế và parser kiểm chứng; rủi ro MIME sniffing trên trình duyệt nếu phục vụ sai Content-Type."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác minh định dạng tệp bằng magic bytes hoặc signature mà không dựa riêng vào tên tệp ra sao?"
+        knowledge: "Cơ chế nhận diện chữ ký nhị phân (magic bytes/header offset), giới hạn của việc chỉ đọc vài byte đầu đối với định dạng container (như ZIP chứa DOCX/XLSX hoặc văn bản không có magic bytes cố định) và nhu cầu kết hợp kiểm tra cấu trúc parser."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xử lý tệp có extension, MIME type và nội dung không khớp nhau theo chính sách nào?"
+        knowledge: "Chính sách fail-closed khi phát hiện mâu thuẫn giữa phần mở rộng, MIME type khai báo và chữ ký nội dung thực tế; phân biệt trường hợp từ chối thẳng với trường hợp chuẩn hóa nghiêm ngặt theo định dạng thực tế đã được allowlist để tránh bypass bộ lọc hoặc MIME confusion."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ phát hiện polyglot file có thể được diễn giải thành nhiều định dạng khác nhau bằng cách nào?"
+        knowledge: "Đặc điểm của polyglot file (tận dụng offset header linh hoạt, vùng comment hoặc phần nối đuôi như GIF/ZIP hay PDF/HTML ghép), hạn chế của kiểm tra magic bytes đơn thuần ở đầu tệp và biện pháp đối chiếu toàn bộ cấu trúc định dạng, tái mã hóa/sanitization để triệt tiêu đa nghĩa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xác định định dạng tệp được phép theo allowlist và mục đích nghiệp vụ thay vì chấp nhận mọi loại tệp như thế nào?"
+        knowledge: "Nguyên tắc default-deny và allowlist định dạng hẹp theo từng luồng nghiệp vụ cụ thể (thay vì blocklist dễ bị né tránh bằng biến thể), gắn mỗi định dạng được phép với ngưỡng kích thước, parser tương ứng và bộ quy tắc xác thực riêng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Kiểm soát upload, lưu trữ an toàn và bảo vệ endpoint"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giới hạn kích thước upload, số lượng tệp, tốc độ gửi và tổng quota theo người dùng hoặc tenant ra sao?"
+        knowledge: "Cơ chế kiểm soát tài nguyên nhiều tầng chống DoS: giới hạn Content-Length và luồng byte đang đọc thực tế (streaming byte counter), số tệp trên mỗi request, rate limit theo người dùng/IP/tenant và storage quota tích lũy có đối soát trước khi chấp nhận ghi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ kiểm soát tên tệp do người dùng cung cấp để tránh path traversal, ghi đè và lộ thông tin hệ thống như thế nào?"
+        knowledge: "Rủi ro từ tên tệp đầu vào chứa ký tự điều hướng (../, ..\\), null byte, đường dẫn tuyệt đối hoặc tên thiết bị dành riêng; nguyên tắc chỉ lấy basename đã sanitize hoặc không dùng trực tiếp tên người dùng cho đường dẫn vật lý trên hệ thống tệp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ tạo tên lưu trữ ngẫu nhiên và giữ tên gốc như metadata an toàn để phục vụ hiển thị ra sao?"
+        knowledge: "Tách biệt storage key nội bộ (UUID/hash ngẫu nhiên không đoán được, tránh va chạm và path injection) với display filename lưu trong metadata đã sanitize/encode khi hiển thị UI hoặc đặt vào header Content-Disposition an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế lưu tệp ngoài webroot và kiểm soát quyền truy cập để tránh thực thi trực tiếp nội dung upload như thế nào?"
+        knowledge: "Nguyên tắc tách hoàn toàn thư mục lưu trữ khỏi webroot (hoặc dùng object storage riêng biệt), bỏ quyền thực thi (noexec/permissions tối thiểu), phân phối qua handler kiểm soát quyền với header Content-Disposition: attachment và X-Content-Type-Options: nosniff."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ ngăn tệp vừa upload bị truy cập trước khi hoàn tất validation và malware scanning ra sao?"
+        knowledge: "Mô hình hai vùng lưu trữ tách biệt (private staging/quarantine không có endpoint công khai vs. approved storage), kiểm soát phân quyền theo trạng thái xử lý và chỉ phát hành URL hoặc quyền tải sau khi pipeline xác thực hoàn tất."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý upload bị ngắt giữa chừng hoặc nội dung chỉ được ghi một phần để tránh parser đọc dữ liệu chưa hoàn chỉnh như thế nào?"
+        knowledge: "Cơ chế ghi tạm theo phiên/tệp tạm tách biệt, xác nhận hoàn tất truyền tải (EOF, kích thước khớp, cơ chế commit/rename nguyên tử), dọn dẹp dữ liệu mồ côi theo TTL và nguyên tắc không đưa tệp chưa hoàn chỉnh vào parser để tránh lỗi giải mã hoặc trạng thái dữ liệu hỏng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định cách kiểm tra checksum hoặc kích thước thực tế để phát hiện tệp bị thay đổi trong quá trình truyền như thế nào?"
+        knowledge: "Vai trò của hàm băm toàn vẹn (SHA-256) và đối chiếu tổng số byte thực tế đọc được so với khai báo để phát hiện lỗi truyền tải/cắt xén; phân biệt checksum bảo vệ tính toàn vẹn dữ liệu với chữ ký số/MAC xác thực nguồn gốc."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân tích rủi ro khi backend tin vào Content-Type hoặc Content-Disposition do client gửi lên ra sao?"
+        knowledge: "Rủi ro spoofing header multipart từ client: giả mạo Content-Type để lọt qua bộ lọc upload hoặc kích hoạt XSS/MIME sniffing khi phục vụ lại, và chèn ký tự xuống dòng/đường dẫn/tham số độc hại vào Content-Disposition hoặc filename."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ bảo vệ endpoint upload trước việc lạm dụng tài nguyên bằng nhiều request nhỏ hoặc nhiều upload đồng thời như thế nào?"
+        knowledge: "Chiến lược chống cạn kiệt kết nối, thread và I/O: giới hạn concurrency theo người dùng/tenant, áp đặt timeout cho header/body (chống slow-rate upload), giới hạn số multipart part/request nhỏ liên tiếp và dùng cơ chế upload trực tiếp có pre-signed URL hoặc gateway giới hạn băng thông."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Phòng chống Zip Bomb và giới hạn tài nguyên giải nén"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích zip bomb và các dạng archive bomb khác có thể làm cạn CPU, RAM hoặc dung lượng đĩa như thế nào?"
+        knowledge: "Cơ chế khuếch đại dữ liệu của archive bomb (tỷ lệ nén cực cao với chuỗi byte lặp, file lồng ghép chồng chéo nhiều tầng hoặc non-recursive overlapping entries), khiến quá trình giải nén tiêu tốn đột biến dung lượng đĩa, bộ nhớ đệm và chu kỳ CPU."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết lập giới hạn kích thước giải nén tổng cộng, tỷ lệ nén và số lượng entry để giảm nguy cơ zip bomb ra sao?"
+        knowledge: "Bộ ngưỡng phòng thủ khi giải nén: tổng số byte giải nén tối đa trên toàn archive, giới hạn kích thước từng entry, ngưỡng compression ratio bất thường để phát hiện sớm trong quá trình đọc stream và số lượng entry tối đa nhằm chặn ngập tài nguyên."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm soát archive lồng nhau nhiều tầng để tránh việc giải nén đệ quy không giới hạn như thế nào?"
+        knowledge: "Nguyên tắc giới hạn độ sâu lồng nhau (max recursion depth), tích lũy ngân sách byte giải nén và số entry xuyên suốt mọi tầng đệ quy (global budget cho toàn bộ cây giải nén), hoặc từ chối hoàn toàn archive chứa archive nếu nghiệp vụ không yêu cầu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý archive có entry khai báo kích thước nhỏ nhưng tạo ra dữ liệu giải nén lớn bất thường ra sao?"
+        knowledge: "Không tin cậy trường uncompressed size trong header ZIP/archive vì có thể bị làm giả; phải đếm trực tiếp số byte thực tế đọc ra từ luồng giải nén (counting stream) và ngắt ngay lập tức khi vượt ngưỡng trước khi ghi xuống đĩa hoặc cấp phát bộ nhớ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định cách giới hạn thời gian giải nén và hủy công việc khi vượt ngân sách CPU như thế nào?"
+        knowledge: "Áp đặt timeout theo thời gian thực và giới hạn CPU time/cgroups cho tác vụ giải nén, thiết kế vòng lặp đọc stream có kiểm tra cancellation flag/deadline định kỳ và thu hồi tiến trình hoặc luồng xử lý cùng tệp tạm ngay khi vượt ngân sách."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt giới hạn kích thước archive nén với giới hạn tổng kích thước dữ liệu sau giải nén ra sao?"
+        knowledge: "Sự khác biệt giữa compressed payload size (ngưỡng ở tầng upload/HTTP) và decompressed total size (ngưỡng ở tầng giải nén/parser), lý do tệp nén rất nhỏ vẫn có thể phình to gấp hàng nghìn lần sau giải nén nếu chỉ kiểm tra kích thước đầu vào."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phát hiện archive chứa số lượng lớn file rỗng hoặc entry nhỏ nhằm gây quá tải metadata bằng cách nào?"
+        knowledge: "Rủi ro cạn kiệt inode, bộ nhớ bảng mục lục (central directory/metadata heap) và thời gian I/O hệ thống tệp khi archive chứa hàng chục nghìn entry rỗng hoặc siêu nhỏ; cách phòng chống bằng giới hạn tổng số entry, tổng kích thước metadata và thời gian phân tích header."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Phòng chống Path Traversal, Symlink và bảo mật khi giải nén Archive"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ngăn archive entry ghi ra ngoài thư mục đích bằng cách chuẩn hóa đường dẫn và kiểm tra canonical path như thế nào?"
+        knowledge: "Kỹ thuật chống Zip Slip: kết hợp đường dẫn thư mục đích với tên entry, chuẩn hóa đường dẫn (normalize/resolve) và kiểm tra tiền tố theo ranh giới thư mục thực tế (canonical path kèm dấu phân cách thư mục) trước khi mở hoặc tạo tệp."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xử lý tên entry chứa ../, đường dẫn tuyệt đối, drive letter hoặc UNC path khi giải nén trên các hệ điều hành khác nhau ra sao?"
+        knowledge: "Sự khác biệt phân tách đường dẫn giữa POSIX (/) và Windows (\\, drive letter C:, đường dẫn UNC \\\\server\\share, alternate data streams); yêu cầu từ chối hoặc chuẩn hóa đa nền tảng mọi thành phần traversal, đường dẫn tuyệt đối và ký tự điều khiển."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ đánh giá rủi ro của symbolic link hoặc hard link bên trong archive đối với thư mục giải nén như thế nào?"
+        knowledge: "Cơ chế tấn công qua symlink/hardlink trong archive (tạo symlink trỏ ra ngoài thư mục đích rồi ghi đè hoặc đọc tệp nhạy cảm ở entry kế tiếp); nguyên tắc mặc định từ chối symlink/hardlink và kiểm tra file mode/type trước khi ghi."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phòng chống symlink race hoặc TOCTOU khi kiểm tra đường dẫn rồi mới ghi file bằng cách nào?"
+        knowledge: "Lỗ hổng Time-of-Check to Time-of-Use (TOCTOU) khi tiến trình khác hoặc entry trước tạo symlink chen vào giữa bước kiểm tra path và bước open/write; biện pháp phòng ngừa bằng thư mục giải nén cô lập, cờ hệ thống tệp như O_NOFOLLOW và mở tương đối từ directory handle an toàn."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế giải nén vào thư mục staging riêng và chỉ publish kết quả sau khi toàn bộ entry đã được xác thực ra sao?"
+        knowledge: "Mẫu thiết kế staging-then-promote: giải nén toàn bộ vào thư mục tạm độc quyền quyền hạn hẹp, hoàn tất kiểm tra đường dẫn, dung lượng, định dạng và quét malware cho mọi entry trước khi di chuyển nguyên tử sang đích hoặc dọn sạch toàn bộ khi có một entry vi phạm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định cách xử lý entry trùng tên, khác biệt chữ hoa chữ thường hoặc tên file dành riêng trên Windows như thế nào?"
+        knowledge: "Rủi ro va chạm tên trên hệ thống tệp case-insensitive (NTFS/APFS), hành vi ghi đè âm thầm (silent overwrite) làm vô hiệu hóa bước kiểm tra trước đó, và lỗi hệ thống/treo thiết bị khi gặp tên dành riêng trên Windows (CON, PRN, AUX, NUL, COM1...)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ quyết định từ chối archive có đường dẫn bất thường hay chỉ loại bỏ entry vi phạm theo mức độ rủi ro nào?"
+        knowledge: "Tiêu chí quyết định chính sách fail-closed toàn bộ archive vs. bỏ qua entry: dấu hiệu đường dẫn traversal/symlink thường là chỉ báo tấn công có chủ đích nên cần từ chối cả gói, tránh trạng thái dữ liệu bán phần hoặc lệch ngữ nghĩa với ứng dụng tiêu thụ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ kiểm thử zip bomb, path traversal và archive hỏng bằng tập mẫu an toàn mà không gây cạn tài nguyên môi trường test như thế nào?"
+        knowledge: "Phương pháp tạo mẫu kiểm thử có kiểm soát (micro zip bomb vừa đủ vượt ngưỡng cấu hình test thấp hơn production, payload traversal trỏ tới đường dẫn vô hại trong thư mục tạm cô lập) kết hợp giới hạn tài nguyên container/process test để xác minh cơ chế ngắt sớm."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Phòng chống XXE, SSRF và an toàn khi parse XML"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả XXE và cách XML parser có thể bị lợi dụng để đọc file cục bộ hoặc truy cập dịch vụ nội bộ như thế nào?"
+        knowledge: "Cơ chế lỗ hổng XML External Entity (XXE): khai báo DOCTYPE với ENTITY trỏ tới URI như file://, http:// hoặc dịch vụ nội bộ để buộc parser đọc tệp cục bộ (trả về trực tiếp hoặc exfiltrate out-of-band qua parameter entity) hay thực hiện SSRF."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ cấu hình XML parser để vô hiệu hóa external general entities, external parameter entities và external DTD ra sao?"
+        knowledge: "Nguyên tắc hardening cấu hình parser XML theo phòng thủ nhiều lớp: tắt hoàn toàn DOCTYPE/DTD nếu không cần, hoặc vô hiệu hóa đồng thời external general entities, external parameter entities và việc tải external DTD trên mọi API parser sử dụng (DOM, SAX, StAX, transformer/validator)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt việc tắt DTD với việc tắt XInclude và các cơ chế tải tài nguyên ngoài trong parser XML như thế nào?"
+        knowledge: "Phạm vi kiểm soát của từng tính năng XML: tắt DTD không tự động tắt XInclude (xi:include), XSLT document()/import, hoặc schema location resolution; cần vô hiệu hóa XInclude và các resolver tài nguyên ngoài một cách tường minh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ ngăn SSRF phát sinh khi XML parser hoặc thư viện xử lý tài liệu cố tải external entity từ URL do tệp cung cấp ra sao?"
+        knowledge: "Kiểm soát cả tầng ứng dụng và tầng mạng: vô hiệu hóa network resource resolution qua custom EntityResolver/URIResolver trả về rỗng, đồng thời chặn outbound network của tiến trình parser tới metadata service, loopback và dải IP nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ đánh giá rủi ro entity expansion và recursive entity khi parser xử lý XML được tạo có chủ đích như thế nào?"
+        knowledge: "Cơ chế tấn công Billion Laughs (exponential entity expansion) và quadratic blowup bằng các thực thể nội bộ lồng nhau làm bùng nổ bộ nhớ và CPU ngay cả khi không có truy cập mạng ngoài; biện pháp giới hạn expansion limit hoặc tắt hoàn toàn DTD."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác minh cấu hình chống XXE của thư viện XML bằng các bài test đọc file giả lập và truy cập mạng bị chặn ra sao?"
+        knowledge: "Kỹ thuật kiểm chứng thực nghiệm cấu hình parser: chạy unit/integration test với payload trỏ tới tệp tạm cục bộ vô hại (kiểm tra không rò rỉ nội dung) và endpoint mock lắng nghe cục bộ (kiểm tra không có kết nối outbound nào được tạo ra), kiểm tra lại sau mỗi lần nâng cấp thư viện."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý XML có namespace, schema hoặc external reference mà nghiệp vụ cần hỗ trợ nhưng vẫn phải giới hạn truy cập ngoài như thế nào?"
+        knowledge: "Cơ chế phân giải tài nguyên nội bộ an toàn: nạp trước XSD/DTD đã tin cậy từ kho cục bộ/classpath, sử dụng custom EntityResolver/CatalogResolver chỉ chấp nhận allowlist URI nội bộ và bỏ qua hoặc từ chối mọi schemaLocation/URL từ bên ngoài."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ lựa chọn cách parse XML an toàn cho tài liệu lớn để tránh giữ toàn bộ cây DOM trong bộ nhớ ra sao?"
+        knowledge: "So sánh mô hình nạp toàn bộ cây DOM (tốn RAM tỷ lệ bội với kích thước XML) với streaming parser (SAX/StAX) đọc tuần tự theo sự kiện, kết hợp giới hạn độ sâu lồng thẻ, kích thước thuộc tính/text node và tổng số phần tử."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân biệt parser XML dạng streaming với DOM về mức tiêu thụ bộ nhớ và bề mặt tấn công như thế nào?"
+        knowledge: "Đánh đổi giữa DOM (lưu toàn bộ cây đối tượng, dễ bị DoS bộ nhớ và hỗ trợ XPath/XSLT phức tạp làm tăng bề mặt tấn công) với streaming parser (bộ nhớ O(depth), ít tính năng phụ trợ hơn nhưng vẫn cần tắt DTD/external entities và giới hạn độ sâu lồng nhau)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "An toàn Deserialization và rủi ro Parser YAML, JSON, CSV"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả nguy cơ của unsafe deserialization khi dữ liệu đầu vào có thể điều khiển kiểu object được khởi tạo như thế nào?"
+        knowledge: "Bản chất của unsafe deserialization: cho phép luồng byte không đáng tin cậy quyết định class nào được khởi tạo và phục hồi trạng thái, kích hoạt constructor/hook deserialization có side-effect trước khi mã nghiệp vụ kịp kiểm tra kiểu dữ liệu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giải thích gadget chain có thể dẫn đến thực thi mã hoặc thao tác nguy hiểm trong quá trình deserialization ra sao?"
+        knowledge: "Khái niệm gadget và gadget chain: nối chuỗi các class hợp lệ sẵn có trên classpath/runtime thông qua các lời gọi phương thức tự động trong lúc deserialize để đạt được hành vi nguy hiểm (RCE, ghi file, SSRF) mà không cần tải code mới."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ lựa chọn định dạng dữ liệu thay thế ít phụ thuộc vào object graph tùy ý khi trao đổi dữ liệu giữa các hệ thống như thế nào?"
+        knowledge: "Ưu tiên định dạng trao đổi dữ liệu thuần (schema-driven JSON, Protocol Buffers hoặc schema DTO phẳng không hỗ trợ polymorphic type tags tùy ý), tách biệt dữ liệu thuần túy khỏi định nghĩa hành vi/kiểu đối tượng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ áp dụng allowlist kiểu dữ liệu và giới hạn độ sâu, số object hoặc kích thước graph khi deserialization ra sao?"
+        knowledge: "Phòng thủ khi bắt buộc dùng deserialization: áp dụng strict class allowlist (chỉ các DTO/kiểu dữ liệu đơn giản đã duyệt, từ chối mặc định các gadget class), cùng các ngưỡng max depth, max object count, max array length và max byte stream."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt kiểm tra chữ ký hoặc nguồn gửi với việc chứng minh nội dung serialized object an toàn để deserialize như thế nào?"
+        knowledge: "Giới hạn của chữ ký/HMAC hoặc nguồn gửi (chỉ đảm bảo tính toàn vẹn và xác thực bên phát hành tại thời điểm ký, nhưng vẫn rủi ro nếu khóa bị lộ, bên phát hành bị xâm nhập hoặc dùng chuẩn serialization có gadget chain); cần kết hợp validation schema và allowlist kiểu."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý dữ liệu serialized cũ khi ứng dụng cần tương thích nhưng không thể tin cậy nguồn tạo dữ liệu ra sao?"
+        knowledge: "Chiến lược di trú an toàn cho dữ liệu legacy: chạy bộ chuyển đổi trong môi trường cô lập/sandbox với allowlist chặt chẽ các class cũ hợp lệ để trích xuất dữ liệu thuần sang định dạng mới (như JSON/Protobuf) và đặt lộ trình ngừng hỗ trợ định dạng cũ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định các rủi ro parser đặc thù của YAML, JSON và CSV khi xử lý cấu trúc lồng sâu hoặc giá trị bất thường như thế nào?"
+        knowledge: "Rủi ro đặc thù từng định dạng: YAML hỗ trợ type tags khởi tạo object và anchor/alias gây YAML bomb (bùng nổ tham chiếu vòng); JSON có deep nesting gây stack overflow và sai lệch số/trùng key giữa các parser; CSV có cấu trúc không chuẩn, dòng quá dài và formula injection."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ giới hạn độ sâu nesting, số phần tử, độ dài chuỗi và kích thước token khi parse JSON hoặc YAML ra sao?"
+        knowledge: "Thiết lập giới hạn cấu trúc cho parser văn bản có phân cấp: max nesting depth (tránh tràn stack đệ quy), max key/element count, max string/number token length, vô hiệu hóa YAML alias expansion hoặc giới hạn số alias và chỉ dùng safe loader."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ phân tích nguy cơ CSV formula injection khi tệp được parse rồi xuất lại cho người dùng mở bằng spreadsheet như thế nào?"
+        knowledge: "Cơ chế CSV/Formula Injection (CWE-1236): các ô bắt đầu bằng =, +, -, @, tab hoặc CR có thể bị phần mềm bảng tính thực thi như công thức hoặc lệnh DDE; nguyên tắc bảo vệ ở bước export (escape/prefix an toàn hoặc vô hiệu hóa công thức theo ngữ cảnh hiển thị)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ kiểm tra parser có xử lý an toàn encoding sai, byte sequence không hợp lệ và Unicode normalization như thế nào?"
+        knowledge: "Rủi ro xử lý ký tự: lỗi giải mã UTF-8/UTF-16 không hợp lệ (invalid byte sequences, overlong encodings), sử dụng ký tự thay thế (U+FFFD) làm thay đổi cấu trúc phân tách, và khác biệt sau chuẩn hóa Unicode (NFC/NFKC) dẫn đến vượt qua kiểm tra tên tệp hoặc allowlist."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xác định cách ngăn parser diễn giải một tệp nhị phân như văn bản hoặc ngược lại khi phát hiện định dạng không chắc chắn ra sao?"
+        knowledge: "Nguyên tắc fail-closed khi nhận diện loại nội dung: kiểm tra phân bố byte/null byte, xác nhận BOM/encoding hợp lệ trước khi đưa vào parser văn bản, đồng thời kiểm tra magic bytes chặt chẽ trước khi đưa vào parser nhị phân để tránh nhầm lẫn ngữ cảnh diễn giải."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "An toàn Parser ảnh, tài liệu phức tạp và Quét Malware"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá rủi ro parser image với kích thước pixel khai báo cực lớn dù tệp nén có dung lượng nhỏ như thế nào?"
+        knowledge: "Kỹ thuật decompression bomb trên ảnh (pixel flood): dù dung lượng tệp nén nhỏ, header khai báo kích thước pixel khổng lồ khiến bộ giải mã cấp phát buffer RGBA quá lớn gây OOM hoặc cạn CPU; cần kiểm tra dimension và tổng số pixel từ header trước khi decode toàn ảnh."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ giới hạn số pixel, frame, layer và thời gian giải mã khi xử lý ảnh động hoặc tài liệu nhiều trang ra sao?"
+        knowledge: "Kiểm soát tài nguyên cho media nhiều thành phần: giới hạn max width/height, tổng số pixel trên mỗi ảnh và toàn bộ chuỗi frame (GIF/WebP/APNG), số layer/trang tối đa, giải mã theo từng phần (streaming/scanline) và áp đặt deadline giải mã."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm soát việc parser PDF hoặc office document xử lý embedded object, macro, link ngoài và nội dung chủ động như thế nào?"
+        knowledge: "Bề mặt tấn công của tài liệu phức tạp: macro VBA, JavaScript/Launch action trong PDF, OLE embedded objects, external links/DDE/template injection trong tài liệu Office; cách phòng ngừa bằng tắt thực thi script/active content, kiểm tra cấu trúc nội bộ hoặc tái tạo tài liệu (sanitization)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn khi nào cần antivirus scanning, sandbox scanning hoặc Content Disarm and Reconstruction trước khi phân phối tệp ra sao?"
+        knowledge: "So sánh vai trò và chi phí của ba lớp phòng thủ: AV scanning (nhanh, lọc mã độc đã biết), dynamic sandbox scanning (nặng, phát hiện hành vi động nhưng có độ trễ/né tránh) và CDR (phân rã rồi tái dựng tệp sạch, phù hợp tài liệu có rủi ro active content cao như PDF/Office/ảnh)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt phát hiện malware bằng chữ ký với phân tích hành vi trong sandbox về khả năng và giới hạn như thế nào?"
+        knowledge: "Khả năng và giới hạn của signature/heuristic AV (nhanh, chi phí thấp nhưng mù trước zero-day/obfuscation mới) so với behavioral sandbox (quan sát hành vi thực tế của payload mới nhưng tốn tài nguyên, dễ timeout và có thể bị kỹ thuật anti-sandbox phát hiện)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế xử lý khi dịch vụ quét malware không khả dụng để tệp chưa được xác minh không bị phát hành như thế nào?"
+        knowledge: "Nguyên tắc fail-closed cho bộ quét bảo mật: không chuyển tệp sang trạng thái approved khi scanner lỗi hoặc timeout; giữ tệp ở quarantine để retry có giới hạn hoặc từ chối rõ ràng, kết hợp circuit breaker, cảnh báo vận hành và tách biệt trạng thái chờ quét."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Cô lập tiến trình Parser, Sandbox tài nguyên và Backpressure"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm soát quyền thực thi, quyền đọc ghi và network access của tiến trình parser trong môi trường cô lập ra sao?"
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (least privilege) cho tiến trình parser: chạy dưới user không đặc quyền, chroot/namespace riêng, chỉ cấp quyền đọc file đầu vào và quyền ghi vào thư mục output chỉ định, chặn hoàn toàn quyền tạo tiến trình con không cần thiết và chặn truy cập mạng."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn chạy parser trong process riêng, container hoặc sandbox theo mức độ tin cậy và yêu cầu hiệu năng nào?"
+        knowledge: "Phân tầng cơ chế cô lập theo rủi ro định dạng và độ trễ: in-process (rủi ro lan crash/memory corruption), dedicated worker process (tách không gian địa chỉ, dễ kill khi treo), container/seccomp (giới hạn syscall/filesystem) và microVM/sandbox chuyên dụng cho parser native độ rủi ro cao."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giới hạn CPU, memory, file descriptor, process count và disk quota cho mỗi tác vụ parse như thế nào?"
+        knowledge: "Cơ chế kiểm soát tài nguyên mức hệ điều hành (cgroups, rlimit/setrlimit, tmpfs quota): đặt trần RAM (tránh OOM ảnh hưởng dịch vụ khác), CPU shares/time, số file descriptor tối đa, số tiến trình/thread tối đa và dung lượng ghi tạm tối đa."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế timeout và cơ chế terminate parser bị treo mà không ảnh hưởng worker xử lý các tệp khác ra sao?"
+        knowledge: "Kiến trúc cô lập lỗi theo tác vụ (per-task process/ephemeral sandbox): supervisor theo dõi deadline, gửi tín hiệu dừng theo lộ trình (SIGTERM rồi SIGKILL kèm dọn process group), không tái sử dụng tiến trình sau khi timeout/crash và báo lỗi an toàn cho tác vụ đó."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ ngăn parser truy cập metadata service, loopback endpoint hoặc mạng nội bộ khi không có nhu cầu nghiệp vụ như thế nào?"
+        knowledge: "Phòng chống SSRF ở tầng hạ tầng cô lập: chạy parser trong network namespace không có giao diện mạng ngoài (network none), hoặc áp dụng egress firewall/network policy chặn hoàn toàn 169.254.169.254, loopback (127.0.0.0/8, ::1) và các dải mạng nội bộ."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ sử dụng filesystem tạm thời, read-only root và thư mục output riêng để giảm tác động khi parser bị khai thác ra sao?"
+        knowledge: "Làm cứng hệ thống tệp sandbox: mount root filesystem ở chế độ read-only, dùng thư mục tạm riêng theo từng tác vụ có cờ noexec/nosuid/nodev và giới hạn dung lượng, tách biệt đường dẫn output để ngăn ghi đè binary, cấu hình hoặc dữ liệu của tác vụ khác."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định cách xóa an toàn file tạm và dữ liệu trung gian sau khi tác vụ parse hoàn tất hoặc thất bại như thế nào?"
+        knowledge: "Quản lý vòng đời tài nguyên tạm: sử dụng thư mục riêng theo request/job, đảm bảo khối dọn dẹp chạy ở mọi nhánh kết thúc (thành công, lỗi, timeout/crash), có cơ chế sweep định kỳ các file tạm quá hạn và tránh rò rỉ dữ liệu nhạy cảm còn sót trên đĩa dùng chung."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ giới hạn concurrency của parser dựa trên kích thước tệp và mức tiêu thụ tài nguyên thay vì chỉ dựa trên số request như thế nào?"
+        knowledge: "Cơ chế lập lịch nhận thức tài nguyên (resource-aware concurrency): phân bổ slot hoặc semaphore theo trọng số kích thước/loại tệp (ví dụ tệp nặng chiếm nhiều RAM/CPU slot hơn tệp nhỏ) và tách hàng đợi fast-lane vs. heavy-lane để tránh một vài tệp lớn làm nghẽn toàn bộ hệ thống."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế hàng đợi xử lý và backpressure để upload burst không làm cạn tài nguyên của parser worker ra sao?"
+        knowledge: "Kiến trúc xử lý bất đồng bộ với bounded queue: tách endpoint nhận upload khỏi worker parse qua hàng đợi có giới hạn độ dài, áp dụng backpressure (trả 429/503 hoặc từ chối sớm khi hàng đợi đầy), giới hạn rate theo tenant và tự động điều chỉnh tải tiêu thụ của worker."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ phân biệt lỗi parser có thể retry với đầu vào độc hại hoặc không hợp lệ cần quarantine như thế nào?"
+        knowledge: "Phân loại lỗi để tránh poison-pill retry loop: lỗi hạ tầng tạm thời (gián đoạn kết nối storage, scanner quá tải) có thể retry có giới hạn backoff, trong khi lỗi cú pháp malformed, vượt ngưỡng tài nguyên, crash/timeout lặp lại hoặc vi phạm bảo mật phải đưa thẳng vào quarantine/dead-letter."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Kiểm thử Fuzzing và Differential Testing cho Parser"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng fuzzing harness cho parser bằng corpus mẫu hợp lệ, malformed và các trường hợp biên như thế nào?"
+        knowledge: "Thiết kế fuzzing harness chuẩn: hàm đầu vào nhận mảng byte bất kỳ, reset sạch trạng thái giữa các lần chạy (stateless/deterministic), kết hợp seed corpus gồm tệp hợp lệ đa dạng, tệp malformed cố ý và boundary cases để khám phá các nhánh xử lý lỗi của parser."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ lựa chọn coverage-guided fuzzing, mutation-based fuzzing hoặc property-based testing cho từng loại parser ra sao?"
+        knowledge: "Phân biệt kỹ thuật kiểm thử tự động: coverage-guided fuzzing (phản hồi nhánh code, hiệu quả cho parser nhị phân/phức tạp), grammar/structure-aware mutation fuzzing (hữu ích cho XML/JSON/YAML cần vượt qua tầng lexer sớm) và property-based testing (kiểm chứng bất biến logic và round-trip parse/serialize)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ tạo seed corpus đại diện cho nhiều phiên bản định dạng mà không đưa dữ liệu khách hàng nhạy cảm vào bộ fuzzing như thế nào?"
+        knowledge: "Chiến lược xây dựng seed corpus an toàn: sử dụng bộ mẫu chuẩn công khai, tệp tổng hợp (synthetic fixtures) bao phủ nhiều phiên bản đặc tả định dạng hoặc dữ liệu đã ẩn danh hóa hoàn toàn (anonymized/redacted) nhằm tránh rò rỉ PII/bí mật vào kho test hoặc crash artifact."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định cách giới hạn thời gian, bộ nhớ và số lần lặp để fuzzing không làm quá tải môi trường kiểm thử ra sao?"
+        knowledge: "Kiểm soát tài nguyên chiến dịch fuzzing: cấu hình timeout mỗi input (chống hang cục bộ), giới hạn RSS/heap của fuzzer, số lần chạy hoặc ngân sách thời gian trong CI (smoke fuzzing ngắn) vs. fuzzing liên tục trên cụm máy riêng, kèm giữ lại artifact gây lỗi có kiểm soát."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân biệt crash, hang, out-of-memory và kết quả parse sai khi phân loại phát hiện từ fuzzing như thế nào?"
+        knowledge: "Phân loại (triage) phát hiện từ fuzzing theo tác động: crash/memory corruption (lỗi truy cập bộ nhớ, sanitizer findings), hang (vòng lặp vô hạn/backtracking), OOM (cấp phát không kiểm soát) và logic/semantic bug (parser không sập nhưng trả kết quả sai hoặc bỏ qua ràng buộc bảo mật)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ rút gọn input gây lỗi thành test case tối thiểu để tái hiện và sửa lỗi parser bằng cách nào?"
+        knowledge: "Kỹ thuật test-case minimization (delta debugging / fuzzing minimizer): tự động cắt giảm byte hoặc cấu trúc thừa của input gây lỗi mà vẫn kích hoạt đúng chữ ký crash/hang ban đầu, giúp xác định nhanh nguyên nhân gốc và tạo test case gọn nhẹ, ổn định."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ chuyển phát hiện từ fuzzing thành regression test để lỗi đã sửa không tái xuất hiện như thế nào?"
+        knowledge: "Quy trình đưa artifact đã rút gọn từ fuzzing vào bộ regression test tự động trong CI/CD, gắn assertion rõ ràng (không crash, không OOM, trả về lỗi hợp lệ trong giới hạn thời gian), giúp bảo vệ vĩnh viễn trước lỗi tái phát khi cập nhật parser."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế differential testing giữa hai phiên bản parser để phát hiện khác biệt diễn giải cùng một tệp ra sao?"
+        knowledge: "Nguyên lý differential testing cho parser: đưa cùng một tập input (bao gồm edge cases và malformed files) qua hai parser khác nhau (hoặc phiên bản cũ vs. mới, validator vs. consumer) rồi so sánh quyết định accept/reject và cấu trúc AST/dữ liệu trích xuất để phát hiện parser differential dẫn đến bypass."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ kiểm thử giới hạn tài nguyên với archive bomb và tài liệu có cấu trúc sâu mà không gây ảnh hưởng hệ thống dùng chung như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử tải độc hại an toàn: chạy test trong sandbox/container có cgroup riêng biệt với ngưỡng test thấp hơn ngưỡng production, sử dụng mẫu cấu trúc sâu/tỷ lệ nén kiểm soát vừa đủ kích hoạt cơ chế cắt mạch để xác nhận giới hạn hoạt động mà không làm sập runner dùng chung."
+        answer: ""
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Giám sát, Audit Trail, Ứng phó sự cố và Nghiệm thu Production"
+    questions:
+      - index: 0
+        question: "Bạn sẽ theo dõi những chỉ số nào như parse duration, queue wait, rejection rate, memory peak và decompressed bytes để phát hiện lạm dụng parser?"
+        knowledge: "Thiết kế telemetry và cảnh báo bất thường cho pipeline tệp: theo dõi phân phối độ trễ (p95/p99 parse duration), độ sâu và thời gian chờ hàng đợi, tỷ lệ từ chối theo mã lỗi (zip bomb, traversal, mismatch), đỉnh tiêu thụ RAM/CPU và tỷ lệ khuếch đại decompressed/compressed bytes."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ ghi log lý do từ chối và thông tin định dạng mà không lưu lại nội dung tệp nhạy cảm hoặc dữ liệu có thể kích hoạt parser lần nữa như thế nào?"
+        knowledge: "Nguyên tắc logging an toàn: chỉ ghi metadata an toàn (hash SHA-256, kích thước, MIME khai báo vs. nhận diện, mã lý do từ chối, phiên bản parser, correlation ID); tuyệt đối không log raw payload, đường dẫn nội bộ nhạy cảm hay chuỗi chưa sanitize có thể gây log injection hoặc kích hoạt lại trình xem log."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế audit trail cho người upload, kết quả kiểm tra, phiên bản parser và quyết định cho phép hoặc từ chối tệp ra sao?"
+        knowledge: "Yêu cầu truy vết toàn vẹn (auditability) cho mỗi tệp: liên kết correlation ID, danh tính người upload/tenant, thời điểm, hash tệp, phiên bản bộ nhận diện/scanner/parser, các rule đã kích hoạt và quyết định cuối cùng trong kho log bất biến (tamper-evident/append-only)."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xử lý sự cố khi phát hiện parser đã xử lý một tệp độc hại và cần xác định phạm vi ảnh hưởng như thế nào?"
+        knowledge: "Quy trình ứng phó sự cố parser (Incident Response): cô lập tệp/container bị ảnh hưởng, truy vết toàn bộ tệp tương tự qua hash và phiên bản parser trong audit trail, kiểm tra dấu hiệu thoát sandbox hoặc rò rỉ dữ liệu/SSRF, thu hồi tệp đã phát hành, vá/cập nhật parser và bổ sung regression/detection rule."
+        answer: ""
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định tiêu chí nghiệm thu về validation, giới hạn tài nguyên, sandbox, XXE, deserialization, archive safety và fuzzing trước khi đưa pipeline xử lý tệp vào production như thế nào?"
+        knowledge: "Bộ tiêu chí nghiệm thu production (production readiness gates): xác minh allowlist và magic bytes, ngưỡng kích thước/tỷ lệ giải nén/chống Zip Slip, cấu hình chống XXE và unsafe deserialization, bằng chứng cô lập sandbox + chặn egress, kịch bản fail-closed của scanner, bộ test regression/fuzzing đạt chuẩn và hệ thống giám sát/audit hoạt động đầy đủ."
+        answer: ""
+        readmeRelated: {anchorList: []}

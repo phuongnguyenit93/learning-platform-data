@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Vòng đời phát hành, artifact bất biến và cấu hình môi trường"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt các bước build, triển khai và phát hành tính năng trong vòng đời delivery như thế nào, và sẽ tổ chức luồng đưa một phiên bản từ môi trường kiểm thử đến production mà không cần build lại ra sao?"
+        knowledge: "Cần phân biệt ba bước độc lập trong delivery: Build (đóng gói mã thành artifact bất biến), Deploy (đưa artifact kèm cấu hình vào hạ tầng chạy) và Release (mở cho người dùng cuối qua định tuyến lưu lượng hoặc feature flag). Nắm nguyên tắc 'build once, deploy many' bằng cách quảng bá (promote) chính xác cùng một artifact qua từng môi trường và tách biệt cấu hình khỏi mã đóng gói."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhiều nhóm cùng triển khai một ứng dụng, bạn sẽ quản lý artifact bất biến, định danh phiên bản, nguồn gốc bản dựng và thông tin phát hành như thế nào để xác định chính xác mã nào đang chạy ở từng môi trường?"
+        knowledge: "Cần hiểu khái niệm artifact bất biến (không chỉnh sửa sau build, định danh bằng digest/checksum duy nhất thay vì tag ghi đè), quy ước gắn phiên bản (SemVer, commit SHA) và lưu build provenance (commit nguồn, thời điểm, pipeline ID). Ngoài ra cần nắm cách nhúng thông tin phiên bản vào runtime (metadata/endpoint/metrics) để đối chiếu chính xác mã đang chạy ở mỗi môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cách tách cấu hình theo môi trường, cấp phát secrets và kiểm soát sự khác biệt giữa staging với production như thế nào để tránh lỗi do cấu hình hoặc thông tin xác thực bị dùng nhầm?"
+        knowledge: "Cần vận dụng nguyên lý tách cấu hình khỏi artifact (biến môi trường hoặc configuration store riêng từng môi trường thay vì đóng gói cứng). Đối với secrets, cần hiểu cơ chế cấp phát động qua secret manager theo nguyên tắc tối thiểu cho từng môi trường, kết hợp kiểm tra tính hợp lệ cấu hình ngay lúc khởi động (fail-fast) và duy trì sự tương đồng cấu trúc giữa staging với production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm tra phụ thuộc và sức khỏe ứng dụng"
+    questions:
+      - index: 0
+        question: "Nếu ứng dụng phụ thuộc cơ sở dữ liệu, hàng đợi và dịch vụ xác thực, bạn sẽ kiểm tra điều kiện sẵn sàng, thứ tự khởi động và khả năng thử lại kết nối như thế nào trước khi nhận lưu lượng người dùng?"
+        knowledge: "Cần nắm nguyên tắc khởi động chịu lỗi trong hệ thống phân tán: không phụ thuộc cứng vào thứ tự khởi chạy tuyệt đối mà phải có cơ chế thử lại kết nối kèm backoff khi khởi động. Phải phân biệt phụ thuộc thiết yếu (làm readiness báo chưa sẵn sàng để chặn nhận lưu lượng) với phụ thuộc không thiết yếu (giảm cấp có kiểm soát), tránh để sự cố phụ thuộc gây khởi động lại dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt startup probe, liveness check và readiness check theo mục đích vận hành như thế nào, và sẽ điều chỉnh các kiểm tra này ra sao để không chuyển lưu lượng vào instance chưa sẵn sàng hoặc khởi động lại ứng dụng vô ích?"
+        knowledge: "Cần phân biệt mục đích ba cơ chế kiểm tra sức khỏe: startup probe (bảo vệ ứng dụng khởi động chậm khỏi bị ngắt sớm), liveness check (phát hiện treo/deadlock nội tại để khởi động lại — tránh gắn kiểm tra phụ thuộc ngoài vào đây) và readiness check (kiểm soát việc nhận lưu lượng từ load balancer). Phải nắm cách cấu hình chu kỳ, timeout và ngưỡng thất bại phù hợp đặc tính ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chiến lược rollout và điều phối lưu lượng"
+    questions:
+      - index: 0
+        question: "Khi lựa chọn giữa rolling update, blue-green và canary cho một dịch vụ quan trọng, bạn sẽ đánh giá yêu cầu không gián đoạn, dung lượng dự phòng, độ phức tạp vận hành và khả năng hoàn tác theo những tiêu chí nào?"
+        knowledge: "Cần nắm sự đánh đổi giữa các chiến lược rollout: rolling update (cập nhật dần theo lô, tiết kiệm tài nguyên nhưng hai phiên bản chạy song song), blue-green (hai môi trường song song cho phép chuyển mạch tức thì và rollback nhanh nhưng tốn gấp đôi tài nguyên lúc phát hành) và canary (mở lưu lượng nhỏ kiểm chứng thực tế nhưng đòi hỏi hạ tầng định tuyến và quan trắc chi tiết)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu chuyển lưu lượng từ phiên bản cũ sang phiên bản mới ở tầng cân bằng tải, bạn sẽ xử lý kết nối đang tồn tại, yêu cầu kéo dài, session và khả năng thoát tải của instance cũ như thế nào để tránh mất giao dịch?"
+        knowledge: "Cần hiểu cơ chế tắt dần an toàn (graceful shutdown và connection draining) ở tầng cân bằng tải: ngừng cấp kết nối mới cho instance cũ, chờ hoàn tất các yêu cầu đang xử lý trong khoảng draining timeout trước khi gửi tín hiệu dừng tiến trình, xử lý các kết nối dài hạn/keep-alive và tách trạng thái phiên (session) ra kho lưu trữ ngoài để tránh đứt gãy giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế rollout canary theo từng tỷ lệ lưu lượng và sử dụng những chỉ số lỗi, độ trễ, trải nghiệm người dùng cùng ngưỡng dừng nào để quyết định mở rộng, giữ nguyên hay quay lui bản triển khai?"
+        knowledge: "Cần nắm nguyên tắc progressive delivery trong canary: tăng dần tỷ lệ lưu lượng theo từng nấc kèm khoảng thời gian quan sát ổn định (bake time). Phải biết thiết lập phép so sánh giữa nhóm canary và baseline dựa trên tỷ lệ lỗi, phân vị độ trễ (p95/p99), chỉ số trải nghiệm/nghiệp vụ cùng ngưỡng dừng tự động (auto-rollback) khi số liệu vượt giới hạn an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thay đổi dữ liệu, hợp đồng API, tự động hóa CI/CD và hoàn tác an toàn"
+    questions:
+      - index: 0
+        question: "Khi bản phát hành cần thay đổi schema cơ sở dữ liệu mà phiên bản cũ và mới phải cùng hoạt động trong một khoảng thời gian, bạn sẽ lập kế hoạch thay đổi tương thích, di chuyển dữ liệu và loại bỏ cấu trúc cũ như thế nào?"
+        knowledge: "Cần nắm mẫu Expand-and-Contract (Parallel Change) cho thay đổi schema không gián đoạn: bước Expand bổ sung cấu trúc mới theo cách tương thích ngược và ghi đồng bộ nếu cần để cả mã cũ lẫn mới cùng hoạt động; bước Migrate đồng bộ dữ liệu cũ sang mới; và bước Contract chỉ dọn bỏ cấu trúc cũ sau khi mọi phiên bản mã cũ đã ngừng chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong một hệ thống có nhiều dịch vụ triển khai độc lập nhưng thay đổi hợp đồng API liên quan đến nhau, bạn sẽ sắp xếp thứ tự phát hành, kiểm thử tương thích và kiểm soát lỗi triển khai một phần ra sao?"
+        knowledge: "Cần hiểu nguyên tắc thiết kế hợp đồng API tương thích ngược và xuôi (mở rộng trước khi loại bỏ, quản lý phiên bản rõ ràng) để không buộc các dịch vụ phải phát hành đồng thời. Phải biết thứ tự phát hành an toàn (cập nhật provider hỗ trợ cả cũ và mới trước khi nâng cấp consumer), kết hợp contract testing và phương án khoanh vùng hoặc quay lui từng phần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế pipeline triển khai từ phê duyệt thay đổi đến kiểm tra tự động, phát hành theo giai đoạn và ghi nhận lịch sử như thế nào để bảo đảm artifact đã kiểm thử chính là artifact được triển khai và mọi thao tác có thể truy vết?"
+        knowledge: "Cần hiểu kiến trúc pipeline CD an toàn: tách pha build sinh artifact bất biến (định danh bằng digest) khỏi pha deploy quảng bá qua các môi trường theo từng cổng kiểm tra tự động (smoke/integration test, policy check) và phê duyệt thủ công ở production. Đồng thời cần cơ chế khóa đồng thời tránh chồng chéo và lưu nhật ký kiểm toán gắn chặt người duyệt, commit và artifact digest."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu tỷ lệ lỗi tăng sau khi triển khai production và bản phát hành có cả thay đổi dữ liệu, bạn sẽ quyết định rollback, roll-forward hoặc tắt tính năng theo tiêu chí nào, rồi xác minh phục hồi và phòng ngừa tái diễn ra sao?"
+        knowledge: "Cần nắm tiêu chí lựa chọn phương án khắc phục sau phát hành lỗi: ưu tiên tắt feature flag nếu thay đổi được cô lập bằng cờ, rollback mã nếu schema vẫn tương thích ngược, hoặc roll-forward vá lỗi nếu thay đổi dữ liệu không thể đảo ngược mà không mất dữ liệu. Sau khi can thiệp, phải xác minh phục hồi qua SLI, giữ bằng chứng điều tra và bổ sung kiểm tra phòng ngừa tái diễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []

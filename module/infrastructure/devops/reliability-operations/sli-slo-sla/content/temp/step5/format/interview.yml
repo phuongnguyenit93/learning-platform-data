@@ -1,0 +1,82 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phân biệt SLI, SLO, SLA và thiết kế phép đo SLI"
+    questions:
+      - index: 0
+        question: "Với một dịch vụ thanh toán trực tuyến, bạn sẽ phân biệt SLI, SLO và SLA về mục đích, đối tượng sử dụng và hệ quả khi không đạt mục tiêu như thế nào, đồng thời xác định phạm vi đo lường phù hợp với trải nghiệm khách hàng ra sao?"
+        knowledge: "Cần phân biệt ba khái niệm theo cấp độ đo lường và cam kết: SLI (Service Level Indicator — chỉ số định lượng đo chất lượng thực tế), SLO (Service Level Objective — ngưỡng mục tiêu nội bộ để cân bằng độ tin cậy và tốc độ đổi mới) và SLA (Service Level Agreement — hợp đồng pháp lý/tài chính với khách hàng có chế tài đền bù). Trọng tâm là chọn điểm đo sát trải nghiệm người dùng nhất (tại edge/client hoặc synthetic probe) thay vì chỉ đo tài nguyên nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi định nghĩa SLI độ khả dụng cho API đặt hàng, bạn sẽ lựa chọn tử số và mẫu số của tỷ lệ yêu cầu thành công như thế nào, đồng thời xử lý timeout, lỗi 4xx, lỗi 5xx và yêu cầu được client thử lại ra sao để phép đo không che giấu sự cố?"
+        knowledge: "Cần nắm chuẩn hóa công thức SLI tỷ lệ (good events / valid events) cho API đồng bộ: cách phân loại hợp lệ các mã phản hồi (loại trừ lỗi đầu vào thực sự của người dùng như 400/404 khỏi lỗi hệ thống, nhưng thận trọng với 401/403/429 do lỗi hạ tầng), tính timeout hoặc kết nối bị ngắt tại load balancer vào nhóm sự kiện xấu, và nhận diện tác động của client retry làm phồng mẫu số khiến tỷ lệ thành công trông cao hơn thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế SLI độ trễ cho một API có lưu lượng và kích thước phản hồi rất khác nhau như thế nào, và sẽ đánh giá ưu nhược điểm của latency percentile so với tỷ lệ yêu cầu hoàn tất trong ngưỡng thời gian xác định ra sao?"
+        knowledge: "Cần hiểu hạn chế toán học khi cộng gộp trung bình hoặc percentile trên các nhóm request không đồng nhất (ví dụ endpoint nhẹ trộn lẫn endpoint trả payload lớn) nên phải phân tách theo bucket/endpoint. Đồng thời cần đánh đổi giữa dùng percentile (P95/P99 khó cộng hợp trên nhiều cụm/thời gian) với chuẩn SLI nhị phân đếm tỷ lệ request đạt ngưỡng thời gian mục tiêu (good requests <= threshold / valid requests) để dễ tính ngân sách lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Với pipeline xử lý sự kiện bất đồng bộ, bạn sẽ đo tỷ lệ sự kiện được xử lý đúng hạn, độ mới của dữ liệu và tình trạng hàng đợi như thế nào khi có retry, sự kiện đến muộn và dead-letter queue?"
+        knowledge: "Cần nắm các SLI đặc thù cho hệ thống xử lý dữ liệu và hàng đợi bất đồng bộ: freshness (độ trễ từ thời điểm phát sinh sự kiện đến khi dữ liệu sẵn sàng), throughput/timeliness (tỷ lệ sự kiện hợp lệ hoàn tất trong SLA thời gian) và correctness/completeness. Trọng tâm là xử lý các trường hợp biên như event-time vs processing-time khi dữ liệu đến muộn, ảnh hưởng của retry nhiều lần và cách tính sự kiện rơi vào dead-letter queue như lỗi tiêu thụ ngân sách."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một hành trình đặt hàng phụ thuộc vào xác thực, tồn kho và thanh toán, bạn sẽ lựa chọn SLI cấp hành trình người dùng thay vì chỉ dựa vào sức khỏe từng dịch vụ như thế nào để phát hiện lỗi một phần và suy giảm thực tế?"
+        knowledge: "Cần phân biệt giám sát theo thành phần (component-level health) với SLI theo hành trình nghiệp vụ đầu cuối (Critical User Journey — CUJ): một chuỗi nhiều microservice có xác suất thành công tích hợp thấp hơn từng dịch vụ riêng lẻ và có thể xảy ra lỗi thầm lặng (như fallback sai hoặc mất đồng bộ dữ liệu) dù từng service báo xanh. Trọng tâm là đặt SLI tại ranh giới hoàn thành mục tiêu người dùng và ràng buộc phụ thuộc tuần tự/song song vào SLO tổng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cửa sổ đánh giá, ngân sách lỗi, burn rate và cảnh báo SLO"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn cửa sổ đánh giá SLO dạng rolling 28 ngày hay theo tháng lịch cho dịch vụ có lưu lượng tăng mạnh theo mùa như thế nào, và cần lưu ý gì khi so sánh kết quả với các kỳ báo cáo SLA?"
+        knowledge: "Cần hiểu sự khác biệt giữa cửa sổ trượt (rolling window — ví dụ 28 ngày giúp giữ số ngày cuối tuần đồng đều và phản ánh sức khỏe liên tục) với cửa sổ lịch (calendar window — tháng/quý khớp với chu kỳ lập hóa đơn và báo cáo SLA nhưng gây hiệu ứng reset ngân sách đột ngột đầu kỳ). Với lưu lượng mùa vụ, cần nhận thức rủi ro lưu lượng cao tập trung ở một thời điểm làm sai lệch phân bổ ngân sách lỗi khi so sánh giữa hai loại cửa sổ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với SLO độ khả dụng 99,9% trên cửa sổ 30 ngày, bạn sẽ xác định ngân sách lỗi, phần ngân sách đã tiêu thụ và phần còn lại như thế nào khi số lượng yêu cầu thay đổi lớn giữa các ngày?"
+        knowledge: "Cần phân biệt hai mô hình tính error budget: dựa trên thời gian (time-based: tỷ lệ khoảng thời gian xấu) và dựa trên sự kiện/yêu cầu (request-based: 0,1% tổng số valid requests trong cửa sổ). Khi lưu lượng biến động mạnh giữa ngày thường và ngày cao điểm, tính theo request-based phản ánh đúng tỷ trọng người dùng bị ảnh hưởng thực tế hơn, nhưng đòi hỏi ước lượng hoặc dùng tổng lưu lượng thực tế trong cửa sổ trượt để xác định phần ngân sách còn lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một API đột ngột có tỷ lệ yêu cầu lỗi tăng cao, bạn sẽ tính và diễn giải burn rate theo ngân sách lỗi của SLO như thế nào, rồi chọn các cửa sổ cảnh báo ngắn và dài để phát hiện cả sự cố nhanh lẫn suy giảm kéo dài?"
+        knowledge: "Cần nắm khái niệm burn rate (tốc độ tiêu thụ error budget so với tốc độ đều đặn cho phép trong toàn cửa sổ SLO; burn rate = 1 nghĩa là dùng hết đúng 100% ngân sách vào cuối kỳ). Trọng tâm là thiết kế cảnh báo đa cửa sổ (multi-window, multi-burn-rate alerting): kết hợp cửa sổ dài để phát hiện suy giảm chậm (low-burn, ticket/notification) và cửa sổ ngắn để kích hoạt phản ứng tức thì khi xảy ra sự cố nghiêm trọng mà vẫn giữ khả năng tự tắt cảnh báo nhanh sau khi khắc phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Đối với dịch vụ có lưu lượng rất thấp vào ban đêm, bạn sẽ thiết kế cảnh báo dựa trên SLO như thế nào để tránh kết luận sai từ vài yêu cầu lỗi hoặc khoảng không có dữ liệu mà vẫn phát hiện được gián đoạn nghiêm trọng?"
+        knowledge: "Cần hiểu hiện tượng nhiễu mẫu nhỏ (small-sample / low-traffic problem) trong cảnh báo tỷ lệ lỗi: chỉ một vài request lỗi hoặc khoảng không có traffic có thể đẩy burn rate lên rất cao gây báo động giả hoặc mất tín hiệu. Trọng tâm là các kỹ thuật xử lý như kết hợp ngưỡng số lượng request tối thiểu, bổ sung synthetic probing (black-box checks) đều đặn vào ban đêm, hoặc chuyển sang chỉ số dựa trên khoảng thời gian tốt/xấu (time-slice SLI)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm chứng trải nghiệm thực tế, quản trị phát hành và tuân thủ SLA"
+    questions:
+      - index: 0
+        question: "Nếu dashboard báo SLO đạt nhưng người dùng vẫn phàn nàn thường xuyên, bạn sẽ kiểm tra tính đầy đủ của telemetry, điểm đặt phép đo, sampling, dữ liệu bị thiếu và các phân khúc người dùng như thế nào để tìm sai lệch giữa SLI và trải nghiệm thực tế?"
+        knowledge: "Cần vận dụng tư duy kiểm định tính trung thực của SLI (watermelon metrics — ngoài xanh trong đỏ): rà soát điểm mù telemetry tại ranh giới mạng/CDN/client trước khi request chạm tới backend (nơi metrics được ghi nhận), kiểm tra sai lệch do tail-sampling hoặc drop log khi quá tải, đánh giá tác động của việc gộp chung dữ liệu khiến nhóm người dùng hoặc khu vực địa lý nhỏ bị che khuất bởi số đông (aggregation bias)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhóm phát triển muốn phát hành một tính năng rủi ro cao trong lúc error budget gần cạn, bạn sẽ xây dựng quy tắc quyết định phát hành, tạm dừng thay đổi và ưu tiên công việc tăng độ tin cậy như thế nào để các nhóm cùng chịu trách nhiệm?"
+        knowledge: "Cần nắm cơ chế Error Budget Policy dùng làm hợp đồng vận hành chung giữa Product, Dev và SRE: xác định ngưỡng cạn kiệt ngân sách để kích hoạt đóng băng phát hành tính năng mới (chỉ cho phép bản vá độ tin cậy/bảo mật), chuyển ưu tiên backlog sang khắc phục nguyên nhân gốc rễ, kèm quy trình ngoại lệ có cấp thẩm quyền phê duyệt rõ ràng nhằm biến SLO thành công cụ điều phối rủi ro khách quan thay vì tranh cãi cảm tính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu khách hàng yêu cầu chứng minh mức độ tuân thủ SLA sau một sự cố, bạn sẽ đối chiếu điều khoản cam kết, định nghĩa downtime, ngoại lệ được thỏa thuận, nguồn bằng chứng và phép đo SLO nội bộ như thế nào để đưa ra báo cáo có thể kiểm chứng?"
+        knowledge: "Cần phân biệt phạm vi khắt khe hơn của SLO nội bộ với định nghĩa hợp đồng trong SLA: rà soát chính xác cách tính downtime (theo cửa sổ đo, ngưỡng lỗi tối thiểu), các điều khoản loại trừ hợp lệ (bảo trì báo trước, lỗi từ phía client hoặc bất khả kháng), và sử dụng nhật ký bất biến cùng dữ liệu synthetic/edge telemetry độc lập để dựng báo cáo đối chiếu minh bạch, kiểm chứng được với khách hàng."
+        answer: ""
+        readmeRelated:
+          anchorList: []

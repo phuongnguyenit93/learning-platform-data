@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Azure Repos, quyền truy cập và bảo vệ nhánh"
+    questions:
+      - index: 0
+        question: "Trong Azure Repos, một kỹ sư thuộc hai nhóm bảo mật: nhóm dự án cấp Allow cho quyền Read, nhưng nhóm khác cấp Deny cho chính quyền đó trên cùng repository. Khi quyền đều đang có hiệu lực, điều gì xảy ra khi kỹ sư thử đọc mã nguồn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Allow từ nhóm dự án luôn ghi đè Deny được đặt trên repository."
+            explanation: "Sai vì trong mô hình phân quyền của Azure DevOps, quy tắc Deny luôn có độ ưu tiên cao hơn Allow bất kể cấp độ hay nhóm cấp quyền."
+          - id: B
+            answer: "Deny có hiệu lực sẽ chặn Read dù một nhóm khác đang cấp Allow."
+            explanation: "Đúng vì trong Azure Repos (và toàn Azure DevOps), khi một người dùng vừa nhận Allow vừa nhận Deny từ hai nhóm khác nhau trên cùng quyền, Deny luôn thắng Allow để đảm bảo nguyên tắc chặn an toàn."
+          - id: C
+            answer: "Read được quyết định theo nhóm mà kỹ sư tham gia sớm nhất."
+            explanation: "Sai vì hệ thống đánh giá quyền của Azure DevOps không phụ thuộc vào thứ tự thời gian tham gia nhóm bảo mật."
+          - id: D
+            answer: "Deny chỉ có tác dụng ở cấp project, không ảnh hưởng repository."
+            explanation: "Sai vì quyền có thể được kế thừa từ cấp project xuống repository hoặc đặt trực tiếp ở cấp repository, và Deny ở bất kỳ cấp hiệu lực nào đều chặn quyền đọc."
+        correctAnswerId: B
+      - index: 1
+        question: "Một nhóm muốn mọi cập nhật vào nhánh main của Azure Repos phải qua pull request và có người duyệt, kể cả khi người tạo thay đổi có quyền chỉnh sửa mã nguồn. Tổ hợp kiểm soát nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật số reviewer tối thiểu nhưng vẫn cho phép push trực tiếp vào main."
+            explanation: "Sai vì nếu người dùng vẫn có quyền push trực tiếp (hoặc bypass push) vào `main`, họ có thể bỏ qua hoàn toàn quy trình pull request và reviewer."
+          - id: B
+            answer: "Cấm force push và cho phép Contribute trực tiếp trên nhánh main."
+            explanation: "Sai vì cấm force push chỉ chặn ghi đè lịch sử commit, còn quyền `Contribute` trực tiếp vẫn cho phép push commit thông thường vào `main` mà không cần PR."
+          - id: C
+            answer: "Chỉ bắt buộc build thành công lúc merge, giữ quyền push vào main."
+            explanation: "Sai vì cấu hình này vừa thiếu yêu cầu reviewer phê duyệt vừa vẫn để mở đường push thẳng lên `main`."
+          - id: D
+            answer: "Yêu cầu reviewer cho PR và hạn chế quyền push trực tiếp vào main."
+            explanation: "Đúng vì cấu hình branch policy yêu cầu số reviewer tối thiểu trên `main` (vốn tự động khóa push trực tiếp nếu không có quyền bypass) kết hợp giới hạn quyền push/bypass buộc mọi thay đổi đều phải đi qua pull request và được phê duyệt."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong một sự cố production, nhóm trực cần hoàn tất một pull request khẩn cấp trên nhánh được bảo vệ dù PR chưa đạt đủ số approval; họ không được phép đẩy thẳng commit vào nhánh đó. Quyền ngoại lệ nào đúng với phạm vi nhu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp Bypass policies when pushing cho nhóm, vẫn giữ quy tắc PR."
+            explanation: "Sai vì `Bypass policies when pushing` cho phép đẩy commit trực tiếp vào nhánh được bảo vệ không cần PR, vượt quá phạm vi nhu cầu và phá vỡ yêu cầu không được phép push thẳng."
+          - id: B
+            answer: "Cấp Force push trên nhánh đích, giữ chính sách review đang bật."
+            explanation: "Sai vì `Force push` cho phép viết lại lịch sử nhánh đích bằng push trực tiếp chứ không giải quyết việc hoàn tất PR còn thiếu phiếu approval."
+          - id: C
+            answer: "Cấp Bypass policies when completing pull requests cho nhóm trực."
+            explanation: "Đúng vì quyền `Bypass policies when completing pull requests` chỉ cho phép nhóm trực hoàn tất (complete) một PR khi chính sách như số approval chưa thỏa trong tình huống khẩn cấp, mà vẫn chặn mọi thao tác push thẳng lên nhánh."
+          - id: D
+            answer: "Cấp Edit policies để nhóm sửa chính sách nhánh trước mỗi lần merge."
+            explanation: "Sai vì cấp `Edit policies` cho phép thay đổi hoặc tắt chính sách nhánh cho toàn bộ repository, tạo rủi ro bảo mật lớn và dễ quên bật lại sau sự cố."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Pull Request, Code Review và Branch Policies"
+    questions:
+      - index: 0
+        question: "Repository Azure Repos có thư mục security chứa chính sách xác thực. Trưởng nhóm muốn pull request sửa tệp trong thư mục này tự yêu cầu nhóm bảo mật review, nhưng PR chỉ sửa tài liệu ở nơi khác không cần họ tham gia. Branch policy nào đáp ứng đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt build validation với bộ lọc đường dẫn cho thư mục cần duyệt."
+            explanation: "Sai vì `Build validation` chỉ kích hoạt pipeline kiểm thử tự động theo path filter, không tự động gán nhóm bảo mật làm reviewer cho PR."
+          - id: B
+            answer: "Đặt automatically included reviewers với lọc đường dẫn thư mục cần duyệt."
+            explanation: "Đúng vì chính sách `Automatically included reviewers` (kèm path filter như `/security/*`) tự động thêm nhóm bảo mật làm reviewer bắt buộc (hoặc tùy chọn) chỉ khi PR có thay đổi chạm vào thư mục đó."
+          - id: C
+            answer: "Đặt check for linked work items với lọc đường dẫn thư mục cần duyệt."
+            explanation: "Sai vì `Check for linked work items` kiểm tra việc PR đã gắn thẻ công việc Azure Boards hay chưa, không có chức năng tự động chỉ định người review."
+          - id: D
+            answer: "Đặt limit merge types với bộ lọc đường dẫn cho thư mục cần duyệt."
+            explanation: "Sai vì `Limit merge types` chỉ quy định chiến lược merge (squash, rebase, merge commit) cho toàn nhánh đích, không liên quan đến việc phân công reviewer."
+        correctAnswerId: B
+      - index: 1
+        question: "Một pull request đã có hai phiếu phê duyệt, sau đó tác giả đẩy thêm commit sửa logic kiểm tra quyền truy cập. Nhóm muốn tránh việc phiếu duyệt cũ tự động được coi là chấp thuận cho mã mới. Cấu hình branch policy nào sát mục tiêu nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật đặt lại phiếu phê duyệt khi nhánh nguồn có thay đổi mới."
+            explanation: "Đúng vì tùy chọn `Reset code reviewer votes when there are new changes` trên branch policy hủy các phiếu approve trước đó ngay khi có commit mới đẩy lên nhánh nguồn PR, buộc reviewer phải đánh giá lại đoạn mã vừa sửa."
+          - id: B
+            answer: "Bật kiểm tra liên kết work item cho mỗi lần gửi yêu cầu review."
+            explanation: "Sai vì kiểm tra liên kết work item chỉ đảm bảo PR gắn thẻ công việc trên Boards, không vô hiệu hóa các phiếu duyệt cũ khi mã nguồn thay đổi."
+          - id: C
+            answer: "Chỉ cho phép squash merge để các commit không còn tồn tại riêng."
+            explanation: "Sai vì `Squash merge` chỉ thay đổi cách gộp lịch sử commit lúc hoàn tất PR, không đặt lại phiếu phê duyệt trước đó khi tác giả push thêm code."
+          - id: D
+            answer: "Chạy lại build validation khi sửa tệp nằm trong thư mục API."
+            explanation: "Sai vì `Build validation` chỉ chạy lại kiểm thử tự động từ pipeline chứ không yêu cầu con người rà soát lại các phiếu phê duyệt đã cấp trước đó."
+        correctAnswerId: A
+      - index: 2
+        question: "Một Azure Pipeline kiểm thử nhánh main hằng đêm đều thành công, nhưng pull request thay đổi mã thanh toán vẫn có thể được merge khi bộ kiểm thử trên nhánh PR thất bại. Nhóm muốn chặn hoàn tất PR nếu kết quả kiểm thử thay đổi chưa đạt. Nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy thêm build theo lịch trên nhánh main trước mỗi ngày phát hành."
+            explanation: "Sai vì chạy build định kỳ trên `main` chỉ phát hiện lỗi sau khi mã lỗi đã được merge vào `main`, không chặn được PR thất bại trước lúc merge."
+          - id: B
+            answer: "Gắn release tag khi nhánh main vượt qua toàn bộ kiểm thử đêm."
+            explanation: "Sai vì gắn tag sau khi test đêm đạt trên `main` không có tác dụng kiểm soát chất lượng trên từng PR."
+          - id: C
+            answer: "Chỉ thêm CI trigger cho mọi push lên nhánh đích của repository."
+            explanation: "Sai vì CI trigger sau push chỉ chạy pipeline sau khi code đã vào nhánh đích, hoàn toàn không tạo cổng chặn trên pull request."
+          - id: D
+            answer: "Đặt required build validation branch policy trên nhánh đích của PR."
+            explanation: "Đúng vì `Build validation` ở chế độ Required trên nhánh đích (như `main`) tự động chạy pipeline kiểm thử trên bản merge thử của PR và khóa nút Complete nếu pipeline thất bại."
+        correctAnswerId: D
+      - index: 3
+        question: "Một pull request trong Azure Repos đã đủ số reviewer chấp thuận và build thành công, nhưng vẫn còn luồng bình luận về lỗ hổng bảo mật chưa được đánh dấu đã xử lý. Nhóm muốn các thảo luận như vậy phải được giải quyết trước khi merge. Chính sách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật Check for comment resolution trong chính sách nhánh đích."
+            explanation: "Đúng vì chính sách `Check for comment resolution` (Required) chặn hoàn tất PR chừng nào vẫn còn bất kỳ luồng comment nào ở trạng thái Active/Pending chưa được chuyển sang Resolved hoặc Won't fix."
+          - id: B
+            answer: "Bật Check for linked work items trong chính sách nhánh đích."
+            explanation: "Sai vì chính sách này chỉ yêu cầu gắn work item từ Azure Boards, không kiểm tra trạng thái đóng các comment review."
+          - id: C
+            answer: "Bật Limit merge types trong các quy tắc của nhánh đích."
+            explanation: "Sai vì `Limit merge types` chỉ giới hạn kiểu merge khi hoàn tất PR chứ không kiểm tra thảo luận code review."
+          - id: D
+            answer: "Bật Build validation trong các quy tắc của nhánh đích."
+            explanation: "Sai vì `Build validation` kiểm tra trạng thái chạy pipeline build/test, không theo dõi các comment review chưa giải quyết."
+        correctAnswerId: A
+      - index: 4
+        question: "Nhánh tính năng chứa nhiều commit chỉnh lỗi nhỏ, nhưng đội phát triển muốn nhánh main chỉ nhận một commit tổng hợp cho mỗi pull request để lịch sử phát hành gọn hơn. Chiến lược hoàn tất PR nào tạo ra kết quả mong muốn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Merge commit, giữ từng commit từ nhánh nguồn trong lịch sử đích."
+            explanation: "Sai vì merge commit (no fast-forward) giữ nguyên toàn bộ chuỗi commit nhỏ từ nhánh tính năng trong đồ thị lịch sử của `main`."
+          - id: B
+            answer: "Rebase and fast-forward, áp từng commit lên đầu nhánh đích."
+            explanation: "Sai vì `Rebase and fast-forward` vẫn chép lại từng commit riêng lẻ từ nhánh tính năng lên đầu `main`, không gom thành một commit duy nhất."
+          - id: C
+            answer: "Squash merge, gom thay đổi nguồn thành một commit trên nhánh đích."
+            explanation: "Đúng vì `Squash merge` gộp toàn bộ thay đổi của nhánh tính năng thành đúng một commit mới trên nhánh `main`, giữ lịch sử phát hành gọn và dễ revert theo từng PR."
+          - id: D
+            answer: "Rebase with merge commit, thêm merge commit và giữ commit nguồn."
+            explanation: "Sai vì chiến lược này vừa giữ nguyên các commit riêng lẻ sau khi rebase vừa tạo thêm một merge commit trên nhánh đích."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Kết nối Azure Boards và truy vết công việc"
+    questions:
+      - index: 0
+        question: "Đội kiểm toán muốn mỗi pull request hoàn tất trên nhánh release của Azure Repos đều liên kết với ít nhất một yêu cầu đã ghi nhận trên Azure Boards. Trường hợp nào thiết lập kiểm soát trực tiếp cho yêu cầu đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt Check for comment resolution trên nhánh release cần bảo vệ."
+            explanation: "Sai vì `Check for comment resolution` kiểm tra các bình luận review trên PR đã được xử lý hay chưa, không kiểm tra liên kết Azure Boards."
+          - id: B
+            answer: "Đặt Build validation để kiểm thử mỗi pull request được gửi lên."
+            explanation: "Sai vì `Build validation` xác nhận pipeline biên dịch/kiểm thử thành công, không ép buộc gắn work item."
+          - id: C
+            answer: "Đặt Automatically included reviewers để bổ sung người phê duyệt."
+            explanation: "Sai vì chính sách này chỉ định người review mã nguồn chứ không kiểm tra quan hệ truy vết tới work item."
+          - id: D
+            answer: "Đặt Check for linked work items để yêu cầu gắn item từ Boards."
+            explanation: "Đúng vì bật `Check for linked work items` (ở mức Required) trên nhánh `release` buộc mọi PR phải có ít nhất một work item Azure Boards được liên kết trước khi cho phép merge."
+        correctAnswerId: D
+      - index: 1
+        question: "Một kỹ sư muốn thông điệp commit trong Azure Repos tự tạo liên kết tới work item có ID 482 trên Azure Boards, thay vì phải mở giao diện web liên kết thủ công. Cách ghi tham chiếu nào được Azure DevOps hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng mã #482 trong thông điệp commit trước khi đẩy lên Repos."
+            explanation: "Sai vì trong Azure Repos, chỉ dùng `#482` thường tham chiếu tới Pull Request nội bộ hoặc không kích hoạt liên kết chéo chuẩn sang Azure Boards (kể cả khi tích hợp GitHub vẫn cần tiền tố `AB#`)."
+          - id: B
+            answer: "Dùng mã AB#482 trong thông điệp commit trước khi đẩy lên Repos."
+            explanation: "Đúng vì Azure DevOps hỗ trợ cú pháp `AB#<ID>` (như `AB#482`, hoặc `Fixes AB#482`) trong commit message và mô tả PR để tự động gắn liên kết tới work item tương ứng trên Azure Boards."
+          - id: C
+            answer: "Dùng mã WI-482 trong thông điệp commit trước khi đẩy lên Repos."
+            explanation: "Sai vì `WI-482` không phải tiền tố cú pháp được Azure Boards nhận diện tự động từ commit message."
+          - id: D
+            answer: "Dùng mã ADO:482 trong thông điệp commit trước khi đẩy lên Repos."
+            explanation: "Sai vì `ADO:482` không phải cú pháp chuẩn để tự động liên kết work item trong Azure DevOps."
+        correctAnswerId: B
+      - index: 2
+        question: "Một work item trên Azure Boards có Iteration Path thuộc sprint mà team A đã cấu hình, nhưng không hiện trên sprint backlog của team A trong khi team B vẫn xem được. Hai team gần đây chia lại phạm vi quản lý module. Nên kiểm tra cấu hình nào đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu Area Path của item với phạm vi area team A đang theo dõi."
+            explanation: "Đúng vì một work item chỉ hiển thị trên sprint backlog của team khi thỏa mãn đồng thời cả Iteration Path lẫn Area Path thuộc cấu hình Areas của team đó; khi chia lại module, Area Path rất dễ bị gán sang nhánh của team B."
+          - id: B
+            answer: "Đối chiếu trạng thái item với category các cột trên Kanban board."
+            explanation: "Sai vì trạng thái cột Kanban không làm work item biến mất hoàn toàn khỏi sprint backlog của team nếu cùng Area Path và Iteration Path hợp lệ (trừ các trạng thái không thuộc backlog category, nhưng khi đó team B cũng khó thấy bình thường)."
+          - id: C
+            answer: "Đối chiếu mức ưu tiên item với giới hạn WIP của sprint board."
+            explanation: "Sai vì giới hạn WIP chỉ tô cảnh báo trực quan khi vượt ngưỡng trên board, không ẩn work item khỏi sprint backlog."
+          - id: D
+            answer: "Đối chiếu người được giao item với danh sách tham dự sprint planning."
+            explanation: "Sai vì Azure Boards lọc backlog theo phạm vi Area Path và Iteration Path của team chứ không ẩn item dựa trên danh sách thành viên."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Azure Pipelines, Artifacts và kiểm soát phát hành"
+    questions:
+      - index: 0
+        question: "Một pipeline YAML chạy build và unit test thành công, nhưng stage deploy bị từ chối sử dụng service connection đã được tạo sẵn vì resource này chỉ cho phép một số pipeline được chỉ định. Cách cấp quyền nào giải quyết vấn đề đúng phạm vi nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi chủ sở hữu service connection sang tài khoản quản trị toàn project."
+            explanation: "Sai vì đổi người sở hữu không tự cấp quyền cho pipeline YAML sử dụng protected resource khi tính năng giới hạn truy cập theo từng pipeline đang bật."
+          - id: B
+            answer: "Mở quyền đọc secret cho tất cả pipeline trong Azure DevOps organization."
+            explanation: "Sai vì mở quyền toàn organization vi phạm nguyên tắc đặc quyền tối thiểu, khiến các pipeline không liên quan cũng có thể triển khai bằng service connection đó."
+          - id: C
+            answer: "Chia sẻ service connection cho mọi project đang tồn tại trong organization."
+            explanation: "Sai vì chia sẻ sang tất cả project làm phình phạm vi truy cập một cách thừa thãi và tăng rủi ro bảo mật chéo project."
+          - id: D
+            answer: "Ủy quyền pipeline cụ thể sử dụng đúng service connection cần thiết."
+            explanation: "Đúng vì trong phần Security (Pipeline permissions) của service connection, cấp quyền cho đúng pipeline deploy cụ thể vừa khắc phục lỗi truy cập vừa giữ chặt nguyên tắc đặc quyền tối thiểu."
+        correctAnswerId: D
+      - index: 1
+        question: "Một Azure Pipeline sử dụng System.AccessToken để đọc repository riêng tư trong project Azure DevOps khác, nhưng job nhận lỗi truy cập dù người kích hoạt pipeline có thể clone repository đó bằng tài khoản cá nhân. Nhóm nên kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mở phạm vi token tới organization nhưng không xét quyền repository."
+            explanation: "Sai vì ngay cả khi `System.AccessToken` có phạm vi toàn organization, build service identity vẫn không đọc được repository riêng tư ở project khác nếu chưa được cấp quyền `Read` trên repository đó."
+          - id: B
+            answer: "Bật persistCredentials cho checkout mà không xét quyền repository."
+            explanation: "Sai vì `persistCredentials` chỉ lưu token hiện có vào cấu hình Git cục bộ trong agent để dùng ở các bước sau, không tự nâng quyền cho token."
+          - id: C
+            answer: "Kiểm tra phạm vi job token và quyền Read của build identity ở repo."
+            explanation: "Đúng vì `System.AccessToken` chạy dưới danh tính build service (`Project Build Service` hoặc `Project Collection Build Service`), không dùng quyền cá nhân của người bấm chạy; cần kiểm tra cài đặt `Limit job authorization scope` của project/pipeline và cấp quyền `Read` cho build identity tại repository đích."
+          - id: D
+            answer: "Cấp quyền cho người chạy job mà bỏ qua danh tính của pipeline."
+            explanation: "Sai vì người kích hoạt đã clone được bằng tài khoản cá nhân nhưng job pipeline lại xác thực bằng `System.AccessToken` của build identity."
+        correctAnswerId: C
+      - index: 2
+        question: "Một đội lưu package trong Azure Artifacts feed chung. Gói từ pipeline thử nghiệm chưa được chấp thuận không nên nằm trong danh sách phiên bản được nhóm production sử dụng, nhưng họ không muốn sao chép package sang feed khác khi phê duyệt. Cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng retention policy để chỉ giữ package thử nghiệm trong thời gian ngắn."
+            explanation: "Sai vì retention policy chỉ tự động xóa các phiên bản cũ để tiết kiệm dung lượng, không tách riêng được danh sách gói thử nghiệm khỏi gói đã duyệt cho production."
+          - id: B
+            answer: "Dùng feed views để phân loại gói đã duyệt và gói còn thử nghiệm."
+            explanation: "Đúng vì Azure Artifacts feed views (như `@Local`, `@Prerelease`, `@Release`) cho phép giữ mọi gói trong một feed duy nhất nhưng lọc theo view; nhóm production chỉ kết nối tới view `@Release` và gói chỉ xuất hiện ở đó sau khi được promote."
+          - id: C
+            answer: "Dùng branch policy để giới hạn ai có thể tải package trong feed."
+            explanation: "Sai vì branch policy là quy tắc bảo vệ nhánh Git trong Azure Repos, không quản lý quyền hay trạng thái phát hành package trong Azure Artifacts feed."
+          - id: D
+            answer: "Dùng pipeline variable để đổi nội dung package khi chuẩn bị phát hành."
+            explanation: "Sai vì chỉnh sửa lại nội dung package phá vỡ tính bất biến của artifact đã kiểm thử và không phải cơ chế lọc phiên bản trên feed."
+        correctAnswerId: B
+      - index: 3
+        question: "Một nhóm triển khai qua Azure Pipelines muốn bảo đảm bản production là đúng tệp nhị phân đã vượt qua integration test ở staging. Pipeline hiện build lại ứng dụng ở từng môi trường dù dùng chung commit. Cách tổ chức artifact nào đáp ứng mục tiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Build lại gói tại staging và production từ cùng commit đã ghim."
+            explanation: "Sai vì biên dịch lại từ cùng commit trên agent mới vẫn có thể tạo ra binary khác do phụ thuộc bên ngoài, thời gian build hoặc cache thay đổi."
+          - id: B
+            answer: "Tạo gói riêng từ release tag ngay trước mỗi lần triển khai đích."
+            explanation: "Sai vì đóng gói lại ở mỗi bước triển khai khiến bản chạy ở production không phải là chính artifact đã vượt qua kiểm thử ở staging."
+          - id: C
+            answer: "Quảng bá cùng một artifact đã kiểm thử qua các stage phát hành."
+            explanation: "Đúng vì nguyên tắc build once, deploy many (xuất pipeline artifact hoặc image digest bất biến một lần ở stage Build rồi tải lại chính artifact đó ở staging và production) đảm bảo production chạy đúng các byte đã kiểm chứng."
+          - id: D
+            answer: "Đổi tên phiên bản gói theo tên môi trường tại lúc triển khai."
+            explanation: "Sai vì nhúng tên môi trường vào gói hoặc đổi tên gói buộc phải sửa/đóng gói lại cho từng môi trường, đi ngược lại tính bất biến của artifact."
+        correctAnswerId: C
+      - index: 4
+        question: "Một stage production trong Azure Pipelines phải chờ quản lý vận hành phê duyệt trước khi sử dụng Environment, kể cả nếu tác giả pull request sửa nội dung pipeline YAML. Cơ chế nào đặt cổng phê duyệt ngoài chính mã pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt approvals and checks ngay trên Environment của production."
+            explanation: "Đúng vì `Approvals and checks` được cấu hình độc lập trên tài nguyên `Environment` trong Azure DevOps server; dù tác giả PR sửa file YAML thì stage vẫn bị hệ thống chặn lại cho tới khi người phê duyệt hợp lệ chấp thuận."
+          - id: B
+            answer: "Thêm bước nhập xác nhận trong YAML do tác giả PR tự chỉnh sửa."
+            explanation: "Sai vì nếu cổng kiểm soát nằm bên trong file YAML, người có quyền sửa file YAML trong PR có thể xóa hoặc vô hiệu hóa bước xác nhận đó."
+          - id: C
+            answer: "Đặt reviewer tối thiểu cho tất cả nhánh feature trong Repos."
+            explanation: "Sai vì branch policy chỉ bảo vệ nhánh đích (như `main`/`release`) chứ không áp trên các nhánh feature, và không kiểm soát trực tiếp thời điểm deploy vào Environment."
+          - id: D
+            answer: "Bật automatic reviewers cho các tệp pipeline trong Azure Repos."
+            explanation: "Sai vì automatic reviewers chỉ yêu cầu duyệt thay đổi file lúc merge PR vào nhánh được bảo vệ, không tạo cổng phê duyệt runtime trước khi stage deploy chạm vào Environment production."
+        correctAnswerId: A

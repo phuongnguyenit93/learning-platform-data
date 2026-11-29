@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Xác thực và Phân quyền mức Endpoint, Object, Property"
+    questions:
+      - index: 0
+        question: "Xác thực (authentication) trong API chủ yếu trả lời câu hỏi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định caller có được đọc hay sửa một tài nguyên cụ thể."
+            explanation: "Sai. Quyết định caller được phép thao tác gì trên tài nguyên thuộc về bước phân quyền (authorization), diễn ra sau khi đã biết danh tính."
+          - id: B
+            answer: "Kiểm tra dữ liệu request có đúng schema và kiểu hay không."
+            explanation: "Sai. Kiểm tra cấu trúc và kiểu dữ liệu đầu vào là input/schema validation, không phải xác thực danh tính."
+          - id: C
+            answer: "Giới hạn số request mà một địa chỉ IP được gửi."
+            explanation: "Sai. Giới hạn tần suất gửi request là rate limiting để chống lạm dụng tài nguyên."
+          - id: D
+            answer: "Xác minh danh tính của caller hoặc client gửi request."
+            explanation: "Đúng. Authentication xác minh chủ thể gửi yêu cầu là ai (thông qua JWT, OAuth2 token, API key, mTLS...) trước khi chuyển sang bước kiểm tra quyền."
+        correctAnswerId: D
+      - index: 1
+        question: "Phân quyền (authorization) trong API chủ yếu quyết định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định caller được làm gì trên tài nguyên."
+            explanation: "Đúng. Authorization đánh giá dựa trên danh tính đã xác thực, vai trò/scope, quyền sở hữu đối tượng và ngữ cảnh để quyết định caller có được thực hiện hành động (đọc, sửa, xóa...) trên tài nguyên hay không."
+          - id: B
+            answer: "Xác minh mật khẩu hoặc chữ ký token của caller."
+            explanation: "Sai. Kiểm tra mật khẩu hoặc chữ ký token thuộc về bước xác thực (authentication) để khẳng định danh tính."
+          - id: C
+            answer: "Mã hóa payload để bảo vệ dữ liệu khi truyền qua mạng."
+            explanation: "Sai. Mã hóa đường truyền là nhiệm vụ của TLS/HTTPS (hoặc JWE), không phải phân quyền."
+          - id: D
+            answer: "Xác định phiên bản schema mà client đang sử dụng."
+            explanation: "Sai. Định tuyến phiên bản schema thuộc về API versioning/content negotiation, không liên quan đến phân quyền."
+        correctAnswerId: A
+      - index: 2
+        question: "Người dùng đã đăng nhập thành công; kiểm tra nào vẫn cần trước khi trả dữ liệu đơn hàng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra access token còn hạn rồi trả order theo ID."
+            explanation: "Sai. Nếu chỉ kiểm tra token hợp lệ mà không đối chiếu quyền sở hữu/tenant trên `order_id`, người dùng có thể đọc trộm đơn hàng của người khác (lỗ hổng BOLA)."
+          - id: B
+            answer: "Kiểm tra quyền đọc order thuộc phạm vi của caller."
+            explanation: "Đúng. Ngoài xác thực đăng nhập, server phải kiểm tra object-level authorization (phòng BOLA): đơn hàng được yêu cầu có thuộc về user/tenant của caller hoặc vai trò được phép xem hay không."
+          - id: C
+            answer: "Kiểm tra request đến từ origin đã được CORS cho phép."
+            explanation: "Sai. CORS chỉ kiểm soát quyền đọc từ trình duyệt web, không bảo vệ API khỏi client trực tiếp (`curl`, script) và không thay thế phân quyền dữ liệu."
+          - id: D
+            answer: "Chỉ xác minh order ID tồn tại trong cơ sở dữ liệu."
+            explanation: "Sai. Sự tồn tại của order ID trong DB không chứng minh caller hiện tại được phép truy cập đơn hàng đó."
+        correctAnswerId: B
+      - index: 3
+        question: "Lỗ hổng BOLA thường xuất hiện trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Caller gọi endpoint quản trị mà không có quyền chức năng."
+            explanation: "Sai. Gọi chức năng/endpoint quản trị khi thiếu quyền vai trò là lỗ hổng BFLA (Broken Function Level Authorization), không phải BOLA."
+          - id: B
+            answer: "Caller gửi payload có field không tồn tại trong schema."
+            explanation: "Sai. Gửi thêm field không hợp lệ liên quan tới thiếu schema validation hoặc mass assignment (BOPLA)."
+          - id: C
+            answer: "Caller gửi quá nhiều request trong một khoảng thời gian."
+            explanation: "Sai. Gửi ồ ạt vượt ngưỡng thuộc nhóm Unrestricted Resource Consumption (thiếu rate limit)."
+          - id: D
+            answer: "Truy cập object ngoài phạm vi bằng cách sửa ID."
+            explanation: "Đúng. Broken Object Level Authorization (BOLA / IDOR) xảy ra khi API tin vào ID đối tượng do client truyền lên (path/query/body) mà không kiểm tra caller có quyền trên đối tượng đó."
+        correctAnswerId: D
+      - index: 4
+        question: "BFLA mô tả kiểu lỗi phân quyền nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Người dùng đọc được object của tenant khác bằng cách đổi ID."
+            explanation: "Sai. Đổi ID để truy cập trái phép đối tượng thuộc về BOLA (Broken Object Level Authorization)."
+          - id: B
+            answer: "Truy cập chức năng đặc quyền mà caller không được cấp."
+            explanation: "Đúng. Broken Function Level Authorization (BFLA) xảy ra khi người dùng quyền thấp gọi được endpoint hoặc HTTP method quản trị/đặc quyền (ví dụ `DELETE /api/users/{id}`, `/admin/export`) do thiếu kiểm tra role/permission ở mức hàm/endpoint."
+          - id: C
+            answer: "Client gửi field nhạy cảm để ghi đè thuộc tính nội bộ."
+            explanation: "Sai. Tự ý ghi đè thuộc tính nhạy cảm của model là lỗi Mass Assignment / Broken Object Property Level Authorization (BOPLA)."
+          - id: D
+            answer: "Server tải URL do client cung cấp và truy cập mạng nội bộ."
+            explanation: "Sai. Lỗi ép server gửi yêu cầu tới mạng nội bộ qua URL đầu vào là SSRF."
+        correctAnswerId: B
+      - index: 5
+        question: "Kiểm soát quyền ở mức property giúp ngăn rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn người chưa đăng nhập gửi request tới API."
+            explanation: "Sai. Chặn người chưa đăng nhập là nhiệm vụ của bước authentication ở gateway/middleware."
+          - id: B
+            answer: "Ngăn client gửi nhiều request trong cùng một giây."
+            explanation: "Sai. Chặn gửi quá nhiều request theo thời gian là chức năng của rate limiting."
+          - id: C
+            answer: "Ngăn trình duyệt gửi request từ origin khác."
+            explanation: "Sai. Kiểm soát truy cập cross-origin trên trình duyệt là nhiệm vụ của CORS."
+          - id: D
+            answer: "Ngăn đọc hoặc sửa property ngoài quyền được cấp."
+            explanation: "Đúng. Property-level authorization (phòng chống BOPLA - Excessive Data Exposure và Mass Assignment) đảm bảo response chỉ trả về các trường caller được phép xem và request update chỉ bind được các trường caller được phép sửa."
+        correctAnswerId: D
+      - index: 6
+        question: "API đa tenant nên giới hạn truy vấn tài nguyên theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy object theo ID trước rồi chỉ kiểm tra tenant ở giao diện."
+            explanation: "Sai. Kiểm tra tenant ở giao diện (frontend) dễ dàng bị bỏ qua bằng cách gọi API trực tiếp, làm lộ dữ liệu giữa các tenant."
+          - id: B
+            answer: "Đưa tenant và quyền vào điều kiện truy vấn phía server."
+            explanation: "Đúng. Trích xuất `tenant_id` và `principal` từ token đã xác thực ở phía server rồi ràng buộc trực tiếp vào mệnh đề truy vấn DB (như `WHERE id = :id AND tenant_id = :tenant_id`), ngăn rò rỉ dữ liệu chéo tenant."
+          - id: C
+            answer: "Tin tenant ID do client gửi mà không đối chiếu danh tính."
+            explanation: "Sai. Tin tưởng header/parameter `tenant_id` do client tự gửi mà không kiểm chứng với token cho phép kẻ tấn công sửa giá trị để truy cập dữ liệu tenant khác."
+          - id: D
+            answer: "Dùng chung một cache key cho mọi tenant để giảm truy vấn."
+            explanation: "Sai. Dùng chung cache key giữa các tenant làm dữ liệu của tenant A bị trả nhầm cho tenant B (cross-tenant cache leak)."
+        correctAnswerId: B
+      - index: 7
+        question: "Chính sách phân quyền mặc định an toàn nên hoạt động ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép mặc định rồi chặn riêng các endpoint nhạy cảm."
+            explanation: "Sai. Mô hình allow-by-default (denylist) rất dễ bỏ sót khi nhà phát triển thêm endpoint mới mà quên gắn rule chặn."
+          - id: B
+            answer: "Từ chối mặc định, chỉ cho phép theo rule rõ ràng."
+            explanation: "Đúng. Nguyên tắc Fail-safe defaults / Deny-by-default yêu cầu mọi endpoint và hành động mặc định bị từ chối (401/403), chỉ mở khi có chính sách phân quyền khai báo tường minh."
+          - id: C
+            answer: "Chỉ yêu cầu đăng nhập cho thao tác ghi dữ liệu."
+            explanation: "Sai. Nhiều endpoint đọc (`GET`) chứa dữ liệu cá nhân/nhạy cảm hoặc dữ liệu doanh nghiệp vẫn bắt buộc phải xác thực và phân quyền chặt chẽ."
+          - id: D
+            answer: "Dùng CORS allowlist làm chính sách phân quyền mặc định."
+            explanation: "Sai. CORS chỉ áp dụng cho trình duyệt web và không phải cơ chế xác thực hay phân quyền phía server."
+        correctAnswerId: B
+      - index: 8
+        question: "Vì sao API phải kiểm tra quyền ở phía server trên từng request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trình duyệt luôn thực thi chính xác mọi rule phân quyền của UI."
+            explanation: "Sai. Mã giao diện chạy trên thiết bị người dùng hoàn toàn có thể bị kiểm tra, sửa đổi hoặc bỏ qua bằng DevTools hay proxy."
+          - id: B
+            answer: "TLS tự kiểm tra quyền trên từng object trước khi gửi response."
+            explanation: "Sai. TLS chỉ mã hóa đường truyền và xác thực chứng chỉ ở tầng vận chuyển, hoàn toàn không biết ngữ nghĩa object hay quyền nghiệp vụ."
+          - id: C
+            answer: "API gateway tự suy ra quyền dữ liệu từ HTTP method."
+            explanation: "Sai. Gateway không tự hiểu quan hệ sở hữu dữ liệu trong database (như user A có sở hữu order #123 hay không) nếu không có logic kiểm tra ở tầng dịch vụ/chính sách."
+          - id: D
+            answer: "Client có thể sửa request trước khi gửi lên server."
+            explanation: "Đúng. Mọi dữ liệu từ client (URL, ID, header, JSON body, JWT chưa verify) đều không đáng tin vì kẻ tấn công có thể dùng `curl` hoặc proxy chỉnh sửa tự do, nên server phải tự kiểm tra quyền trên từng request."
+        correctAnswerId: D
+      - index: 9
+        question: "Khi nhận JWT access token, API cần xác minh những gì trước khi tin claims?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên người dùng, HTTP method, CORS origin và request body."
+            explanation: "Sai. Đây là thông tin của request HTTP, không xác minh được tính toàn vẹn, nguồn phát hành và hiệu lực của JWT."
+          - id: B
+            answer: "Chỉ `exp` và `sub`, vì chữ ký được kiểm tra bởi client."
+            explanation: "Sai. Client không thể tự xác minh thay server; bỏ qua kiểm tra chữ ký cho phép kẻ tấn công tự tạo hoặc sửa claim `sub`/`role` bất kỳ trong JWT."
+          - id: C
+            answer: "Xác minh signature, algorithm, issuer, audience và thời hạn."
+            explanation: "Đúng. Resource server phải kiểm tra chữ ký số bằng public key/JWKS tin cậy, ép chặt `alg` hợp lệ (chống `alg: none` hoặc algorithm confusion), kiểm tra `iss` (issuer), `aud` (đúng API đích) và `exp`/`nbf` trước khi sử dụng claims."
+          - id: D
+            answer: "Chỉ issuer và thời điểm phát hành, vì HTTPS bảo vệ claims."
+            explanation: "Sai. HTTPS chỉ chống nghe lén/sửa đổi trên đường truyền từ client tới server, không ngăn chính client tự giả mạo một chuỗi JWT có `iss` giả nếu server không xác minh chữ ký."
+        correctAnswerId: C
+      - index: 10
+        question: "Khi quản lý API key, biện pháp nào giúp giảm rủi ro lộ và bị lạm dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi API key vào URL để log gateway có thể truy vết dễ dàng."
+            explanation: "Sai. Đưa API key vào query string URL khiến key bị lưu trần trong access log, lịch sử trình duyệt và header `Referer`."
+          - id: B
+            answer: "Lưu secret an toàn, giới hạn scope, hỗ trợ rotation và thu hồi."
+            explanation: "Đúng. Chỉ lưu bản hash an toàn của API key ở server (truyền qua header), gắn tập quyền tối thiểu (least-privilege scope/expiration), cho phép xoay vòng key không gián đoạn và thu hồi ngay lập tức khi nghi lộ."
+          - id: C
+            answer: "Dùng chung một key không hết hạn cho mọi ứng dụng tích hợp."
+            explanation: "Sai. Dùng chung một key vĩnh viễn khiến không thể thu hồi riêng từng client khi một ứng dụng bị rò rỉ và không cô lập được phạm vi thiệt hại."
+          - id: D
+            answer: "Chỉ giới hạn API key theo CORS origin của trình duyệt."
+            explanation: "Sai. Với script hoặc server-side client gọi trực tiếp API, cơ chế CORS không có tác dụng (và không nên nhúng API key bí mật vào mã nguồn frontend trình duyệt)."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Validation đầu vào, Mass Assignment và Chống Injection"
+    questions:
+      - index: 0
+        question: "Schema validation cho request body nên xử lý field không được khai báo thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động bind mọi field để tương thích client tương lai."
+            explanation: "Sai. Tự động bind mọi field lạ vào entity nội bộ tạo lỗ hổng Mass Assignment (ví dụ client tự gửi thêm `role` hoặc `balance`)."
+          - id: B
+            answer: "Chuyển field không biết thành thuộc tính mở rộng của model."
+            explanation: "Sai. Lưu trữ tự do các field không xác định làm ô nhiễm dữ liệu model và dễ vượt qua các quy tắc nghiệp vụ."
+          - id: C
+            answer: "Từ chối hoặc bỏ qua field ngoài contract đã định nghĩa."
+            explanation: "Đúng. Sử dụng DTO/schema tường minh (ví dụ JSON Schema `additionalProperties: false`) để từ chối bằng lỗi 400 hoặc loại bỏ hoàn toàn các trường không nằm trong API contract trước khi xử lý."
+          - id: D
+            answer: "Chỉ kiểm tra JSON parse được rồi tin mọi giá trị còn lại."
+            explanation: "Sai. JSON hợp lệ về mặt cú pháp vẫn có thể chứa kiểu dữ liệu sai, giá trị âm bất hợp lý hoặc trường đặc quyền ngoài ý muốn."
+        correctAnswerId: C
+      - index: 1
+        question: "Validation ngữ nghĩa khác validation cú pháp ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cú pháp kiểm tra quyền; ngữ nghĩa xác minh chữ ký token."
+            explanation: "Sai. Kiểm tra quyền và chữ ký token là nhiệm vụ của authentication/authorization, không phải phân biệt cú pháp và ngữ nghĩa của input validation."
+          - id: B
+            answer: "Cú pháp giới hạn tốc độ; ngữ nghĩa mã hóa dữ liệu request."
+            explanation: "Sai. Đây là rate limiting và mã hóa dữ liệu, hoàn toàn khác với hai lớp kiểm tra hợp lệ dữ liệu đầu vào."
+          - id: C
+            answer: "Cú pháp xác minh TLS; ngữ nghĩa chọn phiên bản API."
+            explanation: "Sai. TLS và API versioning không phải là validation dữ liệu request."
+          - id: D
+            answer: "Cú pháp kiểm tra format; ngữ nghĩa kiểm tra quy tắc nghiệp vụ."
+            explanation: "Đúng. Syntactic validation kiểm tra kiểu dữ liệu, độ dài, regex định dạng (như ngày hợp lệ ISO-8601, số nguyên dương), còn semantic validation kiểm tra tính hợp lý theo logic nghiệp vụ (như ngày trả phòng sau ngày nhận phòng, số tiền chuyển không vượt số dư)."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao cần chuẩn hóa dữ liệu trước khi áp dụng rule validation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp response JSON ngắn hơn khi serialize dữ liệu."
+            explanation: "Sai. Chuẩn hóa (canonicalization/normalization) đầu vào nhằm đảm bảo tính nhất quán khi kiểm tra an ninh, không nhằm rút gọn response JSON."
+          - id: B
+            answer: "Giúp API không cần kiểm tra quyền trên từng object."
+            explanation: "Sai. Chuẩn hóa chuỗi/đường dẫn không thay thế được bước kiểm tra phân quyền truy cập đối tượng."
+          - id: C
+            answer: "Giúp client và server tự đồng bộ clock khi xác thực token."
+            explanation: "Sai. Đồng bộ thời gian hệ thống dựa vào NTP, không liên quan đến chuẩn hóa dữ liệu đầu vào."
+          - id: D
+            answer: "Chuẩn hóa trước để cùng dữ liệu có cùng cách kiểm tra."
+            explanation: "Đúng. Kẻ tấn công có thể dùng double URL encoding, path traversal (`..`), hoặc ký tự Unicode tương đương để qua mặt rule lọc nếu kiểm tra trước khi chuẩn hóa; luôn giải mã/chuẩn hóa về dạng chuẩn (canonical form) một lần rồi mới chạy validation."
+        correctAnswerId: D
+      - index: 3
+        question: "Mass assignment thường xảy ra khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client ghi đè thuộc tính model không được phép."
+            explanation: "Đúng. Mass assignment xảy ra khi framework tự động ánh xạ trực tiếp JSON/form request vào đối tượng domain/ORM mà không tách DTO hay allowlist trường, cho phép client sửa các thuộc tính nội bộ như `role`, `isAdmin`, `status` hoặc `tenantId`."
+          - id: B
+            answer: "Client gửi object ID của tài nguyên thuộc user khác."
+            explanation: "Sai. Truy cập đối tượng của người khác bằng cách đổi ID là lỗ hổng BOLA, không phải mass assignment."
+          - id: C
+            answer: "Server nhận URL và truy cập địa chỉ IP nội bộ."
+            explanation: "Sai. Ép server gọi tới IP nội bộ thông qua URL đầu vào là lỗ hổng SSRF."
+          - id: D
+            answer: "Caller gửi request lặp lại với cùng idempotency key."
+            explanation: "Sai. Gửi lại request cùng idempotency key là cơ chế retry hợp lệ để chống xử lý trùng lặp."
+        correctAnswerId: A
+      - index: 4
+        question: "Cách nào giúp giảm nguy cơ SQL injection khi API hỗ trợ lọc dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng parameterized query và allowlist cho sort field."
+            explanation: "Đúng. Parameterized query (PreparedStatement) tách biệt hoàn toàn dữ liệu tham số khỏi cấu trúc câu lệnh SQL cho giá trị lọc, còn các phần định danh như tên cột/chiều sắp xếp (`ORDER BY`) không bind tham số được nên bắt buộc phải kiểm tra qua allowlist cố định."
+          - id: B
+            answer: "Nối trực tiếp filter string vào SQL sau khi loại dấu nháy."
+            explanation: "Sai. Chỉ lọc dấu nháy đơn rất dễ bị qua mặt (ví dụ tham số số không cần dấu nháy hoặc qua encoding/comment SQL), vẫn gây SQL injection."
+          - id: C
+            answer: "Chỉ mã hóa response JSON trước khi gửi về trình duyệt."
+            explanation: "Sai. Encode dữ liệu đầu ra giúp chống XSS trên trình duyệt chứ không ngăn SQL injection khi truy vấn DB trước đó."
+          - id: D
+            answer: "Ẩn query error khỏi client nhưng vẫn ghép SQL từ input."
+            explanation: "Sai. Ẩn thông báo lỗi chỉ ngăn error-based SQLi lộ thông tin trực tiếp; kẻ tấn công vẫn khai thác được qua blind/time-based SQL injection."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Phòng chống SSRF và Kiểm soát Egress"
+    questions:
+      - index: 0
+        question: "API cho phép người dùng cung cấp URL để server tải nội dung; cách phòng SSRF nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra URL có tiền tố HTTPS rồi tải bằng HTTP client mặc định."
+            explanation: "Sai. Kẻ tấn công vẫn có thể trỏ tên miền HTTPS hợp lệ về IP nội bộ qua DNS hoặc dùng HTTP redirect từ URL HTTPS ra ngoài sang endpoint nội bộ không mã hóa."
+          - id: B
+            answer: "Chỉ chặn chuỗi localhost trước khi resolve hostname."
+            explanation: "Sai. Tin vào chuỗi hostname có thể bị bypass dễ dàng bằng `127.0.0.1`, địa chỉ IPv6 `::1`, dạng số nguyên/hex, hoặc tên miền ngoài trỏ DNS về mạng private."
+          - id: C
+            answer: "Allowlist đích và kiểm tra IP resolve trước khi fetch."
+            explanation: "Đúng. Giới hạn host/scheme theo allowlist và xác minh mọi IP sau phân giải DNS không thuộc loopback, link-local hay dải private giúp chặn server kết nối vào tài nguyên nội bộ."
+          - id: D
+            answer: "Tin hostname do client gửi nếu DNS trả về ít nhất một IP."
+            explanation: "Sai. DNS hoàn toàn có thể phân giải hostname công khai về `169.254.169.254` hoặc dải `10.0.0.0/8`, nên chỉ kiểm tra có IP trả về là không ngăn được SSRF."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao cần kiểm tra lại địa chỉ đích sau redirect hoặc DNS resolution?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DNS chỉ trả lời tên miền nên không ảnh hưởng địa chỉ IP đích."
+            explanation: "Sai. DNS chính là cơ chế ánh xạ tên miền thành địa chỉ IP đích mà HTTP client sẽ mở socket tới, nên bản ghi A/AAAA quyết định trực tiếp nơi server kết nối."
+          - id: B
+            answer: "Redirect luôn giữ nguyên host và scheme ban đầu."
+            explanation: "Sai. Mã phản hồi `301`/`302`/`307`/`308` có header `Location` cho phép chuyển hướng sang host, port hoặc thậm chí scheme khác hoàn toàn URL ban đầu."
+          - id: C
+            answer: "Kiểm tra TLS certificate làm mọi redirect trở nên an toàn."
+            explanation: "Sai. Xác thực TLS chỉ kiểm tra chứng chỉ tại hop tương ứng và không ngăn server mở kết nối tới IP nội bộ khi redirect trỏ sang HTTP hoặc dịch vụ có cert hợp lệ."
+          - id: D
+            answer: "DNS hoặc redirect có thể đổi đích sang mạng nội bộ."
+            explanation: "Đúng. Kẻ tấn công có thể dùng DNS rebinding hoặc chuỗi HTTP redirect từ một URL công khai hợp lệ để lái kết nối của server vào loopback, VPC nội bộ hay metadata service."
+        correctAnswerId: D
+      - index: 2
+        question: "Kiểm soát egress network hỗ trợ phòng SSRF như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cho server kết nối tới đích cần thiết và chặn mạng nhạy cảm."
+            explanation: "Đúng. Chính sách egress theo nguyên tắc tối thiểu tại tầng mạng/proxy đóng vai trò lớp phòng thủ chiều sâu, chặn socket ra các dải nội bộ dù logic ứng dụng có sơ hở."
+          - id: B
+            answer: "Mở outbound tới mọi subnet để ứng dụng không bị lỗi tích hợp."
+            explanation: "Sai. Mở outbound tùy tiện cho phép lỗ hổng SSRF tiếp cận trực tiếp database, control plane nội bộ và các dịch vụ không public ra Internet."
+          - id: C
+            answer: "Chỉ lọc inbound traffic vì SSRF không tạo kết nối outbound."
+            explanation: "Sai. Bản chất của SSRF là lợi dụng chính ứng dụng server làm proxy phát sinh kết nối outbound tới tài nguyên nội bộ hoặc bên thứ ba."
+          - id: D
+            answer: "Cho phép outbound tùy ý nếu API yêu cầu xác thực JWT."
+            explanation: "Sai. Người dùng đã xác thực hợp lệ bằng JWT vẫn có thể là tác nhân độc hại gửi URL nội bộ vào tham số fetch nếu egress không bị giới hạn."
+        correctAnswerId: A
+      - index: 3
+        question: "Endpoint fetch URL cần xử lý truy cập cloud metadata ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép metadata endpoint vì chỉ workload nội bộ truy cập được."
+            explanation: "Sai. Chính vì server ứng dụng là workload chạy trên cloud VM/container nên khi bị ép fetch `169.254.169.254`, nó có thể lấy và làm lộ IAM credentials của instance."
+          - id: B
+            answer: "Chỉ xóa metadata URL khỏi response sau khi fetch hoàn tất."
+            explanation: "Sai. Lọc chuỗi trong response không ngăn request thực tế đã chạm tới metadata service, và kẻ tấn công vẫn có thể suy đoán dữ liệu qua timing hoặc side-channel."
+          - id: C
+            answer: "Dùng CORS để ngăn server gửi request tới metadata service."
+            explanation: "Sai. CORS là chính sách do trình duyệt thực thi giữa JavaScript và server; HTTP client chạy trên backend hoàn toàn không đọc hay tuân theo header CORS."
+          - id: D
+            answer: "Chặn metadata endpoint và hạn chế egress tới vùng này."
+            explanation: "Đúng. Phải chặn tường minh dải link-local `169.254.0.0/16` và các metadata IP/hostname ở cả tầng validator/HTTP client lẫn network egress, kết hợp IMDSv2."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Rate Limit, Quota và Chống lạm dụng tài nguyên"
+    questions:
+      - index: 0
+        question: "Rate limit cho API nên gắn với những định danh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Identity hoặc tenant làm khóa chính; IP là tín hiệu phụ."
+            explanation: "Đúng. Định danh user, API key hoặc tenant gắn trực tiếp với hạn mức nghiệp vụ và tránh chặn nhầm nhiều người dùng sau cùng NAT, trong khi IP hỗ trợ chặn bot chưa xác thực."
+          - id: B
+            answer: "Chỉ IP nguồn vì identity có thể thay đổi giữa các request."
+            explanation: "Sai. Nhiều khách hàng doanh nghiệp hoặc mạng di động dùng chung một IP NAT, đồng thời kẻ tấn công dễ dàng xoay nhiều IP để vượt ngưỡng nếu chỉ đếm theo IP."
+          - id: C
+            answer: "Chỉ User-Agent vì client thường giữ nguyên chuỗi này."
+            explanation: "Sai. `User-Agent` là header do client tự đặt và có thể bị thay đổi ngẫu nhiên trên từng request nên không có giá trị làm khóa định danh chống lạm dụng."
+          - id: D
+            answer: "Chỉ HTTP method vì mỗi method có tần suất cố định."
+            explanation: "Sai. Đếm toàn cục theo HTTP method không phân biệt được từng caller hay tenant, khiến một kẻ lạm dụng làm cạn quota của toàn bộ người dùng khác."
+        correctAnswerId: A
+      - index: 1
+        question: "Token bucket phù hợp để giới hạn lưu lượng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép mọi burst không giới hạn rồi chặn theo tổng request ngày."
+            explanation: "Sai. Không giới hạn burst khiến hệ thống dễ bị đánh sập cục bộ chỉ trong vài giây đầu ngày dù chưa chạm ngưỡng tổng ngày."
+          - id: B
+            answer: "Cho phép burst ngắn nhưng giới hạn tốc độ trung bình."
+            explanation: "Đúng. Thuật toán token bucket nạp token theo tốc độ ổn định lên tới dung lượng bucket tối đa, giúp hấp thụ burst lưu lượng hợp lệ ngắn hạn mà vẫn giữ thông lượng trung bình an toàn."
+          - id: C
+            answer: "Chia đều request thành lịch cố định và không cho burst."
+            explanation: "Sai. Cách làm mượt đều hoàn toàn không cho burst mô tả leaky bucket nghiêm ngặt hơn, không phản ánh đặc trưng cho phép burst trong giới hạn bucket capacity của token bucket."
+          - id: D
+            answer: "Giới hạn tổng số session đang đăng nhập mà không xét tốc độ."
+            explanation: "Sai. Một session hợp lệ duy nhất vẫn có thể bắn hàng nghìn request mỗi giây gây quá tải CPU hoặc database nếu không áp dụng cơ chế kiểm soát tốc độ."
+        correctAnswerId: B
+      - index: 2
+        question: "Ngoài request rate, API cần quota nào để kiểm soát lạm dụng tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn concurrency, payload, thời gian và chi phí xử lý."
+            explanation: "Đúng. Một số ít request có payload khổng lồ, tác vụ chạy lâu hoặc truy vấn phức tạp vẫn có thể gây cạn kiệt CPU/RAM/DB connection dù chưa vượt ngưỡng RPM."
+          - id: B
+            answer: "Chỉ giới hạn số request mỗi phút, không cần giới hạn payload."
+            explanation: "Sai. Nếu không giới hạn kích thước body và độ phức tạp xử lý, kẻ tấn công chỉ cần gửi vài request nặng cũng đủ làm tràn bộ nhớ hoặc nghẽn parser."
+          - id: C
+            answer: "Chỉ giới hạn số user đăng nhập và để tác vụ chạy vô hạn."
+            explanation: "Sai. Không đặt timeout và giới hạn đồng thời khiến các tác vụ treo tích tụ dần, làm cạn thread pool và kết nối cơ sở dữ liệu."
+          - id: D
+            answer: "Chỉ giới hạn response size sau khi server đã xử lý xong."
+            explanation: "Sai. Chặn ở bước trả response diễn ra quá muộn vì toàn bộ chi phí tính toán, bộ nhớ và I/O truy vấn đã bị tiêu thụ trước đó."
+        correctAnswerId: A
+      - index: 3
+        question: "Pagination an toàn nên giới hạn và kiểm soát tham số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép page size tùy ý nếu caller đã đăng nhập thành công."
+            explanation: "Sai. Caller đã xác thực vẫn có thể truyền `limit=10000000` để gây lỗi OOM, query timeout hoặc kéo toàn bộ bảng dữ liệu trong một lần gọi."
+          - id: B
+            answer: "Dùng offset không giới hạn và trả mọi field để client tự lọc."
+            explanation: "Sai. Offset quá lớn buộc database quét và bỏ qua hàng triệu dòng gây suy giảm hiệu năng, còn trả mọi field dễ dẫn tới excessive data exposure."
+          - id: C
+            answer: "Giới hạn page size, dùng cursor ổn định và kiểm tra thứ tự sắp xếp."
+            explanation: "Đúng. Ép trần page size, phân trang theo cursor có điều kiện ổn định và kiểm tra cột sort theo allowlist giúp ngăn cạn kiệt tài nguyên lẫn SQL injection qua `ORDER BY`."
+          - id: D
+            answer: "Dùng cursor do client tự ký mà không kiểm tra quyền trên dữ liệu."
+            explanation: "Sai. Server phải kiểm tra quyền sở hữu/tenant trong truy vấn dữ liệu và không được tin cậy cursor chưa xác thực tính toàn vẹn hay quyền truy cập."
+        correctAnswerId: C
+      - index: 4
+        question: "API cho phép client chọn filter và sort; cách thiết kế nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Allowlist field/operator, giới hạn độ phức tạp và tham số đầu vào."
+            explanation: "Đúng. Ánh xạ tên field và toán tử qua allowlist tường minh cùng giới hạn số điều kiện và kiểu dữ liệu giúp chặn injection, truy vấn cột nhạy cảm và câu lệnh quét toàn bảng."
+          - id: B
+            answer: "Chấp nhận mọi field và biểu thức rồi chuyển thẳng vào ORM."
+            explanation: "Sai. Chuyển thẳng tên field từ client vào ORM cho phép kẻ tấn công lọc hoặc suy đoán giá trị ở các cột ẩn/nhạy cảm qua side-channel hoặc kích hoạt join tốn kém."
+          - id: C
+            answer: "Chỉ lọc ký tự đặc biệt nhưng cho phép mọi phép sort lồng nhau."
+            explanation: "Sai. Lọc ký tự đặc biệt không giải quyết vấn đề lạm dụng truy vấn sort lồng nhau trên trường không có index, dễ tạo truy vấn chậm làm nghẽn DB."
+          - id: D
+            answer: "Dựa vào tên field trong UI để quyết định truy vấn phía server."
+            explanation: "Sai. Kẻ tấn công gọi thẳng API mà không qua UI nên luôn có thể chèn tên cột nội bộ hoặc toán tử ngoài dự kiến nếu server không tự kiểm soát."
+        correctAnswerId: A
+      - index: 5
+        question: "Biện pháp nào giúp giảm resource exhaustion từ request đắt đỏ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng worker vô hạn để mọi request đều được xử lý ngay."
+            explanation: "Sai. Sinh worker không giới hạn chỉ đẩy tải thẳng xuống CPU, RAM và connection pool phía sau, làm toàn bộ hệ thống sụp đổ nhanh hơn."
+          - id: B
+            answer: "Tắt timeout và giữ kết nối mở để client hoàn tất payload."
+            explanation: "Sai. Không có timeout cho phép tấn công slowloris hoặc client treo giữ chặt socket và worker thread vô thời hạn."
+          - id: C
+            answer: "Đặt giới hạn body, timeout, concurrency và chi phí truy vấn."
+            explanation: "Đúng. Kết hợp chặn sớm kích thước payload, deadline/timeout rõ ràng, bulkhead concurrency và giới hạn độ phức tạp query giúp bảo vệ tài nguyên trước các request tốn kém."
+          - id: D
+            answer: "Chỉ cache response sau khi tác vụ tốn tài nguyên đã chạy xong."
+            explanation: "Sai. Kẻ tấn công chỉ cần thay đổi tham số để gây cache miss liên tục, khiến server vẫn phải thực thi các tác vụ nặng trước khi kịp lưu cache."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Bảo vệ dữ liệu, Idempotency, CORS, TLS và API Lifecycle"
+    questions:
+      - index: 0
+        question: "Nguyên tắc nào giúp hạn chế sensitive data exposure trong response?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả toàn bộ model rồi trông chờ client ẩn field nhạy cảm."
+            explanation: "Sai. Kẻ tấn công đọc trực tiếp HTTP response từ proxy hoặc DevTools mà không bị ràng buộc bởi logic hiển thị trên UI, nên dữ liệu nhạy cảm vẫn bị lộ."
+          - id: B
+            answer: "Ẩn tên field nhưng vẫn gửi giá trị nhạy cảm trong JSON."
+            explanation: "Sai. Chỉ đổi hoặc làm mờ tên key không làm mất giá trị thật trong payload; bất kỳ ai phân tích ngữ cảnh hoặc mẫu dữ liệu đều có thể suy ra."
+          - id: C
+            answer: "Chỉ trả field cần thiết và kiểm soát quyền đọc property."
+            explanation: "Đúng. Dùng DTO response tối giản theo từng endpoint và kiểm tra quyền đọc theo vai trò ở tầng server giúp loại bỏ excessive data exposure tận gốc."
+          - id: D
+            answer: "Mã hóa response bằng Base64 để dữ liệu không bị lộ."
+            explanation: "Sai. Base64 chỉ là phép mã hóa biểu diễn dữ liệu có thể giải mã ngay tức thì bởi bất kỳ client nào chứ không phải cơ chế bảo mật hay che giấu dữ liệu."
+        correctAnswerId: C
+      - index: 1
+        question: "API nên phản hồi lỗi nội bộ như thế nào để tránh lộ thông tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả stack trace, SQL và đường dẫn nội bộ để client tự sửa request."
+            explanation: "Sai. Stack trace và câu lệnh SQL làm lộ cấu trúc bảng, thư viện, đường dẫn file và luồng xử lý nội bộ, hỗ trợ kẻ tấn công khai thác lỗ hổng chính xác hơn."
+          - id: B
+            answer: "Trả token, config và dependency version khi gặp lỗi 500."
+            explanation: "Sai. Xuất bí mật, biến cấu hình hoặc phiên bản thư viện ra response 500 gây rò rỉ thông tin nhạy cảm nghiêm trọng và giúp kẻ tấn công chọn đúng CVE."
+          - id: C
+            answer: "Trả cùng một HTTP 200 cho mọi lỗi để không tiết lộ trạng thái."
+            explanation: "Sai. Trả HTTP 200 cho lỗi server làm sai lệch ngữ nghĩa HTTP, phá vỡ giám sát cảnh báo, retry logic và gây nhầm lẫn cho client tích hợp."
+          - id: D
+            answer: "Thông điệp an toàn cho client; chi tiết giữ trong log."
+            explanation: "Đúng. Client chỉ cần nhận mã lỗi chuẩn, thông điệp chung an toàn và `correlationId`/`traceId` để đối chiếu, còn chi tiết stack trace phải ghi vào log bảo mật phía server."
+        correctAnswerId: D
+      - index: 2
+        question: "Idempotency key hữu ích nhất trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng key để tránh tạo tác vụ trùng khi client retry."
+            explanation: "Đúng. Với các thao tác thay đổi trạng thái như thanh toán hay tạo đơn bằng POST, idempotency key giúp server nhận diện request lặp do timeout/mất kết nối và trả kết quả cũ thay vì xử lý hai lần."
+          - id: B
+            answer: "Đọc danh sách tài nguyên bằng GET không có side effect."
+            explanation: "Sai. Phương thức `GET` đúng chuẩn vốn đã mang tính an toàn và idempotent (chỉ đọc), nên không tạo tác vụ trùng để phải chống lặp bằng idempotency key."
+          - id: C
+            answer: "Lấy health check của service để xác nhận server đang hoạt động."
+            explanation: "Sai. Endpoint health check chỉ kiểm tra trạng thái sống của dịch vụ mà không tạo hay thay đổi tài nguyên nghiệp vụ nên không cần cơ chế idempotency key."
+          - id: D
+            answer: "Tải file tĩnh qua CDN bằng một URL công khai."
+            explanation: "Sai. Tải tài nguyên tĩnh là thao tác đọc lặp lại được hưởng lợi từ HTTP caching và ETag chứ không cần idempotency key chống thực thi trùng."
+        correctAnswerId: A
+      - index: 3
+        question: "Để xử lý hai request đồng thời cùng idempotency key an toàn, server cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu key và trạng thái kết quả một cách atomic; ràng buộc với request tương ứng."
+            explanation: "Đúng. Phải chèn khóa idempotency nguyên tử (atomic lock/unique constraint) kèm fingerprint của payload và caller để tránh race condition khi hai request đến cùng lúc hoặc bị dùng lại với body khác."
+          - id: B
+            answer: "Chỉ lưu key trong memory của worker đã nhận request đầu tiên."
+            explanation: "Sai. Trong kiến trúc nhiều instance sau load balancer, request retry thường rơi vào worker khác nên trạng thái lưu cục bộ trong RAM sẽ bị bỏ sót."
+          - id: C
+            answer: "Chấp nhận cùng key cho mọi payload và xử lý tất cả request lặp."
+            explanation: "Sai. Nếu không đối chiếu payload/method/endpoint hoặc vẫn thực thi lặp lại thì idempotency key mất tác dụng chống trùng lặp và có thể gây sai lệch giao dịch."
+          - id: D
+            answer: "Xóa key ngay khi gửi response đầu tiên dù xử lý còn chưa commit."
+            explanation: "Sai. Xóa key sớm hoặc chưa đồng bộ với transaction commit khiến request retry sau đó tạo thêm một bản ghi/giao dịch trùng lặp."
+        correctAnswerId: A
+      - index: 4
+        question: "CORS chủ yếu thực hiện vai trò nào trong bảo mật API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác thực danh tính người gọi API trước khi xử lý request."
+            explanation: "Sai. Header `Origin` trong CORS chỉ cho biết trang web khởi phát từ trình duyệt và hoàn toàn có thể bị giả mạo từ curl hoặc server khác, nên không thay thế xác thực danh tính."
+          - id: B
+            answer: "Phân quyền caller trên object và function phía server."
+            explanation: "Sai. Phân quyền mức object và function phải được thực thi trên backend dựa vào identity đã xác thực; CORS không kiểm soát được quyền truy cập tài nguyên."
+          - id: C
+            answer: "Mã hóa request body giữa browser và API server."
+            explanation: "Sai. CORS chỉ gửi các header cho phép/từ chối truy cập chéo nguồn ở trình duyệt, còn việc mã hóa đường truyền do TLS/HTTPS đảm nhiệm."
+          - id: D
+            answer: "Kiểm soát JavaScript cross-origin trong browser."
+            explanation: "Đúng. CORS là cơ chế nới lỏng có kiểm soát của Same-Origin Policy giúp trình duyệt quyết định JavaScript ở origin khác có được phép gửi request đặc biệt và đọc response từ API hay không."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi API dùng credential trong browser, cấu hình CORS nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng wildcard origin cùng credentials cho mọi website."
+            explanation: "Sai. Theo chuẩn Fetch/CORS, trình duyệt từ chối `Access-Control-Allow-Origin: *` khi đi kèm `Access-Control-Allow-Credentials: true`, và ý đồ cho mọi website cũng cực kỳ nguy hiểm."
+          - id: B
+            answer: "Allowlist origin cụ thể và bật credentials có chủ đích."
+            explanation: "Đúng. Chỉ trả về đúng origin nằm trong danh sách tin cậy cố định kèm `Vary: Origin` và chỉ bật `Access-Control-Allow-Credentials: true` ở các endpoint thật sự cần cookie/auth trình duyệt."
+          - id: C
+            answer: "Phản chiếu mọi Origin header và luôn bật credentials."
+            explanation: "Sai. Phản chiếu mù quáng mọi giá trị `Origin` cùng credentials cho phép bất kỳ trang web độc hại nào đọc dữ liệu người dùng đang đăng nhập qua trình duyệt."
+          - id: D
+            answer: "Tắt kiểm tra origin vì access token đã được gửi trong request."
+            explanation: "Sai. Kể cả khi dùng token hoặc cookie, tắt kiểm soát origin trên API có credential vẫn mở cửa cho script từ trang lạ khai thác phiên làm việc hoặc rò rỉ dữ liệu nếu có lỗ hổng phối hợp."
+        correctAnswerId: B
+      - index: 6
+        question: "TLS giúp bảo vệ API trên đường truyền bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân quyền người dùng theo object ID và tenant ID."
+            explanation: "Sai. TLS bảo vệ kênh truyền ở tầng vận chuyển chứ không hiểu logic nghiệp vụ hay mối quan hệ sở hữu giữa user, tenant và object."
+          - id: B
+            answer: "Mã hóa đường truyền và xác thực server certificate."
+            explanation: "Đúng. TLS đảm bảo tính bí mật, toàn vẹn dữ liệu trên mạng chống nghe lén/sửa gói tin và giúp client xác minh danh tính server qua chuỗi chứng chỉ tin cậy."
+          - id: C
+            answer: "Giới hạn số request theo identity và endpoint."
+            explanation: "Sai. Giới hạn tốc độ yêu cầu là trách nhiệm của rate limiter tại API gateway hoặc ứng dụng, không phải chức năng của giao thức TLS."
+          - id: D
+            answer: "Xác thực schema JSON trước khi lưu dữ liệu vào database."
+            explanation: "Sai. Kiểm tra cấu trúc và kiểu dữ liệu JSON diễn ra ở tầng ứng dụng sau khi TLS đã giải mã request."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi phát hành API version mới, nhóm vận hành cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ bản cũ vĩnh viễn vì client cũ không thể được nâng cấp."
+            explanation: "Sai. Duy trì vĩnh viễn các phiên bản cũ tạo ra shadow/zombie API thiếu bản vá bảo mật và làm phình bề mặt tấn công."
+          - id: B
+            answer: "Bỏ authorization ở bản mới để tránh phá vỡ tương thích."
+            explanation: "Sai. Hạ thấp hoặc gỡ bỏ kiểm tra quyền ở bất kỳ phiên bản nào đều mở ra lỗ hổng truy cập trái phép trực tiếp."
+          - id: C
+            answer: "Giữ security parity và quản lý deprecation có kế hoạch."
+            explanation: "Đúng. Mọi phiên bản còn hoạt động đều phải áp dụng đồng bộ các chuẩn xác thực, phân quyền, validation và rate limit, đồng thời công bố lộ trình sunset/deprecation rõ ràng."
+          - id: D
+            answer: "Chỉ bảo vệ version mới vì version cũ không còn được phát triển."
+            explanation: "Sai. Kẻ tấn công thường nhắm thẳng vào endpoint `v1` hoặc bản beta cũ nếu thiếu lớp bảo vệ tương đương `v2`, khai thác chính dữ liệu dùng chung phía sau."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Giám sát, Audit Log và Kiểm thử bảo mật API"
+    questions:
+      - index: 0
+        question: "Audit log cho API nên ghi nhận dữ liệu nào để hỗ trợ điều tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ access token, password và request body để phục vụ audit."
+            explanation: "Sai. Ghi plaintext password, access token hay PII nhạy cảm vào log biến chính hệ thống log thành điểm rò rỉ bí mật nếu bị truy cập trái phép."
+          - id: B
+            answer: "Chỉ IP và user-agent vì không cần biết hành động trên object."
+            explanation: "Sai. Thiếu chủ thể xác thực, hành động và định danh tài nguyên bị tác động khiến đội điều tra không thể truy vết ai đã sửa hoặc đọc dữ liệu nào."
+          - id: C
+            answer: "Principal, action, object, outcome và correlation ID."
+            explanation: "Đúng. Các trường cốt lõi này trả lời đầy đủ ai thực hiện, làm gì, trên đối tượng nào, thành công hay bị từ chối và liên kết xuyên chuỗi dịch vụ mà không làm lộ bí mật."
+          - id: D
+            answer: "Chỉ status code tổng hợp mà không cần identity hoặc thời điểm."
+            explanation: "Sai. Số liệu tổng hợp không có timestamp và identity không thể phục vụ điều tra sự cố bảo mật hay kiểm toán truy cập từng hành vi."
+        correctAnswerId: C
+      - index: 1
+        question: "Tín hiệu nào có thể chỉ ra API đang bị dò quét hoặc lạm dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng 200 tăng nhẹ trong giờ làm việc bình thường."
+            explanation: "Sai. Lưu lượng phản hồi 200 tăng nhẹ theo khung giờ cao điểm thông thường phản ánh nhu cầu sử dụng tự nhiên chứ chưa phải dấu hiệu dò quét."
+          - id: B
+            answer: "Phát hiện mẫu lỗi quyền và hành vi dò tài nguyên."
+            explanation: "Đúng. Chuỗi `401`/`403`/`404` tăng đột biến trên nhiều object ID liên tiếp hoặc các endpoint ẩn là dấu hiệu điển hình của hành vi enumerate BOLA/BFLA và dò quét API."
+          - id: C
+            answer: "Số phiên bản client cũ giảm dần sau khi phát hành."
+            explanation: "Sai. Người dùng cập nhật dần lên phiên bản ứng dụng mới là diễn biến vận hành bình thường sau phát hành."
+          - id: D
+            answer: "Số health check nội bộ ổn định theo chu kỳ."
+            explanation: "Sai. Lưu lượng health check đều đặn từ orchestrator hoặc load balancer là tín hiệu hoạt động bình thường của hạ tầng."
+        correctAnswerId: B
+      - index: 2
+        question: "Kiểm thử BOLA nên tập trung vào tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "User không đăng nhập thử gọi endpoint health công khai."
+            explanation: "Sai. Endpoint health công khai không gắn với đối tượng dữ liệu riêng tư nên không kiểm chứng được lỗ hổng Broken Object Level Authorization."
+          - id: B
+            answer: "Kiểm tra chéo quyền giữa hai người dùng hoặc tenant."
+            explanation: "Đúng. Thử dùng token của user/tenant A truy cập, sửa hoặc xóa object ID thuộc user/tenant B ở mọi endpoint là bài test cốt lõi để phát hiện lỗ hổng BOLA/IDOR."
+          - id: C
+            answer: "Admin thử cập nhật object trong tenant mình quản lý."
+            explanation: "Sai. Đây là luồng sử dụng hợp lệ đúng thẩm quyền nên không chứng minh được khả năng rò rỉ hay thao túng dữ liệu trái phép giữa các chủ thể."
+          - id: D
+            answer: "Client gửi JSON sai cú pháp và nhận về lỗi validation."
+            explanation: "Sai. Trường hợp này chỉ kiểm tra bộ parse/validation định dạng đầu vào, hoàn toàn không động tới kiểm tra quyền sở hữu trên object."
+        correctAnswerId: B
+      - index: 3
+        question: "Kiểm thử BFLA nên bao gồm trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "User đọc object cùng tenant đã được cấp quyền rõ ràng."
+            explanation: "Sai. Tình huống hợp lệ này chỉ xác minh đường đi thành công chứ không phát hiện được endpoint chức năng bị bỏ sót kiểm tra vai trò."
+          - id: B
+            answer: "Client gửi request thiếu field bắt buộc theo schema."
+            explanation: "Sai. Thiếu trường bắt buộc kiểm tra schema validation, không liên quan đến việc leo thang sang chức năng quản trị hoặc hành động bị hạn chế."
+          - id: C
+            answer: "Thử endpoint đặc quyền với tài khoản quyền thấp."
+            explanation: "Đúng. BFLA xảy ra khi tài khoản thường gọi được API quản trị, phê duyệt hoặc đổi HTTP method (`GET` -> `DELETE`/`PUT`), nên test âm bản với vai trò thấp là bắt buộc."
+          - id: D
+            answer: "Browser gửi preflight OPTIONS từ origin khác."
+            explanation: "Sai. Preflight `OPTIONS` kiểm tra cấu hình CORS của trình duyệt chứ không kiểm tra phân quyền mức function giữa các vai trò người dùng."
+        correctAnswerId: C
+      - index: 4
+        question: "Kiểm thử mass assignment cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi request body hợp lệ và xác minh JSON parse thành công."
+            explanation: "Sai. Thành công với payload hợp lệ không chứng minh server có chặn các trường nội bộ nhạy cảm khi client cố tình chèn thêm vào JSON hay không."
+          - id: B
+            answer: "Đổi header Accept và xác minh server trả đúng content type."
+            explanation: "Sai. Đây là kiểm thử content negotiation của response chứ không liên quan tới việc ánh xạ thuộc tính đầu vào vào entity/model."
+          - id: C
+            answer: "Thử field đặc quyền và kiểm tra server không bind chúng."
+            explanation: "Đúng. Cần chèn các trường nhạy cảm như `role`, `isAdmin`, `balance` hay `tenantId` vào payload cập nhật/tạo mới và xác minh trạng thái trong DB không hề bị ghi đè."
+          - id: D
+            answer: "Gửi request lặp lại và xác minh API trả cùng status code."
+            explanation: "Sai. Kiểm thử gửi lặp kiểm chứng tính idempotency chứ không kiểm tra nguy cơ ghi đè thuộc tính ngoài allowlist."
+        correctAnswerId: C
+      - index: 5
+        question: "Kiểm thử SSRF nên bao gồm những đường đi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra các đường dẫn URL có thể tới mạng riêng."
+            explanation: "Đúng. Bài kiểm thử SSRF phải bao phủ loopback, dải IP private RFC 1918, địa chỉ metadata `169.254.169.254`, dạng mã hóa IP thay thế và kịch bản redirect/DNS về mạng nội bộ."
+          - id: B
+            answer: "Chỉ URL HTTPS công khai với certificate hợp lệ và không redirect."
+            explanation: "Sai. Trường hợp luồng chuẩn công khai này không thử bất kỳ vector tấn công nào hướng về mạng nội bộ hay dịch vụ metadata."
+          - id: C
+            answer: "URL sai cú pháp bị từ chối trước khi tạo outbound connection."
+            explanation: "Sai. Từ chối URL lỗi cú pháp chỉ kiểm tra parser cơ bản, chưa chứng minh được hệ thống chống được các URL hợp lệ trỏ về IP riêng hoặc qua redirect."
+          - id: D
+            answer: "URL trỏ tới host allowlist và trả nội dung mong đợi."
+            explanation: "Sai. Đây là positive test xác nhận tính năng hoạt động với đích hợp lệ, không thay thế cho negative test đánh giá khả năng ngăn truy cập đích nội bộ."
+        correctAnswerId: A

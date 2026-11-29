@@ -1,0 +1,901 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Service Discovery, Metadata và mô hình tra cứu"
+    questions:
+      - index: 0
+        question: "Service discovery giải quyết vấn đề gì khi địa chỉ và số lượng instance của một dịch vụ thay đổi liên tục?"
+        knowledge: "Tách rời tên logic của dịch vụ khỏi địa chỉ mạng vật lý (IP, port) vốn thay đổi động trong môi trường cloud/container. Cần nắm khái niệm ephemeral IP, cơ chế cập nhật danh sách endpoint động, và lý do cấu hình tĩnh gây lỗi kết nối hoặc mất tải khi scale hay thay thế instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả hành trình một request tìm đến instance của dịch vụ đích trong hệ thống microservice như thế nào?"
+        knowledge: "Luồng phân giải dịch vụ từ tên logic đến kết nối mạng thực tế: client tra cứu tên dịch vụ qua DNS hoặc service registry, nhận tập endpoint đang khỏe, áp dụng chọn lọc/cân bằng tải (phía client hoặc qua proxy/VIP), rồi thiết lập kết nối TCP/HTTP/TLS tới IP và port của instance đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt service name, instance ID, endpoint, địa chỉ IP và cổng kết nối trong một bản ghi discovery ra sao?"
+        knowledge: "Vai trò từng định danh trong mô hình dữ liệu discovery: service name đại diện cho dịch vụ logic; instance ID phân biệt từng thực thể cụ thể (hữu ích khi cùng IP chạy nhiều tiến trình hoặc tái đăng ký); IP và port xác định socket mạng; endpoint là điểm truy cập hoàn chỉnh (IP:port kèm giao thức/path nếu có)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những thay đổi nào khi autoscaling, rolling deployment hoặc instance bị lỗi khiến danh sách endpoint cần cập nhật?"
+        knowledge: "Vòng đời biến động endpoint theo từng sự kiện vận hành: scale-out bổ sung IP/port mới; scale-in và rolling deployment chuyển instance cũ sang trạng thái dừng có kiểm soát (draining) và loại bỏ sau khi thay thế; crash/OOM buộc registry hoặc health check phát hiện hết hạn lease để gỡ endpoint hỏng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt service discovery với service routing và load balancing theo trách nhiệm từng thành phần như thế nào?"
+        knowledge: "Phân tách trách nhiệm trong control plane và data plane: service discovery duy trì và cung cấp danh sách endpoint hợp lệ hiện có; load balancing chọn một endpoint cụ thể từ danh sách đó (round-robin, least-connections, latency); service routing định tuyến theo ngữ cảnh ứng dụng như HTTP path, header, phiên bản hoặc trọng số canary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh cách cấu hình địa chỉ dịch vụ cố định với tra cứu endpoint động khi triển khai nhiều instance ra sao?"
+        knowledge: "Đánh đổi giữa cấu hình tĩnh và tra cứu động: cấu hình tĩnh đơn giản khi hạ tầng cố định nhưng đòi hỏi deploy/restart khi IP đổi và không phản ứng kịp trước instance lỗi; tra cứu động tự động cập nhật tập endpoint và hỗ trợ scale ngang, đổi lại tăng độ phức tạp về registry, cache và độ trễ đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế quy ước đặt tên dịch vụ sao cho không nhầm môi trường development, staging và production như thế nào?"
+        knowledge: "Nguyên tắc cô lập định danh theo môi trường, namespace và cluster trong tên dịch vụ hoặc tách registry/DNS zone riêng. Cần nắm cơ chế dùng namespace/domain suffix (như <service>.<namespace>.svc hoặc <env>-<service>), kết hợp phân tách mạng và ACL để ngăn tra cứu chéo môi trường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định các thông tin metadata nào cần gắn với endpoint để client chọn được instance phù hợp?"
+        knowledge: "Vai trò của metadata trong lọc và định tuyến endpoint: thông tin phiên bản/commit (canary, blue-green), availability zone/region (giảm độ trễ và chi phí cross-AZ), weight/capacity, giao thức/TLS và trạng thái triển khai, đồng thời cân nhắc kích thước payload để tránh phình dữ liệu đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá yêu cầu về độ mới của kết quả discovery đối với dịch vụ có tần suất thay đổi instance cao như thế nào?"
+        knowledge: "Cân bằng giữa độ cũ dữ liệu (staleness) và chi phí truy vấn/đồng bộ khi tần suất thay đổi (churn) cao. Cần xét thời gian hội tụ từ lúc instance đổi trạng thái đến khi client nhận biết (health interval + propagation + cache TTL), tần suất lỗi 5xx/connection refused chấp nhận được và ưu thế của push/watch so với polling thưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ mô tả các bước client cần thực hiện từ lúc nhận tên dịch vụ đến khi mở kết nối mạng với một endpoint ra sao?"
+        knowledge: "Chuỗi xử lý phía client: chuẩn hóa tên dịch vụ, kiểm tra cache cục bộ hoặc gọi DNS/registry API, lọc endpoint theo health và metadata/zone, chạy thuật toán load balancing chọn một endpoint, kiểm tra connection pool hiện có hoặc thiết lập TCP/TLS handshake kèm timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt client-side discovery và server-side discovery bằng đường đi request cụ thể như thế nào?"
+        knowledge: "So sánh hai kiến trúc qua đường đi gói tin: ở client-side, client trực tiếp hỏi registry, nhận danh sách endpoint và tự chọn đích để kết nối thẳng (giảm hop mạng nhưng nặng logic phía client); ở server-side, client gọi tới VIP/load balancer/proxy trung gian và thành phần này thực hiện tra cứu registry rồi chuyển tiếp request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ chọn client-side hay server-side discovery theo khả năng kiểm soát client, hệ thống proxy và môi trường triển khai ra sao?"
+        knowledge: "Tiêu chí chọn kiến trúc discovery: client-side phù hợp khi kiểm soát được SDK/ngôn ngữ đồng nhất và muốn tối ưu độ trễ hop mạng; server-side (hoặc sidecar proxy/kube-proxy) phù hợp với hệ thống đa ngôn ngữ, client bên thứ ba hoặc khi cần tách biệt logic mạng khỏi mã ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Service Registry và vòng đời đăng ký Endpoint"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của service registry và sự khác biệt giữa đăng ký, tra cứu và hủy đăng ký dịch vụ như thế nào?"
+        knowledge: "Service registry là cơ sở dữ liệu trung tâm lưu ánh xạ dịch vụ-endpoint và trạng thái sống. Cần phân biệt ba thao tác vòng đời: registration (ghi nhận instance mới kèm metadata/health), lookup/query (client hoặc proxy đọc danh sách endpoint khả dụng) và deregistration (xóa bản ghi khi instance dừng hoặc quá hạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả thông tin một service instance cần đăng ký vào registry để client có thể truy cập đúng như thế nào?"
+        knowledge: "Bộ dữ liệu tối thiểu và bổ sung của bản ghi đăng ký: service name, instance ID duy nhất, địa chỉ IP/hostname có thể định tuyến từ client, port phục vụ, giao thức/scheme, cấu hình health check hoặc TTL, cùng metadata định tuyến như zone và version."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế vòng đời đăng ký khi một instance khởi động nhưng chưa sẵn sàng tiếp nhận lưu lượng ra sao?"
+        knowledge: "Tách biệt trạng thái khởi tạo tiến trình với khả năng nhận traffic: trì hoãn đăng ký cho đến khi warm-up/nạp cấu hình xong, hoặc đăng ký ở trạng thái chưa sẵn sàng (initial unhealthy / out-of-service) và chỉ chuyển sang healthy khi readiness check đạt, tránh gửi request vào instance đang khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định thời điểm hủy đăng ký khi ứng dụng dừng có kiểm soát như thế nào để giảm request thất bại?"
+        knowledge: "Trình tự graceful shutdown: phát tín hiệu deregister hoặc đánh dấu unavailable trước khi đóng listening socket, chờ khoảng thời gian lan truyền cache/load balancer (propagation delay) để client ngừng chọn instance, hoàn tất các request đang xử lý (in-flight) rồi mới tắt tiến trình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một instance chết đột ngột mà không hủy đăng ký, cơ chế nào cần được xem xét để loại endpoint cũ?"
+        knowledge: "Cơ chế phát hiện sự cố khi thiếu deregister chủ động: sử dụng lease/TTL kết hợp heartbeat định kỳ để bản ghi tự hết hạn khi instance mất tín hiệu, hoặc kết hợp active health check từ registry/agent để chuyển trạng thái sang critical và loại khỏi kết quả tra cứu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt mô hình instance tự đăng ký với mô hình thành phần bên ngoài đăng ký hộ instance như thế nào?"
+        knowledge: "So sánh self-registration và third-party registration: self-registration để ứng dụng tự gọi API registry và gửi heartbeat (gắn chặt SDK vào code); third-party registration dùng registrar/agent/control plane (như Kubernetes controller hoặc Consul agent/sync) theo dõi vòng đời container/VM và đăng ký thay, giúp code ứng dụng gọn và thống nhất hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn đẩy cập nhật hay để client định kỳ kéo danh sách instance từ registry dựa trên những tiêu chí nào?"
+        knowledge: "Đánh đổi giữa push/watch (streaming, long-polling, event watch) và pull (periodic polling): xét độ trễ lan truyền cập nhật mong muốn, mức tải kết nối và băng thông lên registry khi số lượng client lớn, khả năng xử lý mất kết nối/tái đồng bộ trạng thái và độ phức tạp phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra những rủi ro nào khi nhiều bản ghi trùng hoặc thiếu thông tin nhận dạng instance trong registry?"
+        knowledge: "Rủi ro từ instance ID không duy nhất hoặc thiếu định danh: hai instance ghi đè bản ghi của nhau làm mất endpoint, hoặc một instance khởi động lại tạo bản ghi mới trong khi bản ghi cũ (zombie) vẫn còn gây chia tải sai, rò rỉ bộ nhớ registry và khó truy vết sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích điều gì xảy ra nếu một dịch vụ đăng ký địa chỉ chỉ truy cập được từ mạng nội bộ sai phạm vi?"
+        knowledge: "Hệ quả của việc đăng ký nhầm IP không định tuyến được (như loopback 127.0.0.1, container bridge IP nội bộ node hoặc NAT private IP sai subnet/VPC): health check cục bộ có thể vẫn xanh nhưng mọi client ở node/mạng khác đều gặp connection timeout/refused, hoặc kết nối nhầm vào tiến trình cục bộ trên chính máy client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Service Discovery qua DNS: Bản ghi, TTL và cơ chế Cache"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt tra cứu bằng DNS với truy vấn registry qua HTTP API về cách nhận dữ liệu endpoint ra sao?"
+        knowledge: "Khác biệt giữa giao thức DNS (UDP/TCP port 53, phân giải tên thành IP/port qua bản ghi chuẩn, không gắn metadata phong phú hay trạng thái chi tiết) và HTTP/gRPC Registry API (trả về JSON/protobuf chứa tập endpoint kèm health status, metadata, weight và hỗ trợ watch/blocking query)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế DNS naming cho dịch vụ nội bộ cần phân biệt môi trường, namespace và khu vực như thế nào?"
+        knowledge: "Cấu trúc phân cấp tên miền nội bộ (FQDN) phản ánh ranh giới cô lập, ví dụ <service>.<namespace>.<env>.<region>.internal, kết hợp split-horizon DNS hoặc private hosted zone riêng từng môi trường, đồng thời tính đến độ dài nhãn tên miền và cấu hình search domain của hệ điều hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt vai trò bản ghi A, AAAA và SRV khi mô tả địa chỉ và cổng dịch vụ như thế nào?"
+        knowledge: "Chức năng từng loại DNS record: bản ghi A ánh xạ hostname sang IPv4; AAAA ánh xạ sang IPv6; SRV (_service._proto.name) cung cấp thêm port, priority và weight trỏ về target hostname, giải quyết trường hợp nhiều instance chạy ở các port động khác nhau (nhưng đòi hỏi client hỗ trợ truy vấn SRV)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định khi nào một tên DNS ánh xạ nhiều địa chỉ IP và client lựa chọn địa chỉ bằng cách nào?"
+        knowledge: "Cơ chế multi-value A/AAAA record (DNS round-robin) trả về nhiều IP cho cùng một tên dịch vụ; resolver/DNS server thường xoay vòng thứ tự IP trong phản hồi, còn phía client chọn IP đầu tiên hoặc tự xoay vòng/fallback qua các IP khác tùy theo thư viện mạng (glibc getaddrinfo, JVM, Go net) và chiến lược happy eyeballs/retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá ảnh hưởng của DNS TTL lên độ trễ phát hiện instance mới và thời gian giữ endpoint đã hỏng ra sao?"
+        knowledge: "Đánh đổi của Time-To-Live (TTL) trong DNS: TTL cao giảm tải truy vấn lên DNS server nhưng kéo dài thời gian client giữ IP của instance đã hỏng hoặc chậm tiếp cận instance mới; TTL thấp (hoặc bằng 0) tăng độ mới nhưng làm tăng lượng truy vấn DNS, độ trễ phân giải và tải lên resolver."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích sự khác nhau giữa cache DNS tại ứng dụng, hệ điều hành và recursive resolver như thế nào?"
+        knowledge: "Chuỗi nhiều tầng cache trên đường phân giải DNS: cache trong runtime/thư viện ứng dụng (như JVM networkaddress.cache.ttl, connection pool giữ IP), cache của OS/local stub resolver (systemd-resolved, nscd, dnsmasq) và cache của recursive resolver/CoreDNS; thời gian tồn tại dữ liệu cũ có thể bị cộng dồn hoặc giữ theo tầng cấu hình lâu nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra điều gì khi TTL được cấu hình thấp nhưng client vẫn tiếp tục truy cập địa chỉ cũ?"
+        knowledge: "Các nguyên nhân phổ biến gây stale IP dù DNS TTL thấp: runtime/HTTP client cache kết quả phân giải vô thời hạn hoặc theo TTL riêng (ví dụ cấu hình JVM mặc định hoặc thư viện không re-resolve), connection pool/HTTP keep-alive hoặc gRPC channel giữ kết nối TCP mở lâu dài tới IP cũ, hoặc tầng resolver trung gian ép minimum TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả tác động của negative DNS caching khi tên dịch vụ vừa được tạo nhưng trước đó tra cứu thất bại như thế nào?"
+        knowledge: "Cơ chế negative caching (RFC 2308) khi DNS trả về NXDOMAIN hoặc NODATA: resolver lưu trạng thái không tồn tại trong khoảng thời gian theo trường MINIMUM (hoặc TTL của bản ghi SOA), khiến client tiếp tục gặp lỗi không phân giải được tên ngay cả sau khi dịch vụ mới vừa khởi tạo và đăng ký xong cho đến khi hết hạn cache âm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt việc DNS trả lời thành công với việc endpoint thực sự đủ khỏe để nhận request ra sao?"
+        knowledge: "Giới hạn ngữ nghĩa của DNS: phản hồi NOERROR kèm IP chỉ chứng minh bản ghi tên miền tồn tại trong DNS/cache tại thời điểm phân giải, không đảm bảo tiến trình đích đang lắng nghe, sẵn sàng về mặt nghiệp vụ (readiness) hay không quá tải, trừ khi máy chủ DNS tích hợp lọc health check chủ động và cache không giữ bản ghi cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá giới hạn của DNS round-robin nếu một instance trả lỗi hoặc có thời gian đáp ứng cao như thế nào?"
+        knowledge: "Điểm yếu của DNS round-robin thuần túy: DNS server không biết sức khỏe thời gian thực hay độ trễ xử lý của từng instance nên vẫn phân phát IP chậm/lỗi với tần suất như nhau; kết hợp việc client hay giữ IP đầu tiên trong danh sách hoặc dùng keep-alive làm lưu lượng phân bố lệch và client tiếp tục gửi request vào instance suy giảm hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giới hạn DNS Discovery, kiểm tra và so sánh với Registry"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định khi nào cần thêm proxy hoặc load balancer phía sau tên DNS để quản lý lưu lượng hiệu quả hơn?"
+        knowledge: "Trường hợp DNS đơn thuần không đáp ứng được yêu cầu định tuyến/khả dụng: cần health check chủ động tốc độ cao và loại endpoint hỏng tức thì, cân bằng tải theo L7/least-connections/latency, hỗ trợ TLS termination, canary theo tỷ lệ hoặc khi client không tôn trọng DNS TTL thấp và thiếu khả năng failover đa IP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế chiến lược xử lý khi DNS resolver tạm thời không phản hồi nhưng ứng dụng còn cache endpoint cũ như thế nào?"
+        knowledge: "Chiến lược tăng khả năng chịu lỗi phân giải (resilience): cấu hình serve-stale (trả bản ghi hết hạn khi upstream DNS lỗi), duy trì cache dự phòng có kiểm soát ở tầng ứng dụng/local agent, cấu hình nhiều DNS nameserver dự phòng và timeout/retry hợp lý để tránh treo thread phân giải tên khi resolver gián đoạn ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng dig hoặc nslookup để xác minh những bản ghi DNS mà client thực sự nhận được như thế nào?"
+        knowledge: "Cách dùng công cụ kiểm tra DNS (dig, nslookup) sát ngữ cảnh client: kiểm tra đúng loại bản ghi (A, AAAA, SRV), đọc giá trị TTL còn lại trong câu trả lời, truy vấn trực tiếp vào resolver cấu hình trong /etc/resolv.conf của client vs authoritative DNS (như Consul DNS hoặc CoreDNS) để phát hiện sai lệch do cache hoặc routing DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chẩn đoán tình huống tên dịch vụ phân giải đúng ở một máy nhưng thất bại trên máy khác theo những bước nào?"
+        knowledge: "Quy trình khoanh vùng bất đồng bộ DNS giữa các host: so sánh /etc/resolv.conf (nameserver, search, ndots), kiểm tra quy tắc firewall/NetworkPolicy tới UDP/TCP port 53, đối chiếu cache cục bộ/negative cache, kiểm tra phân giải tên ngắn vs FQDN và khả năng nhìn thấy private DNS zone từ từng subnet/node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá ảnh hưởng của DNS search domain và tên đầy đủ FQDN khi truy cập dịch vụ nội bộ như thế nào?"
+        knowledge: "Cơ chế search path và ndots trong stub resolver: dùng tên ngắn khiến client thử nối lần lượt các search domain tạo nhiều truy vấn dư thừa (tăng độ trễ và tải DNS) hoặc phân giải nhầm sang dịch vụ cùng tên ở domain khác; dùng FQDN (kết thúc bằng dấu chấm hoặc đủ phân cấp) giúp phân giải trực tiếp, nhất quán và tránh xung đột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh DNS-based discovery với registry-based discovery về thông tin health, metadata và độ trễ cập nhật ra sao?"
+        knowledge: "Đối chiếu hai mô hình trên ba trục: (1) Health: DNS phụ thuộc bộ lọc phía server và TTL cache, registry cập nhật trạng thái chi tiết tức thì; (2) Metadata: DNS hạn chế (chủ yếu IP, port qua SRV, ít metadata tùy biến), registry mang đủ tag, version, zone, weight; (3) Độ trễ cập nhật: DNS chậm do nhiều tầng cache TTL, registry nhanh nhờ watch/streaming."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định điều kiện nào khiến việc duy trì đồng thời DNS và registry gây sai lệch danh sách endpoint?"
+        knowledge: "Nguồn gây sai lệch (drift) khi song song dùng hai cơ chế: độ trễ đồng bộ (sync lag) giữa registry và DNS zone, khác biệt chu kỳ TTL cache DNS so với vòng đời heartbeat/health check của registry, thao tác ghi/hủy đăng ký chỉ diễn ra ở một hệ thống (split-brain nguồn chân lý) hoặc quy tắc lọc trạng thái khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Health Check, Heartbeat, Lease và trạng thái Draining"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả những trạng thái cần theo dõi trong vòng đời của một bản ghi service registry như thế nào?"
+        knowledge: "Mô hình máy trạng thái của endpoint trong registry: starting/initializing (chưa nhận traffic), healthy/UP (đủ điều kiện phục vụ), warning/degraded (cảnh báo hoặc quá ngưỡng nhẹ), draining/out-of-service (ngừng nhận request mới để tắt êm), critical/unhealthy và deregistered/expired."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích sự khác biệt giữa việc instance gửi heartbeat và hệ thống chủ động thực hiện health check ra sao?"
+        knowledge: "So sánh push-based heartbeat (instance tự định kỳ báo còn sống tới registry/lease manager; đơn giản hóa kết nối inbound nhưng chỉ chứng minh tiến trình gửi được tín hiệu, không đo được khả năng tiếp nhận request từ ngoài) với pull-based active health check (registry/agent chủ động probe cổng/endpoint của instance để xác minh khả năng đáp ứng thực tế)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn HTTP, TCP hoặc kiểm tra tùy chỉnh cho health check dựa trên kiểu dịch vụ như thế nào?"
+        knowledge: "Tiêu chí chọn giao thức probe: TCP check xác minh tiến trình đang mở socket (nhanh, ít tốn kém, dùng cho service phi HTTP như DB/cache/custom TCP); HTTP/gRPC check kiểm tra sâu mã trạng thái, endpoint /health và phản hồi ứng dụng; script/custom check dùng khi cần xác minh điều kiện phức tạp nhưng tiêu tốn nhiều CPU/tài nguyên hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt liveness, readiness và khả năng phục vụ request thực tế khi thiết kế kiểm tra sức khỏe như thế nào?"
+        knowledge: "Ba cấp độ kiểm tra sức khỏe: liveness xác định tiến trình có bị deadlock để restart hay không; readiness xác định instance đã sẵn sàng nhận traffic để đưa vào/loại khỏi danh sách endpoint discovery; kiểm tra năng lực thực tế (saturation/error rate) phản ánh chất lượng xử lý request thật để load balancer/circuit breaker tránh dồn tải vào instance đang nghẽn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích tình huống tiến trình còn chạy nhưng đã mất quyền truy cập database và ảnh hưởng đến health status ra sao?"
+        knowledge: "Phân biệt phụ thuộc cứng và phụ thuộc mềm trong readiness vs liveness: mất kết nối DB nên khiến readiness fail (rút khỏi discovery để không nhận traffic mới) nhưng không nên đánh rớt liveness (tránh restart loop vô ích khi lỗi nằm ở DB); đồng thời tránh hiệu ứng dây chuyền làm toàn bộ cụm sập hoặc tạo bão kết nối tới DB đang hồi phục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế ngưỡng số lần lỗi và khoảng thời gian kiểm tra để tránh loại instance vì nhiễu mạng ngắn như thế nào?"
+        knowledge: "Cơ chế chống rung (debounce/hysteresis) trong health check: cấu hình timeout, interval, unhealthy threshold (số lần fail liên tiếp trước khi loại) và healthy threshold (số lần pass liên tiếp để nhận lại), kết hợp jitter để tránh đồng bộ probe, cân bằng giữa tốc độ cắt endpoint lỗi và độ ổn định trước packet loss thoáng qua."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá rủi ro của health check quá tốn tài nguyên khi số instance tăng nhanh như thế nào?"
+        knowledge: "Tác động mở rộng của deep health check: tần suất probe dày đặc hoặc endpoint kiểm tra thực hiện truy vấn DB/phụ thuộc nặng sẽ nhân bội tải (N checker x M instance), gây cạn thread pool, tăng độ trễ request thật hoặc khiến health check timeout giả tạo khi tải cao (self-inflicted outage)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích cơ chế lease hoặc TTL dùng để phát hiện instance ngừng gửi tín hiệu sống như thế nào?"
+        knowledge: "Nguyên lý lease/TTL: instance đăng ký kèm một hợp đồng thời gian hữu hạn (lease duration) và phải gia hạn (renew) định kỳ trước khi hết hạn; nếu instance crash hoặc mất mạng khiến lease hết TTL mà không được gia hạn, registry tự động thu hồi/đánh dấu hết hạn bản ghi mà không cần đợi tín hiệu hủy đăng ký."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt instance không khỏe với tình huống registry không thể liên lạc đến instance do phân hoạch mạng ra sao?"
+        knowledge: "Bản chất bất định của network partition trong hệ phân tán: registry không phân biệt được tuyệt đối giữa instance đã chết và trường hợp instance vẫn phục vụ client bình thường nhưng đứt đường truyền tới registry. Cần hiểu cơ chế quorum/consensus ở phía server, kiểm tra đa điểm (gossip/local agent) và chiến lược giữ lại hay loại bỏ endpoint khi bất thường diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế trạng thái draining để instance ngừng nhận request mới nhưng hoàn tất request đang chạy như thế nào?"
+        knowledge: "Quy trình connection/request draining: chuyển trạng thái endpoint sang draining/not-ready trong registry hoặc trả mã báo dừng ở health check, chờ khoảng thời gian đồng bộ để load balancer và client ngừng điều phối traffic mới, đóng dần idle keep-alive connection và đợi các request in-flight hoàn tất trước khi hết grace period."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định thời điểm nào nên đánh dấu endpoint không sẵn sàng trong quá trình rolling update?"
+        knowledge: "Phối hợp thứ tự sự kiện trong rolling update: chỉ đánh dấu endpoint cũ là không sẵn sàng sau khi các instance mới đã vượt qua readiness check và đủ năng lực gánh tải; đồng thời đánh dấu không sẵn sàng (hoặc gỡ khỏi danh sách) ngay đầu pha dừng của instance cũ trước khi gửi SIGTERM/đóng port."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm chứng thời gian từ lúc một instance lỗi đến khi client không còn chọn endpoint đó như thế nào?"
+        knowledge: "Tính toán và đo lường tổng thời gian hội tụ (detection-to-eviction latency): tổng hợp khoảng thời gian interval x failure threshold của health check (hoặc lease TTL), độ trễ đồng bộ nội bộ registry, chu kỳ refresh/TTL cache của proxy hoặc client, và kiểm chứng bằng log/metrics thực tế khi chủ động dừng một instance."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân tích cách health check không ổn định gây dao động danh sách endpoint và làm tăng tải hệ thống ra sao?"
+        knowledge: "Hiện tượng flapping (endpoint liên tục chuyển qua lại giữa healthy và unhealthy) do ngưỡng check sát ngưỡng quá tải/timeout: mỗi lần danh sách đổi gây tái tính toán định tuyến, tạo bão đồng bộ/watch tới mọi client, dồn tải đột ngột sang các instance còn lại khiến chúng tiếp tục quá tải theo hiệu ứng domino."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế cơ chế phục hồi endpoint khi instance khỏe lại mà tránh đưa nó trở lại nhận tải quá sớm như thế nào?"
+        knowledge: "Kiểm soát phục hồi an toàn: áp dụng healthy threshold (yêu cầu nhiều lần kiểm tra thành công liên tiếp), thời gian làm nguội (cool-down/hold-down), tăng dần trọng số lưu lượng (slow start / warm-up ramp) để tránh thundering herd vào instance vừa khởi động lại hoặc mới mở cache lạnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Service Discovery với HashiCorp Consul"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của Consul agent, catalog và dịch vụ discovery trong một cụm ứng dụng như thế nào?"
+        knowledge: "Kiến trúc hai tầng của Consul: Consul agent chạy trên từng node (client mode thu thập service/health check cục bộ qua cơ chế anti-entropy đồng bộ lên server) và Consul server giữ Catalog trạng thái toàn cụm bằng Raft consensus, cung cấp giao diện truy vấn discovery qua DNS và HTTP API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh việc đăng ký một service qua Consul agent với khai báo qua cấu hình triển khai về vòng đời quản lý ra sao?"
+        knowledge: "So sánh đăng ký qua HTTP API vào local agent (linh hoạt theo vòng đời động của tiến trình, dễ tự deregister hoặc cập nhật runtime) với khai báo tĩnh qua file cấu hình agent hoặc công cụ triển khai/Consul-ESM/sync (tách khỏi mã ứng dụng, tự động nạp khi agent khởi động nhưng ít linh hoạt cho thay đổi động từng phiên chạy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn những trường nào trong service definition của Consul để mô tả instance, port, tag và health check?"
+        knowledge: "Cấu trúc service definition trong Consul: Name (tên dịch vụ logic), ID (định danh duy nhất từng instance trên node), Address và Port (socket truy cập), Tags / Meta (nhãn phiên bản, môi trường, trọng số) và khối Check/Checks (định nghĩa HTTP/TCP/TTL check gắn liền vòng đời instance)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích cách Consul sử dụng health check để lọc các endpoint không khỏe khi tra cứu dịch vụ như thế nào?"
+        knowledge: "Cơ chế kết hợp cả node-level check (trạng thái Serf/member sống của agent) và service-level check: truy vấn DNS của Consul tự động chỉ trả về các instance có tất cả check ở trạng thái passing, còn HTTP Health API cho phép lọc rõ bằng tham số passing=true."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh truy vấn Consul bằng DNS với HTTP API về dữ liệu trả về và khả năng lựa chọn instance ra sao?"
+        knowledge: "Đối chiếu giao diện truy vấn của Consul: DNS interface (<service>.service.consul) chuẩn hóa, không cần SDK nhưng chỉ trả IP/port (SRV) với metadata hạn chế và chịu ảnh hưởng TTL cache; HTTP API (/v1/health/service/<name>) trả về đầy đủ JSON gồm node, service metadata, tags, trạng thái check và hỗ trợ blocking queries/filtering."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá vai trò của tags hoặc metadata trong Consul khi cần định tuyến theo phiên bản ứng dụng như thế nào?"
+        knowledge: "Cách dùng Tags (ví dụ <tag>.<service>.service.consul trong DNS) và Meta key-value (lọc qua parameter filter trong HTTP API hoặc tích hợp proxy/Envoy): cho phép client hoặc load balancer tách biệt lưu lượng theo phiên bản (v1, canary), môi trường hoặc vùng mà không phải tách thành nhiều service name khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ mô tả cách Consul agent giao tiếp và cập nhật thông tin thành viên khi các nút tham gia hoặc rời cụm ra sao?"
+        knowledge: "Giao thức gossip (Serf/SWIM) trong Consul: các agent trao đổi thông tin thành viên (LAN gossip trong datacenter, WAN gossip giữa các datacenter), phát hiện node join/leave/fail phân tán không qua server trung tâm, rồi thông báo cho Consul server cập nhật trạng thái node-level serfHealth trong catalog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt thành viên Consul cluster còn sống với trạng thái khỏe của service instance được đăng ký như thế nào?"
+        knowledge: "Hai tầng kiểm tra độc lập trong Consul: trạng thái cluster member (serfHealth) xác định bản thân node/agent còn liên lạc được trong mạng Serf hay không, còn service check xác định tiến trình ứng dụng trên node đó có hoạt động đúng không. Khi node mất serfHealth, toàn bộ dịch vụ trên node đó bị coi là không khỏe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định cách client phát hiện thay đổi dịch vụ qua truy vấn định kỳ hoặc cơ chế blocking query của Consul ra sao?"
+        knowledge: "Cơ chế blocking queries đặc trưng của Consul HTTP API: client gửi request kèm index (X-Consul-Index) hiện tại và wait timeout; server giữ kết nối HTTP mở và trả về ngay khi catalog dịch vụ có thay đổi (index tăng), giúp nhận cập nhật gần như tức thời mà giảm lãng phí tài nguyên so với polling ngắn liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân tích điều gì xảy ra với tra cứu Consul khi một phần hạ tầng hoặc leader của cụm gặp sự cố?"
+        knowledge: "Hành vi của Consul (hệ CP dùng Raft) khi gặp sự cố cụm: nếu mất leader tạm thời, cụm cần bầu lại leader mới nên các thao tác ghi/đăng ký tạm dừng trong lúc election; các chế độ đọc (default, consistent, stale) quyết định việc client có thể đọc dữ liệu từ follower khi mất quorum/leader hay từ chối để đảm bảo tính nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá các điều kiện cần để triển khai Consul có khả năng chịu lỗi và quorum phù hợp như thế nào?"
+        knowledge: "Nguyên tắc thiết kế cụm Consul server dựa trên Raft quorum (N/2 + 1): triển khai số lượng server lẻ (thường 3 hoặc 5 node) phân bổ trên các availability zone/rack độc lập để chịu được (N-1)/2 lỗi; không đặt quá nhiều server tránh chậm đồng thuận Raft, đảm bảo độ trễ mạng thấp và cấu hình snapshot/backup định kỳ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế chính sách truy cập catalog và API của Consul để mỗi ứng dụng chỉ xem được thông tin cần thiết ra sao?"
+        knowledge: "Mô hình bảo mật Consul ACL (Access Control Lists): bật chế độ default_policy = deny, cấp token gắn với policy theo nguyên tắc tối thiểu quyền (service read/write cho đúng tên dịch vụ được phép, node read hạn chế, agent write giới hạn theo node), tách token theo ứng dụng/vai trò thay vì dùng chung management token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xử lý trường hợp Consul vẫn trả bản ghi service nhưng endpoint thực tế liên tục lỗi theo quy trình nào?"
+        knowledge: "Quy trình xử lý khi discovery trả endpoint lỗi thực tế: kiểm tra loại/nội dung health check trong Consul xem có quá nông (chỉ TCP port hoặc thiếu check phụ thuộc) hoặc TTL chưa hết hạn, kiểm tra trạng thái stale read hay cache DNS/client, xác minh firewall/mạng từ client tới IP đăng ký, và tạm thời cô lập bằng circuit breaker/retry phía client trong lúc sửa gốc rễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Service Discovery với Eureka và so sánh Service Registry"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách một ứng dụng sử dụng Eureka để đăng ký và nhận danh sách instance của dịch vụ khác như thế nào?"
+        knowledge: "Mô hình tương tác client-server của Netflix Eureka: ứng dụng nhúng Eureka client tự động gửi HTTP POST đăng ký thông tin instance lên Eureka server (register) và định kỳ tải toàn bộ hoặc phần thay đổi (delta) danh sách registry về cache cục bộ để thư viện cân bằng tải phía client chọn endpoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của heartbeat và lease renewal trong quá trình Eureka theo dõi service instance ra sao?"
+        knowledge: "Cơ chế theo dõi trạng thái sống trong Eureka dựa hoàn toàn vào client push: instance định kỳ gửi heartbeat (gia hạn lease trên server, mặc định mỗi 30s); nếu server không nhận được gia hạn quá leaseExpirationDuration (mặc định 90s), tác vụ eviction chạy định kỳ sẽ xóa instance khỏi registry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt register, renew, fetch registry và deregister trong vòng đời Eureka client như thế nào?"
+        knowledge: "Bốn pha API chính trong vòng đời Eureka client: register (khai báo metadata/endpoint khi khởi động), renew (gửi heartbeat giữ lease còn hiệu lực), fetch registry (kéo full hoặc delta danh sách các dịch vụ về cache định kỳ) và deregister/cancel (chủ động xóa bản ghi khi shutdown êm để không phải chờ lease hết hạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích ảnh hưởng của chu kỳ fetch registry và bộ nhớ đệm client đến độ mới danh sách endpoint như thế nào?"
+        knowledge: "Hiện tượng độ trễ lan truyền nhiều tầng trong Eureka (hệ AP): tổng thời gian từ khi instance thay đổi đến khi client thấy gồm thời gian đăng ký/hết hạn lease + chu kỳ eviction trên server + chu kỳ server đồng bộ cache nội bộ (response cache / read-write cache) + chu kỳ registryFetchIntervalSeconds trên client (thường cộng dồn hàng chục giây)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá lý do Eureka có cơ chế self-preservation và tác động đến các bản ghi có thể đã lỗi như thế nào?"
+        knowledge: "Bản chất chế độ tự bảo vệ (Self-Preservation Mode) của Eureka: khi tỷ lệ heartbeat nhận được tụt xuống dưới ngưỡng kỳ vọng (mặc định 85%), Eureka giả định sự cố đến từ phân hoạch mạng chứ không phải mọi instance cùng chết, nên ngừng xóa bản ghi hết hạn lease; đổi lại tính khả dụng, client có thể nhận phải endpoint đã sập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế hành vi client khi Eureka server không khả dụng trong thời gian ngắn nhưng cache registry vẫn còn như thế nào?"
+        knowledge: "Khả năng chịu lỗi phía client nhờ local cache: khi Eureka server gián đoạn, client vẫn tiếp tục dùng danh sách endpoint đã cache trong bộ nhớ để định tuyến traffic bình thường, kết hợp retry/circuit breaker ở tầng gọi dịch vụ để tự loại tạm các endpoint đã chết thật, và thiết lập chu kỳ kết nối lại không gây bão request khi server phục hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt trạng thái instance do Eureka ghi nhận với kiểm tra readiness thực tế trước khi gửi request ra sao?"
+        knowledge: "Hạn chế của trạng thái UP trong Eureka: mặc định UP chỉ phản ánh việc instance gửi heartbeat thành công, không đảm bảo ứng dụng sẵn sàng xử lý nghiệp vụ hoặc kết nối tới DB ổn định (trừ khi tích hợp HealthCheckHandler gắn với readiness probe). Client vẫn cần timeout, retry có điều kiện và circuit breaker ở lớp gọi mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích cách nhiều Eureka server hỗ trợ khả dụng của discovery và những trường hợp đồng bộ có thể chậm như thế nào?"
+        knowledge: "Mô hình peer-to-peer replication bất đồng bộ giữa các Eureka server (không có leader/consensus cứng): mỗi server vừa phục vụ client vừa replicate thao tác register/renew/cancel sang các peer khác. Khi một server mới khởi động, mất kết nối peer tạm thời hoặc response cache chưa làm mới, dữ liệu giữa các node Eureka có thể đồng bộ chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn các thông tin instance ID, hostname, port và metadata cho Eureka trong môi trường nhiều container ra sao?"
+        knowledge: "Lưu ý cấu hình Eureka trong Docker/Kubernetes: phải đảm bảo preferIpAddress hoặc hostname phân giải được giữa các container/pod, instanceId phải duy nhất (ví dụ gắn container ID/pod IP/token thay vì dùng chung tên host hoặc IP ảo trùng nhau), khai báo đúng port ánh xạ ngoài container nếu có NAT, và gắn metadata cho routing/zone."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra điều gì khi Eureka hiển thị instance UP nhưng client vẫn không kết nối được?"
+        knowledge: "Các điểm cần rà soát khi Eureka báo UP nhưng lỗi kết nối: kiểm tra IP/hostname và port được đăng ký (có bị ghi nhầm IP loopback/container nội bộ không), kiểm tra firewall/Security Group/NetworkPolicy từ client tới instance, kiểm tra instance có đang khởi tạo chưa mở port hoặc treo xử lý dù heartbeat thread vẫn chạy, và xác minh TLS/protocol."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ so sánh Consul và Eureka về mô hình health, cách client lấy cập nhật và phạm vi áp dụng như thế nào?"
+        knowledge: "So sánh kiến trúc Consul (CP - Raft) và Eureka (AP - eventual consistency): Consul dùng agent-based active health check và node gossip, hỗ trợ DNS lẫn HTTP blocking queries, phù hợp đa ngôn ngữ và hạ tầng tổng quát; Eureka chủ yếu dùng heartbeat client-push kèm self-preservation, client-side polling cache, gắn chặt hệ sinh thái JVM/Spring Cloud."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ đánh giá khác biệt vận hành giữa service registry riêng và cơ chế discovery được tích hợp trong nền tảng orchestration ra sao?"
+        knowledge: "Đánh đổi giữa standalone registry (Consul/Eureka tự quản trị) và built-in orchestration discovery (như Kubernetes Service/CoreDNS): registry riêng đòi hỏi vận hành quorum/cluster, bảo trì SDK/agent và đồng bộ vòng đời container thủ công; built-in discovery tận dụng control plane sẵn có, giảm thành phần vận hành nhưng giới hạn hơn khi chạy đa nền tảng ngoài cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kubernetes Service, EndpointSlice và CoreDNS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả cách Kubernetes Service cung cấp địa chỉ ổn định cho tập Pod có vòng đời thay đổi như thế nào?"
+        knowledge: "Vai trò trừu tượng hóa của Kubernetes Service: Pod có IP động (ephemeral) thay đổi mỗi lần tái tạo, còn Service cấp một tên DNS và IP ảo (ClusterIP) cố định suốt vòng đời Service; control plane liên tục cập nhật ánh xạ từ Service tới danh sách Pod IP thực tế qua cơ chế selector và proxy mạng trên từng node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Label selector quyết định những Pod nào thuộc phạm vi phục vụ của một Kubernetes Service theo cơ chế nào?"
+        knowledge: "Cơ chế khớp nhãn động (loose coupling bằng spec.selector): EndpointSlice controller trong kube-controller-manager theo dõi toàn bộ Pod cùng namespace; bất kỳ Pod nào có tập labels khớp hoàn toàn với selector của Service (và đạt điều kiện sẵn sàng) sẽ được đưa vào danh sách endpoint phục vụ của Service đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt Service, Pod IP và EndpointSlice trong cơ chế theo dõi endpoint của Kubernetes như thế nào?"
+        knowledge: "Mối quan hệ giữa ba tài nguyên Kubernetes: Service định nghĩa mặt tiền logic (tên, ClusterIP, port, selector); Pod IP là địa chỉ mạng thực tế của từng pod; EndpointSlice là đối tượng trung gian lưu danh sách nhỏ gọn các cặp IP:port cùng trạng thái readiness/topology của các Pod mục tiêu, giúp mở rộng tốt hơn Endpoints cũ khi số lượng Pod lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định Pod readiness ảnh hưởng đến việc một endpoint có được đưa vào tập phục vụ traffic như thế nào?"
+        knowledge: "Tác động của readinessProbe lên trạng thái conditions.ready trong EndpointSlice: chỉ khi Pod vượt qua readiness probe (và chưa ở trạng thái terminating), endpoint tương ứng mới được đánh dấu ready để kube-proxy/ingress đưa vào quy tắc chuyển tiếp traffic; khi readiness fail, Pod không bị restart nhưng bị rút khỏi luồng nhận request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả luồng từ client Pod truy vấn DNS tên Service đến lúc kết nối đến Pod đích ra sao?"
+        knowledge: "Luồng xử lý mạng nội bộ Kubernetes: client Pod tra cứu tên Service tới CoreDNS (qua nameserver cấu hình trong /etc/resolv.conf), nhận về ClusterIP (hoặc danh sách Pod IP nếu headless); khi client gửi gói tin tới ClusterIP, rule iptables/IPVS/eBPF do kube-proxy (hoặc CNI) cài trên node thực hiện DNAT trực tiếp tới một Pod IP đích đang ready."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt ClusterIP Service và headless Service theo kết quả DNS và trách nhiệm chọn endpoint như thế nào?"
+        knowledge: "Khác biệt giữa ClusterIP (clusterIP được cấp phát) và Headless (clusterIP: None): ClusterIP trả về một bản ghi A duy nhất là IP ảo của Service và giao việc chọn Pod cho kube-proxy ở tầng L4; Headless không cấp VIP mà CoreDNS trả về trực tiếp tập hợp các bản ghi A (Pod IP) của các Pod ready, buộc client tự thực hiện cân bằng tải hoặc kết nối tới từng Pod cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích cách client kết nối qua ClusterIP và cơ chế chuyển tiếp đến backend ở tầng mạng ra sao?"
+        knowledge: "Bản chất ClusterIP là địa chỉ ảo (VIP) không gắn trên card mạng vật lý nào: trên từng worker node, kube-proxy (chế độ iptables hoặc IPVS) hoặc CNI (như Cilium eBPF) đồng bộ danh sách EndpointSlice để lập trình bảng định tuyến/NAT ở kernel, bắt gói tin gửi tới ClusterIP:port và thực hiện chọn rồi DNAT tới IP:targetPort của Pod đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá khi nào nên dùng headless Service cho ứng dụng cần biết từng instance thay vì một địa chỉ logic?"
+        knowledge: "Các bài toán cần Headless Service (clusterIP: None): hệ thống có trạng thái (StatefulSet như database cluster, Kafka, ZooKeeper) cần kết nối tới định danh ổn định từng peer (pod-0.service...), hoặc ứng dụng dùng gRPC/client-side load balancing muốn tự nắm danh sách Pod IP thực để phân phối tải L7 thay vì qua NAT tầng L4 của kube-proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt vai trò của CoreDNS với cơ chế quản lý endpoint trong control plane Kubernetes như thế nào?"
+        knowledge: "Phân tách nhiệm vụ giữa CoreDNS và EndpointSlice/kube-proxy: CoreDNS lắng nghe API Server (Service và EndpointSlice) để phản hồi truy vấn tên miền (trả ClusterIP hoặc các Pod IP cho headless/SRV), không làm nhiệm vụ điều phối gói tin mạng; việc cập nhật danh sách Pod IP theo selector thuộc EndpointSlice controller, còn chuyển tiếp gói tin thuộc về kube-proxy/CNI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra hành vi DNS của Service khi sử dụng tên ngắn, namespace và tên miền cụm đầy đủ ra sao?"
+        knowledge: "Cơ chế phân giải tên theo search và ndots (thường ndots:5) trong Pod: dùng tên ngắn (svc) chỉ phân giải được trong cùng namespace; dùng <svc>.<ns> truy cập chéo namespace; dùng FQDN (<svc>.<ns>.svc.cluster.local.) tránh thử nối qua các search domain liên tiếp, giảm độ trễ và lượng truy vấn DNS dư thừa (nhất là khi gọi tên miền bên ngoài cluster)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân biệt Kubernetes Service type ClusterIP, NodePort và LoadBalancer theo phạm vi truy cập ra sao?"
+        knowledge: "Phân lớp phạm vi phơi bày dịch vụ của Kubernetes Service: ClusterIP chỉ truy cập nội bộ trong cluster; NodePort mở thêm một cổng tĩnh trên IP của mọi worker node để nhận kết nối từ bên ngoài cluster qua node IP; LoadBalancer tích hợp cloud provider (hoặc MetalLB) cấp External IP/LB bên ngoài chuyển tiếp qua NodePort/ClusterIP xuống Pod."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Vòng đời Endpoint, Headless Service và vận hành trong Kubernetes"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả quá trình scale Deployment tăng Pod và cách danh sách endpoint của Service được cập nhật như thế nào?"
+        knowledge: "Chuỗi cập nhật bất đồng bộ khi scale-out trong Kubernetes: Deployment/ReplicaSet controller tạo Pod mới, Scheduler gán node và kubelet chạy container; khi readinessProbe pass, kubelet cập nhật status Pod lên API Server; EndpointSlice controller đưa IP Pod mới vào EndpointSlice, từ đó kube-proxy trên mọi node (và CoreDNS nếu headless) đồng bộ rule định tuyến mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý việc một Pod đang terminating vẫn còn kết nối dài và traffic đang xử lý bằng cách nào?"
+        knowledge: "Hiện tượng race condition khi Pod bị xóa (SIGTERM chạy song song với quá trình gỡ EndpointSlice trên các node): cần kết hợp preStop hook (chờ khoảng sleep ngắn để kube-proxy/ingress kịp cập nhật rule ngừng gửi kết nối mới), thiết lập terminationGracePeriodSeconds đủ lớn, và ứng dụng tự drain các request/kết nối đang mở trước khi thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định vì sao Service không có endpoint dù các Pod đã được tạo thành công như thế nào?"
+        knowledge: "Các nguyên nhân chính khiến Service rỗng endpoint: nhãn trong Service.spec.selector không khớp chính xác với Pod.metadata.labels, Pod chưa đạt điều kiện Ready (readinessProbe lỗi hoặc đang khởi động), Pod nằm khác namespace với Service, hoặc trường targetPort đặt tên không khớp với tên cổng khai báo trong container spec."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra mối liên hệ giữa readiness probe, label và EndpointSlice khi một số Pod không nhận traffic ra sao?"
+        knowledge: "Các bước đối chiếu khi chỉ một phần Pod nhận traffic: kiểm tra nhãn của các Pod bị thiếu có khớp selector không, kiểm tra trạng thái Ready và sự kiện lỗi readiness của Pod, rồi kiểm tra trường ready và terminating trong đối tượng EndpointSlice để xác định lỗi nằm ở tầng khai báo Pod hay ở tầng đồng bộ kube-proxy/CNI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt DNS của headless Service và load balancing ở phía client khi kết quả chứa nhiều Pod IP như thế nào?"
+        knowledge: "Phân định trách nhiệm với Headless Service: CoreDNS chỉ cung cấp danh sách các Pod IP hiện tại (và có thể xáo trộn thứ tự mỗi lần trả lời), hoàn toàn không theo dõi tải hay tự mở kết nối; client cần có cơ chế phân giải lại định kỳ và áp dụng thuật toán load balancing (như gRPC round-robin trên tập địa chỉ hoặc pool đa kết nối) thay vì chỉ ghim vào IP đầu tiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích sự cố một số client dùng cache DNS quá lâu trong lúc Pod phía sau headless Service được thay thế ra sao?"
+        knowledge: "Hệ quả của client cache DNS hoặc giữ kết nối lâu với headless Service: vì không có tầng VIP ClusterIP đứng giữa che chắn, khi Pod cũ bị thay bởi Pod IP mới, client giữ IP cũ trong runtime cache hoặc HTTP keep-alive/gRPC channel sẽ tiếp tục gửi request vào IP đã biến mất (gây timeout/refused) và bỏ qua các Pod mới tạo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá vai trò của NetworkPolicy trong việc cho phép client truy cập Service và Pod đích như thế nào?"
+        knowledge: "Phân biệt discovery (phân giải được IP) với khả năng thông mạch ở tầng mạng (L3/L4): NetworkPolicy kiểm soát kết nối dựa trên nhãn Pod/namespace/IP nguồn-đích (áp dụng sau khi ClusterIP DNAT thành Pod IP). Nếu thiếu rule Egress từ client Pod (kể cả tới CoreDNS UDP/TCP 53) hoặc thiếu Ingress tới Pod đích, DNS/Service vẫn tồn tại nhưng kết nối thực tế bị drop."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ so sánh cách phát hiện endpoint trong Kubernetes với việc duy trì Eureka hoặc Consul trong một cluster ra sao?"
+        knowledge: "Đánh đổi kiến trúc trong Kubernetes: Kubernetes Service + EndpointSlice + CoreDNS gắn liền vòng đời Pod, không cần chạy thêm registry riêng hay phụ thuộc SDK trong app; tuy nhiên nếu cần tính năng nâng cao như L7 health check phức tạp, metadata routing động, chia sẻ dịch vụ đa cluster/VM ngoài K8s hoặc client-side LB tinh vi thì mới cân nhắc Service Mesh hoặc Consul/Eureka."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn cách discovery cho dịch vụ nằm ngoài Kubernetes nhưng cần được truy cập từ các Pod như thế nào?"
+        knowledge: "Các mẫu tích hợp dịch vụ ngoài cluster vào chuẩn discovery của Kubernetes: dùng Service loại ExternalName (ánh xạ CNAME tới tên miền ngoài, không qua kube-proxy VIP), dùng Service không có selector kết hợp tạo thủ công EndpointSlice/Endpoints trỏ tới IP ngoài (tận dụng được ClusterIP/port mapping nội bộ), hoặc dùng egress gateway/service mesh sync."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Cân bằng tải phía Client, Circuit Breaker và Connection Pool"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh lựa chọn một endpoint ngẫu nhiên, round-robin và weighted routing dựa trên tính đồng nhất của instance ra sao?"
+        knowledge: "Tiêu chí chọn thuật toán phân tải: random và round-robin giả định mọi instance có cấu hình và chi phí xử lý tương đương (nhưng round-robin phân đều ngắn hạn tốt hơn trên tập client nhỏ); weighted routing cần thiết khi instance khác nhau về CPU/RAM, hiệu năng phần cứng hoặc khi điều tiết phần trăm lưu lượng cho phiên bản mới/canary."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá vai trò của health state và độ trễ trong chiến lược cân bằng tải phía client như thế nào?"
+        knowledge: "Kết hợp thông tin sức khỏe và phản hồi thời gian thực ở tầng client LB: ngoài trạng thái healthy từ registry, thuật toán thông minh (như Least Requests, Peak EWMA, Power of Two Choices) dùng độ trễ phản hồi (latency) và số request đang xử lý tại client để né các instance đang suy giảm hiệu năng (gray failure) trước khi health check kịp đánh dấu chết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định khi nào cần zone-aware routing để giảm độ trễ và chi phí trao đổi giữa các vùng ra sao?"
+        knowledge: "Nguyên lý định tuyến ưu tiên cùng vùng (locality / zone-aware routing): ưu tiên chọn endpoint cùng availability zone/region với client dựa trên metadata topology nhằm giảm độ trễ RTT mạng và chi phí truyền dữ liệu cross-AZ; đồng thời phải thiết kế cơ chế fallback sang vùng khác khi tỷ lệ instance khỏe trong vùng nội bộ xuống thấp để tránh quá tải cục bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích hiện tượng tất cả client đồng loạt gọi một instance sau thay đổi registry gây mất cân bằng tải như thế nào?"
+        knowledge: "Hiện tượng thundering herd / herd behavior sau cập nhật registry: xảy ra khi tất cả client dùng thuật toán xác định giống hệt nhau (ví dụ cùng reset con trỏ round-robin về phần tử đầu danh sách, hoặc chọn duy nhất một endpoint vừa mới thêm/khỏe lại khi warm-up), khiến lưu lượng đổ dồn vào một vài instance tạo spike CPU và lỗi dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn cơ chế giới hạn kết nối, timeout và retry của client để tránh dồn tải lên endpoint đang lỗi ra sao?"
+        knowledge: "Bảo vệ dịch vụ đích bằng bộ kiểm soát phía client: đặt giới hạn kết nối/request đồng thời (max connections/concurrency limit) và connect/request timeout chặt chẽ để giải phóng tài nguyên nhanh; cấu hình retry có giới hạn số lần, dùng exponential backoff kèm jitter và retry budget nhằm tránh nhân bội lưu lượng (retry storm) lên hệ thống đang quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế retry sang endpoint khác mà vẫn giữ tính an toàn của các request không có tính idempotent như thế nào?"
+        knowledge: "Phân loại điều kiện an toàn khi retry qua endpoint khác: chỉ tự động retry với thao tác idempotent (GET, PUT, DELETE) hoặc lỗi xảy ra chắc chắn trước khi gửi dữ liệu tới tầng xử lý (như lỗi TCP connect refused/timeout trước khi ghi payload); với thao tác không idempotent (POST tạo giao dịch), cần dùng Idempotency-Key ở phía server hoặc không tự động retry khi đã gửi request qua mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá khi nào circuit breaker cần loại tạm một endpoint mà không sửa trạng thái chung trong registry ra sao?"
+        knowledge: "Phân biệt outlier detection/circuit breaker cục bộ ở client với trạng thái toàn cục trong registry: khi lỗi mang tính cục bộ giữa một nhóm client tới một endpoint (lỗi đường truyền cục bộ, gray failure, timeout từng phần) hoặc cần phản ứng tức thời dưới 1 giây trước khi registry kịp kiểm tra, circuit breaker loại tạm ở local và tự thử lại (half-open) mà không làm biến động danh sách chung của toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt service discovery chọn nơi kết nối với các cơ chế định tuyến HTTP theo nội dung request như thế nào?"
+        knowledge: "Phân tầng trách nhiệm giữa discovery và L7 routing: service discovery xác định tập hợp địa chỉ IP:port khả dụng cho một tên dịch vụ; L7 routing (API Gateway/Service Mesh/Ingress) phân tích URI path, HTTP method, header, cookie hoặc tỷ lệ trọng số để quyết định gọi tới tên dịch vụ logic hoặc tập con (subset/version) nào trước khi discovery phân giải thành endpoint cụ thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích tác động của connection pooling và keep-alive đến việc cập nhật endpoint khi registry đã đổi như thế nào?"
+        knowledge: "Xung đột giữa tái sử dụng kết nối dài (HTTP keep-alive, gRPC HTTP/2 multiplexing, connection pool) và danh sách endpoint mới: vì kết nối TCP đã mở không tra cứu lại DNS/registry cho từng request, client vẫn tiếp tục gửi traffic qua kết nối cũ tới instance đã bị gỡ khỏi registry hoặc không tận dụng được instance mới thêm vào nếu không cấu hình maxConnectionAge hoặc chủ động đóng pool khi endpoint biến mất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý kết nối lâu tới instance cũ khi danh sách endpoint mới đã loại instance đó ra sao?"
+        knowledge: "Chiến lược xử lý kết nối dài (long-lived connections) khi endpoint bị loại: đặt vòng đời tối đa cho kết nối (max-idle-time, max-connection-age kèm jitter) ở client để tái cân bằng định kỳ; khi nhận thông báo endpoint bị xóa/draining từ registry/watch, loại endpoint khỏi bộ chọn mới và đóng êm các kết nối nhàn rỗi/hết in-flight; phía server gửi Connection: close hoặc HTTP/2 GOAWAY khi shutdown."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Cache Discovery, tính khả dụng và đánh đổi phân tán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn TTL hoặc thời hạn cache cho danh sách endpoint bằng cách cân bằng độ mới và tải lên registry như thế nào?"
+        knowledge: "Bài toán tối ưu TTL cache phía client: TTL quá ngắn tăng số lượng QPS đọc và áp lực serialization lên registry (nhất là khi số lượng client lớn); TTL quá dài làm chậm nhận biết instance mới hoặc kéo dài thời gian gọi nhầm endpoint đã hủy. Cần dựa vào tốc độ churn của dịch vụ, chi phí của registry và bổ sung cơ chế push/watch để giảm nhu cầu polling dày đặc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả các chiến lược invalidation, refresh và watch khi cache discovery ở phía ứng dụng như thế nào?"
+        knowledge: "Ba cơ chế duy trì cache discovery phía client: TTL-based passive refresh (chỉ tải lại khi hết hạn, có độ trễ); background periodic refresh kèm stale-while-revalidate (làm mới ngầm không chặn request); event-driven watch/streaming (nhận thông báo thay đổi tức thì để invalidate/cập nhật từng phần, kết hợp resync định kỳ phòng mất sự kiện)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định ảnh hưởng của stale cache với dịch vụ đã scale down hoặc thay đổi địa chỉ IP như thế nào?"
+        knowledge: "Rủi ro nghiêm trọng của stale cache khi hạ tầng thu hẹp hoặc tái cấp IP: nếu IP cũ chỉ ngừng chạy, client gặp lỗi connection refused/timeout cho tới khi hết cache; nguy hiểm hơn trong môi trường tái sử dụng IP nhanh (như VPC/Pod IP), IP cũ có thể đã được gán cho một dịch vụ hoàn toàn khác khiến client gửi nhầm dữ liệu sang sai dịch vụ nếu thiếu xác thực mTLS/identity."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích tình huống registry đang phân hoạch mạng khiến hai nhóm client nhìn thấy tập endpoint khác nhau ra sao?"
+        knowledge: "Phân tích sự cố split-brain / phân hoạch mạng ở service registry: tùy kiến trúc AP hay CP, nếu các node registry không đồng bộ được hoặc phân tách thành hai vùng, nhóm client kết nối vào hai phân vùng khác nhau sẽ thấy tập endpoint lệch nhau; dẫn đến một số instance mất traffic hoàn toàn trong khi nhóm khác quá tải, hoặc nhận bản ghi cũ không còn tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá ưu tiên tính nhất quán hay tính khả dụng của dữ liệu discovery theo yêu cầu hệ thống như thế nào?"
+        knowledge: "Áp dụng định lý CAP cho service discovery: hệ thống ưu tiên AP (như Eureka, chế độ stale read) vẫn trả về danh sách endpoint cũ khi mất quorum để duy trì kết nối liên tục cho các dịch vụ chịu được sai số ngắn; hệ thống ưu tiên CP (như Consul mặc định, etcd/ZooKeeper) từ chối đọc/ghi không nhất quán để đảm bảo không chọn nhầm endpoint sai hoặc mâu thuẫn trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế hành vi fail-open hoặc fail-closed khi thông tin health hoặc discovery không còn cập nhật như thế nào?"
+        knowledge: "Lựa chọn chính sách ứng xử khi mất nguồn cập nhật health/discovery: fail-open (giữ lại danh sách endpoint biết gần nhất hoặc coi là khả dụng nếu hệ thống giám sát hỏng) ưu tiên tránh sập toàn dịch vụ vì lỗi hạ tầng discovery; fail-closed (ngừng định tuyến hoặc trả lỗi ngay) chỉ dùng cho tác vụ cực kỳ nhạy cảm với dữ liệu sai lệch hoặc yêu cầu bảo mật/nhất quán nghiêm ngặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng cơ chế fallback khi registry hoặc DNS gặp sự cố nhưng client đã có danh sách endpoint tin cậy ra sao?"
+        knowledge: "Cơ chế Last-Known-Good (LKG) fallback: tách riêng chu kỳ cập nhật cache với thời gian sử dụng khẩn cấp—khi registry/DNS timeout hoặc trả lỗi, client giữ lại danh sách endpoint hợp lệ trước đó thay vì xóa trắng cache (tránh empty endpoint list), đồng thời kết hợp kiểm tra sức khỏe cục bộ (circuit breaker) để tự lọc những endpoint thật sự hỏng trong danh sách LKG đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá rủi ro của việc hardcode endpoint dự phòng so với duy trì cache đã có thời hạn như thế nào?"
+        knowledge: "So sánh static fallback list với LKG cache: hardcode endpoint dự phòng nhanh chóng lỗi thời khi IP thay đổi hoặc scale lại, tạo cảm giác an toàn giả tạo và có nguy cơ gọi nhầm dịch vụ khác khi IP được tái cấp phát; cache LKG phản ánh đúng trạng thái hạ tầng gần nhất nhưng cần giới hạn thời gian giữ tối đa (grace window) và cảnh báo sớm khi dữ liệu quá cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế quy tắc loại instance lỗi mà không loại toàn bộ cụm vì sự cố giám sát chung ra sao?"
+        knowledge: "Cơ chế chống loại bỏ hàng loạt (Panic Mode / Minimum Healthy Threshold): thiết lập ngưỡng sàn số lượng/tỷ lệ endpoint khỏe tối thiểu (ví dụ nếu số instance healthy tụt dưới ngưỡng phần trăm quy định hoặc toàn bộ cùng mất heartbeat như self-preservation), hệ thống tạm ngừng việc rút endpoint mà chuyển sang giữ lại tập endpoint để tránh lỗi ở health checker làm sập toàn cụm dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ giải thích vì sao registry có nhiều replica vẫn có thể trở thành điểm nghẽn nếu client truy vấn quá thường xuyên?"
+        knowledge: "Điểm nghẽn hiệu năng dù đã nhân bản replica registry: các thao tác ghi/đăng ký/heartbeat vẫn phải đi qua leader hoặc đồng bộ giữa các replica (tăng chi phí Raft/replication); ở chiều đọc, hàng nghìn client đồng loạt polling toàn bộ catalog (full snapshot) với tần suất cao gây bão CPU serialize JSON/protobuf và bão hòa băng thông mạng nếu không có caching, delta fetch, watch hoặc local agent trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn và đo những chỉ số nào để xác định độ trễ lan truyền cập nhật registry đến từng client?"
+        knowledge: "Phương pháp đo đạc propagation latency đầu-cuối: ghi nhận dấu thời gian tại các mốc (lúc instance đổi trạng thái/đăng ký -> lúc registry ghi nhận commit -> lúc client nhận được bản ghi mới qua watch/poll và cập nhật LB pool), theo dõi phân vị p50/p95/p99 của độ trễ lan truyền, tỷ lệ phiên bản cache lệch (version skew) giữa các client và số lượng request lỗi 503/connection error trong cửa sổ chuyển tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Bảo mật, xác thực và cách ly trong Service Discovery"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế kiểm soát danh tính của service instance trước khi cho phép đăng ký endpoint vào registry ra sao?"
+        knowledge: "Cơ chế xác thực danh tính (workload identity) khi đăng ký: không chỉ tin vào IP mạng hay tên tự khai báo, mà yêu cầu chứng thực bằng mTLS client certificate (như SPIFFE/SPIRE), token định danh từ nền tảng (Kubernetes ServiceAccount JWT, cloud IAM/instance metadata) để registry xác minh thực thể đó thực sự có quyền đại diện cho tên dịch vụ tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân quyền đăng ký, cập nhật, hủy đăng ký và đọc thông tin discovery theo nguyên tắc tối thiểu quyền như thế nào?"
+        knowledge: "Thiết kế RBAC/ACL theo nguyên tắc least privilege trong discovery: tách riêng quyền ghi (chỉ cho phép chính workload hoặc registrar/control plane của dịch vụ X được register/deregister/update đúng bản ghi của dịch vụ X) và quyền đọc (chỉ cho phép các client/proxy nằm trong ma trận giao tiếp hợp lệ được tra cứu danh sách endpoint của X, tránh lộ toàn bộ topology cụm)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng TLS hoặc mTLS để bảo vệ kết nối đến registry và xác thực các thành phần tham gia ra sao?"
+        knowledge: "Vai trò hai lớp của TLS và mTLS trên kênh discovery: TLS một chiều mã hóa dữ liệu truyền và giúp client/instance xác minh đang kết nối đúng tới registry thật (chống giả mạo server/MITM); mTLS xác thực hai chiều giúp registry nhận diện chính xác danh tính từng client/agent kết nối dựa trên chứng chỉ X.509/SAN trước khi cấp phép đọc hoặc ghi catalog."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá rủi ro khi một bên trái phép đăng ký endpoint giả mạo dưới tên dịch vụ hợp lệ như thế nào?"
+        knowledge: "Hậu quả nghiêm trọng của rogue registration (service impersonation / traffic hijacking): kẻ tấn công đăng ký IP độc hại dưới tên dịch vụ hợp lệ khiến client gửi lưu lượng (gồm token, dữ liệu nhạy cảm) về phía kẻ tấn công, thực hiện tấn công nghe lén/MITM, trả dữ liệu giả mạo hoặc gây từ chối dịch vụ (blackhole traffic) nếu không kiểm soát chặt quyền ghi và mTLS đầu-cuối tới backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích những loại metadata nhạy cảm không nên công khai qua DNS hoặc catalog dịch vụ ra sao?"
+        knowledge: "Nguyên tắc tối giản dữ liệu discovery: không đưa thông tin nhạy cảm (API key, mật khẩu, PII, cấu hình nội bộ chi tiết, phiên bản phần mềm cụ thể dễ lộ lỗ hổng) vào DNS TXT/SRV hoặc service tags/metadata vốn thường được đọc rộng rãi bởi nhiều thành phần ít đặc quyền hoặc lưu trong log/cache không mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý và xoay vòng token, ACL credential hoặc chứng chỉ của discovery client như thế nào?"
+        knowledge: "Vòng đời credential tự động cho discovery: tránh hardcode token/chứng chỉ dài hạn trong file cấu hình; dùng cơ chế cấp phát động thời hạn ngắn (short-lived token/certificate qua Vault, SPIRE hoặc Kubernetes projected token), hỗ trợ reload nóng (hot-reload) không gián đoạn kết nối, và thực hiện xoay vòng có giai đoạn chuyển tiếp (overlap window) trước khi thu hồi bản cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ cân nhắc bảo vệ DNS nội bộ trước thay đổi trái phép và dữ liệu tra cứu bị làm giả theo những cơ chế nào?"
+        knowledge: "Biện pháp bảo vệ DNS discovery nội bộ: khóa quyền cập nhật bản ghi/zone qua API xác thực hoặc TSIG, cô lập mạng cho kênh truy vấn tới resolver nội bộ (chống DNS spoofing/cache poisoning), dùng DNS over TLS/HTTPS (DoT/DoH) giữa stub và upstream nếu đi qua mạng không tin cậy, hoặc cân nhắc DNSSEC khi có nhu cầu xác thực toàn vẹn bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định cách tách thông tin discovery giữa tenant, namespace và môi trường để giảm nguy cơ truy cập chéo như thế nào?"
+        knowledge: "Mô hình cách ly đa tầng (isolation) trong discovery: phân tách logic bằng namespace/partition/domain (như Consul Admin Partitions/Namespaces, Kubernetes Namespace), kết hợp chính sách ACL cấm tra cứu chéo nếu không được cấp quyền tường minh, và phân tách vật lý (mạng/cluster/VPC riêng) cho các ranh giới bảo mật cao như giữa production và non-production hoặc giữa các tenant độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế nhật ký kiểm toán cho hoạt động đăng ký và thay đổi endpoint nhằm hỗ trợ điều tra sự cố ra sao?"
+        knowledge: "Thiết kế audit logging cho control plane discovery: ghi nhận đầy đủ ai/identity nào thực hiện thao tác gì (register, deregister, update health/metadata, đổi ACL) vào thời điểm nào, từ IP nguồn nào và kết quả thành công/từ chối, đẩy về kho log tập trung bất biến để phục vụ truy vết sự cố mất endpoint bất thường hoặc hành vi xâm nhập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Chẩn đoán sự cố phân giải và kết nối Endpoint"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lập quy trình chẩn đoán khi client báo không tìm thấy service name dù instance đang chạy như thế nào?"
+        knowledge: "Quy trình khoanh vùng top-down khi không tìm thấy service name: kiểm tra tên dịch vụ/namespace/environment/FQDN có khớp không -> kiểm tra tiến trình có đăng ký thành công lên registry/Service selector có khớp không -> kiểm tra trạng thái health/readiness của endpoint có đang lọc bỏ không -> kiểm tra quyền ACL/NetworkPolicy và cấu hình kết nối của client tới đúng registry/DNS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt lỗi không phân giải được tên, lỗi không có endpoint khỏe và lỗi kết nối mạng đến endpoint ra sao?"
+        knowledge: "Tách biệt ba lớp lỗi qua thông điệp và trạng thái hệ thống: (1) Lỗi phân giải tên (NXDOMAIN, UnknownHostException, 404 trên registry) nghĩa là tên dịch vụ không tồn tại hoặc sai cấu hình DNS/registry; (2) Không có endpoint khỏe (No instances available, DNS trả rỗng, EndpointSlice ready=0) nghĩa là có dịch vụ nhưng không instance nào pass check; (3) Lỗi mạng (Connection refused, Timeout) xảy ra sau khi đã có IP:port nhưng bị chặn tường lửa, sai port hoặc tiến trình không lắng nghe."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kết hợp kết quả DNS, thông tin registry, health check và log client để tìm nguyên nhân request thất bại như thế nào?"
+        knowledge: "Phương pháp đối chiếu chéo đa nguồn (correlation): lấy chính xác IP:port và timestamp từ log lỗi của client -> đối chiếu xem IP đó có còn trong danh sách trả về của DNS/registry tại thời điểm đó không -> kiểm tra lịch sử sự kiện health check/eviction/pod termination của instance mang IP đó để phân biệt giữa lỗi stale cache phía client, lỗi chuyển tiếp mạng hay lỗi ứng dụng backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng dig hoặc nslookup để kiểm tra địa chỉ Service và so sánh với EndpointSlice hoặc registry như thế nào?"
+        knowledge: "Thực hành đối chiếu dữ liệu thực tế: chạy dig/nslookup trực tiếp từ môi trường của client (chỉ định đúng resolver của Pod/host) để xem bản ghi A/SRV và TTL trả về, rồi so sánh với trạng thái gốc tại nguồn chân lý (EndpointSlice/Service trong Kubernetes hoặc Consul/Eureka API) nhằm phát hiện sai lệch do DNS cache, sai search domain hoặc sync lag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định bằng chứng nào cho thấy client sử dụng cache endpoint cũ sau một lần rollout ra sao?"
+        knowledge: "Các dấu hiệu chứng minh client dùng stale cache sau rollout: log client vẫn ghi nhận địa chỉ IP/instance ID của phiên bản cũ đã bị terminate; metrics/log tại endpoint cũ vẫn nhận traffic sau thời điểm deregister; tỷ lệ lỗi connection refused/timeout xảy ra đúng ở một vài client chưa restart trong khi dig/API registry từ máy khác đã chỉ hoàn toàn sang tập IP mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đo khoảng thời gian từ lúc Pod hoặc instance được đánh dấu không khỏe đến lúc traffic thực sự ngừng gửi đến đó như thế nào?"
+        knowledge: "Cách đo lường độ trễ cắt tải (drain/eviction convergence time): ghi nhận mốc thời gian T0 khi readiness fail hoặc phát tín hiệu shutdown/deregister, và mốc T1 là timestamp của request cuối cùng còn đi vào access log/metrics của instance đó; khoảng T1 - T0 phản ánh tổng thời gian lan truyền qua registry/EndpointSlice, kube-proxy/LB, cache DNS/client và thời gian đóng kết nối giữ sẵn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chẩn đoán trường hợp health check thành công nhưng yêu cầu nghiệp vụ vẫn trả lỗi 5xx theo những bước nào?"
+        knowledge: "Phân tích nguyên nhân health check xanh giả (false positive): kiểm tra endpoint /health có chỉ trả 200 tĩnh mà bỏ qua kiểm tra phụ thuộc/tài nguyên (DB pool, disk, downstream) không; kiểm tra xem lỗi 5xx có đến từ dữ liệu đầu vào/logic nghiệp vụ của một API cụ thể, từ sự quá tải luồng xử lý riêng biệt hoặc lỗi sai cấu hình/chứng chỉ ở lớp ứng dụng nhưng không ảnh hưởng cổng health check."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích tình huống một số instance không xuất hiện trong registry vì sai cổng, hostname hoặc metadata như thế nào?"
+        knowledge: "Rà soát cấu hình tự đăng ký và khai báo đồng bộ: kiểm tra lỗi cấu hình khiến agent/client lấy nhầm port nội bộ hoặc interface loopback, instanceId trùng nhau làm ghi đè bản ghi trong registry, sai nhãn selector hoặc sai tên port khiến controller bỏ qua, hoặc thiếu/sai tag/metadata khiến bộ lọc truy vấn của client loại nhầm instance hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt sự cố truy cập registry chỉ xảy ra ở một khu vực mạng với lỗi chung của hệ thống như thế nào?"
+        knowledge: "Khoanh vùng phạm vi ảnh hưởng (blast radius): so sánh tỷ lệ lỗi tra cứu và độ trễ truy vấn registry giữa các availability zone/subnet/node khác nhau; kiểm tra các dịch vụ khác trong cùng vùng có bị tương tự không, rà soát route table, firewall/Security Group, NACL, DNS forwarder cục bộ hoặc trạng thái của local agent/replica đặt tại khu vực mạng đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Kiểm thử, giám sát và nghiệm thu vận hành Discovery"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế thí nghiệm scale up và scale down để xác minh danh sách endpoint cùng phân phối tải thay đổi đúng như thế nào?"
+        knowledge: "Thiết kế bài kiểm thử đàn hồi (elasticity test): duy trì tải giả lập ổn định kèm theo dõi phân bố request theo từng instance ID/Pod IP; thực hiện scale-out để đo thời gian instance mới bắt đầu nhận đúng tỷ trọng tải (kiểm tra lỗi connection pool ghim vào instance cũ), sau đó scale-in để xác minh tỷ lệ lỗi bằng 0 hoặc trong ngưỡng cho phép nhờ draining êm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm thử sự cố DNS, mất kết nối registry và instance crash để đo ảnh hưởng của thời gian cache như thế nào?"
+        knowledge: "Thiết kế kịch bản chaos/fault-injection: (1) ngắt kết nối tới registry/DNS để kiểm tra client có duy trì traffic qua Last-Known-Good cache không và chịu được bao lâu; (2) kill đột ngột (SIGKILL) một instance đang nhận tải để đo thời gian client phát hiện và cắt traffic dựa trên health check + cache TTL + retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ theo dõi số endpoint khỏe, tỷ lệ tra cứu thất bại, độ trễ discovery và thời gian ổn định sau lỗi bằng chỉ số nào?"
+        knowledge: "Bộ chỉ số SLI/observability cốt lõi cho service discovery: số lượng endpoint theo từng trạng thái (healthy/unhealthy/draining trên từng service), tỷ lệ lỗi truy vấn discovery (DNS NXDOMAIN/SERVFAIL, HTTP 5xx từ registry), độ trễ phân giải/đồng bộ (p95/p99 lookup latency, propagation lag) và thời gian hội tụ (MTTR discovery) sau sự cố."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đặt cảnh báo gì khi tỷ lệ endpoint không khỏe tăng cùng lúc hoặc tốc độ cập nhật registry bị chậm?"
+        knowledge: "Thiết kế quy tắc cảnh báo theo triệu chứng và ngưỡng an toàn: cảnh báo đa tầng khi số lượng endpoint khỏe giảm dưới ngưỡng chịu tải tối thiểu (capacity floor), cảnh báo tỷ lệ flap trạng thái tăng đột biến, cảnh báo độ trễ đồng bộ/replication lag hoặc mất quorum của registry, và phân biệt cảnh báo một dịch vụ cục bộ với sự cố sụt giảm đồng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức diễn tập rolling deployment có graceful shutdown để kiểm tra không còn request mới đến instance sắp dừng ra sao?"
+        knowledge: "Kịch bản diễn tập rolling deployment không gián đoạn: bắn tải liên tục (HTTP/gRPC kèm long-lived connection) trong suốt quá trình rollout; đánh dấu thời điểm deregister/not-ready của instance cũ và đối chiếu access log/packet trace của instance đó để xác nhận không nhận request mới sau cửa sổ lan truyền, mọi request in-flight hoàn tất thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh kết quả thử tải khi dùng DNS round-robin với client-side load balancing theo độ lệch tải giữa các instance như thế nào?"
+        knowledge: "Phương pháp thực nghiệm so sánh phân phối tải: đo số lượng request/s, số kết nối mở (active connections), mức sử dụng CPU và độ trễ p99 trên từng backend instance trong hai chế độ; tính độ lệch chuẩn hoặc tỷ lệ max/min khi có keep-alive hoặc khi một instance bị tiêm độ trễ nhân tạo để đánh giá hiệu quả điều phối lại lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định các tiêu chí nghiệm thu về thời gian phát hiện instance mới, loại instance lỗi, an toàn truy cập và tính sẵn sàng của service discovery như thế nào?"
+        knowledge: "Bộ tiêu chí nghiệm thu (Acceptance Criteria / SLO) cho service discovery: định lượng ngưỡng tối đa cho thời gian xuất hiện endpoint mới và thời gian cắt tải endpoint lỗi, ngưỡng tỷ lệ request lỗi cho phép trong rolling update, yêu cầu vượt qua kiểm thử mất một phần node registry/DNS (availability/fallback), và xác nhận vượt qua kiểm tra xác thực mTLS/ACL chống đăng ký trái phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []

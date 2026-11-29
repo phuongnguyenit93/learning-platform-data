@@ -1,0 +1,811 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình TCP/UDP, độ tin cậy và bắt tay ba bước"
+    questions:
+      - index: 0
+        question: "TCP cung cấp kiểu dữ liệu nào cho ứng dụng ở tầng transport?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuỗi datagram luôn giữ nguyên ranh giới message"
+            explanation: "Sai. Giao thức datagram giữ ranh giới từng message là đặc trưng của UDP, còn TCP ghép và tách các byte tự do theo luồng."
+          - id: B
+            answer: "Các frame Ethernet được phân chia theo cổng"
+            explanation: "Sai. Frame Ethernet là đơn vị dữ liệu ở tầng liên kết dữ liệu (L2), không phải mô hình dữ liệu TCP cung cấp cho ứng dụng."
+          - id: C
+            answer: "Luồng byte theo thứ tự, không giữ ranh giới message"
+            explanation: "Đúng. TCP cung cấp một luồng byte có thứ tự và tin cậy: dữ liệu gửi nhiều lần có thể được gộp lại hoặc tách ra ở bên nhận mà không bảo toàn ranh giới bản tin ứng dụng."
+          - id: D
+            answer: "Các bản ghi được tách riêng theo mỗi lệnh send"
+            explanation: "Sai. TCP không tự tách từng bản ghi theo mỗi lần gọi `send()`; ứng dụng phải tự đặt framing như prefix độ dài hoặc ký tự phân tách."
+        correctAnswerId: C
+      - index: 1
+        question: "Đặc điểm nào đúng khi ứng dụng nhận dữ liệu qua UDP socket?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi lần nhận luôn trả về một byte của luồng"
+            explanation: "Sai. UDP truyền và nhận theo từng datagram trọn vẹn, không đọc lẻ theo luồng byte như TCP."
+          - id: B
+            answer: "Mỗi lần nhận luôn gom nhiều datagram thành luồng"
+            explanation: "Sai. UDP giữ nguyên ranh giới từng datagram độc lập chứ không gộp nhiều datagram thành một luồng byte."
+          - id: C
+            answer: "Mỗi lần nhận một datagram, có thể bị cắt"
+            explanation: "Đúng. Mỗi lần gọi `recvfrom()` hoặc `recv()` trên UDP socket đọc đúng một datagram; nếu buffer ứng dụng nhỏ hơn kích thước datagram, phần dư sẽ bị cắt bỏ."
+          - id: D
+            answer: "Mỗi lần nhận chỉ trả dữ liệu sau ba bước bắt tay"
+            explanation: "Sai. UDP là giao thức phi kết nối, không thực hiện bắt tay ba bước trước khi truyền hoặc nhận dữ liệu."
+        correctAnswerId: C
+      - index: 2
+        question: "Cơ chế nào giúp TCP khôi phục dữ liệu bị mất trên đường truyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ACK và truyền lại segment chưa xác nhận"
+            explanation: "Đúng. TCP đánh số sequence theo byte, bên nhận gửi `ACK` xác nhận dữ liệu đã nhận liên tiếp; nếu không nhận được `ACK` (hết RTO hoặc gặp duplicate ACK), bên gửi truyền lại segment bị mất."
+          - id: B
+            answer: "Checksum kết hợp tự tái tạo các byte bị mất"
+            explanation: "Sai. Checksum của TCP chỉ phát hiện lỗi bit để loại bỏ segment hỏng chứ không chứa mã sửa lỗi để tự tái tạo các byte bị mất."
+          - id: C
+            answer: "TTL kết hợp phát lại gói từ router gần nhất"
+            explanation: "Sai. Router không lưu và phát lại segment TCP bị mất; việc kiểm soát độ tin cậy diễn ra đầu-cuối giữa hai host."
+          - id: D
+            answer: "DNS kết hợp gửi lại payload đến máy nguồn"
+            explanation: "Sai. DNS chỉ phân giải tên miền sang địa chỉ IP, không tham gia truyền lại payload TCP."
+        correctAnswerId: A
+      - index: 3
+        question: "Phát biểu nào đúng về độ tin cậy mặc định của UDP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự phát lại khi không nhận ACK từ phía đích"
+            explanation: "Sai. UDP không có cơ chế ACK hay retransmission tự động; nếu mất datagram, tầng ứng dụng phải tự xử lý nếu cần."
+          - id: B
+            answer: "Tự sắp xếp lại datagram theo số sequence"
+            explanation: "Sai. Header UDP chỉ dài 8 byte và không có trường sequence number để sắp xếp lại."
+          - id: C
+            answer: "Không tự bảo đảm phát lại datagram bị mất"
+            explanation: "Đúng. UDP chỉ cung cấp cơ chế gửi datagram gọn nhẹ kiểu best-effort, không tự phát hiện mất gói hay tự truyền lại datagram bị thất lạc."
+          - id: D
+            answer: "Tự loại bỏ bản ghi trùng nhờ cửa sổ trượt"
+            explanation: "Sai. UDP không có cửa sổ trượt hay bộ đếm để phát hiện và loại bỏ datagram trùng lặp."
+        correctAnswerId: C
+      - index: 4
+        question: "Thứ tự bắt tay ba bước chuẩn khi mở kết nối TCP là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client SYN, server ACK, client SYN-ACK"
+            explanation: "Sai. Ở bước 2, server phải gửi `SYN-ACK` (vừa xác nhận `SYN` của client vừa gửi `SYN` của mình), và bước 3 client mới gửi `ACK`."
+          - id: B
+            answer: "Client SYN-ACK, server SYN, client ACK"
+            explanation: "Sai. Client là bên chủ động mở kết nối nên gửi `SYN` đầu tiên, không phải `SYN-ACK`."
+          - id: C
+            answer: "Client SYN, server SYN-ACK, client ACK"
+            explanation: "Đúng. Quy trình bắt tay ba bước chuẩn gồm: Client gửi `SYN`, Server phản hồi `SYN-ACK`, rồi Client gửi `ACK` để hoàn tất thiết lập kết nối hai chiều."
+          - id: D
+            answer: "Client ACK, server SYN-ACK, client SYN"
+            explanation: "Sai. Client không thể gửi `ACK` mở đầu khi chưa nhận được `SYN` từ phía server."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong TCP, cờ SYN ảnh hưởng ra sao đến sequence number?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SYN không liên quan đến sequence hoặc ACK number"
+            explanation: "Sai. Cờ `SYN` gắn liền với Initial Sequence Number (ISN) và làm tăng sequence number lên 1 để bên kia xác nhận được qua `ACK`."
+          - id: B
+            answer: "SYN chiếm một vị trí trong không gian sequence"
+            explanation: "Đúng. Mặc dù gói `SYN` thường không mang payload dữ liệu, cờ `SYN` được quy ước tiêu thụ `1` số trong không gian sequence number nên bên nhận sẽ trả `ACK = ISN + 1`."
+          - id: C
+            answer: "SYN tiêu thụ số byte bằng kích thước TCP header"
+            explanation: "Sai. Kích thước TCP header không được tính vào không gian sequence number; chỉ dữ liệu payload cùng cờ `SYN` và `FIN` mới chiếm vị trí sequence."
+          - id: D
+            answer: "SYN chỉ tăng ACK number ở server sau nhận dữ liệu"
+            explanation: "Sai. Cả client và server đều tiêu thụ 1 số sequence cho gói `SYN` của riêng mình ngay trong lúc bắt tay."
+        correctAnswerId: B
+      - index: 6
+        question: "Gói SYN-ACK của server trong handshake TCP thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vừa truyền toàn bộ dữ liệu vừa kết thúc kết nối"
+            explanation: "Sai. Gói `SYN-ACK` nằm ở bước 2 của quá trình mở kết nối chứ không phải kết thúc kết nối."
+          - id: B
+            answer: "Vừa xác nhận SYN client vừa gửi SYN của server"
+            explanation: "Đúng. Cờ `ACK` trong `SYN-ACK` xác nhận đã nhận `SYN` của client (`ack = client_ISN + 1`), đồng thời cờ `SYN` mang theo `server_ISN` để khởi tạo chiều truyền từ server về client."
+          - id: C
+            answer: "Vừa giảm congestion window vừa mở lại phiên"
+            explanation: "Sai. Giảm congestion window là phản ứng khi gặp nghẽn hoặc mất gói, không phải ý nghĩa của `SYN-ACK`."
+          - id: D
+            answer: "Vừa đóng socket client vừa cho phép tái sử dụng port"
+            explanation: "Sai. `SYN-ACK` dùng để thiết lập kết nối mới chứ không đóng socket client."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Sequence/ACK, truyền lại, SACK và MSS/MTU"
+    questions:
+      - index: 0
+        question: "Khi TCP gửi ACK number bằng 501, giá trị đó thường có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bên nhận đã gửi 501 ACK riêng biệt trong phiên"
+            explanation: "Sai. ACK number biểu thị vị trí byte trong luồng dữ liệu, không đếm số lượng gói `ACK` đã gửi."
+          - id: B
+            answer: "Bên nhận yêu cầu phía gửi phát lại toàn bộ 501 byte"
+            explanation: "Sai. ACK `501` là xác nhận tích lũy đã nhận đủ trước byte `501`, không phải yêu cầu phát lại 501 byte."
+          - id: C
+            answer: "Bên nhận đã nhận chính xác 501 segment dữ liệu"
+            explanation: "Sai. TCP tính ACK theo từng byte, không tính theo số lượng segment."
+          - id: D
+            answer: "Bên nhận đang mong đợi byte có số thứ tự 501"
+            explanation: "Đúng. TCP sử dụng ACK tích lũy theo byte: `ACK = 501` xác nhận bên nhận đã nhận đầy đủ toàn bộ các byte liên tiếp có số thứ tự tới `500` và đang mong đợi byte tiếp theo bắt đầu từ `501`."
+        correctAnswerId: D
+      - index: 1
+        question: "Sequence number trong TCP thông thường được tính theo đơn vị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vị trí byte trong luồng của mỗi chiều truyền"
+            explanation: "Đúng. Mỗi byte dữ liệu trong luồng truyền của từng chiều được đánh một số thứ tự liên tiếp bắt đầu từ `ISN + 1`, giúp xác định chính xác vị trí cắt ghép payload."
+          - id: B
+            answer: "Số datagram UDP được nhận trong một socket"
+            explanation: "Sai. TCP không truyền datagram UDP và không đánh số theo socket."
+          - id: C
+            answer: "Số lượng gói IP đã đi qua mỗi router trung gian"
+            explanation: "Sai. Số gói IP qua router không liên quan đến `sequence number` đầu-cuối của TCP."
+          - id: D
+            answer: "Số request ứng dụng đã gửi trong một kết nối"
+            explanation: "Sai. TCP làm việc với luồng byte thô ở tầng transport, không nhận biết khái niệm request ở tầng ứng dụng."
+        correctAnswerId: A
+      - index: 2
+        question: "TCP nhận một segment đến sai thứ tự thường xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chuyển luồng sang UDP để bỏ đoạn bị thiếu"
+            explanation: "Sai. Kết nối TCP không bao giờ tự chuyển sang UDP khi nhận gói sai thứ tự."
+          - id: B
+            answer: "Luôn đẩy payload sai thứ tự lên ứng dụng ngay"
+            explanation: "Sai. TCP bắt buộc giao dữ liệu cho ứng dụng đúng thứ tự byte, nên không đẩy đoạn đến sớm khi vẫn còn khoảng trống phía trước."
+          - id: C
+            answer: "Có thể giữ tạm để tái lắp và giao byte đúng thứ tự"
+            explanation: "Đúng. TCP giữ tạm segment đến sớm (out-of-order) trong bộ đệm nhận, gửi duplicate ACK (kèm SACK nếu hỗ trợ) và đợi segment còn thiếu về đủ mới đẩy lên ứng dụng đúng thứ tự."
+          - id: D
+            answer: "Tự đóng kết nối bất kể segment còn lại ra sao"
+            explanation: "Sai. Nhận segment sai thứ tự là tình huống bình thường trên mạng IP; TCP đệm lại và chờ bổ sung chứ không đóng kết nối."
+        correctAnswerId: C
+      - index: 3
+        question: "Các ACK lặp cùng giá trị trong TCP thường gợi ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Handshake TLS đã cấp chứng chỉ mới cho client"
+            explanation: "Sai. Cấp chứng chỉ TLS diễn ra ở tầng trên và không tạo chuỗi duplicate ACK có cùng ACK number tại TCP."
+          - id: B
+            answer: "Có thể có một segment dữ liệu đang bị thiếu"
+            explanation: "Đúng. Khi một segment bị mất hoặc đến trễ trong khi các segment phía sau vẫn tới nơi, bên nhận tiếp tục trả về `ACK` mang cùng số thứ tự của byte đang bị thiếu."
+          - id: C
+            answer: "Router đã đổi địa chỉ IP của TCP server"
+            explanation: "Sai. Nếu router đổi địa chỉ IP giữa chừng thì gói tin không khớp kết nối 4-tuple ban đầu chứ không sinh duplicate ACK đều đặn."
+          - id: D
+            answer: "Ứng dụng đã hoàn thành việc đọc toàn bộ dữ liệu"
+            explanation: "Sai. Khi hoàn tất đọc và đóng kết nối, TCP gửi `FIN`/`ACK` tăng dần chứ không lặp mãi một giá trị ACK dữ liệu."
+        correctAnswerId: B
+      - index: 4
+        question: "Tùy chọn TCP SACK hỗ trợ phía gửi xử lý mất gói như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Báo thời gian TTL của packet tại router"
+            explanation: "Sai. Giá trị TTL thuộc header IP, không nằm trong tùy chọn TCP SACK."
+          - id: B
+            answer: "Báo độ dài URL mà server vừa phản hồi"
+            explanation: "Sai. TCP SACK làm việc ở tầng giao vận với số thứ tự byte, không biết gì về URL HTTP."
+          - id: C
+            answer: "Báo port dự phòng khi connection bị từ chối"
+            explanation: "Sai. SACK không liên quan tới port dự phòng khi bị từ chối kết nối."
+          - id: D
+            answer: "Báo các dải byte đã nhận ngoài thứ tự"
+            explanation: "Đúng. TCP Selective Acknowledgment (SACK) cho phép bên nhận liệt kê các khối byte không liên tiếp đã nhận được sau khoảng trống mất gói, giúp bên gửi chỉ truyền lại đúng những đoạn bị thiếu."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi TCP retransmission timer hết hạn, hành động thường gặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi IP đích của socket sang router khác"
+            explanation: "Sai. Kết nối TCP gắn cố định với IP và port ban đầu, không tự đổi IP đích sang router khác."
+          - id: B
+            answer: "Gửi lại dữ liệu chưa được ACK theo cơ chế RTO"
+            explanation: "Đúng. Khi đồng hồ đếm thời gian chờ xác nhận (RTO) hết hạn mà chưa nhận được `ACK`, TCP coi như segment đã mất và truyền lại segment chưa được xác nhận đó."
+          - id: C
+            answer: "Đổi cổng UDP để tiếp tục cùng luồng dữ liệu"
+            explanation: "Sai. Không thể chuyển một kết nối TCP sang cổng UDP."
+          - id: D
+            answer: "Xóa toàn bộ receive buffer trước lần gửi tiếp"
+            explanation: "Sai. Retransmission timer hết hạn xảy ra ở phía gửi đối với dữ liệu chưa được ACK, không xóa receive buffer."
+        correctAnswerId: B
+      - index: 6
+        question: "Fast retransmit TCP thường được kích hoạt bởi tín hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận một HTTP response có status code lỗi"
+            explanation: "Sai. Mã lỗi HTTP nằm ở tầng ứng dụng (L7), không kích hoạt cơ chế truyền lại của TCP (L4)."
+          - id: B
+            answer: "Nhận ICMP echo reply có thời gian RTT thấp"
+            explanation: "Sai. ICMP Echo Reply thuộc công cụ `ping`, không điều khiển fast retransmit của phiên TCP."
+          - id: C
+            answer: "Nhận DNS answer với TTL nhỏ hơn một giây"
+            explanation: "Sai. DNS TTL không liên quan tới việc truyền lại segment TCP đang chạy."
+          - id: D
+            answer: "Nhận đủ ACK trùng lặp gợi ý segment bị mất"
+            explanation: "Đúng. Khi nhận được ngưỡng duplicate ACK liên tiếp (kinh điển là 3 duplicate ACK cùng giá trị), bên gửi suy ra gói nằm ngay sau điểm ACK đó đã mất và truyền lại ngay mà không cần đợi hết RTO."
+        correctAnswerId: D
+      - index: 7
+        question: "Ước lượng RTT có tác dụng trực tiếp nào trong TCP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp quyết định địa chỉ MAC của default gateway"
+            explanation: "Sai. Địa chỉ MAC của gateway được xác định bằng ARP hoặc NDP trên mạng cục bộ, không dùng RTT."
+          - id: B
+            answer: "Giúp xác định port mà DNS server đang mở"
+            explanation: "Sai. Cổng dịch vụ DNS tiêu chuẩn (53) không phụ thuộc vào đo RTT."
+          - id: C
+            answer: "Giúp tính thời gian chờ retransmission phù hợp"
+            explanation: "Đúng. TCP liên tục đo thời gian khứ hồi RTT (tính `SRTT` và biến thiên `RTTVAR`) để thiết lập giá trị `RTO` sát với điều kiện đường truyền, tránh truyền lại quá sớm hoặc chờ quá lâu."
+          - id: D
+            answer: "Giúp tăng độ dài IPv4 address trong socket"
+            explanation: "Sai. Độ dài địa chỉ IPv4 luôn cố định là 32 bit."
+        correctAnswerId: C
+      - index: 8
+        question: "TCP MSS đại diện cho kích thước của thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ frame Ethernet gồm cả header"
+            explanation: "Sai. Frame Ethernet bao gồm thêm Ethernet header, IP header và TCP header."
+          - id: B
+            answer: "Toàn bộ datagram IP gồm cả IP header"
+            explanation: "Sai. Toàn bộ datagram IP bao gồm cả IP header và TCP header tương ứng với giới hạn MTU, không phải MSS."
+          - id: C
+            answer: "Bộ nhớ đệm nhận TCP của một ứng dụng"
+            explanation: "Sai. Bộ nhớ đệm nhận là receive buffer (`SO_RCVBUF` / receive window), không phải MSS."
+          - id: D
+            answer: "Payload tối đa của một TCP segment"
+            explanation: "Đúng. MSS (Maximum Segment Size) là kích thước tối đa phần dữ liệu ứng dụng (payload) nằm trong một TCP segment, không tính phần header TCP và header IP."
+        correctAnswerId: D
+      - index: 9
+        question: "Với Ethernet MTU 1500, IPv4 header 20 byte, TCP header 20 byte và không thêm option, MSS là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "1480 byte payload TCP mỗi segment"
+            explanation: "Sai. `1480 = 1500 - 20` mới chỉ trừ IPv4 header (20 byte), chưa trừ thêm TCP header (20 byte)."
+          - id: B
+            answer: "1520 byte payload TCP mỗi segment"
+            explanation: "Sai. `1520` lớn hơn cả MTU 1500 của Ethernet."
+          - id: C
+            answer: "1500 byte payload TCP mỗi segment"
+            explanation: "Sai. `1500` là MTU tầng liên kết (kích thước tối đa của toàn bộ gói IP), không phải payload TCP."
+          - id: D
+            answer: "1460 byte payload TCP mỗi segment"
+            explanation: "Đúng. Ta lấy `MTU - IPv4 header - TCP header = 1500 - 20 - 20 = 1460` byte payload tối đa cho mỗi TCP segment."
+        correctAnswerId: D
+      - index: 10
+        question: "Trong IPv4, thông báo ICMP Fragmentation Needed có thể giúp xử lý vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát hiện DNS resolver trả về tên miền sai"
+            explanation: "Sai. Lỗi phân giải tên miền sai liên quan tới DNS, không liên quan tới thông điệp ICMP phân mảnh gói."
+          - id: B
+            answer: "Phát hiện MTU nhỏ trên đường đi khi bật DF"
+            explanation: "Đúng. Khi gói IPv4 bật cờ `DF` đi qua chặng có MTU nhỏ hơn kích thước gói, router sẽ bỏ gói và gửi lại `ICMP Fragmentation Needed` kèm MTU chặng đó để bên gửi hạ kích thước gói."
+          - id: C
+            answer: "Phát hiện ứng dụng đã đọc hết socket buffer"
+            explanation: "Sai. Trạng thái đầy hoặc rỗng của socket buffer do TCP receive window báo cáo, không dùng ICMP Fragmentation Needed."
+          - id: D
+            answer: "Phát hiện listener TCP đã tắt trên server"
+            explanation: "Sai. Khi listener TCP tắt, host đích trả về `TCP RST`, không trả ICMP Fragmentation Needed."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Flow Control và Congestion Control trong TCP"
+    questions:
+      - index: 0
+        question: "TCP receive window được phía nhận quảng bá chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo số kết nối TCP đang chờ ở cổng lắng nghe"
+            explanation: "Sai. Số kết nối đang chờ bắt tay ở cổng lắng nghe liên quan tới `SYN backlog` hoặc `accept queue`, không phải giá trị quảng bá qua trường `Window` của mỗi segment."
+          - id: B
+            answer: "Xác định số route mà kernel có thể quản lý"
+            explanation: "Sai. Số lượng route thuộc bảng định tuyến của nhân hệ điều hành, không liên quan tới TCP receive window."
+          - id: C
+            answer: "Đo mức bão hòa router trên toàn đường truyền mạng"
+            explanation: "Sai. Mức nghẽn mạng ở các router do bên gửi tự ước lượng thông qua `cwnd`, còn `rwnd` phản ánh sức chứa của bên nhận."
+          - id: D
+            answer: "Báo bộ đệm còn trống để điều tiết bên gửi"
+            explanation: "Đúng. Trường `Window` (`rwnd`) cho bên gửi biết dung lượng bộ đệm nhận còn trống tại bên nhận, giúp bên gửi không truyền quá nhanh làm tràn bộ đệm bên nhận (Flow Control)."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi bên nhận quảng bá TCP zero window, phía gửi thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua cửa sổ nhận và tăng tốc độ truyền dữ liệu"
+            explanation: "Sai. Bỏ qua cửa sổ nhận và gửi tiếp sẽ làm tràn bộ đệm bên nhận và bị loại bỏ gói."
+          - id: B
+            answer: "Chuyển dữ liệu mới sang UDP mà không hỏi ứng dụng"
+            explanation: "Sai. TCP không bao giờ tự chuyển dữ liệu sang giao thức UDP."
+          - id: C
+            answer: "Tạm dừng dữ liệu mới và có thể gửi window probe"
+            explanation: "Đúng. Khi nhận `rwnd = 0`, bên gửi tạm ngưng truyền dữ liệu mới và khởi động persist timer để định kỳ gửi gói `Zero Window Probe` kiểm tra xem cửa sổ đã mở lại hay chưa."
+          - id: D
+            answer: "Đóng ngay kết nối bằng RST không cần xác nhận"
+            explanation: "Sai. Zero window chỉ là trạng thái tạm thời khi ứng dụng bên nhận đọc chậm; kết nối vẫn giữ mở chứ không gửi `RST`."
+        correctAnswerId: C
+      - index: 2
+        question: "Congestion window (cwnd) trong TCP phản ánh giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn dữ liệu bay theo mức nghẽn mạng"
+            explanation: "Đúng. `cwnd` (Congestion Window) là biến trạng thái do phía gửi duy trì để giới hạn lượng dữ liệu đang truyền trên mạng (chưa nhận ACK) nhằm tránh làm quá tải router và liên kết mạng."
+          - id: B
+            answer: "Số bản ghi DNS được lưu lại trong cache"
+            explanation: "Sai. Bộ nhớ cache DNS độc lập hoàn toàn với thuật toán kiểm soát nghẽn TCP."
+          - id: C
+            answer: "Lượng dữ liệu ứng dụng đã đọc khỏi receive buffer"
+            explanation: "Sai. Lượng dữ liệu đã đọc khỏi receive buffer quyết định `rwnd` (flow control), không phải `cwnd`."
+          - id: D
+            answer: "Số cổng TCP đang sử dụng trên máy client"
+            explanation: "Sai. Số cổng TCP trên client không phải tham số của congestion window."
+        correctAnswerId: A
+      - index: 3
+        question: "Lượng dữ liệu TCP chưa được ACK thường bị giới hạn bởi điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kích thước send buffer mà không có cửa sổ"
+            explanation: "Sai. Ngay cả khi send buffer ứng dụng lớn, bên gửi vẫn không được đẩy vượt quá cửa sổ nhận và cửa sổ nghẽn."
+          - id: B
+            answer: "Giá trị lớn hơn giữa cwnd và receive window"
+            explanation: "Sai. Nếu lấy giá trị lớn hơn, bên gửi có thể làm tràn bộ đệm bên nhận (khi `cwnd > rwnd`) hoặc gây nghẽn mạng (khi `rwnd > cwnd`)."
+          - id: C
+            answer: "Chỉ tổng số port TCP trong dải ephemeral"
+            explanation: "Sai. Dải ephemeral port chỉ giới hạn số lượng kết nối mở đồng thời, không giới hạn lượng byte in-flight trong một kết nối."
+          - id: D
+            answer: "Giá trị nhỏ hơn giữa cwnd và receive window"
+            explanation: "Đúng. Cửa sổ gửi hiệu dụng của TCP bằng `min(cwnd, rwnd)`: lượng dữ liệu đang bay chưa được ACK không thể vượt quá khả năng chịu tải của mạng (`cwnd`) lẫn sức chứa bộ đệm bên nhận (`rwnd`)."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong TCP slow start, congestion window thường tăng theo xu hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm một nửa sau mỗi ACK được xác nhận"
+            explanation: "Sai. Giảm một nửa xảy ra khi phát hiện nghẽn (ví dụ sau 3 duplicate ACK trong Fast Recovery), không phải trong pha Slow Start."
+          - id: B
+            answer: "Tăng chậm, chỉ một byte sau mỗi RTT khi đủ ACK"
+            explanation: "Sai. Slow Start tăng nhanh theo cấp số nhân (1 MSS cho mỗi ACK nhận được), không phải chỉ 1 byte mỗi RTT."
+          - id: C
+            answer: "Tăng gần gấp đôi mỗi RTT khi đủ ACK"
+            explanation: "Đúng. Dù tên là Slow Start, cứ mỗi ACK mới nhận được trong pha này `cwnd` tăng thêm 1 MSS, dẫn đến tăng theo hàm mũ (xấp xỉ gấp đôi sau mỗi vòng RTT)."
+          - id: D
+            answer: "Giữ cố định cho đến khi kết nối bị đóng"
+            explanation: "Sai. Nếu giữ cố định `cwnd` ban đầu thì tốc độ truyền sẽ rất thấp và không tận dụng được băng thông mạng khả dụng."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong congestion avoidance kiểu AIMD, khi không có nghẽn, cwnd thường tăng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng gần tuyến tính theo thời gian RTT"
+            explanation: "Đúng. Sau khi vượt `ssthresh` vào pha Congestion Avoidance (Additive Increase), khi không có mất gói, bên gửi chỉ tăng `cwnd` thêm khoảng `1 MSS` sau trọn một vòng `RTT`."
+          - id: B
+            answer: "Giảm liên tục dù mạng không có dấu hiệu nghẽn"
+            explanation: "Sai. Khi không có dấu hiệu nghẽn, thuật toán AIMD tăng dần `cwnd` chứ không giảm."
+          - id: C
+            answer: "Tăng gần gấp đôi sau từng gói ACK"
+            explanation: "Sai. Tăng gấp đôi mỗi RTT là đặc trưng của pha Slow Start trước khi đạt `ssthresh`, không phải pha Congestion Avoidance."
+          - id: D
+            answer: "Giữ bằng 0 cho tới khi có gói bị mất"
+            explanation: "Sai. `cwnd = 0` sẽ chặn hoàn toàn việc truyền dữ liệu."
+        correctAnswerId: A
+      - index: 6
+        question: "Sau khi TCP phát hiện mất gói do timeout, phản ứng kiểm soát nghẽn thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng cwnd tối đa để gửi lại nhanh hơn"
+            explanation: "Sai. Tăng `cwnd` khi đang mất gói do timeout sẽ làm mạng càng nghẽn nặng hơn."
+          - id: B
+            answer: "Giảm mạnh cwnd rồi phục hồi theo thuật toán"
+            explanation: "Đúng. Mất gói đến mức hết `RTO` là tín hiệu nghẽn nghiêm trọng; TCP cập nhật `ssthresh` (thường bằng nửa cửa sổ hiện tại), hạ mạnh `cwnd` xuống mức tối thiểu (như 1 MSS) rồi bắt đầu Slow Start lại."
+          - id: C
+            answer: "Giữ nguyên cwnd vì timeout chỉ thuộc DNS"
+            explanation: "Sai. Timeout ở đây là Retransmission Timeout của tầng TCP do mất segment hoặc ACK, không phải DNS."
+          - id: D
+            answer: "Tắt flow control của receiver tới cuối phiên"
+            explanation: "Sai. Flow control (`rwnd`) do bên nhận điều khiển và luôn duy trì suốt phiên kết nối."
+        correctAnswerId: B
+      - index: 7
+        question: "ECN được hỗ trợ trong TCP/IP có thể báo hiệu nghẽn mạng bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh dấu gói có nghẽn thay vì bắt buộc drop"
+            explanation: "Đúng. Với Explicit Congestion Notification (ECN), khi hàng đợi router bắt đầu đầy, thay vì hủy gói ngay, router đánh dấu bit `CE` trong header IP; bên nhận báo lại qua cờ `ECE` của TCP để bên gửi chủ động giảm tốc độ trước khi mất gói."
+          - id: B
+            answer: "Bắt buộc hủy mọi gói khi queue gần đầy"
+            explanation: "Sai. Hủy gói là hành vi truyền thống, còn ECN cho phép báo hiệu bằng đánh dấu bit mà không phải drop gói."
+          - id: C
+            answer: "Thay địa chỉ IP bằng địa chỉ của router nghẽn"
+            explanation: "Sai. Router không thay đổi địa chỉ IP nguồn hoặc đích của gói tin khi báo hiệu nghẽn ECN."
+          - id: D
+            answer: "Tự tăng receive window ở phía ứng dụng"
+            explanation: "Sai. Báo hiệu nghẽn ECN tác động đến cửa sổ nghẽn (`cwnd`) ở bên gửi chứ không tự tăng `receive window`."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Đánh đổi thứ tự, độ trễ và giao thức trên UDP"
+    questions:
+      - index: 0
+        question: "Hiện tượng head-of-line blocking của một TCP byte stream xảy ra khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Byte đến sau phải chờ byte còn thiếu phía trước"
+            explanation: "Đúng. Vì TCP cam kết giao luồng byte đúng thứ tự tuyệt đối, nếu một segment phía trước bị mất, mọi segment phía sau (dù đã tới nơi an toàn) đều phải nằm chờ ở buffer cho đến khi segment mất được truyền lại thành công."
+          - id: B
+            answer: "Một datagram đến sau luôn vượt datagram đến trước"
+            explanation: "Sai. Nếu gói đến sau vượt qua và giao cho ứng dụng trước gói đến trước thì đó là không có head-of-line blocking."
+          - id: C
+            answer: "Mỗi ACK phải chờ DNS phân giải hostname xong"
+            explanation: "Sai. Phân giải DNS chỉ diễn ra trước khi mở kết nối hoặc theo cache, không phải nguyên nhân head-of-line blocking giữa các byte trong luồng TCP."
+          - id: D
+            answer: "Mỗi socket chỉ cho phép một packet được gửi"
+            explanation: "Sai. TCP dùng cửa sổ trượt gửi nhiều packet liên tiếp cùng lúc, không giới hạn chỉ 1 packet mỗi lần."
+        correctAnswerId: A
+      - index: 1
+        question: "UDP cung cấp cam kết nào về thứ tự đến của các datagram?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm thứ tự bằng sequence number tích hợp"
+            explanation: "Sai. Header UDP không chứa trường sequence number nên không tự theo dõi hay sắp xếp thứ tự datagram."
+          - id: B
+            answer: "Không bảo đảm thứ tự datagram khi đến bên nhận"
+            explanation: "Đúng. Do mỗi datagram UDP được định tuyến độc lập trên mạng IP, các gói có thể đến bên nhận đảo thứ tự, trùng lặp hoặc thất lạc; UDP giao thẳng theo thứ tự tới socket mà không sắp xếp lại."
+          - id: C
+            answer: "Bảo đảm thứ tự thông qua ACK bắt buộc của UDP"
+            explanation: "Sai. Giao thức UDP không có cơ chế ACK bắt buộc ở tầng transport."
+          - id: D
+            answer: "Bảo đảm thứ tự nhờ tự sắp xếp tại router"
+            explanation: "Sai. Router chuyển tiếp gói IP theo chính sách định tuyến và hàng đợi chứ không sắp xếp lại thứ tự datagram UDP cho ứng dụng."
+        correctAnswerId: B
+      - index: 2
+        question: "Lý do nào khiến ứng dụng thoại thời gian thực có thể chọn UDP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn có congestion control TCP tích hợp"
+            explanation: "Sai. UDP không có congestion control tích hợp sẵn của TCP; đây cũng không phải lý do tránh trễ do truyền lại."
+          - id: B
+            answer: "Tự sửa mọi lỗi bit nhờ checksum của UDP"
+            explanation: "Sai. Checksum của UDP chỉ phát hiện lỗi để hủy gói hỏng chứ không tự sửa lỗi bit."
+          - id: C
+            answer: "Không bị UDP buộc chờ phát lại gói cũ"
+            explanation: "Đúng. Trong thoại thời gian thực, dữ liệu cũ bị trễ không còn giá trị (thà bỏ qua một khung nhỏ còn hơn dừng cả luồng chờ TCP truyền lại gây giật trễ); UDP cho phép truyền tức thời không bị chặn bởi cơ chế truyền lại của TCP."
+          - id: D
+            answer: "Luôn bảo đảm mọi gói đến đúng thời điểm"
+            explanation: "Sai. UDP trên mạng IP best-effort không thể bảo đảm mọi gói đều đến đúng thời điểm."
+        correctAnswerId: C
+      - index: 3
+        question: "QUIC sử dụng UDP nhưng vẫn có thể cung cấp tính năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ACK của TCP cho từng QUIC packet trực tiếp"
+            explanation: "Sai. QUIC không dùng header hay ACK của TCP; QUIC tự định nghĩa khung ACK riêng mã hóa bên trong payload UDP."
+          - id: B
+            answer: "Luồng UDP được tự bảo đảm thứ tự bởi kernel"
+            explanation: "Sai. Kernel vẫn truyền từng datagram UDP thông thường, không tự đảm bảo thứ tự luồng cho UDP."
+          - id: C
+            answer: "Bắt tay ba bước TCP trước mọi UDP datagram"
+            explanation: "Sai. QUIC dùng bắt tay riêng tích hợp TLS 1.3 trên UDP, không chạy 3-way handshake của TCP."
+          - id: D
+            answer: "Luồng tin cậy và kiểm soát nghẽn ở tầng QUIC"
+            explanation: "Đúng. QUIC chạy bên trên UDP, tự triển khai đa luồng độc lập (tránh HoL blocking giữa các stream), truyền lại tin cậy, kiểm soát nghẽn và mã hóa TLS 1.3."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Lập trình Socket và đóng kết nối TCP"
+    questions:
+      - index: 0
+        question: "Kết nối TCP cùng lúc trên host được phân biệt chủ yếu bằng bộ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bộ bốn IP/port nguồn và IP/port đích"
+            explanation: "Đúng. Nhân hệ điều hành định danh duy nhất mỗi kết nối TCP trong bảng socket bằng bộ 4 thành phần: `(source IP, source port, destination IP, destination port)`."
+          - id: B
+            answer: "IP đích, subnet mask, số hop và TCP MSS"
+            explanation: "Sai. Subnet mask, số hop và MSS không phải khóa định danh để phân biệt các kết nối TCP đồng thời."
+          - id: C
+            answer: "Hostname, địa chỉ gateway, DNS TTL và MSS"
+            explanation: "Sai. Kernel phân biệt socket ở tầng transport bằng địa chỉ IP và số port, không dùng hostname hay DNS TTL."
+          - id: D
+            answer: "MAC nguồn, port nguồn, subnet và DNS TTL"
+            explanation: "Sai. Địa chỉ MAC không định danh kết nối TCP xuyên qua nhiều hop router."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi TCP client kết nối đến server port 443, client port thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cổng 53 được chọn để truy vấn tên miền"
+            explanation: "Sai. Cổng 53 là cổng well-known dành cho dịch vụ DNS server, không phải cổng nguồn tự động của client HTTPS."
+          - id: B
+            answer: "Một cổng ephemeral được hệ điều hành chọn"
+            explanation: "Đúng. Khi client gọi `connect()` mà không `bind()` cổng nguồn cố định trước, hệ điều hành tự cấp phát một cổng tạm thời (ephemeral port) chưa được sử dụng."
+          - id: C
+            answer: "Cổng 80 cố định cho toàn bộ TCP client"
+            explanation: "Sai. Cổng 80 là cổng mặc định của HTTP server; hơn nữa nhiều kết nối đồng thời không thể dùng chung một cổng nguồn cố định tới cùng một `(server IP, 443)`."
+          - id: D
+            answer: "Cổng 443 được đồng bộ bắt buộc với server"
+            explanation: "Sai. Cổng nguồn của client không cần giống cổng đích 443 của server."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi ứng dụng dùng TCP `recv`, có thể xảy ra điều gì dù phía gửi gọi `send` một lần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một lần recv bắt buộc đọc trọn vẹn một message ứng dụng"
+            explanation: "Sai. TCP là luồng byte không có ranh giới message nên không bảo đảm một lần `recv()` đọc đúng trọn vẹn một thông điệp ứng dụng."
+          - id: B
+            answer: "Một lần recv khớp chính xác kích thước vừa truyền từ send"
+            explanation: "Sai. Kích thước nhận được trong một lần `recv()` có thể nhỏ hơn hoặc lớn hơn so với một lần `send()`."
+          - id: C
+            answer: "Một lần recv chỉ nhận một phần payload đã gửi"
+            explanation: "Đúng. Do phân mảnh theo MSS, cửa sổ mạng hoặc kích thước buffer đọc, một lần `recv()` có thể chỉ trả về một phần của khối dữ liệu đã gửi, nên ứng dụng phải lặp đọc theo framing đã quy ước."
+          - id: D
+            answer: "Một lần recv trả về đúng ranh giới của một packet IP"
+            explanation: "Sai. Lớp socket TCP ẩn chi tiết packet IP và trả về luồng byte liên tục chứ không tách theo ranh giới packet IP."
+        correctAnswerId: C
+      - index: 3
+        question: "Với UDP, một lần `recvfrom` thông thường tương ứng với đơn vị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một datagram, có thể bị cắt nếu buffer nhỏ"
+            explanation: "Đúng. Giao thức UDP bảo toàn ranh giới datagram: mỗi lần `recvfrom()` lấy ra đúng một datagram từ hàng đợi nhận kèm địa chỉ nguồn; nếu buffer quá nhỏ, phần vượt quá của datagram đó sẽ bị cắt bỏ."
+          - id: B
+            answer: "Một thông điệp luôn được tự động truyền lại"
+            explanation: "Sai. UDP không tự động truyền lại gói bị mất."
+          - id: C
+            answer: "Một luồng byte có thể chứa nhiều datagram"
+            explanation: "Sai. Một lần `recvfrom()` trên UDP không gộp nhiều datagram khác nhau thành một luồng byte liên tục."
+          - id: D
+            answer: "Một đoạn TCP được ghép lại từ nhiều segment"
+            explanation: "Sai. Đoạn TCP thuộc về socket kiểu `SOCK_STREAM`, không phải UDP (`SOCK_DGRAM`)."
+        correctAnswerId: A
+      - index: 4
+        question: "Việc gọi `connect()` trên UDP socket thường tạo ra hiệu ứng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc server trả SYN-ACK trước mỗi lần send"
+            explanation: "Sai. UDP không có gói `SYN-ACK` hay cơ chế bắt tay khi gọi `connect()`."
+          - id: B
+            answer: "Chọn peer mặc định mà không có handshake"
+            explanation: "Đúng. Gọi `connect()` trên UDP socket chỉ lưu lại địa chỉ IP và port đích mặc định trong kernel (cho phép dùng `send()`/`recv()` và nhận lỗi ICMP bất đồng bộ), không gửi bất kỳ gói handshake nào qua mạng."
+          - id: C
+            answer: "Bắt đầu three-way handshake trước datagram"
+            explanation: "Sai. Bắt tay ba bước chỉ thực hiện với TCP, không tồn tại trên UDP."
+          - id: D
+            answer: "Chuyển UDP socket sang TCP stream tự động"
+            explanation: "Sai. `connect()` không chuyển đổi loại socket từ UDP sang TCP."
+        correctAnswerId: B
+      - index: 5
+        question: "Lệnh TCP `connect()` trên client nhằm thực hiện bước gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt UDP peer mặc định cho mọi datagram"
+            explanation: "Sai. Đặt peer mặc định cho datagram là tác dụng khi gọi `connect()` trên UDP socket, không phải TCP."
+          - id: B
+            answer: "Bắt đầu kết nối đến IP và port đích"
+            explanation: "Đúng. Trên TCP socket, `connect()` chỉ định `(IP đích, port đích)` và kích hoạt nhân hệ điều hành gửi gói `SYN` để bắt đầu bắt tay ba bước thiết lập kết nối."
+          - id: C
+            answer: "Đặt socket vào trạng thái LISTEN như server"
+            explanation: "Sai. Đặt socket vào trạng thái `LISTEN` trên server là vai trò của lời gọi `listen()`, không phải `connect()`."
+          - id: D
+            answer: "Đọc ngay dữ liệu từ receive buffer đã có"
+            explanation: "Sai. Đọc dữ liệu từ buffer nhận là công việc của `recv()` hoặc `read()` sau khi kết nối đã thiết lập."
+        correctAnswerId: B
+      - index: 6
+        question: "Trên TCP server, `accept()` thành công thường tạo ra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một socket mới lắng nghe trên port khác"
+            explanation: "Sai. Socket mới tạo ra vẫn dùng cùng cổng lắng nghe của server để trao đổi dữ liệu cho kết nối riêng với client đó, không mở cổng lắng nghe mới trên port khác."
+          - id: B
+            answer: "Một UDP datagram đã được nhận không kết nối"
+            explanation: "Sai. `accept()` dùng cho TCP (`SOCK_STREAM`), không trả về UDP datagram."
+          - id: C
+            answer: "Một DNS lookup thành công từ hệ điều hành"
+            explanation: "Sai. `accept()` lấy kết nối TCP đã hoàn tất bắt tay ba bước từ hàng đợi của listening socket, không thực hiện tra cứu DNS."
+          - id: D
+            answer: "Socket mới đại diện cho một kết nối đã nhận"
+            explanation: "Đúng. `accept()` giữ nguyên listening socket ban đầu để tiếp tục nhận khách mới, đồng thời trả về một connected socket descriptor mới gắn với phiên làm việc của đúng client vừa kết nối."
+        correctAnswerId: D
+      - index: 7
+        question: "Cờ TCP FIN trong quá trình đóng kết nối thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết thúc chiều gửi; FIN chiếm một số thứ tự"
+            explanation: "Đúng. Gửi cờ `FIN` thông báo phía gửi đã kết thúc truyền dữ liệu ở chiều của mình; tương tự `SYN`, cờ `FIN` tiêu thụ `1` số thứ tự trong không gian sequence để bên kia gửi `ACK` xác nhận chính xác."
+          - id: B
+            answer: "Hai phía lập tức xóa mọi dữ liệu chưa đọc trong socket"
+            explanation: "Sai. Đóng tuần tự bằng `FIN` bảo đảm toàn bộ dữ liệu đã gửi trước `FIN` vẫn được đọc và xác nhận đầy đủ, không xóa dữ liệu chưa đọc."
+          - id: C
+            answer: "Một phía yêu cầu đổi sang UDP để giữ kết nối"
+            explanation: "Sai. TCP không có cơ chế chuyển sang UDP khi đóng kết nối."
+          - id: D
+            answer: "Hai phía cùng gửi SYN mới để thay kết nối cũ"
+            explanation: "Sai. `FIN` dùng để kết thúc chiều truyền, không gửi `SYN` mở kết nối mới."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi TCP nhận cờ RST hợp lệ, điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết nối bị reset thay vì đóng tuần tự bằng FIN"
+            explanation: "Đúng. `RST` (Reset) hủy bỏ kết nối ngay lập tức theo cách bất thường thay vì đóng tuần tự 4 bước qua `FIN`, khiến phía nhận báo lỗi kết nối bị reset hoặc từ chối."
+          - id: B
+            answer: "Kết nối chuyển sang trạng thái ESTABLISHED mới"
+            explanation: "Sai. `RST` chấm dứt kết nối ngay lập tức chứ không chuyển về trạng thái `ESTABLISHED`."
+          - id: C
+            answer: "Kết nối tự phát lại toàn bộ dữ liệu bằng UDP"
+            explanation: "Sai. Kết nối bị đóng hẳn chứ không chuyển sang truyền lại bằng UDP."
+          - id: D
+            answer: "Kết nối thay đổi receive window mà không bị đóng"
+            explanation: "Sai. `RST` không dùng để điều chỉnh `receive window`; nó hủy kết nối ngay."
+        correctAnswerId: A
+      - index: 9
+        question: "Trạng thái TCP TIME_WAIT ở phía chủ động đóng có mục đích chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ dữ liệu ứng dụng mãi trong bộ nhớ đệm nhận"
+            explanation: "Sai. Trong `TIME_WAIT`, dữ liệu ứng dụng đã kết thúc; kết nối chỉ giữ trạng thái socket ngắn hạn (thường `2*MSL`)."
+          - id: B
+            answer: "Chờ DHCP cấp địa chỉ IP mới cho client"
+            explanation: "Sai. `TIME_WAIT` thuộc tầng giao vận TCP, không liên quan tới việc xin địa chỉ IP từ DHCP."
+          - id: C
+            answer: "Chờ DNS tạo lại bản ghi cho server đã đóng"
+            explanation: "Sai. `TIME_WAIT` không chờ DNS cập nhật bản ghi."
+          - id: D
+            answer: "Chờ gói cũ qua đi và cho phép gửi lại ACK"
+            explanation: "Đúng. Bên chủ động đóng giữ trạng thái `TIME_WAIT` vì hai lý do: có thể gửi lại `ACK` cuối nếu gói `ACK` đó bị mất khiến bên kia gửi lại `FIN`, và chờ các gói tin trễ của kết nối cũ kịp biến mất trước khi port 4-tuple được tái sử dụng."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "Checksum, phân tích gói tin và chẩn đoán kết nối"
+    questions:
+      - index: 0
+        question: "Checksum trong UDP và TCP có chức năng quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm datagram đến đúng thứ tự đã gửi"
+            explanation: "Sai. Checksum chỉ kiểm tra tính toàn vẹn dữ liệu trong từng gói, không sắp xếp thứ tự đến."
+          - id: B
+            answer: "Bảo đảm thời gian giao dữ liệu không đổi"
+            explanation: "Sai. Checksum không có tác dụng ổn định thời gian truyền hoặc độ trễ mạng."
+          - id: C
+            answer: "Tự động phát lại tất cả gói bị mất trên mạng"
+            explanation: "Sai. Checksum không tự phát lại gói bị mất; nếu checksum sai, bên nhận âm thầm loại bỏ gói hỏng."
+          - id: D
+            answer: "Phát hiện bit lỗi trong header và payload"
+            explanation: "Đúng. Cả TCP và UDP đều tính checksum (bao gồm pseudo-header IP, transport header và payload) để bên nhận phát hiện lỗi bit phát sinh trên đường truyền."
+        correctAnswerId: D
+      - index: 1
+        question: "Lệnh `tcpdump -i eth0 'tcp port 443'` lọc loại traffic nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gói ICMP có source hoặc destination port 443"
+            explanation: "Sai. Giao thức ICMP không có khái niệm cổng nguồn hay cổng đích 443, và bộ lọc đã ghi rõ `tcp`."
+          - id: B
+            answer: "Gói ARP có source hoặc destination port 443"
+            explanation: "Sai. ARP hoạt động ở tầng L2 và không sử dụng cổng TCP 443."
+          - id: C
+            answer: "Gói TCP có source hoặc destination port 443"
+            explanation: "Đúng. Biểu thức BPF `'tcp port 443'` trên giao diện `eth0` bắt mọi gói tin TCP có `source port = 443` hoặc `destination port = 443`."
+          - id: D
+            answer: "Gói UDP có source hoặc destination port 443"
+            explanation: "Sai. Bộ lọc chỉ định giao thức `tcp`, không bắt các gói UDP cổng 443."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong Wireshark, bộ lọc hiển thị nào giúp rà các TCP retransmission được suy luận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`tcp.analysis.window_update`"
+            explanation: "Sai. `tcp.analysis.window_update` lọc các gói thông báo cập nhật kích thước receive window sau trạng thái hẹp hoặc zero window."
+          - id: B
+            answer: "`tcp.analysis.retransmission`"
+            explanation: "Đúng. Wireshark phân tích luồng sequence và ACK rồi gắn cờ `tcp.analysis.retransmission` cho các segment mang dữ liệu đã từng thấy được gửi trước đó."
+          - id: C
+            answer: "`tcp.analysis.duplicate_ack`"
+            explanation: "Sai. `tcp.analysis.duplicate_ack` lọc các gói ACK trùng lặp từ phía nhận chứ không lọc các gói dữ liệu được gửi lại từ phía gửi."
+          - id: D
+            answer: "`tcp.analysis.bytes_in_flight`"
+            explanation: "Sai. `tcp.analysis.bytes_in_flight` là trường số lượng byte đang truyền chưa được ACK, không phải cờ đánh dấu riêng các gói retransmission."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi client gửi SYN và server phản hồi ngay bằng RST vì không có listener, biểu hiện thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết nối bị từ chối thay vì chờ hết hạn"
+            explanation: "Đúng. Vì nhận được `TCP RST` phản hồi tức thì ngay khi gửi `SYN`, hệ điều hành client kết thúc nỗ lực kết nối ngay với lỗi `Connection refused` thay vì chờ đến hết timeout."
+          - id: B
+            answer: "Kết nối thành công vì RST là SYN-ACK"
+            explanation: "Sai. `RST` báo từ chối hoặc hủy kết nối ngay lập tức, trái ngược hoàn toàn với `SYN-ACK` mở kết nối thành công."
+          - id: C
+            answer: "Kết nối chuyển sang UDP khi nhận RST"
+            explanation: "Sai. Socket TCP không tự chuyển đổi sang UDP khi nhận được `RST`."
+          - id: D
+            answer: "Kết nối chờ hết hạn do SYN luôn bị drop"
+            explanation: "Sai. Chờ hết hạn xảy ra khi gói `SYN` bị firewall drop âm thầm không trả lời, không phải khi server đã trả ngay `RST`."
+        correctAnswerId: A

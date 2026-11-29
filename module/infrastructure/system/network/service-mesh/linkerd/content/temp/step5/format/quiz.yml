@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Linkerd, cài đặt và đưa ứng dụng vào Mesh"
+    questions:
+      - index: 0
+        question: "Trong Linkerd, data plane gồm thành phần chủ yếu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các controller lưu trạng thái rollout của Deployment Kubernetes."
+            explanation: "Sai. Theo dõi và quản lý rollout Deployment là nhiệm vụ của kube-controller-manager trong Kubernetes, không phải data plane của Linkerd."
+          - id: B
+            answer: "Các dashboard tập hợp số liệu lịch sử và cấu hình cảnh báo."
+            explanation: "Sai. Dashboard và thành phần quan sát thuộc extension Linkerd Viz ở lớp quan sát/control, không phải các proxy chuyển tiếp lưu lượng trong data plane."
+          - id: C
+            answer: "Các proxy chạy cạnh ứng dụng để xử lý lưu lượng giữa các pod."
+            explanation: "Đúng. Data plane của Linkerd gồm các micro-proxy (linkerd2-proxy viết bằng Rust) chạy dưới dạng sidecar trong mỗi pod đã mesh để chặn và xử lý lưu lượng vào/ra."
+          - id: D
+            answer: "Các API server xác thực yêu cầu quản trị cụm Kubernetes."
+            explanation: "Sai. Kubernetes API server thuộc control plane của cụm Kubernetes, không phải thành phần data plane của Linkerd."
+        correctAnswerId: C
+      - index: 1
+        question: "Proxy Linkerd thường bắt lưu lượng vào và ra pod nhờ cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế thư viện TCP của ứng dụng bằng SDK Linkerd riêng."
+            explanation: "Sai. Linkerd hoạt động trong suốt ở tầng mạng pod mà không đòi hỏi ứng dụng phải thay đổi code hay nhúng SDK."
+          - id: B
+            answer: "Thêm HTTP middleware bắt buộc vào từng controller của ứng dụng."
+            explanation: "Sai. Proxy sidecar tách biệt hoàn toàn với mã nguồn ứng dụng, không chèn middleware vào controller bên trong container ứng dụng."
+          - id: C
+            answer: "Thay đổi DNS record của mọi Service để trỏ sang máy giám sát."
+            explanation: "Sai. Chặn traffic tại pod diễn ra ngay trong network namespace của pod đó chứ không phải bằng cách sửa bản ghi DNS của Service."
+          - id: D
+            answer: "Chuyển hướng kết nối bằng quy tắc mạng như iptables hoặc CNI."
+            explanation: "Đúng. Linkerd dùng init-container (linkerd-init) hoặc plugin linkerd-cni để thiết lập quy tắc iptables/nftables chuyển hướng lưu lượng vào/ra qua sidecar proxy."
+        correctAnswerId: D
+      - index: 2
+        question: "Thành phần destination của Linkerd control plane chủ yếu cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trang dashboard quản trị và các file snapshot dùng cho backup."
+            explanation: "Sai. Dashboard nằm ở extension Linkerd Viz, và destination không làm nhiệm vụ tạo snapshot sao lưu cụm."
+          - id: B
+            answer: "Luồng log ứng dụng qua từng request và các bảng metrics tổng hợp."
+            explanation: "Sai. Metrics và tap stream do proxy xuất ra và được Prometheus/Linkerd Viz thu thập, không phải vai trò chính của destination."
+          - id: C
+            answer: "Cung cấp endpoint, discovery và TLS identity cho proxy."
+            explanation: "Đúng. Destination service tra cứu endpoint của Kubernetes Service, cung cấp thông tin service discovery, policy/profile và danh tính TLS của peer cho proxy."
+          - id: D
+            answer: "Chứng chỉ CA gốc và private key để từng ứng dụng tự ký chứng chỉ."
+            explanation: "Sai. Việc cấp phát chứng chỉ TLS cho proxy do identity service thực hiện từ issuer key, không trao CA gốc cho ứng dụng tự ký."
+        correctAnswerId: C
+      - index: 3
+        question: "Identity service của Linkerd đóng vai trò nào đối với mTLS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo access token HTTP dùng để thay thế service account của pod."
+            explanation: "Sai. Ngược lại, proxy dùng ServiceAccount token của pod để chứng minh danh tính khi gửi yêu cầu cấp chứng chỉ tới identity service."
+          - id: B
+            answer: "Ký chứng chỉ ngắn hạn cho proxy sau khi duyệt CSR."
+            explanation: "Đúng. Identity service đóng vai trò CA trung gian: xác thực ServiceAccount token của pod, kiểm tra Certificate Signing Request (CSR) và ký chứng chỉ TLS ngắn hạn cho proxy."
+          - id: C
+            answer: "Cân bằng các kết nối TCP giữa các node Kubernetes của cluster."
+            explanation: "Sai. Cân bằng tải ở mức request/kết nối do data plane proxy thực hiện, không phải nhiệm vụ của identity service."
+          - id: D
+            answer: "Chọn HTTP route được phép retry trước khi chuyển tới application."
+            explanation: "Sai. Thông tin route và retry thuộc phần cấu hình định tuyến của destination/proxy, không thuộc identity service."
+        correctAnswerId: B
+      - index: 4
+        question: "Proxy injector của Linkerd hoạt động theo cơ chế Kubernetes nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Scheduler plugin chạy lại ứng dụng khi service mới xuất hiện."
+            explanation: "Sai. Kubernetes scheduler chỉ chọn node đặt pod, không gắn thêm sidecar proxy vào manifest pod."
+          - id: B
+            answer: "DaemonSet tự gắn proxy vào mọi container đang chạy trên node."
+            explanation: "Sai. Linkerd dùng mô hình sidecar per-pod chứ không dùng DaemonSet gắn vào container đã khởi chạy; plugin CNI (nếu dùng) chỉ cấu hình mạng."
+          - id: C
+            answer: "Admission webhook thêm proxy vào pod đủ điều kiện."
+            explanation: "Đúng. Proxy injector là một Kubernetes MutatingAdmissionWebhook: khi pod mới được tạo trong namespace/workload có annotation phù hợp, webhook sẽ tự động chèn sidecar proxy và init container."
+          - id: D
+            answer: "CoreDNS plugin thay địa chỉ IP pod bằng địa chỉ control plane."
+            explanation: "Sai. CoreDNS chỉ xử lý phân giải tên miền nội bộ cụm, không can thiệp vào spec của pod để inject container."
+        correctAnswerId: C
+      - index: 5
+        question: "Annotation nào thường kích hoạt Linkerd proxy injection cho workload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt kubernetes.io/proxy: on trên mọi endpoint của Service."
+            explanation: "Sai. Không có annotation chuẩn kubernetes.io/proxy: on dùng cho Linkerd injection, và injector tác động lên Pod/Workload chứ không phải Endpoints."
+          - id: B
+            answer: "Đặt linkerd.io/inject: enabled cho workload hoặc namespace."
+            explanation: "Đúng. Annotation linkerd.io/inject: enabled gắn ở namespace hoặc pod template của workload giúp mutating webhook nhận biết và inject sidecar proxy khi pod được tạo."
+          - id: C
+            answer: "Đặt service.beta.kubernetes.io/tls: true trên Ingress."
+            explanation: "Sai. Annotation này không tồn tại để kích hoạt Linkerd sidecar injection và Ingress là tài nguyên định tuyến biên, không phải pod workload cần mesh."
+          - id: D
+            answer: "Đặt linkerd.io/mesh: secure trên ConfigMap của ứng dụng."
+            explanation: "Sai. Proxy injector không đọc annotation linkerd.io/mesh: secure trên ConfigMap để gắn proxy cho pod."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi vừa bật injection trên namespace, pod đang chạy cần gì để nhận proxy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo pod mới qua rollout để proxy được inject."
+            explanation: "Đúng. Mutating admission webhook chỉ chạy tại thời điểm pod được tạo; do đó cần rollout restart (hoặc xóa/tạo lại pod qua controller) để pod mới nhận sidecar proxy."
+          - id: B
+            answer: "Chờ webhook tự đưa sidecar mới vào container của pod hiện hữu."
+            explanation: "Sai. Kubernetes không cho phép mutating webhook tự động gắn thêm container thường vào một pod đang chạy sẵn."
+          - id: C
+            answer: "Khởi động lại control plane để sao chép proxy vào pod hiện tại."
+            explanation: "Sai. Restart control plane không làm các pod ứng dụng đang chạy tự tái tạo lại để đi qua bước admission webhook."
+          - id: D
+            answer: "Chỉnh Service selector để tự thêm sidecar vào mọi pod cũ."
+            explanation: "Sai. Service selector chỉ quyết định pod nào được đưa vào Endpoints của Service, không làm thay đổi cấu trúc container của pod."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi dùng Linkerd CLI cài đặt qua manifest, bước nào thường đi trước control plane?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp dụng manifest sinh bởi linkerd multicluster link."
+            explanation: "Sai. Lệnh multicluster link chỉ thực hiện sau khi control plane và extension multicluster đã được cài đặt trên các cụm."
+          - id: B
+            answer: "Áp dụng các CRD sinh bởi linkerd install --crds."
+            explanation: "Đúng. Từ Linkerd 2.12 trở đi, việc cài đặt tách thành hai bước bắt buộc: áp dụng trước CustomResourceDefinitions qua linkerd install --crds rồi mới cài control plane bằng linkerd install."
+          - id: C
+            answer: "Áp dụng dashboard sinh bởi linkerd viz dashboard."
+            explanation: "Sai. linkerd viz dashboard là lệnh mở giao diện web (port-forward) sau khi control plane và extension Viz đã chạy."
+          - id: D
+            answer: "Áp dụng traffic policy sinh bởi linkerd viz routes."
+            explanation: "Sai. linkerd viz routes dùng để xem thống kê metric theo route khi hệ thống đang vận hành, không sinh manifest cài đặt."
+        correctAnswerId: B
+      - index: 8
+        question: "Sau khi cài control plane, lệnh nào kiểm tra tình trạng Linkerd?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy linkerd check để kiểm tra các thành phần và cấu hình."
+            explanation: "Đúng. linkerd check rà soát toàn diện điều kiện cụm, CRD, trạng thái các pod control plane, chứng chỉ trust anchor/issuer và khả năng kết nối API."
+          - id: B
+            answer: "Chạy linkerd viz tap để xác minh mọi certificate issuer."
+            explanation: "Sai. linkerd viz tap dùng để xem luồng request trực tiếp qua proxy, không kiểm tra sức khỏe control plane hay chứng chỉ issuer."
+          - id: C
+            answer: "Chạy linkerd multicluster link để kiểm tra pod đơn cụm."
+            explanation: "Sai. Lệnh này dùng để tạo liên kết giữa các cụm Kubernetes khác nhau, không phải công cụ kiểm tra sức khỏe control plane đơn cụm."
+          - id: D
+            answer: "Chạy linkerd inject để đo độ trễ của từng upstream hiện có."
+            explanation: "Sai. linkerd inject chỉ gắn annotation/sidecar vào YAML manifest đầu vào, không đo độ trễ hay kiểm tra tình trạng cụm."
+        correctAnswerId: A
+      - index: 9
+        question: "Khi muốn kiểm tra proxy trong các pod đã mesh, nên dùng lệnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy linkerd install --crds để kiểm tra các sidecar đang chạy."
+            explanation: "Sai. linkerd install --crds chỉ xuất YAML định nghĩa CRD để cài đặt chứ không kiểm tra trạng thái pod data plane."
+          - id: B
+            answer: "Chạy linkerd viz install để kiểm tra tên service account pod."
+            explanation: "Sai. linkerd viz install sinh manifest cài đặt extension Viz, không thực hiện kiểm tra sức khỏe proxy trong các pod."
+          - id: C
+            answer: "Chạy linkerd check --proxy để xác minh trạng thái data plane."
+            explanation: "Đúng. Cờ --proxy trong linkerd check mở rộng kiểm tra xuống tất cả các pod đã inject proxy, xác minh phiên bản sidecar, readiness và kết nối tới control plane."
+          - id: D
+            answer: "Chạy linkerd multicluster gateways để xác minh mọi sidecar."
+            explanation: "Sai. Lệnh gateways chỉ kiểm tra tình trạng các multicluster gateway giữa các cụm, không rà soát toàn bộ sidecar data plane."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Bảo mật mTLS và danh tính Workload"
+    questions:
+      - index: 0
+        question: "mTLS tự động của Linkerd áp dụng rõ nhất cho trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giao tiếp giữa mọi node Kubernetes không có proxy ứng dụng."
+            explanation: "Sai. Linkerd thực hiện mTLS tại tầng pod proxy; nếu các workload không có proxy sidecar, Linkerd không tự mã hóa lưu lượng giữa các node."
+          - id: B
+            answer: "Giao tiếp từ mọi browser Internet tới ứng dụng qua Ingress."
+            explanation: "Sai. Kết nối từ trình duyệt tới Ingress là TLS một chiều từ bên ngoài (edge TLS), không phải mTLS nội bộ do hai proxy Linkerd tự thiết lập."
+          - id: C
+            answer: "Giao tiếp từ mọi pod chưa mesh tới cơ sở dữ liệu ngoài cụm."
+            explanation: "Sai. Pod chưa mesh không có sidecar proxy của Linkerd, nên kết nối tới database ngoài cụm hoàn toàn nằm ngoài kiểm soát của mesh."
+          - id: D
+            answer: "Giao tiếp giữa hai workload đã mesh với proxy hai phía."
+            explanation: "Đúng. Khi cả pod nguồn và pod đích đều có sidecar proxy Linkerd, hai proxy tự động xác thực chứng chỉ hai chiều và mã hóa lưu lượng bằng mTLS."
+        correctAnswerId: D
+      - index: 1
+        question: "Danh tính workload dùng trong Linkerd mTLS thường gắn với yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Host header do client ngoài Internet tự gửi vào proxy ingress."
+            explanation: "Sai. Header Host có thể bị phía gọi thay đổi ở tầng HTTP và không phải cơ sở định danh mật mã trong chứng chỉ mTLS của Linkerd."
+          - id: B
+            answer: "Địa chỉ DNS public của node chạy Deployment trong cluster."
+            explanation: "Sai. Workload trong Kubernetes có thể di chuyển giữa các node; danh tính mTLS gắn với đối tượng workload logic chứ không gắn với node."
+          - id: C
+            answer: "Gắn với ServiceAccount và namespace của workload Kubernetes."
+            explanation: "Đúng. Linkerd tạo SPIFFE/DNS identity dạng <service-account>.<namespace>.serviceaccount.identity.linkerd.cluster.local dựa trên ServiceAccount và namespace của pod."
+          - id: D
+            answer: "Địa chỉ IP tạm thời của pod đang xử lý một kết nối cụ thể."
+            explanation: "Sai. IP của pod là tạm thời và thay đổi mỗi lần tạo lại pod, nên không dùng làm danh tính lâu dài cho xác thực mTLS."
+        correctAnswerId: C
+      - index: 2
+        question: "Trust anchor và identity issuer trong Linkerd có quan hệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trust anchor làm gốc tin cậy; issuer ký chứng chỉ workload."
+            explanation: "Đúng. Trust anchor là root CA dài hạn được phân phối cho mọi proxy để xác minh chuỗi tin cậy, còn identity issuer là intermediate CA dùng để ký chứng chỉ ngắn hạn cho từng proxy."
+          - id: B
+            answer: "Trust anchor do từng pod tự tạo; issuer dùng để chọn route HTTP."
+            explanation: "Sai. Trust anchor được quản trị viên tạo và giữ chung ở cấp mesh (không phải pod tự tạo), còn issuer dùng cho PKI chứ không chọn route HTTP."
+          - id: C
+            answer: "Trust anchor lưu metric proxy; issuer lưu access log của pod."
+            explanation: "Sai. Cả trust anchor và identity issuer đều là các chứng chỉ trong hệ thống PKI phục vụ mTLS, không lưu trữ metric hay access log."
+          - id: D
+            answer: "Trust anchor quyết định quota; issuer quyết định endpoint IP."
+            explanation: "Sai. Quota và danh sách endpoint IP không được quản lý bởi cặp chứng chỉ PKI của Linkerd."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong vận hành Linkerd mTLS, chứng chỉ issuer sắp hết hạn cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi mật khẩu dashboard quản trị vì chứng chỉ không ảnh hưởng proxy."
+            explanation: "Sai. Khi chứng chỉ issuer hết hạn, identity service không thể cấp mới chứng chỉ hợp lệ cho proxy và kết nối mTLS sẽ lỗi."
+          - id: B
+            answer: "Xoay vòng issuer có kế hoạch trước khi hết hạn."
+            explanation: "Đúng. Cần xoay vòng (rotate) chứng chỉ identity issuer (thủ công hoặc qua cert-manager) được ký bởi cùng trust anchor trước khi hết hạn để tránh gián đoạn mTLS."
+          - id: C
+            answer: "Tăng TTL cache của ứng dụng để tránh phải gia hạn chứng chỉ."
+            explanation: "Sai. Chứng chỉ TLS của proxy có thời hạn kiểm tra mật mã thực tế (mặc định khoảng 24 giờ), không thể bỏ qua bằng cache ứng dụng."
+          - id: D
+            answer: "Khởi động lại CoreDNS để issuer tự tạo lại theo địa chỉ DNS."
+            explanation: "Sai. CoreDNS là thành phần phân giải DNS, không quản lý hay tái tạo chứng chỉ PKI cho Linkerd identity service."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi một workload đã mesh gọi tới workload chưa mesh, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Identity service sẽ tự inject proxy vào backend qua TCP."
+            explanation: "Sai. Identity service chỉ ký chứng chỉ cho các proxy đã tồn tại, không có khả năng inject sidecar vào pod qua lưu lượng TCP."
+          - id: B
+            answer: "Proxy sẽ từ chối mọi kết nối ngoài mesh bất kể chính sách."
+            explanation: "Sai. Theo cấu hình mặc định, Linkerd cho phép kết nối từ pod đã mesh đi tới workload chưa mesh hoặc ngoài cụm dưới dạng kết nối thông thường."
+          - id: C
+            answer: "Mọi kết nối vẫn được Linkerd mTLS do một bên có proxy."
+            explanation: "Sai. Giao thức mTLS của Linkerd yêu cầu cả proxy phía gửi và proxy phía nhận tham gia bắt tay xác thực chứng chỉ hai chiều."
+          - id: D
+            answer: "Không thể mặc định chặng này được Linkerd mTLS cả hai phía."
+            explanation: "Đúng. Vì đích nhận chưa có sidecar proxy Linkerd để xác thực danh tính mesh và chấm dứt TLS nội bộ, chặng kết nối này không được bảo vệ bằng mTLS hai chiều của Linkerd."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Chính sách truy cập và định tuyến trong Mesh"
+    questions:
+      - index: 0
+        question: "Với Linkerd authorization policy, phạm vi enforcement nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Policy thực thi trên những pod đã được proxy inject."
+            explanation: "Đúng. Các chính sách phân quyền của Linkerd được thực thi trực tiếp bởi sidecar proxy tiếp nhận lưu lượng inbound tại pod đích đã mesh."
+          - id: B
+            answer: "Chính sách luôn có hiệu lực ở mọi pod dù không inject proxy."
+            explanation: "Sai. Nếu pod không có sidecar proxy Linkerd, không có thành phần data plane nào chặn và kiểm tra authorization policy trên pod đó."
+          - id: C
+            answer: "Chính sách thay thế toàn bộ Kubernetes RBAC ở API server."
+            explanation: "Sai. Kubernetes RBAC kiểm soát quyền thao tác API cụm (kubectl/CRD), còn Linkerd policy kiểm soát lưu lượng mạng giữa các workload."
+          - id: D
+            answer: "Chính sách chỉ áp dụng cho request tới dashboard giám sát."
+            explanation: "Sai. Authorization policy của Linkerd bảo vệ mọi workload được chọn qua Server/HTTPRoute/Namespace trong mesh, không giới hạn ở dashboard."
+        correctAnswerId: A
+      - index: 1
+        question: "Kubernetes Server CRD của Linkerd chủ yếu xác định đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tập ConfigMap chứa khóa ký dành cho control plane."
+            explanation: "Sai. Khóa ký và chứng chỉ của control plane được lưu trong Kubernetes Secret, không phải tài nguyên Server CRD."
+          - id: B
+            answer: "Nhóm node và phiên bản kernel phải có proxy Linkerd."
+            explanation: "Sai. Tài nguyên Server chọn theo podSelector và port của workload chứ không lọc theo node hay phiên bản kernel."
+          - id: C
+            answer: "Nhóm Ingress và DNS zone public để nhận client ngoài."
+            explanation: "Sai. Server CRD mô tả cổng inbound của các pod nội bộ cụm thay vì cấu hình Ingress hay DNS public."
+          - id: D
+            answer: "Chọn tập pod và cổng inbound cần bảo vệ bằng policy."
+            explanation: "Đúng. Tài nguyên Server (policy.linkerd.io) dùng podSelector và port (cùng proxyProtocol nếu cần) để khoanh vùng tập pod và cổng lắng nghe mà policy sẽ áp dụng."
+        correctAnswerId: D
+      - index: 2
+        question: "MeshTLSAuthentication trong Linkerd giúp mô tả điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác thực dựa trên cookie browser và session trên ứng dụng."
+            explanation: "Sai. Cookie và session là cơ chế xác thực người dùng cuối ở tầng ứng dụng, không thuộc MeshTLSAuthentication."
+          - id: B
+            answer: "Xác thực dựa trên user đăng nhập giao diện dashboard."
+            explanation: "Sai. MeshTLSAuthentication không kiểm tra tài khoản đăng nhập vào giao diện quản trị dashboard."
+          - id: C
+            answer: "Xác thực dựa trên danh tính mTLS của workload gọi tới."
+            explanation: "Đúng. MeshTLSAuthentication cho phép chỉ định danh sách identities hoặc serviceAccounts hợp lệ (nhận diện qua chứng chỉ mTLS của mesh) được phép truy cập."
+          - id: D
+            answer: "Xác thực dựa trên địa chỉ IP nguồn không dùng certificate."
+            explanation: "Sai. Khớp theo địa chỉ IP/CIDR không yêu cầu chứng chỉ mTLS là chức năng của NetworkAuthentication, không phải MeshTLSAuthentication."
+        correctAnswerId: C
+      - index: 3
+        question: "NetworkAuthentication trong Linkerd dùng tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Subject của chứng chỉ client theo service account và namespace."
+            explanation: "Sai. Kiểm tra theo subject chứng chỉ mTLS và ServiceAccount là nhiệm vụ của MeshTLSAuthentication."
+          - id: B
+            answer: "Đường dẫn HTTP request khớp với tên route được công bố."
+            explanation: "Sai. Đường dẫn HTTP được khai báo trong HTTPRoute chứ không phải trong NetworkAuthentication."
+          - id: C
+            answer: "Dải IP mạng của nguồn kết nối để mô tả điều kiện xác thực."
+            explanation: "Đúng. NetworkAuthentication định nghĩa danh sách dải mạng CIDR được phép (networks/cidr/except) ở tầng mạng, hữu ích cho các client chưa mesh hoặc health probe từ kubelet."
+          - id: D
+            answer: "Nhóm HTTP method được đánh dấu là idempotent tại proxy."
+            explanation: "Sai. Thuộc tính phương thức HTTP (GET, POST...) thuộc về cấu hình route/profile, không phải tiêu chí của NetworkAuthentication."
+        correctAnswerId: C
+      - index: 4
+        question: "AuthorizationPolicy của Linkerd kết nối hai yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP response cache với thời hạn tồn tại của Service."
+            explanation: "Sai. Linkerd AuthorizationPolicy không quản lý cache response HTTP hay TTL của Service."
+          - id: B
+            answer: "ConfigMap ứng dụng với số lượng pod cần scale trong cluster."
+            explanation: "Sai. Scaling số lượng pod do HPA/Deployment phụ trách, không liên quan đến AuthorizationPolicy."
+          - id: C
+            answer: "Định nghĩa scrape metrics với storage class chứa dữ liệu."
+            explanation: "Sai. Cấu hình thu thập metrics và storage class thuộc về Prometheus/lưu trữ cụm, không thuộc AuthorizationPolicy."
+          - id: D
+            answer: "Kết nối target được bảo vệ với điều kiện authentication."
+            explanation: "Đúng. AuthorizationPolicy gắn một targetRef (như Server, HTTPRoute, Namespace) với danh sách requiredAuthenticationRefs (MeshTLSAuthentication hoặc NetworkAuthentication) để cho phép truy cập."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi muốn giới hạn quyền theo đường dẫn HTTP, loại resource nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng HTTPRoute cùng các policy liên quan tới target cụ thể."
+            explanation: "Đúng. HTTPRoute mô tả các rule khớp path/method/header gắn với parentRef là Server hoặc Service, sau đó dùng AuthorizationPolicy trỏ targetRef tới HTTPRoute đó để phân quyền chi tiết."
+          - id: B
+            answer: "Dùng ServiceAccount để khai báo regex của các endpoint HTTP."
+            explanation: "Sai. ServiceAccount chỉ đại diện cho danh tính pod trong Kubernetes, không chứa quy tắc regex cho endpoint HTTP."
+          - id: C
+            answer: "Dùng Secret TLS để chuyển các HTTP method thành whitelist."
+            explanation: "Sai. Secret TLS chỉ chứa cặp chứng chỉ và khóa bí mật, không định nghĩa quy tắc đường dẫn hay phương thức HTTP."
+          - id: D
+            answer: "Dùng NetworkAuthentication để liệt kê mọi HTTP path cho phép."
+            explanation: "Sai. NetworkAuthentication chỉ lọc theo địa chỉ IP/CIDR ở tầng mạng, không phân tích path HTTP."
+        correctAnswerId: A
+      - index: 6
+        question: "Với Linkerd hiện đại, ServiceProfile có vị trí nào so với Gateway API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ServiceProfile buộc thay Gateway API cho mọi policy mới."
+            explanation: "Sai. Xu hướng ngược lại: Linkerd chuyển dần các tính năng định tuyến, phân tách traffic và policy mới sang chuẩn Gateway API (như HTTPRoute)."
+          - id: B
+            answer: "ServiceProfile chỉ quản lý DNS và không có metric theo route."
+            explanation: "Sai. Chức năng cốt lõi trước đây của ServiceProfile chính là cung cấp thống kê metric theo từng route, retry và timeout."
+          - id: C
+            answer: "ServiceProfile còn hỗ trợ tương thích; Gateway API là hướng mới."
+            explanation: "Đúng. Linkerd vẫn duy trì ServiceProfile để tương thích ngược cho các tính năng cũ, đồng thời chuẩn hóa các tính năng định tuyến, policy và traffic splitting mới theo Kubernetes Gateway API."
+          - id: D
+            answer: "ServiceProfile tự nâng cấp mọi HTTPRoute thành Secret Kubernetes."
+            explanation: "Sai. ServiceProfile không chuyển đổi HTTPRoute thành Secret; đây là hai loại tài nguyên cấu hình hoàn toàn khác nhau."
+        correctAnswerId: C
+      - index: 7
+        question: "Nếu chưa áp chính sách hạn chế, Linkerd mặc định xử lý lưu lượng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chặn mọi TCP traffic đến khi có định nghĩa HTTPRoute."
+            explanation: "Sai. Linkerd không chặn toàn bộ traffic ngay sau khi cài; điều này giúp đưa ứng dụng vào mesh từng bước mà không làm gãy hệ thống đang chạy."
+          - id: B
+            answer: "Cho phép traffic qua mesh theo chính sách mặc định cởi mở."
+            explanation: "Đúng. Mặc định cluster-wide default policy của Linkerd là all-unauthenticated (cho phép mọi traffic hợp lệ qua proxy) cho đến khi bạn cấu hình chính sách siết chặt hơn (như all-authenticated hoặc deny)."
+          - id: C
+            answer: "Từ chối tất cả ingress tới mọi workload kể cả meshed."
+            explanation: "Sai. Mặc định không từ chối traffic nếu bạn chưa cấu hình defaultInboundPolicy thành deny hoặc gắn Server/AuthorizationPolicy hạn chế."
+          - id: D
+            answer: "Buộc tất cả client cấp certificate để mới có thể gọi."
+            explanation: "Sai. Việc bắt buộc mọi client phải có chứng chỉ xác thực chỉ xảy ra khi chuyển chính sách mặc định hoặc chính sách Server sang yêu cầu all-authenticated/MeshTLSAuthentication."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Nhận diện giao thức, cân bằng tải, Retry và Timeout"
+    questions:
+      - index: 0
+        question: "Tại sao Linkerd cần protocol detection với lưu lượng TCP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận diện HTTP để dùng tính năng Layer 7 của proxy."
+            explanation: "Đúng. Proxy cần phân biệt lưu lượng là HTTP/1.x, HTTP/2, gRPC hay TCP thô để áp dụng cân bằng tải theo request, thu thập golden metrics L7 và thực thi HTTPRoute."
+          - id: B
+            answer: "Thay tất cả các giao thức TCP bằng giao thức HTTP/2."
+            explanation: "Sai. Linkerd không chuyển đổi các giao thức không phải HTTP (như MySQL, Redis) thành HTTP/2; nó chỉ tự nhận diện giao thức đang chạy trên kết nối."
+          - id: C
+            answer: "Đổi địa chỉ Kubernetes Service thành địa chỉ public."
+            explanation: "Sai. Protocol detection chỉ đọc các byte đầu tiên của kết nối để xác định giao thức ứng dụng, không thay đổi địa chỉ hay phạm vi truy cập Service."
+          - id: D
+            answer: "Giải mã TLS ứng dụng để đọc mọi request body bí mật."
+            explanation: "Sai. Nếu ứng dụng tự mã hóa TLS đầu cuối, Linkerd sẽ nhận diện đó là lưu lượng TLS opaque và không giải mã được payload bên trong."
+        correctAnswerId: A
+      - index: 1
+        question: "Với cổng dùng giao thức TCP không phải HTTP, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt appProtocol: http để Linkerd bỏ qua mọi HTTP parser."
+            explanation: "Sai. Đặt appProtocol: http sẽ báo cho Linkerd dùng bộ phân tích HTTP, gây lỗi hoặc trễ nếu giao thức thực tế không phải HTTP."
+          - id: B
+            answer: "Đặt appProtocol: linkerd.io/opaque trên Service port."
+            explanation: "Đúng. Đánh dấu appProtocol: linkerd.io/opaque (hoặc annotation config.linkerd.io/opaque-ports) giúp Linkerd bỏ qua bước thăm dò protocol detection (đặc biệt quan trọng với giao thức server-speaks-first như MySQL, SMTP)."
+          - id: C
+            answer: "Đặt appProtocol: grpc để gửi byte TCP tùy ý qua HTTP."
+            explanation: "Sai. gRPC chạy trên HTTP/2 và có định dạng khung cụ thể, không dùng để bọc luồng TCP tùy ý."
+          - id: D
+            answer: "Đặt appProtocol: tls để Linkerd tự đọc nội dung ứng dụng."
+            explanation: "Sai. Khai báo TLS không giúp Linkerd đọc nội dung ứng dụng; với cổng không dùng HTTP cần đánh dấu opaque để chuyển tiếp TCP thuần."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi traffic bị coi là opaque TCP, hạn chế quan trọng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Proxy không thể chuyển tiếp kết nối tới một Service nào."
+            explanation: "Sai. Proxy vẫn chuyển tiếp kết nối opaque TCP tới Service bình thường ở tầng Layer 4."
+          - id: B
+            answer: "Proxy bỏ hết mTLS vì mọi TCP opaque đều truyền plaintext."
+            explanation: "Sai. Lưu lượng opaque TCP giữa hai pod đã mesh vẫn được proxy bọc và mã hóa bằng mTLS ở tầng vận chuyển."
+          - id: C
+            answer: "Proxy tự chuyển mọi request thành HTTP để thống kê theo route."
+            explanation: "Sai. Với opaque TCP, proxy không phân tích nội dung L7 nên không thể chuyển đổi thành HTTP hay thống kê theo từng HTTP route."
+          - id: D
+            answer: "Policy dựa trên HTTPRoute không áp dụng trên traffic opaque."
+            explanation: "Đúng. Vì proxy không giải mã hay phân tích khung HTTP trên kết nối opaque TCP, các tính năng Layer 7 như HTTPRoute, path-based policy và L7 latency balancing không áp dụng được."
+        correctAnswerId: D
+      - index: 3
+        question: "Với service-to-service HTTP, Linkerd có thể cải thiện phân phối tải bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cân bằng bằng cách nhân bản mọi request tới tất cả backend."
+            explanation: "Sai. Nhân bản mọi request tới tất cả backend sẽ làm tăng tải gấp nhiều lần và gây trùng lặp xử lý nghiêm trọng."
+          - id: B
+            answer: "Cân bằng Layer 7 dựa trên quan sát độ trễ của các endpoint."
+            explanation: "Đúng. Linkerd dùng thuật toán EWMA (Exponentially Weighted Moving Average) ở tầng Layer 7 để đánh giá độ trễ phản hồi thực tế của từng endpoint và ưu tiên gửi request tới pod phản hồi nhanh hơn."
+          - id: C
+            answer: "Cân bằng bằng cách tự mở rộng CPU limit của mọi pod."
+            explanation: "Sai. Sidecar proxy không có quyền sửa đổi tài nguyên CPU limit trong manifest của pod ứng dụng."
+          - id: D
+            answer: "Cân bằng bằng cách cố định toàn bộ request vào IP của node."
+            explanation: "Sai. Cố định toàn bộ request vào một node sẽ gây dồn tải cục bộ và mất khả năng cân bằng tải động giữa các pod."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi cấu hình retry cho một route gọi API tạo thanh toán, cần cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kích thước response trả về vì HTTP POST mặc định có tính idempotent."
+            explanation: "Sai. Theo đặc tả HTTP, phương thức POST không phải là idempotent; việc gửi lại POST có thể tạo nhiều giao dịch thanh toán trùng lặp."
+          - id: B
+            answer: "Thời hạn chứng chỉ TLS vì cơ chế retry tự động rollback giao dịch."
+            explanation: "Sai. Cơ chế retry ở tầng proxy chỉ gửi lại HTTP request, hoàn toàn không có khả năng rollback giao dịch nghiệp vụ ở backend."
+          - id: C
+            answer: "Số lượng pod đang chạy vì timeout chứng minh request chưa tới đích."
+            explanation: "Sai. Timeout ở client/proxy có thể xảy ra sau khi backend đã nhận và xử lý xong request nhưng phản hồi về chậm hoặc bị mất trên đường truyền."
+          - id: D
+            answer: "Khả năng idempotent và nguy cơ lặp tác dụng khi retry."
+            explanation: "Đúng. Chỉ nên bật retry cho các thao tác an toàn/idempotent (như GET hoặc POST có idempotency key ở backend), tránh trường hợp retry gây trừ tiền hoặc tạo đơn hàng nhiều lần."
+        correctAnswerId: D
+      - index: 5
+        question: "Vì sao không nên cấu hình retry không giới hạn trong mesh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry luôn đưa request tới chính một endpoint vừa lỗi."
+            explanation: "Sai. Proxy có thể chọn endpoint khác trong tập backend khỏe mạnh khi retry, không bắt buộc quay lại đúng endpoint vừa lỗi."
+          - id: B
+            answer: "Retry sẽ tự xóa policy mTLS của cả hai proxy kết nối."
+            explanation: "Sai. Retry chỉ thực hiện gửi lại request ở tầng giao tiếp HTTP, không thay đổi hay xóa cấu hình chính sách mTLS."
+          - id: C
+            answer: "Retry kéo dài có thể khuếch đại tải khi upstream đang lỗi."
+            explanation: "Đúng. Nếu các lớp dịch vụ đồng loạt retry không giới hạn (retry storm), lưu lượng tăng theo cấp số nhân sẽ làm backend đang quá tải càng suy sụp nhanh hơn (cần dùng retry budget/giới hạn)."
+          - id: D
+            answer: "Retry làm mọi container tự tăng số replica trong Deployment."
+            explanation: "Sai. Việc retry lưu lượng không trực tiếp làm thay đổi trường replicas của Deployment."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi đặt timeout cho một HTTP route, mục tiêu chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt kiểm tra chứng chỉ của peer khi yêu cầu kéo dài."
+            explanation: "Sai. Timeout không liên quan đến việc tắt hay bỏ qua xác thực chứng chỉ TLS của peer."
+          - id: B
+            answer: "Đặt giới hạn thời gian chờ phù hợp cho route HTTP."
+            explanation: "Đúng. Cấu hình timeout giúp giải phóng tài nguyên/kết nối kịp thời và trả lỗi sớm khi backend treo hoặc phản hồi quá chậm, tránh kéo sập dây chuyền."
+          - id: C
+            answer: "Buộc mọi backend thực thi xong cùng một thời điểm."
+            explanation: "Sai. Timeout là ngưỡng cắt chờ tối đa ở phía gọi, không đồng bộ hóa thời điểm hoàn thành của các backend."
+          - id: D
+            answer: "Giữ kết nối mở vô hạn để tránh mọi response 5xx."
+            explanation: "Sai. Mục đích của timeout là giới hạn thời gian chờ chứ không giữ kết nối vô hạn; khi hết timeout, proxy thường trả mã lỗi như 504."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Telemetry và Quan sát lưu lượng với Linkerd Viz"
+    questions:
+      - index: 0
+        question: "Linkerd Viz cung cấp công cụ nào cho người vận hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo PVC sao lưu dữ liệu nghiệp vụ của mọi backend."
+            explanation: "Sai. Linkerd Viz là bộ công cụ quan sát telemetry trên bộ nhớ/metrics, không làm nhiệm vụ tạo PVC sao lưu dữ liệu ứng dụng."
+          - id: B
+            answer: "Cung cấp metrics, dashboard và quan sát traffic mesh."
+            explanation: "Đúng. Extension linkerd-viz tích hợp Prometheus, metrics-api, tap và web dashboard để người vận hành theo dõi lưu lượng, tỷ lệ thành công và độ trễ trong mesh."
+          - id: C
+            answer: "Tự gán quota namespace dựa trên tốc độ các request."
+            explanation: "Sai. Linkerd Viz chỉ thu thập và hiển thị số liệu quan sát, không tự động chỉnh sửa ResourceQuota của Kubernetes namespace."
+          - id: D
+            answer: "Tự triển khai lại Deployment khi có HTTP status 404."
+            explanation: "Sai. Linkerd Viz không thực hiện hành động tự động redeploy ứng dụng dựa trên mã HTTP 404."
+        correctAnswerId: B
+      - index: 1
+        question: "Lệnh linkerd viz stat thường giúp xem điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lịch sử thay đổi manifest Deployment trên Git repository."
+            explanation: "Sai. linkerd viz stat truy vấn dữ liệu metrics thời gian thực từ Prometheus của mesh chứ không đọc lịch sử Git."
+          - id: B
+            answer: "Tình trạng tất cả node disk và dung lượng của containerd."
+            explanation: "Sai. Dung lượng đĩa của node và containerd thuộc lớp hạ tầng node/kubelet, không phải đối tượng hiển thị của linkerd viz stat."
+          - id: C
+            answer: "Giá trị nội dung Secret và chứng chỉ riêng của từng pod."
+            explanation: "Sai. Lệnh stat không trích xuất hay hiển thị nội dung khóa bí mật từ Kubernetes Secret."
+          - id: D
+            answer: "Thông số traffic, success rate và latency của workload."
+            explanation: "Đúng. linkerd viz stat tổng hợp các golden metrics của workload (như meshed pods, success rate, RPS và các phân vị latency p50/p95/p99)."
+        correctAnswerId: D
+      - index: 2
+        question: "linkerd viz tap được sử dụng chủ yếu khi muốn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa policy truy cập và phát hành chứng chỉ CA ngay khi tap."
+            explanation: "Sai. tap là lệnh chỉ đọc phục vụ chẩn đoán luồng request, không sửa policy hay phát hành chứng chỉ."
+          - id: B
+            answer: "Cấu hình retry và timeout cho tất cả route của namespace."
+            explanation: "Sai. Cấu hình retry/timeout được khai báo qua tài nguyên HTTPRoute/ServiceProfile chứ không qua lệnh linkerd viz tap."
+          - id: C
+            answer: "Tải toàn bộ nội dung request body đã được lưu nhiều tháng."
+            explanation: "Sai. Linkerd không lưu trữ dài hạn toàn bộ request body; tap chỉ stream metadata (như method, path, status, latency) của mẫu request đang chạy."
+          - id: D
+            answer: "Quan sát mẫu request đang đi qua các proxy theo thời gian thực."
+            explanation: "Đúng. linkerd viz tap kết nối tới tap server để hiển thị trực tiếp luồng request/response mẫu đang đi qua pod/deployment phục vụ debug nhanh."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong telemetry của Linkerd, nhóm golden metrics gồm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian deploy, số lượng replica và mã version Git."
+            explanation: "Sai. Đây là thông tin phát hành CI/CD và trạng thái Deployment, không phải nhóm golden metrics đánh giá lưu lượng mạng."
+          - id: B
+            answer: "Success rate, lưu lượng request và phân bố độ trễ."
+            explanation: "Đúng. Linkerd đo ba chỉ số cốt lõi (golden metrics) trực tiếp từ proxy mà không cần can thiệp code: tỷ lệ thành công (success rate), khối lượng request (RPS) và độ trễ (latency p50/p95/p99)."
+          - id: C
+            answer: "CPU node, kích thước image và số lượng volume mount."
+            explanation: "Sai. Các thông số này phản ánh tài nguyên hệ thống hoặc cấu trúc container, không phải golden metrics của lưu lượng dịch vụ."
+          - id: D
+            answer: "Tuổi certificate, số lượng ConfigMap và số lượng PVC."
+            explanation: "Sai. Tuổi chứng chỉ và số lượng đối tượng Kubernetes là thông số vận hành cấu hình chứ không phải golden metrics giao tiếp dịch vụ."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi p95 latency tăng còn median gần như ổn định, nên nhận định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một phần request ở đuôi phân phối đang chậm hơn đáng kể."
+            explanation: "Đúng. Median (p50) ổn định chứng tỏ đa số request vẫn nhanh bình thường, nhưng p95 tăng cao cho thấy nhóm 5% request chậm nhất (tail latency) đang gặp nghẽn hoặc trễ bất thường."
+          - id: B
+            answer: "Client đồng loạt gửi ít request hơn dù chưa đo traffic."
+            explanation: "Sai. Số liệu phân vị latency không phản ánh trực tiếp việc lưu lượng RPS giảm xuống."
+          - id: C
+            answer: "Toàn bộ request có độ trễ tăng đều theo một tỷ lệ."
+            explanation: "Sai. Nếu toàn bộ request đều chậm lên cùng một tỷ lệ, cả giá trị trung vị (p50) cũng phải tăng rõ rệt."
+          - id: D
+            answer: "Success rate chắc chắn đã giảm xuống dưới ngưỡng 95%."
+            explanation: "Sai. Request có thể phản hồi chậm (tăng p95) nhưng vẫn trả về mã thành công 2xx, nên success rate chưa chắc bị giảm dưới 95%."
+        correctAnswerId: A
+  - groupID: 6
+    groupName: "Lưu lượng đa cụm và Vận hành nâng cấp"
+    questions:
+      - index: 0
+        question: "Trong thiết lập Linkerd multicluster, điều kiện tin cậy nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các cluster liên kết có trust anchor chung hoặc bundle phù hợp."
+            explanation: "Đúng. Để gateway và các proxy giữa các cluster xác thực mTLS với nhau, các cụm liên kết phải tin cậy cùng một trust anchor gốc (hoặc bundle chứa các anchor của nhau)."
+          - id: B
+            answer: "Mọi cluster phải sử dụng chung một database của control plane."
+            explanation: "Sai. Linkerd control plane lưu trạng thái qua Kubernetes API và tài nguyên cụm riêng biệt, không dùng chung một cơ sở dữ liệu tập trung giữa các cluster."
+          - id: C
+            answer: "Mọi cluster phải đặt toàn bộ workload trong một namespace."
+            explanation: "Sai. Workload có thể đặt trong nhiều namespace khác nhau miễn là cấu hình link, mirror và phân quyền phù hợp."
+          - id: D
+            answer: "Mọi cluster phải dùng cùng địa chỉ IP cho Kubernetes API server."
+            explanation: "Sai. Các cluster độc lập có địa chỉ endpoint API server riêng biệt; tệp kubeconfig khi tạo Link sẽ chứa thông tin kết nối tới API server của cụm đích."
+        correctAnswerId: A
+      - index: 1
+        question: "Multicluster gateway của Linkerd thường phục vụ nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế Kubernetes API server cho tất cả cluster được link."
+            explanation: "Sai. Multicluster gateway chỉ xử lý lưu lượng ứng dụng liên cụm, không thay thế API server của bất kỳ cụm Kubernetes nào."
+          - id: B
+            answer: "Chạy tất cả workload của cluster nguồn trên cluster đích."
+            explanation: "Sai. Gateway không di chuyển hay chạy lại pod của cụm nguồn sang cụm đích, mà chỉ chuyển tiếp lưu lượng qua mạng."
+          - id: C
+            answer: "Cung cấp điểm nối cho traffic từ cluster khác tới dịch vụ đích."
+            explanation: "Đúng. Multicluster gateway (dưới dạng LoadBalancer Service kèm proxy) đóng vai trò cổng vào an toàn đã xác thực mTLS để tiếp nhận và định tuyến lưu lượng từ cụm khác tới các Service được export."
+          - id: D
+            answer: "Tự xác thực người dùng Internet qua cookie ứng dụng."
+            explanation: "Sai. Multicluster gateway phục vụ giao tiếp service-to-service giữa các cluster dựa trên mTLS, không xác thực cookie của người dùng Internet."
+        correctAnswerId: C
+      - index: 2
+        question: "Muốn một Service được mirror sang cluster đã liên kết, cần xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa selector của Service để proxy tự sao chép endpoint."
+            explanation: "Sai. Xóa selector trên Service gốc sẽ làm mất liên kết tới các pod phục vụ thực tế tại cụm đích."
+          - id: B
+            answer: "Đặt tất cả Service thành NodePort dù không có gateway."
+            explanation: "Sai. Kết nối đa cụm của Linkerd định tuyến thông qua multicluster gateway chứ không yêu cầu chuyển tất cả Service nội bộ thành NodePort."
+          - id: C
+            answer: "Tạo một HTTPRoute trỏ tới pod IP của từng instance đích."
+            explanation: "Sai. Không trỏ trực tiếp tới pod IP liên cụm vốn dễ thay đổi; service-mirror controller tự tạo mirror Service dựa trên nhãn export."
+          - id: D
+            answer: "Gắn nhãn export để controller có thể mirror Service."
+            explanation: "Đúng. Controller service-mirror chỉ theo dõi và tạo mirror Service sang cụm nguồn đối với những Service được gắn nhãn export (ví dụ mirror.linkerd.io/exported: true)."
+        correctAnswerId: D
+      - index: 3
+        question: "Sau khi nâng cấp Linkerd control plane, sidecar cũ được cập nhật ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rollout lại workload để pod mới nhận phiên bản proxy mới."
+            explanation: "Đúng. Khi control plane (gồm proxy-injector) đã ở phiên bản mới, thực hiện rollout restart cho các Deployment/StatefulSet sẽ tạo lại pod mới được inject image proxy phiên bản mới."
+          - id: B
+            answer: "Chỉ sửa Service selector để proxy trong pod tự cập nhật."
+            explanation: "Sai. Thay đổi Service selector chỉ ảnh hưởng tới danh sách Endpoints, không khởi tạo lại pod hay nâng cấp container sidecar."
+          - id: C
+            answer: "Chỉ chạy kubectl get pods là image proxy được đổi mới."
+            explanation: "Sai. kubectl get pods là lệnh đọc thông tin trạng thái pod, hoàn toàn không thay đổi hay nâng cấp image container."
+          - id: D
+            answer: "Control plane tự thay binary trong các container đang chạy."
+            explanation: "Sai. Theo mô hình container bất biến của Kubernetes, control plane không ghi đè binary bên trong container sidecar đang chạy."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi hoàn tất nâng cấp data plane, nên kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy linkerd check --proxy và rà proxy còn phiên bản cũ."
+            explanation: "Đúng. Chạy linkerd check --proxy xác minh tình trạng kết nối và kiểm tra phiên bản của toàn bộ sidecar data plane, đảm bảo không còn pod nào chạy proxy phiên bản cũ lệch với control plane."
+          - id: B
+            answer: "Chạy linkerd inject --manual để xóa mọi policy của mesh."
+            explanation: "Sai. linkerd inject là công cụ gắn sidecar vào manifest chứ không dùng để xóa chính sách hay kiểm tra sau nâng cấp."
+          - id: C
+            answer: "Chạy linkerd viz tap để thay chứng chỉ issuer của cluster."
+            explanation: "Sai. linkerd viz tap chỉ xem mẫu request trực tiếp, không có chức năng xoay vòng chứng chỉ hay kiểm tra phiên bản nâng cấp."
+          - id: D
+            answer: "Chạy linkerd multicluster link để xóa các service mirror."
+            explanation: "Sai. Lệnh multicluster link dùng để thiết lập kết nối liên cụm, không dùng để kiểm tra data plane sau nâng cấp."
+        correctAnswerId: A

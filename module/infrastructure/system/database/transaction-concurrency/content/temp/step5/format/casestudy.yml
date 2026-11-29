@@ -1,0 +1,755 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tính nguyên tử (Atomicity), nhất quán và điều kiện tranh chấp cơ bản"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ ngân hàng trừ tiền tài khoản người gửi rồi cộng vào tài khoản người nhận bằng hai thao tác ghi độc lập; máy ứng dụng mất kết nối sau bước đầu làm tổng số dư hai tài khoản không còn bảo toàn, trong khi khách hàng đã nhận thông báo chuyển tiền thành công."
+        resolve: "Gom cả hai lệnh trừ tiền tài khoản nguồn, cộng tiền tài khoản đích và ghi bút toán sổ cái vào một transaction ACID duy nhất (tắt autocommit, `COMMIT` ở cuối) và chỉ gửi thông báo thành công cho khách hàng sau khi `COMMIT` thành công. Để tránh deadlock khi hai tài khoản chuyển qua lại đồng thời, luôn khóa hai tài khoản theo thứ tự `account_id` tăng dần (`SELECT ... FOR UPDATE`). Nếu hai tài khoản nằm trên hai database độc lập không chung giao dịch cục bộ, phải dùng mẫu Saga / Outbox thay cho hai thao tác rời rạc."
+        knowledge: "Tính Nguyên tử (Atomicity) trong ACID: cơ chế All-or-Nothing bảo đảm toàn bộ chuỗi chuyển tiền cùng thành công hoặc cùng rollback, kết hợp quy tắc khóa theo thứ tự ID tránh deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng thương mại tạo đơn hàng, giảm tồn kho và ghi bản ghi thanh toán trong ba lời gọi riêng; khi bước thanh toán thất bại, đơn vẫn tồn tại và tồn kho đã bị trừ, khiến nhóm phát triển phải xác định phạm vi nguyên tử của một giao dịch nghiệp vụ."
+        resolve: "Phân tách rạch ròi giữa phần nằm trong giao dịch DB cục bộ và phần gọi cổng thanh toán ngoài: nếu toàn bộ nghiệp vụ chỉ diễn ra trong cùng một DB, bọc tạo đơn và trừ tồn kho vào một transaction ACID duy nhất để lỗi sẽ rollback cả hai. Khi bước thanh toán gọi tới cổng đối tác bên ngoài, không giữ transaction DB mở qua lời gọi mạng: Transaction 1 tạo đơn ở trạng thái `PENDING_PAYMENT` và giữ chỗ `reserved_qty` rồi commit; gọi cổng thanh toán; Transaction 2 chuyển sang `PAID` (trừ tồn thực tế) hoặc giải phóng `reserved_qty` (bù trừ) nếu thanh toán thất bại."
+        knowledge: "Xác định Transaction Boundary giữa các bước nội bộ DB (ACID cục bộ) và lời gọi mạng bên ngoài (tách thành trạng thái giữ chỗ tạm thời + hành động bù trừ / Saga)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống tích điểm ghi thêm điểm thưởng sau khi chốt hóa đơn; ứng dụng dừng đột ngột sau khi lưu hóa đơn nhưng trước khi cập nhật điểm, khiến báo cáo kế toán và số điểm hiển thị cho khách không thống nhất."
+        resolve: "Tùy kiến trúc triển khai mà chọn một trong hai hướng: (1) Nếu điểm thưởng nằm chung database và cần nhất quán tức thời với hóa đơn, gộp lệnh cập nhật điểm thưởng vào cùng transaction ACID của bước chốt hóa đơn; (2) Nếu hệ thống tích điểm là dịch vụ tách biệt hoặc muốn giữ bước chốt hóa đơn gọn nhẹ không bị khóa bảng điểm, áp dụng mẫu Transactional Outbox — ghi sự kiện `InvoiceFinalized` vào bảng `outbox` trong cùng transaction lưu hóa đơn, rồi worker xử lý bất đồng bộ cộng điểm idempotent theo `invoice_id`."
+        knowledge: "Lựa chọn giữa Single ACID Transaction (khi chung DB và cần đồng bộ tức thời) và Transactional Outbox Pattern (khi tách service hoặc giảm độ dài transaction nhưng vẫn bảo đảm không mất sự kiện khi app sập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng bán vé có quy tắc nghiệp vụ một ghế chỉ được gán cho một vé đã xác nhận, nhưng code kiểm tra chỗ trống trước rồi mới INSERT mà chưa có ràng buộc bảo vệ tại database; trong giờ cao điểm, hai giao dịch cùng vượt qua bước kiểm tra khiến cùng một ghế được bán hai lần."
+        resolve: "Mẫu kiểm tra-rồi-chèn (`SELECT COUNT` -> `INSERT`) luôn dính race condition ở mức cô lập mặc định (`READ COMMITTED` / `REPEATABLE READ`). Phải bảo vệ ở tầng database bằng Ràng buộc duy nhất có điều kiện (Partial Unique Index) trên `(event_id, seat_id) WHERE status IN ('HELD', 'CONFIRMED')` (hoặc bảng `seat_inventory` có khóa duy nhất cập nhật trạng thái bằng `UPDATE ... WHERE status = 'AVAILABLE'`). Nhờ ràng buộc của DB, giao dịch thứ hai lập tức bị từ chối thay vì bán trùng."
+        knowledge: "Bất thường Check-Then-Act Race Condition và nguyên tắc dùng Ràng buộc duy nhất ở tầng Database (`UNIQUE` / Partial Unique Index) làm chốt chặn toàn vẹn cuối cùng (Invariant Enforcement) thay cho kiểm tra ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống ví điện tử bắt buộc số dư không âm; hai yêu cầu rút tiền cùng đọc số dư 100.000 đồng và cùng rút 80.000 đồng, khiến trạng thái cuối không phản ánh đúng tổng giao dịch đã chấp thuận."
+        resolve: "Không dùng mẫu đọc số dư về ứng dụng rồi tính trừ và ghi đè lại (`SET balance = 20000`). Thực hiện cập nhật nguyên tử có điều kiện ngay trong SQL (`UPDATE wallets SET balance = balance - :amt WHERE wallet_id = :id AND balance >= :amt`) hoặc khóa bi quan hàng ví trước khi kiểm tra (`SELECT balance FROM wallets WHERE wallet_id = :id FOR UPDATE`). Kết hợp thêm `CHECK (balance >= 0)` ở tầng lược đồ DB như lớp bảo vệ bất biến cuối cùng, bảo đảm hai giao dịch rút 80.000 đồng đồng thời chỉ một giao dịch thành công."
+        knowledge: "Ngăn chặn Lost Update & Negative Balance Anomaly bằng Atomic Conditional Update (`UPDATE ... WHERE balance >= amount`) hoặc Pessimistic Row Lock (`SELECT FOR UPDATE`), kết hợp `CHECK` constraint bảo vệ tính nhất quán (Consistency trong ACID)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phạm vi Transaction, Autocommit, Rollback và thao tác bên ngoài"
+    cases:
+      - index: 0
+        situation: "Nhóm phát triển dùng autocommit cho mỗi câu lệnh khi cập nhật đơn hàng và số lượng hàng trong kho; một exception Java giữa chuỗi thao tác khiến các bước trước đã commit và không thể tự động quay lại cùng trạng thái ban đầu."
+        resolve: "Tắt chế độ autocommit cho chuỗi thao tác liên quan nhiều bảng: mở transaction tường minh (`connection.setAutoCommit(false)` hoặc dùng `@Transactional` / `TransactionTemplate` trong Spring), thực hiện cập nhật đơn hàng và tồn kho trên cùng một connection, chỉ `commit()` ở cuối khối thành công và `rollback()` trong khối xử lý lỗi (lưu ý cấu hình `rollbackFor = Exception.class` trong Spring vì mặc định Spring không rollback cho Checked Exception)."
+        knowledge: "Cơ chế Autocommit (mỗi câu SQL là một transaction độc lập), quản lý ranh giới giao dịch tường minh (`BEGIN`/`COMMIT`/`ROLLBACK`), và quy tắc rollback mặc định đối với Checked vs. Unchecked Exception trong Spring `@Transactional`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ kế toán thực hiện nhiều cập nhật trong một transaction nhưng bắt exception ở giữa rồi vẫn commit những thao tác đã thành công; báo cáo cuối ngày có hóa đơn chưa có đủ các dòng chi tiết bắt buộc."
+        resolve: "Tuyệt đối không nuốt exception (swallow exception) bên trong một transaction nghiệp vụ rồi tiếp tục để transaction `commit()`. Mọi ngoại lệ làm mất tính toàn vẹn của chứng từ kế toán bắt buộc phải kích hoạt `ROLLBACK` toàn bộ transaction (hoặc gọi `setRollbackOnly()` nếu bắt buộc bắt lỗi để chuyển đổi thông báo ở tầng dưới). Một hóa đơn không thể được lưu nếu bất kỳ dòng chi tiết bắt buộc nào thất bại."
+        knowledge: "Vi phạm nguyên tắc All-or-Nothing (Atomicity) khi bắt giữ ngoại lệ sai cách bên trong transaction (`swallowed exception`), và cơ chế `setRollbackOnly()` đánh dấu hủy toàn bộ giao dịch an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng quản lý kho dùng transaction để nhập hàng và cập nhật tồn; một câu lệnh cuối vi phạm khóa ngoại nhưng code bắt lỗi rồi vẫn commit những thao tác trước đó, khiến một phần dữ liệu nhập kho được lưu dù toàn bộ quy trình đã thất bại."
+        resolve: "Không xử lý lỗi vi phạm khóa ngoại bằng cách bỏ qua rồi vẫn commit phần đã chạy trước đó, vì sẽ làm lệch số liệu giữa phiếu nhập và sổ tồn kho (hơn nữa trên PostgreSQL, bất kỳ lỗi SQL nào trong transaction cũng đưa toàn bộ transaction vào trạng thái `aborted` không thể commit tiếp nếu không dùng savepoint). Phải để exception lan truyền ra ngoài để transaction rollback trọn vẹn và kiểm tra đầu vào hợp lệ trước khi chạy."
+        knowledge: "Tác hại của Partial Commit do xử lý lỗi sai phạm vi, hành vi Aborted Transaction State trên PostgreSQL khi có lỗi SQL trong giao dịch, và nguyên tắc thất bại toàn phần cho nghiệp vụ nhập kho."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống giao hàng đã commit cập nhật trạng thái đơn trong database nhưng gặp lỗi ngay trước khi gửi email thông báo; đội sản phẩm cần đánh giá ranh giới giữa giao dịch cơ sở dữ liệu và thao tác bên ngoài không tham gia cùng transaction."
+        resolve: "Gửi email là tác vụ I/O bên ngoài không tham gia giao dịch với cơ sở dữ liệu: không nên gửi email trong transaction (dễ gửi nhầm khi DB rollback) và cũng không nên gọi trực tiếp trong RAM sau commit mà thiếu lưu vết (dễ mất email khi app sập giữa chừng). Cách chuẩn là áp dụng Transactional Outbox: ghi bản ghi `email_outbox` trong cùng transaction cập nhật trạng thái đơn, rồi worker đọc bất đồng bộ gửi email và retry an toàn tới khi thành công."
+        knowledge: "Ranh giới giao dịch giữa CSDL nội bộ và hệ thống ngoài (Non-Transactional Side Effects), giải pháp Transactional Outbox bảo đảm gửi thông báo ít nhất một lần sau khi transaction đã commit chắc chắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng thanh toán gọi dịch vụ đối tác để trừ tiền ngay trong transaction giữ khóa số dư khách hàng; API đối tác có lúc mất 30 giây phản hồi, khiến nhiều giao dịch khác bị chặn dù các câu SQL riêng lẻ đều chạy nhanh."
+        resolve: "Chấm dứt ngay chống mẫu giữ khóa DB qua lời gọi mạng (Holding Locks Across Network Calls). Tái cấu trúc thành 3 pha ngắn: (1) Transaction 1 (vài ms): kiểm tra số dư, khóa hàng và chuyển khoản tiền sang trạng thái đóng băng (`PENDING_HOLD`) rồi `COMMIT` ngay để nhả khóa và connection; (2) Gọi API đối tác bên ngoài transaction DB (kèm timeout và idempotency key); (3) Transaction 2 (vài ms): xác nhận trừ tiền (`SETTLED`) nếu đối tác thành công, hoặc hoàn trả phần đóng băng về số dư khả dụng nếu đối tác thất bại."
+        knowledge: "Nguyên tắc giữ Transaction Ngắn Nhất Có Thể (Short-Lived Transactions), chống mẫu gọi HTTP/RPC bên trong transaction DB gây nghẽn lock và cạn connection pool, và mẫu phân tách Reserve -> External Call -> Confirm/Compensate."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Độ bền (Durability), ranh giới Commit và nhất quán đọc phân tán"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng đặt phòng nhận timeout khi gửi COMMIT rồi tự động gửi lại toàn bộ yêu cầu; khách bị tạo hai booking vì ứng dụng không biết transaction đầu đã commit hay chưa."
+        resolve: "Timeout lúc gửi `COMMIT` là lỗi không rõ kết quả (Ambiguous Outcome): transaction đầu trong DB có thể đã commit thành công nhưng gói tin xác nhận bị chậm hoặc rớt mạng, nên retry mù quáng sẽ tạo 2 booking. Khắc phục bằng Idempotency Key: client tạo một `request_id` duy nhất cho mỗi lần đặt phòng (giữ nguyên qua các lần retry), bảng `bookings` gắn ràng buộc `UNIQUE(request_id)` nằm trong cùng transaction; khi retry, phát hiện `request_id` đã tồn tại sẽ trả lại booking đã tạo thay vì chèn bản mới."
+        knowledge: "Vấn đề Ambiguous Commit Timeout trong hệ thống client-server, lý do retry mù quáng gây tạo trùng bản ghi và giải pháp Idempotency Key với ràng buộc `UNIQUE` nằm trong cùng transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng tài chính nhận phản hồi COMMIT thành công cho các giao dịch mới; sau sự cố mất điện, một số thay đổi vừa được xác nhận không xuất hiện do cấu hình độ bền chưa đáp ứng kỳ vọng phục hồi dữ liệu của doanh nghiệp."
+        resolve: "Kiểm tra ngay các tham số ghi bền WAL/Redo Log của hệ quản trị và hạ tầng đĩa: trên MySQL InnoDB bắt buộc đặt `innodb_flush_log_at_trx_commit = 1` (flush và fsync redo log xuống đĩa ở mỗi `COMMIT`, thay vì `0` hay `2` có thể mất giao dịch cuối khi mất điện) kèm `sync_binlog = 1`; trên PostgreSQL kiểm tra `synchronous_commit = on` và `fsync = on`. Đồng thời xác minh ổ đĩa/RAID controller không bật volatile write-back cache thiếu pin dự phòng."
+        knowledge: "Cơ chế Write-Ahead Logging (WAL / Redo Log) bảo đảm tính Durability trong ACID, các cờ cấu hình quyết định `fsync` (`innodb_flush_log_at_trx_commit=1`, `synchronous_commit=on`, `fsync=on`) và đánh đổi hiệu năng I/O."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phân tích xuất một báo cáo tài chính gồm nhiều câu SELECT riêng biệt trong một phiên làm việc; khi giao dịch mới đến giữa các câu lệnh, tổng số đơn và tổng doanh thu không còn tương ứng với cùng một thời điểm."
+        resolve: "Ở chế độ mặc định `READ COMMITTED`, mỗi câu `SELECT` lấy một snapshot mới độc lập nên câu đọc tổng số đơn và câu đọc tổng doanh thu nhìn thấy hai mốc thời gian khác nhau. Hãy bọc toàn bộ các câu `SELECT` của báo cáo vào trong một transaction chỉ đọc ở mức cô lập `REPEATABLE READ` (`BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY` trên PostgreSQL hoặc `START TRANSACTION WITH CONSISTENT SNAPSHOT` trên MySQL InnoDB) để mọi câu truy vấn cùng nhìn thấy chính xác một ảnh chụp nhất quán."
+        knowledge: "So sánh Statement-Level Snapshot (`READ COMMITTED`) và Transaction-Level Snapshot (`REPEATABLE READ` / `WITH CONSISTENT SNAPSHOT`) dựa trên MVCC cho báo cáo đa truy vấn nhất quán thời điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một người dùng vừa hủy đơn rồi chuyển sang màn hình khác đọc qua replica; trạng thái đơn hiển thị như chưa hủy trong vài giây dù transaction hủy trên primary đã thành công, gây tranh luận về ranh giới đảm bảo của commit trong hệ thống phân tán."
+        resolve: "Transaction `COMMIT` trên Primary chỉ bảo đảm độ bền tại Primary, còn Read Replica bất đồng bộ luôn có độ trễ sao chép (replication lag) gây vi phạm Read-Your-Own-Writes. Giải pháp: (1) Với các màn hình đọc ngay sau thao tác ghi của chính người dùng (hủy đơn, cập nhật hồ sơ), định tuyến luồng đọc về Primary (hoặc giữ cờ sticky-primary theo phiên trong vài giây); (2) Hoặc sử dụng Session LSN/GTID Tracking bảo đảm replica đã áp dụng ít nhất tới vị trí WAL/GTID của transaction vừa commit trước khi phục vụ truy vấn đọc đó."
+        knowledge: "Ranh giới của ACID `COMMIT` trong kiến trúc Primary-Replica bất đồng bộ, hiện tượng Replication Lag gây Stale Read và các mẫu bảo đảm Read-Your-Own-Writes (Primary Read Routing, Session LSN/GTID Wait)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống quản lý nhân sự chuyển nhân viên giữa hai phòng ban và điều chỉnh chỉ tiêu nhân lực bằng các transaction tách rời; thao tác chuyển nhân viên đã commit nhưng bước điều chỉnh chỉ tiêu thất bại, khiến số lượng nhân viên và chỉ tiêu không còn khớp."
+        resolve: "Nếu hai bảng nằm trong cùng một cơ sở dữ liệu, bắt buộc gộp cả thao tác chuyển phòng ban nhân viên và điều chỉnh chỉ tiêu phòng cũ/mới vào một transaction ACID duy nhất để cùng thành công hoặc cùng rollback. Nếu nằm trên hai microservice/database độc lập, chuyển sang mô hình Saga hoặc Transactional Outbox: bước 1 ghi trạng thái chuyển phòng kèm sự kiện outbox, dịch vụ chỉ tiêu xử lý sự kiện (và phát hành động bù trừ hoàn tác chuyển phòng hoặc báo ngoại lệ nếu phòng mới không đủ chỉ tiêu)."
+        knowledge: "Xác định phạm vi Single-DB ACID Transaction so với Distributed Saga Pattern, tránh tách rời vô lý hai cập nhật phụ thuộc ràng buộc nghiệp vụ trong cùng một database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bất thường đồng thời: Dirty Read, Non-Repeatable, Phantom, Lost Update và Write Skew"
+    cases:
+      - index: 0
+        situation: "Trung tâm hỗ trợ khách hàng chạy một báo cáo đọc thông tin khách trong chế độ cho phép dirty read; một giao dịch khác sửa địa chỉ rồi rollback khiến báo cáo đã xuất chứa địa chỉ chưa từng được xác nhận."
+        resolve: "Nâng mức cô lập từ `READ UNCOMMITTED` lên tối thiểu `READ COMMITTED` (hoặc `REPEATABLE READ READ ONLY` cho báo cáo cần nhất quán toàn thời điểm). Ở mức `READ COMMITTED` trở lên trên các hệ MVCC, câu truy vấn đọc chỉ nhìn thấy các phiên bản dữ liệu đã `COMMIT` trước mốc đọc mà không chặn luồng ghi, loại bỏ hoàn toàn bất thường Dirty Read."
+        knowledge: "Bất thường Dirty Read (đọc dữ liệu chưa commit có thể bị rollback) ở mức `READ UNCOMMITTED`, và cách `READ COMMITTED` / MVCC loại bỏ hoàn toàn Dirty Read."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng tính hạn mức tín dụng đọc số dư tài khoản hai lần trong cùng transaction ở mức READ COMMITTED; giữa hai lần, hệ thống khác hoàn tất một khoản thanh toán khiến giá trị thay đổi và kết quả xét duyệt không còn ổn định."
+        resolve: "Đây là bất thường Non-Repeatable Read ở mức `READ COMMITTED`: mỗi câu `SELECT` lấy một snapshot mới nên lần đọc sau thấy số dư đã đổi bởi giao dịch vừa commit xen giữa. Khắc phục bằng cách nâng mức cô lập lên `REPEATABLE READ` để giữ cố định snapshot đọc suốt transaction; nếu transaction xét duyệt sau đó còn ghi cập nhật phụ thuộc trực tiếp vào số dư đó, dùng `SELECT ... FOR UPDATE` (khóa bi quan) hoặc `SERIALIZABLE` để ngăn giao dịch khác sửa số dư trước khi xét duyệt hoàn tất."
+        knowledge: "Bất thường Non-Repeatable Read ở mức `READ COMMITTED`, cách `REPEATABLE READ` (Snapshot Isolation) cố định kết quả đọc lặp lại trên cùng một dòng và khi nào cần kết hợp khóa `FOR UPDATE`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nền tảng đặt lịch đếm số lịch hẹn hiện có trong một khung giờ, sau đó truy vấn lại trong cùng giao dịch ở mức cô lập cho phép phantom; một phiên khác thêm lịch hẹn khiến lần đếm thứ hai có thêm bản ghi."
+        resolve: "Đây là bất thường Phantom Read (xuất hiện dòng mới chèn thỏa mãn điều kiện phạm vi giữa hai lần đọc). Để ngăn chặn: với nhu cầu chỉ đọc ổn định nhiều lần trong phiên, dùng MVCC `REPEATABLE READ` (PostgreSQL và MySQL InnoDB đều đọc từ một snapshot nên `SELECT` thường không thấy phantom); nhưng nếu giao dịch đó còn kiểm tra số đếm để quyết định chèn thêm lịch mới không vượt quá hạn mức khung giờ, phải nâng lên `SERIALIZABLE` (hoặc dùng `SELECT ... FOR UPDATE` khóa thực thể cha đại diện cho khung giờ)."
+        knowledge: "Bất thường Phantom Read (xuất hiện dòng mới khớp điều kiện phạm vi giữa hai lần đọc), phân biệt cách xử lý của MVCC Snapshot vs. Next-Key Locking (MySQL) vs. Predicate Locking (`SERIALIZABLE`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng thương mại ở mức READ COMMITTED đọc giá sản phẩm rồi đọc chiết khấu của đơn ở câu lệnh sau; giao dịch quản trị thay đổi đồng thời hai trường giữa hai lần đọc, tạo ra tổng tiền tính từ hai phiên bản chính sách khác nhau."
+        resolve: "Đây là bất thường Read Skew dưới mức `READ COMMITTED` khi hai câu `SELECT` nối tiếp nhau nhìn thấy trạng thái trước và sau của một giao dịch quản trị vừa commit ở giữa. Khắc phục bằng cách: (1) Gộp hai truy vấn thành một câu `SELECT` JOIN duy nhất (trong `READ COMMITTED`, một câu lệnh đơn đọc từ cùng một snapshot nhất quán); hoặc (2) Bọc phiên tính giá trong transaction ở mức cô lập `REPEATABLE READ` để toàn bộ các câu `SELECT` cùng nhìn thấy một phiên bản chính sách đồng nhất."
+        knowledge: "Bất thường Read Skew (hai thao tác đọc liên tiếp nhìn thấy trạng thái trước và sau của một giao dịch khác đã commit), và cách Snapshot Isolation (`REPEATABLE READ`) hoặc truy vấn đơn nguyên tử khắc phục Read Skew."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai nhân viên chỉnh cùng ghi chú khách hàng; cả hai đều đọc phiên bản ban đầu, mỗi người bổ sung một nội dung, nhưng thao tác lưu của người đến sau ghi đè thay đổi của người trước mà không nhận cảnh báo."
+        resolve: "Đây là bất thường Lost Update trong mô hình Read-Modify-Write qua các request tách rời. Khắc phục chuẩn bằng Optimistic Locking: thêm cột `version` vào bảng khách hàng và bắt buộc mọi cập nhật chạy `UPDATE customers SET note = :note, version = version + 1 WHERE id = :id AND version = :expectedVersion`; khi `affectedRows == 0`, trả về `409 Conflict` để người đến sau tải lại nội dung mới nhất của đồng nghiệp và hợp nhất thay vì âm thầm ghi đè."
+        knowledge: "Bất thường Lost Update trong mô hình Read-Modify-Write, giải pháp Optimistic Concurrency Control (`version` CAS) qua nhiều request HTTP, và hành vi First-Committer-Wins ở `REPEATABLE READ` (PostgreSQL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống quản lý lịch trực có hai bác sĩ cùng trực; mỗi bác sĩ kiểm tra rằng người còn lại vẫn trực trước khi tự xin nghỉ, nhưng hai giao dịch đồng thời khiến cả hai cùng nghỉ và ca trực không còn bác sĩ."
+        resolve: "Đây là bất thường Write Skew dưới Snapshot Isolation (`REPEATABLE READ`), vì hai giao dịch cùng đọc snapshot có 2 bác sĩ rồi cập nhật hai hàng khác nhau nên không đụng khóa hàng trực tiếp. Để ngăn Write Skew: (1) Nâng transaction xin nghỉ lên mức `SERIALIZABLE` (PostgreSQL SSI phát hiện xung đột phụ thuộc và hủy một bên để retry); hoặc (2) Khóa thực thể cha đại diện cho ca trực (`SELECT ... FROM shifts WHERE shift_id = :id FOR UPDATE` hoặc `UPDATE shifts SET on_duty_count = on_duty_count - 1 WHERE shift_id = :id AND on_duty_count > 1`) để tuần tự hóa thay đổi trong cùng ca trực."
+        knowledge: "Bất thường Write Skew dưới Snapshot Isolation (`REPEATABLE READ` không ngăn được cập nhật chéo trên các dòng phân biệt), cách giải quyết bằng `SERIALIZABLE` (SSI) hoặc Pessimistic Lock trên thực thể tổng hợp cha (Materializing Conflicts)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng phê duyệt hạn mức cho phép hai giao dịch đồng thời đọc tổng số khoản vay đang mở nhỏ hơn giới hạn rồi tạo khoản vay mới vào hai hàng khác nhau; tổng cuối cùng vượt chính sách dù từng giao dịch chỉ sửa một hàng riêng."
+        resolve: "Đây cũng là một dạng Aggregate Write Skew: hai giao dịch đọc tổng đang hợp lệ từ snapshot rồi cùng chèn hai dòng khoản vay mới không xung đột khóa hàng nhau. Giải pháp hiệu năng cao nhất là khóa thực thể cha đại diện cho hạn mức của khách hàng (`SELECT ... FROM customer_credit_limits WHERE customer_id = :id FOR UPDATE` hoặc cập nhật nguyên tử có điều kiện `total_exposure + :amt <= max_limit`), giúp tuần tự hóa các giao dịch của cùng một khách hàng mà không ảnh hưởng khách khác; hoặc dùng mức `SERIALIZABLE` kèm retry."
+        knowledge: "Bất thường tổng hợp đa hàng (Aggregate Write Skew / Phantom Insertion), giải pháp tuần tự hóa qua Parent-Row Lock (`FOR UPDATE` trên bảng hạn mức) hoặc `SERIALIZABLE` kết hợp Retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Mức cô lập (Read Committed, Repeatable Read, Serializable) và giới hạn thực tế"
+    cases:
+      - index: 0
+        situation: "Nền tảng thương mại lưu số dư ví tại một hàng và lịch sử nạp ở bảng khác; báo cáo ở READ COMMITTED đọc lịch sử trước khi có giao dịch nạp mới commit, sau đó đọc số dư sau COMMIT nên thấy số dư mới nhưng thiếu giao dịch tương ứng trong phần lịch sử đã tải."
+        resolve: "Ở mức `READ COMMITTED`, mỗi câu `SELECT` tạo một snapshot mới, nên câu đọc lịch sử và câu đọc số dư nhìn thấy thời điểm trước và sau `COMMIT` của giao dịch nạp tiền. Khắc phục bằng cách chạy phiên xuất báo cáo trong một transaction duy nhất ở mức `REPEATABLE READ READ ONLY` (Snapshot Isolation) để cả bảng số dư lẫn bảng lịch sử đều được truy vấn từ đúng một snapshot đồng nhất."
+        knowledge: "Hiện tượng Cross-Statement Inconsistency (Read Skew đa bảng) dưới `READ COMMITTED`, và cách sử dụng Transaction-Level Snapshot (`REPEATABLE READ READ ONLY`) bảo đảm tính nhất quán giữa bảng số dư và bảng lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trang thương mại sử dụng REPEATABLE READ nhưng mở transaction riêng cho mỗi request phân trang sản phẩm theo giá; giá thay đổi giữa hai request khiến thứ tự sản phẩm dịch chuyển và danh sách dùng OFFSET xuất hiện sản phẩm lặp hoặc bị bỏ sót."
+        resolve: "`REPEATABLE READ` chỉ giữ snapshot cố định bên trong một transaction đơn lẻ chứ không xuyên qua nhiều request HTTP tách rời; do đó dùng `OFFSET` trên dữ liệu có giá thay đổi giữa hai lượt bấm trang tất yếu gây dịch vị trí lặp hoặc sót bản ghi. Khắc phục bằng Keyset Pagination (Seek Method): lưu cặp khóa sắp xếp và tie-breaker duy nhất của phần tử cuối trang trước `(last_price, last_product_id)` rồi lọc trang kế tiếp bằng điều kiện so sánh tuần tự, giúp tránh lặp/xót và giữ hiệu năng ổn định khi phân trang sâu."
+        knowledge: "Giới hạn phạm vi snapshot của `REPEATABLE READ` (chỉ trong một DB transaction, không xuyên HTTP request), nhược điểm của `OFFSET` pagination khi dữ liệu thay đổi và ứng dụng Keyset/Seek Pagination."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội kiểm thử cho rằng REPEATABLE READ luôn ngăn tất cả trường hợp đặt trùng; khi ứng dụng kiểm tra điều kiện nghiệp vụ trải trên nhiều hàng, hai giao dịch cùng qua kiểm tra và cập nhật các hàng khác nhau khiến điều kiện tổng thể bị vi phạm."
+        resolve: "Giải thích rõ giới hạn của Snapshot Isolation (`REPEATABLE READ`): nó ngăn Dirty Read, Non-Repeatable Read và Lost Update trên cùng một hàng, nhưng vẫn cho phép bất thường Write Skew khi điều kiện nghiệp vụ phụ thuộc nhiều hàng và hai giao dịch ghi vào các hàng khác nhau. Để bảo vệ bất biến đa hàng, phải chọn: (1) Mức `SERIALIZABLE` kèm vòng lặp retry; (2) Khóa bi quan hàng cha đại diện (`FOR UPDATE`); hoặc (3) Ràng buộc vật lý ở DB (như Exclusion Constraint `EXCLUDE USING gist` hoặc Partial Unique Index)."
+        knowledge: "Phân biệt Snapshot Isolation (`REPEATABLE READ`) với Serializability (`SERIALIZABLE`): vì sao `REPEATABLE READ` vẫn cho phép Write Skew trên các bất biến đa hàng và các kỹ thuật ngăn chặn tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ cấp số hóa đơn dùng thao tác đọc giá trị lớn nhất hiện tại rồi cộng một; hai transaction chạy song song cùng chọn một số mới và một trong hai bị lỗi trùng khóa sau nhiều bước xử lý."
+        resolve: "Chấm dứt ngay mẫu `SELECT MAX(id) + 1` vì luôn phát sinh trùng số khi chạy đồng thời. Cách xử lý chuẩn: (1) Nếu chỉ cần số duy nhất tăng dần (chấp nhận có khoảng hở khi rollback), dùng Database `SEQUENCE` (`IDENTITY`/`SERIAL`/`AUTO_INCREMENT`) hoạt động nguyên tử không gây tranh chấp khóa; (2) Nếu luật kế toán bắt buộc dải số liên tục không hở (gapless sequence), dùng bảng bộ đếm `invoice_sequences(series_key, current_no)` và cấp số ở bước cuối cùng trước khi `COMMIT` bằng `UPDATE ... SET current_no = current_no + 1 WHERE series_key = :k RETURNING current_no` để giữ khóa ngắn nhất."
+        knowledge: "Chống mẫu `MAX(col) + 1` trong cấp phát định danh đồng thời, phân biệt Database Sequence (tốc độ cao, có thể hở số khi rollback) và Serialized Counter Row (liên tục không hở số, giữ khóa ngắn ở cuối giao dịch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm phát triển trên PostgreSQL chuyển toàn bộ yêu cầu sang SERIALIZABLE để chống bất thường, nhưng giờ cao điểm số giao dịch bị hủy do xung đột tăng vọt và p99 vượt SLA; đội kỹ thuật cần đánh giá mức nhất quán thực sự cần cho từng luồng."
+        resolve: "`SERIALIZABLE` (SSI trên PostgreSQL) theo dõi các SIREAD predicate lock và chủ động hủy bỏ giao dịch (`40001`) khi có chu trình phụ thuộc, gây tải CPU và chi phí retry lớn nếu bật đại trà cho cả truy vấn đọc và CRUD đơn giản. Cần phân tầng mức cô lập theo từng luồng nghiệp vụ: giữ mặc định `READ COMMITTED` cho đa số API CRUD (kết hợp `UPDATE ... WHERE` nguyên tử hoặc `FOR UPDATE` cho luồng ví/tồn kho), dùng `REPEATABLE READ READ ONLY` cho báo cáo đa bảng, và chỉ áp dụng `SERIALIZABLE` (hoặc khóa hàng cha) cho đúng các luồng có bất biến đa hàng dễ dính Write Skew."
+        knowledge: "Cơ chế SSI (Serializable Snapshot Isolation) trên PostgreSQL, chi phí theo dõi `SIREAD` predicate locks và tỷ lệ hủy bỏ (`SQLSTATE 40001`) dưới tải cao, và chiến lược chọn mức cô lập theo từng luồng nghiệp vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống thanh toán trên PostgreSQL chạy giao dịch SERIALIZABLE, có thời điểm database yêu cầu hủy một transaction hợp lệ về mặt SQL; ứng dụng không có cơ chế xử lý tình huống phải thực thi lại toàn bộ công việc."
+        resolve: "Ở mức `SERIALIZABLE` (và `REPEATABLE READ` khi xung đột ghi), việc PostgreSQL trả về `SQLSTATE 40001` (`serialization_failure`) là cơ chế bảo vệ tính tuần tự hóa bình thường chứ không phải lỗi SQL. Ứng dụng bắt buộc phải cài đặt Transaction Retry Wrapper bên ngoài ranh giới `@Transactional` (như Spring Retry `@Retryable` bọc ngoài): khi gặp mã `40001` hoặc `40P01`, rollback sạch transaction cũ và thực thi lại toàn bộ nghiệp vụ từ đầu (đọc lại dữ liệu mới nhất, kiểm tra điều kiện, ghi lại) tối đa 3-5 lần kèm Exponential Backoff + Jitter, bảo đảm không chứa side effect ngoài DB bị lặp."
+        knowledge: "Bản chất của lỗi `SQLSTATE 40001` (`serialization_failure`), yêu cầu bắt buộc cài đặt Whole-Transaction Retry với Exponential Backoff + Jitter bên ngoài ranh giới `@Transactional` khi dùng `SERIALIZABLE`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng quản lý khuyến mãi cấp tối đa 100 mã mỗi phút; hai transaction cùng đếm số mã đã cấp rồi tạo thêm mã mới, khiến giới hạn bị vượt dù cả hai thao tác đều được bảo vệ bằng transaction."
+        resolve: "Đây là lỗi Quota Overflow (Write Skew trên phép `COUNT`): nhiều giao dịch cùng đếm thấy `< 100` trên snapshot rồi cùng chèn dòng mới không xung đột khóa nhau. Khắc phục bằng một trong hai cách: (1) Tạo bảng bộ đếm theo phút `promo_quota(minute_bucket, issued_count, max_limit)` và dùng lệnh cập nhật nguyên tử có điều kiện `UPDATE promo_quota SET issued_count = issued_count + 1 WHERE minute_bucket = :m AND issued_count < max_limit` trước khi phát hành mã; (2) Với tải rất cao, nạp sẵn đúng 100 mã mỗi đợt vào bảng pool và dùng `FOR UPDATE SKIP LOCKED` để rút từng mã song song."
+        knowledge: "Bất thường Quota Overflow (Write Skew trên phép `COUNT`), giải pháp Quota Bucket Row (`UPDATE ... WHERE count < limit`) hoặc pre-allocated slot queue với `SKIP LOCKED`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Khóa bi quan (Pessimistic Locking), phạm vi khóa và Skip Locked"
+    cases:
+      - index: 0
+        situation: "Trong chương trình giảm giá, bảng hàng tồn có một dòng theo SKU nhưng dịch vụ gói quà và dịch vụ bán hàng cập nhật các thuộc tính khác nhau của cùng dòng; một số lần cập nhật bị chặn lẫn nhau và hàng đợi yêu cầu tăng nhanh."
+        resolve: "Khóa hàng trong RDBMS luôn khóa trên cấp độ cả dòng (row-level lock) chứ không khóa riêng từng cột, nên hai giao dịch sửa hai cột khác nhau trên cùng dòng SKU vẫn chặn nhau. Để giảm lock contention: (1) Tách dọc (Vertical Partitioning) đưa các thuộc tính độc lập ít xung đột (cấu hình gói quà, mô tả) sang bảng riêng (`sku_gift_options`), giữ bảng `sku_inventory` chỉ chứa các cột tồn kho nóng; (2) Rút ngắn tối đa thời gian giữ khóa trên `sku_inventory` bằng cách đẩy lệnh cập nhật tồn kho về cuối transaction."
+        knowledge: "Độ hạt khóa của RDBMS (Row-Level Lock chứ không phải Column-Level Lock), kỹ thuật Vertical Table Splitting tách cột nóng tranh chấp cao khỏi thuộc tính cập nhật độc lập để tăng thông lượng đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống thanh toán dùng SELECT FOR UPDATE để khóa hàng số dư trước khi trừ tiền; một API khác đọc dữ liệu không khóa rồi ghi lại toàn bộ đối tượng cũ, gây mất cập nhật dù luồng thanh toán đã sử dụng khóa."
+        resolve: "`SELECT ... FOR UPDATE` chỉ chặn các luồng khác có xin khóa ghi chứ không chặn câu `SELECT` thường đọc từ MVCC snapshot; nếu API kia đọc không khóa rồi ghi đè lại toàn bộ các cột từ object cũ sau khi luồng thanh toán đã nhả khóa, số dư mới sẽ bị ghi đè mất. Phải khắc phục đồng thời: (1) Mọi luồng sửa đổi cùng bảng phải tuân thủ chung một giao thức (dùng `FOR UPDATE` hoặc kiểm tra cột `version` Optimistic Locking trên mọi `UPDATE`); (2) Không dùng `UPDATE` ghi đè toàn bộ các cột không liên quan (chỉ cập nhật đúng cột thuộc trách nhiệm của API đó)."
+        knowledge: "Giới hạn của Pessimistic Locking trước luồng đọc không khóa kết hợp ghi đè muộn (Blind Overwrite), nguyên tắc Symmetric Locking Protocol và chỉ cập nhật cục bộ cột thay đổi thay cho ghi đè toàn thực thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trang đặt vé khóa dòng ghế khi người dùng mở màn hình lựa chọn nhưng giữ giao dịch đến khi khách thanh toán trong vài phút; các khách khác bị chặn dù người đầu tiên chưa xác nhận mua."
+        resolve: "Tuyệt đối không giữ transaction DB và row lock kéo dài theo thời gian suy nghĩ/thanh toán nhiều phút của người dùng, vì sẽ làm cạn connection pool và nghẽn hệ thống. Thay bằng Logical Lease (Soft Hold): mở một transaction cực ngắn (vài ms) cập nhật trạng thái ghế sang `HELD` kèm `hold_expires_at = now() + 5 min` và `hold_token` rồi `COMMIT` ngay. Các khách khác thấy ghế đang được giữ hợp lệ; nếu quá hạn khách đầu chưa trả tiền, giao dịch kế tiếp có thể chiếm ghế bằng `UPDATE ... WHERE status = 'AVAILABLE' OR (status = 'HELD' AND hold_expires_at < now())`."
+        knowledge: "Chống mẫu Long-Lived User-Think-Time DB Transaction, thay thế khóa vật lý DB bằng Application-Level Lease / Soft-Hold Column (`held_until`) cập nhật bằng transaction ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng đặt phòng dùng khóa hàng với thời gian chờ mặc định; khi một giao dịch bảo trì chạy lâu, toàn bộ request đặt phòng xếp hàng đến timeout, khiến kỹ sư khó phân biệt khóa bị giữ với lỗi kết nối."
+        resolve: "Không để `lock_timeout` ở mặc định vô hạn cho API trực tuyến. Cấu hình `lock_timeout` ngắn rõ ràng (ví dụ `SET LOCAL lock_timeout = '2s'` trên PostgreSQL, hoặc dùng `SELECT ... FOR UPDATE NOWAIT` / `WAIT 2` tùy engine) để khi dòng đang bị giao dịch bảo trì khóa lâu, request thất bại nhanh (Fail-Fast) với mã lỗi khóa tường minh (`55P03` / `1205`) thay vì treo toàn bộ thread và connection pool đến tận timeout HTTP, giúp giám sát phân biệt rõ ràng nghẽn khóa DB với sự cố kết nối."
+        knowledge: "Phòng vệ cạn kiệt Connection Pool bằng `lock_timeout` / `NOWAIT`, cơ chế Fail-Fast phân biệt mã lỗi tranh chấp khóa với lỗi mạng và bảo vệ tính ổn định của dịch vụ trực tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai worker đồng thời xử lý một tập đơn đang chờ; cả hai quét những dòng đầu tiên và cùng chờ khóa của cùng một đơn thay vì chuyển sang các đơn khác, làm năng suất xử lý thấp dù còn nhiều đơn chưa được khóa."
+        resolve: "Thay thế `SELECT ... FOR UPDATE` thông thường bằng `SELECT ... FOR UPDATE SKIP LOCKED` (hỗ trợ trên PostgreSQL 9.5+, MySQL 8.0+, Oracle): khi worker 1 đang khóa đơn đầu tiên, worker 2 tự động bỏ qua (skip) các dòng đang bị khóa và lập tức lấy và khóa đơn rảnh kế tiếp mà không phải chờ đợi. Kết hợp `LIMIT N` nhỏ để mỗi worker nhận đúng phần việc song song, giúp thông lượng xử lý hàng đợi tăng tuyến tính theo số worker."
+        knowledge: "Cơ chế `FOR UPDATE SKIP LOCKED` trong thiết kế hàng đợi công việc trên RDBMS, khắc phục hiện tượng Head-of-Line Lock Contention giữa các worker cạnh tranh (competing consumers)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống cấp phiếu hỗ trợ sử dụng nhiều worker, mỗi worker lấy một phiếu đang chờ theo thứ tự ưu tiên; các phiếu ưu tiên thấp bị bỏ qua nhiều giờ khi các worker luôn lấy phiếu mới có ưu tiên cao hơn."
+        resolve: "Đây là bài toán Priority Starvation khi sắp xếp thuần túy theo mức ưu tiên tĩnh (`ORDER BY priority DESC`). Khắc phục bằng kỹ thuật Aging (tăng điểm ưu tiên theo tuổi chờ) ngay trong truy vấn chọn việc (`ORDER BY (priority_score + EXTRACT(EPOCH FROM (now() - created_at)) / 600) DESC`) để phiếu chờ lâu tự tăng hạng đến lượt xử lý; hoặc chia tỷ lệ worker chuyên trách (ví dụ 80% worker lấy theo priority, 20% worker lấy thuần FIFO `ORDER BY created_at ASC`) bảo đảm không phiếu nào bị bỏ đói."
+        knowledge: "Hiện tượng Starvation (Đói tài nguyên) trong hàng đợi ưu tiên nhiều worker, các chiến lược chống đói gồm Priority Aging (trọng số cộng theo thời gian chờ) và phân bổ tỷ lệ worker FIFO dự phòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng kiểm tra trạng thái tài khoản trước khi khóa dòng liên quan; tài khoản bị vô hiệu hóa giữa bước kiểm tra và cập nhật nên giao dịch vẫn được phép hoàn tất sau thời điểm tài khoản mất quyền."
+        resolve: "Vi phạm thứ tự Lock-Before-Validate: đọc trạng thái không khóa trước rồi mới xin khóa ở bước sau tạo ra khoảng hở TOCTOU cho phép giao dịch khác vô hiệu hóa tài khoản xen vào giữa. Phải khóa trước rồi mới kiểm tra điều kiện trên chính dữ liệu đã khóa: chạy `SELECT status FROM accounts WHERE id = :id FOR UPDATE` ngay đầu transaction rồi kiểm tra `status == 'ACTIVE'` (hoặc gộp thẳng vào `UPDATE ... WHERE id = :id AND status = 'ACTIVE'`)."
+        knowledge: "Nguyên tắc Lock-Before-Validate (khóa trước, kiểm tra trạng thái sau trên chính bản ghi đã khóa) trong Pessimistic Locking, tránh khoảng hở thay đổi trạng thái (TOCTOU - Time of Check to Time of Use)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Khóa khoảng (Gap/Range Lock), Index và Metadata Lock"
+    cases:
+      - index: 0
+        situation: "Hệ thống kho kiểm tra một khoảng mã sản phẩm trống rồi chèn SKU mới; một giao dịch khác chèn vào cùng khoảng, làm nhóm kỹ thuật cần phân tích liệu khóa hàng hiện hữu đã đủ bảo vệ điều kiện theo khoảng hay chưa."
+        resolve: "Ở mức `READ COMMITTED`, khóa hàng thông thường chỉ khóa các dòng đang tồn tại chứ không khóa được khoảng trống chưa có dữ liệu, nên hai giao dịch vẫn có thể chèn song song vào cùng khoảng (Phantom Insert). Giải pháp tùy yêu cầu: nếu chỉ cần chống trùng từng mã SKU, dùng ràng buộc `UNIQUE(sku)`; còn nếu cần bảo vệ cả một khoảng dải mã hoặc khoảng thời gian không chồng lấn, dùng `SERIALIZABLE` (SSI predicate lock trên PostgreSQL / Next-Key & Gap Lock trên MySQL `REPEATABLE READ`), PostgreSQL Exclusion Constraint (`EXCLUDE USING gist`), hoặc khóa một bản ghi đại diện cho phân khúc dải mã đó."
+        knowledge: "Giới hạn của Row Lock trên dòng chưa tồn tại (không khóa được khoảng trống ở `READ COMMITTED`), vai trò của Gap/Next-Key Lock, Predicate Lock (`SERIALIZABLE`) và Exclusion Constraint trong bảo vệ điều kiện theo khoảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phát triển MySQL InnoDB thấy UPDATE theo dải giá trị chặn cả INSERT mã mới trong khoảng dù các hàng chưa tồn tại; hiện tượng lock wait timeout xuất hiện sau khi đổi truy vấn từ tìm khóa chính sang lọc theo khoảng."
+        resolve: "Trong MySQL InnoDB ở mức mặc định `REPEATABLE READ`, các lệnh `UPDATE`, `DELETE` và `SELECT ... FOR UPDATE` sử dụng Next-Key Lock (Record Lock + Gap Lock) để ngăn Phantom Read, nên mọi khoảng trống trong dải điều kiện `WHERE` cũng bị khóa chặn `INSERT`. Để giảm lock wait timeout: (1) Nếu nghiệp vụ không cần Gap Lock, cân nhắc chuyển mức cô lập phiên làm việc sang `READ COMMITTED` (InnoDB ở `READ COMMITTED` tắt Gap Lock cho truy vấn tìm kiếm thường, chỉ khóa các dòng khớp thực tế); (2) Đảm bảo truy vấn có index chính xác thu hẹp phạm vi quét, hoặc cập nhật theo danh sách khóa chính cụ thể thay vì dải rộng."
+        knowledge: "Cơ chế Gap Lock và Next-Key Lock trong MySQL InnoDB tại `REPEATABLE READ` (khóa cả khoảng trống giữa các bản ghi chỉ mục), và cách `READ COMMITTED` trên InnoDB vô hiệu hóa Gap Lock giảm tranh chấp `INSERT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng thực hiện UPDATE theo email chưa có index; truy vấn phải quét nhiều hàng và phạm vi khóa lớn hơn dự kiến, khiến các thao tác đăng ký khác bị trì hoãn trong giờ cao điểm."
+        resolve: "Khi điều kiện `WHERE email = :e` của câu lệnh `UPDATE`/`DELETE` thiếu index, database phải thực hiện Full Table Scan (trên MySQL InnoDB `REPEATABLE READ`, điều này làm khóa toàn bộ các hàng đã quét và mọi gap trên clustered index, chặn luôn các lượt đăng ký mới). Khắc phục ngay bằng cách tạo Index (tốt nhất là `UNIQUE INDEX`) trên cột `email` bằng thao tác trực tuyến không khóa ghi (`CONCURRENTLY` / `INPLACE`) để optimizer chuyển sang Index Seek và chỉ khóa đúng 1 dòng tương ứng."
+        knowledge: "Tương tác giữa Index và Phạm vi Khóa (Lock Footprint): thiếu index trên điều kiện `WHERE` của lệnh ghi biến thao tác khóa 1 dòng thành khóa quét toàn bảng trên InnoDB/RDBMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng quản trị đơn hàng đang chạy migration ALTER TABLE trong lúc một phiên giao dịch giữ transaction mở sau khi xem báo cáo; các request truy vấn và cập nhật bảng bắt đầu xếp hàng chờ metadata lock."
+        resolve: "Đây là hiện tượng Metadata Lock (MDL) Queue Amplification: phiên báo cáo mở lâu giữ shared metadata lock khiến `ALTER TABLE` đứng chờ exclusive metadata lock, và toàn bộ các request `SELECT`/`INSERT`/`UPDATE` mới sau đó đều bị xếp hàng chặn phía sau `ALTER TABLE`. Xử lý tức thời bằng cách kiểm tra phiên báo cáo đang giữ lock (`pg_stat_activity` / `SHOW PROCESSLIST`) để hủy phiên báo cáo bị kẹt hoặc hủy `ALTER TABLE`. Phòng ngừa lâu dài bằng cách luôn đặt `lock_timeout` ngắn (2-5s) cho mọi DDL và bật `idle_in_transaction_session_timeout`."
+        knowledge: "Cơ chế Metadata Lock (MDL) Queueing, nguyên nhân phiên `idle in transaction` kết hợp với `ALTER TABLE` làm tê liệt toàn bảng, và hai tham số bảo vệ sống còn: `lock_timeout` + `idle_in_transaction_session_timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một giao dịch thêm dòng chi tiết hóa đơn có khóa ngoại sang bảng đơn; cùng lúc tiến trình xóa đơn cũ bị chặn dù câu lệnh của hai bên tác động lên những bảng khác nhau, gây nghi ngờ về khóa phục vụ kiểm tra ràng buộc."
+        resolve: "Khi bảng con chèn dòng tham chiếu tới `order_id` ở bảng cha, hệ quản trị phải đặt một khóa chia sẻ (`FOR KEY SHARE` trên PostgreSQL / Shared lock trên MySQL) lên dòng `order_id` ở bảng cha để bảo đảm dòng cha không bị xóa trước khi bảng con commit; ngược lại khi xóa/cập nhật bảng cha mà cột khóa ngoại ở bảng con thiếu index, DB phải quét khóa rộng trên bảng con để kiểm tra ràng buộc. Giải pháp là luôn tạo Index trên mọi cột Foreign Key và chỉ chạy xóa/lưu trữ các đơn cũ đã đóng hoàn toàn theo lô nhỏ ngoài giờ cao điểm."
+        knowledge: "Cơ chế Foreign Key Integrity Locking (`FOR KEY SHARE` trên PostgreSQL / Shared Lock trên bản ghi cha tại MySQL), tác dụng của việc đánh Index trên cột Foreign Key giảm phạm vi khóa khi xóa/cập nhật bản ghi cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Deadlock, xử lý Retry và kiểm soát Timeout khóa"
+    cases:
+      - index: 0
+        situation: "Hai service thao tác với cùng tài khoản ngân hàng nhưng khóa theo thứ tự khác nhau: service chuyển tiền khóa tài khoản nguồn trước, service đối soát khóa tài khoản đích trước; các giao dịch liên tục gặp deadlock khi hai tài khoản giao dịch qua lại."
+        resolve: "Deadlock xảy ra do Lock Ordering Inversion tạo chu trình chờ kín giữa hai giao dịch (`T1` giữ `A` chờ `B`, `T2` giữ `B` chờ `A`). Cách giải quyết triệt để là áp đặt Quy tắc Thứ tự Khóa Toàn cục (Canonical Lock Ordering): mọi service khi cần khóa nhiều tài khoản trong cùng transaction bắt buộc sắp xếp danh sách `account_id` theo thứ tự tăng dần (`min_id` trước, `max_id` sau) rồi mới thực hiện khóa `SELECT ... FOR UPDATE ORDER BY account_id ASC`, triệt tiêu hoàn toàn khả năng hình thành chu trình chờ."
+        knowledge: "Nguyên nhân Lock Ordering Inversion Deadlock (Wait-for Cycle trong 4 điều kiện Coffman) và giải pháp Canonical Lock Ordering (khóa tài nguyên theo thứ tự khóa chính tăng dần nhất quán trên toàn hệ thống)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng kho cập nhật hàng tồn rồi ghi bản ghi xuất kho, trong khi tác vụ hoàn trả ghi bản ghi trước rồi mới cập nhật hàng tồn; khi chạy đồng thời, database phát hiện chu trình chờ và hủy một transaction."
+        resolve: "Thống nhất một thứ tự khóa bảng chuẩn toàn hệ thống (Consistent Table Lock Hierarchy): mọi quy trình nghiệp vụ cùng chạm tới `inventory` và `stock_logs` phải luôn khóa/cập nhật bảng tổng hợp `inventory` trước rồi mới thao tác trên `stock_logs` (đồng thời thiết kế `stock_logs` dạng append-only `INSERT` thuần thay cho `UPDATE` sửa dòng cũ để giảm hẳn khóa chéo). Bổ sung thêm transaction retry với backoff + jitter ở tầng ứng dụng phòng deadlock phát sinh từ khóa chỉ mục phụ."
+        knowledge: "Mở rộng nguyên tắc Consistent Lock Hierarchy sang cấp độ đa bảng (Table Lock Ordering), và thiết kế bảng nhật ký Append-Only (`INSERT`) thay cho `UPDATE` để giảm xung đột khóa vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một batch job cập nhật 50.000 dòng theo thứ tự bất kỳ còn API trực tuyến cập nhật từng dòng theo thứ tự khóa chính; tỷ lệ deadlock tăng mạnh khi hai luồng cùng hoạt động trong ca cao điểm."
+        resolve: "Xử lý đồng thời hai nguyên nhân: (1) Chia nhỏ batch job từ 50.000 dòng thành các lô ngắn 200-500 dòng mỗi transaction kèm nghỉ ngắn giữa các lô để giảm xác suất giao cắt khóa; (2) Sắp xếp danh sách bản ghi cần cập nhật trong mỗi lô theo thứ tự khóa chính tăng dần (`ORDER BY id ASC`) để trùng khớp chiều khóa của API trực tuyến; (3) Bọc retry riêng cho từng lô nhỏ của batch nếu vẫn gặp nạn nhân deadlock hiếm gặp."
+        knowledge: "Giảm xác suất Deadlock bằng Thu nhỏ kích thước Transaction (Batch Chunking) và Đồng nhất thứ tự sắp xếp theo Primary Key (`ORDER BY id`) giữa tác vụ lô và giao dịch OLTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội vận hành thấy các request lỗi deadlock lặp lại dù đã tăng lock wait timeout; nhóm phát triển cần phân biệt giao dịch bị database chọn làm nạn nhân deadlock với giao dịch chỉ chờ khóa quá lâu."
+        resolve: "Phân biệt rõ hai loại lỗi: Deadlock (`SQLSTATE 40P01` trên PostgreSQL / mã `1213` trên MySQL) xảy ra khi DB phát hiện chu trình chờ kín và hủy ngay lập tức một nạn nhân mà không chờ hết timeout (nên tăng `lock_wait_timeout` hoàn toàn vô tác dụng); còn Lock Wait Timeout (`55P03` / `1205`) là chờ tuyến tính một chiều vượt ngưỡng thời gian chờ do transaction phía trước chạy quá lâu. Với Deadlock phải sửa thứ tự khóa + retry; với Lock Wait Timeout phải tối ưu rút ngắn transaction giữ khóa lâu phía trước."
+        knowledge: "Phân biệt bản chất và mã lỗi giữa Deadlock Detection (chu trình chờ kín, hủy tức thì nạn nhân) với Lock Wait Timeout (chờ tuyến tính quá ngưỡng), lý do tăng timeout không chữa được deadlock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ thanh toán nhận lỗi deadlock sau khi đã gọi API gửi hóa đơn bên ngoài; cơ chế retry toàn bộ hàm làm khách nhận nhiều hóa đơn cho một giao dịch mua hàng duy nhất."
+        resolve: "Hai sai lầm kết hợp: gọi API bên ngoài bên trong transaction DB và bọc retry lên cả hàm chứa tác dụng phụ đó. Khắc phục theo 2 bước: (1) Đưa mọi tác dụng phụ bên ngoài (gửi hóa đơn, email) ra ngoài transaction DB bằng Transactional Outbox hoặc chỉ gọi sau khi transaction DB đã `COMMIT` thành công (nhờ vậy khi DB bị deadlock và retry bên trong, lời gọi gửi hóa đơn vẫn chưa chạy); (2) Gắn thêm Idempotency Key (`order_id`) khi gọi sang dịch vụ hóa đơn để phòng trùng lặp nếu retry mạng ở bước hậu xử lý."
+        knowledge: "Nguyên tắc Pure / Side-Effect-Free Retryable Transactions: mọi đoạn mã nằm trong phạm vi tự động retry của DB transaction tuyệt đối không được chứa lời gọi mạng/side-effect ngoài DB, tách hậu xử lý qua Outbox sau Commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng đặt chỗ tự động retry ngay lập tức mỗi khi gặp lock timeout; một SKU nổi bật khiến hàng nghìn request đồng loạt retry, làm tốc độ lỗi và lượng kết nối tăng mạnh hơn trước."
+        resolve: "Đây là hiện tượng Retry Storm: hàng nghìn request cùng gặp lỗi timeout và retry tức thời không giãn cách càng đổ thêm tải lên chính khóa đang nghẽn và làm cạn connection pool. Cần cài đặt Exponential Backoff with Full Jitter (`sleep(random(0, min(cap, base * 2^attempt)))`), giới hạn cứng số lần thử tối đa (ví dụ 2-3 lần), đặt Retry Budget / Circuit Breaker để ngắt retry khi hệ thống đang quá tải, và lưu ý chỉ retry chọn lọc với Deadlock/Serialization Failure chứ không retry dồn dập khi gặp Lock Wait Timeout kéo dài."
+        knowledge: "Hiện tượng Retry Storm và khuếch đại tải, giải pháp Exponential Backoff + Full Jitter, Retry Budget và phân biệt chính sách retry giữa Deadlock (có thể retry nhanh) và Lock Timeout quá tải (tránh retry dồn dập)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nền tảng xử lý đơn đặt thời gian chờ khóa rất ngắn để giữ API phản hồi nhanh; khi cao điểm, nhiều giao dịch hợp lệ bị hủy dù nếu chờ thêm một ít thì có thể hoàn tất, buộc đội phát triển cân nhắc ưu tiên giữa độ trễ và tỷ lệ thành công."
+        resolve: "Thiết lập `lock_timeout` là bài toán cân bằng giữa bảo vệ SLA/Pool với tỷ lệ thành công giao dịch. Khi đặt quá ngắn (ngắn hơn cả thời gian giữ khóa bình thường của một giao dịch khác), nhiều giao dịch hợp lệ bị hủy oan. Cần đo phân phối thời gian giữ khóa thực tế trên production (p95/p99 transaction duration) để đặt `lock_timeout` ở mức bội số hợp lý (ví dụ 3-5x p99, như 500ms-1.5s, kèm 1-2 lần retry có jitter nếu phù hợp), đồng thời tối ưu rút ngắn các transaction giữ khóa lâu để vừa giữ p99 thấp vừa đạt tỷ lệ thành công cao."
+        knowledge: "Cân chỉnh `lock_timeout` dựa trên dữ liệu đo lường thực tế (p99 Lock Hold Duration), đánh đổi giữa Fail-Fast bảo vệ tài nguyên với Success Rate dưới tải tranh chấp cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "MVCC, Snapshot dài hạn và dọn dẹp phiên bản dữ liệu cũ"
+    cases:
+      - index: 0
+        situation: "Một job lập báo cáo giữ transaction đọc mở hơn một giờ trên PostgreSQL; bản ghi cũ chưa được dọn hết và dung lượng bảng tăng dù không có lượng dữ liệu nghiệp vụ mới tương ứng."
+        resolve: "Trong MVCC của PostgreSQL, transaction đọc mở lâu giữ mốc `xmin` (snapshot horizon) khiến `AUTOVACUUM` không thể dọn các dead tuples phát sinh sau mốc đó, dẫn tới phình bảng và index (Table/Index Bloat). Khắc phục bằng cách: (1) Chia nhỏ báo cáo hoặc đẩy tải báo cáo dài sang Read Replica tách biệt (chú ý cấu hình `hot_standby_feedback` hợp lý) hay kho OLAP; (2) Giới hạn thời gian giao dịch trên Primary bằng `statement_timeout` và `idle_in_transaction_session_timeout`, đồng thời chạy `VACUUM` hoặc `pg_repack` để thu hồi không gian đã phình."
+        knowledge: "Cơ chế MVCC Horizon (`xmin`) và Dead Tuples Accumulation / Table Bloat trên PostgreSQL, tác động của giao dịch đọc kéo dài làm chặn `AUTOVACUUM` thu hồi không gian và vai trò của Read Replica / OLAP Offloading."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java dùng pool kết nối và quên commit hoặc rollback ở một số nhánh exception; connection được giữ cùng transaction đang mở khiến tài nguyên phiên bản MVCC và các khóa không được giải phóng đúng lúc."
+        resolve: "Connection trả về pool (hoặc bị giữ rò rỉ) trong trạng thái `idle in transaction` sẽ ghim chặt cả khóa hàng lẫn mốc snapshot MVCC. Khắc phục ở hai tầng: (1) Trong Java, quản lý giao dịch bằng `@Transactional` / `TransactionTemplate` hoặc `try-with-resources` bảo đảm `rollback()` ở mọi nhánh lỗi, bật `leakDetectionThreshold` trên HikariCP để phát hiện connection leak; (2) Trên database, đặt `idle_in_transaction_session_timeout` (ví dụ 30-60 giây cho OLTP) để DB tự động hủy phiên giao dịch bị bỏ quên."
+        knowledge: "Rò rỉ transaction từ Connection Pool (`idle in transaction`), tác hại kép lên Lock Retention và MVCC Garbage Collection, cùng biện pháp phòng vệ bằng Transaction Management chuẩn (HikariCP `leakDetectionThreshold`) và `idle_in_transaction_session_timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một ứng dụng chạy MySQL InnoDB, một phiên REPEATABLE READ mở rất lâu rồi liên tục xem dữ liệu; dù nhiều giao dịch khác đã cập nhật thành công, phiên này vẫn nhìn thấy ảnh chụp cũ trong các truy vấn nhất quán."
+        resolve: "Đây là hành vi chuẩn của MVCC trên MySQL InnoDB ở `REPEATABLE READ`: InnoDB tạo một Read View tại câu `SELECT` đầu tiên và giữ nguyên Read View đó cho mọi câu `SELECT` thường trong suốt phiên transaction cho tới khi `COMMIT`/`ROLLBACK` (làm người dùng thấy mãi dữ liệu cũ và làm Undo Log phình to không purge được). Khắc phục bằng cách kết thúc (`COMMIT`/`ROLLBACK`) ngay sau mỗi thao tác đọc logic thay vì giữ transaction mở liên tục, hoặc chuyển các phiên xem dữ liệu cần độ tươi từng câu lệnh sang `READ COMMITTED`."
+        knowledge: "Cơ chế Read View & Undo Log Versioning của MySQL InnoDB ở `REPEATABLE READ` (snapshot cố định từ câu đọc đầu tiên trong transaction), nguyên nhân kẹt dữ liệu cũ và phình Undo Log khi giữ transaction dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nền tảng quản lý sản phẩm có nhiều người xem cùng lúc và một tiến trình cập nhật giá thường xuyên; đội phát triển định khóa toàn bộ hàng cho các truy vấn danh sách chỉ đọc, làm độ trễ tăng dù người xem không sửa dữ liệu."
+        resolve: "Việc đặt khóa (`SELECT ... FOR UPDATE` hoặc khóa chia sẻ bảng) cho các truy vấn danh sách chỉ đọc là phản mẫu, làm mất hoàn toàn lợi thế lớn nhất của MVCC ('Readers do not block writers, writers do not block readers'). Phải gỡ bỏ mọi khóa khỏi truy vấn chỉ đọc danh sách sản phẩm; tận dụng cơ chế đọc snapshot tự nhiên của MVCC (`READ COMMITTED` cho duyệt danh mục, `REPEATABLE READ READ ONLY` cho báo cáo cần đồng bộ thời điểm) để người xem luôn đọc tức thời không bị tiến trình cập nhật giá chặn."
+        knowledge: "Nguyên lý vàng của MVCC (Non-Blocking Reads): người đọc không chặn người ghi và người ghi không chặn người đọc, tránh lạm dụng locking cho các truy vấn chỉ đọc thông thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống xử lý sự kiện dùng PostgreSQL với MVCC; truy vấn phân tích toàn bảng và tác vụ cập nhật đồng thời tranh chấp I/O, khiến thời gian phản hồi tăng dù truy vấn đọc thông thường không trực tiếp giữ khóa chặn người ghi."
+        resolve: "Dù MVCC giúp đọc và ghi không chặn nhau về mặt khóa logic, chúng vẫn cạnh tranh trực tiếp tài nguyên vật lý (Disk I/O, CPU, OS Page Cache và Shared Buffers): truy vấn quét toàn bảng đẩy các trang OLTP nóng ra khỏi bộ nhớ đệm và bão hòa băng thông đọc đĩa. Để giải quyết triệt để tranh chấp vật lý này, tách tải phân tích toàn bảng ra khỏi Primary OLTP bằng cách định tuyến sang Read Replica chuyên biệt cho phân tích hoặc đồng bộ CDC sang kho OLAP lưu trữ cột."
+        knowledge: "Phân biệt Lock Contention (tranh chấp khóa logic) và Physical Resource Contention (tranh chấp I/O, CPU, Buffer Pool) trong kiến trúc MVCC, và giải pháp tách workload OLAP sang Read Replica hoặc OLAP Engine."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một bảng hồ sơ có hàng chục nghìn cập nhật mỗi phút; nhiều phiên đọc kéo dài làm phiên bản hàng cũ tích lũy và tác vụ dọn dẹp không theo kịp, khiến chỉ mục và dung lượng ổ đĩa tăng."
+        resolve: "Đây là hiện tượng MVCC Version Churn / Bloat trên bảng tần suất ghi cao: (1) Loại bỏ triệt để mọi phiên đọc dài trên Primary (`idle_in_transaction_session_timeout`, đẩy báo cáo ra replica/OLAP); (2) Trên PostgreSQL, tinh chỉnh Autovacuum tích cực hơn cho riêng bảng nóng (giảm `autovacuum_vacuum_scale_factor` xuống 0.01-0.02, tăng `cost_limit`), đặt `fillfactor` 70-80% và tránh đánh index lên cột đổi liên tục để tận dụng HOT updates; (3) Trên MySQL InnoDB, giám sát `History list length` và tăng `innodb_purge_threads`."
+        knowledge: "Tối ưu MVCC cho bảng tần suất cập nhật cao (High-Churn Tables): tuning Autovacuum theo bảng (`scale_factor`), HOT Updates & `fillfactor` trên PostgreSQL, và giám sát History List Length / Undo Purge trên MySQL InnoDB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Nhất quán Snapshot đa bảng và ranh giới giao dịch theo thời gian"
+    cases:
+      - index: 0
+        situation: "Một hệ thống báo cáo phải xuất dữ liệu tại cùng một thời điểm từ nhiều bảng; từng truy vấn được chạy bằng connection riêng, khiến các phần của báo cáo phản ánh những snapshot khác nhau trong lúc ứng dụng vẫn ghi."
+        resolve: "Mỗi connection mở transaction riêng sẽ lấy snapshot tại thời điểm khác nhau. Khắc phục bằng: (1) Chạy toàn bộ các câu truy vấn xuất dữ liệu trên cùng một connection bên trong một transaction `REPEATABLE READ READ ONLY`; (2) Nếu cần nhiều connection chạy song song để tăng tốc xuất dữ liệu lớn, sử dụng cơ chế Export/Import Snapshot trên PostgreSQL (connection chính mở `REPEATABLE READ READ ONLY`, gọi `pg_export_snapshot()`, các worker song song mở cùng mức cô lập và gọi `SET TRANSACTION SNAPSHOT '<id>'` trước khi đọc) để tất cả nhìn chung một thời điểm."
+        knowledge: "Kỹ thuật Synchronized Snapshots (Export/Import Snapshot via `pg_export_snapshot()`) trên PostgreSQL cho phép nhiều kết nối song song đọc từ đúng một mốc thời gian nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm phát triển mở transaction ở đầu request HTTP để tận dụng cùng một snapshot nhưng sau đó gọi nhiều microservice qua mạng; các request chậm giữ transaction lâu, làm tăng số phiên bản cũ và áp lực pool kết nối."
+        resolve: "Chấm dứt chống mẫu transaction bao quanh HTTP request có gọi mạng (OSIV / Network-Spanning Transaction). Thực hiện tất cả các lời gọi thu thập dữ liệu qua microservice bên ngoài trước, sau đó mới mở một transaction DB cực ngắn chỉ để thực thi các câu SQL cục bộ rồi commit ngay. Nếu cần đọc DB trước khi gọi mạng, mở transaction đọc cực ngắn riêng (`readOnly = true`), đóng lại ngay, gọi mạng rồi mới mở transaction ghi thứ hai kèm kiểm tra lại trạng thái/version."
+        knowledge: "Chống mẫu Open-Session-in-View / Network-Spanning DB Transaction, nguyên tắc co gọn phạm vi `@Transactional` chỉ bao quanh thao tác truy cập DB thuần túy để bảo vệ Connection Pool và MVCC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng kiểm soát quyền truy cập đọc vai trò người dùng ở đầu transaction rồi tiếp tục thực hiện thay đổi nhạy cảm; vai trò bị thu hồi ngay sau lúc đọc nhưng giao dịch vẫn sử dụng snapshot cũ để quyết định quyền."
+        resolve: "Đây là rủi ro Authorization TOCTOU dưới Snapshot Isolation (`REPEATABLE READ` đọc vai trò từ snapshot cũ nên không biết quyền vừa bị thu hồi ngay sau đó). Với các thao tác nhạy cảm cao (chuyển tiền lớn, xóa tài khoản), bảo đảm tính thời sự của quyền bằng cách: (1) Khóa đọc chia sẻ bản ghi phân quyền (`SELECT role FROM user_roles WHERE user_id = :id FOR SHARE` / `FOR KEY SHARE`) để đọc bản mới nhất và chặn thu hồi đồng thời trong vài mili-giây; hoặc (2) Chạy ở mức `SERIALIZABLE` (sẽ phát hiện rw-antidependency nếu admin sửa `user_roles` đồng thời và hủy giao dịch)."
+        knowledge: "Rủi ro Authorization TOCTOU dưới Snapshot Isolation (`REPEATABLE READ` không phát hiện giao dịch khác sửa dòng quyền chỉ được đọc), cách khắc phục bằng `SELECT ... FOR SHARE` (Materializing Read Dependency) hoặc `SERIALIZABLE`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống tính lãi sử dụng snapshot dữ liệu tài khoản cuối ngày nhưng chốt sổ ở từng phân vùng khác thời điểm; báo cáo lãi tổng hợp xuất hiện lệch dù từng phân vùng được đọc nhất quán."
+        resolve: "Khi các phân vùng/shard chốt sổ tại các mốc đồng hồ vật lý khác nhau, tổng hợp toàn cục sẽ vi phạm Consistent Global Cut. Phải thiết lập một Mốc Cắt Nghiệp Vụ Chung (Business Cutoff Watermark, như `business_date <= D` và `posted_at <= T_cutoff_UTC`, hoặc theo mã lô `settlement_batch_id`) thay vì dựa vào thời điểm chạy query cục bộ ở từng phân vùng; hoặc dùng hệ hỗ trợ Distributed Snapshot / Global Logical Clock bảo đảm mọi phân vùng tính trên cùng một tập giao dịch."
+        knowledge: "Khái niệm Consistent Global Cut trong hệ thống phân vùng/phân tán, phân biệt thời điểm chạy truy vấn (wall-clock execution time) với Business Cutoff Watermark bảo toàn nhất quán báo cáo tổng hợp đa phân vùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Khóa lạc quan (Optimistic Locking) và điểm nghẽn tranh chấp hàng nóng"
+    cases:
+      - index: 0
+        situation: "Ứng dụng ngân hàng lưu trường version cho hồ sơ tài khoản để hỗ trợ optimistic locking nhưng một nhánh API không đối chiếu version khi ghi; hai tab cùng sửa thông tin người nhận, và lần ghi sau làm mất thay đổi của tab còn lại."
+        resolve: "Optimistic Locking chỉ có hiệu lực khi 100% đường ghi đều kiểm tra và tăng `version`! Phải chuẩn hóa mọi thao tác ghi qua một tầng Repository/Entity thống nhất dùng `@Version` (JPA/Hibernate tự chèn `WHERE id = ? AND version = ?` và ném `OptimisticLockException`), cấm viết câu `UPDATE` bỏ qua `version` trong code review/CI linter, và có thể bổ sung trigger DB cưỡng chế `NEW.version = OLD.version + 1` trên bảng trọng yếu nếu có nhiều hệ thống cùng ghi."
+        knowledge: "Nguyên tắc Universal Enforcement of Optimistic Locking (mọi đường ghi đều phải kiểm tra `version`), cơ chế `@Version` trong JPA/Hibernate và giải pháp phòng vệ bằng Database Trigger khi có nhiều nguồn cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API quản lý địa chỉ cập nhật theo trường version và từ chối yêu cầu dùng version cũ; người dùng bấm lưu liên tục khiến số lần xung đột tăng và đội sản phẩm cần phân biệt thay đổi có thể hợp nhất với thay đổi phải xác nhận lại."
+        resolve: "Thay vì từ chối mọi cập nhật lệch `version` bằng lỗi `409` một cách cứng nhắc, áp dụng Field-Level Conflict Detection: (1) Client gửi chỉ các trường thay đổi (hoặc gửi kèm giá trị cũ trước khi sửa) và chặn double-submit ở UI bằng nút disable + idempotency key; (2) Khi `version` lệch, server kiểm tra xem các trường khách vừa sửa có giao với các trường đã đổi giữa `expected_version` và `current_version` không — nếu rời nhau hoàn toàn (ví dụ sửa SĐT vs. sửa mã bưu chính) có thể hợp nhất an toàn, còn nếu đụng cùng một trường mới trả về `409` kèm hai phiên bản để người dùng xác nhận."
+        knowledge: "Phân biệt Row-Level Optimistic Conflict với Field-Level Conflict Detection & Semantic Merge, giải pháp giảm xung đột giả bằng Partial Update (Delta Patch) và cảnh báo chọn lựa khi xung đột thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm phát triển chuyển từ pessimistic lock sang optimistic lock cho giỏ hàng; trong chương trình flash sale, một giỏ có hàng chục request song song khiến phần lớn cập nhật phải thực thi lại nhiều lần."
+        resolve: "Optimistic Locking chỉ tối ưu khi tỷ lệ xung đột thấp; dưới tranh chấp cao trên cùng một dòng, retry liên tục gây lãng phí CPU và tăng vọt độ trễ. Xử lý theo hai hướng: (1) Tách cập nhật giỏ hàng xuống cấp dòng món hàng `cart_items(cart_id, sku_id)` bằng phép cộng nguyên tử (`ON CONFLICT (cart_id, sku_id) DO UPDATE SET qty = qty + :delta`) và đặt debounce/rate-limit theo `user_id` ở API; (2) Với thao tác trừ tồn kho flash sale tranh chấp cực cao, chuyển sang Pessimistic Lock ngắn / Atomic Conditional `UPDATE` hoặc bộ đếm/hàng đợi tốc độ cao."
+        knowledge: "Đường cong đánh đổi hiệu năng giữa Optimistic Locking (tốt khi low contention) và Pessimistic / Atomic Update (tốt khi high contention), kết hợp hạ độ hạt cập nhật xuống cấp dòng `cart_items` và chống spam trùng ở API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống phân phối mã giảm giá có 5.000 mã còn lại nhưng tất cả request cùng tăng bộ đếm đã cấp trên một hàng; cơ chế lock đúng về nghiệp vụ nhưng trở thành điểm nghẽn giới hạn thông lượng toàn hệ thống."
+        resolve: "Chấm dứt nút thắt Single-Row Hot Counter bằng một trong hai kỹ thuật mở rộng ngang: (1) Sharded Counter (Bucket Splitting): chia 5.000 mã thành K phân đoạn độc lập (ví dụ 50 bucket, mỗi bucket 100 mã), mỗi request chọn ngẫu nhiên một bucket còn mã (`WHERE remaining > 0`) để tăng thông lượng lên gấp K lần; (2) Pre-allocated Pool Table: sinh sẵn 5.000 dòng mã trong bảng `voucher_pool(id, code, status)` và cho các request rút mã song song hoàn toàn bằng `SELECT ... WHERE status = 'AVAILABLE' LIMIT 1 FOR UPDATE SKIP LOCKED`."
+        knowledge: "Giải quyết nút thắt Single-Row Hot Counter trong SQL: kỹ thuật Counter Sharding (Bucket Splitting) và mô hình Pre-allocated Pool với `FOR UPDATE SKIP LOCKED` tăng thông lượng đồng thời gấp nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng trò chơi tăng bộ đếm lượt xem trên cùng một dòng mỗi khi có người mở màn hình; một sản phẩm nổi bật khiến hàng nghìn transaction ghi tranh chấp trong khi các dòng khác gần như không có tải."
+        resolve: "Lượt xem màn hình không đòi hỏi nhất quán giao dịch ACID tức thời từng mili-giây như tiền tệ. Không chạy `UPDATE products SET views = views + 1` trực tiếp trong OLTP transaction mỗi lượt mở màn hình vì sẽ gây tranh chấp khóa hàng nóng và phình dead tuples cản trở giao dịch mua hàng thật. Thay vào đó, gom tăng bộ đếm trong bộ nhớ ứng dụng hoặc Redis (chia shard nếu quá nóng) rồi định kỳ mỗi vài giây/phút đẩy tổng delta vào một bảng phụ `product_stats` (tách khỏi bảng `products` chính), hoặc đẩy sự kiện sang hệ phân tích bất đồng bộ."
+        knowledge: "Phân tách Non-Critical Analytical Counters khỏi đường giao dịch nóng OLTP, kỹ thuật Write Buffering / Micro-batching và tách bảng thống kê (`product_stats`) tránh khóa chéo dòng sản phẩm chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Giảm tranh chấp khóa, tách giao dịch và khóa phân tán"
+    cases:
+      - index: 0
+        situation: "Ứng dụng thanh toán giữ khóa tổng số dư ví cho cả kiểm tra hạn mức, đối soát và ghi lịch sử; các luồng nghiệp vụ không liên quan vẫn xếp hàng sau một khóa nóng, khiến độ trễ p99 ngày càng cao."
+        resolve: "Giảm phạm vi và thời gian giữ khóa trên ví chính bằng 3 bước: (1) Loại bỏ khóa ghi trên các luồng đối soát/kiểm tra chỉ đọc (đọc từ bảng sổ cái bất biến `ledger_entries` bằng MVCC không `FOR UPDATE`); (2) Tách các bộ đếm hạn mức ngày/thống kê (`wallet_daily_usage`) sang bảng riêng tránh tranh chấp khóa với số dư chính; (3) Chỉ khóa hoặc cập nhật nguyên tử dòng ví chính ở bước cuối transaction (và với ví tổng hợp lưu lượng cực lớn như ví sàn, dùng Sharded Sub-Accounts)."
+        knowledge: "Kỹ thuật giảm tranh chấp trên Hot Account/Wallet: loại bỏ khóa thừa trên luồng đọc đối soát, tách bảng trạng thái phụ, cập nhật cuối giao dịch (Deferred Locking) và mẫu Sharded Sub-Accounts cho tài khoản tổng hợp lưu lượng cực lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống kho muốn khóa tất cả mặt hàng của một nhà cung cấp khi tổng kết; một batch chạy vào giờ bán hàng làm các API cập nhật tồn bị chặn trên phạm vi hàng quá lớn."
+        resolve: "Không chạy `SELECT ... FOR UPDATE` trên hàng nghìn mặt hàng của một nhà cung cấp trong giờ bán hàng chỉ để tổng kết số liệu. Xử lý: (1) Nếu chỉ cần tổng hợp báo cáo tại một thời điểm, chạy ở chế độ chỉ đọc MVCC (`REPEATABLE READ READ ONLY`, không khóa ghi) hoặc trên Read Replica để không chặn bất kỳ đơn bán hàng nào; (2) Nếu bắt buộc phải cập nhật trạng thái hàng loạt, chia nhỏ thành các lô vài trăm `sku_id` sắp xếp theo khóa chính (`ORDER BY sku_id`) kèm nghỉ giữa các lô và chạy ngoài giờ cao điểm."
+        knowledge: "Chống mẫu Bulk Locking trong giờ cao điểm, tận dụng Snapshot Read (`REPEATABLE READ READ ONLY`) cho tổng kết không khóa, và chia lô nhỏ theo thứ tự khóa chính khi buộc phải cập nhật hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển tách một transaction cập nhật 100.000 đơn thành nhiều transaction nhỏ để giảm thời gian khóa; khi tiến trình thất bại sau một nửa, dữ liệu đã commit từng phần khiến nhóm phải xác định cách tiếp tục và đối soát trạng thái trung gian."
+        resolve: "Khi chia thành nhiều transaction lô nhỏ (chunked transactions), phải thiết kế khả năng tiếp tục và lũy đẳng ở cấp từng bản ghi: (1) Lưu tiến độ (`last_processed_id`) trong bảng checkpoint và đánh dấu trạng thái từng đơn (`migration_status = 'DONE'`) trong cùng transaction của mỗi lô; (2) Câu lệnh cập nhật mỗi đơn phải idempotent (`WHERE migration_status = 'PENDING'`); (3) Khi lỗi giữa chừng, xử lý đơn lỗi (hoặc đẩy sang `FAILED`), chạy tiếp từ checkpoint rồi đối soát đếm số lượng theo trạng thái để xác minh 100% đơn đã hoàn tất."
+        knowledge: "Quản trị Chunked Transactions (Slicing Large Updates): đánh đổi Atomicity toàn cục bằng Idempotent Per-Item State Machine + Durable Checkpoint trong cùng giao dịch lô và đối soát hậu kiểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng đặt lịch sử dụng một dòng tổng số chỗ còn trống cho từng ngày; nhiều lịch hẹn trên các khung giờ độc lập vẫn phải chờ cùng một khóa, làm việc tăng số máy ứng dụng không giúp tăng thông lượng."
+        resolve: "Đây là lỗi độ hạt khóa quá thô (Coarse-Grained Lock Granularity): các khung giờ 09:00 và 14:00 độc lập về nghiệp vụ nhưng lại cùng khóa một dòng ngày duy nhất. Hãy hạ độ hạt lưu trữ và khóa xuống đúng cấp đơn vị tranh chấp thực tế — tách thành bảng theo từng khung giờ hoặc từng tài nguyên (`slot_availability(facility_id, slot_date, slot_hour, remaining_capacity)`), giúp các lịch hẹn ở những khung giờ khác nhau cập nhật song song hoàn toàn không chờ nhau."
+        knowledge: "Nguyên tắc Lock Granularity Alignment: hạ độ hạt thực thể khóa (từ mức ngày xuống mức khung giờ/tài nguyên cụ thể) để loại bỏ xung đột giả (false contention) và mở rộng thông lượng song song."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một sàn vé cần đảm bảo không bán quá số ghế nhưng vẫn phục vụ hàng trăm nghìn yêu cầu mỗi phút; hàng đợi đặt vé, thao tác giữ chỗ và transaction xác nhận đang dùng các thời hạn khác nhau dẫn đến ghế được giải phóng sai thời điểm."
+        resolve: "Thiết lập một Nguồn Sự Thật Thời Hạn Duy Nhất (Single Deadline Authority): ngay lúc tạo giữ chỗ ở hệ thống lõi, tính một mốc `expires_at` tuyệt đối (UTC timestamp) và đồng bộ chính mốc này (với khoảng đệm an toàn cho bước chốt DB) xuống Redis TTL và giao diện người dùng. Quan trọng nhất, transaction xác nhận cuối cùng trong DB phải tự kiểm tra `status = 'HELD' AND hold_token = :t AND expires_at > now()` trước khi xuất vé, không phó mặc hoàn toàn cho bộ đếm hết hạn ở tầng ngoài."
+        knowledge: "Đồng bộ Expiration Boundary Across Layers (Single Source of Expiration Truth dùng mốc UTC tuyệt đối), và kiểm chứng cuối cùng tại transaction chốt đơn DB (Authoritative State Verification)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ thanh toán sử dụng khóa ứng dụng để tránh cập nhật cùng tài khoản, nhưng khóa tự hết hạn khi giao dịch SQL vẫn chưa commit; worker khác lấy được khóa mới và thực hiện công việc trùng lặp."
+        resolve: "Khóa ứng dụng bên ngoài (như Redis TTL lock) không đồng bộ với thời gian chạy thực tế của SQL transaction (dễ bị quá hạn do GC pause hoặc SQL chậm). Phải bảo vệ ở chính tầng DB: (1) Truyền Fencing Token (số thứ tự đơn điệu tăng cấp khi lấy khóa) xuống DB và kiểm tra `WHERE last_fence_token < :token` (hoặc dùng `UNIQUE`/Optimistic Version trong DB) để chặn worker đến sau; (2) Cấu hình `statement_timeout` trên DB nhỏ hơn TTL khóa ngoài và giữ SQL transaction thật ngắn gọn."
+        knowledge: "Bẫy Lock Lease Expiry During In-Flight DB Transaction, cơ chế Fencing Token bảo vệ tầng lưu trữ trước tiến trình quá hạn TTL và đồng bộ `statement_timeout` < Lock TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hai máy ứng dụng cùng giữ một cơ chế khóa phân tán bên ngoài database khi xử lý đơn hàng; sự cố mạng khiến chủ khóa cũ vẫn tiếp tục ghi sau khi máy khác nhận quyền xử lý, gây cập nhật trạng thái trái thứ tự."
+        resolve: "Trong mạng phân tán bất đồng bộ, máy giữ khóa cũ bị phân mạng hoặc GC pause vẫn có thể tỉnh dậy gửi lệnh ghi muộn sau khi khóa thuê đã sang tay máy mới. Bắt buộc phải áp dụng Fencing Token kiểm chứng ngay tại tầng database đích: bảng đơn hàng lưu `lock_epoch`, mọi lệnh `UPDATE` từ ứng dụng phải kèm điều kiện `WHERE order_id = :id AND lock_epoch < :token` (và cập nhật `lock_epoch = :token`) hoặc kiểm tra chuyển trạng thái đơn điệu (`WHERE status = EXPECTED_STATE`), khiến mọi ghi nhận lỗi thời từ máy cũ đều bị DB từ chối (0 dòng tác động)."
+        knowledge: "Nguyên lý Fencing Token (Martin Kleppmann's Distributed Lock Safety) — tầng lưu trữ đích (DB) phải đóng vai trò người gác cổng kiểm tra tính đơn điệu của token thay vì chỉ tin cậy khóa phân tán bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Tích hợp Java/Spring, Connection Pool và hàng đợi SQL"
+    cases:
+      - index: 0
+        situation: "Nhóm vận hành cấu hình connection pool tái sử dụng session giữa request; một nhánh code quên khôi phục mức isolation sau truy vấn kiểm toán, khiến request tiếp theo chạy ở chế độ khác dự kiến."
+        resolve: "Không chạy `SET SESSION TRANSACTION ISOLATION LEVEL ...` trực tiếp trên connection mượn từ pool nếu không khôi phục trong `finally`, vì request sau tái sử dụng cùng session sẽ kế thừa ngầm cài đặt đó. Cách chuẩn là chỉ đổi mức isolation cho đúng transaction hiện tại bằng `SET LOCAL TRANSACTION ISOLATION LEVEL ...` (PostgreSQL tự reset khi kết thúc transaction) hoặc dùng Spring `@Transactional(isolation = ...)` để `DataSourceTransactionManager` tự động lưu và khôi phục mức isolation gốc của connection khi kết thúc."
+        knowledge: "Rủi ro Session State Leakage trong Connection Pooling, sự khác biệt giữa `SET SESSION` và `SET LOCAL` / Transaction-scoped Isolation, và cơ chế tự động khôi phục isolation của Spring `DataSourceTransactionManager`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ Java gắn transaction vào luồng xử lý chính nhưng gửi thao tác ghi lịch sử sang luồng bất đồng bộ; khi transaction chính rollback, lịch sử vẫn đã commit riêng và báo cáo nghiệp vụ bị lệch."
+        resolve: "Context giao dịch (`ThreadLocal` trong Spring `@Transactional`) chỉ gắn với một luồng duy nhất, nên lời gọi bất đồng bộ (`@Async` / thread pool mới) mở một connection và transaction hoàn toàn độc lập. Khắc phục: (1) Nếu lịch sử bắt buộc khớp tuyệt đối với nghiệp vụ chính, ghi đồng bộ trong cùng transaction chính (hoặc ghi bảng `outbox` trong cùng transaction chính); (2) Nếu chỉ ghi log hậu xử lý sau khi nghiệp vụ chính thành công, dùng `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` để chỉ kích hoạt luồng bất đồng bộ sau khi transaction chính đã `COMMIT`."
+        knowledge: "Cơ chế ràng buộc Thread-Bound Transaction Context (`ThreadLocal`) trong Java/Spring, vì sao `@Async` chạy ngoài transaction cha và cách dùng `@TransactionalEventListener(AFTER_COMMIT)` hoặc chung transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng Spring gọi phương thức có khai báo transactional từ một phương thức khác trong cùng đối tượng; những ghi chép kỳ vọng được rollback cùng nhau lại được commit tách rời trong một đường đi lỗi của ứng dụng."
+        resolve: "Đây là lỗi Spring AOP Self-Invocation: khi phương thức `A()` gọi trực tiếp `this.B()` trong cùng class, lời gọi bỏ qua Spring Proxy nên `@Transactional` trên `B()` hoàn toàn bị bỏ qua (các câu SQL chạy ở chế độ autocommit tách rời nếu `A()` không mở transaction). Khắc phục bằng cách tách `B()` sang một Service Bean riêng biệt để lời gọi đi qua proxy, hoặc dùng `TransactionTemplate` bọc tường minh phạm vi giao dịch trong code, hoặc đặt `@Transactional` ở phương thức ngoài cùng `A()`."
+        knowledge: "Cơ chế Spring AOP Proxy-Based Transaction Management và lỗi Self-Invocation (`this.method()`) làm vô hiệu hóa `@Transactional`, cách khắc phục bằng tách Service Bean hoặc dùng `TransactionTemplate`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống đối soát chạy transaction chỉ đọc nhưng truy vấn có thêm khóa ghi do ORM tự sinh; truy vấn chiếm khóa nhiều hơn dự kiến và gây chờ cho luồng cập nhật thanh toán."
+        resolve: "Rà soát cấu hình ORM (JPA/Hibernate): gỡ bỏ `LockModeType.PESSIMISTIC_WRITE` nếu truy vấn dùng chung cho luồng đọc đối soát, đánh dấu rõ `@Transactional(readOnly = true)` (trong Spring + Hibernate, cờ này đặt `FlushMode.MANUAL` ngăn ORM tự động dirty-check flush ghi đè nhầm và gửi hint `setReadOnly(true)` giúp định tuyến sang Read Replica nếu cấu hình), đồng thời sử dụng DTO Projection (non-managed read-only query) thay cho tải full managed Entity cho nghiệp vụ đối soát."
+        knowledge: "Tác dụng thực tế của `@Transactional(readOnly = true)` trong Spring/Hibernate (`FlushMode.MANUAL`, JDBC `setReadOnly`, Read Replica Routing), tránh Accidental Dirty-Checking Updates và dùng DTO Projection cho truy vấn đối soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nền tảng xử lý hàng đợi lưu công việc trong bảng SQL; hai worker cùng lấy những job có trạng thái pending bằng truy vấn không khóa, sau đó đều thực thi cùng một công việc bên ngoài database."
+        resolve: "Không đọc hàng đợi bằng `SELECT` thường không khóa. Sử dụng `SELECT ... FROM jobs WHERE status = 'PENDING' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED` bên trong một transaction ngắn: chuyển ngay trạng thái sang `PROCESSING` (cùng `worker_id` và `lease_expires_at`) và `COMMIT` trước khi thực thi công việc nặng bên ngoài DB. Trên DB cũ chưa hỗ trợ `SKIP LOCKED`, dùng `UPDATE ... WHERE id = (...) AND status = 'PENDING' RETURNING *` để cấp phát nguyên tử."
+        knowledge: "Mẫu SQL Job Queue (Transactional Outbox / Task Polling) sử dụng `FOR UPDATE SKIP LOCKED` và bước Claim-and-Commit trước khi thực thi tác vụ ngoài DB để bảo đảm mỗi job chỉ được cấp phát cho một worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một worker nhận job, chuyển trạng thái sang processing rồi mất điện trước khi hoàn tất; job bị kẹt vĩnh viễn vì transaction đã commit nhưng không có cơ chế xác định công việc dở dang hay quyền xử lý đã hết hạn."
+        resolve: "Bổ sung cơ chế Lease Expiration & Reaper cho bảng hàng đợi SQL: khi worker nhận job, ngoài đổi `status = 'PROCESSING'` phải ghi thêm `lease_expires_at = now() + interval '5 minutes'` và tăng `attempt_count` (trong lúc chạy job dài worker định kỳ gia hạn `lease_expires_at`). Cho phép worker hoặc tác vụ quét thu hồi các dòng thỏa mãn `status = 'PROCESSING' AND lease_expires_at < now()` (trả về `PENDING` nếu `attempt_count < max_attempts`, hoặc chuyển sang `DEAD_LETTER` nếu vượt trần), đồng thời giữ logic xử lý job idempotent."
+        knowledge: "Mẫu Lease-Based Job Recovery (Visibility Timeout) trong hàng đợi SQL, theo dõi `attempt_count`, phân biệt lỗi tạm thời (reclaim) với lỗi lặp quá ngưỡng (Dead-Letter State), và yêu cầu idempotency ở worker."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Idempotency, Outbox, sự kiện và điều kiện ghi nguyên tử"
+    cases:
+      - index: 0
+        situation: "Hệ thống nhận webhook thanh toán từ cổng ngoài theo cơ chế gửi lại khi timeout; hai request có cùng mã nghiệp vụ đến đồng thời và cùng ghi giao dịch, dẫn đến doanh thu bị tính hai lần."
+        resolve: "Không kiểm tra trùng bằng `SELECT` rồi `INSERT` ở tầng ứng dụng. Đặt ràng buộc `UNIQUE(provider_code, external_tx_id)` ngay tại database; trong transaction xử lý webhook, thực hiện chèn khóa chống trùng trước (`INSERT INTO payment_transactions (...) ON CONFLICT (provider_code, external_tx_id) DO NOTHING RETURNING id`): chỉ request chèn thành công mới tiến hành cộng doanh thu trong cùng transaction, còn request trùng trả về `200 OK` ngay."
+        knowledge: "Triển khai Idempotent Webhook Receiver bằng khóa duy nhất tại database (`UNIQUE` constraint + `INSERT ... ON CONFLICT DO NOTHING`) trong cùng transaction ghi nhận doanh thu, chống double-counting dưới điều kiện đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng xử lý đơn trừ tiền trong transaction rồi ghi sự kiện vào message broker trước COMMIT; consumer nhận sự kiện và cập nhật kho trong khi transaction nguồn sau đó bị rollback."
+        resolve: "Tuyệt đối không gửi sự kiện ra message broker trước khi transaction DB nguồn `COMMIT`, vì nếu transaction bị rollback do deadlock hay lỗi ràng buộc cuối phiên, consumer sẽ xử lý một sự kiện ma không tồn tại. Chuyển sang mẫu Transactional Outbox: ghi sự kiện vào bảng `outbox_events` trong cùng transaction trừ tiền; chỉ sau khi DB `COMMIT` thành công thì relay worker (hoặc Debezium CDC) mới đẩy sự kiện đó lên broker."
+        knowledge: "Lỗi Premature Event Publishing (Dirty Event / Phantom Message) khi gửi message trước `COMMIT`, và giải pháp Transactional Outbox / CDC bảo đảm sự kiện chỉ được phát đi khi dữ liệu nguồn đã bền vững."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng gửi email xác nhận dựa trên sự kiện tạo sau khi transaction đã commit; nếu ứng dụng mất kết nối trước khi gửi broker, đơn đã tồn tại nhưng không có email và các service phụ không được đồng bộ."
+        resolve: "Lời gọi gửi broker trong `AFTER_COMMIT` thuần bộ nhớ dễ mất sự kiện nếu ứng dụng sập hoặc mất mạng ngay sau khi DB `COMMIT` thành công. Để đạt độ tin cậy cao, chuyển sang Transactional Outbox: lưu bản ghi sự kiện email và đồng bộ vào bảng `outbox` ngay bên trong cùng transaction tạo đơn để chúng được `COMMIT` bền vững cùng nhau, sau đó background poller hoặc CDC đọc và thử lại tới broker đến khi thành công."
+        knowledge: "So sánh độ tin cậy của `AFTER_COMMIT` In-Memory Listener (dễ mất sự kiện khi crash ngay sau commit) với Transactional Outbox Pattern (bảo toàn Atomic Persistence của dữ liệu nghiệp vụ và sự kiện tích hợp)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội xử lý thanh toán dùng retry ba lần cho lỗi giao dịch; lỗi mạng xảy ra ngay sau COMMIT làm request bị gửi lại và các bước có tác dụng phụ như trừ phí ngoài database được thực hiện thêm một lần."
+        resolve: "Áp dụng đồng thời hai nguyên tắc: (1) Tách rời bước ghi DB khỏi bước gọi trừ phí đối tác bên ngoài thông qua Outbox hoặc Saga có trạng thái rõ ràng; (2) Truyền cùng một Idempotency Key cố định xuyên suốt (tại DB dùng `UNIQUE(idempotency_key)` trả lại kết quả cũ nếu transaction đầu thực chất đã `COMMIT`, còn khi gọi API trừ phí đối tác cũng truyền cùng `idempotency_key` đó để đối tác không trừ phí hai lần)."
+        knowledge: "Xử lý Post-Commit Network Failure trong Retry Loop: kết hợp Idempotency Key xuyên suốt (End-to-End Idempotency) tại cả DB lẫn API đối tác, và tách rời side-effect khỏi phần có thể retry."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng cho phép người dùng đổi trạng thái yêu cầu từ pending sang approved bằng thao tác ghi không điều kiện; một nhân viên khác gần như đồng thời hủy yêu cầu và trạng thái cuối ghi đè một quyết định đã được thông báo."
+        resolve: "Chấm dứt mọi lệnh `UPDATE` chuyển trạng thái không điều kiện. Áp dụng mẫu Compare-And-Set theo máy trạng thái ngay trong SQL (`UPDATE requests SET status = 'APPROVED', version = version + 1 WHERE id = :id AND status = 'PENDING' AND version = :v`, tương tự cho luồng hủy kiểm tra `status = 'PENDING'`). Database bảo đảm chỉ đúng một thao tác khớp 1 dòng (`affectedRows == 1`) được phép chuyển trạng thái và gửi thông báo; thao tác còn lại nhận 0 dòng và trả lỗi `409 Conflict`."
+        knowledge: "Mẫu State-Machine Optimistic CAS (`UPDATE ... WHERE status = EXPECTED_STATE`) bảo vệ tính hợp lệ của vòng đời chuyển trạng thái khi có nhiều tác nhân phê duyệt/hủy đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nền tảng tài chính áp mức SERIALIZABLE cho transaction phê duyệt nhưng không theo dõi số lần serialization failure; khi tải tăng, các yêu cầu bị hủy được báo thành lỗi máy chủ chung và gây tăng số lần người dùng tự gửi lại."
+        resolve: "Xử lý đúng lỗi `SQLSTATE 40001` (`serialization_failure`) của mức `SERIALIZABLE`: (1) Bọc toàn bộ transaction phê duyệt bằng cơ chế retry tự động phía server (2-3 lần với backoff + jitter) ngay tại backend để xử lý phần lớn xung đột trong suốt với người dùng; (2) Gắn metrics/alerting theo dõi tỷ lệ `serialization_failure_rate` theo endpoint; (3) Nếu vượt trần retry hoặc bản ghi đã được xử lý xong bởi giao dịch thắng, trả về mã lỗi rõ ràng (`409 Conflict` kèm tải lại trạng thái) thay vì HTTP 500 chung chung."
+        knowledge: "Quan sát và vận hành mức cô lập `SERIALIZABLE`: giám sát chỉ số `serialization_failure_rate` (`40001`), cài đặt Transparent Server-Side Retry và phân loại phản hồi `409 Conflict` thay cho `500 Internal Server Error`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Kiểm thử tranh chấp tải thực tế, timeout lệch tầng và chẩn đoán nghẽn khóa"
+    cases:
+      - index: 0
+        situation: "Trong một chương trình bán vé, tỉ lệ conflict của thao tác giữ ghế là 0,2% lúc bình thường nhưng tăng lên 35% vào giờ cao điểm; đội hiệu năng cần thiết kế kiểm thử cạnh tranh thực tế để phân biệt nghẽn khóa với thiếu CPU."
+        resolve: "Thiết kế bài load test mô phỏng đúng Skewed Hot-Target Workload (hàng trăm luồng cùng tranh một nhóm nhỏ ghế đẹp đạt tỷ lệ conflict ~35% thay vì rải đều lên hàng nghìn ghế). Trong lúc test, thu thập đồng thời hai nhóm chỉ số: tài nguyên phần cứng (`CPU %`, I/O wait) và chỉ số tranh chấp DB (`pg_stat_activity` với `wait_event_type = 'Lock'`, `innodb_row_lock_time`, tỷ lệ `40001`/deadlock). Nếu CPU DB thấp nhưng p99 tăng vọt và phần lớn phiên đang ngủ ở trạng thái `Lock`, nút thắt là nghẽn khóa chứ không phải thiếu CPU."
+        knowledge: "Phương pháp Contention-Aware Load Testing (mô phỏng phân phối lệch Hot-Key), phân biệt CPU-Bound Bottleneck với Lock-Bound Bottleneck thông qua `wait_event` / `row_lock_time` metrics."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống kho hoạt động tốt trong benchmark chỉ có một worker mỗi SKU; khi chạy production, hàng trăm request tập trung vào mười SKU bán chạy làm p99 vượt ngưỡng dù thông lượng trung bình vẫn đáp ứng dự toán."
+        resolve: "Thay bài benchmark 1 worker/SKU bằng kịch bản phân phối Zipfian tập trung 70-80% tải vào 10 SKU bán chạy để đo p95/p99 thực tế cho nhóm SKU nóng. Để tối ưu trên nhóm SKU nóng này: (1) Giữ transaction trừ tồn thật ngắn (chuyển bước cập nhật SKU về cuối transaction, tách mọi tác vụ phụ ra ngoài); (2) Với SKU flash sale cực nóng, áp dụng Split Inventory Buckets (chia tồn kho 1 SKU thành N dòng con để phân tán khóa ghi) hoặc giữ chỗ nhanh qua Lua script trên Redis trước khi chốt về DB."
+        knowledge: "Tác động của Hot-SKU Contention (Zipfian Skew) lên độ trễ đuôi `p99` mà thông lượng trung bình không phản ánh, và kỹ thuật Inventory Sub-bucketing / Deferred Locking giảm độ dài chuỗi chờ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng giao dịch đặt timeout câu SQL 5 giây nhưng timeout request HTTP 2 giây; client ngắt kết nối trước khi database hoàn tất và nhiều transaction vẫn tiếp tục giữ khóa làm hàng đợi ngày càng dài."
+        resolve: "Thiết lập quy tắc Timeout Hierarchy đồng bộ từ ngoài vào trong: timeout tầng DB (`lock_timeout` < SQL `statement_timeout`) bắt buộc phải nhỏ hơn timeout ở tầng ứng dụng/HTTP (ví dụ HTTP timeout 3s -> SQL `statement_timeout = 2s`, `lock_timeout = 500ms`). Kết hợp cấu hình JDBC/framework tự gửi lệnh hủy truy vấn (`Statement.cancel()`) khi HTTP request bị hủy hoặc hết giờ, ngăn transaction mồ côi tiếp tục giữ khóa trong DB sau khi client đã ngắt kết nối."
+        knowledge: "Nguyên tắc Timeout Budget Propagation & Hierarchy (`Lock Timeout < SQL Statement Timeout < Service Call Timeout < Gateway HTTP Timeout`), ngăn chặn Orphaned DB Transactions giữ khóa sau khi client đã ngắt kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội SRE thấy CPU database thấp nhưng API liên tục timeout ở bước ghi đơn; số phiên đang chờ row lock và thời gian mở transaction tăng sau phiên bản mới, đòi hỏi phân biệt nghẽn đồng thời với truy vấn tính toán chậm."
+        resolve: "Đây là dấu hiệu rõ ràng của Lock Contention chứ không phải query tính toán chậm (CPU thấp vì các phiên đang ngủ chờ khóa). Quy trình chẩn đoán SRE ngay lúc sự cố: (1) Truy vấn cây chặn khóa (`pg_blocking_pids()` / `pg_locks` trên PostgreSQL hoặc `sys.innodb_lock_waits` trên MySQL) để tìm đúng Root Blocker Session (thường là phiên `idle in transaction`, một batch lớn hoặc lời gọi mạng chậm lọt vào transaction ở bản phát hành mới); (2) Kiểm tra diff code bản mới xem có gọi HTTP bên trong `@Transactional`, thiếu index trên câu `UPDATE` hay đổi thứ tự khóa hay không để khắc phục tận gốc."
+        knowledge: "Kỹ thuật chẩn đoán Blocking Lock Tree (`pg_blocking_pids`, `innodb_lock_waits`) phân biệt Wait-Event Lock Contention (CPU thấp, nhiều phiên chờ) với CPU/Query Plan Regression (CPU cao, slow query)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "So sánh hành vi cô lập, ràng buộc duy nhất và giới hạn giao dịch đa dịch vụ"
+    cases:
+      - index: 0
+        situation: "Một batch đóng sổ chạy transaction kéo dài và báo cáo tài nguyên cho thấy các session khác đợi khóa trên bảng giao dịch; nhóm vận hành cần chọn cách điều phối lịch chạy mà vẫn giữ được snapshot dữ liệu cần thiết."
+        resolve: "Xác định xem batch đóng sổ có cần khóa ghi trên bảng giao dịch hay chỉ cần đọc một mốc thời gian nhất quán: (1) Nếu chỉ đọc tổng hợp để ghi sang bảng báo cáo đóng sổ mới, chạy phần đọc bằng một transaction `REPEATABLE READ READ ONLY` (không `FOR UPDATE`) hoặc trên Read Replica để tận dụng MVCC không giữ khóa chặn giao dịch OLTP; (2) Nếu cần đánh dấu `settled_at` ngược lại từng dòng giao dịch, tách phần đọc ID ở snapshot riêng rồi cập nhật trạng thái theo từng lô nhỏ 500-1.000 dòng rải đều ngoài giờ cao điểm."
+        knowledge: "Phân tách Consistent Snapshot Read (Lock-Free) khỏi Chunked Batch Status Update trong nghiệp vụ đóng sổ cuối ngày (End-of-Day Settlement), tránh khóa toàn bảng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống dùng REPEATABLE READ trên hai loại cơ sở dữ liệu khác nhau; cùng một ca kiểm thử đặt lịch đồng thời cho kết quả khác nhau do cách triển khai mức cô lập và khóa phạm vi không giống nhau."
+        resolve: "Chuẩn SQL không áp đặt cùng một thuật toán cài đặt bên dưới cho `REPEATABLE READ`: PostgreSQL dùng MVCC Snapshot Isolation thuần túy (nên báo lỗi `40001` khi hai giao dịch cùng sửa 1 dòng theo First-Committer-Wins và không dùng Gap Lock), còn MySQL InnoDB dùng Snapshot cho `SELECT` thường nhưng `SELECT ... FOR UPDATE`/`UPDATE` lại dùng current read kết hợp Next-Key/Gap Lock (khóa cả khoảng trống và chặn chèn). Vì vậy không được suy diễn hành vi chéo giữa hai DB: luôn kiểm thử đồng thời trên đúng engine production và dựa vào cơ chế tường minh (`FOR UPDATE`, `SERIALIZABLE`, `UNIQUE`/`EXCLUDE`) thay vì tên mức cô lập."
+        knowledge: "Sự khác biệt triển khai thực tế của `REPEATABLE READ` giữa PostgreSQL (MVCC Snapshot Isolation + First-Committer-Wins) và MySQL InnoDB (Consistent Read + Current Read với Next-Key/Gap Locks), và rủi ro giả định tính khả chuyển giữa các RDBMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm phát triển tin rằng chỉ tăng isolation là có thể thay thế mọi ràng buộc duy nhất; thử nghiệm khi nhiều request tạo cùng email cho thấy nghiệp vụ vẫn cần xác định quy tắc bảo đảm duy nhất tại bước ghi."
+        resolve: "Mức cô lập (`REPEATABLE READ` hay `SERIALIZABLE`) không thay thế được ràng buộc toàn vẹn lược đồ (`UNIQUE INDEX`): việc tăng isolation mà bỏ `UNIQUE` vừa tốn chi phí khóa predicate/retry cao vừa có lỗ hổng nếu bất kỳ đường ghi nào chạy ở mức cô lập thấp hơn. Ràng buộc `UNIQUE` ở tầng database là chốt chặn nhanh (`O(log N)`), bất biến ở mọi mức cô lập và bảo vệ tuyệt đối tính duy nhất của email ngay tại bước ghi."
+        knowledge: "Phân biệt vai trò giữa Isolation Level (cô lập luồng thực thi đồng thời) và Schema Integrity Constraints (`UNIQUE`, `CHECK`, `FOREIGN KEY`) (bảo toàn bất biến dữ liệu ở mọi mức cô lập và mọi nguồn ghi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống bán hàng sử dụng transaction đồng thời với dịch vụ thanh toán, kho và vận chuyển ở ba database độc lập; khi bước cuối thất bại, các bước trước đã commit và đội thiết kế phải xác định giới hạn của một giao dịch cục bộ."
+        resolve: "Giao dịch ACID cục bộ chỉ có phạm vi bên trong một database duy nhất; không thể tự rollback hai database còn lại khi bước cuối thất bại (2PC/XA xuyên microservice gây chậm và giảm tính sẵn sàng). Phải áp dụng mẫu Saga Pattern (Orchestration hoặc Choreography): mỗi dịch vụ thực hiện giao dịch cục bộ ngắn với trạng thái trung gian (ví dụ giữ tồn kho, giữ thanh toán) và bắt buộc cung cấp hành động bù trừ idempotent (giải phóng kho, hoàn tiền) để kích hoạt khi dịch vụ vận chuyển ở bước cuối thất bại."
+        knowledge: "Giới hạn của Local ACID Transaction trong kiến trúc đa cơ sở dữ liệu / Microservices, nhược điểm của 2PC/XA và giải pháp Saga Pattern (Forward Actions + Idempotent Compensating Transactions) bảo đảm nhất quán cuối cùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Nhất quán replica, sao lưu đa bảng và giao dịch lô lớn"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ phân tích đọc lịch sử tài khoản bằng replica chậm và so với số dư mới trên primary; hai kết quả chênh lệch dù mỗi nguồn riêng đều nhất quán ở thời điểm nó phản ánh, gây nhầm lẫn khi điều tra giao dịch."
+        resolve: "Chênh lệch xuất hiện do Primary phản ánh thời điểm `T` còn Replica bất đồng bộ phản ánh thời điểm `T - lag`. Để đối chiếu chính xác giữa lịch sử biến động và số dư: (1) Mọi truy vấn đối soát phải đọc cả hai bảng từ cùng một nguồn và bên trong cùng một transaction `REPEATABLE READ READ ONLY` (cùng một snapshot trên Replica hoặc trên Primary); (2) Giám sát liên tục replication lag để biết rõ độ tươi dữ liệu khi điều tra sự cố."
+        knowledge: "Hiện tượng Cross-Source Temporal Skew khi đối chiếu Primary và Read Replica bất đồng bộ, nguyên tắc đọc cùng một nguồn/cùng một snapshot cho nghiệp vụ đối soát và giám sát Replication Lag."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội dữ liệu cần sao lưu nhất quán ba bảng đơn hàng, thanh toán và hoàn tiền khi ứng dụng vẫn hoạt động; bản xuất chạy ba câu truy vấn ngoài cùng một snapshot khiến tổng tiền theo bảng không khớp tại thời điểm phục hồi thử nghiệm."
+        resolve: "Không xuất từng bảng rời rạc ở chế độ autocommit khi ứng dụng đang ghi liên tục. Sử dụng công cụ xuất có hỗ trợ consistent snapshot (`pg_dump` hay `mysqldump --single-transaction` tự động mở `REPEATABLE READ` đọc toàn bộ bảng trong một snapshot) hoặc chạy các câu lệnh xuất trong cùng một transaction `REPEATABLE READ READ ONLY` (nếu xuất song song nhiều luồng trên PostgreSQL, dùng `pg_export_snapshot()` và `SET TRANSACTION SNAPSHOT` để mọi luồng đọc cùng một thời điểm vật lý)."
+        knowledge: "Đảm bảo Multi-Table Point-in-Time Export Consistency: cơ chế `pg_dump` / `mysqldump --single-transaction` và chia sẻ Consistent Snapshot khi xuất nhiều bảng đồng thời không chặn luồng ghi OLTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chương trình quản lý điểm thưởng triển khai cập nhật số dư và gửi sự kiện sau commit; khi xử lý lại các sự kiện bị trễ và đảo thứ tự, hệ thống phân tích hiển thị số dư cũ hơn giao dịch mới nhất dù nguồn giao dịch đúng."
+        resolve: "Không phát sự kiện chỉ chứa số dư sau giao dịch (`balance_after`) mà không có thứ tự để hệ phân tích ghi đè mù quáng khi gặp bản tin đến muộn. Xử lý bằng một trong hai cách: (1) Gắn `sequence_no` / `version` đơn điệu tăng theo từng tài khoản vào mỗi sự kiện và ở kho phân tích chỉ cập nhật số dư hiện tại khi `new_seq > current_seq`; (2) Hoặc phát sự kiện biến động điểm bất biến (`delta`, `tx_id`) để hệ phân tích lưu sổ cái chống trùng theo `tx_id` và tính tổng cộng dồn không phụ thuộc thứ tự đến."
+        knowledge: "Xử lý Out-of-Order Events sau Commit: phân biệt State Snapshot Events (cần `sequence_no` đơn điệu chống ghi đè lùi) với Immutable Delta/Ledger Events (idempotent theo `tx_id` và giao hoán khi cộng tổng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng chi trả tự động dùng transaction lớn để tổng kết hàng chục nghìn giao dịch; một lỗi trên dòng cuối làm rollback toàn bộ công việc sau hàng giờ, trong khi các phiên khác bị chặn vì khóa giữ quá lâu."
+        resolve: "Loại bỏ chống mẫu Mega-Transaction: không gộp hàng chục nghìn khoản chi trả vào một transaction duy nhất. Chia thành mô hình Batch theo từng khoản/lô nhỏ: tạo bản ghi đợt chi trả (`payout_batch`), xử lý từng lô 100-500 giao dịch hoặc từng khoản chi trả trong transaction ngắn có trạng thái riêng (`PENDING` -> `PAID` / `FAILED` kèm `idempotency_key`), nếu 1 dòng lỗi chỉ đánh dấu riêng dòng đó `FAILED` để kiểm tra sau mà không hủy toàn bộ công việc đã xử lý hay khóa nghẽn hệ thống."
+        knowledge: "Tách Mega-Transaction thành Independent Item/Micro-Batch Transactions, thiết kế trạng thái từng phần (`PARTIALLY_COMPLETED`, `FAILED_ITEM`) và checkpoint để chịu lỗi cục bộ không ảnh hưởng toàn bộ lô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống quản lý bệnh viện cần bảo đảm bác sĩ có ít nhất một ca trực trong mỗi khung giờ; hai người quản lý đồng thời điều chỉnh các hàng ca trực khác nhau và đều thấy điều kiện hợp lệ trước khi ghi, nhưng kết quả cuối không còn ai trực."
+        resolve: "Đây là bất thường Write Skew trên điều kiện tối thiểu đa hàng (`COUNT >= 1`). Để ngăn chặn: (1) Tạo thực thể cha đại diện cho mỗi khung giờ trực `duty_slots(slot_id, on_duty_count)` và bắt buộc mọi giao dịch thay đổi phân công phải khóa dòng cha (`SELECT ... FROM duty_slots WHERE slot_id = :id FOR UPDATE` hoặc `UPDATE duty_slots SET on_duty_count = on_duty_count - 1 WHERE slot_id = :id AND on_duty_count > 1`) trước khi cập nhật bảng phân công; hoặc (2) Chạy ở mức `SERIALIZABLE` kèm vòng lặp retry."
+        knowledge: "Bất biến toàn cục tối thiểu (Minimum-Count Write Skew) và hai phương án giải quyết chuẩn mực: Materialized Aggregate Lock (`duty_slots` parent row lock) và Serializable Snapshot Isolation (`SERIALIZABLE`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Savepoint, retry sai phạm vi và cô lập theo luồng nghiệp vụ"
+    cases:
+      - index: 0
+        situation: "Trang đấu giá lưu giá cao nhất và người thắng ở hai bảng riêng; hai lượt đặt giá sát nhau cập nhật không cùng thứ tự nên người được ghi nhận thắng không phải người có giá cao nhất khi phiên đấu kết thúc."
+        resolve: "Hợp nhất trạng thái hiện hành (`highest_bid`, `highest_bidder_id`) vào cùng một dòng duy nhất của bảng `auctions` (còn bảng `bids` chỉ đóng vai trò lịch sử append-only). Mọi lượt đặt giá mới phải thực hiện `SELECT highest_bid FROM auctions WHERE id = :id FOR UPDATE` (hoặc `UPDATE auctions SET highest_bid = :bid, highest_bidder_id = :uid WHERE id = :id AND highest_bid < :bid AND status = 'OPEN'`) rồi mới chèn dòng lịch sử vào `bids` trong cùng transaction, bảo đảm mọi lượt đặt giá được tuần tự hóa và người thắng luôn khớp 100% giá cao nhất."
+        knowledge: "Ngăn chặn Cross-Table Update Skew bằng cách gộp trạng thái hiện hành liên kết chặt vào một thực thể cha (`auctions` single-row lock / conditional update) tách biệt khỏi bảng lịch sử chỉ thêm (`bids`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ ERP trên MySQL InnoDB dùng savepoint để thử nhiều thao tác thay thế trong transaction; khi một bước thất bại, code rollback về savepoint nhưng một số khóa hàng đã lấy vẫn được giữ đến hết transaction, khiến tác vụ tiếp theo gặp tranh chấp bất ngờ."
+        resolve: "Theo cơ chế Strict Two-Phase Locking (2PL) trên InnoDB, `ROLLBACK TO SAVEPOINT` chỉ hoàn tác dữ liệu đã sửa sau savepoint đó, nhưng các khóa hàng đã lấy vẫn có thể được giữ cho đến khi transaction `COMMIT` hoặc `ROLLBACK` hoàn toàn! Vì vậy không nên lạm dụng savepoint để thử-sai nhiều nghiệp vụ nặng bên trong một transaction dài; hãy thực hiện bước đánh giá/chọn phương án bằng các truy vấn kiểm tra ngoài trước, rồi chỉ mở transaction ghi ngắn cho phương án đã chọn."
+        knowledge: "Hành vi Strict Two-Phase Locking (2PL) khi dùng `SAVEPOINT` (`ROLLBACK TO SAVEPOINT`): hoàn tác trạng thái dữ liệu nhưng không luôn giải phóng ngay lập tức các khóa hàng đã chiếm, làm kéo dài thời gian giữ khóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội phát triển xử lý retry của transaction bằng cách chạy lại từng câu SQL đã lỗi thay vì toàn bộ nghiệp vụ; giữa hai lần chạy, dữ liệu đầu vào đã thay đổi và kết quả không còn thỏa điều kiện kiểm tra ban đầu."
+        resolve: "Chấm dứt ngay phản mẫu chạy lại từng câu SQL đơn lẻ bị lỗi: khi một transaction bị hủy do deadlock (`40P01`) hay xung đột tuần tự hóa (`40001`), mọi dữ liệu đã đọc từ đầu transaction đều có thể đã lỗi thời hoặc transaction đã bị hủy bỏ. Bắt buộc phải thực hiện Whole-Transaction Retry: `ROLLBACK` sạch giao dịch hỏng và chạy lại toàn bộ hàm nghiệp vụ từ đầu (đọc lại dữ liệu mới, kiểm tra lại mọi điều kiện nghiệp vụ rồi mới ghi lại)."
+        knowledge: "Nguyên tắc Whole-Transaction Retry (rollback sạch và chạy lại từ bước đọc + kiểm tra điều kiện đầu tiên) thay vì chỉ chạy lại câu SQL đơn lẻ bị lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống tài chính đặt isolation ở mức thấp để tăng thông lượng cho truy vấn báo cáo, rồi tái sử dụng cùng cấu hình cho luồng chuyển tiền; lỗi tranh chấp xuất hiện khi tăng số worker dù kiểm thử một người dùng luôn thành công."
+        resolve: "Phân tách rõ cấu hình mức cô lập và cơ chế khóa theo từng loại luồng nghiệp vụ thay vì dùng chung cấu hình báo cáo cho luồng tiền tệ: giữ `READ COMMITTED` / `REPEATABLE READ READ ONLY` cho báo cáo đọc nhiều để tối ưu thông lượng, còn luồng chuyển tiền bắt buộc dùng khóa hàng theo thứ tự `FOR UPDATE` / atomic conditional `UPDATE` (hoặc `SERIALIZABLE` + retry). Bổ sung kiểm thử đa luồng song song (Concurrent Stress Test) vào CI để kiểm chứng bảo toàn tổng số dư dưới tải cao."
+        knowledge: "Phân tách Workload-Specific Isolation Configuration (báo cáo chỉ đọc vs. giao dịch tài chính nhạy cảm) và vai trò bắt buộc của Concurrent Stress Testing để phát hiện lỗi race condition mà kiểm thử đơn luồng bỏ sót."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống chấm công cập nhật bản ghi theo khóa nhân viên và ngày nhưng một job tổng kết mở transaction giữ khóa cả tháng; khi nhiều nhân viên check-in cùng lúc, API chấm công bị timeout và báo cáo vẫn chưa hoàn tất."
+        resolve: "Không để job tổng kết tháng giữ khóa ghi trên toàn bộ bảng chấm công của cả tháng vào giờ check-in cao điểm. Chuyển job tổng kết sang hai mô hình không chặn OLTP: (1) Đọc dữ liệu bằng Snapshot Read chỉ đọc (`REPEATABLE READ READ ONLY`) hoặc từ Read Replica để tính toán báo cáo mà không khóa bất kỳ dòng check-in nào; (2) Nếu cần chốt khóa kỳ công tháng cũ, thực hiện cập nhật theo từng lô nhỏ (500 dòng/transaction) chạy vào ban đêm với điều kiện chỉ chạm dữ liệu kỳ trước (`work_date < current_month_start`)."
+        knowledge: "Cô lập giao dịch báo cáo/chốt kỳ theo tháng khỏi luồng ghi thời gian thực: sử dụng Non-Blocking Snapshot Read / Read Replica cho tổng hợp và Chunked Off-Peak Locking cho thao tác chốt dữ liệu lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []

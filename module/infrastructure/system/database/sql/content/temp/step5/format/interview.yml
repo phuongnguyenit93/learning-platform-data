@@ -1,0 +1,1279 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tư duy SQL, Cấu trúc bảng và Tổ chức truy vấn"
+    questions:
+      - index: 0
+        question: "Bạn giải thích bản chất khai báo của SQL và cách hệ quản trị quyết định thực thi truy vấn như thế nào?"
+        knowledge: "Cần phân biệt mô hình lập trình khai báo (declarative — SQL chỉ mô tả **muốn lấy gì** dựa trên phép toán tập hợp và đại số quan hệ) với lập trình mệnh lệnh (imperative — chỉ rõ từng vòng lặp lấy dữ liệu). Nhờ tính chất này, `query optimizer` dựa vào thống kê bảng và chỉ mục để tự chọn kế hoạch thực thi tối ưu (scan, join, sort) mà người viết không phải tự điều khiển thuật toán vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt mô hình bảng, dòng, cột và quan hệ trong SQL từ một yêu cầu nghiệp vụ ra sao?"
+        knowledge: "Cần nắm cách ánh xạ bài toán thực tế sang cấu trúc quan hệ: mỗi loại thực thể độc lập tương ứng một `table` (`relation`), mỗi thuộc tính có kiểu xác định là một `column`, mỗi bản ghi cụ thể là một `row` (`tuple`), và mối liên hệ giữa các thực thể được thể hiện qua giá trị khóa chung (`PRIMARY KEY` - `FOREIGN KEY`) chứ không bằng con trỏ vật lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chọn khóa chính và khóa ngoại cho các bảng liên quan theo những tiêu chí nào?"
+        knowledge: "Cần căn cứ vào tính duy nhất, không `NULL`, tính bất biến và kích thước gọn nhẹ để chọn `PRIMARY KEY` (ưu tiên surrogate key ổn định nếu khóa tự nhiên có thể đổi hoặc quá dài); và đặt `FOREIGN KEY` ở bảng phụ thuộc để giữ toàn vẹn tham chiếu giữa cha và con, kèm đánh giá chỉ mục cho cột khóa ngoại để tối ưu phép JOIN và xóa dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện yêu cầu truy vấn nào nên xử lý bằng SQL thay vì tính toán toàn bộ trong ứng dụng ra sao?"
+        knowledge: "Cần đối chiếu chi phí di chuyển dữ liệu qua mạng và năng lực bộ máy tập hợp của DBMS: các phép lọc dữ liệu lớn (`WHERE`), nối quan hệ (`JOIN`), gom nhóm tổng hợp (`GROUP BY`), xếp hạng/cửa sổ và phân trang nên đẩy xuống SQL để tận dụng index và tránh kéo hàng triệu dòng vào RAM ứng dụng; chỉ giữ ở ứng dụng các logic trình bày hoặc tính toán nghiệp vụ phức tạp phi tập hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định các bảng và trường cần truy vấn khi nhận một câu hỏi nghiệp vụ chưa rõ ràng như thế nào?"
+        knowledge: "Cần vận dụng quy trình làm rõ yêu cầu trước khi viết SQL: xác định đơn vị kết quả đầu ra (grain — mỗi dòng đại diện cho gì), định nghĩa rõ từng chỉ số và bộ lọc biên (ví dụ doanh thu có trừ hoàn tiền không, tính theo ngày tạo hay ngày thanh toán), rà soát schema/ERD để tìm khóa nối đúng và kiểm tra dữ liệu mẫu thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra ý nghĩa và đơn vị của từng cột trước khi viết truy vấn tổng hợp ra sao?"
+        knowledge: "Cần tránh sai số âm thầm khi tính toán bằng cách xác minh metadata và phân bố giá trị cột: kiểm tra đơn vị lưu trữ (đồng hay xu, giây hay mili-giây, tỷ lệ 0..1 hay 0..100), múi giờ của cột thời gian, ý nghĩa giá trị `NULL` hay mã trạng thái đặc biệt (như đơn hủy/nháp) trước khi áp dụng `SUM`, `AVG` hay `COUNT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đặt alias cho bảng và cột như thế nào để truy vấn dễ đọc khi kết hợp nhiều nguồn dữ liệu?"
+        knowledge: "Cần áp dụng quy ước đặt tên ngắn gọn nhưng có nghĩa (`orders AS o`, `order_items AS oi` thay vì `t1, t2` dễ nhầm), luôn đính kèm tiền tố `alias.column` khi truy vấn có từ hai bảng trở lên để tránh lỗi mơ hồ (`ambiguous column`), và đặt alias tường minh cho cột tính toán hoặc tổng hợp đầu ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức một câu truy vấn dài để người khác có thể kiểm tra từng điều kiện ra sao?"
+        knowledge: "Cần nắm nguyên tắc cấu trúc hóa truy vấn phức tạp: tách các bước lọc, chuyển đổi và tổng hợp thành các khối độc lập (như `CTE` có tên mô tả rõ ý đồ), căn lề nhất quán từng mệnh đề, tách rõ điều kiện nối bảng ở `ON` với điều kiện lọc nghiệp vụ ở `WHERE`, và chú thích các giả định nghiệp vụ quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt thứ tự viết các mệnh đề SQL với thứ tự xử lý logic của truy vấn như thế nào?"
+        knowledge: "Cần nắm chuỗi thực thi logic chuẩn của SQL: `FROM/JOIN` -> `WHERE` -> `GROUP BY` -> `HAVING` -> `SELECT` (cùng window function) -> `DISTINCT` -> `ORDER BY` -> `LIMIT/OFFSET`, khác với thứ tự viết bắt đầu bằng `SELECT`. Quy tắc này giải thích vì sao `WHERE` không thấy được alias đặt ở `SELECT` hoặc giá trị tổng hợp, còn `ORDER BY` lại dùng được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn nhận diện các khác biệt giữa SQL chuẩn và cú pháp đặc thù của hệ quản trị bằng cách nào?"
+        knowledge: "Cần phân biệt phần cốt lõi tuân chuẩn ANSI SQL (`SELECT`, `JOIN`, `GROUP BY`, `CTE`, `WINDOW`) với các phần mở rộng riêng theo từng dialect (như `LIMIT/OFFSET` so với `TOP` hay `FETCH FIRST`, kiểu `UPSERT`, hàm ngày giờ, toán tử chuỗi và `RETURNING`/`OUTPUT`). Cần đối chiếu tài liệu chính thức của DBMS mục tiêu khi viết câu lệnh dùng nhiều hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Truy vấn SELECT, Lọc WHERE và Xử lý NULL"
+    questions:
+      - index: 0
+        question: "Bạn chọn cột cụ thể trong SELECT thay vì lấy toàn bộ cột dựa trên những tiêu chí nào?"
+        knowledge: "Cần hiểu tác hại của `SELECT *` về hiệu năng và bảo trì: kéo dư cột lớn (text/blob/json) gây lãng phí I/O và băng thông mạng, làm mất khả năng dùng `covering index` (index-only scan), dễ làm vỡ hợp đồng ánh xạ khi schema thêm/đổi thứ tự cột và có nguy cơ lộ trường nhạy cảm không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng DISTINCT khi nào và kiểm tra nguyên nhân phát sinh dòng trùng trước khi sử dụng ra sao?"
+        knowledge: "Cần xem `DISTINCT` là công cụ lấy tập giá trị duy nhất có chủ đích (như danh sách quốc gia đang có khách hàng) chứ không phải phép vá lỗi `JOIN`: nếu thấy dòng trùng bất ngờ, phải kiểm tra lại khóa nối hoặc lực lượng quan hệ 1-N/N-N để tránh che giấu lỗi logic và tốn chi phí `Sort`/`Hash` khử trùng trên toàn bộ cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng điều kiện WHERE từ nhiều tiêu chí AND, OR và NOT mà tránh sai thứ tự ưu tiên như thế nào?"
+        knowledge: "Cần nắm độ ưu tiên toán tử logic chuẩn trong SQL (`NOT` > `AND` > `OR`): khi kết hợp `AND` và `OR` trong cùng `WHERE` mà thiếu dấu ngoặc đơn, biểu thức `A OR B AND C` sẽ được hiểu là `A OR (B AND C)` gây lọt dữ liệu ngoài phạm vi lọc (như lọt sang tenant khác). Luôn dùng ngoặc đơn tường minh để nhóm điều kiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra tính đúng đắn của bộ lọc theo một khoảng ngày giờ có tính ranh giới bằng cách nào?"
+        knowledge: "Cần nhận diện bẫy ranh giới của `BETWEEN` với cột `DATETIME`/`TIMESTAMP`: viết `created_at BETWEEN '2026-01-01' AND '2026-01-31'` thường mặc định tính tới `00:00:00` ngày 31/01 nên bỏ sót toàn bộ giao dịch trong ngày cuối tháng (hoặc nếu dùng `23:59:59` có thể sót phần mili-giây/micro-giây). Mẫu chuẩn là nửa khoảng mở `created_at >= '2026-01-01' AND created_at < '2026-02-01'`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn viết điều kiện tìm kiếm văn bản chính xác hoặc theo mẫu và đánh giá tác động của collation như thế nào?"
+        knowledge: "Cần hiểu vai trò của `collation` (quy tắc so sánh phân biệt hoa/thường và dấu thanh như `_ci` vs `_cs` hay `C`/UTF-8) đối với toán tử `=`, `LIKE` và tính dùng được của index; đồng thời phân biệt tìm tiền tố `'abc%'` (tận dụng được B-tree index với collation phù hợp) với tìm chuỗi con `'%abc%'` (gây quét toàn bảng nếu không có full-text/trigram index)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt LIKE và so sánh bằng khi xử lý chuỗi có ký tự đặc biệt ra sao?"
+        knowledge: "Cần nắm hai ký tự đại diện mặc định của `LIKE` là `%` (khớp 0 hoặc nhiều ký tự) và `_` (khớp đúng 1 ký tự): nếu chuỗi tìm kiếm chứa ký tự `%` hoặc `_` thực sự (như `100%` hay `user_name`), `LIKE` sẽ hiểu nhầm là wildcard trừ khi thoát ký tự bằng `ESCAPE`. Khi không cần khớp mẫu, nên dùng `=` để chính xác và nhanh hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn chọn cách biểu diễn tập giá trị hợp lệ khi lọc bằng IN hoặc một bảng tham chiếu như thế nào?"
+        knowledge: "Cần phân biệt danh sách hằng ngắn tĩnh (phù hợp với `IN ('PAID', 'SHIPPED')`) với tập giá trị động, lớn hoặc thay đổi theo nghiệp vụ (nên lưu thành bảng tham chiếu hoặc bảng tạm/CTE rồi dùng `JOIN` hoặc `EXISTS`): tránh nhồi hàng nghìn phần tử vào mệnh đề `IN (...)` gây nặng bước parse/optimizer và khó bảo trì."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý giá trị NULL khi điều kiện bằng hoặc khác một giá trị không trả về kết quả mong đợi ra sao?"
+        knowledge: "Cần hiểu vì sao `WHERE status <> 'CANCELLED'` âm thầm loại bỏ luôn cả những dòng có `status IS NULL`: vì mọi phép so sánh `=`, `<>`, `<` với `NULL` đều cho kết quả `UNKNOWN` chứ không phải `TRUE`. Do đó cần viết tường minh `(status <> 'CANCELLED' OR status IS NULL)` hoặc dùng toán tử so sánh an toàn với NULL như `IS DISTINCT FROM`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn giải thích logic ba giá trị TRUE, FALSE và UNKNOWN ảnh hưởng đến WHERE như thế nào?"
+        knowledge: "Cần nắm bảng chân trị của Three-Valued Logic (`TRUE`, `FALSE`, `UNKNOWN`) với `AND`, `OR`, `NOT`: `NOT UNKNOWN` vẫn là `UNKNOWN`; `TRUE AND UNKNOWN` là `UNKNOWN`; `TRUE OR UNKNOWN` là `TRUE`. Vì mệnh đề `WHERE` chỉ giữ lại những dòng đánh giá ra đúng `TRUE` và loại cả `FALSE` lẫn `UNKNOWN`, nhiều biểu thức tưởng như đối lập nhau khi kết hợp `NULL` lại cùng bị loại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định khi nào nên dùng IS NULL và IS NOT NULL thay cho phép so sánh thông thường ra sao?"
+        knowledge: "Cần nhớ rằng `NULL` đại diện cho trạng thái 'không có giá trị / chưa xác định' chứ không phải một giá trị cụ thể để so sánh bằng `=` hay `!=` (trừ khi DBMS ở chế độ cũ không chuẩn): luôn phải dùng `IS NULL` hoặc `IS NOT NULL` để kiểm tra sự vắng mặt của dữ liệu (hoặc `IS [NOT] DISTINCT FROM` khi so sánh hai cột có thể chứa `NULL`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phát hiện trường hợp NOT IN trả kết quả bất ngờ khi truy vấn con chứa NULL như thế nào?"
+        knowledge: "Cần nắm quy tắc khai triển logic của `x NOT IN (a, b, NULL)`: tương đương `x <> a AND x <> b AND x <> NULL`, mà `x <> NULL` luôn là `UNKNOWN`, khiến toàn bộ biểu thức `AND` không bao giờ đạt `TRUE` và truy vấn trả về **0 dòng** dù tồn tại dữ liệu hợp lệ. Cách phòng tránh là dùng `NOT EXISTS` hoặc lọc `IS NOT NULL` bên trong subquery."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn thiết kế điều kiện COALESCE mà không làm thay đổi ngữ nghĩa của dữ liệu thiếu ra sao?"
+        knowledge: "Cần cân nhắc cẩn thận trước khi thay `NULL` bằng giá trị mặc định qua `COALESCE(col, default)`: nếu thay `discount = NULL` thành `0` để cộng trừ tiền thì hợp lý, nhưng thay `score = NULL` (chưa thi) thành `0` sẽ làm sai lệch hẳn hàm `AVG(score)` hoặc thay `deleted_at = NULL` thành một ngày giả có thể gây sai logic lọc và làm mất khả năng dùng index nếu đặt `COALESCE(col, ...)` ở vế trái trong `WHERE`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xử lý sự khác nhau giữa chuỗi rỗng và NULL trên các hệ quản trị như thế nào?"
+        knowledge: "Cần biết ngoại lệ nổi tiếng giữa các hệ quản trị: theo chuẩn ANSI SQL (PostgreSQL, MySQL, SQL Server), chuỗi rỗng `''` là một chuỗi có độ dài 0 hoàn toàn khác với `NULL`; riêng Oracle lại xem chuỗi rỗng `''` tương đương `NULL` cho kiểu `VARCHAR2`. Khi viết SQL đa hệ thống hoặc migrate, phải kiểm tra nhất quán cả `col IS NULL OR col = ''` (hoặc chuẩn hóa đầu vào)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Biểu thức điều kiện, Kiểu dữ liệu, Sắp xếp và Phân trang"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn CASE để biểu diễn quy tắc phân loại dữ liệu ngay trong truy vấn ra sao?"
+        knowledge: "Cần nắm hai dạng `Simple CASE` và `Searched CASE (CASE WHEN ... THEN ... ELSE ... END)` cùng quy tắc đánh giá tuần tự từ trên xuống dưới (dừng ở nhánh `WHEN` đúng đầu tiên): luôn sắp xếp điều kiện từ hẹp đến rộng, xử lý tường minh nhánh `ELSE` (tránh rơi về `NULL` ngoài ý muốn), và lưu ý mọi nhánh `THEN`/`ELSE` phải tương thích kiểu dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt CAST và chuyển kiểu ngầm khi so sánh các cột khác kiểu dữ liệu như thế nào?"
+        knowledge: "Cần hiểu rủi ro của implicit casting (chuyển kiểu ngầm do DBMS tự suy luận): so sánh cột `VARCHAR` với số nguyên có thể gây lỗi runtime khi gặp chữ cái, làm tròn sai hoặc tệ hơn là buộc DBMS chuyển kiểu cả cột trong bảng thay vì giá trị hằng, làm **vô hiệu hóa index** trên cột đó. Cần dùng `CAST` tường minh đúng phía giá trị tham số hoặc đồng bộ đúng kiểu ngay từ thiết kế cột."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm soát làm tròn và độ chính xác số thập phân khi tính tiền bằng SQL ra sao?"
+        knowledge: "Cần nắm hai nguồn sai số tài chính trong SQL: dùng kiểu dấu phẩy động (`FLOAT`/`DOUBLE`) gây sai số biểu diễn nhị phân nên tiền tệ bắt buộc dùng kiểu thập phân cố định `DECIMAL`/`NUMERIC(p, s)`; đồng thời lưu ý phép chia số nguyên (`integer division` trong PostgreSQL/SQL Server làm `5 / 2 = 2`) và thứ tự làm tròn (`ROUND` ở bước cuối thay vì làm tròn sớm giữa phép tính)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý phép chia cho không và giá trị thiếu trong biểu thức tính toán như thế nào?"
+        knowledge: "Cần nắm cặp hàm chuẩn SQL để tính toán an toàn: dùng `NULLIF(denominator, 0)` ở mẫu số để biến giá trị `0` thành `NULL` nhằm tránh lỗi `division by zero` làm sập cả truy vấn báo cáo (và bọc thêm `COALESCE(..., 0)` bên ngoài nếu nghiệp vụ muốn hiện `0`), đồng thời dùng `COALESCE` cho các toán hạng cộng/trừ có thể `NULL` vì `100 + NULL = NULL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt việc lọc theo ngày lịch với lọc theo thời điểm có múi giờ trong SQL như thế nào?"
+        knowledge: "Cần phân biệt kiểu `DATE` (ngày lịch thuần túy không phụ thuộc múi giờ, như ngày sinh) với `TIMESTAMP` / `TIMESTAMPTZ` (mốc thời điểm vật lý): khi hệ thống lưu thời điểm giao dịch theo UTC nhưng người dùng báo cáo ở múi giờ `+07:00`, ranh giới 'ngày 01/05' của người dùng là từ `2026-04-30 17:00:00Z` đến `< 2026-05-01 17:00:00Z` chứ không phải lọc theo ngày UTC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế ORDER BY để kết quả có thứ tự ổn định khi nhiều dòng cùng giá trị sắp xếp ra sao?"
+        knowledge: "Cần hiểu tính bất định (non-determinism) của thứ tự dòng khi khóa sắp xếp có giá trị trùng nhau (ví dụ nhiều đơn hàng cùng `created_at`): DBMS có thể trả về thứ tự khác nhau giữa các lần chạy tùy theo kế hoạch quét hoặc cập nhật vật lý. Giải pháp bắt buộc là thêm một khóa duy nhất (như `id`) làm tiêu chí phụ cuối cùng trong `ORDER BY`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý vị trí của NULL trong sắp xếp khi các hệ quản trị có quy tắc mặc định khác nhau như thế nào?"
+        knowledge: "Cần biết sự khác biệt mặc định giữa các DBMS: PostgreSQL/Oracle coi `NULL` lớn nhất (`ASC` xếp cuối, `DESC` xếp đầu), trong khi MySQL/SQL Server/SQLite coi `NULL` nhỏ nhất (`ASC` xếp đầu, `DESC` xếp cuối). Để nhất quán trên mọi hệ thống, cần dùng `NULLS FIRST` / `NULLS LAST` (nếu hỗ trợ) hoặc biểu thức sắp xếp phụ như `ORDER BY CASE WHEN col IS NULL THEN 1 ELSE 0 END, col`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn LIMIT, OFFSET hoặc cú pháp phân trang tương đương theo hệ quản trị như thế nào?"
+        knowledge: "Cần nắm ba cú pháp phân trang phổ biến theo dialect: chuẩn ANSI SQL:2008 `OFFSET m ROWS FETCH NEXT n ROWS ONLY` (hỗ trợ bởi PostgreSQL, SQL Server 2012+, Oracle 12c+); `LIMIT n OFFSET m` (PostgreSQL, MySQL, SQLite); và `SELECT TOP n` (SQL Server khi chỉ lấy đầu danh sách); lưu ý luôn đi kèm `ORDER BY` xác định để phân trang có ý nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá rủi ro phân trang bằng OFFSET trên bảng lớn hoặc dữ liệu liên tục thay đổi ra sao?"
+        knowledge: "Cần nhận diện hai nhược điểm của `OFFSET`: về hiệu năng, để lấy `OFFSET 100000 LIMIT 20`, DBMS vẫn phải đọc, sắp xếp và loại bỏ 100.000 dòng đầu (chi phí tăng tuyến tính theo số trang sâu); về tính đúng đắn, nếu có bản ghi mới chèn hoặc xóa ở các trang trước trong lúc người dùng chuyển trang, trang kế tiếp sẽ bị lặp dòng đã xem hoặc bỏ sót dòng mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế keyset pagination bằng khóa sắp xếp ổn định để tránh trùng hoặc bỏ sót dòng như thế nào?"
+        knowledge: "Cần nắm kỹ thuật cursor/seek method: thay vì đếm `OFFSET`, truyền mốc `(last_sort_val, last_id)` của dòng cuối trang trước vào điều kiện lọc `WHERE (sort_col, id) > (:last_val, :last_id)` (hoặc khai triển điều kiện `(sort_col > :v) OR (sort_col = :v AND id > :id)` nếu dialect không hỗ trợ row-value comparison) kết hợp composite index `(sort_col, id)` để truy xuất trực tiếp với chi phí O(log N) bất kể độ sâu trang."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kết hợp bảng bằng JOIN"
+    questions:
+      - index: 0
+        question: "Bạn xác định lực lượng kết hợp giữa hai bảng trước khi viết JOIN bằng cách nào?"
+        knowledge: "Cần xác định trước quan hệ cardinality (1-1, 1-N, N-N) giữa hai tập dữ liệu dựa trên khóa chính và khóa ngoại trong schema: nếu nối bảng A (1) sang bảng B (N), mỗi dòng của A sẽ nhân lên thành `k` dòng theo số bản ghi khớp trong B. Dự đoán được lực lượng kết hợp giúp kiểm tra ngay số dòng đầu ra bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt INNER JOIN với LEFT JOIN khi cần giữ các bản ghi không có quan hệ như thế nào?"
+        knowledge: "Cần nắm sự khác biệt về tập kết quả: `INNER JOIN` là phép giao, chỉ giữ lại các dòng tìm thấy bản ghi khớp ở cả hai bảng; còn `LEFT JOIN` giữ lại toàn bộ các dòng của bảng bên trái bất kể có bản ghi khớp ở bảng bên phải hay không, và điền giá trị `NULL` vào toàn bộ cột của bảng bên phải cho những dòng không khớp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra ảnh hưởng của việc đặt điều kiện lọc ở ON hay WHERE trong một LEFT JOIN ra sao?"
+        knowledge: "Cần phân biệt hai vị trí lọc mang ý nghĩa hoàn toàn khác nhau trong `LEFT JOIN`: điều kiện đặt ở `ON` lọc bảng bên phải **trước/trong khi** ghép nối nên vẫn giữ lại các dòng bảng trái không thỏa điều kiện (với giá trị phải là `NULL`); ngược lại, đặt điều kiện lọc cột bảng phải (`b.status = 'PAID'`) vào `WHERE` (chạy **sau** JOIN) sẽ loại bỏ hết các dòng có `b.status IS NULL`, âm thầm biến `LEFT JOIN` thành `INNER JOIN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện một JOIN làm nhân số dòng do khóa liên kết không duy nhất bằng cách nào?"
+        knowledge: "Cần biết cách kiểm tra chẩn đoán khi số dòng sau `JOIN` lớn hơn số dòng bảng gốc mong đợi: kiểm tra tính duy nhất của cột khóa ở bảng đem nối (`SELECT key, COUNT(*) FROM B GROUP BY key HAVING COUNT(*) > 1`), so sánh `COUNT(*)` trước và sau mỗi phép `JOIN`, và kiểm tra xem điều kiện `ON` đã đủ hết các cột của khóa ghép hay thiếu điều kiện phân biệt phiên bản hiện hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn JOIN nhiều bảng và kiểm soát số lượng dòng trung gian như thế nào?"
+        knowledge: "Cần chú ý thứ tự thu hẹp tập dữ liệu và tránh nối song song hai nhánh 1-N độc lập từ cùng một bảng gốc (tạo tích chéo N * M dòng trung gian): lọc sớm từng bảng, tách các nhánh tổng hợp 1-N độc lập thành CTE/subquery trước khi nối về bảng chính, hoặc dùng `EXISTS` khi chỉ cần kiểm tra điều kiện mà không cần lấy cột của bảng phụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt RIGHT JOIN, FULL OUTER JOIN và các cách viết tương đương khi hệ quản trị không hỗ trợ ra sao?"
+        knowledge: "Cần nắm rằng `RIGHT JOIN` đối xứng với `LEFT JOIN` khi đảo thứ tự hai bảng (nên thực tế ưu tiên viết `LEFT JOIN` nhất quán để dễ đọc), còn `FULL OUTER JOIN` giữ toàn bộ dòng không khớp của cả hai bên (điền `NULL` phía thiếu). Với hệ quản trị không hỗ trợ `FULL OUTER JOIN` (như MySQL/SQLite cũ), có thể mô phỏng bằng `LEFT JOIN ... UNION ALL ... RIGHT JOIN WHERE left.key IS NULL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng CROSS JOIN cho tình huống nào và làm thế nào để ngăn tích Descartes ngoài ý muốn?"
+        knowledge: "Cần hiểu `CROSS JOIN` tạo tích Đề-các (mọi cặp tổ hợp A x B), hữu ích có chủ đích cho việc sinh khung lịch (ngày x danh sách sản phẩm/cửa hàng) để báo cáo không bị trống dòng; và để ngăn tích Descartes vô tình, luôn dùng cú pháp chuẩn `JOIN ... ON ...` (ANSI-92) thay cho cú pháp cũ liệt kê bảng ngăn cách dấu phẩy trong `FROM` dễ quên điều kiện nối trong `WHERE`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế SELF JOIN để truy vấn mối quan hệ nhân viên và người quản lý như thế nào?"
+        knowledge: "Cần nắm kỹ thuật nối một bảng với chính nó bằng hai `alias` khác nhau (như `employees e LEFT JOIN employees m ON e.manager_id = m.id`): phải dùng `LEFT JOIN` nếu cần giữ cả người đứng đầu không có quản lý (`manager_id IS NULL`), và dùng tiền tố alias nhất quán để phân biệt thuộc tính của cấp dưới với cấp trên (cũng như phân biệt bài toán 1 cấp bằng SELF JOIN với nhiều cấp bằng `Recursive CTE`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt JOIN dựa trên điều kiện bằng với JOIN theo khoảng hoặc bất đẳng thức ra sao?"
+        knowledge: "Cần phân biệt `equi-join` (`a.id = b.id` — cho phép optimizer dùng thuật toán nhanh như Hash Join và Merge Join) với `non-equi join` / `range join` (`a.event_time >= b.start_time AND a.event_time < b.end_time` — thường dùng để ghép mức giá/tỷ giá theo hiệu lực thời gian hoặc xếp hạng theo khoảng điểm): non-equi join dễ trượt sang Nested Loop chậm trên bảng lớn nếu không có index/giới hạn khoảng hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn xác định nguyên nhân mất dữ liệu khi dùng INNER JOIN với bảng có khóa ngoại không đầy đủ như thế nào?"
+        knowledge: "Cần hiểu tác động loại trừ của `INNER JOIN` khi cột khóa ngoại ở bảng gốc cho phép `NULL` (ví dụ đơn hàng chưa gán nhân viên xử lý) hoặc thiếu bản ghi tham chiếu (do DB không ràng buộc foreign key): những dòng đó bị loại bỏ âm thầm khỏi kết quả. Cần đối chiếu tổng số dòng đầu ra với tổng bảng gốc và chuyển sang `LEFT JOIN` nếu phải giữ đủ bản ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm tra điều kiện JOIN có xét đúng khóa tổng hợp gồm nhiều cột hay không ra sao?"
+        knowledge: "Cần kiểm tra trường hợp bảng có khóa ghép `(tenant_id, order_id)` hoặc bảng định giá theo `(product_id, currency, effective_date)`: nếu trong mệnh đề `ON` chỉ nối một cột `order_id` mà bỏ sót `tenant_id` hoặc `currency`, câu truy vấn không những nhân dòng sai lệch nghiêm trọng mà còn có nguy cơ trộn lẫn dữ liệu giữa các tenant/tiền tệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Subquery, Kiểm tra tồn tại (EXISTS) và Phép toán tập hợp"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn EXISTS thay cho JOIN khi chỉ cần kiểm tra sự tồn tại của bản ghi liên quan như thế nào?"
+        knowledge: "Cần nắm ưu điểm ngữ nghĩa và hiệu năng của `EXISTS` (semi-join): khi chỉ cần lấy các khách hàng từng đặt đơn mà không lấy cột của đơn hàng, `EXISTS` giữ nguyên 1 dòng mỗi khách hàng (không cần `DISTINCT` như `JOIN`), dừng tìm ngay tại đơn hàng khớp đầu tiên (short-circuit) và truyền đạt rõ ý đồ cho cả người đọc lẫn optimizer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế truy vấn tìm bản ghi không có đối tượng liên quan bằng NOT EXISTS ra sao?"
+        knowledge: "Cần nắm cấu trúc anti-join an toàn của `NOT EXISTS (SELECT 1 FROM child c WHERE c.parent_id = p.id ...)`: đặt điều kiện liên kết với bảng ngoài và điều kiện lọc phụ (nếu có) ngay bên trong `WHERE` của truy vấn con; ưu điểm cốt lõi là hoạt động chính xác ngay cả khi cột đối chiếu có chứa `NULL` (tránh bẫy rỗng của `NOT IN`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt NOT EXISTS với LEFT JOIN và IS NULL khi cần thực hiện anti-join như thế nào?"
+        knowledge: "Cần so sánh hai cách viết anti-join phổ biến (`NOT EXISTS` so với `LEFT JOIN ... WHERE right.pk IS NULL`): cả hai đều cho kết quả đúng nếu chọn cột không `NULL` (như khóa chính) ở bảng phải để kiểm tra `IS NULL` và thường được optimizer hiện đại biên dịch thành cùng kế hoạch `Anti Join`; tuy nhiên `NOT EXISTS` rõ ràng hơn về ý định, tránh nhầm lẫn nếu đặt điều kiện bảng phải sai chỗ và không bị ảnh hưởng nếu cột kiểm tra có thể `NULL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý yêu cầu mỗi khách hàng chỉ xuất hiện một lần dù có nhiều đơn hàng ra sao?"
+        knowledge: "Cần xác định bản chất yêu cầu trước khi chọn cách viết: nếu chỉ cần kiểm tra khách hàng có đơn thỏa điều kiện (không lấy thông tin đơn) thì dùng `EXISTS`; nếu cần kèm dữ liệu tổng hợp từ các đơn (tổng tiền, số đơn, ngày mua gần nhất) thì dùng `GROUP BY` theo khách hàng; còn nếu cần chi tiết của một đơn cụ thể (như đơn mới nhất) thì dùng `ROW_NUMBER()` hoặc `LATERAL` / `DISTINCT ON`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra tình trạng đếm trùng khi nối nhiều quan hệ một-nhiều trong cùng truy vấn như thế nào?"
+        knowledge: "Cần nhận diện bẫy `chasm trap` (hai bảng con độc lập B và C cùng nối 1-N vào bảng cha A): nếu nối thẳng `A JOIN B JOIN C`, mỗi dòng B kết hợp với mọi dòng C của cùng A tạo `|B| * |C|` dòng, làm sai hoàn toàn `COUNT(*)` hay `SUM(b.amount)` và `SUM(c.amount)`. Cách kiểm tra là đối chiếu tổng từng bảng riêng lẻ với tổng sau JOIN, và sửa bằng tổng hợp từng bảng trước khi nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định khi nào nên tổng hợp dữ liệu trước khi JOIN thay vì tổng hợp sau khi JOIN ra sao?"
+        knowledge: "Cần nắm nguyên tắc pre-aggregation (`aggregate before join`): nên tổng hợp trước trong subquery/CTE khi cần nối nhiều nhánh 1-N độc lập (để đưa về quan hệ 1-1 trước khi ghép), hoặc khi bảng chi tiết rất lớn mà có thể thu gọn xuống ít nhóm trước khi nối với bảng thông tin để giảm mạnh số phép ghép và bộ nhớ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng subquery tương quan để kiểm tra điều kiện liên quan đến từng dòng như thế nào?"
+        knowledge: "Cần hiểu cơ chế hoạt động của `correlated subquery` (truy vấn con tham chiếu cột của truy vấn ngoài): về mặt logic, subquery được đánh giá theo từng dòng ngoài (như tìm sản phẩm có giá cao hơn giá trung bình chính danh mục của nó hoặc dùng trong `EXISTS`), và cần chú ý hiệu năng nếu đặt nhiều correlated subquery trong danh sách `SELECT` mà optimizer không tự chuyển (decorrelate) sang `JOIN`/`Window` được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn so sánh truy vấn con trong SELECT, FROM và WHERE theo khả năng đọc và tối ưu ra sao?"
+        knowledge: "Cần phân biệt vai trò và giới hạn của ba vị trí đặt subquery: `scalar subquery` trong `SELECT` chỉ trả về tối đa 1 giá trị/dòng và dễ gây hiệu năng kém nếu lặp lại cho nhiều cột của cùng bảng phụ (nên thay bằng `LEFT JOIN` hoặc `LATERAL`); `derived table` trong `FROM` đóng vai trò bảng tạm logic để lọc/tổng hợp trước khi nối; còn subquery trong `WHERE` (`EXISTS`, `IN`, so sánh scalar) phục vụ lọc theo điều kiện quan hệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý yêu cầu truy xuất bản ghi mới nhất của mỗi nhóm mà vẫn trả đúng dòng chi tiết bằng cách nào?"
+        knowledge: "Cần nắm bài toán kinh điển `greatest-n-per-group` (khác với `GROUP BY` vốn không lấy được nguyên vẹn các cột chi tiết khác của dòng đạt MAX): các giải pháp chuẩn gồm dùng window function `ROW_NUMBER() OVER (PARTITION BY group_col ORDER BY time_col DESC, id DESC) = 1`, `LATERAL` join `LIMIT 1` tận dụng composite index `(group_col, time_col DESC)`, hoặc `DISTINCT ON` ở PostgreSQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kết hợp UNION và UNION ALL để nối các tập kết quả theo ngữ nghĩa nào?"
+        knowledge: "Cần phân biệt hai toán tử hợp tập: `UNION` nối kết quả và thực hiện bước `Sort`/`Hash` để loại bỏ toàn bộ dòng trùng lặp (tốn CPU/RAM); trong khi `UNION ALL` ghép thẳng mọi dòng từ các tập nguồn giữ nguyên thứ tự/bản sao với chi phí tối thiểu. Chỉ dùng `UNION` khi nghiệp vụ thực sự yêu cầu khử trùng giữa các nguồn có thể giao nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt INTERSECT và EXCEPT với những cách viết bằng EXISTS hoặc JOIN ra sao?"
+        knowledge: "Cần hiểu ngữ nghĩa tập hợp của `INTERSECT` (phần giao) và `EXCEPT` (phần hiệu — tương đương `MINUS` trong Oracle): mặc định cả hai đều **loại bỏ trùng lặp** và coi hai giá trị `NULL` là khớp nhau (khác với `INNER JOIN` hay `NOT EXISTS` vốn giữ nguyên dòng trùng và so sánh `NULL` ra `UNKNOWN`). Khi viết thay thế bằng `EXISTS`/`NOT EXISTS` (đặc biệt trên MySQL trước 8.0.31 không có `INTERSECT`/`EXCEPT`), cần xét kỹ trùng lặp và `NULL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra số cột, kiểu dữ liệu và thứ tự cột khi ghép kết quả bằng tập hợp như thế nào?"
+        knowledge: "Cần tuân thủ quy tắc tương thích cấu trúc của `UNION`/`INTERSECT`/`EXCEPT`: mọi nhánh `SELECT` thành phần phải có **cùng số lượng cột**, đặt theo **đúng thứ tự ngữ nghĩa tương ứng** và có **kiểu dữ liệu tương thích** (hoặc ép kiểu tường minh bằng `CAST`), đồng thời lưu ý tên cột đầu ra cuối cùng lấy từ nhánh `SELECT` đầu tiên và `ORDER BY` chung chỉ đặt ở cuối câu lệnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn thiết kế truy vấn lấy những khách hàng mua cả hai nhóm sản phẩm mà tránh nhân bản dòng ra sao?"
+        knowledge: "Cần nắm mẫu truy vấn phép giao điều kiện (relational division / multi-condition existence): tránh nối thẳng hai lần `JOIN` dễ nhân bản dòng nếu khách mua nhiều sản phẩm mỗi nhóm; thay vào đó dùng hai điều kiện `EXISTS` nối `AND`, hoặc dùng `GROUP BY customer_id HAVING COUNT(DISTINCT CASE WHEN category IN ('A','B') THEN category END) = 2`, hoặc dùng `INTERSECT` trên tập `customer_id` của hai nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tổng hợp dữ liệu với GROUP BY, HAVING và Hàm thống kê"
+    questions:
+      - index: 0
+        question: "Bạn giải thích sự khác nhau giữa GROUP BY và DISTINCT về ý nghĩa kết quả như thế nào?"
+        knowledge: "Cần phân biệt hai khái niệm dù đôi lúc trả về cùng tập giá trị duy nhất khi không có hàm tổng hợp: `DISTINCT` chỉ loại bỏ các bản sao giống hệt nhau trên danh sách cột đầu ra; còn `GROUP BY` gom các dòng thành từng nhóm logic để thực thi các hàm tổng hợp (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`) và lọc nhóm bằng `HAVING`. Ngoài ra mọi cột không nằm trong hàm tổng hợp ở `SELECT` phải có mặt trong `GROUP BY` (trừ phụ thuộc hàm vào khóa chính ở một số DBMS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định đơn vị nhóm dữ liệu từ một chỉ tiêu báo cáo trước khi viết GROUP BY ra sao?"
+        knowledge: "Cần xác định rõ mức độ chi tiết (grain) của mỗi dòng báo cáo từ câu hỏi nghiệp vụ (ví dụ: mỗi tháng-mỗi cửa hàng-mỗi danh mục): tất cả các thuộc tính định danh cho mức chi tiết đó phải nằm trong `GROUP BY` và cấu thành khóa duy nhất của kết quả đầu ra, tránh gom thiếu cột gây gộp nhầm tên trùng hoặc gom thừa cột làm vỡ nhóm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt COUNT(*), COUNT(cột) và COUNT(DISTINCT cột) khi dữ liệu có NULL như thế nào?"
+        knowledge: "Cần nắm chính xác hành vi với `NULL` của ba biến thể `COUNT`: `COUNT(*)` (hoặc `COUNT(1)`) đếm **mọi dòng** trong nhóm kể cả dòng chứa toàn `NULL`; `COUNT(col)` chỉ đếm các dòng có giá trị `col IS NOT NULL`; còn `COUNT(DISTINCT col)` chỉ đếm các giá trị khác nhau và khác `NULL`. Điều này đặc biệt quan trọng khi kết hợp `LEFT JOIN` để đếm `0` cho nhóm không có bản ghi con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện và sửa lỗi tổng doanh thu bị nhân lên khi dùng SUM sau nhiều JOIN như thế nào?"
+        knowledge: "Cần nhận diện nguyên nhân giá trị tổng bị khuếch đại khi nối bảng đơn hàng (`orders`) với bảng dòng sản phẩm (`order_items`) hoặc bảng thanh toán nhiều lần (`payments`) rồi tính `SUM(orders.total_amount)`: mỗi dòng đơn hàng bị lặp theo số bản ghi con. Để phát hiện, đối chiếu `SUM` trực tiếp trên bảng đơn hàng với `SUM` sau JOIN; để sửa, tính tổng ở mức bảng đơn hàng trước hoặc cộng trên bảng chi tiết đúng cấp độ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế thống kê tổng, trung bình, nhỏ nhất và lớn nhất theo từng nhóm bằng SQL ra sao?"
+        knowledge: "Cần vận dụng chuẩn `GROUP BY` kết hợp `SUM`, `AVG`, `MIN`, `MAX`, lưu ý hành vi bỏ qua `NULL` của các hàm này (chẳng hạn `AVG(col)` chia cho số dòng **khác `NULL`** chứ không chia cho tổng số dòng `COUNT(*)`, và tất cả hàm trên trả về `NULL` nếu toàn bộ nhóm là `NULL` ngoại trừ `COUNT`), nên cần cân nhắc `COALESCE` trước hoặc sau khi tổng hợp tùy đúng ngữ nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt cách dùng HAVING và WHERE khi cần lọc dữ liệu trước hoặc sau bước tổng hợp như thế nào?"
+        knowledge: "Cần phân biệt thời điểm lọc: `WHERE` lọc từng dòng dữ liệu chi tiết **trước** khi gom nhóm (giảm số dòng đưa vào `GROUP BY` và tận dụng được index); còn `HAVING` lọc trên từng **nhóm** **sau** khi đã tổng hợp (dùng cho điều kiện chứa `COUNT`, `SUM`, `AVG`, v.v.). Đưa điều kiện lọc cấp dòng sang `HAVING` làm tốn tài nguyên gom nhóm không cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn viết conditional aggregation bằng CASE để đếm các trạng thái trong cùng một kết quả như thế nào?"
+        knowledge: "Cần nắm mẫu `conditional aggregation` (`SUM(CASE WHEN status = 'PAID' THEN 1 ELSE 0 END)` hoặc `COUNT(CASE WHEN status = 'PAID' THEN 1 END)` — hoặc mệnh đề chuẩn `FILTER (WHERE ...)` trong PostgreSQL/SQLite): cho phép tính nhiều chỉ số theo nhiều điều kiện khác nhau (số đơn thành công, số đơn hủy, doanh thu hoàn) trong **một lượt quét bảng duy nhất** mà không cần nhiều truy vấn hoặc JOIN lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tránh chia cho không khi tính tỷ lệ chuyển đổi từ các giá trị COUNT như thế nào?"
+        knowledge: "Cần kết hợp `NULLIF(denominator, 0)` để biến mẫu số bằng 0 thành `NULL` (trả về `NULL` an toàn thay vì ném lỗi dừng truy vấn) và tùy chọn bọc `COALESCE(..., 0)` nếu muốn hiển thị `0`, đồng thời nhân `1.0` hoặc `CAST(... AS NUMERIC/DECIMAL)` trước khi chia để tránh phép chia số nguyên (`integer division`) trả về `0` cho mọi tỷ lệ dưới 100%."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra kiểu dữ liệu và phép làm tròn khi tính phần trăm hoặc trung bình như thế nào?"
+        knowledge: "Cần chú ý hai điểm dễ sai khi tính tỷ lệ: ép kiểu tử số hoặc mẫu số sang số thập phân (`NUMERIC`/`DECIMAL` hoặc `DOUBLE PRECISION`) trước khi thực hiện phép chia để tránh cắt phần thập phân ở các DBMS chia nguyên; và chỉ thực hiện làm tròn `ROUND(expr, scale)` ở tầng hiển thị cuối cùng thay vì làm tròn sớm các thành phần trung gian để tổng các phần trăm không bị lệch quá nhiều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Báo cáo tổng hợp nâng cao (Múi giờ, Ngày trống, ROLLUP/CUBE)"
+    questions:
+      - index: 0
+        question: "Bạn tổng hợp doanh thu theo ngày, tháng hoặc quý khi dữ liệu lưu theo múi giờ khác như thế nào?"
+        knowledge: "Cần nắm quy trình chuẩn hóa múi giờ trước khi trích xuất mốc lịch (`DATE_TRUNC` / `DATE` / `EXTRACT`): chuyển đổi giá trị thời điểm từ UTC sang múi giờ báo cáo mục tiêu (ví dụ `AT TIME ZONE 'Asia/Ho_Chi_Minh'`) **trước** khi cắt theo ngày/tháng/quý để các giao dịch cuối ngày giờ địa phương không bị nhảy sang ngày hôm trước hoặc hôm sau; còn điều kiện lọc `WHERE` vẫn nên quy đổi khoảng thời gian về UTC để tận dụng index trên cột gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý các ngày không có giao dịch nhưng báo cáo vẫn cần hiển thị số không ra sao?"
+        knowledge: "Cần biết vì sao `GROUP BY` trực tiếp trên bảng giao dịch không thể tự sinh ra các ngày vắng bóng dữ liệu: giải pháp là tạo một chuỗi ngày liên tục (calendar table, `generate_series` trong PostgreSQL, hoặc `Recursive CTE` sinh chuỗi ngày), sau đó dùng `LEFT JOIN` từ bảng khung ngày sang bảng kết quả tổng hợp đã lọc (hoặc lọc điều kiện trong `ON`) và dùng `COALESCE(total, 0)` cho các ngày trống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt tính toán trên từng dòng với tổng hợp trên toàn tập kết quả bằng cách nào?"
+        knowledge: "Cần nắm khác biệt giữa hàm vô hướng (scalar expression tính độc lập trên từng dòng như `price * qty`), hàm tổng hợp `GROUP BY` (thu gọn nhiều dòng thành 1 dòng tóm tắt), và hàm cửa sổ `OVER ()` (tính tổng hợp toàn tập hoặc theo nhóm nhưng vẫn giữ nguyên toàn bộ từng dòng chi tiết để so sánh tỷ trọng hay lũy kế)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng GROUPING SETS, ROLLUP hoặc CUBE để tạo nhiều mức tổng hợp trong hệ quản trị hỗ trợ như thế nào?"
+        knowledge: "Cần phân biệt ba mở rộng tổng hợp đa cấp: `GROUPING SETS` chỉ định tường minh danh sách các tổ hợp nhóm cần tính trong một lượt quét; `ROLLUP (a, b, c)` tạo tổng hợp phân cấp từ chi tiết tới tổng cộng (`(a,b,c)`, `(a,b)`, `(a)`, `()`); còn `CUBE (a, b)` tạo mọi tổ hợp con có thể của các chiều. Kèm theo hàm `GROUPING(col)` để phân biệt giá trị `NULL` đại diện cho dòng tổng phụ (subtotal) với dữ liệu gốc bị `NULL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định khi nào tổng hợp dữ liệu trước giúp giảm lượng dữ liệu phải truyền về ứng dụng ra sao?"
+        knowledge: "Cần đánh giá tỷ lệ nén dữ liệu (reduction ratio) giữa bảng giao dịch chi tiết (hàng triệu dòng) với kết quả báo cáo (vài chục đến vài nghìn dòng tổng hợp): tính toán `SUM`/`COUNT`/`GROUP BY` ngay tại DB giảm mạnh băng thông mạng, giảm áp lực bộ nhớ/GC ở ứng dụng và cho phép tận dụng index/parallel query của DB (hoặc bảng tổng hợp định kỳ nếu báo cáo chạy quá thường xuyên)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế báo cáo có nhiều chỉ số nhưng mỗi chỉ số có điều kiện lọc khác nhau như thế nào?"
+        knowledge: "Cần sử dụng kỹ thuật kết hợp `conditional aggregation` (`CASE WHEN` bên trong `SUM`/`COUNT`, hoặc `FILTER (WHERE ...)` nếu DBMS hỗ trợ) khi các chỉ số cùng chung một tập nguồn và mức nhóm; còn nếu các chỉ số xuất phát từ các bảng sự kiện hoàn toàn khác nhau (như đơn hàng và lượt truy cập trang), cần tổng hợp riêng từng nguồn theo cùng khóa nhóm (ngày/danh mục) trong các CTE độc lập rồi `FULL OUTER JOIN` hoặc `LEFT JOIN` vào bảng khung chung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phát hiện hiện tượng double counting khi tổng hợp hai bảng fact có mức chi tiết khác nhau ra sao?"
+        knowledge: "Cần nhận diện lỗi `fan-trap` / lệch grain khi ghép hai bảng sự kiện ở hai mức chi tiết khác nhau (ví dụ bảng `budgets` theo tháng và bảng `expenses` theo từng hóa đơn, hoặc bảng `orders` và bảng `order_items`): không bao giờ nối trực tiếp hai bảng fact ở khác grain rồi mới `SUM`, mà phải tổng hợp cả hai về đúng cùng một mức grain chung trong các CTE riêng trước khi kết hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn so sánh kết quả báo cáo SQL với dữ liệu mẫu và quy tắc nghiệp vụ để xác minh tính đúng đắn như thế nào?"
+        knowledge: "Cần thực hiện đối chiếu chéo đa tầng (reconciliation): kiểm tra bảo toàn tổng (tổng các nhóm con phải khớp tổng toàn cục sau khi trừ phần lọc), kiểm tra từng trường hợp biên trên một tập dữ liệu nhỏ biết trước đáp án (có hoàn tiền, có NULL, giao thời điểm chuyển ngày/múi giờ, đồng tiền khác nhau), và đối chiếu trực tiếp kết quả với một định nghĩa nguồn chân lý khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "CTE, View và Truy vấn đệ quy (Recursive CTE)"
+    questions:
+      - index: 0
+        question: "Bạn xác định ưu điểm của CTE so với truy vấn con lồng nhau khi chia một truy vấn phức tạp thành các bước ra sao?"
+        knowledge: "Cần nắm lợi ích về khả năng đọc và bảo trì của `CTE` (`WITH ... AS (...)`): biến cấu trúc lồng nhau từ trong ra ngoài khó đọc của subquery thành chuỗi đường ống tuần tự từ trên xuống dưới theo từng bước logic có tên rõ ràng, dễ cô lập kiểm thử từng bước và cho phép tham chiếu lại cùng một CTE ở nhiều vị trí trong câu truy vấn chính."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đặt tên và tổ chức nhiều CTE để các bước lọc, tổng hợp và kết hợp dữ liệu rõ ràng như thế nào?"
+        knowledge: "Cần tổ chức chuỗi CTE theo luồng dữ liệu hợp lý: đi từ các CTE chuẩn hóa/lọc sớm dữ liệu nguồn (`filtered_orders`, `valid_refunds`), sang các CTE tổng hợp theo từng grain (`daily_sales`, `daily_refunds`), rồi mới đến câu truy vấn cuối ghép nối và trình bày; đặt tên phản ánh đúng nội dung và mức chi tiết của tập dòng bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra khả năng tái sử dụng một CTE nhiều lần và tác động đến kế hoạch thực thi ra sao?"
+        knowledge: "Cần hiểu sự khác biệt hành vi `CTE optimization fence` giữa các hệ quản trị và phiên bản: một số DBMS/phiên bản cũ (như PostgreSQL < 12) luôn materialize CTE một lần nên chặn việc đẩy điều kiện `WHERE` từ ngoài vào trong CTE; các phiên bản mới có thể inline CTE (nên nếu gọi 2 lần có thể bị thực thi 2 lần trừ khi chỉ định `MATERIALIZED`). Do đó luôn phải kiểm tra bằng `EXPLAIN`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt CTE với bảng tạm hoặc view theo vòng đời và mục đích sử dụng như thế nào?"
+        knowledge: "Cần phân biệt theo phạm vi tồn tại và lưu trữ: `CTE` chỉ tồn tại trong phạm vi thực thi **một câu lệnh SQL duy nhất**; `Temporary Table` lưu dữ liệu vật lý tạm thời trong phạm vi **một session/transaction**, có thể tạo index riêng để tái sử dụng qua nhiều câu lệnh phức tạp; còn `View` là đối tượng định nghĩa lưu bền vững trong schema để tái sử dụng logic giữa nhiều truy vấn và phân quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quyết định khi nào nên tạo view để dùng lại logic truy vấn giữa nhiều báo cáo như thế nào?"
+        knowledge: "Cần đánh giá bài toán đóng gói bằng `VIEW`: tạo view khi một phép kết nối hoặc quy tắc tính toán nghiệp vụ chuẩn (như lọc bản ghi hợp lệ, định nghĩa doanh thu ròng) được dùng lại ở nhiều báo cáo/ứng dụng hoặc để tách lớp bảo mật cột/dòng; nhưng tránh xếp chồng view lồng view nhiều tầng gây mù kế hoạch thực thi và suy giảm hiệu năng khó kiểm soát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế recursive CTE để duyệt cây danh mục hoặc cấp quản lý như thế nào?"
+        knowledge: "Cần nắm cấu trúc bắt buộc gồm hai phần của `WITH RECURSIVE`: phần neo (`anchor member` — chọn các nút gốc hoặc nút bắt đầu, ví dụ `parent_id IS NULL`), nối bằng `UNION ALL` (hoặc `UNION` để loại trùng) với phần đệ quy (`recursive member` — tự `JOIN` lại tên CTE để đi tiếp sang cấp con/cấp cha kế tiếp) và câu truy vấn ngoài cùng lấy kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định điều kiện dừng và giới hạn độ sâu cho recursive CTE ra sao?"
+        knowledge: "Cần hiểu cách đệ quy dừng tự nhiên khi phần `recursive member` trả về tập rỗng, nhưng dữ liệu lỗi hoặc đồ thị sâu vẫn có thể gây lặp vô tận; vì vậy cần thêm cột `depth`/`level` tăng `+ 1` ở mỗi bước và đặt điều kiện chặn `WHERE depth < max_depth` ngay trong phần đệ quy (hoặc dùng gợi ý giới hạn hệ thống như `MAXRECURSION` trong SQL Server / `cte_max_recursion_depth` trong MySQL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phát hiện và xử lý chu trình trong dữ liệu phân cấp khi chạy recursive CTE như thế nào?"
+        knowledge: "Cần nắm kỹ thuật chống vòng lặp vô hạn khi dữ liệu cây bị lỗi tạo chu trình (A -> B -> A): theo dõi mảng/chuỗi đường dẫn `path` các nút đã đi qua tại mỗi nhánh và kiểm tra nút sắp mở rộng chưa nằm trong `path` (`NOT (child_id = ANY(path))` hoặc `LOCATE`), hoặc dùng mệnh đề chuẩn `CYCLE ... SET is_cycle` (trong PostgreSQL 14+ / Oracle) để dừng nhánh lặp và đánh dấu bản ghi lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức truy vấn tính đường dẫn hoặc cấp bậc của từng nút trong cấu trúc cây ra sao?"
+        knowledge: "Cần biết cách tích lũy ngữ cảnh dọc đường duyệt trong `recursive CTE`: khởi tạo `level = 0` (hoặc `1`) và `path = id/name` tại phần anchor, rồi ở phần đệ quy cộng dồn `level + 1` và nối chuỗi/mảng `path || ' > ' || child.name` (chú ý ép kiểu đủ độ dài chuỗi `CAST` ở anchor trên các DBMS kiểm tra chặt độ dài như SQL Server/MySQL) để hiển thị cây hoặc sắp xếp theo nhánh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá nguy cơ recursive CTE xử lý quá nhiều dòng trên một đồ thị quan hệ rộng như thế nào?"
+        knowledge: "Cần nhận diện bùng nổ tổ hợp khi dùng `recursive CTE` với `UNION ALL` trên đồ thị không phải cây (nhiều đường nối tới cùng một nút): cùng một nút có thể được duyệt lại qua hàng nghìn đường khác nhau làm số dòng tăng theo cấp số nhân. Khi đó cần chuyển sang `UNION` (nếu DBMS hỗ trợ khử trùng lặp giữa các vòng), dùng bảng tạm duyệt từng lớp theo BFS kèm tập `visited`, hoặc chuyển sang cơ sở dữ liệu đồ thị."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Hàm cửa sổ (Window Functions): Xếp hạng và So sánh chuỗi"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao window function có thể giữ nguyên từng dòng trong khi GROUP BY làm gộp dòng như thế nào?"
+        knowledge: "Cần nắm mô hình thực thi của `window function`: khác với `GROUP BY` thu gọn nhiều dòng thành một dòng đại diện theo từng nhóm, hàm cửa sổ (`func() OVER (...)`) thực hiện tính toán trên một 'cửa sổ' các dòng liên quan cho **từng dòng đầu vào** (chạy ở bước `SELECT` sau khi `FROM`/`WHERE`/`GROUP BY`/`HAVING` hoàn tất) nên giữ nguyên nguyên vẹn số lượng và chi tiết từng dòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn PARTITION BY để tính chỉ số riêng cho từng khách hàng hoặc phòng ban ra sao?"
+        knowledge: "Cần hiểu vai trò phân vùng của `PARTITION BY` bên trong `OVER (...)`: chia tập dòng thành các phân vùng độc lập (tương tự `GROUP BY` nhưng không gộp dòng) sao cho phép tính xếp hạng, tổng lũy kế hay `LAG`/`LEAD` chỉ nhìn thấy các dòng trong cùng khách hàng/phòng ban và tự động reset khi sang phân vùng mới; nếu bỏ trống `PARTITION BY`, toàn bộ tập kết quả là một cửa sổ duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chọn ORDER BY trong window function để kết quả tính toán có ý nghĩa và ổn định như thế nào?"
+        knowledge: "Cần phân biệt hai ý nghĩa của `ORDER BY` trong `OVER (...)`: vừa xác định thứ tự cho hàm xếp hạng/`LAG`/`LEAD`, vừa kích hoạt khung cửa sổ mặc định từ đầu phân vùng tới giá trị hiện tại cho các hàm tổng hợp (`SUM`, `COUNT`). Vì vậy, khi có giá trị đồng hạng và cần kết quả ổn định (nhất là với `ROW_NUMBER` hoặc tổng lũy kế theo từng giao dịch), phải bổ sung tie-breaker duy nhất như `id`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt ROW_NUMBER, RANK và DENSE_RANK khi nhiều bản ghi có giá trị đồng hạng như thế nào?"
+        knowledge: "Cần phân biệt chính xác kết quả khi có hai dòng đồng hạng (ví dụ giá trị `100, 90, 90, 80`): `ROW_NUMBER()` gán số thứ tự duy nhất liên tiếp `1, 2, 3, 4` (chọn ngẫu nhiên nếu thiếu tie-breaker); `RANK()` gán cùng hạng và nhảy cóc số hạng kế tiếp `1, 2, 2, 4`; còn `DENSE_RANK()` gán cùng hạng nhưng giữ số hạng kế tiếp liên tục `1, 2, 2, 3`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế truy vấn lấy top ba sản phẩm theo doanh thu trong từng danh mục như thế nào?"
+        knowledge: "Cần nắm mẫu truy vấn hai bước (vì không được viết window function trực tiếp trong `WHERE`): bước 1 dùng CTE hoặc subquery tính tổng doanh thu mỗi sản phẩm rồi gán hạng theo `PARTITION BY category_id ORDER BY revenue DESC` (chọn `ROW_NUMBER` nếu chỉ lấy đúng 3 sản phẩm kèm tie-breaker, hoặc `DENSE_RANK`/`RANK` nếu lấy cả sản phẩm đồng hạng); bước 2 lọc ở truy vấn ngoài `WHERE rnk <= 3`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng LAG hoặc LEAD để đối chiếu sự kiện hiện tại với sự kiện trước hoặc sau như thế nào?"
+        knowledge: "Cần nắm cú pháp `LAG(expr, offset, default) OVER (PARTITION BY ... ORDER BY ...)` (lấy giá trị dòng trước đó trong cùng phân vùng) và `LEAD(...)` (lấy giá trị dòng kế tiếp): giúp tính chênh lệch doanh thu giữa hai tháng liên tiếp, khoảng thời gian giữa hai lần đăng nhập, hoặc phát hiện thay đổi trạng thái mà không cần tự `SELF JOIN` phức tạp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phát hiện các khoảng thời gian không liên tục trong lịch sử trạng thái bằng window function ra sao?"
+        knowledge: "Cần vận dụng bài toán kinh điển `gaps and islands`: dùng `LAG(end_date)` (theo `PARTITION BY entity_id ORDER BY start_date`) để so sánh mốc kết thúc trước với mốc bắt đầu sau (`start_date > prev_end_date` báo hiệu một khoảng hở/gap), hoặc dùng hiệu giữa hai chuỗi thứ tự (`date - ROW_NUMBER()`) / cờ đánh dấu điểm gãy kết hợp `SUM(flag) OVER (...)` để gom các phiên liên tục thành từng đảo (island)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tính tổng lũy kế theo thời gian mà không làm mất chi tiết từng giao dịch như thế nào?"
+        knowledge: "Cần hiểu hành vi của `SUM(amount) OVER (PARTITION BY account_id ORDER BY tx_time, id)`: mặc định khi có `ORDER BY` trong `OVER`, SQL áp dụng khung `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` — điều này khiến hai giao dịch trùng thời điểm cộng gộp chung một giá trị nếu thiếu `id` tie-breaker hoặc thiếu `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` để cộng từng giao dịch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế trung bình trượt theo một số dòng hoặc khoảng thời gian trong SQL ra sao?"
+        knowledge: "Cần phân biệt hai loại khung cửa sổ cho moving average: theo số dòng cố định dùng `ROWS BETWEEN 6 PRECEDING AND CURRENT ROW` (tính trung bình 7 bản ghi gần nhất bất kể ngày bị thiếu); còn theo khoảng thời gian thực dùng `RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW` (yêu cầu cột `ORDER BY` kiểu ngày/số hợp lệ và DBMS hỗ trợ `RANGE INTERVAL` như PostgreSQL/MySQL 8+)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Hàm cửa sổ: Window Frame, Phân vị và Tối ưu"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt khung ROWS và RANGE trong window frame khi có các giá trị ORDER BY trùng nhau như thế nào?"
+        knowledge: "Cần nắm cơ chế xác định biên khung cửa sổ của hai từ khóa: `ROWS` đếm chính xác theo **vị trí vật lý từng dòng** trước và sau dòng hiện tại (nên dòng trùng giá trị vẫn được tách riêng); còn `RANGE` gom theo **giá trị logic của cột `ORDER BY`** (tức mọi dòng có cùng giá trị `ORDER BY` — gọi là peers — đều lọt vào khung của nhau cùng lúc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá tác động của khung cửa sổ mặc định tới kết quả FIRST_VALUE và LAST_VALUE ra sao?"
+        knowledge: "Cần nhận diện cạm bẫy kinh điển của `LAST_VALUE`: khi viết `LAST_VALUE(x) OVER (PARTITION BY p ORDER BY o)`, khung mặc định trong SQL là `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` — nghĩa là biên trên dừng ngay tại dòng hiện tại nên `LAST_VALUE` thường trả về chính giá trị dòng hiện tại chứ không phải dòng cuối phân vùng! Phải khai báo rõ `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING` (hoặc dùng `FIRST_VALUE` đảo chiều `ORDER BY`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng NTILE hoặc hàm phân vị để phân nhóm khách hàng theo chỉ tiêu như thế nào?"
+        knowledge: "Cần phân biệt `NTILE(n)` (chia đều số lượng dòng vào `n` nhóm gần bằng nhau, có thể tách hai dòng bằng giá trị vào hai bucket khác nhau nếu chia lẻ) với `PERCENT_RANK()` / `CUME_DIST()` và hàm phân vị nội suy `PERCENTILE_CONT` / `PERCENTILE_DISC` (dùng khi cần tính chính xác mốc trung vị p50, p95, p99 hoặc phân nhóm công bằng theo ngưỡng phân vị)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tính tỷ lệ đóng góp của mỗi dòng vào tổng của nhóm bằng window function như thế nào?"
+        knowledge: "Cần kết hợp hàm tổng hợp cửa sổ không có `ORDER BY` (`SUM(amount) OVER (PARTITION BY category_id)`) làm mẫu số ngay trên cùng dòng chi tiết (`amount * 100.0 / NULLIF(SUM(amount) OVER (PARTITION BY category_id), 0)`), tránh được bước `GROUP BY` tách bảng rồi `JOIN` lại mà vẫn đảm bảo an toàn khi tổng bằng 0 và tránh chia nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt phép xếp hạng để hiển thị và phép chọn bản ghi mới nhất có thể cập nhật an toàn ra sao?"
+        knowledge: "Cần cân nhắc hai khía cạnh: để hiển thị giao diện có thể dùng `RANK()`/`DENSE_RANK()` chấp nhận nhiều dòng đồng hạng; nhưng khi dùng để chọn duy nhất một bản ghi làm căn cứ cập nhật/xóa hay đồng bộ (`ROW_NUMBER() = 1`), bắt buộc phải có khóa phụ duy nhất trong `ORDER BY` để kết quả mang tính tất định (deterministic) và chạy lặp lại không chọn nhầm dòng khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định lúc nào kết hợp GROUP BY với window function sẽ giúp đơn giản hóa báo cáo như thế nào?"
+        knowledge: "Cần nắm thứ tự chạy trong cùng một câu `SELECT`: `GROUP BY` chạy **trước** window function, nên bên trong cùng một câu lệnh có thể vừa gom nhóm (ví dụ doanh thu theo từng tháng-từng sản phẩm) rồi áp dụng ngay `SUM(SUM(revenue)) OVER (...)` hoặc `RANK() OVER (ORDER BY SUM(revenue) DESC)` lên giá trị đã tổng hợp của từng nhóm mà không cần viết thêm lớp CTE/subquery trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích nhu cầu sắp xếp và bộ nhớ của các window function trên tập dữ liệu lớn ra sao?"
+        knowledge: "Cần hiểu mỗi định nghĩa `OVER (PARTITION BY ... ORDER BY ...)` khác nhau buộc DBMS thực hiện một bước `WindowAgg` kèm `Sort` dữ liệu nếu chưa có index khớp đúng thứ tự `(partition_cols, order_cols)`: nhiều hàm cửa sổ có `PARTITION/ORDER` khác nhau trong cùng truy vấn sẽ kéo theo nhiều lượt sắp xếp lớn tốn CPU và có thể tràn bộ nhớ tạm ra đĩa (`work_mem`/temp disk). Cần gom chung định nghĩa `WINDOW w AS (...)` và hỗ trợ bằng index phù hợp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra tính đúng đắn của một truy vấn window khi dữ liệu có giá trị trùng hoặc thiếu ra sao?"
+        knowledge: "Cần lập kịch bản test riêng cho ba điểm nhạy cảm của window function: phân vùng chỉ có 1 dòng (kiểm tra `LAG`/`LEAD` trả về giá trị mặc định hay `NULL`); nhiều dòng có giá trị `ORDER BY` trùng hệt nhau (kiểm tra sự khác biệt giữa `ROWS` và `RANGE`, giữa `ROW_NUMBER` và `RANK`); và cột sắp xếp hoặc cột tính toán chứa `NULL` (kiểm tra thứ tự sắp xếp `NULL` và `IGNORE/RESPECT NULLS`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Thao tác DML: INSERT, UPSERT, UPDATE và DELETE"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế INSERT cho một bản ghi mới để các cột bắt buộc và mặc định được xử lý đúng như thế nào?"
+        knowledge: "Cần tuân thủ quy tắc viết `INSERT INTO table (col1, col2, ...)` liệt kê tường minh danh sách cột: luôn truyền đủ các cột `NOT NULL` không có `DEFAULT`, bỏ qua cột tự sinh (`IDENTITY`) và cột muốn nhận giá trị `DEFAULT` (hoặc dùng từ khóa `DEFAULT`), tránh phụ thuộc vào thứ tự cột vật lý trong bảng để không gãy khi schema thêm cột mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt INSERT một dòng, nhiều dòng và INSERT SELECT khi nạp dữ liệu như thế nào?"
+        knowledge: "Cần đánh giá theo thông lượng, transaction overhead và nguồn dữ liệu: single-row `INSERT` tiện cho tạo từng bản ghi nghiệp vụ lẻ; multi-row `INSERT INTO ... VALUES (...), (...)` giảm số lần round-trip mạng và WAL overhead khi nạp theo lô từ ứng dụng; còn `INSERT INTO ... SELECT ...` chuyển dữ liệu trực tiếp bên trong DB (ETL/staging) mà không cần kéo dữ liệu qua ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đảm bảo phép INSERT không tạo dữ liệu trùng khi hệ thống nhận lại cùng một yêu cầu ra sao?"
+        knowledge: "Cần kết hợp ràng buộc ở DB với cú pháp ghi chống trùng thay vì kiểm tra `SELECT` trước rồi mới `INSERT` (dễ dính race condition): tạo `UNIQUE` constraint/index trên khóa nghiệp vụ hoặc `idempotency_key`, rồi dùng `INSERT ... ON CONFLICT DO NOTHING` (hoặc `INSERT IGNORE` / `MERGE` tùy DBMS) để thao tác chạy lại an toàn dưới tải đồng thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn UPSERT hoặc MERGE để đồng bộ dữ liệu dựa trên khóa duy nhất như thế nào?"
+        knowledge: "Cần hiểu ngữ nghĩa của `UPSERT` (`INSERT` nếu chưa tồn tại khóa duy nhất, `UPDATE` nếu đã tồn tại): dùng khi đồng bộ dữ liệu từ nguồn ngoài hoặc cập nhật trạng thái/bộ đếm mà khóa duy nhất là căn cứ đối chiếu. Cần chú ý tránh ghi đè dữ liệu mới hơn bằng dữ liệu cũ (thêm điều kiện `WHERE` kiểm tra timestamp/version khi update) và tránh cập nhật vô ích các dòng không có thay đổi để giảm WAL/bloat."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá những khác biệt cú pháp và hành vi UPSERT giữa các hệ quản trị như thế nào?"
+        knowledge: "Cần nắm sự khác biệt quan trọng giữa các dialect: PostgreSQL/SQLite dùng `INSERT ... ON CONFLICT (target) DO UPDATE SET ...` (tính nguyên tử cao trên đúng target index); MySQL dùng `INSERT ... ON DUPLICATE KEY UPDATE ...` (chạm **bất kỳ** khóa duy nhất nào, dễ cập nhật nhầm nếu bảng có nhiều unique index và tăng auto_increment ngay cả khi update); còn chuẩn SQL/SQL Server/Oracle/PG 15+ có `MERGE` (mạnh cho đồng bộ cả insert/update/delete nhưng trong SQL Server cần lưu ý khả năng race condition nếu thiếu hint `HOLDLOCK`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định nguy cơ cập nhật nhầm nhiều dòng khi viết UPDATE có điều kiện như thế nào?"
+        knowledge: "Cần phòng ngừa rủi ro thảm họa từ lệnh `UPDATE` thiếu hoặc sai điều kiện `WHERE`: luôn lọc theo khóa chính hoặc khóa duy nhất cụ thể nếu chỉ sửa một bản ghi, kiểm tra kỹ độ ưu tiên `AND`/`OR` trong `WHERE`, chạy thử `SELECT` với cùng điều kiện `WHERE` trước để đối chiếu số lượng và nội dung dòng, và thực hiện trong transaction để có thể `ROLLBACK` nếu `row_count` vượt dự kiến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế UPDATE dựa trên dữ liệu bảng khác nhưng tránh phép nối nhân dòng ra sao?"
+        knowledge: "Cần hiểu hành vi khi nối bảng trong `UPDATE` (`UPDATE ... FROM` ở PostgreSQL/SQL Server hoặc `UPDATE ... JOIN` ở MySQL): nếu một dòng ở bảng đích khớp với **nhiều** dòng ở bảng nguồn, PostgreSQL/MySQL cập nhật nhiều lần với kết quả không xác định còn chuẩn `MERGE` báo lỗi. Phải đảm bảo nguồn đã gom về tối đa 1 dòng cho mỗi khóa đích (dùng subquery tổng hợp/deduplicate hoặc kiểm tra khóa duy nhất)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm chứng số dòng sẽ bị ảnh hưởng trước khi thực hiện UPDATE hoặc DELETE dữ liệu lớn như thế nào?"
+        knowledge: "Cần thực hiện quy trình kiểm chứng hai bước: trước hết chạy `SELECT COUNT(*)` và xem mẫu một vài bản ghi bằng chính mệnh đề `WHERE` sẽ dùng; sau đó thực thi `UPDATE`/`DELETE` trong một transaction tường minh (hoặc với lệnh hỗ trợ `RETURNING` kiểm tra), đối chiếu số dòng thực tế bị tác động với con số dự kiến trước khi quyết định `COMMIT` hay `ROLLBACK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn DELETE, TRUNCATE và DROP theo ý nghĩa nghiệp vụ và mức độ phục hồi dữ liệu ra sao?"
+        knowledge: "Cần phân biệt ba mức độ xóa: `DELETE` là DML xóa có chọn lọc theo `WHERE`, ghi đầy đủ log từng dòng nên rollback được trong transaction và kích hoạt trigger nhưng chậm với bảng lớn; `TRUNCATE` làm rỗng toàn bộ bảng gần như tức thì bằng giải phóng page/data allocation, ít log nhưng thường không dùng `WHERE`, khóa bảng mạnh và trong một số DBMS (như MySQL/Oracle) không rollback được; còn `DROP` xóa luôn cả dữ liệu lẫn định nghĩa cấu trúc bảng, index, quyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 12
+    groupName: "Quản trị DML nâng cao: Batching, Audit và An toàn dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn xử lý xóa dữ liệu có khóa ngoại và quy tắc cascade mà không gây mất dữ liệu ngoài ý muốn ra sao?"
+        knowledge: "Cần kiểm tra toàn bộ cây phụ thuộc khóa ngoại (`ON DELETE CASCADE` / `RESTRICT`) trước khi xóa bảng cha: truy vấn đếm trước số bản ghi ở tất cả bảng con liên quan sẽ bị kéo theo, cân nhắc xem dữ liệu lịch sử/hóa đơn có thực sự được phép xóa hay phải chuyển sang `RESTRICT`/soft delete, và nếu phải xóa lượng lớn thì xóa dần từ bảng cháu/con theo lô trước khi xóa bảng cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá khi nào nên xóa mềm thay vì xóa vật lý và cách thay đổi các truy vấn liên quan như thế nào?"
+        knowledge: "Cần cân nhắc nhu cầu kiểm toán (audit), khôi phục nhầm lẫn và giữ toàn vẹn lịch sử tham chiếu khi chọn `soft delete` (`deleted_at` / `is_deleted`), đồng thời xử lý các hệ quả kỹ thuật đi kèm: mọi câu truy vấn đọc và view phải lọc `deleted_at IS NULL`, ràng buộc `UNIQUE` thông thường phải đổi thành `unique partial index` (`WHERE deleted_at IS NULL`), tuân thủ quy định xóa dữ liệu cá nhân (GDPR) khi cần xóa thật, và lên lịch dọn dữ liệu quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức thao tác UPDATE theo batch để giảm khóa và tải hệ thống như thế nào?"
+        knowledge: "Cần biết kỹ thuật chunking cho backfill/cập nhật hàng triệu dòng: chia nhỏ theo dải khóa chính (hoặc `LIMIT` theo khóa tìm thấy qua keyset) thành từng lô vừa phải (ví dụ 1.000 - 10.000 dòng mỗi transaction), commit từng lô để giải phóng khóa ghi và cho phép WAL/replication/autovacuum theo kịp, kết hợp khoảng nghỉ ngắn hoặc theo dõi replica lag giữa các lô."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý dữ liệu sai kiểu hoặc sai ràng buộc khi chèn hàng loạt bằng SQL ra sao?"
+        knowledge: "Cần thiết kế mô hình bảng tạm (`staging table`) cho batch import: nạp dữ liệu thô vào bảng staging có kiểu rộng (`TEXT`) và ít ràng buộc để không làm hỏng cả batch vì 1 dòng bẩn; sau đó chạy các truy vấn kiểm tra/làm sạch, tách các dòng không đạt kiểu hoặc vi phạm ràng buộc sang bảng lỗi (error/quarantine table) kèm lý do, và chỉ chèn các dòng hợp lệ sang bảng đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra các giá trị do database tự sinh và trả về sau INSERT theo khả năng từng hệ quản trị như thế nào?"
+        knowledge: "Cần nắm sự khác biệt cơ chế lấy giá trị sinh ra (ID tự tăng, UUID mặc định, timestamp) trong cùng một câu lệnh ghi: PostgreSQL/Oracle dùng `RETURNING` (hỗ trợ cho cả `INSERT`, `UPDATE`, `DELETE` nhiều dòng); SQL Server dùng mệnh đề `OUTPUT INSERTED.*`; còn MySQL truyền thống chỉ trả về `LAST_INSERT_ID()` cho cột `AUTO_INCREMENT` ở mức session (chỉ trả ID đầu tiên khi chèn nhiều dòng, hoặc dùng `RETURNING` ở MariaDB)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng lệnh DML có thể chạy lại an toàn trong quy trình đồng bộ hoặc migration như thế nào?"
+        knowledge: "Cần đảm bảo tính `idempotent` cho script DML: mọi thao tác chèn dùng `ON CONFLICT`/`MERGE` hoặc điều kiện `WHERE NOT EXISTS`; mọi thao tác cập nhật dùng điều kiện lọc trạng thái chưa chuyển đổi (ví dụ `SET status = 'NEW' WHERE status = 'OLD'`) để lần chạy thứ hai không sửa lại các dòng đã xử lý; và các phép tính không được cộng dồn lặp lại (`balance = balance + 100` nếu chạy lại sẽ sai)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cơ chế ghi nhật ký những dòng bị thay đổi để phục vụ kiểm tra và truy vết như thế nào?"
+        knowledge: "Cần phân biệt các mức ghi audit trail: lưu cột `created_at/by`, `updated_at/by` trên chính bản ghi (chỉ biết lần cuối); tạo bảng lịch sử/audit riêng ghi lại `before`/`after` (bằng trigger DB, mệnh đề `RETURNING`/`OUTPUT` ở ứng dụng, hoặc đọc WAL qua CDC như Debezium) kèm định danh tác nhân (`actor_id`), `request_id` và mốc thời gian để truy vết đầy đủ chuỗi biến đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quyết định gom những thao tác DML nào vào cùng một transaction dựa trên quy tắc nhất quán nào?"
+        knowledge: "Cần xác định transaction theo **bất biến nghiệp vụ (business invariant)**: mọi thao tác DML mà nếu một cái thành công còn cái kia thất bại sẽ làm dữ liệu sai lệch (như tạo đơn + tạo chi tiết đơn + trừ tồn kho + ghi outbox) bắt buộc phải nằm trong cùng một transaction ACID; ngược lại các tác vụ thống kê/gửi thông báo phụ hoặc các lô độc lập không cần gộp chung để tránh giữ khóa dài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tránh làm thay đổi dữ liệu ngoài phạm vi tenant khi chạy DML trong hệ thống nhiều khách hàng ra sao?"
+        knowledge: "Cần áp dụng nguyên tắc phòng thủ nhiều lớp cho dữ liệu multi-tenant: luôn kèm điều kiện `tenant_id = :current_tenant` trong mọi `WHERE` của `UPDATE`/`DELETE` (kể cả khi đã lọc theo `id`), cân nhắc đưa `tenant_id` vào khóa chính ghép và khóa ngoại, sử dụng `Row-Level Security (RLS)` tại tầng DB nếu hỗ trợ, và có test tự động kiểm chứng cô lập chéo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức một script sửa dữ liệu sản xuất có bước kiểm tra trước và sau thay đổi như thế nào?"
+        knowledge: "Cần thực hiện quy trình chuẩn cho data fix script trên production: sao lưu trước (hoặc xuất tập dòng sắp sửa ra bảng backup tạm), chạy thử trên bản sao dữ liệu tương đương, mở transaction kèm bước kiểm đếm `SELECT COUNT(*)` trước -> thực thi DML -> kiểm tra `row_count` và đối chiếu tổng kiểm tra sau DML ngay trong transaction; chỉ `COMMIT` khi mọi kiểm tra khớp 100%, và luôn kèm script hoàn tác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 13
+    groupName: "Ngôn ngữ DDL: Thiết kế bảng, Kiểu dữ liệu và Ràng buộc"
+    questions:
+      - index: 0
+        question: "Bạn xác định sự khác nhau giữa DDL và DML đối với cấu trúc và dữ liệu của cơ sở dữ liệu ra sao?"
+        knowledge: "Cần phân biệt rạch ròi: `DDL` (`CREATE`, `ALTER`, `DROP`, `TRUNCATE`) tác động lên **lược đồ (schema/metadata)** và cấu trúc đối tượng của DB, thường yêu cầu khóa mức bảng cao (`ACCESS EXCLUSIVE`) và ở một số DBMS (như MySQL/Oracle) tự động commit transaction hiện tại; còn `DML` (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) chỉ đọc/sửa **dữ liệu bên trong** bảng và hỗ trợ rollback chuẩn trong transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn kiểu dữ liệu cho cột tiền tệ, số lượng, thời gian và trạng thái dựa trên tiêu chí nào?"
+        knowledge: "Cần chọn đúng kiểu vừa đảm bảo độ chính xác vừa tối ưu dung lượng: `DECIMAL`/`NUMERIC` (hoặc số nguyên đơn vị nhỏ nhất) cho tiền tệ; `INTEGER`/`BIGINT` (hoặc `NUMERIC` nếu số lẻ cân đo) cho số lượng kèm `CHECK >= 0`; `TIMESTAMPTZ`/`DATETIME` UTC cho thời điểm sự kiện; và mã trạng thái chuẩn hóa ngắn gọn (`VARCHAR`/`SMALLINT`/bảng tham chiếu) thay vì chuỗi dài tự do."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế CREATE TABLE có khóa chính, khóa ngoại và ràng buộc kiểm tra nghiệp vụ như thế nào?"
+        knowledge: "Cần khai báo đầy đủ và đặt tên tường minh cho các constraint trong `CREATE TABLE`: `CONSTRAINT pk_... PRIMARY KEY`, `CONSTRAINT fk_... FOREIGN KEY ... REFERENCES ...`, `CONSTRAINT uq_... UNIQUE`, `CONSTRAINT chk_... CHECK (...)` cùng `NOT NULL` và `DEFAULT`, giúp DBMS tự động bảo vệ tính toàn vẹn ở mức thấp nhất và dễ xử lý lỗi trong ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định nên sử dụng NOT NULL hay chấp nhận NULL dựa trên ý nghĩa dữ liệu ra sao?"
+        knowledge: "Cần đặt `NOT NULL` làm mặc định cho mọi cột bắt buộc phải có giá trị ngay lúc tạo bản ghi để tránh bẫy logic ba giá trị và đơn giản hóa truy vấn; chỉ cho phép `NULL` khi sự vắng mặt mang ý nghĩa nghiệp vụ rõ ràng ('chưa xảy ra' như `shipped_at`, `deleted_at`, hoặc 'không áp dụng' như `parent_category_id` của nút gốc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn DEFAULT cho một cột mới khi cần tránh che giấu dữ liệu bị thiếu như thế nào?"
+        knowledge: "Cần phân biệt giá trị khởi tạo hợp lệ về nghiệp vụ (như `status DEFAULT 'DRAFT'`, `created_at DEFAULT CURRENT_TIMESTAMP`, `retry_count DEFAULT 0`) với giá trị giả đánh lừa (như đặt `phone DEFAULT ''` hoặc `birth_date DEFAULT '1970-01-01'` cho trường tùy chọn bị thiếu, làm sai lệch báo cáo thống kê và khó phân biệt dữ liệu chưa nhập với dữ liệu thật)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt UNIQUE với PRIMARY KEY khi thực thi tính duy nhất của dữ liệu như thế nào?"
+        knowledge: "Cần nắm ba điểm khác biệt: mỗi bảng chỉ có **duy nhất một** `PRIMARY KEY` (không cho phép `NULL`, thường làm khóa định danh chính và clustered key ở một số DBMS như SQL Server/InnoDB), trong khi một bảng có thể có **nhiều** ràng buộc `UNIQUE` cho các khóa thay thế (alternate keys) và đa số DBMS cho phép nhiều dòng `NULL` trong cột `UNIQUE` (trừ SQL Server mặc định chỉ cho một `NULL` nếu không dùng filtered index)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế khóa ghép và kiểm tra ảnh hưởng của nó tới các bảng tham chiếu ra sao?"
+        knowledge: "Cần cân nhắc ưu nhược điểm của `composite primary key` (ví dụ `(student_id, course_id)` trong bảng liên kết N-N): giúp tự nhiên chống trùng lặp và tạo sẵn index phục vụ tra cứu từ cột đầu mà không cần cột ID thừa; nhưng nếu bảng đó lại đóng vai trò bảng cha cho nhiều bảng cháu khác tham chiếu tới, mọi bảng cháu đều phải mang theo toàn bộ các cột của khóa ghép làm phình khóa ngoại và index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn chọn quy tắc ON DELETE và ON UPDATE cho khóa ngoại theo vòng đời thực thể như thế nào?"
+        knowledge: "Cần bám sát quan hệ phụ thuộc vòng đời: chọn `RESTRICT`/`NO ACTION` cho thực thể có giá trị lịch sử/kiểm toán (như không cho xóa khách hàng đã có hóa đơn); chọn `CASCADE` cho các phần tử phụ thuộc hoàn toàn vào cha không thể tồn tại riêng (như các dòng cấu hình của một nháp); chọn `SET NULL` khi muốn xóa thực thể tham chiếu nhưng giữ lại bản ghi con; và tránh sửa khóa chính để ít phải phụ thuộc `ON UPDATE CASCADE`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn dùng CHECK constraint để ngăn giá trị không hợp lệ nhưng không khóa chặt quy tắc nghiệp vụ thay đổi như thế nào?"
+        knowledge: "Cần phân biệt bất biến vật lý/toán học ổn định lâu dài (nên đặt `CHECK` tại DB như `quantity >= 0`, `end_time > start_time`, `discount_pct BETWEEN 0 AND 100`) với quy tắc nghiệp vụ thay đổi thường xuyên theo chiến dịch/cấu hình (như danh sách mã giảm giá, hạn mức theo hạng khách hàng — nên đặt ở bảng cấu hình hoặc tầng dịch vụ để không phải chạy `ALTER TABLE` liên tục)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 14
+    groupName: "Tiến hóa Schema (ALTER TABLE), View và Materialized View"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá có nên lưu trạng thái trong bảng tham chiếu, enum hoặc cột văn bản như thế nào?"
+        knowledge: "Cần cân nhắc sự đánh đổi giữa tính chặt chẽ và độ linh hoạt khi nâng cấp: `ENUM` gọn dung lượng nhưng một số DBMS (như PostgreSQL/MySQL) khóa hoặc gặp giới hạn khi xóa/sửa giá trị; bảng tham chiếu (`lookup table` + `FOREIGN KEY`) dễ mở rộng thêm mô tả và metadata động nhưng tốn thêm JOIN; còn cột `VARCHAR` + `CHECK` constraint dễ đọc, di động giữa các DBMS và dễ nới lỏng bằng migration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thay đổi bảng có dữ liệu bằng ALTER TABLE và dự đoán tác động tới ứng dụng ra sao?"
+        knowledge: "Cần đánh giá hai loại tác động của `ALTER TABLE` trên bảng lớn đang chạy production: tác động **vận hành** (lệnh có phải rewrite toàn bộ bảng không, giữ khóa metadata/bảng lâu làm tắc hàng đợi `SELECT`/DML không, tùy thuộc từng phiên bản DBMS) và tác động **tương thích ứng dụng** (code đang chạy theo schema cũ hoặc các `SELECT *`/ORM mapping có bị lỗi khi xóa/đổi tên/đổi kiểu cột hay không)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá rủi ro thêm NOT NULL hoặc UNIQUE lên bảng đã có dữ liệu như thế nào?"
+        knowledge: "Cần nhận diện nguyên nhân lỗi và treo khóa: thêm trực tiếp `NOT NULL` hoặc `UNIQUE` lên bảng lớn buộc DB quét toàn bộ dữ liệu hiện có dưới mức khóa cao (dễ làm treo ứng dụng) và sẽ thất bại ngay nếu tồn tại bất kỳ dòng nào đang `NULL` hoặc trùng lặp. Cách an toàn là: backfill giá trị/dọn trùng trước, tạo `UNIQUE INDEX CONCURRENTLY` hoặc thêm `CHECK (col IS NOT NULL) NOT VALID` rồi `VALIDATE CONSTRAINT` riêng (trong PostgreSQL) với `lock_timeout`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định khi nào thay đổi schema cần chia thành nhiều bước để giữ tính tương thích ngược ra sao?"
+        knowledge: "Cần áp dụng nguyên tắc `expand-and-contract` bất cứ khi nào có thay đổi phá vỡ tương thích ngược (breaking changes như đổi tên cột, tách/gộp cột, đổi kiểu dữ liệu, xóa cột/bảng) trong môi trường triển khai không dừng dịch vụ (rolling deploy): tách thành các release nhỏ nối tiếp sao cho phiên bản ứng dụng cũ và mới đều chạy song song được trên cùng schema chuyển tiếp trước khi dọn bỏ cấu trúc cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế view cho nhiều nhóm người dùng có nhu cầu truy vấn khác nhau như thế nào?"
+        knowledge: "Cần dùng `VIEW` như lớp giao diện trừu tượng (external schema) riêng cho từng đối tượng: ẩn các cột nhạy cảm (PII, giá vốn) với nhóm phân tích/CSKH, chuẩn hóa sẵn các phép JOIN/tính toán hay dùng thành tên cột dễ hiểu, và kết hợp phân quyền `GRANT SELECT` trực tiếp trên view mà không mở quyền đọc trên các bảng gốc bên dưới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt view thông thường và materialized view dựa trên dữ liệu, thời điểm cập nhật và hiệu năng ra sao?"
+        knowledge: "Cần đối chiếu hai cơ chế: `standard view` chỉ lưu định nghĩa SQL (không tốn đĩa lưu dữ liệu), luôn trả về dữ liệu mới nhất theo thời gian thực nhưng chạy lại toàn bộ câu truy vấn gốc mỗi lần đọc; còn `materialized view` lưu vật lý kết quả tính sẵn trên đĩa và có thể đánh index riêng giúp đọc cực nhanh, nhưng dữ liệu bị trễ theo chu kỳ `REFRESH` (lưu ý `REFRESH ... CONCURRENTLY` để không khóa đọc khi làm mới)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá vai trò của index đối với ràng buộc duy nhất và hiệu năng truy vấn như thế nào?"
+        knowledge: "Cần hiểu mối liên hệ chặt chẽ giữa `UNIQUE`/`PRIMARY KEY` và `INDEX`: mọi DBMS đều tự động tạo một chỉ mục duy nhất (backing unique index) để kiểm tra nhanh O(log N) xem giá trị mới có bị trùng hay chưa khi ghi, đồng thời phục vụ tra cứu đọc trên cột đó. Nhờ vậy không cần tạo thêm một index thường trùng lặp trên đúng cùng thứ tự cột của khóa chính hay ràng buộc duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 15
+    groupName: "Giao dịch (Transaction), ACID, Mức cô lập và Kiểm soát đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn xác định những đặc điểm của transaction đáp ứng yêu cầu ACID bằng ví dụ thực tế nào?"
+        knowledge: "Cần gắn bốn tính chất ACID vào một nghiệp vụ cụ thể (như đặt đơn trừ tồn kho và tạo hóa đơn): `Atomicity` (cả chuỗi hoặc thành công hết hoặc hủy hết); `Consistency` (mọi ràng buộc số dư/tồn kho không âm và cân bằng kế toán luôn được bảo toàn trước và sau giao dịch); `Isolation` (hai người cùng mua món cuối không nhìn thấy trạng thái chưa commit của nhau); `Durability` (đã báo thành công thì không mất khi mất điện)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt COMMIT và ROLLBACK khi một chuỗi thao tác có thể thất bại giữa chừng ra sao?"
+        knowledge: "Cần nắm ranh giới kết thúc transaction: mọi thay đổi trước khi `COMMIT` chỉ tạm thời trong ngữ cảnh transaction hiện tại (và trong đa số hệ thống chưa hiển thị cho phiên khác); khi toàn bộ bước hợp lệ mới gọi `COMMIT` để chốt bền vững; nếu có bất kỳ lỗi SQL, ngoại lệ ứng dụng hay vi phạm kiểm tra nghiệp vụ nào giữa đường, phải gọi `ROLLBACK` để hoàn tác toàn bộ về trạng thái sạch ban đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức transaction chuyển tiền giữa hai tài khoản để không mất tính nhất quán như thế nào?"
+        knowledge: "Cần thiết kế trọn vẹn cho bài toán chuyển tiền kinh điển: kiểm tra số tiền dương, khóa hai bản ghi tài khoản theo **thứ tự ID cố định** (`ORDER BY id`) bằng `FOR UPDATE` (hoặc dùng mức cô lập `Serializable` + retry) để tránh deadlock và race condition, kiểm tra đủ số dư ngay trong lệnh trừ (`UPDATE ... WHERE id = :from AND balance >= :amt`), cộng tiền tài khoản đích, ghi bút toán sổ cái (ledger) trong cùng một transaction trước khi `COMMIT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích hiện tượng dirty read, non-repeatable read và phantom read qua tình huống truy vấn nào?"
+        knowledge: "Cần xây dựng tình huống minh họa rõ ràng cho từng bất thường khi T1 và T2 chạy đồng thời: `Dirty read` (T1 đọc số dư mới của T2 khi T2 chưa commit và sau đó T2 rollback); `Non-repeatable read` (T1 đọc cùng một dòng tài khoản hai lần trong một transaction nhưng thấy số dư thay đổi vì T2 đã sửa và commit ở giữa); `Phantom read` (T1 đếm số đơn hàng trong ngày hai lần nhưng lần sau ra số dòng khác vì T2 mới chèn/xóa đơn và commit ở giữa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn isolation level dựa trên yêu cầu đúng đắn và chi phí đồng thời như thế nào?"
+        knowledge: "Cần nắm sự đánh đổi theo bốn mức cô lập (`Read Uncommitted`, `Read Committed`, `Repeatable Read`, `Serializable`) và lưu ý khác biệt triển khai của từng DBMS (như PostgreSQL dùng MVCC chặn phantom ở `Repeatable Read` và SSI ở `Serializable`, MySQL InnoDB dùng MVCC + gap locks): mức mặc định `Read Committed`/`Repeatable Read` đáp ứng tốt phần lớn workload; chỉ nâng lên `Serializable` (kèm retry) cho nghiệp vụ cần bất biến đa dòng chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt optimistic concurrency control với khóa bi quan trong cập nhật cùng một dòng ra sao?"
+        knowledge: "Cần so sánh theo xác suất xung đột và thời gian giữ kết nối: `pessimistic locking` (`SELECT ... FOR UPDATE`) giữ khóa DB ngay từ lúc đọc nên phù hợp cho xung đột cao và giao dịch ngắn hoàn toàn trong DB (tránh mất công tính toán lại); còn `optimistic locking` (không giữ khóa khi đọc, kiểm tra xung đột lúc ghi) lý tưởng cho màn hình chỉnh sửa có người dùng nhập liệu lâu hoặc xung đột hiếm, với điều kiện xử lý lỗi xung đột hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng điều kiện phiên bản khi UPDATE để phát hiện cập nhật xung đột như thế nào?"
+        knowledge: "Cần nắm mẫu `Compare-And-Swap (CAS)` bằng SQL: thêm cột `version` (số nguyên tăng dần), khi cập nhật viết `UPDATE items SET qty = :new_qty, version = version + 1 WHERE id = :id AND version = :expected_version`. Nếu số dòng bị ảnh hưởng (`affected rows`) bằng `0`, chứng tỏ bản ghi đã bị phiên khác sửa trước đó (hoặc không tồn tại), ứng dụng phải rollback/báo xung đột hoặc đọc lại để thử lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế truy vấn khóa dòng khi nhiều worker cùng nhận một nhiệm vụ ra sao?"
+        knowledge: "Cần nắm mẫu hàng đợi trong SQL với `SELECT ... FOR UPDATE SKIP LOCKED` (hỗ trợ bởi PostgreSQL, MySQL 8+, Oracle; hoặc `READPAST` + `UPDLOCK` trong SQL Server): mỗi worker chọn một lô việc chưa xử lý kèm `LIMIT`, khóa riêng các dòng nhận được và **bỏ qua** các dòng đang bị worker khác khóa thay vì đứng chờ xếp hàng tuần tự, giúp mở rộng song song nhiều worker mà không xử lý trùng việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 16
+    groupName: "Deadlock, Savepoint, Retry và Idempotency trong Giao dịch"
+    questions:
+      - index: 0
+        question: "Bạn phân tích dấu hiệu và nguyên nhân deadlock giữa hai transaction bằng cách nào?"
+        knowledge: "Cần hiểu `deadlock` xảy ra khi có chu trình chờ khóa (T1 giữ A đợi B, T2 giữ B đợi A) và được DB phát hiện rồi hủy một bên (mã lỗi như `40P01` ở PostgreSQL hoặc `1213` ở MySQL). Khi điều tra, phải đọc log deadlock hoặc system view (`pg_locks`/`SHOW ENGINE INNODB STATUS`) để xác định chính xác hai câu lệnh, loại khóa (kể cả khóa trên index/foreign key) và thứ tự truy cập dẫn tới vòng chờ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn thứ tự truy cập bảng hoặc dòng để giảm nguy cơ deadlock trong giao dịch như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc phá vỡ điều kiện chờ vòng (circular wait): quy ước một thứ tự khóa toàn cục thống nhất trong toàn bộ ứng dụng — luôn cập nhật/khóa các bảng theo một thứ tự cố định (ví dụ cha trước con, hoặc luôn sắp xếp danh sách ID dòng cần khóa theo thứ tự tăng dần `ORDER BY id` trước khi chạy `FOR UPDATE`/`UPDATE`), kết hợp rút ngắn transaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm soát độ dài transaction nhằm hạn chế thời gian giữ khóa và tài nguyên ra sao?"
+        knowledge: "Cần tách mọi thao tác chậm không thuộc DB (gọi HTTP/payment gateway, gửi email, đọc file, xử lý logic nặng) ra khỏi phạm vi `BEGIN ... COMMIT`, chuẩn bị đầy đủ dữ liệu đầu vào trước khi mở transaction, chia nhỏ batch lớn, và cấu hình `statement_timeout` cùng `idle_in_transaction_session_timeout` để tự động ngắt các phiên treo quên đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng savepoint khi cần phục hồi một phần thao tác trong transaction như thế nào?"
+        knowledge: "Cần nắm cơ chế đánh dấu điểm lưu cục bộ (`SAVEPOINT sp_name` ... `ROLLBACK TO SAVEPOINT sp_name` ... `RELEASE SAVEPOINT sp_name`): cho phép hoàn tác một bước con bị lỗi (ví dụ thử chèn một dòng có thể trùng hoặc tính bước phụ tùy chọn) mà không làm hủy toàn bộ transaction lớn bao ngoài; đặc biệt cần thiết trong PostgreSQL nơi bất kỳ lỗi SQL nào cũng làm cả transaction rơi vào trạng thái aborted nếu không có savepoint."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt rollback của DML và tác động của DDL đối với transaction giữa các hệ quản trị ra sao?"
+        knowledge: "Cần nắm sự khác biệt lớn giữa các DBMS về `transactional DDL`: PostgreSQL và SQL Server hỗ trợ chạy `CREATE`/`ALTER`/`DROP TABLE` bên trong transaction và rollback nguyên vẹn nếu lỗi; trong khi MySQL và Oracle thực hiện **implicit commit** ngay trước/sau mỗi lệnh DDL, khiến toàn bộ DML mở trước đó bị chốt vĩnh viễn và bản thân lệnh DDL không rollback được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế retry sau deadlock hoặc serialization failure mà vẫn tránh tác dụng phụ lặp lại như thế nào?"
+        knowledge: "Cần nhận diện đúng mã lỗi tạm thời được phép retry (deadlock, serialization failure `40001`), luôn thực hiện `ROLLBACK` sạch sẽ trước khi mở transaction mới thử lại từ đầu toàn bộ nghiệp vụ, đặt giới hạn số lần retry kèm exponential backoff + jitter, và không đặt các lệnh gọi API ngoài hay phát hành thông báo không thể hoàn tác bên trong vòng lặp retry (dùng transactional outbox nếu cần phát sự kiện)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý một yêu cầu đã commit nhưng ứng dụng mất kết nối trước khi nhận kết quả như thế nào?"
+        knowledge: "Cần hiểu trạng thái bất định khi mất kết nối đúng lúc nhận ACK của `COMMIT`: ứng dụng không biết giao dịch đã thành công hay chưa nếu không kiểm tra lại. Giải pháp bắt buộc là gắn một mã định danh giao dịch duy nhất (`idempotency_key` / `client_tx_id`) lưu trong cùng transaction commit đó, để khi ứng dụng kết nối lại hoặc retry có thể truy vấn trạng thái hoặc gửi lại cùng lệnh mà không tạo giao dịch kép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn chiến lược idempotency để tránh ghi trùng giao dịch khi client thử lại ra sao?"
+        knowledge: "Cần phối hợp `idempotency_key` với tính nguyên tử của SQL: tạo cột/bảng khóa duy nhất (`UNIQUE`) cho mã yêu cầu của client, ghi nhận hoặc kiểm tra mã đó trong cùng transaction với thao tác nghiệp vụ chính (dùng `INSERT ... ON CONFLICT DO NOTHING` hoặc cập nhật có điều kiện trạng thái), và lưu lại kết quả phản hồi để trả về nhất quán cho mọi lần gửi lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra các bất biến nghiệp vụ sau một loạt giao dịch thực thi đồng thời bằng cách nào?"
+        knowledge: "Cần thiết kế kiểm thử đồng thời (concurrency stress test) chạy nhiều luồng cùng lúc cho các kịch bản tranh chấp (như 50 luồng cùng rút tiền hoặc đặt món hàng cuối cùng), sau đó chạy truy vấn kiểm toán đối chiếu bất biến (tổng tiền không đổi, số lượng tồn kho không âm, tổng số đơn thành công khớp số lượng đã trừ) để phát hiện race condition bị che khuất khi chạy đơn luồng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn đánh giá tác động của transaction dài tới vacuum, replication hoặc log lưu bền như thế nào?"
+        knowledge: "Cần hiểu tác hại nền của `long-running transaction` ngay cả khi chỉ đọc hoặc `idle in transaction`: trong các hệ MVCC (như PostgreSQL/MySQL InnoDB), transaction giữ snapshot cũ ngăn `VACUUM`/purge dọn các phiên bản dòng đã xóa/sửa phát sinh sau đó (gây table/undo bloat nặng), giữ chặt không gian transaction log (WAL/undo log) không tái chế được, và dễ gây xung đột hoặc trễ `replay` trên read replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 17
+    groupName: "Chỉ mục (Index) và Đọc kế hoạch thực thi (Execution Plan)"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng EXPLAIN để đọc đường thực thi của một câu SQL và tìm phần tốn tài nguyên như thế nào?"
+        knowledge: "Cần biết đọc cây kế hoạch thực thi từ bước sâu nhất (node lá) đi ngược lên gốc và từ trên xuống dưới theo quy ước của DBMS: xác định bước nào có `cost` tăng vọt, bước nào ước lượng trả về quá nhiều `rows`, phép truy cập bảng đang là quét toàn bộ hay dùng index, và phép nối/sắp xếp nào chiếm tỷ trọng lớn nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt thông tin ước lượng của optimizer với số liệu thực tế từ EXPLAIN ANALYZE ra sao?"
+        knowledge: "Cần hiểu `EXPLAIN` chỉ chạy optimizer để **dự đoán** (`estimated cost`, `estimated rows`) dựa trên thống kê mà không thực thi câu lệnh; trong khi `EXPLAIN ANALYZE` thực sự chạy câu lệnh (nên phải bọc trong `BEGIN ... ROLLBACK` nếu là DML) để trả về `actual time`, `actual rows` và `loops` (nhân hai số này ra tổng dòng thực tế) cùng số trang I/O (`BUFFERS`). Chênh lệch lớn giữa ước lượng và thực tế là manh mối quan trọng nhất của kế hoạch tối ưu kém."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đọc các dấu hiệu sequential scan, index scan, sort và join trong execution plan như thế nào?"
+        knowledge: "Cần nắm ý nghĩa từng toán tử cốt lõi: `Sequential Scan` / `Full Table Scan` đọc tuần tự cả bảng (tốt cho bảng nhỏ hoặc lấy phần lớn bảng, xấu nếu chỉ cần vài dòng trên bảng lớn); `Index Scan` / `Index Only Scan` / `Bitmap Scan` đi qua chỉ mục; node `Sort` (chú ý dấu hiệu tràn đĩa `external merge Disk`) và các toán tử `Join` (`Nested Loop`, `Hash Join`, `Merge Join`) kèm `Filter` (số dòng bị loại bỏ sau khi đã đọc từ đĩa)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định điều kiện WHERE nào có khả năng sử dụng index theo cách biểu thức được viết ra sao?"
+        knowledge: "Cần nắm khái niệm `SARGable` (Search ARGument-able): điều kiện lọc chỉ dùng được B-tree index hiệu quả khi cột đứng độc lập một vế với toán tử so sánh chuẩn (`=`, `>`, `<`, `BETWEEN`, `IN`, tiền tố `LIKE 'abc%'`). Các cách viết không SARGable như bọc hàm lên cột, thực hiện phép toán lên cột (`col + 1 = 10`), dùng `LIKE '%abc'` hay `OR` giữa các cột khác nhau thường làm mất khả năng seek trực tiếp trên index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chọn thứ tự cột trong composite index dựa trên bộ lọc, điều kiện JOIN và ORDER BY như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc thiết kế chỉ mục ghép theo quy tắc `Equality -> Sort -> Range` (ESR) và tiền tố trái: đặt các cột so sánh bằng (`=` hoặc điều kiện JOIN) lên đầu, tiếp theo là cột dùng cho `ORDER BY` (nếu có) hoặc cột điều kiện khoảng (`>`, `<`, `BETWEEN`), bởi vì một cột lọc khoảng sẽ chặn khả năng dùng cây tìm kiếm chính xác của các cột đứng sau nó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá độ chọn lọc và tính phân bố dữ liệu trước khi thêm index như thế nào?"
+        knowledge: "Cần hiểu khái niệm `selectivity` (tỷ lệ số dòng khớp trên tổng số dòng) và độ phân giải (`cardinality`): một index chỉ thực sự hiệu quả khi điều kiện lọc thu hẹp về tỷ lệ nhỏ (thường vài phần trăm bảng); với cột ít giá trị như `boolean` phân bố 50/50, B-tree index thường bị optimizer bỏ qua (trừ trường hợp dữ liệu lệch hẳn 99/1 thì nên dùng `partial index` cho phần 1% thiểu số)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn cân nhắc lợi ích tốc độ đọc với chi phí ghi, bộ nhớ và lưu trữ của index ra sao?"
+        knowledge: "Cần đánh giá chi phí biên của việc thêm index mới: mỗi `INSERT`/`DELETE` phải cập nhật toàn bộ các index trên bảng, mỗi `UPDATE` sửa cột có index làm phát sinh thêm I/O ghi và tăng kích thước log (WAL), tốn thêm dung lượng đĩa và tranh chấp buffer pool RAM với dữ liệu nóng. Vì vậy không tạo index theo cảm tính mà chỉ giữ các index phục vụ truy vấn thực sự có ích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phát hiện index ít được dùng hoặc trùng chức năng với index khác bằng cách nào?"
+        knowledge: "Cần kiểm tra hai khía cạnh: truy vấn bảng thống kê sử dụng chỉ mục của DBMS (như `pg_stat_user_indexes.idx_scan = 0` hoặc `sys.dm_db_index_usage_stats` / `performance_schema`) trong một chu kỳ đủ dài gồm cả tác vụ cuối tháng/năm để tránh xóa nhầm index báo cáo hiếm chạy; đồng thời rà soát các index thừa tiền tố (như đã có index `(a, b)` thì index đơn `(a)` thường bị trùng chức năng, trừ khi cần làm unique/FK nhỏ hơn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn index phủ hoặc INCLUDE để giảm việc đọc bảng gốc trong trường hợp nào?"
+        knowledge: "Cần hiểu cơ chế `Covering Index` (`Index-Only Scan`): khi toàn bộ các cột cần dùng ở cả `WHERE`, `ORDER BY` lẫn `SELECT` đều nằm sẵn trong lá của index (bằng cách thêm vào khóa hoặc dùng mệnh đề `INCLUDE (col)` để giữ cây tìm kiếm gọn nhẹ), DBMS trả kết quả trực tiếp từ index mà bỏ qua bước đọc ngẫu nhiên vào bảng gốc (heap lookup) — rất hiệu quả cho truy vấn đọc tần suất cực cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra việc gọi hàm trên cột hoặc ép kiểu ngầm làm mất khả năng dùng index ra sao?"
+        knowledge: "Cần nhận diện mẫu lỗi phổ biến khi viết `WHERE LOWER(email) = 'a@b.com'`, `WHERE DATE(created_at) = '2026-01-01'` hoặc truyền chuỗi `'123'` so sánh với cột số (hoặc ngược lại) gây ép kiểu ngầm trên cột: kiểm tra `EXPLAIN` xem điều kiện lọc có còn nằm ở bước `Index Cond` hay bị đẩy sang `Seq Scan` / `Filter`. Cách sửa là viết lại điều kiện theo khoảng trên cột gốc, sửa đúng kiểu tham số hoặc tạo `expression/functional index`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế truy vấn theo khoảng ngày giờ có thể tận dụng index mà vẫn trả đúng thời điểm như thế nào?"
+        knowledge: "Cần kết hợp tính chính xác ranh giới thời gian với tính `SARGable` cho index: tuyệt đối không bọc hàm `DATE(created_at)` hay `EXTRACT(MONTH FROM created_at)` lên cột bảng; thay vào đó tính sẵn mốc đầu và mốc cuối (quy đổi đúng múi giờ sang UTC nếu cột lưu UTC) ở phía tham số rồi lọc bằng nửa khoảng mở `created_at >= :start_ts AND created_at < :end_ts` để giữ nguyên index range scan và bao trọn mili-giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 18
+    groupName: "Tối ưu truy vấn SQL, Thống kê dữ liệu và Chẩn đoán hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn phân tích khả năng optimizer chọn nested loop, hash join hoặc merge join theo quy mô dữ liệu ra sao?"
+        knowledge: "Cần hiểu điều kiện tối ưu của ba thuật toán `JOIN`: `Nested Loop` hiệu quả nhất khi bảng ngoài nhỏ và bảng trong có index trên khóa nối (tốt cho OLTP trả vài dòng); `Hash Join` nhanh cho tập dữ liệu vừa đến lớn không sắp xếp sẵn và đủ vừa bộ nhớ `work_mem` (chỉ hỗ trợ nối bằng `=`); còn `Merge Join` tối ưu cho hai tập lớn đã được sắp xếp sẵn qua index mà ít tốn RAM bảng băm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn nhận diện nguyên nhân ước lượng số dòng sai từ thống kê cũ hoặc dữ liệu phân bố lệch như thế nào?"
+        knowledge: "Cần so sánh `estimated rows` với `actual rows` trong `EXPLAIN ANALYZE`: sai lệch hàng chục/hàng trăm lần thường do bảng vừa nạp/xóa lượng lớn chưa chạy `ANALYZE`/`UPDATE STATISTICS`, do dữ liệu phân bố cực lệch (skew) vượt độ chi tiết histogram mặc định, hoặc do lọc đồng thời nhiều cột có tương quan phụ thuộc (như `brand` và `model`) mà optimizer giả định độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào cần cập nhật thống kê để cải thiện kế hoạch thực thi ra sao?"
+        knowledge: "Cần nhận biết các mốc bắt buộc làm mới thống kê dữ liệu (`ANALYZE` / `UPDATE STATISTICS`): ngay sau khi nạp lô dữ liệu lớn (bulk load/import), sau khi xóa/dọn lượng lớn dữ liệu, sau khi tạo mới index biểu thức, hoặc khi thấy `EXPLAIN ANALYZE` dự đoán sai nghiêm trọng số dòng trên bảng đang tăng trưởng nhanh vượt ngưỡng tự động cập nhật của DBMS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá tác động của ORDER BY và DISTINCT đến chi phí sort hoặc bộ nhớ như thế nào?"
+        knowledge: "Cần hiểu `ORDER BY` (khi không khớp thứ tự của index) và `DISTINCT`/`GROUP BY` là các toán tử chặn (blocking operators) đòi hỏi thu thập toàn bộ tập dòng trung gian để sắp xếp hoặc dựng bảng băm: nếu vượt hạn mức RAM cho phép (`work_mem` / `sort_buffer_size`), DBMS phải ghi tràn ra đĩa tạm (`temp disk sort`) làm độ trễ tăng vọt. Cần tránh `DISTINCT` thừa, lọc thu hẹp dữ liệu trước khi sắp xếp hoặc tạo index đúng chiều `ORDER BY`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý truy vấn có quá nhiều JOIN hoặc subquery bằng cách chia nhỏ và đo lường ra sao?"
+        knowledge: "Cần nắm phương pháp tách lớp khi truy vấn có 7-10+ bảng khiến không gian tìm kế hoạch của optimizer bị quá tải hoặc khó chẩn đoán: tách thành các CTE/bảng tạm logic theo từng cụm nghiệp vụ, chạy `EXPLAIN ANALYZE` đo số dòng và thời gian từng đoạn để tìm bước phình dòng hoặc chọn sai thứ tự nối, loại bỏ bảng nối thừa và cân nhắc vật chất hóa (materialize) bước trung gian nhỏ nếu cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đo tác động thực tế của tối ưu SQL bằng latency, số dòng đọc và tài nguyên trên dữ liệu đại diện như thế nào?"
+        knowledge: "Cần tránh đánh giá mù dựa vào cảm giác chạy 1 lần trên dev: phải đo trên tập dữ liệu có quy mô, độ lệch và mức phân mảnh giống production; đo lặp lại ở cả trạng thái cache lạnh và cache ấm; và đối chiếu các chỉ số khách quan trong execution plan trước/sau (số page/buffer reads, số dòng đọc/loại bỏ, temp disk spill, CPU time và p95/p99 latency dưới tải đồng thời)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt vấn đề do truy vấn SQL với vấn đề do thiếu connection pool hoặc nghẽn hạ tầng ra sao?"
+        knowledge: "Cần tách biệt thời gian ở ứng dụng với thời gian thực thi bên trong DB: đối chiếu metric của connection pool (`acquire wait time` so với `usage time`), thời gian thực thi SQL ghi nhận trong slow query log / `pg_stat_statements` và các chỉ số hạ tầng máy chủ DB (`CPU`, `disk I/O wait`, `network latency`, `page cache hit`). Nếu SQL chạy chỉ vài mili-giây nhưng ứng dụng chờ hàng giây thì nút thắt nằm ở pool, mạng hoặc lock."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra tình trạng khóa và phiên chờ trước khi kết luận một truy vấn chậm do thiếu index như thế nào?"
+        knowledge: "Cần nhận diện trường hợp truy vấn rất đơn giản (như `UPDATE ... WHERE id = 1`) nhưng chạy mất hàng chục giây: kiểm tra các bảng trạng thái phiên đang chạy (`pg_stat_activity`/`wait_event_type = 'Lock'`, `SHOW PROCESSLIST`, `sys.dm_exec_requests`) để xem câu lệnh có đang đứng chờ khóa từ một transaction khác chưa commit hay đang chờ I/O chứ không phải do thuật toán tìm kiếm thiếu index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn phân vùng bảng khi nào và đo hiệu quả giảm lượng dữ liệu quét ra sao?"
+        knowledge: "Cần xác định điều kiện phát huy tác dụng của `table partitioning` (bảng lớn hàng chục/trăm GB, truy vấn luôn mang điều kiện trên partition key như `created_at` hoặc `tenant_id`, và có nhu cầu xóa dữ liệu cũ nhanh): kiểm chứng hiệu quả bằng `EXPLAIN ANALYZE` để chắc chắn cơ chế `partition pruning` loại bỏ được các phân vùng không liên quan (chỉ quét đúng 1-2 phân vùng mục tiêu) và đo lượng buffer đọc giảm xuống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phát hiện parameter-sensitive plans và đánh giá tác động của các giá trị lọc khác nhau ra sao?"
+        knowledge: "Cần hiểu hiện tượng `parameter sniffing / generic plan issue`: cùng một prepared statement nhưng với tham số `A` hiếm gặp (khớp 5 dòng) thì `Index Scan + Nested Loop` tối ưu, còn với tham số `B` phổ biến (khớp 500.000 dòng) thì `Hash Join` lại nhanh hơn; nếu DB dùng chung một kế hoạch cũ (`generic plan`) cho cả hai sẽ làm một nhóm tham số chạy cực chậm. Cần thử `EXPLAIN ANALYZE` với nhiều giá trị đại diện và kiểm soát cơ chế plan cache/tách truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế kiểm tra hồi quy hiệu năng khi lược đồ hoặc phân bố dữ liệu thay đổi như thế nào?"
+        knowledge: "Cần xây dựng quy trình phòng ngừa suy giảm hiệu năng tự động: lưu baseline bộ truy vấn trọng yếu cùng `EXPLAIN` plan trên dữ liệu mô phỏng quy mô lớn, tích hợp kiểm tra tự động sau mỗi lần thay đổi schema/index hoặc nâng cấp DBMS (kiểm tra cảnh báo xuất hiện `Seq Scan` mới trên bảng lớn, tăng buffer reads hoặc vượt ngưỡng latency trong load test staging)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 19
+    groupName: "Bảo mật SQL, Phân quyền và Cô lập Multi-Tenant"
+    questions:
+      - index: 0
+        question: "Bạn bảo vệ ứng dụng khỏi SQL injection bằng cách sử dụng truy vấn tham số hóa như thế nào?"
+        knowledge: "Cần hiểu nguyên lý cốt lõi chống SQL injection: dùng `PreparedStatement` / `parameterized query` để tách riêng khung câu lệnh SQL (biên dịch trước cấu trúc cú pháp) với giá trị dữ liệu người dùng truyền vào qua placeholder (`?`, `$1`, `:name`), đảm bảo mọi ký tự đặc biệt như `'`, `;`, `--` luôn bị xem là dữ liệu thuần túy chứ không bao giờ trở thành lệnh SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt bind parameter với việc ghép chuỗi SQL từ dữ liệu người dùng ra sao?"
+        knowledge: "Cần nhận diện các lỗ hổng ngụy trang: ghép chuỗi qua `String.format`, f-string hoặc nối `+` kể cả khi có hàm escape thủ công vẫn tiềm ẩn rủi ro bỏ sót ngữ cảnh hoặc encoding/collation; còn `bind parameter` chuyển giao toàn bộ việc đóng gói và xác định kiểu cho giao thức nhị phân của driver/DBMS (lưu ý `bind parameter` chỉ dùng cho **giá trị biểu thức**, không dùng được cho tên bảng, tên cột hay từ khóa SQL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý tên cột hoặc chiều sắp xếp do người dùng chọn mà không cho phép chèn SQL tùy ý như thế nào?"
+        knowledge: "Cần xử lý trường hợp mà `bind parameter` không hỗ trợ (như `ORDER BY <col> <dir>` động): tuyệt đối không nối thẳng chuỗi từ request vào SQL mà phải áp dụng **allowlist (whitelist mapping)** chặt chẽ ở mã ứng dụng — ánh xạ mã khóa an toàn (ví dụ `'newest' -> 'created_at DESC'`, `'price_asc' -> 'price ASC'`) sang hằng chuỗi cứng định nghĩa sẵn trong code."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định quyền SELECT, INSERT, UPDATE và DELETE tối thiểu cho từng ứng dụng như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc `Least Privilege` cho tài khoản kết nối DB: tách biệt tài khoản migration (có quyền DDL) khỏi tài khoản runtime ứng dụng; chỉ cấp đúng các quyền DML cần thiết trên từng bảng/schema cụ thể (ví dụ bảng audit log chỉ cấp `INSERT` và `SELECT`, không cấp `UPDATE`/`DELETE`; dịch vụ báo cáo chỉ cấp `SELECT`) và không bao giờ dùng tài khoản `superuser`/`root`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn cách giới hạn truy cập ở mức view hoặc row-level security khi cần tách dữ liệu người dùng ra sao?"
+        knowledge: "Cần phân biệt hai cơ chế kiểm soát dữ liệu hạt mịn ở tầng DB: dùng `VIEW` khi muốn giới hạn **cột** được phép xem (che giấu cột nhạy cảm) hoặc cung cấp lát cắt đọc cố định theo vai trò; còn dùng `Row-Level Security (RLS)` khi cần áp dụng chính sách lọc/ghi động theo từng **dòng** dựa trên ngữ cảnh phiên (`tenant_id`/`user_id`) áp lên mọi truy vấn trực tiếp vào bảng gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn rà soát nguy cơ lộ thông tin nhạy cảm qua SELECT quá rộng và log truy vấn như thế nào?"
+        knowledge: "Cần kiểm soát rò rỉ dữ liệu ở hai đầu: ở câu truy vấn, không dùng `SELECT *` hay kéo các cột bí mật (mật khẩu băm, token, CCCD) vào DTO nếu không dùng; ở tầng vận hành/log, cấu hình che/ẩn giá trị tham số nhạy cảm trong `slow query log`, APM trace và thông báo lỗi ngoại lệ trả về cho client để tránh lộ dữ liệu PII hoặc cấu trúc schema nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế truy vấn an toàn cho dữ liệu nhiều tenant để không đọc hoặc sửa dữ liệu khác tenant ra sao?"
+        knowledge: "Cần kết hợp cô lập ở tầng ứng dụng và tầng DB: mọi bảng dữ liệu dùng chung đều mang cột `tenant_id` (lập chỉ mục dẫn đầu và tham gia cả khóa ngoại ghép), mọi truy vấn đọc/sửa/xóa đều lấy `tenant_id` từ token xác thực phía server chứ không tin tham số client, bật `RLS` nếu dùng PostgreSQL để làm lưới an toàn thứ hai, và viết integration test kiểm tra truy cập chéo tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 20
+    groupName: "Tính di động của SQL giữa các Hệ quản trị (Cross-DBMS)"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá tác động của collation đến so sánh, tìm kiếm và tính duy nhất của chuỗi giữa các hệ quản trị ra sao?"
+        knowledge: "Cần nhận diện sự khác biệt mặc định gây lỗi logic khi đổi DBMS: MySQL mặc định thường dùng collation **không phân biệt hoa/thường** (`_ci`, nên `'abc' = 'ABC'` và cột `UNIQUE` coi hai chuỗi này trùng nhau), trong khi PostgreSQL mặc định **phân biệt hoa/thường** (case-sensitive). Cần chỉ định collation/chuẩn hóa (`LOWER()`) tường minh khi so sánh và thiết kế ràng buộc duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chuyển một truy vấn dùng cú pháp phân trang riêng sang SQL của hệ quản trị khác như thế nào?"
+        knowledge: "Cần nắm bảng quy đổi cú pháp phân trang giữa các hệ quản trị: chuyển đổi `LIMIT n OFFSET m` (PostgreSQL/MySQL/SQLite), `TOP n` (SQL Server cũ) hay `ROWNUM` lồng truy vấn con (Oracle < 12c) sang cú pháp chuẩn SQL:2008 `ORDER BY ... OFFSET m ROWS FETCH NEXT n ROWS ONLY` (hỗ trợ trên PostgreSQL, SQL Server 2012+, Oracle 12c+) hoặc keyset pagination chuẩn hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện khác biệt về hàm ngày giờ, nối chuỗi và ép kiểu khi chuyển SQL giữa các hệ quản trị ra sao?"
+        knowledge: "Cần rà soát các điểm phân mảnh dialect cao nhất: nối chuỗi (chuẩn SQL/PG/Oracle dùng `||`, nhưng MySQL mặc định coi `||` là `OR` logic trừ khi bật `PIPES_AS_CONCAT` và dùng `CONCAT()`, còn SQL Server dùng `+` có hành vi lan truyền `NULL`); hàm ngày giờ (`DATEADD`/`DATEDIFF`, `DATE_ADD`, `INTERVAL`); và ép kiểu (`CAST(x AS type)` chuẩn hơn `x::type` riêng của PostgreSQL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra các quy tắc NULL, boolean và chuỗi rỗng khi chuyển truy vấn từ hệ quản trị này sang hệ khác như thế nào?"
+        knowledge: "Cần đối chiếu ba khác biệt ngữ nghĩa dễ gây lỗi âm thầm khi migrate: chuỗi rỗng `''` khác `NULL` ở PostgreSQL/MySQL/SQL Server nhưng bị coi là `NULL` ở Oracle; kiểu `BOOLEAN` chuẩn (`TRUE`/`FALSE`) có ở PostgreSQL nhưng MySQL lưu qua `TINYINT(1)` còn SQL Server dùng `BIT`; và thứ tự mặc định của `NULL` trong `ORDER BY` khác nhau giữa PG/Oracle và MySQL/SQL Server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cân nhắc cách đặt tên định danh và tránh từ khóa dành riêng để SQL có tính di động như thế nào?"
+        knowledge: "Cần nắm quy tắc trích dẫn (quoting) và gấp chữ hoa-thường khác nhau: chuẩn SQL/PG/Oracle dùng dấu ngoặc kép `\"col\"` (PG gấp chữ không ngoặc về chữ thường, Oracle gấp về chữ hoa), MySQL dùng backtick `` `col` ``, SQL Server dùng ngoặc vuông `[col]`. Giải pháp di động nhất là dùng chữ thường `snake_case` nhất quán và tuyệt đối tránh đặt tên bảng/cột trùng từ khóa (`user`, `order`, `group`, `date`, `value`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm tra khả năng hỗ trợ CTE, window function và RETURNING theo phiên bản hệ quản trị như thế nào?"
+        knowledge: "Cần xác minh ma trận phiên bản trước khi viết truy vấn đa nền tảng: ví dụ MySQL chỉ hỗ trợ `CTE` và `Window Function` từ bản 8.0+ (còn PostgreSQL/SQL Server/Oracle đã hỗ trợ lâu hơn); cú pháp `WITH RECURSIVE` yêu cầu từ khóa `RECURSIVE` ở PG/MySQL nhưng không dùng ở SQL Server; và `RETURNING` (PG/Oracle/SQLite) khác với `OUTPUT` (SQL Server) hoặc không có trong MySQL thuần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 21
+    groupName: "Kiểm thử SQL và Bài toán truy vấn nghiệp vụ điển hình"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức kiểm thử SQL trên dữ liệu mẫu chứa NULL, dòng trùng và giá trị biên như thế nào?"
+        knowledge: "Cần thiết kế bộ dữ liệu fixture có chủ đích (adversarial test cases) chứ không chỉ dùng vài dòng 'happy path': chèn sẵn giá trị `NULL` vào cột lọc/nối/tính toán, bản ghi có thể tạo fan-out khi `JOIN`, giá trị biên thời gian (`23:59:59.999` ngày cuối tháng/năm nhuận), số âm/0 và chuỗi chứa ký tự đặc biệt `%`, `_`, dấu nháy để kiểm chứng mọi nhánh logic."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn cách xác minh kết quả truy vấn độc lập với dữ liệu thử nghiệm quá đơn giản ra sao?"
+        knowledge: "Cần áp dụng kỹ thuật kiểm chứng chéo: viết các bài test tích hợp trên container DB thật (cùng engine và phiên bản với production, tránh dùng H2 in-memory thay cho PostgreSQL/MySQL vì khác dialect và optimizer), kiểm tra lại kết quả bằng một phép tính tay trên tập mẫu nhỏ hoặc đối chiếu bằng một truy vấn kiểm tra độc lập viết theo cách tiếp cận khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra kết quả truy vấn khi không có dòng, chỉ có một dòng hoặc có nhiều dòng cùng khóa sắp xếp như thế nào?"
+        knowledge: "Cần nắm các ca biên hình học kết quả hay làm hỏng ứng dụng: khi bảng/bộ lọc trả về **0 dòng**, truy vấn không `GROUP BY` có hàm `SUM`/`COUNT` vẫn trả về 1 dòng (`0` hoặc `NULL`) trong khi có `GROUP BY` trả về 0 dòng; khi có **1 dòng**, kiểm tra `LAG`/`LEAD`/tính phương sai; và khi có **nhiều dòng đồng hạng**, kiểm tra xem `ORDER BY` và phân trang/`ROW_NUMBER` có ổn định hay bị xáo trộn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng một truy vấn báo cáo doanh thu theo tháng có hoàn tiền và thay đổi múi giờ như thế nào?"
+        knowledge: "Cần kết hợp ba kỹ thuật chính xác: quy đổi thời điểm ghi nhận của cả đơn bán lẫn phiếu hoàn tiền sang múi giờ báo cáo trước khi cắt theo tháng; tổng hợp tách biệt (hoặc dùng `UNION ALL` với dấu âm cho hoàn tiền và dấu dương cho doanh thu ở cùng grain tháng, hoặc tổng hợp hai CTE riêng theo tháng rồi `FULL OUTER JOIN` tránh fan-out); và dùng `COALESCE` xử lý tháng chỉ có bán hoặc chỉ có hoàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế truy vấn tìm các sản phẩm chưa từng được bán mà không bỏ sót trường hợp NULL ra sao?"
+        knowledge: "Cần nhận diện bẫy kinh điển của `WHERE id NOT IN (SELECT product_id FROM order_items)` khi `order_items.product_id` có thể chứa dù chỉ một dòng `NULL` (khiến toàn bộ kết quả trả về rỗng). Hai giải pháp an toàn chuẩn xác là `NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.product_id = p.id ...)` hoặc `LEFT JOIN order_items oi ON ... WHERE oi.id IS NULL`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn viết truy vấn xác định khách hàng mua lặp lại trong khoảng thời gian và tránh tính trùng đơn hàng như thế nào?"
+        knowledge: "Cần xác định rõ đơn vị đếm là số **đơn hàng hợp lệ khác nhau** chứ không phải số dòng chi tiết đơn hàng (`order_items`): nếu nối với `order_items`, phải dùng `COUNT(DISTINCT o.order_id) >= 2`, hoặc tốt hơn là lọc trực tiếp trên bảng `orders` (trong khoảng thời gian nửa khoảng mở và trạng thái đã thanh toán) rồi `GROUP BY customer_id HAVING COUNT(*) >= 2`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định nhân viên có mức lương cao nhất trong từng phòng ban khi có nhiều người đồng hạng ra sao?"
+        knowledge: "Cần phân biệt yêu cầu lấy **tất cả** nhân viên đồng hạng cao nhất thay vì chỉ 1 người bất kỳ: dùng `DENSE_RANK()` (hoặc `RANK()`) `OVER (PARTITION BY department_id ORDER BY salary DESC)` rồi lọc `= 1` trong CTE/subquery (lưu ý `ROW_NUMBER()` sẽ làm rơi người đồng hạng còn `GROUP BY department_id` với `MAX(salary)` phải nối ngược lại bảng nhân viên theo `(department_id, salary)` để lấy thông tin chi tiết)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 22
+    groupName: "Thiết kế thao tác dữ liệu thực chiến và Review SQL"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng báo cáo tồn kho từ giao dịch nhập, xuất và điều chỉnh bằng SQL như thế nào?"
+        knowledge: "Cần nắm tư duy sổ cái biến động (inventory ledger): quy đổi mọi loại giao dịch (`IMPORT` mang dấu `+`, `EXPORT` mang dấu `-`, `ADJUSTMENT` theo chiều điều chỉnh) về số lượng có dấu bằng `CASE WHEN` rồi dùng `SUM(...)` nhóm theo `warehouse_id, product_id` (tính tới thời điểm chốt sổ nếu cần tồn kho lịch sử), hoặc dùng tổng lũy kế `SUM() OVER` theo thời gian để đối soát từng biến động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế thao tác cập nhật số lượng tồn kho đồng thời để tránh bán vượt số lượng hiện có ra sao?"
+        knowledge: "Cần nắm mẫu cập nhật nguyên tử chống bán lố (overselling): không đọc `stock` ra ứng dụng rồi mới trừ vì dễ dính race condition; thay vào đó thực hiện kiểm tra và trừ trong cùng một câu lệnh nguyên tử `UPDATE inventory SET available = available - :qty WHERE product_id = :id AND available >= :qty` kết hợp kiểm tra `affected rows = 1` (hoặc khóa `FOR UPDATE` + ràng buộc `CHECK (available >= 0)` làm lưới bảo vệ cuối)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng truy vấn phát hiện bản ghi trùng theo khóa nghiệp vụ và chọn cách xử lý an toàn như thế nào?"
+        knowledge: "Cần thực hiện hai bước: đầu tiên phát hiện nhóm trùng bằng `GROUP BY natural_key HAVING COUNT(*) > 1` hoặc `ROW_NUMBER() OVER (PARTITION BY natural_key ORDER BY ...)` để xem chi tiết mọi bản sao; tiếp theo trước khi xóa/gộp, phải kiểm tra và chuyển toàn bộ khóa ngoại ở các bảng con đang trỏ vào bản sao sắp xóa về bản ghi giữ lại (bên trong transaction), rồi mới xóa bản sao và thêm `UNIQUE` constraint để ngăn tái diễn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế phương án kiểm tra, thực thi và xác nhận một script sửa dữ liệu quan trọng trên production ra sao?"
+        knowledge: "Cần tuân thủ quy trình change management an toàn: chuẩn bị script tách rõ phần đọc kiểm tra trước (dry-run), bọc phần DML sửa dữ liệu trong transaction kèm kiểm chứng số dòng tác động và bảng backup tạm/audit log trước khi sửa; có peer review script và diễn tập trên bản sao dữ liệu production; chạy ở khung giờ thấp tải với `lock_timeout`/`statement_timeout` và xác nhận lại chỉ số nghiệp vụ sau khi `COMMIT`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tổ chức việc review SQL để đánh giá cả tính đúng đắn, độ an toàn và hiệu năng như thế nào?"
+        knowledge: "Cần xây dựng checklist review bốn trục: **Tính đúng đắn** (lực lượng JOIN, xử lý `NULL`, múi giờ, ranh giới thời gian, tie-breaker `ORDER BY`); **Tính an toàn & bảo mật** (tham số hóa chống SQLi, lọc `tenant_id`, kiểm soát transaction/lock/idempotency); **Hiệu năng** (không `SELECT *`, biểu thức `WHERE` SARGable, có index khớp, đã kiểm tra `EXPLAIN ANALYZE` trên dữ liệu lớn); và **Khả năng đọc/bảo trì**."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn tiêu chí nào để chứng minh một câu SQL vừa đúng yêu cầu nghiệp vụ vừa an toàn khi dữ liệu lớn lên?"
+        knowledge: "Cần kết hợp bằng chứng cả về ngữ nghĩa lẫn độ phức tạp mở rộng (scalability): chứng minh tính đúng đắn qua bộ kiểm thử đơn vị/tích hợp phủ mọi ca biên (NULL, trùng, rỗng, đồng thời); và chứng minh khả năng chịu tải khi dữ liệu tăng 10x-100x qua kế hoạch thực thi ổn định (sử dụng index/keyset thay cho quét toàn bảng và `OFFSET` sâu), mức bộ nhớ sort/hash có kiểm soát và độ trễ p95/p99 đạt SLA."
+        answer: ""
+        readmeRelated:
+          anchorList: []

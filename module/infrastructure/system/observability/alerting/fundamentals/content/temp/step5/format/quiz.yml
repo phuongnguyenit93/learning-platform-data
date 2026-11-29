@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên tắc cảnh báo, SLI/SLO và Burn Rate"
+    questions:
+      - index: 0
+        question: "Một nhóm muốn cảnh báo on-call ngay khi hệ thống ảnh hưởng khách hàng. Nguyên tắc chọn tín hiệu nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên mọi metric CPU tăng kể cả khi dịch vụ vẫn đáp ứng ổn."
+            explanation: "Sai. CPU là tín hiệu nguyên nhân/tài nguyên (cause-based), thường tăng hợp lệ khi tải cao mà chưa chắc gây lỗi cho người dùng; page theo CPU dễ gây báo giả."
+          - id: "B"
+            answer: "Ưu tiên ảnh hưởng người dùng và hành động xử lý rõ ràng."
+            explanation: "Đúng. Cảnh báo đánh thức on-call (symptom-based) cần gắn trực tiếp với triệu chứng ảnh hưởng khách hàng và luôn đi kèm hành động can thiệp cụ thể."
+          - id: "C"
+            answer: "Ưu tiên mỗi lần triển khai thay đổi dù không xuất hiện sự cố."
+            explanation: "Sai. Triển khai thông thường là sự kiện thay đổi (event) nên ghi nhận để đối chiếu khi debug, không phải cảnh báo khẩn cấp gửi cho on-call."
+          - id: "D"
+            answer: "Ưu tiên tăng số cảnh báo để bao phủ mọi phép đo có sẵn."
+            explanation: "Sai. Tạo quá nhiều cảnh báo theo mọi metric sẽ dẫn đến alert fatigue, làm người trực bỏ sót các sự cố thực sự nghiêm trọng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong giám sát dịch vụ thanh toán, phát biểu nào mô tả đúng một SLI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tỷ lệ giao dịch thành công trong một cửa sổ đo."
+            explanation: "Đúng. SLI (Service Level Indicator) là chỉ số định lượng đo lường hành vi thực tế của dịch vụ theo góc nhìn người dùng, như tỷ lệ request/giao dịch thành công."
+          - id: "B"
+            answer: "Mục tiêu tỷ lệ thành công mà đội ngũ cam kết duy trì."
+            explanation: "Sai. Giá trị mục tiêu hoặc ngưỡng cam kết cho chỉ số đo là SLO (Service Level Objective), không phải SLI."
+          - id: "C"
+            answer: "Quy trình liên lạc khi dịch vụ thanh toán bị gián đoạn."
+            explanation: "Sai. Quy trình phối hợp và liên lạc khi có sự cố thuộc về runbook hoặc quy trình incident response, không phải SLI."
+          - id: "D"
+            answer: "Giới hạn số cảnh báo được phép gửi trong một ngày trực."
+            explanation: "Sai. Giới hạn thông báo trong ca trực là quy ước vận hành hoặc cấu hình rate/repeat, không phản ánh chất lượng dịch vụ nên không phải SLI."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một dịch vụ có SLO availability 99,9% theo tháng. Cặp đo nào giúp tính SLI gần với mục tiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CPU trung bình của Pod chia số Pod đang hoạt động."
+            explanation: "Sai. Mức sử dụng CPU trên mỗi Pod phản ánh tiêu thụ tài nguyên hạ tầng, không đo được dịch vụ có sẵn sàng phục vụ yêu cầu hay không."
+          - id: "B"
+            answer: "Số alert đã resolve chia tổng alert từng xuất hiện."
+            explanation: "Sai. Tỷ lệ alert đã đóng chỉ phản ánh lịch sử cảnh báo chứ không đo tỷ lệ yêu cầu thành công thực tế của người dùng."
+          - id: "C"
+            answer: "Thời gian on-call có mặt chia tổng giờ trong tháng."
+            explanation: "Sai. Lịch trực của kỹ sư không thể dùng làm thước đo tính sẵn sàng (availability) của dịch vụ đối với khách hàng."
+          - id: "D"
+            answer: "Tỷ lệ request thành công trên tổng request hợp lệ."
+            explanation: "Đúng. Availability SLI chuẩn (good events / valid events) thường tính bằng số request hợp lệ được xử lý thành công chia cho tổng số request hợp lệ trong kỳ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với SLO thành công 99,9%, ý nghĩa của error budget trong kỳ đánh giá là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số lỗi sản phẩm mà nhóm được phép sửa trong kỳ."
+            explanation: "Sai. Error budget là ngưỡng sai hỏng dịch vụ chấp nhận được (ví dụ 0,1% với SLO 99,9%), không phải số lượng bug được phép sửa."
+          - id: "B"
+            answer: "Dung lượng dự phòng để chạy thêm các container giám sát."
+            explanation: "Sai. Error budget là khái niệm độ tin cậy dựa trên SLO, không phải tài nguyên CPU/RAM dự phòng cho hệ thống giám sát."
+          - id: "C"
+            answer: "Số cảnh báo được phép đóng mà chưa có người xác nhận."
+            explanation: "Sai. Error budget không đo số cảnh báo bị bỏ qua hay đóng thủ công mà đo tỷ lệ lỗi/downtime tối đa trong kỳ."
+          - id: "D"
+            answer: "Phần thất bại còn được phép trong kỳ SLO."
+            explanation: "Đúng. Error budget bằng (100% - SLO), biểu thị phần lỗi hoặc gián đoạn còn được phép tiêu hao trong kỳ mà vẫn đạt cam kết độ tin cậy."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong cảnh báo dựa trên SLO, burn rate thể hiện khái niệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lần chạy job giám sát trong một khoảng thời gian ngắn."
+            explanation: "Sai. Tần suất chạy job giám sát là chu kỳ scrape hoặc evaluation interval, không phải burn rate."
+          - id: "B"
+            answer: "Số instance tự scale khi lưu lượng HTTP tăng theo ngày."
+            explanation: "Sai. Hành vi auto-scaling theo tải thuộc quản lý năng lực hạ tầng, không phải tốc độ tiêu hao error budget."
+          - id: "C"
+            answer: "Mức tiêu hao error budget so với tốc độ cho phép."
+            explanation: "Đúng. Burn rate là tỷ lệ giữa tốc độ tiêu hao error budget thực tế và tốc độ tiêu hao đều đặn cho phép trong toàn kỳ SLO (burn rate = 1 nghĩa là hết budget đúng cuối kỳ)."
+          - id: "D"
+            answer: "Lượng CPU bị sử dụng bởi bộ thu thập metric mỗi phút."
+            explanation: "Sai. Mức CPU của agent/collector chỉ là chi phí tài nguyên của hạ tầng observability."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Hệ thống muốn bắt lỗi nghiêm trọng nhanh nhưng tránh báo động do spike rất ngắn. Cách đánh giá nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem điểm đo tức thời rồi gửi pager ngay khi nó vượt ngưỡng."
+            explanation: "Sai. Dựa vào một điểm đo tức thời dễ bị nhiễu bởi spike vài giây và gây báo giả liên tục cho on-call."
+          - id: "B"
+            answer: "Xem trung bình 30 ngày rồi bỏ qua mọi biến động ngắn hạn."
+            explanation: "Sai. Cửa sổ 30 ngày phản ứng quá chậm; khi lỗi nghiêm trọng xảy ra, mất rất lâu giá trị trung bình mới thay đổi để phát hiện."
+          - id: "C"
+            answer: "Kết hợp cửa sổ ngắn/dài để xác minh burn rate trước khi page."
+            explanation: "Đúng. Kỹ thuật multi-window multi-burn-rate kiểm tra đồng thời cửa sổ dài (để chắc chắn lỗi kéo dài) và cửa sổ ngắn (để phát hiện nhanh và ngừng alert ngay khi hồi phục)."
+          - id: "D"
+            answer: "Tăng ngưỡng đến mức gần như không bao giờ phát cảnh báo."
+            explanation: "Sai. Đặt ngưỡng quá cao sẽ làm tăng false negative, khiến sự cố thật ảnh hưởng khách hàng bị bỏ lọt."
+        correctAnswerId: "C"
+      - index: 6
+        question: "CPU của một Pod tăng nhưng latency và lỗi vẫn ổn định. Quyết định cảnh báo nào hợp lý hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi CPU như tín hiệu chẩn đoán, page khi có ảnh hưởng."
+            explanation: "Đúng. Khi SLI (latency, error rate) vẫn đạt SLO, người dùng chưa bị ảnh hưởng; CPU cao nên dùng làm dashboard/tín hiệu chẩn đoán hoặc cảnh báo dung lượng không khẩn cấp."
+          - id: "B"
+            answer: "Đánh thức trực ca ngay chỉ vì CPU từng vượt mức thông thường."
+            explanation: "Sai. Đánh thức người trực khi không có tác động người dùng là nguyên nhân chính gây mệt mỏi cảnh báo (alert fatigue)."
+          - id: "C"
+            answer: "Tắt toàn bộ metric CPU để tránh làm dashboard rối mắt."
+            explanation: "Sai. Vẫn cần giữ metric CPU trên dashboard để hỗ trợ phân tích nguyên nhân gốc khi latency tăng hoặc lên kế hoạch capacity."
+          - id: "D"
+            answer: "Đánh dấu outage dịch vụ dù request vẫn xử lý thành công."
+            explanation: "Sai. Outage được xác định khi người dùng không thể sử dụng dịch vụ hoặc vi phạm nghiêm trọng SLI, không phải chỉ vì CPU tăng."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Bài test synthetic từ nhiều vùng không thể checkout dù metric host bình thường. Tín hiệu này có giá trị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện lỗi hành trình người dùng mà metric hạ tầng bỏ sót."
+            explanation: "Đúng. Synthetic monitoring giả lập kịch bản đầu cuối (như checkout) từ góc nhìn ngoài hệ thống, giúp phát hiện sớm lỗi DNS, TLS, CDN, UI hoặc logic luồng mà CPU/RAM máy chủ vẫn bình thường."
+          - id: "B"
+            answer: "Chỉ phản ánh CPU máy chạy test nên không dùng làm cảnh báo."
+            explanation: "Sai. Kết quả thất bại của bài test tổng hợp phản ánh trạng thái luồng nghiệp vụ đầu cuối chứ không chỉ là CPU của runner."
+          - id: "C"
+            answer: "Chứng minh mọi request ở production đều thất bại hoàn toàn."
+            explanation: "Sai. Synthetic probe chỉ kiểm tra theo kịch bản và tần suất định kỳ từ vài điểm; cần đối chiếu thêm metric lưu lượng thực để biết mức độ lan rộng."
+          - id: "D"
+            answer: "Thay thế mọi phép đo giao dịch thực bằng một kết quả synthetic."
+            explanation: "Sai. Synthetic monitoring bổ sung cho Real User/traffic telemetry (nhất là khi lưu lượng thực thấp), không thay thế hoàn toàn metric từ giao dịch thật."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Thiết kế tín hiệu, ngưỡng và truy vấn metric"
+    questions:
+      - index: 0
+        question: "Tải dịch vụ thay đổi mạnh theo giờ, ngưỡng QPS cố định liên tục báo giả. Nên cải tiến thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên ngưỡng tĩnh và tăng số kênh thông báo dự phòng."
+            explanation: "Sai. Giữ ngưỡng tĩnh không phù hợp với lưu lượng dao động theo ngày/giờ, chỉ làm nhân rộng thông báo giả sang nhiều kênh hơn."
+          - id: "B"
+            answer: "Đổi mức severity của mọi cảnh báo QPS thành cao nhất."
+            explanation: "Sai. Tăng severity của một cảnh báo hay báo giả càng gây nhiễu nặng hơn cho đội on-call."
+          - id: "C"
+            answer: "Bỏ metric request rate và chỉ báo khi máy chủ khởi động lại."
+            explanation: "Sai. Việc máy chủ không restart không bảo đảm dịch vụ không bị sụt giảm lưu lượng hay lỗi xử lý bất thường."
+          - id: "D"
+            answer: "Dùng baseline theo giờ và xác nhận ảnh hưởng người dùng."
+            explanation: "Đúng. So sánh với đường cơ sở theo chu kỳ ngày/tuần (seasonality) hoặc kết hợp với tỷ lệ lỗi/độ trễ SLI giúp phát hiện bất thường thật thay vì biến động giờ cao điểm."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Hàng đợi xử lý tăng nhanh và tuổi thông điệp lớn dần. Tín hiệu nào đáng cảnh báo hơn để đo backlog?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo tuổi phần tử cũ nhất và tốc độ xử lý hàng đợi."
+            explanation: "Đúng. Độ tuổi thông điệp cũ nhất (queue lag/age) phản ánh trực tiếp độ trễ người dùng cảm nhận, kết hợp tốc độ tiêu thụ (consumer rate) cho biết hàng đợi có đang rút kịp hay không."
+          - id: "B"
+            answer: "Đếm tổng số worker từng được tạo ra trong Deployment."
+            explanation: "Sai. Tổng số worker lịch sử không cho biết tình trạng tồn đọng hay độ trễ thông điệp hiện tại trong hàng đợi."
+          - id: "C"
+            answer: "Đo nhiệt độ máy chủ rồi suy ra tình trạng hàng đợi."
+            explanation: "Sai. Nhiệt độ phần cứng không phản ánh tốc độ xử lý nghiệp vụ hoặc mức tồn đọng trong message queue."
+          - id: "D"
+            answer: "Đếm số namespace có chứa các job xử lý dữ liệu."
+            explanation: "Sai. Số lượng namespace là thông tin tổ chức tài nguyên Kubernetes, không liên quan đến kích thước hay tuổi backlog."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Metric số lỗi HTTP là counter chỉ tăng. Để phát hiện lỗi gia tăng trong 5 phút, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh trực tiếp giá trị counter tích lũy với số cố định."
+            explanation: "Sai. Counter tăng đơn điệu từ khi tiến trình khởi động nên giá trị tuyệt đối luôn tăng theo thời gian và bị reset về 0 khi pod restart, không thể dùng ngưỡng tĩnh."
+          - id: "B"
+            answer: "Lấy tổng counter kể từ lúc khởi động và không xét reset."
+            explanation: "Sai. Không tính đến tốc độ thay đổi theo thời gian và không xử lý counter reset sẽ cho ra kết quả sai lệch khi container khởi động lại."
+          - id: "C"
+            answer: "Chỉ đọc nhãn instance thay cho số lần phát sinh lỗi mới."
+            explanation: "Sai. Nhãn instance chỉ phân biệt nguồn phát sinh metric chứ không tính được tốc độ phát sinh lỗi trong 5 phút."
+          - id: "D"
+            answer: "Dùng rate hoặc increase cho counter trong 5 phút."
+            explanation: "Đúng. Hàm rate(...[5m]) (tốc độ mỗi giây) hoặc increase(...[5m]) (tổng tăng trong cửa sổ) tự động xử lý counter reset và tính chính xác mức tăng lỗi trong 5 phút."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Độ trễ trung bình vẫn thấp nhưng một nhóm request bị chậm nhiều. Nên theo dõi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi trung bình vì nó luôn thể hiện request chậm nhất."
+            explanation: "Sai. Giá trị trung bình (mean) dễ bị che lấp bởi số lượng lớn request nhanh, không phản ánh được phần đuôi bị chậm."
+          - id: "B"
+            answer: "Theo dõi CPU máy chủ thay cho latency của các request."
+            explanation: "Sai. Độ trễ request có thể đến từ lock, database chậm hoặc network dù CPU máy chủ vẫn thấp."
+          - id: "C"
+            answer: "Theo dõi số replica mà bỏ qua thời gian phản hồi."
+            explanation: "Sai. Số replica không đo được trải nghiệm độ trễ thực tế của người dùng khi gọi API."
+          - id: "D"
+            answer: "P95/P99 hoặc phân bố độ trễ phù hợp với SLO người dùng."
+            explanation: "Đúng. Các phân vị cao (P95, P99) từ histogram độ trễ giúp phát hiện nhóm request chậm ở phần đuôi (tail latency) ảnh hưởng đến trải nghiệm người dùng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Nguồn metric biến mất do exporter ngừng chạy, biểu thức lỗi trả về không có chuỗi dữ liệu. Cần xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Diễn giải không có mẫu là tỷ lệ lỗi bằng không chắc chắn."
+            explanation: "Sai. Mất dữ liệu (no data) có thể xảy ra đúng lúc dịch vụ hoặc exporter bị chết; coi đó là 0% lỗi sẽ che giấu sự cố."
+          - id: "B"
+            answer: "Báo mất dữ liệu hoặc target down, tách khỏi lỗi request."
+            explanation: "Đúng. Cần có rule giám sát target/scrape như up == 0 hoặc absent(...) để cảnh báo riêng tình trạng mất tín hiệu quan sát, tách bạch với tỷ lệ lỗi ứng dụng."
+          - id: "C"
+            answer: "Tự thay số liệu vắng bằng thành công rồi kết luận hệ khỏe."
+            explanation: "Sai. Giả định thành công khi không có phép đo là sai nguyên tắc observability và dễ dẫn đến bỏ sót outage."
+          - id: "D"
+            answer: "Bỏ qua exporter vì Alertmanager vẫn còn kết nối mạng."
+            explanation: "Sai. Alertmanager chỉ nhận và định tuyến cảnh báo đã đánh giá; nếu exporter ngừng chạy thì hệ thống đánh giá rule không còn dữ liệu đầu vào."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một rule có điều kiện vượt ngưỡng liên tục và for: 5m. Khi nào alert chuyển sang firing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngay khi một sample vượt ngưỡng, không phụ thuộc thời gian."
+            explanation: "Sai. Nếu có for: 5m, lần đánh giá đầu tiên thỏa điều kiện chỉ đưa alert sang trạng thái pending chứ chưa firing ngay."
+          - id: "B"
+            answer: "Sau khi alert đã resolved được năm phút liên tiếp."
+            explanation: "Sai. Khi điều kiện không còn thỏa, alert trở về trạng thái inactive/resolved; tham số for đếm thời gian điều kiện duy trì đúng trước khi firing."
+          - id: "C"
+            answer: "Đợi điều kiện liên tục đúng đủ 5 phút khi rule được đánh giá."
+            explanation: "Đúng. Alert ở trạng thái pending và chỉ chuyển sang firing khi biểu thức tiếp tục trả về kết quả liên tục qua các chu kỳ đánh giá trong ít nhất 5 phút."
+          - id: "D"
+            answer: "Chỉ sau khi Alertmanager gửi lại notification lần thứ hai."
+            explanation: "Sai. Trạng thái firing được Prometheus/rule engine quyết định dựa trên mệnh đề for trước khi đẩy sang Alertmanager để gửi notification đầu tiên."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Cảnh báo thường bật tắt quanh một ngưỡng do nhiễu đo. Cách giảm flapping nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng thời gian duy trì, ngưỡng trễ hoặc hysteresis có kiểm thử."
+            explanation: "Đúng. Kết hợp mệnh đề duy trì (for), cửa sổ làm mịn dài hơn hoặc ngưỡng mở/đóng tách biệt (hysteresis) giúp loại bỏ dao động nhỏ quanh biên ngưỡng."
+          - id: "B"
+            answer: "Giảm chu kỳ đánh giá về nhỏ nhất rồi page mỗi lần đổi trạng thái."
+            explanation: "Sai. Rút ngắn chu kỳ đánh giá và page mọi chuyển trạng thái chỉ làm flapping xảy ra dày đặc hơn."
+          - id: "C"
+            answer: "Giữ ngưỡng nhưng nhân đôi số lần thông báo cho từng sự kiện."
+            explanation: "Sai. Gửi nhiều thông báo hơn không xử lý được hiện tượng bật tắt liên tục của rule mà còn làm tăng nhiễu."
+          - id: "D"
+            answer: "Tắt hoàn toàn điều kiện giải quyết alert khi metric trở lại tốt."
+            explanation: "Sai. Không cho phép alert tự resolved khiến trạng thái incident sai lệch với thực tế hệ thống đã khôi phục."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Một metric gắn request_id làm label cho từng request. Vì sao cấu hình này không tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi request bị gộp thành cùng một series và mất khả năng đếm."
+            explanation: "Sai. Ngược lại, mỗi giá trị request_id duy nhất lại sinh ra một time series hoàn toàn mới thay vì gộp chung."
+          - id: "B"
+            answer: "Số label giảm dần theo thời gian nên khó định tuyến alert."
+            explanation: "Sai. Số lượng giá trị của label request_id tăng không giới hạn theo từng request chứ không giảm đi."
+          - id: "C"
+            answer: "Cardinality rất cao, tăng chi phí lưu trữ và đánh giá rule."
+            explanation: "Đúng. Label có số giá trị gần như vô hạn (high cardinality) như request_id làm bùng nổ số lượng time series, gây tốn RAM/TSDB và chậm truy vấn/đánh giá alert."
+          - id: "D"
+            answer: "Metric tự chuyển thành log và không thể hiển thị trên dashboard."
+            explanation: "Sai. Metric không tự biến thành log; tuy nhiên dữ liệu chi tiết theo từng request_id nên lưu ở logs hoặc distributed traces thay vì làm label của metric."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Mức độ nghiêm trọng, sở hữu và Runbook"
+    questions:
+      - index: 0
+        question: "Dịch vụ đang ngừng nhận giao dịch, khách hàng không thanh toán được. Severity nào phù hợp nếu phải hành động ngay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi bản tin hàng tuần do có thể khắc phục vào giờ hành chính."
+            explanation: "Sai. Khách hàng đang không thanh toán được là sự cố nghiêm trọng cần phản ứng tức thì, không thể trì hoãn sang bản tin hàng tuần."
+          - id: "B"
+            answer: "Đặt mức info vì biểu đồ chưa biết chính xác nguyên nhân."
+            explanation: "Sai. Severity được phân loại dựa trên mức độ tác động tới người dùng/kinh doanh và tính khẩn cấp hành động, không phụ thuộc việc đã tìm ra nguyên nhân gốc hay chưa."
+          - id: "C"
+            answer: "Chỉ ghi log vào dashboard mà không có người nhận nhiệm vụ."
+            explanation: "Sai. Sự cố mất khả năng giao dịch đòi hỏi cảnh báo chủ động tới người chịu trách nhiệm chứ không thể chờ ai đó tình cờ mở dashboard."
+          - id: "D"
+            answer: "Page mức critical tới người trực có khả năng xử lý sự cố."
+            explanation: "Đúng. Mất khả năng thanh toán là tác động trực tiếp đến khách hàng và doanh thu, cần phân loại mức critical để page ngay tới kỹ sư on-call xử lý."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Dung lượng đĩa còn đủ nhiều nhưng dự báo sẽ đầy sau ba tuần. Cách thông báo nào thường hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo ticket hoặc cảnh báo warning để lên kế hoạch mở rộng."
+            explanation: "Đúng. Vấn đề cần xử lý có kế hoạch trong vài tuần (như dọn dẹp hoặc mở rộng ổ đĩa trong giờ làm việc) phù hợp với mức warning hoặc tạo ticket theo dõi."
+          - id: "B"
+            answer: "Page tất cả kỹ sư ngay trong đêm dù chưa có ảnh hưởng."
+            explanation: "Sai. Đánh thức toàn bộ kỹ sư lúc nửa đêm cho một ngưỡng dự báo còn tận ba tuần là hành động gây nhiễu và lãng phí sức trực."
+          - id: "C"
+            answer: "Dừng gửi thông báo vì chưa chạm 100% dung lượng."
+            explanation: "Sai. Nếu đợi đến lúc đĩa đầy 100% mới báo thì dịch vụ đã sập hoặc mất dữ liệu; cần cảnh báo sớm ở mức không khẩn cấp để xử lý chủ động."
+          - id: "D"
+            answer: "Đánh dấu mọi dịch vụ liên quan là đang outage nghiêm trọng."
+            explanation: "Sai. Khi dung lượng đĩa vẫn còn đủ và dịch vụ chạy bình thường, việc gắn nhãn outage làm sai lệch trạng thái sự cố thực tế."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một cảnh báo liên tục page nhưng không có triệu chứng người dùng và không yêu cầu hành động. Đây là dấu hiệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cảnh báo tốt vì luôn giữ đội on-call trong trạng thái chú ý."
+            explanation: "Sai. Các page không cần hành động làm xói mòn sự tập trung của on-call và khiến họ dần thờ ơ với cả những cảnh báo quan trọng."
+          - id: "B"
+            answer: "Cảnh báo nghiêm trọng vì số lần page là thước đo độ tin cậy."
+            explanation: "Sai. Số lượng page cao không đồng nghĩa hệ thống giám sát tốt; độ tin cậy được đánh giá qua tỷ lệ cảnh báo chính xác và có ích."
+          - id: "C"
+            answer: "Cảnh báo nhiễu cần xem lại ngưỡng, mục tiêu và kênh gửi."
+            explanation: "Đúng. Cảnh báo đánh thức người trực mà không gắn với tác động thực tế hay hành động khắc phục (non-actionable) là cảnh báo nhiễu cần tinh chỉnh ngưỡng, hạ cấp thành ticket/log hoặc xóa bỏ."
+          - id: "D"
+            answer: "Cảnh báo đã resolved vì không có tác động tới người dùng."
+            explanation: "Sai. Trạng thái resolved do điều kiện rule ngừng thỏa quyết định, không phải định nghĩa của một rule thiết kế sai mục tiêu."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hệ thống checkout thực sự lỗi nhưng không rule nào kích hoạt. Đây là vấn đề gì của alerting?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "False positive, vì có cảnh báo dù dịch vụ vẫn bình thường."
+            explanation: "Sai. False positive là báo động giả khi hệ thống bình thường, ngược với trường hợp hệ thống hỏng thật nhưng không có cảnh báo."
+          - id: "B"
+            answer: "Cảnh báo bị grouped nên chắc chắn không có lỗi monitoring."
+            explanation: "Sai. Nếu một cảnh báo được nhóm (grouped) thì ít nhất rule đã kích hoạt và alert đã vào Alertmanager, khác với tình huống không có rule nào nổ."
+          - id: "C"
+            answer: "Cảnh báo bị acknowledged và tự giải quyết lỗi ở backend."
+            explanation: "Sai. Acknowledge là thao tác xác nhận của con người sau khi alert đã bắn, không xảy ra khi chẳng có rule nào kích hoạt."
+          - id: "D"
+            answer: "False negative: cần bổ sung tín hiệu phát hiện lỗi checkout."
+            explanation: "Đúng. Sự cố thực tế xảy ra mà hệ thống cảnh báo không phát hiện (missed alert) gọi là false negative; cần rà soát lại SLI/SLO hoặc bổ sung kiểm tra luồng checkout."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một alert cần tự động đến đúng đội. Label nào có ích nhất cho routing và ownership?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Request ID ngẫu nhiên được sinh khác nhau ở mỗi lần gọi."
+            explanation: "Sai. Request ID mang tính ngẫu nhiên theo từng yêu cầu, không xác định được đội sở hữu dịch vụ và còn gây high cardinality."
+          - id: "B"
+            answer: "Service, environment và owner/team được chuẩn hóa ổn định."
+            explanation: "Đúng. Các nhãn có giá trị hữu hạn và nhất quán như service, env và team/owner cho phép router ánh xạ chính xác cảnh báo về đúng đội phụ trách và đúng mức môi trường."
+          - id: "C"
+            answer: "Timestamp của từng sample metric chính xác tới mili giây."
+            explanation: "Sai. Timestamp thay đổi liên tục theo thời gian và không phải thông tin để xác định phạm vi đội ngũ sở hữu."
+          - id: "D"
+            answer: "Địa chỉ IP client truy cập mỗi request với thời gian lưu ngắn."
+            explanation: "Sai. Địa chỉ IP của khách hàng không giúp phân loại trách nhiệm vận hành nội bộ giữa các đội kỹ thuật."
+        correctAnswerId: "B"
+      - index: 5
+        question: "On-call mở alert mà không biết cần xác minh hay khắc phục điều gì. Nên thêm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách toàn bộ metric hệ thống dù không liên quan đến alert."
+            explanation: "Sai. Nhồi nhét mọi metric không liên quan làm người trực mất thời gian lọc thông tin giữa lúc sự cố cần xử lý nhanh."
+          - id: "B"
+            answer: "Runbook gồm bước triage, dashboard, hành động và escalation."
+            explanation: "Đúng. Mỗi alert nên đính kèm link runbook (trong annotation) nêu rõ ý nghĩa triệu chứng, dashboard cần xem, các bước kiểm tra/giảm nhẹ (mitigation) và đường dẫn leo thang (escalation)."
+          - id: "C"
+            answer: "URL trang chủ công ty và lịch nghỉ lễ của mọi nhóm kỹ thuật."
+            explanation: "Sai. Thông tin chung như trang chủ hay lịch nghỉ lễ của các nhóm khác không hướng dẫn cách chẩn đoán và khôi phục sự cố cụ thể."
+          - id: "D"
+            answer: "Bản sao file cấu hình mà không có hướng dẫn xử lý sự cố."
+            explanation: "Sai. Chỉ dán file cấu hình thô mà thiếu các bước kiểm chứng nguyên nhân và thao tác xử lý sẽ khiến người trực mới khó ứng phó kịp thời."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Pager gửi cảnh báo nhưng người trực đầu tiên không xác nhận sau thời hạn SLA. Cơ chế nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số lần page người đầu tiên nhưng không giới hạn thời gian."
+            explanation: "Sai. Nếu người trực đầu tiên bị mất kết nối hoặc không thể phản hồi, việc chỉ lặp lại cho riêng người đó sẽ làm sự cố bị treo."
+          - id: "B"
+            answer: "Tự đánh dấu alert đã resolved để tránh làm phiền thêm."
+            explanation: "Sai. Tự đóng alert khi chưa ai xử lý sẽ làm mất dấu sự cố nghiêm trọng trong khi khách hàng vẫn đang bị ảnh hưởng."
+          - id: "C"
+            answer: "Tắt receiver của nhóm trực cho đến ca làm việc tiếp theo."
+            explanation: "Sai. Tắt kênh nhận cảnh báo sẽ khiến toàn bộ sự cố tiếp theo của nhóm bị mù hoàn toàn."
+          - id: "D"
+            answer: "Escalation chuyển tới người hoặc nhóm trực kế tiếp theo lịch."
+            explanation: "Đúng. Chính sách escalation tự động chuyển thông báo lên cấp trực dự phòng (secondary on-call) hoặc quản lý theo lịch trực khi quá SLA chưa được acknowledge."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Hai sự cố cùng tăng error rate: một ảnh hưởng toàn vùng, một ảnh hưởng 1% request thử nghiệm. Xếp mức ưu tiên theo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào CPU host có nhiều core hơn trong hai sự cố."
+            explanation: "Sai. Cấu hình phần cứng của máy chủ không phản ánh mức độ nghiêm trọng đối với người dùng cuối."
+          - id: "B"
+            answer: "Đo phạm vi người dùng bị ảnh hưởng cùng độ nghiêm trọng."
+            explanation: "Đúng. Mức độ ưu tiên (priority/severity) cần dựa trên bán kính ảnh hưởng thực tế (blast radius), số lượng người dùng/dịch vụ chịu tác động và mức độ nghiêm trọng của lỗi."
+          - id: "C"
+            answer: "Dựa vào thứ tự alert được tạo ở hệ thống cảnh báo."
+            explanation: "Sai. Thời điểm xuất hiện trước vài giây không đồng nghĩa sự cố đó nghiêm trọng hơn sự cố ảnh hưởng toàn vùng."
+          - id: "D"
+            answer: "Dựa vào tên ứng dụng đứng trước theo thứ tự ABC."
+            explanation: "Sai. Sắp xếp theo bảng chữ cái tên dịch vụ là tiêu chí tùy tiện, hoàn toàn không liên quan đến tác động kinh doanh và người dùng."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Grouping, Deduplication, Routing và Inhibition"
+    questions:
+      - index: 0
+        question: "Một cụm có 50 Pod cùng báo HTTP 5xx, on-call nhận 50 thông báo giống nhau. Tổ chức alert thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Group theo request_id để tạo riêng một nhóm cho mỗi request."
+            explanation: "Sai. Nhóm theo request_id sẽ tách nhỏ cảnh báo thành vô số nhóm riêng biệt thay vì gộp lại."
+          - id: "B"
+            answer: "Group theo pod_uid để bảo đảm mọi lần restart tạo một nhóm."
+            explanation: "Sai. Gom theo pod_uid sẽ vẫn giữ nguyên 50 thông báo rời rạc (thậm chí tăng thêm khi pod restart)."
+          - id: "C"
+            answer: "Group theo service và env để giảm thông báo trùng lặp."
+            explanation: "Đúng. Cấu hình group_by theo các nhãn chung như alertname, service và env giúp gom toàn bộ 50 cảnh báo từ các Pod thành một thông báo tổng hợp duy nhất."
+          - id: "D"
+            answer: "Group theo timestamp của từng sample để giữ đủ thông báo."
+            explanation: "Sai. Mỗi sample có timestamp khác nhau nên nhóm theo timestamp sẽ phá vỡ cơ chế gom nhóm."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Hai rule tạo alert cùng bộ label xác định danh tính một alert. Hệ thống xử lý trùng lặp thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn sinh hai incident riêng dù label và trạng thái trùng nhau."
+            explanation: "Sai. Trong Alertmanager, danh tính (fingerprint) của một alert được xác định bởi tập hợp đầy đủ các label; trùng bộ label thì không tách thành hai alert độc lập."
+          - id: "B"
+            answer: "Dedup theo danh tính alert để tránh gửi lặp cùng một sự kiện."
+            explanation: "Đúng. Hệ thống tính fingerprint từ tập nhãn của alert để khử trùng lặp (deduplication), hợp nhất cùng một cảnh báo thay vì phát đi hai thông báo trùng nhau."
+          - id: "C"
+            answer: "Gộp nội dung hai biểu thức thành một giá trị metric mới."
+            explanation: "Sai. Alertmanager không quay ngược lại sửa hoặc gộp biểu thức truy vấn PromQL của các rule nguồn."
+          - id: "D"
+            answer: "Chuyển cả hai sang resolved ngay vì cùng tên alert."
+            explanation: "Sai. Việc có hai nguồn đẩy cùng một bộ label firing không làm cảnh báo tự chuyển thành resolved."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Group mới vừa xuất hiện nhiều alert gần nhau. group_wait được dùng nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đợi giữa các lần lặp của cùng notification đã gửi."
+            explanation: "Sai. Khoảng thời gian chờ trước khi nhắc lại một nhóm thông báo không đổi là repeat_interval, không phải group_wait."
+          - id: "B"
+            answer: "Đợi ngắn trước notification đầu để gom alert cùng nhóm."
+            explanation: "Đúng. Khi một nhóm alert mới được tạo, Alertmanager chờ một khoảng ngắn group_wait (ví dụ 30s) để hứng thêm các alert liên quan vừa nổ gần nhau rồi gửi gộp trong thông báo đầu tiên."
+          - id: "C"
+            answer: "Quy định thời gian im lặng của silence được tạo thủ công."
+            explanation: "Sai. Thời gian hiệu lực của silence được thiết lập qua mốc startsAt/endsAt khi tạo silence chứ không phải tham số group_wait."
+          - id: "D"
+            answer: "Chặn alert con khi một alert cha vẫn đang firing."
+            explanation: "Sai. Chặn alert triệu chứng dựa trên alert nguyên nhân đang firing là cơ chế inhibition (inhibit_rules), không phải group_wait."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Sau lần notification đầu, nhóm có thêm alert mới. group_interval thường quy định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khoảng trì hoãn trước lần notification đầu của nhóm mới."
+            explanation: "Sai. Khoảng trì hoãn trước lần gửi đầu tiên của một nhóm mới là group_wait."
+          - id: "B"
+            answer: "Thời lượng một điều kiện metric phải đúng để alert firing."
+            explanation: "Sai. Thời lượng điều kiện metric phải duy trì đúng thuộc về mệnh đề for trong định nghĩa alert rule."
+          - id: "C"
+            answer: "Thời gian giữ silence sau khi cảnh báo đã resolved."
+            explanation: "Sai. group_interval điều phối nhịp gửi thông báo cập nhật cho nhóm alert đang hoạt động, không liên quan đến silence."
+          - id: "D"
+            answer: "Khoảng chờ giữa cập nhật một group khi có alert mới."
+            explanation: "Đúng. Sau lần thông báo đầu tiên, group_interval quy định thời gian tối thiểu trước khi Alertmanager gửi bản cập nhật tiếp theo cho nhóm đó khi có alert mới thêm vào hoặc resolved."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một nhóm alert không đổi và vẫn firing, muốn nhắc lại sau chu kỳ định trước. Dùng tham số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "group_wait để giữ mọi lần nhắc lại đến đầu ca tiếp theo."
+            explanation: "Sai. group_wait chỉ áp dụng một lần duy nhất lúc nhóm alert mới được khởi tạo."
+          - id: "B"
+            answer: "repeat_interval nhắc lại group vẫn firing chưa đổi."
+            explanation: "Đúng. repeat_interval quy định khoảng thời gian chờ tối thiểu để gửi lại thông báo nhắc nhở nếu trạng thái nhóm alert vẫn đang firing và không có thay đổi mới."
+          - id: "C"
+            answer: "for của rule để quyết định người nhận của từng thông báo."
+            explanation: "Sai. Mệnh đề for chỉ kiểm soát thời gian pending trước khi firing, không quy định người nhận hay chu kỳ nhắc lại."
+          - id: "D"
+            answer: "group_by để đặt số phút chờ trước khi gửi lần thứ hai."
+            explanation: "Sai. group_by nhận danh sách tên label dùng để gom nhóm alert, không nhận giá trị thời gian chờ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Critical của production cần pager; warning của staging cần chat. Cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Routing theo severity và environment tới receiver tương ứng."
+            explanation: "Đúng. Sử dụng cây route (routes với matchers theo severity và env) giúp điều hướng chính xác production/critical tới pager và staging/warning tới kênh chat."
+          - id: "B"
+            answer: "Dùng một receiver pager cho mọi namespace rồi dựa vào người đọc."
+            explanation: "Sai. Đẩy cảnh báo warning của môi trường staging vào pager sẽ đánh thức on-call không cần thiết."
+          - id: "C"
+            answer: "Chỉ group alert theo hostname rồi chọn người nhận ngẫu nhiên."
+            explanation: "Sai. Chọn người nhận ngẫu nhiên không bảo đảm đúng kênh xử lý và mức độ khẩn cấp theo môi trường."
+          - id: "D"
+            answer: "Tạo silence toàn bộ staging nên warning không thể đến chat."
+            explanation: "Sai. Silence toàn bộ staging sẽ làm mất luôn thông báo warning trên chat vốn cần theo dõi trong giờ làm việc."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một alert DatabaseDown critical đang firing; nhiều warning DatabaseLatency cùng database cũng firing. Khi nào nên inhibit warning?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi một silence bất kỳ được tạo cho toàn bộ environment."
+            explanation: "Sai. Inhibition là quy tắc tự động phụ thuộc vào sự tồn tại của một alert nguồn (source_matchers) đang firing, không kích hoạt dựa theo silence."
+          - id: "B"
+            answer: "Khi warning có thời gian tạo sớm hơn nguồn critical."
+            explanation: "Sai. Inhibition xét theo trạng thái đang hoạt động và các nhãn khớp nhau (equal labels) giữa source và target tại thời điểm đánh giá, không phải điều kiện warning tạo sớm hơn."
+          - id: "C"
+            answer: "Khi metric database được scrape từ nhiều exporter khác nhau."
+            explanation: "Sai. Nguồn scrape exporter không phải điều kiện kích hoạt inhibition; nếu database vẫn chạy và không có DatabaseDown firing thì không được ức chế warning."
+          - id: "D"
+            answer: "Khi critical cùng database/cluster vẫn đang firing."
+            explanation: "Đúng. Cấu hình inhibit_rule với source DatabaseDown (critical), target DatabaseLatency (warning) và equal: [database, cluster] chỉ ức chế warning khi alert critical cùng phạm vi vẫn đang firing."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Silence, vòng đời sự cố và giảm nhiễu cảnh báo"
+    questions:
+      - index: 0
+        question: "Bảo trì cụm DB đã lên lịch, muốn không gửi cảnh báo trong khung giờ xác định. Dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng inhibition nhưng không cần alert nguồn nào đang firing."
+            explanation: "Sai. Inhibition chỉ hoạt động khi có một alert nguồn (source) thực sự đang firing để ức chế các alert đích, không dùng cho cửa sổ bảo trì theo lịch giờ."
+          - id: "B"
+            answer: "Xóa toàn bộ rule để tránh khôi phục khi bảo trì xong."
+            explanation: "Sai. Xóa rule vừa rủi ro quên khôi phục lại sau bảo trì, vừa làm mất lịch sử kiểm soát cấu hình."
+          - id: "C"
+            answer: "Tạo silence có matcher và thời gian bắt đầu/kết thúc rõ."
+            explanation: "Đúng. Silence cho phép tạm tắt thông báo cho đúng đối tượng (qua label matchers) trong một khung thời gian bắt đầu và kết thúc xác định."
+          - id: "D"
+            answer: "Đặt severity critical cho tất cả cảnh báo trong bảo trì."
+            explanation: "Sai. Tăng severity lên critical sẽ kích hoạt page khẩn cấp nhiều hơn thay vì tạm ngưng thông báo trong lúc bảo trì."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Điểm khác nhau chính giữa silence và inhibition trong Alertmanager là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Silence chủ động theo thời hạn; inhibition phụ thuộc alert nguồn."
+            explanation: "Đúng. Silence do người vận hành hoặc lịch tạo ra theo matchers và khung thời gian cố định; còn inhibition là quy tắc tự động tắt alert hệ quả khi có alert nguyên nhân đang firing."
+          - id: "B"
+            answer: "Silence phụ thuộc SLO; inhibition phụ thuộc ngày hết hạn của cert."
+            explanation: "Sai. Cả hai đều là cơ chế lọc thông báo trong Alertmanager dựa trên label matchers và trạng thái alert/thời gian, không gắn cố định với SLO hay hạn cert."
+          - id: "C"
+            answer: "Silence thay đổi metric; inhibition đổi truy vấn dashboard."
+            explanation: "Sai. Cả silence và inhibition chỉ ngăn gửi notification tại tầng Alertmanager, không sửa dữ liệu metric hay truy vấn dashboard."
+          - id: "D"
+            answer: "Silence xử lý root cause; inhibition tự khởi động lại dịch vụ."
+            explanation: "Sai. Alertmanager chỉ điều phối thông báo cảnh báo chứ không tự thực thi hành động khắc phục hay khởi động lại dịch vụ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tạo silence severity=warning trên toàn công ty khi chỉ bảo trì một dịch vụ. Nguy cơ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số thông báo critical vì warning luôn biến thành critical."
+            explanation: "Sai. Silence chỉ tắt thông báo của các alert khớp matcher, không tự nâng cấp alert warning thành critical."
+          - id: "B"
+            answer: "Che cả warning không liên quan; cần matcher giới hạn phạm vi."
+            explanation: "Đúng. Matcher quá rộng như severity=warning sẽ vô tình tắt mọi cảnh báo warning của các dịch vụ khác không bảo trì; cần thêm matcher cụ thể như service, cluster hoặc env."
+          - id: "C"
+            answer: "Tự đổi nhãn service của mọi alert đang firing thành warning."
+            explanation: "Sai. Silence không làm biến đổi nhãn hay thuộc tính của các alert đang hoạt động."
+          - id: "D"
+            answer: "Khiến Prometheus ngừng thu thập dữ liệu của các dịch vụ."
+            explanation: "Sai. Silence ở Alertmanager không làm Prometheus ngừng scrape metric từ các dịch vụ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Đội trực đã acknowledge một incident nhưng metric vẫn vi phạm SLO. Nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ack tự làm metric trở về ngưỡng bình thường trên toàn hệ."
+            explanation: "Sai. Thao tác acknowledge chỉ cập nhật trạng thái xử lý trên công cụ incident, không tác động tới hệ thống production hay số liệu SLI."
+          - id: "B"
+            answer: "Ack tương đương xóa rule nên alert sẽ không được đánh giá."
+            explanation: "Sai. Rule vẫn tiếp tục được đánh giá định kỳ để theo dõi xem sự cố đã kết thúc hay chưa."
+          - id: "C"
+            answer: "Ack nghĩa là đã nhận xử lý, không đồng nghĩa điều kiện hết lỗi."
+            explanation: "Đúng. Acknowledge chỉ xác nhận đã có kỹ sư tiếp nhận điều tra (giúp dừng escalation), còn sự cố chỉ thực sự kết thúc khi điều kiện lỗi hết vi phạm và alert resolved."
+          - id: "D"
+            answer: "Ack sẽ buộc mọi receiver gửi thông báo resolved tức thì."
+            explanation: "Sai. Alert chưa resolved thì không được phát thông báo resolved giả khi đội trực mới chỉ bấm acknowledge."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một alert vừa hồi phục, đội xử lý cần biết sự cố đã kết thúc. Nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi resolved notification khi hệ thống/kênh có hỗ trợ."
+            explanation: "Đúng. Bật send_resolved: true trên các receiver phù hợp (đặc biệt trên kênh chat/incident tool) giúp đội ngũ biết rõ sự cố đã tự khôi phục và xác minh thời điểm kết thúc."
+          - id: "B"
+            answer: "Gửi repeat notification của alert firing và bỏ trạng thái resolved."
+            explanation: "Sai. Gửi lặp lại thông báo firing sẽ gây hiểu nhầm rằng sự cố vẫn đang tiếp diễn dù hệ thống đã ổn định."
+          - id: "C"
+            answer: "Giữ silence vô thời hạn sau mỗi lần khôi phục thành công."
+            explanation: "Sai. Giữ silence vô thời hạn sẽ che khuất nếu sự cố tái phát về sau."
+          - id: "D"
+            answer: "Đổi severity alert từ warning thành info để giả lập resolved."
+            explanation: "Sai. Severity phản ánh mức nghiêm trọng khi sự cố xảy ra, không phải trạng thái vòng đời resolved của alert."
+        correctAnswerId: "A"
+      - index: 5
+        question: "DB primary hỏng làm hàng trăm dịch vụ báo timeout. Cách giảm bão thông báo hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng mọi retry để dịch vụ khỏi tạo metric báo timeout mới."
+            explanation: "Sai. Tăng retry khi DB đang hỏng không những không hết lỗi mà còn gây bão tải lên hạ tầng khi DB phục hồi."
+          - id: "B"
+            answer: "Tắt toàn bộ alert HTTP của ứng dụng trong mọi tình huống."
+            explanation: "Sai. Tắt hoàn toàn alert ứng dụng sẽ làm bỏ sót các sự cố HTTP độc lập xảy ra khi DB vẫn khỏe."
+          - id: "C"
+            answer: "Inhibit symptom khi root-cause alert cùng phạm vi đang firing."
+            explanation: "Đúng. Thiết lập quy tắc inhibition để khi cảnh báo gốc (DB primary hỏng) đang firing, các cảnh báo hệ quả cùng phạm vi (dịch vụ phụ thuộc báo timeout) sẽ tạm thời bị chặn gửi bão thông báo."
+          - id: "D"
+            answer: "Bỏ group labels để từng Pod phải gửi một notification riêng."
+            explanation: "Sai. Bỏ gom nhóm khiến số lượng thông báo tăng gấp bội theo từng Pod, làm bão cảnh báo trầm trọng hơn."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Nhóm nhận hàng trăm notification không khẩn cấp ngoài giờ. Nên điều chỉnh cách gửi ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mọi warning lên critical để on-call chú ý đồng đều."
+            explanation: "Sai. Nâng warning không khẩn cấp lên critical sẽ khiến on-call bị đánh thức liên tục ngoài giờ bởi các việc có thể đợi."
+          - id: "B"
+            answer: "Gửi cả resolved và firing vào mọi kênh để tăng sự bao phủ."
+            explanation: "Sai. Phát tràn lan sang mọi kênh chỉ làm tăng số lượng thông báo nhiễu mà người trực phải đọc."
+          - id: "C"
+            answer: "Thêm nhiều receiver pager cho tất cả alert có severity info."
+            explanation: "Sai. Severity info là mức thông tin/không khẩn cấp, tuyệt đối không nên định tuyến vào kênh pager đánh thức người trực."
+          - id: "D"
+            answer: "Page sự cố cần xử lý ngay; còn lại gửi qua chat hoặc ticket."
+            explanation: "Đúng. Phân tầng kênh nhận thông báo theo tính khẩn cấp: chỉ sự cố tác động người dùng cần can thiệp ngay mới gửi pager, còn warning/info đẩy vào chat hoặc hệ thống ticket để xử lý trong giờ hành chính."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Bảo trì được lên lịch thường xuyên. Cách quản lý silence nào giảm rủi ro bỏ sót sự cố sau bảo trì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo silence không hết hạn để không phải cập nhật lịch."
+            explanation: "Sai. Silence không thời hạn kết thúc là nguồn rủi ro lớn khiến cảnh báo bị tắt vĩnh viễn sau khi bảo trì đã xong."
+          - id: "B"
+            answer: "Tắt alert rule trong source control mà không có rollback."
+            explanation: "Sai. Sửa Git tắt rule thủ công mà thiếu cơ chế khôi phục dễ dẫn đến quên bật lại rule giám sát."
+          - id: "C"
+            answer: "Đặt matcher hẹp, có hạn hết và rà soát thời điểm bỏ silence."
+            explanation: "Đúng. Giới hạn phạm vi matcher hẹp nhất có thể (đúng service/host/env đang bảo trì), đặt thời gian kết thúc tự động hết hạn và kiểm tra gỡ bỏ/xác minh lại sau bảo trì."
+          - id: "D"
+            answer: "Silence toàn bộ cluster khi chỉ nâng cấp một service nhỏ."
+            explanation: "Sai. Silence cả cluster sẽ làm mù toàn bộ các dịch vụ khác không liên quan trong lúc nâng cấp một service."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Kiểm thử, triển khai an toàn và cải tiến liên tục"
+    questions:
+      - index: 0
+        question: "Muốn biết đường routing mới có gửi critical tới pager đúng không trước khi áp dụng rộng. Cách kiểm thử nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sửa production trực tiếp rồi đợi một sự cố thật xảy ra."
+            explanation: "Sai. Chờ sự cố thật trên production để biết routing có chạy hay không có thể khiến sự cố nghiêm trọng bị gửi sai kênh hoặc mất thông báo."
+          - id: "B"
+            answer: "Dựa vào số lượng metric đang thu thập để kết luận routing."
+            explanation: "Sai. Số lượng metric thu thập không chứng minh được cấu hình cây route và tích hợp webhook/API tới receiver pager hoạt động đúng."
+          - id: "C"
+            answer: "Tạo silence cho toàn bộ route rồi xem notification có xuất hiện."
+            explanation: "Sai. Nếu bật silence cho toàn bộ route thì Alertmanager sẽ chặn thông báo, không thể kiểm chứng việc gửi tới receiver pager."
+          - id: "D"
+            answer: "Tạo alert thử và kiểm tra receiver trong môi trường test."
+            explanation: "Đúng. Sử dụng công cụ kiểm tra route (như amtool config routes test) kết hợp bắn alert giả lập trong môi trường test giúp xác minh cả logic khớp nhãn lẫn kết nối thực tế tới receiver."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong unit test một alert rule có for: 10m, điều gì phải được xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rule luôn firing ở lần đánh giá đầu không cần chờ mười phút."
+            explanation: "Sai. Nếu rule có for: 10m mà firing ngay ở phút thứ 0 là sai hành vi của cơ chế pending/for."
+          - id: "B"
+            answer: "Rule chỉ gửi notification sau khi Prometheus đã restart."
+            explanation: "Sai. Việc đánh giá rule hoạt động theo chu kỳ liên tục khi đang chạy, không phụ thuộc vào thao tác restart Prometheus."
+          - id: "C"
+            answer: "Rule pending trước mốc đủ điều kiện và firing khi đủ thời gian."
+            explanation: "Đúng. Unit test (như promtool test rules) cần kiểm chứng chuỗi thời gian giả lập để chắc chắn alert chỉ ở trạng thái pending trước mốc 10m và chuyển firing đúng sau khi duy trì đủ 10m."
+          - id: "D"
+            answer: "Rule sẽ đổi receiver nếu thời gian đánh giá dài hơn chu kỳ scrape."
+            explanation: "Sai. Receiver được xác định bởi cây route trong Alertmanager dựa theo nhãn, không tự đổi do khoảng thời gian đánh giá."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi thay đổi nhãn, route và ngưỡng cảnh báo qua Git, cách rollout nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Review, thử rule/route, triển khai có giám sát và rollback."
+            explanation: "Đúng. Quy trình alerting-as-code an toàn gồm peer review, chạy test tự động (cú pháp, unit test rule, test routing), theo dõi sau khi triển khai và sẵn sàng rollback nếu báo giả hoặc mất cảnh báo."
+          - id: "B"
+            answer: "Push thẳng mọi rule vào production và bỏ theo dõi sau deploy."
+            explanation: "Sai. Đẩy thẳng không kiểm thử dễ gây lỗi cú pháp làm reload thất bại hoặc gây bão cảnh báo trên production."
+          - id: "C"
+            answer: "Chỉ kiểm tra YAML parse được mà không chạy thử routing."
+            explanation: "Sai. File YAML hợp lệ về cú pháp vẫn có thể chứa biểu thức metric sai, nhãn routing sai chính tả hoặc nhánh route bị che khuất."
+          - id: "D"
+            answer: "Tắt mọi cảnh báo sau mỗi thay đổi để tránh sai ngưỡng."
+            explanation: "Sai. Tắt toàn bộ cảnh báo sau deploy sẽ làm hệ thống mất khả năng giám sát khi thay đổi vừa mới áp dụng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Alert đang firing nhưng người trực không biết xem dữ liệu liên quan ở đâu. Nội dung nào nên có trong annotation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn request_id thay đổi từng giây làm nhãn routing chính."
+            explanation: "Sai. request_id không thuộc annotation hướng dẫn và gắn vào label sẽ gây high cardinality cũng như phá vỡ grouping."
+          - id: "B"
+            answer: "Dùng tên ngẫu nhiên thay summary để tránh trùng tên alert."
+            explanation: "Sai. Summary ngẫu nhiên không cung cấp ngữ cảnh triệu chứng cho người trực và gây khó khăn khi phân nhóm/tra cứu lịch sử."
+          - id: "C"
+            answer: "Mô tả triệu chứng, impact, link dashboard và runbook phù hợp."
+            explanation: "Đúng. Annotations (như summary, description, dashboard_url, runbook_url) giúp kỹ sư on-call nắm ngay triệu chứng, phạm vi tác động và mở thẳng trang chẩn đoán cùng tài liệu xử lý."
+          - id: "D"
+            answer: "Chứa password để on-call truy cập ngay mà không cần quản lý bí mật."
+            explanation: "Sai. Tuyệt đối không đưa mật khẩu hay thông tin nhạy cảm vào annotation của alert vì nội dung alert được gửi qua nhiều kênh thông báo và lưu log."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Bộ thu thập alert chết nhưng dịch vụ ứng dụng vẫn khỏe, làm sao phát hiện đường giám sát không còn sống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt tất cả exporter để xác nhận không có alert xuất hiện."
+            explanation: "Sai. Tắt toàn bộ exporter sẽ làm mù hệ thống giám sát thật, không phải giải pháp kiểm tra sức khỏe pipeline liên tục."
+          - id: "B"
+            answer: "Thiết kế heartbeat/dead-man check với kênh theo dõi độc lập."
+            explanation: "Đúng. Rule luôn firing (như Watchdog với vector(1)) gửi định kỳ tới một hệ thống bên ngoài độc lập; nếu dịch vụ bên ngoài ngừng nhận heartbeat thì lập tức báo động đường pipeline giám sát đã đứt."
+          - id: "C"
+            answer: "Dùng latency từ ứng dụng làm bằng chứng pipeline luôn hoạt động."
+            explanation: "Sai. Nếu bộ đánh giá hoặc Alertmanager đã chết thì dù latency ứng dụng thay đổi thế nào cũng không có cảnh báo nào được gửi đi."
+          - id: "D"
+            answer: "Chỉ mở rộng CPU máy Prometheus vì lỗi nào cũng do tải cao."
+            explanation: "Sai. Pipeline cảnh báo có thể đứt do lỗi mạng, chứng chỉ webhook hết hạn, cấu hình sai hoặc lỗi tiến trình Alertmanager chứ không chỉ do thiếu CPU."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Sau một quý, đội muốn đo chất lượng hệ thống alerting. Chỉ số nào nên đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi false page, ack time, alert hữu ích và outage bỏ sót."
+            explanation: "Đúng. Đánh giá hiệu quả alerting qua tỷ lệ báo giả (false positive), tỷ lệ bỏ sót sự cố (false negative), thời gian phản hồi/ack (MTTA) và tỷ lệ alert thực sự dẫn đến hành động có ích."
+          - id: "B"
+            answer: "Tổng số label ở mọi metric mà không xem có người xử lý không."
+            explanation: "Sai. Số lượng label nhiều không đồng nghĩa cảnh báo chất lượng hơn, thậm chí còn làm tăng chi phí lưu trữ."
+          - id: "C"
+            answer: "Số dashboard được tạo trong quý bất kể ảnh hưởng tới vận hành."
+            explanation: "Sai. Số lượng dashboard không đo lường độ chính xác, tính kịp thời hay mức độ giảm nhiễu của hệ thống cảnh báo."
+          - id: "D"
+            answer: "Số message trong chat mà không phân loại tín hiệu cảnh báo."
+            explanation: "Sai. Đếm tổng số tin nhắn chat không phân biệt được đó là tin báo sự cố chính xác hay tin nhắn rác gây nhiễu."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Sau incident, một alert đến muộn còn runbook thiếu bước khôi phục. Cải tiến tiếp theo nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số người trong mọi kênh mà không xem lại tín hiệu kích hoạt."
+            explanation: "Sai. Thêm người nhận không giúp alert kích hoạt sớm hơn cũng không giải quyết việc runbook thiếu hướng dẫn."
+          - id: "B"
+            answer: "Dùng timeline sự cố để sửa ngưỡng, rule và runbook rồi test lại."
+            explanation: "Đúng. Trong buổi postmortem, đối chiếu dòng thời gian sự cố giúp xác định nguyên nhân chậm trễ (cửa sổ đo, mệnh đề for, ngưỡng) để tinh chỉnh rule, bổ sung bước khôi phục vào runbook và kiểm thử lại."
+          - id: "C"
+            answer: "Xóa tất cả historical alert để dashboard không hiện lỗi cũ."
+            explanation: "Sai. Xóa dữ liệu lịch sử làm mất bằng chứng phân tích xu hướng và đối chiếu sự cố về sau."
+          - id: "D"
+            answer: "Giữ nguyên rule nếu incident đã khép lại và SLO chưa đổi."
+            explanation: "Sai. Nếu đã thấy rõ cảnh báo đến muộn và runbook thiếu bước thì giữ nguyên sẽ khiến sự cố tương tự tiếp tục xử lý chậm."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Dịch vụ ít traffic có một lỗi trong vài phút khiến tỷ lệ lỗi tăng vọt. Nên đánh giá alert theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào tỷ lệ tại một điểm đo mà bỏ số lượng request."
+            explanation: "Sai. Khi lưu lượng rất thấp (ví dụ 1 hoặc 2 request), chỉ một lỗi lẻ cũng đẩy tỷ lệ lỗi lên 50%-100% và gây page giả liên tục."
+          - id: "B"
+            answer: "Kết hợp tỷ lệ lỗi với số mẫu và cửa sổ phù hợp mức ảnh hưởng."
+            explanation: "Đúng. Có thể kết hợp điều kiện tỷ lệ lỗi với ngưỡng số request tối thiểu (minimum volume), kéo dài cửa sổ đánh giá hoặc kết hợp synthetic check để phản ánh đúng mức ảnh hưởng thực."
+          - id: "C"
+            answer: "Đo CPU thay cho lỗi request khi lưu lượng đang rất thấp."
+            explanation: "Sai. CPU không phản ánh được dịch vụ có đang trả lỗi HTTP 5xx hay không khi lượng truy cập thấp."
+          - id: "D"
+            answer: "Bỏ mọi cảnh báo cho dịch vụ ít request trong toàn bộ kỳ SLO."
+            explanation: "Sai. Bỏ hoàn toàn cảnh báo sẽ làm dịch vụ ít traffic bị mù hoàn toàn khi hỏng thật hoặc bị sự cố kéo dài."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Một alert không khớp nhánh routing chuyên biệt nào trong cây route. Điều gì cần được kiểm thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Receiver mặc định ở tuyến gốc sẽ nhận và xử lý alert đúng."
+            explanation: "Đúng. Trong Alertmanager, cây route luôn có một route gốc (root route) đóng vai trò fallback; cần kiểm thử để bảo đảm alert không khớp nhánh con nào vẫn rơi về receiver mặc định hợp lệ thay vì bị bỏ rơi."
+          - id: "B"
+            answer: "Alert luôn bị loại khỏi hệ thống vì không có route nhánh khớp."
+            explanation: "Sai. Alert không khớp nhánh con (và không bị chặn bởi silence/inhibit) không tự động bị hủy mà sẽ dùng receiver của route cha/gốc."
+          - id: "C"
+            answer: "Alert tự được chuyển tới tất cả receiver đã cấu hình trong hệ."
+            explanation: "Sai. Alertmanager không phát broadcast tới toàn bộ receiver khi không khớp nhánh con; nó chỉ gửi tới receiver mặc định của nhánh gốc (trừ khi dùng continue: true ở các nhánh khớp)."
+          - id: "D"
+            answer: "Prometheus tự viết lại nhãn severity để khớp một route khác."
+            explanation: "Sai. Prometheus đánh giá rule xong là đẩy alert sang Alertmanager; hệ thống không tự sửa nhãn severity khi không khớp nhánh route."
+        correctAnswerId: "A"

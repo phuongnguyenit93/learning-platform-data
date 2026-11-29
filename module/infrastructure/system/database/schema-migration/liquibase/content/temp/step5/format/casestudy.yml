@@ -1,0 +1,490 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tổ chức changelog, định danh changeset, checksum và include"
+    cases:
+      - index: 0
+        situation: "Một dự án Spring Boot có changelog chính gồm các changeset tạo bảng customer và orders; khi một lập trình viên chuyển thứ tự include để gom tệp theo thư mục, môi trường trống dựng thành công nhưng cơ sở dữ liệu đang chạy báo lỗi khóa ngoại trong đợt triển khai tiếp theo."
+        resolve: "Giữ nguyên trình tự thực thi lịch sử của các changeset đã phát hành (chỉ nối tiếp changeset mới vào cuối thay vì đảo vị trí `include` cũ), tách lệnh tạo khóa ngoại vào changeset đứng sau khi cả hai bảng đã tồn tại, và dùng `logicalFilePath` cố định nếu cần sắp xếp lại thư mục vật lý mà không làm thay đổi định danh hay thứ tự chạy ban đầu."
+        knowledge: "Liquibase chạy tuần tự các changeset theo thứ tự `include` trên DB trống nhưng bỏ qua những changeset đã có trong `DATABASECHANGELOG` trên DB đang chạy; đảo thứ tự `include` khiến môi trường mới và môi trường hiện hữu đi qua hai lịch sử áp dụng lệch nhau và dễ lỗi phụ thuộc khóa ngoại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nhóm phát triển tạo hai changeset ở hai nhánh Git với cùng id và author trong cùng tệp changelog; sau khi gộp nhánh, Liquibase phát hiện định danh trùng dù hai changeset tạo hai bảng khác nhau."
+        resolve: "Đổi `id` của một trong hai changeset vừa merge sang định danh duy nhất theo quy ước chung (ví dụ gắn tiền tố ngày/mã ticket như `20261128-02-create-table` hoặc tách mỗi thay đổi thành tệp riêng), và bật bước `liquibase validate` bắt buộc trong CI cho mọi pull request để chặn trùng định danh trước khi gộp nhánh."
+        knowledge: "Liquibase xác định danh tính duy nhất của mỗi changeset bằng bộ ba `(id, author, filepath)` trong bảng `DATABASECHANGELOG`; hai changeset trùng cả ba thuộc tính này bị xem là xung đột định danh ngay lúc phân tích changelog bất kể câu lệnh SQL bên trong khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một changeset đã chạy trên production được sửa lại tên cột cho đúng convention thay vì tạo thay đổi mới; lần khởi động ứng dụng tiếp theo thất bại vì checksum lưu trong DATABASECHANGELOG khác checksum tính từ changelog hiện tại."
+        resolve: "Khôi phục nguyên văn nội dung changeset cũ đã chạy để giữ nguyên checksum khớp với `DATABASECHANGELOG`, rồi bổ sung một changeset mới ở cuối changelog sử dụng `renameColumn` (hoặc quy trình đổi tên tương thích ngược đa pha) để thực hiện thay đổi tên cột trên mọi môi trường một cách nhất quán."
+        knowledge: "Mỗi changeset đã chạy được Liquibase tính mã băm (`MD5SUM`) và lưu vào `DATABASECHANGELOG`; bất kỳ chỉnh sửa nào lên changeset đã triển khai (kể cả sửa tên cột) sẽ khiến checksum tính lại không khớp và kích hoạt lỗi `ValidationFailedException` để bảo vệ tính toàn vẹn lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong lúc sửa lỗi gấp, đội vận hành chạy clearCheckSums sau khi thay nội dung changeset đã triển khai; pipeline bắt đầu chạy lại nhưng bảng thực tế ở production không giống bảng mà tệp changelog hiện tại mô tả."
+        resolve: "Không lạm dụng `clearCheckSums` để bỏ qua lỗi sửa changeset cũ; đối chiếu cấu trúc bảng thực tế trên production với bản dựng sạch từ changelog bằng `liquibase diff`, hoàn nguyên changeset cũ về đúng trạng thái đã chạy trước đó rồi tạo changeset mới bù phần chênh lệch để đồng bộ lại tất cả môi trường."
+        knowledge: "Lệnh `clearCheckSums` chỉ xóa cột `MD5SUM` trong `DATABASECHANGELOG` để Liquibase ghi đè checksum mới cho các bản ghi đã đánh dấu chạy mà không thực thi lại phần SQL vừa sửa, dẫn tới hiện tượng lệch cấu trúc ngầm (schema drift) giữa production và mã nguồn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một changeset tạo view có runOnChange và được sửa nhiều lần để cập nhật SQL; sau khi merge nhánh, môi trường A áp dụng phiên bản mới còn môi trường B vẫn có checksum cũ do điều kiện kích hoạt và thứ tự triển khai khác nhau."
+        resolve: "Khi dùng `runOnChange='true'` cho đối tượng thay thế được như `CREATE OR REPLACE VIEW`, cần bảo đảm định nghĩa view hoàn toàn idempotent, không gắn kèm điều kiện `context`/`label`/`preCondition` khác nhau giữa các môi trường và đồng bộ phát hành tuần tự theo nhánh/tag chuẩn để cả môi trường A và B cùng nhận phiên bản mới nhất."
+        knowledge: "Thuộc tính `runOnChange='true'` chỉ chạy lại changeset khi checksum của nó khác với giá trị trong `DATABASECHANGELOG` tại thời điểm `update`; khác biệt về điều kiện lọc hoặc thứ tự merge/deploy giữa môi trường A và B khiến hai nơi áp dụng ở các thời điểm và phiên bản checksum khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một changeset dùng runAlways để cập nhật thông tin build mỗi lần ứng dụng khởi động; sau khi thêm thao tác ghi dữ liệu nghiệp vụ vào cùng changeset, số lần cập nhật thực tế tăng theo số lần pod restart."
+        resolve: "Tách ngay thao tác ghi dữ liệu nghiệp vụ ra khỏi changeset `runAlways` sang một changeset chuẩn (`runAlways='false'`) chạy đúng một lần duy nhất, chỉ giữ `runAlways='true'` cho phần cập nhật trạng thái build mang tính idempotent thuần túy."
+        knowledge: "Thuộc tính `runAlways='true'` buộc Liquibase thực thi lại changeset trong mọi lần chạy `update` bất kể checksum không đổi; đặt lệnh DML nghiệp vụ không idempotent vào cùng changeset đó sẽ lặp lại tác dụng phụ mỗi lần pod khởi động lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội phát triển đưa tệp changelog từ db/changelog sang database/migrations để tổ chức lại repository; mặc dù id và author không đổi, Liquibase xem các changeset là mới vì đường dẫn định danh thay đổi và cố tạo lại bảng đã tồn tại."
+        resolve: "Khai báo thuộc tính `logicalFilePath` trên thẻ `<databaseChangeLog>` (hoặc trên từng changeset cũ) giữ nguyên đường dẫn định danh cũ trước khi di chuyển tệp sang `database/migrations`, sau đó kiểm tra bằng `liquibase status` trên bản sao DB đã chạy để xác nhận không có changeset cũ nào bị đánh dấu pending."
+        knowledge: "Vì định danh duy nhất của changeset gồm cả `filepath` bên cạnh `id` và `author`, thay đổi đường dẫn tệp vật lý mà không cố định `logicalFilePath` khiến Liquibase xem toàn bộ các changeset cũ là chưa từng chạy và thực thi lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hai module dùng includeAll trỏ tới cùng thư mục nhưng thứ tự các tệp khi phát triển không được kiểm tra kỹ; trên một môi trường mới, changeset thêm khóa ngoại được xét trước changeset tạo bảng đích và quá trình khởi tạo dừng giữa chừng."
+        resolve: "Thay `includeAll` bằng các thẻ `<include>` liệt kê tường minh theo đúng thứ tự phụ thuộc trong changelog tổng (hoặc áp dụng quy tắc đặt tên tệp có tiền tố số tăng dần chặt chẽ như `001_...`, `002_...` và kiểm thử dựng từ DB trống trên CI)."
+        knowledge: "`includeAll` nạp các tệp trong thư mục theo thứ tự chữ cái (lexicographical order) của tên tệp; khi không kiểm soát quy ước đặt tên theo thứ tự thực thi, changeset tham chiếu khóa ngoại có thể chạy trước changeset tạo bảng đích trên môi trường mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng có changelog chính tham chiếu tới SQL file bằng đường dẫn tương đối; khi chạy bằng Maven plugin tại thư mục gốc thì thành công nhưng khi CI chạy Liquibase CLI từ thư mục khác lại không tìm thấy tệp SQL."
+        resolve: "Bổ sung `relativeToChangelogFile='true'` trên các thẻ `<sqlFile>` và `<include>` (hoặc thống nhất cấu hình `searchPath` / classpath đóng gói chuẩn giữa Maven plugin và CLI) để đường dẫn tệp luôn phân giải theo vị trí của tệp changelog chứ không theo thư mục làm việc hiện hành."
+        knowledge: "Nếu không bật `relativeToChangelogFile='true'`, Liquibase tìm kiếm tệp tham chiếu dựa trên `searchPath` hoặc thư mục làm việc (working directory) của tiến trình gọi lệnh, dẫn tới sự khác biệt giữa Maven chạy tại project root và CLI chạy ở thư mục khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một nhóm tạo changelog XML trong khi nhóm khác dùng YAML và formatted SQL; sau khi ghép tất cả vào changelog tổng, một changeset được đánh dấu đã chạy nhưng phụ lục SQL kỳ vọng không được thực hiện do cấu hình include và đường dẫn."
+        resolve: "Kiểm tra đúng định dạng header `--liquibase formatted sql` ở dòng đầu tiên và khai báo `--changeset author:id` chuẩn xác của tệp SQL, dùng `<include>` với `relativeToChangelogFile='true'` thay cho nhầm lẫn đường dẫn giữa các format XML/YAML/SQL, và chạy `liquibase updateSQL` + integration test trên DB sạch để kiểm chứng từng câu lệnh được sinh."
+        knowledge: "Liquibase phân tích tệp `.sql` theo chuẩn formatted SQL chỉ khi dòng đầu tiên đúng cú pháp `--liquibase formatted sql` và mỗi thay đổi được phân tách bằng `--changeset`; cấu hình sai đường dẫn `include`/`sqlFile` hoặc thiếu header khi trộn đa định dạng dễ khiến changeset đánh dấu chạy rỗng hoặc sai phạm vi SQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lọc môi trường với context, label, property, precondition và dbms"
+    cases:
+      - index: 0
+        situation: "Changeset tạo index được đặt context dev để giảm thời gian build môi trường thử nghiệm; bản phát hành production lọc context khác nên truy vấn mới chạy chậm, dù pipeline báo tất cả changeset được chọn đã áp dụng."
+        resolve: "Không gắn `context='dev'` cho các thay đổi schema hoặc index phục vụ truy vấn production; giữ mọi thay đổi cấu trúc và index bắt buộc không gắn `context` (hoặc bao gồm mọi môi trường), chỉ dùng `context='dev,test'` cho dữ liệu giả lập kiểm thử và kiểm tra chặt trong review PR."
+        knowledge: "Khi chạy `update` với bộ lọc `contexts=prod`, Liquibase bỏ qua hoàn toàn các changeset chỉ mang `context='dev'` và vẫn kết thúc với trạng thái thành công vì bộ lọc xem đây là hành vi có chủ đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một changeset chỉ dành cho khách hàng có tính năng premium được gắn label, nhưng lệnh update trong CI không truyền đúng bộ lọc label; triển khai vẫn thành công song bảng cấu hình mới vắng mặt tại một số môi trường."
+        resolve: "Chuẩn hóa cấu hình `--label-filter` (hoặc `spring.liquibase.label-filter`) trong biến môi trường CI/CD cho từng môi trường khách hàng/gói tính năng, đồng thời bổ sung bước kiểm tra đối chiếu `liquibase status` và kiểm tra sự tồn tại của các bảng bắt buộc sau khi chạy migration."
+        knowledge: "`label` gắn trên changeset chỉ được thực thi khi khớp với biểu thức `--label-filter` truyền vào lúc chạy `update`; truyền thiếu hoặc sai bộ lọc nhãn khiến changeset bị bỏ qua âm thầm mà pipeline không báo lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Changelog sử dụng property tên schemaName để triển khai trên ba môi trường; giá trị trong CI bị lấy nhầm từ cấu hình staging nên changeset được thực thi vào schema không đúng dù kết nối database đúng máy chủ."
+        resolve: "Xóa giá trị fallback mặc định dễ trỏ nhầm staging trong tệp cấu hình chung, ép buộc truyền tường minh biến `schemaName` theo từng môi trường trong CI/CD (báo lỗi nếu thiếu), kết hợp `preConditions` kiểm tra ngữ cảnh kết nối và phân quyền tài khoản DB chỉ ghi được trên đúng schema của môi trường đó."
+        knowledge: "`changelogParameters` (như `${schemaName}`) được thay thế trực tiếp vào câu lệnh SQL trước khi thực thi; nếu CI nạp nhầm biến môi trường và tài khoản migration có quyền trên nhiều schema trong cùng database, Liquibase sẽ thực thi hợp lệ nhưng vào sai schema."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm sản phẩm sao chép changelog giữa hai ứng dụng và đổi author của changeset đã chạy; khi chúng dùng chung database, Liquibase xem chúng như hai changeset khác nhau và một lệnh thêm cột bị thử thực hiện lần hai."
+        resolve: "Không sao chép các changeset đã chạy sang ứng dụng thứ hai dùng chung bảng `DATABASECHANGELOG`; tách riêng bảng lịch sử (`databaseChangeLogTableName` và `databaseChangeLogLockTableName`) cho từng ứng dụng hoặc gom quản lý schema dùng chung vào một repository migration duy nhất."
+        knowledge: "Khi hai ứng dụng trỏ vào chung một database và cùng dùng bảng `DATABASECHANGELOG` mặc định, việc đổi `author` hoặc `filepath` ở bản sao làm thay đổi định danh `(id, author, filepath)` nên Liquibase cố chạy lại lệnh `addColumn` trên cột đã tồn tại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một changeset được thêm điều kiện tableExists để hỗ trợ cài đặt trên database đã có bảng; staging qua precondition còn môi trường production không có bảng và pipeline bỏ qua bước tạo bảng mà không báo lỗi trực tiếp."
+        resolve: "Sửa lại logic `preCondition`: nếu ý định là tạo bảng khi chưa tồn tại thì phải dùng `<not><tableExists .../></not>` kết hợp `onFail='MARK_RAN'` (hoặc gỡ bỏ precondition và dùng `changelogSync` làm baseline cho môi trường cũ), thay vì dùng `tableExists` khiến môi trường trống bỏ qua bước tạo bảng."
+        knowledge: "`preCondition` quyết định có chạy changeset hay không theo `onFail` (`HALT`, `MARK_RAN`, `CONTINUE`, `WARN`); viết ngược điều kiện hoặc đặt `onFail='CONTINUE'`/`MARK_RAN'` làm môi trường chưa có bảng bỏ qua thay đổi bắt buộc mà vẫn báo pipeline thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm đặt onFail=MARK_RAN cho precondition kiểm tra dữ liệu cũ, nhưng điều kiện tại production không đáp ứng; DATABASECHANGELOG ghi changeset đã chạy trong khi thao tác backfill cần thiết chưa hề được áp dụng."
+        resolve: "Thay `onFail='MARK_RAN'` bằng `onFail='HALT'` cho mọi precondition kiểm tra điều kiện dữ liệu bắt buộc (vì `MARK_RAN` chỉ dùng khi kết quả mong muốn của changeset đã tồn tại sẵn), tạo changeset mới thực hiện lại bước backfill bị bỏ sót trên production và kiểm chứng dữ liệu sau khi chạy."
+        knowledge: "Tùy chọn `onFail='MARK_RAN'` chỉ bỏ qua thực thi SQL của changeset nhưng vẫn ghi bản ghi `EXECUTED` vào `DATABASECHANGELOG`, khiến Liquibase không bao giờ chạy lại thao tác backfill đó ở các lần triển khai sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một changeset thêm ràng buộc NOT NULL chỉ chạy nếu số hàng có giá trị NULL bằng không; trong production còn hàng triệu bản ghi cũ chưa được chuyển đổi nên precondition dừng triển khai sau khi các bước trước đã hoàn tất."
+        resolve: "Thực hiện backfill toàn bộ hàng triệu bản ghi `NULL` trên production theo từng lô nhỏ trước (hoặc thêm bước chuẩn bị dữ liệu sạch trước khi phát hành thay đổi `NOT NULL`), kiểm tra trước số lượng `NULL` trên production bằng truy vấn chuẩn bị, rồi chạy tiếp `update` để áp dụng từ changeset đang dừng mà không cần chạy lại các bước đã hoàn tất."
+        knowledge: "Precondition của một changeset chỉ kiểm tra ngay tại bước đó và dừng pipeline (`onFail='HALT'`) khi không đạt điều kiện, trong khi các changeset đứng trước nó đã được commit và lưu trạng thái vào `DATABASECHANGELOG`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Precondition chạy truy vấn đếm toàn bộ bảng giao dịch hàng trăm triệu hàng trước mỗi thay đổi; giờ triển khai, Liquibase mất nhiều phút ở bước kiểm tra và giữ quy trình phát hành dù SQL migration chính tương đối nhanh."
+        resolve: "Thay câu lệnh đếm toàn bảng `SELECT COUNT(*)` bằng kiểm tra tồn tại dừng sớm (`SELECT CASE WHEN EXISTS (SELECT 1 FROM transactions WHERE col IS NULL) THEN 1 ELSE 0 END` kèm index phù hợp), hoặc chuyển bước kiểm toán dữ liệu lớn sang công đoạn chuẩn bị trước giờ triển khai thay vì chạy trong lúc giữ `DATABASECHANGELOGLOCK`."
+        knowledge: "`sqlCheck` trong precondition chạy câu SQL trực tiếp trong lúc Liquibase đang giữ khóa triển khai; dùng `COUNT(*)` buộc DB quét toàn bộ hàng trăm triệu bản ghi ngay cả khi chỉ cần biết có tồn tại ít nhất một hàng vi phạm hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Changelog khai báo dbms để thay đổi cú pháp tạo index phù hợp từng hệ quản trị; khi triển khai song song PostgreSQL và Oracle, một nhánh SQL bị bỏ qua khiến hai môi trường có index khác nhau."
+        resolve: "Kiểm tra đúng tên định danh `dbms` chuẩn của Liquibase (`postgresql`, `oracle`), đối xứng đầy đủ các nhánh thay thế cho cả hai hệ quản trị khi dùng thẻ `<sql>` đặc thù, và chạy kiểm thử tích hợp CI trên cả container PostgreSQL lẫn Oracle để xác minh kết quả schema tương đương."
+        knowledge: "Thuộc tính `dbms` lọc thực thi changeset theo tên loại cơ sở dữ liệu đang kết nối; sai tên định danh (như viết `postgres` thay vì `postgresql`) hoặc thiếu changeset nhánh tương ứng cho hệ quản trị còn lại sẽ khiến một môi trường bị thiếu index."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đồng bộ lịch sử DATABASECHANGELOG, schema drift và lock triển khai"
+    cases:
+      - index: 0
+        situation: "Đội DBA thêm một cột bằng tay để chữa lỗi production, sau đó bản phát hành chính thức mang changeset thêm cột đó; môi trường production báo cột đã tồn tại còn staging triển khai bình thường."
+        resolve: "Ngăn chặn chỉnh sửa DDL thủ công ngoài changelog trên production; để xử lý sự cố đã phát sinh, kiểm tra định nghĩa cột DBA tạo đã khớp chính xác chưa rồi dùng `<preConditions onFail='MARK_RAN'><not><columnExists .../></not></preConditions>` trên changeset thêm cột (hoặc chạy `changelogSync` riêng cho changeset đó sau khi đối chiếu chính xác)."
+        knowledge: "Liquibase không tự động bỏ qua lệnh `addColumn` dựa trên trạng thái bảng thực tế mà chỉ tra cứu trong `DATABASECHANGELOG`; mọi thay đổi thủ công ngoài luồng đều tạo ra schema drift và gây lỗi xung đột khi changelog chính thức đi tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một kỹ sư dùng diffChangelog tạo hàng chục changeset từ database thử nghiệm đang có thêm bảng tạm; khi đưa vào pull request, tệp đề xuất xóa những đối tượng production đang sử dụng nhưng không tồn tại ở máy nguồn."
+        resolve: "Không commit trực tiếp kết quả sinh từ `diffChangelog` từ môi trường thử nghiệm chứa dữ liệu/bảng tạm: luôn review kỹ từng changeset tạo ra, loại bỏ mọi thay đổi không thuộc tính năng (đặc biệt các lệnh `dropTable`/`dropColumn`), hoặc chỉ chạy diff so với một cơ sở dữ liệu tham chiếu sạch dựng từ chính changelog hiện hành."
+        knowledge: "Lệnh `diffChangelog` so sánh mù trạng thái toàn bộ hai schema tại thời điểm chạy nên sẽ sinh lệnh tạo cho các bảng tạm ở nguồn và sinh lệnh xóa cho những đối tượng chỉ có ở đích nhưng vắng mặt trên máy thử nghiệm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "DATABASECHANGELOG của production ghi changeset đã thực thi thành công, nhưng bảng tương ứng bị xóa trong một đợt bảo trì thủ công; lần update tiếp theo không tạo lại bảng khiến ứng dụng báo thiếu quan hệ."
+        resolve: "Khôi phục bảng từ bản sao lưu nếu cần giữ dữ liệu, hoặc nếu cần dựng lại bảng từ changelog thì xóa dòng ghi nhận tương ứng trong `DATABASECHANGELOG` theo quy trình kiểm soát của DBA rồi chạy lại `liquibase update` (hoặc thêm changeset mới với precondition kiểm tra bảng chưa tồn tại), đồng thời khóa quyền thao tác xóa thủ công trên production."
+        knowledge: "Liquibase chỉ dựa vào lịch sử trong `DATABASECHANGELOG` để xác định changeset nào đã hoàn tất; nếu đối tượng bị xóa thủ công ở ngoài mà bản ghi lịch sử vẫn còn, mọi lần `update` sau đều bỏ qua changeset tạo bảng cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm nhập cơ sở dữ liệu kế thừa có sẵn schema rồi dùng changelogSync để đánh dấu baseline; sau đó phát hiện vài index và constraint thực tế chưa tồn tại như baseline mô tả dù DATABASECHANGELOG cho thấy mọi changeset đã chạy."
+        resolve: "Chạy `liquibase diff` giữa cơ sở dữ liệu kế thừa với một cơ sở dữ liệu trống đã chạy bộ changelog baseline để phát hiện mọi index và constraint còn thiếu, rồi viết các changeset bổ sung có kiểm tra precondition (`not indexExists`) nhằm đồng bộ hoàn toàn schema thực tế về đúng chuẩn baseline."
+        knowledge: "Lệnh `changelogSync` chỉ ghi đánh dấu toàn bộ changeset trong changelog là đã chạy vào `DATABASECHANGELOG` mà không thực thi SQL hay kiểm chứng cấu trúc bảng, index và constraint thực tế trên DB kế thừa có khớp hoàn toàn hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng khởi động hai mươi replica cùng lúc, mỗi replica tự chạy Liquibase update; nhiều replica chờ DATABASECHANGELOGLOCK và một số pod vượt thời gian readiness trước khi migration kết thúc."
+        resolve: "Tách bước chạy Liquibase ra khỏi quá trình khởi động của các pod ứng dụng: thực thi migration một lần duy nhất trong pipeline CI/CD hoặc một Kubernetes `Job`/`initContainer` trước khi rollout 20 replica, và tắt tự chạy Liquibase trong runtime Spring Boot (`spring.liquibase.enabled=false`)."
+        knowledge: "Liquibase dùng bảng `DATABASECHANGELOGLOCK` bảo đảm chỉ một tiến trình được cập nhật schema tại một thời điểm; khởi động đồng loạt 20 pod đều chạy migration khiến 19 pod phải chờ khóa và dễ vượt timeout của readiness/startup probe khi migration chạy lâu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Pipeline CI/CD và tiến trình Spring Boot cùng được cấu hình chạy migration trước khi phục vụ request; khi triển khai đồng thời, hai tiến trình tranh lock Liquibase và việc phát hành bị kéo dài so với kỳ vọng."
+        resolve: "Quy định một cơ chế chạy migration duy nhất (ưu tiên chạy ở bước CI/CD hoặc deployment job trước khi khởi chạy phiên bản ứng dụng mới) và tắt cấu hình tự chạy Liquibase khi khởi động trong profile production của Spring Boot để tránh tranh chấp khóa kép."
+        knowledge: "Chạy đồng thời cả Liquibase CLI/Maven trong CI/CD lẫn Liquibase nhúng trong Spring Boot tạo ra hai tiến trình cạnh tranh cùng khóa `DATABASECHANGELOGLOCK`, gây chờ đợi hoặc lỗi hết thời gian chờ khóa (`LockException`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một job triển khai bị tắt bất ngờ lúc đang thực hiện thay đổi schema; lần chạy sau bị chặn vì DATABASECHANGELOGLOCK vẫn ở trạng thái đã khóa dù không còn tiến trình Liquibase nào đang làm việc."
+        resolve: "Kiểm tra trên database bảo đảm không còn tiến trình Liquibase hay câu SQL migration nào đang chạy (`pg_stat_activity`/`V$SESSION`), kiểm chứng trạng thái changeset đang chạy dở trước lúc sập và xử lý phần dở dang nếu không nằm trong transaction nguyên tử, sau đó mới chạy `liquibase releaseLocks` để mở khóa và thực hiện lại `update`."
+        knowledge: "Liquibase lưu trạng thái khóa trong bảng `DATABASECHANGELOGLOCK` và chỉ tự mở khóa ở bước kết thúc bình thường; nếu job bị `SIGKILL` hoặc mất kết nối đột ngột giữa chừng, cờ `LOCKED = TRUE` sẽ tồn tại vĩnh viễn cho tới khi được giải phóng thủ công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tương thích schema khi rolling deployment và ràng buộc bảng lớn"
+    cases:
+      - index: 0
+        situation: "Hai nhóm phát triển cùng tạo changeset thay đổi bảng users ở hai nhánh khác nhau; khi deploy theo thứ tự ngược giữa staging và production, thay đổi thuộc nhánh thứ hai không còn tương thích với trạng thái schema hiện tại."
+        resolve: "Áp dụng quy trình kiểm tra xung đột changelog trên bảng dùng chung khi review pull request, ưu tiên thiết kế các thay đổi mang tính cộng thêm tương thích ngược (expand-first), và khi phát hiện hai nhánh cùng tác động vào một cột/ràng buộc thì hợp nhất thành trình tự tương thích hoặc thêm precondition bảo vệ trước khi triển khai production."
+        knowledge: "Thứ tự triển khai các nhánh trên từng môi trường trực tiếp quyết định lịch sử `DATABASECHANGELOG` tại nơi đó; triển khai ngược thứ tự giữa staging và production có thể làm giả định trạng thái tiền điều kiện của nhánh thứ hai bị sai lệch."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một changeset thêm cột cho chức năng mới được phát hành cùng lúc với phiên bản Java bắt đầu ghi dữ liệu vào cột đó; trong đợt rolling deployment, các pod cũ và mới có lúc giao tiếp với schema không tương thích."
+        resolve: "Chia việc phát hành thành hai bước theo mẫu Expand-Contract: Bước 1 chạy Liquibase thêm cột mới ở trạng thái cho phép `NULL` (hoặc có giá trị mặc định) trước khi rollout ứng dụng mới; Bước 2 triển khai cuốn chiếu ứng dụng Java sử dụng cột mới; và nếu cần ràng buộc `NOT NULL`, chỉ bổ sung ở Bước 3 sau khi toàn bộ pod cũ đã dừng."
+        knowledge: "Trong rolling deployment, pod phiên bản cũ và mới chạy đồng thời trên cùng một database; nếu code mới chạy trước khi cột tồn tại hoặc schema khóa chặt (`NOT NULL` không default) trước khi code cũ tắt hết thì giao dịch sẽ lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm đổi tên cột email thành email_address trong một changeset duy nhất; khi một nửa pod vẫn chạy phiên bản cũ, các truy vấn đọc email bắt đầu lỗi dù migration đã được đánh dấu thành công."
+        resolve: "Thực hiện đổi tên cột không gián đoạn theo quy trình Expand-Contract 4 pha: (1) thêm cột `email_address` cho phép `NULL`, (2) triển khai ứng dụng ghi kép cả `email` lẫn `email_address` (hoặc dùng trigger đồng bộ tạm) và backfill dữ liệu cũ, (3) rollout phiên bản ứng dụng đọc hoàn toàn từ `email_address`, và (4) chỉ chạy changeset xóa cột `email` sau khi 100% pod cũ đã tắt."
+        knowledge: "Đổi tên cột trực tiếp (`renameColumn`) làm biến mất ngay định danh `email` cũ, khiến toàn bộ các câu SQL từ những pod phiên bản cũ đang chạy song song trong đợt rolling deployment bị lỗi thiếu cột hàng loạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng muốn bỏ cột address cũ sau khi phát hành cơ chế lưu địa chỉ mới; dữ liệu vẫn được ghi vào cột cũ bởi một consumer chạy chậm nên việc xóa cột ngay khiến một phần sự kiện không còn được xử lý đúng."
+        resolve: "Hoãn changeset `dropColumn` sang bản phát hành sau khi đã hoàn tất di chuyển và xác nhận qua log/metrics (trong khoảng thời gian quan sát an toàn) rằng tất cả consumer bất đồng bộ, job nền và báo cáo đã ngừng hoàn toàn việc đọc/ghi vào cột `address` cũ."
+        knowledge: "Trong hệ thống hướng sự kiện hoặc đa dịch vụ, các consumer bất đồng bộ xử lý thông điệp trễ vẫn mang schema cũ trong payload/truy vấn; xóa cột (pha Contract) ngay khi mới nâng cấp ứng dụng chính sẽ làm hỏng quá trình xử lý các sự kiện tồn đọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Changeset bổ sung cột NOT NULL kèm giá trị mặc định trên bảng log vài trăm triệu hàng; ở production, quá trình thay đổi bảng khóa thao tác ghi lâu hơn cửa sổ bảo trì đã thống nhất."
+        resolve: "Kiểm tra cơ chế `ADD COLUMN ... DEFAULT ... NOT NULL` trên đúng phiên bản DB đang dùng (PostgreSQL 11+, Oracle 12c+, MySQL 8.0 `INSTANT` tối ưu metadata với default hằng số); nếu engine vẫn phải viết lại toàn bảng, tách thành: (1) thêm cột cho phép `NULL`, (2) backfill giá trị mặc định theo từng lô nhỏ, và (3) thêm `NOT NULL` không khóa ghi lâu (như `CHECK (...) NOT VALID` rồi `VALIDATE CONSTRAINT` trên PostgreSQL)."
+        knowledge: "Trên một số hệ quản trị/phiên bản hoặc khi dùng biểu thức default không tĩnh, thêm cột `NOT NULL` buộc DB viết lại toàn bộ hàng trăm triệu dòng dưới khóa ghi độc quyền (`ACCESS EXCLUSIVE`), chặn mọi request ghi ứng dụng suốt thời gian chạy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm thêm unique constraint cho email mà chưa xử lý dữ liệu nhập cũ; staging chỉ có dữ liệu sạch nên thành công, trong khi production có nhiều email trùng khiến changeset thất bại sau khi kế hoạch phát hành đã bắt đầu."
+        resolve: "Thực hiện kiểm toán và xử lý/hợp nhất các cặp email trùng trên production trước thời điểm phát hành, bổ sung `preCondition` kiểm tra không còn bản ghi trùng, và với bảng lớn có thể tạo unique index bằng cơ chế online (`CONCURRENTLY` với `runInTransaction='false'`) rồi gắn constraint từ index đó để tránh khóa bảng lâu."
+        knowledge: "Staging thường thiếu dữ liệu bẩn lịch sử của production; lệnh `addUniqueConstraint` quét toàn bộ dữ liệu hiện hữu và thất bại ngay nếu tồn tại bất kỳ cặp giá trị trùng lặp nào chưa được làm sạch trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một changeset tạo foreign key giữa bảng orders và customers; production có đơn hàng mồ côi từ phiên bản cũ nên hệ quản trị từ chối thêm constraint mặc dù cấu trúc hai bảng đã đúng."
+        resolve: "Truy vấn xác định và xử lý các đơn hàng mồ côi trên production (gắn về bản ghi khách hàng lưu trữ/khách vãng lai mặc định hoặc dọn dữ liệu rác theo nghiệp vụ) trước khi chạy changeset thêm khóa ngoại; trên PostgreSQL bảng lớn, có thể tạo ràng buộc với `NOT VALID` trước (áp dụng cho ghi mới) rồi chạy `VALIDATE CONSTRAINT` riêng sau khi làm sạch dữ liệu cũ."
+        knowledge: "Tạo ràng buộc `foreign key` mặc định kiểm tra toàn vẹn tham chiếu trên tất cả các bản ghi lịch sử đang có và từ chối tạo ràng buộc ngay khi tồn tại bất kỳ dòng con nào không trỏ tới dòng cha hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Migration dữ liệu, backfill, seed dữ liệu và đa tenant"
+    cases:
+      - index: 0
+        situation: "Đội phát triển chuyển giá tiền từ VARCHAR sang DECIMAL bằng một lệnh đổi kiểu; nhiều bản ghi production chứa dấu phẩy và chuỗi ký hiệu tiền tệ nên migration lỗi dù môi trường thử nghiệm toàn số hợp lệ."
+        resolve: "Không đổi kiểu trực tiếp tại chỗ: thêm một cột `DECIMAL` mới cho phép `NULL`, viết quy trình chuyển đổi chuẩn hóa chuỗi (xóa dấu phẩy phân cách, ký hiệu tiền tệ, xử lý/ghi nhận ngoại lệ các dòng sai định dạng) để điền vào cột mới theo lô, đối soát dữ liệu rồi mới chuyển ứng dụng sang cột mới và bỏ cột `VARCHAR` cũ."
+        knowledge: "Chuyển đổi kiểu trực tiếp (`ALTER COLUMN TYPE`) sẽ thất bại toàn bộ giao dịch chỉ vì một bản ghi chuỗi không hợp lệ trên production, đồng thời thường gây khóa bảng để viết lại toàn bộ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một migration cập nhật trường status cho 18 triệu đơn hàng trong một transaction duy nhất; thời gian chạy vượt timeout của pipeline và số lượng lock cùng dung lượng transaction log tăng cao."
+        resolve: "Tách việc backfill 18 triệu bản ghi khỏi một transaction khổng lồ duy nhất: chạy cập nhật theo các lô nhỏ (ví dụ 1.000–5.000 dòng mỗi transaction lặp theo dải khóa chính) bằng job ứng dụng hoặc script ngoài Liquibase (hoặc procedure commit từng lô với `runInTransaction='false'` ở DB hỗ trợ), kèm nhịp nghỉ ngắn để không bão hòa I/O và WAL/undo."
+        knowledge: "Liquibase mặc định chạy toàn bộ một changeset trong một transaction; cập nhật 18 triệu hàng trong một giao dịch duy nhất giữ hàng triệu khóa, làm phình log giao dịch (`WAL`/`undo`), tạo bloat MVCC và vượt quá timeout của pipeline CI/CD."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Batch backfill chạy từ ứng dụng Java được điều phối cùng Liquibase nhưng tiến trình bị dừng sau 60% dữ liệu; lần chạy tiếp theo không rõ có thể chạy lại an toàn khi một số hàng đã được chuyển đổi."
+        resolve: "Thiết kế batch backfill hoàn toàn idempotent và có khả năng tiếp tục (resumable): chỉ chọn các bản ghi chưa chuyển đổi (`WHERE target_col IS NULL AND id > :last_id`), lưu checkpoint tiến độ sau mỗi lô nhỏ đã commit để lần chạy tiếp theo chỉ xử lý nốt 40% còn lại mà không ghi sai lên 60% đã hoàn tất."
+        knowledge: "Backfill dữ liệu lớn luôn có rủi ro bị ngắt giữa chừng do timeout, OOM hoặc deploy lại; thiếu tính idempotent và cơ chế lưu điểm tiếp tục theo lô nhỏ sẽ khiến quá trình chạy lại làm hỏng dữ liệu hoặc kẹt không thể tiếp tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm bổ sung bảng customer_profile mới và muốn sao chép dữ liệu từ users; sau khi backfill lần đầu, ứng dụng cũ vẫn ghi vào users trong thời gian rolling deployment khiến hai nguồn thông tin chênh lệch."
+        resolve: "Thực hiện chuyển đổi theo mô hình đồng bộ kép (dual-write + backfill): trước hết bật ghi kép vào cả `users` và `customer_profile` (từ ứng dụng mới hoặc trigger DB tạm thời trên `users`), tiếp đó chạy backfill lại phần dữ liệu cũ/thiếu theo mốc cập nhật, đối soát so sánh hai bảng đến khi khớp 100% rồi mới chuyển luồng đọc sang `customer_profile`."
+        knowledge: "Chạy backfill một lần duy nhất trong khi phiên bản ứng dụng cũ vẫn tiếp tục ghi vào bảng nguồn tạo ra khoảng trống mất đồng bộ (stale gap) cho mọi bản ghi mới tạo hoặc sửa sau thời điểm bắt đầu backfill."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Thao tác đổi giá trị enum ở cột trạng thái được áp dụng bằng update hàng loạt; một ứng dụng báo cáo chưa nâng cấp vẫn chỉ hiểu mã trạng thái cũ nên trả về số liệu thiếu sau khi migration thành công."
+        resolve: "Nâng cấp ứng dụng báo cáo (và mọi dịch vụ phụ thuộc) để hiểu song song cả mã enum cũ lẫn mới trước khi chạy migration đổi dữ liệu (hoặc giữ bảng ánh xạ/view tương thích mã cũ trong giai đoạn chuyển tiếp), sau đó mới chuyển đổi toàn bộ dữ liệu enum và gỡ bỏ mã hỗ trợ giá trị cũ."
+        knowledge: "Schema và giá trị dữ liệu trong DB là hợp đồng chia sẻ giữa nhiều hệ thống; cập nhật phá vỡ ngữ nghĩa mã enum tại chỗ khiến các dịch vụ đọc hoặc báo cáo chưa nâng cấp lọc sai và trả thiếu kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một changeset nạp dữ liệu cấu hình bằng loadData từ tệp CSV; tệp được sửa sau khi chạy ở production và lần phát hành mới không cập nhật lại các giá trị như nhóm sản phẩm kỳ vọng."
+        resolve: "Không sửa nội dung tệp CSV gắn với changeset `loadData` đã phát hành lên production (vì sẽ gây sai lệch checksum hoặc không chạy lại); thay vào đó tạo một changeset mới dùng `loadUpdateData` (hoặc câu `UPDATE`/`MERGE` SQL tường minh) kèm khóa chính đối chiếu để cập nhật lại đúng các bản ghi cấu hình cần sửa."
+        knowledge: "`loadData` hoạt động như một changeset chạy một lần duy nhất (`runOnChange` mặc định là `false`); sửa tệp CSV cũ sau khi đã lưu dấu vào `DATABASECHANGELOG` sẽ không kích hoạt cập nhật lại dữ liệu mà chỉ gây lỗi lệch checksum ở lần khởi động sau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm tạo changeset seed dữ liệu phân quyền với các bản ghi dựa vào ID tự tăng; staging và production có ID sinh khác nhau nên một số bản ghi permission được liên kết tới role không đúng."
+        resolve: "Sử dụng mã định danh nghiệp vụ bất biến (natural key như `role_code = 'ADMIN'`, `permission_code = 'USER_WRITE'` hoặc UUID cố định) khi seed dữ liệu phân quyền, và dùng truy vấn tra cứu khóa ngoại theo mã (`INSERT ... SELECT r.id, p.id FROM roles r, permissions p WHERE ...` kèm kiểm tra idempotent) thay vì gán cứng ID tự tăng."
+        knowledge: "Giá trị sinh từ cột `AUTO_INCREMENT`/`SERIAL`/`IDENTITY` phụ thuộc vào thứ tự chèn và lịch sử dữ liệu của từng môi trường nên không thể đồng nhất giữa staging và production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng đa tenant có mỗi tenant một schema và chạy chung bộ changelog; sau đợt onboard 30 tenant mới, DATABASECHANGELOG của một vài schema thiếu changeset do pipeline chọn sai schema mặc định."
+        resolve: "Tự động hóa pipeline migration lặp qua danh sách toàn bộ tenant từ nguồn chuẩn, truyền tường minh cả `defaultSchemaName` lẫn `liquibaseSchemaName` riêng cho từng schema tenant (dừng ngay nếu bất kỳ tenant nào lỗi), và chạy kiểm tra `liquibase status` trên 100% schema tenant sau bước onboard để xác nhận không còn pending."
+        knowledge: "Trong kiến trúc schema-per-tenant, mỗi schema tenant phải có bảng `DATABASECHANGELOG` và ngữ cảnh `defaultSchemaName` độc lập; cấu hình thiếu hoặc sai schema mặc định làm Liquibase ghi nhầm lịch sử hoặc tạo bảng vào schema mặc định chung thay vì schema của từng tenant."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Index lớn, SQL đặc thù, đối tượng phụ thuộc và giao dịch changeset"
+    cases:
+      - index: 0
+        situation: "Một migration tạo index lớn trên bảng giao dịch chạy trong giờ cao điểm; thời gian xử lý kéo dài, một số truy vấn ghi bị ảnh hưởng và báo cáo từ ứng dụng cho thấy độ trễ p99 tăng ngay khi pipeline bắt đầu."
+        resolve: "Thực hiện tạo index lớn vào giờ thấp điểm kết hợp chế độ tạo index trực tuyến không chặn ghi của hệ quản trị (`CREATE INDEX CONCURRENTLY` trên PostgreSQL, `ONLINE` trên Oracle, `ALGORITHM=INPLACE, LOCK=NONE` trên MySQL) với `runInTransaction='false'` trên changeset, đồng thời đặt `lock_timeout` hợp lý để tránh chặn hàng đợi dài."
+        knowledge: "Tạo index thông thường khóa thao tác ghi (`INSERT`/`UPDATE`/`DELETE`) trên toàn bộ bảng trong suốt quá trình quét dữ liệu và dựng cây B-tree, trực tiếp gây tắc nghẽn và đẩy độ trễ `p99` tăng vọt nếu chạy vào giờ cao điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội DBA yêu cầu tạo index bằng cơ chế online của database để tránh chặn ghi; changeset hiện dùng thao tác tạo index mặc định và không biểu diễn được các tùy chọn riêng của hệ quản trị đang dùng."
+        resolve: "Chuyển sang dùng thẻ `<sql>` (hoặc `<modifySql>` phù hợp) kết hợp đặt `runInTransaction='false'` trên `<changeSet>` để chạy đúng cú pháp tạo index online gốc của DB (`CONCURRENTLY` / `ONLINE`), đồng thời bổ sung `<preConditions>` kiểm tra index chưa tồn tại (hoặc `IF NOT EXISTS`) và thẻ `<rollback>` tương ứng."
+        knowledge: "Thẻ DSL `<createIndex>` trừu tượng của Liquibase không hỗ trợ đầy đủ tùy chọn online đặc thù từng engine, hơn nữa nhiều lệnh tạo index trực tuyến (như PostgreSQL `CONCURRENTLY`) bị cấm chạy bên trong một transaction block mà Liquibase mặc định mở cho mỗi changeset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Thay đổi tên bảng cũ trong production gồm cả view, trigger và procedure phụ thuộc; Liquibase báo bước rename hoàn tất nhưng các đối tượng phụ thuộc sau đó không còn hoạt động đúng."
+        resolve: "Trước khi đổi tên bảng, truy vấn catalog hệ thống để liệt kê toàn bộ view, trigger, function và procedure tham chiếu tới bảng cũ, cập nhật lại định nghĩa tất cả đối tượng phụ thuộc đó trong cùng bộ phát hành (hoặc tạo tạm một `VIEW` mang tên bảng cũ để tương thích), rồi chạy smoke test biên dịch và gọi thử các đối tượng phụ thuộc sau migration."
+        knowledge: "Thao tác `renameTable` chỉ đổi tên chính bảng đó mà không tự động viết lại câu lệnh SQL bên trong các view, trigger hay stored procedure đang tham chiếu tên cũ, khiến các đối tượng này bị mất hiệu lực hoặc lỗi runtime sau migration."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Changelog dùng raw SQL để tạo stored procedure có nhiều dấu chấm phẩy; khi pipeline chạy, Liquibase tách câu lệnh ở vị trí không mong muốn và báo lỗi cú pháp dù cùng SQL chạy trực tiếp trong công cụ DBA."
+        resolve: "Đặt `splitStatements='false'` trên thẻ `<sql>` / `--changeset ... splitStatements:false` khi khai báo stored procedure, function hoặc trigger (hoặc cấu hình `endDelimiter` riêng như `$$` hay `/` phù hợp với khối mã DB) để Liquibase truyền trọn khối thủ tục xuống cơ sở dữ liệu."
+        knowledge: "Theo mặc định (`splitStatements='true'`), Liquibase cắt raw SQL theo dấu chấm phẩy `;` thành nhiều câu lệnh riêng lẻ; thân của stored procedure chứa nhiều `;` bên trong khối `BEGIN ... END;` sẽ bị cắt cụt và gây lỗi cú pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một migration có SQL thực hiện commit hoặc DDL tự commit trên một hệ quản trị; changeset lỗi ở bước cuối nhưng một số thay đổi trước đó vẫn tồn tại, trái với giả định rollback toàn bộ của nhóm triển khai."
+        resolve: "Tuân thủ quy tắc mỗi changeset chỉ chứa một thao tác DDL/DML nguyên tử (one change per changeset), đặc biệt trên Oracle và MySQL nơi DDL tự động phát sinh `COMMIT` ngầm định; tách các câu DDL thành những changeset riêng biệt để dễ kiểm soát lỗi và viết rollback chính xác cho từng bước."
+        knowledge: "Dù Liquibase mở transaction quanh mỗi changeset, trên nhiều hệ quản trị như MySQL và Oracle mọi lệnh `DDL` đều kích hoạt `COMMIT` ngầm định, khiến các thay đổi trước điểm lỗi đã được lưu vĩnh viễn và không thể rollback tự động cùng changeset."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm chứng changelog, updateSQL và chiến lược rollback"
+    cases:
+      - index: 0
+        situation: "Một changeset định xóa cột đã ngừng sử dụng nhưng không khai báo rollback; trong diễn tập khôi phục, nhóm không thể tự động phục hồi dữ liệu cột dù các changeset khác quay lại được."
+        resolve: "Luôn khai báo khối `<rollback>` tường minh cho mọi changeset có `dropColumn`, `dropTable` hoặc `<sql>` tùy chỉnh, đồng thời bảo đảm quy trình backup/lưu giữ dữ liệu trước khi xóa (theo Expand-Contract) và diễn tập `update` + `rollback` trên staging để xác nhận khả năng quay lui trước khi lên production."
+        knowledge: "Liquibase chỉ tự sinh logic auto-rollback cho một số thay đổi cộng thêm (như `createTable`, `addColumn`); các thao tác xóa cột/bảng không có auto-rollback và kể cả khi khai báo `<rollback>` tạo lại cột rỗng thì dữ liệu cũ cũng không thể tự quay lại nếu thiếu sao lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một changeset thêm cột và chuyển đổi dữ liệu có rollback tự viết để đổi ngược kiểu; sau khi dữ liệu mới được ghi theo kiểu mới, chạy rollback khiến một số giá trị không biểu diễn được trong kiểu cũ."
+        resolve: "Ưu tiên chiến lược sửa tiến (roll-forward) bằng changeset khắc phục mới trên production thay vì chạy rollback ép kiểu ngược khi dữ liệu mới đã phát sinh; nếu buộc phải hỗ trợ quay lui an toàn trong cửa sổ phát hành, dùng cột mới song song với cột cũ (Expand-Contract) để không phá hỏng dữ liệu theo kiểu cũ."
+        knowledge: "Rollback schema không tự chuyển đổi an toàn các giá trị mới phát sinh sau khi triển khai trở về miền giá trị hẹp hơn của kiểu cũ; ép kiểu ngược có thể gây tràn độ dài, mất độ chính xác hoặc thất bại hoàn toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Pipeline đánh dấu tag trước khi ra mắt phiên bản 3.2, sau đó thêm một hotfix rồi phát hành 3.3; khi cần quay về trạng thái trước hotfix, nhóm phân vân giữa rollback theo tag, theo số changeset và theo ngày."
+        resolve: "Ưu tiên `liquibase rollback <tag>` nếu tag 3.2 nằm ngay trước hotfix (giúp quay lui chính xác theo mốc phát hành); nếu hotfix chưa gắn tag riêng, kiểm tra danh sách đã chạy trong `DATABASECHANGELOG` và xem trước SQL bằng `rollbackCountSQL` để dùng `rollbackCount` lùi đúng số changeset của 3.3 và hotfix, tránh dùng `rollbackToDate` vì dễ lệch do múi giờ/độ phân giải."
+        knowledge: "`rollback <tag>` lùi toàn bộ changeset chạy sau bản ghi tag; `rollbackCount` lùi chính xác `N` changeset cuối cùng trong lịch sử thực thi; còn `rollbackToDate` dựa vào cột `DATEEXECUTED` nên nhạy cảm với sai lệch múi giờ hoặc nhiều changeset chạy trong cùng một giây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Môi trường staging thường xuyên rollback để kiểm thử nhưng production ưu tiên sửa tiến về phía trước; khi phát hiện một changeset xóa dữ liệu sai, kế hoạch xử lý của hai môi trường cho kết quả khác nhau."
+        resolve: "Chuẩn hóa quy trình tách biệt: staging dùng `rollback` kết hợp nạp lại dữ liệu kiểm thử để xác minh bản sửa changelog; còn trên production đã bị xóa dữ liệu sai, không chạy rollback schema đơn thuần mà phải khôi phục dữ liệu bị xóa từ bản backup/PITR (vào bảng tạm để ghép lại những hàng mất) rồi phát hành changeset sửa tiến (roll-forward)."
+        knowledge: "Lệnh `rollback` của Liquibase chỉ chạy SQL hoàn tác cấu trúc đã viết trong `<rollback>`, hoàn toàn không lưu snapshot dữ liệu để phục hồi những bản ghi đã bị `DELETE` hay `DROP` trên production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội QA chỉ kiểm tra lệnh updateSQL xem SQL dự kiến tạo bảng mới; khi chạy thật, một precondition dựa trên dữ liệu production không đạt nên luồng thực thi khác với bản mô phỏng trên cơ sở dữ liệu trống."
+        resolve: "Chạy `updateSQL` và kiểm thử chạy thật trên bản sao ẩn danh mang trạng thái dữ liệu và `DATABASECHANGELOG` sát với production thay vì chỉ chạy trên DB trống, đồng thời hạn chế các precondition rẽ nhánh âm thầm (`MARK_RAN`/`CONTINUE`) làm thay đổi luồng SQL theo dữ liệu môi trường."
+        knowledge: "`updateSQL` đánh giá `preCondition` và `DATABASECHANGELOG` tại đúng database mà nó kết nối vào lúc tạo kịch bản; do đó bản xem trước SQL sinh trên DB trống có thể khác hẳn luồng thực thi thật trên production nếu precondition phụ thuộc dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Pipeline cho phép deploy mà không chạy validate changelog; một pull request chứa XML sai định dạng được merge và chỉ phát hiện khi dịch vụ bắt đầu khởi động ở production."
+        resolve: "Đưa bước `liquibase validate` (cùng kiểm thử chạy migration thật trên container DB sạch và `updateSQL`) làm điều kiện bắt buộc chặn merge (status check) trong CI cho mọi pull request chạm tới changelog."
+        knowledge: "Lệnh `validate` kiểm tra cú pháp XML/YAML, cấu trúc thẻ, đường dẫn `include` và xung đột định danh `(id, author, filepath)` trước khi thực thi; bỏ qua cổng kiểm tra này ở CI đẩy lỗi cú pháp tĩnh vào tận lúc khởi động ứng dụng ở production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm triển khai thêm một thay đổi cho phép đảo ngược schema nhưng không có dữ liệu backup trước bước DROP; trong diễn tập rollback, bảng có thể tạo lại được nhưng hàng triệu bản ghi lịch sử không còn."
+        resolve: "Bắt buộc tích hợp bước sao lưu/snapshot dữ liệu hoặc giữ bảng cũ ở trạng thái đổi tên lưu trữ (archive/soft-drop theo Expand-Contract qua ít nhất một chu kỳ phát hành) trước khi chạy changeset `DROP` bảng thực sự trên production."
+        knowledge: "Khả năng đảo ngược schema (`<rollback>` chạy `CREATE TABLE`) chỉ khôi phục được định nghĩa cấu trúc trống, không bao giờ khôi phục được hàng triệu bản ghi đã bị hủy bởi lệnh `DROP` nếu không có bản sao lưu trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong một lần deploy thất bại, changeset đầu tiên đã hoàn thành và được ghi vào DATABASECHANGELOG, changeset tiếp theo bị lỗi; người vận hành thử chạy lại toàn bộ pipeline và nhận kết quả khác với kỳ vọng giao dịch xuyên suốt tất cả changeset."
+        resolve: "Giữ các changeset nhỏ, độc lập và tương thích; khi changeset thứ hai lỗi, kiểm tra nguyên nhân để sửa changeset lỗi (hoặc tạo changeset bù/chạy rollback có kiểm soát cho changeset đầu nếu bắt buộc quay lui toàn đợt phát hành) rồi chạy lại `update` để Liquibase tiếp tục từ đúng điểm dừng thay vì giả định rollback tự động xuyên nhiều changeset."
+        knowledge: "Liquibase quản lý transaction ở cấp từng changeset riêng lẻ và commit vào `DATABASECHANGELOG` ngay sau mỗi changeset thành công, chứ không bọc tất cả các changeset trong một transaction lớn duy nhất cho cả đợt `update`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tích hợp Spring Boot, phân quyền và bảo mật pipeline migration"
+    cases:
+      - index: 0
+        situation: "Spring Boot và Liquibase Maven plugin ở hai pipeline dùng hai phiên bản Liquibase khác nhau; cùng một changelog định nghĩa biến và kiểu dữ liệu nhưng output SQL khác nhau giữa build CI và lúc pod khởi động."
+        resolve: "Đồng bộ hóa và khóa chặt cùng một phiên bản `liquibase-core` trong `pom.xml`/`build.gradle` (kế thừa từ Spring Boot BOM hoặc thuộc tính chung) cho cả ứng dụng Spring Boot, Maven/Gradle plugin lẫn Liquibase CLI trên CI, kèm kiểm tra phiên bản trong pipeline."
+        knowledge: "Các phiên bản Liquibase khác nhau có thể thay đổi quy tắc ánh xạ kiểu dữ liệu trừu tượng (như `BOOLEAN`, `DATETIME`, `CURRENCY`) hoặc định dạng tính checksum `MD5SUM`, dẫn tới sự khác biệt giữa SQL kiểm tra trên CI và SQL chạy thực tế khi pod khởi động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng Spring Boot dùng profile test tạo schema bằng Hibernate ddl-auto và production dùng Liquibase; tính năng mới chạy tốt trong integration test nhưng production thiếu một index và một constraint mà Hibernate tự tạo trong test."
+        resolve: "Tắt `Hibernate ddl-auto` sinh bảng trong kiểm thử (chuyển sang `spring.jpa.hibernate.ddl-auto=validate`) và bật Liquibase chạy changelog thật trên Testcontainers cùng loại engine với production ngay trong integration test để bắt sớm mọi chênh lệch giữa JPA Entity và changelog."
+        knowledge: "`ddl-auto=create/update` để Hibernate tự sinh toàn bộ bảng, index và constraint từ annotation JPA trong test nên che giấu việc thiếu hoặc sai khai báo trong Liquibase changelog; chỉ `ddl-auto=validate` kết hợp chạy Liquibase thật mới kiểm chứng được tính đồng nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trước khi cấp quyền ALTER TABLE và CREATE INDEX cho service account chạy Liquibase, đội bảo mật kiểm tra tài khoản chỉ được dùng ở runtime; khi phát hành, migration báo thiếu quyền còn ứng dụng vẫn đọc các bảng hiện hữu được."
+        resolve: "Tách riêng hai tài khoản DB: một tài khoản chuyên dụng cho bước migration trong CI/CD hoặc `initContainer` có quyền DDL (`ALTER`, `CREATE`, `INDEX`) trên schema ứng dụng, và một tài khoản runtime cho Spring Boot chỉ giữ quyền DML tối thiểu (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) trên các bảng nghiệp vụ."
+        knowledge: "Theo nguyên tắc đặc quyền tối thiểu, tiến trình ứng dụng phục vụ request hàng ngày không nên nắm quyền thay đổi cấu trúc (`DDL`); tách riêng credential migration và credential runtime vừa giúp Liquibase chạy đủ quyền vừa giảm rủi ro khi ứng dụng runtime bị tấn công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một lệnh Liquibase chạy bằng tài khoản migration có thể đọc mọi schema trong database; lỗi cấu hình defaultSchemaName khiến bảng mới được tạo ở schema khác, và DATABASECHANGELOG được ghi tại vị trí khó đối chiếu với ứng dụng."
+        resolve: "Khai báo tường minh cả `defaultSchemaName` và `liquibaseSchemaName` trong cấu hình kết nối migration, đồng thời giới hạn quyền sở hữu và quyền `CREATE`/`USAGE` của tài khoản migration chỉ nằm gọn trong đúng schema mục tiêu của dịch vụ đó."
+        knowledge: "Khi `defaultSchemaName`/`liquibaseSchemaName` cấu hình sai hoặc bỏ trống và tài khoản migration có quyền rộng trên nhiều schema, Liquibase sẽ đặt bảng mới và `DATABASECHANGELOG` vào schema mặc định của user kết nối, làm phân tán đối tượng và mất dấu lịch sử."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm lưu mật khẩu truy cập production trực tiếp trong tệp properties được commit cùng changelog; khi điều tra lỗi migration, log của pipeline còn in ra chuỗi kết nối chứa thông tin nhạy cảm."
+        resolve: "Gỡ bỏ ngay mọi tệp/mật khẩu khỏi mã nguồn (và xóa/luân chuyển khẩn cấp mật khẩu production đã lộ trong lịch sử Git), nạp thông tin đăng nhập động qua Secrets Manager hoặc biến môi trường bảo mật của CI/CD (masking toàn bộ secret trong log và không truyền mật khẩu trực tiếp trên tham số dòng lệnh)."
+        knowledge: "Lưu mật khẩu DB dạng văn bản rõ trong Git hoặc xuất chuỗi kết nối chứa credential ra log CI gây lộ bí mật lâu dài cho bất kỳ ai truy cập repository hoặc hệ thống log tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Đội phát triển muốn kiểm tra migration trên bản sao dữ liệu production nhưng đã sao chép cả thông tin cá nhân sang môi trường QA; bản sao có đủ dữ liệu để tái hiện lỗi constraint song quyền truy cập QA rộng hơn production."
+        resolve: "Áp dụng bước che giấu và ẩn danh hóa dữ liệu (data masking / anonymization) tự động trước khi đưa bản sao dữ liệu vào môi trường QA/staging, bảo toàn các đặc tính cần kiểm thử migration (dữ liệu trùng, NULL, giá trị mồ côi, kích thước bảng) mà không lưu dữ liệu định danh cá nhân (PII) thật ở môi trường rộng quyền."
+        knowledge: "Sao chép dữ liệu production thô chứa PII sang môi trường QA ít kiểm soát quyền truy cập làm tăng nguy cơ rò rỉ dữ liệu người dùng và vi phạm quy định bảo mật; kiểm thử migration chỉ cần giữ cấu trúc thống kê và các trường hợp biên đã được ẩn danh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Phối hợp phát hành CI/CD, đa vùng và kiểm chứng sau migration"
+    cases:
+      - index: 0
+        situation: "Trong đợt phát hành khẩn cấp, nhóm muốn chỉ chạy một changeset sửa dữ liệu thay vì toàn bộ changelog đang pending; sau đợt triển khai, các môi trường có lịch sử áp dụng thay đổi không đồng nhất."
+        resolve: "Không nhảy cóc chạy riêng lẻ một changeset nằm sau hàng đợi pending; để phát hành hotfix khẩn cấp, tạo nhánh hotfix từ đúng tag đang chạy trên production để đưa riêng changeset sửa dữ liệu đó nối ngay sau lịch sử hiện tại của production, triển khai xong rồi merge ngược về nhánh chính để dời các changeset tính năng chưa phát hành xuống cuối."
+        knowledge: "Changelog của Liquibase đại diện cho chuỗi lịch sử tuần tự; chạy tắt một changeset lẻ bỏ qua các thay đổi đứng trước phá vỡ tính đồng nhất của `DATABASECHANGELOG` giữa các môi trường và dễ gây lỗi phụ thuộc ở lần phát hành kế tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một release chia migration thành hai giai đoạn trước và sau deploy ứng dụng; do job CI/CD chỉ chờ build chứ không chờ migration kết thúc, phiên bản ứng dụng mới nhận request khi cột bắt buộc chưa tồn tại."
+        resolve: "Thiết lập cổng phụ thuộc đồng bộ (blocking pipeline gate) trong CI/CD: bắt buộc job chạy Liquibase pha Expand hoàn tất thành công (exit code 0 và xác nhận trạng thái) rồi mới kích hoạt bước rollout ứng dụng mới, và pha Contract chỉ chạy sau khi xác nhận 100% pod mới đã nhận tải ổn định."
+        knowledge: "Chạy song song hoặc không chờ job migration hoàn tất trước khi chuyển traffic sang ứng dụng mới tạo ra cửa sổ xung đột giữa mã ứng dụng kỳ vọng cột mới và schema chưa cập nhật xong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Nhóm phát hành gửi cùng changelog tới nhiều vùng địa lý; một vùng deploy chậm vì khóa bảng dài, vùng khác đã đưa ứng dụng mới vào phục vụ, khiến sự kiện chuyển vùng chứa các trường mà vùng chậm chưa có schema."
+        resolve: "Phối hợp triển khai đa vùng theo chiến lược Expand-Contract toàn cầu: chạy hoàn tất pha Expand schema trên tất cả mọi vùng trước (tối ưu bằng thao tác non-blocking để tránh một vùng kẹt khóa dài), xác minh tất cả các vùng đã có đủ schema mới rồi mới đồng loạt rollout ứng dụng mới hoặc bật feature flag phát sinh trường mới."
+        knowledge: "Tốc độ migration ở mỗi vùng địa lý phụ thuộc kích thước dữ liệu và tải khóa cục bộ; nếu ứng dụng ở vùng hoàn thành trước bắt đầu ghi/phát sự kiện chứa cấu trúc mới sang vùng chậm hơn chưa kịp cập nhật schema thì luồng đồng bộ liên vùng sẽ lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi chạy migration, báo cáo CI chỉ dựa vào exit code thành công; vài constraint và index bị bỏ qua theo precondition, nhưng kiểm tra schema thực tế và hiệu năng sau phát hành chưa được thực hiện."
+        resolve: "Bổ sung bước xác minh hậu migration tự động sau `update`: kiểm tra bảng `DATABASECHANGELOG` xem có changeset nào rơi vào trạng thái `MARK_RAN` ngoài dự kiến không, đối chiếu catalog/schema thực tế (`liquibase diff` hoặc truy vấn kiểm tra sự tồn tại các index/constraint trọng yếu), và chạy smoke test cùng theo dõi latency/plan truy vấn sau phát hành."
+        knowledge: "Exit code `0` của Liquibase chỉ xác nhận không có lỗi dừng thực thi; các changeset bị bỏ qua bởi `preCondition` (`MARK_RAN`/`CONTINUE`) hay bộ lọc `context`/`label` vẫn kết thúc bình thường dù index hoặc constraint kỳ vọng không tồn tại trên DB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng Java kết nối qua pool có cấu hình startup timeout ngắn; khi Liquibase đang giữ lock để chạy backfill dài, pod mới không hoàn thành startup kịp và bộ điều phối liên tục khởi động lại pod đó."
+        resolve: "Tách Liquibase migration ra khỏi quá trình khởi động của pod ứng dụng (chạy trong CI/CD job hoặc Kubernetes `Job` trước khi rollout ứng dụng), đồng thời chuyển các tác vụ backfill dài sang xử lý theo lô nhỏ ngoài lock khởi động để pod ứng dụng luôn khởi chạy nhanh dưới ngưỡng startup probe."
+        knowledge: "Khi Liquibase chạy nhúng trong Spring Boot, pod không mở cổng phục vụ và không pass `startupProbe` cho đến khi toàn bộ migration xong; một changeset backfill chậm làm pod bị bộ điều phối kill và khởi động lại liên tục (`CrashLoopBackOff`), thậm chí để kẹt khóa `DATABASECHANGELOGLOCK`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một changeset sửa dữ liệu reference bằng UPDATE dựa vào tên hiển thị; ở production tên đã được người dùng tùy chỉnh nên số hàng cập nhật khác staging và các bản ghi có ý nghĩa nghiệp vụ không còn đồng nhất."
+        resolve: "Luôn xác định bản ghi dữ liệu tham chiếu cần cập nhật bằng mã định danh bất biến (`code`/`key` hoặc UUID hệ thống không cho người dùng sửa) thay vì tên hiển thị; kiểm tra trước dữ liệu thật trên production hoặc đặt `preCondition`/kiểm chứng số dòng cập nhật dự kiến trước khi áp dụng changeset dữ liệu."
+        knowledge: "Các cột tên hiển thị trên production thường được quản trị viên hoặc người dùng chỉnh sửa khác với dữ liệu mẫu ở staging; viết `UPDATE ... WHERE display_name = ...` khiến migration bỏ sót bản ghi đã đổi tên hoặc tác động nhầm dữ liệu mang ý nghĩa khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []

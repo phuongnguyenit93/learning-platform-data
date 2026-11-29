@@ -1,0 +1,778 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc phân tán Peer-to-Peer, Gossip và Token Ring của Cassandra"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dựa trên những yêu cầu nào để quyết định sử dụng Apache Cassandra cho một hệ thống dữ liệu phân tán?"
+        knowledge: "Đối chiếu yêu cầu hệ thống với thế mạnh của Cassandra (mô hình AP/tunable consistency theo định lý CAP): ghi thông lượng rất cao (kiến trúc LSM append-only), mở rộng tuyến tính đa data center không điểm lỗi đơn, mẫu truy vấn xác định trước theo khóa; tránh dùng khi cần JOIN phức tạp, tổng hợp ad-hoc hay giao dịch ACID đa bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những đặc điểm nào của tải đọc, tải ghi và khả năng sẵn sàng khiến Cassandra phù hợp hoặc không phù hợp với một ứng dụng?"
+        knowledge: "Phù hợp khi tải ghi lớn (hoặc hỗn hợp đọc-ghi theo khóa đã biết), chấp nhận thiết kế phi chuẩn hóa và yêu cầu sẵn sàng cao (Always-On); không phù hợp khi nhiều truy vấn lọc tùy biến, cập nhật/xóa hàng loạt tạo nhiều tombstone, hoặc yêu cầu nhất quán chặt mặc định trên nhiều thực thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích mô hình wide-column của Cassandra và sự khác biệt với bảng quan hệ thông thường như thế nào?"
+        knowledge: "Mô hình wide-column của Cassandra lưu dữ liệu theo partition phân mảnh bằng partition key và sắp xếp các dòng bên trong partition theo clustering columns (hai tầng khóa); khác bảng quan hệ ở chỗ không có JOIN, không có ràng buộc khóa ngoại, mỗi partition chứa nhiều hàng động và thiết kế bảng xuất phát từ truy vấn (query-driven) thay vì chuẩn hóa thực thể."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Kiến trúc peer-to-peer của Cassandra giúp phân phối dữ liệu và loại bỏ điểm lỗi đơn như thế nào?"
+        knowledge: "Mọi node trong cụm Cassandra đều bình đẳng về vai trò (không có master hay primary chuyên biệt): bất kỳ node nào cũng có thể làm coordinator tiếp nhận yêu cầu từ client, định tuyến tới các replica giữ dữ liệu dựa trên token ring, giúp mở rộng ngang tuyến tính và loại bỏ single point of failure."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả vai trò của coordinator node trong một yêu cầu đọc hoặc ghi từ ứng dụng ra sao?"
+        knowledge: "Coordinator node nhận truy vấn CQL từ driver, dùng partitioner băm partition key để xác định token và danh sách replica chịu trách nhiệm (theo chiến lược replication và snitch), chuyển tiếp yêu cầu tới số replica cần thiết để đạt consistency level, tổng hợp kết quả (kèm read repair hoặc hinted handoff nếu cần) và trả về client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Gossip protocol hỗ trợ các node trao đổi trạng thái của cụm Cassandra như thế nào?"
+        knowledge: "Gossip là giao thức ngang hàng chạy định kỳ mỗi giây để các node trao đổi thông tin trạng thái sống/chết (heartbeat generation/version), tải và metadata topology với một vài node khác (dùng seed node để khám phá ban đầu, không phải master); kết hợp Phi Accrual Failure Detector để đánh giá node khả nghi thay vì ngưỡng timeout cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt vai trò của token, partitioner và token ring trong việc tìm vị trí lưu dữ liệu ra sao?"
+        knowledge: "Partitioner (mặc định Murmur3Partitioner) băm giá trị partition key thành một số nguyên 64-bit gọi là Token; toàn bộ không gian token tạo thành vòng tròn Token Ring, trong đó mỗi node/vnode sở hữu các dải token liên tiếp và lưu các partition có token rơi vào dải đó cùng các replica tiếp theo trên vòng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích cách virtual node ảnh hưởng đến phân phối token và cân bằng dữ liệu khi thêm hoặc thay node như thế nào?"
+        knowledge: "Virtual nodes (vnodes) chia một node vật lý thành nhiều dải token nhỏ phân tán đều trên Token Ring thay vì một dải đơn lớn; giúp phân bổ dữ liệu đồng đều hơn giữa các node, tăng tốc bootstrap/decommission vì stream song song từ nhiều node nguồn thay vì một node láng giềng duy nhất, khi chọn cấu hình num_tokens hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định những rủi ro nào khi một cụm có node với dung lượng hoặc cấu hình phần cứng không đồng nhất?"
+        knowledge: "Cụm node không đồng nhất về CPU, RAM, disk IOPS hoặc dung lượng gây hiện tượng nút chậm kéo tụt độ trễ chung (tail latency) khi coordinator chờ quorum, dễ khiến node yếu tràn đĩa hoặc nghẽn compaction dù phân bổ token bằng nhau, và làm mất cân đối tài nguyên trừ khi tinh chỉnh num_tokens tương ứng (thường không khuyến nghị)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế bảng theo truy vấn, Partition Key, Clustering và Kiểu dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt keyspace, table và partition khi thiết kế lưu trữ dữ liệu trong Cassandra như thế nào?"
+        knowledge: "Keyspace là không gian định danh cấp cao nhất chứa các bảng và quy định chiến lược replication (ReplicationFactor, Strategy) cho toàn cụm/DC; Table định nghĩa lược đồ cột và khóa chính; Partition là đơn vị lưu trữ vật lý và phân phối mạng, gom mọi hàng có cùng Partition Key đặt tại cùng tập replica node."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích partition key quyết định vị trí dữ liệu và đường đi của truy vấn ra sao?"
+        knowledge: "Partition Key là phần đầu của PRIMARY KEY, được hàm băm chuyển thành token để xác định chính xác các replica node lưu dữ liệu; mọi truy vấn đọc nhanh trong Cassandra đều phải cung cấp đầy đủ Partition Key để coordinator định tuyến thẳng tới đúng node mà không quét toàn cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn partition key cho bảng có hàng triệu người dùng để tránh phân vùng nóng như thế nào?"
+        knowledge: "Chọn Partition Key có độ phân biệt (cardinality) cao và phân bố truy cập đều (như user_id kết hợp thêm bucket nếu cần) để trải đều hàng triệu thực thể lên toàn Token Ring; tránh dùng cột ít giá trị phân biệt (như quốc gia, trạng thái, ngày đơn thuần) làm partition key vì dồn toàn bộ tải ghi/đọc vào vài node gây hotspot."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng composite partition key khi nào để cân bằng phân phối dữ liệu và truy xuất theo điều kiện?"
+        knowledge: "Composite Partition Key ((col1, col2)) kết hợp nhiều cột vào phần băm định vị partition; dùng khi một cột đơn có quá ít giá trị phân biệt hoặc partition tăng quá lớn (ví dụ kết hợp tenant_id với time_bucket hoặc entity_id với shard_id), với điều kiện mọi truy vấn đều cung cấp đủ toàn bộ các thành phần của composite partition key."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế clustering columns để sắp xếp và lấy các bản ghi mới nhất trong một partition như thế nào?"
+        knowledge: "Clustering columns đứng sau partition key trong PRIMARY KEY, quyết định thứ tự sắp xếp vật lý các dòng bên trong một partition trên SSTable; dùng mệnh đề CLUSTERING ORDER BY (col DESC) trên cột thời gian hoặc timeuuid để đặt bản ghi mới nhất lên đầu partition giúp truy vấn LIMIT N đọc tuần tự cực nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân tích ảnh hưởng của thứ tự clustering columns đối với điều kiện WHERE và ORDER BY ra sao?"
+        knowledge: "Điều kiện WHERE trên clustering columns phải tuân theo thứ tự từ trái sang phải (tiền tố liên tiếp của clustering key, chỉ cột cuối trong điều kiện lọc mới được dùng toán tử phạm vi >, <, >=, <=); ORDER BY chỉ được phép sắp xếp theo đúng hoặc ngược hoàn toàn với CLUSTERING ORDER BY đã định nghĩa trên bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ ước tính kích thước của một partition dựa trên tốc độ phát sinh dữ liệu và thời gian lưu giữ như thế nào?"
+        knowledge: "Ước tính kích thước partition dựa trên công thức: số hàng dự kiến trong vòng đời lưu giữ (tốc độ ghi/giây nhân thời gian sống của partition) nhân kích thước trung bình mỗi hàng (gồm metadata cột/timestamp); mục tiêu giữ số hàng và dung lượng partition trong ngưỡng an toàn (thường dưới vài chục đến 100 MB, tránh hàng triệu dòng trong một partition)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phát hiện và khắc phục partition quá lớn làm tăng độ trễ đọc hoặc compaction như thế nào?"
+        knowledge: "Phát hiện large partition qua nodetool tablestats/tablehistograms (Max partition size), log cảnh báo compacting large partition và độ trễ đọc/GC spike; khắc phục bằng cách tái thiết kế bảng bổ sung time bucketing hoặc synthetic shard vào partition key rồi di chuyển dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ dùng time bucketing để thiết kế bảng sự kiện tăng trưởng liên tục mà không tạo partition vô hạn ra sao?"
+        knowledge: "Time bucketing đưa thành phần thời gian rời rạc (ví dụ ngày '2026-11-28' hoặc tháng '2026-11') vào composite partition key cùng với định danh thực thể ((device_id, day)); nhờ vậy dòng sự kiện liên tục được chia nhỏ thành các partition hữu hạn theo từng khung thời gian thay vì phình to mãi một partition duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ điều chỉnh độ dài bucket theo ngày, tuần hoặc tháng dựa trên mẫu truy vấn và lượng dữ liệu như thế nào?"
+        knowledge: "Chọn độ dài bucket cân bằng giữa hai cực: bucket quá lớn làm partition phình to vượt ngưỡng tối ưu, còn bucket quá nhỏ buộc ứng dụng phải thực hiện nhiều truy vấn sang nhiều partition cho một khoảng thời gian tìm kiếm; căn cứ vào tốc độ ghi mỗi thực thể và khoảng thời gian truy vấn phổ biến để giữ mỗi bucket ở mức vài MB đến vài chục MB."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chọn khóa phân vùng như thế nào khi phần lớn yêu cầu tra cứu chỉ có mã khách hàng và khoảng thời gian?"
+        knowledge: "Đặt (customer_id, month_or_week_bucket) làm composite partition key và timestamp/event_id làm clustering column; khi ứng dụng truy vấn một khoảng thời gian, tầng ứng dụng tính danh sách các bucket nằm trong khoảng đó và truy vấn song song các partition tương ứng rồi lọc tiếp theo clustering column."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ mô hình hóa bảng theo các truy vấn ứng dụng trước khi xác định khóa chính như thế nào?"
+        knowledge: "Quy trình mô hình hóa ngược (Query-Driven Modeling): bắt đầu từ sơ đồ thực thể nghiệp vụ, liệt kê toàn bộ truy vấn ứng dụng (đầu vào lọc, điều kiện phạm vi, thứ tự sắp xếp, tần suất), thiết kế mỗi bảng khớp một truy vấn sao cho lọc chính xác theo partition key và sắp xếp sẵn bằng clustering columns."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế nhiều bảng phục vụ các cách truy xuất khác nhau trên cùng một thực thể ra sao?"
+        knowledge: "Áp dụng thiết kế phi chuẩn hóa mỗi truy vấn một bảng (denormalization / query-per-table): cùng một thực thể (như User hay Order) có thể được lưu ở nhiều bảng với partition key khác nhau (ví dụ orders_by_user và orders_by_id) để mọi đường đọc đều chỉ tốn một lần tra cứu partition trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ duy trì dữ liệu phi chuẩn hóa nhất quán khi một thay đổi cần ghi vào nhiều bảng Cassandra như thế nào?"
+        knowledge: "Sử dụng logged BATCH trong cùng DC để đảm bảo tất cả các bảng phi chuẩn hóa cuối cùng đều nhận được bản ghi cập nhật (atomicity không đồng nghĩa isolation), hoặc đẩy sự kiện cập nhật qua hàng đợi/CDC bất đồng bộ kết hợp thiết kế bản ghi idempotent, retry và repair định kỳ để giữ đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xử lý yêu cầu JOIN hoặc truy vấn tùy biến vốn không phù hợp với mô hình truy vấn của Cassandra ra sao?"
+        knowledge: "Cassandra không hỗ trợ JOIN ở phía server và không tối ưu cho truy vấn tùy biến đa chiều: cần tính trước dữ liệu ghép (pre-join) lúc ghi, thực hiện ghép dữ liệu có giới hạn ở tầng ứng dụng với tập khóa nhỏ, hoặc đồng bộ dữ liệu sang hệ thống chuyên dụng khác (Elasticsearch/OpenSearch cho tìm kiếm, Spark/ClickHouse cho phân tích ad-hoc)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế bảng lưu tin nhắn theo hội thoại để lấy trang tin nhắn gần nhất hiệu quả như thế nào?"
+        knowledge: "Thiết kế bảng messages_by_conversation với PRIMARY KEY ((conversation_id, bucket), message_id) dùng message_id kiểu timeuuid và CLUSTERING ORDER BY (message_id DESC); kết hợp paging state của driver để đọc tuần tự từng trang tin nhắn mới nhất về quá khứ mà không quét toàn bộ lịch sử hội thoại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ tổ chức dữ liệu số đo cảm biến theo thiết bị và thời gian để vừa ghi liên tục vừa truy vấn theo khoảng ra sao?"
+        knowledge: "Thiết kế bảng sensor_readings với PRIMARY KEY ((sensor_id, date_bucket), recorded_at) (hoặc timeuuid) để ghi tuần tự theo thời gian vào đúng một partition hiện hành và truy vấn theo dải thời gian qua điều kiện BETWEEN trên clustering column; kết hợp TimeWindowCompactionStrategy (TWCS) và TTL nếu dữ liệu hết hạn theo tuổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế bảng phục vụ tra cứu đơn hàng theo người mua và bảng tra cứu theo mã đơn như thế nào?"
+        knowledge: "Tạo hai bảng tách biệt: orders_by_customer với PRIMARY KEY (customer_id, order_date, order_id) (CLUSTERING ORDER BY order_date DESC) để lấy lịch sử đơn hàng theo người mua, và orders_by_id với PRIMARY KEY (order_id) (chứa đầy đủ thông tin đơn hàng) để tra cứu trực tiếp theo mã đơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ nhận biết các dấu hiệu data skew khi một partition key xuất hiện thường xuyên hơn các giá trị khác ra sao?"
+        knowledge: "Dấu hiệu data skew thể hiện qua phân bố tải không đều rõ rệt giữa các node (một số ít node có CPU, I/O, dung lượng đĩa hoặc read/write latency cao bất thường), Max partition size trong nodetool tablestats vượt xa phân vị p99, hoặc nodetool toppartitions chỉ ra một vài partition key chiếm phần lớn lưu lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ cân nhắc việc bổ sung shard nhân tạo vào partition key để phân tán truy cập cho một khách hàng rất lớn như thế nào?"
+        knowledge: "Bổ sung cột shard_id nhân tạo (ví dụ giá trị băm hoặc ngẫu nhiên từ 0 đến N-1, hay tách cấu hình shard riêng cho tenant lớn) vào composite partition key ((customer_id, shard_id)) để phân tán bản ghi của một khách hàng khổng lồ ra N partition trên nhiều node; đánh đổi là khi đọc toàn bộ dữ liệu khách hàng phải thực hiện scatter-gather qua N shard và gộp kết quả ở ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ dự đoán số truy vấn cần thực hiện khi một yêu cầu trải qua nhiều partition thời gian ra sao?"
+        knowledge: "Số truy vấn cần phát sinh bằng số lượng time bucket nằm giữa mốc thời gian bắt đầu và kết thúc mà người dùng yêu cầu; cần giới hạn khoảng thời gian tối đa cho phép trong một lần gọi API và sử dụng truy vấn bất đồng bộ song song (bounded concurrency) trên từng bucket để kiểm soát độ trễ đuôi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ lựa chọn kiểu dữ liệu UUID, timeuuid, timestamp và các kiểu số cho từng loại dữ liệu như thế nào?"
+        knowledge: "Dùng UUID (v4) cho mã định danh phân tán không trùng cần phân bổ ngẫu nhiên; dùng TimeUUID (v1) khi vừa cần duy nhất vừa cần sắp xếp theo thời gian sinh và tránh va chạm timestamp cùng millisecond; dùng Timestamp cho mốc thời gian đơn thuần có thể ghi đè hoặc bucket; dùng int, bigint, decimal cho bộ đếm, tiền tệ hoặc định lượng chính xác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ giải thích khác biệt giữa khóa chính của bảng Cassandra và ràng buộc khóa ngoại trong cơ sở dữ liệu quan hệ ra sao?"
+        knowledge: "Khóa chính (PRIMARY KEY) trong Cassandra vừa định danh duy nhất một dòng vừa trực tiếp quyết định vị trí vật lý trên cụm (partition key) và thứ tự lưu trữ (clustering key); Cassandra hoàn toàn không hỗ trợ khóa ngoại (FOREIGN KEY) hay kiểm tra toàn vẹn tham chiếu liên bảng nên ứng dụng tự chịu trách nhiệm về tính hợp lệ tham chiếu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 23
+        question: "Bạn sẽ sử dụng list, set, map hoặc user-defined type cho cấu trúc dữ liệu nào và giới hạn cần lưu ý là gì?"
+        knowledge: "Dùng collection (list, set, map) và UDT (User-Defined Type) cho tập thuộc tính nhỏ, kích thước giới hạn gắn chặt với một dòng (như danh sách thẻ tag, địa chỉ rút gọn); lưu ý không cập nhật thường xuyên list lớn (ghi list theo chỉ số gây đọc trước khi ghi ngầm hoặc tạo tombstone), không dùng collection làm nơi lưu chuỗi sự kiện tăng vô hạn vì toàn bộ collection bị đọc cùng lúc và có giới hạn kích thước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 24
+        question: "Bạn sẽ dựa vào tiêu chí nào để tách một collection lớn thành nhiều hàng dữ liệu riêng biệt?"
+        knowledge: "Cân nhắc tách collection thành bảng riêng (hoặc đưa phần tử thành clustering column) khi số lượng phần tử tăng không giới hạn hoặc vượt quá vài trăm đến vài nghìn phần tử, khi cần lọc, phân trang hay sắp xếp từng phần tử, hoặc khi phần tử có vòng đời TTL, xóa hay cập nhật độc lập để giảm đọc dư thừa và tránh tombstone."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 25
+        question: "Bạn sẽ thiết kế TTL cho sự kiện ngắn hạn mà vẫn đảm bảo truy vấn các dữ liệu còn hiệu lực ra sao?"
+        knowledge: "Đặt TTL (USING TTL hoặc default_time_to_live ở mức bảng) cho sự kiện ngắn hạn để Cassandra tự động hết hạn dữ liệu mà không cần ứng dụng phát lệnh DELETE thủ công; kết hợp time bucketing và TWCS để các SSTable hết hạn được xóa trọn gói nhanh chóng mà ít tạo gánh nặng compaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 26
+        question: "Bạn sẽ kiểm soát tác động của việc ghi giá trị null hoặc xóa dữ liệu đến số lượng tombstone như thế nào?"
+        knowledge: "Ghi giá trị null cho một cột trong Cassandra thực chất sinh ra một tombstone xóa giá trị cũ của cột đó (tương tự DELETE); tránh truyền các trường null thừa trong câu INSERT/UPDATE (dùng UNSET trên BoundStatement của driver, đặc biệt với bảng thưa), tránh lạm dụng xóa từng ô hoặc từng dòng liên tục và ưu tiên xóa ở mức partition hoặc hết hạn trọn SSTable qua TTL + TWCS."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ngôn ngữ truy vấn CQL, LWT, Batch và Cơ chế ghi/đọc đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo keyspace với chính sách replication phù hợp cho môi trường nhiều trung tâm dữ liệu như thế nào?"
+        knowledge: "Dùng CREATE KEYSPACE với class NetworkTopologyStrategy và chỉ định rõ replication factor cho từng tên data center thực tế (ví dụ {'dc1': 3, 'dc2': 3}); tránh dùng SimpleStrategy cho môi trường sản xuất hoặc đa DC vì không nhận biết rack và data center."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng CQL để tạo bảng có partition key tổng hợp và clustering order theo yêu cầu truy vấn ra sao?"
+        knowledge: "Khai báo PRIMARY KEY ((pk1, pk2), ck1, ck2) với cặp ngoặc lồng xác định composite partition key và các cột còn lại là clustering columns; kết hợp WITH CLUSTERING ORDER BY (ck1 DESC, ck2 ASC) để định hình sẵn thứ tự vật lý phục vụ truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ viết truy vấn CQL lấy các bản ghi của một partition theo khoảng clustering key như thế nào?"
+        knowledge: "Chỉ định điều kiện bằng (=) cho toàn bộ các thành phần partition key trong mệnh đề WHERE, sau đó dùng toán tử phạm vi (>, >=, <, <=) hoặc BETWEEN (tùy phiên bản) trên clustering column đầu tiên (hoặc sau các clustering column trước đã cố định bằng =) để quét tuần tự đúng dải liên tiếp trong partition."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những giới hạn nào thường xuất hiện khi truy vấn CQL không có điều kiện trên partition key, và bạn sẽ giải thích nguyên nhân như thế nào?"
+        knowledge: "Khi thiếu điều kiện bằng trên bất kỳ thành phần nào của partition key, coordinator không thể tính token để định tuyến nên CQL mặc định từ chối truy vấn (lỗi yêu cầu ALLOW FILTERING); nếu ép chạy sẽ phải quét toàn bộ node và mọi partition trên cụm, gây tiêu tốn I/O cực lớn và mất ổn định độ trễ khi cụm mở rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá rủi ro của ALLOW FILTERING và đề xuất thiết kế bảng thay thế như thế nào?"
+        knowledge: "ALLOW FILTERING buộc node lọc tuần tự dữ liệu sau khi đọc (kể cả quét toàn cụm nếu thiếu partition key), có thể gây read timeout và quá tải I/O khi dữ liệu lớn; chỉ chấp nhận khi chắc chắn đã khóa phạm vi trong một partition rất nhỏ, còn lại phải tạo bảng phi chuẩn hóa riêng có partition key khớp điều kiện lọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh khả năng dùng secondary index hoặc Storage-Attached Index với bảng truy vấn riêng trên phiên bản Cassandra đang triển khai ra sao?"
+        knowledge: "Secondary Index (2i) truyền thống được lưu cục bộ trên từng node nên truy vấn thiếu partition key vẫn phải phát tán ra mọi node (hiệu năng kém với cardinality quá cao hoặc quá thấp); Storage-Attached Index (SAI ở Cassandra 5.0+) cải thiện hỗ trợ lọc đa cột và tìm kiếm phạm vi trên cùng SSTable, nhưng bảng truy vấn riêng vẫn cho độ trễ thấp và ổn định nhất ở quy mô cực lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra khả năng hỗ trợ và giới hạn của index hoặc materialized view theo phiên bản Cassandra trước khi áp dụng như thế nào?"
+        knowledge: "Kiểm tra phiên bản Cassandra đang chạy về tính ổn định và giới hạn thực tế: Materialized View từng bị đánh dấu experimental/không khuyến nghị ở nhiều phiên bản 3.x/4.x do rủi ro lệch dữ liệu thầm lặng khi đồng bộ bất đồng bộ; Secondary Index hạn chế khi kết hợp độ chọn lọc thấp hoặc nhiều tombstone; cần kiểm chứng hành vi repair/sai lệch và tải ghi trên môi trường test."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân trang kết quả truy vấn CQL trên một partition lớn mà vẫn kiểm soát độ trễ và bộ nhớ ra sao?"
+        knowledge: "Không dùng OFFSET như SQL truyền thống; tận dụng cơ chế phân trang tự động dựa trên paging state (con trỏ vị trí SSTable và clustering key) kết hợp fetchSize phù hợp ở driver, giữ truy vấn trong phạm vi một partition hợp lý để đọc tuần tự từng trang nhỏ với bộ nhớ ổn định ở cả server và client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý thứ tự kết quả khi truy vấn nhiều partition mà không thể sắp xếp toàn cục trực tiếp như thế nào?"
+        knowledge: "Cassandra chỉ sắp xếp các dòng trong phạm vi một partition; khi truy vấn nhiều partition (qua IN hoặc nhiều truy vấn tách biệt theo time bucket), không có sắp xếp toàn cục phía server, nên ứng dụng phải đọc từng partition đã sắp xếp sẵn (thường theo thứ tự giảm dần) rồi thực hiện k-way merge sort ở tầng ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt INSERT, UPDATE và hành vi upsert trong Cassandra qua một trường hợp ghi lại cùng khóa ra sao?"
+        knowledge: "Trong Cassandra, cả INSERT và UPDATE đều thực hiện hành vi upsert theo khóa chính (không kiểm tra tồn tại trước khi ghi): nếu khóa chưa có thì tạo mới, nếu đã có thì ghi đè các cột được chỉ định theo timestamp mới nhất (Last-Write-Wins) và giữ nguyên các cột khác không nhắc tới; khác biệt chủ yếu nằm ở cú pháp với counter hoặc collection."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ sử dụng IF NOT EXISTS hoặc điều kiện IF trong CQL cho tình huống nghiệp vụ nào?"
+        knowledge: "Dùng điều kiện IF NOT EXISTS khi INSERT (ví dụ đăng ký username hoặc email duy nhất, tạo khóa idempotency lần đầu) và IF col = val hoặc IF EXISTS khi UPDATE/DELETE có điều kiện (như chuyển trạng thái đơn hàng hoặc kiểm soát phiên bản lạc quan CAS - Compare-And-Set)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ giải thích vì sao lightweight transaction có chi phí khác với thao tác ghi CQL thông thường như thế nào?"
+        knowledge: "Ghi CQL thông thường chỉ tốn một vòng mạng tới các replica và ghi thẳng vào commit log/memtable; Lightweight Transaction (LWT - có điều kiện IF) chạy giao thức đồng thuận Paxos gồm nhiều vòng chuẩn bị, đọc kiểm tra, đề xuất và cam kết qua quorum giữa các replica, làm tăng độ trễ gấp nhiều lần và giảm thông lượng đáng kể trên cùng partition."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xử lý bài toán tăng bộ đếm bằng counter table và đánh giá giới hạn của nó ra sao?"
+        knowledge: "Counter table dùng kiểu cột counter chuyên biệt (chỉ chứa primary key và các cột counter, không trộn cột thường, không hỗ trợ TTL hoặc LWT); ghi counter tốn bước đọc-trước-khi-ghi cục bộ và không có tính idempotent khi retry sau timeout (có nguy cơ đếm trùng), nên chỉ dùng khi chấp nhận sai số nhỏ hoặc thay bằng bảng lưu sự kiện nếu cần chính xác tuyệt đối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ chọn BATCH cho những cập nhật nào và lý do không nên coi BATCH là cách tăng thông lượng ghi hàng loạt là gì?"
+        knowledge: "Dùng logged BATCH chỉ để giữ nguyên tử (atomic eventually) khi cập nhật đồng bộ một ít bản ghi liên quan nhau trên nhiều bảng phi chuẩn hóa hoặc nhiều dòng trong cùng một partition (unlogged batch cùng partition); không gom hàng trăm/nghìn bản ghi ngẫu nhiên nhiều partition vào một BATCH vì nó dồn tải phối hợp và batchlog lên một coordinator node gây quá tải RAM và timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ kiểm tra tính nguyên tử và giới hạn bảo đảm khi một batch ghi qua nhiều partition như thế nào?"
+        knowledge: "Logged batch qua nhiều partition chỉ đảm bảo mọi câu lệnh trong batch cuối cùng đều được áp dụng (atomicity nhờ ghi batchlog tới các node khác trước khi thực thi), nhưng KHÔNG cung cấp isolation (client khác có thể đọc thấy trạng thái dở dang giữa chừng khi batch đang chạy) và chịu giới hạn kích thước batch (batch_size_fail_threshold_in_kb)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế thao tác ghi có thể thử lại an toàn khi client không biết yêu cầu trước đã thành công hay chưa ra sao?"
+        knowledge: "Thiết kế thao tác ghi tự nhiên có tính idempotent: sinh khóa duy nhất xác định trước từ phía client (như UUID/TimeUUID cố định cho sự kiện thay vì gọi now() tại server), tránh cộng dồn tương đối (dùng ghi đè giá trị tuyệt đối hoặc khóa sự kiện duy nhất), dùng LWT IF NOT EXISTS hoặc bảng nhật ký xử lý để retry sau timeout không tạo bản ghi trùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân tích cơ chế xác định phiên bản ghi thắng khi nhiều bản ghi cùng partition và key được cập nhật đồng thời như thế nào?"
+        knowledge: "Cassandra giải quyết xung đột ghi đồng thời theo nguyên tắc Last-Write-Wins (LWW) ở cấp độ từng cell (cột của một hàng) dựa trên writetime timestamp (microsecond): giá trị có timestamp lớn hơn thắng, nếu hai timestamp bằng hệt nhau thì so sánh giá trị byte theo thứ tự từ điển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ quản lý đồng hồ giữa các client và node để tránh tác động không mong muốn của timestamp ghi như thế nào?"
+        knowledge: "Vì LWW dựa vào timestamp (mặc định do coordinator node gán hoặc do client truyền qua USING TIMESTAMP), sai lệch đồng hồ (clock skew) giữa các node hoặc client có thể khiến ghi cũ ghi đè ghi mới hoặc làm DELETE/tombstone vô hiệu hóa bản ghi mới; bắt buộc đồng bộ NTP/Chrony chặt trên toàn cụm và thống nhất nguồn sinh timestamp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ kiểm tra kết quả INSERT, UPDATE và DELETE bằng truy vấn CQL sao cho phân biệt đúng dữ liệu vắng mặt với dữ liệu hết TTL ra sao?"
+        knowledge: "CQL trả về tập kết quả rỗng cho cả dữ liệu chưa từng tồn tại lẫn dữ liệu đã hết TTL; để kiểm chứng cần dùng hàm WRITETIME(col) và TTL(col) trong câu SELECT trước khi hết hạn để xem thời gian sống còn lại, hoặc kiểm tra bằng nodetool/sstabledump để quan sát tombstone được tạo ra sau khi xóa hoặc hết TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lưu trữ nội tại, Memtable, SSTable, Compaction và Tombstone"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả luồng ghi qua commit log, memtable và SSTable trong Cassandra như thế nào?"
+        knowledge: "Khi node replica nhận lệnh ghi, dữ liệu được ghi nối tiếp đồng thời vào Commit Log trên đĩa (để đảm bảo độ bền tức thì) và ghi vào cấu trúc bộ nhớ Memtable (theo từng bảng); khi Memtable đầy hoặc đạt ngưỡng flush, nó được chuyển sang bất biến và xả tuần tự xuống đĩa thành một tệp SSTable mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Commit log hỗ trợ độ bền dữ liệu sau sự cố node như thế nào và bạn sẽ kiểm chứng khả năng khôi phục ra sao?"
+        knowledge: "Commit Log lưu tuần tự mọi thao tác ghi trước khi xác nhận thành công; nếu node sập đột ngột khi dữ liệu mới chỉ nằm trong Memtable chưa kịp flush, lúc khởi động lại Cassandra tự động đọc lại các tệp Commit Log để phát lại những bản ghi chưa flush vào Memtable; kiểm chứng bằng cách quan sát log replay khi restart node và đối chiếu cấu hình commitlog_sync (periodic vs batch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích cơ chế ghi bất biến của SSTable khi ứng dụng sửa một bản ghi như thế nào?"
+        knowledge: "SSTable (Sorted String Table) là các tệp bất biến (immutable): khi ứng dụng UPDATE một bản ghi, Cassandra không tìm sửa tại chỗ trên đĩa mà ghi một phiên bản cột mới kèm timestamp mới vào Memtable và tạo SSTable mới; khi đọc sẽ hợp nhất các phiên bản từ Memtable và các SSTable liên quan theo timestamp lớn nhất, còn dữ liệu cũ chỉ bị dọn khi compaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả luồng đọc dữ liệu từ memtable và SSTable đến kết quả trả về như thế nào?"
+        knowledge: "Khi đọc dữ liệu tại replica node, đường đọc kết hợp dữ liệu từ Memtable hiện tại và các SSTable liên quan: kiểm tra Row Cache (nếu bật), dùng Bloom Filter loại bỏ SSTable không chứa partition key, tra Partition Key Cache / Partition Summary / Partition Index để tìm offset trên đĩa, đọc các mảnh dữ liệu (có thể qua Chunk Cache) và hợp nhất theo timestamp rồi trả kết quả."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bloom filter giúp tránh những thao tác đọc SSTable không cần thiết trong trường hợp nào?"
+        knowledge: "Bloom Filter là cấu trúc xác suất nằm trong RAM cho mỗi SSTable: nó khẳng định chắc chắn một partition key KHÔNG tồn tại trong SSTable đó (không có âm tính giả) hoặc có thể tồn tại (có tỷ lệ dương tính giả nhỏ có thể cấu hình); nhờ vậy Cassandra bỏ qua được phần lớn SSTable không liên quan mà không cần đọc đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá tác động của cache, số lượng SSTable và số partition được đọc lên độ trễ truy vấn ra sao?"
+        knowledge: "Key Cache giúp tránh tìm kiếm trong Partition Index trên đĩa khi đọc các partition nóng; số lượng SSTable phải chạm cho một partition càng nhiều (do chưa compact hoặc ghi rải rác lâu ngày) thì read amplification và số lần I/O đĩa càng tăng; đọc rộng nhiều partition hoặc partition quá lớn gây áp lực bộ nhớ đệm và tăng độ trễ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn giữa SizeTieredCompactionStrategy, LeveledCompactionStrategy và TimeWindowCompactionStrategy dựa trên mẫu ghi đọc như thế nào?"
+        knowledge: "STCS (Size-Tiered) gộp các SSTable kích thước tương đương, tối ưu cho tải ghi nhiều nhưng có thể cần tới 50% đĩa trống khi compact lớn và tăng số SSTable cần đọc; LCS (Leveled) tổ chức thành các tầng cố định giảm mạnh số SSTable mỗi lần đọc và giữ dung lượng ổn định, phù hợp tải đọc nhiều nhưng tốn I/O ghi compaction cao; TWCS gom SSTable theo cửa sổ thời gian, lý tưởng cho chuỗi thời gian chỉ thêm mới và hết hạn bằng TTL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định tiêu chí nào khiến TimeWindowCompactionStrategy phù hợp với dữ liệu chỉ thêm mới và có TTL?"
+        knowledge: "TWCS phù hợp khi dữ liệu chỉ ghi theo trình tự thời gian hiện tại (không cập nhật hoặc xóa dữ liệu cũ rải rác) và có cùng khoảng TTL: các SSTable nằm gọn trong từng cửa sổ thời gian (time window), ít phải gộp lại với dữ liệu cũ, và khi toàn bộ dữ liệu trong một cửa sổ hết TTL thì cả tệp SSTable được xóa thẳng khỏi đĩa mà không tốn compaction dọn tombstone."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân tích chi phí write amplification, read amplification và sử dụng đĩa khi chọn chiến lược compaction như thế nào?"
+        knowledge: "Đánh giá ba đánh đổi cốt lõi: Write Amplification (số lần cùng dữ liệu bị viết lại do compaction - cao ở LCS, thấp hơn ở STCS và TWCS), Read Amplification (số SSTable phải kiểm tra để dựng đủ một partition - rất thấp ở LCS, có thể cao ở STCS), và Space Amplification (dung lượng đĩa dự phòng cần có khi chạy compaction - STCS cần dự phòng lớn nhất, LCS chỉ khoảng 10-20%)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ nhận diện một backlog compaction và quyết định thứ tự xử lý khi hiệu năng cụm bắt đầu giảm ra sao?"
+        knowledge: "Nhận diện backlog compaction qua nodetool compactionstats (pending tasks tăng liên tục không giảm), CPU hoặc disk I/O bão hòa, số lượng SSTable trên mỗi partition tăng và độ trễ đọc vọt lên; xử lý bằng cách kiểm tra đĩa có bị nghẽn IOPS không, điều chỉnh compaction_throughput_mb_per_sec hoặc concurrent_compactors hợp lý, và kiểm tra xem dữ liệu có bị cập nhật/tombstone quá mức hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích quá trình tạo tombstone khi xóa bản ghi hoặc dữ liệu hết TTL như thế nào?"
+        knowledge: "Vì SSTable bất biến, Cassandra không thể xóa trực tiếp dữ liệu trên đĩa; thay vào đó lệnh DELETE (hoặc ghi giá trị null / dữ liệu hết hạn TTL) tạo ra một bản ghi đánh dấu xóa gọi là Tombstone kèm thời điểm xóa (local_deletion_time) và writetime để che phủ dữ liệu cũ ở các SSTable khác cho tới khi được dọn trong quá trình compaction sau gc_grace_seconds."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ tìm nguyên nhân một truy vấn đọc quá nhiều tombstone và thay đổi mô hình dữ liệu để khắc phục ra sao?"
+        knowledge: "Khi ứng dụng đọc qua lượng lớn tombstone trước khi tìm thấy dữ liệu sống (vượt ngưỡng tombstone_warn_threshold hoặc tombstone_failure_threshold gây lỗi ReadFailure), kiểm tra bằng tracing/log và nodetool tablestats; khắc phục bằng cách bỏ ghi null thừa (dùng UNSET), không dùng mô hình hàng đợi (queue) trong Cassandra, chuyển sang time bucketing + TWCS hoặc tách phân vùng theo trạng thái."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định vai trò của gc_grace_seconds đối với nguy cơ dữ liệu đã xóa xuất hiện trở lại như thế nào?"
+        knowledge: "gc_grace_seconds (mặc định 10 ngày) là khoảng thời gian tối thiểu một tombstone phải được giữ lại trước khi compaction được phép xóa hẳn khỏi đĩa; nếu một node down quá gc_grace_seconds mà không được repair kịp, tombstone trên node khỏe bị xóa mất trước khi đồng bộ sang node hỏng, khiến dữ liệu cũ trên node hỏng khi sống lại bị coi là dữ liệu hợp lệ (zombie data)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phối hợp chính sách TTL, lịch repair và thời gian giữ tombstone để giảm nguy cơ dữ liệu phục hồi ngoài ý muốn ra sao?"
+        knowledge: "Nguyên tắc vàng là chu kỳ chạy anti-entropy repair (ví dụ mỗi tuần) phải nhỏ hơn rõ rệt giá trị gc_grace_seconds để bảo đảm mọi node đều nhận được tombstone trước khi tombstone bị dọn; với bảng chỉ ghi mới và dùng TTL đồng nhất (như TWCS không có DELETE tường minh), có thể cân nhắc giảm gc_grace_seconds phù hợp chu kỳ xóa SSTable sau khi kiểm chứng không có xóa thủ công hay lệch đồng hồ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá khi nào nên thay đổi compression và compaction settings để đáp ứng giới hạn CPU, I/O và dung lượng ra sao?"
+        knowledge: "Điều chỉnh thuật toán nén (LZ4Compressor mặc định nhanh, ZstdCompressor nén sâu hơn tốn CPU hơn) dựa trên nút nghẽn thực tế là CPU hay dung lượng/I/O đĩa; tinh chỉnh chunk_length_in_kb (giảm kích thước chunk như 16KB hoặc 4KB giúp giảm read amplification cho tải đọc ngẫu nhiên bản ghi nhỏ trên LCS), và điều chỉnh thông số compaction (window size của TWCS, sstable_size_in_mb của LCS) theo phần cứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Replication, Consistency Level, Hinted Handoff, Repair và Paxos"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn replication factor theo số node, fault domain và yêu cầu chịu lỗi của ứng dụng như thế nào?"
+        knowledge: "Chọn Replication Factor (RF) tối thiểu là 3 cho mỗi data center sản xuất để chịu được lỗi 1 node mất hẳn hoặc bảo trì mà vẫn đạt QUORUM (2/3); cân nhắc số fault domain (rack/AZ) tối thiểu bằng RF để tránh hai replica nằm chung một điểm lỗi vật lý, và không đặt RF lớn hơn số node khả dụng trong DC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả vai trò của NetworkTopologyStrategy trong một cụm có nhiều data center ra sao?"
+        knowledge: "NetworkTopologyStrategy cho phép cấu hình số lượng replica độc lập theo từng Data Center (ví dụ DC1: 3, DC2: 3) và phối hợp với Snitch (như GossipingPropertyFileSnitch hay Ec2Snitch) để đặt các replica của cùng một token trải đều qua các rack/availability zone khác nhau trong mỗi DC."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân bố replica giữa các rack hoặc availability zone để giảm ảnh hưởng của lỗi hạ tầng như thế nào?"
+        knowledge: "Sử dụng Rack-aware Snitch cấu hình đúng tên Data Center và Rack/AZ cho từng node để NetworkTopologyStrategy tự động đặt mỗi replica của một token vào một rack/AZ riêng biệt; bảo đảm khi một rack hoặc cả một AZ mất điện hoặc mạng thì ít nhất một (hoặc đa số nếu >= 3 AZ) replica vẫn sẵn sàng phục vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh các consistency level ONE, QUORUM và ALL theo độ trễ, khả năng sẵn sàng và độ tin cậy ra sao?"
+        knowledge: "ONE chỉ cần 1 replica phản hồi (độ trễ thấp nhất, sẵn sàng cao nhất nhưng dễ đọc dữ liệu cũ hoặc mất dữ liệu nếu node đó sập trước khi sao chép); QUORUM cần đa số replica toàn cụm ((RF/2)+1) cân bằng độ tin cậy và khả năng chịu lỗi; ALL yêu cầu mọi replica phản hồi (nhất quán tức thì cao nhất nhưng chỉ cần 1 node down là toàn bộ đọc/ghi thất bại)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn LOCAL_ONE và LOCAL_QUORUM cho các truy vấn trong một data center như thế nào?"
+        knowledge: "Trong cụm đa DC, LOCAL_ONE và LOCAL_QUORUM chỉ tính số replica xác nhận trong phạm vi Data Center cục bộ nơi coordinator đứng: tránh hoàn toàn độ trễ mạng WAN liên DC trên đường nóng của ứng dụng, giúp mỗi DC hoạt động độc lập khi đứt cáp liên vùng (LOCAL_QUORUM vẫn đảm bảo nhất quán mạnh trong DC cục bộ khi kết hợp đọc/ghi cùng LOCAL_QUORUM)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích mối quan hệ giữa replication factor, số replica đọc và số replica ghi khi cần tính nhất quán như thế nào?"
+        knowledge: "Tổng số replica lưu dữ liệu là RF; số replica phải xác nhận khi ghi là W và khi đọc là R. Để đảm bảo lần đọc sau nhìn thấy bản ghi mới nhất đã hoàn tất trước đó, cần tập replica đọc và tập replica ghi giao nhau ít nhất một node (R + W > RF), giúp coordinator so sánh writetime và trả về phiên bản mới nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá điều kiện R + W lớn hơn RF và những giả định cần thận trọng khi suy luận kết quả đọc như thế nào?"
+        knowledge: "Điều kiện R + W > RF đảm bảo giao nhau trong phạm vi nhóm DC được tính (ví dụ cùng DC khi dùng LOCAL_QUORUM cho cả đọc và ghi), nhưng không đảm bảo tuyến tính tuyệt đối nếu lệnh ghi trước đó bị timeout (nhưng vẫn kịp ghi vào 1 node chưa đủ quorum), nếu không đồng bộ đồng hồ chuẩn giữa các client, hoặc nếu dùng ONE ở DC khác không giao nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chọn consistency level cho ghi telemetry không quan trọng bằng ghi số dư nghiệp vụ ra sao?"
+        knowledge: "Với dữ liệu telemetry/log chấp nhận mất mát nhỏ và ưu tiên tốc độ ghi cao, dùng LOCAL_ONE hoặc ANY (lưu ý ANY cho phép chỉ ghi hint); với số dư hoặc giao dịch nghiệp vụ quan trọng cần độ tin cậy và nhất quán cao, dùng LOCAL_QUORUM cho cả đọc và ghi (hoặc LWT với SERIAL/LOCAL_SERIAL khi cần điều kiện đọc-kiểm tra-ghi nguyên tử)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xử lý yêu cầu đọc dữ liệu vừa ghi khi các replica có thể chưa đồng bộ như thế nào?"
+        knowledge: "Áp dụng read-after-write consistency bằng cách dùng LOCAL_QUORUM (hoặc QUORUM) cho cả lệnh ghi và lệnh đọc ngay sau đó (đảm bảo R + W > RF trong cùng DC), tránh chuyển sang LOCAL_ONE cho luồng đọc ngay lập tức hoặc tránh đọc chéo sang DC thứ hai chưa kịp nhận replication bất đồng bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá vai trò và giới hạn của hinted handoff khi một replica tạm thời không khả dụng như thế nào?"
+        knowledge: "Hinted Handoff giúp coordinator tạm lưu bản ghi thay đổi (hint) tại chỗ khi một replica node tạm thời mất kết nối (trong cửa sổ max_hint_window_in_ms, mặc định 3 giờ) và gửi bù khi node đó sống lại; tuy nhiên hints không tính vào quorum write, sẽ bị dừng lưu nếu node chết quá lâu hoặc coordinator quá tải đĩa, nên không thay thế cho anti-entropy repair."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ mô tả vai trò của read repair và anti-entropy repair trong việc giảm sai lệch giữa các replica như thế nào?"
+        knowledge: "Read repair chạy khi một truy vấn đọc phát hiện các replica trả về dữ liệu (digest) không khớp nhau để sửa ngay partition vừa đọc; Anti-entropy repair (nodetool repair) chạy nền định kỳ dùng Merkle tree so sánh toàn bộ dải token giữa các replica nhằm đồng bộ cả những dữ liệu ít được đọc hoặc đã bỏ lỡ hints."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định những trường hợp nào cần chủ động chạy repair dù hệ thống vẫn phục vụ truy vấn bình thường?"
+        knowledge: "Phải chủ động chạy anti-entropy repair định kỳ trước hạn gc_grace_seconds cho dữ liệu có xóa hoặc cập nhật (tránh dữ liệu chết sống lại), sau khi một node vừa trải qua sự cố down lâu hơn max_hint_window, khi khôi phục node từ snapshot, hoặc với các dữ liệu hiếm khi được đọc mà read repair không chạm tới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xử lý một yêu cầu ghi bị timeout khi không biết có bao nhiêu replica đã lưu dữ liệu như thế nào?"
+        knowledge: "Khi gặp WriteTimeoutException, dữ liệu có thể đã ghi được lên 0, 1 hoặc một phần replica (và có thể cuối cùng vẫn lan tỏa qua hints hoặc read repair); không được mặc định giao dịch đã hủy hoàn toàn—chỉ retry khi câu lệnh và nghiệp vụ là idempotent (hoặc dùng LWT/đọc kiểm tra lại trước khi retry), và ghi nhận cảnh báo nếu xảy ra trên diện rộng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ lựa chọn consistency level cho truy vấn qua nhiều data center khi đường truyền liên vùng không ổn định ra sao?"
+        knowledge: "Tránh dùng QUORUM hoặc EACH_QUORUM trên luồng đồng bộ khi đường truyền liên DC chập chờn vì một DC mất kết nối hoặc lag mạng sẽ làm toàn cụm lỗi timeout; dùng LOCAL_QUORUM trong từng DC kết hợp định tuyến ứng dụng theo vùng (active-active cục bộ hoặc failover DC) để cô lập sự cố mạng WAN."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt normal consistency level và serial consistency level trong thao tác điều kiện như thế nào?"
+        knowledge: "Trong câu lệnh LWT (có IF), Serial Consistency Level (SERIAL hoặc LOCAL_SERIAL) điều phối pha đồng thuận Paxos để chọn và cam kết giao dịch điều kiện thắng; Normal Consistency Level (như QUORUM, LOCAL_QUORUM, ONE) kiểm soát mức xác nhận khi ghi kết quả đã thắng xuống bảng thường hoặc khi đọc trong câu SELECT."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ giải thích cơ chế Paxos trong lightweight transaction và những tác động đến độ trễ ra sao?"
+        knowledge: "Lightweight Transaction dùng biến thể Paxos 4 bước (Prepare/Promise -> Read -> Propose/Accept -> Commit) để đạt đồng thuận phân tán không khóa giữa các replica trên một partition; do cần nhiều vòng trao đổi thông điệp quorum trước khi ghi, LWT có độ trễ cao hơn nhiều lần và dễ xảy ra tranh chấp Paxos (WriteTimeout hoặc CAS contention) nếu nhiều client sửa cùng một partition liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân tích trạng thái đọc có thể khác nhau như thế nào khi một replica bị lỗi nhưng nhiều replica khác vẫn hoạt động?"
+        knowledge: "Khi 1 replica bị lỗi và ghi/đọc dùng mức yếu (như ONE), client này có thể đọc bản ghi mới từ replica đã cập nhật trong khi client khác đọc bản cũ từ replica chưa đồng bộ; ngay cả khi dùng QUORUM, nếu 1 replica chết và có lệnh ghi bị lỗi một phần trước đó, đọc quorum vẫn kích hoạt read repair để đồng bộ lại các replica đang sống dựa trên timestamp mới nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế kiểm thử cạnh tranh như thế nào để quyết định có cần lightweight transaction cho một luồng cập nhật?"
+        knowledge: "Mô phỏng tải ghi và cập nhật đồng thời nhiều luồng vào cùng một khóa chính dưới điều kiện có độ trễ mạng: đo tỷ lệ sai lệch bất biến (lost update hoặc tạo trùng) khi dùng ghi CQL thường so với LWT, đồng thời đo p95/p99 latency và tỷ lệ Paxos contention của LWT để quyết định dùng LWT hay thiết kế lại mô hình bất biến (append-only hoặc single-writer)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Vận hành cụm, Nodetool, Repair, Backup và Bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn sẽ theo dõi nodetool status, trạng thái node và phân bổ token để phát hiện node bất thường như thế nào?"
+        knowledge: "Dùng nodetool status để kiểm tra trạng thái Up/Down (UN/DN) và Leaving/Joining/Moving, tỷ lệ % ownership token trên từng node (nếu dùng vnodes phải xấp xỉ nhau) và dung lượng đĩa Load; kết hợp nodetool ring và gossipinfo để phát hiện node tách cụm (split view) hoặc bất thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định nguyên nhân một node liên tục rời rồi tham gia lại cụm dựa trên log và metrics ra sao?"
+        knowledge: "Node liên tục nhấp nháy UN/DN (flapping) thường do pause Stop-The-World Garbage Collection (GC) quá dài làm lỡ heartbeat gossip, quá tải CPU/disk I/O khiến luồng gossip bị đói tài nguyên, hoặc mất ổn định mạng/MTU; kiểm tra system.log, debug.log (GC pauses, dropped messages) và chỉ số hệ điều hành (iowait, memory swap)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá những bước cần chuẩn bị trước khi bootstrap một node mới vào cluster như thế nào?"
+        knowledge: "Trước khi bootstrap node mới: kiểm tra đồng nhất cấu hình cassandra.yaml (cluster_name, endpoint_snitch, seed nodes, num_tokens), đồng bộ thời gian NTP/Chrony, kiểm tra đủ băng thông và dung lượng đĩa (tính cả không gian compaction), mở đúng các port liên node, và không khởi động nhiều node mới đồng thời để tránh lệch phân bố token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý tình huống thay thế node hỏng và bảo đảm dữ liệu được stream về node mới ra sao?"
+        knowledge: "Khi node hỏng vĩnh viễn, không khởi động lại với đĩa trống như node mới thông thường mà dùng cờ JVM -Dcassandra.replace_address_first_boot=<IP_node_hỏng> (giữ cùng token range và stream dữ liệu từ các replica còn sống về node thay thế); nếu không khôi phục được, chạy nodetool removenode rồi bootstrap node mới và chạy repair."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra mức lệch dữ liệu và phân bổ tải sau khi bổ sung node hoặc thay đổi topology như thế nào?"
+        knowledge: "Kiểm tra lại nodetool status xem Load và Owns có cân bằng không, chạy nodetool cleanup trên các node cũ sau khi thêm node mới thành công để giải phóng dữ liệu không còn thuộc dải token của chúng, và theo dõi metrics compaction, streaming và p99 latency trong suốt quá trình ổn định lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt nodetool cleanup, repair và rebuild để dùng đúng trong từng tình huống vận hành như thế nào?"
+        knowledge: "nodetool cleanup xóa các dữ liệu thừa không còn thuộc token range của node (chạy sau khi thêm node mở rộng cụm); nodetool repair đồng bộ dữ liệu sai lệch giữa các replica đang sống (chạy định kỳ); nodetool rebuild kéo toàn bộ dữ liệu từ một DC nguồn sang một node hoặc DC mới vừa thêm vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lập lịch repair phù hợp với thời gian lưu tombstone, lượng dữ liệu và tải hệ thống ra sao?"
+        knowledge: "Chia chu kỳ repair (thường thông qua công cụ điều phối như Cassandra Reaper để chia nhỏ thành nhiều subrange repair) sao cho một vòng repair toàn cụm hoàn tất an toàn trước gc_grace_seconds (ví dụ 7 ngày so với gc_grace 10 ngày), chạy rải đều tránh trùng giờ cao điểm và kiểm soát cường độ stream/compaction."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn incremental repair hoặc full repair theo điều kiện và giới hạn của phiên bản Cassandra hiện dùng như thế nào?"
+        knowledge: "Incremental repair chỉ đồng bộ phần SSTable chưa được đánh dấu repaired nên chạy nhanh hơn hẳn, nhưng trên các phiên bản cũ (trước 4.0) có nhiều lỗi gây phình compaction/tách SSTable và chống chỉ định dùng tùy tiện; từ Cassandra 4.0+ incremental repair ổn định hơn nhưng vẫn cần đánh giá theo kích thước dữ liệu, tải cụm và quy trình anti-compaction so với full subrange repair."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ điều tra một tác vụ repair chạy quá lâu hoặc không hoàn thành mà vẫn giữ được khả năng phục vụ truy vấn như thế nào?"
+        knowledge: "Kiểm tra nodetool tpstats, netstats và compactionstats xem repair bị kẹt ở pha validation compaction, streaming giữa hai node hay timeout mạng; thu hẹp phạm vi chạy repair theo từng subrange/table, kiểm tra log xem có node nào treo/GC lâu hoặc hết đĩa, điều chỉnh stream_throughput và không chạy quá nhiều tác vụ repair chồng chéo cùng lúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ theo dõi số tombstone, pending compactions, disk usage và read latency để phát hiện vấn đề sớm ra sao?"
+        knowledge: "Thiết lập giám sát liên tục qua JMX/Prometheus Exporter: theo dõi TombstoneScannedHistogram (số tombstone quét trên mỗi lệnh đọc), pending compactions và compaction bytes, tỷ lệ dung lượng đĩa sử dụng (cảnh báo trước ngưỡng 70-80%), dropped mutations/reads và read/write latency theo phân vị p95/p99."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chẩn đoán tình trạng một node hết dung lượng đĩa khi compaction và streaming vẫn đang diễn ra như thế nào?"
+        knowledge: "Khi node sắp đầy đĩa, compaction lớn (nhất là STCS) và streaming có thể bị kẹt do không đủ không gian tạm để ghi SSTable mới; kiểm tra các snapshot cũ quên xóa (nodetool listsnapshots), hints tồn đọng hoặc SSTable tạm bị kẹt, giải phóng đĩa hoặc mở rộng volume, và chú ý chính sách disk_failure_policy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm soát các tác vụ backup snapshot và xóa snapshot cũ để không làm đầy đĩa như thế nào?"
+        knowledge: "Luôn chạy nodetool snapshot (tạo hard link tới SSTable bất biến gần như tức thời và không tốn thêm dung lượng ban đầu cho tới khi SSTable gốc bị compact xóa) để sao lưu nhất quán theo lịch; đẩy bản snapshot ra lưu trữ ngoài node (object storage) kèm schema CQL rồi chạy nodetool clearsnapshot ngay sau đó để tránh giữ cứng SSTable cũ làm phình đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ lên kế hoạch sao lưu và khôi phục một keyspace trên nhiều node mà vẫn xác minh được tính toàn vẹn dữ liệu ra sao?"
+        knowledge: "Do dữ liệu phân mảnh trên toàn cụm, cần lấy snapshot đồng thời trên tất cả các node (kèm dump schema CREATE KEYSPACE/TABLE) và sao lưu incremental/commit log nếu cần RPO ngắn; khi khôi phục, dựng cụm khớp topology (hoặc dùng sstableloader để nạp lại vào cụm khác cấu trúc token), nạp schema, đưa SSTable vào đúng thư mục rồi chạy nodetool refresh và repair toàn cụm để xác minh toàn vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ đặt mục tiêu RPO và RTO cho Cassandra và kiểm thử kịch bản mất toàn bộ data center như thế nào?"
+        knowledge: "Xác định RPO (tối đa vài giây nếu replication liên DC bất đồng bộ khỏe mạnh, hoặc theo chu kỳ backup ngoài vùng nếu mất toàn bộ các DC) và RTO (chuyển hướng lưu lượng sang DC còn lại trong vài giây/phút bằng LOCAL_QUORUM); diễn tập định kỳ kịch bản cô lập hoàn toàn một DC để kiểm chứng driver failover và không lỗi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ thiết kế chiến lược nâng cấp rolling upgrade có xét đến tương thích giữa các phiên bản Cassandra và driver như thế nào?"
+        knowledge: "Thực hiện rolling upgrade từng node một (drain node -> stop -> nâng cấp -> start -> kiểm tra log/status): nâng cấp từng bước theo ma trận tương thích phiên bản chính thức (không nhảy cóc quá nhiều major version), giữ nguyên schema trong suốt quá trình nâng cấp (tránh chạy DDL khi cụm ở trạng thái mixed version), và kiểm tra phiên bản Java Driver tương thích giao thức CQL."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ quản lý quyền truy cập theo role và hạn chế quyền ghi schema cho từng nhóm người dùng ra sao?"
+        knowledge: "Bật PasswordAuthenticator và CassandraAuthorizer, tạo role riêng cho từng ứng dụng và người vận hành với đặc quyền tối thiểu (tách role quản trị schema có quyền ALTER/CREATE/DROP khỏi role ứng dụng chỉ có SELECT/MODIFY trên đúng keyspace/table cần thiết) và thay đổi mật khẩu tài khoản mặc định cassandra ngay khi dựng cụm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ triển khai xác thực, mã hóa đường truyền client-to-node và node-to-node theo chính sách bảo mật như thế nào?"
+        knowledge: "Cấu hình mã hóa TLS cho cả client_encryption_options (client-to-node, bật xác thực chứng chỉ server và cân nhắc mTLS) và server_encryption_options (node-to-node giữa các node trong DC hoặc tất cả các node, đặc biệt khi đi qua mạng liên DC), kết hợp quản lý keystore/truststore và kiểm soát truy cập mạng qua firewall hoặc security group."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tích hợp Java Driver và Xử lý sự cố thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định cấu hình Java driver nào phải khớp với phiên bản Cassandra và khả năng hỗ trợ CQL hiện tại ra sao?"
+        knowledge: "Kiểm tra ma trận tương thích giữa phiên bản Apache/DataStax Java Driver (ví dụ v4.x so với v3.x), phiên bản native protocol (v4, v5) được Cassandra server hỗ trợ và phiên bản JDK; xác minh các tính năng CQL phụ thuộc phiên bản (như SAI, kiểu dữ liệu mới hoặc execution profile)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cấu hình contact points, local datacenter và phương thức xác thực khi kết nối Java tới cụm Cassandra như thế nào?"
+        knowledge: "Cấu hình CqlSessionBuilder với danh sách nhiều contact points (tránh phụ thuộc 1 node đơn khi khởi động), khai báo chính xác withLocalDatacenter(...) (bắt buộc ở driver 4.x để load balancing hoạt động đúng), cung cấp thông tin xác thực qua AuthProvider/config và cấu hình TLS SSLContext nếu cụm bật mã hóa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý vòng đời CqlSession trong ứng dụng Java nhiều luồng để tránh tạo quá nhiều kết nối ra sao?"
+        knowledge: "CqlSession là đối tượng nặng nhưng hoàn toàn thread-safe, tự quản lý connection pool tới từng node và lắng nghe thay đổi topology; phải khởi tạo CqlSession như một singleton dùng chung cho toàn bộ ứng dụng suốt vòng đời tiến trình và gọi close() sạch sẽ lúc shutdown."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng prepared statement và bound statement để ghi dữ liệu có tham số một cách an toàn như thế nào?"
+        knowledge: "Biên dịch sẵn câu CQL có tham số (?) thành PreparedStatement một lần lúc khởi tạo (lưu cache tái sử dụng, tránh prepare lặp lại ở mỗi request); tạo BoundStatement cho từng lần gọi để gắn tham số đúng kiểu dữ liệu (chống CQL injection, giảm chi phí parse ở server) và nhớ dùng .unset() cho các trường không cập nhật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức mapper hoặc lớp truy cập dữ liệu để giữ câu truy vấn CQL phù hợp với từng bảng nghiệp vụ như thế nào?"
+        knowledge: "Tổ chức lớp DAO/Repository hoặc dùng Cassandra Object Mapper ánh xạ các truy vấn rõ ràng theo từng bảng truy vấn (query-specific tables); giữ câu truy vấn tường minh, không che giấu các truy vấn thiếu partition key và tái sử dụng PreparedStatement đã cache cho từng phương thức DAO."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích token-aware routing và chính sách ưu tiên node gần ứng dụng ảnh hưởng đến hiệu năng như thế nào?"
+        knowledge: "Chính sách DefaultLoadBalancingPolicy kết hợp DC-awareness (chỉ chọn các node trong local datacenter) và Token-awareness (tính token từ partition key của BoundStatement để gửi thẳng tới chính replica node giữ dữ liệu làm coordinator), giúp loại bỏ bước nhảy mạng trung gian (extra network hop) và giảm độ trễ rõ rệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ sử dụng phân trang của Java driver để đọc nhiều dòng mà không giữ toàn bộ kết quả trong bộ nhớ ra sao?"
+        knowledge: "Sử dụng kết hợp ResultSet/AsyncResultSet với cấu hình pageSize phù hợp (mặc định 5000, có thể hạ thấp với dòng lớn): chỉ duyệt qua trang hiện tại (currentPage()) hoặc lấy pagingState truyền trả cho API phân trang tiếp theo, tuyệt đối không gọi .all() trên tập dữ liệu lớn gây tràn RAM ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn API bất đồng bộ hoặc reactive của Java driver trong một luồng ghi nhiều sự kiện như thế nào?"
+        knowledge: "Sử dụng executeAsync() trả về CompletionStage<AsyncResultSet> (hoặc ReactiveResultSet tích hợp Reactor/Mutiny) cho luồng ghi sự kiện tốc độ cao nhằm giải phóng thread ứng dụng theo mô hình non-blocking; lưu ý phải xử lý lỗi bất đồng bộ đầy đủ và đặt giới hạn số request đang bay (in-flight) để không làm ngập coordinator."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ cấu hình timeout, consistency level và execution profile riêng cho từng loại truy vấn Java như thế nào?"
+        knowledge: "Cấu hình nhiều Execution Profile trong cấu hình của driver (ví dụ profile 'fast-read' với timeout ngắn và LOCAL_ONE/LOCAL_QUORUM, profile 'critical-write' với LOCAL_QUORUM và retry policy phù hợp, profile 'analytics' với timeout dài hơn), và chỉ định profile tương ứng trên từng Statement."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt retry an toàn và retry có thể gây ghi lặp khi Java driver gặp lỗi mạng như thế nào?"
+        knowledge: "Driver chỉ nên tự động retry cho ReadTimeoutException (khi không đủ replica phản hồi nhưng dữ liệu chưa chắc bị sửa) hoặc các lỗi trên truy vấn đọc thuần túy; với WriteTimeoutException (như SIMPLE/BATCH) hoặc lỗi mất kết nối sau khi đã gửi ghi, không tự động retry bừa bãi trừ khi câu lệnh được đánh dấu là idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chỉ định tính idempotent của statement để driver quyết định retry hoặc speculative execution phù hợp ra sao?"
+        knowledge: "Gắn thuộc tính setIdempotent(true) (hoặc cấu hình default-idempotence cẩn trọng) chỉ cho các câu lệnh không làm sai lệch trạng thái nếu chạy lại nhiều lần (như SELECT, INSERT/UPDATE gán giá trị cố định với timestamp từ client); cờ này là điều kiện bắt buộc để RetryPolicy thử lại an toàn và SpeculativeExecutionPolicy gửi truy vấn dự phòng khi node chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế giới hạn concurrency và cơ chế backpressure trong Java để không làm quá tải Cassandra như thế nào?"
+        knowledge: "Đặt giới hạn đồng thời ở tầng ứng dụng (Semaphore, Reactor flatMap concurrency hoặc rate limiter) kết hợp thiết lập request.throttler (ConcurrencyLimitingRequestThrottler hoặc RateLimitingRequestThrottler) và max-requests-per-connection của driver để phát hiện sớm bão hòa và giảm tải (load shedding) trước khi làm sập node Cassandra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ giám sát metrics phía Java driver để phân biệt thời gian chờ kết nối, timeout và truy vấn chậm trên node như thế nào?"
+        knowledge: "Bật metrics của Java driver (như Micrometer/Dropwizard: cql-requests latency p95/p99, connection pool open-connections/in-flight, throttled requests, retries, speculative executions và các bộ đếm read-timeouts/write-timeouts); nếu throttled/in-flight đầy thì nghẽn ở concurrency/pool client, nếu node-level latency và timeouts tăng thì nghẽn ở server Cassandra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ kiểm thử tích hợp Java với Cassandra bằng dữ liệu và topology gần môi trường thực tế như thế nào?"
+        knowledge: "Dùng Testcontainers (image Cassandra đúng phiên bản) trong integration test để kiểm chứng schema CQL, ràng buộc partition key, paging, LWT, TTL, mapping kiểu dữ liệu và hành vi retry/timeout khi giả lập lỗi hoặc tải đồng thời; bổ sung kiểm thử tải trên cụm đa node gần giống topology sản xuất (RF=3) trước khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Nếu một partition của tài khoản lớn chiếm phần lớn tài nguyên cụm, bạn sẽ xác định nguyên nhân và sửa thiết kế khóa ra sao?"
+        knowledge: "Kiểm tra nodetool toppartitions / tablehistograms và logs cảnh báo large partition để xác nhận hot partition; sửa thiết kế khóa bằng cách bổ sung synthetic shard hoặc chia nhỏ time bucket hơn trong partition key, điều chỉnh tầng ứng dụng để phân tán ghi đều trên các bucket/shard mới và lên kế hoạch di chuyển hoặc hết hạn dữ liệu cũ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Nếu truy vấn CQL gặp lỗi khi thiếu điều kiện trên partition key, bạn sẽ đề xuất bảng phục vụ mẫu truy vấn đó như thế nào?"
+        knowledge: "Phân tích mẫu lọc và sắp xếp của câu truy vấn đang lỗi: thiết kế một bảng truy vấn chuyên biệt mới có Partition Key chính là các trường bắt buộc trong điều kiện lọc và Clustering Columns khớp thứ tự sắp xếp và lọc phạm vi, thiết lập cơ chế ghi kép (dual-write) vào cả bảng cũ và mới kèm backfill dữ liệu lịch sử rồi mới chuyển luồng đọc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Nếu hệ thống xuất hiện nhiều tombstone sau chiến dịch xóa dữ liệu, bạn sẽ chọn bước chẩn đoán và khắc phục nào?"
+        knowledge: "Chẩn đoán qua log cảnh báo tombstone threshold, CQL Tracing và nodetool tablestats (tombstones per slice): xác định nguồn gốc sinh tombstone (ghi null, xóa từng hàng, TTL trên bảng dùng STCS/LCS), sửa mã ứng dụng dùng UNSET thay cho null, chạy compaction ép hoặc điều chỉnh mô hình sang time bucketing + TWCS để dọn tombstone an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Nếu một data center mất kết nối nhưng ứng dụng vẫn phải phục vụ truy vấn, bạn sẽ chọn replication và consistency như thế nào?"
+        knowledge: "Khi một DC mất kết nối, đảm bảo ứng dụng đặt tại DC còn sống dùng NetworkTopologyStrategy và consistency level cục bộ (LOCAL_QUORUM hoặc LOCAL_ONE) để tiếp tục phục vụ bình thường mà không phụ thuộc vào DC đang chết; không dùng QUORUM hay EACH_QUORUM, và điều hướng toàn bộ lưu lượng người dùng khỏi DC gặp sự cố cho tới khi DC đó phục hồi và được repair."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Nếu ứng dụng Java liên tục gặp WriteTimeoutException khi tải tăng đột biến, bạn sẽ lần theo nguyên nhân và xác định cách retry an toàn ra sao?"
+        knowledge: "Phân biệt nguyên nhân WriteTimeoutException (WriteType: SIMPLE, BATCH_LOG, CAS) qua log server và metrics: xác định nút nghẽn như node bị GC pause dài, compaction backlog/đĩa IOPS bão hòa, hay quá tải concurrent writes từ app; áp dụng backpressure/throttling phía Java, tinh chỉnh timeout hoặc giảm lô ghi, và chỉ cấu hình retry có backoff cho các thao tác đã đánh dấu idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Nếu hai replica trả về giá trị khác nhau sau một thời gian node bị lỗi, bạn sẽ xác minh và sửa sai lệch dữ liệu như thế nào?"
+        knowledge: "Kiểm chứng nguyên nhân sai lệch (như ghi mức yếu ONE/ANY trước đó, đồng hồ node lệch, hoặc node vừa sống lại chưa đồng bộ hết); chạy nodetool repair trên bảng hoặc token range bị ảnh hưởng để đồng bộ hóa các replica (hoặc đọc ở mức QUORUM/LOCAL_QUORUM để kích hoạt read repair kiểm tra digest), đồng thời kiểm tra lại cấu hình NTP và consistency level mặc định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ đề xuất kiến trúc Cassandra cho nền tảng ghi sự kiện quy mô lớn có hai data center, dữ liệu lưu 90 ngày và ứng dụng Java yêu cầu độ trễ thấp như thế nào?"
+        knowledge: "Đề xuất kiến trúc toàn diện: keyspace dùng NetworkTopologyStrategy (ví dụ RF=3 mỗi DC ở 2 DC phân bố qua 3 AZ), bảng sự kiện dùng composite partition key ((entity_id, day_or_hour_bucket), event_timeuuid) với CLUSTERING ORDER DESC, chiến lược compaction TWCS và default_time_to_live 90 ngày; phía Java dùng CqlSession singleton với Token-aware + DC-aware LOCAL_QUORUM, PreparedStatement, non-blocking async kèm throttler và giám sát đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []

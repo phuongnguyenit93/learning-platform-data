@@ -1,0 +1,661 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Cơ chế trao đổi HTTP, URI, Cấu trúc thông điệp và Tính không lưu trạng thái"
+    questions:
+      - index: 0
+        question: "HTTP giải quyết nhu cầu trao đổi dữ liệu giữa client và server như thế nào, và mô hình request/response có những giới hạn gì?"
+        knowledge: "HTTP là giao thức tầng ứng dụng theo mô hình client-server request/response để truyền tải biểu diễn tài nguyên (hypermedia, JSON, tệp); giới hạn của mô hình request/response thuần túy là server không tự chủ động đẩy dữ liệu tới client khi chưa có request (khắc phục bằng polling, SSE hoặc WebSocket) và mỗi yêu cầu độc lập gây chi phí ngữ cảnh nếu không dùng keep-alive/multiplexing hoặc cơ chế phiên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả vòng đời của một yêu cầu HTTP từ lúc người dùng nhập URL đến khi client nhận được response như thế nào?"
+        knowledge: "Trình tự đầy đủ gồm: phân tích URI và kiểm tra cache cục bộ -> phân giải DNS lấy IP -> bắt tay TCP (hoặc QUIC với HTTP/3) -> bắt tay TLS/ALPN (nếu HTTPS) -> client gửi thông điệp HTTP request -> qua proxy/gateway/load balancer tới server xử lý -> server trả HTTP response (status, headers, body) -> client giải mã/hiển thị và tái sử dụng hoặc đóng kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt vai trò của scheme, authority, path, query và fragment trong một URI như thế nào?"
+        knowledge: "Theo RFC 3986: scheme (http/https) xác định giao thức; authority ([userinfo@]host[:port]) xác định máy chủ đích; path xác định vị trí phân cấp tài nguyên trên server; query (?k=v) truyền tham số lọc hoặc phân trang không phân cấp; fragment (#section) được xử lý hoàn toàn tại client (browser) và KHÔNG được gửi lên server trong HTTP request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích mối liên hệ giữa URL, URI và tài nguyên được định danh trên web như thế nào?"
+        knowledge: "URI (Uniform Resource Identifier) là khái niệm tổng quát định danh một tài nguyên (gồm cả URN theo tên và URL theo vị trí/cách truy cập); trong web và REST API, URL vừa định danh tài nguyên logic vừa chỉ rõ giao thức và địa chỉ mạng để lấy biểu diễn của tài nguyên đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định những trường hợp nào cần percent-encoding khi truyền giá trị trong path hoặc query string?"
+        knowledge: "Percent-encoding (mã hóa %XX theo UTF-8) bắt buộc dùng cho các ký tự dành riêng có vai trò phân tách cấu trúc URI (?, &, =, /, #, + nếu dùng như giá trị dữ liệu), khoảng trắng và các ký tự ngoài bảng ASCII (tiếng Việt, Unicode) khi xuất hiện trong path segment hoặc query parameter để tránh hiểu nhầm ranh giới tham số hay lỗi cú pháp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế URI cho tài nguyên API sao cho ổn định, dễ hiểu và không phụ thuộc vào cấu trúc lưu trữ nội bộ như thế nào?"
+        knowledge: "Đặt tên URI theo danh từ đại diện tài nguyên (nhất quán số nhiều như /orders/{id}/items), dùng phân cấp logic thay vì lộ cấu trúc tệp hay controller nội bộ (.php, /api/getOrderByIdFromDb), tách phiên bản rõ ràng nếu cần và giữ URL bất biến để không làm gãy tích hợp client hay liên kết đã lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt path parameter, query parameter, request header và request body khi thiết kế đầu vào API ra sao?"
+        knowledge: "Path parameter xác định danh tính tài nguyên bắt buộc (như /users/{id}); query parameter dùng cho lọc, tìm kiếm, sắp xếp, phân trang tùy chọn; request header mang metadata truyền tải, xác thực, content negotiation, trace ID; request body chứa payload dữ liệu tạo mới hoặc cập nhật tài nguyên (tránh đặt dữ liệu nhạy cảm hay payload lớn vào URL)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra cách client và proxy xử lý dấu gạch chéo cuối path, ký tự đặc biệt và chữ hoa chữ thường trong URL như thế nào?"
+        knowledge: "Theo RFC 3986, scheme và host không phân biệt hoa/thường nhưng path và query phân biệt hoa/thường; proxy/server có thể chuẩn hóa hoặc phân biệt giữa /users và /users/ (dễ gây 301/404 hoặc lệch chữ ký/cache key); việc double-encoding hoặc decode sớm ở reverse proxy có thể làm thay đổi ý nghĩa ký tự %2F hoặc +, nên cần kiểm tra hành vi chuẩn hóa ở cả client, proxy và backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn giải thích cấu trúc start line, header section và message body của một thông điệp HTTP/1.1 như thế nào?"
+        knowledge: "Thông điệp HTTP/1.1 dạng văn bản gồm 3 phần: start-line (dòng đầu tiên), header section (các cặp Field-Name: value kết thúc bằng dòng trống CRLF CRLF), và message body tùy chọn (mảng byte nội dung); phần header phân tách giữa metadata điều khiển giao thức với dữ liệu thân thông điệp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân biệt các thành phần của request line và status line trong HTTP/1.1 như thế nào?"
+        knowledge: "Request line gồm 3 thành phần: HTTP Method + Request-Target (origin-form path?query) + HTTP-Version (ví dụ GET /items HTTP/1.1); Status line gồm: HTTP-Version + Status-Code (3 chữ số) + Reason-Phrase tùy chọn (ví dụ HTTP/1.1 200 OK)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Host header trong HTTP/1.1 ảnh hưởng thế nào đến khả năng phục vụ nhiều website trên cùng một địa chỉ mạng?"
+        knowledge: "Trong HTTP/1.1, Host header là bắt buộc ở mọi request nhằm cho phép cùng một địa chỉ IP/cổng vật lý phục vụ nhiều tên miền khác nhau (virtual hosting / name-based routing) tại reverse proxy hoặc web server, đồng thời hỗ trợ server dựng URL tuyệt đối khi cần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt header mô tả nội dung, header điều khiển cache và header phục vụ xác thực thông qua những tình huống nào?"
+        knowledge: "Header mô tả nội dung (representation metadata: Content-Type, Content-Length, Content-Encoding, Content-Language) giúp giải mã đúng payload; header điều khiển cache (Cache-Control, ETag, Expires, Age, Vary) quyết định lưu trữ và xác thực lại phản hồi; header xác thực/ủy quyền (Authorization, WWW-Authenticate, Cookie, Set-Cookie) truyền credential và phiên làm việc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn giải thích tính không lưu trạng thái của HTTP và cách ứng dụng duy trì phiên làm việc qua nhiều request như thế nào?"
+        knowledge: "Tính không lưu trạng thái (stateless) nghĩa là giao thức HTTP không buộc server lưu giữ ngữ cảnh của các request trước đó trong giao thức truyền tải, giúp mọi request tự chứa đủ thông tin và dễ cân bằng tải ngang; ứng dụng duy trì phiên bằng cách truyền mã định danh phiên qua Cookie (kèm session store ở server) hoặc token tự chứa như JWT trong Authorization header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "HTTP Method, Ngữ nghĩa Safe/Idempotent và Content Negotiation"
+    questions:
+      - index: 0
+        question: "Bạn xác định ý nghĩa của safe và idempotent khi đánh giá một HTTP method như thế nào?"
+        knowledge: "Safe (an toàn) nghĩa là phương thức chỉ đọc, không làm thay đổi trạng thái tài nguyên trên server (cho phép prefetch/cache/retry an toàn như GET, HEAD, OPTIONS); Idempotent (lũy đẳng) nghĩa là gửi lặp lại cùng một request 1 lần hay N lần đều cho trạng thái cuối cùng trên server giống nhau (như GET, PUT, DELETE, khác với POST tạo thêm bản ghi mỗi lần gọi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "GET phù hợp với những thao tác nào và bạn tránh tạo tác dụng phụ ngoài ý muốn khi xử lý GET ra sao?"
+        knowledge: "GET dùng để truy xuất biểu diễn tài nguyên mà không làm thay đổi trạng thái nghiệp vụ; tránh tuyệt đối việc kích hoạt hành động ghi (như duyệt đơn, xóa, trừ tiền) qua GET vì trình duyệt, crawler, CDN hoặc cơ chế retry/prefetch tự động có thể gọi lại GET bất kỳ lúc nào và làm lộ tham số nhạy cảm trong URL/log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng HEAD để kiểm tra metadata của một tài nguyên và so sánh với GET như thế nào?"
+        knowledge: "HEAD có ngữ nghĩa giống hệt GET nhưng server chỉ trả về status line và các header mà KHÔNG gửi message body; dùng để kiểm tra tài nguyên tồn tại, lấy kích thước Content-Length, kiểm tra ETag/Last-Modified hay tình trạng cache mà tiết kiệm băng thông tải payload."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn POST hoặc PUT khi tạo mới tài nguyên dựa trên ngữ nghĩa và quyền quyết định URI như thế nào?"
+        knowledge: "Dùng POST khi server là bên tạo và quyết định URI cho tài nguyên mới (ví dụ POST /orders trả 201 + Location /orders/123) hoặc cho các xử lý không idempotent; dùng PUT khi client tự biết và chỉ định chính xác URI đầy đủ của tài nguyên muốn tạo hoặc thay thế toàn bộ (PUT /orders/uuid-123)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế thao tác PUT khi tài nguyên đã tồn tại hoặc chưa tồn tại để đáp ứng tính idempotent ra sao?"
+        knowledge: "PUT mang ngữ nghĩa thay thế toàn bộ biểu diễn tài nguyên tại URI đích: nếu tài nguyên chưa tồn tại thì tạo mới (201 Created), nếu đã tồn tại thì ghi đè toàn bộ bằng payload gửi lên (200/204), bảo đảm gọi lặp lại nhiều lần với cùng payload luôn cho ra trạng thái giống hệt nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn PATCH thay cho PUT trong trường hợp nào và làm thế nào để kiểm soát xung đột cập nhật?"
+        knowledge: "Chọn PATCH khi chỉ muốn cập nhật một phần trường của tài nguyên (partial update với JSON Merge Patch hoặc JSON Patch) để tránh phải gửi lại toàn bộ đối tượng lớn hay vô tình ghi đè các trường không sửa; kiểm soát xung đột đồng thời và tính an toàn khi retry bằng điều kiện If-Match + ETag (trả 412 nếu dữ liệu đã đổi) hoặc version kiểm soát lạc quan."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế DELETE sao cho client có thể gửi lại request an toàn khi gặp timeout như thế nào?"
+        knowledge: "DELETE có tính idempotent: nếu client gọi DELETE /items/123 bị timeout và gửi lại lần hai sau khi server đã xóa ở lần đầu, cần thiết kế sao cho trạng thái tài nguyên không đổi (xóa mềm đặt trạng thái đã xóa hoặc trả 200/204/404 nhất quán theo quy ước API mà không làm lỗi nghiệp vụ hay xóa nhầm bản ghi khác)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng OPTIONS để khám phá phương thức được hỗ trợ và xử lý preflight của trình duyệt như thế nào?"
+        knowledge: "OPTIONS trả về các HTTP method được phép trên tài nguyên qua header Allow; trong trình duyệt, OPTIONS được dùng tự động cho CORS preflight request (kèm Origin, Access-Control-Request-Method, Access-Control-Request-Headers) để hỏi server có cho phép cross-origin request thực sự tiếp theo hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá rủi ro và chính sách cho phép đối với các phương thức CONNECT và TRACE trong hệ thống API như thế nào?"
+        knowledge: "CONNECT dùng để thiết lập tunnel TCP qua HTTP proxy (chủ yếu cho HTTPS proxy tunneling); TRACE phản hồi lại nguyên văn request nhận được (có nguy cơ lộ header nhạy cảm/cookie qua Cross-Site Tracing). Trong hệ thống API/web server thông thường nên vô hiệu hóa TRACE và chỉ mở CONNECT ở forward proxy được kiểm soát chặt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế request body cho POST hoặc PATCH và chọn media type để hai phía hiểu đúng dữ liệu như thế nào?"
+        knowledge: "Thiết kế cấu trúc body nhất quán (JSON object/array rõ kiểu, trường bắt buộc, validation rõ ràng; lưu ý chuẩn PATCH như application/merge-patch+json so với application/json-patch+json) và khai báo chính xác Content-Type (kèm charset nếu cần) để server chọn bộ parser phù hợp và từ chối định dạng sai bằng 415 Unsupported Media Type."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn phân biệt Content-Type với Accept khi client gửi và nhận biểu diễn tài nguyên như thế nào?"
+        knowledge: "Content-Type mô tả định dạng thực sự của message body đang được gửi trong thông điệp hiện tại (cả ở request lẫn response); Accept là request header do client gửi lên để thông báo danh sách các media type (kèm trọng số q-value) mà client có thể hiểu và mong muốn nhận trong response."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sử dụng content negotiation để phục vụ JSON, XML hoặc định dạng khác mà vẫn giữ ý nghĩa tài nguyên ra sao?"
+        knowledge: "Áp dụng server-driven content negotiation: client gửi Accept, Accept-Language, Accept-Encoding; server chọn biểu diễn phù hợp nhất cùng một URI tài nguyên, trả về kèm Content-Type tương ứng (hoặc trả 406 Not Acceptable nếu không đáp ứng được) và bắt buộc gắn Vary header (như Vary: Accept) để cache trung gian không trộn lẫn các định dạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mã trạng thái HTTP và Thiết kế Phản hồi API"
+    questions:
+      - index: 0
+        question: "Những đặc điểm của kết quả xử lý quyết định việc trả 200 OK, 201 Created, 202 Accepted hay 204 No Content cho một API?"
+        knowledge: "200 OK dùng khi thao tác thành công và có trả nội dung kết quả (đọc/cập nhật); 201 Created dùng khi tạo mới thành công tài nguyên (thường kèm Location header trỏ tới URI mới); 202 Accepted dùng cho xử lý bất đồng bộ (server đã tiếp nhận yêu cầu nhưng chưa hoàn tất ngay, thường kèm link kiểm tra trạng thái); 204 No Content dùng khi thành công nhưng chủ ý không trả body (như DELETE/PUT)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng Location header sau thao tác tạo tài nguyên hoặc redirect theo những quy tắc nào?"
+        knowledge: "Trong phản hồi 201 Created, Location chứa URI tuyệt đối hoặc tương đối trỏ tới tài nguyên vừa được tạo để client truy cập trực tiếp; trong phản hồi 3xx Redirect, Location chỉ định URI đích mới mà client cần chuyển hướng tới (tránh để trống hoặc tạo vòng lặp chuyển hướng về chính URI cũ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt chuyển hướng 301, 302, 303, 307 và 308 theo cách client xử lý method và khả năng lưu cache như thế nào?"
+        knowledge: "301 Moved Permanently và 302 Found là redirect lịch sử cho phép client đổi POST thành GET khi chuyển hướng (301 cache được vĩnh viễn); 303 See Other ép buộc chuyển sang GET tới trang kết quả (dùng sau POST theo mẫu Post/Redirect/Get); 307 Temporary Redirect và 308 Permanent Redirect bắt buộc giữ nguyên method và body gốc khi chuyển hướng (308 cache được vĩnh viễn như 301)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt các trường hợp nên trả 400 Bad Request, 404 Not Found, 405 Method Not Allowed và 422 Unprocessable Content dựa trên tiêu chí nào?"
+        knowledge: "400 Bad Request dùng khi cú pháp thông điệp/JSON/header hoặc kiểu dữ liệu cơ bản sai không parse được; 404 Not Found khi URI hoặc tài nguyên định danh không tồn tại; 405 Method Not Allowed khi URI tồn tại nhưng không hỗ trợ method gửi lên (kèm Allow header); 422 Unprocessable Content khi cú pháp JSON hợp lệ nhưng vi phạm quy tắc dữ liệu hay ràng buộc ngữ nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt 401 Unauthorized với 403 Forbidden theo trạng thái xác thực và quyền truy cập như thế nào?"
+        knowledge: "401 Unauthorized (ngữ nghĩa thực tế là Unauthenticated) nghĩa là client chưa xác thực hoặc credential không hợp lệ/hết hạn (server thường gửi kèm WWW-Authenticate); 403 Forbidden nghĩa là server đã hiểu danh tính nhưng client không có quyền truy cập tài nguyên đó (gửi lại cùng credential cũng không được phép)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng 409 Conflict và 412 Precondition Failed trong những tình huống cập nhật đồng thời nào?"
+        knowledge: "409 Conflict báo xung đột trạng thái tài nguyên hiện tại (ví dụ trùng khóa duy nhất, vi phạm chuyển trạng thái hợp lệ hoặc xung đột phiên bản nghiệp vụ); 412 Precondition Failed phát sinh chuyên biệt khi client gửi kèm header điều kiện (như If-Match: 'etag' hoặc If-Unmodified-Since) nhưng điều kiện trên server không còn khớp do tài nguyên đã bị cập nhật trước đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt 408 Request Timeout, 429 Too Many Requests và 503 Service Unavailable khi hệ thống quá tải hoặc chờ lâu như thế nào?"
+        knowledge: "408 Request Timeout xảy ra khi client gửi request quá chậm không hoàn tất trong thời gian server chờ trên kết nối; 429 Too Many Requests báo client vượt ngưỡng rate limit (thường kèm Retry-After); 503 Service Unavailable báo phía server/hệ thống tạm thời quá tải hoặc đang bảo trì (cũng có thể kèm Retry-After để client lùi lại)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích sự khác nhau giữa 500, 502, 503 và 504 khi request đi qua reverse proxy đến backend như thế nào?"
+        knowledge: "500 Internal Server Error là lỗi nội bộ không mong muốn phát sinh trong mã ứng dụng backend (hoặc lỗi cấu hình gateway); 502 Bad Gateway là reverse proxy nhận phản hồi không hợp lệ, lỗi TLS hoặc bị đóng/từ chối kết nối từ upstream; 503 Service Unavailable là proxy không còn upstream khả dụng hoặc đang quá tải; 504 Gateway Timeout là upstream không phản hồi kịp trong khoảng timeout của proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế error response để client có thể xử lý lỗi ổn định mà không làm lộ thông tin nội bộ như thế nào?"
+        knowledge: "Chuẩn hóa cấu trúc error response (như chuẩn RFC 9457 / Problem Details: type, title, status, detail, instance, kèm mã lỗi ứng dụng ổn định và traceId/requestId); chỉ trả thông báo lỗi an toàn giúp client tự sửa lỗi đầu vào, tuyệt đối không trả stack trace, câu SQL, đường dẫn tệp hay cấu hình nội bộ ra production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi response dùng mã 204 hoặc 304, client cần diễn giải việc không có message body như thế nào?"
+        knowledge: "Theo đặc tả HTTP, các phản hồi 1xx, 204 No Content và 304 Not Modified TUYỆT ĐỐI KHÔNG ĐƯỢC chứa message body; client HTTP không được chờ đọc body trên các mã này (nếu parse nhầm sẽ gây treo kết nối hoặc lỗi framing), với 304 client dùng lại body từ bản cache cục bộ tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn xử lý trường hợp HTTP response có mã 200 nhưng body chứa lỗi nghiệp vụ khiến client hiểu sai kết quả ra sao?"
+        knowledge: "Trả HTTP 200 OK kèm mã lỗi bên trong JSON phá vỡ ngữ nghĩa giao thức: proxy, CDN, API gateway, HTTP client và công cụ giám sát dựa vào status code sẽ tưởng yêu cầu thành công, làm sai lệch metric tỷ lệ lỗi 4xx/5xx, dễ cache nhầm kết quả lỗi và ngăn cơ chế retry chuẩn. Cần ánh xạ lỗi nghiệp vụ sang đúng nhóm mã 4xx/5xx và giữ phần chi tiết lỗi trong body."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Framing, Nén nội dung, Range và Truyền tải Payload lớn"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt header Content-Length với cơ chế Transfer-Encoding: chunked trong HTTP/1.1 như thế nào?"
+        knowledge: "Content-Length khai báo chính xác tổng độ dài byte của message body ngay ở phần header (phù hợp khi biết trước kích thước toàn bộ nội dung); Transfer-Encoding: chunked chia body thành nhiều mảnh nhỏ (mỗi chunk ghi độ dài dạng hex trước dữ liệu và kết thúc bằng chunk 0), cho phép gửi streaming ngay khi chưa biết trước tổng kích thước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích việc đóng kết nối, dùng Content-Length hoặc chunked framing giúp xác định điểm kết thúc body trong HTTP/1.1 như thế nào?"
+        knowledge: "Trong HTTP/1.1 có persistent connection (keep-alive), không thể dùng việc đóng TCP socket để báo hết body (trừ trường hợp Connection: close ở response cũ); do đó hai bên dựa vào Content-Length (đếm đủ byte) hoặc Transfer-Encoding: chunked (gặp chunk kết thúc 0 và dòng trống) để phân tách ranh giới chính xác giữa các thông điệp liên tiếp trên cùng kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện sự khác biệt giữa encoding ở mức nội dung và framing ở mức truyền tải như thế nào?"
+        knowledge: "Content-Encoding (gzip, br, zstd) là thuộc tính của biểu diễn nội dung (representation) đi xuyên suốt từ nguồn gốc qua các proxy tới client và gắn với ETag/Content-Length của bản đã nén; Transfer-Encoding (chunked) là thuộc tính truyền tải hop-by-hop giữa hai nút liền kề trên một chặng kết nối để đóng khung dữ liệu (framing) và có thể bị proxy giải mã/đóng khung lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thương lượng nén nội dung với Accept-Encoding và Content-Encoding để giảm băng thông ra sao?"
+        knowledge: "Client gửi Accept-Encoding (ví dụ gzip, br, zstd) liệt kê các thuật toán nén hỗ trợ; server chọn một thuật toán tốt nhất, nén body, gắn header Content-Encoding tương ứng và bắt buộc thêm 'Vary: Accept-Encoding' để cache/CDN lưu tách biệt bản nén và bản không nén theo từng loại client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá khi nào nén response mang lại lợi ích và khi nào CPU hoặc kích thước payload khiến nén kém hiệu quả?"
+        knowledge: "Nén mang lại lợi ích lớn cho dữ liệu văn bản lặp lại cao (JSON, HTML, CSS, JS, XML) trên mạng băng thông hẹp; kém hiệu quả hoặc phản tác dụng với payload quá nhỏ (vài trăm byte vì tốn thêm header và chi phí nén), dữ liệu đã nén sẵn (ảnh JPEG/PNG, video, file zip/PDF) hoặc khi CPU máy chủ đang bão hòa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng Range và Content-Range để hỗ trợ tải tiếp tệp lớn hoặc chỉ đọc một phần nội dung như thế nào?"
+        knowledge: "Client kiểm tra server hỗ trợ qua Accept-Ranges: bytes rồi gửi header Range: bytes=start-end để yêu cầu một hoặc nhiều đoạn byte; nếu hợp lệ, server trả 206 Partial Content kèm Content-Range: bytes start-end/total (hoặc 416 Range Not Satisfiable nếu dải sai), cho phép resume tải tệp gián đoạn và tua video."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích cơ chế multipart/form-data khi client gửi biểu mẫu có tệp đính kèm như thế nào?"
+        knowledge: "multipart/form-data mã hóa nhiều trường biểu mẫu và tệp nhị phân trong một request body bằng chuỗi phân cách boundary duy nhất (khai báo ở Content-Type: multipart/form-data; boundary=...), mỗi phần có header riêng (Content-Disposition, Content-Type), giúp gửi tệp nhị phân trực tiếp mà không phải phình kích thước như Base64 trong JSON."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết lập giới hạn kích thước body, thời gian nhận và số lượng header để bảo vệ server như thế nào?"
+        knowledge: "Thiết lập giới hạn bảo vệ chống tấn công cạn kiệt tài nguyên (Slowloris, OOM): giới hạn max body size (trả 413 Payload Too Large), giới hạn số lượng và kích thước header (431 Request Header Fields Too Large), đặt timeout nhận header/body và dùng streaming parser thay vì nạp toàn bộ payload lớn vào RAM."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế upload hoặc download lớn qua HTTP mà vẫn xử lý được ngắt kết nối và truyền lại ra sao?"
+        knowledge: "Với download lớn: dùng streaming + hỗ trợ Range/206 kèm ETag/If-Range để resume đúng phiên bản tệp khi đứt mạng; với upload lớn: chia tệp thành các chunk nhỏ phía client (resumable/multipart upload với upload session ID và kiểm tra checksum từng phần) hoặc cấp presigned URL tải thẳng lên object storage để tránh nghẽn server API và dễ gửi lại phần lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tiến hóa giao thức từ HTTP/1.1 đến HTTP/2 và HTTP/3"
+    questions:
+      - index: 0
+        question: "Bạn xác định cách client sử dụng Keep-Alive hoặc kết nối HTTP/1.1 kéo dài để giảm chi phí thiết lập kết nối như thế nào?"
+        knowledge: "HTTP/1.1 mặc định bật kết nối kéo dài (persistent connection / Connection: keep-alive) cho phép tái sử dụng cùng một kết nối TCP đã qua bắt tay TCP/TLS qua nhiều cặp request-response tuần tự, giảm mạnh độ trễ thiết lập kết nối và tải CPU TLS handshake, thường quản lý bằng connection pool phía client."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt kết nối TCP với từng request HTTP khi một kết nối có thể phục vụ nhiều request như thế nào?"
+        knowledge: "Một kết nối TCP là kênh byte song công ở tầng giao vận, còn mỗi HTTP request/response là một trao đổi logic ở tầng ứng dụng; trên cùng một kết nối TCP bền vững có thể chạy hàng chục hay hàng trăm request (tuần tự trong HTTP/1.1 hoặc đan xen song song trong HTTP/2), nên lỗi ở tầng TCP sẽ ảnh hưởng mọi request đang dùng kết nối đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích hiện tượng head-of-line blocking trong HTTP/1.1 và ảnh hưởng của nó đến độ trễ như thế nào?"
+        knowledge: "HTTP/1.1 chỉ xử lý tuần tự từng cặp request-response trên một kết nối TCP (pipelining gặp lỗi tương thích proxy và vẫn phải trả về đúng thứ tự); nếu một request đứng trước xử lý chậm, mọi request xếp sau trên cùng kết nối bị chặn chờ (HTTP Head-of-Line Blocking), buộc trình duyệt phải mở nhiều kết nối TCP song song mỗi domain."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "HTTP/2 sử dụng stream và multiplexing để cải thiện xử lý nhiều request đồng thời so với HTTP/1.1 ra sao?"
+        knowledge: "HTTP/2 là giao thức nhị phân hỗ trợ Multiplexing: nhiều HTTP request/response được chia thành các Stream độc lập mang Stream ID và truyền đan xen các frame song song trên CÙNG MỘT kết nối TCP duy nhất; nhờ vậy loại bỏ hoàn toàn HTTP-level head-of-line blocking và giảm số lượng kết nối TCP cần mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt frame, stream và connection trong HTTP/2 khi phân tích luồng truyền dữ liệu như thế nào?"
+        knowledge: "Trong HTTP/2: Connection là kết nối TCP duy nhất giữa hai đầu; Stream là luồng hai chiều logic bên trong Connection đại diện cho một cặp request-response (có Stream ID riêng); Frame (HEADERS, DATA, SETTINGS, WINDOW_UPDATE, RST_STREAM...) là đơn vị gói nhị phân nhỏ nhất được đan xen truyền tải cho từng Stream."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "HPACK trong HTTP/2 giúp giảm chi phí truyền header và có những đánh đổi vận hành nào?"
+        knowledge: "HPACK nén header bằng bảng tĩnh (Static Table các header phổ biến), bảng động (Dynamic Table cập nhật theo từng kết nối) và mã hóa Huffman, giảm đáng kể băng thông cho các header lặp lại; đánh đổi là tiêu tốn bộ nhớ RAM theo mỗi kết nối (SETTINGS_HEADER_TABLE_SIZE) và trạng thái bảng động bắt buộc các frame header phải xử lý đúng thứ tự trên kết nối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá vai trò của flow control và stream priority khi nhiều luồng HTTP/2 dùng chung một kết nối như thế nào?"
+        knowledge: "Flow control ở HTTP/2 hoạt động theo cơ chế credit-based (WINDOW_UPDATE) ở cả mức từng Stream lẫn toàn Connection để ngăn bên gửi làm ngập bộ nhớ đệm bên nhận (backpressure); Stream priority giúp gợi ý thứ tự phân bổ băng thông cho tài nguyên quan trọng (như API/CSS trước ảnh nền), tuy nhiên nhiều server/proxy triển khai đơn giản hóa hoặc chuyển sang extensible priorities."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Vì sao HTTP/2 vẫn có thể chịu ảnh hưởng của mất gói TCP dù hỗ trợ multiplexing ở tầng HTTP?"
+        knowledge: "Dù HTTP/2 ghép kênh nhiều Stream ở tầng ứng dụng, toàn bộ các Stream vẫn chạy trên một kết nối TCP duy nhất; vì TCP đảm bảo phân phối byte có thứ tự liên tục, chỉ cần 1 gói tin TCP bị mất trên mạng, kernel phía nhận phải giữ toàn bộ dữ liệu đến sau trong buffer chờ truyền lại gói mất đó, làm khựng tất cả các HTTP/2 Stream cùng lúc (TCP Head-of-Line Blocking)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra khả năng thương lượng HTTP/2 bằng ALPN khi thiết lập kết nối TLS như thế nào?"
+        knowledge: "Thương lượng HTTP/2 qua TLS dùng tiện ích mở rộng ALPN (Application-Layer Protocol Negotiation): trong thông điệp ClientHello của TLS handshake, client gửi danh sách giao thức hỗ trợ (như h2, http/1.1), server chọn và trả về trong ServerHello mà không tốn thêm vòng trao đổi mạng nào; kiểm tra bằng curl --http2 -v hoặc openssl s_client -alpn h2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân tích các điểm khác nhau về truyền tải giữa HTTP/2 trên TCP và HTTP/3 trên QUIC như thế nào?"
+        knowledge: "HTTP/2 chạy trên TCP + TLS (với TLS tách bên trên TCP, 2 bước handshake nối tiếp và dùng chung một luồng byte có thứ tự); HTTP/3 chạy trên QUIC (trên nền UDP) tích hợp sẵn TLS 1.3 vào quá trình thiết lập kết nối giúp rút ngắn handshake còn 1-RTT (hoặc 0-RTT), hỗ trợ Connection Migration khi đổi mạng Wi-Fi/4G và quản lý đa luồng độc lập ở tầng vận chuyển."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn giải thích cách QUIC xử lý stream độc lập để giảm head-of-line blocking giữa các stream như thế nào?"
+        knowledge: "QUIC thiết lập các Stream độc lập ngay trong tầng giao vận trên UDP: mỗi Stream có số thứ tự và cơ chế truyền lại gói mất riêng, nên khi một gói UDP mang dữ liệu của Stream A bị mất, chỉ riêng Stream A phải chờ truyền lại trong khi các Stream B, C vẫn tiếp tục được giải mã và giao lên tầng HTTP/3 ngay lập tức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá ảnh hưởng của UDP, NAT và firewall đến việc sử dụng HTTP/3 trong mạng thực tế như thế nào?"
+        knowledge: "Vì QUIC chạy trên UDP cổng 443, một số mạng doanh nghiệp hoặc firewall/ISP chặn hoặc giới hạn tốc độ UDP, hoặc các thiết bị NAT có thời gian timeout ánh xạ UDP ngắn hơn TCP gây rớt trạng thái kết nối nhàn rỗi, đồng thời chi phí xử lý UDP ở user-space có thể tốn CPU hơn TCP offload nếu chưa tối ưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn mô tả cơ chế thương lượng và chuyển về giao thức khác khi client hoặc mạng không hỗ trợ HTTP/3 như thế nào?"
+        knowledge: "Server công bố hỗ trợ HTTP/3 qua HTTP response header Alt-Svc (ví dụ Alt-Svc: h3=':443'; ma=86400) hoặc bản ghi DNS HTTPS/SVCB; client thử kết nối QUIC (thường dùng cơ chế Happy Eyeballs song song với TCP/HTTP/2) và tự động fallback ngay về HTTP/2 hoặc HTTP/1.1 nếu UDP bị firewall chặn hay handshake QUIC timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn giải thích các khác biệt về nén header HPACK và QPACK khi so sánh HTTP/2 với HTTP/3 như thế nào?"
+        knowledge: "HPACK (HTTP/2) phụ thuộc vào việc mọi frame đến đúng thứ tự trên TCP để cập nhật bảng động nên sẽ gặp lỗi hoặc nghẽn nếu áp dụng lên luồng không thứ tự; QPACK (HTTP/3) giải quyết bằng cách tách hai luồng điều khiển một chiều riêng (encoder/decoder stream) và cho phép chỉ tham chiếu các mục bảng động đã được xác nhận nhận đủ, tránh head-of-line blocking khi nén header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn phân tích lợi ích và rủi ro replay khi sử dụng TLS 1.3 early data hoặc 0-RTT cho request HTTP như thế nào?"
+        knowledge: "TLS 1.3 0-RTT (Early Data) cho phép client gửi ngay HTTP request cùng gói handshake đầu tiên tới server đã từng kết nối trước đó, giảm thêm 1 RTT độ trễ; tuy nhiên dữ liệu 0-RTT có thể bị kẻ tấn công bắt và phát lại (replay attack) nên tuyệt đối chỉ cho phép với request an toàn/idempotent (như GET tĩnh) và từ chối hoặc yêu cầu bắt tay đầy đủ (425 Too Early) với các thao tác ghi không idempotent."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn lựa chọn HTTP/1.1, HTTP/2 hoặc HTTP/3 dựa trên kiểu workload, chất lượng mạng và khả năng hỗ trợ của client như thế nào?"
+        knowledge: "Chọn HTTP/1.1 cho tích hợp nội bộ đơn giản qua proxy cũ hoặc debug đơn giản; chọn HTTP/2 cho hầu hết API/Web hiện đại nhiều request đồng thời, gRPC và mạng ổn định; cân nhắc thêm HTTP/3 cho ứng dụng mobile hay trình duyệt toàn cầu chạy trên mạng di động hay mất gói hoặc chuyển đổi mạng liên tục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "HTTPS, Xác thực, Cookie, CORS và Bảo mật HTTP"
+    questions:
+      - index: 0
+        question: "HTTPS bảo vệ những thuộc tính nào của dữ liệu khi truyền và còn để lộ những loại metadata mạng nào?"
+        knowledge: "HTTPS (HTTP over TLS) bảo vệ tính bí mật (mã hóa nội dung path, query, headers, body), tính toàn vẹn (chống sửa đổi gói tin trên đường truyền) và xác thực danh tính máy chủ; tuy nhiên HTTPS vẫn để lộ một số metadata mạng như địa chỉ IP nguồn/đích, cổng, tên miền qua SNI (nếu chưa dùng ECH), thời điểm và kích thước/tần suất gói tin."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả vai trò của TLS handshake, chứng chỉ máy chủ và chuỗi tin cậy khi thiết lập kết nối HTTPS như thế nào?"
+        knowledge: "Trong TLS handshake, client và server đàm phán phiên bản TLS/cipher suite và trao đổi khóa phiên; server gửi chứng chỉ số (X.509) kèm chuỗi chứng chỉ trung gian (chain); client xác minh chữ ký của chuỗi chứng chỉ ngược về Root CA tin cậy trong truststore, kiểm tra hạn sử dụng và khớp tên miền (SAN) trước khi mã hóa dữ liệu HTTP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt lỗi chứng chỉ hết hạn, sai hostname và CA không được tin cậy khi chẩn đoán HTTPS ra sao?"
+        knowledge: "Chứng chỉ hết hạn xảy ra khi thời gian hiện tại vượt quá trường NotAfter (hoặc đồng hồ client lệch); sai hostname xảy ra khi tên miền truy cập không nằm trong Subject Alternative Name (SAN) của chứng chỉ; CA không tin cậy xảy ra khi dùng chứng chỉ tự ký, thiếu chứng chỉ trung gian (intermediate CA) trên server hoặc truststore client chưa cài Root CA nội bộ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn áp dụng HSTS để giảm nguy cơ hạ cấp từ HTTPS sang HTTP và cân nhắc điều gì khi triển khai?"
+        knowledge: "HSTS (Strict-Transport-Security: max-age=...; includeSubDomains) ra lệnh cho trình duyệt tự động nâng cấp mọi truy cập HTTP sang HTTPS nội bộ trước khi gửi mạng, ngăn tấn công hạ cấp (SSL stripping) ở các lần truy cập sau; cần cẩn trọng đảm bảo toàn bộ tên miền và subdomain thực sự hỗ trợ HTTPS ổn định trước khi đặt max-age dài hay đăng ký preload vì khó hoàn tác nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quyết định vị trí TLS termination tại reverse proxy hoặc ứng dụng và bảo vệ kết nối chặng sau như thế nào?"
+        knowledge: "TLS termination tại reverse proxy hoặc load balancer giúp tập trung quản lý chứng chỉ, giảm tải CPU mã hóa cho backend và cho phép gateway kiểm tra L7 (định tuyến, WAF, rate limit); với chặng nối từ proxy vào backend, nếu đi qua mạng chia sẻ hoặc yêu cầu zero-trust cần bật tiếp HTTPS/mTLS nội bộ thay vì để HTTP thuần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng mTLS trong giao tiếp giữa các dịch vụ để xác minh cả client lẫn server trong trường hợp nào?"
+        knowledge: "mTLS (Mutual TLS) yêu cầu cả server lẫn client xuất trình và xác minh chứng chỉ X.509 của nhau trong TLS handshake; phù hợp cho giao tiếp service-to-service nội bộ, tích hợp đối tác B2B độ tin cậy cao hoặc kết nối từ API gateway vào backend nhạy cảm thay cho chỉ dùng API key tĩnh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt các cách gửi credential bằng Authorization header, cookie và API key theo rủi ro bảo mật như thế nào?"
+        knowledge: "Cookie tự động được trình duyệt đính kèm theo domain nên tiện cho web app nhưng dễ bị tấn công CSRF nếu thiếu SameSite/anti-CSRF token; Authorization header (Bearer/Basic) do code client chủ động gắn nên miễn nhiễm CSRF truyền thống nhưng dễ bị đánh cắp qua XSS nếu lưu token ở localStorage; API key tĩnh ít ngữ cảnh và khó thu hồi từng phiên hơn token ngắn hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức quá trình xác thực bằng HTTP challenge và WWW-Authenticate khi server trả 401 như thế nào?"
+        knowledge: "Khi client truy cập tài nguyên cần xác thực mà chưa có credential hợp lệ, server trả về 401 Unauthorized kèm header WWW-Authenticate chỉ rõ lược đồ xác thực (Bearer, Basic, Digest) và tham số (realm, scope, error); từ đó client chuẩn hoặc SDK biết cần lấy/làm mới token theo đúng lược đồ để gửi lại qua Authorization header."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn Bearer token và các biện pháp bảo vệ token khi xây dựng API qua HTTPS ra sao?"
+        knowledge: "Bearer token (OAuth2/JWT) cấp quyền cho bất kỳ bên nào cầm chuỗi token, vì vậy bắt buộc truyền qua HTTPS (chống nghe lén), giữ thời hạn sống ngắn (short-lived access token + refresh token), xác minh chặt chẽ chữ ký, issuer, audience và exp trên server, không đặt trong URL query string và che mờ khi ghi log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích cách Set-Cookie và Cookie header giúp browser duy trì phiên người dùng qua nhiều request như thế nào?"
+        knowledge: "Server gửi header Set-Cookie trong response để lưu cặp tên=giá trị cùng các thuộc tính điều khiển vào kho cookie của trình duyệt; ở các request tiếp theo khớp phạm vi Domain/Path/Scheme, trình duyệt tự động gắn header Cookie chứa các cặp giá trị hợp lệ gửi lại cho server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn thuộc tính Secure, HttpOnly và SameSite của cookie để giảm rủi ro tấn công như thế nào?"
+        knowledge: "Secure bắt buộc cookie chỉ truyền qua kênh HTTPS mã hóa; HttpOnly chặn JavaScript (document.cookie) đọc hoặc sửa cookie nhằm giảm thiểu nguy cơ mất phiên khi bị tấn công XSS; SameSite (Strict, Lax, None) kiểm soát việc gửi cookie trong ngữ cảnh cross-site để phòng chống tấn công CSRF (lưu ý SameSite=None bắt buộc phải đi kèm Secure)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn cân nhắc Domain, Path, Expires và Max-Age của cookie khi chia sẻ hoặc giới hạn phạm vi phiên đăng nhập như thế nào?"
+        knowledge: "Domain xác định phạm vi tên miền nhận cookie (bỏ trống là host-only an toàn hơn, gán .example.com sẽ chia sẻ cho mọi subdomain); Path giới hạn đường dẫn tiền tố nhận cookie; Expires/Max-Age đặt tuổi thọ cho persistent cookie (nếu bỏ trống sẽ là session cookie bị xóa khi đóng trình duyệt)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn xử lý tình huống cookie không được browser gửi sau redirect hoặc request cross-site bằng cách kiểm tra những thuộc tính nào?"
+        knowledge: "Kiểm tra tuần tự trên DevTools: (1) cookie có bị chặn do đặt SameSite=Strict/Lax trong luồng redirect từ bên thứ ba (OAuth callback) hoặc cross-site XHR thiếu SameSite=None; Secure không; (2) thiếu HTTPS khiến cookie có cờ Secure bị bỏ qua; (3) Domain hoặc Path không khớp URL đích; (4) client fetch/XHR có bật credentials: 'include' (withCredentials) hay không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn phân biệt cơ chế phòng chống CSRF và XSS trong bối cảnh xác thực dựa trên cookie như thế nào?"
+        knowledge: "XSS (Cross-Site Scripting) chèn mã JS độc chạy trong chính origin ứng dụng nên vượt qua cả SameSite và đọc được token lưu trong storage; phòng XSS bằng mã hóa đầu ra, CSP và gắn HttpOnly cho session cookie. CSRF (Cross-Site Request Forgery) lợi dụng trình duyệt tự gửi cookie từ trang khác; phòng CSRF bằng SameSite=Lax/Strict, anti-CSRF token và kiểm tra Origin/Referer."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn mô tả same-origin policy và vai trò của CORS khi JavaScript gọi API khác origin như thế nào?"
+        knowledge: "Same-Origin Policy (SOP) là cơ chế bảo mật của trình duyệt chặn mã JS từ một origin (scheme + host + port) đọc phản hồi từ origin khác; CORS (Cross-Origin Resource Sharing) là cơ chế dựa trên các HTTP response header cho phép server chủ động nới lỏng có kiểm soát những origin nào được trình duyệt cho phép đọc tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn phân biệt CORS request đơn giản với request cần preflight và các trường hợp browser gửi OPTIONS như thế nào?"
+        knowledge: "Simple request (chỉ dùng GET/HEAD/POST với các header an toàn và Content-Type như text/plain, application/x-www-form-urlencoded, multipart/form-data) được trình duyệt gửi thẳng rồi kiểm tra response header CORS; các request phức tạp hơn (dùng PUT/DELETE, Content-Type: application/json, hoặc header tùy chỉnh như Authorization) buộc trình duyệt gửi trước một OPTIONS preflight request để xin phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn cấu hình Access-Control-Allow-Origin, các header CORS khác và credential sao cho đáp ứng chính sách truy cập như thế nào?"
+        knowledge: "Trả chính xác Access-Control-Allow-Origin là origin hợp lệ nằm trong whitelist (tuyệt đối không phản chiếu mù quáng Origin header từ request hay dùng '*' khi Access-Control-Allow-Credentials: true), khai báo rõ Access-Control-Allow-Methods, Access-Control-Allow-Headers, Vary: Origin (khi allow-origin thay đổi theo origin) và Access-Control-Max-Age để cache preflight."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn giải thích vì sao CORS trong trình duyệt không thay thế việc kiểm tra xác thực và phân quyền ở server?"
+        knowledge: "CORS chỉ là chính sách thực thi bên trong trình duyệt để bảo vệ người dùng cuối khỏi script của trang web khác; bất kỳ công cụ nào ngoài trình duyệt (curl, script, app di động, attacker backend) đều hoàn toàn bỏ qua CORS, nên server vẫn bắt buộc phải kiểm tra xác thực và phân quyền trên mọi request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn xác định các lớp phòng vệ trước header injection, request smuggling và thông điệp HTTP có framing không nhất quán như thế nào?"
+        knowledge: "Header injection (CRLF injection) phát sinh khi đưa đầu vào chưa lọc ký tự xuống dòng vào response header; HTTP Request Smuggling xảy ra khi frontend proxy và backend bất đồng về cách hiểu Content-Length và Transfer-Encoding (CL.TE / TE.CL). Phòng vệ bằng cách từ chối ký tự điều khiển trong header, chuẩn hóa strict HTTP parser, không chấp nhận đồng thời cả Content-Length và Transfer-Encoding, và dùng HTTP/2 sạch đầu cuối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn kiểm soát những header do reverse proxy chuyển tiếp như Forwarded hoặc X-Forwarded-For để tránh giả mạo thông tin client ra sao?"
+        knowledge: "Client độc hại có thể tự chèn sẵn X-Forwarded-For hoặc Forwarded: for=127.0.0.1 để vượt qua kiểm tra IP hoặc làm giả protocol; reverse proxy biên phải xóa hoặc ghi đè các header chuyển tiếp từ client không tin cậy, và ứng dụng/gateway chỉ được phép đọc thông tin IP/proto từ các header này nếu kết nối TCP đến trực tiếp từ danh sách trusted proxies đã cấu hình."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cơ chế HTTP Cache và Conditional Requests"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt cache của trình duyệt, proxy trung gian và CDN về phạm vi sử dụng và cách vô hiệu hóa dữ liệu như thế nào?"
+        knowledge: "Browser cache là private cache cục bộ cho một người dùng (dễ kiểm soát theo thiết bị nhưng khó xóa đồng loạt từ server); Proxy/CDN cache là shared cache phục vụ chung nhiều người dùng ở biên mạng (giảm mạnh tải origin nhưng rủi ro lộ dữ liệu riêng nếu cấu hình nhầm và cần cơ chế purge/invalidation tập trung)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn diễn giải Cache-Control: max-age, s-maxage, public, private, no-store và no-cache khi thiết kế chính sách cache ra sao?"
+        knowledge: "max-age đặt thời gian tươi (freshness) tính bằng giây cho mọi cache; s-maxage ghi đè max-age chỉ cho shared cache (CDN/proxy); public cho phép mọi cache lưu; private chỉ cho browser lưu (cấm CDN/proxy); no-store cấm lưu trữ hoàn toàn (cho dữ liệu nhạy cảm); no-cache cho phép lưu nhưng BẮT BUỘC phải xác thực lại (revalidate) với origin trước khi dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "ETag và If-None-Match phối hợp như thế nào để client xác minh biểu diễn tài nguyên có thay đổi?"
+        knowledge: "Server gắn ETag (mã định danh phiên bản nội dung, strong hoặc weak W/) trong response; ở lần đọc sau, client gửi kèm header If-None-Match: '<etag>' — nếu ETag trên server không đổi, server trả ngay 304 Not Modified không kèm body; nếu đã đổi, server trả 200 OK kèm biểu diễn mới và ETag mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng Last-Modified và If-Modified-Since khi nào và cân nhắc những hạn chế về độ chính xác nào?"
+        knowledge: "Last-Modified ghi dấu thời gian sửa đổi gần nhất của tài nguyên và client gửi lại qua If-Modified-Since; dễ dùng với tệp tĩnh nhưng hạn chế ở độ phân giải chỉ tới 1 giây (không phân biệt được nhiều thay đổi trong cùng giây), phụ thuộc đồng bộ đồng hồ và khó tính chính xác cho phản hồi API động từ nhiều bảng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt response 304 Not Modified với response 200 có nội dung mới khi xử lý conditional GET như thế nào?"
+        knowledge: "Với 304 Not Modified, server xác nhận bản lưu trong cache vẫn còn hợp lệ nên không gửi body (tiết kiệm băng thông) và cập nhật lại các header freshness mới; với 200 OK, client nhận hoàn toàn payload mới để thay thế bản cũ trong cache."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng If-Match và ETag để ngăn thao tác ghi đè dữ liệu của người khác khi cập nhật tài nguyên như thế nào?"
+        knowledge: "Áp dụng khóa lạc quan (optimistic concurrency control) trên HTTP: client đọc tài nguyên kèm ETag hiện tại, khi gửi PUT/PATCH/DELETE cập nhật sẽ đính kèm header If-Match: '<etag>'; server so sánh ETag hiện hành trước khi ghi, nếu đã bị người khác thay đổi trước đó thì từ chối với mã 412 Precondition Failed thay vì ghi đè mất dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Trong trường hợp nào bạn cần Vary để cache phân biệt response theo Accept-Encoding, Accept-Language hoặc header khác?"
+        knowledge: "Header Vary thông báo cho shared cache biết khóa lưu trữ phải kết hợp thêm giá trị của một số request header (như Vary: Accept-Encoding để tách bản gzip/br/raw, Vary: Accept-Language cho đa ngôn ngữ, Vary: Origin cho CORS); tránh đưa header biến thiên quá rộng (như User-Agent hay Cookie) vào Vary vì sẽ phá vỡ tỷ lệ cache hit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân tích tình huống CDN trả nhầm dữ liệu cá nhân do cache key hoặc Cache-Control cấu hình sai ra sao?"
+        knowledge: "Lỗi rò rỉ dữ liệu cá nhân qua CDN xảy ra khi response chứa thông tin riêng tư nhưng thiếu 'Cache-Control: private' hoặc 'no-store' (hoặc gắn nhầm public), hoặc CDN cấu hình cache key bỏ qua Authorization/Cookie trong khi vẫn cache phản hồi dựa trên URL thuần túy; cần tách rõ cacheable public endpoints với private endpoints và kiểm tra header Vary/Cache-Control ở lớp biên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn áp dụng stale-while-revalidate hoặc stale-if-error trong những tình huống cần cân bằng độ mới và khả năng sẵn sàng như thế nào?"
+        knowledge: "stale-while-revalidate=<sec> cho phép cache trả ngay bản đã hết hạn (stale) để đạt độ trễ cực thấp trong khi âm thầm gọi origin làm mới ở nền; stale-if-error=<sec> cho phép trả tạm bản stale khi origin trả 5xx hoặc mất kết nối, giúp tăng khả năng sẵn sàng khi hệ thống nguồn gặp sự cố ngắn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế cơ chế cache invalidation khi tài nguyên thay đổi nhưng client vẫn thấy nội dung cũ như thế nào?"
+        knowledge: "Kết hợp nhiều chiến lược: đặt max-age ngắn phù hợp độ trễ chấp nhận được kèm ETag/no-cache để revalidation nhẹ; với tài sản tĩnh (JS/CSS/ảnh) dùng immutable + content-hash trong tên file (cache busting, không bao giờ cần purge); với dữ liệu động trên CDN dùng surrogate keys/cache tags để chủ động gọi API purge chính xác khi dữ liệu gốc thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phân tích Request/Response, Kiểm thử và Chẩn đoán API"
+    questions:
+      - index: 0
+        question: "Bạn dùng curl hoặc công cụ tương đương để tạo request có method, header, body và xem chi tiết response ra sao?"
+        knowledge: "Dùng curl với các cờ thiết yếu: -X (method), -H (request header), -d hoặc --data-binary (body), -i hoặc -v (hiển thị đầy đủ status, header gửi/nhận và chi tiết bắt tay TLS/ALPN), -L (theo dõi redirect), -w (in chi tiết các mốc thời gian kết nối/TTFB) và --http2 hoặc --http3 để kiểm chứng giao thức."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích một bản ghi HTTP request/response để xác định URI, method, status, content negotiation và thời gian xử lý như thế nào?"
+        knowledge: "Đọc tuần tự một HTTP trace: xác nhận request line (method + target path + query đã encode đúng chưa), Host và Content-Type/Accept/Authorization headers -> kiểm tra status code phản hồi, Content-Type/Cache-Control/Location trả về -> kiểm tra framing (Content-Length/chunked) và đối chiếu các mốc thời gian xử lý giữa client, proxy và server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng browser DevTools để tìm nguyên nhân request bị redirect lặp, lỗi CORS hoặc thiếu cookie như thế nào?"
+        knowledge: "Trong DevTools tab Network: bật Preserve log để giữ lại chuỗi request khi redirect lặp (kiểm tra status 301/302/307 và Location trả về); xem các request OPTIONS preflight và response headers Access-Control-Allow-* để chẩn đoán lỗi CORS; kiểm tra cột Cookies/Set-Cookie kèm biểu tượng cảnh báo lý do trình duyệt từ chối lưu hoặc gửi cookie (SameSite, Secure, Domain)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đối chiếu request gửi trực tiếp đến backend với request đi qua gateway để phát hiện header hoặc path bị biến đổi ra sao?"
+        knowledge: "Thực hiện gửi cùng một request mẫu tới endpoint trực tiếp của backend (qua port nội bộ) và qua gateway/proxy (dùng curl -v hoặc debug endpoint): so sánh path nhận được (tác động của strip_path/rewrite), Host header, các header X-Forwarded-* / Authorization / custom headers và các header phản hồi như Via, Server, Cache-Control để cô lập chính xác tầng làm biến đổi sai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế các trường hợp kiểm thử API cho method sai, payload sai, thiếu quyền và tài nguyên không tồn tại như thế nào?"
+        knowledge: "Thiết kế ma trận test case biên chuẩn giao thức: gửi method không hỗ trợ lên URI hợp lệ (kỳ vọng 405 + Allow), payload sai JSON hoặc thiếu Content-Type (400/415), dữ liệu vi phạm quy tắc nghiệp vụ (400/422), thiếu token hoặc token sai (401), token hợp lệ nhưng sai quyền (403), và ID không tồn tại (404)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm chứng tính idempotent khi client retry PUT hoặc DELETE sau timeout nhưng không biết server đã xử lý hay chưa như thế nào?"
+        knowledge: "Gửi lặp lại cùng một yêu cầu PUT hoặc DELETE nhiều lần (kể cả kịch bản giả lập server đã xử lý xong nhưng response bị rớt mạng trước khi tới client): xác minh trạng thái tài nguyên cuối cùng trên DB không bị nhân bản hay hỏng dữ liệu và response trả về nhất quán cho phép client xử lý an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế retry, backoff và timeout cho client HTTP để tránh nhân đôi tác dụng phụ hoặc khuếch đại quá tải ra sao?"
+        knowledge: "Phân loại chặt chẽ trước khi retry: chỉ tự động retry với lỗi mạng an toàn hoặc 503/429 trên method idempotent (GET, PUT, DELETE) hoặc POST có Idempotency-Key; kết hợp exponential backoff + jitter (tránh thundering herd), giới hạn số lần thử tối đa (retry budget) và đặt tổng timeout đầu cuối (deadline) ngắn hơn ngưỡng chịu đựng của luồng gọi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn dùng Retry-After, rate limit response và mã 429 hoặc 503 để hướng dẫn client giảm tải như thế nào?"
+        knowledge: "Server khi quá tải hoặc chạm ngưỡng rate limit cần trả 429 hoặc 503 kèm header Retry-After (số giây hoặc mốc thời gian HTTP-date) và các header X-RateLimit-*; client HTTP phải đọc và tôn trọng Retry-After thay vì retry ngay lập tức ở vòng lặp chặt làm kéo dài tình trạng quá tải."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng request ID, distributed tracing và access log để theo dõi một request qua proxy và nhiều backend ra sao?"
+        knowledge: "Client hoặc gateway sinh/truyền header tương quan (X-Request-ID và chuẩn W3C Trace Context traceparent/tracestate) trong mọi HTTP request; tất cả proxy, gateway và backend log cùng giá trị ID này vào access/application log để ghép thành dòng thời gian hoàn chỉnh qua nhiều bước nhảy mạng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân rã thời gian DNS, TCP connect, TLS handshake, gửi request, chờ byte đầu tiên và tải body khi phân tích độ trễ như thế nào?"
+        knowledge: "Đo phân rã độ trễ theo các pha kết nối (ví dụ curl -w với time_namelookup, time_connect, time_appconnect, time_pretransfer, time_starttransfer, time_total): tách riêng thời gian DNS, bắt tay TCP, bắt tay TLS, thời gian chờ xử lý tại server tới byte đầu tiên (TTFB) và thời gian truyền tải body lớn về client để định vị chính xác nút thắt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn chẩn đoán sự khác nhau giữa lỗi DNS, lỗi TLS, connection reset, timeout và HTTP error response như thế nào?"
+        knowledge: "Phân biệt nguyên nhân lỗi ở tầng thấp và tầng HTTP: lỗi DNS xảy ra trước khi có IP (không mở kết nối); lỗi TLS (handshake/certificate) xảy ra sau TCP SYN-ACK trước khi gửi byte HTTP; connection reset (RST) khi đầu kia đóng đột ngột socket đang mở; timeout khi không nhận đủ phản hồi trong ngưỡng chờ; còn HTTP error response (4xx/5xx) là kết nối đã thông suốt và server chủ động trả thông điệp HTTP hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn đánh giá ảnh hưởng của proxy, NAT, CDN và bộ cân bằng tải đối với kết nối HTTP đang tồn tại như thế nào?"
+        knowledge: "Các thiết bị trung gian (proxy, NAT, CDN, LB) thường có idle timeout đóng kết nối TCP/UDP nhàn rỗi (ví dụ 60-350 giây), có thể ngắt kết nối đột ngột hoặc giữ lại bản sao cache/chuyển đổi giao thức (HTTP/2 phía ngoài thành HTTP/1.1 phía trong); nếu idle timeout của client pool lớn hơn NAT/LB phía trước sẽ phát sinh lỗi connection reset/broken pipe khi tái sử dụng kết nối đã bị đóng thầm lặng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn kiểm tra các vấn đề về connection pooling và giới hạn kết nối khi client gửi nhiều request HTTP đồng thời ra sao?"
+        knowledge: "Kiểm tra kích thước connection pool của HTTP client (maxTotal, maxPerRoute), giới hạn số kết nối đồng thời tối đa (HTTP/1.1 mở nhiều socket, HTTP/2 dồn nhiều stream trên ít kết nối nhưng chịu giới hạn MAX_CONCURRENT_STREAMS), thời gian chờ mượn kết nối từ pool và chính sách đóng kết nối nhàn rỗi để tránh rò rỉ socket hoặc cạn ephemeral ports."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Khi một API hoạt động trên HTTP/1.1 nhưng lỗi trên HTTP/2 hoặc HTTP/3, bạn sẽ thu thập những bằng chứng giao thức nào?"
+        knowledge: "Thu thập bằng chứng đặc thù giao thức: kiểm tra ALPN negotiation và bản tin lỗi frame (RST_STREAM / GOAWAY error code) của HTTP/2 hoặc QUIC connection/stream error; kiểm tra các vấn đề hay gặp khi nâng từ HTTP/1.1 lên HTTP/2/3 như header name chứa chữ hoa/ký tự không hợp lệ, gửi hop-by-hop header bị cấm (Connection, Transfer-Encoding, Keep-Alive), hoặc giới hạn kích thước header/MAX_CONCURRENT_STREAMS tại proxy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn thiết kế bộ chỉ số kiểm thử về latency, throughput, tỷ lệ lỗi, khả năng retry và hiệu quả cache cho một API như thế nào?"
+        knowledge: "Xây dựng bộ chỉ số đánh giá API toàn diện: phân vị độ trễ đầu cuối (p50/p95/p99 gồm cả TTFB), thông lượng bền vững (RPS), tỷ lệ lỗi phân tách theo 4xx và 5xx, tỷ lệ tái sử dụng kết nối (connection reuse/TLS resumption), tỷ lệ thành công của cơ chế retry/idempotency (retry amplification ratio) và tỷ lệ cache hit ratio / 304 revalidation savings."
+        answer: ""
+        readmeRelated:
+          anchorList: []

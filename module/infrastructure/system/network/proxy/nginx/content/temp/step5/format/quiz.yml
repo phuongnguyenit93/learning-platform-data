@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc Nginx, Virtual Host, Location và Static Files"
+    questions:
+      - index: 0
+        question: "Khi Nginx làm reverse proxy, nhiệm vụ chính của nó là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận request rồi xử lý nghiệp vụ thay cho ứng dụng backend."
+            explanation: "Sai. Nginx ở vai trò reverse proxy không thực thi business logic thay ứng dụng; nó chỉ tiếp nhận, điều phối và xử lý tầng HTTP/TCP trước khi chuyển tiếp."
+          - id: B
+            answer: "Nhận request rồi chuyển tới backend theo cấu hình route."
+            explanation: "Đúng. Reverse proxy nhận request từ client, áp dụng quy tắc định tuyến (server/location) rồi chuyển tiếp đến backend phù hợp và trả response về cho client."
+          - id: C
+            answer: "Nhận request rồi ghi dữ liệu trực tiếp vào database nội bộ."
+            explanation: "Sai. Nginx là web server/proxy ở tầng giao tiếp mạng, không phải lớp truy cập hoặc ghi dữ liệu trực tiếp vào database nội bộ thay cho backend."
+          - id: D
+            answer: "Nhận request rồi tự tạo bản build của ứng dụng cần phục vụ."
+            explanation: "Sai. Nginx chỉ phục vụ file tĩnh có sẵn hoặc chuyển tiếp request tới ứng dụng, không tự biên dịch hay tạo bản build cho ứng dụng."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong cấu hình Nginx HTTP, quan hệ context nào là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khối http thuộc server; khối location thuộc upstream."
+            explanation: "Sai. Trong cấu trúc phân cấp của Nginx, http là context bao ngoài server, còn location nằm trong server (hoặc lồng trong location), không nằm trong upstream."
+          - id: B
+            answer: "Khối location thuộc http; khối server thuộc events."
+            explanation: "Sai. Khối location không đặt trực tiếp ở tầng http và server không thuộc events; events chỉ chứa chỉ thị cấu hình cơ chế xử lý kết nối của worker."
+          - id: C
+            answer: "Khối server thuộc http; khối location thuộc server."
+            explanation: "Đúng. Ở cấu hình HTTP chuẩn của Nginx, khối http chứa các khối server (virtual host), và mỗi khối server chứa các khối location để định tuyến theo URI."
+          - id: D
+            answer: "Khối upstream thuộc server; khối events thuộc location."
+            explanation: "Sai. Khối upstream được khai báo ở tầng http (ngang hàng server), còn events nằm ở cấp main cao nhất, không nằm trong location."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong virtual hosting, server_name được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khớp HTTP method với danh sách location được phép."
+            explanation: "Sai. server_name không lọc theo HTTP method; việc kiểm tra phương thức như GET/POST thường dùng limit_except hoặc điều kiện xử lý trong location."
+          - id: B
+            answer: "Khớp mã response với cấu hình error_page đã khai báo."
+            explanation: "Sai. Ánh xạ mã lỗi sang trang hoặc URI xử lý là nhiệm vụ của chỉ thị error_page, không phải server_name."
+          - id: C
+            answer: "Khớp địa chỉ client với danh sách upstream khả dụng."
+            explanation: "Sai. server_name không kiểm tra IP client hay ánh xạ trực tiếp danh sách upstream; nó so khớp tên miền ở tầng virtual host."
+          - id: D
+            answer: "Khớp tên host yêu cầu với server block thích hợp."
+            explanation: "Đúng. Nginx đối chiếu header Host (hoặc SNI/Host khi dùng TLS) của request với các giá trị server_name để chọn đúng server block phục vụ trên cùng cổng lắng nghe."
+        correctAnswerId: D
+      - index: 3
+        question: "Ý nghĩa của listen 80 default_server trong một server block là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc mọi virtual host trên máy chủ dùng chung server_name."
+            explanation: "Sai. Tham số default_server không gộp hay ép các virtual host dùng chung một server_name; mỗi server block vẫn giữ danh sách server_name riêng."
+          - id: B
+            answer: "Chọn server mặc định khi Host không khớp tên cấu hình."
+            explanation: "Đúng. Trên một cặp địa chỉ và cổng như *:80, server block gắn default_server sẽ làm fallback xử lý mọi request có header Host không khớp server_name nào."
+          - id: C
+            answer: "Đặt tất cả upstream chuyển qua cổng 80 khi backend lỗi."
+            explanation: "Sai. default_server chỉ quyết định virtual host mặc định khi chọn server block, không tự động chuyển hướng upstream sang cổng 80 khi backend lỗi."
+          - id: D
+            answer: "Chỉ chấp nhận request HTTP có header Host là localhost."
+            explanation: "Sai. Server mặc định vẫn chấp nhận mọi giá trị header Host không khớp các server khác (kể cả IP trần), không giới hạn chỉ riêng localhost."
+        correctAnswerId: B
+      - index: 4
+        question: "Với location = /health, request nào khớp trực tiếp location đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request có query mang chuỗi health dù path là /status."
+            explanation: "Sai. So khớp location chỉ xét URI path đã chuẩn hóa (không xét query string), nên path /status dù có tham số health cũng không khớp /health."
+          - id: B
+            answer: "Request có path bắt đầu bằng /health, gồm /health/live."
+            explanation: "Sai. Hành vi khớp theo tiền tố gồm cả /health/live thuộc về prefix location không có dấu = (như location /health), không phải exact match."
+          - id: C
+            answer: "Chỉ khớp path /health, không khớp path /health/live."
+            explanation: "Đúng. Modifier = yêu cầu so khớp chính xác toàn bộ URI path; do đó chỉ /health khớp trực tiếp, còn /health/live hay /health/ thì không."
+          - id: D
+            answer: "Request có path kết thúc bằng /health, gồm /api/health."
+            explanation: "Sai. /api/health chỉ kết thúc bằng /health chứ không bằng đúng /health; exact match = không dùng cho so khớp hậu tố."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong Nginx, modifier ^~ ở location dạng prefix có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nếu prefix đó được chọn dài nhất, bỏ qua bước xét regex."
+            explanation: "Đúng. Khi location prefix gắn ^~ giành được kết quả khớp dài nhất ở pha prefix, Nginx dừng luôn và bỏ qua bước kiểm tra các location regex (~, ~*)."
+          - id: B
+            answer: "Chỉ cho phép request phương thức HEAD đi qua location."
+            explanation: "Sai. Modifier ^~ quy định độ ưu tiên so khớp prefix so với regex, hoàn toàn không giới hạn request theo phương thức HEAD."
+          - id: C
+            answer: "Chuyển mọi path khớp prefix sang HTTPS theo mặc định."
+            explanation: "Sai. Chuyển hướng sang HTTPS phải cấu hình bằng return 301 hoặc server TLS, còn ^~ không thực hiện redirect giao thức."
+          - id: D
+            answer: "Bắt buộc chỉ khớp đúng path, không nhận các path con."
+            explanation: "Sai. Chỉ modifier = mới khớp chính xác một path duy nhất; location ^~ vẫn là prefix match nên vẫn khớp các path con bắt đầu bằng tiền tố đó."
+        correctAnswerId: A
+      - index: 6
+        question: "Location ~* \\.png$ có hành vi so khớp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng regex có phân biệt chữ hoa chữ thường để khớp path."
+            explanation: "Sai. Regex phân biệt chữ hoa chữ thường dùng modifier ~ (dấu ngã không kèm dấu sao), nên .PNG sẽ không khớp nếu dùng ~."
+          - id: B
+            answer: "Dùng so khớp prefix thuần túy thay cho biểu thức chính quy."
+            explanation: "Sai. So khớp prefix thuần túy không dùng modifier ~ hay ~*; sự xuất hiện của ~* kích hoạt bộ máy biểu thức chính quy PCRE."
+          - id: C
+            answer: "Dùng so khớp chính xác toàn path mà không cần regex."
+            explanation: "Sai. So khớp chính xác toàn path dùng modifier = chứ không dùng ký hiệu regex ~*."
+          - id: D
+            answer: "Dùng regex không phân biệt chữ hoa chữ thường để khớp path."
+            explanation: "Đúng. Modifier ~* biểu thị regex không phân biệt chữ hoa chữ thường, nên cả .png lẫn .PNG ở cuối URI path đều khớp."
+        correctAnswerId: D
+      - index: 7
+        question: "Với location /img/ { root /srv/www; }, /img/a.png được tìm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tệp /srv/www/img/img/a.png khi prefix được nối hai lần."
+            explanation: "Sai. Nginx chỉ nối URI một lần vào sau đường dẫn root, không tự nhân đôi đoạn /img/ thành /srv/www/img/img/a.png."
+          - id: B
+            answer: "Tệp /srv/www/a.png khi phần location bị thay bằng root."
+            explanation: "Sai. Hành vi thay thế phần prefix /img/ bằng đường dẫn mới là của alias, không phải root."
+          - id: C
+            answer: "Tệp /srv/www/img/a.png khi đường dẫn được nối với root."
+            explanation: "Đúng. Với chỉ thị root, Nginx giữ nguyên toàn bộ URI (/img/a.png) và ghép nối tiếp vào sau giá trị root (/srv/www), tạo thành /srv/www/img/a.png."
+          - id: D
+            answer: "Tệp /img/srv/www/a.png khi root nối sau prefix location."
+            explanation: "Sai. Giá trị root luôn là thư mục gốc đứng trước URI, không bao giờ chèn vào sau prefix /img/."
+        correctAnswerId: C
+      - index: 8
+        question: "Với location /img/ { alias /data/pics/; }, /img/a.png ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tệp /img/data/pics/a.png vì URI đứng trước alias."
+            explanation: "Sai. alias xác định thư mục đích trên hệ thống tệp, nên đường dẫn /data/pics/ đứng trước phần URI còn lại chứ không đứng sau /img/."
+          - id: B
+            answer: "Tệp /data/pics/img/img/a.png vì prefix được lặp lại."
+            explanation: "Sai. alias không nối thêm phần prefix đã khớp mà cắt bỏ nó đi, nên không có chuyện lặp /img/img/."
+          - id: C
+            answer: "Tệp /data/pics/img/a.png vì alias cộng toàn URI."
+            explanation: "Sai. Cách ghép cả toàn bộ URI (/img/a.png) vào sau thư mục cấu hình là cơ chế của root, không phải alias."
+          - id: D
+            answer: "Tệp /data/pics/a.png do alias thay prefix /img/."
+            explanation: "Đúng. Với alias, phần URI khớp với prefix của location (/img/) được thay thế trực tiếp bằng đường dẫn alias (/data/pics/), cho kết quả /data/pics/a.png."
+        correctAnswerId: D
+      - index: 9
+        question: "Chỉ thị try_files $uri $uri/ =404 trong Nginx dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thử đường dẫn tệp/thư mục theo thứ tự trước khi trả 404."
+            explanation: "Đúng. Nginx lần lượt kiểm tra sự tồn tại của tệp ($uri) rồi thư mục ($uri/) tương đối theo root/alias; nếu không có mục nào tồn tại mới trả mã 404."
+          - id: B
+            answer: "Thử mọi upstream theo thứ tự trước khi trả lỗi kết nối."
+            explanation: "Sai. Việc thử lần lượt các backend khi lỗi kết nối thuộc về proxy_next_upstream trong upstream, không phải try_files."
+          - id: C
+            answer: "Thử các phương thức GET và HEAD trước khi gửi status 404."
+            explanation: "Sai. try_files kiểm tra sự tồn tại của tệp/thư mục trên hệ thống file chứ không thử luân phiên các HTTP method GET và HEAD."
+          - id: D
+            answer: "Thử xác thực client trước khi xác nhận file có tồn tại."
+            explanation: "Sai. Xác thực client được xử lý ở pha access/auth (như auth_basic hoặc auth_request), không phải chức năng của try_files."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Reverse Proxy, Header, Upstream và Cân bằng tải"
+    questions:
+      - index: 0
+        question: "Trong location proxy, proxy_pass http://orders; có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển request tới upstream orders được khai báo phù hợp."
+            explanation: "Đúng. proxy_pass chuyển tiếp request khớp location tới nhóm upstream (hoặc server) tên orders qua HTTP theo cấu hình đã khai báo."
+          - id: B
+            answer: "Đặt trang lỗi tĩnh khi upstream orders trả mã trạng thái 500."
+            explanation: "Sai. Để gán trang lỗi tùy chỉnh theo mã trạng thái như 500, Nginx dùng error_page và proxy_intercept_errors chứ không dùng proxy_pass."
+          - id: C
+            answer: "Thiết lập chứng chỉ HTTPS riêng cho dịch vụ orders đích."
+            explanation: "Sai. Chứng chỉ TLS được cấu hình bằng các chỉ thị ssl_* hoặc proxy_ssl_*, không phải vai trò của lệnh proxy_pass http://orders;."
+          - id: D
+            answer: "Giới hạn số request mỗi giây đến tất cả dịch vụ orders."
+            explanation: "Sai. Giới hạn tốc độ request mỗi giây dùng limit_req_zone và limit_req; proxy_pass chỉ thực hiện chuyển tiếp lưu lượng."
+        correctAnswerId: A
+      - index: 1
+        question: "Với location /api/ và proxy_pass http://app/;, request /api/items thành gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Upstream nhận path /app/api/items vì tên upstream thành prefix."
+            explanation: "Sai. app trong http://app/ là hostname/tên upstream chứ không phải path prefix, và dấu / ở cuối proxy_pass sẽ thay thế /api/ thành /."
+          - id: B
+            answer: "Upstream nhận path /api/api/items vì location được nối hai lần."
+            explanation: "Sai. Nginx không nhân đôi prefix /api/ trong trường hợp này; ngược lại, vì proxy_pass có phần URI (/) nên prefix /api/ bị cắt thay bằng /."
+          - id: C
+            answer: "Upstream nhận path /api/items vì prefix luôn được giữ nguyên."
+            explanation: "Sai. Prefix /api/ chỉ được giữ nguyên khi proxy_pass không kèm phần URI (tức viết proxy_pass http://app; không có dấu / ở cuối)."
+          - id: D
+            answer: "Upstream nhận path /items do URI của proxy_pass thay prefix."
+            explanation: "Đúng. Khi proxy_pass có chỉ định URI (dù chỉ là /), Nginx thay thế phần prefix khớp location (/api/) bằng URI của proxy_pass (/), nên /api/items thành /items."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao proxy_set_header Host $host thường được cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để backend luôn nhận IP máy Nginx thay cho hostname client."
+            explanation: "Sai. Biến $host mang tên miền từ request (hoặc server_name), không gán IP máy Nginx; nếu muốn truyền IP thực client thường dùng X-Real-IP/X-Forwarded-For."
+          - id: B
+            answer: "Để backend tự xác thực cookie mà không cần header khác."
+            explanation: "Sai. Đặt header Host không tự động xác thực cookie; nó giúp backend biết tên host gốc để định tuyến virtual host, tạo link hoặc kiểm tra domain cookie."
+          - id: C
+            answer: "Để backend nhận hostname đã được Nginx xác định từ request."
+            explanation: "Đúng. Mặc định Nginx gửi header Host bằng tên upstream/host trong proxy_pass (ví dụ $proxy_host); đặt $host giúp backend nhận đúng hostname gốc từ request."
+          - id: D
+            answer: "Để Nginx thay tên upstream thành tên DNS của proxy nội bộ."
+            explanation: "Sai. Giá trị mặc định của Nginx đã là $proxy_host (tên upstream); cấu hình Host $host nhằm giữ hostname của request chứ không thay bằng DNS nội bộ."
+        correctAnswerId: C
+      - index: 3
+        question: "Biến $proxy_add_x_forwarded_for thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm IP client vào chuỗi X-Forwarded-For đang được chuyển tiếp."
+            explanation: "Đúng. $proxy_add_x_forwarded_for lấy giá trị header X-Forwarded-For có sẵn từ client rồi nối thêm $remote_addr ở cuối (hoặc chỉ dùng $remote_addr nếu header chưa có)."
+          - id: B
+            answer: "Xóa mọi địa chỉ proxy trước đó khỏi chuỗi X-Forwarded-For."
+            explanation: "Sai. Biến này giữ lại và nối tiếp danh sách IP trong X-Forwarded-For sẵn có chứ không xóa các hop proxy trước đó (đó là khi gán trực tiếp $remote_addr)."
+          - id: C
+            answer: "Đổi giá trị Host thành IP client trước khi gửi request tới đích."
+            explanation: "Sai. $proxy_add_x_forwarded_for dùng cho header X-Forwarded-For nhằm ghi nhận chuỗi IP chuyển tiếp, không thay đổi header Host."
+          - id: D
+            answer: "Thay IP nguồn của kết nối TCP bằng địa chỉ trong X-Forwarded-For."
+            explanation: "Sai. Nginx không thể sửa đổi địa chỉ IP nguồn ở gói tin TCP bằng header HTTP; biến này chỉ tạo giá trị cho HTTP header X-Forwarded-For."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi Nginx ở sau load balancer, cấu hình real IP nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn IP đầu tiên trong header bất kể địa chỉ peer kết nối."
+            explanation: "Sai. Lấy IP đầu tiên bất kể peer kết nối là ai giúp kẻ tấn công tự chèn X-Forwarded-For giả từ bên ngoài để mạo danh IP."
+          - id: B
+            answer: "Tự cho phép mọi địa chỉ private ghi đè IP client qua header."
+            explanation: "Sai. Cho phép mọi dải private ghi đè IP nguồn sẽ tạo rủi ro tin cậy nhầm nếu có máy chủ không phải proxy hợp lệ trong mạng nội bộ."
+          - id: C
+            answer: "Tin X-Forwarded-For của mọi client vì đã qua mạng Internet."
+            explanation: "Sai. Header X-Forwarded-For từ Internet có thể bị client tự tạo hoặc sửa đổi, không bao giờ được tin cậy mặc định nếu chưa xác minh hop kết nối trực tiếp."
+          - id: D
+            answer: "Chỉ tin header IP từ proxy đã cấu hình tin cậy."
+            explanation: "Đúng. Kết hợp set_real_ip_from (chỉ định đúng IP/CIDR của load balancer tin cậy) với real_ip_header giúp bỏ qua các giá trị giả mạo từ nguồn không tin cậy."
+        correctAnswerId: D
+      - index: 5
+        question: "Mặc định, một upstream có nhiều server thường được Nginx phân phối thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng least_conn trên mọi upstream dù không có chỉ thị tương ứng."
+            explanation: "Sai. least_conn chỉ được kích hoạt khi khai báo rõ chỉ thị least_conn trong khối upstream."
+          - id: B
+            answer: "Dùng ip_hash để bắt buộc mỗi client giữ nguyên backend từ đầu."
+            explanation: "Sai. ip_hash không phải mặc định vì nó làm mất khả năng phân phối đều khi nhiều client dùng chung một NAT IP."
+          - id: C
+            answer: "Dùng round-robin nếu không chọn phương pháp cân bằng tải khác."
+            explanation: "Đúng. Nếu không chỉ định thuật toán khác trong khối upstream, Nginx mặc định dùng weighted round-robin (xoay vòng theo trọng số weight của từng server)."
+          - id: D
+            answer: "Dùng random two choices như lựa chọn mặc định của mọi upstream."
+            explanation: "Sai. Thuật toán random (hoặc random two least_conn) phải được bật tường minh bằng chỉ thị random trong upstream."
+        correctAnswerId: C
+      - index: 6
+        question: "Chỉ thị least_conn trong upstream giúp chọn server nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Server đang có ít kết nối hoạt động nhất trong nhóm upstream."
+            explanation: "Đúng. least_conn ưu tiên chuyển request mới tới server đang có ít kết nối hoạt động nhất (có tính đến weight nếu có khai báo)."
+          - id: B
+            answer: "Server có thời gian khởi động ngắn nhất trong upstream đang chạy."
+            explanation: "Sai. Thời gian khởi động (uptime) của tiến trình backend không phải tiêu chí điều phối của thuật toán least_conn."
+          - id: C
+            answer: "Server có ít request ghi trong ngày dựa vào access log của Nginx."
+            explanation: "Sai. Nginx không đọc lại access log trong ngày để đếm số request cho cân bằng tải; least_conn theo dõi trạng thái kết nối đang mở theo thời gian thực."
+          - id: D
+            answer: "Server có số byte response nhỏ nhất trong lịch sử giám sát."
+            explanation: "Sai. Số byte response trong lịch sử không được dùng để chọn backend trong least_conn; chỉ số kết nối đang hoạt động (active connections) mới được xét."
+        correctAnswerId: A
+      - index: 7
+        question: "Chỉ thị ip_hash trong upstream chủ yếu nhằm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân phối request theo trọng số CPU thay vì IP của client."
+            explanation: "Sai. ip_hash băm theo địa chỉ IP của client (3 octet đầu với IPv4 hoặc toàn bộ IPv6), không thu thập hay chia tải theo mức sử dụng CPU."
+          - id: B
+            answer: "Buộc mỗi yêu cầu tạo kết nối mới đến server được lựa chọn."
+            explanation: "Sai. ip_hash phục vụ session persistence (ghim client về cùng backend), không liên quan đến việc ép đóng/mở kết nối TCP mới ở mỗi request."
+          - id: C
+            answer: "Giữ client có cùng IP tới backend tương đối ổn định."
+            explanation: "Đúng. ip_hash tính giá trị hash từ IP client để định tuyến các request của cùng IP về cùng một backend, giúp giữ ổn định phiên làm việc khi backend không chia sẻ session."
+          - id: D
+            answer: "Chọn server có ít TCP connection đang mở nhất hiện tại."
+            explanation: "Sai. Chọn server có ít kết nối đang mở nhất là chức năng của least_conn, không phải ip_hash."
+        correctAnswerId: C
+      - index: 8
+        question: "Khi khai báo keepalive trong upstream HTTP, lợi ích chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ một request HTTP chạy vô hạn không cần timeout phía client."
+            explanation: "Sai. keepalive trong upstream quản lý connection pool nhàn rỗi giữa Nginx và backend, không làm request chạy vô hạn hay bỏ qua timeout."
+          - id: B
+            answer: "Có thể tái sử dụng kết nối tới backend thay vì tạo mới liên tục."
+            explanation: "Đúng. Chỉ thị keepalive giữ sẵn một số kết nối nhàn rỗi tới backend để tái sử dụng cho các request sau (cần đi kèm proxy_http_version 1.1 và xóa header Connection), giảm chi phí TCP/TLS handshake."
+          - id: C
+            answer: "Tự cân bằng số kết nối đang mở giữa tất cả backend tương ứng."
+            explanation: "Sai. keepalive chỉ giới hạn số kết nối nhàn rỗi được cache lại trên mỗi worker, không phải cơ chế cân bằng số kết nối đang mở như least_conn."
+          - id: D
+            answer: "Đảm bảo phiên ứng dụng không mất nếu một backend gặp sự cố."
+            explanation: "Sai. Tái sử dụng kết nối TCP không đồng nghĩa với việc đồng bộ hay bảo toàn trạng thái phiên ứng dụng nếu một backend bị lỗi."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "TLS/HTTPS, Caching, WebSocket, gRPC và Streaming"
+    questions:
+      - index: 0
+        question: "Trong HTTPS termination, cặp chỉ thị nào cấu hình certificate và key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ssl_certificate cùng ssl_certificate_key trong server dùng TLS."
+            explanation: "Đúng. ssl_certificate trỏ tới tệp chứng chỉ (hoặc chuỗi cert + intermediate CA) và ssl_certificate_key trỏ tới tệp private key tương ứng trong khối server dùng TLS."
+          - id: B
+            answer: "server_name cùng root trong server để chọn khóa riêng TLS."
+            explanation: "Sai. server_name khớp tên miền virtual host còn root chỉ định thư mục chứa file tĩnh, không cấu hình chứng chỉ TLS."
+          - id: C
+            answer: "proxy_pass cùng proxy_set_header trong location reverse proxy."
+            explanation: "Sai. proxy_pass và proxy_set_header phục vụ chuyển tiếp request đến upstream, không khai báo cặp certificate/key của Nginx server."
+          - id: D
+            answer: "access_log cùng error_log ở tầng server để ghi chứng chỉ."
+            explanation: "Sai. access_log và error_log dùng để ghi nhật ký truy cập và lỗi, không liên quan đến việc nạp chứng chỉ hay khóa bí mật TLS."
+        correctAnswerId: A
+      - index: 1
+        question: "Nginx đã terminate HTTPS từ client; muốn TLS tới backend cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ bật ssl_certificate trên Nginx là tự mã hóa toàn tuyến."
+            explanation: "Sai. ssl_certificate chỉ mã hóa chặng từ client tới Nginx; chặng từ Nginx tới backend vẫn phụ thuộc vào giao thức khai báo trong proxy_pass."
+          - id: B
+            answer: "Dùng proxy_pass https://... và xác minh TLS tới backend."
+            explanation: "Đúng. Để mã hóa chặng kết nối tới backend (re-encryption), cần khai báo proxy_pass https://... kèm cấu hình xác minh chứng chỉ backend như proxy_ssl_verify on và proxy_ssl_trusted_certificate."
+          - id: C
+            answer: "Đặt gzip on trong location để proxy tự mã hóa request body."
+            explanation: "Sai. gzip on chỉ thực hiện nén dữ liệu HTTP để giảm băng thông, hoàn toàn không mã hóa kết nối hay nội dung gửi tới backend."
+          - id: D
+            answer: "Chỉ đặt X-Forwarded-Proto=https rồi gửi HTTP tới backend."
+            explanation: "Sai. Header X-Forwarded-Proto=https chỉ báo cho backend biết giao thức ban đầu từ client, trong khi kết nối giữa Nginx và backend vẫn là HTTP thuần nếu không dùng https://."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi Nginx yêu cầu client certificate (mTLS), cần điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật proxy_ssl_verify on cho luồng kết nối từ browser tới proxy."
+            explanation: "Sai. proxy_ssl_verify on dùng để Nginx xác minh chứng chỉ của upstream khi làm client TLS, không phải xác minh chứng chỉ từ client gửi tới Nginx."
+          - id: B
+            answer: "Cấu hình ssl_certificate_key để xác minh client certificate."
+            explanation: "Sai. ssl_certificate_key là khóa bí mật của server Nginx dùng để chứng minh danh tính server, không dùng để xác thực chữ ký chứng chỉ của client."
+          - id: C
+            answer: "Khai báo Host header có hostname hợp lệ để thay thế mTLS."
+            explanation: "Sai. Header Host chỉ phục vụ định tuyến HTTP virtual host ở tầng ứng dụng, không thay thế được cơ chế xác thực hai chiều bằng chứng chỉ số mTLS."
+          - id: D
+            answer: "Khai báo CA tin cậy và bật ssl_verify_client trong TLS server."
+            explanation: "Đúng. Để bật mTLS ở phía server, Nginx cần ssl_client_certificate (chỉ định CA tin cậy ký cert client) và ssl_verify_client (như on hoặc optional) trong server block TLS."
+        correctAnswerId: D
+      - index: 3
+        question: "Chỉ thị proxy_cache_path thường đảm nhiệm nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt TTL giống nhau cho mọi loại response HTTP từ backend."
+            explanation: "Sai. Thời gian lưu cache (TTL) được kiểm soát bởi header từ backend (Cache-Control/Expires) hoặc proxy_cache_valid, không do proxy_cache_path cố định cho mọi response."
+          - id: B
+            answer: "Định nghĩa nơi lưu cache và vùng keys_zone trong context http."
+            explanation: "Đúng. proxy_cache_path (khai báo ở context http) xác định thư mục lưu dữ liệu cache trên đĩa cùng vùng bộ nhớ chia sẻ keys_zone để lưu key và metadata."
+          - id: C
+            answer: "Bật cache cho mọi location bất kể cấu hình proxy_cache hiện có."
+            explanation: "Sai. Khai báo proxy_cache_path chỉ chuẩn bị vùng lưu trữ; muốn location nào dùng cache vẫn phải gắn proxy_cache <tên_zone>."
+          - id: D
+            answer: "Chỉ định upstream được chọn khi cache hết thời gian lưu trữ."
+            explanation: "Sai. proxy_cache_path quản lý nơi lưu và kích thước cache, không chọn hay điều hướng danh sách upstream."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi proxy cache tài nguyên có dữ liệu riêng của từng user, cần ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua Cache-Control riêng tư để shared cache nhận mọi response."
+            explanation: "Sai. Bỏ qua Cache-Control: private hoặc Set-Cookie sẽ khiến dữ liệu cá nhân của một user bị lưu vào shared cache và trả nhầm cho user khác."
+          - id: B
+            answer: "Kiểm soát cache key và tránh shared-cache sai dữ liệu cá nhân."
+            explanation: "Đúng. Cần tôn trọng các phản hồi không được phép shared-cache (Cache-Control: private, no-store, Authorization) hoặc tách biệt proxy_cache_key/proxy_cache_bypass để tránh rò rỉ dữ liệu giữa các user."
+          - id: C
+            answer: "Cho mọi phiên dùng chung cookie và Authorization khi lấy cache."
+            explanation: "Sai. Dùng chung response mang cookie hoặc Authorization của một phiên cho các phiên khác sẽ gây lỗ hổng rò rỉ phiên và dữ liệu cá nhân nghiêm trọng."
+          - id: D
+            answer: "Dùng một cache key theo path để tăng hit ratio giữa mọi user."
+            explanation: "Sai. Cache key chỉ dựa trên URI path mà không phân biệt ngữ cảnh người dùng sẽ làm mọi user nhận cùng một response cá nhân hóa."
+        correctAnswerId: B
+      - index: 5
+        question: "proxy_cache_valid 200 10m trong cấu hình cache mang ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép cache mọi status và mọi response trong 10 phút."
+            explanation: "Sai. Chỉ thị này chỉ định rõ mã trạng thái 200 (có thể kèm 301/302 nếu liệt kê thêm), không tự áp dụng cho mọi mã trạng thái khác như 404 hay 500."
+          - id: B
+            answer: "Buộc upstream trả 200 trong 10 phút sau lần gọi thành công."
+            explanation: "Sai. proxy_cache_valid không ép backend luôn phải trả về mã 200; nó chỉ quy định thời gian Nginx giữ bản cache nếu backend đã trả 200."
+          - id: C
+            answer: "Buộc client lưu response 200 vào browser cache trong 10 phút."
+            explanation: "Sai. Chỉ thị này thiết lập TTL cho bộ nhớ cache phía Nginx proxy, không bắt buộc trình duyệt client phải lưu vào browser cache."
+          - id: D
+            answer: "Cho phép cache response 200 với thời gian hợp lệ 10 phút."
+            explanation: "Đúng. proxy_cache_valid 200 10m cho phép Nginx lưu giữ các response có status 200 được xem là hợp lệ để cache trong khoảng thời gian 10 phút (khi không bị header chống cache ghi đè)."
+        correctAnswerId: D
+      - index: 6
+        question: "WebSocket qua Nginx reverse proxy cần lưu ý cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển mọi request Upgrade sang HTTP POST ở tầng upstream."
+            explanation: "Sai. Handshake WebSocket bắt đầu bằng HTTP GET kèm header Upgrade: websocket; chuyển thành HTTP POST sẽ làm hỏng quy trình nâng cấp giao thức."
+          - id: B
+            answer: "Chỉ đặt proxy_buffering on là đủ mở kênh WebSocket hai chiều."
+            explanation: "Sai. proxy_buffering on không mở kết nối nâng cấp giao thức và thậm chí có thể gây trễ dữ liệu streaming nếu không thiết lập Upgrade đúng."
+          - id: C
+            answer: "Chỉ đặt proxy_cache on là đủ để duy trì handshake WebSocket."
+            explanation: "Sai. WebSocket là kết nối hai chiều theo thời gian thực không phù hợp để cache response, và proxy_cache on không xử lý hop-by-hop headers Upgrade/Connection."
+          - id: D
+            answer: "Chuyển Upgrade và Connection phù hợp với HTTP/1.1 upstream."
+            explanation: "Đúng. Upgrade và Connection là các hop-by-hop header nên không tự được forward; cần dùng proxy_http_version 1.1 và proxy_set_header Upgrade / Connection phù hợp."
+        correctAnswerId: D
+      - index: 7
+        question: "Để proxy tới backend gRPC, Nginx sử dụng directive nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "fastcgi_pass tới backend gRPC theo giao thức FastCGI."
+            explanation: "Sai. fastcgi_pass dùng để giao tiếp với tiến trình FastCGI (như PHP-FPM), không dùng cho giao thức gRPC."
+          - id: B
+            answer: "uwsgi_pass tới backend gRPC theo giao thức uWSGI."
+            explanation: "Sai. uwsgi_pass dành riêng cho ứng dụng Python chạy chuẩn uWSGI, không hỗ trợ chuyển tiếp gRPC."
+          - id: C
+            answer: "grpc_pass tới upstream gRPC với transport HTTP/2 phù hợp."
+            explanation: "Đúng. Nginx cung cấp module ngx_http_grpc_module với chỉ thị grpc_pass để proxy lưu lượng gRPC tới backend qua transport HTTP/2."
+          - id: D
+            answer: "proxy_pass tới backend gRPC qua HTTP/1.0 theo mặc định."
+            explanation: "Sai. proxy_pass mặc định dùng HTTP/1.1 hoặc HTTP/1.0 (tùy proxy_http_version) để proxy HTTP thường, không thay thế cơ chế HTTP/2 gRPC của grpc_pass."
+        correctAnswerId: C
+      - index: 8
+        question: "Với Server-Sent Events, proxy_buffering off thường giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc toàn bộ response chuyển sang WebSocket hai chiều."
+            explanation: "Sai. Tắt buffering không chuyển đổi SSE thành giao thức WebSocket; SSE vẫn hoạt động một chiều trên HTTP."
+          - id: B
+            answer: "Giảm việc giữ event trong buffer trước khi gửi tới client."
+            explanation: "Đúng. Mặc định Nginx đệm một phần phản hồi từ upstream trước khi gửi; tắt proxy_buffering giúp từng sự kiện SSE được đẩy ngay xuống client với độ trễ thấp."
+          - id: C
+            answer: "Buộc server đặt Content-Length ngay khi stream chưa kết thúc."
+            explanation: "Sai. Các luồng SSE dài liên tục dùng chunked transfer hoặc đóng stream khi kết thúc chứ không thể biết trước Content-Length."
+          - id: D
+            answer: "Giúp proxy tự chuyển mọi dòng SSE thành HTTP/2 stream mới."
+            explanation: "Sai. proxy_buffering off chỉ tắt cơ chế đệm bộ nhớ/đĩa ở proxy HTTP, không tự tạo các HTTP/2 stream mới cho từng dòng sự kiện."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Giới hạn lưu lượng và Kiểm soát truy cập"
+    questions:
+      - index: 0
+        question: "client_max_body_size trong Nginx liên quan đến giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kích thước request body; quá giới hạn có thể bị trả 413."
+            explanation: "Đúng. client_max_body_size giới hạn kích thước tối đa của request body từ client (dựa trên Content-Length hoặc đọc thực tế); nếu vượt quá, Nginx trả về lỗi 413 Request Entity Too Large."
+          - id: B
+            answer: "Số kết nối đồng thời; quá giới hạn bị trả mã 503."
+            explanation: "Sai. Giới hạn số kết nối đồng thời dùng limit_conn (thường trả 503 mặc định khi vượt ngưỡng), không phải client_max_body_size."
+          - id: C
+            answer: "Kích thước response body; quá giới hạn bị trả mã 304."
+            explanation: "Sai. client_max_body_size chỉ áp dụng cho request body gửi lên từ client, không giới hạn kích thước response trả về và cũng không liên quan mã 304 Not Modified."
+          - id: D
+            answer: "Số lượng request mỗi giây; quá giới hạn bị trả mã 429."
+            explanation: "Sai. Giới hạn tốc độ request mỗi giây dùng limit_req (thường cấu hình trả 429 hoặc 503), không dùng client_max_body_size."
+        correctAnswerId: A
+      - index: 1
+        question: "Để rate limit theo IP với limit_req, quy trình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa limit_req_zone rồi áp limit_req tại server/location."
+            explanation: "Đúng. Cần khai báo limit_req_zone (thường dùng key $binary_remote_addr, tên zone và tốc độ rate=...) ở context http, sau đó áp dụng limit_req zone=... ở http, server hoặc location."
+          - id: B
+            answer: "Đặt proxy_read_timeout là Nginx tự giới hạn request mỗi giây."
+            explanation: "Sai. proxy_read_timeout là thời gian chờ đọc dữ liệu từ backend, không có tác dụng đếm hay giới hạn tần suất request từ client."
+          - id: C
+            answer: "Đặt limit_conn_zone là Nginx tự giới hạn mọi request mỗi phút."
+            explanation: "Sai. limit_conn_zone dùng để theo dõi số kết nối đồng thời (limit_conn), không tạo vùng đếm tốc độ request cho chỉ thị limit_req."
+          - id: D
+            answer: "Chỉ tạo upstream zone là Nginx tự giới hạn request theo IP."
+            explanation: "Sai. zone trong khối upstream cấp phát bộ nhớ chia sẻ trạng thái các backend server giữa các worker, không dùng để rate limit theo IP client."
+        correctAnswerId: A
+      - index: 2
+        question: "Khác biệt quan trọng giữa limit_conn và limit_req là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "limit_conn hạn lưu lượng byte; limit_req hạn kích thước body."
+            explanation: "Sai. Cả hai chỉ thị không giới hạn băng thông byte hay kích thước body (giới hạn băng thông tải về dùng limit_rate, còn kích thước body dùng client_max_body_size)."
+          - id: B
+            answer: "limit_conn hạn số upstream; limit_req hạn thời gian chờ TCP."
+            explanation: "Sai. limit_conn không giới hạn số lượng upstream và limit_req không đặt timeout cho kết nối TCP."
+          - id: C
+            answer: "limit_conn hạn kết nối; limit_req hạn tốc độ xử lý request."
+            explanation: "Đúng. limit_conn giới hạn số kết nối đang hoạt động đồng thời theo key (như IP), còn limit_req giới hạn tốc độ xử lý request theo thời gian dựa trên thuật toán leaky bucket."
+          - id: D
+            answer: "limit_conn hạn tên server; limit_req hạn số vị trí location."
+            explanation: "Sai. Đây là hai cơ chế kiểm soát lưu lượng theo kết nối và tần suất request, hoàn toàn không giới hạn số lượng server block hay location trong file cấu hình."
+        correctAnswerId: C
+      - index: 3
+        question: "Cặp chỉ thị auth_basic và auth_basic_user_file hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật kiểm tra mTLS client certificate từ tệp key upstream."
+            explanation: "Sai. Kiểm tra chứng chỉ client mTLS sử dụng ssl_client_certificate và ssl_verify_client, không dùng auth_basic."
+          - id: B
+            answer: "Bật xác thực JWT bằng JWKS và công khai mọi khóa ký hiện hữu."
+            explanation: "Sai. Nginx mã nguồn mở mặc định không dùng auth_basic cho JWT/JWKS; auth_basic chỉ xử lý xác thực HTTP Basic dùng username/password."
+          - id: C
+            answer: "Bật kiểm tra IP bằng subnet trong tệp deny của backend."
+            explanation: "Sai. Chặn hoặc cho phép theo dải mạng IP thực hiện qua chỉ thị allow/deny, không thông qua auth_basic_user_file."
+          - id: D
+            answer: "Bật HTTP Basic Auth với tệp tài khoản được cấu hình."
+            explanation: "Đúng. auth_basic đặt tên realm hiển thị khi trình duyệt hỏi mật khẩu và bật HTTP Basic Authentication, đối chiếu thông tin đăng nhập với tệp băm tài khoản khai báo ở auth_basic_user_file."
+        correctAnswerId: D
+      - index: 4
+        question: "Chỉ thị allow và deny trong location Nginx chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp điều kiện bảo mật theo vai trò nghiệp vụ từ JWT claim."
+            explanation: "Sai. allow/deny thuộc module ngx_http_access_module chỉ kiểm tra địa chỉ mạng tầng IP, không đọc hay phân quyền theo claim trong JWT."
+          - id: B
+            answer: "Áp quy tắc truy cập theo địa chỉ IP hoặc dải mạng của client."
+            explanation: "Đúng. allow và deny kiểm tra địa chỉ IP hoặc dải mạng CIDR của client (hoặc all) theo thứ tự xuất hiện để cho phép hoặc từ chối truy cập (403 Forbidden)."
+          - id: C
+            answer: "Áp quy tắc nén phản hồi theo media type của request."
+            explanation: "Sai. Chọn kiểu dữ liệu nén phản hồi là nhiệm vụ của chỉ thị gzip và gzip_types, không phải allow/deny."
+          - id: D
+            answer: "Áp quota request mỗi giây theo user trong HTTP cookie."
+            explanation: "Sai. Giới hạn quota request mỗi giây theo cookie dùng limit_req kết hợp biến key phù hợp, không phải chức năng của allow/deny."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Timeout, Logging, Chẩn đoán lỗi và Reload cấu hình"
+    questions:
+      - index: 0
+        question: "proxy_connect_timeout khác proxy_read_timeout ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Connect giới hạn gửi body; read giới hạn DNS lookup trên client."
+            explanation: "Sai. proxy_connect_timeout không giới hạn việc gửi body và proxy_read_timeout không phải thời gian phân giải DNS phía client."
+          - id: B
+            answer: "Connect giới hạn giữ cache; read giới hạn số request trong pool."
+            explanation: "Sai. Cả hai đều là timeout giao tiếp mạng với upstream, không điều khiển thời gian lưu cache hay số lượng request trong connection pool."
+          - id: C
+            answer: "Connect giới hạn TLS của browser; read giới hạn TTL của proxy."
+            explanation: "Sai. Đây là các timeout ở kết nối giữa Nginx và upstream, không áp dụng cho TLS handshake của trình duyệt hay TTL của cache."
+          - id: D
+            answer: "Connect giới hạn kết nối tới upstream; read giới hạn chờ dữ liệu."
+            explanation: "Đúng. proxy_connect_timeout giới hạn thời gian thiết lập kết nối (TCP/TLS) tới upstream, còn proxy_read_timeout giới hạn thời gian chờ nhận dữ liệu phản hồi từ upstream."
+        correctAnswerId: D
+      - index: 1
+        question: "proxy_read_timeout trong Nginx nên được hiểu theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian Nginx chờ ghi hết response xuống ổ đĩa."
+            explanation: "Sai. Thời gian ghi response xuống ổ đĩa (hoặc file tạm) không phải đối tượng đo của proxy_read_timeout; chỉ thị này đo thời gian chờ đọc từ socket upstream."
+          - id: B
+            answer: "Giới hạn thời gian giữa các lần đọc từ upstream, không phải tổng."
+            explanation: "Đúng. proxy_read_timeout áp dụng cho khoảng thời gian chờ tối đa giữa hai lần đọc dữ liệu liên tiếp từ upstream, không phải tổng thời gian xử lý toàn bộ response."
+          - id: C
+            answer: "Giới hạn toàn bộ thời gian xử lý request kể từ lần accept TCP."
+            explanation: "Sai. Tổng thời gian kể từ lúc accept TCP đến khi hoàn tất request được phản ánh qua $request_time, còn proxy_read_timeout reset sau mỗi lần đọc thành công một phần dữ liệu."
+          - id: D
+            answer: "Giới hạn khoảng thời gian client được giữ cookie đăng nhập."
+            explanation: "Sai. Thời gian sống của cookie đăng nhập do thuộc tính Expires/Max-Age của cookie quyết định, không liên quan tới proxy_read_timeout."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi Nginx trả 502 Bad Gateway, nguyên nhân nào đáng kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Upstream gửi phản hồi không hợp lệ hoặc kết nối bị reset."
+            explanation: "Đúng. 502 Bad Gateway thường xảy ra khi Nginx kết nối được (hoặc cố đọc) nhưng upstream không lắng nghe, đóng/reset kết nối đột ngột hoặc trả dữ liệu HTTP không hợp lệ."
+          - id: B
+            answer: "Client được xác thực nhưng không có quyền truy cập tài nguyên."
+            explanation: "Sai. Nếu client đã xác thực nhưng không đủ quyền truy cập tài nguyên, hệ thống sẽ trả mã 403 Forbidden (hoặc 401 khi thiếu xác thực), không phải 502."
+          - id: C
+            answer: "Nginx đang trả dữ liệu tươi từ cache mà không gọi upstream."
+            explanation: "Sai. Khi Nginx trả dữ liệu hợp lệ từ proxy cache mà không cần gọi backend, mã trạng thái trả về là mã của response được cache (thường là 200)."
+          - id: D
+            answer: "Client đã gửi request vượt quota nên bị chặn theo limit_req."
+            explanation: "Sai. Request bị chặn do vượt ngưỡng limit_req mặc định trả về 503 Service Temporarily Unavailable (hoặc 429 nếu cấu hình limit_req_status 429), không phải 502."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi Nginx trả 504 Gateway Timeout, hướng điều tra nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem cấu hình cookie SameSite vì client chưa chứng minh danh tính."
+            explanation: "Sai. Thuộc tính cookie SameSite liên quan đến việc trình duyệt gửi kèm cookie giữa các site và xác thực phiên, không gây ra lỗi timeout 504 từ upstream."
+          - id: B
+            answer: "Xem lỗi cú pháp URI vì client đã gửi body vượt mức cho phép."
+            explanation: "Sai. Lỗi cú pháp URI trả về 400 Bad Request, còn vượt kích thước request body trả về 413, không phải 504 Gateway Timeout."
+          - id: C
+            answer: "Xem thời gian chờ phản hồi upstream và các timeout liên quan."
+            explanation: "Đúng. 504 Gateway Timeout xảy ra khi hết thời gian chờ kết nối hoặc chờ phản hồi từ backend; cần kiểm tra độ trễ xử lý của upstream cùng các chỉ thị proxy_connect_timeout, proxy_read_timeout, proxy_send_timeout."
+          - id: D
+            answer: "Xem Content-Type vì cache không hỗ trợ kiểu dữ liệu response."
+            explanation: "Sai. Việc response không đủ điều kiện cache do Content-Type chỉ khiến Nginx bỏ qua cache và chuyển tiếp về client (MISS/BYPASS), không gây ra 504."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi phân tích access log Nginx, cặp biến nào giúp tách thời gian?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "$request_time và $upstream_response_time để so phần tổng/upstream."
+            explanation: "Đúng. $request_time đo tổng thời gian xử lý request ở Nginx (từ byte đầu tiên đọc từ client đến byte cuối ghi xong), còn $upstream_response_time đo riêng thời gian chờ nhận phản hồi từ upstream, giúp tách phần độ trễ của backend."
+          - id: B
+            answer: "$host và $server_name để tính thời gian TLS handshake phía client."
+            explanation: "Sai. $host và $server_name chỉ ghi lại tên miền/virtual host khớp được, không chứa số liệu thời gian TLS handshake."
+          - id: C
+            answer: "$remote_addr và $http_user_agent để đo RTT theo từng đường mạng."
+            explanation: "Sai. $remote_addr và $http_user_agent ghi nhận địa chỉ IP và chuỗi User-Agent của client, không đo độ trễ mạng RTT."
+          - id: D
+            answer: "$status và $upstream_status để đo số mili giây kết nối DNS."
+            explanation: "Sai. $status và $upstream_status là các mã trạng thái HTTP (như 200, 502), không phải chỉ số thời gian tính bằng mili giây hay giây."
+        correctAnswerId: A
+      - index: 5
+        question: "Trước khi kích hoạt thay đổi cấu hình, nginx -t chủ yếu làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi động lại mọi worker và ngắt các kết nối đang hoạt động."
+            explanation: "Sai. Lệnh nginx -t chỉ kiểm tra thử cấu hình rồi thoát, hoàn toàn không khởi động lại worker hay làm gián đoạn kết nối đang chạy."
+          - id: B
+            answer: "Tự động sửa mọi đường dẫn upstream bị sai trong nginx.conf."
+            explanation: "Sai. nginx -t chỉ phát hiện và báo lỗi vị trí sai trong cấu hình để quản trị viên tự sửa, không tự động chỉnh sửa file nginx.conf."
+          - id: C
+            answer: "Kiểm tra cú pháp và khả năng mở các tệp được cấu hình."
+            explanation: "Đúng. nginx -t phân tích cú pháp toàn bộ cây file cấu hình và kiểm tra khả năng mở các file tham chiếu (như chứng chỉ TLS, file log, file include) trước khi áp dụng."
+          - id: D
+            answer: "Chạy thử từng request thực tế để đánh giá latency upstream."
+            explanation: "Sai. nginx -t không phát sinh request HTTP thật tới các backend để đo độ trễ; nó chỉ xác thực tĩnh tệp cấu hình."
+        correctAnswerId: C
+      - index: 6
+        question: "Sau khi kiểm tra cấu hình hợp lệ, nginx -s reload nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa sạch proxy cache và bắt tất cả client đăng nhập lại."
+            explanation: "Sai. Reload cấu hình không xóa sạch thư mục proxy cache và cũng không làm mất phiên đăng nhập của người dùng (trừ trường hợp cấu hình hoặc backend thay đổi cơ chế phiên)."
+          - id: B
+            answer: "Nạp cấu hình mới và chuyển worker theo cơ chế reload nhẹ."
+            explanation: "Đúng. nginx -s reload gửi tín hiệu HUP tới master process để kiểm tra lại cấu hình, khởi tạo các worker mới dùng cấu hình mới và cho các worker cũ xử lý nốt kết nối đang mở rồi tắt nhẹ nhàng."
+          - id: C
+            answer: "Dừng ngay mọi kết nối đang mở rồi khởi động mới toàn bộ Nginx."
+            explanation: "Sai. Ngắt ngay các kết nối đang mở là hành vi của tắt đột ngột (như stop/TERM), còn reload được thiết kế theo cơ chế graceful để không làm rớt kết nối đang phục vụ."
+          - id: D
+            answer: "Chuyển mọi backend không khỏe sang healthy mà không cần probe."
+            explanation: "Sai. Reload không tự ép đánh dấu mọi backend đang lỗi thành khỏe mạnh mà không cần kiểm tra lại; trạng thái health vẫn tuân theo cơ chế kiểm tra kết nối/probe."
+        correctAnswerId: B

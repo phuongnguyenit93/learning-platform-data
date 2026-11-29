@@ -1,0 +1,433 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mục tiêu, Phạm vi và Quản trị Chương trình Security Assurance"
+    questions:
+      - index: 0
+        question: "Anh/chị xác định mục tiêu và ranh giới của một chương trình security assurance cho hệ thống như thế nào?"
+        knowledge: "Cần nắm nguyên tắc thiết lập phạm vi dựa trên tài sản cốt lõi, ranh giới tin cậy (trust boundaries), luồng dữ liệu, môi trường triển khai (ứng dụng, hạ tầng, danh tính, bên thứ ba) và mục tiêu bảo đảm (tính bí mật, toàn vẹn, sẵn sàng, tuân thủ) nhằm tạo niềm tin có bằng chứng chứ không đánh giá dàn trải thiếu trọng tâm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những bên liên quan nào cần tham gia để xác định phạm vi assurance và trách nhiệm của từng bên ra sao?"
+        knowledge: "Hiểu mô hình phân công trách nhiệm liên phòng ban (như RACI) trong security assurance: chủ sở hữu hệ thống/nghiệp vụ xác định mức độ trọng yếu và khẩu vị rủi ro; đội kỹ thuật/kiến trúc cung cấp phạm vi thành phần; đội bảo mật/assurance thiết kế tiêu chí và phương pháp kiểm chứng; bộ phận pháp chế/tuân thủ và audit nội bộ xác nhận chuẩn đối chiếu và tính độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị phân biệt security assurance với hoạt động security testing, audit và compliance assessment như thế nào?"
+        knowledge: "Phân biệt rõ mối quan hệ bao hàm: security testing (SAST, DAST, pentest) tìm điểm yếu kỹ thuật tại một phạm vi; compliance assessment đối chiếu mức đáp ứng theo checklist/chuẩn mực quy định; audit kiểm tra độc lập bằng chứng theo tiêu chí định sẵn; còn security assurance là chương trình tổng thể xuyên suốt vòng đời nhằm tạo bằng chứng có hệ thống chứng minh rủi ro được kiểm soát đáp ứng mục tiêu bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị chuyển mục tiêu kinh doanh và mức độ quan trọng của dịch vụ thành tiêu chí assurance có thể kiểm chứng ra sao?"
+        knowledge: "Áp dụng phương pháp phân tầng dịch vụ theo tác động kinh doanh (Business Impact Analysis / Tiering) để dẫn xuất mục tiêu bảo mật cụ thể thành các yêu cầu đo lường được (như SLA khôi phục, mức xác thực bắt buộc, tỷ lệ bao phủ kiểm soát, độ sâu kiểm thử và ngưỡng bằng chứng cần đạt trước khi vận hành)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những yếu tố nào được dùng để ưu tiên hệ thống, tài sản, quy trình và nhà cung cấp cần đánh giá trước?"
+        knowledge: "Vận dụng khung ưu tiên dựa trên rủi ro (risk-based prioritization): xem xét độ nhạy cảm dữ liệu xử lý, mức độ tiếp xúc mạng (Internet-facing), vai trò nền tảng (Tier-0/IAM/CI-CD), mức độ phụ thuộc chuỗi cung ứng, lịch sử sự cố hoặc thay đổi kiến trúc gần đây và yêu cầu pháp lý bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích Rủi ro, Threat Modeling và Xử lý Rủi ro"
+    questions:
+      - index: 0
+        question: "Anh/chị xây dựng bức tranh rủi ro bảo mật từ tài sản, mối đe dọa, điểm yếu và tác động kinh doanh như thế nào?"
+        knowledge: "Nắm công thức cấu thành rủi ro định tính và bán định lượng: liên kết giá trị tài sản/quy trình nghiệp vụ với tác nhân và kịch bản đe dọa, mức độ phơi nhiễm của điểm yếu hiện hữu và khả năng xảy ra kết hợp mức độ tác động (tài chính, vận hành, uy tín, pháp lý) để xếp hạng rủi ro một cách nhất quán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi dữ liệu rủi ro còn thiếu hoặc không chắc chắn, anh/chị ghi nhận giả định và giới hạn đánh giá ra sao?"
+        knowledge: "Thực hành minh bạch hóa độ tin cậy trong phân tích rủi ro: ghi rõ các giả định (assumptions), khoảng trống dữ liệu (unknowns), phạm vi chưa kiểm chứng và mức độ không chắc chắn ngay trong hồ sơ rủi ro, đồng thời gắn hành động thu thập bổ sung bằng chứng hoặc áp dụng đánh giá thận trọng theo kịch bản xấu nhất cho tới khi xác minh được."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị đánh giá rủi ro còn lại sau khi các security controls đã được triển khai bằng phương pháp nào?"
+        knowledge: "Phân biệt rủi ro vốn có (inherent risk) và rủi ro còn lại (residual risk): chỉ được giảm điểm rủi ro khi có bằng chứng về hiệu quả thiết kế và hiệu quả vận hành thực tế của các kiểm soát đã triển khai; đánh giá xem phần rủi ro còn lại đã nằm trong ngưỡng khẩu vị rủi ro (risk appetite) được phê duyệt hay chưa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những tiêu chí nào giúp xác định một rủi ro cần xử lý, chuyển giao, chấp nhận hoặc tránh?"
+        knowledge: "Nắm bốn chiến lược xử lý rủi ro (mitigate, transfer, accept, avoid) gắn với bài toán chi phí-lợi ích và khẩu vị rủi ro: xử lý khi rủi ro vượt ngưỡng chấp nhận và có biện pháp khả thi; tránh khi tác động quá lớn so với giá trị nghiệp vụ; chuyển giao (bảo hiểm, hợp đồng) cho phần tác động tài chính còn lại; chấp nhận có thời hạn và thẩm quyền phê duyệt khi chi phí giảm thiểu bất hợp lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị kết nối threat modeling với kế hoạch assurance và các hoạt động kiểm chứng cụ thể như thế nào?"
+        knowledge: "Vận dụng threat modeling (như STRIDE, Attack Trees) làm đầu vào định hướng cho kế hoạch kiểm chứng: mỗi mối đe dọa và bề mặt tấn công trọng yếu được ánh xạ trực tiếp sang security control tương ứng và kịch bản kiểm thử cụ thể (test case, abuse case, pentest scope) nhằm bảo đảm nỗ lực assurance tập trung đúng rủi ro kiến trúc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Yêu cầu Bảo mật và Thiết kế Security Controls"
+    questions:
+      - index: 0
+        question: "Anh/chị chuyển yêu cầu bảo mật ở mức chính sách thành yêu cầu kỹ thuật có thể kiểm thử ra sao?"
+        knowledge: "Áp dụng kỹ thuật phân rã từ policy trừu tượng (như bảo vệ dữ liệu nhạy cảm hay xác thực mạnh) thành chuẩn kỹ thuật cụ thể, đo lường và kiểm thử được (ví dụ chuẩn thuật toán mã hóa, chính sách quản lý khóa, MFA chống phishing, ngưỡng timeout, tiêu chí pass/fail rõ ràng theo bối cảnh công nghệ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để xác định yêu cầu bảo mật có thể truy vết từ rủi ro đến control, test và bằng chứng?"
+        knowledge: "Thiết lập chuẩn định danh duy nhất và cấu trúc liên kết hai chiều (end-to-end traceability): mỗi rủi ro gắn mã tham chiếu tới yêu cầu bảo mật, yêu cầu ánh xạ tới security control cụ thể, control nối với test case/check tự động và đầu ra bằng chứng kiểm chứng, giúp chứng minh không có yêu cầu bị bỏ sót hoặc control thừa không rõ mục đích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị xử lý các yêu cầu bảo mật mâu thuẫn giữa tính bảo mật, khả dụng, hiệu năng và trải nghiệm người dùng như thế nào?"
+        knowledge: "Giải quyết đánh đổi bằng phân tích rủi ro và thiết kế kiểm soát thích ứng (risk-based adaptive controls): định lượng tác động hiệu năng/trải nghiệm, ưu tiên các cơ chế giảm ma sát mà vẫn giữ an toàn (như step-up authentication cho tác vụ rủi ro cao, envelope encryption cho hiệu năng) và ghi nhận quyết định đánh đổi có sự đồng thuận của chủ sở hữu nghiệp vụ và bảo mật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những thuộc tính nào giúp một security control có mục tiêu, chủ sở hữu, phạm vi và tiêu chí hiệu quả rõ ràng?"
+        knowledge: "Nắm đặc tả chuẩn của một security control tốt: mô tả mục tiêu giảm thiểu rủi ro cụ thể, loại hình (preventive/detective/corrective), chủ sở hữu chịu trách nhiệm vận hành, phạm vi tài sản áp dụng, tần suất thực thi, phương pháp thu thập bằng chứng và tiêu chí định lượng thế nào là đạt/không đạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị đánh giá sự phù hợp của control với bối cảnh hệ thống và mức rủi ro cụ thể như thế nào?"
+        knowledge: "Đánh giá tính tương xứng của kiểm soát (control adequacy): kiểm tra xem cơ chế của control có thực sự chặn được kịch bản tấn công đặc thù của công nghệ và mô hình triển khai hay không (ví dụ WAF không thay thế được sửa lỗi phân quyền tầng logic), tránh áp dụng các control hình thức không phù hợp ngữ cảnh rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Làm thế nào phân biệt control được thiết kế đúng, đã triển khai và đang vận hành hiệu quả?"
+        knowledge: "Hiểu ba cấp độ trưởng thành và kiểm chứng control: Design Effectiveness (thiết kế trên giấy/kiến trúc giải quyết được rủi ro), Implementation Verification (cấu hình thực tế đã bật đúng trên mọi phạm vi áp dụng tại một thời điểm) và Operating Effectiveness (control vận hành nhất quán, liên tục qua thời gian kèm bằng chứng thực tế không bị gián đoạn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị lựa chọn preventive, detective và corrective controls cho một rủi ro theo nguyên tắc nào?"
+        knowledge: "Áp dụng nguyên lý phòng thủ theo chiều sâu (Defense-in-Depth) cân bằng chi phí: ưu tiên preventive controls để ngăn chặn sớm các rủi ro nghiêm trọng hoặc bất khả đảo ngược; bổ sung detective controls để phát hiện kịp thời khi lớp phòng ngừa bị vượt qua hoặc trôi cấu hình; và thiết kế corrective controls để khoanh vùng, phục hồi và khắc phục hậu quả nhanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý Bằng chứng (Evidence) và Tính Tin cậy Dữ liệu"
+    questions:
+      - index: 0
+        question: "Những bằng chứng nào đủ sức chứng minh một control đang hoạt động trong thực tế thay vì chỉ tồn tại trên tài liệu?"
+        knowledge: "Phân biệt bằng chứng gián tiếp yếu (tài liệu chính sách, lời khẳng định miệng) với bằng chứng kỹ thuật khách quan: trích xuất cấu hình thực tế từ hệ thống (IAM policy, config dump), nhật ký kiểm toán/SIEM cho thấy control chặn hoặc cảnh báo thực, kết quả quét/kiểm thử tái lập được và mẫu dữ liệu vận hành theo chuỗi thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị đánh giá tính đầy đủ, chính xác, cập nhật và nguồn gốc của evidence như thế nào?"
+        knowledge: "Áp dụng bộ tiêu chí chất lượng bằng chứng (Sufficiency, Reliability, Relevance, Currency): xác minh nguồn gốc phát sinh (system-generated ưu tiên hơn ảnh chụp màn hình chỉnh tay), kiểm tra phạm vi bao phủ toàn bộ hệ thống mục tiêu (population completeness), dấu thời gian thu thập còn hiệu lực và tính khớp với trạng thái vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào để bảo đảm evidence có thể kiểm tra lại, gắn với đúng hệ thống, thời điểm và phiên bản cấu hình?"
+        knowledge: "Thực hành tính tái lập và truy vết của bằng chứng: lưu kèm metadata bất biến gồm mã định danh hệ thống/môi trường, commit SHA hoặc version cấu hình, câu truy vấn/công cụ đã dùng để trích xuất, dấu thời gian UTC đồng bộ và mã băm toàn vẹn (SHA-256) trong kho lưu trữ có kiểm soát phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị xử lý bằng chứng chứa dữ liệu nhạy cảm hoặc thông tin bí mật trong quá trình assurance ra sao?"
+        knowledge: "Áp dụng nguyên tắc tối thiểu hóa dữ liệu trong quản lý bằng chứng: tránh chụp nguyên bản bí mật (API key, token, mật khẩu) hoặc PII không cần thiết; thực hiện che giấu/redaction trước khi lưu kho evidence, mã hóa kho lưu trữ bằng KMS, giới hạn quyền truy cập theo nguyên tắc Need-to-Know và đặt lịch hủy đúng hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong trường hợp evidence được tạo tự động, anh/chị xác minh tính toàn vẹn và độ tin cậy của pipeline thu thập như thế nào?"
+        knowledge: "Kiểm chứng chính hệ thống đo lường (assurance of the telemetry/evidence pipeline): kiểm tra quyền hạn đọc chỉ-đọc của collector, xác minh cơ chế ký hoặc truyền tải an toàn từ nguồn tới kho lưu bất biến, đối chiếu chéo mẫu tự động với kiểm tra thủ công định kỳ và giám sát lỗi/mất kết nối của pipeline thu thập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị quyết định thời điểm, tần suất và phạm vi lấy mẫu evidence dựa trên yếu tố nào?"
+        knowledge: "Dựa vào bản chất của control (tự động liên tục so với thủ công định kỳ), tốc độ biến động hệ thống, mức độ rủi ro tài sản và độ lớn của tập dữ liệu (population size) để chọn kiểm tra toàn phần tự động (100% automated check) hoặc phương pháp lấy mẫu thống kê đại diện qua nhiều thời điểm trong kỳ đánh giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những giới hạn nào của một lần kiểm tra snapshot cần được phản ánh khi đưa ra kết luận assurance?"
+        knowledge: "Nhận thức hạn chế của đánh giá tại một thời điểm (point-in-time snapshot): kết quả chỉ phản ánh trạng thái tại thời điểm lấy mẫu, không tự động bảo chứng cho khoảng thời gian trước/sau đó nếu cấu hình thay đổi liên tục (configuration drift); kết luận assurance cần nêu rõ khoảng thời gian hiệu lực và điều kiện giả định đi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đánh giá Kiến trúc, Security Testing và Phân tích Phát hiện"
+    questions:
+      - index: 0
+        question: "Anh/chị kết hợp review kiến trúc, cấu hình và thiết kế bảo mật để tìm khoảng trống kiểm soát như thế nào?"
+        knowledge: "Thực hiện đánh giá đa tầng bổ trợ nhau: review thiết kế kiến trúc phát hiện lỗi logic, sai sót ranh giới tin cậy và thiếu kiểm soát phân quyền (những điểm công cụ quét tự động thường bỏ sót); kết hợp review cấu hình thực tế (IaC, cloud, mạng) để phát hiện sai lệch giữa thiết kế trên giấy và hệ thống chạy thật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị tổ chức security testing theo từng giai đoạn của vòng đời phát triển và vận hành ra sao?"
+        knowledge: "Áp dụng kiểm thử bảo mật liên tục xuyên suốt SDLC (shift-left đến vận hành): giai đoạn thiết kế làm threat model/design review; giai đoạn code/CI chạy SAST, SCA, secret scanning; giai đoạn staging/tiền phát hành chạy DAST, kiểm tra cấu hình và pentest cho thay đổi lớn; giai đoạn vận hành giám sát continuous vulnerability scanning và breach/attack simulation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những loại kiểm thử nào phù hợp để xác minh yêu cầu bảo mật ở tầng ứng dụng, hạ tầng, danh tính và dữ liệu?"
+        knowledge: "Ánh xạ đúng kỹ thuật kiểm thử với từng tầng kiến trúc: tầng ứng dụng dùng SAST, DAST, IAST và kiểm thử phân quyền/logic nghiệp vụ; tầng hạ tầng dùng quét cấu hình CSPM/CIS benchmark và network/container scanning; tầng danh tính kiểm tra mô hình RBAC, SSO/token validation và đường leo thang đặc quyền; tầng dữ liệu kiểm chứng mã hóa, KMS policy và che giấu PII."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị xác định phạm vi và quy tắc an toàn cho penetration test đối với hệ thống production như thế nào?"
+        knowledge: "Thiết lập Rules of Engagement (RoE) nghiêm ngặt khi kiểm thử trên production: xác định rõ phạm vi IP/URL được phép và vùng cấm (out-of-scope), cấm kiểm thử gây cạn kiệt tài nguyên (DoS) hoặc phá hủy dữ liệu, chọn khung giờ thấp tải, chuẩn bị tài khoản kiểm thử cô lập, kênh liên lạc khẩn cấp và cơ chế rollback/tắt nhanh với đội vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi kết quả SAST, DAST, SCA và penetration test khác nhau, anh/chị hợp nhất và đánh giá phát hiện ra sao?"
+        knowledge: "Thực hiện khử trùng lặp và tương quan đa nguồn (finding correlation & normalization): chuẩn hóa các phát hiện về cùng thành phần/endpoint, dùng kết quả DAST và pentest để xác thực khả năng tiếp cận thực tế (reachability/exploitability) cho các cảnh báo từ SAST và SCA, đồng thời phân tích lý do bỏ sót giữa các công cụ để tinh chỉnh cấu hình quét."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị phân biệt một phát hiện kỹ thuật với rủi ro thực tế đối với tài sản và quy trình nghiệp vụ như thế nào?"
+        knowledge: "Áp dụng đánh giá theo ngữ cảnh (contextual risk assessment): một lỗi kỹ thuật đơn lẻ chưa phản ánh toàn bộ mức rủi ro nếu chưa xét đến vị trí phơi nhiễm (internal so với public), sự hiện diện của các lớp kiểm soát bù trừ, giá trị dữ liệu phía sau và khả năng xâu chuỗi với điểm yếu khác để tác động tới quy trình nghiệp vụ cốt lõi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những tiêu chí nào được dùng để đánh giá mức độ nghiêm trọng của lỗ hổng ngoài điểm số kỹ thuật?"
+        knowledge: "Bổ sung ngữ cảnh môi trường và đe dọa bên cạnh điểm chuẩn như CVSS Base Score: xem xét khả năng tiếp cận thực tế (network exposure), mức độ nhạy cảm dữ liệu/quyền hạn đạt được, dấu hiệu bị khai thác ngoài thực tế (EPSS, KEV), mức độ dễ tự động hóa tấn công và tác động tới tính liên tục của dịch vụ kinh doanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Anh/chị kiểm chứng một phát hiện bảo mật là có thể khai thác và có tác động thực tế bằng cách nào?"
+        knowledge: "Thực hiện xác minh có kiểm soát (controlled validation / Proof of Concept an toàn): tái hiện điều kiện kích hoạt lỗ hổng trên môi trường staging hoặc bằng PoC không gây hại trên production, kiểm tra đường đi thực thi từ đầu vào tới tài sản đích (reachability) và đo lường chính xác quyền hoặc dữ liệu thu được khi khai thác thành công."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Làm thế nào để giảm false positive mà vẫn tránh bỏ sót những điểm yếu có mức độ ảnh hưởng cao?"
+        knowledge: "Cân bằng giữa độ chính xác (precision) và độ phủ (recall): tinh chỉnh rule theo stack công nghệ thực tế và loại bỏ các nguồn nhiễu rõ ràng bằng phân tích khả năng tiếp cận (reachability analysis), nhưng không tắt mù quáng các nhóm luật nghiêm trọng cao mà kết hợp rà soát thủ công có trọng tâm cho các luồng nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Khắc phục Phát hiện, Retest và Quản lý Ngoại lệ Rủi ro"
+    questions:
+      - index: 0
+        question: "Anh/chị thiết kế quy trình phân loại, giao xử lý và theo dõi phát hiện bảo mật từ lúc ghi nhận đến khi đóng như thế nào?"
+        knowledge: "Xây dựng vòng đời quản lý lỗ hổng (Vulnerability Management Lifecycle): chuẩn hóa tiếp nhận và khử trùng lặp phát hiện, phân loại mức độ nghiêm trọng theo ngữ cảnh, định tuyến tự động tới đúng chủ sở hữu hệ thống kèm SLA rõ ràng, theo dõi tiến độ qua hệ thống ticket tập trung và chỉ đóng khi có bằng chứng kiểm chứng lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những điều kiện nào cần được đáp ứng trước khi một phát hiện được xem là đã khắc phục hoàn tất?"
+        knowledge: "Áp dụng tiêu chí đóng phát hiện nghiêm ngặt (Definition of Done): bản vá hoặc thay đổi kiểm soát đã được triển khai tới toàn bộ môi trường áp dụng (không chỉ ở nhánh phát triển), có bằng chứng retest độc lập xác nhận lỗi không còn tái hiện, và không tồn tại cấu hình ngoại lệ hay phiên bản cũ song song chưa vá."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị tổ chức retest độc lập để xác nhận biện pháp khắc phục không tạo ra lỗ hổng mới như thế nào?"
+        knowledge: "Thực thi nguyên tắc kiểm chứng độc lập (independent verification): người thực hiện retest không phải người viết bản vá, tiến hành kiểm thử lại đúng kịch bản khai thác ban đầu lẫn các biến thể vượt qua kiểm tra (bypass variants), đồng thời chạy hồi quy bảo mật trên khu vực lân cận để bảo đảm không phát sinh điểm yếu mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một lỗ hổng chưa thể khắc phục đúng hạn, anh/chị đánh giá biện pháp bù trừ và rủi ro tạm thời ra sao?"
+        knowledge: "Áp dụng đánh giá Compensating Controls và quản lý rủi ro tạm thời: kiểm tra xem biện pháp tạm thời (như WAF rule, cô lập mạng, tắt tính năng, giám sát tăng cường) có thực sự chặn hoặc phát hiện được vector khai thác chính hay không, xác định phần rủi ro vẫn còn tồn đọng và giới hạn thời gian áp dụng tối đa trước khi buộc phải vá triệt để."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Ai có thẩm quyền chấp nhận rủi ro bảo mật còn lại và bằng chứng nào cần lưu cho quyết định đó?"
+        knowledge: "Tuân thủ nguyên tắc trách nhiệm giải trình trong Risk Acceptance: quyền chấp nhận rủi ro thuộc về cấp quản lý/chủ sở hữu rủi ro tương xứng với mức độ nghiêm trọng (không phải kỹ sư tự duyệt cho chính hệ thống mình làm) có tham vấn từ đội bảo mật; hồ sơ lưu cần ghi rõ mô tả rủi ro, lý do không thể xử lý ngay, biện pháp bù trừ, ngày hết hạn và chữ ký phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị thiết lập thời hạn xử lý phát hiện theo mức độ nghiêm trọng, mức phơi nhiễm và tác động kinh doanh như thế nào?"
+        knowledge: "Xây dựng ma trận SLA khắc phục động theo rủi ro: gắn thời hạn tối đa dựa trên tổ hợp mức độ nghiêm trọng đã hiệu chỉnh ngữ cảnh, tính tiếp xúc bên ngoài (Internet-facing và KEV đang bị khai thác ngoài thực tế có SLA tính bằng giờ/ngày) và mức độ trọng yếu của tài sản, kèm cơ chế leo thang cảnh báo khi sắp quá hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Làm thế nào để phát hiện các ngoại lệ bảo mật đã hết hạn nhưng vẫn còn hiệu lực trong môi trường vận hành?"
+        knowledge: "Thiết lập cơ chế quản trị vòng đời ngoại lệ (Exception Governance): lưu toàn bộ ngoại lệ tập trung kèm ngày hết hạn cứng (TTL), gắn nhãn/mã tham chiếu ngoại lệ trực tiếp trên quy tắc cấu hình hoặc suppression file, chạy tác vụ tự động đối chiếu định kỳ để phát hiện và thu hồi các ngoại lệ quá hạn hoặc cấu hình nới lỏng chưa đóng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Assurance Chuỗi Cung ứng, CI/CD, Cloud và Bên Thứ Ba"
+    questions:
+      - index: 0
+        question: "Anh/chị đánh giá chất lượng kiểm soát bảo mật trong pipeline CI/CD từ mã nguồn đến artifact và triển khai như thế nào?"
+        knowledge: "Đánh giá toàn diện pipeline theo mô hình bảo mật chuỗi cung ứng (như SLSA): kiểm tra kiểm soát truy cập repo (branch protection, review bắt buộc, MFA), cách ly môi trường runner build, quản lý bí mật ngắn hạn qua OIDC, các cổng kiểm tra bảo mật tự động (quality gates) và phân tách quyền giữa bước build với bước deploy production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những bằng chứng nào giúp xác nhận quy trình build, ký, lưu trữ và phát hành artifact không bị can thiệp?"
+        knowledge: "Nắm các bằng chứng xác thực tính toàn vẹn nguồn gốc (provenance & integrity artifacts): chữ ký số của artifact/container image, tài liệu provenance gắn liền commit/build log bất biến (như SLSA provenance), SBOM được ký đi kèm, nhật ký kiểm soát truy cập registry và kiểm tra xác minh chữ ký bắt buộc trước khi triển khai (admission control)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị kiểm tra rủi ro từ dependency, thư viện bên thứ ba và chuỗi cung ứng phần mềm trong chương trình assurance ra sao?"
+        knowledge: "Thực hiện quản trị rủi ro chuỗi cung ứng phần mềm (SSCRM): duy trì SBOM đầy đủ cho các thành phần trực tiếp lẫn bắc cầu, quét lỗ hổng đã biết (SCA) và cảnh báo mã độc/typosquatting qua registry nội bộ được kiểm duyệt (artifact proxy), ghim phiên bản/checksum bất biến và đánh giá tình trạng bảo trì của thư viện nguồn mở."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào để assurance bao phủ hạ tầng cloud, cấu hình nền tảng, workload identity và các dịch vụ được quản lý?"
+        knowledge: "Vận dụng đánh giá bảo mật theo mô hình Shared Responsibility trên cloud: dùng kiểm tra tự động IaC và CSPM đối chiếu cấu hình mạng, lưu trữ, mã hóa và chính sách tổ chức (SCP/guardrails); kiểm chứng cấu hình workload identity/OIDC thay vì khóa tĩnh; và xác nhận phần trách nhiệm cấu hình của khách hàng trên các managed services."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị đánh giá security controls của nhà cung cấp và mức độ phụ thuộc vào assurance report của họ như thế nào?"
+        knowledge: "Hiểu cách thẩm định báo cáo độc lập của bên thứ ba (SOC 2 Type II, ISO 27001, PCI-DSS AoC): không chỉ nhìn chứng chỉ tổng quát mà phải đọc kỹ phạm vi dịch vụ được kiểm toán, khoảng thời gian đánh giá, các ngoại lệ/phát hiện (exceptions) và đặc biệt là phần Complementary User Entity Controls (CUEC) mà tổ chức mình phải tự thực hiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một dịch vụ thuê ngoài thay đổi kiến trúc hoặc phạm vi xử lý dữ liệu, anh/chị xác định lại yêu cầu assurance ra sao?"
+        knowledge: "Áp dụng cơ chế đánh giá lại theo sự kiện thay đổi (trigger-based reassessment): yêu cầu điều khoản thông báo thay đổi hạ tầng/subprocessor từ nhà cung cấp, cập nhật lại data flow và phân loại dữ liệu, rà soát lại mức độ phù hợp của kiểm soát nhà cung cấp và điều chỉnh bằng chứng cần thu thập tương ứng với rủi ro mới phát sinh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Hoạt động Audit, Truy vết và Báo cáo Kết luận Assurance"
+    questions:
+      - index: 0
+        question: "Anh/chị lựa chọn giữa tự đánh giá, đánh giá chéo và đánh giá độc lập dựa trên rủi ro và yêu cầu nào?"
+        knowledge: "Hiểu mô hình bảo vệ ba tuyến (Three Lines Model) và mức độ độc lập cần thiết: tự đánh giá phù hợp giám sát liên tục ở tuyến vận hành; đánh giá chéo tăng tính khách quan giữa các đội kỹ thuật với chi phí vừa phải; còn đánh giá độc lập (internal audit hoặc bên thứ ba) bắt buộc khi hệ thống rủi ro cao, Tier-0 hoặc có yêu cầu pháp lý/khách hàng bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những biện pháp nào giúp duy trì tính độc lập và tránh xung đột lợi ích trong hoạt động audit?"
+        knowledge: "Bảo đảm tính khách quan thể chế và quy trình: tách biệt tuyến báo cáo của người đánh giá khỏi quản lý trực tiếp vận hành hệ thống được audit, áp dụng quy tắc không tự kiểm toán công việc do mình thiết kế/triển khai, luân phiên kiểm toán viên theo kỳ và cho phép kiểm toán viên truy cập độc lập nguồn bằng chứng gốc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Anh/chị chuẩn bị phạm vi, tiêu chí, lịch trình và bộ evidence cho một cuộc audit bảo mật như thế nào?"
+        knowledge: "Thực hiện quy trình chuẩn bị audit có cấu trúc (audit readiness): thống nhất rõ phạm vi hệ thống/kỳ đánh giá và chuẩn đối chiếu (control framework), lập danh sách yêu cầu bằng chứng (PBC list) gắn chủ sở hữu và mốc thời gian bàn giao, kiểm tra sơ bộ tính đầy đủ và toàn vẹn của evidence trước khi cung cấp cho đoàn audit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Làm thế nào để đánh giá một mẫu kiểm tra có đủ đại diện cho các hệ thống, môi trường, người dùng và thời điểm khác nhau?"
+        knowledge: "Áp dụng nguyên tắc lấy mẫu kiểm toán hợp lệ (audit sampling): xác định đúng tổng thể (population) từ nguồn kiểm kê tin cậy, sử dụng lấy mẫu phân tầng (stratified sampling) bao phủ đủ các phân vùng rủi ro cao, môi trường, nhóm người dùng đặc quyền và phân bố trải đều theo thời gian trong kỳ thay vì chỉ chọn một mẫu thuận tiện."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Anh/chị xử lý trường hợp tài liệu chính sách nói một đằng nhưng cấu hình và hành vi thực tế cho thấy điều khác như thế nào?"
+        knowledge: "Tuân thủ nguyên tắc thực tế kỹ thuật ưu tiên hơn tài liệu (ground truth precedence): ghi nhận chênh lệch là phát hiện thực chất (compliance/control gap), xác định nguyên nhân gốc do chính sách lỗi thời hay do vận hành không tuân thủ hoặc thiếu kiểm soát cưỡng chế, đồng thời yêu cầu khắc phục cấu hình thực tế hoặc cập nhật chính sách có phê duyệt rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Những dấu hiệu nào cho thấy một control chỉ được thực hiện để phục vụ audit mà chưa trở thành hoạt động vận hành thường xuyên?"
+        knowledge: "Nhận diện hiện tượng tuân thủ đối phó (checkbox/point-in-time compliance): bằng chứng chỉ xuất hiện tập trung ngay trước kỳ audit rồi gián đoạn, thao tác kiểm soát vẫn làm thủ công rời rạc thiếu tự động hóa, tồn tại nhiều ngoại lệ chưa xử lý từ kỳ trước, hoặc đội vận hành không nắm rõ quy trình khi phỏng vấn đột xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Anh/chị xây dựng ma trận truy vết giữa rủi ro, yêu cầu, control, test case, phát hiện và evidence ra sao?"
+        knowledge: "Thiết kế Traceability Matrix liên kết khép kín 6 thực thể (Risk -> Requirement -> Control -> Test/Check -> Finding -> Evidence): sử dụng mã định danh nhất quán và công cụ quản trị tập trung (GRC/Policy-as-Code repository) để truy vấn nhanh cả hai chiều từ một rủi ro tới bằng chứng chứng minh lẫn từ một lỗ hổng ngược về control bị suy giảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Làm thế nào để bảo đảm các kết luận assurance nêu rõ phạm vi, phương pháp, giả định và giới hạn của đánh giá?"
+        knowledge: "Áp dụng chuẩn mực trình bày báo cáo assurance trung thực: tránh tuyên bố tuyệt đối như hệ thống an toàn 100%, thay vào đó ghi rõ ranh giới hệ thống đã kiểm tra và phần ngoại trừ, phương pháp/công cụ đã áp dụng, giai đoạn lấy mẫu, các giả định về kiểm soát nền tảng và những rủi ro còn lại chưa được kiểm chứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Anh/chị truyền đạt phát hiện kỹ thuật thành tác động và lựa chọn xử lý mà lãnh đạo có thể ra quyết định như thế nào?"
+        knowledge: "Chuyển ngữ thuật ngữ kỹ thuật sang ngôn ngữ rủi ro kinh doanh (risk communication): tóm tắt kịch bản khai thác ngắn gọn gắn với tài sản/doanh thu/tuân thủ bị ảnh hưởng, định lượng mức độ khẩn cấp, và đưa ra các phương án xử lý rõ ràng kèm chi phí, thời gian và rủi ro còn lại của từng lựa chọn để lãnh đạo quyết định."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Đo lường Hiệu quả và Continuous Assurance"
+    questions:
+      - index: 0
+        question: "Những chỉ số nào phản ánh chất lượng và hiệu quả của chương trình security assurance thay vì chỉ đo số lượng bài kiểm thử?"
+        knowledge: "Phân biệt chỉ số sản lượng (vanity metrics như số lần quét) với chỉ số kết quả giảm thiểu rủi ro (outcome metrics): tỷ lệ bao phủ kiểm soát tự động trên tài sản trọng yếu, tỷ lệ rủi ro cao được xử lý trong SLA, độ phủ threat model trên thay đổi lớn, tỷ lệ phát hiện sớm ở tiền sản xuất và mức giảm tỷ lệ lỗ hổng lặp lại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị đo thời gian tồn tại của phát hiện, tỷ lệ tái phát và mức độ hoàn tất remediation như thế nào?"
+        knowledge: "Định nghĩa các chỉ số vận hành remediation chuẩn xác: Mean Time to Remediate (MTTR) tính từ lúc phát hiện được xác nhận tới lúc xác minh retest đóng hoàn tất (phân tách theo mức độ nghiêm trọng), Vulnerability Age Distribution (tuổi của lỗi đang mở quá SLA), tỷ lệ tái mở/tái phát (reopen/recurrence rate) và tỷ lệ hoàn tất đúng hạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Làm thế nào để nhận biết một tỷ lệ pass cao đến từ kiểm soát tốt hay do phạm vi kiểm tra quá hẹp?"
+        knowledge: "Thực hiện kiểm chứng chất lượng vùng phủ (coverage & calibration validation): đối chiếu danh sách tài sản được kiểm tra với CMDB/cloud inventory tổng thể để tìm vùng mù, kiểm tra tỷ lệ bài test khẳng định tiêu cực (negative tests/simulated attacks) và rà soát đối chiếu kết quả tự động với pentest độc lập hay kết quả sự cố thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị thiết kế continuous assurance để phát hiện drift cấu hình, quyền truy cập thay đổi và control ngừng hoạt động ra sao?"
+        knowledge: "Áp dụng mô hình giám sát kiểm soát liên tục (Continuous Control Monitoring - CCM): định nghĩa các kiểm soát trọng yếu dưới dạng quy tắc kiểm tra tự động (Policy-as-Code, CSPM, IAM drift check, kiểm tra sức khỏe agent/logging), chạy kiểm tra định kỳ hoặc theo sự kiện thay đổi và tạo cảnh báo/ticket ngay khi trạng thái lệch khỏi baseline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những thay đổi nào trong kiến trúc, dữ liệu, threat landscape hoặc nhà cung cấp cần kích hoạt đánh giá assurance lại?"
+        knowledge: "Xác định các ngưỡng kích hoạt tái đánh giá theo sự kiện (event-driven triggers): thay đổi ranh giới tin cậy/mạng, tích hợp nhà cung cấp/API bên thứ ba mới, thay đổi phân loại dữ liệu (bổ sung PII/thanh toán), nâng cấp cơ chế xác thực/IAM cốt lõi, xuất hiện lỗ hổng zero-day hoặc kỹ thuật tấn công mới nhắm vào stack công nghệ đang dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị xác định tần suất tái đánh giá dựa trên mức độ biến động và mức rủi ro của từng hệ thống như thế nào?"
+        knowledge: "Thiết lập lịch tái đánh giá thích ứng (risk- and velocity-based cadence): hệ thống trọng yếu cao hoặc tần suất thay đổi kiến trúc nhanh yêu cầu kiểm chứng tự động liên tục hàng ngày và đánh giá chuyên sâu/pentest theo quý hoặc theo cột mốc phát hành lớn; hệ thống ổn định rủi ro thấp giữ kiểm tra liên tục nền tảng và tái đánh giá định kỳ dài hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tích hợp Sự cố, Cấp phép Vận hành và Cải tiến Liên tục"
+    questions:
+      - index: 0
+        question: "Làm thế nào để tích hợp kết quả incident, threat intelligence và lessons learned vào kế hoạch assurance tiếp theo?"
+        knowledge: "Xây dựng vòng phản hồi khép kín giữa phòng thủ vận hành và assurance: mọi sự cố thực tế và thông tin threat intelligence mới (TTPs của kẻ tấn công) phải được rà soát để bổ sung các kịch bản kiểm thử còn thiếu, cập nhật danh mục threat model, điều chỉnh trọng tâm quét và siết chặt tiêu chí kiểm soát tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Anh/chị duy trì một nguồn thông tin đáng tin cậy về trạng thái control, phát hiện, ngoại lệ và bằng chứng giữa nhiều nhóm như thế nào?"
+        knowledge: "Thiết lập mô hình Single Source of Truth (SSOT) cho quản trị assurance: tập trung hóa dữ liệu tài sản, control mapping, backlog phát hiện, hồ sơ ngoại lệ và kho bằng chứng trên nền tảng chuẩn hóa có API đồng bộ từ CI/CD, scanner và cloud thay vì quản lý phân tán qua các bảng tính thủ công dễ lỗi thời."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong một sự cố nghiêm trọng, anh/chị xác định những bằng chứng cần thu thập để đánh giá control nào đã thất bại và vì sao?"
+        knowledge: "Thực hiện phân tích nguyên nhân gốc rễ dựa trên chuỗi sự kiện (Control Failure Analysis): thu thập log xác thực/IAM, nhật ký thay đổi cấu hình, telemetry mạng/endpoint, báo cáo scanner trước đó và hồ sơ ngoại lệ liên quan để phân biệt control thất bại do lỗi thiết kế, lỗi triển khai/bỏ sót phạm vi hay do cấu hình bị tắt khi vận hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Anh/chị đánh giá liệu biện pháp khắc phục sau sự cố có giảm rủi ro gốc hay chỉ xử lý triệu chứng như thế nào?"
+        knowledge: "Kiểm chứng hiệu quả hệ thống của biện pháp khắc phục (systemic remediation): đối chiếu giải pháp với chuỗi nguyên nhân gốc (như mô hình 5-Whys), kiểm tra xem kiểm soát có áp dụng đồng bộ cho mọi hệ thống tương tự (blast-radius prevention) và có thêm chốt chặn tự động (guardrail/test hồi quy) ngăn lỗi tái diễn hay chỉ vá cục bộ một điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những điều kiện nào cho phép kết luận một hệ thống đạt mức assurance chấp nhận được để đưa vào vận hành hoặc mở rộng quy mô?"
+        knowledge: "Thiết lập tiêu chí cổng phát hành bảo mật (Security Readiness / Release Gate): hoàn tất threat model và kiểm soát thiết kế cốt lõi, không còn phát hiện mức nghiêm trọng/cao chưa xử lý hoặc chưa có ngoại lệ được cấp có thẩm quyền phê duyệt kèm compensating control, pipeline giám sát/logging đã hoạt động và có bằng chứng kiểm chứng đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Anh/chị tổ chức cải tiến liên tục chương trình security assurance dựa trên kết quả audit, xu hướng phát hiện và thay đổi kinh doanh ra sao?"
+        knowledge: "Vận hành chu trình PDCA (Plan-Do-Check-Act) cho chương trình assurance: rà soát định kỳ xu hướng lỗ hổng lặp lại, các phát hiện từ audit độc lập, phản hồi về ma sát quy trình từ đội phát triển và định hướng kinh doanh mới để tự động hóa thêm các kiểm soát lặp lại, loại bỏ kiểm tra hình thức và nâng cấp năng lực đánh giá."
+        answer: ""
+        readmeRelated:
+          anchorList: []

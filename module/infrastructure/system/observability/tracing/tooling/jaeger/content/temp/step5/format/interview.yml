@@ -1,0 +1,1027 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng truy vết phân tán, mô hình Span và Context Propagation"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích tracing phân tán giúp giải quyết những câu hỏi vận hành nào mà metrics và logs riêng lẻ khó trả lời?"
+        knowledge: "Hiểu giới hạn của metrics (tổng hợp số liệu theo chiều ngang nên không thấy quan hệ nhân quả của một request cụ thể) và logs (rời rạc theo từng service khi không có chuỗi liên kết xuyên tiến trình). Distributed tracing tái dựng toàn bộ cây thực thi end-to-end của một request qua nhiều microservice, giúp trả lời nhanh request chậm ở hop nào, lỗi phát sinh đầu tiên tại service nào và cấu trúc phụ thuộc thực tế ra sao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả một trace, span, parent span và trace context qua ví dụ request đi qua nhiều microservice như thế nào?"
+        knowledge: "Nắm mô hình phân cấp cây của dữ liệu tracing: trace là toàn bộ hành trình của một request (chia sẻ chung một `trace_id`); mỗi thao tác tại từng service/RPC/DB là một span có thời điểm bắt đầu và thời lượng riêng; root span không có cha, các span kế tiếp gắn `parent_span_id` trỏ về span đã gọi nó; còn trace context là metadata định danh được truyền qua ranh giới mạng để nối các span thành cây."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt trace ID, span ID và parent span ID trong quá trình liên kết các bước xử lý ra sao?"
+        knowledge: "Phân biệt vai trò ba định danh cốt lõi: `trace_id` (128-bit) là khóa gom nhóm toàn cục gắn liền với suốt vòng đời một request qua mọi service; `span_id` (64-bit) định danh duy nhất một đơn vị công việc cụ thể; `parent_span_id` lưu `span_id` của bước gọi trực tiếp phía trước (rỗng ở root span) để dựng cấu trúc cây cha-con và thứ tự lồng nhau trên timeline."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích quan hệ giữa thời gian bắt đầu, thời lượng và thứ tự span khi nhiều service xử lý song song như thế nào?"
+        knowledge: "Hiểu cách đọc biểu đồ waterfall: span cha thường bắt đầu trước và kết thúc sau các span con đồng bộ, nên thời lượng span cha bao trùm tổng thời gian chờ các con cộng xử lý nội bộ; khi span cha phát nhiều lời gọi bất đồng bộ hoặc song song (fan-out), các span con có khoảng thời gian chồng lấn nhau trên trục thời gian thay vì nối tiếp tuần tự."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt span event, span attribute và span link theo mục đích mô tả hoạt động ra sao?"
+        knowledge: "Phân biệt 3 cơ chế bổ sung ngữ cảnh trong OpenTelemetry span: `attributes` là cặp key-value mô tả đặc tính tổng quát của toàn bộ span (như `http.status_code`, `db.system`); `events` là các mốc log có cấu trúc kèm timestamp cụ thể xảy ra bên trong khoảng thời gian của span (như exception stack trace hoặc retry attempt); `links` kết nối span hiện tại tới một hoặc nhiều span thuộc trace khác không theo quan hệ cha-con trực tiếp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định khi nào nên tạo span con và khi nào nên dùng span link cho tác vụ bất đồng bộ như thế nào?"
+        knowledge: "Dựa vào tính liên kết nhân quả 1-1 và độ dài vòng đời trace: dùng span con (cùng `trace_id`, đặt `parent_span_id`) cho lời gọi đồng bộ hoặc tác vụ bất đồng bộ đơn lẻ vẫn thuộc cùng một luồng nghiệp vụ dễ theo dõi; dùng span link khi xử lý theo lô (batch consumer gom message từ nhiều producer trace khác nhau) hoặc fan-out nền dài hạn để tránh tạo trace khổng lồ kéo dài hàng giờ gây nghẽn tail sampling và UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích resource attributes và instrumentation scope giúp nhận diện nguồn phát trace ra sao?"
+        knowledge: "Hiểu cấu trúc phân tầng dữ liệu OpenTelemetry: `resource attributes` mô tả thực thể hạ tầng và dịch vụ sinh ra telemetry (`service.name`, `service.version`, `deployment.environment`, `k8s.pod.name`) để Jaeger phân nhóm theo service; `instrumentation scope` ghi nhận tên và phiên bản thư viện/SDK đã tạo span (như HTTP client instrumentation hay thủ công), hỗ trợ debug lỗi đo lường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt service name, operation name và span name khi tổ chức dữ liệu tracing như thế nào?"
+        knowledge: "Phân biệt cấp độ phân loại truy vấn trong Jaeger: `service.name` định danh microservice hoặc thành phần sở hữu span; `span name` (tương ứng operation name trong Jaeger UI) mô tả hành động cụ thể với độ khái quát cao (như `GET /orders/{id}` theo route template thay vì `/orders/12345`) để không làm bùng nổ số lượng operation và giữ cho việc lọc/thống kê độ trễ theo thao tác có ý nghĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn những thuộc tính cần ghi cho một span HTTP mà không làm tăng chi phí hoặc lộ dữ liệu nhạy cảm ra sao?"
+        knowledge: "Tuân thủ OpenTelemetry Semantic Conventions cho HTTP và nguyên tắc tối giản an toàn: ưu tiên giữ các trường chẩn đoán thiết yếu có cardinality hợp lý (`http.request.method`, `http.route`, `http.response.status_code`, `url.scheme`, `server.address`), tránh ghi toàn bộ request/response body, header xác thực (`Authorization`, `Cookie`) hoặc URL chứa token/PII trực tiếp vào span attributes."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt trạng thái span error với HTTP status code và exception event trong quá trình phân tích lỗi như thế nào?"
+        knowledge: "Hiểu quy ước biểu diễn lỗi trong OpenTelemetry/Jaeger: `span.status` (`Error`/`Ok`/`Unset`) quyết định Jaeger có đánh dấu đỏ toàn span và kích hoạt chính sách giữ trace lỗi hay không; `http.response.status_code` phản ánh mã trả về ở tầng giao thức (ví dụ 4xx ở client không phải lúc nào cũng là lỗi server); còn `exception` event ghi lại chi tiết loại ngoại lệ, thông điệp và stack trace tại thời điểm lỗi xảy ra."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ giải thích context propagation qua HTTP, gRPC và message broker ảnh hưởng đến tính liên tục của trace ra sao?"
+        knowledge: "Nắm cơ chế inject và extract `traceparent`/`tracestate` (chuẩn W3C Trace Context): qua HTTP sử dụng HTTP headers; qua gRPC sử dụng gRPC metadata; qua message broker (Kafka, RabbitMQ) cần chèn context vào message headers vì broker tách rời tiến trình gửi và nhận. Nếu bất kỳ hop trung gian hoặc proxy nào xóa/quên truyền header này, trace sẽ đứt đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra vì sao trace bị tách thành nhiều phần khi một service không truyền tiếp trace context như thế nào?"
+        knowledge: "Khoanh vùng điểm gãy context propagation theo chuỗi gọi: kiểm tra trên Jaeger UI các trace rời rạc xuất hiện cùng thời điểm của một request (một trace dừng trước service X, trace khác bắt đầu từ service X hoặc Y với `trace_id` mới), rà soát cấu hình propagator đồng nhất giữa client và server (W3C TraceContext vs B3), kiểm tra HTTP/gRPC client interceptor, async thread pool context wrapper hoặc API gateway có tước bỏ header `traceparent` không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ xác định tác động của clock skew giữa các host đến việc diễn giải thứ tự và thời lượng span ra sao?"
+        knowledge: "Hiểu rằng mỗi service ghi nhận timestamp span dựa trên đồng hồ cục bộ của host chạy nó: nếu đồng hồ lệch (clock skew) đáng kể giữa caller và callee, trên timeline Jaeger có thể thấy span con bắt đầu trước span cha hoặc kết thúc sau span cha dù là gọi đồng bộ. Vì vậy mỗi span tự tính duration theo đồng hồ nội bộ của chính nó là tin cậy nhất, còn thứ tự tương đối giữa các host cần đồng bộ NTP/chrony chặt chẽ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân tích một trace có nhiều nhánh song song để tìm critical path gây chậm request như thế nào?"
+        knowledge: "Áp dụng khái niệm đường găng (critical path) trên biểu đồ waterfall: với các lời gọi song song (ví dụ A gọi đồng thời B và C rồi mới xử lý tiếp), thời gian hoàn thành của A bị chặn bởi nhánh kết thúc muộn nhất chứ không phải tổng B + C. Cần lần theo các đoạn span liên tiếp không bị gối đầu kéo dài từ đầu đến cuối trace để chỉ ra nhánh thực sự quyết định tổng thời gian phản hồi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân biệt tổng thời lượng trace với tổng các span duration khi các lời gọi diễn ra đồng thời ra sao?"
+        knowledge: "Phân biệt wall-clock duration của root trace (tính từ điểm bắt đầu sớm nhất tới điểm kết thúc muộn nhất) với tổng cộng dồn duration của tất cả span (`sum(span.duration)`): khi thực hiện nhiều tác vụ song song trên nhiều thread hoặc service, tổng duration của các span con có thể lớn hơn nhiều lần tổng thời gian thực tế của trace; ngược lại nếu có thời gian chờ chưa instrument thì root duration lớn hơn tổng các span con."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ lựa chọn mức độ instrumentation cho một hệ thống nhiều service để cân bằng khả năng quan sát và overhead như thế nào?"
+        knowledge: "Cân bằng giữa độ sâu chẩn đoán và chi phí CPU/RAM/network: ưu tiên auto-instrumentation ở biên giao tiếp (HTTP/gRPC server-client, DB queries, message queues, cache) cho toàn bộ hệ thống để dựng được bức tranh phân tán với overhead thấp; chỉ bổ sung manual span cho các hàm nghiệp vụ phức tạp hoặc nút thắt nghi ngờ, tránh tạo span trong vòng lặp chặt hàng nghìn lần mỗi request."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định những luồng nghiệp vụ nào cần trace end-to-end trước khi triển khai Jaeger ra sao?"
+        knowledge: "Ưu tiên theo tác động kinh doanh và độ phức tạp kiến trúc: chọn các luồng critical path đi qua nhiều service và I/O bên ngoài (như thanh toán, đặt hàng, đăng nhập, webhook xử lý bất đồng bộ) có SLO độ trễ nghiêm ngặt hoặc khó debug bằng log; loại trừ hoặc giảm tỷ lệ các endpoint nhiễu như `/health`, `/metrics` hay static assets ngay từ sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ thiết kế quy ước tên service và operation nhất quán giữa các nhóm phát triển như thế nào?"
+        knowledge: "Ban hành chuẩn đặt tên dùng chung toàn tổ chức: quy định cấu trúc `service.name` khớp định danh ứng dụng/deployment (lowercase, kebab-case, không gắn mã pod hay môi trường vào tên service mà tách môi trường sang `deployment.environment`); chuẩn hóa `span.name` theo OpenTelemetry Semantic Conventions (dùng route template thay tham số động) và kiểm tra tuân thủ qua template Helm/CI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ xác định các SLI về độ trễ và tỷ lệ lỗi có thể được hỗ trợ bởi dữ liệu trace ra sao?"
+        knowledge: "Hiểu mối liên hệ và giới hạn khi dùng trace cho SLI: dữ liệu trace (kết hợp spanmetrics connector hoặc xuất RED metrics trước khi sampling) có thể tính phân vị độ trễ (`p95`/`p99`) và tỷ lệ lỗi theo từng cặp service/operation, thậm chí phân tách SLI theo thuộc tính nghiệp vụ như tenant hay phiên bản. Tuy nhiên nếu pipeline đã sample trước khi đếm thì số liệu SLI tuyệt đối sẽ bị sai lệch nếu không tính metrics trước sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc Jaeger v2, pipeline OpenTelemetry và nâng cấp từ v1"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Jaeger v2 đảm nhiệm vai trò gì trong kiến trúc observability dựa trên OpenTelemetry như thế nào?"
+        knowledge: "Hiểu bước chuyển kiến trúc của Jaeger v2: từ nền tảng collector tự xây trong v1 sang xây dựng trực tiếp trên OpenTelemetry Collector framework. Jaeger v2 đóng vai trò backend tiếp nhận OTLP chuẩn, xử lý pipeline trace bằng hệ sinh thái OpenTelemetry components, lưu trữ vào storage backend và cung cấp Jaeger Query UI/API để tìm kiếm, phân tích trace và service dependencies."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt Jaeger với OpenTelemetry SDK và OpenTelemetry Collector về trách nhiệm thu thập, xử lý và truy vấn trace ra sao?"
+        knowledge: "Phân tách 3 tầng rõ ràng: OpenTelemetry SDK nhúng trong ứng dụng để tạo span, quản lý context propagation và xuất OTLP; OpenTelemetry Collector (hoặc Alloy) là lớp trung gian thu nhận, lọc, che dữ liệu, tail sampling và định tuyến; còn Jaeger (v2) là hệ thống backend chuyên lưu trữ dài hạn, lập chỉ mục và phục vụ truy vấn/trực quan hóa trace trên UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả kiến trúc Jaeger v2 dựa trên các thành phần pipeline kiểu OpenTelemetry Collector như thế nào?"
+        knowledge: "Nắm cấu trúc file cấu hình YAML của Jaeger v2 tương đồng hoàn toàn với OpenTelemetry Collector: gồm khối khai báo `receivers`, `processors`, `exporters`, `connectors`, `extensions` (trong đó có `jaeger_storage` và `jaeger_query`) và khối `service` lắp ghép chúng thành các pipeline (`service.pipelines.traces`) cùng danh sách `extensions` được kích hoạt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt receiver, processor, exporter và extension trong pipeline Jaeger v2 theo vai trò xử lý ra sao?"
+        knowledge: "Phân biệt 4 loại thành phần trong kiến trúc Collector của Jaeger v2: `receiver` lắng nghe và giải mã giao thức mạng (OTLP gRPC/HTTP) vào pipeline; `processor` thực hiện biến đổi, bảo vệ bộ nhớ, batch, lọc hoặc lấy mẫu dữ liệu; `exporter` đẩy trace ra đích (storage backend qua `jaeger_storage_exporter` hoặc collector khác); `extension` cung cấp dịch vụ nền không trực tiếp xử lý luồng span (như `jaeger_storage`, `jaeger_query`, `health_check`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả luồng trace từ ứng dụng qua OTLP receiver, các processor và exporter đến storage như thế nào?"
+        knowledge: "Theo dõi đường đi dữ liệu trong pipeline `traces`: ứng dụng dùng OTel SDK gửi OTLP -> `otlp` receiver của Jaeger v2 giải mã batch -> đi tuần tự qua danh sách `processors` (thường là `memory_limiter`, xử lý/che thuộc tính, `batch`) -> `jaeger_storage_exporter` ghi span vào backend được định nghĩa trong extension `jaeger_storage`, giúp `jaeger_query` truy vấn được ngay sau khi lưu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định receiver, processor, exporter và cấu hình storage nào cần có để pipeline Jaeger v2 tiếp nhận và lưu trace?"
+        knowledge: "Nắm bộ thành phần tối thiểu vận hành Jaeger v2: một receiver (thường là `otlp` cấu hình cổng gRPC/HTTP), các processor bảo vệ và tối ưu (`memory_limiter`, `batch`), một exporter ghi dữ liệu (`jaeger_storage_exporter` trỏ tới tên trace storage), kết hợp kích hoạt extension `jaeger_storage` (khai báo backend như `memory`, `elasticsearch`, `opensearch`, `cassandra`) và `jaeger_query` để phục vụ UI/API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra pipeline traces đã liên kết đúng OTLP receiver, các processor và đích lưu trữ như thế nào?"
+        knowledge: "Kiểm tra cả hai phần khai báo và kích hoạt trong YAML cấu hình Jaeger v2: mọi component định nghĩa ở mục cấp cao (`receivers`, `processors`, `exporters`, `extensions`) chỉ thực sự chạy khi được liệt kê đúng tên trong `service.pipelines.traces` và `service.extensions`; đồng thời kiểm tra `jaeger_storage_exporter` và `jaeger_query` trỏ khớp tên backend đã khai báo trong `jaeger_storage`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn cách chia pipeline theo nguồn dữ liệu, môi trường hoặc mức tin cậy để cô lập xử lý như thế nào?"
+        knowledge: "Vận dụng khả năng khai báo nhiều pipeline (`traces/internal`, `traces/external`) trong mục `service.pipelines`: tách receiver theo cổng/xác thực khác nhau (ví dụ nội bộ không cần mTLS khắt khe hoặc ngược lại ngoài cluster bắt buộc auth + redaction chặt), gắn processor riêng để chuẩn hóa nhãn nguồn/tenant, và định tuyến ra các exporter/storage backend độc lập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế một pipeline có nhiều receiver nhưng cùng dùng processor và exporter mà vẫn tránh cấu hình trùng lặp ra sao?"
+        knowledge: "Tận dụng mô hình danh sách đầu vào của pipeline OpenTelemetry Collector trong Jaeger v2: trong một pipeline `traces`, thuộc tính `receivers: [otlp/internal, otlp/legacy_zipkin]` có thể nhận đồng thời nhiều receiver đã khai báo, đẩy qua cùng chuỗi `processors` và `exporters` dùng chung, hoặc kết hợp nhiều nhánh vào chung một exporter mà không cần nhân bản khối processor."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định khi nào cần nhiều pipeline traces riêng thay vì dồn mọi nguồn vào một pipeline chung như thế nào?"
+        knowledge: "Xác định điểm tách pipeline dựa trên yêu cầu xử lý dị biệt: khi các nguồn dữ liệu cần quy tắc redaction/PII khác nhau, cần tỷ lệ sampling hoặc retention/storage backend riêng (như phân biệt tenant hoặc môi trường), cần tách metric đếm theo luồng, hoặc một nguồn có nguy cơ đột biến tải cần cô lập đường xử lý."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra tham chiếu component không tồn tại hoặc component không được đưa vào pipeline bằng cách nào?"
+        knowledge: "Hiểu cơ chế nạp cấu hình của Jaeger v2/OTel Collector: tham chiếu sai tên trong `service.pipelines` hoặc thiếu extension bắt buộc sẽ gây lỗi ngay lúc khởi động khi validate config; ngược lại một component khai báo ở root nhưng quên đưa vào `service` sẽ bị bỏ qua âm thầm (không sinh lỗi). Cần chạy lệnh kiểm tra cấu hình (`validate`) và rà soát log khởi động hoặc metric component hoạt động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác minh cấu hình Jaeger v2 hợp lệ trước khi triển khai bằng công cụ và quy trình nào?"
+        knowledge: "Kết hợp kiểm tra tĩnh và kiểm tra chạy thử ở CI/CD: dùng subcommand kiểm tra cấu hình (`validate`) trên đúng binary/image Jaeger v2 đích với toàn bộ file YAML đã render (kèm biến môi trường giả lập nếu cần), kiểm tra schema YAML, kết hợp chạy container thử nghiệm trên staging kèm smoke test gửi trace mẫu qua OTLP và truy vấn lại từ `jaeger_query`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân tích tác động khi một processor được dùng chung bởi nhiều pipeline có yêu cầu xử lý khác nhau ra sao?"
+        knowledge: "Hiểu hành vi chia sẻ instance processor trong OTel Collector: thông thường mỗi pipeline tạo ra một thực thể processor riêng từ cùng cấu hình (trừ một số component dùng chung extension hoặc connector). Tuy nhiên, dùng chung một cấu hình `batch` hoặc `attributes` dễ khiến các thay đổi phục vụ pipeline A vô tình áp dụng sang pipeline B (ví dụ xóa nhầm thuộc tính hoặc đổi `decision_wait`); nên đặt tên phân biệt rõ (`batch/fast`, `transform/external`) khi yêu cầu khác nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ tổ chức extension cho health check, telemetry nội bộ hoặc quản lý cấu hình trong Jaeger v2 như thế nào?"
+        knowledge: "Nắm vai trò khối `extensions` và `service.telemetry` trong Jaeger v2: khai báo `health_check` (cung cấp endpoint HTTP cho Kubernetes readiness/liveness probe), `pprof`/`zpages` (khi debug hiệu năng/pipeline nội bộ ở mạng quản trị), `jaeger_storage` + `jaeger_query`, và cấu hình `service.telemetry` để phát hành metrics/logs tự giám sát của chính Jaeger v2 theo định dạng Prometheus/OTLP."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ lựa chọn cách nạp cấu hình và quản lý biến môi trường để không để lộ thông tin xác thực ra sao?"
+        knowledge: "Áp dụng nguyên tắc tách secret khỏi file YAML cấu hình: sử dụng cú pháp tham chiếu biến môi trường `${env:SECRET_NAME}` trong config Jaeger v2 kết hợp nạp từ Kubernetes Secret (`envFrom` hoặc volume mount file certificate/password), tránh hardcode token/password vào ConfigMap hay Git và vô hiệu hóa việc in cấu hình chứa secret ra log hoặc endpoint debug công khai."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế quy trình thay đổi cấu hình pipeline có kiểm thử, canary và rollback như thế nào?"
+        knowledge: "Xây dựng chu trình thay đổi an toàn tương tự code: mọi chỉnh sửa YAML pipeline qua Pull Request phải chạy `validate` tự động trong CI, triển khai trước lên môi trường staging hoặc một replica canary, theo dõi bộ chỉ số `received_spans`, `exported_spans`, `dropped_spans` và kết quả truy vấn thực tế, đồng thời lưu trữ cấu hình theo GitOps để có thể revert tức thì nếu lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ xác định những khác biệt kiến trúc cần lưu ý khi chuyển từ Jaeger v1 sang Jaeger v2 ra sao?"
+        knowledge: "Nắm các thay đổi căn bản từ v1 sang v2: v1 tách các binary riêng lẻ (`jaeger-agent`, `jaeger-collector`, `jaeger-query`, `jaeger-ingester`) cấu hình bằng CLI flags/env kiểu Viper; v2 hợp nhất trên nền OpenTelemetry Collector, dùng YAML pipeline (`receivers`/`processors`/`exporters`/`extensions`), loại bỏ kiến trúc `jaeger-agent` (chuyển hẳn sang OTLP trực tiếp hoặc qua OTel Collector/Alloy) và cấu hình storage qua extension `jaeger_storage`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ lập kế hoạch migration từ hệ thống Jaeger cũ sang Jaeger v2 để không mất khả năng nhận trace trong thời gian chuyển đổi như thế nào?"
+        knowledge: "Áp dụng chiến lược chuyển đổi không gián đoạn (zero-downtime migration): triển khai Jaeger v2 song song trỏ vào cùng storage backend (hoặc dual-write sang storage mới nếu thay đổi schema), bật thêm legacy receivers (Jaeger Thrift/Protobuf/Zipkin) tạm thời nếu còn ứng dụng chưa nâng cấp sang OTLP, chuyển dần từng nhóm ứng dụng sang endpoint Jaeger v2, đối chiếu đầy đủ dữ liệu trên Query UI rồi mới tắt hệ v1."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ đánh giá khả năng tương thích giữa phiên bản Jaeger v2, OpenTelemetry Collector components và storage backend bằng tiêu chí nào?"
+        knowledge: "Kiểm tra ma trận tương thích trên 3 trục: (1) phiên bản lõi OpenTelemetry Collector mà bản Jaeger v2 đóng gói (ảnh hưởng tên processor/receiver, stability level và schema config); (2) phiên bản giao thức OTLP và semantic conventions của SDK ứng dụng; (3) phiên bản storage backend được hỗ trợ chính thức (như Elasticsearch/OpenSearch/Cassandra) cùng định dạng index/schema hiện có."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ xử lý trường hợp một component từng có trong bản cũ không còn được hỗ trợ trong cấu hình mới như thế nào?"
+        knowledge: "Thực hiện quy trình thay thế tương đương hoặc cô lập: đọc changelog để xác định component bị loại bỏ do đổi tên, hợp nhất chức năng (ví dụ thay bằng `transform` processor dùng OTTL hoặc `otlp` receiver thay giao thức cũ) hay không còn cần thiết; nếu thực sự thiếu một receiver cũ chưa nâng cấp ở ứng dụng, có thể đặt một OTel Collector trung gian chuyển đổi sang OTLP trước khi đẩy vào Jaeger v2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ xây dựng bộ kiểm tra hồi quy cho cấu hình pipeline, giao thức OTLP và hành vi lưu trữ khi nâng cấp Jaeger v2 như thế nào?"
+        knowledge: "Xây dựng bộ smoke & regression test tự động chạy trên môi trường test trước nâng cấp: kiểm tra parse config bằng `validate`, gửi tập span mẫu qua cả OTLP gRPC và HTTP (gồm cả attribute đặc thù, error status, span events/links), xác nhận các processor lọc/che dữ liệu chạy đúng và truy vấn lại từ `jaeger_query` API để kiểm chứng trace vẫn được lưu, index và hiển thị nguyên vẹn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tiếp nhận trace qua OTLP và xử lý pipeline trong Jaeger v2"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả quá trình ứng dụng gửi trace đến Jaeger v2 qua OTLP gRPC hoặc OTLP HTTP như thế nào?"
+        knowledge: "Hiểu chu trình xuất span từ OpenTelemetry SDK sang Jaeger v2: ứng dụng thu thập các span đã kết thúc vào `BatchSpanProcessor`, tuần tự hóa thành thông điệp OTLP (`ExportTraceServiceRequest` dạng Protobuf), gửi qua kết nối gRPC hoặc HTTP tới `otlp` receiver của Jaeger v2 (trực tiếp hoặc qua Collector/Alloy trung gian), receiver giải mã và trả phản hồi thành công cho SDK."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt endpoint OTLP gRPC và OTLP HTTP về cổng, transport và cách cấu hình client ra sao?"
+        knowledge: "Nắm chuẩn cổng và giao thức của OTLP: gRPC dùng cổng mặc định 4317 chạy trên HTTP/2 streaming/unary với endpoint dạng `host:4317` (hoặc `http(s)://host:4317`); HTTP dùng cổng mặc định 4318 chạy HTTP/1.1 hoặc HTTP/2 qua đường dẫn `/v1/traces` (`http(s)://host:4318/v1/traces`, hỗ trợ `http/protobuf` hoặc `http/json`). Cấu hình client SDK phải khớp giữa `OTEL_EXPORTER_OTLP_PROTOCOL` và endpoint tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định cách kiểm tra ứng dụng đang gửi trace đúng endpoint, protocol và encoding như thế nào?"
+        knowledge: "Kiểm tra đối chiếu cả hai đầu client và receiver: rà soát biến môi trường/cấu hình SDK (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL`, TLS insecure/cert), bật log chẩn đoán ở SDK để phát hiện lỗi export, kiểm tra kết nối mạng từ Pod ứng dụng tới Service Jaeger v2, và theo dõi metric `otelcol_receiver_accepted_spans` / `refused_spans` trên Jaeger v2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích lỗi kết nối khi ứng dụng dùng OTLP gRPC nhưng receiver chỉ được cấu hình cho HTTP ra sao?"
+        knowledge: "Hiểu sự không khớp giao thức và cổng: nếu ứng dụng gửi gRPC (HTTP/2 binary frames, header `content-type: application/grpc`) vào cổng OTLP HTTP (4318) hoặc receiver chưa bật block `protocols.grpc`, kết nối sẽ bị từ chối ở tầng TCP (connection refused nếu cổng 4317 không mở) hoặc lỗi HTTP 404/415 Unsupported Media Type / lỗi HTTP/2 frame từ phía server."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra TLS, certificate và authentication khi ứng dụng ngoài cluster gửi trace đến Jaeger v2 như thế nào?"
+        knowledge: "Kiểm tra đầy đủ 3 lớp bảo mật khi nhận OTLP qua mạng công khai/liên cụm: chứng chỉ TLS trên Ingress hoặc `otlp` receiver (CA tin cậy, SAN khớp domain, chưa hết hạn), giao thức HTTP/2 hỗ trợ gRPC trên Ingress/LB nếu dùng OTLP gRPC, và cấu hình xác thực header/token (`bearertokenauth`/`headers_setter` hoặc auth extension) khớp với header client gửi kèm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn mTLS cho luồng OTLP giữa các workload theo ranh giới tin cậy nào?"
+        knowledge: "Phân định theo vùng tin cậy mạng (trust zone): trong cùng mạng nội bộ tin cậy hoặc đã có service mesh (Istio/Linkerd) lo mTLS ở tầng sidecar, không cần cấu hình mTLS trùng lặp ở tầng ứng dụng/receiver; khi lưu lượng OTLP đi xuyên cluster, qua mạng không tin cậy, hoặc cần xác định danh tính workload gửi dữ liệu chặt chẽ ở tầng ứng dụng thì bắt buộc bật mTLS với `client_ca_file`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế receiver chỉ chấp nhận trace từ workload được phép thay vì mở endpoint OTLP công khai ra sao?"
+        knowledge: "Áp dụng phòng thủ nhiều lớp (defense in depth): chỉ phơi bày Service `ClusterIP` nội bộ trong Kubernetes nếu mọi workload đều nằm trong cluster; áp dụng Kubernetes `NetworkPolicy` chỉ cho phép ingress tới cổng 4317/4318 từ các namespace/Pod có nhãn hợp lệ; và nếu bắt buộc nhận từ ngoài cluster, đặt sau Gateway/Ingress có TLS/mTLS hoặc token auth kèm rate limiting."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt lỗi DNS, TCP connect, TLS handshake và lỗi OTLP response khi trace không đến Jaeger như thế nào?"
+        knowledge: "Phân loại lỗi theo từng tầng mô hình mạng từ thông báo của SDK: lỗi DNS báo không phân giải được tên miền (`no such host`/`NXDOMAIN`); lỗi TCP connect báo `connection refused` (sai cổng/Pod chưa listen) hoặc `i/o timeout` (firewall/NetworkPolicy chặn); lỗi TLS handshake báo `x509` untrusted/expired/wrong SAN; lỗi OTLP response trả mã gRPC/HTTP cụ thể (401/403 auth, 413 payload too large, 429/503 quá tải)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra giới hạn kích thước request và batch khi ứng dụng gửi nhiều span trong một lần export ra sao?"
+        knowledge: "Hiểu giới hạn mặc định kích thước thông điệp trên `otlp` receiver (ví dụ `max_recv_msg_size_mib` cho gRPC thường mặc định 4 MiB): khi SDK gửi batch quá lớn hoặc chứa span mang attribute/stack trace khổng lồ, server trả lỗi `ResourceExhausted` (gRPC) hoặc HTTP 413. Cần điều chỉnh kích thước batch xuất ở SDK/Collector cho cân đối và kiểm tra giới hạn payload ở cả proxy/Ingress trung gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định tác động của exporter timeout và retry trong SDK đến nguy cơ mất hoặc gửi trùng span như thế nào?"
+        knowledge: "Hiểu đánh đổi giữa độ tin cậy và bộ nhớ đệm ở client SDK: `timeout` quá ngắn làm SDK cắt ngang request khi collector hơi chậm rồi kích hoạt retry (có thể gây gửi trùng span nếu collector đã nhận nhưng phản hồi chậm); `timeout`/retry quá dài hoặc không giới hạn trong khi traffic cao khiến hàng đợi `BatchSpanProcessor` ở ứng dụng bị đầy và bắt đầu drop span mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ lựa chọn batch processor và timeout phù hợp với lưu lượng trace và mục tiêu độ trễ ingest ra sao?"
+        knowledge: "Cân chỉnh các tham số `send_batch_size`, `send_batch_max_size` và `timeout` của `batch` processor: kích thước batch lớn giúp giảm số lần ghi vào storage backend và tăng thông lượng tổng, nhưng `timeout` dài sẽ cộng thêm độ trễ trước khi trace xuất hiện trên Jaeger UI. Cần đặt `timeout` ngắn (vd 1-5s) cho hệ thống cần điều tra thời gian thực và `send_batch_max_size` vừa tầm chịu tải của storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế memory limiter hoặc cơ chế điều tiết để bảo vệ Jaeger v2 khi trace tăng đột biến như thế nào?"
+        knowledge: "Đặt `memory_limiter` làm processor đầu tiên ngay sau receiver trong pipeline Jaeger v2: cấu hình `limit_mib`/`limit_percentage` và `spike_limit_mib` nằm dưới container memory limit với biên an toàn đủ lớn. Khi bộ nhớ chạm ngưỡng mềm, `memory_limiter` từ chối nhận dữ liệu mới từ receiver (trả về lỗi để client/agent phía trước retry sau) và ép GC để ngăn OOMKill."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm tra dấu hiệu receiver từ chối dữ liệu do quá tải bằng metric và log nào?"
+        knowledge: "Theo dõi trực tiếp các chỉ số tự giám sát của OpenTelemetry Collector bên trong Jaeger v2: kiểm tra `otelcol_receiver_refused_spans` tăng cao (dấu hiệu `memory_limiter` hoặc queue đẩy ngược làm receiver trả lỗi từ chối), `otelcol_processor_refused_spans` và thông báo cảnh báo trong log nội bộ về ngưỡng `memory_limiter` bị vượt hoặc `sending_queue` đầy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt số span ứng dụng tạo ra với số span Jaeger v2 thực sự nhận và lưu được như thế nào?"
+        knowledge: "Đối chiếu số liệu dọc theo 3 điểm đo: (1) số span tạo/xuất tại ứng dụng (metric của OTel SDK hoặc collector biên, sau head sampling nếu có); (2) số span Jaeger v2 tiếp nhận thành công (`otelcol_receiver_accepted_spans`); (3) số span thực sự đẩy ra storage thành công (`otelcol_exporter_sent_spans` trừ `send_failed_spans`). Khoảng chênh lệch ở mỗi chặng chỉ ra chính xác bước làm rơi hoặc lọc span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ lựa chọn cách xử lý resource attributes để chuẩn hóa service.name và deployment.environment trước khi lưu ra sao?"
+        knowledge: "Sử dụng `k8sattributes` processor (tự động gắn metadata Kubernetes chính xác như `k8s.namespace.name`, `deployment.environment`, `service.name` từ nhãn chuẩn) kết hợp `resource` hoặc `transform` processor (OTTL) để chuẩn hóa chữ hoa/thường, điền giá trị mặc định cho các service thiếu thuộc tính môi trường và tránh tình trạng một dịch vụ tách thành nhiều tên trong Jaeger UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ xác định cách lọc span hoặc attributes không cần thiết mà không làm mất bằng chứng điều tra như thế nào?"
+        knowledge: "Vận dụng `filter` processor (loại bỏ toàn bộ span nhiễu như healthcheck `/healthz`, readiness probe hoặc static file khi không có lỗi) và `attributes`/`transform` processor (xóa các header dài, payload dư thừa nhưng giữ nguyên `trace_id`, `span_id`, `http.status_code`, `http.route`, `error` status và exception event). Tránh drop ngẫu nhiên một span con giữa chừng làm trace bị hổng cây quan hệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế pipeline tách trace theo tenant hoặc môi trường để tránh ghi nhầm dữ liệu giữa các nhóm ra sao?"
+        knowledge: "Áp dụng cơ chế định tuyến/cô lập đa nhóm: phân tách từ đầu vào bằng các receiver/cổng khác nhau hoặc dùng `routing` connector dựa trên header/resource attribute (`deployment.environment`, `tenant.id`) để dẫn từng luồng sang pipeline và exporter/storage (hoặc index prefix/tenant) riêng biệt, ngăn dữ liệu staging trộn lẫn vào production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ xử lý trace đến từ nhiều SDK với semantic conventions hoặc tên thuộc tính khác nhau như thế nào?"
+        knowledge: "Sử dụng `transform` processor (ngôn ngữ OTTL) trong Jaeger v2 để chuẩn hóa schema thuộc tính tại một điểm tập trung: ánh xạ các khóa cũ (ví dụ `http.method`, `http.status_code` từ phiên bản semantic conventions cũ hoặc custom tag nội bộ) sang chuẩn thống nhất mới (`http.request.method`, `http.response.status_code`) trước khi lập chỉ mục và lưu xuống storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ xác định cách chuyển tiếp OTLP đến nhiều backend mà vẫn kiểm soát quyền chia sẻ dữ liệu ra sao?"
+        knowledge: "Thiết kế mô hình đa pipeline hoặc đa exporter có bước xử lý riêng biệt: từ cùng `otlp` receiver phân nhánh sang các pipeline độc lập (nhánh gửi vào `jaeger_storage_exporter` nội bộ giữ đầy đủ dữ liệu chẩn đoán; nhánh gửi sang backend đối tác/phân tích bên ngoài chạy qua `transform`/`attributes` xóa PII/secrets trước khi vào `otlp` exporter riêng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Lưu trữ trace, lập chỉ mục, vòng đời dữ liệu và sao lưu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của storage backend trong Jaeger v2 và các yêu cầu về ghi, truy vấn và lưu giữ trace như thế nào?"
+        knowledge: "Hiểu tách biệt giữa lớp pipeline xử lý của Jaeger v2 và lớp lưu trữ bền vững qua extension `jaeger_storage`: storage backend phải đáp ứng đồng thời ba bài toán: (1) thông lượng ghi lớn theo từng span riêng lẻ đến liên tục từ nhiều collector; (2) lập chỉ mục hỗ trợ tìm kiếm linh hoạt theo `trace_id`, service, operation, khoảng thời gian và tag; (3) quản lý vòng đời dữ liệu cũ (retention) mà không làm sụt giảm hiệu năng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn storage backend cho Jaeger v2 dựa trên ingest rate, query workload, retention và năng lực vận hành ra sao?"
+        knowledge: "Đối chiếu đặc tính các loại backend được Jaeger v2 hỗ trợ qua `jaeger_storage`: `memory` chỉ dùng cho dev/test vì mất dữ liệu khi restart; `badger` phù hợp hệ nhỏ single-node; Elasticsearch/OpenSearch mạnh về tìm kiếm tự do theo nhiều tag/attribute và phân tích nhanh; Cassandra tối ưu cho tốc độ ghi tuyến tính cực lớn và mở rộng ngang ổn định nhưng hạn chế truy vấn tag phức tạp; ClickHouse/backend tương thích qua gRPC storage plugin cân bằng giữa nén dữ liệu lớn và truy vấn phân tích."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt storage phục vụ truy vấn trace gần đây với kho lưu trữ dài hạn khi thiết kế kiến trúc như thế nào?"
+        knowledge: "Vận dụng mô hình phân tầng dữ liệu nóng/lạnh (hot/cold storage tiering): dữ liệu gần đây (vài giờ đến vài ngày) cần tốc độ ghi nhanh và index đầy đủ trên SSD/NVMe để phục vụ điều tra sự cố thời gian thực qua Jaeger UI; dữ liệu dài hạn (vài tuần/tháng cho audit hoặc đối chiếu xu hướng) nên giảm index hoặc lưu trữ nén trên object storage/cold nodes để tiết kiệm chi phí đĩa."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ước tính dung lượng lưu trữ từ số span mỗi giây, kích thước span trung bình và thời gian retention ra sao?"
+        knowledge: "Áp dụng công thức định cỡ dung lượng: nhân tốc độ sinh span (`spans/giây`) với kích thước trung bình một span (gồm payload thô cộng overhead JSON/document và index tùy backend, thường dao động từ vài trăm byte tới vài KB), nhân tổng số giây trong cửa sổ retention, rồi nhân thêm hệ số dự phòng nén, replication factor (vd x2 hoặc x3) và khoảng trống cho compaction/rollover."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá tác động của số lượng span attributes và events đến kích thước dữ liệu lưu trữ như thế nào?"
+        knowledge: "Hiểu hệ số khuếch đại lưu trữ của metadata: mỗi attribute hay event gắn thêm vào span không chỉ làm tăng kích thước bản ghi gốc mà trong các backend tìm kiếm như Elasticsearch/OpenSearch còn tạo thêm inverted index hoặc field mapping cho mỗi khóa mới. Việc ghi log chi tiết, câu SQL nguyên bản hoặc danh sách header dài trên mọi span làm dung lượng đĩa và RAM lập chỉ mục tăng gấp nhiều lần."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn các thuộc tính cần lập chỉ mục để hỗ trợ tìm kiếm trace và kiểm soát chi phí storage như thế nào?"
+        knowledge: "Cân bằng giữa khả năng tìm kiếm và chi phí index (index bloat): chỉ bật index cho các trường thực sự cần lọc thường xuyên khi điều tra (`service.name`, `span.name`, `status.code`, `http.response.status_code`, `deployment.environment`, `tenant_id`), tắt index hoặc tránh lưu các khóa động có cardinality quá lớn (như dynamic keys tạo mapping explosion trong Elasticsearch/OpenSearch)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt tìm kiếm theo trace ID với tìm kiếm theo service, operation, tag và thời gian trong Jaeger như thế nào?"
+        knowledge: "Phân biệt hai mẫu truy cập storage hoàn toàn khác nhau: tìm theo `trace_id` là phép tra cứu trực tiếp theo khóa định danh (point lookup rất nhanh và ít tốn tài nguyên); ngược lại tìm kiếm theo `service`, `operation`, khoảng thời gian, `minDuration` hoặc `tags` là phép truy vấn chỉ mục phụ và quét phạm vi rộng hơn, dễ tốn CPU/RAM và thời gian phản hồi trên storage nếu khoảng thời gian lớn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế retention khác nhau cho trace lỗi, trace thông thường và dữ liệu phục vụ kiểm toán ra sao?"
+        knowledge: "Kết hợp phân nhánh pipeline ở Jaeger v2 với chính sách lưu trữ theo index/cluster: sử dụng `routing` hoặc nhiều exporter trỏ tới các cấu hình storage khác nhau trong `jaeger_storage` (ví dụ index/bucket ngắn hạn 3-7 ngày cho trace thành công thông thường, index trung hạn 30 ngày cho trace lỗi/latency cao, và lưu trữ riêng có kiểm soát cho luồng dữ liệu audit)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định giới hạn của việc tăng retention trong khi ingest rate và dung lượng storage không đổi như thế nào?"
+        knowledge: "Nhận diện điểm bão hòa cứng của dung lượng đĩa và bộ nhớ index: tổng dữ liệu lưu trữ tỷ lệ thuận với `ingest_rate x retention`. Khi dung lượng đĩa cố định mà kéo dài retention, ổ đĩa sẽ chạm ngưỡng watermark gây chặn ghi (read-only index ở Elasticsearch hoặc hết đĩa ở Cassandra/Badger) và làm phình số lượng shard/segment khiến truy vấn chậm hoặc OOM node lưu trữ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn cơ chế xóa dữ liệu cũ để tuân thủ retention mà không làm truy vấn hoặc ghi dữ liệu bị gián đoạn ra sao?"
+        knowledge: "Tránh dùng thao tác `DELETE BY QUERY` trực tiếp trên bảng/index đang ghi vì gây phân mảnh dữ liệu, tăng I/O compaction và khóa tài nguyên nặng. Thay vào đó dùng cơ chế xoay vòng theo thời gian (time-based index rollover kèm ILM/ISM trên Elasticsearch/OpenSearch để xóa cả index cũ tức thì, hoặc TTL ở mức bảng/partition trên Cassandra/ClickHouse)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ kiểm tra tình trạng storage backend khi trace ingest thành công ở receiver nhưng không xuất hiện trong truy vấn như thế nào?"
+        knowledge: "Khoanh vùng đứt gãy giữa bước nhận và bước hiển thị: kiểm tra metric và log của `jaeger_storage_exporter` xem có lỗi ghi, queue backlog hay timeout tới storage không; kiểm tra trên storage backend xem dữ liệu có đang chờ refresh interval (như Elasticsearch refresh), bị lỗi mapping/disk read-only watermark, hay đang lệch đồng hồ hệ thống khiến timestamp span rơi ra ngoài khung thời gian tìm kiếm trên UI."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt lỗi index, lỗi mapping, lỗi kết nối và lỗi quyền ghi khi Jaeger không lưu được trace ra sao?"
+        knowledge: "Đọc chi tiết thông báo lỗi từ log exporter của Jaeger v2 và log phía storage backend: lỗi kết nối thể hiện qua `connection refused`/DNS/TLS handshake/timeout; lỗi quyền ghi trả HTTP 401/403 hoặc lỗi authorization của DB; lỗi mapping báo xung đột kiểu dữ liệu hoặc vượt giới hạn số field trong một index (`total fields limit exceeded`); lỗi index thường liên quan disk full, cluster status red hoặc read-only-allow-delete."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ theo dõi queue hoặc batch backlog để xác định storage đang nhận dữ liệu chậm hơn tốc độ ingest như thế nào?"
+        knowledge: "Giám sát chỉ số hàng đợi xuất của collector trong Jaeger v2 (`otelcol_exporter_queue_size` so với `otelcol_exporter_queue_capacity`): khi storage backend xử lý ghi chậm hơn tốc độ span đi vào pipeline, `queue_size` sẽ tăng liên tục tiệm cận `queue_capacity`, đi kèm tăng `otelcol_exporter_enqueue_failed_spans` hoặc tăng tỷ lệ retry/timeout gửi dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định thời điểm cần mở rộng storage, tăng năng lực ghi hay tối ưu kích thước span dựa trên metric nào?"
+        knowledge: "Dựa vào tổ hợp metric từ hai phía collector và storage: nếu `queue_size` đầy, exporter latency và retry tăng trong khi CPU/I/O đĩa/thread pool ghi của storage bão hòa thì cần scale out storage node hoặc tăng IOPS đĩa; nếu dung lượng lưu trữ tăng nhanh nhưng CPU ghi chưa nghẽn hoặc có lỗi mapping/payload lớn thì cần tối ưu sampling, cắt bớt attribute thừa và giảm độ dài span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ đánh giá tác động của replica và sharding đến khả năng sẵn sàng cũng như chi phí lưu trữ trace ra sao?"
+        knowledge: "Hiểu sự đánh đổi giữa độ sẵn sàng và chi phí: `sharding` (phân mảnh dữ liệu) giúp chia tải ghi và truy vấn song song trên nhiều node nhưng đặt quá nhiều shard nhỏ gây tốn RAM heap/metadata; `replication factor` (nhân bản dữ liệu trên nhiều node/AZ) bảo vệ không mất trace khi một node sập và tăng khả năng chịu tải đọc, nhưng nhân đôi/ba dung lượng đĩa và băng thông đồng bộ ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ thiết kế backup và restore cho storage backend để đáp ứng RPO và RTO của dữ liệu tracing như thế nào?"
+        knowledge: "Đánh giá tính chất thời gian thực và chi phí của dữ liệu tracing: nhiều hệ thống chấp nhận RPO ngắn bằng replication đa AZ hoặc chỉ sao lưu các index/dữ liệu phục vụ kiểm toán dài hạn bằng snapshot tăng dần (incremental snapshot ra S3/object storage) để đáp ứng RTO nhanh; thiết kế lịch snapshot định kỳ khớp mục tiêu RPO và kiểm soát băng thông để snapshot không làm nghẽn I/O ghi trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ kiểm thử khôi phục storage để xác minh trace cũ vẫn tìm kiếm được sau khi restore ra sao?"
+        knowledge: "Thực hành kiểm chứng khôi phục định kỳ trên môi trường tách biệt: khôi phục snapshot vào một cụm storage thử nghiệm, trỏ một instance `jaeger_query` (hoặc Jaeger v2 chế độ query) vào cụm đó, kiểm tra tính toàn vẹn của index/schema, thực hiện cả truy vấn theo `trace_id` đã biết trước khi backup lẫn truy vấn theo `service`/`tag` trong đúng khung thời gian cũ để chắc chắn dữ liệu đọc lại đầy đủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật dữ liệu truy vết, redaction và phân quyền truy cập"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn cơ chế xác thực và phân quyền giữa Jaeger v2 và storage backend theo nguyên tắc tối thiểu như thế nào?"
+        knowledge: "Áp dụng nguyên tắc least privilege cho tài khoản dịch vụ kết nối `jaeger_storage`: tách biệt tài khoản/role giữa tiến trình ghi (Jaeger collector chỉ có quyền `insert`/`index` vào đúng index/keyspace trace, không có quyền xóa cluster hay đọc dữ liệu ứng dụng khác) và tiến trình đọc (Jaeger Query chỉ có quyền `read`/`search`), sử dụng TLS kèm credentials quản lý qua Secret."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ bảo vệ dữ liệu trace trên đường truyền và khi lưu trữ bằng những lớp kiểm soát nào?"
+        knowledge: "Xây dựng bảo vệ dữ liệu đầu-cuối theo hai trạng thái: trên đường truyền (in-transit) dùng TLS/mTLS cho cả chặng ứng dụng/collector -> Jaeger OTLP receiver, Jaeger -> storage backend và người dùng -> Jaeger Query UI/API; khi lưu trữ (at-rest) bật mã hóa volume/storage encryption ở hạ tầng lưu trữ và xóa/ẩn sớm dữ liệu nhạy cảm trước khi ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định PII hoặc secrets có thể xuất hiện trong span attributes, events và exception messages như thế nào?"
+        knowledge: "Nhận diện các điểm thường vô tình rò rỉ dữ liệu nhạy cảm trong trace: `http.request.header.*` (Authorization, Cookie, X-API-Key), `url.full` hoặc `url.query` (chứa token/email), `db.statement` (tham số câu SQL chưa bind placeholder chứa PII), `rpc.request` payload và thông điệp `exception.message`/`exception.stacktrace` khi ứng dụng in nguyên đối tượng đầu vào vào lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế bước redaction hoặc filtering trước storage để tránh lưu dữ liệu nhạy cảm ra sao?"
+        knowledge: "Vận dụng các processor làm sạch dữ liệu (`redaction`, `attributes`, `transform` dùng OTTL) đặt ngay trước `batch` và `jaeger_storage_exporter` trong pipeline Jaeger v2: xóa bỏ hoàn toàn các header nhạy cảm, dùng regex mask giá trị token/thẻ tín dụng/email trong span attributes và exception event, hoặc chỉ giữ theo danh sách allowlist các khóa an toàn đã được phê duyệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt mã hóa dữ liệu với loại bỏ dữ liệu nhạy cảm khỏi trace về mục tiêu bảo vệ như thế nào?"
+        knowledge: "Phân biệt rõ phạm vi bảo vệ của hai biện pháp: mã hóa (encryption in-transit/at-rest) bảo vệ dữ liệu khỏi kẻ tấn công nghe lén mạng hoặc đánh cắp ổ đĩa, nhưng người dùng có quyền truy cập hợp lệ vào Jaeger UI hoặc admin storage vẫn đọc được nội dung rõ; loại bỏ/che dấu (redaction/sanitization) xóa vĩnh viễn dữ liệu nhạy cảm ngay từ nguồn/pipeline để giảm bề mặt tuân thủ (PCI-DSS/GDPR) và hạn chế rủi ro lộ từ bên trong."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát quyền truy cập Jaeger Query UI và API theo service, tenant hoặc nhóm vận hành như thế nào?"
+        knowledge: "Hiểu giới hạn phân quyền tích hợp sẵn của Jaeger Query: bản thân Jaeger UI không phải hệ thống IAM chi tiết từng dòng; do đó cần đặt Jaeger Query sau Reverse Proxy / OAuth2 Proxy / API Gateway hỗ trợ OIDC/SSO để xác thực người dùng, kết hợp phân tách cụm/tenant (hoặc chỉ truyền tenant header hợp lệ qua proxy đối với storage hỗ trợ multi-tenancy) để từng nhóm chỉ xem được phạm vi dữ liệu cho phép."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá nguy cơ một người dùng có thể tìm trace chứa thông tin khách hàng ngoài phạm vi được phép ra sao?"
+        knowledge: "Đánh giá rủi ro leo thang truy cập ngang (horizontal privilege escalation) trên hệ thống tracing dùng chung: nếu mọi kỹ sư đều truy cập cùng một Jaeger Query UI mà không cô lập tenant hoặc trace vẫn lưu `user_id`, `email`, payload đơn hàng trong tag/event, bất kỳ người dùng nội bộ nào cũng có thể tìm kiếm chéo thông tin khách hàng của sản phẩm khác hoặc môi trường production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tổ chức audit truy vấn và thao tác quản trị đối với dữ liệu trace nhạy cảm như thế nào?"
+        knowledge: "Thiết lập dấu vết kiểm toán ở hai lớp: tại tầng gateway/proxy đứng trước Jaeger Query UI/API ghi nhận access log gồm danh tính người dùng (OIDC user), thời điểm, IP và URL/tham số truy vấn (`traceID`, `service`, `tags`); tại tầng thay đổi cấu hình pipeline/storage ghi nhận audit log qua GitOps và Kubernetes audit để truy vết ai đã sửa quy tắc redaction hoặc quyền truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định những dữ liệu nào nên loại bỏ trước khi chia sẻ trace với nhà cung cấp hoặc nhóm hỗ trợ bên ngoài ra sao?"
+        knowledge: "Áp dụng quy trình làm sạch trace export (JSON trace file) trước khi gửi ra ngoài: kiểm tra và xóa/ẩn toàn bộ thông tin định danh khách hàng (PII), IP/hostname nội bộ, tên bảng/câu lệnh SQL nhạy cảm, token/cookie trong attributes và các đường dẫn mã nguồn nội bộ trong stack trace, chỉ giữ cấu trúc timeline, độ trễ, mã lỗi và tên span khái quát đủ để phân tích kỹ thuật."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế quy trình thu hồi credential nếu endpoint OTLP hoặc storage secret bị lộ như thế nào?"
+        knowledge: "Thực hiện quy trình ứng phó sự cố lộ secret: lập tức tạo credential/token/certificate mới song song (hoặc thu hồi ngay lập tức khóa cũ nếu đã bị khai thác), cập nhật Kubernetes Secret hoặc Vault, thực hiện rolling reload/restart Jaeger v2 và các client liên quan để cắt kết nối cũ, kiểm tra log truy cập storage/OTLP để đánh giá phạm vi bị lạm dụng hoặc dữ liệu rác bị bơm vào."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chiến lược lấy mẫu Head Sampling và Tail Sampling"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích head sampling khác tail sampling về thời điểm quyết định giữ trace và yêu cầu dữ liệu như thế nào?"
+        knowledge: "Phân biệt dựa trên thời điểm ra quyết định và ngữ cảnh sẵn có: head sampling quyết định ngay tại điểm bắt đầu của root span (trước khi biết request thành công hay lỗi, nhanh hay chậm), ít tốn tài nguyên vì phần lớn span bị bỏ sớm tại SDK; tail sampling trì hoãn quyết định ở tầng collector sau khi thu thập đủ toàn bộ span của một trace, cho phép giữ có chọn lọc theo kết quả lỗi hoặc latency nhưng đòi hỏi RAM đệm và định tuyến tập trung."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn tỷ lệ head sampling dựa trên lưu lượng, chi phí và mục tiêu điều tra ra sao?"
+        knowledge: "Cân đối giữa thông lượng traffic và ngân sách lưu trữ: với hệ thống lưu lượng rất cao (hàng chục nghìn RPS), giữ 100% ở SDK gây tốn CPU, mạng và chi phí storage khổng lồ nên chọn tỷ lệ head sampling thấp hơn (vd 1%-10%) đủ tạo mẫu đại diện thống kê; với dịch vụ lưu lượng thấp hoặc luồng giao dịch trọng yếu, có thể giữ tỷ lệ cao hoặc 100% để không bỏ sót lỗi hiếm gặp."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt probabilistic sampling và rate-limiting sampling khi cần kiểm soát lượng trace như thế nào?"
+        knowledge: "So sánh hai cơ chế giới hạn lưu lượng: probabilistic sampling giữ một tỷ lệ phần trăm cố định (vd 10% dựa trên hash `trace_id`), nên lượng span lưu trữ vẫn tăng tuyến tính khi traffic bùng nổ đột biến; rate-limiting sampling giới hạn số trace tối đa mỗi giây (traces/s), bảo vệ cứng trần chi phí storage và collector khi có spike nhưng làm tỷ lệ phần trăm mẫu co lại khi tải cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định các rủi ro khi sampling ở SDK khiến trace bị thiếu span do các service dùng cấu hình khác nhau ra sao?"
+        knowledge: "Hiểu cơ chế kế thừa quyết định sampling của OpenTelemetry (`ParentBased` sampler): mặc định các service downstream tuân theo cờ `sampled` trong `traceparent` do root service quyết định. Nếu một service downstream cấu hình sampler độc lập (bỏ qua `ParentBased`) với tỷ lệ khác hoặc từ chối ghi dù `sampled=1`, trace sẽ bị mất các span ở service đó tạo thành trace khuyết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế tail sampling để ưu tiên trace có lỗi hoặc latency vượt ngưỡng như thế nào?"
+        knowledge: "Sử dụng `tail_sampling` processor trong pipeline collector/Jaeger v2 với nhiều policy kết hợp (OR logic): thiết lập policy `status_code` (giữ toàn bộ trace có bất kỳ span nào mang `ERROR`), policy `latency` (giữ trace có thời lượng vượt ngưỡng `threshold_ms` xác định) kết hợp thêm một policy `probabilistic` tỷ lệ nhỏ để giữ mẫu đại diện cho các request bình thường."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao tail sampling cần gom các span của cùng trace trước khi đưa ra quyết định như thế nào?"
+        knowledge: "Hiểu tính chất đến rời rạc của span trong hệ phân tán: một trace gồm nhiều span phát ra từ nhiều microservice ở các thời điểm khác nhau (root span kết thúc sau cùng, còn span con lỗi có thể tới trước hoặc sau). Collector chạy `tail_sampling` phải giữ tạm toàn bộ span có cùng `trace_id` trong bộ nhớ suốt cửa sổ chờ để kiểm tra điều kiện trên bất kỳ span thành phần nào trước khi quyết định giữ hay hủy cả trace."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá ảnh hưởng của trace timeout và decision wait duration đến khả năng giữ đủ span trong tail sampling ra sao?"
+        knowledge: "Cân chỉnh hai tham số thời gian cốt lõi trong `tail_sampling`: `decision_wait` là khoảng thời gian collector đợi kể từ span đầu tiên của trace trước khi chốt quyết định (nếu quá ngắn so với độ trễ tối đa của request, span con/root span kết thúc muộn sẽ không kịp được xét hoặc bị tách rời; nếu quá dài làm tăng mạnh RAM giữ `num_traces` trong bộ nhớ)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích vì sao tail sampling có thể quyết định sai khi các span của cùng trace được phân phối đến nhiều collector replica khác nhau?"
+        knowledge: "Nhận diện lỗi kiến trúc phân tán kinh điển: nếu nhiều replica Jaeger v2/OTel Collector đứng sau LoadBalancer round-robin thông thường, span A (lỗi) của `trace_id=X` có thể rơi vào replica 1 còn span B (bình thường) rơi vào replica 2. Replica 2 không nhìn thấy span lỗi nên drop span B, khiến ngay cả khi replica 1 giữ span A thì trace kết quả vẫn bị mất span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tổ chức routing theo trace ID để các span cùng trace đến đúng nơi thực hiện tail sampling ra sao?"
+        knowledge: "Áp dụng mô hình hai tầng (Two-tier Collector Architecture): tầng 1 gồm các collector stateless tiếp nhận OTLP từ ứng dụng và dùng `loadbalancing` exporter với khóa định tuyến mặc định là `traceID` (consistent hashing) đẩy về tầng 2; tầng 2 gồm các collector/Jaeger v2 chạy `tail_sampling` đảm bảo 100% span của cùng một `trace_id` hội tụ về đúng một replica."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn chính sách giữ trace lỗi, trace chậm và một mẫu trace thành công để hỗ trợ nhiều mục tiêu vận hành như thế nào?"
+        knowledge: "Thiết kế bộ policy đa mục tiêu trong `tail_sampling`: giữ trace lỗi (debug sự cố), giữ trace chậm vượt ngưỡng SLA (tối ưu hiệu năng tail latency), giữ 100% cho các operation quan trọng ít gặp (như thanh toán) và giữ tỷ lệ nhỏ (vd 1-5%) trace thành công để làm đường cơ sở (baseline) so sánh hành vi bình thường với bất thường, kèm giới hạn tổng tốc độ khi cần chống ngập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đo tỷ lệ trace bị drop do sampling và phân biệt với trace mất do lỗi exporter ra sao?"
+        knowledge: "Đối chiếu các metric nội bộ đặc thù của collector: quyết định của `tail_sampling` được phản ánh qua các metric đếm số trace được quyết định theo từng policy (`sampled` vs `not_sampled` trên `otelcol_processor_tail_sampling_*`); trong khi mất dữ liệu do nghẽn hoặc lỗi lưu trữ thể hiện qua `otelcol_processor_refused_spans`, `otelcol_exporter_send_failed_spans` và `queue_size` đầy."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm tra vì sao trace lỗi không được giữ lại dù policy tail sampling đã cấu hình như thế nào?"
+        knowledge: "Rà soát 4 nguyên nhân phổ biến: (1) ứng dụng chỉ trả HTTP 500 hoặc log exception nhưng quên set `span.status = ERROR` trong khi policy chỉ kiểm tra `status_code`; (2) đầu vào đã bị head sampling drop từ SDK trước khi tới collector; (3) các span bị phân tán qua nhiều replica không dùng `loadbalancing` theo `trace_id`; (4) `decision_wait` ngắn hơn thời gian xuất hiện span lỗi hoặc `num_traces` quá nhỏ gây đuổi trace cũ khỏi cache sớm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ cân bằng chi phí lưu trữ với nhu cầu phân tích hiếm gặp khi sampling rate thay đổi theo tải ra sao?"
+        knowledge: "Kết hợp chính sách thích ứng và phân lớp lưu lượng: dùng `rate_limiting` hoặc policy kết hợp (`and`) giới hạn trần span mỗi giây đối với các lỗi lặp hàng loạt (tránh bão lỗi làm nổ storage) nhưng vẫn ưu tiên giữ lại mẫu cho các service/endpoint ít lưu lượng bằng quy tắc riêng, và tách riêng bộ đếm metrics trước sampling để số liệu thống kê không bị méo khi rate thay đổi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ đánh giá sampling làm thay đổi độ chính xác của service dependency graph và thống kê tần suất gọi giữa các service ra sao?"
+        knowledge: "Hiểu tác động sai lệch thống kê (sampling bias): nếu dùng head sampling đồng nhất (uniform probabilistic), cấu trúc dependency graph vẫn giữ tỷ lệ tương đối nhưng tổng số lượt gọi bị thu nhỏ theo tỷ lệ lấy mẫu; nếu dùng tail sampling thiên về trace lỗi/chậm, dependency graph và số lượng call suy từ trace sẽ bị lệch mạnh về phía nhánh hay lỗi. Để có số liệu RED và dependency chính xác tuyệt đối, cần sinh metrics/graph từ `spanmetrics`/`servicegraph` connector trước bước sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định cách phối hợp sampling ở SDK, collector gateway và backend để không vô tình sampling nhiều lần ra sao?"
+        knowledge: "Áp dụng nguyên tắc phân công duy nhất một tầng quyết định (hoặc kết hợp có tính toán rõ ràng): tránh đặt head sampling ngẫu nhiên ở SDK nếu tầng gateway phía sau đã chạy tail sampling (vì SDK đã vứt bỏ trước nhiều trace lỗi trước khi collector kịp nhìn thấy); nếu buộc phải giảm tải ở biên với traffic khổng lồ, chỉ đặt head sampling ở SDK root (`AlwaysOn` cho đường dẫn quan trọng, tỷ lệ cố định cho đường dẫn nhiễu) và ghi nhận hệ số nhân rõ ràng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phân tích span, biểu đồ phụ thuộc dịch vụ và tương quan đa tín hiệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng Jaeger Query UI để tìm trace theo service, operation, thời gian và tag như thế nào?"
+        knowledge: "Nắm cách khoanh vùng tìm kiếm hiệu quả trên Jaeger Query UI: chọn bắt buộc `Service` (và thu hẹp `Operation` nếu biết endpoint), giới hạn `Lookback` theo khung thời gian sát sự cố để giảm tải storage, dùng `Min Duration` hoặc `Max Duration` tìm tail latency, và lọc `Tags` bằng cú pháp `key=value` (như `http.response.status_code=500` hoặc `error=true`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích một trace có thời lượng cao để tìm span chậm nhất và phân biệt thời gian chờ với thời gian xử lý ra sao?"
+        knowledge: "Đọc biểu đồ waterfall và thông số `Self Time` (thời gian tự xử lý của span trừ đi thời gian gọi các span con đồng bộ) trong Jaeger: một span có tổng duration lớn nhưng `Self Time` nhỏ nghĩa là nó chỉ đang chờ một downstream/DB trả lời; ngược lại `Self Time` chiếm đa số thời lượng cho thấy tắc nghẽn CPU, lock hoặc đoạn I/O chưa được instrument bên trong chính service đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định span lỗi đầu tiên trong một trace có nhiều service cùng trả lỗi như thế nào?"
+        knowledge: "Hiểu hiệu ứng lan truyền lỗi ngược từ downstream lên upstream: khi service sâu nhất (hoặc DB) lỗi, các service gọi phía trên cũng bắt lỗi và đánh dấu `error=true`, khiến cả cây đều đỏ. Cần duyệt sâu xuống các span lá (leaf spans) có trạng thái lỗi sớm nhất trên trục thời gian và kiểm tra `exception` event hoặc thông điệp lỗi gốc để không nhầm triệu chứng tại API gateway là nguyên nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt span cha chậm vì chờ span con với span cha tự xử lý chậm qua timeline ra sao?"
+        knowledge: "Quan sát vị trí và tỷ lệ phủ của thanh span con nằm dưới thanh span cha trên timeline Jaeger: nếu span con chiếm gần trọn chiều dài span cha thì nguyên nhân chậm nằm ở downstream; nếu có khoảng trống lớn trước khi span con đầu tiên bắt đầu, giữa hai span con liên tiếp, hoặc sau khi span con cuối cùng đã kết thúc mà span cha vẫn chạy thì thời gian đó thuộc về xử lý nội bộ (CPU, GC, thread pool queue) của span cha."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng span tags và events để xác định loại lỗi mà không cần đọc toàn bộ log ứng dụng như thế nào?"
+        knowledge: "Khai thác thông tin chẩn đoán có sẵn ngay trong chi tiết span trên Jaeger UI: xem `Tags`/`Process` để nắm mã trạng thái HTTP/gRPC/DB (`http.response.status_code`, `rpc.grpc.status_code`, `db.system`), host/pod (`k8s.pod.name`, `service.version`), và mở mục `Logs`/`Events` của span để đọc trực tiếp `exception.type`, `exception.message`, `exception.stacktrace` hoặc mốc retry/timeout."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao trace duration có thể lớn hơn tổng thời gian CPU thực tế của các service như thế nào?"
+        knowledge: "Phân biệt wall-clock latency với CPU time: tổng thời lượng một trace bao gồm cả thời gian chờ mạng (network RTT), chờ phản hồi từ database/API bên thứ ba, chờ lock đồng bộ hóa, chờ hàng đợi trong message broker hoặc thread pool bị nghẽn, vốn không tiêu tốn CPU mà chỉ làm kéo dài thời gian phản hồi thực tế của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định critical path khi một request gọi song song nhiều service và chỉ một nhánh chậm ra sao?"
+        knowledge: "Vận dụng kỹ thuật tìm đường găng (critical path analysis): trên cây span có fan-out song song (A gọi B, C, D cùng lúc), chỉ nhánh nào kết thúc muộn nhất ngay trước thời điểm span cha tiếp tục công việc mới là nhánh quyết định độ trễ tổng thể (A bị chặn bởi nó). Các nhánh con kết thúc sớm hơn không nằm trên critical path nên tối ưu chúng sẽ không làm giảm độ trễ của request đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ so sánh nhiều trace của cùng operation để nhận diện thay đổi về latency sau một lần deploy như thế nào?"
+        knowledge: "Sử dụng tính năng Compare Traces trên Jaeger UI (so sánh hai trace hoặc trace nhanh bình thường trước deploy với trace chậm sau deploy của cùng `service` + `operation`): đối chiếu sự thay đổi về cấu trúc cây span (có thêm lời gọi mới, thay đổi số lượng DB queries hay retry không), biến đổi `service.version` và sự phình to thời lượng ở từng node tương ứng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ sử dụng trace search để khoanh vùng lỗi theo version hoặc deployment environment ra sao?"
+        knowledge: "Tận dụng resource attributes chuẩn được gắn ở tầng `Process` của Jaeger (`service.version`, `deployment.environment`, `k8s.deployment.name`): lọc đồng thời `error=true` kèm tag `service.version=vX.Y.Z` hoặc `deployment.environment=production` trên Jaeger Query UI/API để xác định nhanh lỗi chỉ xuất hiện ở bản phát hành canary/mới hay xảy ra trên mọi phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ chẩn đoán giới hạn tìm kiếm theo tag khi thuộc tính chưa được index hoặc storage backend không hỗ trợ truy vấn đó ra sao?"
+        knowledge: "Hiểu cơ chế lập chỉ mục phụ thuộc vào loại storage backend và cấu hình mapping: một số backend (như Cassandra hoặc storage tối giản) chỉ index tốt một số khóa cố định hoặc tốn chi phí quét lớn với truy vấn nhiều tag kết hợp (`AND` phức tạp, wildcard); trong Elasticsearch/OpenSearch, nếu tag mới chưa được index hoặc vượt giới hạn field mapping, kết quả tìm kiếm theo tag sẽ rỗng hoặc báo lỗi truy vấn dù mở trực tiếp bằng `trace_id` vẫn thấy thuộc tính đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định cách phân biệt trace bị lỗi ở client, gateway, service trung gian hay database bằng span status và quan hệ cha con ra sao?"
+        knowledge: "Đọc kết hợp `span.kind` (`CLIENT`, `SERVER`, `PRODUCER`, `CONSUMER`), `span.status` và mã lỗi trên từng tầng quan hệ cha-con: nếu span `CLIENT` của service A báo lỗi timeout/connection refused mà không có span `SERVER` tương ứng ở service B thì lỗi nằm ở mạng/gateway hoặc service B chưa kịp nhận; nếu span DB lá báo lỗi cú pháp/constraint thì lỗi gốc tại DB/query; nếu span `SERVER` nhận 200 từ mọi con nhưng vẫn trả 500 thì lỗi xử lý nội bộ service đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân tích các span có khoảng trống thời gian lớn để tìm bước chờ queue hoặc retry bị thiếu instrumentation như thế nào?"
+        knowledge: "Nhận diện vùng tối quan sát (observability blind spots) trên timeline: khi thấy một khoảng trống dài giữa điểm kết thúc của span `PRODUCER`/caller và điểm bắt đầu của span `CONSUMER`/callee hoặc giữa hai span con tuần tự, cần kiểm tra khả năng chờ trong hàng đợi nội bộ/message queue, thời gian backoff giữa các lần retry chưa tạo event, thời gian lấy kết nối từ connection pool hoặc hàm nặng chưa gắn manual span."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ nhận diện N+1 calls hoặc fan-out quá rộng qua nhiều span cùng loại trong một trace như thế nào?"
+        knowledge: "Quan sát mẫu lặp bất thường trong cây span của Jaeger: biểu hiện rõ nhất là số lượng span tăng vọt (hàng chục đến hàng nghìn span con) mang cùng tên operation (như `SELECT ...` tới DB hoặc `GET /items/{id}` tới cùng microservice) xếp nối tiếp kiểu bậc thang (N+1 tuần tự làm cộng dồn tổng latency rất lớn) hoặc xếp chồng song song quá mức (fan-out không giới hạn gây nghẽn connection pool)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ xác định service downstream gây tail latency bằng cách so sánh duration và dependency trong nhiều trace ra sao?"
+        knowledge: "Tổng hợp mẫu trên tập các trace thuộc phân vị chậm (`Min Duration` cao) thay vì chỉ nhìn một trace đơn lẻ: kiểm tra lặp lại qua nhiều trace chậm xem cùng một downstream service, endpoint hoặc truy vấn DB có thường xuyên nằm trên critical path với độ trễ bất thường hay không, đối chiếu với chế độ xem `Trace Statistics` / `System Architecture` để tách biệt sự cố nhất thời với nút thắt hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ sử dụng service dependency graph để phát hiện service gọi nhầm đích hoặc phát sinh vòng phụ thuộc như thế nào?"
+        knowledge: "Khai thác tab `System Architecture` (Dependency Graph) trong Jaeger UI để kiểm tra kiến trúc vận hành thực tế: phát hiện các cạnh gọi bất thường (ví dụ service staging gọi nhầm sang DB/service production, service biên gọi trực tiếp vào tầng nội bộ bỏ qua gateway) hoặc phát hiện chu trình phụ thuộc hai chiều (`A -> B -> A`) gây rủi ro deadlock và suy giảm hiệu năng dây chuyền."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ giải thích cách dữ liệu trace được tổng hợp thành service dependency graph và những giới hạn khi trace bị sampling ra sao?"
+        knowledge: "Hiểu cơ chế dựng đồ thị phụ thuộc từ cặp quan hệ cha-con (`parent.service.name` -> `child.service.name`) từ các span đã lưu hoặc thông qua `servicegraph` connector/Spark job. Giới hạn khi trace đã bị sampling trước đó là các cạnh có tần suất gọi thấp có thể bị sót hoàn toàn khỏi đồ thị và số đếm lưu lượng (call count) giữa hai service sẽ không chính xác bằng việc tính metric trước khi sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ phân biệt dependency graph suy ra từ trace với sơ đồ kiến trúc được khai báo thủ công như thế nào?"
+        knowledge: "So sánh dữ liệu thực chứng runtime với tài liệu thiết kế tĩnh: sơ đồ kiến trúc thủ công thể hiện ý định thiết kế ban đầu nhưng dễ bị lỗi thời khi code thay đổi; dependency graph từ trace phản ánh lưu lượng giao tiếp thực sự đang diễn ra trong production (kể cả những kết nối ngầm hoặc gọi nhầm không có trong tài liệu), nhưng chỉ nhìn thấy được các thành phần đã được gắn instrumentation và truyền context đúng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 17
+        question: "Bạn sẽ kết hợp trace với logs và metrics để chuyển từ cảnh báo latency đến nguyên nhân gốc ra sao?"
+        knowledge: "Thực hiện quy trình điều tra tam giác (Three Pillars workflow): (1) Metrics (RED metrics/SLO alert) phát hiện nhanh khung thời gian, service và endpoint có `p99` hoặc error rate tăng; (2) Chuyển sang Jaeger (hoặc qua Exemplars) tìm các trace chậm/lỗi trong đúng khung thời gian đó để xác định chính xác hop/DB nào là critical path; (3) Dùng `trace_id` truy vấn chi tiết logs ứng dụng liên quan để xem dữ liệu nghiệp vụ và ngữ cảnh chi tiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 18
+        question: "Bạn sẽ liên kết trace ID trong log với kết quả truy vấn Jaeger để điều tra một request cụ thể như thế nào?"
+        knowledge: "Áp dụng cơ chế log-trace correlation: ứng dụng cấu hình logging library tự động chèn `trace_id` (và `span_id`) từ active OpenTelemetry context vào mọi dòng structured log (JSON); khi điều tra một bản ghi log lỗi trên hệ thống log (như Loki/Elasticsearch), kỹ sư lấy `trace_id` mở trực tiếp đường dẫn `/trace/<trace_id>` trên Jaeger Query UI (hoặc qua Derived Fields link trong Grafana) để xem toàn cảnh hành trình trước và sau lỗi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 19
+        question: "Bạn sẽ đối chiếu p99 latency từ metrics với trace mẫu để xác định service gây chậm ra sao?"
+        knowledge: "Sử dụng OpenTelemetry Exemplars hoặc lọc thời gian tương ứng: từ biểu đồ histogram p99 latency của một API trên Prometheus/Grafana, lấy `trace_id` gắn trong Exemplar (hoặc lấy khung thời gian đỉnh latency và đặt `Min Duration` gần mức p99 trên Jaeger) để mở đúng các trace đại diện cho phân vị chậm, qua đó phân tích critical path xem service/DB nào gây kéo dài đuôi phân phối."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 20
+        question: "Bạn sẽ xác định thời điểm cần bổ sung instrumentation khi trace không có span cho một đoạn xử lý quan trọng như thế nào?"
+        knowledge: "Nhận diện nhu cầu mở rộng instrumentation qua dấu hiệu `Self Time` lớn bất thường hoặc khoảng trống dài trên timeline: khi biết một service mất nhiều thời gian xử lý nội bộ nhưng không có span con giải thích (ví dụ gọi thư viện nội bộ, tính toán nặng, đọc file, giao tiếp qua giao thức tùy chỉnh hoặc worker queue không có auto-instrumentation), cần thêm manual span và attribute có ý nghĩa cho đoạn xử lý đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 21
+        question: "Bạn sẽ đánh giá ảnh hưởng của trace attributes thiếu hoặc đặt tên không nhất quán đến khả năng truy vấn ra sao?"
+        knowledge: "Hiểu tác hại của sự thiếu nhất quán schema dữ liệu: cùng một thông tin nhưng service A đặt là `userId`, service B đặt `user_id` hoặc quên gắn `deployment.environment` khiến truy vấn tìm kiếm trên Jaeger trả kết quả thiếu sót, không gom được thống kê theo service/version và làm giảm hiệu quả liên kết chéo với logs/metrics. Cần chuẩn hóa tại SDK hoặc ép quy tắc ánh xạ trong `transform` processor của Jaeger v2."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 22
+        question: "Bạn sẽ tổ chức dashboard hoặc liên kết từ hệ thống giám sát sang Jaeger để người trực dễ mở trace liên quan như thế nào?"
+        knowledge: "Tích hợp ngữ cảnh liền mạch trên công cụ quan sát (như Grafana): cấu hình Jaeger datasource kết hợp Data Links trên biểu đồ metrics (từ `service`, `operation`, khoảng thời gian `${__from}`-`${__to}` hoặc `trace_id` từ Exemplars) và Derived Fields trên log datasource, cho phép người trực on-call mở thẳng màn hình trace tương ứng chỉ bằng một cú nhấp chuột mà không cần tự lọc lại từ đầu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Triển khai Jaeger v2 trên Kubernetes, mở rộng và sẵn sàng cao"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn mô hình triển khai Jaeger v2 dạng Deployment, StatefulSet hoặc tách riêng ingest và query theo yêu cầu vận hành nào?"
+        knowledge: "Cân nhắc theo quy mô tải và tính trạng thái: mô hình all-in-one (Deployment kèm storage ngoài) gọn nhẹ cho môi trường nhỏ/dev; khi sản lượng lớn nên tách Deployment riêng cho nhóm Collector (nhận OTLP, chạy processor và ghi vào storage) và nhóm Query (chỉ bật `jaeger_query` phục vụ UI/API) để scale và bảo mật độc lập; chỉ dùng StatefulSet nếu bản thân Pod gắn storage cục bộ như Badger."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định những thành phần nào cần scale ngang khi ingest trace tăng nhưng truy vấn vẫn ở mức thấp ra sao?"
+        knowledge: "Áp dụng mở rộng chọn lọc theo nút thắt: khi lượng span đổ vào tăng mạnh mà số người dùng mở UI ít, chỉ cần scale ngang tầng Collector/Ingestor (hoặc cụm tầng OTel Collector chạy `tail_sampling` + Jaeger Collector) và đảm bảo storage backend đủ khả năng ghi (write throughput/nodes), trong khi giữ nguyên số replica nhỏ có HA cho dịch vụ Query để tiết kiệm tài nguyên."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế Kubernetes Service và ingress để ứng dụng trong cluster gửi OTLP đến Jaeger v2 như thế nào?"
+        knowledge: "Xử lý đúng đặc thù giao thức gRPC/HTTP2 và định tuyến nội bộ: trong cluster dùng `Service` (`ClusterIP`) trỏ tới cổng 4317 (`grpc`) và 4318 (`http`); nếu dùng OTLP gRPC trực tiếp từ nhiều ứng dụng tới nhiều replica Jaeger v2, lưu ý L4 ClusterIP giữ kết nối HTTP/2 cố định tới một Pod nên cần Headless Service kèm client-side load balancing (hoặc qua tầng Collector/Alloy/Ingress hỗ trợ gRPC L7) để cân bằng tải đều."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cấu hình network policy để chỉ workload được phép mới gửi trace vào OTLP receiver ra sao?"
+        knowledge: "Áp dụng Kubernetes `NetworkPolicy` theo mô hình mặc định từ chối (default deny ingress) trên namespace/Pod Jaeger: chỉ mở cổng 4317/4318 từ các Pod/namespace ứng dụng được gắn nhãn hợp lệ (hoặc từ Pod collector biên như Alloy/OTel Collector), mở cổng 16686 chỉ từ Ingress Controller/Proxy xác thực, và mở cổng `/metrics` chỉ từ Prometheus/Alloy scraper."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định RBAC tối thiểu khi Jaeger cần đọc metadata Kubernetes hoặc được triển khai qua operator như thế nào?"
+        knowledge: "Tuân thủ least privilege cho ServiceAccount: bản thân Jaeger v2 chỉ nhận và ghi trace thì hầu như không cần quyền Kubernetes API; nếu kích hoạt `k8sattributes` processor trong pipeline Jaeger v2 để làm giàu metadata Pod/Namespace thì chỉ cấp quyền chỉ đọc (`get`, `list`, `watch`) trên `pods`, `namespaces`, `replicasets`; còn quyền quản lý tài nguyên triển khai thuộc riêng về Operator Controller chứ không gắn vào Pod chạy runtime."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý cấu hình Jaeger v2 bằng ConfigMap, Secret và GitOps để có thể review và rollback ra sao?"
+        knowledge: "Chuẩn hóa cấu hình khai báo trên Git: lưu file YAML pipeline Jaeger v2 trong Helm chart/Kustomize sinh ConfigMap, tách riêng mật khẩu storage/TLS cert qua Kubernetes Secret (External Secrets/Sealed Secrets), chạy kiểm tra `validate` trong CI trước khi merge, đồng bộ qua ArgoCD/Flux và gắn checksum annotation vào Pod template để tự động rollout kèm khả năng rollback tức thì theo Git commit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế readiness và liveness probe cho Jaeger v2 để không restart thành phần chỉ vì storage tạm chậm như thế nào?"
+        knowledge: "Tách biệt sức khỏe tiến trình Collector/Query với trạng thái hệ thống phụ thuộc bên ngoài: sử dụng `health_check` extension (mặc định cổng 13133) cho Kubernetes `readinessProbe` và `livenessProbe` với `timeoutSeconds` và `failureThreshold` hợp lý; tuyệt đối không gắn logic ping storage vào `livenessProbe` để tránh Kubernetes restart hàng loạt Pod Jaeger v2 và làm mất sạch span đang đệm trong RAM khi storage tạm chậm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt health của receiver, exporter và query service khi Kubernetes chỉ báo Pod đang Running ra sao?"
+        knowledge: "Hiểu giới hạn của trạng thái `Pod Running`: Pod vẫn Running và pass health check ngay cả khi cổng OTLP bị NetworkPolicy chặn, `otlp` exporter/storage đang lỗi ghi 100%, hoặc `jaeger_query` không kết nối được storage để trả UI. Cần giám sát tách biệt metric nội bộ của từng thành phần (`received_spans`, `exported_spans`, `send_failed_spans`, tỷ lệ lỗi HTTP của Query API) để đánh giá sức khỏe thực chất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lập kế hoạch rolling upgrade Jaeger v2 mà vẫn duy trì tiếp nhận trace từ các ứng dụng đang hoạt động như thế nào?"
+        knowledge: "Đảm bảo zero-downtime trong quá trình cập nhật Pod: duy trì tối thiểu 2 replica (kèm `PodDisruptionBudget`), cấu hình `maxUnavailable: 0` và `maxSurge: 1` để Pod mới phải `Ready` trước khi tắt Pod cũ, kết hợp `preStop` sleep ngắn và `terminationGracePeriodSeconds` đủ lớn để Kubernetes rút Pod khỏi Service endpoints và Jaeger v2 flush hết các batch/queue đang giữ trong RAM ra storage trước khi thoát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đánh giá tương thích cấu hình và storage schema khi nâng cấp Jaeger v2 giữa các phiên bản ra sao?"
+        knowledge: "Kiểm tra trước nâng cấp theo hai phương diện: (1) cấu hình pipeline YAML (rà soát changelog các OpenTelemetry component đổi tên tham số hoặc deprecated, chạy `validate` bằng binary phiên bản mới); (2) storage schema/index template (kiểm tra xem phiên bản mới có đổi mapping Elasticsearch/OpenSearch hoặc yêu cầu nâng cấp schema Cassandra trước khi rollout không) thông qua kiểm thử trên môi trường staging."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xác định nhu cầu autoscaling collector dựa trên ingest rate và query service dựa trên tải truy vấn như thế nào?"
+        knowledge: "Chọn đúng tín hiệu kích hoạt HPA (HorizontalPodAutoscaler): cho Collector nên dựa vào CPU/RAM usage hoặc custom metric `otelcol_receiver_accepted_spans` rate và `queue_size` (lưu ý nếu collector chạy `tail_sampling` stateful thì việc scale làm đổi ring consistent hashing của `loadbalancing` exporter, dễ gây rơi trace đang mở giữa chừng nếu không dự phòng); cho Query service dựa vào CPU và request latency/RPS truy vấn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ kiểm soát resource requests và limits để Jaeger không tranh chấp CPU hoặc bộ nhớ với workload ứng dụng ra sao?"
+        knowledge: "Định cỡ cô lập tài nguyên trên node Kubernetes: đặt `requests` và `limits` rõ ràng cho Pod Jaeger (đặc biệt memory `requests == limits` kiểu Guaranteed QoS nếu chạy `tail_sampling` hoặc buffer lớn, kết hợp `memory_limiter` đặt ngưỡng dưới memory limit container ~20%), cân nhắc sử dụng `nodeSelector`/`taints` tách node cho tầng observability lớn để tránh tranh chấp CPU/I/O với ứng dụng kinh doanh."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ phân tích tác động của node failure hoặc availability zone failure đến collector, query và storage như thế nào?"
+        knowledge: "Đánh giá khả năng chịu lỗi đa vùng (Multi-AZ resilience): dùng `topologySpreadConstraints` và `podAntiAffinity` rải các replica Collector và Query qua nhiều node/AZ để khi một AZ sập thì các replica còn lại vẫn nhận OTLP và phục vụ UI; đối với storage backend, bắt buộc cấu hình replication factor phân tán qua nhiều AZ (nếu không, sập một AZ sẽ mất khả năng ghi/đọc toàn cụm dù collector vẫn chạy)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ thiết kế multi-cluster tracing để trace từ nhiều Kubernetes cluster được tìm kiếm thống nhất mà vẫn phân biệt nguồn ra sao?"
+        knowledge: "Lựa chọn mô hình tập trung hoặc liên kết đa cụm: mỗi workload cluster chạy collector biên (Alloy/OTel Collector) gắn bắt buộc resource attribute phân biệt nguồn (`k8s.cluster.name`, `cloud.region`) rồi đẩy OTLP qua kênh TLS/mTLS an toàn về một cụm Jaeger v2 + Storage trung tâm (hoặc tách collector gần cụm rồi ghi về cùng cụm storage đa vùng), giúp dựng được trace xuyên cluster trên một Query UI duy nhất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ xác định cách đưa trace từ workload ngoài Kubernetes vào Jaeger gateway một cách an toàn như thế nào?"
+        knowledge: "Thiết kế cổng tiếp nhận ngoài cluster an toàn: đặt Jaeger v2 OTLP gateway (hoặc OTel Collector biên) sau Ingress/LoadBalancer hỗ trợ TLS + HTTP/2 (cho gRPC) hoặc HTTPS (cho OTLP/HTTP), bật xác thực mTLS hoặc Bearer token header, áp dụng rate limit tránh flood và dùng `resource`/`transform` processor ép gắn thuộc tính môi trường nguồn để không giả mạo dữ liệu của cluster."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 15
+        question: "Bạn sẽ lựa chọn giữa một Jaeger backend dùng chung và nhiều backend theo tenant hoặc môi trường dựa trên tiêu chí nào?"
+        knowledge: "Cân nhắc giữa chi phí vận hành và mức độ cô lập (isolation): dùng chung một cụm tiết kiệm hạ tầng và dễ truy vấn liên dịch vụ nhưng tiềm ẩn rủi ro noisy neighbor, chia sẻ quyền truy cập dữ liệu nhạy cảm và nhiễu môi trường (dev/staging lẫn vào prod); nên tách riêng ít nhất giữa non-prod và prod, hoặc tách theo tenant khi có yêu cầu tuân thủ dữ liệu, retention và SLA tách biệt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 16
+        question: "Bạn sẽ thiết kế network và authentication cho Query UI khi người dùng truy cập từ ngoài cluster như thế nào?"
+        knowledge: "Bảo vệ tuyệt đối cổng truy cập Jaeger Query UI/API (16686): không mở trực tiếp Service ra internet bằng NodePort/LoadBalancer trần; triển khai qua HTTPS Ingress đứng sau SSO/OIDC (OAuth2 Proxy, Keycloak hoặc Zero-Trust VPN nội bộ), kiểm soát truy cập theo nhóm người dùng/RBAC ở lớp proxy, bật TLS đầu-cuối và ghi nhận access log kiểm toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tự giám sát Jaeger v2, đánh giá hiệu năng và kiểm chứng độ đầy đủ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tự giám sát Jaeger v2 bằng những metric nào về receiver, exporter, queue, storage và query latency ra sao?"
+        knowledge: "Nắm hệ thống metric nội bộ của `service.telemetry.metrics` trong Jaeger v2 (cổng Prometheus mặc định 8888): receiver (`otelcol_receiver_accepted_spans`, `otelcol_receiver_refused_spans`), processor (`otelcol_processor_refused_spans`, metric `tail_sampling`), queue & exporter (`otelcol_exporter_queue_size`, `otelcol_exporter_queue_capacity`, `otelcol_exporter_sent_spans`, `otelcol_exporter_send_failed_spans`) kết hợp metric độ trễ ghi/đọc của `jaeger_storage` và `jaeger_query`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng dashboard theo received spans, exported spans, dropped spans và storage errors để theo dõi độ đầy đủ dữ liệu như thế nào?"
+        knowledge: "Thiết kế bảng điều khiển cân bằng dòng chảy (pipeline funnel dashboard): so sánh song song tốc độ `accepted_spans` tại đầu vào với `sent_spans` tại đầu ra theo thời gian; hiển thị tỷ lệ mất dữ liệu (`refused_spans` + `send_failed_spans` + `enqueue_failed_spans`), mức độ đầy hàng đợi (`queue_size / queue_capacity`), số lượng retry/lỗi ghi storage và tài nguyên CPU/RAM để phát hiện ngay điểm rò rỉ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt số span nhận vào với số span ghi thành công khi kiểm tra tình trạng pipeline ra sao?"
+        knowledge: "Đối chiếu hai chỉ số cốt lõi tại hai đầu pipeline: `otelcol_receiver_accepted_spans` đo tổng span vào pipeline, còn `otelcol_exporter_sent_spans` đo span xuất ra storage thành công. Nếu `accepted` lớn hơn đáng kể so với `sent` mà không có cấu hình sampling/filter cố ý giảm tải ở giữa, cần kiểm tra ngay các bước processor làm rơi dữ liệu (`refused_spans`) hoặc exporter bị nghẽn (`queue_size`, `send_failed_spans`)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định nguyên nhân exporter retry tăng cao bằng cách đối chiếu metric nội bộ, log và trạng thái storage như thế nào?"
+        knowledge: "Thực hiện tam giác chẩn đoán cho retry storm: (1) xem metric `otelcol_exporter_queue_size` và `send_failed_spans` để xác nhận thời điểm bắt đầu nghẽn; (2) đọc log nội bộ Jaeger v2 tìm nguyên nhân cụ thể ở lần thử lại (timeout, HTTP 429/503, lỗi kết nối TCP/TLS hay lỗi mapping 400); (3) đối chiếu CPU, heap GC, disk I/O và bulk write queue trên cụm storage backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phát hiện tình trạng query chậm do storage hay do truy vấn quá rộng bằng những chỉ số nào?"
+        knowledge: "Tách biệt nguyên nhân chậm từ phía người dùng với sự cố hạ tầng lưu trữ: kiểm tra metric thời gian phản hồi HTTP/gRPC của `jaeger_query` theo phân vị p95/p99 và tốc độ query; đối chiếu với thông số truy vấn (khoảng lookback quá dài, lọc nhiều tag chưa index hoặc limit trả về quá lớn) và các metric nội bộ của storage (search thread pool queue, cache hit rate, disk read latency) để quyết định tối ưu truy vấn hay mở rộng storage."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đo ingest latency từ lúc ứng dụng kết thúc span đến khi trace có thể tìm thấy trong Jaeger như thế nào?"
+        knowledge: "Thực hiện phép đo đầu-cuối (end-to-end ingest latency): phát sinh một span tổng hợp (synthetic trace) có gắn timestamp kết thúc chính xác và `trace_id` đã biết qua OTLP, rồi liên tục polling `jaeger_query` API theo `trace_id` đó cho đến khi nhận được kết quả hợp lệ; hiệu thời gian phản ánh tổng thời gian qua SDK batch + collector batch timeout + exporter queue + thời gian refresh/index của storage backend."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra connection pool, thread pool và truy vấn storage khi Jaeger Query trả kết quả chậm dưới tải cao như thế nào?"
+        knowledge: "Kiểm tra nút thắt đồng thời tại tầng đọc: rà soát cấu hình số kết nối tối đa/connection pool từ `jaeger_storage` extension tới storage backend, số lượng Goroutine/CPU throttling của Pod `jaeger_query`, và kiểm tra phía backend xem search queue/thread pool có bị đầy hoặc timeout bởi các truy vấn nặng đồng thời hay không (từ đó cấu hình cache, giới hạn lookback tối đa hoặc tăng replica Query/Storage read)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá ảnh hưởng của truy vấn tìm kiếm thời gian rộng và nhiều tag đến tài nguyên backend như thế nào?"
+        knowledge: "Hiểu chi phí quét chỉ mục trên storage phân tán: truy vấn khoảng thời gian dài (nhiều ngày/tuần) kết hợp nhiều điều kiện tag hoặc `Min Duration` ép storage phải quét qua hàng chục đến hàng trăm shard/index cũ không còn nằm trong page cache RAM, gây tăng vọt disk read IOPS, CPU và làm chậm cả luồng ghi trace đang chạy song song nếu không giới hạn `max_lookback` hoặc tách node đọc/ghi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tìm nguyên nhân service dependency graph thiếu một quan hệ gọi dù các service vẫn trao đổi request bình thường như thế nào?"
+        knowledge: "Kiểm tra chuỗi điều kiện hình thành cạnh trên dependency graph: (1) dịch vụ gọi hoặc bị gọi có truyền và trích xuất `traceparent` đúng không (nếu đứt context thì hai span thuộc hai `trace_id` khác nhau, không tạo cạnh cha-con); (2) span có đặt đúng `span.kind` (`CLIENT`/`PRODUCER` và `SERVER`/`CONSUMER`) không; (3) tác vụ tổng hợp dependency (`servicegraph` connector hoặc dependency job) có chạy đủ phạm vi index và không bị lệch do sampling hay thiếu `service.name` không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm tra log nội bộ Jaeger v2 để phân biệt lỗi cấu hình component với lỗi kết nối storage như thế nào?"
+        knowledge: "Phân loại theo giai đoạn vòng đời tiến trình và từ khóa log: lỗi cấu hình component (sai tên receiver/processor, YAML syntax, thiếu extension tham chiếu) thường xuất hiện ngay lúc boot (`failed to build pipelines`, `cannot unmarshal`) khiến tiến trình không khởi động hoặc thoát; lỗi kết nối storage xảy ra trong runtime bởi exporter/storage extension (`dial tcp`, `x509`, `context deadline exceeded`, HTTP status lỗi từ DB)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế cảnh báo khi received spans cao nhưng exported spans giảm hoặc dropped spans tăng ra sao?"
+        knowledge: "Xây dựng rule cảnh báo theo tỷ lệ thất thoát và dấu hiệu nghẽn sớm thay vì đợi Pod chết: kích hoạt alert khi tỷ lệ `(refused_spans + send_failed_spans + enqueue_failed_spans) / accepted_spans` vượt ngưỡng nhỏ (vd > 1%) trong vài phút liên tục, hoặc khi `rate(otelcol_receiver_accepted_spans[5m]) > 0` mà `rate(otelcol_exporter_sent_spans[5m]) == 0` kèm `queue_size` vượt ngưỡng 75% `queue_capacity`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ lập thử nghiệm tải để xác định ngưỡng ingest và query throughput của Jaeger mà không gây ảnh hưởng production như thế nào?"
+        knowledge: "Thiết kế benchmark trên cụm staging/load-test cô lập có cấu hình tương đương production: sử dụng công cụ sinh OTLP (như `telemetrygen` hoặc k6/custom load generator) tăng dần số `spans/s` và kích thước span để đo trần CPU/RAM/queue của Collector + Storage; đồng thời chạy song song kịch bản gọi Jaeger Query API tìm theo `trace_id` và `service+tags` để đo mức suy giảm độ trễ đọc dưới tải ghi cao."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ kiểm chứng dữ liệu trace sau khi khôi phục storage hoặc chuyển backend mà không dựa duy nhất vào trạng thái Pod healthy ra sao?"
+        knowledge: "Thực hiện xác minh chức năng end-to-end (functional smoke check): gửi một trace tổng hợp có định danh duy nhất vào endpoint OTLP của Jaeger v2, xác nhận `accepted_spans` và `sent_spans` đều tăng đúng số span, sau đó gọi Jaeger Query API kiểm tra cả tìm kiếm theo `trace_id` lẫn tìm kiếm theo `service` + `tag` cho trace mới lẫn trace lịch sử trước sự cố trên storage mới."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ chọn những chỉ số nào để so sánh trước và sau khi tối ưu sampling, qua đó xác minh các trace quan trọng vẫn được giữ lại?"
+        knowledge: "So sánh cặp chỉ số chi phí và độ phủ sự cố: kiểm tra mức giảm tổng `exported_spans/s` và dung lượng lưu trữ phát sinh mỗi giờ (đạt mục tiêu chi phí); đồng thời đối chiếu số lượng trace có `error=true`, số lượng trace vượt ngưỡng latency SLA và sự hiện diện đầy đủ của các operation trọng yếu trên Jaeger UI so với thống kê từ `spanmetrics` trước sampling để chắc chắn không lọc nhầm luồng quan trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 14
+        question: "Bạn sẽ phân tích hiện tượng Jaeger Query UI hoạt động nhưng kết quả tìm kiếm luôn rỗng bằng cách kiểm tra ingest, storage và time range ra sao?"
+        knowledge: "Kiểm tra loại trừ 3 nguyên nhân khiến UI xanh nhưng không ra kết quả: (1) đầu vào chưa có dữ liệu hoặc bị rơi trên đường (`accepted_spans == 0` hoặc `sent_spans == 0`); (2) storage backend và `jaeger_query` trỏ sai tên index prefix/cluster/namespace hoặc storage gặp lỗi ghi/mapping; (3) lệch múi giờ/clock skew hoặc khung `Lookback` trên UI không bao phủ đúng timestamp của các span đã lưu (thử mở trực tiếp một `trace_id` cụ thể để kiểm chứng)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chẩn đoán mất dữ liệu truy vết và thiết kế kiến trúc Jaeger v2"
+    questions:
+      - index: 0
+        question: "Nếu ứng dụng gửi OTLP thành công nhưng Jaeger không tìm thấy trace, bạn sẽ lần theo receiver, processor, exporter và storage như thế nào?"
+        knowledge: "Lần theo đường chảy span qua 4 trạm kiểm soát: (1) kiểm tra `otelcol_receiver_accepted_spans` trên Jaeger v2 xem nhận đúng cổng/giao thức chưa hay bị `refused_spans`; (2) kiểm tra các processor (`filter`, `tail_sampling`, `memory_limiter`) xem trace có bị drop có chủ đích hay do quá tải không; (3) kiểm tra `otelcol_exporter_sent_spans` và `send_failed_spans`/log lỗi ghi storage; (4) kiểm tra trực tiếp index/clock skew trên storage backend và `jaeger_query`."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một trace chỉ có span của service đầu tiên, bạn sẽ kiểm tra context propagation và cấu hình exporter ở các service sau ra sao?"
+        knowledge: "Tách bạch hai nguyên nhân đứt chuỗi hoặc thiếu dữ liệu ở downstream: kiểm tra ở các service sau xem có phát sinh thành các trace độc lập mới (do quên truyền hoặc trích xuất `traceparent`, khác chuẩn propagator như W3C vs B3, hoặc proxy trung gian xóa header) hay hoàn toàn không có span nào được tạo/gửi (do thiếu instrumentation, exporter trỏ sai OTLP endpoint, sai protocol gRPC/HTTP hoặc bị `NetworkPolicy` chặn)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu trace xuất hiện trong Jaeger nhưng thiếu span của một nhánh xử lý bất đồng bộ, bạn sẽ điều tra message headers, sampling và consumer instrumentation như thế nào?"
+        knowledge: "Kiểm tra 3 điểm gãy đặc thù của luồng bất đồng bộ: (1) Producer có inject `traceparent` vào message headers/attributes trước khi gửi vào Kafka/RabbitMQ/SQS và Consumer có extract để tạo span con/link không (cẩn trọng khi đẩy vào thread pool mất context); (2) Consumer có cấu hình `ParentBased` sampler đồng bộ với Producer không; (3) thời gian nằm trong hàng đợi có vượt `decision_wait` của `tail_sampling` làm nhánh consumer tới muộn bị xử lý tách biệt hoặc drop không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu số received spans tăng nhưng exported spans đứng yên, bạn sẽ kiểm tra queue, memory limiter, exporter và storage theo thứ tự nào?"
+        knowledge: "Khoanh vùng nút thắt nội tại theo thứ tự từ điểm nghẽn trở ra: kiểm tra `memory_limiter` và processor xem có đang từ chối/chặn luồng (`processor_refused_spans`) hay `tail_sampling` đang giữ/drop hết không; kiểm tra `otelcol_exporter_queue_size` có tăng sát trần `queue_capacity` không; đọc log của `jaeger_storage_exporter` tìm lỗi timeout, auth, mapping hoặc disk full từ storage backend khiến exporter liên tục retry mà không xả được hàng đợi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu tail sampling loại bỏ trace lỗi dù span cuối cùng có error status, bạn sẽ kiểm tra routing theo trace ID và decision wait ra sao?"
+        knowledge: "Kiểm tra hai điều kiện sống còn của `tail_sampling`: (1) các span có cùng `trace_id` có chắc chắn được định tuyến về cùng một collector replica qua `loadbalancing` exporter không (nếu không, span lỗi đi sang replica khác nên replica giữ root span đánh giá nhầm là không lỗi); (2) `decision_wait` có đủ dài hơn tổng thời gian trễ tối đa trước khi span cuối báo lỗi tới nơi và `num_traces` trong cache có đủ lớn để trace chưa bị đẩy ra sớm không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu query theo service trả kết quả nhưng query theo tag không tìm thấy trace, bạn sẽ kiểm tra index, mapping và thuộc tính thực tế như thế nào?"
+        knowledge: "Đối chiếu dữ liệu thực tế lưu trong span với cơ chế lập chỉ mục của storage: mở một trace gần nhất theo `service` để xem tên khóa và kiểu giá trị thực sự của tag (ví dụ `http.response.status_code` là integer hay string, hoặc nằm ở `Process` resource attributes thay vì `Span` tags, hay đã bị `transform`/`redaction` đổi tên/xóa); kiểm tra xem storage backend (như Elasticsearch/OpenSearch/Cassandra) có bật index cho trường đó hay vượt giới hạn mapping fields không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu Jaeger v2 bị tăng RAM và query latency sau khi tăng retention, bạn sẽ phân tích ingest volume, storage và index strategy ra sao?"
+        knowledge: "Phân biệt áp lực ở collector với áp lực ở storage: việc tăng retention trực tiếp làm phình số lượng shard/index và dung lượng dữ liệu trên storage backend, kéo theo RAM cache/heap của storage node tăng cao và query quét rộng bị chậm (từ đó gây nghẽn ngược làm hàng đợi RAM trong collector Jaeger v2 phình theo); cần đánh giá lại dung lượng đĩa/RAM storage, dùng rollover theo thời gian, giảm index các tag ít dùng hoặc phân tầng hot/cold + tối ưu sampling."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu rolling upgrade làm trace bị chia thành nhiều phần hoặc mất span, bạn sẽ kiểm tra tương thích context, sampling và endpoint như thế nào?"
+        knowledge: "Kiểm tra nguyên nhân gián đoạn trong quá trình chuyển tiếp phiên bản: (1) Pod cũ tắt đột ngột trước khi drain xong `sending_queue` và `tail_sampling` buffer (thiếu `preStop`/`terminationGracePeriodSeconds`); (2) thay đổi số lượng/danh sách replica làm xáo trộn hash ring của `loadbalancing` exporter, khiến các span của một trace đang mở bị chia sang hai Pod khác nhau; (3) thay đổi chuẩn propagator/protocol hoặc cấu hình endpoint OTLP giữa các phiên bản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu một backend storage tạm ngừng hoạt động, bạn sẽ đánh giá khả năng buffer, retry và giới hạn mất trace bằng phép thử nào?"
+        knowledge: "Thực hiện bài test cô lập trên staging: đẩy lưu lượng span đại diện liên tục vào Jaeger v2 và ngắt kết nối tới storage backend trong khoảng thời gian tăng dần; theo dõi tốc độ lấp đầy `sending_queue` (`queue_size`), mức tăng RAM tới ngưỡng `memory_limiter`, hành vi retry backoff và thời điểm `enqueue_failed_spans`/`refused_spans` bắt đầu tăng. Từ đó tính được thời gian chịu lỗi thực tế trên RAM (thường ngắn) và quyết định có cần bổ sung hàng đợi bền vững (như Kafka buffer) trước storage không."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ đề xuất kiến trúc Jaeger v2 cho hệ thống microservices trên Kubernetes gồm OTLP ingestion, sampling, storage, query, bảo mật và tự giám sát như thế nào?"
+        knowledge: "Tổng hợp thành kiến trúc phân lớp sẵn sàng cho production: ứng dụng phát OTLP (W3C TraceContext) -> tầng collector biên/agent chuẩn hóa `k8sattributes`, che PII/secrets sớm, trích xuất RED metrics (`spanmetrics`/`servicegraph`) trước sampling -> định tuyến theo `trace_id` (`loadbalancing` exporter) vào cụm Jaeger v2 Collector chạy `memory_limiter`, `tail_sampling` (giữ 100% lỗi/chậm + mẫu nền), `batch` và `jaeger_storage_exporter` -> storage phân tán đa AZ có rollover/ILM (Elasticsearch/OpenSearch/ClickHouse) -> `jaeger_query` tách riêng sau OIDC proxy + TLS/NetworkPolicy + quản lý GitOps + giám sát đầy đủ funnel `accepted`/`exported`/`dropped` spans."
+        answer: ""
+        readmeRelated:
+          anchorList: []

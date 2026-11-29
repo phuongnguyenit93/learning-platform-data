@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Tenancy, Compartment và phân quyền IAM"
+    questions:
+      - index: 0
+        question: "Trong một OCI tenancy, đội A chỉ được quản trị dự án A và đội B chỉ được quản trị dự án B. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt cả hai dự án trong cùng compartment rồi phân quyền theo tag tự do."
+            explanation: "Sai: tag tự do (free-form tag) không đóng vai trò ranh giới cô lập quyền truy cập chính trong OCI IAM, nên hai đội vẫn có nguy cơ tác động chéo lên tài nguyên cùng compartment."
+          - id: "B"
+            answer: "Tạo hai VCN riêng rồi xem VCN là ranh giới IAM của dự án."
+            explanation: "Sai: VCN chỉ cô lập lớp mạng cho tài nguyên kết nối, không phải đơn vị phân cấp để áp dụng IAM policy tách quyền quản trị giữa hai đội."
+          - id: "C"
+            answer: "Tạo compartment riêng và cấp IAM policy theo từng nhóm dự án."
+            explanation: "Đúng: compartment là ranh giới logic chuẩn trong OCI để gom tài nguyên theo dự án và gán IAM policy riêng cho từng nhóm người dùng."
+          - id: "D"
+            answer: "Tạo bucket riêng từng dự án rồi dùng ACL quản lý mọi dịch vụ."
+            explanation: "Sai: bucket chỉ quản lý lưu trữ đối tượng trên Object Storage, không thể dùng làm cơ chế phân quyền cho Compute, mạng hay CSDL của toàn dự án."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Ứng dụng trên OCI Compute cần đọc Object Storage mà không nhúng API signing key của người dùng. Cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu API signing key của quản trị viên trong biến môi trường VM."
+            explanation: "Sai: lưu khóa ký API tĩnh của quản trị viên trên VM vừa lộ khóa dài hạn vừa cấp quyền quá mức cho ứng dụng."
+          - id: "B"
+            answer: "Dùng instance principal, dynamic group và IAM policy giới hạn."
+            explanation: "Đúng: dynamic group khớp định danh Compute instance cho phép dùng instance principal để nhận chứng chỉ tạm thời và gọi Object Storage theo đúng policy."
+          - id: "C"
+            answer: "Gắn auth token của người dùng vào image của Compute instance."
+            explanation: "Sai: nhúng auth token vào image làm khóa tĩnh bị sao chép theo mọi VM tạo từ image và không phù hợp chuẩn xác thực dịch vụ trên OCI."
+          - id: "D"
+            answer: "Chuyển bucket sang public để bỏ xác thực từ Compute instance."
+            explanation: "Sai: đặt bucket ở trạng thái public khiến dữ liệu bị truy cập tự do từ bên ngoài thay vì xác thực an toàn theo danh tính máy."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nhóm kiểm toán chỉ được đọc cấu hình Compute trong compartment Finance, không được sửa máy. Policy nào đáp ứng phạm vi này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp manage instance-family trong toàn tenancy cho cả nhóm kiểm toán."
+            explanation: "Sai: động từ manage cho phép toàn quyền tạo, sửa, xóa instance và phạm vi toàn tenancy vượt xa giới hạn chỉ đọc trong compartment Finance."
+          - id: "B"
+            answer: "Cấp use instance-family trong compartment Finance cho nhóm."
+            explanation: "Sai: động từ use cho phép thao tác vận hành và thay đổi trạng thái máy như khởi động, dừng hoặc cập nhật tài nguyên thuộc instance-family."
+          - id: "C"
+            answer: "Cấp read instance-family trong tenancy cho nhóm kiểm toán."
+            explanation: "Sai: phạm vi tenancy cấp quyền đọc cho mọi compartment khác trong tenancy thay vì giới hạn riêng trong compartment Finance."
+          - id: "D"
+            answer: "Cấp read instance-family trong compartment Finance cho nhóm."
+            explanation: "Đúng: động từ read cho phép xem tài nguyên và cấu hình mà không được sửa đổi, kết hợp phạm vi compartment Finance đảm bảo đúng nguyên tắc đặc quyền tối thiểu."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Mạng VCN, Compute và tính sẵn sàng trên OCI"
+    questions:
+      - index: 0
+        question: "VM tại private subnet có NSG gắn vào VNIC và chỉ được nhận SSH từ bastion 10.0.1.10. Nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mở NSG ingress TCP/22 từ 0.0.0.0/0 đến toàn bộ VNIC."
+            explanation: "Sai: mở nguồn 0.0.0.0/0 cho phép mọi địa chỉ gửi lưu lượng SSH vào VNIC, phá vỡ yêu cầu chỉ nhận kết nối từ bastion 10.0.1.10."
+          - id: "B"
+            answer: "Dùng route table điều hướng TCP/22 vào private subnet."
+            explanation: "Sai: route table chỉ định tuyến đường đi của gói tin theo dải CIDR đích, không lọc cổng TCP/22 hay địa chỉ nguồn như tường lửa trạng thái của NSG."
+          - id: "C"
+            answer: "Cho phép NSG ingress TCP/22 chỉ từ 10.0.1.10/32."
+            explanation: "Đúng: cấu hình rule ingress trên NSG giới hạn đúng giao thức TCP cổng 22 và tiền tố nguồn /32 của máy bastion."
+          - id: "D"
+            answer: "Mở NSG egress TCP/22 của máy đích tới IP bastion."
+            explanation: "Sai: kết nối SSH do bastion khởi tạo tới máy đích nên lưu lượng đi vào VNIC của máy đích thuộc chiều ingress; NSG có trạng thái tự cho phép chiều phản hồi."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Compute trong private subnet phải tải bản vá từ Internet, không có public IP và không nhận kết nối Internet đi vào. Cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng NAT gateway với route table và egress rule phù hợp."
+            explanation: "Đúng: NAT gateway cho phép tài nguyên trong private subnet không có public IP chủ động đi ra Internet tải bản vá trong khi vẫn chặn kết nối khởi tạo từ Internet vào."
+          - id: "B"
+            answer: "Gắn Internet gateway và public IP cho từng máy trong subnet."
+            explanation: "Sai: gán public IP và định tuyến qua Internet gateway làm lộ máy trực tiếp ra Internet và trái với điều kiện máy không có public IP."
+          - id: "C"
+            answer: "Dùng service gateway để tới mọi website ngoài Internet."
+            explanation: "Sai: service gateway chỉ kết nối tới các dịch vụ trong Oracle Services Network, không định tuyến ra các máy chủ hay kho gói công cộng ngoài Internet."
+          - id: "D"
+            answer: "Tạo local peering gateway để nối tới Internet trong region."
+            explanation: "Sai: local peering gateway dùng để nối hai VCN trong cùng một OCI region, không cung cấp đường truy cập ra Internet."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Compute dùng private IP cần đọc OCI Object Storage trong cùng region mà lưu lượng không đi qua Internet. Phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Internet gateway và public IP cho các máy private."
+            explanation: "Sai: sử dụng Internet gateway và public IP khiến lưu lượng đi qua đường Internet công cộng và yêu cầu cấp IP công khai cho máy."
+          - id: "B"
+            answer: "Dùng service gateway và route tới Oracle Services Network."
+            explanation: "Đúng: service gateway kết hợp route rule tới Oracle Services Network giữ toàn bộ lưu lượng truy cập Object Storage đi trên mạng nội bộ OCI trong cùng region."
+          - id: "C"
+            answer: "Dùng NAT gateway qua public subnet cho truy cập OSS."
+            explanation: "Sai: NAT gateway đưa lưu lượng ra ngoài qua Internet công cộng thay vì đi trực tiếp trong mạng riêng tới Oracle Services Network."
+          - id: "D"
+            answer: "Dùng dynamic routing gateway để truy cập Object Storage cùng region."
+            explanation: "Sai: dynamic routing gateway chủ yếu kết nối VCN với mạng on-premises hoặc VCN khác qua các attachment, không phải cổng chuyên dụng tới Object Storage nội bộ region."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Website có instance pool phía sau OCI Load Balancer; tải tăng theo CPU và giảm ban đêm. Cách mở rộng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn metric-based autoscaling vào instance pool sau Load Balancer."
+            explanation: "Đúng: cấu hình autoscaling theo metric CPU trên instance pool tự động tăng số lượng Compute VM khi tải cao và giảm lại vào ban đêm, đồng bộ đăng ký vào Load Balancer."
+          - id: "B"
+            answer: "Dùng Load Balancer tự tạo Compute VM khi lượng request tăng vượt ngưỡng."
+            explanation: "Sai: OCI Load Balancer chỉ phân phối lưu lượng tới backend set, không có chức năng tự cấp phát hay hủy Compute VM."
+          - id: "C"
+            answer: "Dùng fault domain tự tạo thêm VM khi CPU quá ngưỡng tải."
+            explanation: "Sai: fault domain là phân vùng phần cứng vật lý giúp cô lập lỗi trong một AD, không phải cơ chế tự động mở rộng số lượng máy ảo."
+          - id: "D"
+            answer: "Tăng kích thước block volume của VM khi số request tăng."
+            explanation: "Sai: tăng dung lượng lưu trữ block không giải quyết nghẽn CPU khi lưu lượng truy cập web tăng cao."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Hai Compute VM cùng availability domain cần chịu được lỗi phần cứng ảnh hưởng một nhóm host. Bố trí nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng memory của VM chính để tránh lỗi phần cứng máy chủ."
+            explanation: "Sai: nâng dung lượng RAM trên một máy chủ không giúp hệ thống sống sót khi phần cứng vật lý chứa máy đó gặp sự cố."
+          - id: "B"
+            answer: "Đưa hai VM vào cùng fault domain để giảm độ trễ nội bộ."
+            explanation: "Sai: đặt chung một fault domain khiến cả hai VM dùng chung hạ tầng phần cứng/nguồn điện nhóm host, dễ mất đồng thời khi có sự cố."
+          - id: "C"
+            answer: "Dùng cùng boot volume cho hai VM trên hai host khác nhau."
+            explanation: "Sai: boot volume chứa hệ điều hành gắn riêng cho từng VM và không thể chia sẻ đồng thời như ổ khởi động chung của hai máy độc lập."
+          - id: "D"
+            answer: "Đặt hai VM vào fault domain khác nhau trong một AD."
+            explanation: "Đúng: mỗi availability domain trong OCI có ba fault domain độc lập về phần cứng, giúp hai VM không cùng chịu ảnh hưởng khi một nhóm host lỗi."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Lưu trữ Block/Object và cơ sở dữ liệu Oracle"
+    questions:
+      - index: 0
+        question: "Database tự quản lý trên OCI Compute cần đĩa dữ liệu block bền vững, có thể tách khỏi VM và sao lưu độc lập. Nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Object Storage bucket rồi mount như đĩa block trực tiếp."
+            explanation: "Sai: Object Storage lưu trữ đối tượng qua HTTP API, không cung cấp thiết bị block trực tiếp đáp ứng độ trễ thấp và giao thức block cho CSDL."
+          - id: "B"
+            answer: "Dùng OCI Block Volume gắn vào Compute, sao lưu theo lịch."
+            explanation: "Đúng: OCI Block Volume cung cấp ổ đĩa block bền vững, có thể tháo/gắn sang VM khác và cấu hình chính sách sao lưu độc lập theo lịch."
+          - id: "C"
+            answer: "Dùng File Storage nhưng yêu cầu kết nối block raw từ VM."
+            explanation: "Sai: OCI File Storage cung cấp hệ thống tệp chia sẻ qua giao thức NFS chứ không cung cấp thiết bị block raw."
+          - id: "D"
+            answer: "Dùng boot volume duy nhất và xóa khi thay thế instance."
+            explanation: "Sai: gộp dữ liệu CSDL vào boot volume và xóa khi thay thế VM khiến dữ liệu không tách rời được và có nguy cơ mất khi thay máy."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Đối tác cần tải một object thuộc bucket OCI private trong 30 phút, không có IAM user. Cách cấp quyền nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp IAM manage objects trên toàn tenancy cho người nhận."
+            explanation: "Sai: đối tác không có IAM user và việc cấp quyền manage objects toàn tenancy vi phạm nghiêm trọng nguyên tắc đặc quyền tối thiểu."
+          - id: "B"
+            answer: "Bật bucket public-read và tắt theo lịch sau 30 phút."
+            explanation: "Sai: mở public-read khiến toàn bộ bucket bị công khai cho mọi người trên Internet trong suốt 30 phút thay vì giới hạn một object cho đối tác."
+          - id: "C"
+            answer: "Gửi API signing key của chủ bucket qua kết nối HTTPS."
+            explanation: "Sai: chia sẻ API signing key cá nhân trao toàn bộ quyền của chủ tài khoản và không giới hạn được phạm vi một object hay thời hạn 30 phút."
+          - id: "D"
+            answer: "Tạo pre-authenticated request chỉ đọc với hạn 30 phút."
+            explanation: "Đúng: pre-authenticated request (PAR) tạo URL truy cập trực tiếp không cần IAM user, giới hạn đúng quyền chỉ đọc trên đối tượng cụ thể và tự hết hạn sau 30 phút."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Báo cáo trên Object Storage ít được đọc sau 90 ngày, có thể chờ khôi phục và cần lưu ba năm. Nên giảm chi phí thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật versioning và lưu mọi phiên bản đối tượng ở lớp Standard vĩnh viễn."
+            explanation: "Sai: giữ toàn bộ phiên bản ở lớp Standard suốt ba năm làm phát sinh chi phí lưu trữ cao nhất dù dữ liệu hiếm khi được đọc."
+          - id: "B"
+            answer: "Di chuyển dữ liệu sang boot volume sau mỗi 90 ngày."
+            explanation: "Sai: boot volume là ổ khởi động khối cho Compute với chi phí đắt hơn nhiều so với Object Storage và không phù hợp lưu trữ báo cáo dài hạn."
+          - id: "C"
+            answer: "Dùng Object Storage lifecycle chuyển sang Archive theo tuổi."
+            explanation: "Đúng: Object Storage lifecycle policy tự động chuyển các báo cáo quá 90 ngày sang lớp Archive có đơn giá thấp để lưu đủ ba năm và khôi phục khi cần."
+          - id: "D"
+            answer: "Bật pre-authenticated request để giảm chi phí lưu trữ."
+            explanation: "Sai: pre-authenticated request là cơ chế tạo liên kết truy cập tạm thời, không có tác dụng phân tầng lưu trữ hay giảm chi phí dung lượng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đội phát triển muốn dùng Oracle Database nhưng giảm tối đa công việc vá phần mềm và sao lưu định kỳ. Dịch vụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Triển khai Oracle Database trên Compute và tự quản lý bản vá."
+            explanation: "Sai: tự cài đặt trên Compute buộc đội ngũ phải tự thực hiện toàn bộ việc vá hệ điều hành, vá phần mềm CSDL và vận hành sao lưu."
+          - id: "B"
+            answer: "Triển khai Oracle Database trên Block Volume tự cấu hình."
+            explanation: "Sai: Block Volume chỉ là lớp lưu trữ gắn cho VM tự quản lý, không tự động hóa công tác vá lỗi hay quản trị Oracle Database."
+          - id: "C"
+            answer: "Triển khai Oracle Database trên File Storage rồi sao lưu."
+            explanation: "Sai: thay đổi hạ tầng lưu trữ sang File Storage vẫn đòi hỏi tự quản lý phần mềm CSDL và không giải quyết mục tiêu tự động hóa vận hành."
+          - id: "D"
+            answer: "Dùng Autonomous Database để giảm việc vá và sao lưu thủ công."
+            explanation: "Đúng: Oracle Autonomous Database là dịch vụ quản trị toàn phần tự động hóa việc vá lỗi, sao lưu định kỳ, tinh chỉnh và mở rộng tài nguyên."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Giám sát, tự động hóa Terraform và kiểm soát chi phí"
+    questions:
+      - index: 0
+        question: "CPU của OCI Compute liên tục vượt 85% và đội trực cần nhận thông báo tự động. Thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Monitoring alarm trên CPU metric và gửi qua Notifications."
+            explanation: "Đúng: OCI Monitoring theo dõi chỉ số CPUUtilization, kích hoạt alarm khi vượt ngưỡng 85% liên tục và đẩy thông báo tự động qua topic của OCI Notifications."
+          - id: "B"
+            answer: "Dùng Audit để phát cảnh báo theo metric CPU vượt 85% trong năm phút."
+            explanation: "Sai: dịch vụ Audit chỉ ghi nhật ký các lời gọi API điều khiển hạ tầng trên OCI, không thu thập hay đánh giá ngưỡng metric hiệu năng CPU."
+          - id: "C"
+            answer: "Dùng Cost Analysis để phát hiện CPU tăng đột ngột."
+            explanation: "Sai: Cost Analysis dùng để phân tích chi phí và mức sử dụng hóa đơn, không phải công cụ cảnh báo hiệu năng CPU thời gian thực."
+          - id: "D"
+            answer: "Dùng Resource Manager chạy Terraform khi CPU tăng."
+            explanation: "Sai: Resource Manager là dịch vụ thực thi Terraform để cấp phát hạ tầng theo mã, không thực hiện giám sát metric CPU hay gửi cảnh báo trực."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Quản trị viên thay đổi ingress rule của NSG qua Console; cần biết danh tính và thời điểm thực hiện. Nên xem gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng VCN Flow Logs để tìm người chỉnh NSG trong Console."
+            explanation: "Sai: VCN Flow Logs ghi nhận lưu lượng gói IP đi qua VNIC theo chấp nhận/từ chối, không ghi danh tính người dùng thao tác cấu hình trên Console."
+          - id: "B"
+            answer: "Dùng Monitoring Metrics để tra lịch sử API tạo NSG."
+            explanation: "Sai: Monitoring Metrics lưu số liệu thống kê dạng chuỗi thời gian, không lưu chi tiết ai đã gọi API thay đổi quy tắc NSG."
+          - id: "C"
+            answer: "Dùng Audit để tra thời điểm, danh tính và API thay đổi NSG."
+            explanation: "Đúng: dịch vụ OCI Audit tự động ghi nhận mọi lời gọi API tới control plane, bao gồm danh tính người thực hiện, thời điểm và thao tác chỉnh sửa NSG."
+          - id: "D"
+            answer: "Dùng Object Storage lifecycle để tra ai cập nhật NSG."
+            explanation: "Sai: Object Storage lifecycle quản lý vòng đời đối tượng lưu trữ, hoàn toàn không liên quan đến nhật ký kiểm toán thao tác mạng VCN."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nhóm cần triển khai VCN và Compute bằng Terraform, phát hiện cấu hình bị sửa tay so với stack. Dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉnh toàn bộ Terraform trực tiếp trên từng Compute instance."
+            explanation: "Sai: chạy cục bộ rời rạc trên từng VM không quản lý state tập trung và dễ mất đồng bộ cấu hình giữa các thành viên."
+          - id: "B"
+            answer: "Dùng Resource Manager stack để plan, apply và phát hiện drift."
+            explanation: "Đúng: OCI Resource Manager quản lý Terraform stack cùng state tập trung và cung cấp chức năng drift detection để phát hiện sai lệch do sửa tay."
+          - id: "C"
+            answer: "Dùng Monitoring alarm để tái tạo hạ tầng khi có thay đổi."
+            explanation: "Sai: Monitoring alarm chỉ phát hiện ngưỡng metric và gửi thông báo hoặc gọi webhook, không trực tiếp thực thi plan Terraform hay so sánh drift."
+          - id: "D"
+            answer: "Chạy Resource Manager như một bản sao lưu Object Storage."
+            explanation: "Sai: Resource Manager là công cụ tự động hóa hạ tầng bằng Terraform, không phải dịch vụ sao lưu dữ liệu cho Object Storage."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Bộ phận tài chính muốn theo dõi chi phí compartment và cảnh báo khi dự báo vượt ngân sách mà không tự dừng máy. Dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo budget cho compartment và cảnh báo chi phí dự báo."
+            explanation: "Đúng: OCI Budgets cho phép gắn ngân sách theo compartment và gửi cảnh báo khi chi phí thực tế hoặc dự báo vượt ngưỡng mà không tự động tắt tài nguyên."
+          - id: "B"
+            answer: "Tạo quota để tự động dừng hóa đơn ngay khi vượt mức."
+            explanation: "Sai: compartment quota giới hạn số lượng tài nguyên được phép tạo mới, không theo dõi ngân sách theo tiền hay phát cảnh báo dự báo chi phí."
+          - id: "C"
+            answer: "Dùng NSG giới hạn dung lượng lưu trữ của compartment."
+            explanation: "Sai: NSG là quy tắc tường lửa mạng cho VNIC, không kiểm soát dung lượng lưu trữ hay ngân sách tài chính của compartment."
+          - id: "D"
+            answer: "Dùng Audit thay thế budget để chặn tạo tài nguyên mới."
+            explanation: "Sai: dịch vụ Audit chỉ ghi lại lịch sử sự kiện API phục vụ truy vết và tuân thủ, không giám sát ngân sách chi tiêu hay chặn cấp phát tài nguyên."
+        correctAnswerId: "A"

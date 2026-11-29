@@ -1,0 +1,667 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình đe dọa và các lớp mã hóa lưu trữ"
+    questions:
+      - index: 0
+        question: "Một tổ chức cần bảo vệ database dump bị đánh cắp khỏi kho backup; bước đầu tiên khi thiết kế encryption at rest là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lập threat model cho tài sản, đối thủ và ranh giới tin cậy."
+            explanation: "Trước khi chọn lớp mã hóa hay nơi giữ khóa, cần xác định rõ tài sản cần bảo vệ, kịch bản kẻ tấn công (truy cập kho backup, ổ đĩa vật lý hay DBA) và ranh giới tin cậy để chọn kiểm soát đúng lớp."
+          - id: B
+            answer: "Chọn thuật toán mạnh nhất rồi áp dụng đồng nhất cho mọi hệ thống lưu trữ."
+            explanation: "Chọn thuật toán mạnh nhưng áp dụng máy móc ở sai lớp (ví dụ chỉ mã hóa ổ đĩa nhưng không bảo vệ dump) vẫn không ngăn được kẻ đọc được bản sao ở kho lưu trữ."
+          - id: C
+            answer: "Bật mã hóa ổ đĩa ở production và giả định mọi bản sao đều được bảo vệ."
+            explanation: "Mã hóa ổ đĩa ở máy production chỉ bảo vệ đĩa vật lý tại đó; khi dump được xuất ra và gửi sang kho backup thì dữ liệu không còn được bảo vệ bởi lớp đĩa cũ."
+          - id: D
+            answer: "Chỉ kiểm tra quyền truy cập kho backup vì dữ liệu đã nằm trong mạng nội bộ."
+            explanation: "Chỉ dựa vào kiểm soát truy cập mạng nội bộ bỏ qua rủi ro rò rỉ thông tin xác thực, lạm quyền nội bộ hoặc sao chép trái phép từ kho backup."
+        correctAnswerId: A
+      - index: 1
+        question: "Full-disk encryption bảo vệ dữ liệu tốt nhất trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng đang chạy bị khai thác và đọc dữ liệu qua tài khoản hợp lệ."
+            explanation: "Khi hệ thống đang chạy và volume đã mở khóa, mọi tiến trình/tài khoản có quyền truy cập hệ thống file đều đọc được dữ liệu bình thường."
+          - id: B
+            answer: "Thiết bị tắt hoặc media bị tháo và kẻ tấn công thiếu khóa mở volume."
+            explanation: "Full-disk encryption (FDE) mã hóa ở tầng block/volume; nó bảo vệ hiệu quả nhất khi máy bị tắt nguồn, ổ cứng bị tháo rời hoặc thiết bị bị đánh cắp mà không có khóa giải mã."
+          - id: C
+            answer: "Quản trị viên đã đăng nhập truy cập file bằng quyền hệ điều hành được cấp."
+            explanation: "Ở trạng thái volume đã mount, hệ điều hành tự động giải mã trong suốt khi đọc file nên quản trị viên có quyền OS vẫn thấy dữ liệu rõ."
+          - id: D
+            answer: "Dữ liệu được gửi qua mạng từ máy chủ tới client không đáng tin cậy."
+            explanation: "FDE chỉ bảo vệ dữ liệu khi nằm yên trên đĩa, không bảo vệ dữ liệu khi đang truyền qua mạng (đó là vai trò của encryption in transit như TLS)."
+        correctAnswerId: B
+      - index: 2
+        question: "Một máy chủ đã mở khóa volume và đang phục vụ ứng dụng; giới hạn chính của disk encryption là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Volume không thể mã hóa lại sau khi hệ điều hành đã khởi động thành công."
+            explanation: "Nhiều hệ thống cho phép mã hóa trực tuyến hoặc xoay khóa; đây không phải giới hạn bảo mật cốt lõi khi volume đã mở khóa."
+          - id: B
+            answer: "Mọi file được ghi sau khi boot đều phải dùng một khóa riêng biệt."
+            explanation: "Full-disk encryption thường dùng một volume key chung cho cả phân vùng, không bắt buộc sinh khóa riêng cho từng file ghi sau khi boot."
+          - id: C
+            answer: "Disk encryption chỉ bảo vệ metadata và không mã hóa nội dung file."
+            explanation: "FDE mã hóa toàn bộ các sector/block trên phân vùng, bao gồm cả nội dung file lẫn metadata hệ thống tệp."
+          - id: D
+            answer: "OS hoặc ứng dụng có quyền vẫn đọc được plaintext."
+            explanation: "Một khi volume đã được mount và mở khóa trong lúc vận hành, lớp đĩa giải mã trong suốt nên hệ điều hành, root/admin hoặc tiến trình bị chiếm quyền đều đọc được dữ liệu ở dạng rõ."
+        correctAnswerId: D
+      - index: 3
+        question: "Transparent Database Encryption (TDE) thường bảo vệ dữ liệu ở lớp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi giá trị trả về cho ứng dụng đều được mã hóa trước khi truy vấn."
+            explanation: "TDE giải mã trong suốt tại tầng database engine khi đọc trang dữ liệu, nên kết quả truy vấn trả về cho phiên kết nối vẫn ở dạng plaintext."
+          - id: B
+            answer: "Data file và log được mã hóa khi lưu trữ ở tầng database engine."
+            explanation: "TDE mã hóa các tệp dữ liệu (data files), tệp nhật ký giao dịch (transaction logs) và thường cả bản backup ở tầng lưu trữ của database engine nhằm chống đọc trộm tệp vật lý."
+          - id: C
+            answer: "Các trường dữ liệu được mã hóa đầu cuối trước khi tới database server."
+            explanation: "Mã hóa trước khi tới database server là client-side/application-level field encryption, không phải cơ chế trong suốt của TDE."
+          - id: D
+            answer: "Quyền đọc từng hàng được kiểm soát độc lập bằng khóa riêng cho người dùng."
+            explanation: "TDE không cấp khóa giải mã riêng theo từng hàng hay từng người dùng; kiểm soát theo hàng thuộc chính sách truy cập DB hoặc mã hóa từng phần ở tầng ứng dụng."
+        correctAnswerId: B
+      - index: 4
+        question: "Một ứng dụng cần ngăn DBA đọc một số trường nhạy cảm từ database dump; lựa chọn nào bổ sung cho TDE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật thêm mã hóa volume trên máy database và giữ quyền DBA hiện tại."
+            explanation: "Mã hóa volume không ngăn được DBA truy vấn bảng hoặc xuất dump khi hệ thống đang hoạt động."
+          - id: B
+            answer: "Dùng TLS giữa ứng dụng và database nhưng lưu plaintext trên data file."
+            explanation: "TLS chỉ bảo vệ kết nối trên mạng, không che giấu dữ liệu nhạy cảm bên trong bảng hoặc file dump."
+          - id: C
+            answer: "Mã hóa trường ở tầng ứng dụng trước khi ghi dữ liệu vào database."
+            explanation: "Application-level field encryption giữ khóa ngoài tầm kiểm soát của database server/DBA, nên ngay cả trong bảng hay database dump thì các trường nhạy cảm vẫn là ciphertext."
+          - id: D
+            answer: "Ẩn cột khỏi giao diện quản trị nhưng giữ giá trị rõ trong bảng."
+            explanation: "Ẩn trên giao diện UI không ngăn được DBA hoặc người đọc file dump truy xuất trực tiếp giá trị rõ trong bảng."
+        correctAnswerId: C
+      - index: 5
+        question: "Với object storage, khác biệt cốt lõi giữa server-side và client-side encryption là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client-side chỉ mã hóa metadata; server-side chỉ mã hóa payload của object."
+            explanation: "Cả hai cơ chế đều hướng tới mã hóa nội dung payload của object (metadata thường vẫn cần ở dạng đọc được để định tuyến hoặc được xử lý riêng)."
+          - id: B
+            answer: "Client-side dùng khóa do storage provider giữ; server-side do uploader giữ."
+            explanation: "Mô tả này bị đảo ngược: với client-side encryption, khóa nằm phía client/KMS của khách hàng nên nhà cung cấp storage không giải mã được payload."
+          - id: C
+            answer: "Client mã hóa trước upload; server mã hóa khi lưu."
+            explanation: "Client-side encryption mã hóa dữ liệu trước khi gửi lên mạng nên storage provider chỉ nhận và lưu ciphertext; server-side encryption nhận dữ liệu qua TLS rồi mới mã hóa trước khi ghi xuống đĩa."
+          - id: D
+            answer: "Hai cách chỉ khác vị trí đặt bucket và không khác ranh giới tin cậy."
+            explanation: "Khác biệt lớn nhất chính là ranh giới tin cậy: client-side loại bỏ yêu cầu phải tin tưởng storage provider không nhìn thấy plaintext."
+        correctAnswerId: C
+      - index: 6
+        question: "Dữ liệu nhạy cảm có thể rơi vào swap, crash dump và file tạm; biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa hoặc hạn chế các vùng lưu tạm và kiểm soát việc tạo dump."
+            explanation: "Cần bảo vệ toàn bộ đường đi dữ liệu ngoài DB/storage chính bằng cách mã hóa hoặc tắt swap chứa bí mật, hạn chế/làm sạch file tạm và kiểm soát quyền tạo/truy cập core/crash dump."
+          - id: B
+            answer: "Chỉ bật TDE vì mọi dữ liệu tạm đều được database engine mã hóa."
+            explanation: "TDE chỉ bảo vệ các tệp của database engine, không bảo vệ swap hệ điều hành, bộ nhớ tiến trình ứng dụng hay crash dump."
+          - id: C
+            answer: "Tắt audit để tiến trình không ghi dữ liệu nhạy cảm ra ổ đĩa."
+            explanation: "Audit log đúng chuẩn không ghi plaintext bí mật; tắt audit chỉ làm mất khả năng phát hiện sự cố mà không xử lý rủi ro từ swap hay crash dump."
+          - id: D
+            answer: "Chỉ xóa file tạm khi shutdown vì swap và dump không giữ plaintext."
+            explanation: "Swap và crash dump thực tế có thể lưu nguyên bản sao bộ nhớ chứa plaintext và tồn tại lâu dài trên đĩa ngay cả sau khi tiến trình dừng."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "AEAD và Envelope Encryption"
+    questions:
+      - index: 0
+        question: "Một hệ thống cần cả bí mật và phát hiện sửa đổi ciphertext; primitive nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa AES-CBC kết hợp padding mặc định mà không cần kiểm tra tag."
+            explanation: "AES-CBC thuần chỉ cung cấp tính bí mật (và dễ bị padding oracle hoặc biến đổi bit có chủ đích nếu thiếu xác thực toàn vẹn)."
+          - id: B
+            answer: "Hash SHA-256 dữ liệu rồi lưu digest cạnh plaintext trong cùng object."
+            explanation: "Lưu digest cạnh plaintext không che giấu nội dung dữ liệu và kẻ tấn công sửa cả dữ liệu lẫn digest vẫn qua mặt được kiểm tra."
+          - id: C
+            answer: "Base64 payload và ký tên file bằng checksum không có khóa bí mật."
+            explanation: "Base64 không phải mã hóa và checksum không khóa không chống được việc sửa đổi có chủ đích."
+          - id: D
+            answer: "Authenticated encryption như AES-GCM hoặc ChaCha20-Poly1305."
+            explanation: "Các nguyên thủy AEAD (Authenticated Encryption with Associated Data) như AES-GCM hay ChaCha20-Poly1305 đồng thời bảo đảm tính bí mật cho payload và sinh authentication tag phát hiện mọi sửa đổi trái phép."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi dùng AES-GCM với cùng một khóa, yêu cầu quan trọng nhất đối với nonce là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không tái sử dụng nonce dưới cùng một khóa AES-GCM."
+            explanation: "Trong AES-GCM, nếu cùng một (key, nonce) bị dùng cho hai bản rõ khác nhau, phép XOR hai bản mã làm lộ keystream và còn cho phép kẻ tấn công khôi phục khóa xác thực GHASH để giả mạo tag."
+          - id: B
+            answer: "Nonce phải được giữ bí mật và chỉ KMS mới được phép đọc giá trị."
+            explanation: "Nonce không cần giữ bí mật (thường lưu công khai cùng ciphertext để giải mã), điều kiện sống còn là tính duy nhất dưới cùng khóa."
+          - id: C
+            answer: "Nonce phải giống nhau cho các bản sao để giải mã đồng nhất giữa vùng."
+            explanation: "Các bản sao khác nhau chỉ cần lưu cùng bản mã (hoặc dùng khóa/nonce riêng nếu mã hóa lại); tuyệt đối không dùng chung một nonce để mã hóa nhiều thông điệp khác nhau dưới cùng khóa."
+          - id: D
+            answer: "Nonce phải được tạo từ password người dùng để tránh lưu metadata."
+            explanation: "Tạo nonce từ password dễ dẫn đến trùng lặp và khó quản lý khi đổi dữ liệu; nonce nên là bộ đếm đơn điệu hoặc giá trị ngẫu nhiên đủ lớn (hoặc đổi DEK mỗi object)."
+        correctAnswerId: A
+      - index: 2
+        question: "Một object được mã hóa bằng AEAD và cần ràng buộc tenant ID cùng object ID nhưng không cần che giấu hai giá trị đó; nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nối hai giá trị vào cuối ciphertext rồi bỏ qua kiểm tra integrity."
+            explanation: "Nối ngoài phạm vi xác thực mà bỏ qua kiểm tra integrity cho phép kẻ tấn công tự ý đổi tenant ID hoặc object ID để tráo đổi ciphertext giữa các object (confused deputy/ciphertext swapping)."
+          - id: B
+            answer: "Dùng tenant ID làm nonce và object ID làm khóa mã hóa payload."
+            explanation: "Dùng giá trị công khai như object ID làm khóa mã hóa là sai hoàn toàn về mật mã, và dùng tenant ID làm nonce sẽ gây trùng nonce ngay khi mã hóa hai object trong cùng tenant."
+          - id: C
+            answer: "Đưa tenant ID và object ID vào associated data được xác thực."
+            explanation: "AAD (Additional Authenticated Data) trong AEAD không bị mã hóa nhưng được bảo vệ toàn vẹn bởi authentication tag, giúp ràng buộc chặt ciphertext với đúng tenant ID và object ID khi giải mã."
+          - id: D
+            answer: "Lưu hai giá trị trong log rồi so sánh sau khi giải mã thành công."
+            explanation: "Lưu trong log tách rời không tạo ràng buộc mật mã giữa ciphertext và ngữ cảnh sở hữu tại thời điểm giải mã."
+        correctAnswerId: C
+      - index: 3
+        question: "AEAD giải mã thất bại vì authentication tag không hợp lệ; ứng dụng nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả phần plaintext đã giải mã trước khi tag được kiểm tra xong."
+            explanation: "Trả hoặc xử lý plaintext trước khi kiểm chứng xong tag (như streaming unverified plaintext) cho phép kẻ tấn công khai thác dữ liệu giả mạo hoặc tạo oracle tấn công."
+          - id: B
+            answer: "Thử giải mã lại bằng cách bỏ qua tag nếu nonce và key ID hợp lệ."
+            explanation: "Bỏ qua tag vô hiệu hóa toàn bộ bảo đảm toàn vẹn và xác thực của AEAD."
+          - id: C
+            answer: "Thay tag bằng giá trị mới rồi tiếp tục xử lý payload ban đầu."
+            explanation: "Tự thay tag không khôi phục được tính xác thực của ciphertext đã bị hỏng hoặc bị chỉnh sửa."
+          - id: D
+            answer: "Từ chối plaintext khi kiểm tra authentication tag thất bại."
+            explanation: "Khi authentication tag không khớp, toàn bộ thao tác giải mã phải thất bại an toàn, không trả hay sử dụng bất kỳ byte plaintext nào và ghi nhận lỗi kiểm tra toàn vẹn."
+        correctAnswerId: D
+      - index: 4
+        question: "Envelope encryption bảo vệ một object lớn bằng cách kết hợp hai loại khóa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DEK mã hóa payload; KEK wrap DEK để bảo vệ khóa."
+            explanation: "Trong envelope encryption, Data Encryption Key (DEK) dùng để mã hóa trực tiếp dữ liệu lớn, còn Key Encryption Key (KEK, thường quản lý bởi KMS/HSM) dùng để bọc (wrap/encrypt) chính DEK đó."
+          - id: B
+            answer: "KEK mã hóa từng block dữ liệu; DEK xác thực người gọi KMS."
+            explanation: "KEK không mã hóa trực tiếp từng block payload dữ liệu lớn; vai trò đó thuộc về DEK, còn xác thực người gọi KMS dùng cơ chế IAM/identity."
+          - id: C
+            answer: "DEK xác thực metadata; KEK tạo nonce mới cho mỗi lần đọc object."
+            explanation: "Đọc object chỉ giải mã bằng nonce đã lưu lúc mã hóa chứ không tạo nonce mới khi đọc, và DEK dùng để mã hóa payload."
+          - id: D
+            answer: "Một khóa mã hóa payload; khóa còn lại ký audit log của object."
+            explanation: "Ký audit log là tác vụ kiểm toán riêng biệt, không phải cặp khóa DEK-KEK trong envelope encryption."
+        correctAnswerId: A
+      - index: 5
+        question: "Trong envelope encryption, khóa nào thường được lưu cùng ciphertext dưới dạng đã được wrap?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "KEK ở dạng plaintext để mọi worker có thể giải mã object độc lập."
+            explanation: "KEK là khóa gốc bảo vệ DEK và không bao giờ được lưu ở dạng plaintext cạnh ciphertext."
+          - id: B
+            answer: "Private key của workload dùng để ký request tới storage service."
+            explanation: "Private key của workload thuộc về danh tính gọi API, không lưu kèm theo từng object ciphertext."
+          - id: C
+            answer: "DEK được wrap bằng KEK, kèm key ID và metadata cần thiết."
+            explanation: "Mỗi object lưu payload đã mã hóa cùng với DEK đã được mã hóa (wrapped DEK), mã định danh/phiên bản KEK dùng để wrap, nonce và các tham số cần thiết để sau này nhờ KMS unwrap giải mã."
+          - id: D
+            answer: "Root key của HSM để client có thể tự phục hồi toàn bộ key hierarchy."
+            explanation: "Root key của HSM luôn nằm bên trong phần cứng HSM và tuyệt đối không lưu kèm theo dữ liệu."
+        correctAnswerId: C
+      - index: 6
+        question: "Vì sao envelope encryption phù hợp hơn việc gọi KMS mã hóa trực tiếp mọi byte của object lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "KMS bảo vệ DEK nhỏ; ứng dụng mã hóa payload cục bộ."
+            explanation: "KMS/HSM thường giới hạn kích thước payload và chi phí mạng/độ trễ; chỉ gọi KMS để sinh/wrap/unwrap DEK nhỏ còn mã hóa dữ liệu lớn bằng AES-GCM/ChaCha20-Poly1305 ngay tại máy ứng dụng giúp đạt hiệu năng cao và dễ xoay KEK."
+          - id: B
+            answer: "Envelope encryption loại bỏ nhu cầu dùng nonce và authentication tag."
+            explanation: "Mã hóa cục bộ bằng DEK vẫn bắt buộc dùng AEAD với nonce và authentication tag chuẩn xác."
+          - id: C
+            answer: "KMS chỉ lưu metadata nên không thể xử lý bất kỳ thao tác mã hóa nào."
+            explanation: "KMS thực hiện các thao tác mật mã đối với KEK (như encrypt/decrypt/generate data key), chỉ là không phù hợp để truyền toàn bộ file lớn qua mạng lên KMS."
+          - id: D
+            answer: "Mỗi object được mã hóa bằng KEK công khai nên không cần quyền decrypt."
+            explanation: "KEK không công khai để tự do giải mã; để unwrap DEK lúc đọc vẫn bắt buộc kiểm tra quyền decrypt trên KEK tại KMS."
+        correctAnswerId: A
+      - index: 7
+        question: "Một service cần tạo DEK mới cho từng object; cách nào giảm nguy cơ khóa bị đoán hoặc tái sử dụng sai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng object ID làm DEK để dễ truy xuất và bảo đảm mỗi object khác nhau."
+            explanation: "Object ID là giá trị công khai hoặc có thể dự đoán, hoàn toàn không có tính bí mật hay entropy để làm khóa mã hóa."
+          - id: B
+            answer: "Sinh DEK bằng CSPRNG hoặc yêu cầu KMS GenerateDataKey."
+            explanation: "Sinh khóa từ bộ sinh số ngẫu nhiên mật mã an toàn (CSPRNG) cục bộ (rồi wrap qua KMS) hoặc gọi trực tiếp KMS GenerateDataKey bảo đảm mỗi DEK có entropy đầy đủ và độc lập cho từng object."
+          - id: C
+            answer: "Tạo DEK từ timestamp và tên tenant bằng hàm băm không khóa."
+            explanation: "Timestamp và tên tenant dễ dự đoán, nên băm không khóa hai giá trị này cho ra DEK có thể bị tính lại bởi kẻ tấn công."
+          - id: D
+            answer: "Dùng chung một DEK tĩnh cho mọi object trong cùng tiến trình."
+            explanation: "Dùng chung một DEK tĩnh làm tăng nguy cơ trùng nonce và mở rộng bán kính thiệt hại nếu DEK bị lộ."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Quản lý khóa KMS/HSM và kiểm soát truy cập"
+    questions:
+      - index: 0
+        question: "Một tổ chức dùng HSM để bảo vệ key material; lợi ích chính của HSM là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn mọi ứng dụng có quyền hợp lệ yêu cầu HSM giải mã dữ liệu."
+            explanation: "Ứng dụng được cấp quyền hợp lệ vẫn có thể gửi yêu cầu tới HSM thực hiện phép toán giải mã hoặc unwrap; HSM nhằm ngăn trích xuất khóa trái phép chứ không chặn workload hợp pháp."
+          - id: B
+            answer: "Giữ key material trong HSM và thực thi crypto trong phần cứng."
+            explanation: "HSM lưu trữ key material bên trong ranh giới phần cứng chống xâm nhập vật lý/logic và thực hiện các thao tác ký, mã hóa/giải mã, wrap/unwrap ngay bên trong thiết bị mà không để lộ khóa ra ngoài."
+          - id: C
+            answer: "Tự động phân quyền theo tenant mà không cần policy hoặc identity."
+            explanation: "Kiểm soát ai được phép dùng khóa vẫn cần hệ thống định danh và chính sách phân quyền rõ ràng."
+          - id: D
+            answer: "Đảm bảo dữ liệu plaintext không xuất hiện trong bộ nhớ ứng dụng."
+            explanation: "Khi ứng dụng cần đọc hoặc xử lý dữ liệu sau giải mã (hoặc dùng DEK cục bộ trong envelope encryption), plaintext vẫn xuất hiện trong bộ nhớ của tiến trình ứng dụng."
+        correctAnswerId: B
+      - index: 1
+        question: "Một khóa được đánh dấu non-exportable trong HSM; điều đó bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không workload nào có thể yêu cầu thao tác decrypt bằng khóa đó."
+            explanation: "Non-exportable chỉ cấm đưa bản thân khóa thô ra khỏi HSM, còn workload có quyền vẫn gọi API decrypt/unwrap bên trong HSM được."
+          - id: B
+            answer: "Dữ liệu sau giải mã không thể bị đọc bởi ứng dụng gọi HSM."
+            explanation: "Ứng dụng gọi giải mã hợp lệ tất nhiên nhận về dữ liệu hoặc DEK đã giải mã để sử dụng."
+          - id: C
+            answer: "Mọi bản sao backup dùng khóa đó đều tự động bị xóa khi khóa rotate."
+            explanation: "Thuộc tính non-exportable điều khiển quyền xuất key material khỏi HSM, không tự động xóa dữ liệu backup bên ngoài."
+          - id: D
+            answer: "Không xuất key material khỏi HSM theo policy."
+            explanation: "Đánh dấu non-exportable bảo đảm phần cứng và chính sách HSM từ chối mọi thao tác xuất giá trị khóa gốc (plaintext key material) ra khỏi thiết bị/mô-đun bảo mật."
+        correctAnswerId: D
+      - index: 2
+        question: "Một workload chỉ cần giải mã DEK cho tenant A; policy KMS nên giới hạn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép decrypt mọi key trong account nếu workload chạy ở production."
+            explanation: "Mở quyền decrypt toàn bộ khóa trong account vi phạm nguyên tắc quyền tối thiểu và mở rộng phạm vi ảnh hưởng nếu workload bị xâm phạm."
+          - id: B
+            answer: "Chỉ giới hạn theo IP nguồn vì mọi request KMS đều đã xác thực."
+            explanation: "Giới hạn theo IP không phân biệt được workload nào đang gọi trên cùng mạng và không ràng buộc được đúng tenant hay key."
+          - id: C
+            answer: "Principal, key, action và encryption context của tenant A."
+            explanation: "Áp dụng quyền tối thiểu ở KMS đòi hỏi ràng buộc chặt danh tính principal được phép, đúng KMS key cụ thể, đúng hành động cần thiết (như Decrypt) và điều kiện encryption context khớp tenant A."
+          - id: D
+            answer: "Cấp quyền quản trị key để workload tự xử lý mọi trường hợp lỗi."
+            explanation: "Tách bạch quyền vận hành dữ liệu (decrypt/encrypt) với quyền quản trị khóa (xóa, sửa policy, disable) là nguyên tắc bắt buộc khi quản lý KMS."
+        correctAnswerId: C
+      - index: 3
+        question: "Một service có quyền decrypt rộng được yêu cầu giải mã object thay cho caller không đủ quyền; rủi ro nào cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nonce collision do nhiều service dùng chung cùng một vùng lưu trữ."
+            explanation: "Nonce collision xảy ra khi mã hóa lặp nonce dưới cùng khóa, không mô tả tình huống service trung gian giải mã hộ caller thiếu quyền."
+          - id: B
+            answer: "Confused deputy khi service dùng quyền của nó vượt quyền caller."
+            explanation: "Đây là bài toán confused deputy: service có quyền KMS rộng bị người gọi có quyền thấp lợi dụng để giải mã dữ liệu ngoài phạm vi được phép; cần kiểm tra phân quyền caller hoặc truyền ràng buộc encryption context trước khi giải mã."
+          - id: C
+            answer: "Key escrow vì caller không giữ private key của service trung gian."
+            explanation: "Key escrow là cơ chế lưu giữ bản sao khóa dự phòng, không phải rủi ro vượt quyền qua service trung gian."
+          - id: D
+            answer: "Ciphertext malleability do object được lưu ở nhiều bucket khác nhau."
+            explanation: "Ciphertext malleability liên quan tới việc chỉnh sửa bản mã khi thiếu AEAD/xác thực, không phải vấn đề lạm dụng quyền giải mã của service."
+        correctAnswerId: B
+      - index: 4
+        question: "Một nền tảng nhiều tenant muốn giảm blast radius khi một khóa dữ liệu bị lộ; cách phân chia DEK nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng một DEK toàn cục để mọi tenant có thể phục hồi khi mất khóa."
+            explanation: "Dùng một DEK toàn cục khiến việc lộ khóa ảnh hưởng toàn bộ mọi tenant trên nền tảng."
+          - id: B
+            answer: "Dùng một KEK riêng cho mỗi request nhưng chia sẻ DEK toàn hệ thống."
+            explanation: "Nếu chia sẻ cùng một DEK cho mọi dữ liệu thì kẻ có được DEK đó vẫn giải mã được dữ liệu của tất cả tenant."
+          - id: C
+            answer: "Dùng chung một khóa cho dữ liệu production và bản sao kiểm thử."
+            explanation: "Dùng chung khóa giữa môi trường kiểm thử và production làm tăng rủi ro rò rỉ khóa production từ môi trường kém an toàn hơn."
+          - id: D
+            answer: "Dùng DEK riêng theo từng object hoặc theo tenant."
+            explanation: "Cấp DEK cô lập theo từng object hoặc từng tenant (và có thể tách KEK/encryption context theo tenant) giúp giới hạn tác động tối đa chỉ trong object hoặc tenant có khóa bị lộ."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Xoay vòng khóa và mã hóa lại dữ liệu"
+    questions:
+      - index: 0
+        question: "Key rotation khác data re-encryption ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rotation luôn giải mã rồi mã hóa lại toàn bộ payload; re-encryption chỉ đổi metadata."
+            explanation: "Mô tả này bị đảo ngược: key rotation ở KMS chỉ tạo phiên bản KEK mới mà không tự động mã hóa lại toàn bộ dữ liệu cũ."
+          - id: B
+            answer: "Rotation chỉ thay nonce; re-encryption chỉ cập nhật key identifier trong header."
+            explanation: "Rotation tạo phiên bản khóa mới chứ không chỉ thay nonce, còn re-encryption thực sự tạo ra ciphertext mới bằng DEK mới."
+          - id: C
+            answer: "Rotation đổi key version; re-encryption tạo ciphertext bằng DEK mới."
+            explanation: "Key rotation tạo phiên bản khóa mới (ví dụ KEK mới dùng cho các dữ liệu hoặc thao tác wrap mới), còn data re-encryption đọc dữ liệu và mã hóa lại thành bản mã mới bằng DEK mới (cần thiết khi DEK bị nghi lộ hoặc hết hạn dùng)."
+          - id: D
+            answer: "Hai thao tác giống nhau và luôn hoàn tất cùng lúc trên mọi object."
+            explanation: "Hai thao tác có chi phí và phạm vi khác nhau: rotation diễn ra nhanh trên khóa, trong khi re-encryption dữ liệu lớn thường chạy bất đồng bộ theo lô."
+        correctAnswerId: C
+      - index: 1
+        question: "Một tổ chức thay KEK nhưng muốn tránh đọc và mã hóa lại payload lớn; thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải mã payload rồi mã hóa lại bằng KEK mới trực tiếp từng block."
+            explanation: "Giải mã và mã hóa lại toàn bộ payload lớn tốn kém băng thông, I/O và thời gian, không tận dụng được ưu điểm của envelope encryption."
+          - id: B
+            answer: "Thay nonce của payload nhưng giữ nguyên DEK và authentication tag cũ."
+            explanation: "Thay nonce mà giữ nguyên ciphertext và tag cũ sẽ làm hỏng giải mã AEAD ngay lập tức và không hề chuyển sang KEK mới."
+          - id: C
+            answer: "Xóa ciphertext cũ rồi tạo object mới từ bản plaintext trong backup."
+            explanation: "Xóa dữ liệu cũ để khôi phục từ backup vừa rủi ro mất dữ liệu mới vừa vẫn phải thực hiện mã hóa lại toàn bộ."
+          - id: D
+            answer: "Rewrap DEK bằng KEK mới và giữ nguyên ciphertext dữ liệu."
+            explanation: "Nhờ mô hình envelope encryption, chỉ cần gọi KMS giải mã phần wrapped DEK nhỏ rồi bọc lại bằng KEK mới (rewrap) và cập nhật key metadata, giữ nguyên hoàn toàn ciphertext payload lớn."
+        correctAnswerId: D
+      - index: 2
+        question: "Ciphertext cũ vẫn cần giải mã sau nhiều lần rotation; metadata nào giúp chọn đúng khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu key ID và version cùng DEK đã wrap."
+            explanation: "Gắn kèm key ID và key version (cùng thuật toán/context cần thiết) vào envelope của ciphertext giúp hệ thống tra cứu và chọn chính xác phiên bản KEK đã wrap DEK đó qua nhiều vòng rotation."
+          - id: B
+            answer: "Tên người dùng đã tải object lần đầu và thời điểm upload."
+            explanation: "Tên người upload và thời điểm tải lên không xác định trực tiếp khóa hay phiên bản KEK nào đã được dùng, đặc biệt khi dữ liệu có thể được rewrap về sau."
+          - id: C
+            answer: "Địa chỉ IP của KMS endpoint được gọi khi tạo ciphertext."
+            explanation: "IP của KMS endpoint thay đổi theo cân bằng tải/hạ tầng và không định danh được khóa hoặc phiên bản khóa."
+          - id: D
+            answer: "Phiên bản ứng dụng đang chạy tại thời điểm đọc object."
+            explanation: "Phiên bản ứng dụng lúc đọc không cho biết object cũ đã được mã hóa bằng phiên bản khóa nào trước đây."
+        correctAnswerId: A
+      - index: 3
+        question: "Một key version mới đã được phát hành nhưng dữ liệu cũ vẫn dùng version trước; cách triển khai nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ khả năng decrypt bản cũ; dùng key mới cho dữ liệu mới."
+            explanation: "Trong vòng đời xoay khóa an toàn (không có compromise), hệ thống dùng key version mới để mã hóa/wrap dữ liệu mới nhưng vẫn giữ các version cũ ở trạng thái chỉ cho giải mã cho tới khi dữ liệu cũ được rewrap/re-encrypt hoặc hết hạn lưu trữ."
+          - id: B
+            answer: "Xóa key cũ ngay khi tạo key mới để buộc mọi object tự cập nhật."
+            explanation: "Xóa khóa cũ ngay lập tức khiến toàn bộ dữ liệu cũ không thể giải mã được nữa trước khi kịp chuyển đổi."
+          - id: C
+            answer: "Từ chối đọc ciphertext cũ cho đến khi người dùng tải lại dữ liệu."
+            explanation: "Từ chối đọc dữ liệu hợp lệ đang lưu trữ gây gián đoạn nghiêm trọng cho ứng dụng và người dùng."
+          - id: D
+            answer: "Đổi key identifier trong metadata mà không cần rewrap hay re-encrypt."
+            explanation: "Sửa nhãn key ID mà không bọc lại DEK bằng khóa mới sẽ khiến KMS dùng sai khóa để unwrap và làm giải mã thất bại."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Sao lưu, khôi phục, vòng đời khóa và khả dụng"
+    questions:
+      - index: 0
+        question: "Backup database đã mã hóa nhưng KMS key hoặc quyền decrypt bị mất; hậu quả chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Database tự tạo lại DEK từ checksum của backup khi restore."
+            explanation: "Checksum không chứa bí mật mật mã và không thể khôi phục DEK hay KEK đã mất."
+          - id: B
+            answer: "Ciphertext còn nguyên nhưng không thể giải mã khi thiếu key."
+            explanation: "Dữ liệu đã mã hóa sẽ trở nên không thể khôi phục nếu thiếu khóa giải mã hoặc quyền truy cập khóa hợp lệ, vì vậy thiết kế backup luôn phải đi kèm chiến lược bảo toàn và phục hồi khóa."
+          - id: C
+            answer: "Backup chuyển về plaintext vì key metadata không còn tồn tại."
+            explanation: "Mất khóa không làm ciphertext biến thành plaintext; ngược lại dữ liệu vẫn ở dạng mã hóa không đọc được."
+          - id: D
+            answer: "KMS tự suy ra quyền giải mã từ quyền đọc object storage."
+            explanation: "Quyền đọc tệp trên object storage tách biệt với chính sách quyền decrypt trên KMS."
+        correctAnswerId: B
+      - index: 1
+        question: "Một đội kiểm thử disaster recovery cần xác minh backup có thể giải mã; cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xác nhận file backup tồn tại và kích thước trùng với bản gốc."
+            explanation: "Kiểm tra kích thước tệp không chứng minh được khóa giải mã còn tồn tại, quyền decrypt hợp lệ và tag toàn vẹn còn nguyên."
+          - id: B
+            answer: "Restore cô lập với quyền key tối thiểu, rồi xác minh dữ liệu."
+            explanation: "Diễn tập DR đúng chuẩn là khôi phục bản backup trong môi trường cô lập, dùng danh tính khôi phục được cấp quyền tối thiểu tới khóa liên quan, sau đó kiểm tra tính toàn vẹn và khả năng đọc dữ liệu thực tế."
+          - id: C
+            answer: "Dùng production key với quyền quản trị toàn account để kiểm tra nhanh."
+            explanation: "Dùng quyền quản trị quá rộng ở môi trường kiểm thử làm tăng nguy cơ lộ dữ liệu production và che giấu lỗi thiếu quyền trong kịch bản khôi phục thật."
+          - id: D
+            answer: "Tắt kiểm tra AEAD tag trong môi trường test để tránh lỗi tương thích."
+            explanation: "Tắt kiểm tra tag sẽ bỏ qua đúng bước xác minh bản backup không bị hỏng hay giả mạo."
+        correctAnswerId: B
+      - index: 2
+        question: "Crypto-erasure được thực hiện bằng cách nào khi dữ liệu chỉ còn các bản mã được bảo vệ bởi khóa riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa key identifier trong metadata nhưng giữ nguyên key material trong KMS."
+            explanation: "Nếu key material vẫn còn trong KMS, kẻ có quyền hoặc công cụ đối chiếu vẫn có thể thử giải mã lại ciphertext."
+          - id: B
+            answer: "Đổi tên object và chuyển ciphertext sang bucket archive không truy cập."
+            explanation: "Di chuyển hay đổi tên chỉ hạn chế truy cập thông thường chứ không hủy khả năng giải mã dữ liệu về mặt mật mã."
+          - id: C
+            answer: "Hủy mọi bản sao khóa còn có thể giải mã dữ liệu liên quan."
+            explanation: "Bản chất của crypto-erasure (cryptographic erasure) là tiêu hủy vĩnh viễn toàn bộ các khóa (DEK/KEK riêng) có thể giải mã tập dữ liệu đó, khiến các bản mã còn sót trên backup hay replica không thể đọc lại được."
+          - id: D
+            answer: "Xóa bản ghi trong database chính nhưng giữ backup cùng wrapped DEK."
+            explanation: "Nếu backup vẫn giữ ciphertext cùng wrapped DEK và KEK trong KMS vẫn tồn tại thì dữ liệu vẫn có thể khôi phục được."
+        correctAnswerId: C
+      - index: 3
+        question: "Một KMS key bị disable tạm thời; điều này khác key deletion như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Disable xóa vĩnh viễn key material và không thể khôi phục bằng policy."
+            explanation: "Xóa vĩnh viễn key material là tác động của key deletion (sau thời gian chờ), không phải trạng thái disable."
+          - id: B
+            answer: "Deletion chỉ tạm dừng decrypt còn disable làm mất toàn bộ ciphertext."
+            explanation: "Mô tả này sai cả hai chiều: deletion mới dẫn tới mất khả năng giải mã vĩnh viễn khi hết thời gian chờ, còn disable chỉ tạm ngừng sử dụng khóa."
+          - id: C
+            answer: "Hai trạng thái có cùng tác động và chỉ khác nhãn hiển thị trong console."
+            explanation: "Hai trạng thái khác nhau hoàn toàn về khả năng khôi phục key material."
+          - id: D
+            answer: "Disable chặn sử dụng; key material vẫn được giữ."
+            explanation: "Khi disable, KMS từ chối mọi thao tác mật mã với khóa đó nhưng vẫn giữ nguyên key material để có thể enable lại khi cần (hoặc kiểm chứng tác động trước khi lên lịch xóa vĩnh viễn)."
+        correctAnswerId: D
+      - index: 4
+        question: "Ứng dụng cache plaintext DEK để giảm latency; kiểm soát nào cân bằng hiệu năng và rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ DEK trong cache vô thời hạn để tránh gọi KMS khi có tải cao."
+            explanation: "Cache vô thời hạn khiến việc thu hồi quyền trên KMS hay disable khóa không kịp phát huy tác dụng và kéo dài thời gian DEK tồn tại trong bộ nhớ."
+          - id: B
+            answer: "Chia sẻ DEK qua cache dùng chung cho mọi tenant trong cùng region."
+            explanation: "Chia sẻ plaintext DEK qua cache dùng chung giữa các tenant có thể gây rò rỉ dữ liệu và lạm dụng khóa chéo tenant."
+          - id: C
+            answer: "Giới hạn TTL, phạm vi cache và quyền truy cập bộ nhớ chứa DEK."
+            explanation: "Đặt TTL ngắn và giới hạn số lần dùng (hoặc kích thước dữ liệu mã hóa), cô lập cache theo context/tenant và bảo vệ bộ nhớ tiến trình (không ghi ra đĩa/log) giúp giảm gọi KMS mà vẫn kiểm soát rủi ro."
+          - id: D
+            answer: "Ghi DEK vào file cache để có thể phục hồi sau khi tiến trình khởi động."
+            explanation: "Ghi plaintext DEK xuống ổ đĩa làm phá vỡ mô hình bảo vệ khóa tại KMS."
+        correctAnswerId: C
+      - index: 5
+        question: "KMS tạm thời không khả dụng nhưng ứng dụng cần đọc dữ liệu quan trọng; thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ kiểm tra quyền KMS và cho phép mọi worker dùng key dự phòng chung."
+            explanation: "Bỏ qua kiểm soát quyền và dùng chung khóa dự phòng mở ra rủi ro vượt quyền diện rộng."
+          - id: B
+            answer: "Dự phòng KMS và cache DEK có TTL, scope giới hạn."
+            explanation: "Kết hợp cơ chế dự phòng KMS (như multi-region replica key với chính sách quyền tương đương) và cache DEK trong bộ nhớ có TTL/scope chặt chẽ giúp duy trì tính sẵn sàng mà không hạ thấp ranh giới bảo mật."
+          - id: C
+            answer: "Lưu master key plaintext trong cấu hình để ứng dụng tự giải mã khi lỗi."
+            explanation: "Lưu master key dạng rõ trong file cấu hình khiến kẻ chiếm được cấu hình ứng dụng giải mã được toàn bộ dữ liệu."
+          - id: D
+            answer: "Tự động hạ cấp ciphertext thành plaintext cho đến khi KMS hoạt động lại."
+            explanation: "Không thể tự chuyển ciphertext thành plaintext khi không giải mã được, và lưu dữ liệu mới ở dạng plaintext sẽ tạo lỗ hổng bảo mật."
+        correctAnswerId: B
+      - index: 6
+        question: "Một hệ thống multi-region cần phục hồi dữ liệu ở vùng dự phòng; yếu tố nào cần được thiết kế cùng backup?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đồng bộ ciphertext vì key luôn được suy ra từ tên bucket."
+            explanation: "Không thể suy ra khóa mật mã bí mật từ tên bucket; nếu không có khóa tại vùng dự phòng thì ciphertext đồng bộ sang cũng không giải mã được."
+          - id: B
+            answer: "Key và quyền decrypt phải sẵn sàng tại vùng khôi phục."
+            explanation: "Cần sao lưu/nhân bản KEK (hoặc rewrap bằng khóa vùng dự phòng trong quá trình replication) cùng với chính sách IAM/KMS tương ứng tại region DR để khôi phục dữ liệu thông suốt khi vùng chính gặp sự cố."
+          - id: C
+            answer: "Sao chép root key plaintext sang mọi region để giảm thời gian khôi phục."
+            explanation: "Sao chép root key dạng plaintext ra ngoài HSM/KMS gây rủi ro lộ toàn bộ hệ thống khóa."
+          - id: D
+            answer: "Dùng chung role quản trị cho tất cả region để tránh cấu hình khác nhau."
+            explanation: "Dùng một role quản trị quá rộng cho mọi region vi phạm nguyên tắc quyền tối thiểu và tăng bán kính thiệt hại nếu role bị lộ."
+        correctAnswerId: B
+  - groupID: 6
+    groupName: "Audit, giám sát bất thường và kiểm chứng bảo vệ dữ liệu"
+    questions:
+      - index: 0
+        question: "Audit KMS cần hỗ trợ điều tra mà không làm lộ bí mật; sự kiện nào nên được ghi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi principal, key ID, action, context và kết quả."
+            explanation: "Nhật ký audit KMS cần lưu ai đã gọi (principal), khóa nào (key ID/version), hành động gì (Decrypt/GenerateDataKey/Disable), encryption context, thời điểm, nguồn gọi và kết quả thành công/thất bại để điều tra mà không lộ khóa."
+          - id: B
+            answer: "Plaintext DEK, master key và payload sau giải mã để tái hiện đầy đủ."
+            explanation: "Ghi plaintext DEK, master key hay dữ liệu nhạy cảm vào audit log sẽ biến hệ thống log thành nguồn rò rỉ bí mật nghiêm trọng."
+          - id: C
+            answer: "Chỉ ghi tổng số lần gọi KMS theo ngày mà không có principal."
+            explanation: "Số liệu tổng hợp thiếu định danh principal và key ID không đủ để truy vết ai đã giải mã dữ liệu nào khi xảy ra sự cố."
+          - id: D
+            answer: "Ghi access token và secret request để đối chiếu người gọi khi cần."
+            explanation: "Ghi access token thô vào log tạo nguy cơ bị đánh cắp phiên từ kho lưu log."
+        correctAnswerId: A
+      - index: 1
+        question: "Một workload đột ngột decrypt số lượng lớn object ngoài giờ hoạt động; biện pháp nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động tăng quota KMS để workload hoàn tất nhanh hơn."
+            explanation: "Tự động tăng quota khi có hành vi bất thường có thể vô tình tạo điều kiện cho kẻ tấn công rút dữ liệu (exfiltration) nhanh hơn."
+          - id: B
+            answer: "Chỉ theo dõi số lần encrypt vì decrypt không làm thay đổi ciphertext."
+            explanation: "Chính hành vi decrypt hàng loạt là dấu hiệu điển hình của đánh cắp dữ liệu sau khi kẻ tấn công xâm nhập được workload."
+          - id: C
+            answer: "Tắt audit log trong thời gian cao điểm để giảm tải dịch vụ KMS."
+            explanation: "Tắt audit log khi lưu lượng tăng đột biến làm mất dấu vết đúng vào thời điểm có thể đang xảy ra tấn công."
+          - id: D
+            answer: "Cảnh báo lệch baseline và giới hạn decrypt theo scope."
+            explanation: "Theo dõi lưu lượng theo baseline để phát hiện và cảnh báo sớm đột biến giải mã ngoài giờ, đồng thời giới hạn tốc độ/scope truy cập KMS nhằm kìm hãm quy mô rò rỉ."
+        correctAnswerId: D
+      - index: 2
+        question: "Một ciphertext bị thay đổi một bit trước khi giải mã bằng AEAD; kết quả mong đợi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối ciphertext nếu AEAD không xác thực được tag."
+            explanation: "Mọi thay đổi dù chỉ một bit trên ciphertext, nonce hay associated data đều làm authentication tag không khớp, buộc bộ giải mã AEAD từ chối và không trả plaintext."
+          - id: B
+            answer: "Payload giải mã khác một bit nhưng tag vẫn được xem là hợp lệ."
+            explanation: "Nếu tag vẫn hợp lệ sau khi đổi một bit thì đó là lỗi nghiêm trọng hoặc không phải AEAD đúng chuẩn."
+          - id: C
+            answer: "Ứng dụng tự sửa ciphertext bằng cách dùng associated data làm checksum."
+            explanation: "AEAD là cơ chế phát hiện sửa đổi (fail-closed) chứ không phải mã sửa lỗi (error-correcting code), và AAD không phải checksum khôi phục ciphertext."
+          - id: D
+            answer: "KMS tạo tag mới cho ciphertext đã bị thay đổi trước khi trả dữ liệu."
+            explanation: "KMS hoặc ứng dụng không thể tự cấp lại tag hợp lệ cho ciphertext đã bị giả mạo hoặc hư hỏng."
+        correctAnswerId: A
+      - index: 3
+        question: "Một tổ chức muốn kiểm chứng plaintext không rò vào log và file tạm; cách thử nghiệm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xác minh object storage chứa ciphertext và bỏ qua đường xử lý ứng dụng."
+            explanation: "Kiểm tra đích lưu trữ cuối chỉ chứng minh object được mã hóa trên storage, chưa chứng minh ứng dụng không làm rò plaintext ra log hoặc file tạm trong lúc xử lý."
+          - id: B
+            answer: "Kiểm tra log không có tên trường dữ liệu nhưng không tìm giá trị thực."
+            explanation: "Giá trị nhạy cảm có thể bị log ở dạng thông báo lỗi hoặc dump thô mà không kèm tên trường chuẩn."
+          - id: C
+            answer: "Đo CPU khi mã hóa để suy ra plaintext không được ghi ra đĩa."
+            explanation: "Mức tiêu thụ CPU không phản ánh việc ứng dụng có ghi dữ liệu rõ ra log, file tạm hay crash dump hay không."
+          - id: D
+            answer: "Dùng dữ liệu canary rồi quét log, dump, swap và file tạm."
+            explanation: "Đưa chuỗi nhận diện giả lập (canary token/value) qua toàn bộ luồng nghiệp vụ và sự cố rồi quét hệ thống log, file tạm, swap và dump là cách kiểm chứng thực tế hiệu quả xem plaintext có bị rò rỉ hay không."
+        correctAnswerId: D
+      - index: 4
+        question: "Một ứng dụng mã hóa object rất lớn; cách triển khai nào hỗ trợ streaming mà vẫn giữ integrity?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng lại một nonce cho mọi chunk để giảm metadata cần lưu trữ."
+            explanation: "Dùng lại một nonce dưới cùng DEK cho các chunk khác nhau trong AEAD sẽ phá vỡ tính bí mật và xác thực của toàn bộ luồng dữ liệu."
+          - id: B
+            answer: "Bỏ authentication tag ở chunk giữa và chỉ xác minh chunk cuối."
+            explanation: "Bỏ tag ở các chunk giữa khiến ứng dụng có thể xử lý phần dữ liệu bị chèn sửa trước khi đọc tới cuối file, đồng thời dễ bị tráo/bỏ qua chunk."
+          - id: C
+            answer: "Mã hóa từng chunk với nonce riêng và xác thực từng phần."
+            explanation: "Chia dữ liệu thành các chunk có thứ tự xác định, mã hóa từng chunk bằng AEAD với nonce dẫn xuất duy nhất (ví dụ gắn số thứ tự chunk vào nonce và AAD, kèm cờ đánh dấu chunk cuối) để tránh chèn, xóa hay đảo thứ tự chunk."
+          - id: D
+            answer: "Nối các chunk plaintext vào file tạm rồi mã hóa sau khi upload xong."
+            explanation: "Ghi plaintext ra file tạm trên đĩa làm lộ dữ liệu chưa mã hóa và mất đi ý nghĩa của streaming encryption."
+        correctAnswerId: C

@@ -1,0 +1,486 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nguyên lý Password Hashing, Mã hóa và Salt"
+    cases:
+      - index: 0
+        situation: "Một hệ thống đăng nhập cũ lưu mật khẩu bằng AES để có thể giải mã khi người dùng quên mật khẩu; sau khi database bị lộ, nhóm bảo mật cần thay thiết kế bằng cơ chế xác minh không thể khôi phục mật khẩu gốc."
+        resolve: "Loại bỏ hoàn toàn việc lưu mật khẩu bằng mã hóa hai chiều AES; chuyển sang hàm băm mật khẩu chuyên dụng một chiều (ưu tiên Argon2id) kèm salt ngẫu nhiên duy nhất cho mỗi tài khoản, thay tính năng gửi lại mật khẩu cũ bằng quy trình cấp reset token một lần có thời hạn và ép buộc đặt lại mật khẩu sau sự cố lộ database."
+        knowledge: "Mã hóa đối xứng (như AES) có tính thuận nghịch: bất kỳ ai sở hữu khóa giải mã đều có thể khôi phục toàn bộ mật khẩu gốc. Password hashing một chiều bảo đảm chỉ có thể kiểm chứng mật khẩu nhập vào có khớp bản ghi hay không mà không thể dịch ngược lại plaintext."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ xác thực lưu SHA-256(password) vì thuật toán này nhanh và phổ biến; bản dump database bị đánh cắp cho phép kẻ tấn công thử hàng tỷ mật khẩu ngoại tuyến, khiến nhóm cần đánh giá lại password hashing chuyên dụng."
+        resolve: "Thay thế SHA-256 trần bằng hàm băm mật khẩu chuyên dụng có thể điều chỉnh chi phí tính toán và tiêu thụ bộ nhớ (ưu tiên Argon2id, hoặc bcrypt/scrypt tùy hạ tầng), triển khai nâng cấp dần hash cũ khi người dùng đăng nhập thành công và yêu cầu đặt lại mật khẩu cho các tài khoản nhạy cảm sau khi lộ dump."
+        knowledge: "Các hàm băm mật mã đa dụng như SHA-256 được tối ưu cho tốc độ cực nhanh trên phần cứng song song (GPU/ASIC), cho phép kẻ tấn công thử hàng tỷ mật khẩu mỗi giây ngoại tuyến. Hàm băm mật khẩu chuyên dụng cố tình làm chậm và tốn bộ nhớ để đẩy chi phí dò đoán ngoại tuyến lên mức không khả thi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai tài khoản dùng cùng mật khẩu nhưng database lưu cùng một giá trị hash; nhóm phát hiện hệ thống dùng salt toàn cục và cần đánh giá khả năng nhận diện mật khẩu trùng cùng việc tái sử dụng kết quả dò đoán."
+        resolve: "Ngừng dùng salt toàn cục cố định; sinh một salt ngẫu nhiên độc lập tối thiểu 16 byte (128 bit) bằng bộ sinh số ngẫu nhiên an toàn (CSPRNG) cho riêng từng lần tạo hoặc đổi mật khẩu, lưu kèm theo chuỗi hash chuẩn PHC và nâng cấp dần các tài khoản cũ khi người dùng đăng nhập."
+        knowledge: "Dùng chung một salt toàn cục khiến các mật khẩu giống nhau tạo ra cùng một digest, làm lộ ngay các tài khoản dùng chung mật khẩu và cho phép kẻ tấn công tái sử dụng kết quả dò đoán trên toàn bộ bảng dữ liệu cùng lúc thay vì phải tính riêng từng tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng tạo salt bằng timestamp và user ID để giảm chi phí sinh số ngẫu nhiên; các bản ghi được tạo gần nhau có salt dễ đoán, khiến nhóm cần thay bằng salt ngẫu nhiên đủ mạnh và duy nhất cho từng mật khẩu."
+        resolve: "Thay thế ngay logic tạo salt từ timestamp và user ID bằng bộ sinh số ngẫu nhiên mật mã học (CSPRNG) với độ dài tối thiểu 16 byte duy nhất cho mỗi mật khẩu khi đăng ký, đổi mật khẩu hoặc rehash."
+        knowledge: "Salt có cấu trúc dự đoán được từ timestamp hoặc user ID thu hẹp không gian giá trị salt, giúp kẻ tấn công chuẩn bị trước bảng tra cứu nhắm vào các tài khoản mục tiêu. Salt ngẫu nhiên có entropy cao và duy nhất mới vô hiệu hóa triệt để việc tính toán trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lựa chọn thuật toán và điều chỉnh chi phí tính toán"
+    cases:
+      - index: 0
+        situation: "Một hệ thống chuyển sang Argon2id nhưng chọn memory cost rất thấp để giảm độ trễ đăng nhập; nhóm cần cân bằng khả năng chống dò đoán GPU với ngân sách RAM và số lần xác minh đồng thời."
+        resolve: "Điều chỉnh memory cost của Argon2id lên mức đủ kháng GPU theo khuyến nghị chuẩn (chẳng hạn 19 MiB–64 MiB cho mỗi phép hash kết hợp số vòng lặp phù hợp) dựa trên ngân sách RAM thực tế, đồng thời giới hạn số lượng phép hash chạy song song tối đa để giữ độ trễ ổn định mà vẫn bảo đảm tính memory-hard."
+        knowledge: "Khả năng chống tăng tốc bằng GPU và ASIC của Argon2id phụ thuộc chủ yếu vào tham số memory cost (m). Nếu chọn memory cost quá thấp, ưu thế đòi hỏi bộ nhớ lớn bị mất đi và kẻ tấn công có thể song song hóa hàng loạt nhân tính toán trên GPU."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ cấu hình Argon2id với memory cost lớn và parallelism cao; khi lưu lượng đăng nhập tăng đột biến, nhiều phép hash đồng thời làm container chạm memory limit và bị OOMKilled."
+        resolve: "Cô lập tác vụ Argon2id vào một worker pool có giới hạn đồng thời (concurrency limit) chặt chẽ sao cho tổng RAM cực đại (concurrency x memory cost) luôn nằm an toàn dưới giới hạn bộ nhớ container, kết hợp hàng đợi có giới hạn và rate limiting trước khi cấp phát bộ nhớ hash."
+        knowledge: "Mỗi phép tính Argon2id cấp phát một vùng RAM độc lập theo tham số memory cost; khi lượng yêu cầu đăng nhập đồng thời tăng vọt không kiểm soát, tổng bộ nhớ tiêu thụ tăng tuyến tính theo concurrency và nhanh chóng kích hoạt OOMKilled."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm chọn Argon2id chỉ dựa trên thời gian benchmark một request đơn lẻ; trong production, số login đồng thời và giới hạn CPU/RAM khác nhiều khiến p99 latency tăng và cần benchmark theo tải thực."
+        resolve: "Thực hiện benchmark tải thực trên đúng phần cứng production ở nhiều mức đồng thời (concurrency) khác nhau để đo độ trễ p95/p99 và mức tiêu thụ CPU/băng thông bộ nhớ, từ đó tinh chỉnh bộ tham số (m, t, p) sao cho p99 latency đáp ứng SLO ngay cả ở giờ cao điểm."
+        knowledge: "Benchmark một request đơn lẻ bỏ qua hiện tượng tranh chấp băng thông bộ nhớ, chuyển ngữ cảnh CPU và tích tụ hàng đợi khi nhiều phiên đăng nhập diễn ra cùng lúc. Chi phí tính toán an toàn phải được đo dưới mô hình tải đồng thời đại diện cho production."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội phát triển cân nhắc Argon2d vì hiệu năng tốt trên benchmark; data-dependent memory access có thể tăng rủi ro side-channel và nhóm cần đánh giá lợi ích của thiết kế kết hợp trong Argon2id."
+        resolve: "Lựa chọn biến thể Argon2id làm mặc định cho lưu trữ mật khẩu trên máy chủ thay vì Argon2d thuần túy, kết hợp cấu hình memory cost và iterations phù hợp để vừa kháng GPU mạnh vừa giảm nguy cơ rò rỉ kênh phụ bộ nhớ trong môi trường dùng chung hạ tầng."
+        knowledge: "Argon2d truy cập bộ nhớ phụ thuộc dữ liệu nên tối ưu chống GPU/ASIC nhưng dễ bị tấn công cache-timing side-channel, trong khi Argon2i truy cập độc lập dữ liệu nhưng dễ bị tối ưu trade-off bộ nhớ–thời gian hơn. Argon2id kết hợp lượt đầu theo Argon2i và các lượt sau theo Argon2d để dung hòa cả hai ưu điểm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống dùng bcrypt với cost factor cố định từ nhiều năm trước; phần cứng hiện tại xác minh hash quá nhanh và nhóm cần tăng cost nhưng vẫn giữ thời gian đăng nhập trong giới hạn dịch vụ."
+        resolve: "Đo kiểm trên phần cứng production để tăng dần cost factor của bcrypt (ví dụ lên mức tiêu tốn khoảng 100–300 ms mỗi lần xác minh trong giới hạn SLO), đồng thời kích hoạt cơ chế tự động rehash lên cost mới khi người dùng đăng nhập thành công bằng hash cũ."
+        knowledge: "Năng lực phần cứng dò đoán tăng liên tục theo thời gian khiến cost factor cũ ngày càng trở nên rẻ để bẻ khóa ngoại tuyến. Do đó tham số chi phí password hashing cần được rà soát định kỳ và tăng dần tương xứng với phần cứng hiện đại."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API dùng bcrypt cho mật khẩu UTF-8 dài hơn 72 byte; một số implementation cắt bớt đầu vào trong khi implementation khác từ chối, khiến hai phiên bản ứng dụng có thể xác minh cùng tài khoản khác nhau."
+        resolve: "Áp đặt kiểm tra kích thước tối đa 72 byte sau mã hóa UTF-8 ngay tại tầng kiểm tra đầu vào nếu vẫn dùng bcrypt và từ chối tường minh thay vì âm thầm cắt chuỗi; về dài hạn chuyển sang Argon2id (không bị giới hạn 72 byte) để hỗ trợ mật khẩu dài đồng nhất giữa các nền tảng."
+        knowledge: "Thuật toán bcrypt chỉ xử lý tối đa 72 byte đầu tiên của đầu vào; các ký tự UTF-8 đa byte làm ngưỡng này bị chạm sớm hơn độ dài ký tự hiển thị. Sự khác biệt giữa cắt ngắn âm thầm và báo lỗi ở các thư viện dễ gây lệch xác minh và làm mất entropy phần đuôi mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm tăng bcrypt cost quá mạnh trong một lần phát hành; lượng CPU dành cho xác minh mật khẩu làm cạn worker thread và gây timeout cho cả luồng đăng nhập lẫn các API dùng chung."
+        resolve: "Cô lập các tác vụ xác minh mật khẩu sang execution pool riêng có giới hạn đồng thời thay vì chạy chung pool với các API nghiệp vụ, điều chỉnh ngay cost factor về mức cân bằng theo benchmark tải thực và áp dụng phát hành từng phần (canary rollout) cho mỗi lần thay đổi cost."
+        knowledge: "Bcrypt là thuật toán tiêu tốn CPU liên tục (CPU-bound); mỗi mức tăng thêm 1 đơn vị cost làm tăng gấp đôi thời gian tính toán. Tăng cost đột ngột trên thread pool dùng chung dễ dẫn đến cạn kiệt luồng (thread starvation) và làm sập dây chuyền các API khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống dùng scrypt với tham số N, r và p được sao chép từ môi trường phát triển; trên container production có giới hạn RAM thấp, mỗi lần xác minh tiêu thụ quá nhiều bộ nhớ và làm giảm khả năng phục vụ."
+        resolve: "Tính toán lại bộ tham số scrypt theo công thức bộ nhớ thực tế (128 * N * r * p byte) phù hợp với giới hạn RAM và mức concurrency của container production, giới hạn số worker hash đồng thời, hoặc chuyển sang Argon2id được hiệu chỉnh chuẩn theo phần cứng production."
+        knowledge: "Trong scrypt, bộ nhớ tiêu thụ trên mỗi phép hash tỷ lệ thuận với tích N * r * p (chỉ tăng N một bậc đã nhân đôi lượng RAM yêu cầu). Sao chép tham số từ máy phát triển sang container production có RAM hạn chế rất dễ gây thiếu bộ nhớ và suy giảm thông lượng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một dịch vụ chọn PBKDF2-HMAC-SHA-256 vì môi trường triển khai yêu cầu thuật toán nằm trong phạm vi FIPS được phê duyệt; nhóm cần hiệu chỉnh số vòng lặp và đánh giá khác biệt với thuật toán memory-hard."
+        resolve: "Khi bắt buộc tuân thủ FIPS với PBKDF2-HMAC-SHA-256, cấu hình số vòng lặp đủ lớn theo khuyến nghị hiện đại (ví dụ từ 600.000 vòng lặp trở lên tùy ngân sách độ trễ), kết hợp yêu cầu mật khẩu mạnh, rate limiting trực tuyến chặt chẽ và bổ sung pepper bảo vệ bằng HSM/secret manager để giảm rủi ro khi lộ DB."
+        knowledge: "PBKDF2 chỉ tiêu tốn CPU tuần tự mà không tiêu thụ đáng kể RAM nên yếu hơn Argon2id hay scrypt trước khả năng song song hóa bằng GPU/ASIC. Trong môi trường ràng buộc FIPS, việc nâng cao số vòng lặp kết hợp mật khẩu có entropy cao và pepper là biện pháp bù trừ cần thiết."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        situation: "Một ứng dụng tăng số vòng PBKDF2 nhưng không đo trên phần cứng yếu mà khách hàng đang dùng; xác minh mật khẩu trở nên quá chậm trên thiết bị biên và nhóm cần đặt baseline hiệu năng đại diện."
+        resolve: "Xác định cấu hình thiết bị yếu nhất còn trong phạm vi hỗ trợ làm mốc benchmark nếu phép hash chạy cục bộ trên thiết bị biên, hoặc chuyển phép tính KDF chi phí cao lên máy chủ xác thực có năng lực phần cứng đồng nhất thay vì đẩy gánh nặng tính toán về thiết bị của người dùng."
+        knowledge: "Thời gian chạy PBKDF2 chênh lệch rất lớn giữa CPU máy chủ mạnh và thiết bị biên hay điện thoại cấu hình thấp. Hiệu chỉnh chi phí tính toán phải căn cứ trên baseline phần cứng thực tế nơi hàm băm được thực thi để không làm treo ứng dụng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        situation: "Một bản ghi hash bị sửa chứa cost cực lớn nhưng parser vẫn chấp nhận mọi tham số trong chuỗi lưu trữ; lần xác minh có thể tiêu thụ quá nhiều CPU hoặc RAM và nhóm cần kiểm tra giới hạn trước khi chạy thuật toán."
+        resolve: "Xác thực nghiêm ngặt định dạng chuỗi hash và kiểm tra trần an toàn cho tất cả tham số (max_memory, max_iterations, max_parallelism) trước khi cấp phát tài nguyên chạy thuật toán, đồng thời chỉ lấy chuỗi hash từ nguồn dữ liệu tin cậy phía máy chủ chứ không chấp nhận chuỗi hash cấu hình từ client."
+        knowledge: "Chuỗi hash tự mô tả (như PHC) chứa trực tiếp tham số chi phí; nếu bộ xác minh không đặt giới hạn trên trước khi thực thi, một bản ghi bị làm sai lệch tham số có thể kích hoạt tiêu thụ CPU hoặc bộ nhớ quá mức gây từ chối dịch vụ (DoS)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Định dạng PHC, lưu trữ Salt và quản lý Pepper"
+    cases:
+      - index: 0
+        situation: "Một hệ thống dùng định dạng PHC string nhưng khi lưu hash chỉ giữ phần digest, bỏ mất salt và tham số thuật toán; nhóm cần khôi phục khả năng xác minh và nâng cấp cấu hình theo từng tài khoản."
+        resolve: "Sửa cấu trúc lưu trữ để giữ trọn vẹn chuỗi PHC đầy đủ (bao gồm thuật toán, phiên bản, tham số chi phí, salt và digest). Với các bản ghi cũ đã mất salt/tham số, kiểm tra xem có thể tái dựng từ cấu hình cố định lịch sử hay không; nếu mất hoàn toàn salt, buộc yêu cầu đặt lại mật khẩu để tạo bản ghi PHC chuẩn mới."
+        knowledge: "Định dạng PHC string là chuẩn tự mô tả lưu đầy đủ ngữ cảnh mật mã (thuật toán, tham số, salt, digest) ngay trong một chuỗi. Lưu thiếu salt hoặc tham số làm mất khả năng xác minh và ngăn cản việc nâng cấp tham số độc lập theo từng tài khoản."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ xác thực không nhận ra prefix của thuật toán hash mới sau khi thư viện được nâng cấp; tài khoản hợp lệ bị từ chối đăng nhập và nhóm cần thiết kế xử lý phiên bản hash không được hỗ trợ một cách an toàn."
+        resolve: "Triển khai nâng cấp theo hai pha (cập nhật tất cả verifier hỗ trợ đọc prefix mới trước khi bật ghi định dạng mới), dùng danh sách thuật toán được phép tường minh (allowlist registry) và trả lỗi hệ thống an toàn (fail-closed) kèm cảnh báo vận hành khi gặp prefix chưa hỗ trợ thay vì sập tiến trình hay bỏ qua xác minh."
+        knowledge: "Trong hệ thống triển khai từng phần hoặc rollback, nút cũ có thể gặp bản ghi hash mang prefix mới mà nó chưa hỗ trợ. Chiến lược tương thích đa phiên bản theo thứ tự triển khai đọc-trước-ghi-sau ngăn chặn tình trạng khóa cứng người dùng hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một database bị lộ cả password hash và salt; đội ứng phó sự cố nhầm rằng salt công khai khiến mọi hash mất tác dụng, trong khi nhóm cần đánh giá đúng vai trò của salt và rủi ro dò đoán ngoại tuyến còn lại."
+        resolve: "Đánh giá chính xác mức độ phơi nhiễm dựa trên thuật toán và tham số chi phí đã dùng thay vì hoảng loạn vì lộ salt: salt vốn được thiết kế để công khai cùng hash. Nếu dùng Argon2id/bcrypt với cost mạnh, rủi ro chủ yếu tập trung vào các mật khẩu yếu/phổ biến; ưu tiên ép buộc đổi mật khẩu cho nhóm tài khoản nhạy cảm hoặc mật khẩu nghi yếu."
+        knowledge: "Salt không phải khóa bí mật mà là giá trị ngẫu nhiên duy nhất cho từng tài khoản nhằm vô hiệu hóa bảng tra cứu tính sẵn (rainbow tables) và ngăn tấn công đồng loạt nhiều tài khoản. Khi salt bị lộ cùng hash, kẻ tấn công vẫn phải tốn toàn bộ chi phí tính toán KDF cho từng tài khoản riêng lẻ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một tổ chức bổ sung pepper để giảm tác động khi chỉ database bị xâm phạm; pepper hiện đang lưu trong cùng database nên nhóm cần chuyển bí mật sang secret manager hoặc HSM với quyền truy cập tách biệt."
+        resolve: "Di chuyển ngay pepper ra khỏi cơ sở dữ liệu sang Secret Manager, KMS hoặc HSM tách biệt hoàn toàn với database và các bản backup database; cấp quyền truy cập pepper tối thiểu chỉ cho dịch vụ xác thực nạp vào bộ nhớ lúc vận hành, và thực hiện xoay sang phiên bản pepper mới để vô hiệu hóa giá trị cũ từng nằm trong DB."
+        knowledge: "Pepper là bí mật bổ sung (thường kết hợp qua HMAC hoặc tham số secret key) giúp vô hiệu hóa khả năng dò đoán ngoại tuyến nếu chỉ lộ bản dump database. Nếu pepper lưu ngay trong cùng database, kẻ tấn công lấy được dump DB sẽ có đủ mọi thành phần và làm mất hoàn toàn tác dụng bảo vệ của pepper."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng dùng pepper chung cho mọi tài khoản nhưng không gắn version vào bản ghi hash; khi cần xoay pepper, nhóm không biết hash nào được tạo bằng khóa cũ và không thể xác minh theo đúng phiên bản."
+        resolve: "Bổ sung trường metadata phiên bản pepper (pepper_version) lưu kèm với mỗi bản ghi hash trong database để dịch vụ xác thực tra đúng khóa tương ứng từ secret manager khi xác minh, đồng thời tự động rehash sang phiên bản pepper mới khi người dùng đăng nhập thành công."
+        knowledge: "Quản lý vòng đời khóa bí mật đòi hỏi định danh phiên bản (key versioning) gắn liền với dữ liệu được bảo vệ bởi khóa đó. Thiếu pepper_version khiến hệ thống không biết bản ghi nào dùng khóa cũ hay khóa mới, làm tắc nghẽn quy trình key rotation."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công ty xoay pepper nhưng xóa khóa cũ ngay lập tức; người dùng có hash phụ thuộc khóa đó không thể đăng nhập để rehash và nhóm phải thiết kế giai đoạn chuyển tiếp hoặc quy trình đặt lại mật khẩu."
+        resolve: "Khi xoay pepper định kỳ, duy trì song song khóa cũ (chỉ dùng để xác minh - verify-only) và khóa mới (dùng cho tạo mới và rehash) trong một giai đoạn chuyển tiếp đủ dài để người dùng tự động nâng cấp khi đăng nhập; chỉ thu hồi khóa cũ sau giai đoạn chuyển tiếp và hướng dẫn các tài khoản còn lại qua luồng đặt lại mật khẩu an toàn."
+        knowledge: "Vì mật khẩu gốc không được lưu trữ, hệ thống không thể xác minh hay tái tính toán hash cũ nếu xóa ngay khóa pepper đã tạo ra nó. Quy trình key rotation an toàn luôn cần pha chuyển tiếp giữ khóa cũ ở chế độ chỉ xác minh (trừ sự cố lộ khóa buộc phải reset ngay)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ muốn thay pepper bằng cách tính lại hash cho toàn bộ database trong một batch; do không có mật khẩu plaintext, nhóm cần xác định giới hạn của việc rehash ngoại tuyến và phương án nâng cấp khi người dùng xác thực lần tiếp theo."
+        resolve: "Không thể tính lại phép hash gốc với pepper mới nếu thiếu plaintext; chỉ có hai phương án hợp lệ: giữ pepper cũ để xác minh và nâng cấp dần khi người dùng đăng nhập thành công (kèm bắt buộc đặt lại mật khẩu nếu cần xoay khẩn cấp), hoặc áp dụng một lớp biến đổi bổ sung bên ngoài hash cũ (như bọc thêm lớp mã hóa/HMAC bằng pepper mới) cho đến lần đăng nhập kế tiếp."
+        knowledge: "Hàm băm một chiều (kể cả khi kết hợp pepper ở đầu vào) không cho phép biến đổi nội dung đầu vào khi chỉ có digest đầu ra. Vì vậy việc thay đổi pepper hoặc thuật toán bên trong luôn đòi hỏi có mặt plaintext tại thời điểm xác thực hoặc bọc thêm một lớp bảo vệ ở bên ngoài."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo vệ luồng đăng nhập trước Timing, Enumeration và Brute-Force"
+    cases:
+      - index: 0
+        situation: "Một endpoint đăng nhập so sánh hash bằng phép so sánh chuỗi thông thường và thời gian phản hồi thay đổi theo vị trí byte khác nhau; nhóm cần đánh giá nguy cơ timing side-channel và cách so sánh constant-time phù hợp."
+        resolve: "Thay thế phép so sánh chuỗi thông thường bằng hàm so sánh thời gian hằng (constant-time comparison) trên mảng byte có độ dài bằng nhau trong bước đối chiếu digest, đảm bảo thời gian phản hồi không phụ thuộc vào vị trí byte sai lệch đầu tiên."
+        knowledge: "Phép so sánh chuỗi thông thường thoát sớm ngay khi gặp ký tự khác biệt đầu tiên, tạo ra chênh lệch thời gian vi mô cho phép tấn công kênh phụ thời gian (timing side-channel) suy đoán dần giá trị digest hoặc token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API trả lỗi khác nhau giữa tài khoản không tồn tại và mật khẩu sai; kẻ tấn công có thể enumerate tài khoản, còn nhóm cần đồng nhất thông điệp và cân nhắc cân bằng thời gian xử lý."
+        resolve: "Chuẩn hóa mã trạng thái HTTP, nội dung thông báo lỗi chung (chẳng hạn tên đăng nhập hoặc mật khẩu không đúng) và đường dẫn xử lý cân bằng thời gian cho cả hai trường hợp tài khoản không tồn tại và sai mật khẩu."
+        knowledge: "Trả về thông báo hoặc mã lỗi khác biệt giúp kẻ tấn công tự động dò tìm danh sách tài khoản hợp lệ (user enumeration) để chuẩn bị cho tấn công dò mật khẩu mục tiêu hoặc lừa đảo."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống chỉ chạy password hash khi username tồn tại nên request với tài khoản không có thật phản hồi nhanh hơn rõ rệt; nhóm cần đánh giá dummy hash và giới hạn tài nguyên để giảm user enumeration qua timing."
+        resolve: "Thực hiện một phép tính giả (dummy hash) sử dụng chính thuật toán và bộ tham số chi phí chuẩn hiện hành khi không tìm thấy username để cân bằng thời gian phản hồi, đồng thời đặt rate limiting và admission control trước bước hashing để tránh dummy hash bị lạm dụng gây cạn kiệt CPU/RAM."
+        knowledge: "Vì password hashing tốn thời gian tính toán đáng kể (hàng chục đến hàng trăm mili-giây), việc bỏ qua bước hash khi tài khoản không tồn tại tạo ra độ lệch thời gian rất lớn làm lộ trạng thái tồn tại tài khoản qua phân tích thời gian."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng Argon2id với chi phí cao nhưng không giới hạn số lần thử trực tuyến; kẻ tấn công có thể gửi lượng lớn login request để gây denial of service dù không đoán được mật khẩu."
+        resolve: "Triển khai phòng thủ nhiều lớp trước khi thực hiện Argon2id: rate limiting theo IP và tài khoản, backoff tăng dần khi đăng nhập sai liên tiếp, thử thách chống tự động hóa khi có dấu hiệu bất thường, kết hợp hàng đợi có giới hạn và từ chối tải sớm (load shedding) để bảo vệ CPU/RAM của dịch vụ xác thực."
+        knowledge: "Chi phí tài nguyên cao của Argon2id chống dò đoán ngoại tuyến hiệu quả nhưng lại tạo ra sự bất đối xứng tài nguyên: kẻ tấn công chỉ tốn chi phí gửi request nhỏ trong khi server tốn nhiều RAM/CPU xử lý, dễ dẫn đến tấn công từ chối dịch vụ nếu thiếu rate limit."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ chỉ rate limit theo IP trong khi kẻ tấn công phân tán credential stuffing qua nhiều proxy; nhóm cần kết hợp giới hạn theo tài khoản, thiết bị, nguồn mạng và tín hiệu rủi ro mà không khóa nhầm người dùng hợp lệ."
+        resolve: "Chuyển sang giới hạn đa chiều: kết hợp đếm theo định danh tài khoản (áp dụng backoff hoặc yêu cầu thử thách MFA/CAPTCHA thay vì khóa cứng hoàn toàn dễ bị DoS tài khoản), đánh giá tín hiệu thiết bị/phiên quen thuộc, danh tiếng ASN/proxy và chặn sớm mật khẩu đã lộ thay vì chỉ dựa vào IP nguồn."
+        knowledge: "Rate limit đơn thuần theo địa chỉ IP dễ bị vượt qua bằng mạng botnet hoặc dải proxy xoay vòng (distributed credential stuffing). Ngược lại, khóa cứng vĩnh viễn theo username lại mở cơ hội cho kẻ tấn công cố ý khóa người dùng hợp lệ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nền tảng có nhiều node xác thực nhưng mỗi node giữ bộ đếm login failure riêng; attacker phân phối request giữa các node để né giới hạn, khiến nhóm cần cơ chế rate limit phân tán và chịu lỗi."
+        resolve: "Đưa trạng thái đếm số lần thử sai và cơ chế rate limiting sang kho lưu trữ phân tán chia sẻ chung giữa các node (hoặc thực thi tại lớp API gateway tập trung bằng thuật toán sliding window/token bucket), kèm chính sách xử lý dự phòng an toàn khi kho đếm tạm thời gián đoạn."
+        knowledge: "Bộ đếm cục bộ trên từng node cho phép kẻ tấn công nhân hạn mức thử mật khẩu lên theo số lượng máy chủ trong cụm thông qua cân bằng tải. Kiểm soát brute-force trong hệ thống phân tán đòi hỏi trạng thái đếm đồng bộ toàn cục."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm cho rằng password hashing mạnh sẽ ngăn credential stuffing; tài khoản vẫn bị chiếm khi người dùng tái sử dụng mật khẩu đã lộ từ dịch vụ khác và cần bổ sung biện pháp phòng thủ ở luồng đăng nhập."
+        resolve: "Bổ sung các biện pháp phòng thủ luồng đăng nhập chống credential stuffing: chặn mật khẩu nằm trong danh sách rò rỉ đã biết (qua mô hình k-anonymity), bắt buộc MFA hoặc khuyến khích passkey, giám sát đăng nhập bất thường từ thiết bị/vị trí lạ và buộc đặt lại mật khẩu khi phát hiện mật khẩu trùng dữ liệu rò rỉ."
+        knowledge: "Password hashing mạnh chỉ bảo vệ khi cơ sở dữ liệu của chính hệ thống bị lộ để dò đoán ngoại tuyến, hoàn toàn không thể ngăn kẻ tấn công đăng nhập trực tuyến bằng cặp mật khẩu hợp lệ mà người dùng đã tái sử dụng từ sự cố rò rỉ ở dịch vụ khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng bật MFA nhưng tiếp tục lưu mật khẩu bằng hash nhanh; database dump vẫn cho phép dò đoán ngoại tuyến và nhóm cần xác định MFA không thay thế yêu cầu password hashing an toàn."
+        resolve: "Nâng cấp ngay cơ chế lưu trữ mật khẩu sang Argon2id/bcrypt với chi phí chuẩn kèm quy trình rehash khi đăng nhập, và đánh giá yêu cầu đặt lại mật khẩu cho người dùng nếu bản dump hash nhanh đã từng có nguy cơ lộ để ngăn chặn rủi ro tái sử dụng mật khẩu."
+        knowledge: "Trong mô hình bảo mật nhiều lớp (defense-in-depth), MFA bảo vệ bước xác thực trực tuyến chứ không thể thay thế password hashing an toàn. Hash nhanh bị lộ cho phép kẻ tấn công bẻ khóa lấy mật khẩu plaintext để tấn công các tài khoản khác của cùng nạn nhân."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chuẩn hóa đầu vào, Unicode và giới hạn độ dài mật khẩu"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ nhận mật khẩu Unicode từ nhiều client nhưng các client áp dụng quy tắc normalization khác nhau; cùng chuỗi hiển thị tạo byte sequence khác nhau và người dùng gặp lỗi xác minh sau khi đổi phiên bản ứng dụng."
+        resolve: "Chuẩn hóa Unicode về một dạng duy nhất thống nhất (thường là NFC để bảo toàn phân biệt ký tự) tại một điểm chuẩn hóa duy nhất phía máy chủ (hoặc áp đặt nhất quán trước khi hash và verify trên mọi nền tảng) và ghi rõ quy chuẩn này trong đặc tả xác thực."
+        knowledge: "Trong chuẩn Unicode, cùng một chuỗi ký tự có dấu có thể được biểu diễn bằng dạng tổ hợp (NFD) hoặc dựng sẵn (NFC), dẫn tới hai chuỗi byte UTF-8 hoàn toàn khác nhau và làm hàm băm trả về hai giá trị không khớp dù hiển thị giống hệt nhau."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API giới hạn mật khẩu theo số ký tự nhưng không giới hạn kích thước byte sau UTF-8 encoding; đầu vào rất lớn tiêu thụ bộ nhớ trước khi hashing và nhóm cần đặt giới hạn rõ ràng mà không âm thầm cắt ngắn mật khẩu."
+        resolve: "Áp đặt giới hạn kích thước tối đa tính theo byte UTF-8 (ví dụ 128–1024 byte, đủ rộng cho passphrase dài nhưng chặn được payload khổng lồ) ngay tại lớp kiểm tra đầu vào trước khi băm, và từ chối tường minh khi vượt ngưỡng thay vì âm thầm cắt bớt chuỗi."
+        knowledge: "Một ký tự Unicode có thể chiếm tới 4 byte trong UTF-8 nên kiểm tra độ dài chỉ theo số ký tự dễ bị vượt ngưỡng kích thước bộ nhớ thực tế. Giới hạn theo byte kết hợp từ chối tường minh giúp chống DoS bộ nhớ mà không làm sai lệch mật khẩu người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng cắt mật khẩu theo độ dài ký tự trước khi hash để tương thích với hệ thống cũ; người dùng có mật khẩu dài không nhận ra phần đuôi bị bỏ và nhóm cần xử lý migration mà không tạo hai chuỗi đầu vào tương đương ngoài ý muốn."
+        resolve: "Loại bỏ hành vi cắt ngắn âm thầm đối với mật khẩu mới và trong giai đoạn migration của các bản ghi cũ: xác minh theo chuỗi đầy đủ trước, chỉ dự phòng đối chiếu chuỗi đã cắt ngắn đối với định dạng legacy có đánh dấu phiên bản cũ và thúc đẩy rehash/đổi mật khẩu chuẩn xác khi đăng nhập."
+        knowledge: "Cắt ngắn mật khẩu trước khi hash làm mất hoàn toàn entropy của phần đuôi và khiến hai mật khẩu khác nhau có cùng tiền tố cho ra cùng một giá trị hash, tạo ra lỗ hổng tương đương mật khẩu ngoài ý muốn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ đăng ký chấp nhận mật khẩu rỗng sau khi trim whitespace; nhóm cần xác định quy tắc xử lý khoảng trắng, Unicode và đầu vào rỗng sao cho nhất quán giữa đăng ký, đổi mật khẩu và xác minh."
+        resolve: "Không tự động cắt bỏ khoảng trắng (trim) ở mật khẩu để bảo toàn tính nguyên vẹn của passphrase chứa dấu cách, từ chối mật khẩu rỗng hoặc chỉ toàn khoảng trắng ở bước tạo/đổi mật khẩu theo chính sách độ phức tạp rõ ràng, và đảm bảo cùng một quy trình chuẩn hóa Unicode được áp dụng đồng nhất tại đăng ký, đổi mật khẩu và đăng nhập."
+        knowledge: "Tự ý trim khoảng trắng hoặc xử lý khác nhau giữa các màn hình đăng ký và đăng nhập gây lỗi xác thực khó hiểu hoặc cho phép tạo mật khẩu rỗng có entropy bằng không. Tính nhất quán xử lý đầu vào giữa mọi endpoint là điều kiện bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng muốn hỗ trợ password manager tạo mật khẩu dài và ngẫu nhiên nhưng frontend có giới hạn độ dài thấp; nhóm cần điều chỉnh giới hạn đầu vào để không làm giảm entropy thực tế của mật khẩu."
+        resolve: "Nâng giới hạn độ dài tối đa trên cả giao diện frontend và API backend lên tối thiểu 64–128 ký tự (khuyến nghị 128 ký tự trở lên), bỏ các ràng buộc cấm dán (paste) hoặc giới hạn ký tự đặc biệt bất hợp lý, và dùng thuật toán không giới hạn độ dài như Argon2id."
+        knowledge: "Giới hạn độ dài quá thấp buộc người dùng rút ngắn mật khẩu sinh tự động từ password manager hoặc passphrase, trực tiếp làm giảm không gian entropy và khiến mật khẩu dễ bị dò đoán hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chiến lược nâng cấp Hash và Migration an toàn"
+    cases:
+      - index: 0
+        situation: "Một hệ thống nâng cấp hash khi người dùng đăng nhập thành công; hai request đồng thời cùng xác minh hash cũ và ghi hash mới với tham số khác nhau, khiến nhóm cần thiết kế cập nhật có điều kiện để tránh ghi đè phiên bản mới hơn."
+        resolve: "Thực hiện cập nhật nâng cấp hash theo cơ chế có điều kiện nguyên tử (optimistic compare-and-swap): câu lệnh ghi vào database phải ràng buộc điều kiện khớp đúng chuỗi hash cũ vừa xác minh (hoặc kiểm tra phiên bản cấu hình cao hơn) để chỉ một luồng cập nhật thành công và không ghi đè bản ghi mới hơn."
+        knowledge: "Trong môi trường xử lý đồng thời, hai phiên đăng nhập song song cùng đọc một hash cũ rồi thực hiện rehash có thể tạo ra điều kiện tranh chấp (race condition) dẫn đến ghi đè mất tham số mới hơn hoặc tạo xung đột phiên bản salt."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một database chứa nhiều hash legacy từ MD5, SHA-1 và PBKDF2 cấu hình yếu; nhóm cần lập chiến lược nâng cấp theo thuật toán và tham số khi người dùng xác thực thay vì buộc reset tất cả tài khoản ngay lập tức."
+        resolve: "Áp dụng chiến lược lazy migration kết hợp bảo vệ tức thời: giữ bộ xác minh hỗ trợ các định dạng legacy trong allowlist, tự động rehash sang Argon2id chuẩn mỗi khi người dùng đăng nhập thành công (kiểm tra cờ needsRehash cho cả thuật toán lẫn cost); đồng thời với các hash quá yếu như MD5/SHA-1 trần, thực hiện bọc lớp (hash wrapping) bằng Argon2id(legacy_hash) hàng loạt ngay lập tức để bảo vệ database trước khi người dùng quay lại đăng nhập."
+        knowledge: "Lazy migration tránh gây gián đoạn hàng loạt cho người dùng, nhưng bản ghi MD5/SHA-1 chưa đăng nhập vẫn dễ bị bẻ khóa nếu lộ DB trong thời gian chờ. Kỹ thuật bọc lớp (pre-hashing / wrapping) kết hợp nâng cấp dần khi đăng nhập giúp giảm ngay rủi ro ngoại tuyến mà không cần có plaintext."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ chỉ còn hash cũ và không có plaintext nên đội vận hành đề xuất chạy batch để chuyển toàn bộ sang Argon2id; nhóm cần giải thích vì sao phải chờ xác thực thành công hoặc yêu cầu người dùng đặt lại mật khẩu."
+        resolve: "Giải thích rõ giới hạn một chiều và chuyển sang phương án hợp lệ: không thể sinh trực tiếp Argon2id(plaintext) từ hash cũ bằng batch; phải chờ người dùng nhập lại mật khẩu lúc đăng nhập để rehash sang Argon2id chuẩn (hoặc dùng bọc lớp tạm thời Argon2id(old_hash) cho đến khi đăng nhập), và ép buộc đặt lại mật khẩu đối với các tài khoản không hoạt động lâu ngày sau hạn chuyển tiếp."
+        knowledge: "Hàm băm mật khẩu là biến đổi một chiều không thể đảo ngược để khôi phục plaintext ban đầu. Do đó chuyển đổi trực tiếp sang một thuật toán hash mới trên mật khẩu gốc luôn đòi hỏi có sự xuất hiện của plaintext tại thời điểm người dùng xác thực hoặc đặt lại mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm thay thuật toán hash nhưng giữ nguyên tên trường password_hash và không lưu metadata phiên bản; khi rollback ứng dụng, phiên bản cũ không hiểu định dạng mới và người dùng bị khóa khỏi tài khoản."
+        resolve: "Sử dụng định dạng chuỗi tự mô tả chuẩn PHC (mang sẵn tiền tố thuật toán và phiên bản) hoặc thêm metadata phiên bản tường minh, đồng thời triển khai theo quy trình hai pha: phát hành phiên bản mã nguồn đọc được định dạng mới trước (pha 1), xác nhận ổn định qua cửa sổ rollback an toàn rồi mới bật ghi định dạng mới (pha 2)."
+        knowledge: "Thay đổi đồng thời cả định dạng đọc và định dạng ghi trên cùng cột lưu trữ làm mất khả năng tương thích ngược khi rollback ứng dụng. Chiến lược triển khai tách pha đọc-trước-ghi-sau bảo đảm mọi phiên bản ứng dụng đang chạy đều xử lý được dữ liệu trong database."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống hỗ trợ nhiều thuật toán trong giai đoạn migration nhưng fallback sang hash yếu khi verifier không nhận dạng được prefix; attacker có thể lợi dụng đường fallback để né cấu hình an toàn mới."
+        resolve: "Loại bỏ hoàn toàn nhánh fallback mặc định sang thuật toán yếu khi gặp prefix không xác định; chỉ chấp nhận các định dạng nằm trong danh sách cho phép tường minh (strict allowlist) của lộ trình migration, trả về từ chối an toàn (fail-closed) kèm cảnh báo đối với dữ liệu lạ và đặt mốc thời gian ngừng hỗ trợ các định dạng cũ."
+        knowledge: "Cơ chế fallback dễ dãi khi không nhận dạng được định dạng hash tạo ra lỗ hổng hạ cấp thuật toán (algorithm downgrade), cho phép dữ liệu sai lệch hoặc kẻ tấn công ép bộ xác minh xử lý theo đường kiểm tra yếu hơn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quy trình đổi mật khẩu, Reset Token và thu hồi phiên"
+    cases:
+      - index: 0
+        situation: "Một API đổi mật khẩu yêu cầu xác minh mật khẩu hiện tại nhưng chỉ kiểm tra ở frontend; request trực tiếp tới backend có thể thay hash mà không có bước xác thực lại và nhóm cần bảo vệ luồng thay đổi credential phía server."
+        resolve: "Bắt buộc kiểm tra lại mật khẩu hiện tại (hoặc bước xác thực tăng cường MFA/phiên vừa xác thực lại) trực tiếp tại endpoint backend trước khi tính và ghi hash mới; từ chối mọi yêu cầu đổi mật khẩu bỏ qua bước kiểm tra này phía server và ghi audit log cho sự kiện thay đổi credential."
+        knowledge: "Mọi kiểm tra trên giao diện frontend đều có thể bị vượt qua dễ dàng bằng cách gửi request HTTP trực tiếp tới API. Các thao tác nhạy cảm như đổi mật khẩu phải luôn thực hiện xác thực lại (reauthentication) hoàn toàn ở phía máy chủ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một quy trình đặt lại mật khẩu gửi mật khẩu tạm thời dạng plaintext qua email và lưu trong log hỗ trợ; nhóm cần thay bằng reset token dùng một lần, có hạn và không ghi bí mật vào log."
+        resolve: "Ngừng tạo và gửi mật khẩu tạm thời qua email; thay bằng quy trình cấp reset token ngẫu nhiên mật mã học (tối thiểu 128–256 bit), có thời hạn hiệu lực ngắn (ví dụ 15–30 phút), chỉ sử dụng một lần duy nhất và cấu hình bộ lọc che mờ (redaction) tuyệt đối không ghi token hay mật khẩu vào log hệ thống hỗ trợ."
+        knowledge: "Gửi mật khẩu tạm thời qua email khiến bí mật xác thực tồn tại nguyên văn trong hộp thư, hạ tầng chuyển tiếp email và nhật ký hỗ trợ. Reset token ngắn hạn dùng một lần giới hạn chặt rủi ro phơi nhiễm nếu kênh email bị truy cập sau đó."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống lưu password reset token nguyên văn trong database; khi bảng token bị lộ, attacker có thể chiếm tài khoản trong thời hạn token và nhóm cần xem xét lưu digest của token cùng cơ chế hết hạn, thu hồi."
+        resolve: "Chỉ trả reset token thô một lần qua kênh gửi tới người dùng và chỉ lưu bản băm mật mã của token (ví dụ SHA-256 hoặc HMAC-SHA-256) trong database kèm thời gian hết hạn ngắn, trạng thái tiêu thụ nguyên tử một lần và cơ chế tự động vô hiệu hóa toàn bộ token cũ khi có yêu cầu mới hoặc khi đổi mật khẩu xong."
+        knowledge: "Reset token có giá trị tương đương chìa khóa chiếm quyền tài khoản trong suốt thời hạn hiệu lực. Lưu digest của token trong database giúp vô hiệu hóa khả năng lạm dụng token ngay cả khi kẻ tấn công đọc được dữ liệu bảng token."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một người dùng đặt lại mật khẩu nhưng các refresh token và phiên đăng nhập cũ vẫn còn hiệu lực; nhóm cần xác định chính sách thu hồi session, token và các thiết bị đã đăng nhập sau sự kiện đổi credential."
+        resolve: "Ngay sau khi đặt lại hoặc đổi mật khẩu thành công, thực hiện thu hồi đồng bộ toàn bộ refresh token và vô hiệu hóa tất cả phiên đăng nhập đang mở trên mọi thiết bị khác (bằng cách xóa session store hoặc tăng giá trị token_version của tài khoản), đồng thời gửi thông báo bảo mật tới kênh liên hệ tin cậy của người dùng."
+        knowledge: "Đặt lại mật khẩu thường là biện pháp giành lại quyền kiểm soát tài khoản khi nghi ngờ bị xâm nhập. Nếu không thu hồi các phiên và refresh token cũ, kẻ tấn công từng chiếm phiên trước đó vẫn duy trì được quyền truy cập dài hạn bất chấp việc đổi mật khẩu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chống lộ bí mật trong Log, Bộ nhớ, Backup và ứng phó sự cố"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng ghi request body đăng nhập vào debug log khi xảy ra lỗi xác thực; password plaintext xuất hiện trong log tập trung và bản sao lưu log, khiến nhóm cần xử lý sự cố và bổ sung redaction ở mọi tầng."
+        resolve: "Tắt ngay việc ghi request body đăng nhập vào debug log ở mọi môi trường và cấu hình redaction chuẩn hóa để che mờ mọi trường nhạy cảm ở cổng biên, ứng dụng lẫn hệ thống thu thập log. Đối với sự cố đã xảy ra, thực hiện xóa khẩn cấp dữ liệu log chứa plaintext, buộc đặt lại mật khẩu cho các tài khoản bị phơi nhiễm trong khung thời gian ghi log và rà soát lịch sử truy cập hệ thống log."
+        knowledge: "Ghi mật khẩu plaintext vào log tập trung và bản sao lưu log biến hạ tầng giám sát thành kho chứa mật khẩu thô có phạm vi truy cập rộng, làm mất hoàn toàn tác dụng bảo vệ của password hashing."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống APM tự động thu thập biến request và exception context; password hoặc reset token bị ghi vào telemetry dù ứng dụng không chủ động log, khiến nhóm cần kiểm tra cấu hình capture và masking."
+        resolve: "Rà soát và vô hiệu hóa cơ chế tự động thu thập request body, form field, header nhạy cảm và biến cục bộ trong exception context trên cấu hình APM/telemetry; thiết lập danh sách từ khóa che mờ bắt buộc ở tầng cấu hình trung tâm và kiểm thử định kỳ bằng dữ liệu giả để xác nhận mật khẩu và reset token không lọt vào telemetry."
+        knowledge: "Các agent APM thường tự động chụp lại ngữ cảnh yêu cầu và giá trị biến khi phát sinh ngoại lệ. Nếu không cấu hình quy tắc capture và masking chủ động, thông tin xác thực vẫn rò rỉ ra hệ thống quan sát bên ngoài dù ứng dụng không chủ động ghi log."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ Java giữ password trong String lâu hơn cần thiết qua nhiều tầng service; nhóm cần giảm phạm vi và thời gian tồn tại của plaintext, đồng thời hiểu giới hạn của việc xóa bộ nhớ trong môi trường garbage-collected."
+        resolve: "Nhận và xử lý mật khẩu dạng mảng char[] hoặc byte[] ngay tại tầng biên xác thực thay vì chuyển đổi thành String bất biến xuyên suốt nhiều lớp service; thực hiện băm ngay khi tiếp nhận và xóa trắng mảng bằng giá trị 0 ngay sau khi băm xong trong khối finally, kết hợp hạn chế quyền xuất heap dump trên production."
+        knowledge: "Trong môi trường garbage-collected như Java, String là đối tượng bất biến tồn tại trong heap cho tới khi GC thu gom, làm tăng nguy cơ lộ plaintext qua heap dump hoặc bộ nhớ hoán đổi. Dùng char[]/byte[] và xóa ngay giúp thu hẹp thời gian tồn tại, dù GC vẫn có thể di chuyển bản sao bộ nhớ trước thời điểm xóa chủ động."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm đưa password hash vào metric label để theo dõi lỗi theo tài khoản; cardinality tăng và giá trị nhạy cảm bị phát tán sang hệ thống quan sát, khiến nhóm cần chọn metric không chứa credential hoặc định danh trực tiếp."
+        resolve: "Loại bỏ hoàn toàn password hash, token và định danh người dùng trực tiếp khỏi nhãn metric; chỉ sử dụng các nhãn có độ phân tán thấp và phi nhạy cảm như mã lý do lỗi tổng quát hoặc tên thuật toán để giám sát xu hướng vận hành."
+        knowledge: "Hệ thống metric thường không được bảo vệ theo chuẩn kho dữ liệu bí mật và được nhiều nhóm truy cập chung. Gắn credential hay định danh vào metric label vừa gây rò rỉ dữ liệu nhạy cảm vừa gây bùng nổ cardinality làm quá tải hệ thống giám sát."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một bản backup database chứa toàn bộ password hash được lưu ở bucket có quyền truy cập rộng hơn database chính; nhóm cần đánh giá cùng mức bảo vệ, mã hóa, phân quyền và thời hạn lưu giữ cho bản sao này."
+        resolve: "Áp dụng chuẩn bảo mật tối thiểu tương đương database chính cho toàn bộ bản backup: mã hóa bằng khóa KMS tách biệt, siết chặt quyền đọc theo đặc quyền tối thiểu tách khỏi quyền vận hành thông thường, bật audit log truy cập bucket, đặt vòng đời xóa tự động theo chính sách lưu trữ và tuyệt đối không lưu pepper chung với bản backup."
+        knowledge: "Bản backup chứa bảng password hash có giá trị khai thác ngoại tuyến tương đương chính cơ sở dữ liệu sản xuất. Một cấu hình phân quyền lỏng lẻo trên kho lưu trữ backup đủ để kẻ tấn công lấy trọn dữ liệu hash và tiến hành bẻ khóa ngoại tuyến."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một bản dump database bị rò rỉ và chứa Argon2id hash với tham số hiện đại; đội ứng phó cần đánh giá độ phơi nhiễm, khả năng dò đoán ngoại tuyến, mức độ tái sử dụng mật khẩu và ưu tiên reset theo rủi ro."
+        resolve: "Đánh giá thực tế mức độ phơi nhiễm theo từng nhóm rủi ro: với Argon2id tham số hiện đại (đặc biệt khi không lộ pepper), mật khẩu mạnh rất khó bị bẻ ngoại tuyến, nhưng mật khẩu yếu hoặc tái sử dụng từ nơi khác vẫn có nguy cơ lộ qua từ điển phổ biến. Ưu tiên ép buộc đặt lại mật khẩu trước cho tài khoản đặc quyền cao, tài khoản nghi dùng mật khẩu yếu và cảnh báo toàn bộ người dùng thay mật khẩu nếu từng tái sử dụng ở dịch vụ khác."
+        knowledge: "Argon2id với memory cost mạnh làm chậm đáng kể tốc độ dò đoán ngoại tuyến, giúp giảm thiểu tỷ lệ mật khẩu bị khôi phục sau sự cố lộ DB. Tuy nhiên thuật toán mạnh không bảo vệ được các mật khẩu cực yếu nằm trong từ điển phổ biến hoặc các mật khẩu người dùng tái sử dụng ở nhiều nơi."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức muốn đo tỷ lệ người dùng dùng mật khẩu yếu nhưng đề xuất thu thập plaintext trong lúc đăng nhập để phân tích; nhóm cần chọn phương pháp kiểm tra an toàn không lưu hoặc phát tán mật khẩu người dùng."
+        resolve: "Từ chối tuyệt đối việc thu thập hoặc lưu giữ plaintext mật khẩu; thay vào đó thực hiện đánh giá độ mạnh và kiểm tra rò rỉ ngay trong bộ nhớ RAM tại thời điểm đăng ký hoặc đăng nhập (dùng bộ đánh giá độ mạnh cục bộ kết hợp tra cứu k-anonymity ẩn danh), chỉ xuất ra số liệu thống kê tổng hợp phi định danh và xóa trắng ngay plaintext khỏi bộ nhớ."
+        knowledge: "Thu thập plaintext mật khẩu dù vì mục đích phân tích nội bộ đều phá vỡ cam kết một chiều và tạo rủi ro rò rỉ bí mật người dùng ở mức nghiêm trọng. Đánh giá tức thời trong RAM và chỉ lưu kết quả tổng hợp ẩn danh giúp đo lường an toàn mà không giữ lại thông tin nhạy cảm."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Hiệu năng, cô lập Worker Pool, Telemetry và xác thực cấu hình Hash"
+    cases:
+      - index: 0
+        situation: "Một thư viện password hashing được nâng cấp làm thay đổi cách parse format và xử lý lỗi; nhóm cần xây dựng bộ test tương thích cho hash cũ, hash mới, dữ liệu hỏng và tham số ngoài giới hạn trước khi rollout."
+        resolve: "Xây dựng bộ kiểm thử tương thích tự động chạy trước khi nâng cấp thư viện: bao phủ các vector hash legacy, hash chuẩn PHC hiện tại, chuỗi hash bị cắt ngắn hoặc sai định dạng, tham số chi phí vượt ngưỡng trần và chuỗi mật khẩu Unicode đặc biệt để đảm bảo không khóa nhầm tài khoản hợp lệ hay nới lỏng xác minh."
+        knowledge: "Nâng cấp thư viện mật mã có thể thay đổi ngầm quy tắc phân tích prefix, chuẩn hóa base64 hoặc hành vi xử lý ngoại lệ. Kiểm thử tương thích trên tập dữ liệu đại diện giúp ngăn ngừa sự cố gián đoạn đăng nhập hàng loạt khi phát hành."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm đặt cost dựa trên benchmark laptop của developer và triển khai lên máy chủ dùng CPU tiết kiệm điện; thời gian xác minh tăng vượt SLO, khiến việc hiệu chỉnh phải dựa trên phần cứng và concurrency production."
+        resolve: "Thực hiện benchmark trực tiếp trên phần cứng production mục tiêu ở các mức tải đồng thời thực tế (đúng loại CPU, hạn mức vCPU/RAM container và lưu lượng đỉnh) để tinh chỉnh bộ tham số chi phí đạt ngưỡng an toàn trong giới hạn độ trễ SLO, thay vì dựa vào kết quả đo trên máy cá nhân."
+        knowledge: "CPU máy phát triển thường có xung nhịp cao hơn và không chịu giới hạn quota hay chia sẻ tài nguyên như máy chủ production dùng CPU tiết kiệm điện. Tham số chi phí hiệu chỉnh sai phần cứng đích dễ làm độ trễ đăng nhập vượt ngưỡng SLO nghiêm trọng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ xác thực chạy nhiều tenant với chính sách hash khác nhau nhưng chia sẻ cùng worker pool; tenant dùng tham số quá nặng làm ảnh hưởng latency của tenant khác và nhóm cần kiểm soát ngân sách tài nguyên công bằng."
+        resolve: "Áp đặt giới hạn trần cho tham số cost mà từng tenant được phép cấu hình theo năng lực hạ tầng, đồng thời cô lập tài nguyên thực thi (dùng hạn mức concurrency riêng cho từng tenant, hàng đợi công bằng hoặc tách pool cho tenant yêu cầu cost nặng) để tránh hiện tượng một tenant làm nghẽn toàn cụm."
+        knowledge: "Khi nhiều tenant chia sẻ chung một worker pool thực hiện tác vụ tốn CPU/RAM, một tenant cấu hình tham số quá cao hoặc nhận lưu lượng đột biến sẽ gây hiệu ứng láng giềng ồn ào (noisy neighbor), làm tăng latency của mọi tenant khác."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một login endpoint đẩy mọi yêu cầu vào hàng đợi không giới hạn trước khi thực hiện Argon2id; khi bị flood, backlog và memory của request tăng dù worker hashing có giới hạn, khiến nhóm cần admission control và bounded queue."
+        resolve: "Thay hàng đợi không giới hạn bằng bounded queue có kích thước cố định kết hợp admission control (kiểm tra rate limit và tải hệ thống trước khi xếp hàng) và cơ chế từ chối tải sớm (load shedding trả lỗi 429/503 kèm Retry-After) khi hàng đợi đạt ngưỡng tối đa để bảo vệ RAM."
+        knowledge: "Hàng đợi không giới hạn trước worker pool bị giới hạn thông lượng không giải quyết được quá tải mà chỉ làm phình bộ nhớ chứa ngữ cảnh request chờ xử lý và kéo dài thời gian timeout toàn hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ xác thực chạy password hash đồng bộ trên event-loop thread; mỗi lần xác minh chặn xử lý các request khác và nhóm cần tách công việc CPU/memory-intensive sang execution pool có giới hạn."
+        resolve: "Chuyển toàn bộ thao tác tính toán và xác minh password hash tốn CPU/RAM ra khỏi event-loop thread sang một execution pool chuyên dụng có giới hạn số luồng và bộ nhớ rõ ràng, giữ cho event-loop luôn rảnh để xử lý I/O mạng và các yêu cầu khác."
+        knowledge: "Kiến trúc event-loop phục vụ nhiều kết nối đồng thời trên số ít luồng dựa trên giả định các tác vụ không chặn luồng. Chạy phép toán KDF mất hàng chục đến hàng trăm mili-giây đồng bộ trên event-loop sẽ làm đóng băng toàn bộ tiến trình dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm theo dõi thời gian phản hồi trung bình của login nhưng không phân biệt thời gian hash, lookup database và gọi MFA; p99 tăng mà không rõ nút thắt, khiến cần telemetry theo từng giai đoạn nhưng không chứa credential."
+        resolve: "Bổ sung đo lường độ trễ theo từng chặng độc lập của luồng đăng nhập (như thời gian tra cứu DB, thời gian chạy KDF verify, thời gian gọi MFA và thời gian rehash) với các phân vị p50/p95/p99, bảo đảm tuyệt đối không gắn mật khẩu, chuỗi hash hay định danh tài khoản thô vào metric hoặc trace."
+        knowledge: "Chỉ số trung bình (mean latency) thường che lấp các đột biến ở phần đuôi p99, còn thiếu phân rã theo chặng khiến đội vận hành không xác định được điểm nghẽn nằm ở tầng dữ liệu, hashing hay dịch vụ MFA."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tổ chức đặt tham số Argon2id mới nhưng không có quy trình rehash khi đăng nhập; các tài khoản mới dùng cấu hình mạnh còn tài khoản cũ tiếp tục tồn tại vô thời hạn với cost thấp."
+        resolve: "Triển khai cơ chế tự động kiểm tra nâng cấp cấu hình (needsRehash) ngay sau mỗi lần đăng nhập thành công: đối chiếu thuật toán và bộ tham số (m, t, p) của bản ghi hiện tại với chính sách mục tiêu, nếu thấp hơn chuẩn mới thì thực hiện rehash bằng mật khẩu vừa xác minh và cập nhật DB có điều kiện."
+        knowledge: "Chỉ áp dụng tham số mới cho người dùng đăng ký mới khiến tập tài khoản cũ tồn tại lâu dài ở mức bảo mật yếu hơn. Rehash tự động khi đăng nhập là cơ chế tiêu chuẩn để nâng cấp dần toàn bộ cơ sở người dùng mà không gây gián đoạn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một hệ thống cần chuyển từ bcrypt sang Argon2id nhưng không thể xác minh hash cũ bằng verifier mới; nhóm cần hỗ trợ nhiều định dạng trong giai đoạn chuyển tiếp và chỉ ghi format mới sau khi xác minh thành công."
+        resolve: "Triển khai bộ xác minh đa thuật toán (delegating verifier) đọc định dạng dựa trên prefix chuẩn của từng bản ghi để hỗ trợ song song bcrypt và Argon2id trong giai đoạn chuyển tiếp; chỉ tính và ghi lại chuỗi Argon2id mới sau khi mật khẩu người dùng được xác minh khớp thành công với bản ghi bcrypt cũ."
+        knowledge: "Không thể chuyển đổi trực tiếp bcrypt sang Argon2id bằng một bước hoặc bỏ hỗ trợ xác minh cũ ngay lập tức vì thiếu plaintext. Cơ chế hỗ trợ đa định dạng lúc đọc và chuẩn hóa một định dạng mới lúc ghi giúp di chuyển thuật toán an toàn."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một attacker gửi hash string giả với tham số memory cost cực lớn vào endpoint xác minh nội bộ; nhóm cần xác thực format và giới hạn tham số trước khi cấp phát tài nguyên hashing."
+        resolve: "Thực hiện kiểm định cú pháp chuỗi hash và áp đặt giới hạn trần cứng cho các tham số (max_memory, max_iterations, max_parallelism) trước khi cấp phát tài nguyên cho thuật toán hash; đồng thời cô lập và xác thực chặt endpoint nội bộ, chỉ đọc chuỗi hash từ kho dữ liệu đáng tin cậy."
+        knowledge: "Các chuỗi hash tự mô tả chứa sẵn tham số chi phí thực thi; nếu verifier không kiểm tra biên an toàn trước khi khởi tạo vùng nhớ cho Argon2id hoặc scrypt, dữ liệu tham số bị thao túng sẽ kích hoạt cấp phát tài nguyên quá mức gây sập dịch vụ."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm soát Export, cô lập Pepper, kiểm tra mật khẩu rò rỉ và Compliance"
+    cases:
+      - index: 0
+        situation: "Một hệ thống cho phép quản trị viên xuất dữ liệu người dùng để hỗ trợ chuyển đổi; file export chứa password hash và được gửi qua kênh không bảo vệ, khiến nhóm cần giới hạn quyền export và loại credential khỏi dữ liệu chia sẻ."
+        resolve: "Loại bỏ hoàn toàn trường password_hash, salt và token khỏi mọi chức năng export dữ liệu người dùng thông thường; giới hạn chặt quyền export dữ liệu và nếu có nhu cầu di trú hạ tầng bắt buộc mang theo hash, phải áp dụng quy trình phê duyệt riêng, mã hóa tệp đầu-cuối, truyền qua kênh bảo mật đã xác thực và xóa an toàn tệp tạm sau chuyển đổi."
+        knowledge: "Tệp export chứa password hash mang rủi ro bị tấn công ngoại tuyến tương đương bản dump cơ sở dữ liệu chính. Tách biệt dữ liệu nghiệp vụ với dữ liệu xác thực trong mọi luồng chia sẻ là nguyên tắc phòng vệ bắt buộc."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sự cố lộ database đồng thời lộ pepper do secret manager bị cấu hình quyền đọc quá rộng; nhóm cần đánh giá phạm vi ảnh hưởng, xoay bí mật, buộc reset theo rủi ro và kiểm tra log truy cập khóa."
+        resolve: "Thu hồi ngay quyền đọc dư thừa trên secret manager và rà soát toàn bộ audit log truy cập khóa để xác định thời điểm, đối tượng đọc pepper; tạo phiên bản pepper mới an toàn và thực hiện đặt lại mật khẩu bắt buộc theo mức độ ưu tiên rủi ro (ưu tiên tài khoản đặc quyền và nhóm dùng thuật toán/mật khẩu có nguy cơ bị dò đoán)."
+        knowledge: "Khi cả database lẫn pepper đều bị lộ, lớp bảo vệ bổ sung của pepper bị vô hiệu hóa hoàn toàn và kẻ tấn công có thể tiến hành dò đoán ngoại tuyến trực tiếp trên bản dump. Do đó ứng phó bắt buộc bao gồm cả cô lập khóa mới lẫn đặt lại mật khẩu cho các tài khoản rủi ro."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức muốn dùng một pepper duy nhất trong nhiều môi trường development, staging và production; việc dùng chung bí mật làm tăng phạm vi ảnh hưởng khi môi trường ít bảo vệ bị xâm nhập."
+        resolve: "Tạo và lưu trữ các khóa pepper hoàn toàn độc lập cho từng môi trường (dev, staging, production) trong các phân vùng secret manager có quyền truy cập cô lập; không bao giờ dùng chung bí mật production cho môi trường thử nghiệm hay sao chép dữ liệu hash thật xuống môi trường dev/staging."
+        knowledge: "Môi trường phát triển và staging thường có bề mặt kiểm soát truy cập lỏng lẻo hơn production. Dùng chung một bí mật pepper giữa các môi trường tạo ra điểm yếu bắc cầu khiến sự cố ở môi trường thử nghiệm làm mất an toàn toàn bộ dữ liệu mật khẩu sản xuất."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm triển khai chính sách chặn mật khẩu đã xuất hiện trong danh sách rò rỉ nhưng gọi dịch vụ kiểm tra bên ngoài bằng plaintext; nhóm cần đánh giá phương thức tra cứu bảo vệ quyền riêng tư và tác động tới luồng đăng ký."
+        resolve: "Thay thế việc gửi plaintext bằng giao thức tra cứu bảo vệ quyền riêng tư k-anonymity (chỉ gửi tiền tố băm ngắn vài ký tự rồi đối chiếu phần hậu tố cục bộ trong RAM) hoặc dùng kho tra cứu rò rỉ nội bộ ngoại tuyến, đồng thời thiết lập timeout ngắn và chính sách fail-open/thử lại hợp lý cho bước kiểm tra mật khẩu rò rỉ ở luồng đăng ký để không làm gián đoạn dịch vụ nếu nhà cung cấp gặp sự cố."
+        knowledge: "Gửi mật khẩu nguyên văn ra dịch vụ bên ngoài làm rò rỉ trực tiếp bí mật xác thực của người dùng cho bên thứ ba. Mô hình k-anonymity giúp xác định mật khẩu đã từng bị lộ mà không tiết lộ mật khẩu hay toàn bộ mã băm của người dùng."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội bảo mật cần chứng minh cấu hình password hashing đáp ứng baseline nội bộ; họ cần xác định bằng chứng nào về thuật toán, salt, tham số, pepper storage, rehash và kiểm thử có thể thu thập mà không lộ credential."
+        resolve: "Thu thập bộ bằng chứng tuân thủ phi nhạy cảm gồm: tệp cấu hình chính sách thuật toán/tham số mục tiêu (PHC parameters), báo cáo thống kê tổng hợp tỷ lệ phân bố thuật toán và cost trên cơ sở dữ liệu (không chứa chuỗi hash cụ thể), cấu hình phân tách quyền secret manager/HSM lưu pepper, luồng xử lý rehash và kết quả chạy bộ kiểm thử tự động về tính tương thích, giới hạn tham số và redaction log."
+        knowledge: "Bằng chứng kiểm toán an toàn không bao giờ được trích xuất dữ liệu credential thật hay bí mật khóa vào tài liệu báo cáo. Kết hợp cấu hình hạ tầng, số liệu phân bố tổng hợp và kết quả kiểm thử tự động đủ để chứng minh tuân thủ baseline mà vẫn bảo toàn bí mật hệ thống."
+        answer: ""
+        readmeRelated:
+          anchorList: []

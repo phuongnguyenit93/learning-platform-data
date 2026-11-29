@@ -1,0 +1,85 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mô hình dịch vụ và vùng triển khai đám mây"
+    questions:
+      - index: 0
+        question: "Khi khảo sát một ứng dụng đang chạy tại trung tâm dữ liệu riêng để chuyển lên cloud, bạn sẽ chuyển các yêu cầu về số người dùng, độ trễ, thời gian gián đoạn cho phép và ngân sách thành tiêu chí chọn tài nguyên như thế nào?"
+        knowledge: "Cần nắm cách ánh xạ yêu cầu phi chức năng sang thông số kỹ thuật đám mây: số người dùng đồng thời và đặc tính tải (ổn định hay đột biến) quy đổi sang kích thước compute và cơ chế tự co giãn; mục tiêu độ trễ quyết định vùng triển khai, mạng và lớp đệm; thời gian gián đoạn cho phép (SLA/RTO) quyết định mức dự phòng đa vùng; và ngân sách (OpEx) định hướng mô hình dịch vụ cũng như gói thanh toán."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích sự khác nhau giữa IaaS, PaaS và SaaS về mức độ kiểm soát, công việc vận hành và tình huống sử dụng phù hợp cho từng mô hình ra sao?"
+        knowledge: "Cần nắm tháp trừu tượng hóa đám mây từ IaaS (thuê hạ tầng máy ảo/mạng/lưu trữ, tự quản lý OS và runtime), PaaS (nhà cung cấp quản lý OS, vá lỗi và runtime, người dùng tập trung vào mã nguồn và dữ liệu) đến SaaS (dùng phần mềm hoàn chỉnh qua mạng). Từ đó đối chiếu sự đánh đổi giữa quyền tùy biến sâu với gánh nặng vận hành để chọn theo bài toán thực tế."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một doanh nghiệp muốn giữ dữ liệu nhạy cảm tại hạ tầng riêng nhưng mở rộng năng lực xử lý lên đám mây khi cao điểm; bạn sẽ cân nhắc public cloud, private cloud và hybrid cloud theo các yếu tố nào?"
+        knowledge: "Cần hiểu đặc điểm mô hình triển khai đám mây: public cloud (tài nguyên dùng chung nhiều khách hàng, co giãn nhanh, chi phí theo mức dùng), private cloud (hạ tầng riêng cô lập cao, chi phí cố định lớn, mở rộng chậm) và hybrid cloud (kết hợp cả hai qua kết nối bảo mật). Cần cân nhắc chi phí truyền dữ liệu, độ trễ liên kết, tính đồng nhất quản trị và ranh giới tuân thủ dữ liệu."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi chọn region và availability zone cho ứng dụng phục vụ chủ yếu người dùng Việt Nam, bạn sẽ đánh giá độ trễ, nơi lưu trú dữ liệu, dịch vụ sẵn có và khả năng chịu sự cố như thế nào?"
+        knowledge: "Cần phân biệt Region (cụm trung tâm dữ liệu độc lập theo địa lý, ảnh hưởng trực tiếp tới độ trễ mạng, giá dịch vụ, danh mục dịch vụ hỗ trợ và quy định lưu trú dữ liệu/tuân thủ pháp lý) với Availability Zone (các cụm vật lý tách biệt nguồn điện, làm mát và mạng trong cùng một Region để cô lập sự cố cục bộ và triển khai kiến trúc sẵn sàng cao)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Dịch vụ tính toán, lưu trữ và mạng"
+    questions:
+      - index: 0
+        question: "Một cửa hàng trực tuyến có máy chủ web hoạt động liên tục và tác vụ xử lý ảnh chỉ chạy khi có tệp mới; bạn sẽ so sánh máy ảo, container và serverless theo thời gian chạy, khả năng quản trị, mở rộng và chi phí ra sao?"
+        knowledge: "Cần hiểu sự khác biệt giữa ba lớp compute: máy ảo (cô lập mức hệ điều hành riêng, phù hợp tải nền ổn định nhưng khởi tạo chậm và tự vá OS), container (chia sẻ nhân OS, đóng gói đồng nhất, khởi động nhanh và mật độ cao) và serverless/FaaS (hướng sự kiện, tính phí theo thời gian chạy, tự co giãn về 0 nhưng có cold start và giới hạn thời gian thực thi)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Với ảnh sản phẩm, ổ đĩa của máy ảo và thư mục tài liệu dùng chung, bạn sẽ lựa chọn object storage, block storage và file storage dựa trên cách truy cập, khả năng chia sẻ và hiệu năng như thế nào?"
+        knowledge: "Cần phân biệt ba loại lưu trữ đám mây: block storage (gắn trực tiếp vào một máy ảo ở mức khối, độ trễ thấp, IOPS cao cho OS và cơ sở dữ liệu), file storage (chia sẻ qua giao thức mạng NFS/SMB cho nhiều máy cùng đọc ghi đồng thời theo cây thư mục) và object storage (truy cập qua HTTP/REST API theo khóa và siêu dữ liệu, mở rộng gần như vô hạn và bền vững cao cho tệp tĩnh)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một ứng dụng cần cho khách hàng truy cập website từ Internet nhưng chỉ máy chủ ứng dụng được kết nối tới cơ sở dữ liệu; bạn sẽ tổ chức mạng ảo, subnet, định tuyến và quy tắc tường lửa như thế nào?"
+        knowledge: "Cần nắm kiến trúc mạng ảo (VPC/VNet) và phân đoạn theo tầng: phân tách public subnet (có tuyến đường tới Internet Gateway cho load balancer hoặc cổng vào) và private subnet (không có IP công khai, dùng bảng định tuyến nội bộ hoặc NAT Gateway cho chiều ra). Kết hợp quy tắc tường lửa (Security Group/NACL) theo nguyên tắc chỉ cho phép đúng cổng và nguồn từ tầng phía trước."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân định trách nhiệm bảo mật và quản lý truy cập"
+    questions:
+      - index: 0
+        question: "Khi doanh nghiệp chuyển cùng một hệ thống lần lượt từ IaaS sang PaaS rồi SaaS, bạn sẽ phân định trách nhiệm bảo mật giữa nhà cung cấp và khách hàng đối với vá hệ điều hành, cấu hình truy cập và bảo vệ dữ liệu ra sao?"
+        knowledge: "Cần hiểu Mô hình Trách nhiệm Chia sẻ (Shared Responsibility Model): nhà cung cấp luôn bảo đảm an toàn của hạ tầng vật lý, ảo hóa và lớp nền tảng tùy theo mô hình, nhưng khi dịch chuyển từ IaaS lên PaaS và SaaS thì trách nhiệm vá OS/runtime giảm dần về phía khách hàng. Dù ở mô hình nào, khách hàng vẫn chịu trách nhiệm bảo vệ dữ liệu, phân loại thông tin và cấu hình danh tính, quyền truy cập."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một nhóm phát triển cần cấp quyền cho lập trình viên, dịch vụ ứng dụng và nhân viên hỗ trợ trên tài nguyên cloud; bạn sẽ thiết kế quyền truy cập tối thiểu, quản lý thông tin xác thực và theo dõi hoạt động như thế nào?"
+        knowledge: "Cần nắm nguyên tắc quản lý danh tính và truy cập (IAM): áp dụng đặc quyền tối thiểu (least privilege) tách biệt theo vai trò công việc, phân biệt danh tính con người (dùng SSO, MFA, nhóm quyền) với danh tính dịch vụ (dùng role/token tạm thời thay cho khóa tĩnh dài hạn), xoay vòng thông tin xác thực và bật nhật ký kiểm toán (audit log) ghi lại mọi lệnh gọi API."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Khả năng mở rộng, độ tin cậy và tối ưu chi phí"
+    questions:
+      - index: 0
+        question: "Trong đợt khuyến mãi, lượng truy cập tăng gấp nhiều lần so với ngày thường; bạn sẽ quyết định khi nào tăng cấu hình một máy, khi nào mở rộng thêm máy và cách dùng cân bằng tải, tự động mở rộng để giữ hiệu năng như thế nào?"
+        knowledge: "Cần phân biệt mở rộng dọc (scale-up: nâng CPU/RAM một máy, đơn giản nhưng có trần phần cứng và dễ gây gián đoạn) với mở rộng ngang (scale-out: thêm bản sao chạy song song sau Load Balancer để phân tán lưu lượng). Cần nắm cơ chế thiết kế ứng dụng không trạng thái kết hợp chính sách autoscaling (ngưỡng chỉ số, số máy tối thiểu/tối đa và thời gian ổn định cooldown)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một availability zone gặp sự cố và một nhân viên đồng thời xóa nhầm dữ liệu, bạn sẽ phân biệt giải pháp dự phòng, sao lưu và khôi phục, rồi xác định mục tiêu RTO và RPO cho hệ thống như thế nào?"
+        knowledge: "Cần phân biệt tính sẵn sàng cao/dự phòng (High Availability/Redundancy: nhân bản nhiều AZ để chịu lỗi hạ tầng nhưng có thể đồng bộ luôn thao tác xóa nhầm) với sao lưu và khôi phục thảm họa (Backup/DR: lưu bản sao tách biệt theo thời điểm để khôi phục dữ liệu bị xóa hoặc hỏng). Từ mức độ chịu đựng của nghiệp vụ để định lượng RTO (thời gian phục hồi tối đa) và RPO (mất mát dữ liệu tối đa chấp nhận được)."
+        answer: ""
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Sau tháng đầu triển khai cloud, hóa đơn vượt ngân sách dù lượng người dùng thấp hơn dự kiến; bạn sẽ điều tra chi phí compute, storage, lưu lượng mạng, tài nguyên nhàn rỗi và thiết lập cảnh báo, tối ưu chi phí ra sao?"
+        knowledge: "Cần nắm các thành phần cấu thành hóa đơn cloud (giờ chạy compute, dung lượng và snapshot lưu trữ, lưu lượng truyền dữ liệu ra ngoài Internet hoặc liên vùng — data egress) cùng công cụ quản lý chi phí: gắn thẻ phân loại tài nguyên (tagging), đặt ngưỡng cảnh báo ngân sách (budget alert), rà soát máy cấp dư cấu hình/tài nguyên mồ côi và áp dụng chính sách bật tắt theo lịch hoặc gói cam kết."
+        answer: ""
+        readmeRelated:
+          anchorList: []

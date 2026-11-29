@@ -1,0 +1,664 @@
+quiz:
+  - groupID: 1
+    groupName: "Mật khẩu, hashing và phòng chống lạm dụng đăng nhập"
+    questions:
+      - index: 0
+        question: "Cách lưu mật khẩu nào phù hợp nhất để giảm thiệt hại khi cơ sở dữ liệu xác thực bị lộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa mật khẩu bằng AES với một khóa chung đặt trong cùng cơ sở dữ liệu."
+            explanation: "Mã hóa đối xứng AES cho phép giải mã ngược về mật khẩu gốc; nếu khóa nằm cùng cơ sở dữ liệu thì kẻ tấn công lấy được DB sẽ giải mã được toàn bộ mật khẩu."
+          - id: B
+            answer: "Dùng Argon2id với salt ngẫu nhiên riêng và tham số chi phí phù hợp."
+            explanation: "Argon2id là hàm băm mật khẩu kháng GPU/ASIC (memory-hard), kết hợp salt ngẫu nhiên riêng cho từng tài khoản giúp chống rainbow table và làm chậm đáng kể quá trình dò mật khẩu ngoại tuyến."
+          - id: C
+            answer: "Tính SHA-256 nhiều lần trên mật khẩu rồi lưu kết quả cuối cùng."
+            explanation: "SHA-256 là hàm băm đa dụng tốc độ rất cao trên phần cứng song song (GPU/ASIC) và thiếu salt riêng nên vẫn dễ bị tấn công vét cạn hàng loạt dù lặp nhiều vòng."
+          - id: D
+            answer: "Dùng một salt cố định cho toàn bộ tài khoản và hash bằng SHA-256."
+            explanation: "Dùng một salt cố định khiến các mật khẩu giống nhau cho ra cùng hash, tạo điều kiện cho kẻ tấn công dò đồng thời nhiều tài khoản và dùng SHA-256 nhanh vẫn dễ bị brute-force."
+        correctAnswerId: B
+      - index: 1
+        question: "Pepper bổ sung cho password hashing nên được quản lý như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu riêng khỏi password database trong secret manager hoặc HSM."
+            explanation: "Lưu pepper tách biệt với password database trong secret manager hoặc HSM giúp kẻ tấn công vẫn không thể tự kiểm chứng hash ngoại tuyến nếu chỉ đánh cắp được bản sao DB."
+          - id: B
+            answer: "Nối pepper vào cột salt để mọi dịch vụ xác thực đọc cùng một bản ghi."
+            explanation: "Nối pepper vào cột salt trong cùng DB khiến nó bị lộ ngay khi DB bị rò rỉ, làm mất hoàn toàn giá trị tách biệt ranh giới tin cậy của pepper."
+          - id: C
+            answer: "Công khai pepper trong cấu hình ứng dụng để đơn giản hóa triển khai."
+            explanation: "Công khai pepper trong cấu hình ứng dụng làm bất kỳ ai đọc được cấu hình đều biết bí mật này, khiến pepper không còn bảo vệ thêm khi DB bị lộ."
+          - id: D
+            answer: "Tạo pepper mới mỗi lần đăng nhập rồi ghi đè hash của người dùng."
+            explanation: "Tạo pepper mới ở mỗi lần đăng nhập mà không thể tái tạo lại giá trị cũ sẽ làm hệ thống không thể băm lại mật khẩu để so khớp với hash đã lưu."
+        correctAnswerId: A
+      - index: 2
+        question: "Một tài khoản dùng hash cũ với work factor thấp đăng nhập thành công. Ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên hash cho tới khi người dùng tự đổi mật khẩu."
+            explanation: "Giữ nguyên hash yếu kéo dài rủi ro bị bẻ khóa nhanh nếu cơ sở dữ liệu bị lộ trong tương lai."
+          - id: B
+            answer: "Khóa tài khoản để buộc quản trị viên tạo lại credential."
+            explanation: "Khóa tài khoản khi người dùng đăng nhập hợp lệ gây gián đoạn trải nghiệm và tăng gánh nặng vận hành không cần thiết."
+          - id: C
+            answer: "Rehash mật khẩu đã xác minh theo tham số hiện hành."
+            explanation: "Khi xác minh thành công, ứng dụng đang có mật khẩu plaintext tạm thời trong bộ nhớ nên có thể rehash ngay bằng thuật toán và tham số chi phí hiện hành để nâng cấp dần mà không làm phiền người dùng."
+          - id: D
+            answer: "Chuyển hash cũ sang mã hóa đối xứng để tăng khả năng phục hồi."
+            explanation: "Chuyển sang mã hóa đối xứng làm mất tính một chiều của lưu trữ mật khẩu, tăng nguy cơ lộ mật khẩu gốc nếu khóa mã hóa bị đánh cắp."
+        correctAnswerId: C
+      - index: 3
+        question: "Cách nào giảm nguy cơ attacker dò tên tài khoản hợp lệ qua phản hồi đăng nhập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả thông báo khác nhau nhưng giới hạn số lần thử theo IP."
+            explanation: "Dù có giới hạn theo IP, việc trả thông báo lỗi khác nhau vẫn cho phép attacker phân biệt tài khoản tồn tại hay không bằng cách xoay vòng IP."
+          - id: B
+            answer: "Chỉ ẩn tên tài khoản trong giao diện, còn API trả mã lỗi chi tiết."
+            explanation: "Chỉ che trên giao diện không có tác dụng vì attacker có thể gọi trực tiếp API và đọc mã lỗi chi tiết trả về."
+          - id: C
+            answer: "Dùng CAPTCHA sau đăng nhập thành công để che phản hồi lỗi."
+            explanation: "Đặt CAPTCHA sau khi đăng nhập thành công không che được phản hồi ở các lần thử sai trước đó nên vẫn lộ thông tin tồn tại tài khoản."
+          - id: D
+            answer: "Dùng phản hồi chung và giảm khác biệt thời gian xử lý giữa các trường hợp."
+            explanation: "Trả về thông báo và mã lỗi đồng nhất kết hợp chuẩn hóa thời gian xử lý (ví dụ vẫn thực hiện kiểm tra mật khẩu giả lập khi tài khoản không tồn tại) giúp ngăn lộ thông tin qua nội dung lẫn timing side-channel."
+        correctAnswerId: D
+      - index: 4
+        question: "Một đợt credential stuffing đến từ nhiều IP và thiết bị khác nhau. Biện pháp nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa vĩnh viễn mọi tài khoản có ít nhất một lần đăng nhập sai."
+            explanation: "Khóa vĩnh viễn sau một lần nhập sai vừa ảnh hưởng nặng tới người dùng hợp lệ vừa trở thành lỗ hổng từ chối dịch vụ để kẻ xấu cố tình khóa tài khoản."
+          - id: B
+            answer: "Kết hợp tín hiệu tài khoản, thiết bị, IP và rate limit."
+            explanation: "Phối hợp nhiều tín hiệu như tần suất thử theo tài khoản, danh tiếng IP/ASN, dấu hiệu thiết bị và rate limit nhiều tầng giúp phát hiện và chặn các đợt tấn công phân tán hiệu quả hơn."
+          - id: C
+            answer: "Chỉ chặn IP gửi nhiều request trong một phút."
+            explanation: "Chặn đơn thuần theo ngưỡng trên một IP dễ bị vượt qua khi tấn công phân tán qua botnet hoặc mạng proxy có nhiều IP khác nhau."
+          - id: D
+            answer: "Tăng độ dài session để người dùng không phải đăng nhập lại."
+            explanation: "Kéo dài thời gian session không ngăn được kẻ tấn công thử các cặp credential bị rò rỉ tại endpoint đăng nhập."
+        correctAnswerId: B
+      - index: 5
+        question: "Vì sao khóa tài khoản cứng sau vài lần đăng nhập sai có thể tạo thêm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa tài khoản khiến password hash dễ bị đảo ngược hơn."
+            explanation: "Cơ chế khóa tài khoản chỉ chặn luồng đăng nhập ở tầng ứng dụng, không làm thay đổi tính chất toán học hay độ an toàn của password hash."
+          - id: B
+            answer: "Cơ chế khóa làm access token tự động mất chữ ký."
+            explanation: "Việc khóa tài khoản không làm thay đổi hay xóa chữ ký mật mã của các access token đã được phát hành trước đó."
+          - id: C
+            answer: "Khóa tài khoản ngăn hệ thống ghi nhận sự kiện đăng nhập."
+            explanation: "Hệ thống vẫn có thể và cần phải ghi audit log đối với các lần thử đăng nhập thất bại lẫn sự kiện khóa tài khoản."
+          - id: D
+            answer: "Kẻ tấn công có thể làm người dùng hợp lệ bị từ chối dịch vụ."
+            explanation: "Kẻ tấn công chỉ cần biết tên đăng nhập rồi cố tình gửi vài lần sai mật khẩu là có thể khóa tài khoản của người dùng hợp lệ (account lockout DoS)."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "MFA, passkey và khôi phục yếu tố xác thực"
+    questions:
+      - index: 0
+        question: "Làm thế nào để ngăn một mã TOTP hợp lệ bị chấp nhận nhiều lần trong cùng cửa sổ thời gian?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số chữ số của mã nhưng cho phép dùng lại trong cùng time step."
+            explanation: "Tăng số chữ số chỉ mở rộng không gian đoán ngẫu nhiên chứ không ngăn được việc tái sử dụng mã hợp lệ đã bị chặn bắt trong cùng khoảng thời gian."
+          - id: B
+            answer: "Chỉ xác minh mã ở phía trình duyệt trước khi gửi lên máy chủ."
+            explanation: "Xác minh ở phía trình duyệt dễ bị bỏ qua hoàn toàn vì kẻ tấn công có thể gửi request trực tiếp tới máy chủ và làm lộ secret nếu lưu ở client."
+          - id: C
+            answer: "Ghi nhận time step đã chấp nhận cho credential và từ chối replay."
+            explanation: "Máy chủ lưu lại time step gần nhất đã chấp nhận thành công cho từng credential và từ chối mọi lần dùng lại cùng time step đó, đảm bảo mỗi mã chỉ dùng một lần."
+          - id: D
+            answer: "Cho phép nhiều lần dùng mã nếu địa chỉ IP của người dùng không đổi."
+            explanation: "Giới hạn theo IP không đủ chống replay vì kẻ tấn công có thể cùng mạng NAT, dùng chung proxy hoặc đánh cắp phiên từ cùng địa chỉ IP."
+        correctAnswerId: C
+      - index: 1
+        question: "Người dùng liên tục gặp lỗi TOTP do đồng hồ thiết bị lệch. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mở rộng cửa sổ chấp nhận tới nhiều giờ để mọi mã đều hợp lệ."
+            explanation: "Mở rộng cửa sổ chấp nhận tới nhiều giờ làm tăng mạnh xác suất đoán trúng mã và kéo dài cửa sổ tấn công replay."
+          - id: B
+            answer: "Tắt kiểm tra thời gian và chỉ xác minh số bí mật của tài khoản."
+            explanation: "Tắt kiểm tra thời gian khiến cơ chế TOTP mất tính nhất thời theo thời gian, không còn hoạt động đúng như một mã một lần."
+          - id: C
+            answer: "Tạo lại password hash mỗi khi TOTP không khớp."
+            explanation: "Đổi password hash không khắc phục được sự sai lệch đồng hồ vốn là nguyên nhân sinh ra mã TOTP khác với time step của máy chủ."
+          - id: D
+            answer: "Đồng bộ thời gian máy chủ và cho phép sai lệch nhỏ có giới hạn."
+            explanation: "Giữ đồng hồ máy chủ chuẩn xác bằng NTP và cho phép cửa sổ sai lệch nhỏ có giới hạn (thường ±1 bước thời gian) vừa dung sai lệch nhẹ vừa đảm bảo an toàn."
+        correctAnswerId: D
+      - index: 2
+        question: "Rủi ro nổi bật của SMS OTP đối với tài khoản giá trị cao là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SIM swap có thể chuyển OTP tới kẻ chiếm số điện thoại."
+            explanation: "Kẻ tấn công có thể lừa nhà mạng hoặc chiếm quyền kiểm soát số điện thoại (SIM swap/port-out) để nhận toàn bộ tin nhắn SMS OTP thay cho nạn nhân."
+          - id: B
+            answer: "Mã SMS luôn được mã hóa đầu cuối bằng khóa riêng của người nhận."
+            explanation: "Tin nhắn SMS truyền qua mạng di động không được mã hóa đầu cuối bằng khóa riêng của người nhận nên vẫn có nguy cơ bị chặn bắt trên đường truyền viễn thông."
+          - id: C
+            answer: "SMS OTP không thể bị phishing vì mã chỉ dùng trong một lần đăng nhập."
+            explanation: "SMS OTP không ràng buộc với domain xác thực nên người dùng vẫn có thể bị lừa nhập mã vào trang phishing theo thời gian thực."
+          - id: D
+            answer: "Mã SMS không phụ thuộc vào nhà mạng hoặc thiết bị nhận."
+            explanation: "SMS OTP phụ thuộc trực tiếp vào hạ tầng nhà mạng, chất lượng sóng và thiết bị nhận tin nhắn để chuyển phát mã."
+        correctAnswerId: A
+      - index: 3
+        question: "Biện pháp nào giúp giảm MFA fatigue khi attacker liên tục gửi push request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động phê duyệt yêu cầu đầu tiên từ thiết bị từng đăng nhập."
+            explanation: "Tự động phê duyệt cho thiết bị quen thuộc làm mất tác dụng của yếu tố xác thực thứ hai nếu thiết bị hoặc phiên bị lợi dụng, đồng thời không chặn được spam từ bên ngoài."
+          - id: B
+            answer: "Kéo dài thời gian chờ nhưng không giới hạn số push request."
+            explanation: "Kéo dài thời gian chờ mà không giới hạn tần suất vẫn khiến người dùng bị làm phiền liên tục và dễ bấm nhầm xác nhận."
+          - id: C
+            answer: "Chỉ gửi push khi người dùng nhập mật khẩu sai."
+            explanation: "Push MFA chỉ nên kích hoạt sau khi yếu tố thứ nhất (như mật khẩu) đã được xác minh đúng; gửi push khi nhập sai mật khẩu càng tạo điều kiện cho attacker spam tùy ý."
+          - id: D
+            answer: "Dùng number matching và hiển thị ngữ cảnh đăng nhập cần xác nhận."
+            explanation: "Number matching buộc người dùng nhập hoặc chọn đúng số hiển thị trên màn hình đăng nhập kèm thông tin ngữ cảnh (vị trí, ứng dụng, thiết bị), ngăn việc bấm chấp nhận theo thói quen khi bị spam push."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao WebAuthn/passkey có khả năng chống phishing tốt hơn mật khẩu dùng chung giữa các website?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Credential gắn với RP ID/origin, không ký challenge cho domain giả."
+            explanation: "Authenticator chỉ tạo và ký assertion với khóa riêng gắn chặt với RP ID và origin thực tế từ trình duyệt, nên không thể tạo chữ ký hợp lệ cho trang giả mạo có domain khác."
+          - id: B
+            answer: "Mọi passkey đều được lưu trên máy chủ website dưới dạng mật khẩu có thể đọc."
+            explanation: "Passkey dùng mật mã khóa công khai; máy chủ chỉ lưu public key chứ không lưu private key hay bí mật giống mật khẩu."
+          - id: C
+            answer: "Người dùng phải nhập OTP thủ công sau mỗi lần ký challenge."
+            explanation: "WebAuthn thực hiện quy trình challenge-response tự động qua giao thức trình duyệt/authenticator, không yêu cầu người dùng nhập mã OTP thủ công."
+          - id: D
+            answer: "Passkey loại bỏ nhu cầu kiểm tra danh tính máy chủ khi kết nối."
+            explanation: "WebAuthn vẫn dựa vào danh tính máy chủ qua TLS origin và RP ID để ràng buộc chữ ký đúng website hợp lệ."
+        correctAnswerId: A
+      - index: 5
+        question: "Một WebAuthn assertion được gửi tới server. Điều gì cần được xác minh để chống replay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra chữ ký của authenticator và bỏ qua trạng thái phiên."
+            explanation: "Nếu không đối chiếu trạng thái phiên và challenge đã phát hành, kẻ tấn công có thể gửi lại assertion cũ đã thu thập trước đó."
+          - id: B
+            answer: "Chỉ so sánh username trong assertion với username trên giao diện."
+            explanation: "So sánh username không xác minh được tính duy nhất của phiên đăng nhập hay bằng chứng mật mã chống phát lại."
+          - id: C
+            answer: "Kiểm tra challenge dùng một lần, gắn với phiên và đúng origin/RP ID."
+            explanation: "Server phải kiểm tra challenge ngẫu nhiên dùng một lần được lưu gắn với phiên hiện tại và xác minh origin/RP ID trong clientDataJSON và authenticatorData khớp với dịch vụ của mình."
+          - id: D
+            answer: "Chấp nhận challenge cũ nếu chữ ký vẫn hợp lệ và thiết bị quen thuộc."
+            explanation: "Chấp nhận lại challenge cũ đồng nghĩa cho phép attacker dùng lại assertion đã bắt được trong các lần đăng nhập sau."
+        correctAnswerId: C
+      - index: 6
+        question: "Phát biểu nào chính xác về passkey được đồng bộ qua hệ sinh thái thiết bị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Passkey đồng bộ vẫn chống phishing, nhưng không đồng nghĩa khóa phần cứng."
+            explanation: "Passkey đồng bộ vẫn dựa trên ràng buộc RP ID/origin của WebAuthn nên chống phishing tốt, nhưng vì khóa riêng được sao lưu đồng bộ qua tài khoản đám mây nên không mang đảm bảo cách ly phần cứng như khóa bảo mật không xuất khóa (device-bound hardware key)."
+          - id: B
+            answer: "Passkey đồng bộ luôn kém an toàn hơn mật khẩu vì private key được công khai."
+            explanation: "Private key của passkey đồng bộ được mã hóa trong trình quản lý khóa của hệ sinh thái chứ không hề công khai, và vẫn an toàn trước phishing hơn hẳn mật khẩu dùng lại."
+          - id: C
+            answer: "Mọi passkey đồng bộ đều chứng minh thiết bị có phần cứng chống giả mạo."
+            explanation: "Passkey đồng bộ có thể chạy trên nhiều nền tảng phần mềm/đồng bộ đám mây nên không tự động chứng minh thiết bị sở hữu phần cứng chống giả mạo chuyên dụng."
+          - id: D
+            answer: "Đồng bộ passkey khiến relying party không cần kiểm tra origin."
+            explanation: "Relying party luôn bắt buộc phải kiểm tra origin và RP ID theo chuẩn WebAuthn bất kể passkey có được đồng bộ hay không."
+        correctAnswerId: A
+      - index: 7
+        question: "Recovery code cho MFA nên được quản lý như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hiển thị một lần, lưu an toàn và đánh dấu từng mã đã dùng để không thể replay."
+            explanation: "Chỉ hiển thị một lần khi tạo để người dùng tự lưu, lưu phía server dưới dạng hash như mật khẩu và vô hiệu hóa từng mã ngay sau khi sử dụng để chống dùng lại."
+          - id: B
+            answer: "Lưu plaintext trong hồ sơ người dùng để help desk có thể đọc lại."
+            explanation: "Lưu plaintext giúp kẻ đọc trộm DB hoặc nhân viên nội bộ có thể dùng recovery code vượt qua lớp bảo vệ MFA của tài khoản."
+          - id: C
+            answer: "Dùng chung một mã cho mọi thiết bị để đơn giản hóa khôi phục."
+            explanation: "Recovery code là tập hợp các mã dự phòng riêng của từng tài khoản để dùng khi mất thiết bị, không phải một mã cố định dùng chung."
+          - id: D
+            answer: "Cho phép mã đã dùng hoạt động lại sau khi người dùng đổi mật khẩu."
+            explanation: "Nếu mã đã dùng vẫn hoạt động lại sau khi đổi mật khẩu thì kẻ từng đánh cắp mã cũ vẫn có thể dùng nó để vượt qua MFA."
+        correctAnswerId: A
+      - index: 8
+        question: "Người dùng mất thiết bị MFA và gọi help desk yêu cầu tắt yếu tố xác thực. Quy trình nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt MFA ngay khi người gọi cung cấp email đăng nhập."
+            explanation: "Email đăng nhập là thông tin dễ bị lộ hoặc đoán ra nên không đủ chứng minh quyền sở hữu tài khoản để tắt MFA."
+          - id: B
+            answer: "Xác minh danh tính bằng quy trình recovery độc lập, mạnh và có audit."
+            explanation: "Cần quy trình xác minh danh tính độc lập ở mức độ tin cậy tương xứng (như đối chiếu giấy tờ/kênh xác thực thay thế mạnh), áp dụng bước kiểm soát chặt và ghi audit đầy đủ để tránh social engineering."
+          - id: C
+            answer: "Chỉ hỏi ngày sinh và tên quản lý trực tiếp của người dùng."
+            explanation: "Ngày sinh hay tên quản lý là thông tin nhân sự/công khai dễ bị kẻ tấn công thu thập qua OSINT hoặc lừa đảo xã hội."
+          - id: D
+            answer: "Gửi mã khôi phục tới địa chỉ email mới do người gọi cung cấp."
+            explanation: "Gửi mã khôi phục tới địa chỉ email mới do người gọi tự đọc cho phép kẻ tấn công chiếm đoạt tài khoản chỉ bằng một cuộc gọi mạo danh."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "mTLS, OIDC, OAuth và xác minh token"
+    questions:
+      - index: 0
+        question: "Khi dùng mTLS để xác thực client, cách ánh xạ chứng chỉ sang principal nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh chain rồi ánh xạ SAN/subject duy nhất theo policy."
+            explanation: "Phải xác minh đầy đủ chuỗi tin cậy tới CA được phép, rồi ánh xạ từ trường định danh duy nhất được policy chấp nhận (như SAN hoặc subject cụ thể) sang principal tương ứng."
+          - id: B
+            answer: "Chấp nhận mọi chứng chỉ do CA công khai cấp như cùng một tài khoản."
+            explanation: "Chấp nhận mọi chứng chỉ từ CA công khai mà không phân biệt định danh khiến bất kỳ ai mua được chứng chỉ hợp lệ đều giả mạo được tài khoản."
+          - id: C
+            answer: "Dùng common name không kiểm tra tính duy nhất làm user ID."
+            explanation: "Common Name (CN) không được đảm bảo duy nhất trên mọi chứng chỉ và có thể trùng lặp giữa các đối tượng khác nhau."
+          - id: D
+            answer: "Bỏ kiểm tra chain nếu chứng chỉ còn trong thời hạn hiệu lực."
+            explanation: "Bỏ qua kiểm tra chain cho phép kẻ tấn công tự ký một chứng chỉ giả có thời hạn hợp lệ để vượt qua xác thực."
+        correctAnswerId: A
+      - index: 1
+        question: "Một chứng chỉ client đã bị thu hồi nhưng vẫn được chấp nhận. Kiểm soát nào cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cơ chế kiểm tra trạng thái thu hồi và độ mới của CRL/OCSP response."
+            explanation: "Cần bật và rà soát cơ chế kiểm tra trạng thái thu hồi qua CRL hoặc OCSP, bao gồm xử lý cache, độ mới của phản hồi (nextUpdate) và chính sách khi không liên hệ được điểm kiểm tra (fail-closed/soft-fail)."
+          - id: B
+            answer: "Tăng thời hạn chứng chỉ để tránh lỗi kết nối từ thiết bị cũ."
+            explanation: "Kéo dài thời hạn chứng chỉ làm tăng rủi ro vì chứng chỉ bị lộ hoặc bị thu hồi tồn tại lâu hơn, không giúp phát hiện trạng thái thu hồi."
+          - id: C
+            answer: "Chỉ kiểm tra hostname của server trước khi nhận chứng chỉ client."
+            explanation: "Kiểm tra hostname của server xác thực phía máy chủ cho client, không giải quyết việc client đang dùng chứng chỉ bị thu hồi."
+          - id: D
+            answer: "Lưu chứng chỉ đã thu hồi vào trust store để tăng tốc xác minh."
+            explanation: "Đưa chứng chỉ đã thu hồi vào trust store hoàn toàn phản tác dụng vì điều đó biến chứng chỉ bị thu hồi thành chứng chỉ được tin cậy."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi xác minh ID token OIDC, nhóm claim nào cần được kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên hiển thị preferred_username cùng địa chỉ email của người dùng."
+            explanation: "email và preferred_username là thông tin hiển thị có thể thay đổi và không chứng minh tính hợp lệ mật mã hay nguồn phát hành của token."
+          - id: B
+            answer: "Chữ ký, issuer, audience, nonce và exp theo ngữ cảnh đăng nhập."
+            explanation: "Client cần xác minh chữ ký bằng khóa công khai hợp lệ của IdP, kiểm tra iss khớp issuer mong đợi, aud chứa client_id của mình, nonce khớp phiên khởi tạo (nếu có) và thời hạn exp còn hiệu lực."
+          - id: C
+            answer: "Thời điểm phát hành iat cùng tên thuật toán nêu trong header."
+            explanation: "Chỉ kiểm tra iat và header alg dễ bị lừa bởi thuật toán giả mạo hoặc token phát hành cho ứng dụng khác (sai audience/issuer)."
+          - id: D
+            answer: "Giá trị subject vì định danh này dùng chung cho mọi issuer."
+            explanation: "Giá trị sub chỉ có tính duy nhất trong phạm vi một issuer cụ thể chứ không duy nhất trên toàn bộ các nhà cung cấp danh tính khác nhau."
+        correctAnswerId: B
+      - index: 3
+        question: "Tham số state trong OAuth/OIDC chủ yếu giúp bảo vệ luồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn resource server đọc claim trong access token."
+            explanation: "Tham số state dùng trong luồng điều hướng phía client và IdP, không kiểm soát việc resource server giải mã hay đọc access token."
+          - id: B
+            answer: "Mã hóa authorization code bằng khóa riêng của trình duyệt."
+            explanation: "Authorization code là chuỗi ngẫu nhiên dùng một lần đổi qua back-channel; tham số state không phải khóa mã hóa authorization code."
+          - id: C
+            answer: "Xác minh chứng chỉ TLS của identity provider."
+            explanation: "Việc xác minh chứng chỉ TLS của IdP do trình duyệt và HTTP client thực hiện ở tầng truyền tải, không thông qua tham số state."
+          - id: D
+            answer: "Liên kết callback với phiên khởi tạo để giảm login CSRF."
+            explanation: "Giá trị state ngẫu nhiên gắn với phiên trình duyệt giúp client kiểm tra callback trả về đúng từ phiên đã khởi tạo yêu cầu, ngăn kẻ tấn công chèn code/token của mình vào phiên nạn nhân (login CSRF)."
+        correctAnswerId: D
+      - index: 4
+        question: "Public client triển khai Authorization Code Flow nên dùng biện pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu client secret trong mã ứng dụng để đổi authorization code."
+            explanation: "Public client (như SPA hoặc app di động) không thể giữ bí mật client secret vì mã nguồn/binary có thể bị người dùng cuối trích xuất."
+          - id: B
+            answer: "Dùng Implicit Flow để bỏ qua bước trao đổi code."
+            explanation: "Implicit Flow trả trực tiếp token qua URL fragment nên dễ lộ token và đã bị khuyến cáo không dùng thay thế cho Authorization Code + PKCE."
+          - id: C
+            answer: "Dùng PKCE để ràng buộc việc đổi code với client khởi tạo."
+            explanation: "PKCE dùng code_verifier và code_challenge cho từng yêu cầu giúp ràng buộc authorization code với đúng phiên bản client đã khởi tạo luồng, ngăn chặn tấn công đánh cắp authorization code."
+          - id: D
+            answer: "Cho phép redirect URI wildcard để tránh lỗi cấu hình."
+            explanation: "Redirect URI wildcard mở rộng bề mặt cho phép kẻ tấn công chuyển hướng authorization code về một endpoint không kiểm soát được."
+        correctAnswerId: C
+      - index: 5
+        question: "Khác biệt quan trọng giữa ID token và access token là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ID token dùng gọi mọi API; access token chỉ hiển thị thông tin đăng nhập."
+            explanation: "Dùng ID token để gọi API là sai mục đích thiết kế vì ID token mang audience là client chứ không dành cho resource server cấp quyền."
+          - id: B
+            answer: "ID token xác thực người dùng với client; access token cấp quyền cho resource."
+            explanation: "Trong OIDC, ID token là bằng chứng xác thực danh tính người dùng gửi cho ứng dụng client, còn access token là giấy phép ủy quyền để client truy cập tài nguyên tại resource server."
+          - id: C
+            answer: "Hai token có cùng mục đích và có thể thay thế nhau trong mọi request."
+            explanation: "Hai token có audience, cấu trúc và phạm vi ủy quyền khác nhau nên không thể thay thế lẫn nhau."
+          - id: D
+            answer: "Access token luôn chứa mật khẩu người dùng để resource server xác minh."
+            explanation: "Access token đại diện cho quyền truy cập được cấp sau khi xác thực/ủy quyền, tuyệt đối không chứa mật khẩu người dùng."
+        correctAnswerId: B
+      - index: 6
+        question: "Một API xác minh JWT an toàn nên xử lý thuật toán trong header như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận mọi thuật toán token tự khai báo nếu JSON parse thành công."
+            explanation: "Tin hoàn toàn vào trường alg do token tự khai báo dẫn đến lỗ hổng như alg=none hoặc nhầm lẫn khóa công khai/khóa đối xứng (algorithm confusion)."
+          - id: B
+            answer: "Dùng allowlist thuật toán và ràng buộc key phù hợp với issuer."
+            explanation: "Server phải cố định hoặc dùng allowlist các thuật toán ký được phép và chọn đúng khóa xác minh gắn với issuer/key ID tin cậy thay vì chạy theo header của kẻ gửi."
+          - id: C
+            answer: "Bỏ kiểm tra chữ ký khi token có claim audience đúng."
+            explanation: "Bỏ qua kiểm tra chữ ký khiến kẻ tấn công có thể tự tạo bất kỳ payload nào chứa claim audience khớp rồi giả mạo danh tính."
+          - id: D
+            answer: "Chỉ giải mã payload Base64 rồi tin các claim bên trong."
+            explanation: "Phần payload của JWT chỉ được mã hóa Base64URL để truyền tải chứ không hề bảo vệ tính toàn vẹn nếu không xác minh chữ ký."
+        correctAnswerId: B
+      - index: 7
+        question: "Ngoài chữ ký JWT, API cần kiểm tra điều kiện thời gian nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "exp, nbf và clock skew nhỏ theo chính sách."
+            explanation: "API cần kiểm tra exp để đảm bảo token chưa hết hạn, kiểm tra nbf nếu có để token chưa có hiệu lực không bị chấp nhận sớm, kèm ngưỡng clock skew nhỏ theo chính sách vận hành."
+          - id: B
+            answer: "Thời điểm iat kèm phiên bản giao thức TLS đang dùng."
+            explanation: "Thời điểm phát hành iat và phiên bản TLS không xác định liệu token đã hết hạn sử dụng hay chưa."
+          - id: C
+            answer: "Thời điểm khởi động gần nhất của dịch vụ cấp token."
+            explanation: "Thời điểm khởi động dịch vụ cấp token không liên quan đến hiệu lực mật mã của từng token riêng lẻ."
+          - id: D
+            answer: "Thời điểm tạo tài khoản và lần đổi mật khẩu gần nhất."
+            explanation: "Thời điểm tạo tài khoản hay đổi mật khẩu không thay thế được vòng đời hiệu lực (exp/nbf) được quy định trong token."
+        correctAnswerId: A
+      - index: 8
+        question: "Refresh token rotation nên phản ứng thế nào khi phát hiện token cũ đã bị dùng lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thu hồi token family hoặc phiên và yêu cầu xác thực lại."
+            explanation: "Dùng lại refresh token đã xoay vòng là dấu hiệu mạnh của việc token bị đánh cắp hoặc bị nhân bản, nên hệ thống cần thu hồi toàn bộ chuỗi (family) hoặc phiên liên quan và buộc người dùng xác thực lại."
+          - id: B
+            answer: "Cấp thêm refresh token mới nhưng giữ nguyên token cũ."
+            explanation: "Giữ nguyên token cũ cho phép kẻ đánh cắp tiếp tục sử dụng song song với người dùng hợp lệ."
+          - id: C
+            answer: "Kéo dài thời hạn token cũ để tránh làm gián đoạn người dùng."
+            explanation: "Kéo dài thời hạn token cũ càng tạo thêm thời gian cho kẻ tấn công lạm dụng refresh token bị lộ."
+          - id: D
+            answer: "Chỉ ghi log reuse rồi tiếp tục cấp access token bình thường."
+            explanation: "Chỉ ghi log mà vẫn cấp tiếp access token khiến kẻ tấn công duy trì được quyền truy cập trái phép."
+        correctAnswerId: A
+      - index: 9
+        question: "Người dùng logout nhưng access token bearer còn hạn. Cách xử lý nào phản ánh đúng giới hạn của logout?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa cookie trình duyệt sẽ tự động vô hiệu hóa mọi bản sao access token."
+            explanation: "Access token là bearer token nên bất kỳ bản sao nào đã bị trích xuất trước đó vẫn dùng được cho tới khi hết hạn nếu chỉ xóa cookie ở trình duyệt."
+          - id: B
+            answer: "Logout luôn làm chữ ký JWT cũ không còn hợp lệ ở mọi API."
+            explanation: "Logout phía client không làm thay đổi chữ ký của JWT đã ký sẵn; API chỉ từ chối được nếu chủ động kiểm tra trạng thái thu hồi."
+          - id: C
+            answer: "Cần cơ chế thu hồi/introspection phù hợp hoặc access token sống ngắn."
+            explanation: "Với access token tự chứa không trạng thái (stateless), cần kết hợp thời gian sống ngắn để giới hạn cửa sổ rủi ro, hoặc dùng cơ chế thu hồi/token introspection/denylist nếu cần vô hiệu hóa tức thì."
+          - id: D
+            answer: "Chỉ cần xóa ID token vì access token phụ thuộc vào nó."
+            explanation: "ID token chỉ dùng cho client xác thực ban đầu; việc xóa ID token không làm mất hiệu lực access token ở phía API."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Quản lý phiên, cookie, CSRF và khôi phục tài khoản"
+    questions:
+      - index: 0
+        question: "Biện pháp chính để ngăn session fixation sau khi đăng nhập thành công là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên session ID để không làm mất trạng thái giỏ hàng."
+            explanation: "Giữ nguyên session ID từ trước khi đăng nhập giúp kẻ tấn công vốn đã gài sẵn ID đó chiếm ngay phiên sau khi nạn nhân xác thực."
+          - id: B
+            answer: "Tạo session ID mới sau xác thực và sau thay đổi đặc quyền."
+            explanation: "Sinh lại (rotate) session ID mới ngay sau khi xác thực thành công hoặc thay đổi mức đặc quyền khiến mọi session ID do kẻ tấn công cài đặt trước đó trở nên vô giá trị."
+          - id: C
+            answer: "Đưa session ID vào URL để trình duyệt tự cập nhật."
+            explanation: "Đưa session ID lên URL làm lộ định danh phiên qua lịch sử trình duyệt, nhật ký máy chủ và tiêu đề Referer."
+          - id: D
+            answer: "Tăng thời hạn session cũ thay vì thay định danh phiên."
+            explanation: "Gia hạn session cũ chỉ kéo dài thời gian tồn tại của định danh phiên mà kẻ tấn công có thể đang nắm giữ."
+        correctAnswerId: B
+      - index: 1
+        question: "Bộ thuộc tính cookie nào thường phù hợp để bảo vệ session cookie?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đặt SameSite=None để trình duyệt luôn gửi cookie."
+            explanation: "Chỉ dùng SameSite=None làm trình duyệt gửi cookie trong nhiều ngữ cảnh bên thứ ba hơn và tăng nguy cơ CSRF nếu thiếu lớp bảo vệ bổ sung."
+          - id: B
+            answer: "Domain wildcard, Path rộng và không giới hạn thời hạn."
+            explanation: "Domain wildcard và Path quá rộng làm tăng bề mặt lộ cookie sang các subdomain hoặc ứng dụng khác, còn không giới hạn thời hạn tăng rủi ro tồn lưu dài."
+          - id: C
+            answer: "Secure, HttpOnly và SameSite phù hợp với luồng liên miền."
+            explanation: "Kết hợp Secure (chỉ truyền qua HTTPS), HttpOnly (chặn JavaScript truy cập giảm rủi ro XSS) và thuộc tính SameSite phù hợp (Lax/Strict hoặc None có kiểm soát theo nhu cầu liên miền) bảo vệ session cookie toàn diện."
+          - id: D
+            answer: "HttpOnly tắt để mã ứng dụng có thể tự xác minh phiên."
+            explanation: "Tắt HttpOnly cho phép mã JavaScript đọc được cookie phiên, khiến lỗ hổng XSS dễ dàng đánh cắp phiên đăng nhập."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi cookie cần dùng trong ngữ cảnh cross-site với SameSite=None, điều kiện nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ Secure để trình duyệt có thể gửi cookie qua HTTP."
+            explanation: "Trình duyệt hiện đại bắt buộc từ chối cookie có SameSite=None nếu thiếu thuộc tính Secure để tránh rò rỉ cookie cross-site qua HTTP không mã hóa."
+          - id: B
+            answer: "Đặt HttpOnly=false để cho phép script quản lý cookie."
+            explanation: "HttpOnly không phải điều kiện bắt buộc của SameSite=None và tắt nó đi còn làm cookie dễ bị đánh cắp qua XSS."
+          - id: C
+            answer: "Bật Domain wildcard để cookie tự chia sẻ giữa mọi site."
+            explanation: "Domain wildcard không bắt buộc cho SameSite=None và còn làm mở rộng phạm vi chia sẻ cookie ngoài ý muốn."
+          - id: D
+            answer: "Đặt Secure để cookie chỉ được gửi qua kết nối bảo mật."
+            explanation: "Thuộc tính Secure là điều kiện bắt buộc đi kèm với SameSite=None để đảm bảo cookie cross-site chỉ được truyền qua kênh HTTPS được mã hóa."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao thao tác đổi email hoặc bật MFA vẫn cần chống CSRF?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì access token luôn hết hạn trước khi người dùng gửi form."
+            explanation: "CSRF không phụ thuộc vào việc access token hết hạn trước khi gửi form; ngược lại nó lợi dụng việc phiên đăng nhập đang còn hiệu lực."
+          - id: B
+            answer: "Request đổi trạng thái có thể bị browser gửi ngoài ý muốn."
+            explanation: "Khi phiên dựa vào cookie hoặc credential tự động đính kèm bởi trình duyệt, một trang web độc hại có thể kích hoạt trình duyệt gửi request đổi trạng thái nhạy cảm ngoài ý muốn của người dùng."
+          - id: C
+            answer: "Vì CSRF chỉ ảnh hưởng tới người dùng chưa đăng nhập."
+            explanation: "CSRF chủ yếu nhắm vào người dùng đã đăng nhập nhằm lợi dụng quyền hạn của phiên hiện có để thực hiện hành động trái phép."
+          - id: D
+            answer: "Vì cookie HttpOnly tự động kiểm tra nguồn gốc mọi request."
+            explanation: "Cookie HttpOnly chỉ ngăn JavaScript đọc giá trị cookie chứ không ngăn trình duyệt tự động đính kèm cookie vào request gửi đi từ ngữ cảnh khác."
+        correctAnswerId: B
+      - index: 4
+        question: "Password reset token nên có đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chung một token cho mọi lần yêu cầu trong ngày."
+            explanation: "Dùng chung một token cho nhiều lần yêu cầu dễ dẫn đến nhầm lẫn trạng thái hoặc cho phép kẻ tấn công dùng lại token đã rò rỉ."
+          - id: B
+            answer: "Là username được mã hóa Base64 để người dùng dễ nhớ."
+            explanation: "Username mã hóa Base64 rất dễ đoán và đảo ngược ngay lập tức, cho phép bất kỳ ai tự tạo link đặt lại mật khẩu cho tài khoản khác."
+          - id: C
+            answer: "Ngẫu nhiên đủ mạnh, ràng buộc mục đích/tài khoản, hết hạn và dùng một lần."
+            explanation: "Token cần sinh từ nguồn ngẫu nhiên mật mã đủ mạnh, chỉ dùng cho mục đích reset và gắn chặt với đúng tài khoản, có thời hạn ngắn và bị vô hiệu hóa ngay sau một lần sử dụng."
+          - id: D
+            answer: "Không hết hạn để người dùng có thể khôi phục bất cứ lúc nào."
+            explanation: "Token không hết hạn tạo ra rủi ro kéo dài vô thời hạn nếu email chứa link khôi phục bị lộ về sau."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Liên kết danh tính, SAML, step-up và giám sát"
+    questions:
+      - index: 0
+        question: "Khi liên kết tài khoản OIDC bên ngoài với tài khoản hiện có, định danh nào đáng tin cậy hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ so sánh email hiển thị, không cần biết issuer phát hành."
+            explanation: "Email có thể bị tái sử dụng, thay đổi hoặc chưa được IdP xác minh quyền sở hữu; so sánh email mà bỏ qua issuer có thể dẫn tới chiếm đoạt tài khoản qua account linking nhầm."
+          - id: B
+            answer: "So sánh username sau khi chuyển thành chữ thường."
+            explanation: "Username ở hai hệ thống độc lập có thể trùng tên của hai người hoàn toàn khác nhau, không thể dùng làm khóa liên kết tin cậy."
+          - id: C
+            answer: "Dùng địa chỉ IP đăng nhập gần nhất làm khóa liên kết."
+            explanation: "Địa chỉ IP thay đổi liên tục và có nhiều người dùng dùng chung qua NAT nên không phải định danh danh tính."
+          - id: D
+            answer: "Dùng issuer/subject đã xác minh và chứng minh quyền sở hữu."
+            explanation: "Cặp issuer và subject (iss, sub) được ký bởi IdP tin cậy định danh duy nhất người dùng trong hệ thống đó, kết hợp bước xác minh quyền sở hữu tài khoản đích giúp liên kết an toàn."
+        correctAnswerId: D
+      - index: 1
+        question: "Service provider xác minh SAML response nên kiểm tra những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chữ ký assertion, tên giao diện và vai trò hiển thị trên portal."
+            explanation: "Chỉ kiểm tra chữ ký và thông tin hiển thị bỏ qua ngữ cảnh mục tiêu nhận và thời hạn, dễ bị replay hoặc tấn công chuyển tiếp assertion từ dịch vụ khác."
+          - id: B
+            answer: "Khớp địa chỉ email trong assertion với danh bạ nội bộ công ty."
+            explanation: "Email trùng với danh bạ không xác minh được nguồn gốc mật mã hay assertion đó có được phát hành cho đúng Service Provider này hay không."
+          - id: C
+            answer: "Thời gian trình duyệt nhận response cùng địa chỉ IP người dùng."
+            explanation: "Thời gian nhận ở phía trình duyệt và IP có thể bị giả mạo hoặc lệch và không thay thế được xác minh chữ ký cùng các điều kiện hợp lệ trong assertion."
+          - id: D
+            answer: "Chữ ký, issuer, audience, recipient, InResponseTo và điều kiện thời gian."
+            explanation: "Service Provider cần xác minh đầy đủ chữ ký mật mã, issuer khớp IdP tin cậy, audience và recipient đúng với SP của mình, InResponseTo (khi SP-initiated) và các điều kiện thời gian NotBefore/NotOnOrAfter để chống giả mạo và replay."
+        correctAnswerId: D
+      - index: 2
+        question: "JIT provisioning từ SAML group claim cần kiểm soát nào để tránh cấp quyền ngoài dự kiến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động tin mọi group name do identity provider gửi."
+            explanation: "Tự động chấp nhận mọi tên group từ IdP có thể khiến sai sót cấu hình hoặc thay đổi nhóm bên ngoài tự ý cấp các quyền nhạy cảm trong ứng dụng."
+          - id: B
+            answer: "Cấp role admin mặc định rồi để người dùng tự bỏ quyền."
+            explanation: "Cấp quyền admin mặc định vi phạm nguyên tắc đặc quyền tối thiểu và mở ra rủi ro leo thang đặc quyền ngay khi người dùng mới đăng nhập lần đầu."
+          - id: C
+            answer: "Allowlist group theo policy đã duyệt."
+            explanation: "Áp dụng allowlist và ánh xạ tường minh các group được phép theo chính sách đã phê duyệt giúp chỉ cấp đúng vai trò hợp lệ, từ chối các group lạ hoặc quá quyền."
+          - id: D
+            answer: "Bỏ qua issuer vì group claim đã được ký."
+            explanation: "Chữ ký chỉ chứng minh dữ liệu đến từ IdP nhưng không kiểm soát được việc IdP khác giả mạo hoặc cấu hình sai nếu bỏ qua bước kiểm tra issuer."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi nào nên yêu cầu step-up authentication?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi lần người dùng mở trang công khai không chứa dữ liệu."
+            explanation: "Ép xác thực bổ sung với trang công khai không chứa dữ liệu nhạy cảm gây phiền nhiễu không cần thiết mà không tăng giá trị bảo vệ."
+          - id: B
+            answer: "Trước hành động nhạy cảm như chuyển tiền hoặc đổi yếu tố khôi phục."
+            explanation: "Các thao tác rủi ro cao như chuyển tiền, thay đổi email, tắt/đổi yếu tố MFA hoặc xem bí mật cần xác thực lại ở mức đảm bảo cao hơn ngay trước khi thực hiện."
+          - id: C
+            answer: "Chỉ khi người dùng đăng xuất rồi đăng nhập lại từ đầu."
+            explanation: "Chỉ yêu cầu lúc đăng nhập lại không bảo vệ được trường hợp phiên đang mở bị chiếm quyền hoặc người dùng rời máy khi phiên còn hạn."
+          - id: D
+            answer: "Chỉ khi trình duyệt thay đổi kích thước cửa sổ."
+            explanation: "Thay đổi kích thước cửa sổ là hành vi giao diện thông thường, không phải chỉ báo rủi ro cần buộc step-up authentication."
+        correctAnswerId: B
+      - index: 4
+        question: "Log xác thực nào hữu ích nhất để điều tra account takeover mà vẫn tránh ghi bí mật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi mật khẩu người dùng và toàn bộ OTP đã nhập."
+            explanation: "Ghi mật khẩu và OTP vào log làm lộ trực tiếp credential nhạy cảm cho bất kỳ ai truy cập hệ thống log hoặc khi kho log bị rò rỉ."
+          - id: B
+            answer: "Chỉ ghi số lần đăng nhập thành công theo ngày."
+            explanation: "Chỉ đếm tổng số lần thành công theo ngày thiếu ngữ cảnh chi tiết về thời điểm, nguồn truy cập và từng sự kiện bất thường nên không thể truy vết sự cố."
+          - id: C
+            answer: "Ghi cookie phiên và refresh token để nhóm điều tra tái sử dụng."
+            explanation: "Lưu cookie phiên và refresh token trong log biến hệ thống log thành nguồn cung cấp token để kẻ xấu tái sử dụng chiếm phiên."
+          - id: D
+            answer: "Ghi subject, outcome, MFA, IP, risk và correlation ID."
+            explanation: "Ghi nhận subject, kết quả xác thực (outcome), phương thức/trạng thái MFA, địa chỉ IP, tín hiệu rủi ro và correlation ID giúp tái dựng chuỗi sự kiện điều tra mà không làm lộ bí mật xác thực."
+        correctAnswerId: D
+      - index: 5
+        question: "Access token bearer bị đánh cắp có thể bị dùng lại từ thiết bị khác. Cơ chế nào giảm rủi ro này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng thời hạn token để client không phải refresh thường xuyên."
+            explanation: "Tăng thời hạn sống của bearer token làm kéo dài khoảng thời gian kẻ tấn công có thể lạm dụng token bị đánh cắp."
+          - id: B
+            answer: "Đưa token vào query string để API dễ ghi nhận mọi request."
+            explanation: "Đưa token vào query string làm token dễ bị lộ qua lịch sử trình duyệt, log proxy và tiêu đề Referer chứ không ngăn việc dùng lại."
+          - id: C
+            answer: "Dùng sender-constrained token như mTLS-bound token hoặc DPoP khi phù hợp."
+            explanation: "Ràng buộc token với khóa riêng của client thông qua mTLS (certificate-bound token) hoặc DPoP buộc mỗi request gửi token phải chứng minh quyền sở hữu khóa, khiến token bị đánh cắp không thể tự dùng lại từ thiết bị khác."
+          - id: D
+            answer: "Chỉ kiểm tra username trong payload mà không ràng buộc người gửi."
+            explanation: "Chỉ đọc username trong payload vẫn cho phép kẻ nắm giữ token gửi lại nguyên vẹn token đó từ bất kỳ thiết bị nào."
+        correctAnswerId: C
